@@ -17,4 +17,11 @@ Betterave rouge à maturité, en place. Proportions tenues de mémoire et calée
 - Carotte : racine orange, fanes découpées.
 
 ## Couleurs
-- `#d0234a` la racine · `#8e1f3f` son dos (rigides, `sway` 0) · `#2f6a2c` les limbes · `#6e1030` les pétioles.
+- `#b81f47` la racine · `#8e1f3f` son dos (rigides, `sway` 0) · `#2f6a2c` les limbes · `#8a1238` les pétioles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une boite ronde à couvercle plat : la racine a un dessus plan et des flancs droits.
+- Trait retenu : une vraie boule, la plus large juste au-dessus de la terre, et la côte pourpre qui court du pétiole jusqu'au bout du limbe ovale.
+- Couleurs : `#d0234a` devient `#b81f47` (la chair), `#6e1030` devient `#8a1238` (les pétioles et la côte). `#8e1f3f` et `#2f6a2c` inchangés.
+- Triangles 86 avant, 125 après, maximum 129.
+- Source : cette fiche, aucune photo mesurée.

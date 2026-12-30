@@ -119,7 +119,7 @@ class CsvUi {
 				case 'pros' :
 					$h .= '<div class="util-block">';
 					$h .= '<h4>'.s("Professionnels écartés").'</h4>';
-					$h .= '<p>'.s("Un adhérent est un particulier. Les lignes en question ne seront pas importées.").'</p>';
+					$h .= '<p>'.s("Un adhérent est un particulier.").'</p>';
 					$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
 					break;
@@ -161,7 +161,7 @@ class CsvUi {
 					['icon' => 'person-plus', 'text' => p("<b>L'adhérent du tableau</b> sera créé comme adhérent de l'AMAP.", "<b>Les {value} adhérents du tableau</b> seront créés comme adhérents de l'AMAP.", $customersCount)]
 				];
 				if($withoutEmail > 0) {
-					$consequences[] = ['icon' => 'envelope-x', 'text' => p("<b>{value} adhérent sans adresse e-mail</b> existera sans compte, et un producteur ou le bureau saisira ses souscriptions jusqu'à ce que son adresse soit complétée.", "<b>{value} adhérents sans adresse e-mail</b> existeront sans compte, et un producteur ou le bureau saisira leurs souscriptions jusqu'à ce que leur adresse soit complétée.", $withoutEmail)];
+					$consequences[] = ['icon' => 'envelope-x', 'text' => p("<b>{value} adhérent sans adresse e-mail</b> n'aura pas de compte, et un producteur ou le bureau saisira ses souscriptions jusqu'à l'ajout de son adresse.", "<b>{value} adhérents sans adresse e-mail</b> n'auront pas de compte, et un producteur ou le bureau saisira leurs souscriptions jusqu'à l'ajout de leur adresse.", $withoutEmail)];
 				}
 				$rest = [s("Les clients et les groupes de clients de chaque producteur ne changent pas.")];
 				if($data['groupsIgnored']) {
@@ -195,7 +195,7 @@ class CsvUi {
 
 		$h .= $this->getAlerts($eStructure, $data);
 
-		$h .= '<div class="'.($isAmap ? 'util-overflow' : 'util-overflow-lg').'">';
+		$h .= '<div class="'.($isAmap ? 'util-overflow' : 'util-overflow-lg util-overflow-lg-auto').'">';
 
 			$h .= '<table class="tr-even util-table-stack util-list-cards">';
 
@@ -484,9 +484,9 @@ class CsvUi {
 				'commercialNameIncompatible' => s("Le nom commercial sera ignoré car c'est un adhérent particulier."),
 				'legalNameIncompatible' => s("La raison sociale sera ignorée car c'est un adhérent particulier."),
 				'emailExisting' => s("Cette adresse e-mail est déjà celle d'un adhérent ou d'une ligne plus haut. Cette ligne ne sera pas importée."),
-				'nameExisting' => s("Ce nom est déjà celui d'un adhérent ou d'une ligne sans adresse plus haut. Cette ligne ne sera pas importée."),
+				'nameExisting' => s("Cette ligne n'a pas d'adresse e-mail, et son nom est déjà celui d'un adhérent ou d'une ligne plus haut. Elle ne sera pas importée."),
 				'proExcluded' => s("Un adhérent est un particulier. Cette ligne ne sera pas importée."),
-				'inviteNoEmail' => s("Vous ne pouvez pas inviter cet adhérent à créer son compte si vous ne fournissez pas d'adresse e-mail."),
+				'inviteNoEmail' => s("Indiquez une adresse e-mail pour inviter cet adhérent à créer son compte."),
 			] + $messages;
 		}
 
@@ -523,7 +523,7 @@ class CsvUi {
 
 		$h .= $this->getAlerts($eStructure, $data);
 
-		$h .= '<div class="util-overflow-lg">';
+		$h .= '<div class="util-overflow-lg util-overflow-lg-auto">';
 
 			$h .= '<table class="tr-even">';
 
@@ -553,7 +553,9 @@ class CsvUi {
 
 						$h .= '</td>';
 						$h .= '<td class="td-min-content text-end">';
-							if($price['price_discount'] !== NULL) {
+							if(in_array('priceError', $price['errors'])) {
+								$h .= '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode(implode(' / ', array_filter([$price['price'], $price['price_discount']], fn($value) => $value !== NULL))).'</span>';
+							} else if($price['price_discount'] !== NULL) {
 								$h .= new \product\PriceUi()->priceWithoutDiscount($price['price']);
 								$h .= \util\TextUi::money($price['price_discount']);
 							} else {
@@ -580,7 +582,7 @@ class CsvUi {
 										$h .= '<div>'.s("Groupe {value}", CustomerGroupUi::link($eCustomerGroup)).'</div>';
 									}
 									foreach($formatted['groupError'] as $error) {
-										$h .= '<div class="color-danger">'.\Asset::icon('exclamation-triangle').' '.$error.'</div>';
+										$h .= '<div class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($error).'</div>';
 									}
 									break;
 
@@ -589,7 +591,7 @@ class CsvUi {
 										$h .= '<div>'.s("Client {value}", CustomerUi::link($eCustomer)).'</div>';
 									}
 									foreach($formatted['customerError'] as $error) {
-										$h .= '<div class="color-danger">'.\Asset::icon('exclamation-triangle').' '.$error.'</div>';
+										$h .= '<div class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($error).'</div>';
 									}
 									break;
 
@@ -598,7 +600,7 @@ class CsvUi {
 										$h .= '<div>'.s("Catalogue {value}", encode($eCatalog['name'])).'</div>';
 									}
 									foreach($formatted['catalogError'] as $error) {
-										$h .= '<div class="color-danger">'.\Asset::icon('exclamation-triangle').' '.$error.'</div>';
+										$h .= '<div class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($error).'</div>';
 									}
 									break;
 
@@ -628,6 +630,8 @@ class CsvUi {
 							'catalogError' => s("Un ou plusieurs catalogues ne sont pas reconnus"),
 							'catalogNotFound' => s("Le produit n'a pas été trouvé dans un ou plusieurs des catalogues et le prix ne sera pas importé dans ces catalogues"),
 							'priceMissing' => s("Vous n'avez pas indiqué de prix"),
+							'priceError' => s("Ce prix n'est pas valide, indiquez par exemple 12,50"),
+							'priceShared' => s("Cette variante a toujours le prix de son produit principal, changez celui du produit principal"),
 							'priceDiscountConsistency' => s("Le prix remisé ne peut pas être plus élevé que le prix initial"),
 						];
 
@@ -779,10 +783,10 @@ class CsvUi {
 			[
 				s("Pays").' '.\util\FormUi::asterisk(),
 				'delivery_country',
-				s("Le pays de l'adresse de livraison. Pour connaitre la liste des pays acceptés, reportez-vous au menu déroulant sur la page de modification d'un client. <b>Vous devez au moins fournir un pays pour votre client, que ce soit le pays de livraison ou de facturation.</b>"),
+				s("Le pays de l'adresse de livraison. Indiquez au moins le pays de livraison ou celui de facturation."),
 				s("France")
 			],
-			s("Adresse de facturation").'<div class="util-annotation">'.s("Peut être laissée vide si elle correspond à l'adresse de facturation").'</div>',
+			s("Adresse de facturation").'<div class="util-annotation">'.s("Laissez-la vide si elle est identique à l'adresse de livraison.").'</div>',
 			[
 				s("Ligne 1"),
 				'invoice_street_1',
@@ -810,7 +814,7 @@ class CsvUi {
 			[
 				s("Pays").' '.\util\FormUi::asterisk(),
 				'invoice_country',
-				s("Le pays de l'adresse de facturation. Pour connaitre la liste des pays acceptés, reportez-vous au menu déroulant sur la page de modification d'un client. <b>Vous devez au moins fournir un pays pour votre client, que ce soit le pays de livraison ou de facturation.</b>"),
+				s("Le pays de l'adresse de facturation. Indiquez au moins le pays de livraison ou celui de facturation."),
 				s("France")
 			]
 		];
@@ -832,7 +836,7 @@ class CsvUi {
 			[
 				s("Type de prix").' '.\util\FormUi::asterisk(),
 				'type',
-				s("Indiquez le type de prix que vous souhaitez mettre à jour pour ce projet :").
+				s("Le type de prix à importer.").
 				'<ul>'.
 					'<li><span class="util-literal">product</span> → '.s("Nouveau prix de base du produit").'</li>'.
 					'<li><span class="util-literal">customer</span> → '.s("Nouveau prix du produit pour un client").'</li>'.
@@ -844,7 +848,7 @@ class CsvUi {
 			[
 				s("Destinataire du prix"),
 				'target',
-				s("Renseignez ici le destinataire de ce prix, la valeur à indiquer dépend du type de prix.<br/>Indiquez pour un prix :").
+				s("La valeur à indiquer dépend du type de prix.").
 				'<ul>'.
 					'<li>'.
 						s("{value}", '<span class="util-literal">product</span>').
@@ -868,13 +872,13 @@ class CsvUi {
 			[
 				s("Prix").' '.\util\FormUi::asterisk(),
 				'price',
-				s("Le nouveau prix. Un prix pour les professionnels est lu en € HT, ou en € TTC si votre structure a choisi la saisie des prix professionnels toutes taxes comprises, puis enregistré hors taxes au taux de TVA du produit."),
+				s("Le nouveau prix, en € TTC pour un particulier et en € HT pour un professionnel. Si vous saisissez vos prix professionnels toutes taxes comprises, indiquez-le toujours en € TTC."),
 				'3,5'
 			],
 			[
 				s("Prix remisé"),
 				'price_discount',
-				s("Le nouveau prix remisé, lu en € HT ou en € TTC, comme le prix"),
+				s("Le nouveau prix remisé, dans la même unité que le prix"),
 				'3'
 			]
 		];

@@ -64,8 +64,8 @@ class AnalyzeUi {
 		}
 
 		$h .= '<h2>'.s("Synthèse mensuelle").'</h2>';
-		$h .= '<div class="analyze-chart-table">';
-			$h .= $this->getPeriodMonthTable($cItemMonth, search: $search, year: $year);
+		$h .= '<div class="analyze-chart-table analyze-chart-table-lead">';
+			$h .= $this->getPeriodMonthTable($cItemMonth, search: $search, year: $year, cItemMonthCompare: $cItemMonthBefore, yearCompare: $year - 1);
 			if($cItemMonthBefore->notEmpty()) {
 				$h .= $this->getDoublePeriodMonthChart('turnover', $cItemMonth, $year, $cItemMonthBefore, $year - 1);
 			} else {
@@ -97,7 +97,11 @@ class AnalyzeUi {
 
 	}
 
-	protected function getPeriodMonthTable(\Collection $cItemMonth, \product\Product|\plant\Plant|Customer|null $e = NULL, \Search $search = new \Search(), ?int $year = NULL): string {
+	/**
+	 * `$e` à NULL pour les ventes de toute la structure. `$eUnit` est l'unité des ventes d'un produit. `$cItemMonthCompare` et
+	 * `$yearCompare` ne servent qu'à la carte du téléphone, qui lit les ventes de l'année comparée sous celles du mois.
+	 */
+	protected function getPeriodMonthTable(\Collection $cItemMonth, \product\Product|\plant\Plant|Customer|null $e = NULL, \Search $search = new \Search(), ?int $year = NULL, \product\Unit $eUnit = new \product\Unit(), \Collection $cItemMonthCompare = new \Collection(), ?int $yearCompare = NULL): string {
 
 		$totalTurnover = $cItemMonth->sum('turnover');
 
@@ -106,25 +110,31 @@ class AnalyzeUi {
 			$totalTurnoverPro = $cItemMonth->sum('turnoverPro');
 		}
 
-		// Au téléphone, la synthèse d'un produit est une liste de cartes : le mois sur la première rangée, puis ses ventes, leur
-		// part, le volume et le prix sous leur nom, les noms une fois en tête des cartes (util-table-stack-equal-head).
-		$stack = ($e instanceof \product\Product);
+		$hasCompare = $cItemMonthCompare->notEmpty();
 
-		$label = fn(string $name) => $stack ? ' data-label="'.$name.'"' : '';
+		// Le nom d'un rang et, dans la carte, ce qu'il a vendu
+		$getName = fn(string $name, \Collection $cItem) => \main\DesignUi::getCompareSubject($name, $this->getSalesDetail($cItem));
 
-		$h = $stack ? '' : '<div class="util-overflow util-overflow-xs stick-xs">';
+		$getSales = fn(float $quantity, float $turnover) => new \Collection([
+			new Item(['unit' => $eUnit, 'quantity' => $quantity, 'average' => ($quantity > 0) ? $turnover / $quantity : NULL])
+		]);
 
-			$h .= '<table class="tr-even analyze-values'.($stack ? ' util-table-stack util-list-cards util-table-stack-equal util-table-stack-equal-head' : '').'">';
+		// Ce que la carte écrit sous le nom d'un mois
+		$detail = match($e === NULL ? NULL : $e::class) {
+			\product\Product::class => $this->getCardVolume($year, $hasCompare),
+			\plant\Plant::class => $this->getCardVolume($year, $hasCompare, hasPrice: FALSE),
+			default => ''
+		};
+
+		// À côté du graphique, la table garde sa colonne et défile dans ce cadre plutôt que de le pousser hors de l'écran
+		$overflow = ($e === NULL or $e instanceof Customer);
+
+		$h = $overflow ? '<div class="util-overflow">' : '';
+
+			$h .= '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($hasCompare ? ' util-table-compare-years' : '').($e instanceof \product\Product ? '' : ' util-table-stack-bands').'">';
 
 				$h .= '<thead>';
-					if($stack) {
-						$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
-							$h .= '<th>'.s("Ventes").'</th>';
-							$h .= '<th>'.s("Part").'</th>';
-							$h .= '<th>'.s("Volume").'</th>';
-							$h .= '<th>'.s("Prix").'</th>';
-						$h .= '</tr>';
-					}
+					$h .= \main\DesignUi::getCompareHead(s("Mois"), (string)$year, $detail, $hasCompare ? (string)$yearCompare : '');
 					$h .= '<tr>';
 						$h .= '<th>'.s("Mois").'</th>';
 						$h .= '<th class="text-end">'.s("Ventes").'</th>';
@@ -173,18 +183,29 @@ class AnalyzeUi {
 
 						}
 
-						$h .= '<tr>';
-							$h .= '<td'.($stack ? ' class="util-list-subject"' : '').'>';
-								$h .= ucfirst(\util\DateUi::getMonthName($month));
-							$h .= '</td>';
-							$h .= '<td class="text-end"'.$label(s("Ventes")).'>';
+						if($eItemMonth->empty()) {
+							$cItemSold = new \Collection();
+						} else if($e instanceof \product\Product) {
+							$cItemSold = $getSales($eItemMonth['quantity'], $turnover);
+						} else if($e instanceof \plant\Plant) {
+							$cItemSold = $eItemMonth['cItem'];
+						} else {
+							$cItemSold = new \Collection();
+						}
+
+						$turnoverCompare = $cItemMonthCompare->offsetExists($month) ? $cItemMonthCompare[$month]['turnover'] : NULL;
+
+						// Un mois sans vente ne prend pas de rang au téléphone
+						$h .= '<tr'.(($turnover === NULL and $turnoverCompare === NULL) ? ' class="util-table-stack-table-only"' : '').'>';
+							$h .= '<td>'.$getName(ucfirst(\util\DateUi::getMonthName($month)), $cItemSold).'</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">';
 								if($turnover !== NULL) {
 									$h .= \util\TextUi::money($turnover, precision: 0);
 								} else {
 									$h .= $this->getMonthNone($year, $month);
 								}
 							$h .= '</td>';
-							$h .= '<td'.$label(s("Part")).'>';
+							$h .= '<td class="util-table-stack-table-only">';
 								if($turnover !== NULL and $totalTurnover > 0) {
 									$h .= '<div class="util-annotation">';
 										$h .= \util\TextUi::pc($turnover / $totalTurnover * 100);
@@ -194,14 +215,14 @@ class AnalyzeUi {
 
 							if($e === NULL and $search->isFiltered('type') === FALSE) {
 
-								$h .= '<td class="text-end color-private">';
+								$h .= '<td class="text-end color-private util-table-stack-table-only">';
 									if($turnoverPrivate !== NULL) {
 										$h .= \util\TextUi::money($turnoverPrivate, precision: 0);
 									} else {
 										$h .= $this->getMonthNone($year, $month);
 									}
 								$h .= '</td>';
-								$h .= '<td class="td-min-content">';
+								$h .= '<td class="td-min-content util-table-stack-table-only">';
 									if((float)$turnover !== 0.0) {
 
 										$partPrivate = round($turnoverPrivate / $turnover * 100);
@@ -218,7 +239,7 @@ class AnalyzeUi {
 
 									}
 								$h .= '</td>';
-								$h .= '<td class="color-pro">';
+								$h .= '<td class="color-pro util-table-stack-table-only">';
 									if($turnoverPro !== NULL) {
 										$h .= \util\TextUi::money($turnoverPro, precision: 0);
 									} else {
@@ -229,14 +250,14 @@ class AnalyzeUi {
 							} else if($e instanceof \product\Product) {
 
 								if($eItemMonth->empty()) {
-									$h .= '<td class="text-end" data-label="'.s("Volume").'">'.$this->getMonthNone($year, $month).'</td>';
-									$h .= '<td class="text-end" data-label="'.s("Prix").'">'.$this->getMonthNone($year, $month).'</td>';
+									$h .= '<td class="text-end util-table-stack-table-only">'.$this->getMonthNone($year, $month).'</td>';
+									$h .= '<td class="text-end util-table-stack-table-only">'.$this->getMonthNone($year, $month).'</td>';
 								} else {
 
-									$h .= '<td class="text-end" data-label="'.s("Volume").'">';
-										$h .= \product\UnitUi::getValue(round($eItemMonth['quantity']), $e['unit'], short: TRUE);
+									$h .= '<td class="text-end util-table-stack-table-only">';
+										$h .= \product\UnitUi::getValue(round($eItemMonth['quantity']), $eUnit, short: TRUE);
 									$h .= '</td>';
-									$h .= '<td class="text-end" data-label="'.s("Prix").'">';
+									$h .= '<td class="text-end util-table-stack-table-only">';
 										$h .= ($eItemMonth['quantity'] > 0) ? \util\TextUi::money($turnover / $eItemMonth['quantity'], precision: 2) : \util\TextUi::none();
 									$h .= '</td>';
 
@@ -245,18 +266,22 @@ class AnalyzeUi {
 							} else if($e instanceof \plant\Plant) {
 
 								if($eItemMonth->empty()) {
-									$h .= '<td class="text-end">'.$this->getMonthNone($year, $month).'</td>';
-									$h .= '<td></td>';
-									$h .= '<td class="text-end">'.$this->getMonthNone($year, $month).'</td>';
+									$h .= '<td class="text-end util-table-stack-table-only">'.$this->getMonthNone($year, $month).'</td>';
+									$h .= '<td class="util-table-stack-table-only"></td>';
+									$h .= '<td class="text-end util-table-stack-table-only">'.$this->getMonthNone($year, $month).'</td>';
 								} else {
 
 									$cItem = $eItemMonth['cItem'];
 
-									$h .= $this->getMonthlyQuantity(NULL, $cItem);
-									$h .= $this->getMonthlyAverage(NULL, $cItem);
+									$h .= $this->getMonthlyQuantity(NULL, $cItem, 'util-table-stack-table-only');
+									$h .= $this->getMonthlyAverage(NULL, $cItem, 'util-table-stack-table-only');
 
 								}
 
+							}
+
+							if($hasCompare) {
+								$h .= $this->getCardBefore($turnover, $turnoverCompare);
 							}
 
 						$h .= '</tr>';
@@ -264,20 +289,28 @@ class AnalyzeUi {
 					}
 
 					$h .= '<tr class="tr-bold">';
-						$h .= '<td'.($stack ? ' class="util-list-subject"' : '').'>';
-							$h .= s("Total");
-						$h .= '</td>';
-						$h .= '<td class="text-end"'.$label(s("Ventes")).'>';
+						if($e instanceof \plant\Plant) {
+							$cItemSold = $e['cItem'];
+						} else if($e instanceof \product\Product) {
+							// Additionnés en flottants, les mois finissent parfois juste sous le demi que la base atteint
+							$totalQuantity = round($cItemMonth->sum('quantity'), 4);
+							$cItemSold = $getSales($totalQuantity, $totalTurnover);
+						} else {
+							$cItemSold = new \Collection();
+						}
+
+						$h .= '<td>'.$getName(s("Total"), $cItemSold).'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">';
 							$h .= \util\TextUi::money($totalTurnover, precision: 0);
 						$h .= '</td>';
-						$h .= '<td'.$label(s("Part")).'></td>';
+						$h .= '<td class="util-table-stack-table-only"></td>';
 
 						if($e === NULL and $search->isFiltered('type') === FALSE) {
 
-							$h .= '<td class="text-end color-private">';
+							$h .= '<td class="text-end color-private util-table-stack-table-only">';
 								$h .= \util\TextUi::money($totalTurnoverPrivate, precision: 0);
 							$h .= '</td>';
-							$h .= '<td class="td-min-content">';
+							$h .= '<td class="td-min-content util-table-stack-table-only">';
 								if($totalTurnover > 0) {
 
 									$partPrivate = round($totalTurnoverPrivate / $totalTurnover * 100);
@@ -294,26 +327,28 @@ class AnalyzeUi {
 
 								}
 							$h .= '</td>';
-							$h .= '<td class="color-pro">';
+							$h .= '<td class="color-pro util-table-stack-table-only">';
 								$h .= \util\TextUi::money($totalTurnoverPro, precision: 0);
 							$h .= '</td>';
 
 						} else if($e instanceof \product\Product) {
 
-							$totalQuantity = $cItemMonth->sum('quantity');
-
-							$h .= '<td class="text-end" data-label="'.s("Volume").'">';
-								$h .= \product\UnitUi::getValue(round($totalQuantity), $e['unit'], short: TRUE);
+							$h .= '<td class="text-end util-table-stack-table-only">';
+								$h .= \product\UnitUi::getValue(round($totalQuantity), $eUnit, short: TRUE);
 							$h .= '</td>';
-							$h .= '<td class="text-end" data-label="'.s("Prix").'">';
+							$h .= '<td class="text-end util-table-stack-table-only">';
 								$h .= ($totalQuantity > 0) ? \util\TextUi::money($totalTurnover / $totalQuantity, precision: 2) : \util\TextUi::none();
 							$h .= '</td>';
 
 						} else if($e instanceof \plant\Plant) {
 
-							$h .= $this->getMonthlyQuantity(NULL, $e['cItem']);
-							$h .= $this->getMonthlyAverage(NULL, $e['cItem']);
+							$h .= $this->getMonthlyQuantity(NULL, $e['cItem'], 'util-table-stack-table-only');
+							$h .= $this->getMonthlyAverage(NULL, $e['cItem'], 'util-table-stack-table-only');
 
+						}
+
+						if($hasCompare) {
+							$h .= $this->getCardBefore($totalTurnover, $cItemMonthCompare->sum('turnover'));
 						}
 
 					$h .= '</tr>';
@@ -322,7 +357,7 @@ class AnalyzeUi {
 
 			$h .= '</table>';
 
-		if($stack === FALSE) {
+		if($overflow) {
 			$h .= '</div>';
 		}
 
@@ -395,8 +430,8 @@ class AnalyzeUi {
 
 		$h = '<div class="text-center mt-1">';
 			$h .= match($chart) {
-				\structure\Member::TURNOVER => '<a data-ajax="'.\util\HttpUi::setArgument(LIME_REQUEST, 'chart', \structure\Member::QUANTITY).'" data-ajax-method="get" style="text-decoration: underline; color: var(--muted)">'.s("Voir les volumes").'</a>',
-				\structure\Member::QUANTITY => '<a data-ajax="'.\util\HttpUi::setArgument(LIME_REQUEST, 'chart', \structure\Member::TURNOVER).'" data-ajax-method="get" style="text-decoration: underline; color: var(--muted)">'.s("Voir les ventes").'</a>'
+				\structure\Member::TURNOVER => '<a '.attr('data-ajax', \util\HttpUi::setArgument(LIME_REQUEST, 'chart', \structure\Member::QUANTITY)).' data-ajax-method="get" style="text-decoration: underline; color: var(--muted)">'.s("Voir les volumes").'</a>',
+				\structure\Member::QUANTITY => '<a '.attr('data-ajax', \util\HttpUi::setArgument(LIME_REQUEST, 'chart', \structure\Member::TURNOVER)).' data-ajax-method="get" style="text-decoration: underline; color: var(--muted)">'.s("Voir les ventes").'</a>'
 			};
 		$h.= '</div>';
 
@@ -433,7 +468,9 @@ class AnalyzeUi {
 
 		\Asset::lib('main', 'chart-4.5.1.umd.min.js');
 
-		[$values, $labels] = $this->extractWeekChartValues($cItemWeek, $chart);
+		$weeks = $cItemWeek->offsetExists(53) ? 53 : 52;
+
+		[$values, $labels] = $this->extractWeekChartValues($cItemWeek, $chart, $weeks);
 
 		$title = match($chart) {
 			\structure\Member::TURNOVER => s("Ventes"),
@@ -457,8 +494,10 @@ class AnalyzeUi {
 
 		\Asset::lib('main', 'chart-4.5.1.umd.min.js');
 
-		[$valuesNow, $labelsNow] = $this->extractWeekChartValues($cItemWeekNow, $chart);
-		[$valuesBefore] = $this->extractWeekChartValues($cItemWeekBefore, $chart);
+		$weeks = ($cItemWeekNow->offsetExists(53) or $cItemWeekBefore->offsetExists(53)) ? 53 : 52;
+
+		[$valuesNow, $labelsNow] = $this->extractWeekChartValues($cItemWeekNow, $chart, $weeks);
+		[$valuesBefore] = $this->extractWeekChartValues($cItemWeekBefore, $chart, $weeks);
 
 		$title = fn($year) => match($chart) {
 			\structure\Member::TURNOVER => s("Ventes {value}", $year),
@@ -481,12 +520,12 @@ class AnalyzeUi {
 
 	}
 
-	protected function extractWeekChartValues(\Collection $cItemWeek, string $chart): array {
+	protected function extractWeekChartValues(\Collection $cItemWeek, string $chart, int $weeks): array {
 
 		$values = [];
 		$labels = [];
 
-		for($week = 1; $week <= 52; $week++) {
+		for($week = 1; $week <= $weeks; $week++) {
 
 			if($cItemWeek->offsetExists($week)) {
 
@@ -542,19 +581,28 @@ class AnalyzeUi {
 			]
 		]));
 
-		$turnover = $ccItemCustomer[$year]->sum('turnover');
-		$turnoverBefore = $ccItemCustomer->offsetExists($year - 1) ? $ccItemCustomer[$year - 1]->sum('turnover') : 0;
+		$hasBefore = $ccItemCustomer->offsetExists($year - 1);
 
-		$h = '<div class="'.($monthly ? 'util-overflow-lg' : '').' stick-xs">';
+		$turnover = $ccItemCustomer[$year]->sum('turnover');
+		$turnoverBefore = $hasBefore ? $ccItemCustomer[$year - 1]->sum('turnover') : 0;
+
+		$h = $monthly ? '<div class="util-overflow-lg">' : '<div>';
 
 			$monthlyClass = match($monthly) {
 				'turnover' => 'analyze-month-table-5',
 				NULL => '',
 			};
 
-			$h .= '<table class="tr-even analyze-values '.$monthlyClass.'">';
+			$h .= '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($hasBefore ? ' util-table-compare-years' : '').($zoom ? ' util-table-compare-open' : '').' util-table-stack-bands '.$monthlyClass.'">';
 
 				$h .= '<thead>';
+
+					$h .= \main\DesignUi::getCompareHead(
+						s("Client"),
+						$hasBefore ? s("Ventes {value}", $year) : s("Ventes"),
+						before: $hasBefore ? (string)($year - 1) : ''
+					);
+
 					$h .= '<tr>';
 						$h .= '<th rowspan="2">'.$search->linkSort('customer', s("Client")).'</th>';
 						$h .= '<th colspan="'.($monthly === NULL ? 4 : 2 + 12).'" class="text-center">'.s("Ventes").'</th>';
@@ -594,14 +642,17 @@ class AnalyzeUi {
 
 				foreach($ccItemCustomer[$year] as $eItem) {
 
+					$eCustomer = $eItem['customer'];
+					$eItemBefore = $ccItemCustomer[$year - 1][$eCustomer['id']] ?? new Item();
+
 					$h .= '<tr>';
 						$h .= '<td>';
-							$h .= CustomerUi::link($eItem['customer']);
+							$h .= \main\DesignUi::getCompareSubject($zoom ? '<a href="'.CustomerUi::url($eCustomer).'" class="util-table-row-name">'.encode($eCustomer->getName()).'</a>' : CustomerUi::link($eCustomer));
 						$h .= '</td>';
-						$h .= '<td class="text-end">';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">';
 							$h .= \util\TextUi::money($eItem['turnover'], precision: 0);
 						$h .= '</td>';
-						$h .= '<td class="util-annotation">';
+						$h .= '<td class="util-annotation util-table-stack-table-only">';
 							if($turnover > 0) {
 								$h .= \util\TextUi::pc($eItem['turnover'] / $turnover * 100, 0);
 							}
@@ -613,13 +664,13 @@ class AnalyzeUi {
 
 								for($month = 1; $month <= 12; $month++) {
 
-									$eItemMonthly = $ccItemCustomerMonthly[$eItem['customer']['id']][$month] ?? new Item();
+									$eItemMonthly = $ccItemCustomerMonthly[$eCustomer['id']][$month] ?? new Item();
 
 									if($eItemMonthly->notEmpty()) {
-										$h .= '<td class="text-end analyze-month-value">'.\util\TextUi::money($eItemMonthly['turnover'], precision: 0).'</td>';
+										$h .= '<td class="text-end analyze-month-value util-table-stack-table-only">'.\util\TextUi::money($eItemMonthly['turnover'], precision: 0).'</td>';
 									} else {
 										// Centré comme son mois : en fin de cellule, le tiret se lirait comme le signe du montant suivant
-										$h .= '<td class="text-center analyze-month-value">'.$this->getMonthNone($year, $month).'</td>';
+										$h .= '<td class="text-center analyze-month-value util-table-stack-table-only">'.$this->getMonthNone($year, $month).'</td>';
 									}
 
 								}
@@ -628,31 +679,39 @@ class AnalyzeUi {
 
 							default :
 
-								$eItemBefore = $ccItemCustomer[$year - 1][$eItem['customer']['id']] ?? new Item();
-
 								if($eItemBefore->notEmpty()) {
-									$h .= '<td class="text-end">';
+									$h .= '<td class="text-end util-table-stack-table-only">';
 										$h .= \util\TextUi::money($eItemBefore['turnover'], precision: 0);
 									$h .= '</td>';
-									$h .= '<td class="util-annotation">';
+									$h .= '<td class="util-annotation util-table-stack-table-only">';
 										if($turnoverBefore > 0) {
 											$h .= \util\TextUi::pc($eItemBefore['turnover'] / $turnoverBefore * 100, 0);
 										}
 									$h .= '</td>';
 								} else {
-									$h .= '<td class="text-end">'.\util\TextUi::none().'</td>';
-									$h .= '<td></td>';
+									$h .= '<td class="text-end util-table-stack-table-only">'.\util\TextUi::none().'</td>';
+									$h .= '<td class="util-table-stack-table-only"></td>';
 								}
 
 								break;
 
 						}
 
-						$h .= '<td class="td-min-content">';
+						$url = '/selling/customer:analyze?id='.$eCustomer['id'].'&year='.$year;
+
+						$h .= '<td class="td-min-content util-table-stack-table-only">';
 							if($zoom) {
-								$h .= '<a href="/selling/customer:analyze?id='.$eItem['customer']['id'].'&year='.$year.'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('search').'</a>';
+								$h .= '<a '.attr('href', $url).' class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('search').'</a>';
 							}
 						$h .= '</td>';
+
+						if($hasBefore) {
+							$h .= $this->getCardBefore($eItem['turnover'], $eItemBefore->empty() ? NULL : $eItemBefore['turnover']);
+						}
+
+						if($zoom) {
+							$h .= \main\DesignUi::getCompareOpen($url);
+						}
 
 					$h .= '</tr>';
 
@@ -667,83 +726,177 @@ class AnalyzeUi {
 
 	}
 
-	protected function getBestCustomersByProductTable(\product\Product $eProduct, \Collection $ccItemCustomer, \Collection $ccItemType, int $year, ?int $limit = NULL): string {
+	/**
+	 * Le titre d'un bloc d'une fiche. Au téléphone, la tête de sa liste le porte avec les deux années au bout, ce qu'aucune feuille
+	 * de style ne sait tirer d'un titre posé avant le tableau.
+	 */
+	private function getBlockTitle(string $title): string {
+		return '<h3 class="hide-sm-down">'.$title.'</h3>';
+	}
+
+	private function getBlockHead(string $title, int $year, ?int $yearCompare, string $detail = ''): string {
+		return \main\DesignUi::getCompareHead('<h3>'.$title.'</h3>', (string)$year, $detail, (string)$yearCompare);
+	}
+
+	/**
+	 * Ce que la tête nomme sous le sujet d'une carte : les volumes des rangs, et leur prix quand il les suit. L'année ne s'écrit
+	 * que face à une autre, qui se lit sur la même ligne.
+	 */
+	private function getCardVolume(?int $year, bool $hasCompare, bool $hasPrice = TRUE): string {
+
+		if($hasCompare) {
+			return $hasPrice ? s("Volume et prix {value}", $year) : s("Volume {value}", $year);
+		} else {
+			return $hasPrice ? s("Volume et prix") : s("Volume");
+		}
+
+	}
+
+	/**
+	 * Les volumes d'une espèce ou d'un produit et leur prix moyen, une ligne par unité, face à l'année comparée. Le bureau les lit
+	 * sur la ligne « Total » de la synthèse mensuelle : la liste ne sert qu'au téléphone, où un rang n'a pas la place des deux.
+	 */
+	private function getVolumesTable(\Collection $cItemVolume, \Collection $cItemVolumeCompare, int $year, int $yearCompare): string {
+
+		$hasCompare = $cItemVolumeCompare->notEmpty();
+
+		$getVolume = fn(float $quantity, \product\Unit $eUnit) => \product\UnitUi::getValue(round($quantity), $eUnit->empty() ? 'empty' : $eUnit, short: TRUE);
+		$getPrice = fn(?float $average) => ($average === NULL) ? \util\TextUi::none() : \util\TextUi::money($average, precision: 2);
+
+		$h = '<table class="hide-md-up util-table-stack util-list-cards util-table-compare'.($hasCompare ? ' util-table-compare-years' : '').' mb-2">';
+			$h .= '<thead>'.$this->getBlockHead(s("Volume et prix"), $year, $hasCompare ? $yearCompare : NULL).'</thead>';
+			$h .= '<tbody>';
+
+				foreach($cItemVolume as $key => $eItemVolume) {
+
+					$eItemVolumeCompare = $cItemVolumeCompare->offsetExists($key) ? $cItemVolumeCompare[$key] : new Item();
+
+					$detail = '';
+
+					if($eItemVolumeCompare->notEmpty()) {
+						$detail = \main\DesignUi::getVariationPercent($eItemVolume['quantity'], $eItemVolumeCompare['quantity']).' <span class="color-muted">'.$getVolume($eItemVolumeCompare['quantity'], $eItemVolume['unit']).'</span>';
+					}
+
+					$h .= '<tr>';
+						$h .= '<td>'.\main\DesignUi::getCompareSubject($getVolume($eItemVolume['quantity'], $eItemVolume['unit']), $detail).'</td>';
+						$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.$getPrice($eItemVolume['average']).'</td>';
+
+						if($hasCompare) {
+							$h .= '<td class="util-table-compare-before">';
+								if($eItemVolumeCompare->empty()) {
+									$h .= \util\TextUi::none();
+								} else {
+									$h .= \main\DesignUi::getVariationPercent($eItemVolume['average'], $eItemVolumeCompare['average']).' '.$getPrice($eItemVolumeCompare['average']);
+								}
+							$h .= '</td>';
+						}
+
+					$h .= '</tr>';
+
+				}
+
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les ventes d'une espèce ou d'un produit par client, puis celles des particuliers et des professionnels. Un produit y ajoute
+	 * le volume et le prix (`$hasVolume`), dans son unité, qu'une espèce ne donne pas : ses produits en ont plusieurs.
+	 */
+	protected function getBestCustomersByItemTable(\Collection $ccItemCustomer, \Collection $ccItemType, int $year, int $yearCompare, bool $hasVolume = FALSE, \product\Unit $eUnit = new \product\Unit(), ?int $limit = NULL): string {
+
+		$hasCompare = $ccItemCustomer->offsetExists($yearCompare);
 
 		$turnover = $ccItemCustomer[$year]->sum('turnover');
-		$turnoverBefore = $ccItemCustomer->offsetExists($year - 1) ? $ccItemCustomer[$year - 1]->sum('turnover') : 0;
+		$turnoverCompare = $hasCompare ? $ccItemCustomer[$yearCompare]->sum('turnover') : 0;
 
-		$labelSales = s("Ventes {year}", ['year' => $year]);
-		$labelSalesBefore = s("Ventes {year}", ['year' => $year - 1]);
-		$labelShare = s("Part {year}", ['year' => $year]);
-		$labelShareBefore = s("Part {year}", ['year' => $year - 1]);
+		$line = function(string $name, Item $eItem, Item $eItemCompare) use($hasVolume, $eUnit, $hasCompare, $turnover, $turnoverCompare) {
 
-		// Au téléphone, chaque client est une carte : son nom sur la première rangée, puis les ventes et la part de
-		// chaque année, le volume et le prix sous leur nom, les noms une fois en tête des cartes.
-		$line = function($eItem, $eItemBefore) use($eProduct, $turnover, $turnoverBefore, $labelSales, $labelSalesBefore, $labelShare, $labelShareBefore) {
+			$detail = '';
 
-			$h = '<td class="text-end" data-label="'.$labelSales.'">';
+			if($hasVolume) {
+
+				$average = ($eItem['quantity'] > 0) ? round($eItem['turnover'] / $eItem['quantity'], 2) : NULL;
+
+				$detail = $this->getSalesDetail(new \Collection([
+					new Item(['unit' => $eUnit, 'quantity' => $eItem['quantity'], 'average' => $average])
+				]));
+
+			}
+
+			$h = '<td>'.\main\DesignUi::getCompareSubject($name, $detail).'</td>';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">';
 				$h .= \util\TextUi::money($eItem['turnover'], precision: 0);
 			$h .= '</td>';
-			$h .= '<td data-label="'.$labelShare.'">';
+			$h .= '<td class="util-table-stack-table-only">';
 				$h .= '<div class="util-annotation">';
 					$h .= ($turnover > 0) ? \util\TextUi::pc($eItem['turnover'] / $turnover * 100) : '';
 				$h .= '</div>';
 			$h .= '</td>';
 
-			if($eItemBefore->notEmpty()) {
-				$h .= '<td class="text-end" data-label="'.$labelSalesBefore.'">';
-					$h .= \util\TextUi::money($eItemBefore['turnover'], precision: 0);
+			if($eItemCompare->notEmpty()) {
+				$h .= '<td class="text-end util-table-stack-table-only">';
+					$h .= \util\TextUi::money($eItemCompare['turnover'], precision: 0);
 				$h .= '</td>';
-				$h .= '<td data-label="'.$labelShareBefore.'">';
+				$h .= '<td class="util-table-stack-table-only">';
 					$h .= '<div class="util-annotation">';
-						$h .= ($turnoverBefore > 0) ? \util\TextUi::pc($eItemBefore['turnover'] / $turnoverBefore * 100, 0) : '';
+						$h .= ($turnoverCompare > 0) ? \util\TextUi::pc($eItemCompare['turnover'] / $turnoverCompare * 100) : '';
 					$h .= '</div>';
 				$h .= '</td>';
 			} else {
-				$h .= '<td class="text-end" data-label="'.$labelSalesBefore.'">'.\util\TextUi::none().'</td>';
-				$h .= '<td data-label="'.$labelShareBefore.'"></td>';
+				$h .= '<td class="text-end util-table-stack-table-only">'.\util\TextUi::none().'</td>';
+				$h .= '<td class="util-table-stack-table-only"></td>';
 			}
 
-			$h .= '<td class="text-end" data-label="'.s("Volume").'">';
-				$h .= \product\UnitUi::getValue(round($eItem['quantity']), $eProduct['unit'], short: TRUE);
-			$h .= '</td>';
+			if($hasVolume) {
 
-			$h .= '<td class="text-end" data-label="'.s("Prix").'">';
-				$h .= ($eItem['quantity'] > 0) ? \util\TextUi::money(round($eItem['turnover'] / $eItem['quantity'], 2)) : \util\TextUi::none();
-			$h .= '</td>';
+				$h .= '<td class="text-end util-table-stack-table-only">';
+					$h .= \product\UnitUi::getValue(round($eItem['quantity']), $eUnit, short: TRUE);
+				$h .= '</td>';
+
+				$h .= '<td class="text-end util-table-stack-table-only">';
+					$h .= ($average === NULL) ? \util\TextUi::none() : \util\TextUi::money($average);
+				$h .= '</td>';
+
+			}
+
+			if($hasCompare) {
+				$h .= $this->getCardBefore($eItem['turnover'], $eItemCompare->empty() ? NULL : $eItemCompare['turnover']);
+			}
 
 			return $h;
 
 		};
 
-		$h = '<table class="analyze-values util-table-stack util-list-cards util-table-stack-equal util-table-stack-equal-head">';
+		$h = '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($hasCompare ? ' util-table-compare-years' : '').' util-table-compare-open'.($hasVolume ? '' : ' util-table-stack-bands').'">';
 
 			$h .= '<thead>';
 
-				$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
-					$h .= '<th>'.$labelSales.'</th>';
-					$h .= '<th>'.$labelShare.'</th>';
-					$h .= '<th>'.$labelSalesBefore.'</th>';
-					$h .= '<th>'.$labelShareBefore.'</th>';
-					$h .= '<th>'.s("Volume").'</th>';
-					$h .= '<th>'.s("Prix").'</th>';
-				$h .= '</tr>';
+				$h .= $this->getBlockHead(s("Ventes par client"), $year, $hasCompare ? $yearCompare : NULL, $hasVolume ? $this->getCardVolume($year, $hasCompare) : '');
 
 				$h .= '<tr>';
 					$h .= '<th rowspan="2">'.s("Client").'</th>';
 					$h .= '<th colspan="4" class="text-center">'.s("Ventes").'</th>';
-					$h .= '<th class="text-end">'.s("Volume").'</th>';
-					$h .= '<th class="text-end">'.s("Prix").'</th>';
+					if($hasVolume) {
+						$h .= '<th class="text-end">'.s("Volume").'</th>';
+						$h .= '<th class="text-end">'.s("Prix").'</th>';
+					}
 				$h .= '</tr>';
 
 				$h .= '<tr>';
 					$h .= '<th class="text-end">'.$year.'</th>';
 					$h .= '<th></th>';
-					$h .= '<th class="text-end">'.($year - 1).'</th>';
+					$h .= '<th class="text-end">'.$yearCompare.'</th>';
 					$h .= '<th></th>';
-					$h .= '<th class="text-end">'.$year.'</th>';
-					$h .= '<th class="text-end">'.$year.'</th>';
+					if($hasVolume) {
+						$h .= '<th class="text-end">'.$year.'</th>';
+						$h .= '<th class="text-end">'.$year.'</th>';
+					}
 				$h .= '</tr>';
+
 			$h .= '</thead>';
 			$h .= '<tbody>';
 
@@ -755,34 +908,25 @@ class AnalyzeUi {
 						break;
 					}
 
-					$eItemBefore = $ccItemCustomer[$year - 1][$eItem['customer']['id']] ?? new Item();
+					$eCustomer = $eItem['customer'];
 
 					$h .= '<tr>';
-						$h .= '<td class="util-list-subject">';
-							$h .= CustomerUi::link($eItem['customer']);
-						$h .= '</td>';
-						$h .= $line($eItem, $eItemBefore);
+						$h .= $line(CustomerUi::link($eCustomer), $eItem, $ccItemCustomer[$yearCompare][$eCustomer['id']] ?? new Item());
+						$h .= \main\DesignUi::getCompareOpen(CustomerUi::url($eCustomer));
 					$h .= '</tr>';
 
 				}
 
-				if($ccItemType->notEmpty()) {
+				foreach(($ccItemType[$year] ?? new \Collection()) as $eItem) {
 
-					foreach(($ccItemType[$year] ?? new \Collection()) as $eItem) {
+					$name = match($eItem['type']) {
+						Customer::PRIVATE => s("Clients particuliers"),
+						Customer::PRO => s("Clients professionnels")
+					};
 
-						$eItemBefore = $ccItemType[$year - 1][$eItem['type']] ?? new Item();
-
-						$h .= '<tr class="color-'.$eItem['type'].'" style="'.($eItem['type'] === Customer::PRIVATE ? 'border-top: 0.25rem solid var(--primary)' : '').'">';
-							$h .= '<td class="util-list-subject">';
-								$h .= match($eItem['type']) {
-									Customer::PRIVATE => s("Clients particuliers"),
-									Customer::PRO => s("Clients professionnels")
-								};
-							$h .= '</td>';
-							$h .= $line($eItem, $eItemBefore);
-						$h .= '</tr>';
-
-					}
+					$h .= '<tr class="color-'.$eItem['type'].'" style="'.($eItem['type'] === Customer::PRIVATE ? 'border-top: 0.25rem solid var(--primary)' : '').'">';
+						$h .= $line('<span class="color-'.$eItem['type'].'">'.$name.'</span>', $eItem, $ccItemType[$yearCompare][$eItem['type']] ?? new Item());
+					$h .= '</tr>';
 
 				}
 
@@ -798,158 +942,67 @@ class AnalyzeUi {
 
 	}
 
-	protected function getBestCustomersByPlantTable(\plant\Plant $ePlant, \Collection $ccItemCustomer, \Collection $ccItemType, int $year, ?int $limit = NULL): string {
-
-		$turnover = $ccItemCustomer[$year]->sum('turnover');
-		$turnoverBefore = $ccItemCustomer->offsetExists($year - 1) ? $ccItemCustomer[$year - 1]->sum('turnover') : 0;
-
-		$line = function($eItem, $eItemBefore) use($ePlant, $turnover, $turnoverBefore) {
-
-			$h = '<td class="text-end">';
-				$h .= \util\TextUi::money($eItem['turnover'], precision: 0);
-			$h .= '</td>';
-			$h .= '<td>';
-				$h .= '<div class="util-annotation">';
-					$h .= ($turnover > 0 ? \util\TextUi::pc($eItem['turnover'] / $turnover * 100) : '');
-				$h .= '</div>';
-			$h .= '</td>';
-
-			if($eItemBefore->notEmpty()) {
-				$h .= '<td class="text-end">';
-					$h .= \util\TextUi::money($eItemBefore['turnover'], precision: 0);
-				$h .= '</td>';
-				$h .= '<td class="util-annotation">';
-					$h .= ($turnoverBefore > 0 ? \util\TextUi::pc($eItemBefore['turnover'] / $turnoverBefore * 100) : '');
-				$h .= '</td>';
-			} else {
-				$h .= '<td class="text-end">'.\util\TextUi::none().'</td>';
-				$h .= '<td></td>';
-			}
-
-			return $h;
-
-		};
-
-		$h = '<div class="util-overflow-xs stick-xs">';
-
-			$h .= '<table class="tr-even analyze-values">';
-
-				$h .= '<thead>';
-
-					$h .= '<tr>';
-						$h .= '<th rowspan="2">'.s("Client").'</th>';
-						$h .= '<th colspan="4" class="text-center">'.s("Ventes").'</th>';
-					$h .= '</tr>';
-
-					$h .= '<tr>';
-						$h .= '<th class="text-end">'.$year.'</th>';
-						$h .= '<th></th>';
-						$h .= '<th class="text-end">'.($year - 1).'</th>';
-						$h .= '<th></th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
-
-					$again = $limit;
-
-					foreach($ccItemCustomer[$year] as $eItem) {
-
-						if($again !== NULL and $again-- === 0) {
-							break;
-						}
-
-						$eItemBefore = $ccItemCustomer[$year - 1][$eItem['customer']['id']] ?? new Item();
-
-						$h .= '<tr>';
-							$h .= '<td>';
-								$h .= CustomerUi::link($eItem['customer']);
-							$h .= '</td>';
-							$h .= $line($eItem, $eItemBefore);
-						$h .= '</tr>';
-
-					}
-
-					if($ccItemType->notEmpty()) {
-
-						foreach($ccItemType[$year] as $eItem) {
-
-							$eItemBefore = $ccItemType[$year - 1][$eItem['type']] ?? new Item();
-
-							$h .= '<tr class="color-'.$eItem['type'].'" style="'.($eItem['type'] === Customer::PRIVATE ? 'border-top: 0.25rem solid var(--primary)' : '').'">';
-								$h .= '<td>';
-									$h .= match($eItem['type']) {
-										Customer::PRIVATE => s("Clients particuliers"),
-										Customer::PRO => s("Clients professionnels")
-									};
-								$h .= '</td>';
-								$h .= $line($eItem, $eItemBefore);
-							$h .= '</tr>';
-
-						}
-
-					}
-
-				$h .= '</tbody>';
-			$h .= '</table>';
-
-		$h .= '</div>';
-
-		if($limit !== NULL and $ccItemCustomer[$year]->count() > $limit) {
-			// Un seul enfant pour la grille : la note reste sous son tableau, et ne tombe pas sous le camembert au téléphone
-			$h = '<div>'.$h.'<p class="util-annotation">'.p("+ {value} autre client", "+ {value} autres clients", $ccItemCustomer[$year]->count() - $limit).'</p></div>';
-		}
-
-		return $h;
-
-	}
-
-	protected function getBestProductsByPlantTable(\plant\Plant $ePlant, \Collection $cItemTurnover, int $year): string {
+	protected function getBestProductsByPlantTable(\Collection $cItemTurnover, \Collection $cItemTurnoverCompare, int $year, int $yearCompare): string {
 
 		$turnover = $cItemTurnover->sum('turnover');
+		$hasCompare = $cItemTurnoverCompare->notEmpty();
 
-		$h = '<div class="util-overflow-xs stick-xs">';
+		$h = '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($hasCompare ? ' util-table-compare-years' : '').' util-table-compare-open util-table-stack-bands">';
 
-			$h .= '<table class="tr-even analyze-values">';
+			$h .= '<thead>';
 
-				$h .= '<thead>';
+				$h .= $this->getBlockHead(s("Ventes par produit"), $year, $hasCompare ? $yearCompare : NULL, $this->getCardVolume($year, $hasCompare));
+
+				$h .= '<tr>';
+					$h .= '<th rowspan="2">'.s("Produit").'</th>';
+					$h .= '<th class="text-end">'.s("Volume").'</th>';
+					$h .= '<th class="text-end">'.s("Ventes").'</th>';
+					$h .= '<th></th>';
+					$h .= '<th class="text-end">'.s("Prix").'</th>';
+				$h .= '</tr>';
+
+			$h .= '</thead>';
+			$h .= '<tbody>';
+
+				foreach($cItemTurnover as $key => $eItem) {
 
 					$h .= '<tr>';
-						$h .= '<th rowspan="2">'.s("Produit").'</th>';
-						$h .= '<th class="text-end">'.s("Volume").'</th>';
-						$h .= '<th class="text-end">'.s("Ventes").'</th>';
-						$h .= '<th></th>';
-						$h .= '<th class="text-end">'.s("Prix").'</th>';
+						$h .= '<td>'.$this->getBestProductName($eItem['product'], $this->getSalesDetail(new \Collection([$eItem]))).'</td>';
+						$h .= '<td class="text-end util-table-stack-table-only">';
+							$h .= \product\UnitUi::getValue(round($eItem['quantity']), $eItem['unit'], short: TRUE);
+						$h .= '</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">';
+							$h .= \util\TextUi::money($eItem['turnover'], precision: 0);
+						$h .= '</td>';
+						$h .= '<td class="util-annotation util-table-stack-table-only">';
+							$h .= ($turnover > 0 ? \util\TextUi::pc($eItem['turnover'] / $turnover * 100) : '');
+						$h .= '</td>';
+						$h .= '<td class="text-end util-table-stack-table-only">';
+							$h .= ($eItem['average'] !== NULL) ? \util\TextUi::money($eItem['average'], precision: 2) : \util\TextUi::none();
+						$h .= '</td>';
+						if($hasCompare) {
+							$h .= $this->getCardBefore($eItem['turnover'], $cItemTurnoverCompare->offsetExists($key) ? $cItemTurnoverCompare[$key]['turnover'] : NULL);
+						}
+						$h .= \main\DesignUi::getCompareOpen(\product\ProductUi::url($eItem['product']));
 					$h .= '</tr>';
 
-				$h .= '</thead>';
-				$h .= '<tbody>';
+				}
 
-					foreach($cItemTurnover as $eItem) {
+			$h .= '</tbody>';
 
-						$h .= '<tr>';
-							$h .= '<td>';
-								$h .= \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eItem['product'], '2rem'), '<span>'.\product\ProductUi::link($eItem['product']).'</span>');
-							$h .= '</td>';
-							$h .= '<td class="text-end">';
-								$h .= \product\UnitUi::getValue(round($eItem['quantity']), $eItem['unit'], short: TRUE);
-							$h .= '</td>';
-							$h .= '<td class="text-end">';
-								$h .= \util\TextUi::money($eItem['turnover'], precision: 0);
-							$h .= '</td>';
-							$h .= '<td class="util-annotation">';
-								$h .= ($turnover > 0 ? \util\TextUi::pc($eItem['turnover'] / $turnover * 100) : '');
-							$h .= '</td>';
-							$h .= '<td class="text-end">';
-								$h .= ($eItem['quantity'] > 0) ? \util\TextUi::money($eItem['turnover'] / $eItem['quantity'], precision: 2) : \util\TextUi::none();
-							$h .= '</td>';
-						$h .= '</tr>';
+			$stopped = '';
 
-					}
+			foreach($cItemTurnoverCompare as $key => $eItemCompare) {
+				if($cItemTurnover->offsetExists($key) === FALSE) {
+					$stopped .= $this->getCardStopped($this->getBestProductName($eItemCompare['product']), $eItemCompare['turnover'], \product\ProductUi::url($eItemCompare['product']));
+				}
+			}
 
-				$h .= '</tbody>';
-			$h .= '</table>';
+			if($stopped !== '') {
+				$h .= '<tbody class="util-table-stack-card-only">'.$stopped.'</tbody>';
+			}
 
-		$h .= '</div>';
+		$h .= '</table>';
 
 		return $h;
 
@@ -1084,11 +1137,11 @@ class AnalyzeUi {
 			$actions .= ' <div class="dropdown-list">';
 				foreach($years as $selectedYear => $sales) {
 					if($year !== $selectedYear) {
-						$actions .= '<a href="'.\structure\StructureUi::urlAnalyzeSelling($eStructure, $year, \structure\Member::ITEM).'/compare/'.$selectedYear.LIME_REQUEST_ARGS.'" class="dropdown-item">'.s("avec {value}", $selectedYear).'</a>';
+						$actions .= '<a '.attr('href', \structure\StructureUi::urlAnalyzeSelling($eStructure, $year, \structure\Member::ITEM).'/compare/'.$selectedYear.LIME_REQUEST_ARGS).' class="dropdown-item'.($selectedYear === $yearCompare ? ' selected' : '').'">'.s("avec {value}", $selectedYear).'</a>';
 					}
 				}
 				if($cItemProductCompare->notEmpty()) {
-					$actions .= '<a href="'.\structure\StructureUi::urlAnalyzeSelling($eStructure, $year, \structure\Member::ITEM).LIME_REQUEST_ARGS.'" class="dropdown-item">'.s("ne plus comparer").'</a>';
+					$actions .= '<a '.attr('href', \structure\StructureUi::urlAnalyzeSelling($eStructure, $year, \structure\Member::ITEM).LIME_REQUEST_ARGS).' class="dropdown-item">'.s("ne plus comparer").'</a>';
 				}
 			$actions .= '</div>';
 		}
@@ -1145,13 +1198,13 @@ class AnalyzeUi {
 					if($cItemProduct->empty()) {
 						$h .= \main\DesignUi::getBlockEmpty(s("Aucune vente de produit n'a été enregistrée pour cette année"));
 					} else {
-						$h .= $this->getBestProductsTable($cItemProduct, $year, cItemProductCompare: $cItemProductCompare, yearCompare: $yearCompare);
+						$h .= $this->getBestProductsTable($cItemProduct, $year, cItemProductCompare: $cItemProductCompare, yearCompare: $yearCompare, search: clone $search, zoom: ($month === NULL and $week === NULL));
 					}
 				$h .= '</div>';
 
 				if($cPlant->notEmpty()) {
 					$h .= '<div class="tab-panel selected" data-tab="analyze-plant">';
-						$h .= $this->getBestPlantsTable($cPlant, $year, cPlantCompare: $cPlantCompare, yearCompare: $yearCompare);
+						$h .= $this->getBestPlantsTable($cPlant, $year, cPlantCompare: $cPlantCompare, yearCompare: $yearCompare, search: clone $search, zoom: ($month === NULL and $week === NULL));
 					$h .= '</div>';
 				}
 
@@ -1170,16 +1223,101 @@ class AnalyzeUi {
 	}
 
 	/**
+	 * Ce qu'un rang vend, sous son nom dans la carte du téléphone : « 712 kg à 9,80 € ». Un prix ne vaut que pour une unité :
+	 * au-delà, les volumes seuls, trois au plus. Une vente sans unité se compte en « u. », sans quoi son nombre se lirait nu
+	 * à côté des autres.
+	 */
+	private function getSalesDetail(\Collection $cItem, bool $exact = FALSE, bool $average = TRUE): string {
+
+		$volumes = [];
+
+		foreach($cItem as $eItem) {
+			if($eItem['quantity'] !== NULL) {
+				$volumes[] = \product\UnitUi::getValue($exact ? $eItem['quantity'] : round($eItem['quantity']), $eItem['unit']->empty() ? 'empty' : $eItem['unit'], short: TRUE);
+			}
+		}
+
+		if($volumes === []) {
+			return '';
+		}
+
+		if($cItem->count() === 1) {
+
+			$eItem = $cItem->first();
+
+			if($average and $eItem['average'] !== NULL) {
+				return s("{volume} à {price}", ['volume' => $volumes[0], 'price' => \util\TextUi::money(round($eItem['average'], 2))]);
+			}
+
+			return $volumes[0];
+
+		}
+
+		$more = count($volumes) - 3;
+
+		return implode(' · ', array_slice($volumes, 0, 3)).($more > 0 ? ' · '.p("{value} autre unité", "{value} autres unités", $more) : '');
+
+	}
+
+	/**
+	 * Les ventes de l'année comparée dans la carte, sous celles de l'année et précédées de leur écart. `$turnover` à NULL pour ce
+	 * qui ne s'est plus vendu, `$turnoverCompare` à NULL pour ce qui ne se vendait pas.
+	 */
+	private function getCardBefore(?float $turnover, ?float $turnoverCompare): string {
+
+		$h = '<td class="util-table-compare-before util-table-stack-card-only">';
+			if($turnoverCompare === NULL) {
+				$h .= \util\TextUi::none();
+			} else {
+				$h .= \main\DesignUi::getVariationPercent($turnover, $turnoverCompare).' '.\util\TextUi::money($turnoverCompare, precision: 0);
+			}
+		$h .= '</td>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Ce qui s'est vendu l'année comparée et plus l'année lue, en fin de liste au téléphone, sans quoi la comparaison tairait
+	 * une vente arrêtée.
+	 */
+	private function getCardStopped(string $name, float $turnoverCompare, ?string $url): string {
+
+		$h = '<tr>';
+			$h .= '<td>'.$name.'</td>';
+			$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.\util\TextUi::none().'</td>';
+			$h .= $this->getCardBefore(NULL, $turnoverCompare);
+			if($url !== NULL) {
+				$h .= \main\DesignUi::getCompareOpen($url);
+			}
+		$h .= '</tr>';
+
+		return $h;
+
+	}
+
+	private function getProductUrl(\product\Product $eProduct, int $year, \Search $search, ?int $yearCompare = NULL): string {
+		return '/selling/product:analyze?id='.$eProduct['id'].'&year='.$year.'&type='.$search->get('type').($yearCompare === NULL ? '' : '&compare='.$yearCompare);
+	}
+
+	private function getPlantUrl(\plant\Plant $ePlant, int $year, \Search $search, ?int $yearCompare = NULL): string {
+		return '/selling/plant:analyze?structure='.\structure\Structure::getConnected()['id'].'&id='.$ePlant['id'].'&year='.$year.'&type='.$search->get('type').($yearCompare === NULL ? '' : '&compare='.$yearCompare);
+	}
+
+	/**
 	 * Les valeurs d'une ligne du tableau des meilleures ventes. Une analyse arrondit le chiffre d'affaires à l'euro et la
 	 * quantité à l'unité, `exact` les écrit au centime et à la décimale près : sur un seul marché, une consigne à
 	 * -0,60 € ou 0,755 kg de tomates se lisent tels quels.
 	 */
-	private function getProductValues(Item $eItem, bool $compare, float $totalTurnover, \Collection $cItemProductMonthly, ?string $monthly, array $hide, bool $exact, string $class = '', ?int $year = NULL): string {
+	private function getProductValues(Item $eItem, bool $compare, float $totalTurnover, \Collection $cItemProductMonthly, ?string $monthly, array $hide, bool $exact, bool $before = FALSE, ?int $year = NULL): string {
+
+		// La carte du téléphone ne garde de ces colonnes que les ventes de l'année
+		$class = 'util-table-stack-table-only'.($before ? ' color-muted' : '');
 
 		if($eItem->empty()) {
 			$h = '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
 			$h .= '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
-			$h .= '<td class="pl-0"></td>';
+			$h .= '<td class="pl-0 '.$class.'"></td>';
 			$h .= '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
 			return $h;
 		}
@@ -1191,7 +1329,7 @@ class AnalyzeUi {
 		$h = '';
 
 		if($monthly === NULL or $monthly === 'turnover') {
-			$h .= '<td class="text-end '.$class.'">';
+			$h .= '<td class="text-end '.($before ? $class : 'util-table-stack-action util-table-stack-action-text').'">';
 				$h .= $turnover($eItem);
 			$h .= '</td>';
 			if($compare === FALSE) {
@@ -1242,9 +1380,9 @@ class AnalyzeUi {
 					// Un mois sans valeur centre son tiret comme l'en-tête de son mois : en fin de cellule, le tiret se lirait comme le
 					// signe du nombre suivant. $monthly nomme la propriété que la cellule affiche
 					if($eItemMonthly->empty() or $eItemMonthly[$monthly] === NULL) {
-						$h .= '<td class="text-center analyze-month-value">'.$this->getMonthNone($year, $month).'</td>';
+						$h .= '<td class="text-center analyze-month-value '.$class.'">'.$this->getMonthNone($year, $month).'</td>';
 					} else {
-						$h .= '<td class="text-end analyze-month-value">';
+						$h .= '<td class="text-end analyze-month-value '.$class.'">';
 							$h .= match($monthly) {
 								'turnover' => $turnover($eItemMonthly),
 								'quantity' => $quantity($eItemMonthly),
@@ -1256,8 +1394,13 @@ class AnalyzeUi {
 				}
 
 			} else {
-				$h .= '<td class="text-end analyze-month-value analyze-empty" colspan="12"></td>';
+				$h .= '<td class="text-end analyze-month-value analyze-empty '.$class.'" colspan="12"></td>';
 
+			}
+
+			// Les mois du bureau portent une autre mesure, la carte garde les ventes
+			if($monthly !== 'turnover') {
+				$h .= '<td class="util-table-stack-action util-table-stack-action-text util-table-stack-card-only">'.$turnover($eItem).'</td>';
 			}
 
 		}
@@ -1266,17 +1409,24 @@ class AnalyzeUi {
 
 	}
 
-	private function getBestProductRow(Item $eItem, string $key, string $role, bool $compare, float $totalTurnover, \Collection $cItemProductMonthly, ?string $monthly, array $hide, \Collection $cItemProductCompare, ?int $year, \Search $search, bool $zoom, ?\Closure $moreTd, bool $exact, ?string $variantsQuery = NULL): string {
+	private function getBestProductRow(Item $eItem, string $key, string $role, bool $compare, float $totalTurnover, \Collection $cItemProductMonthly, ?string $monthly, array $hide, \Collection $cItemProductCompare, ?int $year, \Search $search, bool $zoom, ?\Closure $moreTd, ?\Closure $moreCard, bool $exact, ?int $yearCompare = NULL, ?string $variantsQuery = NULL): string {
 
 		$eProduct = $eItem['product'];
+
+		[$detailMore, $beforeMore] = ($moreCard === NULL) ? ['', ''] : $moreCard($eItem);
+
+		$detail = implode(' · ', array_filter([
+			$this->getSalesDetail(new \Collection([$eItem]), $exact, in_array('average', $hide) === FALSE),
+			$detailMore
+		], fn($part) => $part !== ''));
 
 		$h = '<tr'.($role === self::ROW_VARIANT ? ' class="tr-sub"' : '').'>';
 
 			$h .= '<td>';
 				$h .= match($role) {
-					self::ROW_PRODUCT => $this->getBestProductName($eProduct),
-					self::ROW_FAMILY => $this->getBestProductName($eProduct, $variantsQuery === NULL ? '' : $this->getBestProductVariantsToggle($eProduct, $eItem['unit'], $key, $variantsQuery)),
-					self::ROW_VARIANT => $this->getBestProductName($eProduct, muted: TRUE)
+					self::ROW_PRODUCT => $this->getBestProductName($eProduct, $detail, open: $zoom),
+					self::ROW_FAMILY => $this->getBestProductName($eProduct, $detail, $variantsQuery === NULL ? '' : $this->getBestProductVariantsToggle($eProduct, $eItem['unit'], $key, $variantsQuery), open: $zoom),
+					self::ROW_VARIANT => $this->getBestProductName($eProduct, $detail, muted: TRUE, open: $zoom)
 				};
 			$h .= '</td>';
 
@@ -1287,15 +1437,25 @@ class AnalyzeUi {
 			}
 
 			if($compare) {
-				$h .= $this->getProductValues($cItemProductCompare[$key] ?? new Item(), $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $exact, 'color-muted', $year);
+				$eItemCompare = $cItemProductCompare[$key] ?? new Item();
+				$h .= $this->getProductValues($eItemCompare, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $exact, TRUE, $year);
+				$h .= $this->getCardBefore($eItem['turnover'], $eItemCompare->empty() ? NULL : $eItemCompare['turnover']);
 			} else if($zoom) {
-				$h .= '<td class="td-min-content">';
+				$h .= '<td class="td-min-content util-table-stack-table-only">';
 					if($eProduct['id'] !== NULL) {
-						$h .= '<a href="/selling/product:analyze?id='.$eProduct['id'].'&year='.$year.'&type='.$search->get('type').'" class="btn btn-only-icon btn-outline-primary">';
+						$h .= '<a '.attr('href', $this->getProductUrl($eProduct, $year, $search)).' class="btn btn-only-icon btn-outline-primary">';
 							$h .= \Asset::icon('search');
 						$h .= '</a>';
 					}
 				$h .= '</td>';
+			}
+
+			if($beforeMore !== '') {
+				$h .= '<td class="util-table-compare-before util-table-stack-card-only">'.$beforeMore.'</td>';
+			}
+
+			if($zoom and $eProduct['id'] !== NULL) {
+				$h .= \main\DesignUi::getCompareOpen($this->getProductUrl($eProduct, $year, $search, $compare ? $yearCompare : NULL));
 			}
 
 		$h .= '</tr>';
@@ -1305,21 +1465,22 @@ class AnalyzeUi {
 	}
 
 	/**
-	 * Le nom d'un produit dans les tableaux de l'analyse, précédé de sa vignette quand le produit a sa fiche. `$after`
-	 * arrive rendu et suit le nom, dans le texte de la vignette : le bouton des variantes d'une famille. `$muted` grise
-	 * le texte d'une variante et laisse la vignette en enfant direct de la cellule, où la règle `td > .util-vignette`
-	 * l'aligne sur la ligne de base des chiffres.
+	 * Le nom d'un produit dans les tableaux de l'analyse, précédé de sa vignette quand le produit a sa fiche. `$detail`, la
+	 * seconde ligne de la carte, et `$after` arrivent rendus et suivent le nom, dans le texte de la vignette : `$after` est le
+	 * bouton des variantes d'une famille. `$muted` grise le texte d'une variante et laisse la vignette en enfant direct de la
+	 * cellule, où la règle `td > .util-vignette` l'aligne sur la ligne de base des chiffres. `$open` quand le rang s'ouvre au
+	 * téléphone, où le nom n'est plus un second lien.
 	 */
-	private function getBestProductName(\product\Product $eProduct, string $after = '', bool $muted = FALSE): string {
-
-		$after = ($after === '') ? '' : ' '.$after;
+	private function getBestProductName(\product\Product $eProduct, string $detail = '', string $after = '', bool $muted = FALSE, bool $open = TRUE): string {
 
 		if($eProduct['id'] === NULL) {
-			$name = encode($eProduct['name']).$after;
+			$name = \main\DesignUi::getCompareSubject(encode($eProduct['name']), $detail, $after);
 			return $muted ? '<span class="color-muted">'.$name.'</span>' : $name;
 		}
 
-		return \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eProduct, '2rem'), '<span'.($muted ? ' class="color-muted"' : '').'>'.\product\ProductUi::link($eProduct).$after.'</span>');
+		$link = $open ? '<a href="'.\product\ProductUi::url($eProduct).'" class="util-table-row-name">'.encode($eProduct->getName()).'</a>' : \product\ProductUi::link($eProduct);
+
+		return \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eProduct, '2rem'), '<span'.($muted ? ' class="color-muted"' : '').'>'.\main\DesignUi::getCompareSubject($link, $detail, $after).'</span>');
 
 	}
 
@@ -1332,13 +1493,13 @@ class AnalyzeUi {
 		$ajax = \util\HttpUi::setArgument($variantsQuery, 'product', $eProduct['id'], FALSE);
 		$ajax = \util\HttpUi::setArgument($ajax, 'unit', $eUnit->empty() ? 0 : $eUnit['id'], FALSE);
 
-		$h = '<a class="btn btn-outline-primary btn-sm analyze-family-toggle analyze-family-expand" href="'.$url.'" data-ajax="'.$ajax.'" data-ajax-method="get">';
+		$h = '<a class="btn btn-outline-primary btn-sm util-table-compare-fold analyze-family-expand" '.attr('href', $url).' '.attr('data-ajax', $ajax).' data-ajax-method="get">';
 			$h .= $count.' '.\Asset::icon('chevron-down');
 		$h .= '</a>';
 
 		// Sans href : `return false` n'arrête que l'action par défaut, pas la propagation, et le
 		// délégué de navigation ajax suivrait le lien — un repli local rechargerait tout l'écran.
-		$h .= '<a class="btn btn-outline-primary btn-sm analyze-family-toggle analyze-family-collapse" onclick="SellingAnalyzeVariant.collapseFamily(this)">';
+		$h .= '<a class="btn btn-outline-primary btn-sm util-table-compare-fold analyze-family-collapse" onclick="SellingAnalyzeVariant.collapseFamily(this)">';
 			$h .= $count.' '.\Asset::icon('chevron-up');
 		$h .= '</a>';
 
@@ -1346,19 +1507,24 @@ class AnalyzeUi {
 
 	}
 
-	public function getBestProductVariants(\Collection $cItemVariant, bool $compare, float $totalTurnover, \Collection $cItemProductMonthly, ?string $monthly, array $hide, \Collection $cItemProductCompare, ?int $year, \Search $search, bool $zoom, ?\Closure $moreTd = NULL, bool $exact = FALSE): string {
+	public function getBestProductVariants(\Collection $cItemVariant, bool $compare, float $totalTurnover, \Collection $cItemProductMonthly, ?string $monthly, array $hide, \Collection $cItemProductCompare, ?int $year, \Search $search, bool $zoom, ?\Closure $moreTd = NULL, ?\Closure $moreCard = NULL, bool $exact = FALSE): string {
 
 		$h = '';
 
 		foreach($cItemVariant as $key => $eItem) {
-			$h .= $this->getBestProductRow($eItem, $key, self::ROW_VARIANT, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $exact);
+			$h .= $this->getBestProductRow($eItem, $key, self::ROW_VARIANT, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $moreCard, $exact);
 		}
 
 		return $h;
 
 	}
 
-	public function getBestProductsTable(\Collection $cItemProduct, ?int $year = NULL, \Collection $cItemProductMonthly = new \Collection(), ?string $monthly = NULL, \Collection $cItemProductCompare = new \Collection(), ?int $yearCompare = NULL, ?int $limit = NULL, ?\Search $search = NULL, bool $zoom = TRUE, bool $expand = TRUE, array $hide = [], ?string $moreTh = NULL, ?\Closure $moreTd = NULL, \Collection $ccItemProductVariant = new \Collection(), ?int $month = NULL, ?string $week = NULL, ?string $variantsUrl = NULL, bool $exact = FALSE): string {
+	/**
+	 * `$moreTh` et `$moreTd` ajoutent des colonnes au bureau. Au téléphone, `$moreCard` rend ce qu'un rang en garde, sa part de la
+	 * seconde ligne et ce qui se lit sous le montant, et `$moreCardTh` nomme les deux dans la tête, où `$title` prend la place de
+	 * « Produit » quand la liste est le bloc d'une fiche.
+	 */
+	public function getBestProductsTable(\Collection $cItemProduct, ?int $year = NULL, \Collection $cItemProductMonthly = new \Collection(), ?string $monthly = NULL, \Collection $cItemProductCompare = new \Collection(), ?int $yearCompare = NULL, ?int $limit = NULL, ?\Search $search = NULL, bool $zoom = TRUE, bool $expand = TRUE, array $hide = [], ?string $moreTh = NULL, ?\Closure $moreTd = NULL, array $moreCardTh = [], ?\Closure $moreCard = NULL, ?string $title = NULL, \Collection $ccItemProductVariant = new \Collection(), ?int $month = NULL, ?string $week = NULL, ?string $variantsUrl = NULL, bool $exact = FALSE): string {
 
 		$search ??= new \Search()->sort(GET('sort'));
 		$search->validateSort(['product', 'average', 'turnover', 'quantity'], 'turnover-');
@@ -1381,7 +1547,7 @@ class AnalyzeUi {
 			'total' => $totalTurnover
 		], fn($value) => ($value !== NULL and $value !== '')));
 
-		$h = '<div class="'.($monthly ? 'util-overflow-lg' : 'util-overflow-xs').' stick-xs">';
+		$h = $monthly ? '<div class="util-overflow-lg">' : '<div>';
 
 			$monthlyClass = match($monthly) {
 				'turnover' => 'analyze-month-table-5',
@@ -1390,9 +1556,16 @@ class AnalyzeUi {
 				NULL => '',
 			};
 
-			$h .= '<table class="analyze-values analyze-family-table '.$monthlyClass.'">';
+			$h .= '<table class="analyze-values tbody-even util-table-stack util-list-cards util-table-compare'.($compare ? ' util-table-compare-years' : '').($zoom ? ' util-table-compare-open' : '').' util-table-stack-bands '.$monthlyClass.'">';
 
 				$h.= '<thead>';
+
+					$h .= \main\DesignUi::getCompareHead(
+						$title === NULL ? s("Produit") : '<h3>'.$title.'</h3>',
+						$compare ? s("Ventes {value}", $year) : s("Ventes"),
+						implode(', ', [$this->getCardVolume($year, $compare, hasPrice: in_array('average', $hide) === FALSE), ...array_slice($moreCardTh, 0, 1)]),
+						$compare ? (string)$yearCompare : ($moreCardTh[1] ?? '')
+					);
 
 					if($compare === FALSE) {
 
@@ -1474,22 +1647,18 @@ class AnalyzeUi {
 
 				$again = $limit;
 
-				$row = 0;
-
 				foreach($cItemProduct as $key => $eItem) {
 
 					if($again !== NULL and $again-- === 0) {
 						break;
 					}
 
-					$parity = (($row++ % 2) === 0) ? 'analyze-row-odd' : 'analyze-row-even';
-
 					$eProduct = $eItem['product'];
 
 					if($eProduct['id'] === NULL or $eProduct['variants'] === 0) {
 
-						$h .= '<tbody class="'.$parity.'">';
-							$h .= $this->getBestProductRow($eItem, $key, self::ROW_PRODUCT, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $exact);
+						$h .= '<tbody>';
+							$h .= $this->getBestProductRow($eItem, $key, self::ROW_PRODUCT, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $moreCard, $exact, $yearCompare);
 						$h .= '</tbody>';
 
 						continue;
@@ -1498,14 +1667,30 @@ class AnalyzeUi {
 
 					$cItemVariant = $ccItemProductVariant[$key] ?? new \Collection();
 
-					$h .= '<tbody id="analyze-family-'.$key.'" class="analyze-family tbody-group '.$parity.($cItemVariant->notEmpty() ? ' analyze-family-open' : '').'">';
-						$h .= $this->getBestProductRow($eItem, $key, self::ROW_FAMILY, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $exact, $variantsQuery);
+					$h .= '<tbody id="analyze-family-'.$key.'" class="analyze-family tbody-group'.($cItemVariant->notEmpty() ? ' analyze-family-open' : '').'">';
+						$h .= $this->getBestProductRow($eItem, $key, self::ROW_FAMILY, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $moreCard, $exact, $yearCompare, $variantsQuery);
 					$h .= '</tbody>';
 
-					$h .= '<tbody id="analyze-family-'.$key.'-variants" class="analyze-family-variants tbody-group-sub '.$parity.'">';
-						$h .= $this->getBestProductVariants($cItemVariant, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $exact);
+					$h .= '<tbody id="analyze-family-'.$key.'-variants" class="tbody-group-sub">';
+						$h .= $this->getBestProductVariants($cItemVariant, $compare, $totalTurnover, $cItemProductMonthly, $monthly, $hide, $cItemProductCompare, $year, $search, $zoom, $moreTd, $moreCard, $exact);
 					$h .= '</tbody>';
 
+				}
+
+				$stopped = '';
+
+				foreach($cItemProductCompare as $key => $eItemCompare) {
+					if($cItemProduct->offsetExists($key) === FALSE) {
+						$stopped .= $this->getCardStopped(
+							$this->getBestProductName($eItemCompare['product'], open: $zoom),
+							$eItemCompare['turnover'],
+							($zoom and $eItemCompare['product']['id'] !== NULL) ? $this->getProductUrl($eItemCompare['product'], $yearCompare, $search) : NULL
+						);
+					}
+				}
+
+				if($stopped !== '') {
+					$h .= '<tbody class="util-table-stack-card-only">'.$stopped.'</tbody>';
 				}
 
 			$h .= '</table>';
@@ -1607,7 +1792,7 @@ class AnalyzeUi {
 		$compare = $cPlantCompare->notEmpty();
 		$globalTurnover = $cPlant->sum('turnover');
 
-		$h = '<div class="'.($monthly ? 'util-overflow-lg' : 'util-overflow-xs').' stick-xs">';
+		$h = $monthly ? '<div class="util-overflow-lg">' : '<div>';
 
 			$monthlyClass = match($monthly) {
 				'turnover' => 'analyze-month-table-5',
@@ -1616,9 +1801,16 @@ class AnalyzeUi {
 				NULL => '',
 			};
 
-			$h .= '<table class="tr-even analyze-values '.$monthlyClass.'">';
+			$h .= '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($compare ? ' util-table-compare-years' : '').($zoom ? ' util-table-compare-open' : '').' util-table-stack-bands '.$monthlyClass.'">';
 
 				$h .= '<thead>';
+
+					$h .= \main\DesignUi::getCompareHead(
+						s("Espèce"),
+						$compare ? s("Ventes {value}", $year) : s("Ventes"),
+						$this->getCardVolume($year, $compare, hasPrice: FALSE),
+						$compare ? (string)$yearCompare : ''
+					);
 
 					if($compare === FALSE) {
 
@@ -1682,12 +1874,15 @@ class AnalyzeUi {
 
 				$h .= '</thead>';
 
-				$displayItem = function(\plant\Plant $ePlant, \Collection $cItem, string $class = '') use($compare, $globalTurnover, $cccItemPlantMonthly, $monthly, $year) {
+				$displayItem = function(\plant\Plant $ePlant, \Collection $cItem, bool $before = FALSE) use($compare, $globalTurnover, $cccItemPlantMonthly, $monthly, $year) {
+
+					// La carte du téléphone ne garde de ces colonnes que les ventes de l'année
+					$class = 'util-table-stack-table-only'.($before ? ' color-muted' : '');
 
 					if($cItem->empty()) {
 						$h = '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
 						$h .= '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
-						$h .= '<td class="pl-0"></td>';
+						$h .= '<td class="pl-0 '.$class.'"></td>';
 						$h .= '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
 						return $h;
 					}
@@ -1701,7 +1896,7 @@ class AnalyzeUi {
 					$h = '';
 
 					if($monthly === NULL or $monthly === 'turnover') {
-						$h .= '<td class="text-end '.$class.'">';
+						$h .= '<td class="text-end '.($before ? $class : 'util-table-stack-action util-table-stack-action-text').'">';
 							$h .= $turnover($itemTurnover);
 						$h .= '</td>';
 						if($compare === FALSE) {
@@ -1724,7 +1919,7 @@ class AnalyzeUi {
 
 							// Un mois sans valeur centre son tiret comme l'en-tête de son mois : en fin de cellule, le tiret se lirait comme le
 							// signe du nombre suivant
-							$h .= '<td class="'.($cItemMonthly->empty() ? 'text-center' : 'text-end').' analyze-month-value">';
+							$h .= '<td class="'.($cItemMonthly->empty() ? 'text-center' : 'text-end').' analyze-month-value '.$class.'">';
 
 								if($cItemMonthly->empty()) {
 									$h .= $this->getMonthNone($year, $month);
@@ -1770,33 +1965,48 @@ class AnalyzeUi {
 
 						}
 
+						// Les mois du bureau portent une autre mesure, la carte garde les ventes
+						if($monthly !== 'turnover') {
+							$h .= '<td class="util-table-stack-action util-table-stack-action-text util-table-stack-card-only">'.$turnover($itemTurnover).'</td>';
+						}
+
 					}
 
 					return $h;
 
 				};
 
+				$getName = fn(\plant\Plant $ePlant, string $detail = '') => \main\DesignUi::getVignette(
+					'span',
+					\plant\PlantUi::getVignette($ePlant, '2rem'),
+					'<span>'.\main\DesignUi::getCompareSubject($zoom ? '<a href="'.\plant\PlantUi::url($ePlant).'" class="util-table-row-name">'.encode($ePlant['name']).'</a>' : \plant\PlantUi::link($ePlant), $detail).'</span>'
+				);
+
 				$h .= '<tbody>';
 
 					foreach($cPlant as $key => $ePlant) {
 
 						$h .= '<tr>';
-							$h .= '<td>';
-								$h .= \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($ePlant, '2rem'), '<span>'.\plant\PlantUi::link($ePlant).'</span>');
-							$h .= '</td>';
+							$h .= '<td>'.$getName($ePlant, $this->getSalesDetail($ePlant['cItem'])).'</td>';
 
 							$h .= $displayItem($ePlant, $ePlant['cItem']);
 
 							if($compare) {
-								$h .= $displayItem($ePlant, $cPlantCompare[$key]['cItem'] ?? new \Collection(), 'color-muted');
+								$hasBefore = $cPlantCompare->offsetExists($key);
+								$h .= $displayItem($ePlant, $hasBefore ? $cPlantCompare[$key]['cItem'] : new \Collection(), TRUE);
+								$h .= $this->getCardBefore($ePlant['turnover'], $hasBefore ? $cPlantCompare[$key]['turnover'] : NULL);
 							} else {
-								$h .= '<td class="td-min-content">';
+								$h .= '<td class="td-min-content util-table-stack-table-only">';
 									if($zoom) {
-										$h .= '<a href="/selling/plant:analyze?structure='.\structure\Structure::getConnected()['id'].'&id='.$ePlant['id'].'&year='.$year.'&type='.$search->get('type').'" class="btn btn-only-icon btn-outline-primary">';
+										$h .= '<a '.attr('href', $this->getPlantUrl($ePlant, $year, $search)).' class="btn btn-only-icon btn-outline-primary">';
 											$h .= \Asset::icon('search');
 										$h .= '</a>';
 									}
 								$h .= '</td>';
+							}
+
+							if($zoom) {
+								$h .= \main\DesignUi::getCompareOpen($this->getPlantUrl($ePlant, $year, $search, $compare ? $yearCompare : NULL));
 							}
 
 						$h .= '</tr>';
@@ -1804,6 +2014,18 @@ class AnalyzeUi {
 					}
 
 				$h .= '</tbody>';
+
+				$stopped = '';
+
+				foreach($cPlantCompare as $key => $ePlantCompare) {
+					if($cPlant->offsetExists($key) === FALSE) {
+						$stopped .= $this->getCardStopped($getName($ePlantCompare), $ePlantCompare['turnover'], $zoom ? $this->getPlantUrl($ePlantCompare, $yearCompare, $search) : NULL);
+					}
+				}
+
+				if($stopped !== '') {
+					$h .= '<tbody class="util-table-stack-card-only">'.$stopped.'</tbody>';
+				}
 
 			$h .= '</table>';
 
@@ -1813,10 +2035,6 @@ class AnalyzeUi {
 
 	}
 
-	/**
-	 * Au téléphone, chaque catégorie est une carte : son nom sur la première rangée, puis ses ventes, leur part, le volume et
-	 * le prix sous leur nom. En comparaison, l'année comparée suit sous les mêmes noms, suivis de l'année.
-	 */
 	protected function getBestCategoriesTable(\Collection $cItemCategory, int $year, \Collection $cItemCategoryCompare = new \Collection(), ?int $yearCompare = NULL, ?\Search $search = NULL): string {
 
 		$search ??= new \Search()->sort(GET('sort'));
@@ -1831,9 +2049,10 @@ class AnalyzeUi {
 		$compare = ($yearCompare !== NULL);
 		$globalTurnover = $cItemCategory->sum('turnover');
 
-		$displayItem = function(\Collection $cItem, ?int $yearLabel, string $class = '') use($compare, $globalTurnover) {
+		$displayItem = function(\Collection $cItem, bool $before = FALSE) use($compare, $globalTurnover) {
 
-			$label = fn(string $name) => ' data-label="'.($yearLabel === NULL ? $name : s("{name} {year}", ['name' => $name, 'year' => $yearLabel])).'"';
+			// La carte du téléphone ne garde de ces colonnes que les ventes de l'année
+			$class = 'util-table-stack-table-only'.($before ? ' color-muted' : '');
 
 			$lines = function(\Closure $value) use($cItem) {
 				$h = '';
@@ -1846,23 +2065,23 @@ class AnalyzeUi {
 
 			$itemTurnover = $cItem->sum('turnover');
 
-			$h = '<td class="text-end '.$class.'"'.$label(s("Ventes")).'>';
+			$h = '<td class="text-end '.($before ? $class : 'util-table-stack-action util-table-stack-action-text').'">';
 				$h .= $cItem->empty() ? \util\TextUi::none() : \util\TextUi::money($itemTurnover, precision: 0);
 			$h .= '</td>';
 
 			if($compare === FALSE) {
-				$h .= '<td class="'.$class.'"'.$label(s("Part")).'>';
+				$h .= '<td class="'.$class.'">';
 					if($globalTurnover > 0) {
 						$h .= '<div class="util-annotation">'.\util\TextUi::pc($itemTurnover / $globalTurnover * 100, 0).'</div>';
 					}
 				$h .= '</td>';
 			}
 
-			$h .= '<td class="text-end '.$class.'"'.$label(s("Volume")).'>';
+			$h .= '<td class="text-end '.$class.'">';
 				$h .= $cItem->empty() ? \util\TextUi::none() : $lines(fn($eItem) => \util\TextUi::number(round($eItem['quantity']), 0).($eItem['unit']->notEmpty() ? ' '.\product\UnitUi::getSingular($eItem['unit'], short: TRUE) : ''));
 			$h .= '</td>';
 
-			$h .= '<td class="text-end '.$class.'"'.$label(s("Prix")).'>';
+			$h .= '<td class="text-end '.$class.'">';
 				$h .= $cItem->empty() ? \util\TextUi::none() : $lines(fn($eItem) => ($eItem['average'] !== NULL) ? \util\TextUi::money(round($eItem['average'], 2)) : \util\TextUi::none());
 			$h .= '</td>';
 
@@ -1870,9 +2089,25 @@ class AnalyzeUi {
 
 		};
 
-		$h = '<table class="analyze-values util-table-stack util-list-cards">';
+		$getName = function(\product\Category $eCategory, string $detail = ''): string {
+
+			if($eCategory->empty()) {
+				return \main\DesignUi::getCompareSubject('<i>'.s("Sans catégorie").'</i>', $detail);
+			}
+
+			return \main\DesignUi::getVignette('span', \product\CategoryUi::getVignette($eCategory, '2rem'), '<span>'.\main\DesignUi::getCompareSubject(encode($eCategory['name']), $detail).'</span>');
+
+		};
+
+		$h = '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($compare ? ' util-table-compare-years' : '').'">';
 
 			$h .= '<thead>';
+				$h .= \main\DesignUi::getCompareHead(
+					s("Catégorie"),
+					$compare ? s("Ventes {value}", $year) : s("Ventes"),
+					$this->getCardVolume($year, $compare, hasPrice: FALSE),
+					$compare ? (string)$yearCompare : ''
+				);
 				$h .= '<tr>';
 					$h .= '<th>'.$search->linkSort('category', s("Catégorie")).'</th>';
 					$h .= '<th class="text-end">'.$search->linkSort('turnover', $compare ? s("Ventes {value}", $year) : s("Ventes"), SORT_DESC).'</th>';
@@ -1893,21 +2128,15 @@ class AnalyzeUi {
 
 				foreach($cItemCategory as $key => $eItemCategory) {
 
-					$eCategory = $eItemCategory['category'];
-
 					$h .= '<tr>';
-						$h .= '<td class="util-list-subject">';
-							if($eCategory->empty()) {
-								$h .= '<i>'.s("Sans catégorie").'</i>';
-							} else {
-								$h .= \main\DesignUi::getVignette('span', \product\CategoryUi::getVignette($eCategory, '2rem'), '<span>'.encode($eCategory['name']).'</span>');
-							}
-						$h .= '</td>';
+						$h .= '<td>'.$getName($eItemCategory['category'], $this->getSalesDetail($eItemCategory['cItem'])).'</td>';
 
-						$h .= $displayItem($eItemCategory['cItem'], $compare ? $year : NULL);
+						$h .= $displayItem($eItemCategory['cItem']);
 
 						if($compare) {
-							$h .= $displayItem($cItemCategoryCompare[$key]['cItem'] ?? new \Collection(), $yearCompare, 'color-muted');
+							$hasBefore = $cItemCategoryCompare->offsetExists($key);
+							$h .= $displayItem($hasBefore ? $cItemCategoryCompare[$key]['cItem'] : new \Collection(), TRUE);
+							$h .= $this->getCardBefore($eItemCategory['turnover'], $hasBefore ? $cItemCategoryCompare[$key]['turnover'] : NULL);
 						}
 
 					$h .= '</tr>';
@@ -1915,6 +2144,18 @@ class AnalyzeUi {
 				}
 
 			$h .= '</tbody>';
+
+			$stopped = '';
+
+			foreach($cItemCategoryCompare as $key => $eItemCategoryCompare) {
+				if($cItemCategory->offsetExists($key) === FALSE) {
+					$stopped .= $this->getCardStopped($getName($eItemCategoryCompare['category']), $eItemCategoryCompare['turnover'], NULL);
+				}
+			}
+
+			if($stopped !== '') {
+				$h .= '<tbody class="util-table-stack-card-only">'.$stopped.'</tbody>';
+			}
 
 		$h .= '</table>';
 
@@ -1959,8 +2200,8 @@ class AnalyzeUi {
 		$h .= '</div>';
 
 		$h .= '<h3>'.s("Synthèse mensuelle").'</h3>';
-		$h .= '<div class="analyze-chart-table">';
-			$h .= $this->getPeriodMonthTable($cItemMonth, $e, year: $year);
+		$h .= '<div class="analyze-chart-table analyze-chart-table-lead">';
+			$h .= $this->getPeriodMonthTable($cItemMonth, $e, year: $year, cItemMonthCompare: $cItemMonthBefore, yearCompare: $year - 1);
 			if($cItemMonthBefore->notEmpty()) {
 				$h .= $this->getDoublePeriodMonthChart('turnover', $cItemMonth, $year, $cItemMonthBefore, $year - 1);
 			} else {
@@ -2009,7 +2250,7 @@ class AnalyzeUi {
 
 	}
 
-	public function getPlantSales(\structure\Structure $eStructure, \plant\Plant $e, bool $switchComposition, int $year, \Collection $cItemTurnover, \Collection $cItemYear, \Collection $cItemCustomer, \Collection $cItemType, \Collection $cItemMonth, \Collection $cItemMonthBefore, \Collection $cItemWeek, $cItemWeekBefore, \Search $search): \Panel {
+	public function getPlantSales(\structure\Structure $eStructure, \plant\Plant $e, bool $switchComposition, int $year, int $yearCompare, \Collection $cItemTurnover, \Collection $cItemTurnoverCompare, \Collection $cItemVolume, \Collection $cItemVolumeCompare, \Collection $cItemYear, \Collection $cItemCustomer, \Collection $cItemType, \Collection $cItemMonth, \Collection $cItemMonthBefore, \Collection $cItemWeek, $cItemWeekBefore, \Search $search): \Panel {
 
 		$h = '';
 
@@ -2021,12 +2262,14 @@ class AnalyzeUi {
 
 			if($cItemCustomer->offsetExists($year)) {
 
+				$h .= $this->getVolumesTable($cItemVolume, $cItemVolumeCompare, $year, $yearCompare);
+
 				if($e['structure']->canPersonalData()) {
 
-					$h .= '<h3>'.s("Ventes par client").'</h3>';
+					$h .= $this->getBlockTitle(s("Ventes par client"));
 					$h .= '<div class="analyze-chart-table">';
 						$h .= $this->getBestCustomersPie($cItemCustomer, $year);
-						$h .= $this->getBestCustomersByPlantTable($e, $cItemCustomer, $search->isFiltered('type') ? new \Collection() : $cItemType, $year, 10);
+						$h .= $this->getBestCustomersByItemTable($cItemCustomer, $search->isFiltered('type') ? new \Collection() : $cItemType, $year, $yearCompare, limit: 10);
 					$h .= '</div>';
 
 					$h .= '<br/>';
@@ -2035,10 +2278,10 @@ class AnalyzeUi {
 
 				if($cItemTurnover->count() > 1) {
 
-					$h .= '<h3>'.s("Ventes par produit").'</h3>';
+					$h .= $this->getBlockTitle(s("Ventes par produit"));
 					$h .= '<div class="analyze-chart-table">';
 						$h .= $this->getBestProductsPie($cItemTurnover);
-						$h .= $this->getBestProductsByPlantTable($e, $cItemTurnover, $year);
+						$h .= $this->getBestProductsByPlantTable($cItemTurnover, $cItemTurnoverCompare, $year, $yearCompare);
 					$h .= '</div>';
 
 					$h .= '<br/>';
@@ -2046,10 +2289,10 @@ class AnalyzeUi {
 				}
 
 				$h .= '<h3>'.s("Synthèse mensuelle").'</h3>';
-				$h .= '<div class="analyze-chart-table">';
-					$h .= $this->getPeriodMonthTable($cItemMonth, $e, year: $year);
+				$h .= '<div class="analyze-chart-table analyze-chart-table-lead">';
+					$h .= $this->getPeriodMonthTable($cItemMonth, $e, year: $year, cItemMonthCompare: $cItemMonthBefore, yearCompare: $yearCompare);
 					if($cItemMonthBefore->notEmpty()) {
-						$h .= $this->getDoublePeriodMonthChart('turnover', $cItemMonth, $year, $cItemMonthBefore, $year - 1);
+						$h .= $this->getDoublePeriodMonthChart('turnover', $cItemMonth, $year, $cItemMonthBefore, $yearCompare);
 					} else {
 						$h .= $this->getPeriodMonthChart('turnover', $cItemMonth);
 					}
@@ -2059,7 +2302,7 @@ class AnalyzeUi {
 
 				$h .= '<h3>'.s("Synthèse hebdomadaire").'</h3>';
 				if($cItemMonthBefore->notEmpty()) {
-					$h .= $this->getDoublePeriodWeekChart('turnover', $cItemWeek, $year, $cItemWeekBefore, $year - 1);
+					$h .= $this->getDoublePeriodWeekChart('turnover', $cItemWeek, $year, $cItemWeekBefore, $yearCompare);
 				} else {
 					$h .= $this->getPeriodWeekChart('turnover', $cItemWeek);
 				}
@@ -2079,7 +2322,7 @@ class AnalyzeUi {
 		}
 
 		$title = s("{value} en {year}", ['value' => encode($e['name']), 'year' => $year]);
-		$product = '<h2 class="panel-title">'.\plant\PlantUi::getVignette($e, '3rem').' '.$title.'</h2>';
+		$product = \main\DesignUi::getVignette('h2', \plant\PlantUi::getVignette($e, '3rem'), '<span>'.$title.'</span>', 'panel-title');
 
 		$gestures = '<div>';
 			$gestures .= '<a '.attr('onclick', 'Lime.Search.toggle("#analyze-selling-search-'.LIME_TIME.'")').' class="btn btn-outline-primary">';
@@ -2091,7 +2334,7 @@ class AnalyzeUi {
 			}
 		$gestures .= '</div>';
 
-		$header = \main\DesignUi::getActionBar($product, $gestures);
+		$header = \main\DesignUi::getTitle(NULL, $product, $gestures, 'mb-0', nowrap: TRUE);
 
 		return new \Panel(
 			id: 'panel-plant-analyze',
@@ -2127,7 +2370,7 @@ class AnalyzeUi {
 
 	}
 
-	public function getProduct(\product\Product $e, bool $switchComposition, int $year, \Collection $cItemYear, \Collection $cItemUnit, \product\Unit $eUnitSelected, \Collection $ccItemCustomer, \Collection $cItemType, \Collection $cItemMonth, \Collection $cItemMonthBefore, \Collection $cItemWeek, \Collection $cItemWeekBefore, \Search $search = new \Search(), \Collection $cItemVariant = new \Collection()): \Panel {
+	public function getProduct(\product\Product $e, bool $switchComposition, int $year, int $yearCompare, \Collection $cItemVolume, \Collection $cItemVolumeCompare, \Collection $cItemYear, \Collection $cItemUnit, \product\Unit $eUnitSelected, \Collection $ccItemCustomer, \Collection $cItemType, \Collection $cItemMonth, \Collection $cItemMonthBefore, \Collection $cItemWeek, \Collection $cItemWeekBefore, \Search $search = new \Search(), \Collection $cItemVariant = new \Collection()): \Panel {
 
 		$h = '';
 
@@ -2158,7 +2401,7 @@ class AnalyzeUi {
 
 						$eUnit = $eItemUnit['unit'];
 
-						$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'unit', $eUnit->empty() ? '' : $eUnit['id']).'" class="tab-item '.($eUnit->is($eUnitSelected) ? 'selected' : '').'">';
+						$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'unit', $eUnit->empty() ? '' : $eUnit['id'])).' class="tab-item '.($eUnit->is($eUnitSelected) ? 'selected' : '').'">';
 							if($eUnit->empty()) {
 								$h .= s("Sans unité");
 							} else {
@@ -2173,14 +2416,16 @@ class AnalyzeUi {
 
 			if($ccItemCustomer->offsetExists($year)) {
 
+				$h .= $this->getVolumesTable($cItemVolume, $cItemVolumeCompare, $year, $yearCompare);
+
 				if($cItemVariant->notEmpty()) {
 
-					$h .= '<h3>'.s("Ventes par variante").'</h3>';
+					$h .= $this->getBlockTitle(s("Ventes par variante"));
 					$h .= '<div class="'.($cItemVariant->count() > 1 ? 'analyze-chart-table' : '').'">';
 						if($cItemVariant->count() > 1) {
 							$h .= $this->getBestProductsPie($cItemVariant);
 						}
-						$h .= $this->getBestProductsTable($cItemVariant, $year, search: new \Search()->sort('turnover-'), expand: FALSE, hide: ['average']);
+						$h .= $this->getBestProductsTable($cItemVariant, $year, search: new \Search()->sort('turnover-'), expand: FALSE, hide: ['average'], title: s("Ventes par variante"));
 					$h .= '</div>';
 
 					$h .= '<br/>';
@@ -2189,19 +2434,19 @@ class AnalyzeUi {
 
 				if($e['structure']->canPersonalData()) {
 
-					$h .= '<h3>'.s("Ventes par client").'</h3>';
+					$h .= $this->getBlockTitle(s("Ventes par client"));
 					$h .= '<div class="analyze-chart-table">';
 						$h .= $this->getBestCustomersPie($ccItemCustomer, $year);
-						$h .= $this->getBestCustomersByProductTable($e, $ccItemCustomer, $search->isFiltered('type') ? new \Collection() : $cItemType, $year, 10);
+						$h .= $this->getBestCustomersByItemTable($ccItemCustomer, $search->isFiltered('type') ? new \Collection() : $cItemType, $year, $yearCompare, hasVolume: TRUE, eUnit: $eUnitSelected, limit: 10);
 					$h .= '</div>';
 
 				}
 
 				$h .= '<h3>'.s("Synthèse mensuelle").'</h3>';
-				$h .= '<div class="analyze-chart-table">';
-					$h .= $this->getPeriodMonthTable($cItemMonth, $e, year: $year);
+				$h .= '<div class="analyze-chart-table analyze-chart-table-lead">';
+					$h .= $this->getPeriodMonthTable($cItemMonth, $e, year: $year, eUnit: $eUnitSelected, cItemMonthCompare: $cItemMonthBefore, yearCompare: $yearCompare);
 					if($cItemMonthBefore->notEmpty()) {
-						$h .= $this->getDoublePeriodMonthChart($e['structure']->getView('viewAnalyzeChart'), $cItemMonth, $year, $cItemMonthBefore, $year - 1, $e['structure']);
+						$h .= $this->getDoublePeriodMonthChart($e['structure']->getView('viewAnalyzeChart'), $cItemMonth, $year, $cItemMonthBefore, $yearCompare, $e['structure']);
 					} else {
 						$h .= $this->getPeriodMonthChart($e['structure']->getView('viewAnalyzeChart'), $cItemMonth, $e['structure']);
 					}
@@ -2211,7 +2456,7 @@ class AnalyzeUi {
 
 				$h .= '<h3>'.s("Synthèse hebdomadaire").'</h3>';
 				if($cItemMonthBefore->notEmpty()) {
-					$h .= $this->getDoublePeriodWeekChart($e['structure']->getView('viewAnalyzeChart'), $cItemWeek, $year, $cItemWeekBefore, $year - 1, $e['structure']);
+					$h .= $this->getDoublePeriodWeekChart($e['structure']->getView('viewAnalyzeChart'), $cItemWeek, $year, $cItemWeekBefore, $yearCompare, $e['structure']);
 				} else {
 					$h .= $this->getPeriodWeekChart($e['structure']->getView('viewAnalyzeChart'), $cItemWeek);
 				}
@@ -2231,12 +2476,11 @@ class AnalyzeUi {
 		}
 
 		$title = s("{value} en {year}", ['value' => encode($e['name']), 'year' => $year]);
-		$product = '<h2 class="panel-title">';
-			$product .= \product\ProductUi::getVignette($e, '3rem').' '.$title;
-			if($e['status'] === \product\Product::DELETED) {
-				$product .= ' <span class="badge badge-neutral">'.\Asset::icon('x-circle-fill').' '.s("Supprimé").'</span>';
-			}
-		$product .= '</h2>';
+		$name = $title;
+		if($e['status'] === \product\Product::DELETED) {
+			$name .= ' <span class="badge badge-neutral">'.\Asset::icon('x-circle-fill').' '.s("Supprimé").'</span>';
+		}
+		$product = \main\DesignUi::getVignette('h2', \product\ProductUi::getVignette($e, '3rem'), '<span>'.$name.'</span>', 'panel-title');
 
 		$gestures = '<div>';
 			$gestures .= '<a '.attr('onclick', 'Lime.Search.toggle("#analyze-selling-search-'.LIME_TIME.'")').' class="btn btn-outline-primary">';
@@ -2248,7 +2492,7 @@ class AnalyzeUi {
 			}
 		$gestures .= '</div>';
 
-		$header = \main\DesignUi::getActionBar($product, $gestures);
+		$header = \main\DesignUi::getTitle(NULL, $product, $gestures, 'mb-0', nowrap: TRUE);
 
 		return new \Panel(
 			id: 'panel-product-analyze',
@@ -2287,7 +2531,8 @@ class AnalyzeUi {
 	 * Le pied de la fiche d'un produit ou d'un client : le chiffre d'affaires de l'année en cours, ou de la dernière
 	 * vendue, suivi de sa part des ventes quand la fiche la donne, puis une barre pour chacune des cinq années de
 	 * getRecordFootYears(). Chaque année vendue mène à l'analyse de la fiche sur cette année, celle en avant en teinte
-	 * pleine.
+	 * pleine. Quand une seule de ces cinq années est vendue, il n'y a rien à comparer : le pied n'a pas de barres, et
+	 * son chiffre d'affaires mène à l'analyse.
 	 *
 	 * @param \Collection $cElement Les années vendues, de la plus récente à la plus ancienne, chacune avec year et turnover,
 	 * et share quand $share est vrai.
@@ -2321,11 +2566,13 @@ class AnalyzeUi {
 		$axis = '';
 
 		// L'intitulé sur sa ligne, puis le chiffre d'affaires suivi de sa part des ventes (util-record-foot-narrow).
-		$heading = function(\Element $eElement) use($share): string {
+		$heading = function(\Element $eElement, ?string $link = NULL) use($share): string {
+
+			$turnover = \util\TextUi::money($eElement['turnover'], precision: 0);
 
 			$h = '<span class="util-record-label">'.s("Ventes en {year}", ['year' => $eElement['year']]).'</span>';
 			$h .= '<span class="util-annotation">';
-				$h .= '<span class="util-record-lead">'.\util\TextUi::money($eElement['turnover'], precision: 0).'</span>';
+				$h .= '<span class="util-record-lead">'.($link === NULL ? $turnover : '<a href="'.encode($link).'">'.$turnover.'</a>').'</span>';
 				if($share and $eElement['share'] !== NULL) {
 					$h .= ' '.s("{value} des ventes", \util\TextUi::pc($eElement['share'], 0));
 				}
@@ -2334,6 +2581,10 @@ class AnalyzeUi {
 			return $h;
 
 		};
+
+		if(count(array_intersect($years, array_keys($byYear))) === 1) {
+			return '<div class="util-record-foot">'.$heading($eElementLead, $url($eElementLead['year'])).'</div>';
+		}
 
 		foreach($years as $year) {
 
@@ -2407,10 +2658,10 @@ class AnalyzeUi {
 			$h .= '</a>';
 			$h .= '<div class="dropdown-list">';
 				if($search->get('type') !== NULL) {
-					$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'type', NULL).'" class="dropdown-item">'.s("Tous les clients").'</a>';
+					$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'type', NULL)).' class="dropdown-item">'.s("Tous les clients").'</a>';
 				}
-				$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'type', Customer::PRIVATE).'" class="dropdown-item">'.$private.'</a>';
-				$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'type', Customer::PRO).'" class="dropdown-item">'.$pro.'</a>';
+				$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'type', Customer::PRIVATE)).' class="dropdown-item">'.$private.'</a>';
+				$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'type', Customer::PRO)).' class="dropdown-item">'.$pro.'</a>';
 			$h .= '</div>';
 
 			if($eStructure->conf(\structure\Feature::class)['hasPurchases']) {
@@ -2424,10 +2675,10 @@ class AnalyzeUi {
 				$h .= '</a>';
 				$h .= '<div class="dropdown-list">';
 					if($search->get('transaction') !== NULL) {
-						$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'transaction', NULL).'" class="dropdown-item">'.s("Tous les transactions").'</a>';
+						$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'transaction', NULL)).' class="dropdown-item">'.s("Toutes les transactions").'</a>';
 					}
-					$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'transaction', 'sale').'" class="dropdown-item">'.s("Ventes").'</a>';
-					$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'transaction', 'purchase').'" class="dropdown-item">'.s("Achats").'</a>';
+					$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'transaction', 'sale')).' class="dropdown-item">'.s("Ventes").'</a>';
+					$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'transaction', 'purchase')).' class="dropdown-item">'.s("Achats").'</a>';
 				$h .= '</div>';
 
 			}
@@ -2438,7 +2689,7 @@ class AnalyzeUi {
 
 	}
 
-	public function getExportInvoicesHeader(\structure\Structure $eStructure, array $vatRates): array {
+	public function getExportInvoicesHeader(bool $hasVat, array $vatRates): array {
 
 		$header = [
 			'invoice_number',
@@ -2451,7 +2702,7 @@ class AnalyzeUi {
 			'payment_status'
 		];
 
-		if($eStructure->conf()['hasVat']) {
+		if($hasVat) {
 			$header[] = 'amount_excluding_vat';
 			foreach($vatRates as $vatRate) {
 				$header[] = 'vat_'.$vatRate;
@@ -2467,7 +2718,7 @@ class AnalyzeUi {
 
 	}
 
-	public function getExportSalesHeader(\structure\Structure $eStructure): array {
+	public function getExportSalesHeader(bool $hasVat): array {
 
 		$header = [
 			'sale_id',
@@ -2480,7 +2731,7 @@ class AnalyzeUi {
 			'payment_method'
 		];
 
-		if($eStructure->conf()['hasVat']) {
+		if($hasVat) {
 			$header[] = 'amount_excluding_vat';
 			$header[] = 'vat';
 			$header[] = 'amount_including_vat';
@@ -2492,7 +2743,7 @@ class AnalyzeUi {
 
 	}
 
-	public function getExportItemsHeader(\structure\Structure $eStructure): array {
+	public function getExportItemsHeader(\structure\Structure $eStructure, bool $hasVat): array {
 
 		$header = [
 			'sale_id',
@@ -2516,7 +2767,7 @@ class AnalyzeUi {
 		]);
 
 		$header[] = 'amount';
-		if($eStructure->conf()['hasVat']) {
+		if($hasVat) {
 			$header[] = 'vat';
 			$header[] = 'net_amount_excluding_vat';
 			$header[] = 'net_amount_including_vat';

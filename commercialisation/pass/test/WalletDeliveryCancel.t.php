@@ -5,7 +5,8 @@ namespace pass;
  * « Annuler une livraison » d'un abonnement réglé par la cagnotte (`DeliveryLib::cancel()`) : la livraison sort du
  * décompte des parts, comme à la résiliation (`PassLib::cancel()`). Elle n'avait rien coûté, donc ni avoir, ni
  * échéance, ni crédit de la cagnotte. Sans livraison faite ni à faire après elle, l'abonnement est résilié et sa vente
- * de souscription s'annule. La fiche ne compte ni le nombre ni les parts des livraisons annulées.
+ * de souscription s'annule. Le panneau dit avant le geste que la dernière livraison annulée résilie l'abonnement et annule
+ * la vente. La fiche ne compte ni le nombre ni les parts des livraisons annulées.
  * Le débit d'une part suit les positions faites, comme la clôture (`DeliveryLib::getSharesAt()`).
  *
  * Lancement : dev/test package=pass file=WalletDeliveryCancel
@@ -106,6 +107,50 @@ class WalletDeliveryCancelTest extends WalletFixtureTest {
 	}
 
 	/**
+	 * Un abonnement résilié après ses deux prochaines livraisons, aucune faite. Le panneau de la seconde ne dit pas qu'elle le
+	 * résilie, il l'est déjà, et dit la vente que le geste annule. Témoin, un abonnement en cours : la dernière livraison le
+	 * résilie et annule sa vente, et non celle d'avant.
+	 */
+	public function testPanelSaysCancels(): void {
+
+		$this->setClock(self::TODAY);
+
+		$readCanceled = function(Pass $ePass, int $position): array {
+
+			$html = $this->renderCancel($ePass, $position);
+
+			return [
+				str_contains($html, s("Cette annulation résilie l'abonnement.")),
+				str_contains($html, s("La vente de l'abonnement est annulée.")),
+			];
+
+		};
+
+		$ePass = $this->subscribeWallet($this->createWalletOffer(['deliveries' => 3]));
+
+		$this->assertTrue($this->runOpen(fn() => PassLib::cancel(new Pass([
+			'id' => $ePass['id'],
+			'canceledReason' => NULL,
+			'cancelEnd' => $this->getPosition($ePass, 2)['id'],
+		]))), 'décor : résilié après la deuxième livraison');
+
+		$this->assertTrue($this->cancel($ePass, 1), 'décor : la première annulée');
+		$this->assertTrue($this->getSale($ePass)['preparationStatus'] !== \selling\Sale::CANCELED, 'décor : la vente est restée');
+
+		$this->assertEquals([FALSE, TRUE], $readCanceled($ePass, 2), 'l\'abonnement est déjà résilié, sa vente s\'annule');
+
+		$this->assertTrue($this->cancel($ePass, 2));
+		$this->assertEquals(\selling\Sale::CANCELED, $this->getSale($ePass)['preparationStatus'], 'la dernière annule la vente');
+
+		$ePassActive = $this->subscribeWallet($this->createWalletOffer(['deliveries' => 2]), $this->createCustomer());
+
+		$this->assertEquals([FALSE, FALSE], $readCanceled($ePassActive, 1), 'en cours, une livraison reste à faire après elle');
+		$this->assertTrue($this->cancel($ePassActive, 1), 'décor : la première annulée');
+		$this->assertEquals([TRUE, TRUE], $readCanceled($ePassActive, 2), 'témoin : la dernière le résilie, et la vente avec lui');
+
+	}
+
+	/**
 	 * 100 € en 6 livraisons, la 2e et la 5e annulées : la fiche dit ce que la cagnotte débitera, les parts des quatre
 	 * livraisons restantes (16,66 € les 1re, 3e et 4e, 16,70 € la 6e), sur 4 livraisons. La vente garde son prix.
 	 */
@@ -120,16 +165,17 @@ class WalletDeliveryCancelTest extends WalletFixtureTest {
 
 		$ePassRecord = $this->getRecordData($ePass);
 
-		$this->assertEquals([4, 66.68], [$ePassRecord['deliveriesKept'], $ePassRecord['walletTotal']], 'les livraisons annulées sortent du nombre et du montant');
+		$this->assertEquals(66.68, $ePassRecord['walletTotal'], 'les livraisons annulées sortent du montant');
+		$this->assertEquals('4 à livrer 2 annulées', $this->readRecordItem($this->renderRecordHead($ePass)[1], s("Livraisons")), 'et de celles à livrer');
 		$this->assertEquals(round(DeliveryLib::getCumulatedByPositions($ePass, [1, 3, 4, 6]), 2), round($ePassRecord['walletTotal'], 2), 'le montant est la lecture unique des parts');
 		$this->assertEquals(100.0, $this->getSale($ePass)['priceIncludingVat'], 'la vente garde son prix');
 
 	}
 
 	/**
-	 * Toutes les livraisons annulées, la fiche ne compte plus aucune livraison : elle ne dit ni « À venir 0 sur 0 » ni
-	 * « Réglé 0,00 € sur 0,00 € » (`PassUi::getRecord()`). Une livraison faite reste comptée. Une part débitée puis
-	 * remise à livrer avant l'annulation revient à la cagnotte (`PassLib::refundWallet()`).
+	 * Toutes les livraisons annulées, la fiche ne dit plus qu'elles, sans livraison à faire ni somme réglée ou due
+	 * (`PassUi::getRecord()`). Une livraison faite reste comptée. Une part débitée puis remise à livrer avant l'annulation
+	 * revient à la cagnotte (`PassLib::refundWallet()`).
 	 */
 	public function testRecordWithoutDeliveryKept(): void {
 
@@ -137,20 +183,22 @@ class WalletDeliveryCancelTest extends WalletFixtureTest {
 
 		$ePass = $this->subscribeWallet($this->createWalletOffer(['deliveries' => 2]));
 
-		$this->assertEquals(2, $this->getRecordData($ePass)['deliveriesKept'], 'témoin, aucune annulée');
+		$read = fn(Pass $e): array => array_map(fn(string $label) => $this->readRecordItem($this->renderRecordHead($e)[1], $label), [s("Livraisons"), s("Règlement")]);
+
+		$this->assertEquals(['2 à livrer', 'Cagnotte à créditer Par la cagnotte du client, rien de réglé'], $read($ePass), 'témoin, aucune annulée');
 
 		$this->assertTrue($this->cancel($ePass, 1));
 		$this->assertTrue($this->cancel($ePass, 2));
 
-		$ePassRecord = $this->getRecordData($ePass);
-		$this->assertEquals([0, 0.0], [$ePassRecord['deliveriesKept'], $ePassRecord['walletTotal']], 'toutes annulées, aucune livraison comptée');
+		$this->assertEquals(0.0, $this->getRecordData($ePass)['walletTotal'], 'toutes annulées, la cagnotte n\'a rien à débiter');
+		$this->assertEquals(['2 annulées', 'Par la cagnotte du client'], $read($ePass), 'ni « à livrer » ni « réglé »');
 
 		$ePassDone = $this->subscribeWallet($this->createWalletOffer(['deliveries' => 2]), $this->createCustomer());
 
 		$this->assertTrue($this->done($ePassDone, 1));
 		$this->assertTrue($this->cancel($ePassDone, 2));
 
-		$this->assertEquals(1, $this->getRecordData($ePassDone)['deliveriesKept'], 'témoin, la livraison faite reste comptée');
+		$this->assertEquals('1 livrée, 1 annulée', $read($ePassDone)[0], 'témoin, la livraison faite reste comptée');
 
 		$eCustomerUndone = $this->createCustomer();
 		$this->credit(25.0, $eCustomerUndone);
@@ -162,8 +210,7 @@ class WalletDeliveryCancelTest extends WalletFixtureTest {
 		$this->assertTrue($this->cancel($ePassUndone, 1));
 		$this->assertTrue($this->cancel($ePassUndone, 2));
 
-		$ePassRecord = $this->getRecordData($ePassUndone);
-		$this->assertEquals([0, 0.0, 25.0], [$ePassRecord['deliveriesKept'], $ePassRecord['paid'], $this->balance($eCustomerUndone)], 'toutes annulées, la part débitée avant « Remettre à livrer » revient à la cagnotte');
+		$this->assertEquals([0.0, 25.0], [$this->getRecordData($ePassUndone)['paid'], $this->balance($eCustomerUndone)], 'toutes annulées, la part débitée avant « Remettre à livrer » revient à la cagnotte');
 
 	}
 
@@ -303,7 +350,16 @@ class WalletDeliveryCancelTest extends WalletFixtureTest {
 	}
 
 	private function cancel(Pass $ePass, int $position): bool {
-		return $this->runOpen(fn() => DeliveryLib::cancel($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === $position)->first()));
+		return $this->runOpen(fn() => DeliveryLib::cancel($this->getPosition($ePass, $position)));
+	}
+
+	// Le panneau « Annuler une livraison », ouvert sur celle de cette position
+	private function renderCancel(Pass $ePass, int $position): string {
+		return $this->renderPanel('pass/delivery', 'cancel', ['id' => (string)$this->getPosition($ePass, $position)['id']]);
+	}
+
+	private function getPosition(Pass $ePass, int $position): Delivery {
+		return $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === $position)->first();
 	}
 
 	private function getReason(Pass $ePass): Pass {
@@ -315,25 +371,6 @@ class WalletDeliveryCancelTest extends WalletFixtureTest {
 			'canceledReason' => 'Déménagement',
 			'cancelEnd' => $cDeliveryDone->empty() ? 0 : $cDeliveryDone->last()['id'],
 		]);
-
-	}
-
-	private function createCustomer(): \selling\Customer {
-
-		$eCustomer = new \selling\Customer([
-			'structure' => $this->eStructure,
-			'type' => \selling\Customer::PRIVATE,
-			'destination' => \selling\Customer::INDIVIDUAL,
-			'firstName' => 'Lina',
-			'lastName' => 'Roche',
-			'email' => 'pass-wallet-delivery-cancel-'.uniqid().'@example.org',
-			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
-			'deliveryCountry' => \user\CountryLib::getByCode('FR'),
-		]);
-
-		\selling\CustomerLib::create($eCustomer);
-
-		return \selling\CustomerLib::getById($eCustomer['id']);
 
 	}
 

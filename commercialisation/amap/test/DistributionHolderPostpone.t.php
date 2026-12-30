@@ -12,13 +12,20 @@ namespace amap;
  * 2. le report garde la date au contrat et le montant, et chaque panier part à la date d'accueil ;
  * 3. une date que le producteur ne tient pas reçoit sa désignation ;
  * 4. la vente du jour quitté est annulée, et le panier entre dans la vente du jour d'accueil, ou,
- *    faute de vente, la passe des ventes le sert ;
+ *    faute de vente, la passe des ventes le sert ; la vente qui le reçoit se juge sous son verrou ;
  * 5. une date absente, hors de la liste ou retirée depuis le panneau se refuse sans rien écrire, et
  *    un second geste lu avant le premier aussi ;
  * 6. le producteur prévient les adhérents et le bureau, le bureau les adhérents et le producteur, et
  *    seule la livraison du producteur choisi bouge ;
- * 7. une date annulée après le report de ses paniers, dans les onglets de l'écran des distributions,
- *    sait où ils sont partis.
+ * 7. une date annulée après le report de ses paniers sait où ils sont partis, dans les onglets de l'écran des
+ *    distributions comme au calendrier du producteur, qui ne la barre pas ;
+ * 8. une vente livrée, sur la date quittée comme sur la date d'accueil, refuse le report sans rien
+ *    écrire, et seul le producteur, à qui la vente appartient, lit de la régulariser ; le panneau le dit avant le
+ *    geste, et laisse choisir une autre date quand c'est la date d'accueil qui est livrée ;
+ * 9. le panneau dit une seule fois qu'aucun adhérent n'est engagé, et son champ « Message » ne nomme pas les
+ *    seuls adhérents, les clients de la boutique le recevant aussi ;
+ * 10. le report est sans retour, comme l'annulation, et chaque panneau l'écrit : celui du report le taisait ;
+ * 11. annuler puis rétablir le jour quitté ne recrée pas la vente du jour d'accueil que le producteur a supprimée.
  *
  * Aucun courriel ne part : `MailSetting::$devSendOnly` est vidé, et `SendLib::send()` rend la main
  * en dev pour toute adresse qui n'y est pas.
@@ -99,6 +106,11 @@ class DistributionHolderPostponeTest extends SubscriptionFixtureTest {
 		$this->assertEquals(2, $sent, 'un e-mail ne part pas à l\'adhérent et un au bureau');
 		$this->assertEquals([$eCustomer['email'], $this->sceneAmap['legalEmail']], array_column($eDistributionHolder['mailsNotified'], 0), 'les e-mails ne vont pas à l\'adhérent puis au bureau');
 		$this->assertTrue(str_contains($eDistributionHolder['mailsNotified'][0][1][1], 'Grêle sur les serres.'), 'l\'e-mail ne porte pas le mot du producteur');
+		$this->assertEquals(
+			[$this->sceneAmap['legalEmail'], $this->getStructure($this->structureFirst)['legalEmail']],
+			array_column($eDistributionHolder['mailsNotified'], 2),
+			'l\'adhérent qui répond n\'écrit pas à l\'AMAP, ou le bureau au producteur'
+		);
 
 	}
 
@@ -157,6 +169,82 @@ class DistributionHolderPostponeTest extends SubscriptionFixtureTest {
 		$this->assertEquals(2.0, $this->itemNumber($eSubscription, $eDistributionHost), 'le panier n\'entre pas dans la vente du jour d\'accueil');
 		$this->assertTrue($this->missing($eProducer, $eDistributionHost)->empty(), 'la passe des ventes servirait une seconde fois le panier déjà vendu');
 		$this->assertEquals($due, $this->due($eSubscription), 'le panier vendu le jour d\'accueil sort du montant');
+
+	}
+
+	/** Le producteur supprime la vente qui servait le panier reporté : annuler puis rétablir le jour quitté ne la ramène pas. */
+	public function testRestoringTheDayLeftDoesNotServeTheBasketAgain(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->postponeScene('Ines');
+
+		$eDistribution = DistributionLib::getById($this->nth($cDistribution, 3)['id']);
+		$eDistributionHost = DistributionLib::getById($this->nth($cDistribution, 5)['id']);
+		$eProducer = $this->producer($eContract);
+
+		SaleLib::createByDistribution($eProducer, $eDistributionHost);
+		DistributionHolderLib::postponeDelivery($this->read($eContract, $eDistribution), ['postponedTo' => $eDistributionHost['id']], 'producer');
+
+		$this->assertEquals(2.0, $this->itemNumber($eSubscription, $eDistributionHost), 'témoin : la vente du jour d\'accueil ne porte pas les deux paniers');
+
+		$eSale = $this->saleOf($eSubscription, $eDistributionHost);
+		$this->inStructure($eProducer['producer'], fn() => \selling\SaleLib::delete(\selling\SaleLib::getById($eSale['id'], \selling\Sale::getSelection())));
+
+		$this->assertTrue($this->missing($eProducer, $eDistributionHost)->empty(), 'témoin : la vente supprimée se recrée sans que la date soit annulée');
+
+		DistributionLib::cancelCollection(DistributionLib::getByIds([$eDistribution['id']]));
+		DistributionLib::restoreCollection(DistributionLib::getByIds([$eDistribution['id']]));
+
+		$this->assertTrue($this->missing($eProducer, $eDistributionHost)->empty(), 'la vente que le producteur a supprimée se recrée');
+
+	}
+
+	/** La vente de la date d'accueil facturée pendant le report recevait encore le panier. */
+	public function testTheSaleOfTheHostIsJudgedBehindItsLock(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->postponeScene('Ines');
+
+		$eDistribution = DistributionLib::getById($this->nth($cDistribution, 3)['id']);
+		$eDistributionHost = DistributionLib::getById($this->nth($cDistribution, 5)['id']);
+
+		SaleLib::createByDistribution($this->producer($eContract), $eDistributionHost);
+
+		$eDistributionHolder = $this->read($eContract, $eDistribution);
+
+		$this->assertSaleLockedBefore($eSubscription, $eDistributionHost, fn() => DistributionHolderLib::postponeDelivery($eDistributionHolder, ['postponedTo' => $eDistributionHost['id']], 'producer'), SubscriptionDistribution::model(), 'le report de la livraison');
+		$this->assertEquals(2.0, $this->itemNumber($eSubscription, $eDistributionHost), 'témoin : le panier n\'entre pas dans la vente du jour d\'accueil');
+
+	}
+
+	/** Le même défaut quand le bureau annule la date d'accueil, qui fait suivre le panier à la distribution suivante. */
+	public function testTheSaleOfTheNextDateIsJudgedBehindItsLock(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->postponeScene('Jade');
+
+		$eDistributionHost = DistributionLib::getById($this->nth($cDistribution, 5)['id']);
+		$eDistributionNext = DistributionLib::getById($this->nth($cDistribution, 6)['id']);
+
+		DistributionHolderLib::postponeDelivery($this->read($eContract, DistributionLib::getById($this->nth($cDistribution, 3)['id'])), ['postponedTo' => $eDistributionHost['id']], 'producer');
+		SaleLib::createByDistribution($this->producer($eContract), $eDistributionNext);
+
+		$this->connect(self::USER);
+
+		$cDistributionCanceled = DistributionLib::getByIds([$eDistributionHost['id']]);
+		DistributionLib::prepareCancelCollection($cDistributionCanceled);
+
+		$this->assertSaleLockedBefore($eSubscription, $eDistributionNext, fn() => DistributionLib::cancelCollection($cDistributionCanceled), Distribution::model(), 'l\'annulation de la date d\'accueil');
+		$this->assertEquals(2.0, $this->itemNumber($eSubscription, $eDistributionNext), 'témoin : le panier ne suit pas dans la vente de la date suivante');
 
 	}
 
@@ -242,6 +330,134 @@ class DistributionHolderPostponeTest extends SubscriptionFixtureTest {
 		$this->assertEquals('DistributionHolder::postpone.changed', $this->failOf(fn() => DistributionHolderLib::postponeDelivery($eDistributionHolderSecond, ['postponedTo' => $this->nth($cDistribution, 5)['id']], 'producer')), 'un second report lu avant le premier n\'est pas refusé');
 		$this->assertEquals($states, \ModuleModel::getTransactionStates(), 'le refus du second report laisse une transaction ouverte');
 		$this->assertEquals($this->nth($cDistribution, 4)['id'], $this->lineOf($eSubscription, $eDistribution)['postponedTo']['id'] ?? NULL, 'le second report a déplacé le panier une seconde fois');
+
+	}
+
+	public function testAnEmptyDateIsSaidOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, , , $cDistribution] = $this->scene();
+
+		$h = $this->flatten(new DistributionHolderUi()->postpone($this->read($eContract, $this->nth($cDistribution, 1), $this->nth($cDistribution, 2)))->body);
+
+		$this->assertEquals(1, substr_count($h, 'Aucun adhérent n\'est engagé sur cette date.'), 'le panneau dit deux fois que personne n\'est engagé, ou ne le dit plus : '.$h);
+		$this->assertTrue(str_contains($h, 'Le bureau de l\'AMAP reçoit un e-mail.'), 'le panneau ne dit plus qui est prévenu : '.$h);
+		$this->assertTrue(str_contains($h, ' Message '), 'le champ du mot n\'a plus son nom : '.$h);
+		$this->assertFalse(str_contains($h, 'Message aux adhérents'), 'le champ nomme les seuls adhérents : '.$h);
+		$this->assertTrue(str_contains($h, 'Une livraison reportée ne peut pas être rétablie.'), 'le panneau du report ne dit pas qu\'il est sans retour : '.$h);
+
+		$data = $this->viewData('amap/index:cancelDelivery', [
+			'id' => $eContract['producer']['producer']['id'],
+			'producer' => $eContract['producer']['id'],
+			'distribution' => $this->nth($cDistribution, 1)['id']
+		]);
+
+		$h = $this->flatten(new DistributionHolderUi()->cancel($data->eDistributionHolder)->body);
+
+		$this->assertEquals(1, substr_count($h, 'Aucun adhérent n\'est engagé sur cette date.'), 'l\'annulation ne dit pas une fois que personne n\'est engagé : '.$h);
+
+	}
+
+	public function testADeliveredSaleOfTheDayLeftRefusesThePostpone(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->assertDeliveredSaleRefuses('Odile', 3);
+
+	}
+
+	public function testADeliveredSaleOfTheHostRefusesThePostpone(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->assertDeliveredSaleRefuses('Ruben', 5);
+
+	}
+
+	/** Le report du rang 3 au rang 5, par la page du producteur puis celle du bureau, la vente du rang `$delivered` livrée. */
+	private function assertDeliveredSaleRefuses(string $firstName, int $delivered): void {
+
+		[$eContract, $eSubscription, $cDistribution] = $this->postponeScene($firstName);
+
+		$eDistribution = $this->nth($cDistribution, 3);
+		$eDistributionHost = $this->nth($cDistribution, 5);
+		$eDistributionDelivered = $this->nth($cDistribution, $delivered);
+
+		SaleLib::createByDistribution($this->producer($eContract), $eDistributionDelivered);
+
+		$eSale = \selling\Item::model()
+			->select(['sale'])
+			->whereSubscription($eSubscription)
+			->whereShopDate($eDistributionDelivered['shopDate'])
+			->get()['sale'] ?? new \selling\Sale();
+
+		if($this->assertDecorPresent($eSale->notEmpty(), 'la vente de la date livrée') === FALSE) {
+			return;
+		}
+
+		$this->updatePreparationStatus($eSale, \selling\Sale::DELIVERED);
+
+		$state = 'Rien n\'est reporté. La vente à <b>'.$firstName.' ZZTEST G2</b> est livrée.';
+
+		// Sans la vente de la date quittée, le panneau n'aurait rien à annoncer et son silence ne prouverait rien.
+		if($delivered === 5) {
+
+			SaleLib::createByDistribution($this->producer($eContract), $eDistribution);
+
+			$this->assertTrue(str_contains(new DistributionHolderUi()->postpone($this->read($eContract, $eDistribution))->body, 'La vente déjà créée est annulée'), 'témoin : sans date choisie, le panneau dit ce que devient la vente');
+
+		}
+
+		$panel = new DistributionHolderUi()->postpone($this->read($eContract, $eDistribution, $eDistributionHost))->body;
+
+		$this->assertTrue(str_contains($panel, 'Cette livraison ne peut pas être reportée'.(($delivered === 5) ? ' sur cette distribution' : '').'. La vente à <a href="'.\selling\SaleUi::url($eSale).'"><b>'.$firstName.' ZZTEST G2</b></a> est livrée. Régularisez-la d\'abord.'), 'le panneau ne dit pas la vente livrée avant le geste, ou son nom n\'y mène pas');
+		$this->assertFalse(str_contains($panel, 'type="submit"'), 'le panneau garde un bouton que la vente livrée refuse');
+		$this->assertFalse(str_contains($panel, 'e-mail'), 'le panneau annonce un e-mail qui ne part pas');
+		$this->assertFalse(str_contains($panel, 'déjà créée'), 'le panneau annonce l\'annulation d\'une vente qu\'il refuse d\'annuler');
+		$this->assertFalse(str_contains($panel, 'reçoit le panier reporté'), 'le panneau promet un panier qu\'il refuse de reporter');
+		$this->assertEquals($delivered === 5, str_contains($panel, 'name="postponedTo"'), 'le panneau ne laisse pas choisir une autre date quand la date d\'accueil est livrée, ou le propose quand rien n\'est reportable');
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([['DistributionHolder::postpone.sales', $state.' Régularisez-la d\'abord.']], $this->postpone('amap/index:doPostponeDelivery', [
+			'id' => $eContract['producer']['producer']['id'],
+			'producer' => $eContract['producer']['id'],
+			'distribution' => $eDistribution['id'],
+			'postponedTo' => $eDistributionHost['id']
+		]), 'le producteur ne lit pas de régulariser la vente livrée');
+
+		$this->connect(self::USER);
+
+		$this->assertEquals([['DistributionHolder::postpone.sales', $state]], $this->postpone('amap/distribution:doPostpone', [
+			'id' => $eDistribution['id'],
+			'producer' => $eContract['producer']['id'],
+			'postponedTo' => $eDistributionHost['id']
+		]), 'le bureau lit un geste sur une vente qui n\'est pas la sienne');
+
+		$this->assertEquals(DistributionHolder::ACTIVE, $this->holder($eContract, $eDistribution)['status'], 'le refus a reporté la livraison');
+		$this->assertEquals(NULL, $this->lineOf($eSubscription, $eDistribution)['postponedTo']['id'] ?? NULL, 'le refus a déplacé le panier');
+
+	}
+
+	/** Les refus que la page rend, avec leur message, ou NULL quand le report passe. */
+	private function postpone(string $path, array $input): ?array {
+
+		$action = $this->executePageAction($path, $input);
+
+		if(($action instanceof \FailAction) === FALSE) {
+			return NULL;
+		}
+
+		$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
+
+		return is_string($fail) ? [[$fail, NULL]] : array_map(fn(array $refusal) => [$refusal[0], $refusal[1]], $fail->format());
 
 	}
 
@@ -356,6 +572,16 @@ class DistributionHolderPostponeTest extends SubscriptionFixtureTest {
 
 		$this->assertTrue($data->cDistributionComing->offsetExists($eDistribution['id']), 'la date annulée qui suit la fiche n\'a pas son onglet');
 		$this->assertEquals([$eDistributionHost['id']], $data->cDistributionComing[$eDistribution['id']]['cDistributionPostponedTo']->getIds(), 'l\'onglet de la date annulée ne sait pas où ses paniers sont partis');
+
+		$this->connect($this->userProducer);
+
+		$data = $this->viewData('ferme/'.$eContract['producer']['producer']['id'].'/amap/'.$eContract['producer']['id'], []);
+		$html = new DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded, $data->eDistributionLast, $data->past, $data->hasPast);
+		$text = $this->flatten($html);
+
+		$this->assertEquals('out', explode(' ', $this->recordDays($html)[1])[1], 'le calendrier du producteur barre une livraison reportée dont la distribution est annulée ensuite');
+		$this->assertTrue(preg_match('/La livraison du [^.]+ est reportée au /u', $text) === 1, 'l\'écran du producteur ne dit pas où ses paniers sont partis');
+		$this->assertFalse(str_contains($text, 'a annulé la distribution'), 'l\'écran du producteur dit annulée une livraison reportée');
 
 	}
 

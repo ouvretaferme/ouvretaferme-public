@@ -1,6 +1,8 @@
 <?php
 namespace user;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Le lien de connexion reçu par e-mail (`LoginLinkLib`) : à qui il est émis, ce qu'il écrit, ce
  * qui le ferme, ce qu'il lève en connectant, et l'e-mail de mot de passe oublié qui le porte.
@@ -15,6 +17,8 @@ namespace user;
  * Lancement : dev/test package=user file=LoginLink
  */
 class LoginLinkTest extends \dev\TransactionTest {
+
+	use \structure\PageReplayFixture;
 
 	const IP = '203.0.113.78';
 	const PASSWORD = 'zzTestMotDePasseJuste42';
@@ -325,7 +329,7 @@ class LoginLinkTest extends \dev\TransactionTest {
 		}
 
 		for($i = 0; $i < ThrottleLib::LIMIT_LOGIN; $i++) {
-			ThrottleLib::failLogin($this->eUser['email']);
+			ThrottleLib::checkLogin($this->eUser['email']);
 		}
 
 		$this->assertFalse(ThrottleLib::checkLogin($this->eUser['email']), 'le décor est bloqué');
@@ -386,6 +390,57 @@ class LoginLinkTest extends \dev\TransactionTest {
 
 		$this->assertTrue(UserLib::getUserByHashAndEmail($eUserAuth['clearToken'], $this->eUser['email'])->empty(), 'le même lien ne vaut plus une fois le compte administrateur');
 		$this->assertTrue($fw->has('User::invalidLinkForgot'));
+
+	}
+
+	/** Un lien ouvert trop tard, ou une seconde fois, a sa page, la même pour un jeton que personne n'a reçu. */
+	public function testALinkThatNoLongerRunsHasItsPage(): void {
+
+		$e = LoginLinkLib::open($this->eUser);
+
+		$this->assertEquals('', $this->openPage($e['clearToken']), 'témoin : un lien vivant ouvre son bouton');
+
+		LoginLink::model()->update($e, ['expiresAt' => new \Sql('NOW() - INTERVAL 1 SECOND')]);
+
+		$this->assertEquals(':loginLinkExpired', $this->openPage($e['clearToken']), 'un lien expiré');
+
+		$e = LoginLinkLib::open($this->eUser);
+		LoginLink::model()->update($e, ['closedAt' => new \Sql('NOW()'), 'closedBy' => LoginLink::LINK]);
+
+		$this->assertEquals(':loginLinkExpired', $this->openPage($e['clearToken']), 'un lien déjà servi');
+		$this->assertEquals(':loginLinkExpired', $this->openPage(str_repeat('0', ChallengeLib::TOKEN_BYTES * 2)), 'un jeton inconnu');
+
+		$this->assertTrue(str_contains(new LoginLinkUi()->linkExpired(), 'href="/user/log:forgottenPassword"'), 'la page mène à un nouveau lien');
+
+	}
+
+	/** Rouvert depuis l'e-mail une fois connecté, le lien mène à l'accueil, qu'il vaille encore ou non. */
+	public function testALoggedAccountGoesHome(): void {
+
+		$e = LoginLinkLib::open($this->eUser);
+
+		$this->assertEquals(\Lime::getHostUrl(), $this->openPage($e['clearToken'], $this->eUser), 'un lien vivant');
+
+		LoginLink::model()->update($e, ['closedAt' => new \Sql('NOW()'), 'closedBy' => LoginLink::LINK]);
+
+		$this->assertEquals(\Lime::getHostUrl(), $this->openPage($e['clearToken'], $this->eUser), 'un lien déjà servi');
+
+	}
+
+	/** La vue que la page du lien rend, ou l'adresse où elle renvoie. */
+	private function openPage(string $token, User $eUser = new User()): string {
+
+		$thrown = $this->replayPage('user/log', 'loginLink', 'GET', $eUser, ['token' => $token]);
+
+		if($thrown instanceof \RedirectAction) {
+			return (string)new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($thrown);
+		}
+
+		if($this->assertTrue($thrown instanceof \ViewAction, 'la page répond : '.$this->describeThrown($thrown)) === FALSE) {
+			return $this->describeThrown($thrown);
+		}
+
+		return (string)new \ReflectionProperty(\ViewAction::class, 'path')->getValue($thrown);
 
 	}
 

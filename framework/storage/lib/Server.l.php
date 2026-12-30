@@ -7,39 +7,14 @@ namespace storage;
 class ServerLib {
 
 	/**
-	 * Saves a temporary image
-	 *
-	 * @param string $basename
-	 * @param string $file file contents (binary)
-	 * @param string $type
-	 */
-	public static function saveTemporaryImage(string $basename, string $data, string $type) {
-
-
-		file_put_contents('/tmp/'.$basename, $data);
-		$isImage = ImageLib::isImage('/tmp/'.$basename);
-		unlink('/tmp/'.$basename);
-
-		if($isImage === FALSE) {
-			return NULL;
-		}
-
-		$path = 'tmp/'.$basename;
-		\media\MediaSetting::$mediaDriver->sendBinary($data, $path);
-
-		return $path;
-
-	}
-
-	/**
 	 * Reputs an existing file
 	 *
 	 * @param string $type
 	 * @param string $basename
-	 * @param callable|NULL $callback
+	 * @param \Closure|NULL $callback
 	 * @return array
 	 */
-	public static function reput(string $type, string $basename, ?callable $callback = NULL): array {
+	public static function reput(string $type, string $basename, ?\Closure $callback = NULL): array {
 
 		$resource = \media\MediaSetting::$mediaDriver->getFileResource($basename);
 		$metadata = \media\MediaSetting::$mediaDriver->getMetadata($basename);
@@ -172,9 +147,9 @@ class ServerLib {
 	 * @param string $type type of the image
 	 * @param string $basename
 	 * @param Imagick $resource
-	 * @param callable $callback
+	 * @param \Closure|NULL $callback
 	 */
-	public static function putImage(string $type, string $basename, \Imagick $resource, ?callable $callback = NULL, ?int $typePreferred = NULL): array {
+	public static function putImage(string $type, string $basename, \Imagick $resource, ?\Closure $callback = NULL, ?int $typePreferred = NULL): array {
 
 		$typeSource = self::getTypeFromResource($resource);
 
@@ -312,7 +287,7 @@ class ServerLib {
 	 * Create formats of a file
 	 *
 	 */
-	public static function buildFormats(string $type, string $basename, array $metadata, \Imagick $resource, ?callable $callback = NULL): array {
+	public static function buildFormats(string $type, string $basename, array $metadata, \Imagick $resource, ?\Closure $callback = NULL): array {
 
 		$metadata['width'] = $resource->getImageWidth();
 		$metadata['height'] = $resource->getImageHeight();
@@ -710,9 +685,9 @@ class ServerLib {
 	 * Browse images for the given type and apply callback
 	 *
 	 * @param string $type
-	 * @param callable $callback
+	 * @param \Closure $callback
 	 */
-	public static function browse(string $type, callable $callback): bool {
+	public static function browse(string $type, \Closure $callback): bool {
 
 		$directory = self::getDirectory($type);
 

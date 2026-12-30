@@ -10,7 +10,7 @@ Le tracteur de la ferme, garé dans le décor (lot 47, demandé le 2026-10-12). 
 | Roue arrière | 1,58 m de diamètre, 0,48 m de large | deux fois et demie la roue avant en surface vue de côté |
 | Roue avant | 1 m de diamètre, 0,32 m de large |  |
 | Empattement | 2,5 m | 60 % de la longueur |
-| Capot | 2,25 m de long, 0,9 m de large, dessus à 1,8 m | étroit, les roues avant dégagées |
+| Capot | 2,25 m de long, 0,86 m de large au pied de la cabine et 0,62 m au nez, dessus de 1,82 à 1,5 m | étroit, les roues avant dégagées |
 | Cabine | 1,5 m de long, vitrée de 1,45 à 2,6 m, toit à 2,74 m | posée sur l'essieu arrière |
 
 ## Ce qui le fait reconnaitre
@@ -36,4 +36,13 @@ Le tracteur de la ferme, garé dans le décor (lot 47, demandé le 2026-10-12). 
 
 ## Modèle
 
-`tracteur.js`, 367 triangles, 4 couleurs, plafond d'un objet 900. Emprise de 4,17 m, 2,75 m de haut. Généré par Blender depuis `tracteur.blend` (skill 3d). Rigide, sans ancre, l'avant vers +X. Cinq pièces : `corps`, et les quatre roues `roueAVG`, `roueAVD`, `roueARG` et `roueARD`, chacune sur son pivot au centre de la roue, en [1,45, 0,476, ±0,78] à l'avant et [-1,05, 0,792, ±0,86] à l'arrière. Les roues et les dessous sont fermés, pour la caméra basse du bourg, à 0,69 m du sol : 20 triangles de dessous, 18 à la carrosserie rouge et 2 au châssis, portent le compte de 347 à 367, au-dessus des 348 de l'ancien module (décidé le 2026-11-13).
+`tracteur.js`, 549 triangles, 4 couleurs, plafond d'un objet 900. Emprise de 4,17 m, 2,75 m de haut. Généré par Blender depuis `tracteur.blend` (skill 3d). Rigide, sans ancre, l'avant vers +X. Cinq pièces : `corps`, et les quatre roues `roueAVG`, `roueAVD`, `roueARG` et `roueARD`, chacune sur son pivot au centre de la roue, en [1,45, 0,476, ±0,78] à l'avant et [-1,05, 0,792, ±0,86] à l'arrière. Les roues et les dessous sont fermés, pour la caméra basse du bourg, à 0,69 m du sol (décidé le 2026-11-13).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des roues à disque plat sans crampon, un capot en boite.
+- Trait retenu : deux grandes roues arrière à douze crampons et jante creuse, deux petites devant ; un capot étroit qui se resserre vers l'avant, à persiennes, petite calandre et deux phares ; une cabine vitrée à montants sous un toit chanfreiné ; un silencieux et son tube.
+- Capot : 0,86 m de large au pied de la cabine, 0,62 m au nez, dessus de 1,82 à 1,50 m.
+- L'attelage tient l'arrière de l'emprise, à x -2,09 ; c'était le garde-boue.
+- Couleurs inchangées. `#d9d5c7` colore aussi les deux projecteurs du toit et les catadioptres des garde-boue ; `#2a2c2e` les persiennes, les masses avant et l'attelage.
+- Triangles 367 avant, 549 après.
+- Source : cette fiche, aucune photo mesurée.

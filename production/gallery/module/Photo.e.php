@@ -108,8 +108,6 @@ class Photo extends PhotoElement {
 					return TRUE;
 				}
 
-				$this->expects(['series']);
-
 				if(
 					\series\Task::model()
 						->select('id', 'structure', 'series')

@@ -54,6 +54,37 @@ class IncomeLib extends IncomeCrud {
 	}
 
 	/**
+	 * Le régime sous lequel la saisie d'une année agricole est celle de ce qui est payé : l'année sert à la moyenne du
+	 * micro-BA d'un exercice qui se clôt cette année-là ou l'une des trois suivantes, celle de sa clôture étant lue à la
+	 * création de l'exercice d'après.
+	 *
+	 * Au réel simplifié, la même saisie sert aussi au seuil du réel normal, qui suit les créances acquises : la consigne
+	 * nomme alors la limite du micro-BA. Au réel normal, ou en comptabilité d'engagement, il n'y a pas de consigne : NULL
+	 * (BOI-BA-REG-10-20-10 § 1 et § 155).
+	 */
+	public static function getTaxSystemCollected(int $year): ?string {
+
+		$cFinancialYear = FinancialYearLib::getAll()
+			->find(fn(FinancialYear $eFinancialYear) => in_array((int)substr($eFinancialYear['endDate'], 0, 4) - $year, [0, 1, 2, 3], TRUE));
+
+		$hasTaxSystem = fn(string $taxSystem) => $cFinancialYear->contains(fn(FinancialYear $eFinancialYear) => $eFinancialYear['taxSystem'] === $taxSystem);
+
+		if($hasTaxSystem(FinancialYear::MICRO_BA)) {
+			return FinancialYear::MICRO_BA;
+		}
+
+		if($hasTaxSystem(FinancialYear::BA_REEL_NORMAL)) {
+			return NULL;
+		}
+
+		return $cFinancialYear->contains(fn(FinancialYear $eFinancialYear) => (
+			$eFinancialYear['taxSystem'] === FinancialYear::BA_REEL_SIMPLIFIE and
+			$eFinancialYear['accountingType'] === FinancialYear::CASH
+		)) ? FinancialYear::BA_REEL_SIMPLIFIE : NULL;
+
+	}
+
+	/**
 	 * Les lignes des années demandées, par année puis par catégorie.
 	 *
 	 * @return \Collection<int, \Collection<string, Income>>

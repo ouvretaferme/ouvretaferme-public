@@ -26,6 +26,7 @@ Offer:
   id: serial32
   structure: structure\Structure
   name: text8(1, 100)
+  description: ?editor24 # La présentation de l'offre à ses clients, en boutique et par son lien. Vide : rien ne s'affiche.
   type: enum(DATES, COUNT) # DATES : les livraisons suivent un rythme ou une liste de dates. COUNT : un nombre de livraisons sans date, datées quand elles sont faites.
   deliveries: int16(1, 200)
   frequency: ?enum(W1, W2, W3, W4, M1) # Le rythme d'une offre DATES, compté depuis la première livraison de l'abonné (M1 : chaque mois, le même jour de la semaine). Vide : la liste `dates`, ou une offre COUNT.
@@ -36,15 +37,21 @@ Offer:
   dates: ?json # Les dates `Y-m-d` d'une offre DATES sans rythme, en ordre croissant.
   closedDates: ?json # Les dates `Y-m-d` fermées d'une offre DATES, en ordre croissant : aucune livraison n'y tombe.
   price: decimal(8, 2, 0.01, null)
-  paymentMode: enum(SUBSCRIPTION, WALLET) = SUBSCRIPTION # SUBSCRIPTION : le client règle à la souscription, en une ou plusieurs échéances. WALLET : chaque livraison faite débite sa part de la cagnotte du client.
+  paymentMode: enum(SUBSCRIPTION, WALLET) = SUBSCRIPTION # SUBSCRIPTION : le client règle l'abonnement en une ou plusieurs échéances. WALLET : chaque livraison faite débite sa part de la cagnotte du client.
+  payments: int8(1, 12) = 1 # Le nombre d'échéances que l'offre propose à un nouvel abonné. En boutique, la carte règle toujours en une fois. Toujours 1 sur une offre WALLET.
   shops: json = PHP([]) # Les identifiants `shop\Shop` des boutiques où l'offre est en vente en ligne, qu'aucune clé étrangère ne protège : ShopLib::delete() les retire.
+  key: ?textFixed(30, 30) @charset(ascii) # Le jeton du lien d'abonnement, 30 chiffres hexadécimaux. Vide : l'offre n'a pas de lien.
   product: product\Product
+  sales: enum(OPEN, CLOSED) = OPEN # Les ventes aux clients, en boutique, par le lien et sur un site internet. CLOSED : le producteur ajoute et renouvelle encore des abonnés.
   status: enum(ACTIVE, ARCHIVED) = ACTIVE
   createdAt: datetime = SPECIAL(now)
   createdBy: user\User = SPECIAL(user)
   INDEX: [
     ["structure", "status"],
     ["product"]
+  ]
+  UNIQUE: [
+    ["key"]
   ]
 
 # Le contenu d'une livraison de l'offre, une ligne par produit.
@@ -106,9 +113,10 @@ PassProduct:
     ["product"]
   ]
 
-# Une échéance d'un abonnement réglé en plusieurs fois, au rang `position`. Elle est réglée quand les règlements de la
-# souscription, factures d'acompte comprises, couvrent les échéances jusqu'à elle : aucun lien vers `payment\Payment`.
-# Un abonnement réglé en une fois n'en a aucune.
+# Une échéance d'un abonnement, au rang `position`. Elle est réglée quand les règlements de la souscription, factures
+# d'acompte comprises, couvrent les échéances jusqu'à elle : aucun lien vers `payment\Payment`. Réglé en une fois,
+# l'abonnement en a une seule, due à sa première livraison, dont elle suit la date ; à la demande, elle nait avec la
+# première livraison faite. Une offre réglée par la cagnotte n'en a pas.
 Payment:
   id: serial32
   pass: pass\Pass

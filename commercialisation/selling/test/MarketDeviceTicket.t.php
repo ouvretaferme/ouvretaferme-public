@@ -904,6 +904,7 @@ class MarketDeviceTicketTest extends MarketDeviceFixtureTest {
 
 		$eSaleTemplate = MarketDeviceLib::getSaleTemplate($eSaleMarket);
 		$cItemMarket = ItemLib::getBySaleForMarketDisplay($eSaleMarket);
+		$cItemMarket->first()['unit'] = new \product\Unit(['id' => PHP_INT_MAX, 'fqn' => NULL, 'singular' => 'p\'tit pot', 'plural' => 'p\'tits pots', 'short' => 'p\'tit']);
 
 		$html = new MarketUi()->getTicketTemplate($eSaleTemplate, $cItemMarket);
 
@@ -924,6 +925,9 @@ class MarketDeviceTicketTest extends MarketDeviceFixtureTest {
 			$node = $xpath->query('//*[@data-market-device-ticket-article="'.$eItemMarket['id'].'"]')->item(0);
 			$this->assertTrue($node !== NULL and $node->getAttribute('data-name') === $eItemMarket['name'], 'l\'article '.$eItemMarket['id'].' et son nom');
 		}
+
+		$node = $xpath->query('//*[@data-market-device-ticket-article="'.$cItemMarket->first()['id'].'"]')->item(0);
+		$this->assertEquals('p\'tit', $node?->getAttribute('data-unit'), 'l\'unité telle que la structure l\'a écrite, que le script pose en texte');
 
 		$format = $xpath->query('//*[@data-market-device-ticket="soldAt"]')->item(0)->getAttribute('data-market-device-ticket-format');
 		$this->assertEquals(\util\DateUi::numeric('2026-10-23 12:31', \util\DateUi::DATE_HOUR_MINUTE), strtr($format, ['{d}' => '23', '{m}' => '10', '{Y}' => '2026', '{H}' => '12', '{i}' => '31']), 'la forme de l\'heure est celle du ticket du serveur');

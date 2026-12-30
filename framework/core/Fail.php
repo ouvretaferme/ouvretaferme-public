@@ -382,6 +382,16 @@ class FailWatch {
 
 
 	/**
+	 * Le nom entier de chaque refus, package compris quand il est connu
+	 *
+	 * @return string[]
+	 */
+	public function getNames(): array {
+		return array_map(fn(array $fail): string => implode('\\', array_filter([$fail[0], $fail[1]])), $this->get());
+	}
+
+
+	/**
 	 * CHeck for a specifid error
 	 *
 	 * @return array

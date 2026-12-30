@@ -71,6 +71,51 @@ class ProgressTest extends LearningFixtureTest {
 	}
 
 	/**
+	 * « Marquer comme non suivie » envoyé depuis une page où la leçon l'est encore, alors que son suivi est déjà
+	 * retiré : la page se recharge sans erreur et rien ne change. Sans inscription, une erreur de droit.
+	 */
+	public function testUndoTwice(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse = $this->createCourse(new \structure\Structure(), Course::PUBLISHED, Course::PRIVATE);
+		$eChapter = $this->createChapter($eCourse, 'Module du test');
+		$eLesson = $this->createLessonWritten($eChapter, 'Leçon retirée deux fois', 10);
+		$eLessonOther = $this->createLessonWritten($eChapter, 'Leçon suivie', 10);
+
+		$undo = fn(): array => $this->executePage('learning/lesson:doUndo', ['id' => (string)$eLesson['id']]);
+
+		$this->assertEquals([\NotAllowedAction::class, NULL], $undo(), 'sans inscription, une erreur de droit');
+
+		$eEnrollment = new Enrollment(['user' => $this->eUserReader, 'course' => $eCourse, 'structure' => new \structure\Structure()]);
+		EnrollmentLib::create($eEnrollment);
+
+		$getDone = fn(): array => array_keys(ProgressLib::getDoneByUserAndCourse($this->eUserReader, $eCourse)->getArrayCopy());
+
+		ProgressLib::done($eEnrollment, $eLesson);
+		ProgressLib::done($eEnrollment, $eLessonOther);
+
+		$this->actAs($this->eUserReader);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $undo(), 'la leçon suivie se retire');
+		$this->assertEquals([$eLessonOther['id']], $getDone(), 'elle ne compte plus');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $undo(), 'le même geste, d\'un autre onglet, recharge la page');
+
+		// Le suivi disparu : une leçon supprimée puis récrite, ou une inscription effacée puis reprise, n'en ont plus
+		Progress::model()->whereUser($this->eUserReader)->whereLesson($eLesson)->delete();
+
+		$this->assertEquals([\ReloadAction::class, NULL], $undo(), 'sans suivi à retirer, la page se recharge aussi');
+		$this->assertTrue(ProgressLib::getByUserAndLesson($this->eUserReader, $eLesson)->empty(), 'et aucun suivi ne s\'écrit');
+		$this->assertEquals([$eLessonOther['id']], $getDone(), 'l\'autre leçon reste suivie');
+
+	}
+
+	/**
 	 * Une formation sans leçon suivie est commencée quand le suivi de l'équipe montre quelque chose du
 	 * compte (G197, bug 9) : un quiz tenté sous le seuil, ou une séance du journal de lecture. Le
 	 * stagiaire (`fillDone()`) et le suivi (`fillTrack()`) lisent la même ligne. Une leçon déclarée

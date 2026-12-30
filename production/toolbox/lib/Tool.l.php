@@ -20,10 +20,22 @@ class ToolLib {
 	public static function getFavorites(\structure\Structure $eStructure): array {
 
 		return array_values(array_filter(
-			$eStructure->getView('viewToolboxFavorites') ?? [],
+			self::getKnown($eStructure->getView('viewToolboxFavorites') ?? []),
 			fn(string $tool) => ToolboxSetting::isOpen($eStructure, $tool)
 		));
 
+	}
+
+	/**
+	 * Les outils d'une liste épinglée qui sont encore dans la Boite. Le registre phytosanitaire et le catalogue E-Phy, épinglés
+	 * avant leur départ vers l'onglet Ferme (18 et 19/12/2026), restent sur des lignes de membre : ils ne se lisent plus, et la
+	 * prochaine étoile les en retire, sans quoi `Member::properties()` refuserait la liste entière.
+	 *
+	 * @param string[] $tools
+	 * @return string[]
+	 */
+	private static function getKnown(array $tools): array {
+		return array_values(array_intersect($tools, ToolboxSetting::TOOLS));
 	}
 
 	/**
@@ -34,6 +46,8 @@ class ToolLib {
 	 * @return string[]
 	 */
 	public static function applyFavorite(array $tools, string $tool): array {
+
+		$tools = self::getKnown($tools);
 
 		if(in_array($tool, $tools, TRUE)) {
 			return array_values(array_diff($tools, [$tool]));

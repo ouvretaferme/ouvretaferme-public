@@ -1,6 +1,6 @@
 # Ciboule · fiche de référence
 
-*Allium fistulosum*. Touffe adulte au potager, pendant la plus grande partie de la saison : plusieurs pieds serrés, feuillage complet, avant la montée en graine. Pas de hampe florale (on la coupe au potager, et elle ne dure que quelques semaines au printemps).
+*Allium fistulosum*. Touffe adulte au potager, pendant la plus grande partie de la saison : plusieurs pieds serrés, feuillage complet, avant la montée en graine. Une seule hampe florale : on les coupe au potager, mais la boule de fleurs dit l'espèce.
 
 ## Proportions
 - **Hauteur** de la touffe : 40 à 60 cm (Truffaut, ciboule blanche hâtive, 60 cm ; fiches de potager, 20 à 50 cm et touffes de 40 cm). Les essais polonais montent à 68 à 76 cm, sur des cultivars buttés pour le fût. On retient **45 cm**.
@@ -25,9 +25,9 @@ Le modèle exagère, pour tenir à 20 px/m, le diamètre des fûts et des tubes 
 - **Échalote** : touffe de bulbes cuivrés au sol. La ciboule n'a aucun bulbe coloré.
 
 ## Couleurs (quatre au plus)
-- Clair : `#ecead8`, les fûts, blanc cassé.
-- Moyen : `#5c9a42`, les tubes du cœur, vert franc.
-- Sombre : `#386d31`, les tubes extérieurs, pour donner deux valeurs à la touffe.
+- Clair : `#eef0d2`, les boules de fleurs ; `#f1efe0`, les fûts blancs.
+- Moyen : `#5c9a42`, une feuille sur deux, vert franc.
+- Sombre : `#3f7a34`, l'autre feuille sur deux, pour donner deux valeurs à la touffe.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), `d` = **0,2 m**.
@@ -45,3 +45,13 @@ Le modèle exagère, pour tenir à 20 px/m, le diamètre des fûts et des tubes 
 ## Jugement à l'aveugle
 
 Lot 21, face à l'oignon, au poireau, au persil et à d'autres feuilles. Deux juges sur trois la nomment ciboule, en hésitant. Le troisième y voit de la ciboulette ou de la cébette, et cébette est un autre nom de la ciboule. Deuxième hypothèse des juges : le jeune poireau.
+
+## Version 5.6, 2026-12-22
+- Trait 1, rétabli : cinq fûts blancs, minces et droits, réunis au pied. Une version essayée, à lames plates et ombelles en étoile, les avait perdus et dessinait une ciboulette de Chine, une autre espèce.
+- Trait 2, changé : six feuilles et deux pousses en vrais tuyaux ronds à trois pans, renflés aux deux tiers et finis en pointe. Rien de plat ni de plié en V, ce qui se lisait poireau.
+- Trait 3, nouveau : une boule de fleurs blanc verdâtre au bout d'une hampe qui s'élargit vers elle. Une seule hampe, elle dit l'espèce.
+- Couleurs : `#8fbf5a` et `#f4f2e6` partent, `#f1efe0` (fûts) et `#eef0d2` (boule) arrivent, `#3f7a34` et `#5c9a42` restent.
+- Vent : les fûts à 0,2, les feuilles et la fleur à 1, comme l'ancienne.
+- Triangles 60 avant, 88 après, maximum 90.
+- Confusion qui reste : l'oignon monté.
+- Source : cette fiche et les lectures des juges, aucune photo mesurée.

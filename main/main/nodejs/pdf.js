@@ -5,6 +5,7 @@ const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const { PDFDocument, StandardFonts, rgb, degrees } = require('pdf-lib');
 const cutoff = require('./cutoff.js');
+const { launch } = require('./browser.js');
 
 // CLI Args
 const url = argv.url;
@@ -25,8 +26,8 @@ if(argv.cutOff !== 0 && argv.cutOff !== 1) {
 
 const cutOff = (argv.cutOff === 1);
 
-// La durée que le rendu s'accorde, en secondes, 0 pour aucune : le lanceur la donne sur une instance coupée, où
-// n'importe quel visiteur demande un PDF. Le minuteur part avant Chrome, pour qu'un lancement qui ne finit pas
+// La durée que le rendu s'accorde, en secondes, 0 pour aucune : le lanceur la donne toujours, plus courte sur une
+// instance coupée, où n'importe quel visiteur demande un PDF. Le minuteur part avant Chrome, pour qu'un lancement qui ne finit pas
 // soit arrêté lui aussi, et sortir fait tuer Chrome par puppeteer, qui l'a lancé dans son propre groupe de
 // processus : le signal de `timeout` ne l'atteindrait pas.
 const timeout = Number.isInteger(argv.timeout) && argv.timeout > 0 ? argv.timeout : 0;
@@ -38,6 +39,7 @@ if(timeout > 0) {
 	}, timeout * 1000).unref();
 }
 const domain = cutoff.getDomain(argv);
+const hosts = cutoff.getHosts(argv);
 const decodeTemplate = (template) => decodeURIComponent((template + '').replace(/\+/g, '%20'));
 
 // Chromium imprime ses propres en-tête et pied — la date, le titre du document, la
@@ -89,10 +91,12 @@ const headerFooterArgs = (headerTemplate || footerTemplate) ? {
 	// son propre groupe de processus et que le signal n'atteint pas. Piloté par un tube, Chrome s'arrête quand le
 	// tube se ferme, donc à la mort de ce script.
 	// Chrome 157 refuse une page en http dont l'hôte ne répond pas en https (ERR_BLOCKED_BY_CLIENT), cas de la dev
-	const browser = await puppeteer.launch({
+	const browser = await launch(puppeteer, {
 		executablePath: '/usr/bin/google-chrome',
 		pipe: timeout > 0,
-		args: ['--no-sandbox', '--disable-features=HttpsFirstBalancedModeAutoEnable', ...cutoff.getLaunchArguments(domain)]
+		// Le tas JavaScript de la page est plafonné comme dans image.js : un script qui grossit sans fin s'arrête en
+		// erreur au lieu de prendre la mémoire du serveur.
+		args: ['--disable-features=HttpsFirstBalancedModeAutoEnable', '--js-flags=--max-old-space-size=512', ...cutoff.getLaunchArguments(domain, hosts)]
 	});
 
 	const page = await browser.newPage();
@@ -110,10 +114,11 @@ const headerFooterArgs = (headerTemplate || footerTemplate) ? {
 
 	const target = isolated ? getTarget(url) : null;
 
-	// Sur une instance coupée, le filtre s'applique à toute page, isolée ou non, et la règle d'une page isolée s'y ajoute.
+	// Le filtre du domaine s'applique à toute page, isolée ou non, et la règle d'une page isolée s'y ajoute.
 	await cutoff.filter(
 		page, domain,
-		isolated ? (request => request.isNavigationRequest() === false || getTarget(request.url()) === target) : null
+		isolated ? (request => request.isNavigationRequest() === false || getTarget(request.url()) === target) : null,
+		hosts
 	);
 
 	if(width) {
@@ -140,9 +145,9 @@ const headerFooterArgs = (headerTemplate || footerTemplate) ? {
 				timeout: isolated ? 30000 : timeout * 1000,
 			});
 
-			// Sur une instance coupée, une page refusée (un plafond atteint, une erreur) ne s'imprime pas : son PDF
-			// passerait pour le document demandé.
-			if(cutOff && response !== null && response.status() >= 400) {
+			// Une page refusée (un plafond atteint, une erreur de la route, le serveur qui se recharge) ne s'imprime
+			// pas : son PDF passerait pour le document demandé.
+			if(response !== null && response.status() >= 400) {
 				console.error('pdf.js got status ' + response.status());
 				process.exit(1);
 			}

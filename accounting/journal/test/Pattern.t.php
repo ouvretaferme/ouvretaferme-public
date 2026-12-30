@@ -679,6 +679,13 @@ class PatternTest extends \account\AccountingTest {
 
 		$this->setThirdParties($ePattern, [$eThirdParty['id']]);
 
+		// acceptDelete(), que la suppression rejuge sous verrou, lit la facturation de la structure connectée, que le décor ne charge pas en entier
+		$eStructure = \structure\Structure::getConnected();
+		\structure\Structure::model()
+			->select(\structure\Structure::getSelection())
+			->whereId($eStructure['id'])
+			->get($eStructure);
+
 		$fw = new \FailWatch();
 
 		\thirdParty\ThirdPartyLib::delete($eThirdParty);
@@ -1113,6 +1120,26 @@ class PatternTest extends \account\AccountingTest {
 		foreach([2, 3] as $tour) {
 			$this->assertEquals($ttc($cOperation), $ttc($this->apply($ePattern, 100.01)), 'le tour '.$tour.' rend exactement la même chose');
 		}
+
+	}
+
+	/**
+	 * 2,01 € TTC à 20 % font 1,675 € HT, arrondis à 1,68 €, et 0,33 € de TVA : c'est ce que propose la saisie d'un
+	 * justificatif, et l'enregistrement refuse une trame qui en porte une autre (`Pattern::patternVatGapUnsolved`).
+	 */
+	public function testVatOfASplitIsTheOneOfTheProof(): void {
+
+		$line = ['accountNumber' => '60614', 'accountLabel' => '60614000', 'type' => 'debit', 'amountMode' => 'percentage', 'amountValue' => 50.0, 'vatRate' => 20.0, 'vatCoefficient' => 100.0];
+
+		$ePattern = $this->makePattern([$line, $line]);
+
+		$this->assertEquals(0.33, PatternLib::getVatTotal($ePattern, 2.01, TRUE), 'la TVA comparée à celle du justificatif');
+
+		$cOperation = $this->apply($ePattern, 2.01);
+
+		$this->assertEquals(2, $cOperation->count(), 'deux écritures');
+		$this->assertEquals(0.33, round($cOperation->sum(fn($e) => $e['vatAmount']), 2), 'la TVA des deux écritures');
+		$this->assertEquals(1.68, round($cOperation->sum(fn($e) => $e['amount']), 2), 'leur hors taxes');
 
 	}
 

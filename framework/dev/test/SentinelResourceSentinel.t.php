@@ -16,7 +16,7 @@ namespace dev;
  * Deux règles :
  * - `resource`, par fichier et par ressource (`<chemin>:base`, `<chemin>:commande`) :
  *   - commande : un appel à `exec`, `shell_exec`, `proc_open`, `popen`, `passthru` ou `system`, un
- *     accent grave, ou `SentinelLib::getTracked()`, `getGitPaths()` et `getGitOutput()`, les
+ *     accent grave, ou `SentinelLib::getTracked()`, `getGitList()`, `getGitPaths()` et `getGitOutput()`, les
  *     lecteurs de git du socle, ou `$this->evalNode()`, qui lance node (`framework/core/Test.php`) ;
  *   - base : `connectDatabase(`, `->pdo(`, `new \PDO(`, ou une requête du modèle (`Xxx::model()` ou
  *     `new XxxModel()` dont la chaîne appelle une lecture ou une écriture) ;
@@ -161,7 +161,7 @@ class SentinelResourceSentinelTest extends SentinelTest {
 
 			if(in_array($type, [T_STRING, T_NAME_FULLY_QUALIFIED], TRUE) and $call and in_array($name, self::COMMANDS, TRUE) and in_array($previous, [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION], TRUE) === FALSE) {
 				$resources['commande'] ??= $line;
-			} else if($type === '`' or ($type === T_STRING and $call and in_array($text, ['getTracked', 'getGitPaths', 'getGitOutput'], TRUE) and $previous === T_DOUBLE_COLON) or ($type === T_STRING and $call and $text === 'evalNode' and $previous === T_OBJECT_OPERATOR)) {
+			} else if($type === '`' or ($type === T_STRING and $call and in_array($text, ['getTracked', 'getGitList', 'getGitPaths', 'getGitOutput'], TRUE) and $previous === T_DOUBLE_COLON) or ($type === T_STRING and $call and $text === 'evalNode' and $previous === T_OBJECT_OPERATOR)) {
 				$resources['commande'] ??= $line;
 			} else if(($type === T_STRING and $call and ($text === 'connectDatabase' or ($text === 'pdo' and $previous === T_OBJECT_OPERATOR))) or ($type === T_NEW and in_array($tokens[$i + 1][1] ?? '', ['\\PDO', 'PDO'], TRUE))) {
 				$resources['base'] ??= $line;

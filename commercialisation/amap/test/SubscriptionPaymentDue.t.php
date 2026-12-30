@@ -1069,6 +1069,43 @@ class SubscriptionPaymentDueTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testAWalletIsLateForWhatIsDeliveredOnly(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->modeScene(Contract::WALLET);
+
+		$customer = $this->customerProducer($this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Agathe'), $eProduct, $ePoint, $cDistribution));
+
+		$eProducer = $this->producer($eContract);
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		SaleLib::createByDistribution($eProducer, $eDistribution);
+		$this->updatePreparationStatus($this->saleOn($eDistribution), \selling\Sale::DELIVERED);
+
+		$this->setClock($this->getDeliveryDate($this->nth($cDistribution, 1)).' 08:00:00');
+		$this->credit($customer, 1.0);
+
+		WalletLib::fillByProducer($eProducer);
+		$wallet = SubscriptionPaymentLib::getModesByProducer($eProducer, FALSE)['wallet'];
+
+		// Un panier livré à 3,50 €, 1 € en cagnotte, et le panier du jour, qui n'est pas en retard.
+		$this->assertEquals([['late', 2.5, [2.5]]], array_map(
+			fn(array $group) => [$group['type'], $group['total'], array_column($group['rows'], 'amount')],
+			$wallet['groups']
+		), 'le groupe en retard compte une distribution à venir');
+		$this->assertEquals([$customer => 2.5], $wallet['lateAmounts'], 'la tête compte une distribution à venir');
+
+		$row = \Dom\HTMLDocument::createFromString($this->renderRoute('ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/reglements?mode=wallet'), LIBXML_NOERROR)->querySelector('.amap-payment-wallet > .util-table-row');
+		$text = $this->flatten($row->innerHTML);
+
+		$this->assertTrue(str_contains($text, '2,50 € déjà livré'), 'le rang ne dit pas son retard : '.$text);
+		$this->assertTrue(str_contains($text, 'Il manque 6,00 € pour le '), 'le rang ne dit plus ce qui manque pour la distribution suivante : '.$text);
+
+	}
+
 	public function testAtEachDistributionEveryDateIsRoundedToTheCent(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -1485,35 +1522,6 @@ class SubscriptionPaymentDueTest extends SubscriptionFixtureTest {
 	/** Une facture réglée en partie, écrite en direct pour la même raison que `payPartly()`. */
 	private function payInvoicePartly(\selling\Invoice $eInvoice, float $amount): void {
 		\selling\Invoice::model()->update($eInvoice, ['paymentStatus' => \selling\Invoice::PARTIAL_PAID, 'paymentAmount' => $amount]);
-	}
-
-	/**
-	 * Une ligne hors de l'AMAP, au prix voulu, sur une vente d'une distribution : le produit de la
-	 * ligne du contrat, sans souscription. Sans `build()`, qui ne vérifierait que les bornes du prix
-	 * et du nombre : la ligne est celle d'une vente que le producteur compléterait, et ce que le test
-	 * éprouve est sa part dans la facture.
-	 */
-	private function itemOutside(\selling\Sale $eSale, float $unitPrice): void {
-
-		$eItemAmap = \selling\Item::model()
-			->select(\selling\Item::getSelection())
-			->whereSale($eSale)
-			->get();
-
-		\selling\ItemLib::create(new \selling\Item([
-			'sale' => \selling\SaleLib::getById($eSale['id']),
-			'structure' => $eItemAmap['structure'],
-			'customer' => $eItemAmap['customer'],
-			'product' => $eItemAmap['product'],
-			'name' => $eItemAmap['name'],
-			'unitPrice' => $unitPrice,
-			'unitPriceInitial' => NULL,
-			'number' => 1,
-			'vatRate' => $eItemAmap['vatRate'],
-			'locked' => \selling\Item::PRICE,
-			'packaging' => NULL
-		]));
-
 	}
 
 	/**

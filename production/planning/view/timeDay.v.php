@@ -311,7 +311,6 @@ new JsonView('more', function($data, AjaxTemplate $t) {
 		planningTimeDayZoneVariant($t, $uiTimeDay, $data->zone);
 	}
 
-	// Une ligne par instruction : le client n'insère qu'un fragment à une seule racine (`renderAdjacentHTML()`).
 	$more = $t->qs('#planning-time-'.$data->zone.'-more-'.$data->action);
 
 	foreach($data->cTaskRest as $eTask) {

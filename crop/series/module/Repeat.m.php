@@ -69,6 +69,8 @@ class RepeatModel extends \ModuleModel {
 			'action' => ['element32', 'work\Action', 'cast' => 'element'],
 			'methods' => ['json', 'cast' => 'array'],
 			'tools' => ['json', 'cast' => 'array'],
+			'toolsQuantity' => ['json', 'null' => TRUE, 'cast' => 'array'],
+			'toolsRemoved' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'products' => ['json', 'cast' => 'array'],
 			'category' => ['element32', 'work\Category', 'cast' => 'element'],
 			'description' => ['text16', 'min' => 1, 'max' => NULL, 'null' => TRUE, 'cast' => 'string'],
@@ -88,7 +90,7 @@ class RepeatModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'structure', 'season', 'cultivation', 'series', 'plant', 'variety', 'action', 'methods', 'tools', 'products', 'category', 'description', 'timeExpected', 'harvestSize', 'fertilizer', 'status', 'frequency', 'precision', 'start', 'current', 'discrete', 'stop', 'completed', 'createdBy', 'createdAt'
+			'id', 'structure', 'season', 'cultivation', 'series', 'plant', 'variety', 'action', 'methods', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'category', 'description', 'timeExpected', 'harvestSize', 'fertilizer', 'status', 'frequency', 'precision', 'start', 'current', 'discrete', 'stop', 'completed', 'createdBy', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -159,6 +161,12 @@ class RepeatModel extends \ModuleModel {
 			case 'tools' :
 				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
 
+			case 'toolsQuantity' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
+			case 'toolsRemoved' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
 			case 'products' :
 				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
 
@@ -192,6 +200,12 @@ class RepeatModel extends \ModuleModel {
 				return $value === NULL ? NULL : json_decode($value, TRUE);
 
 			case 'tools' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			case 'toolsQuantity' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			case 'toolsRemoved' :
 				return $value === NULL ? NULL : json_decode($value, TRUE);
 
 			case 'products' :
@@ -256,6 +270,14 @@ class RepeatModel extends \ModuleModel {
 
 	public function whereTools(...$data): RepeatModel {
 		return $this->where('tools', ...$data);
+	}
+
+	public function whereToolsQuantity(...$data): RepeatModel {
+		return $this->where('toolsQuantity', ...$data);
+	}
+
+	public function whereToolsRemoved(...$data): RepeatModel {
+		return $this->where('toolsRemoved', ...$data);
 	}
 
 	public function whereProducts(...$data): RepeatModel {

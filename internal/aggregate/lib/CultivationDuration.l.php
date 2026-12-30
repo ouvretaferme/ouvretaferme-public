@@ -217,7 +217,7 @@ class CultivationDurationLib {
 
 				$structures = self::countStepOf($memo[$key], $month, $delay, $count);
 
-				if($structures < CultivationSetting::SLOT_STRUCTURES_MIN) {
+				if($structures < CultivationFloorLib::get()->slotStructures) {
 					continue;
 				}
 
@@ -292,7 +292,7 @@ class CultivationDurationLib {
 			return $sample['steps'][$key];
 		}
 
-		if(self::countStepOf($sample, $month, $property) < CultivationSetting::SLOT_STRUCTURES_MIN) {
+		if(self::countStepOf($sample, $month, $property) < CultivationFloorLib::get()->slotStructures) {
 			return $sample['steps'][$key] = NULL;
 		}
 

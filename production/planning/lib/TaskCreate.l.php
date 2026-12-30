@@ -63,11 +63,17 @@ class TaskCreateLib {
 			'hasMethods' => \work\MethodLib::getForWork($eStructure, $eAction),
 			'cMethod?' => fn() => new \Collection(),
 			'hasTools' => \work\ToolLib::getForWork($eStructure, $eAction),
+			'toolsQuantity' => NULL,
+			'toolsRemoved' => NULL,
+			'toolsUses' => [],
+			'toolsDepartures' => [],
+			'cToolRemovable' => new \Collection(),
 			'cTool?' => fn() => new \Collection(),
 			'hasProducts' => \work\ToolLib::getProductsForWork($eStructure, $eAction),
 			'cProduct?' => fn() => new \Collection(),
 			'cCultivationChosen' => new \Collection(),
 			'series' => new \series\Series(),
+			'cTaskImplantation' => new \Collection(),
 			'query' => TaskQueryLib::getField($eStructure, TaskQueryLib::TASK, $week),
 		]);
 
@@ -93,36 +99,9 @@ class TaskCreateLib {
 	 */
 	public static function getNewForChoices(\structure\Structure $eStructure, \work\Action $eAction, \work\Category $eCategory, array $values, array $shared = []): \series\Task {
 
-		$cultivations = [];
-		$plants = [];
+		[$cCultivation, $plants] = self::getChosen($eStructure, $values);
 
-		foreach($values as $value) {
-
-			['cultivation' => $cultivation, 'plant' => $plant] = self::readChoice($value);
-
-			if($cultivation !== NULL) {
-				$cultivations[] = $cultivation;
-			} else if($plant !== NULL) {
-				$plants[] = $plant;
-			}
-
-		}
-
-		$cCultivation = \series\CultivationLib::getByIds(array_values(array_unique($cultivations)), [
-			'id', 'structure',
-			'series' => ['name', 'plants'],
-			'plant' => ['name', 'fqn', 'vignette'],
-		], index: 'id');
-
-		foreach($cCultivation as $eCultivation) {
-
-			$eCultivation
-				->validate('canWrite')
-				->validateProperty('structure', $eStructure);
-
-		}
-
-		$cPlant = \plant\PlantLib::getByIds(array_values(array_unique($plants)), index: 'id');
+		$cPlant = \plant\PlantLib::getByIds($plants, index: 'id');
 
 		foreach($cPlant as $ePlant) {
 			$ePlant->validateProperty('structure', $eStructure);
@@ -160,6 +139,65 @@ class TaskCreateLib {
 		}
 
 		return $eTask;
+
+	}
+
+	/**
+	 * Les cultures choisies dans « Espèce ou série », bornées à la structure, et les identifiants des espèces hors série,
+	 * que l'appelant borne en les lisant.
+	 *
+	 * @return array [\Collection, array]
+	 */
+	private static function getChosen(\structure\Structure $eStructure, array $values): array {
+
+		$cultivations = [];
+		$plants = [];
+
+		foreach($values as $value) {
+
+			['cultivation' => $cultivation, 'plant' => $plant] = self::readChoice($value);
+
+			if($cultivation !== NULL) {
+				$cultivations[] = $cultivation;
+			} else if($plant !== NULL) {
+				$plants[] = $plant;
+			}
+
+		}
+
+		$cCultivation = \series\CultivationLib::getByIds(array_values(array_unique($cultivations)), [
+			'id', 'structure',
+			'series' => ['name', 'plants'],
+			'plant' => ['name', 'fqn', 'vignette'],
+		], index: 'id');
+
+		foreach($cCultivation as $eCultivation) {
+
+			$eCultivation
+				->validate('canWrite')
+				->validateProperty('structure', $eStructure);
+
+		}
+
+		return [$cCultivation, array_values(array_unique($plants))];
+
+	}
+
+	/**
+	 * La série d'où l'intervention à créer peut retirer du matériel : celle de toutes les cultures choisies. Vide quand
+	 * elles sont de plusieurs séries ou qu'une espèce hors série est choisie, faute d'un seul matériel en place à proposer.
+	 */
+	public static function getSeriesForChoices(\structure\Structure $eStructure, array $values): \series\Series {
+
+		[$cCultivation, $plants] = self::getChosen($eStructure, $values);
+
+		$cSeries = new \Collection();
+
+		foreach($cCultivation as $eCultivation) {
+			$cSeries[$eCultivation['series']['id']] = $eCultivation['series'];
+		}
+
+		return ($plants === [] and $cSeries->count() === 1) ? $cSeries->first() : new \series\Series();
 
 	}
 
@@ -202,6 +240,7 @@ class TaskCreateLib {
 		$eTask['timeOnline'] = $eTimesheet['time'];
 
 		$eTask['cMethod?'] = fn() => \work\MethodLib::askCollection($eTask['methods'], $eStructure);
+		$eTask['toolsUses'] = \work\ToolLib::getUses($eTask);
 		$eTask['cTool?'] = fn() => \work\ToolLib::askCollection($eTask['tools'], $eStructure);
 
 		if($cultivation !== NULL) {
@@ -239,6 +278,7 @@ class TaskCreateLib {
 	 * (`TaskDayLib::getActionsFrequent()`), parmi celles que le champ propose, chacune avec la catégorie qui part
 	 * avec elle. Aucune quand le panneau s'ouvre sur une série et son action : il n'a alors pas de champ. Une action
 	 * posée sans série, par le « + » d'un bloc ou le registre phytosanitaire, se rechoisit d'un clic (R-SaisieEtapes).
+	 * Un panneau ouvert sur une série ou une espèce n'a que celles qui lui conviennent (`getCategoriesFrequent()`).
 	 */
 	public static function getShortcuts(\structure\Structure $eStructure, \series\Task $eTask): \Collection {
 
@@ -246,9 +286,26 @@ class TaskCreateLib {
 			return new \Collection();
 		}
 
-		$cCategory = TaskDayLib::getCategoriesForCreate($eStructure);
+		$cCategory = self::getCategoriesFrequent(
+			TaskDayLib::getCategoriesForCreate($eStructure),
+			$eTask['series']->notEmpty() or $eTask['cCultivationChosen']->notEmpty()
+		);
 
 		return TaskDayLib::getActionsFrequent($eStructure, $cCategory, PlanningSetting::TASK_CREATE_SHORTCUTS);
+
+	}
+
+	/**
+	 * Les catégories où se comptent les actions fréquentes : toutes, ou la seule qu'une série ou une espèce accepte
+	 * (`Task::cultivation.category`).
+	 */
+	public static function getCategoriesFrequent(\Collection $cCategory, bool $cultivation): \Collection {
+
+		if($cultivation === FALSE) {
+			return $cCategory;
+		}
+
+		return $cCategory->find(fn(\work\Category $eCategory) => $eCategory['fqn'] === CATEGORIE_CULTURE);
 
 	}
 
@@ -343,7 +400,7 @@ class TaskCreateLib {
 	/**
 	 * Le jour posé à l'ouverture du panneau : aujourd'hui dans la semaine en cours (`getDateToday()`, retour 392).
 	 * « + Fait », qui demande Fait (`$status`), ouvre une semaine passée sur son dernier jour, le plus proche de ce
-	 * que l'on vient de faire. « + À faire » s'ouvre sur « Non défini » (piste F de R-CreationRapide) : ce qu'on
+	 * que l'on vient de faire. « + À faire » s'ouvre sur « Sans jour » (piste F de R-CreationRapide) : ce qu'on
 	 * prévoit a rarement déjà son jour.
 	 */
 	public static function getDateDefault(array $days, ?string $status): ?string {

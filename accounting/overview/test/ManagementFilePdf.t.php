@@ -31,8 +31,7 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			foreach([\financialYear\FinancialYear::BA_REEL_SIMPLIFIE, \financialYear\FinancialYear::MICRO_BA] as $taxSystem) {
 
@@ -50,7 +49,10 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 					$expected[] = 'seuil';
 				}
 
-				$this->assertEquals($expected, array_keys(ManagementFileLib::computePages($this->eStructure, $eFinancialYear, $pages)), $label.', '.$taxSystem.' : les feuilles du PDF, dans l\'ordre des onglets');
+				$managementFile = ManagementFileLib::computePages($this->eStructure, $eFinancialYear, $pages);
+
+				$this->assertEquals($expected, array_keys($managementFile), $label.', '.$taxSystem.' : les feuilles du PDF, dans l\'ordre des onglets');
+				$this->assertPresentedVat($managementFile, $hasVat, $label.', '.$taxSystem);
 
 			}
 
@@ -69,8 +71,7 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eFinancialYear = clone $this->getFinancialYear();
 			$eFinancialYear['taxSystem'] = \financialYear\FinancialYear::MICRO_BA;
@@ -78,6 +79,8 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 
 			$pages = ManagementFileLib::getPages($eFinancialYear);
 			$managementFile = ManagementFileLib::computePages($this->eStructure, $eFinancialYear, $pages);
+
+			$this->assertPresentedVat($managementFile, $hasVat, $label);
 
 			foreach($pages as $page) {
 
@@ -275,8 +278,7 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eStructure = $this->getStructureAccounting();
 
@@ -286,6 +288,8 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 
 			$pages = ManagementFileLib::getPages($eFinancialYear);
 			$managementFile = ManagementFileLib::computePages($eStructure, $eFinancialYear, $pages);
+
+			$this->assertPresentedVat($managementFile, $hasVat, $label);
 
 			$pdf = new ManagementFileUi()->getPdf($eStructure, $eFinancialYear, $pages, $managementFile, []);
 			$sheet = explode('<div class="management-file-pdf-sheet">', explode(\main\PdfUi::getTitle(ManagementFileUi::p('pageTitle')->values[ManagementFileLib::PAGE_THRESHOLD]), $pdf)[1])[0];
@@ -355,8 +359,7 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eFinancialYear = $this->getFinancialYear();
 			$pages = ManagementFileLib::getPages($eFinancialYear);
@@ -364,6 +367,7 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 			$managementFile = ManagementFileLib::computePages($this->eStructure, $eFinancialYear, $pages);
 
 			$this->assertEquals(\structure\StructureSetting::CATEGORIE_EARL, $managementFile[$pages[0]]['presentation']['legalCategory'], $label.' : la forme juridique sur la couverture');
+			$this->assertPresentedVat($managementFile, $hasVat, $label);
 
 		});
 
@@ -616,16 +620,9 @@ class ManagementFilePdfTest extends \preaccounting\FecFixtureTest {
 
 	}
 
-	/**
-	 * L'assujettissement écrit sans `build()` : le test pose l'état dont il a besoin, que le formulaire de la
-	 * configuration n'a pas à valider ici, et `AccountingTest::setUp()` a retiré l'historique qui primerait sur lui.
-	 */
-	private function setHasVat(bool $hasVat): void {
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
+	/** La première page porte la présentation du dossier, couverture comprise : son assujettissement est celui de la structure. */
+	private function assertPresentedVat(array $managementFile, bool $hasVat, string $label): void {
+		$this->assertEquals($hasVat, first($managementFile)['presentation']['hasVat'], $label.' : l\'assujettissement que le dossier présente');
 	}
 
 }

@@ -1,6 +1,8 @@
 <?php
 namespace asset;
 
+require_once(LIME_DIRECTORY.'/base/structure/test/PageReplayFixture.php');
+
 /**
  * La dépréciation d'un bien cédé en partie (chantier cession-immo, lot L10, décision 23).
  *
@@ -19,6 +21,8 @@ namespace asset;
  * Lancement : dev/test package=asset file=PartialDisposalDepreciation
  */
 class PartialDisposalDepreciationTest extends SaleFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	public function testTitleRecoversOnlyThePartDisposed(): void {
 
@@ -423,7 +427,6 @@ class PartialDisposalDepreciationTest extends SaleFixtureTest {
 			'economicDuration' => 120,
 			'fiscalDuration' => 120,
 			'resumeDate' => $this->eFinancialYear()['startDate'],
-			'economicAmortization' => 270.0,
 		]);
 
 		$this->createDepreciation($eAsset, $eFinancialYearClosed, 500.0);
@@ -510,7 +513,7 @@ class PartialDisposalDepreciationTest extends SaleFixtureTest {
 
 		// Sans build() : le formulaire de dépréciation borne le montant par la valeur à la clôture, que le décor
 		// pose lui-même, et l'exercice clos qu'il vise n'accepte plus de saisie.
-		DepreciationLib::create(new Depreciation([
+		self::depreciateBeforeClosing(new Depreciation([
 			'asset' => AssetLib::getById($eAsset['id']),
 			'financialYear' => $eFinancialYear,
 			'amount' => $amount,
@@ -571,6 +574,53 @@ class PartialDisposalDepreciationTest extends SaleFixtureTest {
 		}
 
 		return round($opening, 2);
+
+	}
+
+	/**
+	 * La révision qu'une dépréciation et une cession partielle ouvrent d'elles-mêmes ne passe pas par
+	 * `Revision::acceptCreate()`, qui ferme le changement de durée sur un exercice clos : la dépréciation garde celle de
+	 * l'exercice clos où elle est constatée, et la part conservée reçoit la sienne par la page de cession.
+	 */
+	public function testKeptAssetStillReceivesItsRevision(): void {
+
+		$eFinancialYearClosed = $this->getFinancialYearClosed();
+
+		if($eFinancialYearClosed->empty()) {
+			return;
+		}
+
+		$this->assertTrue($eFinancialYearClosed->isClosed(), 'l\'exercice de la dépréciation est clos');
+
+		$eAsset = $this->createAsset(input: [
+			'value' => 10000.0,
+			'acquisitionDate' => '2023-01-01',
+			'startDate' => '2023-01-01',
+			'economicDuration' => 120,
+			'fiscalDuration' => 120,
+			'resumeDate' => $this->eFinancialYear()['startDate'],
+			'economicAmortization' => 3000.0,
+		]);
+
+		$this->createDepreciation($eAsset, $eFinancialYearClosed, 1400.0);
+
+		$getRevisions = fn(Asset $e) => Revision::model()
+			->select(['type', 'financialYear'])
+			->whereAsset($e)
+			->getCollection()
+			->makeArray(fn(Revision $eRevision) => [$eRevision['type'], $eRevision['financialYear']['id']]);
+
+		$this->assertEquals([[Revision::DEPRECIATION, $eFinancialYearClosed['id']]], $getRevisions($eAsset), 'la dépréciation a sa révision, sur l\'exercice clos');
+
+		$thrown = $this->replayPage('asset/index', 'doDispose', 'POST', $this->getUser(), [
+			'id' => (string)$eAsset['id'],
+			'structure' => (string)static::STRUCTURE,
+			'thirdParty' => (string)$this->eThirdParty()['id'],
+			'disposedValue' => '5000',
+		] + $this->input());
+
+		$this->assertTrue($thrown instanceof \RedirectAction, 'la cession partielle est acceptée : '.$this->describeThrown($thrown));
+		$this->assertEquals([[Revision::DEPRECIATION, $this->eFinancialYear()['id']]], $getRevisions($this->getKept($eAsset)), 'et la part conservée a la sienne');
 
 	}
 

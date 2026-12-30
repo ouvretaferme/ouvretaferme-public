@@ -1,14 +1,19 @@
 <?php
 namespace sequence;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Dupliquer l'itinéraire, comme Dupliquer une série (sequence:doDuplicate, puis SequenceLib::duplicate()) : chaque copie
  * se nomme et se décale en semaines, l'implantation et la récolte toujours copiées. Chaque copie se décale avant la
- * première écriture : une copie impossible n'en laisse écrire aucune.
+ * première écriture : une copie impossible n'en laisse écrire aucune. L'original supprimé pendant l'envoi ne se copie pas,
+ * joué ici dans une seule connexion, sans l'attente du verrou. La suppression d'un original vide le lien de ses copies.
  *
  * Lancement : dev/test package=sequence file=SequenceDuplicate
  */
 class SequenceDuplicateTest extends \series\SeriesFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new SequenceModel();
@@ -229,6 +234,7 @@ class SequenceDuplicateTest extends \series\SeriesFixtureTest {
 
 		$this->assertTrue($fw->has('Flow::increment.check'), 'un décalage de plus de '.SequenceSetting::SHIFT_MAX.' semaines est refusé');
 		$this->assertEquals($before, $this->countSequences(), 'aucune copie ne s\'écrit');
+		$this->assertTransactionEnded();
 
 	}
 
@@ -385,6 +391,84 @@ class SequenceDuplicateTest extends \series\SeriesFixtureTest {
 
 		}
 
+	}
+
+	/**
+	 * La page a chargé l'itinéraire et son droit, puis une autre personne le supprime avant que la copie ne s'écrive. La
+	 * page répond comme pour un itinéraire déjà absent, et le navigateur affiche son message (`util\AjaxMissingTest`).
+	 */
+	public function testAnOriginalDeletedDuringTheRequestIsNotCopied(): void {
+
+		$eSequence = $this->createSequenceWithFlows();
+
+		if($this->assertDecorPresent($eSequence->notEmpty(), 'un itinéraire semé, planté et récolté') === FALSE) {
+			return;
+		}
+
+		$input = ['structure' => $this->eStructure['id'], 'id' => $eSequence['id'], 'copyActions' => [], 'name' => ['Copie'], 'shift' => ['0']];
+		$replay = fn(\stdClass $data = new \stdClass()): \Throwable => $this->replayPage('sequence/sequence:doDuplicate', NULL, 'POST', $this->getAdmin(), $input, data: $data);
+
+		$before = $this->countSequences();
+
+		$this->assertEquals(\RedirectAction::class, $replay()::class, 'témoin : le même envoi copie l\'itinéraire');
+		$this->assertEquals($before + 1, $this->countSequences(), 'témoin : la copie est écrite');
+
+		$thrown = $replay(new class extends \stdClass {
+
+			public Sequence $e {
+				set {
+					$this->e = $value;
+					SequenceLib::delete(clone $value);
+				}
+			}
+
+		});
+
+		$text = 'Data does not exist: sequence\Sequence #'.$eSequence['id'];
+
+		$this->assertEquals([\NotExistsAction::class, $text], [$thrown::class, ($thrown instanceof \NotAction) ? $this->getRefusedText($thrown) : NULL], 'la copie est refusée');
+		$this->assertEquals($before, $this->countSequences(), 'l\'original est supprimé, et rien ne s\'écrit');
+		$this->assertTransactionEnded();
+
+		$thrown = $replay();
+
+		$this->assertEquals([\NotExistsAction::class, $text], [$thrown::class, ($thrown instanceof \NotAction) ? $this->getRefusedText($thrown) : NULL], 'comme un envoi après la suppression');
+
+	}
+
+	// La copie publique du code n'a pas la communauté, qui répond à la suppression : les copies perdent leur lien quand même.
+	public function testTheCopiesLoseTheirLinkWithoutTheCommunity(): void {
+
+		$eSequence = $this->createSequenceWithFlows();
+
+		if($this->assertDecorPresent($eSequence->notEmpty(), 'un itinéraire semé, planté et récolté') === FALSE) {
+			return;
+		}
+
+		$cSequenceNew = SequenceLib::duplicate($eSequence, [], ['name' => ['Copie 1', 'Copie 2'], 'shift' => ['0', '0']]);
+		$getOriginals = fn(): array => $cSequenceNew->makeArray(fn(Sequence $e): ?int => Sequence::model()->whereId($e)->getValue('duplicateOf')['id'] ?? NULL);
+
+		$this->assertEquals([$eSequence['id'], $eSequence['id']], array_values($getOriginals()), 'témoin : les deux copies désignent l\'original');
+
+		$observersInitial = \Package::getObservers();
+		$observers = $observersInitial;
+		unset($observers['lib']['sequence']);
+
+		\Package::setObservers($observers);
+
+		try {
+			SequenceLib::delete($eSequence);
+		} finally {
+			\Package::setObservers($observersInitial);
+		}
+
+		$this->assertEquals([NULL, NULL], array_values($getOriginals()), 'elles ne désignent plus un itinéraire supprimé');
+
+	}
+
+	// Un refus rend la transaction de la copie, et laisse celle de l'appelant, tenue ici par le test : un `rollBack()` viderait les deux.
+	private function assertTransactionEnded(): void {
+		$this->assertEquals([FALSE, TRUE], [Sequence::model()->inCallerTransaction(), Sequence::model()->inTransaction()], 'la transaction de la copie se ferme, pas celle de l\'appelant');
 	}
 
 }

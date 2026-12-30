@@ -10,8 +10,12 @@ class ReconciliationLib extends ReconciliationCrud {
 
 	public static function delegateByCashflow(): ReconciliationModel {
 
+		// L'opération est celle qui porte la liste : la relire coûterait une requête de plus par liste
+		$selection = Reconciliation::getSelection();
+		unset($selection['cashflow']);
+
 		return new ReconciliationModel()
-			->select(Reconciliation::getSelection())
+			->select($selection)
 			->delegateCollection('cashflow');
 
 	}
@@ -87,16 +91,27 @@ class ReconciliationLib extends ReconciliationCrud {
 		if($eSuggestion['source'] === \preaccounting\Suggestion::INVOICE) {
 
 			$e = \selling\InvoiceLib::getById($eSuggestion['invoice']['id']);
-			if($e->acceptReconciliate() === FALSE) {
+
+			// Une facture trop payée le reste jusqu'au dernier virement qui rend le trop-perçu : le remboursement déjà saisi
+			// d'une part se rapproche sans attendre les autres
+			if(
+				$e->acceptReconciliate() === FALSE and
+				($eSuggestion['payment']->empty() or $e->acceptReconciliatePayment() === FALSE)
+			) {
 				return new Reconciliation();
 			}
+
 			$values['invoice'] = $e;
 			$values['source'] = Reconciliation::INVOICE;
 
 		} else if($eSuggestion['source'] === \preaccounting\Suggestion::INVOICING) {
 
 			$e = \invoicing\InvoicingLib::getById($eSuggestion['invoicing']['id']);
-			if($e->acceptReconciliate() === FALSE) {
+			// La plateforme a pu la rejeter, ou la structure la masquer, depuis l'affichage de la proposition
+			if(
+				$e->acceptReconciliate() === FALSE or
+				$e->isAccountable() === FALSE
+			) {
 				return new Reconciliation();
 			}
 			$values['invoicing'] = $e;
@@ -117,7 +132,22 @@ class ReconciliationLib extends ReconciliationCrud {
 
 		} else {
 
-			$amountLeft = round($e['netPriceIncludingVat'] - ($e['paymentAmount'] ?? 0), 2);
+			$amountLeft = Reconciliation::getAmountLeft($e);
+
+			// Le document a été soldé depuis l'affichage de la proposition, par un lien de paiement par exemple, et aucun de
+			// ses règlements n'attend d'opération. `acceptReconciliate()` l'admet, pour le règlement saisi qui en attend une
+			if($amountLeft * Reconciliation::getAmountDue($e) <= 0.0) {
+				return new Reconciliation();
+			}
+
+			// La proposition a pu naître avant que l'avoir soit déduit de ce que doit son abonnement
+			if(
+				$amountLeft < 0.0 and
+				\payment\OnlineRefundLib::excludeDeducted(new \Collection([$e]))->empty()
+			) {
+				return new Reconciliation();
+			}
+
 			$values['payment'] = new \payment\Payment(['paymentMethod' => $eSuggestion['paymentMethod']]);
 
 		}
@@ -322,7 +352,7 @@ class ReconciliationLib extends ReconciliationCrud {
 	 */
 	private static function getInvoicingLeft(\invoicing\Invoicing $eInvoicing): float {
 
-		return round(abs($eInvoicing['netPriceIncludingVat']) - abs((float)$eInvoicing['paymentAmount']), 2);
+		return round(abs($eInvoicing->getRequiredAmount()) - abs((float)$eInvoicing['paymentAmount']), 2);
 
 	}
 
@@ -403,11 +433,12 @@ class ReconciliationLib extends ReconciliationCrud {
 			$paymentAmounts[$ePayment['invoicing']['id']][] = round(abs($ePayment['amountIncludingVat']), 2);
 		}
 
+		// Le reste dû d'une facture électronique, comme `getInvoicingLeft()`, et non son net
 		$mInvoicing = \invoicing\Invoicing::model();
-		$leftCondition = 'ABS(m1.netPriceIncludingVat) - ABS(COALESCE(m1.paymentAmount, 0)) IN ('.implode(', ', array_map(fn($amount) => $mInvoicing->format($amount), $amounts)).')';
+		$leftCondition = 'ABS('.\invoicing\InvoicingLib::getRequiredAmountSql('m1').') - ABS(COALESCE(m1.paymentAmount, 0)) IN ('.implode(', ', array_map(fn($amount) => $mInvoicing->format($amount), $amounts)).')';
 
 		$cInvoicing = self::whereAccounted($mInvoicing)
-			->select(['id', 'direction', 'type', 'date', 'priceIncludingVat', 'netPriceIncludingVat', 'paymentAmount'])
+			->select(['id', 'direction', 'type', 'date', 'priceIncludingVat', 'netPriceIncludingVat', 'amountDueForPayment', 'paymentDepositAmount', 'paymentAmount'])
 			->where('m1.date BETWEEN '.$mInvoicing->format($from).' AND '.$mInvoicing->format($to))
 			->or(
 				fn() => $this->where($leftCondition),
@@ -466,7 +497,7 @@ class ReconciliationLib extends ReconciliationCrud {
 			->getIds();
 
 		$mInvoicing = \invoicing\Invoicing::model();
-		$leftCondition = 'ABS(m1.netPriceIncludingVat) - ABS(COALESCE(m1.paymentAmount, 0)) = '.$mInvoicing->format($amount);
+		$leftCondition = 'ABS('.\invoicing\InvoicingLib::getRequiredAmountSql('m1').') - ABS(COALESCE(m1.paymentAmount, 0)) = '.$mInvoicing->format($amount);
 
 		return self::whereAccounted($mInvoicing)
 			->select(self::getInvoicingSelection())
@@ -586,6 +617,9 @@ class ReconciliationLib extends ReconciliationCrud {
 	 * Règlement déjà enregistré sur l'élément (depuis la page de la vente, de la facture...) et pas encore
 	 * rattaché à une opération bancaire : il correspond au même encaissement que celui qu'on rapproche.
 	 *
+	 * @param $amount Le montant cherché, négatif quand l'argent sort. Le règlement d'une vente ou d'une facture a le même
+	 *                signe, sinon un virement reçu prendrait le remboursement noté du même montant. Celui d'une facture
+	 *                électronique ne le suit pas : un achat se règle en positif et sort de la banque.
 	 * @param $cPayment Les règlements du document, quand l'appelant les a déjà lus
 	 */
 	public static function getPaymentNotReconciliated(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eElement, ?float $amount = NULL, ?\Collection $cPayment = NULL): \payment\Payment {
@@ -597,7 +631,12 @@ class ReconciliationLib extends ReconciliationCrud {
 		$cPayment = ($cPayment ?? \payment\PaymentTransactionLib::getAll($eElement))
 			->find(fn($ePayment) => (
 				$ePayment['status'] === \payment\Payment::PAID and
-				$ePayment->acceptReconciliateCashflow()
+				$ePayment->acceptReconciliateCashflow() and
+				(
+					$amount === NULL or
+					$eElement instanceof \invoicing\Invoicing or
+					($ePayment['amountIncludingVat'] > 0.0) === ($amount > 0.0)
+				)
 			));
 
 		if($cPayment->empty()) {
@@ -627,12 +666,17 @@ class ReconciliationLib extends ReconciliationCrud {
 
 		// Aucun règlement du même montant : on ne reprend le règlement en attente que s'il est seul et
 		// qu'il ne reste rien à payer, cas où créer un règlement de plus ne pourrait que faire un trop-perçu
-		$required = $eElement['netPriceIncludingVat'] ?? $eElement['priceIncludingVat'] ?? NULL;
+		$required = ($eElement instanceof \invoicing\Invoicing) ?
+			$eElement->getRequiredAmount() :
+			($eElement['netPriceIncludingVat'] ?? $eElement['priceIncludingVat'] ?? NULL);
+
+		// Un avoir se rembourse en négatif : ce qui est réglé se compare dans le sens de ce qui est dû
+		$sign = ($required < 0.0) ? -1 : 1;
 
 		if(
 			$cPayment->count() === 1 and
 			$required !== NULL and
-			($eElement['paymentAmount'] ?? 0) >= $required
+			$sign * ($eElement['paymentAmount'] ?? 0) >= $sign * $required
 		) {
 			return $cPayment->first();
 		}
@@ -641,7 +685,90 @@ class ReconciliationLib extends ReconciliationCrud {
 
 	}
 
-	public static function create(Reconciliation $e): void {
+	/**
+	 * L'opération a-t-elle changé depuis que l'appelant l'a lue ? Seule sa ligne se verrouille, ce qui fait passer l'un
+	 * après l'autre les rapprochements d'une même opération. Ses rapprochements se relisent sans verrou : une lecture
+	 * verrouillée de l'index `cashflow` poserait aussi un verrou d'intervalle, et deux rapprochements de deux opérations
+	 * différentes s'interbloqueraient à l'écriture. La transaction ouverte par `create()` n'a encore rien lu de cohérent :
+	 * son instantané se prend à cette lecture, après le verrou, et voit le rapprochement validé par la requête qui le
+	 * tenait.
+	 */
+	private static function isCashflowChanged(Cashflow $eCashflow): bool {
+
+		$eCashflow->expects(['id', 'status', 'reconciliationStatus', 'cReconciliation']);
+
+		$eCashflowLocked = Cashflow::model()
+			->select(['status', 'reconciliationStatus'])
+			->whereId($eCashflow['id'])
+			->option('for-update')
+			->get();
+
+		$reconciliationIds = array_map(intval(...), Reconciliation::model()
+			->whereCashflow($eCashflow)
+			->getColumn('id'));
+
+		$reconciliationIdsRead = array_map(intval(...), $eCashflow['cReconciliation']->getIds());
+
+		sort($reconciliationIds);
+		sort($reconciliationIdsRead);
+
+		return (
+			$eCashflowLocked->empty() or
+			$eCashflowLocked['status'] !== $eCashflow['status'] or
+			$eCashflowLocked['reconciliationStatus'] !== $eCashflow['reconciliationStatus'] or
+			$reconciliationIds !== $reconciliationIdsRead
+		);
+
+	}
+
+	/**
+	 * Le règlement repris a-t-il été pris ailleurs depuis que l'appelant l'a lu, par une autre opération, un cahier de
+	 * caisse ou une autre cagnotte ? Relu sous verrou sur sa clé primaire.
+	 */
+	private static function isPaymentTaken(\payment\Payment $ePayment, Cashflow $eCashflow): bool {
+
+		$ePayment->expects(['id', 'wallet']);
+
+		$ePaymentLocked = \payment\Payment::model()
+			->select(['cashflow', 'cash', 'wallet'])
+			->whereId($ePayment['id'])
+			->option('for-update')
+			->get();
+
+		return (
+			$ePaymentLocked->empty() or
+			($ePaymentLocked['cashflow']->notEmpty() and $ePaymentLocked['cashflow']->is($eCashflow) === FALSE) or
+			$ePaymentLocked['cash']->notEmpty() or
+			$ePaymentLocked['wallet']->is($ePayment['wallet']) === FALSE
+		);
+
+	}
+
+	/**
+	 * La pièce a-t-elle reçu ou perdu un règlement depuis que l'appelant l'a lue ? Sa ligne se verrouille, ce qui fait
+	 * passer l'un après l'autre les rapprochements d'une même pièce depuis deux opérations.
+	 */
+	private static function isDocumentPaidMeanwhile(Reconciliation $e, float $paymentAmountRead): bool {
+
+		$eElement = $e[$e['source']];
+
+		$eElementLocked = $eElement->model()
+			->select(['paymentAmount'])
+			->whereId($eElement)
+			->getForUpdate();
+
+		return (
+			$eElementLocked->empty() or
+			round((float)$eElementLocked['paymentAmount'] - $paymentAmountRead, 2) !== 0.0
+		);
+
+	}
+
+	/**
+	 * $isCashflowLocked dit que l'appelant tient déjà l'opération sous verrou, dans la même transaction : c'est le cas
+	 * des avoirs et des autres lignes qu'un rapprochement crée avec lui, que les précédentes changent à chaque tour.
+	 */
+	public static function create(Reconciliation $e, bool $isCashflowLocked = FALSE): void {
 
 		$eStructure = \structure\Structure::getConnected();
 
@@ -669,6 +796,11 @@ class ReconciliationLib extends ReconciliationCrud {
 			throw new \NotExpectedAction('Cashflow #'.$e['cashflow']['id'].' is a Stripe payout, reconciliated from the Stripe cash register only');
 		}
 
+		// Ce que la pièce avait reçu quand l'appelant a borné le montant, avant toute relecture
+		$paymentAmountRead = in_array($e['source'], [Reconciliation::SALE, Reconciliation::INVOICE, Reconciliation::INVOICING], TRUE) ?
+			(float)$e[$e['source']]['paymentAmount'] :
+			0.0;
+
 		if($e['source'] === Reconciliation::INVOICING) {
 			$e['invoicing'] = \invoicing\InvoicingLib::getById($e['invoicing']);
 		}
@@ -690,12 +822,12 @@ class ReconciliationLib extends ReconciliationCrud {
 				Reconciliation::CASH, Reconciliation::WALLET => new \payment\Payment(),
 			};
 
-			// Seul un remboursement déjà saisi se reprend : le règlement positif d'origine, même en attente, a encaissé ce que
-			// le virement sortant rend, et `getPaymentNotReconciliated()` le rendrait par son montant absolu ou par son repli
+			// Seul un remboursement déjà saisi du même montant se reprend : par son repli, `getPaymentNotReconciliated()`
+			// rendrait aussi celui d'une autre part, qui attend son propre virement
 			if(
 				$e['isRefund'] and
 				$ePayment->notEmpty() and
-				$ePayment['amountIncludingVat'] >= 0.0
+				round($ePayment['amountIncludingVat'], 2) !== round($e['amount'], 2)
 			) {
 				$ePayment = new \payment\Payment();
 			}
@@ -762,6 +894,30 @@ class ReconciliationLib extends ReconciliationCrud {
 				\pass\PassLib::lock($ePass);
 			}
 
+			// Les gardes de l'opération et du règlement repris sont lues avant la transaction : deux rapprochements postés
+			// ensemble les passeraient tous deux, et leur somme dépasserait le montant de l'opération, ou le règlement ne
+			// porterait que la dernière. Le règlement se verrouille avant l'opération, dans l'ordre de `createForPayment()`.
+			// Ce rapprochement n'a rien écrit à ce point : `commit()` ferme son niveau sans défaire celui d'un appelant
+			if(
+				($ePayment->exists() and self::isPaymentTaken($ePayment, $e['cashflow'])) or
+				($isCashflowLocked === FALSE and self::isCashflowChanged($e['cashflow']))
+			) {
+				Reconciliation::model()->commit();
+				throw new \FailAction('bank\Reconciliation::concurrent');
+			}
+
+			// Un règlement créé ici s'ajoute à ce que la pièce a reçu, et son montant est borné par ce reste : deux opérations
+			// rapprochées ensemble de la même pièce la paieraient deux fois. Un remboursement a sa propre relecture (`lockRefund()`)
+			if(
+				$ePayment->exists() === FALSE and
+				$e['isRefund'] === FALSE and
+				in_array($e['source'], [Reconciliation::SALE, Reconciliation::INVOICE, Reconciliation::INVOICING], TRUE) and
+				self::isDocumentPaidMeanwhile($e, $paymentAmountRead)
+			) {
+				Reconciliation::model()->commit();
+				throw new \FailAction('bank\Reconciliation::concurrent');
+			}
+
 			// Le règlement créé ici remplacerait la demande de remboursement Stripe d'un avoir. Relue sous verrou avant toute
 			// autre lecture de la pièce : `claim()` verrouille l'avoir avant de poser la sienne
 			if(
@@ -774,27 +930,43 @@ class ReconciliationLib extends ReconciliationCrud {
 				throw new \NotExpectedAction($e['source'].' #'.$e[$e['source']]['id'].' carries a refund request');
 			}
 
-			if($e['isRefund']) {
+			// Un avoir déduit de ce que doit son abonnement ne rend pas d'argent, et aucun règlement ne s'y crée. Celui que la
+			// structure y a saisi parce qu'elle a quand même remboursé se rapproche. Relu après le verrou de l'abonnement, dont
+			// les règlements disent si l'avoir est déduit
+			if(
+				$e['amount'] < 0 and
+				$ePayment->exists() === FALSE and
+				in_array($e['source'], [Reconciliation::SALE, Reconciliation::INVOICE, Reconciliation::INVOICING], TRUE) and
+				\payment\OnlineRefundLib::excludeDeducted(new \Collection([$e[$e['source']]]))->empty()
+			) {
+				Reconciliation::model()->commit();
+				throw new \NotExpectedAction($e['source'].' #'.$e[$e['source']]['id'].' is a credit note deducted from its subscription');
+			}
+
+			// Un remboursement déjà noté est sorti de ce qui reste à rendre, et n'y ajoute rien
+			if($e['isRefund'] and $ePayment->exists() === FALSE) {
 				self::lockRefund($e);
 			}
 
 			foreach($e['cReconciliationCreditNote'] as $eReconciliationCreditNote) {
-				self::create($eReconciliationCreditNote);
+				self::create($eReconciliationCreditNote, isCashflowLocked: TRUE);
 			}
 
 			foreach($e['cReconciliationOther'] as $eReconciliationOther) {
-				self::create($eReconciliationOther);
+				self::create($eReconciliationOther, isCashflowLocked: TRUE);
 			}
 
 			if($e['commission'] !== 0.0) {
 				self::associateCommissionThirdParty($e);
 			}
 
+			// Seul un règlement créé ici ajoute à ce que la pièce a reçu, et ne doit pas la porter au-delà de son total. Un
+			// règlement saisi y est déjà compté, trop-perçu compris, et se rattache seulement à l'opération
 			switch($e['source']) {
 
 				case Reconciliation::SALE:
 
-					if($e['isRefund'] === FALSE) {
+					if($e['isRefund'] === FALSE and $ePayment->exists() === FALSE) {
 						$e['sale']->validate('acceptReconciliate');
 					}
 
@@ -809,7 +981,7 @@ class ReconciliationLib extends ReconciliationCrud {
 
 				case Reconciliation::INVOICE:
 
-					if($e['isRefund'] === FALSE) {
+					if($e['isRefund'] === FALSE and $ePayment->exists() === FALSE) {
 						$e['invoice']->validate('acceptReconciliate');
 					}
 
@@ -846,12 +1018,14 @@ class ReconciliationLib extends ReconciliationCrud {
 
 					}
 
-					// Ajouter l'événement sur la PA si facture sortante
+					// Les déclarations à la plateforme ne partent qu'au commit de la transaction la plus externe : un
+					// rapprochement voisin ou une écriture qui lève après elles défait le règlement, et la plateforme
+					// garderait un encaissement que rien n'enregistre ici, déclaré une seconde fois au nouvel essai
 					if($e['invoicing']->acceptCashed()) {
-						\invoicing\EventLib::addCashEventByPayment($ePayment, $e['invoicing']);
+						\invoicing\EventLib::addCashEventByPayment($ePayment, $e['invoicing'], afterCommit: TRUE);
 					}
 
-					\invoicing\EventLib::addPaymentSentEventByPayment($ePayment, $e['invoicing']);
+					\invoicing\EventLib::addPaymentSentEventByPayment($ePayment, $e['invoicing'], afterCommit: TRUE);
 
 					break;
 
@@ -861,7 +1035,8 @@ class ReconciliationLib extends ReconciliationCrud {
 
 					if($ePayment->exists()) {
 
-						$e['amount'] = ($e['amount'] < 0 ? -1 : 1) * abs($ePayment['amountIncludingVat']);
+						// Déjà signé : l'écran envoie un montant positif, pour un débit de cagnotte comme pour un crédit
+						$e['amount'] = $ePayment['amountIncludingVat'];
 
 						\payment\PaymentTransactionLib::updateCashflow($ePayment, $e['cashflow']);
 						\payment\WalletLib::updateCashflow($e['wallet'], $e['cashflow']);
@@ -978,8 +1153,10 @@ class ReconciliationLib extends ReconciliationCrud {
 				'reconciliationStatus' => NULL,
 			]);
 
+			// Une proposition ignorée reste en base, où son unicité empêche le calcul de la proposer de nouveau
 			\preaccounting\Suggestion::model()
 				->whereCashflow($eCashflow)
+				->whereStatus('!=', \preaccounting\Suggestion::REJECTED)
 				->delete();
 
 			$eCashflow = CashflowLib::getById($eCashflow['id']);
@@ -1075,6 +1252,12 @@ class ReconciliationLib extends ReconciliationCrud {
 			self::resetForCashflow($e['cashflow']);
 
 			self::recalculateCashflowReconciliationStatus($e['cashflow']);
+
+			if($e['source'] === Reconciliation::INVOICE) {
+				\preaccounting\SuggestionLib::reopenByElement(\structure\Structure::getConnected(), \selling\InvoiceLib::getById($e['invoice']['id']));
+			} else if($e['source'] === Reconciliation::INVOICING) {
+				\preaccounting\SuggestionLib::reopenByElement(\structure\Structure::getConnected(), \invoicing\InvoicingLib::getById($e['invoicing']['id']));
+			}
 
 			// L'opération que sa facture ne justifie plus se propose de nouveau aux justificatifs
 			if(
@@ -1176,7 +1359,7 @@ class ReconciliationLib extends ReconciliationCrud {
 					break;
 
 				case Reconciliation::SALE:
-					self::releasePayment($e, keep: in_array($e['sale']['profile'], [\selling\Sale::MARKET, \selling\Sale::SALE_MARKET]));
+					self::releasePayment($e);
 					break;
 
 				case Reconciliation::CASH: // appelé par deleteOneByCash où les traitements spécifiques cash doivent être faits
@@ -1198,16 +1381,9 @@ class ReconciliationLib extends ReconciliationCrud {
 
 	}
 
-	private static function releasePayment(Reconciliation $e, bool $keep = FALSE): void {
+	private static function releasePayment(Reconciliation $e): void {
 
-		// Un règlement verrouillé est tenu par une ligne de cahier, qui l'écrit en comptabilité : le
-		// rapprochement qui l'a créé ne lui laisse que son rattachement bancaire à défaire
-		if(
-			$e['isPaymentCreated'] and
-			$keep === FALSE and
-			$e['payment']['closed'] === FALSE and
-			$e['payment']['locked'] === FALSE
-		) {
+		if($e->acceptDeletePayment()) {
 			\payment\PaymentLib::delete($e['payment']);
 			return;
 		}
@@ -1428,15 +1604,50 @@ class ReconciliationLib extends ReconciliationCrud {
 
 	}
 
+	/**
+	 * Les ventes à replier sous les factures : un professionnel règle ses factures, et une vente qui n'en a pas encore
+	 * ne passe devant que s'il n'a aucune facture à régler. Le règlement enregistré d'une vente n'est pas replié,
+	 * puisqu'il attend son opération bancaire.
+	 */
+	public static function getSalesToFold(\Collection $cElement, \selling\Customer $eCustomer, Cashflow $eCashflow): \Collection {
+
+		if(
+			$eCashflow['type'] !== Cashflow::CREDIT or
+			$eCustomer->empty() or
+			$eCustomer->isPro() === FALSE or
+			$cElement->contains(fn(\Element $eElement) => (
+				$eElement instanceof \selling\Invoice or
+				($eElement instanceof \invoicing\Invoicing and $eElement->isSeller() and $eElement->isDead() === FALSE)
+			)) === FALSE
+		) {
+			return new \Collection();
+		}
+
+		return $cElement->find(fn(\Element $eElement) => $eElement instanceof \selling\Sale);
+
+	}
+
+	/** Le pli s'ouvre d'office sur une vente déjà cochée, ou dont le reste est le montant à rapprocher. */
+	public static function hasSaleToShow(\Collection $cSaleFolded, array $checked, float $amountMissing): bool {
+
+		return $cSaleFolded->contains(fn(\selling\Sale $eSale) => (
+			in_array(Reconciliation::getCheckboxValue($eSale), $checked, TRUE) or
+			Reconciliation::getDocumentAmountLeft($eSale) === round($amountMissing, 2)
+		));
+
+	}
+
 	public static function getCollectionForReconciliation(\selling\Customer $eCustomer, \thirdParty\ThirdParty $eThirdParty, Reconciliation $eReconciliation, bool $withDead = FALSE): \Collection {
 
-		return self::getDocumentsForReconciliation($eCustomer, $eThirdParty, $eReconciliation, isCompensation: FALSE, withDead: $withDead);
+		return \payment\OnlineRefundLib::excludeDeducted(self::getDocumentsForReconciliation($eCustomer, $eThirdParty, $eReconciliation, isCompensation: FALSE, withDead: $withDead));
 
 	}
 
 	public static function getCreditNoteCollectionForReconciliation(\selling\Customer $eCustomer, \thirdParty\ThirdParty $eThirdParty, Reconciliation $eReconciliation): \Collection {
 
-		$cElementCreditNote = self::getDocumentsForReconciliation($eCustomer, $eThirdParty, $eReconciliation, isCompensation: TRUE);
+		// La souscription attend le montant net de ses avoirs déduits (`\pass\PaymentLib::getDue()`) : les déduire aussi du
+		// virement les compterait deux fois
+		$cElementCreditNote = \payment\OnlineRefundLib::excludeDeducted(self::getDocumentsForReconciliation($eCustomer, $eThirdParty, $eReconciliation, isCompensation: TRUE));
 
 		return self::sortByProximity($cElementCreditNote, $eReconciliation['cashflow']['date'], abs($eReconciliation['amount']));
 
@@ -1476,16 +1687,13 @@ class ReconciliationLib extends ReconciliationCrud {
 				->where('(m1.pass IS NULL OR NOT '.\preaccounting\SaleLib::getPassWalletSql('m1.pass').')')
 				->wherePreparationStatus(\selling\Sale::DELIVERED)
 				->whereDeliveredAt('>=', new \Sql('SUBDATE("'.$eReconciliation['cashflow']['date'].'", INTERVAL 6 MONTH)'))
-				->join(\payment\Payment::model(), 'm1.id = m2.sale AND (m2.structure IS NULL OR m2.structure = '.$eStructure['id'].')', 'LEFT')
-				->where('m2.accountingHash IS NULL')
-				->where('m2.cashflow IS NULL')
+				// Ce qui reste dû décide, pas l'état de ses règlements : une vente payée en plusieurs virements garde son
+				// reste une fois les premiers rapprochés
 				->or(
-					fn() => $this->where('m2.id IS NULL'),
-					fn() => $this->where('m1.paymentAmount < m1.priceIncludingVat'),
-					fn() => $this->where('m1.paymentAmount IS NULL'),
-					fn() => $this->where('m2.cashflow IS NULL'),
+					fn() => $this->where(new \Sql('ABS(paymentAmount) < ABS(priceIncludingVat)')),
+					fn() => $this->wherePaymentAmount(NULL),
 				)
-				->sort(['m1_id' => SORT_ASC])
+				->sort(['id' => SORT_ASC])
 				->getCollection()
 			);
 
@@ -1604,8 +1812,7 @@ class ReconciliationLib extends ReconciliationCrud {
 	/**
 	 * Les ventes et les factures de la structure, du client s'il est donné, dont la structure a choisi de rendre le
 	 * trop-perçu et qui en ont encore à rendre (`Sale::acceptReconciliateRefund()`), livrées ou datées depuis `$from`.
-	 * Une requête à part : celles des documents écartent une pièce trop payée, et une pièce dont un règlement est déjà
-	 * rapproché ou en comptabilité, quand rendre après l'encaissement par banque et après l'import est le cas courant.
+	 * Une requête à part : celles des documents écartent une pièce trop payée.
 	 */
 	private static function getRefundCollection(\selling\Customer $eCustomer, string $from, ?string $to = NULL): \Collection {
 
@@ -2256,9 +2463,13 @@ class ReconciliationLib extends ReconciliationCrud {
 		// le virement la solde ou en laisse à rendre sous le seuil, l'opération toujours soldée
 		if($eReconciliation['cashflow']['type'] === Cashflow::DEBIT) {
 
+			// Un remboursement déjà saisi ne remplace sa pièce que s'il a le montant du virement : d'un autre montant, il est
+			// une autre part de ce qui se rend, et le virement peut rendre le reste
+			$cPaymentSame = $cPayment->find(fn(\payment\Payment $ePayment) => round(abs($ePayment['amountIncludingVat']) - $amountNet, 2) === 0.0);
+
 			$cElement->mergeCollection(self::getRefundCollection(new \selling\Customer(), $from, $to)
 				->find(fn(\selling\Sale|\selling\Invoice $eElement) => (
-					in_array($eElement['id'], $excluded[($eElement instanceof \selling\Sale) ? 'sale' : 'invoice']) === FALSE and
+					$cPaymentSame->contains(fn(\payment\Payment $ePayment) => $ePayment[($eElement instanceof \selling\Sale) ? 'sale' : 'invoice']->is($eElement)) === FALSE and
 					round(\payment\OverpaidLib::getRefundLeft($eElement) - $amountNet, 2) >= 0.0 and
 					round(\payment\OverpaidLib::getRefundLeft($eElement) - $amountNet, 2) <= $gapMax
 				))
@@ -2266,7 +2477,7 @@ class ReconciliationLib extends ReconciliationCrud {
 
 		}
 
-		$leftInvoicing = 'ABS(ABS(m1.netPriceIncludingVat) - ABS(COALESCE(m1.paymentAmount, 0)))';
+		$leftInvoicing = 'ABS(ABS('.\invoicing\InvoicingLib::getRequiredAmountSql('m1').') - ABS(COALESCE(m1.paymentAmount, 0)))';
 
 		$cElement->mergeCollection(\invoicing\InvoicingLib::whereAlive(\invoicing\Invoicing::model())
 			->select(\invoicing\Invoicing::getSelection())
@@ -2284,6 +2495,10 @@ class ReconciliationLib extends ReconciliationCrud {
 			->sort($sort('date', $leftInvoicing))
 			->getCollection(0, BankSetting::RECONCILIATION_BY_AMOUNT_MAX)
 		);
+
+		if($eReconciliation['cashflow']['type'] === Cashflow::DEBIT) {
+			$cElement = \payment\OnlineRefundLib::excludeDeducted($cElement);
+		}
 
 		return $cElement;
 
@@ -2323,7 +2538,7 @@ class ReconciliationLib extends ReconciliationCrud {
 		}
 
 		$cCustomer = \selling\Customer::model()
-			->select(['id', 'name', 'thirdParty', 'match' => new \Sql($match)])
+			->select(['id', 'name', 'type', 'thirdParty', 'match' => new \Sql($match)])
 			->whereStructure($eStructure)
 			->where($match.' > 15')
 			->whereType($type, if: $type !== NULL)
@@ -2645,7 +2860,7 @@ class ReconciliationLib extends ReconciliationCrud {
 	}
 
 	/**
-	 * Rapproche un règlement de vente de plusieurs opérations bancaires : le règlement se découpe en un
+	 * Rapproche un règlement de vente ou de facture de plusieurs opérations bancaires : le règlement se découpe en un
 	 * règlement du même mode par opération (`\payment\PaymentTransactionLib::split()`), plus celui qui reste
 	 * en attente quand les opérations ne le soldent pas, et chacun se rapproche de la sienne par le chemin
 	 * du panneau d'une opération, `build()` puis `create()`. Une seule opération qui solde le règlement ne
@@ -2668,7 +2883,8 @@ class ReconciliationLib extends ReconciliationCrud {
 			return new \Collection();
 		}
 
-		$amounts = array_column($split['parts'], 'payment');
+		$amountsParts = array_column($split['parts'], 'payment');
+		$amounts = $amountsParts;
 
 		if($split['left'] > 0.0) {
 			$amounts[] = $split['left'];
@@ -2677,6 +2893,51 @@ class ReconciliationLib extends ReconciliationCrud {
 		$cReconciliation = new \Collection();
 
 		Reconciliation::model()->beginTransaction();
+
+			// La répartition vient d'opérations lues avant la transaction, qu'un rapprochement a pu prendre depuis : le
+			// règlement, puis les opérations, se verrouillent avant toute lecture simple, dans l'ordre de `create()`, et la
+			// répartition se refait sur les opérations relues après ce verrou, dont l'instantané voit le rapprochement validé
+			\payment\Payment::model()
+				->whereId($ePayment['id'])
+				->whereStructure($eStructure)
+				->option('for-update')
+				->count();
+
+			Cashflow::model()
+				->whereId('IN', $cCashflow)
+				->option('for-update')
+				->count();
+
+			$cCashflowLocked = Cashflow::model()
+				->select(Cashflow::getSelection())
+				->whereId('IN', $cCashflow)
+				->getCollection(index: 'id');
+
+			\proof\CashflowLib::fillCommission($cCashflowLocked);
+
+			// Une opération supprimée depuis, ou une répartition qui a changé, refuse le geste : il avait été vu sur
+			// d'autres montants. Un refus de `getSplitForPayment()` pose déjà son échec
+			$splitLocked = ($cCashflowLocked->count() === $cCashflow->count()) ?
+				self::getSplitForPayment($ePayment, $cCashflowLocked, $gapMax) :
+				[];
+
+			if(
+				$splitLocked === NULL or
+				$splitLocked === [] or
+				array_column($splitLocked['parts'], 'payment') !== $amountsParts or
+				$splitLocked['left'] !== $split['left']
+			) {
+
+				// Rien n'est écrit : `commit()` ferme ce niveau, quand `rollBack()` déferait aussi la transaction d'un appelant
+				Reconciliation::model()->commit();
+
+				if($splitLocked !== NULL) {
+					Reconciliation::fail('concurrent');
+				}
+
+				return new \Collection();
+
+			}
 
 			// Relu sous verrou : la répartition vaut pour le montant lu, et un autre geste a pu rattacher,
 			// écrire en comptabilité ou transmettre le règlement depuis
@@ -2707,11 +2968,14 @@ class ReconciliationLib extends ReconciliationCrud {
 				return new \Collection();
 			}
 
-			$eSale = self::getSaleForStructure($ePaymentLocked['sale']['id']);
+			$eElement = match($ePaymentLocked['source']) {
+				\payment\Payment::SALE => self::getSaleForStructure($ePaymentLocked['sale']['id']),
+				\payment\Payment::INVOICE => \selling\InvoiceLib::getById($ePaymentLocked['invoice']),
+			};
 
 			if(
-				$eSale->empty() or
-				self::isSaleReconcilable($eSale, $ePaymentLocked['method']) === FALSE
+				$eElement->empty() or
+				($eElement instanceof \selling\Sale and self::isSaleReconcilable($eElement, $ePaymentLocked['method']) === FALSE)
 			) {
 				Reconciliation::model()->commit();
 				Reconciliation::fail('payment.split');
@@ -2719,7 +2983,7 @@ class ReconciliationLib extends ReconciliationCrud {
 			}
 
 			$cPayment = (count($amounts) > 1) ?
-				\payment\PaymentTransactionLib::split($eSale, $ePaymentLocked, $amounts) :
+				\payment\PaymentTransactionLib::split($eElement, $ePaymentLocked, $amounts) :
 				new \Collection([$ePaymentLocked]);
 
 			foreach($split['parts'] as $position => $part) {
@@ -2727,21 +2991,21 @@ class ReconciliationLib extends ReconciliationCrud {
 				$ePaymentPart = $cPayment[$position];
 
 				$eReconciliation = new Reconciliation([
-					'source' => Reconciliation::SALE,
+					'source' => $ePaymentPart['source'],
 					'payment' => $ePaymentPart,
 				]);
 
 				$fw = new \FailWatch();
 
 				$eReconciliation->build(self::getPropertiesCreate(), [
-					'source' => Reconciliation::SALE,
+					'source' => $ePaymentPart['source'],
 					'cashflow' => $part['cashflow']['id'],
 					'payment' => $ePaymentPart['id'],
 					'paymentMethod' => $ePaymentPart['method']['id'],
 					'amount' => $part['amount'],
 				]);
 
-				// Les opérations, le règlement et sa vente ont été vérifiés avant la découpe : un refus ici est
+				// Les opérations, le règlement et sa pièce ont été vérifiés avant la découpe : un refus ici est
 				// une erreur, que le gestionnaire d'exceptions défait avec la découpe (`Route.php`, `rollBackEverything()`)
 				$fw->validate(onKo: fn() => throw new \UnsupportedException('Payment #'.$ePaymentPart['id'].' cannot be reconciliated'));
 
@@ -2924,9 +3188,18 @@ class ReconciliationLib extends ReconciliationCrud {
 		$mCashflow = new CashflowModel();
 
 		$ePaymentPending = $eInvoicing->getPaymentPending();
+
+		// Sans remboursement saisi, l'avoir déduit de ce que doit son abonnement n'attend aucune opération
+		if(
+			$ePaymentPending->empty() and
+			\payment\OnlineRefundLib::excludeDeducted(new \Collection([$eInvoicing]))->empty()
+		) {
+			return new \Collection();
+		}
+
 		$amount = $ePaymentPending->notEmpty() ?
 			round(abs($ePaymentPending['amountIncludingVat']), 2) :
-			round(abs((float)$eInvoicing['netPriceIncludingVat']) - abs((float)$eInvoicing['paymentAmount']), 2);
+			self::getInvoicingLeft($eInvoicing);
 
 		$date = $eInvoicing['date'] ?? substr($eInvoicing['createdAt'], 0, 10);
 
@@ -3000,7 +3273,7 @@ class ReconciliationLib extends ReconciliationCrud {
 		$amountsAccounted = $eInvoicing['cPayment']
 			->find(fn(\payment\Payment $ePayment) => ($ePayment['status'] === \payment\Payment::PAID and $ePayment['accountingHash'] === NULL and $ePayment->acceptReconciliate()))
 			->makeArray(fn(\payment\Payment $ePayment) => round(abs($ePayment['amountIncludingVat']), 2));
-		$amountsAccounted[] = round(abs((float)$eInvoicing['netPriceIncludingVat']) - abs((float)$eInvoicing['paymentAmount']), 2);
+		$amountsAccounted[] = self::getInvoicingLeft($eInvoicing);
 
 		// La proposition se juge sur l'opération lue ici, qui porte ses rapprochements
 		foreach($cSuggestion as $eSuggestion) {

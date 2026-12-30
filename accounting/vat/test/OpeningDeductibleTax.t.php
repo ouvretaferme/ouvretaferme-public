@@ -10,6 +10,8 @@ namespace vat;
  * - rien tant qu'une déclaration de l'exercice précédent attend sa liquidation, qui le soldera ;
  * - le reste seulement, une fois une écriture sans charge liée passée au crédit du 4456 (la charge 678 d'une TVA non
  *   déductible, PCG, art. 122-6 et 1141-2) ;
+ * - rien du 44567 débiteur, le crédit d'une déclaration déposée, que la suivante reprend sur sa ligne de report ;
+ * - moins le 44567 créditeur, un crédit que l'État a déjà remboursé ;
  * - rien au livre des recettes, où la TVA des achats reste sur le compte de la charge.
  *
  * Déduite en ligne 0059, elle solde le 4456 à la liquidation, sans produit au 758 : c'est une omission de déduction
@@ -84,6 +86,190 @@ class OpeningDeductibleTaxTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
+	 * Le crédit de TVA à reporter (44567) partage la racine de la TVA déductible, mais la déclaration suivante le reprend
+	 * déjà sur sa ligne de report : proposé aussi sur la ligne des omissions, il se déduirait deux fois.
+	 */
+	public function testCreditToCarryIsNotDeductibleTax(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setAdminOnline();
+
+		foreach([\financialYear\FinancialYear::CASH, \financialYear\FinancialYear::ACCRUAL] as $accountingType) {
+			$this->eachRegime(fn(string $accountingMode, bool $hasVat) => $this->assertCreditToCarry($accountingType, $accountingMode, $hasVat));
+		}
+
+	}
+
+	private function assertCreditToCarry(string $accountingType, string $accountingMode, bool $hasVat): void {
+
+		$label = $accountingType.' '.$accountingMode.($hasVat ? ' assujettie' : ' non assujettie');
+
+		\structure\Structure::getConnected()->conf()['hasVat'] = $hasVat;
+
+		$eFinancialYear = $this->getFinancialYear();
+
+		// Même raison que dans assertOpening() : le régime exact, effacé avec la transaction
+		\financialYear\FinancialYear::model()->update($eFinancialYear, ['accountingMode' => $accountingMode, 'accountingType' => $accountingType, 'vatSystem' => 'reel-normal', 'vatFrequency' => 'monthly']);
+		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+		$eFinancialYear = \financialYear\FinancialYearLib::getById($eFinancialYear['id']);
+
+		$from = substr($eFinancialYear['endDate'], 0, 8).'01';
+
+		// Les seuls à-nouveaux de TVA sont ceux du cas ; la transaction rend ceux du décor
+		\journal\Operation::model()
+			->whereFinancialYear($eFinancialYear)
+			->whereAccountLabel('LIKE', '4456%')
+			->delete();
+
+		$hashes = [$this->insertPiece([['44567', 500.0, 'debit'], ['890', 500.0, 'credit']], $eFinancialYear, $eFinancialYear['startDate'], isOpening: TRUE)];
+		$opening = VatLib::getOpeningDeductibleTax($eFinancialYear, $from);
+		$this->assertEquals(0.0, $opening['amount'], $label.' : un crédit reporté seul ne laisse rien à déduire');
+		$this->assertEquals(NULL, VatLib::getOpeningDeductibleTaxReport($eFinancialYear, $opening, ['0059' => 0.0], ['0059' => 0.0], 2), $label.' : ni carte au-dessus du formulaire');
+
+		$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
+
+		$hashes[] = $this->insertPiece([['44566', 100.0, 'debit'], ['890', 100.0, 'credit']], $eFinancialYear, $eFinancialYear['startDate'], isOpening: TRUE);
+		$opening = VatLib::getOpeningDeductibleTax($eFinancialYear, $from);
+		$this->assertEquals($isCashReceipts ? 0.0 : 100.0, $opening['amount'], $label.' : la TVA déductible reprise à côté du crédit, elle seule');
+		$this->assertEquals($isCashReceipts ? [] : ['44566' => 100.0], $opening['byClass'], $label.' : sur le 44566, sans le crédit');
+
+		// Passée en charge en partie, elle laisse 60 : le crédit au 44567 ne comble pas les 40 partis
+		$hashes[] = $this->insertPiece([['678', 40.0, 'debit'], ['44566', 40.0, 'credit']], $eFinancialYear, $from);
+		$this->assertEquals($isCashReceipts ? 0.0 : 60.0, VatLib::getOpeningDeductibleTax($eFinancialYear, $from)['amount'], $label.' : le crédit ne remplace pas la TVA passée en charge');
+
+		foreach($hashes as $hash) {
+			$this->deletePiece($hash);
+		}
+
+		// Le crédit ne prend pas non plus une part de la TVA d'une immobilisation : le 44562 serait soldé en partie seulement
+		$hash = $this->insertPiece([['44567', 500.0, 'debit'], ['44562', 100.0, 'debit'], ['890', 600.0, 'credit']], $eFinancialYear, $eFinancialYear['startDate'], isOpening: TRUE);
+		$this->assertEquals($isCashReceipts ? [] : ['44562' => 100.0], VatLib::getOpeningDeductibleTax($eFinancialYear, $from)['byClass'], $label.' : la TVA d\'une immobilisation reste entière sur le 44562');
+		$this->deletePiece($hash);
+
+		// Créditeur, le 44567 est un crédit remboursé que la liquidation n'avait pas constaté : cette taxe est déjà rendue
+		$refunds = [
+			[[['44566', 100.0, 'debit'], ['44567', 30.0, 'credit'], ['890', 70.0, 'credit']], ['44566' => 70.0], 'un remboursement plus petit retire sa part'],
+			[[['44566', 100.0, 'debit'], ['44567', 150.0, 'credit'], ['890', 50.0, 'debit']], [], 'un remboursement plus grand ne laisse rien'],
+			[[['44562', 100.0, 'debit'], ['44567', 30.0, 'credit'], ['890', 70.0, 'credit']], ['44562' => 70.0], 'il se retranche aussi de la TVA d\'une immobilisation'],
+		];
+
+		foreach($refunds as [$lines, $byClass, $case]) {
+			$hash = $this->insertPiece($lines, $eFinancialYear, $eFinancialYear['startDate'], isOpening: TRUE);
+			$this->assertEquals($isCashReceipts ? [] : $byClass, VatLib::getOpeningDeductibleTax($eFinancialYear, $from)['byClass'], $label.' : '.$case);
+			$this->deletePiece($hash);
+		}
+
+		// Puis ce que l'exercice écrit au 44567 : un premier mois liquidé, dont les achats portent 25 de TVA
+		$refundedAt = date('Y-m-d', strtotime($eFinancialYear['startDate'].' + 9 days'));
+		$liquidatedAt = date('Y-m-t', strtotime($eFinancialYear['startDate']));
+
+		$purchase = [[['601', 125.0, 'debit'], ['44566', 25.0, 'debit'], ['512', 150.0, 'credit']], $refundedAt];
+		$creditOfTheMonth = [[['44567', 25.0, 'debit'], ['44566', 25.0, 'credit']], $liquidatedAt];
+
+		$scenes = [
+			[
+				[['44566', 100.0, 'debit'], ['44567', 30.0, 'credit'], ['890', 70.0, 'credit']],
+				[$purchase, [[['44567', 95.0, 'debit'], ['44566', 95.0, 'credit']], $liquidatedAt]],
+				[], 'le crédit né dans l\'exercice n\'annule pas le remboursement repris',
+			],
+			[
+				[['44562', 100.0, 'debit'], ['44566', 20.0, 'debit'], ['44567', 50.0, 'credit'], ['890', 70.0, 'credit']],
+				[$purchase, $creditOfTheMonth],
+				['44562' => 70.0], 'un remboursement plus grand que le 44566 prend le reste sur le 44562',
+			],
+			[
+				[['44562', 100.0, 'debit'], ['44566', 20.0, 'debit'], ['44567', 50.0, 'credit'], ['890', 70.0, 'credit']],
+				[$purchase, [[['601', 150.0, 'debit'], ['44566', 30.0, 'debit'], ['512', 180.0, 'credit']], $refundedAt], $creditOfTheMonth],
+				['44562' => 70.0], 'une TVA oubliée par la liquidation du mois ne dépasse pas ce que l\'exercice a repris',
+			],
+			[
+				[['44566', 100.0, 'debit'], ['890', 100.0, 'credit']],
+				[$purchase, [[['512', 150.0, 'debit'], ['44567', 150.0, 'credit']], $refundedAt], $creditOfTheMonth],
+				[], 'un remboursement reçu dans l\'exercice sans crédit constaté se retranche aussi',
+			],
+			[
+				[['44566', 100.0, 'debit'], ['44567', 500.0, 'debit'], ['890', 600.0, 'credit']],
+				[$purchase, [[['512', 500.0, 'debit'], ['44567', 500.0, 'credit']], $refundedAt], $creditOfTheMonth],
+				['44566' => 100.0], 'le remboursement du crédit repris ne retire rien',
+			],
+			[
+				[['44566', 100.0, 'debit'], ['890', 100.0, 'credit']],
+				[$purchase, [[['512', 25.0, 'debit'], ['44567', 25.0, 'credit']], $liquidatedAt], $creditOfTheMonth],
+				['44566' => 100.0], 'ni celui d\'un crédit constaté le même jour',
+			],
+		];
+
+		$eDeclaration = $this->insertDeclaration($eFinancialYear['startDate'], $liquidatedAt, Declaration::ACCOUNTED);
+
+		foreach($scenes as [$linesOpening, $pieces, $byClass, $case]) {
+
+			$hashes = [$this->insertPiece($linesOpening, $eFinancialYear, $eFinancialYear['startDate'], isOpening: TRUE)];
+
+			foreach($pieces as [$lines, $date]) {
+				$hashes[] = $this->insertPiece($lines, $eFinancialYear, $date);
+			}
+
+			$this->assertEquals($isCashReceipts ? [] : $byClass, VatLib::getOpeningDeductibleTax($eFinancialYear, $from)['byClass'], $label.' : '.$case);
+
+			foreach($hashes as $hash) {
+				$this->deletePiece($hash);
+			}
+
+		}
+
+		Declaration::model()->delete($eDeclaration);
+
+	}
+
+	/**
+	 * Un exercice précédent ouvert sur un crédit de TVA à reporter ne reprend aucune TVA déductible : le reste qui en vient
+	 * se date, et la carte remplit la case.
+	 */
+	public function testCreditToCarryKeepsTheDeadline(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setAdminOnline();
+
+		$eFinancialYear = $this->getFinancialYear();
+		$eFinancialYearPrevious = \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
+
+		if($this->assertDecorPresent($eFinancialYearPrevious->notEmpty(), 'un exercice précédent à l\'exercice ouvert de F5') === FALSE) {
+			return;
+		}
+
+		\journal\Operation::model()
+			->whereFinancialYear($eFinancialYearPrevious)
+			->whereIsOpening(TRUE)
+			->whereAccountLabel('LIKE', '4456%')
+			->delete();
+
+		$this->insertPiece([['44566', 100.0, 'debit'], ['890', 100.0, 'credit']], $eFinancialYear, $eFinancialYear['startDate'], isOpening: TRUE);
+
+		$from = substr($eFinancialYear['endDate'], 0, 8).'01';
+		$deadline = VatLib::getOpeningDeductionDeadline($eFinancialYearPrevious);
+
+		$openings = [
+			[[['44567', 500.0, 'debit'], ['890', 500.0, 'credit']], $deadline, 'un crédit reporté l\'année d\'avant ne retire pas la date limite'],
+			[[['44566', 40.0, 'debit'], ['44567', 50.0, 'credit'], ['890', 10.0, 'debit']], $deadline, 'une TVA déjà remboursée l\'année d\'avant non plus'],
+			[[['44566', 40.0, 'debit'], ['44567', 500.0, 'debit'], ['890', 540.0, 'credit']], NULL, 'une TVA déductible reprise l\'année d\'avant, à côté du crédit, la retire'],
+		];
+
+		foreach($openings as [$lines, $expected, $case]) {
+			$hash = $this->insertPiece($lines, $eFinancialYearPrevious, $eFinancialYearPrevious['startDate'], isOpening: TRUE);
+			$report = VatLib::getOpeningDeductibleTaxReport($eFinancialYear, VatLib::getOpeningDeductibleTax($eFinancialYear, $from), ['0059' => 0.0], ['0059' => 0.0], 2);
+			$this->assertEquals($expected, $report['deadline'], $case);
+			$this->deletePiece($hash);
+		}
+
+	}
+
+	/**
 	 * Une déduction omise se reporte jusqu'au 31 décembre de la deuxième année qui suit l'omission (article 208, I de
 	 * l'annexe II au CGI). Un exercice précédent qui reprend lui-même de la TVA déductible à ses à-nouveaux ne date pas
 	 * le reste : la carte dit la condition au lieu de remplir la case.
@@ -143,6 +329,13 @@ class OpeningDeductibleTaxTest extends \preaccounting\FecFixtureTest {
 			return;
 		}
 
+		// Sans TVA déductible aux à-nouveaux de l'exercice précédent, le reste se date ; la transaction les rend.
+		\journal\Operation::model()
+			->whereFinancialYear($eFinancialYearPrevious)
+			->whereIsOpening(TRUE)
+			->whereAccountLabel('LIKE', '4456%')
+			->delete();
+
 		$from = substr($eFinancialYear['endDate'], 0, 8).'01';
 		$hash = $this->insertPiece([['44566', 100.0, 'debit'], ['890', 100.0, 'credit']], $eFinancialYear, $eFinancialYear['startDate'], isOpening: TRUE);
 
@@ -151,17 +344,13 @@ class OpeningDeductibleTaxTest extends \preaccounting\FecFixtureTest {
 		$this->setClock($deadline.' 12:00:00');
 		$report = VatLib::getOpeningDeductibleTaxReport($eFinancialYear, VatLib::getOpeningDeductibleTax($eFinancialYear, $from), ['0059' => 0.0], ['0059' => 0.0], 2);
 
-		// Le décor ne choisit pas les à-nouveaux de l'exercice précédent : un reste qui ne se date pas n'a pas de délai
-		if($report['deadline'] !== NULL) {
+		$this->assertEquals($deadline, $report['deadline'], 'le délai part du premier jour de l\'exercice précédent');
+		$this->assertEquals(TRUE, $report['isWithinDeadline'], 'déposée le dernier jour, la déclaration déduit encore');
 
-			$this->assertEquals($deadline, $report['deadline'], 'le délai part du premier jour de l\'exercice précédent');
-			$this->assertEquals(TRUE, $report['isWithinDeadline'], 'déposée le dernier jour, la déclaration déduit encore');
-
-			$this->setClock(date('Y-m-d', strtotime($deadline.' + 1 day')).' 12:00:00');
-			$report = VatLib::getOpeningDeductibleTaxReport($eFinancialYear, VatLib::getOpeningDeductibleTax($eFinancialYear, $from), ['0059' => 0.0], ['0059' => 0.0], 2);
-			$this->assertEquals(FALSE, $report['isWithinDeadline'], 'le lendemain, plus de bouton');
-
-		}
+		$this->setClock(date('Y-m-d', strtotime($deadline.' + 1 day')).' 12:00:00');
+		$report = VatLib::getOpeningDeductibleTaxReport($eFinancialYear, VatLib::getOpeningDeductibleTax($eFinancialYear, $from), ['0059' => 0.0], ['0059' => 0.0], 2);
+		$this->assertEquals($deadline, $report['deadline'], 'le délai ne bouge pas avec le jour où l\'on remplit');
+		$this->assertEquals(FALSE, $report['isWithinDeadline'], 'le lendemain, plus de bouton');
 
 		$this->deletePiece($hash);
 

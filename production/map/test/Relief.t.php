@@ -3,7 +3,7 @@ namespace map;
 
 /**
  * Le relief sous le plan 3D (`ReliefLib`) : les tuiles qu'une structure demande, leur lecture au service de l'IGN, l'échec daté
- * qui attend 24 h, et ce que la scène reçoit. Le service n'est jamais appelé : `MapSetting::$reliefTransport` rend ici une
+ * qui attend la nuit suivante, et ce que la scène reçoit. Le service n'est jamais appelé : `MapSetting::$reliefTransport` rend ici une
  * réponse écrite sur le modèle du WMS (64 × 64 float32 petit-boutistes, la première rangée au nord), une pente régulière dont
  * l'altitude se lit à la latitude.
  *
@@ -128,9 +128,41 @@ class ReliefTest extends \dev\ApiTest {
 
 	}
 
-	public function testAFailureWaitsADay(): void {
+	/** La passe de nuit retire du plafond les appels d'une lecture qui lève en route : ils sont partis à l'IGN. */
+	public function testTheCallsOfAFailedReadingAreCounted(): void {
 
-		$this->setClock('2037-06-15 10:00:00');
+		$this->createZone(self::SQUARE);
+
+		$transport = MapSetting::$reliefTransport;
+
+		MapSetting::$reliefTransport = function(string $url, array $arguments) use($transport): ?string {
+
+			if(count($this->calls) === 2) {
+				throw new \Exception('zztest relief');
+			}
+
+			return $transport($url, $arguments);
+
+		};
+
+		$made = 0;
+		$message = NULL;
+
+		try {
+			ReliefLib::synchronize($this->eStructure, MapSetting::RELIEF_CALLS_MAX, $made);
+		} catch(\Exception $exception) {
+			$message = $exception->getMessage();
+		}
+
+		$this->assertEquals('zztest relief', $message, 'la lecture lève au troisième appel');
+		$this->assertEquals(3, $made, 'les trois appels sont comptés');
+
+	}
+
+	/** Le cron part à 02:30 : une tuile en échec cinq minutes plus tard se retente dès le début de la passe suivante, et pas avant. */
+	public function testAFailureWaitsForTheNextNight(): void {
+
+		$this->setClock('2037-06-15 02:35:00');
 
 		$this->createZone(self::SQUARE);
 		$this->answerNothing();
@@ -138,14 +170,14 @@ class ReliefTest extends \dev\ApiTest {
 		$calls = ReliefLib::synchronize($this->eStructure, MapSetting::RELIEF_CALLS_MAX);
 
 		$this->assertTrue($calls > 0, 'les tuiles sont demandées');
-		$this->assertEquals($calls, Relief::model()->whereStructure($this->eStructure)->whereFailedAt('2037-06-15 10:00:00')->whereAltitudes(NULL)->count(), 'chaque échec est daté');
+		$this->assertEquals($calls, Relief::model()->whereStructure($this->eStructure)->whereFailedAt('2037-06-15 02:35:00')->whereAltitudes(NULL)->count(), 'chaque échec est daté');
 
-		$this->setClock('2037-06-16 09:59:00');
-		$this->assertEquals(0, ReliefLib::synchronize($this->eStructure, MapSetting::RELIEF_CALLS_MAX), 'pas de nouvel essai avant 24 h');
+		$this->setClock('2037-06-15 22:00:00');
+		$this->assertEquals(0, ReliefLib::synchronize($this->eStructure, MapSetting::RELIEF_CALLS_MAX), 'pas de nouvel essai le jour même');
 
-		$this->setClock('2037-06-16 10:01:00');
+		$this->setClock('2037-06-16 02:30:00');
 		$this->answer(fn(float $lat) => 300.0);
-		$this->assertEquals($calls, ReliefLib::synchronize($this->eStructure, MapSetting::RELIEF_CALLS_MAX), 'un nouvel essai après 24 h');
+		$this->assertEquals($calls, ReliefLib::synchronize($this->eStructure, MapSetting::RELIEF_CALLS_MAX), 'un nouvel essai la nuit suivante');
 		$this->assertEquals(0, Relief::model()->whereStructure($this->eStructure)->whereFailedAt('!=', NULL)->count(), 'la date d\'échec s\'efface');
 
 	}

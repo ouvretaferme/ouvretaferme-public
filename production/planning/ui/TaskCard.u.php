@@ -825,7 +825,7 @@ class TaskCardUi {
 
 			$h .= '<div class="dropdown-title">'.s("Semaine {value}", week_number($week)).'</div>';
 
-			$h .= '<a class="dropdown-item '.(($eTask['plannedWeek'] === $week and $eTask['plannedDate'] === NULL) ? 'selected' : '').'" data-planning-task-plan="'.TaskDayLib::NONE.'">'.s("Non défini").'</a>';
+			$h .= '<a class="dropdown-item '.(($eTask['plannedWeek'] === $week and $eTask['plannedDate'] === NULL) ? 'selected' : '').'" data-planning-task-plan="'.TaskDayLib::NONE.'">'.s("Sans jour").'</a>';
 
 			foreach(week_dates($week) as $position => $date) {
 

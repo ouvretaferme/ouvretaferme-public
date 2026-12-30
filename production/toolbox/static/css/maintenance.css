@@ -37,41 +37,91 @@
 }
 
 /* Les rangées du bloc d'un matériel (planche pf-t4-v3, Q1 A) partagent leurs colonnes comme celles
-   du bandeau : l'entretien, le prochain, puis « Fait » et la roue. Au téléphone, le prochain passe
-   sous le nom (`hide-xs-down`) : la colonne qu'il laisse disparaît avec lui, sans quoi « Fait » se
-   rangerait dans la colonne du prochain. */
-.maintenance-rows {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto auto;
-}
-
-.maintenance-rows > .util-deck-row {
-	display: grid;
-	grid-template-columns: subgrid;
-	grid-column: 1 / -1;
-}
-
-.maintenance-rows > .util-deck-row + .util-deck-row {
-	border-top: 1px solid var(--border-light);
-}
-
-.maintenance-rows.maintenance-rows-read {
-	grid-template-columns: minmax(0, 1fr) auto;
-}
-
-@media (max-width: 575px) {
+   du bandeau : l'entretien et sa fréquence dessous, le prochain, puis « Fait » et la roue. */
+@media (min-width: 768px) {
 
 	.maintenance-rows {
-		grid-template-columns: minmax(0, 1fr) auto;
+		--background-odd: transparent;
+		--background-even: transparent;
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
 	}
 
 	.maintenance-rows.maintenance-rows-read {
-		grid-template-columns: minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.maintenance-rows > .maintenance-row {
+		--util-deck-row-gap: 0 var(--space-sm);
+		display: grid;
+	}
+
+	.maintenance-rows > .maintenance-row > * {
+		padding: 0;
+		grid-row: 1 / span 2;
+	}
+
+	.maintenance-rows > .maintenance-row + .maintenance-row {
+		border-top: 1px solid var(--border-light);
+	}
+
+	.maintenance-rows > .maintenance-row > .maintenance-row-name {
+		grid-row: 1;
+		align-self: end;
+		font-weight: 500;
+	}
+
+	.maintenance-rows > .maintenance-row > .maintenance-row-rhythm {
+		grid-column: 1;
+		grid-row: 2;
+		align-self: start;
+		margin-block: calc(var(--space-xxs) / 2);
+		font-size: 90%;
+		color: var(--muted);
+	}
+
+	.maintenance-row-gear {
+		display: flex;
+		margin-left: calc(var(--space-xxs) - var(--space-sm));
 	}
 
 }
 
-/* « Fait » et la roue d'un entretien restent côte à côte, même quand la colonne se resserre. */
+/* Au téléphone, la liste du socle (`util-table-stack-compact`), dans la carte du matériel et non d'un bord à l'autre de
+   l'écran. La cellule du prochain s'efface : l'échéance monte au bout de la première rangée, à côté du nom, et son
+   état se cale dessous, devant le chevron, à côté de la fréquence. */
+@media not all and (min-width: 768px) {
+
+	.util-deck-fold > .maintenance-rows {
+		--list-cards-bleed: 0;
+		border-block: 0;
+	}
+
+	.maintenance-row-next {
+		display: contents;
+	}
+
+	.maintenance-row-due {
+		order: 2;
+	}
+
+	.maintenance-row-rhythm {
+		flex: 1 1 0;
+		min-width: 0;
+	}
+
+	.maintenance-row-state {
+		display: flex;
+		order: 4;
+		align-self: flex-start;
+	}
+
+	.util-table-row-open > .maintenance-row-next > .maintenance-row-state {
+		margin-right: calc(1rem + 1px + var(--space-sm));
+	}
+
+}
+
+/* Les gestes d'un entretien dû restent côte à côte, même quand la colonne se resserre. */
 .maintenance-actions {
 	white-space: nowrap;
 }
@@ -126,78 +176,39 @@ div.form-control-field .maintenance-every div.input-group {
 }
 
 /* L'historique d'un matériel : la date, l'entretien, le compteur quand le matériel en a un, le coût,
-   puis la roue, que l'observateur n'a pas. Au téléphone, la ligne passe sur deux rangs sans
-   intitulés : la date au-dessus de l'entretien, le compteur au-dessus du coût, la roue à droite des
-   deux. Les unités disent ce que sont les nombres. */
-.maintenance-history {
-	grid-template-columns: auto minmax(0, 1fr) auto auto;
-}
+   puis la roue, que l'observateur n'a pas. Les rangs y gardent un seul fond et le filet qui les sépare :
+   util-table-stack ajouterait ses bandes. */
+@media (min-width: 768px) {
 
-.maintenance-history.maintenance-history-meter {
-	grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-}
+	.maintenance-history {
+		--background-even: var(--background-odd);
+		--table-row-rule-light: var(--table-row-rule);
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+	}
 
-.maintenance-history.maintenance-history-read {
-	grid-template-columns: auto minmax(0, 1fr) auto;
-}
-
-.maintenance-history.maintenance-history-meter.maintenance-history-read {
-	grid-template-columns: auto minmax(0, 1fr) auto auto;
-}
-
-@media (max-width: 575px) {
-
-	/* Les sélecteurs reprennent ceux des grilles de bureau, sans quoi ces dernières l'emportent par leur poids. */
-	.maintenance-history,
 	.maintenance-history.maintenance-history-meter {
-		grid-template-columns: minmax(0, 1fr) auto auto;
+		grid-template-columns: auto minmax(0, 1fr) auto auto auto;
 	}
 
-	.maintenance-history.maintenance-history-read,
+	.maintenance-history.maintenance-history-read {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+	}
+
 	.maintenance-history.maintenance-history-meter.maintenance-history-read {
-		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
 	}
 
-	.maintenance-history > .util-table-head {
-		display: none;
+}
+
+/* Au téléphone, la note suit l'entretien et son coût dans la même phrase. */
+@media not all and (min-width: 768px) {
+
+	.maintenance-history-comment {
+		display: inline;
 	}
 
-	.maintenance-history > .util-table-row > :nth-child(1) {
-		grid-column: 1;
-		grid-row: 1;
-		padding-bottom: 0;
-	}
-
-	/* L'entretien passe dans la première colonne : il prend le retrait que `util-table` réserve au premier enfant. */
-	.maintenance-history > .util-table-row > :nth-child(2) {
-		grid-column: 1;
-		grid-row: 2;
-		padding-top: 0;
-		padding-left: 1rem;
-	}
-
-	/* Sans compteur, le coût occupe seul la deuxième colonne, sur les deux rangs. */
-	.maintenance-history:not(.maintenance-history-meter) > .util-table-row > :nth-child(3) {
-		grid-column: 2;
-		grid-row: 1 / 3;
-	}
-
-	.maintenance-history-meter > .util-table-row > :nth-child(3) {
-		grid-column: 2;
-		grid-row: 1;
-		padding-bottom: 0;
-	}
-
-	.maintenance-history-meter > .util-table-row > :nth-child(4) {
-		grid-column: 2;
-		grid-row: 2;
-		padding-top: 0;
-	}
-
-	.maintenance-history:not(.maintenance-history-read) > .util-table-row > :last-child {
-		grid-column: 3;
-		grid-row: 1 / 3;
-		align-self: center;
+	.maintenance-history-comment::before {
+		content: " · ";
 	}
 
 }

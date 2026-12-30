@@ -95,9 +95,20 @@ class ContractWaiting extends ContractWaitingElement {
 	 * encore ouvert, à quelqu'un qui attend son tour. Le bureau choisit qui, dans l'ordre ou non.
 	 *
 	 * Proposer la place invite à souscrire, et le contrat doit encore pouvoir prendre cette
-	 * souscription (`Contract::acceptNewSubscription()`) : l'invitation mènerait sinon à un refus.
+	 * souscription (`Contract::acceptNewSubscription()`, `Contract::getOfferClosed()`) : l'invitation mènerait
+	 * sinon à un refus.
 	 */
 	public function acceptOffer(): bool {
+
+		return (
+			$this->isOfferAwaited() and
+			$this['contract']->getOfferClosed() === NULL
+		);
+
+	}
+
+	/** Une place est libre pour cette personne, que le contrat permette encore ou non de la lui proposer. */
+	public function isOfferAwaited(): bool {
 
 		$this->expects(['status', 'contract' => ['status'], 'placesLeft']);
 
@@ -120,6 +131,19 @@ class ContractWaiting extends ContractWaitingElement {
 	public function acceptDecline(): bool {
 
 		return $this->isOfferRunning();
+
+	}
+
+	/**
+	 * L'échéance d'une place proposée aujourd'hui : `OFFER_DAYS` jours, sans dépasser le dernier où elle se prend
+	 * encore (`Contract::getOfferEndAt()`).
+	 */
+	public function getUntilOffer(): string {
+
+		return min(
+			date('Y-m-d', \Clock::shift('+'.ContractWaiting::OFFER_DAYS.' days')),
+			$this['contract']->getOfferEndAt()
+		);
 
 	}
 

@@ -6,9 +6,6 @@ require_once __DIR__.'/ClimateStructuresFixture.php';
 /**
  * Le tableau espèce par mois : ses seuils, qui sont ceux d'un créneau de la bibliothèque, le nombre de la page que sa carte ouvre, et son cache.
  *
- * Le décor passe par compute(), jamais par get() : le redis est partagé et aucune transaction ne le défait,
- * un décor mis en cache serait servi pendant deux jours à toutes les sessions de dev.
- *
  * Lancement : dev/test package=aggregate file=CultivationMonth
  */
 class CultivationMonthTest extends \dev\TransactionTest {
@@ -221,37 +218,16 @@ class CultivationMonthTest extends \dev\TransactionTest {
 
 		$this->seedStructures(self::PLANT, 3, [...$oceanic, ...$continental]);
 
-		// Sous préfixe, le décor de la transaction n'atteint pas la clé que lit toute la dev.
-		\RedisCache::setPrefix('aggregate-cultivation-month-test-'.getmypid().':');
+		CultivationMonthLib::refresh();
 
-		try {
+		$this->assertEquals(26, CultivationMonthLib::get()['plants'][self::PLANT][3]);
 
-			$this->deleteKeys();
-
-			CultivationMonthLib::refresh();
-
-			$this->assertEquals(26, CultivationMonthLib::get()['plants'][self::PLANT][3]);
-
-			foreach([NULL, ...CultivationSetting::CLIMATES] as $climate) {
-				$this->assertTrue((bool)\Cache::redis()->exists(CultivationMonthLib::CACHE_KEY.$climate), 'clé absente : '.$climate);
-			}
-
-			$this->assertEquals(12, CultivationMonthLib::get(Calendar::OCEANIC)['plants'][self::PLANT][3]);
-			$this->assertEquals(14, CultivationMonthLib::get(Calendar::CONTINENTAL)['plants'][self::PLANT][3]);
-
-		} finally {
-			$this->deleteKeys();
-			\RedisCache::setPrefix('');
+		foreach([NULL, ...CultivationSetting::CLIMATES] as $climate) {
+			$this->assertTrue((bool)\Cache::redis()->exists(CultivationMonthLib::CACHE_KEY.$climate), 'clé absente : '.$climate);
 		}
 
-	}
-
-	private function deleteKeys(): void {
-
-		// refresh() écrit un tableau par jeu de filtres : chacun s'efface, sans quoi le préfixe du test reste sept jours en Redis.
-		foreach(\aggregate\CultivationCropPlanLib::getViewFilters() as [$climate, $altitude, $mode]) {
-			\Cache::redis()->delete(CultivationMonthLib::CACHE_KEY.CultivationMonthLib::getKey($climate, $altitude, $mode));
-		}
+		$this->assertEquals(12, CultivationMonthLib::get(Calendar::OCEANIC)['plants'][self::PLANT][3]);
+		$this->assertEquals(14, CultivationMonthLib::get(Calendar::CONTINENTAL)['plants'][self::PLANT][3]);
 
 	}
 
@@ -512,60 +488,35 @@ class CultivationMonthTest extends \dev\TransactionTest {
 
 	}
 
-	/**
-	 * Aucun décor ici : la transaction n'y change rien, et la valeur mise en cache est celle de la base.
-	 * Sans préfixe, l'effacement viderait la clé que lit toute la dev.
-	 */
+	/** Le cache de la méthode est vide : la clé de chaque climat y manque. */
 	public function testAReadWithoutKeyComputesNothing(): void {
 
-		\RedisCache::setPrefix('aggregate-cultivation-month-test-'.getmypid().':');
+		$queries = \Database::getQueryCount();
 
-		try {
+		foreach([NULL, ...CultivationSetting::CLIMATES] as $climate) {
 
-			$this->deleteKeys();
+			$table = CultivationMonthLib::get($climate);
 
-			$queries = \Database::getQueryCount();
+			$this->assertEquals([], $table['plants']);
+			$this->assertEquals([], $table['harvests']);
+			$this->assertEquals(0, array_sum($table['total']));
+			$this->assertFalse((bool)\Cache::redis()->exists(CultivationMonthLib::CACHE_KEY.$climate), 'une lecture n\'écrit pas la clé : '.$climate);
 
-			foreach([NULL, ...CultivationSetting::CLIMATES] as $climate) {
-
-				$table = CultivationMonthLib::get($climate);
-
-				$this->assertEquals([], $table['plants']);
-				$this->assertEquals([], $table['harvests']);
-				$this->assertEquals(0, array_sum($table['total']));
-				$this->assertFalse((bool)\Cache::redis()->exists(CultivationMonthLib::CACHE_KEY.$climate), 'une lecture n\'écrit pas la clé : '.$climate);
-
-			}
-
-			$this->assertEquals($queries, \Database::getQueryCount());
-
-		} finally {
-			$this->deleteKeys();
-			\RedisCache::setPrefix('');
 		}
+
+		$this->assertEquals($queries, \Database::getQueryCount());
 
 	}
 
 	public function testAReadComesFromTheCache(): void {
 
-		\RedisCache::setPrefix('aggregate-cultivation-month-test-'.getmypid().':');
+		CultivationMonthLib::refresh();
 
-		try {
+		$queries = \Database::getQueryCount();
 
-			$this->deleteKeys();
+		CultivationMonthLib::get();
 
-			CultivationMonthLib::refresh();
-
-			$queries = \Database::getQueryCount();
-
-			CultivationMonthLib::get();
-
-			$this->assertEquals($queries, \Database::getQueryCount());
-
-		} finally {
-			$this->deleteKeys();
-			\RedisCache::setPrefix('');
-		}
+		$this->assertEquals($queries, \Database::getQueryCount());
 
 	}
 

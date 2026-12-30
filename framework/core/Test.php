@@ -4,11 +4,27 @@
  */
 abstract class Test {
 
+	// Au-delà, evalNode() arrête node et échoue : un script qui ne rend pas la main bloquerait la passe entière
+	const NODE_TIMEOUT = 60;
+
+	// Au-delà, runProgram() arrête le programme, pour la même raison
+	const PROGRAM_TIMEOUT = 300;
+
+	// Le temps qu'un second processus a pour se mettre à attendre un verrou
+	const BLOCKED_TIMEOUT = 15;
+
 	private $ok = 0;
 	private $ko = 0;
 	private $trace = [];
 	private $errorException = NULL;
 	private string $method = '';
+
+	/**
+	 * Les programmes que la méthode en cours a lancés, moins ceux qu'elle a déjà finis (`startProgram()`).
+	 *
+	 * @var TestProgram[]
+	 */
+	private array $programs = [];
 
 	/**
 	 * Les vues déclarées par chaque fichier de vues, rangées par fichier (`getView()`).
@@ -41,9 +57,12 @@ abstract class Test {
 
 		$this->ko++;
 
+		// Une action qui rend une page, une redirection par exemple, n'a pas de message
+		$message = ($e->getMessage() === '') ? $e::class : $e->getMessage();
+
 		$this->trace[] = [
 			NULL, NULL, TRUE, NULL,
-			'Exception non attrapée : '.$e->getMessage().' ('.$e->getFile().':'.$e->getLine().')',
+			'Exception non attrapée : '.$message.' ('.$e->getFile().':'.$e->getLine().')',
 			$e->getTrace(),
 			$this->method,
 			$this->getTestLine([['file' => $e->getFile(), 'line' => $e->getLine()], ...$e->getTrace()])
@@ -102,6 +121,27 @@ abstract class Test {
 
 	}
 
+	/**
+	 * Déclare un avertissement que la méthode de test provoque, par le début de son texte : le lanceur le tait à chaque
+	 * fois qu'il se lève d'ici à la fin de la méthode, compte tous les autres, et fait échouer la méthode s'il ne se lève
+	 * pas. Il se déclare donc dans la méthode qui le provoque, `setUp()` valant pour toutes.
+	 *
+	 * Un second gestionnaire d'erreurs posé pour cela tairait aussi les autres : PHP n'appelle pas celui du lanceur.
+	 */
+	protected function expectWarning(string $message): void {
+
+		if($this->method === '') {
+			throw new Exception('A warning can only be expected inside a test method');
+		}
+
+		if($message === '') {
+			throw new Exception('An expected warning needs the start of its text');
+		}
+
+		\dev\TestLib::addExpectedWarning($message);
+
+	}
+
 	protected function countQueries(\Closure $run): int {
 
 		$count = \Database::getQueryCount();
@@ -113,29 +153,230 @@ abstract class Test {
 	}
 
 	/**
+	 * Le rang, dans des requêtes capturées par `\Database::capture()`, de la première lecture qui verrouille la
+	 * ligne de `$e` à partir de `$from`, NULL s'il n'y en a pas. Un verrou pris sur un autre critère que
+	 * l'identifiant se cherche par `findLockOn()`.
+	 */
+	protected function findLock(array $queries, Element $e, int $from = 0): ?int {
+
+		return $this->findQuery($queries, fn(string $query) => (
+			$this->isLock($query, $e::model()) and
+			preg_match('/`id` = '.(int)$e['id'].'\b/', $query) === 1
+		), $from);
+
+	}
+
+	/**
+	 * Le rang de la première lecture qui verrouille une ligne de la table de `$m`, ou de n'importe quelle table
+	 * sans `$m`, NULL s'il n'y en a pas.
+	 */
+	protected function findLockOn(array $queries, ?ModuleModel $m = NULL, int $from = 0): ?int {
+		return $this->findQuery($queries, fn(string $query) => $this->isLock($query, $m), $from);
+	}
+
+	/**
+	 * Le rang de la première requête qui répond à `$match` à partir du rang `$from`, NULL s'il n'y en a pas. Le rang
+	 * est la clé de la requête dans `$queries` : une liste filtrée garde ceux de la capture.
+	 */
+	protected function findQuery(array $queries, \Closure $match, int $from = 0): ?int {
+
+		foreach($queries as $rank => $query) {
+			if($rank >= $from and $match($query)) {
+				return $rank;
+			}
+		}
+
+		return NULL;
+
+	}
+
+	/**
+	 * Si la requête verrouille une ligne de la table de `$m`, ou de n'importe quelle table sans `$m`.
+	 */
+	protected function isLock(string $query, ?ModuleModel $m = NULL): bool {
+
+		if(preg_match('/ FOR UPDATE( SKIP LOCKED)?$/', $query) !== 1) {
+			return FALSE;
+		}
+
+		return (
+			$m === NULL or
+			str_contains($query, ' FROM `'.$m->getDatabase().'`.`'.$m->getTable().'` AS `m1`')
+		);
+
+	}
+
+	/**
+	 * Lance un programme, lui passe `$input` sur son entrée et attend sa fin, `$timeout` secondes au plus. Le programme part
+	 * sans shell, avec `$environment` pour tout environnement, et `$command` s'écrit en tableau littéral chez l'appelant, où
+	 * se lit ce qui est lancé. Rend ce que rend `TestProgram::finish()`.
+	 *
+	 * `\util\ProcessLib::run()` ne convient pas à un test : elle perd la sortie d'erreur, n'accepte pas d'entrée et plafonne la
+	 * mémoire que le programme écrit.
+	 *
+	 * @return array{code: ?int, output: string, errors: string, expired: bool}
+	 */
+	protected function runProgram(array $command, array $environment, string $input = '', int $timeout = self::PROGRAM_TIMEOUT, ?string $directory = NULL): array {
+		return $this->startProgram($command, $environment, $input, $directory)->finish($timeout);
+	}
+
+	/**
+	 * Lance un programme comme `runProgram()`, sans attendre sa fin : le test en lit une ligne, continue pendant qu'il tourne,
+	 * puis appelle `TestProgram::finish()`. Sans `$input`, son entrée reste ouverte jusque-là, et un programme qui la lit
+	 * attend cet appel.
+	 *
+	 * Le lanceur arrête avant `tearDown()` ce que la méthode n'a pas fini, une exception comprise. Une méthode verte qui
+	 * l'oublie échoue (`stopPrograms()`).
+	 *
+	 * ⚠️ Un programme arrêté pendant une requête laisse sa transaction ouverte, avec ses verrous, jusqu'à la fin de cette
+	 * requête : MySQL ne voit pas avant qu'il est parti.
+	 *
+	 * ⚠️ Un test tué laisse le programme aller à sa fin, que plus aucun délai n'arrête. Le programme a hérité de la connexion
+	 * du test à MySQL, qui garde jusque-là sa transaction et ses verrous.
+	 */
+	protected function startProgram(array $command, array $environment, string $input = '', ?string $directory = NULL): TestProgram {
+
+		if($input === '') {
+			$entry = ['pipe', 'r'];
+		} else {
+			// Un fichier et non un tube : un programme qui écrit avant d'avoir tout lu attendrait un lecteur pendant que le
+			// test attend qu'il lise
+			$entry = tmpfile();
+			fwrite($entry, $input);
+			rewind($entry);
+		}
+
+		$output = tmpfile();
+		$errors = tmpfile();
+
+		$process = proc_open([...$command], [0 => $entry, 1 => $output, 2 => $errors], $pipes, $directory, $environment);
+
+		$program = new TestProgram($command[0], is_resource($process) ? $process : NULL, $pipes[0] ?? NULL, $output, $errors);
+
+		// Ceux que le test a finis sont oubliés, et leurs fichiers avec eux : une méthode peut en lancer des centaines
+		$this->programs = [...$this->getUnendedPrograms(), $program];
+
+		return $program;
+
+	}
+
+	/**
+	 * Joue `$code` par `lime.php -r` dans un second processus, qui a sa propre connexion et ne voit rien de la transaction du
+	 * test.
+	 */
+	protected function startLime(string $code): TestProgram {
+		return $this->startProgram([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, '-r', $code], getenv());
+	}
+
+	/**
+	 * Arrête les programmes que la méthode n'a ni finis ni arrêtés, et rend leur nom, celui d'un programme déjà parti de
+	 * lui-même compris : le verdict ne dépend pas de sa durée.
+	 *
+	 * @return string[]
+	 */
+	public function stopPrograms(): array {
+
+		$programs = $this->getUnendedPrograms();
+		$this->programs = [];
+
+		foreach($programs as $program) {
+			$program->stop();
+		}
+
+		return array_map(fn(TestProgram $program): string => $program->getName(), $programs);
+
+	}
+
+	/** @return TestProgram[] */
+	private function getUnendedPrograms(): array {
+		return array_values(array_filter($this->programs, fn(TestProgram $program): bool => $program->isEnded() === FALSE));
+	}
+
+	/**
+	 * La requête que la connexion `$connection` ne finit pas parce qu'elle attend un verrou de ligne, NULL quand elle n'en
+	 * attend aucun en `$timeout` secondes. MySQL le dit lui-même, au compte qui lit `performance_schema` : la durée d'une
+	 * requête ne distinguerait pas celle qui attend de celle qui est lente. `findLock()` y cherche la ligne attendue.
+	 *
+	 * Un autre test du poste peut retenir la connexion avant, sur une ligne qu'ils partagent. Avec `$isExpected`, cette
+	 * attente passe. À l'échéance se rend la dernière requête arrêtée, que l'appelant juge et nomme dans son message.
+	 *
+	 * ⚠️ Un verrou de `GET_LOCK()` ou de table ne s'y voit pas.
+	 */
+	protected function waitBlockedQuery(ModuleModel $m, int $connection, int $timeout = self::BLOCKED_TIMEOUT, ?Closure $isExpected = NULL): ?string {
+
+		$deadline = hrtime(TRUE) + $timeout * 1000000000;
+		$blocked = NULL;
+
+		do {
+
+			$wait = $this->getLockWait($m, $connection);
+
+			if($wait !== NULL) {
+
+				// PROCESSLIST donne le texte entier, que `performance_schema` coupe à 1 024 caractères
+				$query = $m->pdo()->query('SELECT INFO FROM information_schema.PROCESSLIST WHERE ID = '.$connection)->fetchColumn();
+
+				// Le même verrou attendu avant et après la lecture du texte : il est celui de la requête qui attend, et non de
+				// celle qui la précède ou la suit
+				if(is_string($query) and $wait === $this->getLockWait($m, $connection)) {
+
+					$blocked = $query;
+
+					if($isExpected === NULL or $isExpected($query)) {
+						return $query;
+					}
+
+				}
+
+			}
+
+			usleep(50000);
+
+		} while(hrtime(TRUE) < $deadline);
+
+		return $blocked;
+
+	}
+
+	/**
+	 * Le verrou de ligne que la connexion attend, NULL quand elle n'en attend pas.
+	 *
+	 * ⚠️ La connexion se retrouve par la transaction qui attend, et cette transaction par ses verrous de table :
+	 * `REQUESTING_THREAD_ID` devient celui d'une autre session dès que celle-ci déplace la ligne attendue dans la table.
+	 */
+	private function getLockWait(ModuleModel $m, int $connection): ?string {
+
+		$wait = $m->pdo()->query('
+			SELECT REQUESTING_ENGINE_LOCK_ID
+			FROM performance_schema.data_lock_waits
+			JOIN performance_schema.data_locks ON ENGINE_TRANSACTION_ID = REQUESTING_ENGINE_TRANSACTION_ID AND LOCK_TYPE = "TABLE"
+			JOIN performance_schema.threads ON threads.THREAD_ID = data_locks.THREAD_ID
+			WHERE PROCESSLIST_ID = '.$connection.'
+			LIMIT 1
+		')->fetchColumn();
+
+		return ($wait === FALSE) ? NULL : $wait;
+
+	}
+
+	/**
 	 * Joue `$script` sous node, lu sur son entrée, et rend ce qu'il écrit sur sa sortie, en JSON, ou
 	 * NULL après un échec qui dit pourquoi, sortie d'erreur comprise.
 	 *
-	 * Le processus part sans shell, avec le seul PATH : ce qu'il calcule ne dépend pas de
-	 * l'environnement de qui lance la passe.
+	 * Le processus part avec le seul PATH : ce qu'il calcule ne dépend pas de l'environnement de qui
+	 * lance la passe.
 	 */
 	protected function evalNode(string $script): ?array {
 
-		$process = proc_open(['node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, ['PATH' => getenv('PATH')]);
+		['code' => $code, 'output' => $output, 'errors' => $errors, 'expired' => $expired] = $this->runProgram(['node', '-'], ['PATH' => getenv('PATH')], $script, static::NODE_TIMEOUT);
 
-		if($this->assertTrue(is_resource($process), 'node ne se lance pas ici, l\'installer sur la machine qui lance les tests') === FALSE) {
+		if($this->assertTrue($code !== NULL, 'node ne se lance pas ici, l\'installer sur la machine qui lance les tests') === FALSE) {
 			return NULL;
 		}
 
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
+		if($this->assertTrue($expired === FALSE, 'node rend la main en '.static::NODE_TIMEOUT.' s : '.$output.$errors) === FALSE) {
+			return NULL;
+		}
 
 		$result = json_decode($output, TRUE);
 
@@ -194,6 +435,43 @@ abstract class Test {
 		}
 
 		return self::$viewsByFile[$file][$name];
+
+	}
+
+	/**
+	 * Les compteurs et les échecs, que le lanceur rend par restoreAttempt() quand il écarte un essai pour rejouer la méthode.
+	 *
+	 * @return array{0: int, 1: int, 2: array}
+	 */
+	public function getAttempt(): array {
+		return [$this->ok, $this->ko, $this->trace];
+	}
+
+	public function restoreAttempt(array $attempt): void {
+		[$this->ok, $this->ko, $this->trace] = $attempt;
+	}
+
+	/**
+	 * Le lanceur ne rejoue une méthode que si son tearDown() défait tout ce qu'elle a écrit, ce que seule la classe sait.
+	 */
+	public function canReplay(): bool {
+		return FALSE;
+	}
+
+	/**
+	 * Rend à tearDown() une connexion que l'interblocage ne bloque plus, que le lanceur rejoue la méthode ou non.
+	 *
+	 * @return bool Si la classe l'a fait, faute de quoi rejouer un tearDown() interbloqué ne servirait à rien
+	 */
+	public function recoverFromDeadlock(): bool {
+		return FALSE;
+	}
+
+	/**
+	 * Lève quand MySQL a défait la transaction où la méthode se joue, son décor compris : ce qu'elle jugerait
+	 * ensuite ne dirait rien du code. Le lanceur l'appelle à la fin de la méthode, et assert() avant de compter un échec.
+	 */
+	public function checkTestTransaction(): void {
 
 	}
 
@@ -337,21 +615,21 @@ abstract class Test {
 	/**
 	 * Test a method for an expected PHP error message.
 	 *
-	 * @param callable $callback A function callback
+	 * @param \Closure $callback A function callback
 	 * @param array $args An array of arguments to give (FALSE if there is no arguments)
 	 * @param string $message The expected error message (FALSE to ignore this argument)
 	 * @param int $code The expected PHP error code (FALSE to ignore this argument)
 	 */
-	protected function assertError(callable $callback, $args = FALSE, $message = FALSE, $code = FALSE): bool {
+	protected function assertError(\Closure $callback, $args = FALSE, $message = FALSE, $code = FALSE): bool {
 
-		set_error_handler([$this, 'handleError']);
+		set_error_handler($this->handleError(...));
 
 		try {
 
 			if($args === FALSE) {
-				call_user_func($callback);
+				$callback();
 			} else {
-				call_user_func_array($callback, $args);
+				$callback(...$args);
 			}
 
 			$errorException = $this->errorException;
@@ -433,6 +711,10 @@ abstract class Test {
 		if($valid) {
 			$this->ok++;
 		} else {
+
+			// Sorti ici, l'interblocage que le code éprouvé a avalé fait rejouer la méthode, au lieu d'un faux échec
+			$this->checkTestTransaction();
+
 			$this->ko++;
 
 			$origin = $message;

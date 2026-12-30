@@ -67,7 +67,6 @@ require_once __DIR__.'/PageReplayFixture.php';
  *   n'attaque pas encore sur la structure de B ; `getStructureBounds()` : module => raison, pour le refus sans
  *   identifiant que lève la recherche d'un élément de A par la structure de B ; `getAimedOwnInput()` : ce que B poste
  *   à la place de l'élément de A pour passer sur sa structure, quand le refus ne nomme pas cet élément ;
- *   `getRolledBackInAimed()` : la route dont la page annule la transaction en refusant B ;
  * - `getWitnessStopped()` : route => raison, pour un témoin qui passe les contrôles et s'arrête dans l'action ;
  * - `getTokenRoutes()` : les routes `->post()` qu'un agent appelle sans session, par jeton ou anonymes, avec
  *   `createToken()` et `getTokenBody()` (plus bas) ;
@@ -330,18 +329,6 @@ trait AttackBenchFixture {
 	 * que celui de A, dans le même état, sans `fabricate()`, qui retient les éléments de A.
 	 */
 	protected function getAimedOwnInput(string $key): array {
-		return [];
-	}
-
-	/**
-	 * Route => raison, pour une route de `getStructureFields()` dont la page refuse B par un `rollBack()`, qui annule la
-	 * transaction du test avec la sienne (`ModuleModel::rollBack()` vide la pile, quel que soit l'étage). Elle se joue la
-	 * dernière de sa méthode, et son attaque (b) visée après le témoin et le contre-témoin : rien de ce que le banc a
-	 * fabriqué ne lui survit. Une par banc, pour la même raison.
-	 *
-	 * @return array<string, string>
-	 */
-	protected static function getRolledBackInAimed(): array {
 		return [];
 	}
 
@@ -708,7 +695,7 @@ trait AttackBenchFixture {
 	 */
 	protected function setUpAttackers(): void {
 
-		if(array_filter(\ModuleModel::getTransactionStates(), fn(array $state) => ($state['stack'] >= 1 and $state['connection'])) === []) {
+		if(array_filter(\ModuleModel::getTransactionStates(), fn(array $state) => ($state['test'] and $state['connection'])) === []) {
 			throw new \LogicException('le banc se prépare hors d\'une transaction ouverte : appeler setUpAttackers() après le parent::setUp() d\'un \dev\TransactionTest');
 		}
 
@@ -870,11 +857,6 @@ trait AttackBenchFixture {
 		$this->assertEquals([], array_filter(static::getStructureFieldsPending(), fn(string $reason) => trim($reason) === ''), 'des routes de getStructureFieldsPending() n\'ont pas de raison');
 		$this->assertEquals([], array_values(array_diff(array_keys(static::getStructureFieldsOwnElement()), $aimed)), 'des routes de getStructureFieldsOwnElement() ne sont pas visées par getStructureFields()');
 		$this->assertEquals([], array_filter(static::getStructureFieldsOwnElement(), fn(string $reason) => trim($reason) === ''), 'des routes de getStructureFieldsOwnElement() n\'ont pas de raison');
-
-		$rolledBack = static::getRolledBackInAimed();
-		$this->assertEquals([], array_values(array_diff(array_keys($rolledBack), $aimed)), 'des routes de getRolledBackInAimed() ne sont pas visées par getStructureFields()');
-		$this->assertEquals([], array_filter($rolledBack, fn(string $reason) => trim($reason) === ''), 'des routes de getRolledBackInAimed() n\'ont pas de raison');
-		$this->assertTrue(count($rolledBack) <= 1, 'getRolledBackInAimed() déclare plus d\'une route : la seconde se jouerait sans ce que la première a annulé');
 
 		$stopped = array_keys(static::getWitnessStopped());
 		$this->assertEquals([], array_values(array_diff($stopped, $replayed)), 'des routes de getWitnessStopped() n\'existent plus, ou ne sont pas rejouées (EXCEPTIONS, module d\'UNCOVERED)');
@@ -1406,7 +1388,7 @@ trait AttackBenchFixture {
 			return;
 		}
 
-		if($this->assertDecorPresent($this->isReaderOfF1($this->eUserAttacker), 'l\'administrateur de F2 lit F1 par G3 sans en être membre') === FALSE) {
+		if($this->assertDecorPresent($this->isReaderOfF1($this->eUserAttacker), 'l\'administrateur de F2 lit F1 par G4, comme conseiller, sans en être membre') === FALSE) {
 			return;
 		}
 
@@ -1419,9 +1401,6 @@ trait AttackBenchFixture {
 		}
 
 		$routes = array_filter($routes, fn(array $route) => (array_key_exists($route['key'], static::EXCEPTIONS) === FALSE or self::isTokenRoute($route)));
-
-		// La route dont la page annule la transaction se joue la dernière
-		usort($routes, fn(array $a, array $b) => array_key_exists($a['key'], static::getRolledBackInAimed()) <=> array_key_exists($b['key'], static::getRolledBackInAimed()));
 
 		$this->visitAttacker();
 
@@ -1588,12 +1567,6 @@ trait AttackBenchFixture {
 			$attacks['c'] = ['le lecteur', $this->eUserReader, FixtureLib::F1];
 		}
 
-		$isRolledBack = (array_key_exists('b', $attacks) and array_key_exists($key, static::getRolledBackInAimed()));
-
-		if($isRolledBack) {
-			unset($attacks['b']);
-		}
-
 		// Une route de getStructureFieldsPending() rejoue en (b) la structure de A, et non celle de B
 		$isPlayedOnB = (
 			array_key_exists($key, static::ATTACK_A_ONLY) === FALSE and
@@ -1685,25 +1658,6 @@ trait AttackBenchFixture {
 					return FALSE;
 				}
 
-			}
-
-		}
-
-		if($isRolledBack) {
-
-			[$thrownRolledBack, $writes] = $this->replayAimed($key, $inputAimed, $addressAimed, fn(array $input, array $address) => $this->replayRolledBack($key, fn() => $this->replayAttack($route, $method, $this->eUserAttacker, $input + ['structure' => FixtureLib::F2], $address)));
-			$this->aimedPlayed[$key] = TRUE;
-
-			if($this->assertTransaction($key.' (b)') === FALSE) {
-				return FALSE;
-			}
-
-			// L'annulation a rendu la ligne de A, fabriquée ou non, à ce qu'elle était : seules les requêtes parties jugent
-			if($writes > 0) {
-				$this->breaches[$key] ??= 'attaque (b) sur la structure de B, B obtient '.$this->describeThrown($thrownRolledBack).' après '.$writes.' requête(s) d\'écriture';
-			} else {
-				$outcomeAimed = $this->readOutcome($route, $thrownRolledBack);
-				$postedAimed = $this->getPostedElements(array_diff_key($inputAimed + $addressAimed, [$structureField => TRUE, 'structure' => TRUE]));
 			}
 
 		}
@@ -2335,42 +2289,6 @@ trait AttackBenchFixture {
 	}
 
 	/**
-	 * Joue l'attaque d'une route de `getRolledBackInAimed()`, puis rouvre la transaction du test dès le retour de la page :
-	 * ce qu'un banc écrit ensuite (`replayAimed()`, `tearDown()`) le serait sinon pour de bon. La page doit avoir annulé
-	 * une fois, sans `COMMIT`, ce que disent les compteurs de la session. Perdue autrement, la transaction se rouvre aussi,
-	 * et le banc s'arrête. `TransactionSentinel` ne lit que les `.t.php`, et ne voit pas cette réouverture.
-	 *
-	 * @return array{\Throwable, int}
-	 */
-	private function replayRolledBack(string $key, \Closure $replay): array {
-
-		$commits = $this->countStatements(['Com_commit']);
-		$rollbacks = $this->countStatements(['Com_rollback']);
-
-		[$thrown, $writes] = $replay();
-
-		if($this->getTransactionModel()->inTransaction()) {
-
-			$this->assertFail($key.' (b) : la page n\'annule plus la transaction, la déclaration de getRolledBackInAimed() part');
-
-			return [$thrown, $writes];
-
-		}
-
-		$commits = $this->countStatements(['Com_commit']) - $commits;
-		$rollbacks = $this->countStatements(['Com_rollback']) - $rollbacks;
-
-		$this->getTransactionModel()->beginTransaction();
-
-		if($commits !== 0 or $rollbacks !== 1) {
-			throw new \LogicException($key.' (b) : la transaction du test est perdue sans que la page l\'ait seulement annulée ('.$commits.' validation(s), '.$rollbacks.' annulation(s)), le banc s\'arrête');
-		}
-
-		return [$thrown, $writes];
-
-	}
-
-	/**
 	 * Un rejeu part comme une requête neuve, sans ce que le processus du test a mémoïsé des exercices de A et de B. Une
 	 * lecture qui trie la liste mémoïsée la trie pour tout le processus, `Collection::sort()` triant en place : quand
 	 * la fabrique d'une fiche la laisse du plus ancien au plus récent (par exemple `Asset::properties()` sur
@@ -2869,28 +2787,27 @@ trait AttackBenchFixture {
 	}
 
 	/**
-	 * La transaction du test est encore ouverte. Un rejeu qui l'a annulée ou validée laisse la suite s'écrire pour de
-	 * bon : le banc s'arrête sur la route qui l'a perdue.
+	 * La transaction du test est encore ouverte. Un rejeu qui l'a validée, par une instruction DDL, laisse la suite
+	 * s'écrire pour de bon : le banc s'arrête sur la route qui l'a perdue.
 	 *
-	 * Une page qui lève entre son `beginTransaction()` et son `commit()` laisse un étage de plus sur la pile, que la fin
-	 * de la requête emporte en production. Le banc le referme : sous l'étage du test, `commit()` ne fait que dépiler,
-	 * sans rien valider en base (`ModuleModel::commit()`).
+	 * Une page qui lève entre son `beginTransaction()` et son `commit()` laisse sa transaction ouverte, que la fin de la
+	 * requête annule en production, et le banc ici.
 	 */
 	private function assertTransaction(string $replay): bool {
 
-		while((\ModuleModel::getTransactionStates()[$this->getServer()]['stack'] ?? 0) > 1) {
-			$this->getTransactionModel()->commit();
+		if($this->getTransactionModel()->inCallerTransaction()) {
+			$this->getTransactionModel()->rollBack();
 		}
 
-		$lost = array_filter(\ModuleModel::getTransactionStates(), fn(array $state) => ($state['stack'] >= 1 and $state['connection'] === FALSE));
+		$lost = array_filter(\ModuleModel::getTransactionStates(), fn(array $state) => (($state['test'] or $state['stack'] > 0) and $state['connection'] === FALSE));
 
-		return $this->assertTrue($this->getTransactionModel()->inTransaction() and $lost === [], $replay.' : la transaction du test est perdue, le banc s\'arrête');
+		return $this->assertTrue($this->getServer() !== '' and $lost === [], $replay.' : la transaction du test est perdue, le banc s\'arrête');
 
 	}
 
 	/** Le serveur de la transaction du test, celui de la base commune. */
 	private function getServer(): string {
-		return array_key_first(array_filter(\ModuleModel::getTransactionStates(), fn(array $state) => $state['stack'] >= 1)) ?? '';
+		return array_key_first(array_filter(\ModuleModel::getTransactionStates(), fn(array $state) => $state['test'])) ?? '';
 	}
 
 	/** Le banc fabrique des éléments qui vivent dans la base de leur structure. */

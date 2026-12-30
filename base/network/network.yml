@@ -6,6 +6,7 @@ Person:
   email: ?email # Saisie par le réseau, jamais recopiée d'un compte
   user: ?user\User # Le compte rattaché : par l'adhésion, par l'invitation acceptée à cette adresse, ou à la connexion sur adresse vérifiée
   status: enum(ACTIVE, INACTIVE) = ACTIVE # Jamais supprimée : INACTIVE à la sortie du réseau
+  leftAt: ?datetime # Quand la personne a quitté le réseau, d'elle-même ou retirée par l'équipe. NULL tant qu'elle y est, pour un départ antérieur à cette colonne, et pour une fiche retirée de l'annuaire sans avoir été membre
   createdAt: datetime = SPECIAL(now)
   createdBy: ?user\User = SPECIAL(user) # NULL pour une fiche créée par la reprise
   INDEX: [

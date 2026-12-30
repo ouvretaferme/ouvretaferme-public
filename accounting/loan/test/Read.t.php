@@ -270,13 +270,12 @@ class ReadTest extends ReadingFixtureTest {
 	}
 
 	/**
-	 * Une lecture remplacée ne se perd qu'au-delà de la transaction du test, qui annulerait aussi son effacement :
-	 * le cas annule celle du décor, écrit pour de bon une lecture qu'il efface à la fin, puis rouvre la transaction
-	 * pour que tearDown() annule encore la suite.
+	 * Le fichier d'une lecture remplacée ne quitte le disque qu'à la validation : le cas ferme la transaction du test
+	 * et écrit pour de bon une lecture, qu'il efface à la fin.
 	 */
 	public function testAFailedDepositKeepsTheReplacedReading(): void {
 
-		$this->getTransactionModel()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
 
 		$eReadingReplaced = $this->read(NULL);
 
@@ -302,7 +301,7 @@ class ReadTest extends ReadingFixtureTest {
 		} finally {
 			$actions->setValue(NULL, NULL);
 			ReadingLib::delete($eReadingReplaced);
-			$this->getTransactionModel()->beginTransaction();
+			$this->getTransactionModel()->openTestTransaction();
 		}
 
 	}
@@ -385,11 +384,54 @@ class ReadTest extends ReadingFixtureTest {
 			$actions->setValue(NULL, NULL);
 		}
 
-		// Le rollBack() du dépôt a annulé la transaction du test avec la sienne, la pile repartant de zéro :
-		// elle se rouvre pour que tearDown() annule ce qui suit
-		$this->getTransactionModel()->beginTransaction();
-
 		$this->assertEquals($filesBefore, glob($directory.'/*'), 'sans laisser son fichier sur le disque');
+
+	}
+
+	/**
+	 * La connexion peut se perdre pendant le commit d'un dépôt que la base a enregistré : il lève, et le document doit
+	 * rester. Un rappel d'après-commit qui lève en tient lieu.
+	 */
+	public function testADepositCommittedInErrorKeepsItsFile(): void {
+
+		$driver = \media\MediaSetting::$mediaDriver;
+
+		\media\MediaSetting::$mediaDriver = new class extends \storage\DriverLib {
+
+			public static function sendBinary(string $data, string $path): void {
+
+				parent::sendBinary($data, $path);
+
+				Reading::model()->afterCommit(NULL, fn() => throw new \Exception('Le commit lève (test)'));
+
+			}
+
+		};
+
+		$error = NULL;
+
+		try {
+			$this->setFile($this->getPdfOnce(), 'commit-en-erreur.pdf');
+			$this->depositFile();
+		} catch(\Exception $exception) {
+			$error = $exception->getMessage();
+		} finally {
+			\media\MediaSetting::$mediaDriver = $driver;
+		}
+
+		$this->assertEquals('Le commit lève (test)', $error, 'décor : l\'erreur vient du commit');
+
+		$eReading = Reading::model()
+			->select(Reading::getSelection())
+			->whereFilename('commit-en-erreur.pdf')
+			->get();
+
+		if($this->assertDecorPresent($eReading->notEmpty(), 'le commit qui lève laisse la lecture enregistrée') === FALSE) {
+			return;
+		}
+
+		$this->assertEquals(\media\Media::ACTIVE, $this->getMediaStatus($eReading['hash']), 'décor : la ligne `media` cite encore le fichier');
+		$this->assertTrue(ReadingLib::getContent($eReading) === $this->pdf, 'un dépôt enregistré garde son fichier');
 
 	}
 

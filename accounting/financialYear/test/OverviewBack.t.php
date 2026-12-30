@@ -26,6 +26,7 @@ class OverviewBackTest extends \Test {
 			'id' => 202,
 			'startDate' => '2026-01-01',
 			'endDate' => '2026-12-31',
+			'accountingMode' => FinancialYear::ACCOUNTING,
 			'closeDate' => NULL,
 		]);
 
@@ -33,14 +34,19 @@ class OverviewBackTest extends \Test {
 			'id' => 201,
 			'startDate' => '2025-01-01',
 			'endDate' => '2025-12-31',
+			'accountingMode' => FinancialYear::ACCOUNTING,
 			'closeDate' => NULL,
 		]);
 
 		$this->eStructure = new \structure\Structure([
 			'id' => 1,
 			'type' => \structure\Structure::PRODUCER,
+			'producerType' => \structure\Structure::REAL,
 			'eFinancialYear' => $this->eFinancialYearChosen,
 		]);
+
+		// Le titre de la clôture demande si l'exercice se referme, et une structure de test ne clôture rien
+		\structure\Structure::setConnected($this->eStructure);
 
 	}
 

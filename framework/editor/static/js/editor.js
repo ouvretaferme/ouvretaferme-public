@@ -159,6 +159,9 @@ class Editor {
 		node.qsa('.editor-box-figure, .editor-box-figcaption, .editor-box-media, .editor-media-placeholder', box => box.remove());
 		node.qsa('figure.selected', figure => figure.classList.remove('selected'));
 
+		// La marque de la ligne vide qui porte la réserve du « + » (`EditorFormat.markLine()`) n'est pas du contenu
+		node.qsa('[data-line-empty]', paragraph => paragraph.removeAttribute('data-line-empty'));
+
 		// Une figure désélectionnée garde un `class=""` que le serveur ne rend pas : sans ce retrait,
 		// sélectionner une figure suffirait à laisser un brouillon
 		node.qsa('figure[class=""]', figure => figure.removeAttribute('class'));
@@ -1060,11 +1063,11 @@ class EditorKeyboard {
 
 	};
 
-	// `data-location` repère un paragraphe pour l'éditeur et n'est pas du contenu : l'annulation du
-	// navigateur ne le rend pas toujours
+	// `data-location` et `data-line-empty` repèrent un paragraphe pour l'éditeur et ne sont pas du contenu : l'annulation
+	// du navigateur ne les rend pas toujours
 	static getListLinesHtml(instanceId) {
 
-		return qs(instanceId).innerHTML.replace(/ data-location="[^"]*"/g, '');
+		return qs(instanceId).innerHTML.replace(/ data-(?:location|line-empty)="[^"]*"/g, '');
 
 	};
 
@@ -1898,6 +1901,9 @@ class EditorFormat {
 
 		document.execCommand('enableObjectResizing', false, false);
 
+		// Un éditeur redessiné sous le même id a laissé ses barres dans la page
+		EditorFormat.end(instanceId);
+
 		let html = '<div id="'+ instanceId.substring(1) +'-format">';
 
 			html += '<input class="editor-upload hide" data-instance="'+ instanceId +'" type="file" multiple="multiple" accept="image/*">';
@@ -2008,8 +2014,8 @@ class EditorFormat {
 
 		html += '</div>';
 
-		// La marge du « + » dans l'éditeur se réserve dès le départ, pour que le texte ne se décale pas au premier clic
-		// (`placeLine()`). Un éditeur pas encore affiché n'a pas de bord à lire : son premier clic la pose. Lue avant
+		// La marge du « + » dans l'éditeur se réserve dès le départ, pour que la ligne vide ne se décale pas au premier
+		// clic (`placeLine()`). Un éditeur pas encore affiché n'a pas de bord à lire : son premier clic la pose. Lue avant
 		// l'écriture de la boîte dans la page.
 		let lineReserve = false;
 
@@ -2026,7 +2032,16 @@ class EditorFormat {
 
 		document.body.insertAdjacentHTML('beforeend', html);
 
+		// Servi avec la page, l'éditeur démarre avant que le pied existe. Ses barres passent derrière le pied une fois la page
+		// lue : entre le contenu et le pied, elles empêcheraient la règle de root.css qui les veut voisins.
+		document.ready(() => qs(instanceId +'-format', node => document.body.append(node)));
+
 		instance.classList.toggle('editor-line-reserve', lineReserve);
+
+		// Un éditeur qui démarre vide porte sa ligne vide avec la réserve du « + », sans attendre le premier clic
+		if(lineReserve && instance.childNodes.length === 1 && EditorKeyboard.isEmptyLine(instance.firstChild)) {
+			EditorFormat.markLine(instance, instance.firstChild);
+		}
 
 	};
 
@@ -2182,6 +2197,7 @@ class EditorFormat {
 		}
 
 		let selector = null;
+		let nodeLine = range?.commonAncestorContainer ?? null;
 
 		if(range !== null) {
 
@@ -2206,16 +2222,18 @@ class EditorFormat {
 			EditorKeyboard.isEmptyLine(instance.firstChild)
 		) {
 			selector = instance.firstChild;
+			nodeLine = selector;
 		}
 
 		EditorFormat._toggleListLevel(instanceId, range);
 
-		// Sous 768 px, hors de la marge que l'éditeur lui réserve (`editor-line-reserve`), le « + » couvrirait une ligne écrite
+		// Sous 768 px, le « + » couvrirait une ligne écrite. En « reserve », c'est `placeLine()` qui le masque : elle relit la
+		// place, qui change avec la largeur de l'écran
 		if(
 			selector === null ||
 			(selector.tagName === 'FIGURE' && selector.dataset.interactive === 'true') ||
 			(
-				EditorKeyboard.isEmptyLine(range.commonAncestorContainer) === false &&
+				EditorKeyboard.isEmptyLine(nodeLine) === false &&
 				window.matchMedia('(max-width: 767px)').matches &&
 				instance.classList.contains('editor-line-reserve') === false
 			)
@@ -2245,16 +2263,37 @@ class EditorFormat {
 
 		if(boxSelector !== null) {
 			boxSelector.style.display = 'none';
+			// Masquée elle aussi, l'invite se relit à la prochaine ligne vide : elle dépend du contenu (`placeLine()`)
+			boxSelector.qs('div.editor-box-line-helper').style.visibility = 'hidden';
 			EditorFormat.actionLineClose(instanceId);
+			qs(instanceId, instance => EditorFormat.markLine(instance, null));
+		}
+
+	};
+
+	// Marque le paragraphe qui porte la réserve du « + » (`data-line-empty`) et en démarque tout autre : Entrée, ou un
+	// paragraphe copié, en laisserait deux. L'attribut ne vit que le temps de la ligne vide du curseur, et part dans
+	// `Editor.removeInterface()` et `EditorKeyboard.getListLinesHtml()`. L'observateur de mutations ne suit pas les
+	// attributs.
+	static markLine(instance, nodeLine) {
+
+		instance.qsa(':scope > p[data-line-empty]', node => {
+			if(node !== nodeLine) {
+				node.removeAttribute('data-line-empty');
+			}
+		});
+
+		if(nodeLine !== null && nodeLine.getAttribute('data-line-empty') !== 'yes') {
+			nodeLine.setAttribute('data-line-empty', 'yes');
 		}
 
 	};
 
 	// Où se pose le « + » de ligne. Dans sa gouttière à gauche du texte, quand elle tient dans l'écran et dans la fenêtre
-	// du panneau qui porte l'éditeur (`gutter`). Dès 700 px, quand elle sort de la fenêtre du panneau, dans une marge que
-	// l'éditeur réserve à gauche du texte (`reserve`). Au téléphone, ou quand elle sort de l'écran hors d'un panneau,
-	// dans l'éditeur, sur son bord droit et sur une ligne vide seulement (`inside`). `gutterLeft` est le bord gauche de
-	// la gouttière, que la marge réservée ne déplace pas : il se lit à partir du bord de l'éditeur, pas de celui du texte.
+	// du panneau qui porte l'éditeur (`gutter`). Dès 700 px, quand elle sort de la fenêtre du panneau, sur le bord gauche
+	// de l'éditeur, à gauche du paragraphe vide du curseur (`reserve`). Au téléphone, ou quand elle sort de l'écran hors
+	// d'un panneau, sur son bord droit (`inside`). Dans ces deux places, sur une ligne vide seulement. `gutterLeft` est le
+	// bord gauche de la gouttière : il se lit à partir du bord de l'éditeur, que la réserve du paragraphe ne déplace pas.
 	static getLinePlace(instance, gutterLeft) {
 
 		if(window.matchMedia('(max-width: 699px)').matches) {
@@ -2319,8 +2358,8 @@ class EditorFormat {
 		);
 		const widthChanged = (boxSelector.style.width !== newWidth);
 
-		// Sur le bord droit de l'éditeur, le « + » se poserait sur la fin d'une ligne écrite et en prendrait les clics : il
-		// n'y paraît que sur une ligne vide, comme au téléphone (`updateLine()`)
+		// Dans l'éditeur, le « + » se poserait sur la fin d'une ligne écrite à droite, sur son début à gauche, et en
+		// prendrait les clics : il n'y paraît que sur une ligne vide, comme au téléphone (`updateLine()`)
 		const lineEmpty = EditorKeyboard.isEmptyLine(selector);
 
 		// Silent helper if needed
@@ -2354,8 +2393,15 @@ class EditorFormat {
 		// Écritures
 		instance.classList.toggle('editor-line-reserve', place === 'reserve');
 
-		// Le « + » et sa marge occupent déjà la réserve : l'invite qui le suit tombe sur le texte
-		helperSelector.style.marginLeft = (place === 'reserve') ? '' : nodeMarginLeft +'px';
+		// L'invite prend le retrait de l'éditeur : en « reserve », elle commence où le curseur se pose, la place du « + »
+		// étant déjà dans la boîte
+		helperSelector.style.marginLeft = nodeMarginLeft +'px';
+
+		// Le paragraphe vide du curseur, et lui seul, prend la réserve du « + » (`editor-line-reserve` dans editor.css).
+		// Le « + » ne paraît que sur un paragraphe enfant de l'éditeur : l'item d'une liste ou la ligne d'une citation
+		// n'en a pas, il couvrirait la puce ou l'icône.
+		const nodeLine = (place === 'reserve' && lineEmpty && selector.parentNode === instance) ? selector : null;
+		EditorFormat.markLine(instance, nodeLine);
 
 		if(helperHtml !== null) {
 			helperSelector.innerHTML = helperHtml;
@@ -2365,7 +2411,10 @@ class EditorFormat {
 			helperSelector.style.visibility = helperVisibility;
 		}
 
-		if(place === 'inside' && lineEmpty === false) {
+		if(
+			(place !== 'gutter' && lineEmpty === false) ||
+			(place === 'reserve' && selector.parentNode !== instance)
+		) {
 			EditorFormat.hideLine('#'+ instance.id);
 			return;
 		}
@@ -4724,6 +4773,7 @@ class EditorFigure {
 		const figureId = '#' + figureSelector.id;
 
 		if(
+			figureSelector.isConnected === false || // Figure has lost its last media (reorganize())
 			figureSelector.getAttribute('data-interactive') === 'false' || // Figure is not interactive
 			figureSelector.qs('.editor-box-figure') !== null // Figure box already exists
 		) {
@@ -4803,6 +4853,8 @@ class EditorFigure {
 			qs(figureId +' blockquote:focus') === null
 		) {
 			EditorRange.remove();
+			// Sans curseur, `Editor.selection()` ne replace plus la boîte de ligne : elle resterait sur la photo
+			EditorFormat.hideLine(instanceId);
 		}
 
 		figureSelector.classList.add('selected');
@@ -4931,9 +4983,19 @@ class EditorFigure {
 			confirm(Editor.labels.confirmRemoveFigure)
 		) {
 
+			const selected = figureSelector.classList.contains('selected');
+
 			figureSelector.remove();
 
 			EditorFigure.deselect(instanceId);
+
+			// Les lignes ont changé de place et l'invite peut-être de texte : la boîte se masque, et suit de nouveau le curseur
+			EditorFormat.hideLine(instanceId);
+
+			// Le curseur est parti avec la figure choisie ou sa légende : l'éditeur redevenu vide retrouve la boîte sans clic
+			if(selected) {
+				EditorFormat.updateLine(instanceId, null);
+			}
 
 		}
 
@@ -5666,7 +5728,7 @@ class EditorDraft {
 	// Le compte dont l'onglet garde les brouillons, hors du préfixe : `evict()` ne le retire pas
 	static ownerKey = 'editor-draft-owner';
 
-	// Par instance : {key, owner, fields, htmlSaved, htmlStart, dirty, disabled}
+	// Par instance : {key, owner, fields, prefix, valuesStart, htmlSaved, htmlStart, dirty, disabled}
 	static instances = {};
 
 	static timer = null;
@@ -5694,6 +5756,8 @@ class EditorDraft {
 			key: key,
 			owner: owner,
 			fields: (instance.dataset.draftFields ?? '').split(' ').filter(name => name !== ''),
+			prefix: instance.dataset.draftPrefix,
+			valuesStart: this.readValuesServed(instance, instance.dataset.draftPrefix),
 			htmlSaved: htmlSaved,
 			htmlStart: Editor.getHtml(instanceId),
 			dirty: false,
@@ -5764,16 +5828,20 @@ class EditorDraft {
 
 		const html = Editor.getHtml(instanceId);
 
-		// Revenu au point de départ ou vidé : le brouillon n'a plus lieu d'être
+		// Revenu au point de départ ou vidé : le texte n'a rien à garder, et le brouillon ne tient plus que par les champs
+		// de saisie changés
+		const isText = (html !== draft.htmlStart && this.isEmpty(html) === false);
+		const values = this.getValuesChanged(draft, this.readValues(instance, draft.prefix));
+
 		if(
-			html === draft.htmlStart ||
-			this.isEmpty(html)
+			isText === false &&
+			Object.keys(values).length === 0
 		) {
 			this.forget(draft.key, draft.owner);
 			return;
 		}
 
-		this.write(instanceId, draft, html);
+		this.write(instanceId, draft, isText ? html : null, values);
 
 	};
 
@@ -5856,7 +5924,103 @@ class EditorDraft {
 
 	};
 
-	static write(instanceId, draft, html) {
+	/**
+	 * Les champs de saisie du formulaire dont le nom commence par `prefix` : un texte court, un texte long ou un choix
+	 * dans une liste. Leur valeur compte comme le texte de l'éditeur, elle tient le brouillon à elle seule.
+	 */
+	static getValueFields(instance, prefix) {
+
+		if(prefix === undefined) {
+			return [];
+		}
+
+		return Array.from(instance.closest('form')?.elements ?? []).filter(field => (
+			field.name.startsWith(prefix) &&
+			['text', 'textarea', 'select-one'].includes(field.type)
+		));
+
+	};
+
+	static readValues(instance, prefix) {
+		return Object.fromEntries(this.getValueFields(instance, prefix).map(field => [field.name, field.value]));
+	};
+
+	// Les valeurs servies, et non celles que le navigateur remet dans les champs d'une page rechargée
+	static readValuesServed(instance, prefix) {
+		return Object.fromEntries(this.getValueFields(instance, prefix).map(field => [
+			field.name,
+			(field.type === 'select-one') ?
+				(Array.from(field.options).findLast(option => option.defaultSelected) ?? field.options[0])?.value ?? '' :
+				field.defaultValue
+		]));
+	};
+
+	// Celles qui diffèrent du formulaire servi : un champ que le formulaire ne porte pas n'en est pas
+	static getValuesChanged(draft, values) {
+		return Object.fromEntries(Object.entries(values).filter(([name, value]) => (
+			typeof value === 'string' &&
+			Object.hasOwn(draft.valuesStart, name) &&
+			value !== draft.valuesStart[name]
+		)));
+	};
+
+	// La saisie est rejouée : un compteur de caractères ou un écran qui suit le champ la voit comme une frappe
+	static fillValues(instance, prefix, values) {
+
+		this.getValueFields(instance, prefix).forEach(field => {
+
+			if(
+				Object.hasOwn(values, field.name) === false ||
+				values[field.name] === field.value
+			) {
+				return;
+			}
+
+			field.value = values[field.name];
+
+			field.dispatchEvent(new Event('input', {bubbles: true}));
+
+			if(field.type === 'select-one') {
+				field.dispatchEvent(new Event('change', {bubbles: true}));
+			}
+
+		});
+
+	};
+
+	static isValueShown(instance, prefix, values) {
+
+		return this.getValueFields(instance, prefix).some(field => {
+
+			const hidden = field.closest('.hide');
+
+			// Un formulaire entier caché, dans un onglet fermé, se montrera avec sa barre
+			return (
+				Object.hasOwn(values, field.name) &&
+				(hidden === null || field.form.contains(hidden) === false)
+			);
+
+		});
+
+	};
+
+	// Un choix que la liste ne propose plus la viderait : il s'oublie, comme un champ retiré du formulaire
+	static getValuesRestored(instance, draft, values) {
+
+		const fields = this.getValueFields(instance, draft.prefix);
+
+		return Object.fromEntries(Object.entries(this.getValuesChanged(draft, values)).filter(([name, value]) => (
+			fields.every(field => (
+				field.name !== name ||
+				field.type !== 'select-one' ||
+				Array.from(field.options).some(option => option.value === value)
+			))
+		)));
+
+	};
+
+	// `html` est null quand le brouillon ne tient que par les champs de saisie
+	static write(instanceId, draft, html, values) {
 
 		// Une page d'un autre compte, ressortie du cache par un retour arrière, garde son minuteur : elle n'écrit plus
 		if(this.readOwner() !== draft.owner) {
@@ -5864,7 +6028,7 @@ class EditorDraft {
 			return false;
 		}
 
-		const value = JSON.stringify({html: html, fields: this.readFields(qs(instanceId), draft.fields), at: Date.now()});
+		const value = JSON.stringify({html: html, fields: this.readFields(qs(instanceId), draft.fields), values: values, at: Date.now()});
 
 		try {
 			sessionStorage.setItem(this.prefix + draft.key, value);
@@ -6096,6 +6260,9 @@ class EditorDraft {
 
 				draft.dirty = false;
 				draft.htmlStart = Editor.getHtml('#'+ instance.id);
+				draft.valuesStart = this.readValues(instance, draft.prefix);
+				// Ce qui avait été récupéré est enregistré
+				this.hideBar('#'+ instance.id);
 				Editor.htmlStart.set(instance, Editor.getComparable(instance));
 
 			}
@@ -6116,29 +6283,49 @@ class EditorDraft {
 
 		if(
 			stored === null ||
-			stored.html === undefined ||
-			stored.html === draft.htmlStart
+			stored.html === undefined
 		) {
-			return;
-		}
-
-		// Un brouillon vide n'a rien à récupérer, et la barre l'annoncerait sur un champ vide
-		if(this.isEmpty(stored.html)) {
-			this.forget(draft.key, draft.owner);
 			return;
 		}
 
 		const instance = qs(instanceId);
 
-		instance.replaceChildren(this.clean(stored.html));
+		const values = this.getValuesRestored(instance, draft, stored.values ?? {});
+		const isValues = (Object.keys(values).length > 0);
 
-		// Un brouillon écrit par un editor.js antérieur peut porter une barre, et la session du
-		// navigateur survit à une mise en production
-		Editor.removeInterface(instance);
+		const isText = (
+			stored.html !== null &&
+			stored.html !== draft.htmlStart &&
+			this.isEmpty(stored.html) === false
+		);
 
-		EditorFigure.reorganizeInstance(instanceId);
+		// Un brouillon vide ou égal à ce qui est servi n'a rien à récupérer, et la barre l'annoncerait à tort
+		if(
+			isText === false &&
+			isValues === false
+		) {
+			this.forget(draft.key, draft.owner);
+			return;
+		}
 
-		this.showBar(instanceId);
+		if(isText) {
+
+			instance.replaceChildren(this.clean(stored.html));
+
+			// Un brouillon écrit par un editor.js antérieur peut porter une barre, et la session du
+			// navigateur survit à une mise en production
+			Editor.removeInterface(instance);
+
+			EditorFigure.reorganizeInstance(instanceId);
+
+		}
+
+		this.fillValues(instance, draft.prefix, values);
+
+		// Des valeurs reposées dans les seuls champs que l'écran cache n'ont rien à montrer
+		if(isText || this.isValueShown(instance, draft.prefix, values)) {
+			this.showBar(instanceId);
+		}
 
 		// Le texte affiché n'est pas celui qui est enregistré : l'écran qui porte l'éditeur peut le dire, et décider si
 		// les champs gardés avec lui tiennent encore. Seuls les noms qu'il a donnés lui reviennent, en texte.
@@ -6196,6 +6383,8 @@ class EditorDraft {
 
 		EditorFigure.reorganizeInstance(instanceId);
 
+		this.fillValues(instance, draft.prefix, draft.valuesStart);
+
 		draft.htmlStart = Editor.getHtml(instanceId);
 		draft.dirty = false;
 
@@ -6210,6 +6399,18 @@ class EditorDraft {
 	};
 
 };
+
+// Un champ de saisie gardé avec le texte se signale comme lui. La frappe dans un éditeur n'en est pas : `form` y est
+// `Element.prototype.form()` (lime.js), et non le formulaire
+document.delegateEventListener('input', 'input, textarea, select', function() {
+
+	this.form?.qsa('.editor[data-draft-prefix]', instance => {
+		if(this.name.startsWith(instance.dataset.draftPrefix)) {
+			EditorDraft.touch('#'+ instance.id);
+		}
+	});
+
+});
 
 document.delegateEventListener('click', '.editor-draft-bar [data-action="draft-cancel"]', function(e) {
 

@@ -5,8 +5,8 @@ namespace dev;
  * Sujet de `TestRunnerTest`, qui le fait jouer par `TestLib::run()` pour éprouver le lanceur sur une
  * vraie classe : l'ordre de ses appels, le décor absent, la somme des assertions.
  *
- * Lancé dans une campagne, sans que `TestRunnerTest` ait posé `$withheld`, `$failing`, `$noticing` ni
- * `$noticingSecond`, il est
+ * Lancé dans une campagne, sans que `TestRunnerTest` ait posé `$withheld`, `$failing`, `$noticing`,
+ * `$noticingSecond` ni `$opening`, il est
  * vert et compte pour une classe de trois assertions.
  *
  * `TestRunnerTest` le fait aussi jouer dans un autre processus, par `TestJobLib`, où ses propriétés
@@ -24,17 +24,38 @@ class TestRunnerSubjectTest extends \Test {
 	public static bool $noticing = FALSE;
 	public static bool $noticingSecond = FALSE;
 
+	/**
+	 * Ouvre le réseau dans init() et dans la première méthode, pour que TestRunnerTest lise qui le referme.
+	 */
+	public static bool $opening = FALSE;
+
+	/**
+	 * Si le réseau était fermé à chaque entrée dans init() et setUp(), dans l'ordre.
+	 *
+	 * @var array<array{string, bool}>
+	 */
+	public static array $closed = [];
+
 	public static array $calls = [];
 
 	/**
 	 * `memory` arrête le processus sur une erreur fatale, que PHP laisse nommer ; `kill` le tue sans
-	 * qu'il puisse rien dire.
+	 * qu'il puisse rien dire, et `init` le tue de même avant son premier test.
 	 */
 	const STOP = 'OTF_TEST_RUNNER_STOP';
 
 	public function init(): void {
 
 		self::$calls[] = __FUNCTION__;
+		self::$closed[] = [__FUNCTION__, \util\CurlLib::isClosed()];
+
+		if(getenv(self::STOP) === 'init') {
+			posix_kill(getmypid(), 9);
+		}
+
+		if(self::$opening) {
+			\util\CurlLib::setClosed(FALSE);
+		}
 
 		if(self::$withheld) {
 			throw new \Exception('fixture withheld by TestRunnerTest');
@@ -48,6 +69,7 @@ class TestRunnerSubjectTest extends \Test {
 
 	public function setUp(): void {
 		self::$calls[] = __FUNCTION__;
+		self::$closed[] = [__FUNCTION__, \util\CurlLib::isClosed()];
 	}
 
 	public function tearDown(): void {
@@ -61,6 +83,10 @@ class TestRunnerSubjectTest extends \Test {
 	public function testFirst(): void {
 
 		self::$calls[] = __FUNCTION__;
+
+		if(self::$opening) {
+			\util\CurlLib::setClosed(FALSE);
+		}
 
 		if(getenv(self::STOP) === 'memory') {
 			// Le processus hérite de la sortie d'erreur de la passe, où PHP consignerait l'erreur

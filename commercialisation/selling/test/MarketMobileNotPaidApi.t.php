@@ -5,7 +5,7 @@ namespace selling;
  * Le paiement différé d'une vente de la caisse mobile par l'API (`POST marketSale/notPaid`), qui appelle la fonction
  * du poste de caisse (`doSendNotPaid`, `MarketLib::createNotPaidFromMarketDevice()`) : la vente rendue est celle du
  * web, au nom de la personne du jeton, et un refus ne laisse rien sur le marché. Un total que le serveur ne retrouve
- * pas défait sa transaction, et celle du test avec : ce cas est dans `MarketDeviceAtomic`.
+ * pas défait sa transaction : ce cas est dans `MarketDeviceAtomic`.
  *
  * Lancement : dev/test package=selling file=MarketMobileNotPaidApi
  */
@@ -56,8 +56,14 @@ class MarketMobileNotPaidApiTest extends MarketMobileFixtureTest {
 
 		$sales = $this->countSales();
 
-		$this->assertRefused($code, $status, $this->callAs($eUser, 'POST', 'marketSale/notPaid', body: $body), $case);
+		$response = $this->callAs($eUser, 'POST', 'marketSale/notPaid', body: $body);
+
+		$this->assertRefused($code, $status, $response, $case);
 		$this->assertEquals($sales, $this->countSales(), $case.' : aucune vente écrite');
+
+		if($status === 412) {
+			$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale/notPaid']['precondition'][$code], $response['body'][0]['message'] ?? NULL, $case.' : la raison déclarée');
+		}
 
 	}
 

@@ -3,6 +3,14 @@ namespace series;
 
 class AnalyzeLib {
 
+	/** Une semaine appartient à l'année de son jeudi : la 53e de 2026 va jusqu'au 3 janvier 2027. */
+	const WEEK_YEAR = 'YEARWEEK(date, 3) DIV 100';
+
+	/** Une semaine se lit entière, sans se couper au 31 décembre. */
+	private static function getPeriodSql(int $year, ?string $week): string {
+		return is_week($week) ? 'YEARWEEK(date, 3) = '.($year * 100 + week_number($week)) : 'EXTRACT(YEAR FROM date) = '.$year;
+	}
+
 	public static function getStructureMonths(\structure\Structure $eStructure, int $year): \Collection {
 
 		$cWorkingTimeMonth = \hr\WorkingTime::model()
@@ -24,11 +32,11 @@ class AnalyzeLib {
 
 		$cWorkingTimeWeek = \hr\WorkingTime::model()
 			->select([
-				'week' => new \Sql('WEEK(date, 1)', 'int'),
+				'week' => new \Sql('WEEK(date, 3)', 'int'),
 				'timeTotal' => new \Sql('SUM(time)', 'float')
 			])
 			->whereStructure($eStructure)
-			->where(new \Sql('EXTRACT(YEAR FROM date)'), $year)
+			->where(new \Sql(self::WEEK_YEAR), $year)
 			->group(new \Sql('week'))
 			->sort(new \Sql('week DESC'))
 			->getCollection(NULL, NULL, ['week']);
@@ -41,9 +49,8 @@ class AnalyzeLib {
 
 		$workingTime = \hr\WorkingTime::model()
 			->whereStructure($eStructure)
-			->where('EXTRACT(YEAR from date) = '.$year)
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->getValue(new \Sql('SUM(time)', 'float'));
 
 		if($workingTime !== NULL) {
@@ -65,75 +72,60 @@ class AnalyzeLib {
 				'timeTotal' => new \Sql('SUM(time)', 'float')
 			])
 			->whereStructure($eStructure)
-			->where('EXTRACT(YEAR from date) = '.\hr\WorkingTime::model()->format($year))
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->group(['user', 'month'])
 			->sort(new \Sql('IF(user = '.$eUserOnline['id'].', 0, user) ASC'))
 			->getCollection(NULL, NULL, ['user', 'month']);
 
 	}
 
-	public static function getWeeklyWorkingTime(\structure\Structure $eStructure, int $year, ?int $month, ?string $week): array {
+	/**
+	 * Le nombre de semaines de l'année par tranche de temps de travail, pour chaque personne présente. La tranche 0
+	 * compte les semaines terminées où la personne était présente sans temps de travail.
+	 */
+	public static function getWeeklyWorkingTime(\structure\Structure $eStructure, int $year): array {
 
-		$start = \Clock::now()->setISODate($year, 1)->format('Y-m-d');
-		$stop = \Clock::now()->setISODate($year, 52, 7)->format('Y-m-d');
-		$currentWeek = min(52, (int)\Clock::format('W'));
+		$weeks = array_map(fn(int $number) => sprintf('%04d-W%02d', $year, $number), range(1, getWeeksInYear($year)));
 
-		$ccPresence =\hr\PresenceLib::getBetween($eStructure, $start, $stop);
+		$ccPresence = \hr\PresenceLib::getBetween($eStructure, week_date_starts($weeks[0]), week_date_ends($weeks[array_key_last($weeks)]));
+
+		$ccWorkingTime = \hr\WorkingTime::model()
+			->select([
+				'user',
+				'week' => new \Sql('WEEK(date, 3)', 'int'),
+				'timeTotal' => new \Sql('IF(SUM(time) < 11, 10, IF(SUM(time) < 40, 40, IF(SUM(time) < 50, 50, 51)))', 'int')
+			])
+			->whereStructure($eStructure)
+			->where(new \Sql(self::WEEK_YEAR), $year)
+			->group(['user', 'week'])
+			->getCollection(NULL, NULL, ['user', 'week']);
 
 		$distribution = [];
 
 		foreach($ccPresence as $user => $cPresence) {
 
-			$dates = [];
-			$weekStart = 1;
-			$weekStop = $currentWeek;
+			$cWorkingTime = $ccWorkingTime[$user] ?? new \Collection();
+			$distribution[$user] = [0 => 0];
 
-			foreach($cPresence as $ePresence) {
+			foreach($weeks as $week) {
 
-				if($ePresence['to'] === NULL) {
+				if($cWorkingTime->offsetExists(week_number($week))) {
 
-					$dates[] = fn() => $this->whereDate('>=', $ePresence['from']);
+					$timeTotal = $cWorkingTime[week_number($week)]['timeTotal'];
+					$distribution[$user][$timeTotal] = ($distribution[$user][$timeTotal] ?? 0) + 1;
 
-					if(date_year($ePresence['from']) === $year) {
-						$weekStart = week_number(toWeek($ePresence['from']));
-					}
-
-				} else {
-
-					if(date_year($ePresence['from']) === $year) {
-						$weekStart = week_number(toWeek($ePresence['from']));
-					}
-
-					if(date_year($ePresence['to']) === $year) {
-						$weekStop = min($weekStop, week_number(toWeek($ePresence['to'])));
-					}
-
+				} else if(
+					$week < \Clock::week() and
+					$cPresence->contains(fn(\hr\Presence $ePresence) => (
+						$ePresence['from'] <= week_date_ends($week) and
+						($ePresence['to'] === NULL or $ePresence['to'] >= week_date_starts($week))
+					))
+				) {
+					$distribution[$user][0]++;
 				}
 
 			}
-
-			$distribution[$user] = \hr\WorkingTime::model()
-				->select([
-					'user',
-					'week' => new \Sql('WEEK(date, 1)', 'int'),
-					'timeTotal' => new \Sql('IF(SUM(time) < 11, 10, IF(SUM(time) < 40, 40, IF(SUM(time) < 50, 50, 51)))', 'int')
-				])
-				->whereStructure($eStructure)
-				->whereUser($user)
-				->or(...$dates)
-				->where('EXTRACT(YEAR from date) = '.\hr\WorkingTime::model()->format($year))
-				->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-				->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
-				->group(['week'])
-				->getCollection()
-				->reduce(function($eWorkingTime, $list) {
-					$list[$eWorkingTime['timeTotal']] = ($list[$eWorkingTime['timeTotal']] ?? 0) + 1;
-					return $list;
-				}, []);
-
-			$distribution[$user][0] = max(0, ($weekStop - $weekStart) - array_sum($distribution[$user]));
 
 		}
 
@@ -155,9 +147,8 @@ class AnalyzeLib {
 				]), 'm2.id = m1.task')
 			->where('m1.time > 0')
 			->where('m1.structure', $eStructure)
-			->where('EXTRACT(YEAR FROM date) = '.$year)
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->group(['user', 'action', 'category'])
 			->sort(new \Sql('m1_timeTotal DESC'))
 			->getCollection(index: ['user', NULL]);
@@ -177,9 +168,8 @@ class AnalyzeLib {
 				]), 'm2.id = m1.task')
 			->where('m1.structure', $eStructure)
 			->where('m1.time > 0')
-			->where('EXTRACT(YEAR FROM date) = '.$year)
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->group(['user', 'category'])
 			->sort(new \Sql('m1_timeTotal DESC'))
 			->getCollection(index: ['user', NULL]);
@@ -198,9 +188,8 @@ class AnalyzeLib {
 				]), 'm2.id = m1.task')
 			->where('m1.structure', $eStructure)
 			->where('m1.time > 0')
-			->where('EXTRACT(YEAR FROM date) = '.$year)
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->group(['category'])
 			->sort(new \Sql('m1_timeTotal DESC'))
 			->getCollection();
@@ -259,7 +248,7 @@ class AnalyzeLib {
 		return Timesheet::model()
 			->select([
 				$period => match($period) {
-					'week' => new \Sql('WEEK(date, 1)', 'int'),
+					'week' => new \Sql('WEEK(date, 3)', 'int'),
 					'month' => new \Sql('EXTRACT(MONTH FROM date)', 'int')
 				},
 				'timeTotal' => new \Sql('SUM(IF(m1.series IS NOT NULL AND m1.cultivation IS NULL, m1.time / m2.plants, m1.time))')
@@ -274,7 +263,8 @@ class AnalyzeLib {
 				fn() => $this->where('m1.cultivation', NULL),
 				fn() => $this->where('m1.cultivation', 'IN', $cCultivation),
 			)
-			->where(new \Sql('EXTRACT(YEAR FROM date)'), $year)
+			->where('m1.time > 0')
+			->where(new \Sql(($period === 'week') ? self::WEEK_YEAR : 'EXTRACT(YEAR FROM date)'), $year)
 			->group(new \Sql('m1_'.$period))
 			->getCollection(NULL, NULL, $period);
 
@@ -299,18 +289,16 @@ class AnalyzeLib {
 					->join(Series::model(), 'm4.id = m2.series')
 					->where('m1.structure', $eStructure)
 					->where('m2.cultivation IS NULL')
-					->where('EXTRACT(YEAR FROM date) = '.$year)
+					->where(self::getPeriodSql($year, $week))
 					->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-					->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 					->group(new \Sql('m3.plant'))
 					->delegateProperty('propertySource', new \Sql('SUM(m1.time / m4.plants)', 'float'), fn($value) => $value ?? 0, 'plant')
 			])
 			->where('structure', $eStructure)
 			->where('time > 0')
 			->where('plant IS NOT NULL')
-			->where('EXTRACT(YEAR FROM date) = '.$year)
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->group(['plant'])
 			->sort(new \Sql('timePlant DESC'))
 			->getCollection();
@@ -323,9 +311,9 @@ class AnalyzeLib {
 			->select([
 				'month' => new \Sql('EXTRACT(MONTH FROM date)', 'int'),
 				'plant' => ['vignette', 'fqn', 'name'],
-				'propertyDelegate' => new \Sql('CONCAT(plant, EXTRACT(MONTH FROM date))', 'int'),
+				'propertyDelegate' => new \Sql('CONCAT(plant, "-", EXTRACT(MONTH FROM date))'),
 				'timeTotal' => function($e) {
-					return round($e['timePlant'] + $e['timeShared'] + $e['timeShared'], 2);
+					return round($e['timePlant'] + $e['timeShared'], 2);
 				},
 				'timePlant' => new \Sql('SUM(time)', 'float'),
 				'timeNoSeries' => new \Sql('SUM(IF(series IS NULL, time, 0))', 'float'),
@@ -345,7 +333,7 @@ class AnalyzeLib {
 			->where('structure', $eStructure)
 			->where('plant IS NOT NULL')
 			->where('EXTRACT(YEAR FROM date) = '.$year)
-			->group([new \Sql('CONCAT(plant, EXTRACT(MONTH FROM date)), EXTRACT(MONTH FROM date), plant')])
+			->group([new \Sql('CONCAT(plant, "-", EXTRACT(MONTH FROM date)), EXTRACT(MONTH FROM date), plant')])
 			->getCollection(index: ['plant', 'month']);
 
 	}
@@ -423,6 +411,7 @@ class AnalyzeLib {
 				fn() => $this->where('m1.cultivation', NULL),
 				fn() => $this->where('m1.cultivation', 'IN', $cCultivation),
 			)
+			->where('m1.time > 0')
 			->where('EXTRACT(YEAR FROM date) = '.$year)
 			->group(['m3_action', 'm1_user'])
 			->sort(new \Sql('m1_timeTotal DESC'))
@@ -454,7 +443,7 @@ class AnalyzeLib {
 
 		}
 
-		$cTimesheetUser->sort(new \Sql('timeTotal DESC'));
+		$cTimesheetUser->sort(['timeTotal' => SORT_DESC]);
 
 		return [$cTimesheetAction, $cTimesheetUser];
 
@@ -464,14 +453,13 @@ class AnalyzeLib {
 
 		return Timesheet::model()
 			->select([
-				'series' => ['name', 'structure', 'mode'],
+				'series' => ['name', 'structure', 'mode', 'season', 'area', 'areaTarget'],
 				'timeTotal' => new \Sql('SUM(time)', 'float'),
 			])
 			->whereStructure($eStructure)
 			->where('time > 0')
-			->where('EXTRACT(YEAR FROM date) = '.$year)
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->group(['series'])
 			->sort(new \Sql('timeTotal DESC'))
 			->getCollection(index: 'series');
@@ -508,9 +496,8 @@ class AnalyzeLib {
 				]), 'm2.id = m1.task')
 			->where('m1.structure', $eStructure)
 			->where('m1.time > 0')
-			->where('EXTRACT(YEAR FROM date) = '.$year)
+			->where(self::getPeriodSql($year, $week))
 			->where(fn() => 'EXTRACT(MONTH FROM date) = '.$month, if: $month)
-			->where(fn() => 'WEEK(date, 1) = '.week_number($week), if: is_week($week))
 			->group(['action', 'category'])
 			->sort(new \Sql('m1_timeTotal DESC'))
 			->getCollection();
@@ -537,6 +524,28 @@ class AnalyzeLib {
 			->sort(new \Sql('m1_timeTotal DESC'))
 			->getCollection(index: ['action', 'category', 'month']);
 
+
+	}
+
+	/**
+	 * L'intervention dont le téléphone lit la productivité, une à la fois : celle que l'adresse demande, sinon la récolte, sinon la
+	 * première qui porte un temps.
+	 */
+	public static function getPaceAction(\Collection $cAction, \Collection $cPlant, ?int $action): \work\Action {
+
+		$eActionAsked = $cAction->find(fn($eAction) => $eAction['id'] === $action, limit: 1, default: new \work\Action());
+
+		if($eActionAsked->notEmpty()) {
+			return $eActionAsked;
+		}
+
+		$cActionWorked = $cAction->find(fn($eAction) => $cPlant->contains(fn($ePlant) => $ePlant['cTask']->offsetExists($eAction['id'])));
+
+		return $cActionWorked->find(
+			fn($eAction) => $eAction['pace'] === \work\Action::BY_HARVEST,
+			limit: 1,
+			default: $cActionWorked->empty() ? new \work\Action() : $cActionWorked->first()
+		);
 
 	}
 

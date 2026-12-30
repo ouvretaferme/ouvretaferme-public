@@ -9,15 +9,13 @@ namespace toolbox;
  *
  * Pas de route de suppression, et ce n'est pas un oubli : un pluviomètre retiré garde ses relevés en
  * base, il passe seulement inactif. La suppression s'écrit donc `PUT gauge/{id}` avec `status` à
- * `inactive`, comme la roue crantée de l'écran. Le chemin inverse est refusé par l'élément
- * (`status.deleted`), et un pluviomètre inactif ne se modifie plus du tout (`acceptUpdate()`) :
- * en reposer un au même endroit en crée un neuf, qui repart de zéro.
+ * `inactive`, comme la roue crantée de l'écran. Il n'y a pas de chemin inverse : un pluviomètre
+ * inactif ne se modifie plus du tout (`acceptUpdate()`), et en reposer un au même endroit en crée un
+ * neuf, qui repart de zéro.
  *
- * Une modification porte donc presque toujours `properties`, la liste des propriétés à écrire :
  * `{"properties": ["zone"], "zone": 12}` déplace, `{"properties": ["status"], "status": "inactive"}`
- * retire. Un corps sans `properties` doit porter les deux propriétés, `status` compris, dont la seule
- * valeur acceptée est `inactive` : il retire le pluviomètre en même temps qu'il le déplace, ce qui
- * n'est un geste du produit dans aucun écran.
+ * retire. Un corps sans `properties` porte les deux propriétés, `status` compris, dont `active` relu
+ * laisse le pluviomètre en place.
  */
 class Gauge_0_1betaApi extends \ModuleApi {
 

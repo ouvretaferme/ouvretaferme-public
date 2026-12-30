@@ -1,11 +1,12 @@
 // Cuit les modules de model/ en deux fichiers servis, static/model/models.json et models.bin.
 // Se lance depuis la racine du dépôt : node base/scene/bake/bake.mjs
 // Un package qui a ses propres modèles se cuit chez lui, de son model/ vers son static/model/, en passant son dossier :
-// node base/scene/bake/bake.mjs <dossier du package>. Ses modules reçoivent le helpers.js d'ici, qui n'existe qu'une fois.
+// node base/scene/bake/bake.mjs <dossier du package>. Ses modules reçoivent le helpers.js d'ici, qui n'existe qu'une fois. Un modèle d'ici
+// que sa scène montre avant l'arrivée de la paire commune se cuit aussi chez lui, par son slug dans model/common.json.
 // Un module est du code qui construit sa géométrie à chaque chargement ; la cuisson l'exécute une fois et garde le résultat,
 // que static/js/model.js relit au même contrat. Elle relit aussi ce qu'elle vient d'écrire et refuse un écart de position ou de couleur.
 import { register } from 'node:module';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -28,14 +29,19 @@ const KEYS = ['d', 'h', 'aligned', 'parts', 'pivots', 'parents', 'anchors', 'fac
 // Un point se garde en clair hors de la quantification par boite : un pivot faux d'un dixième de millimètre décale tout un bras
 const point = values => values.map(n => +n.toFixed(5));
 const points = table => Object.fromEntries(Object.entries(table).map(([key, values]) => [key, point(values)]));
-const slugs = readdirSync(MODEL).filter(file => file.endsWith('.js') && file !== 'helpers.js').map(file => file.slice(0, -3)).sort();
+const COMMON = new URL('common.json', MODEL);
+const sources = new Map(readdirSync(MODEL).filter(file => file.endsWith('.js') && file !== 'helpers.js').map(file => [file.slice(0, -3), new URL(file, MODEL)]));
+for(const slug of existsSync(COMMON) ? JSON.parse(readFileSync(COMMON)) : []) {
+	sources.set(slug, new URL('../model/' + slug + '.js', import.meta.url));
+}
+const slugs = [...sources.keys()].sort();
 // Un module qui varie par graine (un arbre) exporte GRAINES, les graines que ses scènes posent. Chacune se cuit en plus, sous le nom
 // <slug>@<graine>, parce que le lecteur rend un modèle sans exécuter son module : une forme que la cuisson n'a pas tirée n'existe pas
 // au client. L'export est facultatif, un module sans variante n'a rien à déclarer, et son modèle porte alors une liste forms vide :
 // le décor lit forms sur chaque modèle qu'il pose
 const jobs = [];
 for(const slug of slugs) {
-	const module = await import(new URL(slug + '.js', MODEL));
+	const module = await import(sources.get(slug));
 	const graines = module.GRAINES ?? [];
 	jobs.push({ slug, module, file: slug, options: {}, forms: graines });
 	jobs.push(...graines.map(graine => ({ slug: slug + '@' + graine, module, file: slug, options: { graine } })));
@@ -71,6 +77,18 @@ for(const { slug, module, file, options, forms } of jobs) {
 		}
 		return geometry;
 	});
+	// La relecture ne compare ni une normale, ni une cote, ni un balancement : celui qui n'est pas un nombre s'écrirait 0 ou null
+	const lost = [
+		...['d', 'h'].filter(key => !Number.isFinite(model[key])),
+		...every.flatMap((part, k) => [
+			...(Number.isFinite(part.sway ?? 1) ? [] : ['sway']),
+			...(geometries[k].attributes.normal.array.every(Number.isFinite) ? [] : ['normal']),
+		]),
+	];
+	if(lost.length > 0) {
+		refused.push(slug + ' rend ' + [...new Set(lost)].join(', ') + ', qui n\'est pas un nombre');
+		continue;
+	}
 	const box = new THREE.Box3();
 	for(const geometry of geometries) {
 		box.union(new THREE.Box3().setFromBufferAttribute(geometry.attributes.position));
@@ -105,7 +123,7 @@ for(const { slug, module, file, options, forms } of jobs) {
 		d: model.d, h: model.h, aligned: model.aligned === true,
 		triangles: body.reduce((sum, part) => sum + part.count, 0) / 3,
 		colors: new Set(body.map(part => part.color)).size,
-		hash: createHash('sha1').update(readFileSync(new URL(file + '.js', MODEL))).digest('hex'),
+		hash: createHash('sha1').update(readFileSync(sources.get(file))).digest('hex'),
 		box: [min.map(n => +n.toFixed(5)), max.map(n => +n.toFixed(5))],
 		offset: vertices,
 		parts: body,
@@ -183,10 +201,11 @@ for(const { slug, module, options } of jobs) {
 			values.forEach((n, axis) => pointDrift = Math.max(pointDrift, Math.abs(n - baked[key][name][axis])));
 		}
 	}
-	if(drift > limit || pointDrift > .0001) {
+	// L'écart d'une valeur qui n'est pas un nombre est un NaN, au-dessus d'aucune borne : un écart n'est bon que s'il passe dessous
+	if(!(drift <= limit && pointDrift <= .0001)) {
 		drifted.push(slug + ' s\'écarte de ' + Math.max(drift, pointDrift) + ' m de sa source');
 	}
-	if(tintDrift > (.5 + .002) / 255) {
+	if(!(tintDrift <= (.5 + .002) / 255)) {
 		drifted.push(slug + (tintDrift === Infinity ? ' perd sa couleur par sommet à la relecture' : ' s\'écarte de ' + Math.round(tintDrift * 255 * 10) / 10 + ' pas sRGB de sa couleur par sommet'));
 	}
 	worst = Math.max(worst, drift, pointDrift);

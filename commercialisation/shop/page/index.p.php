@@ -186,7 +186,11 @@ new \structure\StructurePage()
 		// (`shop\Date::getOrderEndShown()`).
 		if($data->eShop['structure']->isAmap()) {
 
-			$cDateShown = new \Collection(array_values($cDate->getArrayCopy()));
+			$cDateShown = new \Collection();
+
+			foreach($cDate as $eDate) {
+				$cDateShown[] = $eDate;
+			}
 
 			foreach([$data->eShop['eDateRequested'], $data->eShop['eDateUnfolded'], $data->eDateFolded] as $eDate) {
 				if($eDate->notEmpty()) {
@@ -443,11 +447,18 @@ new \shop\ShopPage(fn($data) => \structure\StructureLib::connectByIds(\shop\Shop
 	}, validate: ['canWrite', 'acceptShare', 'acceptShareCatalog'])
 	->read('unshare', function($data) {
 
+		// Ouvert seul dans un onglet, le panneau se recharge sur la boutique qu'il vient de rendre personnelle
+		if($data->e['shared'] === FALSE) {
+			throw new RedirectAction(\shop\ShopUi::adminUrl($data->e['structure'], $data->e, GET('success')), httpStatus: 'HTTP/1.1 302 Found');
+		}
+
+		$data->e->validate('acceptUnshare');
+
 		$data->summary = \shop\ShopLib::getUnshareSummary($data->e);
 
 		throw new \ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptUnshare'])
+	}, validate: ['canWrite'])
 	->write('doUnshare', function($data) {
 
 		$fw = new FailWatch();
@@ -571,11 +582,14 @@ new Page(function($data) {
 
 // La recherche du champ d'autorisation et d'exclusion d'une offre. Elle part du catalogue et non de
 // la structure connectée : seules les boutiques qui prennent ce catalogue peuvent montrer ce
-// produit, et c'est le droit de lecture du catalogue qui garde la route.
+// produit. Elle rend toutes les boutiques de la structure du catalogue qui le prennent : le droit
+// qui la garde est celui de modifier ses offres (`Offer::canWrite()`), que la lecture du catalogue
+// ouvre aussi au partenaire d'une boutique collective.
 new Page()
 	->post('queryByCatalog', function($data) {
 
-		$data->eCatalog = \catalog\CatalogLib::getById(POST('catalog'))->validate('canRead');
+		$data->eCatalog = \catalog\CatalogLib::getById(POST('catalog'))->validate();
+		$data->eCatalog['structure']->validate('canWriteSelling');
 
 		$query = trim(POST('query', 'string', ''));
 

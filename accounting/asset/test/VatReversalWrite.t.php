@@ -135,7 +135,7 @@ class VatReversalWriteTest extends SaleFixtureTest {
 		$eAsset = $this->createAsset(input: ['value' => 1200.0]);
 
 		// Une facture de deux lignes : le bien (1 200 € HT, 240 € de TVA) et une fourniture (100 € HT, 20 € de TVA).
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$eOperationAsset = $this->insertPurchaseLine('215', '21540000', 1200.0, $hash);
 		$this->insertPurchaseLine('44562', '44562000', 240.0, $hash, $eOperationAsset);
 		$eOperationCharge = $this->insertPurchaseLine('6063', '60630000', 100.0, $hash);
@@ -155,7 +155,7 @@ class VatReversalWriteTest extends SaleFixtureTest {
 
 		$eAssetOrigin = $this->createAsset(input: ['value' => 1200.0]);
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$eOperationAsset = $this->insertPurchaseLine('215', '21540000', 1200.0, $hash);
 		$this->insertPurchaseLine('44562', '44562000', 240.0, $hash, $eOperationAsset);
 
@@ -180,7 +180,7 @@ class VatReversalWriteTest extends SaleFixtureTest {
 		$eAssetBuilding = $this->createAsset(input: ['value' => 10000.0]);
 
 		// Une seule ligne de 35 000 € HT et 7 000 € de TVA, répartie entre le terrain et le bâtiment.
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$eOperationLine = $this->insertPurchaseLine('213', '21310000', 35000.0, $hash);
 		$this->insertPurchaseLine('44562', '44562000', 7000.0, $hash, $eOperationLine);
 

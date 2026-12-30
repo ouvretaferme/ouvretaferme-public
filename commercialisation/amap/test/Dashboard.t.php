@@ -9,9 +9,9 @@ namespace amap;
  *
  * 1. une structure qui n'est pas une AMAP n'a aucun des blocs de l'AMAP ;
  * 2. une AMAP sans date à venir n'a ni le bloc des distributions ni celui des permanences ;
- * 3. la prochaine date se détaille (créneau, producteurs), les trois suivantes se nomment, aucune ne
- *    porte la permanence, que le bloc voisin dit, et le créneau retombe sur celui du point de retrait
- *    quand la date n'a pas le sien ;
+ * 3. la prochaine date se détaille (créneau, producteurs), les trois suivantes arrivent même quand
+ *    elles tombent le mois d'après, aucune ne porte la permanence, que le bloc voisin dit, et le créneau
+ *    retombe sur celui du point de retrait quand la date n'a pas le sien (le mois : `DashboardMonth`) ;
  * 4. le bloc des permanences compte des places sur les prochaines dates (`DutyLib::getToStaff()`),
  *    nomme chaque date qui manque de monde jusqu'à la dernière regardée, avec la pastille de sa
  *    ligne sur la page Permanences et ses inscrits sur les places de tous ses postes, mène
@@ -188,6 +188,9 @@ class DashboardTest extends DutyFixtureTest {
 			return;
 		}
 
+		// La prochaine date tombe le 27 : son mois n'en ajoute aucune aux quatre premières.
+		$this->setClock('2027-01-20 10:00:00');
+
 		$eStructure = $this->amap();
 
 		// Le seul lieu de l'AMAP, sans créneau : `point()` garderait ceux qu'une recette a laissés, dont
@@ -208,12 +211,12 @@ class DashboardTest extends DutyFixtureTest {
 
 		$this->assertEquals($this->inDays(7), $values['distributions'][0]['date'], 'la plus proche en tête');
 		$this->assertEquals([self::NAME_PRODUCER], array_column($values['distributions'][0]['producers'], 'name'), 'avec qui la livre');
-		// Toutes les dates du carrousel, celles qu'on fait défiler comprises : la permanence se dit dans le
-		// bloc voisin, même sur une date qui a un poste et des inscrits.
+		// Toutes les dates du bloc : la permanence se dit dans le bloc voisin, même sur une date qui a un
+		// poste et des inscrits.
 		$this->assertEquals(
 			array_fill(0, count($values['distributions']), []),
 			array_map(fn(array $distribution) => array_values(array_intersect(array_keys($distribution), ['places', 'filled', 'unstaffed'])), $values['distributions']),
-			'une date du carrousel porte encore sa permanence'
+			'une date du bloc porte encore sa permanence'
 		);
 		$this->assertEquals([NULL, NULL], [$values['distributions'][0]['slotStart'], $values['distributions'][0]['slotEnd']], 'ni la date ni son point n\'ont de créneau');
 
@@ -324,7 +327,10 @@ class DashboardTest extends DutyFixtureTest {
 		);
 		$this->assertTrue(str_contains($block, 'href="'.encode(VolunteerUi::urlCreate($duties[2], 'dashboard')).'"'), 'la troisième date ne mène pas au panneau de son poste');
 		$this->assertTrue(str_contains($block, 'href="'.encode(VolunteerUi::urlCreate($duties[3], 'dashboard')).'"'), 'la quatrième date ne mène pas au panneau de son poste');
-		$this->assertTrue(str_contains($block, 'href="'.DutyUi::urlList($eStructure).'"'), 'la deuxième date, à deux postes à pourvoir, ne mène pas à la page Permanences');
+		$this->assertTrue(str_contains($block, 'href="'.DutyUi::urlList($eStructure).'#'.DutyUi::getDateId($distributions[1]['id']).'"'), 'la deuxième date, à deux postes à pourvoir, ne mène pas à sa ligne de la page Permanences');
+
+		// Le jour abrégé, sans quoi il tenait sur trois lignes à côté de sa pastille.
+		$this->assertTrue(str_contains($block, '>'.DistributionUi::getDayShort($this->inDays(14), $values['dates'][0]['withYear'])), 'le jour d\'une date n\'est pas abrégé');
 
 	}
 
@@ -576,24 +582,6 @@ class DashboardTest extends DutyFixtureTest {
 		MembershipRequestLib::confirm($eMembershipRequest);
 
 		return $eMembershipRequest;
-
-	}
-
-	/** Un producteur rattaché à l'AMAP du semis, comme le fait `DistributionHolderTest`. */
-	private function link(int $structure): Producer {
-
-		$eProducer = new Producer([
-			'amap' => $this->getStructure($this->amap),
-			'producer' => $this->getStructure($structure),
-			'user' => $this->getUser($this->userProducer)
-		]);
-
-		ProducerLib::create($eProducer);
-
-		return Producer::model()
-			->select(Producer::getSelection())
-			->whereId($eProducer['id'])
-			->get();
 
 	}
 

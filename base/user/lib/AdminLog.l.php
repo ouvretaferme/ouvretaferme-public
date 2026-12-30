@@ -232,7 +232,7 @@ class AdminLogLib extends AdminLogCrud {
 		return new AdminLog([
 			'user' => $eUser,
 			'userExternal' => new User(),
-			'request' => mb_substr($path, 0, AdminLog::model()->getPropertyRange('request')[1]),
+			'request' => mb_substr(\dev\ErrorPhpLib::hideSecretInUrls($path), 0, AdminLog::model()->getPropertyRange('request')[1]),
 			'method' => self::getMethod($method),
 			'parameters' => self::hide($post + $get),
 		]);
@@ -315,8 +315,10 @@ class AdminLogLib extends AdminLogCrud {
 
 		foreach(self::TARGET_PARAMETERS as $parameter => $type) {
 
-			if(is_numeric($parameters[$parameter] ?? NULL)) {
-				return [$type, (int)$parameters[$parameter]];
+			$number = self::readNumber($parameters[$parameter] ?? NULL);
+
+			if($number !== NULL) {
+				return [$type, $number];
 			}
 
 		}
@@ -325,12 +327,14 @@ class AdminLogLib extends AdminLogCrud {
 			return [self::TARGET_STRUCTURE, (int)$match[1]];
 		}
 
-		if(is_numeric($parameters['id'] ?? NULL)) {
+		$id = self::readNumber($parameters['id'] ?? NULL);
+
+		if($id !== NULL) {
 
 			foreach(self::TARGET_REQUESTS as $prefix => $type) {
 
 				if(str_starts_with($e['request'], $prefix)) {
-					return [$type, (int)$parameters['id']];
+					return [$type, $id];
 				}
 
 			}
@@ -339,6 +343,14 @@ class AdminLogLib extends AdminLogCrud {
 
 		return [];
 
+	}
+
+	/**
+	 * Le numéro que porte un paramètre de l'administration, avec ou sans le « # » que les listes écrivent devant, ou `NULL`.
+	 * Il se lit ici pour `\main\AdminLib::getNumber()` aussi : la copie publique garde le journal et n'a pas `\main\AdminLib`.
+	 */
+	public static function readNumber(mixed $value): ?int {
+		return var_filter(preg_replace('/^#/', '', var_filter($value)), '?int');
 	}
 
 	/**
@@ -436,11 +448,13 @@ class AdminLogLib extends AdminLogCrud {
 	 */
 	private static function getLoginExternalUser(string $route, array $post): User {
 
-		if($route === self::REQUEST_LOGIN_EXTERNAL and is_numeric($post['user'] ?? NULL)) {
-			return new User(['id' => (int)$post['user']]);
+		if($route !== self::REQUEST_LOGIN_EXTERNAL) {
+			return new User();
 		}
 
-		return new User();
+		$userId = self::readNumber($post['user'] ?? NULL);
+
+		return ($userId === NULL) ? new User() : new User(['id' => $userId]);
 
 	}
 
@@ -453,22 +467,29 @@ class AdminLogLib extends AdminLogCrud {
 
 	}
 
+	/**
+	 * Un nom se masque comme une valeur : une adresse peut porter une clé sans la nommer (`?<clé>`).
+	 */
 	private static function hide(array $parameters): array {
+
+		$hidden = [];
 
 		foreach($parameters as $name => $value) {
 
+			$nameHidden = \dev\ErrorPhpLib::hideSecretInUrls((string)$name);
+
 			if(is_array($value)) {
-				$parameters[$name] = self::hide($value);
+				$hidden[$nameHidden] = self::hide($value);
 				continue;
 			}
 
 			$value = \dev\ErrorPhpLib::hideSecret('request', (string)$name, $value);
 
-			$parameters[$name] = is_string($value) ? mb_substr($value, 0, self::VALUE_LENGTH) : $value;
+			$hidden[$nameHidden] = is_string($value) ? mb_substr($value, 0, self::VALUE_LENGTH) : $value;
 
 		}
 
-		return $parameters;
+		return $hidden;
 
 	}
 

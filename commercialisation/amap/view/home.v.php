@@ -28,7 +28,12 @@ new AdaptativeView('/amap/{id@int}', function($data, AmapTemplate $t) use ($spac
 		$t->mainTitle = \amap\HomeUi::getTitle();
 		$t->spaceTab = TRUE;
 
-		echo new \amap\HomeUi()->getRetired($data->eStructure, $data->cSubscriptionRunning, $data->eMembershipDue, $data->eConfiguration);
+		echo new \amap\HomeUi()->getRetired(
+			$data->eStructure, $data->eDistributionHome,
+			$data->cSubscriptionRunning, $data->cSubscriptionOver, $data->cSubscriptionSecond,
+			$data->cSubscriptionPayment, $data->pieces, $data->cWalletRefund, $data->cCustomerWallet,
+			$data->cMembershipDue, $data->eConfiguration
+		);
 		return;
 
 	}
@@ -45,9 +50,9 @@ new AdaptativeView('/amap/{id@int}', function($data, AmapTemplate $t) use ($spac
 
 	echo new \amap\HomeUi()->getTiles([
 		new \amap\HomeUi()->getTileContracts($data->eStructure, $data->cSubscriptionNamed, $data->cContractWaiting, $data->cContractOpen, $data->contractsContinuedReady),
-		new \amap\HomeUi()->getTilePayments($data->eStructure, $data->cSubscriptionRunning, $data->payments),
+		new \amap\HomeUi()->getTilePayments($data->eStructure, $data->cSubscriptionRunning, $data->payments, $data->cCustomerWallet, $data->cMembershipDue),
 		new \amap\HomeUi()->getTileDuties($data->eStructure, $data->eConfiguration, $data->cVolunteerPeriod, $data->dutyCounts, $data->dutiesRequired, $data->eDutyOpen),
-		new \amap\HomeUi()->getTileMembership($data->eStructure, $data->eConfiguration, $data->eMembershipDue, $data->eMembershipRetained, $data->charterAcceptedAt !== NULL),
+		new \amap\HomeUi()->getTileMembership($data->eStructure, $data->eConfiguration, $data->cMembershipDue, $data->eMembershipRetained, $data->charterAcceptedAt !== NULL),
 		new \amap\HomeUi()->getTileDiscover($data->eStructure, $data->cProducer, $data->cPoint),
 		new \amap\RemindUi()->getSpace($data->eStructure, $data->eConfiguration, $data->stopped, $data->cSubscriptionRemind, $data->optIn)
 	]);
@@ -100,7 +105,7 @@ new AdaptativeView('/amap/{id@int}/reglements', function($data, AmapTemplate $t)
 
 	$spaceTab($t, $data->eStructure, $data->amapMenus['amap-space'], 'payment', s("{tab} · {amap}", ['tab' => \amap\HomeUi::getSpaceLabel('payment'), 'amap' => $data->eStructure['name']]));
 
-	echo \amap\SubscriptionPaymentUi::getSpace($data->eStructure, $data->cSubscriptionPayment, $data->cCustomerWallet);
+	echo \amap\SubscriptionPaymentUi::getSpace($data->eStructure, $data->cSubscriptionPayment, $data->pieces, $data->cWalletRefund, $data->cCustomerWallet, $data->cMembershipDue, $data->cSubscriptionSecond);
 
 });
 
@@ -108,7 +113,7 @@ new AdaptativeView('/amap/{id@int}/adhesion', function($data, AmapTemplate $t) u
 
 	$spaceTab($t, $data->eStructure, $data->amapMenus['amap-space'], 'membership', s("{tab} · {amap}", ['tab' => \amap\HomeUi::getSpaceLabel('membership', $data->eConfiguration->hasFeature('membership')), 'amap' => $data->eStructure['name']]));
 
-	echo new \amap\MembershipUi()->getSpace($data->eStructure, $data->eConfiguration, $data->eMembershipDue, $data->eMembershipRetained, $data->charterAcceptedAt);
+	echo new \amap\MembershipUi()->getSpace($data->eStructure, $data->eConfiguration, $data->cMembership, $data->charterAcceptedAt);
 
 });
 
@@ -126,7 +131,7 @@ new AdaptativeView('/amap/{id@int}/collectif-ferme', function($data, BaseTemplat
 	$t->header = new \amap\HomeUi()->getClosedHeader($data->eStructure, $data->logged);
 	$t->metaNoindex = TRUE;
 
-	echo new \amap\HomeUi()->getClosed();
+	echo new \amap\HomeUi()->getClosed($data->eStructure);
 
 });
 ?>

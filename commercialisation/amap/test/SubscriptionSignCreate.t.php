@@ -95,7 +95,7 @@ class SubscriptionSignCreateTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			[\FailAction::class, 'Subscription::acceptConditions.check'],
-			$this->executePage('amap/subscription:doSignCreate', $this->post($eContract, $this->customer($eStructureAmap, 'Inès'), $eProduct, $ePoint, $cDistribution->getIds()) + ['origin' => 'contract']),
+			$this->executePage('amap/subscription:doSignCreate', $this->post($eContract, $this->customer($eStructureAmap, 'Inès'), $eProduct, $ePoint, $cDistribution->getIds()) + ['origin' => 'contract'] + $this->conditionsRead($eContract)),
 			'« Inscrire et signer » passe sans que l\'adhérent ait accepté les conditions du contrat'
 		);
 
@@ -103,7 +103,7 @@ class SubscriptionSignCreateTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			\RedirectAction::class,
-			$this->executePage('amap/subscription:doSignCreate', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $cDistribution->getIds()) + ['acceptConditions' => '1', 'origin' => 'contract'])[0],
+			$this->executePage('amap/subscription:doSignCreate', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $cDistribution->getIds()) + ['acceptConditions' => '1', 'origin' => 'contract'] + $this->conditionsRead($eContract))[0],
 			'« Inscrire et signer » refuse des conditions acceptées'
 		);
 

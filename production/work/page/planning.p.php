@@ -1,7 +1,7 @@
 <?php
 new \structure\StructurePage(function($data) {
 
-		$data->week = GET('week', fn($value) => Filter::check('?week', $value));
+		$data->week = GET('week', fn($value) => Filter::check('week', $value), \Clock::week());
 
 	})
 	->remote('getWeeklyPdf', 'selling', function($data) {

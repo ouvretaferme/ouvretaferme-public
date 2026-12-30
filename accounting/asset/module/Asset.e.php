@@ -10,6 +10,16 @@ class Asset extends AssetElement {
 	 */
 	const ASSOCIATE = 'associate';
 
+	/** Ce dont dépend `isExcessPossible()`. */
+	const EXCESS_PROPERTIES = ['accountLabel', 'residualValue', 'economicMode', 'economicDuration', 'fiscalMode', 'fiscalDuration'];
+
+	/** Ce que montre « TVA déduite lors de l'acquisition ? » (`getAcquisitionVatState()`). */
+	const ACQUISITION_VAT_ASKED = 'asked'; // Les trois réponses
+	const ACQUISITION_VAT_STORED = 'stored'; // La réponse enregistrée, ou « Non »
+	const ACQUISITION_VAT_NOT_SUBJECT = 'not-subject'; // « Non », sans choix
+	const ACQUISITION_VAT_KNOWN = 'known'; // La réponse que donne l'origine de la fiche, sans choix
+	const ACQUISITION_VAT_HIDDEN = 'hidden'; // Rien
+
 	public function canRead(): bool {
 		return \structure\Structure::getConnected()->canObserveAccounting();
 	}
@@ -32,16 +42,88 @@ class Asset extends AssetElement {
 
 	/**
 	 * La fiche entière, valeur, dates et compte compris, ne se modifie plus dès qu'un exercice a été arrêté
-	 * sur elle : sa dotation enregistrée, ou sa dépréciation arrêtée, dont le 68 et le 29 ont été calculés
-	 * sur la fiche telle qu'elle était. Un terrain ou un titre n'a jamais de dotation, et c'est alors la
-	 * seule dépréciation qui le fige.
+	 * sur elle : sa dotation enregistrée, sa dépréciation arrêtée, dont le 68 et le 29 ont été calculés sur la
+	 * fiche telle qu'elle était, ou le bilan clos qui la porte. Sans dotation, sa mise en service se corrige encore
+	 * (`acceptUpdateStartDate()`).
 	 */
 	public function acceptUpdateAll(): bool {
+
+		return ($this->acceptUpdateReopened() and AssetLib::getClosedBalanceIds([$this['id']]) === []);
+
+	}
+
+	/** Les exercices clos dont le bilan fige la fiche : son menu dit lequel rouvrir. */
+	public function getClosedBalanceFinancialYears(): \Collection {
+		return AssetLib::getClosedBalanceFinancialYears($this);
+	}
+
+	/**
+	 * Rien ne fige la fiche, sauf peut-être un bilan clos (`getClosedBalanceFinancialYears()`), que la réouverture de l'exercice
+	 * libère. Le bilan d'entrée qui suit un livre des recettes n'en demande pas plus (`AssetLib::updateEntryBalance()`) : il ne
+	 * reprend pas un bilan clos, l'année d'avant n'en ayant pas arrêté.
+	 */
+	public function acceptUpdateReopened(): bool {
 
 		return (
 			AssetLib::hasAmortization($this) === FALSE and
 			($this->isInProgress() === FALSE or $this['status'] === Asset::WAITING) and
 			DepreciationLib::isClosedForAsset($this) === FALSE
+		);
+
+	}
+
+	/**
+	 * L'amortissement commence à la mise en service (PCG, art. 214-12) : prévue après le dernier bilan qui fige la fiche,
+	 * ce bilan n'en dépend pas, et elle se corrige tant qu'aucune dotation n'est enregistrée. Dans l'exercice clos ou
+	 * avant, une dotation y manque, que seule la réouverture de l'exercice permet d'écrire.
+	 *
+	 * Un cumul repris est déjà doté sur cette date, et le même bien n'a qu'un début d'amortissement : l'économique, ou le 145
+	 * qu'un plan fiscal en avance dote avant la mise en service.
+	 */
+	public function acceptUpdateStartDate(): bool {
+
+		return (
+			$this->acceptUpdate() and
+			$this->acceptUpdateReopened() and
+			(float)$this['economicAmortization'] === 0.0 and
+			(float)$this['excessAmortization'] === 0.0 and
+			$this->isAfterClosedBalance($this['startDate']) and
+			$this->isAfterSplit($this['startDate'])
+		);
+
+	}
+
+	/** Cette date tombe-t-elle après la fin du dernier exercice clos qui fige la fiche ? Non si aucun ne la fige. */
+	public function isAfterClosedBalance(?string $date): bool {
+
+		$cFinancialYearClosed = $this->getClosedBalanceFinancialYears();
+
+		return ($cFinancialYearClosed->notEmpty() and $date > max($cFinancialYearClosed->getColumn('endDate')));
+
+	}
+
+	/**
+	 * Cette date d'acquisition laisse-t-elle la fiche à chaque bilan clos qui la porte ? Après la fin du premier, elle en
+	 * sortirait, et la part conservée d'une vente, jugée sur elle, redeviendrait modifiable (`AssetLib::joinClosedBalance()`).
+	 */
+	public function isOnClosedBalance(?string $date): bool {
+
+		$cFinancialYearClosed = $this->getClosedBalanceFinancialYears();
+
+		return ($cFinancialYearClosed->empty() or $date <= min($cFinancialYearClosed->getColumn('endDate')));
+
+	}
+
+	/**
+	 * Cette date tombe-t-elle après la cession partielle dont la fiche garde la part ? La cession n'a rien doté parce que le
+	 * bien n'était pas en service : une date d'avant elle dirait qu'une dotation y manque. Un bien sans amortissement n'en a pas.
+	 */
+	public function isAfterSplit(?string $date): bool {
+
+		return (
+			$this['splitFrom']->empty() or
+			($this['economicMode'] === self::WITHOUT and $this['fiscalMode'] === self::WITHOUT) or
+			$date > $this['resumeDate']
 		);
 
 	}
@@ -64,9 +146,21 @@ class Asset extends AssetElement {
 
 	}
 
+	/**
+	 * Le champ rapide ne s'ouvre et ne s'enregistre que sur une réponse que la fiche laisse choisir (`getAcquisitionVatState()`).
+	 * Sa route juge la fiche avant toute préparation : la garde la prépare, et le champ se rend d'après elle.
+	 */
 	public function acceptUpdateAcquisitionVat(): bool {
 
-		return $this['status'] === Asset::ONGOING;
+		if($this['status'] !== Asset::ONGOING) {
+			return FALSE;
+		}
+
+		if($this->offsetExists('hasVatAcquisition') === FALSE) {
+			AssetLib::prepareValueVat(\structure\Structure::getConnected(), $this);
+		}
+
+		return in_array($this->getAcquisitionVatState(), [Asset::ACQUISITION_VAT_ASKED, Asset::ACQUISITION_VAT_STORED], TRUE);
 
 	}
 
@@ -77,6 +171,10 @@ class Asset extends AssetElement {
 	 * Un bien cédé ou mis au rebut se fige aussi : sa sortie a déjà compté son prix de revient. Au livre des
 	 * recettes, qui n'enregistre aucune dotation, c'est la seule garde qui empêche de changer après coup la
 	 * plus-value d'une cession.
+	 *
+	 * Un bien ou une subvention dont le cumul repris solde déjà le plan n'en reçoit pas non plus : aucune clôture ne
+	 * doterait la dépense quand la durée du plan est passée, et un avoir laisserait la valeur sous le cumul. Un terrain
+	 * suit toujours ses écritures.
 	 */
 	public function acceptAttach(): bool {
 
@@ -84,7 +182,18 @@ class Asset extends AssetElement {
 			$this->exists() and
 			$this->isDisposed() === FALSE and
 			$this['cAmortization']->empty() and
+			$this->isResumeAmortized() === FALSE and
 			DepreciationLib::isClosedForAsset($this) === FALSE
+		);
+
+	}
+
+	/** Le cumul repris atteint la valeur moins la résiduelle. Une fiche sans amortissement n'en porte pas (`economicAmortization.notAllowed`). */
+	private function isResumeAmortized(): bool {
+
+		return (
+			(float)$this['economicAmortization'] > 0 and
+			$this->getAmortizationOverrun('economic') >= 0
 		);
 
 	}
@@ -159,6 +268,15 @@ class Asset extends AssetElement {
 
 	}
 
+	/** Sans amortissement fiscal, la fiche n'a pas de durée fiscale à suivre ni à réviser. */
+	public function hasFiscalDuration(): bool {
+
+		$this->expects(['fiscalMode', 'fiscalDuration']);
+
+		return ($this['fiscalMode'] !== Asset::WITHOUT and $this['fiscalDuration'] !== NULL);
+
+	}
+
 	/**
 	 * Une valeur résiduelle ne s'amortit qu'en comptabilité : au réel, la base fiscale est le prix de revient
 	 * entier, et l'écart se constate en amortissement dérogatoire (BOI-BIC-AMT-10-30-20 § 20 et § 30, applicable
@@ -202,8 +320,9 @@ class Asset extends AssetElement {
 	}
 
 	/**
-	 * La résiduelle est le seul écart entre les deux plans : ni profil divergent, ni dépréciation. Les dépréciations
-	 * se lisent dans les révisions, comme le plan les lit (AmortizationLib::computeLinearTable()).
+	 * La résiduelle est le seul écart entre les deux plans : ni profil divergent, présent ou d'avant une révision, ni
+	 * dépréciation. Les dépréciations se lisent dans les révisions, comme le plan les lit
+	 * (AmortizationLib::computeLinearTable()).
 	 */
 	public function isResidualOnlyDivergence(): bool {
 
@@ -212,13 +331,15 @@ class Asset extends AssetElement {
 		return (
 			$this->hasResidualDivergence() and
 			$this->isExcessProfile() === FALSE and
-			$this->hasDepreciation() === FALSE
+			$this->hasDepreciation() === FALSE and
+			RevisionLib::wasExcessProfile($this) === FALSE
 		);
 
 	}
 
 	/**
-	 * La durée fiscale plus longue est le seul écart entre les deux plans : ni profil dérogatoire, ni dépréciation.
+	 * La durée fiscale plus longue est le seul écart entre les deux plans : ni profil dérogatoire, présent ou d'avant une
+	 * révision, ni dépréciation.
 	 * Une valeur résiduelle peut s'y ajouter, qui ne se constate pas davantage au micro (isResidualOnlyDivergence()).
 	 */
 	private function isSlowerFiscalOnlyDivergence(): bool {
@@ -226,7 +347,8 @@ class Asset extends AssetElement {
 		return (
 			$this->hasSlowerFiscalDivergence() and
 			$this->isExcessProfile() === FALSE and
-			$this->hasDepreciation() === FALSE
+			$this->hasDepreciation() === FALSE and
+			RevisionLib::wasExcessProfile($this) === FALSE
 		);
 
 	}
@@ -250,6 +372,19 @@ class Asset extends AssetElement {
 			$this['fiscalMode'] !== Asset::LINEAR or
 			$this->hasResidualDivergence()
 		);
+
+	}
+
+	/** La même question sur un profil construit et pas encore écrit : `isGrant` et `isExcess` s'y calculent à l'écriture. */
+	public function isExcessPossible(): bool {
+
+		$eAsset = clone $this;
+		$eAsset['isGrant'] = AssetLib::isGrant($eAsset['accountLabel']);
+		$eAsset['reintegratedAmortization'] ??= 0.0;
+		$eAsset['cRevision'] ??= new \Collection();
+		$eAsset['isExcess'] = AssetLib::hasFiscalDivergence($eAsset);
+
+		return $eAsset->isExcessDotationPossible();
 
 	}
 
@@ -300,6 +435,25 @@ class Asset extends AssetElement {
 
 	}
 
+	/**
+	 * Le jour où part le plan. Le dégressif part du premier jour du mois d'acquisition et un exercice commence un
+	 * premier du mois : l'acquisition précède l'exercice quand ce départ le fait.
+	 */
+	public function getPlanStartDate(string $type): ?string {
+
+		$this->expects(['acquisitionDate', 'startDate', $type.'Mode']);
+
+		if(
+			$this['startDate'] !== NULL and
+			$this[$type.'Mode'] === Asset::LINEAR
+		) {
+			return $this['startDate'];
+		}
+
+		return $this['acquisitionDate'];
+
+	}
+
 	// La reprise porte ce qui a été amorti avant elle. Un plan linéaire ne court qu'à partir de la
 	// mise en service, le dégressif dès le mois d'acquisition : seul le premier peut n'avoir rien amorti
 	// d'un bien acquis avant la reprise.
@@ -316,6 +470,45 @@ class Asset extends AssetElement {
 			$this['startDate'] >= $resumeDate and
 			in_array($this['economicMode'], [Asset::LINEAR, Asset::WITHOUT]) and
 			in_array($this['fiscalMode'], [Asset::LINEAR, Asset::WITHOUT])
+		);
+
+	}
+
+	/** La reprise se date du premier jour d'un exercice ouvert de `$cFinancialYear`. */
+	public static function isResumeOpen(string $resumeDate, \Collection $cFinancialYear): bool {
+
+		return $cFinancialYear->contains(fn(\financialYear\FinancialYear $eFinancialYear) => (
+			$eFinancialYear['status'] === \financialYear\FinancialYear::OPEN and
+			$eFinancialYear['startDate'] === $resumeDate
+		));
+
+	}
+
+	/**
+	 * La clôture d'un exercice n'écrit les dotations que des fiches qui existent ce jour-là : un bien saisi après elle, en
+	 * service pendant cet exercice, sortirait sans l'annuité de cet exercice. La reprise la compte dans le cumul repris
+	 * (`AmortizationLib::resume()`). Le livre des recettes n'écrit aucune dotation et ne propose pas la reprise
+	 * (`RegisterUi`).
+	 *
+	 * `$eFinancialYear` est l'exercice de la mise en service, vide si aucun ne la contient.
+	 */
+	public function isMissedByClosing(\financialYear\FinancialYear $eFinancialYear, bool $isResumed): bool {
+
+		$this->expects(['economicMode', 'fiscalMode']);
+
+		// La transformation d'une immobilisation en cours écrit son virement à la date d'acquisition, que la création exige
+		// dans un exercice ouvert (`Asset::acquisitionDate.closed`) : la mise en service, qui ne la précède pas, n'y tombe
+		// jamais dans un exercice clos, et le formulaire n'a pas de reprise
+		if($this->offsetExists('eAssetInProgress') and $this['eAssetInProgress']->notEmpty()) {
+			return FALSE;
+		}
+
+		return (
+			$eFinancialYear->notEmpty() and
+			$eFinancialYear['status'] === \financialYear\FinancialYear::CLOSE and
+			$isResumed === FALSE and
+			($this['economicMode'] !== Asset::WITHOUT or $this['fiscalMode'] !== Asset::WITHOUT) and
+			\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() === FALSE
 		);
 
 	}
@@ -680,6 +873,62 @@ class Asset extends AssetElement {
 		return round($this['value'] - ($attached ?? 0), 2);
 	}
 
+	/** Une écriture d'à-nouveaux reporte une valeur que la fiche avait déjà : elle n'ajoute rien après l'exercice. */
+	public function getAddedAfter(\financialYear\FinancialYear $eFinancialYear): \Collection {
+
+		$this->expects(['cOperationAsset']);
+
+		$cFinancialYearNext = \financialYear\FinancialYearLib::getNextFinancialYears($eFinancialYear);
+
+		return $this['cOperationAsset']->find(fn($e) => (
+			$e['mode'] === \journal\OperationAsset::ADD and
+			$e['operation']['isOpening'] === FALSE and
+			$cFinancialYearNext->offsetExists($e['operation']['financialYear']['id'])
+		));
+
+	}
+
+	/**
+	 * Cet exercice, tenu en comptabilité, porte déjà le bien ou la subvention, pour une valeur que les écritures suivantes
+	 * n'expliquent pas à elles seules : une fiche dont elles font toute la valeur est un achat facturé après la livraison,
+	 * ou des titres reçus en paiement. Une immobilisation en cours réunit ses dépenses jusqu'à sa mise en service.
+	 */
+	public function isCarriedAt(\financialYear\FinancialYear $eFinancialYear): bool {
+
+		$this->expects(['status', 'value', 'resumeDate', 'acquisitionDate']);
+
+		// Les signes de `AssetLib::attach()`
+		$added = $this->getAddedAfter($eFinancialYear)->sum(fn($e) => match($e['operation']['type']) {
+			\journal\Operation::DEBIT => $e['amount'],
+			\journal\Operation::CREDIT => -$e['amount'],
+		});
+
+		return (
+			$eFinancialYear->isAccounting() and
+			$this['status'] !== Asset::WAITING and
+			($this['resumeDate'] ?? $this['acquisitionDate']) <= $eFinancialYear['endDate'] and
+			round($this['value'] - $added, 2) > 0
+		);
+
+	}
+
+	/**
+	 * L'exercice encore ouvert dont cette dépense complémentaire fausserait la clôture : la fiche n'a qu'une valeur, que
+	 * lisent le bilan et la dotation de chaque exercice, alors qu'une dépense ne s'amortit qu'à partir de sa mise en
+	 * service. Le plus récent, que la personne ne peut clôturer qu'après les précédents.
+	 */
+	public function getPreviousOpen(\journal\Operation $eOperation): \financialYear\FinancialYear {
+
+		if($eOperation['isOpening']) {
+			return new \financialYear\FinancialYear();
+		}
+
+		return \financialYear\FinancialYearLib::getPreviousNotClosed($eOperation['financialYear'])
+			->find(fn($e) => $this->isCarriedAt($e))
+			->first() ?? new \financialYear\FinancialYear();
+
+	}
+
 	/** Calcule la somme des amortissements *économiques* comptabilisés. */
 	/**
 	 * Le cumul repris ne compte qu'avec sa date de reprise : c'est elle qui borne le plan et sépare
@@ -727,8 +976,8 @@ class Asset extends AssetElement {
 	public static function getSelection(): array {
 
 		return parent::getSelection() + [
-			'assetInProgress' => ['id', 'description', 'accountNumber', 'accountLabel', 'value'],
-			'splitFrom' => ['id', 'description', 'accountLabel', 'value'],
+			'assetInProgress' => ['id', 'description', 'accountNumber', 'accountLabel', 'value', 'acquisitionVat'],
+			'splitFrom' => ['id', 'description', 'accountLabel', 'value'] + self::getHistorySelection(),
 			// Le lien inverse de splitFrom. new AssetModel() et non Asset::model() : le singleton est
 			// celui de la requête appelante, le réutiliser ici l'effacerait.
 			'eAssetKept' => new AssetModel()
@@ -761,6 +1010,23 @@ class Asset extends AssetElement {
 	}
 
 	/**
+	 * Ce que la part conservée d'une cession partielle lit de son bien d'origine : ses changements de durée, et l'origine
+	 * de l'origine (`RevisionLib::hasInHistory()`).
+	 */
+	public static function getHistorySelection(): array {
+
+		return [
+			'splitFrom' => ['id'],
+			// new RevisionModel() : getSelection() prend déjà le singleton pour les révisions de la fiche
+			'cRevision' => new RevisionModel()
+				->select(['asset', 'type', 'durationOld', 'fiscalDurationOld'])
+				->whereType(Revision::DURATION)
+				->delegateCollection('asset'),
+		];
+
+	}
+
+	/**
 	 * Le formulaire web laisse saisir une durée en mois ou en années et poste l'unité choisie ;
 	 * les autres appelants (API, import CSV) la donnent toujours en mois, comme en base.
 	 */
@@ -789,21 +1055,206 @@ class Asset extends AssetElement {
 
 	}
 
+	/**
+	 * Le cumul amorti, avec `$amount` pour la propriété jugée, tient dans la valeur du bien (`getAmortizationOverrun()`).
+	 * La dernière construite des propriétés comparées juge, quel que soit le champ envoyé. Une fiche enregistrée au-delà
+	 * reste modifiable tant que l'écart n'augmente pas.
+	 */
+	private function isAmortizationWithin(string $type, string $property, ?float $amount, \PropertyList $l): bool {
+
+		$properties = array_diff(['value', 'economicAmortization', ($type === 'economic') ? 'residualValue' : 'excessAmortization'], [$property]);
+
+		if(array_any($properties, fn($propertyCompared) => $this->isKnown($propertyCompared, $l) === FALSE)) {
+			return TRUE;
+		}
+
+		$eAsset = new Asset([$property => (float)$amount] + $this->extracts($properties));
+
+		if($type === 'fiscal') {
+			// Le solde du 145 saisi remplace la dotation et la reprise enregistrées (`AssetLib::update()`)
+			$eAsset['excessRecovery'] = $l->hasProperty('excessAmortization') ? 0.0 : $this['excessRecovery'];
+			$eAsset['reintegratedAmortization'] = $this->exists() ? $this['reintegratedAmortization'] : 0.0;
+		}
+
+		$overrun = $eAsset->getAmortizationOverrun($type);
+
+		return (
+			$overrun <= 0.0 or
+			($this->exists() and $overrun <= AssetLib::getById($this['id'])->getAmortizationOverrun($type))
+		);
+
+	}
+
+	/**
+	 * Ce qui dépasse, dans le cumul repris, le montant à amortir : la valeur moins la résiduelle au comptable (PCG
+	 * art. 214-4), la valeur entière au fiscal, dont le cumul ajoute le solde du 145 et retire l'excédent réintégré.
+	 */
+	private function getAmortizationOverrun(string $type): float {
+
+		return match($type) {
+			'economic' => round($this['economicAmortization'] + $this['residualValue'] - $this['value'], 2),
+			'fiscal' => round($this['economicAmortization'] + $this['excessAmortization'] - $this['excessRecovery'] - $this['reintegratedAmortization'] - $this['value'], 2),
+		};
+
+	}
+
+	/**
+	 * Le numéro de compte dont se déduisent les modes et la durée, NULL s'il n'est pas connu. Au livre des recettes il se
+	 * déduit du compte : un numéro refusé n'empêche pas de juger ces champs, et l'API les nomme tous en une réponse.
+	 */
+	private function getKnownAccountLabel(\PropertyList $l): ?string {
+
+		if($this->isKnown('accountLabel', $l)) {
+			return $this['accountLabel'];
+		}
+
+		if($l->isBuilt('accountNumber') and \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts()) {
+			return \account\AccountLabelLib::pad($this['accountNumber']);
+		}
+
+		return NULL;
+
+	}
+
+	/** Ce que montre la question à la date d'acquisition de la fiche. */
+	public function getAcquisitionVatState(): string {
+
+		$this->expects(['hasVatAcquisition']);
+
+		return $this->getAcquisitionVatStateFor($this['hasVatAcquisition'], ($this['acquisitionDate'] ?? NULL) !== NULL, $this->exists());
+
+	}
+
+	/**
+	 * Ce que montre la question à chaque date qui peut se saisir, pour le formulaire qui la relit sans revenir au serveur
+	 * (`Asset.toggleAcquisitionVat()`) : sans date, à la date enregistrée, puis par tranches comme `getHasVatTimeline()`.
+	 *
+	 * @return array{withoutDate: string, stored: ?array{date: string, state: string}, periods: array<array{from: ?string, state: string}>}
+	 */
+	public function getAcquisitionVatStates(): array {
+
+		$this->expects(['hasVatFinancialYear', 'hasVatTimeline']);
+
+		return [
+			'withoutDate' => $this->getAcquisitionVatStateFor($this['hasVatFinancialYear'], FALSE, FALSE),
+			'stored' => ($this->exists() and $this['acquisitionDate'] !== NULL) ? ['date' => $this['acquisitionDate'], 'state' => $this->getAcquisitionVatState()] : NULL,
+			'periods' => array_map(fn(array $period) => ['from' => $period['from'], 'state' => $this->getAcquisitionVatStateFor($period['hasVat'], TRUE, FALSE)], $this['hasVatTimeline']),
+		];
+
+	}
+
+	/**
+	 * À une date où la structure n'était pas redevable, `Asset::acquisitionVat.notSubject` enregistre « Non » : l'écran le montre
+	 * sans choix, sauf la réponse déjà enregistrée à cette date, qui reste (`isAcquisitionVatStored()`). Le « Oui » que l'écriture
+	 * d'achat établit cède de même, `AssetLib::createFrom()` ne le retenant qu'à une date redevable ou non renseignée. Le livre des
+	 * recettes n'a pas d'autre usage de la question et ne la montre pas.
+	 */
+	private function getAcquisitionVatStateFor(?bool $hasVat, bool $hasDate, bool $isDateStored): string {
+
+		if($hasVat === FALSE and \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts()) {
+			return Asset::ACQUISITION_VAT_HIDDEN;
+		}
+
+		$isKnown = ($this['isAcquisitionVatKnown'] ?? FALSE);
+
+		if($hasVat !== FALSE or $hasDate === FALSE) {
+			return $isKnown ? Asset::ACQUISITION_VAT_KNOWN : Asset::ACQUISITION_VAT_ASKED;
+		}
+
+		if($isKnown and $this['acquisitionVat'] === FALSE) {
+			return Asset::ACQUISITION_VAT_KNOWN;
+		}
+
+		return ($isDateStored and $this['acquisitionVat'] !== FALSE) ? Asset::ACQUISITION_VAT_STORED : Asset::ACQUISITION_VAT_NOT_SUBJECT;
+
+	}
+
+	/** La réponse envoyée est celle de la fiche, dont la date d'achat ne change pas. */
+	private function isAcquisitionVatStored(?bool $acquisitionVat): bool {
+
+		return (
+			$this->exists() and
+			$acquisitionVat === $this['acquisitionVat'] and
+			$this['acquisitionDate'] === $this->getAssetBefore()['acquisitionDate']
+		);
+
+	}
+
+	/** La fiche enregistrée, que l'envoi a pu déjà changer sur `$this`. */
+	private function getAssetBefore(): Asset {
+
+		$this['eAssetBefore'] ??= AssetLib::getById($this['id'], ['accountNumber', 'accountLabel', 'acquisitionDate']);
+
+		return $this['eAssetBefore'];
+
+	}
+
+	/**
+	 * Écrit la valeur que le compte, le livre des recettes ou la TVA fixe à la place de celle qui est envoyée.
+	 *
+	 * L'API renvoie une fiche avec les valeurs qu'elle y a lues. Tenue au réel avant le livre des recettes, ou acquise
+	 * avant un changement de TVA, elle en porte qui ne se saisissent plus : elles se gardent tant que ce dont elles
+	 * dépendent ne change pas dans le même envoi. Au-delà, elles se jugent comme des valeurs neuves, et le refus se pose
+	 * ici, `refuseReplaced()` laissant passer une valeur enregistrée. L'écran remplit ces champs lui-même.
+	 */
+	private function force(string $property, mixed &$value, mixed $forced, \PropertyList $l): void {
+
+		if(
+			$l->origin !== 'api' or
+			$l->for !== 'update' or
+			$value === NULL or
+			$value === $forced or
+			$value !== $this[$property]
+		) {
+			$value = $forced;
+			return;
+		}
+
+		// Le compte et la date sont déjà ceux de l'envoi quand les champs qui en dépendent se construisent
+		$eAssetBefore = $this->getAssetBefore();
+		$accountLabel = $this->getKnownAccountLabel($l) ?? $eAssetBefore['accountLabel'];
+
+		$isSameNature = (
+			AmortizationLib::isAmortizableAccount($accountLabel) === AmortizationLib::isAmortizableAccount($eAssetBefore['accountLabel']) and
+			AssetLib::isInProgress($accountLabel) === AssetLib::isInProgress($eAssetBefore['accountLabel'])
+		);
+
+		$isChanged = match($property) {
+			'accountLabel' => $this['accountNumber'] !== $eAssetBefore['accountNumber'],
+			'economicMode', 'fiscalMode', 'fiscalDuration' => $isSameNature === FALSE,
+			'acquisitionDate' => AssetLib::isInProgress($eAssetBefore['accountLabel']) === FALSE,
+			'acquisitionVat' => $this['acquisitionDate'] !== $eAssetBefore['acquisitionDate'],
+		};
+
+		// Une durée à zéro vaut l'absence de durée : rien ne se perd
+		if($isChanged and $value !== 0) {
+			throw new \FailException('asset\Asset::'.$property.'.unavailable', [$this, $forced]);
+		}
+
+		// La plus-value du livre des recettes lit si le bien a un mode fiscal : enregistré, il s'aligne sur le compte
+		if($isChanged or ($property === 'fiscalMode' and in_array(Asset::WITHOUT, [$value, $forced], TRUE))) {
+			$value = $forced;
+		}
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('accountLabel')
 			/**
 			 * Le livre des recettes n'écrit pas la fiche au journal : il n'y a pas de sous-compte à choisir, le
 			 * champ n'est pas proposé (`RegisterUi`), et le numéro se déduit du compte. Un compte refusé a déjà
-			 * son message, et le numéro n'a alors rien d'où se déduire.
+			 * son message, et le numéro n'a alors rien d'où se déduire. Envoyé seul, il se lit sur le compte de la fiche.
 			 */
 			->addAfterCast('class', function(?string &$accountLabel, \PropertyList $l): bool {
 
 				if(\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts()) {
 
-					$l->skipIfNotBuilt('accountNumber');
+					if($l->hasProperty('accountNumber')) {
+						$l->skipIfNotBuilt('accountNumber');
+					}
 
-					$accountLabel = \account\AccountLabelLib::pad($this['accountNumber']);
+					$this->force('accountLabel', $accountLabel, \account\AccountLabelLib::pad($this['accountNumber']), $l);
 
 				}
 
@@ -819,9 +1270,31 @@ class Asset extends AssetElement {
 
 				return \account\AccountLabelLib::isFromClass($accountLabel, $this['accountNumber']);
 
+			})
+			// Un numéro sans ses zéros est le même : 2154 pour 21540000
+			->refuseReplaced(function(string $accountLabel, \PropertyList $l): string {
+
+				$posted = (string)$l->input['accountLabel'];
+
+				return (\account\AccountLabelLib::pad($posted) === $accountLabel) ? $posted : $accountLabel;
+
 			});
 
 		$l->property('accountNumber')
+			/**
+			 * Le livre des recettes n'a pas d'immobilisation en cours, qu'aucune écriture n'y vire au compte du bien
+			 * fini, et il ne passe ni amortissement ni dépréciation : les comptes 23 et 29 n'y désignent aucun bien. Avant
+			 * `asset`, qui refuse aussi le 29 et dont le message ne parle pas du livre des recettes.
+			 */
+			->addAfterCheck('cashReceipts', function(?string $accountNumber): bool {
+
+				return (
+					\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() === FALSE or
+					$accountNumber === NULL or
+					\account\AccountLabelLib::isFromClasses($accountNumber, [\account\AccountSetting::IN_PROGRESS_ASSETS_CLASS, \account\AccountSetting::ASSET_DEPRECIATION_CLASS]) === FALSE
+				);
+
+			})
 			->addAfterCheck('asset', function(?string $accountNumber): bool {
 
 				return $accountNumber !== NULL and (AssetLib::isAsset($accountNumber) or AssetLib::isGrant($accountNumber));
@@ -839,18 +1312,8 @@ class Asset extends AssetElement {
 				);
 
 			})
-			/**
-			 * Le livre des recettes n'a pas d'immobilisation en cours, qu'aucune écriture n'y vire au compte du bien
-			 * fini, et il ne passe ni amortissement ni dépréciation : les comptes 23 et 29 n'y désignent aucun bien.
-			 */
-			->addAfterCheck('cashReceipts', function(string $accountNumber): bool {
-
-				return (
-					\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() === FALSE or
-					\account\AccountLabelLib::isFromClasses($accountNumber, [\account\AccountSetting::IN_PROGRESS_ASSETS_CLASS, \account\AccountSetting::ASSET_DEPRECIATION_CLASS]) === FALSE
-				);
-
-			});
+			// Une fiche tenue en comptabilité complète avant le livre des recettes garde son compte
+			->acceptStored(['cashReceipts', 'grant'], ['acquisitionDate', 'value', 'accountLabel']);
 
 		$l->property('type')
 			->addAfterCheck('consistency', function(?string $type, \PropertyList $l): bool {
@@ -885,24 +1348,17 @@ class Asset extends AssetElement {
 		$l->property('economicMode')
 			->addAfterCast('forced', function(?string &$economicMode, \PropertyList $l): bool {
 
-				$eStructure = \structure\Structure::getConnected();
-				if($eStructure['eFinancialYear']->isCashReceipts()) {
-					$economicMode = Asset::WITHOUT;
-				}
-
-				if($this->isKnown('accountLabel', $l) and AssetLib::isInProgress($this['accountLabel'])) {
-					$economicMode = Asset::WITHOUT;
+				if(
+					\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() or
+					($this->isKnown('accountLabel', $l) and AssetLib::isInProgress($this['accountLabel']))
+				) {
+					$this->force('economicMode', $economicMode, Asset::WITHOUT, $l);
 				}
 
 				return TRUE;
-			})
-			->addAfterCheck('incompatible', function(?string &$economicMode, \PropertyList $l): bool {
 
-				$eStructure = \structure\Structure::getConnected();
-				if($eStructure['eFinancialYear']->isCashReceipts()) {
-					$economicMode = Asset::WITHOUT;
-					return TRUE;
-				}
+			})
+			->addAfterCheck('incompatible', function(?string $economicMode, \PropertyList $l): bool {
 
 				if(
 					$l->isBuilt('accountLabel') === FALSE or $economicMode === NULL or $economicMode === Asset::WITHOUT or
@@ -913,7 +1369,8 @@ class Asset extends AssetElement {
 
 				return AmortizationLib::isAmortizableAccount($this['accountLabel']);
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('economicDuration')
 			->addAfterCast('months', function(?int &$economicDuration, \PropertyList $l): bool {
@@ -992,16 +1449,23 @@ class Asset extends AssetElement {
 			 * Au livre des recettes, la plus-value de cession se calcule comme au réel, sur des amortissements
 			 * réputés pratiqués selon le mode linéaire (CGI art. 64 bis, I ; CGI art. 50-0, 1 ; CGI art. 102 ter, 1).
 			 * Le mode ne se choisit donc pas : linéaire pour un bien qui se déprécie, sans pour un terrain ou un titre.
+			 * Le dégressif d'une fiche tenue au réel avant le livre reste celui de ces années-là, et la plus-value ne le
+			 * lit pas. Un compte refusé a déjà son message, et le mode n'a alors rien d'où se déduire.
 			 */
 			->addAfterCast('forced', function(?string &$fiscalMode, \PropertyList $l): bool {
 
-				$eStructure = \structure\Structure::getConnected();
-				if($eStructure['eFinancialYear']->isCashReceipts()) {
-					$fiscalMode = ($this->isKnown('accountLabel', $l) and AmortizationLib::isAmortizableAccount($this['accountLabel'])) ? Asset::LINEAR : Asset::WITHOUT;
-				}
+				$accountLabel = $this->getKnownAccountLabel($l);
 
-				if($this->isKnown('accountLabel', $l) and AssetLib::isInProgress($this['accountLabel'])) {
-					$fiscalMode = Asset::WITHOUT;
+				if($accountLabel !== NULL and AssetLib::isInProgress($accountLabel)) {
+					$this->force('fiscalMode', $fiscalMode, Asset::WITHOUT, $l);
+				} else if(\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts()) {
+
+					if($accountLabel === NULL) {
+						throw new \PropertySkip();
+					}
+
+					$this->force('fiscalMode', $fiscalMode, AmortizationLib::isAmortizableAccount($accountLabel) ? Asset::LINEAR : Asset::WITHOUT, $l);
+
 				}
 
 				return TRUE;
@@ -1018,24 +1482,30 @@ class Asset extends AssetElement {
 
 				return AmortizationLib::isAmortizableAccount($this['accountLabel']);
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('fiscalDuration')
 			->addAfterCast('months', function(?int &$fiscalDuration, \PropertyList $l): bool {
+
+				$accountLabel = $this->getKnownAccountLabel($l);
+
+				// Au livre, un bien qui ne se déprécie pas n'a pas de durée, même postée par le champ qu'un autre compte
+				// avait ouvert
+				if(
+					$accountLabel !== NULL and
+					(AmortizationLib::isAmortizableAccount($accountLabel) === FALSE or AssetLib::isInProgress($accountLabel)) and
+					\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts()
+				) {
+					$this->force('fiscalDuration', $fiscalDuration, NULL, $l);
+					return TRUE;
+				}
 
 				if(
 					$l->isBuilt('fiscalMode') === FALSE or
 					$this['fiscalMode'] === Asset::WITHOUT
 				) {
-
-					// Au livre, le mode suit le compte (`fiscalMode.forced`) : un bien qui ne se déprécie pas n'a pas de
-					// durée, même postée par le champ qu'un autre compte avait ouvert
-					if($l->isBuilt('fiscalMode') and \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts()) {
-						$fiscalDuration = NULL;
-					}
-
 					return TRUE;
-
 				}
 
 				$scale = self::getDurationScale($l->input, 'fiscalDurationScale');
@@ -1097,7 +1567,9 @@ class Asset extends AssetElement {
 
 				return ($fiscalDuration >= 36);
 
-			});
+			})
+			// Une durée à zéro vaut l'absence de durée, comme sur une fiche importée sans plan fiscal
+			->refuseReplaced(fn(?int $fiscalDuration): int => $fiscalDuration ?? 0);
 
 		$l->property('startDate')
 			->addAfterCheck('missing', function(?string $startDate, \PropertyList $l): bool {
@@ -1134,11 +1606,8 @@ class Asset extends AssetElement {
 				return $this['acquisitionDate'] <= \Clock::date();
 
 			})
-			// La clôture d'un exercice n'écrit les dotations que des fiches qui existent ce jour-là : un bien saisi
-			// après elle, en service pendant cet exercice, sortirait sans l'annuité de cet exercice. La reprise la
-			// compte dans le cumul repris (`AmortizationLib::resume()`). Le livre des recettes n'écrit aucune dotation
-			// et ne propose pas la reprise (`RegisterUi`). Seule la création refuse : une fiche existante reste
-			// modifiable telle qu'elle a été saisie.
+			// Seule la création refuse : une fiche existante reste modifiable telle qu'elle a été saisie.
+			// `AssetLib::create()` rejuge la règle une fois qu'aucune clôture n'est plus en cours.
 			->addAfterCheck('closed', function(?string $startDate, \PropertyList $l): bool {
 
 				if(
@@ -1147,21 +1616,9 @@ class Asset extends AssetElement {
 					// Le plan refait d'une ligne du tableau d'un cabinet part de l'origine, sans reprise
 					// (`CabinetLib::recompute()`), et n'est jamais écrit
 					$l->origin === 'recompute' or
-					// La transformation d'une immobilisation en cours écrit son virement à la date d'acquisition, que
-					// la création exige dans un exercice ouvert (`Asset::acquisitionDate.closed`) : la mise en service,
-					// qui ne la précède pas, n'y tombe jamais dans un exercice clos, et le formulaire n'a pas de reprise
-					($this->offsetExists('eAssetInProgress') and $this['eAssetInProgress']->notEmpty()) or
 					$this->isKnown('economicMode', $l) === FALSE or
-					$l->isBuilt('fiscalMode') === FALSE or
-					($this['economicMode'] === Asset::WITHOUT and $this['fiscalMode'] === Asset::WITHOUT) or
-					\structure\Structure::getConnected()['eFinancialYear']->isCashReceipts()
+					$l->isBuilt('fiscalMode') === FALSE
 				) {
-					return TRUE;
-				}
-
-				$eFinancialYear = \financialYear\FinancialYearLib::getByDate($startDate);
-
-				if($eFinancialYear->empty() or $eFinancialYear['status'] !== \financialYear\FinancialYear::CLOSE) {
 					return TRUE;
 				}
 
@@ -1169,7 +1626,40 @@ class Asset extends AssetElement {
 				// lit telle que postée, absente quand le corps ne la porte pas
 				$resumeDate = $l->input['resumeDate'] ?? NULL;
 
-				return ($resumeDate !== NULL and $resumeDate !== '');
+				return ($this->isMissedByClosing(
+					\financialYear\FinancialYearLib::getByDate($startDate),
+					isResumed: ($resumeDate !== NULL and $resumeDate !== '')
+				) === FALSE);
+
+			})
+			// La mise en service est la seule date qui se corrige sur une fiche figée, et la nouvelle tombe elle aussi
+			// après son dernier bilan clos
+			->addAfterCheck('closedBalance', function(?string $startDate): bool {
+
+				if(
+					$this->exists() === FALSE or
+					$this->acceptUpdateStartDate() === FALSE or
+					$this->isAfterClosedBalance($startDate)
+				) {
+					return TRUE;
+				}
+
+				// Un `return FALSE` ne transmet au message que l'élément et la date postée
+				throw new \FailException('asset\Asset::startDate.closedBalance', ['endDate' => max($this->getClosedBalanceFinancialYears()->getColumn('endDate'))]);
+
+			})
+			->addAfterCheck('beforeSplit', function(?string $startDate): bool {
+
+				if(
+					$this->exists() === FALSE or
+					$this->acceptUpdateStartDate() === FALSE or
+					$this->isAfterSplit($startDate)
+				) {
+					return TRUE;
+				}
+
+				// Même raison qu'à l'étape précédente : le message nomme le jour de la cession
+				throw new \FailException('asset\Asset::startDate.beforeSplit', ['resumeDate' => $this['resumeDate']]);
 
 			})
 			// Le formulaire et l'API repostent toutes les dates : une fiche dont la reprise est déjà sans
@@ -1211,14 +1701,15 @@ class Asset extends AssetElement {
 			});
 
 		$l->property('acquisitionDate')
-			->addAfterCast('inProgress', function(?string &$acquisitionDate, \PropertyList $l): bool {
+			// Après le contrôle, qui ramène à NULL une date vide
+			->addAfterCheck('inProgress', function(?string &$acquisitionDate, \PropertyList $l): bool {
 
 				if($this->isKnown('accountLabel', $l) === FALSE) {
 					return TRUE;
 				}
 
 				if(AssetLib::isInProgress($this['accountLabel'])) {
-					$acquisitionDate = NULL;
+					$this->force('acquisitionDate', $acquisitionDate, NULL, $l);
 					return TRUE;
 				}
 
@@ -1233,24 +1724,43 @@ class Asset extends AssetElement {
 
 				return \util\DateLib::isValid($acquisitionDate) and $acquisitionDate <= \Clock::date();
 
-			});
+			})
+			// Une fiche sortie corrige encore ses dates pour sa plus-value (`Asset::acceptUpdateFiscal()`)
+			->addAfterCheck('closedBalance', function(?string $acquisitionDate): bool {
+
+				if(
+					$this->exists() === FALSE or
+					$this->isOnClosedBalance($acquisitionDate)
+				) {
+					return TRUE;
+				}
+
+				// Un `return FALSE` ne transmet au message que l'élément et la date postée
+				throw new \FailException('asset\Asset::acquisitionDate.closedBalance', ['endDate' => min($this->getClosedBalanceFinancialYears()->getColumn('endDate'))]);
+
+			})
+			->refuseReplaced();
 
 		$l->property('acquisitionVat')
 			->addAfterCast('notSubject', function(?bool &$acquisitionVat, \PropertyList $l): bool {
 
 				// Sans assujettissement à la date d'achat, aucune TVA n'a pu être déduite : la réponse est
-				// connue, quel que soit le régime, et l'écran qui ne pose pas la question n'envoie rien
+				// connue, quel que soit le régime, et l'écran qui ne pose pas la question n'envoie rien. Une fiche neuve
+				// ne tient son immobilisation en cours que du formulaire de sa mise en service (`AssetLib::create()`)
 				if(
+					AssetLib::isAcquisitionVatDated($this->exists() ? $this['assetInProgress'] : ($this['eAssetInProgress'] ?? new Asset())) and
 					$this->isKnown('acquisitionDate', $l) and
 					$this['acquisitionDate'] !== NULL and
-					\structure\ConfigurationLib::getConfigurationForDate(\structure\Structure::getConnected(), 'hasVat', $this['acquisitionDate']) === FALSE
+					\structure\ConfigurationLib::getConfigurationForDate(\structure\Structure::getConnected(), 'hasVat', $this['acquisitionDate']) === FALSE and
+					$this->isAcquisitionVatStored($acquisitionVat) === FALSE
 				) {
-					$acquisitionVat = FALSE;
+					$this->force('acquisitionVat', $acquisitionVat, FALSE, $l);
 				}
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('resumeDate')
 			->addAfterCheck('inconsistent', function(?string $resumeDate, \PropertyList $l): bool {
@@ -1280,14 +1790,7 @@ class Asset extends AssetElement {
 					return TRUE;
 				}
 
-				$cFinancialYear = \financialYear\FinancialYearLib::getOpenFinancialYears();
-				foreach($cFinancialYear as $eFinancialYear) {
-					if($resumeDate === $eFinancialYear['startDate']) {
-						return TRUE;
-					}
-				}
-
-				return FALSE;
+				return Asset::isResumeOpen($resumeDate, \financialYear\FinancialYearLib::getOpenFinancialYears());
 
 			})
 			// Un bien dont le plan s'achève avant le premier exercice de la structure est déjà
@@ -1315,7 +1818,8 @@ class Asset extends AssetElement {
 					return TRUE;
 				}
 
-				$eFinancialYearFirst = \financialYear\FinancialYearLib::getAll()
+				// Un clone : sort() trie en place la liste que FinancialYearLib garde en mémoire
+				$eFinancialYearFirst = (clone \financialYear\FinancialYearLib::getAll())
 					->sort(['startDate' => SORT_ASC])
 					->first();
 
@@ -1343,8 +1847,15 @@ class Asset extends AssetElement {
 
 		};
 
+		$l->property('value')
+			->addAfterCheck('amortized', fn(?float $value, \PropertyList $l): bool => (
+				$this->isAmortizationWithin('economic', 'value', $value, $l) and
+				$this->isAmortizationWithin('fiscal', 'value', $value, $l)
+			));
+
 		$l->property('excessAmortization')
-			->addAfterCheck('unresumed', $unresumed);
+			->addAfterCheck('unresumed', $unresumed)
+			->addAfterCheck('tooMuch', fn(?float $excessAmortization, \PropertyList $l): bool => $this->isAmortizationWithin('fiscal', 'excessAmortization', $excessAmortization, $l));
 
 		$l->property('economicAmortization')
 			->addAfterCheck('notAllowed', function(?float $economicAmortization, \PropertyList $l): bool {
@@ -1356,15 +1867,8 @@ class Asset extends AssetElement {
 				return ($this['economicMode'] !== Asset::WITHOUT or $economicAmortization === 0.0);
 
 			})
-			->addAfterCheck('inconsistent', function(?float $economicAmortization, \PropertyList $l): bool {
-
-				if($l->isBuilt('value') === FALSE or $l->isBuilt('residualValue') === FALSE) {
-					return TRUE;
-				}
-
-				return round($this['value'] - $this['residualValue'], 2) >= $economicAmortization;
-
-			})
+			->addAfterCheck('inconsistent', fn(?float $economicAmortization, \PropertyList $l): bool => $this->isAmortizationWithin('economic', 'economicAmortization', $economicAmortization, $l))
+			->addAfterCheck('tooMuch', fn(?float $economicAmortization, \PropertyList $l): bool => $this->isAmortizationWithin('fiscal', 'economicAmortization', $economicAmortization, $l))
 			// Le cumul fiscal repris retranche l'excédent réintégré et pas encore déduit (`AmortizationLib::getResumedAmortization()`),
 			// que seule la cession partielle pose, sur la part conservée qu'elle crée : il ne peut pas devenir négatif.
 			->addAfterCheck('reintegrated', function(?float $economicAmortization): bool {
@@ -1376,7 +1880,41 @@ class Asset extends AssetElement {
 				return round((float)$economicAmortization + (float)$this['excessAmortization'] - (float)$this['excessRecovery'], 2) >= (float)$this['reintegratedAmortization'];
 
 			})
-			->addAfterCheck('unresumed', $unresumed);
+			->addAfterCheck('unresumed', $unresumed)
+			->addAfterCheck('unstarted', function(?float $economicAmortization, \PropertyList $l): bool {
+
+				return (
+					$this->exists() or
+					round((float)$economicAmortization, 2) === 0.0 or
+					array_any(['resumeDate', 'economicMode', 'startDate', 'acquisitionDate'], fn($property) => $this->isKnown($property, $l) === FALSE) or
+					$this['resumeDate'] === NULL or
+					$this->getPlanStartDate('economic') < $this['resumeDate']
+				);
+
+			})
+			// L'API ne reçoit pas le solde du 145 : un cumul déclaré à côté d'un 145 possible, ou qui le devient, se corrige à
+			// l'écran. Le cumul enregistré passe quand le 145 était déjà possible.
+			->addAfterCheck('excess', function(?float $economicAmortization, \PropertyList $l): bool {
+
+				if(
+					$l->origin !== 'api' or
+					array_any(self::EXCESS_PROPERTIES, fn($property) => $this->isKnown($property, $l) === FALSE)
+				) {
+					return TRUE;
+				}
+
+				$eAssetSaved = AssetLib::getById($this['id'] ?? NULL);
+				$amount = round((float)$economicAmortization, 2);
+				$isUnchanged = ($amount === round((float)($eAssetSaved['economicAmortization'] ?? 0.0), 2));
+
+				if($this->isExcessPossible()) {
+					return ($isUnchanged and ($amount === 0.0 or $eAssetSaved->isExcessPossible()));
+				}
+
+				// Le solde déjà porté allait avec le cumul remplacé, et rien ne le reprendrait
+				return ($isUnchanged or $eAssetSaved->empty() or round($eAssetSaved['excessAmortization'] - $eAssetSaved['excessRecovery'], 2) === 0.0);
+
+			});
 
 		// Le cumul d'avant le réputé et la date où celui-ci reprend ne valent que pour une fiche qui les accepte
 		// (acceptFiscalAmortizationBefore()). Ailleurs, le formulaire ne les montre pas : une valeur restée dans un

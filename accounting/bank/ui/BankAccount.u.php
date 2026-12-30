@@ -108,7 +108,7 @@ class BankAccountUi {
 			]);
 
 			$manual .= $form->group(
-				s("Relevé bancaire").\util\FormUi::info(s("Facultatif. Si vous en déposez un maintenant, ses opérations sont importées dans la foulée ; sinon vous pourrez le faire depuis vos opérations bancaires.")),
+				s("Relevé bancaire").\util\FormUi::info(s("Facultatif. Les opérations du relevé déposé sont importées tout de suite, et vous pourrez aussi en déposer un plus tard.")),
 				'<div class="bank-account-ofx">'
 					.$form->fileButton('ofx', s("Choisir un relevé PDF ou OFX sur mon ordinateur"), ['accept' => '.pdf,.ofx', 'onchange' => "this.closest('.bank-account-ofx').querySelector('[data-ofx-name]').textContent = this.files.length ? this.files[0].name : '';"])
 					.' <span data-ofx-name class="color-muted"></span>'
@@ -186,7 +186,7 @@ class BankAccountUi {
 
 		$form = new \util\FormUi();
 
-		$h .= '<h3>'.s("Modifier mon compte").'</h3>';
+		$h .= '<h3>'.s("Modifier le compte bancaire").'</h3>';
 		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/bank/account:doUpdate', $eStructure));
 
 			$h .= $form->hidden('id', $eBankAccount['id']);
@@ -203,7 +203,7 @@ class BankAccountUi {
 
 					if($eBankAccount['acceptUpdateAccountNumber'] === FALSE) {
 						$d->attributes = ['class' => 'disabled', 'disabled' => 'disabled'];
-						$infos[] = s("Des écritures de ce compte bancaire sont validées, il n'est plus possible de modifier son numéro de compte comptable.");
+						$infos[] = s("Des écritures de ce compte bancaire sont validées ou déclarées à la TVA. Vous ne pouvez plus modifier son numéro de compte comptable.");
 					} else if($eBankAccount['operationsMoved'] > 0) {
 						$infos[] = p("Votre écriture n'est pas encore validée, elle sera déplacée du compte {account} au compte que vous choisirez, avec son solde de {amount}.", "Vos {value} écritures ne sont pas encore validées, elles seront déplacées du compte {account} au compte que vous choisirez, avec leur solde de {amount}.", $eBankAccount['operationsMoved'], ['account' => encode($eBankAccount['accountNumber']), 'amount' => \util\TextUi::money($eBankAccount['operationsMovedBalance'])]);
 					}
@@ -255,13 +255,13 @@ class BankAccountUi {
 	}
 
 	public static function getRealServiceRefusal(): string {
-		return s("Une structure de formation ne se connecte pas à une banque.");
+		return s("Vous ne pouvez pas connecter une structure de formation à une banque.");
 	}
 
 	public static function getTestRefusal(): string {
 
 		$h = '<div class="util-block-info mb-0">';
-			$h .= '<p>'.s("Une structure de test ne se connecte pas à une banque.").'</p>';
+			$h .= '<p>'.s("Vous ne pouvez pas connecter une structure de test à une banque.").'</p>';
 		$h .= '</div>';
 
 		return $h;
@@ -298,7 +298,7 @@ class BankAccountUi {
 				$h .= \Asset::icon('arrow-repeat', ['class' => 'util-block-icon']);
 				$h .= '<div class="util-block-info-text">';
 					$h .= '<div class="util-block-info-title">'.s("La connexion à votre compte bancaire est à renouveler.").'</div>';
-					$h .= '<div class="util-block-info-help">'.s("Votre banque limite l'accès accordé dans le temps : la connexion se renouvelle périodiquement, et en quelques clics, la synchronisation de vos opérations bancaires reprend aussitôt.").'</div>';
+					$h .= '<div class="util-block-info-help">'.s("Votre banque limite la durée de l'accès accordé. Renouvelez la connexion pour que vos opérations bancaires soient de nouveau importées.").'</div>';
 				$h .= '</div>';
 			$h .= '</div>';
 
@@ -490,7 +490,7 @@ class BankAccountUi {
 				$d->groupLabel = FALSE;
 				$d->wrapper = 'paymentConfirmed';
 				$d->field = fn(\util\FormUi $form, BankAccount $e) => $form->checkbox('paymentConfirmed', '1', [
-					'callbackLabel' => fn($input) => $input.' '.s("Je déclare avoir déclaré ce compte dans mon espace professionnel impots.gouv.fr et avoir remis à ma banque un mandat de prélèvement interentreprises"),
+					'callbackLabel' => fn($input) => $input.' '.s("J'ai déclaré ce compte dans mon espace professionnel impots.gouv.fr et remis à ma banque un mandat de prélèvement interentreprises"),
 				]);
 				break;
 

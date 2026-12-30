@@ -21,11 +21,13 @@ namespace bank;
  * - le signe et le compte de l'écart pour chaque sens d'écart (facture, banque) ;
  * - en comptabilité complète, une pièce équilibrée ;
  * - au livre des recettes, qui n'écrit pas la contrepartie bancaire, un net égal au mouvement ;
- * - plusieurs factures sur une même opération, ou plusieurs règlements sur une même facture,
- *   coupent la gestion automatique.
+ * - plusieurs factures sur une même opération coupent la gestion automatique ; plusieurs règlements sur
+ *   une même facture arrêtent l'écart avec elle, pas celui de chacun avec sa propre opération.
  *
- * L'assujettissement ne change rien à ce chemin : la TVA vient de la ventilation portée par la
- * facture, pas de la configuration. Il est parcouru quand même, pour qu'une dépendance future se voie.
+ * L'assujettissement ne change pas l'écart d'une vente, dont la TVA vient de la ventilation portée par la facture.
+ * Il change un achat : une structure en franchise ne déduit pas la TVA du fournisseur (CGI, art. 293 E, I ; repris au
+ * 1er janvier 2027 par CIBS, art. L221-4, et CIBS, art. L233-21), et sa charge la comprend (PCG, art. 1221), l'écart
+ * restant le même.
  *
  * Le test empruntait jusqu'ici la facture FA-2026-353, son règlement, son mouvement et une facture
  * électronique réelle de la production, dont il réécrivait les montants : un rechargement de la base
@@ -41,6 +43,10 @@ class AccountingGapTest extends BankFixtureTest {
 
 	/** La facture électronique reçue du cas d'origine : 52,18 €. */
 	private const PURCHASE_INVOICED = 52.18;
+
+	/** Sa ventilation à 5,5 % : 49,46 € hors taxe et 2,72 € de TVA. */
+	private const PURCHASE_EXCLUDING_VAT = 49.46;
+	private const PURCHASE_VAT = 2.72;
 
 	public function init(): void {
 
@@ -145,9 +151,12 @@ class AccountingGapTest extends BankFixtureTest {
 		}
 
 		$ePayment = $eCashflow['cReconciliation']->first()['payment'];
+
+		$this->assertEquals(0.4, $ePayment->getAccountingGap(), 'un seul règlement : l\'écart avec la facture est géré');
+
 		$ePayment->getElement()['cPayment'][] = new \payment\Payment();
 
-		$this->assertEquals(0.0, $ePayment->getAccountingGap(), 'deux règlements sur la facture : aucun écart géré automatiquement');
+		$this->assertEquals(0.0, $ePayment->getAccountingGap(), 'deux règlements sur la facture : l\'écart avec elle n\'est plus géré');
 
 	}
 
@@ -174,7 +183,7 @@ class AccountingGapTest extends BankFixtureTest {
 
 		$label = $case.' ('.$accountingMode.', '.($hasVat ? 'TVA' : 'sans TVA').')';
 
-		$this->setRegime($accountingMode, $hasVat);
+		$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat, \financialYear\FinancialYear::CASH);
 
 		$eReconciliation = $this->createInvoiceReconciled(self::SALE_INVOICED, $paid, $bank);
 
@@ -192,7 +201,7 @@ class AccountingGapTest extends BankFixtureTest {
 
 		$label = $case.' ('.$accountingMode.', '.($hasVat ? 'TVA' : 'sans TVA').')';
 
-		$this->setRegime($accountingMode, $hasVat);
+		$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat, \financialYear\FinancialYear::CASH);
 
 		$eReconciliation = $this->createInvoicingReconciled(self::PURCHASE_INVOICED, $paid, $bank);
 
@@ -200,7 +209,24 @@ class AccountingGapTest extends BankFixtureTest {
 
 		if($ePayment->notEmpty()) {
 			$this->assertPiece($label, $ePayment, $accountingMode, $bank, $gap, $account);
+			$this->assertEquals($hasVat ? self::PURCHASE_EXCLUDING_VAT : self::PURCHASE_INVOICED, $this->getDebit($ePayment, '60'), $label.' : la charge, TVA comprise quand la structure ne la déduit pas');
+			$this->assertEquals($hasVat ? self::PURCHASE_VAT : 0.0, $this->getDebit($ePayment, (string)\account\AccountSetting::VAT_CLASS), $label.' : la TVA déduite');
 		}
+
+	}
+
+	/** Ce que la pièce porte au débit d'une classe de comptes. */
+	private function getDebit(\payment\Payment $ePayment, string $class): float {
+
+		$debit = 0.0;
+
+		foreach($ePayment['operations'] as $line) {
+			if(\account\AccountLabelLib::isFromClass($line[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], $class)) {
+				$debit += (float)$line[\preaccounting\FecLib::FEC_COLUMN_DEBIT];
+			}
+		}
+
+		return round($debit, 2);
 
 	}
 
@@ -257,25 +283,6 @@ class AccountingGapTest extends BankFixtureTest {
 		}
 
 		return $ePayment;
-
-	}
-
-	/**
-	 * Le régime de l'exercice du décor et l'assujettissement de la structure, réécrits par le modèle :
-	 * le produit ne change pas de régime en cours d'exercice, et c'est justement chaque régime que le
-	 * cas parcourt. `FinancialYearLib` mémoïse les exercices, d'où la purge.
-	 */
-	private function setRegime(string $accountingMode, bool $hasVat): void {
-
-		\financialYear\FinancialYear::model()
-			->whereId($this->getFinancialYear())
-			->update(['accountingMode' => $accountingMode]);
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 
 	}
 

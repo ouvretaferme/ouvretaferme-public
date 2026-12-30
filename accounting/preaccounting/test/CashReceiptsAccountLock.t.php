@@ -24,6 +24,8 @@ class CashReceiptsAccountLockTest extends \catalog\CatalogFixtureTest {
 
 		parent::setUp();
 
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		$this->setClock(self::DATE.' 10:00:00');
 
 	}
@@ -32,6 +34,7 @@ class CashReceiptsAccountLockTest extends \catalog\CatalogFixtureTest {
 
 		parent::tearDown();
 
+		\structure\ConfigurationLib::forget($this->eStructure);
 		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 
 	}
@@ -88,6 +91,7 @@ class CashReceiptsAccountLockTest extends \catalog\CatalogFixtureTest {
 			$eSale = $this->createSale($this->getCustomer(), ['deliveredAt' => self::DATE]);
 			$eItem = \selling\ItemLib::getById($this->createItem($eSale, $eProduct)->first()['id']);
 
+			$this->assertEquals($hasVat, \selling\SaleLib::getById($eSale['id'])['hasVat'], $label.', la vente s\'enregistre avec l\'assujettissement de la structure');
 			$this->assertEquals(NULL, $eItem['accountNumber'], $label.', l\'article naît sans compte propre');
 			$this->assertEquals($isCashReceipts === FALSE, $eItem->acceptUpdateAccounting(), $label.', le compte de l\'article se modifie');
 
@@ -153,6 +157,8 @@ class CashReceiptsAccountLockTest extends \catalog\CatalogFixtureTest {
 			->whereStructure($this->eStructure)
 			->update(['hasVat' => $hasVat]);
 
+		// Le produit garde les réglages d'une structure en mémoire, comme le dit `\account\AccountingTest::applyRegime()`
+		\structure\ConfigurationLib::forget($this->eStructure);
 		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 
 	}

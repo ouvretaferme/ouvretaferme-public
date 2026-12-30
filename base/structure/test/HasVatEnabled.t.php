@@ -79,6 +79,23 @@ class HasVatEnabledTest extends \dev\TransactionTest {
 
 	}
 
+	/** Un réglage lu avant le changement ne reste pas en mémoire après lui, que l'écran ou un script l'écrive. */
+	public function testTheChangeIsReadByConf(): void {
+
+		$eStructure = new Structure(['id' => self::STRUCTURE]);
+
+		$eConfiguration = $this->configuration(FALSE);
+		$this->assertFalse($eStructure->conf()['hasVat'], 'non redevable, lu et mémorisé');
+
+		$eConfiguration->build(['hasVat'], ['hasVat' => '1', 'hasVatHistoryConfirmed' => '1']);
+		ConfigurationLib::update($eConfiguration, ['hasVat']);
+		$this->assertTrue($eStructure->conf()['hasVat'], 'écrit par update(), le changement se lit aussitôt');
+
+		ConfigurationLib::updateProperty($eStructure, 'hasVat', FALSE);
+		$this->assertFalse($eStructure->conf()['hasVat'], 'écrit par updateProperty(), le changement se lit aussitôt');
+
+	}
+
 	public function testMessageIsReadOnceByItsStructure(): void {
 
 		$eStructure = new Structure(['id' => self::STRUCTURE]);

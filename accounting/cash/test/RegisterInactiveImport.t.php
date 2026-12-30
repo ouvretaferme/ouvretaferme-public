@@ -30,7 +30,7 @@ class RegisterInactiveImportTest extends RegisterFixtureTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) use ($eFinancialYear) {
 
-			$this->setRegime($eFinancialYear, $accountingMode, $hasVat);
+			$this->applyRegime($eFinancialYear, $accountingMode, $hasVat);
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie').' : ';
 			$date = $eFinancialYear['startDate'];
@@ -39,6 +39,8 @@ class RegisterInactiveImportTest extends RegisterFixtureTest {
 
 			$eCashImported = $this->createValid($eRegister, $date, Cash::CREDIT, 7.0);
 			$this->setImported($eCashImported);
+
+			$this->assertEquals($hasVat, Cash::model()->whereId($eCashImported['id'])->getValue('hasVat'), $label.'l\'opération s\'enregistre avec l\'assujettissement de la structure');
 
 			$this->createValid($eRegister, $date, Cash::CREDIT, 12.5);
 			$this->createValid($eRegister, $date, Cash::DEBIT, 3.25);
@@ -169,28 +171,6 @@ class RegisterInactiveImportTest extends RegisterFixtureTest {
 			->where('endDate', '>=', \Clock::date())
 			->whereStatus(\financialYear\FinancialYear::OPEN)
 			->get();
-
-	}
-
-	private function setRegime(\financialYear\FinancialYear $eFinancialYear, string $accountingMode, bool $hasVat): void {
-
-		// Sans build() : le test éprouve les quatre régimes sur le même exercice, dont l'écran refuserait
-		// de changer la tenue dès qu'il porte des écritures
-		\financialYear\FinancialYear::model()
-			->whereId($eFinancialYear['id'])
-			->update([
-				'accountingMode' => $accountingMode,
-				'accountingType' => match($accountingMode) {
-					\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-					\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-				},
-			]);
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 
 	}
 

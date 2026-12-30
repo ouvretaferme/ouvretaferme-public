@@ -43,21 +43,21 @@ class HasVatUi {
 
 		[$reason, $button] = match($gesture) {
 			'operationCreate' => $eFinancialYear->isCashReceipts() ?
-				[s("Une recette ou une dépense comprend de la TVA quand la structure en est redevable."), s("Enregistrer et continuer")] :
-				[s("Une écriture porte la TVA quand la structure en est redevable."), s("Enregistrer et saisir l'écriture")],
-			'operationUpdate' => [s("Une écriture porte la TVA quand la structure en est redevable."), s("Enregistrer et modifier l'écriture")],
-			'cashflowAllocate' => [s("Une écriture porte la TVA quand la structure en est redevable."), s("Enregistrer et créer les écritures")],
-			'saleImport' => [s("Les ventes s'importent avec leur TVA quand la structure en est redevable."), s("Enregistrer et voir l'import")],
-			'import' => [s("Les ventes et les achats s'importent avec leur TVA quand la structure en est redevable."), s("Enregistrer")],
-			'purchaseImport' => [s("La TVA d'un achat se récupère quand la structure en est redevable, sinon elle entre dans la charge."), s("Enregistrer et voir l'import")],
-			'bankImport' => [s("Une opération bancaire s'importe avec sa TVA quand la structure en est redevable."), s("Enregistrer et voir l'import")],
-			'fecImport' => [s("Chaque écriture du fichier reçoit sa règle de TVA selon la redevabilité de la structure."), s("Enregistrer et importer le fichier")],
-			'cashCredit', 'cashDebit' => [s("Une opération de caisse porte la TVA quand la structure en est redevable."), s("Enregistrer et saisir l'opération")],
-			'cashUpdate' => [s("Une opération de caisse porte la TVA quand la structure en est redevable."), s("Enregistrer et modifier l'opération")],
-			'cashImport' => [s("La TVA d'une facture reçue se récupère quand la structure en est redevable, sinon elle entre dans la charge."), s("Enregistrer et voir l'import")],
-			'vat', 'vatSettings' => [s("Les déclarations de TVA ne concernent que les structures redevables."), s("Enregistrer et accéder à mes déclarations")],
+				[s("Une recette ou une dépense comprend de la TVA quand la structure en est redevable."), s("Enregistrer et ajouter l'écriture")] :
+				[s("Une écriture comprend de la TVA quand la structure en est redevable."), s("Enregistrer et saisir l'écriture")],
+			'operationUpdate' => [s("Une écriture comprend de la TVA quand la structure en est redevable."), s("Enregistrer et modifier l'écriture")],
+			'cashflowAllocate' => [s("Une écriture comprend de la TVA quand la structure en est redevable."), s("Enregistrer et créer les écritures")],
+			'saleImport' => [s("Vos ventes entrent en comptabilité avec leur TVA quand la structure en est redevable."), s("Enregistrer et voir l'import")],
+			'import' => [s("Vos ventes et vos achats entrent en comptabilité avec leur TVA quand la structure en est redevable."), s("Enregistrer")],
+			'purchaseImport' => [s("La structure récupère la TVA d'un achat quand elle en est redevable, sinon la TVA entre dans la charge."), s("Enregistrer et voir l'import")],
+			'bankImport' => [s("Une opération bancaire entre en comptabilité avec sa TVA quand la structure en est redevable."), s("Enregistrer et voir l'import")],
+			'fecImport' => [s("Chaque écriture du fichier reçoit sa règle de TVA selon que la structure est redevable de la TVA ou non."), s("Enregistrer et importer le fichier")],
+			'cashCredit', 'cashDebit' => [s("Une opération de caisse comprend de la TVA quand la structure en est redevable."), s("Enregistrer et saisir l'opération")],
+			'cashUpdate' => [s("Une opération de caisse comprend de la TVA quand la structure en est redevable."), s("Enregistrer et modifier l'opération")],
+			'cashImport' => [s("La structure récupère la TVA d'une facture reçue quand elle en est redevable, sinon la TVA entre dans la charge."), s("Enregistrer et voir l'import")],
+			'vat', 'vatSettings' => [s("Les déclarations de TVA ne concernent que les structures redevables."), s("Enregistrer et continuer")],
 			'closing' => [$eFinancialYear->isCashReceipts() ? s("La clôture contrôle la TVA de l'année quand la structure en est redevable.") : s("La clôture contrôle la TVA de l'exercice quand la structure en est redevable."), s("Enregistrer et accéder à la clôture")],
-			'disposal' => [s("Une cession porte la TVA quand la structure en est redevable."), s("Enregistrer et poursuivre la cession")],
+			'disposal' => [s("Une cession peut être soumise à la TVA quand la structure en est redevable."), s("Enregistrer et poursuivre la cession")],
 		};
 
 		$h = '<div class="util-block-info">';

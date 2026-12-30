@@ -29,7 +29,7 @@ class WaterConfigurationUi {
 
 		return new \Panel(
 			id: 'panel-water-configuration-create',
-			title: s("Paramétrer la consommation d'eau"),
+			title: s("Régler le rappel des relevés"),
 			body: $h
 		);
 

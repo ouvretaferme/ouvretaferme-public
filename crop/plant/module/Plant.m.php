@@ -80,13 +80,14 @@ class PlantModel extends \ModuleModel {
 			'usageAromatic' => ['bool', 'cast' => 'bool'],
 			'usageMushroom' => ['bool', 'cast' => 'bool'],
 			'usageField' => ['bool', 'cast' => 'bool'],
+			'productions' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'status' => ['enum', [\plant\Plant::ACTIVE, \plant\Plant::INACTIVE], 'cast' => 'enum'],
 			'criteria' => ['json', 'cast' => 'array'],
 			'createdAt' => ['date', 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'name', 'fqn', 'reference', 'aliases', 'tagsAccepted', 'color', 'structure', 'family', 'vignette', 'plantsSafetyMargin', 'seedsSafetyMargin', 'storage', 'crateWeight', 'cycle', 'organ', 'usageVegetable', 'usageFruit', 'usageSmallFruit', 'usageFlower', 'usageAromatic', 'usageMushroom', 'usageField', 'status', 'criteria', 'createdAt'
+			'id', 'name', 'fqn', 'reference', 'aliases', 'tagsAccepted', 'color', 'structure', 'family', 'vignette', 'plantsSafetyMargin', 'seedsSafetyMargin', 'storage', 'crateWeight', 'cycle', 'organ', 'usageVegetable', 'usageFruit', 'usageSmallFruit', 'usageFlower', 'usageAromatic', 'usageMushroom', 'usageField', 'productions', 'status', 'criteria', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -166,6 +167,9 @@ class PlantModel extends \ModuleModel {
 			case 'organ' :
 				return ($value === NULL) ? NULL : (string)$value;
 
+			case 'productions' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
 			case 'status' :
 				return ($value === NULL) ? NULL : (string)$value;
 
@@ -184,6 +188,9 @@ class PlantModel extends \ModuleModel {
 		switch($property) {
 
 			case 'tagsAccepted' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			case 'productions' :
 				return $value === NULL ? NULL : json_decode($value, TRUE);
 
 			case 'criteria' :
@@ -294,6 +301,10 @@ class PlantModel extends \ModuleModel {
 
 	public function whereUsageField(...$data): PlantModel {
 		return $this->where('usageField', ...$data);
+	}
+
+	public function whereProductions(...$data): PlantModel {
+		return $this->where('productions', ...$data);
 	}
 
 	public function whereStatus(...$data): PlantModel {

@@ -3,10 +3,10 @@ namespace pass;
 
 /**
  * Chaque vente qu'un abonnement crée chez une structure non assujettie : la souscription, au panneau et au panier de la
- * boutique, la vente d'une livraison faite, créée d'avance ou débitée de la cagnotte, et l'avoir d'une livraison annulée
- * ou d'une résiliation. Chacune s'écrit sans TVA, ses articles au code d'exonération (`ItemLib::prepareCreate()`), qui
- * se lit sur l'application de la TVA de la vente. L'avoir prend le régime de la souscription qu'il corrige, type, taxes
- * et TVA, même quand le client ou la structure en ont changé depuis.
+ * boutique jusqu'à sa confirmation, la vente d'une livraison faite, créée d'avance ou débitée de la cagnotte, et l'avoir
+ * d'une livraison annulée ou d'une résiliation. Chacune s'écrit sans TVA, ses articles au code d'exonération
+ * (`ItemLib::prepareCreate()`), qui se lit sur l'application de la TVA de la vente. L'avoir prend le régime de la
+ * souscription qu'il corrige, type, taxes et TVA, même quand le client ou la structure en ont changé depuis.
  *
  * L'avoir calcule ses articles avant de s'écrire (`\selling\SaleLib::acceptCreditNoteRemaining()`), quand les autres
  * ventes s'écrivent d'abord : c'est le chemin qui levait « Unhandled match case NULL ».
@@ -52,15 +52,12 @@ class WithoutVatTest extends WalletFixtureTest {
 
 		$this->setClock(self::TODAY);
 
-		// La fonctionnalité Abonnements et la boutique de l'offre écrites sans build(), comme dans ShopSubscribeTest :
-		// l'interrupteur refuse une structure hors de `PassSetting::STRUCTURES`, et l'étape `owned` de `shops` demande une
-		// carte reliée, deux refus qui ne sont pas le sujet
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-		$eFeature['hasContracts'] = TRUE;
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+		$this->setContracts();
 
 		$eShop = $this->getShop();
 		$eOffer = $this->createOffer();
+		// La boutique de l'offre écrite sans build() : l'étape `owned` de `shops` demande une carte reliée, refus qui
+		// n'est pas le sujet
 		$eOffer['shops'] = [$eShop['id']];
 		OfferLib::update($eOffer, ['shops']);
 		$eOffer = $this->loadOffer($eOffer);
@@ -80,6 +77,12 @@ class WithoutVatTest extends WalletFixtureTest {
 		$eSale = PassLib::createBasket($ePass, $eShop, new \shop\Point(), $this->getUser());
 
 		$this->assertWithoutVat($eSale, 'le panier de la boutique');
+
+		// Attrape le contenu que la confirmation relirait avec sa TVA, et dirait changé
+		$ePass = $this->runOpen(fn() => PassLib::confirmBasket(PassLib::getBasket($eOffer, $eShop, $this->getCustomer()), $eOffer, \payment\MethodLib::TRANSFER, 1));
+
+		$this->assertTrue($ePass->notEmpty(), 'confirmé par virement, le panier donne un abonnement');
+		$this->assertWithoutVat($eSale, 'la vente de la souscription en ligne');
 
 	}
 

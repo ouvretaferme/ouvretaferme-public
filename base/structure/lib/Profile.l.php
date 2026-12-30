@@ -179,14 +179,10 @@ class ProfileLib {
 	 * Le rail est indexé par utilisateur et une même ferme y figure sous chacun de ses associés :
 	 * les ateliers se posent donc sur chaque occurrence, et non sur la première rencontrée.
 	 *
-	 * Le tri se fait ferme par ferme et non écran par écran : le périmètre vit sur le
-	 * rattachement, donc un même groupe peut lire la production de l'une et pas de l'autre.
-	 * Chaque ferme reçoit sa collection, vide pour celle qui n'a pas ouvert sa production —
-	 * l'infobulle la lit sans avoir à savoir pourquoi elle est vide.
-	 *
-	 * ⚠️ Le groupe est demandé parce que le partage porte des publics : ce que le rail montre est
-	 * ce que **ce lecteur-là** peut lire, et une ferme qui n'ouvre qu'à l'équipe ne remplit pas
-	 * l'infobulle d'un producteur.
+	 * Le tri se fait ferme par ferme et non écran par écran : hors de l'équipe d'un réseau, qui lit
+	 * les ateliers de toutes, la réponse dépend de ce que porte le rattachement
+	 * (`CommunityRightLib::readsSystem()`). Chaque ferme reçoit sa collection, vide pour celle que ce
+	 * lecteur ne lit pas : l'infobulle la lit sans avoir à savoir pourquoi elle est vide.
 	 */
 	public static function prepareRailProductions(\Collection $ccStructure, Structure $eStructureCommunity): void {
 
@@ -199,7 +195,7 @@ class ProfileLib {
 
 				$eStructure['cProduction'] = new \Collection();
 
-				if(CommunityRightLib::grants($eStructureCommunity, 'shareProduction', $eStructure['granted']['shareProduction'], $audience, $eStructure['audiencesBringing'])) {
+				if(CommunityRightLib::readsSystem($eStructureCommunity, $eStructure['granted']['shareProduction'], $audience, $eStructure['audiencesBringing'])) {
 					$cStructure[$eStructure['id']] = $eStructure;
 				}
 
@@ -211,7 +207,7 @@ class ProfileLib {
 		}
 
 		// Les fermes rattachées au groupe ouvert, lues sur ses rattachements (`AffiliationLib::groupStructuresByUser()`), et
-		// parmi elles celles qui partagent leur production avec ce lecteur.
+		// parmi elles celles dont ce lecteur lit les ateliers.
 		$ccProduction = ProductionLib::getByStructures($cStructure);
 
 		foreach($ccStructure as $cStructureUser) {
@@ -280,7 +276,7 @@ class ProfileLib {
 
 		return [
 			($eSystem['totalArea'] === NULL) ? NULL : [
-				s("Surface"), $eSystem['totalArea'].' '.s("ha"),
+				s("Surface"), \util\TextUi::number($eSystem['totalArea'], NULL).' '.s("ha"),
 				($productions === 0) ? '' : $productions.' '.p("atelier", "ateliers", $productions),
 				FALSE
 			],

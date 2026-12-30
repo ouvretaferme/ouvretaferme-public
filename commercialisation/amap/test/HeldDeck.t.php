@@ -169,6 +169,49 @@ class HeldDeckTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** La date que le producteur puis le bureau avaient annulée quittait son calendrier, à venir comme passée. */
+	public function testTheCalendarKeepsTheDateCanceledByBoth(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[, $eContract, , , $cDistribution] = $this->scene(3);
+
+		$eProducer = $this->producer($eContract);
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/index:doCancelDelivery', [
+			'id' => $eProducer['producer']['id'],
+			'producer' => $eProducer['id'],
+			'distribution' => $eDistribution['id'],
+			'message' => ''
+		]), 'témoin : le producteur n\'annule pas sa livraison');
+
+		$this->connect(self::USER);
+
+		$cDistributionCanceled = DistributionLib::getByIds([$eDistribution['id']]);
+
+		DistributionLib::prepareCancelCollection($cDistributionCanceled);
+		DistributionLib::cancelCollection($cDistributionCanceled);
+
+		$this->connect($this->userProducer);
+
+		$html = $this->heldScreen($eProducer);
+
+		$this->assertEquals('skipped', explode(' ', $this->recordDays($html)[0])[1], 'la date annulée des deux côtés n\'est pas barrée au calendrier du producteur');
+		$this->assertTrue(str_contains($this->flatten($html), 'L\'AMAP a annulé la distribution du '), 'l\'écran ne dit plus que la distribution est annulée');
+
+		$this->setClock(date('Y-m-d', strtotime($this->getDeliveryDate($eDistribution).' + 1 DAY')).' 10:00:00');
+
+		$this->assertEquals([$eDistribution['id']], DistributionHolderLib::getCanceledPassedByProducer($eProducer)->getIds(), 'la date annulée des deux côtés quitte le calendrier une fois passée');
+
+	}
+
 	/**
 	 * Un producteur qui tient des dates à neuf mois d'écart les voit dans un seul calendrier, à la suite
 	 * (décidé le 2026-11-21, plus de saison) : les mois où l'AMAP n'a aucune distribution n'y paraissent
@@ -593,7 +636,7 @@ class HeldDeckTest extends SubscriptionFixtureTest {
 
 		$data = $this->heldData($eProducer);
 
-		return new DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded);
+		return new DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded, $data->eDistributionLast, $data->past, $data->hasPast);
 
 	}
 

@@ -11,6 +11,12 @@ namespace journal;
  * suit le sens de la ligne. Une ligne déjà en base garde son compte et sa règle : un groupe posé avant que la
  * liste se resserre reste modifiable.
  *
+ * Une structure en franchise ne facture pas de TVA et n'en déduit aucune (CGI, art. 293 B, I ; CGI, art. 293 E, I, repris
+ * au 1er janvier 2027 par CIBS, art. L221-4, et CIBS, art. L233-21) : sa ligne est exonérée quelle que soit la règle
+ * envoyée, et porte le montant payé, taxe comprise. Aucun cas ne juge ici la règle de sa livraison à soi-même, ni son
+ * achat autoliquidé, dont elle peut devoir la TVA sans la déduire (CGI, art. 283, 2 ; repris au 1er janvier 2027 par
+ * CIBS, art. L215-5).
+ *
  * Décor : F1, celui de `BankFixtureTest`, l'exercice courant posé tour à tour dans chacun des quatre régimes, dans la
  * transaction du test.
  *
@@ -18,35 +24,44 @@ namespace journal;
  */
 class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 
-	/** Société à responsabilité limitée, au répertoire des entreprises. */
-	const LEGAL_CATEGORY_SARL = 5499;
+	/** Une société de la liste des formes juridiques (`\cash\CashSetting::SOCIETY_LEGAL_CATEGORIES`). */
+	const LEGAL_CATEGORY_SARL = \structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL;
 
 	public function testTheBookReceivesItsAccountsOnly(): void {
 
 		foreach(['60630000', '60221100', '70100000', '74000000', '21540000', '16400000', '46700000', '27500000', '512', '531'] as $account) {
-			$this->assertTrue(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, FALSE), $account.' est un compte du livre');
+			$this->assertTrue(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, self::LEGAL_CATEGORY_SARL), $account.' est un compte du livre');
 		}
 
 		foreach(['40100000', '41100000', '58000000', '68110000', '78100000', '60300000', '71300000', '44571000', '28154000', '51210000', '53110000'] as $account) {
-			$this->assertFalse(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, FALSE), $account.' n\'est pas un compte du livre');
+			$this->assertFalse(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, self::LEGAL_CATEGORY_SARL), $account.' n\'est pas un compte du livre');
 		}
 
-		$this->assertFalse(CashReceiptsBookLib::acceptAccount('46200000', FALSE, FALSE, FALSE), 'le 462 n\'est pas reçu sur les encaissements');
-		$this->assertTrue(CashReceiptsBookLib::acceptAccount('46200000', TRUE, FALSE, FALSE), 'il l\'est sur les débits, contre la cession livrée');
+		$this->assertFalse(CashReceiptsBookLib::acceptAccount('46200000', FALSE, FALSE, self::LEGAL_CATEGORY_SARL), 'le 462 n\'est pas reçu sur les encaissements');
+		$this->assertTrue(CashReceiptsBookLib::acceptAccount('46200000', TRUE, FALSE, self::LEGAL_CATEGORY_SARL), 'il l\'est sur les débits, contre la cession livrée');
 
 		foreach(['58000000', '51100000'] as $account) {
-			$this->assertFalse(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, FALSE), $account.' ne se saisit pas au livre journal');
-			$this->assertTrue(CashReceiptsBookLib::acceptAccount($account, FALSE, TRUE, FALSE), $account.' se rapproche depuis la banque');
+			$this->assertFalse(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, self::LEGAL_CATEGORY_SARL), $account.' ne se saisit pas au livre journal');
+			$this->assertTrue(CashReceiptsBookLib::acceptAccount($account, FALSE, TRUE, self::LEGAL_CATEGORY_SARL), $account.' se rapproche depuis la banque');
 		}
 
-		$this->assertTrue(CashReceiptsBookLib::acceptAccount('10800000', FALSE, FALSE, TRUE), 'une entreprise individuelle apporte au compte de l\'exploitant');
+		$this->assertTrue(CashReceiptsBookLib::acceptAccount('10800000', FALSE, FALSE, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL), 'une entreprise individuelle apporte au compte de l\'exploitant');
 
 		foreach(['10100000', '45500000'] as $account) {
-			$this->assertFalse(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, TRUE), $account.' n\'est pas un compte d\'entreprise individuelle');
-			$this->assertTrue(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, FALSE), $account.' est un compte de société');
+			$this->assertFalse(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL), $account.' n\'est pas un compte d\'entreprise individuelle');
+			$this->assertTrue(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, self::LEGAL_CATEGORY_SARL), $account.' est un compte de société');
 		}
 
-		$this->assertFalse(CashReceiptsBookLib::acceptAccount('10800000', FALSE, FALSE, FALSE), 'une société n\'a pas de compte de l\'exploitant');
+		$this->assertFalse(CashReceiptsBookLib::acceptAccount('10800000', FALSE, FALSE, self::LEGAL_CATEGORY_SARL), 'une société n\'a pas de compte de l\'exploitant');
+
+		// Une autre forme, ou aucune faute d'exercice, peut être une association, dont le 455 reçoit les fonds des
+		// partenaires (ANC 2018-06, art. 333-2) : ni le compte de l'exploitant, ni le capital, ni le compte courant
+		foreach([\structure\StructureSetting::CATEGORIE_JURIDIQUE_AUTRE, NULL] as $legalCategory) {
+			foreach(['10800000', '10100000', '45500000'] as $account) {
+				$this->assertFalse(CashReceiptsBookLib::acceptAccount($account, FALSE, FALSE, $legalCategory), $account.' n\'est pas reçu pour la forme '.($legalCategory ?? 'inconnue'));
+			}
+			$this->assertTrue(CashReceiptsBookLib::acceptAccount('16400000', FALSE, FALSE, $legalCategory), 'les autres comptes du livre le restent pour la forme '.($legalCategory ?? 'inconnue'));
+		}
 
 	}
 
@@ -99,7 +114,7 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 			$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
 
-			$this->setRegime($accountingMode, $hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$this->assertEquals($isCashReceipts, $this->isRefused('401', CashReceiptsBookLib::FROM_JOURNAL), $regime.' : un compte fournisseur saisi à la main');
 			$this->assertEquals($isCashReceipts, $this->isRefused('6811', CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une dotation saisie à la main');
@@ -131,7 +146,7 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 			$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
 
-			$this->setRegime($accountingMode, $hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$this->assertEquals($isCashReceipts, $this->isRefusedByEntry('401', new Operation()), $regime.' : un compte fournisseur saisi à la création');
 			$this->assertFalse($this->isRefusedByEntry('6063', new Operation()), $regime.' : un achat saisi à la création');
@@ -156,7 +171,7 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 			$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
 
-			$this->setRegime($accountingMode, $hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$this->setLegalCategory(\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
 
@@ -166,13 +181,26 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 				$this->assertEquals($isCashReceipts, $this->isRefused($account, CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une entreprise individuelle en '.$account);
 			}
 
-			$this->setLegalCategory(self::LEGAL_CATEGORY_SARL);
+			foreach([self::LEGAL_CATEGORY_SARL, \structure\StructureSetting::CATEGORIE_JURIDIQUE_SOCIETE_EN_PARTICIPATION] as $legalCategory) {
 
-			$this->assertEquals($isCashReceipts, $this->isRefused('108', CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une société au compte de l\'exploitant');
+				$this->setLegalCategory($legalCategory);
 
-			foreach(['101', '455'] as $account) {
-				$this->assertFalse($this->isRefused($account, CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une société en '.$account);
+				$this->assertEquals($isCashReceipts, $this->isRefused('108', CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une société '.$legalCategory.' au compte de l\'exploitant');
+
+				foreach(['101', '455'] as $account) {
+					$this->assertFalse($this->isRefused($account, CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une société '.$legalCategory.' en '.$account);
+				}
+
 			}
+
+			// Une autre forme n'est ni l'entreprise individuelle ni une société de la liste (`\cash\CashSetting::SOCIETY_LEGAL_CATEGORIES`)
+			$this->setLegalCategory(\structure\StructureSetting::CATEGORIE_JURIDIQUE_AUTRE);
+
+			foreach(['108', '101', '455'] as $account) {
+				$this->assertEquals($isCashReceipts, $this->isRefused($account, CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une autre forme en '.$account);
+			}
+
+			$this->assertFalse($this->isRefused('164', CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une autre forme garde les emprunts');
 
 		});
 
@@ -180,25 +208,37 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 
 	/**
 	 * La règle de TVA d'une saisie à la main suit le sens de la ligne (`CashReceiptsBookLib::VAT_RULES`), comme
-	 * la liste du formulaire.
+	 * la liste du formulaire. Une non assujettie n'en choisit pas : la sienne est l'exonération, que rien ne refuse.
 	 */
 	public function testEachRegimeTheEntryVatRuleFollowsTheDirection(): void {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
 			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
-			$isRefusable = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
+			$isRefusable = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS and $hasVat);
 
-			$this->setRegime($accountingMode, $hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
-			$this->assertEquals($isRefusable, $this->isVatRuleRefused(Operation::CREDIT, Operation::VAT_STD_DEDUCTIBLE, CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une recette en TVA déductible');
-			$this->assertEquals($isRefusable, $this->isVatRuleRefused(Operation::DEBIT, Operation::VAT_HCA, CashReceiptsBookLib::FROM_BANK), $regime.' : une dépense en livraison à soi-même, depuis la banque');
+			foreach([
+				['une recette en TVA déductible', $isRefusable, Operation::CREDIT, Operation::VAT_STD_DEDUCTIBLE, CashReceiptsBookLib::FROM_JOURNAL, NULL],
+				['une dépense en livraison à soi-même, depuis la banque', $isRefusable, Operation::DEBIT, Operation::VAT_HCA, CashReceiptsBookLib::FROM_BANK, NULL],
+				['une recette en TVA collectée', FALSE, Operation::CREDIT, Operation::VAT_STD_COLLECTED, CashReceiptsBookLib::FROM_JOURNAL, NULL],
+				['une dépense en TVA déductible', FALSE, Operation::DEBIT, Operation::VAT_STD_DEDUCTIBLE, CashReceiptsBookLib::FROM_JOURNAL, NULL],
+				['ce que le produit écrit lui-même', FALSE, Operation::CREDIT, Operation::VAT_STD_DEDUCTIBLE, NULL, NULL],
+				['une ligne en base, sur sa règle', FALSE, Operation::CREDIT, Operation::VAT_STD_DEDUCTIBLE, CashReceiptsBookLib::FROM_JOURNAL, Operation::VAT_STD_DEDUCTIBLE],
+			] as [$case, $isRefused, $type, $vatRule, $manualFrom, $vatRuleBefore]) {
 
-			$this->assertFalse($this->isVatRuleRefused(Operation::CREDIT, Operation::VAT_STD_COLLECTED, CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une recette en TVA collectée');
-			$this->assertFalse($this->isVatRuleRefused(Operation::DEBIT, Operation::VAT_STD_DEDUCTIBLE, CashReceiptsBookLib::FROM_JOURNAL), $regime.' : une dépense en TVA déductible');
+				[$errors, $eOperation] = $this->buildVatRule($type, $vatRule, $manualFrom, $vatRuleBefore);
 
-			$this->assertFalse($this->isVatRuleRefused(Operation::CREDIT, Operation::VAT_STD_DEDUCTIBLE, NULL), $regime.' : ce que le produit écrit lui-même passe');
-			$this->assertFalse($this->isVatRuleRefused(Operation::CREDIT, Operation::VAT_STD_DEDUCTIBLE, CashReceiptsBookLib::FROM_JOURNAL, Operation::VAT_STD_DEDUCTIBLE), $regime.' : une ligne en base garde sa règle');
+				$this->assertEquals($isRefused ? ['Operation::vatRule.cashReceipts'] : [], $errors, $regime.' : '.$case.', ce qui est refusé');
+
+				// La livraison à soi-même d'une non assujettie : seule l'absence de refus se juge
+				if($isRefused === FALSE and ($hasVat or $vatRule !== Operation::VAT_HCA)) {
+					$this->assertEquals($hasVat ? $vatRule : Operation::VAT_0, $eOperation['vatRule'], $regime.' : '.$case.', la règle retenue');
+					$this->assertEquals($hasVat ? 20.0 : 0.0, $eOperation['vatRate'], $regime.' : '.$case.', le taux retenu');
+				}
+
+			}
 
 		});
 
@@ -207,11 +247,98 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 	}
 
 	/**
-	 * Par le chemin d'une opération bancaire (`doAllocate`, `bank/page/cashflow.p.php`, qui passe l'opération à
-	 * `OperationLib::prepareOperations()` depuis la banque) : le virement interne s'y rapproche, un compte
-	 * fournisseur non. Le sens de la ligne est celui de l'opération, que le formulaire poste sans le montrer
-	 * (`$isTypeFromCashflow`, `OperationWriteUi`) : un sens contraire posté à la main déséquilibre le groupe
-	 * contre la banque, qui le refuse.
+	 * Une recette et une dépense de 120 € rapprochées de leur opération bancaire. L'assujettie poste 100 € et 20 € de TVA,
+	 * qui ont leur ligne en 4457 ou en 4456. La non assujettie n'a que le champ du montant, et y met ce qu'elle a payé ou
+	 * reçu : la règle et le taux ajoutés à l'envoi ne changent rien à ces 120 €.
+	 */
+	public function testEachRegimeTheEntryRecordsThePaidAmount(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
+
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
+
+			foreach([
+				['7011', 120.00, Operation::VAT_STD_COLLECTED, '4457'],
+				['6063', -120.00, Operation::VAT_STD_DEDUCTIBLE, '4456'],
+			] as [$account, $amount, $vatRule, $vatAccount]) {
+
+				$case = $regime.' : 120 € au '.$account;
+				$eCashflow = $this->createBankCashflow(($amount > 0) ? \bank\Cashflow::CREDIT : \bank\Cashflow::DEBIT, $amount, 'Règlement du décor bancaire');
+
+				$lastOperation = $this->getLastOperation();
+				$fw = new \FailWatch();
+
+				$this->allocate($eCashflow, $account, vat: ['vatRule' => $vatRule, 'vatRate' => 20.0, 'vatValue' => $hasVat ? 20.0 : 0.0]);
+
+				$this->assertEquals([], array_column($fw->get(), 1), $case.', aucun refus');
+
+				[$cOperationLine, $cOperationVat] = $this->getWrittenSince($lastOperation, $account);
+
+				$this->assertEquals([$hasVat ? 100.0 : 120.0], $cOperationLine->getColumn('amount'), $case.', le montant enregistré');
+				$this->assertEquals([$hasVat ? $vatRule : Operation::VAT_0], $cOperationLine->getColumn('vatRule'), $case.', la règle enregistrée');
+				$this->assertEquals([$hasVat ? 20.0 : 0.0], $cOperationLine->getColumn('vatRate'), $case.', le taux enregistré');
+				$this->assertEquals($hasVat ? [20.0] : [], $cOperationVat->getColumn('amount'), $case.', les lignes de TVA');
+
+				if($hasVat) {
+					$this->assertTrue($cOperationVat->notEmpty() and str_starts_with($cOperationVat->first()['accountNumber'], $vatAccount), $case.', la TVA est au '.$vatAccount);
+				}
+
+			}
+
+		});
+
+	}
+
+	/**
+	 * Un envoi qui sépare un montant hors taxe et une TVA, ce que l'écran d'une non assujettie ne propose pas. Refusé ou
+	 * enregistré taxe comprise, le cas ne le juge pas : rien ne s'écrit, ou une ligne de 120 €, et aucune TVA.
+	 */
+	public function testEachRegimeAPostedVatIsNeverRecordedWithoutVat(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
+
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
+
+			foreach([
+				['7011', 120.00, Operation::VAT_STD_COLLECTED],
+				['6063', -120.00, Operation::VAT_STD_DEDUCTIBLE],
+			] as [$account, $amount, $vatRule]) {
+
+				$case = $regime.' : 100 € et 20 € de TVA au '.$account;
+				$eCashflow = $this->createBankCashflow(($amount > 0) ? \bank\Cashflow::CREDIT : \bank\Cashflow::DEBIT, $amount, 'Règlement du décor bancaire');
+
+				$lastOperation = $this->getLastOperation();
+
+				$this->allocate($eCashflow, $account, vat: ['vatRule' => $vatRule, 'vatRate' => 20.0, 'vatValue' => 20.0]);
+
+				[$cOperationLine, $cOperationVat] = $this->getWrittenSince($lastOperation, $account);
+
+				$this->assertEquals($hasVat ? [20.0] : [], $cOperationVat->getColumn('amount'), $case.', les lignes de TVA');
+
+				if($hasVat) {
+					$this->assertEquals([100.0], $cOperationLine->getColumn('amount'), $case.', le montant hors taxe');
+				} else {
+					$this->assertTrue($this->getLastOperation() === $lastOperation or $cOperationLine->getColumn('amount') === [120.0], $case.', rien d\'écrit, ou le montant payé');
+				}
+
+			}
+
+		});
+
+	}
+
+	/**
+	 * Par le chemin d'une opération bancaire (`doAllocate`, `bank/page/cashflow.p.php`, qui passe par
+	 * `\bank\CashflowLib::allocate()`) : le virement interne s'y rapproche. Un compte fournisseur est refusé au livre des
+	 * recettes, qui ne le prend pas, et en comptabilité à l'engagement, qui refuse de régler une dette qui n'y est pas
+	 * écrite. Une comptabilité en trésorerie l'accepte (`CashflowLib::checkSupplierDebt()`), et le cas ne la joue pas.
+	 * Le sens de la ligne est celui de l'opération. Le formulaire du livre le poste sans le montrer
+	 * (`$isTypeFromCashflow`, `OperationWriteUi`), celui de la comptabilité le laisse choisir : un sens contraire
+	 * déséquilibre l'écriture contre sa ligne de banque, et elle est refusée.
 	 */
 	public function testEachRegimeTheBankPathKeepsToTheBook(): void {
 
@@ -221,9 +348,8 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
 			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
-			$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
 
-			$this->setRegime($accountingMode, $hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eCashflow = $this->createBankCashflow(\bank\Cashflow::CREDIT, 30.00, 'Versement du décor bancaire');
 			[$isRefused, $cOperation] = $this->allocate($eCashflow, '58');
@@ -238,22 +364,27 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 
 			$this->assertTrue($fw->has('Operation::cashflow.unbalanced'), $regime.' : un sens contraire à celui de l\'opération est refusé');
 
-			$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, 30.00, 'Paiement du décor bancaire');
-			[$isRefused] = $this->allocate($eCashflow, '401');
+			$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -30.00, 'Paiement du décor bancaire');
+			$fw = new \FailWatch();
+			$this->allocate($eCashflow, '401');
 
-			$this->assertEquals($isCashReceipts, $isRefused, $regime.' : un compte fournisseur rapproché depuis la banque');
+			$this->assertEquals(match($accountingMode) {
+				\financialYear\FinancialYear::ACCOUNTING => ['Cashflow::allocate.supplierDebt'],
+				\financialYear\FinancialYear::CASH_RECEIPTS => ['Operation::accountNumber.cashReceipts'],
+			}, array_column($fw->get(), 1), $regime.' : les refus d\'un compte fournisseur rapproché depuis la banque, sans dette à régler');
 
 		});
 
 	}
 
 	/**
-	 * Alloue l'opération sur une ligne au compte donné, comme le formulaire de la banque la poste, dans le sens
-	 * de l'opération sauf sens donné.
+	 * Attribue l'opération sur une ligne au compte donné, comme le formulaire de la banque la poste (`doAllocate`), dans
+	 * le sens de l'opération sauf sens donné. La TVA de `$vat` se retire du montant de la ligne.
 	 *
+	 * @param array{vatRule?: string, vatRate?: float, vatValue?: float} $vat
 	 * @return array{0: bool, 1: \Collection}
 	 */
-	private function allocate(\bank\Cashflow $eCashflow, string $accountNumber, ?string $type = NULL): array {
+	private function allocate(\bank\Cashflow $eCashflow, string $accountNumber, ?string $type = NULL, array $vat = []): array {
 
 		$eMethod = $this->getMethod();
 
@@ -265,24 +396,26 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 		$fw = new \FailWatch();
 		$cOperation = new \Collection();
 
+		$input = [
+			'financialYear' => $this->getFinancialYear()['id'],
+			'cashflow' => $eCashflow['id'],
+			'paymentMethod' => $eMethod['id'],
+			'paymentDate' => $eCashflow['date'],
+			'date' => [0 => $eCashflow['date']],
+			'accountNumber' => [0 => $accountNumber],
+			'accountLabel' => [0 => \account\AccountLabelLib::pad($accountNumber)],
+			'description' => [0 => 'Rapprochement au livre (test)'],
+			'document' => [0 => ''],
+			'thirdParty' => [0 => ''],
+			'type' => [0 => $type ?? $eCashflow['type']],
+			'amount' => [0 => abs($eCashflow['amount']) - ($vat['vatValue'] ?? 0.0)],
+			'vatRate' => [0 => (string)($vat['vatRate'] ?? 0)],
+			'vatValue' => [0 => (string)($vat['vatValue'] ?? 0)],
+		] + (isset($vat['vatRule']) ? ['vatRule' => [0 => $vat['vatRule']]] : []);
+
 		// Un refus de la saisie sort par une FailAction, que la page rend sous le champ
 		try {
-			$cOperation = OperationLib::prepareOperations(\structure\Structure::getConnected(), [
-				'financialYear' => $this->getFinancialYear()['id'],
-				'cashflow' => $eCashflow['id'],
-				'paymentMethod' => $eMethod['id'],
-				'paymentDate' => $eCashflow['date'],
-				'date' => [0 => $eCashflow['date']],
-				'accountNumber' => [0 => $accountNumber],
-				'accountLabel' => [0 => \account\AccountLabelLib::pad($accountNumber)],
-				'description' => [0 => 'Rapprochement au livre (test)'],
-				'document' => [0 => ''],
-				'thirdParty' => [0 => ''],
-				'type' => [0 => $type ?? $eCashflow['type']],
-				'amount' => [0 => abs($eCashflow['amount'])],
-				'vatRate' => [0 => '0'],
-				'vatValue' => [0 => '0'],
-			], 'create', $eCashflow, manualFrom: CashReceiptsBookLib::FROM_BANK);
+			$cOperation = \bank\CashflowLib::allocate($this->eStructure, $eCashflow, $this->getFinancialYear(), $input, FALSE, $input);
 		} catch(\FailAction) {
 		}
 
@@ -366,7 +499,8 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 
 	}
 
-	private function isVatRuleRefused(string $type, string $vatRule, ?string $manualFrom, ?string $vatRuleBefore = NULL): bool {
+	/** @return array{0: string[], 1: Operation} Les refus de la ligne envoyée avec sa règle au taux de 20 %, puis la ligne */
+	private function buildVatRule(string $type, string $vatRule, ?string $manualFrom, ?string $vatRuleBefore): array {
 
 		$eFinancialYear = $this->getFinancialYear();
 
@@ -376,17 +510,44 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 			'manualFrom' => $manualFrom,
 			'accountNumberBefore' => NULL,
 			'vatRuleBefore' => $vatRuleBefore,
+			'eOperationBefore' => new Operation(),
 		]);
 
-		$eOperation->build(['financialYear', 'date', 'accountNumber', 'type', 'vatRule'], [
+		$eOperation->build(['financialYear', 'date', 'accountNumber', 'type', 'vatRate', 'vatRule'], [
 			'financialYear' => $eFinancialYear['id'],
 			'date' => $eFinancialYear['startDate'],
 			'accountNumber' => '6063',
 			'type' => $type,
+			'vatRate' => 20.0,
 			'vatRule' => $vatRule,
 		], new \PropertyList(origin: 'entry'));
 
-		return $fw->has('Operation::vatRule.cashReceipts');
+		return [array_column($fw->get(), 1), $eOperation];
+
+	}
+
+	private function getLastOperation(): int {
+		return Operation::model()->getValue(new \Sql('IFNULL(MAX(id), 0)', 'int'));
+	}
+
+	/**
+	 * Les lignes écrites depuis `$lastOperation`, relues en base : l'élément que rend la saisie dit ce qu'elle a retenu,
+	 * pas ce qui est écrit.
+	 *
+	 * @return \Collection[] Celles du compte, puis celles de TVA, déductible et collectée comprises
+	 */
+	private function getWrittenSince(int $lastOperation, string $accountNumber): array {
+
+		$cOperation = Operation::model()
+			->select(['accountNumber', 'amount', 'vatRule', 'vatRate'])
+			->whereId('>', $lastOperation)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		return [
+			$cOperation->find(fn(Operation $eOperation) => $eOperation['accountNumber'] === $accountNumber),
+			$cOperation->find(fn(Operation $eOperation) => str_starts_with($eOperation['accountNumber'], '445')),
+		];
 
 	}
 
@@ -394,28 +555,6 @@ class CashReceiptsEntryTest extends \bank\BankFixtureTest {
 
 		// Sans build() : la forme juridique se lit au répertoire des entreprises, le cas ne lit que la saisie
 		\financialYear\FinancialYear::model()->update($this->getFinancialYear(), ['legalCategory' => $legalCategory]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
-
-	}
-
-	private function setRegime(string $accountingMode, bool $hasVat): void {
-
-		$eFinancialYear = $this->getFinancialYear();
-
-		// Sans build() : l'écran de l'exercice refuse de changer la tenue d'un exercice qui porte des écritures
-		\financialYear\FinancialYear::model()->update($eFinancialYear, [
-			'accountingMode' => $accountingMode,
-			'accountingType' => match($accountingMode) {
-				\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-				\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-			},
-		]);
-
-		// Sans build() : l'assujettissement se choisit dans la configuration, le cas ne lit que la saisie
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
 
 		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 

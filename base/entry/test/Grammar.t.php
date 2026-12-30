@@ -94,5 +94,18 @@ class GrammarTest extends \Test {
 
 	}
 
+	/**
+	 * Le nom d'une personne se redit tel qu'il est écrit, majuscule comprise (`lower: FALSE`, le temps de
+	 * travail), et s'élide comme un nom d'espèce : la voyelle se reconnaît sous sa majuscule et son accent.
+	 */
+	public function testOf(): void {
+
+		$this->assertEquals("d'Anne", IntentionUi::of('Anne', lower: FALSE));
+		$this->assertEquals("d'Élodie", IntentionUi::of('Élodie', lower: FALSE));
+		$this->assertEquals("de Hugo Martin", IntentionUi::of('Hugo Martin', lower: FALSE), 'pas d\'élision devant un h');
+		$this->assertEquals("d'ail", IntentionUi::of('Ail'));
+
+	}
+
 }
 ?>

@@ -13,11 +13,8 @@ namespace selling;
  * `MarketCalculationLib::getSalesForBench()`, le chemin du banc, pour comparer la TVA par taux, le hors taxes et
  * la remise.
  *
- * Chaque cas de la grille est une méthode, avec son décor. Un total refusé se voit après l'écriture, et son
- * `rollBack()` vide la pile des transactions, celle du test comprise, avec le décor qu'elle portait
- * (`MarketDeviceAtomic`) : le cas s'arrête sur un échec qui le dit, et la méthode suivante rouvre sa transaction et
- * refait son décor. Que le serveur sache mettre un tel total de côté est éprouvé par
- * `MarketDeviceAtomic::testSaleWhosePaymentsDoNotSettleItIsSetAside()`.
+ * Chaque cas de la grille est une méthode, avec son décor. `MarketDeviceAtomic::testSaleWhosePaymentsDoNotSettleItIsSetAside()`
+ * éprouve que le serveur met de côté un total qu'il ne retrouve pas.
  *
  * Lancement : dev/test package=selling file=MarketCalculation
  */
@@ -112,7 +109,7 @@ class MarketCalculationTest extends MarketDeviceFixtureTest {
 		$this->playCase('grandes quantités');
 	}
 
-	/** Le module sait la calculer, mais hors d'un avoir le serveur écarte une quantité négative. */
+	/** Une quantité négative, un article repris, entre dans une vente ordinaire depuis le 2026-12-18 : le serveur retombe sur le calcul du module. */
 	public function testNegativeLineNearZero(): void {
 
 		ConfigurationLib::updateProperty($this->eStructure, 'marketRound', TRUE);
@@ -129,8 +126,8 @@ class MarketCalculationTest extends MarketDeviceFixtureTest {
 
 		$eSale = $this->sendCalculated($eSaleMarket, $input, $sale['calculated']);
 
-		$this->assertFalse($eSale->exists(), 'aucune vente écrite');
-		$this->assertEquals(MarketDeviceSetAside::MISMATCH, $this->getSetAsideReason($eSaleMarket), 'mise de côté');
+		$this->assertTrue($eSale->exists(), 'la vente est écrite');
+		$this->assertEquals(NULL, $this->getSetAsideReason($eSaleMarket), 'rien de mis de côté');
 
 	}
 
@@ -201,7 +198,11 @@ class MarketCalculationTest extends MarketDeviceFixtureTest {
 
 		SaleLib::round($eSale, fillMethod: FALSE);
 
-		$this->assertEquals(1.09, SaleLib::getById($eSale['id'])['priceIncludingVat'], 'le total écrit est celui annoncé');
+		$eSaleRounded = SaleLib::getById($eSale['id']);
+		$this->assertEquals(1.09, $eSaleRounded['priceIncludingVat'], 'le total écrit est celui annoncé');
+
+		SaleLib::applyRound($eSaleRounded);
+		$this->assertEquals(1.09, $eSaleRounded['priceRounded'], 'arrondie, la vente n\'annonce plus d\'autre total');
 
 	}
 
@@ -296,24 +297,7 @@ class MarketCalculationTest extends MarketDeviceFixtureTest {
 			return NULL;
 		}
 
-		$failed = NULL;
-
-		try {
-			$eSale = $this->sendCalculated($eSaleMarket, $input, $sale['calculated']);
-		} catch(\Throwable $exception) {
-			$failed = $exception;
-		}
-
-		// Un total refusé a vidé la pile des transactions et emporté le décor, l'appareil compris, dont la mise de
-		// côté ne trouve plus la ligne : rien de ce qui suivrait ne serait annulé
-		if(Sale::model()->inTransaction() === FALSE) {
-			$this->assertTrue(FALSE, $case.' : le serveur ne trouve pas le total du module, '.$sale['calculated']['priceIncludingVat'].' centimes, et l\'annulation a emporté la transaction du cas');
-			return NULL;
-		}
-
-		if($failed !== NULL) {
-			throw $failed;
-		}
+		$eSale = $this->sendCalculated($eSaleMarket, $input, $sale['calculated']);
 
 		if($eSale->exists() === FALSE) {
 			$this->assertTrue(FALSE, $case.' : le serveur met la vente de côté ('.$this->getSetAsideReason($eSaleMarket).') au lieu de l\'écrire');

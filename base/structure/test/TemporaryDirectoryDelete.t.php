@@ -47,6 +47,27 @@ class TemporaryDirectoryDeleteTest extends \Test {
 
 	}
 
+	public function testDirectoryNotCreated(): void {
+
+		$directory = '';
+
+		$this->record();
+
+		// Un dossier parent absent, que mkdir() ne crée pas.
+		$this->expectWarning('mkdir(): No such file or directory');
+
+		$this->assertTrue($this->isFailed(function() use(&$directory) {
+			$directory = TemporaryDirectoryTest::create(basename($this->witness).'/absent/directory');
+		}), 'la création lève');
+
+		$this->assertEquals('', $directory, 'aucun nom n\'est rendu');
+
+		TemporaryDirectoryTest::delete($directory);
+
+		$this->assertEquals([], $this->removed, 'aucun effacement');
+
+	}
+
 	// La même instance joue les deux méthodes, comme dans TestLib::browse().
 	public function testSetUpFailedAfterAnotherMethod(): void {
 

@@ -56,6 +56,19 @@ class PatternLine extends PatternLineElement {
 	}
 
 	/**
+	 * La règle de TVA telle que l'entrée la porte, avant sa propre construction. Une valeur autre qu'une chaîne, comme
+	 * le tableau qu'une clé d'API peut envoyer, se lit comme aucune règle ; l'étape de `vatRule` la refuse ensuite par
+	 * le schéma.
+	 */
+	private static function getInputVatRule(\PropertyList $l): ?string {
+
+		$vatRule = $l->input['vatRule'] ?? NULL;
+
+		return is_string($vatRule) ? $vatRule : NULL;
+
+	}
+
+	/**
 	 * Les règles sous lesquelles une écriture peut porter de la TVA.
 	 *
 	 * Le complément des règles exonérées, et non leur inverse écrit à la main : la liste suit celle
@@ -181,14 +194,14 @@ class PatternLine extends PatternLineElement {
 
 		$l->property('vatRate')
 			// La règle se lit dans l'entrée et non sur l'élément : PatternLineLib::getPropertiesUpdate()
-			// construit `vatRule` après `vatRate`, donc $this ne la porte pas encore ici.
+			// construit `vatRule` après `vatRate`, donc $this ne la porte pas encore ici (getInputVatRule()).
 			->addAfterCheck('notAllowed', function(?float $vatRate, \PropertyList $l): bool {
 
 				if($l->isBuilt('accountNumber') === FALSE or $vatRate === NULL) {
 					return TRUE;
 				}
 
-				return self::acceptsVat($this['accountNumber'], $l->input['vatRule'] ?? NULL);
+				return self::acceptsVat($this['accountNumber'], self::getInputVatRule($l));
 
 			})
 			->addAfterCheck('unexpected', function(?float $vatRate, \PropertyList $l): bool {
@@ -208,7 +221,7 @@ class PatternLine extends PatternLineElement {
 					return TRUE;
 				}
 
-				return self::acceptsVat($this['accountNumber'], $l->input['vatRule'] ?? NULL);
+				return self::acceptsVat($this['accountNumber'], self::getInputVatRule($l));
 
 			})
 			->addAfterCheck('unexpected', function(?float $vatCoefficient, \PropertyList $l): bool {

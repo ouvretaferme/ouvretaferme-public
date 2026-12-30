@@ -18,4 +18,12 @@ Céleri-rave à maturité. Calé sur l'ancien module (emprise 0,55, hauteur 0,66
 - Betterave : racine rouge, pétioles rouges.
 
 ## Couleurs (celles du module, reprises de l'ancien module)
-- `#c9b184`, `#d8c398` la boule · `#7fae4a` les côtes et les jeunes folioles · `#2f6b2a` les folioles.
+- `#c9b184`, `#dcc9a0` la boule · `#8dba52` les côtes et les jeunes folioles · `#2f6b2a` les folioles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une boule lisse et des folioles éparses, en losange, dès le bas des côtes : une gerbe maigre.
+- Trait retenu : une boule à facettes franches, bosselée, des côtes claires nues et droites jusqu'à mi-hauteur, puis des folioles en coin, dentées.
+- Couleurs : `#d8c398` devient `#dcc9a0` (la boule), `#7fae4a` devient `#8dba52` (les côtes). `#c9b184` et `#2f6b2a` inchangés.
+- Triangles 182 avant, 268 après, maximum 273.
+- C'est une racine qui n'est pas lissée : ses facettes font ses bosses.
+- Source : cette fiche, aucune photo mesurée.

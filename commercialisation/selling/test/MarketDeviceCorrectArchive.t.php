@@ -114,10 +114,10 @@ class MarketDeviceCorrectArchiveTest extends MarketDeviceCorrectFixtureTest {
 		$this->assertEquals('Avoir', $rowCredit['Type d\'opération']);
 		$this->assertEquals(ArchiveUi::getSaleReference($eSale), $rowCredit['Référence d\'origine'], 'l\'avoir cite sa vente');
 		$this->assertEquals(ArchiveUi::getSaleReference($eSaleMarket), $rowCredit['Marché d\'origine'], 'et son marché');
-		$this->assertEquals(2, $rowCredit['Numéro de suite']);
+		$this->assertEquals(2, $rowCredit['Numéro de vente sur la caisse']);
 		$this->assertEquals($eMarketDevice['id'], $rowCredit['Numéro de caisse']);
-		$this->assertEquals('Jean & Marie O\'Neil', $rowCredit['Porteur du service'], 'le porteur du service, en clair');
-		$this->assertEquals(\Clock::date().' 09:30:00', $rowCredit['Heure de l\'appareil']);
+		$this->assertEquals('Jean & Marie O\'Neil', $rowCredit['Vendeur'], 'le vendeur, en clair');
+		$this->assertEquals(\Clock::date().' 09:30:00', $rowCredit['Heure de la vente sur l\'appareil']);
 		$this->assertTrue($rowCredit['Heure de réception'] !== NULL);
 
 		$this->assertEquals('Vente', $rowNew['Type d\'opération'], 'la neuve est une vente ordinaire');
@@ -160,7 +160,7 @@ class MarketDeviceCorrectArchiveTest extends MarketDeviceCorrectFixtureTest {
 
 		$row = $this->getTransaction($eSaleOnline);
 
-		foreach(['Référence d\'origine', 'Marché d\'origine', 'Numéro de caisse', 'Numéro de suite', 'Heure de l\'appareil', 'Heure de réception', 'Porteur du service'] as $column) {
+		foreach(['Référence d\'origine', 'Marché d\'origine', 'Numéro de caisse', 'Numéro de vente sur la caisse', 'Heure de la vente sur l\'appareil', 'Heure de réception', 'Vendeur'] as $column) {
 			$this->assertEquals(NULL, $row[$column], $column.' reste vide hors poste');
 		}
 
@@ -195,7 +195,7 @@ class MarketDeviceCorrectArchiveTest extends MarketDeviceCorrectFixtureTest {
 
 		$row = $this->getTransaction($eSaleResumed);
 
-		$this->assertEquals(1, $row['Numéro de suite'], 'le numéro du ticket, gardé par la mise de côté');
+		$this->assertEquals(1, $row['Numéro de vente sur la caisse'], 'le numéro de la vente sur la caisse, gardé par la mise de côté');
 		$this->assertEquals(\Clock::date().' 12:00:00', $row['Heure de réception'], 'la réception aussi');
 
 		$rows = $this->getSection(self::SECTION_SET_ASIDE);
@@ -236,7 +236,7 @@ class MarketDeviceCorrectArchiveTest extends MarketDeviceCorrectFixtureTest {
 		$this->assertEquals(1, count($rows), 'le second avoir est à l\'archive, seul de la structure');
 		$this->assertEquals(MarketDeviceSetAsideUi::p('reason')->values[MarketDeviceSetAside::CORRECTION_REFUSED], $rows[0]['Motif']);
 		$this->assertEquals('En attente', $rows[0]['État']);
-		$this->assertEquals(1, $rows[0]['Numéro de suite d\'origine'], 'le numéro corrigé');
+		$this->assertEquals(1, $rows[0]['Numéro de la vente corrigée sur la caisse'], 'le numéro corrigé');
 		$this->assertEquals(\util\TextUi::csvNumber(-3.0), $rows[0]['Montant TTC']);
 		$this->assertTrue(str_contains($rows[0]['Lignes'], $eItemParent['name']), 'le libellé est relu sur l\'article du marché');
 		$this->assertTrue(str_contains($rows[0]['Règlements'], $this->getMethod()['name']), 'le mode est nommé');
@@ -284,7 +284,7 @@ class MarketDeviceCorrectArchiveTest extends MarketDeviceCorrectFixtureTest {
 		$rows = $this->getSection(self::SECTION_SET_ASIDE);
 
 		$this->assertEquals([NULL, NULL, NULL], [$rows[0]['Montant TTC'], $rows[0]['Règlements'], $rows[0]['Lignes']], 'en-tête seul : vides, pas à 0');
-		$this->assertEquals('Article 999999999, , quantité 1, montant 3, TVA ', $rows[1]['Lignes'], 'article inconnu : libellé et taux vides');
+		$this->assertEquals('Article 999999999 inconnu, quantité 1, montant 3', $rows[1]['Lignes'], 'article inconnu, sans libellé ni taux');
 
 	}
 
@@ -330,8 +330,8 @@ class MarketDeviceCorrectArchiveTest extends MarketDeviceCorrectFixtureTest {
 		$rows = $this->getSection(self::SECTION_SET_ASIDE);
 
 		$this->assertEquals(2, count($rows));
-		$this->assertEquals('Article '.$eItem['parent']['id'].', , quantité 1, montant 3, TVA ', $rows[0]['Lignes'], 'article perdu');
-		$this->assertEquals('Article '.$eItem['id'].', , quantité 1, montant 3, TVA ', $rows[1]['Lignes'], 'article d\'une autre vente');
+		$this->assertEquals('Article '.$eItem['parent']['id'].' inconnu, quantité 1, montant 3', $rows[0]['Lignes'], 'article perdu');
+		$this->assertEquals('Article '.$eItem['id'].' inconnu, quantité 1, montant 3', $rows[1]['Lignes'], 'article d\'une autre vente');
 
 	}
 

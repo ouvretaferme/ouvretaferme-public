@@ -121,7 +121,7 @@ class ExistsForUpdateTest extends \Test {
 
 			return NULL;
 
-		// `Database::select()` ne rattrape pas PDO, contrairement à `exec()` : le code du moteur se lit
+		// `Database::select()` garde l'exception de PDO sur une attente dépassée, que `exec()` traduit : le code du moteur se lit
 		// donc dans `errorInfo`, `getCode()` ne rendant que le SQLSTATE générique `HY000`.
 		} catch(\PDOException $e) {
 

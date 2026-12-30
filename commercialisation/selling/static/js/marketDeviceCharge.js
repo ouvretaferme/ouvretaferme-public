@@ -38,9 +38,10 @@ class SellingMarketDeviceCharge {
 	// serveur ou le réseau, que `uncertain` garde aussi pour espacer les relectures
 	static terminalSilent = new Set();
 
-	// Les gestes de la carte que la marque porte (`TerminalLib::getCharge()`) : l'adresse de leur page, et les refus qui
-	// disent que le TPE n'a pas reçu le montant. Sans prestataire, aucune carte ne part
-	static terminal = {route: null, unreached: []};
+	// Les gestes de la carte que la marque porte (`TerminalLib::getCharge()`) : l'adresse de leur page, le délai de l'envoi
+	// au TPE en millisecondes (`MarketDeviceLib::CHARGE_TIMEOUT`), et les refus qui disent que le TPE n'a pas reçu le
+	// montant. Sans prestataire, aucune carte ne part
+	static terminal = {route: null, timeout: 0, unreached: []};
 
 	// Ce que « Non » fait après avoir écarté la carte trouvée, par id de vente (lot carte-libre) : `send` quand doCharge
 	// l'a proposée au lieu d'envoyer au TPE, et la carte part alors au TPE ; `otherwise` quand « Autre moyen » l'a
@@ -69,7 +70,7 @@ class SellingMarketDeviceCharge {
 		switch(charge.state) {
 
 			case 'requested' :
-				return (SellingMarketDeviceDraft.getRequestDelay(draft, Date.now(), SellingMarketDeviceSend.timeout) > 0) ? 'wait' : 'silent';
+				return (SellingMarketDeviceDraft.getRequestDelay(draft, Date.now(), this.terminal.timeout) > 0) ? 'wait' : 'silent';
 
 			case 'sent' :
 				return 'wait';
@@ -100,8 +101,8 @@ class SellingMarketDeviceCharge {
 	static readTerminal(node) {
 
 		this.terminal = (node.dataset.chargeRoute === undefined) ?
-			{route: null, unreached: []} :
-			{route: node.dataset.chargeRoute, unreached: JSON.parse(node.dataset.chargeUnreached)};
+			{route: null, timeout: 0, unreached: []} :
+			{route: node.dataset.chargeRoute, timeout: parseInt(node.dataset.chargeTimeout) * 1000, unreached: JSON.parse(node.dataset.chargeUnreached)};
 
 	}
 
@@ -156,9 +157,9 @@ class SellingMarketDeviceCharge {
 
 	}
 
-	/** L'issue de `response`, ou `{lost}` au délai de l'envoi d'une vente, la réponse pouvant encore arriver. */
-	static race(response) {
-		const delay = new Promise(resolve => setTimeout(() => resolve({lost: true, late: true}), SellingMarketDeviceSend.timeout));
+	/** L'issue de `response`, ou `{lost}` au délai `timeout`, par défaut celui de l'envoi d'une vente, la réponse pouvant encore arriver. */
+	static race(response, timeout = SellingMarketDeviceSend.timeout) {
+		const delay = new Promise(resolve => setTimeout(() => resolve({lost: true, late: true}), timeout));
 		return Promise.race([response, delay]);
 	}
 
@@ -235,7 +236,7 @@ class SellingMarketDeviceCharge {
 					// Le verdict de l'envoi compte encore venu après le délai (race())
 					.then(excluded => this.post(context, node, 'doCharge', {reader: request.reader, amount: request.amount / 100, excluded: excluded}, {late: true}));
 
-				return this.race(response)
+				return this.race(response, this.terminal.timeout)
 					.then(outcome => {
 
 						if(outcome.late === true) {
@@ -680,7 +681,7 @@ class SellingMarketDeviceCharge {
 				return;
 			}
 
-			const delay = SellingMarketDeviceDraft.getRequestDelay(draft, now, SellingMarketDeviceSend.timeout);
+			const delay = SellingMarketDeviceDraft.getRequestDelay(draft, now, this.terminal.timeout);
 
 			if(delay > 0) {
 

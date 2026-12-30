@@ -411,7 +411,7 @@ class LedgerGapTest extends \preaccounting\FecFixtureTest {
 		$this->assertTrue(str_contains($notes[\financialYear\FinancialYear::MONTHLY], 'le 22/12/2025 et omises de la déclaration de décembre 2025.'), 'déclaration mensuelle');
 		$this->assertTrue(str_contains($notes[\financialYear\FinancialYear::QUARTERLY], 'omises de la déclaration du 4e trimestre 2025.'), 'déclaration trimestrielle');
 		$this->assertTrue(str_contains($notes[\financialYear\FinancialYear::ANNUALLY], 'omises de la CA12A de 2025.'), 'déclaration annuelle');
-		$this->assertTrue(str_contains($notes['none'], 'Elles relèvent de la déclaration de TVA de …, qui les a omises.'), 'période à compléter');
+		$this->assertTrue(str_contains($notes['none'], 'omises de la déclaration de TVA de ….'), 'période à compléter');
 		$this->assertTrue(str_contains($notes['none'], 'base hors taxe de … €, au taux de … %, soit … € de TVA'), 'calcul à compléter');
 
 		$this->createCorrection($correctionOther, NULL);
@@ -729,8 +729,8 @@ class LedgerGapTest extends \preaccounting\FecFixtureTest {
 
 	/**
 	 * Les refus de l'enregistrement de la correction, joué comme `OperationCreateLib::create()` le passe à
-	 * `prepareOperations()`. Ses écritures restent dans la transaction du cas, qui s'arrête là : `create()` annulerait
-	 * avec elle celle du cas.
+	 * `prepareOperations()`. Ses écritures restent dans la transaction du cas, qui s'arrête là : `create()` les
+	 * annulerait.
 	 */
 	private function createCorrectionRefused(array $correction, array $input): array {
 

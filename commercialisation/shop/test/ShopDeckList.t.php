@@ -369,10 +369,13 @@ class ShopDeckListTest extends ShopPageFixtureTest {
 
 		foreach($pages as [, $href, $ajax, $page]) {
 			$this->assertEquals($href, $ajax, 'le lien de la page '.$page.' ne charge pas son adresse');
-			$this->assertEquals('/ferme/'.$this->eStructure['id'].'/boutique/1?date=3&page='.$page, $href, 'la page '.$page.' n\'a pas l\'adresse de l\'écran');
+			$this->assertEquals('/ferme/'.$this->eStructure['id'].'/boutique/1?date=3&page='.$page, html_entity_decode($href), 'la page '.$page.' n\'a pas l\'adresse de l\'écran');
 		}
 
-		$this->assertTrue(str_contains($h, encode("Lime.Pagination.form('/ferme/".$this->eStructure['id']."/boutique/1?date=3&page={page}', this, 'DateManage.Open');")), '« Aller à » ne charge pas la page sur place');
+		preg_match('/onsubmit="Lime\.Pagination\.form\(([^"]*), this, ([^",]*)\);"/', $h, $form);
+
+		$this->assertEquals('/ferme/'.$this->eStructure['id'].'/boutique/1?date=3&page={page}', json_decode(html_entity_decode($form[1] ?? '')), '« Aller à » ne charge pas l\'adresse de l\'écran');
+		$this->assertEquals("'DateManage.Open'", html_entity_decode($form[2] ?? '', ENT_QUOTES), '« Aller à » ne charge pas la page sur place');
 		$this->assertFalse(str_contains($h, 'folded'), 'folded se recopie dans l\'adresse des pages');
 
 		$source = file_get_contents(__DIR__.'/../ui/Date.u.php');
@@ -940,7 +943,9 @@ class ShopDeckListTest extends ShopPageFixtureTest {
 		$h = new ShopManageUi()->getDates($this->eStructure, $data->eShop);
 
 		$this->assertTrue(str_contains(HeaderUi::getShop($this->eStructure, $data->eShop, $data->ccShop), $closed), 'le titre d\'une boutique fermée ne porte pas la marque Fermée');
-		$this->assertTrue(str_contains($h, 'util-deck-band-state'), 'une livraison de boutique fermée ne le dit pas');
+		$bands = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><body>'.$h, LIBXML_NOERROR)->querySelectorAll('.util-deck-band-state');
+
+		$this->assertTrue(in_array(s("Boutique fermée"), array_map(fn(\Dom\Element $band) => trim($band->textContent), iterator_to_array($bands)), TRUE), 'une livraison de boutique fermée ne le dit pas');
 		$this->assertTrue(str_contains($h, 'util-deck-tabs'), 'une livraison de boutique fermée perd ses onglets');
 
 	}

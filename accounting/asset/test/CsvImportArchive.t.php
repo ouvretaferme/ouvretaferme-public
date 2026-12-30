@@ -52,6 +52,40 @@ class CsvImportArchiveTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * Le même fichier redéposé se refuse à la prévisualisation tant que ses fiches sont au registre, sans
+	 * quoi chacune y entrerait une seconde fois et la clôture passerait chaque dotation deux fois. La
+	 * recherche ne lit pas l'exercice. Un fichier modifié d'un caractère reste importable, et le même
+	 * fichier aussi une fois ses fiches supprimées.
+	 */
+	public function testSameFileIsRefused(): void {
+
+		$description = 'TEST doublon '.uniqid();
+
+		$data = $this->upload([$this->line($description)]);
+
+		$this->assertEquals(TRUE, $data['eImportDuplicate']->empty(), 'un fichier jamais importé passe');
+
+		CsvLib::importAssets($this->eStructure['eFinancialYear'], $data['import'], $data['fileName'], $data['fileContent']);
+
+		$again = $this->upload([$this->line($description)], 'autre-nom.csv');
+
+		$this->assertEquals(TRUE, $again['eImportDuplicate']->notEmpty(), 'le même contenu, sous un autre nom, est reconnu');
+
+		$changed = $this->upload([$this->line($description.' bis')]);
+
+		$this->assertEquals(TRUE, $changed['eImportDuplicate']->empty(), 'un fichier modifié reste importable');
+
+		foreach(Asset::model()->select(Asset::getSelection())->whereDescription($description)->getCollection() as $eAsset) {
+			AssetLib::delete($eAsset);
+		}
+
+		$deleted = $this->upload([$this->line($description)]);
+
+		$this->assertEquals(TRUE, $deleted['eImportDuplicate']->empty(), 'le même fichier, ses fiches supprimées, redevient importable');
+
+	}
+
 	/** Le fichier survit à l'import, sous son nom d'origine et avec son contenu exact. */
 	public function testFileIsArchived(): void {
 

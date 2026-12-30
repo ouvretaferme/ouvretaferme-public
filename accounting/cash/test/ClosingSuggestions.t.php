@@ -287,6 +287,48 @@ class ClosingSuggestionsTest extends \account\AccountingTest {
 	}
 
 	/**
+	 * La file n'a qu'un panneau, donc qu'une tuile dans la tête du cahier (demandé le 2026-12-25). Elle compte ce qui demande
+	 * un geste, ou ce qui attend s'il ne reste rien d'autre, et ne dit retenir la validation que si ses lignes la retiennent.
+	 */
+	public function testTheFileHasASingleTile(): void {
+
+		$tile = function(array $all, array $holding, bool $canClose = TRUE): string {
+
+			$eRegister = new Register([
+				'id' => 1,
+				'stripe' => NULL,
+				'sumup' => NULL,
+				'closeDate' => '2026-11-30',
+				'stripeGap' => NULL,
+				'importAndCloseOffered' => FALSE,
+				'importDraft' => NULL,
+				'closingNegative' => ['negative' => FALSE, 'eCash' => new Cash()],
+				'suggestions' => 0,
+				'todo' => array_sum($all),
+				'todoGesturesAll' => array_combine(TodoLib::GESTURES, $all),
+				'todoHolding' => array_combine(TodoLib::GESTURES, $holding),
+			]);
+
+			$closing = ['closeDate' => '2026-11-30', 'negative' => FALSE, 'waiting' => (array_sum($holding) > 0), 'blocked' => NULL, 'suggestions' => 0, 'cashflows' => 0];
+
+			$html = new HeaderUi()->getBlocking($eRegister, $canClose ? $closing : NULL, '2026-11', FALSE);
+
+			$this->assertEquals(($all === [0, 0]) ? 0 : 1, substr_count($html, 'panel=todo'), 'une tuile pour toute la file, aucune quand elle est vide');
+
+			return $this->getText($html);
+
+		};
+
+		$this->assertEquals('À traiter 19 opérations avant de valider novembre', $tile([19, 2], [12, 2]), 'les deux qui attendent ne sont pas à traiter');
+		$this->assertEquals('À traiter 19 opérations', $tile([19, 2], [0, 2]), 'novembre n\'est retenu que par des lignes qui attendent');
+		$this->assertEquals('À traiter 3 opérations', $tile([3, 0], [0, 0]), 'des ventes à corriger ne retiennent pas la validation');
+		$this->assertEquals('En attente 2 opérations avant de valider novembre', $tile([0, 2], [0, 1]), 'plus rien à faire, deux lignes attendent');
+		$this->assertEquals('À traiter 19 opérations', $tile([19, 2], [12, 2], FALSE), 'qui ne valide pas d\'ici ne lit pas ce qui retient la validation');
+		$this->assertEquals('', $tile([0, 0], [0, 0]), 'une file vide n\'a pas de tuile');
+
+	}
+
+	/**
 	 * Un brouillard vide qui attend encore des opérations à importer ne se dit pas « Aucune opération » à côté de
 	 * « après l'import de 6 opérations » (cas vu en dev le 01/12/2026) : la tuile ne donne pas de nombre.
 	 * Ni à traiter ni à rattacher, elle dit le brouillard vide.
@@ -448,6 +490,11 @@ class ClosingSuggestionsTest extends \account\AccountingTest {
 
 		return HeaderUi::getClosingCase(new Register(['importAndCloseOffered' => $offered, 'importDraft' => $importDraft]), $closing);
 
+	}
+
+	/** Le texte d'un morceau d'écran, sans ses balises. */
+	private function getText(string $html): string {
+		return trim(preg_replace('/\s+/u', ' ', strip_tags(str_replace('<', ' <', $html))));
 	}
 
 }

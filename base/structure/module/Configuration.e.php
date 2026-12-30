@@ -18,6 +18,10 @@ class Configuration extends ConfigurationElement {
 
 	}
 
+	public function assertUpdateVat(): bool {
+		return $this->acceptUpdateVat() and $this->canUpdate();
+	}
+
 	/**
 	 * Une structure redevable de la TVA émet ses factures électroniques sous son numéro (BT-31) : sans lui, le
 	 * SIREN part à sa place (BT-32) et la plateforme agréée refuse la facture.
@@ -235,13 +239,6 @@ class Configuration extends ConfigurationElement {
 				}
 
 				return is_bool($vatDebitsOption);
-
-			});
-
-		$l->property('reconciliationDifferenceAmountMax')
-			->addAfterCheck('value', function(?int $amount) {
-
-				return ($amount === NULL or ($amount >= 0 and $amount <= \bank\BankSetting::MAX_AMOUNT_DIFFERENCE_RECONCILIATION_AUTOMATIC));
 
 			});
 

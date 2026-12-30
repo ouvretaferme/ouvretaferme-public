@@ -24,6 +24,8 @@ class RainImportTest extends \Test {
 
 		Rain::model()->beginTransaction();
 
+		RainTest::clearGauges($eZone['structure']);
+
 		$this->eGauge = RainTest::place($eZone['structure'], $eZone);
 
 	}
@@ -34,6 +36,9 @@ class RainImportTest extends \Test {
 		unset($_FILES['csv']);
 
 		Rain::model()->rollBack();
+
+		// Le rollback ne défait pas la mémoïsation de `conf()`
+		\structure\FeatureLib::forgetAll();
 
 	}
 

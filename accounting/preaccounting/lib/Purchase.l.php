@@ -785,9 +785,9 @@ Class PurchaseLib {
 				->getCollection(index: 'id');
 		}
 
-		$attachable = [];
+		$assets = [];
 
-		$cOperation = $cOperation->find(function(\journal\Operation $eOperation) use ($cInvoicing, $invoicingByPayment, $cInvoicingPaid, &$attachable) {
+		$cOperation = $cOperation->find(function(\journal\Operation $eOperation) use ($cInvoicing, $invoicingByPayment, $cInvoicingPaid, &$assets) {
 
 			if($cInvoicing->offsetExists($eOperation['hash'])) {
 				$eInvoicing = $cInvoicing[$eOperation['hash']];
@@ -808,12 +808,17 @@ Class PurchaseLib {
 				return FALSE;
 			}
 
-			if($eOperation->acceptCreateAsset() === FALSE) {
+			$assets[$eOperation['accountLabel']] ??= \asset\AssetLib::getAll(new \Search(['accountLabel' => $eOperation['accountLabel']]));
 
-				$attachable[$eOperation['accountLabel']] ??= \asset\AssetLib::getAll(new \Search(['accountLabel' => $eOperation['accountLabel']]))
-					->contains(fn($eAsset) => $eAsset->acceptAttach());
+			if($eOperation->acceptCreateAsset()) {
+				// Une fiche saisie avant la facture attend encore d'être justifiée, même quand elle ne reçoit plus de dépense
+				$eOperation['isAttachable'] = $assets[$eOperation['accountLabel']]->contains(fn($eAsset) => ($eAsset->amountLeftToAttach() > 0 or $eAsset->acceptAttach()));
+			} else {
 
-				if($attachable[$eOperation['accountLabel']] === FALSE) {
+				// Un avoir ne se règle qu'en rejoignant une fiche
+				$eOperation['isAttachable'] = $assets[$eOperation['accountLabel']]->contains(fn($eAsset) => $eAsset->acceptAttach());
+
+				if($eOperation['isAttachable'] === FALSE) {
 					return FALSE;
 				}
 
@@ -895,6 +900,76 @@ Class PurchaseLib {
 		}
 
 		\invoicing\LineLib::updateCollection($eItemMissing['cLineCouple'], $eLine, $properties);
+
+	}
+
+	/**
+	 * Les comptes choisis dans la fenêtre de l'import, enregistrés ensemble ou pas du tout. Un article laissé sans compte
+	 * reste à traiter et ne retient pas les autres.
+	 *
+	 * @param $accountNumbers le compte de chaque rang, sous l'identifiant de sa ligne
+	 * @param $accountQueries le texte de chaque champ : sans compte choisi dans la liste, il est refusé
+	 */
+	public static function chooseAccounts(\structure\Structure $eStructure, string $from, string $to, array $accountNumbers, array $accountQueries): void {
+
+		$fw = new \FailWatch();
+
+		$accountNumbersChosen = array_filter($accountNumbers, fn($accountNumber) => is_string($accountNumber) and $accountNumber !== '');
+		$accountQueriesOnly = array_diff_key(array_filter($accountQueries, fn($accountQuery) => $accountQuery !== ''), $accountNumbersChosen);
+
+		foreach(array_keys($accountQueriesOnly) as $lineId) {
+			\Fail::log('preaccounting\Purchase::accountNumber.empty', wrapper: 'accountNumber['.$lineId.']');
+		}
+
+		$cItemMissing = self::getWithoutAccount(self::getRowsByMonth($eStructure, $from, $to));
+
+		// Un champ de compte laissé vide n'est pas posté : le premier rang se lit dans la liste
+		if($accountNumbersChosen === [] and $accountQueriesOnly === []) {
+			if($cItemMissing->empty()) {
+				\Fail::log('preaccounting\Purchase::rowGone');
+			} else {
+				\Fail::log('preaccounting\Purchase::accountNumber.empty', wrapper: 'accountNumber['.$cItemMissing->first()['id'].']');
+			}
+		}
+
+		$cLineChosen = new \Collection();
+
+		foreach($accountNumbersChosen as $lineId => $accountNumber) {
+
+			$eItemMissing = $cItemMissing->find(fn($eLine) => $eLine['id'] === $lineId, limit: 1, default: fn() => new \invoicing\Line());
+
+			if($eItemMissing->empty()) {
+				\Fail::log('preaccounting\Purchase::rowGone');
+				continue;
+			}
+
+			// Sur une copie : le rang garde sa proposition, que `chooseAccount()` compare au compte choisi
+			$eLineBuilt = clone $eItemMissing;
+			$eLineBuilt->buildIndex(['accountNumber'], ['accountNumber' => $accountNumbersChosen], $lineId);
+
+			$cLineChosen[$lineId] = $eItemMissing;
+
+		}
+
+		$fw->validate();
+
+		\invoicing\Line::model()->beginTransaction();
+
+		try {
+
+			foreach($cLineChosen as $lineId => $eItemMissing) {
+				self::chooseAccount($eStructure, clone $eItemMissing, $eItemMissing, $accountNumbersChosen[$lineId]);
+			}
+
+		} catch(\Throwable $e) {
+
+			\invoicing\Line::model()->rollBack();
+
+			throw $e;
+
+		}
+
+		\invoicing\Line::model()->commit();
 
 	}
 
@@ -1124,6 +1199,15 @@ Class PurchaseLib {
 
 		foreach($cItemMissing as $eLine) {
 			$eLine['amount'] = self::getAmount($eLine);
+		}
+
+	}
+
+	/** Le compte que la fenêtre de l'import remplit d'avance, ou NULL quand rien n'est proposé. */
+	public static function applyAccountNumbersProposed(\Collection $cItemMissing): void {
+
+		foreach($cItemMissing as $eLine) {
+			$eLine['accountNumberPrefilled'] = self::hasProposedAccount($eLine) ? self::getAccountNumberProposed($eLine) : NULL;
 		}
 
 	}

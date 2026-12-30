@@ -43,6 +43,8 @@ class InviteRoleEscapeTest extends CommunityFixtureTest {
 				'structure' => $eStructure,
 				'member' => new Member(),
 				'eMemberRevoked' => new Member(),
+				'email' => NULL,
+				'cInviteLink' => new \Collection(),
 				'type' => Invite::MEMBER,
 				'cRole' => new \Collection([$eRole['id'] => $eRole]),
 				'memberRole' => $eRole,

@@ -45,7 +45,13 @@ class TaskTreatmentTest extends \Test {
 
 			foreach($cStructure as $eStructure) {
 
-				if(\data\SchemaLib::hasDatabase(\structure\StructureSetting::getDatabaseName($eStructure)) === FALSE) {
+				$base = \structure\StructureSetting::getDatabaseName($eStructure);
+
+				// Les plus récentes d'abord : une création arrêtée laisse une base sans ses tables
+				if(
+					\data\SchemaLib::hasDatabase($base) === FALSE or
+					\data\SchemaLib::hasTable($base, 'seriesTask') === FALSE
+				) {
 					continue;
 				}
 
@@ -288,7 +294,7 @@ class TaskTreatmentTest extends \Test {
 
 	/**
 	 * Sans intervention choisie, seule l'action se refuse : le produit dépend d'elle et n'a pas à
-	 * ajouter l'erreur du catalogue E-Phy (signalé par Alain B le 2026-10-04).
+	 * ajouter l'erreur du catalogue E-Phy (signalé par un utilisateur le 2026-10-04).
 	 */
 	public function testProductsWithoutAction(): void {
 

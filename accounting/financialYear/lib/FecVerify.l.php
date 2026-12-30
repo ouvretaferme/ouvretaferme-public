@@ -50,7 +50,8 @@ class FecVerifyLib {
 	 */
 	public static function verify(\structure\Structure $eStructure, ?string $year = NULL, ?\Closure $done = NULL): array {
 
-		$cFinancialYear = FinancialYearLib::getAll()->sort(['startDate' => SORT_ASC]);
+		// Un tri en place retournerait la liste mémoïsée pour toute la requête
+		$cFinancialYear = (clone FinancialYearLib::getAll())->sort(['startDate' => SORT_ASC]);
 
 		if($year !== NULL) {
 			$cFinancialYear = $cFinancialYear->find(fn($e) => str_starts_with($e['endDate'], $year));
@@ -224,7 +225,7 @@ class FecVerifyLib {
 			}
 
 			// Un compte de tiers porte le code auxiliaire que l'import a composé avec le collectif
-			// (4010000 + ABCONS → 401ABCON). Un import antérieur à cette composition n'a pas de
+			// (4010000 + ABCONS → 401ABCONS). Un import antérieur à cette composition n'a pas de
 			// règle de tiers, et ses lignes sont restées sur leur compte.
 			[, , , , $compteNum, , $compAuxNum] = $cols;
 			$account = ImportLib::getThirdPartyAccountNumber($eImport['rules']['tiers'] ?? [], $compteNum, $compAuxNum) ?? $compteNum;
@@ -273,7 +274,7 @@ class FecVerifyLib {
 	 *
 	 * @return array<string,array{0: float, 1: float}>
 	 */
-	private static function compare(array $left, array $right): array {
+	public static function compare(array $left, array $right): array {
 
 		$gaps = [];
 
@@ -424,7 +425,7 @@ class FecVerifyLib {
 
 		$previous = NULL;
 
-		foreach(FinancialYearLib::getAll()->sort(['startDate' => SORT_ASC]) as $eFinancialYear) {
+		foreach((clone FinancialYearLib::getAll())->sort(['startDate' => SORT_ASC]) as $eFinancialYear) {
 
 			if($previous === NULL) {
 				$previous = $eFinancialYear;

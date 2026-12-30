@@ -1,5 +1,11 @@
 # Cerfeuil · fiche de référence
 
+## Ce qui change (2026-12-21)
+- Lu avant par les juges : céleri branche, verveine citronnelle.
+- Trait qui lève la confusion : des feuilles triangulaires en dentelle, brins étroits par paires de plus en plus courtes, vert tendre, feuilles du tour couchées.
+- Hauteur et emprise inchangées.
+- Juges à l'aveugle, tour 1 : céleri ou persil, indéterminé, aneth ou coriandre (non lu).
+
 Cerfeuil commun prêt à couper. Calé sur l'ancien module (emprise 0,30, hauteur 0,27). Proportions tenues de mémoire, aucune photo mesurée : à reprendre si une source est fournie.
 
 ## Proportions
@@ -18,3 +24,9 @@ Cerfeuil commun prêt à couper. Calé sur l'ancien module (emprise 0,30, hauteu
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#4f8a2c` les pétioles et le dessous · `#a2d04e` les feuilles · `#c4e46e` le cœur.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : une touffe clairsemée de triangles isolés, lue céleri, persil, aneth.
+- Trait retenu : des frondes vert tendre en trois pennes, chacune fendue en trois lobes en coin, étalées près du sol puis étagées jusqu'au cœur.
+- Triangles 99, maximum 99 ; hauteur, emprise et vent de l'ancien module.
+- Photos regardées : https://commons.wikimedia.org/wiki/File:Kerbel_(Anthriscus_cerefolium)_Anbau_in_Mulchvlies--Josef_Schlaghecken.jpg (Josef Schlaghecken, CC BY-SA 4.0) ; https://commons.wikimedia.org/wiki/File:Kerbel_(Anthriscus_cerefolium)_Topfpflanze--Josef_Schlaghecken.jpg (Josef Schlaghecken, CC BY-SA 4.0).

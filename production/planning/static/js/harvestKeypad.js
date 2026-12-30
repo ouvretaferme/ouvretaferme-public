@@ -342,9 +342,11 @@ class PlanningHarvestKeypad extends MainKeypad {
 
 	}
 
-	// Une saisie détaillée demandée avant l'ouverture ou la fermeture qui suit ne se pose plus (`PlanningHarvestKeypad.Detail`)
+	// Une saisie détaillée demandée avant l'ouverture ou la fermeture qui suit ne se pose plus : la vue l'écrit dans la
+	// feuille quel que soit le pavé ouvert (`harvestWeek:open`), et la saisie d'une case partirait avec la suivante, temps
+	// des personnes et suppression compris
 	static forgetDetail() {
-		this.sheet.dataset.keypadSequence = String(Number(this.sheet.dataset.keypadSequence ?? 0) + 1);
+		Ajax.Query.cancel('harvest-keypad-detail');
 	}
 
 	// Ouvert par une quantité ou des minutes du jour (`HarvestKeypadUi::getReplaceOpener()`)
@@ -369,9 +371,7 @@ class PlanningHarvestKeypad extends MainKeypad {
 		const opener = this.opener;
 		const replace = this.isReplace();
 
-		// Une réponse d'un autre jour ou d'une autre unité ne se pose plus, et la liste de l'équipe ouverte, déplacée sous
-		// `body`, ne survit pas à la saisie qu'elle accompagne
-		this.forgetDetail();
+		// La liste de l'équipe ouverte, déplacée sous `body`, ne survit pas à la saisie qu'elle accompagne
 		this.closeTeam();
 
 		// La touche de la personne attend la liste de la réponse (`team()`)
@@ -406,7 +406,8 @@ class PlanningHarvestKeypad extends MainKeypad {
 			form.qs('[data-keypad-time]').disabled = true;
 		}
 
-		new PlanningHarvestKeypad.Detail(this.sheet, this.sheet)
+		new Ajax.Query(this.sheet)
+			.latest('harvest-keypad-detail')
 			.method('get')
 			.url((open === null) ? url : url.setArgument('open', open))
 			.fetch()
@@ -1325,34 +1326,3 @@ class PlanningHarvestSearch {
 	}
 
 }
-
-/**
- * La saisie détaillée d'un pavé, numérotée sur la feuille. La vue l'écrit dans la feuille quel que soit le pavé ouvert
- * (`harvestWeek:open`) : une réponse arrivée après la fermeture ou une autre ouverture ne fait rien, sinon la saisie
- * d'une case partirait avec la suivante, temps des personnes et suppression compris. Chaque demande a son verrou, sinon
- * une quantité touchée pendant le chargement de la précédente n'ouvrirait rien (`LOCK_FAILED`).
- */
-PlanningHarvestKeypad.Detail = class extends Ajax.Query {
-
-	constructor(sheet, context) {
-
-		super(context);
-
-		this.sheet = sheet;
-		this.sequence = sheet.dataset.keypadSequence;
-
-		this.lockAs('keypad-detail-'+ this.sequence);
-
-	}
-
-	ok(text, resolve, reject) {
-
-		if(this.sheet.dataset.keypadSequence !== this.sequence) {
-			return;
-		}
-
-		super.ok(text, resolve, reject);
-
-	}
-
-};

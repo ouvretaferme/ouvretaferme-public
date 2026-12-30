@@ -5,7 +5,7 @@ class RepeatLib extends RepeatCrud {
 
 	public static function getTaskProperties(): array {
 		return [
-			'structure', 'season', 'cultivation', 'series', 'plant', 'variety', 'action', 'methods', 'tools', 'products', 'category', 'description', 'timeExpected', 'harvestSize', 'fertilizer',
+			'structure', 'season', 'cultivation', 'series', 'plant', 'variety', 'action', 'methods', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'category', 'description', 'timeExpected', 'harvestSize', 'fertilizer',
 			'status'
 		];
 	}
@@ -29,7 +29,7 @@ class RepeatLib extends RepeatCrud {
 	private static function moveTool(\work\Tool $eToolFrom, \work\Tool $eToolTo): void {
 
 		$cRepeat = Repeat::model()
-			->select(['id', 'tools', 'products', 'action' => ['fqn']])
+			->select(['id', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'action' => ['fqn']])
 			->whereStructure($eToolFrom['structure'])
 			->where('JSON_CONTAINS(tools, \''.$eToolFrom['id'].'\') OR JSON_CONTAINS(products, \''.$eToolFrom['id'].'\')')
 			->getCollection();
@@ -39,7 +39,7 @@ class RepeatLib extends RepeatCrud {
 			$eToolTo->applyMove($eRepeat, $eToolFrom);
 
 			Repeat::model()
-				->select(['tools', 'products'])
+				->select(['tools', 'toolsQuantity', 'toolsRemoved', 'products'])
 				->update($eRepeat);
 
 		}
@@ -225,11 +225,25 @@ class RepeatLib extends RepeatCrud {
 		// Création de la tâche
 		if($has) {
 
+			// La répétition se relit sous verrou avant de poser son occurrence : deux ouvertures simultanées du
+			// planning la liraient sinon au même point, et chacune poserait l'intervention (décidé le 2026-12-18).
+			Repeat::model()->beginTransaction();
+
+			if(
+				Repeat::model()->reloadForUpdate($eRepeat, ['current', 'discrete', 'completed']) === FALSE or
+				$eRepeat['completed'] or
+				in_array($week, $eRepeat['discrete'])
+			) {
+				Repeat::model()->commit();
+				return;
+			}
+
 			// On doit vérifier si la date réelle est toujours valide car la sélection initiale récupère en fonction du dernier jour de la semaine
 			if(
 				$eRepeat['current'] !== NULL and
 				$date <= $eRepeat['current']
 			) {
+				Repeat::model()->commit();
 				return;
 			}
 
@@ -258,7 +272,12 @@ class RepeatLib extends RepeatCrud {
 				sort($eRepeat['discrete']);
 
 			} else {
-				$eRepeat['current'] = date('Y-m-d', self::addFrequency($eRepeat, $eRepeat['current'] ?? $eRepeat['start']));
+
+				// Sans occurrence encore posée, celle qui vient de l'être est le départ
+				$eRepeat['current'] = ($eRepeat['current'] === NULL) ?
+					$eRepeat['start'] :
+					date('Y-m-d', self::addFrequency($eRepeat, $eRepeat['current']));
+
 			}
 
 			self::calculateCompleted($eRepeat);
@@ -266,6 +285,8 @@ class RepeatLib extends RepeatCrud {
 			Repeat::model()
 				->select('current', 'discrete', 'completed')
 				->update($eRepeat);
+
+			Repeat::model()->commit();
 
 		}
 
@@ -326,6 +347,22 @@ class RepeatLib extends RepeatCrud {
 			->update([
 				'methods' => new \Sql(Repeat::model()->pdo()->api->jsonRemove('methods', $eMethod['id']))
 			]);
+
+	}
+
+	/** Une répétition sert tant qu'elle n'est pas terminée, ou qu'une intervention la cite. */
+	public static function areUsed(\Collection $cRepeat): bool {
+
+		if($cRepeat->empty()) {
+			return FALSE;
+		}
+
+		return (
+			in_array(FALSE, $cRepeat->getColumn('completed'), TRUE) or
+			Task::model()
+				->whereRepeat('IN', $cRepeat)
+				->exists()
+		);
 
 	}
 

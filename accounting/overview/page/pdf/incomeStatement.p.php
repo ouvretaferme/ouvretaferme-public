@@ -18,7 +18,7 @@ new Page(function($data) {
 		);
 
 		$data->eFinancialYearComparison = \overview\IncomeStatementLib::getComparison($data->resultData, $data->eFinancialYearComparison);
-		$data->cAccount = \account\AccountLib::askByClasses(\overview\IncomeStatementLib::getAccountClasses($data->resultData));
+		$data->cAccount = \account\AccountLib::askByClasses(\overview\IncomeStatementLib::getAccountClasses($data->resultData), $data->eFinancialYear);
 
 		$data->eStructureIdentity = \financialYear\FinancialYearLib::getIdentity($data->eStructure, $data->eFinancialYear);
 

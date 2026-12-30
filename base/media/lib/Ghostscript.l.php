@@ -86,6 +86,10 @@ class GhostscriptLib {
 	 */
 	public static function getText(string $pdf, int $timeout, int $lengthMax): ?array {
 
+		if(self::isPdf($pdf) === FALSE) {
+			return NULL;
+		}
+
 		$directory = sys_get_temp_dir().'/'.self::DIRECTORY.bin2hex(random_bytes(8));
 
 		if(mkdir($directory, 0700) === FALSE) {
@@ -98,6 +102,35 @@ class GhostscriptLib {
 
 			// gs écrit ses messages sur la sortie standard, au code 0 sur un PDF qu'il répare : ils ne se mêlent pas au texte
 			return self::run(['-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sstdout=%stderr', '-sDEVICE=txtwrite', '-sOutputFile=-', 'document.pdf'], $timeout, $lengthMax, directory: $directory);
+
+		} finally {
+			self::deleteDirectory($directory);
+		}
+
+	}
+
+	/**
+	 * Le nombre de pages d'un PDF compté par `pdfpagecount`, au résultat de run(), sur une copie dans le répertoire
+	 * privé du processus, comme getText().
+	 */
+	public static function getPageCount(string $pdf, int $timeout, int $lengthMax): ?array {
+
+		if(self::isPdf($pdf) === FALSE) {
+			return NULL;
+		}
+
+		$directory = sys_get_temp_dir().'/'.self::DIRECTORY.bin2hex(random_bytes(8));
+
+		if(mkdir($directory, 0700) === FALSE) {
+			return NULL;
+		}
+
+		try {
+
+			file_put_contents($directory.'/document.pdf', $pdf);
+
+			// `runpdfbegin` lit le fichier lui-même : `-dSAFER` le lui interdit sans `--permit-file-read`
+			return self::run(['-q', '-dNODISPLAY', '-dSAFER', '--permit-file-read=document.pdf', '-c', '(document.pdf) (r) file runpdfbegin pdfpagecount = quit'], $timeout, $lengthMax, directory: $directory);
 
 		} finally {
 			self::deleteDirectory($directory);
@@ -124,6 +157,10 @@ class GhostscriptLib {
 	 * @return string[]|null
 	 */
 	public static function getTextPages(string $pdf, ?\Closure $bannerSkipped = NULL): ?array {
+
+		if(self::isPdf($pdf) === FALSE) {
+			return NULL;
+		}
 
 		$hasBanner = FALSE;
 
@@ -186,6 +223,10 @@ class GhostscriptLib {
 	 * @return array<array{text: string, pdf: ?string}>|null
 	 */
 	public static function getPages(string $pdf, int $pagesMax, bool &$tooMany = FALSE, bool $split = TRUE): ?array {
+
+		if(self::isPdf($pdf) === FALSE) {
+			return NULL;
+		}
 
 		$directory = sys_get_temp_dir().'/'.self::DIRECTORY.bin2hex(random_bytes(8));
 
@@ -269,6 +310,14 @@ class GhostscriptLib {
 
 		return ($pages === []) ? NULL : $pages;
 
+	}
+
+	/**
+	 * Sans l'en-tête d'un PDF, blancs tolérés devant, gs exécute le fichier comme un programme PostScript, même quand
+	 * `finfo` y a reconnu un PDF. Un tel contenu ne lui est jamais donné.
+	 */
+	private static function isPdf(string $content): bool {
+		return str_starts_with(ltrim(substr($content, 0, 1024), " \t\n\r\f"), '%PDF-');
 	}
 
 	/**

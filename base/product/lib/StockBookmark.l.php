@@ -14,5 +14,16 @@ class StockBookmarkLib extends StockBookmarkCrud {
 
 	}
 
+	public static function deleteByVariety(\plant\Variety $eVariety): void {
+
+		$eVariety->expects(['structure']);
+
+		StockBookmark::model()
+			->whereStructure($eVariety['structure'])
+			->whereVariety($eVariety)
+			->delete();
+
+	}
+
 }
 ?>

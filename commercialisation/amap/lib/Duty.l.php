@@ -23,6 +23,38 @@ class DutyLib extends DutyCrud {
 		return ['name', 'places', 'point'];
 	}
 
+	/**
+	 * Le poste d'une seule date, sous le verrou de la distribution : supprimée entre l'affichage du panneau et
+	 * l'enregistrement (`DistributionLib::deleteEmptyCollection()`), elle laisserait un poste sans date. Les poses en
+	 * série tiennent le verrou de l'AMAP, qui suffit, et s'en passent (`createLocked()`).
+	 */
+	public static function create(Duty $e): void {
+
+		$e->expects(['distribution']);
+
+		Duty::model()->beginTransaction();
+
+			$eDistribution = Distribution::model()
+				->select(['id'])
+				->whereId($e['distribution'])
+				->getForUpdate();
+
+			if($eDistribution->notEmpty()) {
+				self::createLocked($e);
+			}
+
+		Duty::model()->commit();
+
+		if($eDistribution->empty()) {
+			throw new \FailAction('amap\Distribution::cancel.changed');
+		}
+
+	}
+
+	private static function createLocked(Duty $e): void {
+		parent::create($e);
+	}
+
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name', 'places'];
 	}
@@ -679,15 +711,43 @@ class DutyLib extends DutyCrud {
 
 	/**
 	 * Les e-mails de l'annulation d'une distribution aux inscrits de ses permanences
-	 * (`selectNotified()`), au nom du collectif, une fois la transaction validée. Rend le nombre
+	 * (`getNotified()`), au nom du collectif, une fois la transaction validée. Rend le nombre
 	 * d'e-mails remis à `SendLib`, seule mesure qu'un test peut lire.
 	 */
 	public static function notifyCanceled(Distribution $e): int {
+		return self::sendCanceled($e, self::getNotified($e));
+	}
 
-		$e->expects(['amap', 'shopDate']);
+	/**
+	 * Les inscrits des permanences d'une distribution que son retrait prévient (`selectNotified()`), chacun avec son
+	 * poste : lus avant d'envoyer, et avant d'effacer les postes d'une distribution supprimée.
+	 */
+	public static function getNotified(Distribution $e): \Collection {
 
 		$cDuty = self::getByDistribution($e);
-		$cVolunteerNotified = self::selectNotified($e, $cDuty, VolunteerLib::getByDuties($cDuty));
+
+		return self::selectNotified($e, $cDuty, VolunteerLib::getByDuties($cDuty));
+
+	}
+
+	/**
+	 * Les postes de ces distributions, verrouillés : personne ne s'y inscrit plus (`VolunteerLib::create()`) entre la
+	 * lecture de ceux qu'on prévient et l'effacement.
+	 */
+	public static function lockByDistributions(\Collection $cDistribution): \Collection {
+
+		return Duty::model()
+			->select(['id', 'distribution'])
+			->whereDistribution('IN', $cDistribution)
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection(NULL, NULL, 'id');
+
+	}
+
+	public static function sendCanceled(Distribution $e, \Collection $cVolunteerNotified): int {
+
+		$e->expects(['amap', 'shopDate']);
 
 		if($cVolunteerNotified->empty()) {
 			return 0;
@@ -722,39 +782,62 @@ class DutyLib extends DutyCrud {
 	}
 
 	/**
+	 * Par distribution, les inscrits que ses permanences attendent (`selectExpected()`), avec ou sans
+	 * adresse : ceux que son changement prévient (`DistributionLib::fillNotifiedMoved()`).
+	 */
+	public static function getVolunteersExpected(\Collection $cDistribution): \Collection {
+
+		$ccDuty = self::getByDistributions($cDistribution);
+		$ccVolunteer = VolunteerLib::getByDuties(self::flatten($ccDuty));
+
+		$ccVolunteerExpected = new \Collection();
+
+		foreach($cDistribution as $eDistribution) {
+			$ccVolunteerExpected[$eDistribution['id']] = self::selectExpected($eDistribution, $ccDuty[$eDistribution['id']], $ccVolunteer);
+		}
+
+		return $ccVolunteerExpected;
+
+	}
+
+	/**
 	 * Parmi les inscrits des postes, ceux qu'une annulation prévient, chacun avec son poste : ceux qui
 	 * ont une adresse et font encore partie de l'AMAP, comme le rappel les choisit (`remindByAmap()`).
-	 * Personne pour une distribution passée, que plus aucune permanence n'attend.
 	 */
 	private static function selectNotified(Distribution $e, \Collection $cDuty, \Collection $ccVolunteer): \Collection {
+		return self::selectExpected($e, $cDuty, $ccVolunteer)->find(fn(Volunteer $eVolunteer) => $eVolunteer['customer']['email'] !== NULL);
+	}
+
+	/**
+	 * Parmi les inscrits des postes, ceux qui font encore partie de l'AMAP, chacun avec son poste.
+	 * Personne pour une distribution passée, que plus aucune permanence n'attend.
+	 */
+	private static function selectExpected(Distribution $e, \Collection $cDuty, \Collection $ccVolunteer): \Collection {
 
 		$e->expects(['shopDate' => ['deliveryDate']]);
 
-		$cVolunteerNotified = new \Collection();
+		$cVolunteerExpected = new \Collection();
 
 		if($e['shopDate']['deliveryDate'] < \Clock::date()) {
-			return $cVolunteerNotified;
+			return $cVolunteerExpected;
 		}
 
 		foreach($cDuty as $eDuty) {
 
 			foreach($ccVolunteer[$eDuty['id']] as $eVolunteer) {
 
-				if(
-					$eVolunteer['customer']['email'] === NULL or
-					$eVolunteer['customer']['status'] !== \selling\Customer::ACTIVE
-				) {
+				if($eVolunteer['customer']['status'] !== \selling\Customer::ACTIVE) {
 					continue;
 				}
 
 				$eVolunteer['duty'] = $eDuty;
-				$cVolunteerNotified[$eVolunteer['id']] = $eVolunteer;
+				$cVolunteerExpected[$eVolunteer['id']] = $eVolunteer;
 
 			}
 
 		}
 
-		return $cVolunteerNotified;
+		return $cVolunteerExpected;
 
 	}
 
@@ -787,7 +870,9 @@ class DutyLib extends DutyCrud {
 		$sent = 0;
 
 		foreach($cConfiguration as $eConfiguration) {
-			$sent += self::remindByAmap($eConfiguration, $mentioned);
+			\structure\StructureLib::runInStructurePass($eConfiguration['amap'], 'DutyLib::remind', migrate: FALSE, closure: function() use($eConfiguration, $mentioned, &$sent) {
+				$sent += self::remindByAmap($eConfiguration, $mentioned);
+			});
 		}
 
 		return $sent;
@@ -961,20 +1046,30 @@ class DutyLib extends DutyCrud {
 		$sent = 0;
 
 		foreach($cConfiguration as $eConfiguration) {
+			\structure\StructureLib::runInStructurePass($eConfiguration['amap'], 'amap/cron/duty:alert', migrate: FALSE, closure: function() use($eConfiguration, &$sent) {
+				$sent += self::alertByAmap($eConfiguration);
+			});
+		}
 
-			foreach(self::getAlertable($eConfiguration) as $eDistribution) {
+		return $sent;
 
-				new \mail\SendLib()
-					->setStructure($eConfiguration['amap'])
-					->setTo($eConfiguration['amap']['legalEmail'])
-					->setContent(...MailUi::getDutyAlertMail($eConfiguration, $eDistribution))
-					->send();
+	}
 
-				DistributionLib::markDutyAlerted($eDistribution);
+	private static function alertByAmap(Configuration $eConfiguration): int {
 
-				$sent++;
+		$sent = 0;
 
-			}
+		foreach(self::getAlertable($eConfiguration) as $eDistribution) {
+
+			new \mail\SendLib()
+				->setStructure($eConfiguration['amap'])
+				->setTo($eConfiguration['amap']['legalEmail'])
+				->setContent(...MailUi::getDutyAlertMail($eConfiguration, $eDistribution))
+				->send();
+
+			DistributionLib::markDutyAlerted($eDistribution);
+
+			$sent++;
 
 		}
 
@@ -1383,9 +1478,18 @@ class DutyLib extends DutyCrud {
 	 */
 	public static function synchronizeUpcoming(\Collection $cDistribution, array $lines, array $renames = []): void {
 
+		if($cDistribution->empty()) {
+			return;
+		}
+
 		DistributionLib::fillPoints($cDistribution);
 
 		Duty::model()->beginTransaction();
+
+			DistributionLib::lockAmap($cDistribution->first()['amap']);
+
+			// Une date vide a pu être supprimée depuis la lecture des dates : elle ne reçoit plus de poste.
+			$cDistribution = DistributionLib::selectExisting($cDistribution);
 
 			$ccDuty = self::getByDistributions($cDistribution);
 
@@ -1440,7 +1544,7 @@ class DutyLib extends DutyCrud {
 
 			if($eDuty->empty()) {
 
-				self::create(new Duty([
+				self::createLocked(new Duty([
 					'distribution' => $eDistribution,
 					'point' => self::getLinePointPosed($line, $ePoint),
 					'name' => $line['name'],
@@ -1619,7 +1723,7 @@ class DutyLib extends DutyCrud {
 
 		foreach(self::selectLines($lines, $cPoint) as $line) {
 
-			self::create(new Duty([
+			self::createLocked(new Duty([
 				'distribution' => $eDistribution,
 				'point' => self::getLinePointPosed($line, self::getLinePoint($line, $cPoint)),
 				'name' => $line['name'],

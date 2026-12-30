@@ -189,13 +189,21 @@ class PlaceUi {
 		if($cZone->empty()) {
 
 			$h = '<div class="util-block-info">';
-				$h .= '<p>';
-					$h .= match($source) {
-						'series' => s("Vous ne pouvez pas assoler cette série car vous n'avez pas encore configuré vos parcelles et vos planches de culture."),
-						'task' => s("Vous ne pouvez pas assoler cette intervention car vous n'avez pas encore configuré vos parcelles et vos planches de culture.")
-					};
-				$h .= '</p>';
-				$h .= '<a href="'.\structure\StructureUi::urlSoil($eStructure, $e['season']).'" class="btn btn-secondary">'.s("Configurer mes emplacements").'</a>';
+
+				if($eStructure->canManage()) {
+
+					$h .= '<p>';
+						$h .= match($source) {
+							'series' => s("Configurez le plan des parcelles pour assoler cette série."),
+							'task' => s("Configurez le plan des parcelles pour assoler cette intervention.")
+						};
+					$h .= '</p>';
+					$h .= '<a href="'.\structure\StructureUi::urlSoil($eStructure, $e['season']).'" class="btn btn-secondary">'.s("Configurer le plan des parcelles").'</a>';
+
+				} else {
+					$h .= '<p>'.s("Le plan des parcelles n'a pas encore été créé. Seul un responsable de la structure peut le démarrer.").'</p>';
+				}
+
 			$h .= '</div>';
 
 			return new \Panel(
@@ -214,41 +222,40 @@ class PlaceUi {
 			new PlaceGardenUi()->setPlaced($e)->getGarden($eStructure, $cZone, $eZoneSelected, $e['season']) :
 			new \map\ZoneUi()->setPlaced($e)->getPlan($eStructure, $cZone, $eZoneSelected, $e['season']);
 
+		$filters = '';
+
 		if($e['use'] === Series::BED) {
 
 			if($source === 'series') {
 
 				if($e['bedStartCalculated'] === NULL or $e['bedStopCalculated'] === NULL) {
 
-					$h .= \main\DesignUi::getCallout('todo', \Asset::icon('exclamation-circle-fill').' '.s("Pensez à renseigner sur la série {value} les dates de semis direct ou de plantation ainsi que les périodes de récolte attendues afin qu'elle s'affiche au bon endroit sur le diagramme de temps.", SeriesUi::link($e, TRUE)));
+					$h .= \main\DesignUi::getCallout('todo', \Asset::icon('exclamation-circle-fill').' '.s("Indiquez la semaine de semis direct ou de plantation et les semaines de récolte de la série {value} pour la voir au bon moment sur le plan.", SeriesUi::link($e, TRUE)));
 
 				}
 
-				$h .= $this->getPlaceSearch($e, $search, inline: TRUE, origin: $origin);
+				$filters = $this->getPlaceSearch($e, $search, inline: TRUE, origin: $origin);
 
 			}
 
 		}
 
-		$h .= '<div class="tabs tabs-lg soil-views" onrender="MapZone.measureSoilViews()">';
-			$h .= '<div class="tabs-item-wrapper">';
-				$h .= '<div class="tabs-item">';
+		$tabs = '';
 
-					foreach([
-						\structure\Member::GARDEN => s("Plan"),
-						\structure\Member::PLAN => s("Liste"),
-					] as $viewKey => $viewLabel) {
+		foreach([
+			\structure\Member::GARDEN => s("Plan"),
+			\structure\Member::PLAN => s("Liste"),
+		] as $viewKey => $viewLabel) {
 
-						$url = '/series/place:update?structure='.$eStructure['id'].'&'.$source.'='.$e['id'].'&view='.$viewKey.($origin === NULL ? '' : '&origin='.$origin);
+			$url = '/series/place:update?structure='.$eStructure['id'].'&'.$source.'='.$e['id'].'&view='.$viewKey.($origin === NULL ? '' : '&origin='.$origin);
 
-						$h .= '<a onclick="new Ajax.Query().url(\''.$url.'\' + SeriesPlace.filters() + SeriesUngroup.param()).method(\'get\').fetch()" class="tab-item '.($viewKey === $viewSoil ? 'selected' : '').'">'.$viewLabel.'</a>';
+			$tabs .= '<a onclick="new Ajax.Query().url(\''.$url.'\' + SeriesPlace.filters() + SeriesUngroup.param()).method(\'get\').fetch()" class="tab-item '.($viewKey === $viewSoil ? 'selected' : '').'">'.$viewLabel.'</a>';
 
-					}
+		}
 
-				$h .= '</div>';
-				$h .= '<div class="tabs-item-label soil-views-aside">'.new \map\ZoneUi()->setPlaced($e)->getPlanCorner($eStructure, $cZone, $eZoneSelected, $e['season']).'</div>';
-			$h .= '</div>';
-		$h .= '</div>';
+		// La rangée des onglets porte les filtres à sa droite, comme celle de l'assolement de la structure
+		// (HeaderUi::getSoilViews()), et « Mes parcelles » passe au pied du panneau, comme dans sa barre du bas.
+		$h .= \main\DesignUi::getPageTabs($tabs, tools: $filters, attributes: ['class' => 'soil-views', 'onrender' => 'MapZone.measureSoilViews()']);
 
 		// Le raccourci de saut vit sur un observateur posé au rendu : la page du
 		// panneau ne passe par aucune des vues qui l'arment.
@@ -262,7 +269,9 @@ class PlaceUi {
 			title: $title,
 			subTitle: $subTitle,
 			body: $h,
-			footer: $this->getSubmit($source, $e),
+			// La barre du bas du panneau, comme celle de l'assolement (ZoneUi::getSoilBar()) : ce qui est assolé, puis les
+			// parcelles, dont le menu s'ouvre vers le haut
+			footer: '<div class="place-update-foot">'.$this->getSubmit($source, $e).new \map\ZoneUi()->setPlaced($e)->getPlanCorner($eStructure, $cZone, $eZoneSelected, $e['season'], dropdown: 'top-end').'</div>',
 			close: INPUT('close', ['reloadIgnoreCascade', 'passthrough'], 'passthrough')
 		);
 
@@ -281,16 +290,16 @@ class PlaceUi {
 				switch($e['use']) {
 
 					case Series::BED :
-						$h .= s("Sélectionné : {value} mL", '<span id="place-update-value">'.($e['length'] ?? 0).'</span>');
+						$h .= s("{value} mL assolés", '<span id="place-update-value">'.($e['length'] ?? 0).'</span>');
 						if($e['lengthTarget']) {
-							$h .= s(" / Objectif : {value} mL", $e['lengthTarget']);
+							$h .= ' '.s("sur un objectif de {value} mL", $e['lengthTarget']);
 						}
 						break;
 
 					case Series::BLOCK :
-						$h .= s("Sélectionné : {value} m²", '<span id="place-update-value">'.($e['area'] ?? 0).'</span>');
+						$h .= s("{value} m² assolés", '<span id="place-update-value">'.($e['area'] ?? 0).'</span>');
 						if($e['areaTarget']) {
-							$h .= s(" / Objectif : {value} m²", $e['areaTarget']);
+							$h .= ' '.s("sur un objectif de {value} m²", $e['areaTarget']);
 						}
 						break;
 
@@ -315,7 +324,7 @@ class PlaceUi {
 			$eSeries['bedStopCalculated'] !== NULL
 		);
 
-		$h = '<div id="place-search" class="place-search'.($inline ? ' place-search-inline' : '').'">';
+		$h = '<div id="place-search" class="place-search">';
 
 			$h .= $form->openAjax(LIME_REQUEST_PATH, ['method' => 'get', 'class' => 'place-search-form']);
 				$h .= $form->hidden('search', 1);
@@ -328,39 +337,59 @@ class PlaceUi {
 					$h .= $form->hidden('origin', $origin);
 				}
 
-				$h .= $this->getPlaceChip($form, 'mode', s("Mode"), [
-					'' => s("Plein champ et abri"),
-					\map\Plot::OPEN_FIELD => s("Plein champ"),
-					\map\Plot::GREENHOUSE => s("Abri"),
-				], $search->get('mode'), neutral: NULL);
+				$filters = [
+					['mode', s("Mode"), [
+						'' => s("Plein champ et abri"),
+						\map\Plot::OPEN_FIELD => s("Plein champ"),
+						\map\Plot::GREENHOUSE => s("Abri"),
+					], $search->get('mode'), NULL],
+				];
 
 				if($search->get('canWidth')) {
 
-					$h .= $this->getPlaceChip($form, 'width', $inline ? s("Largeur") : s("Largeur de planche"), [
+					$filters[] = ['width', $inline ? s("Largeur") : s("Largeur de planche"), [
 						0 => s("Toutes"),
 						1 => s("{value} cm", $eSeries['bedWidth']),
-					], (int)$search->get('width'), neutral: 0);
+					], (int)$search->get('width'), 0];
 
 				}
 
 				if($hasDates) {
 
-					$h .= $this->getPlaceChip($form, 'free', s("Planches libres"), [
+					$filters[] = ['free', s("Planches libres"), [
 						0 => s("Peu importe"),
 						100 => s("Oui"),
 						1 => s("À ± 1 semaine"),
 						2 => s("À ± 2 semaines"),
-					], $search->get('available'), neutral: 0);
+					], $search->get('available'), 0];
 
 				}
 
-				$h .= $this->getPlaceChip($form, 'rotation', $inline ? s("Rotation") : s("Rotation par famille"), [
+				$filters[] = ['rotation', $inline ? s("Rotation") : s("Rotation par famille"), [
 					0 => s("Peu importe"),
 					2 => s("2 ans"),
 					3 => s("3 ans"),
 					4 => s("4 ans"),
 					5 => s("5 ans"),
-				], $search->get('rotation'), neutral: 0);
+				], $search->get('rotation'), 0];
+
+				$chips = '';
+
+				foreach($filters as [$name, $label, $options, $current, $neutral]) {
+
+					$current = array_key_exists((string)$current, array_change_key_case($options)) ? $current : $neutral;
+
+					$h .= $form->select($name, $options, $current, ['required' => TRUE, 'class' => 'hide', 'onchange' => 'SeriesPlace.search()']);
+
+					$chip = $this->getPlaceChip($name, $label, $options, $current, $neutral);
+
+					// Dans le panneau, les jetons sont les gestes de la barre, qui ne met à sa hauteur que ses enfants
+					// directs ; dans la carte du bac des séries, chacun prend sa rangée.
+					$chips .= $inline ? $chip : '<div class="place-search-filter">'.$chip.'</div>';
+
+				}
+
+				$h .= $inline ? \main\DesignUi::getGesturesBar($chips) : $chips;
 
 			$h .= $form->close();
 
@@ -370,9 +399,7 @@ class PlaceUi {
 
 	}
 
-	protected function getPlaceChip(\util\FormUi $form, string $name, string $label, array $options, mixed $current, mixed $neutral): string {
-
-		$current = array_key_exists((string)$current, array_change_key_case($options)) ? $current : $neutral;
+	protected function getPlaceChip(string $name, string $label, array $options, mixed $current, mixed $neutral): string {
 
 		$value = $options[$current ?? ''] ?? reset($options);
 
@@ -381,24 +408,20 @@ class PlaceUi {
 		// peignait comme un filtre actif alors qu'il ne filtre rien.
 		$isActive = ((string)$current !== (string)$neutral);
 
-		$h = '<div class="place-search-filter">';
+		$items = [];
 
-			$items = [];
+		foreach($options as $key => $option) {
+			$items[] = [NULL, $option, (string)$key === (string)$current, NULL, ['onclick' => 'SeriesPlace.setFilter(this, \''.$name.'\', \''.$key.'\')']];
+		}
 
-			foreach($options as $key => $option) {
-				$items[] = [NULL, $option, (string)$key === (string)$current, NULL, ['onclick' => 'SeriesPlace.setFilter(this, \''.$name.'\', \''.$key.'\')']];
-			}
+		$chip = '<span class="place-chip-label">'.$label.'</span>';
+		$chip .= '<span class="place-chip-value">'.$value.'</span>';
 
-			$chip = '<span class="place-chip-label">'.$label.'</span>';
-			$chip .= '<span class="place-chip-value">'.$value.'</span>';
+		// Les valeurs du mode nomment seules ce qu'elles retiennent (« Plein champ », « Abri ») : au téléphone, le jeton
+		// armé se passe de sa question (place.css)
+		$class = ($name === 'mode') ? 'place-chip place-chip-named' : 'place-chip';
 
-			$h .= \main\DesignUi::getChipDropdown($chip, $items, state: $isActive ? 'is-solid' : '', attributes: ['class' => 'place-chip'.($isActive ? ' place-chip-on' : '')]);
-
-			$h .= $form->select($name, $options, $current, ['required' => TRUE, 'class' => 'hide', 'onchange' => 'SeriesPlace.search()']);
-
-		$h .= '</div>';
-
-		return $h;
+		return \main\DesignUi::getChipDropdown($chip, $items, active: $isActive, attributes: ['class' => $class, 'data-filter' => $name]);
 
 	}
 
@@ -531,16 +554,6 @@ class PlaceUi {
 
 	}
 
-	public static function getEditingTip(string $helper): string {
-
-		if($helper === '') {
-			return '';
-		}
-
-		return '<div id="place-helper" class="hide" data-helper="'.encode($helper).'">'.s("Sélectionnez une série sur le plan pour la déplacer ou changer son assolement.").'</div>';
-
-	}
-
 	public static function getLabels(\structure\Structure $eStructure): string {
 
 		return '<script type="text/javascript">window.seriesPlaceLabels = '.json_encode([
@@ -552,15 +565,18 @@ class PlaceUi {
 			'sendBack' => s("Envoyer à l'arrière-plan"),
 			'poseOpen' => s("Ouvrir la série"),
 			'poseClose' => s("Fermer"),
-			'filterHere' => s("dont {value} ici", '{value}'),
-			'filterNone' => s("aucune ici"),
-			'outsideShow' => s("Afficher le hors jardin"),
-			'outsideHide' => s("Masquer le hors jardin"),
+			'taskWeek' => s("Semaine {value}", '{value}'),
+			'taskBedOne' => s("planche {value}", '{value}'),
+			'taskBedMany' => s("planches {value}", '{value}'),
+			'filterHere' => s("dont {value} sur cette parcelle", '{value}'),
+			'filterNone' => s("aucune sur cette parcelle"),
+			'outsideShow' => s("Afficher les planches hors jardin"),
+			'outsideHide' => s("Masquer les planches hors jardin"),
 			'removeBed' => s("Retirer cette planche"),
-			'removeBedConfirm' => s("Cette planche sera retirée de l'assolement de la série. Continuer ?"),
+			'removeBedConfirm' => s("Retirer cette planche de l'assolement de la série ?"),
 			'removeBedMany' => s("Retirer ces {value} planches", '{value}'),
-			'removeBedConfirmMany' => s("Ces {value} planches seront retirées de l'assolement de la série. Continuer ?", '{value}'),
-			'removeBedConfirmTask' => s("Cette planche sera retirée de l'assolement de l'intervention. Continuer ?"),
+			'removeBedConfirmMany' => s("Retirer ces {value} planches de l'assolement de la série ?", '{value}'),
+			'removeBedConfirmTask' => s("Retirer cette planche de l'assolement de l'intervention ?"),
 			'sizeOnBed' => s("{series} sur la planche {bed}", ['series' => '{series}', 'bed' => '{bed}']),
 			'sizeOnFill' => s("{series} sur la surface libre", ['series' => '{series}']),
 			'sizeBedOnly' => s("Longueur à assoler · planche {bed}", ['bed' => '{bed}']),
@@ -576,8 +592,8 @@ class PlaceUi {
 			'hiddenOne' => s("bloc à l'arrière-plan"),
 			'hiddenMany' => s("blocs à l'arrière-plan"),
 			'hiddenRestore' => s("Tout ramener devant"),
-			'manySelected' => s("séries retenues"),
-			'manyOutOfPlot' => s("Les séries retenues ne tiennent pas à cet endroit : l'emplacement d'arrivée n'a pas assez de planches."),
+			'manySelected' => s("séries sélectionnées"),
+			'manyOutOfPlot' => s("Les séries sélectionnées ne tiennent pas à cet endroit, déposez-les sur un emplacement qui a assez de planches."),
 			'deselect' => s("Tout désélectionner"),
 			'hiddenOneByOne' => s("1 planche masquée par « {value} »", '{value}'),
 			'hiddenManyByOne' => s("{count} planches masquées par « {value} »", ['count' => '{count}', 'value' => '{value}']),
@@ -1134,10 +1150,10 @@ class PlaceUi {
 	}
 
 	/**
-	 * $week reçoit la semaine de la position, sauf au premier jour et à la dernière semaine d'une pérenne, que
-	 * l'assolement pose à l'année.
+	 * Le lundi de la semaine de la position, décalé de $gap jours ; une pérenne se pose à l'année, du 1er janvier au
+	 * 25 décembre, à sa première et à sa dernière semaine.
 	 */
-	protected function positionToWeek(Series $eSeries, int $position, int $season, int $gap, ?string &$week = NULL): int {
+	protected function positionToWeek(Series $eSeries, int $position, int $season, int $gap): int {
 
 		$positionSeason = (int)floor($position / 100);
 		$positionWeek = (int)($position - $positionSeason * 100);
@@ -1156,9 +1172,7 @@ class PlaceUi {
 
 		}
 
-		$week = $year.'-W'.sprintf('%02d', $positionWeek);
-
-		return strtotime($week.' + '.$gap.' DAYS');
+		return strtotime($year.'-W'.sprintf('%02d', $positionWeek).' + '.$gap.' DAYS');
 
 	}
 
@@ -1236,8 +1250,10 @@ class PlaceUi {
 			return '';
 		}
 
+		// Le bloc couvre la seule semaine de l'intervention, comme le cadre « + » où elle se pose (getTaskBounds()).
+		// positionStop, la semaine suivante, borne la voie (getTimelineLines()) et non le dessin.
 		$minTs = $this->positionToWeekTask($ePlace['positionStart'], $season, 0);
-		$maxTs = $this->positionToWeekTask($ePlace['positionStop'], $season, 6);
+		$maxTs = $this->positionToWeekTask($ePlace['positionStart'], $season, 6);
 
 		[$startTs, $stopTs] = $this->getBounds(self::getCalendar($eStructure), $season);
 
@@ -1255,9 +1271,10 @@ class PlaceUi {
 
 		$style .= $this->getPositionStyle($startTs, $stopTs, $minTs, $maxTs);
 
-		$h = '<div class="place-grid-series-timeline '.$class.'" style="'.$style.'" data-task="'.$eTask['id'].'" data-url="'.\planning\TaskDetailUi::url($eTask).'" data-span="1" data-bed="'.$eBed['id'].'" data-bed-length="'.($eBed['length'] ?? 0).'">';
-			// Sur le papier, le nom part sous la planche (getTasksPrinted())
-			if($print === FALSE) {
+		$h = '<div class="place-grid-series-timeline '.$class.'" style="'.$style.'" data-task="'.$eTask['id'].'" data-url="'.\planning\TaskDetailUi::url($eTask).'" data-span="1" data-bed="'.$eBed['id'].'" data-bed-length="'.($eBed['length'] ?? 0).'" data-week="'.week_number($eTask['doneWeek'] ?? $eTask['plannedWeek']).'">';
+			// Sur le papier, le nom part sous la planche (getTasksPrinted()). Le cadre où l'intervention se posera n'en porte
+			// pas, comme celui d'une série : il entoure « + Ajouter », et le titre du panneau nomme déjà l'intervention.
+			if($print === FALSE and $isPlaceholder === FALSE) {
 				$h .= '<span class="place-grid-series-timeline-name">'.encode($name).'</span>';
 			}
 		$h .= '</div>';
@@ -1305,10 +1322,8 @@ class PlaceUi {
 
 		$soilColor = self::getSoilColor($eStructure);
 
-		$minWeek = NULL;
-		$maxWeek = NULL;
-		$minTs = $this->positionToWeek($eSeries, $ePlace['positionStart'], $season, 0, $minWeek);
-		$maxTs = $this->positionToWeek($eSeries, $ePlace['positionStop'], $season, 6, $maxWeek);
+		$minTs = $this->positionToWeek($eSeries, $ePlace['positionStart'], $season, 0);
+		$maxTs = $this->positionToWeek($eSeries, $ePlace['positionStop'], $season, 6);
 
 		$h = '';
 
@@ -1382,7 +1397,7 @@ class PlaceUi {
 
 				// Les traits des semaines des interventions disent la récolte à la place de la bande plus foncée
 				if($eStructure->getView('viewSoilTaskWeeks')) {
-					$h .= self::getSoilActionsBars(self::getSoilActions($eStructure, $eSeries, $cCultivation, $minWeek, $maxWeek), $minTs, $maxTs);
+					$h .= self::getSoilActionsBars(self::getSoilActions($eStructure, $eSeries, $cCultivation), $minTs, $maxTs);
 				} else {
 					$h .= self::getSoilHarvest($cCultivation, $minTs, $maxTs);
 				}
@@ -1436,34 +1451,18 @@ class PlaceUi {
 
 	/**
 	 * Les semaines des interventions d'un bloc, quand le membre les affiche : l'implantation de chaque culture, sa récolte
-	 * de la première à la dernière semaine, et, sur une série annuelle, une intervention qui prépare le sol seulement si
-	 * sa première semaine ouvre le bloc ou sa dernière le ferme. Chacune avec la couleur de son action.
+	 * de la première à la dernière semaine, et, sur une série annuelle, chaque semaine d'une intervention qui prépare le
+	 * sol. Chacune avec la couleur de son action ; getSoilActionsBars() écarte ce qui tombe hors du bloc.
 	 *
 	 * @return array<array{color: string, weekStart: string, weekStop: string}>
 	 */
-	protected static function getSoilActions(\structure\Structure $eStructure, Series $eSeries, \Collection $cCultivation, ?string $minWeek, ?string $maxWeek): array {
+	protected static function getSoilActions(\structure\Structure $eStructure, Series $eSeries, \Collection $cCultivation): array {
 
 		if($eStructure->getView('viewSoilTaskWeeks') === FALSE) {
 			return [];
 		}
 
 		$actions = [];
-
-		if($eSeries['cycle'] === Series::ANNUAL) {
-
-			foreach($eSeries['cTaskSoil'] as $eTaskSoil) {
-
-				if($eTaskSoil['minWeek'] === $minWeek) {
-					$actions[] = ['color' => $eTaskSoil['action']['color'], 'weekStart' => $eTaskSoil['minWeek'], 'weekStop' => $eTaskSoil['minWeek']];
-				}
-
-				if($eTaskSoil['maxWeek'] === $maxWeek) {
-					$actions[] = ['color' => $eTaskSoil['action']['color'], 'weekStart' => $eTaskSoil['maxWeek'], 'weekStop' => $eTaskSoil['maxWeek']];
-				}
-
-			}
-
-		}
 
 		// L'implantation et la récolte se trouvent par leur fqn, que chaque structure porte une fois
 		$cActionMain = \work\WorkSetting::getMainActions($eStructure);
@@ -1491,6 +1490,18 @@ class PlaceUi {
 
 			if($harvests !== [] and $cActionMain->offsetExists(ACTION_RECOLTE)) {
 				$actions[] = ['color' => $cActionMain[ACTION_RECOLTE]['color'], 'weekStart' => min($harvests), 'weekStop' => max($harvests)];
+			}
+
+		}
+
+		// Après l'implantation : à semaine égale, getSoilActionsBars() garde cet ordre, et le trait du sol passe devant
+		// celui de la plantation
+		if($eSeries['cycle'] === Series::ANNUAL) {
+
+			foreach($eSeries['cTaskSoil'] as $eTaskSoil) {
+				foreach($eTaskSoil['weeks'] as $week) {
+					$actions[] = ['color' => $eTaskSoil['action']['color'], 'weekStart' => $week, 'weekStop' => $week];
+				}
 			}
 
 		}

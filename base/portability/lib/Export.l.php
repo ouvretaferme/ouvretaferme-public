@@ -192,6 +192,8 @@ class ExportLib {
 	const REFERENCE = [
 		'reference\Phyto' => 'référentiel des produits phytosanitaires',
 		'reference\PhytoUsage' => 'référentiel des usages phytosanitaires',
+		'reference\AnimalBreed' => 'référentiel des races élevées',
+		'reference\AnimalSpecies' => 'référentiel des espèces élevées',
 		'reference\Plant' => 'référentiel des espèces',
 		'reference\PlantCriterion' => 'référentiel des critères de notation des variétés',
 		'reference\PlantFamily' => 'référentiel des familles botaniques',
@@ -199,6 +201,7 @@ class ExportLib {
 		'reference\PlantTag' => 'référentiel des étiquettes de variétés',
 		'reference\PlantVariety' => 'référentiel des variétés',
 		'reference\PlantVarietyName' => 'référentiel des noms de variétés',
+		'reference\Production' => 'référentiel des productions',
 		'reference\ToolboxFertilizationCrop' => 'référentiel de fertilisation',
 		'reference\ToolboxFertilizationMaterial' => 'référentiel de fertilisation',
 		'reference\ToolboxFertilizationSource' => 'référentiel de fertilisation',
@@ -277,7 +280,7 @@ class ExportLib {
 	 * (ou, pour `ROLE_POLYMORPHIC`, la colonne qui le dit) et la raison.
 	 *
 	 * Toute colonne d'un type de `TYPES_DECLARED` y figure, lue une à une, sauf les tableaux d'identifiants que
-	 * la duplication d'une structure déclare déjà (`\structure\SchoolLib::PROPERTIES_JSON` et
+	 * la copie d'une ferme école déclare déjà (`\structure\SchoolLib::PROPERTIES_JSON` et
 	 * `PROPERTIES_JSON_USER`), lus là-bas. Un `json` qui porte des identifiants
 	 * d'un seul module est `ROLE_JSON` ou `ROLE_ACCOUNT`, et sa raison dit s'ils sont en liste ou en clés. Un
 	 * `json` qui mêle des valeurs à des identifiants n'est `ROLE_VALUE` que si ces identifiants sont ceux de
@@ -315,12 +318,14 @@ class ExportLib {
 		],
 		'plant\Plant' => [
 			'tagsAccepted' => [self::ROLE_JSON, 'reference\PlantTag', 'liste d\'étiquettes du référentiel'],
+			'productions' => [self::ROLE_JSON, 'reference\Production', 'liste d\'ateliers du référentiel'],
 			'criteria' => [self::ROLE_JSON, 'reference\PlantCriterion', 'liste de critères du référentiel'],
 		],
 		'plant\Variety' => [
 			'numberPlantKilogram' => [self::ROLE_VALUE, NULL, 'nombre de plants au kilogramme'],
 			'stock' => [self::ROLE_VALUE, NULL, 'quantité en stock'],
 			'ratingOverall' => [self::ROLE_VALUE, NULL, 'note d\'ensemble'],
+			'oepp' => [self::ROLE_VALUE, NULL, 'code culture du référentiel du ministère, constante de `reference\OeppLib`'],
 			'tags' => [self::ROLE_JSON, 'reference\PlantTag', 'liste d\'étiquettes du référentiel'],
 		],
 		'plant\VarietyRating' => [
@@ -377,6 +382,7 @@ class ExportLib {
 			'hasCommunitySchools' => [self::ROLE_DEFAULT, NULL, 'fonctionnalité d\'un groupe, que l\'export refuse'],
 			'hasCommunityLearning' => [self::ROLE_DEFAULT, NULL, 'fonctionnalité d\'un groupe, que l\'export refuse'],
 			'hasCommunityAid' => [self::ROLE_DEFAULT, NULL, 'fonctionnalité d\'un groupe, que l\'export refuse'],
+			'hasCommunityTrial' => [self::ROLE_DEFAULT, NULL, 'fonctionnalité d\'un groupe, que l\'export refuse'],
 		],
 		'structure\Member' => [
 			'viewPlanningOrder' => [self::ROLE_JSON, 'work\Action', 'liste ordonnée d\'actions'],
@@ -755,7 +761,7 @@ class ExportLib {
 	}
 
 	/**
-	 * Le rôle d'un tableau d'identifiants que la duplication d'une structure connait déjà : elle décale les mêmes
+	 * Le rôle d'un tableau d'identifiants que la copie d'une ferme école connait déjà : elle décale les mêmes
 	 * identifiants quand elle copie une structure dans une autre, et sa liste se tient à jour par sa sentinelle.
 	 *
 	 * @return ?array{string, ?string}

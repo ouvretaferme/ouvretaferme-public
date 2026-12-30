@@ -157,6 +157,84 @@ class RejeuTest extends \account\AccountingTest {
 
 		$this->assertEquals(['moved' => TRUE, 'gaps' => []], RejeuLib::comparePhoto($before, ['fingerprint' => 'y', 'values' => ['bilan.a' => 11.0]]), 'donnée bougée : pas d\'alerte, la photo se remplace');
 
+		$beforeThirdParties = ['thirdParties' => 'a'] + $before;
+		$after = ['fingerprint' => 'x', 'values' => ['bilan.a' => 11.0]];
+
+		$this->assertEquals(['moved' => TRUE, 'gaps' => []], RejeuLib::comparePhoto($beforeThirdParties, ['thirdParties' => 'b'] + $after), 'un tiers changé, tout le reste égal : donnée bougée');
+		$this->assertEquals(1, count(RejeuLib::comparePhoto($beforeThirdParties, ['thirdParties' => 'a'] + $after)['gaps']), 'tiers inchangés : le chiffre changé alerte');
+
+		$comparison = RejeuLib::comparePhoto($before, ['thirdParties' => 'b'] + $after);
+		$this->assertFalse($comparison['moved'], 'une photo sans empreinte des tiers ne passe pas en donnée bougée');
+		$this->assertEquals(1, count($comparison['gaps']), 'et son chiffre changé alerte encore');
+
+	}
+
+	/**
+	 * Un tiers changé sans que la date de modification de l'écriture bouge, comme le fait la correction d'une
+	 * reprise : l'empreinte des tiers le voit, l'autre non.
+	 */
+	public function testThirdPartyFingerprint(): void {
+
+		[$eFinancialYear, $eFinancialYearNext] = $this->stageSigGrant(1986);
+
+		$eOperationCustomer = $this->stageThirdPartyOperation($eFinancialYear, '41100000');
+		$eOperationBank = $this->stageThirdPartyOperation($eFinancialYear, '51200000');
+		$eOperationNext = $this->stageThirdPartyOperation($eFinancialYearNext, '40100000');
+
+		$fingerprint = RejeuLib::getFingerprint($eFinancialYear);
+		$thirdParties = RejeuLib::getThirdPartyFingerprint($eFinancialYear);
+		$thirdPartiesNext = RejeuLib::getThirdPartyFingerprint($eFinancialYearNext);
+
+		$this->assertEquals($thirdParties, RejeuLib::getThirdPartyFingerprint($eFinancialYear), 'la même donnée rend la même empreinte');
+
+		$this->changeThirdParty($eOperationBank, new \thirdParty\ThirdParty(['id' => 990002]));
+		$this->assertEquals($thirdParties, RejeuLib::getThirdPartyFingerprint($eFinancialYear), 'le tiers d\'un compte de banque, que le bilan ne lit pas, ne compte pas');
+
+		$this->changeThirdParty($eOperationNext, new \thirdParty\ThirdParty());
+		$this->assertEquals($thirdParties, RejeuLib::getThirdPartyFingerprint($eFinancialYear), 'ni celui d\'un exercice qui suit');
+		$this->assertTrue($thirdPartiesNext !== RejeuLib::getThirdPartyFingerprint($eFinancialYearNext), 'un tiers retiré d\'un compte fournisseur se voit dans son exercice');
+
+		$thirdPartiesNext = RejeuLib::getThirdPartyFingerprint($eFinancialYearNext);
+
+		$this->changeThirdParty($eOperationCustomer, new \thirdParty\ThirdParty(['id' => 990002]));
+		$this->assertTrue($thirdParties !== RejeuLib::getThirdPartyFingerprint($eFinancialYear), 'un tiers remplacé par un autre se voit');
+		$this->assertTrue($thirdPartiesNext !== RejeuLib::getThirdPartyFingerprint($eFinancialYearNext), 'et dans l\'exercice qui suit, où son solde se reporte');
+
+		$this->assertEquals($fingerprint, RejeuLib::getFingerprint($eFinancialYear), 'décor : l\'autre empreinte ne voit aucun de ces changements');
+
+	}
+
+	// Sans build() : seuls comptent le compte, le tiers et une date de modification antérieure au changement de tiers
+	private function stageThirdPartyOperation(FinancialYear $eFinancialYear, string $accountLabel): \journal\Operation {
+
+		$eOperation = new \journal\Operation([
+			'financialYear' => $eFinancialYear,
+			'accountNumber' => substr($accountLabel, 0, 3),
+			'accountLabel' => $accountLabel,
+			'thirdParty' => new \thirdParty\ThirdParty(['id' => 990001]),
+			'date' => $eFinancialYear['endDate'],
+			'occurredAt' => $eFinancialYear['endDate'],
+			'description' => 'Décor rejeu',
+			'type' => \journal\Operation::DEBIT,
+			'amount' => 10.00,
+			'createdAt' => '2026-06-01 00:00:00',
+			'updatedAt' => '2026-06-01 00:00:00',
+		]);
+
+		\journal\Operation::model()->insert($eOperation);
+
+		return $eOperation;
+
+	}
+
+	// Par le Lib, comme la correction d'une reprise (RepriseLib::tiersBalance())
+	private function changeThirdParty(\journal\Operation $eOperation, \thirdParty\ThirdParty $eThirdParty): void {
+
+		$eOperation['thirdParty'] = $eThirdParty;
+		\journal\OperationLib::update($eOperation, ['thirdParty']);
+
+		$this->assertEquals('2026-06-01 00:00:00', \journal\Operation::model()->select('updatedAt')->whereId($eOperation)->get()['updatedAt'], 'décor : changer le tiers ne touche pas la date de modification');
+
 	}
 
 	public function testClassify(): void {
@@ -185,7 +263,7 @@ class RejeuTest extends \account\AccountingTest {
 
 	public function testClassifyWith(): void {
 
-		$gap = ['check' => RejeuLib::OPENING, 'key' => '11900000', 'dataDate' => '2026-01-19 10:00:00', 'legalCategory' => NULL, 'accountingType' => NULL];
+		$gap = ['check' => RejeuLib::OPENING, 'key' => '11900000', 'dataDate' => '2026-01-19 10:00:00', 'legalCategory' => NULL, 'accountingType' => NULL, 'facts' => ['allocatedOnRecord' => TRUE]];
 
 		$this->assertEquals(['class' => RejeuLib::INTENDED, 'rule' => 0], RejeuLib::classifyWith($gap, RejeuLib::DATA_MOVED), 'un écart voulu reste voulu, même quand une écriture de N est postérieure à l\'ouverture');
 		$this->assertEquals(['class' => RejeuLib::INTENDED, 'rule' => 0], RejeuLib::classifyWith($gap, RejeuLib::STATE), 'un écart voulu reste voulu sur une ouverture classée état');
@@ -213,14 +291,23 @@ class RejeuTest extends \account\AccountingTest {
 
 	public function testDocumentMoved(): void {
 
-		$unwritten = ['operations' => 0, 'assets' => 0, 'accounts' => 1, 'accountsWritten' => 0];
-		$written = ['operations' => 0, 'assets' => 0, 'accounts' => 1, 'accountsWritten' => 1];
+		$unwritten = ['operations' => 0, 'assets' => 0, 'accounts' => 1, 'accountsWritten' => 0, 'accountsElsewhere' => 0];
+		$written = ['operations' => 0, 'assets' => 0, 'accounts' => 1, 'accountsWritten' => 1, 'accountsElsewhere' => 0];
+		$elsewhere = ['operations' => 0, 'assets' => 0, 'accounts' => 0, 'accountsWritten' => 0, 'accountsElsewhere' => 1];
+
+		foreach([ArchiveSetting::BALANCE_SHEET, ArchiveSetting::OPENING, ArchiveSetting::CLOSING, ArchiveSetting::FEC, ArchiveSetting::JOURNAL, ArchiveSetting::BALANCE] as $kind) {
+			$this->assertTrue(RejeuLib::isDocumentMoved($kind, $elsewhere), $kind.' lit un nom dans un autre plan');
+		}
+
+		foreach([ArchiveSetting::INCOME_STATEMENT, ArchiveSetting::SIG, ArchiveSetting::ACCOUNTING_PLAN, ArchiveSetting::ASSETS] as $kind) {
+			$this->assertFalse(RejeuLib::isDocumentMoved($kind, $elsewhere), $kind.' n\'en lit aucun');
+		}
 
 		$this->assertFalse(RejeuLib::isDocumentMoved(ArchiveSetting::BALANCE, $unwritten), 'un compte créé sans écriture ne fait pas bouger la balance');
 		$this->assertFalse(RejeuLib::isDocumentMoved(ArchiveSetting::FEC, $unwritten), 'ni le FEC');
 		$this->assertTrue(RejeuLib::isDocumentMoved(ArchiveSetting::BALANCE, $written), 'un compte créé qu\'une écriture de l\'exercice emploie fait bouger la balance');
 		$this->assertTrue(RejeuLib::isDocumentMoved(ArchiveSetting::ACCOUNTING_PLAN, $unwritten), 'le plan comptable liste chaque compte, écrit ou non');
-		$this->assertTrue(RejeuLib::isDocumentMoved(ArchiveSetting::JOURNAL, ['operations' => 1, 'assets' => 0, 'accounts' => 0, 'accountsWritten' => 0]), 'une écriture créée ou modifiée fait bouger le journal');
+		$this->assertTrue(RejeuLib::isDocumentMoved(ArchiveSetting::JOURNAL, ['operations' => 1, 'assets' => 0, 'accounts' => 0, 'accountsWritten' => 0, 'accountsElsewhere' => 0]), 'une écriture créée ou modifiée fait bouger le journal');
 		$this->assertFalse(RejeuLib::isDocumentMoved(ArchiveSetting::ASSETS, $written), 'le registre des immobilisations ne lit que les fiches');
 
 	}
@@ -244,33 +331,12 @@ class RejeuTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * L'entrée de 0ce889bfbc, sur la liste réelle : la photo porte un jour sans heure, et celle du jour du commit
-	 * a été prise par le code d'avant.
-	 */
-	public function testThirdPartyOpeningRule(): void {
-
-		$gap = ['check' => RejeuLib::PHOTO, 'key' => 'bilan.0.debts.411.currentBrut', 'expected' => 120.0, 'base' => 80.0, 'dataDate' => '2026-11-22', 'legalCategory' => NULL, 'accountingType' => FinancialYear::ACCRUAL];
-
-		$classified = RejeuLib::classify($gap);
-		$this->assertEquals(RejeuLib::INTENDED, $classified['class'], 'une photo antérieure au commit, sur la part créditrice du 411 : voulu');
-		$this->assertEquals('0ce889bfbc71405d34f8b762e61ac5aafd3cbf54', RejeuLib::INTENDED_RULES[$classified['rule']]['commit'], 'couvert par l\'entrée du bilan par tiers');
-
-		$this->assertEquals(RejeuLib::INTENDED, RejeuLib::classify(['key' => 'bilan.1.currentAssets.currentNet', 'dataDate' => '2026-11-23'] + $gap)['class'], 'le total de l\'actif circulant, sur une photo du jour du commit');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['dataDate' => '2026-11-24'] + $gap)['class'], 'une photo postérieure : régression présumée');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['key' => 'bilan.0.debts.421.currentBrut'] + $gap)['class'], 'un compte de tiers hors des comptes collectifs n\'est pas couvert');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['key' => 'bilan.1.equity.currentNet'] + $gap)['class'], 'ni les capitaux propres');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['key' => 'bilan.1.currentAssets.currentDepreciation'] + $gap)['class'], 'ni les dépréciations de l\'actif circulant');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['check' => RejeuLib::OPENING, 'key' => '41100000'] + $gap)['class'], 'ni un autre contrôle');
-
-	}
-
-	/**
 	 * L'entrée de 6a52f45b44, sur la liste réelle : une archive du matin du commit a été écrite par le code
 	 * d'avant.
 	 */
 	public function testArchiveAccountNameRule(): void {
 
-		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'journal.ligne1392', 'expected' => 1500.0, 'base' => 1500.0, 'dataDate' => '2026-11-14 10:00:00', 'legalCategory' => NULL, 'accountingType' => FinancialYear::ACCRUAL];
+		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'journal.ligne1392', 'expected' => 1500.0, 'base' => 1500.0, 'dataDate' => '2026-11-14 10:00:00', 'legalCategory' => NULL, 'accountingType' => FinancialYear::ACCRUAL, 'facts' => ['onlyAccountNames' => TRUE]];
 
 		$classified = RejeuLib::classify($gap);
 		$this->assertEquals(RejeuLib::INTENDED, $classified['class'], 'un journal archivé avant le commit : voulu');
@@ -292,7 +358,7 @@ class RejeuTest extends \account\AccountingTest {
 	 */
 	public function testArchiveBalanceSheetNameRule(): void {
 
-		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'balance-sheet.ligne21', 'expected' => 1500.0, 'base' => 1500.0, 'dataDate' => '2026-11-14 10:00:00', 'legalCategory' => NULL, 'accountingType' => FinancialYear::ACCRUAL];
+		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'balance-sheet.ligne21', 'expected' => 1500.0, 'base' => 1500.0, 'dataDate' => '2026-11-14 10:00:00', 'legalCategory' => NULL, 'accountingType' => FinancialYear::ACCRUAL, 'facts' => ['namesFromYearPlan' => TRUE]];
 
 		foreach(['balance-sheet.ligne21', 'opening.ligne21', 'closing.ligne4'] as $key) {
 
@@ -323,7 +389,7 @@ class RejeuTest extends \account\AccountingTest {
 	 */
 	public function testArchiveAssetsAcquiredAfterRule(): void {
 
-		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'assets.ligne2', 'expected' => 1.0, 'base' => 11.0, 'dataDate' => '2026-11-19', 'legalCategory' => NULL, 'accountingType' => NULL];
+		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'assets.ligne2', 'expected' => 1.0, 'base' => 11.0, 'dataDate' => '2026-11-19', 'legalCategory' => NULL, 'accountingType' => NULL, 'facts' => ['onlyLostAfterClose' => TRUE]];
 
 		$classified = RejeuLib::classify($gap);
 		$this->assertEquals(RejeuLib::INTENDED, $classified['class'], 'un registre archivé avant le commit : voulu');
@@ -339,47 +405,133 @@ class RejeuTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * L'entrée du commit qui corrige les valeurs nettes du registre, sur la liste réelle : un registre archivé avant lui
-	 * porte d'autres valeurs nettes pour une fiche à valeur résiduelle ou au fiscal plus lent. Le registre archivé après
-	 * lui reste contrôlé, et le registre archivé entre 09c9ad0e59 et lui n'est couvert que par elle.
+	 * L'entrée de 917ccada7b, sur la liste réelle : l'en-tête du plan comptable archivé a changé, ses lignes non. Une
+	 * ligne de plus ou de moins dans le plan reste une régression présumée, en-tête compris.
 	 */
-	public function testArchiveRegisterNetValueRule(): void {
+	public function testArchivePlanHeaderRule(): void {
 
-		$rules = $this->getRulesOf('52b9e98275497c91b6c236a790018f9182163e54');
-		$date = $rules[0]['date'];
+		$rules = $this->getRulesOf('917ccada7b104edc931ba98ab8e7712404b63f6e');
 
-		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'assets.ligne3', 'expected' => 200.0, 'base' => 0.0, 'dataDate' => date('Y-m-d H:i:s', strtotime($date.' -1 hour')), 'legalCategory' => NULL, 'accountingType' => NULL];
+		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'accounting-plan.ligne1', 'expected' => 812.0, 'base' => 812.0, 'dataDate' => '2026-12-21 16:07:04', 'legalCategory' => NULL, 'accountingType' => NULL];
 
-		$classified = RejeuLib::classify(['dataDate' => '2026-12-03'] + $gap);
-		$this->assertEquals(RejeuLib::INTENDED, $classified['class'], 'un registre archivé après 09c9ad0e59 et avant le commit : voulu');
-		$this->assertEquals('52b9e98275497c91b6c236a790018f9182163e54', RejeuLib::INTENDED_RULES[$classified['rule']]['commit'], 'couvert par l\'entrée des valeurs nettes du registre');
+		$classified = RejeuLib::classify($gap);
+		$this->assertEquals(RejeuLib::INTENDED, $classified['class'], 'un plan archivé l\'après-midi du commit, avant lui : voulu');
+		$this->assertEquals('917ccada7b104edc931ba98ab8e7712404b63f6e', RejeuLib::INTENDED_RULES[$classified['rule']]['commit'], 'couvert par l\'entrée de l\'en-tête');
 
-		$this->assertEquals(RejeuLib::INTENDED, RejeuLib::classify($gap, $rules)['class'], 'un registre archivé l\'heure d\'avant le commit : voulu');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['dataDate' => date('Y-m-d H:i:s', strtotime($date.' +1 hour'))] + $gap, $rules)['class'], 'un registre archivé après le commit : régression présumée');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['key' => 'journal.ligne2'] + $gap, $rules)['class'], 'le journal archivé n\'est pas couvert');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['check' => RejeuLib::AMORTIZATION] + $gap, $rules)['class'], 'ni la même clé sous un autre contrôle');
+		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['base' => 811.0] + $gap, $rules)['class'], 'un plan qui n\'a plus le même nombre de lignes n\'est pas couvert');
+		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['key' => 'accounting-plan.ligne12'] + $gap, $rules)['class'], 'ni une ligne plus bas');
+		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['dataDate' => '2026-12-21 22:00:00'] + $gap, $rules)['class'], 'ni un plan archivé après le commit');
 
 	}
 
 	/**
-	 * L'entrée du commit qui sort le produit d'une pièce de régularisation de TVA de la case 0033 : une déclaration
-	 * déposée avant lui porte une autre case, celle déposée après lui reste contrôlée.
+	 * L'entrée de l'en-tête du compte de résultat : une archive plus ancienne dit « Charges » avant « Produits », pour les
+	 * mêmes lignes. Seul cet en-tête passe en voulu, un montant changé plus bas reste une régression présumée.
 	 */
-	public function testVatRegularisationRule(): void {
+	public function testArchiveIncomeStatementHeaderRule(): void {
 
-		$rules = $this->getRulesOf('515f3751f6c8ee3fc00e4c35678b9ba4bf3a2cec');
-		$date = $rules[0]['date'];
+		$title = new ArchiveDocumentUi()->getCsvHeader(ArchiveSetting::INCOME_STATEMENT, ['financialYear' => new FinancialYear(['startDate' => '2025-01-01', 'endDate' => '2025-12-31'])]);
+		$line = ['706', 'Prestations', '500', '606', 'Achats', '120'];
 
-		$gap = ['check' => RejeuLib::VAT, 'key' => 'case.0033.declaration1', 'expected' => 0.0, 'base' => 3.0, 'dataDate' => date('Y-m-d H:i:s', strtotime($date.' -1 hour')), 'legalCategory' => NULL, 'accountingType' => NULL];
+		$new = trim(\util\CsvLib::toCsv([$title, $line]));
+		$header = fn(array $cells) => trim(\util\CsvLib::toCsv([array_replace($title, $cells), $line]));
+		$old = $header([1 => $title[4], 4 => $title[1]]);
 
-		$classified = RejeuLib::classify($gap);
-		$this->assertEquals(RejeuLib::INTENDED, $classified['class'], 'une déclaration déposée l\'heure d\'avant le commit : voulu');
-		$this->assertEquals('515f3751f6c8ee3fc00e4c35678b9ba4bf3a2cec', RejeuLib::INTENDED_RULES[$classified['rule']]['commit'], 'couvert par l\'entrée de la pièce de régularisation');
+		// Les clés que checkArchives() pose : l'en-tête à part, puis la première ligne du corps qui diffère
+		$classify = function(string $regenerated, string $archived, string $date = '2026-12-23 20:00:00'): array {
 
-		$this->assertEquals(RejeuLib::INTENDED, RejeuLib::classify($gap, $rules)['class'], 'seule, l\'entrée couvre la déclaration d\'avant');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['dataDate' => date('Y-m-d H:i:s', strtotime($date.' +1 hour'))] + $gap, $rules)['class'], 'une déclaration déposée après le commit : régression présumée');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['key' => 'case.0034.declaration1'] + $gap, $rules)['class'], 'une autre case n\'est pas couverte');
-		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify(['check' => RejeuLib::AMORTIZATION] + $gap, $rules)['class'], 'ni la même clé sous un autre contrôle');
+			$lines = RejeuLib::compareLines($regenerated, $archived);
+			$facts = RejeuLib::getArchiveFacts(ArchiveSetting::INCOME_STATEMENT, $regenerated, $archived, 1, '2025-12-31', $date, []);
+			$keys = array_filter([($lines['first'] === 1) ? 1 : NULL, $lines['firstBody']]);
+			$classes = [];
+
+			foreach($keys as $number) {
+				$classes['ligne'.$number] = RejeuLib::classify(['check' => RejeuLib::ARCHIVE, 'key' => 'income-statement.ligne'.$number, 'expected' => (float)$lines['countExpected'], 'base' => (float)$lines['countBase'], 'dataDate' => $date, 'legalCategory' => NULL, 'accountingType' => NULL, 'facts' => $facts])['class'];
+			}
+
+			return $classes;
+
+		};
+
+		$this->assertEquals(['ligne1' => RejeuLib::INTENDED], $classify($new, $old), 'les deux titres échangés sont voulus');
+		$this->assertEquals(['ligne1' => RejeuLib::INTENDED, 'ligne2' => RejeuLib::REGRESSION], $classify(str_replace('120', '121', $new), $old), 'un montant changé sous un ancien en-tête reste une régression');
+		$this->assertEquals(['ligne1' => RejeuLib::REGRESSION], $classify($new, $header([1 => 'Autre'])), 'un autre titre n\'est pas couvert');
+		$this->assertEquals(['ligne1' => RejeuLib::REGRESSION], $classify($new, $header([1 => $title[4]])), 'ni deux fois le même titre');
+		$this->assertEquals(['ligne1' => RejeuLib::REGRESSION], $classify($new, $header([1 => $title[4], 4 => $title[1], 0 => 'Autre'])), 'ni un échange accompagné d\'un autre changement');
+		$this->assertEquals(['ligne1' => RejeuLib::REGRESSION, 'ligne3' => RejeuLib::REGRESSION], $classify($new."\n".explode("\n", $new)[1], $old), 'une ligne en plus n\'est pas couverte, en-tête compris');
+		$this->assertEquals(['ligne1' => RejeuLib::REGRESSION], $classify($new, $old, '2026-12-23 21:00:00'), 'ni une archive postérieure au commit');
+
+	}
+
+	/**
+	 * L'en-tête du registre archivé avant b559880c17 abrégeait « Diminution de valeur brute ». La régénération lui rend ce
+	 * titre, et rien d'autre : une colonne renommée, un montant ou une ligne restent un écart, à leur place.
+	 */
+	public function testRegisterAsArchived(): void {
+
+		$new = $this->getRegister([['21540000', 'Motoculteur', 1200.0, 0.0], ['21540000', 'Serre', 3400.0, 150.0]]);
+		$old = str_replace('"Diminution de valeur brute"', '"Dimin. de val. brut."', $new, $count);
+
+		$this->assertEquals(1, $count, 'le registre d\'aujourd\'hui porte le nouveau titre une fois');
+
+		$compare = fn(string $regenerated, string $archived) => array_intersect_key(
+			RejeuLib::compareLines(RejeuLib::getRegisterAsArchived($regenerated, $archived), $archived),
+			['first' => TRUE, 'firstBody' => TRUE]
+		);
+
+		$this->assertEquals(['first' => NULL, 'firstBody' => NULL], $compare($new, $old), 'ancien titre archivé : aucun écart');
+		$this->assertEquals($old, RejeuLib::getRegisterAsArchived($new, $old), 'et le document retrouvé est celui de l\'archive, empreinte comprise');
+		$this->assertEquals($new, RejeuLib::getRegisterAsArchived($new, $new), 'nouveau titre archivé : le registre ne change pas');
+
+		$renamed = str_replace('"VNC Fin"', '"VNC finale"', $new);
+
+		$this->assertEquals(['first' => 1, 'firstBody' => NULL], $compare($renamed, $old), 'une autre colonne renommée en plus : signalée');
+		$this->assertEquals(['first' => 1, 'firstBody' => NULL], $compare($renamed, $new), 'une autre colonne renommée à la place : signalée');
+
+		// L'ancien titre archivé à une autre colonne n'est pas ce renommage
+		$moved = strtr($old, ['"Dimin. de val. brut."' => '"VNC Fin"', '"VNC Fin"' => '"Dimin. de val. brut."']);
+		$this->assertEquals(['first' => 1, 'firstBody' => NULL], $compare($new, $moved), 'deux colonnes interverties : signalées');
+		$this->assertEquals($new, RejeuLib::getRegisterAsArchived($new, $moved), 'et le registre ne change pas');
+
+		$other = str_replace('"Dimin. de val. brut."', '"Diminution"', $old);
+		$this->assertEquals(['first' => 1, 'firstBody' => NULL], $compare($new, $other), 'cette colonne archivée sous un autre titre : signalée');
+
+		$this->assertEquals(['first' => 3, 'firstBody' => 3], $compare(str_replace('3400', '3500', $new), $old), 'un montant changé : signalé à sa ligne');
+		$this->assertEquals(['first' => 4, 'firstBody' => 4], $compare($new."\n".explode("\n", $new)[2], $old), 'une ligne en plus : signalée');
+
+	}
+
+	/** Un registre au format de l'archive, son en-tête lu où la génération le lit. */
+	private function getRegister(array $assets): string {
+
+		$titles = new ArchiveDocumentUi()->getCsvHeader(ArchiveSetting::ASSETS);
+		$lines = [$titles];
+
+		foreach($assets as [$class, $description, $value, $decrease]) {
+
+			$line = array_fill(0, count($titles), 0);
+			[$line[0], $line[1], $line[6], $line[10]] = [$class, $description, $value, $decrease];
+
+			$lines[] = $line;
+
+		}
+
+		return trim(\util\CsvLib::toCsv($lines));
+
+	}
+
+	/**
+	 * Une archive d'avant le correctif donne au sous-total exceptionnel les titres du financier : la régénération les lui
+	 * rend, et rien d'autre. Une archive aux bons titres se compare telle quelle.
+	 */
+	public function testIncomeStatementAsArchived(): void {
+
+		$new = "\"Total produits financiers\";10;\"Total charges financières\";5\n\"Total produits exceptionnels\";20;\"Total charges exceptionnelles\";7";
+		$old = "\"Total produits financiers\";10;\"Total charges financières\";5\n\"Total produits financiers\";20;\"Total charges financières\";7";
+
+		$this->assertEquals($old, RejeuLib::getIncomeStatementAsArchived($new, $old), 'une archive ancienne retrouve ses titres');
+		$this->assertEquals($new, RejeuLib::getIncomeStatementAsArchived($new, $new), 'une archive aux bons titres garde les siens');
+		$this->assertTrue(RejeuLib::getIncomeStatementAsArchived(str_replace(';20;', ';21;', $new), $old) !== $old, 'un montant changé reste un écart');
 
 	}
 
@@ -459,6 +611,30 @@ class RejeuTest extends \account\AccountingTest {
 		$this->assertFalse(RejeuLib::isStateAmortization(527, 2, '13100000', $states), 'un autre exercice reste contrôlé');
 		$this->assertFalse(RejeuLib::isStateAmortization(528, 1, '13100000', $states), 'une autre structure aussi');
 		$this->assertFalse(RejeuLib::isStateAmortization(527, 1, '13100000', []), 'une liste vide, celle de la copie publique, ne déclare rien');
+
+	}
+
+	/**
+	 * Les écarts d'à-nouveaux de STATE_OPENING_TRANSFERS ne passent en état que tous ensemble, aux comptes et au
+	 * centime déclarés, sur la structure et l'exercice ouvert déclarés.
+	 */
+	public function testStateOpeningTransfer(): void {
+
+		$states = [1340 => [6 => ['10100000' => '42969.78', '10800000' => '-42969.78']]];
+		$gap = fn(string $key, float $expected) => ['key' => $key, 'expected' => $expected, 'base' => 0.0];
+		$right = [$gap('10100000', 42969.78), $gap('10800000', -42969.78)];
+
+		$this->assertTrue(RejeuLib::isStateOpeningTransfer(1340, 6, $right, $states), 'le cas déclaré');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, [$gap('10100000', 42969.79), $gap('10800000', -42969.78)], $states), 'un centime de plus');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, [$gap('10100000', 42969.78), $gap('10800000', -42969.77)], $states), 'un centime de moins, au second compte');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, [$gap('10100000', 42969.78), $gap('10800000', 42969.78)], $states), 'le même montant dans le même sens');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, array_merge($right, [$gap('10120000', 10.0)]), $states), 'un troisième compte en écart');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, [$right[0]], $states), 'un seul des deux comptes');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, [$right[0], $gap('10120000', -42969.78)], $states), 'un autre compte à la place');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, [], $states), 'aucun écart ne déclare rien');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1341, 6, $right, $states), 'une autre structure');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 5, $right, $states), 'un autre exercice, dont le clos que la sortie affiche');
+		$this->assertFalse(RejeuLib::isStateOpeningTransfer(1340, 6, $right, []), 'une liste vide, celle de la copie publique, ne déclare rien');
 
 	}
 
@@ -688,13 +864,491 @@ class RejeuTest extends \account\AccountingTest {
 
 	}
 
+	public function testRecordedResult(): void {
+
+		$result = fn(array ...$lines) => RejeuLib::getRecordedResult(new \Collection(array_map(fn(array $line) => $this->operation(...$line), $lines)));
+		$debit = \journal\Operation::DEBIT;
+		$credit = \journal\Operation::CREDIT;
+
+		$this->assertEquals(-18881.38, $result(['12900000', $debit, 18881.38], ['12900000', $credit, 18881.38], ['11900000', $debit, 18881.38]), 'une perte, au 129');
+		$this->assertEquals(3947.25, $result(['12000000', $credit, 3947.25], ['12000000', $debit, 3947.25]), 'un bénéfice, au 120');
+		$this->assertTrue($result(['11900000', $debit, 18881.38]) === NULL, 'aucune ligne au 12');
+		$this->assertTrue($result(['12900000', $debit, 18881.38]) === NULL, 'une ligne seule');
+		$this->assertTrue($result(['12900000', $debit, 18881.38], ['12900000', $credit, 18880.38]) === NULL, 'deux lignes qui ne s\'annulent pas');
+		$this->assertTrue($result(['12900000', $debit, 10], ['12900000', $credit, 10], ['12000000', $debit, 10], ['12000000', $credit, 10]) === NULL, 'les deux comptes à la fois');
+
+	}
+
+	/**
+	 * Les entrées de l'affectation, bornées par le résultat enregistré : la paire au 120 ou au 129 qui s'annule, un
+	 * capital ouvert à un écart égal à ce résultat, et des lignes de résultat et d'affectation que la base ne porte pas.
+	 */
+	public function testAllocationRuleBounds(): void {
+
+		$classify = function(string $check, array $gaps, ?float $result, int $index = 0): string {
+
+			$gaps = array_map(fn(array $gap) => ['key' => $gap[0], 'expected' => $gap[1], 'base' => $gap[2]], $gaps);
+			$gap = ['check' => $check, 'dataDate' => '2026-02-14 10:00:00', 'legalCategory' => NULL, 'accountingType' => NULL] + $gaps[$index];
+
+			return RejeuLib::classify($gap + ['facts' => RejeuLib::getOpeningFacts($gap['key'], $gap['expected'], $gap['base'], $result, $gaps)])['class'];
+
+		};
+
+		$opening = fn(array $gaps, ?float $result, int $index = 0) => $classify(RejeuLib::OPENING, $gaps, $result, $index);
+
+		$this->assertEquals(RejeuLib::INTENDED, $opening([['10800000', 5059.80, 2018.15]], -3041.65), 'le capital s\'ouvre déjà affecté de la perte');
+		$this->assertEquals(RejeuLib::INTENDED, $opening([['11000000', 100.0, 340.0]], 240.0), 'ou du bénéfice');
+		$this->assertEquals(RejeuLib::REGRESSION, $opening([['10800000', 5059.80, 2019.15]], -3041.65), 'un euro de plus que le résultat ne vient pas de l\'affectation');
+		$this->assertEquals(RejeuLib::REGRESSION, $opening([['10800000', 5059.80, 8101.45]], -3041.65), 'ni le résultat pris dans l\'autre sens');
+		$this->assertEquals(RejeuLib::REGRESSION, $opening([['10800000', 5059.80, 2018.15]], NULL), 'ni un écart sans résultat enregistré');
+
+		$twice = [['10800000', 5059.80, 2018.15], ['11900000', 0.0, -3041.65]];
+		$this->assertEquals(RejeuLib::REGRESSION, $opening($twice, -3041.65, 0), 'le résultat reçu par le 108 et par le 119 est compté deux fois');
+		$this->assertEquals(RejeuLib::REGRESSION, $opening($twice, -3041.65, 1), 'et l\'autre compte ne passe pas non plus');
+
+		$this->assertEquals(RejeuLib::INTENDED, $classify(RejeuLib::RESULT, [['12900000', -3041.65, 0.0]], -3041.65), 'la ligne de résultat que la base annule');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify(RejeuLib::RESULT, [['12900000', -9124.95, 0.0]], -3041.65), 'un résultat recalculé triplé');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify(RejeuLib::RESULT, [['12900000', 3041.65, 0.0]], -3041.65), 'un résultat de sens contraire');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify(RejeuLib::RESULT, [['12900000', -3041.65, 0.0]], NULL), 'une base sans ligne au 12');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify(RejeuLib::RESULT, [['12900000', -3041.65, -3040.65]], -3041.65), 'une ligne de résultat enregistrée d\'un autre montant');
+
+		$this->assertEquals(RejeuLib::INTENDED, $classify(RejeuLib::ALLOCATION, [['10800000', -3041.65, 0.0]], -3041.65), 'la contrepartie de l\'affectation');
+		$this->assertEquals(RejeuLib::INTENDED, $classify(RejeuLib::ALLOCATION, [['12900000', 3041.65, 0.0]], -3041.65), 'et sa ligne au 129');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify(RejeuLib::ALLOCATION, [['10800000', -9124.95, 0.0]], -3041.65), 'une affectation recalculée triplée');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify(RejeuLib::ALLOCATION, [['10800000', -3041.65, -3040.65]], -3041.65), 'une affectation enregistrée d\'un autre montant');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify(RejeuLib::ALLOCATION, [['10800000', -3041.65, 0.0]], NULL), 'une base sans ligne au 12');
+
+	}
+
+	/**
+	 * Les entrées des cases 0033 et 0979, sur les cinq écarts de la dev tenus pour voulus le 23/12/2026 d'après les
+	 * lignes A1, E2 et F8 de la notice 3310-CA3-SD, puis sur ceux qui doivent rester des régressions.
+	 */
+	public function testVatRuleBounds(): void {
+
+		$taxFields = array_values(\vat\Ca3_2025Lib::getTaxRates(NULL));
+
+		$classify = function(string $field, array $recorded, array $recalculated, float $subsidies = 0.0, string $savedAt = '2026-10-05 10:00:00') use ($taxFields): string {
+
+			$gap = ['check' => RejeuLib::VAT, 'key' => 'case.'.$field.'.declaration2', 'expected' => (float)($recalculated[$field] ?? 0), 'base' => (float)($recorded[$field] ?? 0), 'dataDate' => $savedAt, 'legalCategory' => NULL, 'accountingType' => NULL];
+
+			return RejeuLib::classify($gap + ['facts' => RejeuLib::getVatFacts($recorded, $recalculated, $taxFields, $subsidies, $savedAt)])['class'];
+
+		};
+
+		// Une photo d'avant le 20/09 compte la taxe des ventes en A1
+		$tax = ['0979' => 2106, '0105' => 110, '0105-base' => 1997];
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0979', $tax, ['0979' => 1997], 0.0, '2026-09-09 10:00:00'), '1068 : A1 perd la taxe');
+		$this->assertEquals('d262a695130883fcd871dfdc2243b319b495b991', RejeuLib::INTENDED_RULES[RejeuLib::classify(['check' => RejeuLib::VAT, 'key' => 'case.0979.declaration1', 'expected' => 1997.0, 'base' => 2106.0, 'dataDate' => '2026-09-09 10:00:00', 'legalCategory' => NULL, 'accountingType' => NULL, 'facts' => RejeuLib::getVatFacts($tax, ['0979' => 1997], $taxFields, 0.0, '2026-09-09 10:00:00')])['rule']]['commit'], 'et l\'entrée nomme le commit qui sort la taxe');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', $tax, ['0979' => 1997]), 'après ce commit, une perte du montant de la taxe n\'a pas de cause');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', ['0979' => 2109] + $tax, ['0979' => 1997], 0.0, '2026-09-09 10:00:00'), 'ni trois euros de plus que la taxe');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', ['0979' => 1887, '0105' => 110, '0105-base' => 1997], ['0979' => 1997], 0.0, '2026-09-09 10:00:00'), 'ni une hausse');
+
+		$both = ['0979' => 2206, '0105' => 110, '0105-base' => 1997];
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0979', $both, ['0979' => 1997, '0033' => 100], 0.0, '2026-09-09 10:00:00'), 'la taxe et des ventes à 0 % à la fois');
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0033', $both, ['0979' => 1997, '0033' => 100], 0.0, '2026-09-09 10:00:00'), 'dont la part en E2');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', $both, ['0979' => 1997], 0.0, '2026-09-09 10:00:00'), 'des ventes à 0 % qui disparaissent');
+
+		// Une taxe autoliquidée reste dans la case du taux : elle ne se retranche pas d'A1
+		$selfAssessed = ['0979' => 1997, '0105' => 165, '0105-base' => 2997, '0031' => 1000];
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', ['0979' => 2162] + $selfAssessed, ['0979' => 1997], 0.0, '2026-09-09 10:00:00'), 'A1 qui perd la taxe autoliquidée avec celle des ventes');
+
+		foreach(['0981' => 'A2', '0044' => 'A3'] as $field => $line) {
+			$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', ['0979' => 2162, '0105' => 165, '0105-base' => 2997, $field => 1000], ['0979' => 1997], 0.0, '2026-09-09 10:00:00'), 'aucune taxe retranchée d\'une photo qui porte '.$line);
+		}
+
+		// 448, déclaration 2 : le net à 0 % part en F8, et les subventions d'une période d'après le 02/10 ne comptent pas
+		$recorded = ['0979' => 7967, '0033' => 0, '0105-base' => 7973];
+		$recalculated = ['0979' => 7973, '0033' => 0, '0039' => 6, '0105-base' => 7973];
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0979', $recorded, $recalculated, 5000.0), 'A1 retrouve les bases enregistrées');
+
+		// 448, déclaration 3
+		$recorded = ['0979' => 32151, '0033' => 0, '0105-base' => 31580, '1010-base' => 12];
+		$recalculated = ['0979' => 31592, '0033' => 560, '0105-base' => 31580, '1010-base' => 12];
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0979', $recorded, $recalculated), 'les ventes à 0 % sortent d\'A1');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', $recorded, ['0033' => 0] + $recalculated), 'des ventes à 0 % qui disparaissent de la déclaration');
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0033', $recorded, $recalculated), 'elles entrent en E2, à un euro d\'arrondi près');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', $recorded, ['0033' => 563] + $recalculated), 'trois euros de plus ne sont plus un arrondi');
+
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0979', ['0979' => 6190, '0105-base' => 4036, '0151-base' => 1989, '0207-base' => 166], ['0979' => 6191]), '5447 : les trois bases');
+
+		// 1068 : des subventions sortent de E2
+		$recorded = ['0979' => 2106, '0033' => 329, '0105' => 110, '0105-base' => 1997];
+		$recalculated = ['0979' => 1997, '0033' => 0];
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0979', $recorded, $recalculated, 329.01, '2026-09-09 10:00:00'), 'A1 retrouve sa base');
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0033', $recorded, $recalculated, 329.01, '2026-09-09 10:00:00'), 'E2 baisse des subventions');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', $recorded, $recalculated, 300.0, '2026-09-09 10:00:00'), 'et pas d\'un autre montant');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', $recorded, $recalculated, 329.01), 'une photo d\'après le 02/10 n\'a plus de subventions à perdre');
+
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0033', ['0979' => 1000, '0033' => 300], ['0979' => 990, '0033' => 10], 300.0, '2026-09-09 10:00:00'), 'subventions sorties et ventes à 0 % entrées : le total se garde, subventions retirées');
+
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0033', ['0979' => 1000, '0033' => 5], ['0979' => 1011, '0033' => 0, '0039' => 6]), 'un E2 devenu négatif se retrouve en F8');
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0033', ['0979' => 32151, '0033' => 0], ['0979' => 31592, '0033' => 560], 5000.0), 'les subventions d\'une période d\'après le 02/10 ne sont pas retirées du total enregistré');
+
+		// La limite de la tolérance, à 0,50 € par montant en jeu : trois montants admettent 1,50 €
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0033', ['0979' => 1000, '0033' => 0], ['0979' => 990, '0033' => 11]), 'un euro d\'écart');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', ['0979' => 1000, '0033' => 0], ['0979' => 990, '0033' => 12]), 'deux euros');
+
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', ['0979' => 1000, '0033' => 0], ['0979' => 1000, '0033' => 1]), 'un euro en E2 sans vente sortie d\'A1');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', ['0979' => 1000, '0033' => 100], ['0979' => 1000, '0033' => 99], 0.0, '2026-09-09 10:00:00'), 'ni un euro qui sort de E2 sans subvention');
+
+		// Les trois cas qui restent des régressions
+		$recorded = ['0979' => 7973, '0033' => 0, '0105-base' => 7973];
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', $recorded, ['0979' => 7974, '0105-base' => 7974]), 'une base recalculée change d\'un euro');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0105-base', $recorded, ['0979' => 7974, '0105-base' => 7974]), 'et la base elle-même');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', $recorded, ['0979' => 7960, '0105-base' => 7973]), 'A1 bouge sans que E2 ni F8 bougent');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', ['0979' => 1000, '0033' => 0], ['0979' => 1000, '0033' => 6]), 'E2 monte sans vente à 0 %');
+
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0033', ['0033' => 0], ['0033' => 560]), 'sans A1 dans la photo, rien ne borne la hausse de E2');
+		$this->assertEquals(RejeuLib::REGRESSION, $classify('0979', ['0105-base' => 10], ['0979' => 10]), 'ni celle d\'une A1 absente');
+		$this->assertEquals(RejeuLib::INTENDED, $classify('0979', ['0979' => 120, '0105-base' => 100, '0207-base' => 50, '0981' => 20, '0031' => 7, '0044' => 3], ['0979' => 120, '0033' => 0]), 'A2, B2 et A3 enregistrés sortent des bases');
+
+	}
+
+	public function testArchiveFecHeaderRule(): void {
+
+		$this->assertEquals(['headerCaseOnly' => TRUE, 'headerTitlesSwapped' => FALSE], RejeuLib::getHeaderFacts("MontantDevise;IDevise\n1;2", "Montantdevise;Idevise\r\n3;4"), 'la casse seule');
+		$this->assertEquals(['headerCaseOnly' => FALSE, 'headerTitlesSwapped' => FALSE], RejeuLib::getHeaderFacts('Montantdevise;Idevise', 'Montant;Idevise'), 'une colonne renommée reste un écart');
+
+		$rules = $this->getRulesOf('0c3db40bc5b2fa2d629ef946bfbf714a7b614dff');
+		$gap = ['check' => RejeuLib::ARCHIVE, 'key' => 'fec.ligne1', 'dataDate' => '2026-09-01', 'legalCategory' => NULL, 'accountingType' => NULL];
+
+		$this->assertEquals(RejeuLib::INTENDED, RejeuLib::classify($gap + ['facts' => ['headerCaseOnly' => TRUE]], $rules)['class']);
+		$this->assertEquals(RejeuLib::REGRESSION, RejeuLib::classify($gap, $rules)['class'], 'sans le fait, l\'entrée ne couvre rien');
+
+	}
+
+	/**
+	 * Le FEC qu'une archive d'avant 06f35bb8 a gardé : le numéro du plan, un montant nul écrit « 0 ».
+	 */
+	public function testArchiveFecEntriesFact(): void {
+
+		$line = fn(string $number, string $account, string $debit, string $credit, string $label = 'Vente') => ['VE', 'Ventes', $number, '20250101', $account, 'Nom', '', '', 'F1', '20250101', $label, $debit, $credit, '', '', '20250201', '', ''];
+		$fact = fn(array $new, array $old) => RejeuLib::getArchiveFacts(ArchiveSetting::FEC, \util\CsvLib::toCsv([['En-tête'], ...$new]), \util\CsvLib::toCsv([['En-tête'], ...$old]), 1, '2025-12-31', '2026-09-21', [])['sameEntries'];
+
+		$old = [$line('1', '281', '0', '993,6'), $line('1', '2815', '0', '10'), $line('2', '512', '600', '0')];
+		$new = [$line('2', '51210000', '600,00', ''), $line('1', '28150000', '', '10,00'), $line('1', '28131000', '', '993,60')];
+
+		$this->assertTrue($fact($new, $old), 'mêmes écritures, numéros complétés, montants écrits autrement, autre ordre');
+		$this->assertFalse($fact([$line('2', '51210000', '601,00', ''), $new[1], $new[2]], $old), 'un montant d\'un euro de plus');
+		$this->assertFalse($fact([$line('2', '51210000', '', '600,00'), $new[1], $new[2]], $old), 'un débit passé au crédit');
+		$this->assertFalse($fact([$line('2', '53100000', '600,00', ''), $new[1], $new[2]], $old), 'un autre compte');
+		$this->assertFalse($fact([$line('2', '51210000', '600,00', '', 'Autre'), $new[1], $new[2]], $old), 'un autre libellé d\'écriture');
+		$this->assertFalse($fact([$new[0], $new[1]], $old), 'une ligne en moins');
+		$this->assertFalse($fact([...$new, $line('3', '51210000', '1,00', '')], $old), 'une ligne en plus');
+
+	}
+
+	public function testArchiveAccountNamesFact(): void {
+
+		$plans = ['706' => ['ancien nom' => [2], 'nom de l\'exercice' => [1]], '70' => ['classe' => [1, 2]]];
+		$line = fn(string $account, string $name, string $amount = '10') => ['01/01/2025', 'VE', '1', $account, $name, 'F1', 'Vente', '', $amount, ''];
+
+		$fact = fn(array $new, array $old) => RejeuLib::getArchiveFacts(ArchiveSetting::JOURNAL, \util\CsvLib::toCsv([['En-tête'], $new]), \util\CsvLib::toCsv([['En-tête'], $old]), 1, '2025-12-31', '2026-11-14', $plans)['onlyAccountNames'];
+
+		$old = $line('70600000', 'Ancien nom');
+		$new = $line('70600000', 'Nom de l\'exercice');
+		$plans['70600000'] = $plans['706'];
+
+		$this->assertTrue($fact($new, $old), 'le nom d\'un autre plan remplacé par celui de l\'exercice');
+		$this->assertFalse($fact($old, $new), 'l\'inverse : le nouveau nom n\'est pas celui de l\'exercice');
+		$this->assertFalse($fact($new, $line('70600000', 'Inconnu')), 'un ancien nom qu\'aucun plan ne porte');
+		$this->assertFalse($fact($line('70600000', 'Nom de l\'exercice', '11'), $old), 'un montant changé avec le nom');
+
+		// Le nom attendu est celui de la classe la plus précise au plan de l'exercice
+		$plans = ['706' => ['ventes de produits' => [1]], '70' => ['ventes' => [1], 'ancien' => [2]]];
+		$fact = fn(array $new, array $old) => RejeuLib::getArchiveFacts(ArchiveSetting::JOURNAL, \util\CsvLib::toCsv([['En-tête'], $new]), \util\CsvLib::toCsv([['En-tête'], $old]), 1, '2025-12-31', '2026-11-14', $plans)['onlyAccountNames'];
+		$this->assertTrue($fact($line('70600000', 'Ventes de produits'), $line('70600000', 'Ancien')), 'la classe à trois chiffres');
+		$this->assertTrue($fact($line('70610000', 'Ventes de produits'), $line('70610000', 'Ancien')), 'un sous-compte prend le nom de sa classe à trois chiffres');
+		$this->assertFalse($fact($line('70600000', 'Ventes'), $line('70600000', 'Ancien')), 'un compte retombé sur le nom de sa classe à deux chiffres');
+		$this->assertTrue($fact($line('70800000', 'Ventes'), $line('70800000', 'Ancien')), 'la classe à deux chiffres quand le plan n\'a pas plus précis');
+		$this->assertTrue($fact($line('70600000', 'Ventes de produits'), $line('70600000', '')), 'un nom vide à l\'archive');
+		$this->assertFalse($fact($line('70600000', 'Ventes'), $line('70600000', '')), 'un nom vide ne fait pas passer un nom faux');
+
+		$plans = ['5121200' => ['banque' => [1]], '512' => ['banques' => [1]]];
+		$fact = fn(array $new, array $old) => RejeuLib::getArchiveFacts(ArchiveSetting::JOURNAL, \util\CsvLib::toCsv([['En-tête'], $new]), \util\CsvLib::toCsv([['En-tête'], $old]), 1, '2025-12-31', '2026-11-14', $plans)['onlyAccountNames'];
+		$this->assertTrue($fact($line('51212000', 'Banque'), $line('51212000', '')), 'le plus long préfixe que porte le plan');
+		$this->assertFalse($fact($line('51212000', 'Banques'), $line('51212000', '')), 'et pas un préfixe plus court');
+
+	}
+
+	/**
+	 * Le bilan archivé avant c8cf7cc2ae pouvait porter un libellé d'écriture : seul le nouveau nom se vérifie.
+	 */
+	public function testArchiveBalanceSheetNamesFact(): void {
+
+		$plans = ['455' => ['associés' => [1]]];
+		$csv = fn(array ...$lines) => \util\CsvLib::toCsv([array_fill(0, 10, 'En-tête'), ...$lines]);
+		$line = fn(string $name, string $net = '10') => ['455', $name, '10', '0', $net, '', '', '', '', ''];
+		$liability = fn(string $name) => ['', '', '', '', '', '455', $name, '10', '0', '10'];
+		$facts = fn(string $kind, string $new, string $old) => RejeuLib::getArchiveFacts($kind, $new, $old, 1, '2025-12-31', '2026-11-14', $plans);
+
+		$this->assertTrue($facts(ArchiveSetting::CLOSING, $csv($line('Associés')), $csv($line('Apport de mars')))['namesFromYearPlan'], 'l\'ancien nom n\'est dans aucun plan');
+		$this->assertFalse($facts(ArchiveSetting::CLOSING, $csv($line('Apport de mars')), $csv($line('Associés')))['namesFromYearPlan'], 'un nom faux reste refusé');
+		$this->assertFalse($facts(ArchiveSetting::CLOSING, $csv($line('Associés', '11')), $csv($line('Apport')))['namesFromYearPlan'], 'un montant changé avec le nom');
+		$this->assertFalse($facts(ArchiveSetting::JOURNAL, $csv($line('Associés')), $csv($line('Apport')))['namesFromYearPlan'], 'le journal garde la règle de l\'ancien nom connu');
+
+		$ten = fn(array $line) => \util\CsvLib::toCsv([array_fill(0, 10, 'En-tête'), $line]);
+		$this->assertTrue($facts(ArchiveSetting::CLOSING, $ten($line('Associés')), $ten($line('Apport')))['namesFromYearPlan'], 'dix colonnes, à l\'actif');
+		$this->assertTrue($facts(ArchiveSetting::CLOSING, $ten($liability('Associés')), $ten($liability('Apport')))['namesFromYearPlan'], 'dix colonnes, au passif');
+		$this->assertFalse($facts(ArchiveSetting::CLOSING, $ten($line('Autre')), $ten($line('Apport')))['namesFromYearPlan'], 'dix colonnes, un nom faux');
+
+	}
+
+	public function testArchiveFecColumns(): void {
+
+		$line = function(array $set = []) {
+			return array_replace(['VE', 'Ventes', '1', '20250101', '10800000', 'Nom', '', '', 'F1', '20250101', 'Vente', '10,00', '', 'AA', '20250301', '20250101', '10,00', 'EUR', '20250201', 'VIR'], $set);
+		};
+		$fact = fn(array $new, array $old) => RejeuLib::getArchiveFacts(ArchiveSetting::FEC, \util\CsvLib::toCsv([['En-tête'], ...$new]), \util\CsvLib::toCsv([['En-tête'], ...$old]), 1, '2025-12-31', '2026-09-21', [])['sameEntries'];
+
+		$old = $line([4 => '108']);
+
+		$this->assertTrue($fact([$line()], [$old]), 'un numéro complété');
+		$this->assertTrue($fact([$line()], [$line([0 => '', 1 => '', 9 => ''])]), 'le journal et la date de pièce, vides à l\'archive');
+		$this->assertFalse($fact([$line([4 => '10820000'])], [$line()]), 'un compte remplacé par un autre');
+
+		foreach([0 => 'AC', 1 => 'Achats', 9 => '20250102', 6 => 'C12', 8 => 'F2', 13 => 'AB', 14 => '20250302', 17 => 'USD', 16 => '11,00', 18 => '20250202', 19 => 'CHQ'] as $column => $value) {
+			$this->assertFalse($fact([$line([$column => $value])], [$line()]), 'colonne '.$column.' changée');
+		}
+
+		$this->assertTrue($fact([$line([16 => '-10,00'])], [$line()]), 'le montant en devise prend le signe de son sens');
+
+		$full = $line([20 => '']);
+		$this->assertTrue($fact([$full], [$full]), 'vingt et une colonnes des deux côtés');
+		$this->assertFalse($fact([array_slice($line([19 => '']), 0, 19)], [$line([19 => ''])]), 'une colonne de moins, vide');
+		$this->assertFalse($fact([[...$full, '']], [$full]), 'une colonne de trop');
+		$this->assertFalse($fact([$line([20 => 'X'])], [$full]), 'la vingt et unième changée');
+
+		// Le numéro le plus long se sert le premier : « 28 » pris d'abord laisserait « 281 » sans ligne
+		$this->assertTrue($fact([$line([4 => '28100000']), $line([4 => '28200000'])], [$line([4 => '28']), $line([4 => '281'])]), 'deux numéros emboîtés');
+
+	}
+
+	public function testArchiveBalanceGroupingFact(): void {
+
+		$plans = ['621' => ['personnel extérieur' => [1]], '622' => ['honoraires' => [1]], '6220' => ['commissions' => [1]], '6221' => ['redevances' => [2]], '623' => ['publicité' => [1]]];
+		$csv = fn(array ...$lines) => \util\CsvLib::toCsv([['Compte', 'Libellé', 'D', 'C', 'SD', 'SC'], ...$lines]);
+		$fact = fn(string $new, string $old) => RejeuLib::getArchiveFacts(ArchiveSetting::BALANCE, $new, $old, 1, '2025-12-31', '2026-08-23', $plans)['onlyFinerGrouping'];
+
+		$kept = ['706', 'Ventes', '0', '30', '', '30'];
+		$old = $csv(['62', 'Autres services', '547,7', '0', '547,7', ''], $kept);
+		$first = ['621', 'Personnel extérieur', '520', '0', '520', ''];
+		$second = ['622', 'Honoraires', '27,7', '0', '27,7', ''];
+
+		$this->assertTrue($fact($csv($first, $second, $kept), $old), 'deux lignes à trois chiffres, à sommes égales');
+		$this->assertTrue($fact($csv($first, ['622', 'Commissions', '27,7', '0', '27,7', ''], $kept), $old), 'le nom d\'un sous-compte');
+		$this->assertFalse($fact($csv($first, ['622', 'Redevances', '27,7', '0', '27,7', ''], $kept), $old), 'le nom d\'un sous-compte d\'un autre exercice seulement');
+		$this->assertFalse($fact($csv($first, ['622', 'Publicité', '27,7', '0', '27,7', ''], $kept), $old), 'le nom d\'un compte voisin');
+		$this->assertFalse($fact($csv($first, ['622', 'Honoraires', '28,7', '0', '28,7', ''], $kept), $old), 'un débit d\'un euro de plus');
+		$this->assertFalse($fact($csv($first, ['622', 'Honoraires', '27,7', '1', '26,7', ''], $kept), $old), 'un crédit apparu');
+		$this->assertFalse($fact($csv($first, ['622', 'Honoraires', '27,7', '0', '', '27,7'], $kept), $old), 'un solde passé de l\'autre côté');
+		$this->assertFalse($fact($csv($first, ['622', 'Autre chose', '27,7', '0', '27,7', ''], $kept), $old), 'un nom qui n\'est pas celui du compte');
+		$this->assertFalse($fact($csv($first, $second, $kept), $csv(['62', 'Autres services', '547,7', '0', '', '547,7'], $kept)), 'un solde archivé du mauvais côté');
+		$this->assertFalse($fact($csv($first, $second), $old), 'une ligne perdue');
+		$this->assertFalse($fact($csv($first, ['6220', 'Commissions', '27,7', '0', '27,7', ''], $kept), $old), 'un numéro à quatre chiffres');
+		$this->assertFalse($fact($csv($first, $second, $kept, ['701', 'Autre', '1', '0', '1', '']), $old), 'une ligne en plus hors du groupe');
+		$this->assertFalse($fact($old, $old), 'sans regroupement, rien à couvrir');
+
+		$plans = ['409' => ['fournisseurs débiteurs' => [1]], '411' => ['clients' => [1]]];
+		$fact = fn(string $new, string $old) => RejeuLib::getArchiveFacts(ArchiveSetting::BALANCE, $new, $old, 1, '2025-12-31', '2026-08-23', $plans)['onlyFinerGrouping'];
+		$this->assertTrue($fact(
+			$csv(['409', 'Fournisseurs débiteurs', '1010', '0', '1010', ''], ['411', 'Clients', '580', '0', '580', '']),
+			$csv(['4', 'Tiers', '1010', '0', '1010', ''], ['41', 'Clients et comptes rattachés', '580', '0', '580', '']),
+		), 'la classe la plus précise prend ses comptes la première');
+
+	}
+
+	public function testArchiveUnnettedVatFact(): void {
+
+		$header = ['N', 'Actif', 'Brut', 'Amort', 'Net', 'N', 'Passif', 'Brut', 'Amort', 'Net'];
+		$csv = fn(array ...$lines) => \util\CsvLib::toCsv([$header, ...$lines]);
+		$fact = fn(string $new, string $old) => RejeuLib::getArchiveFacts(ArchiveSetting::CLOSING, $new, $old, 1, '2025-12-31', '2026-09-21', ['445' => ['tva' => [1]]])['onlyUnnettedVat'];
+		$sheet = fn(string $vat, string $total, string $debtVat, string $debts, string $liabilities, string $net, string $client = '100') => $csv(
+			['411', 'Clients', $client, '0', $client, '101', 'Capital', '1391', '0', '1391'],
+			['445', 'TVA', $vat, '0', $vat, '445', 'TVA', $debtVat, '0', $debtVat],
+			['', 'Total circulant', $total, '0', $total, '', 'Total dettes', $debts, '0', $debts],
+			['', 'Total actif', $total, '0', $total, '', 'Total passif', $liabilities, '0', $net],
+		);
+
+		$old = $sheet('1391', '1491', '', '0', '1491', '0');
+		$new = $sheet('4133', '4233', '2742', '2742', '4233', '4233');
+
+		$this->assertTrue($fact($new, $old), 'les deux côtés de la TVA montent du même montant, le net du passif se remplit');
+		$this->assertTrue($fact($sheet('1391', '1491', '', '0', '1491', '1491'), $old), 'le seul net du passif');
+		$this->assertFalse($fact($sheet('4133', '4233', '2700', '2700', '4191', '4191'), $old), 'les deux côtés montent de montants différents');
+		$this->assertFalse($fact($sheet('4133', '4333', '2742', '2742', '4233', '4233'), $old), 'un total d\'actif qui ne suit pas');
+		$this->assertFalse($fact($sheet('4133', '4233', '2742', '2742', '4233', '4000'), $old), 'un net du passif qui n\'égale pas son brut');
+		$this->assertFalse($fact($sheet('4133', '4233', '2742', '2742', '4233', '4233', '101'), $old), 'un autre compte changé');
+		$this->assertFalse($fact($old, $old), 'sans changement, rien à couvrir');
+		$this->assertFalse($fact($old, $new), 'ni une TVA qui se compense à nouveau');
+
+		$rows = fn(array $vat, array $debtVat, array $totals, string $class = '445', string $name = 'TVA', string $label = 'Total dettes') => $csv(
+			['411', 'Clients', '100', '0', '100', '101', 'Capital', '1391', '0', '1391'],
+			[$class, $name, ...$vat, $class, $name, ...$debtVat],
+			['', 'Total circulant', ...$totals[0], '', $label, ...$totals[1]],
+			['', 'Total actif', ...$totals[2], '', 'Total passif', ...$totals[3]],
+		);
+		$before = $rows(['1391', '0', '1391'], ['', '', ''], [['1491', '0', '1491'], ['0', '0', '0'], ['1491', '0', '1491'], ['1491', '0', '0']]);
+		$raised = [['4233', '0', '4233'], ['2742', '0', '2742'], ['4233', '0', '4233'], ['4233', '0', '4233']];
+		$vat = ['4133', '0', '4133'];
+		$debtVat = ['2742', '0', '2742'];
+
+		$this->assertTrue($fact($rows($vat, $debtVat, $raised), $before), 'le même cas, lignes écrites à part');
+		$this->assertFalse($fact($rows($vat, $debtVat, $raised, name: 'FAUX'), $before), 'un nom de 445 faux');
+		$this->assertFalse($fact($rows($vat, $debtVat, $raised, class: '4459'), $before), 'une autre classe que la TVA');
+		$this->assertFalse($fact($rows($vat, $debtVat, $raised, label: 'Autre total'), $before), 'un libellé de total changé');
+		$this->assertFalse($fact($rows($vat, $debtVat, [['1491', '0', '1491'], $raised[1], $raised[2], $raised[3]]), $before), 'un total de rubrique qui ne suit pas le 445');
+		$this->assertFalse($fact($rows(['4133', '5', '4133'], $debtVat, $raised), $before), 'un amortissement apparu sur le 445');
+
+	}
+
+
+	/**
+	 * Les deux changements du registre : des fiches acquises après la clôture en sortent, la valeur nette fiscale
+	 * change de formule.
+	 */
+	public function testArchiveRegisterFacts(): void {
+
+		$line = fn(string $acquisition, string $net = '800', string $fiscal = '800') => ['21540000', 'Bien', $acquisition, $acquisition, 'L/L', '60', '1000', '0', '200', '200', '0', $net, '0', '0', '0', '0', $fiscal];
+
+		$facts = fn(array $new, array $old, string $archivedAt = '2026-11-19 20:00:00') => RejeuLib::getArchiveFacts(ArchiveSetting::ASSETS, \util\CsvLib::toCsv([['En-tête'], ...$new]), \util\CsvLib::toCsv([['En-tête'], ...$old]), 1, '2025-12-31', $archivedAt, []);
+
+		$kept = $line('01/03/2025');
+		$after = $line('07/01/2026');
+
+		$this->assertTrue($facts([$kept], [$kept, $after])['onlyLostAfterClose'], 'une fiche acquise après la clôture sort du registre');
+		$this->assertTrue($facts([], [$after])['onlyLostAfterClose'], 'jusqu\'au registre vide');
+		$this->assertFalse($facts([], [$kept])['onlyLostAfterClose'], 'une fiche acquise avant la clôture ne sort pas');
+		$this->assertFalse($facts([$kept, $line('02/03/2025')], [$kept, $after])['onlyLostAfterClose'], 'une ligne en plus n\'est pas couverte');
+		$this->assertFalse($facts([$kept], [])['onlyLostAfterClose'], 'un registre archivé vide qui gagne une ligne non plus');
+		$this->assertFalse($facts([$line('01/03/2025', '800', '850')], [$kept, $after])['onlyLostAfterClose'], 'ni une valeur changée');
+
+		$fiscal = $line('01/03/2025', '800', '850');
+		$this->assertTrue($facts([$fiscal], [$kept])['onlyFiscalNetValue'], 'seule la valeur nette fiscale change');
+		$this->assertTrue($facts([$fiscal], [$kept, $after])['onlyFiscalNetValue'], 'avec une fiche acquise après la clôture');
+		$this->assertFalse($facts([$fiscal], [$kept, $after], '2026-12-03 10:00:00')['onlyFiscalNetValue'], 'qu\'un registre archivé après 09c9ad0e59 n\'a pas à perdre');
+		$this->assertFalse($facts([$line('01/03/2025', '801', '850')], [$kept])['onlyFiscalNetValue'], 'la valeur nette comptable ne change pas');
+		$this->assertFalse($facts([$fiscal], [$line('01/03/2025', '800', '700')])['onlyFiscalNetValue'], 'l\'ancienne valeur fiscale était la valeur nette comptable');
+		$this->assertFalse($facts([$fiscal, $kept], [$kept])['onlyFiscalNetValue'], 'aucune ligne en plus');
+		$this->assertFalse($facts([$kept], [$kept])['onlyFiscalNetValue'], 'sans changement, rien à couvrir');
+
+		$this->assertTrue($facts([$line('01/03/2025', '800', '-0,01')], [$kept])['onlyFiscalNetValue'], 'un centime sous zéro');
+		$this->assertFalse($facts([$line('01/03/2025', '800', '-9999')], [$kept])['onlyFiscalNetValue'], 'une valeur fiscale négative');
+		$this->assertFalse($facts([$line('01/03/2025', '800', '10000')], [$kept])['onlyFiscalNetValue'], 'au-dessus du prix de revient');
+		$this->assertFalse($facts([$line('31/12/2025')], [$line('31/12/2025'), $line('31/12/2025')])['onlyLostAfterClose'], 'une fiche acquise le jour de la clôture ne sort pas');
+
+		$renamed = fn(string $header) => RejeuLib::getArchiveFacts(ArchiveSetting::ASSETS, \util\CsvLib::toCsv([[$header], $fiscal]), \util\CsvLib::toCsv([['En-tête'], $kept]), 1, '2025-12-31', '2026-11-19', []);
+		$this->assertFalse($renamed('Autre')['onlyFiscalNetValue'], 'un en-tête changé n\'est pas couvert');
+
+		$other = $line('01/03/2025', '900', '900');
+		$this->assertTrue($facts([$line('01/03/2025', '900', '950'), $fiscal], [$kept, $other])['onlyFiscalNetValue'], 'deux fiches du même jour sorties dans un autre ordre');
+
+	}
+
+	public function testArchiveBalanceSheetColumns(): void {
+
+		$ten = \util\CsvLib::toCsv([array_fill(0, 10, 'x')]);
+		$twelve = \util\CsvLib::toCsv([array_fill(0, 12, 'x')]);
+
+		$this->assertTrue(RejeuLib::isAccountsBalanceSheet('closing', $ten, '2026-09-21 10:00:00'), 'dix colonnes : la présentation par comptes');
+		$this->assertFalse(RejeuLib::isAccountsBalanceSheet('closing', $twelve, '2026-09-21 10:00:00'), 'douze : le modèle');
+		$this->assertFalse(RejeuLib::isAccountsBalanceSheet('journal', $ten, '2026-09-21 10:00:00'), 'le journal a dix colonnes et n\'est pas un bilan');
+		$this->assertFalse(RejeuLib::isAccountsBalanceSheet('closing', $ten, RejeuLib::BALANCE_SHEET_POSTS_AT), 'dix colonnes après la présentation au modèle : un écart à voir');
+
+	}
+
+	/**
+	 * Le contrôle des archives régénère un bilan à dix colonnes dans sa présentation, quand l'exercice a un modèle.
+	 */
+	public function testArchiveBalanceSheetReplayed(): void {
+
+		[$eFinancialYear] = $this->stageSigGrant(1984);
+
+		$csv = RejeuLib::generateBalanceSheetAsArchived($eFinancialYear, ArchiveSetting::BALANCE_SHEET);
+
+		$numbers = [];
+
+		foreach(array_slice(explode("\n", $csv), 1) as $row) {
+			$cells = str_getcsv($row, ';', '"', '');
+			$numbers = [...$numbers, ...array_filter([$cells[0], $cells[5]])];
+		}
+
+		// Une archive d'avant le modèle lisait le bilan à trois chiffres, sans le détail des comptes
+		$this->assertTrue($numbers !== [], 'des numéros de compte sont lus');
+		$this->assertEquals([], array_values(array_filter($numbers, fn(string $number) => strlen($number) > 3)));
+
+		$eArchive = new Archive([
+			'reason' => Archive::CLOSING,
+			'financialYear' => $eFinancialYear,
+			'from' => $eFinancialYear['startDate'],
+			'to' => $eFinancialYear['endDate'],
+			'createdAt' => '2026-09-21 10:00:00',
+			'createdBy' => \user\User::model()->select(['id'])->sort(['id' => SORT_ASC])->get(),
+		]);
+
+		// Une archive d'avant le modèle : le produit ne l'écrit plus
+		Archive::model()->insert($eArchive);
+
+		$eArchiveDocument = new ArchiveDocument(['type' => ArchiveSetting::BALANCE_SHEET, 'archive' => $eArchive]);
+		$current = ArchiveDocumentLib::generate($eArchiveDocument);
+		$this->assertEquals(12, count(str_getcsv(explode("\n", $current)[0], ';', '"', '')), 'l\'exercice a un modèle, sans quoi le cas ne prouve rien');
+
+		$eArchiveDocument['csv'] = $csv;
+		$eArchiveDocument['sha256'] = hash('sha256', $csv);
+		ArchiveDocument::model()->insert($eArchiveDocument);
+
+		$result = ['gaps' => [], 'counts' => array_fill_keys(RejeuLib::CHECKS, 0)];
+		new \ReflectionMethod(RejeuLib::class, 'checkArchives')->invokeArgs(NULL, [&$result]);
+
+		$this->assertEquals([], array_values(array_filter($result['gaps'], fn(array $gap) => $gap['financialYear'] === $eFinancialYear['id'])));
+
+	}
+
+	/**
+	 * Un bilan lit ailleurs le nom d'un compte que le plan de son exercice n'a pas.
+	 */
+	public function testAccountAddedToAnotherYear(): void {
+
+		[$eFinancialYear, $eFinancialYearOther] = $this->stageSigGrant(1982);
+
+		$count = fn() => RejeuLib::countMovedSince($eFinancialYear, '2020-01-01 00:00:00')['accountsElsewhere'];
+		$add = function(string $class) use($eFinancialYearOther) {
+			// Un compte posé tel quel : seuls sa classe, son exercice et sa date de création comptent ici
+			$eAccount = new \account\Account(['class' => $class, 'description' => 'Compte ajouté', 'financialYear' => $eFinancialYearOther]);
+			\account\Account::model()->insert($eAccount);
+		};
+
+		\account\Account::model()
+			->whereClass('706')
+			->whereFinancialYear($eFinancialYearOther)
+			->delete();
+
+		$before = $count();
+
+		$add('706');
+		$this->assertEquals($before, $count(), 'le 706 que le plan de l\'exercice a déjà');
+
+		$add('706000');
+		$add('70600');
+		$this->assertEquals($before + 2, $count(), 'deux comptes que seul l\'autre plan porte, et que les écritures emploient');
+
+		$add('7069');
+		$this->assertEquals($before + 2, $count(), 'un compte sans écriture ne change rien');
+
+	}
+
 	public function testIntendedRules(): void {
+
+		$facts = RejeuLib::getOpeningFacts('108', 0.0, 0.0, NULL, []) + RejeuLib::getVatFacts([], [], [], 0.0, '2026-01-01') + RejeuLib::getArchiveFacts(ArchiveSetting::FEC, '', '', 1, '', '', []);
 
 		foreach(RejeuLib::INTENDED_RULES as $index => $rule) {
 			$this->assertEquals(1, preg_match('/^[0-9a-f]{40}$/', $rule['commit']), 'entrée '.$index.' : un commit entier');
 			$this->assertEquals(1, preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/', $rule['date']), 'entrée '.$index.' : une date de commit');
 			$this->assertTrue(in_array($rule['check'], RejeuLib::CHECKS, TRUE), 'entrée '.$index.' : un contrôle connu');
 			$this->assertTrue($rule['keys'] !== [], 'entrée '.$index.' : au moins une clé, une entrée ne couvre jamais tout un contrôle');
+			$this->assertTrue(isset($rule['bound']) === FALSE or array_key_exists($rule['bound'], $facts), 'entrée '.$index.' : une borne qu\'un contrôle établit');
+			$this->assertTrue(isset($rule['bound']) or ($rule['isSameLines'] ?? FALSE), 'entrée '.$index.' : une borne, ou le même nombre de lignes');
 		}
 
 	}
@@ -908,19 +1562,18 @@ class RejeuTest extends \account\AccountingTest {
 
 		[$eFinancialYearPrevious, $eFinancialYearNext] = $financialYears;
 
-		if($hasVat) {
+		// La réponse, oui ou non : celle d'un livre posé avant s'arrête avec son année, et la suivante se lit « pas de réponse »
+		$eConfiguration = clone $this->eStructure->conf();
 
-			$eConfiguration = $this->eStructure->conf();
+		$fw = new \FailWatch();
 
-			$fw = new \FailWatch();
+		$eConfiguration->build(['hasVat'], ['hasVat' => $hasVat ? '1' : '0']);
 
-			$eConfiguration->build(['hasVat'], ['hasVat' => '1']);
+		$fw->validate();
 
-			$fw->validate();
+		\structure\ConfigurationLib::updateHasVatForPeriod($eConfiguration, $eFinancialYearPrevious['startDate'], $eFinancialYearPrevious['endDate']);
 
-			\structure\ConfigurationLib::updateHasVatForPeriod($eConfiguration, $eFinancialYearPrevious['startDate'], $eFinancialYearPrevious['endDate']);
-
-		}
+		$this->assertEquals($hasVat, \structure\ConfigurationLib::getConfigurationForDate($this->eStructure, 'hasVat', $eFinancialYearPrevious['startDate']), 'le livre de '.$year.', '.($hasVat ? 'assujetti' : 'non assujetti').' : l\'assujettissement lu à son premier jour');
 
 		// La clôture d'un livre n'écrit rien que l'ouverture lise : seul compte l'état clos.
 		FinancialYear::model()->update($eFinancialYearPrevious, ['status' => FinancialYear::CLOSE, 'closeDate' => ($year + 1).'-02-01']);
@@ -1040,6 +1693,8 @@ class RejeuTest extends \account\AccountingTest {
 					}
 
 					$cOperationProposal = EntryBalanceLib::getProposal($eFinancialYearPrevious, $eFinancialYearNext);
+
+					$this->assertEquals($hasVat ? 1 : 0, $cOperationProposal->find(fn($eOperation) => $eOperation['entryRule'] === EntryBalanceLib::RULE_VAT)->count(), $label.' : une ligne de TVA chez la seule assujettie');
 
 					$input = ['amount' => [], 'type' => []];
 					$keysBank = [];

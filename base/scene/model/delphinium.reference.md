@@ -27,10 +27,10 @@ Pied-d'alouette vivace (Delphinium elatum et ses hybrides de jardin, groupe Elat
 - **Asperge, fenouil** : hauts plumeaux verts, sans couleur.
 
 ## Couleurs (quatre au plus)
-- Clair : `#7c9be6`, bleu ciel soutenu, les fleurons ouverts du corps des épis : le plus fort contraste, clair et saturé contre le vert sombre du dôme.
-- Moyen : `#4f8a3a`, vert franc, le dessus des feuilles et les tiges.
-- Sombre : `#2f3f9e`, outremer, la pointe des épis en boutons.
-- Ombre : `#2f5a26`, vert sombre, les feuilles basses et l'intérieur du dôme, pour que le feuillage ait du relief.
+- Clair : `#2846c8`, bleu franc, les fleurons ouverts du corps des épis : le plus fort contraste, saturé contre le vert du dôme.
+- Moyen : `#4a8436`, vert franc, le dessus des feuilles et les tiges.
+- Sombre : `#1e2a80`, outremer, la pointe des épis en boutons.
+- Œil : `#f2efe4`, le cœur blanc de chaque fleur.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
@@ -39,3 +39,10 @@ Pied-d'alouette vivace (Delphinium elatum et ses hybrides de jardin, groupe Elat
 
 ## Jugement à l'aveugle (lot 42, r5)
 Nommé par les trois juges, une fois avec certitude, avec le lupin en deuxième hypothèse. Défauts relevés : une hampe clairsemée et l'absence d'éperon. Le modèle posé est la r5 : 12 fleurs étoilées en spirale sur une hampe maîtresse et une secondaire, bleu gentiane, œil blanc et boutons outremer. Il ne suit plus les « trois chandelles denses » décrites plus haut.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : la hampe est clairsemée, les fleurs n'ont pas d'éperon, les feuilles sont une étoile posée à plat.
+- Trait retenu : une chandelle de treize fleurs et une seconde de cinq, fleurs plates à cinq sépales, oeil blanc, un éperon sur trois, un coeur bleu nuit qui bouche l'épi ; cinq feuilles palmées à cinq lobes, en dôme.
+- Triangles 118 avant, 169 après, maximum 177.
+- À savoir : la fiche décrit trois chandelles, le modèle précédent et celui-ci en ont deux.
+- Source : cette fiche, aucune photo mesurée.

@@ -42,3 +42,8 @@ Touffe d'un bulbe en pleine floraison, en octobre, au potager. C'est l'état qui
 
 ## Jugement à l'aveugle (version t4)
 Lot 32, trois juges. Les trois le nomment safran, sûrs, sur les stigmates rouges dans des coupes mauves ; seconde hypothèse colchique ou crocus d'ornement. Défaut nommé par les trois : dans le rang, ce n'est qu'un pointillé mauve, seul le gros plan tranche.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : trois coupes distinctes, à six tépales pointus, au lieu d'une masse de fleurs.
+- Trait 2 : trois stigmates rouges par fleur, qui passent entre les tépales, s'élargissent et retombent au-dehors.
+- Sources : celles de cette fiche.

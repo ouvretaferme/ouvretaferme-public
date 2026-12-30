@@ -34,7 +34,7 @@ Les proportions tiennent ensemble : 4 m de haut, tronc nu de 0,7 m, couronne de 
 - Accent des fruits (socle) : `#c3cf52`, vert jaune.
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **377 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où l'arbre fait 50 px de large pour 80 de haut.
 
 ## Sources
@@ -47,3 +47,10 @@ Les proportions tiennent ensemble : 4 m de haut, tronc nu de 0,7 m, couronne de 
 ## Jugement à l'aveugle (lot 54, t3, fruits resserrés (r2), au banc avec ses fruits)
 
 3/3. Poirier pour les trois juges : port pyramidal étagé et fruit piriforme jaune vert. Les fruits restent petits et rares de loin. Au lot 53 (3/3), des fruits flottaient hors du houppier : rayon et hauteur resserrés depuis.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des boules disjointes sur un axe et une tête ronde, là où la fiche demande une pointe.
+- Trait retenu : une flamme de masses pointues qui se recouvrent en tuiles autour de l'axe, une cime en pointe, la peau passant sous les points où la scène pose les poires.
+- Couleurs : `#578d3c` en plus, le dessus éclairé des masses ; les trois autres inchangées.
+- Triangles 300 avant, 377 après, maximum 450.
+- Source : cette fiche, aucune photo mesurée.

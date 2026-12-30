@@ -128,12 +128,26 @@ class OmniboxSearchTest extends \Test {
 		$this->assertFalse(isset($find('Règlement', 'to-pay')['tint']), 'la couleur saisie l\'emporte sur les classes de la marque');
 		$this->assertFalse(isset($find('Règlement', 'paid')['color']), 'une valeur sans couleur n\'en porte pas');
 
-		$this->assertEquals(\Asset::directory('util').'/lib/bootstrap-icons-1.13.1.svg#cash-coin', $find('Mode de règlement', '12')['icon'], 'l\'icône est l\'adresse de son symbole');
+		$this->assertEquals(\Asset::getSpritePath().'#cash-coin', $find('Mode de règlement', '12')['icon'], 'l\'icône est l\'adresse de son symbole');
 		$this->assertFalse(isset($find('Mode de règlement', '13')['icon']), 'un mode sans icône n\'en porte pas');
 
 		$this->assertEquals(['nov.', '2026'], $find('Date', '2026-11')['calendar'], 'le mois et l\'année de la pastille passent au JS');
 
 		$this->assertTrue(array_find($suggestions, fn(array $one) => $one['group'] === 'À livrer d\'ici')['selected'] ?? FALSE, 'une famille en lignes garde aussi sa valeur retenue');
+
+	}
+
+	/** Ce qui précise un choix se lit au bout de sa ligne, un compte à zéro compris, et ne change ni son nom ni son jeton. */
+	public function testDetails() {
+
+		$fields = [
+			['name' => 'status', 'group' => 'État', 'values' => ['sent' => 'Envoyée', 'failed' => 'En échec', 'draft' => 'Brouillon'], 'details' => ['sent' => '1 204', 'failed' => '0']],
+		];
+
+		$suggestions = OmniboxUi::getSearchSuggestions(new \Search(['status' => 'sent']), $fields, self::URL);
+
+		$this->assertEquals(['sent' => '1 204', 'failed' => '0', 'draft' => NULL], array_combine(array_column($suggestions, 'value'), array_map(fn(array $one) => $one['detail'] ?? NULL, $suggestions)), 'chaque choix porte son compte, et un choix sans compte n\'en porte pas');
+		$this->assertEquals(['Envoyée', 'En échec', 'Brouillon'], array_column($suggestions, 'label'), 'le compte n\'entre pas dans le libellé');
 
 	}
 
@@ -166,6 +180,11 @@ class OmniboxSearchTest extends \Test {
 			} catch(\Exception $e) {
 				$this->assertEquals('Field name '.$name.' is reserved', $e->getMessage(), 'un critère nommé '.$name.' remplacerait le texte tapé ou la structure du corps');
 			}
+
+			// Sans route, il n'y a pas de corps : une liste qui se cherche par numéro garde `id` dans son adresse.
+			$html = OmniboxUi::getFromSearch(new \Search([$name => '12']), [['name' => $name, 'group' => 'Critère', 'text' => 'Critère {value}']], self::URL);
+
+			$this->assertTrue(str_contains($html, 'data-label="Critère 12"'), 'sans route, un critère nommé '.$name.' fait son jeton');
 
 		}
 
@@ -218,6 +237,14 @@ class OmniboxSearchTest extends \Test {
 		$numbered = OmniboxUi::getSearchResults($search, $fields, self::URL, '42');
 
 		$this->assertEquals(['use' => 'bed', 'document' => '42'], $this->getQuery($numbered[0]['url']), 'un texte qui suit le motif fait sa ligne');
+
+		// Le groupe capturant d'un motif borne la valeur, dans la ligne comme dans l'adresse
+		$fields[0]['pattern'] = '^#?([0-9]+)$';
+
+		foreach(['#42', '42'] as $query) {
+			[$captured] = OmniboxUi::getSearchResults($search, $fields, self::URL, $query);
+			$this->assertEquals(['Vente n° 42', ['use' => 'bed', 'document' => '42']], [$captured['label'], $this->getQuery($captured['url'])], $query);
+		}
 
 		$filtered = OmniboxUi::getSearchResults($search, $fields, self::URL, 'surface');
 
@@ -475,7 +502,7 @@ class OmniboxSearchTest extends \Test {
 				emit("document pointerup", pointer);
 
 				let stopped = false;
-				const click = {target: item, detail: 1, preventDefault: () => {}, stopPropagation: () => stopped = true};
+				const click = {target: item, detail: 1, composedPath: () => [], preventDefault: () => {}, stopPropagation: () => stopped = true};
 
 				emit("window click", click);
 
@@ -641,8 +668,8 @@ class OmniboxSearchTest extends \Test {
 
 			// La famille État telle que la liste la rend, la valeur retenue en tête.
 			const items = [
-				{value: "draft", classes: ["util-omnibox-item", "is-selected"]},
-				{value: "paid", classes: ["util-omnibox-item"]}
+				{value: "draft", classes: ["util-omnibox-item", "is-selected"], dataset: {}},
+				{value: "paid", classes: ["util-omnibox-item"], dataset: {}}
 			];
 
 			// Le dernier sélecteur composé : les classes exigées, puis celles que :not() écarte.
@@ -656,9 +683,12 @@ class OmniboxSearchTest extends \Test {
 			let picked = null;
 			UtilOmnibox.pick = (box, item) => picked = item.value;
 
+			const input = {value: "pay"};
+
 			const box = {
 				dataset: {},
-				qs: selector => items.find(item => matches(item, selector)) ?? null,
+				qs: selector => (selector === ".util-omnibox-input") ? input : (items.find(item => matches(item, selector)) ?? null),
+				qsa: selector => items.filter(item => matches(item, selector)),
 				dispatchEvent: () => true
 			};
 

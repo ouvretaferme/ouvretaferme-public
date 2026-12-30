@@ -36,6 +36,9 @@ abstract class RegisterFixtureTest extends \account\AccountingTest {
 	const ACCOUNT_REGISTER = '5113';
 	const ACCOUNT_REGISTER_BANK = '5121';
 
+	/** Le compte bancaire que partagent les opérations du décor. */
+	const BANK_ACCOUNT = 'Compte bancaire du décor de caisse';
+
 	/**
 	 * Les éléments déjà montés par les couches, indexés par leur clé. Un seul sac plutôt qu'une propriété
 	 * par couche : ce que `setUp()` doit remettre à zéro ne se déclare alors nulle part, donc ne s'oublie
@@ -347,6 +350,10 @@ abstract class RegisterFixtureTest extends \account\AccountingTest {
 	/**
 	 * Une vente payée par le mode du décor, avec son article et son règlement, telle que l'import la
 	 * trouve. `$properties` l'emporte sur les valeurs par défaut.
+	 *
+	 * Sans `hasVat` dans `$properties`, la vente porte la TVA ou non selon le réglage de la structure au moment où le cas la
+	 * crée, quelle que soit sa date, comme toute vente du produit. Le donner fait une vente que ce réglage ne décide pas :
+	 * créée avant un changement d'assujettissement, ou dans un cas qui ne pose l'assujettissement que sur ses exercices.
 	 */
 	protected function createSale(float $amount, string $paidAt, string $profile = \selling\Sale::SALE, array $properties = [], bool $withPayment = TRUE, bool $withItem = TRUE): \selling\Sale {
 
@@ -359,13 +366,16 @@ abstract class RegisterFixtureTest extends \account\AccountingTest {
 			'customer' => $eCustomer,
 			'type' => $eCustomer['type'],
 			'taxes' => \selling\Sale::INCLUDING,
-			'hasVat' => TRUE,
 			'vatApplication' => \selling\Sale::NORMAL,
 			'preparationStatus' => \selling\Sale::DELIVERED,
 			'deliveredAt' => substr($paidAt, 0, 10),
 			'shop' => new \shop\Shop(),
 			'shopDate' => new \shop\Date(),
 		]);
+
+		if(array_key_exists('hasVat', $properties) === FALSE) {
+			\selling\SaleLib::fillVat($eSale);
+		}
 
 		\selling\SaleLib::create($eSale);
 
@@ -609,12 +619,42 @@ abstract class RegisterFixtureTest extends \account\AccountingTest {
 	 * propriété n'étant pas nullable. C'est `SuggestionLib` qui décide, sur le libellé et rien d'autre,
 	 * s'il ressemble à un versement du compte du partenaire (`bank\MethodLib::SCHEMES`).
 	 *
+	 * Le montant porte le signe que l'import lui donne. Un débit s'écrit négatif, qu'il soit passé positif ou négatif :
+	 * positif, une écriture saisie depuis l'opération mettrait la banque au débit (`journal\OperationLib::getBankLine()`)
+	 * et serait refusée comme déséquilibrée, une raison que le cas ne juge pas. Un crédit négatif lève, parce que le
+	 * retourner cacherait une erreur du cas. Zéro vaut dans les deux sens, comme celui qu'une banque connectée transmet.
+	 *
 	 * Sans instance, pour un fichier qui a besoin d'une opération bancaire sans étendre ce décor : un cahier
 	 * Stripe ou SumUp ne s'ouvre qu'une fois la banque importée (`Register::properties()`).
 	 */
-	public static function createCashflow(string $type, float $amount, string $memo, string $date = ''): \bank\Cashflow {
+	public static function createCashflow(string $type, float $amount, string $memo, string $date = '', \bank\BankAccount $eBankAccount = new \bank\BankAccount()): \bank\Cashflow {
+
+		$amountSigned = self::getCashflowAmount($type, $amount, $memo);
+
+		// Une opération sans compte ne se rapproche pas (`bank\Cashflow::acceptReconciliate()`). Le décor qui a déjà son compte
+		// le passe : un second compte en 512 en ferait un numéro partagé, que le rattachement refuse autrement
+		if($eBankAccount->empty()) {
+
+			$eBankAccount = \bank\BankAccount::model()
+				->select('id')
+				->whereDescription(self::BANK_ACCOUNT)
+				->get();
+
+		}
+
+		if($eBankAccount->empty()) {
+
+			$eBankAccount = new \bank\BankAccount([
+				'description' => self::BANK_ACCOUNT,
+				'accountNumber' => \account\AccountSetting::BANK_ACCOUNT_CLASS,
+			]);
+
+			\bank\BankAccountLib::create($eBankAccount);
+
+		}
 
 		$eImport = new \bank\Import([
+			'account' => $eBankAccount,
 			'filename' => 'register-fixture-ai.ofx',
 			'startDate' => \Clock::datetime(),
 			'endDate' => \Clock::datetime(),
@@ -627,9 +667,10 @@ abstract class RegisterFixtureTest extends \account\AccountingTest {
 
 		$eCashflow = new \bank\Cashflow([
 			'import' => $eImport,
+			'account' => $eBankAccount,
 			'date' => ($date === '') ? \Clock::date() : $date,
 			'type' => $type,
-			'amount' => $amount,
+			'amount' => $amountSigned,
 			'memo' => $memo,
 			'status' => \bank\Cashflow::WAITING,
 			'cashStatus' => \bank\Cashflow::WAITING,
@@ -638,6 +679,20 @@ abstract class RegisterFixtureTest extends \account\AccountingTest {
 		\bank\CashflowLib::create($eCashflow);
 
 		return $eCashflow;
+
+	}
+
+	/** Le montant au signe que `createCashflow()` décrit, qu'une opération du décor s'écrive en base ou non. */
+	protected static function getCashflowAmount(string $type, float $amount, string $memo): float {
+
+		if($type === \bank\Cashflow::CREDIT and $amount < 0.0) {
+			throw new \Exception('Un crédit du décor ne se passe pas au montant négatif ('.$amount.', « '.$memo.' ») : écrire \bank\Cashflow::DEBIT pour une somme sortie, ou un montant positif pour une somme reçue');
+		}
+
+		return match($type) {
+			\bank\Cashflow::DEBIT => -1 * abs($amount),
+			\bank\Cashflow::CREDIT => $amount,
+		};
 
 	}
 

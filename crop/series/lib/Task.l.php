@@ -12,6 +12,12 @@ class TaskLib extends TaskCrud {
 
 	const COLUMNS_SCENE = ['id', 'series', 'cultivation', 'action', 'plannedWeek', 'doneWeek', 'doneDate', 'done', 'harvest', 'harvestUnit'];
 
+	/**
+	 * Les décimales que garde la récolte d'une intervention, à l'écriture comme à la lecture (décidé le 2026-12-27).
+	 * Le stock reçoit la même quantité : une voie qui arrondirait plus court laisserait un reste au premier retrait.
+	 */
+	const HARVEST_PRECISION = 2;
+
 	public static function getPropertiesCreate(?string $origin = NULL): \Closure {
 		return function(Task $e) use($origin) {
 
@@ -34,6 +40,8 @@ class TaskLib extends TaskCrud {
 
 			if($origin !== 'api') {
 				$properties[] = 'repeatMaster';
+				$properties[] = 'toolsRemoved';
+				$properties[] = 'toolsQuantity';
 			}
 
 			return $properties;
@@ -43,7 +51,7 @@ class TaskLib extends TaskCrud {
 
 	public static function getPropertiesUpdate(?string $origin = NULL): \Closure {
 
-		return function(Task $e) {
+		return function(Task $e) use($origin) {
 
 			$e->expects([
 				'status',
@@ -67,6 +75,12 @@ class TaskLib extends TaskCrud {
 
 			$properties[] = 'variety';
 
+			// En dernier : le retrait se juge sur la série de la culture construite, et le nombre sur le retrait
+			if($origin !== 'api') {
+				$properties[] = 'toolsRemoved';
+				$properties[] = 'toolsQuantity';
+			}
+
 			return $properties;
 
 		};
@@ -75,9 +89,8 @@ class TaskLib extends TaskCrud {
 
 	/**
 	 * Répartit les interventions chargées d'une série : celles qui implantent sur chaque culture, et celles des actions
-	 * de $cActionSoil, indexées par id, sur `cTaskSoil`, une par action avec sa première et sa dernière semaine, que
-	 * l'assolement marque sur les blocs (PlaceUi::getSoilActions()). Chacune y garde l'action de $cActionSoil, et
-	 * donc sa couleur.
+	 * de $cActionSoil, indexées par id, sur `cTaskSoil`, une par action avec chacune de ses semaines, que l'assolement
+	 * marque sur les blocs (PlaceUi::getSoilActions()). Chacune y garde l'action de $cActionSoil, et donc sa couleur.
 	 */
 	public static function spreadForSoil(Series $eSeries, \Collection $cTask, \Collection $cActionStart, \Collection $cActionSoil): void {
 
@@ -85,7 +98,7 @@ class TaskLib extends TaskCrud {
 
 		$actionsStart = $cActionStart->getIds();
 
-		$cTaskSoil = new \Collection();
+		$weeksSoil = [];
 
 		foreach($cTask as $eTask) {
 
@@ -99,19 +112,21 @@ class TaskLib extends TaskCrud {
 				continue;
 			}
 
-			$actionId = $eTask['action']['id'];
+			$weeksSoil[$eTask['action']['id']][$taskWeek] = $taskWeek;
 
-			if($cTaskSoil->offsetExists($actionId)) {
-				$cTaskSoil[$actionId]['minWeek'] = min($cTaskSoil[$actionId]['minWeek'], $taskWeek);
-				$cTaskSoil[$actionId]['maxWeek'] = max($cTaskSoil[$actionId]['maxWeek'], $taskWeek);
-			} else {
-				$cTaskSoil[$actionId] = new Task([
-					'series' => $eSeries,
-					'action' => $cActionSoil[$actionId],
-					'minWeek' => $taskWeek,
-					'maxWeek' => $taskWeek,
-				]);
-			}
+		}
+
+		$cTaskSoil = new \Collection();
+
+		foreach($weeksSoil as $actionId => $weeks) {
+
+			sort($weeks);
+
+			$cTaskSoil[$actionId] = new Task([
+				'series' => $eSeries,
+				'action' => $cActionSoil[$actionId],
+				'weeks' => $weeks,
+			]);
 
 		}
 
@@ -171,7 +186,14 @@ class TaskLib extends TaskCrud {
 
 		// La période vient de la recherche : elle est la valeur comparée, que le modèle cite, et non
 		// un morceau du SQL. Les deux comparaisons valent le BETWEEN de la valeur entre les deux bornes.
-		if($search->get('year')) {
+		if(is_week($search->get('week'))) {
+
+			// Sans l'année : une semaine se lit entière, sans se couper au 31 décembre
+			Task::model()
+				->whereTimesheetStart('<=', week_date_ends($search->get('week')))
+				->whereTimesheetStop('>=', week_date_starts($search->get('week')));
+
+		} else if($search->get('year')) {
 
 			if($search->get('month')) {
 				$period = 'YEAR_MONTH';
@@ -184,18 +206,6 @@ class TaskLib extends TaskCrud {
 			Task::model()
 				->where(new \Sql('EXTRACT('.$period.' FROM timesheetStart)'), '<=', $value)
 				->where(new \Sql('EXTRACT('.$period.' FROM timesheetStop)'), '>=', $value);
-
-		}
-
-		if($search->get('week')) {
-
-			$weekYear = week_year($search->get('week'));
-			$weekNumber = week_number($search->get('week'));
-
-			Task::model()
-				->where(new \Sql('EXTRACT(YEAR FROM timesheetStart)'), '<=', $weekYear)
-				->where(new \Sql('EXTRACT(YEAR FROM timesheetStop)'), '>=', $weekYear)
-				->where(new \Sql('WEEK(timesheetStart, 1)'), $weekNumber);
 
 		}
 
@@ -244,7 +254,8 @@ class TaskLib extends TaskCrud {
 			->whereCategory($search->get('category'), if: $search->get('category'))
 			->whereStatus($search->get('status'), if: $search->get('status'))
 			->option('count')
-			->sort(new \Sql('IF(status = "'.Task::TODO.'", IF(plannedWeek IS NOT NULL, plannedWeek, "0000-00-00"), NULL) DESC, IF(timesheetStop IS NOT NULL, timesheetStop, updatedAt) DESC'))
+			// Par la date que la liste montre (`AnalyzeUi::getTasks()`), une semaine valant son lundi, lu en semaine ISO comme `week_date_starts()`
+			->sort(new \Sql('IF(status = "'.Task::TODO.'", IF(plannedWeek IS NOT NULL, plannedWeek, "0000-00-00"), NULL) DESC, COALESCE(timesheetStop, doneDate, STR_TO_DATE(CONCAT(doneWeek, " Monday"), "%x-W%v %W"), updatedAt) DESC'))
 			->getCollection($position, $limit, $index);
 
 		return [$cTask, Task::model()->found()];
@@ -285,14 +296,15 @@ class TaskLib extends TaskCrud {
 		return Task::model()
 			->select([
 				'id',
-				'cultivation', 'series' => fn() => $eSeries, 'structure',
+				'cultivation', 'series' => fn() => $eSeries, 'structure', 'repeat',
 				'status', 'plannedWeek', 'doneWeek', 'plannedUsers', 'position',
 				'display' => new \Sql('IF(doneWeek IS NULL, plannedWeek, doneWeek)', 'string'),
 				'cComment' => CommentLib::delegateByTask(),
 				'description', 'fertilizer', 'treatment', 'time', 'harvest', 'harvestUnit',
 				'harvestSize' => ['name'],
 				'action' => ['fqn', 'name', 'short', 'color'],
-				'tools',
+				'tools', 'toolsQuantity', 'toolsRemoved',
+				'toolsUses' => fn($e) => \work\ToolLib::getUses($e),
 				'cTool?' => fn($e) => fn() =>\work\ToolLib::askCollection($e['tools'], $e['structure']),
 				'products',
 				'cProduct?' => fn($e) => fn() =>\work\ToolLib::askCollection($e['products'], $e['structure']),
@@ -307,6 +319,131 @@ class TaskLib extends TaskCrud {
 			->whereSeries($eSeries)
 			->whereAction('IN', $cAction, if: $cAction !== NULL)
 			->sort(new \Sql('display ASC, position IS NULL, position ASC, id ASC'))
+			->getCollection();
+
+	}
+
+	/**
+	 * Les interventions des séries `$cSeries` qui ont une semaine, dans l'ordre de `getBySeries()`, avec ce que leur matériel
+	 * demande pour se compter (`\work\ToolLib::fillRemovals()`).
+	 */
+	private static function getForTools(\structure\Structure $eStructure, \Collection $cSeries): \Collection {
+
+		return Task::model()
+			->select([
+				'id', 'structure', 'series', 'repeat',
+				'plannedWeek', 'doneWeek', 'position',
+				'display' => new \Sql('IF(doneWeek IS NULL, plannedWeek, doneWeek)', 'string'),
+				'tools', 'toolsQuantity', 'toolsRemoved'
+			])
+			->whereStructure($eStructure)
+			->whereSeries('IN', $cSeries)
+			->having('display IS NOT NULL')
+			->sort(new \Sql('display ASC, position IS NULL, position ASC, id ASC'))
+			->getCollection(index: 'id');
+
+	}
+
+	/**
+	 * Ce que retirent les interventions du planning (`toolsTaken`, `\work\ToolLib::fillRemovals()`). Seules les séries de
+	 * celles qui retirent du matériel se relisent, en entier : son nombre dépend de ce qu'elles ont posé avant.
+	 */
+	public static function fillToolsRemoved(\structure\Structure $eStructure, \Collection $cTask): void {
+
+		$cSeries = new \Collection();
+
+		foreach($cTask as $eTask) {
+
+			if($eTask['toolsRemoved'] !== NULL and $eTask['series']->notEmpty()) {
+				$cSeries[$eTask['series']['id']] = $eTask['series'];
+			}
+
+		}
+
+		self::fillToolsRemovals($eStructure, $cTask, $cSeries);
+
+	}
+
+	/**
+	 * Ce que retirent les interventions de `$cTask` et ce qui retire plus tard ce qu'elles posent
+	 * (`\work\ToolLib::fillRemovals()`), les séries `$cSeries` relues en entier. Sans série, elles disent ce qu'elles portent.
+	 */
+	private static function fillToolsRemovals(\structure\Structure $eStructure, \Collection $cTask, \Collection $cSeries): void {
+
+		$cTaskSeries = $cSeries->empty() ? new \Collection() : self::getForTools($eStructure, $cSeries);
+
+		\work\ToolLib::fillRemovals($eStructure, $cTaskSeries);
+
+		foreach($cTask as $eTask) {
+
+			if($cTaskSeries->offsetExists($eTask['id'])) {
+				$eTask['toolsTaken'] = $cTaskSeries[$eTask['id']]['toolsTaken'];
+				$eTask['toolsDepartures'] = $cTaskSeries[$eTask['id']]['toolsDepartures'];
+			} else {
+				$eTask['toolsTaken'] = \work\ToolLib::getTakenUncounted($eTask);
+				$eTask['toolsDepartures'] = [];
+			}
+
+		}
+
+	}
+
+	/**
+	 * Le matériel que le formulaire de `$e` propose de retirer (`cToolRemovable`) et ce qui retire plus tard celui qu'elle
+	 * pose (`toolsDepartures`), placée dans `$eSeries` à la semaine `$week` (`\work\ToolLib::fillRemovable()`). Hors série,
+	 * rien n'est en place. Sans semaine non plus, et il reste ce que l'intervention retire déjà.
+	 *
+	 * `$eTaskSaved` est l'intervention en base, vide à la création.
+	 */
+	public static function fillRemovable(Task $e, Series $eSeries, ?string $week, Task $eTaskSaved = new Task()): void {
+
+		$e->expects(['structure']);
+
+		$cTask = ($eSeries->empty() or $week === NULL) ?
+			new \Collection() :
+			self::getForTools($e['structure'], new \Collection([$eSeries]));
+
+		\work\ToolLib::fillRemovable($e, $cTask, $eTaskSaved, $week);
+
+	}
+
+	/**
+	 * Le matériel que citent les interventions de la série, qu'elles le posent ou le retirent.
+	 */
+	public static function getToolsBySeries(\structure\Structure $eStructure, Series $eSeries): array {
+
+		$eSeries->expects(['id']);
+
+		return array_values(array_unique(array_merge(...array_values(Task::model()
+			->select('id', 'tools')
+			->whereStructure($eStructure)
+			->whereSeries($eSeries)
+			->getCollection()
+			->getColumn('tools')))));
+
+	}
+
+	/**
+	 * Les plantations et semis directs de la série qui ont une semaine, dans l'ordre des semaines : ce dont « Par rapport à… »
+	 * compte l'écart (`\sequence\FlowUi::getRelativeDrawer()`). `week` est la semaine où l'intervention a été faite, ou celle
+	 * où elle est prévue.
+	 */
+	public static function getImplantations(Series $eSeries, Task $eTaskExclude = new Task()): \Collection {
+
+		return Task::model()
+			->select([
+				'cultivation',
+				'series' => ['plants', 'season'],
+				'action' => ['fqn', 'name'],
+				'plant' => ['name'],
+				'description',
+				'week' => new \Sql('IFNULL(doneWeek, plannedWeek)', 'string')
+			])
+			->whereSeries($eSeries)
+			->whereAction('IN', \work\ActionLib::getByStructure($eSeries['structure'], fqn: [ACTION_PLANTATION, ACTION_SEMIS_DIRECT]))
+			->where('doneWeek IS NOT NULL OR plannedWeek IS NOT NULL')
+			->whereId('!=', $eTaskExclude, if: $eTaskExclude->notEmpty())
+			->sort(new \Sql('week, id'))
 			->getCollection();
 
 	}
@@ -338,7 +475,7 @@ class TaskLib extends TaskCrud {
 				'id', 'structure', 'cultivation',
 				'series' => fn() => $eSeries,
 				'action' => ['fqn', 'name', 'color', 'soil'],
-				'plant', 'status', 'plannedWeek', 'doneWeek', 'tools', 'time', 'harvest'
+				'plant', 'status', 'plannedWeek', 'doneWeek', 'tools', 'toolsQuantity', 'toolsRemoved', 'time', 'harvest'
 			])
 			->whereSeries($eSeries)
 			->whereAction('IN', $cAction)
@@ -656,6 +793,14 @@ class TaskLib extends TaskCrud {
 		foreach($delete as $key) {
 			$ccTask->offsetUnset($key);
 		}
+
+		$cTaskAll = new \Collection();
+
+		foreach($ccTask as $cTask) {
+			$cTaskAll->mergeCollection($cTask);
+		}
+
+		self::fillToolsRemoved($eStructure, $cTaskAll);
 
 		return $ccTask;
 
@@ -998,7 +1143,7 @@ class TaskLib extends TaskCrud {
 		$eToolTo->expects(['id', 'routineName', 'routineValue']);
 
 		$cTask = Task::model()
-			->select(['id', 'tools', 'products', 'treatment', 'action' => ['fqn']])
+			->select(['id', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'treatment', 'action' => ['fqn']])
 			->whereStructure($eToolFrom['structure'])
 			->where('JSON_CONTAINS(tools, \''.$eToolFrom['id'].'\') OR JSON_CONTAINS(products, \''.$eToolFrom['id'].'\')')
 			->getCollection();
@@ -1018,7 +1163,7 @@ class TaskLib extends TaskCrud {
 			$eTask['updatedAt'] = new \Sql('NOW()');
 
 			Task::model()
-				->select(['tools', 'products', 'treatment', 'updatedAt'])
+				->select(['tools', 'toolsQuantity', 'toolsRemoved', 'products', 'treatment', 'updatedAt'])
 				->update($eTask);
 
 		}
@@ -1114,6 +1259,8 @@ class TaskLib extends TaskCrud {
 		$eTask['cultivation'] = CultivationLib::getById($eTask['cultivation']);
 		$eTask['cTool'] = $eTask['cTool?']();
 		$eTask['cProduct'] = $eTask['cProduct?']();
+
+		self::fillToolsRemovals($eTask['structure'], new \Collection([$eTask]), ($eTask['series']->empty() or $eTask['tools'] === []) ? new \Collection() : new \Collection([$eTask['series']]));
 
 		self::fillHarvestDates($eTask);
 
@@ -1224,14 +1371,14 @@ class TaskLib extends TaskCrud {
 				'harvestDates' => Harvest::model()
 					->select([
 						'date',
-						'total' => new \Sql('ROUND(SUM(quantity) * 10) / 10', 'float'),
+						'total' => new \Sql('ROUND(SUM(quantity), '.self::HARVEST_PRECISION.')', 'float'),
 					])
 					->group($cTask instanceof \Collection ? ['task', 'date'] : 'date')
 					->having('total != 0.0')
 					->delegateCollection('task', 'date', callback: function(\Collection $cHarvest) {
 						return $cHarvest->makeArray(function($eHarvest, &$key) {
 							$key = $eHarvest['date'];
-							return round($eHarvest['total'], 1);
+							return round($eHarvest['total'], self::HARVEST_PRECISION);
 						});
 					})
 			])
@@ -1256,14 +1403,14 @@ class TaskLib extends TaskCrud {
 				'harvestWeeks' => Harvest::model()
 					->select([
 						'week',
-						'total' => new \Sql('ROUND(SUM(quantity) * 10) / 10', 'float'),
+						'total' => new \Sql('ROUND(SUM(quantity), '.self::HARVEST_PRECISION.')', 'float'),
 					])
 					->group($cTask instanceof \Collection ? ['task', 'week'] : 'week')
 					->having('total != 0.0')
 					->delegateCollection('task', 'week', callback: function(\Collection $cHarvest) {
 						return $cHarvest->makeArray(function($eHarvest, &$key) {
 							$key = $eHarvest['week'];
-							return round($eHarvest['total'], 1);
+							return round($eHarvest['total'], self::HARVEST_PRECISION);
 						});
 					})
 			])
@@ -1352,16 +1499,18 @@ class TaskLib extends TaskCrud {
 
 	}
 
-	public static function buildHarvests(\Collection $cTask, float $harvestAdd, string $harvestDate, string $harvestUnit, string $distribution, ?string $wrapper = NULL): void {
+	/**
+	 * Toute quantité récoltée passe ici, quel que soit l'écran, l'API ou l'assistant qui la saisit. Le jour et l'unité y
+	 * arrivent tels qu'ils ont été envoyés : une valeur qui n'est pas un texte reçoit le refus d'une valeur illisible.
+	 */
+	public static function buildHarvests(\Collection $cTask, float $harvestAdd, mixed $harvestDate, mixed $harvestUnit, string $distribution, ?string $wrapper = NULL): void {
 
 		if(\Filter::check('date', $harvestDate) === FALSE) {
 			\Fail::log('Task::harvestDates.check', [], $wrapper);
 			return;
 		}
 
-		// Un retrait reste permis sur un jour à venir : il corrige une récolte saisie avant que ce jour soit refusé.
-		if($harvestAdd >= 0.0 and \util\DateLib::compare($harvestDate, \Clock::date()) > 0) {
-			\Fail::log('Task::harvestDates.future', [], $wrapper);
+		if(self::checkHarvestDay($cTask, $harvestAdd, $harvestDate, $wrapper) === FALSE) {
 			return;
 		}
 
@@ -1410,12 +1559,19 @@ class TaskLib extends TaskCrud {
 			return;
 		}
 
+		$harvestsExact = self::getHarvestsExact($cTask);
+
+		// Gardée sur l'intervention : l'écriture la compare à la récolte tenue sous verrou.
+		foreach($cTask as $eTask) {
+			$eTask['harvestExact'] = $eTask->exists() ? ($harvestsExact[$eTask['id']] ?? 0.0) : 0.0;
+		}
+
 		if(self::distribute(
 			$cTask,
 			$distribution,
 			$harvestAdd,
-			1,
-			fn(Task $eTask) => $eTask['harvest'] += $eTask['distributed']
+			self::HARVEST_PRECISION,
+			fn(Task $eTask) => $eTask['harvest'] = $eTask['harvestExact'] + $eTask['distributed']
 		) === FALSE) {
 			return;
 		}
@@ -1426,7 +1582,7 @@ class TaskLib extends TaskCrud {
 			$harvested = $eTask['harvestDates'][$harvestDate] ?? 0.0;
 			$newHarvested = $harvested + $eTask['distributed'];
 
-			$eTask['harvest'] = round($eTask['harvest'], 1);
+			$eTask['harvest'] = round($eTask['harvest'], self::HARVEST_PRECISION);
 
 			if($newHarvested < 0) {
 				\Fail::log('Task::harvestDates.negative', [], $wrapper);
@@ -1441,6 +1597,91 @@ class TaskLib extends TaskCrud {
 			$eTask['eHarvest'] = HarvestLib::getElementFromTask($eTask, $harvestDate, $eTask['distributed']);
 
 		}
+
+	}
+
+	/**
+	 * Les récoltes des interventions telles que la base les porte, par intervention, avant d'y ajouter une quantité.
+	 * MySQL rend un `float32` à six chiffres : 12 345,67 se lit 12 345,7, et le reste s'écrirait. Un calcul en SQL garde
+	 * tous les siens. `$lock` les relit sous le verrou que tient l'appelant.
+	 */
+	public static function getHarvestsExact(\Collection $cTask, bool $lock = FALSE): array {
+
+		$ids = $cTask->find(fn(Task $eTask) => $eTask->exists())->getIds();
+
+		if($ids === []) {
+			return [];
+		}
+
+		$mTask = Task::model()
+			->select([
+				'id',
+				'harvestExact' => new \Sql('ROUND(IFNULL(harvest, 0), '.self::HARVEST_PRECISION.')', 'float')
+			])
+			->whereId('IN', $ids);
+
+		if($lock) {
+			$mTask->option('for-update');
+		}
+
+		return $mTask
+			->getCollection()
+			->getColumn('harvestExact', 'id');
+
+	}
+
+	/**
+	 * Le jour où une quantité s'ajoute aux interventions : pas un jour à venir, et un jour où chacune pourrait être faite.
+	 *
+	 * Un retrait reste permis sur tous les jours : il corrige une récolte saisie avant que son jour soit refusé. La
+	 * quantité se juge au centième, comme elle s'écrit : un retrait plus petit ne corrige rien.
+	 */
+	public static function checkHarvestDay(\Collection $cTask, float $harvestAdd, string $harvestDate, ?string $wrapper = NULL): bool {
+
+		if(round($harvestAdd, self::HARVEST_PRECISION) < 0.0) {
+			return TRUE;
+		}
+
+		if(\util\DateLib::compare($harvestDate, \Clock::date()) > 0) {
+			\Fail::log('Task::harvestDates.future', [], $wrapper);
+			return FALSE;
+		}
+
+		$week = toWeek($harvestDate);
+
+		$cTaskRefused = $cTask->find(fn(Task $eTask) => $eTask->acceptSeason($week) === FALSE);
+
+		if($cTaskRefused->notEmpty()) {
+
+			// Une pérenne récoltée trop tard se continue d'abord, ou a déjà une saison plus récente où saisir la récolte,
+			// sauf quand elle est arrêtée. D'une sélection, le refus dit la saison de la première série refusée.
+			$isPerennial = ($cTaskRefused->contains(fn(Task $eTask) => (
+				$eTask['series']->isAnnual() or
+				$eTask['series']['perennialStatus'] === Series::FINISHED or
+				$eTask['season'] > week_year($week)
+			)) === FALSE);
+
+			if($isPerennial) {
+
+				$eTaskRefused = $cTaskRefused->first();
+				$isContinued = ($eTaskRefused['series']['perennialStatus'] === Series::CONTINUED);
+
+				\Fail::log($isContinued ? 'Task::harvestDates.continued' : 'Task::harvestDates.perennial', [$eTaskRefused['season']], $wrapper);
+
+			} else {
+				\Fail::log('Task::harvestDates.season', [], $wrapper);
+			}
+
+			return FALSE;
+
+		}
+
+		if($cTask->contains(fn(Task $eTask) => $eTask->acceptInterval($week) === FALSE)) {
+			\Fail::log('Task::harvestDates.interval', [], $wrapper);
+			return FALSE;
+		}
+
+		return TRUE;
 
 	}
 
@@ -1862,6 +2103,13 @@ class TaskLib extends TaskCrud {
 
 		$timeSpent = $cTimesheet->find(fn(Timesheet $eTimesheet) => $eTimesheet['time'] > 0.0)->notEmpty();
 
+		// Ce que l'écriture compare à la ligne tenue sous verrou (`writePreparedHarvestForWeek()`), avant que
+		// `buildHarvests()` y ajoute la quantité.
+		$harvestRead = $eTaskWritten['harvest'] ?? NULL;
+
+		// Le récolté du jour sur lequel se juge un retrait ou un remplacement, que l'écriture relit sous verrou.
+		$harvested = NULL;
+
 		if($mode === 'add' and $eTask['harvestMore'] < 0.0) {
 
 			$fw = new \FailWatch();
@@ -1882,9 +2130,13 @@ class TaskLib extends TaskCrud {
 
 		}
 
+		if($mode === 'replace') {
+			$harvested = self::getHarvestedForWrite($eTask, $eTaskWritten, $date, $unit, $part, 'Task::harvestDay.ventilated', $wrapper);
+		}
+
 		$quantity = match($mode) {
-			'add' => $eTask['harvestMore'],
-			'replace' => round($eTask['harvestDay'] - self::getHarvestedForWrite($eTask, $eTaskWritten, $date, $unit, $part, 'Task::harvestDay.ventilated', $wrapper), 3),
+			'add' => round($eTask['harvestMore'], self::HARVEST_PRECISION),
+			'replace' => round($eTask['harvestDay'] - $harvested, self::HARVEST_PRECISION),
 		};
 
 		// Une durée nulle ne remplace rien sur une intervention qui n'existe pas encore.
@@ -1916,22 +2168,119 @@ class TaskLib extends TaskCrud {
 			'date' => $date,
 			'mode' => $mode,
 			'quantity' => $quantity,
+			'harvestRead' => $harvestRead,
+			'harvested' => $harvested,
+			'eTask' => $eTask,
+			'unit' => $unit,
+			'part' => $part,
 		];
 
 	}
 
 	/**
-	 * L'écriture d'une récolte préparée par `prepareHarvestForWeek()`, qui ne refuse plus rien.
+	 * La file des écritures de récolte d'une structure : sans elle, deux saisies verrouillent le jour, la culture et
+	 * l'intervention dans des ordres inverses et s'interbloquent. La lecture verrouillante de l'action Récolte se tient
+	 * jusqu'à la fin de la transaction, dont cet appel est la première lecture. L'action se lit et se verrouille en une
+	 * seule requête : une lecture simple avant elle (`ActionLib::getByStructure()`) fixerait l'instantané de la
+	 * transaction, et une journée de travail remplie pendant l'attente ne serait plus vue.
+	 *
+	 * `workAction` ne s'indexe que par la structure : la lecture verrouille les actions de la structure jusqu'à Récolte,
+	 * dans l'ordre des id. Attendent donc la saisie en cours les autres lectures verrouillantes des actions de la
+	 * structure (`CategoryLib::delete()`), et la modification ou la suppression de celles que la lecture a verrouillées.
+	 * L'attente est acceptée : une écriture de récolte est courte, et ces gestes relèvent des réglages de la structure.
+	 *
+	 * Une saisie qui écrit plusieurs récoltes répète cette requête, et c'est voulu : chaque écriture s'appelle aussi
+	 * seule, et ne sait pas si son appelant a pris la file.
 	 */
-	public static function writePreparedHarvestForWeek(array $harvest): float {
+	public static function lockHarvests(\structure\Structure $eStructure): void {
+
+		\work\Action::model()
+			->select('id')
+			->whereStructure($eStructure)
+			->whereFqn(ACTION_RECOLTE)
+			->getForUpdate();
+
+	}
+
+	/**
+	 * L'écriture d'une récolte préparée par `prepareHarvestForWeek()`. Elle ne refuse qu'une récolte ou une journée de
+	 * travail changées par ailleurs entre la préparation et l'écriture.
+	 *
+	 * La récolte de l'intervention se relit sous verrou (décidé le 2026-12-18) : préparée sur une lecture sans
+	 * verrou, l'écriture poserait sinon la récolte en absolu et la ligne du journal en écart, et deux saisies
+	 * simultanées feraient diverger l'intervention de son journal. Un ajout se pose sur la récolte tenue. Un
+	 * remplacement ou un retrait se refuse : son écart et sa borne se sont jugés sur le jour d'avant.
+	 *
+	 * `$writtenDay` est ce que la même saisie a déjà écrit ce jour-là sur la culture, dans la même unité : une baisse
+	 * répartie (`HarvestWeekLib::prepareSpread()`) se prépare sur la même lecture que la tête, écrite juste avant elle.
+	 */
+	public static function writePreparedHarvestForWeek(array $harvest, float $writtenDay = 0.0): float {
 
 		if($harvest['write'] === FALSE) {
 			return 0.0;
 		}
 
-		['eTaskWritten' => $eTaskWritten, 'cTask' => $cTask, 'cTimesheet' => $cTimesheet, 'date' => $date, 'mode' => $mode, 'quantity' => $quantity] = $harvest;
+		['eTaskWritten' => $eTaskWritten, 'cTask' => $cTask, 'cTimesheet' => $cTimesheet, 'date' => $date, 'mode' => $mode, 'quantity' => $quantity, 'harvestRead' => $harvestRead] = $harvest;
 
 		Task::model()->beginTransaction();
+
+			self::lockHarvests($harvest['eTask']['structure']);
+
+			if($eTaskWritten->exists()) {
+
+				$eTaskLocked = new Task(['id' => $eTaskWritten['id']]);
+
+				if(Task::model()->reloadForUpdate($eTaskLocked, ['harvest', 'harvestUnit']) === FALSE) {
+					Task::model()->rollBack();
+					throw new \NotExistsAction('Task');
+				}
+
+				$harvestLocked = self::getHarvestsExact(new \Collection([$eTaskLocked]), lock: TRUE)[$eTaskLocked['id']];
+
+				if(
+					($eTaskLocked['harvest'] !== $harvestRead or $harvestLocked !== ($eTaskWritten['harvestExact'] ?? $harvestLocked)) and
+					($mode === 'add' and $quantity === 0.0) === FALSE
+				) {
+
+					if(
+						$mode === 'add' and
+						$quantity > 0.0 and
+						$eTaskLocked['harvestUnit'] === $eTaskWritten['harvestUnit']
+					) {
+						$eTaskWritten['harvest'] = round($harvestLocked + $eTaskWritten['distributed'], self::HARVEST_PRECISION);
+					} else {
+
+						$fw = new \FailWatch();
+
+						Task::fail('harvestDay.concurrent');
+
+						$fw->validate(onKo: fn() => Task::model()->rollBack());
+
+					}
+
+				}
+
+			}
+
+			// Un remplacement écrit l'écart au récolté du jour de la culture, et un retrait se borne à lui : ce récolté se
+			// relit sous verrou. Le verrou de l'intervention ne voit pas un remplacement du même jour posé sur une autre
+			// intervention de la culture, ou sur celle qu'il crée, et les deux écarts s'ajouteraient (décidé le
+			// 2026-12-18).
+			if($harvest['harvested'] !== NULL) {
+
+				$harvestedLocked = self::getHarvestedForWrite($harvest['eTask'], $eTaskWritten, $date, $harvest['unit'], $harvest['part'], 'Task::harvestDay.ventilated', lock: TRUE);
+
+				if(round($harvestedLocked - $harvest['harvested'] - $writtenDay, 3) !== 0.0) {
+
+					$fw = new \FailWatch();
+
+					Task::fail('harvestDay.concurrent');
+
+					$fw->validate(onKo: fn() => Task::model()->rollBack());
+
+				}
+
+			}
 
 			// La récolte construite porte l'intervention elle-même : créée ici, elle lui donne son identifiant.
 			if($eTaskWritten->exists() === FALSE) {
@@ -1943,8 +2292,12 @@ class TaskLib extends TaskCrud {
 			}
 
 			// Sur une seule intervention en répartition « fair », writeByTasks() ne refuse qu'une journée portée
-			// au-delà de 24 heures, que l'appelant a déjà vérifiée (`HarvestWeekLib::writeEntry()`) : un
-			// remplacement n'en écrit que l'écart.
+			// au-delà de 24 heures. L'appelant l'a jugée avant (`HarvestWeekLib::writeEntry()`,
+			// `\planning\TimeTeamLib::prepare()`), mais une autre saisie a pu remplir la journée depuis :
+			// writeByTasks() pose alors son refus sans lever, et la récolte s'écrirait sans son temps. Le refus
+			// annule toute la pile, celle de l'appelant comprise, et lève. Un remplacement n'écrit que l'écart.
+			$fw = new \FailWatch();
+
 			foreach($cTimesheet as $eTimesheet) {
 
 				$eTimesheet->expects(['structure', 'user', 'date', 'time']);
@@ -1956,6 +2309,8 @@ class TaskLib extends TaskCrud {
 				}
 
 			}
+
+			$fw->validate(onKo: fn() => Task::model()->rollBack());
 
 			if($quantity > 0.0 and $eTaskWritten['status'] === Task::TODO) {
 
@@ -1981,7 +2336,7 @@ class TaskLib extends TaskCrud {
 	 * sinon celui du jour entier, refusé (`$ventilated`) quand une part du jour est répartie par variété ou par
 	 * calibre, l'écart ne pouvant pas se poser sur une seule intervention.
 	 */
-	protected static function getHarvestedForWrite(Task $eTask, Task $eTaskWritten, string $date, string $unit, bool $part, string $ventilated, ?string $wrapper = NULL): float {
+	protected static function getHarvestedForWrite(Task $eTask, Task $eTaskWritten, string $date, string $unit, bool $part, string $ventilated, ?string $wrapper = NULL, bool $lock = FALSE): float {
 
 		// Une récolte hors série n'a pas de culture qui borne le jour : ce qu'elle remplace est le sien, et
 		// les autres récoltes hors série de la structure ce jour-là n'en font pas partie.
@@ -1991,19 +2346,40 @@ class TaskLib extends TaskCrud {
 				return 0.0;
 			}
 
-			return Harvest::model()
+			$mHarvest = Harvest::model()
 				->select(['total' => new \Sql('IFNULL(SUM(quantity), 0)', 'float')])
 				->whereTask($eTaskWritten)
 				->whereDate($date)
-				->whereUnit($unit)
-				->get()['total'];
+				->whereUnit($unit);
+
+			if($lock) {
+				$mHarvest->option('for-update');
+			}
+
+			return $mHarvest->get()['total'];
 
 		}
 
 		if($part) {
 
-			return self::applyHarvestedDayCouple(Harvest::model(), $eTask['structure'], $eTask['cultivation'], $date, $unit, $eTaskWritten['variety'], $eTaskWritten['harvestSize'])
+			$mHarvest = self::applyHarvestedDayCouple(Harvest::model(), $eTask['structure'], $eTask['cultivation'], $date, $unit, $eTaskWritten['variety'], $eTaskWritten['harvestSize'])
+				->select(['total' => new \Sql('IFNULL(SUM(quantity), 0)', 'float')]);
+
+			if($lock) {
+				$mHarvest->option('for-update');
+			}
+
+			return $mHarvest->get()['total'];
+
+		}
+
+		// Sous verrou, dans la transaction qui écrit, aucun refus ne se lève : une part répartie posée depuis la
+		// préparation change le récolté du jour, que l'appelant compare à celui de la préparation.
+		if($lock) {
+
+			return self::applyHarvestedDay(Harvest::model(), $eTask['structure'], $eTask['cultivation'], $date, $unit)
 				->select(['total' => new \Sql('IFNULL(SUM(quantity), 0)', 'float')])
+				->option('for-update')
 				->get()['total'];
 
 		}
@@ -2084,6 +2460,41 @@ class TaskLib extends TaskCrud {
 
 			}
 
+			// La surface d'une intervention vaut zéro quand sa variété a quitté la série : rien ne se répartit entre plusieurs
+			if(
+				$cTask->count() > 1 and
+				$cTask->sum('distributionArea') == 0
+			) {
+				\Fail::log('Task::distribution.areaZero');
+				return FALSE;
+			}
+
+			// Une densité à zéro, que la saisie refuse aujourd'hui mais que d'anciennes cultures portent, ne compte aucun plant
+			if(
+				$distribution === 'plant' and
+				$cTask->count() > 1
+			) {
+
+				$plants = 0.0;
+
+				foreach($cTask as $eTask) {
+
+					if($eTask['cultivation']->empty() or $eTask['cultivation']['density'] === NULL) {
+						\Fail::log('Task::tasks.density');
+						return FALSE;
+					}
+
+					$plants += $eTask['cultivation']['density'] * $eTask['distributionArea'];
+
+				}
+
+				if($plants == 0) {
+					\Fail::log('Task::distribution.plantZero');
+					return FALSE;
+				}
+
+			}
+
 		}
 
 		if($distribution === 'harvest') {
@@ -2101,6 +2512,17 @@ class TaskLib extends TaskCrud {
 
 	public static function distribute(\Collection $cTask, string $distribution, float $value, int $precision, \Closure $callback): bool {
 
+		// Un retrait se partage en positif : `floor()` d'une valeur négative donnerait la plus grosse part à la dernière
+		// intervention, celle d'un ajout allant à la première, et un ajout retiré ne reviendrait pas à zéro.
+		if($value < 0.0) {
+
+			return self::distribute($cTask, $distribution, -$value, $precision, function(Task $eTask) use($callback) {
+				$eTask['distributed'] = 0.0 - $eTask['distributed'];
+				$callback($eTask);
+			});
+
+		}
+
 		if($cTask->count() === 1) {
 			$eTask = $cTask->first();
 			$eTask['distributed'] = round($value, $precision);
@@ -2110,7 +2532,10 @@ class TaskLib extends TaskCrud {
 
 		$factor = pow(10, $precision);
 
-		// On travaille avec une précision de 0.1 pour la répartition
+		// La valeur en unités de la précision, entière : 0,07 vaut 7.000000000000001 centièmes en flottant, et le reste
+		// donnerait une part de trop (0,04 + 0,04 pour 0,07).
+		$units = round($value * $factor);
+
 		switch($distribution) {
 
 			// Même valeur pour tout le monde
@@ -2118,8 +2543,8 @@ class TaskLib extends TaskCrud {
 
 				$totalTasks = $cTask->count();
 
-				$part = floor($value * $factor / $totalTasks);
-				$remain = $value * $factor - $part * $totalTasks;
+				$part = floor($units / $totalTasks);
+				$remain = $units - $part * $totalTasks;
 
 				foreach($cTask as $eTask) {
 					$eTask['distributed'] = $part / $factor;
@@ -2138,11 +2563,11 @@ class TaskLib extends TaskCrud {
 
 				$totalHarvest = $cTask->sum('harvestByDate');
 
-				$remain = $value * $factor;
+				$remain = $units;
 
 				foreach($cTask as $eTask) {
 
-					$part = floor($eTask['harvestByDate'] / $totalHarvest * $value * $factor);
+					$part = floor($eTask['harvestByDate'] / $totalHarvest * $units);
 
 					$eTask['distributed'] = $part / $factor;
 					$remain -= $part;
@@ -2163,11 +2588,11 @@ class TaskLib extends TaskCrud {
 
 				$totalArea = $cTask->sum('distributionArea');
 
-				$remain = $value * $factor;
+				$remain = $units;
 
 				foreach($cTask as $eTask) {
 
-					$part = floor($eTask['distributionArea'] / $totalArea * $value * $factor);
+					$part = floor($eTask['distributionArea'] / $totalArea * $units);
 
 					$eTask['distributed'] = $part / $factor;
 					$remain -= $part;
@@ -2198,11 +2623,11 @@ class TaskLib extends TaskCrud {
 
 				}
 
-				$remain = $value * $factor;
+				$remain = $units;
 
 				foreach($cTask as $eTask) {
 
-					$part = floor($eTask['cultivation']['density'] * $eTask['distributionArea'] / $totalPlants * $value * $factor);
+					$part = floor($eTask['cultivation']['density'] * $eTask['distributionArea'] / $totalPlants * $units);
 
 					$eTask['distributed'] = $part / $factor;
 					$remain -= $part;
@@ -2260,6 +2685,8 @@ class TaskLib extends TaskCrud {
 				'action' => $eAction,
 				'methods' => $eFlow['methods'],
 				'tools' => $eFlow['tools'],
+				'toolsQuantity' => $eFlow['toolsQuantity'],
+				'toolsRemoved' => $eFlow['toolsRemoved'],
 				'products' => $eFlow['products'],
 				'category' => $eCategory,
 				'description' => $eFlow['description'],
@@ -2308,13 +2735,8 @@ class TaskLib extends TaskCrud {
 				return strcmp($a['plannedWeek'], $b['plannedWeek']);
 			}
 
-			if($b['position'] === NULL) {
-				return -1;
-			} else if($a['position'] === NULL) {
-				return 1;
-			} else {
-				return ($a['position'] < $b['position']) ? -1 : 1;
-			}
+			// 0 à égalité : au-delà de seize interventions sans position, le tri de PHP ne garde l'ordre qu'à ce prix
+			return ($a['position'] ?? PHP_INT_MAX) <=> ($b['position'] ?? PHP_INT_MAX);
 
 		});
 
@@ -2466,6 +2888,35 @@ class TaskLib extends TaskCrud {
 
 		self::prepareTreatment($eTask);
 
+		// Une répétition ne passe pas par `build()` : le traitement qu'elle ferait sans son produit, sa dose ou sa
+		// surface naît à faire, comme le refuserait la coche (`Task::getDoneMissing()`). La dose vient du produit
+		// (`prepareTreatment()`), la surface de la série telle qu'elle est.
+		if($eTask['status'] === Task::DONE) {
+
+			$eTaskChecked = new Task([
+				'structure' => $eTask['structure'],
+				'action' => $eTask['action'],
+				'products' => $eTask['products'],
+				'treatment' => $eTask['treatment'],
+				'series' => $eTask['series']->empty() ?
+					new Series() :
+					Series::model()
+						->select(['area'])
+						->whereId($eTask['series'])
+						->get()
+			]);
+
+			if($eTaskChecked->getDoneMissing() !== []) {
+				$eTask['status'] = Task::TODO;
+				$eTask['doneWeek'] = NULL;
+				$eTask['doneDate'] = NULL;
+				if($e['precision'] === Repeat::DAY) {
+					$eTask['plannedDate'] = week_date_day($week, $day);
+				}
+			}
+
+		}
+
 		Task::model()->beginTransaction();
 
 			parent::create($eTask);
@@ -2508,9 +2959,38 @@ class TaskLib extends TaskCrud {
 
 	}
 
-	public static function updateUser(\Collection $c, \user\User $eUser, string $action): void {
+	/**
+	 * Les personnes et le statut se relisent sous verrou, et une intervention faite entre-temps ne change pas : la
+	 * liste se réécrit entière, et calculée sur la lecture de la page, deux affectations simultanées sur la même
+	 * intervention en perdraient une (décidé le 2026-12-18). Le lot se tient en une lecture, dans l'ordre de l'index :
+	 * deux lots qui se recouvrent ne s'attendent pas l'un l'autre. Rend les identifiants des interventions changées.
+	 */
+	public static function updateUser(\Collection $c, \user\User $eUser, string $action): array {
+
+		if($c->empty()) {
+			return [];
+		}
+
+		Series::model()->beginTransaction();
+
+		$cTaskLocked = Task::model()
+			->select('id', 'plannedUsers', 'status')
+			->whereId('IN', $c)
+			->option('for-update')
+			->getCollection(index: 'id');
+
+		$ids = [];
 
 		foreach($c as $e) {
+
+			if(
+				$cTaskLocked->offsetExists($e['id']) === FALSE or
+				$cTaskLocked[$e['id']]->isTodo() === FALSE
+			) {
+				continue;
+			}
+
+			$e['plannedUsers'] = $cTaskLocked[$e['id']]['plannedUsers'];
 
 			switch($action) {
 
@@ -2519,10 +2999,17 @@ class TaskLib extends TaskCrud {
 					$newUsers = array_values(array_diff($e['plannedUsers'], [$eUser['id']]));
 
 					if($newUsers !== $e['plannedUsers']) {
+
 						Task::model()->update($e, [
 							'plannedUsers' => $newUsers,
 							'updatedAt' => new \Sql('NOW()')
 						]);
+
+						// Une affectation écrite en objet par le passé se réécrit en liste sans que les personnes changent
+						if(in_array($eUser['id'], $e['plannedUsers'])) {
+							$ids[] = $e['id'];
+						}
+
 					}
 
 					break;
@@ -2538,12 +3025,18 @@ class TaskLib extends TaskCrud {
 							'updatedAt' => new \Sql('NOW()')
 						]);
 
+						$ids[] = $e['id'];
+
 					}
 					break;
 
 			}
 
 		}
+
+		Series::model()->commit();
+
+		return $ids;
 
 	}
 
@@ -2559,7 +3052,7 @@ class TaskLib extends TaskCrud {
 		}
 
 		return Task::model()
-			->select(['id', 'structure', 'plannedWeek', 'status', 'series' => Series::getSelection(), 'action' => \work\Action::getSelection(), 'cultivation' => ['plant' => ['name']]])
+			->select(['id', 'structure', 'season', 'plannedWeek', 'status', 'series' => Series::getSelection(), 'action' => \work\Action::getSelection(), 'cultivation' => ['plant' => ['name']]])
 			->whereSeries($e['series'])
 			->whereStatus(Task::TODO)
 			->wherePlannedWeek('>=', $e['plannedWeek'])
@@ -2613,27 +3106,52 @@ class TaskLib extends TaskCrud {
 		$cTask = new \Collection([$e['id'] => $e]);
 		$cTask->appendCollection(self::getFollowing($e));
 
-		self::incrementPlannedCollection($cTask, $increment);
-
-		CultivationLib::incrementHarvestPeriodExpectedBySeriesCollection(new \Collection([$e['series']]), $increment, fromWeek: $e['plannedWeek']);
+		self::incrementPlannedWithHarvest($cTask, new \Collection([$e['series']]), $increment, fromWeek: $e['plannedWeek']);
 
 	}
 
-	public static function incrementPlannedCollection(\Collection $c, int $increment): void {
+	/**
+	 * Décale de `$increment` semaines les interventions à faire de `$c`, et rend les identifiants de celles qui ont
+	 * bougé : une intervention faite ou sans semaine depuis la lecture de `$c` ne bouge pas (`incrementPlanned()`).
+	 *
+	 * Une seule intervention que le décalage sortirait de la saison de sa série refuse tout le geste, avant la première
+	 * écriture (décidé le 2026-12-25). `$byTask` nomme chaque intervention refusée (`checkSeason()`).
+	 */
+	public static function incrementPlannedCollection(\Collection $c, int $increment, bool $byTask = FALSE): array {
 
 		// Refuser explicitement plutôt que d'ignorer : un décalage hors plage qui
 		// ne fait rien puis annonce un succès laisse l'utilisateur devant une
 		// intervention revenue à sa place sans explication.
 		if($increment < -26 or $increment > 26) {
 			\Fail::log('Task::planned.season');
-			return;
+			return [];
 		}
+
+		if(self::checkSeason('planned.season', $c, self::getIncrementRefused($c, $increment), $byTask) === FALSE) {
+			return [];
+		}
+
+		$ids = [];
 
 		// Traitement en PHP, impossible à faire en une seule requête
 		foreach($c as $e) {
-			self::incrementPlanned($e, $increment);
+
+			if(self::incrementPlanned($e, fn() => $increment)) {
+				$ids[] = $e['id'];
+			}
+
 		}
 
+		return $ids;
+
+	}
+
+	/**
+	 * Les interventions de `$c` qu'un décalage de `$increment` semaines sortirait de la saison de leur série
+	 * (`Task::acceptIncrementSeason()`).
+	 */
+	public static function getIncrementRefused(\Collection $c, int $increment): \Collection {
+		return $c->find(fn(Task $e) => $e->acceptIncrementSeason(self::incrementWeek($e['plannedWeek'], $increment)) === FALSE);
 	}
 
 	/**
@@ -2641,14 +3159,16 @@ class TaskLib extends TaskCrud {
 	 *
 	 * Une intervention déjà faite ne se déplace pas (Task::acceptPostpone), et une
 	 * série entamée est le cas courant : sur la saison 2026, 13 % des séries mêlent
-	 * du fait et du à faire. On ne refuse donc pas le lot, on décale ce qui reste et
-	 * on rend le compte des deux pour que l'appelant puisse le dire.
+	 * du fait et du à faire. On ne refuse donc pas le lot pour elle, on décale ce qui reste.
+	 *
+	 * Une série dont une intervention à faire sortirait de la saison refuse tout le lot, comme un décalage d'interventions
+	 * (décidé le 2026-12-26) : `incrementPlannedCollection()` n'écrit alors rien.
 	 */
-	public static function incrementPlannedBySeriesCollection(\Collection $cSeries, int $increment): array {
+	public static function incrementPlannedBySeriesCollection(\Collection $cSeries, int $increment): void {
 
 		$cTask = Task::model()
 			->select([
-				'id', 'structure', 'plannedWeek', 'status',
+				'id', 'structure', 'season', 'plannedWeek', 'status',
 				'series' => Series::getSelection(),
 				'action' => \work\Action::getSelection()
 			])
@@ -2657,9 +3177,45 @@ class TaskLib extends TaskCrud {
 
 		$cTaskPostponable = $cTask->find(fn($eTask) => $eTask->acceptPostpone());
 
-		self::incrementPlannedCollection($cTaskPostponable, $increment);
+		self::incrementPlannedWithHarvest($cTaskPostponable, $cSeries, $increment);
 
-		return [$cTaskPostponable->count(), $cTask->count() - $cTaskPostponable->count()];
+	}
+
+	/**
+	 * Décale des interventions et la récolte prévue de leurs séries, ensemble ou pas du tout : une panne ou un refus entre les
+	 * deux laisserait la récolte à son ancienne semaine, que plus rien ne ramènerait à sa place. `$fromWeek` borne la récolte aux
+	 * cultures qui suivent, comme dans `CultivationLib::incrementHarvestPeriodExpectedBySeriesCollection()`.
+	 */
+	private static function incrementPlannedWithHarvest(\Collection $cTask, \Collection $cSeries, int $increment, ?string $fromWeek = NULL): void {
+
+		$fw = new \FailWatch();
+
+		Task::model()->beginTransaction();
+
+			// Tenues d'un coup, avant toute autre lecture : verrouillées au fil du décalage, elles s'interbloqueraient avec la
+			// personne qui modifie l'une d'elles, et leurs séries se recalculeraient sans ce qu'elle vient d'enregistrer
+			if($cTask->notEmpty()) {
+
+				Task::model()
+					->select('id')
+					->whereId('IN', $cTask)
+					->sort(['id' => SORT_ASC])
+					->option('index-force', ['id'])
+					->option('for-update')
+					->getCollection();
+
+			}
+
+			self::incrementPlannedCollection($cTask, $increment);
+
+			$fw->validate(onKo: fn() => Task::model()->rollBack());
+
+			CultivationLib::incrementHarvestPeriodExpectedBySeriesCollection($cSeries, $increment, fromWeek: $fromWeek);
+
+			// Une récolte se refuse alors que les interventions sont déjà décalées
+			$fw->validate(onKo: fn() => Task::model()->rollBack());
+
+		Task::model()->commit();
 
 	}
 
@@ -2668,22 +3224,29 @@ class TaskLib extends TaskCrud {
 	 * d'une semaine donnée, elle va uniquement en semaine suivante ») : chacune est décalée de l'écart entre sa
 	 * semaine prévue et `$week`, et garde donc son jour de semaine (`incrementPlanned()`). Le report ne recule
 	 * jamais : une intervention déjà prévue à `$week` ou plus tard reste où elle est, et rejouer le geste ne la fait
-	 * plus avancer.
+	 * plus avancer. Une seule intervention que le report sortirait de la saison de sa série refuse tout le geste, comme
+	 * un décalage (`incrementPlannedCollection()`).
 	 */
 	public static function postponePlannedCollection(\Collection $c, string $week): void {
 
+		$cTaskRefused = $c->find(fn(Task $e) => $e['plannedWeek'] < $week and $e->acceptIncrementSeason($week) === FALSE);
+
+		if(self::checkSeason('planned.season', $c, $cTaskRefused) === FALSE) {
+			return;
+		}
+
 		foreach($c as $e) {
 
-			$e->expects(['plannedWeek']);
+			self::incrementPlanned($e, function(string $plannedWeek) use($week): ?int {
 
-			if($e['plannedWeek'] >= $week) {
-				continue;
-			}
+				if($plannedWeek >= $week) {
+					return NULL;
+				}
 
-			// Un écart de semaines entre deux lundis, que le changement d'heure décale d'une heure.
-			$increment = (int)round((strtotime(week_date_starts($week)) - strtotime(week_date_starts($e['plannedWeek']))) / (7 * 86400));
+				// Un écart de semaines entre deux lundis, que le changement d'heure décale d'une heure.
+				return (int)round((strtotime(week_date_starts($week)) - strtotime(week_date_starts($plannedWeek))) / (7 * 86400));
 
-			self::incrementPlanned($e, $increment);
+			});
 
 		}
 
@@ -2692,14 +3255,33 @@ class TaskLib extends TaskCrud {
 	/**
 	 * La borne du décalage est celle de `incrementPlannedCollection()`, qui la refuse à qui la demande : un report
 	 * à une semaine donnée (`postponePlannedCollection()`) part d'aussi loin que le retard de l'intervention.
+	 *
+	 * La semaine prévue se relit sous verrou, et `$getIncrement` en tire le décalage, ou NULL pour ne rien décaler :
+	 * calculée sur la lecture de la page, la semaine s'écrirait en absolu et le jour en relatif, et deux décalages
+	 * simultanés les désaccorderaient (décidé le 2026-12-18). Le statut se relit avec elle : une intervention faite
+	 * entre la lecture de la page et le décalage reste à sa semaine, comme celle que la page refuse.
 	 */
-	private static function incrementPlanned(Task $e, int $increment): void {
-
-		$e->expects(['plannedWeek']);
-
-		$newPlanned = toWeek($e['plannedWeek'].' '.sprintf('%+0d', $increment).' WEEK');
+	private static function incrementPlanned(Task $e, \Closure $getIncrement): bool {
 
 		Series::model()->beginTransaction();
+
+		if(
+			Task::model()->reloadForUpdate($e, ['plannedWeek', 'status']) === FALSE or
+			$e['plannedWeek'] === NULL or
+			$e->isTodo() === FALSE
+		) {
+			Series::model()->commit();
+			return FALSE;
+		}
+
+		$increment = $getIncrement($e['plannedWeek']);
+
+		if($increment === NULL) {
+			Series::model()->commit();
+			return FALSE;
+		}
+
+		$newPlanned = self::incrementWeek($e['plannedWeek'], $increment);
 
 		// Le jour prévu se décale avec la semaine : une intervention décalée puis ramenée retrouve son jour.
 		// Un jour nul reste nul.
@@ -2716,11 +3298,127 @@ class TaskLib extends TaskCrud {
 
 		Series::model()->commit();
 
+		return TRUE;
+
 	}
 
-	public static function updateTodoCollection(\Collection $c): void {
+	public static function incrementWeek(string $week, int $increment): string {
+		return toWeek($week.' '.sprintf('%+0d', $increment).' WEEK');
+	}
+
+	/**
+	 * Refuse un geste sur `$c` quand il mènerait `$cTaskRefused` hors de la saison de leur série : rien n'est alors écrit,
+	 * pour aucune intervention. Le refus nomme les séries, pour un écran, ou avec `$byTask` chaque intervention par sa
+	 * référence, pour une route de l'API qui les a reçues ainsi.
+	 */
+	private static function checkSeason(string $fail, \Collection $c, \Collection $cTaskRefused, bool $byTask = FALSE): bool {
+
+		if($cTaskRefused->empty()) {
+			return TRUE;
+		}
+
+		if($byTask) {
+
+			foreach($cTaskRefused as $eTask) {
+				Task::fail($fail, ['eTask' => $eTask]);
+			}
+
+		} else {
+			Task::fail($fail, ['cTask' => $cTaskRefused, 'many' => $c->count() > 1]);
+		}
+
+		return FALSE;
+
+	}
+
+	/**
+	 * « Planifier » à la semaine `$newPlanned` : une seule intervention de `$c` dont la saison ne l'admet pas
+	 * (`Task::acceptSeason()`) refuse tout le geste (décidé le 2026-12-25). Une page qui planifie l'appelle avant le Lib.
+	 */
+	public static function validatePlannedSeason(\Collection $c, string $newPlanned): void {
+
+		$fw = new \FailWatch();
+
+		self::checkSeason('planned.season', $c, $c->find(fn(Task $e) => $e->acceptSeason($newPlanned) === FALSE));
+
+		$fw->validate();
+
+	}
+
+	/**
+	 * La coche à la semaine `$newDone`, ou au jour `$doneDate` : une seule intervention de `$c` qui serait faite hors de la
+	 * saison de sa série refuse tout le geste (décidé le 2026-12-25). La semaine jugée est celle que la coche écrirait
+	 * (`getDoneSql()`), qui peut être plus tardive que `$newDone`. Une page qui coche l'appelle avant le Lib, et avant de
+	 * demander ce qui manque à un traitement. `$byTask` désigne l'intervention refusée par sa référence (`checkSeason()`).
+	 */
+	public static function validateDoneSeason(\Collection $c, string $newDone, ?string $doneDate = NULL, bool $byTask = FALSE, ?\Closure $onKo = NULL): void {
+
+		[$doneWeekSql] = ($doneDate === NULL) ? self::getDoneSql($newDone) : [Task::model()->format(toWeek($doneDate))];
+
+		$fw = new \FailWatch();
+
+		$cTaskRefused = Task::model()
+			->select([
+				'id', 'season', 'plannedWeek', 'timesheetStop',
+				'series' => ['name'],
+				'doneWeekDeduced' => new \Sql($doneWeekSql, 'string')
+			])
+			->whereId('IN', $c)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->find(fn(Task $e) => $e->acceptSeason($e['doneWeekDeduced']) === FALSE);
+
+		self::checkSeason('done.season', $c, $cTaskRefused, $byTask);
+
+		$fw->validate(onKo: $onKo);
+
+	}
+
+	/**
+	 * Le statut se relit sous verrou, et seules les interventions encore faites passent, comme pour
+	 * `updateDoneCollection()` : deux remises à faire du même geste écriraient sinon deux fois l'historique. La
+	 * transaction de l'appelant peut avoir figé sa lecture avant ce verrou, comme celle d'une route de l'API : seule la
+	 * lecture verrouillante voit le statut validé par une autre requête. Avec `$refuse`, une intervention déjà à faire lève `Task::status.todo` et rien n'est écrit.
+	 *
+	 * Une seule intervention d'une série clôturée (`Task::acceptTodo()`) refuse tout le geste, avec ou sans `$refuse`.
+	 * Le Lib lève lui-même ce refus : une page qui remet à faire le reçoit sans le demander. `$onKo` répond à la place de
+	 * l'erreur, comme pour `validateDoneSeason()`.
+	 */
+	public static function updateTodoCollection(\Collection $c, bool $refuse = FALSE, ?\Closure $onKo = NULL): void {
 
 		Series::model()->beginTransaction();
+
+		if($c->notEmpty()) {
+
+			$cTaskDone = Task::model()
+				->select(['id', 'status', 'series' => ['status']])
+				->whereId('IN', $c)
+				->option('for-update')
+				->getCollection(index: 'id')
+				->find(fn(Task $e) => $e['status'] === Task::DONE);
+
+			if($refuse and $cTaskDone->count() < $c->count()) {
+				Series::model()->commit();
+				Task::fail('status.todo');
+				return;
+			}
+
+			if($cTaskDone->find(fn(Task $e) => $e->acceptTodo() === FALSE)->notEmpty()) {
+
+				Series::model()->commit();
+
+				$fw = new \FailWatch();
+
+				// Rouvrir une série demande plus que planifier : le message ne le propose qu'à qui en a le droit.
+				Task::fail($c->count() > 1 ? 'todo.closedSelection' : 'todo.closed', [new Series(['structure' => $c->first()['structure']])->canWrite()]);
+
+				$fw->validate(onKo: $onKo);
+
+			}
+
+			$c = $c->find(fn(Task $e) => $cTaskDone->offsetExists($e['id']), clone: FALSE);
+
+		}
 
 		// Traitement en PHP car traitements intermédiaires en PHP
 		foreach($c as $e) {
@@ -2817,13 +3515,13 @@ class TaskLib extends TaskCrud {
 
 	/**
 	 * Le « Fait ! » d'une sélection qui ne poste pas de semaine fait à la semaine courante, donc au jour même : un traitement
-	 * avec produit y recevrait un jour que personne n'a choisi (décidé le 2026-11-02). La sélection se refuse alors entière,
+	 * y recevrait un jour que personne n'a choisi (décidé le 2026-11-02). La sélection se refuse alors entière,
 	 * sans rien écrire, et le traitement se coche seul, avec sa bulle.
 	 */
 	public static function validateDoneSelection(\Collection $c): void {
 
 		$cTask = Task::model()
-			->select(['id', 'action' => ['fqn'], 'products'])
+			->select(['id', 'action' => ['fqn']])
 			->whereId('IN', $c)
 			->getCollection();
 
@@ -2834,6 +3532,55 @@ class TaskLib extends TaskCrud {
 		}
 
 		$fw->validate();
+
+	}
+
+	/**
+	 * Les traitements de `$c` qui ne passent pas à fait sans être complétés (`Task::getDoneMissing()`), relus en base.
+	 * Une page qui coche sans passer par `build(['done'])` l'appelle avant le Lib, hors de toute transaction.
+	 */
+	public static function getDoneIncomplete(\Collection $c): \Collection {
+		return self::readDoneIncomplete($c, FALSE);
+	}
+
+	/**
+	 * Refuse la coche quand un traitement de `$c` est incomplet (`getDoneIncomplete()`) : rien n'est écrit.
+	 */
+	public static function validateDoneComplete(\Collection $c, ?\Closure $onKo = NULL): void {
+
+		$fw = new \FailWatch();
+
+		// Le traitement se complète quand il est coché seul : dans une sélection, le refus dit comment faire.
+		if(self::getDoneIncomplete($c)->notEmpty()) {
+			Task::fail($c->count() > 1 ? 'done.treatmentIncompleteSelection' : 'done.treatmentIncomplete');
+		}
+
+		$fw->validate(onKo: $onKo);
+
+	}
+
+	private static function readDoneIncomplete(\Collection $c, bool $forUpdate): \Collection {
+
+		if($c->empty()) {
+			return new \Collection();
+		}
+
+		$m = Task::model()
+			->select([
+				'id', 'structure',
+				'action' => ['fqn'],
+				'products', 'treatment',
+				'series' => ['area'],
+			])
+			->whereId('IN', $c);
+
+		if($forUpdate) {
+			$m->option('for-update');
+		}
+
+		return $m
+			->getCollection(index: 'id')
+			->find(fn(Task $e) => $e->getDoneMissing() !== []);
 
 	}
 
@@ -2878,6 +3625,30 @@ class TaskLib extends TaskCrud {
 
 	}
 
+	/**
+	 * Ce que la coche à la semaine `$newDone` donnerait à chaque intervention de `$c` (`getDoneSql()`) : sa semaine
+	 * (`doneWeekDeduced`) et son jour (`doneDateDeduced`, NULL sans jour). Le panneau « Traitement fait » en tire le
+	 * jour qu'il choisit d'avance (`\toolbox\TreatmentLib::fillComplete()`).
+	 */
+	public static function getDoneDeduced(\Collection $c, string $newDone): \Collection {
+
+		if($c->empty()) {
+			return new \Collection();
+		}
+
+		[$doneWeekSql, $doneDateSql] = self::getDoneSql($newDone);
+
+		return Task::model()
+			->select([
+				'id',
+				'doneWeekDeduced' => new \Sql($doneWeekSql, 'string'),
+				'doneDateDeduced' => new \Sql($doneDateSql, 'string')
+			])
+			->whereId('IN', $c)
+			->getCollection(index: 'id');
+
+	}
+
 	private static function readDoneDayMissing(\Collection $c, ?string $newDone, ?string $timesheetStop, bool $forUpdate): \Collection {
 
 		if($c->empty()) {
@@ -2890,7 +3661,6 @@ class TaskLib extends TaskCrud {
 			->select([
 				'id',
 				'action' => ['fqn'],
-				'products',
 				'doneDateDeduced' => new \Sql($doneDateSql, 'string')
 			])
 			->whereId('IN', $c);
@@ -2911,18 +3681,60 @@ class TaskLib extends TaskCrud {
 	/**
 	 * `$doneDate` fait l'intervention ce jour-là, et dans sa semaine, quand la personne dit le jour : sans lui, la
 	 * semaine et le jour se déduisent de ce que l'intervention porte (`getDoneSql()`), et un traitement qui resterait
-	 * sans jour n'est pas fait (`getDoneDayMissing()`, que les pages appellent avant : ce retrait ne joue que sur une
-	 * écriture survenue entre les deux). Rend les interventions réellement faites.
+	 * sans jour n'est pas fait (`getDoneDayMissing()`). Un traitement incomplet ne l'est pas non plus, jour posté ou non
+	 * (`getDoneIncomplete()`). Les pages appellent l'une et l'autre avant : ces retraits ne jouent que sur une écriture
+	 * survenue entre les deux, ou sur une voie qui ne passe pas par `build()`. Rend les interventions réellement faites.
+	 *
+	 * Le statut se relit sous verrou en première lecture de la transaction, et seules les interventions encore à faire
+	 * passent : la page juge `isTodo()` avant, et deux onglets, deux membres ou un double clic écriraient sinon deux
+	 * fois l'historique, l'annonce et le temps prévu (décidé le 2026-12-18).
+	 *
+	 * Avec `$refuse`, un retrait n'écarte plus en silence : il lève son fail (`Task::status.done`,
+	 * `Task::done.treatmentIncomplete`, `Task::done.treatmentDay`) et rien n'est écrit, pour aucune intervention de `$c`.
+	 * C'est la voie d'un geste qui doit dire pourquoi il n'a rien fait, comme une route de l'API, dont la transaction
+	 * peut avoir figé sa lecture avant ce verrou : seul ce qui est lu ici voit le statut validé par une autre requête.
+	 * Les autres appelants écartent sans refuser ce qu'une autre voie a fait entre-temps (décidé le 2026-12-18).
 	 */
-	public static function updateDoneCollection(\Collection $c, ?string $newDone, ?string $doneDate = NULL): \Collection {
+	public static function updateDoneCollection(\Collection $c, ?string $newDone, ?string $doneDate = NULL, bool $refuse = FALSE): \Collection {
 
 		Series::model()->beginTransaction();
+
+		$count = $c->count();
+
+		if($c->notEmpty()) {
+
+			$cTaskTodo = Task::model()
+				->select('id', 'status')
+				->whereId('IN', $c)
+				->option('for-update')
+				->getCollection(index: 'id')
+				->find(fn(Task $e) => $e['status'] === Task::TODO);
+
+			$c = $c->find(fn(Task $e) => $cTaskTodo->offsetExists($e['id']), clone: FALSE);
+
+		}
+
+		if($refuse and $c->count() < $count) {
+			return self::refuseDoneCollection('status.done');
+		}
+
+		// Jour posté ou non : un traitement incomplet n'est pas fait, quelle que soit la voie qui le coche.
+		$cTaskIncomplete = self::readDoneIncomplete($c, TRUE);
+		$c = $c->find(fn(Task $e) => $cTaskIncomplete->offsetExists($e['id']) === FALSE, clone: FALSE);
+
+		if($refuse and $c->count() < $count) {
+			return self::refuseDoneCollection('done.treatmentIncomplete');
+		}
 
 		if($doneDate === NULL) {
 
 			$cTaskMissing = self::readDoneDayMissing($c, $newDone, NULL, TRUE);
 			// Les éléments de l'appelant reçoivent l'écriture, comme sans retrait.
 			$c = $c->find(fn(Task $e) => $cTaskMissing->offsetExists($e['id']) === FALSE, clone: FALSE);
+
+			if($refuse and $c->count() < $count) {
+				return self::refuseDoneCollection('done.treatmentDay');
+			}
 
 			[$doneWeekSql, $doneDateSql] = self::getDoneSql($newDone);
 
@@ -2950,6 +3762,19 @@ class TaskLib extends TaskCrud {
 		Series::model()->commit();
 
 		return $c;
+
+	}
+
+	/**
+	 * Le refus d'une coche demandée avec `$refuse`, avant toute écriture : la transaction ne porte que les verrous.
+	 */
+	private static function refuseDoneCollection(string $fail): \Collection {
+
+		Series::model()->commit();
+
+		Task::fail($fail);
+
+		return new \Collection();
 
 	}
 
@@ -3000,10 +3825,16 @@ class TaskLib extends TaskCrud {
 	 * dans cette semaine, sinon aujourd'hui quand c'est la semaine courante : cochée après coup, l'intervention
 	 * reste notée à la semaine. `$timesheetStop` ajoute un temps de ce jour, pas encore écrit : la fin du temps est
 	 * le dernier jour de tous les temps (`recalculateTime()`).
+	 * Rien ne se fait dans le futur : la semaine où l'on coche et la semaine prévue s'arrêtent à la semaine en cours,
+	 * le jour prévu à aujourd'hui. Une intervention prévue la semaine prochaine et cochée aujourd'hui est faite
+	 * aujourd'hui, comme celle qu'on coche depuis une semaine à venir du planning.
 	 */
 	private static function getDoneSql(?string $newDone, ?string $timesheetStop = NULL): array {
 
-		$newDone ??= \Clock::week();
+		$currentWeek = \Clock::week();
+		$today = \Clock::date();
+
+		$newDone = min($newDone ?? $currentWeek, $currentWeek);
 
 		$week = fn(string $date) => 'CONCAT(SUBSTRING(YEARWEEK('.$date.', 1), 1, 4), "-W", SUBSTRING(YEARWEEK('.$date.', 1), 5, 2))';
 
@@ -3013,16 +3844,16 @@ class TaskLib extends TaskCrud {
 
 		$doneWeek = 'GREATEST(
 			'.Task::model()->format($newDone).',
-			COALESCE(plannedWeek, "0000-W00"),
+			LEAST(COALESCE(plannedWeek, "0000-W00"), '.Task::model()->format($currentWeek).'),
 			IF('.$stop.' IS NULL, "0000-W00", '.$week($stop).')
 		)';
 
 		$greatestDate = 'GREATEST(
-			COALESCE(plannedDate, "0000-00-00"),
+			LEAST(COALESCE(plannedDate, "0000-00-00"), '.Task::model()->format($today).'),
 			COALESCE('.$stop.', "0000-00-00")
 		)';
 
-		$doneDate = 'IF('.$greatestDate.' != "0000-00-00" AND '.$week($greatestDate).' = '.$doneWeek.', '.$greatestDate.', IF('.$doneWeek.' = '.Task::model()->format(\Clock::week()).', '.Task::model()->format(\Clock::date()).', NULL))';
+		$doneDate = 'IF('.$greatestDate.' != "0000-00-00" AND '.$week($greatestDate).' = '.$doneWeek.', '.$greatestDate.', IF('.$doneWeek.' = '.Task::model()->format($currentWeek).', '.Task::model()->format($today).', NULL))';
 
 		return [$doneWeek, $doneDate];
 
@@ -3107,12 +3938,17 @@ class TaskLib extends TaskCrud {
 
 	}
 
+	/**
+	 * Une intervention faite depuis la lecture de `$c` garde sa semaine prévue, comme sous `incrementPlanned()`. De même
+	 * pour `updatePlannedDateCollection()`.
+	 */
 	public static function updatePlannedCollection(\Collection $c, ?string $newPlanned): void {
 
 		Series::model()->beginTransaction();
 
 		Task::model()
 			->whereId('IN', $c)
+			->whereStatus(Task::TODO)
 			->update([
 				'plannedWeek' => $newPlanned,
 				'plannedDate' => NULL,
@@ -3133,6 +3969,7 @@ class TaskLib extends TaskCrud {
 
 		Task::model()
 			->whereId('IN', $c)
+			->whereStatus(Task::TODO)
 			->update([
 				'plannedWeek' => toWeek($newPlanned),
 				'plannedDate' => $newPlanned,
@@ -3189,6 +4026,57 @@ class TaskLib extends TaskCrud {
 
 	}
 
+	/**
+	 * L'écriture d'une récolte construite par `buildHarvests()` sur une intervention qui existe, la récolte relue
+	 * sous verrou (décidé le 2026-12-18) : construite sur une lecture sans verrou, la récolte s'écrirait en absolu
+	 * et la ligne du journal en écart, et deux saisies simultanées feraient diverger l'intervention de son journal.
+	 * Un ajout se pose sur la récolte tenue. Un retrait ou un remplacement (`$replace`) se refuse quand la récolte a
+	 * changé depuis `$harvestRead` ou `harvestExact` : son écart et sa borne se sont jugés sur la lecture d'avant.
+	 * Un refus annule la transaction et lève `Task::harvestDay.concurrent` en FailAction.
+	 */
+	public static function updateHarvest(Task $e, ?float $harvestRead, bool $replace = FALSE): void {
+
+		$e->expects(['id', 'structure', 'harvestUnit', 'harvestExact', 'eHarvest']);
+
+		Task::model()->beginTransaction();
+
+			self::lockHarvests($e['structure']);
+
+			$eTaskLocked = new Task(['id' => $e['id']]);
+
+			if(Task::model()->reloadForUpdate($eTaskLocked, ['harvest', 'harvestUnit']) === FALSE) {
+				Task::model()->rollBack();
+				throw new \NotExistsAction('Task');
+			}
+
+			$harvestLocked = self::getHarvestsExact(new \Collection([$eTaskLocked]), lock: TRUE)[$eTaskLocked['id']];
+
+			if($eTaskLocked['harvest'] !== $harvestRead or $harvestLocked !== $e['harvestExact']) {
+
+				if(
+					$replace === FALSE and
+					$e['eHarvest']['quantity'] > 0.0 and
+					$eTaskLocked['harvestUnit'] === $e['harvestUnit']
+				) {
+					$e['harvest'] = round($harvestLocked + $e['eHarvest']['quantity'], self::HARVEST_PRECISION);
+				} else {
+
+					$fw = new \FailWatch();
+
+					Task::fail('harvestDay.concurrent');
+
+					$fw->validate(onKo: fn() => Task::model()->rollBack());
+
+				}
+
+			}
+
+			self::update($e, ['harvest', 'harvestUnit']);
+
+		Task::model()->commit();
+
+	}
+
 	public static function update(Task $e, array $properties = []): void {
 
 		self::prepareUpdate($e, $properties);
@@ -3217,7 +4105,10 @@ class TaskLib extends TaskCrud {
 
 		if(
 			in_array('harvest', $properties) or
-			in_array('status', $properties)
+			in_array('status', $properties) or
+			// La quantité et les semaines récoltées d'une culture sont celles de ses récoltes faites, sans celles d'un calibre
+			// exclu du rendement : une récolte redatée ou changée de calibre les change
+			(array_intersect(['doneWeek', 'harvestSize'], $properties) and $e['action']['fqn'] === ACTION_RECOLTE)
 		) {
 			self::recalculateHarvest($e['structure'], $e['cultivation'], $e['plant']);
 		}
@@ -3256,9 +4147,10 @@ class TaskLib extends TaskCrud {
 			$newTimesheet['plant'] = $e['plant'];
 		}
 
-		// Une intervention qui change de série emporte son temps : le temps d'une série se lit par sa colonne.
+		// Une intervention qui change de série emporte son temps et ses photos : ceux d'une série se lisent par leur colonne.
 		if(in_array('series', $properties)) {
 			$newTimesheet['series'] = $e['series'];
+			\gallery\PhotoLib::synchronizeTask($e);
 		}
 
 		if($newTimesheet) {
@@ -3269,9 +4161,14 @@ class TaskLib extends TaskCrud {
 
 		}
 
-		if(array_intersect(['plannedWeek', 'doneWeek', 'action'], $properties)) {
+		if(array_intersect(['plannedWeek', 'doneWeek', 'action', 'cultivation', 'harvestSize'], $properties)) {
 
 			SeriesLib::recalculate($e['structure'], $e['series']);
+
+			// La série quittée perd la semaine de départ et le temps en planche que cette intervention lui donnait
+			if(in_array('cultivation', $properties) and $e['oldSeries']->is($e['series']) === FALSE) {
+				SeriesLib::recalculate($e['structure'], $e['oldSeries']);
+			}
 
 		}
 
@@ -3284,9 +4181,13 @@ class TaskLib extends TaskCrud {
 		$e['updatedAt'] = new \Sql('NOW()');
 		$properties[] = 'updatedAt';
 
+		\work\ToolLib::prepareUses($e, $properties);
+
 		if(in_array('cultivation', $properties)) {
 
 			$e->expects(['oldCultivation']);
+
+			$e['oldSeries'] = $e['series'];
 
 			// La production peut avoir changé
 			if($e['cultivation']->notEmpty()) {
@@ -3362,6 +4263,8 @@ class TaskLib extends TaskCrud {
 
 		HistoryLib::deleteByTasks($c);
 
+		PlaceLib::deleteByTasks($c);
+
 		Task::model()->delete($c);
 
 		if($recalculate) {
@@ -3383,6 +4286,7 @@ class TaskLib extends TaskCrud {
 	public static function deleteRepeat(Task $e): void {
 
 		$e->expects([
+			'series',
 			'repeat' => ['current']
 		]);
 
@@ -3406,6 +4310,8 @@ class TaskLib extends TaskCrud {
 		$cTask = Task::model()
 			->select(Task::getSelection())
 			->whereRepeat($eRepeat)
+			// Une série dupliquée avant que la copie ait sa propre répétition partage encore celle d'origine
+			->whereSeries($e['series'])
 			->where(new \Sql('IF(status = "'.Task::DONE.'", doneWeek, plannedWeek)'), '>', $week)
 			->getCollection();
 
@@ -3436,6 +4342,8 @@ class TaskLib extends TaskCrud {
 			->delete();
 
 		HistoryLib::deleteByTasks(new \Collection([$e]));
+
+		PlaceLib::deleteByTasks(new \Collection([$e]));
 
 		parent::delete($e);
 
@@ -3538,12 +4446,18 @@ class TaskLib extends TaskCrud {
 
 	}
 
+	/**
+	 * Supprime une ligne de récolte et la retire de l'intervention. L'appelant lit `quantity` par un calcul en SQL
+	 * (`\entry\HarvestIntentionLib::getCancellable()`) : lue à six chiffres, elle laisserait un reste sur l'intervention.
+	 */
 	public static function deleteHarvest(Task $e, Harvest $eHarvest): bool {
 
 		$e->expects(['structure', 'cultivation', 'plant']);
 		$eHarvest->expects(['id', 'quantity']);
 
 		Task::model()->beginTransaction();
+
+		self::lockHarvests($e['structure']);
 
 		HarvestLib::delete($eHarvest);
 
@@ -3762,6 +4676,34 @@ class TaskLib extends TaskCrud {
 		Cultivation::model()
 			->select('harvested', 'harvestedNormalized', 'harvestedByUnit', 'harvestMonths', 'harvestWeeks')
 			->update($eCultivation);
+
+	}
+
+	/**
+	 * Toutes les cultures récoltées sur un calibre qui vient d'être inclus dans le calcul du rendement ou d'en être exclu :
+	 * leur récolté le compte ou l'écarte, et leurs semaines de récolte donnent la fin de leur série en planche.
+	 */
+	public static function recalculateHarvestBySize(\plant\Size $eSize): void {
+
+		$eSize->expects(['structure']);
+
+		$cCultivation = Task::model()
+			->select([
+				'cultivation' => ['mainUnit', 'bunchWeight', 'unitWeight', 'plant', 'series' => ['season', 'cycle']]
+			])
+			->whereStructure($eSize['structure'])
+			->whereHarvestSize($eSize)
+			->whereStatus(Task::DONE)
+			->where('cultivation IS NOT NULL')
+			->group('cultivation')
+			->sort(['cultivation' => SORT_ASC])
+			->getCollection()
+			->getColumnCollection('cultivation');
+
+		foreach($cCultivation as $eCultivation) {
+			self::recalculateHarvest($eSize['structure'], $eCultivation, $eCultivation['plant']);
+			SeriesLib::recalculate($eSize['structure'], $eCultivation['series']);
+		}
 
 	}
 

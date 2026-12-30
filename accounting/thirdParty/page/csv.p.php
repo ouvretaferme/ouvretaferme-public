@@ -12,14 +12,17 @@ new \thirdParty\ThirdPartyPage(function($data) {
 })
 	->get('importThirdParties', function($data) {
 
-		if(get_exists('reset')) {
-			\thirdParty\CsvLib::resetThirdParties($data->eStructure);
-		}
-
 		$data->data = \thirdParty\CsvLib::getThirdParties($data->eStructure);
 		$data->created = GET('created', '?int');
 
 		throw new ViewAction($data, $data->data ? ':importThirdPartyFile' : NULL);
+
+	})
+	->post('doResetThirdParties', function($data) {
+
+		\thirdParty\CsvLib::resetThirdParties($data->eStructure);
+
+		throw new RedirectAction(\structure\StructureUi::urlConnected('/thirdParty/csv:importThirdParties', $data->eStructure));
 
 	})
 	->post('doImportThirdParties', function($data) {

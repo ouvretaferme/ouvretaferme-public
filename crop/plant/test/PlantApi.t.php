@@ -84,7 +84,8 @@ class PlantApiTest extends PlantFixtureTest {
 	/**
 	 * Une clé connue que la route n'écrit pas se refuse, sauf quand elle reprend la valeur que l'élément
 	 * rend déjà : un client renvoie l'élément tel qu'il l'a lu. Une création n'a rien à relire. Avant le
-	 * 05/12, `reference` d'un POST plant était acceptée puis ignorée.
+	 * 05/12, `reference` d'un POST plant était acceptée puis ignorée. Une clé que la lecture ne rend pas (`organ`) se
+	 * refuse aussi, à `null` comme à une autre valeur.
 	 */
 	public function testPropertyNotWritten(): void {
 
@@ -118,10 +119,16 @@ class PlantApiTest extends PlantFixtureTest {
 		$this->assertEquals('property_not_written', $reported['body'][0]['code'] ?? NULL);
 		$this->assertEquals(0, Plant::model()->whereName('Essai référence')->count(), 'le refus ne crée rien');
 
-		// `organ` est une colonne que la lecture ne rend pas : elle n'est pas en lecture seule, la création l'ignore
-		$ignored = $this->callApi('POST', 'plant', body: ['name' => 'Test API Plant organ', 'organ' => NULL] + $body);
+		foreach([NULL, Plant::LEAF] as $organ) {
 
-		$this->assertEquals(201, $ignored['status'], 'une clé connue hors de la lecture reste ignorée');
+			$unread = $this->callApi('POST', 'plant', body: ['name' => 'Test API Plant organ', 'organ' => $organ] + $body);
+
+			$this->assertEquals([400, ['property_not_written']], [$unread['status'], array_column($unread['body'], 'code')], json_encode($organ).' : '.json_encode($unread['body']));
+			$this->assertEquals('Cette requête n\'écrit pas la propriété organ, retirez-la du corps', $unread['body'][0]['message'] ?? NULL);
+
+		}
+
+		$this->assertEquals(0, Plant::model()->whereName('Test API Plant organ')->count(), 'le refus ne crée rien');
 
 		$create = $this->callApi('POST', 'plant', body: $body);
 
@@ -152,6 +159,57 @@ class PlantApiTest extends PlantFixtureTest {
 		$this->assertEquals(400, $partialOther['status'], 'une propriété hors de `properties` avec une autre valeur est refusée');
 		$this->assertEquals('property_not_written', $partialOther['body'][0]['code'] ?? NULL);
 		$this->assertTrue(str_contains($partialOther['body'][0]['message'] ?? '', 'color'), 'le refus nomme la clé');
+
+	}
+
+	/**
+	 * « Petit pois » est un autre nom du pois : la réponse d'une création comme d'un renommage porte la référence et la
+	 * famille, `fqn` restant à null. La référence envoyée dans le corps reste refusée, et rien ne se crée.
+	 */
+	public function testAnotherNameOfTheReference(): void {
+
+		Plant::model()->whereStructure($this->eStructure)->whereName('IN', ['Petit pois', 'Petit poi'])->delete();
+
+		$ePlantReference = \reference\Plant::model()
+			->select(['id', 'family'])
+			->whereFqn('pois')
+			->get();
+
+		$this->assertTrue($ePlantReference->notEmpty() and $ePlantReference['family']->notEmpty(), 'le référentiel a le pois et sa famille');
+
+		$body = [
+			'name' => 'Petit pois',
+			'color' => '#123456',
+			'family' => NULL,
+			'cycle' => 'annual',
+			'plantsSafetyMargin' => 10,
+			'seedsSafetyMargin' => 5
+		];
+
+		$refused = $this->callApi('POST', 'plant', body: $body + ['reference' => $ePlantReference['id']]);
+
+		$this->assertEquals([400, 'property_not_written'], [$refused['status'], $refused['body'][0]['code'] ?? NULL]);
+		$this->assertEquals(0, Plant::model()->whereStructure($this->eStructure)->whereName('Petit pois')->count(), 'le refus ne crée rien');
+
+		$getLink = fn(array $response): array => [$response['status'], $response['body']['fqn'] ?? NULL, $response['body']['reference']['id'] ?? $response['body']['reference'] ?? NULL, $response['body']['family']['id'] ?? $response['body']['family'] ?? NULL];
+
+		$create = $this->callApi('POST', 'plant', body: $body);
+
+		$this->assertEquals([201, NULL, $ePlantReference['id'], $ePlantReference['family']['id']], $getLink($create), 'à la création');
+
+		Plant::model()->whereStructure($this->eStructure)->whereName('Petit pois')->delete();
+
+		$other = $this->callApi('POST', 'plant', body: ['name' => 'Petit poi'] + $body);
+
+		$this->assertEquals([201, NULL, NULL, NULL], $getLink($other), 'un nom qui ne désigne rien');
+
+		$update = $this->callApi('PUT', 'plant/{id}', body: ['properties' => ['name'], 'name' => 'Petit pois'], get: ['id' => $other['body']['id']]);
+
+		$this->assertEquals([200, NULL, $ePlantReference['id'], $ePlantReference['family']['id']], $getLink($update), 'au renommage');
+
+		$read = $this->callApi('GET', 'plant/{id}', get: ['id' => $other['body']['id']]);
+
+		$this->assertEquals([200, NULL, $ePlantReference['id'], $ePlantReference['family']['id']], $getLink($read), 'relue');
 
 	}
 

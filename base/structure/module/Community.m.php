@@ -7,9 +7,6 @@ abstract class CommunityElement extends \Element {
 
 	private static ?CommunityModel $model = NULL;
 
-	const PRIVATE = 'private';
-	const PUBLIC = 'public';
-
 	const STAFF = 1;
 	const MEMBER = 2;
 
@@ -60,13 +57,8 @@ class CommunityModel extends \ModuleModel {
 			'id' => ['serial32', 'cast' => 'int'],
 			'structure' => ['element32', 'structure\Structure', 'unique' => TRUE, 'cast' => 'element'],
 			'fqn' => ['fqn', 'unique' => TRUE, 'cast' => 'string'],
-			'visibility' => ['enum', [\structure\Community::PRIVATE, \structure\Community::PUBLIC], 'cast' => 'enum'],
 			'shareProduction' => ['set', [\structure\Community::STAFF, \structure\Community::MEMBER], 'cast' => 'set'],
 			'shareProductionExport' => ['set', [\structure\Community::STAFF, \structure\Community::MEMBER], 'cast' => 'set'],
-			'shareProductionDuplicate' => ['set', [\structure\Community::STAFF, \structure\Community::MEMBER], 'cast' => 'set'],
-			'shareSellingDuplicate' => ['set', [\structure\Community::STAFF, \structure\Community::MEMBER], 'cast' => 'set'],
-			'contributesQuotation' => ['bool', 'cast' => 'bool'],
-			'hasSellingDuplicate' => ['bool', 'cast' => 'bool'],
 			'rules' => ['editor16', 'min' => 1, 'max' => 2048, 'null' => TRUE, 'cast' => 'string'],
 			'quotationHelp' => ['editor16', 'min' => 1, 'max' => 2048, 'null' => TRUE, 'cast' => 'string'],
 			'quotationResponseMinimum' => ['int8', 'min' => 1, 'max' => 50, 'cast' => 'int'],
@@ -85,12 +77,13 @@ class CommunityModel extends \ModuleModel {
 			'learningVat' => ['int16', 'min' => 0, 'max' => NULL, 'null' => TRUE, 'cast' => 'int'],
 			'learningAdvanceWaiting' => ['bool', 'cast' => 'bool'],
 			'learningMailContact' => ['bool', 'cast' => 'bool'],
+			'learningMailPaid' => ['bool', 'cast' => 'bool'],
 			'sections' => ['int16', 'min' => 0, 'max' => NULL, 'cast' => 'int'],
 			'departments' => ['json', 'cast' => 'array'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'structure', 'fqn', 'visibility', 'shareProduction', 'shareProductionExport', 'shareProductionDuplicate', 'shareSellingDuplicate', 'contributesQuotation', 'hasSellingDuplicate', 'rules', 'quotationHelp', 'quotationResponseMinimum', 'quotationMinimum', 'quotationTrimLow', 'quotationTrimHigh', 'quotationRatioHigh', 'quotationRatioLow', 'quotationRegion', 'quotationOutside', 'learningConfirm', 'learningAccount', 'learningOnlineConfirm', 'learningConditions', 'learningSurveyIntro', 'learningVat', 'learningAdvanceWaiting', 'learningMailContact', 'sections', 'departments'
+			'id', 'structure', 'fqn', 'shareProduction', 'shareProductionExport', 'rules', 'quotationHelp', 'quotationResponseMinimum', 'quotationMinimum', 'quotationTrimLow', 'quotationTrimHigh', 'quotationRatioHigh', 'quotationRatioLow', 'quotationRegion', 'quotationOutside', 'learningConfirm', 'learningAccount', 'learningOnlineConfirm', 'learningConditions', 'learningSurveyIntro', 'learningVat', 'learningAdvanceWaiting', 'learningMailContact', 'learningMailPaid', 'sections', 'departments'
 		]);
 
 		$this->propertiesToModule += [
@@ -108,26 +101,11 @@ class CommunityModel extends \ModuleModel {
 
 		switch($property) {
 
-			case 'visibility' :
-				return Community::PRIVATE;
-
 			case 'shareProduction' :
 				return new \Set(0);
 
 			case 'shareProductionExport' :
 				return new \Set(0);
-
-			case 'shareProductionDuplicate' :
-				return new \Set(0);
-
-			case 'shareSellingDuplicate' :
-				return new \Set(0);
-
-			case 'contributesQuotation' :
-				return FALSE;
-
-			case 'hasSellingDuplicate' :
-				return FALSE;
 
 			case 'quotationResponseMinimum' :
 				return 1;
@@ -159,6 +137,9 @@ class CommunityModel extends \ModuleModel {
 			case 'learningMailContact' :
 				return TRUE;
 
+			case 'learningMailPaid' :
+				return TRUE;
+
 			case 'sections' :
 				return 0;
 
@@ -175,9 +156,6 @@ class CommunityModel extends \ModuleModel {
 	public function encode(string $property, $value) {
 
 		switch($property) {
-
-			case 'visibility' :
-				return ($value === NULL) ? NULL : (string)$value;
 
 			case 'learningOnlineConfirm' :
 				return ($value === NULL) ? NULL : (string)$value;
@@ -226,32 +204,12 @@ class CommunityModel extends \ModuleModel {
 		return $this->where('fqn', ...$data);
 	}
 
-	public function whereVisibility(...$data): CommunityModel {
-		return $this->where('visibility', ...$data);
-	}
-
 	public function whereShareProduction(...$data): CommunityModel {
 		return $this->where('shareProduction', ...$data);
 	}
 
 	public function whereShareProductionExport(...$data): CommunityModel {
 		return $this->where('shareProductionExport', ...$data);
-	}
-
-	public function whereShareProductionDuplicate(...$data): CommunityModel {
-		return $this->where('shareProductionDuplicate', ...$data);
-	}
-
-	public function whereShareSellingDuplicate(...$data): CommunityModel {
-		return $this->where('shareSellingDuplicate', ...$data);
-	}
-
-	public function whereContributesQuotation(...$data): CommunityModel {
-		return $this->where('contributesQuotation', ...$data);
-	}
-
-	public function whereHasSellingDuplicate(...$data): CommunityModel {
-		return $this->where('hasSellingDuplicate', ...$data);
 	}
 
 	public function whereRules(...$data): CommunityModel {
@@ -324,6 +282,10 @@ class CommunityModel extends \ModuleModel {
 
 	public function whereLearningMailContact(...$data): CommunityModel {
 		return $this->where('learningMailContact', ...$data);
+	}
+
+	public function whereLearningMailPaid(...$data): CommunityModel {
+		return $this->where('learningMailPaid', ...$data);
 	}
 
 	public function whereSections(...$data): CommunityModel {

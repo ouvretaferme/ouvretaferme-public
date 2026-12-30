@@ -130,7 +130,7 @@
 }
 
 .onboarding-stepper span.is-done {
-	background: color-mix(in srgb, var(--secondary) 45%, white);
+	background: color-mix(in srgb, var(--secondary) 45%, var(--background-surface));
 }
 
 .onboarding-stepper span.is-current {
@@ -264,7 +264,7 @@
 	padding: 1rem;
 	border: 1.5px solid var(--border);
 	border-radius: var(--radius);
-	background: white;
+	background: var(--background-surface);
 	transition: border-color 0.2s, background-color 0.2s;
 }
 
@@ -278,7 +278,7 @@
 }
 
 .onboarding-tiles .field-radio-group > .field-radio-group-item:has(> input:checked) {
-	background: color-mix(in srgb, var(--secondary) 10%, white);
+	background: color-mix(in srgb, var(--secondary) 10%, var(--background-surface));
 }
 
 .onboarding-tiles .field-radio-group-item > input[type="radio"],

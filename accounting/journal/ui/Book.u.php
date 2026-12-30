@@ -6,6 +6,9 @@ class BookUi {
 	/** Les dates d'arrêté posées en pastilles avant « Autre mois », les plus récentes. */
 	const OMNIBOX_MONTHS_SHOWN = 5;
 
+	/** La liste d'écritures : les colonnes du grand livre au bureau, une carte par écriture au téléphone. */
+	const LIST_CLASS = 'util-table util-table-stack util-table-stack-md-down util-table-stack-compact util-table-stack-bands util-list-cards journal-book';
+
 	public function __construct() {
 		\Asset::css('journal', 'journal.css');
 		\Asset::css('company', 'company.css');
@@ -21,7 +24,7 @@ class BookUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Il n'y a aucune écriture comptable sur cet exercice"),
-			s("Le grand livre se construit à partir des écritures comptables de votre <link>livre-journal</link>.", ['link' => '<a href="'.\structure\StructureUi::urlJournal().'/livre-journal">']),
+			s("Le grand livre est construit à partir des écritures comptables de votre <link>livre-journal</link>.", ['link' => '<a href="'.\structure\StructureUi::urlJournal().'/livre-journal">']),
 			$buttons
 		);
 
@@ -62,17 +65,16 @@ class BookUi {
 
 	private static function getBookHead(bool $withLettering, bool $sizer = FALSE): string {
 
-		$h = '<div class="util-table-head'.($sizer ? ' journal-book-sizer' : '').'">';
+		$h = '<div class="util-table-head hide-md-down'.($sizer ? ' journal-book-sizer' : '').'">';
 			$h .= '<div class="journal-book-date">'.s("Date").'</div>';
-			$h .= '<div class="journal-book-document hide-sm-down">'.s("Pièce").'</div>';
+			$h .= '<div class="journal-book-document">'.s("Pièce").'</div>';
 			$h .= '<div class="journal-book-third">'.s("Tiers").'</div>';
 			$h .= '<div class="journal-book-label">'.s("Description").'</div>';
 			if($withLettering) {
 				$h .= '<div class="journal-book-lettering">'.s("Lettre").'</div>';
 			}
-			$h .= '<div class="journal-book-amount text-end hide-md-up">'.s("Montant").'</div>';
-			$h .= '<div class="journal-book-debit util-table-veil text-end hide-sm-down">'.s("Débit (D)").'</div>';
-			$h .= '<div class="journal-book-credit util-table-veil text-end hide-sm-down">'.s("Crédit (C)").'</div>';
+			$h .= '<div class="journal-book-debit util-table-veil text-end">'.s("Débit (D)").'</div>';
+			$h .= '<div class="journal-book-credit util-table-veil text-end">'.s("Crédit (C)").'</div>';
 			$h .= '<div class="journal-book-balance util-table-veil text-end">'.s("Solde progressif").'</div>';
 		$h .= '</div>';
 
@@ -204,13 +206,10 @@ class BookUi {
 	 * du confinement, les grilles reprennent les colonnes du livre (subgrid) et se passent de ces rangs.
 	 * Ces rangs comptent dans l'alternance des fonds, qui se compte par grille : un rang vide la décale
 	 * quand il le faut, pour que deux rangs voisins ne portent jamais le même fond d'une grille à la suivante.
-	 * Au téléphone, le second rang du total de chaque compte est caché mais compte encore : après un nombre
-	 * impair de comptes, la grille inverse ses fonds (`journal-book-account-shifted`, journal.css).
+	 * Au téléphone, chaque grille est une liste en cartes : sans colonnes ni bandes, elle cache tous ces rangs.
 	 *
 	 * Le dernier enfant d'une grille prend les coins bas (`.util-table > *:last-child`) : l'en-tête sans
 	 * hauteur finit chaque grille, sauf la dernière du livre, dont le dernier rang visible garde ainsi ses coins.
-	 * Au téléphone, quand un compte filtre le livre, le second rang du total, caché, finit la dernière grille :
-	 * le premier prend alors les coins à sa place (journal.css).
 	 */
 	private static function getBookBody(
 		\structure\Structure $eStructure,
@@ -224,12 +223,12 @@ class BookUi {
 
 		$h = '';
 		$rows = 0;
-		$accounts = 0;
 		$last = array_key_last($book['accounts']);
 
 		foreach($book['accounts'] as $key => $account) {
 
 			$chunkLast = array_key_last($account['chunks']);
+			$isAlone = (count($account['operations']) === 1);
 
 			foreach($account['chunks'] as $chunk => $operations) {
 
@@ -241,34 +240,21 @@ class BookUi {
 				$visible = count($operations) + ($isFirst ? 1 : 0) + ($isLast ? 2 : 0) + (($isBookLast and $book['hasBalance']) ? 1 : 0);
 				$style = $book['confined'] ? ' style="--journal-book-rows: '.$visible.'"' : '';
 
-				$h .= '<div class="util-table util-table-even util-table-hover journal-book journal-book-account'.(($accounts % 2 === 1) ? ' journal-book-account-shifted' : '').'"'.$style.'>';
+				$h .= '<div class="'.self::LIST_CLASS.' journal-book-account'.($isFirst ? '' : ' journal-book-account-next').'"'.$style.'>';
 
+					if($isFirst) {
+						$h .= self::getAccountTitle($eStructure, $account, $book['loans'][$account['account']] ?? []);
+					}
+
+					// Après l'intertitre, que la liste en cartes du téléphone reconnait à ce qu'il est son premier enfant.
 					$h .= $sizer;
 
 					if(($rows + $sizerRows) % 2 === 1) {
-						$h .= '<div class="util-table-row journal-book-sizer"></div>';
-					}
-
-					if($isFirst) {
-
-						$h .= '<div class="util-table-title">';
-							if($account['label'] !== NULL) {
-								$h .= s("{class} - {description}", [
-									'class' => $account['account'],
-									'description' => $account['label'],
-								]);
-							} else {
-								$h .= encode($account['account']);
-							}
-							if(isset($book['loans'][$account['account']])) {
-								$h .= self::getLoans($eStructure, $book['loans'][$account['account']]);
-							}
-						$h .= '</div>';
-
+						$h .= '<div class="util-table-row journal-book-sizer hide-md-down"></div>';
 					}
 
 					foreach($operations as $operation) {
-						$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, $withLettering);
+						$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, $withLettering, $isAlone);
 					}
 
 					if($isBookLast) {
@@ -276,7 +262,7 @@ class BookUi {
 					}
 
 					if($isLast) {
-						$h .= self::getSubTotal($account['account'], $account['debit'], $account['credit'], $account['balance']);
+						$h .= self::getSubTotal($account['account'], $account['debit'], $account['credit'], $account['balance'], $isAlone);
 					}
 
 					if($isBookLast === FALSE) {
@@ -293,8 +279,6 @@ class BookUi {
 
 			}
 
-			$accounts++;
-
 		}
 
 		return $h;
@@ -307,24 +291,19 @@ class BookUi {
 	 */
 	private static function getBookSizer(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $widest, bool $withLettering): array {
 
-		$h = '';
-
-		foreach($widest['operations'] as $operation) {
-			$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, $withLettering, sizer: TRUE);
-		}
-
+		$h = self::getBookRow($eStructure, $eFinancialYear, $widest['operation'], $withLettering, sizer: TRUE);
 		$h .= self::getSubTotal('', $widest['debit'], $widest['credit'], $widest['balance'], sizer: TRUE);
 
-		$rows = count($widest['operations']) + 2;
+		$rows = 3;
 
-		// La première pièce est déjà dans les écritures ci-dessus.
+		// La première pièce est déjà dans l'écriture ci-dessus.
 		foreach(array_slice($widest['documents'], 1) as $document) {
-			$h .= '<div class="util-table-row journal-book-sizer">'.self::getBookDocument($eStructure, $eFinancialYear, $document).'</div>';
+			$h .= '<div class="util-table-row journal-book-sizer hide-md-down"><div class="journal-book-document">'.self::getBookDocument($eStructure, $eFinancialYear, $document).'</div></div>';
 			$rows++;
 		}
 
 		foreach($widest['operationsLettering'] as $operation) {
-			$h .= '<div class="util-table-row journal-book-sizer"><div class="journal-book-lettering">'.self::getLettering($eStructure, $eFinancialYear, $operation).'</div></div>';
+			$h .= '<div class="util-table-row journal-book-sizer hide-md-down"><div class="journal-book-lettering">'.self::getLettering($eStructure, $eFinancialYear, $operation).'</div></div>';
 			$rows++;
 		}
 
@@ -334,11 +313,10 @@ class BookUi {
 
 	private static function getTotal(float $debit, float $credit, float $balance): string {
 
-		$h = '<div class="util-table-row journal-book-total journal-book-grand-total">';
-			$h .= '<div class="journal-book-total-label text-end">'.s("Solde").'</div>';
-			$h .= '<div class="journal-book-amount text-end hide-md-up">'.\util\TextUi::money($balance).'</div>';
-			$h .= '<div class="journal-book-debit util-table-veil text-end hide-sm-down">'.($debit > $credit ? \util\TextUi::money(abs($balance)) : '').'</div>';
-			$h .= '<div class="journal-book-credit util-table-veil text-end hide-sm-down">'.($debit <= $credit ? \util\TextUi::money(abs($balance)) : '').'</div>';
+		$h = '<div class="util-table-row journal-book-total util-table-stack-total">';
+			$h .= '<div class="journal-book-total-label util-list-subject">'.s("Solde").'</div>';
+			$h .= '<div class="journal-book-debit util-table-veil text-end util-table-stack-action util-table-stack-action-text" data-label="'.self::getSense($balance).'">'.($debit > $credit ? \util\TextUi::money(abs($balance)) : '').'</div>';
+			$h .= '<div class="journal-book-credit util-table-veil text-end util-table-stack-action util-table-stack-action-text"'.($balance === 0.0 ? '' : ' data-label="'.self::getSense($balance).'"').'>'.($debit <= $credit ? \util\TextUi::money(abs($balance)) : '').'</div>';
 		$h .= '</div>';
 
 		return $h;
@@ -359,7 +337,8 @@ class BookUi {
 			return new JournalUi()->getNoResult();
 		}
 
-		$h = '<div class="util-table util-table-sticky journal-book'.($book['confined'] ? ' journal-book-confined' : '').'">';
+		// Le survol est sur le livre : posé sur une liste en cartes, il ne vaut que pour un rang qui s'ouvre
+		$h = '<div class="util-table util-table-sticky util-table-hover journal-book'.($book['confined'] ? ' journal-book-confined' : '').'">';
 			$h .= self::getBookHead($withLettering);
 			if($book['confined']) {
 				$h .= self::getBookSizer($eStructure, $eFinancialYear, $book['widest'], $withLettering)[0];
@@ -371,28 +350,104 @@ class BookUi {
 
 	}
 
-	private static function getBookDocument(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, ?string $document): string {
+	private static function getBookDocument(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, ?string $document, string $class = ''): string {
 
 		$query = [
 			'document' => $document,
 			'financialYear' => $eFinancialYear['id'],
 		];
 
-		return '<div class="journal-book-document hide-sm-down"><a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?'.http_build_query($query).'">'.encode($document).'</a></div>';
+		return '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?'.http_build_query($query).'"'.($class === '' ? '' : ' class="'.$class.'"').'>'.encode($document).'</a>';
 
 	}
 
-	private static function getBookRow(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $operation, bool $withLettering, bool $sizer = FALSE): string {
+	/**
+	 * Le libellé d'une écriture. Au téléphone, qui n'a pas la colonne « Pièce », il porte la pièce et son lien : dans son texte
+	 * quand il la nomme déjà, à sa suite sinon.
+	 */
+	private static function getBookLabel(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $operation): string {
 
-		$h = '<div class="util-table-row'.($sizer ? ' journal-book-sizer' : '').'">';
+		$document = $operation['document'];
+		$description = $operation['description'];
 
-			$h .= '<div class="journal-book-date">';
+		if($document === NULL) {
+			return encode($description);
+		}
+
+		$link = self::getBookDocument($eStructure, $eFinancialYear, $document, 'util-table-stack-card-only util-unit-breakable');
+
+		// Un numéro entier, et non les chiffres d'un plus long
+		$parts = preg_split('/(?<![\p{L}\p{N}])'.preg_quote($document, '/').'(?![\p{L}\p{N}])/u', $description, 2);
+
+		if(count($parts) === 1) {
+			return encode($description).'<span class="util-table-stack-card-only"> · </span>'.$link;
+		}
+
+		return encode($parts[0]).'<span class="util-table-stack-table-only">'.encode($document).'</span>'.$link.encode($parts[1]);
+
+	}
+
+	/** Le mot qui dit au téléphone le sens d'un solde, débit moins crédit. Le bureau l'écrit signé. */
+	private static function getSense(float $balance): string {
+
+		return match($balance <=> 0.0) {
+			1 => s("débiteur"),
+			-1 => s("créditeur"),
+			0 => '',
+		};
+
+	}
+
+	private static function getBalance(float $balance): string {
+
+		if($balance >= 0.0) {
+			return \util\TextUi::money($balance);
+		}
+
+		return '<span class="util-table-stack-table-only">'.\util\TextUi::money($balance).'</span><span class="util-table-stack-card-only">'.\util\TextUi::money(abs($balance)).'</span>';
+
+	}
+
+	/** Le compte ouvre ses écritures. Au téléphone, son solde est au bout de la ligne : le bureau l'écrit au pied du compte. */
+	private static function getAccountTitle(\structure\Structure $eStructure, array $account, array $loans): string {
+
+		$sense = self::getSense($account['balance']);
+
+		$h = '<div class="util-table-title">';
+			$h .= '<div class="flex-justify-space-between">';
+				$h .= '<div class="util-list-subject">';
+					$h .= '<span class="badge badge-reference">'.encode($account['account']).'</span>';
+					if($account['label'] !== NULL) {
+						$h .= ' '.encode($account['label']);
+					}
+					if($loans !== []) {
+						$h .= self::getLoans($eStructure, $loans);
+					}
+				$h .= '</div>';
+				$h .= '<div class="util-list-subject util-table-stack-card-only text-end">';
+					$h .= '<span class="font-sm util-unit">'.($sense === '' ? '' : '<span class="util-annotation">'.$sense.'</span> ').\util\TextUi::money(abs($account['balance'])).'</span>';
+				$h .= '</div>';
+			$h .= '</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** `$isAlone` : la seule écriture de son compte, dont le téléphone ne répète pas le montant en solde progressif. */
+	private static function getBookRow(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $operation, bool $withLettering, bool $isAlone = FALSE, bool $sizer = FALSE): string {
+
+		$h = '<div class="util-table-row'.($sizer ? ' journal-book-sizer hide-md-down' : '').'">';
+
+			$h .= '<div class="journal-book-date util-table-stack-muted '.($operation['thirdParty'] === NULL ? 'util-table-stack-date' : 'util-table-stack-dot').'">';
 				$h .= \util\DateUi::numeric($operation['date']);
 			$h .= '</div>';
 
-			$h .= self::getBookDocument($eStructure, $eFinancialYear, $operation['document']);
+			$h .= '<div class="journal-book-document util-table-stack-table-only">';
+				$h .= self::getBookDocument($eStructure, $eFinancialYear, $operation['document']);
+			$h .= '</div>';
 
-			$h .= '<div class="journal-book-third">';
+			$h .= '<div class="journal-book-third util-table-stack-second-fill util-table-stack-muted">';
 				if($operation['thirdParty'] !== NULL) {
 					$h .= '<a href="'.\structure\StructureUi::urlConnected('/thirdParty/:view').'&id='.$operation['thirdParty'].'">';
 						$h .= encode($operation['thirdPartyName'] ?? '');
@@ -400,35 +455,38 @@ class BookUi {
 				}
 			$h .= '</div>';
 
-			$h .= '<div class="journal-book-label">';
-				$h .= encode($operation['description']);
+			$h .= '<div class="journal-book-label util-list-subject">';
+				$h .= self::getBookLabel($eStructure, $eFinancialYear, $operation);
 			$h .= '</div>';
 
 			if($withLettering) {
-				$h .= '<div class="journal-book-lettering">';
+				$h .= '<div class="journal-book-lettering util-table-stack-action util-table-stack-action-text" data-label="'.s("lettre").'">';
 					$h .= self::getLettering($eStructure, $eFinancialYear, $operation);
 				$h .= '</div>';
 			}
 
-			$h .= '<div class="journal-book-amount text-end hide-md-up">';
-				$h .= \util\TextUi::money($operation['debit'] ?? -1 * $operation['credit']);
-			$h .= '</div>';
-
-			$h .= '<div class="journal-book-debit util-table-veil text-end hide-sm-down">';
+			$h .= '<div class="journal-book-debit util-table-veil text-end util-table-stack-action util-table-stack-action-text" data-label="'.s("débit").'">';
 				$h .= $operation['debit'] !== NULL ? \util\TextUi::money($operation['debit']) : '';
 			$h .= '</div>';
 
-			$h .= '<div class="journal-book-credit util-table-veil text-end hide-sm-down">';
+			$h .= '<div class="journal-book-credit util-table-veil text-end util-table-stack-action util-table-stack-action-text" data-label="'.s("crédit").'">';
 				$h .= $operation['credit'] !== NULL ? \util\TextUi::money($operation['credit']) : '';
 			$h .= '</div>';
 
-			$h .= '<div class="journal-book-balance util-table-veil text-end util-annotation">';
-				$h .= '<i>'.\util\TextUi::money($operation['balance']).'</i>';
-			$h .= '</div>';
+			$h .= self::getBalanceCell($operation['balance'], 'util-table-stack-second-end '.($isAlone ? 'util-table-stack-table-only' : 'util-table-stack-muted'));
 
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/** Au pied d'un compte (`$isTotal`), le solde garde le gras du rang, que l'annotation retire. */
+	private static function getBalanceCell(float $balance, string $class, bool $isTotal = FALSE): string {
+
+		$value = self::getBalance($balance);
+
+		return '<div class="journal-book-balance util-table-veil text-end'.($class === '' ? '' : ' '.$class).'"'.($balance === 0.0 ? '' : ' data-label="'.self::getSense($balance).'"').'><i class="util-annotation">'.($isTotal ? '<b>'.$value.'</b>' : $value).'</i></div>';
 
 	}
 
@@ -440,34 +498,40 @@ class BookUi {
 
 		$operations = $account['operations'];
 		$hidden = count($operations) - 5;
+		$isAlone = (count($operations) === 1);
 
-		$h = '<div class="util-table util-table-even util-table-hover journal-book">';
+		// Le survol est autour de la liste, comme sur le livre entier (`getBook()`)
+		$h = '<div class="util-table-hover">';
 
-			$h .= self::getBookHead(FALSE);
+			$h .= '<div class="'.self::LIST_CLASS.'">';
 
-			if($hidden > 0) {
+				$h .= self::getBookHead(FALSE);
 
-				foreach(array_slice($operations, 0, 3) as $operation) {
-					$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, FALSE);
+				if($hidden > 0) {
+
+					foreach(array_slice($operations, 0, 3) as $operation) {
+						$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, FALSE);
+					}
+
+					$h .= '<div class="util-table-row journal-book-hidden">';
+						$h .= '<div class="color-muted text-center">'.p("{value} autre écriture", "{value} autres écritures", $hidden).'</div>';
+					$h .= '</div>';
+
+					foreach(array_slice($operations, -2) as $operation) {
+						$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, FALSE);
+					}
+
+				} else {
+
+					foreach($operations as $operation) {
+						$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, FALSE, $isAlone);
+					}
+
 				}
 
-				$h .= '<div class="util-table-row journal-book-hidden">';
-					$h .= '<div class="color-muted text-center">'.p("{value} autre écriture", "{value} autres écritures", $hidden).'</div>';
-				$h .= '</div>';
+				$h .= self::getSubTotal($account['account'], $account['debit'], $account['credit'], $account['balance'], $isAlone);
 
-				foreach(array_slice($operations, -2) as $operation) {
-					$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, FALSE);
-				}
-
-			} else {
-
-				foreach($operations as $operation) {
-					$h .= self::getBookRow($eStructure, $eFinancialYear, $operation, FALSE);
-				}
-
-			}
-
-			$h .= self::getSubTotal($account['account'], $account['debit'], $account['credit'], $account['balance']);
+			$h .= '</div>';
 
 		$h .= '</div>';
 
@@ -475,29 +539,33 @@ class BookUi {
 
 	}
 
-	private static function getSubTotal(string $class, float $debit, float $credit, float $balance, bool $sizer = FALSE): string {
+	/**
+	 * Le pied d'un compte. En cartes, il ne garde que son débit et son crédit, et il disparait d'un compte à une seule écriture
+	 * (`$isAlone`), dont il répèterait le montant. Le solde est au-dessus : dans l'intertitre du compte au grand livre, et dans
+	 * le rang du compte au panneau de la revue (`ReviewUi::getAccounts()`), qui ouvre l'extrait.
+	 */
+	private static function getSubTotal(string $class, float $debit, float $credit, float $balance, bool $isAlone = FALSE, bool $sizer = FALSE): string {
 
-		$h = '<div class="util-table-row journal-book-total'.($sizer ? ' journal-book-sizer' : '').'">';
-			$h .= '<div class="journal-book-total-label text-end">'.s("Total pour le compte {class}", ['class' => $class]).'</div>';
-			$h .= '<div class="journal-book-amount text-end hide-md-up">'.\util\TextUi::money($balance).'</div>';
-			$h .= '<div class="journal-book-debit util-table-veil text-end hide-sm-down">'.\util\TextUi::money($debit).'</div>';
-			$h .= '<div class="journal-book-credit util-table-veil text-end hide-sm-down">'.\util\TextUi::money($credit).'</div>';
-			$h .= '<div class="journal-book-balance util-table-veil text-end color-muted font-sm"><i>'.\util\TextUi::money($balance).'</i></div>';
+		$h = '<div class="util-table-row journal-book-total util-table-stack-total'.($sizer ? ' journal-book-sizer' : '').(($isAlone or $sizer) ? ' hide-md-down' : '').'">';
+			$h .= '<div class="journal-book-total-label util-list-subject">'.s("Total du compte {class}", ['class' => $class]).'</div>';
+			$h .= '<div class="journal-book-debit util-table-veil text-end util-table-stack-pair" data-label="'.s("Débit").'">'.\util\TextUi::money($debit).'</div>';
+			$h .= '<div class="journal-book-credit util-table-veil text-end util-table-stack-pair" data-label="'.s("Crédit").'">'.\util\TextUi::money($credit).'</div>';
+			$h .= self::getBalanceCell($balance, 'util-table-stack-table-only', isTotal: TRUE);
 		$h .= '</div>';
 
-		$h .= '<div class="util-table-row journal-book-total hide-sm-down'.($sizer ? ' journal-book-sizer' : '').'">';
-			$h .= '<div class="journal-book-total-label text-end">';
+		$h .= '<div class="util-table-row journal-book-total hide-md-down'.($sizer ? ' journal-book-sizer' : '').'">';
+			$h .= '<div class="journal-book-total-label">';
 				if($balance < 0) {
-					$h .= s("Solde créditeur pour le compte {class}", ['class' => $class]);
+					$h .= s("Solde créditeur du compte {class}", ['class' => $class]);
 				} else if($balance > 0) {
-					$h .= s("Solde débiteur pour le compte {class}", ['class' => $class]);
+					$h .= s("Solde débiteur du compte {class}", ['class' => $class]);
 				} else {
-					$h .= s("Solde nul pour le compte {class}", ['class' => $class]);
+					$h .= s("Solde nul du compte {class}", ['class' => $class]);
 				}
 			$h .= '</div>';
 			$h .= '<div class="journal-book-debit util-table-veil"></div>';
 			$h .= '<div class="journal-book-credit util-table-veil"></div>';
-			$h .= '<div class="journal-book-balance util-table-veil text-end color-muted font-sm"><i>'.\util\TextUi::money($balance).'</i></div>';
+			$h .= self::getBalanceCell($balance, '', isTotal: TRUE);
 		$h .= '</div>';
 
 		return $h;

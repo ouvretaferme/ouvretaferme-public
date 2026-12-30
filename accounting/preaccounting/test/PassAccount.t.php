@@ -451,8 +451,8 @@ class PassAccountTest extends FecFixtureTest {
 	}
 
 	/**
-	 * Une souscription réglée du jour, donc facturée (`\pass\PassLib::invoiceOnPayment()`), telle que
-	 * `\pass\PassLib::subscribe()` l'écrit : sa ligne porte le produit de l'offre, de profil `PASS`, sans compte.
+	 * Une souscription réglée et facturée du jour, telle que `\pass\PassLib::subscribe()` l'écrit : sa ligne porte le
+	 * produit de l'offre, de profil `PASS`, sans compte.
 	 */
 	private function createPassSaleOfType(bool $hasVat, string $type): \selling\Sale {
 
@@ -472,6 +472,7 @@ class PassAccountTest extends FecFixtureTest {
 			->update(['product' => $eProduct, 'accountNumber' => NULL, 'type' => $type]);
 
 		$this->createPayment($eSale, 30.00);
+		$this->createInvoice($eSale);
 
 		return \selling\SaleLib::getById($eSale['id']);
 

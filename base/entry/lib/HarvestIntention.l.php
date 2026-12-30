@@ -1381,9 +1381,7 @@ class HarvestIntentionLib extends IntentionLib {
 
 	/**
 	 * La récolte construite et validée ici, hors transaction, avec les droits de Consigner : la création
-	 * pour une intervention neuve, l'écriture sinon. `taskBefore` garde ce qu'Annuler rendra d'une
-	 * intervention à faire que la récolte va terminer, `NULL` quand il n'y a rien à rendre : sa planification,
-	 * et sa récolte et son unité, que la première récolte pose sur une intervention qui n'en avait pas.
+	 * pour une intervention neuve, l'écriture sinon.
 	 *
 	 * Le temps se construit et se contrôle dans l'ordre de `HarvestWeekLib::writeEntry()` : la personne,
 	 * puis la journée de 24 heures, avant l'intervention.
@@ -1427,12 +1425,6 @@ class HarvestIntentionLib extends IntentionLib {
 			$eTask->validate('canWrite', 'acceptWrite');
 		}
 
-		// Relevé avant `prepareHarvestForWeek()`, qui pose déjà sur l'élément la récolte et l'unité à écrire. Un retrait
-		// ne termine rien (`writePreparedHarvestForWeek()`) : Annuler n'aurait rien à rendre.
-		$reading['taskBefore'] = ($eTask->exists() and $eTask['status'] === \series\Task::TODO and ($confirmation['quantity'] === NULL or $confirmation['quantity'] > 0.0)) ?
-			$eTask->extracts(['status', 'plannedWeek', 'plannedDate', 'harvest', 'harvestUnit']) :
-			NULL;
-
 		// Un temps seul n'a pas de quantité : la chaîne vide est celle que Consigner poste, et `build()` la lit 0.
 		// Des caisses se postent comme Consigner les poste, en nombre de caisses avec le poids lu, dit ou de l'espèce :
 		// `prepareHarvestForWeek()` les convertit et refuse une intervention qui ne se compte pas en kilos.
@@ -1448,12 +1440,19 @@ class HarvestIntentionLib extends IntentionLib {
 	}
 
 	/**
-	 * `taskLeft` est l'état où l'écriture laisse l'intervention, relu dans la transaction : Annuler ne la
-	 * remet à faire que si elle n'en a pas bougé.
+	 * `taskBefore` garde ce qu'Annuler rendra d'une intervention à faire que la récolte va terminer, `NULL` quand il n'y a
+	 * rien à rendre : sa planification, et sa récolte et son unité, que la première récolte pose sur une intervention qui
+	 * n'en avait pas. `taskLeft` est l'état où l'écriture la laisse : Annuler ne la remet à faire que si elle n'en a pas
+	 * bougé. Les deux se lisent dans la transaction, sous la file des récoltes (`lockHarvests()`) : une saisie arrivée entre
+	 * les deux serait sinon dans le second sans être dans le premier, et Annuler l'effacerait.
 	 */
 	public static function write(\structure\Structure $eStructure, array &$reading): void {
 
 		$confirmation = $reading['confirmation'];
+
+		\series\TaskLib::lockHarvests($eStructure);
+
+		$reading['taskBefore'] = self::getTaskBefore($confirmation);
 
 		\series\TaskLib::writePreparedHarvestForWeek($reading['harvest']);
 
@@ -1462,7 +1461,7 @@ class HarvestIntentionLib extends IntentionLib {
 		$eTask = $reading['harvest']['eTaskWritten'];
 
 		$reading['taskLeft'] = \series\Task::model()
-			->select(['status', 'plannedDate', 'doneWeek', 'harvest'])
+			->select(['status', 'plannedDate', 'doneWeek', 'harvest' => new \Sql('ROUND(harvest, '.\series\TaskLib::HARVEST_PRECISION.')', 'float')])
 			->whereId($eTask['id'])
 			->get()
 			->extracts(['status', 'plannedDate', 'doneWeek', 'harvest']);
@@ -1481,6 +1480,36 @@ class HarvestIntentionLib extends IntentionLib {
 		}
 
 		$reading['confirmation']['eTask'] = $eTask;
+
+	}
+
+	/**
+	 * Un retrait ne termine rien (`writePreparedHarvestForWeek()`) : Annuler n'aurait rien à rendre. La récolte se relit au
+	 * centième, qu'une lecture simple rendrait à six chiffres, et Annuler la réécrit.
+	 */
+	private static function getTaskBefore(array $confirmation): ?array {
+
+		if(
+			$confirmation['eTask']->exists() === FALSE or
+			($confirmation['quantity'] !== NULL and $confirmation['quantity'] <= 0.0)
+		) {
+			return NULL;
+		}
+
+		$eTask = new \series\Task(['id' => $confirmation['eTask']['id']]);
+
+		if(
+			\series\Task::model()->reloadForUpdate($eTask, ['status', 'plannedWeek', 'plannedDate', 'harvest', 'harvestUnit']) === FALSE or
+			$eTask['status'] !== \series\Task::TODO
+		) {
+			return NULL;
+		}
+
+		if($eTask['harvest'] !== NULL) {
+			$eTask['harvest'] = \series\TaskLib::getHarvestsExact(new \Collection([$eTask]), lock: TRUE)[$eTask['id']];
+		}
+
+		return $eTask->extracts(['status', 'plannedWeek', 'plannedDate', 'harvest', 'harvestUnit']);
 
 	}
 
@@ -1543,7 +1572,8 @@ class HarvestIntentionLib extends IntentionLib {
 	 * La récolte qu'une saisie a écrite et que son auteur peut encore annuler : le jeton désigne un ticket
 	 * vivant, qui porte l'utilisateur connecté, et la ligne est une récolte de la structure, écrite par lui :
 	 * un ajout, ou un retrait, dont la ligne est négative. Le ticket est porté par la récolte rendue
-	 * (`ticket`), avec sa clé (`key`). Une seconde annulation ne la trouve plus.
+	 * (`ticket`), avec sa clé (`key`). Une seconde annulation ne la trouve plus. `quantity` se lit par un calcul en SQL :
+	 * MySQL rend un `float32` à six chiffres, et retirer 10 000,2 pour 10 000,25 laisserait un reste.
 	 */
 	public static function getCancellable(\structure\Structure $eStructure, string $ticket): \series\Harvest {
 
@@ -1561,7 +1591,7 @@ class HarvestIntentionLib extends IntentionLib {
 		}
 
 		$eHarvest = \series\Harvest::model()
-			->select(\series\Harvest::getSelection())
+			->select(\series\Harvest::getSelection() + ['quantity' => new \Sql('ROUND(quantity, '.\series\TaskLib::HARVEST_PRECISION.')', 'float')])
 			->whereId($value['harvest'])
 			->whereStructure($eStructure)
 			->whereCreatedBy($eUserOnline)
@@ -1619,13 +1649,13 @@ class HarvestIntentionLib extends IntentionLib {
 
 		\series\TaskLib::fillHarvestDates($cTask);
 
-		$quantity = (float)$eHarvest['quantity'];
+		$quantity = $eHarvest['quantity'];
 
 		if(round(($eTask['harvestDates'][$eHarvest['date']] ?? 0.0) - $quantity, 2) < 0) {
 			\series\Task::fail('harvestDates.negative');
 		}
 
-		if(round(($eTask['harvest'] ?? 0.0) - $quantity, 2) < 0) {
+		if(round(\series\TaskLib::getHarvestsExact($cTask)[$eTask['id']] - $quantity, 2) < 0) {
 			\series\Task::fail('harvestMore.negative');
 		}
 
@@ -1669,6 +1699,7 @@ class HarvestIntentionLib extends IntentionLib {
 			'minutes' => $ticket['minutes'],
 			'time' => $time,
 			'created' => ($ticket['created'] and CancelLib::isCreatedBy($eTask, $eHarvest['createdBy'], [$eHarvest['date'] => $time], $ticket['taskTouched'], $eHarvest)),
+			'taskTouched' => $ticket['taskTouched'],
 			'taskBefore' => $ticket['taskBefore'],
 			'taskLeft' => $ticket['taskLeft'],
 			'eProduct' => $eProduct,
@@ -1687,11 +1718,18 @@ class HarvestIntentionLib extends IntentionLib {
 		// Le poids d'une caisse que la phrase a dit reste : c'est un fait sur les caisses, que la pesée annulée ne dément pas.
 		$eTask = $cancellation['eTask'];
 
+		\series\TaskLib::lockHarvests($eTask['structure']);
+
+		$created = (
+			$cancellation['created'] and
+			CancelLib::isCreatedBy($eTask, $cancellation['eUser'], [$cancellation['date'] => $cancellation['time']], $cancellation['taskTouched'], $cancellation['eHarvest'], lock: TRUE)
+		);
+
 		if(\series\TaskLib::deleteHarvest($eTask, $cancellation['eHarvest']) === FALSE) {
 			return FALSE;
 		}
 
-		if($cancellation['created']) {
+		if($created) {
 
 			\series\TaskLib::delete($eTask);
 
@@ -1701,11 +1739,11 @@ class HarvestIntentionLib extends IntentionLib {
 
 		}
 
-		if($cancellation['created'] === FALSE and $cancellation['taskBefore'] !== NULL) {
+		if($created === FALSE and $cancellation['taskBefore'] !== NULL) {
 
 			// La récolte vient de partir : l'état laissé se compare sans elle.
 			$taskLeft = $cancellation['taskLeft'];
-			$taskLeft['harvest'] = round($taskLeft['harvest'] - (float)$cancellation['eHarvest']['quantity'], 2);
+			$taskLeft['harvest'] = round($taskLeft['harvest'] - $cancellation['eHarvest']['quantity'], 2);
 
 			\series\TaskLib::updateTodoIfLeft(
 				$eTask->merge($cancellation['taskBefore']),

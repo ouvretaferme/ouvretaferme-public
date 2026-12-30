@@ -338,8 +338,7 @@ class MarketDeviceLogoutTest extends MarketDeviceNodeFixtureTest {
 	 * L'écouteur des soumissions voit passer tous les formulaires de la page. Un formulaire qui porte un champ nommé
 	 * `action`, comme celui de /planning/taskWeek:create, ne lève pas et n'est pas retenu ; un formulaire sans attribut
 	 * action non plus. Celui de « Me déconnecter » l'est toujours, que sa cible soit une URL complète ou un chemin, et
-	 * aussi depuis le domaine d'une boutique, d'où la déconnexion se poste sur le domaine principal : l'origine de la
-	 * cible ne se compare pas.
+	 * l'origine de la cible ne se compare pas.
 	 */
 	public function testInterceptsOnlyTheLogoutForm(): void {
 

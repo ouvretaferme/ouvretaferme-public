@@ -64,16 +64,9 @@ class CliUncaughtExceptionTest extends \Test {
 			.'new \ReflectionMethod("Route", "handleErrors")->invoke(new \ReflectionClass("CliRoute")->newInstanceWithoutConstructor());'
 			.$body;
 
-		// Le tableau s'écrit en littéral pour que ShellCommandSentinel y lise la forme sans shell.
-		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, '-r', $code], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+		$result = $this->runProgram([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, '-r', $code], getenv());
 
-		$output = stream_get_contents($pipes[1]);
-		stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-
-		return [proc_close($process), $output];
+		return [$result['code'], $result['output']];
 
 	}
 

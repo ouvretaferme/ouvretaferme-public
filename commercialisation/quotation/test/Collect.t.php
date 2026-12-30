@@ -98,6 +98,22 @@ class CollectTest extends \Test {
 		return \Clock::date();
 	}
 
+	/**
+	 * Le gel de la nuit, joué sous la transaction de la méthode. `CollectLib::freeze()` reprend toutes
+	 * les collectes finies de la dev et non celles du décor seules ; une qui lève fait `rollBack()`,
+	 * qui vide toute la pile, celle de `setUp()` comprise, et ce que la méthode écrit ensuite reste en
+	 * base sans aucune erreur. La méthode s'arrête donc là, en échec.
+	 */
+	private function freezeInTransaction(): void {
+
+		CollectLib::freeze();
+
+		if($this->assertTrue(Collect::model()->inTransaction(), 'le gel a refermé la transaction du test : une collecte réelle de la dev a levé et son rollBack() a vidé la pile (voir devError)') === FALSE) {
+			throw new \Exception('méthode arrêtée après le gel, ses écritures suivantes partiraient en base hors transaction');
+		}
+
+	}
+
 	private function yesterday(): string {
 		return date('Y-m-d', \Clock::shift('-1 day'));
 	}
@@ -160,6 +176,21 @@ class CollectTest extends \Test {
 		SuggestionLib::create($eSuggestion);
 
 		return $eSuggestion;
+
+	}
+
+	/** Un prix que la ferme donne ce jour parmi les cotations du réseau, sans lequel sa confirmation n'est pas une réponse. */
+	private function seedPriceStructure(\structure\Structure $eStructure): void {
+
+		// Sans build() : il jugerait un prix saisi, que le test fixe à une valeur valide
+		SuggestionLib::create(new Suggestion([
+			'structure' => $eStructure,
+			'quotation' => $this->createQuotationBase('zzTest prix de ferme '.uniqid(), range(1, 12), Sector::VEGETABLE),
+			'type' => Suggestion::PRIVATE,
+			'price' => 3.0,
+			'startsAt' => $this->today(),
+			'endsAt' => SuggestionLib::getValidUntil(),
+		]));
 
 	}
 
@@ -666,6 +697,37 @@ class CollectTest extends \Test {
 	}
 
 	/**
+	 * Une collecte garde les filières qu'elle nomme, même celle que le réseau désactive ensuite. Une
+	 * collecte sur toutes les filières suit au contraire celles que le réseau garde actives.
+	 */
+	public function testTheGridDropsTheDisabledSectorsUnlessTheCollectNamesThem(): void {
+
+		$eStructureCommunity = $this->getStructureCommunity();
+
+		$getSectors = fn(Collect $eCollect): array => array_values(array_unique(ResponseLib::getQuotations($eStructureCommunity, new Response(), $eCollect)->getColumnCollection('sector')->getIds()));
+
+		$eCollectAll = $this->getCollect($this->tomorrow());
+		$eCollectAll['cSector'] = new \Collection();
+
+		$sectors = $getSectors($eCollectAll);
+
+		if($this->assertDecorPresent(count($sectors) >= 2, 'le catalogue du jour porte au moins deux filières') === FALSE) {
+			return;
+		}
+
+		$eSectorDisabled = SectorLib::getByCommunity($eStructureCommunity)[$sectors[0]];
+
+		$eCollectNamed = $this->getCollect($this->tomorrow());
+		$eCollectNamed['cSector'] = new \Collection([$eSectorDisabled['id'] => $eSectorDisabled]);
+
+		SectorLib::disable($eStructureCommunity, $eSectorDisabled);
+
+		$this->assertEquals(array_slice($sectors, 1), $getSectors($eCollectAll), 'la collecte sur toutes les filières ne demande plus la filière désactivée, et garde les autres');
+		$this->assertEquals([$eSectorDisabled['id']], $getSectors($eCollectNamed), 'celle qui la nomme la demande encore');
+
+	}
+
+	/**
 	 * Aucune ligne de filière vaut toutes les filières : décocher la liste entière donnerait donc
 	 * le périmètre le plus large, l'inverse exact du geste. Le refus est le seul moyen de
 	 * distinguer les deux, un encodage ne pouvant pas porter trois états avec deux formes.
@@ -814,6 +876,20 @@ class CollectTest extends \Test {
 		$this->assertTrue($eCollect->notEmpty(), 'et elle rend bien une collecte');
 		$this->assertEquals([], $eCollect['departments'], 'qui ne restreint rien par département');
 		$this->assertEquals(0, CollectSection::model()->whereCollect($eCollect)->count(), 'ni par sous-groupe');
+
+	}
+
+	/**
+	 * Le périmètre d'intervention se renseigne dans un autre onglet : suivi dans le même, le lien ferait perdre la
+	 * collecte déjà remplie.
+	 */
+	public function testPerimeterLinkKeepsTheForm(): void {
+
+		$found = preg_match('/<a href="[^"]*#community-departments"[^>]*>/', $this->renderCreate(new \Collection(), []), $matches);
+
+		if($this->assertEquals(1, $found, 'sans département, le panneau mène au périmètre d\'intervention')) {
+			$this->assertTrue(str_contains($matches[0], ' target="_blank"'), 'dans un autre onglet, lu : '.$matches[0]);
+		}
 
 	}
 
@@ -1248,7 +1324,8 @@ class CollectTest extends \Test {
 
 		// Les portes de la tête lisent ce que la page pose sur la collecte.
 		$eCollect['remindable'] = 0;
-		$eCollect['counts'] = ['requests' => 0];
+		ResponseLib::fillMissing($eStructureCommunity, $eCollect);
+		$eCollect['counts'] = ['requests' => 0, 'answered' => 0, 'pending' => 0];
 
 		$h = new CollectUi()->getPageTitle($eStructureCommunity, $eCollect);
 
@@ -1330,6 +1407,149 @@ class CollectTest extends \Test {
 	}
 
 	/**
+	 * Une relance ou une demande en cours tient le verrou des envois de sa collecte : la relance qui
+	 * suit est refusée sans écrire, plutôt que de lire comme relançables les adresses que l'autre envoi
+	 * est en train d'écrire. La clé est celle d'une collecte du test, qu'il retire lui-même.
+	 */
+	public function testRemindLocked(): void {
+
+		$this->seedResponse('verrou');
+
+		$eCollect = $this->openRequested();
+
+		$countReminders = fn() => CommunityMail::model()
+			->whereCollect($eCollect)
+			->whereType(CommunityMail::REMINDER)
+			->count();
+
+		$lock = 'quotation-request-'.$eCollect['id'];
+
+		\Cache::redis()->add($lock, 1, 60);
+
+		try {
+			$this->assertEquals('CommunityMail::sendLocked', $this->getRefusal(fn() => CommunityLib::remindQuotation($this->getStructureCommunity(), $eCollect)), 'un envoi en cours refuse la relance');
+			$this->assertEquals(0, $countReminders(), 'sans rien écrire');
+		} finally {
+			\Cache::redis()->delete($lock);
+		}
+
+		$this->assertEquals(1, CommunityLib::remindQuotation($this->getStructureCommunity(), $eCollect), 'le verrou rendu, la relance part');
+		$this->assertEquals(0, CommunityLib::remindQuotation($this->getStructureCommunity(), $eCollect), 'et la suivante ne relance plus personne');
+		$this->assertEquals(1, $countReminders(), 'une seule ligne de relance');
+		$this->assertFalse(\Cache::redis()->get($lock), 'le verrou est rendu');
+
+	}
+
+	/**
+	 * La relance juge la collecte relue sous le verrou : celle que la page a lue ouverte a pu être
+	 * terminée depuis. La clôture s'écrit par le modèle, sans toucher l'élément de la page.
+	 */
+	public function testRemindRereadsTheCollect(): void {
+
+		$this->seedResponse('terminee');
+
+		$eCollect = $this->openRequested();
+
+		// `closedAt` n'est dans aucune liste de `build()` : `CollectLib::close()` l'écrirait aussi sur
+		// l'élément de la page, que le test veut garder périmé.
+		Collect::model()->update(new Collect(['id' => $eCollect['id']]), ['closedAt' => \Clock::datetime()]);
+
+		$this->assertTrue($eCollect->acceptRemind(), 'la page croit la collecte relançable');
+		$this->assertEquals('Collect::remindClosed', $this->getRefusal(fn() => CommunityLib::remindQuotation($this->getStructureCommunity(), $eCollect)), 'la collecte relue sous le verrou est terminée');
+		$this->assertEquals(0, CommunityMail::model()->whereCollect($eCollect)->count(), 'et aucune relance ne part');
+
+	}
+
+	/**
+	 * La clôture prend la clé de la demande et de la relance : pendant un envoi, elle est refusée sans
+	 * rien écrire, et une fois passée, la relance qui suit, lue ouverte par sa page, la trouve sous la
+	 * clé et ne part pas.
+	 */
+	public function testCloseSharesTheRemindLock(): void {
+
+		$this->seedResponse('cloture');
+
+		$eCollect = $this->openRequested();
+
+		$lock = 'quotation-request-'.$eCollect['id'];
+
+		\Cache::redis()->add($lock, 1, 60);
+
+		try {
+			$this->assertEquals('Collect::closeLocked', $this->getRefusal(fn() => CollectLib::close(new Collect(['id' => $eCollect['id']]))), 'une relance en cours refuse la clôture');
+			$this->assertEquals(NULL, CollectLib::getByCommunity($this->getStructureCommunity())[$eCollect['id']]['closedAt'], 'sans terminer la collecte');
+		} finally {
+			\Cache::redis()->delete($lock);
+		}
+
+		CollectLib::close(new Collect(['id' => $eCollect['id']]));
+
+		$this->assertTrue(CollectLib::getByCommunity($this->getStructureCommunity())[$eCollect['id']]['closedAt'] !== NULL, 'le verrou rendu, la collecte se termine');
+		$this->assertTrue($eCollect->acceptRemind(), 'la page de la relance l\'a lue ouverte');
+		$this->assertEquals('Collect::remindClosed', $this->getRefusal(fn() => CommunityLib::remindQuotation($this->getStructureCommunity(), $eCollect)), 'la relance la relit terminée sous la clé');
+		$this->assertEquals(0, CommunityMail::model()->whereCollect($eCollect)->whereType(CommunityMail::REMINDER)->count(), 'et ne part pas');
+		$this->assertFalse(\Cache::redis()->get($lock), 'le verrou est rendu');
+
+	}
+
+	/**
+	 * La demande prend la clé de la relance : une relance en cours la refuse, sans poser `requestedAt`
+	 * ni écrire, et la relance qui suivrait une demande trouve ses lignes écrites.
+	 */
+	public function testRequestSharesTheRemindLock(): void {
+
+		$this->seedResponse('demande');
+
+		$this->assertTrue($this->open($this->tomorrow())->ok(), 'une collecte s\'ouvre');
+
+		$eCollect = CollectLib::getOpens(CollectLib::getByCommunity($this->getStructureCommunity()))->first();
+
+		$lock = 'quotation-request-'.$eCollect['id'];
+
+		\Cache::redis()->add($lock, 1, 60);
+
+		try {
+			$this->assertEquals('CommunityMail::sendLocked', $this->getRefusal(fn() => CollectLib::request($this->getStructureCommunity(), $eCollect)), 'une relance en cours refuse la demande');
+			$this->assertEquals(NULL, CollectLib::getByCommunity($this->getStructureCommunity())[$eCollect['id']]['requestedAt'], 'sans la marquer');
+			$this->assertEquals(0, CommunityMail::model()->whereCollect($eCollect)->count(), 'ni écrire');
+		} finally {
+			\Cache::redis()->delete($lock);
+		}
+
+		$this->assertEquals(1, CollectLib::request($this->getStructureCommunity(), $eCollect), 'le verrou rendu, la demande part');
+		$this->assertEquals(0, CommunityLib::remindQuotation($this->getStructureCommunity(), $eCollect), 'et la relance qui suit ne réécrit pas à la ferme demandée');
+		$this->assertFalse(\Cache::redis()->get($lock), 'le verrou est rendu');
+
+	}
+
+	/** Une collecte ouverte et demandée, relue comme la page la lit. */
+	private function openRequested(): Collect {
+
+		$this->assertTrue($this->open($this->tomorrow())->ok(), 'une collecte s\'ouvre');
+
+		$eCollect = CollectLib::getOpens(CollectLib::getByCommunity($this->getStructureCommunity()))->first();
+
+		// La demande se pose sur la ligne et non par `request()`, qui écrirait une demande comptée
+		// dans le délai des relances : seule la date compte ici.
+		Collect::model()->update($eCollect, ['requestedAt' => \Clock::datetime()]);
+
+		return CollectLib::getByCommunity($this->getStructureCommunity())[$eCollect['id']];
+
+	}
+
+	/** Le nom du refus que lève `$call`, ou NULL s'il passe. */
+	private function getRefusal(\Closure $call): ?string {
+
+		try {
+			$call();
+			return NULL;
+		} catch(\FailAction $action) {
+			return new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action)->format()[0][0];
+		}
+
+	}
+
+	/**
 	 * La roue d'une ligne de la liste ne porte « Relancer les fermes » que si la collecte a
 	 * quelqu'un à relancer, et le nombre qu'elle annonce est celui de son périmètre : deux
 	 * collectes ouvertes sur le même réseau n'annoncent donc pas le même.
@@ -1367,7 +1587,8 @@ class CollectTest extends \Test {
 	}
 
 	/**
-	 * Une ferme a répondu par une ligne `Submission` dans la fenêtre, quel que soit l'écrivain.
+	 * Une ferme a répondu par une ligne `Submission` dans la fenêtre, quel que soit l'écrivain, dès qu'elle a un prix dans la
+	 * collecte. Sans prix, sa confirmation n'y répond pas (décidé le 2026-12-24).
 	 */
 	public function testStructureAnswersByAnySubmission(): void {
 
@@ -1375,8 +1596,14 @@ class CollectTest extends \Test {
 		$eStructureTracking = $this->getStructureProducer(2);
 		$eStructureTunnel = $this->getStructureProducer(3);
 		$eStructureSilent = $this->getStructureProducer(4, 3);
+		$eStructureEmpty = $this->getStructureProducer(9);
+
+		foreach([$eStructureForm, $eStructureTracking, $eStructureTunnel, $eStructureSilent] as $eStructure) {
+			$this->seedPriceStructure($eStructure);
+		}
 
 		SubmissionLib::confirm($eStructureForm, new \Collection());
+		SubmissionLib::confirm($eStructureEmpty, new \Collection());
 		SubmissionLib::confirmQuotation($eStructureTracking, new Quotation(['id' => self::QUOTATION]));
 		SubmissionLib::contribute($eStructureTunnel, new \Collection([
 			self::QUOTATION => new Quotation(['id' => self::QUOTATION, 'prices' => 2]),
@@ -1387,18 +1614,19 @@ class CollectTest extends \Test {
 			$eStructureTracking['id'] => $eStructureTracking,
 			$eStructureTunnel['id'] => $eStructureTunnel,
 			$eStructureSilent['id'] => $eStructureSilent,
+			$eStructureEmpty['id'] => $eStructureEmpty,
 		]);
 
 		CollectLib::addAnswers($this->getCollect($this->tomorrow(), $this->yesterday()), $cStructure, new \Collection());
 
 		$this->assertEquals(
-			[TRUE, TRUE, TRUE, FALSE],
+			[TRUE, TRUE, TRUE, FALSE, FALSE],
 			array_values($cStructure->getColumn('answered')),
-			'formulaire, suivi et tunnel ont répondu ; la ferme qui a des prix sans avoir rien confirmé dans la fenêtre non'
+			'formulaire, suivi et tunnel ont répondu ; ni la ferme qui a des prix sans avoir rien confirmé dans la fenêtre, ni celle qui a confirmé sans prix'
 		);
 
 		$this->assertEquals($this->today(), $eStructureTunnel['answeredAt'], 'la date de réponse est celle de la confirmation');
-		$this->assertEquals(0, $eStructureForm['pricesCollect'], 'une ferme qui a confirmé sans prix sur les cotations du réseau a répondu, avec zéro prix saisi');
+		$this->assertEquals(NULL, $eStructureEmpty['answeredAt'], 'une confirmation sans prix n\'a pas de date de réponse');
 
 		$eSubmission = Submission::model()
 			->select(['quotation', 'quotations', 'prices', 'confirmedBy'])
@@ -1415,6 +1643,7 @@ class CollectTest extends \Test {
 	public function testStructureWindowBounds(): void {
 
 		$eStructure = $this->getStructureProducer(5);
+		$this->seedPriceStructure($eStructure);
 
 		SubmissionLib::confirmQuotation($eStructure, new Quotation(['id' => self::QUOTATION]));
 
@@ -1443,6 +1672,7 @@ class CollectTest extends \Test {
 	public function testAStructureCountsInEveryCollectThatCoversIt(): void {
 
 		$eStructure = $this->getStructureProducer(8);
+		$this->seedPriceStructure($eStructure);
 
 		SubmissionLib::confirmQuotation($eStructure, new Quotation(['id' => self::QUOTATION]));
 
@@ -1570,7 +1800,7 @@ class CollectTest extends \Test {
 
 		$this->seedReferenceWritten($eCollectRead->getValuationDate(), $eResponse);
 
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 		$this->assertEquals(
 			['answered' => 1, 'total' => 2],
@@ -1603,7 +1833,7 @@ class CollectTest extends \Test {
 
 		$this->seedReferenceWritten($eCollectClosed->getValuationDate(), $eResponse);
 
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 		$read = fn(Collect $eCollect) => Collect::model()->select(['answered', 'total'])->whereId($eCollect['id'])->get()->extracts(['answered', 'total']);
 		$readZone = fn(Collect $eCollect) => Collect::model()->select(['pricesByZone'])->whereId($eCollect['id'])->get()['pricesByZone'];
@@ -1618,7 +1848,7 @@ class CollectTest extends \Test {
 
 		CollectResponseLib::answer($eCollectClosed, $eResponseAfter);
 
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 		$this->assertEquals(['answered' => 1, 'total' => 3], $read($eCollectClosed), 'un second passage ne réécrit pas les chiffres, malgré une réponse de plus');
 		$this->assertEquals(['answered' => NULL, 'total' => NULL], $read($eCollectOpen), 'la collecte ouverte n\'est pas gelée');
@@ -1696,7 +1926,7 @@ class CollectTest extends \Test {
 		$cCollectOpen = CollectLib::getOpens($cCollect);
 		$cCollectClosed = CollectLib::getCloseds($cCollect);
 
-		return new CommunityUi()->getMembers($eStructureCommunity, $cCollectOpen, $cCollectClosed);
+		return new CommunityUi()->getMembers($eStructureCommunity, $cCollectOpen, $cCollectClosed, SectorLib::getByCommunity($eStructureCommunity)->notEmpty());
 
 	}
 
@@ -1732,34 +1962,31 @@ class CollectTest extends \Test {
 
 		$eCollect['report'] = CommunityLib::getReport($eStructureCommunity, $eCollect);
 		$eCollect['excludeTargets'] = CommunityLib::fillExcludeTargets($eCollect, $cMember, $cResponse, $cInvitationPending);
-		$eCollect['selectAnswers'] = CommunityLib::fillSelectAnswers($cMember, $cResponse, $cInvitationPending);
+		$eCollect['respondents'] = CommunityLib::getRespondentGroups($cMember, $cResponse, $cInvitationPending);
 		CollectLib::fillPublished($eCollect);
 		$eCollect['settings'] = CollectLib::getSettings($eCollect, \structure\CommunityLib::getByStructure($eStructureCommunity));
 		$eCollect['aggregated'] = Reference::model()->exists();
 		$eCollect['circuits'] = PdfLib::getCollectCircuits($cQuotation);
 		$eCollect['cQuotationPublished'] = PdfLib::getPublished($cQuotation, NULL);
 
+		if($eCollect->isOpen()) {
+			ResponseLib::fillMissing($eStructureCommunity, $eCollect);
+		}
+
 		return [$cMember, $cResponse, $cInvitationPending];
 
 	}
 
 	/**
-	 * La page d'une collecte : `getPage()` ne reçoit que les trois populations.
+	 * La page d'une collecte : `getPage()` lit tout sur elle, ses fermes rangées par groupe comprises.
 	 */
 	private function renderCollectPage(Collect $eCollect): string {
 
 		$eStructureCommunity = $this->getStructureCommunity();
 
-		[$cMember, $cResponse, $cInvitationPending] = $this->prepareCollectPage($eCollect);
+		$this->prepareCollectPage($eCollect);
 
-		return new CollectUi()->getPage(
-			$eStructureCommunity,
-			\structure\CommunityLib::getByStructure($eStructureCommunity),
-			$eCollect,
-			$cMember,
-			$cResponse,
-			$cInvitationPending
-		);
+		return new CollectUi()->getPage($eStructureCommunity, \structure\CommunityLib::getByStructure($eStructureCommunity), $eCollect);
 
 	}
 
@@ -1828,7 +2055,7 @@ class CollectTest extends \Test {
 		$this->assertTrue(str_contains($h, '<a href="'.encode(ResponseUi::urlCollect(\structure\CommunityLib::getByStructure($this->getStructureCommunity()), $eCollectOpen)).'" id="quotation-collect-address-'.$eCollectOpen['id'].'">'), 'l\'adresse affichée est un lien vers elle-même');
 		$this->assertFalse(str_contains($h, 'quotation-community-link'), 'et jamais le lien du réseau, qui ne dit pas à quelle collecte répondre');
 
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 		$h = $this->renderCollectPage($eCollectClosed);
 
@@ -1857,12 +2084,7 @@ class CollectTest extends \Test {
 
 	}
 
-	/**
-	 * La vue de la collecte, chargée comme `ViewAction::run()` la charge, par `require_once`.
-	 */
 	private function renderCollectView(Collect $eCollect): string {
-
-		require_once __DIR__.'/../view/community.v.php';
 
 		$eStructureCommunity = $this->getStructureCommunity();
 
@@ -1879,7 +2101,7 @@ class CollectTest extends \Test {
 		$data->cResponse = $cResponse;
 		$data->cInvitationPending = $cInvitationPending;
 
-		$view = \View::get('/groupe/{id}/releves-de-prix/collecte/{collect}', new \ViewAction());
+		$view = $this->getView('quotation/community', '/groupe/{id}/releves-de-prix/collecte/{collect}');
 		$template = new \ReflectionClass(\CommunityTemplate::class)->newInstanceWithoutConstructor();
 
 		ob_start();
@@ -1965,13 +2187,13 @@ class CollectTest extends \Test {
 
 		// La fiche qui ouvre la page lit le décompte que la page pose sur la collecte.
 		$eCollectOpen['counts'] = ['answered' => 0, 'automatic' => 0, 'total' => 2, 'requests' => 0];
-		$hAwaited = new CollectUi()->getFactsRecord($eStructureCommunity, $eCollectOpen, TRUE);
+		$hAwaited = new CollectUi()->getFactsRecord($eCollectOpen, TRUE);
 
 		$eCollectOpen['counts'] = ['answered' => 0, 'automatic' => 0, 'total' => 0, 'requests' => 0];
 
 		$this->assertDiffer(
 			$hAwaited,
-			new CollectUi()->getFactsRecord($eStructureCommunity, $eCollectOpen, TRUE),
+			new CollectUi()->getFactsRecord($eCollectOpen, TRUE),
 			'la fiche ne porte son décompte que lorsqu\'une ferme est attendue'
 		);
 
@@ -2044,7 +2266,8 @@ class CollectTest extends \Test {
 
 		$eCollect = $cCollectOpen->first();
 		$eCollect['remindable'] = 0;
-		$eCollect['counts'] = ['requests' => 1];
+		$eCollect['counts'] = ['requests' => 1, 'answered' => 0, 'pending' => 1];
+		ResponseLib::fillMissing($eStructureCommunity, $eCollect);
 
 		$h = implode('', new CollectUi()->getPageDoors($eStructureCommunity, $eCollect));
 
@@ -2053,7 +2276,7 @@ class CollectTest extends \Test {
 		$this->assertTrue(str_contains($h, 'community:closeCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'"'), 'terminer est à côté de la demande');
 
 		// Décidé le 14/10/2026 : « pas d'envoi de mail si pas de ferme ».
-		$eCollect['counts'] = ['requests' => 0];
+		$eCollect['counts'] = ['requests' => 0, 'answered' => 0, 'pending' => 0];
 
 		$h = implode('', new CollectUi()->getPageDoors($eStructureCommunity, $eCollect));
 
@@ -2071,12 +2294,27 @@ class CollectTest extends \Test {
 
 		$eCollect = $cCollectOpen->first();
 		$eCollect['remindable'] = 3;
-		$eCollect['counts'] = ['requests' => 1];
+		$eCollect['counts'] = ['requests' => 1, 'answered' => 1, 'pending' => 5];
+		ResponseLib::fillMissing($eStructureCommunity, $eCollect);
 
-		$h = implode('', new CollectUi()->getPageDoors($eStructureCommunity, $eCollect));
+		[$create, $tools, $items] = new CollectUi()->getPageDoors($eStructureCommunity, $eCollect);
 
-		$this->assertFalse(str_contains($h, 'community:requestCollect'), 'après l\'envoi : la demande n\'est plus une porte');
-		$this->assertTrue(str_contains($h, 'community:remindCollect'), 'la relance en devient une');
+		$this->assertFalse(str_contains($create.$tools.$items, 'community:requestCollect'), 'après l\'envoi : la demande n\'est plus une porte');
+		$this->assertTrue(str_contains($create, 'community:remindCollect'), 'tant qu\'une ferme est à relancer, relancer est le bouton principal');
+		$this->assertEquals([TRUE, TRUE], [str_contains($tools, 'community:closeCollect'), str_contains($items, 'community:closeCollect')], 'et terminer est à côté, et dans la roue au téléphone');
+
+		// Relancées avant-hier : des fermes n'ont pas répondu, et aucun e-mail ne partirait
+		$eCollect['remindable'] = 0;
+
+		[$create, $tools] = new CollectUi()->getPageDoors($eStructureCommunity, $eCollect);
+
+		$this->assertEquals(['', TRUE], [$create, str_contains($tools, 'community:closeCollect')], 'sans ferme à relancer ni réponse complète, aucun bouton principal');
+
+		$eCollect['counts'] = ['requests' => 1, 'answered' => 6, 'pending' => 0];
+
+		[$create, $tools, $items] = new CollectUi()->getPageDoors($eStructureCommunity, $eCollect);
+
+		$this->assertEquals([TRUE, '', ''], [str_contains($create, 'community:closeCollect'), $tools, $items], 'toutes ont répondu : terminer devient le bouton principal, une seule fois');
 
 	}
 
@@ -2129,7 +2367,7 @@ class CollectTest extends \Test {
 			$eStructure->conf(\structure\Feature::class)['hasQuotation'] = $hasQuotation;
 
 			// Chaque rendu tire ses identifiants de champ : ils sont neutralisés pour comparer deux rendus.
-			return preg_replace('/field-[0-9a-f]{13}/', 'field-X', new SuggestionUi()->getForm($eStructure, $cQuotation, clone $eConfiguration));
+			return preg_replace('/field-[0-9a-f]{13}/', 'field-X', new SuggestionUi()->getForm($eStructure, $cQuotation, new \Collection(), clone $eConfiguration));
 
 		};
 

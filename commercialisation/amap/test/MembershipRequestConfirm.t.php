@@ -1,6 +1,8 @@
 <?php
 namespace amap;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * La confirmation d'adresse d'une demande d'adhésion, et l'entrée dans l'AMAP qui la suit.
  *
@@ -11,16 +13,18 @@ namespace amap;
  * 2. le lien confirme une fois, se rejoue sans rien changer, et ne confirme plus rien passé le délai
  *    du collectif ni sur un jeton inconnu ;
  * 3. le renvoi part pour la session qui a envoyé la demande et pour elle seule, jamais deux fois dans
- *    la minute, et toujours avec le même lien ; une redemande à une adresse en attente renvoie le lien
+ *    la minute, trois fois au plus dans l'heure par adresse, et toujours avec le même lien ; une redemande à une adresse en attente renvoie le lien
  *    de sa demande et la donne à la session, ou la réécrit quand le lien a expiré ;
  * 4. la purge efface les demandes non confirmées dont le lien a expiré, et seulement elles ;
  * 5. la page qui suit l'envoi est la même qu'un compte existe ou non, propose le renvoi et ne porte
- *    jamais le jeton ;
+ *    jamais le jeton ; la réponse entière, scripts et feuilles compris, ne dit pas qu'un e-mail est
+ *    parti, au formulaire comme au renvoi ;
  * 6. l'accueil du compte qui a fait la demande montre l'attente, puis l'entrée, qui rattache le compte
  *    et mène à l'accueil de l'AMAP ; l'e-mail d'acceptation mène au même endroit, et un autre compte y
  *    apprend avec lequel entrer, sauf le compte que le bureau a invité, renvoyé à son invitation, dont
  *    l'acceptation mène à l'accueil de l'AMAP, à l'écran comme dans le courriel ; le lien d'une demande
- *    tranchée dit l'acceptation ou le refus ;
+ *    tranchée dit l'acceptation ou le refus ; un foyer que le bureau sort avant qu'il soit entré n'est
+ *    plus invité à entrer ;
  * 7. la page de réglages écrit le délai du lien et refuse zéro ;
  * 8. le compte vérifié qui poste sa propre adresse, la casse mise à part, l'a déjà confirmée : sa
  *    demande arrive au bureau sans lien, remplace une demande non confirmée de l'adresse, et ne
@@ -28,12 +32,23 @@ namespace amap;
  *    qui poste une autre adresse et un visiteur passent par le lien, et aucun d'eux ne lit
  *    « transmise » sur une adresse déjà confirmée ;
  * 9. la page qui suit la demande arrivée au bureau, par le lien comme par le compte, sait si l'AMAP
- *    est complète au moment où elle s'affiche, pour y dire l'attente d'une place.
+ *    est complète au moment où elle s'affiche, pour y dire l'attente d'une place ;
+ * 10. le compte vérifié dont la demande attend le bureau retrouve le formulaire sur ses réponses, sans
+ *     pouvoir en changer l'adresse ; un visiteur, un compte non vérifié et un autre compte n'en voient
+ *     rien, ni personne d'une demande non confirmée ou déjà tranchée ;
+ * 11. son nouvel envoi change la même demande, qui garde sa date, sans second avis au bureau, et la
+ *     page dit la modification ; ce que le formulaire ne demande plus garde sa réponse ;
+ * 12. le bureau qui accepte depuis un panneau ouvert avant la modification, une demande ou plusieurs,
+ *     écrit la fiche et l'adhésion sur les réponses que la demande porte alors ; le tarif qu'il a choisi
+ *     au panneau ne cède pas en silence à celui que le foyer a choisi depuis ;
+ * 13. le formulaire rouvert puis envoyé quand le bureau a répondu, ou sans le compte qui l'a ouvert, est
+ *     refusé sans rien écrire.
  *
  * Aucun courriel ne part : `SendLib::send()` rend la main en dev pour une adresse hors de
  * `MailSetting::$devSendOnly`, et les adresses du décor sont en example.org. Un e-mail ne s'y lit
  * donc qu'à ce qu'il laisse sur la demande : le lien de confirmation par `token` et `sentAt`, l'avis
- * au bureau par la demande confirmée qu'il accompagne, écrite une seule fois.
+ * au bureau par la demande confirmée qu'il accompagne, écrite une seule fois. Le point 11 compte les
+ * avis enregistrés : `countNotices()` ouvre l'adresse du bureau et ferme les requêtes HTTP.
  *
  * Décor : `MembershipRequestFixtureTest`, qui ouvre et annule la transaction de chaque méthode.
  *
@@ -41,14 +56,50 @@ namespace amap;
  */
 class MembershipRequestConfirmTest extends MembershipRequestFixtureTest {
 
+	use \mail\RefusedMailFixture;
+
+	/** Les adresses auxquelles un cas renvoie l'e-mail, dont `setUp()` et `tearDown()` effacent le compte. */
+	const EMAILS_RESENT = [
+		self::EMAIL_EMPLOYEE,
+		'zztest.attente@example.org',
+		'zztest.autre-session@example.org',
+		'zztest.basile@example.org',
+		'zztest.camille@example.org',
+		'zztest.confirmee@example.org',
+		'zztest.inconnue@example.org',
+		'zztest.inconnue.avec@example.org',
+		'zztest.inconnue.sans@example.org',
+	];
+
+	public function setUp(): void {
+
+		parent::setUp();
+
+		$this->clearResends();
+
+	}
+
 	public function tearDown(): void {
 
 		\session\SessionLib::delete(MembershipRequestLib::getSessionKey($this->getStructure($this->amap)));
-		\session\SessionLib::delete(MembershipRequestLib::getSessionKeySubmittedAt($this->getStructure($this->amap)));
+		\session\SessionLib::delete(MembershipRequestLib::getSessionKeySentAt($this->getStructure($this->amap)));
+		\session\SessionLib::delete(MembershipRequestLib::getSessionKeyEmail($this->getStructure($this->amap)));
+
+		$this->clearResends();
 
 		\user\ConnectionLib::setOnline($this->getUser(self::USER));
 
 		parent::tearDown();
+
+	}
+
+	/** Les renvois se comptent dans Redis, hors de la transaction : le compte d'une passe retiendrait la suivante. */
+	private function clearResends(): void {
+
+		foreach(self::EMAILS_RESENT as $email) {
+			\user\ThrottleLib::clear('mail-resend', MembershipRequestLib::getResendSubject($email, 'button'));
+			\user\ThrottleLib::clear('mail-resend', MembershipRequestLib::getResendSubject($email, 'form'));
+		}
 
 	}
 
@@ -272,6 +323,217 @@ class MembershipRequestConfirmTest extends MembershipRequestFixtureTest {
 
 	}
 
+	/**
+	 * Trois renvois par heure et par adresse, chacun à une minute du précédent, qu'un e-mail parte ou non.
+	 * Sans plafond, un visiteur qui saisit l'adresse d'un tiers lui en envoie un par minute.
+	 */
+	public function testTheResendsOfAnHourAreCountedTheSameForEveryAddress(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		$emails = [
+			'inconnue' => 'zztest.inconnue@example.org',
+			'en attente' => 'zztest.attente@example.org',
+			'confirmée' => 'zztest.confirmee@example.org'
+		];
+
+		$this->submit($eStructure, ['email' => $emails['en attente']]);
+		$eMembershipRequestConfirmed = $this->submit($eStructure, ['email' => $emails['confirmée']]);
+		$this->confirm($eMembershipRequestConfirmed);
+
+		$at = strtotime($eMembershipRequestConfirmed['sentAt'].' +5 minutes');
+
+		$sent = [\ViewAction::class, NULL];
+		$tooSoon = [\FailAction::class, 'MembershipRequest::resendTooSoon'];
+		$throttled = [\FailAction::class, 'MembershipRequest::resendThrottled'];
+
+		foreach($emails as $case => $email) {
+
+			$this->setClock(date('Y-m-d H:i:s', $at));
+			$this->submit($eStructure, ['email' => $email]);
+
+			$answers = [];
+
+			// Le second renvoi se tente dix secondes après le premier, puis à la minute.
+			foreach([61, 71, 122, 183, 244] as $delay) {
+				$this->setClock(date('Y-m-d H:i:s', $at + $delay));
+				$answers[] = $this->executePage($this->pathResend(), []);
+			}
+
+			$this->assertEquals([$sent, $tooSoon, $sent, $sent, $throttled], $answers, 'les renvois à une adresse '.$case);
+
+			if($case !== 'confirmée') {
+				$this->assertEquals($at + 183, strtotime(MembershipRequestLib::getById($this->getSessionRequest($eStructure))['sentAt']), 'le dernier e-mail part au troisième renvoi, adresse '.$case);
+			}
+
+			// La session neuve d'un visiteur qui ressaisit la même adresse, la casse mise à part.
+			\session\SessionLib::delete(MembershipRequestLib::getSessionKey($eStructure));
+			\session\SessionLib::delete(MembershipRequestLib::getSessionKeySentAt($eStructure));
+			\session\SessionLib::delete(MembershipRequestLib::getSessionKeyEmail($eStructure));
+
+			$this->setClock(date('Y-m-d H:i:s', $at + 400));
+			$this->submit($eStructure, ['email' => ucfirst($email)]);
+			$this->setClock(date('Y-m-d H:i:s', $at + 500));
+
+			$this->assertEquals($throttled, $this->executePage($this->pathResend(), []), 'une session neuve garde le plafond, adresse '.$case);
+
+			$at += 600;
+
+		}
+
+		$this->assertEquals($eMembershipRequestConfirmed['sentAt'], MembershipRequestLib::getById($eMembershipRequestConfirmed['id'])['sentAt'], 'rien ne part vers une adresse confirmée');
+		$this->assertTrue(AlertUi::getError('MembershipRequest::resendThrottled') !== NULL, 'le plafond a son message');
+
+	}
+
+	/**
+	 * Le formulaire reposté sur une demande en attente en renvoie l'e-mail trois fois par heure au plus. Au
+	 * plafond la page reste la même, et le bouton garde ses trois renvois.
+	 */
+	public function testTheFormPostedAgainIsCappedWithoutSayingIt(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		$email = 'zztest.attente@example.org';
+		$eMembershipRequest = $this->submit($eStructure, ['email' => $email]);
+
+		$at = strtotime($eMembershipRequest['sentAt']);
+
+		$sent = [];
+		$answers = [];
+
+		foreach([61, 122, 183, 244] as $delay) {
+			$this->setClock(date('Y-m-d H:i:s', $at + $delay));
+			$answers[] = $this->answer($this->pathCreate(), 'doCreate', $this->input(['email' => $email]));
+			$sent[] = strtotime(MembershipRequestLib::getById($eMembershipRequest['id'])['sentAt']) - $at;
+		}
+
+		$this->assertEquals([61, 122, 183, 183], $sent, 'trois e-mails repartent, pas le quatrième');
+		$this->assertEquals(1, count(array_unique($answers)), 'la page est la même à chaque envoi');
+
+		$resends = [];
+
+		foreach([305, 366, 427] as $delay) {
+			$this->setClock(date('Y-m-d H:i:s', $at + $delay));
+			$resends[] = $this->executePage($this->pathResend(), []);
+		}
+
+		$this->assertEquals(array_fill(0, 3, [\ViewAction::class, NULL]), $resends, 'le bouton garde ses trois renvois');
+		$this->assertEquals($at + 427, strtotime(MembershipRequestLib::getById($eMembershipRequest['id'])['sentAt']), 'qui partent');
+
+	}
+
+	/** Un e-mail parti d'une autre session dans la minute ne repart pas, et la réponse ne le dit pas. */
+	public function testAnEmailSentFromAnotherSessionIsNotSaid(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		$email = 'zztest.autre-session@example.org';
+		$eMembershipRequest = $this->submit($eStructure, ['email' => $email]);
+
+		$sentAt = date('Y-m-d H:i:s', strtotime($eMembershipRequest['sentAt'].' +60 seconds'));
+
+		// Sans `build()` : l'envoi de l'autre session, dont il ne reste que l'heure.
+		MembershipRequest::model()->update($eMembershipRequest, ['sentAt' => $sentAt]);
+
+		$this->setClock(date('Y-m-d H:i:s', strtotime($sentAt.' +10 seconds')));
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage($this->pathResend(), []), 'la réponse est celle d\'un renvoi parti');
+
+		$this->assertEquals($sentAt, MembershipRequestLib::getById($eMembershipRequest['id'])['sentAt'], 'et rien ne part');
+
+	}
+
+	/**
+	 * La réponse entière, avec les feuilles et les scripts que la requête a demandés, est la même quelle
+	 * que soit l'adresse. Une demande confirmée ne renvoie pas d'e-mail : ce que l'e-mail des autres
+	 * adresses demanderait la désignerait. Le bandeau d'e-mail ne se joue pas ici, son adresse étant fixe
+	 * en dev (`MailStructureUi::getBannerUrl()`).
+	 */
+	public function testTheWholeAnswerSaysNothingOfTheAddress(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		$eConfiguration = $this->configure($eStructure, fields: []);
+
+		$emailWaiting = 'zztest.attente@example.org';
+		$emailConfirmed = 'zztest.confirmee@example.org';
+
+		$eMembershipRequestWaiting = $this->submit($eStructure, ['email' => $emailWaiting]);
+		$eMembershipRequestConfirmed = $this->submit($eStructure, ['email' => $emailConfirmed]);
+		$this->confirm($eMembershipRequestConfirmed);
+
+		$submittedAt = date('Y-m-d H:i:s', strtotime($eMembershipRequestConfirmed['sentAt'].' +5 minutes'));
+
+		foreach([
+			'sans logo' => NULL,
+			'avec logo' => \media\UtilLib::generateHash().'p'.'#000000'.'001'
+		] as $case => $logo) {
+
+			// Sans `build()` ni téléversement : l'e-mail ne tire du logo que l'adresse de l'image.
+			\structure\Structure::model()->update($eStructure, ['logo' => $logo]);
+			$this->forgetSeed();
+
+			$eMembershipRequestMail = new MembershipRequest(['amap' => $this->getStructure($this->amap), 'eConfiguration' => $eConfiguration] + $eMembershipRequestWaiting->getArrayCopy());
+
+			$this->assertEquals($logo !== NULL, str_contains(implode(MembershipRequestUi::getConfirmMail($eMembershipRequestMail)), '/structure-logo/'), $case.' : témoin, le logo dans l\'e-mail de confirmation');
+
+			$answers = [];
+
+			foreach([
+				'inconnue' => 'zztest.inconnue.'.($logo === NULL ? 'sans' : 'avec').'@example.org',
+				'en attente' => $emailWaiting,
+				'confirmée' => $emailConfirmed
+			] as $address => $email) {
+
+				\session\SessionLib::delete(MembershipRequestLib::getSessionKey($eStructure));
+
+				$this->setClock($submittedAt);
+				$answers['formulaire'][$address] = str_replace($email, 'ADRESSE', $this->answer($this->pathCreate(), 'doCreate', $this->input(['email' => $email])));
+
+				$this->setClock(date('Y-m-d H:i:s', strtotime($submittedAt.' +2 minutes')));
+				$answers['renvoi'][$address] = $this->answer($this->pathResend(), '/amap/{id@int}/adherer/:doResend', []);
+
+				$submittedAt = date('Y-m-d H:i:s', strtotime($submittedAt.' +5 minutes'));
+
+			}
+
+			foreach($answers as $gesture => $answersByAddress) {
+
+				$this->assertEquals($answersByAddress['confirmée'], $answersByAddress['inconnue'], $case.', '.$gesture.' : une adresse inconnue reçoit la même réponse qu\'une adresse confirmée');
+				$this->assertEquals($answersByAddress['confirmée'], $answersByAddress['en attente'], $case.', '.$gesture.' : une demande non confirmée reçoit la même réponse qu\'une adresse confirmée');
+
+			}
+
+		}
+
+		$eMembershipRequestWaiting = MembershipRequestLib::getById($eMembershipRequestWaiting['id']);
+		$eMembershipRequestConfirmedNow = MembershipRequestLib::getById($eMembershipRequestConfirmed['id']);
+
+		$this->assertTrue($eMembershipRequestWaiting['sentAt'] > $eMembershipRequestConfirmed['sentAt'], 'témoin, l\'e-mail de la demande non confirmée est reparti');
+		$this->assertEquals($eMembershipRequestConfirmed['sentAt'], $eMembershipRequestConfirmedNow['sentAt'], 'et celui de la demande confirmée, non');
+
+	}
+
 	public function testTheLinkOfARefusedRequestSaysTheRefusal(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -403,6 +665,22 @@ class MembershipRequestConfirmTest extends MembershipRequestFixtureTest {
 
 		$this->assertTrue(str_contains($mail, \Lime::getUrl().HomeUi::urlEnter($eStructure)), 'l\'e-mail d\'acceptation mène à l\'entrée');
 
+		$eMembershipRequestNamed = clone $eMembershipRequest;
+		$eMembershipRequestNamed['firstName'] = 'D\'Or & Cie';
+		$eMembershipRequestNamed['eConfiguration'] = ConfigurationLib::readByStructure($eStructure);
+
+		$mails = [
+			'de confirmation' => MembershipRequestUi::getConfirmMail($eMembershipRequestNamed),
+			'd\'acceptation' => MembershipRequestUi::getAcceptedMail($eMembershipRequestNamed)
+		];
+
+		$eMembershipRequestNamed['hasAccount'] = FALSE;
+		$mails['d\'acceptation sans compte'] = MembershipRequestUi::getAcceptedMail($eMembershipRequestNamed);
+
+		foreach($mails as $case => [, $text]) {
+			$this->assertTrue(str_contains($text, 'D\'Or & Cie'), 'la version texte de l\'e-mail '.$case.' porte le prénom échappé pour le HTML');
+		}
+
 		$html = $this->customerSpace($eUserEmployee);
 
 		$this->assertTrue(str_contains($html, HomeUi::urlEnter($eStructure)), 'la carte mène désormais à l\'entrée');
@@ -469,6 +747,38 @@ class MembershipRequestConfirmTest extends MembershipRequestFixtureTest {
 		$this->assertEquals(HomeUi::url($eStructure), new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action), 'vers l\'accueil de l\'AMAP');
 		$this->assertEquals($eUserEmployee['id'], \selling\CustomerLib::getById($eMembershipRequest['customer']['id'])['user']['id'], 'et rattache le compte à la fiche du foyer');
 		$this->assertTrue(MembershipRequestLib::getByUser($eUserEmployee)->empty(), 'la carte a fait son office');
+
+	}
+
+	public function testAHouseholdTakenOutBeforeEnteringIsNoLongerInvitedIn(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		$eUserEmployee = $this->getUser($this->userEmployee);
+
+		$this->submit($eStructure, ['email' => self::EMAIL_EMPLOYEE]);
+		$this->confirm($this->lastRequest($eStructure));
+
+		$eMembershipRequest = $this->lastRequest($eStructure);
+		$this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]);
+
+		$this->assertTrue(str_contains($this->customerSpace($eUserEmployee), HomeUi::urlEnter($eStructure)), 'témoin : la demande acceptée ne mène pas à l\'entrée');
+
+		$eCustomer = MembershipRequestLib::getById($eMembershipRequest['id'])['customer'];
+
+		$this->executePage('amap/customer:doRetire', ['id' => $eCustomer['id']]);
+
+		$this->assertEquals(\selling\Customer::INACTIVE, \selling\CustomerLib::getById($eCustomer['id'])['status'], 'témoin : le foyer n\'est pas sorti de l\'AMAP');
+		$this->assertEquals('', $this->customerSpace($eUserEmployee), 'un foyer sorti de l\'AMAP est encore invité à y entrer');
+
+		$this->executePage('amap/customer:doRestore', ['id' => $eCustomer['id']]);
+
+		$this->assertTrue(str_contains($this->customerSpace($eUserEmployee), HomeUi::urlEnter($eStructure)), 'un foyer réintégré ne retrouve pas l\'entrée');
 
 	}
 
@@ -739,10 +1049,15 @@ class MembershipRequestConfirmTest extends MembershipRequestFixtureTest {
 
 			$connect();
 
-			$action = $this->executePageAction($this->pathCreate(), $this->input(['firstName' => 'Salomé', 'email' => self::EMAIL_EMPLOYEE]));
+			$action = $this->executePageAction($this->pathCreate(), $this->input(['firstName' => 'Autre', 'phone' => '0639980099', 'email' => self::EMAIL_EMPLOYEE]));
 
 			$this->assertEquals(NULL, $this->getData($action)->e['confirmedAt'], 'la page ne dit pas l\'adresse confirmée ('.$case.')');
+			$this->assertTrue($this->getData($action)->e['eMembershipRequestWaiting']->empty(), 'la page dit qu\'une demande attendait ('.$case.')');
 			$this->assertEquals(1, $this->countByEmail($eStructure, self::EMAIL_EMPLOYEE), 'aucune demande de plus ('.$case.')');
+
+			$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequestConfirmed['id']);
+
+			$this->assertEquals(['Salomé', $eMembershipRequestConfirmed['phone']], [$eMembershipRequest['firstName'], $eMembershipRequest['phone']], 'l\'envoi change la demande de quelqu\'un d\'autre ('.$case.')');
 
 		}
 
@@ -771,6 +1086,630 @@ class MembershipRequestConfirmTest extends MembershipRequestFixtureTest {
 		$this->assertEquals($eMembershipRequest['id'], $this->lastRequest($eStructure)['id'], 'la même demande attend');
 		$this->assertEquals($eMembershipRequest['confirmedAt'], $this->getData($action)->e['confirmedAt'], 'la page qui suit l\'envoi lit sa confirmation');
 		$this->assertEquals($eMembershipRequest['id'], $this->getSessionRequest($eStructure), 'que la session tient');
+
+	}
+
+	public function testTheFormReopensOnTheAnswersOfTheWaitingRequest(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		[, $eMembershipPriceReduced, , $eMethodTransfer] = $this->configureMembership($eStructure, [MembershipRequest::FIELD_ADDRESS, MembershipRequest::FIELD_HOUSEHOLD]);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequest = $this->submit($eStructure, [
+			'firstName' => 'Salomé',
+			'lastName' => 'zzTest Reprise',
+			'email' => self::EMAIL_EMPLOYEE,
+			'phone' => '0639980011',
+			'fields' => ['address' => '3 rue des Lilas', 'household' => '4'],
+			'price' => (string)$eMembershipPriceReduced['id'],
+			'method' => (string)$eMethodTransfer['id']
+		]);
+
+		$this->setClock(date('Y-m-d H:i:s', strtotime($eMembershipRequest['createdAt'].' +3 days')));
+
+		$data = $this->formData();
+
+		$this->assertEquals($eMembershipRequest['id'], $data->e['eMembershipRequestWaiting']['id'], 'la page ne trouve pas la demande qui attend');
+		$this->assertEquals(['Salomé', 'zzTest Reprise', $eMembershipRequest['phone']], [$data->e['firstName'], $data->e['lastName'], $data->e['phone']], 'l\'identité n\'est pas celle de la demande');
+
+		$form = new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e);
+
+		$this->assertTrue(str_contains($form, \util\DateUi::numeric($eMembershipRequest['createdAt'], \util\DateUi::DATE)), 'le formulaire ne dit pas de quand date la demande');
+		$this->assertTrue(str_contains($form, '3 rue des Lilas'), 'l\'adresse postale déjà donnée manque');
+		$this->assertEquals('4', $this->getInputs($form, 'fields[household]')[0]['value'], 'le nombre de personnes déjà donné manque');
+
+		$emails = $this->getInputs($form, 'email');
+
+		$this->assertEquals([['hidden', self::EMAIL_EMPLOYEE]], array_map(fn(array $input) => [$input['type'], $input['value']], $emails), 'l\'adresse qui désigne la demande se change au formulaire');
+
+		$this->assertEquals([(string)$eMembershipPriceReduced['id']], $this->getChecked($form, 'price'), 'le tarif coché n\'est pas celui de la demande');
+		$this->assertEquals([(string)$eMethodTransfer['id']], $this->getChecked($form, 'method'), 'le moyen coché n\'est pas celui de la demande');
+
+		// Le bureau a renommé le tarif de la demande depuis.
+		MembershipPriceLib::synchronize($eStructure, new \Collection([
+			new MembershipPrice(['amap' => $eStructure, 'name' => 'zzTarif plein', 'amount' => 25.0]),
+			new MembershipPrice(['amap' => $eStructure, 'name' => 'zzTarif solidaire', 'amount' => 12.0])
+		]));
+		$this->forgetSeed();
+
+		$data = $this->formData();
+
+		$this->assertEquals('zzTarif réduit', $data->e['priceName'], 'témoin : la demande ne porte plus son tarif');
+		$this->assertEquals([(string)MembershipPriceLib::getByAmap($eStructure)->first()['id']], $this->getChecked(new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e), 'price'), 'le tarif de la demande n\'est plus proposé, et le premier n\'est pas coché');
+
+	}
+
+	public function testOnlyItsOwnerReopensAWaitingRequest(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		\user\ConnectionLib::setOnline(new \user\User());
+
+		$eMembershipRequest = $this->submit($eStructure, ['firstName' => 'Salomé', 'email' => self::EMAIL_EMPLOYEE, 'phone' => '0639980011']);
+
+		$this->connectEmployee(TRUE);
+
+		$this->assertTrue($this->formData()->e['eMembershipRequestWaiting']->empty(), 'une demande non confirmée se rouvre, que n\'importe qui a pu écrire');
+
+		$this->confirm($eMembershipRequest);
+		$this->connectEmployee(TRUE);
+
+		$this->assertEquals($eMembershipRequest['id'], $this->formData()->e['eMembershipRequestWaiting']['id'] ?? NULL, 'témoin : la demande confirmée ne se rouvre pas pour son auteur');
+
+		$eUserOther = $this->getUser(self::USER);
+
+		if($this->assertDecorPresent($eUserOther->isVerified(), 'un autre compte à l\'adresse vérifiée') === FALSE) {
+			return;
+		}
+
+		foreach([
+			'visiteur' => fn() => \user\ConnectionLib::setOnline(new \user\User()),
+			'compte non vérifié' => fn() => $this->connectEmployee(FALSE),
+			'autre compte vérifié' => fn() => \user\ConnectionLib::setOnline($eUserOther),
+		] as $case => $connect) {
+
+			$connect();
+
+			$data = $this->formData();
+
+			$this->assertTrue($data->e['eMembershipRequestWaiting']->empty(), 'la demande se rouvre ('.$case.')');
+			$this->assertFalse(str_contains(new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e), $eMembershipRequest['phone']), 'le formulaire montre le téléphone de la demande ('.$case.')');
+
+		}
+
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doRefuse', ['id' => $eMembershipRequest['id'], 'refusedReason' => '']), 'témoin : le bureau ne refuse pas la demande');
+
+		$this->connectEmployee(TRUE);
+
+		$this->assertTrue($this->formData()->e['eMembershipRequestWaiting']->empty(), 'une demande déjà tranchée se rouvre');
+
+	}
+
+	public function testSendingAgainChangesTheWaitingRequest(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->expectRefusedMail();
+
+		$eStructure = $this->getStructure($this->amap);
+
+		[$eMembershipPriceFull, $eMembershipPriceReduced, $eMethodCheck, $eMethodTransfer] = $this->configureMembership($eStructure, [MembershipRequest::FIELD_ADDRESS, MembershipRequest::FIELD_HOUSEHOLD]);
+
+		// Le voisin de file, à l'adresse que le décor poste par défaut.
+		$eMembershipRequestOther = $this->receive($eStructure, [
+			'firstName' => 'Firmin',
+			'price' => (string)$eMembershipPriceFull['id'],
+			'method' => (string)$eMethodCheck['id']
+		]);
+
+		$this->connectEmployee(TRUE);
+
+		$input = $this->input([
+			'firstName' => 'Salomé',
+			'email' => self::EMAIL_EMPLOYEE,
+			'phone' => '0639980011',
+			'fields' => ['address' => '3 rue des Lilas', 'household' => '4'],
+			'price' => (string)$eMembershipPriceFull['id'],
+			'method' => (string)$eMethodCheck['id']
+		]);
+
+		[$action, $notices] = $this->countNotices($eStructure, fn() => $this->executePageAction($this->pathCreate(), $input));
+
+		$this->assertEquals(1, $notices, 'témoin : le bureau n\'est pas prévenu de la première demande');
+		$this->assertTrue($this->getData($action)->e['eMembershipRequestWaiting']->empty(), 'la première demande se dit modifiée');
+		$this->assertTrue(str_contains(new MembershipRequestUi()->getSent($eStructure, $this->getData($action)->e), 'est transmise au bureau'), 'la première demande ne se dit pas transmise');
+
+		$eMembershipRequest = $this->lastRequest($eStructure);
+
+		$this->assertEquals([25.0, 'zzTarif plein', $eMethodCheck['id']], [$eMembershipRequest['amount'], $eMembershipRequest['priceName'], $eMembershipRequest['method']['id']], 'témoin : la première demande ne porte pas son tarif et son moyen');
+
+		$this->setClock(date('Y-m-d H:i:s', strtotime($eMembershipRequest['createdAt'].' +3 days')));
+
+		[$action, $notices] = $this->countNotices($eStructure, fn() => $this->executePageAction($this->pathCreate(), [
+			'firstName' => 'Salomée',
+			'lastName' => 'zzTest Reprise',
+			'phone' => '0639980022',
+			'fields' => ['address' => '', 'household' => '2'],
+			'price' => (string)$eMembershipPriceReduced['id'],
+			'method' => (string)$eMethodTransfer['id'],
+			'waiting' => $this->getWaitingPosted()
+		] + $input));
+
+		$this->assertEquals(0, $notices, 'le bureau est prévenu une seconde fois');
+		$this->assertEquals(1, $this->countByEmail($eStructure, self::EMAIL_EMPLOYEE), 'une seconde demande attend');
+
+		$eMembershipRequestChanged = MembershipRequestLib::getById($eMembershipRequest['id']);
+
+		$this->assertEquals(['Salomée', 'zzTest Reprise'], [$eMembershipRequestChanged['firstName'], $eMembershipRequestChanged['lastName']], 'la demande garde l\'ancien nom');
+		$this->assertTrue(str_ends_with($eMembershipRequestChanged['phone'], '39980022'), 'la demande garde l\'ancien téléphone');
+		$this->assertEquals(['household' => 2], $eMembershipRequestChanged['fields'], 'la demande garde l\'adresse vidée ou l\'ancien ménage');
+		$this->assertEquals([12.0, 'zzTarif réduit', $eMethodTransfer['id']], [$eMembershipRequestChanged['amount'], $eMembershipRequestChanged['priceName'], $eMembershipRequestChanged['method']['id']], 'la demande garde l\'ancien tarif ou l\'ancien moyen');
+		$this->assertEquals([$eMembershipRequest['createdAt'], $eMembershipRequest['confirmedAt'], self::EMAIL_EMPLOYEE], [$eMembershipRequestChanged['createdAt'], $eMembershipRequestChanged['confirmedAt'], $eMembershipRequestChanged['email']], 'la demande perd sa place dans la file');
+
+		$eMembershipRequestOtherAfter = MembershipRequestLib::getById($eMembershipRequestOther['id']);
+
+		$this->assertEquals(['Firmin', $eMembershipRequestOther['phone'], 25.0], [$eMembershipRequestOtherAfter['firstName'], $eMembershipRequestOtherAfter['phone'], $eMembershipRequestOtherAfter['amount']], 'la demande d\'un autre foyer change aussi');
+
+		$this->assertEquals($eMembershipRequest['id'], $this->getData($action)->e['eMembershipRequestWaiting']['id'], 'la page qui suit l\'envoi ne sait pas qu\'elle a modifié la demande');
+		$this->assertTrue(str_contains(new MembershipRequestUi()->getSent($eStructure, $this->getData($action)->e), 'est modifiée'), 'la page qui suit l\'envoi ne dit pas la modification');
+
+	}
+
+	public function testAnAnswerTheFormNoLongerAsksStays(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		[, $eMembershipPriceReduced, , $eMethodTransfer] = $this->configureMembership($eStructure, [MembershipRequest::FIELD_ADDRESS, MembershipRequest::FIELD_HOUSEHOLD]);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequest = $this->submit($eStructure, [
+			'email' => self::EMAIL_EMPLOYEE,
+			'phone' => '0639980011',
+			'fields' => ['address' => '3 rue des Lilas', 'household' => '4'],
+			'price' => (string)$eMembershipPriceReduced['id'],
+			'method' => (string)$eMethodTransfer['id']
+		]);
+
+		// L'AMAP est complète depuis, et le bureau a fermé l'adresse postale.
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+		$this->configureMembership($eStructure, [MembershipRequest::FIELD_HOUSEHOLD], capacity: $this->countHouseholds($eStructure));
+		$this->connectEmployee(TRUE);
+
+		$data = $this->formData();
+
+		$this->assertFalse($data->e['membershipAsked'], 'témoin : le formulaire demande encore la cotisation');
+		$this->assertTrue(str_contains(new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e), 'est complète pour le moment'), 'le formulaire rouvert retire la cotisation sans dire que l\'AMAP est complète');
+
+		$this->submit($eStructure, [
+			'waiting' => $this->getWaitingPosted(),
+			'email' => self::EMAIL_EMPLOYEE,
+			'phone' => '0639980022',
+			'fields' => ['household' => '2'],
+			'price' => NULL
+		]);
+
+		$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequest['id']);
+
+		$this->assertTrue(str_ends_with($eMembershipRequest['phone'], '39980022'), 'témoin : l\'envoi ne change pas la demande');
+		$this->assertEquals(2, $eMembershipRequest->getField(MembershipRequest::FIELD_HOUSEHOLD), 'le ménage ne change pas');
+		$this->assertEquals('3 rue des Lilas', $eMembershipRequest->getField(MembershipRequest::FIELD_ADDRESS), 'l\'adresse postale que le formulaire ne demande plus s\'efface');
+		$this->assertEquals([12.0, 'zzTarif réduit', $eMethodTransfer['id']], [$eMembershipRequest['amount'], $eMembershipRequest['priceName'], $eMembershipRequest['method']['id'] ?? NULL], 'la cotisation que le formulaire ne demande plus s\'efface');
+
+	}
+
+	/** La cotisation reste demandée, l'AMAP ne propose plus de moyen de la régler. */
+	public function testTheMethodStaysWhenTheAmapNoLongerOffersAny(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		[$eMembershipPriceFull, $eMembershipPriceReduced, , $eMethodTransfer] = $this->configureMembership($eStructure, []);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequest = $this->submit($eStructure, [
+			'email' => self::EMAIL_EMPLOYEE,
+			'price' => (string)$eMembershipPriceFull['id'],
+			'method' => (string)$eMethodTransfer['id']
+		]);
+
+		$this->inStructure($eStructure, function() use($eStructure) {
+
+			$eConfiguration = ConfigurationLib::readByStructure($eStructure);
+			$eConfiguration['membershipMethods'] = [];
+
+			ConfigurationLib::update($eConfiguration, ['membershipMethods']);
+
+		});
+		$this->forgetSeed();
+
+		$data = $this->formData();
+
+		$this->assertTrue($data->e['membershipAsked'], 'témoin : la cotisation n\'est plus demandée');
+		$this->assertEquals([], $this->getInputs(new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e), 'method'), 'témoin : le formulaire propose encore un moyen');
+
+		$this->submit($eStructure, [
+			'waiting' => $this->getWaitingPosted(),
+			'email' => self::EMAIL_EMPLOYEE,
+			'price' => (string)$eMembershipPriceReduced['id']
+		]);
+
+		$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequest['id']);
+
+		$this->assertEquals('zzTarif réduit', $eMembershipRequest['priceName'], 'témoin : l\'envoi ne change pas la demande');
+		$this->assertEquals($eMethodTransfer['id'], $eMembershipRequest['method']['id'] ?? NULL, 'le moyen que le foyer avait choisi s\'efface');
+
+	}
+
+	/** Le formulaire ouvert sur une demande que le bureau tranche avant l'envoi. */
+	public function testAnAnsweredRequestIsNotChangedNorSentAgain(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: [], emailForm: TRUE);
+
+		// Le refus d'abord : la même adresse dépose ensuite la demande que le bureau accepte.
+		foreach(['doRefuse' => MembershipRequest::REFUSED, 'doAccept' => MembershipRequest::ACCEPTED] as $answer => $status) {
+
+			$this->connectEmployee(TRUE);
+
+			$eMembershipRequest = $this->submit($eStructure, ['firstName' => 'Salomé', 'email' => self::EMAIL_EMPLOYEE]);
+			$input = $this->input(['firstName' => 'Salomée', 'email' => self::EMAIL_EMPLOYEE, 'waiting' => $this->getWaitingPosted()]);
+
+			\user\ConnectionLib::setOnline($this->getUser(self::USER));
+			$this->executePage('amap/membershipRequest:'.$answer, ['id' => $eMembershipRequest['id'], 'refusedReason' => '']);
+
+			$this->assertEquals($status, MembershipRequestLib::getById($eMembershipRequest['id'])['status'], 'témoin : le bureau n\'a pas répondu ('.$answer.')');
+
+			$count = $this->countByEmail($eStructure, self::EMAIL_EMPLOYEE);
+
+			$this->connectEmployee(TRUE);
+
+			[$outcome, $notices] = $this->countNotices($eStructure, fn() => $this->executePage($this->pathCreate(), $input));
+
+			$this->assertEquals([\FailAction::class, 'MembershipRequest::waiting.answered'], $outcome, 'l\'envoi ne dit pas que le bureau a répondu ('.$answer.')');
+			$this->assertEquals([$count, 0], [$this->countByEmail($eStructure, self::EMAIL_EMPLOYEE), $notices], 'une seconde demande arrive au bureau ('.$answer.')');
+			$this->assertEquals(['Salomé', $status], array_values(MembershipRequestLib::getById($eMembershipRequest['id'])->extracts(['firstName', 'status'])), 'la demande tranchée change ('.$answer.')');
+
+		}
+
+	}
+
+	/** Une nouvelle demande attend, et un onglet resté ouvert sur l'ancienne ne l'écrase pas. */
+	public function testAFormOpenedOnAnOlderRequestDoesNotChangeTheNewOne(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequestOld = $this->submit($eStructure, ['firstName' => 'Salomé', 'email' => self::EMAIL_EMPLOYEE]);
+		$input = $this->input(['firstName' => 'Ancienne', 'email' => self::EMAIL_EMPLOYEE, 'waiting' => $this->getWaitingPosted()]);
+
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+		$this->executePage('amap/membershipRequest:doRefuse', ['id' => $eMembershipRequestOld['id'], 'refusedReason' => '']);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequestNew = $this->submit($eStructure, ['firstName' => 'Nouvelle', 'email' => self::EMAIL_EMPLOYEE]);
+
+		$this->assertFalse($eMembershipRequestOld->is($eMembershipRequestNew), 'témoin : la seconde demande n\'est pas neuve');
+		$this->assertEquals([\FailAction::class, 'MembershipRequest::waiting.answered'], $this->executePage($this->pathCreate(), $input), 'l\'ancien onglet modifie la nouvelle demande');
+		$this->assertEquals('Nouvelle', MembershipRequestLib::getById($eMembershipRequestNew['id'])['firstName'], 'la nouvelle demande porte les réponses de l\'ancien onglet');
+
+	}
+
+	public function testTheReopenedFormIsRefusedWithoutItsAccount(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequest = $this->submit($eStructure, ['firstName' => 'Salomé', 'email' => self::EMAIL_EMPLOYEE]);
+		$input = $this->input(['firstName' => 'Salomée', 'email' => self::EMAIL_EMPLOYEE, 'waiting' => $this->getWaitingPosted()]);
+
+		foreach([
+			'déconnecté' => fn() => \user\ConnectionLib::setOnline(new \user\User()),
+			'autre compte' => fn() => \user\ConnectionLib::setOnline($this->getUser(self::USER)),
+		] as $case => $connect) {
+
+			$connect();
+
+			$this->assertEquals([\FailAction::class, 'MembershipRequest::waiting.account'], $this->executePage($this->pathCreate(), $input), 'la modification se perd sans rien dire ('.$case.')');
+			$this->assertEquals([1, 'Salomé'], [$this->countByEmail($eStructure, self::EMAIL_EMPLOYEE), MembershipRequestLib::getById($eMembershipRequest['id'])['firstName']], 'la demande change ou se double ('.$case.')');
+
+		}
+
+		$this->connectEmployee(TRUE);
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage($this->pathCreate(), $input), 'témoin : le même envoi, le compte reconnecté, est refusé');
+		$this->assertEquals('Salomée', MembershipRequestLib::getById($eMembershipRequest['id'])['firstName'], 'témoin : la demande ne change pas');
+
+	}
+
+	/** Le bureau choisit un tarif pour une demande reçue sans montant, que le foyer modifie avec le sien. */
+	public function testThePriceChosenByTheBureauIsNotReplacedInSilence(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequest = $this->submit($eStructure, ['firstName' => 'Salomé', 'email' => self::EMAIL_EMPLOYEE]);
+
+		$this->assertTrue($eMembershipRequest['amount'] === NULL, 'témoin : la demande porte un montant');
+
+		[$eMembershipPriceFull, $eMembershipPriceReduced, , $eMethodTransfer] = $this->configureMembership($eStructure, []);
+
+		$this->submit($eStructure, [
+			'waiting' => $this->getWaitingPosted(),
+			'firstName' => 'Salomé',
+			'email' => self::EMAIL_EMPLOYEE,
+			'price' => (string)$eMembershipPriceReduced['id'],
+			'method' => (string)$eMethodTransfer['id']
+		]);
+
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+
+		$this->assertEquals([\FailAction::class, 'MembershipRequest::amount.changed'], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'price' => (string)$eMembershipPriceFull['id']]), 'l\'acceptation remplace le tarif du bureau sans le dire');
+
+		$eMembershipRequestRefused = MembershipRequestLib::getById($eMembershipRequest['id']);
+
+		$this->assertEquals([MembershipRequest::WAITING, 0], [$eMembershipRequestRefused['status'], \selling\Customer::model()->whereStructure($eStructure)->whereEmail(self::EMAIL_EMPLOYEE)->count()], 'l\'acceptation refusée a tranché la demande ou créé la fiche');
+
+		$this->executePage('amap/membershipRequest:doAccept', $this->readPanel('accept', ['id' => $eMembershipRequest['id']]));
+		$this->assertEquals([12.0, 'zzTarif réduit'], $this->getMembershipPrice($eMembershipRequest), 'le panneau rouvert n\'accepte pas la demande au tarif du foyer');
+
+	}
+
+	public function testTheBureauAcceptsTheAnswersTheRequestCarriesNow(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		[$eMembershipPriceFull, , $eMethodCheck, $eMethodTransfer] = $this->configureMembership($eStructure, []);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequest = $this->submit($eStructure, [
+			'email' => self::EMAIL_EMPLOYEE,
+			'phone' => '0639980011',
+			'price' => (string)$eMembershipPriceFull['id'],
+			'method' => (string)$eMethodCheck['id']
+		]);
+
+		// La demande telle que le bureau l'a lue avant que le foyer la change.
+		$eMembershipRequestRead = MembershipRequestLib::getById($eMembershipRequest['id']);
+		$eMembershipRequestRead['eConfiguration'] = ConfigurationLib::readByStructure($eStructure);
+		MembershipRequestLib::fillMembershipCovered($eStructure, new \Collection([$eMembershipRequestRead]));
+
+		$this->submit($eStructure, [
+			'firstName' => 'Salomé',
+			'lastName' => 'zzTest Reprise',
+			'email' => self::EMAIL_EMPLOYEE,
+			'phone' => '0639980022',
+			'price' => (string)$eMembershipPriceFull['id'],
+			'method' => (string)$eMethodTransfer['id']
+		]);
+
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+
+		$this->inStructure($eStructure, fn() => MembershipRequestLib::accept($eMembershipRequestRead, 25.0, NULL));
+
+		$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequest['id']);
+
+		$this->assertEquals(MembershipRequest::ACCEPTED, $eMembershipRequest['status'], 'la demande n\'est pas acceptée');
+
+		$eCustomer = $this->inStructure($eStructure, fn() => \selling\CustomerLib::getById($eMembershipRequest['customer']['id']));
+
+		$this->assertEquals(['Salomé', 'zzTest Reprise'], [$eCustomer['firstName'], $eCustomer['lastName']], 'la fiche porte l\'ancien nom');
+		$this->assertTrue(str_ends_with($eCustomer['phone'], '39980022'), 'la fiche porte l\'ancien téléphone');
+
+		$eMembership = MembershipLib::getById($eMembershipRequest['membership']['id']);
+
+		$this->assertEquals([25.0, 'zzTarif plein', $eMethodTransfer['id']], [$eMembership['amount'], $eMembership['priceName'], $eMembership['method']['id']], 'l\'adhésion porte l\'ancien moyen, ou un autre tarif');
+
+	}
+
+	/** Le panneau d'une acceptation en lot, ouvert avant que le foyer change son nom et son moyen de règlement. */
+	public function testTheBureauAcceptsACollectionOnTheAnswersOfTheMoment(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		[$eMembershipPriceFull, , $eMethodCheck, $eMethodTransfer] = $this->configureMembership($eStructure, []);
+
+		$eMembershipRequestOther = $this->receive($eStructure, ['price' => (string)$eMembershipPriceFull['id'], 'method' => (string)$eMethodCheck['id']]);
+
+		$this->connectEmployee(TRUE);
+
+		$eMembershipRequest = $this->submit($eStructure, [
+			'email' => self::EMAIL_EMPLOYEE,
+			'price' => (string)$eMembershipPriceFull['id'],
+			'method' => (string)$eMethodCheck['id']
+		]);
+
+		$cMembershipRequestRead = MembershipRequestLib::getByIds([$eMembershipRequestOther['id'], $eMembershipRequest['id']]);
+		MembershipRequestLib::prepareCollection($cMembershipRequestRead, ConfigurationLib::readByStructure($eStructure));
+
+		$this->submit($eStructure, [
+			'waiting' => $this->getWaitingPosted(),
+			'firstName' => 'Salomé',
+			'email' => self::EMAIL_EMPLOYEE,
+			'price' => (string)$eMembershipPriceFull['id'],
+			'method' => (string)$eMethodTransfer['id']
+		]);
+
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+
+		$this->inStructure($eStructure, fn() => MembershipRequestLib::acceptCollection($cMembershipRequestRead, [$eMembershipRequestOther['id'] => 25.0, $eMembershipRequest['id'] => 25.0], []));
+
+		$answers = [];
+
+		foreach([$eMembershipRequestOther, $eMembershipRequest] as $eMembershipRequestAccepted) {
+
+			$eMembershipRequestAccepted = MembershipRequestLib::getById($eMembershipRequestAccepted['id']);
+
+			$answers[] = [$eMembershipRequestAccepted['customer']['firstName'], MembershipLib::getById($eMembershipRequestAccepted['membership']['id'])['method']['id']];
+
+		}
+
+		$this->assertEquals([['Camille', $eMethodCheck['id']], ['Salomé', $eMethodTransfer['id']]], $answers, 'le lot accepte la demande sur les réponses que le bureau avait lues');
+
+	}
+
+	/**
+	 * Le bureau lit 25 € à encaisser, le foyer passe au tarif de 12 € avant que le bureau envoie le
+	 * panneau : l'acceptation est refusée sans rien écrire, et le panneau rouvert écrit 12 €.
+	 */
+	public function testASumTheBureauHasReadIsNotWrittenAtAnotherValue(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructure, , $eMembershipRequest, $changePrice] = $this->pricedRequests();
+		$ids = ['id' => $eMembershipRequest['id']];
+
+		$read = $this->readPanel('accept', $ids);
+
+		$this->assertEquals('25', $read['amount'] ?? NULL, 'le panneau ne reposte pas le montant qu\'il annonce');
+
+		$changePrice();
+
+		$this->assertEquals([\FailAction::class, 'MembershipRequest::amount.changed'], $this->executePage('amap/membershipRequest:doAccept', $read), 'l\'adhésion s\'écrit à 12 € quand le bureau a lu 25 €');
+		$this->assertEquals([MembershipRequest::WAITING, 0], [MembershipRequestLib::getById($eMembershipRequest['id'])['status'], \selling\Customer::model()->whereStructure($eStructure)->whereEmail(self::EMAIL_EMPLOYEE)->count()], 'l\'acceptation refusée a tranché la demande ou créé la fiche');
+
+		$this->executePage('amap/membershipRequest:doAccept', $this->readPanel('accept', $ids));
+		$this->assertEquals([12.0, 'zzTarif réduit'], $this->getMembershipPrice($eMembershipRequest), 'le panneau rouvert n\'accepte pas la demande au tarif du foyer');
+
+	}
+
+	/** Comme une seule demande, le total du lot : aucune des deux demandes n'est acceptée. */
+	public function testATotalTheBureauHasReadIsNotWrittenAtAnotherValue(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eMembershipRequestOther, $eMembershipRequest, $changePrice] = $this->pricedRequests();
+		$ids = ['ids' => [(string)$eMembershipRequestOther['id'], (string)$eMembershipRequest['id']]];
+
+		$read = $this->readPanel('acceptCollection', $ids);
+
+		$this->assertEquals([$eMembershipRequestOther['id'] => '25', $eMembershipRequest['id'] => '25'], $read['amounts'] ?? NULL, 'le panneau du lot ne reposte pas les montants qu\'il annonce');
+
+		$changePrice();
+
+		$this->assertEquals([\FailAction::class, 'MembershipRequest::amount.changed'], $this->executePage('amap/membershipRequest:doAcceptCollection', $read), 'le lot écrit 12 € quand le bureau a lu 25 €');
+		$this->assertEquals([MembershipRequest::WAITING, MembershipRequest::WAITING], array_map(fn(int $id) => MembershipRequestLib::getById($id)['status'], [$eMembershipRequestOther['id'], $eMembershipRequest['id']]), 'le lot refusé a tranché une des deux demandes');
+
+		$this->assertEquals(\ReloadAction::class, $this->executePage('amap/membershipRequest:doAcceptCollection', $this->readPanel('acceptCollection', $ids))[0], 'le panneau rouvert n\'accepte pas le lot');
+		$this->assertEquals([[25.0, 'zzTarif plein'], [12.0, 'zzTarif réduit']], [$this->getMembershipPrice($eMembershipRequestOther), $this->getMembershipPrice($eMembershipRequest)], 'les adhésions ne portent pas les tarifs des foyers');
+
+	}
+
+	/**
+	 * Deux demandes au tarif de 25 €, celle de Camille et celle du compte salarié, que la fermeture
+	 * rendue passe à 12 € par le formulaire rouvert. Le bureau est connecté au retour de l'une et de l'autre.
+	 *
+	 * @return array{0: \structure\Structure, 1: MembershipRequest, 2: MembershipRequest, 3: \Closure}
+	 */
+	private function pricedRequests(): array {
+
+		$eStructure = $this->getStructure($this->amap);
+
+		[$eMembershipPriceFull, $eMembershipPriceReduced, $eMethodCheck] = $this->configureMembership($eStructure, []);
+
+		$eMembershipRequestOther = $this->receive($eStructure, ['price' => (string)$eMembershipPriceFull['id'], 'method' => (string)$eMethodCheck['id']]);
+
+		$input = ['firstName' => 'Salomé', 'email' => self::EMAIL_EMPLOYEE, 'method' => (string)$eMethodCheck['id']];
+
+		$this->connectEmployee(TRUE);
+		$eMembershipRequest = $this->submit($eStructure, ['price' => (string)$eMembershipPriceFull['id']] + $input);
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+
+		return [$eStructure, $eMembershipRequestOther, $eMembershipRequest, function() use($eStructure, $input, $eMembershipPriceReduced): void {
+			$this->connectEmployee(TRUE);
+			$this->submit($eStructure, ['waiting' => $this->getWaitingPosted(), 'price' => (string)$eMembershipPriceReduced['id']] + $input);
+			\user\ConnectionLib::setOnline($this->getUser(self::USER));
+		}];
+
+	}
+
+	/** Ce que le panneau d'acceptation poste, lu dans ses champs cachés comme le navigateur l'enverrait. */
+	private function readPanel(string $route, array $input): array {
+
+		$data = $this->getData($this->executePageAction('amap/membershipRequest:'.$route, $input, 'GET'));
+		$view = $this->getView('amap/membershipRequest', $route);
+		$panel = new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $data, new \PanelTemplate());
+
+		preg_match_all('/<input(?=[^>]*type="hidden")[^>]*>/', $panel->body, $fields);
+
+		$pairs = [];
+
+		foreach($fields[0] as $field) {
+			preg_match('/ name="([^"]+)"/', $field, $name);
+			preg_match('/ value="([^"]*)"/', $field, $value);
+			$pairs[] = urlencode(html_entity_decode($name[1])).'='.urlencode(html_entity_decode($value[1] ?? ''));
+		}
+
+		parse_str(implode('&', $pairs), $posted);
+
+		return $posted;
+
+	}
+
+	private function getMembershipPrice(MembershipRequest $eMembershipRequest): array {
+
+		$eMembership = MembershipLib::getById(MembershipRequestLib::getById($eMembershipRequest['id'])['membership']['id']);
+
+		return [$eMembership['amount'], $eMembership['priceName']];
 
 	}
 
@@ -816,6 +1755,121 @@ class MembershipRequestConfirmTest extends MembershipRequestFixtureTest {
 
 	private function pathResend(): string {
 		return 'amap/'.$this->amap.'/adherer/:doResend';
+	}
+
+	/** Ce que le navigateur reçoit d'un envoi de la page publique, feuilles et scripts compris. */
+	private function answer(string $path, string $name, array $input): string {
+
+		// Ce qu'une requête précédente du même processus a demandé n'est pas à celle-ci
+		\Asset::importJson();
+
+		$action = $this->executePageAction($path, $input);
+		$view = $this->getView('amap/membershipRequest', $name);
+		$data = $this->getData($action);
+
+		$template = $this->getTemplate($action, $view);
+		$template->setData($data);
+
+		new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $data, $template);
+
+		return json_encode($template->pushInstructions()->pushAssets()->getOutput(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+	}
+
+	/**
+	 * Deux tarifs et deux moyens de règlement au formulaire, dont le foyer choisit l'un et l'autre.
+	 *
+	 * @return array{0: MembershipPrice, 1: MembershipPrice, 2: \payment\Method, 3: \payment\Method}
+	 */
+	private function configureMembership(\structure\Structure $eStructure, array $fields, ?int $capacity = NULL): array {
+
+		$eConfiguration = $this->configure($eStructure, features: ['form', 'membership'], fields: $fields, capacity: $capacity, emailForm: TRUE);
+
+		// Sans `buildIndex()` : le décor pose les deux montants que le cas compare.
+		MembershipPriceLib::synchronize($eStructure, new \Collection([
+			new MembershipPrice(['amap' => $eStructure, 'name' => 'zzTarif plein', 'amount' => 25.0]),
+			new MembershipPrice(['amap' => $eStructure, 'name' => 'zzTarif réduit', 'amount' => 12.0])
+		]));
+
+		$methods = $this->inStructure($eStructure, function() use($eStructure, $eConfiguration) {
+
+			$methods = array_map(fn(string $fqn) => \payment\MethodLib::getByFqn($eStructure, $fqn), [\payment\MethodLib::CHECK, \payment\MethodLib::TRANSFER]);
+
+			$eConfiguration['membershipMethods'] = array_map(fn(\payment\Method $eMethod) => $eMethod['id'], $methods);
+			ConfigurationLib::update($eConfiguration, ['membershipMethods']);
+
+			return $methods;
+
+		});
+
+		$this->forgetSeed();
+
+		return [...array_values(MembershipPriceLib::getByAmap($eStructure)->getArrayCopy()), ...$methods];
+
+	}
+
+	/** Ce que la page du formulaire public prépare. */
+	private function formData(): \stdClass {
+		return $this->getData($this->executePageAction('amap/'.$this->amap.'/adherer', [], 'GET'));
+	}
+
+	/** La demande que le formulaire rouvert annonce modifier, telle qu'il la poste. */
+	private function getWaitingPosted(): string {
+
+		$data = $this->formData();
+		$inputs = $this->getInputs(new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e), 'waiting');
+
+		$this->assertEquals(1, count($inputs), 'le formulaire rouvert ne dit pas quelle demande il modifie');
+
+		return $inputs[0]['value'] ?? '';
+
+	}
+
+	/**
+	 * Les champs `<input>` d'un nom, avec leurs attributs.
+	 *
+	 * @return list<array<string, string>>
+	 */
+	private function getInputs(string $html, string $name): array {
+
+		preg_match_all('/<input [^>]*name="'.preg_quote($name, '/').'"[^>]*>/', $html, $inputs);
+
+		return array_map(function(string $input): array {
+			preg_match_all('/([a-z-]+)="([^"]*)"/', $input, $attributes);
+			return array_combine($attributes[1], $attributes[2]) + ['checked' => preg_match('/ checked\b/', $input) ? 'checked' : ''];
+		}, $inputs[0]);
+
+	}
+
+	/** Les valeurs cochées d'un groupe de boutons radio. */
+	private function getChecked(string $html, string $name): array {
+		return array_column(array_filter($this->getInputs($html, $name), fn(array $input) => $input['checked'] !== ''), 'value');
+	}
+
+	/**
+	 * L'action jouée et le nombre d'avis qu'elle envoie au bureau. En dev, un e-mail ne s'enregistre que
+	 * si son adresse est dans `MailSetting::$devSendOnly`, puis il part chez le fournisseur : l'adresse de
+	 * l'AMAP y est mise et les requêtes HTTP fermées, comme dans `MembershipRequestCollectionTest`.
+	 *
+	 * @return array{0: \Action, 1: int}
+	 */
+	private function countNotices(\structure\Structure $eStructure, \Closure $play): array {
+
+		$devSendOnly = \mail\MailSetting::$devSendOnly;
+		$last = (int)\mail\Email::model()->select(['id' => new \Sql('MAX(id)', 'int')])->get()['id'];
+
+		\mail\MailSetting::$devSendOnly = [$eStructure['legalEmail']];
+		\util\CurlLib::setLocked(TRUE);
+
+		try {
+			$action = $play();
+		} finally {
+			\util\CurlLib::setLocked(FALSE);
+			\mail\MailSetting::$devSendOnly = $devSendOnly;
+		}
+
+		return [$action, \mail\Email::model()->where('id', '>', $last)->whereTo($eStructure['legalEmail'])->count()];
+
 	}
 
 	/** La demande telle que le formulaire la dépose, avant que le lien de l'e-mail soit suivi. */

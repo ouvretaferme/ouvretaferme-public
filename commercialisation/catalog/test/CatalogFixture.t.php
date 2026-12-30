@@ -559,6 +559,70 @@ abstract class CatalogFixtureTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Le montant de chaque rangée chiffrée d'une facture (`\selling\InvoiceUi::getRecord()`), par son libellé et dans leur
+	 * ordre, avec son signe et ses milliers : ce que la fiche réclame ne se décide que dans son rendu.
+	 *
+	 * @return array<string, float>
+	 */
+	protected function readInvoiceAmounts(string $body): array {
+
+		$labels = [s("Montant"), s("Payée"), s("Déjà réglé"), s("À régler"), s("Net à payer"), s("À rembourser")];
+
+		preg_match_all('/<div class="util-record-label">('.implode('|', $labels).')<\/div>.*?(-?\d[\d\x{00A0}]*),(\d{2})/su', $body, $matches, PREG_SET_ORDER);
+
+		$amounts = [];
+
+		foreach($matches as [, $label, $units, $cents]) {
+			$amounts[$label] = (float)(str_replace("\u{00A0}", '', $units).'.'.$cents);
+		}
+
+		return $amounts;
+
+	}
+
+	/**
+	 * Le nombre de factures et la somme de leurs restes à régler, ou de ce que leur relance réclame, partout où le produit
+	 * les additionne : les tuiles « Attente de règlement » et « 1re relance » de la liste
+	 * (`\selling\InvoiceLib::getFigures()`), puis le bloc des factures non réglées de l'accueil, sa ligne de 1re relance et
+	 * celle des échues qu'aucune relance ne prend (`\selling\DashboardLib::load()`). `$before`, une lecture précédente, s'en
+	 * retranche.
+	 *
+	 * @return array<string, array{0: int, 1: float}>
+	 */
+	protected function readInvoiceTotals(array $before = []): array {
+
+		$figures = \selling\InvoiceLib::getFigures($this->eStructure);
+		$unpaid = \selling\DashboardLib::load('selling-unpaid', $this->eStructure);
+
+		$first = $unpaid['lines'][\selling\Invoice::REMINDER_FIRST] ?? NULL;
+		$none = $unpaid['lines'][\selling\Invoice::REMINDER_NONE] ?? NULL;
+
+		$totals = [
+			'tuile en attente' => [$figures['awaiting'], $figures['due']],
+			'tuile 1re relance' => [$figures[\selling\Invoice::REMINDER_FIRST], $figures[\selling\Invoice::REMINDER_FIRST.'Due']],
+			'accueil' => [$unpaid['invoices'] ?? 0, $unpaid['amount'] ?? 0.0],
+			'accueil 1re relance' => [$first['invoices'] ?? 0, $first['amount'] ?? 0.0],
+			'accueil sans relance' => [$none['invoices'] ?? 0, $none['amount'] ?? 0.0],
+		];
+
+		foreach($totals as $place => [$number, $amount]) {
+			$totals[$place] = [$number - ($before[$place][0] ?? 0), round($amount - ($before[$place][1] ?? 0.0), 2)];
+		}
+
+		return $totals;
+
+	}
+
+	/** Le montant qu'annonce la notification de la facture échue, `NULL` quand elle ne s'annonce pas. */
+	protected function readInvoiceNotified(\selling\Invoice $eInvoice): ?float {
+
+		$eNotification = \selling\NotificationLib::describe(\selling\NotificationLib::INVOICE_DUE, $this->eStructure, $eInvoice['id']);
+
+		return $eNotification->empty() ? NULL : $eNotification['content']['amount'];
+
+	}
+
 	/** Un autre client particulier, collectif et sans utilisateur, pour les offres limitées à certains clients. */
 	protected function getCustomerOther(): \selling\Customer {
 

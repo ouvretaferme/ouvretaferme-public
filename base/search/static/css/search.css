@@ -1,0 +1,15 @@
+/* « Chercher une page », posée par new \Panel(attributes: ['class' => 'search-panel']).
+   Au téléphone, la feuille du cadriciel prend la hauteur de l'écran, que le clavier réduira : elle ne saute pas
+   à chaque lettre quand la liste grandit ou rétrécit. Avec la colonne, sa place est celle que le gabarit lui
+   donne à droite de la colonne (`template-structure.css`), dont le palier n'est pas celui d'un package. */
+@media not all and (min-width: 768px) {
+
+	.search-panel-dialog {
+		flex-grow: 1;
+	}
+
+}
+
+.search-field {
+	margin-bottom: var(--space-md);
+}

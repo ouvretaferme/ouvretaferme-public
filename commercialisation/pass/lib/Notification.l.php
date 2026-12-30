@@ -2,8 +2,8 @@
 namespace pass;
 
 /**
- * Ce que le package `pass` apporte au centre de notifications, hors affichage : un abonnement souscrit en ligne sur
- * une boutique, et le débit d'une échéance sur la carte d'un abonné qui n'aboutit pas.
+ * Ce que le package `pass` apporte au centre de notifications, hors affichage : un abonnement souscrit en ligne, et le
+ * débit d'une échéance sur la carte d'un abonné qui n'aboutit pas.
  *
  * Le contrat de la paire `NotificationLib` + `NotificationUi` est écrit dans `base/notification/CLAUDE.md` et tenu par
  * `base/notification/test/NotificationTypeSentinel.t.php`.
@@ -15,7 +15,7 @@ namespace pass;
 class NotificationLib {
 
 	/**
-	 * Un abonnement souscrit et payé par un client sur une boutique en ligne, `reference` portant l'abonnement et `group`
+	 * Un abonnement souscrit par un client, sur une boutique ou par un lien, `reference` portant l'abonnement et `group`
 	 * l'offre : deux abonnés du même jour à la même offre font une ligne. Il suit la commande reçue de la boutique
 	 * (`shop-sale`), qui ne lit que les ventes datées d'un créneau, ce qu'une souscription n'a pas.
 	 */
@@ -88,8 +88,9 @@ class NotificationLib {
 	 * L'abonnement, relu.
 	 *
 	 * ⚠️ Borné par la structure : `Pass` vit dans la base commune, où un identifiant seul désigne l'abonnement de
-	 * n'importe quel tenant, et `QueueLib::push()` est public. Et borné à un abonnement né en boutique : celui que la
-	 * structure ajoute elle-même n'a rien à lui apprendre, et ressort vide comme un abonnement disparu.
+	 * n'importe quel tenant, et `QueueLib::push()` est public. Et borné à un abonnement souscrit par le client, en boutique
+	 * ou, sans elle, créé par son compte : celui que la structure ajoute elle-même n'a rien à lui apprendre, et ressort vide
+	 * comme un abonnement disparu.
 	 *
 	 * `content` ne garde ni adresse ni moyen de joindre le client : il reste trente jours dans le centre.
 	 */
@@ -97,8 +98,8 @@ class NotificationLib {
 
 		$ePass = Pass::model()
 			->select([
-				'id', 'price', 'deliveries', 'startAt',
-				'customer' => ['name'],
+				'id', 'price', 'deliveries', 'startAt', 'createdBy',
+				'customer' => ['name', 'user'],
 				'offer' => ['name'],
 				'sale' => ['shop' => ['name']]
 			])
@@ -108,7 +109,10 @@ class NotificationLib {
 
 		if(
 			$ePass->empty() or
-			$ePass['sale']['shop']->empty()
+			(
+				$ePass['sale']['shop']->empty() and
+				($ePass['createdBy']->empty() or $ePass['createdBy']->is($ePass['customer']['user']) === FALSE)
+			)
 		) {
 			return new \notification\Notification();
 		}
@@ -118,7 +122,7 @@ class NotificationLib {
 			'content' => [
 				'customer' => $ePass['customer']['name'],
 				'offer' => $ePass['offer']['name'],
-				'shop' => $ePass['sale']['shop']['name'],
+				'shop' => $ePass['sale']['shop']->empty() ? NULL : $ePass['sale']['shop']['name'],
 				'startAt' => $ePass['startAt'],
 				'deliveries' => $ePass['deliveries'],
 				'amount' => $ePass['price']
@@ -129,15 +133,17 @@ class NotificationLib {
 
 	/**
 	 * L'échéance, relue, bornée par la structure pour la même raison que l'abonnement. Une échéance réglée depuis, ou
-	 * dont le débit a été repris, n'a plus rien à dire.
+	 * dont le débit a été repris, n'a plus rien à dire, ni celle que l'échéancier ne demande plus (`PaymentLib::fill()`).
+	 *
+	 * Le montant est ce qui manque à l'échéance, que la carte a tenté de prendre et que l'e-mail du refus dit au client.
+	 * Quand un règlement l'a couverte depuis, c'est celui de l'échéancier lu. Un débit sans réponse dont l'échéance s'y lit
+	 * à montant nul prend ce que la carte a pu prendre (`Payment::getCardAmount()`), ou zéro quand la troncature a déjà
+	 * ramené l'échéance à rien en base (`PaymentLib::truncate()`).
 	 */
 	private static function describeCardFailed(\structure\Structure $eStructure, ?int $reference): \notification\Notification {
 
 		$ePayment = Payment::model()
-			->select([
-				'id', 'dueAt', 'amount', 'card', 'cardFailure',
-				'pass' => ['customer' => ['name'], 'offer' => ['name']]
-			])
+			->select(['id', 'pass', 'dueAt', 'card', 'cardFailure'])
 			->whereId($reference)
 			->whereStructure($eStructure)
 			->whereCard('IN', [Payment::FAILED, Payment::UNKNOWN])
@@ -147,19 +153,37 @@ class NotificationLib {
 			return new \notification\Notification();
 		}
 
+		$ePass = PassLib::getById($ePayment['pass']['id'], Pass::getSelection());
+
+		PaymentLib::fill($ePass);
+
+		$ePaymentRead = $ePass['cPayment']->find(fn(Payment $ePaymentPass) => $ePaymentPass->is($ePayment))->first() ?? new Payment();
+
+		if($ePaymentRead->empty()) {
+			return new \notification\Notification();
+		}
+
+		if($ePaymentRead['missing'] > 0.0) {
+			$amount = $ePaymentRead['missing'];
+		} else if($ePaymentRead['amount'] > 0.0) {
+			$amount = $ePaymentRead['amount'];
+		} else {
+			$amount = $ePaymentRead->getCardAmount() ?? 0.0;
+		}
+
 		return new \notification\Notification([
-			'group' => $ePayment['pass']['offer']['id'],
+			'group' => $ePass['offer']['id'],
 			'content' => [
-				'pass' => $ePayment['pass']['id'],
-				'customer' => $ePayment['pass']['customer']['name'],
-				'offer' => $ePayment['pass']['offer']['name'],
+				'pass' => $ePass['id'],
+				'customer' => $ePass['customer']['name'],
+				'offer' => $ePass['offer']['name'],
 				'dueAt' => $ePayment['dueAt'],
 				'card' => $ePayment['card'],
 				'failure' => $ePayment['cardFailure'],
 				// Lu à l'émission, le nom du prestataire ou NULL : le dossier finit par être validé, et la notification garde
 				// la cause du jour
 				'chargesPending' => ($ePayment['cardFailure'] === Payment::UNREACHABLE and PassCardLib::isChargesPending($eStructure)) ? PassCardLib::getProviderName() : NULL,
-				'amount' => $ePayment['amount']
+				'amount' => $amount
 			]
 		]);
 

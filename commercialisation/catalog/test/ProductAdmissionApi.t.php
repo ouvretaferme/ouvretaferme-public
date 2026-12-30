@@ -11,11 +11,10 @@ namespace catalog;
  * Offer::product.offerable, qui lit getForType().
  *
  * Un champ reçoit un produit quand la spécification le décrit comme l'identifiant d'un élément `Product`,
- * à tout niveau du corps. Les listes d'articles que la spécification ne décrit pas (UNDESCRIBED) se
- * déclarent à part, et le test rougit le jour où elle les décrit.
+ * à tout niveau du corps. Une liste d'articles publiée sans la description de ses champs échappe au test.
  *
- * Le test est rouge sur une écriture qui reçoit un produit sans être déclarée dans ROUTES ou UNDESCRIBED,
- * sur une déclaration que la spécification ne porte plus, et, pour chaque route jouée, sur une réponse qui
+ * Le test est rouge sur une écriture qui reçoit un produit sans être déclarée dans ROUTES, sur une
+ * déclaration que la spécification ne porte plus, et, pour chaque route jouée, sur une réponse qui
  * n'est pas celle qu'elle déclare, refus comme acceptation : une route déclarée « accepte » qui se met à
  * refuser rougit aussi, pour que la déclaration suive le correctif.
  *
@@ -37,17 +36,16 @@ class ProductAdmissionApiTest extends CatalogFixtureTest {
 		// Item::product.loaded admet un produit inactif (Product::getManipulable()) et ne lit pas le type de la
 		// vente ; l'écran d'ajout propose les produits de SaleLib::getForSale(), actifs et du type de la vente
 		'POST saleItem product' => ['inactive' => self::ACCEPTED, 'type' => self::ACCEPTED],
+		'POST sale productsList[].product' => ['inactive' => self::ACCEPTED, 'type' => self::ACCEPTED],
 		'PATCH sale/{id}/addProducts productsList[].product' => ['inactive' => self::ACCEPTED, 'type' => self::ACCEPTED],
+		'POST market productsList[].product' => 'non joué : la même construction Item::product.loaded que POST saleItem, sur un marché',
+		// Le seul ajout qui juge le produit comme l'écran, Item::product.offerable
+		'PATCH market/{id}/addProducts productsList[].product' => ['inactive' => self::REFUSED, 'type' => self::REFUSED],
+		'POST composition productsList[].product' => 'non joué : la même construction Item::product.loaded que POST saleItem, sur une vente de composition',
 		'POST compositionItem product' => 'non joué : la même construction Item::product.loaded que POST saleItem, sur une vente de composition',
 		'PATCH composition/{id}/addProducts productsList[].product' => 'non joué : la même construction Item::product.loaded que POST saleItem, sur une vente de composition',
+		'POST composition product' => 'hors typologie : le produit composé dont la composition décrit le contenu, aucun article ne reçoit ce produit',
 		'POST product duplicateOf' => 'hors typologie : la fiche dont le nouveau produit copie la présentation, aucune vente ne reçoit ce produit',
-	];
-
-	/** Les listes d'articles qui portent un produit sans que la spécification les décrive, chacune avec ce qu'elle fait. */
-	const UNDESCRIBED = [
-		'POST sale productsList' => ['inactive' => self::ACCEPTED, 'type' => self::ACCEPTED],
-		'POST composition productsList' => 'non joué : la même construction Item::product.loaded que POST saleItem, sur une vente de composition',
-		'POST market productsList' => 'non joué : la même construction Item::product.loaded que POST saleItem, sur un marché',
 	];
 
 	private array $spec;
@@ -63,17 +61,6 @@ class ProductAdmissionApiTest extends CatalogFixtureTest {
 		$this->assertEquals([], array_values(array_diff($found, array_keys(self::ROUTES))), 'écriture qui reçoit un produit sans être déclarée dans ROUTES');
 		$this->assertEquals([], array_values(array_diff(array_keys(self::ROUTES), $found)), 'déclaration de ROUTES que la spécification ne porte plus');
 
-		foreach(array_keys(self::UNDESCRIBED) as $key) {
-
-			[$method, $route, $field] = explode(' ', $key);
-
-			$schema = $this->getBodySchema($method, $route);
-
-			$this->assertTrue(array_key_exists($field, $schema['properties'] ?? []), $key.' : la route publie encore ce champ');
-			$this->assertFalse(isset($schema['properties'][$field]['items']), $key.' : la spécification le décrit désormais, il sort de UNDESCRIBED');
-
-		}
-
 	}
 
 	public function testInactiveAndOutOfType(): void {
@@ -83,7 +70,7 @@ class ProductAdmissionApiTest extends CatalogFixtureTest {
 
 		$players = $this->getPlayers();
 
-		foreach(self::ROUTES + self::UNDESCRIBED as $key => $expected) {
+		foreach(self::ROUTES as $key => $expected) {
 
 			if(is_string($expected)) {
 				$this->assertTrue(str_starts_with($expected, 'non joué : ') or str_starts_with($expected, 'hors typologie : '), $key.' : une route non jouée dit pourquoi');
@@ -185,7 +172,8 @@ class ProductAdmissionApiTest extends CatalogFixtureTest {
 			]),
 			'POST saleItem product' => fn(\product\Product $eProduct) => $this->callApi('POST', 'saleItem', body: ['sale' => $getSale()] + $item($eProduct)),
 			'PATCH sale/{id}/addProducts productsList[].product' => fn(\product\Product $eProduct) => $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => [$item($eProduct)]], get: ['id' => $getSale()]),
-			'POST sale productsList' => fn(\product\Product $eProduct) => $createSale([$item($eProduct)]),
+			'POST sale productsList[].product' => fn(\product\Product $eProduct) => $createSale([$item($eProduct)]),
+			'PATCH market/{id}/addProducts productsList[].product' => fn(\product\Product $eProduct) => $this->callApi('PATCH', 'market/{id}/addProducts', body: ['productsList' => [$item($eProduct)]], get: ['id' => $this->createMarket(['preparationStatus' => \selling\Sale::DRAFT])['id']]),
 		];
 
 	}

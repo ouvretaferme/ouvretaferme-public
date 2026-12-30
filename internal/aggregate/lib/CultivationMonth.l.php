@@ -8,7 +8,8 @@ namespace aggregate;
  * pages se parcourent toutes : ce tableau ne dépend pas de la structure qui le lit. Il y en a un par jeu de filtres
  * du bandeau (`CultivationCropPlanLib::getViewFilters()`), climat, palier d'altitude et mode, un nombre de fermes
  * distinctes ne s'additionnant pas d'un tableau à l'autre. Seule la ligne de commande le calcule, par le cron de la nuit (`plant/cron/community`) ou par `aggregate/configure/cultivationMonth` :
- * le calcul parcourt toutes les espèces, 210 requêtes et 4 s en dev, que chaque lecteur referait tant que la clé manque. Une requête web lit donc le cache ou rien.
+ * le calcul parcourt toutes les espèces, 210 requêtes et 4 s en dev, que chaque lecteur referait tant que la clé manque. Une requête web lit donc le cache ou rien,
+ * sauf celle d'un réseau (getNetwork()), dont le calcul ne parcourt que ses fermes.
  */
 class CultivationMonthLib {
 
@@ -18,7 +19,19 @@ class CultivationMonthLib {
 	// Une semaine : une projection manquée laisse le décompte de la veille à l'écran, un nombre d'hier vaut mieux que pas de carte.
 	private const CACHE_TIMEOUT = 604800;
 
+	// Les tableaux d'un réseau (CultivationFloorLib::withNetwork()) se calculent à la lecture, sur sa seule population.
+	// La génération avance à chaque calcul de nuit : un tableau calculé sur l'agrégat de la veille ne se relit plus.
+	private const CACHE_KEY_NETWORK = 'aggregate-cultivation-month-network-1';
+	private const CACHE_KEY_GENERATION = 'aggregate-cultivation-month-generation';
+
+	// Six heures : une ferme qui cesse de partager change la population, donc la clé, et ne se lit plus dès la requête suivante.
+	private const CACHE_TIMEOUT_NETWORK = 21600;
+
 	public static function get(?string $climate = NULL, ?string $altitude = NULL, ?string $mode = NULL): array {
+
+		if(CultivationFloorLib::get()->isLifted()) {
+			return self::getNetwork()[self::getKey($climate, $altitude, $mode)] ?? self::getEmpty();
+		}
 
 		$table = \Cache::redis()->get(self::CACHE_KEY.self::getKey($climate, $altitude, $mode));
 
@@ -38,6 +51,33 @@ class CultivationMonthLib {
 		foreach(self::compute() as $key => $table) {
 			\Cache::redis()->set(self::CACHE_KEY.$key, $table, self::CACHE_TIMEOUT);
 		}
+
+		\Cache::redis()->increment(self::CACHE_KEY_GENERATION);
+
+	}
+
+	/**
+	 * Les tableaux de la population d'un réseau, sous une clé qui porte la génération du calcul de nuit et les fermes
+	 * lues. La clé ne nomme ni le réseau ni la cible : la population décide seule de ce que contient le tableau, et deux
+	 * cibles qui lisent les mêmes fermes lisent les mêmes nombres. Contrairement au parc, le calcul se fait ici, à la
+	 * première lecture : il ne parcourt que les cultures de quelques fermes.
+	 *
+	 * @return array<string, array>
+	 */
+	private static function getNetwork(): array {
+
+		$floor = CultivationFloorLib::get();
+
+		$key = self::CACHE_KEY_NETWORK.'-'.(int)\Cache::redis()->get(self::CACHE_KEY_GENERATION).'-'.sha1(implode(',', $floor->structures));
+
+		$tables = \Cache::redis()->get($key);
+
+		if($tables === FALSE) {
+			$tables = self::compute();
+			\Cache::redis()->set($key, $tables, self::CACHE_TIMEOUT_NETWORK);
+		}
+
+		return $tables;
 
 	}
 
@@ -216,7 +256,7 @@ class CultivationMonthLib {
 
 		foreach($cCultivation as $eCultivation) {
 
-			if($eCultivation['structures'] >= CultivationSetting::SLOT_STRUCTURES_MIN) {
+			if($eCultivation['structures'] >= CultivationFloorLib::get()->slotStructures) {
 				$total[$eCultivation['month']] = $eCultivation['structures'];
 			}
 
@@ -228,8 +268,11 @@ class CultivationMonthLib {
 
 	private static function getModel(?array $structures = NULL): CultivationModel {
 
+		$floor = CultivationFloorLib::get();
+
 		return Cultivation::model()
 			->whereStructure('IN', $structures, if: $structures !== NULL)
+			->where('structure', 'IN', $floor->structures, if: $floor->isLifted())
 			->whereOnline(TRUE)
 			->where('structureSeries', '>', CultivationSetting::STRUCTURE_SERIES_MIN);
 

@@ -42,26 +42,27 @@ Relevées sur la photo :
 
 | Pièce | Couleur |
 |---|---|
-| Bardage | `#dcc4b4` |
-| Nervures, rail, traverses | `#bfa390` |
-| Vantaux | `#d2b8a6` |
-| Toit | `#8b8882` |
-| Béton | `#9c978d` |
+| Bardage | `#d5c6ab` |
+| Nervures | `#efe3cc` |
+| Rail, traverses | `#c79a62` |
+| Vantaux | `#efe3cc` |
+| Toit | `#6f7a80` |
+| Béton | `#8d9499` |
 | Montant rouillé | `#7c3d2b` |
-| Descente d'eau | `#a3a8aa` |
+| Descente d'eau | `#8d9499` |
 
 Rendues avec la palette `P` de `helpers.js` : clair `creme` (vantaux) et `pierre` (bardage, couvre-joints),
-moyen `bois` (rail, traverses, fond de la porte) et `gris` (béton, descente d'eau), sombre `toleSombre` (toit) et `tuile`
-(montant rouillé).
+moyen `bois` (rail, traverses, fond de la porte) et `gris` (béton, descente d'eau), sombre `toleSombre` (toit).
+La rouille du montant, `#7c3d2b`, est relevée sur la photo, hors de la palette.
 
 ## Modèle
 
-`hangar.js`, 620 triangles, 6 couleurs, plafond d'un bâtiment 1 500, exporté de Blender par `hangar_blender.py` depuis le module
-écrit à la main, à l'identique. Pignon de la porte vers +Z, 10 × 18 m, faitage à 6,6 m, emprise de 11 × 18,7 m avec les débords.
+`hangar.js`, 592 triangles, 6 couleurs, plafond d'un bâtiment 1 500, généré par Blender depuis `hangar.blend` (skill 3d). Pignon de la porte vers +Z, 10 × 18 m, faitage à 6,6 m, emprise de 11 × 18,7 m avec les débords.
 Le pignon est percé de l'ouverture de la porte, 4,4 × 4,2 m. Le fond brun qui la ferme derrière les vantaux est la pièce
 `porteFond`, que la scène retire quand elle ouvre la porte ; fermé, le hangar se voit comme avant. Les vantaux portent les noms
 `vantailGauche` et `vantailDroit`. Ancres : `porte` (milieu du seuil), `porteCoin` (coin haut droit de l'ouverture, d'où la scène
-lit 4,4 × 4,2 m), `enseigne`, `faitage`. L'intérieur n'est pas modelé.
+lit 4,4 × 4,2 m), `enseigne`, `faitage`. L'intérieur a ses murs, son sol au ras du
+terrain et trois portiques ; rien n'y dépasse des murs de plus de 10 cm, la place que prend le tas de stock du bourg.
 
 À 18,7 m, la cuisson sur 16 bits s'écarte de la source de 0,14 mm, un demi-pas de sa boite : c'est le seul modèle au-delà du
 dixième de millimètre.
@@ -71,3 +72,11 @@ dixième de millimètre.
 Un relecteur a confronté la scène à la photo. Corrigé dans le modèle : bardage éclairci et rosé (il virait au caramel sous
 l'éclairage de la scène), toit aminci à 7 cm et débord ramené de 35 à 15 cm, faitière réduite, soubassement de béton ramené au nu
 du bardage, panneau rouillé élargi au quart de la façade avec sa moitié crème.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le bardage est presque lisse et le toit fait de deux plaques qui se recouvrent.
+- Trait retenu : le bardage à nervures claires tous les mètres et demi, sur les quatre faces ; vantaux à cadre, traverse et deux lames ; toit nervuré d'une seule pente ; une cornière claire aux quatre angles ; une gouttière sous chaque égout et ses descentes grises, à l'angle gauche de la façade et au bout du long mur de droite.
+- Couleurs : le montant passe de `tuile` `#b9553a` à la rouille `#7c3d2b` relevée sur la photo, une valeur hors de la palette `P` ; les nervures passent de `pierre` à `creme`. Six couleurs, comme avant.
+- Triangles 620 avant, 592 après, maximum 930.
+- La porte : le rail va de la place des vantaux ouverts à la cornière de droite, une butée à chaque bout. Le montant rouillé a la hauteur de la porte et 11 cm de large, contre 26. Le soubassement du long côté tourne aux deux angles de la façade, sur la largeur de la cornière ; le reste du pignon garde son bardage jusqu'au sol.
+- Source : cette fiche, aucune photo mesurée.

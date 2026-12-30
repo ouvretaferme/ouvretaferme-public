@@ -176,16 +176,17 @@ class TaskDayLib {
 
 		$harvests = [];
 
-		// Le planning actuel ne date une récolte que si sa quantité ne s'annule pas (`TaskLib::fillHarvestDates()`).
+		// Le planning actuel ne date une récolte que si sa quantité ne s'annule pas, au centième comme la semaine
+		// (`TaskLib::fillHarvestDates()`) : la quantité est un float32, des retraits qui l'annulent laissent un reste
 		$cHarvest = \series\Harvest::model()
 			->select([
 				'task', 'date',
-				'total' => new \Sql('SUM(quantity)', 'float')
+				'total' => new \Sql('ROUND(SUM(quantity), 3)', 'float')
 			])
 			->whereStructure($eStructure)
 			->whereWeek($week)
 			->group(['task', 'date'])
-			->having('total != 0.0')
+			->having('ROUND(SUM(quantity), '.\series\TaskLib::HARVEST_PRECISION.') != 0.0')
 			->getCollection();
 
 		foreach($cHarvest as $eHarvest) {
@@ -302,10 +303,11 @@ class TaskDayLib {
 			->group('date')
 			->getColumn('date');
 
+		// Au centième, comme `getDates()`
 		$harvests = \series\Harvest::model()
 			->select([
 				'date',
-				'total' => new \Sql('SUM(quantity)', 'float')
+				'total' => new \Sql('ROUND(SUM(quantity), '.\series\TaskLib::HARVEST_PRECISION.')', 'float')
 			])
 			->whereStructure($eStructure)
 			->whereTask($eTask)
@@ -353,7 +355,7 @@ class TaskDayLib {
 	 * - `todo` : ce qui y reste à faire, `done` : ce qui y est fait, et `time` : le temps passé ce jour-là
 	 *   sur ses interventions, par tout le monde. Les trois ignorent le masque, comme les
 	 *   comptes de la Semaine (`TaskWeekLib::countTodoByAction()`), pour ne pas changer d'une réponse ciblée
-	 *   au rechargement. `todo` est le compte de la tête de « Non défini », la seule à le porter depuis le
+	 *   au rechargement. `todo` est le compte de la tête de « Sans jour », la seule à le porter depuis le
 	 *   2026-11-24 : le masque
 	 *   ne cachant que ce qui est fait, il compte les cartes à faire visibles dans la colonne ;
 	 * - `hidden` : le masque y cache au moins une carte, ce que dit l'état vide d'une colonne vidée.

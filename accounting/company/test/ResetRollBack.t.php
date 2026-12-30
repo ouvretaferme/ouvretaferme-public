@@ -2,12 +2,10 @@
 namespace company;
 
 /**
- * Les deux façons dont `ResetLib::reset()` annule sa propre transaction par `rollBack()`, qui remet la
- * pile du serveur à 0 quel que soit l'étage (`framework/core/Module.php`) : une raison de refus
- * apparue depuis le refus lu par la page, et une panne après les écritures de la base commune. La
- * transaction du test et son décor sont défaits avec elle : chaque cas lève en dernier, et ne lit plus
- * ensuite que ce qui aurait dû ne pas survivre. D'où `CLOSED_BY_TEST`, et la classe à part (précédent :
- * `accounting/asset/test/SaleRollBack.t.php`).
+ * Les deux façons dont `ResetLib::reset()` annule sa propre transaction par `rollBack()` : une raison de
+ * refus apparue depuis le refus lu par la page, et une panne après les écritures de la base commune. Le
+ * décor que le cas a semé avant le geste survit à l'annulation (`openTestTransaction()`,
+ * `framework/core/Module.php`), et c'est sur lui que se lit ce que le geste a défait.
  *
  * Un troisième cas lève la même panne après la coupure d'un cahier gardé, dont les signatures sont sur la
  * même pile. Un quatrième la lève après le retrait des numéros de compte, dont une partie s'écrit en base
@@ -25,8 +23,6 @@ namespace company;
  * Lancement : dev/test package=company file=ResetRollBack
  */
 class ResetRollBackTest extends \proof\ProofFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	const STRUCTURE = \structure\FixtureLib::F7;
 
@@ -245,9 +241,8 @@ class ResetRollBackTest extends \proof\ProofFixtureTest {
 		$this->assertFalse(\journal\Operation::model()->inTransaction(), 'le geste n\'a pas annulé sa transaction');
 		$this->assertEquals($decor, $this->getDecor(), 'les exercices, les comptes et l\'activation de la comptabilité ont survécu à la panne');
 
-		// La mise à l'écart du média a gardé son hash pour l'effacement qui suit le COMMIT. Le média est né
-		// dans la transaction défaite, donc sa ligne n'existe plus : l'appel montre qu'un statut annulé ne
-		// laisse rien à effacer, le fichier restant sur le disque
+		// La mise à l'écart du média a gardé son hash pour l'effacement qui suit le COMMIT, et son statut est
+		// revenu avec l'annulation : l'appel ne trouve rien à effacer
 		\media\MediaLib::deleteFiles();
 
 		$this->assertEquals([TRUE], $this->getOnDisk($cFile), 'le fichier du justificatif reste sur le disque');
@@ -256,9 +251,8 @@ class ResetRollBackTest extends \proof\ProofFixtureTest {
 
 	/**
 	 * La panne arrive après la coupure d'un cahier gardé, dont `CashLib::detachCashflow()` signe chaque ligne :
-	 * la signature est sur la même pile que le geste, et l'annulation l'emporte avec lui. Le cahier, né dans
-	 * la transaction du test, disparaît aussi : ce qui se lit après, c'est la chaîne de la caisse revenue à
-	 * son état d'avant le cas.
+	 * la signature est sur la même pile que le geste, et l'annulation l'emporte avec lui. Le cahier, semé avant
+	 * le geste, garde les signatures de ses lignes et le lien que la coupure retirait.
 	 */
 	public function testAFailureAfterTheCutUndoesTheSignatures(): void {
 
@@ -288,16 +282,21 @@ class ResetRollBackTest extends \proof\ProofFixtureTest {
 
 		$this->assertFalse(\journal\Operation::model()->inTransaction(), 'le geste n\'a pas annulé sa transaction');
 		$this->assertTrue($nSignatureCut > $nSignature, 'le décor a signé ses lignes avant le geste');
-		$this->assertEquals($nSignature, $countSignatures(), 'la signature de la coupure est défaite avec le geste');
-		$this->assertEquals(0, \cash\Cash::model()->whereId($eCash['id'])->count(), 'et la ligne avec la transaction du test');
+		$this->assertEquals($nSignatureCut, $countSignatures(), 'la signature de la coupure est défaite avec le geste');
+
+		$eCashAfter = \cash\Cash::model()
+			->select('cashflow')
+			->whereId($eCash['id'])
+			->get();
+
+		$this->assertTrue($eCashAfter->notEmpty() and $eCashAfter['cashflow']->is($eCashflow), 'et la ligne garde son mouvement');
 
 	}
 
 	/**
 	 * La panne arrive après le retrait des numéros de compte, dont une partie s'écrit en base commune : le
-	 * retrait est sur la même pile que le geste, et l'annulation l'emporte avec lui. Le produit, né dans la
-	 * transaction du test, disparaît aussi : ce qui se lit après, c'est que plus aucune ligne de la base
-	 * commune ne porte ce que le cas y a écrit, retrait compris.
+	 * retrait est sur la même pile que le geste, et l'annulation l'emporte avec lui. Le produit, semé avant le
+	 * geste, garde son numéro.
 	 */
 	public function testAFailureAfterTheRemovalUndoesTheCommonBase(): void {
 
@@ -326,7 +325,13 @@ class ResetRollBackTest extends \proof\ProofFixtureTest {
 		$this->assertFailure(fn() => ResetLib::reset(\structure\StructureLib::getById($this->eStructure['id']), [\account\Configuration::class]));
 
 		$this->assertFalse(\product\Product::model()->inTransaction(), 'le geste n\'a pas annulé la transaction de la base commune');
-		$this->assertEquals(0, \product\Product::model()->whereId($eProduct['id'])->count(), 'le produit et son retrait sont défaits avec le geste');
+
+		$eProductAfter = \product\Product::model()
+			->select('privateAccountNumber')
+			->whereId($eProduct['id'])
+			->get();
+
+		$this->assertEquals('70118', $eProductAfter->empty() ? NULL : $eProductAfter['privateAccountNumber'], 'le retrait du numéro est défait avec le geste');
 		$this->assertEquals($decor, $this->getDecor(), 'les exercices, les comptes et l\'activation de la comptabilité ont survécu à la panne');
 
 	}

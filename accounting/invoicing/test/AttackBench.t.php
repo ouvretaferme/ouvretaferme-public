@@ -42,6 +42,7 @@ class AttackBenchTest extends \account\AccountingTest {
 		'invoicing/invoicing:/@/invoicing/invoicing:doUpdatePaymentCollection' => 'invoicingOut',
 		'invoicing/invoicing:/@/invoicing/invoicing:updatePayment' => 'invoicingOut',
 		'invoicing/invoicing:changeStatus' => 'invoicingConnected',
+		'invoicing/invoicing:computePartialApproval' => 'invoicingConnected',
 		'invoicing/invoicing:contentPdf' => 'invoicingPdf',
 		'invoicing/invoicing:doAddEvent' => 'invoicingSuspended',
 		'invoicing/invoicing:doApprove' => 'invoicingConnected',

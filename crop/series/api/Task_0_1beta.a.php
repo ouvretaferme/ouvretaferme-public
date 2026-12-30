@@ -47,17 +47,16 @@ class Task_0_1betaApi extends \ModuleApi {
 		 * L'unité ne se pose qu'une fois. Une intervention qui n'en a pas encore prend celle du corps ;
 		 * ensuite elle s'impose, une même intervention ne mélangeant pas les kilos et les bottes : une autre
 		 * unité est refusée (`Task::harvestUnit.locked`), une unité absente reprend la sienne. Une quantité
-		 * ajoutée après aujourd'hui est refusée (`Task::harvestDates.future`), un retrait reste permis.
+		 * ajoutée après aujourd'hui est refusée (`Task::harvestDates.future`), comme celle d'un jour où
+		 * l'intervention ne pourrait pas être faite (`Task::harvestDates.season`,
+		 * `Task::harvestDates.perennial`, `Task::harvestDates.continued`, `Task::harvestDates.interval`).
+		 * Un retrait reste permis.
 		 *
 		 * L'écran propose en plus d'entrer la quantité au stock d'un produit (task.p.php,
 		 * doUpdateHarvestCollection). L'API ne le fait pas : un mouvement de stock est une écriture qui
 		 * regarde le catalogue, et elle aura sa ressource plutôt qu'un effet de bord ici.
 		 */
 		$this->requestPatch('task/{id}/harvest', [], function(\ApiData $data) {
-
-			if($data->e->acceptUpdate() === FALSE) {
-				throw new \ApiException('Can not update', 'accept_update', 412);
-			}
 
 			$fw = new \FailWatch();
 
@@ -79,13 +78,20 @@ class Task_0_1betaApi extends \ModuleApi {
 			TaskLib::fillHarvestDates($cTask);
 			TaskLib::fillDistribution($cTask);
 
+			$harvestRead = $data->e['harvest'];
+
+			// La quantité se lit comme celle de l'écran : un texte qui n'est pas un nombre est refusé, pas converti
+			$data->e->build(['harvestMore'], ['harvestMore' => $data->body['quantity']], new \PropertyList('update', 'api'));
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
 			// 'fair' sur une intervention seule lui donne toute la quantité : la répartition sur
 			// plusieurs interventions est un geste de tableau, que l'API laisse à l'appelant.
 			TaskLib::buildHarvests(
 				$cTask,
-				(float)$data->body['quantity'],
-				(string)$data->body['date'],
-				(string)($data->body['unit'] ?? $data->e['harvestUnit'] ?? ''),
+				$data->e['harvestMore'],
+				$data->body['date'],
+				$data->body['unit'] ?? $data->e['harvestUnit'] ?? '',
 				'fair'
 			);
 
@@ -93,7 +99,7 @@ class Task_0_1betaApi extends \ModuleApi {
 				throw new \ResourceApiException($fw);
 			}
 
-			TaskLib::update($data->e, ['harvest', 'harvestUnit']);
+			TaskLib::updateHarvest($data->e, $harvestRead);
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
@@ -109,15 +115,17 @@ class Task_0_1betaApi extends \ModuleApi {
 		 * TaskLib::getPropertiesWrite() ne construisant jamais `status`.
 		 *
 		 * `done` est construit comme à la création d'une intervention faite, par les mêmes étapes : un
-		 * traitement avec produit y exige son jour. Le web, lui, fait à la semaine courante une sélection
-		 * cochée sans semaine ; la route n'en devine aucune, et un corps sans `done` est refusé par son
-		 * étape. Un jour à venir est refusé comme au web (TaskLib::checkDoneDate()). Hors de ce traitement,
-		 * à la semaine seule, la semaine faite et son jour sont déduits comme au web
-		 * (TaskLib::updateDoneCollection()).
+		 * traitement y exige son jour, son produit, sa dose et sa surface traitée. Le web, lui, fait à la
+		 * semaine courante une sélection cochée sans semaine ; la route n'en devine aucune, et un corps sans
+		 * `done` est refusé par son étape. Un jour à venir est refusé comme au web (TaskLib::checkDoneDate()), et une
+		 * semaine à venir sans jour aussi (TaskLib::validateDoneWeekPast()).
+		 * Hors d'un traitement, à la semaine seule, la semaine faite et son jour sont déduits comme au web
+		 * (TaskLib::updateDoneCollection()). L'étape `season` a jugé la semaine du corps, et la semaine déduite, qui peut
+		 * être plus tardive, se juge à son tour (TaskLib::validateDoneSeason()).
 		 *
-		 * Un refus d'état part en 400 par un fail du module, et non en 412 `accept_*` comme task/{id}/harvest :
-		 * le cliquet ROUTE_MESSAGE de ApiDocWriteSentinel refuse un code de route sans message traduit, et le
-		 * message d'un fail vit dans Alert.u.php. La même raison vaut pour task/{id}/todo.
+		 * Un refus d'état part en 400 par un fail du module, et non en 412 `accept_*` : le cliquet
+		 * ROUTE_MESSAGE de ApiDocWriteSentinel refuse un code de route sans message traduit, et le message
+		 * d'un fail vit dans Alert.u.php. La même raison vaut pour task/{id}/todo.
 		 *
 		 * La coche du planning hebdomadaire ajoute du temps à la personne qui coche quand la structure
 		 * suit le temps (updateDoneWithTime()) : l'API ne le fait pas, le temps passe par POST timesheet.
@@ -135,18 +143,20 @@ class Task_0_1betaApi extends \ModuleApi {
 
 			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
+			// Une semaine à venir se refuse : le Lib la ramènerait à la semaine en cours, et la route répondrait sur une
+			// semaine que le corps n'a pas envoyée.
 			if($data->e['doneDate'] !== NULL) {
 				TaskLib::checkDoneDate($data->e['doneDate'], $data->e['doneWeek']);
+			} else {
+				TaskLib::validateDoneWeekPast($data->e['doneWeek']);
+				TaskLib::validateDoneSeason(new \Collection([$data->e['id'] => $data->e]), $data->e['doneWeek'], byTask: TRUE);
 			}
 
-			$cTask = TaskLib::updateDoneCollection(new \Collection([$data->e['id'] => $data->e]), $data->e['doneWeek'], $data->e['doneDate']);
+			// La garde isTodo() d'avant lit l'élément hors verrou : le second de deux envois la franchit, et c'est le Lib qui le
+			// refuse, sous son verrou, comme le traitement devenu incomplet entre-temps.
+			TaskLib::updateDoneCollection(new \Collection([$data->e['id'] => $data->e]), $data->e['doneWeek'], $data->e['doneDate'], refuse: TRUE);
 
-			// Un traitement resté sans jour n'est pas fait (TaskLib::getDoneDayMissing()) : l'étape de `done` l'a
-			// déjà refusé, sauf écriture d'une autre voie survenue entre les deux.
-			if($cTask->empty()) {
-				Task::fail('done.treatmentDay');
-				throw new \ResourceApiException($fw);
-			}
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
 			$data->pushObject(NULL, $this->getById($data));
 
@@ -155,7 +165,8 @@ class Task_0_1betaApi extends \ModuleApi {
 		/**
 		 * Remettre à faire une intervention faite, comme le web (task.p.php, doUpdateTodoCollection, qui
 		 * refuse une intervention à faire). La semaine et le jour faits sont effacés, la planification et le
-		 * temps passé restent.
+		 * temps passé restent. Une intervention d'une série clôturée est refusée par le Lib, comme à l'écran
+		 * (Task::acceptTodo()).
 		 */
 		$this->requestPatch('task/{id}/todo', [], function(\ApiData $data) {
 
@@ -166,7 +177,9 @@ class Task_0_1betaApi extends \ModuleApi {
 				throw new \ResourceApiException($fw);
 			}
 
-			TaskLib::updateTodoCollection(new \Collection([$data->e['id'] => $data->e]));
+			TaskLib::updateTodoCollection(new \Collection([$data->e['id'] => $data->e]), refuse: TRUE);
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
 			$data->pushObject(NULL, $this->getById($data));
 
@@ -176,12 +189,16 @@ class Task_0_1betaApi extends \ModuleApi {
 		 * Décaler de `increment` semaines un lot d'interventions à faire, comme « Décaler » sur une sélection (task.p.php,
 		 * doIncrementPlannedCollection ; planning/taskWeek.p.php, doBatchIncrement) : le jour prévu suit la semaine, et
 		 * l'ordre dans la semaine se perd. Comme à l'écran, le lot est refusé en entier, avant toute écriture, dès qu'une
-		 * de ses interventions ne se décale pas : faite, sans semaine prévue, ou d'une série clôturée.
+		 * de ses interventions ne se décale pas : faite, sans semaine prévue, d'une série clôturée, ou que le décalage
+		 * sortirait de la saison de sa série. Ce dernier refus est celui de PUT, `Task::planned.season`, une erreur par
+		 * intervention refusée.
 		 *
 		 * L'écran décale ce qu'il a coché ; l'API borne le lot à SeriesSetting::TASK_BATCH_LIMIT interventions. Les
 		 * écritures tiennent dans la transaction de la route, qu'une erreur en cours de lot laisse ouverte et que l'appel
 		 * défait. La réponse rend les interventions du lot relues (`list`) et celles que l'appel a changées (`changed`),
-		 * ici tout le lot : un décalage se défait par l'opposé sur les mêmes interventions.
+		 * ici celles que le décalage a déplacées : une intervention faite entre la lecture du lot et son décalage ne bouge pas
+		 * (décidé le 2026-12-18). Un décalage se défait par l'opposé sur les mêmes interventions, sauf si l'une était prévue
+		 * hors de l'année de sa saison, de la précédente et de la suivante : l'opposé l'en éloignerait, et le lot est refusé.
 		 */
 		$this->requestPost('task/plannedIncrement', [], function(\ApiData $data) {
 
@@ -205,15 +222,15 @@ class Task_0_1betaApi extends \ModuleApi {
 
 			Series::model()->beginTransaction();
 
-			TaskLib::incrementPlannedCollection($cTask, $increment);
+			$idsChanged = TaskLib::incrementPlannedCollection($cTask, $increment, byTask: TRUE);
 
-			// Le seul refus du Lib, un décalage de plus de 26 semaines, tombe avant la première écriture
+			// Les refus du Lib, un décalage de plus de 26 semaines ou hors de la saison, tombent avant la première écriture
 			Series::model()->commit();
 
 			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
 			$data->pushCollection('list', $this->getBatchAfter($data, $cTask));
-			$data->push('changed', $cTask->getIds());
+			$data->push('changed', $idsChanged);
 
 		});
 
@@ -261,33 +278,16 @@ class Task_0_1betaApi extends \ModuleApi {
 
 			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
-			$usersBefore = [];
-
-			foreach($cTask as $eTask) {
-				$usersBefore[$eTask['id']] = $eTask['plannedUsers'];
-			}
-
 			Series::model()->beginTransaction();
 
-			TaskLib::updateUser($cTask, $eUser, $action);
+			// Comptées sous le verrou de chaque intervention : une affectation écrite entre-temps par une autre requête
+			// n'est pas un changement de cet appel (décidé le 2026-12-18)
+			$idsChanged = TaskLib::updateUser($cTask, $eUser, $action);
 
 			Series::model()->commit();
 
-			$cTaskAfter = $this->getBatchAfter($data, $cTask);
-
-			$changed = [];
-
-			foreach($cTaskAfter as $eTask) {
-
-				// Sur les personnes et non sur les clés : une affectation écrite en objet par le passé se réécrit en liste
-				if(array_values($eTask['plannedUsers']) !== array_values($usersBefore[$eTask['id']])) {
-					$changed[] = $eTask['id'];
-				}
-
-			}
-
-			$data->pushCollection('list', $cTaskAfter);
-			$data->push('changed', $changed);
+			$data->pushCollection('list', $this->getBatchAfter($data, $cTask));
+			$data->push('changed', $idsChanged);
 
 		});
 
@@ -296,7 +296,7 @@ class Task_0_1betaApi extends \ModuleApi {
 			fn() => [
 				'id',
 				'cultivation', 'series', 'plant', 'variety', 'action', 'category',
-				'methods', 'tools', 'products', 'description', 'time', 'timeExpected',
+				'methods', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'description', 'time', 'timeExpected',
 				'harvest', 'harvestUnit', 'harvestSize', 'fertilizer', 'treatment',
 				'treatmentStart', 'treatmentStop', 'treatmentReentry', 'treatmentBbch',
 				'plannedWeek', 'plannedDate', 'plannedUsers', 'doneWeek', 'doneDate',
@@ -304,6 +304,8 @@ class Task_0_1betaApi extends \ModuleApi {
 				// repeat* n'est pas exposé pour cause de trop grande complexité à gérer
 			],
 			[
+				'toolsQuantity' => fn(\ApiData $data, Task $e) => \work\ToolLib::getUsesQuantity(\work\ToolLib::getUses($e)),
+				'toolsRemoved' => fn(\ApiData $data, Task $e) => \work\ToolLib::getUsesRemoved(\work\ToolLib::getUses($e)) ?? [],
 				'updatedAt' => fn(\ApiData $data, Task $e) => $e->getUpdatedOrCreatedAt()
 			]
 		);
@@ -342,6 +344,11 @@ class Task_0_1betaApi extends \ModuleApi {
 			is_array($data->body['properties'] ?? NULL) and
 			in_array('products', $data->body['properties'], TRUE) === FALSE
 		) {
+			return FALSE;
+		}
+
+		// Le corps n'est pas encore construit : une liste que l'étape `type` refusera ne désigne aucun produit
+		if(\sequence\FlowLib::isReferences($data->body['products'] ?? NULL, product: TRUE) === FALSE) {
 			return FALSE;
 		}
 
@@ -529,6 +536,13 @@ class Task_0_1betaApi extends \ModuleApi {
 
 		if(in_array($data->body['status'], [Task::TODO, Task::DONE], TRUE) === FALSE) {
 			throw new \ApiException('Unknown status', 'unknown_status', 400);
+		}
+
+		// Sans identifiant, getByStructure() rend toutes les catégories
+		if($data->body['category'] === NULL) {
+			$fw = new \FailWatch();
+			Task::fail('category.check');
+			throw new \ResourceApiException($fw);
 		}
 
 		$eCategory = \work\CategoryLib::getByStructure($data->eStructure, id: $data->body['category']);

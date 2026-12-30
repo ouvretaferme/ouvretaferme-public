@@ -6,7 +6,7 @@ namespace preaccounting;
  *
  * La règle, et la seule raison d'être de ce fichier : un anti-join sur `accountingNature` ne se
  * justifie que là où la vente écartée est reprise ailleurs. Une vente livrée jamais réglée d'un client
- * déclaré quitte « Règlements sans trace » parce que sa valeur est saisie au point de clôture
+ * déclaré quitte « Règlements à traiter » parce que sa valeur est saisie au point de clôture
  * « Autoconsommation » (`financialYear\ClosingSelfConsumptionLib`). Écarter au-delà fait disparaître des
  * lignes que plus rien ne reprend : elles ne sont comptabilisées nulle part, et aucune erreur ne le
  * signale.
@@ -225,7 +225,7 @@ class AccountingNatureScopeTest extends \account\AccountingTest {
 		return $this->contains(InvoiceLib::getForAccountingCheck($this->eStructure, $this->search()), $this->eInvoice['id']);
 	}
 
-	/** Les ventes de « Règlements sans trace » : ResumeLib::filterUnpaidSales(). */
+	/** Les ventes de « Règlements à traiter » : ResumeLib::filterUnpaidSales(). */
 	private function isUnpaid(\selling\Sale $eSale): bool {
 		return $this->contains(ResumeLib::getUnpaidSales($this->eStructure, $this->from, $this->to), $eSale['id']);
 	}

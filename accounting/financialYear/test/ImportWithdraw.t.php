@@ -877,6 +877,7 @@ class ImportWithdrawTest extends \bank\BankFixtureTest {
 			->select(['id', 'number'])
 			->whereFinancialYear($this->financialYearByYear('2026'))
 			->whereNumber('!=', NULL)
+			->sort(['id' => SORT_ASC])
 			->getCollection(NULL, NULL, 'id')
 			->makeArray(fn($eOperation) => $eOperation['number'], preserveKeys: TRUE);
 

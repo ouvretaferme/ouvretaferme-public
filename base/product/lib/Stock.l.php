@@ -238,7 +238,7 @@ class StockLib extends StockCrud {
 
 		$eUnit = UnitLib::getOneByStructure($eTask['structure'], UnitLib::getFqnByHarvestUnit($unit));
 
-		$sortVariety = $eTask['variety']->notEmpty() ? 'IF(variety = "'.Product::model()->format($eTask['variety']['name']).'", 1, 0) DESC,' : '';
+		$sortVariety = $eTask['variety']->notEmpty() ? 'IF(variety = '.Product::model()->format($eTask['variety']['name']).', 1, 0) DESC,' : '';
 
 		return Product::model()
 			->select(ProductElement::getSelection() + [
@@ -259,9 +259,40 @@ class StockLib extends StockCrud {
 
 	}
 
+	/**
+	 * La quantité d'un produit vendue sur les ventes du jour. Elle vit dans la commercialisation, que la version publique
+	 * retire : sans elle, rien ne se compte, et NULL le dit.
+	 */
+	public static function getSoldToday(Product $eProduct): ?float {
+
+		if(\structure\StructureSetting::hasCommercialisationApp() === FALSE) {
+			return NULL;
+		}
+
+		$ccItem = \selling\ItemLib::getForPastStock($eProduct['structure'], $eProduct);
+		$today = \Clock::date();
+
+		if($ccItem->offsetExists($eProduct['id']) === FALSE or $ccItem[$eProduct['id']]->offsetExists($today) === FALSE) {
+			return 0.0;
+		}
+
+		return $ccItem[$eProduct['id']][$today]['quantity'];
+
+	}
+
 	public static function set(Product $eProduct, ?float $quantity, Stock $eStock = new Stock()): void {
 
 		self::write($eProduct, ($quantity === NULL) ? fn() => NULL : new \Sql($quantity), $eStock);
+	}
+
+	/**
+	 * Un stock laissé tel que le formulaire l'a ouvert : un mouvement nul porte le commentaire et remet la date au jour,
+	 * ce qui éteint l'alarme des sept jours, comme ressaisir le même chiffre. Le solde est celui de la base, lu sous
+	 * verrou : une vente passée depuis l'ouverture reste comptée. Le chiffre d'ouverture retapé après elle ne se
+	 * distingue pas d'un champ laissé tel quel, et ne l'annule donc pas.
+	 */
+	public static function keep(Product $eProduct, Stock $eStock): void {
+		self::write($eProduct, new \Sql('stock'), $eStock);
 	}
 
 	public static function increment(Product $eProduct, float $quantity, Stock $eStock = new Stock(), bool $zeroIfNegative = FALSE): void {
@@ -283,9 +314,33 @@ class StockLib extends StockCrud {
 		self::write($eProduct, new \Sql('stock - '.$quantity), $eStock, $zeroIfNegative);
 	}
 
+	/**
+	 * Un solde que la colonne peut porter (`Stock.balance`) : au-delà, l'écriture du mouvement lèverait une erreur
+	 * SQL au lieu d'un refus. Un appelant qui écrit autre chose avec le mouvement le juge avant sa première écriture,
+	 * sur le solde qu'il a lu, et `write()` le juge de nouveau sous verrou.
+	 *
+	 * Le solde se juge comme la colonne l'arrondira : un mouvement de vente, un nombre multiplié par un colisage,
+	 * porte plus de quatre décimales, que `check()` refuserait.
+	 *
+	 * `$wrapper` rattache le refus au champ qui a choisi le stock, quand l'appelant en a un.
+	 */
+	public static function checkBalance(?float $balance, ?string $wrapper = NULL): bool {
+
+		if(Stock::model()->check('balance', ($balance === NULL) ? NULL : round($balance, 4))) {
+			return TRUE;
+		}
+
+		Stock::fail('balance.max', wrapper: $wrapper);
+		return FALSE;
+
+	}
+
 	protected static function write(Product $eProduct, mixed $sqlValue, Stock $eStock, bool $zeroIfNegative = FALSE): void {
 
 		$eProduct->expects(['structure']);
+
+		// Le solde se lit sous verrou : deux mouvements simultanés du même produit partiraient sinon du même solde, et l'un des deux se perdrait
+		Product::model()->beginTransaction();
 
 		$eProductCalculated = Product::model()
 			->select([
@@ -293,7 +348,7 @@ class StockLib extends StockCrud {
 				'newStock' => $sqlValue
 			])
 			->whereId($eProduct)
-			->get();
+			->getForUpdate();
 
 		if($eProductCalculated['newStock'] < 0) {
 
@@ -301,12 +356,23 @@ class StockLib extends StockCrud {
 				$eProductCalculated['newStock'] = 0;
 			} else {
 
+				// Rien n'est écrit : commit() ferme la transaction sans vider celle d'un appelant, que rollBack() viderait
+				Product::model()->commit();
+
 				Stock::fail('balance.negative');
 				return;
 
 			}
 
 		}
+
+		// Le refus annule toute la pile, celle d'un appelant qui a déjà écrit compris (une récolte), et lève : rendre
+		// la main le laisserait valider ce qu'il a écrit sans le mouvement.
+		$fw = new \FailWatch();
+
+		self::checkBalance(($eProductCalculated['newStock'] === NULL) ? NULL : (float)$eProductCalculated['newStock']);
+
+		$fw->validate(onKo: fn() => Product::model()->rollBack());
 
 		$eStock->merge([
 			'product' => $eProduct,
@@ -322,8 +388,6 @@ class StockLib extends StockCrud {
 		} else {
 			$eStock['quantity'] = $eProductCalculated['newStock'] - $eProductCalculated['stock'];
 		}
-
-		Product::model()->beginTransaction();
 
 		Stock::model()->insert($eStock);
 

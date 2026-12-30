@@ -2,6 +2,7 @@
 namespace learning;
 
 require_once __DIR__.'/LearningNetworkFixture.t.php';
+require_once __DIR__.'/../../../main/main/test/ListSwipeFixture.php';
 
 /**
  * La roue d'une formation (lot menus-formation, retour du 29/09 sur la formation 4 du
@@ -20,13 +21,15 @@ require_once __DIR__.'/LearningNetworkFixture.t.php';
  */
 class CourseMenuTest extends LearningNetworkFixtureTest {
 
+	use \main\ListSwipeFixture;
+
 	/**
 	 * Formation de réseau publiée et annoncée : la dépublication est présente, et la roue du tableau
 	 * du réseau est celle de l'éditeur. Le suivi n'y est plus : c'est l'onglet Stagiaires (décidé le
 	 * 2026-12-11, `TrackTab`). L'annonce aux membres n'a pas d'entrée : elle se
 	 * fait et se retire depuis l'onglet Diffusion (décidé le 2026-10-27), et la diffusion elle-même
-	 * n'en a plus (décidé le 2026-11-26). La roue s'ouvre sur la fiche, et les panneaux qui modifient
-	 * la formation n'y sont plus (décidé le 2026-12-10, `testDoors()`).
+	 * n'en a plus (décidé le 2026-11-26). La roue s'ouvre sur la fiche, puis sur les paramètres
+	 * (décidé le 2026-12-28, `testDoors()`).
 	 */
 	public function testNetwork(): void {
 
@@ -42,17 +45,17 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 		$this->assertEquals([FALSE, FALSE, FALSE, TRUE], $this->getConditionalItems($edition, $eCourse), 'la dépublication, sans entrée pour le suivi, la diffusion ni l\'annonce : '.$edition);
 
 		$this->assertEquals($edition, $this->getListMenu($this->eStructureNetwork, $eCourse), 'le tableau du réseau porte la roue de l\'éditeur');
+		$this->assertTrue(str_contains($this->getEditionHead($eCourse), 'href="/groupe/'.$this->eStructureNetwork['id'].'/formations"'), 'la flèche de l\'éditeur ramène aux formations du réseau');
 
 	}
 
 	/**
-	 * Les trois panneaux qui modifient la formation ont quitté la roue (décidé le 2026-12-10), et
-	 * chacun garde une porte sur la page de la formation : la présentation et la fiche technique par
-	 * le « Modifier » de leur bloc, dans l'onglet Fiche technique. « Paramétrer la formation », qui
-	 * réunissait les réglages d'inscription, est retiré : chacun se règle par le panneau de sa
-	 * section, dans l'onglet où la formation règle ses inscriptions
-	 * (`CourseUi::getEditionEnrollmentTab()`), l'Organisation d'une formation à dates, la Fiche
-	 * technique d'une formation en ligne. Une formation de groupe garde la présentation.
+	 * Les portes des panneaux qui modifient la formation. « Modifier les paramètres » suit « Voir la
+	 * fiche » dans la roue d'une formation de réseau (décidé le 2026-12-28) :
+	 * l'onglet où la formation règle ses inscriptions (`CourseUi::getEditionEnrollmentTab()`) les montre
+	 * sans « Modifier », et garde l'ajout d'une question. La présentation et la fiche technique
+	 * s'ouvrent par le « Modifier » de leur bloc, dans l'onglet Fiche technique, et n'ont pas d'entrée.
+	 * Une formation de groupe n'a pas de paramètres.
 	 */
 	public function testDoors(): void {
 
@@ -60,17 +63,35 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 			return;
 		}
 
+		$this->actAs($this->eUserAdmin);
+
+		// Avec une question du réseau de chaque usage : c'est elle qui ouvrait le « Modifier » des questions.
+		foreach([EnrollmentQuestion::ENROLLMENT, EnrollmentQuestion::SURVEY] as $kind) {
+
+			$eEnrollmentQuestion = EnrollmentQuestionLib::getCreateElement($this->eStructureNetwork, new Course(), $kind);
+			$eEnrollmentQuestion->merge(['label' => 'zzTest question '.$kind, 'type' => EnrollmentQuestion::TEXT]);
+
+			EnrollmentQuestionLib::create($eEnrollmentQuestion);
+
+		}
+
 		$eCourseDated = $this->seed(Course::ONSITE);
 		$eCourseOnline = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONLINE);
 		$eCourseEducation = $this->createCourse($this->getCommunity(self::COMMUNITY_EDUCATION), Course::DRAFT, Course::PRIVATE);
 
-		foreach(['à dates' => $eCourseDated, 'en ligne' => $eCourseOnline, 'de groupe' => $eCourseEducation] as $case => $eCourse) {
+		foreach(['à dates' => [$eCourseDated, TRUE], 'en ligne' => [$eCourseOnline, TRUE], 'de groupe' => [$eCourseEducation, FALSE]] as $case => [$eCourse, $parameters]) {
 
 			$menu = $this->getEditionMenu($eCourse);
 
-			foreach(['updateSettings', 'updateParameters', 'updateDetails'] as $panel) {
-				$this->assertFalse(str_contains($menu, 'course:'.$panel.'?'), 'formation '.$case.' : la roue ne porte plus '.$panel.' : '.$menu);
+			foreach(['updateSettings', 'updateDetails'] as $panel) {
+				$this->assertFalse(str_contains($menu, 'course:'.$panel.'?'), 'formation '.$case.' : la roue ne porte pas '.$panel.' : '.$menu);
 			}
+
+			preg_match_all('#<a href="([^"]+)"#', $menu, $matches);
+
+			$this->assertEquals('/formation/'.$eCourse['id'], $matches[1][0] ?? NULL, 'formation '.$case.' : la fiche d\'abord : '.$menu);
+			$this->assertEquals($parameters, ($matches[1][1] ?? NULL) === '/learning/course:updateParameters?id='.$eCourse['id'], 'formation '.$case.' : les paramètres juste après, sur un réseau seulement : '.$menu);
+			$this->assertEquals($parameters ? 1 : 0, substr_count($menu, 'course:updateParameters'), 'formation '.$case.' : une seule fois');
 
 			$details = $this->renderTab($eCourse, 'details');
 
@@ -79,19 +100,17 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 
 		}
 
-		// Les réglages que portait « Paramétrer la formation », chacun par le panneau de sa section.
-		$doors = [
-			'à dates' => [$eCourseDated, ['course:updateExternal', 'course:updatePrice', 'course:updateCourseOnline', 'enrollmentQuestion:create']],
-			'en ligne' => [$eCourseOnline, ['course:updatePrice', 'enrollmentQuestion:create']],
-		];
-
-		foreach($doors as $case => [$eCourse, $paths]) {
+		foreach(['à dates' => $eCourseDated, 'en ligne' => $eCourseOnline] as $case => $eCourse) {
 
 			$tab = $this->renderTab($eCourse, CourseUi::getEditionEnrollmentTab($eCourse));
 
-			foreach($paths as $path) {
-				$this->assertEquals(1, preg_match('#href="/learning/'.preg_quote($path, '#').'\?[^"]*\b(id|course)='.$eCourse['id'].'"#', $tab), 'formation '.$case.' : '.$path.' s\'ouvre depuis l\'onglet '.CourseUi::getEditionEnrollmentTab($eCourse));
-			}
+			preg_match_all('#href="/learning/(course:update[A-Za-z]+)\?#', $tab, $matches);
+
+			$expected = ($eCourse->is($eCourseDated)) ? ['course:updateSettings', 'course:updateChecks'] : ['course:updateSettings', 'course:updateDetails'];
+
+			$this->assertEquals([], array_diff($matches[1], $expected), 'formation '.$case.' : aucun réglage de la roue n\'a son propre geste dans l\'onglet');
+			$this->assertTrue(preg_match('#1 questions? posées? sur 1#', $tab) === 1, 'formation '.$case.' : la question du réseau se lit : '.$tab);
+			$this->assertTrue(preg_match('#href="/learning/enrollmentQuestion:create\?[^"]*\bcourse='.$eCourse['id'].'"#', $tab) === 1, 'formation '.$case.' : une question s\'ajoute depuis l\'onglet');
 
 		}
 
@@ -156,6 +175,7 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 		$edition = $this->getEditionMenu($eCourse);
 
 		$this->assertEquals([FALSE, FALSE, FALSE, TRUE], $this->getConditionalItems($edition, $eCourse), 'la dépublication seule : '.$edition);
+		$this->assertTrue(str_contains($this->getEditionHead($eCourse), 'href="/learning/admin/course"'), 'la flèche de l\'éditeur ramène à la liste de l\'équipe');
 
 		// Le catalogue de l'administration, privée, préparé par le Lib que sa page appelle
 		$list = new CourseUi()->getTeamList(...CourseLib::getTeamCatalog(ThemeLib::getAll()));
@@ -172,6 +192,7 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 			$row = $this->findRow($list, $eCourseListed);
 
 			$this->assertTrue(str_contains($row, 'href="'.CourseUi::url($eCourseListed).'"'), 'formation de l\'équipe '.$case.' : la ligne mène à la fiche : '.$row);
+			$this->assertSwipe([s("Fiche") => CourseUi::url($eCourseListed), s("Dupliquer") => '/learning/course:duplicate?id='.$eCourseListed['id']], \Dom\HTMLDocument::createFromString($list, LIBXML_NOERROR)->querySelector('.util-table-row:has(a[href="'.CourseUi::url($eCourseListed).'"])'), 'formation de l\'équipe '.$case.', au téléphone');
 
 			$fiche = $this->executeView('formation/'.$eCourseListed['id'], []);
 			$this->assertTrue($fiche instanceof \stdClass, 'formation de l\'équipe '.$case.' : la fiche s\'ouvre : '.(is_string($fiche) ? $fiche : ''));
@@ -203,7 +224,7 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 
 		$this->assertTrue(str_contains(new LessonUi()->getEditionActions($eLesson), 'href="/learning/lesson:updateSettings?id='.$eLesson['id'].'"'), 'la roue de la leçon ouvre son panneau');
 
-		$this->assertEquals(s("Le module a bien été modifié."), AlertUi::getSuccess('Chapter::updated'), 'le module se modifie, nom et résumé, il ne se renomme plus seulement');
+		$this->assertEquals(s("Le module est modifié."), AlertUi::getSuccess('Chapter::updated'), 'le module se modifie, nom et résumé, il ne se renomme plus seulement');
 
 	}
 
@@ -234,6 +255,10 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 
 	/** La roue de l'éditeur, seule, sans « Publier » ni « Partager » posés devant elle. */
 	private function getEditionMenu(Course $eCourse): string {
+		return $this->findMenu($this->getEditionHead($eCourse), $eCourse);
+	}
+
+	private function getEditionHead(Course $eCourse): string {
 
 		$data = $this->executeView('formation/'.$eCourse['id'].'/edition', []);
 
@@ -241,7 +266,7 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 			throw new \Exception('l\'éditeur de la formation '.$eCourse['id'].' a levé '.$data);
 		}
 
-		return $this->findMenu(new CourseUi()->getEditionHead($data->eCourse), $eCourse);
+		return new CourseUi()->getEditionHead($data->eCourse);
 
 	}
 
@@ -263,13 +288,19 @@ class CourseMenuTest extends LearningNetworkFixtureTest {
 
 	}
 
-	/** La ligne de la formation dans le tableau, repérée par le lien de son nom vers l'éditeur. */
+	/**
+	 * La ligne de la formation dans le tableau, repérée par le lien de son nom vers l'éditeur. Le chevron
+	 * du téléphone y mène aussi, mais il est masqué au bureau : il ne suffit pas à la trouver.
+	 */
 	private function findRow(string $html, Course $eCourse): string {
+
+		$url = preg_quote(CourseUi::urlEdition($eCourse), '/');
 
 		// Un rang porte aussi les classes de ce qu'il fait (util-table-row-open) : il se découpe par sa classe.
 		foreach(preg_split('/<div class="util-table-row(?: [^"]*)?">/', $html) as $row) {
 
-			if(preg_match('/href="'.preg_quote(CourseUi::urlEdition($eCourse), '/').'"(?: class="[^"]*")?><b>/', $row) === 1) {
+			// Le nom est dans `util-list-subject` chez l'équipe, et en gras dans les tableaux d'un groupe
+			if(preg_match('/util-list-subject"><a href="'.$url.'"(?: class="[^"]*")?>|href="'.$url.'"(?: class="[^"]*")?><b>/', $row) === 1) {
 				return $row;
 			}
 

@@ -4,9 +4,20 @@ new AdaptativeView(['/@/journal/operation/{id}', '/journal/operation/'], functio
 	$t->nav = 'accounting';
 	$t->subNav = 'operations';
 
-	$t->title = new \journal\OperationUi()->getTitle($data->e, $data->e['financialYear']);
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/livre-journal';
 
+	if($data->entry !== []) {
+
+		$t->title = \journal\OperationReadUi::getEntryName($data->entry);
+		$t->mainTitle = new \journal\OperationReadUi()->getEntryHeader($data->eStructure, $data->entry);
+
+		echo new \journal\OperationReadUi()->getEntry($data->eStructure, $data->entry, $data->e);
+
+		return;
+
+	}
+
+	$t->title = new \journal\OperationUi()->getTitle($data->e, $data->e['financialYear']);
 	$t->mainTitle = new \journal\OperationReadUi()->getHeader($data->e);
 
 	echo new \journal\OperationReadUi()->getSummary($data->e, $data->isExcludingVat);
@@ -21,10 +32,17 @@ new AdaptativeView('lock', function($data, PanelTemplate $t) {
 });
 new AdaptativeView('update', function($data, PanelTemplate $t) {
 
-	return new \journal\OperationWriteUi()->getUpdate($data->eStructure, $data->eFinancialYear, $data->cOperation, $data->cPaymentMethod, $data->cJournalCode, $data->eCashflow, $data->e, $data->hasVat, $data->restrictsIntracomGoods, $data->withoutProof, $data->withoutProofFound, $data->proofUpload, $data->eOperationBearer, $data->eProofOperationRemovable);
+	return new \journal\OperationWriteUi()->getUpdate($data->eStructure, $data->eFinancialYear, $data->cOperation, $data->cPaymentMethod, $data->cJournalCode, $data->eCashflow, $data->e, $data->hasVat, $data->restrictsIntracomGoods, $data->withoutProof, $data->withoutProofFound, $data->proofUpload, $data->eOperationBearer, $data->eProofOperationRemovable, $data->tosFeature);
 
 });
 new JsonView('doUpdate', function($data, AjaxTemplate $t) {
+
+	// Une adresse ne porte pas le montant ni la facture : le message suit la navigation ajax
+	if($data->vatExcesses !== []) {
+		$t->ajaxRedirect(preg_replace('/&success=[^&]*/', '', $data->url), purgeLayers: TRUE);
+		$t->js()->success('journal', 'Operation::updatedVatExcess', ['excesses' => $data->vatExcesses]);
+		return;
+	}
 
 	// Objectif : permettre à l'utilisateur de faire page arrière sans se retrouver avec une 404.
 	$t->js()->replaceHistory(\structure\StructureUi::urlConnected('/journal/operation:update').'&id='.$data->cOperation->first()['id']);
@@ -55,7 +73,17 @@ new AdaptativeView('create', function($data, PanelTemplate $t) {
 			$data->isCommon,
 			$data->proofUpload,
 			$data->correction,
+			$data->tosFeature,
 		);
+
+});
+
+// La case du doute se pose avant le refus, qui se rattache à sa zone (data-wrapper="writingAlert")
+new JsonView('doCreateAlert', function($data, AjaxTemplate $t) {
+
+	$t->qs('#journal-operation-alert')->innerHtml(new \bank\CashflowUi()->getAllocateAlert($data->writingAlerts));
+	$t->js()->errors($data->fw);
+	$t->qs('#journal-operation-alert')->scrollTo('center');
 
 });
 
@@ -67,7 +95,7 @@ new JsonView('checkProof', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('updatePropertyCollection', function($data, PanelTemplate $t) {
 
-	return new \journal\OperationWriteUi()->updatePropertyCollection($data->eStructure, $data->properties, $data->cOperation, $data->cJournalCode, $data->eOperationCommon);
+	return new \journal\OperationWriteUi()->updatePropertyCollection($data->eStructure, $data->properties, $data->cOperation, $data->cJournalCode, $data->eOperationCommon, $data->unlettered);
 
 });
 
@@ -151,10 +179,8 @@ new JsonView('addOperation', function($data, AjaxTemplate $t) {
 	$form->open('journal-operation-create');
 	$defaultValues = [];
 
-	$t->qs('.operation-create-several-container')->setAttribute('data-columns', $data->index + 1);
-	$t->qs('.operation-create-several-container')->setAttribute('style', '--columns-number:'.$data->index + 1);
-	$t->qs('.operation-create[data-index="'.($data->index - 1).'"]')->insertAdjacentHtml(
-		'afterend',
+	$t->package('journal')->addOperation(
+		(int)$data->index,
 		\journal\OperationWriteUi::getFieldsCreateGrid(
 			$form,
 			$data->eOperation,
@@ -166,14 +192,9 @@ new JsonView('addOperation', function($data, AjaxTemplate $t) {
 			$data->cPaymentMethod,
 			$data->hasVat,
 			$data->restrictsIntracomGoods,
-		)
+		),
+		\journal\OperationWriteUi::getCreateTabs($data->eStructure['eFinancialYear'], $data->index + 1, $data->index),
 	);
-	$t->qs('.operation-create-tabs .tabs-item')->innerHtml(\journal\OperationWriteUi::getCreateTabs($data->eStructure['eFinancialYear'], $data->index + 1, $data->index));
-	$t->js()->eval('Operation.refreshTabs()');
-	$t->qs('#add-operation')->setAttribute('post-index', $data->index + 1);
-	$t->js()->eval('Operation.showOrHideDeleteOperation()');
-	$t->js()->eval('Operation.preFillNewOperation('.$data->index.')');
-	$t->js()->eval('OperationAmount.fillRemainder('.$data->index.')');
 
 });
 
@@ -188,6 +209,8 @@ new JsonView('selectPattern', function($data, AjaxTemplate $t) {
 	foreach($data->patternRemove as $removed) {
 		$t->qsa('#operation-create-list .operation-create[data-index="'.$removed.'"]')->remove();
 	}
+
+	$t->js()->eval('JournalPattern.renumber('.$data->patternNext.', '.$data->cPatternOperation->count().')');
 
 	foreach($data->cPatternOperation as $eOperation) {
 
@@ -265,8 +288,13 @@ new JsonView('query', function($data, AjaxTemplate $t) {
 
 	$nThirdParty = $data->cOperation->find(fn($e) => $e['isThirdParty'] === TRUE)->count();
 
+	// À l'engagement, la recherche ne propose que les écritures dont la ligne de banque répond à l'opération, sans tiers
+	if($data->isLink) {
+		$titleAll = s("Écritures au montant de l'opération bancaire");
+		$titleThirdParty = '';
+		$titleOthers = '';
 	// Le livre des recettes ne parle pas d'écriture comptable
-	if($data->eStructure['eFinancialYear']->isCashReceipts()) {
+	} else if($data->eStructure['eFinancialYear']->isCashReceipts()) {
 		$titleAll = s("Toutes les écritures");
 		$titleThirdParty = p("Écriture liée au tiers", "Écritures liées au tiers", $nThirdParty);
 		$titleOthers = s("Toutes les autres écritures");
@@ -310,7 +338,7 @@ new JsonView('query', function($data, AjaxTemplate $t) {
 
 		}
 
-		$results[] = \journal\OperationWriteUi::getAutocomplete($data->eCashflow, $eOperation);
+		$results[] = \journal\OperationWriteUi::getAutocomplete($data->eCashflow, $eOperation, $data->isLink);
 
 	}
 

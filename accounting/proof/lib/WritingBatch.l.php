@@ -335,7 +335,7 @@ class WritingBatchLib {
 
 		try {
 
-			$eProof = WritingLib::getProof($id);
+			$eProof = WritingLib::getProof($id, forUpdate: TRUE);
 
 			$verdict = $eProof->empty() ?
 				['reason' => self::REFUSED, 'fails' => [], 'input' => NULL] :

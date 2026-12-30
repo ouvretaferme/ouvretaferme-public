@@ -26,9 +26,9 @@ class ChallengeUi {
 		$h = '<div class="login-form">';
 
 			if($e['phoneEnd'] !== NULL) {
-				$h .= '<p>'.s("Nous venons d'envoyer un code par SMS au numéro terminé par <b>{end}</b>. Il est valable dix minutes.", ['end' => encode($e['phoneEnd'])]).'</p>';
+				$h .= '<p>'.s("Un code vient d'être envoyé par SMS au numéro terminé par <b>{end}</b>. Il est valable dix minutes.", ['end' => encode($e['phoneEnd'])]).'</p>';
 			} else {
-				$h .= '<p>'.s("Nous venons d'envoyer un code à <b>{email}</b>. Il est valable dix minutes, comme le lien qui l'accompagne.", ['email' => encode($e['user']['email'])]).'</p>';
+				$h .= '<p>'.s("Un code vient d'être envoyé à <b>{email}</b>. Il est valable dix minutes, comme le lien qui l'accompagne.", ['email' => encode($e['user']['email'])]).'</p>';
 			}
 
 			$h .= $form->openAjax('/user/log:doCode');
@@ -106,7 +106,7 @@ class ChallengeUi {
 		$h = '<div class="login-form">';
 
 			$h .= '<p>'.s("Vous avez saisi le mot de passe du compte <b>{name}</b> le {date}, depuis {device} à l'adresse {ip}.", [
-				'name' => encode($e['user']->getName()),
+				'name' => $e['user']->getName(),
 				'date' => \util\DateUi::textual($e['createdAt'], \util\DateUi::DATE_HOUR_MINUTE),
 				'device' => self::p('device')->values[$e['device']],
 				'ip' => encode($e['ip'])
@@ -142,7 +142,7 @@ class ChallengeUi {
 
 		$h = '<div class="login-form">';
 
-			$h .= '<div class="util-block-warning">'.s("Ce lien ne s'ouvre que dans le navigateur où vous avez saisi votre mot de passe.").'</div>';
+			$h .= '<div class="util-block-warning">'.s("Ce lien ne fonctionne que dans le navigateur où vous avez saisi votre mot de passe.").'</div>';
 
 			$h .= '<p>'.s("Retournez-y et saisissez le code qui accompagne le lien dans le même message. Il reste valable jusqu'à {time}.", [
 				'time' => \util\DateUi::textual($e['expiresAt'], \util\DateUi::TIME_HOUR_MINUTE)

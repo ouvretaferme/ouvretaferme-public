@@ -13,7 +13,7 @@ class ConfigurationUi {
 
 		$form = new \util\FormUi();
 
-		$h = '<div class="util-block-info">'.s("Ces seuils signalent les dépenses passées en charge sans justificatif. Ils n'empêchent ni la saisie ni la clôture. Laissez 0 pour ne rien signaler.").'</div>';
+		$h = '<div class="util-block-info">'.s("Au-delà de ces seuils, les dépenses passées en charge sans justificatif sont signalées. La saisie et la clôture restent possibles. Laissez 0 pour ne rien signaler.").'</div>';
 
 		$h .= $form->openAjax('/company/configuration:doUpdateProofThresholds', ['class' => 'form-columns form-columns-33 form-columns-xs']);
 
@@ -236,7 +236,7 @@ class ConfigurationUi {
 		} else {
 
 			$h .= '<div class="util-block-info">';
-				$h .= s("Les numéros de compte choisis ici s'appliquent aux ventes de vos produits qui n'ont pas leur propre numéro de compte.");
+				$h .= s("Les numéros de compte seront utilisés par défaut pour vos produits s'ils n'ont pas leur propre numéro de compte paramétré.");
 			$h .= '</div>';
 
 			$h .= $form->section('<h3>'.s("Numéros de compte par défaut").'</h3>');
@@ -297,7 +297,7 @@ class ConfigurationUi {
 
 			$h .= $form->group(
 				NULL,
-				\main\DesignUi::getCallout('info', s("Il peut y arriver qu'il y ait un écart entre le montant rapproché et le montant réellement facturé. Selon la situation, ces écarts seront traités comme <badge>{product} Indemnités et autres produits</badge> ou <badge>{charge} Pénalités et autres charges</badge> s'ils ne dépassent pas un certain montant.", ['product' => AccountSetting::PRODUCT_OTHER_CLASS, 'charge' => AccountSetting::CHARGES_OTHER_CLASS, 'badge' => '<span class="badge badge-accounting">'])),
+				\main\DesignUi::getCallout('info', s("Le montant rapproché peut différer un peu du montant facturé. Jusqu'au montant indiqué ici, l'écart est enregistré en <badge>{product} Indemnités et autres produits</badge> ou en <badge>{charge} Pénalités et autres charges</badge>.", ['product' => AccountSetting::PRODUCT_OTHER_CLASS, 'charge' => AccountSetting::CHARGES_OTHER_CLASS, 'badge' => '<span class="badge badge-accounting">'])),
 			);
 
 			$h .= $form->dynamicGroup($eConfiguration, 'reconciliationDifferenceAmountMax');
@@ -325,10 +325,10 @@ class ConfigurationUi {
 
 			$h .= $form->dynamicGroup($eConfiguration, 'hasAncillaryActivity', function(\PropertyDescriber $d) use($eConfiguration, $main) {
 
-				$d->label .= \util\FormUi::info(s("Une activité commerciale ou non commerciale exercée à côté de l'{value}, dont les recettes se suivent sur leurs propres numéros de compte", $main));
+				$d->label .= \util\FormUi::info(s("Une activité commerciale ou non commerciale exercée à côté de l'{value}, dont vous suivez les recettes sur leurs propres numéros de compte", $main));
 
 				if($eConfiguration['isLocked']) {
-					$d->attributes['no'] = \util\FormUi::radioOption(s("non"), p("Il y a {value} numéro de compte dans l'activité annexe.", "Il y a {value} numéros de compte dans l'activité annexe.", $eConfiguration['nAccountAncillary']));
+					$d->attributes['no'] = \util\FormUi::radioOption(s("non"), p("Retirez d'abord de l'activité annexe son numéro de compte.", "Retirez d'abord de l'activité annexe ses {value} numéros de compte.", $eConfiguration['nAccountAncillary']));
 					$d->attributes['callbackRadioAttributes'] = fn($option) => ($option['value'] === 0) ? ['disabled' => 'disabled'] : [];
 				}
 
@@ -351,7 +351,7 @@ class ConfigurationUi {
 				if($eConfiguration['ancillaryTaxOfficeInformedAt'] === NULL) {
 
 					$h .= '<p>'.s("Vous pouvez déclarer la TVA de votre activité annexe avec celle de votre activité agricole, sur une seule déclaration, tant que ses recettes ne dépassent ni 100 000 € ni la moitié de vos recettes agricoles, en moyenne annuelle TTC sur les trois années précédentes.").'</p>';
-					$h .= '<p>'.s("Ce choix fait renoncer à la franchise en base de TVA pour l'activité annexe. Il se signale à votre service des impôts par une simple lettre, qui ne s'envoie qu'une fois.").'</p>';
+					$h .= '<p>'.s("Ce choix vous fait renoncer à la franchise en base de TVA pour l'activité annexe. Signalez-le une seule fois à votre service des impôts, par une simple lettre.").'</p>';
 
 					$h .= '<div class="flex-buttons">';
 						$h .= '<a data-ajax="/company/configuration:doInformTaxOffice" post-structure="'.$eStructure['id'].'" class="btn btn-outline-primary">'.\Asset::icon('envelope-check').' '.s("J'ai informé le service des impôts").'</a>';
@@ -407,16 +407,23 @@ class ConfigurationUi {
 
 	}
 
+	/** Le nom d'une catégorie de produits à laquelle un compte se choisit. */
+	public static function getProfileName(string $profile): string {
+
+		// Absent des profils proposés à un produit : seule une offre d'abonnement crée le sien
+		return ($profile === \product\Product::PASS) ?
+			s("Abonnement") :
+			\product\ProductUi::p('profile')->values[$profile];
+
+	}
+
 	/**
 	 * @param $accountNumberDefault le compte que l'export prend d'office quand le champ reste vide. Il s'annonce dans le
 	 * champ sans le remplir : enregistré comme un choix, il vaudrait aussi pour un exercice d'un autre plan
 	 */
 	private function getAccountInput(\structure\Structure $eStructure, Configuration $eConfiguration, \util\FormUi $form, string $profile, \Collection $cAccount, ?string $accountNumberDefault = NULL): string {
 
-		// Absent des profils proposés à un produit : seule une offre d'abonnement crée le sien
-		$profileLabel = ($profile === \product\Product::PASS) ?
-			s("Abonnement") :
-			\product\ProductUi::p('profile')->values[$profile];
+		$profileLabel = self::getProfileName($profile);
 
 		$eProduct = new \product\Product(['structure' => $eStructure]);
 		$eProduct['propertiesBreakdown'] = array_keys(array_filter([
@@ -456,7 +463,7 @@ class ConfigurationUi {
 		}
 
 		$dissociation = '<div class="form-info">'.$form->checkbox('accountDissociation', '1', [
-			'callbackLabel' => fn($input) => $input.' '.s("Dissocier le numéro de compte pour la vente aux particuliers et aux professionnels"),
+			'callbackLabel' => fn($input) => $input.' '.s("Dissocier particuliers et professionnels"),
 			'onclick' => 'CompanyConfiguration.accountDissociation(this)',
 			'checked' => $hasProAccount
 		]).'</div>';
@@ -510,14 +517,14 @@ class ConfigurationUi {
 
 			case 'vatRof' :
 				$d->default = fn(Configuration $e) => $e->getVatRof();
-				$d->labelAfter = \util\FormUi::info(s("La référence de votre obligation de TVA auprès des impôts. Elle figure dans votre espace professionnel sur impots.gouv.fr, parmi vos obligations fiscales, et s'écrit TVA suivi d'un numéro."));
+				$d->labelAfter = \util\FormUi::info(s("La référence de votre obligation de TVA auprès des impôts, qui commence par TVA suivi d'un numéro. Elle figure dans votre espace professionnel sur impots.gouv.fr, parmi vos obligations fiscales."));
 				$d->after = fn(\util\FormUi $form, Configuration $e) => ($e['vatRof'] === NULL) ? \util\FormUi::info(s("Valeur par défaut de {siteName}.")) : '';
 				break;
 
 			// La référence proposée est celle que l'envoi porterait
 			case 'taxReturnRof' :
 				$d->default = fn(Configuration $e) => $e['taxReturnRofSent'];
-				$d->labelAfter = \util\FormUi::info(s("La référence de votre obligation d'impôt sur les bénéfices auprès des impôts. Elle figure dans votre espace professionnel sur impots.gouv.fr, parmi vos obligations fiscales, et s'écrit IS ou BA suivi d'un numéro."));
+				$d->labelAfter = \util\FormUi::info(s("La référence de votre obligation d'impôt sur les bénéfices auprès des impôts, qui commence par IS ou BA suivi d'un numéro. Elle figure dans votre espace professionnel sur impots.gouv.fr, parmi vos obligations fiscales."));
 				$d->after = fn(\util\FormUi $form, Configuration $e) => ($e['taxReturnRof'] === NULL) ? \util\FormUi::info(s("Valeur par défaut de {siteName}.")) : '';
 				break;
 

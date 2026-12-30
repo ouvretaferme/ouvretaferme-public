@@ -114,6 +114,31 @@ class BlockOwnerLib {
 	}
 
 	/**
+	 * L'image d'un bloc (`block-item`), que le vhost media ne sert pas, se lit comme la leçon : par qui la
+	 * lit à sa page (`canRead()`), et par qui la lit par le lien de partage de son module, dont l'adresse
+	 * de l'image porte le jeton (`$access`), avec le même refus que la leçon par ce lien (`lesson.p.php`).
+	 */
+	public static function canReadMedia(Lesson $eLesson, ?string $access): bool {
+
+		if(self::canRead($eLesson)) {
+			return TRUE;
+		}
+
+		if($access === NULL) {
+			return FALSE;
+		}
+
+		$eChapterModule = ChapterLib::getByToken($access);
+
+		return (
+			$eChapterModule->notEmpty() and
+			$eChapterModule->acceptModule() and
+			$eLesson['chapter']->is($eChapterModule)
+		);
+
+	}
+
+	/**
 	 * Écrire un bloc, c'est écrire la leçon : mêmes droits et même état que l'écran d'auteur
 	 * (`canUpdate`, `acceptUpdate`), qui ouvre l'édition, et fermé avec les formations comme la
 	 * lecture.

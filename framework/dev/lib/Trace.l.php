@@ -27,7 +27,7 @@ class TraceLib {
 				continue;
 			}
 
-			$text .= '<li>'.$object.' in <b>'.$file.'</b> on line <b>'.$line.'</b></li>'."\n";
+			$text .= '<li>'.encode($object).' in <b>'.encode($file).'</b> on line <b>'.$line.'</b></li>'."\n";
 
 		}
 
@@ -104,7 +104,8 @@ class TraceLib {
 			return '';
 		}
 
-		return implode(', ', unserialize($arguments));
+		// `ErrorPhpLib::buildArgs()` n'y range que des chaînes : une classe lue ici viendrait d'une ligne de la base réécrite
+		return implode(', ', unserialize($arguments, ['allowed_classes' => FALSE]));
 
 	}
 

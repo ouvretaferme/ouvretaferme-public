@@ -199,6 +199,28 @@ class ProviderTest extends \dev\TransactionTest {
 
 	}
 
+	public function testAProviderErrorLeavesNoEmailSending(): void {
+
+		$libSend = new ProviderAiSendLib(deliver: FALSE);
+		$libSend
+			->setTo(self::EMAIL)
+			->setContent('Sujet', 'Corps')
+			->send();
+
+		$eEmail = $this->getEmail($libSend->getRecorded());
+
+		// Un connecteur qui lève une \Error et non une \Exception, comme une TypeError sur une réponse inattendue.
+		new \ReflectionProperty(ProviderLib::class, 'providers')->setValue(NULL, [
+			$eEmail['provider'] => fn(Email $eEmail) => throw new \TypeError('réponse inattendue')
+		]);
+
+		$traces = $this->getTraces(fn() => new \ReflectionMethod(SendLib::class, 'doSend')->invoke(NULL, $eEmail));
+
+		$this->assertEquals(Email::ERROR_PROVIDER, $this->getEmail($eEmail)['status'], 'l\'e-mail ne reste pas en attente sans fin');
+		$this->assertEquals(1, count($traces), 'l\'e-mail perdu laisse une alerte');
+
+	}
+
 	private function emptyRegistry(): void {
 		new \ReflectionProperty(ProviderLib::class, 'providers')->setValue(NULL, []);
 	}

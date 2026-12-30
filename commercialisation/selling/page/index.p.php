@@ -1,74 +1,4 @@
 <?php
-/**
- * Les ventes de la liste de `/ferme/{id}/ventes`, d'après l'adresse (page, recherche, tri), et les chiffres des
- * prochains jours de vente. `entry` relit exactement ce que la page affiche, pour que sa réponse ciblée rende
- * les mêmes lignes qu'un rechargement.
- */
-function sellingIndexSales(\stdClass $data, int $number): void {
-
-	$data->page = GET('page', 'int');
-
-	if($data->page === 0) {
-		$data->nextSales = \selling\SaleLib::getNextByStructure($data->eStructure, $data->type);
-	} else {
-		$data->nextSales = [];
-	}
-
-	// Du jour même à une année pour les ventes à venir, d'un jour à une année pour les ventes passées.
-	// Au-delà de l'an 9999 la date que le filtre calcule sort du calendrier de la base, la liste ne rendant
-	// alors rien sans le dire.
-	$coming = GET('coming', '?int');
-	$delivered = GET('delivered', '?int');
-
-	$data->search = new Search([
-		'document' => GET('document', '?int'),
-		'type' => $data->type,
-		'ids' => GET('ids'),
-		'customerName' => GET('customerName'),
-		'deliveredAt' => GET('deliveredAt'),
-		'delivered' => ($delivered !== NULL and $delivered >= 1 and $delivered <= 366) ? $delivered : NULL,
-		'coming' => ($coming !== NULL and $coming >= 0 and $coming <= 366) ? $coming : NULL,
-		'preparationStatus' => GET('preparationStatus'),
-		'paymentMethod' => GET('paymentMethod'),
-		'paymentStatus' => GET('paymentStatus'),
-		// Un mois AAAA-MM, le seul que la recherche propose : toute autre valeur ne filtre rien.
-		'paidAt' => (preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/', GET('paidAt')) === 1) ? GET('paidAt') : NULL,
-		'late' => GET('late', 'bool'),
-	], GET('sort'));
-
-	// Une fenêtre de zéro jour filtre la liste, alors qu'un zéro est vide pour la recherche
-	// (`Search::isFiltered()`) : l'écran se rend comme sous toute autre recherche.
-	$data->searched = ($data->search->empty(['ids', 'type']) === FALSE or $data->search->get('coming') !== NULL);
-
-	$data->cPaymentMethod = \payment\MethodLib::getForBatch($data->eStructure);
-
-	// La recherche propose Soldée sous la condition de l'entrée Abonnements du menu (`base/structure/lib/Menu.l.php`),
-	// que les deux écritures gardent identique
-	$data->hasContracts = (
-		$data->eStructure->conf(\structure\Feature::class)['hasContracts'] and
-		\pass\PassSetting::isActive($data->eStructure)
-	);
-
-	$data->cSale = \selling\SaleLib::getSalesByStructure($data->eStructure, $data->page * 100, $number, $data->search);
-
-	// Le badge d'un marché en vente mène à sa caisse (SaleUi::urlMarketPage())
-	\selling\MarketLib::applyDeviceChoice($data->cSale);
-
-	\external\DocumentLib::fillSales($data->eStructure, $data->cSale);
-
-	// Une vente d'abonnement nomme son offre et la vente de souscription qui la règle (`SaleUi::getDeliverySource()`)
-	\pass\PassLib::fillBySales($data->cSale);
-
-	// La souscription d'un abonnement réglé par la cagnotte nomme ce moyen avant le premier débit
-	\selling\SaleLib::fillPaymentMethodAwaited($data->cSale);
-
-	// La colonne Règlement dit l'état sous lequel la recherche retient la vente (`PaymentTransactionUi::getPaymentBoxShown()`)
-	\selling\SaleLib::fillPaymentStatusShown($data->cSale);
-
-	\payment\TerminalLib::applyToElements($data->cSale);
-
-}
-
 new Page(function($data) {
 
 		\structure\StructureLib::load($data, parameterName: 'id');
@@ -103,7 +33,77 @@ new Page(function($data) {
 
 		}
 
-		sellingIndexSales($data, 100);
+		$data->page = GET('page', 'int');
+
+		if($data->page === 0) {
+			$data->nextSales = \selling\SaleLib::getNextByStructure($data->eStructure, $data->type);
+		} else {
+			$data->nextSales = [];
+		}
+
+		// Du jour même à une année pour les ventes à venir, d'un jour à une année pour les ventes passées.
+		// Au-delà de l'an 9999 la date que le filtre calcule sort du calendrier de la base, la liste ne rendant
+		// alors rien sans le dire.
+		$coming = GET('coming', '?int');
+		$delivered = GET('delivered', '?int');
+
+		$data->cCustomerGroup = \selling\CustomerGroupLib::getByStructure($data->eStructure);
+
+		// Un groupe d'une autre structure, ou supprimé depuis, ne filtre rien.
+		$group = GET('group', '?int');
+
+		$data->search = new Search([
+			'document' => GET('document', '?int'),
+			'type' => $data->type,
+			'ids' => GET('ids'),
+			'customerName' => GET('customerName'),
+			'group' => ($group !== NULL and $data->cCustomerGroup->offsetExists($group)) ? $group : NULL,
+			'deliveredAt' => GET('deliveredAt'),
+			'delivered' => ($delivered !== NULL and $delivered >= 1 and $delivered <= 366) ? $delivered : NULL,
+			'coming' => ($coming !== NULL and $coming >= 0 and $coming <= 366) ? $coming : NULL,
+			'preparationStatus' => GET('preparationStatus'),
+			'paymentMethod' => GET('paymentMethod'),
+			'paymentStatus' => GET('paymentStatus'),
+			// Un mois AAAA-MM, le seul que la recherche propose : toute autre valeur ne filtre rien.
+			'paidAt' => (preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/', GET('paidAt')) === 1) ? GET('paidAt') : NULL,
+			'late' => GET('late', 'bool'),
+			// La correction d'un changement connu, que seul son lien ouvre : sans elle, l'historique n'est pas lu ici
+			'vat' => (GET('vat') !== '' and in_array(GET('vat'), \selling\VatChangeLib::getCorrections($data->eStructure), TRUE)) ? GET('vat') : NULL,
+		], GET('sort'));
+
+		// Une fenêtre de zéro jour filtre la liste, alors qu'un zéro est vide pour la recherche
+		// (`Search::isFiltered()`) : l'écran se rend comme sous toute autre recherche.
+		$data->searched = ($data->search->empty(['ids', 'type']) === FALSE or $data->search->get('coming') !== NULL);
+
+		$data->cPaymentMethod = \payment\MethodLib::getForBatch($data->eStructure);
+
+		// La recherche propose Soldée sous la condition de l'entrée Abonnements du menu (`base/structure/lib/Menu.l.php`),
+		// que les deux écritures gardent identique
+		$data->hasContracts = (
+			$data->eStructure->conf(\structure\Feature::class)['hasContracts'] and
+			\pass\PassSetting::isActive($data->eStructure)
+		);
+
+		$data->cSale = \selling\SaleLib::getSalesByStructure($data->eStructure, $data->page * 100, 100, $data->search);
+
+		// La colonne Règlement d'une vente facturée est celle de sa facture électronique
+		\selling\InvoicingLib::fillByInvoices($data->eStructure, $data->cSale->getColumnCollection('invoice'));
+
+		// Le badge d'un marché en vente mène à sa caisse (SaleUi::urlMarketPage())
+		\selling\MarketLib::applyDeviceChoice($data->cSale);
+
+		\external\DocumentLib::fillSales($data->eStructure, $data->cSale);
+
+		// Une vente d'abonnement nomme son offre et la vente de souscription qui la règle (`SaleUi::getDeliverySource()`)
+		\pass\PassLib::fillBySales($data->cSale);
+
+		// La souscription d'un abonnement réglé par la cagnotte nomme ce moyen avant le premier débit
+		\selling\SaleLib::fillPaymentMethodAwaited($data->cSale);
+
+		// La colonne Règlement dit l'état sous lequel la recherche retient la vente (`PaymentTransactionUi::getPaymentBoxShown()`)
+		\selling\SaleLib::fillPaymentStatusShown($data->cSale);
+
+		\payment\TerminalLib::applyToElements($data->cSale);
 
 		// L'alerte des premières ventes compte les ventes de la structure, comme la liste des caisses, et non la page affichée
 		$data->hasFewSales = ($data->searched === FALSE and \selling\SaleLib::hasFewerByStructure($data->eStructure, \selling\SellingSetting::WARNING_SALES));
@@ -121,38 +121,17 @@ new Page(function($data) {
 			$data->nDocumentWaiting = 0;
 		}
 
+		// Sous le filtre de ces ventes, le bloc garde la marche de celles qu'il liste
+		if(
+			$data->page === 0 and
+			($data->searched === FALSE or $data->search->get('vat') !== NULL)
+		) {
+			$data->vatToCorrect = \selling\VatChangeLib::getToCorrect($data->eStructure);
+		} else {
+			$data->vatToCorrect = [];
+		}
+
 		throw new ViewAction($data, ':sellingSales');
-
-	})
-	->get('entry', function($data) {
-
-		// Une vente écrite ou annulée par le champ de saisie, depuis la liste des ventes (`SellingSaleEntry`, sale.js) :
-		// la liste se relit telle que la page l'affiche, avec une vente de plus, celle que l'écriture pousse hors
-		// de la page.
-		$data->eStructure->validate('canSelling');
-
-		$data->type = \selling\Sale::GET('type', 'type');
-		$data->action = GET('action', ['write', 'cancel'], fn() => throw new NotExpectedAction());
-
-		sellingIndexSales($data, 101);
-
-		// Sous cinq ventes et sans recherche, la page change de forme (`SaleUi::getWarning()`, l'écran de démarrage) ;
-		// hors de la première page, chaque ligne glisse d'un rang.
-		if($data->page > 0 or ($data->searched === FALSE and $data->cSale->count() <= 5)) {
-			throw new ReloadAction();
-		}
-
-		$data->change = \selling\SaleLib::getEntryChange($data->cSale, $data->action, GET('sale', 'int'), GET('shown', 'bool'));
-
-		// La 101e vente ne sert qu'à la décision : la page n'en affiche que 100.
-		if($data->cSale->count() > 100) {
-			$data->cSale = $data->cSale->slice(0, 100, TRUE)->setFound($data->cSale->getFound());
-		}
-
-		// L'intertitre de la ligne qui part : la vente annulée n'est plus en base, la page le reçoit de la ligne affichée.
-		$data->groupRemoved = GET('group');
-
-		throw new ViewAction($data);
 
 	})
 	->get('/ferme/{id}/achats', function($data) {
@@ -191,10 +170,8 @@ new Page(function($data) {
 
 		$data->page = GET('page', 'int');
 
-		// L'offre qui ouvre la caisse sans réseau, vide quand la structure la tient : son affiche attend un premier marché clôturé, et ne se montre qu'à qui gère la structure
-		$data->marketOfflineOffer = ($data->eStructure->canManage() and \selling\MarketLib::existsClosedByStructure($data->eStructure)) ?
-			\structure\StructureLib::getFeatureOffer($data->eStructure, \structure\Structure::FEATURE_MARKET_OFFLINE, TRUE) :
-			[];
+		// Sa carte ne se montre qu'à qui gère la structure
+		$data->marketOfflineOffer = $data->eStructure->canManage() ? \selling\MarketLib::getOfflineOffer($data->eStructure) : [];
 
 		$data->search = new Search([
 			'customerName' => GET('customerName'),
@@ -319,6 +296,8 @@ new Page(function($data) {
 			$data->nSuggestion = 0;
 		}
 
+		\selling\InvoicingLib::fillByInvoices($data->eStructure, $data->cInvoice);
+
 		// Ces deux rattrapages sont opportunistes, comme sur la fiche d'une facture : la liste se consulte
 		// sans eux, dans l'état que la base connaît déjà.
 		try {
@@ -333,8 +312,9 @@ new Page(function($data) {
 				\invoicing\PlatformLib::synchronize($data->eStructure);
 			}
 
-		} catch(\invoicing\PlatformUnreachableException) {
-			// Rien à reprendre : le prochain affichage, ou le cron, rejouera la synchronisation.
+		} catch(\invoicing\PlatformUnreachableException | FailAction) {
+			// Plateforme muette ou réponse en erreur, rien à reprendre : un prochain affichage, ou le cron, rejouera la
+			// synchronisation.
 		}
 
 		// Récupération des ThirdParty
@@ -460,7 +440,7 @@ new Page(function($data) {
 				$data->year = in_array($currentYear, $data->years) ? $currentYear : first($data->years);
 			}
 			$data->month = GET('month', fn($value) => Filter::check(['?int', 'min' => 1, 'max' => 12], $value));
-			$data->week = GET('week', '?string');
+			$data->week = GET('week', fn($value) => Filter::check('?week', $value));
 
 			$data->category = GET('category', 'string', $data->eStructure->getView('viewSellingCategory'));
 
@@ -688,7 +668,7 @@ new Page(function($data) {
 
 		$data->year = GET('year', '?int');
 		$data->month = GET('month', fn($value) => Filter::check(['?int', 'min' => 1, 'max' => 12], $value));
-		$data->week = GET('week', '?string');
+		$data->week = GET('week', fn($value) => Filter::check('?week', $value));
 		$data->monthly = GET('monthly', ['turnover', 'quantity', 'average'], NULL);
 		$data->totalTurnover = GET('total', 'float');
 

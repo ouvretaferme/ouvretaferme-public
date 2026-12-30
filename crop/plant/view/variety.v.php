@@ -1,6 +1,6 @@
 <?php
 new AdaptativeView('index', function($data, PanelTemplate $t) {
-	return new \plant\VarietyUi()->displayByPlant($data->e, $data->ePlant, $data->cVariety);
+	return new \plant\VarietyUi()->displayByPlant($data->e, $data->ePlant, $data->cVariety, $data->oepp);
 });
 
 new JsonView('query', function($data, AjaxTemplate $t) {
@@ -71,8 +71,13 @@ new JsonView('doUpdate', function($data, AjaxTemplate $t) {
 
 new JsonView('doDelete', function($data, AjaxTemplate $t) {
 
+	if(Route::getRequestedOrigin() === 'panel') {
+		$t->js()->moveHistory(-1);
+	} else {
+		$t->ajaxReloadLayer();
+	}
+
 	$t->js()->success('plant', 'Variety::deleted');
-	$t->ajaxReloadLayer();
 
 });
 ?>

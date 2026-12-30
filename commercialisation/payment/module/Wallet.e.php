@@ -70,6 +70,43 @@ class Wallet extends WalletElement {
 		return in_array($this['source'], PaymentSetting::WALLET_DEBIT);
 	}
 
+	/**
+	 * Le prestataire chez qui la structure a remboursé une recharge, sur le débit que ce remboursement a écrit
+	 * (`WalletLib::createRefund()`), NULL sur toute autre ligne. Aucune colonne ne le dit : ce débit est le seul au moyen
+	 * d'un prestataire à ne pas avoir d'auteur. L'identifiant du remboursement ne le dirait pas, il manque quand un autre
+	 * règlement le porte déjà.
+	 */
+	public function getRefundPartner(): ?string {
+
+		$this->expects(['source', 'structure', 'createdBy', 'payment']);
+
+		if(
+			$this['source'] !== self::OUT_PAYMENT or
+			$this['createdBy']->notEmpty()
+		) {
+			return NULL;
+		}
+
+		return match(MethodLib::ask($this['payment']['method'], $this['structure'])['fqn']) {
+			MethodLib::ONLINE_CARD => Link::STRIPE,
+			MethodLib::SUMUP_CARD => Link::SUMUP,
+			default => NULL
+		};
+
+	}
+
+	/** Le recrédit d'un remboursement que le prestataire n'a pas pu mener au bout (`WalletLib::creditRefundFailed()`). */
+	public function isRefundFailed(): bool {
+
+		$this->expects(['source', 'payment']);
+
+		return (
+			$this['source'] === self::IN_PAYMENT and
+			str_ends_with($this['payment']['externalId'] ?? '', WalletLib::REFUND_FAILED_SUFFIX)
+		);
+
+	}
+
 	public function requireAccount(): bool {
 
 		$this->expects([

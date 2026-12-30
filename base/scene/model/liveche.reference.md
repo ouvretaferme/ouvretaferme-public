@@ -17,4 +17,16 @@ Grande touffe vivace en juin, en fleur. Calé sur l'ancien module. Proportions t
 - Aneth : feuillage en fils, ombelles jaune franc.
 
 ## Couleurs (celles du module, reprises de l'ancien module)
-- `#2c5a26`, `#3f7530` le feuillage · `#cfc24a` les ombelles.
+- `#2c5a26`, `#3f7530` le feuillage · `#8aa850` les pétioles · `#c9c447` les ombelles.
+
+## Reprise du 2026-12-21
+- Lu avant par les juges : achillée jaune. Cause : les ombelles jaunes en plateau et les feuilles en dard faisaient une achillée.
+- Trait qui lève la confusion : la masse est une touffe de céleri géant : grandes feuilles à trois folioles trilobées, haute jusqu'aux deux tiers ; les ombelles deviennent petites, vert jaune et faites de boutons séparés.
+- Hauteur et emprise du module inchangées ; triangles 119 avant, maximum 178.
+- Source : port de l'espèce tel que les fiches botaniques le décrivent, sans photo mesurée.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : un sapin de feuilles sous des hampes nues, donc une ombellifère quelconque ou un persil monté.
+- Trait retenu : un céleri géant : des pétioles pâles dressés depuis la souche, garnis de folioles en coin dentées jusqu'aux trois quarts, et les ombelles vert jaune posées juste au-dessus du feuillage.
+- Triangles 175, maximum 178 ; hauteur et emprise du module inchangées.
+- Source : New York Botanical Garden (folioles en coin, entières à la base, dentées dans leur moitié haute) https://sweetgum.nybg.org/science/world-flora/monographs-details/?irn=8358 ; Kwantlen Polytechnic University (12 à 20 rayons, fleurs vert jaune) https://plantdatabase.kpu.ca/Plant/leof.

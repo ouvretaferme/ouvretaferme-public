@@ -32,3 +32,8 @@ Plant adulte en milieu et fin de saison, au potager, la pomme formée au centre 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une douzaine de pixels avant l'exagération de la scène.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : le gaufrage passe par le bord des feuilles, en vagues ; la surface n'est pas cloquée.
+- Trait 2 : la pomme est `#8fb04a`, traversée de lignes vertes `#5d8f3a` qui se croisent, comme dans l'ancien modèle.
+- Trait 3 : une grosse côte pâle par feuille de la coupe, `#c3d77a`. La fiche donne cette couleur à la pomme.

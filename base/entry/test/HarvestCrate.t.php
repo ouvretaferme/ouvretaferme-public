@@ -260,6 +260,8 @@ class HarvestCrateTest extends EntryFixtureTest {
 	 */
 	public function testWeightTyping(): void {
 
+		$this->setClockInSeason();
+
 		$this->createCultivationInPhase(TRUE);
 		$ePlant = $this->setCrateWeight(NULL);
 

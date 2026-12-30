@@ -39,9 +39,7 @@ class DecorGuardSentinelTest extends \dev\SentinelTest {
 	 */
 	const SILENT = [
 		'accounting/overview/test/BalanceSheet.t.php' => [1, '`testValeursConnues` attend des valeurs `EXPECTED_ACTIF` jamais renseignées : le cas ne vérifie rien depuis qu\'il existe, le redresser demande de choisir les valeurs (V8)'],
-		'accounting/preaccounting/test/CashInvoicing.t.php' => [1, 'la seconde moitié de `testCreditNoteRefundRunsTheOtherWay` ne s\'applique pas le mois où l\'exercice commence : la condition porte sur l\'horloge, pas sur le décor, et se lève en figeant le jour par `setClock()` (6.4)'],
 		'commercialisation/payment/test/MarketAggregation.t.php' => [1, 'fichier modifié dans l\'arbre par une autre session au moment du lot 6.3 (04/10/2026)'],
-		'production/toolbox/test/EquipmentApi.t.php' => [1, 'toolbox, chantier en cours au moment du lot 6.3 (04/10/2026)'],
 	];
 
 	/**

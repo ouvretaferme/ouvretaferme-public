@@ -9,9 +9,6 @@ namespace proof;
  * `media`.
  *
  * Chaque cas force une exception après l'envoi, puis cherche sur le disque les fichiers qu'il a écrits.
- * L'exception annule la transaction entière, celle du test comprise (`rollBack()`,
- * `framework/core/Module.php`) : rien ne se relit après elle, et la transaction se rouvre pour que
- * `tearDown()` annule encore la suite.
  *
  * Lancement : dev/test package=proof file=UnsavedFile
  */
@@ -124,8 +121,6 @@ class UnsavedFileTest extends ProofFixtureTest {
 		$this->assertTrue($failed, $message.' lève');
 		$this->assertEquals([], array_values(array_diff(StoredFileTest::getLeft(), $files)), $message.' ne laisse aucun fichier sur le disque');
 		$this->assertFalse(File::model()->inTransaction(), $message.' ne laisse pas de transaction ouverte');
-
-		File::model()->beginTransaction();
 
 	}
 

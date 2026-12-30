@@ -43,9 +43,45 @@ class Action extends ActionElement {
 
 	}
 
+	/**
+	 * Ce que l'intervention avance en une heure, des m² ou des plants, sous une clé vide. La récolte rend une valeur par unité
+	 * récoltée sur un temps saisi, l'unité en clé. Une série sans surface n'en a aucune.
+	 */
+	public function getPaces(?int $area, ?float $plants, float $time, \Collection $cTaskHarvested): array {
+
+		$this->expects(['pace']);
+
+		if($area === NULL) {
+			return [];
+		}
+
+		if($this['pace'] !== Action::BY_HARVEST) {
+
+			return match($this['pace']) {
+				Action::BY_AREA => ['' => $area / $time],
+				Action::BY_PLANT => ['' => $plants / $time],
+				default => []
+			};
+
+		}
+
+		$paces = [];
+
+		foreach($cTaskHarvested as $eTaskHarvested) {
+			if($eTaskHarvested['totalTime'] > 0 and $eTaskHarvested['totalHarvested'] > 0) {
+				$paces[$eTaskHarvested['harvestUnit']] = $eTaskHarvested['totalHarvested'] / $eTaskHarvested['totalTime'];
+			}
+		}
+
+		return $paces;
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('categories')
+			// La conversion de l'étape `known` ferait de `true` la catégorie 1, et de « 5abc » la catégorie 5
+			->addAfterCast('ids', fn(array $categories): bool => array_all($categories, fn(mixed $category): bool => \Filter::check('serial32', $category)))
 			->addAfterCast('known', function(array &$categories): bool {
 
 				$this->expects(['structure']);
@@ -81,11 +117,23 @@ class Action extends ActionElement {
 		$l->property('pace')
 			->addAfterCast('category', function(?string &$pace, \PropertyList $l): bool {
 
+				$l->skipIfInvalid('categories');
+
+				// Une intervention protégée ne change pas de catégorie, qui n'est donc pas construite : son calcul de
+				// productivité s'écrit tel qu'il est posté
 				if(
-					$l->isInvalid('categories') or
+					$l->isBuilt('categories') and
 					$this['cCategory']->contains(fn($eCategory) => $eCategory['fqn'] === CATEGORIE_CULTURE) === FALSE
 				) {
+
+					// Hors Culture, une action n'en porte jamais : la valeur relue vient d'une action que cet envoi en sort, et
+					// refuseReplaced() la laisserait passer
+					if($l->origin === 'api' and $pace !== NULL) {
+						throw new \FailException('work\Action::pace.unavailable', [$this, $pace]);
+					}
+
 					$pace = NULL;
+
 				}
 
 				return TRUE;
@@ -95,11 +143,20 @@ class Action extends ActionElement {
 		$l->property('soil')
 			->addAfterCast('category', function(?bool &$soil, \PropertyList $l): bool {
 
+				$l->skipIfInvalid('categories');
+
 				if(
 					$l->isBuilt('categories') === FALSE or
 					$this['cCategory']->contains(fn($eCategory) => $eCategory['fqn'] === CATEGORIE_CULTURE) === FALSE
 				) {
+
+					// Même refus que `pace`
+					if($l->origin === 'api' and $soil) {
+						throw new \FailException('work\Action::soil.unavailable', [$this, $soil]);
+					}
+
 					$soil = FALSE;
+
 				}
 
 				if($l->for === 'update') {

@@ -16,4 +16,16 @@
 - Chou chinois : plus gros, vert, feuilles gaufrées. Poireau blanchi : cylindre, pas de pointe.
 
 ## Couleurs
-- Clair `#f5f1d8` (côtes), moyen `#e4dcb2` (ombre des feuilles), jaune `#e9d867` (pointes et bords).
+- Blanc `#fbf6dc` (la feuille du chicon et la côte des feuilles vertes), jaune `#ecd968` (le liseré), vert tendre `#93c24e` et vert `#4f8d37`
+  (le feuillage).
+
+## Version 5.6, 2026-12-22, reprise le soir
+- Faiblesse du modèle précédent : un œuf blanc grossi 1,6 fois, posé sur la terre sans une feuille, que rien ne disait planté.
+- Trait retenu, parmi trois partis pris (le chicon seul et élancé, trois chicons serrés, le chicon dans ses feuilles) : un chicon
+  en fuseau à pointe fermée, trois étages de feuilles plaquées en quinconce, un liseré jaune dans leur tiers haut ; des feuilles de
+  chicorée inégales posées sur la terre, et trois autres dressées contre lui, qui mènent du vert au blanc.
+- Triangles 150 avant, 207 après, maximum 225 ; variante légère 55 avant, 99 après.
+- Dans la scène : plus de grossissement (`size` retiré), un écart de 1,05 fois l'emprise sur le rang.
+- Écart à la fiche : neuf feuilles visibles au lieu de quinze à vingt ; et le chicon se force à l'abri de la lumière, sans ses
+  feuilles vertes, que le modèle montre pour dire la plante.
+- Source : cette fiche, aucune photo mesurée.

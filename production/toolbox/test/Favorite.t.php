@@ -93,6 +93,17 @@ class FavoriteTest extends \Test {
 
 	}
 
+	/**
+	 * Les outils épinglés de l'onglet Ferme du menu, rangés après la Boite à outils, qui les suit.
+	 */
+	private function getPinned(\structure\Structure $eStructure): array {
+
+		$categories = \structure\MenuLib::getCategories($eStructure, 'farm');
+
+		return array_slice($categories, array_search('toolbox', $categories, TRUE) + 1);
+
+	}
+
 	private function builds(\structure\Member $eMember, mixed $tools): array {
 
 		$fw = new \FailWatch();
@@ -120,7 +131,7 @@ class FavoriteTest extends \Test {
 
 		$this->assertEquals([ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_RAIN], $this->read(self::ADMIN, \structure\FixtureLib::F1), 'la base les porte dans l\'ordre où ils ont été épinglés, pas dans celui de l\'enum');
 		$this->assertEquals([ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_RAIN], ToolLib::getFavorites($eStructure), 'et le menu les lit dans cet ordre');
-		$this->assertEquals([ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_RAIN], \structure\MenuLib::getCategories($eStructure, 'toolbox'), 'le sous-menu de l\'onglet est cette liste');
+		$this->assertEquals([ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_RAIN], $this->getPinned($eStructure), 'l\'onglet Ferme les range après la Boite à outils');
 
 		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_WATER), 'la même étoile retire l\'outil');
 		$this->assertEquals([ToolboxSetting::TOOL_RAIN], $this->read(self::ADMIN, \structure\FixtureLib::F1), 'il a quitté la liste, l\'autre reste');
@@ -138,14 +149,14 @@ class FavoriteTest extends \Test {
 
 		$this->pose(self::ADMIN, \structure\FixtureLib::F1, NULL);
 		$this->pose(self::PLANNING, \structure\FixtureLib::F1, [ToolboxSetting::TOOL_DENSITY]);
-		$this->pose(self::ADMIN_OTHER, \structure\FixtureLib::F2, [ToolboxSetting::TOOL_CATALOG]);
+		$this->pose(self::ADMIN_OTHER, \structure\FixtureLib::F2, [ToolboxSetting::TOOL_FERTILIZATION]);
 
 		$eStructure = $this->connect(self::ADMIN, \structure\FixtureLib::F1);
 
 		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_RAIN), 'l\'outil s\'épingle');
 
 		$this->assertEquals(
-			[[ToolboxSetting::TOOL_RAIN], [ToolboxSetting::TOOL_DENSITY], [ToolboxSetting::TOOL_CATALOG]],
+			[[ToolboxSetting::TOOL_RAIN], [ToolboxSetting::TOOL_DENSITY], [ToolboxSetting::TOOL_FERTILIZATION]],
 			[$this->read(self::ADMIN, \structure\FixtureLib::F1), $this->read(self::PLANNING, \structure\FixtureLib::F1), $this->read(self::ADMIN_OTHER, \structure\FixtureLib::F2)],
 			'seule la ligne de la personne change, ni celle d\'un autre membre de la structure ni celle d\'une autre structure'
 		);
@@ -163,13 +174,13 @@ class FavoriteTest extends \Test {
 
 		$this->assertEquals(3, ToolboxSetting::FAVORITES_MAX, 'le cas est monté sur un plafond de trois');
 
-		$this->assertEquals(['Member::viewToolboxFavorites.tooMany'], $this->toggle($eStructure, ToolboxSetting::TOOL_CATALOG), 'le quatrième outil est refusé');
+		$this->assertEquals(['Member::viewToolboxFavorites.tooMany'], $this->toggle($eStructure, ToolboxSetting::TOOL_FERTILIZATION), 'le quatrième outil est refusé');
 		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_DENSITY], $this->read(self::ADMIN, \structure\FixtureLib::F1), 'et la base garde les trois premiers');
 		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_DENSITY], ToolLib::getFavorites($eStructure), 'comme la ligne gardée en mémoire');
 
 		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_WATER), 'un outil se retire d\'un menu plein');
-		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_CATALOG), 'et laisse sa place');
-		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_DENSITY, ToolboxSetting::TOOL_CATALOG], $this->read(self::ADMIN, \structure\FixtureLib::F1), 'le nouvel outil ferme la liste');
+		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_FERTILIZATION), 'et laisse sa place');
+		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_DENSITY, ToolboxSetting::TOOL_FERTILIZATION], $this->read(self::ADMIN, \structure\FixtureLib::F1), 'le nouvel outil ferme la liste');
 
 	}
 
@@ -229,15 +240,36 @@ class FavoriteTest extends \Test {
 		}
 
 		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER], ToolLib::getFavorites($eStructure), 'le menu ne lit que les outils ouverts');
-		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER], \structure\MenuLib::getCategories($eStructure, 'toolbox'), 'le sous-menu de l\'onglet ne mène pas aux paniers');
+		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER], $this->getPinned($eStructure), 'l\'onglet Ferme ne mène pas aux paniers');
 
 		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_DENSITY), 'l\'outil fermé ne compte pas dans le plafond : un troisième outil ouvert s\'épingle');
 		$this->assertEquals([ToolboxSetting::TOOL_BASKET, ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_DENSITY], $this->read(self::PLANNING, \structure\FixtureLib::F1), 'la ligne garde l\'outil fermé, qui reviendra au menu s\'il se rouvre');
 
-		$this->assertEquals(['Member::viewToolboxFavorites.tooMany'], $this->toggle($eStructure, ToolboxSetting::TOOL_CATALOG), 'le quatrième outil ouvert est refusé');
+		$this->assertEquals(['Member::viewToolboxFavorites.tooMany'], $this->toggle($eStructure, ToolboxSetting::TOOL_FERTILIZATION), 'le quatrième outil ouvert est refusé');
 
 		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_BASKET), 'l\'étoile retire encore l\'outil fermé');
 		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER, ToolboxSetting::TOOL_DENSITY], $this->read(self::PLANNING, \structure\FixtureLib::F1), 'il a quitté la ligne');
+
+	}
+
+	/**
+	 * Le registre phytosanitaire a quitté la Boite pour l'onglet Ferme (18/12/2026) : épinglé avant, il ne se lit plus au
+	 * menu, l'étoile suivante l'efface de la ligne au lieu de la faire refuser entière, et il ne s'épingle plus.
+	 */
+	public function testTreatmentPinnedBeforeLeavingTheToolbox(): void {
+
+		$this->pose(self::ADMIN, \structure\FixtureLib::F1, [ToolboxSetting::TOOL_TREATMENT, ToolboxSetting::TOOL_RAIN]);
+		$eStructure = $this->connect(self::ADMIN, \structure\FixtureLib::F1);
+
+		$this->assertEquals([ToolboxSetting::TOOL_RAIN], ToolLib::getFavorites($eStructure), 'le menu ne lit plus le registre épinglé');
+
+		$categories = \structure\MenuLib::getCategories($eStructure, 'farm');
+		$this->assertEquals(1, count(array_keys($categories, ToolboxSetting::TOOL_TREATMENT, TRUE)), 'l\'onglet Ferme porte le registre une seule fois, à sa place');
+
+		$this->assertEquals([], $this->toggle($eStructure, ToolboxSetting::TOOL_WATER), 'une étoile posée ensuite passe');
+		$this->assertEquals([ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER], $this->read(self::ADMIN, \structure\FixtureLib::F1), 'et la ligne a perdu le registre');
+
+		$this->assertEquals(['Member::viewToolboxFavorites.tools'], $this->toggle($eStructure, ToolboxSetting::TOOL_TREATMENT), 'le registre ne s\'épingle plus');
 
 	}
 
@@ -247,7 +279,7 @@ class FavoriteTest extends \Test {
 	public function testForgetRemovesTheToolFromEveryMember(): void {
 
 		$this->pose(self::ADMIN, \structure\FixtureLib::F1, [ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER]);
-		$this->pose(self::PLANNING, \structure\FixtureLib::F1, [ToolboxSetting::TOOL_DENSITY, ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_CATALOG]);
+		$this->pose(self::PLANNING, \structure\FixtureLib::F1, [ToolboxSetting::TOOL_DENSITY, ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_FERTILIZATION]);
 		$this->pose(self::ADMIN_OTHER, \structure\FixtureLib::F2, [ToolboxSetting::TOOL_RAIN, ToolboxSetting::TOOL_WATER]);
 
 		$eStructure = $this->connect(self::ADMIN, \structure\FixtureLib::F1);
@@ -257,7 +289,7 @@ class FavoriteTest extends \Test {
 		ToolLib::forget($eStructure, ToolboxSetting::TOOL_RAIN);
 
 		$this->assertEquals(
-			[[ToolboxSetting::TOOL_WATER], [ToolboxSetting::TOOL_DENSITY, ToolboxSetting::TOOL_CATALOG]],
+			[[ToolboxSetting::TOOL_WATER], [ToolboxSetting::TOOL_DENSITY, ToolboxSetting::TOOL_FERTILIZATION]],
 			[$this->read(self::ADMIN, \structure\FixtureLib::F1), $this->read(self::PLANNING, \structure\FixtureLib::F1)],
 			'l\'outil quitte la ligne des deux membres, leurs autres outils gardent leur ordre'
 		);

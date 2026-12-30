@@ -38,7 +38,7 @@ Les proportions tiennent ensemble : un tronc de 0,6 m, des sarments de 1,15 m et
 - Clair : `#cdbb94`, piquet et fils, la même valeur que le palissage de la mûre.
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **304 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m).
 - Fruits : posés par le socle, sous le feuillage, de part et d'autre du fil porteur.
 
@@ -51,3 +51,10 @@ Les proportions tiennent ensemble : un tronc de 0,6 m, des sarments de 1,15 m et
 ## Jugement à l'aveugle (lot 54, t3, au banc avec ses fruits)
 
 3/3. Vigne pour les trois juges, sûrs : cep noueux, cordon sur fil, grappes violet sombre sous le rideau de feuilles. Lisible aux trois distances.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un cep grêle et droit, un rideau troué.
+- Trait retenu : un cep noueux et coudé, deux bras, un rideau de feuilles à cinq lobes pointus en quinconce, plus sombre en bas.
+- Écart à la fiche : vingt et une feuilles environ au lieu de vingt-six, le piquet et les trois fils gardent leur place.
+- Triangles 294 avant, 304 après, maximum 441.
+- Source : cette fiche, aucune photo mesurée.

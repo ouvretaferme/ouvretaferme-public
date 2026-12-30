@@ -47,6 +47,7 @@ class DateApiTest extends \dev\ApiTest {
 		// La boutique est une ligne de sa structure, qui l'écrit et la relit
 		return $this->inStructure($eStructure, function() use($eShop) {
 
+			// Sans build() : il jugerait l'adresse (fqn), le paiement et le partage que règle le gérant ; le test fixe des valeurs uniques et valides, et éprouve ce qu'on fait de la boutique, pas sa saisie
 			ShopLib::create($eShop);
 
 			return Shop::model()
@@ -68,15 +69,15 @@ class DateApiTest extends \dev\ApiTest {
 
 	}
 
-	/** Une date de la boutique, livrée dans dix jours. */
-	private function createDate(Shop $eShop, string $status = Date::ACTIVE): Date {
+	/** Une date de la boutique, livrée dans dix jours, dont les commandes ouvrent demain. */
+	private function createDate(Shop $eShop, string $status = Date::ACTIVE, string $orderStart = '+1 day'): Date {
 
 		$eDate = new Date([
 			'shop' => $eShop,
 			'type' => Date::PRIVATE,
 			'structure' => $eShop['structure'],
 			'status' => $status,
-			'orderStartAt' => date('Y-m-d H:i:s', \Clock::shift('+1 day')),
+			'orderStartAt' => date('Y-m-d H:i:s', \Clock::shift($orderStart)),
 			'orderEndAt' => date('Y-m-d H:i:s', \Clock::shift('+7 days')),
 			'deliveryDate' => date('Y-m-d', \Clock::shift('+10 days')),
 			'points' => [],
@@ -138,27 +139,58 @@ class DateApiTest extends \dev\ApiTest {
 		return $this->createDate($this->createShop($this->eStructure, FALSE), Date::CLOSED);
 	}
 
+	/** Les dates des boutiques de la structure et de celles qu'elle a rejointes, sans celles des autres. */
 	public function testList(): void {
 
-		$this->createDate($this->createShop($this->eStructure, FALSE));
+		$eShop = $this->createShop($this->eStructure, FALSE);
 
-		$response = $this->callApi('GET', 'shopDateList', get: ['limit' => 5]);
+		$eDate = $this->createDate($eShop);
+		$eDateClosed = $this->createDate($eShop, Date::CLOSED);
+		$eDateJoined = DateLib::getFutureByShop($this->getJoinedShop())->first();
+		$eDateForeign = $this->createDate($this->createShop(\structure\StructureLib::getById(\structure\FixtureLib::F2), TRUE));
 
-		$this->assertEquals(200, $response['status']);
-		$this->assertTrue($response['body']['count'] > 0);
+		$ids = [$eDate['id'], $eDateClosed['id'], $eDateJoined['id'], $eDateForeign['id']];
+
+		$this->assertList([$eDate, $eDateClosed, $eDateJoined], ['ids' => $ids], 'les dates de la structure et de la boutique rejointe, sans celle de la boutique étrangère');
+		$this->assertList([$eDate, $eDateClosed], ['ids' => $ids, 'shop' => $eShop['id']], 'le filtre `shop` ne garde que les dates de la boutique');
+		$this->assertList([$eDateClosed], ['ids' => $ids, 'status' => Date::CLOSED], 'le filtre `status` ne garde que la date close');
+
+	}
+
+	/** `shopDateList` rend ces dates et leur nombre. */
+	private function assertList(array $dates, array $get, string $message): void {
+
+		$response = $this->callApi('GET', 'shopDateList', get: $get);
+
+		$this->assertEquals([200, count($dates), array_map(fn(Date $eDate) => $eDate['id'], $dates)], [$response['status'], $response['body']['count'] ?? NULL, array_column($response['body']['list'] ?? [], 'id')], $message);
 
 	}
 
 	public function testRead(): void {
 
-		$eDate = $this->createDate($this->createShop($this->eStructure, FALSE));
-
-		$this->assertTrue($eDate->notEmpty(), 'la date du décor n\'a pas été écrite');
+		$eShop = $this->createShop($this->eStructure, FALSE);
+		$eDate = $this->createDate($eShop);
 
 		$response = $this->callApi('GET', 'shopDate/{id}', get: ['id' => $eDate['id']]);
 
-		$this->assertEquals(200, $response['status']);
-		$this->assertTrue(array_key_exists('isOrderable', $response['body']));
+		$this->assertEquals([200, [
+			'id' => $eDate['id'],
+			'shop' => $eShop['id'],
+			'structure' => $this->eStructure['id'],
+			'type' => 'private',
+			'status' => 'active',
+			'orderStartAt' => $eDate['orderStartAt'],
+			'orderEndAt' => $eDate['orderEndAt'],
+			'deliveryDate' => $eDate['deliveryDate'],
+			'description' => NULL,
+			'points' => [],
+			'catalogs' => [],
+			'isOrderable' => FALSE
+		]], [$response['status'], $response['body']], 'la date dont les commandes ouvrent demain');
+
+		$response = $this->callApi('GET', 'shopDate/{id}', get: ['id' => $this->createDate($eShop, orderStart: '-1 day')['id']]);
+
+		$this->assertEquals([200, TRUE], [$response['status'], $response['body']['isOrderable'] ?? NULL], 'la date dont les commandes ont ouvert hier se commande');
 
 	}
 
@@ -166,41 +198,32 @@ class DateApiTest extends \dev\ApiTest {
 	public function testReadJoinedShopDate(): void {
 
 		$eShop = $this->getJoinedShop();
-
-		$eDate = Date::model()
-			->select('id')
-			->whereShop($eShop)
-			->get();
-
-		$this->assertTrue($eDate->notEmpty(), 'la boutique rejointe n\'a aucune date');
+		$eDate = DateLib::getFutureByShop($eShop)->first();
 
 		$response = $this->callApi('GET', 'shopDate/{id}', get: ['id' => $eDate['id']]);
 
-		$this->assertEquals(200, $response['status']);
+		$this->assertEquals([200, $eDate['id'], $eShop['id'], \structure\FixtureLib::F2], [$response['status'], $response['body']['id'] ?? NULL, $response['body']['shop'] ?? NULL, $response['body']['structure'] ?? NULL], 'la date de la boutique rejointe, tenue par son animateur');
 
 	}
 
 	/** Mais ils ne s'écrivent pas : ouvrir les commandes est le geste de l'animateur. */
 	public function testUpdateJoinedShopDateIsRefused(): void {
 
-		$eShop = $this->getJoinedShop();
-
-		$eDate = Date::model()
-			->select('id')
-			->whereShop($eShop)
-			->whereStatus('!=', Date::CLOSED)
-			->get();
-
-		$this->assertTrue($eDate->notEmpty(), 'la boutique rejointe n\'a aucune date ouverte');
+		$eDate = DateLib::getFutureByShop($this->getJoinedShop())->first();
 
 		$response = $this->callApi('PUT', 'shopDate/{id}', [
 			'properties' => ['orderEndAt'],
-			'orderEndAt' => date('Y-m-d H:i:s', strtotime('+10 days'))
+			'orderEndAt' => date('Y-m-d H:i:s', \Clock::shift('+9 days'))
 		], get: ['id' => $eDate['id']]);
 
 		$this->assertEquals(403, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code']);
+		$this->assertEquals($eDate['orderEndAt'], $this->readOrderEnd($eDate), 'la fin des commandes de l\'animateur n\'a pas bougé');
 
+	}
+
+	private function readOrderEnd(Date $eDate): string {
+		return Date::model()->whereId($eDate['id'])->getValue('orderEndAt');
 	}
 
 	/**
@@ -255,11 +278,24 @@ class DateApiTest extends \dev\ApiTest {
 
 		$response = $this->callApi('PUT', 'shopDate/{id}', [
 			'properties' => ['orderEndAt'],
-			'orderEndAt' => date('Y-m-d H:i:s', strtotime('+10 days'))
+			'orderEndAt' => date('Y-m-d H:i:s', \Clock::shift('+9 days'))
 		], get: ['id' => $eDate['id']]);
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code']);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT shopDate/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
+		$this->assertEquals($eDate['orderEndAt'], $this->readOrderEnd($eDate), 'la fin des commandes de la date close n\'a pas bougé');
+
+		// Témoin : la même écriture passe sur une date qui n'est pas close
+		$eDateActive = $this->createDate($this->createShop($this->eStructure, FALSE));
+		$orderEndAt = date('Y-m-d H:i:00', \Clock::shift('+9 days'));
+
+		$response = $this->callApi('PUT', 'shopDate/{id}', [
+			'properties' => ['orderEndAt'],
+			'orderEndAt' => $orderEndAt
+		], get: ['id' => $eDateActive['id']]);
+
+		$this->assertEquals([200, $orderEndAt], [$response['status'], $this->readOrderEnd($eDateActive)], 'la fin des commandes d\'une date active se repousse');
 
 	}
 
@@ -325,58 +361,172 @@ class DateApiTest extends \dev\ApiTest {
 	}
 
 	/**
-	 * Les gardes d'affichage de Date.u.php sont passées de canWrite() à assertWrite()/assertUpdate(),
-	 * qui posent la même question en deux morceaux. Ce test n'éprouve pas le résultat, qui dépend d'un
-	 * membre connecté que l'API n'a pas, mais que le rendu traverse bien les nouvelles méthodes.
+	 * Le menu d'une date ne propose de la mettre hors ligne ou en ligne qu'à qui gère la structure (`Date::canWrite()`),
+	 * et seulement tant qu'elle n'est pas close (`Date::acceptWrite()`). Sont joués ici le gérant et l'absence de membre
+	 * connecté ; `ShopRoleGuardApiTest` joue le droit d'une vendeuse, par `PUT shopDate/{id}`.
 	 */
 	public function testMenuRendering(): void {
 
-		$eDate = $this->getClosedDate();
+		$eShop = $this->createShop($this->eStructure, FALSE);
 
-		$eShop = ShopLib::getById($eDate['shop']);
+		$eDate = $this->createDate($eShop);
+		$eDateInactive = $this->createDate($eShop, Date::INACTIVE);
+		$eDateClosed = $this->createDate($eShop, Date::CLOSED);
 
-		$html = new DateUi()->getMenu($this->eStructure, $eShop, $eDate, 0, FALSE);
+		\user\ConnectionLib::setOnline($this->getAdmin());
 
-		$this->assertTrue(is_string($html));
-		$this->assertFalse(str_contains($html, 'doUpdateStatus'), 'la roue propose de mettre en ligne sans membre connecté');
+		$this->assertEquals([Date::INACTIVE], $this->getStatusProposed($eShop, $eDate), 'le gérant peut mettre hors ligne une date active');
+		$this->assertEquals([Date::ACTIVE], $this->getStatusProposed($eShop, $eDateInactive), 'le gérant peut remettre en ligne une date inactive');
+		$this->assertEquals([], $this->getStatusProposed($eShop, $eDateClosed), 'une date close ne change plus d\'état');
+
+		\user\ConnectionLib::setOnline(new \user\User());
+
+		$this->assertEquals([], $this->getStatusProposed($eShop, $eDate), 'sans membre connecté, le menu ne propose aucun changement d\'état');
+
+	}
+
+	/** Les états que le menu de la date propose de lui donner. */
+	private function getStatusProposed(Shop $eShop, Date $eDate): array {
+
+		$html = new DateUi()->getMenu($this->eStructure, $eShop, $eDate, 0);
+
+		preg_match_all('/<a data-ajax="\/shop\/date:doUpdateStatus" post-id="'.$eDate['id'].'" post-status="([^"]*)"/', $html, $matches);
+
+		return $matches[1];
 
 	}
 
 	public function testCreate(): void {
 
 		$eShop = $this->getOwnShop();
-		$this->assertTrue($eShop->notEmpty(), 'aucune boutique personnelle exploitable');
 
-		$cCatalog = \catalog\CatalogLib::getForShop($eShop, $eShop['type']);
+		$catalogs = $this->getCatalogIds($eShop);
+		$points = Point::model()
+			->select('id')
+			->whereStructure($this->eStructure)
+			->whereStatus(Point::ACTIVE)
+			->sort(['id' => SORT_DESC])
+			->getCollection(0, 1)
+			->getIds();
 
-		$body = [
-			'shop' => $eShop['id'],
-			'source' => 'date-catalog',
-			'catalogs' => [$cCatalog->first()['id']],
-			'orderStartAt' => date('Y-m-d H:i:s'),
-			'orderEndAt' => date('Y-m-d H:i:s', strtotime('+7 days')),
-			'deliveryDate' => date('Y-m-d', strtotime('+10 days'))
+		$this->assertEquals(1, count($points), 'prémisse : le point de retrait du décor est écrit');
+
+		$input = [
+			'catalogs' => $catalogs,
+			'orderStartAt' => date('Y-m-d H:i:00', \Clock::shift('+1 day')),
+			'orderEndAt' => date('Y-m-d H:i:00', \Clock::shift('+7 days')),
+			'deliveryDate' => date('Y-m-d', \Clock::shift('+10 days')),
+			'points' => $points
 		];
 
-		if($eShop['hasPoint']) {
-
-			$cPoint = Point::model()
-				->select('id')
-				->whereStructure($this->eStructure)
-				->whereStatus(Point::ACTIVE)
-				->getCollection(0, 1);
-
-			$this->assertTrue($cPoint->notEmpty(), 'le point du décor n\'a pas été écrit');
-
-			$body['points'] = $cPoint->getIds();
-
-		}
-
-		$response = $this->callApi('POST', 'shopDate', $body);
+		$response = $this->callApi('POST', 'shopDate', ['shop' => $eShop['id'], 'source' => 'date-catalog'] + $input);
 
 		$this->assertEquals(201, $response['status']);
 		$this->assertEquals($eShop['id'], $response['body']['shop']);
 		$this->assertEquals(Date::ACTIVE, $response['body']['status']);
+
+		$eDate = Date::model()
+			->select(array_keys($input))
+			->whereId($response['body']['id'])
+			->get();
+
+		$this->assertEquals($input, $eDate->extracts(array_keys($input)), 'la période, la livraison, le catalogue et le point envoyés sont écrits');
+
+	}
+
+	/**
+	 * Un catalogue se nomme par son identifiant : `true`, égal à tous, en prendrait que le client n'a pas nommés. Le refus
+	 * vaut à la création comme à la modification, et l'identifiant en texte passe toujours.
+	 */
+	public function testCatalogsAreNamedByTheirId(): void {
+
+		$eShop = $this->createEmptyShop();
+		// Un second catalogue : `[<le premier>, true]` les prendrait tous les deux
+		$this->createCatalog();
+
+		$catalogs = $this->getCatalogIds($eShop);
+
+		$input = [
+			'shop' => $eShop['id'],
+			'source' => 'date-catalog',
+			'orderStartAt' => date('Y-m-d H:i:00', \Clock::shift('+1 day')),
+			'orderEndAt' => date('Y-m-d H:i:00', \Clock::shift('+7 days')),
+			'deliveryDate' => date('Y-m-d', \Clock::shift('+10 days')),
+		];
+
+		$response = $this->callApi('POST', 'shopDate', $input + ['catalogs' => [(string)$catalogs[0]]]);
+
+		$this->assertEquals([201, $catalogs], [$response['status'], $response['body']['catalogs'] ?? NULL], 'un identifiant en texte');
+
+		$eDate = new Date(['id' => $response['body']['id']]);
+
+		foreach([
+			'[true]' => [TRUE],
+			'true par catalogue de la boutique' => array_fill(0, \catalog\CatalogLib::getForShop($eShop, $eShop['type'])->count(), TRUE),
+			'un catalogue nommé et true' => [$catalogs[0], TRUE],
+			'un texte' => ['abc'],
+			'une liste de listes' => [$catalogs]
+		] as $label => $value) {
+
+			$response = $this->callApi('POST', 'shopDate', $input + ['catalogs' => $value]);
+
+			$this->assertEquals([400, ['Date::catalogs.ids']], [$response['status'], array_column($response['body'], 'code')], 'création, '.$label);
+
+			$response = $this->callApi('PUT', 'shopDate/{id}', ['properties' => ['catalogs'], 'catalogs' => $value], get: ['id' => $eDate['id']]);
+
+			$this->assertEquals([400, ['Date::catalogs.ids']], [$response['status'], array_column($response['body'], 'code')], 'modification, '.$label);
+
+		}
+
+		$this->assertEquals([$eDate['id']], Date::model()->whereShop($eShop)->getColumn('id'), 'aucune vente n\'est créée par un envoi refusé');
+		$this->assertEquals($catalogs, Date::model()->whereId($eDate['id'])->getValue('catalogs'), 'les catalogues de la vente n\'ont pas bougé');
+
+	}
+
+	/** Un champ calculé à la lecture se refuse à la création, sans écrire de date. */
+	public function testCreateRefusesAnUnwrittenField(): void {
+
+		$eShop = $this->createEmptyShop();
+		$body = [
+			'shop' => $eShop['id'],
+			'source' => 'date-catalog',
+			'catalogs' => $this->getCatalogIds($eShop),
+			'continuous' => TRUE
+		];
+		$count = fn(): int => Date::model()->whereShop($eShop)->count();
+
+		$response = $this->callApi('POST', 'shopDate', ['isOrderable' => TRUE] + $body);
+
+		$this->assertEquals([400, ['property_not_written']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+		$this->assertEquals(0, $count(), 'le refus n\'écrit aucune date');
+
+		$response = $this->callApi('POST', 'shopDate', ['isOrderable' => NULL] + $body);
+
+		$this->assertEquals([201, 1], [$response['status'], $count()], json_encode($response['body']));
+
+	}
+
+	/** La création lit `shop`, que la modification n'écrit pas : une autre boutique s'y refuse, et celle relue passe. */
+	public function testUpdateKeepsTheShop(): void {
+
+		$eShop = $this->createShop($this->eStructure, FALSE);
+		$eShopOther = $this->createShop($this->eStructure, FALSE);
+		$eDate = $this->createDate($eShop);
+		$orderEndAt = date('Y-m-d H:i:00', \Clock::shift('+9 days'));
+
+		foreach([[$eShopOther, [400, 'property_not_written']], [$eShop, [200, NULL]]] as [$eShopSent, $expected]) {
+
+			$response = $this->callApi('PUT', 'shopDate/{id}', [
+				'properties' => ['orderEndAt'],
+				'orderEndAt' => $orderEndAt,
+				'shop' => $eShopSent['id']
+			], get: ['id' => $eDate['id']]);
+
+			$this->assertEquals($expected, [$response['status'], $response['body'][0]['code'] ?? NULL], json_encode($response['body']));
+
+		}
+
+		$this->assertEquals($eShop['id'], Date::model()->select('shop')->whereId($eDate)->get()['shop']['id'], 'la date reste dans sa boutique');
 
 	}
 
@@ -389,13 +539,14 @@ class DateApiTest extends \dev\ApiTest {
 			'shop' => $eShop['id'],
 			'source' => 'date-direct',
 			'catalogs' => [],
-			'orderStartAt' => date('Y-m-d H:i:s'),
-			'orderEndAt' => date('Y-m-d H:i:s', strtotime('+7 days')),
-			'deliveryDate' => date('Y-m-d', strtotime('+10 days'))
+			'orderStartAt' => \Clock::datetime(),
+			'orderEndAt' => date('Y-m-d H:i:s', \Clock::shift('+7 days')),
+			'deliveryDate' => date('Y-m-d', \Clock::shift('+10 days'))
 		]);
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('source_not_allowed', $response['body'][0]['code']);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST shopDate']['precondition']['source_not_allowed'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -408,9 +559,9 @@ class DateApiTest extends \dev\ApiTest {
 			'shop' => $eShop['id'],
 			'source' => 'date-catalog',
 			'catalogs' => [],
-			'orderStartAt' => date('Y-m-d H:i:s'),
-			'orderEndAt' => date('Y-m-d H:i:s', strtotime('+7 days')),
-			'deliveryDate' => date('Y-m-d', strtotime('+10 days'))
+			'orderStartAt' => \Clock::datetime(),
+			'orderEndAt' => date('Y-m-d H:i:s', \Clock::shift('+7 days')),
+			'deliveryDate' => date('Y-m-d', \Clock::shift('+10 days'))
 		]);
 
 		$this->assertEquals(404, $response['status']);
@@ -439,6 +590,53 @@ class DateApiTest extends \dev\ApiTest {
 		}
 
 		return [$cCatalog->first()['id']];
+
+	}
+
+	/**
+	 * `"false"` et tout ce qui n'est pas un booléen se refusent, sous ce seul motif : lus comme vrais, ils ouvriraient une
+	 * vente en continu et perdraient les dates envoyées. Ce que l'écran poste, `"0"` et `"1"`, passe toujours.
+	 */
+	public function testCreateContinuousIsBoolean(): void {
+
+		$eShop = $this->createEmptyShop();
+
+		$input = [
+			'shop' => $eShop['id'],
+			'source' => 'date-catalog',
+			'catalogs' => $this->getCatalogIds($eShop),
+			'orderStartAt' => date('Y-m-d H:i:00', \Clock::shift('+1 day')),
+			'orderEndAt' => date('Y-m-d H:i:00', \Clock::shift('+7 days')),
+			'deliveryDate' => date('Y-m-d', \Clock::shift('+10 days')),
+		];
+
+		foreach(['"false"' => 'false', '"non"' => 'non', '"abc"' => 'abc', '[1]' => [1], '[]' => [], '2' => 2] as $label => $value) {
+
+			$response = $this->callApi('POST', 'shopDate', $input + ['continuous' => $value]);
+
+			$this->assertEquals([400, ['Date::continuous.check']], [$response['status'], array_column($response['body'], 'code')], $label.' n\'est pas un booléen');
+
+		}
+
+		$this->assertEquals(0, Date::model()->whereShop($eShop)->count(), 'aucune vente n\'est créée par un envoi refusé');
+
+		foreach(['false' => FALSE, '"0"' => '0', 'null' => NULL] as $label => $value) {
+
+			$response = $this->callApi('POST', 'shopDate', $input + ['continuous' => $value]);
+
+			$this->assertEquals([201, $input['deliveryDate']], [$response['status'], $response['body']['deliveryDate'] ?? NULL], $label.' ouvre une vente à la date envoyée');
+
+		}
+
+		$response = $this->callApi('POST', 'shopDate', $input + ['continuous' => '1']);
+
+		$this->assertEquals([400, ['property_not_written']], [$response['status'], array_column($response['body'], 'code')], 'une vente en continu refuse les dates, qu\'elle n\'écrit pas');
+		$this->assertTrue(DateLib::getAlwaysByShop($eShop)->empty(), 'le refus n\'écrit pas la vente en continu');
+
+		$response = $this->callApi('POST', 'shopDate', ['orderStartAt' => NULL, 'orderEndAt' => NULL, 'deliveryDate' => NULL, 'continuous' => '1'] + $input);
+
+		$this->assertEquals([201, NULL], [$response['status'], $response['body']['deliveryDate'] ?? NULL], '"1" ouvre la vente en continu');
+		$this->assertEquals(1, DateLib::getAlwaysByShop($eShop)->notEmpty() ? 1 : 0, 'la vente en continu est écrite');
 
 	}
 
@@ -506,6 +704,61 @@ class DateApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Date::continuous.unique', $response['body'][0]['code']);
+
+	}
+
+	/** Une livraison passée se corrige encore, sauf son jour et la fin des commandes qui le précède. */
+	public function testTheReadPastDateIsCorrected(): void {
+
+		$eDate = $this->createDate($this->createShop($this->eStructure, FALSE));
+		$get = ['id' => $eDate['id']];
+		$day = fn(int $days): string => date('Y-m-d', \Clock::shift('-'.$days.' days'));
+
+		// Par le modèle : le jour d'une livraison passe, il ne se saisit pas passé
+		Date::model()->update($eDate, ['orderStartAt' => $day(10).' 08:00:00', 'orderEndAt' => $day(5).' 08:00:00', 'deliveryDate' => $day(3)]);
+
+		$read = $this->callApi('GET', 'shopDate/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: ['description' => '<p>Livraison reportée à 18 h</p>'] + $read, get: $get);
+
+		$this->assertEquals([200, $day(3)], [$response['status'], $response['body']['deliveryDate'] ?? NULL], json_encode($response['body']));
+		$this->assertTrue(str_contains($response['body']['description'] ?? '', 'Livraison reportée à 18 h'), 'la description est corrigée');
+
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: ['deliveryDate' => $day(2)] + $read, get: $get);
+
+		$this->assertEquals([400, ['Date::deliveryDate.expired']], [$response['status'], array_column($response['body'], 'code')], 'un autre jour passé');
+
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: ['orderEndAt' => $day(4).' 08:00:00'] + $read, get: $get);
+
+		$this->assertEquals([400, ['Date::deliveryDate.expired']], [$response['status'], array_column($response['body'], 'code')], 'la fin des commandes change, le jour se juge');
+
+	}
+
+	/** Une liste de catalogues vide dit une vente sur catalogue, et null une vente directe : la date relue garde la sienne. */
+	public function testTheReadDateKeepsItsEmptyCatalogs(): void {
+
+		$eDate = $this->createDate($this->createShop($this->eStructure, FALSE));
+		$get = ['id' => $eDate['id']];
+		$getDate = fn(): Date => DateLib::getById($eDate['id']);
+
+		$read = $this->callApi('GET', 'shopDate/{id}', get: $get)['body'];
+
+		$this->assertEquals([], $read['catalogs']);
+
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: ['description' => '<p>Relue</p>'] + $read, get: $get);
+		$this->assertEquals([200, []], [$response['status'], $response['body']['catalogs'] ?? NULL], json_encode($response['body']));
+		$this->assertTrue($getDate()->isCatalog(), 'la date vend toujours sur catalogue');
+
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: ['catalogs' => [999999999]] + $read, get: $get);
+		$this->assertEquals([400, ['Date::catalogs.source']], [$response['status'], array_column($response['body'], 'code')], 'un catalogue inconnu se refuse encore');
+
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: ['catalogs' => NULL] + $read, get: $get);
+		$this->assertEquals([200, FALSE], [$response['status'], $getDate()->isCatalog()], 'null demande la vente directe');
+
+		$eDateScreen = $getDate();
+		$eDateScreen['catalogs'] = [];
+
+		$eDateScreen->build(['catalogs'], ['catalogs' => []], new \PropertyList('update'));
+		$this->assertEquals(NULL, $eDateScreen['catalogs'], 'l\'écran passe la date en vente directe, comme avant');
 
 	}
 

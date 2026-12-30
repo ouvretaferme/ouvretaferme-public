@@ -87,6 +87,12 @@ class PaymentOnlineLib {
 			return FALSE;
 		}
 
+		// La facture finale, née pendant le débit d'une échéance, a repris la part que la vente attendait : `PaymentLib::update()`
+		// la recalcule, et la demande entière
+		if($ePayment['source'] === Payment::INVOICE) {
+			$ePayment['invoice'] = \selling\InvoiceLib::getById($ePayment['invoice']);
+		}
+
 		\payment\Payment::model()->beginTransaction();
 
 			$isInvoicing = self::prepareInvoicing($eSale, $ePayment);
@@ -220,6 +226,12 @@ class PaymentOnlineLib {
 			return FALSE;
 		}
 
+		// La vente facturée pendant que la page du client était ouverte a passé son règlement sur sa facture
+		// (`PaymentTransactionLib::associateFinalInvoice()`) : `PaymentLib::update()` la recalcule, et la demande entière
+		if($ePayment['source'] === Payment::INVOICE) {
+			$ePayment['invoice'] = \selling\InvoiceLib::getById($ePayment['invoice']);
+		}
+
 		\payment\Payment::model()->beginTransaction();
 
 			$isInvoicing = self::prepareInvoicing($eSale, $ePayment);
@@ -232,7 +244,16 @@ class PaymentOnlineLib {
 				'externalId' => $transactionId,
 			]);
 
-			PaymentLib::update($ePayment, ['status', 'amountIncludingVat', 'paidAt', 'externalId']);
+			$properties = ['status', 'amountIncludingVat', 'paidAt', 'externalId'];
+
+			// Un règlement attendu passé à un autre moyen garde sa page, que le client a payée : c'est SumUp qui a reçu l'argent.
+			// Le moyen se retrouve comme à l'ouverture de la page, désactivé compris (`\shop\SaleLib::createPayment()`)
+			if($ePayment['method']['fqn'] !== MethodLib::SUMUP_CARD) {
+				$ePayment['method'] = MethodLib::getOrCreateSumup($eSale['structure'])['eMethod'];
+				$properties[] = 'method';
+			}
+
+			PaymentLib::update($ePayment, $properties);
 
 			PaymentLib::close($ePayment);
 
@@ -272,12 +293,16 @@ class PaymentOnlineLib {
 	 */
 	public static function closeCheckout(Payment $ePayment): void {
 
-		$partner = match($ePayment['method']['fqn']) {
+		PartnerLib::closeCheckout($ePayment, self::getCheckoutPartner($ePayment));
+
+	}
+
+	private static function getCheckoutPartner(Payment $ePayment): string {
+
+		return match($ePayment['method']['fqn']) {
 			MethodLib::SUMUP_CARD => Link::SUMUP,
 			default => Link::STRIPE
 		};
-
-		PartnerLib::closeCheckout($ePayment, $partner);
 
 	}
 
@@ -296,7 +321,8 @@ class PaymentOnlineLib {
 	/**
 	 * L'état de la page de paiement que la commande attend, relu sans la fermer : `CHECKOUT_PAID` quand elle
 	 * est payée et que l'avis n'est pas arrivé, `CHECKOUT_UNVERIFIED` quand le prestataire ne le dit pas, NULL sinon.
-	 * NULL est l'échec d'aujourd'hui : page ouverte ou expirée, connexion perdue, page que la connexion ne connaît plus.
+	 * NULL est l'échec : page expirée, en échec chez SumUp, ou encore ouverte chez Stripe. Une page en attente chez SumUp a
+	 * un état inconnu, comme celle d'une connexion Stripe absente ou perdue ou d'un compte SumUp délié, qui ne se relit plus.
 	 *
 	 * Le client qui revient du prestataire recharge sa confirmation : l'état lu se garde quelques secondes par
 	 * règlement, pour que ces rechargements ne consomment pas la limite de débit de la connexion. L'état inconnu se
@@ -310,7 +336,10 @@ class PaymentOnlineLib {
 
 		$eSale->expects(['cPayment']);
 
-		$cPayment = $eSale['cPayment']->find(fn(Payment $ePayment) => $ePayment->isStripeCheckoutWaiting());
+		$cPayment = $eSale['cPayment']->find(fn(Payment $ePayment) => (
+			in_array($ePayment['status'], [Payment::NOT_PAID, Payment::FAILED], TRUE) and
+			$ePayment['onlineCheckoutId'] !== NULL
+		));
 
 		if($cPayment->empty()) {
 			return NULL;
@@ -320,7 +349,9 @@ class PaymentOnlineLib {
 		// est la dernière page ouverte
 		$ePayment = $cPayment->last();
 
-		$cacheKey = 'payment-stripe-checkout-'.$ePayment['structure']['id'].'-'.$ePayment['id'];
+		$partner = self::getCheckoutPartner($ePayment);
+
+		$cacheKey = 'payment-'.$partner.'-checkout-'.$ePayment['structure']['id'].'-'.$ePayment['id'];
 
 		$cached = \Cache::redis()->get($cacheKey);
 
@@ -332,7 +363,7 @@ class PaymentOnlineLib {
 			return $cached['status'];
 		}
 
-		$status = PartnerLib::getCheckoutStatus($ePayment, Link::STRIPE);
+		$status = PartnerLib::getCheckoutStatus($ePayment, $partner);
 
 		\Cache::redis()->set($cacheKey, [
 			'checkoutId' => $ePayment['onlineCheckoutId'],
@@ -375,6 +406,20 @@ class PaymentOnlineLib {
 			->get();
 
 		return $ePayment->empty() ? NULL : $ePayment['onlineCheckoutId'];
+
+	}
+
+	/**
+	 * Le règlement de la page de paiement, réduit à ce que lit `Payment::getElement()` : il est passé sur la facture, ou sur
+	 * la facture électronique, quand la vente a été facturée depuis que la page est ouverte.
+	 */
+	public static function getByCheckoutId(\selling\Sale $eSale, string $checkoutId): Payment {
+
+		return Payment::model()
+			->select(['source', 'sale', 'invoice', 'invoicing'])
+			->whereSale($eSale)
+			->whereOnlineCheckoutId($checkoutId)
+			->get();
 
 	}
 

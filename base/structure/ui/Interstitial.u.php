@@ -17,6 +17,27 @@ class InterstitialUi {
 		\Asset::css('structure', 'interstitial.css');
 	}
 
+	/**
+	 * Le nœud qui ouvre l'interstitiel au chargement de l'écran.
+	 *
+	 * Le paramètre disparaît de la barre d'adresse avant même le chargement : il a été
+	 * consommé, et le laisser rejouerait l'interstitiel au moindre rafraîchissement ou au
+	 * retour arrière depuis la modale. `replaceState` plutôt qu'une redirection : la page
+	 * est déjà là, et la recharger pour une histoire d'URL se verrait.
+	 *
+	 * L'adresse vient du navigateur telle qu'il l'a envoyée : elle entre dans le script
+	 * par `json_encode()`, puis dans l'attribut par `attr()`, sans quoi un lien piégé
+	 * sortirait de la chaîne.
+	 */
+	public function getLoader(Structure $eStructure, string $name, string $request): string {
+
+		$request = \util\HttpUi::removeArgument($request, InterstitialLib::PARAMETER);
+		$url = StructureUi::urlInterstitial($eStructure, $name);
+
+		return '<div '.attr('onrender', 'history.replaceState(history.state, "", '.json_encode($request).'); new Ajax.Navigation(this).url('.json_encode($url).').fetch()').'></div>';
+
+	}
+
 	public function get(string $name, Structure $eStructure): \Panel {
 
 		return match($name) {
@@ -37,7 +58,7 @@ class InterstitialUi {
 
 		$body = \main\DesignUi::getWelcome(
 			s("Votre ferme est créée sur {siteName}, vos prix sont enregistrés."),
-			'<p>'.s("{siteName} ne s'arrête pas aux relevés de prix.<br/>Tout ce qui suit est compris pour votre ferme !").'</p>',
+			'<p>'.s("Avec votre compte, vous avez aussi accès à ces fonctionnalités de {siteName}.").'</p>',
 			\Asset::svg('main', 'friends/abeille.svg')
 		);
 
@@ -57,7 +78,7 @@ class InterstitialUi {
 
 		return new \Panel(
 			id: 'panel-interstitial-signup-quotation',
-			title: s("Bienvenue sur {siteName} !"),
+			title: s("Bienvenue sur {siteName}"),
 			body: $body
 		);
 

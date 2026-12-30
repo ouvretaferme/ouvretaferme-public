@@ -18,6 +18,7 @@ new \proof\OperationMissingPage(function($data) {
 	->create(function($data) {
 
 		\proof\OperationMissingLib::fillGroup($data->e);
+		$data->hasVat = \structure\ConfigurationLib::getHasVatByDate($data->eStructure, $data->e['cOperation']->first()['date']);
 
 		throw new ViewAction($data);
 
@@ -26,6 +27,7 @@ new \proof\OperationMissingPage(function($data) {
 	->update(function($data) {
 
 		\proof\OperationMissingLib::fillGroup($data->e);
+		$data->hasVat = \structure\ConfigurationLib::getHasVatByDate($data->eStructure, $data->e['cOperation']->first()['date']);
 
 		throw new ViewAction($data);
 

@@ -72,6 +72,17 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 
 	}
 
+	/** Ce que le contrôle dit des mises de côté du marché : la structure du décor en porte d'autres, que d'autres tests ont laissées. */
+	protected function controlSetAsides(Sale $eSaleMarket): array {
+
+		$setAsides = MarketDeviceSetAside::model()
+			->whereMarket($eSaleMarket)
+			->getColumn('id');
+
+		return array_intersect_key(MarketDeviceSetAsideLib::controlSignatures($this->eStructure), array_flip($setAsides));
+
+	}
+
 	/**
 	 * Les octets que l'appareil scelle, figés ici pour que l'appareil (lot L3) reprenne le même vecteur : un ordre
 	 * de clés, une valeur nulle ou un entier qui changerait dans la forme rendrait faux le sceau de chaque vente.
@@ -242,12 +253,15 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 
 		$eUser = $this->getAdmin();
 
+		$eMethod = $this->getMethod();
+		$eMethodOther = $this->createMethod('Second moyen du décor', \payment\Method::ACTIVE);
+
 		$input = $this->seal($eSaleMarket, $this->getInput(1, [
 			'discountValue' => 50,
 			'items' => [$this->getItem($eSaleMarket, 20000, 30000, 600)],
 			'payments' => [
-				['method' => $this->getMethod()['id'], 'amount' => 400],
-				['method' => $this->getMethod()['id'], 'amount' => 150],
+				['method' => $eMethod['id'], 'amount' => 400],
+				['method' => $eMethodOther['id'], 'amount' => 150],
 			],
 		]));
 
@@ -282,12 +296,15 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 		$this->assertEquals([2.0, 3.0, 6.0], [$cItem->first()['number'], $cItem->first()['unitPrice'], $cItem->first()['price']]);
 
 		$cPayment = \payment\Payment::model()
-			->select(['amountIncludingVat', 'status', 'paidAt'])
+			->select(['method', 'amountIncludingVat', 'status', 'paidAt'])
 			->whereSale($eSale)
 			->sort(['id' => SORT_ASC])
 			->getCollection();
 
-		$this->assertEquals([4.0, 1.5], $cPayment->getColumn('amountIncludingVat'), 'les règlements que l\'appareil a scellés, sans règlement par défaut');
+		$this->assertEquals([
+			[$eMethod['id'], 4.0],
+			[$eMethodOther['id'], 1.5],
+		], array_values($cPayment->makeArray(fn(\payment\Payment $e) => [$e['method']['id'], $e['amountIncludingVat']])), 'les règlements que l\'appareil a scellés, chacun à son moyen, sans règlement par défaut');
 		$this->assertEquals([\payment\Payment::PAID, \payment\Payment::PAID], $cPayment->getColumn('status'));
 
 		$users = History::model()
@@ -366,7 +383,8 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 
 	/**
 	 * Un sceau qui ne se recalcule pas met l'envoi de côté sans lever d'alerte au nom de l'appareil : un faux sceau,
-	 * le sceau d'une autre vente, la même vente scellée sous un autre numéro ou sous un autre secret.
+	 * le sceau d'une autre vente, la même vente scellée sous un autre numéro ou sous un autre secret. Sous un numéro déjà
+	 * reçu, il ne rend pas non plus la vente reçue.
 	 */
 	public function testSealInvalidIsSetAside(): void {
 
@@ -375,7 +393,11 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 
 		$sealOfFirst = $this->seal($eSaleMarket, $this->getInput(1))['marketSeal'];
 
+		$first = $this->post($eSaleMarket, $this->getInput(1));
+		$this->assertEquals(201, $first['status'], json_encode($first['body']));
+
 		$cases = [
+			'sceau quelconque sous un numéro reçu' => [$this->getInput(1, ['marketSeal' => str_repeat('b', 64)]), NULL],
 			'sceau quelconque' => [$this->getInput(2, ['marketSeal' => str_repeat('a', 64)]), NULL],
 			'sceau d\'un autre numéro' => [$this->getInput(3, ['marketSeal' => $sealOfFirst]), NULL],
 			'autre secret' => [$this->getInput(4), hash('sha256', 'autre')],
@@ -388,11 +410,11 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 			$response = $this->post($eSaleMarket, $input, $secret);
 
 			$this->assertSetAside(MarketDeviceSetAside::SEAL_INVALID, $response, $case);
-			$this->assertEquals(['ventes' => 0, 'alertes' => 0, 'mises de côté' => ++$setAsides], $this->countWritten($eSaleMarket), $case);
+			$this->assertEquals(['ventes' => 1, 'alertes' => 0, 'mises de côté' => ++$setAsides], $this->countWritten($eSaleMarket), $case);
 
 		}
 
-		$this->assertEquals([], MarketDeviceSetAsideLib::controlSignatures($this->eStructure), 'chaque mise de côté se contrôle juste');
+		$this->assertEquals([], $this->controlSetAsides($eSaleMarket), 'chaque mise de côté se contrôle juste');
 
 	}
 
@@ -443,8 +465,7 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 	/**
 	 * Le calcul du serveur ne rend pas celui de l'appareil, ce qui se voit avant toute écriture : un centime d'écart
 	 * sur une ligne, un arrondi que la structure n'a pas activé. Des règlements qui ne soldent pas le total ne se
-	 * voient qu'une fois la vente écrite, dont le rollBack() emporterait la transaction du test : ce cas est dans
-	 * `MarketDeviceAtomic`.
+	 * voient qu'une fois la vente écrite : ce cas est dans `MarketDeviceAtomic`.
 	 */
 	public function testMismatchIsSetAside(): void {
 
@@ -573,6 +594,9 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 
 		ConfigurationLib::updateProperty($this->eStructure, 'marketRound', TRUE);
 
+		// Avec un mode par défaut à la caisse, l'arrondi compléterait la vente lui-même
+		ConfigurationLib::updateProperty($this->eStructure, 'marketSalePaymentMethod', $this->getMethod());
+
 		$eSaleMarket = $this->openMarket();
 		$this->takeService($eSaleMarket, self::KEY);
 
@@ -589,7 +613,13 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 			->whereMarketParent($eSaleMarket)
 			->get();
 
-		$this->assertEquals(3.0, $eSale['priceIncludingVat']);
+		$this->assertEquals([3.0, Sale::PAID], [$eSale['priceIncludingVat'], $eSale['paymentStatus']]);
+
+		$payments = \payment\Payment::model()
+			->whereSale($response['body']['id'])
+			->getColumn('amountIncludingVat');
+
+		$this->assertEquals([3.0], $payments, 'le règlement que l\'appareil a posé, et lui seul');
 
 	}
 
@@ -606,6 +636,7 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 			'article d\'une autre structure' => Item::model()
 				->whereStructure('!=', $this->eStructure)
 				->whereProfile(Item::MARKET)
+				->sort(['id' => SORT_ASC])
 				->getValue('id'),
 		];
 
@@ -645,6 +676,7 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 		$methodForeign = \payment\Method::model()
 			->whereStructure('!=', $this->eStructure)
 			->whereStatus(\payment\Method::ACTIVE)
+			->sort(['id' => SORT_ASC])
 			->getValue('id');
 
 		$this->assertTrue($methodForeign !== NULL, 'la base porte un moyen d\'une autre structure');
@@ -730,6 +762,7 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_unsealed', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_device_unsealed'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(['ventes' => 0, 'alertes' => 0, 'mises de côté' => 0], $this->countWritten($eSaleMarket));
 
 		// La même clé reprise avec un secret ne scelle pas le service après coup : qui la connait en prendrait sinon
@@ -738,12 +771,14 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $taken['status'], json_encode($taken['body']));
 		$this->assertEquals('market_device_key_taken', $taken['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_device_key_taken'], $taken['body'][0]['message'] ?? NULL);
 		$this->assertEquals(NULL, MarketDeviceLib::getSecret($eMarketDevice), 'le service reste sans secret');
 
 		$response = $this->post($eSaleMarket, $this->getInput(1));
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_unsealed', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_device_unsealed'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(['ventes' => 0, 'alertes' => 0, 'mises de côté' => 0], $this->countWritten($eSaleMarket));
 
 	}
@@ -779,14 +814,14 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 		MarketDeviceSetAsideLib::create($eMarketDeviceSetAside);
 
 		$this->assertEquals(hash('sha256', json_encode($content)), MarketDeviceSetAside::model()->whereId($eMarketDeviceSetAside)->getValue('sha256'), 'l\'empreinte est celle du lot L2a');
-		$this->assertEquals([], MarketDeviceSetAsideLib::controlSignatures($this->eStructure));
+		$this->assertEquals([], $this->controlSetAsides($eSaleMarket));
 
 		// Sans le Lib : la mise de côté ne se modifie jamais, et c'est la retouche faite hors de lui que le contrôle doit voir
 		MarketDeviceSetAside::model()
 			->whereId($eMarketDeviceSetAside)
 			->update(['content' => ['soldAt' => \Clock::date().' 07:00:00'] + $content]);
 
-		$this->assertEquals([$eMarketDeviceSetAside['id']], array_keys(MarketDeviceSetAsideLib::controlSignatures($this->eStructure)));
+		$this->assertEquals([$eMarketDeviceSetAside['id']], array_keys($this->controlSetAsides($eSaleMarket)));
 
 	}
 
@@ -817,19 +852,30 @@ class MarketDeviceSaleTest extends MarketDeviceFixtureTest {
 			$this->assertFalse(array_key_exists('secret', $response['body']), $case);
 		}
 
-		$responses = \api\Log::model()
-			->select(['responseBody'])
+		// Les appels de la structure du test sur ces routes : une autre session appelle l'API au même moment
+		$cLog = \api\Log::model()
+			->select(['requestMethod', 'requestUrl', 'requestHeaders', 'responseBody', 'responseStatusCode'])
 			->whereId('>', $logBefore)
-			->getCollection()
-			->getColumn('responseBody');
+			->whereReference($this->eStructure['id'])
+			->whereRoute('IN', ['marketDevice', 'marketDevice/{id}'])
+			->sort(['id' => SORT_ASC])
+			->getCollection();
 
-		$this->assertTrue(count($responses) >= 3, 'les trois appels sont journalisés');
-		$this->assertFalse(str_contains(json_encode($responses), $secret), 'ni dans le journal de l\'API');
+		$this->assertEquals(
+			[[\api\Log::POST, 201, self::KEY], [\api\Log::POST, 200, self::KEY], [\api\Log::GET, 200, self::KEY]],
+			$cLog->makeArray(fn(\api\Log $eLog): array => [$eLog['requestMethod'], $eLog['responseStatusCode'], $eLog['responseBody']['key'] ?? NULL]),
+			'les trois appels sont journalisés avec leur réponse'
+		);
+
+		foreach($cLog as $eLog) {
+			$this->assertFalse(str_contains(json_encode([$eLog['requestUrl'], $eLog['requestHeaders'], $eLog['responseBody']], JSON_THROW_ON_ERROR), $secret), 'ni dans le journal de l\'API : '.$eLog['requestMethod'].' '.$eLog['responseStatusCode']);
+		}
 
 		$taken = $this->callApi('POST', 'marketDevice', body: ['secret' => hash('sha256', 'autre')] + $body);
 
 		$this->assertEquals(412, $taken['status'], json_encode($taken['body']));
 		$this->assertEquals('market_device_key_taken', $taken['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_device_key_taken'], $taken['body'][0]['message'] ?? NULL);
 		$this->assertEquals($secret, MarketDeviceLib::getSecret(new MarketDevice(['id' => $first['body']['id']])), 'le secret du service ne change pas');
 
 		$this->assertFalse(in_array('secret', MarketDevice::getSelection()), 'aucune lecture courante ne charge le secret');

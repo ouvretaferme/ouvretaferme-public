@@ -19,6 +19,10 @@ namespace structure;
  * `base/structure/ui`, hors des méthodes `getText()`, qui sont précisément l'endroit où le nom
  * s'écrit. L'existant est déclaré fichier par fichier, en nombre : il ne peut que baisser.
  *
+ * Une seconde règle tient les écrans qui n'existent que pour un réseau (`NETWORK_ONLY`) : « groupe » n'y est
+ * jamais écrit seul. L'ensemble est « le réseau », une de ses parties « le sous-groupe » (décidé le 2026-12-23), et
+ * aucun `getText()` n'est en cause, ces écrans n'ayant qu'un type. Zéro toléré.
+ *
  * Ce qu'elle ne voit pas, et qui reste à la relecture :
  * - les rôles (« administrateur », « membre », « formateur ») : leur nom dépend aussi du type, mais
  *   aucune méthode n'en porte la liste par type à laquelle comparer, et « administrateur » reste
@@ -41,6 +45,17 @@ class StructureTypeWordingSentinelTest extends \dev\SentinelTest {
 		'base/structure/ui/StructureNetwork.u.php',
 		'base/structure/ui/StructureShop.u.php',
 	];
+
+	/**
+	 * Les écrans qu'un réseau est seul à lire. Les essais n'y sont pas : ils nomment aussi un groupe de formation.
+	 */
+	const NETWORK_ONLY = [
+		'base/structure/ui/StructureNetwork.u.php',
+		'commercialisation/quotation/ui/',
+	];
+
+	/** « groupe » écrit seul, hors de « sous-groupe » */
+	const GROUP = '/(?<!\p{L})(?<!sous-)groupes?(?!\p{L})/iu';
 
 	/**
 	 * Mesuré le 2026-10-01, identique sur origin/main, puis baissé le 2026-10-12 : la mise en route
@@ -66,19 +81,39 @@ class StructureTypeWordingSentinelTest extends \dev\SentinelTest {
 	 * Monté le 2026-12-02 : le réglage de l'adresse de contact dans les e-mails aux inscrits nomme le
 	 * réseau, seul type qui date ses formations et ouvre ses réglages d'inscription (`isNetwork` sur
 	 * `learning/community:updateEnrollment`), un texte propre à un type.
+	 * Baissé le 2026-12-19 : la reprise des textes de structure nomme le groupe par `getText()` dans
+	 * des refus d'Alert, l'invitation et les écrans des fermes d'un groupe.
+	 * Baissé le 2026-12-23 : « réseau » pour l'ensemble et « sous-groupe » pour une partie. Les refus reçoivent leur
+	 * structure et la nomment par `getText()`, les succès n'en nomment plus.
+	 * Monté le 2026-12-23 : `Structure.u.php` titre une liste qui mêle des réseaux et des groupes
+	 * (`getCommunitiesText()`), aucun type ne nommant les deux.
+	 * Monté le 2026-12-24 : l'invitation d'un réseau a son écran, ses refus et ses succès (`InviteUi::getNetwork()`,
+	 * `getPendingNetwork()`), et une ferme, une AMAP ou une formation gardent les leurs. Chaque texte est dans une branche
+	 * réservée à un réseau (`Structure::isNetwork()`, `Invite::isNetworkMember()`), un texte propre à un type.
+	 * Monté le 2026-12-24 : `StructureNetwork.u.php`, la classe d'un seul type, porte le partage d'une ferme avec un réseau.
+	 * Monté le 2026-12-24 : inviter des membres dans un réseau ajoute deux refus, une adresse déjà membre et un réseau
+	 * fermé, chacun dans une branche réservée à un réseau.
+	 * `Invite.u.php` remonte à 11 avec la phrase du lien d'invitation (« Toute personne qui l'ouvre peut rejoindre le
+	 * réseau »).
+	 * Monté le 2026-12-25 : l'équipe d'un réseau lit les ateliers de ses fermes (décidé le 2026-12-24). `getProfileAudience()` le dit à
+	 * la ferme dont le profil est fermé, pour tous ses réseaux à la fois, et `StructureNetwork.u.php` à qui partage la sienne.
+	 * Monté le 2026-12-10 : les mots de recherche de Clients disent « groupe de clients », un groupe de
+	 * la vente et non un type de structure (lot 6-mots-cles du chantier aide-navigation).
 	 */
 	const DECLARED = [
 		'base/structure/ui/Admin.u.php' => 1,
-		'base/structure/ui/Alert.u.php' => 26,
-		'base/structure/ui/Community.u.php' => 8,
+		'base/structure/ui/Alert.u.php' => 11,
+		'base/structure/ui/Community.u.php' => 2,
 		'base/structure/ui/CommunityStart.u.php' => 1,
-		'base/structure/ui/Invite.u.php' => 4,
-		'base/structure/ui/Member.u.php' => 5,
-		'base/structure/ui/Notification.u.php' => 4,
-		'base/structure/ui/ProducerSurvey.u.php' => 2,
-		'base/structure/ui/Structure.u.php' => 10,
-		'base/structure/ui/StructureCommunity.u.php' => 35,
+		'base/structure/ui/Invite.u.php' => 11,
+		'base/structure/ui/Member.u.php' => 4,
+		'base/structure/ui/MenuSearch.u.php' => 1,
+		'base/structure/ui/Notification.u.php' => 2,
+		'base/structure/ui/ProducerSurvey.u.php' => 1,
+		'base/structure/ui/Structure.u.php' => 13,
+		'base/structure/ui/StructureCommunity.u.php' => 1,
 		'base/structure/ui/StructureEducation.u.php' => 2,
+		'base/structure/ui/StructureNetwork.u.php' => 7,
 		'base/structure/ui/StructureShop.u.php' => 3,
 	];
 
@@ -96,6 +131,10 @@ class StructureTypeWordingSentinelTest extends \dev\SentinelTest {
 		$patterns = array_map(self::getPattern(...), $this->nouns);
 
 		foreach($files as $file => $path) {
+
+			if(array_any(self::NETWORK_ONLY, fn(string $prefix) => str_starts_with($file, $prefix))) {
+				$this->addFound('groupInNetwork', $file, self::findGroup(\dev\SentinelLib::getTokens(file_get_contents($path))));
+			}
 
 			if(str_starts_with($file, 'base/structure/ui/') === FALSE) {
 				continue;
@@ -201,6 +240,13 @@ class StructureTypeWordingSentinelTest extends \dev\SentinelTest {
 
 	}
 
+	/**
+	 * @return int[]
+	 */
+	private static function findGroup(array $tokens): array {
+		return array_column(array_filter(self::findTexts($tokens), fn(array $text) => preg_match(self::GROUP, $text[1]) === 1), 0);
+	}
+
 	public function testDetectors(): void {
 
 		$this->assertEquals(['groupe', 'réseau', 'groupement de producteurs'], $this->nouns, 'noms lus dans getText()');
@@ -226,6 +272,60 @@ class StructureTypeWordingSentinelTest extends \dev\SentinelTest {
 
 		$this->assertEquals([10, 11, 11], self::findHardcoded($tokens, $patterns), 'findHardcoded');
 
+		$tokens = \dev\SentinelLib::getTokens(<<<'PHP'
+			<?php
+			class X {
+				public function a(): string {
+					return s("Les sous-groupes du réseau").s("Sous-groupe")
+						.s("Retirer du groupe")
+						.p("Un groupe", "{value} groupes", 2)
+						.s("Le groupement et le regroupement").'le groupe';
+				}
+			}
+			PHP);
+
+		$this->assertEquals([5, 6, 6], self::findGroup($tokens), 'findGroup');
+
+		// La même lecture trouve « groupe » là où il est juste : la formation, qui se nomme ainsi
+		$files = \dev\SentinelLib::getFiles('.u.php');
+		$this->assertTrue(self::findGroup(\dev\SentinelLib::getTokens(file_get_contents($files['base/structure/ui/StructureEducation.u.php']))) !== [], 'le groupe de formation se nomme « groupe »');
+
+	}
+
+	/**
+	 * Un texte que `StructureNetworkUi` ne redéfinit pas lui vient de la classe commune, où « groupe » est juste : chaque
+	 * clé des deux classes se lit telle qu'un réseau la reçoit.
+	 */
+	public function testNoGroupInheritedByNetwork(): void {
+
+		$files = \dev\SentinelLib::getFiles('.u.php');
+		$keys = [];
+
+		foreach(['base/structure/ui/StructureCommunity.u.php', 'base/structure/ui/StructureNetwork.u.php'] as $file) {
+			// Une clé qu'un type refuse (`throw`) n'a pas de texte à lire
+			preg_match_all("/^\t\t\t'(\w+)' => (?!throw)/m", file_get_contents($files[$file]), $matches);
+			$keys = [...$keys, ...$matches[1]];
+		}
+
+		$this->assertTrue(count($keys) > 100, 'les clés des deux classes se lisent');
+
+		$eStructure = new Structure(['type' => Structure::COMMUNITY, 'communityType' => Structure::NETWORK]);
+		$found = [];
+
+		foreach(array_unique($keys) as $key) {
+			foreach([1, 2] as $value) {
+				if(preg_match(self::GROUP, StructureUi::getText($eStructure, $key, $value)) === 1) {
+					$found[] = $key;
+				}
+			}
+		}
+
+		$this->assertEquals([], array_unique($found), 'texte hérité à redéfinir dans StructureNetworkUi::getText()');
+
+	}
+
+	public function testGroupInNetwork(): void {
+		$this->assertRatchet('groupInNetwork', [], '« groupe » écrit seul dans un écran de réseau : « réseau » pour l\'ensemble, « sous-groupe » pour une de ses parties');
 	}
 
 	public function testTypeWording(): void {

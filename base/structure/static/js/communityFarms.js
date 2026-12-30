@@ -5,7 +5,7 @@
  * et c'est lui qui refuse « Cultures » à une ferme qui ne partage pas son plan de culture. Trois
  * choses lui échappent, et se font ici, dans le callback de `Batch.changeSelection()` comme sur les
  * écrans voisins (`catalog/static/js/offer.js`, `bank/static/js/cashflow.js`) :
- * - ce qui dépend du **nombre** de cases : « Face au réseau » à une ferme, « Ferme à ferme » à
+ * - ce qui dépend du **nombre** de cases : « Face aux autres fermes » à une ferme, « Ferme à ferme » à
  *   deux, et au-delà les deux actions grisées ;
  * - le grisé lui-même, qui est `disabled` et non `batch-mute`, plus pâle ;
  * - l'adresse de chaque entrée, qui porte les fermes cochées.
@@ -31,14 +31,19 @@ class StructureCommunityFarms {
 
 			const count = selection.length;
 
+			// Le menu manque à qui ne compare pas, un producteur de réseau (`Structure::canCompare()`).
 			const compare = qs('#batch-farm [data-compare]');
 
-			// Un menu resté ouvert flotterait au-dessus d'une action qui ne vaut peut-être plus.
-			if(Lime.Dropdown.isOpen(compare)) {
-				Lime.Dropdown.close(compare);
-			}
+			if(compare !== null) {
 
-			compare.classList.toggle('disabled', count > 2);
+				// Un menu resté ouvert flotterait au-dessus d'une action qui ne vaut peut-être plus.
+				if(Lime.Dropdown.isOpen(compare)) {
+					Lime.Dropdown.close(compare);
+				}
+
+				compare.classList.toggle('disabled', count > 2);
+
+			}
 
 			qsa('[data-compare-target]', node => {
 				if(parseInt(node.dataset.compareTarget) !== count) {
@@ -61,22 +66,6 @@ class StructureCommunityFarms {
 			qsa('[data-compare-names]', node => {
 				node.textContent = Array.from(selection).map(field => field.dataset.name).join(' '+ node.dataset.and +' ');
 			});
-
-			const duplicate = qs('#batch-farm [data-duplicate]');
-
-			if(duplicate !== null) {
-
-				const accepted = (count === 1 && selection[0].dataset.batch.split(' ').includes('accept-duplicate'));
-
-				duplicate.classList.toggle('disabled', accepted === false);
-
-				if(accepted) {
-					duplicate.setAttribute('href', duplicate.dataset.url + farms[0]);
-				} else {
-					duplicate.removeAttribute('href');
-				}
-
-			}
 
 		});
 

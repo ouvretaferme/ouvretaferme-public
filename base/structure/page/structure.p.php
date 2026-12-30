@@ -26,6 +26,7 @@ new \structure\StructurePage(function($data) {
 		$data->e['producerType'] = GET('producerType', \structure\StructureSetting::PRODUCER_TYPES_CHOSEN, NULL);
 		$data->e['inviteKey'] = GET('inviteKey', '?string');
 		$data->e['aidQuery'] = GET('aidQuery', '?string');
+		$data->e['eStructureNetwork'] = GET('network', 'structure\Structure');
 
 		// La création s'ouvre toujours en panneau. Hors ajax, dans un nouvel onglet, rechargée ou depuis un
 		// lien d'e-mail, elle n'a pas d'écran dessous : elle s'ouvre sur l'accueil, qui la rouvre par-dessus.
@@ -141,7 +142,7 @@ new \structure\StructurePage(function($data) {
 	->doCreate(function($data) {
 
 		throw new RedirectAction(match($data->e['type']) {
-			\structure\Structure::PRODUCER => \structure\SystemUi::urlUpdateProductions($data->e->system(), POST('inviteKey', '?string'), POST('aidQuery', '?string')),
+			\structure\Structure::PRODUCER => \structure\SystemUi::urlUpdateProductions($data->e->system(), POST('inviteKey', '?string'), POST('aidQuery', '?string'), POST('network', 'structure\Structure')),
 			\structure\Structure::COMMUNITY => \structure\StructureUi::url($data->e),
 			\structure\Structure::AMAP => \structure\StructureUi::urlAmapDashboard($data->e),
 			\structure\Structure::SHOP => \structure\StructureUi::urlSellingShop($data->e),
@@ -177,12 +178,6 @@ new \structure\StructurePage()
 		$data->tos = NULL;
 		$data->eStructure = $data->e;
 
-		// Le compte des périmètres accordés, préparé ici : une UI ne va pas chercher sa donnée, et
-		// celui-ci demande une lecture des rattachements que l'écran ne fait nulle part ailleurs.
-		if($data->e->isCommunity()) {
-			$data->e['shareCounts'] = \structure\AffiliationLib::countSharesByCommunity($data->e);
-		}
-
 		// Les groupes qui lisent la structure, que seul un administrateur peut retirer : la liste ne se
 		// prépare que pour lui, comme `doRemoveCommunity` ne s'ouvre qu'à lui.
 		if(
@@ -208,6 +203,16 @@ new \structure\StructurePage()
 			$data->e->isCommunity() === FALSE
 		) {
 			\structure\StructureLib::fillLostOffer($data->e);
+		}
+
+		// Le lien vers la page publique, à côté de son adresse.
+		if($data->e->acceptGroupQuotationSetting()) {
+			$data->e['hasPublicPage'] = \structure\CommunityLib::hasPublicPage($data->e);
+		}
+
+		// L'onglet du partage d'un groupe, dont l'interrupteur fait confirmer le nombre de fermes prévenues.
+		if($data->e->isCommunity()) {
+			\structure\AffiliationLib::fillStructuresToAsk($data->e);
 		}
 
 		// L'onglet des rôles d'un réseau, que `role.p.php` prépare de même pour une ferme.
@@ -290,6 +295,7 @@ new \structure\StructurePage()
 		$data->eSystem = \structure\SystemLib::getByStructure($data->e);
 		$data->cProduction = \structure\ProductionLib::getByStructure($data->e);
 		$data->properties = \structure\StructureLib::getPropertiesProfile($data->e, $data->eUserOnline);
+		$data->networks = \structure\AffiliationLib::countNetworks($data->e);
 
 		throw new DynamicAction($data);
 

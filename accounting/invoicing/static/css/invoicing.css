@@ -11,6 +11,35 @@
 	max-width: 40rem;
 }
 
+/* Des colonnes fixes : elles restent en place quand un article coché ou décoché change les montants */
+#invoicing-partial-approval .invoice-summary {
+	table-layout: fixed;
+	width: 100%;
+	max-width: none;
+	margin-bottom: var(--space-md);
+}
+
+#invoicing-partial-approval .invoice-summary-column {
+	width: 9rem;
+}
+
+/* Au téléphone, 6rem suffisent aux montants courants, et une colonne s'élargit pour un montant à cinq chiffres */
+@media not all and (min-width: 576px) {
+
+	#invoicing-partial-approval .invoice-summary {
+		table-layout: auto;
+	}
+
+	#invoicing-partial-approval .invoice-summary-column {
+		width: 6rem;
+	}
+
+	#invoicing-partial-approval .invoice-summary-value-highlight {
+		font-size: 1rem;
+	}
+
+}
+
 .invoice-summary-label {
 	font-weight: bold;
 }
@@ -110,7 +139,23 @@ td.invoicing-line-account > .util-quick::before {
    puis l'acteur à sa suite, qui passe dessous quand la ligne ne le tient pas. Deux lignes que les 0,25 rem d'un rang
    de util-comment colleraient à l'étape suivante : l'étape s'en écarte de --space-xs de plus, la dernière exceptée,
    qui ajouterait ce vide au bas du bloc. C'est une variante de util-comment, à porter au socle quand un second écran
-   en aura besoin. */
+   en aura besoin. Les étapes reprennent les colonnes de la rangée (subgrid) : leurs dates s'alignent sur celle du
+   dernier statut, posée devant sa pastille, et chacune s'écrit sur la ligne de base de la sienne, comme dans la
+   rangée. */
+.invoicing-steps {
+	grid-column: 1 / -1;
+	display: grid;
+	grid-template-columns: subgrid;
+	row-gap: 0.25rem;
+	align-items: baseline;
+}
+
+/* La colonne des dates a la largeur de « à venir » rangée repliée comme dépliée : la pastille du dernier statut ne
+   glisse pas quand les étapes paraissent. */
+.invoicing-steps-date {
+	min-width: 3rem;
+}
+
 .invoicing-steps-step {
 	display: flex;
 	flex-wrap: wrap;
@@ -120,4 +165,13 @@ td.invoicing-line-account > .util-quick::before {
 
 .invoicing-steps-step:not(:last-child) {
 	padding-bottom: var(--space-xs);
+}
+
+/* Au bureau, le tiers d'une facture qui s'ouvre prend la couleur des liens, comme le libellé d'une écriture : le
+   pointeur et le fond au survol ne disent qu'au passage de la souris que le rang s'ouvre. Au téléphone, la carte
+   finit sur son chevron. */
+@media (min-width: 768px) {
+	.util-table-row-open > .invoicing-list-subject > :first-child {
+		color: var(--secondary-on-light, var(--secondary));
+	}
 }

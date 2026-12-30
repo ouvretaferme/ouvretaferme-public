@@ -70,7 +70,7 @@ class DistributionYearTest extends DistributionFixtureTest {
 		$data = $this->screenData($eStructure);
 
 		$this->assertEquals(36, $data->cDistributionUpcoming->count(), 'l\'écran ne montre pas toutes les dates posées');
-		$this->assertEquals([36, 1], [$data->summary['upcomingAll'], $data->summary['canceledUpcoming']], 'la tête ne compte pas toutes les dates à venir, annulée comprise');
+		$this->assertEquals([35, 1, 36], [$data->summary['upcoming'], $data->summary['canceledUpcoming'], $data->summary['upcomingAll']], 'la tête ne compte pas les dates actives, ou perd l\'annulée');
 
 		$withYear = [];
 
@@ -129,9 +129,15 @@ class DistributionYearTest extends DistributionFixtureTest {
 			$eDistribution = new Distribution([
 				'movedFrom' => $from,
 				'deliveryDateBefore' => $from,
+				'eDistributionBefore' => new Distribution(),
 				'shopDate' => new \shop\Date(['deliveryDate' => $to]),
-				'cCustomerNotified' => new \Collection([new \selling\Customer(['email' => 'camille@example.org', 'firstName' => 'Camille'])]),
-				'cProducerNotified' => new \Collection()
+				'cCustomerNotified' => new \Collection([new \selling\Customer(['id' => 1, 'email' => 'camille@example.org', 'firstName' => 'Camille', 'status' => \selling\Customer::ACTIVE])]),
+				'cCustomerOrderNotified' => new \Collection(),
+				'cProducerNotified' => new \Collection(),
+				'subscriptionDistributionsNotified' => [1 => [1]],
+				'subscriptionDistributionsProducer' => [],
+				'ordersNotified' => [],
+				'dutiesNotified' => []
 			]);
 
 			$mails = DistributionLib::getMovedMails($eStructure, $eDistribution);

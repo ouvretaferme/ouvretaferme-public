@@ -76,7 +76,7 @@ class CustomerPaymentTest extends MembershipDueFixtureTest {
 				'payment' => $eCustomer['membershipPayment'],
 				'remaining' => $eCustomer['membershipRemaining'],
 				'due' => $eCustomer['cMembershipDue']->getIds(),
-				'method' => $eCustomer['membershipMethod']->empty() ? NULL : $eCustomer['membershipMethod']['id'],
+				'method' => $eCustomer['cMembershipMethod']->empty() ? NULL : $eCustomer['cMembershipMethod']->first()['id'],
 				'next' => $eCustomer['eMembershipNext']->empty() ? NULL : $eCustomer['eMembershipNext']['id']
 			];
 
@@ -126,7 +126,7 @@ class CustomerPaymentTest extends MembershipDueFixtureTest {
 
 		$this->assertEquals(
 			[TRUE, NULL, 0.0, [], TRUE],
-			[$eCustomer['eMembership']->empty(), $eCustomer['membershipPayment'], $eCustomer['membershipRemaining'], $eCustomer['cMembershipDue']->getIds(), $eCustomer['membershipMethod']->empty()],
+			[$eCustomer['eMembership']->empty(), $eCustomer['membershipPayment'], $eCustomer['membershipRemaining'], $eCustomer['cMembershipDue']->getIds(), $eCustomer['cMembershipMethod']->empty()],
 			'un adhérent qui n\'a jamais adhéré porte une adhésion, un état de règlement, un reste dû ou un moyen'
 		);
 
@@ -232,9 +232,30 @@ class CustomerPaymentTest extends MembershipDueFixtureTest {
 
 		$this->assertEquals(
 			$eMethodCash['id'],
-			$this->findCustomer($this->listData($eStructure)->cCustomer, $eMembership)['membershipMethod']['id'] ?? NULL,
+			$this->findCustomer($this->listData($eStructure)->cCustomer, $eMembership)['cMembershipMethod']->getIds()[0] ?? NULL,
 			'un moyen refusé a remplacé le moyen de la cotisation d\'Anouk'
 		);
+
+	}
+
+	public function testTheListWritesTheNameOfTheMethodOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->settle(['Plein' => 25.0], [\payment\MethodLib::CHECK]);
+		$eMethod = \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK);
+
+		$this->adhere($eStructure, 'Anouk', 'Plein', \Clock::date(), $this->shift('+ 1 year - 1 day'), $eMethod);
+
+		// Sans `build()`, qui ne vérifierait ici que la longueur du nom
+		\payment\Method::model()->update($eMethod, ['name' => 'Chèque d\'avance & <i>bon</i>']);
+		\payment\MethodLib::deleteCache($eStructure);
+
+		$html = $this->renderRoute(\structure\StructureUi::urlAmapCustomers($eStructure));
+
+		$this->assertTrue(str_contains($html, '<div>'.encode('Chèque d\'avance & <i>bon</i>').'</div>'), 'la colonne Moyen n\'encode pas le nom une seule fois');
 
 	}
 

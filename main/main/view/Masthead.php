@@ -25,6 +25,9 @@ trait MastheadTemplate {
 
 	public string $mainFigures = '';
 
+	/** La tête reste en haut de l'écran quand la page défile (`util-masthead-sticky`), pour une page plus haute que plusieurs écrans. */
+	public bool $mainSticky = FALSE;
+
 	/** La tête d'un écran de structure ou de groupe, avec la classe et l'attribut `style` de son nœud. */
 	protected function getMastheadElement(string $header, string $class, string $style): string {
 
@@ -34,7 +37,7 @@ trait MastheadTemplate {
 			$this->hasMastheadFilter() ? $this->mainFilter : '',
 			$this->mainFigures,
 			$this->mainTabsFold,
-			$class,
+			$class.($this->mainSticky ? ' util-masthead-sticky' : ''),
 			$style,
 			withGestures: $this->hasMastheadGestures()
 		);
@@ -81,6 +84,33 @@ trait MastheadTemplate {
 	/** La tête d'une structure ou d'un groupe sort-elle ses gestes, pour ranger les outils et la roue en barre ? */
 	protected function hasMastheadGestures(): bool {
 		return TRUE;
+	}
+
+	/**
+	 * Sort de la tête d'un écran de structure ses gestes et sa recherche, et rend la barre qui les porte
+	 * (`\main\DesignUi::pullGesturesBar()`), ou la chaîne vide. La vue l'écrit en tête de son contenu, après avoir
+	 * posé `mainTitle`, ou sous ses onglets de tête (`panels` de `\main\DesignUi::getPageTabs()`). Un groupe, un
+	 * réseau et une AMAP gardent les leurs dans leur tête, qui les range elle-même en barre : une vue que partagent un
+	 * écran de structure et l'un des trois pose la même ligne sous chacun.
+	 */
+	public function pullGesturesBar(): string {
+
+		if($this->hasGesturesBar() === FALSE) {
+			return '';
+		}
+
+		[$this->mainTitle, $bar] = \main\DesignUi::pullGesturesBar($this->mainTitle);
+
+		return $bar;
+
+	}
+
+	/**
+	 * L'écran a-t-il une barre sous sa tête (`pullGesturesBar()`) ? Pour une vue dont la recherche n'a pas la même forme
+	 * dans la barre et dans la tête.
+	 */
+	public function hasGesturesBar(): bool {
+		return $this->hasMastheadGestures() === FALSE;
 	}
 
 	/**

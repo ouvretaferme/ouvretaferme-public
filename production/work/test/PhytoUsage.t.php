@@ -1,6 +1,8 @@
 <?php
 namespace work;
 
+require_once __DIR__.'/../../../main/main/test/PhoneFixture.php';
+
 /**
  * La fiche d'un produit de traitement (lot L4' de production-finir, planche pf-l4-v3) : la recherche
  * trouve un second nom quelle que soit la casse, et les usages E-Phy se lisent un par culture et par
@@ -13,6 +15,8 @@ namespace work;
  * Lancement : dev/test package=work file=\reference\PhytoUsage
  */
 class PhytoUsageTest extends \Test {
+
+	use \main\PhoneFixture;
 
 	// Les outils vivent dans la base de la structure : elle se connecte avant la première requête, et
 	// avant la transaction, dans laquelle une migration ne jouerait pas.
@@ -444,6 +448,65 @@ class PhytoUsageTest extends \Test {
 			'2000005' => ['reentryDelay' => NULL, 'reentryDelayClosed' => NULL, 'reentryCondition' => '48 heures. 6 heures.'],
 			'2000006' => ['reentryDelay' => NULL, 'reentryDelayClosed' => NULL, 'reentryCondition' => 'Selon le produit phytopharmaceutique associé, mais au minimum 24 heures.'],
 		], $reentries, 'en heures quand le texte ne dit qu\'elles, sinon le texte, et deux lignes qui se contredisent gardent leurs deux textes');
+
+	}
+
+	/**
+	 * Les doses autorisées au téléphone : la culture une fois, puis chacun de ses usages avec sa cible, sa dose et son délai.
+	 * Un usage sans délai laisse sa place vide, sans prendre celui du rang voisin.
+	 */
+	public function testThePhoneKeepsEachUsageWithItsDose(): void {
+
+		$usage = fn(int $id, string $crop, array $targets, float $dose, ?int $harvestDelay) => new \reference\PhytoUsage([
+			'id' => $id,
+			'crop' => $crop,
+			'cropName' => $crop,
+			'cropPlant' => NULL,
+			'targets' => $targets,
+			'dose' => $dose,
+			'doseUnit' => 'L/ha',
+			'harvestDelay' => $harvestDelay,
+			'zntWater' => NULL,
+			'zntArthropods' => NULL,
+			'zntPlants' => NULL,
+			'applicationMax' => NULL,
+			'applicationInterval' => NULL,
+			'cPlant' => new \Collection(),
+		]);
+
+		$document = $this->getPhoneDocument(new RoutineUi()->getPhytoUsages(new \Collection([
+			$usage(1, 'Tomate', ['Mildiou'], 2.0, 3),
+			$usage(2, 'Tomate', ['Botrytis'], 1.5, NULL),
+			$usage(3, 'Oignon', ['Rouille'], 4.0, 21),
+		])));
+
+		$this->assertEquals(['Culture', 'Dose', 'Avant récolte'], $this->getPhoneHead($document), 'la tête nomme les valeurs une fois');
+
+		$this->assertEquals([
+			['Tomate', 'Mildiou', '2 L/ha', '3 jours'],
+			['', 'Botrytis', '1,5 L/ha', ''],
+			['Oignon', 'Rouille', '4 L/ha', '21 jours'],
+		], array_map(fn(\Dom\Element $row) => array_map(
+			fn(string $column) => $this->getPhoneText($row->querySelector('.routine-phyto-usages-'.$column)),
+			['crop', 'target', 'dose', 'delay']
+		), iterator_to_array($document->querySelectorAll('.util-table-row'))), 'chaque usage, sa cible, sa dose et son délai');
+
+	}
+
+	/**
+	 * Une dose ne se coupe pas entre son nombre et son unité. Le nombre est dans le même morceau que le début de l'unité :
+	 * devant ce morceau, même une espace insécable laisserait passer la ligne.
+	 */
+	public function testADoseStaysWithItsUnit(): void {
+
+		$read = fn(float $value, string $unit) => array_map(
+			fn(\Dom\Element $part) => $part->textContent,
+			iterator_to_array($this->getServedDocument(RoutineUi::getDose($value, $unit))->querySelectorAll('.util-unit-breakable > .util-unit-breakable'))
+		);
+
+		$this->assertEquals(["0,8\u{00A0}L/", 'ha'], $read(0.8, 'L/ha'), 'le nombre avec le début de son unité, que seule la barre coupe');
+		$this->assertEquals(["2\u{00A0}L/", '100 m²'], $read(2.0, 'L/100 m²'), 'la même coupe pour une unité longue');
+		$this->assertEquals('7', RoutineUi::getDose(7.0, ''), 'une dose sans unité');
 
 	}
 

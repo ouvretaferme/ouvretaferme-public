@@ -39,7 +39,7 @@ class RevokeTest extends OAuthTest {
 
 		$eAccessToken = $this->getAccessTokenByJwt($connection['access_token']);
 
-		$response = $this->callRevoke(['client_id' => $eClient['clientId'], 'token' => $this->sign($eAccessToken, '-1 hour')]);
+		$response = $this->callRevoke(['client_id' => $eClient['clientId'], 'token' => \dev\ApiTest::signAccessToken($eAccessToken, \Clock::machine() - 3600)]);
 
 		$this->assertEquals(200, $response['status']);
 		$this->assertTrue($this->getAccessTokenByJwt($connection['access_token'])['revoked'], 'un jeton expiré se révoque encore');
@@ -246,43 +246,14 @@ class RevokeTest extends OAuthTest {
 	}
 
 	/**
-	 * Le jeton d'une ligne existante, signé par le serveur avec l'expiration voulue, comme league le signe.
-	 */
-	private function sign(AccessToken $eAccessToken, string $expiry): string {
-
-		$token = $this->getTokenEntity($eAccessToken, $expiry);
-		$token->setPrivateKey(new \League\OAuth2\Server\CryptKey(ApiSetting::getPrivateKeyPath()));
-
-		return $token->toString();
-
-	}
-
-	/**
-	 * Le même jeton signé par une clé que le serveur n'a pas.
+	 * Le jeton d'une ligne existante, signé par une clé que le serveur n'a pas.
 	 */
 	private function forgeJwt(AccessToken $eAccessToken): string {
 
 		$key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
 		openssl_pkey_export($key, $pem);
 
-		$token = $this->getTokenEntity($eAccessToken, '+1 hour');
-		$token->setPrivateKey(new \League\OAuth2\Server\CryptKey($pem, NULL, FALSE));
-
-		return $token->toString();
-
-	}
-
-	private function getTokenEntity(AccessToken $eAccessToken, string $expiry): \League\OAuth2\Server\Entities\AccessTokenEntityInterface {
-
-		$eAccessToken->expects(['tokenId', 'client', 'user']);
-
-		$eClient = ClientLib::getById($eAccessToken['client']['id']);
-
-		$token = new AccessTokenRepositoryLib()->getNewToken(new ClientRepositoryLib()->getClientEntity($eClient['clientId']), [], (string)$eAccessToken['user']['id']);
-		$token->setIdentifier($eAccessToken['tokenId']);
-		$token->setExpiryDateTime(new \DateTimeImmutable('@'.\Clock::machine())->modify($expiry));
-
-		return $token;
+		return \dev\ApiTest::signAccessToken($eAccessToken, \Clock::machine() + 3600, new \League\OAuth2\Server\CryptKey($pem, NULL, FALSE));
 
 	}
 

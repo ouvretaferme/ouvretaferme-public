@@ -191,23 +191,15 @@ class SellingMarketDeviceSend {
 
 				fetch() {
 
-					if(this.late === false) {
+					// Un geste que le serveur sait plus long porte son délai (`data-ajax-timeout`)
+					if(
+						this.late === false &&
+						this.fetchTimeout === null
+					) {
 						this.timeout(SellingMarketDeviceSend.timeout);
 					}
 
 					return super.fetch();
-
-				}
-
-				// Le cadriciel rend le verrou du nœud de lui-même à 5 s, avant le délai (Ajax.Query.lock()). Le rendre
-				// encore au délai libérerait celui d'une requête partie depuis du même nœud
-				unlock() {
-
-					if(this.expired) {
-						return false;
-					}
-
-					return super.unlock();
 
 				}
 
@@ -671,8 +663,9 @@ class SellingMarketDeviceSend {
 	/**
 	 * Une vente en paiement différé postée à doSendNotPaid, hors de la file, et l'issue que lit
 	 * SellingMarketDeviceDraft.settleNotPaid() : `{json}` pour une réponse lisible, `{status}` pour une requête
-	 * rejetée. Le nœud `node` porte l'effacement des erreurs précédentes et reçoit celles de la réponse. Son verrou se
-	 * relâche à cinq secondes, avant le délai de l'appelant : c'est l'écran qui garde la vente d'un second envoi.
+	 * rejetée. Le nœud `node` porte l'effacement des erreurs précédentes et reçoit celles de la réponse. Son verrou tient
+	 * jusqu'à la réponse, au plus tard Ajax.Query.LOCK_MAX, le délai de l'appelant. Passé ce temps, c'est l'écran qui garde
+	 * la vente d'un second envoi.
 	 */
 	static sendNotPaid(context, node, content) {
 

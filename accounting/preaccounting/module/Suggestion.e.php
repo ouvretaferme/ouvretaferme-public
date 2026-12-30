@@ -104,6 +104,22 @@ class Suggestion extends SuggestionElement {
 	}
 
 	/**
+	 * Le rapprochement déclare-t-il un règlement à la plateforme agréée ? Un règlement déjà déclaré ne repart pas
+	 * (`\invoicing\EventLib::addCashEventByPayment()`), et une facture reçue se paie sans s'encaisser.
+	 */
+	public function acceptCashed(): bool {
+
+		$this->expects(['source', 'invoicing', 'payment']);
+
+		return (
+			$this['source'] === Suggestion::INVOICING and
+			$this['invoicing']->acceptCashed() and
+			($this['payment']->empty() or $this['payment']['partnerId'] === NULL)
+		);
+
+	}
+
+	/**
 	 * Un achat en attente se rapproche avec le mode du règlement que la structure a déjà enregistré, quel
 	 * qu'il soit (décidé le 2026-11-24), et sinon avec un mode qui paie un fournisseur : ce que la structure
 	 * propose à ses clients n'en dit rien. Le règlement est posé par `SuggestionLib::preparePaymentRecorded()`.

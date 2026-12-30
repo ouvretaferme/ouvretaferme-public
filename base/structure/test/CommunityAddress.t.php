@@ -10,10 +10,12 @@ namespace structure;
  * 2. `getFreeFqn()` rend une adresse que `build()` accepte, jusque dans les cas limites : nom réservé, nom
  *    sans lettre, nom trop long, valeur tronquée déjà prise, suffixe déjà pris ;
  * 3. une modification laisse derrière elle une redirection, et un retour à une ancienne adresse reprend
- *    la sienne ; une course perdue sur l'index unique annule toute l'écriture, nom compris ;
+ *    la sienne ; une course perdue sur l'index unique n'écrit rien, nom compris, sans défaire la transaction
+ *    de l'appelant ;
  * 4. `getByAddress()` trouve un groupe par son adresse actuelle ou ancienne, et rien pour le reste ;
  * 5. le formulaire Administratif enregistre nom et adresse ensemble sur un réseau, n'enregistre rien
- *    quand l'adresse est refusée, et ignore l'adresse postée pour un groupe de formation ou une ferme.
+ *    quand l'adresse est refusée, et ignore l'adresse postée pour un groupe de formation ou une ferme ; le lien vers
+ *    la page paraît quand l'adresse enregistrée en ouvre une.
  *
  * Décor :
  * - les points 1 à 4 écrivent des lignes `Community` à des identifiants de structure fictifs, dans la
@@ -82,7 +84,6 @@ class CommunityAddressTest extends \Test {
 
 	public function tearDown(): void {
 
-		// Une course perdue a déjà tout annulé : `rollBack()` vide la pile entière, sans point de reprise.
 		if(Community::model()->pdo()->inTransaction()) {
 			Community::model()->rollBack();
 		}
@@ -250,19 +251,17 @@ class CommunityAddressTest extends \Test {
 	}
 
 	/**
-	 * 3 bis. Une course perdue sur l'index unique : aucune redirection, et le nom modifié dans la même
-	 * écriture ne l'est pas non plus.
+	 * 3 bis. Une course perdue sur l'index unique : aucune redirection, et ni le nom ni l'organisme
+	 * certificateur modifiés dans la même écriture ne le sont non plus. Le refus referme sa transaction
+	 * sans défaire celle de l'appelant, ici celle de la méthode, d'où les lectures qui la traversent.
 	 *
-	 * Sans transaction de méthode, puisque le refus annule la pile entière : l'état se relit en base après
-	 * coup. La course est jouée en passant `build()`, qui aurait refusé l'adresse du voisin plus tôt.
+	 * La course est jouée en passant `build()`, qui aurait refusé l'adresse du voisin plus tôt.
 	 */
 	public function testLostRaceWritesNothing(): void {
 
 		if($this->assertSeed() === FALSE) {
 			return;
 		}
-
-		Community::model()->rollBack();
 
 		$eStructure = $this->readStructure(self::NAME_NETWORK);
 		$eStructureOther = $this->readStructure(self::NAME_NETWORK_OTHER);
@@ -274,21 +273,27 @@ class CommunityAddressTest extends \Test {
 
 		$eStructure['name'] = self::NAME_NETWORK.' renommé';
 
+		$eConfiguration = Configuration::model()
+			->select(['id', 'structure', 'organicCertifier'])
+			->whereStructure($eStructure)
+			->get();
+
+		$organicCertifier = $eConfiguration['organicCertifier'];
+		$eConfiguration['organicCertifier'] = 'zzTest certificateur';
+
 		$fw = new \FailWatch();
 
-		StructureLib::updateAdministrative($eStructure, ['name'], $eCommunity, ['fqn']);
+		StructureLib::updateAdministrative($eStructure, ['name'], $eCommunity, ['fqn'], $eConfiguration, ['organicCertifier']);
 
 		$this->assertTrue($fw->has('Community::fqn.duplicate'), 'le refus tardif est nommé comme celui de build()');
-		$this->assertFalse(Community::model()->pdo()->inTransaction(), 'aucune transaction ne reste ouverte');
+		$this->assertTrue(Community::model()->inTransaction(), 'la transaction de l\'appelant reste ouverte');
 
 		$this->forgetMemoization();
 
 		$this->assertEquals(self::NAME_NETWORK, $this->readStructure(self::NAME_NETWORK)['name'], 'le nom n\'est pas enregistré');
 		$this->assertEquals($eCommunity['oldFqn'], CommunityLib::getByStructure($eStructure)['fqn'], 'l\'adresse non plus');
 		$this->assertEquals([], $this->readAddresses($eStructure)[1], 'et aucune redirection n\'est écrite');
-
-		// La méthode suivante rouvre la transaction dans setUp() ; tearDown() n'en trouve aucune ici.
-		Community::model()->beginTransaction();
+		$this->assertEquals($organicCertifier, Configuration::model()->whereId($eConfiguration)->getValue('organicCertifier'), 'ni l\'organisme certificateur');
 
 	}
 
@@ -446,6 +451,8 @@ class CommunityAddressTest extends \Test {
 		);
 		$this->assertEquals([\ViewAction::class, '/error:404'], $this->callRoute('POST', 'reseau/zztest-adresse-inconnue/releves-de-prix:doPrices'), 'et doPrices sur une adresse inconnue rend la 404');
 
+		$this->assertEquals(CommunityUi::url($eCommunity), $this->readFormLink($eStructure), 'le formulaire du réseau mène à sa page, sous l\'adresse enregistrée');
+
 		// En 302 et non en 301, que le navigateur garderait en cache : la racine deviendra la page du réseau.
 		$this->assertEquals([\TemporaryRedirectAction::class, \quotation\ResponseUi::urlCommunity($eCommunity)], $this->callRoute('GET', 'reseau/'.$new), 'la racine du réseau mène à ses relevés de prix, en 302');
 		$this->assertEquals([\TemporaryRedirectAction::class, \quotation\ResponseUi::urlCommunity($eCommunity)], $this->callRoute('GET', 'reseau/'.$old), 'depuis une ancienne adresse aussi');
@@ -456,6 +463,7 @@ class CommunityAddressTest extends \Test {
 
 		$this->assertEquals([\ViewAction::class, '/error:404'], $this->callRoute('GET', 'reseau/'.$new.'/releves-de-prix'), 'relevés éteints, la page rend la 404');
 		$this->assertEquals([\ViewAction::class, '/error:404'], $this->callRoute('GET', 'reseau/'.$new), 'et la racine du réseau aussi');
+		$this->assertEquals(NULL, $this->readFormLink($eStructure), 'le formulaire n\'y mène plus');
 		$this->assertEquals([\ViewAction::class, '/error:404'], $this->callRoute('GET', 'releves-de-prix/reseau/'.$eStructure['id']), 'et l\'ancienne route par id');
 
 	}
@@ -487,6 +495,45 @@ class CommunityAddressTest extends \Test {
 		}
 
 		$this->assertEquals($url, \Lime::getUrl(), 'l\'adresse du site est rendue à la fin du test');
+
+	}
+
+	/**
+	 * L'adresse du lien « Voir la page » dans le formulaire du réseau, tel que sa page le prépare pour le
+	 * propriétaire, `NULL` sans lien.
+	 */
+	private function readFormLink(Structure $eStructure): ?string {
+
+		if(defined('LIME_URL') === FALSE) {
+			define('LIME_URL', \Lime::getUrl());
+		}
+
+		\user\ConnectionLib::setOnline($this->eUserOwner);
+		$this->forgetMemoization();
+
+		[$getInitial, $requestInitial] = [$_GET, $_REQUEST];
+		$_GET = $_REQUEST = ['id' => (string)$eStructure['id']];
+
+		$data = new \stdClass();
+		$data->eUserOnline = $this->eUserOwner;
+
+		try {
+			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, 'structure/structure:update'), $data);
+		} catch(\DynamicAction) {
+
+			$document = \Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.new StructureUi()->getUpdateAdministrative($data->e).'</body></html>', LIBXML_NOERROR);
+
+			$this->assertTrue($document->querySelector('input[name="fqn"]') !== NULL, 'le témoin : le formulaire porte l\'adresse');
+
+			return $document->querySelector('[data-wrapper~="fqn"] a[target="_blank"]')?->getAttribute('href');
+
+		} finally {
+			[$_GET, $_REQUEST] = [$getInitial, $requestInitial];
+			$this->forgetMemoization();
+			\user\ConnectionLib::setOnline($this->eUserInitial);
+		}
+
+		throw new \Exception('le formulaire du réseau ne se rend pas');
 
 	}
 

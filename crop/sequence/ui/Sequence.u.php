@@ -892,6 +892,12 @@ class SequenceUi {
 
 	}
 
+	/**
+	 * Au téléphone, la saison se lit en tête de ses séries et la surface au bout du nom. Toucher la récolte ouvre les
+	 * récoltes de sa culture, toucher le reste du rang ouvre la série. La tête qui nommait les cultures n'y est plus :
+	 * quand l'itinéraire en a plusieurs, leur vignette le dit devant chaque récolte, et le rendement, qui demanderait une
+	 * troisième rangée, se lit sur la série.
+	 */
 	public function getSeries(Sequence $eSequence, \Collection $ccSeries): string {
 
 		if($eSequence->canWrite() === FALSE or $ccSeries->empty()) {
@@ -899,6 +905,10 @@ class SequenceUi {
 		}
 
 		$template = 'grid-template-columns: 50px minmax(200px, 1fr) 75px'.str_repeat(' 75px 100px', $eSequence['cCrop']->count());
+		$hasSeveralCrops = ($eSequence['cCrop']->count() > 1);
+
+		// Les quantités d'une culture récoltée en plusieurs unités : l'une sous l'autre au bureau, à la suite au téléphone
+		$joinUnits = fn(?string $values): ?string => ($values === NULL) ? NULL : str_replace('<br/>', '<span class="util-table-stack-card-only">, </span><br class="util-table-stack-table-only"/>', $values);
 
 		$h = '';
 
@@ -906,7 +916,7 @@ class SequenceUi {
 
 		$h .= '<div class="sequence-series-wrapper sequence-series-wrapper-'.$eSequence['cCrop']->count().'">';
 
-			$h .= '<div class="sequence-series-header">';
+			$h .= '<div class="sequence-series-header hide-sm-down">';
 
 				$h .= '<div class="sequence-series-item" style="'.$template.'">';
 
@@ -917,8 +927,9 @@ class SequenceUi {
 					foreach($eSequence['cCrop'] as $eCrop) {
 
 						$h .= '<div class="util-table-header text-center sequence-series-item-crop" style="grid-column: span 2">';
-							$h .= \plant\PlantUi::getVignette($eCrop['plant'], '2rem').' ';
-							$h .= encode($eCrop['plant']['name']);
+							$h .= \plant\PlantUi::getVignette($eCrop['plant'], '2rem');
+							// Le nom se centre sous l'en-tête de colonne `text-center` : une grille de vignette le calerait à gauche, getVignette() ne convient pas
+							$h .= '<span class="ml-1">'.encode($eCrop['plant']['name']).'</span>';
 						$h .= '</div>';
 
 					}
@@ -946,22 +957,28 @@ class SequenceUi {
 				$h .= '</div>';
 			$h .= '</div>';
 
-			$h .= '<div class="sequence-series-body">';
+			$h .= '<div class="util-table-stack util-table-stack-compact util-list-cards sequence-series-body">';
 
 			foreach($ccSeries as $season => $cSeries) {
 
+				$h .= \main\DesignUi::getStackGroup(s("Saison {value}", $season), NULL, layout: 'title', class: 'util-table-stack-card-only');
+
 				foreach($cSeries as $eSeries) {
 
-					$h .= '<div class="sequence-series-item" style="'.$template.'">';
+					$h .= '<div class="util-table-row util-table-group-sub util-table-row-open sequence-series-item" style="'.$template.'">';
 
-						$h .= '<div class="sequence-series-item-season">';
+						$h .= '<div class="util-list-subject">'.\series\SeriesUi::link($eSeries).'</div>';
+
+						$h .= '<div class="util-table-stack-table-only sequence-series-item-season">';
 							$h .= $season;
 						$h .= '</div>';
 
-						$h .= \series\SeriesUi::link($eSeries);
+						$h .= '<div class="util-table-stack-action util-table-stack-action-text">';
+							$h .= s("{area} m²", ['area' => $eSeries['area'] ? \util\TextUi::number($eSeries['area']) : '?']);
+						$h .= '</div>';
 
-						$h .= '<div>';
-							$h .= s("{area} m²", ['area' => $eSeries['area'] ?: '?']);
+						$h .= '<div class="util-table-stack-action util-table-stack-card-only">';
+							$h .= '<a href="'.\series\SeriesUi::url($eSeries).'">'.\Asset::icon('chevron-right').'</a>';
 						$h .= '</div>';
 
 						foreach($eSequence['cCrop'] as $eCrop) {
@@ -970,25 +987,34 @@ class SequenceUi {
 
 								$cCultivation = $eSeries['ccCultivation'][$eCrop['plant']['id']];
 
-								$h .= '<div class="text-end">';
-									foreach($cCultivation as $eCultivation) {
-										$h .= new \series\CultivationUi()->getHarvestedByUnits($eCultivation);
+								$harvested = '';
+								$yields = [];
+
+								foreach($cCultivation as $eCultivation) {
+									$harvested .= $joinUnits(new \series\CultivationUi()->getHarvestedByUnits($eCultivation));
+									$yields[] = $joinUnits(new \series\CultivationUi()->getYieldByUnits($eSeries, $eCultivation));
+								}
+
+								$h .= '<div class="text-end util-table-stack-muted sequence-series-item-value">';
+									if($harvested !== '' and $hasSeveralCrops) {
+										$h .= '<span class="util-table-stack-card-only">'.\plant\PlantUi::getVignette($eCrop['plant'], '1.25rem').'</span>';
 									}
+									$h .= $harvested;
 								$h .= '</div>';
 
-								$h .= '<div class="text-end sequence-series-item-crop">';
-									foreach($cCultivation as $eCultivation) {
-										$h .= '<span class="annotation">'.new \series\CultivationUi()->getYieldByUnits($eSeries, $eCultivation).'</span><br/>';
+								$h .= '<div class="text-end util-table-stack-muted sequence-series-item-value sequence-series-item-crop'.(($hasSeveralCrops or array_filter($yields) === []) ? ' util-table-stack-table-only' : '').'">';
+									foreach($yields as $yield) {
+										$h .= '<span class="annotation sequence-series-item-yield">'.$yield.'</span><br/>';
 									}
 								$h .= '</div>';
 
 							} else {
 
-								$h .= '<div class="text-end">';
+								$h .= '<div class="text-end util-table-stack-table-only">';
 									$h .= '-';
 								$h .= '</div>';
 
-								$h .= '<div class="text-end sequence-series-item-crop">';
+								$h .= '<div class="text-end sequence-series-item-crop util-table-stack-table-only">';
 									$h .= '-';
 								$h .= '</div>';
 
@@ -1132,7 +1158,7 @@ class SequenceUi {
 			$h .= '<div class="series-write-add-field hide" data-series-add-field>';
 				// La recherche d'une espèce est celle d'une production de série (\series\CultivationUi::p())
 				$h .= $form->dynamicField(new \series\Cultivation(['structure' => $eSequence['structure']]), 'plant', function($d) {
-					$d->placeholder = s("Rechercher une espèce");
+					$d->placeholder = s("Nom de l'espèce");
 					$d->name = 'newPlant';
 					$d->autocompleteDispatch = '#series-add-plant';
 					$d->autocompleteDefault = new \plant\Plant();
@@ -1465,7 +1491,7 @@ class SequenceUi {
 
 			case 'perennialLifetime' :
 				$d->groupLabel = FALSE;
-				$d->prepend = s("Durée de vie de la culture").'&nbsp;&nbsp;'.\Asset::icon('arrow-right');
+				$d->prepend = s("Durée de vie de la culture").' '.\Asset::icon('arrow-right');
 				$d->unit = s("saison(s)");
 				$d->after = '<small>'.s("Vous pouvez laisser vide si la durée de vie n'est pas connue à ce jour.").'</small>';
 				$d->group = function(Sequence $e) {

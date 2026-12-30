@@ -83,10 +83,10 @@ class CreditTest extends \Test {
 		$this->assertEquals(9000, $this->compute([CreditLib::SHARE => 100], TRUE, 2)['bio'], 'un GAEC de deux');
 
 		// 6598, l'EARL des catégories juridiques de StructureSetting, qui ne la nomme pas
-		$earl = new \financialYear\FinancialYear(['legalCategory' => 6598, 'associates' => 3, 'startDate' => '2025-01-01', 'endDate' => '2025-12-31']);
+		$earl = new \financialYear\FinancialYear(['plan' => \financialYear\FinancialYear::AGRICULTURAL, 'legalCategory' => 6598, 'associates' => 3, 'startDate' => '2025-01-01', 'endDate' => '2025-12-31']);
 		$this->assertEquals(4500, TaxReturnLib::getCredit($earl, $this->entries([CreditLib::SHARE => 100]), new \Collection(), 0, [])['bio'], 'une EARL de trois associés exploitants, × 1');
 
-		$gaec = new \financialYear\FinancialYear(['legalCategory' => \structure\StructureSetting::CATEGORIE_GAEC, 'associates' => 3, 'startDate' => '2025-01-01', 'endDate' => '2025-12-31']);
+		$gaec = new \financialYear\FinancialYear(['plan' => \financialYear\FinancialYear::AGRICULTURAL, 'legalCategory' => \structure\StructureSetting::CATEGORIE_GAEC, 'associates' => 3, 'startDate' => '2025-01-01', 'endDate' => '2025-12-31']);
 		$this->assertEquals(13500, TaxReturnLib::getCredit($gaec, $this->entries([CreditLib::SHARE => 100]), new \Collection(), 0, [])['bio'], 'un GAEC de trois lu sur l\'exercice');
 
 		$credit = $this->compute([CreditLib::SHARE => 100], TRUE, NULL);

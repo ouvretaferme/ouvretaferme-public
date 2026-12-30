@@ -93,21 +93,23 @@ class SurveyResponseUi {
 
 	/**
 	 * Les réponses d'une date (`$eDate`) ou de toutes celles qui en ont assez (`$cDateResults`), une
-	 * carte par question. `$texts` est la question dont toutes les réponses libres sont ouvertes.
+	 * carte par question. Une date garde ses chiffres sous le seuil, toutes les dates n'en ont pas tant
+	 * qu'aucune ne l'atteint : les chiffres d'une date sous le seuil n'y comptent pas, et « 0 sur 0 »
+	 * nierait les questionnaires partis. `$texts` est la question dont toutes les réponses libres sont
+	 * ouvertes.
 	 */
 	public function getCourse(Course $eCourse, Date $eDate, \Collection $cDateResults, array $figures, array $results, ?int $texts): string {
 
 		$all = $eDate->empty();
 
+		if($all and $cDateResults->empty()) {
+			return '<div class="util-empty">'.s("Aucune date n'a encore {value} réponses, le minimum pour afficher ses résultats.", Date::SURVEY_RESULTS_MIN).'</div>';
+		}
+
 		$h = $this->getFigures($figures, $all ? $cDateResults : new \Collection());
 
 		if($all === FALSE and $eDate->hasSurveyResults() === FALSE) {
-			$h .= '<div class="util-empty">'.s("Pour garantir l'anonymat des réponses, elles ne sont affichées qu'à partir de {value} répondant·e·s.", Date::SURVEY_RESULTS_MIN).'</div>';
-			return $h;
-		}
-
-		if($all and $cDateResults->empty()) {
-			$h .= '<div class="util-empty">'.s("Aucune date n'a encore les {value} réponses à partir desquelles nous montrons ses réponses.", Date::SURVEY_RESULTS_MIN).'</div>';
+			$h .= '<div class="util-empty">'.s("Pour garantir l'anonymat, les réponses ne sont affichées qu'à partir de {value} personnes ayant répondu.", Date::SURVEY_RESULTS_MIN).'</div>';
 			return $h;
 		}
 
@@ -336,18 +338,23 @@ class SurveyResponseUi {
 
 	/**
 	 * Le tableau de tout le réseau, lu par sa seule équipe : une ligne par formation, la part des 4 ou
-	 * 5 aux deux questions que toutes partagent, la satisfaction et la recommandation.
+	 * 5 aux deux questions que toutes partagent, la satisfaction et la recommandation. Les chiffres ne
+	 * réunissent que les dates qui ont assez de réponses : sans aucune, le rang de chaque formation dit
+	 * seul où elle en est.
 	 */
 	public function getCommunity(array $summary): string {
 
-		$h = \main\DesignUi::getFiguresLine([
-			$this->getResponsesFigure($summary['figures']),
-			\main\DesignUi::getFiguresLineItem((string)$summary['dates'], p("date", "dates", $summary['dates']), more: '<div class="util-annotation">'.p("sur {value} formation", "sur {value} formations", $summary['courseResults']).'</div>')
-		], 'mb-2');
-
 		if($summary['courses'] === []) {
-			$h .= '<div class="util-empty">'.s("Aucune formation de ce réseau n'a encore envoyé de questionnaire de satisfaction.").'</div>';
-			return $h;
+			return '<div class="util-empty">'.s("Aucun questionnaire de satisfaction n'est encore parti.").'</div>';
+		}
+
+		$h = '';
+
+		if($summary['dates'] > 0) {
+			$h .= \main\DesignUi::getFiguresLine([
+				$this->getResponsesFigure($summary['figures']),
+				\main\DesignUi::getFiguresLineItem((string)$summary['dates'], p("date", "dates", $summary['dates']), more: '<div class="util-annotation">'.p("sur {value} formation", "sur {value} formations", $summary['courseResults']).'</div>')
+			], 'mb-2');
 		}
 
 		$h .= '<div class="util-table util-table-hover util-table-stack util-table-stack-line util-list-cards learning-table-surveys">';
@@ -405,7 +412,7 @@ class SurveyResponseUi {
 	public function getCommunityTitle(\structure\Structure $eStructure): string {
 
 		return \main\DesignUi::getPageHeader(
-			s("Questionnaires de satisfaction"),
+			s("Réponses aux questionnaires"),
 			back: '/groupe/'.$eStructure['id'].'/formations',
 			backLabel: s("Formations"),
 			tools: $this->getExportButton(self::urlCommunityExport($eStructure))

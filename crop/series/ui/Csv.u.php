@@ -189,10 +189,10 @@ class CsvUi {
 		$source = ($documentation !== '') ? s("le fichier CSV") : s("le plan copié");
 
 
-		$action = ($action !== '') ? $action : '<a data-ajax="/series/csv:doCreateCultivations" post-id="'.$eStructure['id'].'" class="btn btn-secondary" data-waiter="'.s("Importation en cours, merci de patienter...").'">'.p("Importer la série", "Importer les {value} séries", count($data['import'])).'</a>';
+		$action = ($action !== '') ? $action : '<a data-ajax="/series/csv:doCreateCultivations" post-id="'.$eStructure['id'].'" class="btn btn-secondary" data-waiter="'.s("Importation en cours…").'">'.p("Importer la série", "Importer les {value} séries", $data['seriesCount']).'</a>';
 
 
-		['import' => $import, 'errorsCount' => $errorsCount, 'errorsGlobal' => $errorsGlobal, 'infoGlobal' => $infoGlobal] = $data;
+		['import' => $import, 'seriesCount' => $seriesCount, 'errorsCount' => $errorsCount, 'errorsGlobal' => $errorsGlobal, 'infoGlobal' => $infoGlobal] = $data;
 
 		$h = '';
 
@@ -205,9 +205,9 @@ class CsvUi {
 			// recommence, ce que la copie ne permet pas puisqu'il n'y a pas de fichier.
 			$h .= $extra;
 
-		} else {
+		} else if($seriesCount > 0) {
 			$consequences = [
-				['icon' => 'flower1', 'text' => p("<b>La série du tableau ci-dessous</b> sera créée dans votre ferme.", "<b>Les {value} séries du tableau ci-dessous</b> seront créées dans votre ferme.", count($import))]
+				['icon' => 'flower1', 'text' => p("<b>La série</b> sera créée dans votre ferme.", "<b>Les {value} séries</b> seront créées dans votre ferme.", $seriesCount)]
 			];
 
 			if($infoGlobal['varieties']) {
@@ -239,15 +239,15 @@ class CsvUi {
 				'info',
 				($documentation !== '') ? 'upload' : 'copy',
 				($documentation !== '') ?
-					p("Importer la série", "Importer les {value} séries", count($import)) :
-					p("Copier la série", "Copier les {value} séries", count($import)),
+					p("Importer la série", "Importer les {value} séries", $seriesCount) :
+					p("Copier la série", "Copier les {value} séries", $seriesCount),
 				NULL,
 				$consequences,
 				[],
 				TRUE
 			);
 
-			$h .= $action;
+			$h .= '<div class="mb-2">'.$action.'</div>';
 		}
 
 		foreach($errorsGlobal as $type => $values) {
@@ -261,7 +261,7 @@ class CsvUi {
 				case 'beds' :
 					$h .= '<div class="util-block">';
 						$h .= '<h4 class="color-danger">'.s("Largeur des planches").'</h4>';
-						$h .= '<p>'.s("Veuillez renseigner la largeur des planches par défaut sur votre ferme pour que {siteName} puisse importer vos données.").'</p>';
+						$h .= '<p>'.s("Indiquez la largeur par défaut des planches de votre ferme.").'</p>';
 						$h .= '<a href="/map/configuration:updateCrop?structure='.$eStructure['id'].'&id='.$eStructure->conf(\map\Configuration::class)['id'].'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Configurer les planches").'</a>';
 					$h .= '</div>';
 					break;
@@ -269,7 +269,7 @@ class CsvUi {
 				case 'harvestUnit' :
 					$h .= '<div class="util-block">';
 						$h .= '<h4 class="color-danger">'.s("Unités de récolte").'</h4>';
-						$h .= '<p>'.s("Les unités de récolte peuvent être <i>kg</i>, <i>bunch</i> (pour botte) ou <i>unit</i> (pour unité ou pièce). <br/>Certaines unités de récolte de {source} ne correspondent pas :", ['source' => $source]).'</p>';
+						$h .= '<p>'.s("Les unités de récolte peuvent être <i>kg</i>, <i>bunch</i> (pour botte) ou <i>unit</i> (pour unité ou pièce). <br/>Certaines unités de récolte ne correspondent pas :").'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
 					break;
@@ -295,9 +295,8 @@ class CsvUi {
 				case 'seasons' :
 					$h .= '<div class="util-block">';
 						$h .= '<h4 class="color-danger">'.s("Saisons inconnues").'</h4>';
-						$h .= '<p>'.s("Vous utilisez dans {source} des saisons de culture qui n'ont pas été définies à l'échelle de la ferme :", ['source' => $source]).'</p>';
+						$h .= '<p>'.s("Les saisons suivantes, utilisées dans {source}, ne sont pas ouvertes sur votre ferme :", ['source' => $source]).'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
-						$h .= '<p>'.s("Les saisons s'ajoutent depuis la page de planification par l'intermédiaire du menu déroulant qui permet de modifier l'affichage de la saison en cours.").'</p>';
 						$h .= '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure).'" target="_blank" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter des saisons").'</a>';
 					$h .= '</div>';
 					break;
@@ -316,15 +315,15 @@ class CsvUi {
 
 				case 'speciesPerennial' :
 					$h .= '<div class="util-block">';
-						$h .= '<h4>'.s("Information sur les espèces pérennes").'</h4>';
-						$h .= '<p>'.s("L'import n'est pas supporté pour les espèces pérennes, les séries avec les plantes suivantes ne seront pas importées :").'</p>';
+						$h .= '<h4>'.s("Espèces pérennes").'</h4>';
+						$h .= '<p>'.s("Les cultures des espèces pérennes suivantes ne seront pas importées :").'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
 					break;
 
 				case 'varieties' :
 					$h .= '<div class="util-block">';
-						$h .= '<h4>'.s("Information sur de nouvelles variétés").'</h4>';
+						$h .= '<h4>'.s("Nouvelles variétés").'</h4>';
 						$h .= '<p>'.s("Les variétés suivantes sont utilisées dans {source} et seront ajoutées à votre ferme :", ['source' => $source]).'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
@@ -335,7 +334,7 @@ class CsvUi {
 				// espèce qu'on possède déjà envoie chercher ce qui est là.
 				case 'speciesActivate' :
 					$h .= '<div class="util-block">';
-						$h .= '<h4>'.s("Information sur des espèces désactivées").'</h4>';
+						$h .= '<h4>'.s("Espèces désactivées").'</h4>';
 						$h .= '<p>'.s("Les espèces suivantes ne sont pas activées sur votre ferme et le seront par cette copie :").'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
@@ -346,7 +345,7 @@ class CsvUi {
 				// savoir ce qui manque, et c'est chez soi qu'on les recrée si on y tient.
 				case 'toolsMissing' :
 					$h .= '<div class="util-block">';
-						$h .= '<h4>'.s("Information sur les plateaux de semis").'</h4>';
+						$h .= '<h4>'.s("Plateaux de semis absents").'</h4>';
 						$h .= '<p>'.s("Les plateaux de semis suivants n'existent pas sur votre ferme. Les cultures seront copiées sans leur plateau :").'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
@@ -354,7 +353,7 @@ class CsvUi {
 
 				case 'speciesCreate' :
 					$h .= '<div class="util-block">';
-						$h .= '<h4>'.s("Information sur de nouvelles espèces").'</h4>';
+						$h .= '<h4>'.s("Nouvelles espèces").'</h4>';
 						$h .= '<p>'.s("Les espèces suivantes n'existent pas sur votre ferme et y seront ajoutées :").'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
@@ -364,7 +363,7 @@ class CsvUi {
 
 		}
 
-		$h .= '<div class="util-overflow-lg">';
+		$h .= '<div class="util-overflow-lg util-overflow-lg-auto">';
 
 			$h .= '<table class="tbody-even">';
 
@@ -387,7 +386,7 @@ class CsvUi {
 
 						$h .= '<tr>';
 							$h .= '<th colspan="9">';
-								$h .= '<b>'.s("Série {value}", encode($series['name'])).'</b>';
+								$h .= '<b>'.s("Série {value}", in_array($series['name'], [NULL, ''], TRUE) ? \util\TextUi::none() : encode($series['name'])).'</b>';
 								if($series['finished']) {
 									$h .= ' '.\Asset::icon('lock-fill');
 								}
@@ -447,8 +446,8 @@ class CsvUi {
 											switch($cultivation['varieties_unit']) {
 
 												case Cultivation::PERCENT :
-													if($part !== 100) {
-														$text .= ' '.\util\TextUi::pc($part);
+													if((float)$part !== 100.0) {
+														$text .= ' '.\util\TextUi::pc($part, 2);
 													}
 													break;
 
@@ -468,6 +467,8 @@ class CsvUi {
 
 									}
 
+								} else if($cultivation['species'] === NULL) {
+									$h .= \util\TextUi::none();
 								} else {
 									$h .= '<span class="color-danger">'.encode($cultivation['species']).'</span>';
 								}
@@ -497,12 +498,12 @@ class CsvUi {
 
 								case Cultivation::SOWING :
 									$eAction = $cAction[ACTION_SEMIS_DIRECT];
-									$h .= '<span class="color-action" style="--action-color: '.$eAction['color'].'">'.($cultivation['sowing_date'] ? \util\DateUi::numeric($cultivation['sowing_date']) : '?').'</span>';
+									$h .= '<span class="color-action" style="--action-color: '.$eAction['color'].'">'.$this->getImportDate($cultivation['sowing_date']).'</span>';
 									break;
 
 								case Cultivation::YOUNG_PLANT :
 									$eAction = $cAction[ACTION_SEMIS_PEPINIERE];
-									$h .= '<span class="color-action" style="--action-color: '.$eAction['color'].'">'.($cultivation['sowing_date'] ? \util\DateUi::numeric($cultivation['sowing_date']) : '?').'</span>';
+									$h .= '<span class="color-action" style="--action-color: '.$eAction['color'].'">'.$this->getImportDate($cultivation['sowing_date']).'</span>';
 									break;
 
 							}
@@ -515,7 +516,7 @@ class CsvUi {
 								case Cultivation::YOUNG_PLANT_BOUGHT :
 								case Cultivation::YOUNG_PLANT :
 									$eAction = $cAction[ACTION_PLANTATION];
-									$h .= '<span class="color-action" style="--action-color: '.$eAction['color'].'">'.($cultivation['planting_date'] ? \util\DateUi::numeric($cultivation['planting_date']) : '?').'</span>';
+									$h .= '<span class="color-action" style="--action-color: '.$eAction['color'].'">'.$this->getImportDate($cultivation['planting_date']).'</span>';
 									break;
 
 							}
@@ -529,11 +530,11 @@ class CsvUi {
 
 								$h .= '<span class="color-action" style="--action-color: '.$eAction['color'].'">';
 								if($cultivation['first_harvest_date'] === $cultivation['last_harvest_date']) {
-									$h .= \util\DateUi::numeric($cultivation['first_harvest_date']);
+									$h .= $this->getImportDate($cultivation['first_harvest_date']);
 								} else {
 									$h .= s("{first} → {last}", [
-										'first' => $cultivation['first_harvest_date'] ? \util\DateUi::numeric($cultivation['first_harvest_date']) : '?',
-										'last' => $cultivation['last_harvest_date'] ? \util\DateUi::numeric($cultivation['last_harvest_date']) : '?'
+										'first' => $this->getImportDate($cultivation['first_harvest_date']),
+										'last' => $this->getImportDate($cultivation['last_harvest_date'])
 									]);
 								}
 								$h .= '</span>';
@@ -549,9 +550,9 @@ class CsvUi {
 							$harvests = NULL;
 
 							if($series['use'] === Series::BED and $cultivation['yield_expected_length']) {
-								$harvests = s("Attendu {value} {unit} / mL", ['value' => $cultivation['yield_expected_length'], 'unit' => $unit]);
+								$harvests = s("Attendu {value} {unit} / mL", ['value' => \util\TextUi::number($cultivation['yield_expected_length'], NULL), 'unit' => $unit]);
 							} else if($cultivation['yield_expected_area']) {
-								$harvests = s("Attendu {value} {unit} / m²", ['value' => $cultivation['yield_expected_area'], 'unit' => $unit]);
+								$harvests = s("Attendu {value} {unit} / m²", ['value' => \util\TextUi::number($cultivation['yield_expected_area'], NULL), 'unit' => $unit]);
 							} else if($cultivation['harvest_unit']) {
 								$harvests = s("Unité de récolte {value}", '<u>'.$unit.'</u>');
 							}
@@ -571,25 +572,25 @@ class CsvUi {
 
 									case Series::BED :
 										if($cultivation['bed_density']) {
-											$list[] = s("{value} / m²", $cultivation['bed_density']);
+											$list[] = s("{value} / m²", \util\TextUi::number($cultivation['bed_density'], NULL));
 										}
 										if($cultivation['bed_rows']) {
 											$list[] = p("{value} rang", "{value} rangs", $cultivation['bed_rows']);
 										}
 										if($cultivation['bed_spacing_plants']) {
-											$list[] = s("{value} cm sur le rang", $cultivation['bed_spacing_plants']);
+											$list[] = s("{value} cm sur le rang", \util\TextUi::number($cultivation['bed_spacing_plants'], NULL));
 										}
 										break;
 
 									case Series::BLOCK :
 										if($cultivation['block_density']) {
-											$list[] = s("{value} / m²", $cultivation['block_density']);
+											$list[] = s("{value} / m²", \util\TextUi::number($cultivation['block_density'], NULL));
 										}
 										if($cultivation['block_spacing_rows']) {
-											$list[] = s("{value} cm entre rangs", $cultivation['block_spacing_rows']);
+											$list[] = s("{value} cm entre rangs", \util\TextUi::number($cultivation['block_spacing_rows'], NULL));
 										}
 										if($cultivation['block_spacing_plants']) {
-											$list[] = s("{value} cm sur le rang", $cultivation['block_spacing_plants']);
+											$list[] = s("{value} cm sur le rang", \util\TextUi::number($cultivation['block_spacing_plants'], NULL));
 										}
 										break;
 
@@ -632,21 +633,24 @@ class CsvUi {
 
 							$errors = [
 								'speciesEmpty' => s("L'espèce n'est pas indiquée dans le fichier CSV"),
-								'speciesDuplicate' => s("Vous ne pouvez pas créer avoir deux lignes avec la même espèce au sein d'une même série"),
+								'speciesDuplicate' => s("Vous ne pouvez pas avoir deux lignes de la même espèce dans une même série"),
 								'modeInvalid' => s("Le mode de culture est incorrect dans le fichier CSV ({value})", implode(', ', Series::model()->getPropertyEnum('mode'))),
 								'useInvalid' => s("L'utilisation du sol peut être <i>bed</i> pour des planches ou <i>block</i> en surface libre"),
-								'seedlingInvalid' => s("Le mode d'implantation est incorrect dans le fichier CSV"),
-								'sowingDateFormat' => s("Le format de la date de semis est invalide dans le fichier CSV"),
-								'plantingDateFormat' => s("Le format de la date de plantation est invalide dans le fichier CSV"),
-								'firstHarvestDateFormat' => s("Le format de la date de début de récolte est invalide dans le fichier CSV"),
-								'lastHarvestDateFormat' => s("Le format de la date de fin de récolte est invalide dans le fichier CSV"),
+								'seedlingInvalid' => s("Le mode d'implantation est incorrect dans le fichier CSV ({value})", implode(', ', Cultivation::model()->getPropertyEnum('seedling'))),
+								'sowingDateFormat' => s("Indiquez une date de semis qui existe, au format AAAA-MM-JJ ou JJ/MM/AAAA, dans le fichier CSV"),
+								'plantingDateFormat' => s("Indiquez une date de plantation qui existe, au format AAAA-MM-JJ ou JJ/MM/AAAA, dans le fichier CSV"),
+								'firstHarvestDateFormat' => s("Indiquez une date de début de récolte qui existe, au format AAAA-MM-JJ ou JJ/MM/AAAA, dans le fichier CSV"),
+								'lastHarvestDateFormat' => s("Indiquez une date de fin de récolte qui existe, au format AAAA-MM-JJ ou JJ/MM/AAAA, dans le fichier CSV"),
 								'harvestDateConsistency' => s("La date de début de récolte ne peut pas être supérieure à la date de fin de récolte dans le fichier CSV"),
+								'harvestDateSeason' => s("Prévoyez la récolte pendant l'année de la saison de la série, l'année précédente ou l'année suivante."),
+								'harvestDateSpan' => s("Vous ne pouvez pas prévoir la récolte sur plus de deux ans."),
 								'harvestDateNull' => s("La date de début ou de fin de récolte est manquante"),
 								'harvestUnitEmpty' => s("Il manque l'unité de récolte dans le fichier CSV ({value})", implode(', ', Cultivation::model()->getPropertyEnum('mainUnit'))),
 								'varietyParts' => s("Le total des variétés doit faire 100 %"),
 								'varietyPartZero' => s("Chaque variété doit occuper une part de la série"),
+								'varietyDuplicate' => s("Indiquez chaque variété une seule fois pour cette culture"),
 								'varietyName' => s("Le nom d'une variété à créer fait de {min} à {max} caractères", ['min' => \plant\Variety::model()->getPropertyRange('name')[0], 'max' => \plant\Variety::model()->getPropertyRange('name')[1]]),
-								'bedSpacing' => s("Vous ne pouvez pas à la fois indiqué une densité et un nombre de rangs ou un espacement sur le rang"),
+								'bedSpacing' => s("Vous ne pouvez pas indiquer à la fois une densité et un nombre de rangs ou un espacement sur le rang"),
 								'blockSpacing' => s("Vous ne pouvez pas à la fois indiquer une densité et des espacements sur le rang ou entre rangs"),
 							];
 
@@ -673,6 +677,21 @@ class CsvUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/** Une date du fichier, ou son texte tel quel quand ce n'en est pas une : le montrer découpé ferait lire une autre date. */
+	private function getImportDate(?string $date): string {
+
+		if($date === NULL) {
+			return '?';
+		}
+
+		if(\Filter::check('date', $date)) {
+			return \util\DateUi::numeric($date);
+		}
+
+		return '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($date).'</span>';
 
 	}
 
@@ -739,85 +758,85 @@ class CsvUi {
 			[
 				s("Nombre de graines par trou"),
 				'seeds_per_hole',
-				s("Pris en compte dans le cas d'implantation par semis direct ou plant autoproduit"),
+				s("Pour un semis direct ou un plant autoproduit"),
 				3
 			],
 			[
 				s("Plateau de semis"),
 				'young_plants_tray',
-				s("Pris en compte uniquement dans le cas d'implantation par plant autoproduit et le plateau de semis doit avoir été préalablement créé dans la <link>liste du matériel de votre ferme<link>", ['link' => $eStructure->empty() ? NULL : '<a href="/work/tool:manage?structure='.$eStructure['id'].'">']),
+				s("Seulement pour un plant autoproduit. Le plateau doit exister dans le <link>matériel de votre ferme</link>.", ['link' => $eStructure->empty() ? NULL : '<a href="/work/tool:manage?structure='.$eStructure['id'].'">']),
 				s("Plaque de 150")
 			],
 			[
 				s("Date de semis"),
 				'sowing_date',
-				s("Pris en compte uniquement dans le cas d'implantation par semis direct et des plant autoproduit (format AAAA-MM-JJ)"),
+				s("Pour un semis direct ou un plant autoproduit, au format AAAA-MM-JJ ou JJ/MM/AAAA"),
 				'2024-01-25'
 			],
 			[
 				s("Date de plantation"),
 				'planting_date',
-				s("Pris en compte uniquement dans le cas d'implantation par plant autoproduit ou acheté (format AAAA-MM-JJ)"),
+				s("Pour un plant autoproduit ou acheté, au format AAAA-MM-JJ ou JJ/MM/AAAA"),
 				'2024-03-05'
 			],
 			[
 				s("Début de récolte"),
 				'first_harvest_date',
-				s("Format AAAA-MM-JJ"),
+				s("Format AAAA-MM-JJ ou JJ/MM/AAAA"),
 				'2024-05-15'
 			],
 			[
 				s("Fin de récolte"),
 				'last_harvest_date',
-				s("Format AAAA-MM-JJ"),
+				s("Format AAAA-MM-JJ ou JJ/MM/AAAA"),
 				'2024-06-15'
 			],
 			[
 				s("Objectif de surface en m²"),
 				'block_area',
-				s("Pris en compte uniquement dans le cas de culture sur surface libre"),
+				s("Pour une culture sur surface libre"),
 				'100'
 			],
 			[
 				s("Densité d'implantation par m²"),
 				'block_density',
-				s("Pris en compte uniquement dans le cas de culture sur surface libre, ne pas être utilisé simultanément avec <pre>block_spacing_rows</pre> et <pre>block_spacing_plants</pre>"),
+				s("Seulement pour une culture sur surface libre, sans <pre>block_spacing_rows</pre> ni <pre>block_spacing_plants</pre>"),
 				'500'
 			],
 			[
 				s("Espacement entre les rangs en cm"),
 				'block_spacing_rows',
-				s("Pris en compte uniquement dans le cas de culture sur surface libre, ne pas être utilisé simultanément avec <pre>block_density</pre>"),
+				s("Seulement pour une culture sur surface libre, sans <pre>block_density</pre>"),
 				'40'
 			],
 			[
 				s("Espacement sur le rang en cm"),
 				'block_spacing_plants',
-				s("Pris en compte uniquement dans le cas de culture sur surface libre, ne pas être utilisé simultanément avec <pre>block_density</pre>"),
+				s("Seulement pour une culture sur surface libre, sans <pre>block_density</pre>"),
 				'15'
 			],
 			[
 				s("Objectif de longueur de planches en mL"),
 				'bed_length',
-				s("Pris en compte uniquement dans le cas de culture sur planches"),
+				s("Pour une culture sur planches"),
 				'100'
 			],
 			[
 				s("Densité d'implantation par m²"),
 				'bed_density',
-				s("Pris en compte uniquement dans le cas de culture sur planches, ne pas être utilisé simultanément avec <pre>bed_rows</pre> et <pre>bed_spacing_plants</pre>"),
+				s("Seulement pour une culture sur planches, sans <pre>bed_rows</pre> ni <pre>bed_spacing_plants</pre>"),
 				'500'
 			],
 			[
 				s("Nombre de rangs par planche"),
 				'bed_rows',
-				s("Pris en compte uniquement dans le cas de culture sur planches, ne pas être utilisé simultanément avec <pre>bed_density</pre>"),
+				s("Seulement pour une culture sur planches, sans <pre>bed_density</pre>"),
 				'3'
 			],
 			[
 				s("Espacement sur le rang en cm"),
 				'bed_spacing_plants',
-				s("Pris en compte uniquement dans le cas de culture sur planches, ne pas être utilisé simultanément avec <pre>bed_density</pre>"),
+				s("Seulement pour une culture sur planches, sans <pre>bed_density</pre>"),
 				'15'
 			],
 			[

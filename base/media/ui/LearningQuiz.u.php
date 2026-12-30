@@ -4,7 +4,7 @@ namespace media;
 /**
  * L'appareil photo d'une image de quiz. Le type n'a pas de champ d'élément : le cadre se rend par
  * un hash et porte le champ caché que le formulaire de la question poste, et c'est
- * `learningQuiz.js` qui le remplit à l'envoi ou le vide au retrait.
+ * `mediaHash.js` qui le remplit à l'envoi ou le vide au retrait.
  */
 class LearningQuizUi extends MediaUi {
 
@@ -21,6 +21,7 @@ class LearningQuizUi extends MediaUi {
 		\Asset::js('media', 'media.js');
 		\Asset::css('media', 'media.css');
 
+		\Asset::js('media', 'mediaHash.js');
 		\Asset::js('media', 'learningQuiz.js');
 
 		\Asset::css('media', 'upload.css');
@@ -51,7 +52,7 @@ class LearningQuizUi extends MediaUi {
 
 				$h .= '<ul class="dropdown-list">';
 
-					$h .= '<a data-action="learning-quiz-remove" class="dropdown-item'.($has ? '' : ' hide').'">'.s("Retirer cette photo").'</a>';
+					$h .= '<a data-action="media-hash-remove" class="dropdown-item'.($has ? '' : ' hide').'">'.s("Retirer cette photo").'</a>';
 					$h .= '<div class="dropdown-divider'.($has ? '' : ' hide').'"></div>';
 
 					$linkAttributes = ['class' => 'dropdown-item'];

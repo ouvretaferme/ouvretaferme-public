@@ -279,15 +279,12 @@ class RegisterLib extends RegisterCrud {
 	 */
 	public static function getForCashflow(\bank\Cashflow $eCashflow): \Collection {
 
-		$type = \cash\SuggestionLib::getCashType($eCashflow);
-
 		return self::getAll(NULL, onlyActive: TRUE)
 			->find(fn($eRegister) =>
 				$eRegister->isInitialized() and
 				(
-					$eRegister->isFedByPartner() ?
-						\cash\SuggestionLib::acceptCashflow($eRegister, $eCashflow) :
-						$eRegister->acceptOperation(Cash::BANK_CASHFLOW, $type)
+					$eRegister->isFedByPartner() === FALSE or
+					\cash\SuggestionLib::acceptCashflow($eRegister, $eCashflow)
 				)
 			);
 
@@ -324,38 +321,6 @@ class RegisterLib extends RegisterCrud {
 				'id' => SORT_ASC
 			])
 			->getCollection(index: 'id');
-
-	}
-
-	public static function countPending(Register $e): Cash {
-
-		static $cCashByStructureAndRegister = [];
-
-		$key = \structure\Structure::getConnected()['id'].'-'.$e['id'];
-
-		if(array_key_exists($key, $cCashByStructureAndRegister) === FALSE) {
-
-			$eCash = Cash::model()
-				->select([
-					'draft' => new \Sql('SUM(status = "'.Cash::DRAFT.'")', 'int'),
-					'balance' => new \Sql('SUM(source = "'.Cash::BALANCE.'")', 'int'),
-					'firstDraft' => new \Sql('MIN(date)', 'string'),
-					'lastDraft' => new \Sql('MAX(date)', 'string'),
-				])
-				->whereRegister($e)
-				->whereStatus(Cash::DRAFT)
-				->get();
-
-			$eCash['draft'] ??= 0;
-			$eCash['balance'] ??= 0;
-			$eCash['firstDraft'] ??= NULL;
-			$eCash['lastDraft'] ??= NULL;
-
-			$cCashByStructureAndRegister[$key] = $eCash;
-
-		}
-
-		return $cCashByStructureAndRegister[$key];
 
 	}
 
@@ -682,6 +647,42 @@ class RegisterLib extends RegisterCrud {
 	}
 
 	/**
+	 * Le numéro tapé dans le champ du compte d'un cahier, quand le plan ne le porte pas et que l'enregistrement du
+	 * cahier peut le créer (`buildAccount()`) : la liste le propose alors à la création. Un numéro qu'un autre cahier
+	 * actif tient ou qu'une écriture emploie, lui ou un compte qu'il couvre, n'est pas proposé : l'enregistrement le
+	 * refuserait (`Register::accountNumber.held`, `.used`). Les autres contrôles restent ceux de l'enregistrement.
+	 */
+	public static function getAccountCreatable(string $query, Register $e): ?string {
+
+		$cFinancialYear = \financialYear\FinancialYearLib::getOpenFinancialYears();
+
+		if(
+			$cFinancialYear->empty() or
+			ctype_digit($query) === FALSE or
+			mb_strlen($query) < \account\AccountLabelLib::ACCOUNT_CLASS_SIZE_MIN or
+			mb_strlen($query) > \account\AccountLabelLib::ACCOUNT_LABEL_SIZE or
+			\account\AccountLabelLib::isFromClasses($query, CashSetting::CLASSES) === FALSE
+		) {
+			return NULL;
+		}
+
+		// L'exercice où `buildAccount()` le crée : le plus ancien des exercices ouverts
+		if(\account\AccountLib::askByClass($query, $cFinancialYear->last())->notEmpty()) {
+			return NULL;
+		}
+
+		if(
+			self::getActiveByAccountNumber($query, $e)->notEmpty() or
+			self::isAccountNumberUsed($query, $e)
+		) {
+			return NULL;
+		}
+
+		return $query;
+
+	}
+
+	/**
 	 * Les comptes que propose le formulaire de création : un par mode de règlement, indexé par l'id du
 	 * mode, puisque le champ suit le mode choisi, et celui du mode déjà choisi. Deux modes de la même
 	 * classe reçoivent le même compte.
@@ -754,29 +755,6 @@ class RegisterLib extends RegisterCrud {
 		}
 
 		return self::getUsedModel($accountNumber, $e, $financialYearIds)->exists();
-
-	}
-
-	/**
-	 * Le dernier exercice qui porte des écritures sur ce compte, celui dont le grand livre en montre le solde
-	 * à reprendre.
-	 */
-	public static function getFinancialYearUsed(string $accountNumber, Register $e): \financialYear\FinancialYear {
-
-		$cFinancialYear = \financialYear\FinancialYearLib::getAll();
-
-		if($cFinancialYear->empty()) {
-			return new \financialYear\FinancialYear();
-		}
-
-		$financialYearIds = self::getUsedModel($accountNumber, $e, $cFinancialYear->getIds())
-			->select('financialYear')
-			->group('financialYear')
-			->getColumn('financialYear')
-			->getIds();
-
-		// getAll() trie les exercices du plus récent au plus ancien
-		return $cFinancialYear->find(fn(\financialYear\FinancialYear $eFinancialYear) => in_array($eFinancialYear['id'], $financialYearIds), limit: 1, default: new \financialYear\FinancialYear());
 
 	}
 
@@ -2240,7 +2218,7 @@ class RegisterLib extends RegisterCrud {
 		return (
 			$reprise['isOpen'] and
 			$reprise['balance'] !== NULL and
-			abs($reprise['balance'] - $balanceRegister) >= 0.01
+			TransactionLib::getAmountKey($reprise['balance']) !== TransactionLib::getAmountKey($balanceRegister)
 		);
 
 	}
@@ -2263,13 +2241,17 @@ class RegisterLib extends RegisterCrud {
 	 * importée — c'est le même argent, constaté des deux côtés. Deux termes s'y ajoutent avant de
 	 * conclure à un écart : les transactions encore en attente, qui ont bougé le compte sans avoir
 	 * pu entrer au cahier, et leurs frais, qui ne sont écrits qu'au moment du rapprochement (chez
-	 * SumUp, la retenue est portée par le versement, et sort avec lui). Ce qui
+	 * SumUp, la retenue est portée par le versement, et sort avec lui). La transaction rapprochée dont la
+	 * facture attend le règlement de son acompte est du même côté (`TransactionLib::getDepositAwaited()`) : la compter en
+	 * écart la ferait saisir à la main, en plus de la ligne que l'import écrira. Ce qui
 	 * reste après ces deux-là n'est signalé par rien d'autre : un versement que l'import n'a jamais
 	 * vu, une charge qu'il n'a pas su écrire.
 	 *
+	 * @param ?\Collection $cTransactionDepositAwaited Ces transactions rapprochées, si l'appelant les a déjà lues : la page y ajoute
+	 *   celles dont l'acompte a été réglé depuis le dernier import, que la validation et la saisie comptent en écart.
 	 * @return array{balance: float, journal: float, waiting: float, gap: float, isGap: bool}
 	 */
-	public static function getPartnerGap(Register $e, Import $eImport): ?array {
+	public static function getPartnerGap(Register $e, Import $eImport, ?\Collection $cTransactionDepositAwaited = NULL): ?array {
 
 		$balance = $eImport['result']['balance'] ?? NULL;
 
@@ -2286,6 +2268,9 @@ class RegisterLib extends RegisterCrud {
 			->whereRegister($e)
 			->whereStatus(Transaction::WAITING)
 			->getValue(new \Sql('IFNULL(SUM(IF(type = "'.Transaction::DEBIT.'", -1, 1) * amount - IFNULL(fee, 0)), 0)', 'float'));
+
+		$cTransactionDepositAwaited ??= TransactionLib::getDepositAwaited($e);
+		$waiting += $cTransactionDepositAwaited->reduce(fn($eTransaction, $net) => $net + $eTransaction->getSignedAmount() - ($eTransaction['fee'] ?? 0.0), 0.0);
 
 		$gap = round($balance - $journal - $waiting, 2);
 
@@ -2345,15 +2330,28 @@ class RegisterLib extends RegisterCrud {
 	 */
 	public static function isImportBehind(Register $e, string $date): bool {
 
+		$from = self::getImportBehindFrom($e);
+
+		return ($from !== NULL and $date >= $from);
+
+	}
+
+	/**
+	 * Le premier jour qu'une clôture ne peut pas atteindre faute d'import (`isImportBehind()`), NULL pour un cahier
+	 * sans partenaire. Un cahier relié qui n'a jamais rien importé ne se clôt à aucune date : la date la plus basse.
+	 * La page le lit une fois pour tous les mois qu'elle juge (`CashLib::isImportBehindAt()`).
+	 */
+	public static function getImportBehindFrom(Register $e): ?string {
+
 		$partner = $e->getPartner();
 
 		if($partner === NULL) {
-			return FALSE;
+			return NULL;
 		}
 
 		$eImportLast = ImportLib::getLastImport($e, $partner);
 
-		return ($eImportLast->empty() or $date >= substr($eImportLast['endDate'], 0, 10));
+		return $eImportLast->empty() ? '0000-00-00' : substr($eImportLast['endDate'], 0, 10);
 
 	}
 
@@ -2513,13 +2511,20 @@ class RegisterLib extends RegisterCrud {
 
 	/**
 	 * Les refus d'une validation au $date, que `register:doClose` et `importAndClose()` posent de la même façon : des
-	 * transactions encore en attente, un solde qui passe sous zéro, un import du partenaire en retard, un écart avec
-	 * le compte Stripe.
+	 * transactions encore en attente, une facture qui attend le règlement de son acompte, un solde qui passe sous zéro, un
+	 * import du partenaire en retard, un écart avec le compte Stripe. Un cahier délié n'importe plus rien, et ne serait jamais
+	 * validé s'il attendait un acompte.
 	 */
 	public static function checkClose(Register $e, string $date): void {
 
 		if(TransactionLib::countWaitingUntil($e, $date) > 0) {
 			throw new \FailAction('cash\Register::closeTransactionWaiting', [$e]);
+		}
+
+		$eDepositAwaited = $e->isLinked() ? TransactionLib::getDepositAwaitedUntil(TransactionLib::getDepositAwaited($e), $date) : new \selling\Invoice();
+
+		if($eDepositAwaited->notEmpty()) {
+			throw new \FailAction('cash\Register::closeDepositUnpaid', [$eDepositAwaited]);
 		}
 
 		if(
@@ -2546,7 +2551,9 @@ class RegisterLib extends RegisterCrud {
 	 *
 	 * Les deux gestes passent dans une seule transaction : les refus de la validation se lisent après l'import,
 	 * qui peut faire passer la caisse sous zéro, et un refus défait l'import. Une facture électronique ne s'importe
-	 * pas ici, son import pouvant demander la TVA de l'exercice : « Tout importer dans le cahier » la laisse aussi.
+	 * pas ici, son import pouvant demander la TVA de l'exercice : « Tout importer dans le cahier » ne laisse, lui, que
+	 * la facture reçue qui attend cette réponse et celle qui attend le règlement de son acompte
+	 * (`SuggestionLib::importByMethod()`).
 	 */
 	public static function importAndClose(Register $e, string $date): int {
 
@@ -2611,6 +2618,70 @@ class RegisterLib extends RegisterCrud {
 	}
 
 	/**
+	 * La validation au $date de `register:doClose`, quand la période n'attend plus aucune opération à importer.
+	 *
+	 * Les refus se lisent dans la transaction qui valide, après le verrou du cahier : lus avant, ils laissaient passer
+	 * ce qu'un import du partenaire écrivait pendant la validation. Toutes leurs lectures partagent ainsi un même
+	 * instantané, où l'import qui se termine (`isImportBehind()`) n'apparaît qu'avec les transactions qu'il a
+	 * écrites (`TransactionLib::countWaitingUntil()`).
+	 *
+	 * Une opération encore à importer datée jusqu'au $date retient la validation : l'écran propose alors
+	 * « Importer et valider » (`importAndClose()`) ou dit ce qui manque, et un envoi qui la contourne laisserait cette
+	 * opération hors de la période validée. Le refus a son message : une vente réglée entre l'affichage et le clic y
+	 * mène aussi.
+	 */
+	public static function checkAndClose(Register $e, string $date): int {
+
+		$nested = Cash::model()->inTransaction();
+
+		Cash::model()->beginTransaction();
+
+		try {
+
+			$e = self::lock($e);
+
+			if($e->acceptClose() === FALSE) {
+				throw new \NotExpectedAction('Register #'.$e['id'].' does not accept close');
+			}
+
+			// Le second de deux envois concurrents trouve la période validée par le premier
+			if($e->isClosedByDate($date)) {
+				Cash::model()->commit();
+				return 0;
+			}
+
+			self::checkCloseDate($e, $date);
+			self::checkClose($e, $date);
+
+			$cSuggestion = SuggestionLib::getUntilClose(SuggestionLib::getAllForRegister($e, CashLib::getInitialByRegister($e)['date']), $date);
+
+			if($cSuggestion->notEmpty()) {
+				throw new \FailAction('cash\Register::closeImportPending', [$cSuggestion->count(), $e, substr($date, 0, 7)]);
+			}
+
+			$validated = self::close($e, $date);
+
+			Cash::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			// Comme dans `close()`
+			if($nested) {
+				Cash::model()->commit();
+				throw $exception;
+			}
+
+			Cash::model()->rollBack();
+
+			throw $exception;
+
+		}
+
+		return $validated;
+
+	}
+
+	/**
 	 * Rend le nombre d'opérations du brouillard que la clôture a validées.
 	 *
 	 * Le journal de sécurité ne dit une validation que si elle a avancé `closedAt` : une date que la clôture couvre
@@ -2618,16 +2689,44 @@ class RegisterLib extends RegisterCrud {
 	 */
 	public static function close(Register $e, string $date): int {
 
-		$nCash = CashLib::validateUntilDate($e, $date);
+		$nested = Cash::model()->inTransaction();
 
-		$affected = Register::model()
-			->where('closedAt', '<', $date)
-			->update($e, [
-				'closedAt' => $date
-			]);
+		// Le brouillard se valide et la date de validation s'avance sous le verrou du cahier, que la saisie d'une ligne
+		// tient pour juger sa date (`CashLib::create()`) et la correction du solde initial pour réécrire les soldes : un
+		// brouillon saisi pendant la validation, daté avant `$date`, resterait sinon en brouillon dans la période validée
+		Cash::model()->beginTransaction();
 
-		if($affected > 0) {
-			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_REGISTER_CLOSE, ['register' => $e, 'to' => $date]);
+		try {
+
+			self::lock($e);
+
+			$nCash = CashLib::validateUntilDate($e, $date);
+
+			$affected = Register::model()
+				->where('closedAt', '<', $date)
+				->update($e, [
+					'closedAt' => $date
+				]);
+
+			if($affected > 0) {
+				\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_REGISTER_CLOSE, ['register' => $e, 'to' => $date]);
+			}
+
+			Cash::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			// rollBack() défait toute la pile, sans savepoint (`framework/core/Module.php`) : sous la transaction d'un
+			// appelant, la sienne lui revient avec l'exception, et il décide de l'annuler (`importAndClose()`)
+			if($nested) {
+				Cash::model()->commit();
+				throw $exception;
+			}
+
+			Cash::model()->rollBack();
+
+			throw $exception;
+
 		}
 
 		return $nCash;

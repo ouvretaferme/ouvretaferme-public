@@ -437,12 +437,17 @@ class ExternalRegisterLib extends ExternalRegisterCrud {
 			->whereId('IN', $saleIds)
 			->getCollection(index: 'id');
 
-		$credited = SaleLib::getCreditNotes($cSale)
+		$credited = self::getCreditNotes($cSale)
 			->getColumnCollection('duplicateOf')
 			->getIds();
 
 		return ['existing' => $cSale->getIds(), 'credited' => $credited];
 
+	}
+
+	// Un avoir annulé ne corrige plus rien
+	private static function getCreditNotes(\Collection $cSale): \Collection {
+		return SaleLib::getCreditNotes($cSale)->find(fn(Sale $eSale) => $eSale['preparationStatus'] !== Sale::CANCELED);
 	}
 
 	private static function getValues(\external\Document $eDocument, ExternalRegister $eExternalRegister, \Collection $cLine, ?array $files, array $sales, string $now): array {
@@ -1064,7 +1069,7 @@ class ExternalRegisterLib extends ExternalRegisterCrud {
 
 		$eSale['cPayment'] = \payment\PaymentTransactionLib::getAll($eSale, ['amountIncludingVat', 'status', 'method' => ['name']])
 			->find(fn(\payment\Payment $ePayment) => $ePayment['status'] === \payment\Payment::PAID);
-		$eSale['cSaleCredit'] = SaleLib::getCreditNotes(new \Collection([$eSale]));
+		$eSale['cSaleCredit'] = self::getCreditNotes(new \Collection([$eSale]));
 
 		return $eSale;
 

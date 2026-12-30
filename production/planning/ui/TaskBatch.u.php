@@ -164,18 +164,14 @@ class TaskBatchUi {
 			$confirm = s("Remettre ces interventions à faire ?");
 			$h .= '<a data-ajax-submit="'.$url.'doBatchTodo" '.attrs($attributes).' class="batch-item planning-batch-todo" data-confirm="'.$confirm.'" data-confirm-many="'.$confirm.'" data-confirm-one="'.s("Remettre cette intervention à faire ?").'">'.\Asset::icon('arrow-up-left').'<span>'.s("À faire").'</span></a>';
 
-			// Les deux menus s'ouvrent vers le haut depuis une barre dont le titre dépasse au-dessus d'elle, × compris.
-			// Leur liste se pose donc au-dessus du titre et non contre le bouton : collée à lui, elle couvre le ×,
-			// et le clic qui annule la sélection tombe sur une entrée qui écrit. Le décalage est en rem
-			// (`Lime.Dropdown.openAround()`) : le haut du × est 2.7rem au-dessus du bouton, 3 laisse un jour.
 			$h .= '<div class="planning-batch-planned">';
-				$h .= '<a data-dropdown="top-start" data-dropdown-offset-y="-3" class="batch-item">'.\Asset::icon('watch').'<span>'.s("Planifier").'</span></a>';
+				$h .= '<a data-dropdown="top-start" class="batch-item">'.\Asset::icon('watch').'<span>'.s("Planifier").'</span></a>';
 				$h .= $this->getPlanned($eStructure, 'planning-batch-form', $url, $attributes, $week);
 			$h .= '</div>';
 
 			if($cUser->count() > 1) {
 				$h .= '<div class="planning-batch-users">';
-					$h .= '<a data-dropdown="top-start" data-dropdown-offset-y="-3" class="batch-item">'.\Asset::icon('people-fill').'<span>'.s("Affecter").'</span></a>';
+					$h .= '<a data-dropdown="top-start" class="batch-item">'.\Asset::icon('people-fill').'<span>'.s("Affecter").'</span></a>';
 					$h .= $this->getUsers('planning-batch-form', $url, $attributes, $cUser);
 				$h .= '</div>';
 			}

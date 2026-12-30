@@ -18,17 +18,19 @@ $render = function($data, CommunityCommonTemplate $t) {
 
 	}
 
+	$context = ($data->tab === 'respondents') ? $ui->getMembersContext($data->eStructure, $data->cCollectOpen, $data->hasSector) : '';
+
 	// Le geste de l'onglet ouvert porte sur toute sa liste : il monte dans la bande, à côté du titre.
 	[$content, $create] = match($data->tab) {
-		'respondents' => [$ui->getMembers($data->eStructure, $data->cCollectOpen, $data->cCollectClosed), $ui->getMembersCreate($data->eStructure, $data->cCollectOpen)],
-		'collects' => [new \quotation\CollectUi()->getListMember($data->eStructure, $data->cCollectOpen, $data->cCollectClosed), ''],
+		'respondents' => [$ui->getMembers($data->eStructure, $data->cCollectOpen, $data->cCollectClosed, $data->hasSector), $ui->getMembersCreate($data->eStructure, $data->cCollectOpen, $data->hasSector)],
+		'collects' => [new \quotation\CollectUi()->getListMember($data->eStructure, $data->cCollectOpen, $data->cCollectClosed).new \quotation\SuggestionUi()->getTransmitting($data->cStructureTransmitting, $data->eStructure), ''],
 		'quotations' => [$ui->getQuotations($data->eStructure, $data->cQuotation, $data->cSectorEnabled), $ui->getQuotationsCreate($data->eStructure, $data->eSector)],
-		'settings' => [$ui->getSettings($data->eStructure, 'settings', $ui->getSettingsForm($data->eStructure, $data->eCommunity).$ui->getPreview($data->preview, $data->withinRetention, $data->date)), ''],
-		'sectors' => [$ui->getSettings($data->eStructure, 'sectors', new \quotation\SectorUi()->getSectorsTitle($data->eStructure).new \quotation\SectorUi()->getTab($data->eStructure, $data->cSector, $data->sectorQuotations)), ''],
+		'settings' => [$ui->getSettings($data->eStructure, 'settings', $ui->getSettingsForm($data->eStructure, $data->eCommunity, $data->regions).$ui->getPreview($data->preview, $data->withinRetention, $data->date)), ''],
+		'sectors' => [$ui->getSettings($data->eStructure, 'sectors', new \quotation\SectorUi()->getTab($data->eStructure, $data->cSector, $data->sectorQuotations)), new \quotation\SectorUi()->getCreate($data->eStructure)],
 		'mails' => [new \quotation\MailUi()->getTab($data->eCollect, $data->cCustomize), ''],
 	};
 
-	$t->mainTitle = $ui->getTitle($data->eStructure, $create);
+	$t->mainTitle = $ui->getTitle($data->eStructure, $create, $context);
 	$t->mainTabs = $ui->getTabs($data->eStructure, $data->tab, $data->manage);
 	$t->mainTabsFold = TRUE;
 
@@ -55,9 +57,53 @@ $renderCollect = function($data, CommunityCommonTemplate $t): void {
 	// est une fiche, sur le modèle de `selling/ui/Invoice.u.php`.
 	if($data->manage === FALSE) {
 
-		$t->mainTitle = new \quotation\CollectUi()->getPageMemberTitle($data->eStructure, $data->eCollect);
+		if($data->eCollect->isOpen()) {
 
-		echo new \quotation\CollectUi()->getPageMember($data->eStructure, $data->eCollect, $data->contributor, $data->eCollect->getMinimum($data->eCommunity));
+			$t->mainTitle = new \quotation\CollectUi()->getPageMemberTitle($data->eStructure, $data->eCollect, $data->eStructureProducer);
+
+			// L'étape se lit dans l'adresse, et n'existe que dans l'état qui la permet, comme sur la page publique (`response.v.php`)
+			$ui = new \quotation\AnswerUi($data->eStructure, eCommunity: $data->eCommunity, eResponseForm: $data->eResponseForm, isLogged: TRUE, eCollect: $data->eCollect, eCollectLink: $data->eCollect, eStructureProducer: $data->eStructureProducer, cStructureResponse: $data->cStructureResponse, pricesRequired: $data->pricesRequired);
+			$isStructure = ($data->step === 'structure' and $data->pending > 0);
+
+			if($data->eCollect['missing'] !== NULL) {
+				echo $ui->getMissing();
+			} else if($data->isStructureClosed) {
+				echo $ui->getStructureClosed($data->cStructureMember, $data->cStructureOutside);
+			} else if($data->eStructureProducer->empty()) {
+
+				if($data->eCollect['answeredByEmail']) {
+					echo $ui->getAnsweredByEmail();
+				} else if($isStructure) {
+					echo $ui->getStructure($data->eStructureForm, $data->pending, ['prices']);
+				} else {
+					echo $ui->getPrices($data->cQuotation, $data->prices, []);
+				}
+
+			} else if($isStructure and $data->eStructureProducer['missing'] !== []) {
+				echo $ui->getStructureMissing($data->missing, $data->cProductionOpening, $data->pending, ['prices']);
+			} else {
+
+				if($data->sent !== NULL) {
+					echo $ui->getAnswered(count($data->prices), $data->sent, $data->contributor, $data->eCollectNext);
+				}
+
+				echo $ui->getPrices($data->cQuotation, $data->prices, []);
+
+				if($data->eStructureProducer['answered']) {
+					echo $ui->getSharingData();
+				}
+
+			}
+
+		} else {
+
+			$t->mainTitle = new \quotation\CollectUi()->getPageMemberTitle($data->eStructure, $data->eCollect);
+
+			echo new \quotation\CollectUi()->getPageMember($data->eStructure, $data->eCollect, $data->contributor, $data->eCollect->getMinimum($data->eCommunity));
+
+		}
+
+		echo new \quotation\SuggestionUi()->getTransmitting($data->cStructureTransmitting, $data->eStructure);
 
 		return;
 
@@ -67,9 +113,9 @@ $renderCollect = function($data, CommunityCommonTemplate $t): void {
 	$t->mainTabs = new \quotation\CollectUi()->getReadingTabs($data->eStructure, $data->eCollect, $data->reading, $data->regions);
 
 	echo match($data->reading) {
-		'collect', 'participants' => new \quotation\CollectUi()->getPage($data->eStructure, $data->eCommunity, $data->eCollect, $data->cMember, $data->cResponse, $data->cInvitationPending),
+		'collect', 'participants' => new \quotation\CollectUi()->getPage($data->eStructure, $data->eCommunity, $data->eCollect),
 		'results' => new \quotation\CollectUi()->getResults($data->eStructure, $data->eCommunity, $data->eCollect),
-		'regions' => new \quotation\CollectUi()->getFactsRecord($data->eStructure, $data->eCollect, TRUE).match($data->view) {
+		'regions' => new \quotation\CollectUi()->getFactsRecord($data->eCollect, TRUE).match($data->view) {
 			'ranking', 'matrix' => new \quotation\RegionUi($data->eCollect, $data->minimum)->get($data->eStructure, $data->filters, $data->date, $data->comparison, $data->view, $data->cSector),
 			'duel' => new \quotation\RegionUi($data->eCollect, $data->minimum)->getArea($data->eStructure, $data->filters, $data->comparison, $data->duel, $data->area, $data->second, $data->cSector),
 		},
@@ -112,7 +158,7 @@ new JsonView('previewCollect', function($data, PdfFrameTemplate $t) {
 		return;
 	}
 
-	echo new \quotation\PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $data->cSector, $data->scope, $data->type, $data->date, $data->zones, $data->range);
+	echo new \quotation\PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $data->cSector, $data->type, $data->date, $data->zones, $data->range);
 
 });
 
@@ -148,7 +194,7 @@ new JsonView('doWritePreview', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('closeCollect', function($data, PanelTemplate $t) {
 
-	return new \quotation\CollectUi()->closeCollect($data->eStructure, $data->eCollect, $data->answers);
+	return new \quotation\CollectUi()->closeCollect($data->eStructure, $data->eCollect, $data->answers, $data->covered, $data->minimum, $data->remindable);
 
 });
 
@@ -227,6 +273,10 @@ new JsonView('doUpdateExclusion', function($data, AjaxTemplate $t) {
 	$t->qs('#quotation-sector-count-'.$eSector['id'])->outerHtml(
 		$ui->getQuotationsCounter($eSector, $data->sectorQuotationsActive[$eSector['id']])
 	);
+
+	// La cotation cochée change de geste dans la barre de sélection
+	$t->qs('#quotation-exclusion-'.$data->eQuotation['id'].' [name="batch[]"]')->setAttribute('data-batch', $ui->getQuotationBatch($data->eQuotation));
+	$t->js()->eval('QuotationCatalog.changeSelection()');
 
 });
 

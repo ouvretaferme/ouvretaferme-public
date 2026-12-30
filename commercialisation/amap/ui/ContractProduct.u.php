@@ -78,9 +78,15 @@ class ContractProductUi {
 				$h .= '<div class="util-block-info-help">'.p("La TVA de ce produit n'est pas paramétrée.", "La TVA de ces produits n'est pas paramétrée.", $number).'</div>';
 			$h .= '</div>';
 
+			// La TVA se paramètre produit par produit, sur sa fiche : un bouton par produit, chacun
+			// nommé quand il y en a plusieurs.
 			if($eContract['producer']['producer']->canManage()) {
 				$h .= '<div class="util-block-info-actions">';
-					$h .= '<a href="'.\product\ProductUi::url($cContractProduct->first()['product']).'" class="btn">'.p("Paramétrer sa TVA", "Paramétrer leur TVA", $number).'</a>';
+					foreach($cContractProduct as $eContractProduct) {
+						$h .= '<a href="'.\product\ProductUi::url($eContractProduct['product']).'" class="btn">'.($number === 1
+							? s("Paramétrer sa TVA")
+							: s("Paramétrer la TVA du produit {value}", encode($eContractProduct['product']['name']))).'</a>';
+					}
 				$h .= '</div>';
 			}
 
@@ -105,14 +111,7 @@ class ContractProductUi {
 			return '';
 		}
 
-		$h = '<div class="util-block-todo">';
-			$h .= '<div class="util-block-info-text">';
-				$h .= '<div class="util-block-info-title">'.s("Vous ne pouvez pas encore publier ce contrat").'</div>';
-				$h .= '<div class="util-block-info-help">'.ContractUi::getPublishRefusal($eContract, Contract::PUBLISH_REFUSED_NEGATIVE).'</div>';
-			$h .= '</div>';
-		$h .= '</div>';
-
-		return $h;
+		return ContractUi::getBlockTodo(s("Vous ne pouvez pas encore publier ce contrat"), ContractUi::getPublishRefusal($eContract, Contract::PUBLISH_REFUSED_NEGATIVE));
 
 	}
 
@@ -131,9 +130,10 @@ class ContractProductUi {
 
 		$h = '<div id="'.self::getTableId($eContract).'">';
 
+			// Au téléphone, l'onglet choisi porte le même nom et le même compte juste au-dessus.
 			$h .= \main\DesignUi::getTitle(
 				'h3',
-				ContractUi::getProductsTitle($eContract).($cContractProduct->empty() ? '' : ' '.\main\DesignUi::getCounter($cContractProduct->count())),
+				'<span class="hide-sm-down">'.ContractUi::getProductsTitle($eContract).($cContractProduct->empty() ? '' : ' '.\main\DesignUi::getCounter($cContractProduct->count())).'</span>',
 				($writable and $cContractProduct->notEmpty()) ? '<a href="'.self::urlCreate($eContract, $side).'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.self::getCreateTitle().'</a>' : ''
 			);
 
@@ -142,12 +142,12 @@ class ContractProductUi {
 				if($writable) {
 					$buttons = '<a href="'.self::urlCreate($eContract, $side).'" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.self::getCreateTitle().'</a>';
 				} else if($side === Contract::AMAP) {
-					$buttons = ContractUi::getProductsAwaited($eContract);
+					$buttons = ContractUi::getProductsAwaited($eContract['producer']);
 				} else {
 					$buttons = '';
 				}
 
-				$h .= \main\DesignUi::getBlockEmpty(s("Ce contrat ne propose aucun produit"), s("Un adhérent souscrit à un produit du contrat, il en faut donc au moins un pour le publier."), $buttons, cta: $writable);
+				$h .= \main\DesignUi::getBlockEmpty(s("Ce contrat ne propose aucun produit"), s("Il faut au moins un produit pour publier ce contrat."), $buttons, cta: $writable);
 
 			} else {
 
@@ -197,6 +197,10 @@ class ContractProductUi {
 						$h .= '<b>'.encode($eProduct['name']).'</b>';
 						$h .= self::getExample($eProduct);
 
+						if($eContractProduct->isProductDisabled()) {
+							$h .= '<div>'.self::getDisabledBadge().'</div>';
+						}
+
 						// Le catalogue est un renvoi vers lui, puisque c'est lui qui tient le prix. Une ligne
 						// au prix de base n'a aucun catalogue à ouvrir. Le catalogue est celui de la ferme du
 						// producteur, qui se gère sur www.
@@ -213,19 +217,20 @@ class ContractProductUi {
 				$h .= '</div>';
 			$h .= '</div>';
 
-			// Le tiret plutôt qu'un zéro : une quantité ou une borne laissée vide est à l'adhérent.
+			// Une quantité laissée vide se nomme, l'adhérent la saisit à la souscription. Une borne vide n'en est
+			// pas une : le tiret plutôt qu'un zéro.
 			if($quantity) {
 				$h .= '<div class="text-end" data-label="'.s("Quantité").'">';
 					$h .= ($eContractProduct['number'] === NULL)
-						? \util\TextUi::none()
-						: s("{value} par distribution", \util\TextUi::number($eContractProduct['number'], NULL));
+						? s("Au choix de l'adhérent")
+						: s("{value} par distribution", self::getQuantity($eContractProduct['product'], $eContractProduct['number']));
 				$h .= '</div>';
 			} else {
 				foreach(['orderMin' => s("Minimum par date"), 'orderMax' => s("Maximum par date")] as $property => $label) {
 					$h .= '<div class="text-end" data-label="'.$label.'">';
 						$h .= ($eContractProduct[$property] === NULL)
 							? \util\TextUi::none()
-							: \util\TextUi::number($eContractProduct[$property], NULL);
+							: self::getQuantity($eContractProduct['product'], $eContractProduct[$property]);
 					$h .= '</div>';
 				}
 			}
@@ -246,6 +251,14 @@ class ContractProductUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Le produit désactivé d'une ligne du contrat, dit au producteur et au bureau comme sur un catalogue
+	 * (`\catalog\OfferUi`). L'adhérent ne lit pas l'étiquette : le produit n'est plus dans ce qu'il choisit.
+	 */
+	public static function getDisabledBadge(): string {
+		return '<span class="badge">'.\Asset::icon('x-circle-fill').' '.s("Produit désactivé").'</span>';
 	}
 
 	protected function getGear(Contract $eContract, ContractProduct $eContractProduct): string {
@@ -317,9 +330,11 @@ class ContractProductUi {
 
 		$form = new \util\FormUi();
 
+		// `novalidate` : une quantité refusée s'écrit sous son champ, comme les autres refus de la marche.
 		$h = $form->openAjax('/amap/contract:doUpdateProducts', [
 			'id' => 'amap-contract-lines-form',
-			'class' => 'onboarding-step is-current'
+			'class' => 'onboarding-step is-current',
+			'novalidate'
 		]);
 
 			$h .= '<h2>'.s("Quels produits proposez-vous ?").'</h2>';
@@ -370,20 +385,17 @@ class ContractProductUi {
 			// Le nœud que la ligne ajoutée redessine (`$viewTunnelLine`), présent même vide.
 			$h .= '<div id="amap-contract-tunnel-negative">'.$this->getTotalNegative($eContract).'</div>';
 
-			// Rien à continuer avec sur une marche sans rang coché : la marche suivante offrirait
-			// « Publier le contrat » sous « 0 Produit au contrat », et `ContractLib::publish()`
-			// refuserait ensuite. Le pied y est quand même, caché, pour que la première case cochée
-			// (`AmapContract.checkLine()`) ou la première ligne ajoutée le montre sans redessiner la
-			// marche. Un rang est coché d'emblée quand sa ligne existe.
-			//
-			// `$writable` garde aussi ce bouton, comme les autres gestes de la marche : elle s'ouvre sur
+			// `$writable` garde aussi le bouton, comme les autres gestes de la marche : elle s'ouvre sur
 			// `canSelling()` alors que `Contract::canWrite()` demande d'être propriétaire, donc un compte
 			// porteur du seul rôle commercial lirait ici un « Continuer » que `doUpdateProducts` refuse.
 			if($writable) {
-				$h .= '<div id="amap-contract-tunnel-footer"'.($eContract['cContractProduct']->empty() ? ' class="hide"' : '').'>';
-					$h .= $form->dynamicGroup($eContract, 'description');
-					$h .= ContractUi::getTunnelFooter($form->submit(s("Continuer").' '.\Asset::icon('arrow-right'), ['class' => 'btn btn-primary']));
-				$h .= '</div>';
+
+				// Le refus d'une marche sans rang coché n'a aucun champ : il s'écrit sous la table.
+				$h .= '<div data-wrapper="chosen"></div>';
+
+				$h .= $form->dynamicGroup($eContract, 'description');
+				$h .= ContractUi::getTunnelFooter($form->submit(s("Continuer").' '.\Asset::icon('arrow-right'), ['class' => 'btn btn-primary']));
+
 			}
 
 		$h .= $form->close();
@@ -434,8 +446,8 @@ class ContractProductUi {
 		$h = '<div class="util-table-row util-table-add-entry amap-contract-tunnel-entry'.($open ? '' : ' hide').'">';
 
 			$h .= '<div data-wrapper="name profile unit vat">';
-				$h .= $form->text('name', NULL, $attributes + ['placeholder' => s("Nom du produit")]);
-				$h .= $form->select('profile', \product\ProductUi::p('profile')->values, NULL, $attributes + ['class' => 'mt-1', 'placeholder' => s("Type de produit")]);
+				$h .= $form->text('name', NULL, $attributes + ['placeholder' => s("Nom")]);
+				$h .= $form->select('profile', \product\ProductUi::p('profile')->values, NULL, $attributes + ['class' => 'mt-1', 'placeholder' => s("Type")]);
 				$h .= '<a class="font-sm d-inline-block mt-1" data-amap-contract-tunnel-more="'.self::urlCreate($eContract, new: TRUE, tunnel: TRUE).'">'.s("Plus de champs").'</a>';
 			$h .= '</div>';
 
@@ -452,9 +464,10 @@ class ContractProductUi {
 			foreach($quantity ? ['number' => s("Quantité par distribution")] : ['orderMin' => s("Minimum par date"), 'orderMax' => s("Maximum par date")] as $property => $label) {
 
 				$h .= '<div data-label="'.$label.'" data-wrapper="'.$property.'">';
-					$h .= $form->dynamicField($eContractProduct, $property, function(\PropertyDescriber $d) use ($attributes) {
+					$h .= $form->dynamicField($eContractProduct, $property, function(\PropertyDescriber $d) use ($attributes, $property) {
 						$d->append = NULL;
-						$d->after = NULL;
+						$d->after = self::getTunnelEmpty($property);
+						$d->placeholder = ' ';
 						$d->attributes = $attributes + ['class' => 'form-number-short'];
 					});
 				$h .= '</div>';
@@ -522,12 +535,12 @@ class ContractProductUi {
 
 	/**
 	 * Les bornes d'une commande du produit, en clair : « de 2 à 6 par date », « au moins 2 par date »,
-	 * « au plus 6 par date ». NULL sans borne.
+	 * « au plus 6 par date », avec l'unité du produit s'il en a une. NULL sans borne.
 	 */
 	public static function getOrderBounds(ContractProduct $eContractProduct): ?string {
 
-		$minimum = ($eContractProduct['orderMin'] === NULL) ? NULL : \util\TextUi::number($eContractProduct['orderMin'], NULL);
-		$maximum = ($eContractProduct['orderMax'] === NULL) ? NULL : \util\TextUi::number($eContractProduct['orderMax'], NULL);
+		$minimum = ($eContractProduct['orderMin'] === NULL) ? NULL : self::getQuantity($eContractProduct['product'], $eContractProduct['orderMin']);
+		$maximum = ($eContractProduct['orderMax'] === NULL) ? NULL : self::getQuantity($eContractProduct['product'], $eContractProduct['orderMax']);
 
 		if($minimum === NULL and $maximum === NULL) {
 			return NULL;
@@ -565,27 +578,77 @@ class ContractProductUi {
 
 	/**
 	 * Le catalogue en renvoi vers lui, sur la structure du producteur, qui le gère sur www : la ligne
-	 * de produit (`getLine()`) et la relecture d'un brouillon (`ContractUi::getRules()`).
+	 * de produit (`getLine()`) et la relecture d'un brouillon (`ContractUi::getRules()`). Un catalogue
+	 * supprimé ne s'ouvre plus.
 	 */
 	public static function getCatalogLink(Contract $eContract, \catalog\Catalog $eCatalog): string {
+
+		if($eCatalog['status'] === \catalog\Catalog::DELETED) {
+			return s("Catalogue supprimé");
+		}
+
 		return '<a href="'.\user\PassageUi::urlRelative(\structure\StructureUi::urlSellingCatalog($eContract['producer']['producer']).'?catalog='.$eCatalog['id']).'"'.\user\PassageUi::getNavigation().'>'.encode($eCatalog['name']).'</a>';
+
 	}
 
 	/**
 	 * Le nom d'une formule avec la quantité qu'une part contient, comme les conditions du contrat
 	 * l'écrivent (`ContractUi::getTermsFormula()`), à côté du prix de la part que l'écran annonce. Une
-	 * ligne sans quantité, ou à une unité par part, ne dit que son nom : son prix est alors celui du
-	 * produit, et « × 1 » n'apprendrait rien à l'adhérent.
+	 * ligne sans quantité, ou à une seule pièce par part, ne dit que son nom : son prix est alors celui
+	 * du produit, et « × 1 » n'apprendrait rien à l'adhérent. « 1 kg » se dit, le nom ne le donne pas.
 	 */
 	public static function getName(ContractProduct $eContractProduct): string {
 
-		$h = encode($eContractProduct['product']['name']);
-
-		if($eContractProduct['number'] !== NULL and (float)$eContractProduct['number'] !== 1.0) {
-			$h .= '&nbsp;×&nbsp;'.\util\TextUi::number($eContractProduct['number'], NULL);
+		if($eContractProduct['number'] !== NULL and self::hasQuantityToName($eContractProduct['product'], $eContractProduct['number'])) {
+			return self::getNameQuantity($eContractProduct['product'], $eContractProduct['number']);
 		}
 
-		return $h;
+		return encode($eContractProduct['product']['name']);
+
+	}
+
+	/** Une seule pièce d'un produit sans unité se dit par son nom. */
+	public static function hasQuantityToName(\product\Product $eProduct, float $number): bool {
+		return ($number !== 1.0 or $eProduct['unit']->notEmpty());
+	}
+
+	/**
+	 * Un produit et sa quantité, qui ne se séparent pas en fin de ligne : « Tomme 1,5 kg », et « Petit
+	 * panier × 2 » pour un produit sans unité.
+	 */
+	public static function getNameQuantity(\product\Product $eProduct, float $number): string {
+		return encode($eProduct['name']).'&nbsp;'.self::getQuantity($eProduct, $number, times: TRUE);
+	}
+
+	/**
+	 * Une quantité avec l'unité de son produit, écrite comme sur une ligne de vente. Un produit sans unité
+	 * n'a que son nombre, que `$times` fait précéder de « × » à côté du nom.
+	 */
+	public static function getQuantity(\product\Product $eProduct, float $number, bool $times = FALSE): string {
+
+		$quantity = \selling\ItemUi::getQuantity($number, $eProduct['unit']);
+
+		return ($times and $eProduct['unit']->empty()) ? '×&nbsp;'.$quantity : $quantity;
+
+	}
+
+	/**
+	 * La somme des quantités de plusieurs produits, vide quand ils n'ont pas tous la même unité : des
+	 * kilos et des bottes ne s'additionnent pas.
+	 */
+	public static function getTotalQuantity(\Collection $cProduct, float $number): string {
+
+		if($cProduct->empty()) {
+			return \util\TextUi::number($number, NULL);
+		}
+
+		$eProductFirst = $cProduct->first();
+
+		if($cProduct->contains(fn(\product\Product $eProduct) => $eProduct['unit']->is($eProductFirst['unit']) === FALSE)) {
+			return '';
+		}
+
+		return self::getQuantity($eProductFirst, $number);
 
 	}
 
@@ -638,10 +701,18 @@ class ContractProductUi {
 
 			return $eItem['unit']->empty()
 				? \util\TextUi::number($number, NULL).' × '.$eItem['name']
-				: $eItem['name'].' '.\product\UnitUi::getValue($number, $eItem['unit'], short: TRUE);
+				: $eItem['name'].' '.self::decodeUnit(\product\UnitUi::getValue($number, $eItem['unit'], short: TRUE));
 
 		}));
 
+	}
+
+	/**
+	 * Une unité écrite par `UnitUi`, rendue en texte brut : elle y est encodée, parce que la structure la saisit, et
+	 * se lirait « p&#039;tit pot » dans un texte que son lecteur encode encore.
+	 */
+	private static function decodeUnit(string $unit): string {
+		return html_entity_decode($unit, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 	}
 
 	/**
@@ -674,13 +745,18 @@ class ContractProductUi {
 
 			// Pas de `data-label` sur la colonne du sujet, la règle de `util-table-stack` : sous 767 px
 			// les cellules empilées impriment leur intitulé, et le nom du produit se lit seul.
-			// Sans champ de quantité, c'est elle qui reçoit les refus du produit et du catalogue.
-			$h .= $quantity ? '<div>' : '<div data-wrapper="product['.$index.'] catalog['.$index.']">';
+			// Sans champ de quantité, c'est elle qui reçoit le refus du produit.
+			$h .= $quantity ? '<div>' : '<div data-wrapper="product['.$index.']">';
 				$h .= '<div class="amap-contract-product">';
 					$h .= \product\ProductUi::getProfileIcon($eProduct['profile'], '1.5rem');
 					$h .= '<div>';
 						$h .= '<b>'.encode($eProduct['name']).'</b>';
 						$h .= self::getExample($eProduct);
+
+						if($eContractProduct->isProductDisabled()) {
+							$h .= '<div>'.self::getDisabledBadge().'</div>';
+						}
+
 					$h .= '</div>';
 				$h .= '</div>';
 			$h .= '</div>';
@@ -688,16 +764,16 @@ class ContractProductUi {
 			// Au téléphone, le prix prend sa rangée, et les champs du rang passent sur la suivante : à la suite, le prix et
 			// les deux bornes d'une commande par date ne tiennent pas sur 360 px, et la rangée se couperait entre elles. La
 			// quantité d'une formule se range comme le Minimum, pour que les deux marches se lisent de la même façon.
-			$h .= '<div class="text-end util-table-stack-block" data-label="'.s("Prix").'">';
+			$h .= '<div class="text-end util-table-stack-block" data-label="'.s("Prix").'" data-wrapper="catalog['.$index.']">';
 				$h .= $this->getTunnelPrice($form, $eContractProduct, $ccOffer, $index, $writable and $checked);
 			$h .= '</div>';
 
 			// Le libellé de repli reprend l'intitulé de la colonne : sous 767 px l'en-tête part et la
 			// valeur se lit seule, donc elle doit dire de quoi elle est la quantité. Le refus du produit
-			// et du catalogue se pose sous la quantité d'une formule, qui est le champ du rang, et sous
-			// le nom du produit d'une commande par date, dont les deux bornes sont facultatives.
+			// se pose sous la quantité d'une formule, qui est le champ du rang, et sous le nom du produit
+			// d'une commande par date, dont les deux bornes sont facultatives.
 			if($quantity) {
-				$h .= $this->getTunnelNumber($form, $eContractProduct, 'number', $index, $writable, $checked, s("Quantité par distribution"), 'product['.$index.'] catalog['.$index.'] ');
+				$h .= $this->getTunnelNumber($form, $eContractProduct, 'number', $index, $writable, $checked, s("Quantité par distribution"), 'product['.$index.'] ');
 			} else {
 				$h .= $this->getTunnelNumber($form, $eContractProduct, 'orderMin', $index, $writable, $checked, s("Minimum par date"));
 				$h .= $this->getTunnelNumber($form, $eContractProduct, 'orderMax', $index, $writable, $checked, s("Maximum par date"));
@@ -715,7 +791,9 @@ class ContractProductUi {
 	 * Le prix d'un rang : celui de la ligne, lu, ou le choix entre le prix de base et chaque grille
 	 * qui porte le produit (`offered`, posé par `ContractProductLib::fillOffered()`), comme le panneau
 	 * d'ajout le propose (`getPriceField()`). Le catalogue part avec le rang dans les deux cas, caché
-	 * quand il ne se choisit pas.
+	 * quand il ne se choisit pas. Une ligne dont la grille ne propose plus le produit garde le choix :
+	 * `ContractProduct::catalog.attached` la refuse, et seul le prix de base la débloque quand aucune autre
+	 * grille ne le porte.
 	 */
 	protected function getTunnelPrice(\util\FormUi $form, ContractProduct $eContractProduct, \Collection $ccOffer, int $index, bool $enabled): string {
 
@@ -724,11 +802,12 @@ class ContractProductUi {
 
 		$attributes = $enabled ? [] : ['disabled' => 'disabled'];
 
-		if($eProduct['offered'] === FALSE) {
-			return self::getPrice($eContractProduct).$form->hidden('catalog['.$index.']', $eCatalog->empty() ? '' : $eCatalog, $attributes);
+		if($eProduct['offered'] === FALSE and $eCatalog->empty()) {
+			return self::getPrice($eContractProduct).$form->hidden('catalog['.$index.']', '', $attributes);
 		}
 
-		$unit = \product\UnitUi::getBy($eProduct['unit']);
+		// Le select encode ses options
+		$unit = self::decodeUnit(\product\UnitUi::getBy($eProduct['unit']));
 
 		$values = [
 			'' => ($eProduct['privatePrice'] === NULL)
@@ -752,7 +831,7 @@ class ContractProductUi {
 		// select retomberait sur le prix de base, et « Continuer » changerait le prix de la ligne sans
 		// un mot, là où `ContractProduct::catalog.attached` refuse et le dit.
 		if($eCatalog->notEmpty() and array_key_exists($eCatalog['id'], $values) === FALSE) {
-			$values[$eCatalog['id']] = $eCatalog['name'];
+			$values[$eCatalog['id']] = ($eCatalog['status'] === \catalog\Catalog::DELETED) ? s("Catalogue supprimé") : $eCatalog['name'];
 		}
 
 		return $form->select('catalog['.$index.']', $values, $eCatalog->empty() ? '' : $eCatalog['id'], $attributes + ['required' => TRUE]);
@@ -767,10 +846,12 @@ class ContractProductUi {
 
 				// Une valeur figée est du texte et non un champ désactivé (arbitrage du 26/09) : la
 				// dernière marche la rend déjà ainsi, et l'intitulé de la colonne dit ce qu'elle compte
-				// pour toute la colonne. Le tiret plutôt qu'un zéro : une valeur vide est à l'adhérent.
-				$h .= ($eContractProduct[$property] === NULL)
-					? \util\TextUi::none()
-					: \util\TextUi::number($eContractProduct[$property], NULL);
+				// pour toute la colonne. Une valeur vide se lit comme dans l'onglet Produits (`getLine()`).
+				if($eContractProduct[$property] !== NULL) {
+					$h .= self::getQuantity($eContractProduct['product'], $eContractProduct[$property]);
+				} else {
+					$h .= ($property === 'number') ? s("Au choix de l'adhérent") : \util\TextUi::none();
+				}
 
 			} else {
 
@@ -787,10 +868,12 @@ class ContractProductUi {
 				$unit = \product\UnitUi::getSingular($eContractProduct['product']['unit'], short: TRUE);
 
 				$h .= $form->group(
-					content: $form->dynamicField($eContractProduct, $property.'['.$index.']', function(\PropertyDescriber $d) use ($unit, $enabled) {
+					content: $form->dynamicField($eContractProduct, $property.'['.$index.']', function(\PropertyDescriber $d) use ($unit, $enabled, $property) {
 						$d->append = NULL;
-						$d->unit = ($unit === '') ? NULL : encode($unit);
-						$d->after = NULL;
+						// `getSingular()` a déjà encodé l'unité
+						$d->unit = ($unit === '') ? NULL : $unit;
+						$d->after = self::getTunnelEmpty($property);
+						$d->placeholder = ' ';
 						$d->attributes = ['class' => 'form-number-short'] + ($enabled ? [] : ['disabled' => 'disabled']);
 					}),
 					attributes: ['data-wrapper' => $wrapper.$property.'['.$index.']'],
@@ -803,6 +886,15 @@ class ContractProductUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Ce que vaut une quantité laissée vide dans la marche des produits. Le champ y est trop étroit pour la
+	 * porter en indication, comme dans les panneaux : elle se lit dessous, et `contract.css` la cache dès que
+	 * le champ est rempli. Le champ porte pour cela une indication d'un espace, que `:placeholder-shown` lit.
+	 */
+	protected static function getTunnelEmpty(string $property): ?string {
+		return ($property === 'number') ? '<div class="util-annotation amap-contract-tunnel-empty">'.s("Au choix de l'adhérent").'</div>' : NULL;
 	}
 
 	/**
@@ -834,7 +926,7 @@ class ContractProductUi {
 		if($cProduct->empty() and $create === FALSE) {
 			$body = \main\DesignUi::getBlockEmpty(
 				s("Aucun produit à ajouter"),
-				s("{value} n'a aucun produit vendu aux particuliers à ajouter à ce contrat.", encode($eContract['producer']['producer']['name']))
+				s("{value} n'a aucun produit vendu aux particuliers.", encode($eContract['producer']['producer']['name']))
 			);
 		} else if($cProduct->empty()) {
 			$body = $this->getCreateProduct($eContract, $eContractProduct, $properties, $cUnit, $eProductNew);
@@ -928,7 +1020,7 @@ class ContractProductUi {
 			$priceInput = ($price === NULL) ? NULL : number_format($price, max(2, strlen(substr(strrchr((string)$price, '.'), 1))), '.', '');
 
 			$h .= $form->group(
-				label: s("Prix de base du produit"),
+				label: s("Prix de base"),
 				content: $form->inputGroup(
 					$form->number('privatePrice', $priceInput, ['step' => 0.01]).
 					$form->unit('€')
@@ -1017,7 +1109,7 @@ class ContractProductUi {
 			$h .= '<div data-wrapper="product['.$eProduct['id'].']"><b>'.encode($eProduct->getName(withPrincipal: TRUE)).'</b></div>';
 
 			$h .= '<div data-wrapper="number['.$eProduct['id'].']">';
-				$number = $form->number('ingredients['.$eProduct['id'].']', NULL, ['step' => 'any', 'min' => 0]);
+				$number = $form->number('ingredients['.$eProduct['id'].']', NULL, ['step' => 'any', 'min' => 0, 'class' => 'form-number-fill']);
 				$h .= ($unit === '') ? $number : $form->inputGroup($number.$form->unit($unit));
 			$h .= '</div>';
 
@@ -1132,7 +1224,7 @@ class ContractProductUi {
 
 		return $cProduct->makeArray(fn(\product\Product $eProduct) => \product\ProductUi::getAutocomplete($eProduct, withPrincipal: TRUE) + [
 			'offered' => $eProduct['offered'],
-			'unit' => \product\UnitUi::getSingular($eProduct['unit'])
+			'unit' => self::decodeUnit(\product\UnitUi::getSingular($eProduct['unit']))
 		]);
 
 	}
@@ -1194,8 +1286,10 @@ class ContractProductUi {
 				$d->autocompleteResults = fn(\product\Product $e) => \product\ProductUi::getAutocomplete($e, withPrincipal: TRUE);
 				break;
 
+			// Le champ resté vide dit déjà la valeur que le contrat affichera (`getLine()`).
 			case 'number' :
 				$d->append = s("par distribution");
+				$d->placeholder = s("Au choix de l'adhérent");
 				break;
 
 			case 'orderMin' :

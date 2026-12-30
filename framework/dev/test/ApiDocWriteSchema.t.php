@@ -54,8 +54,8 @@ class ApiDocWriteSchemaProbe extends ApiDocLib {
 
 	}
 
-	public static function schemas(string $class, array $fields, array $schema, ?array $writable, array $label, ?string $union = NULL, array $fieldsDoc = [], array $gestures = ['create', 'update']): array {
-		return self::buildResourceSchemas($class, $fields, $schema, ['properties' => $writable, 'union' => $union, 'gestures' => $gestures], $label, $fieldsDoc);
+	public static function schemas(string $class, array $fields, array $schema, ?array $writable, array $label, ?string $union = NULL, array $fieldsDoc = [], array $gestures = ['create', 'update'], array $optional = []): array {
+		return self::buildResourceSchemas($class, $fields, $schema, ['properties' => $writable, 'union' => $union, 'gestures' => $gestures, 'optional' => $optional], $label, $fieldsDoc);
 	}
 
 	public static function unionKind(\dev\ModuleLib $libModule, string $class, ?array $writable, string $method = 'getPropertiesCreate'): ?string {
@@ -386,6 +386,64 @@ class ApiDocWriteSchemaTest extends \Test {
 
 	}
 
+	/** Un champ que la modification peut taire y reste publié, sans être obligatoire, et sa description le dit. */
+	public function testOptionalFieldIsPublishedWithoutBeingRequired(): void {
+
+		$schemas = fn(array $gestures, array $optional): array => ApiDocWriteSchemaProbe::schemas(
+			'thirdParty\ThirdParty',
+			['name'],
+			self::SCHEMA,
+			['name', 'lines'],
+			self::LABEL,
+			fieldsDoc: ['lines' => ['type' => 'array', 'writeOnly' => TRUE, 'description' => 'Les lignes.']],
+			gestures: $gestures,
+			optional: $optional,
+		)[1];
+
+		$createSchema = $schemas(['create'], []);
+		$updateSchema = $schemas(['update'], ['lines']);
+
+		$this->assertEquals([['name', 'lines'], 'Les lignes.'], [$createSchema['required'], $createSchema['properties']['lines']['description']], 'obligatoire à la création');
+		$this->assertEquals([['name'], 'Les lignes. Vous pouvez omettre ce champ à la modification, il n\'est alors pas écrit.'], [$updateSchema['required'], $updateSchema['properties']['lines']['description']], 'facultatif à la modification');
+
+	}
+
+	/**
+	 * Sur les ressources du produit : ce que le socle laisse taire est ce que la référence ne publie plus comme
+	 * obligatoire. Les champs d'une intervention dépendent de l'élément envoyé, aucun n'y est obligatoire : sa description
+	 * seule le dit.
+	 */
+	public function testUnreadFieldsAreOptionalInTheUpdateOnly(): void {
+
+		$schemas = \dev\ApiDocLib::buildOpenApiSpec(\dev\ApiDocLib::getDocumentedModules(), $this->libModule)['components']['schemas'];
+		$isOptional = fn(string $schema, string $field): bool => str_ends_with($schemas[$schema]['properties'][$field]['description'] ?? '', 'il n\'est alors pas écrit.');
+
+		foreach([
+			'Crop' => ['sequence\Crop', ['actions'], ['actions']],
+			'Pattern' => ['journal\Pattern', ['thirdPartiesList', 'linesList'], ['thirdPartiesList', 'linesList']],
+			'Variety' => ['plant\Variety', ['unit'], []],
+		] as $name => [$module, $optional, $required]) {
+
+			$create = $schemas[$name.'Write'];
+			$update = $schemas[$name.'Update'] ?? [];
+
+			$this->assertEquals($optional, array_values(array_intersect(\ModuleApi::getPropertiesUnread($module, []), array_keys($update['properties'] ?? []))), $name.', ce que la modification laisse taire');
+			$this->assertEquals([], array_intersect($optional, $update['required'] ?? []), $name.', rien de cela n\'y est obligatoire');
+			$this->assertTrue(($update['required'] ?? []) !== [], $name.', les autres champs le restent');
+			$this->assertEquals($required, array_values(array_intersect($optional, $create['required'])), $name.', obligatoire à la création');
+
+			foreach($optional as $field) {
+				$this->assertEquals([TRUE, FALSE], [$isOptional($name.'Update', $field), $isOptional($name.'Write', $field)], $name.'.'.$field.', dit à la modification seulement');
+			}
+
+		}
+
+		foreach(['planned', 'done'] as $field) {
+			$this->assertEquals([TRUE, FALSE], [$isOptional('TaskUpdate', $field), $isOptional('TaskWrite', $field)], 'Task.'.$field);
+		}
+
+	}
+
 	/**
 	 * Un champ déclaré pour un seul geste ne sort que dans le corps de ce geste, et sa clé
 	 * 'gestures', étrangère à OpenAPI, ne sort pas. toolbox\MaintenanceDone lit `confirmed` à la
@@ -424,6 +482,59 @@ class ApiDocWriteSchemaTest extends \Test {
 		$this->assertEquals(['name'], array_keys($updateSchema['properties']), 'le corps de la modification ne le porte pas');
 		$this->assertEquals(['type' => 'integer', 'format' => 'int64', 'description' => 'Référence de la tâche.'], $readSchema['properties']['comment'], 'la lecture le garde, sans les clés du générateur');
 		$this->assertEquals(['type' => 'integer', 'format' => 'int64', 'description' => 'Référence de la tâche.'], $createSchema['properties']['comment'], 'la création aussi');
+
+	}
+
+	/**
+	 * `writeDoc` publie dans le corps d'un geste un champ que la liste établie ne porte pas, avec ce qui diffère de la
+	 * lecture. Il n'y est jamais obligatoire, et ni l'autre geste ni la lecture n'en gardent rien.
+	 */
+	public function testWriteDocPublishesTheFieldInItsGestureOnly(): void {
+
+		$fieldsDoc = [
+			'comment' => ['writeDoc' => ['gestures' => ['update'], 'description' => 'Note, à la modification seulement.']],
+			'paid' => ['writeDoc' => ['gestures' => ['update'], 'type' => 'boolean']],
+		];
+
+		$schemas = fn(array $gestures): array => ApiDocWriteSchemaProbe::schemas('thirdParty\ThirdParty', ['name', 'comment'], self::SCHEMA, ['name', 'comment'], self::LABEL, fieldsDoc: $fieldsDoc, gestures: $gestures);
+
+		[$readSchema, $createSchema] = $schemas(['create']);
+		[, $updateSchema] = $schemas(['update']);
+
+		$this->assertEquals(['name'], array_keys($createSchema['properties']), 'la création ne le porte pas, même si la liste établie le dit');
+		$this->assertEquals(['name'], $createSchema['required'], 'ni ne l\'exige');
+		$this->assertEquals(['name', 'comment', 'paid'], array_keys($updateSchema['properties']), 'la modification le porte');
+		$this->assertEquals(['name'], $updateSchema['required'], 'sans l\'exiger');
+		$this->assertEquals('Note, à la modification seulement.', $updateSchema['properties']['comment']['description'], 'sous sa description');
+		$this->assertEquals($readSchema['properties']['comment']['type'], $updateSchema['properties']['comment']['type'], 'et le type de la lecture');
+		$this->assertEquals(['type' => 'boolean'], $updateSchema['properties']['paid'], 'un champ que la lecture ne rend pas a son propre type');
+		$this->assertEquals(['name', 'comment'], array_keys($readSchema['properties']), 'la lecture garde ses champs');
+		$this->assertEquals('exemple', $readSchema['properties']['comment']['example'] ?? NULL, 'décrits par leur colonne');
+		$this->assertTrue(str_contains(json_encode([$readSchema, $createSchema, $updateSchema]), 'writeDoc') === FALSE, 'et la clé ne sort nulle part');
+
+	}
+
+	/** Sans geste, le champ sort de tous les corps : une sonde l'avait tiré d'une branche que la route n'atteint pas. */
+	public function testWriteDocWithoutGestureRemovesTheField(): void {
+
+		[, $writeSchema] = ApiDocWriteSchemaProbe::schemas('thirdParty\ThirdParty', ['name'], self::SCHEMA, ['name', 'source'], self::LABEL, fieldsDoc: ['source' => ['writeDoc' => ['gestures' => []]]]);
+
+		$this->assertEquals(['name'], array_keys($writeSchema['properties']), 'le champ ne se publie pas');
+		$this->assertEquals(['name'], $writeSchema['required'], 'ni ne s\'exige');
+
+	}
+
+	/** Un corps dont aucun champ ne s'établit publie ceux que `writeDoc` décrit, et reste ouvert aux autres. */
+	public function testWriteDocDescribesAFreeBody(): void {
+
+		$settings = ['type' => 'object', 'properties' => ['minutes' => ['type' => 'integer']]];
+
+		[, $writeSchema] = ApiDocWriteSchemaProbe::schemas('thirdParty\ThirdParty', ['name', 'comment'], self::SCHEMA, NULL, self::LABEL, fieldsDoc: ['comment' => ['writeDoc' => ['gestures' => ['create']] + $settings]]);
+
+		$this->assertEquals(['comment' => $settings], $writeSchema['properties'], 'un type en fait un schéma entier, sans rien de la lecture');
+		$this->assertTrue(($writeSchema['additionalProperties'] ?? FALSE) === TRUE, 'le corps reste ouvert');
+		$this->assertTrue(isset($writeSchema['required']) === FALSE, 'sans champ obligatoire');
+		$this->assertTrue(str_contains($writeSchema['description'], 'ne peuvent pas être listés') === FALSE, 'et sa description ne dit plus que rien ne se liste');
 
 	}
 

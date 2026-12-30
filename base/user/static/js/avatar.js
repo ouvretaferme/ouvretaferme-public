@@ -1330,30 +1330,31 @@ class UserAvatarEditor {
 	// Le cadriciel ne lance le `data-waiter` que sur un `data-ajax` ou un formulaire : ces gestes, qui postent par un écouteur,
 	// le lancent eux-mêmes. Une réponse qui recharge la page ne repeint le geste qu'une fois la page rechargée
 	// (`Ajax.Instruction.renderRedirect()`) : il reste inactif jusque-là, sans quoi l'interrupteur se rouvrirait un instant
-	// dans son ancien état. Seul un refus, qui ne recharge rien, le rend
+	// dans son ancien état. Seul un refus, qui ne recharge rien, le rend, celui du verrou compris pendant un autre geste
 	press(node, upload, replacesPhoto, url) {
 
 		const enable = startWaiter(node);
 
-		this.post(upload, replacesPhoto, values => {
+		new Promise(resolve => this.post(upload, replacesPhoto, resolve))
+			.then(values => {
 
-			const body = new FormData();
+				const body = new FormData();
 
-			for(const [name, value] of Object.entries(values)) {
-				body.append(name, value);
-			}
+				for(const [name, value] of Object.entries(values)) {
+					body.append(name, value);
+				}
 
-			new Ajax.Query(this.form)
-				.url(url)
-				.body(body)
-				.fetch()
-				.then(json => {
-					if(json.__redirect === undefined) {
-						enable();
-					}
-				}, () => enable());
+				return new Ajax.Query(this.form)
+					.url(url)
+					.body(body)
+					.fetch();
 
-		});
+			})
+			.then(json => {
+				if(json.__redirect === undefined) {
+					enable();
+				}
+			}, () => enable());
 
 	}
 

@@ -271,6 +271,14 @@ td.invoice-item-date {
 	white-space: normal;
 }
 
+/* Ce que les avoirs déduisent d'une finale (`PaymentTransactionUi::getCoveredDetail()`) nomme chaque avoir, et s'allonge
+   avec leur nombre : sur la seule ligne de td-min-content, la phrase élargirait la colonne jusqu'à sortir la table de
+   son bloc. La largeur minimale la garde sur deux lignes quand aucune marque de la liste n'élargit la colonne. */
+.invoice-list-payment .payment-covered-detail {
+	min-width: 30ch;
+	white-space: normal;
+}
+
 @media not all and (min-width: 768px) {
 	.invoice-list-top {
 		margin-top: var(--space-xxs);

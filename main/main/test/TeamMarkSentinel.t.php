@@ -107,7 +107,7 @@ class TeamMarkSentinelTest extends \dev\SentinelTest {
 	 * Les skills dont le kit publié emporte le `SKILL.md` sous `.claude/skills/`, avec les annexes `.md`
 	 * posées à côté de lui, et rien d'autre : un chemin vers ces fichiers s'ouvre. La liste du kit fait foi, celle-ci la suit.
 	 */
-	const KIT_SKILLS = ['architecte', 'codeur', 'contribuer', 'essayer', 'relecteur', 'revue-pr', 'ui'];
+	const KIT_SKILLS = ['architecte', 'bugfix', 'codeur', 'contribuer', 'equipe', 'essayer', 'maquetteur', 'redacteur', 'relecteur', 'revue-pr', 'security', 'test', 'ui'];
 
 	const LINK = '#\bclaude\.ai\b|\b(127\.0\.0\.1|localhost):8750\b#i';
 

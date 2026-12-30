@@ -13,15 +13,16 @@ class DeclarationPurchaseUi {
 			$purchaseCheck['rows'] === [] and
 			$purchaseCheck['similar'] === [] and
 			$purchaseCheck['twice'] === [] and
-			$purchaseCheck['charged'] === []
+			$purchaseCheck['charged'] === [] and
+			$purchaseCheck['doubtful'] === []
 		);
 
 	}
 
 	/**
 	 * L'onglet Factures d'achat n'est proposé que s'il a quelque chose à montrer : une facture que la période donne à
-	 * contrôler, un signal (une taxe qui risque de compter deux fois, déduite deux fois, ou restée dans la charge d'une
-	 * saisie), ou un fournisseur à la TVA sur les encaissements, dont la liste ne dépend pas de la période. La règle vit
+	 * contrôler, un signal (une taxe qui risque de compter deux fois, déduite deux fois, restée dans la charge d'une saisie
+	 * ou écartée faute de numéro de facture), ou un fournisseur à la TVA sur les encaissements, dont la liste ne dépend pas de la période. La règle vit
 	 * ici, à côté d'isEmpty() qui décide de la phrase de la liste vide, pour que la barre des onglets et le contenu de
 	 * l'onglet ne puissent pas se contredire.
 	 */
@@ -42,7 +43,7 @@ class DeclarationPurchaseUi {
 	public function getTab(\structure\Structure $eStructure, array $purchaseCheck, \Collection $cThirdParty, array $vatParameters, ?string $cerfaType, bool $isCashReceipts): string {
 
 		if(self::isEmpty($purchaseCheck)) {
-			$h = '<div class="util-empty">'.s("Aucune facture reçue du {from} au {to} n'est à contrôler. Cet onglet liste les factures dont la TVA est déduite avant leur règlement, celles dont la TVA attend leur règlement, et celles dont la TVA n'est plus déductible.", ['from' => \util\DateUi::numeric($vatParameters['from']), 'to' => \util\DateUi::numeric($vatParameters['to'])]).'</div>';
+			$h = '<div class="util-empty">'.s("Aucune facture reçue du {from} au {to} n'est à contrôler.", ['from' => \util\DateUi::numeric($vatParameters['from']), 'to' => \util\DateUi::numeric($vatParameters['to'])]).'</div>';
 		} else {
 			$h = $this->getCheck($eStructure, $purchaseCheck, $vatParameters, $cerfaType, $isCashReceipts);
 		}
@@ -70,8 +71,8 @@ class DeclarationPurchaseUi {
 
 		if($summary['deducted'] !== NULL) {
 			$sentences[] = p(
-				"Cette déclaration déduit {amount} de TVA d'une facture reçue qui n'a pas encore été réglée. Le détail est dans l'onglet {tab}.",
-				"Cette déclaration déduit {amount} de TVA de {count} factures reçues qui n'ont pas encore été réglées. Le détail de chaque facture est dans l'onglet {tab}.",
+				"Vous déduisez sur cette déclaration {amount} de TVA d'une facture reçue qui n'a pas encore été réglée. Le détail est dans l'onglet {tab}.",
+				"Vous déduisez sur cette déclaration {amount} de TVA de {count} factures reçues qui n'ont pas encore été réglées. Le détail de chaque facture est dans l'onglet {tab}.",
 				$summary['deducted']['count'],
 				['amount' => \util\TextUi::money($summary['deducted']['vat']), 'count' => $summary['deducted']['count'], 'tab' => $tab]
 			);
@@ -79,7 +80,7 @@ class DeclarationPurchaseUi {
 
 		if($summary['lost'] !== NULL) {
 			$sentences[] = p(
-				"La TVA de {count} facture, {amount} au total, ne peut plus être déduite. Le détail est dans l'onglet {tab}.",
+				"La TVA d'une facture, {amount}, ne peut plus être déduite. Le détail est dans l'onglet {tab}.",
 				"La TVA de {count} factures, {amount} au total, ne peut plus être déduite. Le détail est dans l'onglet {tab}.",
 				$summary['lost']['count'],
 				['amount' => \util\TextUi::money($summary['lost']['vat']), 'count' => $summary['lost']['count'], 'tab' => $tab]
@@ -95,7 +96,16 @@ class DeclarationPurchaseUi {
 			);
 		}
 
-		$class = ($summary['lost'] !== NULL or $summary['signals'] > 0) ? 'util-warning' : 'util-block-info';
+		if($summary['doubtful'] > 0) {
+			$sentences[] = p(
+				"De la TVA n'est pas déduite sur un paiement de plusieurs factures, faute de numéro de facture sur son écriture. Vérifiez-le dans l'onglet {tab} avant d'enregistrer la déclaration.",
+				"De la TVA n'est pas déduite sur {count} paiements de plusieurs factures, faute de numéro de facture sur leur écriture. Vérifiez-les dans l'onglet {tab} avant d'enregistrer la déclaration.",
+				$summary['doubtful'],
+				['count' => $summary['doubtful'], 'tab' => $tab]
+			);
+		}
+
+		$class = ($summary['lost'] !== NULL or $summary['signals'] > 0 or $summary['doubtful'] > 0) ? 'util-warning' : 'util-block-info';
 
 		return '<div class="'.$class.' vat-width-100"><p>'.implode(' ', $sentences).'</p></div>';
 
@@ -164,11 +174,16 @@ class DeclarationPurchaseUi {
 			return '';
 		}
 
-		$h = '<div class="util-block-info vat-width-100">';
-			$h .= '<p>'.s("La TVA d'un achat de biens est déduite sur la période de leur livraison, même si la facture n'est pas encore réglée. La TVA d'une prestation est déduite à son règlement, sauf si le fournisseur a opté pour les débits.").'</p>';
-			$h .= '<p>'.$this->getRuleWorks().'</p>';
-			$h .= '<p>'.$this->getRuleSupplier().'</p>';
-		$h .= '</div>';
+		$h = '';
+
+		// Un exercice à l'engagement n'a que des paiements à préciser : la règle de la trésorerie n'est pas la sienne
+		if(array_any(['rows', 'similar', 'twice', 'charged'], fn(string $key) => $purchaseCheck[$key] !== [])) {
+			$h .= '<div class="util-block-info vat-width-100">';
+				$h .= '<p>'.s("La TVA d'un achat de biens est déduite sur la période de leur livraison, même si la facture n'est pas encore réglée. La TVA d'une prestation est déduite à son règlement, sauf si le fournisseur a opté pour les débits.").'</p>';
+				$h .= '<p>'.$this->getRuleWorks($eStructure).'</p>';
+				$h .= '<p>'.$this->getRuleSupplier($eStructure).'</p>';
+			$h .= '</div>';
+		}
 
 		if($purchaseCheck['declared']) {
 			$h .= '<p class="util-annotation">'.\Asset::icon('lock-fill').' '.s("La déclaration a été déposée le {date}, ces déductions ne changent plus.", ['date' => \util\DateUi::numeric(mb_substr($purchaseCheck['declaredAt'], 0, 10))]).'</p>';
@@ -179,11 +194,15 @@ class DeclarationPurchaseUi {
 		}
 
 		foreach($purchaseCheck['twice'] as $twice) {
-			$h .= $this->getTwice($twice, $cerfaType, $isCashReceipts);
+			$h .= $this->getTwice($eStructure, $twice, $cerfaType, $isCashReceipts);
 		}
 
 		foreach($purchaseCheck['charged'] as $charged) {
-			$h .= $this->getCharged($charged);
+			$h .= $this->getCharged($eStructure, $charged);
+		}
+
+		foreach($purchaseCheck['doubtful'] as $doubtful) {
+			$h .= $this->getDoubtful($eStructure, $doubtful, $isCashReceipts);
 		}
 
 		if($purchaseCheck['rows'] !== []) {
@@ -195,16 +214,20 @@ class DeclarationPurchaseUi {
 	}
 
 	/** La phrase des travaux, que la règle ne reconnaît pas sur la facture. */
-	private function getRuleWorks(): string {
+	private function getRuleWorks(\structure\Structure $eStructure): string {
 
-		return s("La TVA de travaux sur un bâtiment est déduite au règlement de la facture, et celle d'un immeuble à construire à chaque règlement. Pour une facture de cette liste qui porte sur l'un ou l'autre, choisissez « Déduire au règlement » dans le menu de la roue, au bout de sa ligne. Ne changez rien pour une facture de travaux qui indique que le fournisseur a opté pour les débits.");
+		return $eStructure->canManageAccounting()
+			? s("La TVA de travaux sur un bâtiment est déduite au règlement de la facture, et celle d'un immeuble à construire à chaque règlement. Pour une facture de cette liste qui porte sur l'un ou l'autre, choisissez « Déduire au règlement ». Ne changez rien pour une facture de travaux qui indique que le fournisseur a opté pour les débits.")
+			: s("La TVA de travaux sur un bâtiment est déduite au règlement de la facture, et celle d'un immeuble à construire à chaque règlement.");
 
 	}
 
 	/** La phrase du fournisseur à la TVA sur les encaissements, que la règle ne reconnaît que par la marque du tiers (`DeclarationPurchaseLib::getRightByRule()`). */
-	private function getRuleSupplier(): string {
+	private function getRuleSupplier(\structure\Structure $eStructure): string {
 
-		return s("La TVA d'un achat de biens à un fournisseur soumis à la TVA sur les encaissements, comme un exploitant agricole ou un négociant en bestiaux, est déduite au règlement de la facture. Pour un tel fournisseur, choisissez « Toujours déduire au règlement pour ce fournisseur » dans le menu de la roue, au bout de la ligne d'une de ses factures. Ne changez rien si la facture indique que ce fournisseur a opté pour les débits.");
+		return $eStructure->canManageAccounting()
+			? s("La TVA d'un achat de biens à un fournisseur soumis à la TVA sur les encaissements, comme un exploitant agricole ou un négociant en bestiaux, est déduite au règlement de la facture. Pour un tel fournisseur, choisissez « Toujours déduire au règlement pour ce fournisseur » sur l'une de ses factures. Ne changez rien si la facture indique que ce fournisseur a opté pour les débits.")
+			: s("La TVA d'un achat de biens à un fournisseur soumis à la TVA sur les encaissements, comme un exploitant agricole ou un négociant en bestiaux, est déduite au règlement de la facture.");
 
 	}
 
@@ -240,7 +263,7 @@ class DeclarationPurchaseUi {
 
 					$lead = match($group) {
 						'0059' => s("Cette déclaration rattrape {amount} de TVA qui n'a pas été déduite sur une période déjà déposée.", ['amount' => \util\TextUi::money($vat)]),
-						'lost' => s("La TVA de {count} factures, {amount} au total, ne peut plus être déduite, le délai de déduction a pris fin le {date}.", ['count' => count($rows), 'amount' => \util\TextUi::money($vat), 'date' => \util\DateUi::numeric($purchaseCheck['lostDeadline'])]),
+						'lost' => p("Le délai pour déduire la TVA de cette facture, {amount}, a pris fin le {date}.", "Le délai pour déduire la TVA de ces {count} factures, {amount} au total, a pris fin le {date}.", count($rows), ['count' => count($rows), 'amount' => \util\TextUi::money($vat), 'date' => \util\DateUi::numeric($purchaseCheck['lostDeadline'])]),
 						default => NULL,
 					};
 
@@ -287,8 +310,8 @@ class DeclarationPurchaseUi {
 			'0702' => $isCa3 ? s("Ligne 20 · Autres biens et services") : s("Ligne 18 · Autres biens et services"),
 			'0059' => $isCa3 ? s("Ligne 21 · Autre TVA à déduire") : s("Ligne 20 · Omissions ou compléments de déductions"),
 			'payment' => s("Reportées au règlement"),
-			'drafted' => s("Comptées par une autre déclaration"),
-			'lost' => s("Ne sont plus déductibles"),
+			'drafted' => s("Comptées dans une autre déclaration"),
+			'lost' => s("Délai de déduction passé"),
 		};
 
 	}
@@ -311,7 +334,7 @@ class DeclarationPurchaseUi {
 					$h .= '<div class="util-annotation">'.s("Non déduite sur la période du {from} au {to}", ['from' => \util\DateUi::numeric($row['eDeclarationOmitted']['from']), 'to' => \util\DateUi::numeric($row['eDeclarationOmitted']['to'])]).'</div>';
 				}
 				if($row['group'] === 'drafted') {
-					$h .= '<div class="util-annotation">'.$this->getDrafted($row, $vatParameters).'</div>';
+					$h .= '<div class="util-annotation">'.$this->getDrafted($eStructure, $row, $vatParameters).'</div>';
 				}
 				if(($row['creditNoteLimit'] ?? NULL) !== NULL) {
 					$h .= '<div class="util-annotation">'.$this->getCreditNoteLimit($row).'</div>';
@@ -339,20 +362,24 @@ class DeclarationPurchaseUi {
 	 * La déclaration qui compte la facture : un brouillon d'une période précédente, à marquer déposé s'il l'est ; un
 	 * brouillon d'une période suivante, enregistré le premier ; une déclaration suivante déposée, qui l'a rattrapée.
 	 */
-	private function getDrafted(array $row, array $vatParameters): string {
+	private function getDrafted(\structure\Structure $eStructure, array $row, array $vatParameters): string {
 
 		$eDeclaration = $row['eDeclarationDrafted'];
 		$period = ['from' => \util\DateUi::numeric($eDeclaration['from']), 'to' => \util\DateUi::numeric($eDeclaration['to'])];
 
 		if($row['reason'] === DeclarationPurchaseLib::COUNTED_BY_DEPOSIT) {
-			return s("La TVA de cette facture a déjà été déduite par la déclaration du {from} au {to}.", $period);
+			return s("La TVA de cette facture a déjà été déduite sur la déclaration du {from} au {to}.", $period);
 		}
 
 		if($eDeclaration['from'] < $vatParameters['from']) {
-			return s("La TVA de cette facture est comptée par la déclaration du {from} au {to}, qui n'est pas marquée comme déposée. Si vous l'avez déposée, indiquez-le sur cette déclaration par « J'ai déclaré sur le site des impôts ». Pour déduire cette TVA ici, réinitialisez cette autre déclaration, puis enregistrez celle que vous consultez.", $period);
+			return $eStructure->canManageAccounting()
+				? s("La TVA de cette facture est comptée dans la déclaration du {from} au {to}, qui n'est pas marquée comme déposée. Si vous l'avez déposée, indiquez-le par « J'ai déclaré sur le site des impôts » sur la déclaration du {from} au {to}. Sinon, réinitialisez-la pour déduire cette TVA ici, puis enregistrez celle que vous consultez.", $period)
+				: s("La TVA de cette facture est comptée dans la déclaration du {from} au {to}, qui n'est pas marquée comme déposée.", $period);
 		}
 
-		return s("La TVA de cette facture est déjà comptée par la déclaration du {from} au {to}. Pour la déduire ici, réinitialisez cette autre déclaration, puis enregistrez celle que vous consultez.", $period);
+		return $eStructure->canManageAccounting()
+			? s("La TVA de cette facture est déjà comptée dans la déclaration du {from} au {to}. Pour la déduire ici, réinitialisez cette autre déclaration, puis enregistrez celle que vous consultez.", $period)
+			: s("La TVA de cette facture est déjà comptée dans la déclaration du {from} au {to}.", $period);
 
 	}
 
@@ -371,11 +398,11 @@ class DeclarationPurchaseUi {
 			'beyond' => \util\TextUi::money($beyond),
 		];
 
-		$h = s("Cet avoir porte {creditNote} de TVA. La déclaration en retire {withdrawn} de votre TVA déductible.", $values).' ';
+		$h = s("La TVA de cet avoir est de {creditNote}. Vous en retirez {withdrawn} de votre TVA déductible sur cette déclaration.", $values).' ';
 
 		$h .= ($limit['withdrawn'] === 0.0)
-			? s("La facture {number} qu'il rectifie ne vous a fait déduire que {deducted} avant son règlement.", $values)
-			: s("La facture {number} qu'il rectifie vous a fait déduire {deducted} avant son règlement, et ses autres avoirs en ont déjà retiré {others}.", $values);
+			? s("Avant son règlement, vous n'aviez déduit que {deducted} de TVA sur la facture {number} qu'il rectifie.", $values)
+			: s("Avant son règlement, vous aviez déduit {deducted} de TVA sur la facture {number} qu'il rectifie, et vous en avez déjà retiré {others} pour ses autres avoirs.", $values);
 
 		$h .= ' '.s("Les {beyond} restants seront retirés quand le fournisseur vous remboursera cet avoir.", $values);
 
@@ -417,7 +444,7 @@ class DeclarationPurchaseUi {
 
 		if($supplierMarkable) {
 			$items .= '<div class="dropdown-divider"></div>';
-			$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/thirdParty/:doUpdateSupplierVatOnPayment', $eStructure).'" post-id="'.$eInvoicing['seller']['id'].'" post-has-supplier-vat-on-payment="1" class="dropdown-item" '.attr('data-confirm', s("La TVA des factures de biens de {supplier} sera déduite à leur règlement, sauf si une facture indique une autre date. Voulez-vous continuer ?", ['supplier' => $eInvoicing['seller']['name']])).'>'.s("Toujours déduire au règlement pour ce fournisseur").'</a>';
+			$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/thirdParty/:doUpdateSupplierVatOnPayment', $eStructure).'" post-id="'.$eInvoicing['seller']['id'].'" post-has-supplier-vat-on-payment="1" class="dropdown-item" '.attr('data-confirm', s("Toujours déduire au règlement la TVA des factures de biens du fournisseur {supplier}, sauf quand une facture indique une autre date ?", ['supplier' => $eInvoicing['seller']['name']])).'>'.s("Toujours déduire au règlement pour ce fournisseur").'</a>';
 		}
 
 		return \main\DesignUi::getGear($items, s("Facture {number}", ['number' => encode($eInvoicing['number'])]), 'btn-sm');
@@ -449,7 +476,7 @@ class DeclarationPurchaseUi {
 	}
 
 	/** Écran 5 : une taxe déduite avant le règlement, puis comptée de nouveau par la saisie du règlement. */
-	private function getTwice(array $twice, ?string $cerfaType, bool $isCashReceipts): string {
+	private function getTwice(\structure\Structure $eStructure, array $twice, ?string $cerfaType, bool $isCashReceipts): string {
 
 		$eInvoicing = $twice['eInvoicing'];
 		$amount = \util\TextUi::money($twice['amount']);
@@ -461,7 +488,7 @@ class DeclarationPurchaseUi {
 			'to2' => \util\DateUi::numeric($twice['eDeclarationCounting']['to']),
 		];
 
-		$comment = s("Facture {number} de {supplier}, TVA de {amount} déduite sur la déclaration du {from} au {to}, puis une seconde fois sur la déclaration du {from2} au {to2}, par la saisie de son règlement. Reversement de la seconde déduction, {amount}, soit {rate} de {ht} HT.", $periods + [
+		$comment = s("Facture {number}, fournisseur {supplier}, TVA de {amount} déduite sur la déclaration du {from} au {to}, puis une seconde fois sur la déclaration du {from2} au {to2}, par la saisie de son règlement. Reversement de la seconde déduction, {amount}, soit {rate} de {ht} HT.", $periods + [
 			'number' => $eInvoicing['number'],
 			'supplier' => $eInvoicing['seller']['name'],
 			'amount' => $amount,
@@ -477,18 +504,24 @@ class DeclarationPurchaseUi {
 				'date' => \util\DateUi::numeric($twice['paymentDate']),
 				'attached' => \util\DateUi::numeric($twice['attached']),
 			]).'</p>';
-			$h .= '<p>'.($isCashReceipts
-				? s("Si la TVA déductible de la déclaration du {from2} au {to2} comprend ce montant, la TVA de la facture a été déduite deux fois. Reversez ce montant sur la déclaration en cours, à la ligne ci-dessous.", $periods)
-				: s("Si la TVA déductible de la déclaration du {from2} au {to2} comprend ce montant, la TVA de la facture a été déduite deux fois. Reversez ce montant sur la déclaration en cours, à la ligne ci-dessous, puis enregistrez l'écriture suivante.", $periods)).'</p>';
+			if($eStructure->canManageAccounting() === FALSE) {
+				$h .= '<p>'.s("Si la TVA déductible de la déclaration du {from2} au {to2} comprend ce montant, la TVA de la facture a été déduite deux fois.", $periods).'</p>';
+			} else {
 
-			$h .= '<table class="tr-even vat-width-100 util-table-stack util-list-cards">';
-				$h .= '<thead><tr><th>'.s("Ligne de la déclaration").'</th><th class="text-end">'.s("Montant (€)").'</th><th>'.s("Commentaire à recopier").'</th></tr></thead>';
-				$h .= '<tbody><tr>';
-					$h .= '<td class="util-list-subject">'.(($cerfaType === NULL or $cerfaType === Declaration::CA3) ? s("Ligne 15 · TVA antérieurement déduite à reverser") : s("TVA antérieurement déduite à reverser")).'</td>';
-					$h .= '<td class="text-end" data-label="'.s("Montant (€)").'">'.\util\TextUi::number($twice['amount'], 2).'</td>';
-					$h .= '<td data-label="'.s("Commentaire à recopier").'">'.encode($comment).'</td>';
-				$h .= '</tr></tbody>';
-			$h .= '</table>';
+				$h .= '<p>'.($isCashReceipts
+					? s("Si la TVA déductible de la déclaration du {from2} au {to2} comprend ce montant, la TVA de la facture a été déduite deux fois. Reversez ce montant sur la déclaration en cours, ligne « TVA antérieurement déduite à reverser ».", $periods)
+					: s("Si la TVA déductible de la déclaration du {from2} au {to2} comprend ce montant, la TVA de la facture a été déduite deux fois. Reversez ce montant sur la déclaration en cours, ligne « TVA antérieurement déduite à reverser », puis enregistrez l'écriture proposée.", $periods)).'</p>';
+
+				$h .= '<table class="tr-even vat-width-100 util-table-stack util-list-cards">';
+					$h .= '<thead><tr><th>'.s("Ligne de la déclaration").'</th><th class="text-end">'.s("Montant (€)").'</th><th>'.s("Commentaire à recopier").'</th></tr></thead>';
+					$h .= '<tbody><tr>';
+						$h .= '<td class="util-list-subject">'.(($cerfaType === NULL or $cerfaType === Declaration::CA3) ? s("Ligne 15 · TVA antérieurement déduite à reverser") : s("TVA antérieurement déduite à reverser")).'</td>';
+						$h .= '<td class="text-end" data-label="'.s("Montant (€)").'">'.\util\TextUi::number($twice['amount'], 2).'</td>';
+						$h .= '<td data-label="'.s("Commentaire à recopier").'">'.encode($comment).'</td>';
+					$h .= '</tr></tbody>';
+				$h .= '</table>';
+
+			}
 
 			if($isCashReceipts === FALSE) {
 
@@ -510,7 +543,7 @@ class DeclarationPurchaseUi {
 	}
 
 	/** Écran 6 : la taxe déjà déduite que la saisie du règlement a mise en charge. */
-	private function getCharged(array $charged): string {
+	private function getCharged(\structure\Structure $eStructure, array $charged): string {
 
 		$eInvoicing = $charged['eInvoicing'];
 		$eOperationCharge = $charged['eOperationCharge'];
@@ -521,18 +554,61 @@ class DeclarationPurchaseUi {
 
 		$h = '<div class="util-block-todo vat-width-100">';
 			$h .= '<h4>'.s("TVA comptée en charge sur une facture déjà déduite").'</h4>';
-			$h .= '<p>'.s("La saisie du {date}, rattachée à la facture {number}, met en charge {amount} de TVA déjà déduite sur la période du {from} au {to}, à retirer de la charge par l'écriture suivante.", [
+			$values = [
 				'date' => \util\DateUi::numeric($charged['paymentDate']),
 				'number' => encode($eInvoicing['number']),
 				'amount' => \util\TextUi::money($charged['amount']),
 				'from' => \util\DateUi::numeric($charged['eDeclarationDeducting']['from']),
 				'to' => \util\DateUi::numeric($charged['eDeclarationDeducting']['to']),
-			]).'</p>';
+			];
+			$h .= '<p>'.($eStructure->canManageAccounting()
+				? s("Dans la saisie du {date}, rattachée à la facture {number}, la TVA de {amount}, déjà déduite sur la période du {from} au {to}, est comptée en charge. Enregistrez l'écriture proposée pour l'en retirer.", $values)
+				: s("Dans la saisie du {date}, rattachée à la facture {number}, la TVA de {amount}, déjà déduite sur la période du {from} au {to}, est comptée en charge.", $values)).'</p>';
 
 			$h .= $this->getEntry($charged['entryDate'], $label, $charged['amount'], [
 				[\account\AccountSetting::VAT_BUY_UNPAID_DEDUCTED_CLASS, VatUi::getTranslations(\account\AccountSetting::VAT_BUY_UNPAID_DEDUCTED_CLASS), TRUE],
-				[trim($eOperationCharge['accountLabel'], '0'), $eOperationCharge['account']['description'], FALSE],
+				[trim($eOperationCharge['accountLabel'], '0'), $charged['eAccountCharge']['description'] ?? '', FALSE],
 			]);
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** La taxe écartée parce que l'écriture d'un paiement ne dit pas à quelle facture correspond chaque ligne. */
+	private function getDoubtful(\structure\Structure $eStructure, array $doubtful, bool $isCashReceipts): string {
+
+		$eOperation = $doubtful['eOperation'];
+		$numbers = $doubtful['numbers'];
+		$last = array_pop($numbers);
+
+		$numbersDeducted = $doubtful['numbersDeducted'];
+		$lastDeducted = array_pop($numbersDeducted);
+
+		$h = '<div class="util-block-todo vat-width-100">';
+			$h .= '<h4>'.s("TVA non déduite faute de numéro de facture").'</h4>';
+			$h .= '<p>'.p(
+				"Les factures {others} et {last} ont été réglées par un même paiement le {date}. La TVA de la facture {deducted} est déjà déduite, et l'écriture n'indique pas à quelle facture correspond chaque ligne. {amount} de TVA ne sont donc pas déduits.",
+				"Les factures {others} et {last} ont été réglées par un même paiement le {date}. La TVA des factures {deducted} est déjà déduite, et l'écriture n'indique pas à quelle facture correspond chaque ligne. {amount} de TVA ne sont donc pas déduits.",
+				count($doubtful['numbersDeducted']),
+				[
+					'date' => \util\DateUi::numeric($doubtful['paymentDate']),
+					'others' => encode(implode(', ', $numbers)),
+					'last' => encode($last),
+					'deducted' => ($numbersDeducted === []) ? encode($lastDeducted) : s("{others} et {last}", ['others' => encode(implode(', ', $numbersDeducted)), 'last' => encode($lastDeducted)]),
+					'amount' => \util\TextUi::money($doubtful['amount']),
+				]
+			).'</p>';
+
+			if($eOperation->assertUpdateFromRead()) {
+				$h .= '<p>'.($isCashReceipts
+					? s("Indiquez le numéro de la facture sur chaque ligne de l'écriture. Sur une ligne de TVA, indiquez celui de la facture à laquelle correspond cette TVA.")
+					: s("Indiquez le numéro de la facture dans la pièce comptable de chaque ligne de l'écriture. Sur une ligne de TVA, indiquez celui de la facture à laquelle correspond cette TVA.")).'</p>';
+				$h .= '<div><a href="'.\structure\StructureUi::urlConnected('/journal/operation:update', $eStructure).'&id='.$eOperation['id'].'" class="btn btn-todo">'.s("Modifier l'écriture").'</a></div>';
+			} else if($eOperation->canWrite()) {
+				$h .= '<p>'.s("Cette écriture ne peut pas être modifiée.").'</p>';
+			}
 
 		$h .= '</div>';
 

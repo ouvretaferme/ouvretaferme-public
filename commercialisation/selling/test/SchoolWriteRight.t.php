@@ -115,6 +115,60 @@ class SchoolWriteRightTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** La liste des stocks se lit sans un lien vers les pages qui refusent le non-membre : au téléphone, tout le rang y mènerait. */
+	public function testStockList(): void {
+
+		$eProduct = $this->createProduct('Produit suivi '.uniqid());
+		$eProductUnlimited = $this->createProduct('Produit illimité '.uniqid());
+
+		\product\StockLib::enable($eProduct);
+		\product\StockLib::set($eProduct, 12.0);
+		\product\StockLib::enable($eProductUnlimited);
+
+		$eStockBookmark = new \product\StockBookmark([
+			'structure' => $this->eStructure,
+			'product' => $eProduct,
+			'plant' => $this->getPlant(),
+			'variety' => new \plant\Variety(),
+			'unit' => \product\StockBookmark::KG,
+			'createdBy' => $this->eUserInitial,
+		]);
+
+		// Par le modèle : `StockLib::remember()` partirait d'une tâche de récolte, dont la liste ne montre que le nombre
+		\product\StockBookmark::model()->insert($eStockBookmark);
+
+		$this->openSchool();
+
+		$read = function(\user\User $eUser): array {
+
+			$thrown = $this->replayPage('selling/index', '/ferme/{id}/stocks', 'GET', $eUser, ['id' => (string)$this->eStructure['id']]);
+
+			if($thrown instanceof \ViewAction === FALSE) {
+				throw new \Exception('La liste des stocks ne s\'ouvre pas : '.$this->describeThrown($thrown));
+			}
+
+			$document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><body>'.$this->renderReplayed($thrown, 'selling/index', '/ferme/{id}/stocks'), LIBXML_NOERROR);
+
+			return [
+				iterator_to_array($document->querySelectorAll('.stock-item-table tbody :is([href*="/product/stock:"], [data-ajax*="/product/stock:"])')),
+				trim(preg_replace('/\s+/u', ' ', $document->querySelector('.stock-item-table')->textContent)),
+				array_map(fn($value) => $value->textContent.' '.$value->getAttribute('data-unit'), iterator_to_array($document->querySelectorAll('.stock-item-table tbody [data-unit]'))),
+			];
+
+		};
+
+		[$gestures, $text, $stocks] = $read($this->connect($this->getUserByEmail(self::EMAIL_OUTSIDE)));
+
+		$this->assertEquals([], array_map(fn($gesture) => $gesture->getAttribute('href') ?? $gesture->getAttribute('data-ajax'), $gestures), 'le non-membre n\'a aucun geste');
+		$this->assertEquals([1, 1], [preg_match('/'.preg_quote($eProduct['name']).'\s*12\s*kg/u', $text), preg_match('/'.preg_quote($eProductUnlimited['name']).'\s*Illimité/u', $text)], 'il lit les deux stocks : '.$text);
+		$this->assertEquals([], array_diff(['12 kg', 'Illimité kg'], $stocks), 'au téléphone, l\'unité suit chaque stock');
+
+		[$gestures] = $read($this->connectSeller());
+
+		$this->assertTrue(count($gestures) > 0, 'le membre qui vend garde les siens');
+
+	}
+
 	/**
 	 * Le lien porte un identifiant chez Stripe quand l'installation déclare Stripe. La copie publiée ne déclare aucun
 	 * prestataire (elle retire `connector/`), et un lien ouvert chez un prestataire absent ne se désactive pas

@@ -24,10 +24,9 @@ Recoupement : une ombelle principale de 12 cm sur une emprise de 30 cm en couvre
 - **Coriandre** (`coriandre.n.js`) : touffe basse de feuilles rondes, petites ombelles blanches. L'aneth n'a aucune feuille pleine.
 
 ## Couleurs (quatre au plus)
-- Clair : `#e2cf3a`, les ombellules, jaune soufre légèrement verdi. Le plus fort contraste du plant, sur le trait qui le fait reconnaître.
-- Moyen clair : `#9bb86a`, les rayons des ombelles et les rameaux, vert jaune clair, pour que le parasol se lise d'en dessous.
-- Moyen : `#7aa08a`, les feuilles filiformes, vert bleuté (glauque).
-- Sombre : `#4f7a52`, la tige principale.
+- Clair : `#e3cf3a`, les ombellules, jaune soufre légèrement verdi. Le plus fort contraste du plant, sur le trait qui le fait reconnaître.
+- Moyen : `#6fa584`, les feuilles filiformes, vert bleuté (glauque).
+- Sombre : `#5d8f3a`, la tige, les rameaux et les rayons des ombelles.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
@@ -57,3 +56,11 @@ Reste faible : les éventails des feuilles se lisent encore comme des lames vert
 
 ## Jugement à l'aveugle (version r4)
 Lot 29, trois juges. Un juge la nomme aneth (sûr, seconde hypothèse fenouil monté). Les deux autres lisent « fenouil monté (ou aneth) », hésitants : les trois réponses nomment l'aneth, et la seule confusion restante est avec le fenouil en fleur, son plus proche voisin. La version précédente était lue colza. Défaut restant : l'absence de bulbe est le seul trait qui la sépare du fenouil.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : trois tiges en botte, des triangles jaunes épars et presque pas de feuillage.
+- Trait retenu : une seule tige, une ombelle principale plate et pleine, deux secondaires plus bas, des plumets vert bleuté alternes et espacés.
+- Couleurs : `#8fbf52` devient `#6fa584`, le vert bleuté que la fiche demande.
+- Triangles 240 avant, 223 après, maximum 300.
+- Ce qui reste faible : les ombellules sont des carrés vues de dessus ; les plumets se perdent au rang.
+- Source : cette fiche, aucune photo mesurée.

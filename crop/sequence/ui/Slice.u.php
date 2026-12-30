@@ -137,7 +137,7 @@ class SliceUi {
 
 					$h .= '</div>';
 
-					$h .= '<div>';
+					$h .= '<div class="slice-item-total">';
 
 						$value = $cSlice->sum('partPercent');
 
@@ -226,7 +226,7 @@ class SliceUi {
 
 						}
 					$h .= '</div>';
-					$h .= '<button type="button" data-action="slice-fair" data-id="#'.$id.'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('justify').'</button>';
+					$h .= '<button type="button" data-action="slice-fair" data-id="#'.$id.'" class="btn btn-only-icon btn-outline-primary slice-item-fair">'.\Asset::icon('justify').'</button>';
 				$h .= '</div>';
 
 			$h .= '</div>';
@@ -242,7 +242,7 @@ class SliceUi {
 
 	protected function getLimit(float $value, ?int $limit, string $suffix): string {
 
-		$h = '<span class="slice-item-sum">'.$value.'</span>';
+		$h = '<span class="slice-item-sum">'.str_replace('.', ',', round($value, 2)).'</span>';
 		$h .= '<span class="slice-item-by">';
 			$h .= '<span class="slice-item-max">'.$limit.'</span>';
 			$h .= '<span class="slice-item-unit">'.$suffix.'</span>';
@@ -254,6 +254,8 @@ class SliceUi {
 	}
 
 	protected function getColor(float $value, ?int $limit): string {
+
+		$value = round($value, 2);
 
 		if($limit === NULL) {
 			return '';
@@ -340,7 +342,7 @@ class SliceUi {
 				if($eCrop instanceof \series\Cultivation) {
 					
 					$h .= '<div class="slice-item-part '.($eCrop['varietiesUnit'] === \series\Cultivation::PERCENT ? '' : 'hide').'" data-unit="'.\series\Cultivation::PERCENT.'">';
-						$h .= $form->number($name.'[varietyPartPercent][]', $eSlice['partPercent'] ?? 0, ['min' => 0, 'onfocus' => 'this.select()', 'unit' => s("%")]);
+						$h .= $form->number($name.'[varietyPartPercent][]', $eSlice['partPercent'] ?? 0, ['min' => 0, 'step' => 'any', 'onfocus' => 'this.select()', 'unit' => s("%")]);
 					$h .= '</div>';
 
 					$h .= '<div class="slice-item-part '.($eCrop['varietiesUnit'] === \series\Cultivation::AREA ? '' : 'hide').'" data-unit="'.\series\Cultivation::AREA.'">';
@@ -375,7 +377,7 @@ class SliceUi {
 				} else {
 
 					$h .= '<div class="slice-item-part" data-unit="'.\series\Cultivation::PERCENT.'">';
-						$h .= $form->number($name.'[varietyPartPercent][]', $eSlice['partPercent'] ?? 0, ['min' => 0, 'onfocus' => 'this.select()', 'unit' => s("%")]);
+						$h .= $form->number($name.'[varietyPartPercent][]', $eSlice['partPercent'] ?? 0, ['min' => 0, 'step' => 'any', 'onfocus' => 'this.select()', 'unit' => s("%")]);
 					$h .= '</div>';
 
 				}

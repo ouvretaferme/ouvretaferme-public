@@ -5,7 +5,7 @@ namespace entry;
  * Chaque intention du registre porte-t-elle toutes les méthodes que le champ lui demande ?
  *
  * Le moteur et l'écran du champ n'appellent une intention que par son nom de classe, lu dans le registre
- * (`EntryLib::getIntentions()`, `EntryUi::getIntentions()`) : `$intention::write()`, `$ui::getLines()`. Ni PHP
+ * (`EntryLib::getIntentions()`, `EntryUi::getIntentions()`) : `$intention::write()`, `$ui::getResults()`. Ni PHP
  * ni l'éditeur ne relient cet appel à une classe, et une méthode qui manque à l'une d'elles ne lève qu'au
  * premier passage par cette intention, en production, loin du lot qui a ajouté l'appel. c9dae3038 (18/10) a
  * ainsi fait appeler `getLines()` à l'écran de chaque intention en ne l'écrivant que pour la vente.
@@ -30,7 +30,6 @@ class IntentionCallSentinelTest extends \Test {
 		'getWords' => "Entry.l.php, les mots du verbe",
 		'isExplicit' => "Entry.l.php, le verbe dit en tête de phrase",
 		'isSearched' => "Entry.l.php, les intentions où cherche le champ vide",
-		'getSearchedLines' => "Entry.l.php, ce que le champ vide cherche en plus des objets",
 		'isImplicit' => "Entry.l.php, l'objet lu sans verbe",
 		'widensObjects' => "Entry.l.php, les objets qu'un complément rend lisibles sans verbe",
 		'getImplicitPrecedence' => "Entry.l.php, le départage de deux intentions qui lisent sans verbe le même objet",
@@ -42,12 +41,9 @@ class IntentionCallSentinelTest extends \Test {
 		'isSearching' => "Entry.l.php, la frappe encore en recherche",
 		'getComplements' => "Entry.l.php, les compléments lus en plus",
 		'getDateRefusal' => "Entry.l.php, le jour que l'intention refuse",
-		'retainsDate' => "DateComplement.l.php, le jour d'une puce qui tient pendant qu'un autre se tape",
-		'readsRest' => "DateComplement.l.php, les mots que l'intention lit elle-même",
 		'resolve' => "Entry.l.php, ce qui reste à décider",
 		'readsUser' => "Entry.l.php, l'écriture qui pose le temps de la personne choisie en puce « Par »",
 		'getAgain' => "Entry.l.php, la suite que la liste propose après l'écriture d'un objet",
-		'keepsDate' => "entry.p.php, l'intention qui garde le jour en jeton après l'écriture",
 		'getKeptDate' => "entry.p.php, le jour qui reste en jeton après l'écriture",
 		'isOffered' => "Entry.l.php, l'écriture proposée",
 		'getMissing' => "Entry.l.php, le refus qui dit ce qui manque à un objet que la lecture écarte",
@@ -61,7 +57,6 @@ class IntentionCallSentinelTest extends \Test {
 		'getCancelFail' => "Entry.l.php, le refus d'une annulation",
 		'cancel' => "Entry.l.php, l'annulation",
 		'afterCancel' => "Entry.l.php, ce qui suit l'annulation validée",
-		'readAmbiguous' => "Entry.l.php, les mots qui nomment plusieurs objets sans en désigner un",
 		'getDashboardBlocks' => "Home.l.php, les pièces de l'accueil que l'écriture change",
 		'getShown' => "entry.p.php, les objets que la liste montre",
 		'getShownClose' => "Entry.l.php, les noms proches que la liste montre",
@@ -81,7 +76,6 @@ class IntentionCallSentinelTest extends \Test {
 		'getResults' => "Entry.u.php, la liste sous le champ",
 		'getRefusalResults' => "Entry.u.php, la liste sous un refus",
 		'getStateGroup' => "Entry.u.php, l'en-tête d'un refus qui dit un état",
-		'getSearchedLineResults' => "Entry.u.php, ce que le champ vide trouve en plus des objets",
 		'getRefusal' => "Entry.u.php, le texte d'un refus propre à l'intention",
 		'getKnownKind' => "Entry.u.php, ce que nomme le refus d'un mot inconnu",
 		'getAwaited' => "Entry.u.php, ce que la phrase attend encore",
@@ -89,10 +83,7 @@ class IntentionCallSentinelTest extends \Test {
 		'getPlaceholder' => "Entry.u.php, le texte du champ vide à chaque étape",
 		'getDays' => "Entry.u.php, les jours de la réponse",
 		'getObjectIcon' => "Entry.u.php, l'icône de l'objet en jeton",
-		'getLines' => "Entry.u.php, les lignes d'une intention qui en lit plusieurs",
-		'getReceipt' => "Entry.u.php, le ticket de ce que la phrase a validé",
-		'keepsReceipt' => "Entry.u.php, le ticket que le champ garde sous un refus",
-		'getPad' => "Entry.u.php, le pavé de la quantité au téléphone",
+		'getReceipt' => "Entry.u.php, le ticket de ce que la phrase écrira",
 		'getKeptDetail' => "Entry.u.php, le jour repris que le bouton garde à côté du ticket",
 		'getAttach' => "Entry.u.php, la ligne d'import en tête de la liste",
 		'hasAttach' => "Entry.u.php, l'étape qui la propose",
@@ -118,7 +109,7 @@ class IntentionCallSentinelTest extends \Test {
 
 	/**
 	 * Les appels relevés dans le code du package, par côté (`lib`, `ui`), et les variables que `VARIABLES` ne
-	 * déclare pas (`unknown`). Un appel indexé sur le registre (`EntryLib::getIntentions()[$key]::readsRest()`)
+	 * déclare pas (`unknown`). Un appel indexé sur le registre (`EntryLib::getIntentions()[$key]::getShown()`)
 	 * se relève par sa forme, écran dans `ui/` et `view/`, moteur ailleurs.
 	 */
 	private function getCalls(): array {

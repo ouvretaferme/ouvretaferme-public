@@ -34,23 +34,6 @@ class TeletransmissionTest extends \account\AccountingTest {
 
 	}
 
-	private static function getOperations(): array {
-
-		return array_fill_keys(TeletransmissionLib::OPERATIONS, fn() => NULL);
-
-	}
-
-	private function assertRefused(array $declarations, string $message): void {
-
-		try {
-			TeletransmissionLib::check($declarations);
-			$this->assertTrue(FALSE, $message);
-		} catch(\Exception) {
-			$this->assertTrue(TRUE, $message);
-		}
-
-	}
-
 	private function setTable(bool $hasTable): void {
 
 		new \ReflectionProperty(TeletransmissionLib::class, 'hasTableByStructure')->setValue(NULL, [$this->eStructure['id'] => $hasTable]);
@@ -72,30 +55,6 @@ class TeletransmissionTest extends \account\AccountingTest {
 			'hasForFinancialYear' => fn() => TeletransmissionLib::hasForFinancialYear($eFinancialYear, FALSE),
 			'hasTaxReturnPending' => fn() => TeletransmissionLib::hasTaxReturnPending($eFinancialYear, FALSE),
 		];
-
-	}
-
-	public function testCheck(): void {
-
-		$this->assertEquals([], TeletransmissionLib::check([]), 'aucune déclaration, aucun répondant');
-		$this->assertEquals(TeletransmissionLib::OPERATIONS, array_keys(TeletransmissionLib::check(['edi' => self::getOperations()])), 'une déclaration complète est rendue telle quelle');
-
-		$this->assertRefused(['edi' => self::getOperations(), 'other' => self::getOperations()], 'deux répondants sont refusés');
-		$this->assertRefused(['edi' => self::getOperations() + ['unknown' => fn() => NULL]], 'une opération inconnue est refusée');
-		$this->assertRefused(['edi' => ['isOpen' => 'intval'] + self::getOperations()], 'une opération qui n\'est pas une closure est refusée');
-
-		$operations = self::getOperations();
-		unset($operations['hasAny']);
-		$this->assertRefused(['edi' => $operations], 'une opération manquante est refusée');
-
-		$this->assertEquals([], TeletransmissionUi::check([]), 'aucun rendu sans répondant');
-
-		try {
-			TeletransmissionUi::check(['edi' => ['urlVatSend' => fn() => NULL]]);
-			$this->assertTrue(FALSE, 'un rendu incomplet est refusé');
-		} catch(\Exception) {
-			$this->assertTrue(TRUE, 'un rendu incomplet est refusé');
-		}
 
 	}
 
@@ -123,6 +82,7 @@ class TeletransmissionTest extends \account\AccountingTest {
 		$this->assertEquals(NULL, $eDeclaration['transmissionLimit'], 'aucune échéance');
 		$this->assertEquals(NULL, $eDeclaration['transmissionFailedType'], 'aucun échec');
 		$this->assertFalse($eDeclaration['isTransmissionPaidUnknown'], 'aucun reste à payer inconnu');
+		$this->assertFalse($eDeclaration['isTransmissionSupported'], 'aucun formulaire ne part');
 
 		$this->assertEquals('', new TeletransmissionUi()->getDeclarationFailed($eDeclaration), 'aucun message d\'échec');
 		$this->assertEquals(NULL, TeletransmissionUi::urlVatSend($this->eStructure, $eDeclaration), 'aucun lien vers la page d\'envoi');

@@ -217,11 +217,14 @@ class CompositionFormula extends CompositionFormulaElement {
 				return ($this->exists() === FALSE or CompositionFormulaLib::getByBase($this)->empty());
 
 			})
-			->addAfterCheck('cheaper', function(CompositionFormula $eCompositionFormulaBase): bool {
+			->addAfterCheck('cheaper', function(CompositionFormula $eCompositionFormulaBase, \PropertyList $l): bool {
 
 				if($eCompositionFormulaBase->empty()) {
 					return TRUE;
 				}
+
+				// Un prix refusé n'est pas posé : son refus suffit, il n'y a rien à comparer.
+				$l->skipIfInvalid('price');
 
 				$this->expects(['plan', 'price']);
 

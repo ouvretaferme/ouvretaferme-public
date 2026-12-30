@@ -96,7 +96,7 @@ class RefundTest extends \account\AccountingTest {
 
 			$fw = $this->buildAmount($this->getDeclarationWithExcess($cerfa, 100, 300), 400);
 			$this->assertEquals(TRUE, $fw->has('Declaration::refundAmount.tooLow'), $cerfa.' : un crédit de 100 € ne se rembourse pas avec l\'excédent');
-			$this->assertEquals('Maximum 300 €, l\'excédent de versement, le crédit ne se remboursant qu\'à partir de 150 € sauf en cas de cession, cessation, décès ou entrée dans un groupe TVA', $this->getMessage($fw), $cerfa.' : le message dit l\'excédent');
+			$this->assertEquals('Au plus 300 €, l\'excédent de versement. Hors cession, cessation, décès ou entrée dans un groupe TVA, les impôts ne remboursent le crédit qu\'à partir de 150 €.', $this->getMessage($fw), $cerfa.' : le message dit l\'excédent');
 
 			$fw = $this->buildAmount($this->getDeclarationWithExcess($cerfa, 100, 300), 300);
 			$this->assertEquals(TRUE, $fw->ok(), $cerfa.' : l\'excédent de 300 € se rembourse sans le crédit');
@@ -106,7 +106,7 @@ class RefundTest extends \account\AccountingTest {
 
 			$fw = $this->buildAmount($this->getDeclarationWithExcess($cerfa, 1000, 300), 350);
 			$this->assertEquals(TRUE, $fw->has('Declaration::refundAmount.tooLow'), $cerfa.' : 50 € de crédit au-delà de l\'excédent');
-			$this->assertEquals('Au plus 300 €, l\'excédent de versement, ou au moins 450 €, le crédit ne se remboursant qu\'à partir de 150 € sauf en cas de cession, cessation, décès ou entrée dans un groupe TVA', $this->getMessage($fw), $cerfa.' : le message dit les deux bornes');
+			$this->assertEquals('Au plus 300 €, l\'excédent de versement, ou au moins 450 €. Hors cession, cessation, décès ou entrée dans un groupe TVA, les impôts ne remboursent le crédit qu\'à partir de 150 €.', $this->getMessage($fw), $cerfa.' : le message dit les deux bornes');
 
 			$fw = $this->buildAmount($this->getDeclarationWithExcess($cerfa, 1000, 300), 350, 'refundRequested');
 			$this->assertEquals('Au plus 300 € ou au moins 450 €', $this->getMessage($fw), $cerfa.' : la case garde un message court');

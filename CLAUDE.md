@@ -36,9 +36,9 @@ Tu touches un fichier, lis d'abord ces sections de `.claude/rules/code.md` :
 
 ## Rédaction (doc, UI, contenu public)
 
-- Jamais "ferme"/"fermier" dans un texte rédigé : dire "structure"/"utilisateur" (cohérent avec le renommage produit `Farm` → `Structure`), y compris dans les tournures courantes. Exceptions, où l'on parle de ferme : tout le secteur production (planning, cultures, assolement, bibliothèque de cultures, temps de travail), la mercuriale de prix et la communauté (`community/`).
+- Jamais "ferme"/"fermier" dans un texte rédigé : dire "structure"/"utilisateur", y compris dans les tournures courantes. Exceptions où l'on parle de ferme : tout le secteur production (planning, cultures, assolement, bibliothèque de cultures, temps de travail), la mercuriale de prix, la communauté (`community/`) et les écrans des réseaux (lexiques `groupes` et `formation`).
 - Pas d'élision sur la marque : "de Ouvretaferme", jamais "d'Ouvretaferme", convention de marque assumée, pas une erreur à corriger.
 - jamais utiliser le — dans les textes
 - **Pas de tournure « sujet : ce qui lui arrive » dans un texte du produit**, ni dans une chaîne de `s()`/`p()`. Détail dans le skill `redacteur`, « La forme des phrases ».
-- **Des phrases actives dans un texte du produit**, ni passif ni pronominal à sens passif (skill `redacteur`, « La forme des phrases »).
+- **Pas de sujet inventé ni de pronominal à sens passif dans un texte du produit** (skill `redacteur`, « La forme des phrases »).
 - **Un texte écrit reste factuel** : ni adjectif qui vend, ni formule creuse, ni promesse, ni point d'exclamation, ni affirmation que le code ou une mesure ne prouve pas (skill `redacteur`, « Factuel et sobre »).

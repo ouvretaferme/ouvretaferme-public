@@ -177,7 +177,11 @@ class NurseryUi {
 
 		if($week === NULL) {
 
-			$body .= \main\DesignUi::getBlockEmpty(s("Aucune série n'est en pépinière en {value}", $year), buttons: '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure, season: $year).'" class="btn btn-primary">'.s("Saisir mon plan de culture").'</a>');
+			$buttons = new Series(['structure' => $eStructure])->canCreate() ?
+				'<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure, season: $year).'" class="btn btn-primary">'.s("Saisir le plan de culture").'</a>' :
+				'';
+
+			$body .= \main\DesignUi::getBlockEmpty(s("Aucune série n'est en pépinière en {value}", $year), buttons: $buttons);
 
 		} else if($nursery['cTool']->empty()) {
 
@@ -188,7 +192,11 @@ class NurseryUi {
 			}
 
 			$body .= $this->getChips($eStructure, $charts, $chosen, $trays);
-			$body .= \main\DesignUi::getEmpty(s("Pour voir le remplissage de la pépinière, indiquez les plateaux que vous utilisez sur chaque semis en pépinière."), attributes: ['class' => 'mb-0']);
+			$empty = new Task(['structure' => $eStructure])->canWrite() ?
+				s("Pour voir le remplissage de la pépinière, indiquez les plateaux que vous utilisez sur chaque semis en pépinière.") :
+				s("Aucun semis en pépinière n'a de plateau indiqué.");
+
+			$body .= \main\DesignUi::getEmpty($empty, attributes: ['class' => 'mb-0']);
 			$body .= $this->getParams($charts, $chosen);
 
 		} else {
@@ -377,7 +385,7 @@ class NurseryUi {
 		$h .= '<span class="util-annotation">'.p("{value} motte", "{value} mottes", $eTool['routineValue']['value']).' · '.s("{length} × {width} cm", ['length' => $eTool['routineValue']['length'], 'width' => $eTool['routineValue']['width']]).'</span>';
 
 		if($eTool['stock'] === NULL and $eTool['canWrite']) {
-			$h .= ' <a href="'.$this->urlTool($eTool).'" class="btn btn-sm btn-outline-primary">'.s("stock à renseigner").'</a>';
+			$h .= ' <a href="'.$this->urlTool($eTool).'" class="btn btn-sm btn-outline-primary">'.s("Renseigner le stock").'</a>';
 		} else if($eTool['canWrite']) {
 			$h .= ' <a href="'.$this->urlTool($eTool).'" class="btn btn-sm btn-only-icon btn-color-primary">'.\Asset::icon('gear-fill').'</a>';
 		} else {
@@ -643,8 +651,16 @@ class NurseryUi {
 			p("{value} plant", "{value} plants", $eCultivation['youngPlants']);
 		$annotation[] = s("semée en {week}", ['week' => $this->writeWeek($eCultivation['nurseryStart'], $year)]);
 
+		// Un semis suivant de la culture change son contenant (NurseryLib::getStages()) : une seule semaine, pour qu'au
+		// téléphone le rang ne gagne qu'une ligne, celle qui explique la plaque montrée, sinon celle où elle changera
+		if($eCultivation['nurseryRepotted'] !== NULL) {
+			$annotation[] = s("repiquée en {week}", ['week' => $this->writeWeek($eCultivation['nurseryRepotted'], $year)]);
+		} else if($eCultivation['nurseryRepotting'] !== NULL) {
+			$annotation[] = s("à repiquer en {week}", ['week' => $this->writeWeek($eCultivation['nurseryRepotting'], $year)]);
+		}
+
 		// La série en marque diluée, à la teinte de l'espèce, et non en lien : le rang entier mène déjà à elle
-		$annotation[] = '<span class="badge"'.($color === NULL ? '' : ' style="'.\util\ColorUi::getBadgeStyle($color).'"').'>'.encode($eSeries['name']).'</span>';
+		$annotation[] = '<span class="badge badge-long"'.($color === NULL ? '' : ' style="'.\util\ColorUi::getBadgeStyle($color).'"').'>'.encode($eSeries['name']).'</span>';
 
 		if($eCultivation['cToolTrayOther']->notEmpty()) {
 			$annotation[] = s("aussi prévue en {tools}", ['tools' => implode(', ', $eCultivation['cToolTrayOther']->makeArray(fn(\work\Tool $eTool) => encode($eTool['name'])))]);
@@ -699,14 +715,14 @@ class NurseryUi {
 	/**
 	 * « Choisir un plateau » d'un semis qui n'en porte pas : une liste des plateaux que le semis accepte, dont chacun
 	 * s'enregistre sur le semis et recharge la page. Sans le droit d'écrire l'intervention, ou sans plateau à proposer,
-	 * le bouton mène à la série.
+	 * le bouton mène à la série, sauf au téléphone, où le rang entier l'ouvre déjà.
 	 */
 	protected function getTrayChoice(Cultivation $eCultivation, \Collection $cToolChoice): string {
 
 		$eTask = $eCultivation['eTaskSeedling'];
 
 		if($eTask['canTray'] === FALSE or $cToolChoice->empty()) {
-			return '<a href="'.SeriesUi::url($eCultivation['series']).'" class="btn btn-sm btn-outline-muted">'.s("Choisir un plateau").'</a>';
+			return '<a href="'.SeriesUi::url($eCultivation['series']).'" class="btn btn-sm btn-outline-muted util-table-stack-table-only">'.s("Voir la série").'</a>';
 		}
 
 		$h = '<a data-dropdown="bottom-end" class="btn btn-sm btn-outline-muted dropdown-toggle">'.s("Choisir un plateau").'</a>';

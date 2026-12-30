@@ -11,7 +11,10 @@ namespace main;
  * que fait le secret d'une instance coupée, donc par le chemin réel de CurlLib comme des lanceurs de Chrome. Ce qui
  * sortirait arrive sur une écoute locale, qui note l'hôte demandé : les noms en `.localhost` mènent tous à la
  * machine, et jouent le site (`demo.localhost`), son voisin et le tiers. Ce qu'une écoute prouve a son témoin sans
- * verrou, sans quoi une écoute sourde passerait pour une porte fermée. L'UDP d'une connexion WebRTC arrive sur une
+ * verrou, ou pour Chrome sans filtre, sans quoi une écoute sourde passerait pour une porte fermée.
+ *
+ * Le Chrome des PDF et des images, lui, ne joint que le site sur toute instance, verrou posé ou non : ses deux cas
+ * le jouent des deux côtés. L'UDP d'une connexion WebRTC arrive sur une
  * seconde écoute, tenue par le test lui-même.
  *
  * Non joué ici : le démarrage sous l'environnement de la démo, où le secret pose le verrou, et la voie PHP-FPM.
@@ -119,7 +122,12 @@ class CutOffTest extends \Test {
 			$result["resolve"] = \util\CrawlLib::resolve("http://8.8.8.8/");
 		';
 
+		// Le témoin joint l'écoute de la machine, que la fermeture de dev/test refuserait dans le processus lancé
+		\util\CurlLib::setClosed(FALSE);
+
 		[$result, $output] = $this->runProcess($code, cutOff: FALSE);
+
+		\util\CurlLib::setClosed(TRUE);
 
 		$this->assertEquals('parti', $result['first'] ?? NULL, 'témoin : sans verrou, la requête part');
 		$this->assertEquals(2, count($this->readHits('/curl')), 'témoin : l\'écoute reçoit les deux requêtes');
@@ -141,6 +149,44 @@ class CutOffTest extends \Test {
 
 		$this->assertTrue(str_contains($log, $message), 'le refus s\'écrit au journal, avec l\'hôte');
 		$this->assertFalse(str_contains(implode("\n", $output), self::TOKEN), 'ni l\'exception ni le journal ne portent le jeton de l\'adresse');
+
+	}
+
+	/**
+	 * La fermeture que dev/test pose avant chaque méthode suit le processus qu'un test lance, sans verrou d'instance :
+	 * par exec(), et par startLime(), qui compose lui-même l'environnement de son programme.
+	 */
+	public function testALaunchedProcessKeepsTheNetworkClosed(): void {
+
+		$address = 'http://127.0.0.1:'.$this->port.'/closed';
+
+		$code = '
+			$result = [];
+			\util\CurlLib::setLocked(FALSE);
+			try {
+				new \util\CurlLib()->exec("'.$address.'", []);
+				$result["sent"] = "parti";
+			} catch(\Exception $e) {
+				$result["sent"] = $e->getMessage();
+			}
+		';
+
+		[$result] = $this->runProcess($code, cutOff: FALSE);
+
+		$message = 'HTTP requests are locked, 127.0.0.1 cannot be reached';
+		$codeLime = $code.' echo json_encode($result);';
+
+		$this->assertEquals($message, $result['sent'] ?? NULL, 'le processus lancé refuse la requête');
+		$this->assertEquals(json_encode(['sent' => $message]), trim($this->startLime($codeLime)->finish()['output']), 'celui de startLime() aussi');
+		$this->assertEquals([], $this->readHits('/closed'), 'l\'écoute n\'a rien reçu');
+
+		\util\CurlLib::setClosed(FALSE);
+
+		[$result] = $this->runProcess($code, cutOff: FALSE);
+
+		$this->assertEquals('parti', $result['sent'] ?? NULL, 'témoin : ouvert, le même processus la fait partir');
+		$this->assertEquals(json_encode(['sent' => 'parti']), trim($this->startLime($codeLime)->finish()['output']), 'témoin : celui de startLime() aussi');
+		$this->assertEquals(2, count($this->readHits('/closed')), 'témoin : l\'écoute entend les deux');
 
 	}
 
@@ -200,25 +246,31 @@ class CutOffTest extends \Test {
 		}
 
 		$destination = $this->directory.'/page.pdf';
+		$url = 'http://www.'.self::DOMAIN.':'.$this->port.'/page';
+
+		$witness = $this->runWitness(ChromeLib::PDF, ['url' => $url, 'destination' => $destination]);
+
+		$this->assertEquals(0, $witness['code'], 'témoin : pdf.js lancé sans domaine imprime la page, rendu : '.implode(' | ', array_slice($witness['lines'], 0, 5)));
+		$this->assertWitnessHits(['/redirected', '/socket', '/opened']);
 
 		$code = '
 			\Lime::setUrls([LIME_ENV => "http://www.'.self::DOMAIN.':'.$this->port.'"]);
 			\main\PdfLib::setCutOff(FALSE);
-			$result = ["code" => \main\PdfLib::execute(["url" => "http://www.'.self::DOMAIN.':'.$this->port.'/page", "destination" => "'.$destination.'"], $lines), "lines" => $lines];
+			$result = ["code" => \main\PdfLib::execute(["url" => "'.$url.'", "destination" => "'.$destination.'"], $lines), "lines" => $lines];
 		';
 
-		[$result] = $this->runProcess($code, cutOff: FALSE);
+		// Le lanceur borne Chrome au site hors de tout verrou : la page cite des adresses qu'une saisie a pu choisir
+		foreach([FALSE, TRUE] as $cutOff) {
 
-		$this->assertEquals(0, $result['code'] ?? NULL, 'témoin : sans verrou, pdf.js imprime la page');
-		$this->assertWitnessHits(['/redirected', '/socket', '/opened']);
+			$this->resetHits();
 
-		$this->resetHits();
+			// Aucun setCutOff(TRUE) : --cutOff=1 ne vient que du verrou, et setCutOff(FALSE) ne le retire pas
+			[$result] = $this->runProcess($code, cutOff: $cutOff);
 
-		// Aucun setCutOff(TRUE) : --cutOff=1 ne vient que du verrou, et setCutOff(FALSE) ne le retire pas
-		[$result] = $this->runProcess($code, cutOff: TRUE);
+			$this->assertEquals(0, $result['code'] ?? NULL, ($cutOff ? 'sous verrou' : 'sans verrou').', pdf.js imprime la page du site, rendu : '.implode(' | ', array_slice($result['lines'] ?? [], 0, 5)));
+			$this->assertOnlySiteHits($result['lines'] ?? []);
 
-		$this->assertEquals(0, $result['code'] ?? NULL, 'sous verrou, pdf.js imprime la page du site, rendu : '.implode(' | ', array_slice($result['lines'] ?? [], 0, 5)));
-		$this->assertOnlySiteHits($result['lines'] ?? []);
+		}
 
 	}
 
@@ -229,25 +281,30 @@ class CutOffTest extends \Test {
 		}
 
 		$destination = $this->directory.'/image.png';
+		$url = 'http://www.'.self::DOMAIN.':'.$this->port.'/image';
+
+		$witness = $this->runWitness(ChromeLib::IMAGE, ['url' => $url, 'destination' => $destination]);
+
+		$this->assertEquals(0, $witness['code'], 'témoin : image.js lancé sans domaine rend l\'image, rendu : '.implode(' | ', array_slice($witness['lines'], -3)));
+		$this->assertWitnessHits(['/redirected', '/socket']);
 
 		$code = '
 			\Lime::setUrls([LIME_ENV => "http://www.'.self::DOMAIN.':'.$this->port.'"]);
 			$execute = new \ReflectionMethod(\user\UserAvatarLib::class, "execute");
 			$lines = [];
-			$result = ["code" => $execute->invokeArgs(NULL, [["url" => "http://www.'.self::DOMAIN.':'.$this->port.'/image", "destination" => "'.$destination.'"], &$lines]), "lines" => $lines];
+			$result = ["code" => $execute->invokeArgs(NULL, [["url" => "'.$url.'", "destination" => "'.$destination.'"], &$lines]), "lines" => $lines];
 		';
 
-		[$result] = $this->runProcess($code, cutOff: FALSE);
+		foreach([FALSE, TRUE] as $cutOff) {
 
-		$this->assertEquals(0, $result['code'] ?? NULL, 'témoin : sans verrou, image.js rend l\'image, rendu : '.implode(' | ', array_slice($result['lines'] ?? [], -3)));
-		$this->assertWitnessHits(['/redirected', '/socket']);
+			$this->resetHits();
 
-		$this->resetHits();
+			[$result] = $this->runProcess($code, cutOff: $cutOff);
 
-		[$result] = $this->runProcess($code, cutOff: TRUE);
+			$this->assertEquals(0, $result['code'] ?? NULL, ($cutOff ? 'sous verrou' : 'sans verrou').', image.js rend l\'image de la page du site, rendu : '.implode(' | ', array_slice($result['lines'] ?? [], 0, 5)));
+			$this->assertOnlySiteHits($result['lines'] ?? []);
 
-		$this->assertEquals(0, $result['code'] ?? NULL, 'sous verrou, image.js rend l\'image de la page du site, rendu : '.implode(' | ', array_slice($result['lines'] ?? [], 0, 5)));
-		$this->assertOnlySiteHits($result['lines'] ?? []);
+		}
 
 	}
 
@@ -263,6 +320,9 @@ class CutOffTest extends \Test {
 			'un fichier de la machine' => ['file:///etc/hostname', 'cutOff: refused file://'],
 			'le tiers' => ['http://tiers.localhost:'.$this->port.'/direct)b\'c?token='.self::TOKEN, 'cutOff: refused http://tiers.localhost'],
 			'la machine par son adresse' => ['http://127.0.0.1:'.$this->port.'/direct', 'cutOff: refused http://127.0.0.1'],
+			// Le lanceur de la dev admet les médias de production (`PdfLib::execute()`), jamais sous verrou ; le refus
+			// tombe dans l'interception, avant que rien ne parte
+			'les médias de production' => ['https://media.ouvretaferme.org/direct', 'cutOff: refused https://media.ouvretaferme.org'],
 		] as $case => [$address, $refusal]) {
 
 			$code = '
@@ -298,7 +358,7 @@ class CutOffTest extends \Test {
 
 	public function testChromeLaunchersNeedADomain(): void {
 
-		// Sans domaine, le filtre n\'aurait rien à admettre : les lanceurs lèvent avant de lancer node
+		// Sans domaine, le filtre n\'aurait rien à admettre : les lanceurs lèvent avant de lancer node, verrou posé ou non
 		$code = '
 			new \ReflectionProperty(\Lime::class, "domain")->setValue(NULL, NULL);
 			$result = [];
@@ -316,10 +376,14 @@ class CutOffTest extends \Test {
 			}
 		';
 
-		[$result] = $this->runProcess($code, cutOff: TRUE);
+		foreach([FALSE, TRUE] as $cutOff) {
 
-		$this->assertEquals('The instance is cut off and its domain is unknown, pdf.js is not launched', $result['pdf'] ?? NULL);
-		$this->assertEquals('The instance is cut off and its domain is unknown, image.js is not launched', $result['image'] ?? NULL);
+			[$result] = $this->runProcess($code, cutOff: $cutOff);
+
+			$this->assertEquals('The domain of the instance is unknown, pdf.js is not launched', $result['pdf'] ?? NULL);
+			$this->assertEquals('The domain of the instance is unknown, image.js is not launched', $result['image'] ?? NULL);
+
+		}
 
 	}
 
@@ -376,26 +440,42 @@ class CutOffTest extends \Test {
 	}
 
 	/**
-	 * Sans verrou, la page joint tout ce qu'elle tente : l'écoute entend, et Chrome ne refuse rien de lui-même.
+	 * Lancé hors de tout lanceur, sans domaine, le script ouvre un Chrome sans filtre : c'est le témoin que l'écoute
+	 * entend ce qu'une page joindrait, sans quoi une écoute sourde passerait pour une porte fermée. `ChromeLib::run()`
+	 * passe ce qu'on lui donne, et seuls les lanceurs du produit l'appellent (`PdfEntrySentinel.t.php`), qui lèvent
+	 * sans domaine.
+	 *
+	 * @return array{code: int, lines: string[]}
+	 */
+	private function runWitness(string $script, array $arguments): array {
+
+		$code = ChromeLib::run($script, ['cutOff' => 0] + $arguments, $lines);
+
+		return ['code' => $code, 'lines' => $lines];
+
+	}
+
+	/**
+	 * Sans filtre, la page joint tout ce qu'elle tente : l'écoute entend, et Chrome ne refuse rien de lui-même.
 	 */
 	private function assertWitnessHits(array $paths): void {
 
 		$hosts = array_unique(array_column($this->readHits(), 0));
 
 		foreach(['tiers.localhost', 'voisin'.self::DOMAIN, '127.0.0.1'] as $host) {
-			$this->assertTrue(in_array($host, $hosts, TRUE), 'témoin : sans verrou, la page joint '.$host);
+			$this->assertTrue(in_array($host, $hosts, TRUE), 'témoin : sans filtre, la page joint '.$host);
 		}
 
 		foreach($paths as $path) {
-			$this->assertTrue($this->readHits($path) !== [], 'témoin : sans verrou, '.$path.' arrive à l\'écoute');
+			$this->assertTrue($this->readHits($path) !== [], 'témoin : sans filtre, '.$path.' arrive à l\'écoute');
 		}
 
-		$this->assertTrue($this->countDatagrams() > 0, 'témoin : sans verrou, l\'UDP d\'une connexion WebRTC arrive à l\'écoute');
+		$this->assertTrue($this->countDatagrams() > 0, 'témoin : sans filtre, l\'UDP d\'une connexion WebRTC arrive à l\'écoute');
 
 	}
 
 	/**
-	 * Sous verrou, seuls le site et son sous-domaine sont joints, et chaque refus de l'interception est nommé.
+	 * Par un lanceur, verrou posé ou non, seuls le site et son sous-domaine sont joints, et chaque refus de l'interception est nommé.
 	 * Un WebSocket et une fenêtre ouverte par la page ne passent pas par l'interception : le proxy les arrête sans
 	 * les nommer, et seule l'écoute le prouve.
 	 */

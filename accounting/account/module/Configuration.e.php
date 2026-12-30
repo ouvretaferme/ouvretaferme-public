@@ -200,9 +200,10 @@ class Configuration extends ConfigurationElement {
 			});
 
 		$l->property('reconciliationDifferenceAmountMax')
-			->replaceCheck(function(int $amount): bool {
+			// Un champ vidé arrive NULL, que le cast laisse passer sur cette colonne obligatoire
+			->replaceCheck(function(?int $amount): bool {
 
-				return ($amount >= 0 and $amount <= \bank\BankSetting::MAX_AMOUNT_DIFFERENCE_RECONCILIATION_AUTOMATIC);
+				return ($amount !== NULL and $amount >= 0 and $amount <= \bank\BankSetting::MAX_AMOUNT_DIFFERENCE_RECONCILIATION_AUTOMATIC);
 
 			})
 ;

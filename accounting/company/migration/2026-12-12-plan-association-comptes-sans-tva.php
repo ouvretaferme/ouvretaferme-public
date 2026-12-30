@@ -18,6 +18,10 @@ return new class extends \data\UpgradeLib {
 	 * la garde de `check()` le redit.
 	 */
 
+	// La médecine du travail paie un service interentreprises soumis à la TVA (BOI-TVA-CHAMP-10-10-60-50) : seul compte de
+	// personnel relié au 44566, par 2026-12-29-comptes-sans-tva. Sans cette exception, les deux scripts se défont l'un l'autre
+	const OCCUPATIONAL_HEALTH = '6475';
+
 	public function check(): bool {
 
 		if(\structure\StructureSetting::hasAccountingApp() === FALSE) {
@@ -61,6 +65,7 @@ return new class extends \data\UpgradeLib {
 				fn() => $this->whereClass('LIKE', '64%'),
 				fn() => $this->whereClass('LIKE', \account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS.'%'),
 			)
+			->whereClass('NOT LIKE', self::OCCUPATIONAL_HEALTH.'%')
 			->whereVatClass('!=', NULL)
 			->getCollection();
 

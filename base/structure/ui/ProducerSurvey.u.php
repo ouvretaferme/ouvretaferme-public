@@ -3,38 +3,11 @@ namespace structure;
 
 class ProducerSurveyUi {
 
-	// La fenêtre s'ouvre seule au premier passage sur l'accueil, puis le bandeau la repropose tant que le producteur n'a pas répondu
-	public static function getAnnouncement(ProducerSurvey $eProducerSurvey): string {
-
-		if(
-			$eProducerSurvey->empty() or
-			$eProducerSurvey['answeredAt'] !== NULL
-		) {
-			return '';
-		}
-
-		$url = '/structure/producerSurvey:update';
-
-		$h = '<div class="util-tile util-tile-brand">';
-
-			if($eProducerSurvey['isNew']) {
-				$h .= '<div onrender="new Ajax.Query().method(\'get\').url(\''.$url.'\').fetch()"></div>';
-			}
-
-			$h .= '<h2 class="util-tile-title"><span class="util-icon util-icon-sm util-icon-round util-icon-brand">'.\Asset::svg('main', 'svg/logo-otf.svg').'</span>'.s("Aidez-nous à mieux vous connaitre").'</h2>';
-			$h .= '<p>'.s("Quatre questions sur vos réseaux, votre comptabilité et les formations qui vous intéressent.").'</p>';
-			$h .= '<a href="'.$url.'" class="btn btn-outline-primary">'.s("Répondre (1 min)").'</a>';
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
 	public function update(ProducerSurvey $eProducerSurvey): \Panel {
 
 		$form = new \util\FormUi();
 
-		$h = '<p class="mb-2">'.s("Nous avons quatre questions à vous poser pour nous permettre de comprendre les actions de formation dont vous pourriez avoir besoin pour utiliser le logiciel et dans la conduite de votre ferme.").'</p>';
+		$h = '<p class="mb-2">'.s("Répondez à quatre questions pour aider l'équipe de {siteName} à connaitre les formations dont vous pourriez avoir besoin, pour le logiciel et pour la conduite de votre structure.").'</p>';
 
 		$h .= $form->openAjax('/structure/producerSurvey:doUpdate');
 
@@ -50,7 +23,7 @@ class ProducerSurveyUi {
 
 		return new \Panel(
 			id: 'panel-producer-survey-update',
-			title: s("Mieux vous connaitre"),
+			title: s("Vos besoins de formation"),
 			body: $h
 		);
 
@@ -61,7 +34,7 @@ class ProducerSurveyUi {
 		$d = ProducerSurvey::model()->describer($property, [
 			'network' => s("Êtes-vous membre du réseau bio GAB - GRAB/FRAB - FNAB ?"),
 			'accounting' => s("Comment tenez-vous votre comptabilité ?"),
-			'training' => s("Seriez-vous intéressé par des formations en visio proposées sur {siteName} ?"),
+			'training' => s("Des formations en visio proposées sur {siteName} vous intéresseraient-elles ?"),
 			'funding' => s("Comment financeriez-vous ces formations ?"),
 		]);
 
@@ -91,12 +64,12 @@ class ProducerSurveyUi {
 					ProducerSurvey::PROCESSING => s("Transformation et qualité"),
 					ProducerSurvey::SALES => s("Vente et commercialisation"),
 					ProducerSurvey::ACCOUNTING => s("Comptabilité et gestion"),
-					ProducerSurvey::STRATEGY => s("Stratégie de la ferme"),
+					ProducerSurvey::STRATEGY => s("Stratégie d'entreprise"),
 					ProducerSurvey::INSTALLATION => s("Installation et transmission"),
 					ProducerSurvey::SOFTWARE => s("Logiciel {siteName}"),
 				];
 				$d->field = fn(\util\FormUi $form, ProducerSurvey $e) => $form->checkboxes('training[]', $d->values, $e['training'], ['all' => FALSE, 'columns' => 2]);
-				$d->labelAfter = \util\FormUi::info(s("Cochez les thématiques qui vous intéressent et ne cochez rien si vous n'êtes pas intéressé."));
+				$d->labelAfter = \util\FormUi::info(s("Cochez les thématiques qui vous intéressent, ou aucune."));
 				break;
 
 			case 'funding' :

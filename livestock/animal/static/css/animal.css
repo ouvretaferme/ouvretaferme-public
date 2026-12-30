@@ -1,0 +1,51 @@
+div.animal-circle {
+	display: inline-block;
+	width: 1.25rem;
+	height: 1.25rem;
+	border-radius: 50%;
+	background-color: var(--animal-color);
+	margin-right: var(--space-xs);
+	vertical-align: middle;
+}
+
+#animal-species-manage .animal-species-locked {
+	color: var(--muted);
+}
+
+/* Les races d'une espèce : le nom, puis la roue ou les gestes de la ligne de saisie. Au téléphone, le rang est celui de
+   util-table-stack. */
+@media (min-width: 768px) {
+
+	.animal-breed-list {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+}
+
+@media not all and (min-width: 768px) {
+
+	/* Un nom long revient à la ligne sous lui-même, et non sous la pastille qui le précède. */
+	#animal-species-manage .animal-species-name {
+		--animal-species-indent: calc(1.25rem + var(--space-xs));
+		padding-left: var(--animal-species-indent);
+		text-indent: calc(-1 * var(--animal-species-indent));
+	}
+
+	/* En carte, le rang entier ouvre le menu de l'espèce, dont la première entrée mène aux races : le compteur, un bouton
+	   au bureau, n'y est plus que le nombre, comme la roue du rang n'y est plus qu'un chevron. */
+	#animal-species-manage .animal-species-breeds {
+		min-width: 0;
+		min-height: 0;
+		padding: 0;
+		border: 0;
+		color: inherit;
+		pointer-events: none;
+	}
+
+	/* Le point sépare les races de la production, quand l'espèce a les deux. */
+	#animal-species-manage td:not(.util-table-stack-table-only) + .animal-species-production::before {
+		content: "·";
+		margin-right: var(--space-sm);
+	}
+
+}

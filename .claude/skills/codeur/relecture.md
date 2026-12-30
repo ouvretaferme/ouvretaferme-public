@@ -2,6 +2,18 @@
 
 Annexe du skill `codeur` (`SKILL.md` du même dossier), qui dit quand la lire, dans « Les annexes ».
 
+## Relire ses phrases, avant le relecteur
+
+Le message de commit, les commentaires, les docblocks et les en-têtes du lot se relisent phrase par phrase, contre le diff final et la dernière passe de tests. Une phrase fausse rend le verdict « à corriger » même quand le code est juste, et le lot repart pour un tour.
+
+- **Un nombre, et tout mot qui compte** (« les trois », « tous », « aucun », « jamais », « ne … plus », « seul »), se recompte par une commande sur le diff final, ou par une mesure cas par cas quand la phrase dit ce que fait le code.
+- **Un cas, une méthode ou un fichier que la phrase dit changé** se retrouve dans les lignes du diff.
+- **Une raison** (« parce que », « pour que », « sinon ») se lit dans le code, à la ligne où elle joue, ou vient d'un essai.
+- **Un résultat de test** vient de la dernière passe. Le compte ou la durée d'une passe d'avant se refait ou se retire.
+- **Un mot de l'écran** se recopie du code qui l'affiche.
+
+Une phrase sans preuve se retire, ou se borne à ce qui est prouvé : le relecteur refuse une affirmation sans appui (skill `relecteur`, « Dans cet ordre »).
+
 ## Lancer le relecteur et `security`
 
 Une fois le diff prêt, tu lances toi-même le sous-agent **relecteur** (`Agent`, type `general-purpose`, jamais `fork` : il doit partir à froid), avec ce prompt :
@@ -12,6 +24,7 @@ Fichiers du diff et mtime : <liste>.
 Écrans en dev : <URL>. Routes d'écriture : <liste>.
 Déjà vérifié par le codeur : <liste chiffrée>.
 Écris ton verdict en entier.
+Juge chaque chaîne s()/p() de l'écran touché, ancienne ou neuve, comme le dit ton skill, « Les textes d'écran ».
 Finis par les onglets Chrome que tu as ouverts et fermés, et le nombre de captures en échec, zéro compris.
 ```
 

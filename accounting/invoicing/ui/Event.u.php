@@ -53,7 +53,7 @@ Class EventUi {
 
 		if($eEvent['reason']) {
 
-			$stepContent .= '<div class="util-annotation">'.$this->reasonText($eEvent['reason']).'</div>';
+			$stepContent .= '<div class="util-annotation">'.encode($this->reasonText($eEvent['reason'])).'</div>';
 
 			$requestedActionCode = Event::getRequestedActionCode($eEvent['details']);
 
@@ -99,7 +99,9 @@ Class EventUi {
 	}
 
 	/**
-	 * Les statuts que la structure a envoyés à la plateforme sans qu'ils aboutissent, à relancer.
+	 * Les statuts que la structure a envoyés à la plateforme sans qu'ils aboutissent, à relancer. L'annulation d'un
+	 * règlement, encaissement ou remboursement, ne se relance pas : aucune action de la facture ne la porte, le règlement
+	 * étant supprimé. La réponse de la plateforme ne s'y lit pas, elle demande de réessayer.
 	 */
 	public function getAbandonedWarning(Invoicing $eInvoicing): string {
 
@@ -107,10 +109,22 @@ Class EventUi {
 
 		foreach($eInvoicing['cOutgoingEventAbandoned'] as $eOutgoingEvent) {
 
-			$content = s("L'envoi du statut « {value} » n'a pas abouti après plusieurs tentatives. Relancez-le depuis les actions de la facture s'il est disponible et nécessaire.", $this->getShortStatusText($eOutgoingEvent['statusCode']));
+			if($eOutgoingEvent->isCashedCanceled()) {
 
-			if($eOutgoingEvent['lastError'] !== NULL) {
-				$content .= ' '.s("La plateforme a répondu en dernier « {value} ».", encode($eOutgoingEvent['lastError']));
+				$content = s("<b>Le règlement de {amount} est annulé, mais il est toujours enregistré sur {pdp}.</b> <link>Contactez l'équipe de Ouvretaferme</link> pour le faire retirer.", [
+					'amount' => \util\TextUi::money(abs(array_sum(array_column($eOutgoingEvent['options']['reported_data'], 'amount')))),
+					'pdp' => PlatformUi::name(),
+					'link' => '<a href="'.\main\MainSetting::URL_ASSOCIATION.'/nous-contacter">',
+				]);
+
+			} else {
+
+				$content = s("Le statut « {value} » n'a pas pu être envoyé, malgré plusieurs tentatives. Si les actions de la facture le proposent encore, envoyez-le de nouveau.", $this->getShortStatusText($eOutgoingEvent['statusCode']));
+
+				if($eOutgoingEvent['lastError'] !== NULL) {
+					$content .= ' '.s("La plateforme a répondu en dernier « {value} ».", encode($eOutgoingEvent['lastError']));
+				}
+
 			}
 
 			$h .= \main\DesignUi::getCallout('warning', $content, 'mb-1');
@@ -122,22 +136,27 @@ Class EventUi {
 	}
 
 
-	public function add(Invoicing $eInvoicing, string $status): \Panel {
+	/**
+	 * @param array $partialApprovalAmounts Les montants d'une approbation partielle dont tous les articles sont approuvés
+	 * (`EventLib::getPartialApprovalAmounts()`), vides pour un autre statut.
+	 */
+	public function add(Invoicing $eInvoicing, string $status, array $partialApprovalAmounts = []): \Panel {
 
-		$form = new \util\FormUi();
+		$isPartial = ($status === InvoicingSetting::STATUS_APPROVED_PARTIALLY);
 
-		$h = '';
+		// Les deux tableaux d'une approbation partielle prennent la largeur du panneau, et les champs s'alignent sur eux
+		$form = new \util\FormUi($isPartial ? ['columns' => 1] : []);
 
-		$h .= '<div class="util-block-optional">';
-			$h .= new InvoicingUi()->getSummary($eInvoicing);
-		$h .= '</div>';
+		// Le calcul de l'approbation partielle redit les montants de la facture, sauf ce qui est déjà réglé. Plusieurs
+		// remises ou frais n'y font qu'une rangée : leur détail reste sur la fiche de la facture
+		$h = new InvoicingUi()->getSummary($eInvoicing, hasAmounts: ($isPartial === FALSE or $eInvoicing->getPaidAmount() > 0));
 
 		$h .= \main\DesignUi::getCallout('info', match($status) {
 			InvoicingSetting::STATUS_REFUSED => s("Vous souhaitez refuser cette facture, choisissez la raison de votre refus pour informer votre fournisseur."),
 			InvoicingSetting::STATUS_APPROVED_PARTIALLY => s("Pour approuver partiellement cette facture, indiquez la raison et ne conservez que les lignes que vous approuvez. Si vous ne pouvez pas approuver partiellement, refusez juste la facture et demandez à votre fournisseur de vous renvoyer une facture corrigée."),
 			InvoicingSetting::STATUS_SUSPENDED => s("Vous souhaitez suspendre cette facture, choisissez la raison de cette suspension pour informer votre fournisseur."),
 			InvoicingSetting::STATUS_DISPUTE => s("Vous souhaitez indiquer un litige sur cette facture, choisissez la raison du litige pour informer votre fournisseur."),
-			InvoicingSetting::STATUS_COMPLETED => s("Vous souhaitez compléter cette facture"),
+			InvoicingSetting::STATUS_COMPLETED => s("Ajoutez le complément d'information que votre client attend."),
 		});
 
 
@@ -178,13 +197,30 @@ Class EventUi {
 
 		}
 
-		if($status === InvoicingSetting::STATUS_APPROVED_PARTIALLY) {
+		if($isPartial) {
 
-			$articles = '<table class="tr-even tr-hover">';
+			\Asset::css('selling', 'item.css');
+			\Asset::js('invoicing', 'invoicing.js');
+
+			// Au téléphone, la case et la désignation sur la première rangée, les valeurs sur la seconde, comme les articles
+			// de la fiche (`LineUi::getList()`)
+			$articles = '<table class="tr-hover util-table-stack util-table-stack-equal util-table-stack-equal-head util-table-stack-equal-head-plain util-list-cards util-list-cards-plain">';
 				$articles .= '<thead>';
+					$articles .= '<tr class="util-table-stack-head util-table-stack-card-only">';
+						$articles .= '<th>'.s("Quantité").'</th>';
+						$articles .= '<th>'.s("Prix unitaire").'</th>';
+						$articles .= '<th>'.s("Montant");
+							if($eInvoicing['hasVat']) {
+								$articles .= ' <span class="util-annotation">'.s("HT").'</span>';
+							}
+						$articles .= '</th>';
+						if($eInvoicing['hasVat']) {
+							$articles .= '<th>'.s("TVA").'</th>';
+						}
+					$articles .= '</tr>';
 					$articles .= '<tr>';
 						$articles .= '<td class="td-checkbox"></td>';
-						$articles .= '<th class="td-min-content">'.s("Référence").'</th>';
+						$articles .= '<th class="td-min-content util-table-stack-table-only">'.s("Réf.").'</th>';
 						$articles .= '<th>'.s("Désignation").'</th>';
 						$articles .= '<th class="text-end">'.s("Quantité").'</th>';
 						$articles .= '<th class="text-end">'.s("Prix unitaire").'</th>';
@@ -192,8 +228,10 @@ Class EventUi {
 							if($eInvoicing['hasVat']) {
 								$articles .= ' <span class="util-annotation">'.s("HT").'</span>';
 							}
-						$articles .= '</td>';
-						$articles .= '<td>'.s("TVA").'</td>';
+						$articles .= '</th>';
+						if($eInvoicing['hasVat']) {
+							$articles .= '<th class="text-center">'.s("TVA").'</th>';
+						}
 					$articles .= '</tr>';
 				$articles .= '</thead>';
 				$articles .= '<tbody>';
@@ -206,13 +244,16 @@ Class EventUi {
 
 					$unit = LineUi::getFqnFromCode($eLine['unitCodeQuantity']);
 
-					$articles .= '<tr>';
-						$articles .= '<td class="td-checkbox">';
-							$articles .= '<input type="checkbox" name="lines[]" value="'.$eLine['id'].'" checked/>';
+					$articles .= '<tr class="util-table-stack-lead">';
+						$articles .= '<td class="td-checkbox util-table-stack-lead-cell">';
+							$articles .= '<label><input type="checkbox" name="lines[]" value="'.$eLine['id'].'" onchange="Invoicing.refreshPartialApproval(this)" checked/></label>';
 						$articles .= '</td>';
-						$articles .= '<td class="td-min-content">'.encode($eLine['identifier']).'</td>';
-						$articles .= '<td>';
+						$articles .= '<td class="td-min-content util-table-stack-table-only">'.encode($eLine->getDocumentIdentifier()).'</td>';
+						$articles .= '<td class="util-list-subject">';
 							$articles .= LineUi::getName($eInvoicing, $eLine);
+							foreach(LineUi::getDescriptions($eLine, $unit) as $description) {
+								$articles .= '<div class="item-item-product-description">'.$description.'</div>';
+							}
 							if(empty($eLine['attributes']) === FALSE) {
 								foreach($eLine['attributes'] as $attribute) {
 									$articles .= '<div class="item-item-product-description">'.encode($attribute['name']). ' : '.encode($attribute['value']).'</div>';
@@ -220,18 +261,16 @@ Class EventUi {
 							}
 						$articles .= '</td>';
 
-						$articles .= '<td class="item-item-number text-end">'.LineUi::getNumber($eLine, $unit).'</td>';
-						$articles .= '<td class="text-end">';
+						$articles .= '<td class="text-end" data-label="'.s("Quantité").'"><b>'.LineUi::getNumber($eLine, $unit).'</b></td>';
+						$articles .= '<td class="text-end" data-label="'.s("Prix unitaire").'">';
 							$articles .= LineUi::getUnitPrice($eLine);
-							if($unit !== NULL) {
-								$articles .= ' <span class="util-annotation">'.\product\UnitUi::getBy($unit, short: TRUE).'</span>';
-							}
+							$articles .= '<span class="util-annotation">'.LineUi::getPriceBase($eLine, $unit).'</span>';
 						$articles .= '</td>';
-						$articles .= '<td class="item-item-number text-end">';
-							$articles .= ($eLine['netPriceExcludingVat'] === NULL ? '' : \util\TextUi::money($eLine['netPriceExcludingVat']));
+						$articles .= '<td class="text-end" data-label="'.s("Montant").'">';
+							$articles .= ($eLine['netPriceExcludingVat'] === NULL ? '' : '<b>'.\util\TextUi::money($eLine['netPriceExcludingVat']).'</b>');
 						$articles .= '</td>';
 						if($eInvoicing['hasVat']) {
-							$articles .= '<td class="text-center">'.s('{value} %', $eLine['vatRate']).'</td>';
+							$articles .= '<td class="text-center td-min-content" data-label="'.s("TVA").'">'.($eLine['vatRate'] === NULL ? '' : \util\TextUi::pc($eLine['vatRate'], 2)).'</td>';
 						}
 					$articles .= '</tr>';
 
@@ -240,12 +279,14 @@ Class EventUi {
 				$articles .= '</tbody>';
 			$articles .= '</table>';
 
-			$h .= $form->group(s("Articles approuvés"), $articles);
+			$h .= $form->group(s("Articles approuvés"), $articles, ['class' => 'form-group-section']);
+			$h .= $form->group(s("Calcul des montants transmis à votre fournisseur"), $this->getPartialApproval($eInvoicing, $partialApprovalAmounts), ['class' => 'form-group-section']);
 
 		}
 
+		// Chaque statut du panneau part à l'autre partie de la facture, le fournisseur quand la structure est l'acheteur
 		$h .= $form->group(
-			content: $form->submit(s("Enregistrer"))
+			content: $form->submit($eInvoicing->isBuyer() ? s("Envoyer au fournisseur") : s("Enregistrer"))
 		);
 
 		$h .= $form->close();
@@ -261,6 +302,97 @@ Class EventUi {
 			},
 			body: $h
 		);
+
+	}
+
+	/**
+	 * Le calcul de ce qu'une approbation partielle transmet, à côté de la facture (`EventLib::getPartialApprovalAmounts()`).
+	 * Le serveur le rend de nouveau à chaque article coché ou décoché (`Invoicing.refreshPartialApproval()`).
+	 */
+	public function getPartialApproval(Invoicing $eInvoicing, array $amounts): string {
+
+		$taxes = $eInvoicing['hasVat'] ? ' <span class="util-annotation">'.s("HT").'</span>' : '';
+
+		$isAdjusted = (array_filter(array_column($amounts, 'adjustment')) !== []);
+
+		$h = '<div id="invoicing-partial-approval" data-waiting-block data-url="'.\structure\StructureUi::urlConnected('/invoicing/invoicing:computePartialApproval').'&id='.$eInvoicing['id'].'">';
+			$h .= '<table class="table-unstyled tr-bordered invoice-summary">';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th></th>';
+						$h .= '<th class="invoice-summary-column text-end">'.s("Approuvé").'</th>';
+						$h .= '<th class="invoice-summary-column text-end">'.s("Refusé").'</th>';
+						$h .= '<th class="invoice-summary-column text-end">'.s("Facture").'</th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
+				$h .= '<tbody>';
+
+					// Sans TVA, ni remise ni frais, les articles font déjà le total
+					if($eInvoicing['hasVat'] or $isAdjusted) {
+						$h .= $this->getPartialApprovalRow(s("Articles").$taxes, array_column($amounts, 'items'));
+					}
+
+					if($isAdjusted) {
+						$h .= $this->getPartialApprovalRow(self::getAdjustmentLabel($eInvoicing).$taxes, array_column($amounts, 'adjustment'));
+					}
+
+					if($eInvoicing['hasVat']) {
+						$h .= $this->getPartialApprovalRow(s("TVA"), array_column($amounts, 'vat'));
+					}
+
+					$h .= $this->getPartialApprovalRow($eInvoicing['hasVat'] ? s("Montant total TTC") : s("Montant total"), array_column($amounts, 'total'), TRUE);
+
+					// Le statut envoyé reste celui d'une approbation partielle, même quand tous les articles sont refusés
+					if($amounts['hasApproved'] === FALSE) {
+						$h .= '<tr><td colspan="4">'.s("Aucun montant n'est approuvé. Votre fournisseur recevra une approbation partielle, et non un refus de la facture.").'</td></tr>';
+					}
+
+				$h .= '</tbody>';
+			$h .= '</table>';
+			$h .= '<div class="util-block-warning hide">';
+				$h .= '<p>'.s("Les montants n'ont pas pu être calculés.").'</p>';
+				$h .= '<button type="button" class="btn btn-outline-primary" onclick="Invoicing.refreshPartialApproval(this)">'.s("Réessayer").'</button>';
+			$h .= '</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** @param list<float> $amounts L'approuvé, le refusé et la facture. */
+	private function getPartialApprovalRow(string $label, array $amounts, bool $isTotal = FALSE): string {
+
+		$h = '<tr>';
+			$h .= '<td'.($isTotal ? ' class="invoice-summary-label"' : '').'>'.$label.'</td>';
+			foreach($amounts as $amount) {
+				$h .= '<td class="invoice-summary-value'.($isTotal ? ' invoice-summary-value-highlight' : '').'">'.\util\TextUi::money($amount).'</td>';
+			}
+		$h .= '</tr>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Une remise ou des frais gardent le nom que le fournisseur leur donne. Plusieurs se lisent ensemble : leur part de
+	 * chaque côté ne se sépare pas entre eux (`EventLib::getPartialApprovalAmounts()`).
+	 */
+	private static function getAdjustmentLabel(Invoicing $eInvoicing): string {
+
+		$allowances = $eInvoicing->getAllowances();
+		$charges = $eInvoicing->getCharges();
+
+		$adjustments = array_merge($allowances, $charges);
+
+		if(count($adjustments) === 1) {
+			return encode(mb_ucfirst($adjustments[0]['reason'] ?? ($charges === [] ? s("Remise") : s("Frais"))));
+		} else if($charges === []) {
+			return s("Remises");
+		} else if($allowances === []) {
+			return s("Frais");
+		} else {
+			return s("Remises et frais");
+		}
 
 	}
 
@@ -418,7 +550,7 @@ Class EventUi {
 	 */
 	public function requestedActionText(string $requestedActionCode): string {
 
-		return match($requestedActionCode) {
+		$text = match($requestedActionCode) {
 			EventSetting::REQUESTED_ACTION_NONE => s("Aucune action requise"),
 			EventSetting::REQUESTED_ACTION_COMPLETE => s("Votre client attend un complément d'information, sans réémission de facture"),
 			EventSetting::REQUESTED_ACTION_CORRECTED_INVOICE => s("Votre client attend une facture rectificative"),
@@ -426,11 +558,22 @@ Class EventUi {
 			EventSetting::REQUESTED_ACTION_PARTIAL_CREDIT_NOTE => s("Votre client attend un avoir partiel"),
 			EventSetting::REQUESTED_ACTION_REFUND => s("Votre client attend le remboursement du paiement de la facture"),
 			EventSetting::REQUESTED_ACTION_OTHER => s("Une action est attendue de votre part"),
-			default => trigger_error('Unknown '.$requestedActionCode.' requested action code'),
+			default => NULL,
 		};
+
+		if($text === NULL) {
+			$this->report('FE - Action attendue inconnue : '.$requestedActionCode);
+			return $this->requestedActionText(EventSetting::REQUESTED_ACTION_OTHER);
+		}
+
+		return $text;
 
 	}
 
+	/**
+	 * Le libellé court d'un statut, en HTML : le code d'un statut inconnu vient de la plateforme et sort échappé,
+	 * les appelants n'encodent donc pas.
+	 */
 	public function getShortStatusText(string $status): string {
 
 		return match($status) {
@@ -469,7 +612,7 @@ Class EventUi {
 
 			// Même raison que dans getStatusText() : ce mode court le court-circuite, il lui faut donc
 			// son propre repli.
-			default => $status,
+			default => encode($status),
 		};
 
 	}
@@ -509,6 +652,9 @@ Class EventUi {
 	// (fx:ConformanceLevel). Le libellé nomme le fournisseur : main/main/nodejs/facturx.js écrit ce champ
 	// dans chaque Factur-X émis, le refus vise donc toujours une facture reçue.
 	private const NOTE_MISSING_XMP_CONFORMANCE_LEVEL = '/^invalid file: missing ConformanceLevel in XMP$/';
+	// Arrivé le 18/12/2026 sur le refus d'une facture émise : la clé du numéro de TVA du client ne correspondait
+	// pas à son SIREN.
+	private const NOTE_BUYER_VAT_NUMBER_KEY = '/^The buyer\'s VAT number \(BT-48\) (?<vatNumber>\S+) has a wrong check key/';
 
 	/**
 	 * Un rejet pour non-conformité (fr:213, motif REJ_SEMAN) cite les règles de validation enfreintes,
@@ -554,6 +700,8 @@ Class EventUi {
 			return s("La plateforme refuse le profil Factur-X {value} déclaré dans les métadonnées du fichier de cette facture. Demandez à votre fournisseur de vous la renvoyer.", $matches['profile']);
 		} else if(preg_match(self::NOTE_MISSING_XMP_CONFORMANCE_LEVEL, $content) === 1) {
 			return s("La plateforme refuse le fichier de cette facture, dont les métadonnées ne déclarent pas le profil Factur-X. Demandez à votre fournisseur de vous la renvoyer.");
+		} else if(preg_match(self::NOTE_BUYER_VAT_NUMBER_KEY, $content, $matches) === 1) {
+			return s("Le numéro de TVA de l'acheteur {value} n'est pas valide : sa clé ne correspond pas au SIREN.", $matches['vatNumber']);
 		} else {
 			$this->report("FE - Traduction inconnue pour l'erreur PPF ".$content);
 			return s("Anomalie signalée par la plateforme");
@@ -685,6 +833,10 @@ Class EventUi {
 
 		$values = $this->getAuthors($eInvoicing, sentence: TRUE);
 
+		// Les statuts de traitement ne nomment pas le même auteur sur une autofacture, que getStatusRole() désigne
+		$role = $this->getStatusRole($status, $eInvoicing->isSelfBilled());
+		$values['author'] = ($role === NULL) ? '' : $values[$role];
+
 		[$moreAmount, $more] = $this->getStatusMore($status, $eInvoicing, $details, $summary, withNotes: TRUE);
 
 		if($more) {
@@ -703,24 +855,24 @@ Class EventUi {
 			InvoicingSetting::STATUS_RECEIVED => s("Reçue par {reception}", $values),
 			InvoicingSetting::STATUS_CASHED => s("Règlement reçu par {seller}", $values),
 			InvoicingSetting::STATUS_AVAILABLE => s("Mise à disposition par {reception}", $values),
-			InvoicingSetting::STATUS_SUPPORTED => s("Prise en charge par {buyer}", $values),
-			InvoicingSetting::STATUS_APPROVED => s("Approuvée par {buyer}", $values),
-			InvoicingSetting::STATUS_APPROVED_PARTIALLY => s("Approuvée partiellement par {buyer}", $values),
-			InvoicingSetting::STATUS_DISPUTE => s("En litige par {buyer}", $values),
-			InvoicingSetting::STATUS_SUSPENDED => s("Suspendue par {buyer}", $values),
-			InvoicingSetting::STATUS_COMPLETED => s("Complétée par {seller}", $values),
-			InvoicingSetting::STATUS_REFUSED => s("Refusée par {buyer}", $values),
+			InvoicingSetting::STATUS_SUPPORTED => s("Prise en charge par {author}", $values),
+			InvoicingSetting::STATUS_APPROVED => s("Approuvée par {author}", $values),
+			InvoicingSetting::STATUS_APPROVED_PARTIALLY => s("Approuvée partiellement par {author}", $values),
+			InvoicingSetting::STATUS_DISPUTE => s("En litige par {author}", $values),
+			InvoicingSetting::STATUS_SUSPENDED => s("Suspendue par {author}", $values),
+			InvoicingSetting::STATUS_COMPLETED => s("Complétée par {author}", $values),
+			InvoicingSetting::STATUS_REFUSED => s("Refusée par {author}", $values),
 			InvoicingSetting::STATUS_PAYMENT_SENT => $eInvoicing->isBuyer()
 				? s("Règlement émis par {buyer}", $values)
 				: s("Règlement transmis par {buyer}", $values),
 			InvoicingSetting::STATUS_REVIEWED => s("Visée"),
-			InvoicingSetting::STATUS_CANCELED => s("Annulée par {seller}", $values),
+			InvoicingSetting::STATUS_CANCELED => s("Annulée"),
 			InvoicingSetting::STATUS_ASK_FOR_DIRECT_PAYMENT => s("Demande de paiement direct par {seller}", $values),
 			InvoicingSetting::STATUS_FACTORED => s("Affacturée par {seller}", $values),
 			InvoicingSetting::STATUS_FACTORED_CONFIDENTIAL => s("Affacturée confidentiel par {seller}", $values),
 			InvoicingSetting::STATUS_CHANGE_PAYMENT_ACCOUNT => s("Changement de compte à payer par {seller}", $values),
 			InvoicingSetting::STATUS_NOT_FACTORED => s("Non affacturée par {seller}", $values),
-			InvoicingSetting::STATUS_INADMISSIBLE => s("Irrecevable par {buyer}", $values),
+			InvoicingSetting::STATUS_INADMISSIBLE => s("Irrecevable"),
 
 			InvoicingSetting::STATUS_API_UPLOADED => s("Téléversée sur {emission}", $values),
 			InvoicingSetting::STATUS_API_VALIDATED => s("Validée par {emission}", $values),
@@ -730,7 +882,7 @@ Class EventUi {
 			InvoicingSetting::STATUS_API_REJECTED => s("Rejetée par {emission}", $values),
 			InvoicingSetting::STATUS_API_INVALID => s("Jugée non conforme par {emission}", $values),
 
-			InvoicingSetting::STATUS_REJECTED_BY_PLATFORM => s("Rejetée par {reception}", $values),
+			InvoicingSetting::STATUS_REJECTED_BY_PLATFORM => s("Rejetée"),
 			InvoicingSetting::STATUS_ERROR => s("Erreur routage par {reception}", $values),
 
 			// Le référentiel de la norme est plus large que ce que les plateformes servent aujourd'hui,
@@ -795,16 +947,18 @@ Class EventUi {
 	}
 
 	/**
-	 * Le rôle de celui qui donne chaque statut sur une facture ordinaire, là où la norme XP Z12-014 (annexe A,
-	 * version 1.3 du 26 février 2026) en désigne un seul : une plateforme, le vendeur ou l'acheteur. Les étapes du
-	 * suivi l'appliquent aussi à une autofacture, la rangée « Facture électronique » non.
+	 * Le rôle de celui qui donne chaque statut, là où la norme XP Z12-014 (annexe A, version 1.5 du 10 décembre
+	 * 2026) en désigne un seul : une plateforme, le vendeur ou l'acheteur. En autofacturation (§ 3.2.18.2), le
+	 * vendeur reçoit la facture : il pose les statuts de traitement, et l'acheteur, qui l'émet, la « Complétée ».
+	 * Ceux du règlement et de l'affacturage ne s'inversent pas.
 	 * Ailleurs il n'y a pas de rôle, et rien ne nomme d'auteur. La norme ne tranche pas pour le rejet (213), que la
 	 * plateforme d'émission pose à l'émission et celle de réception en réception sous le même code, ni pour
-	 * l'annulation (220), posée par le vendeur ou par l'acheteur. Elle fait transmettre « Irrecevable » (501) par
-	 * une plateforme sans dire laquelle, et le visa (214) par un mandataire que la facture ne nomme pas. Les statuts
-	 * `api:*` sont ceux de la plateforme d'émission, hors de la norme.
+	 * l'annulation (220), posée par le vendeur ou par l'acheteur. « Irrecevable » (501) part de la plateforme qui
+	 * contrôle le fichier, celle de réception (§ 2.1.1) comme celle d'émission (§ 2.1.2), et le visa (214) d'un
+	 * mandataire que la facture ne nomme pas. Les statuts `api:*` sont ceux de la plateforme d'émission, hors de la
+	 * norme.
 	 */
-	public function getStatusRole(string $status): ?string {
+	public function getStatusRole(string $status, bool $selfBilled = FALSE): ?string {
 
 		return match($status) {
 			InvoicingSetting::STATUS_SENT,
@@ -822,20 +976,22 @@ Class EventUi {
 			InvoicingSetting::STATUS_ERROR => self::PLATEFORME_R,
 
 			InvoicingSetting::STATUS_CASHED,
-			InvoicingSetting::STATUS_COMPLETED,
 			InvoicingSetting::STATUS_ASK_FOR_DIRECT_PAYMENT,
 			InvoicingSetting::STATUS_FACTORED,
 			InvoicingSetting::STATUS_FACTORED_CONFIDENTIAL,
 			InvoicingSetting::STATUS_CHANGE_PAYMENT_ACCOUNT,
 			InvoicingSetting::STATUS_NOT_FACTORED => self::SELLER,
 
+			InvoicingSetting::STATUS_PAYMENT_SENT => self::BUYER,
+
+			InvoicingSetting::STATUS_COMPLETED => $selfBilled ? self::BUYER : self::SELLER,
+
 			InvoicingSetting::STATUS_SUPPORTED,
 			InvoicingSetting::STATUS_APPROVED,
 			InvoicingSetting::STATUS_APPROVED_PARTIALLY,
 			InvoicingSetting::STATUS_DISPUTE,
 			InvoicingSetting::STATUS_SUSPENDED,
-			InvoicingSetting::STATUS_REFUSED,
-			InvoicingSetting::STATUS_PAYMENT_SENT => self::BUYER,
+			InvoicingSetting::STATUS_REFUSED => $selfBilled ? self::SELLER : self::BUYER,
 
 			default => NULL,
 		};
@@ -843,17 +999,11 @@ Class EventUi {
 	}
 
 	/**
-	 * Qui a donné le statut, pour suivre « Par » au milieu d'une phrase, ou rien s'il n'a pas d'auteur connu. En
-	 * autofacturation, la norme (§ 3.2.18.2) inverse les statuts de traitement et pas ceux du règlement ni de
-	 * l'affacturage, ce que l'inversion d'ensemble de `getAuthors()` ne sait pas dire : aucun auteur n'y est nommé.
+	 * Qui a donné le statut, pour suivre « Par » au milieu d'une phrase, ou rien s'il n'a pas d'auteur connu.
 	 */
 	public function getStatusAuthor(string $status, Invoicing $eInvoicing): string {
 
-		if($eInvoicing->isSelfBilled()) {
-			return '';
-		}
-
-		$role = $this->getStatusRole($status);
+		$role = $this->getStatusRole($status, $eInvoicing->isSelfBilled());
 
 		return ($role === NULL) ? '' : $this->getAuthors($eInvoicing, sentence: TRUE)[$role];
 
@@ -863,7 +1013,8 @@ Class EventUi {
 
 		$values = $this->getAuthors($eInvoicing, sentence: FALSE);
 
-		$more = [];
+		$moreAmounts = [];
+		$moreNotes = [];
 
 		if($this->showsEventAmounts($status, $eInvoicing, $summary)) {
 			foreach(Event::getBlocks($details) as $detail) {
@@ -875,15 +1026,19 @@ Class EventUi {
 				$amounts = EventLib::extractAmounts($detail);
 
 				foreach($this->getRelevantAmounts($status, $amounts) as $amount) {
-					$more[] = \util\TextUi::money($amount['net_amount'], precision: 2);
+					$moreAmounts[] = \util\TextUi::money($amount['net_amount'], precision: 2);
 				}
 
-				array_push($more, ...$this->getNoteMessages($status, $detail, $summary));
+				array_push($moreNotes, ...$this->getNoteMessages($status, $detail, $summary));
 
 			}
 		}
 
-		$role = $this->getStatusRole($status);
+		// Une plateforme répète parfois la même note sous deux sujets : comme dans getStatusText(), une note ne s'écrit
+		// qu'une fois. Deux montants égaux restent deux montants.
+		$more = [...$moreAmounts, ...array_unique($moreNotes)];
+
+		$role = $this->getStatusRole($status, $eInvoicing->isSelfBilled());
 
 		// L'envoi par la plateforme nomme aussi celle qui reçoit, les autres statuts leur seul auteur
 		$who = match($status) {
@@ -900,15 +1055,16 @@ Class EventUi {
 		};
 
 		// Même repli que getStatusText(), dont cette méthode est la variante en deux parties : un statut que le
-		// référentiel gagnera un jour ne doit pas faire tomber la fiche, et getShortStatusText() le rend tel quel
-		if($label === $status) {
-			$label = s("Statut {value}", encode($status));
+		// référentiel gagnera un jour ne doit pas faire tomber la fiche, et getShortStatusText() n'en rend que le code
+		if($label === encode($status)) {
+			$label = s("Statut {value}", $label);
 		}
 
+		// Une note traduite finit par son point : une virgule à sa suite écrirait « ., »
 		return [
 			$label,
 			$who,
-			($more ? ' ('.join(', ', $more).')' : ''),
+			($more ? ' ('.join(' · ', $more).')' : ''),
 		];
 
 	}

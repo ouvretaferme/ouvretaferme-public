@@ -33,4 +33,10 @@ Source : aucune photo. L'arbre mort sur pied, laissé en chandelle pour la faune
 
 ## Modèle
 
-`arbre-mort.js`, 86 triangles, 2 couleurs, plafond d'un objet 900. Généré par Blender depuis `arbre-mort.blend` (skill 3d). Sans ancre.
+`arbre-mort.js`, 75 triangles, 2 couleurs, plafond d'un objet 900. Généré par Blender depuis `arbre-mort.blend` (skill 3d). Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : deux branches en vis-à-vis, une silhouette de fourche.
+- Trait retenu : un fût fendu en biais, un moignon, une longue branche coudée et cassée net, un trou de pic.
+- Triangles 86 avant, 75 après.
+- Source : cette fiche, aucune photo mesurée.

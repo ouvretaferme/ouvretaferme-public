@@ -18,7 +18,10 @@ namespace amap;
  * 6. une absence ne coûte rien à sa date ;
  * 7. un panier reporté se doit sur la date qui l'accueille ;
  * 8. une cagnotte qui règle tout compte les contrats qu'elle règle encore, chacun une fois, et dit la
- *    fin « du contrat » pour un seul, « des contrats » pour deux.
+ *    fin « du contrat » pour un seul, « des contrats » pour deux ;
+ * 9. « Créditer des cagnottes » dit le même manque que le rang de l'onglet Règlements et que « Créditer la
+ *    cagnotte » d'un seul adhérent, livraison impayée comprise : elle ne disait que le retard. L'onglet, lui,
+ *    ne compte en retard que cette livraison. Sans date à venir, c'est le retard qu'elle dit.
  *
  * Décor : `SubscriptionFixtureTest`, l'horloge posée au 01/06/2026 pour une saison de six jeudis à
  * 10 € le panier, réglée par la cagnotte.
@@ -249,6 +252,61 @@ class WalletCoverageTest extends SubscriptionFixtureTest {
 		$this->assertEquals(5.0, $eCustomer['wallet'], 'le rattrapage ne débite pas la vente du solde');
 		$this->assertEquals(0.0, $eCustomer['unpaid'], 'la vente rattrapée reste impayée');
 		$this->assertEquals(5.0, $eCustomer['missing'], 'il ne manque pas 5 € pour la deuxième date');
+
+	}
+
+	public function testTheCollectiveCreditSaysTheSameLack(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->walletScene();
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Honorine'), $eProduct, $ePoint, $cDistribution);
+
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		SaleLib::createByDistribution($this->producer($eContract), DistributionLib::getById($eDistribution['id']));
+
+		$this->updatePreparationStatus(\selling\Sale::model()
+			->select(['id'])
+			->whereShopDate($eDistribution['shopDate'])
+			->whereCustomer($this->customerProducer($eSubscription))
+			->get(), \selling\Sale::DELIVERED);
+
+		$customer = $this->customerProducer($eSubscription)['id'];
+
+		// Le rang de « Créditer des cagnottes », le panneau d'une seule, puis le rang en retard de l'onglet et son montant.
+		$screens = function() use($eContract, $customer): array {
+
+			$eProducer = $this->producer($eContract);
+			WalletLib::fillByProducer($eProducer);
+
+			$eWallet = WalletLib::prepareCredit($eProducer, new \selling\Customer());
+			$cCustomer = WalletLib::getForCreditCollection($eProducer);
+			$row = array_find(SubscriptionPaymentLib::getModesByProducer($eProducer, FALSE)['wallet']['groups'], fn(array $group) => $group['type'] === 'late')['rows'][0];
+
+			return [
+				html_entity_decode(strip_tags(new \ReflectionMethod(WalletUi::class, 'getCreditCollectionState')->invoke(NULL, $cCustomer[$customer]))),
+				html_entity_decode(strip_tags(new WalletUi()->credit($eProducer, $eProducer['cCustomerWallet'][$customer], $eWallet)->body)),
+				html_entity_decode(strip_tags(new \ReflectionMethod(WalletUi::class, 'getGauge')->invoke(NULL, $row['eCustomer'], 'late', $row['gauge']))),
+				$row['amount']
+			];
+
+		};
+
+		[$collective, $single, $tab, $late] = $screens();
+
+		$this->assertEquals(self::PRICE, $late, 'l\'onglet compte en retard autre chose que la livraison impayée');
+		$this->assertTrue(str_contains($tab, \util\TextUi::money(20)), 'témoin : le rang de l\'onglet ne demande pas la livraison impayée et la deuxième date : '.$tab);
+		$this->assertTrue(str_contains($single, \util\TextUi::money(20)), 'témoin : le panneau d\'une seule cagnotte ne dit pas les 20 € de l\'onglet');
+		$this->assertEquals(s("Il manque {amount} pour le {day}", ['amount' => \util\TextUi::money(20), 'day' => \util\DateUi::numeric($this->date($cDistribution, 1), \util\DateUi::DAY_MONTH)]), $collective, '« Créditer des cagnottes » ne dit pas le manque de l\'onglet');
+
+		// La saison finie, il ne reste que la livraison impayée.
+		$this->setClock(new \DateTimeImmutable($this->date($cDistribution, 5))->modify('+1 day')->format('Y-m-d').' 10:00:00');
+
+		$this->assertEquals(s("{value} en retard", \util\TextUi::money(self::PRICE)), $screens()[0], 'sans date à venir, le rang ne dit plus le retard');
 
 	}
 

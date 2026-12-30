@@ -25,7 +25,10 @@ namespace amap;
  * 9. le salarié de la ferme qui est aussi le référent désigné est jugé par ce droit-là sur la fiche ;
  * 10. une ligne dont le produit est réservé aux professionnels après coup, ou que le producteur a
  *    posée sur une grille aux professionnels, reste au producteur : le référent ne la modifie ni ne
- *    la retire, et la fiche ne lui en propose pas la roue ; une ligne au prix de base lui reste.
+ *    la retire, et la fiche ne lui en propose pas la roue ; une ligne au prix de base lui reste ;
+ * 11. la grille d'un catalogue supprimé ne se propose plus et ne se pose plus, et la ligne qui la portait
+ *    garde son prix et dit que son catalogue est supprimé, sans le remettre dans la boutique de l'AMAP. Le
+ *    brouillon qui la garde laisse revenir au prix de base, et son refus se lit sous le prix, qui se change.
  *
  * Décor : `ComposeFixtureTest`, et le produit composé de `CompositeFixtureTest` pour le point 7.
  *
@@ -198,6 +201,73 @@ class ContractComposeTest extends ComposeFixtureTest {
 		$this->connectAs($this->userProducer);
 
 		$this->assertTrue(ContractProductLib::getOffersByContract(ContractLib::getById($eContract['id']))->offsetExists($eCatalogPro['id']), 'le producteur ne lit plus sa propre grille aux professionnels');
+
+	}
+
+	public function testADeletedCatalogOffersNoPrice(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eContractProduct, $eProductFree] = $this->composeScene(TRUE);
+
+		$this->connect($this->userProducer);
+
+		$eProducer = $this->producer($eContract);
+		$eCatalog = ContractProductLib::getById($eContractProduct['id'], ContractProduct::getSelection())['catalog'];
+		$this->offer($eCatalog, $eProductFree);
+
+		$path = 'ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/contrats/'.$eContract['id'].'/produits';
+		$read = fn(): string => $this->flatten($this->renderRoute($path));
+		$price = function() use($eContract, $eContractProduct): float {
+
+			$cContractProduct = ContractProductLib::getByContract($eContract);
+			ContractProductLib::applyPrices($cContractProduct);
+
+			return $cContractProduct->find(fn(ContractProduct $e) => $e->is($eContractProduct))->first()['price'];
+
+		};
+
+		$this->assertTrue(ContractProductLib::getOffersByContract($eContract)->offsetExists($eCatalog['id']), 'témoin : la grille ne se propose pas avant la suppression');
+		$this->assertFalse(str_contains($read(), 'Catalogue supprimé'), 'témoin : la ligne dit son catalogue supprimé avant la suppression');
+
+		$this->assertEquals([$eCatalog['id']], ContractLib::getShopCatalogs($eContract)[1]->getIds(), 'témoin : la publication ne met pas le catalogue dans la boutique');
+
+		$priceBefore = $price();
+
+		$this->inStructure($this->getStructure($this->structureFirst), fn() => \catalog\CatalogLib::delete(\catalog\CatalogLib::getById($eCatalog['id'])));
+
+		$this->assertFalse(ContractProductLib::getOffersByContract($eContract)->offsetExists($eCatalog['id']), 'la grille d\'un catalogue supprimé se propose encore');
+
+		[$action, $fail] = $this->executePage('amap/contract:doCreateProduct', [
+			'id' => $eContract['id'],
+			'product' => $eProductFree['id'],
+			'catalog' => $eCatalog['id'],
+			'number' => '1'
+		]);
+
+		$this->assertEquals([\FailAction::class, 'ContractProduct::catalog.attached'], [$action, $fail], 'une ligne se pose sur un catalogue supprimé');
+
+		$this->assertTrue(str_contains($read(), 'Catalogue supprimé'), 'la ligne ne dit pas que son catalogue est supprimé : '.$read());
+		$this->assertEquals([], ContractLib::getShopCatalogs($eContract)[1]->getIds(), 'la publication remet un catalogue supprimé dans la boutique');
+		$this->assertEquals($priceBefore, $price(), 'la ligne change de prix avec la suppression de son catalogue');
+
+		$this->tune($eContract, ['status' => Contract::DRAFT]);
+
+		$this->assertEquals(1, preg_match('/<option value="'.$eCatalog['id'].'"[^>]*selected[^>]*>Catalogue supprimé</', $this->renderRoute($path)), 'le brouillon qui garde la ligne ne dit pas que son catalogue est supprimé');
+
+		$save = fn(string $catalog): array => $this->executePage('amap/contract:doUpdateProducts', [
+			'id' => $eContract['id'],
+			'product' => [$eContractProduct['product']['id']],
+			'catalog' => [$catalog],
+			'number' => ['1']
+		]);
+
+		$this->assertEquals('ContractProduct::catalog.attached', $save((string)$eCatalog['id'])[1], 'le brouillon enregistre une grille supprimée');
+		$this->assertEquals(1, preg_match_all('/data-wrapper="[^"]*catalog\['.$eContractProduct['product']['id'].'\][^"]*"[^>]*>\s*(<div[^>]*>\s*)*<select/', $this->renderRoute($path)), 'le refus du catalogue ne s\'écrit pas sous le prix');
+		$this->assertEquals(NULL, $save('')[1], 'le brouillon ne revient pas au prix de base');
+		$this->assertTrue(ContractProductLib::getByContract($eContract)->first()['catalog']->empty(), 'la ligne garde sa grille supprimée après le retour au prix de base');
 
 	}
 

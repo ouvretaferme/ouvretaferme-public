@@ -98,6 +98,9 @@ class SalePaymentStatusSearchTest extends \catalog\CatalogFixtureTest {
 
 		Invoice::model()->insert($eInvoice);
 
+		// Ce que la lecture d'une facture sait d'elle, et que l'écriture à plat ne pose pas : elle n'est pas celle d'un abonnement
+		$eInvoice['passSubscription'] = FALSE;
+
 		return $eInvoice;
 
 	}
@@ -206,6 +209,19 @@ class SalePaymentStatusSearchTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals($this->getIds($eSaleNotPaid), $this->searchIds(SaleLib::SEARCH_TO_PAY), 'À payer garde la vente livrée non payée et écarte les ventes annulées');
 		$this->assertEquals([], $this->searchIds(Sale::OVERPAID), 'l\'annulée dont l\'acompte est rendu en entier n\'est pas un trop-perçu');
+
+	}
+
+	/** Un panier de boutique jamais confirmé expire, et le client n'a rien à régler. */
+	public function testToPayLeavesOutExpiredBaskets(): void {
+
+		$eSaleNotPaid = $this->createSaleWithStatus(Sale::NOT_PAID);
+		$eSaleExpired = $this->createSaleWithStatus(NULL, preparationStatus: Sale::EXPIRED);
+		$eSaleExpiredFailed = $this->createSaleWithStatus(Sale::FAILED, preparationStatus: Sale::EXPIRED);
+
+		$this->assertEquals($this->getIds($eSaleNotPaid), $this->searchIds(SaleLib::SEARCH_TO_PAY), 'À payer garde la vente livrée non payée et écarte les paniers expirés');
+		$this->assertEquals($this->getIds($eSaleExpiredFailed), $this->searchIds(Sale::FAILED), 'témoin, la recherche trouve un panier expiré par l\'état de son règlement');
+		$this->assertEquals($this->getIds($eSaleNotPaid, $eSaleExpired), $this->searchIds(Sale::NOT_PAID), 'et par l\'absence de règlement');
 
 	}
 

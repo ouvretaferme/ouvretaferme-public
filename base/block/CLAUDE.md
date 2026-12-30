@@ -13,7 +13,7 @@ segment, le nom du package (`BlockSetting::resolve()`), comme les types de `base
   chacun dans l'ordre du menu (`getTypes()`), qu'un observateur complète par objet
   (`getTypesByOwner()`), ceux qu'il pose une fois par objet au premier niveau sans les proposer
   (`getTypesPlaced()`, refusés en second et à la copie par `Block::type.placed`), l'objet qui porte les blocs (`getOwner()`), ses droits (`canRead()`,
-  `canWrite()`, `acceptWrite()`), les options d'éditeur des types du moteur (`getEditorOptions()`)
+  `canReadMedia()`, `canWrite()`, `acceptWrite()`), les options d'éditeur des types du moteur (`getEditorOptions()`)
   et la date de l'objet après chaque écriture (`touch()`).
 - `\<package>\BlockOwnerUi` : les mots de l'usage dans l'éditeur (`getPlanTitle()`).
 - `\<package>\BlockTypeLib` : ce qu'un type écrit (`getProperties*()`), ses enfants

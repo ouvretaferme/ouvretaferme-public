@@ -103,7 +103,7 @@ class SurveyAnswer extends SurveyAnswerElement {
 
 				return (
 					is_string($value) and
-					trim($value) !== ''
+					str_trim($value) !== ''
 				);
 
 			});

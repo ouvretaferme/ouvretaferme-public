@@ -11,9 +11,6 @@ abstract class ConnectedAccountProviderLib {
 	// La structure peut recevoir une carte enregistrée sur la plateforme
 	abstract public static function isConnectedAccount(\structure\Structure $eStructure): bool;
 
-	// Le nombre d'autres structures dont la connexion porte le même compte que celle de la structure
-	abstract public static function countShared(\structure\Structure $eStructure): int;
-
 	// Oublie les connexions lues, avant une lecture qui doit voir la base
 	abstract public static function clearCache(): void;
 

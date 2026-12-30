@@ -71,10 +71,9 @@ class KeypadUi {
 
 	/**
 	 * Le conteneur du pavé d'un article, que `Item.recalculateLock()` et `SellingKeypad` lisent : la feuille de la saisie
-	 * rapide en fait son formulaire (`getSheet()`), la saisie de la vente dans le champ un bloc sans formulaire
-	 * (`SaleIntentionUi::getPad()`).
+	 * rapide en fait son formulaire (`getSheet()`).
 	 */
-	public function getWriteAttributes(Sale $eSale, Item $eItem, array $priceSteps = []): array {
+	private function getWriteAttributes(Sale $eSale, Item $eItem, array $priceSteps = []): array {
 
 		// Une valeur au poids se saisit par défaut au montant quand la structure le demande (marketSaleDefaultDecimal),
 		// comme dans la saisie au marché
@@ -96,10 +95,10 @@ class KeypadUi {
 	 * Ce que le conteneur du pavé porte : le cadenas de l'article, les cases, le colisage pour une vente professionnelle,
 	 * et les touches.
 	 */
-	public function getWrite(\util\FormUi $form, Sale $eSale, Item $eItem, int $id, string $handler, bool $showDiscountLink = FALSE, array $priceSteps = []): string {
+	private function getWrite(\util\FormUi $form, Sale $eSale, Item $eItem, int $id, string $handler, array $priceSteps = []): string {
 
 		$h = $form->hidden('locked['.$id.']', ItemUi::getLocked($eItem));
-		$h .= $this->getFields($form, $eSale, $eItem, $id, $handler, withPackaging: $eSale->isPro(), showDiscountLink: $showDiscountLink, priceSteps: $priceSteps);
+		$h .= $this->getFields($form, $eSale, $eItem, $id, $handler, withPackaging: $eSale->isPro(), priceSteps: $priceSteps);
 		$h .= $this->getKeys($handler);
 
 		return $h;

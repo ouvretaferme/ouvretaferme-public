@@ -614,6 +614,8 @@ class EntryBalanceBookSenseTest extends EntryBalanceBookFixtureTest {
 					$cOperation = EntryBalanceLib::getProposal($eFinancialYearPrevious, $eFinancialYearNext);
 					$input = $this->getBankInput($cOperation);
 
+					$this->assertEquals($hasVat ? 1 : 0, $cOperation->find(fn($eOperation) => $eOperation['entryRule'] === EntryBalanceLib::RULE_VAT)->count(), $label.' : une ligne de TVA chez la seule assujettie');
+
 					$eOperationBank = $cOperation->find(fn($eOperation) => $eOperation['eBankAccount']->notEmpty())->first() ?? new \journal\Operation();
 
 					if($this->assertDecorPresent($eOperationBank->notEmpty(), $label.' : un compte bancaire actif') === FALSE) {
@@ -666,9 +668,8 @@ class EntryBalanceBookSenseTest extends EntryBalanceBookFixtureTest {
 
 		FinancialYearLib::deleteCache($this->eStructure);
 
-		if($hasVat) {
-			$this->setHasVat($eFinancialYearPrevious);
-		}
+		$this->setHasVat($eFinancialYearPrevious, $hasVat);
+		$this->assertHasVat($hasVat, [$eFinancialYearPrevious], $taxSystem.($hasVat ? ', assujettie' : ', non assujettie'));
 
 		$this->closePreviousYear($eFinancialYearPrevious);
 

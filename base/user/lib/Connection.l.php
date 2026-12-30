@@ -107,10 +107,6 @@ class ConnectionLib {
 
 	}
 
-	public static function isOnlineByToken(): bool {
-		return self::$onlineByToken;
-	}
-
 	/**
 	 * Le rôle de plateforme du compte en ligne, le seul point qui en juge : le compte est de l'équipe Ouvretaferme
 	 * (`User::isSuperAccount()`), et aucun jeton de l'API ni aucune clé ne sert la requête (décidé le 2026-11-30).
@@ -529,7 +525,7 @@ class ConnectionLib {
 				->get($eUser) and
 			$eUser['bounce'] === TRUE
 		) {
-			return \Lime::getHostUrl().'/user/update:email';
+			return \Lime::getHostUrl().'/user/update:email?';
 		}
 
 		foreach(self::notify('logInRedirect') as $result) {
@@ -641,6 +637,10 @@ class ConnectionLib {
 						\session\SessionLib::set('activeBanForUser', $eBan['id']);
 					}
 
+					if($login !== NULL) {
+						ThrottleLib::releaseLogin($login);
+					}
+
 					return User::fail('connectionBanned', ['eBan' => $eBan]);
 
 				}
@@ -648,7 +648,7 @@ class ConnectionLib {
 				if(ChallengeLib::isRequired($eUserAuth['user'])) {
 
 					if($login !== NULL) {
-						ThrottleLib::succeedLogin($login);
+						ThrottleLib::succeedLogin($login, counted: TRUE);
 						LoginAttemptLib::succeed($login, $eUserAuth['user']);
 					}
 
@@ -679,7 +679,7 @@ class ConnectionLib {
 					}
 
 					if($login !== NULL) {
-						ThrottleLib::succeedLogin($login);
+						ThrottleLib::succeedLogin($login, counted: TRUE);
 						LoginAttemptLib::succeed($login, $eUserAuth['user']);
 					}
 
@@ -693,8 +693,8 @@ class ConnectionLib {
 
 		if($fw->ok()) {
 
+			// L'essai reste compté par `ThrottleLib::checkLogin()`
 			if($login !== NULL) {
-				ThrottleLib::failLogin($login);
 				LoginAttemptLib::fail($login, throttled: FALSE);
 			}
 
@@ -724,13 +724,20 @@ class ConnectionLib {
 			->whereLogin($login)
 			->get();
 
+		// Le même calcul pour un identifiant inconnu : une réponse plus courte dirait quelles adresses ont un compte
+		if($eUserAuth->empty()) {
+			password_hash('', PASSWORD_DEFAULT);
+			return new UserAuth();
+		}
+
 		if(
-			$eUserAuth->empty() or
-			$eUserAuth['user']->empty() or // Account deleted
-			password_verify($password, $eUserAuth['password']) === FALSE // Check user password
+			password_verify($password, $eUserAuth['password']) === FALSE or // Check user password
+			$eUserAuth['user']->empty() // Account deleted
 		) {
 			return new UserAuth();
 		}
+
+		UserAuthLib::rehash($eUserAuth, $password);
 
 		return $eUserAuth;
 
@@ -738,8 +745,11 @@ class ConnectionLib {
 
 	/**
 	 * Log a user in without any check
+	 *
+	 * `$expectedOrigin` : l'autre site dont l'envoi connecte aussi, celui de l'instance qui émet l'entrée
+	 * (`RemoteLoginLib::logIn()`). Vide, seul un envoi du site lui-même connecte.
 	 */
-	public static function logInUser(User $eUser, bool $remember = FALSE): bool {
+	public static function logInUser(User $eUser, bool $remember = FALSE, string $expectedOrigin = ''): bool {
 
 		$eUser->expects(['id']);
 
@@ -757,7 +767,7 @@ class ConnectionLib {
 				->whereStatus(User::ACTIVE)
 				->get($eUser) === FALSE or
 
-			self::doLogIn($eUser) === FALSE
+			self::doLogIn($eUser, expectedOrigin: $expectedOrigin) === FALSE
 
 		) {
 			User::fail('connectionInvalid');
@@ -776,10 +786,21 @@ class ConnectionLib {
 	 * Database and session processes for user login
 	 *
 	 */
-	protected static function doLogIn(User $eUser, string $type = Log::LOGIN): bool {
+	protected static function doLogIn(User $eUser, string $type = Log::LOGIN, string $expectedOrigin = ''): bool {
 
 		$eUser->expects(['id']);
 		$eUser->expects(['email', 'status', 'deletedAt', 'onlineToday']); // These properties must be initialized in SignUpLib::create()
+
+		// Les cookies en `SameSite=Lax` ne partent pas sur un envoi venu d'un autre site, donc `SessionLib::checkOrigin()`
+		// le laisse passer, sans session à détourner. Un compte attaché à cette session connecterait le visiteur au compte
+		// choisi par l'autre site, qui en a posté les identifiants. L'entrée depuis une autre instance vient toujours d'un
+		// autre site : elle nomme le sien, et aucun autre ne passe.
+		if(
+			\session\SessionLib::isForeignOrigin() and
+			RemoteLoginLib::acceptOrigin(SERVER('HTTP_ORIGIN', '?string'), $expectedOrigin) === FALSE
+		) {
+			return FALSE;
+		}
 
 		$loggedAt = User::model()->now();
 		$isRegularLogin = ($type === Log::LOGIN or $type === Log::LOGIN_AUTO);
@@ -965,7 +986,7 @@ class ConnectionLib {
 			if(strpos($cookie, '.') !== FALSE) {
 
 				list($key, $idUserAuto) = explode('.', $cookie);
-				self::deleteAutoLoginCookie($idUserAuto, $key);
+				self::deleteAutoLoginCookie((int)$idUserAuto, $key);
 			}
 
 		}

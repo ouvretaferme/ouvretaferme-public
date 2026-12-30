@@ -10,6 +10,9 @@ class AlertUi {
 			'Proof::fileName.check' => s("Donnez un nom au fichier."),
 			'Proof::name.check' => s("Le nom est trop long."),
 			'Proof::attach.empty' => s("Cochez au moins une ligne à rapprocher."),
+			'Proof::allocate.atOnce' => s("Ce compte ne permet pas d'enregistrer l'opération d'un clic. Rapprochez seulement le justificatif."),
+			'Proof::allocateCollection.atOnce' => fn(\bank\Cashflow $eCashflow) => s("Le compte de l'opération du {date} ({amount}) ne permet pas de l'enregistrer d'un clic. Décochez-la pour enregistrer les autres.", ['date' => \util\DateUi::numeric($eCashflow['date']), 'amount' => \util\TextUi::money(abs($eCashflow['amount']))]),
+			'Proof::allocateCollection.sameCashflow' => fn(\bank\Cashflow $eCashflow) => s("Deux justificatifs cochés portent sur l'opération du {date} ({amount}). Décochez-en un.", ['date' => \util\DateUi::numeric($eCashflow['date']), 'amount' => \util\TextUi::money(abs($eCashflow['amount']))]),
 			'Proof::writingClosed' => s("Vous ne pouvez pas créer d'écritures depuis ce justificatif."),
 			'Proof::thirdParty.check', 'Proof::thirdParty.unknown' => s("Ce tiers n'existe plus."),
 			'Proof::date.check' => s("Indiquez une date valide."),
@@ -33,7 +36,7 @@ class AlertUi {
 			'Proof::payer.required' => s("Dites qui a payé ce justificatif."),
 			'Proof::payer.depositor' => s("Seul un associé relié à son compte courant répond à cette question."),
 			'Proof::folder.customFolderUnknown' => s("Ce dossier n'existe plus."),
-			'Proof::delete.status' => s("Ce justificatif a déjà été supprimé."),
+			'Proof::delete.status', 'File::proof.deleted' => s("Ce justificatif a déjà été supprimé."),
 			'Proof::purge.status' => s("Ce justificatif n'est plus dans la corbeille."),
 			'Proof::trialMax' => fn(int $max) => s("Votre essai comprend {value} justificatifs. Souscrivez à une offre pour en déposer d'autres.", $max),
 			// Un déposant supprime ses dépôts sans pouvoir ni détacher ni retirer d'une demande : on ne lui prescrit pas ces gestes
@@ -86,35 +89,39 @@ class AlertUi {
 			'File::content.compress' => fn(int $size) => ProofUi::getTooBigCompressed($size),
 			'File::content.tooBig' => fn(File $e, string $value) => ProofUi::getTooBig(strlen($value)),
 			'File::content.truncated' => s("Fichier incomplet, illisible"),
+			'File::content.dimensions' => fn(int $width, int $height) => ProofUi::getTooLarge($width, $height),
 			'File::content.locked' => s("Protégé par un mot de passe"),
-			'File::content.page' => s("Un PDF ne s'ajoute pas comme une page"),
+			'File::content.page' => s("Vous ne pouvez pas ajouter un PDF comme une page"),
 			// Le justificatif existant n'est nommé qu'à qui voit la comptabilité : il peut être celui d'un autre (DM-12)
 			'File::content.duplicate' => fn(Proof $eProof) => $eProof->canRead() ? new ProofUi()->getDuplicate($eProof) : s("Ce fichier a déjà été déposé."),
+			'File::page.removed' => s("Cette page a déjà été retirée."),
 
 			'Distinct::source.check' => s("Choisissez ce qui est gardé."),
 			'Distinct::source.nothing' => s("Ce justificatif n'est plus signalé, rien n'est à garder."),
 
 			'File::proof.attached' => s("Ce justificatif est rapproché, annulez le rapprochement avant de retirer sa dernière page."),
-			'File::proof.documented' => s("Une écriture repose sur ce justificatif, qui ne peut donc pas perdre sa dernière page."),
-			'File::proof.declared' => s("Une demande de remboursement de TVA déclare ce justificatif, qui ne peut donc pas perdre sa dernière page."),
+			'File::proof.documented' => s("Une écriture repose sur ce justificatif, vous ne pouvez donc pas retirer sa dernière page."),
+			'File::proof.declared' => s("Ce justificatif est déclaré dans une demande de remboursement de TVA, vous ne pouvez donc pas retirer sa dernière page."),
 			'File::proof.full' => ProofUi::getLimit(),
 			'File::proof.deposit' => s("Ce justificatif a été rapproché ou rangé, ses pages ne peuvent plus changer."),
+			'File::proof.erased' => s("Ce justificatif n'est plus conservé, ses pages ne peuvent plus changer."),
+			'File::proof.pdf' => s("Vous ne pouvez pas ajouter de page à un PDF."),
 
 			'Cash::proof.check', 'Cashflow::proof.check', 'Operation::proof.check', 'Asset::proof.check', 'Cash::proof.empty', 'Cashflow::proof.empty', 'Operation::proof.empty', 'Asset::proof.empty' => s("Ce justificatif n'existe plus."),
 			'Cash::proof.attach', 'Cashflow::proof.attach', 'Operation::proof.attach', 'Asset::proof.attach' => s("Ce justificatif est dans la corbeille, restaurez-le avant de le rapprocher."),
 
 			'Cash::cash.check', 'Cash::cash.empty' => s("Cette ligne du cahier de caisse n'existe plus."),
-			'Cash::cash.attachable' => s("Cette ligne du cahier de caisse a été supprimée, ou reprend une opération bancaire avec laquelle rapprocher le justificatif."),
+			'Cash::cash.attachable' => s("Cette ligne du cahier de caisse a été supprimée ou reprend une opération bancaire. Dans ce second cas, rapprochez le justificatif de l'opération bancaire."),
 			'Cash::cash.already' => s("Ce justificatif est déjà rapproché de cette ligne du cahier de caisse."),
 
 			'Cashflow::cashflow.check', 'Cashflow::cashflow.empty' => s("Cette opération bancaire n'existe plus."),
 			'Cashflow::cashflow.attachable' => s("Cette opération bancaire a été supprimée."),
-			'Cashflow::delete.written' => s("Ce rapprochement porte des écritures comptables. Supprimez d'abord les écritures de ce justificatif ou de l'opération bancaire, puis annulez le rapprochement."),
+			'Cashflow::delete.written' => s("Des écritures comptables sont liées à ce rapprochement. Supprimez d'abord les écritures de ce justificatif ou de l'opération bancaire, puis annulez le rapprochement."),
 			'Cashflow::delete.writtenLocked' => s("Des écritures validées ou prises dans une déclaration de TVA ont été passées sur l'opération bancaire depuis ce rapprochement, qui reste en place."),
 			'Cashflow::cashflow.already' => s("Ce justificatif est déjà rapproché de cette opération bancaire."),
 			'Cashflow::proof.commission' => fn(\selling\Sale|\selling\Invoice $document, float $due, float $transfer, float $commission, float $total) => ProofUi::getCommissionGap($document, $due, $transfer, $commission, $total),
 			'Cashflow::proof.commissionThirdParty' => s("Ce justificatif vient d'un autre tiers que le client de la vente ou de la facture rapprochée."),
-			'Cashflow::proof.commissionPaymentEntered' => s("L'opération bancaire est rapprochée d'un règlement déjà saisi sur la vente ou la facture. La commission de ce justificatif ne peut être retenue que sur un règlement créé par le rapprochement."),
+			'Cashflow::proof.commissionPaymentEntered' => s("L'opération bancaire est rapprochée d'un règlement déjà saisi sur la vente ou la facture, sans la commission de ce justificatif. Supprimez ce règlement et rapprochez de nouveau la vente ou la facture, un autre sera créé avec la commission."),
 			'Cashflow::proof.commissionPass' => s("Le règlement rapproché est celui d'un abonnement, qui ne peut pas être réglé en partie. Annulez le rapprochement de l'opération bancaire avant de changer ses justificatifs."),
 			'Cashflow::proof.commissionPayment' => s("Le règlement de la vente ou de la facture rapprochée ne peut plus changer de montant. Annulez le rapprochement de l'opération bancaire avant de changer ses justificatifs."),
 
@@ -136,9 +143,11 @@ class AlertUi {
 			'Proof::readAgain.service' => s("La lecture des justificatifs est fermée à cette structure, par son offre ou parce que c'est une structure de formation."),
 			'Proof::readAgain.reading' => s("Une lecture de ce justificatif est déjà en cours."),
 			'Proof::readAgain.status' => s("Ce justificatif est supprimé ou son fichier n'est plus conservé, il n'y a rien à relire."),
-			'Proof::readAgain.attached' => s("La lecture ne se relance pas sur un justificatif rapproché ou joint à une immobilisation, elle changerait ce qu'il couvre."),
-			'Proof::readAgain.declared' => s("Une demande de remboursement de TVA cite ce justificatif, sa lecture ne se relance pas."),
-			'Proof::readAgain.documented' => s("Ce justificatif est la pièce d'une écriture, sa lecture ne se relance pas."),
+			'Proof::readAgain.attached' => s("Ce justificatif est rapproché ou joint à une immobilisation, vous ne pouvez pas relancer sa lecture."),
+			'Proof::readAgain.declared' => s("Une demande de remboursement de TVA cite ce justificatif, vous ne pouvez pas relancer sa lecture."),
+			'Proof::readAgain.documented' => s("Ce justificatif est la pièce d'une écriture, vous ne pouvez pas relancer sa lecture."),
+
+			'Proof::bankStatement.sent' => s("L'import de ce relevé a déjà commencé. Rechargez la page pour le suivre."),
 
 			default => null,
 
@@ -216,6 +225,8 @@ class AlertUi {
 		return match($fqn) {
 
 			'Proof::attached' => p("Le justificatif a bien été rapproché.", "Les {value} justificatifs ont bien été rapprochés.", $options['count']),
+			'Proof::attachedAllocated' => s("Vous avez rapproché le justificatif et enregistré l'opération au livre."),
+			'Proof::attachedAllocatedSeveral' => p("Vous avez rapproché {value} justificatif et enregistré son opération au livre.", "Vous avez rapproché {value} justificatifs et enregistré leurs opérations au livre.", $options['count']),
 			'Proof::attachedBatch' => self::getAttachedBatch($options['count'], $options['refused']),
 			'Proof::writtenBatch' => self::getWrittenBatch($options['count'], $options['ignored'], $options['hashes']),
 			'Proof::correctedBatch' => self::getCorrectedBatch($options['property'], $options['count'], $options['ignored']),
@@ -226,7 +237,7 @@ class AlertUi {
 			'Proof::detached' => p("Le rapprochement du justificatif a bien été annulé.", "Les rapprochements des {value} justificatifs ont bien été annulés.", $options['count']),
 			'Proof::updated' => s("Les justificatifs de la ligne ont bien été mis à jour."),
 			'Proof::restored' => s("Le justificatif a bien été restauré."),
-			'Proof::bankStatementSent' => s("Le relevé est parti dans les imports du compte."),
+			'Proof::bankStatementSent' => s("L'import du relevé est en cours."),
 			'Proof::completed' => s("Le justificatif a bien été complété."),
 			'Proof::renamed' => s("Le justificatif a bien été renommé."),
 			'Proof::trashed' => s("Le justificatif est dans la corbeille."),

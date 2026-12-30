@@ -40,7 +40,7 @@ class AnalysisLib {
 			$tabs[] = self::TAB_TREASURY;
 		}
 
-		if($eStructure->conf()['hasVat']) {
+		if(self::hasVat($eStructure, $eFinancialYear)) {
 			$tabs[] = self::TAB_VAT;
 		}
 
@@ -66,6 +66,28 @@ class AnalysisLib {
 	 */
 	public static function hasTreasury(\financialYear\FinancialYear $eFinancialYear): bool {
 		return ($eFinancialYear->isCashReceipts() === FALSE);
+	}
+
+	/**
+	 * La TVA se montre selon la redevabilité de l'exercice, et non selon le réglage du jour : l'année d'avant une sortie
+	 * reste à déclarer, et celle d'avant une entrée n'a rien à déclarer. Elle se lit sur tout l'exercice, comme sur la page de
+	 * la déclaration (\vat\VatLib::load()). Un exercice dont la redevabilité n'est renseignée ni à son début ni à sa fin suit
+	 * le réglage du jour : ses déclarations déposées restent lisibles.
+	 */
+	public static function hasVat(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): bool {
+
+		if($eFinancialYear->empty()) {
+			return FALSE;
+		}
+
+		if(\structure\ConfigurationLib::getHasVatPeriods($eStructure, $eFinancialYear['startDate'], $eFinancialYear['endDate']) !== []) {
+			return TRUE;
+		}
+
+		$values = \structure\ConfigurationLib::getConfigurationForDates($eStructure, 'hasVat', [$eFinancialYear['startDate'], $eFinancialYear['endDate']]);
+
+		return (array_filter($values, fn(?bool $value) => $value !== NULL) === [] and $eStructure->hasVat());
+
 	}
 
 	/**
@@ -199,7 +221,8 @@ class AnalysisLib {
 
 		}
 
-		arsort($breakdown);
+		// À montant égal, le numéro de compte départage : la requête rend ses groupes sans ordre
+		uksort($breakdown, fn($account1, $account2) => [$breakdown[$account2], $account1] <=> [$breakdown[$account1], $account2]);
 
 		return $breakdown;
 
@@ -267,25 +290,102 @@ class AnalysisLib {
 	}
 
 	/**
-	 * Le mouvement de trésorerie mois par mois : ce qui entre, ce qui sort, et le solde à la fin
-	 * de chaque mois. Les à-nouveau étant datés du premier jour, le solde part du report.
+	 * Les comptes de `getTreasuryByAccount()`, chacun avec la banque et le compte du plan qui le nomment.
 	 */
-	public static function getMonthlyTreasury(\financialYear\FinancialYear $eFinancialYear): array {
+	public static function getTreasuryAccounts(\financialYear\FinancialYear $eFinancialYear): array {
+
+		$accounts = self::getTreasuryByAccount($eFinancialYear);
+		$classes = [];
+
+		foreach(array_keys($accounts) as $account) {
+
+			$accountLabel = \account\AccountLabelLib::pad((string)$account);
+
+			for($length = 2; $length <= mb_strlen($accountLabel); $length++) {
+				$classes[] = mb_substr($accountLabel, 0, $length);
+			}
+
+		}
+
+		$classes = array_values(array_unique($classes));
+
+		return self::fillTreasuryAccounts(
+			$accounts,
+			\account\AccountLib::deferred(\structure\Structure::getConnected(), $eFinancialYear)->find(fn($e) => in_array($e['class'], $classes)),
+			fn() => \account\AccountLib::askByClasses($classes),
+			\bank\BankAccountLib::getList()
+		);
+
+	}
+
+	/**
+	 * Le compte demandé, tel que `getTreasuryAccounts()` l'identifie, sinon `NULL` : tous les comptes.
+	 */
+	public static function getTreasuryAccount(array $accounts, ?string $account): ?string {
+
+		$account = rtrim((string)$account, '0');
+
+		return isset($accounts[$account]) ? $account : NULL;
+
+	}
+
+	/**
+	 * `eBankAccount` est la banque qui porte seule le numéro du compte : le solde d'un numéro partagé est commun à ses
+	 * banques, aucune ne peut le nommer. `eAccount` est le compte du plan au même numéro, sinon le plus proche de ses
+	 * parents. Une structure écrit ce numéro avec ou sans ses zéros de remplissage, il se cherche donc complété.
+	 *
+	 * @param \Collection $cAccount Les comptes du plan de l'exercice, par numéro
+	 * @param \Closure $askAccountLast Ceux du dernier exercice, lus à défaut seulement : un numéro peut y avoir changé de nom
+	 */
+	public static function fillTreasuryAccounts(array $accounts, \Collection $cAccount, \Closure $askAccountLast, \Collection $cBankAccount): array {
+
+		foreach(array_keys($accounts) as $account) {
+
+			$class = \bank\BankAccountLib::getClass((string)$account);
+
+			$cBankAccountFound = $cBankAccount->find(fn($e) => ($e['accountNumber'] !== NULL and \bank\BankAccountLib::getClass($e['accountNumber']) === $class));
+
+			$accounts[$account]['eBankAccount'] = ($cBankAccountFound->count() === 1) ? $cBankAccountFound->first() : new \bank\BankAccount();
+
+			$accountLabel = \account\AccountLabelLib::pad((string)$account);
+			$eAccount = \account\AccountLib::findByAccountNumber($cAccount, $accountLabel);
+
+			$accounts[$account]['eAccount'] = $eAccount->notEmpty() ? $eAccount : \account\AccountLib::findByAccountNumber($askAccountLast(), $accountLabel);
+
+		}
+
+		return $accounts;
+
+	}
+
+	/**
+	 * Le mouvement de trésorerie mois par mois : ce qui entre, ce qui sort, et le solde à la fin
+	 * de chaque mois. Les à-nouveaux (`OperationLib::applyOpening()`) sont l'argent déjà là au premier jour : ils entrent
+	 * dans le solde, jamais dans ce qui entre ou sort.
+	 *
+	 * @param ?string $account Un seul compte, par sa clé dans `getTreasuryByAccount()`
+	 */
+	public static function getMonthlyTreasury(\financialYear\FinancialYear $eFinancialYear, ?string $account = NULL): array {
 
 		$conditions = array_map(
-			fn($account) => 'accountLabel LIKE "'.$account.'%"',
+			fn($class) => 'accountLabel LIKE "'.$class.'%"',
 			self::TREASURY_ACCOUNTS
 		);
+
+		$condition = new \Sql('('.join(' OR ', $conditions).')');
+		$conditionAccount = new \Sql('TRIM(TRAILING "0" FROM accountLabel) = '.\journal\Operation::model()->format($account));
+
+		$amounts = [
+			'in' => new \Sql('SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, 0))', 'float'),
+			'out' => new \Sql('SUM(IF(type = "'.\journal\Operation::CREDIT.'", amount, 0))', 'float'),
+		];
 
 		$period = new \Sql('DATE_FORMAT(date, "%Y-%m")', 'string');
 
 		$cOperation = \journal\Operation::model()
-			->select([
-				'period' => $period,
-				'in' => new \Sql('SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, 0))', 'float'),
-				'out' => new \Sql('SUM(IF(type = "'.\journal\Operation::CREDIT.'", amount, 0))', 'float'),
-			])
-			->where(new \Sql('('.join(' OR ', $conditions).')'))
+			->select(['period' => $period] + $amounts)
+			->where($condition)
+			->where($conditionAccount, if: $account !== NULL)
 			->whereFinancialYear($eFinancialYear)
 			->group($period)
 			->getCollection();
@@ -299,13 +399,32 @@ class AnalysisLib {
 			];
 		}
 
-		$months = [];
-		$balance = 0;
+		$eOperationOpening = \journal\OperationLib::applyOpening(new \journal\OperationModel(), $eFinancialYear)
+			->select($amounts)
+			->where($condition)
+			->where($conditionAccount, if: $account !== NULL)
+			->whereFinancialYear($eFinancialYear)
+			->get();
 
-		foreach(self::getPeriods($eFinancialYear) as $period) {
+		$opening = [
+			'in' => round((float)($eOperationOpening['in'] ?? 0), 2),
+			'out' => round((float)($eOperationOpening['out'] ?? 0), 2),
+		];
+
+		$months = [];
+		$balance = $opening['in'] - $opening['out'];
+
+		foreach(self::getPeriods($eFinancialYear) as $index => $period) {
 
 			$in = $byPeriod[$period]['in'] ?? 0;
 			$out = $byPeriod[$period]['out'] ?? 0;
+
+			// Les à-nouveaux sont tous datés du premier jour, déjà comptés dans le solde de départ
+			if($index === 0) {
+				$in = round($in - $opening['in'], 2);
+				$out = round($out - $opening['out'], 2);
+			}
+
 			$balance += $in - $out;
 
 			$months[] = [

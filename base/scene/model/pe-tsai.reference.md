@@ -22,7 +22,7 @@ Chou chinois à pomme (Brassica rapa subsp. pekinensis, types Granaat, Michihli,
 
 ## Couleurs (quatre au plus)
 - Clair : `#f6f6ee`, les côtes et le bas de la pomme (blanc neutre : un crème se lit jaune).
-- Moyen clair : `#e3eecb` (vert blanchi) entre les côtes, puis `#9cc85a` (vert franc) pour le dôme frisé du haut.
+- Moyen clair : `#eef2dc` (vert blanchi) entre les côtes, puis `#9cc85a` (vert franc) pour le dôme frisé du haut.
 - Sombre : `#5e9a3c`, les feuilles extérieures (vert franc). Le plus fort contraste est entre elles et le bas blanc de la pomme, sur le trait qui fait reconnaitre.
 
 ## Sources
@@ -33,3 +33,8 @@ Chou chinois à pomme (Brassica rapa subsp. pekinensis, types Granaat, Michihli,
 ## Contraintes
 - Contrat `build(THREE, helpers)` rendant `{ d, h, parts }`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs**, pied à y = 0.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une dizaine de pixels de haut. Le tonneau clair à pied blanc, posé dans une collerette verte, doit s'y lire.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : le tonneau est fait de cinq feuilles qui se recouvrent, et non d'un volume d'un seul tenant.
+- Trait 2 : la côte blanche de chaque feuille s'effile vers le haut, dans le vert frisé.
+- Couleurs : `#e3eecb` devient `#eef2dc`, pour la côte des feuilles du pied.

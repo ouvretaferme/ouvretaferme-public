@@ -31,31 +31,42 @@ class CustomerLib extends CustomerCrud {
 
 	public static function getPropertiesUpdate(?string $origin = NULL): \Closure {
 
-		return fn(Customer $e) => array_merge(
-			CustomerLib::getPropertiesDefault(
-				'update',
-				($origin === 'api') ?
-					var_filter($e['category'] ?? NULL) :
-					POST('category', default: $e->getCategory()),
-				$e['structure']
-			),
-			match($e->getCategory()) {
-				Customer::PRO => ['discount', 'color', 'orderFormEmail', 'deliveryNoteEmail', 'invoiceEmail', 'groups'],
-				Customer::PRIVATE => ['discount', 'groups'],
-				Customer::COLLECTIVE => ['color'],
-			},
-			// Le rétablissement d'un client écarté de la précomptabilité : proposé seulement à qui
-			// peut le voir, donc sur une structure qui tient sa comptabilité et pour un client
-			// effectivement écarté
-			$e->acceptAccountingRestore() ? ['accountingIgnored'] : [],
-			// La déclaration d'autoconsommation, bornée par ce que l'écran offre et non par l'origine
-			// de l'appel : la même méthode décide des deux côtés (Customer::assertSelfConsumption()),
-			// et la liste doit être la même vue du web et de l'API
-			// (CustomerApi::testPropertiesUpdateMatchesWeb).
-			// Conserver cet ordre est indispensable : le compte se remet à NULL en lisant la nature,
-			// que build() n'a posée que si elle précède (SelfConsumptionRights le tient).
-			$e->assertSelfConsumption() ? ['accountingNature', 'accountingAccountNumber'] : [],
-		);
+		return function(Customer $e) use($origin): array {
+
+			$category = ($origin === 'api') ?
+				var_filter($e['category'] ?? NULL) :
+				POST('category', default: $e->getCategory());
+
+			// Un particulier qui devient professionnel enregistre les champs que l'écran vient de lui ouvrir, et un
+			// professionnel qui devient particulier vide les siens. Aucun des deux ne devient un point de vente : la demande
+			// se juge sur les champs d'un point de vente, avec la catégorie, que son étape `user` refuse
+			$categoryProperties = match($category) {
+				Customer::PRO, Customer::COLLECTIVE => $category,
+				default => $e->getCategory()
+			};
+
+			return array_merge(
+				($category === Customer::COLLECTIVE and $e->getCategory() !== Customer::COLLECTIVE) ? ['category'] : [],
+				CustomerLib::getPropertiesDefault('update', $category, $e['structure']),
+				match($categoryProperties) {
+					Customer::PRO => ['discount', 'color', 'orderFormEmail', 'deliveryNoteEmail', 'invoiceEmail', 'groups'],
+					Customer::PRIVATE => ['discount', 'groups'],
+					Customer::COLLECTIVE => ['color'],
+				},
+				// Le rétablissement d'un client écarté de la précomptabilité : proposé seulement à qui
+				// peut le voir, donc sur une structure qui tient sa comptabilité et pour un client
+				// effectivement écarté
+				$e->acceptAccountingRestore() ? ['accountingIgnored'] : [],
+				// La déclaration d'autoconsommation, bornée par ce que l'écran offre et non par l'origine
+				// de l'appel : la même méthode décide des deux côtés (Customer::assertSelfConsumption()),
+				// et la liste doit être la même vue du web et de l'API
+				// (CustomerApi::testPropertiesUpdateMatchesWeb).
+				// Conserver cet ordre est indispensable : le compte se remet à NULL en lisant la nature,
+				// que build() n'a posée que si elle précède (SelfConsumptionRights le tient).
+				$e->assertSelfConsumption() ? ['accountingNature', 'accountingAccountNumber'] : [],
+			);
+
+		};
 
 	}
 
@@ -83,8 +94,21 @@ class CustomerLib extends CustomerCrud {
 
 	}
 
+	/**
+	 * Les clients d'une restriction, pour son formulaire. Une réserve garde sa dernière fiche supprimée, qui la tient
+	 * fermée (`ShopLib::dissociateCustomer()`) : elle est rendue avec son seul identifiant, à la suite des autres, pour
+	 * que le formulaire la montre et la renvoie. Oubliée, la liste s'enregistrerait vide et ouvrirait à tous.
+	 */
 	public static function getForRestrictions(array $customers): \Collection {
-		return self::getByIds($customers, sort: ['lastName' => SORT_ASC, 'firstName' => SORT_ASC]);
+
+		$cCustomer = self::getByIds($customers, sort: ['lastName' => SORT_ASC, 'firstName' => SORT_ASC]);
+
+		foreach(array_diff($customers, $cCustomer->getIds()) as $customer) {
+			$cCustomer[] = new Customer(['id' => $customer]);
+		}
+
+		return $cCustomer;
+
 	}
 
 	public static function getFromQuery(string $query, \structure\Structure $eStructure, ?string $type = NULL, ?string $destination = NULL, ?bool $wallet = NULL, ?array $properties = []): \Collection {
@@ -282,6 +306,16 @@ class CustomerLib extends CustomerCrud {
 
 	}
 
+	/** Les clients de `$eStructure` à l'adresse e-mail d'un contact. Une même adresse peut être cliente de plusieurs structures. */
+	public static function delegateByContact(\structure\Structure $eStructure): CustomerModel {
+
+		return Customer::model()
+			->select(CustomerElement::getSelection())
+			->whereStructure($eStructure)
+			->delegateCollection('email', propertyParent: 'email');
+
+	}
+
 	public static function getCountsByStructure(\structure\Structure $eStructure): array {
 
 		$counts = [
@@ -474,7 +508,7 @@ class CustomerLib extends CustomerCrud {
 		if($cCustomerPrivate->notEmpty()) {
 
 			$cSale = SaleLib::getByCustomers($cCustomerPrivate, limit: 5);
-			$cInvoice = InvoiceLib::getByCustomers($cCustomerPrivate, limit: 5, withDraft: FALSE);
+			$cInvoice = InvoiceLib::getByCustomers($cCustomerPrivate, limit: 5, numbered: TRUE);
 
 		} else {
 			$cSale = new \Collection();
@@ -523,16 +557,6 @@ class CustomerLib extends CustomerCrud {
 			->get();
 
 		return $eCustomer->acceptSaleMarket() ? $eCustomer : new Customer();
-
-	}
-
-	public static function getBySiret(\structure\Structure $eStructure, string $siret): Customer {
-
-		return Customer::model()
-			->select(Customer::getSelection())
-			->whereSiret($siret)
-			->whereStructure($eStructure)
-			->get();
 
 	}
 
@@ -591,9 +615,22 @@ class CustomerLib extends CustomerCrud {
 			return new Customer();
 		}
 
+		return self::getKept($eCustomerMerged);
+
+	}
+
+	/**
+	 * La fiche conservée au bout de la chaîne `mergedTo` d'une fiche absorbée, qui finit toujours (voir
+	 * `getByEmailAndStructureKept()`).
+	 */
+	public static function getKept(Customer $eCustomerMerged): Customer {
+
+		$eCustomerMerged->expects(['mergedTo']);
+
 		$eCustomerKept = self::getById($eCustomerMerged['mergedTo']['id'], Customer::getSelection());
 
-		while($eCustomerKept['mergedTo']->notEmpty()) {
+		// Une fiche conservée peut avoir été supprimée depuis la fusion, la chaîne s'arrête alors sur rien.
+		while($eCustomerKept->notEmpty() and $eCustomerKept['mergedTo']->notEmpty()) {
 			$eCustomerKept = self::getById($eCustomerKept['mergedTo']['id'], Customer::getSelection());
 		}
 
@@ -648,7 +685,8 @@ class CustomerLib extends CustomerCrud {
 
 	/**
 	 * La fiche de ce compte dans la structure, ou à défaut celle que la structure tient sans compte
-	 * sous son adresse, la plus ancienne si plusieurs la portent. Rien ne s'écrit.
+	 * sous son adresse : si plusieurs la portent, une active avant une désactivée, puis la plus ancienne.
+	 * Rien ne s'écrit.
 	 *
 	 * Une personne que la structure a d'abord connue par son adresse, puis qui crée son compte, garde
 	 * ainsi sa fiche : cherchée par le seul compte, elle n'est plus trouvée, et la création qui suit
@@ -711,8 +749,89 @@ class CustomerLib extends CustomerCrud {
 			->whereUser(NULL)
 			->whereMergedTo(NULL)
 			->whereStructure($eStructure)
-			->sort(['id' => SORT_ASC])
+			->sort(['status' => SORT_ASC, 'id' => SORT_ASC])
 			->get();
+
+	}
+
+	/**
+	 * La structure prend-elle les commandes en ligne de cette personne ? La fiche où irait sa commande répond, et une
+	 * personne sans fiche commande. Une commande passée sans compte ne rejoint jamais la fiche d'un compte : elle en
+	 * créerait une seconde, active, à un client désactivé, d'où la lecture de toutes les fiches de son adresse.
+	 */
+	public static function acceptShopOrder(\user\User $eUser, \structure\Structure $eStructure): bool {
+
+		$eCustomer = $eUser->exists() ?
+			self::getByUserOrEmailAndStructure($eUser, $eStructure) :
+			self::getAnonymousByStructure($eUser, $eStructure);
+
+		if($eCustomer->notEmpty()) {
+			return $eCustomer->acceptShopOrder();
+		}
+
+		if(
+			$eUser->exists() or
+			$eUser['email'] === NULL
+		) {
+			return TRUE;
+		}
+
+		$cCustomer = Customer::model()
+			->select(['status'])
+			->whereEmail($eUser['email'])
+			->whereMergedTo(NULL)
+			->whereStructure($eStructure)
+			->getCollection();
+
+		return (
+			$cCustomer->empty() or
+			$cCustomer->contains(fn(Customer $eCustomer) => $eCustomer->acceptShopOrder())
+		);
+
+	}
+
+	/**
+	 * La fiche que reçoit une commande passée sans compte sous cette adresse, une active avant une désactivée. Rien ne
+	 * s'écrit.
+	 */
+	private static function getAnonymousByStructure(\user\User $eUser, \structure\Structure $eStructure): Customer {
+
+		$eUser->expects(['email']);
+
+		if($eUser['email'] === NULL) {
+			return new Customer();
+		}
+
+		$eCustomer = Customer::model()
+			->select(Customer::getSelection())
+			->whereEmail($eUser['email'])
+			->whereType($eUser['type'])
+			->whereUser(NULL)
+			->whereMergedTo(NULL)
+			->whereStructure($eStructure)
+			->sort([
+				'status' => SORT_ASC,
+				'id' => SORT_ASC
+			])
+			->get();
+
+		// Une fiche absorbée par une fusion ne reçoit plus de commande : celle de son adresse va à la fiche conservée,
+		// sauf quand un compte la porte, qu'une commande passée sans compte ne rejoint jamais
+		if($eCustomer->empty()) {
+
+			$eCustomerKept = self::getByEmailAndStructureKept($eUser['email'], $eStructure);
+
+			if(
+				$eCustomerKept->notEmpty() and
+				$eCustomerKept['user']->empty() and
+				$eCustomerKept['type'] === $eUser['type']
+			) {
+				$eCustomer = $eCustomerKept;
+			}
+
+		}
+
+		return $eCustomer;
 
 	}
 
@@ -724,16 +843,7 @@ class CustomerLib extends CustomerCrud {
 			return new \selling\Customer();
 		}
 
-		$eCustomer = Customer::model()
-			->select(Customer::getSelection())
-			->whereEmail($eUser['email'])
-			->whereType($eUser['type'])
-			->whereUser(NULL)
-			->whereStructure($eStructure)
-			->sort([
-				'id' => SORT_ASC
-			])
-			->get();
+		$eCustomer = self::getAnonymousByStructure($eUser, $eStructure);
 
 		if($eCustomer->empty()) {
 			// Possible problème de DUPLICATE si le customer a été créé entre cette instruction et la précédente
@@ -798,10 +908,14 @@ class CustomerLib extends CustomerCrud {
 
 		switch($eUser['type']) {
 
+			// Le nom du compte peut dépasser la colonne de la fiche, que la personne n'a pas saisie : il se tronque à sa
+			// borne, faute de quoi le prochain enregistrement de la fiche refuserait un nom que personne n'a tapé.
 			case \user\User::PRIVATE :
+				[, $firstNameMax] = Customer::model()->getPropertyRange('firstName');
+				[, $lastNameMax] = Customer::model()->getPropertyRange('lastName');
 				$eCustomer->merge([
-					'firstName' => $eUser['firstName'],
-					'lastName' => $eUser['lastName'],
+					'firstName' => $eUser['firstName'] === NULL ? NULL : mb_substr($eUser['firstName'], 0, $firstNameMax),
+					'lastName' => $eUser['lastName'] === NULL ? NULL : mb_substr($eUser['lastName'], 0, $lastNameMax),
 				]);
 				break;
 
@@ -930,24 +1044,33 @@ class CustomerLib extends CustomerCrud {
 	}
 
 	public static function fillName(Customer $e): void {
-		
-		if($e->getCategory() === Customer::PRIVATE) {
 
-			$e->expects(['firstName', 'lastName']);
+		// Le nom d'un point de vente se saisit
+		if($e->getCategory() !== Customer::COLLECTIVE) {
+			$e['name'] = self::calculateName($e);
+		}
 
-			if($e['firstName'] !== NULL and $e['lastName'] !== NULL) {
-				$e['name'] = $e['firstName'].' '.mb_strtoupper($e['lastName']);
-			} else if($e['lastName'] !== NULL) {
-				$e['name'] = mb_strtoupper($e['lastName']);
-			} else {
-				$e['name'] = $e['firstName'];
-			}
+	}
 
-		} else if($e->getCategory() === Customer::PRO) {
+	/** Le nom d'un particulier ou d'un professionnel, que fillName() écrit et que l'API compare au nom envoyé. */
+	public static function calculateName(Customer $e): ?string {
+
+		if($e->getCategory() === Customer::PRO) {
 
 			$e->expects(['commercialName']);
 
-			$e['name'] = $e['commercialName'];
+			return $e['commercialName'];
+
+		}
+
+		$e->expects(['firstName', 'lastName']);
+
+		if($e['lastName'] === NULL) {
+			return $e['firstName'];
+		} else if($e['firstName'] === NULL) {
+			return mb_strtoupper($e['lastName']);
+		} else {
+			return $e['firstName'].' '.mb_strtoupper($e['lastName']);
 		}
 
 	}
@@ -1292,9 +1415,11 @@ class CustomerLib extends CustomerCrud {
 			$properties[] = 'accountingIgnoredAt';
 		}
 
+		// `Customer::properties()`, étape `invoice` de `deliveryCountry`, ne pose la clé que par l'API
 		if(
 			in_array('deliveryCountry', $properties) and
-			$e->hasInvoiceAddress() === FALSE
+			$e->hasInvoiceAddress() === FALSE and
+			($e->offsetExists('invoiceCountryKept') and $e['invoiceCountryKept']) === FALSE
 		) {
 
 			$e['invoiceCountry'] = $e['deliveryCountry'];
@@ -1408,7 +1533,7 @@ class CustomerLib extends CustomerCrud {
 		Customer::model()
 			->where('JSON_CONTAINS('.Customer::model()->field('groups').', \''.$eCustomerGroup['id'].'\')')
 			->whereId('IN', $cCustomer)
-			->whereDestination('!=', Customer::COLLECTIVE)
+			->whereDestination('!=', Customer::COLLECTIVE, if: $eCustomerGroup['type'] === Customer::PRIVATE)
 			->whereType($eCustomerGroup['type'])
 			->update([
 				'groups' => new \Sql(Customer::model()->pdo()->api->jsonRemove('groups', $eCustomerGroup['id']))
@@ -1445,11 +1570,27 @@ class CustomerLib extends CustomerCrud {
 			return;
 		}
 
+		// Les tables de l'AMAP nomment la fiche sans qu'aucune vente existe : un panier à venir ne
+		// devient une vente qu'à sa distribution.
+		if(\amap\CustomerLib::hasContractAsProducer($e)) {
+			Customer::fail('deletedContract');
+			return;
+		}
+
+		if(\amap\CustomerLib::hasHistory($e)) {
+			Customer::fail('deletedMember');
+			return;
+		}
+
 		Customer::model()->beginTransaction();
 
 			Grid::model()
 				->whereCustomer($e)
 				->delete();
+
+			\catalog\OfferLib::dissociateCustomer($e);
+			\payment\MethodLib::dissociateCustomer($e);
+			\shop\ShopLib::dissociateCustomer($e);
 
 			Customer::model()->delete($e);
 
@@ -1460,7 +1601,14 @@ class CustomerLib extends CustomerCrud {
 
 	}
 
-	public static function buildCollection(\Element $e, mixed &$customers, bool $checkType): bool {
+	/**
+	 * Garde les clients de la structure et écarte les autres. Une liste dont aucun n'est gardé se refuse : enregistrée vide,
+	 * elle ouvrirait à tous ce qu'elle réserve, ou n'interdirait plus rien. Seule une liste reçue vide lève la restriction.
+	 *
+	 * Un client supprimé que la liste enregistrée, `$customersSaved`, porte encore y reste tant qu'il est renvoyé
+	 * (`getForRestrictions()`).
+	 */
+	public static function buildCollection(\Element $e, mixed &$customers, bool $checkType, array $customersSaved): bool {
 
 		$e->expects(['structure']);
 
@@ -1468,14 +1616,26 @@ class CustomerLib extends CustomerCrud {
 			$e->expects(['type']);
 		}
 
+		$isEmpty = ($customers === []);
+		$customersPosted = (array)($customers ?? []);
+
 		$customers = \selling\Customer::model()
 			->select('id')
-			->whereId('IN', (array)($customers ?? []))
+			->whereId('IN', $customersPosted)
 			->whereStructure($e['structure'])
 			->whereType(fn() => $e['type'], if: $checkType)
 			->getColumn('id');
 
-		return TRUE;
+		$customersMissing = array_filter(array_diff($customersSaved, $customers), fn(int $customer): bool => (
+			in_array($customer, $customersPosted, TRUE) or
+			in_array((string)$customer, $customersPosted, TRUE)
+		));
+
+		if($customersMissing !== []) {
+			$customers = array_merge($customers, array_diff($customersMissing, self::getByIds($customersMissing, ['id'])->getIds()));
+		}
+
+		return ($isEmpty or $customers !== []);
 
 	}
 

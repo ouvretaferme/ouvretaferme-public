@@ -115,7 +115,9 @@ class MigrationUpgradeSentinelTest extends \dev\SentinelTest {
 		'commercialisation/amap/migration/2026-11-25-amap-echeancier-notes-dev.php:subscription' => 'Même raison : la colonne `subscription` d\'un module d\'amap, dans la jointure sur `amap\\Subscription`.',
 		'commercialisation/amap/migration/2026-11-25-amap-echeancier-reprise.php:subscription' => 'Aucune table nommée : `subscription mode` est le libellé d\'une étape surveillée du script.',
 		'commercialisation/amap/migration/2026-11-26-amap-facture-reprise.php:subscription' => 'Même raison que les autres scripts d\'amap : la colonne `subscription` d\'un module d\'amap, lue par une sélection.',
+		'commercialisation/amap/migration/2026-12-27-amap-annulation-qui-sort.php:subscription' => 'Même raison : la colonne `subscription` d\'un module d\'amap, dans la jointure sur `amap\\Subscription`.',
 		'commercialisation/pass/migration/2026-12-05-abonnement-cagnotte.php:subscription' => 'Aucune table nommée : `subscription` est une valeur de l\'enum `passOffer.paymentMode`, que le script pose.',
+		'commercialisation/pass/migration/2026-12-24-abonnement-echeance-unique.php:subscription' => 'Même raison : une valeur de l\'enum `passOffer.paymentMode`, que le script lit.',
 		'migration/2026-11-22-api-webhooks-erreur-abonnement.php:subscription' => 'Aucune table nommée : `subscription` est une valeur de l\'enum `apiWebhookDelivery.error`, que le script pose sur une table de la base commune.',
 	];
 
@@ -158,6 +160,22 @@ class MigrationUpgradeSentinelTest extends \dev\SentinelTest {
 			'empreinte' => '2032c10dabb0',
 			'raison' => 'Ne lit pas la base : rend une liste de propriétés.',
 		],
+		'plant\PlantReferenceLib::createFamilies' => [
+			'appels' => ['reference\PlantFamilyLib::create'],
+			'empreinte' => '0d830abcc806',
+			'raison' => 'Ne lit que l\'existence d\'une famille par son `fqn`, puis crée celle qui manque par l\'écriture générée.',
+		],
+		'plant\PlantReferenceLib::createPlants' => [
+			'appels' => ['plant\PlantReferenceLib::insertReference', 'reference\PlantFamilyLib::getByFqn'],
+			'empreinte' => '5637545b7820',
+			'raison' => 'Lit la famille par `getByFqn($familyFqn, [\'id\'])` et l\'espèce par `select([\'id\', \'family\'])`, puis crée celle qui manque par `insertReference()`.',
+		],
+		// Aucun script ne l'appelle : déclarée pour son empreinte, les colonnes que `createPlants()` écrit étant ici.
+		'plant\PlantReferenceLib::insertReference' => [
+			'appels' => ['data\SchemaLib::exec', 'plant\PlantLib::getProductionIds', 'plant\PlantReferenceLib::hasColumn'],
+			'empreinte' => 'a894f53bc7d8',
+			'raison' => 'Écrit l\'espèce par un INSERT qui ne nomme `oepp` et `productions` que si la table les porte, et relit son id par `select([\'id\'])`.',
+		],
 		'reference\PhytoUsageLib::getCropKey' => [
 			'appels' => ['reference\PhytoUsageLib::getLabel'],
 			'empreinte' => '9a1d9634b819',
@@ -167,6 +185,11 @@ class MigrationUpgradeSentinelTest extends \dev\SentinelTest {
 			'appels' => [],
 			'empreinte' => 'ce654e9ca240',
 			'raison' => 'Lit l\'espèce par `select(\'id\', \'fqn\')`.',
+		],
+		'reference\PhytoUsageLib::updatePlants' => [
+			'appels' => ['reference\PhytoUsageLib::getCropKey', 'reference\PhytoUsageLib::getPlantsByCrop'],
+			'empreinte' => 'f3b22f5d46c8',
+			'raison' => 'Lit les cultures par `select(\'crop\')` et réécrit la seule colonne `plants`, une culture à la fois.',
 		],
 		'toolbox\FertilizationLib::getReference' => [
 			'appels' => [],
@@ -616,7 +639,7 @@ class MigrationUpgradeSentinelTest extends \dev\SentinelTest {
 	 *
 	 * @return string[]
 	 */
-	private function getStatements(string $script): array {
+	private static function getStatements(string $script): array {
 
 		$statements = [];
 		$current = '';
@@ -657,15 +680,15 @@ class MigrationUpgradeSentinelTest extends \dev\SentinelTest {
 	 *
 	 * @return string[]
 	 */
-	private function getSchemaForms(string $script): array {
+	public static function getSchemaForms(string $script): array {
 
 		$forms = [];
 
-		if(preg_match_all('/\b(ALTER\s+TABLE|CREATE|DROP|RENAME)\b/i', implode(' ', $this->getStatements($script)), $matches) > 0) {
+		if(preg_match_all('/\b(ALTER\s+TABLE|CREATE|DROP|RENAME)\b/i', implode(' ', self::getStatements($script)), $matches) > 0) {
 			$forms = array_values(array_unique(array_map(fn(string $verb) => strtoupper(preg_replace('/\s+/', ' ', $verb)), $matches[1])));
 		}
 
-		$code = $this->getCode($script);
+		$code = self::getCode($script);
 
 		foreach(['->init(' => '/->\s*init\s*\(/', 'rebuild(' => '/\brebuild\s*\(/', 'dropTable(' => '/\bdropTable\s*\(/', 'createTable(' => '/\bcreateTable\s*\(/', 'createDatabase(' => '/\bcreateDatabase\s*\(/', 'dropDatabase(' => '/\bdropDatabase\s*\(/', 'UpgradeFloorLib' => '/\bUpgradeFloorLib\b/'] as $form => $pattern) {
 			if(preg_match($pattern, $code) === 1) {
@@ -680,7 +703,7 @@ class MigrationUpgradeSentinelTest extends \dev\SentinelTest {
 	/**
 	 * Le code du script hors de ses commentaires et de ses chaines.
 	 */
-	private function getCode(string $script): string {
+	private static function getCode(string $script): string {
 
 		$code = '';
 

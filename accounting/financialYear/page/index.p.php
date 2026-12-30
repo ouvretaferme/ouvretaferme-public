@@ -73,12 +73,21 @@ new \financialYear\FinancialYearPage(function($data) {
 
 	$data->cFinancialYearOpen = \financialYear\FinancialYearLib::getOpenFinancialYears();
 
-	if($data->cFinancialYearOpen->count() >= 2) {
-		throw new NotExpectedAction('Cannot create a new financial year as there are already '.$data->cFinancialYearOpen->count().' financial years open');
+	// Limite atteinte par un autre geste depuis l'ouverture du formulaire : un message, et non une erreur. Jugée avant les
+	// dates, que l'exercice ouvert entre-temps occupe souvent déjà
+	if($data->cFinancialYearOpen->count() >= \financialYear\FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN) {
+		throw new FailAction('financialYear\FinancialYear::openLimit', [$data->cFinancialYearOpen->first()]);
 	}
 
 })
-	->getCreateElement(fn($data) => \financialYear\FinancialYearLib::getNewElementForCreate())
+	->getCreateElement(function($data) {
+
+		$e = \financialYear\FinancialYearLib::getNewElementForCreate();
+		$e['openLimitRefusal'] = fn() => new FailAction('financialYear\FinancialYear::openLimit', [$e]);
+
+		return $e;
+
+	})
 	->doCreate(function($data) {
 
 		$success = $data->e->isCashReceipts() ? 'FinancialYear::createdCashReceipts' : 'FinancialYear::created';
@@ -201,6 +210,9 @@ new \financialYear\FinancialYearPage(function($data) {
 		// Sans extourne de tout le groupe, celle des saisies à la main se montre et se choisit encore.
 		[$data->cJournalCode, $data->ccOperationReversed] = \financialYear\OpeningLib::getReversableData($data->eFinancialYearPrevious, $data->e, '');
 
+		// Au bilan d'entrée, tout s'extourne (OpeningLib::open()) : il n'y a pas de réponse à donner
+		$data->entriesToAnswer = $isEntryBalance ? [] : \financialYear\OpeningReversalLib::getEntriesToAnswer($data->ccOperationReversed);
+
 		$data->accrualCarried = ($data->isReversing or $isBook)
 			? ['receivable' => 0.0, 'debt' => 0.0]
 			: \financialYear\OpeningLib::getAccrualCarried($data->eFinancialYearPrevious);
@@ -242,7 +254,7 @@ new \financialYear\FinancialYearPage(function($data) {
 			? \financialYear\EntryBalanceLib::buildCorrections($data->eFinancialYearPrevious, $data->e, $_POST)
 			: [];
 
-		\financialYear\FinancialYearLib::openFinancialYear($data->e, POST('journalCode', 'array'), $entryCorrections);
+		\financialYear\FinancialYearLib::openFinancialYear($data->e, POST('journalCode', 'array'), $entryCorrections, POST('kept', 'array', []));
 
 		// Generate PDFs
 		\financialYear\DocumentLib::regenerateAll($data->eStructure, $data->e, [\financialYear\DocumentLib::OPENING, \financialYear\DocumentLib::OPENING_DETAILED]);
@@ -336,11 +348,28 @@ new \financialYear\FinancialYearPage(function($data) {
 })
 	->read('close', function($data) use($prepareCloseCashReceipts, $prepareCloseLock) {
 
+		// Sans bilan d'ouverture, l'écran ne peut rien dire de juste : les comptes de bilan n'ont pas
+		// reçu le report du passé, et les rapprochements annoncent des écarts qui ne sont que ce report
+		// manquant. L'adresse reste atteignable, comme le rechargement d'une page affichée avant la création d'un
+		// exercice antérieur : tant que celui-ci est ouvert, un message le dit, puis la synthèse propose le bilan d'ouverture.
+		if($data->e->acceptCloseScreen() === FALSE) {
+
+			$isPreviousOpen = ($data->e->isCashReceipts() === FALSE and \financialYear\FinancialYearLib::getPreviousNotClosed($data->e)->notEmpty());
+
+			throw new RedirectAction(\structure\StructureUi::urlFinancialYear($data->e, $data->eStructure).'/etats-financiers/'.($isPreviousOpen ? '?error=financialYear\\FinancialYear::notClosedPreviousFinancialYear' : ''));
+
+		}
+
 		if(\financialYear\HasVatLib::prepare($data, $data->e, 'closing')) {
 			throw new ViewAction($data, ':closeHasVatGate');
 		}
 
 		if($data->e->isCashReceipts()) {
+
+			// Une année rouverte se referme, sur la page qui montre les mêmes points
+			if($data->e->acceptReClose()) {
+				throw new RedirectAction(\structure\StructureUi::urlConnected('/financialYear/:reclose', $data->eStructure).'&id='.$data->e['id']);
+			}
 
 			$checks = \financialYear\ClosingLib::getCashReceiptsChecks($data->eStructure, $data->e);
 
@@ -405,11 +434,15 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new ViewAction($data);
 
-	// Sans bilan d'ouverture, l'écran ne peut rien dire de juste : les comptes de bilan n'ont pas
-	// reçu le report du passé, et les rapprochements annoncent des écarts qui ne sont que ce report
-	// manquant. Le bouton de clôture est déjà masqué dans ce cas, mais l'adresse restait atteignable.
-	}, addValidate: ['acceptCloseScreen'])
+	})
 	->write('doToggleCheck', function($data) {
+
+		// Clos par quelqu'un d'autre depuis l'affichage : un message, et non une erreur
+		if($data->e->isClosed()) {
+			throw new FailAction('financialYear\FinancialYear::checkClosed');
+		}
+
+		$data->e->validate('acceptCheck');
 
 		$fw = new FailWatch();
 
@@ -440,6 +473,8 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		$fw->validate();
 
+		\financialYear\ReconciliationLib::lockForCheck($data->e);
+
 		// Le bouton porte son intention plutôt que de basculer : un point périmé affiche « j'ai
 		// vérifié », et une bascule aveugle y aurait supprimé la coche au lieu de la rafraîchir.
 		if(POST('verified', 'bool')) {
@@ -448,12 +483,20 @@ new \financialYear\FinancialYearPage(function($data) {
 			\financialYear\CheckLib::unverify($data->e, $checkKey);
 		}
 
+		\financialYear\Reconciliation::model()->commit();
+
 		throw new ReloadAction('financialYear', 'FinancialYear::checked');
 
-	}, addValidate: ['acceptCheck'])
+	})
 	// Ce que dit la pièce extérieure, pour les points que le logiciel ne tient que d'un côté : les
 	// cotisations appelées sur l'avis MSA, le capital restant dû de chaque tableau d'amortissement.
 	->write('doReconcile', function($data) {
+
+		if($data->e->isClosed()) {
+			throw new FailAction('financialYear\FinancialYear::checkClosed');
+		}
+
+		$data->e->validate('acceptCheck');
 
 		$fw = new FailWatch();
 
@@ -529,9 +572,13 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		$fw->validate();
 
+		\financialYear\ReconciliationLib::lockForCheck($data->e);
+
 		foreach($cReconciliation as $accountLabel => $eReconciliation) {
 			\financialYear\ReconciliationLib::record($data->e, $checkKey, $accountLabel, $eReconciliation);
 		}
+
+		\financialYear\Reconciliation::model()->commit();
 
 		// Les montants confrontés sont journalisés ici plutôt que dans ReconciliationLib, dont record()
 		// est appelé une fois par compte : le geste est l'enregistrement entier, pas chaque ligne.
@@ -544,7 +591,7 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new ReloadAction('financialYear', 'Reconciliation::recorded');
 
-	}, addValidate: ['acceptCheck'])
+	})
 	// Les FNP et FAE telles que l'écran les a cochées et saisies : l'écriture qu'un clic passerait, et
 	// la marge du point, rendues avant tout clic pour que ce qui est affiché soit ce qui sera écrit.
 	->read('accrualEntry', function($data) {
@@ -674,6 +721,12 @@ new \financialYear\FinancialYearPage(function($data) {
 	}, method: 'post', addValidate: ['acceptCheck'])
 	// Passe l'écriture qui régularise un écart, ou la refait si le montant confronté a changé depuis.
 	->write('doWriteReconciliationEntry', function($data) {
+
+		if($data->e->isClosed()) {
+			throw new FailAction('financialYear\FinancialYear::checkClosed');
+		}
+
+		$data->e->validate('acceptCheck');
 
 		$fw = new FailWatch();
 
@@ -869,7 +922,7 @@ new \financialYear\FinancialYearPage(function($data) {
 			$entry = \financialYear\ClosingLib::getVatEntryLines($check, $destination);
 			$eReconciliation = ($entry === [])
 				? new \financialYear\Reconciliation()
-				: \financialYear\ReconciliationLib::getEntryHolder($data->e, \financialYear\ReconciliationLib::CHECK_VAT, end($entry)['accountLabel']);
+				: \financialYear\ReconciliationLib::getVatEntryHolder($data->e, $entry, $check['keptHashes']);
 
 			if($entry === []) {
 				\Fail::log('Reconciliation::noEntryToWrite');
@@ -883,7 +936,9 @@ new \financialYear\FinancialYearPage(function($data) {
 				$data->e,
 				$eReconciliation,
 				$entry,
-				\financialYear\FinancialYearUi::getReconciliationDescription($checkKey, $data->e)
+				\financialYear\FinancialYearUi::getReconciliationDescription($checkKey, $data->e),
+				vatHashesKept: $check['keptHashes'],
+				vatWritten: $check['written']
 			);
 
 			throw new ReloadAction('financialYear', 'Reconciliation::entryWritten');
@@ -925,8 +980,14 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new ReloadAction('financialYear', 'Reconciliation::entryWritten');
 
-	}, addValidate: ['acceptCheck'])
+	})
 	->write('doReconcileFile', function($data) {
+
+		if($data->e->isClosed()) {
+			throw new FailAction('financialYear\FinancialYear::checkClosed');
+		}
+
+		$data->e->validate('acceptCheck');
 
 		// Envoi en ajax et non par un formulaire classique : l'écran de clôture est déjà un
 		// formulaire, et un second ne peut pas s'y imbriquer. Le fichier arrive donc en FormData,
@@ -935,30 +996,29 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		[$type, $reference] = \financialYear\ClosingLib::getReconciliationFileTarget($data->eStructure, $data->e, POST('checkKey'), POST('reference'));
 
-		// La cible se contrôle avant le dépôt, pas après : store() écrirait dix mégaoctets sous un
-		// type vide avant que le FailWatch n'ait la parole.
-		if($fw->ok()) {
-			\financialYear\FileLib::store($data->e, $type, $_FILES['reconciliationFile'] ?? [], $reference);
-		}
-
+		// La cible se contrôle avant tout le reste : sans elle, le fichier serait lu, l'avis passé à
+		// ghostscript et la pièce écrite sous un type vide avant que le FailWatch n'ait la parole.
 		$fw->validate();
 
-		// L'avis porte le montant que la clôture demande : le lire évite de le recopier. Après le
-		// dépôt et jamais avant, pour que la pièce reste enregistrée même si la lecture échoue — ce
-		// qu'elle fait en silence sur un format inconnu.
+		// Le fichier se contrôle et l'avis se lit avant le verrou de l'exercice : un envoi refusé ne laisse aucune
+		// transaction ouverte, et la lecture de l'avis, qui passe par ghostscript, ne retient pas la clôture.
+		[$name, $content] = \financialYear\FileLib::readUpload($type, $_FILES['reconciliationFile'] ?? []);
+
+		// L'avis porte le montant que la clôture demande : le lire évite de le recopier. La pièce s'enregistre
+		// même si la lecture échoue, ce qu'elle fait en silence sur un format inconnu.
+		$amount = ($type === \financialYear\FileLib::TYPE_SOCIAL) ? \financialYear\StatementReaderLib::readSocialAmount($content) : NULL;
+
+		\financialYear\ReconciliationLib::lockForCheck($data->e);
+
+		\financialYear\FileLib::save($data->e, $type, $name, $content, $reference);
+
 		$read = FALSE;
 
-		if($type === \financialYear\FileLib::TYPE_SOCIAL) {
-
-			$amount = \financialYear\StatementReaderLib::readSocialAmount(
-				\financialYear\FileLib::getContent(\financialYear\FileLib::getByType($data->e, $type, $reference)) ?? ''
-			);
-
-			if($amount !== NULL) {
-				$read = \financialYear\ReconciliationLib::recordExtracted($data->e, POST('checkKey'), $reference, $amount);
-			}
-
+		if($amount !== NULL) {
+			$read = \financialYear\ReconciliationLib::recordExtracted($data->e, POST('checkKey'), $reference, $amount);
 		}
+
+		\financialYear\Reconciliation::model()->commit();
 
 		if($read) {
 
@@ -973,8 +1033,14 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new ReloadAction('financialYear', $read ? 'Reconciliation::fileRead' : 'Reconciliation::fileStored');
 
-	}, addValidate: ['acceptCheck'])
+	})
 	->write('doDeleteReconcileFile', function($data) {
+
+		if($data->e->isClosed()) {
+			throw new FailAction('financialYear\FinancialYear::checkClosed');
+		}
+
+		$data->e->validate('acceptCheck');
 
 		$fw = new FailWatch();
 
@@ -982,11 +1048,15 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		$fw->validate();
 
+		\financialYear\ReconciliationLib::lockForCheck($data->e);
+
 		\financialYear\FileLib::deleteByType($data->e, $type, $reference);
+
+		\financialYear\Reconciliation::model()->commit();
 
 		throw new ReloadAction('financialYear', 'Reconciliation::fileDeleted');
 
-	}, addValidate: ['acceptCheck'])
+	})
 	->read('downloadReconcileFile', function($data) {
 
 		[$type, $reference] = \financialYear\ClosingLib::getReconciliationFileTarget($data->eStructure, $data->e, GET('checkKey'), GET('reference'));
@@ -1007,8 +1077,26 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new DataAction($content, 'application/octet-stream', $eFile['name'] ?? $type);
 
-	}, addValidate: ['acceptCheck'])
+	// La lecture seule, sans acceptCheck() : la pièce d'un exercice clos reste celle qui a accompagné
+	// sa clôture, et l'écran la propose au téléchargement.
+	})
 	->write('doClose', function($data) {
+
+		// Clos par quelqu'un d'autre depuis l'affichage, et parfois rouvert ensuite : un message, et non une erreur
+		if($data->e->isClosed()) {
+			throw new FailAction('financialYear\FinancialYear::closedConcurrent');
+		}
+
+		if($data->e->acceptReClose()) {
+			throw new FailAction('financialYear\FinancialYear::closeReopened');
+		}
+
+		// Une structure de test et un exercice en cours n'ont pas de bouton de clôture : seule une requête fabriquée arrive ici
+		$data->e->validate('acceptClosingStructure', fn(\financialYear\FinancialYear $e) => $e->isClosingSimulation() === FALSE);
+
+		// La page offrait la clôture, et l'exercice a changé depuis : une écriture a rompu sa balance, une année précédente
+		// a été rouverte
+		$data->e->validate('acceptClose', onFail: fn() => throw new FailAction('financialYear\FinancialYear::notClosedChanged'));
 
 		\structure\StructureLib::validateFeature($data->eStructure, \structure\Structure::FEATURE_CLOSING);
 
@@ -1031,7 +1119,14 @@ new \financialYear\FinancialYearPage(function($data) {
 		// Filet : un refus qui n'aurait journalisé aucune cause resterait sinon sans message
 		throw new FailAction('financialYear\FinancialYear::notClosed');
 
-	}, addValidate: ['acceptClose'])
+	})
+	->read('delete', function($data) {
+
+		$data->deletion = \financialYear\FinancialYearLib::getDeletion($data->e);
+
+		throw new ViewAction($data);
+
+	}, validate: ['canDelete', 'acceptDelete'])
 	->doDelete(function($data) {
 
 		$success = $data->e->isCashReceipts() ? 'FinancialYear::deletedCashReceipts' : 'FinancialYear::deleted';
@@ -1066,13 +1161,26 @@ new \financialYear\FinancialYearPage(function($data) {
 	}, validate: ['acceptReOpen'])
 	->write('doReclose', function($data) {
 
+		// Refermé par quelqu'un d'autre depuis l'affichage : un message, et non une erreur
+		if($data->e->isClosed()) {
+			throw new FailAction('financialYear\FinancialYear::reclosedConcurrent');
+		}
+
+		$data->e->validate('acceptReClose');
+
 		\structure\StructureLib::validateFeature($data->eStructure, \structure\Structure::FEATURE_CLOSING);
 
 		$dataReclose = \financialYear\ClosingLib::checkReclose($data->e);
 
 		// Au livre, les points restants n'empêchent pas de refermer : la page de refermeture les a
 		// montrés, et c'est elle qui poste la confirmation.
-		if($dataReclose === NULL or ($data->e->isCashReceipts() and POST('confirmed', 'bool'))) {
+		// En trésorerie, seule la vente mal répartie s'y lit sans rien bloquer.
+		$isConfirmed = POST('confirmed', 'bool');
+
+		if(
+			($dataReclose === NULL and ($isConfirmed or $data->e->isCashReceipts() or \financialYear\ClosingLib::getTakeoverFrozen($data->e) === [])) or
+			($data->e->isCashReceipts() and $isConfirmed)
+		) {
 
 			$fw = new FailWatch();
 
@@ -1080,13 +1188,14 @@ new \financialYear\FinancialYearPage(function($data) {
 
 			$fw->validate();
 
-			throw new ReloadAction('financialYear', $data->e->isCashReceipts() ? 'FinancialYear::recloseCashReceipts' : 'FinancialYear::reclose');
+			// La page de refermeture n'existe plus pour un exercice refermé : la synthèse, comme après la clôture
+			throw new RedirectAction(\structure\StructureUi::urlFinancialYear($data->e, $data->eStructure).'/etats-financiers/?success=financialYear\\FinancialYear::'.($data->e->isCashReceipts() ? 'recloseCashReceipts' : 'reclose'));
 
 		} else {
 			throw new RedirectAction(\structure\StructureUi::urlConnected('/financialYear/:reclose', $data->eStructure).'&id='.$data->e['id']);
 		}
 
-	}, addValidate: ['acceptReClose']);
+	});
 
 new \financialYear\FinancialYearPage(function($data) {
 
@@ -1101,6 +1210,13 @@ new \financialYear\FinancialYearPage(function($data) {
 })
 	->read('reclose', function($data) use($prepareCloseCashReceipts) {
 
+		// Refermé depuis l'affichage, et la page rechargée : la synthèse, avec un message
+		if($data->e->isClosed()) {
+			throw new RedirectAction(\structure\StructureUi::urlFinancialYear($data->e, $data->eStructure).'/etats-financiers/?error=financialYear\\FinancialYear::alreadyClosed');
+		}
+
+		$data->e->validate('acceptReClose');
+
 		// Au livre, la page montre les mêmes points que la clôture : les refus y empêchent de
 		// refermer, les avertissements se lisent avant de confirmer.
 		if($data->e->isCashReceipts()) {
@@ -1113,15 +1229,28 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		$dataReclose = \financialYear\ClosingLib::checkReclose($data->e);
 
-		if(empty($dataReclose)) {
-			throw new NotExistsAction();
+		if($dataReclose === NULL) {
+
+			$frozen = \financialYear\ClosingLib::getTakeoverFrozen($data->e);
+
+			if($frozen === []) {
+				throw new NotExistsAction();
+			}
+
+			$checks = [\financialYear\ClosingLib::getTakeoverFrozenCheck($frozen)];
+
+		} else {
+			$checks = \financialYear\ClosingLib::getRecloseChecks($data->eStructure, $data->e, $dataReclose);
 		}
 
-		$data->checks = \financialYear\ClosingLib::getRecloseChecks($data->eStructure, $data->e, $dataReclose);
+		// Une coche « J'ai vérifié » se lit ici comme sur l'écran de clôture, où elle est enregistrée sous la même clé
+		$cCheck = \financialYear\CheckLib::getByFinancialYear($data->e);
+
+		$data->checks = array_map(fn(array $check) => \financialYear\ClosingLib::withCheck($check, $cCheck), $checks);
 		$data->summary = \financialYear\ClosingLib::summarizeChecks($data->checks);
 
 		throw new ViewAction($data);
-	}, addValidate: ['acceptReClose']);
+	});
 
 // Le régime de TVA et la fréquence vivent dans leur propre bloc : acceptUpdateVat() a besoin de deux
 // valeurs que la page pose, et les poser dans l'applyElement du bloc voisin les ferait payer à la

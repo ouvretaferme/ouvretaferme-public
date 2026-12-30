@@ -148,12 +148,16 @@ class ClosingAccrualLib {
 	 * - `repriseFamilies`, `repriseCount` et `repriseAmountIncludingVat`, les familles, le nombre et le TTC des pièces
 	 *   encore dues datées de l'exercice qui coupe la suite par ses écritures reprises d'un fichier FEC
 	 *   (getCashYearsBefore()), sous `eFinancialYearReprise`. Elles se lisent avec les autres, la borne des lecteurs
-	 *   remontant au premier jour de cet exercice, et sont retirées avant d'être marquées.
+	 *   remontant au premier jour de cet exercice, et sont retirées avant d'être marquées ;
+	 * - `cDocumentTakeover`, en trésorerie, les finales dont la structure doit d'abord importer la reprise des acomptes, soldées
+	 *   comprises : leur créance ne se constate qu'après, sans quoi l'exercice n'aurait que le reste dû en produit ;
+	 * - `settledDocuments`, les lignes du cahier de caisse que la facture de leur vente remplace (getCashSales()).
 	 *
 	 * @param ?array $passSales Les souscriptions de l'exercice, quand l'appelant les a déjà lues (getPassSales())
+	 * @param ?\Collection $cDocumentTakeover Ces finales, quand l'appelant les a déjà lues (ClosingLib::getTakeoversToImport())
 	 * @return array{candidates: list<array>, excluded: array}
 	 */
-	public static function getCandidatesWithExcluded(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount, ?array $passSales = NULL): array {
+	public static function getCandidatesWithExcluded(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount, ?array $passSales = NULL, ?\Collection $cDocumentTakeover = NULL): array {
 
 		$excluded = [
 			'eFinancialYearPrevious' => new FinancialYear(),
@@ -162,6 +166,8 @@ class ClosingAccrualLib {
 			'repriseFamilies' => [],
 			'repriseCount' => 0,
 			'repriseAmountIncludingVat' => 0.0,
+			'cDocumentTakeover' => new \Collection(),
+			'settledDocuments' => [],
 		];
 
 		if($eFinancialYear->isCashReceipts()) {
@@ -198,14 +204,28 @@ class ClosingAccrualLib {
 
 			['candidates' => $candidates, 'notReversed' => $excluded['notReversed']] = self::applyPrevious($candidates, $eFinancialYear, $cFinancialYearBefore, $hashesBefore, $cAccount);
 
+			if($eFinancialYear->isClosed() === FALSE) {
+				$candidates = self::applyCreditNotesAccrued($candidates, $eFinancialYear);
+			}
+
 			$excluded['eFinancialYearPrevious'] = $cFinancialYearBefore->empty() ? new FinancialYear() : $cFinancialYearBefore->first();
+			$excluded['cDocumentTakeover'] = $cDocumentTakeover ?? ClosingLib::getTakeoversToImport($eFinancialYear);
+
+			$candidates = array_values(array_filter($candidates, fn(array $candidate) => self::isTakeoverMissing($candidate, $excluded['cDocumentTakeover']) === FALSE));
 
 		} else if($eFinancialYear->isAccrualEnabled()) {
 
+			['candidates' => $candidatesInvoiced, 'saleIds' => $saleIdsInvoiced] = self::getInvoicedSales($eStructure, $eFinancialYear, $cAccount);
+			['candidates' => $candidatesCash, 'settledDocuments' => $excluded['settledDocuments'], 'documentsBySale' => $documentsBySale] = self::getCashSales($eStructure, $eFinancialYear, $cAccount, $saleIdsInvoiced);
+
+			foreach($candidatesInvoiced as $index => $candidate) {
+				$candidatesInvoiced[$index]['documentsReplaced'] = $documentsBySale[self::getSaleOriginId($candidate['eSale'])] ?? [];
+			}
+
 			$candidates = array_merge(
 				self::getSupplierInvoices($eFinancialYear, $cAccount),
-				self::getInvoicedSales($eStructure, $eFinancialYear, $cAccount),
-				self::getCashSales($eStructure, $eFinancialYear, $cAccount),
+				$candidatesInvoiced,
+				$candidatesCash,
 				self::getPasses($eStructure, $eFinancialYear, $cAccount, $passSales),
 			);
 
@@ -284,6 +304,113 @@ class ClosingAccrualLib {
 			self::getUnsettledPasses($eStructure, $eFinancialYear, $cAccount, $startDate, $passSales),
 			self::getUnsettledProofs($eStructure, $eFinancialYear, $cAccount, $startDate, $hashesBefore),
 		);
+
+	}
+
+	/**
+	 * Les finales de l'exercice dont la créance constatée dépasse le reste dû, parce que leur reprise a fait entrer depuis des
+	 * acomptes qu'elle compte, ou qu'un règlement est entré depuis : la vente est en trop de cet écart, jusqu'à ce que la
+	 * structure reprenne les écritures du point.
+	 *
+	 * @param bool $isFrozen Celles dont la créance compte leurs acomptes, est validée et ne se reprend plus
+	 * (ReconciliationLib::lockEntry()), au lieu des autres
+	 * @return \Collection<\selling\Invoice|\invoicing\Invoicing> `amountDue`, la créance que le point propose maintenant
+	 */
+	public static function getAccruedBeforeTakeover(FinancialYear $eFinancialYear, bool $isFrozen = FALSE): \Collection {
+
+		if($eFinancialYear->acceptAdd() === FALSE or $eFinancialYear->isCashAccounting() === FALSE) {
+			return new \Collection();
+		}
+
+		$cAccrual = self::getDocumentAccruals($eFinancialYear);
+
+		if($cAccrual->empty()) {
+			return new \Collection();
+		}
+
+		$hash = ReconciliationLib::getEntryHash(ReconciliationLib::getByCheck($eFinancialYear, ReconciliationLib::CHECK_ACCRUAL));
+
+		if($hash === NULL or \journal\OperationLib::isValidated([$hash]) !== $isFrozen) {
+			return new \Collection();
+		}
+
+		$cDocument = \preaccounting\FecTakeoverLib::getEntered($eFinancialYear);
+
+		return $isFrozen ?
+			$cDocument->find(fn($eDocument) => \preaccounting\FecTakeoverCarriedLib::isWhole($eDocument, $eFinancialYear)) :
+			self::filterDepositAccrued($eFinancialYear, $cDocument, $cAccrual);
+
+	}
+
+	/**
+	 * Les finales de l'exercice dont un règlement figé d'un exercice suivant a porté la reprise : leurs acomptes manquent aux
+	 * ventes de l'exercice. Une créance qui les compte encore les y a mis, et son extourne les retire de l'exercice suivant.
+	 *
+	 * @param \Collection $cDocument Les finales de ces règlements (`frozen` de FecTakeoverLib::getCarriedAfter())
+	 * @return \Collection<\selling\Invoice|\invoicing\Invoicing>
+	 */
+	public static function getSoldNextYear(FinancialYear $eFinancialYear, \Collection $cDocument): \Collection {
+		return $cDocument->find(fn($eDocument) => \preaccounting\FecTakeoverCarriedLib::isWhole($eDocument, $eFinancialYear) === FALSE);
+	}
+
+	/** Les créances que la clôture a constatées sur des factures. */
+	private static function getDocumentAccruals(FinancialYear $eFinancialYear): \Collection {
+
+		return Accrual::model()
+			->select(['invoice', 'invoicing', 'amountExcludingVat', 'vat'])
+			->whereFinancialYear($eFinancialYear)
+			->whereType(Accrual::CUSTOMER)
+			->where('invoice IS NOT NULL OR invoicing IS NOT NULL')
+			->getCollection();
+
+	}
+
+	/**
+	 * Les finales dont la créance constatée dépasse celle que le point propose maintenant.
+	 * Les deux montants ont le même calcul : reprendre les écritures suffit toujours à les rendre égaux.
+	 */
+	private static function filterDepositAccrued(FinancialYear $eFinancialYear, \Collection $cDocument, \Collection $cAccrual): \Collection {
+
+		$accrued = [];
+
+		foreach($cAccrual as $eAccrual) {
+			$key = $eAccrual['invoice']->notEmpty() ? self::SOURCE_INVOICE.'-'.$eAccrual['invoice']['id'] : self::SOURCE_INVOICING.'-'.$eAccrual['invoicing']['id'];
+			$accrued[$key] = round(($accrued[$key] ?? 0.0) + (float)$eAccrual['amountExcludingVat'] + (float)$eAccrual['vat'], 2);
+		}
+
+		$getKey = fn($eDocument) => (($eDocument instanceof \selling\Invoice) ? self::SOURCE_INVOICE : self::SOURCE_INVOICING).'-'.$eDocument['id'];
+		$cDocument = $cDocument->find(fn($eDocument) => array_key_exists($getKey($eDocument), $accrued));
+
+		if($cDocument->empty()) {
+			return $cDocument;
+		}
+
+		$eStructure = \structure\Structure::getConnected();
+		$cAccount = \account\AccountLib::deferred($eStructure, $eFinancialYear);
+		$proposed = [];
+
+		foreach(array_merge(
+			self::getUnsettledInvoicings($eStructure, $eFinancialYear, $cAccount, $eFinancialYear['startDate'], new \Collection()),
+			self::getUnsettledInvoices($eStructure, $eFinancialYear, $cAccount, \preaccounting\FecLib::getCustomerAccountLabels(), $eFinancialYear['startDate']),
+		) as $candidate) {
+			$proposed[$candidate['source'].'-'.$candidate['id']] = $candidate['amountIncludingVat'];
+		}
+
+		return $cDocument->find(function($eDocument) use($accrued, $proposed, $getKey) {
+			$key = $getKey($eDocument);
+			$eDocument['amountDue'] = $proposed[$key] ?? 0.0;
+			return $accrued[$key] > $eDocument['amountDue'];
+		});
+
+	}
+
+	/** Cette candidate est-elle une finale dont la reprise des acomptes reste à importer ? */
+	private static function isTakeoverMissing(array $candidate, \Collection $cDocumentTakeover): bool {
+
+		return $cDocumentTakeover->find(fn(\selling\Invoice|\invoicing\Invoicing $eDocument) => (
+			$eDocument['id'] === $candidate['id'] and
+			$candidate['source'] === (($eDocument instanceof \selling\Invoice) ? self::SOURCE_INVOICE : self::SOURCE_INVOICING)
+		))->notEmpty();
 
 	}
 
@@ -554,8 +681,9 @@ class ClosingAccrualLib {
 		}
 
 		// Les souscriptions d'un même client partagent une ligne au 4181, et leurs acomptes repris une ligne au 4191, dont
-		// la pièce les cite toutes (`ClosingAccrualUi::getEntryDocument()`). Les deux lignes d'une souscription portent la
-		// même pièce : c'est le compte qui dit laquelle des deux candidates la clôture a constatée.
+		// la pièce les cite (`ClosingAccrualUi::getEntryDocument()`), ou plusieurs lignes quand leurs pièces jointes
+		// dépasseraient la colonne (`getEntryLines()`) : chacune se cherche dans les morceaux. Les deux lignes d'une
+		// souscription portent la même pièce : c'est le compte qui dit laquelle des deux candidates la clôture a constatée.
 		foreach([
 			self::SOURCE_PASS => \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_TO_GET_CLASS,
 			self::SOURCE_PASS_DEPOSIT => \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS,
@@ -597,19 +725,23 @@ class ClosingAccrualLib {
 	 * Le filtre est celui de l'import à l'engagement (`preaccounting\InvoicingLib`), moins la borne
 	 * d'empreinte et avec la date renversée : datée après l'exercice, la facture ne peut pas y être
 	 * entrée. Une facture sans période de service ne dit rien de l'exercice qu'elle charge, elle n'est
-	 * pas proposée.
+	 * pas proposée. Une période finie avant son début n'en dit pas davantage, et une période finie avant
+	 * l'exercice n'y a aucun jour : la plateforme envoie ces dates telles quelles.
 	 */
 	private static function getSupplierInvoices(FinancialYear $eFinancialYear, \Collection $cAccount): array {
 
-		$cInvoicing = \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model())
+		$cInvoicing = \invoicing\InvoicingLib::whereNotApprovedPartially(\invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model()))
 			->select(\invoicing\Invoicing::getSelection())
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->where(\invoicing\InvoicingLib::getDirectionCondition(\invoicing\Invoicing::IN))
 			->wherePdpStatus('!=', NULL)
-			->wherePdpStatus('!=', \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY)
 			->whereDate('>', $eFinancialYear['endDate'])
 			->wherePeriodStartDate('!=', NULL)
 			->wherePeriodStartDate('<=', $eFinancialYear['endDate'])
+			->or(
+				fn() => $this->wherePeriodEndDate(NULL),
+				fn() => $this->wherePeriodEndDate('>=', new \Sql('GREATEST(periodStartDate, '.\invoicing\Invoicing::model()->format($eFinancialYear['startDate']).')')),
+			)
 			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
 
@@ -664,6 +796,9 @@ class ClosingAccrualLib {
 	 * Le filtre est celui de l'import à l'engagement des ventes (`preaccounting\SaleLib`), la facture
 	 * en plus au lieu d'en moins : c'est elle qui date la pièce. Le client écarté de la comptabilité
 	 * s'exclut par anti-jointure, dans la base commune où vivent les trois tables.
+	 *
+	 * @return array{candidates: list<array>, saleIds: list<int>} `saleIds`, les ventes lues : leur ligne au cahier de caisse
+	 *   n'est pas à constater (getCashSales())
 	 */
 	private static function getInvoicedSales(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount): array {
 
@@ -686,6 +821,8 @@ class ClosingAccrualLib {
 			->sort(['m1.deliveredAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
 
+		$cSale->mergeCollection(self::getCreditNotesOfInvoicedSales($eStructure, $eFinancialYear, $cSale));
+
 		$candidates = [];
 
 		foreach($cSale as $eSale) {
@@ -703,8 +840,8 @@ class ClosingAccrualLib {
 				'eSale' => $eSale,
 				'eCash' => new \cash\Cash(),
 				'name' => $eSale['customer']['name'],
-				'document' => $eSale['invoice']['number'],
-				'documentDate' => $eSale['invoice']['date'],
+				'document' => $eSale['invoice']->empty() ? $eSale['document'] : $eSale['invoice']['number'],
+				'documentDate' => $eSale['invoice']->empty() ? \preaccounting\FecLib::getDocumentDate($eSale) : $eSale['invoice']['date'],
 				'deliveredAt' => $eSale['deliveredAt'],
 				'periodStartDate' => NULL,
 				'periodEndDate' => NULL,
@@ -718,7 +855,35 @@ class ClosingAccrualLib {
 
 		}
 
-		return $candidates;
+		return ['candidates' => $candidates, 'saleIds' => $cSale->getIds()];
+
+	}
+
+	/**
+	 * Les avoirs sans facture des ventes que la clôture constate, livrés dans l'exercice et qui entrent après elle à la
+	 * date de la facture (`preaccounting\SaleLib::getCreditNoteDates()`), déjà importés ou non. La vente et son avoir sont
+	 * constatés ensemble : sans lui, l'exercice garderait un produit déjà rendu.
+	 */
+	private static function getCreditNotesOfInvoicedSales(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cSale): \Collection {
+
+		$creditNoteIds = array_keys(array_filter(\preaccounting\SaleLib::getCreditNoteDates($eStructure), fn(string $date) => $date > $eFinancialYear['endDate']));
+
+		if($cSale->empty() or $creditNoteIds === []) {
+			return new \Collection();
+		}
+
+		return \selling\Sale::model()
+			->select(self::getSaleSelection())
+			->whereStructure($eStructure)
+			->whereId('IN', $creditNoteIds)
+			->whereDuplicateOf('IN', $cSale)
+			->wherePreparationStatus(\selling\Sale::DELIVERED)
+			->whereAccountingIgnoredAt(NULL)
+			->wherePriceExcludingVat('!=', 0.0)
+			// Livré un exercice avant sa vente, il l'a attendue
+			->whereDeliveredAt('<=', $eFinancialYear['endDate'])
+			->sort(['deliveredAt' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
 
 	}
 
@@ -728,8 +893,15 @@ class ClosingAccrualLib {
 	 * Le cahier est dans la base de la structure, les ventes dans la base commune : les lignes d'abord,
 	 * bornées par la date, puis leurs ventes. Une vente qui porte une autre empreinte que celle de sa
 	 * ligne est entrée par un autre chemin, elle n'est plus à constater.
+	 *
+	 * Une vente facturée après l'exercice est déjà constatée (`getInvoicedSales()`) : sa ligne au cahier compterait le même
+	 * produit une seconde fois.
+	 *
+	 * @param list<int> $saleIdsInvoiced Les ventes que getInvoicedSales() a lues
+	 * @return array{candidates: list<array>, settledDocuments: list<string>, documentsBySale: array<int, list<string>>}
+	 *   `settledDocuments`, les pièces de ces lignes, et `documentsBySale`, les mêmes sous leur vente (getSaleOriginId())
 	 */
-	private static function getCashSales(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount): array {
+	private static function getCashSales(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount, array $saleIdsInvoiced): array {
 
 		// La ligne d'un cahier désactivé qui n'est pas en comptabilité n'y entrera plus (`CashLib::whereForAccounting()`) : la
 		// vente reprise par un autre cahier sortirait deux fois
@@ -744,7 +916,7 @@ class ClosingAccrualLib {
 			->getCollection();
 
 		if($cCash->empty()) {
-			return [];
+			return ['candidates' => [], 'settledDocuments' => [], 'documentsBySale' => []];
 		}
 
 		$cSale = \selling\Sale::model()
@@ -759,12 +931,27 @@ class ClosingAccrualLib {
 			->where('deliveredAt BETWEEN '.\selling\Sale::model()->format($eFinancialYear['startDate']).' AND '.\selling\Sale::model()->format($eFinancialYear['endDate']))
 			->getCollection(index: 'id');
 
+		$salesInvoiced = array_flip($saleIdsInvoiced);
+
 		$candidates = [];
+		$settledDocuments = [];
+		$documentsBySale = [];
 
 		foreach($cCash as $eCash) {
 
 			if($cSale->offsetExists($eCash['sale']['id']) === FALSE) {
 				continue;
+			}
+
+			if(array_key_exists($eCash['sale']['id'], $salesInvoiced)) {
+
+				$document = \cash\CashUi::getName($eCash);
+
+				$settledDocuments[] = $document;
+				$documentsBySale[self::getSaleOriginId($cSale[$eCash['sale']['id']])][] = $document;
+
+				continue;
+
 			}
 
 			$eSale = $cSale[$eCash['sale']['id']];
@@ -807,8 +994,13 @@ class ClosingAccrualLib {
 
 		}
 
-		return $candidates;
+		return ['candidates' => $candidates, 'settledDocuments' => $settledDocuments, 'documentsBySale' => $documentsBySale];
 
+	}
+
+	/** La vente que rend un avoir, ou la vente elle-même : l'une et l'autre se constatent ensemble (getCreditNotesOfInvoicedSales()). */
+	private static function getSaleOriginId(\selling\Sale $eSale): int {
+		return $eSale['duplicateOf']->empty() ? $eSale['id'] : $eSale['duplicateOf']['id'];
 	}
 
 	/**
@@ -1022,8 +1214,8 @@ class ClosingAccrualLib {
 	 *   comptabilité au dernier débit, ce que le report lit ; sans excédent, elle n'y est pas entrée et rien ne se reporte.
 	 *
 	 * Limite nommée : au régime général, la taxe d'une part débitée après sa livraison était exigible à la livraison
-	 * (CGI, art. 269, 2, a), et l'import du débit la porte au jour du débit. C'est la règle commune à toute vente livrée
-	 * et réglée plus tard, que la clôture ne corrige pas ici.
+	 * (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2), et l'import du débit la porte au jour du
+	 * débit. C'est la règle commune à toute vente livrée et réglée plus tard, que la clôture ne corrige pas ici.
 	 *
 	 * @param array{amount: float, lastAt: ?string} $debited
 	 * @return array{0: float, 1: array<string, float>, 2: array<string, float>, 3: ?string}
@@ -1327,7 +1519,7 @@ class ClosingAccrualLib {
 			if($due > 0.0) {
 
 				$candidate = self::getPassCandidate(self::SOURCE_PASS, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_TO_GET_CLASS, $eSale, $passSale, $accounts, $due / $eSale['priceIncludingVat'], [
-					'isChecked' => self::isCheckedByDefault(self::FAMILY_CUSTOMER, $paid),
+					'isChecked' => self::isCheckedByDefault(self::FAMILY_CUSTOMER, $eSale['priceIncludingVat'], $paid),
 				] + $settlement);
 
 				$candidate['vatLabels'] = self::getVatLabels($candidate['accounts'], self::FAMILY_CUSTOMER, \preaccounting\FecLib::getSaleVatPendingAccount($eSale, $cConfigurationHistory), NULL);
@@ -1622,11 +1814,10 @@ class ClosingAccrualLib {
 	 */
 	private static function getUnsettledInvoicings(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount, string $startDate, \Collection $cFinancialYearBefore): array {
 
-		$cInvoicing = \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model())
+		$cInvoicing = \invoicing\InvoicingLib::whereNotApprovedPartially(\invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model()))
 			->select(\invoicing\Invoicing::getSelection())
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->wherePdpStatus('!=', NULL)
-			->wherePdpStatus('!=', \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY)
 			->whereProfile('!=', \invoicing\Invoicing::DEPOSIT)
 			->where('paymentStatus IS NULL OR paymentStatus != '.\invoicing\Invoicing::model()->format(\invoicing\Invoicing::NEVER_PAID))
 			->where('date BETWEEN '.\invoicing\Invoicing::model()->format($startDate).' AND '.\invoicing\Invoicing::model()->format($eFinancialYear['endDate']))
@@ -1650,8 +1841,22 @@ class ClosingAccrualLib {
 			}
 		}
 
+		$finalByPaperDeposit = [];
+
+		foreach(\preaccounting\InvoicingLib::getPaperDepositIds($cInvoicing) as $invoicingId => $depositIds) {
+			$finalByPaperDeposit += array_fill_keys($depositIds, $invoicingId);
+		}
+
 		$cPayment = self::getPaid($eStructure, 'invoicing', array_merge($cInvoicing->getIds(), array_keys($finalByDeposit)));
-		$payments = self::sumPaid($cPayment, $eFinancialYear, fn(\payment\Payment $ePayment) => $finalByDeposit[$ePayment['invoicing']['id']] ?? $ePayment['invoicing']['id']);
+		$cPayment->mergeCollection(self::getPaid($eStructure, 'invoice', array_keys($finalByPaperDeposit)), reindex: FALSE);
+
+		// Le règlement d'un acompte que la finale électronique ne cite pas compte sur elle par sa facture d'acompte
+		$getInvoicingId = fn(\payment\Payment $ePayment) => ($ePayment['invoice']->notEmpty() and array_key_exists($ePayment['invoice']['id'], $finalByPaperDeposit)) ?
+			$finalByPaperDeposit[$ePayment['invoice']['id']] :
+			$finalByDeposit[$ePayment['invoicing']['id']] ?? $ePayment['invoicing']['id'];
+
+		// Le total d'un avoir émis est positif quand ses remboursements sont négatifs
+		$payments = self::sumPaid($cPayment, $eFinancialYear, $getInvoicingId, fn(\payment\Payment $ePayment) => $cInvoicing[$getInvoicingId($ePayment)]->getPaymentSign($ePayment));
 
 		$candidates = [];
 
@@ -1693,7 +1898,7 @@ class ClosingAccrualLib {
 				'periodStartDate' => $eInvoicing['periodStartDate'],
 				'periodEndDate' => $eInvoicing['periodEndDate'],
 				'counterpartLabel' => \preaccounting\FecLib::getThirdPartyAccountLabel($eInvoicing) ?? self::getCollectiveLabel($family),
-				'isChecked' => self::isCheckedByDefault($family, $paid, $isDeducted),
+				'isChecked' => self::isCheckedByDefault($family, $eInvoicing['priceIncludingVat'], $paid, $isDeducted),
 			] + self::getSettlement($paid));
 
 			$candidate['vatLabels'] = self::getVatLabels($candidate['accounts'], $family, $vatPendingAccount, $vatPendingServicePlan);
@@ -1717,8 +1922,9 @@ class ClosingAccrualLib {
 	 * Les factures de vente de l'exercice encore dues au dernier jour, en trésorerie. Le filtre est
 	 * celui de l'import à l'engagement des factures (`preaccounting\InvoiceLib`), qui écarte une
 	 * facture émise par la facturation électronique : c'est elle qui est la pièce, et
-	 * `getUnsettledInvoicings()` la lit. Les règlements d'une finale comptent ceux de ses acomptes,
-	 * qui la nomment (`payment.invoiceFinal`).
+	 * `getUnsettledInvoicings()` la lit. Les règlements d'une finale comptent ceux de ses acomptes, qui
+	 * la nomment (`payment.invoiceFinal`), sauf un acompte passé par la plateforme avant sa finale, que
+	 * la liste de celle-ci retrouve (`invoice.deposits`).
 	 */
 	private static function getUnsettledInvoices(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount, array $customerAccountLabels, string $startDate): array {
 
@@ -1728,7 +1934,7 @@ class ClosingAccrualLib {
 			->where('s1.pass IS NOT NULL');
 
 		$cInvoice = \selling\Invoice::model()
-			->select(['id', 'accountingHash', 'priceIncludingVat'])
+			->select(['id', 'accountingHash', 'priceIncludingVat', 'deposits'])
 			->join(\selling\Customer::model(), 'm1.customer = m2.id')
 			->where('m2.accountingIgnoredAt IS NULL')
 			->where('m1.structure = '.$eStructure['id'])
@@ -1741,7 +1947,17 @@ class ClosingAccrualLib {
 			->where('m1.date BETWEEN '.\selling\Invoice::model()->format($startDate).' AND '.\selling\Invoice::model()->format($eFinancialYear['endDate']))
 			->getCollection(index: 'id');
 
-		['ratios' => $ratios, 'payments' => $payments] = self::getRemainingRatios($eStructure, $eFinancialYear, $cInvoice, 'invoice', fn(\payment\Payment $ePayment) => $ePayment['invoiceFinal']->notEmpty() ? $ePayment['invoiceFinal']['id'] : $ePayment['invoice']['id']);
+		$finalByDeposit = [];
+
+		foreach($cInvoice as $eInvoice) {
+			$finalByDeposit += array_fill_keys(array_map(intval(...), $eInvoice['deposits']), $eInvoice['id']);
+		}
+
+		$getInvoiceId = fn(\payment\Payment $ePayment) => $ePayment['invoiceFinal']->notEmpty() ?
+			$ePayment['invoiceFinal']['id'] :
+			$finalByDeposit[$ePayment['invoice']['id']] ?? $ePayment['invoice']['id'];
+
+		['ratios' => $ratios, 'payments' => $payments] = self::getRemainingRatios($eStructure, $eFinancialYear, $cInvoice, 'invoice', $getInvoiceId, array_keys($finalByDeposit));
 
 		if($ratios === []) {
 			return [];
@@ -1786,7 +2002,7 @@ class ClosingAccrualLib {
 				'document' => $eInvoice['number'],
 				'documentDate' => $eInvoice['date'],
 				'counterpartLabel' => $customerAccountLabels[$eInvoice['customer']['id']] ?? self::getCollectiveLabel(self::FAMILY_CUSTOMER),
-				'isChecked' => self::isCheckedByDefault(self::FAMILY_CUSTOMER, $paid),
+				'isChecked' => self::isCheckedByDefault(self::FAMILY_CUSTOMER, $eInvoice['priceIncludingVat'], $paid),
 			] + self::getSettlement($paid));
 
 			$candidate['vatLabels'] = self::getVatLabels($candidate['accounts'], self::FAMILY_CUSTOMER, \preaccounting\FecLib::getSaleVatPendingAccount($eInvoice, $cConfigurationHistory), NULL);
@@ -1809,6 +2025,11 @@ class ClosingAccrualLib {
 	 */
 	private static function getUnsettledSales(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cAccount, array $customerAccountLabels, string $startDate): array {
 
+		// L'avoir d'une vente facturée après l'exercice n'est pas constaté sans elle
+		$creditNoteIdsAfter = array_keys(array_filter(\preaccounting\SaleLib::getCreditNoteDates($eStructure), fn(string $date) => $date > $eFinancialYear['endDate']));
+
+		$creditNoteDatesBefore = self::getCreditNoteDatesBefore($eStructure, $startDate, $eFinancialYear);
+
 		$cSale = \selling\Sale::model()
 			->select(['id', 'accountingHash', 'priceIncludingVat'])
 			->join(\selling\Customer::model(), 'm1.customer = m2.id AND (m2.accountingIgnoredAt IS NOT NULL OR m2.accountingNature IS NOT NULL)', 'LEFT')
@@ -1823,7 +2044,9 @@ class ClosingAccrualLib {
 			->where('m1.paymentStatus IS NULL OR m1.paymentStatus != '.\selling\Sale::model()->format(\selling\Sale::NEVER_PAID))
 			->where('m1.accountingIgnoredAt IS NULL')
 			->where('m1.priceExcludingVat != 0.0')
-			->where('m1.deliveredAt BETWEEN '.\selling\Sale::model()->format($startDate).' AND '.\selling\Sale::model()->format($eFinancialYear['endDate']))
+			->where('m1.deliveredAt BETWEEN '.\selling\Sale::model()->format($startDate).' AND '.\selling\Sale::model()->format($eFinancialYear['endDate']).($creditNoteDatesBefore === [] ? '' : ' OR m1.id IN ('.implode(', ', array_keys($creditNoteDatesBefore)).')'))
+			->where('m1.id', 'NOT IN', $creditNoteIdsAfter, if: $creditNoteIdsAfter !== [])
+			->where(\preaccounting\SaleLib::getCreditNoteSql($eStructure, $eFinancialYear['endDate']))
 			->getCollection(index: 'id');
 
 		['ratios' => $ratios, 'payments' => $payments] = self::getRemainingRatios($eStructure, $eFinancialYear, $cSale, 'sale', fn(\payment\Payment $ePayment) => $ePayment['sale']['id']);
@@ -1854,15 +2077,166 @@ class ClosingAccrualLib {
 				'eSale' => $eSale,
 				'name' => $eSale['customer']['name'],
 				'document' => $eSale['document'],
-				'documentDate' => $eSale['deliveredAt'],
+				'documentDate' => $creditNoteDatesBefore[$eSale['id']] ?? $eSale['deliveredAt'],
 				'deliveredAt' => $eSale['deliveredAt'],
 				'counterpartLabel' => $customerAccountLabels[$eSale['customer']['id']] ?? self::getCollectiveLabel(self::FAMILY_CUSTOMER),
-				'isChecked' => self::isCheckedByDefault(self::FAMILY_CUSTOMER, $paid),
+				'isChecked' => self::isCheckedByDefault(self::FAMILY_CUSTOMER, $eSale['priceIncludingVat'], $paid),
 			] + self::getSettlement($paid));
 
 			$candidate['vatLabels'] = self::getVatLabels($candidate['accounts'], self::FAMILY_CUSTOMER, \preaccounting\FecLib::getSaleVatPendingAccount($eSale, $cConfigurationHistory), NULL);
 
 			$candidates[] = $candidate;
+
+		}
+
+		return $candidates;
+
+	}
+
+	/**
+	 * Les avoirs sans facture livrés avant `$startDate`, d'une vente datée depuis, à la date de celle-ci : ils n'ont pas pu
+	 * entrer avant elle (`preaccounting\SaleLib::getCreditNoteDates()`). `filterNotImported()` retire ceux qui sont entrés. Celui qu'une
+	 * clôture d'avant `$startDate` a constaté sans que l'ouverture l'ait extourné est resté dans les comptes, et n'y
+	 * revient pas. Une clôture depuis `$startDate` se juge ensuite, dans `applyPrevious()`.
+	 *
+	 * @return array<int, string>
+	 */
+	private static function getCreditNoteDatesBefore(\structure\Structure $eStructure, string $startDate, FinancialYear $eFinancialYear): array {
+
+		$dates = array_filter(\preaccounting\SaleLib::getCreditNoteDates($eStructure), fn(string $date) => $date >= $startDate and $date <= $eFinancialYear['endDate']);
+
+		if($dates !== []) {
+
+			$dates = array_intersect_key($dates, array_flip(\selling\Sale::model()
+				->whereStructure($eStructure)
+				->whereId('IN', array_keys($dates))
+				->whereDeliveredAt('<', $startDate)
+				->getColumn('id')));
+
+		}
+
+		if($dates === []) {
+			return [];
+		}
+
+		$cFinancialYear = FinancialYearLib::getAll();
+
+		foreach(AccrualLib::getBySale(array_keys($dates)) as $id => $cAccrual) {
+
+			$eFinancialYearAccrued = self::getLastAccruedBefore($cAccrual, $cFinancialYear, $startDate);
+
+			if($eFinancialYearAccrued->notEmpty() and self::isAccrualReversed($eFinancialYearAccrued) === FALSE) {
+				unset($dates[$id]);
+			}
+
+		}
+
+		return $dates;
+
+	}
+
+	/** Le dernier exercice clos avant `$startDate` dont la clôture a constaté la pièce, vide sans trace. */
+	private static function getLastAccruedBefore(\Collection $cAccrual, \Collection $cFinancialYear, string $startDate): FinancialYear {
+
+		return $cFinancialYear
+			->find(fn(FinancialYear $eFinancialYear) => $eFinancialYear['endDate'] < $startDate and $cAccrual->contains(fn(Accrual $eAccrual) => $eAccrual['financialYear']->is($eFinancialYear)))
+			->sort(['endDate' => SORT_DESC])
+			->first() ?? new FinancialYear();
+
+	}
+
+	/**
+	 * L'ouverture de l'exercice suivant a extourné la constatation de cet exercice. L'extourne se reconnaît à la fin de son
+	 * empreinte, comme dans getAccrualsBefore() : celle d'un autre exercice est à une autre ouverture.
+	 */
+	private static function isAccrualReversed(FinancialYear $eFinancialYear): bool {
+
+		return \journal\Operation::model()
+			->whereDate(date('Y-m-d', strtotime($eFinancialYear['endDate'].' + 1 DAY')))
+			->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ACCRUAL.\journal\JournalSetting::HASH_LETTER_RETAINED)
+			->exists();
+
+	}
+
+	/**
+	 * En trésorerie, l'avoir que la clôture précédente a constaté et que l'ouverture a extourné arrive coché tant qu'il
+	 * n'est pas remboursé : décoché, l'extourne laisserait à l'exercice un produit déjà rendu. `applyPrevious()` le fait
+	 * pour une pièce datée d'un exercice précédent ; l'avoir a la date de sa vente, qui peut être de celui-ci. Celui que
+	 * l'ouverture n'a pas extourné n'arrive pas jusqu'ici (`getCreditNoteDatesBefore()`).
+	 *
+	 * Sa vente encore due et constatée avec lui arrive cochée aussi : l'avoir seul retirerait le produit d'une vente que
+	 * rien ne constate. Une facture qui réunit une vente que cette clôture n'a pas constatée arrive cochée sans être dite
+	 * constatée.
+	 */
+	private static function applyCreditNotesAccrued(array $candidates, FinancialYear $eFinancialYear): array {
+
+		$creditNotes = [];
+
+		foreach($candidates as $index => $candidate) {
+			if($candidate['source'] === self::SOURCE_SALE and $candidate['amountIncludingVat'] < 0.0) {
+				$creditNotes[$candidate['id']] = $index;
+			}
+		}
+
+		if($creditNotes === []) {
+			return $candidates;
+		}
+
+		$eFinancialYearPrevious = FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
+
+		if($eFinancialYearPrevious->empty()) {
+			return $candidates;
+		}
+
+		// Une vente négative sans vente d'origine, ou dont l'origine est supprimée, n'est pas un avoir : `applyPrevious()` suffit
+		$cSale = new \selling\SaleModel()
+			->select(['id', 'duplicateOf' => ['invoice']])
+			->join(new \selling\SaleModel(), 'm1.duplicateOf = m2.id')
+			->where('m1.id', 'IN', array_keys($creditNotes))
+			->getCollection();
+
+		$cInvoice = $cSale->getColumnCollection('duplicateOf')->getColumnCollection('invoice')->find(fn(\selling\Invoice $eInvoice) => $eInvoice->notEmpty());
+
+		$ccSaleInvoiced = $cInvoice->empty() ? new \Collection() : \selling\Sale::model()
+			->select(['id', 'invoice'])
+			->whereInvoice('IN', $cInvoice)
+			->getCollection(NULL, NULL, ['invoice', 'id']);
+
+		$saleIds = array_merge($cSale->getIds(), $cSale->getColumnCollection('duplicateOf')->getIds());
+
+		foreach($ccSaleInvoiced as $cSaleInvoiced) {
+			array_push($saleIds, ...$cSaleInvoiced->getIds());
+		}
+
+		$ccAccrual = AccrualLib::getBySale(array_unique($saleIds));
+		$isAccrued = fn(int $saleId): bool => ($ccAccrual[$saleId] ?? new \Collection())->contains(fn(Accrual $eAccrual) => $eAccrual['financialYear']->is($eFinancialYearPrevious));
+
+		$check = function(int $index, bool $isPreviousAccrued = TRUE) use(&$candidates, $eFinancialYearPrevious): void {
+			$candidates[$index] = ['isChecked' => TRUE, 'isPreviousAccrued' => $isPreviousAccrued, 'previousClosingDate' => $eFinancialYearPrevious['endDate']] + $candidates[$index];
+		};
+
+		foreach($cSale as $eSale) {
+
+			if($isAccrued($eSale['id']) === FALSE) {
+				continue;
+			}
+
+			$index = $creditNotes[$eSale['id']];
+			$eSaleOrigin = $eSale['duplicateOf'];
+
+			$indexOrigin = array_find_key($candidates, fn(array $candidate) => match($candidate['source']) {
+				self::SOURCE_SALE => $candidate['id'] === $eSaleOrigin['id'],
+				self::SOURCE_INVOICE => $eSaleOrigin['invoice']->notEmpty() and $candidate['id'] === $eSaleOrigin['invoice']['id'],
+				self::SOURCE_INVOICING => $eSaleOrigin['invoice']->notEmpty() and $candidate['eInvoicing']['invoice']->is($eSaleOrigin['invoice']),
+				default => FALSE,
+			});
+
+			if($indexOrigin === NULL) {
+				$check($index);
+			} else if($isAccrued($eSaleOrigin['id'])) {
+				$check($index);
+				$check($indexOrigin, $eSaleOrigin['invoice']->empty() or array_all($ccSaleInvoiced[$eSaleOrigin['invoice']['id']]->getIds(), $isAccrued));
+			}
 
 		}
 
@@ -1901,7 +2275,7 @@ class ClosingAccrualLib {
 
 		$cProof = \proof\Proof::model()
 			->select([
-				'id', 'fileName', 'nature', 'number', 'date', 'amount', 'vatByRate', 'currency', 'reading', 'edited', 'thirdPartyName', 'associate', 'createdAt',
+				'id', 'fileName', 'nature', 'number', 'date', 'amount', 'vatByRate', 'currency', 'reading', 'edited', 'thirdPartyName', 'associate', 'createdAt', 'erasedAt',
 				'thirdParty' => ['name', 'supplierAccountNumber'],
 			])
 			->whereStatus(\proof\Proof::ACTIVE)
@@ -1957,7 +2331,7 @@ class ClosingAccrualLib {
 					: $eProof['thirdParty']->getSupplierAccountLabel(),
 				'vatPendingServicePlan' => $vatPendingServicePlan,
 				'proofSettlement' => $settlements[$eProof['id']] ?? NULL,
-				'isChecked' => self::isCheckedByDefault(self::FAMILY_SUPPLIER, self::getPaidEmpty()),
+				'isChecked' => self::isCheckedByDefault(self::FAMILY_SUPPLIER, $amountExcludingVat + $vat, self::getPaidEmpty()),
 			] + self::getSettlement(self::getPaidEmpty()));
 
 			// Le compte habituel ne dépend que du tiers, et chacun coûte une requête sur le journal, sauf celui
@@ -2180,10 +2554,12 @@ class ClosingAccrualLib {
 	 * Le montant est celui de la répartition de l'acompte (`RatioTransactionLib`), le HT ou, pour une structure non
 	 * assujettie, le TTC. La constatation a la forme d'une facture d'achat non parvenue, sa TVA au 44586 :
 	 * - à l'engagement, l'import a écrit l'acompte au 409 pour son TTC, sa TVA au 44566 et contre-passée au 44587
-	 *   (articles 269 et 271 du CGI) : la TVA passée au 44566 se déduit, le 44587 la tient en attente jusqu'à la
-	 *   facture définitive, et la constatation porte toute sa TVA au 44586, que la déclaration ne lit pas, sans toucher
-	 *   ni le 409 ni le 44587 (verdict de droit du 2026-12-07). Seul un acompte importé, sa ligne au 409 datée au plus
-	 *   tard du dernier jour, se propose (filterPurchaseDepositsWritten()) ;
+	 *   (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2, pour un bien ; CGI, art. 269, 2, c, encore
+	 *   applicable en 2027 ; CIBS, art. L214-6, pour une prestation ; CGI, art. 271, I, 2 ; repris au 1er janvier 2027 par
+	 *   CIBS, art. L222-2 ; CGI, art. 271, I, 3, encore applicable en 2027 ; CIBS, art. L224-2) : la TVA passée au 44566
+	 *   se déduit, le 44587 la tient en attente jusqu'à la facture définitive, et la constatation porte toute sa TVA au
+	 *   44586, que la déclaration ne lit pas, sans toucher ni le 409 ni le 44587 (verdict de droit du 2026-12-07). Seul un
+	 *   acompte importé, sa ligne au 409 datée au plus tard du dernier jour, se propose (filterPurchaseDepositsWritten()) ;
 	 * - en trésorerie et à l'engagement porte fermée, l'acompte n'entre qu'avec son règlement, qui l'écrit de la même
 	 *   façon, au 409 pour ce qu'il règle, sa TVA au 44566 contre-passée au 44587 : le règlement déduit sa TVA, le
 	 *   44587 la tient en attente comme à l'engagement, et la constatation porte toute sa TVA, réglé ou non (verdict de
@@ -2212,12 +2588,11 @@ class ClosingAccrualLib {
 		$selection = \invoicing\Invoicing::getSelection();
 		$selection['depositOf'] = ['date', 'periodStartDate'];
 
-		$cInvoicing = \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model())
+		$cInvoicing = \invoicing\InvoicingLib::whereNotApprovedPartially(\invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model()))
 			->select($selection)
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->where(\invoicing\InvoicingLib::getDirectionCondition(\invoicing\Invoicing::IN))
 			->wherePdpStatus('!=', NULL)
-			->wherePdpStatus('!=', \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY)
 			->whereProfile(\invoicing\Invoicing::DEPOSIT)
 			->where('paymentStatus IS NULL OR paymentStatus != '.\invoicing\Invoicing::model()->format(\invoicing\Invoicing::NEVER_PAID))
 			->whereDate('<=', $eFinancialYear['endDate'])
@@ -2498,9 +2873,10 @@ class ClosingAccrualLib {
 	 *
 	 * @param string $property La colonne du règlement qui nomme la pièce (`getPaid()`)
 	 * @param \Closure $getDocumentId La pièce d'un règlement (`sumPaid()`)
+	 * @param int[] $depositIds Les acomptes des pièces, dont les règlements se comptent avec les leurs
 	 * @return array{ratios: array<int, float>, payments: array<int, array>} La part due par pièce restante, et les règlements de chaque pièce lue
 	 */
-	private static function getRemainingRatios(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cDocument, string $property, \Closure $getDocumentId): array {
+	private static function getRemainingRatios(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cDocument, string $property, \Closure $getDocumentId, array $depositIds = []): array {
 
 		$cDocument = self::filterNotImported($cDocument, $eFinancialYear);
 
@@ -2508,7 +2884,7 @@ class ClosingAccrualLib {
 			return ['ratios' => [], 'payments' => []];
 		}
 
-		$cPayment = self::getPaid($eStructure, $property, $cDocument->getIds());
+		$cPayment = self::getPaid($eStructure, $property, array_merge($cDocument->getIds(), $depositIds));
 		$payments = self::sumPaid($cPayment, $eFinancialYear, $getDocumentId);
 
 		$ratios = [];
@@ -2600,9 +2976,12 @@ class ClosingAccrualLib {
 	 *
 	 * Le règlement qui décide est celui que l'écran montre pour dire pourquoi la pièce est rangée où
 	 * elle l'est : parmi ceux d'après le dernier jour, le plus récent des rapprochés d'une opération
-	 * bancaire, à défaut le plus récent. C'est la même hiérarchie que `isCheckedByDefault()`.
+	 * bancaire, à défaut le plus récent. Le sens de la somme n'y compte pas, quand il décide de
+	 * la case (`isCheckedByDefault()`).
+	 *
+	 * @param ?\Closure $getSign Ce qui ramène un règlement au signe de sa pièce, quand il peut le contredire
 	 */
-	private static function sumPaid(\Collection $cPayment, FinancialYear $eFinancialYear, \Closure $getDocumentId): array {
+	private static function sumPaid(\Collection $cPayment, FinancialYear $eFinancialYear, \Closure $getDocumentId, ?\Closure $getSign = NULL): array {
 
 		$payments = [];
 
@@ -2610,15 +2989,16 @@ class ClosingAccrualLib {
 
 			$documentId = $getDocumentId($ePayment);
 			$side = (\preaccounting\FecPaymentLib::getPaymentDate($ePayment) <= $eFinancialYear['endDate']) ? 'before' : 'after';
+			$amount = (($getSign === NULL) ? 1 : $getSign($ePayment)) * (float)$ePayment['amountIncludingVat'];
 
 			$payments[$documentId] ??= self::getPaidEmpty();
-			$payments[$documentId][$side] = round($payments[$documentId][$side] + (float)$ePayment['amountIncludingVat'], 2);
+			$payments[$documentId][$side] = round($payments[$documentId][$side] + $amount, 2);
 			$payments[$documentId]['count']++;
 
 			if($side === 'after') {
 
 				if($ePayment['cashflow']->notEmpty()) {
-					$payments[$documentId]['afterBank'] = round($payments[$documentId]['afterBank'] + (float)$ePayment['amountIncludingVat'], 2);
+					$payments[$documentId]['afterBank'] = round($payments[$documentId]['afterBank'] + $amount, 2);
 				}
 
 				if(self::isMoreDeciding($ePayment, $payments[$documentId]['ePaymentDeciding'])) {
@@ -2708,33 +3088,35 @@ class ClosingAccrualLib {
 	 * prouve que la vente était due au dernier jour. Un règlement saisi après coup, en espèces ou
 	 * sans opération bancaire, ne le prouve pas : en dev, 556 des 668 ventes réglées après le
 	 * dernier jour étaient des espèces de 2025 saisies en masse en 2026 (même fichier, mesure du 09/10/2026).
-	 * Arbitrage du 09/10/2026, précisé le même jour sur cette mesure.
+	 * Arbitrage du 09/10/2026, précisé le même jour sur cette mesure. Les sommes passées en banque
+	 * après le dernier jour comptent pour leur net, qui doit être dans le sens de la pièce : positif pour une vente, dont
+	 * la somme rendue au client n'est pas un encaissement, négatif pour un avoir.
 	 *
 	 * Une facture reçue dont une déclaration a déjà déduit la taxe arrive cochée : décochée, la dette
 	 * manquerait au bilan et la taxe déduite resterait au crédit du 44585 sans règlement pour la
 	 * solder (`getVatDeducted()`).
 	 */
-	private static function isCheckedByDefault(string $family, array $paid, bool $isDeducted = FALSE): bool {
+	private static function isCheckedByDefault(string $family, float $amountIncludingVat, array $paid, bool $isDeducted = FALSE): bool {
 
 		return match($family) {
-			self::FAMILY_CUSTOMER => ($paid['afterBank'] !== 0.0),
+			self::FAMILY_CUSTOMER => ($paid['afterBank'] * $amountIncludingVat > 0.0),
 			self::FAMILY_SUPPLIER => $isDeducted,
 		};
 
 	}
 
 	/**
-	 * La part de la TVA de chaque compte d'une facture reçue qu'une déclaration a déjà déduite avant le
-	 * règlement (CGI, art. 271, I, 2 et 3 ; CGI, art. 269, 2, a) : l'écriture de clôture la porte au
-	 * débit du 44585, qui solde la constatation de la déclaration, au lieu de la poser une seconde fois
-	 * en TVA à payer ou en attente (`getEntryLines()`). Le reste de la trace au dernier jour
+	 * La part de la TVA de chaque compte d'une facture reçue qu'une déclaration a déjà déduite avant le règlement
+	 * (CGI, art. 271, I, 2 ; repris au 1er janvier 2027 par CIBS, art. L222-2 ; CGI, art. 271, I, 3, encore applicable en
+	 * 2027 ; CIBS, art. L224-2 ; CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2) : l'écriture
+	 * de clôture la porte au débit du 44585, qui solde la constatation de la déclaration, au lieu de la poser une
+	 * seconde fois en TVA à payer ou en attente (`getEntryLines()`). Le reste de la trace au dernier jour
 	 * (`vat\DeclarationPurchaseLib::getDeductedDueAt()`) se prend compte par compte, la part 44562 sur les
-	 * immobilisations comme la trace l'a coupée (`\asset\AssetLib::isAsset()`), la part 44566 sur les
-	 * autres, chacun dans la limite de sa propre TVA : jamais plus que la TVA due de la facture, et ce
-	 * que la trace ne couvre pas garde le compte de `getVatLabels()`. Les comptes dont la TVA est
-	 * déductible dès la facture se servent d'abord : une prestation dont la TVA attend le règlement
-	 * n'a de droit qu'au paiement, et ne prend que ce que la trace laisse, quand la déclaration l'a
-	 * déduite sur le choix de la période.
+	 * immobilisations comme la trace l'a coupée (`\asset\AssetLib::isAsset()`), la part 44566 sur les autres, chacun
+	 * dans la limite de sa propre TVA : jamais plus que la TVA due de la facture, et ce que la trace ne couvre pas
+	 * garde le compte de `getVatLabels()`. Les comptes dont la TVA est déductible dès la facture se servent d'abord :
+	 * une prestation dont la TVA attend le règlement n'a de droit qu'au paiement, et ne prend que ce que la trace
+	 * laisse, quand la déclaration l'a déduite sur le choix de la période.
 	 *
 	 * Un avoir solde au crédit du 44585 la constatation que sa déclaration a passée au débit, que ses montants soient
 	 * négatifs ou positifs : le reste de la trace est positif, il se prend sur la TVA des comptes dans le sens de la
@@ -2842,7 +3224,8 @@ class ClosingAccrualLib {
 	 *
 	 * Une FNP fait une écriture par pièce : ses comptes de charge au débit pour le HT, la TVA à payer
 	 * (44586) au débit, le fournisseur à recevoir (408) au crédit pour le TTC. Les FAE d'un même
-	 * client font une seule écriture, ventes facturées et lignes du cahier confondues : le client à
+	 * client font une écriture, ou plusieurs quand leurs pièces jointes dépasseraient la colonne de la
+	 * pièce, ventes facturées et lignes du cahier confondues : le client à
 	 * établir (4181) au débit pour le TTC, les comptes de produit au crédit pour le HT, la TVA à
 	 * établir (44587) au crédit. C'est le regroupement de la planche du bout 39 : le tiers se lettre
 	 * ensuite en une fois, quand sa facture arrive.
@@ -2866,14 +3249,39 @@ class ClosingAccrualLib {
 
 		$groups = [];
 
+		[, $documentMax] = \journal\Operation::model()->getPropertyRange('document');
+		$chunks = [];
+
 		foreach($candidates as $candidate) {
 
 			// Deux lignes saisies sous le même libellé sont la même pièce : une seule écriture, comme deux
-			// ventes d'un même client.
+			// ventes d'un même client. Une ligne saisie n'entre pas dans l'écriture de ces ventes : relue, elle serait
+			// perdue derrière la pièce proposée (`getCandidatesFromWritten()`).
 			$key = match($candidate['family']) {
 				self::FAMILY_SUPPLIER => ($candidate['source'] === self::SOURCE_MANUAL) ? self::FAMILY_SUPPLIER.'-'.self::SOURCE_MANUAL.'-'.$candidate['document'] : self::getKey($candidate),
-				self::FAMILY_CUSTOMER => $candidate['family'].'-'.$candidate['counterpartLabel'].'-'.$candidate['name'],
+				self::FAMILY_CUSTOMER => $candidate['family'].'-'.$candidate['counterpartLabel'].'-'.$candidate['name'].(($candidate['source'] === self::SOURCE_MANUAL) ? '-'.self::SOURCE_MANUAL.'-'.$candidate['document'] : ''),
 			};
+
+			// Des pièces qui ne tiennent plus dans la colonne ouvrent une autre écriture du même client, plutôt qu'une
+			// pièce tronquée : chaque candidate se relit par sa pièce entière, cherchée dans la pièce écrite découpée
+			// sur la virgule (`getWrittenDocuments()`, `getCandidatesFromWritten()`, `getLatestAccrued()`)
+			$document = ClosingAccrualUi::getEntryDocument(['candidates' => [$candidate]]);
+			$chunks[$key] ??= ['index' => 0, 'documents' => []];
+
+			if(in_array($document, $chunks[$key]['documents'], TRUE) === FALSE) {
+
+				$documents = [...$chunks[$key]['documents'], $document];
+
+				if($chunks[$key]['documents'] !== [] and mb_strlen(implode(', ', $documents)) > $documentMax) {
+					$chunks[$key]['index']++;
+					$documents = [$document];
+				}
+
+				$chunks[$key]['documents'] = $documents;
+
+			}
+
+			$key .= '-'.$chunks[$key]['index'];
 
 			// Le vendeur lu sur un justificatif n'est pas un tiers : son nom va au libellé, pas aux lignes (L3-45)
 			$groups[$key] ??= [
@@ -2914,6 +3322,27 @@ class ClosingAccrualLib {
 		$lines = [];
 
 		foreach($groups as $group) {
+
+			// Une vente et son avoir du même montant ne laisseraient aucune ligne, donc ni empreinte ni trace : l'exercice
+			// suivant reprendrait le produit au règlement de l'un des deux. Un groupe qui garde une ligne ne se sépare pas,
+			// il rendrait à reprendre un point déjà passé.
+			$candidatesNegative = array_filter($group['candidates'], fn(array $candidate) => $candidate['amountIncludingVat'] < 0.0);
+
+			if(
+				$candidatesNegative !== [] and
+				count($candidatesNegative) < count($group['candidates']) and
+				array_all([...$group['accounts'], ...$group['vat']], fn(float $amount) => $amount === 0.0)
+			) {
+
+				array_push(
+					$lines,
+					...self::getEntryLines(array_diff_key($group['candidates'], $candidatesNegative), $cAccount, $eFinancialYear),
+					...self::getEntryLines($candidatesNegative, $cAccount, $eFinancialYear)
+				);
+
+				continue;
+
+			}
 
 			$description = ClosingAccrualUi::getEntryDescription($group, $eFinancialYear);
 			$document = ClosingAccrualUi::getEntryDocument($group);
@@ -3306,6 +3735,18 @@ class ClosingAccrualLib {
 
 		Accrual::model()->beginTransaction();
 
+		// Avant les traces qu'il retire : le groupe se relit sous verrou en première lecture (`ReconciliationLib::lockEntry()`)
+		$failName = ReconciliationLib::lockEntry($eFinancialYear, $eReconciliation);
+
+		if($failName !== NULL) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			Accrual::model()->commit();
+
+			throw new \FailAction($failName);
+
+		}
+
 		AccrualLib::deleteByFinancialYear($eFinancialYear);
 
 		ReconciliationLib::writeEntry($eFinancialYear, $eReconciliation, $entry, $description);
@@ -3460,7 +3901,10 @@ class ClosingAccrualLib {
 		$counterpart = $lines[array_key_last($lines)];
 		$eThirdParty = $counterpart['eThirdParty'];
 
-		$isGroup = fn(\journal\Operation $eOperation) => ($eOperation['description'] === $counterpart['description'] and $eOperation['document'] === $counterpart['document']);
+		// Le libellé écrit a pu être coupé à la borne de sa colonne (ReconciliationLib::getOperations())
+		$description = \journal\OperationLib::cutDescription($counterpart['description']);
+
+		$isGroup = fn(\journal\Operation $eOperation) => ($eOperation['description'] === $description and $eOperation['document'] === $counterpart['document']);
 
 		$counterpartIndexes = array_keys(array_filter($operations, fn(\journal\Operation $eOperation) => (
 			$isGroup($eOperation) and
@@ -3698,6 +4142,9 @@ class ClosingAccrualLib {
 	 * lignes, les factures d'un même client y étant citées ensemble. Deux candidates de même pièce
 	 * ne se distinguent donc pas, et une candidate dont la pièce a changé de date ou de statut depuis
 	 * le groupe, sans être née après lui, se relit décochée sans être dite neuve.
+	 *
+	 * Une vente facturée depuis se relit cochée quand le groupe porte une ligne du cahier de caisse qu'elle remplace
+	 * (`documentsReplaced`) : la structure avait déjà choisi de la constater.
 	 */
 	public static function applyWritten(array $candidates, \Collection $cOperationWritten): array {
 
@@ -3733,7 +4180,10 @@ class ClosingAccrualLib {
 			// écrite : sa case inactive ne laisserait aucun moyen de la décocher.
 			$documentsCandidate = in_array($candidate['source'], [self::SOURCE_PASS, self::SOURCE_PASS_DEPOSIT], TRUE) ? $documentsByCounterpart[$candidate['counterpartLabel']] : $documents;
 
-			$isChecked = ($candidate['isAccountMissing'] === FALSE and in_array(ClosingAccrualUi::getEntryDocument(['candidates' => [$candidate]]), $documentsCandidate, TRUE));
+			$isChecked = (
+				$candidate['isAccountMissing'] === FALSE and
+				array_intersect([ClosingAccrualUi::getEntryDocument(['candidates' => [$candidate]]), ...($candidate['documentsReplaced'] ?? [])], $documentsCandidate) !== []
+			);
 
 			$candidates[$index]['isChecked'] = $isChecked;
 			$candidates[$index]['isNew'] = ($isChecked === FALSE and self::getCreatedAt($candidate) > $writtenAt);
@@ -3779,10 +4229,13 @@ class ClosingAccrualLib {
 	 * lus reviennent sur la ligne de saisie, qui réécrit donc la même écriture. Une écriture qui mouvementait plusieurs
 	 * comptes revient sur autant de lignes de saisie sous le même libellé, la TVA partagée au prorata,
 	 * le dernier compte prenant le reste : elles redonnent la même écriture, groupées par ce libellé.
+	 *
+	 * @param list<string> $settledDocuments Les pièces que la clôture ne propose plus parce qu'une candidate les remplace
+	 * (getCandidatesWithExcluded()) : leurs lignes ne reviennent pas en saisie, et le point est à reprendre
 	 */
-	public static function getCandidatesFromWritten(array $candidates, \Collection $cOperationWritten, \Collection $cAccount): array {
+	public static function getCandidatesFromWritten(array $candidates, \Collection $cOperationWritten, \Collection $cAccount, array $settledDocuments = []): array {
 
-		$claimed = array_map(fn($candidate) => ClosingAccrualUi::getEntryDocument(['candidates' => [$candidate]]), $candidates);
+		$claimed = array_merge($settledDocuments, array_map(fn($candidate) => ClosingAccrualUi::getEntryDocument(['candidates' => [$candidate]]), $candidates));
 
 		$counterpartClasses = [
 			\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_TO_PAY_CLASS,
@@ -3818,7 +4271,7 @@ class ClosingAccrualLib {
 				continue;
 			}
 
-			if(array_intersect(explode(', ', $eOperation['document']), $claimed) !== []) {
+			if(array_intersect(self::getEntryDocuments((string)$eOperation['document']), $claimed) !== []) {
 				continue;
 			}
 
@@ -4107,10 +4560,27 @@ class ClosingAccrualLib {
 		$documents = [];
 
 		foreach($cOperationWritten as $eOperation) {
-			array_push($documents, ...explode(', ', $eOperation['document']));
+			array_push($documents, ...self::getEntryDocuments((string)$eOperation['document']));
 		}
 
 		return array_values(array_unique($documents));
+
+	}
+
+	/**
+	 * Les pièces que cite une ligne du groupe. Celle d'une ligne de caisse a elle-même une virgule (`\cash\CashUi::getName()`) :
+	 * chaque morceau est rendu seul, puis joint au suivant.
+	 */
+	private static function getEntryDocuments(string $document): array {
+
+		$parts = explode(', ', $document);
+		$documents = $parts;
+
+		foreach(array_slice($parts, 1) as $index => $part) {
+			$documents[] = $parts[$index].', '.$part;
+		}
+
+		return $documents;
 
 	}
 
@@ -4192,7 +4662,7 @@ class ClosingAccrualLib {
 		return [
 			'id', 'customer' => ['name', 'type', 'thirdParty'], 'deliveredAt', 'document', 'structure', 'profile', 'taxes',
 			'hasVat', 'priceExcludingVat', 'priceIncludingVat', 'vat', 'vatByRate', 'paymentAmount',
-			'shipping', 'shippingVatRate', 'accountingHash', 'createdAt',
+			'shipping', 'shippingVatRate', 'accountingHash', 'createdAt', 'duplicateOf',
 			'invoice' => ['number', 'date', 'accountingHash', 'createdAt'],
 			'cItem' => \preaccounting\ResumeLib::selectSaleItems(),
 		];

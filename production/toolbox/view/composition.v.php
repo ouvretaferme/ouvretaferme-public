@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('plan', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_BASKET;
 
 	$t->title = s("Paniers de l'année");
@@ -20,7 +20,7 @@ new AdaptativeView('plan', function($data, StructureTemplate $t) {
  */
 new AdaptativeView('home', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_BASKET;
 
 	$t->title = s("Paniers de l'année");
@@ -39,7 +39,7 @@ new AdaptativeView('home', function($data, StructureTemplate $t) {
  */
 new AdaptativeView('start', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_BASKET;
 
 	$t->title = s("Paniers de l'année");

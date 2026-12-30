@@ -2191,8 +2191,8 @@ class VehiclesTest extends \Test {
 		$this->assertTrue($store['walls'], 'chacune dans l\'emprise du hangar');
 		$this->assertTrue($store['front'] <= -20, 'la plus en avant finit à '.$store['front'].' m, 2 m derrière le dedans de la porte');
 		$this->assertTrue($store['overlap'] < .01, 'celle qui entre ne passe sur aucune caisse rangée ('.$store['overlap'].' m au plus)');
-		$this->assertEquals(1, $store['contents'], 'la caisse du socle a une pièce de récolte');
-		$this->assertEquals(array_fill(0, 9, $store['lid'] - 1), $store['closed'], 'que n\'ont ni la caisse de la remorque ni aucune des caisses rangées, qui portent à sa place les planches de leur couvercle');
+		$this->assertEquals(2, $store['contents'], 'la caisse du socle a deux pièces de récolte, les feuilles et leur cœur');
+		$this->assertEquals(array_fill(0, 9, $store['lid'] - 2), $store['closed'], 'que n\'ont ni la caisse de la remorque ni aucune des caisses rangées, qui portent à sa place les planches de leur couvercle');
 		$this->assertTrue($store['topped'], 'et ce couvercle est le dessus de chaque caisse');
 
 	}

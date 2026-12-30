@@ -47,7 +47,7 @@ class ContractWaitingUi {
 
 	}
 
-	/** « 1re », « 2e » : la place dans la liste, la même sur la carte de l'adhérent et dans l'onglet. */
+	/** « 1re », « 2e » : la place de l'adhérent dans la liste, sur sa carte. L'onglet du contrat compte des rangs. */
 	public static function getRank(ContractWaiting $eContractWaiting): string {
 		return p("{value}<sup>re</sup>", "{value}<sup>e</sup>", $eContractWaiting['rank']);
 	}
@@ -94,7 +94,7 @@ class ContractWaitingUi {
 		$rows .= \main\MailStructureUi::getText($text);
 		$rows .= \main\MailStructureUi::getAction(s("Voir la place proposée"), $url);
 
-		return \main\MailStructureUi::formatRows($eStructureAmap, s("Une place est libre pour vous sur « {value} »", $eContract['name']), $intro."\n\n".$text."\n\n".$url, $rows);
+		return \main\MailStructureUi::formatRows($eStructureAmap, s("Une place est libre pour vous sur « {value} »", $eContract['name']), $intro."\n\n".\main\MailStructureUi::toText($text)."\n\n".$url, $rows);
 
 	}
 
@@ -108,21 +108,29 @@ class ContractWaitingUi {
 		$eStructureAmap = $eContract['producer']['amap'];
 
 		$intro = s("Bonjour,");
+		$closed = $eContract->getOfferClosed();
 		$text = p(
-			"Une place est libre sur le contrat « {contract} » dans {amap}, et {value} personne attend sur la liste d'attente. Vous pouvez lui proposer la place.",
-			"Une place est libre sur le contrat « {contract} » dans {amap}, et {value} personnes attendent sur la liste d'attente. Vous pouvez proposer la place à l'une d'elles.",
+			"Une place est libre sur le contrat « {contract} » dans {amap}, et {value} personne attend sur la liste d'attente.",
+			"Une place est libre sur le contrat « {contract} » dans {amap}, et {value} personnes attendent sur la liste d'attente.",
 			$waitings,
 			[
 				'contract' => encode($eContract['name']),
 				'amap' => encode($eStructureAmap['name'])
 			]
-		);
+		).' '.match($closed) {
+			NULL => p("Vous pouvez lui proposer la place.", "Vous pouvez proposer la place à l'une d'elles.", $waitings),
+			SubscriptionLib::REFUSED_SUBSCRIPTION_CLOSED => s("Les souscriptions sont closes depuis le {value}. Prolongez-les pour proposer la place.", \util\DateUi::numeric($eContract['subscriptionEndAt'], \util\DateUi::DATE)),
+			SubscriptionLib::REFUSED_LATE_DENIED => s("Ce contrat n'accepte pas de souscription après son début. Acceptez les souscriptions en cours de contrat pour proposer la place."),
+			SubscriptionLib::REFUSED_PRODUCTS_DISABLED => $eStructureView->is($eContract['producer']['producer'])
+				? s("Tous les produits de ce contrat sont désactivés. Réactivez-en un pour proposer la place.")
+				: s("Tous les produits de ce contrat sont désactivés.")
+		};
 
 		$url = \Lime::getUrl().ContractUi::urlContract($eStructureView, $eContract, 'attente');
 
 		$rows = \main\MailStructureUi::getText($intro);
 		$rows .= \main\MailStructureUi::getText($text);
-		$rows .= \main\MailStructureUi::getAction(s("Proposer à la liste d'attente"), $url);
+		$rows .= \main\MailStructureUi::getAction(($closed === NULL) ? s("Proposer à la liste d'attente") : s("Voir la liste d'attente"), $url);
 
 		return \main\MailStructureUi::formatRows($eStructureAmap, s("Une place est libre sur « {value} »", $eContract['name']), $intro."\n\n".\main\MailStructureUi::toText($text)."\n\n".$url, $rows);
 

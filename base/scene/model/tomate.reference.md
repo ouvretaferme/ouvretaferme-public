@@ -24,9 +24,9 @@ Plant adulte en pleine saison (juillet à septembre), au potager, conduit sur un
 
 ## Couleurs (quatre au plus)
 - Clair : `#c9a066`, le tuteur (bois clair, le plus fort contraste avec le feuillage).
-- Moyen : `#3a6e27`, les feuilles des deux étages hauts, vert sombre pour que le rouge des grappes s'en détache.
-- Sombre : `#24501c`, les feuilles basses, plus vieilles et à l'ombre.
-- Tige : `#6f9a3a`, vert plus jaune que les feuilles (non modélisée : invisible en jeu, ses triangles vont à une septième feuille).
+- Moyen : `#427a2d`, les feuilles des deux étages hauts, vert sombre pour que le rouge des grappes s'en détache.
+- Sombre : `#2a5a20`, les feuilles basses, plus vieilles et à l'ombre.
+- Tige : `#7fa645`, vert plus jaune que les feuilles (non modélisée : invisible en jeu, ses triangles vont à une septième feuille).
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`). Famille « palissé », `aligned: true`, jusqu'à 356 plants un même jour.
@@ -40,3 +40,10 @@ Plant adulte en pleine saison (juillet à septembre), au potager, conduit sur un
 - KPU Plant Database : 5 à 9 folioles de tailles variables, feuilles de 10 à 30 cm ([lien](https://plantdatabase.kpu.ca/Plant/lyly)).
 - Chambre d'agriculture de Guyane, fiche tomate : environ 50 cm entre plants sur le rang ([lien](https://guyane.chambre-agriculture.fr/fileadmin/user_upload/National/FAL_commun/publications/Guyane/pi-tomate-rogn.pdf)).
 - Futura Sciences et Jardiner malin : ébourgeonnage des gourmands, conduite sur un brin, tige attachée tous les 15 à 20 cm ([Futura](https://www.futura-sciences.com/maison/questions-reponses/jardinage-tomate-taille-entretien-vos-plants-9383/), [Jardiner malin](https://www.jardiner-malin.fr/fiche/tomates-en-cage.html)).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des éclats posés à plat le long du tuteur, un sapin.
+- Trait retenu : quatorze feuilles composées qui s'arquent et retombent, sur une tige verte distincte du tuteur, sombres en bas et claires en tête.
+- Couleurs : `#24501c` et `#3a6e27` partent ; `#7fa645`, `#2a5a20` et `#427a2d` arrivent.
+- Triangles 118 avant, 176 après, maximum 177.
+- Source : cette fiche, aucune photo mesurée.

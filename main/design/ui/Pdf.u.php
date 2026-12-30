@@ -59,7 +59,7 @@ class PdfUi {
 			[s("Production"), [
 				[s("Plan de culture"), 'series/series:getCultivation', 'structure', ''],
 				[s("Plan d'assolement"), 'series/series:getSoil', 'structure', ''],
-				[s("Plan de la ferme"), 'map/map:getPlan', 'structure', ''],
+				[s("Plan des parcelles"), 'map/map:getPlan', 'structure', ''],
 				[s("Prévisionnel financier"), 'plant/pdf:getForecast', 'structure', ''],
 				[s("Planning de travail"), 'work/planning:getWeeklyPdf', 'structure', ''],
 			]],
@@ -86,33 +86,33 @@ class PdfUi {
 
 		$h .= '<h2>'.s("Le châssis").'</h2>';
 
-		$h .= '<p>'.s("Six briques, dans <code>main\PdfUi</code>. Un document les assemble, il n'en redessine aucune. Ce qui suit est rendu par le gabarit des PDF lui-même, dans une iframe : la page du design system ne réécrit pas la charte, elle l'affiche.").'</p>';
+		$h .= '<p>'.s("Six briques, dans {value}. Un document les assemble, il n'en redessine aucune. Ce qui suit est rendu par le gabarit des PDF lui-même, dans une iframe : la page du design system ne réécrit pas la charte, elle l'affiche.", DesignUi::getCode('main\PdfUi')).'</p>';
 
 		$h .= $this->getBrick(
 			'brand',
 			s("En-tête de marque"),
-			s("<code>getHeader()</code> : la marque en haut à gauche, identique partout. Le SVG suit <code>currentColor</code>, donc la même marque sert en couleur et en réserve sur un aplat."),
+			s("{call} : la marque en haut à gauche, identique partout. Le SVG suit {color}, donc la même marque sert en couleur et en réserve sur un aplat.", ['call' => DesignUi::getCode('getHeader()'), 'color' => DesignUi::getCode('currentColor')]),
 			'4.5'
 		);
 
 		$h .= $this->getBrick(
 			'structure',
 			s("Bloc de la structure"),
-			s("<code>getStructure(\$eStructure, \$title, \$meta)</code> : à qui appartient le document, et lequel est-ce. Le logo s'affiche s'il existe, le titre et la période se lisent d'un seul regard. Le titre est du texte brut et se fait encoder ici ; la méta est du HTML, assemblée par l'appelant."),
+			s("{value} : à qui appartient le document, et lequel est-ce. Le logo s'affiche s'il existe, le titre et la période se lisent d'un seul regard. Le titre est du texte brut et se fait encoder ici ; la méta est du HTML, assemblée par l'appelant.", DesignUi::getCode('getStructure($eStructure, $title, $meta)')),
 			'13'
 		);
 
 		$h .= $this->getBrick(
 			'title',
 			s("Titre sans structure"),
-			s("<code>getTitle(\$title, \$lede)</code> : pour un document qui n'appartient à aucune ferme. Il prend la place laissée libre par le bloc central, à gauche et en grand."),
+			s("{value} : pour un document qui n'appartient à aucune structure. Il prend la place laissée libre par le bloc central, à gauche et en grand.", DesignUi::getCode('getTitle($title, $lede)')),
 			'15'
 		);
 
 		$h .= $this->getBrick(
 			'figures',
 			s("Bande de chiffres"),
-			s("<code>getFigures([[valeur, libellé], …])</code> : ce qu'on retient sans lire. Trois entrées est le bon compte : deux ne font pas une bande, quatre ne se retiennent plus, sauf si chacune répond à une colonne du document, comme les quatre zones d'un relevé. Un chiffre qui a besoin d'une précision prend un triplet <code>[valeur, libellé, annotation]</code>, où l'annotation est du HTML."),
+			s("{call} : ce qu'on retient sans lire. Trois entrées est le bon compte : deux ne font pas une bande, quatre ne se retiennent plus, sauf si chacune répond à une colonne du document, comme les quatre zones d'un relevé. Un chiffre qui a besoin d'une précision prend un triplet {triplet}, où l'annotation est du HTML.", ['call' => DesignUi::getCode('getFigures([[valeur, libellé], …])'), 'triplet' => DesignUi::getCode('[valeur, libellé, annotation]')]),
 			'10.5'
 		);
 
@@ -126,18 +126,18 @@ class PdfUi {
 		$h .= $this->getBrick(
 			'toc',
 			s("Sommaire"),
-			s("<code>getToc([[titre, [libellé, …]], …])</code> : ce que contient un document de plusieurs feuilles, sous sa bande de chiffres. Une section par titre, et les feuilles numérotées dans l'ordre où on les tourne."),
+			s("{value} : ce que contient un document de plusieurs feuilles, sous sa bande de chiffres. Une section par titre, et les feuilles numérotées dans l'ordre où on les tourne.", DesignUi::getCode('getToc([[titre, [libellé, …]], …])')),
 			'16.5'
 		);
 
 		$h .= $this->getBrick(
 			'footer',
 			s("Pied de page"),
-			s("<code>getFooter(\$eStructure, \$note, \$page)</code> : qui édite, de qui c'est le document, où l'on en est. La grille compte ses colonnes : une colonne vide laisserait un tiers de la largeur en attente de rien. Les trois variantes sont montrées dans cet ordre : trois colonnes, deux, une."),
+			s("{value} : qui édite, de qui c'est le document, où l'on en est. La grille compte ses colonnes : une colonne vide laisserait un tiers de la largeur en attente de rien. Les trois variantes sont montrées dans cet ordre : trois colonnes, deux, une.", DesignUi::getCode('getFooter($eStructure, $note, $page)')),
 			'19.5'
 		);
 
-		$h .= '<p>'.s("La page elle-même n'est pas une brique. <code>getPage(\$margin, \$landscape)</code> pose son format A4, en portrait ou en paysage, et ses marges, 1 cm si le document n'en demande pas d'autres. Le gabarit ne réserve que le bas de la page, pour le pied paginé, donc chaque document pose les siennes par <code>getPage()</code>.").'</p>';
+		$h .= '<p>'.s("La page elle-même n'est pas une brique. {page} pose son format A4, en portrait ou en paysage, et ses marges, 1 cm si le document n'en demande pas d'autres. Le gabarit ne réserve que le bas de la page, pour le pied paginé, donc chaque document pose les siennes par {call}.", ['page' => DesignUi::getCode('getPage($margin, $landscape)'), 'call' => DesignUi::getCode('getPage()')]).'</p>';
 
 		$h .= '<h2>'.s("Les quatre cas").'</h2>';
 
@@ -176,12 +176,12 @@ class PdfUi {
 		$h .= $this->getBrick(
 			'table',
 			s("Tableau bordé"),
-			s("<code>&lt;table class=\"{table}\"&gt;</code>, et {title} sur la ligne qui ouvre un groupe. Un filet sépare les lignes, l'en-tête passe en capitales et un trait noir ferme le tableau. {document} sur l'en-tête d'une colonne de pièce lui garde une largeur minimale, sans l'empêcher de revenir à la ligne. {name} fait de même pour une colonne de nom, un tiers ou un client. {wrap} sur la cellule d'un libellé le laisse se couper dans une chaîne sans espace, qui fixerait sinon la largeur de sa colonne. Les documents comptables et les attestations de formation le partagent, ses règles vivent donc dans la feuille des PDF et non dans celle d'un package.", [
-				'table' => DesignUi::getName('pdf-table-bordered'),
-				'title' => '<code>'.DesignUi::getName('pdf-tr-title').'</code>',
-				'document' => '<code>'.DesignUi::getName('pdf-th-document').'</code>',
-				'name' => '<code>'.DesignUi::getName('pdf-th-name').'</code>',
-				'wrap' => '<code>'.DesignUi::getName('pdf-td-wrap').'</code>',
+			s("{table}, et {title} sur la ligne qui ouvre un groupe. Un filet sépare les lignes, l'en-tête passe en capitales et un trait noir ferme le tableau. {document} sur l'en-tête d'une colonne de pièce lui garde une largeur minimale, sans l'empêcher de revenir à la ligne. {name} fait de même pour une colonne de nom, un tiers ou un client. {wrap} sur la cellule d'un libellé le laisse se couper dans une chaîne sans espace, qui fixerait sinon la largeur de sa colonne. Les documents comptables et les attestations de formation le partagent, ses règles vivent donc dans la feuille des PDF et non dans celle d'un package.", [
+				'table' => DesignUi::getCode('&lt;table class="'.DesignUi::getName('pdf-table-bordered').'"&gt;'),
+				'title' => DesignUi::getCode(DesignUi::getName('pdf-tr-title')),
+				'document' => DesignUi::getCode(DesignUi::getName('pdf-th-document')),
+				'name' => DesignUi::getCode(DesignUi::getName('pdf-th-name')),
+				'wrap' => DesignUi::getCode(DesignUi::getName('pdf-td-wrap')),
 			]),
 			'45'
 		);
@@ -194,9 +194,9 @@ class PdfUi {
 
 			$h .= $this->getCase(
 				s("En regard"),
-				s("Un seul tableau, <code>&lt;table class=\"{table}\"&gt;</code>, dont chaque ligne porte ses deux moitiés, la seconde ouverte par une cellule {split}. Deux tableaux côte à côte ne tombent jamais en face l'un de l'autre : les côtés n'ont pas le même nombre de lignes, et le total de l'un s'imprime au milieu du détail de l'autre alors que les deux portent le même montant. On complète de cellules vides le côté qui a le moins de postes. Chaque côté n'ayant qu'une demi-page, il ne garde que ses colonnes essentielles.", [
-					'table' => DesignUi::getName('pdf-table-bordered pdf-facing-table'),
-					'split' => '<code>'.DesignUi::getName('pdf-facing-split').'</code>',
+				s("Un seul tableau, {table}, dont chaque ligne porte ses deux moitiés, la seconde ouverte par une cellule {split}. Deux tableaux côte à côte ne tombent jamais en face l'un de l'autre : les côtés n'ont pas le même nombre de lignes, et le total de l'un s'imprime au milieu du détail de l'autre alors que les deux portent le même montant. On complète de cellules vides le côté qui a le moins de postes. Chaque côté n'ayant qu'une demi-page, il ne garde que ses colonnes essentielles.", [
+					'table' => DesignUi::getCode('&lt;table class="'.DesignUi::getName('pdf-table-bordered pdf-facing-table').'"&gt;'),
+					'split' => DesignUi::getCode(DesignUi::getName('pdf-facing-split')),
 				]),
 				'design-pdf-case-structure'
 			);
@@ -213,13 +213,14 @@ class PdfUi {
 
 		$h .= '<ul class="design-pdf-rules">';
 			$h .= '<li>'.s("<b>Tout est en A4 portrait.</b> Une liasse se range et se feuillette d'un seul geste ; deux orientations obligent à tourner la pile à chaque changement de document.").'</li>';
-			$h .= '<li>'.s("<b>La pagination ne s'écrit pas dans le flux.</b> Un numéro posé dans le document se répète à l'identique sur toutes les pages, puisque le HTML ignore où il sera coupé. Elle passe par le gabarit de pied du navigateur sans tête, que <code>main\PdfLib::build()</code> accepte, comme le constructeur des PDF de la comptabilité.").'</li>';
-			$h .= '<li>'.s("<b>Le préfixe <code>pdf-</code> est partagé.</b> La charte occupe {names} et {last} ; les packages gardent {kept} et leurs classes métier. Une charte écrasée dans la moitié des documents seulement se cherche longtemps.", [
-				'names' => implode(', ', array_map(fn(string $name) => '<code>'.DesignUi::getName($name).'</code>', ['pdf-brand', 'pdf-structure*', 'pdf-title*', 'pdf-figure*', 'pdf-footer*', 'pdf-facing*', 'pdf-table-bordered', 'pdf-tr-title', 'pdf-th-document', 'pdf-th-name', 'pdf-td-wrap', 'pdf-equality'])),
-				'last' => '<code>'.DesignUi::getName('pdf-note').'</code>',
-				'kept' => '<code>'.DesignUi::getName('pdf-document-*').'</code>',
+			$h .= '<li>'.s("<b>La pagination ne s'écrit pas dans le flux.</b> Un numéro posé dans le document se répète à l'identique sur toutes les pages, puisque le HTML ignore où il sera coupé. Elle passe par le gabarit de pied du navigateur sans tête, que {value} accepte, comme le constructeur des PDF de la comptabilité.", DesignUi::getCode('main\PdfLib::build()')).'</li>';
+			$h .= '<li>'.s("<b>Le préfixe {prefix} est partagé.</b> La charte occupe {names} et {last} ; les packages gardent {kept} et leurs classes métier. Une charte écrasée dans la moitié des documents seulement se cherche longtemps.", [
+				'prefix' => DesignUi::getCode('pdf-'),
+				'names' => implode(', ', array_map(fn(string $name) => DesignUi::getCode(DesignUi::getName($name)), ['pdf-brand', 'pdf-structure*', 'pdf-title*', 'pdf-figure*', 'pdf-footer*', 'pdf-facing*', 'pdf-table-bordered', 'pdf-tr-title', 'pdf-th-document', 'pdf-th-name', 'pdf-td-wrap', 'pdf-equality'])),
+				'last' => DesignUi::getCode(DesignUi::getName('pdf-note')),
+				'kept' => DesignUi::getCode(DesignUi::getName('pdf-document-*')),
 			]).'</li>';
-			$h .= '<li>'.s("<b>Une taille de logo se donne en centimètres.</b> <code>MediaUi::convertToFormat()</code> connaît px, rem, cm et %, pas mm : un <code>17mm</code> y lève « Invalid size format », et seulement en production.").'</li>';
+			$h .= '<li>'.s("<b>Une taille de logo se donne en centimètres.</b> {call} connait px, rem, cm et %, pas mm : un {size} y lève « Invalid size format », et seulement en production.", ['call' => DesignUi::getCode('MediaUi::convertToFormat()'), 'size' => DesignUi::getCode('17mm')]).'</li>';
 			$h .= '<li>'.s("<b>Un chiffre affiché doit se retrouver à l'écran.</b> Les documents et les pages partagent leurs bibliothèques mais plus leur rendu : c'est au tirage qu'on vérifie, pas à la lecture du code.").'</li>';
 		$h .= '</ul>';
 
@@ -267,7 +268,7 @@ class PdfUi {
 
 	private function getDocumentsTable(array $documents): string {
 
-		$h = '<table class="tr-even">';
+		$h = '<table class="tr-even util-table-stack util-list-cards util-list-cards-subject-md-up">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
@@ -282,15 +283,15 @@ class PdfUi {
 
 				foreach($documents as [$group, $lines]) {
 
-					$h .= '<tr>';
+					$h .= '<tr class="tr-title">';
 						$h .= '<th colspan="4">'.encode($group).'</th>';
 					$h .= '</tr>';
 
 					foreach($lines as [$label, $route, $case, $note]) {
 
 						$h .= '<tr>';
-							$h .= '<td>'.encode($label).'</td>';
-							$h .= '<td><code>'.encode($route).'</code></td>';
+							$h .= '<td class="util-list-subject">'.encode($label).'</td>';
+							$h .= '<td>'.DesignUi::getCode(encode($route)).'</td>';
 							$h .= '<td><span class="design-pdf-tag design-pdf-tag-'.$case.'">'.encode(self::getCaseLabel($case)).'</span></td>';
 							$h .= '<td>'.encode($note).'</td>';
 						$h .= '</tr>';

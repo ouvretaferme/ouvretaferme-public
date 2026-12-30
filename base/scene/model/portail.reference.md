@@ -14,7 +14,7 @@ selon +Z de z = 0 à z = 3,6, ses deux poteaux compris, et la scène l'étire ju
 | Lisses | 3, à 30, 75 et 120 cm, de 10 cm sur 6 | la barrière de champ classique à trois lisses |
 | Montants | 2, aux deux bouts du battant | |
 | Écharpe | du gond bas vers l'angle haut du loquet, couchée à 16 degrés | elle travaille en compression et tient le battant |
-| Budget | 142 triangles, 3 couleurs | plafond de 300 et 4 |
+| Budget | 138 triangles, 4 couleurs | plafond de 300 et 4 |
 
 ## Traits qui le font reconnaitre, classés
 
@@ -33,6 +33,14 @@ selon +Z de z = 0 à z = 3,6, ses deux poteaux compris, et la scène l'étire ju
 
 | Valeur | Couleur | Ce qu'elle colore |
 |---|---|---|
-| Clair | `bois` `#c79a62` | les lisses, les montants et l'écharpe |
+| Clair | `bois` `#c79a62` | les lisses et les montants |
+| Moyen | `#b48457` | l'écharpe |
 | Sombre | `boisSombre` `#6f4b32` | les deux poteaux |
 | Trait | `noir` `#2c3136` | les deux pentures des gonds et le verrou |
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un verrou qui ressemble à un gond, des pentures en réglette, une écharpe du même ton que les lisses.
+- Trait retenu : l'écharpe dans un bois plus sombre que les lisses, deux poteaux sciés en biseau, des pentures effilées sur leur gond, un verrou à tige et poignée.
+- Couleurs : `#b48457` en plus, l'écharpe.
+- Triangles 142 avant, 138 après, maximum 213.
+- Source : cette fiche, aucune photo mesurée.

@@ -12,16 +12,25 @@ Class ImportLib {
 	const IGNORED_DEAD_INVOICING = 'dead-invoicing';
 	const IGNORED_DOCUMENT_NOT_IMPORTED = 'document-not-imported';
 	const IGNORED_DOCUMENT_BLOCKED = 'document-blocked';
+	const IGNORED_DEPOSIT_REGISTER = 'deposit-register';
+	const IGNORED_DEPOSIT_UNPAID = 'deposit-unpaid';
 	const IGNORED_FINANCIAL_YEAR_OPEN = 'financial-year-open';
+	const IGNORED_FINANCIAL_YEAR_CLOSED = 'financial-year-closed';
+	const IGNORED_INVOICE_UNNUMBERED = 'invoice-unnumbered';
 
 	// Le règlement d'une vente en autoconsommation crédite sa contrepartie (FecLib::generateSelfConsumptionPaymentData()), qui lui manque
 	const IGNORED_SELF_CONSUMPTION_FINANCIAL_YEAR = \financialYear\SelfConsumptionLib::COUNTERPART_FINANCIAL_YEAR;
 	const IGNORED_SELF_CONSUMPTION_ACCOUNT = \financialYear\SelfConsumptionLib::COUNTERPART_ACCOUNT;
 	const IGNORED_SELF_CONSUMPTION_INACTIVE = \financialYear\SelfConsumptionLib::COUNTERPART_INACTIVE;
 
-	// Une opération écartée pour l'une de ces raisons attend une étape menée ailleurs, la clôture d'un exercice
-	// ou l'import de son document : elle n'a rien à corriger
-	const IGNORED_AWAITING_STEP = [self::IGNORED_FINANCIAL_YEAR_OPEN, self::IGNORED_DOCUMENT_NOT_IMPORTED];
+	// Une écriture rattachée à l'opération bancaire du règlement l'enregistre déjà, et la structure la vérifie
+	// (CashflowEntryLib::fillState())
+	const IGNORED_ALREADY_ENTERED = 'already-entered';
+
+	// Une opération écartée pour l'une de ces raisons attend une étape menée ailleurs, la clôture d'un exercice,
+	// l'import de son document, la génération de sa facture ou l'écriture de correction d'un règlement daté d'un
+	// exercice clos : elle n'a rien à corriger sur la page d'import. Celle déjà enregistrée n'y a rien à corriger non plus
+	const IGNORED_AWAITING_STEP = [self::IGNORED_FINANCIAL_YEAR_OPEN, self::IGNORED_DOCUMENT_NOT_IMPORTED, self::IGNORED_INVOICE_UNNUMBERED, self::IGNORED_FINANCIAL_YEAR_CLOSED, self::IGNORED_ALREADY_ENTERED];
 
 	/**
 	 * Pourquoi une opération de la page d'import sera laissée de côté par do(), ou NULL si elle passe.
@@ -35,6 +44,24 @@ Class ImportLib {
 	 */
 	public static function getIgnoredReason(\Element $eElement): ?string {
 
+		// Avant toute autre raison, qui demanderait d'écrire ce qui l'est déjà, la correction d'un exercice clos comprise
+		if(
+			$eElement instanceof \payment\Payment and
+			($eElement['cashflowEntry'] ?? NULL) !== NULL and
+			CashflowEntryLib::isIgnored($eElement)
+		) {
+			return self::IGNORED_ALREADY_ENTERED;
+		}
+
+		// L'import n'écrit pas dans un exercice clos (getFinancialYearForImport()) : un règlement dont le mouvement bancaire y
+		// attend n'entrera jamais, et la structure le reporte elle-même dans l'exercice ouvert
+		if(
+			$eElement instanceof \payment\Payment and
+			self::getFinancialYearClosed($eElement)->notEmpty()
+		) {
+			return self::IGNORED_FINANCIAL_YEAR_CLOSED;
+		}
+
 		if(
 			$eElement instanceof \payment\Payment
 			and $eElement['invoicing']->notEmpty()
@@ -44,15 +71,35 @@ Class ImportLib {
 			return self::IGNORED_DEAD_INVOICING;
 		}
 
+		// La finale, ses règlements et ses lignes de caisse attendent que l'acompte rejeté sans son contenu soit payé en entier
+		// (InvoicingLib::getPaperDepositIds())
+		if(isset($eElement['eDepositAwaited']) or isset($eElement['invoicing']['eDepositAwaited'])) {
+			return self::IGNORED_DEPOSIT_UNPAID;
+		}
+
+		// La finale attend la ligne de caisse de son acompte réglé par une vente au cahier (FecLib::getDepositCashAwaited())
+		if(self::getDepositCashAwaited($eElement)->notEmpty()) {
+			return self::IGNORED_DEPOSIT_REGISTER;
+		}
+
+		// Une facture n'a de numéro qu'une fois générée (selling\InvoiceLib::associateDocument()), et sa pièce comme
+		// celles de ses règlements le portent : la facture, ses règlements et ses lignes de caisse l'attendent, dans
+		// toutes les tenues. Un débit de cagnotte n'en lit pas le numéro
+		if(self::getUnnumberedInvoice($eElement)->notEmpty()) {
+			return self::IGNORED_INVOICE_UNNUMBERED;
+		}
+
 		$fecData = $eElement['operations'];
 
 		// La pièce d'un règlement qui attend porte une ligne de tiers : c'est la règle du générateur
 		// (FecPaymentLib::isAccrualPayment()), lue au lieu d'être réécrite ici. Le débit de la part d'un
 		// abonnement n'attend rien (FecPaymentLib::isPassWalletShare()) : sa ligne de tiers est le compte
-		// client de la cagnotte, quand c'est un 411
+		// client de la cagnotte, quand c'est un 411. Au livre des recettes, la pièce porte la recette sans
+		// tiers et attend de même, comme la TVA seule d'un règlement dont la banque est déjà enregistrée ; un règlement
+		// écarté sans pièce (FecSaleLib::getExcludedByPayment()) n'a rien à attendre
 		if(
 			$eElement instanceof \payment\Payment and
-			self::hasThirdPartyLine($fecData) and
+			(self::hasThirdPartyLine($fecData) or ($fecData !== [] and (($eElement['cashflowEntry'] ?? NULL) !== NULL or FecPaymentLib::isReceiptPayment($eElement)))) and
 			FecPaymentLib::isPassWalletShare($eElement) === FALSE
 		) {
 
@@ -119,6 +166,120 @@ Class ImportLib {
 
 	}
 
+	/** La facture, ou celle que règle le paiement ou la ligne de caisse, quand elle attend encore son numéro. */
+	private static function getUnnumberedInvoice(\Element $eElement): \selling\Invoice {
+
+		if($eElement instanceof \selling\Invoice) {
+			$eInvoice = $eElement;
+		} else if(
+			($eElement instanceof \payment\Payment and $eElement['source'] === \payment\Payment::INVOICE) or
+			($eElement instanceof \cash\Cash and $eElement['source'] === \cash\Cash::SELL_INVOICE)
+		) {
+			$eInvoice = $eElement['invoice'];
+		} else {
+			return new \selling\Invoice();
+		}
+
+		if($eInvoice->empty()) {
+			return $eInvoice;
+		}
+
+		$eInvoice->expects(['number']);
+
+		return ($eInvoice['number'] === NULL) ? $eInvoice : new \selling\Invoice();
+
+	}
+
+	/**
+	 * L'exercice clos où tombe le mouvement bancaire du règlement, quand ce mouvement attend encore son écriture ; vide
+	 * sinon. Un mouvement déjà affecté au journal est au 512 de l'exercice clos, et une correction le compterait une
+	 * seconde fois. Un règlement sans mouvement bancaire n'a rien à rapprocher. Le mouvement vient d'ordinaire avec le
+	 * règlement (ResumeLib::getPaymentSelection()), et se lit sinon. Même règle dans la synthèse des mois
+	 * (ResumeLib::getClosedCashflowIds()).
+	 */
+	public static function getFinancialYearClosed(\payment\Payment $ePayment): \financialYear\FinancialYear {
+
+		if($ePayment['cashflow']->empty()) {
+			return new \financialYear\FinancialYear();
+		}
+
+		if($ePayment['cashflow']->offsetExists('status') === FALSE or $ePayment['cashflow']->offsetExists('date') === FALSE) {
+
+			$found = \bank\Cashflow::model()
+				->select(['date', 'status'])
+				->get($ePayment['cashflow']);
+
+			if($found === FALSE) {
+				return new \financialYear\FinancialYear();
+			}
+
+		}
+
+		if($ePayment['cashflow']['status'] !== \bank\Cashflow::WAITING) {
+			return new \financialYear\FinancialYear();
+		}
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($ePayment['cashflow']['date'], \financialYear\FinancialYearLib::getAll());
+
+		if($eFinancialYear->empty() or $eFinancialYear['status'] === \financialYear\FinancialYear::OPEN) {
+			return new \financialYear\FinancialYear();
+		}
+
+		return $eFinancialYear;
+
+	}
+
+	/**
+	 * Le jour où s'écrit la correction d'un règlement d'un exercice clos : le premier jour du premier exercice ouvert
+	 * qui le suit (PCG, art. 122-6). Les exercices clos qui le suivent se sautent ; sans exercice ouvert après eux, le
+	 * lendemain du dernier, où s'ouvrira le suivant.
+	 */
+	public static function getCorrectionDate(\financialYear\FinancialYear $eFinancialYearClosed): string {
+
+		$date = date('Y-m-d', strtotime($eFinancialYearClosed['endDate'].' + 1 DAY'));
+
+		foreach((clone \financialYear\FinancialYearLib::getAll())->sort(['startDate' => SORT_ASC]) as $eFinancialYear) {
+
+			if($eFinancialYear['startDate'] !== $date) {
+				continue;
+			}
+
+			if($eFinancialYear['status'] === \financialYear\FinancialYear::OPEN) {
+				return $date;
+			}
+
+			$date = date('Y-m-d', strtotime($eFinancialYear['endDate'].' + 1 DAY'));
+
+		}
+
+		return $date;
+
+	}
+
+	/** La ligne de caisse que la finale d'une facture, d'un de ses règlements ou d'une de ses lignes de caisse attend. */
+	private static function getDepositCashAwaited(\Element $eElement): \cash\Cash {
+
+		if($eElement instanceof \selling\Invoice) {
+			$eInvoice = $eElement;
+		} else if(
+			($eElement instanceof \payment\Payment and $eElement['source'] === \payment\Payment::INVOICE) or
+			($eElement instanceof \cash\Cash and $eElement['source'] === \cash\Cash::SELL_INVOICE)
+		) {
+			$eInvoice = $eElement['invoice'];
+		} else {
+			return new \cash\Cash();
+		}
+
+		if($eInvoice->empty()) {
+			return new \cash\Cash();
+		}
+
+		$eElement['eCashAwaited'] ??= FecLib::getDepositCashAwaited($eInvoice);
+
+		return $eElement['eCashAwaited'];
+
+	}
+
 	private static function hasThirdPartyLine(array $fecData): bool {
 
 		return array_any($fecData, fn($line) => \account\AccountLabelLib::isFromClasses($line[FecLib::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::THIRD_ACCOUNT_DEBT_CLASSES));
@@ -154,15 +315,30 @@ Class ImportLib {
 
 			$eElement['ignoredReason'] = $reason;
 
+			// L'écran nomme l'exercice clos du règlement et le jour où s'écrit sa correction
+			$eElement['eFinancialYearClosed'] = ($reason === self::IGNORED_FINANCIAL_YEAR_CLOSED)
+				? self::getFinancialYearClosed($eElement)
+				: new \financialYear\FinancialYear();
+
+			$eElement['correctionDate'] = ($reason === self::IGNORED_FINANCIAL_YEAR_CLOSED)
+				? self::getCorrectionDate($eElement['eFinancialYearClosed'])
+				: NULL;
+
 			// L'écran nomme l'exercice à clôturer et mène à sa clôture
 			$eElement['eFinancialYearAwaited'] = ($reason === self::IGNORED_FINANCIAL_YEAR_OPEN)
 				? FecPaymentLib::getAwaitedFinancialYear(self::getDocument($eElement))
 				: new \financialYear\FinancialYear();
 
-			// Le document attendu peut dater d'un autre exercice que l'écran : son lien ouvre le mois dans le sien
-			$eElement['eFinancialYearDocument'] = ($reason === self::IGNORED_DOCUMENT_NOT_IMPORTED)
-				? \financialYear\FinancialYearLib::getFinancialYearForDate(FecLib::getDocumentDate(self::getDocument($eElement)), new \Collection())
-				: new \financialYear\FinancialYear();
+			// Le document ou la ligne de caisse attendus peuvent dater d'un autre exercice que l'écran : leur lien ouvre le
+			// mois dans le leur. Une ligne en brouillon mène à son cahier, qui n'en a pas l'usage
+			if($reason === self::IGNORED_DOCUMENT_NOT_IMPORTED) {
+				$eElement['documentDate'] = FecLib::getDocumentDate(self::getDocument($eElement));
+				$eElement['eFinancialYearDocument'] = \financialYear\FinancialYearLib::getFinancialYearForDate($eElement['documentDate'], new \Collection());
+			} else if($reason === self::IGNORED_DEPOSIT_REGISTER) {
+				$eElement['eFinancialYearDocument'] = \financialYear\FinancialYearLib::getFinancialYearForDate(self::getDepositCashAwaited($eElement)['date'], new \Collection());
+			} else {
+				$eElement['eFinancialYearDocument'] = new \financialYear\FinancialYear();
+			}
 
 		}
 
@@ -185,6 +361,45 @@ Class ImportLib {
 		}
 
 		return $count;
+
+	}
+
+	/**
+	 * Les opérations écartées que la synthèse n'annonce pas : elle connaît le compte manquant
+	 * (ResumeLib::countIncomplete()), et le règlement qui attend sa pièce. Comptées
+	 * par raison, la synthèse pouvant annoncer une opération que la génération accepte : la seule différence des totaux
+	 * en cacherait alors une autre.
+	 *
+	 * @param array $source Une source d'un mois de ResumeLib::getImportSummary()
+	 */
+	private static function countUnannounced(array $source, \Collection ...$cElementLists): int {
+
+		$waiting = 0;
+		$unannounced = 0;
+
+		foreach($cElementLists as $cElement) {
+
+			foreach($cElement as $eElement) {
+
+				if($eElement['ignoredReason'] === self::IGNORED_DOCUMENT_NOT_IMPORTED) {
+					$waiting++;
+				} else if(
+					in_array($eElement['ignoredReason'], [NULL, self::IGNORED_MISSING_ACCOUNT, self::IGNORED_DOCUMENT_BLOCKED], TRUE) === FALSE and
+					($eElement instanceof \cash\Cash and $eElement->acceptAccountingImport() === FALSE) === FALSE
+				) {
+					$unannounced++;
+				}
+
+			}
+
+		}
+
+		$waitingAnnounced = ($source['payments'] === NULL) ? 0 : min($waiting, $source['payments']['waiting']);
+
+		return max(
+			$unannounced + $waiting - $waitingAnnounced,
+			self::countIgnored(...$cElementLists) - $waitingAnnounced - $source['incomplete']['operations']
+		);
 
 	}
 
@@ -271,7 +486,7 @@ Class ImportLib {
 			[$type, $date] = match($ePayment['source']) {
 				\payment\Payment::INVOICE => ['invoice', $ePayment['invoice']['date']],
 				\payment\Payment::INVOICING => [$ePayment['invoicing']->isBuyer() ? 'invoicing' : 'invoice', $ePayment['invoicing']['date']],
-				\payment\Payment::SALE => ['sale', $ePayment['sale']['deliveredAt']],
+				\payment\Payment::SALE => ['sale', FecLib::getDocumentDate($ePayment['sale'])],
 			};
 
 			$months[$type.' '.mb_substr($date, 0, 7)] = ['type' => $type, 'date' => $date, 'eFinancialYear' => $ePayment['eFinancialYearDocument']];
@@ -395,6 +610,7 @@ Class ImportLib {
 			$cDocument = self::getDocumentsForImport($eStructure, $eFinancialYear, $type, $from, $to, $direction);
 
 			$creditNoteLinks = self::getCreditNoteLinks($eStructure, $cDocument);
+			$cConfigurationHistory = \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
 
 			foreach($cDocument as $eDocument) {
 
@@ -403,7 +619,7 @@ Class ImportLib {
 					continue;
 				}
 
-				self::importDocument($eStructure, $eFinancialYear, $eDocument, $eDocument['operations'], $cAccount, $cPaymentMethod, $creditNoteLinks);
+				self::importDocument($eStructure, $eFinancialYear, $eDocument, $eDocument['operations'], $cAccount, $cPaymentMethod, $creditNoteLinks, $cConfigurationHistory);
 
 			}
 
@@ -417,10 +633,24 @@ Class ImportLib {
 				}
 
 				match($eOperation::class) {
-					\payment\Payment::class => self::importPayment($eFinancialYear, $eOperation, $eOperation['operations'], $cAccount, $cPaymentMethod),
-					\cash\Cash::class => self::importCash($eFinancialYear, $eOperation, $eOperation['operations'], $cAccount, $cPaymentMethod),
-					\payment\Wallet::class => self::importWallet($eFinancialYear, $eOperation, $eOperation['operations'], $cAccount, $cPaymentMethod),
+					\payment\Payment::class => self::importPayment($eFinancialYear, $eOperation, $eOperation['operations'], $cAccount, $cPaymentMethod, $cConfigurationHistory),
+					\cash\Cash::class => self::importCash($eFinancialYear, $eOperation, $eOperation['operations'], $cAccount, $cPaymentMethod, $cConfigurationHistory),
+					\payment\Wallet::class => self::importWallet($eFinancialYear, $eOperation, $eOperation['operations'], $cAccount, $cPaymentMethod, $cConfigurationHistory),
 				};
+
+			}
+
+			// Les reprises d'acomptes qu'aucun règlement ne portera, une fois les règlements du mois écrits
+			if(
+				in_array($type, ['invoice', 'invoicing', 'sale', 'cash'], TRUE) and
+				$direction === \invoicing\Invoicing::OUT
+			) {
+				FecTakeoverLib::writeMissing($eStructure, $eFinancialYear['startDate'], min($to, $eFinancialYear['endDate']), $cConfigurationHistory);
+
+				// Celle qu'un compte manquant retient reste à importer, à l'écran des factures
+				if(ResumeLib::getTakeovers($eStructure, $eFinancialYear, $type, $from, $to, $direction)->notEmpty()) {
+					$ignored = TRUE;
+				}
 
 			}
 
@@ -432,15 +662,16 @@ Class ImportLib {
 
 	/**
 	 * Ce que le bouton d'un mois importera, source par source et dans l'ordre de doMonth() : les sources
-	 * qu'il prend, et de chacune les opérations que rien n'écarte, avec le nombre de celles qu'il laisse de
-	 * côté. Une source dont la génération écarte tout ne figure pas, doMonth() n'y écrivant rien.
+	 * qu'il prend, et de chacune les opérations que rien n'écarte. `notReady` compte celles qu'il laisse sans que
+	 * la synthèse les ait annoncées. Une source dont la génération écarte tout ne figure que pour elles : la
+	 * synthèse la compte prête, et rien d'autre ne dirait pourquoi son import ne donne rien.
 	 *
 	 * La page ne montre que les ROWS_SHOWN premières, documents d'abord comme à l'écran de la source,
 	 * qui reste le lieu de la liste entière : au-delà, une source de plusieurs centaines d'opérations
 	 * ferait de la page un relevé que personne ne lit avant d'importer.
 	 *
 	 * @param array $month Un mois de ResumeLib::getImportSummary()
-	 * @return list<array{source: array, direction: string, cDocument: \Collection, cOperation: \Collection, cDocumentShown: \Collection, cOperationShown: \Collection, count: int, ignored: int, cIgnored: \Collection, hasMore: bool}>
+	 * @return list<array{source: array, direction: string, cDocument: \Collection, cOperation: \Collection, cDocumentShown: \Collection, cOperationShown: \Collection, count: int, notReady: int, hasMore: bool, isOpen: bool}>
 	 */
 	public static function getMonth(\structure\Structure $eStructure, array $month): array {
 
@@ -471,8 +702,7 @@ Class ImportLib {
 						'cDocumentShown' => new \Collection(),
 						'cOperationShown' => $cCashflow->slice(0, min($cCashflow->count(), self::ROWS_SHOWN), preserveKeys: TRUE),
 						'count' => $cCashflow->count(),
-						'ignored' => 0,
-						'cIgnored' => new \Collection(),
+						'notReady' => 0,
 						'hasMore' => ($cCashflow->count() > self::ROWS_SHOWN),
 					];
 
@@ -484,24 +714,14 @@ Class ImportLib {
 
 			[$cDocument, $cOperation] = self::getSourceOperations($eStructure, $month['date'], $source);
 
-			// Compté avant le filtre et par la fonction de l'écran de la source, que la page annonce le même nombre
-			$ignored = self::countIgnored($cDocument, $cOperation);
-
-			// Montrées sous la liste avec leur motif, que l'avertissement de la source renvoie à quelque chose de visible
-			$cElementIgnored = new \Collection();
-
-			foreach([$cDocument, $cOperation] as $cElement) {
-				foreach($cElement->find(fn($eElement) => $eElement['ignoredReason'] !== NULL) as $eElement) {
-					$cElementIgnored[] = $eElement;
-				}
-			}
+			$notReady = self::countUnannounced($source, $cDocument, $cOperation);
 
 			$cDocument = $cDocument->find(fn($eDocument) => $eDocument['ignoredReason'] === NULL);
 			$cOperation = $cOperation->find(fn($eOperation) => $eOperation['ignoredReason'] === NULL);
 
 			$count = $cDocument->count() + $cOperation->count();
 
-			if($count > 0) {
+			if($count > 0 or $notReady > 0) {
 
 				$cDocumentShown = $cDocument->slice(0, min($cDocument->count(), self::ROWS_SHOWN), preserveKeys: TRUE);
 
@@ -513,13 +733,16 @@ Class ImportLib {
 					'cDocumentShown' => $cDocumentShown,
 					'cOperationShown' => $cOperation->slice(0, min($cOperation->count(), self::ROWS_SHOWN - $cDocumentShown->count()), preserveKeys: TRUE),
 					'count' => $count,
-					'ignored' => $ignored,
-					'cIgnored' => $cElementIgnored,
+					'notReady' => $notReady,
 					'hasMore' => ($count > self::ROWS_SHOWN),
 				];
 
 			}
 
+		}
+
+		foreach($sources as $key => $source) {
+			$sources[$key]['isOpen'] = (count($sources) === 1 or \cash\RegisterLib::isSummaryStackOpen($source['count']));
 		}
 
 		return $sources;
@@ -555,10 +778,50 @@ Class ImportLib {
 		// écrit ligne à ligne : la page se lit à côté de cet écran, et les deux ne doivent pas diverger
 		$cOperation = self::getOperationsForImport($eStructure, $type, $from, $to, $source['eRegister'], $direction, $cDocument, forImport: FALSE);
 
+		ResumeLib::addTakeovers($eStructure, $eFinancialYear, $type, $cDocument, $cOperation, $from, $to, $direction);
+
 		self::applyIgnoredReasons($cDocument);
 		self::applyIgnoredReasons($cOperation, $cDocument);
 
 		return [$cDocument, $cOperation];
+
+	}
+
+	/**
+	 * Les opérations du mois qu'une raison retient et que la synthèse n'explique pas par une autre ligne : un compte
+	 * manquant ou un cahier à valider ont la leur, et le règlement d'un document retenu attend avec lui.
+	 *
+	 * @param array $month Un mois de ResumeLib::getImportSummary()
+	 */
+	public static function getBlocked(\structure\Structure $eStructure, array $month): \Collection {
+
+		$reasonsAnnounced = [NULL, self::IGNORED_MISSING_ACCOUNT, self::IGNORED_DOCUMENT_BLOCKED];
+		$cElementBlocked = new \Collection();
+
+		foreach($month['sources'] as $source) {
+
+			if(
+				$source['type'] === 'bank' or
+				$source['blocked'] !== NULL or
+				($source['todo'] === 0 and ($source['payments'] === NULL or $source['payments']['waiting'] === 0))
+			) {
+				continue;
+			}
+
+			foreach(self::getSourceOperations($eStructure, $month['date'], $source) as $cElement) {
+				foreach($cElement as $eElement) {
+					if(
+						in_array($eElement['ignoredReason'], $reasonsAnnounced, TRUE) === FALSE and
+						($eElement instanceof \cash\Cash and $eElement->acceptAccountingImport() === FALSE) === FALSE
+					) {
+						$cElementBlocked[] = $eElement;
+					}
+				}
+			}
+
+		}
+
+		return $cElementBlocked;
 
 	}
 
@@ -695,6 +958,35 @@ Class ImportLib {
 
 	}
 
+	/**
+	 * Importe tous les mois prêts dans l'ordre du calendrier, et s'arrête au premier dont une source échoue : à
+	 * l'engagement, les règlements des mois suivants peuvent attendre ses documents.
+	 *
+	 * @param array $months Les mois de ResumeLib::getImportSummary()
+	 * @return ?string Le mois où l'import s'est arrêté
+	 */
+	public static function doMonths(\structure\Structure $eStructure, array $months): ?string {
+
+		$fw = new \FailWatch();
+
+		foreach($months as $date => $month) {
+
+			if($month['ready'] === 0) {
+				continue;
+			}
+
+			self::doMonth($eStructure, $month);
+
+			if($fw->ok() === FALSE) {
+				return $date;
+			}
+
+		}
+
+		return NULL;
+
+	}
+
 	private static function isFecDataImportable(array $fecData): bool {
 
 		// On n'importe (et ne pose le hash) que si des écritures COMPLÈTES ont été générées :
@@ -717,17 +1009,36 @@ Class ImportLib {
 
 	}
 
+	/**
+	 * L'élément qu'une autre requête a importé, ou effacé, depuis que `do()` a lu son lot : relu sous verrou en tête
+	 * de la transaction qui l'écrit, puisque sous REPEATABLE READ le lot vient de l'instantané et que deux imports
+	 * du même mois lancés ensemble écriraient chacun la pièce. Le second attend ici le COMMIT du premier, puis passe.
+	 * Un import de caisse n'en a pas besoin : `do()` prend le verrou du cahier avant de lire son lot. Typé
+	 * `\Element`, comme `getSellingInvoiceId()`, pour ne pas écrire une union de documents de plus.
+	 */
+	private static function isImportedMeanwhile(\Element $e): bool {
+
+		$eElementLocked = $e->model()
+			->select('accountingHash')
+			->whereId($e)
+			->getForUpdate();
+
+		return ($eElementLocked->empty() or $eElementLocked['accountingHash'] !== NULL);
+
+	}
+
 	private static function importPayment(
 		\financialYear\FinancialYear $eFinancialYear,
 		\payment\Payment $ePayment,
 		array $fecData,
 		\Collection $cAccount,
 		\Collection $cPaymentMethod,
+		?\Collection $cConfigurationHistory = NULL,
 	): void {
 
 		$fw = new \FailWatch();
 
-		$date = $ePayment['paidAt'];
+		$date = FecPaymentLib::getEntryDate($ePayment);
 
 		if(\financialYear\FinancialYearLib::isDateInFinancialYear($date, $eFinancialYear) === FALSE) {
 			\Fail::log('preaccounting\Import::importNotBelongsToFinancialYear');
@@ -741,23 +1052,47 @@ Class ImportLib {
 		\payment\Payment::model()->beginTransaction();
 
 			// Les écritures ont été calculées sur le choix du trop-perçu lu avant la transaction : relu sous le verrou
-			// de la pièce, un choix qui a changé entre-temps ferait écrire l'ancien, et l'import attend le suivant
-			if(
+			// de la pièce, un choix qui a changé entre-temps ferait écrire l'ancien, et l'import attend le suivant.
+			// La pièce se verrouille avant son règlement, dans l'ordre des écritures de la vente
+			// (`SaleLib::getOriginForUpdate()`), pour qu'un import et un avoir de la même vente ne s'attendent pas
+			$isOverpaidAllocationChanged = (
 				$ePayment['source'] !== \payment\Payment::INVOICING and
 				self::isOverpaidAllocationChanged($ePayment[$ePayment['source']])
-			) {
+			);
+
+			if(self::isImportedMeanwhile($ePayment)) {
+				\payment\Payment::model()->commit();
+				return;
+			}
+
+			if($isOverpaidAllocationChanged) {
 				\payment\Payment::model()->commit();
 				\Fail::log('preaccounting\Import::overpaidAllocationChanged');
 				return;
 			}
 
-			if($ePayment['source'] === \payment\Payment::INVOICING) {
+			// Une écriture rattachée à l'opération bancaire, ou dissociée d'elle, depuis la lecture du lot : la pièce calculée
+			// écrirait la banque deux fois, ou ne l'écrirait pas
+			if(CashflowEntryLib::isChanged($ePayment)) {
+				\payment\Payment::model()->commit();
+				\Fail::log('preaccounting\Import::cashflowEntryChanged');
+				return;
+			}
+
+			// L'écriture qui enregistre l'opération bancaire reste la seule qui y soit liée : supprimer la pièce de TVA du
+			// règlement remettrait sinon l'opération en attente (OperationLib::deleteGroup())
+			$eCashflow = ($ePayment['cashflowEntry'] === NULL) ? $ePayment['cashflow'] : new \bank\Cashflow();
+
+			if($ePayment['source'] === \payment\Payment::INVOICING and $ePayment['invoicing']['date'] !== NULL) {
 
 				$eThirdParty = \invoicing\InvoicingUi::getThirdPartyCounterpart($ePayment['invoicing']);
 
 			} else {
 
 				$eCustomer = match($ePayment['source']) {
+					// Sans son contenu, la facture électronique n'a pas d'acheteur. À l'engagement, la pièce importée avant l'envoi
+					// est au nom de ce client, et le lettrage range les lignes par tiers
+					\payment\Payment::INVOICING => $ePayment['invoicing']['invoice']['customer'],
 					\payment\Payment::INVOICE => $ePayment['invoice']['customer'],
 					\payment\Payment::SALE => $ePayment['sale']->getAccountingCustomer(),
 				};
@@ -766,8 +1101,8 @@ Class ImportLib {
 
 			}
 
-			if($ePayment['cashflow']->notEmpty()) {
-				\bank\Cashflow::model()->update($ePayment['cashflow'], ['status' => \bank\Cashflow::ALLOCATED]);
+			if($eCashflow->notEmpty()) {
+				\bank\Cashflow::model()->update($eCashflow, ['status' => \bank\Cashflow::ALLOCATED]);
 			}
 
 			$eOperationBase = new \journal\Operation([
@@ -775,14 +1110,14 @@ Class ImportLib {
 				'hash' => $hash,
 			]);
 
-			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, $ePayment['cashflow']);
+			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, $eCashflow, cConfigurationHistory: $cConfigurationHistory);
 
 			// Les écritures portent la commission : son justificatif est la pièce de ces écritures, et
 			// ne s'écrit plus ailleurs (`proof\CashflowLib::readCommission()`)
-			if($ePayment['cashflow']->notEmpty() and $ePayment['cashflow']->getCommission() !== 0.0) {
+			if($eCashflow->notEmpty() and $eCashflow->getCommission() !== 0.0) {
 
 				\proof\OperationLib::create(new \proof\Operation([
-					'proof' => $ePayment['cashflow']['eProofCommission'],
+					'proof' => $eCashflow['eProofCommission'],
 					'hash' => $hash,
 				]));
 
@@ -801,6 +1136,48 @@ Class ImportLib {
 			\journal\LetteringLib::letterSettled($eFinancialYear, self::getSettlementHashes($ePayment['structure'], self::getDocument($ePayment), $hash));
 
 		\payment\Payment::model()->commit();
+
+	}
+
+	/**
+	 * La pièce propre de la reprise des acomptes d'une finale (FecTakeoverLib), au journal des ventes, sous le tiers de la
+	 * finale. Elle ne porte ni règlement ni mouvement bancaire. `$occurredAt` est la date de la finale, sa survenance,
+	 * quand la pièce est portée à une autre date (PCG, art. 1031-4).
+	 */
+	public static function importDepositTakeover(
+		\financialYear\FinancialYear $eFinancialYear,
+		\selling\Invoice|\invoicing\Invoicing $eDocument,
+		array $fecData,
+		\Collection $cAccount,
+		\Collection $cPaymentMethod,
+		string $occurredAt,
+		?\Collection $cConfigurationHistory = NULL,
+	): bool {
+
+		if(self::isFecDataImportable($fecData) === FALSE or $eFinancialYear->acceptAdd() === FALSE) {
+			return FALSE;
+		}
+
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_IMPORT_SELLING);
+
+		\journal\Operation::model()->beginTransaction();
+
+			if($eDocument instanceof \invoicing\Invoicing) {
+				$eThirdParty = \invoicing\InvoicingUi::getThirdPartyCounterpart(\invoicing\Invoicing::model()->select(\invoicing\Invoicing::getSelection())->whereId($eDocument)->get());
+			} else {
+				$eThirdParty = \thirdParty\ThirdPartyLib::getOrCreateByCustomer(\selling\Invoice::model()->select(['customer' => \selling\Customer::getSelection()])->whereId($eDocument)->get()['customer']);
+			}
+
+			$eOperationBase = new \journal\Operation([
+				'thirdParty' => $eThirdParty,
+				'hash' => $hash,
+			]);
+
+			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, new \bank\Cashflow(), occurredAt: $occurredAt, cConfigurationHistory: $cConfigurationHistory);
+
+		\journal\Operation::model()->commit();
+
+		return TRUE;
 
 	}
 
@@ -845,6 +1222,7 @@ Class ImportLib {
 		\Collection $cAccount,
 		\Collection $cPaymentMethod,
 		array $creditNoteLinks,
+		?\Collection $cConfigurationHistory = NULL,
 	): void {
 
 		$fw = new \FailWatch();
@@ -859,6 +1237,11 @@ Class ImportLib {
 		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_IMPORT_SELLING);
 
 		\payment\Payment::model()->beginTransaction();
+
+			if(self::isImportedMeanwhile($eDocument)) {
+				\payment\Payment::model()->commit();
+				return;
+			}
 
 			// Comme pour un règlement (`importPayment()`) : le choix du trop-perçu se relit sous le verrou de la pièce
 			if(
@@ -881,7 +1264,7 @@ Class ImportLib {
 				'hash' => $hash,
 			]);
 
-			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, new \bank\Cashflow());
+			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, new \bank\Cashflow(), cConfigurationHistory: $cConfigurationHistory);
 
 			if($eDocument instanceof \selling\Invoice) {
 				\selling\InvoiceLib::updateAccountingHash($eDocument, $hash);
@@ -1194,7 +1577,7 @@ Class ImportLib {
 		};
 
 	}
-	private static function importCash(\financialYear\FinancialYear $eFinancialYear, \cash\Cash $eCash, array $fecData, \Collection $cAccount, \Collection $cPaymentMethod): void {
+	private static function importCash(\financialYear\FinancialYear $eFinancialYear, \cash\Cash $eCash, array $fecData, \Collection $cAccount, \Collection $cPaymentMethod, ?\Collection $cConfigurationHistory = NULL): void {
 
 		$fw = new \FailWatch();
 
@@ -1233,7 +1616,7 @@ Class ImportLib {
 				$eCashflow = new \bank\Cashflow();
 			}
 
-			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, $eCashflow, vatRuleLinked: $eCash['vatAutoLiquidation'] ? \journal\Operation::VAT_AUTO_LIQUIDATION : NULL);
+			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, $eCashflow, vatRuleLinked: $eCash['vatAutoLiquidation'] ? \journal\Operation::VAT_AUTO_LIQUIDATION : NULL, cConfigurationHistory: $cConfigurationHistory);
 
 			if($eCash['isWithoutProof']) {
 				\journal\OperationLib::markWithoutProof($hash);
@@ -1266,6 +1649,9 @@ Class ImportLib {
 
 			if($isSettlement) {
 				\journal\LetteringLib::letterSettled($eFinancialYear, self::getSettlementHashes($eCash['payment']['structure'], $eDocument, $hash));
+			} else {
+				// Après l'empreinte de la ligne, par laquelle se lit son justificatif
+				\vat\SettlementLib::writeFlip($hash);
 			}
 
 		\payment\Payment::model()->commit();
@@ -1353,7 +1739,7 @@ Class ImportLib {
 
 	}
 
-	private static function importWallet(\financialYear\FinancialYear $eFinancialYear, \payment\Wallet $eWallet, array $fecData, \Collection $cAccount, \Collection $cPaymentMethod): void {
+	private static function importWallet(\financialYear\FinancialYear $eFinancialYear, \payment\Wallet $eWallet, array $fecData, \Collection $cAccount, \Collection $cPaymentMethod, ?\Collection $cConfigurationHistory = NULL): void {
 
 		$fw = new \FailWatch();
 
@@ -1369,6 +1755,11 @@ Class ImportLib {
 		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_IMPORT_SELLING);
 
 		\payment\Payment::model()->beginTransaction();
+
+			if(self::isImportedMeanwhile($eWallet)) {
+				\payment\Payment::model()->commit();
+				return;
+			}
 
 			$eCustomer = $eWallet['customer'];
 
@@ -1394,7 +1785,7 @@ Class ImportLib {
 				\bank\Cashflow::model()->update($eCashflow, ['status' => \bank\Cashflow::ALLOCATED]);
 			}
 
-			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, $eCashflow);
+			self::createOperations($eFinancialYear, $fecData, $cAccount, $cPaymentMethod, $eOperationBase, $eCashflow, cConfigurationHistory: $cConfigurationHistory);
 
 			if($eWallet['payment']->exists()) {
 				\payment\PaymentAccountingLib::setImported($eWallet['payment'], $hash);
@@ -1420,28 +1811,26 @@ Class ImportLib {
 		\journal\Operation $eOperationBase,
 		\bank\Cashflow $eCashflow,
 		?string $vatRuleLinked = NULL,
+		?string $occurredAt = NULL,
+		?\Collection $cConfigurationHistory = NULL,
 	): void {
 
 		$cOperation = new \Collection();
 		$eStructure = \structure\Structure::getConnected();
 		$isVatFromDocument = self::hasVatLine($fecData);
 		$numbersLinked = [];
+		[$depositVatRates, $depositDroppedRates] = $isVatFromDocument ? self::getDepositVatRates($eStructure, $fecData) : [NULL, []];
+		$vatAccountSell = ($depositVatRates !== NULL) ? self::getVatSellAccount($eStructure, $eFinancialYear, $fecData, $cAccount) : NULL;
+
+		// L'import donne la redevabilité qu'il a lue une fois. Sans lui, une pièce sans TVA la lit ici, et une pièce qui porte
+		// sa TVA (hasVatLine()) ne la lit que pour ses lignes sans règle, la banque par exemple
+		if($isVatFromDocument === FALSE) {
+			$cConfigurationHistory ??= \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
+		}
 
 		foreach($fecData as $data) {
 
-			$eAccount = $cAccount[trim($data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], '0')] ?? new \account\Account();
-			if($eAccount->empty()) {
-				if(
-					\account\AccountLabelLib::isFromClass(
-						$data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL],
-						\account\AccountSetting::BANK_ACCOUNT_CLASS)
-				) {
-					$eAccount = $cAccount[\account\AccountSetting::BANK_ACCOUNT_CLASS] ?? new \account\Account();
-				} else { // On va boucler pour retrouver le account le plus proche
-					$eAccount = \account\AccountLib::findByAccountNumber($cAccount, $data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL]);
-
-				}
-			}
+			$eAccount = self::getAccount($cAccount, $data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL]);
 
 			if($data[FecLib::FEC_COLUMN_JOURNAL_CODE] === \journal\JournalSetting::JOURNAL_CODE_BANK) {
 				$eJournalCode = \journal\JournalCodeLib::askBank();
@@ -1454,15 +1843,24 @@ Class ImportLib {
 			$paymentDate = $data[\preaccounting\FecLib::FEC_COLUMN_PAYMENT_DATE] !== NULL ? date('Y-m-d', strtotime($data[\preaccounting\FecLib::FEC_COLUMN_PAYMENT_DATE])) : NULL;
 			$ePaymentMethod = $cPaymentMethod->find(fn($e) => $e['name'] === $data[\preaccounting\FecLib::FEC_COLUMN_PAYMENT_METHOD])->first();
 
-			if($isVatFromDocument) {
+			if($data[FecLib::EXTRA_FEC_COLUMN_VAT_RULE] !== NULL) {
+				$vatRule = $data[FecLib::EXTRA_FEC_COLUMN_VAT_RULE];
+			} else if($isVatFromDocument) {
 				$vatRule = \account\AccountLib::getVatRuleByClass($eAccount, $eFinancialYear);
 			} else {
-				$vatRule = \account\AccountLib::getVatRule($eStructure, $eAccount, $eFinancialYear, $date);
+				$vatRule = \account\AccountLib::getVatRule($eStructure, $eAccount, $eFinancialYear, $date, $cConfigurationHistory);
+			}
+
+			$vatRate = self::getUnlinkedVatRate($data, $eAccount);
+			$vatAccountNumber = NULL;
+
+			if($depositVatRates !== NULL) {
+				[$vatRate, $vatAccountNumber, $vatRule] = self::getDepositVat($eStructure, $data, $eAccount, $depositVatRates, $depositDroppedRates, $vatAccountSell, $vatRate, $vatRule);
 			}
 
 			$fw = new \FailWatch();
 
-			$eOperation = new \journal\Operation();
+			$eOperation = new \journal\Operation(['cConfigurationHistory' => $cConfigurationHistory]);
 
 			$eOperation->build([
 				'financialYear', 'date',
@@ -1484,8 +1882,8 @@ Class ImportLib {
 				'documentDate' => $documentDate,
 				'amount' => abs($data[\preaccounting\FecLib::FEC_COLUMN_DEVISE_AMOUNT]),
 				'type' => $data[\preaccounting\FecLib::FEC_COLUMN_DEBIT] > 0 ? \journal\Operation::DEBIT : \journal\Operation::CREDIT,
-				'vatRate' => self::getUnlinkedVatRate($data, $eAccount),
-				'vatAccountNumber' => NULL,
+				'vatRate' => $vatRate,
+				'vatAccountNumber' => $vatAccountNumber,
 				'operation' => NULL,
 				'paymentDate' => $paymentDate,
 				'paymentMethod' => $ePaymentMethod['id'] ?? NULL,
@@ -1533,6 +1931,11 @@ Class ImportLib {
 				$offset = (int)$data[\preaccounting\FecLib::FEC_COLUMN_NUMBER];
 			}
 
+			// Sans build() : la survenance vient de la pièce importée, aucun formulaire ne la propose
+			if($occurredAt !== NULL) {
+				$eOperation['occurredAt'] = $occurredAt;
+			}
+
 			\journal\OperationLib::create($eOperation);
 
 			if($eCashflow->notEmpty()) {
@@ -1571,6 +1974,161 @@ Class ImportLib {
 		}
 
 		return FALSE;
+
+	}
+
+	/** Le compte d'une ligne du FEC : le sien, celui de la banque pour un compte bancaire, sinon le plus proche du plan. */
+	private static function getAccount(\Collection $cAccount, string $accountLabel): \account\Account {
+
+		$eAccount = $cAccount[trim($accountLabel, '0')] ?? new \account\Account();
+
+		if($eAccount->notEmpty()) {
+			return $eAccount;
+		}
+
+		if(\account\AccountLabelLib::isFromClass($accountLabel, \account\AccountSetting::BANK_ACCOUNT_CLASS)) {
+			return $cAccount[\account\AccountSetting::BANK_ACCOUNT_CLASS] ?? new \account\Account();
+		}
+
+		return \account\AccountLib::findByAccountNumber($cAccount, $accountLabel);
+
+	}
+
+	/**
+	 * Une pièce qui porte l'avance d'un acompte de vente : le 4191 pour le TTC et, quand l'acompte est taxé, sa TVA à
+	 * régulariser au 44587, au même taux et de sens contraire. La facture d'acompte les écrit, son avoir et la finale qui
+	 * la reprend les contre-passent (\preaccounting\FecLib::reverseDepositItem()), et la finale reconnaît le produit de la
+	 * reprise aux taux de la vente. La TVA de la reprise n'a pas de ligne rattachée : chaque ligne porte son taux dans
+	 * le FEC, que l'import doit garder pour que la déclaration retire l'acompte et compte le produit au même taux que la
+	 * vente (CGI, art. 266, 1, a).
+	 *
+	 * Un taux de l'acompte que la finale ne porte plus n'est pas repris : la taxe de la facture d'acompte reste due du seul
+	 * fait de sa facturation (CGI, art. 283, 3 ; repris au 1er janvier 2027 par CIBS, art. L212-9, et CIBS, art. L215-11),
+	 * et l'acompte reste dans la base à ce taux. La finale se reconnaît à ses lignes de produit, que la facture d'acompte
+	 * et son avoir n'ont pas. Toute reprise en écrit un aux taux de la finale, au cahier de caisse comme en banque
+	 * (\preaccounting\FecLib::generateDepositTakeover(), generateInvoicingDepositTakeover()) : un taux de l'acompte sans
+	 * produit dans la pièce a donc disparu de la finale.
+	 *
+	 * @return array{array<float>|null, array<float>} les taux où la pièce porte un 4191 et un 44587, et sa finale un
+	 * produit ou une taxe, NULL pour une pièce sans 4191 ; puis les taux taxés de l'acompte que la finale ne porte plus
+	 */
+	private static function getDepositVatRates(\structure\Structure $eStructure, array $fecData): array {
+
+		$ratesAdvance = NULL;
+		$ratesVat = [];
+		$ratesTaxed = [];
+		$ratesProduct = NULL;
+
+		foreach($fecData as $data) {
+
+			$vatRate = (float)$data[\preaccounting\FecLib::EXTRA_FEC_COLUMN_VAT_RATE];
+			$vatRate = ($vatRate > 0.0) ? (float)\vat\VatLib::getClosestVatRate($eStructure, $vatRate) : 0.0;
+
+			if(\account\AccountLabelLib::isFromClass($data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS)) {
+				$ratesAdvance ??= [];
+				$ratesAdvance[] = $vatRate;
+			} else if(\account\AccountLabelLib::isFromClass($data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS)) {
+				$ratesVat[] = $vatRate;
+			} else if(\account\AccountLabelLib::isFromClass($data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], (string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS)) {
+				$ratesProduct ??= [];
+				$ratesProduct[] = $vatRate;
+			} else if(\account\AccountLabelLib::isFromClass($data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::VAT_SELL_CLASS_PREFIX)) {
+				$ratesTaxed[] = $vatRate;
+			}
+
+		}
+
+		if($ratesAdvance === NULL) {
+			return [NULL, []];
+		}
+
+		$rates = array_values(array_filter(array_intersect($ratesAdvance, $ratesVat), fn(float $vatRate) => $vatRate > 0.0));
+
+		if($ratesProduct === NULL) {
+			return [$rates, []];
+		}
+
+		// La pièce qui rend la taxe d'un taux disparu (FecTakeoverLib::addVatLeft()) en retire aussi la base
+		$ratesProduct = array_merge($ratesProduct, $ratesTaxed);
+
+		return [
+			array_values(array_intersect($rates, $ratesProduct)),
+			array_values(array_unique(array_diff($rates, $ratesProduct))),
+		];
+
+	}
+
+	/**
+	 * Le compte de TVA collectée d'une pièce de vente : celui où la finale écrit sa propre taxe, le 44571 ou le 44588
+	 * quand elle attend son encaissement. Une finale qui ne porte aucune taxe à elle suit l'exigibilité de sa date, comme
+	 * l'export (\preaccounting\FecLib::getSaleVatPendingAccount()).
+	 */
+	private static function getVatSellAccount(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $fecData, \Collection $cAccount): string {
+
+		foreach($fecData as $data) {
+
+			$accountLabel = $data[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL];
+
+			if(\account\AccountLabelLib::isFromClasses($accountLabel, [\account\AccountSetting::VAT_SELL_CLASS_PREFIX, \account\AccountSetting::VAT_SELL_PENDING_CLASS])) {
+				return self::getAccount($cAccount, $accountLabel)['class'];
+			}
+
+		}
+
+		$date = date('Y-m-d', strtotime($fecData[array_key_first($fecData)][\preaccounting\FecLib::FEC_COLUMN_DOCUMENT_DATE]));
+
+		if(
+			$eFinancialYear->isAccrualEnabled() and
+			\structure\ConfigurationLib::getVatChargeabilityByDate($eStructure, $date) === \structure\Configuration::CASH
+		) {
+			return \account\AccountSetting::VAT_SELL_PENDING_CLASS;
+		}
+
+		return \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT;
+
+	}
+
+	/**
+	 * Le taux, le compte de TVA et la règle d'une ligne d'une pièce qui porte un 4191 (getDepositVatRates()) :
+	 * - le 44587 garde le taux 0 et la règle de son compte, comme sur les autres chemins : la déclaration lit son taux sur le
+	 *   4191 qu'il suit dans la pièce (\vat\VatLib::getTurnoverOperations()) ;
+	 * - le 4191 d'un acompte taxé entre dans la base au taux de l'acompte, sous la règle de la TVA collectée : celui de la
+	 *   facture d'acompte pour la créditer, celui de la reprise pour l'en retirer ;
+	 * - le produit de la reprise entre au taux que la finale lui donne ;
+	 * - le 4191 d'un taux que la finale ne porte plus garde ce taux sous la règle standard, quel que soit le plan de TVA de
+	 *   son compte : il ne compte pas au chiffre d'affaires, l'acompte reste dans la base à ce taux, et la déclaration lit
+	 *   sur lui la taxe que la reprise a retirée du produit de la finale (\vat\VatLib::getDepositDroppedByRate()).
+	 * Une ligne que sa TVA rattache ensuite reçoit d'elle son taux, son compte et sa règle, comme toute écriture d'origine :
+	 * cela ne change que les lignes de la reprise, que rien ne rattache.
+	 *
+	 * @return array{float, ?string, ?string} le taux, le compte de TVA et la règle
+	 */
+	private static function getDepositVat(\structure\Structure $eStructure, array $data, \account\Account $eAccount, array $depositVatRates, array $depositDroppedRates, string $vatAccountSell, float $vatRate, ?string $vatRule): array {
+
+		if($eAccount->empty()) {
+			return [$vatRate, NULL, $vatRule];
+		}
+
+		$vatRateLine = (float)$data[\preaccounting\FecLib::EXTRA_FEC_COLUMN_VAT_RATE];
+		$vatRateLine = ($vatRateLine > 0.0) ? (float)\vat\VatLib::getClosestVatRate($eStructure, $vatRateLine) : 0.0;
+
+		if(\account\AccountLabelLib::isFromClass($eAccount['class'], \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS)) {
+
+			if(in_array($vatRateLine, $depositVatRates, TRUE)) {
+				return [$vatRateLine, $vatAccountSell, \journal\Operation::VAT_STD_COLLECTED];
+			}
+
+			if(in_array($vatRateLine, $depositDroppedRates, TRUE)) {
+				return [$vatRateLine, NULL, \journal\Operation::VAT_STD];
+			}
+
+		}
+
+		if(\account\AccountLabelLib::isFromClass($eAccount['class'], (string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS)) {
+			return [$vatRateLine, ($vatRateLine > 0.0) ? $vatAccountSell : NULL, $vatRule];
+		}
+
+		return [$vatRate, NULL, $vatRule];
 
 	}
 

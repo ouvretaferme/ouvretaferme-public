@@ -282,8 +282,8 @@ class MarketSaleConcurrentTest extends MarketDeviceFixtureTest {
 
 	/**
 	 * Glaçon g2ij : « Revenir en cours », « Annuler la vente » et « Supprimer la vente », appuyés sur une vente qu'un
-	 * autre écran a déjà changée, refusaient sans un mot (« Data is unexpected »). Chaque geste le dit par son message, la
-	 * vente reste où l'autre écran l'a mise, et le même geste sur une vente dans l'état attendu passe comme avant.
+	 * autre écran a déjà changée, refusaient sans un mot (« Data is unexpected »). Une vente déjà dans l'état demandé
+	 * recharge la page, une vente dans un autre état se refuse par son message, et la vente reste où l'autre écran l'a mise.
 	 */
 	public function testStaleGestureSaysTheSaleChanged(): void {
 
@@ -294,7 +294,7 @@ class MarketSaleConcurrentTest extends MarketDeviceFixtureTest {
 		// L'autre écran l'a déjà remise en cours
 		$action = $this->executePage('/selling/sale:doUpdateDraftCollection', ['ids' => [$eSale['id']]], $this->getAdmin());
 
-		$this->assertEquals('selling\Sale::statusDraftCollection', $this->getFail($action), 'revenir en cours');
+		$this->assertTrue($action instanceof \ReloadAction, 'revenir en cours sur une vente en cours : '.$this->getFail($action));
 		$this->assertEquals(Sale::DRAFT, $this->getStatus($eSale));
 
 		$action = $this->executePage('/selling/sale:doUpdateCanceledCollection', ['ids' => [$eSale['id']]], $this->getAdmin());
@@ -305,7 +305,7 @@ class MarketSaleConcurrentTest extends MarketDeviceFixtureTest {
 		// L'autre écran l'a déjà annulée
 		$action = $this->executePage('/selling/sale:doUpdateCanceledCollection', ['ids' => [$eSale['id']]], $this->getAdmin());
 
-		$this->assertEquals('selling\Sale::statusCanceledCollection', $this->getFail($action), 'annuler');
+		$this->assertTrue($action instanceof \ReloadAction, 'annuler une vente déjà annulée : '.$this->getFail($action));
 		$this->assertEquals(Sale::CANCELED, $this->getStatus($eSale));
 
 		$action = $this->executePage('/selling/sale:doUpdateDraftCollection', ['ids' => [$eSale['id']]], $this->getAdmin());
@@ -318,6 +318,11 @@ class MarketSaleConcurrentTest extends MarketDeviceFixtureTest {
 		$this->assertTrue($this->executePage('/selling/market:doPaidMarketSale', ['id' => $eSale['id'], 'total' => 245], $this->getAdmin()) instanceof \ReloadAction, 'la vente est payée');
 
 		// L'autre écran l'a payée pendant que celui-ci la montrait en cours
+		$action = $this->executePage('/selling/sale:doUpdateCanceledCollection', ['ids' => [$eSale['id']]], $this->getAdmin());
+
+		$this->assertEquals('selling\Sale::statusCanceledCollection', $this->getFail($action), 'annuler une vente payée');
+		$this->assertEquals(Sale::DELIVERED, $this->getStatus($eSale));
+
 		$action = $this->executePage('/selling/market:doDelete', ['id' => $eSale['id']], $this->getAdmin());
 
 		$this->assertEquals('selling\Sale::market.deleteStale', $this->getFail($action), 'supprimer');

@@ -6,6 +6,12 @@ document.delegateEventListener('click', 'a[data-action="media-upload"]', functio
 
 });
 
+// Le même fichier choisi de nouveau, refusé ou corrigé depuis, doit relancer l'envoi. Le champ se vide au clic qui rouvre
+// le choix, et non après l'envoi : d'ici là, il dit à `Lime.Panel.hasInput()` qu'une photo attend dans le panneau.
+document.delegateEventListener('click', 'input[type="file"][data-crop]', function() {
+	this.value = '';
+});
+
 document.delegateEventListener('click', 'a[data-action="media-resize"]', function(e) {
 
 	e.preventDefault();
@@ -64,8 +70,6 @@ class Media {
 		const crop = parseInt(target.getAttribute('data-crop'));
 
 		new (Media.classes[type])(target).upload(target, id, crop, target.files);
-
-		//target.value = '';
 
 	}
 

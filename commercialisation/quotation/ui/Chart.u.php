@@ -33,6 +33,11 @@ class ChartUi {
 	// graphique posé à côté du bloc bio.
 	const DISTRIBUTION_HEIGHT = 212;
 
+	// Le cadre du téléphone, le même pour les deux dessins : une unité y vaut un pixel.
+	// Dans ceux du bureau, le texte des axes tombe à 3,4 et 5,3 px sur un écran de 360 px.
+	const PHONE_WIDTH = 330;
+	const PHONE_HEIGHT = 200;
+
 	private int $width = self::WIDTH;
 	private int $height = self::HEIGHT;
 
@@ -62,8 +67,11 @@ class ChartUi {
 	 * L'axe va de janvier à décembre et ne glisse pas : c'est la saison qui commande
 	 * un prix agricole, et un axe qui commencerait au mois courant obligerait à
 	 * recaler mentalement chaque repère d'une visite à l'autre.
+	 *
+	 * `$phone` rend le même tracé dans le cadre du téléphone. Les deux dessins sont dans la page,
+	 * et chacun y porte son propre identifiant de découpe.
 	 */
-	public function getYears(array $years, array $scale, bool $previous): string {
+	public function getYears(array $years, array $scale, bool $previous, bool $phone = FALSE): string {
 
 		// Les bornes viennent de la page : décider qu'une série ne tiendra pas sur
 		// l'axe est une décision sur les données, pas de la présentation.
@@ -73,18 +81,20 @@ class ChartUi {
 		$x = fn(float $week) => self::LEFT + $week / (ChartLib::WEEKS - 1) * $this->getInnerWidth();
 		$y = fn(float $value) => self::TOP + $this->getInnerHeight() - ($value - $low) / ($high - $low) * $this->getInnerHeight();
 
-		$this->width = self::WIDTH;
-		$this->height = self::HEIGHT;
+		$this->width = $phone ? self::PHONE_WIDTH : self::WIDTH;
+		$this->height = $phone ? self::PHONE_HEIGHT : self::HEIGHT;
 
-		$h = '<svg viewBox="0 0 '.$this->width.' '.$this->height.'">';
+		$frame = $phone ? 'quotation-chart-frame-phone' : 'quotation-chart-frame';
 
-			$h .= '<clipPath id="quotation-chart-frame"><rect x="'.self::LEFT.'" y="'.self::TOP.'" width="'.$this->getInnerWidth().'" height="'.$this->getInnerHeight().'"/></clipPath>';
+		$h = '<svg viewBox="0 0 '.$this->width.' '.$this->height.'"'.($phone ? ' class="quotation-chart-phone"' : '').'>';
+
+			$h .= '<clipPath id="'.$frame.'"><rect x="'.self::LEFT.'" y="'.self::TOP.'" width="'.$this->getInnerWidth().'" height="'.$this->getInnerHeight().'"/></clipPath>';
 
 			$h .= $this->getGrid($low, $high, $y);
 			$h .= $this->getAhead($years['current'], $x);
-			$h .= $this->getMonthAxis($x);
+			$h .= $this->getMonthAxis($x, $phone ? 2 : 1);
 
-			$h .= '<g clip-path="url(#quotation-chart-frame)">';
+			$h .= '<g clip-path="url(#'.$frame.')">';
 				$h .= $this->getBand($years['current'], $x, $y);
 				if($previous !== FALSE) {
 					$h .= $this->getSerie($years['previous'], $x, $y, 'quotation-chart-line is-previous');
@@ -111,7 +121,7 @@ class ChartUi {
 			return '';
 		}
 
-		return '<p class="color-muted">'.s("{label} sort entièrement de l'échelle et n'est pas tracée : ses {count} relevés vont de {min} à {max}, trop loin des prix de cette année pour tenir sur le même axe.", [
+		return '<p class="color-muted">'.s("Les {count} relevés de {label}, de {min} à {max}, sont trop éloignés des prix de cette année pour figurer sur ce graphique.", [
 			'label' => encode($label),
 			'count' => $clipped['count'],
 			'min' => \util\TextUi::money($clipped['min'], precision: 2),
@@ -162,13 +172,14 @@ class ChartUi {
 
 	/**
 	 * L'axe reste gradué en mois : c'est le repère de lecture d'une saison, la
-	 * semaine n'étant que la finesse du tracé.
+	 * semaine n'étant que la finesse du tracé. Un mois sur deux au téléphone, où douze
+	 * noms se chevauchent.
 	 */
-	private function getMonthAxis(\Closure $x): string {
+	private function getMonthAxis(\Closure $x, int $every): string {
 
 		$h = '';
 
-		for($month = 1; $month <= 12; $month++) {
+		for($month = 1; $month <= 12; $month += $every) {
 
 			$middle = ($month - 0.5) / 12 * ChartLib::WEEKS - 0.5;
 
@@ -329,19 +340,21 @@ class ChartUi {
 	 * Il ne vaut que pour l'arrêté courant : les déclarations une à une ne sont
 	 * gardées que quelques jours, et sur une semaine passée il ne reste que
 	 * l'agrégat. La fiche le dit plutôt que de servir une dispersion reconstituée.
+	 *
+	 * `$phone` rend le même tracé dans le cadre du téléphone.
 	 */
-	public function getDistribution(?array $bins, array $result, ?float $own): string {
+	public function getDistribution(?array $bins, array $result, ?float $own, bool $phone = FALSE): string {
 
 		if($bins === NULL) {
-			return '<div class="util-empty">'.s("Trop peu de déclarations sur cette zone pour montrer une dispersion : à ce nombre-là, la forme de la courbe ne dirait que le hasard.").'</div>';
+			return '<div class="util-empty">'.s("Trop peu de déclarations sur cette zone pour montrer une dispersion fiable.").'</div>';
 		}
 
 		// ⚠️ Le cadre se pose avant tout calcul : $floor et la largeur des barres se
 		// lisent immédiatement, et posés après ils gardaient les dimensions du
 		// graphique précédent — des barres calculées pour 1000 unités dans un cadre de
 		// 640, donc un histogramme qui débordait sur le bloc voisin.
-		$this->width = self::DISTRIBUTION_WIDTH;
-		$this->height = self::DISTRIBUTION_HEIGHT;
+		$this->width = $phone ? self::PHONE_WIDTH : self::DISTRIBUTION_WIDTH;
+		$this->height = $phone ? self::PHONE_HEIGHT : self::DISTRIBUTION_HEIGHT;
 
 		$count = count($bins['counts']);
 
@@ -351,7 +364,7 @@ class ChartUi {
 		$floor = self::TOP + $this->getInnerHeight();
 		$width = $this->getInnerWidth() / $count;
 
-		$h = '<svg viewBox="0 0 '.$this->width.' '.$this->height.'">';
+		$h = '<svg viewBox="0 0 '.$this->width.' '.$this->height.'"'.($phone ? ' class="quotation-chart-phone"' : '').'>';
 
 			$h .= '<line class="quotation-chart-grid" x1="'.self::LEFT.'" x2="'.($this->width - self::RIGHT).'" y1="'.$floor.'" y2="'.$floor.'"/>';
 
@@ -389,10 +402,15 @@ class ChartUi {
 			// Les graduations sont les bornes des classes, pas un découpage indépendant :
 			// depuis que les classes tombent sur des x,x5, un axe calculé à part
 			// afficherait 2,89 € au milieu d'une barre qui va de 2,85 € à 3,04 €. Une
-			// borne sur deux au-delà de cinq classes, sinon les libellés se chevauchent.
-			$every = (count($bins['counts']) > 5) ? 2 : 1;
+			// borne sur deux au-delà de cinq classes, sinon les libellés se chevauchent. Au
+			// téléphone, la largeur tient quatre intervalles.
+			if($phone) {
+				$every = (int)ceil($count / 4);
+			} else {
+				$every = ($count > 5) ? 2 : 1;
+			}
 
-			for($index = 0; $index <= count($bins['counts']); $index += $every) {
+			for($index = 0; $index <= $count; $index += $every) {
 
 				$value = $bins['low'] + $index * $bins['width'];
 
@@ -791,7 +809,7 @@ class ChartUi {
 		}
 
 		if($bounds === []) {
-			return '<div class="util-empty">'.s("Cette cotation n'a été arrêtée aucun mois sur cette zone.").'</div>';
+			return '<div class="util-empty">'.s("Aucun prix publié pour cette cotation sur cette zone.").'</div>';
 		}
 
 		$low = min($bounds);
@@ -813,7 +831,7 @@ class ChartUi {
 					$h .= '<div class="text-end">'.s("Écart n-1").'</div>';
 				}
 
-				$h .= '<div class="quotation-months-range">'.s("Du 1ᵉʳ au 9ᵉ décile").' <small>'.\util\TextUi::money($low, precision: 2).' – '.\util\TextUi::money($high, precision: 2).'</small></div>';
+				$h .= '<div class="quotation-months-range">'.s("Fourchette").' <small>'.\util\TextUi::money($low, precision: 2).' – '.\util\TextUi::money($high, precision: 2).'</small></div>';
 				$h .= '<div class="text-end hide-xs-down">'.s("Producteurs").'</div>';
 			$h .= '</div>';
 
@@ -856,7 +874,7 @@ class ChartUi {
 
 			if($values['ahead']) {
 
-				$h .= '<div class="quotation-table-state">'.s("pas encore arrêté").'</div>';
+				$h .= '<div class="quotation-table-state">'.s("pas encore publié").'</div>';
 
 			} else if($values['price'] === NULL) {
 

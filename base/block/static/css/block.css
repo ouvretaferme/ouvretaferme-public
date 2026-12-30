@@ -25,8 +25,7 @@
    la prend jusqu'à la gouttière de l'écran. Le contenu garde sa largeur, celle de la lecture, pour que
    chaque bloc s'édite dans la forme où il se lira.
 
-   La marge se mesure comme le débord de la bande du socle (`util-start`, `component.css`) : le
-   pourcentage d'une marge se rapporte à la largeur du parent, `--screen-width` à celle de l'écran. Dans
+   Le pourcentage d'une marge se rapporte à la largeur du parent, `--screen-width` à celle de l'écran. Dans
    la grille, le pourcentage se rapporte à l'éditeur déjà élargi, d'où la seconde écriture du même
    gain : l'écran, moins l'éditeur et ses deux gouttières. Sous 84rem, le gain est nul. */
 body[data-template~="base-layout"] .block-editor {
@@ -455,6 +454,7 @@ figure.block-video > .block-video-url {
 
 .block-insert-child {
 	display: flex;
+	gap: var(--space-xs);
 	margin-top: 0.5rem;
 }
 
@@ -532,8 +532,9 @@ figure.block-video > .block-video-url {
 
 /* Un « + » à plusieurs entrées ouvre un menu et garde sa flèche, comme tout bouton qui en ouvre un
    (`buttonsUsage`, page du design system) : le rond s'allonge alors en pastille, comme un disque de
-   la tête d'écran qui porte la sienne. */
-.block-insert > a.btn.dropdown-toggle {
+   la tête d'écran qui porte la sienne. Un « + » qui nomme ce qu'il ajoute prend la même pastille, à la
+   largeur de son texte. */
+:is(.block-insert, .block-insert-child) > a.btn:not(.btn-only-icon) {
 	width: auto;
 	gap: var(--space-xxs);
 	padding: 0 var(--space-xs);
@@ -609,7 +610,7 @@ body[data-touch="yes"] :is(.block-insert, .block-insert-child) > a {
 body[data-touch="yes"] :is(.block-insert, .block-insert-child) > a::before {
 	content: "";
 	position: absolute;
-	width: var(--touch-target);
+	width: max(var(--touch-target), 100%);
 	height: var(--touch-target);
 	left: 50%;
 	top: 50%;

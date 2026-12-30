@@ -49,7 +49,7 @@ class CiiBuilderLib {
 
 		$this->isCreditNote = $eInvoice->isCreditNote();
 		$this->isPassCreditNote = $eInvoice->isPassCreditNote();
-		$this->hasVat = $eStructure->hasVat();
+		$this->hasVat = $eInvoice->isVatLiable();
 
 		$this->buyerAddressType = $eInvoice['customer']->hasInvoiceAddress() ? 'invoice' : 'delivery';
 		$this->salePeriods = UblBuilderLib::getSalePeriods($eInvoice);
@@ -196,11 +196,11 @@ class CiiBuilderLib {
 				$lines[] = [
 					'id' => (string)$position++,
 					'name' => InvoicingUi::getDepositTranslation(),
+					'description' => NULL,
 					'reference' => NULL,
 					'organic' => NULL,
 					'unitCode' => 'C62',
 					'quantity' => $quantity,
-					'basisQuantity' => 1.0,
 					'unitPrice' => $unitPrice,
 					'initialPrice' => NULL,
 					'amount' => $amount,
@@ -223,11 +223,11 @@ class CiiBuilderLib {
 				$lines[] = [
 					'id' => $line['id'],
 					'name' => $line['name'],
+					'description' => NULL,
 					'reference' => NULL,
 					'organic' => NULL,
 					'unitCode' => UblBuilderLib::getUnitCode($line['unit']),
 					'quantity' => $this->signed($line['quantity']),
-					'basisQuantity' => 1.0,
 					'unitPrice' => $line['unitPrice'],
 					'initialPrice' => NULL,
 					'amount' => $this->signed($line['amount']),
@@ -249,7 +249,7 @@ class CiiBuilderLib {
 
 			foreach($eSale['cItem'] as $eItem) {
 
-				[$unitPrice, $quantity] = UblBuilderLib::normalizeLineSign($eItem->getInvoiceUnitPriceExcludingVat(), $this->signed($eItem['number']));
+				[$unitPrice, $quantity] = UblBuilderLib::normalizeLineSign($eItem->getInvoiceUnitPriceExcludingVat(), $this->signed(UblBuilderLib::getQuantity($eItem)));
 
 				// Le prix de référence suit le prix pratiqué : pris en valeur absolue, comme dans l'UBL.
 				// Une remise négative (prix pratiqué au-dessus du prix de référence) n'a pas de sens
@@ -263,11 +263,11 @@ class CiiBuilderLib {
 				$lines[] = [
 					'id' => (string)$eItem['id'],
 					'name' => $eItem['name'],
+					'description' => LineUi::getPackagingDescription($eItem),
 					'reference' => ($eItem['reference'] !== NULL and $this->eStructure->conf(\selling\Configuration::class)['documentItemDetails']->value(\selling\Configuration::REFERENCE)) ? $eItem['reference'] : NULL,
 					'organic' => ($eItem['organic'] !== \selling\Item::NO) ? \structure\StructureUi::getOrganic()[$eItem['organic']] : NULL,
 					'unitCode' => UblBuilderLib::getUnitCode($eItem['unit']),
 					'quantity' => $quantity,
-					'basisQuantity' => $eItem['packaging'] ?? 1.0,
 					'unitPrice' => $unitPrice,
 					'initialPrice' => $initialPrice,
 					'amount' => $this->signed($lineAmounts[$eItem['id']]),
@@ -474,6 +474,12 @@ class CiiBuilderLib {
 			$xml .= '
 				<ram:Name>'.encode($line['name']).'</ram:Name><!--BT-153-->';
 
+			// Déjà échappée
+			if($line['description'] !== NULL) {
+				$xml .= '
+				<ram:Description>'.$line['description'].'</ram:Description><!--BT-154-->';
+			}
+
 			if($line['organic'] !== NULL) {
 				$xml .= '
 				<ram:ApplicableProductCharacteristic><!--BG-32-->
@@ -482,7 +488,7 @@ class CiiBuilderLib {
 				</ram:ApplicableProductCharacteristic>';
 			}
 
-			$basisQuantity = '<ram:BasisQuantity unitCode="'.$line['unitCode'].'">'.$this->quantity($line['basisQuantity']).'</ram:BasisQuantity>';
+			$basisQuantity = '<ram:BasisQuantity unitCode="'.$line['unitCode'].'">'.$this->quantity(1).'</ram:BasisQuantity>';
 
 			$xml .= '
 			</ram:SpecifiedTradeProduct>
@@ -576,9 +582,9 @@ class CiiBuilderLib {
 				).
 				$this->buildElectronicAddress($this->eInvoice->getDocumentStructureElectronicAddress());
 
-		$vatNumber = $this->eStructure->conf()['vatNumber'];
+		$vatNumber = $this->hasVat ? $this->eStructure->conf()['vatNumber'] : NULL;
 
-		// BT-31 quand la structure a un numéro de TVA, sinon BT-32 porte le SIREN, comme dans l'UBL
+		// BT-31 quand la facture a le numéro de TVA de la structure, sinon BT-32 porte le SIREN, comme dans l'UBL
 		if($vatNumber) {
 			$xml .= '
 				<ram:SpecifiedTaxRegistration>

@@ -3,6 +3,9 @@ namespace map;
 
 class SceneUi {
 
+	/** L'origine sous laquelle la frise demande à la page la scène d'une autre saison (`MapScene.changeSeason()`). */
+	const string ORIGIN_SEASON = 'scene-season';
+
 	public function __construct() {
 
 		// La fiche d'une série est celle du plan d'assolement : son interface pose ses feuilles et son script
@@ -24,7 +27,12 @@ class SceneUi {
 		\Asset::js('map', 'sceneDecor.js');
 		\Asset::js('map', 'sceneDecorDefault.js');
 		\Asset::js('map', 'sceneFauna.js');
+		\Asset::js('map', 'sceneHerd.js');
+		\Asset::js('map', 'sceneBreak.js');
+		\Asset::js('map', 'sceneLandscape.js');
+		\Asset::js('map', 'sceneHamlet.js');
 		\Asset::js('map', 'sceneHedgehog.js');
+		\Asset::js('map', 'sceneGait.js');
 		\Asset::js('map', 'sceneLimits.js');
 
 	}
@@ -37,7 +45,7 @@ class SceneUi {
 	 *
 	 * `$week` et `$day` sont la semaine et le jour où la scène s'ouvre (`SceneLib::getWeekOpen()`, `getDayOpen()`).
 	 *
-	 * `$bake` est ce que rend `\scene\BakeLib::getCatalogAndVersions()`, passé tel quel au conteneur
+	 * `$bake` est ce que rend `SceneLib::getBake()`, passé tel quel au conteneur
 	 * du socle.
 	 *
 	 * `$eUser` est l'utilisateur connecté, à qui appartient ce que la carte des calques masque.
@@ -45,8 +53,10 @@ class SceneUi {
 	 * `$decor` ouvre la pose du décor : son bouton, son entrée du menu ⋮ et sa feuille.
 	 *
 	 * `$bedsUndrawn` compte les planches sans tracé, que la scène range elle-même (`SceneLib::load()`).
+	 *
+	 * `$url` rend l'adresse de la page qui monte la scène pour une saison, celles où mène la frise.
 	 */
-	public function get(\structure\Structure $eStructure, \user\User $eUser, int $season, array $scene, array $zones, array $bake, int $week, int $day, int $weeks, bool $decor, int $bedsUndrawn): string {
+	public function get(\structure\Structure $eStructure, \user\User $eUser, int $season, array $scene, array $zones, array $bake, int $week, int $day, int $weeks, bool $decor, int $bedsUndrawn, \Closure $url): string {
 
 		// Sans zone tracée, la scène n'a ni repère ni sol à poser
 		if($scene['center'] === NULL) {
@@ -58,7 +68,7 @@ class SceneUi {
 
 			return \main\DesignUi::getBlockEmpty(
 				s("Aucune parcelle n'est encore cartographiée"),
-				s("La vue en 3D se construit à partir des parcelles cartographiées."),
+				s("La vue en 3D est construite à partir des parcelles cartographiées."),
 				$buttons,
 				cta: ($buttons !== '')
 			);
@@ -101,13 +111,15 @@ class SceneUi {
 
 				// L'aspect du sélecteur voisin, pour former avec lui une seule rangée posée sur la scène
 				$h .= '<div class="map-scene-screen">';
-					$h .= '<button type="button" class="btn btn-form" data-scene-photo="true">'.\Asset::icon('camera-video').'<span class="hide-sm-down">'.s("Enregistrer").'</span></button>';
+					$h .= '<button type="button" class="btn btn-form" data-scene-photo="true">'.\Asset::icon('camera-video').'<span class="hide-sm-down">'.s("Photo et film").'</span></button>';
 					$h .= new DecorLayerUi()->getButton();
 					$h .= \user\UserAvatarUi::getSceneButton($eUser);
 					if($decor) {
 						$h .= '<button type="button" class="btn btn-form" data-scene-decor="true">'.\Asset::icon('tree-fill').'<span class="hide-sm-down">'.s("Décor").'</span></button>';
 						// La fin de la pose prend la place des réglages de la lecture, que la pose cache
-						$h .= '<button type="button" class="btn btn-form hide" data-scene-decor-cancel="true">'.s("Annuler").'</button>';
+						$h .= '<button type="button" class="btn btn-form hide" data-scene-decor-undo="true">'.\Asset::icon('arrow-counterclockwise').'<span class="hide-sm-down">'.s("Défaire").'</span></button>';
+						// `MapSceneDecor` ne pose la confirmation que lorsqu'un geste serait perdu
+						$h .= '<button type="button" class="btn btn-form hide" data-scene-decor-cancel="true" data-confirm-gestures="'.encode(s("Abandonner toutes vos modifications du décor ?")).'">'.s("Annuler").'</button>';
 						$h .= '<button type="button" class="btn btn-primary hide" data-scene-decor-done="true">'.s("Terminer").'</button>';
 					}
 					if($share) {
@@ -119,11 +131,13 @@ class SceneUi {
 
 			$h .= '</div>';
 
-			$h .= $this->getTimeline($scene, $week, $day, $weeks);
+			$seasons = $eConfiguration->getSeasons();
+
+			$h .= $this->getTimeline($scene, $week, $day, $weeks, array_combine($seasons, array_map($url, $seasons)));
 
 			$h .= $this->getSheet($eStructure);
 
-			$h .= new DecorLayerUi()->getCard($eStructure, $eUser, $scene['relief'] !== NULL);
+			$h .= new DecorLayerUi()->getCard($eStructure, $eUser, $scene['relief'] !== NULL, $scene['landscape']);
 
 			if($share) {
 				$h .= new ScenePublicUi()->getShare($eConfiguration);
@@ -131,7 +145,7 @@ class SceneUi {
 
 			$h .= '<div class="map-scene-photo-bar hide" data-scene-photo-bar="true">';
 				$h .= '<button type="button" class="btn btn-primary" data-scene-photo-save="true">'.\Asset::icon('camera').'<span>'.s("Prendre une photo").'</span></button>';
-				$h .= '<button type="button" class="btn btn-form" data-scene-record="true" data-hidden-error="'.encode(s("Le film s'est arrêté parce que l'onglet a été quitté. Restez sur l'onglet pendant tout le film.")).'" data-resized-error="'.encode(s("Le film s'est arrêté parce que la vue 3D a changé de taille. Gardez la même taille pendant tout le film.")).'">'.\Asset::icon('camera-video').'<span class="hide-sm-down">'.s("Filmer l'année").'</span></button>';
+				$h .= '<button type="button" class="btn btn-form" data-scene-record="true" data-hidden-error="'.encode(s("Le film s'est arrêté parce que vous avez quitté l'onglet. Restez sur l'onglet pendant tout le film.")).'" data-resized-error="'.encode(s("Le film s'est arrêté parce que la vue 3D a changé de taille. Gardez la même taille pendant tout le film.")).'">'.\Asset::icon('camera-video').'<span class="hide-sm-down">'.s("Filmer l'année").'</span></button>';
 				$h .= '<button type="button" class="btn btn-form" data-scene-photo-close="true">'.s("Quitter").'</button>';
 				$h .= '<div class="map-scene-record-progress hide" data-scene-record-progress="true">';
 					$h .= \Asset::icon('record-circle');
@@ -191,47 +205,86 @@ class SceneUi {
 	public function getFrame(array $scene, bool $public = FALSE): string {
 
 		$h = '<div id="map-scene" class="plan-mapview scene-frame scene-scroll-touch'.($public ? ' map-scene-public' : '').'"'.($public ? ' data-public="true"' : '');
-		$h .= ' data-scene="'.encode(json_encode($scene, JSON_UNESCAPED_UNICODE)).'" data-error="'.encode(s("La vue en 3D n'a pas pu s'ouvrir. Rechargez la page pour réessayer.")).'" data-plants="'.encode(\Asset::getPath('plant', 'plants.svg', 'image')).'" data-diameter-label="'.encode(s("Ø {value}", ['value' => '{value}'])).'" onrender="'.encode('MapScene.start(this)').'">';
+		$h .= ' data-scene="'.encode(json_encode($scene, JSON_UNESCAPED_UNICODE)).'" data-error="'.encode(s("La vue en 3D n'a pas pu s'ouvrir. Rechargez la page pour réessayer.")).'" data-diameter-label="'.encode(s("Ø {value}", ['value' => '{value}'])).'" data-distance="'.encode(s("{value} m", ['value' => '{value}'])).'" data-distance-far="'.encode(s("{value} km", ['value' => '{value}'])).'" onrender="'.encode('MapScene.start(this)').'">';
 
 		return $h;
 
 	}
 
 	/**
-	 * La frise des semaines, que la scène joue, avec la saison, la clé des couleurs et la vitesse de lecture. La saison se lit dans la
-	 * carte et non dans le titre de la page, que le plein écran, le film et la page publique n'ont pas ; le film la recopie depuis
-	 * `data-scene-season` (`MapSceneRecord`).
+	 * La frise des jours de la saison, que la scène joue, sur une ligne : la lecture et sa vitesse, la saison, le jour montré et la liste
+	 * des cultures en place. La saison se lit dans la carte et non dans le titre de la page, que le plein écran, le film et la page
+	 * publique n'ont pas ; le film la recopie depuis `data-scene-season` (`MapSceneRecord`).
+	 *
+	 * `$seasons` porte les saisons où mène la frise, saison vers adresse, de la dernière à la première. La page publique, qui n'en
+	 * montre qu'une, n'en passe pas : la sienne s'écrit en texte, et `$credit` se pose au-dessus de sa frise.
 	 */
-	public function getTimeline(array $scene, int $week, int $day, int $weeks): string {
+	public function getTimeline(array $scene, int $week, int $day, int $weeks, array $seasons = [], string $credit = ''): string {
 
 		$form = new \util\FormUi();
 
 		$h = '<div class="util-card map-scene-timeline">';
-			// La scène l'affiche quand elle pose le relief, que l'utilisateur peut éteindre
-			if($scene['relief'] !== NULL) {
-				$h .= '<div class="util-helper map-scene-attribution hide" data-scene-attribution="true">'.s("© IGN, RGE ALTI").'</div>';
-			}
-			$h .= '<div class="map-scene-timeline-week">';
-				$season = s("Saison {value}", $scene['season']);
-				$h .= '<div class="map-scene-timeline-season" data-scene-season="'.encode($season).'">';
-					$h .= '<span class="hide-md-down">'.$season.'</span>';
-					$h .= '<span class="hide-lg-up">'.$scene['season'].'</span>';
+			// La scène l'affiche quand elle pose le relief ou le paysage, que l'utilisateur peut éteindre, et n'en montre que les sources
+			// des calques allumés
+			if($scene['relief'] !== NULL or $scene['landscape']) {
+				$h .= '<div class="util-helper map-scene-attribution hide" data-scene-attribution="true">';
+					$h .= s("© IGN");
+					if($scene['relief'] !== NULL) {
+						$h .= '<span data-scene-attribution-source="relief">, '.s("RGE ALTI").'</span>';
+					}
+					if($scene['landscape']) {
+						$h .= '<span data-scene-attribution-source="landscape">, '.s("BD TOPO").', '.s("RPG").'</span>';
+					}
 				$h .= '</div>';
+			}
+			$h .= $credit;
+			$h .= '<div class="map-scene-timeline-week">';
 				$h .= new \scene\SceneUi()->getPlay(TRUE);
-				// La semaine choisie se lit dans la bulle qui suit le curseur, les mois sous la frise ; les deux s'écrivent dans MapScene
+				$h .= new \scene\SceneUi()->getSpeed(['0.5' => s("Lente"), '1' => s("Normale"), '2' => s("Rapide")], '1', dropdown: 'top-start');
+				$h .= $this->getSeason($scene['season'], $seasons);
+				// Le jour montré, les mois et les cultures s'écrivent dans MapScene
+				$h .= '<div class="map-scene-timeline-date" data-scene-date="true"><strong></strong><span></span></div>';
 				$h .= '<div class="map-scene-timeline-track">';
-					$h .= $form->range('week', 1, $weeks, 1, $week, ['data-scene-week' => 'true', 'data-scene-day' => $day]);
-					$h .= '<span class="map-scene-timeline-date" data-scene-date="true"></span>';
+					$h .= $form->range('day', 0, $weeks * 7 - 1, 1, ($week - 1) * 7 + $day, ['data-scene-day' => 'true']);
 					$h .= '<div class="map-scene-timeline-months" data-scene-months="true"></div>';
 				$h .= '</div>';
-				$h .= \main\DesignUi::getDays('', class: 'map-scene-days', attributes: ['data-scene-days' => 'true']);
+				$h .= '<button type="button" class="btn btn-form dropdown-toggle" data-dropdown="top-end" data-scene-species="true"></button>';
+				$h .= '<div class="dropdown-list map-scene-species-list"></div>';
 			$h .= '</div>';
-			// La vitesse de lecture tient au bout de la clé ; sous 768 px, scene.css la remonte à droite de Lecture
-			$h .= '<div class="map-scene-legend-row">';
-				$h .= \main\DesignUi::getLegend([], class: 'map-scene-legend', attributes: ['data-scene-legend' => 'true']);
-				$h .= new \scene\SceneUi()->getSpeed(['0.5' => s("Lente"), '1' => s("Normale"), '2' => s("Rapide")], '1');
-			$h .= '</div>';
-			$h .= $this->getScrollArrows('legend');
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La saison de la frise et celles où elle mène : la précédente, la suivante, et toutes par la liste.
+	 */
+	protected function getSeason(int $selected, array $seasons): string {
+
+		$label = s("<span>Saison</span> {value}", $selected);
+		$attribute = 'data-scene-season="'.encode(s("Saison {value}", $selected)).'"';
+
+		if($seasons === []) {
+			return '<div class="map-scene-timeline-season" '.$attribute.'><strong>'.$label.'</strong></div>';
+		}
+
+		$getStep = function(int $step, string $icon, string $name) use($selected, $seasons): string {
+			$off = (isset($seasons[$selected + $step]) === FALSE);
+			return '<button type="button" class="btn btn-only-icon btn-form'.($off ? ' disabled' : '').'" data-scene-season-step="'.$step.'"'.($off ? ' disabled' : '').'>'.\Asset::icon($icon).'<span class="util-icon-name">'.$name.'</span></button>';
+		};
+
+		$h = '<div class="btn-group map-scene-timeline-season" '.$attribute.'>';
+			$h .= $getStep(-1, 'chevron-left', s("Saison précédente"));
+			$h .= '<button type="button" class="btn btn-form dropdown-toggle" data-dropdown="top-start" data-dropdown-id="map-scene-seasons" data-scene-seasons="true" data-ajax-origin="'.self::ORIGIN_SEASON.'">'.$label.'</button>';
+			$h .= $getStep(1, 'chevron-right', s("Saison suivante"));
+		$h .= '</div>';
+
+		$h .= '<div class="dropdown-list map-scene-season-list" data-dropdown-id="map-scene-seasons-list">';
+			$h .= '<div class="dropdown-title">'.s("Changer de saison").'</div>';
+			foreach($seasons as $season => $url) {
+				$h .= '<button type="button" class="dropdown-item'.($season === $selected ? ' selected' : '').'" data-scene-season-item="'.$season.'" data-url="'.encode($url).'">'.s("Saison {value}", $season).'</button>';
+			}
 		$h .= '</div>';
 
 		return $h;
@@ -260,7 +313,7 @@ class SceneUi {
 		$h = '<a class="btn btn-form map-scene-folded dropdown-toggle" data-dropdown="bottom-end" data-scene-more="true" onrender="'.encode('MapSceneMore.start(this)').'">'.\Asset::icon('three-dots-vertical').'</a>';
 
 		$h .= '<div class="dropdown-list map-scene-more-list">';
-			$h .= '<a class="dropdown-item hide" data-scene-more-item="photo">'.\Asset::icon('camera-video').s("Enregistrer").'</a>';
+			$h .= '<a class="dropdown-item hide" data-scene-more-item="photo">'.\Asset::icon('camera-video').s("Photo et film").'</a>';
 			$h .= '<a class="dropdown-item hide" data-scene-more-item="layers">'.\Asset::icon('layers').s("Calques").'</a>';
 			$h .= '<a class="dropdown-item hide" data-scene-more-item="avatar">'.\user\UserAvatarUi::getFace($eUser, 16).s("Avatar").'</a>';
 			if($decor) {
@@ -325,7 +378,14 @@ class SceneUi {
 			'since' => s("depuis {week}", ['week' => '{week}']),
 			'until' => s("jusqu'à {week}", ['week' => '{week}']),
 			'photo' => s("plan-de-culture-S{week}.png", ['week' => '{week}']),
-			'video' => s("plan-de-culture-{season}", ['season' => '{season}'])
+			'video' => s("plan-de-culture-{season}", ['season' => '{season}']),
+			'timelineWeek' => s("Semaine {week}", ['week' => '{week}']),
+			'species' => [
+				'all' => s("Toutes les cultures"),
+				'none' => s("Aucune culture"),
+				'one' => s("Culture"),
+				'many' => s("Cultures")
+			]
 		]);
 
 		$h = '<div class="util-card map-scene-sheet series-sheet hide" data-scene-sheet="true" data-texts="'.encode(json_encode($texts, JSON_UNESCAPED_UNICODE)).'"'.($public ? '' : ' data-series-url="'.encode(\series\SeriesUi::url(new \series\Series(['id' => '{id}', 'structure' => $eStructure]))).'"').'>';
@@ -361,7 +421,7 @@ class SceneUi {
 
 			$h .= '</div>';
 
-			// Un calque ajouté n'a pas de familles, un calque masqué rien à poser : la feuille porte son nom à leur place
+			// Un calque ajouté n'a pas de familles : la feuille porte son nom à leur place
 			$h .= '<div class="map-scene-decor-layer hide" data-scene-decor-layer="true">';
 				$h .= '<strong data-scene-decor-layer-name="true"></strong>';
 			$h .= '</div>';
@@ -376,7 +436,7 @@ class SceneUi {
 
 			$h .= '<div class="map-scene-decor-tiles" data-scene-decor-kits="true">';
 
-				$h .= '<p class="map-scene-decor-masked hide" data-scene-decor-masked="true">'.s("Ce calque est masqué, rien ne s'y pose.").'</p>';
+				$h .= '<p class="map-scene-decor-masked hide" data-scene-decor-masked="true">'.s("Ce calque est masqué, affichez-le pour y poser un élément.").'</p>';
 
 				$kitsBuilding = self::getDecorBuildingKits();
 
@@ -534,7 +594,7 @@ class SceneUi {
 				$h .= '<span>'.$name.'</span>';
 			$h .= '</button>';
 
-			$h .= '<a class="map-scene-decor-tile-delete" data-ajax="/map/decorBuilding:doDelete" post-structure="'.$eStructure['id'].'" post-id="'.$id.'" data-confirm-free="'.encode(s("Supprimer « {value} » ?", '{value}')).'" data-confirm-posed="'.encode(s("Supprimer « {value} » ? Il sera aussi retiré du plan de la ferme.", '{value}')).'">'.\Asset::icon('trash').'</a>';
+			$h .= '<a class="map-scene-decor-tile-delete" data-ajax="/map/decorBuilding:doDelete" post-structure="'.$eStructure['id'].'" post-id="'.$id.'" data-confirm-free="'.encode(s("Supprimer « {value} » ?", '{value}')).'" data-confirm-posed="'.encode(s("Supprimer « {value} » ? Le bâtiment sera aussi retiré du plan des parcelles.", '{value}')).'">'.\Asset::icon('trash').'</a>';
 
 		$h .= '</div>';
 
@@ -557,7 +617,7 @@ class SceneUi {
 				$h .= '<span>'.$name.'</span>';
 			$h .= '</button>';
 
-			$h .= '<a class="map-scene-decor-tile-delete" data-ajax="/map/decorObject:doDelete" post-structure="'.$eStructure['id'].'" post-id="'.$id.'" data-confirm-free="'.encode(s("Supprimer « {value} » ?", '{value}')).'" data-confirm-posed="'.encode(s("Supprimer « {value} » ? Il sera aussi retiré du plan de la ferme.", '{value}')).'">'.\Asset::icon('trash').'</a>';
+			$h .= '<a class="map-scene-decor-tile-delete" data-ajax="/map/decorObject:doDelete" post-structure="'.$eStructure['id'].'" post-id="'.$id.'" data-confirm-free="'.encode(s("Supprimer « {value} » ?", '{value}')).'" data-confirm-posed="'.encode(s("Supprimer « {value} » ? L'élément sera aussi retiré du plan des parcelles.", '{value}')).'">'.\Asset::icon('trash').'</a>';
 
 		$h .= '</div>';
 
@@ -638,7 +698,7 @@ class SceneUi {
 	 * le nombre de points d'un tracé et le plafond du décor.
 	 */
 	protected static function getDecorSheet(\structure\Structure $eStructure): string {
-		return '<div class="util-card map-scene-decor hide" data-scene-decor-sheet="true" data-structure="'.$eStructure['id'].'" data-refusals="'.encode(json_encode(self::getDecorRefusals(), JSON_UNESCAPED_UNICODE)).'" data-models="'.encode(json_encode(DecorUi::p('model')->values, JSON_UNESCAPED_UNICODE)).'" data-measure="'.encode(s("{width} × {depth} m", ['width' => '{width}', 'depth' => '{depth}'])).'" data-length="'.encode(s("{value} m", ['value' => '{value}'])).'" data-trace-points="'.MapSetting::DECOR_TRACE_POINTS.'" data-trace-limit="'.encode(json_encode(self::getDecorTraceLimit())).'" data-wide="'.encode(s("{value} m de large", ['value' => '{value}'])).'" data-layer="'.encode(s("Dans le calque {value}", ['value' => '{value}'])).'" data-adopted="'.encode(AlertUi::getError('Decor::structure.adopted')).'" data-unadopted="'.encode(AlertUi::getError('Decor::structure.unadopted')).'" data-unrestored="'.encode(s("Le décor par défaut n'a pas pu être rétabli. Rechargez la page pour retrouver celui qui est enregistré.")).'">';
+		return '<div class="util-card map-scene-decor hide" data-scene-decor-sheet="true" data-structure="'.$eStructure['id'].'" data-refusals="'.encode(json_encode(self::getDecorRefusals(), JSON_UNESCAPED_UNICODE)).'" data-models="'.encode(json_encode(DecorUi::p('model')->values, JSON_UNESCAPED_UNICODE)).'" data-measure="'.encode(s("{width} × {depth} m", ['width' => '{width}', 'depth' => '{depth}'])).'" data-length="'.encode(s("{value} m", ['value' => '{value}'])).'" data-trace-points="'.MapSetting::DECOR_TRACE_POINTS.'" data-trace-limit="'.encode(json_encode(self::getDecorTraceLimit())).'" data-wide="'.encode(s("{value} m de large", ['value' => '{value}'])).'" data-adopted="'.encode(AlertUi::getError('Decor::structure.adopted')).'" data-unadopted="'.encode(AlertUi::getError('Decor::structure.unadopted')).'" data-unrestored="'.encode(s("Le décor par défaut n'a pas pu être rétabli. Rechargez la page pour retrouver celui qui est enregistré.")).'">';
 	}
 
 	/**

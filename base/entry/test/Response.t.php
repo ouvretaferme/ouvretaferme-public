@@ -7,7 +7,7 @@ namespace entry;
  */
 class ResponseTest extends EntryFixtureTest {
 
-	const KEYS = ['intention', 'verb', 'object', 'named', 'plant', 'plantNamed', 'cultivation', 'task', 'date', 'dateFixed', 'mode', 'complements', 'complementsNamed', 'incomplete', 'lines', 'couple', 'cCultivation', 'units', 'days', 'steps', 'choices', 'eUser', 'cUser', 'usersFolded', 'cAgain', 'dateKept', 'question', 'confirmation', 'receipt', 'outcome', 'pending', 'typing', 'typingPrefix', 'blank', 'refusal', 'handover', 'discarded'];
+	const KEYS = ['intention', 'verb', 'object', 'named', 'plant', 'plantNamed', 'cultivation', 'task', 'date', 'dateFixed', 'mode', 'complements', 'complementsNamed', 'incomplete', 'couple', 'cCultivation', 'units', 'days', 'steps', 'choices', 'eUser', 'cUser', 'usersFolded', 'cAgain', 'dateKept', 'question', 'confirmation', 'receipt', 'outcome', 'pending', 'typing', 'typingPrefix', 'blank', 'refusal', 'handover', 'discarded'];
 
 	public function testKeys(): void {
 

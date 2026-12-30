@@ -13,6 +13,8 @@ namespace selling;
  *  - la route refuse sans rien écrire des articles d'une vente livrée, de deux ventes, d'une vente de
  *    caisse, de deux structures, ceux d'un compte sans la commercialisation, et une ligne d'ingrédient,
  *    que la roue refuse aussi.
+ *  - chaque geste de la page sur les lignes verrouille la vente avant d'écrire sur elles
+ *    (`ItemLib::writeUnderLock()`).
  *
  * Décor : la structure des tests d'API, ses ventes, ses articles et son catalogue posés dans la
  * transaction de la méthode et emportés par le rollback du `tearDown()`.
@@ -77,6 +79,11 @@ class ItemDeleteCollectionTest extends \catalog\CatalogFixtureTest {
 
 	/** La route jouée comme la requête ajax de la barre de sélection. Rend l'action levée. */
 	private function deleteByPage(array|int $ids, string $page = 'selling/item:doDeleteCollection', string $key = 'ids'): string {
+		return $this->runPage($page, [$key => $ids]);
+	}
+
+	/** Une route de la page jouée comme une requête ajax qui poste `$post`. Rend l'action levée. */
+	private function runPage(string $page, array $post): string {
 
 		if(defined('LIME_URL') === FALSE) {
 			define('LIME_URL', \Lime::getUrl());
@@ -87,7 +94,7 @@ class ItemDeleteCollectionTest extends \catalog\CatalogFixtureTest {
 		$requestMethod->setValue(NULL, 'POST');
 
 		[$getInitial, $postInitial, $requestInitial] = [$_GET, $_POST, $_REQUEST];
-		[$_GET, $_POST, $_REQUEST] = [[], [$key => $ids], [$key => $ids]];
+		[$_GET, $_POST, $_REQUEST] = [[], $post, $post];
 
 		try {
 			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, $page), new \stdClass());
@@ -97,6 +104,160 @@ class ItemDeleteCollectionTest extends \catalog\CatalogFixtureTest {
 		} finally {
 			[$_GET, $_POST, $_REQUEST] = [$getInitial, $postInitial, $requestInitial];
 			$requestMethod->setValue(NULL, $requestMethodInitial);
+		}
+
+	}
+
+	/**
+	 * Chaque route prend la vente sous verrou avant sa première écriture sur une ligne, avec la facture que la garde
+	 * rejuge. Une facture créée entre-temps se joue dans InvoiceCreateTwice, sur `ItemLib::writeUnderLock()`.
+	 */
+	public function testRoutesLockTheSaleBeforeTheItem(): void {
+
+		foreach([
+			'doUpdate' => ['selling/item:doUpdate', 'ReloadAction', fn(Item $eItem) => [
+				'id' => $eItem['id'],
+				'name' => $eItem['name'],
+				'additional' => '',
+				'vatRate' => $eItem['vatRate'],
+				'locked' => Item::PRICE,
+				'origin' => '',
+				'organic' => $eItem['organic'],
+				'qualities' => [],
+				'packaging' => '',
+				'number' => '7',
+				'unitPrice' => $eItem['unitPrice'],
+				'unitPriceDiscount' => '',
+				'price' => '',
+				'vatCode' => $eItem['vatCode'],
+				'accountNumber' => $eItem['accountNumber'],
+			]],
+			'doQuick' => ['@module/selling/Item/doQuick', 'ReloadLayerAction', fn(Item $eItem) => ['id' => $eItem['id'], 'property' => 'number', 'number' => '7']],
+			'doDelete' => ['selling/item:doDelete', 'ReloadLayerAction', fn(Item $eItem) => ['id' => $eItem['id']]],
+			'doDeleteCollection' => ['selling/item:doDeleteCollection', 'ReloadLayerAction', fn(Item $eItem) => ['ids' => [$eItem['id']]]],
+		] as $name => [$page, $expected, $getPost]) {
+
+			$eItem = $this->getItems($this->createSaleWithItems())->first();
+			$action = NULL;
+
+			$queries = \Database::capture(function() use($page, $getPost, $eItem, &$action) {
+				$action = $this->runPage($page, $getPost($eItem));
+			});
+
+			$this->assertEquals($expected, $action, $name.' : la route écrit');
+
+			$eItemAfter = Item::model()->select(['number'])->whereId($eItem['id'])->get();
+
+			if(str_starts_with($name, 'doDelete')) {
+				$this->assertTrue($eItemAfter->empty(), $name.' : la ligne est supprimée');
+			} else {
+				$this->assertEquals(7.0, $eItemAfter['number'], $name.' : la quantité est celle postée');
+			}
+
+			$this->assertSaleLockedBeforeItems($queries, $name);
+
+		}
+
+	}
+
+	/** La requête qui verrouille la vente précède toute écriture sur ses lignes, ajout compris. */
+	private function assertSaleLockedBeforeItems(array $queries, string $name): void {
+
+		$mItem = Item::model();
+		$table = '`'.$mItem->getDatabase().'`.`'.$mItem->getTable().'`';
+
+		$lock = $this->findQuery($queries, fn(string $query) => $this->isLock($query, Sale::model()) and str_contains($query, 'overpaidAllocation'));
+		$write = $this->findQuery($queries, fn(string $query) => preg_match('/^\s*(INSERT|REPLACE|UPDATE|DELETE)\b/', $query) === 1 and str_contains($query, $table));
+
+		$this->assertTrue($write !== NULL, $name.' : contrôle, l\'écriture de la ligne se trouve dans les requêtes');
+		$this->assertTrue($lock !== NULL and $lock < $write, $name.' : la vente est verrouillée avant l\'écriture de la ligne');
+
+	}
+
+	/** L'ajout d'articles et la mise à jour des prix d'une vente. `SaleItemApi` éprouve les ajouts par l'API. */
+	public function testAddingLocksTheSaleBeforeTheItem(): void {
+
+		$eProduct = $this->getProduct();
+
+		$line = [
+			'product' => $eProduct['id'],
+			'nature' => Item::GOOD,
+			'organic' => Item::NO,
+			'qualities' => [],
+			'name' => $eProduct['name'],
+			'packaging' => '',
+			'locked' => Item::PRICE,
+			'unit' => '',
+			'unitPrice' => 3.0,
+			'unitPriceDiscount' => '',
+			'number' => 1.0,
+			'price' => '',
+			'vatRate' => 5.5
+		];
+
+		foreach([
+			'doCreateCollection' => [4, function(Sale $eSale) use($line) {
+				$this->assertEquals('ReloadAction', $this->runPage('selling/item:doCreateCollection', ['sale' => $eSale['id']] + array_map(fn($value) => [$value], $line)), 'doCreateCollection : la route écrit');
+			}],
+			'doUpdateMerchant' => [3, function(Sale $eSale) {
+
+				$id = $this->getItems($eSale)->first()['id'];
+
+				$this->assertEquals('ReloadLayerAction', $this->runPage('selling/item:doUpdateMerchant', [
+					'id' => $eSale['id'],
+					'type' => [$id => 'standalone'],
+					'locked' => [$id => Item::PRICE],
+					'number' => [$id => '7'],
+					'unitPrice' => [$id => '3'],
+					'unitPriceDiscount' => [$id => ''],
+					'price' => [$id => ''],
+					'packaging' => [$id => '']
+				]), 'doUpdateMerchant : la route écrit');
+
+			}]
+		] as $name => [$items, $write]) {
+
+			$eSale = $this->createSaleWithItems();
+
+			$this->assertSaleLockedBeforeItems(\Database::capture(fn() => $write($eSale)), $name);
+			$this->assertEquals($items, Item::model()->whereSale($eSale)->count(), $name.' : la vente porte ses lignes');
+
+		}
+
+	}
+
+	/** Les quatre gestes sur le contenu d'un panier personnalisé. */
+	public function testIngredientsLockTheSaleBeforeTheItem(): void {
+
+		foreach([
+			'doCreateIngredient' => ['ReloadAction', fn(Item $eItemIngredient) => ['product' => $this->getProductThird()['id'], 'number' => '2']],
+			'doUpdateIngredient' => ['ReloadAction', fn(Item $eItemIngredient) => ['ingredient' => $eItemIngredient['id'], 'number' => '2']],
+			'doDeleteIngredient' => ['ReloadLayerAction', fn(Item $eItemIngredient) => ['ingredient' => $eItemIngredient['id']]],
+			'doUncustomize' => ['ReloadLayerAction', fn(Item $eItemIngredient) => []],
+		] as $name => [$expected, $getPost]) {
+
+			$eSale = $this->createSaleWithItems();
+			$eSaleComposition = $this->createSaleWithItems();
+
+			[$eItemBasket, $eItemIngredient, $eItemIngredientOther] = iterator_to_array($this->getItems($eSale), FALSE);
+
+			// Hors Lib : un panier personnalisé et ses deux ingrédients, que ces gestes supposent déjà posés
+			Item::model()->update($eItemBasket, ['composition' => $eSaleComposition, 'customized' => TRUE]);
+
+			foreach([$eItemIngredient, $eItemIngredientOther] as $eItem) {
+				Item::model()->update($eItem, ['ingredientOf' => $eItemBasket]);
+			}
+
+			$post = ['id' => $eItemBasket['id']] + $getPost($eItemIngredient);
+			$action = NULL;
+
+			$queries = \Database::capture(function() use($name, $post, &$action) {
+				$action = $this->runPage('selling/item:'.$name, $post);
+			});
+
+			$this->assertEquals($expected, $action, $name.' : la route écrit');
+			$this->assertSaleLockedBeforeItems($queries, $name);
+
 		}
 
 	}

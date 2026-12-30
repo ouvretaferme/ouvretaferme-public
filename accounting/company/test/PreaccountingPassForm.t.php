@@ -35,7 +35,7 @@ class PreaccountingPassFormTest extends \account\AccountingTest {
 		'profileAccountNumber[pass][proAccountNumber]' => self::PASS['proAccountNumber'],
 	];
 
-	private array $structures;
+	private ?array $structures;
 
 	public function setUp(): void {
 

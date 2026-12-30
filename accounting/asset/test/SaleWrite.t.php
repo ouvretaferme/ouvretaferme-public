@@ -9,7 +9,8 @@ namespace asset;
  * fiche, plus tard (`sell()`). Les deux finissent dans `writeSale()`, qui relit la fiche en base : les
  * cas passent donc par les points d'entrée des pages et lisent ce qui a été écrit.
  *
- * Montants posés à la main : 2 000 € HT au taux normal de 20 % (CGI, art. 278) font 400 € de TVA et
+ * Montants posés à la main : 2 000 € HT au taux normal de 20 % (CGI, art. 278 ; repris au 1er janvier 2027 par
+ * CIBS, art. L213-151) font 400 € de TVA et
  * 2 400 € TTC. La cession est taxée dès que le bien a ouvert droit à déduction, que ce droit ait été
  * exercé ou non (BOI-TVA-SECT-90-20-10-20210813 § 40) : une structure assujettie saisit donc toujours
  * le taux, prérempli à 0 quand la TVA d'achat d'un bien corporel n'a pas été déduite (décision
@@ -112,7 +113,8 @@ class SaleWriteTest extends SaleFixtureTest {
 			['757', \journal\Operation::CREDIT, 2000.0],
 		], $this->flatten($cOperation), 'à 0 %, ni taux ni 44571');
 		// Le 757 ne propose aucune règle : exonérée ou taxable selon le droit à déduction d'origine (article 261 du CGI,
-		// 3, 1° a), ce que seule la structure sait
+		// 3, 1° a ; repris au 1er janvier 2027 par CIBS, art. L213-79 et CIBS, art. L213-80), ce que seule la
+		// structure sait
 		$this->assertEquals(
 			NULL,
 			$this->findByClass($cOperation, '757')['vatRule'],

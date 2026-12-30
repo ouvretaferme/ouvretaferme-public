@@ -128,10 +128,8 @@ class Structure {
 
 	static pendingSection = null;
 
-	// L'instant où le survol a ouvert un univers, et le délai sous lequel un clic qui suit est encore le
-	// geste d'ouverture.
-	static hoveredAt = -Infinity;
-	static HOVER_SETTLE = 400;
+	// L'univers que le survol a ouvert et qu'aucun clic n'a encore touché, ou `null`.
+	static hoveredSection = null;
 
 	static getId() {
 
@@ -259,14 +257,18 @@ class Structure {
 		}
 
 		// À la tablette, toucher ou cliquer l'univers ouvert le referme, comme la croix. Au pointeur, le
-		// survol l'a souvent ouvert juste avant : un clic qui suit l'ouverture de moins de
-		// `HOVER_SETTLE` voulait l'ouvrir, et ne le referme pas. La colonne ne reste jamais vide : y
-		// refermer un univers revient à celui de l'écran, et celui de l'écran ne se referme pas.
+		// survol l'a souvent ouvert juste avant : le premier clic le garde ouvert, quel que soit le temps
+		// écoulé, et le suivant le referme. La colonne ne reste jamais vide : y refermer un univers revient
+		// à celui de l'écran, et celui de l'écran ne se referme pas.
 		if(
 			event === 'click' &&
-			document.body.dataset.section === target.dataset.section &&
-			performance.now() - this.hoveredAt > this.HOVER_SETTLE
+			document.body.dataset.section === target.dataset.section
 		) {
+
+			if(this.hoveredSection === target.dataset.section) {
+				this.hoveredSection = null;
+				return;
+			}
 
 			if(window.matchMedia(this.TABS_COLUMN).matches) {
 
@@ -289,14 +291,17 @@ class Structure {
 
 		this.pendingSection = setTimeout(() => {
 
-			if(
-				event === 'mouseenter' &&
-				document.body.dataset.section !== target.dataset.section
-			) {
-				this.hoveredAt = performance.now();
-			}
+			const opened = (document.body.dataset.section !== target.dataset.section);
 
 			this.setSection(target.dataset.section);
+
+			// Après `setSection()`, qui efface la marque de l'univers précédent
+			if(
+				event === 'mouseenter' &&
+				opened
+			) {
+				this.hoveredSection = target.dataset.section;
+			}
 
 			this.pendingSection = null;
 
@@ -391,6 +396,7 @@ class Structure {
 	static setSection(section) {
 
 		if(document.body.dataset.section !== section) {
+			this.hoveredSection = null;
 			this.closeDropdowns();
 		}
 
@@ -443,28 +449,27 @@ class Structure {
 
 	}
 
-	static scrollBreadCrumbs(target, selected) {
+	/**
+	 * Centre l'entrée ouverte dans la rangée du fil, à son rendu et à chaque changement de sa largeur. Seule
+	 * la tablette montre cette rangée : une page chargée au téléphone ou au bureau l'a sans largeur, et elle
+	 * n'en prend une que si l'écran tourne ou si la fenêtre change de taille.
+	 */
+	static scrollBreadCrumbs(target) {
 
-		const subNavOffset = qs('#structure-breadcrumbs-section').getBoundingClientRect().width;
+		new ResizeObserver(() => {
 
-		target.style.paddingLeft = subNavOffset +'px';
+			const selected = target.qs('.selected');
 
-		const subNavSelected = target.qs('.selected');
+			if(selected === null) {
+				return;
+			}
 
-		if(subNavSelected) {
+			const row = target.getBoundingClientRect();
+			const entry = selected.getBoundingClientRect();
 
-			const subNavBounding = subNavSelected.getBoundingClientRect();
-			const breadcrumbsBounding = target.getBoundingClientRect();
+			target.scroll(entry.left - row.left + target.scrollLeft - (row.width - entry.width) / 2, 0);
 
-			const subNavLeft = subNavBounding.left + target.scrollLeft;
-
-			const leftTarget = subNavOffset + (breadcrumbsBounding.width - subNavOffset) / 2 - subNavBounding.width / 2;
-
-			const scroll = Math.max(0, subNavLeft - leftTarget);
-
-			target.scroll(scroll, 0);
-
-		}
+		}).observe(target);
 
 	}
 

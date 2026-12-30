@@ -54,6 +54,37 @@ class SceneIntroTest extends \Test {
 	}
 
 	/**
+	 * Le survol ne se joue pas chez qui demande moins d'animations à son système.
+	 */
+	public function testTheIntroDoesNotPlayWithReducedMotion(): void {
+
+		$result = $this->run('
+			const ambience = new MapSceneAmbience(THREE, {}, { center: null });
+			const camera = new THREE.OrthographicCamera(-50, 50, 50, -50, 1, 5000);
+			const controls = { target: new THREE.Vector3(10, 0, -20), minZoom: .5 };
+
+			camera.position.set(110, 100, 80);
+			camera.zoom = 4;
+			camera.lookAt(controls.target);
+
+			window.matchMedia = () => ({ matches: true });
+
+			const pose = () => [camera.zoom, ...camera.position.toArray()];
+			const arrival = pose();
+
+			ambience.startIntro(camera, controls);
+			ambience.fly(1000, camera, controls);
+			ambience.fly(1500, camera, controls);
+
+			emit({ arrival, pose: pose(), listening: listeners.size });
+		');
+
+		$this->assertEquals($result['arrival'] ?? NULL, $result['pose'] ?? [], "la vue s'ouvre à sa place d'arrivée, et y reste");
+		$this->assertEquals(0, $result['listening'] ?? NULL, "aucun geste n'est guetté pour un survol qui ne part pas");
+
+	}
+
+	/**
 	 * Joue un scénario sous node avec les fichiers de la scène chargés comme le navigateur les charge, et rend ce qu'il émet.
 	 * `listeners` porte ce que la scène écoute sur la fenêtre, par type d'événement.
 	 */
@@ -74,7 +105,8 @@ class SceneIntroTest extends \Test {
 				const listeners = new Map();
 				const window = {
 					addEventListener: (type, listener) => listeners.set(type, listener),
-					removeEventListener: type => listeners.delete(type)
+					removeEventListener: type => listeners.delete(type),
+					matchMedia: () => ({ matches: false })
 				};
 
 				const source = ["base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js"].map(file => readFileSync(directory + "/" + file, "utf8")).join("\n");

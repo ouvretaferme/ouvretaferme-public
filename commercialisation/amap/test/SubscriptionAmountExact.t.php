@@ -16,7 +16,8 @@ namespace amap;
  *    arrondis, et non chaque date arrondie à part ;
  * 3. le total des cagnottes se prépare dans le Lib, l'UI le reçoit ;
  * 4. l'annonce d'un changement de formule chiffre la nouvelle au prix exact, comme sa signature ;
- * 5. le bilan d'une période, celui du producteur et l'export des adhérents somment ce qui est facturé.
+ * 5. le bilan d'une période, celui du producteur et l'export des adhérents somment ce qui est facturé ;
+ * 6. arrêtée avant sa première date, la saison passe de 10,01 € à 0,00 €, et non de 10,00 € à -0,01 €.
  *
  * Lancement : dev/test package=amap file=SubscriptionAmountExact
  */
@@ -71,6 +72,44 @@ class SubscriptionAmountExactTest extends SubscriptionFixtureTest {
 		}
 
 		$this->assertEquals([3.34], $deducted, 'l\'annulation d\'une date ne retire pas ce que la saison perd, de 10,01 € à 6,67 €');
+
+	}
+
+	/** Ce que l'arrêt retire se compte sur le montant facturé de la saison, pas sur ses millièmes. */
+	public function testAStopTakesOffTheAmountThatIsInvoiced(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(3, self::PRICE);
+
+		// Sur facture, la saison garde ses millièmes jusqu'à son total.
+		$this->tune($eContract, ['paymentMode' => Contract::INVOICE, 'invoicing' => Contract::MONTHLY]);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Noé'), $eProduct, $ePoint, $cDistribution);
+
+		// La dernière distribution prise, puis le montant du contrat avant et après.
+		$stops = [
+			[new \DateTimeImmutable($this->getDeliveryDate($this->nth($cDistribution, 0)))->modify('-1 day')->format('Y-m-d'), 10.01, 0.0],
+			[$this->getDeliveryDate($this->nth($cDistribution, 0)), 10.01, 3.34],
+			[$this->getDeliveryDate($this->nth($cDistribution, 1)), 10.01, 6.67]
+		];
+
+		foreach($stops as [$endAt, $amountBefore, $amountAfter]) {
+
+			$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
+			SubscriptionLib::prepareCancel($eSubscriptionRead, $endAt);
+
+			$this->assertEquals(
+				[$amountBefore, $amountAfter],
+				[$eSubscriptionRead['canceled']['amountBefore'], $eSubscriptionRead['canceled']['amountAfter']],
+				'arrêtée après le '.$endAt.', la saison ne passe pas de '.$amountBefore.' à '.$amountAfter
+			);
+
+		}
 
 	}
 
@@ -148,7 +187,7 @@ class SubscriptionAmountExactTest extends SubscriptionFixtureTest {
 			new \Collection([$eSubscriptionRead['id'] => $cDistributionCanceled[$this->nth($cDistribution, 1)['id']]])
 		)[$eSubscriptionRead['id']];
 
-		$this->assertEquals(['deducted' => 6.67, 'due' => 3.34], $amounts, 'l\'arrêt d\'une commande par date ne dit pas ce qu\'elle doit encore');
+		$this->assertEquals(['deducted' => 6.67, 'due' => 3.34, 'billed' => 3, 'billedLeft' => 1], $amounts, 'l\'arrêt d\'une commande par date ne dit pas ce qu\'elle doit encore');
 
 	}
 

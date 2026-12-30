@@ -63,7 +63,7 @@ class SeriesOtherSeasonsTest extends SeriesFixtureTest {
 		// Les colonnes de chiffres que la console allume, comme sur les séries de la saison, et elles seules
 		$columns = $this->eStructure->getSeriesColumns();
 
-		foreach([\structure\Member::LENGTH, \structure\Member::AREA, \structure\Member::HARVESTED, \structure\Member::TOTAL, \structure\Member::YIELD, \structure\Member::YIELD_EXPECTED, \structure\Member::SALES, \structure\Member::WORKED] as $column) {
+		foreach([\structure\Member::LENGTH, \structure\Member::AREA, \structure\Member::SEEDS, \structure\Member::YOUNG_PLANTS, \structure\Member::HARVESTED, \structure\Member::TOTAL, \structure\Member::YIELD, \structure\Member::YIELD_EXPECTED, \structure\Member::SALES, \structure\Member::WORKED] as $column) {
 			$this->assertEquals(in_array($column, $columns) ? 1 : 0, substr_count($html, 'data-series-plan-setting="'.$column.'"'), 'la colonne '.$column.' est rendue si la console l\'allume');
 		}
 

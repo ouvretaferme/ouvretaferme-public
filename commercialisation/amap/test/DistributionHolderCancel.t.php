@@ -388,7 +388,7 @@ class DistributionHolderCancelTest extends SubscriptionFixtureTest {
 
 		$this->assertWaitsForTheLock(
 			$this->lockProducer($eDistributionHolder),
-			fn() => Distribution::model()->select('id')->whereId($eDistributionHolder['distribution']['id'])->getForUpdate(),
+			fn() => $this->lockAsCaller(fn() => Distribution::model()->select('id')->whereId($eDistributionHolder['distribution']['id'])->getForUpdate()),
 			'le bureau après le producteur, le second n\'attend pas le verrou du premier'
 		);
 
@@ -435,7 +435,7 @@ class DistributionHolderCancelTest extends SubscriptionFixtureTest {
 
 		$this->assertWaitsForTheLock(
 			$this->lockProducer($eDistributionHolder),
-			fn() => DistributionLib::lockForCancelCollection(DistributionLib::getByIds([$eDistributionOther['id']])),
+			fn() => $this->lockAsCaller(fn() => DistributionLib::lockForCancelCollection(DistributionLib::getByIds([$eDistributionOther['id']]))),
 			'le bureau après le producteur sur une autre date, le second n\'attend pas le verrou du premier'
 		);
 
@@ -748,13 +748,13 @@ class DistributionHolderCancelTest extends SubscriptionFixtureTest {
 	/** Le même verrou, pris dans la transaction du test. */
 	private function lockProducerHere(DistributionHolder $eDistributionHolder): \Closure {
 
-		return fn() => DistributionHolderLib::lockForCancel(new DistributionHolder([
+		return fn() => $this->lockAsCaller(fn() => DistributionHolderLib::lockForCancel(new DistributionHolder([
 			'id' => $eDistributionHolder['id'],
 			'distribution' => new Distribution([
 				'id' => $eDistributionHolder['distribution']['id'],
 				'amap' => $eDistributionHolder['distribution']['amap']
 			])
-		]));
+		])));
 
 	}
 

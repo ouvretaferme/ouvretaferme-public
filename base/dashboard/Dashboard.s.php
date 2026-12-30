@@ -178,13 +178,19 @@ class DashboardSetting extends \Settings {
 	 *   `/ferme/<id>/tableau-de-bord` (`amap/dashboard`), qui reprend ses blocs par `loadSection()`.
 	 *   La navigation, elle, ne passe pas par ici : elle est la même pour toutes les structures.
 	 * - Un producteur n'y entre qu'avec l'offre Pilotage (`Structure::hasPilotage()`).
+	 * - Hors de l'offre qui l'ouvre, l'accueil montre cette offre, et seul un membre peut la prendre : qui lit la
+	 *   structure par une école ou un groupe n'a alors ni l'écran ni l'onglet Bureau.
 	 */
 	public static function isEnabled(\structure\Structure $eStructure): bool {
 
 		return (
 			$eStructure->isAmap() === FALSE and
 			$eStructure->hasPilotage() and
-			(self::$enabled)($eStructure)
+			(self::$enabled)($eStructure) and
+			(
+				$eStructure->isMember() or
+				DashboardLib::getLockOffer($eStructure, \structure\Structure::FEATURE_DASHBOARD) === []
+			)
 		);
 
 	}

@@ -21,10 +21,10 @@ new AdaptativeView('importCustomers', function($data, DynamicTemplate $t) {
 
 		echo '<div class="util-block-success">';
 			if($data->eStructure->isAmap()) {
-				echo '<p>'.s("Les adhérents contenus dans votre fichier CSV ont bien été ajoutés à l'AMAP !").'</p>';
+				echo '<p>'.s("Les adhérents de votre fichier sont ajoutés à l'AMAP.").'</p>';
 				echo '<a href="'.\structure\StructureUi::urlAmapCustomers($data->eStructure).'" class="btn btn-transparent">'.s("Voir les adhérents").'</a>';
 			} else {
-				echo '<p>'.s("Les clients contenus dans votre fichier CSV ont bien été ajoutées à votre gamme !").'</p>';
+				echo '<p>'.s("Les clients de votre fichier sont ajoutés.").'</p>';
 				echo '<a href="'.\structure\StructureUi::urlSellingCustomers($data->eStructure).'" class="btn btn-transparent">'.s("Voir mes clients").'</a>';
 			}
 		echo '</div>';
@@ -44,11 +44,11 @@ new AdaptativeView('importCustomers', function($data, DynamicTemplate $t) {
 
 		echo '<div class="util-block-info">';
 			echo '<p>'.($data->eStructure->isAmap() ?
-				s("Vous pouvez importer sur {siteName} vos adhérents au format CSV.<br/>Le fichier que vous importez doit respecter un format qui est décrit dans la documentation.") :
+				s("Le fichier CSV doit suivre le format décrit dans la documentation.") :
 				s("Vous pouvez importer sur {siteName} vos clients au format CSV.<br/>Le fichier que vous importez doit respecter un format qui est décrit dans la documentation.")
 			).'</p>';
 			$url = \selling\CsvUi::getCustomersDocUrl($data->eStructure);
-			echo \learning\HelpUi::getButton($url);
+			echo \learning\HelpUi::getButtonLabel($url, s("Lire l'aide sur le format"));
 		echo '</div>';
 
 	}
@@ -82,7 +82,7 @@ new AdaptativeView('importCustomerFile', function($data, DynamicTemplate $t) {
 		back: $data->eStructure->isAmap() ?
 			\structure\StructureUi::urlAmapCustomers($data->eStructure) :
 			\structure\StructureUi::urlDataImport($data->eStructure),
-		tools: '<a href="/selling/csv:importCustomers?id='.$data->eStructure['id'].'&reset" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>',
+		tools: '<a data-ajax="/selling/csv:doResetCustomers" post-id="'.$data->eStructure['id'].'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>',
 		backLabel: $data->eStructure->isAmap() ? s("Adhérents") : ''
 	);
 	
@@ -111,7 +111,7 @@ new AdaptativeView('importPrices', function($data, StructureTemplate $t) {
 	
 	echo '<div class="util-block-info">';
 		echo '<p>'.s("Vous pouvez importer sur {siteName} vos prix au format CSV.<br/>Le fichier que vous importez doit respecter un format qui est décrit dans la documentation.").'</p>';
-		echo \learning\HelpUi::getButton(\learning\HelpUi::url('ie-prix'));
+		echo \learning\HelpUi::getButtonLabel(\learning\HelpUi::url('ie-prix'), s("Lire l'aide sur le format"));
 	echo '</div>';
 
 	echo new \main\CsvUi()->getImportButton($data->eStructure, '/selling/csv:doImportPrices');
@@ -127,7 +127,7 @@ new AdaptativeView('importPriceFile', function($data, StructureTemplate $t) {
 	$t->mainTitle = \main\DesignUi::getPageHeader(
 		p("Votre fichier CSV contient {value} prix", "Votre fichier CSV contient {value} prix", count($data->data['import'])),
 		back: \structure\StructureUi::urlDataImport($data->eStructure),
-		tools: '<a href="/selling/csv:importPrices?id='.$data->eStructure['id'].'&reset" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
+		tools: '<a data-ajax="/selling/csv:doResetPrices" post-id="'.$data->eStructure['id'].'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
 	);
 	
 	echo new \selling\CsvUi()->getPrices($data->eStructure, $data->data);

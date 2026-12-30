@@ -67,6 +67,51 @@ class ForecastMonthTest extends \series\SeriesFixtureTest {
 
 	}
 
+	/**
+	 * Deux espèces de la structure qui renvoient à la même espèce du référentiel gardent chacune la durée qu'on leur a
+	 * donnée, 0 compris. Sans durée, la seconde suit celle qui porte le `fqn` du référentiel.
+	 */
+	public function testStorageOfEachPlant(): void {
+
+		// Sans `build()` : aucun écran ne saisit une espèce du référentiel, ni n'y rattache celle d'une structure.
+		$name = 'Espèce commune du décor '.uniqid();
+
+		$ePlantReference = new \reference\Plant([
+			'name' => $name,
+			'fqn' => toFqn($name),
+			'storage' => 9,
+			'cycle' => \reference\Plant::ANNUAL,
+		]);
+		\reference\PlantLib::create($ePlantReference);
+
+		$ePlantSecond = $this->createPlant();
+		Plant::model()->update($ePlantSecond, ['reference' => $ePlantReference]);
+
+		$ePlantCarrier = $this->createPlant();
+		Plant::model()->update($ePlantCarrier, ['reference' => $ePlantReference, 'fqn' => $ePlantReference['fqn']]);
+
+		$getStorage = function(?int $storageSecond, ?int $storageCarrier) use($ePlantSecond, $ePlantCarrier): array {
+
+			Plant::model()->update($ePlantSecond, ['storage' => $storageSecond]);
+			Plant::model()->update($ePlantCarrier, ['storage' => $storageCarrier]);
+
+			$cPlant = Plant::model()
+				->select(Plant::getSelection())
+				->whereId('IN', [$ePlantSecond['id'], $ePlantCarrier['id']])
+				->sort(['id' => SORT_ASC])
+				->getCollection(NULL, NULL, 'id');
+
+			return array_values(ForecastMonthLib::getStorage($this->eStructure, $cPlant));
+
+		};
+
+		$this->assertEquals([5, 2], $getStorage(5, 2), 'chacune la sienne');
+		$this->assertEquals([0, 2], $getStorage(0, 2), '0 est une durée saisie');
+		$this->assertEquals([2, 2], $getStorage(NULL, 2), 'sans durée, la seconde suit celle qui porte le fqn');
+		$this->assertEquals([5, 9], $getStorage(5, NULL), 'sans durée, celle-ci suit le référentiel');
+
+	}
+
 	/** Le prix aux particuliers, saisi TVA comprise, se ramène hors taxes par le taux passé, plan comme objectif. */
 	public function testPrivateVatRate(): void {
 

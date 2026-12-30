@@ -13,7 +13,7 @@ namespace invoicing;
  * avec 381 : échec fatal BR-CL-01, facture non transmise.
  *
  * Les deux listes ci-dessous sont recopiées du texte de la règle, tel que la plateforme le renvoie.
- * Le test confronte à ces listes le code rendu pour chacun des trois cas du produit, dans le
+ * Le test confronte à ces listes le code rendu pour chacun des quatre cas du produit, dans le
  * document que le même choix leur donne : ajouter un code de type sans changer de document le fait
  * échouer en nommant le cas.
  *
@@ -34,17 +34,18 @@ class CreditNoteDocumentTest extends \Test {
 		'81', '83', '261', '262', '296', '308', '381', '396', '420', '458', '502', '503', '532',
 	];
 
-	/** Les trois cas du produit, et le document dans lequel chacun se transmet. */
+	/** Les quatre cas du produit, et le code de type de chacun. */
 	const CASES = [
-		'facture' => ['isCreditNote' => FALSE, 'isDeposit' => FALSE],
-		'acompte' => ['isCreditNote' => FALSE, 'isDeposit' => TRUE],
-		'avoir' => ['isCreditNote' => TRUE, 'isDeposit' => FALSE],
+		'facture' => ['isCreditNote' => FALSE, 'isDeposit' => FALSE, 'expected' => '380'],
+		'acompte' => ['isCreditNote' => FALSE, 'isDeposit' => TRUE, 'expected' => '386'],
+		'avoir' => ['isCreditNote' => TRUE, 'isDeposit' => FALSE, 'expected' => '381'],
+		'avoir d\'acompte' => ['isCreditNote' => TRUE, 'isDeposit' => TRUE, 'expected' => '503'],
 	];
 
 	/** Chaque code part dans le document dont la liste BR-CL-01 l'admet. */
 	public function testTypeCodeBelongsToItsDocumentList(): void {
 
-		foreach(self::CASES as $case => ['isCreditNote' => $isCreditNote, 'isDeposit' => $isDeposit]) {
+		foreach(self::CASES as $case => ['isCreditNote' => $isCreditNote, 'isDeposit' => $isDeposit, 'expected' => $expected]) {
 
 			$typeCode = UblBuilderLib::getDocumentTypeCode($isCreditNote, $isDeposit);
 			$documentName = UblBuilderLib::getDocumentName($isCreditNote);
@@ -53,6 +54,9 @@ class CreditNoteDocumentTest extends \Test {
 				'Invoice' => self::INVOICE_TYPE_CODES,
 				'CreditNote' => self::CREDIT_NOTE_TYPE_CODES,
 			};
+
+			$this->assertEquals($expected, $typeCode, $case);
+			$this->assertEquals([$isCreditNote, $isDeposit and $isCreditNote === FALSE], [InvoicingLib::isCreditNoteType((int)$typeCode), InvoicingLib::isDepositType((int)$typeCode)], $case.' : relu comme un avoir, ou comme un acompte, jamais les deux');
 
 			$this->assertTrue(
 				in_array($typeCode, $codes, TRUE),

@@ -44,3 +44,10 @@ Aucune source consultée ne chiffre le diamètre des cordons ni leur nombre par 
 ## Jugement à l'aveugle (lot 50, t5)
 
 3 juges sur 3 nomment l'amarante queue-de-renard, tous sûrs. Le port pleureur des cordons carmin se lit sur les trois vues, silhouette comprise. Reste faible : cordons anguleux en gros plan, feuillage maigre pour une plante très feuillue.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les cordons, tous pareils et écartés, font des pattes d'araignée.
+- Trait retenu : neuf cordons de longueurs inégales qui sortent, se courbent puis pendent le long du pied, sous une pointe qui penche ; neuf feuilles.
+- Couleurs : inchangées, mais le pourpre `#8f1440` colore trois cordons entiers et non plus leur bout.
+- Triangles 232 avant, 198 après, maximum 300.
+- Source : cette fiche, aucune photo mesurée.

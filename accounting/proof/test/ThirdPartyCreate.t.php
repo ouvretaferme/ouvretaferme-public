@@ -235,22 +235,9 @@ class ThirdPartyCreateTest extends ProofFixtureTest {
 		$names = ['Fournil importé R61b '.uniqid(), 'Moulin importé R61b '.uniqid()];
 		$proofs = array_map(fn(string $name) => $this->depositRead($name), $names);
 
-		$eStructure = \structure\Structure::getConnected();
+		$eTask = $this->importThirdParties($names);
 
-		\Cache::redis()->set(\thirdParty\CsvLib::getKey($eStructure), \thirdParty\CsvLib::convertThirdParties([['name'], [$names[0]], [$names[1]]]));
-		$preview = \thirdParty\CsvLib::getThirdParties($eStructure);
-
-		$this->assertEquals(2, \thirdParty\CsvLib::importThirdParties($eStructure, $preview['import']), 'les deux tiers du fichier sont créés');
 		$this->assertTrue($this->reload($proofs[0])['thirdParty']->empty(), 'l\'import ne rapproche rien lui-même');
-
-		$eTask = \queue\Task::model()
-			->select(\queue\Task::getSelection())
-			->whereReference($eStructure['id'])
-			->whereAction(MatchLib::THIRD_PARTIES)
-			->sort(['id' => SORT_DESC])
-			->get();
-
-		$this->assertEquals(2, count($eTask['payload']['thirdParties']), 'une tâche porte les deux tiers créés');
 
 		MatchLib::matchCreatedThirdPartiesByTask($eTask);
 
@@ -274,6 +261,55 @@ class ThirdPartyCreateTest extends ProofFixtureTest {
 		$this->createThirdPartyByName($name);
 
 		$this->assertTrue($this->reload($eProof)['thirdParty']->empty(), 'la fiche refusant de corriger un justificatif d\'un exercice clos, le tiers créé ne s\'y pose pas');
+
+	}
+
+	/**
+	 * Un passage de la file sert ses tâches d'affilée dans le même processus, qui garde les exercices lus pour l'une
+	 * d'elles. Un exercice clos depuis dans une page l'est pour la suivante : son justificatif n'est plus corrigé.
+	 */
+	public function testAProofClosedSinceThePreviousTaskIsNotMatched(): void {
+
+		$names = ['Fournil clos R61b '.uniqid(), 'Moulin sans écriture R61b '.uniqid()];
+		[$eProofClosed, $eProofUnattached] = array_map(fn(string $name) => $this->depositRead($name), $names);
+
+		$this->attachOperation($eProofClosed, $this->createOperationGroup(42.0, 'Écriture de ThirdPartyCreate'));
+
+		$eTask = $this->importThirdParties($names);
+
+		$this->assertFalse(\financialYear\FinancialYearLib::getAll()[$this->getFinancialYear()['id']]->isClosed(), 'contrôle du décor : la tâche d\'avant a lu l\'exercice ouvert');
+
+		// Sans FinancialYearLib : la clôture demande ses contrôles et ses écritures, et viderait ici la mémoire de la file,
+		// que la page d'un autre processus ne vide pas
+		\financialYear\FinancialYear::model()->update($this->getFinancialYear(), ['status' => \financialYear\FinancialYear::CLOSE, 'closeDate' => \Clock::date()]);
+
+		\queue\QueueLib::serve($eTask);
+
+		$this->assertTrue($this->reload($eProofClosed)['thirdParty']->empty(), 'le justificatif de l\'exercice clos reste sans tiers');
+		$this->assertTrue($this->isReadThirdParty($this->reload($eProofUnattached)), 'celui que rien ne retient dans un exercice clos reçoit le sien');
+
+	}
+
+	/** L'import d'un fichier de tiers, et la tâche qui rapproche ensuite les tiers créés. */
+	private function importThirdParties(array $names): \queue\Task {
+
+		$eStructure = \structure\Structure::getConnected();
+
+		\Cache::redis()->set(\thirdParty\CsvLib::getKey($eStructure), \thirdParty\CsvLib::convertThirdParties([['name'], ...array_map(fn(string $name) => [$name], $names)]));
+		$preview = \thirdParty\CsvLib::getThirdParties($eStructure);
+
+		$this->assertEquals(count($names), \thirdParty\CsvLib::importThirdParties($eStructure, $preview['import']), 'les tiers du fichier sont créés');
+
+		$eTask = \queue\Task::model()
+			->select(\queue\Task::getSelection())
+			->whereReference($eStructure['id'])
+			->whereAction(MatchLib::THIRD_PARTIES)
+			->sort(['id' => SORT_DESC])
+			->get();
+
+		$this->assertEquals(count($names), count($eTask['payload']['thirdParties']), 'une tâche porte les tiers créés');
+
+		return $eTask;
 
 	}
 

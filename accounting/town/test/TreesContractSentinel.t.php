@@ -67,7 +67,7 @@ class TreesContractSentinelTest extends \Test {
 	 * que `getRows()` mesure. Chacune se cherche telle quelle dans le corps de sa méthode.
 	 */
 	const array MIRRORED = [
-		'make(e)' => [
+		'make(e, tip)' => [
 			"this.base(plant.model, plant.green, false).clone().applyMatrix4(matrix.compose(new THREE.Vector3(plant.x, 0, plant.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), plant.turn), new THREE.Vector3(plant.scale, plant.scale, plant.scale)))",
 			"(index * 5 + seed) % this.calendar.late,",
 			"geometry.translate(-centre.x, 0, -centre.z);"

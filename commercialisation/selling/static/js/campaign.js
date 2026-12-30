@@ -8,7 +8,14 @@ class SellingCampaign {
 
     static changeScheduledAt(structureId, campaignId, date) {
 
+        // Le navigateur signale chaque chiffre tapé : la date est vide tant qu'il en manque une partie, et son année
+        // commence par un zéro tant qu'elle n'est pas entière. Il n'y a pas encore de semaine dont lire la limite
+        if(/^[1-9][0-9]{3}-/.test(date) === false) {
+            return;
+        }
+
         new Ajax.Query()
+          .latest('campaign-limits', 300)
           .url('/selling/campaign:getLimits')
           .method('post')
           .body({

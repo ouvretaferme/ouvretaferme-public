@@ -185,13 +185,16 @@ class Product_0_1betaApi extends \ModuleApi {
 			fn() => [
 				'id',
 				'name', 'additional', 'description',
-				'vignette', 'profile', 'distribution', 'category', 'reference', 'compositionVisibility', 'plant', 'variety', 'frozen', 'packaging', 'allergens', 'ingredients', 'origin', 'unit', 'private', 'privatePrice', 'privatePriceInitial', 'privateStep', 'privatePriceSteps', 'pro', 'proPrice', 'proPriceInitial', 'proPackaging', 'proStep', 'proPriceSteps', 'vat',
-				'organic', 'qualities', 'stock', 'stockStatus', 'stockLast', 'stockUpdatedAt', 'duplicateOf', 'variantOf', 'priceMode', 'privateAccountNumber', 'proAccountNumber', 'status'
+				'vignette', 'profile', 'distribution', 'category', 'reference', 'compositionVisibility', 'plant', 'variety', 'frozen', 'packaging', 'allergens', 'ingredients', 'origin', 'unit', 'private', 'privatePrice', 'privatePriceInitial', 'privateStep', 'privatePriceSteps', 'pro', 'proPrice', 'proPriceInitial', 'proPackaging', 'proStep', 'proPriceSteps', 'discountable', 'vat',
+				'organic', 'qualities', 'stock', 'stockStatus', 'stockLast', 'stockUpdatedAt', 'duplicateOf', 'variantOf', 'variantOfName', 'variantOfVignette', 'priceMode', 'privateAccountNumber', 'proAccountNumber', 'status'
 			],
 			[
 				'vat' => ProductSetting::getVatApi(),
 				'vignette' => fn(\ApiData $data, Product $e) => new \media\ProductVignetteUi()->getUrlByHash($e['vignette'], 'm'),
 				'stockLast' => fn(\ApiData $data, Product $e) => $e['stockLast']->empty() ? NULL : $data->exportElement($e['stockLast']),
+				// Le principal ne sort pas de l'API : son nom et sa photo réunissent les variantes d'une famille
+				'variantOfName' => fn(\ApiData $data, Product $e) => $e['variantOf']->empty() ? NULL : $e['variantOf']['name'],
+				'variantOfVignette' => fn(\ApiData $data, Product $e) => $e['variantOf']->empty() ? NULL : new \media\ProductVignetteUi()->getUrlByHash($e['variantOf']['vignette'], 'm'),
 				'priceMode' => fn(\ApiData $data, Product $e) => $e['variantOf']->empty() ? NULL : $e['variantOf']['priceMode']
 			]
 		);
@@ -262,8 +265,8 @@ class Product_0_1betaApi extends \ModuleApi {
 	/**
 	 * Un canal s'écrit avec ses prix : son prix barré se juge contre son prix, et un canal fermé efface
 	 * son prix. Les deux canaux s'écrivent chacun seul ou ensemble ; la règle qui veut un prix sur un
-	 * canal ouvert (`proOrPrivatePrice`) lit alors l'autre sur l'élément, puis se rejuge sous verrou
-	 * dans ProductLib::update().
+	 * canal ouvert (`proOrPrivatePrice`, construite par Product::build()) lit alors l'autre sur l'élément,
+	 * puis se rejuge sous verrou dans ProductLib::update().
 	 */
 	public function getStandalonePropertiesUpdate(\ApiData $data): array {
 
@@ -271,14 +274,7 @@ class Product_0_1betaApi extends \ModuleApi {
 			'group' => [
 				['pro', 'proPrice', 'proPriceInitial'],
 				['private', 'privatePrice', 'privatePriceInitial'],
-			],
-			'addBuildOnly' => function(&$properties) {
-
-				if(array_intersect($properties, ['pro', 'private'])) {
-					$properties[] = 'proOrPrivatePrice';
-				}
-
-			}
+			]
 		] + parent::getStandalonePropertiesUpdate($data);
 
 	}

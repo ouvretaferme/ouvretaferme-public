@@ -234,22 +234,6 @@ class ConfigurationLib extends ConfigurationCrud {
 	}
 
 	/**
-	 * Retire la ligne de la structure, pour une duplication qui la remplace par celle de sa source.
-	 */
-	public static function deleteByStructure(\structure\Structure $eStructure): void {
-
-		$eConfiguration = Configuration::model()
-			->select(['id', 'structure'])
-			->whereStructure($eStructure)
-			->get();
-
-		if($eConfiguration->notEmpty()) {
-			self::delete($eConfiguration);
-		}
-
-	}
-
-	/**
 	 * Une structure insérée hors de `StructureLib::create()` n'a pas sa ligne : elle s'insère alors avec
 	 * les saisons d'une structure neuve, et l'unicité par structure écarte l'insertion dans tous les
 	 * autres cas.

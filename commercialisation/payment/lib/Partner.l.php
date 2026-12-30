@@ -114,6 +114,14 @@ class PartnerLib {
 
 	}
 
+	public static function acceptRefunds(\structure\Structure $eStructure, string $partner): bool {
+
+		$provider = self::getProvider($partner);
+
+		return ($provider === NULL) ? FALSE : $provider::acceptRefunds($eStructure);
+
+	}
+
 	// Sans prestataire déclaré, aucune connexion n'est lue, et il n'y a rien à retirer
 	public static function deleteByStructure(\structure\Structure $eStructure, string $partner): void {
 
@@ -121,6 +129,43 @@ class PartnerLib {
 
 		if($provider !== NULL) {
 			$provider::deleteByStructure($eStructure);
+		}
+
+	}
+
+	/**
+	 * Le retrait chez le prestataire ne se défait pas : il se demande une fois la fermeture validée, hors de toute
+	 * transaction. Un échec ne remonte pas à l'appelant, dont la fermeture est acquise : la connexion gardée attend la
+	 * passe de nuit du prestataire, qui rappelle cette méthode.
+	 */
+	public static function deleteAfterClose(\structure\Structure $eStructure, string $partner): void {
+
+		try {
+
+			// Lue avant la fermeture, la connexion a pu changer depuis
+			self::clearCache();
+
+			if(self::isLinked($eStructure, $partner) === FALSE) {
+				return;
+			}
+
+			$fw = new \FailWatch();
+
+			self::deleteByStructure($eStructure, $partner);
+
+			// Un refus du prestataire n'empêche pas la suppression de la connexion : seul l'avertissement le dit
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new PartnerException($fw->getLast()));
+
+		} catch(\Throwable $exception) {
+
+			// Une connexion à la base perdue annule seule sa transaction, et l'erreur d'origine reste à journaliser
+			try {
+				Link::model()->rollBack();
+			} catch(\Exception) {
+			}
+
+			trigger_error('Structure #'.$eStructure['id'].' closed, '.$partner.' connection not fully removed: '.get_class($exception).': '.$exception->getMessage(), E_USER_WARNING);
+
 		}
 
 	}
@@ -332,9 +377,23 @@ class PartnerException extends \Exception {
 }
 
 /**
- * Le prestataire ne retrouve pas la session de paiement qu'on lui demande de lire.
+ * Le prestataire `$partner` (`Link.partner`) ne dit pas si la page de paiement qu'on lui demande de lire a été payée,
+ * ou n'a pas répondu à l'ouverture d'une page, qui a pu s'ouvrir chez lui.
  */
 class PartnerCheckoutUnknownException extends PartnerException {
+
+	public function __construct(
+		private string $partner,
+		string $message,
+		int $code = 0,
+		?\Throwable $previous = NULL
+	) {
+		parent::__construct($message, $code, $previous);
+	}
+
+	public function getPartner(): string {
+		return $this->partner;
+	}
 
 }
 ?>

@@ -29,7 +29,7 @@ class FaqUi {
 			label: s("Ressources pédagogiques · Questions d'utilisation"),
 			icon: 'question-circle',
 			back: '',
-			lead: s("Décrivez ce que vous voyez avec vos mots, sans chercher le nom de la fonction. Chaque réponse dit pourquoi, et comment faire autrement."),
+			lead: s("Décrivez ce que vous voyez avec vos mots, sans chercher le nom de la fonction."),
 			search: $this->getSearch($faqs),
 			aside: ($faqs === 0) ? '' : $this->getFigures([
 				[$faqs, p("question", "questions", $faqs)],
@@ -87,7 +87,7 @@ class FaqUi {
 	}
 
 	/**
-	 * Les questions de `/faq` à côté du rail des écrans, puis l'appel au Discord. Le rail filtre la
+	 * Les questions de `/faq` à côté du rail des écrans, puis l'appel à la communauté. Le rail filtre la
 	 * liste sans la recharger (`faq.js`) : chaque option porte l'écran qu'elle garde, « Tous les
 	 * écrans » aucun. Sous le jeton d'un module, « Tous » ne compte que les écrans du module.
 	 */
@@ -106,9 +106,13 @@ class FaqUi {
 
 			$options .= $this->getOption('screen', $screen, $label, $cFaq->count());
 
+			$group = '';
+
 			foreach($cFaq as $eFaq) {
-				$items .= $this->getItem($eFaq, $screen, $label);
+				$group .= $this->getItem($eFaq, $screen, $label);
 			}
+
+			$items .= $this->getGroup($group, $label);
 
 		}
 
@@ -118,10 +122,12 @@ class FaqUi {
 
 	/**
 	 * Les questions d'un réseau à côté du rail de ses modules, rangées par `FaqLib::groupByChapter()`,
-	 * sans appel au Discord, qui est celui de Ouvretaferme. Le module qui chapeaute une question
+	 * sans appel à la communauté, qui est celle de Ouvretaferme. Le module qui chapeaute une question
 	 * porte sa formation quand le réseau en lie plusieurs (`$withCourse`) : deux formations ont
 	 * chacune leur « Module 1 ». L'option du rail garde le nom du module seul, sous l'intitulé de
 	 * sa formation, et le rail perd alors son libellé : les intitulés disent déjà ce qu'il filtre.
+	 * Quand un seul module porte toutes les questions du réseau, aucune ne le répète et la page n'a pas
+	 * de rail : ses deux choix rendraient la même liste.
 	 */
 	public function getNetworkBody(\Collection $cccFaq, int $faqs, bool $withCourse): string {
 
@@ -131,6 +137,7 @@ class FaqUi {
 
 		$options = \main\DesignUi::getFilterOption('<span data-faq-all>'.s("Tous les modules").'</span>', ['data-label-all' => s("Tous les modules")], TRUE, (string)$faqs);
 		$items = '';
+		$distinguished = ($cccFaq->first()->first()->count() < $faqs);
 
 		foreach($cccFaq as $course => $ccFaq) {
 
@@ -151,12 +158,20 @@ class FaqUi {
 
 				$options .= $this->getOption('chapter', (string)$chapter, $label, $cFaq->count());
 
+				$group = '';
+
 				foreach($cFaq as $eFaq) {
-					$items .= $this->getItem($eFaq, $eFaq['screen'] ?? '', $kicker);
+					$group .= $this->getItem($eFaq, $eFaq['screen'] ?? '', $distinguished ? $kicker : '');
 				}
+
+				$items .= $distinguished ? $this->getGroup($group, $kicker) : $group;
 
 			}
 
+		}
+
+		if($distinguished === FALSE) {
+			return \main\DesignUi::getBand('<div '.attrs($this->getListAttributes()).'>'.$this->getList($items).'</div>');
 		}
 
 		return \main\DesignUi::getBand($this->getLayout('chapter', $withCourse ? '' : s("Quel module ?"), $options, $faqs, $items));
@@ -165,20 +180,31 @@ class FaqUi {
 
 	/**
 	 * Le rail filtre une seule dimension par page, que `faq.js` lit sur la racine (`data-filter`) :
-	 * l'écran ou le module, porté par chaque option et chaque question.
+	 * l'écran ou le module, porté par chaque option et chaque question. Le nombre de questions au-dessus
+	 * de la liste dit ce que le filtre laisse : une page sans rail ne le redit pas après sa tête.
 	 */
 	protected function getLayout(string $filter, string $title, string $options, int $faqs, string $items): string {
 
 		// Le rail passe à la ligne sous 992 px : aucun module ne sort de l'écran.
 		$side = \main\DesignUi::getFilter(($title !== '') ? $title : NULL, \main\DesignUi::getFilterNav($options, 'wrap'));
 
-		$content = '<p class="util-annotation" data-faq-count>'.p("{value} question", "{value} questions", $faqs).'</p>';
-		$content .= '<div class="util-stack util-stack-xs">';
-			$content .= $items;
-		$content .= '</div>';
+		$count = '<p class="util-annotation" data-faq-count>'.p("{value} question", "{value} questions", $faqs).'</p>';
 
-		return \main\DesignUi::getLayoutAsideStart($side, $content, '17rem', 'nav', attributes: $this->getListAttributes($filter));
+		return \main\DesignUi::getLayoutAsideStart($side, $count.$this->getList($items), '17rem', 'nav', attributes: $this->getListAttributes() + ['data-filter' => $filter]);
 
+	}
+
+	protected function getList(string $items): string {
+		return '<div class="util-stack util-stack-xs presentation-groups">'.$items.'</div>';
+	}
+
+	/**
+	 * Les questions d'un même écran ou d'un même module, déjà échappé dans `$label`. Le bureau le lit au-dessus de chaque
+	 * question. Sous 992 px, où les questions passent sous le rail, il se lit une fois en tête du groupe, imprimé par la
+	 * feuille depuis `data-label`, et les questions ne le portent plus.
+	 */
+	protected function getGroup(string $items, string $label): string {
+		return '<div class="util-stack util-stack-xs presentation-group" data-label="'.$label.'">'.$items.'</div>';
 	}
 
 	/**
@@ -192,8 +218,7 @@ class FaqUi {
 	public function getEmpty(): string {
 
 		return \main\DesignUi::getBlockEmpty(
-			s("Aucune question publiée pour le moment"),
-			s("Les réponses paraîtront ici dès leur publication.")
+			s("Aucune question publiée pour le moment")
 		);
 
 	}
@@ -203,11 +228,10 @@ class FaqUi {
 	 * le nom des familles de suggestions et de celle du module venu par l'ancre, et le décompte au
 	 * singulier et au pluriel.
 	 */
-	protected function getListAttributes(string $filter): array {
+	protected function getListAttributes(): array {
 
 		return [
 			'id' => 'learning-faq-list',
-			'data-filter' => $filter,
 			'data-group-questions' => s("Questions"),
 			'data-group-chapters' => s("Modules"),
 			'data-count-one' => s("{value} question", '{value}'),
@@ -222,10 +246,10 @@ class FaqUi {
 
 	/**
 	 * Une question repliée sur sa réponse, son verdict et ce qui la range au-dessus, l'écran ou le
-	 * module, déjà échappé par l'appelant. L'écran est la clé de sa collection sur `/faq`, la chaîne
-	 * vide pour les questions générales, et le module la clé vide quand il n'y en a pas : le rail
-	 * filtre sur l'un ou l'autre. La réponse est dans la page même fermée : la recherche la lit, et
-	 * un moteur l'indexe.
+	 * module, déjà échappé par l'appelant, ou rien quand il ne distingue aucune question. L'écran est
+	 * la clé de sa collection sur `/faq`, la chaîne vide pour les questions générales, et le module la
+	 * clé vide quand il n'y en a pas : le rail filtre sur l'un ou l'autre. La réponse est dans la page
+	 * même fermée : la recherche la lit, et un moteur l'indexe.
 	 */
 	protected function getItem(Faq $eFaq, string $screen, string $kicker): string {
 
@@ -243,7 +267,7 @@ class FaqUi {
 			$h .= \main\DesignUi::getDeckHeadVisual(
 				'',
 				encode($eFaq['question']),
-				kicker: '<div class="util-deck-kicker">'.$this->getVerdict($eFaq).'<span>'.$kicker.'</span></div>',
+				kicker: '<div class="util-deck-kicker">'.$this->getVerdict($eFaq).($kicker === '' ? '' : '<span class="hide-md-down">'.$kicker.'</span>').'</div>',
 				heading: TRUE,
 				titleAttributes: ['class' => 'presentation-faq-question'],
 				toggle: \main\DesignUi::getDeckToggle()
@@ -301,7 +325,7 @@ class FaqUi {
 			if($eFaq['demoPage'] !== NULL) {
 				$links .= '<a href="'.encode($eFaq->getDemoUrl()).'" target="_blank" rel="noopener" class="util-link-path">';
 					$links .= \Asset::icon('box-arrow-up-right');
-					$links .= '<span>'.s("Corriger dans la démo");
+					$links .= '<span>'.s("Essayer dans la démo");
 						if($eFaq['demoPath'] !== NULL) {
 							$links .= '<small>'.encode($eFaq['demoPath']).'</small>';
 						}
@@ -374,18 +398,23 @@ class FaqUi {
 	}
 
 	/**
-	 * Une question qui manque se pose sur le Discord, par l'invitation : le salon lui-même ne
-	 * s'ouvre qu'à ceux qui y sont déjà. Sur `/faq` seulement : le Discord est celui de
-	 * Ouvretaferme, pas celui d'un réseau.
+	 * Une question qui manque se pose dans la communauté. Sur `/faq` seulement : la communauté est
+	 * celle de Ouvretaferme, pas celle d'un réseau. Sans elle, aucun appel.
 	 */
 	protected function getAsk(): string {
 
+		$url = \main\ForumUi::url('home');
+
+		if($url === NULL) {
+			return '';
+		}
+
 		$text = '<div>';
 			$text .= '<h2>'.s("Votre question n'y est pas ?").'</h2>';
-			$text .= '<p>'.s("Posez-la sur le Discord de Ouvretaferme, où l'équipe et les utilisateurs répondent. Les questions qui reviennent rejoignent cette page.").'</p>';
+			$text .= '<p>'.s("Posez-la aux autres utilisateurs dans la communauté de Ouvretaferme.").'</p>';
 		$text .= '</div>';
 
-		$join = '<a href="'.\main\MainSetting::URL_DISCORD_INVITE.'" target="_blank" rel="noopener" class="btn btn-light">'.\Asset::icon('discord').' '.s("Rejoindre le Discord").'</a>';
+		$join = '<a href="'.$url.'" class="btn btn-light">'.\Asset::icon('people-fill').' '.s("Aller à la communauté").'</a>';
 
 		return \main\DesignUi::getActionBar($text, $join, 'util-block util-block-dark util-block-round bg-primary presentation-start mt-2');
 
@@ -426,9 +455,9 @@ class FaqUi {
 			case 'verdict' :
 				$d->values = [
 					Faq::POSSIBLE => s("Possible"),
-					Faq::PARTIAL => s("Possible en partie ou contournement"),
+					Faq::PARTIAL => s("Possible en partie ou par contournement"),
 					Faq::INTENDED => s("C'est voulu"),
-					Faq::IMPOSSIBLE => s("Pas possible aujourd'hui"),
+					Faq::IMPOSSIBLE => s("Impossible aujourd'hui"),
 				];
 				break;
 

@@ -224,7 +224,7 @@ class ReadingUi {
 		}
 
 		return \main\DesignUi::getBlockEmpty(
-			\Asset::icon('hourglass-split', ['class' => 'util-animate-turn']).' '.s("Ouvretaferme lit actuellement votre document"),
+			\Asset::icon('hourglass-split', ['class' => 'util-animate-turn']).' '.s("Lecture de votre document en cours"),
 			[
 				s("Les informations extraites du document vous seront présentées pour confirmation à la fin de la lecture."),
 				$cancel,

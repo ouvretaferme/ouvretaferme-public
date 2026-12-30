@@ -25,12 +25,12 @@ class MailUi {
 		$month = \util\DateUi::getMonthName((int)mb_substr($date, 5, 2)).' '.mb_substr($date, 0, 4);
 
 		$content = '<p>'.s("Bonjour,").'</p>';
-		$content .= '<p>'.s("Vous trouverez en pièce jointe le relevé de prix pour toute la France sur le mois de {month}.", ['month' => $month]).'</p>';
+		$content .= '<p>'.s("Le relevé de prix de toute la France pour {month} est en pièce jointe.", ['month' => $month]).'</p>';
 		$content .= '<p>'.s("Vous voulez en savoir plus sur votre positionnement et les prix dans votre région ?").'</p>';
 
 		// Le rappel de mettre ses prix à jour vient après le bouton et non avant : on
 		// ouvre ce mail pour les prix des autres, pas pour saisir les siens.
-		$after = '<p>'.s("Vos prix ont bougé ? Ce sont vos déclarations qui font ces relevés, et elles valent {months} mois. Les mettre à jour prend une minute : vos prix actuels sont déjà préremplis, il suffit de valider ce qui n'a pas bougé.", [
+		$after = '<p>'.s("Vos prix ont changé ? Vos prix déclarés comptent dans ces relevés pendant {months} mois. Vos prix actuels sont préremplis, corrigez ceux qui ont changé et confirmez les autres.", [
 			'months' => QuotationSetting::VALIDITY_MONTHS,
 		]).'</p>';
 		$after .= '<p>'.s("<link>Mettre à jour mes prix</link>", [
@@ -47,12 +47,12 @@ class MailUi {
 		]);
 
 		return \main\MailSoftwareUi::format(
-			s("[{siteName}] Relevés de prix de {month}", ['month' => $month]),
+			s("[{siteName}] Relevés de prix · {month}", ['month' => $month]),
 			$content,
 			buttonLabel: s("Voir le détail sur {siteName}"),
 			buttonUrl: \Lime::getUrl().'/ferme/'.$eStructure['id'].'/releves-de-prix/resultats',
 			contentAfter: $after,
-			attachment: s("Relevé de prix de {month} en vente directe (France entière)", ['month' => $month]),
+			attachment: s("Relevé de prix en vente directe, France entière, {month}", ['month' => $month]),
 			asideTitle: s("Cet e-mail arrive trop souvent ?"),
 			asideText: $aside
 		);
@@ -76,10 +76,10 @@ class MailUi {
 		$content = self::getCustomizedContent($template ?? $templateDefault, $values);
 
 		// Sous le texte du réseau, qui ne sait pas à qui il écrit, seul le lien personnel s'explique :
-		// il ouvre la saisie d'une ferme sans compte, et ne doit pas circuler. Une ferme inscrite
-		// retrouve ses prix chez elle, et son bouton suffit.
+		// il ouvre la saisie d'une ferme sans compte, et ne doit pas circuler. Celui d'une ferme inscrite
+		// demande de se connecter, et son bouton suffit.
 		if($personal) {
-			$content .= '<p>'.s("Le bouton ci-dessous ouvre votre formulaire sans avoir à créer de compte. Ce lien vous est personnel, ne le transférez pas.").'</p>';
+			$content .= '<p>'.s("Renseignez vos prix sans créer de compte. Ce lien vous est personnel, ne le transférez pas.").'</p>';
 		}
 
 		return \main\MailSoftwareUi::format(
@@ -140,9 +140,9 @@ class MailUi {
 		// Un retrait garde l'objet et le texte du code : ceux du réseau parlent de prix reçus.
 		if($prices === 0) {
 			$title = self::getCustomizedSubject($subjectDefault, $values);
-			$heroTitle = s("Vos prix sont retirés des relevés de {community}", ['community' => $community]);
+			$heroTitle = s("Vos prix sont retirés des relevés du réseau {community}", ['community' => $community]);
 			$content = '<p>'.s("Bonjour,").'</p>';
-			$content .= '<p>'.s("Vos prix ne compteront pas dans le prochain relevé de prix de {community}.", ['community' => $community]).'</p>';
+			$content .= '<p>'.s("Vos prix ne compteront pas dans le prochain relevé de prix du réseau {community}.", ['community' => $community]).'</p>';
 		} else {
 			$title = self::getCustomizedSubject($subject ?? $subjectDefault, $values);
 			$heroTitle = p("Votre prix est envoyé à {community}", "Vos {value} prix sont envoyés à {community}", $prices, ['community' => $community]);
@@ -150,7 +150,7 @@ class MailUi {
 		}
 
 		if($personal) {
-			$content .= '<p>'.s("Le bouton ci-dessous vous ramène sur vos prix pour les modifier. Ce lien vous est personnel, gardez ce message.").'</p>';
+			$content .= '<p>'.s("Ce lien vous est personnel, gardez ce message pour modifier vos prix.").'</p>';
 		}
 
 		return \main\MailSoftwareUi::format(
@@ -215,7 +215,7 @@ class MailUi {
 			$title,
 			'<div>'.
 				'<a href="'.self::getCustomizeUrl($eStructureCommunity, $type, $eCollect).'" class="btn btn-outline-primary">'.\Asset::icon('pencil').' '.s("Personnaliser l'e-mail").'</a>'.
-				(($withReset and $eCustomize->notEmpty()) ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir sur le titre et le contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
+				(($withReset and $eCustomize->notEmpty()) ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Réinitialiser cet e-mail ? Le titre et le contenu par défaut seront rétablis.").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
 				' <a data-ajax="/quotation/community:doTestMail" post-id="'.$eStructureCommunity['id'].'" post-type="'.$type.'"'.($eCollect->exists() ? ' post-collect="'.$eCollect['id'].'"' : '').' class="btn btn-outline-primary">'.\Asset::icon('envelope').' '.s("Envoyer un e-mail de test").'</a>'.
 			'</div>',
 			'mt-2'
@@ -244,7 +244,7 @@ class MailUi {
 		$title = self::getCustomizedSubject($subject ?? '', []);
 
 		$content = self::getCustomizedContent($template, []);
-		$content .= '<p>'.s("Vous recevez cet e-mail parce que votre ferme est membre de {community} ou a répondu à l'un de ses relevés de prix. Pour lui écrire, répondez à cet e-mail.", ['community' => encode($eStructureCommunity['name'])]).'</p>';
+		$content .= '<p>'.s("Vous recevez cet e-mail parce que votre ferme est membre du réseau {community} ou a répondu à l'un de ses relevés de prix. Pour lui écrire, répondez à cet e-mail.", ['community' => encode($eStructureCommunity['name'])]).'</p>';
 
 		return \main\MailSoftwareUi::format(
 			$title,
@@ -275,8 +275,8 @@ class MailUi {
 					CommunityMail::CUSTOMIZE_REQUEST => s("Cet e-mail est envoyé aux fermes de la collecte quand vous leur demandez leurs prix."),
 					CommunityMail::CUSTOMIZE_REMINDER => p("Cet e-mail est envoyé aux fermes qui n'ont pas répondu quand vous les relancez, au plus une fois par jour.", "Cet e-mail est envoyé aux fermes qui n'ont pas répondu quand vous les relancez, au plus une fois tous les {value} jours.", QuotationSetting::REMINDER_DELAY),
 					CommunityMail::CUSTOMIZE_INVITATION => s("Cet e-mail est envoyé aux adresses que vous donnez dans « Inviter des fermes »."),
-					CommunityMail::CUSTOMIZE_REPORT => s("Cet e-mail est envoyé avec le relevé en PDF aux fermes qui ont répondu, quand vous envoyez le relevé."),
-					CommunityMail::CUSTOMIZE_RESPONSE => s("Cet e-mail est envoyé à chaque ferme qui envoie ses prix.")
+					CommunityMail::CUSTOMIZE_REPORT => s("Cet e-mail est envoyé avec le relevé en PDF quand vous envoyez le relevé, aux fermes membres qui partagent leurs prix avec le réseau et aux fermes qui ont répondu sans être membres."),
+					CommunityMail::CUSTOMIZE_RESPONSE => s("Cet e-mail est envoyé à chaque ferme qui envoie ses prix sans être membre du réseau.")
 				},
 				withReset: TRUE,
 				fold: TRUE
@@ -378,19 +378,13 @@ class MailUi {
 	public static function getCustomizeDefault(string $type): array {
 
 		return match($type) {
-			CommunityMail::CUSTOMIZE_REQUEST, CommunityMail::CUSTOMIZE_REMINDER => [
-				s("@reseau vous invite à renseigner vos prix"),
+			CommunityMail::CUSTOMIZE_REQUEST, CommunityMail::CUSTOMIZE_REMINDER, CommunityMail::CUSTOMIZE_INVITATION => [
+				($type === CommunityMail::CUSTOMIZE_REMINDER) ? s("@reseau attend encore vos prix") : s("@reseau vous invite à renseigner vos prix"),
 				s("Bonjour,
 
 @reseau fait un relevé des prix de vente pratiqués par les fermes. En y participant, vous recevrez ce relevé, qui donne pour chaque produit le prix moyen et la fourchette des prix, pour situer vos propres prix.
 
-Merci de renseigner vos prix jusqu'au @fin.")
-			],
-			CommunityMail::CUSTOMIZE_INVITATION => [
-				s("@reseau vous invite à renseigner vos prix"),
-				s("Bonjour,
-
-@reseau fait un relevé des prix de vente pratiqués par les fermes. En y participant, vous recevrez ce relevé, qui donne pour chaque produit le prix moyen et la fourchette des prix, pour situer vos propres prix.")
+Renseignez vos prix jusqu'au @fin.")
 			],
 			CommunityMail::CUSTOMIZE_REPORT => [
 				s("Relevé de prix du @date · @reseau"),
@@ -402,7 +396,7 @@ Merci de renseigner vos prix jusqu'au @fin.")
 				s("Vos prix pour @reseau"),
 				s("Bonjour,
 
-@reseau a bien reçu @prix pour son prochain relevé de prix.")
+@reseau a reçu @prix pour son prochain relevé de prix.")
 			]
 		};
 
@@ -473,9 +467,8 @@ Merci de renseigner vos prix jusqu'au @fin.")
 	public function unsubscribed(\structure\Structure $eStructure): string {
 
 		$h = '<div class="util-block-info">';
-			$h .= '<h2>'.s("C'est fait").'</h2>';
-			$h .= '<p>'.s("Vous ne recevrez plus les prix du moment par e-mail. Vos prix déjà déclarés restent publiés jusqu'à leur échéance.").'</p>';
-			$h .= '<p>'.s("Vous pouvez réactiver cet envoi à tout moment depuis les réglages des relevés de prix.").'</p>';
+			$h .= '<p>'.s("Vous ne recevrez plus les prix du moment par e-mail. Vos prix déjà déclarés comptent dans les relevés jusqu'à leur échéance.").'</p>';
+			$h .= '<p>'.s("Vous pouvez réactiver cet envoi à tout moment depuis <link>vos relevés de prix</link>.", ['link' => '<a href="'.QuotationUi::url($eStructure).'">']).'</p>';
 		$h .= '</div>';
 
 		return $h;

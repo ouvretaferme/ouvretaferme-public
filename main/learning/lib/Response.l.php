@@ -32,8 +32,10 @@ class ResponseLib extends ResponseCrud {
 
 	/**
 	 * Lit les choix postés par le lecteur, `answer[<question>][]`, et les rend indexés par question.
-	 * Une question qui n'est pas de la leçon, un choix qui n'est pas de sa question, ou plusieurs
-	 * choix sur une question à une réponse sont des appels forgés : le formulaire ne les produit pas.
+	 * Une question ou un choix que la leçon n'a plus, ou plusieurs choix sur une question qui n'a plus
+	 * qu'une réponse, viennent d'un quiz changé par l'équipe pendant les réponses : la tentative
+	 * entière est refusée par une phrase. Une réponse qui n'est pas une liste est un appel forgé, que
+	 * le formulaire ne produit pas.
 	 */
 	public static function buildAnswers(\Collection $cQuestion, array $input): array {
 
@@ -45,11 +47,13 @@ class ResponseLib extends ResponseCrud {
 
 		foreach($input as $question => $choices) {
 
-			if(
-				$cQuestion->offsetExists((int)$question) === FALSE or
-				is_array($choices) === FALSE
-			) {
+			if(is_array($choices) === FALSE) {
 				throw new \NotExpectedAction('Question');
+			}
+
+			if($cQuestion->offsetExists((int)$question) === FALSE) {
+				Response::fail('lesson.enrollment');
+				return [];
 			}
 
 			$eQuestion = $cQuestion[(int)$question];
@@ -57,7 +61,8 @@ class ResponseLib extends ResponseCrud {
 			foreach($choices as $choice) {
 
 				if($eQuestion['cChoice']->offsetExists((int)$choice) === FALSE) {
-					throw new \NotExpectedAction('Choice');
+					Response::fail('lesson.enrollment');
+					return [];
 				}
 
 				$answers[$eQuestion['id']][] = (int)$choice;
@@ -70,7 +75,8 @@ class ResponseLib extends ResponseCrud {
 				$eQuestion['type'] === Question::SINGLE and
 				count($answers[$eQuestion['id']]) > 1
 			) {
-				throw new \NotExpectedAction('Single choice');
+				Response::fail('lesson.enrollment');
+				return [];
 			}
 
 		}
@@ -99,6 +105,9 @@ class ResponseLib extends ResponseCrud {
 	 * Une leçon déjà suivie refuse la tentative (`Response::lesson.passed`) : la garde est celle de
 	 * `ProgressLib::attempt()`, dans la même transaction, avant toute réponse écrite. La sortie
 	 * reprend celle de `LessonLib::delete()` : `commit()`, rien n'étant encore écrit, puis le `fail`.
+	 *
+	 * L'inscription que l'envoi fait naître (`EnrollmentLib::prepareByQuiz()`) se juge avant la tentative et
+	 * s'écrit après elle, dans la même transaction : l'une refusée, l'autre ne s'écrit pas.
 	 */
 	public static function answer(Enrollment $eEnrollment, Lesson $eLesson, \Collection $cQuestion, array $answers): void {
 
@@ -116,12 +125,27 @@ class ResponseLib extends ResponseCrud {
 
 		$score = (int)round($right * 100 / $questions);
 
+		$isFirst = ($eEnrollment->exists() === FALSE);
+
 		Response::model()->beginTransaction();
+
+			if(
+				$isFirst and
+				EnrollmentLib::acceptByQuiz($eEnrollment) === FALSE
+			) {
+				Response::model()->commit();
+				Response::fail('lesson.enrollment');
+				return;
+			}
 
 			if(ProgressLib::attempt($eEnrollment, $eLesson, $score) === 0) {
 				Response::model()->commit();
 				Response::fail('lesson.passed');
 				return;
+			}
+
+			if($isFirst) {
+				EnrollmentLib::createByQuiz($eEnrollment);
 			}
 
 			$attempt = ProgressLib::getByUserAndLesson($eEnrollment['user'], $eLesson)['attempts'];

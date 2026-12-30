@@ -57,10 +57,10 @@ class SceneUi {
 	 * `speed.js` et `dropdown.js` elle-même. Une scène dont les libellés disent déjà la vitesse (« ×1 ») se passe de l'icône,
 	 * `$icon` à NULL.
 	 */
-	public function getSpeed(array $speeds, string $selected, ?string $icon = 'speedometer2'): string {
+	public function getSpeed(array $speeds, string $selected, ?string $icon = 'speedometer2', string $dropdown = 'top-end'): string {
 
 		// Les libellés se superposent dans le bouton (scene.css), qui prend ainsi la largeur du plus long dans toute langue
-		$h = '<a class="btn btn-form dropdown-toggle" data-dropdown="top-end" data-scene-speed="true">';
+		$h = '<a class="btn btn-form dropdown-toggle" data-dropdown="'.$dropdown.'" data-scene-speed="true">';
 			if($icon !== NULL) {
 				$h .= \Asset::icon($icon);
 			}

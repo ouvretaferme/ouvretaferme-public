@@ -244,6 +244,78 @@ class OperatorDebitTest extends \account\AccountingTest {
 	}
 
 	/**
+	 * Les intérêts d'un découvert passés au 6615 entrent dans les charges dans les deux plans (§ 10), et dans la
+	 * quote-part. Un emprunt de 40 000 € et un prélèvement de 10 000 € au premier jour, tous deux sur l'année entière :
+	 * 300 € au 6611 rendent 300 × 10 000 / 40 000 = 75, et 200 € de plus au 6615 rendent 500 × 10 000 / 40 000 = 125.
+	 * La banque reste approvisionnée, donc sans découvert.
+	 */
+	public function testChargesOnCurrentAccount(): void {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$this->write($eFinancialYear, '2026-01-01', ['1641' => 40000.0, '108' => -10000.0, '512' => -30000.0]);
+		$this->write($eFinancialYear, '2026-12-31', ['6611' => -300.0, '512' => 300.0]);
+
+		$getResult = function(string $plan) use($eFinancialYear): array {
+
+			$eFinancialYear['plan'] = $plan;
+
+			$result = OperatorDebitLib::getByFinancialYear($eFinancialYear);
+
+			return [$result['charges'], $result['loans'], $result['amount']];
+
+		};
+
+		foreach([\financialYear\FinancialYear::AGRICULTURAL, \financialYear\FinancialYear::GENERAL] as $plan) {
+			$this->assertEquals([300.0, 40000.0, 75], $getResult($plan), 'plan '.$plan.' : le seul 6611');
+		}
+
+		$eFinancialYear['plan'] = \financialYear\FinancialYear::AGRICULTURAL;
+
+		$this->addCurrentAccountInterestAccount($eFinancialYear);
+		$this->write($eFinancialYear, '2026-12-31', ['6615' => -200.0, '512' => 200.0]);
+
+		foreach([\financialYear\FinancialYear::AGRICULTURAL, \financialYear\FinancialYear::GENERAL] as $plan) {
+			$this->assertEquals([500.0, 40000.0, 125], $getResult($plan), 'plan '.$plan.' : le 6611 et le 6615');
+		}
+
+	}
+
+	/**
+	 * Le 6615 d'une société porte les intérêts versés à ses associés : la liasse n'y fait pas le calcul, qui ne vaut
+	 * que pour le compte de l'exploitant d'une entreprise individuelle.
+	 */
+	public function testCompanyHasNoOperatorDebit(): void {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+		$eFinancialYear['plan'] = \financialYear\FinancialYear::AGRICULTURAL;
+
+		$this->write($eFinancialYear, '2026-01-01', ['1641' => 40000.0, '108' => -10000.0, '512' => -30000.0]);
+		$this->addCurrentAccountInterestAccount($eFinancialYear);
+		$this->write($eFinancialYear, '2026-12-31', ['6615' => -200.0, '512' => 200.0]);
+
+		// `getData()` lit l'identité de la structure, que l'élément d'AccountingTest ne charge pas
+		$eStructure = \structure\Structure::model()
+			->select(\structure\Structure::getSelection())
+			->whereId(self::STRUCTURE)
+			->get();
+
+		$getOperatorDebit = function(int $legalCategory) use($eStructure, $eFinancialYear): ?array {
+
+			$eFinancialYear['legalCategory'] = $legalCategory;
+
+			$ancillary = TaxReturnLib::getAncillary($eFinancialYear, \overview\ThresholdLib::getArticle75($eStructure, $eFinancialYear));
+
+			return TaxReturnLib::getData($eStructure, $eFinancialYear, TRUE, $ancillary)['operatorDebit'];
+
+		};
+
+		$this->assertEquals(50, $getOperatorDebit(\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL)['amount'], 'témoin : une entreprise individuelle réintègre 200 × 10 000 / 40 000');
+		$this->assertEquals(NULL, $getOperatorDebit(\structure\StructureSetting::CATEGORIE_GAEC), 'une société n\'a pas ce calcul');
+
+	}
+
+	/**
 	 * La part d'ouverture due aux prélèvements se reprend d'un exercice sur l'autre (remarque du § 50).
 	 * 2024 est le premier exercice de F1 : il n'a pas d'historique, et son débit d'ouverture de 2 000 €
 	 * compte pour 0. 2025 prélève 5 000 € et apporte
@@ -299,6 +371,93 @@ class OperatorDebitTest extends \account\AccountingTest {
 			[$result2025['isOpeningUnknown'], $result2025['openingWithdrawals'], $result2025['eFinancialYearFirst']['id'], $result2026['isOpeningUnknown'], $result2026['openingWithdrawals'], $result2026['eFinancialYearFirst']->empty()],
 			'2025 garde l\'avertissement de 2024, 2 000 € de son débit restant inexpliqués, 2026 le perd, son débit étant couvert'
 		);
+
+	}
+
+	/**
+	 * Un exercice sans débit d'ouverture n'a rien à reprendre : la part inconnue de 2024 s'y arrête. 2025 s'ouvre sur
+	 * 1 000 € créditeurs et prélève 2 500 €, dont 1 500 € le premier jour, qui n'est pas une ouverture. 2026 s'ouvre sur
+	 * 3 000 € de débit, dont 2 500 € viennent de ces prélèvements.
+	 */
+	public function testOpeningCreditStopsTheChain(): void {
+
+		$eFinancialYear2024 = $this->financialYearByYear('2024');
+		$eFinancialYear2025 = $this->financialYearByYear('2025');
+		$eFinancialYear2026 = $this->financialYearByYear('2026');
+
+		$this->write($eFinancialYear2024, '2024-01-01', ['108' => -2000.0, '512' => 2000.0], opening: TRUE);
+		$this->write($eFinancialYear2024, '2024-03-01', ['108' => -800.0, '512' => 800.0]);
+		$this->write($eFinancialYear2025, '2025-01-01', ['101' => 1000.0, '512' => -1000.0], opening: TRUE);
+		$this->write($eFinancialYear2025, '2025-01-01', ['108' => -1500.0, '512' => 1500.0]);
+		$this->write($eFinancialYear2025, '2025-06-01', ['108' => -1000.0, '512' => 1000.0]);
+		$this->write($eFinancialYear2026, '2026-01-01', ['108' => -3000.0, '512' => 3000.0], opening: TRUE);
+
+		$result = OperatorDebitLib::getByFinancialYear($eFinancialYear2026);
+
+		$this->assertEquals(
+			[2500.0, FALSE, TRUE],
+			[$result['openingWithdrawals'], $result['isOpeningUnknown'], $result['eFinancialYearFirst']->empty()],
+			'les seuls prélèvements de 2025, sans rien d\'inconnu'
+		);
+
+		$queries = \Database::capture(fn() => OperatorDebitLib::getByFinancialYear($eFinancialYear2026));
+
+		$this->assertEquals([2, 0], [$this->countReads($queries, $eFinancialYear2025), $this->countReads($queries, $eFinancialYear2024)], '2025 est lu, 2024 ne l\'est pas');
+
+	}
+
+	/**
+	 * Des exercices antérieurs, seules l'ouverture et la somme du compte de l'exploitant sont lues, jamais les
+	 * mouvements jour par jour, et rien quand l'exercice s'ouvre sans débit.
+	 */
+	public function testPreviousMovementsAreNotRead(): void {
+
+		$eFinancialYear2024 = $this->financialYearByYear('2024');
+		$eFinancialYear2025 = $this->financialYearByYear('2025');
+		$eFinancialYear2026 = $this->financialYearByYear('2026');
+
+		$countDays = fn(array $queries) => count(array_filter($queries, fn(string $query) => preg_match('/GROUP BY .*date/', $query) === 1));
+
+		$this->write($eFinancialYear2024, '2024-01-01', ['108' => -2000.0, '512' => 2000.0], opening: TRUE);
+		$this->write($eFinancialYear2025, '2025-01-01', ['108' => -2000.0, '512' => 2000.0], opening: TRUE);
+
+		$queries = \Database::capture(fn() => OperatorDebitLib::getByFinancialYear($eFinancialYear2026));
+
+		$this->assertEquals([3, 0, 0, 1], [$this->countReads($queries, $eFinancialYear2026), $this->countReads($queries, $eFinancialYear2025), $this->countReads($queries, $eFinancialYear2024), $countDays($queries)], '2026 s\'ouvre sans débit : 2025 et 2024 ne sont pas lus');
+
+		$this->write($eFinancialYear2026, '2026-01-01', ['108' => -2000.0, '512' => 2000.0], opening: TRUE);
+
+		$queries = \Database::capture(fn() => OperatorDebitLib::getByFinancialYear($eFinancialYear2026));
+
+		$this->assertEquals([3, 2, 2, 1], [$this->countReads($queries, $eFinancialYear2026), $this->countReads($queries, $eFinancialYear2025), $this->countReads($queries, $eFinancialYear2024), $countDays($queries)], '2025 et 2024 : une ouverture chacun et une somme commune, les jours de 2026 seuls');
+
+	}
+
+	/** Le plan de l'exercice du décor a pu être posé avant l'arrivée du 6615 au plan agricole. */
+	private function addCurrentAccountInterestAccount(\financialYear\FinancialYear $eFinancialYear): void {
+
+		$eAccount = new \account\Account([
+			'class' => '6615',
+			'description' => 'Intérêts des comptes courants et des dépôts créditeurs',
+			'custom' => FALSE,
+			'financialYear' => $eFinancialYear,
+		]);
+
+		\account\Account::model()
+			->option('add-ignore')
+			->insert($eAccount);
+
+		\account\AccountLib::emptyCache($this->eStructure, $eFinancialYear);
+
+	}
+
+	/** Les lectures d'écritures qui portent sur l'exercice, seul ou parmi d'autres. */
+	private function countReads(array $queries, \financialYear\FinancialYear $eFinancialYear): int {
+
+		return count(array_filter($queries, fn(string $query) => (
+			str_contains($query, '`'.\journal\Operation::model()->getTable().'`') and
+			preg_match('/financialYear`? (= |IN \([^)]*\b)'.$eFinancialYear['id'].'\b/', $query) === 1
+		)));
 
 	}
 

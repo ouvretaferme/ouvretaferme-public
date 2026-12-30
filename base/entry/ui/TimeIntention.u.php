@@ -829,11 +829,11 @@ class TimeIntentionUi extends IntentionUi {
 	}
 
 	public static function getFutureRefusal(): string {
-		return s("Un temps de travail ne se saisit pas à l'avance.");
+		return s("Vous ne pouvez pas saisir un temps de travail à l'avance.");
 	}
 
 	public static function getPastRefusal(int $days): string {
-		return s("Au-delà de {value} jours, le temps de travail se saisit depuis la fiche de temps.", $days);
+		return s("Ce temps de travail date de plus de {value} jours. Saisissez-le depuis le planning.", $days);
 	}
 
 	/**

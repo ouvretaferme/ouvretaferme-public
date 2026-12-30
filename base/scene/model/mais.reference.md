@@ -19,3 +19,9 @@ Maïs à la floraison. Calé sur l'ancien module (emprise 0,55, hauteur 2,2). Pr
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#5f9f35` la tige et les feuilles · `#efc643` la panicule et les grains · `#a9cc68` la spathe · `#a4532c` les soies.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une canne épaisse à feuilles toutes pareilles, un panache trop petit.
+- Trait retenu : douze rubans larges, pliés sur leur côte, plus longs à mi-hauteur, qui montent puis retombent ; un panache de brins écartés plus grand ; deux épis pâles écartés de la canne, chacun avec deux mèches de soies.
+- Triangles 179 avant, 182 après, maximum 268.
+- Source : cette fiche, aucune photo mesurée.

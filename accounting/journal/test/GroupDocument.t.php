@@ -100,8 +100,8 @@ class GroupDocumentTest extends \bank\BankFixtureTest {
 	}
 
 	/**
-	 * Un mouvement alloué par le formulaire du journal, une ligne de salaire par entrée de $lines,
-	 * chacune avec sa pièce et son montant.
+	 * Un mouvement alloué par `\bank\CashflowLib::allocate()`, que la page `bank/cashflow:doAllocate` appelle, une ligne
+	 * de salaire par entrée de $lines, chacune avec sa pièce et son montant.
 	 */
 	private function allocate(array $lines): \Collection {
 
@@ -137,7 +137,7 @@ class GroupDocumentTest extends \bank\BankFixtureTest {
 			$input['vatValue'][$index] = '0';
 		}
 
-		$cOperation = OperationLib::prepareOperations(\structure\Structure::getConnected(), $input, 'create', $eCashflow);
+		$cOperation = \bank\CashflowLib::allocate(\structure\Structure::getConnected(), $eCashflow, $this->getFinancialYear(), $input, FALSE, $input);
 
 		$_POST = [];
 

@@ -226,6 +226,10 @@ class ReadFacturxTest extends ImportFixtureTest {
 			'deliveredAt' => '2026-10-01',
 			'pass' => new \pass\Pass(),
 			'duplicateOf' => new \selling\Sale(),
+			'structure' => $eStructure,
+			'hasVat' => TRUE,
+			'vatApplication' => \selling\Sale::NORMAL,
+			'vat' => 1.10,
 		]);
 
 		$items = [];
@@ -288,6 +292,7 @@ class ReadFacturxTest extends ImportFixtureTest {
 			'deposits' => [],
 			'organic' => FALSE,
 			'conversion' => FALSE,
+			'mentionArticle293' => FALSE,
 			'mentionCashChargeability' => FALSE,
 			'mentionDebitsOption' => FALSE,
 			'priceExcludingVat' => 20.0,

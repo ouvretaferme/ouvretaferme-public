@@ -20,7 +20,7 @@ class MembershipUi {
 	}
 
 	/**
-	 * La roue d'une adhésion de « Son adhésion », sur la forme de `CustomerUi::getUpdate()`, et sa
+	 * La roue d'une adhésion du tableau « Adhésions », sur la forme de `CustomerUi::getUpdate()`, et sa
 	 * zone de danger sur celle de la roue d'un contrat (`ContractUi`).
 	 *
 	 * Le droit et l'état ne se posent pas ensemble pour la roue, et c'est le dessin qui le demande :
@@ -39,19 +39,22 @@ class MembershipUi {
 		$items .= '<div class="dropdown-divider"></div>';
 		$items .= '<div class="dropdown-subtitle">'.\Asset::icon('exclamation-circle').'  '.s("Zone de danger").'  '.\Asset::icon('exclamation-circle').'</div>';
 
-		$items .= self::getDeleteItem($eMembership);
+		$items .= self::getDeleteItem($eMembership, $eMembership['customer']);
 
 		$title = encode($eMembership['customer']->getName()).'<div class="font-sm">'.self::getPeriod($eMembership).'</div>';
 
-		return \main\DesignUi::getGear($items, $title);
+		return \main\DesignUi::getGear($items, $title, rowMenu: TRUE);
 
 	}
 
-	/** « Modifier l'adhésion » de la roue, de la fiche comme de la liste des adhérents. */
-	public static function getUpdateItem(Membership $eMembership): string {
+	/**
+	 * « Modifier l'adhésion » de la roue, de la fiche comme de la liste des adhérents. `$withPeriod` dit laquelle, sur
+	 * une roue dont les gestes ne touchent pas tous la même (`CustomerUi::getUpdatePayment()`).
+	 */
+	public static function getUpdateItem(Membership $eMembership, bool $withPeriod = FALSE): string {
 
 		if($eMembership->acceptUpdate()) {
-			return '<a href="'.self::urlUpdate($eMembership).'" class="dropdown-item">'.s("Modifier l'adhésion").'</a>';
+			return '<a href="'.self::urlUpdate($eMembership).'" class="dropdown-item">'.self::getItem(s("Modifier l'adhésion"), $withPeriod ? self::getPeriod($eMembership) : '').'</a>';
 		}
 
 		$h = '<a class="dropdown-item disabled">';
@@ -63,25 +66,53 @@ class MembershipUi {
 
 	}
 
-	/** « Supprimer l'adhésion » de la roue, de la fiche comme de la liste des adhérents. */
-	public static function getDeleteItem(Membership $eMembership): string {
+	/**
+	 * « Supprimer l'adhésion » de la roue, de la fiche comme de la liste des adhérents. Un adhérent présent perd
+	 * avec l'adhésion qui court le droit de souscrire : deux adhésions ne couvrent jamais le même jour
+	 * (`MembershipLib::lockOverlapping()`), aucune autre ne le lui garde.
+	 */
+	public static function getDeleteItem(Membership $eMembership, \selling\Customer $eCustomer, bool $withPeriod = FALSE): string {
 
 		if($eMembership->assertDelete()) {
 
-			$confirm = $eMembership->hasSaleToCancel() ?
-				s("Supprimer cette adhésion ? Cela annule aussi sa cotisation, et sans autre adhésion en cours, l'adhérent ne pourra plus souscrire de contrat.") :
-				s("Supprimer cette adhésion ? Sans autre adhésion en cours, l'adhérent ne pourra plus souscrire de contrat.");
+			$confirm = s("Supprimer cette adhésion ?");
 
-			return '<a data-ajax="/amap/membership:doDelete" post-id="'.$eMembership['id'].'" data-confirm="'.$confirm.'" class="dropdown-item">'.s("Supprimer l'adhésion").'</a>';
+			if($eMembership->hasSaleToCancel()) {
+				$confirm .= ' '.s("Vous annulerez aussi sa cotisation.");
+			}
+
+			if(
+				$eCustomer['status'] === \selling\Customer::ACTIVE and
+				$eMembership->isUpcoming() === FALSE and
+				$eMembership->isEnded() === FALSE
+			) {
+				$confirm .= ' '.s("L'adhérent ne pourra plus souscrire de contrat sans nouvelle adhésion.");
+			}
+
+			return '<a data-ajax="/amap/membership:doDelete" post-id="'.$eMembership['id'].'" data-confirm="'.$confirm.'" class="dropdown-item">'.self::getItem(s("Supprimer l'adhésion"), $withPeriod ? self::getPeriod($eMembership) : '').'</a>';
 
 		}
 
 		$h = '<a class="dropdown-item disabled">';
 			$h .= '<div class="util-item-label">'.s("Supprimer l'adhésion").'</div>';
+			if($withPeriod) {
+				$h .= '<div class="util-item-more">'.self::getPeriod($eMembership).'</div>';
+			}
 			$h .= '<div class="util-item-more">'.s("La cotisation est réglée ou facturée.").'</div>';
 		$h .= '</a>';
 
 		return $h;
+
+	}
+
+	/** Une entrée de la roue et, dessous, la période qu'elle touche. */
+	public static function getItem(string $label, string $period): string {
+
+		if($period === '') {
+			return $label;
+		}
+
+		return '<div class="util-item-label">'.$label.'</div><div class="util-item-more">'.$period.'</div>';
 
 	}
 
@@ -120,10 +151,7 @@ class MembershipUi {
 			return 'badge-commercialisation';
 		}
 
-		return match($eMembership['status']) {
-			Membership::VALID => 'badge-success',
-			Membership::EXPIRED => 'badge-neutral'
-		};
+		return $eMembership->isEnded() ? 'badge-neutral' : 'badge-success';
 
 	}
 
@@ -140,6 +168,14 @@ class MembershipUi {
 
 		if($eMembership->isUpcoming()) {
 			return s("À venir");
+		}
+
+		// Une adhésion finie la veille reste valide en base jusqu'à la passe de la nuit (`MembershipLib::expire()`).
+		if(
+			$eMembership['status'] === Membership::VALID and
+			$eMembership->isEnded()
+		) {
+			return self::p('status')->values[Membership::EXPIRED];
 		}
 
 		return self::p('status')->values[$eMembership['status']];
@@ -164,7 +200,7 @@ class MembershipUi {
 
 		$gear = $cMembership->first()->canUpdate();
 
-		$h = '<h3>'.s("Son adhésion").'</h3>';
+		$h = '<h3>'.s("Adhésions").'</h3>';
 
 		$h .= '<div class="mb-2">';
 			$h .= '<table class="tr-even util-table-stack util-list-cards">';
@@ -185,7 +221,8 @@ class MembershipUi {
 
 					foreach($cMembership as $eMembership) {
 
-						$h .= '<tr>';
+						// Une adhésion n'ouvre aucune fiche : au téléphone, le rang ouvre le menu de sa roue.
+						$h .= '<tr'.($gear ? ' class="util-table-row-open"' : '').'>';
 							// Sous le badge, le rappel élargirait au téléphone la cellule que la carte pose en face de
 							// la période, qui passerait sur quatre lignes à 360.
 							$h .= '<td class="util-list-subject">';
@@ -194,15 +231,14 @@ class MembershipUi {
 									$h .= '<div class="util-annotation">'.s("Rappel de renouvellement envoyé le {date}", ['date' => \util\DateUi::numeric($eMembership['renewEmailedAt'], \util\DateUi::DATE)]).'</div>';
 								}
 							$h .= '</td>';
-							$h .= '<td class="text-end" data-label="'.s("Montant").'">'.self::getAmountCell($eMembership).'</td>';
-							$h .= '<td class="td-min-content" data-label="'.s("Règlement").'">'.self::getPaymentCell($eMembership).'</td>';
+							$h .= '<td class="text-end">'.self::getAmountCell($eMembership).'</td>';
+							$h .= '<td class="td-min-content">'.self::getPaymentCell($eMembership).'</td>';
 							// Sur un téléphone, le badge se dit « À régler » : d'un seul tenant, « Cotisation à régler »
 							// faisait défiler de 7 px l'historique de la fiche à 360, et la ligne est déjà celle d'une
 							// adhésion, dans un tableau qui le dit.
-							// Au téléphone, la roue prend le bout de la première rangée, en face de la période, comme sur les
-							// autres fiches (`util-table-stack-action`), et le badge passe avec le règlement ; sans roue, le
-							// badge tient sa place.
-							$h .= '<td'.($gear ? ' data-label="'.s("État").'"' : ' class="util-table-stack-action"').'>';
+							// L'état d'une adhésion réglée se lit dans sa période : au téléphone, seule la cotisation à régler
+							// garde son badge.
+							$h .= '<td'.($eMembership['due'] ? '' : ' class="hide-sm-down"').'>';
 								$h .= self::getBadge($eMembership);
 							$h .= '</td>';
 							if($gear) {
@@ -268,14 +304,14 @@ class MembershipUi {
 	}
 
 	/**
-	 * Le contenu de la cellule Règlement de « Son adhésion ».
+	 * Le contenu de la cellule Règlement du tableau « Adhésions ».
 	 *
 	 * Le badge ne se pose que s'il dit ce que rien d'autre ne dit : la boîte rend déjà « Ne sera pas
 	 * payée », et une cotisation due l'est déjà par son badge d'état, ce qui fait aussi taire le
 	 * « Non payé » de la boite sous le moyen choisi (`withNotPaid`). La boite ne se rend pas sur une
 	 * vente sans règlement quand la cotisation n'accepte aucun moyen qui se pose à la main : son
 	 * « Choisir » proposerait les moyens manuels de la structure (`\payment\PaymentPageLib`), que la cotisation
-	 * n'accepte pas.
+	 * n'accepte pas. Une cotisation due mène alors aux réglages, où le bureau en accepte un.
 	 */
 	private static function getPaymentCell(Membership $eMembership): string {
 
@@ -302,6 +338,11 @@ class MembershipUi {
 			$eMembership['eConfiguration']->hasMethodManual()
 		) {
 			$h .= \payment\PaymentTransactionUi::getPaymentBox($eMembership['sale'], optimize: TRUE, withNotPaid: $eMembership['due'] === FALSE);
+		} else if(
+			$eMembership['due'] and
+			$eMembership->canUpdate()
+		) {
+			$h .= '<a href="'.ConfigurationUi::urlMembership($eMembership['amap']).'" class="btn btn-sm btn-outline-primary">'.s("Choisir les moyens acceptés").'</a>';
 		}
 
 		return $h;
@@ -309,9 +350,9 @@ class MembershipUi {
 	}
 
 	/**
-	 * La cotisation qui reste à régler, sur l'accueil de l'adhérent, avec de quoi la régler par chaque
-	 * moyen que `MembershipLib::fillSettleMethods()` a retenu. Le deck est ouvert : rien derrière lui
-	 * ne s'ouvre, ce qu'il faut pour payer est sur l'accueil. Sa bande d'état porte l'accent de ce
+	 * Une cotisation qui reste à régler, sur l'accueil d'un adhérent retiré, avec sa période et de quoi la
+	 * régler par chaque moyen que `MembershipLib::fillSettleMethods()` a retenu. Le deck est ouvert : rien
+	 * derrière lui ne s'ouvre, ce qu'il faut pour payer est sur l'accueil. Sa bande d'état porte l'accent de ce
 	 * qui reste à faire, comme les autres decks à faire de l'accueil : c'est un geste qu'il réclame.
 	 */
 	public function getDue(Membership $eMembership, Configuration $eConfiguration): string {
@@ -320,7 +361,7 @@ class MembershipUi {
 
 		$h = '<div class="util-deck util-deck-open util-deck-accent-todo mb-2">';
 
-			$h .= \main\DesignUi::getDeckHead('wallet2', 'commercialisation', s("Ma cotisation"), self::getDuePhrase($eMembership));
+			$h .= \main\DesignUi::getDeckHead('wallet2', 'commercialisation', s("Ma cotisation"), self::getDuePhrase($eMembership).'<div>'.self::getPeriod($eMembership).'</div>');
 
 			$h .= '<div class="util-deck-band util-deck-band-state">'.s("À régler").'</div>';
 
@@ -363,21 +404,25 @@ class MembershipUi {
 		}
 
 		if($eMembership['priceName'] === NULL) {
-			return s("Votre cotisation de {amount} n'est pas encore réglée.", ['amount' => $amount]);
+			return $amount;
 		}
 
-		return s("Votre cotisation de {amount} {price} n'est pas encore réglée.", ['amount' => $amount, 'price' => MembershipPriceUi::getAtPrice($eMembership['priceName'])]);
+		return s("{amount} {price}", ['amount' => $amount, 'price' => MembershipPriceUi::getAtPrice($eMembership['priceName'])]);
 
 	}
 
 	/**
 	 * Ce qu'il faut pour régler la cotisation par un moyen, en paires d'un libellé et de sa valeur, que le deck
 	 * du retiré (`getDue()`) et la tuile de l'onglet Adhésion (`getSpaceFee()`) rangent chacun à sa façon.
-	 * L'ordre du chèque est facultatif dans les réglages, l'IBAN et le libellé sont exigés avec le virement.
+	 * L'ordre du chèque est facultatif dans les réglages. L'IBAN et le libellé sont exigés avec le virement, mais
+	 * manquent quand le bureau a noté un virement que l'AMAP n'accepte pas d'ordinaire.
 	 */
 	private static function getSettlePairs(\payment\Method $eMethod, Configuration $eConfiguration, \selling\Customer $eCustomer): array {
 
-		if($eMethod['fqn'] === \payment\MethodLib::TRANSFER) {
+		if(
+			$eMethod['fqn'] === \payment\MethodLib::TRANSFER and
+			$eConfiguration['membershipIban'] !== NULL
+		) {
 			return self::getTransferPairs($eConfiguration['membershipIban'], $eConfiguration['membershipTransferLabel'], $eCustomer);
 		}
 
@@ -675,7 +720,11 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 
 		$form = new \util\FormUi();
 
-		$h = $form->openAjax('/amap/membership:doUpdate', ['id' => 'amap-membership-update']);
+		$h = $form->openAjax('/amap/membership:doUpdate', [
+			'id' => 'amap-membership-update',
+			'data-today' => \Clock::date(),
+			'data-passed-confirm' => s("Enregistrer une fin déjà passée ? L'adhésion sera expirée, et vous ne pourrez plus la modifier.")
+		]);
 
 			$h .= $form->hidden('id', $eMembership);
 
@@ -777,11 +826,11 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 		}
 
 		if($eMembership['sale']->empty()) {
-			return s("Cette adhésion ne porte aucune cotisation à régler, son montant ne change plus.");
+			return s("Cette adhésion n'a aucune cotisation à régler, son montant ne change plus.");
 		}
 
 		if($eMembership['sale']['invoice']->notEmpty()) {
-			return s("Cette cotisation est facturée, et un document émis fige le montant qu'il porte.");
+			return s("Cette cotisation est facturée, son montant ne change plus.");
 		}
 
 		if($eMembership['sale']->acceptDeletePaymentStatus() === FALSE) {
@@ -853,7 +902,7 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 				$values[$eMethod['id']] = \payment\MethodUi::getName($eMethod);
 			}
 
-			$h .= '<div data-wrapper="method">'.$form->radios('method', $values, $eMembership['eMethodChecked']['id'], ['required' => TRUE, 'columns' => 3]).'</div>';
+			$h .= '<div class="amap-membership-method" data-wrapper="method">'.$form->radios('method', $values, $eMembership['eMethodChecked']['id'], ['required' => TRUE, 'columns' => 3]).'</div>';
 
 		}
 
@@ -866,8 +915,11 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 	 * le choix se départageant par ses chiffres. Le champ se poste sous le nom `price`, celui du
 	 * formulaire public, et chaque case porte son montant (`data-amount`), que `membership.js` reporte
 	 * dans le champ Montant de qui enregistre l'adhésion. `$eMembershipPriceChecked` est coché, aucun quand il est vide.
+	 * Un tarif gratuit coché masque le moyen de règlement du formulaire (`membershipPrice.css`).
 	 */
 	public static function getPriceChoices(\util\FormUi $form, \Collection $cMembershipPrice, MembershipPrice $eMembershipPriceChecked): string {
+
+		\Asset::css('amap', 'membershipPrice.css');
 
 		$h = '<div class="util-choices util-choices-cards" data-field="price">';
 
@@ -887,13 +939,31 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 
 	}
 
+	/**
+	 * À l'enregistrement, la fin suit le début tant qu'elle n'a pas été choisie (`AmapMembership.changeStart()`), sous
+	 * la règle de renouvellement de l'AMAP. Une adhésion enregistrée garde sa fin.
+	 */
 	public static function getPeriodField(\util\FormUi $form, Membership $eMembership): string {
+
+		$attributes = [];
+
+		if($eMembership->exists() === FALSE) {
+
+			$eMembership->expects(['eConfiguration' => ['membershipRenewAt', 'membershipRenewDate']]);
+
+			$fixed = ($eMembership['eConfiguration']['membershipRenewAt'] === Configuration::FIXED_DATE);
+
+			$attributes['data-membership-end'] = 'default';
+			$attributes['data-renew-date'] = $fixed ? $eMembership['eConfiguration']['membershipRenewDate'] : '';
+
+		}
 
 		return $form->inputGroup(
 			$form->addon(s("Du")).
 			$form->date('startAt', $eMembership['startAt']).
 			$form->addon(s("au")).
-			$form->date('endAt', $eMembership['endAt'])
+			$form->date('endAt', $eMembership['endAt']),
+			$attributes
 		);
 
 	}
@@ -903,12 +973,30 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 	 * a une. Seule, la charte se lit entière. À côté d'une cotisation, une charte acceptée se replie sous son
 	 * acceptation, et celle que l'adhérent n'a pas encore acceptée reste ouverte, sans ligne d'acceptation.
 	 */
-	public function getSpace(\structure\Structure $eStructure, Configuration $eConfiguration, Membership $eMembershipDue, Membership $eMembershipRetained, ?string $charterAcceptedAt): string {
+	public function getSpace(\structure\Structure $eStructure, Configuration $eConfiguration, \Collection $cMembership, ?string $charterAcceptedAt): string {
 
 		$tiles = [];
 
 		if($eConfiguration->hasFeature('membership')) {
-			$tiles[] = $this->getSpaceFee($eStructure, $eConfiguration, $eMembershipDue, $eMembershipRetained);
+
+			$eMembershipRequestWaiting = $eConfiguration['eMembershipRequestWaiting'];
+
+			// La demande qui attend prend la place de l'invitation à adhérer, et de l'adhésion finie qui la motive.
+			if($eMembershipRequestWaiting->notEmpty()) {
+				$cMembership = $cMembership->find(fn(Membership $eMembership) => $eMembership['due'] or $eMembership->isEnded() === FALSE);
+			}
+
+			foreach($cMembership as $eMembership) {
+				$tiles[] = $this->getSpaceFee($eStructure, $eConfiguration, $eMembership, ($cMembership->count() === 1) ? s("Ma cotisation") : self::getSpaceTitle($eMembership));
+			}
+
+			if($eMembershipRequestWaiting->notEmpty()) {
+				[$url, $more] = self::getAsk($eStructure, $eConfiguration);
+				$tiles[] = HomeUi::getTile('hourglass-split', s("Ma demande d'adhésion"), HomeUi::getTileFigure(...self::getAskFigure($eMembershipRequestWaiting)), $url, $more);
+			} else if($cMembership->empty()) {
+				$tiles[] = $this->getSpaceFee($eStructure, $eConfiguration, new Membership(), s("Ma cotisation"));
+			}
+
 		}
 
 		if($eConfiguration->hasCharter()) {
@@ -919,7 +1007,7 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 			return '';
 		}
 
-		return \main\DesignUi::getTiles(implode('', $tiles), [(string)count($tiles)], 'mb-2');
+		return \main\DesignUi::getTiles(implode('', $tiles), [(string)min(count($tiles), 3)], 'mb-2');
 
 	}
 
@@ -928,38 +1016,47 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 	 * la régler par chaque moyen que `MembershipLib::fillSettleMethods()` a retenu, son tarif et sa période ; pour
 	 * une adhésion réglée, son montant. Sans adhésion valide, le pied mène au geste d'adhésion (`getAsk()`).
 	 */
-	private function getSpaceFee(\structure\Structure $eStructure, Configuration $eConfiguration, Membership $eMembershipDue, Membership $eMembershipRetained): string {
+	private function getSpaceFee(\structure\Structure $eStructure, Configuration $eConfiguration, Membership $eMembership, string $title): string {
 
-		[$value, $label, $tone] = self::getSpaceFigure($eMembershipDue, $eMembershipRetained);
+		[$value, $label, $tone] = self::getSpaceFigure($eMembership);
 
 		$rows = [];
 
-		if($eMembershipDue->notEmpty()) {
+		if($eMembership->notEmpty() and $eMembership['due']) {
 
 			// Une valeur longue, un IBAN ou un libellé de virement, passe sous son libellé, dans un rang d'une seule cellule.
-			foreach($eMembershipDue['cMethodSettle'] as $eMethod) {
-				foreach(self::getSettlePairs($eMethod, $eConfiguration, $eMembershipDue['customer']) as [$settleLabel, $settleValue]) {
+			foreach($eMembership['cMethodSettle'] as $eMethod) {
+				foreach(self::getSettlePairs($eMethod, $eConfiguration, $eMembership['customer']) as [$settleLabel, $settleValue]) {
 					$rows[] = [$settleLabel.'<div><b>'.$settleValue.'</b></div>', ''];
 				}
 			}
 
 			// Après un règlement partiel, le montant du tarif contredirait le reste à régler.
-			if($eMembershipDue['priceName'] !== NULL and $eMembershipDue['partial'] === FALSE) {
-				$rows[] = [self::p('priceName')->label, encode($eMembershipDue['priceName'])];
+			if($eMembership['priceName'] !== NULL and $eMembership['partial'] === FALSE) {
+				$rows[] = [self::p('priceName')->label, encode($eMembership['priceName'])];
 			}
 
-			$rows[] = [self::p('startAt')->label, self::getPeriod($eMembershipDue)];
+			$rows[] = [self::p('startAt')->label, self::getPeriod($eMembership)];
 
 		} else if(
 			$tone === 'success' and
-			$eMembershipRetained['amount'] !== NULL
+			$eMembership['amount'] !== NULL
 		) {
-			$rows[] = [self::p('amount')->label, '<b>'.\util\TextUi::money($eMembershipRetained['amount']).'</b>'];
+			$rows[] = [self::p('amount')->label, '<b>'.\util\TextUi::money($eMembership['amount']).'</b>'];
+
+			// Une adhésion gratuite n'a pas de vente
+			if(
+				$eMembership['sale']->notEmpty() and
+				$eMembership->getSalePaymentStatus() === \selling\Sale::OVERPAID
+			) {
+				$rows[] = [s("Réglé"), '<b>'.\util\TextUi::money($eMembership['sale']['paymentAmount']).'</b>'];
+			}
+
 		}
 
 		[$url, $more] = ($tone === 'todo') ? self::getAsk($eStructure, $eConfiguration) : ['', ''];
 
-		return HomeUi::getTile('wallet2', s("Ma cotisation"), HomeUi::getTileFigure($value, $label, $tone).HomeUi::getTileRows($rows), $url, $more);
+		return HomeUi::getTile('wallet2', $title, HomeUi::getTileFigure($value, $label, $tone).HomeUi::getTileRows($rows), $url, $more);
 
 	}
 
@@ -968,37 +1065,55 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 	 * orangée, comme son badge chez le bureau (`getBadgeClass()`) ; une adhésion expirée ou absente attend un geste ;
 	 * une adhésion valide ou à venir ne demande rien, et se dit réglée quand sa vente l'est.
 	 */
-	public static function getSpaceFigure(Membership $eMembershipDue, Membership $eMembershipRetained): array {
+	public static function getSpaceFigure(Membership $eMembership): array {
 
-		if($eMembershipDue->notEmpty()) {
-
-			$label = $eMembershipDue['partial']
-				? s("à régler sur {value}", \util\TextUi::money($eMembershipDue['sale']['priceIncludingVat']))
-				: s("à régler");
-
-			return [\util\TextUi::money($eMembershipDue['remaining']), $label, 'warning'];
-
-		}
-
-		if($eMembershipRetained->empty()) {
+		if($eMembership->empty()) {
 			return [s("Sans adhésion"), '', 'todo'];
 		}
 
-		if($eMembershipRetained['status'] === Membership::EXPIRED) {
-			return [self::getStatus($eMembershipRetained), self::getPeriod($eMembershipRetained), 'todo'];
+		if($eMembership['due']) {
+
+			$label = $eMembership['partial']
+				? s("à régler sur {value}", \util\TextUi::money($eMembership['sale']['priceIncludingVat']))
+				: s("à régler");
+
+			return [\util\TextUi::money($eMembership['remaining']), $label, 'warning'];
+
+		}
+
+		if($eMembership->isEnded()) {
+			return [self::getStatus($eMembership), self::getPeriod($eMembership), 'todo'];
 		}
 
 		$paid = (
-			$eMembershipRetained['sale']->notEmpty() and
-			in_array($eMembershipRetained->getSalePaymentStatus(), [\selling\Sale::PAID, \selling\Sale::OVERPAID], TRUE)
+			$eMembership['sale']->notEmpty() and
+			in_array($eMembership->getSalePaymentStatus(), [\selling\Sale::PAID, \selling\Sale::OVERPAID], TRUE)
 		);
 
-		$label = $eMembershipRetained->isUpcoming()
-			? self::getPeriod($eMembershipRetained)
-			: s("jusqu'au {value}", \util\DateUi::numeric($eMembershipRetained['endAt'], \util\DateUi::DATE));
+		$label = $eMembership->isUpcoming()
+			? self::getPeriod($eMembership)
+			: s("jusqu'au {value}", \util\DateUi::numeric($eMembership['endAt'], \util\DateUi::DATE));
 
-		return [$paid ? s("Réglée") : self::getStatus($eMembershipRetained), $label, 'success'];
+		return [$paid ? s("Réglée") : self::getStatus($eMembership), $label, 'success'];
 
+	}
+
+	/** Le titre de chaque adhésion quand l'onglet en montre plusieurs, par sa place dans le temps. */
+	private static function getSpaceTitle(Membership $eMembership): string {
+
+		if($eMembership->isUpcoming()) {
+			return s("Adhésion à venir");
+		} else if($eMembership->isEnded()) {
+			return s("Adhésion passée");
+		} else {
+			return s("Adhésion en cours");
+		}
+
+	}
+
+	/** La demande que le bureau n'a pas encore tranchée, en valeur, libellé et teinte de `HomeUi::getTileFigure()`. */
+	public static function getAskFigure(MembershipRequest $eMembershipRequestWaiting): array {
+		return [s("Envoyée"), s("le {value}, en attente du bureau", \util\DateUi::numeric($eMembershipRequestWaiting['createdAt'], \util\DateUi::DATE)), ''];
 	}
 
 	/**
@@ -1046,10 +1161,10 @@ Pour la renouveler, répondez à cet e-mail ou adressez-vous à l'AMAP lors d'un
 	public static function getAsk(\structure\Structure $eStructure, Configuration $eConfiguration): array {
 
 		if($eConfiguration['membershipRequestOpen']) {
-			return [MembershipRequestUi::urlPublic($eStructure), s("Demander mon adhésion")];
+			return [MembershipRequestUi::urlPublic($eStructure), MembershipRequestUi::getRequestLabel($eConfiguration)];
 		}
 
-		return ['mailto:'.encode($eStructure['legalEmail']).'?subject='.encode(rawurlencode(s("Adhésion à {value}", $eStructure['name']))), s("Écrire au bureau")];
+		return ['mailto:'.encode($eStructure['legalEmail']).'?subject='.encode(rawurlencode(s("Adhésion · {value}", $eStructure['name']))), s("Écrire au bureau")];
 
 	}
 

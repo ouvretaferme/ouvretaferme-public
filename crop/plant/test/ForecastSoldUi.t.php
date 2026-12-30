@@ -136,22 +136,21 @@ class ForecastSoldUiTest extends \Test {
 		// La courbe de la courge, sans repère, a aussi son cadre, pour partir du même bord que celle de la tomate
 		$this->assertEquals(2, substr_count($h, '<span class="util-curve-frame">'));
 
-		// L'écart au prix prévu, au bureau puis dans la carte : un caret vert au-dessus, rouge en dessous, aucun à
-		// écart nul. La bulle du prix donne le prix prévu et l'écart arrondi à l'unité, en pastille : +12 %, -8 %, et « = »
-		// sur le châssis nu.
+		// L'écart au prix prévu : un caret vert au-dessus, rouge en dessous, aucun à écart nul. La bulle du prix donne le
+		// prix prévu et l'écart arrondi à l'unité, en pastille : +12 %, -8 %, et « = » sur le châssis nu.
 		// Sans prix prévu, ou devant un prix prévu nul, ni caret ni bulle
-		$this->assertEquals(2, substr_count($h, '<span class="color-success">'.\Asset::icon('caret-up-fill')));
-		$this->assertEquals(2, substr_count($h, '<span class="color-danger">'.\Asset::icon('caret-down-fill')));
-		$this->assertEquals(7, substr_count($h, 'data-dropdown-hover="true"'));
-		$this->assertEquals(2, substr_count($h, 'util-variation-up">+12 %<'));
-		$this->assertEquals(2, substr_count($h, 'util-variation-down">-8 %<'));
-		$this->assertEquals(2, substr_count($h, '<span class="util-variation">=</span>'));
+		$this->assertEquals(1, substr_count($h, '<span class="color-success">'.\Asset::icon('caret-up-fill')));
+		$this->assertEquals(1, substr_count($h, '<span class="color-danger">'.\Asset::icon('caret-down-fill')));
+		$this->assertEquals(4, substr_count($h, 'data-dropdown-hover="true"'));
+		$this->assertEquals(1, substr_count($h, 'util-variation-up">+12 %<'));
+		$this->assertEquals(1, substr_count($h, 'util-variation-down">-8 %<'));
+		$this->assertEquals(1, substr_count($h, '<span class="util-variation">=</span>'));
 		$this->assertFalse(str_contains($h, 'util-variation-neutral'), 'un écart nul garde un ton');
 
 		// L'écart des ventes au plan de culture à date, à côté du montant : 120 pour 100 prévus à ce mois, et non pour
 		// les 400 de la saison ; rien sans plan de culture à date
 		$this->assertEquals(1, substr_count($h, 'util-variation-up">+20 %<'));
-		$this->assertEquals(7, substr_count($h, 'class="util-variation'));
+		$this->assertEquals(4, substr_count($h, 'class="util-variation'));
 		$this->assertFalse(str_contains($h, '<span></span></div>'), 'une piste sans pastille garde un nœud vide');
 
 	}
@@ -259,7 +258,6 @@ class ForecastSoldUiTest extends \Test {
 
 		$this->assertFalse(str_contains($h, 'UtilChart.createSeasonReferences('));
 		$this->assertFalse(str_contains($h, 'class="util-curve"'));
-		$this->assertFalse(str_contains($h, 'util-table-stack-block'));
 
 	}
 

@@ -1,6 +1,8 @@
 <?php
 namespace structure;
 
+require_once __DIR__.'/PageReplayFixture.php';
+
 /**
  * L'appel à inviter n'a pas sa place sur l'onglet Membres (lot membres-sans-accueil du chantier
  * INRAE) : le bouton d'invitation est déjà dans le titre de cet onglet. Les autres écrans du groupe
@@ -9,9 +11,14 @@ namespace structure;
  * Décor : le groupe silencieux G5, dont le lecteur principal est l'administrateur et le seul membre,
  * sans sous-groupe, c'est-à-dire exactement l'état `INVITE` (`StructureCommunityLib::getStateManage()`).
  *
+ * La forme de l'appel se lit sur les pages rendues avec leur gabarit : l'affiche ouvre l'accueil et une page sans autre
+ * contenu, le bloc court précède une liste (décidé le 2026-12-27).
+ *
  * Lancement : dev/test package=structure file=CommunityOnboarding
  */
 class CommunityOnboardingTest extends CommunityRouteTest {
+
+	use PageReplayFixture;
 
 	public function setUp(): void {
 
@@ -101,7 +108,6 @@ class CommunityOnboardingTest extends CommunityRouteTest {
 			$data->eStructure->canManage(),
 			$data->hasShareable,
 			$data->hasProducer,
-			$data->hasDuplicate,
 			onboarding: ($data->onboarding['state'] !== StructureCommunityLib::NOTHING)
 		);
 
@@ -111,11 +117,8 @@ class CommunityOnboardingTest extends CommunityRouteTest {
 
 	}
 
-	/**
-	 * Une invitation en attente ne fait pas un membre de plus : l'état reste `INVITE`, et Membres le
-	 * cache tout autant.
-	 */
-	public function testMembersHideInviteWithPendingInvitation(): void {
+	/** Une invitation partie est le geste demandé : l'appel se tait sur chaque écran tant qu'elle attend sa réponse. */
+	public function testPendingInvitationSilencesTheCall(): void {
 
 		$eStructure = $this->getStructure($this->communitySilent);
 
@@ -140,10 +143,264 @@ class CommunityOnboardingTest extends CommunityRouteTest {
 
 		$this->assertTrue($fw->ok(), 'l\'invitation du décor est refusée par build()');
 
+		$this->assertEquals(StructureCommunityLib::INVITE, $this->run('fermes', $this->user)->onboarding['state'], 'le témoin : sans invitation, Fermes appelle à inviter');
+
+		\user\ConnectionLib::setOnline(\user\UserLib::getById($this->user, \user\User::getSelection()));
+
 		InviteLib::create($eInvite);
 
-		$this->assertEquals(StructureCommunityLib::INVITE, $this->run('fermes', $this->user)->onboarding['state'], 'une invitation en attente a changé l\'état de Fermes');
-		$this->assertEquals(StructureCommunityLib::NOTHING, $this->run('membres', $this->user)->onboarding['state'], 'Membres affiche l\'appel à inviter quand une invitation est en attente');
+		$this->assertEquals(StructureCommunityLib::NOTHING, $this->run('fermes', $this->user)->onboarding['state'], 'une invitation attend, Fermes appelle encore à inviter');
+		$this->assertEquals(StructureCommunityLib::NOTHING, $this->run('membres', $this->user)->onboarding['state'], 'et Membres aussi');
+
+	}
+
+	/**
+	 * Un groupe de formation sans promotion : l'affiche ouvre l'accueil et l'onglet Fermes, qui n'a rien d'autre à montrer. Le
+	 * bloc court laisse la liste des membres en haut de l'écran.
+	 */
+	public function testSectionForm(): void {
+
+		$this->communitySharing = FixtureLib::G2;
+
+		$eUser = $this->placeMember(FixtureLib::G2, 'admin');
+		$gesture = ['Créez votre première promotion', ['/groupe/'.FixtureLib::G2.'/sous-groupes']];
+
+		$this->assertForms($eUser, [
+			'' => ['affiche', 'tableau-formation', ...$gesture],
+			'fermes' => ['affiche', 'tableau-formation', ...$gesture],
+			'membres' => ['bloc', '', ...$gesture],
+		]);
+
+	}
+
+	/**
+	 * Seul dans son réseau : l'affiche ouvre l'accueil, et l'onglet Fermes quand aucune ferme n'y est. Membres n'appelle pas à
+	 * inviter, son titre en porte déjà le bouton.
+	 */
+	public function testInviteForm(): void {
+
+		$eUser = \user\UserLib::getById($this->user, \user\User::getSelection());
+		$gesture = ['Inviter des membres', ['/structure/invite:createMember?structure='.$this->communitySharing]];
+
+		$this->assertForms($eUser, [
+			'' => ['affiche', 'enveloppe', ...$gesture],
+			'fermes' => ['bloc', '', ...$gesture],
+			'membres' => ['aucun', '', '', []],
+		]);
+
+		// Par le modèle : le décor vide le groupe de ses fermes, sans jouer le départ de chacune
+		Affiliation::model()
+			->whereStructureCommunity($this->getStructure($this->communitySharing))
+			->delete();
+
+		$this->assertForms($eUser, ['fermes' => ['affiche', 'enveloppe', ...$gesture]]);
+
+	}
+
+	/** Un groupe de formation dont chaque promotion est close invite des étudiants. */
+	public function testInviteStudentsForm(): void {
+
+		// Hors build() : le type d'un groupe du décor, que ce cas change le temps de la transaction
+		Structure::model()->update($this->getStructure($this->communitySharing), ['communityType' => Structure::EDUCATION]);
+		$this->createSection($this->communitySharing, Section::CLOSED);
+
+		$gesture = ['Inviter des étudiants', ['/structure/invite:createMember?structure='.$this->communitySharing]];
+
+		$this->assertForms(\user\UserLib::getById($this->user, \user\User::getSelection()), [
+			'' => ['affiche', 'enveloppe', ...$gesture],
+			'fermes' => ['bloc', '', ...$gesture],
+			'membres' => ['aucun', '', '', []],
+		]);
+
+	}
+
+	/** Une promotion vient d'être créée : le bandeau garde sa forme, et son bouton la couleur des autres appels. */
+	public function testSectionCreatedForm(): void {
+
+		$eSection = $this->createSection($this->communitySharing, Section::OPEN);
+
+		foreach(['', 'fermes'] as $path) {
+
+			$main = $this->renderMain($path, \user\UserLib::getById($this->user, \user\User::getSelection()));
+			$buttons = iterator_to_array($main->querySelectorAll('.util-block-info-actions a.btn-primary'));
+
+			$this->assertEquals(0, $main->querySelectorAll('.util-start-poster')->length, '/'.$path.' : pas d\'affiche');
+			$this->assertEquals(1, count($buttons), '/'.$path.' : un seul bouton plein');
+			$this->assertTrue(str_starts_with($buttons[0]->getAttribute('href'), '/structure/invite:createMember?structure='.$this->communitySharing), '/'.$path.' : il invite');
+			$this->assertTrue(str_contains($main->querySelector('.util-block-info-title')->textContent, $eSection['name']), '/'.$path.' : le bandeau nomme le sous-groupe');
+
+		}
+
+	}
+
+	/** L'étudiant qui a une ferme la partage : l'affiche sur les pages sans autre contenu, le bloc court au-dessus des membres. */
+	public function testShareForm(): void {
+
+		$this->communitySharing = FixtureLib::G2;
+
+		$eUser = \user\UserLib::getByEmail('decor.f1.admin@example.org');
+		$this->placeMember(FixtureLib::G2, 'student', $eUser);
+
+		$gesture = ['Partagez votre ferme avec le groupe', ['/groupe/'.FixtureLib::G2.'/mes-fermes', '/demarrer/ferme?producerType='.Structure::LEARNER]];
+
+		$this->assertForms($eUser, [
+			'' => ['affiche', 'personnes', ...$gesture],
+			'fermes' => ['affiche', 'personnes', ...$gesture],
+			'membres' => ['bloc', '', ...$gesture],
+		]);
+
+	}
+
+	/** L'étudiant sans ferme en crée une ; le producteur d'un réseau aussi, au-dessus des fermes déjà partagées. */
+	public function testFarmForm(): void {
+
+		$this->communitySharing = FixtureLib::G2;
+
+		$gesture = ['Créez votre ferme', ['/demarrer/ferme?producerType='.Structure::LEARNER]];
+		$eUser = $this->placeMember(FixtureLib::G2, 'student');
+
+		$this->assertForms($eUser, [
+			'' => ['affiche', 'ferme-ateliers', ...$gesture],
+			'membres' => ['bloc', '', ...$gesture],
+		]);
+
+		$this->communitySharing = FixtureLib::G3;
+
+		$this->assertForms($this->placeMember(FixtureLib::G3, 'member'), [
+			'fermes' => ['bloc', '', 'Créez votre ferme', ['/demarrer/ferme?network='.FixtureLib::G3]],
+			'membres' => ['aucun', '', '', []],
+		]);
+
+	}
+
+	/**
+	 * Chaque page, rendue avec son gabarit, porte l'appel à l'action attendu une seule fois : sa forme, l'ami de l'affiche,
+	 * son titre et l'adresse de ses gestes, le premier seul en bouton plein. Le bloc court précède un contenu, l'affiche peut
+	 * tenir seule la page.
+	 *
+	 * @param array<string, array{0: string, 1: string, 2: string, 3: string[]}> $expected
+	 */
+	private function assertForms(\user\User $eUser, array $expected): void {
+
+		foreach($expected as $path => [$form, $friend, $title, $urls]) {
+
+			$main = $this->renderMain($path, $eUser);
+
+			$posters = iterator_to_array($main->querySelectorAll('.util-start-poster'));
+			$blocks = array_values(array_filter(iterator_to_array($main->querySelectorAll('.util-block-info')), fn(\Dom\Element $node) => $node->querySelector('.util-block-info-actions') !== NULL));
+
+			$this->assertEquals(match($form) {
+				'affiche' => [1, 0],
+				'bloc' => [0, 1],
+				'aucun' => [0, 0]
+			}, [count($posters), count($blocks)], '/'.$path.' : '.$form);
+
+			$node = $posters[0] ?? $blocks[0] ?? NULL;
+
+			if($form === 'aucun' or $node === NULL) {
+				continue;
+			}
+
+			$links = iterator_to_array($node->querySelectorAll('a.btn'));
+
+			$this->assertEquals($title, trim($node->querySelector('.util-start-title, .util-block-info-title')->textContent), '/'.$path.' : le titre');
+			$this->assertEquals($urls, array_map(fn(\Dom\Element $link) => $link->getAttribute('href'), $links), '/'.$path.' : les gestes');
+			$this->assertEquals([0], array_keys(array_filter($links, fn(\Dom\Element $link) => $link->classList->contains('btn-primary'))), '/'.$path.' : le premier seul est plein');
+
+			if($form === 'affiche') {
+				$this->assertTrue(str_contains($node->querySelector('.util-start-friend')->getAttribute('src'), '/friends/'.$friend.'.svg'), '/'.$path.' : l\'ami');
+			} else {
+				// Une carte seule n'a pas de texte
+				$this->assertTrue($node->nextElementSibling->childElementCount > 0, '/'.$path.' : le bloc précède un contenu');
+			}
+
+		}
+
+	}
+
+	/** Le `main` de la page, telle que le lecteur la reçoit : le gabarit pose l'appel à l'action au-dessus de la vue. */
+	private function renderMain(string $path, \user\User $eUser): \Dom\Element {
+
+		$this->forgetStatics();
+
+		// Ce que le démarrage de l'application pose avant toute page (`main/Lime.s.php`), et que le rejeu ne pose pas
+		$data = new \stdClass();
+		$data->userDeletedAt = NULL;
+		$data->hasLearning = FALSE;
+		$data->hasCommunityHome = FALSE;
+		$data->notificationsUnseen = [$this->communitySharing => 0];
+		$data->tos = NULL;
+		$data->tip = NULL;
+
+		\user\ConnectionLib::setOnline($eUser);
+
+		$data->ccStructureUser = StructureLib::getOnline();
+		$data->nStructureUser = $data->ccStructureUser->countByDepth();
+
+		$action = $this->replayPage(rtrim('groupe/'.$this->communitySharing.'/'.$path, '/'), NULL, 'GET', $eUser, ['id' => (string)$this->communitySharing], data: $data, rethrow: TRUE);
+
+		new \ReflectionProperty(\ViewAction::class, 'view')->setValue($action, $this->getView(\Page::getRequest(), \Page::getName()));
+
+		$level = ob_get_level();
+		ob_start();
+
+		try {
+			$action->run();
+		} finally {
+
+			$html = '';
+
+			while(ob_get_level() > $level) {
+				$html = ob_get_clean().$html;
+			}
+
+			\user\ConnectionLib::setOnline(new \user\User());
+
+		}
+
+		return \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('main');
+
+	}
+
+	/** Le groupe hors de sa mise en route, qui tait l'appel, et `$eUser`, ou un compte neuf, membre sous le rôle `$fqn`. */
+	private function placeMember(int $structure, string $fqn, \user\User $eUser = new \user\User()): \user\User {
+
+		$eStructure = $this->getStructure($structure);
+		$eRole = RoleLib::getOne($eStructure, $fqn);
+
+		$this->assertTrue($eRole->notEmpty(), 'décor : le rôle '.$fqn.' de la structure '.$structure);
+
+		FeatureLib::updateFeature($eStructure, 'hasStart', FALSE);
+
+		if($eUser->empty()) {
+			return $this->createUser('decor.onboarding.forme.'.$fqn.'@example.org', $eStructure, $eRole);
+		}
+
+		// Hors build(), comme `createUser()` : un membre entre par une invitation
+		MemberLib::create(new Member([
+			'user' => $eUser,
+			'structure' => $eStructure,
+			'role' => $eRole,
+			'status' => Member::IN
+		]));
+
+		return $eUser;
+
+	}
+
+	private function createSection(int $structure, string $status): Section {
+
+		$eSection = new Section([
+			'structure' => $this->getStructure($structure),
+			'name' => 'zzTest forme',
+			'users' => [],
+			'status' => $status
+		]);
+
+		// Hors build() : le sous-groupe n'est que le décor de l'appel, son nom n'est pas saisi
+		SectionLib::create($eSection);
+
+		return $eSection;
 
 	}
 

@@ -31,14 +31,14 @@ class DeliverySheetTest extends PassFixtureTest {
 
 		[$eOfferBasket, $eOfferEggs] = $this->createOffers();
 
-		// Le client « Vente directe » souscrit le premier : l'ordre des noms l'emporte sur celui des livraisons
+		// Le second client du décor souscrit le premier : l'ordre des noms l'emporte sur celui des livraisons
 		$ePassOther = $this->subscribe($eOfferBasket, ['startAt' => self::DATE], $this->getCustomerOther());
 		$ePassBasket = $this->subscribe($eOfferBasket, ['startAt' => self::DATE]);
 		$ePassEggs = $this->subscribe($eOfferEggs, ['startAt' => self::DATE]);
 
 		$ccDelivery = DeliveryLib::groupByCustomer(DeliveryLib::getByDate($this->eStructure, self::DATE));
 
-		$this->assertEquals([$this->getCustomer()['id'], $this->getCustomerOther()['id']], $ccDelivery->getKeys(), 'Décor Catalogue avant Vente directe');
+		$this->assertEquals([$this->getCustomer()['id'], $this->getCustomerOther()['id']], $ccDelivery->getKeys(), 'Catalogue avant Voisin');
 		$this->assertEquals([$ePassBasket['id'], $ePassEggs['id']], $ccDelivery[$this->getCustomer()['id']]->getColumnCollection('pass')->getIds(), 'les deux abonnements du jour sur la même ligne de client');
 		$this->assertEquals([$ePassOther['id']], $ccDelivery[$this->getCustomerOther()['id']]->getColumnCollection('pass')->getIds());
 
@@ -70,7 +70,7 @@ class DeliverySheetTest extends PassFixtureTest {
 
 		\selling\CustomerLib::update($eCustomerPro, ['category', 'firstName', 'lastName', 'commercialName']);
 
-		$ccDelivery = $this->getByCustomer();
+		$ccDelivery = DeliveryLib::groupByCustomer(DeliveryLib::getByDate($this->eStructure, self::DATE));
 
 		$this->assertEquals(
 			[$eCustomerBruno['id'], $eCustomerZoe['id'], $eCustomerPro['id'], $eCustomerZola['id']],
@@ -79,7 +79,7 @@ class DeliverySheetTest extends PassFixtureTest {
 		);
 
 		// La liste des livraisons sort dans le même ordre, une ligne par produit : deux produits par abonnement
-		$export = new DeliveryUi()->getExport($ccDelivery, self::DATE);
+		$export = $this->getExport();
 
 		$this->assertEquals(
 			['Aubert Bruno', 'Aubert Zoé', 'Maraîchers du Lac', 'Zola Alice'],
@@ -92,7 +92,7 @@ class DeliverySheetTest extends PassFixtureTest {
 
 		$passes = $this->subscribeInOrder();
 
-		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', 'date', 'GET', $this->getInput())));
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', '/ferme/{id}/abonnements/livraisons/{date}', 'GET', ['id' => (string)$this->eStructure['id']] + $this->getInput())));
 
 		// Dans l'ordre des livraisons, elles sortiraient Zola, Zoé Aubert, Bruno Aubert, Zola, Bruno Aubert
 		$this->assertEquals(
@@ -197,7 +197,7 @@ class DeliverySheetTest extends PassFixtureTest {
 		$ePassBasket = $this->subscribe($eOfferBasket, ['startAt' => self::DATE]);
 		$this->subscribe($eOfferEggs, ['startAt' => self::DATE] + $this->getPaid(self::TODAY));
 
-		$export = new DeliveryUi()->getExport($this->getByCustomer(), self::DATE);
+		$export = $this->getExport();
 
 		// L'intitulé, puis une ligne par produit : deux produits par offre
 		$this->assertEquals(5, count($export));
@@ -205,6 +205,48 @@ class DeliverySheetTest extends PassFixtureTest {
 		$rest = array_column(array_slice($export, 1), 11);
 
 		$this->assertEquals([\util\TextUi::csvNumber($ePassBasket['price']), NULL, NULL, NULL], $rest, 'le reste à régler une fois par abonnement, rien pour celui qui est payé');
+
+	}
+
+	/**
+	 * La feuille et la ligne de la console disent la même chose du même abonnement. Deux paniers en trois
+	 * fois, les échéances aux trois premières livraisons (10, 17 et 24 décembre) : l'un a réglé la première, l'autre les
+	 * deux premières. Le 20 décembre, le premier doit la deuxième, et la troisième reste à venir pour les deux.
+	 */
+	public function testSheetMatchesBadge(): void {
+
+		[$eOfferBasket] = $this->createOffers();
+
+		$ePassOwed = $this->subscribe($eOfferBasket, ['startAt' => self::DATE, 'payments' => 3]);
+		$ePassUpToDate = $this->subscribe($eOfferBasket, ['startAt' => self::DATE, 'payments' => 3], $this->getCustomerOther());
+
+		self::runDepositsWithoutPdf($this->eStructure, fn() => \payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($ePassOwed['sale']['id']), $this->getPayment(10.0)));
+		self::runDepositsWithoutPdf($this->eStructure, fn() => \payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($ePassUpToDate['sale']['id']), $this->getPayment(20.0)));
+
+		$this->setClock('2026-12-20 12:00:00');
+
+		$cPassConsole = $this->getConsoleData()->cPass;
+
+		$this->assertFalse($cPassConsole[$ePassUpToDate['id']]['isSettled'], 'témoin : le second reste à régler');
+
+		$sheet = [];
+
+		// Une ligne par produit, le reste à régler sur la première de chaque abonnement : un client par abonnement ici
+		foreach(array_slice($this->getExport(), 1) as $line) {
+			$sheet[$line[1]] ??= [$line[10], $line[11]];
+		}
+
+		$nameOwed = $this->getCustomer()['lastName'] ?? $this->getCustomer()['name'];
+		$nameUpToDate = $this->getCustomerOther()['lastName'] ?? $this->getCustomerOther()['name'];
+
+		$this->assertTrue($cPassConsole[$ePassOwed['id']]->isUnsettled(), 'une échéance passée non réglée : la pastille');
+		$this->assertEquals([s("À régler"), \util\TextUi::csvNumber($cPassConsole[$ePassOwed['id']]['owed'])], $sheet[$nameOwed] ?? NULL, 'une échéance passée non réglée : la feuille dit le même montant');
+		$this->assertEquals(10.0, $cPassConsole[$ePassOwed['id']]['owed'], 'la deuxième échéance, pas la troisième');
+
+		$this->assertFalse($cPassConsole[$ePassUpToDate['id']]->isUnsettled(), 'une échéance à venir seule : pas de pastille');
+		$this->assertEquals([s("À jour"), NULL], $sheet[$nameUpToDate] ?? NULL, 'une échéance à venir seule : rien à régler sur la feuille');
+
+		$this->assertEquals(1, $this->getRemoteData('0')->unpaid, 'la tête de la feuille compte un abonnement à régler');
 
 	}
 
@@ -227,7 +269,7 @@ class DeliverySheetTest extends PassFixtureTest {
 			'dates' => NULL,
 		]);
 
-		// Une livraison ne s'annule que sur un abonnement facturé, ce que le règlement à la souscription fait
+		// Une livraison ne s'annule que sur un abonnement facturé, ce que le décor fait d'un abonnement réglé
 		$ePass = $this->subscribe($eOffer, ['startAt' => self::DATE] + $this->getPaid(self::TODAY));
 		$cDelivery = DeliveryLib::getByPass($ePass);
 
@@ -253,11 +295,11 @@ class DeliverySheetTest extends PassFixtureTest {
 		$this->assertEquals([3, FALSE], [$eDeliveryFourth['rank'], $eDeliveryFourth['isLast']], 'la 5e, à faire, suit la 4e');
 
 		// La colonne « N° de livraison » de la liste, sur la ligne de chaque produit
-		$export = new DeliveryUi()->getExport($this->getByCustomer($deliveries[4]['date']), $deliveries[4]['date']);
+		$export = $this->getExport($deliveries[4]['date']);
 
 		$this->assertEquals(['Dernière livraison', 'Dernière livraison'], array_column(array_slice($export, 1), 9));
 
-		$export = new DeliveryUi()->getExport($this->getByCustomer($deliveries[3]['date']), $deliveries[3]['date']);
+		$export = $this->getExport($deliveries[3]['date']);
 
 		$this->assertEquals(['3e sur 4', '3e sur 4'], array_column(array_slice($export, 1), 9), 'comme sur la commande du client, sans les deux annulées');
 
@@ -410,13 +452,27 @@ class DeliverySheetTest extends PassFixtureTest {
 
 	}
 
-	// Les livraisons du jour par client, avec ce que chaque abonnement doit encore, comme l'export les lit (page/delivery.p.php)
-	private function getByCustomer(string $date = self::DATE): \Collection {
+	// Les lignes que la route exporte pour la date, intitulé compris
+	private function getExport(string $date = self::DATE): array {
 
-		$cDelivery = DeliveryLib::getByDate($this->eStructure, $date);
-		PaymentLib::fillSettledByPasses($cDelivery->getColumnCollection('pass'));
+		$action = $this->runOpen(fn() => $this->runPage('pass/delivery', 'csv', 'GET', ['date' => $date] + $this->getInput()));
 
-		return DeliveryLib::groupByCustomer($cDelivery);
+		$this->assertTrue($action instanceof \CsvAction, get_class($action));
+
+		return new \ReflectionProperty(\CsvAction::class, 'lines')->getValue($action);
+
+	}
+
+	// Un règlement noté au panneau de la vente ou de la facture
+	private function getPayment(float $amount): \Collection {
+
+		return new \Collection([new \payment\Payment([
+			'structure' => $this->eStructure,
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer())->first(),
+			'amountIncludingVat' => $amount,
+			'status' => \payment\Payment::PAID,
+			'paidAt' => \Clock::date(),
+		])]);
 
 	}
 

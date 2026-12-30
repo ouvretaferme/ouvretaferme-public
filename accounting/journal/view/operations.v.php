@@ -5,8 +5,8 @@ new AdaptativeView(['/@/journal/livre-journal', '/journal/livre-journal'], funct
 	$t->subNav = 'operations';
 
 	$t->title = $data->eStructure['eFinancialYear']->isCashReceipts() ?
-		s("Les recettes et dépenses de {value}", $data->eStructure['name']) :
-		s("Le livre journal de {value}", $data->eStructure['name']);
+		s("Recettes et dépenses · {value}", $data->eStructure['name']) :
+		s("Livre-journal · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/livre-journal';
 
 	$omnibox = '';
@@ -54,8 +54,8 @@ new AdaptativeView(['/@/journal/livre-journal', '/journal/livre-journal'], funct
 
 		if(GET('financialYear') === '0') {
 			echo '<div class="util-block-info">'.($data->eStructure['eFinancialYear']->isCashReceipts() ?
-				s("Vous visualisez actuellement les écritures <b>de toutes les années</b>. Certaines actions ne sont donc <b>pas</b> disponibles.") :
-				s("Vous visualisez actuellement les écritures comptables <b>tous exercices confondus</b>. Certaines actions ne sont donc <b>pas</b> disponibles.")
+				s("Vous voyez les écritures <b>de toutes les années</b>. Choisissez une année pour retrouver toutes les actions.") :
+				s("Vous voyez les écritures comptables <b>de tous les exercices</b>. Choisissez un exercice pour retrouver toutes les actions.")
 			).'</div>';
 		}
 
@@ -65,8 +65,8 @@ new AdaptativeView(['/@/journal/livre-journal', '/journal/livre-journal'], funct
 
 			echo '<div class="util-block-warning mt-1">';
 				echo '<p>'.p(
-					"Attention, <b>{value}</b> groupe d'écritures n'est pas équilibré !<link>voir les écritures déséquilibrées</link><br />",
-					"Attention, <b>{value}</b> groupes d'écritures ne sont pas équilibrés !<link>voir les écritures déséquilibrées</link><br />",
+					"<b>{value}</b> écriture n'est pas équilibrée. <link>Voir les écritures déséquilibrées</link><br />",
+					"<b>{value}</b> écritures ne sont pas équilibrées. <link>Voir les écritures déséquilibrées</link><br />",
 					$data->nUnbalanced,
 					['link' => '<a href="'.\structure\StructureUi::urlJournal($data->eStructure).'/livre-journal?unbalanced=1" class="btn btn-outline-primary btn-xs ml-1">']
 				).'</p>';
@@ -84,7 +84,7 @@ new AdaptativeView(['/@/journal/livre-journal', '/journal/livre-journal'], funct
 
 		} else if($data->unbalanced and $nGroup === 0) {
 
-			echo \main\DesignUi::getCallout('success', s("Toutes vos écritures sont équilibrées !<br />"));
+			echo \main\DesignUi::getCallout('success', s("Toutes vos écritures sont équilibrées.<br />"));
 
 		} else if($data->isJournalEmpty) {
 
@@ -101,25 +101,34 @@ new AdaptativeView(['/@/journal/livre-journal', '/journal/livre-journal'], funct
 
 				case NULL:
 					echo '<div class="tab-panel selected" data-tab="journal">';
-					echo new \journal\JournalUi()->list($data->eStructure, NULL, $data->cOperation, $data->eStructure['eFinancialYear'], $data->search, displayTotal: $data->search->notEmpty(['ids']) and ((int)$data->nPage === 1 or $data->nPage === NULL), batch: TRUE, proofTags: $data->eStructure->canProof());
+					$displayTotalGeneral = ($data->search->notEmpty(['ids']) and ((int)$data->nPage === 1 or $data->nPage === NULL));
+					if($data->eStructure['eFinancialYear']->isCashReceipts()) {
+						echo new \journal\JournalUi()->list($data->eStructure, NULL, $data->cOperation, $data->eStructure['eFinancialYear'], $data->search, displayTotal: $displayTotalGeneral, batch: TRUE, proofTags: $data->eStructure->canProof());
+					} else {
+						echo new \journal\JournalUi()->entries($data->eStructure, NULL, $data->entries, $data->eStructure['eFinancialYear'], $data->search, displayTotal: $displayTotalGeneral, proofTags: $data->eStructure->canProof(), gaps: $data->gaps, pairs: $data->pairs);
+					}
 					echo '</div>';
 					break;
 
 				case 'vat-buy':
 					echo '<div class="tab-panel selected" data-tab="journal-'.$selectedJournalCode.'">';
-					echo new \journal\VatUi()->getTableContainer($data->eStructure, $data->operationsVat['buy'], $data->search);
+					echo new \journal\VatUi()->getTableContainer($data->eStructure, $data->operationsVat['buy'], $data->vatTotals['buy'], $data->search);
 					echo '</div>';
 					break;
 
 				case  'vat-sell':
 					echo '<div class="tab-panel selected" data-tab="journal-'.$selectedJournalCode.'">';
-					echo new \journal\VatUi()->getTableContainer($data->eStructure, $data->operationsVat['sell'], $data->search);
+					echo new \journal\VatUi()->getTableContainer($data->eStructure, $data->operationsVat['sell'], $data->vatTotals['sell'], $data->search);
 					echo '</div>';
 					break;
 
 				default:
 					echo '<div class="tab-panel selected" data-tab="journal-'.$selectedJournalCode.'">';
-					echo new \journal\JournalUi()->list($data->eStructure, $selectedJournalCode, $data->cOperation, $data->eStructure['eFinancialYear'], $data->search, displayTotal: $displayTotal, batch: TRUE, proofTags: $data->eStructure->canProof());
+					if($data->eStructure['eFinancialYear']->isCashReceipts()) {
+						echo new \journal\JournalUi()->list($data->eStructure, $selectedJournalCode, $data->cOperation, $data->eStructure['eFinancialYear'], $data->search, displayTotal: $displayTotal, batch: TRUE, proofTags: $data->eStructure->canProof());
+					} else {
+						echo new \journal\JournalUi()->entries($data->eStructure, $selectedJournalCode, $data->entries, $data->eStructure['eFinancialYear'], $data->search, displayTotal: $displayTotal, proofTags: $data->eStructure->canProof(), gaps: $data->gaps, pairs: $data->pairs);
+					}
 					echo '</div>';
 					break;
 
@@ -140,7 +149,13 @@ new AdaptativeView(['/@/journal/livre-journal', '/journal/livre-journal'], funct
 
 new AdaptativeView('attach', function($data, PanelTemplate $t) {
 
-	return new \journal\OperationWriteUi()->getAttach($data->eStructure, $data->cOperation, $data->cOperationHash, $data->cCashflow, $data->amountLeft, $data->query, $data->tip);
+	return new \journal\OperationWriteUi()->getAttach($data->eStructure, $data->cOperation, $data->cOperationHash, $data->cCashflow, $data->amountLeft, $data->query, $data->isLink, $data->isCashReceipts);
+
+});
+
+new AdaptativeView('merge', function($data, PanelTemplate $t) {
+
+	return new \journal\OperationWriteUi()->getMerge($data->eStructure, $data->cOperation, $data->cJournalCode, $data->dateChange, $data->fingerprint);
 
 });
 

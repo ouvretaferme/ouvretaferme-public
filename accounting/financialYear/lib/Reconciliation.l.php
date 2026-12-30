@@ -245,6 +245,42 @@ class ReconciliationLib extends \financialYear\ReconciliationCrud {
 	}
 
 	/**
+	 * Les montants confrontés aux pièces d'un exercice supprimé.
+	 */
+	public static function deleteByFinancialYear(FinancialYear $eFinancialYear): void {
+
+		Reconciliation::model()
+			->whereFinancialYear($eFinancialYear)
+			->delete();
+
+	}
+
+	/**
+	 * Ouvre la transaction d'un geste qui écrit dans le dossier de clôture (une coche, des montants confrontés, une
+	 * pièce) et y relit le statut sous le verrou de l'exercice. La page a jugé acceptCheck() sur sa propre lecture :
+	 * un geste envoyé pendant une clôture écrirait sinon dans le dossier de l'exercice qui vient de se clore. Le
+	 * verrou est la première lecture de la transaction, comme à la clôture, et les deux ne s'attendent que sur lui.
+	 *
+	 * L'appelant referme la transaction par un commit() une fois ses écritures faites.
+	 */
+	public static function lockForCheck(FinancialYear $eFinancialYear): void {
+
+		Reconciliation::model()->beginTransaction();
+
+		FinancialYear::model()->reloadForUpdate($eFinancialYear, ['status']);
+
+		if($eFinancialYear->acceptCheck() === FALSE) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			Reconciliation::model()->commit();
+
+			throw new \FailAction('financialYear\FinancialYear::checkClosed');
+
+		}
+
+	}
+
+	/**
 	 * Les lignes d'écriture qui régularisent un écart, chacune avec son sens et son montant.
 	 *
 	 * Le sens vient de l'écart, et il n'est pas symétrique d'un point à l'autre. Sur les cotisations,
@@ -345,10 +381,12 @@ class ReconciliationLib extends \financialYear\ReconciliationCrud {
 	 * établir tout seul.
 	 *
 	 * Aucune requête : les comptes arrivent résolus par la page, qui les a lus une fois au plan.
+	 *
+	 * @param array<string, float> $declared Ce que les déclarations déposées ont arrêté, par destination, débit positif
 	 */
-	public static function getVatEntryLines(array $toClear, float $net, array $accounts, string $creditDestination = self::VAT_REPORT): array {
+	public static function getVatEntryLines(array $toClear, float $net, array $accounts, string $creditDestination = self::VAT_REPORT, array $declared = []): array {
 
-		if($toClear === [] or round($net, 2) === 0.0) {
+		if($toClear === [] and $declared === []) {
 			return [];
 		}
 
@@ -373,10 +411,19 @@ class ReconciliationLib extends \financialYear\ReconciliationCrud {
 
 		// La contrepartie, et le sens dit lequel des comptes la reçoit : plus de déductible que de
 		// collectée donne un crédit, l'inverse une dette à décaisser. Le crédit va au compte que
-		// l'exploitant a désigné — report ou remboursement —, la dette n'a qu'une destination.
-		$lines[] = ($net > 0)
-			? self::line($accounts[$creditDestination] ?? $accounts['credit'], \journal\Operation::DEBIT, round($net, 2))
-			: self::line($accounts['debit'], \journal\Operation::CREDIT, round(abs($net), 2));
+		// l'exploitant a désigné — report ou remboursement —, la dette n'a qu'une destination. Le déclaré
+		// a déjà les siennes, et ne se compense pas avec ce qui reste.
+		$rest = round($net - array_sum($declared), 2);
+		$arrivals = $declared;
+
+		if($rest !== 0.0) {
+			$destination = ($rest > 0) ? $creditDestination : 'debit';
+			$arrivals[$destination] = round(($arrivals[$destination] ?? 0.0) + $rest, 2);
+		}
+
+		foreach($arrivals as $destination => $amount) {
+			$lines[] = self::line($accounts[$destination] ?? $accounts['credit'], ($amount > 0) ? \journal\Operation::DEBIT : \journal\Operation::CREDIT, abs($amount));
+		}
 
 		// Un compte que le plan ne connaît pas ne peut pas recevoir d'écriture. Les deux comptes
 		// d'arrivée sont dans les trois plans génériques et dans les vingt plans de développement
@@ -578,8 +625,11 @@ class ReconciliationLib extends \financialYear\ReconciliationCrud {
 	 * ici au premier enregistrement.
 	 *
 	 * Rend les écritures créées, chacune sous l'index de sa ligne (`getOperations()`).
+	 *
+	 * @param list<string> $vatHashesKept Les virements de TVA que l'écriture complète, et qui restent
+	 * @param ?array $vatWritten Les virements de TVA lus avec l'écriture, NULL quand rien n'est à confronter
 	 */
-	public static function writeEntry(FinancialYear $eFinancialYear, Reconciliation $eReconciliation, array $entryLines, string $description): \Collection {
+	public static function writeEntry(FinancialYear $eFinancialYear, Reconciliation $eReconciliation, array $entryLines, string $description, array $vatHashesKept = [], ?array $vatWritten = NULL): \Collection {
 
 		[$eJournalCode, $hashLetter] = match($eReconciliation['checkKey']) {
 			self::CHECK_ACCRUAL => [\journal\JournalCodeLib::askReversable(), \journal\JournalSetting::HASH_LETTER_ACCRUAL],
@@ -589,8 +639,27 @@ class ReconciliationLib extends \financialYear\ReconciliationCrud {
 
 		Reconciliation::model()->beginTransaction();
 
+		$failName = self::lockEntry($eFinancialYear, $eReconciliation);
+
+		if($failName === NULL and $vatWritten !== NULL and self::isVatEntryStale($eFinancialYear, $vatWritten)) {
+			$failName = 'financialYear\Reconciliation::entryStale';
+		}
+
+		if($failName !== NULL) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			Reconciliation::model()->commit();
+
+			throw new \FailAction($failName);
+
+		}
+
 		if($eReconciliation['hash'] !== NULL) {
 			\journal\OperationLib::deleteClosingEntry($eReconciliation['hash']);
+		}
+
+		if($eReconciliation['checkKey'] === self::CHECK_VAT) {
+			self::deleteOtherVatEntries($eFinancialYear, $eReconciliation, $vatHashesKept);
 		}
 
 		$hash = \journal\OperationLib::generateHash($hashLetter);
@@ -616,6 +685,118 @@ class ReconciliationLib extends \financialYear\ReconciliationCrud {
 		]);
 
 		return $cOperation;
+
+	}
+
+	/**
+	 * L'écriture se calcule avant le verrou, contre les virements lus : supprimés, ajoutés, modifiés ou validés depuis,
+	 * et la taxe serait comptée deux fois ou perdue.
+	 *
+	 * L'appelant tient le verrou de l'exercice.
+	 */
+	private static function isVatEntryStale(FinancialYear $eFinancialYear, array $written): bool {
+
+		// Le compte du plan ne se compare pas, la lecture sous verrou ne le charge pas
+		$getLines = fn($lines) => array_map(fn($line) => array_diff_key($line, ['eAccount' => NULL]), $lines);
+
+		return ($getLines(ClosingLib::getVatWrittenEntry(self::getByCheck($eFinancialYear, self::CHECK_VAT))) !== $getLines($written));
+
+	}
+
+	/**
+	 * Retire le virement de TVA qu'une autre ligne du point désigne : elle dépend du compte d'arrivée, qui change quand une
+	 * dette devient un crédit. Le garder compterait la taxe deux fois, sauf s'il est de ceux que l'écriture complète.
+	 *
+	 * L'appelant tient le verrou de l'exercice.
+	 */
+	private static function deleteOtherVatEntries(FinancialYear $eFinancialYear, Reconciliation $eReconciliation, array $hashesKept): void {
+
+		foreach(self::getByCheck($eFinancialYear, self::CHECK_VAT) as $eReconciliationOther) {
+
+			if(
+				$eReconciliationOther->is($eReconciliation) or
+				$eReconciliationOther['hash'] === NULL or
+				in_array($eReconciliationOther['hash'], $hashesKept, TRUE)
+			) {
+				continue;
+			}
+
+			\journal\OperationLib::deleteClosingEntry($eReconciliationOther['hash']);
+
+			$eReconciliationOther['hash'] = NULL;
+			self::update($eReconciliationOther, ['hash']);
+
+		}
+
+	}
+
+	/**
+	 * La ligne qui désigne le virement de TVA : celle de son compte d'arrivée, ou celle d'un autre de ses comptes quand la
+	 * première désigne déjà un virement qu'il complète. Chaque réouverture peut en valider un de plus : les autres
+	 * comptes d'arrivée servent ensuite.
+	 */
+	public static function getVatEntryHolder(FinancialYear $eFinancialYear, array $entry, array $hashesKept): Reconciliation {
+
+		$cReconciliation = self::getByCheck($eFinancialYear, self::CHECK_VAT);
+		$accountLabels = array_unique(array_merge(
+			array_reverse(array_column($entry, 'accountLabel')),
+			array_map(fn($class) => \account\AccountLabelLib::pad($class), [self::VAT_DEBIT, self::VAT_CREDIT, self::VAT_REIMBURSE])
+		));
+
+		foreach($accountLabels as $accountLabel) {
+
+			$hash = $cReconciliation->offsetExists($accountLabel) ? $cReconciliation[$accountLabel]['hash'] : NULL;
+
+			if($hash === NULL or in_array($hash, $hashesKept, TRUE) === FALSE) {
+				return self::getEntryHolder($eFinancialYear, self::CHECK_VAT, $accountLabel);
+			}
+
+		}
+
+		return self::getEntryHolder($eFinancialYear, self::CHECK_VAT, $accountLabels[0]);
+
+	}
+
+	/**
+	 * Relit sous verrou le groupe qu'un point de clôture désigne, avant de le remplacer : la page a lu son hash et sa
+	 * validation hors de la transaction, et deux enregistrements simultanés supprimeraient chacun l'ancien groupe pour
+	 * écrire le leur, l'un restant au journal sans ligne qui le désigne. Le hash relu est reporté sur l'élément, et
+	 * c'est ce groupe-là que l'enregistrement remplace.
+	 *
+	 * Le verrou est celui de l'exercice et non celui de la ligne : les FNP et FAE comme les reports retirent leurs
+	 * traces avant de remplacer le groupe, et la quote-part privée crée et supprime ses lignes, des écritures
+	 * qu'aucune ligne existante ne couvre. Pris en première lecture de la transaction, il fait lire ensuite ce que
+	 * l'enregistrement concurrent a validé.
+	 *
+	 * Rend le nom du refus, NULL quand le groupe peut être remplacé.
+	 */
+	public static function lockEntry(FinancialYear $eFinancialYear, Reconciliation $eReconciliation): ?string {
+
+		// Le statut se relit dans ce verrou, que la clôture prend aussi : un exercice clos pendant l'attente ne reçoit plus
+		// d'écriture de clôture
+		FinancialYear::model()->reloadForUpdate($eFinancialYear, ['status']);
+
+		if($eFinancialYear->acceptAdd() === FALSE) {
+			return 'financialYear\Reconciliation::financialYearClosed';
+		}
+
+		$eReconciliationLocked = Reconciliation::model()
+			->select(['hash'])
+			->whereId($eReconciliation)
+			->get();
+
+		// Retirée par un enregistrement concurrent de la quote-part privée : le groupe écrit ici ne serait désigné par rien
+		if($eReconciliationLocked->empty()) {
+			return 'financialYear\Reconciliation::entryStale';
+		}
+
+		$eReconciliation['hash'] = $eReconciliationLocked['hash'];
+
+		if($eReconciliation['hash'] !== NULL and \journal\OperationLib::isValidated([$eReconciliation['hash']], lock: TRUE)) {
+			return 'financialYear\Reconciliation::entryValidated';
+		}
+
+		return NULL;
 
 	}
 
@@ -664,7 +845,7 @@ class ReconciliationLib extends \financialYear\ReconciliationCrud {
 				// qui porte le solde que l'écriture régularise.
 				'accountLabel' => $line['accountLabel'],
 				'thirdParty' => $line['eThirdParty'],
-				'description' => ($line['description'] === NULL) ? $description : $line['description'],
+				'description' => \journal\OperationLib::cutDescription($line['description'] ?? $description),
 				'document' => ($line['document'] === NULL) ? $document : $line['document'],
 				'type' => $line['type'],
 				'amount' => $line['amount'],

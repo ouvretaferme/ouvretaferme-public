@@ -97,22 +97,15 @@ class SeriesPlace {
 			this.modeChosen = value;
 		}
 
-		const filter = select.closest('.place-search-filter');
 		const list = node.closest('.dropdown-list');
 
 		list?.qsa('.dropdown-item', item => item.classList.remove('selected'));
 		node.classList.add('selected');
 
-		filter?.qs('.place-chip-value', label => label.innerHTML = node.innerHTML);
-		filter?.qs('.place-chip', chip => {
+		qs('#place-search .place-chip[data-filter="'+ name +'"]', chip => {
 
-			// is-solid porte le fond, place-chip-on la couleur du texte : ne basculer
-			// que la seconde laissait un jeton peint comme actif sur une valeur qui
-			// ne filtre rien.
-			const on = (select.selectedIndex > 0);
-
-			chip.classList.toggle('place-chip-on', on);
-			chip.classList.toggle('is-solid', on);
+			chip.qs('.place-chip-value', label => label.innerHTML = node.innerHTML);
+			chip.classList.toggle('is-active', select.selectedIndex > 0);
 
 			Lime.Dropdown.close(chip);
 
@@ -221,7 +214,7 @@ class SeriesPlace {
 	static restoreView(view) {
 
 		if(view.anchor !== null && view.anchor.isConnected) {
-			window.scrollBy(0, view.anchor.getBoundingClientRect().top - view.top);
+			SeriesScroll.getPage().scrollBy(0, view.anchor.getBoundingClientRect().top - view.top);
 		}
 
 	}
@@ -703,7 +696,7 @@ class SeriesPlace {
 
 	static getFilterLabel(name) {
 
-		const chip = qs('#place-search [name="'+ name +'"]')?.closest('.place-search-filter')?.qs('.place-chip-label');
+		const chip = qs('#place-search .place-chip[data-filter="'+ name +'"] .place-chip-label');
 
 		return (chip === null || chip === undefined) ? name : chip.textContent.trim();
 
@@ -712,7 +705,7 @@ class SeriesPlace {
 	static getFilterReason(name) {
 
 		const label = this.getFilterLabel(name);
-		const value = qs('#place-search [name="'+ name +'"]')?.closest('.place-search-filter')?.qs('.place-chip-value');
+		const value = qs('#place-search .place-chip[data-filter="'+ name +'"] .place-chip-value');
 
 		return (value === null || value === undefined) ? label : label +' <b>'+ value.textContent.trim() +'</b>';
 
@@ -1079,12 +1072,6 @@ class SeriesPlace {
 
 		this.paintButton();
 
-		if(editing) {
-			SeriesHelper.show();
-		} else {
-			SeriesHelper.hide();
-		}
-
 		// Le bac n'existe que pour poser des series : en lecture il n'a aucun objet,
 		// et le laisser ouvert et inerte serait pire que son absence.
 		if(editing) {
@@ -1291,8 +1278,8 @@ class SeriesPlace {
 		const labels = window.seriesPlaceLabels ?? {};
 
 		node.innerHTML = shown ?
-			(labels.outsideHide ?? 'Masquer le hors jardin') :
-			(labels.outsideShow ?? 'Afficher le hors jardin');
+			(labels.outsideHide ?? 'Masquer les planches hors jardin') :
+			(labels.outsideShow ?? 'Afficher les planches hors jardin');
 
 	}
 
@@ -1396,7 +1383,13 @@ class SeriesPlace {
 
 		const update = qs('#place-update');
 
-		document.body.classList.toggle('place-update-open', update !== null && (closing === null || closing.contains(update) === false));
+		const open = (update !== null && (closing === null || closing.contains(update) === false));
+
+		document.body.classList.toggle('place-update-open', open);
+
+		if(open === false) {
+			this.removeForeignBar();
+		}
 
 		SeriesKept.paint();
 
@@ -1406,7 +1399,7 @@ class SeriesPlace {
 
 		qs('#place-pose-bar', node => node.remove());
 
-		document.body.style.removeProperty('--place-pose-height');
+		this.setBarHeight('pose', null);
 
 		const series = this.series;
 
@@ -1451,6 +1444,63 @@ class SeriesPlace {
 
 	}
 
+	// Au doigt, le bloc d'une autre intervention est trop étroit pour son nom, et il n'a pas de survol pour s'ouvrir : la
+	// barre le nomme, avec sa semaine et ses planches. Rien ne s'arme ni ne se relâche, l'intervention qu'on place reste
+	// armée ; « Fermer » ne retire que la barre.
+	static paintForeignBar(block) {
+
+		if(window.matchMedia(this.drawerMedia).matches === false) {
+			return;
+		}
+
+		const name = block.qs('.place-garden-block-name, .place-grid-series-timeline-name')?.textContent.trim() ?? '';
+
+		if(name === '') {
+			return;
+		}
+
+		const labels = this.labels;
+
+		const beds = [...new Set(
+			[...qsa('#zone-container [data-task="'+ block.dataset.task +'"]')]
+				.map(node => qs('#bed-line-'+ node.dataset.bed +' .place-bed-panel b')?.textContent.trim() ?? '')
+				.filter(bed => bed !== '')
+		)];
+
+		const detail = [];
+
+		if(block.dataset.week !== undefined) {
+			detail.push(labels.taskWeek.replace('{value}', block.dataset.week));
+		}
+
+		if(beds.length > 0) {
+			const list = new Intl.ListFormat(document.documentElement.lang || 'fr', {type: 'conjunction'}).format(beds);
+			detail.push(((beds.length === 1) ? labels.taskBedOne : labels.taskBedMany).replace('{value}', list));
+		}
+
+		qsa('.place-front', node => node.classList.remove('place-front'));
+		block.classList.add('place-front');
+
+		qs('#place-pose-bar', node => node.remove());
+
+		const bar = this.buildPoseBar(null, name, (detail.length > 0) ? detail.join(' · ') : undefined);
+
+		// Le panneau prend sa profondeur à l'ouverture (Lime.getZIndex()) : la barre se pose au-dessus de lui
+		bar.dataset.foreign = '1';
+		bar.style.zIndex = Lime.getZIndex();
+
+	}
+
+	static removeForeignBar() {
+
+		qs('#place-pose-bar[data-foreign]', node => {
+			node.remove();
+			this.setBarHeight('pose', null);
+			qsa('.place-front', front => front.classList.remove('place-front'));
+		});
+
+	}
+
 	static buildPoseBar(series, name, status = undefined) {
 
 		const labels = this.labels;
@@ -1470,25 +1520,62 @@ class SeriesPlace {
 
 		}
 
-		const ouvrir = document.createElement('a');
-		ouvrir.className = 'place-pose-bar-action';
-		ouvrir.dataset.poseOpen = series;
-		ouvrir.href = labels.seriesUrl.replace('{id}', series);
-		ouvrir.target = '_blank';
-		ouvrir.rel = 'noopener';
-		ouvrir.textContent = labels.poseOpen ?? 'Ouvrir la série';
+		node.append(titre);
+
+		// Une autre intervention n'a pas de série à ouvrir
+		if(series !== null) {
+
+			const ouvrir = document.createElement('a');
+			ouvrir.className = 'place-pose-bar-action';
+			ouvrir.dataset.poseOpen = series;
+			ouvrir.href = labels.seriesUrl.replace('{id}', series);
+			ouvrir.target = '_blank';
+			ouvrir.rel = 'noopener';
+			ouvrir.textContent = labels.poseOpen ?? 'Ouvrir la série';
+
+			node.append(ouvrir);
+
+		}
 
 		const fermer = document.createElement('a');
 		fermer.className = 'place-pose-bar-action';
 		fermer.dataset.poseClose = '1';
 		fermer.textContent = labels.poseClose ?? 'Fermer';
 
-		node.append(titre, ouvrir, fermer);
+		node.append(fermer);
 		document.body.append(node);
 
-		document.body.style.setProperty('--place-pose-height', node.offsetHeight +'px');
+		this.setBarHeight('pose', node);
 
 		return node;
+
+	}
+
+	// Les deux bandes fixées au bas de l'écran, la barre de pose et celle des blocs à l'arrière-plan, et leur hauteur
+	static barHeights = {pose: null, hidden: null};
+
+	// La hauteur s'écrit sur chaque élément qui la lit (place.css), jamais sur body : une variable posée là est héritée par
+	// chaque nœud du plan, et l'écrire recalcule le style de toute la page.
+	static setBarHeight(name, bar) {
+
+		this.barHeights[name] = (bar === null) ? null : bar.offsetHeight;
+
+		qsa('body > footer, #zone-container, #zone-soil-bar, #place-many, #place-hidden-bar, #place-jumpers', node => this.liftOnBars(node));
+
+	}
+
+	// Un élément créé pendant qu'une bande est là la reçoit avant d'entrer dans la page
+	static liftOnBars(node) {
+
+		for(const [name, height] of Object.entries(this.barHeights)) {
+
+			if(height === null) {
+				node.style.removeProperty('--place-'+ name +'-height');
+			} else {
+				node.style.setProperty('--place-'+ name +'-height', height +'px');
+			}
+
+		}
 
 	}
 
@@ -1673,7 +1760,7 @@ class SeriesPlace {
 				(this.labels.filterHere ?? '').replace('{value}', here);
 
 			count.textContent = filtering ?
-				(total +' '+ count.dataset.label + ((here < total) ? ', '+ reste : '')) :
+				(total +' '+ ((total > 1) ? count.dataset.label : count.dataset.labelOne) + ((here < total) ? ', '+ reste : '')) :
 				'';
 
 		}
@@ -2027,7 +2114,7 @@ class SeriesDrag {
 			}
 
 			if(delta !== 0) {
-				window.scrollBy(0, delta);
+				SeriesScroll.getPage().scrollBy(0, delta);
 			}
 
 			this.scrollAside(drag.x ?? 0, y);
@@ -2667,10 +2754,11 @@ class SeriesResize {
 			node = document.createElement('div');
 			node.id = 'place-many';
 			node.className = 'place-many';
+			SeriesPlace.liftOnBars(node);
 			placeOverlay().append(node);
 		}
 
-		node.innerHTML = '<span>'+ this.selection.length +' '+ (labels.manySelected ?? 'séries retenues') +'</span>'
+		node.innerHTML = '<span>'+ this.selection.length +' '+ (labels.manySelected ?? 'séries sélectionnées') +'</span>'
 			+ '<a class="util-link-on-solid" tabindex="0" onclick="SeriesResize.clearSelection()">'+ (labels.deselect ?? 'Tout désélectionner') +'</a>';
 
 	}
@@ -2787,10 +2875,14 @@ class SeriesResize {
 					host.append(label);
 
 					label.style.left = node.offsetLeft +'px';
-					label.style.top = Math.max(0, node.offsetTop - label.offsetHeight - 4) +'px';
+					label.style.top = this.getLabelTop(label, node) +'px';
 
 					this.clampLabel(label, node);
-					this.pushPills(label, node);
+
+					// Rentrée dans le bloc, l'étiquette n'est plus sur la rangée des pastilles
+					if(label.offsetTop < node.offsetTop) {
+						this.pushPills(label, node);
+					}
 
 				}
 
@@ -2864,7 +2956,7 @@ class SeriesResize {
 		const shift = block.getBoundingClientRect().top - keep.top;
 
 		if(Math.abs(shift) > 1) {
-			window.scrollBy({top: shift, behavior: 'instant'});
+			SeriesScroll.getPage().scrollBy({top: shift, behavior: 'instant'});
 		}
 
 		this.revealAside(block);
@@ -3083,6 +3175,35 @@ class SeriesResize {
 			label.style.left = (parseFloat(label.style.left) - overflow) +'px';
 			pills.forEach(pill => pill.style.left = (pill.offsetLeft - overflow) +'px');
 		}
+
+	}
+
+	// L'étiquette se pose au-dessus du bloc. Un bloc qui commence en haut de sa
+	// saison n'a au-dessus de lui que la tête collante des planches, peinte
+	// par-dessus elle : la corbeille, seul geste qui retire la planche, ne se
+	// voyait plus. L'étiquette rentre alors dans le haut du bloc. Sur un bloc
+	// court elle couvre la poignée de fin, qui reste attrapable au travers
+	// (pointer-events: none sur l'étiquette).
+	static getLabelTop(label, block) {
+
+		const above = block.offsetTop - label.offsetHeight - 4;
+		const head = block.closest('.garden-col')?.querySelector(':scope > .garden-col-head') ?? null;
+
+		if(head === null) {
+			return Math.max(0, above);
+		}
+
+		// Le plan peut être mis à l'échelle (#zone-content-garden, au téléphone) :
+		// l'écart mesuré à l'écran se ramène à l'unité de offsetTop.
+		const body = block.parentElement.getBoundingClientRect();
+		const scale = (block.parentElement.offsetHeight > 0) ? body.height / block.parentElement.offsetHeight : 1;
+		const ceiling = (head.getBoundingClientRect().bottom - body.top) / scale;
+
+		if(above >= ceiling) {
+			return above;
+		}
+
+		return Math.max(block.offsetTop, ceiling) + 4;
 
 	}
 
@@ -3357,6 +3478,8 @@ class SeriesResize {
 		if(typeof SeriesSoilWindow !== 'undefined') {
 			SeriesSoilWindow.lift(node);
 		}
+
+		SeriesPlace.liftOnBars(node);
 
 		placeOverlay().append(node);
 
@@ -4026,6 +4149,13 @@ class SeriesScroll {
 			.find(scroller => scroller !== null && scroller.scrollWidth > scroller.clientWidth + 2) ?? null;
 	}
 
+	// Le défileur vertical du Plan. Dans un panneau, la page qu'il recouvre est figée par overflow: hidden
+	// (body.panel-open, lime.css), ce qui n'arrête pas un défilement par script : défiler window ferait bouger la page
+	// derrière le panneau, et non le panneau.
+	static getPage() {
+		return qs('#zone-container')?.closest('.panel') ?? document.scrollingElement;
+	}
+
 	// Ce qu'on voit de côté autour d'un nœud : la fenêtre, coupée par chacun de ses défileurs, barre de défilement exclue.
 	// clientLeft et clientWidth ignorent le zoom que la toile pose en lecture sur ses jardins (gardenCanvas.js) : ils
 	// passent à l'échelle du rendu.
@@ -4460,7 +4590,9 @@ class SeriesPanel {
 
 		this.close();
 
-		new Ajax.Query(qs('#series-selector'))
+		// Sans contexte : la liste des séries, qui se charge après la page, remplacerait celui de la demande
+		new Ajax.Query()
+			.latest('series-place')
 			.url('/series/place:panel?series='+ this.series + SeriesPlace.scope() + SeriesPlace.structure() + SeriesPlace.axis()
 				+ SeriesPlace.filters()
 				+ (bed ? '&bed='+ bed : '')
@@ -4506,6 +4638,7 @@ class SeriesPanel {
 		const context = new URLSearchParams(this.context()).toString();
 
 		new Ajax.Query(qs('#place-panel'))
+			.latest('series-place-bed')
 			.url('/series/place:bedPanel?bed='+ bed + SeriesPlace.scope() +'&'+ context)
 			.method('get')
 			.fetch();
@@ -4828,7 +4961,7 @@ class SeriesKept {
 		const drop = document.createElement('a');
 
 		drop.className = 'btn btn-sm btn-outline-primary btn-only-icon place-bed-drop';
-		drop.dataset.confirm = labels.removeBedConfirm ?? "Cette planche sera retirée de l'assolement de la série. Continuer ?";
+		drop.dataset.confirm = labels.removeBedConfirm ?? "Retirer cette planche de l'assolement de la série ?";
 		drop.innerHTML = Lime.Asset.icon('trash');
 
 		block.append(drop);
@@ -5135,7 +5268,7 @@ class SeriesHidden {
 
 		qs('#place-hidden-bar', node => node.remove());
 
-		document.body.style.removeProperty('--place-hidden-height');
+		SeriesPlace.setBarHeight('hidden', null);
 
 		if(this.blocks.size === 0) {
 			return;
@@ -5154,7 +5287,7 @@ class SeriesHidden {
 
 		placeOverlay().append(node);
 
-		document.body.style.setProperty('--place-hidden-height', node.offsetHeight +'px');
+		SeriesPlace.setBarHeight('hidden', node);
 
 	}
 
@@ -5484,10 +5617,10 @@ const placePillsPaint = (block, recycle = []) => {
 			(labels.removeBedMany ?? "Retirer ces {value} planches").replace('{value}', span) :
 			(labels.removeBed ?? "Retirer cette planche");
 		drop.dataset.confirm = (block.dataset.task !== undefined) ?
-			(labels.removeBedConfirmTask ?? "Cette planche sera retirée de l'assolement de l'intervention. Continuer ?") :
+			(labels.removeBedConfirmTask ?? "Retirer cette planche de l'assolement de l'intervention ?") :
 			((span > 1) ?
-				(labels.removeBedConfirmMany ?? "Ces {value} planches seront retirées de l'assolement de la série. Continuer ?").replace('{value}', span) :
-				(labels.removeBedConfirm ?? "Cette planche sera retirée de l'assolement de la série. Continuer ?"));
+				(labels.removeBedConfirmMany ?? "Retirer ces {value} planches de l'assolement de la série ?").replace('{value}', span) :
+				(labels.removeBedConfirm ?? "Retirer cette planche de l'assolement de la série ?"));
 		drop.style.left = ((alone || posing) ? dropLeft : dropLeft - (narrow ? 48 : 33)) +'px';
 		drop.style.top = pillTop +'px';
 		// Jamais inerte, contrairement a l'oeil : la corbeille n'apparait que sur
@@ -5888,8 +6021,16 @@ const placeTruncatedPaint = block => {
 
 };
 
+// Le bloc d'une autre intervention du panneau ne s'ouvre pas : il ne reçoit le pointeur que pour se nommer dans la barre
+// du bas (SeriesPlace.paintForeignBar())
 document.delegateEventListener('mouseenter', '#zone-content-garden .place-garden-block', function() {
+
+	if(placeBlockForeign(this)) {
+		return;
+	}
+
 	placeTruncatedPaint(this);
+
 });
 
 const placeHoverTake = block => {
@@ -6422,6 +6563,10 @@ window.addEventListener('click', function(e) {
 
 	if(block === null) {
 
+		if(e.target.closest('#place-pose-bar') === null) {
+			SeriesPlace.removeForeignBar();
+		}
+
 		qsa('.place-front', node => node.classList.remove('place-front'));
 
 		// Cliquer dans le vide referme la fiche : sans cela on restait retenu sur une
@@ -6490,9 +6635,13 @@ window.addEventListener('click', function(e) {
 	// une page ouverte pour placer une seule serie.
 	// SeriesDrag.moved d'abord : un deplacement se termine par un clic, et sans ce
 	// test le bloc qu'on vient de poser comptait pour un clic sur un bloc etranger.
+	// Au doigt, le bloc d'une autre intervention se nomme dans la barre du bas, que le survol ne peut pas ouvrir.
 	if(SeriesDrag.moved === false && placeBlockForeign(block)) {
 		e.preventDefault();
 		e.stopPropagation();
+		if(block.dataset.task !== undefined) {
+			SeriesPlace.paintForeignBar(block);
+		}
 		return;
 	}
 
@@ -7340,8 +7489,8 @@ const placeReadingArm = () => {
 		qs('#place-hidden-bar', node => node.remove());
 		qs('#place-many', node => node.remove());
 
-		document.body.style.removeProperty('--place-pose-height');
-		document.body.style.removeProperty('--place-hidden-height');
+		SeriesPlace.setBarHeight('pose', null);
+		SeriesPlace.setBarHeight('hidden', null);
 
 		return;
 
@@ -7378,6 +7527,11 @@ document.delegateEventListener('click', '#place-pose-bar [data-pose-close]', fun
 
 	e.preventDefault();
 	e.stopPropagation();
+
+	if(this.closest('#place-pose-bar[data-foreign]') !== null) {
+		SeriesPlace.removeForeignBar();
+		return;
+	}
 
 	if(SeriesPlace.cancelSheetEdit() === false) {
 		SeriesSelector.deselect();
@@ -7457,10 +7611,12 @@ document.addEventListener('navigationStart', () => {
 
 // Un bloc de la Liste s'élargit au survol (place.css) : en fin de saison, il passerait sous le bord de la planche
 // ou de la zone de défilement de la parcelle, qui le coupent. Il glisse alors vers la gauche de ce qui dépasse du
-// plus étroit des deux.
+// plus étroit des deux. En mode assoler, un clic, un glisser ou un étirement referment le bloc sous la souris, qui
+// garderait ce décalage jusqu'à sa sortie : il ne glisse que s'il appartient à une autre série ou intervention que
+// celle du panneau, dont aucun geste ne part (placeBlockForeign()).
 document.delegateEventListener('mouseenter', '.bed-item-places .place-grid-series-timeline', function() {
 
-	if(SeriesPlace.editing) {
+	if(SeriesPlace.editing && placeBlockForeign(this) === false) {
 		return;
 	}
 
@@ -7511,185 +7667,6 @@ document.delegateEventListener('mouseleave', '.bed-item-places .place-grid-serie
 	this.style.removeProperty('--place-rest-width');
 	this.style.removeProperty('--place-rest-shift');
 });
-
-class SeriesHelper {
-
-	static node = null;
-	static key = null;
-	static placedAt = 0;
-
-	static getSource() {
-		return qs('#place-helper');
-	}
-
-	static getAnchor() {
-
-		const container = qs('#zone-container');
-
-		if(container === null) {
-			return null;
-		}
-
-		const blocks = container.qsa('[data-series]:not(.place-hidden)');
-
-		for(const block of blocks) {
-
-			const rect = block.getBoundingClientRect();
-
-			if(
-				rect.width > 0 &&
-				rect.height > 0 &&
-				rect.bottom > 0 &&
-				rect.top < window.innerHeight
-			) {
-				return block;
-			}
-
-		}
-
-		return null;
-
-	}
-
-	static show() {
-
-		const source = this.getSource();
-
-		if(source === null) {
-			return;
-		}
-
-		const anchor = this.getAnchor();
-
-		if(anchor === null) {
-			return;
-		}
-
-		this.key = source.dataset.helper;
-
-		if(this.node === null) {
-			document.body.insertAdjacentHTML('beforeend', '<div id="place-helper-tip" class="util-tip"></div>');
-			this.node = qs('#place-helper-tip');
-		}
-
-		this.node.innerHTML = source.innerHTML;
-
-		this.place(anchor, this.getGutter());
-
-	}
-
-	static getGutter() {
-
-		return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-
-	}
-
-	static place(anchor, margin = 8) {
-
-		const node = this.getNode();
-		const rect = anchor.getBoundingClientRect();
-
-		node.classList.add('util-tip-open');
-
-		// Mesurer puis ecrire : la hauteur de la bulle n'est connue qu'une fois
-		// affichee, et la lire apres avoir pose sa position forcerait une seconde
-		// mise en page.
-		const height = node.offsetHeight;
-		const width = node.offsetWidth;
-
-		// Le retournement se decide sur les DEUX bords, pas seulement le haut : un bloc
-		// qui commence pres du sommet et finit sous la ligne de flottaison poussait la
-		// bulle hors de l'ecran, et comme elle est en position fixe aucun defilement
-		// ne la ramenait.
-		const room = document.documentElement.clientHeight;
-		const fitsAbove = (rect.top > height + 16);
-		const fitsBelow = (rect.bottom + height + 16 < room);
-
-		const above = fitsAbove && (fitsBelow === false || rect.top > room - rect.bottom);
-
-		node.classList.toggle('util-tip-above', above);
-		node.classList.toggle('util-tip-below', above === false);
-
-		let left = rect.left;
-
-		const span = document.documentElement.clientWidth;
-
-		if(left + width > span - margin) {
-			left = span - width - margin;
-		}
-
-		left = Math.max(margin, left);
-
-		let top = above ? rect.top - height - 10 : rect.bottom + 10;
-
-		// Dernier garde : si aucun des deux cotes ne tient, la bulle reste dans la
-		// fenetre plutot que de sortir par le bas ou par le haut.
-		top = Math.min(Math.max(8, top), Math.max(8, room - height - 8));
-
-		node.style.left = left +'px';
-		node.style.top = top +'px';
-		node.style.setProperty('--tip-arrow', Math.min(Math.max(rect.left - left + 12, 12), width - 24) +'px');
-
-	}
-
-	static hide() {
-
-		if(this.node !== null) {
-			this.node.classList.remove('util-tip-open', 'util-tip-above', 'util-tip-below');
-		}
-
-	}
-
-	static getNode() {
-		return this.node;
-	}
-
-	static replace() {
-
-		if(this.node === null || this.node.classList.contains('util-tip-open') === false) {
-			return;
-		}
-
-		const now = Date.now();
-
-		if(now - this.placedAt < 16) {
-			return;
-		}
-
-		this.placedAt = now;
-
-		const anchor = this.getAnchor();
-
-		if(anchor === null) {
-			this.hide();
-			return;
-		}
-
-		this.place(anchor, this.getGutter());
-
-	}
-
-	static learn() {
-
-		if(this.key === null) {
-			return;
-		}
-
-		this.hide();
-		this.key = null;
-
-		const source = this.getSource();
-
-		if(source !== null) {
-			source.remove();
-		}
-
-	}
-
-}
-
-document.addEventListener('scroll', () => SeriesHelper.replace(), {passive: true, capture: true});
-window.addEventListener('resize', () => SeriesHelper.replace(), {passive: true});
 
 /**
  * La fiche d'une série sur le plan d'assolement en lecture (`PlaceSheetUi`) : un clic sur un bloc l'ouvre sur sa série,
@@ -7757,7 +7734,7 @@ class SeriesPlaceSheet {
 		const bottom = block.getBoundingClientRect().bottom;
 
 		if(bottom > top) {
-			window.scrollBy({ top: bottom - top + parseFloat(getComputedStyle(document.documentElement).fontSize), behavior: 'smooth' });
+			SeriesScroll.getPage().scrollBy({ top: bottom - top + parseFloat(getComputedStyle(document.documentElement).fontSize), behavior: 'smooth' });
 		}
 
 	}

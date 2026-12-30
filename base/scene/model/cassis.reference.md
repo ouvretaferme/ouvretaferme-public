@@ -22,14 +22,14 @@ Cassissier adulte (trois ans et plus) conduit en buisson au potager, en pleine s
 - **Forme de repli `bush`** et légumes buissonnants (pomme de terre, tomate non tuteurée) : touffes herbacées sous 0,8 m, sans tige ligneuse visible. Le cassis est deux fois plus haut, porté par des tiges brunes nues au pied.
 
 ## Couleurs (quatre au plus)
-- Clair : `#6f9a47`, les feuilles du dessus, au soleil.
-- Moyen : `#3f6a30`, les feuilles du pourtour, sur lesquelles se détachent les grappes noires.
-- Sombre : `#26411f`, la masse du dôme, l'ombre du cœur.
-- Bois : `#6b5646`, les tiges brun gris, visibles au pied.
-- Réservé au socle : `#1d1626`, les baies noir bleuté.
+- Clair : `#86b84c`, les feuilles du haut des tiges, au soleil.
+- Moyen : `#5b9440`, les feuilles du milieu des tiges, sur lesquelles se détachent les grappes noires.
+- Sombre : `#3c6d30`, les feuilles du bas, l'ombre du cœur.
+- Bois : `#9a7d62`, les tiges brun gris, nues au pied.
+- Les baies, noir bleuté (`#141a3a`), viennent de `base/scene/static/js/fruit.js`, pas du module.
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`). Famille de repli `berry`.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **423 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`). Famille de repli `berry`.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une soixantaine de pixels avec l'exagération ×2,5.
 
 ## Sources
@@ -49,3 +49,14 @@ Reprise du 8 octobre, après un tour à 1 sur 3 (« vigne, sûr » pour deux jug
 ## Jugement à l'aveugle (lot 54, r4, au banc avec ses fruits)
 
 2/3. Cassissier pour deux juges (hésitants), vigne en gobelet pour le troisième. La version remplacée était à 1/3 au lot 53, lue vigne. Reste un dôme plein, des baies grosses à pans, des pousses du sommet lues comme des piquets.
+
+## Ce qui change (2026-12-21)
+- Lu avant par les juges : vigne ×2, cassissier ×1.
+- Trait qui lève la confusion : Cassissier : touffe de tiges qui partent toutes du sol, nues au pied, feuilles à trois lobes ; la vigne a un tronc unique et des sarments palissés.
+- Ce qui le porte dans le modèle : Sept tiges aux azimuts des grappes de fruit.js et cinq au centre, nues au pied, feuilles trilobées.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : des étages de petites feuilles clairsemées, les grappes pendues à l'écart du feuillage.
+- Trait retenu : une cépée de tiges nues au pied, sous un dôme de feuilles à trois lobes qui couvre l'attache des grappes.
+- Triangles 423, maximum 426 ; hauteur et emprise de l'ancien module inchangées.
+- Source : les sources de cette fiche.

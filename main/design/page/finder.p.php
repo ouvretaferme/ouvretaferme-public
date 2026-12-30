@@ -10,26 +10,22 @@ new Page()
 
 		$families = $designUi->families();
 		$entries = \design\FinderLib::getEntries($families, $designUi->getFinderRows(), $designUi->fiches());
-		$screens = \design\FinderLib::getScreens($entries);
 
-		echo new \design\FinderUi()->getText($families, $entries, $screens);
+		echo new \design\FinderUi()->getText($families, $entries);
 
 	})
-	// La copie publiée de l'index, `DESIGN-SYSTEM-IA.txt` à la racine du dépôt, à côté de `CONTEXTE-IA.md`, pour l'agent
-	// d'un contributeur. Elle retarde sur les fiches jusqu'à ce qu'on la régénère, ce que `FinderSentinel::testCopy()` exige.
+	// Le fichier du produit qui pose le plus le composant de chaque section qu'un écran pose, à lire quand on cherche
+	// l'écran analogue : l'index lu en entier ne le porte pas, pour tenir sous FinderLib::LIMIT.
 	//
-	//   php framework/lime.php -e dev design/finder:copy
-	->cli('copy', function($data) {
+	//   php framework/lime.php -e dev design/finder:screens
+	->cli('screens', function($data) {
 
 		$designUi = new \design\DesignUi();
 
 		$families = $designUi->families();
 		$entries = \design\FinderLib::getEntries($families, $designUi->getFinderRows(), $designUi->fiches());
 
-		$path = LIME_DIRECTORY.'/'.\design\FinderLib::COPY;
-		file_put_contents($path, new \design\FinderUi()->getText($families, $entries, [], TRUE));
-
-		echo $path."\n";
+		echo new \design\FinderUi()->getScreens(\design\FinderLib::getScreens($entries));
 
 	});
 ?>

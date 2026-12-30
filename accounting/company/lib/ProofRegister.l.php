@@ -96,7 +96,8 @@ class ProofRegisterLib extends ProofRegisterCrud {
 	// - do374 : la nature `payslip` de `proof.nature`.
 	// - do375 : la colonne `cash.vatAutoLiquidation`, que le registre ne lit pas.
 	// - do378 : la nature `bank-statement` de `proof.nature`, avec `proof.bankImport` et `proof.bankImportRefusal`, que le registre ne lit pas.
-	const MIGRATION = 378;
+	// - do385 : la valeur `ignored` de `proof.bankImportRefusal`, que le registre ne lit pas.
+	const MIGRATION = 385;
 
 	const ATTACHED = [
 		ProofRegister::CASHFLOW,
@@ -139,7 +140,11 @@ class ProofRegisterLib extends ProofRegisterCrud {
 	 */
 	public static function compute(): int {
 
-		$cStructure = CompanyLib::getAccountingStructures();
+		// Le SIRET et le numéro de TVA de chaque structure, que `getValues()` compare à ceux du tiers lu, se lisent pour
+		// tout le parc et non structure par structure
+		$cStructure = CompanyLib::getAccountingStructures(properties: ['id', 'version', 'producerType', 'siret']);
+		\structure\ConfigurationLib::memorizeByStructures($cStructure);
+
 		$bases = \structure\StructureLib::getDatabasesWithTable('proof');
 
 		$failedIds = [];
@@ -244,7 +249,7 @@ class ProofRegisterLib extends ProofRegisterCrud {
 				]);
 			}
 
-			$values = $valuesRead + self::getValues($eProof, $eProofRegister, $attached[$eProof['id']] ?? NULL, $suggestions[$eProof['id']] ?? [], $now);
+			$values = $valuesRead + self::getValues($eStructure, $eProof, $eProofRegister, $attached[$eProof['id']] ?? NULL, $suggestions[$eProof['id']] ?? [], $now);
 			$values['excluded'] = $excluded;
 
 			self::write($eProofRegister, $values, $now, $eProof['edited']);
@@ -364,7 +369,7 @@ class ProofRegisterLib extends ProofRegisterCrud {
 
 	}
 
-	private static function getValues(\proof\Proof $eProof, ProofRegister $eProofRegister, ?array $attached, array $suggestions, string $now): array {
+	private static function getValues(\structure\Structure $eStructure, \proof\Proof $eProof, ProofRegister $eProofRegister, ?array $attached, array $suggestions, string $now): array {
 
 		$outcome = self::getOutcome($eProof, $attached, $suggestions);
 
@@ -387,8 +392,15 @@ class ProofRegisterLib extends ProofRegisterCrud {
 			'currency' => $eProof['currency'],
 			'number' => $eProof['number'],
 			'siren' => $isCashMovement ? NULL : $eProof['siren'],
-			// Sans SIREN ni numéro de TVA, le tiers peut être un particulier : il ne passe pas au registre (R-142)
-			'thirdPartyName' => ($isCashMovement === FALSE and ($eProof['siren'] !== NULL or $eProof['vatNumber'] !== NULL)) ? $eProof['thirdPartyName'] : NULL,
+			// Sans SIREN ni numéro de TVA, ou avec ceux de la structure, qui ne disent rien de lui, le tiers peut être un
+			// particulier : il ne passe pas au registre (R-142)
+			'thirdPartyName' => (
+				$isCashMovement === FALSE and
+				(
+					($eProof['siren'] !== NULL and \proof\MatchLib::isSirenOfStructure($eProof['siren'], $eStructure) === FALSE) or
+					\proof\MatchLib::getVatNumberOfThirdParty($eProof, $eStructure) !== NULL
+				)
+			) ? $eProof['thirdPartyName'] : NULL,
 			'outcome' => $outcome,
 			// Une proposition acceptée vit autant que le rattachement qu'elle a fait : le détacher la refuse
 			'suggestionAccepted' => in_array(\proof\Suggestion::ACCEPTED, $suggestions),

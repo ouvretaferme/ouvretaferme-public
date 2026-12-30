@@ -241,6 +241,9 @@ MediaSetting::$types = [
 	// dans la colonne de texte de l'objet qui porte les blocs, d'où la largeur de l'image d'un quiz,
 	// qui se lit dans la même.
 	//
+	// Elle se lit avec le contenu qui la porte, réservé à ses lecteurs : le vhost media ne sert pas son
+	// dossier, et son adresse est celle de la route `/bloc/image/{hash}` (`BlockItemUi::getUrlByHash()`).
+	//
 	// Une capture d'étape peut être animée : un GIF ou un WEBP garde ses images (`imageAnimated`), chacune
 	// redimensionnée comme une image seule (`ServerLib::putImage()`). Le plafond se juge avant tout
 	// décodage (`MediaLib::acceptSequence()`) : 300 images au plus, et 15 millions de pixels du fichier

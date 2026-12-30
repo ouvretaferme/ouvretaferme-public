@@ -117,24 +117,26 @@ class PointUi {
 
 	}
 
-	public function getField(Shop $eShop, \Collection $cc, Point $ePointSelected = new Point()): string {
+	// `$withConditions` à FALSE tait le minimum de commande et les frais de livraison, qu'une souscription d'abonnement
+	// n'applique pas
+	public function getField(Shop $eShop, \Collection $cc, Point $ePointSelected = new Point(), bool $withConditions = TRUE): string {
 
 		$hasHome = $cc->offsetExists(Point::HOME);
 		$hasPlace = $cc->offsetExists(Point::PLACE);
 
 		if($hasHome and $hasPlace) {
-			return $this->getFieldBoth($eShop, $cc, $ePointSelected);
+			return $this->getFieldBoth($eShop, $cc, $ePointSelected, $withConditions);
 		} else if($hasHome) {
-			return $this->getFieldHome($eShop, $cc[Point::HOME], $ePointSelected);
+			return $this->getFieldHome($eShop, $cc[Point::HOME], $ePointSelected, $withConditions);
 		} else if($hasPlace) {
-			return $this->getFieldPlace($eShop, $cc[Point::PLACE], $ePointSelected);
+			return $this->getFieldPlace($eShop, $cc[Point::PLACE], $ePointSelected, $withConditions);
 		} else {
 			throw new \Exception('No point');
 		}
 
 	}
 
-	public function getFieldBoth(Shop $eShop, \Collection $cc, Point $ePointSelected) {
+	public function getFieldBoth(Shop $eShop, \Collection $cc, Point $ePointSelected, bool $withConditions = TRUE) {
 
 		$h = \main\DesignUi::getTitle('h2', s("Mode de livraison"));
 
@@ -143,7 +145,7 @@ class PointUi {
 			$h .= '<div>';
 				$h .= '<h3>'.s("Livraison en point de retrait").'</h3>';
 				$h .= '<div class="shop-block point-place-wrapper">';
-					$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cc[Point::PLACE], ePointSelected: $ePointSelected);
+					$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cc[Point::PLACE], ePointSelected: $ePointSelected, withConditions: $withConditions);
 				$h .= '</div>';
 			$h .= '</div>';
 			$h .= '<div>';
@@ -158,7 +160,7 @@ class PointUi {
 
 						$h .= '<p>'.s("Vous pouvez choisir la livraison à domicile si vous habitez :").'</p>';
 
-						$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointTour, ePointSelected: $ePointSelected);
+						$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointTour, ePointSelected: $ePointSelected, withConditions: $withConditions);
 
 						$h .= '<p>'.s("<b>Attention !</b> Si votre adresse ne correspond pas à l'une de ces zones, votre commande pourra être annulée.").'</p>';
 
@@ -171,7 +173,7 @@ class PointUi {
 					$h .= '<h3>'.s("Livraison par transporteur").'</h3>';
 					$h .= '<div class="shop-block point-home-wrapper">';
 
-						$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointShipping, ePointSelected: $ePointSelected);
+						$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointShipping, ePointSelected: $ePointSelected, withConditions: $withConditions);
 
 					$h .= '</div>';
 
@@ -188,7 +190,7 @@ class PointUi {
 
 	}
 
-	public function getFieldHome(Shop $eShop, \Collection $c, Point $ePointSelected) {
+	public function getFieldHome(Shop $eShop, \Collection $c, Point $ePointSelected, bool $withConditions = TRUE) {
 
 		$cPointTour = $c->find(fn($e) => $e['mode'] === Point::TOUR);
 		$cPointShipping = $c->find(fn($e) => $e['mode'] === Point::SHIPPING);
@@ -206,7 +208,7 @@ class PointUi {
 						$h .= '<p class="mb-1">'.s("Vous êtes éligible à la livraison à domicile si vous habitez dans l'une des zones suivantes :").'</p>';
 					}
 
-					$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointTour, ePointSelected: $ePointSelected);
+					$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointTour, ePointSelected: $ePointSelected, withConditions: $withConditions);
 					$h .= \main\DesignUi::getCallout('info', s("<b>Attention !</b><br/>Si votre adresse ne correspond pas à l'une de ces zones, votre commande sera annulée."));
 				$h .= '</div>';
 			}
@@ -217,7 +219,7 @@ class PointUi {
 				if($cPointTour->notEmpty()) {
 					$h .= '<h3>'.s("Livraison par transporteur").'</h3>';
 				}
-				$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointShipping, ePointSelected: $ePointSelected);
+				$h .= $this->getPoints('update', $eShop['structure'], $eShop, $cPointShipping, ePointSelected: $ePointSelected, withConditions: $withConditions);
 				$h .= '</div>';
 			}
 
@@ -228,7 +230,7 @@ class PointUi {
 
 	}
 
-	public function getFieldPlace(Shop $eShop, \Collection $c, Point $ePointSelected) {
+	public function getFieldPlace(Shop $eShop, \Collection $c, Point $ePointSelected, bool $withConditions = TRUE) {
 
 		if($c->count() === 1) {
 			$ePointSelected = $c->first();
@@ -241,7 +243,7 @@ class PointUi {
 		}
 
 		$h .= '<div class="shop-block point-place-wrapper">';
-			$h .= $this->getPoints('update', $eShop['structure'], $eShop, $c, ePointSelected: $ePointSelected);
+			$h .= $this->getPoints('update', $eShop['structure'], $eShop, $c, ePointSelected: $ePointSelected, withConditions: $withConditions);
 		$h .= '</div>';
 
 		$h .= '<br/>';
@@ -258,7 +260,7 @@ class PointUi {
 			$eShop['shared'] and
 			$eShop['ccPoint']->contains(fn($ePoint) => $ePoint['shipping'] > 0, depth: 2)
 		) {
-			$h .= \main\DesignUi::getCallout('info', s("Les frais de livraison ne se sont pas pris en compte sur les boutiques collectives."));
+			$h .= \main\DesignUi::getCallout('info', s("Les frais de livraison ne sont pas appliqués sur une boutique collective."));
 		}
 
 		$h .= \main\DesignUi::getTitle('h3', s("Modes de livraison"), $eShop['structure']->canManage() ? '<a href="/shop/point:manage?structure='.$eShop['structure']['id'].'" class="btn btn-outline-primary">'.s("Configurer de nouveaux modes de livraison").'</a>' : '');
@@ -373,7 +375,7 @@ class PointUi {
 
 	}
 
-	public function getPoints(string $mode, \structure\Structure $eStructure, Shop $eShop, \Collection $c, Point $ePointSelected = new Point(), \Collection $cPointSelected = new \Collection(), array $pointsUsed = []): string {
+	public function getPoints(string $mode, \structure\Structure $eStructure, Shop $eShop, \Collection $c, Point $ePointSelected = new Point(), \Collection $cPointSelected = new \Collection(), array $pointsUsed = [], bool $withConditions = TRUE): string {
 
 		if($ePointSelected->notEmpty()) {
 			$cPointSelected[] = $ePointSelected;
@@ -382,7 +384,7 @@ class PointUi {
 		$h = '<div class="point-list point-list-'.$mode.'">';
 
 			foreach($c as $e) {
-				$h .= $this->getPoint($mode, $eStructure, $eShop, $e, $cPointSelected, $pointsUsed);
+				$h .= $this->getPoint($mode, $eStructure, $eShop, $e, $cPointSelected, $pointsUsed, $withConditions);
 			}
 
 		$h .= '</div>';
@@ -391,9 +393,10 @@ class PointUi {
 
 	}
 
-	public function getPoint(string $mode, \structure\Structure $eStructure, Shop $eShop, Point $e, \Collection $cPointSelected = new \Collection(), array $pointsUsed = []): string {
+	public function getPoint(string $mode, \structure\Structure $eStructure, Shop $eShop, Point $e, \Collection $cPointSelected = new \Collection(), array $pointsUsed = [], bool $withConditions = TRUE): string {
 
 		$tag = ($mode === 'update') ? 'label' : 'div';
+		$canWrite = ($mode === 'write' and $e->canWrite());
 
 		$selected = $e->empty() ?
 			FALSE :
@@ -424,7 +427,7 @@ class PointUi {
 		$shipping = $e['shipping'] ?? ($eShop->empty() ? NULL : $eShop['shipping']);
 		$shippingUntil = $e['shippingUntil'] ?? ($eShop->empty() ? NULL : $eShop['shippingUntil']);
 
-		$h = '<'.$tag.' class="point-element" data-order-min="'.$orderMin.'" data-shipping="'.$shipping.'" data-shipping-until="'.$shippingUntil.'">';
+		$h = '<'.$tag.' class="point-element'.($canWrite ? ' util-table-row-open' : '').'" data-order-min="'.$orderMin.'" data-shipping="'.$shipping.'" data-shipping-until="'.$shippingUntil.'">';
 
 			$h .= '<div class="point-name">';
 				$h .= $icon;
@@ -451,11 +454,11 @@ class PointUi {
 					}
 				$h .= '</div>';
 
-				if($mode === 'write' and $e->canWrite()) {
+				if($canWrite) {
 
 					$h .= '<div>';
 						if(array_key_exists($e['id'], $pointsUsed)) {
-							$h .= '<div class="point-name-used">'.\Asset::icon('check', ['class' => 'hide-md-down']).' '.p("Activé récemment<br/>sur {value} boutique", "Activé récemment<br/>sur {value} boutiques", count($pointsUsed[$e['id']])).'</div>';
+							$h .= '<div class="point-name-used">'.\Asset::icon('check', ['class' => 'hide-md-down']).' '.p("<recent>Activé récemment<br/>sur</recent> {value} boutique", "<recent>Activé récemment<br/>sur</recent> {value} boutiques", count($pointsUsed[$e['id']]), ['recent' => '<span class="hide-sm-down">']).'</div>';
 						}
 
 						$items = '<a href="/shop/point:update?id='.$e['id'].'" class="dropdown-item">'.s("Modifier").'</a>';
@@ -470,18 +473,18 @@ class PointUi {
 						if($e['upcomingDistributions'] > 0) {
 							$items .= '<a class="dropdown-item disabled">';
 								$items .= '<div class="util-item-label">'.s("Supprimer").'</div>';
-								$items .= '<div class="util-item-more">'.p("{value} distribution à venir s'y retire", "{value} distributions à venir s'y retirent", $e['upcomingDistributions']).'</div>';
+								$items .= '<div class="util-item-more">'.p("{value} distribution à venir sur ce point", "{value} distributions à venir sur ce point", $e['upcomingDistributions']).'</div>';
 							$items .= '</a>';
 						} else {
 							// Le point par défaut se supprime comme un autre, et le premier créé des autres prend sa
 							// place (`ConfigurationLib::getPointDefault()`) : la confirmation le nomme.
 							$confirm = $e['ePointDefaultNext']->empty()
 								? s("Souhaitez-vous réellement supprimer définitivement ce mode de livraison pour les ventes à venir ?")
-								: s("Souhaitez-vous réellement supprimer ce point de retrait ? Les distributions que vous ajouterez recevront le point {value}.", encode($e['ePointDefaultNext']['name']));
+								: s("Supprimer ce point de retrait ? Les distributions que vous ajouterez auront pour point de retrait {value}.", encode($e['ePointDefaultNext']['name']));
 							$items .= '<a data-ajax="/shop/point:doDelete" post-id="'.$e['id'].'" data-confirm="'.$confirm.'" class="dropdown-item">'.s("Supprimer").'</a>';
 						}
 
-						$h .= \main\DesignUi::getGear($items, encode($e['name']));
+						$h .= \main\DesignUi::getGear($items, encode($e['name']), rowMenu: TRUE);
 
 					$h .= '</div>';
 
@@ -494,7 +497,7 @@ class PointUi {
 			$badges = '';
 			$badgeClass = 'badge badge-long badge-sm bg-background-light';
 
-			if($mode === 'update' or $mode === 'write') {
+			if($withConditions and ($mode === 'update' or $mode === 'write')) {
 
 				// Le minimum n'est atteint ou manqué qu'au regard d'un panier, que `basket.js` compare au
 				// choix du client : dans la liste des modes de livraison, il n'est qu'un réglage.
@@ -659,9 +662,12 @@ class PointUi {
 
 		$form = new \util\FormUi();
 
+		// Posé quand des distributions à venir d'une AMAP suivent ce point (`DistributionLib::fillFollowingPoint()`)
+		$following = $e->offsetExists('cDistributionFollowing');
+
 		$h = '';
 
-		$h .= $form->openAjax('/shop/point:doUpdate');
+		$h .= $form->openAjax('/shop/point:doUpdate', $following ? ['oninput' => 'AmapDistribution.changeMoved(this)'] : []);
 
 			$h .= $form->hidden('id', $e['id']);
 
@@ -675,6 +681,10 @@ class PointUi {
 
 			if($e->acceptSlot()) {
 				$h .= $form->dynamicGroup($e, 'slotStart');
+			}
+
+			if($following) {
+				$h .= new \amap\DistributionUi()->getFollowingPoint($form, $e);
 			}
 
 			if($e->acceptOptions()) {
@@ -739,10 +749,10 @@ class PointUi {
 			'orderMin' => s("Montant minimal de commande"),
 			'shipping' => s("Frais de livraison par commande"),
 			'shippingUntil' => s("Montant minimal de commande au delà duquel les frais de livraison sont offerts"),
-			'paymentOffline' => s("Activer le choix du paiement en direct"),
-			'paymentTransfer' => s("Activer le choix du paiement par virement bancaire"),
-			'paymentWallet' => s("Activer le choix du paiement avec la cagnotte"),
-			'paymentCard' => s("Activer le choix du paiement en ligne par carte bancaire"),
+			'paymentOffline' => s("Paiement en direct"),
+			'paymentTransfer' => s("Paiement par virement bancaire"),
+			'paymentWallet' => s("Paiement avec la cagnotte"),
+			'paymentCard' => s("Paiement en ligne par carte bancaire"),
 		]);
 
 		switch($property) {
@@ -787,12 +797,12 @@ class PointUi {
 				$d->after = function(\util\FormUi $form, Point $e) {
 
 					if($e->acceptSlot()) {
-						return \util\FormUi::info(s("Vous pouvez indiquer ici toute information utile spécifique à ce point de retrait, pour être communiquée à vos adhérents."));
+						return \util\FormUi::info(s("Information pour vos adhérents sur ce point de retrait."));
 					}
 
 					return \util\FormUi::info(match($e['type']) {
-						Point::HOME => s("Vous pouvez indiquer ici toute information utile communiquer sur l'expédition à vos clients."),
-						Point::PLACE => s("Vous pouvez indiquer ici toute information utile spécifique à ce point de retrait, pour être communiquée à vos clients."),
+						Point::HOME => s("Information pour vos clients sur l'expédition."),
+						Point::PLACE => s("Information pour vos clients sur ce point de retrait."),
 					});
 
 				};

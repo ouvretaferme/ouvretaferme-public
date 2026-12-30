@@ -9,8 +9,8 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
  * produits et le taux par défaut des ventes suivent la zone de TVA. Un code postal dans la même zone
  * ne change rien, et une adresse dont le régime n'est pas lu rend inconnus tous les taux, sauf le 0 %.
  *
- * Le message du changement attend le commit de la transaction la plus extérieure, que le test garde
- * ouverte : il se lit ici comme absent, et son contenu s'éprouve sur `ProductSetting::getVatZoneChange()`
+ * Le message du changement attend le commit de la transaction la plus extérieure, celle d'un appelant comprise,
+ * et une transaction annulée n'annonce rien. Son contenu s'éprouve sur `ProductSetting::getVatZoneChange()`
  * (`base/product/test/VatRealignment.t.php`).
  *
  * Toutes les écritures vivent dans une transaction annulée par tearDown().
@@ -21,8 +21,12 @@ class VatZoneChangeTest extends \dev\TransactionTest {
 
 	use \structure\StructureConnectionFixture;
 
-	/** F1 du décor, en métropole */
-	const STRUCTURE = \structure\FixtureLib::F1;
+	/**
+	 * F9 du décor, en métropole, et non F1 : une nouvelle zone verrouille tous les produits de la structure, ceux que
+	 * les autres tests de F1 viennent d'y créer compris. Un test qui y crée ensuite un client demande la configuration
+	 * des ventes, que `prepareDecor()` a déjà écrite, et les deux s'interbloquent.
+	 */
+	const STRUCTURE = \structure\FixtureLib::F9;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return Configuration::model();
@@ -73,8 +77,9 @@ class VatZoneChangeTest extends \dev\TransactionTest {
 	}
 
 	/**
-	 * La structure en métropole, à laquelle le test donne le 5,5 % par défaut et un produit à 5,5 % : le
-	 * décor ne porte aucun produit, et son taux par défaut n'est pas le sien à garder.
+	 * La structure en métropole, à laquelle le test donne le 5,5 % par défaut et deux produits à 5,5 % : le décor ne
+	 * porte aucun produit en vente et ne fixe pas le taux par défaut, et un seul produit ne montrerait pas qu'ils
+	 * suivent tous.
 	 */
 	private function prepareDecor(\structure\Structure $eStructure): bool {
 
@@ -84,14 +89,18 @@ class VatZoneChangeTest extends \dev\TransactionTest {
 
 		ConfigurationLib::updateProperty($eStructure, 'defaultVat', 2);
 
-		$eProduct = new \product\Product([
-			'structure' => $eStructure, 'status' => \product\Product::ACTIVE, 'profile' => \product\Product::OTHER,
-			'name' => 'Changement de zone de TVA', 'unit' => new \product\Unit(), 'plant' => new \plant\Plant(),
-			'duplicateOf' => new \product\Product(), 'distribution' => \product\Product::PRODUCTION, 'vat' => 2,
-			'organic' => \product\Product::NO, 'qualities' => new \Set(), 'private' => TRUE, 'privatePrice' => 2.0,
-			'pro' => FALSE, 'proPrice' => NULL,
-		]);
-		\product\ProductLib::create($eProduct);
+		foreach(['Premier produit', 'Second produit'] as $name) {
+
+			// Sans build() : il contrôlerait la saisie d'un formulaire, et le décor pose lui-même un état et un taux valides.
+			\product\ProductLib::create(new \product\Product([
+				'structure' => $eStructure, 'status' => \product\Product::ACTIVE, 'profile' => \product\Product::OTHER,
+				'name' => $name.' au changement de zone de TVA', 'unit' => new \product\Unit(), 'plant' => new \plant\Plant(),
+				'duplicateOf' => new \product\Product(), 'distribution' => \product\Product::PRODUCTION, 'vat' => 2,
+				'organic' => \product\Product::NO, 'qualities' => new \Set(), 'private' => TRUE, 'privatePrice' => 2.0,
+				'pro' => FALSE, 'proPrice' => NULL,
+			]));
+
+		}
 
 		return TRUE;
 
@@ -112,7 +121,6 @@ class VatZoneChangeTest extends \dev\TransactionTest {
 
 		$this->assertEquals([1 => $products], $this->countByVat($eStructure), 'à La Réunion, tous les produits au 2,1 %');
 		$this->assertEquals(1, $eStructure->conf(Configuration::class)['defaultVat'], 'à La Réunion, le 2,1 % par défaut');
-		$this->assertEquals([], \structure\StructureLib::pullVatZoneChange($eStructure), 'sous une transaction encore ouverte, rien n\'est annoncé');
 
 		// Un autre code postal de La Réunion : rien ne bouge
 		$eStructure = $this->moveTo('97410');
@@ -130,6 +138,39 @@ class VatZoneChangeTest extends \dev\TransactionTest {
 
 		$this->assertEquals([\product\ProductSetting::VAT_UNKNOWN => $products], $this->countByVat($eStructure), 'en métropole, tous les produits encore à reparamétrer');
 		$this->assertEquals(2, $eStructure->conf(Configuration::class)['defaultVat'], 'en métropole, le 5,5 % par défaut');
+
+	}
+
+	/** L'adresse s'écrit aussi dans la transaction d'un appelant, la réponse d'une ferme à une collecte par exemple. */
+	public function testMessageWaitsForTheOutermostCommit(): void {
+
+		if($this->prepareDecor($this->getStructure()) === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->moveInCallerTransaction('97400', commit: TRUE);
+		$this->assertEquals(\user\UserSetting::RE, \structure\StructureLib::pullVatZoneChange($eStructure)['vatCountryTo'] ?? NULL, 'une fois validée, La Réunion est annoncée');
+
+		$eStructure = $this->moveInCallerTransaction('97300', commit: FALSE);
+		$this->assertEquals([], \structure\StructureLib::pullVatZoneChange($eStructure), 'annulée, la Guyane ne l\'est pas');
+
+	}
+
+	private function moveInCallerTransaction(string $legalPostcode, bool $commit): \structure\Structure {
+
+		\structure\Structure::model()->beginTransaction();
+
+		$eStructure = $this->moveTo($legalPostcode);
+
+		$this->assertEquals([], \structure\StructureLib::pullVatZoneChange($eStructure), 'sous la transaction de l\'appelant, rien n\'est annoncé');
+
+		if($commit) {
+			\structure\Structure::model()->commit();
+		} else {
+			\structure\Structure::model()->rollBack();
+		}
+
+		return $eStructure;
 
 	}
 

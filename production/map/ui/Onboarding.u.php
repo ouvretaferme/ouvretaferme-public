@@ -27,7 +27,7 @@ class OnboardingUi {
 
 	public function getTitle(): string {
 
-		return \main\DesignUi::getPageHeader(s("Plan de la ferme"));
+		return \main\DesignUi::getPageHeader(s("Plan des parcelles"));
 
 	}
 
@@ -46,7 +46,7 @@ class OnboardingUi {
 		$h = '<div id="onboarding" class="onboarding" data-mode="'.OnboardingLib::PERMANENT.'" data-step="1" onrender="MapOnboarding.start(this)">';
 
 			$h .= '<div class="onboarding-header">';
-				$h .= '<p class="onboarding-header-text">'.s("Nous allons créer le plan de votre ferme en quelques questions.").'</p>';
+				$h .= '<p class="onboarding-header-text">'.s("Créez le plan de votre ferme en cinq étapes.").'</p>';
 				$h .= '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure).'" class="onboarding-header-skip">'.s("Je préfère commencer par une culture, sans plan").'</a>';
 			$h .= '</div>';
 
@@ -121,7 +121,7 @@ class OnboardingUi {
 			$h .= \Asset::icon('check-lg', ['class' => 'util-block-icon']);
 			$h .= '<div class="util-block-info-text">';
 				$h .= '<div class="util-block-info-title">'.s("Votre plan est prêt avec {value} !", implode(', ', $created)).'</div>';
-				$h .= '<div class="util-block-info-help">'.s("Tout se modifie et se complète en un clic ici : dupliquer, renommer, ajouter des planches, dessiner sur la carte. Et maintenant ?").'</div>';
+				$h .= '<div class="util-block-info-help">'.s("Vous pourrez modifier et compléter votre plan à tout moment. Et maintenant ?").'</div>';
 			$h .= '</div>';
 			$h .= '<div class="util-block-info-actions">';
 				$h .= '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure).'" class="btn btn-secondary">'.s("Placer une première culture").'</a>';
@@ -146,7 +146,7 @@ class OnboardingUi {
 
 		return \main\DesignUi::getEmptyRead(
 			$eStructure,
-			s("Le plan de la ferme n'a pas encore été créé. Seul un responsable de la structure peut le démarrer."),
+			s("Le plan des parcelles n'a pas encore été créé. Seul un responsable de la structure peut le démarrer."),
 			s("Cette ferme n'a pas encore créé son plan."),
 			$eStructure->isMember()
 				? '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure).'" class="btn btn-outline-primary">'.s("Voir le plan de culture").'</a>'
@@ -203,12 +203,12 @@ class OnboardingUi {
 		$tiles = [
 			OnboardingLib::PERMANENT => [
 				'title' => s("Planches permanentes"),
-				'text' => s("Des planches fixes d'une année sur l'autre, numérotées. Vos cultures se placent planche par planche."),
+				'text' => s("Des planches fixes d'une année sur l'autre, numérotées. Vous placez vos cultures planche par planche."),
 				'mini' => '<div class="onboarding-mini onboarding-mini-beds"><span></span><span></span><span></span><span></span><span></span><span></span></div>'
 			],
 			OnboardingLib::TEMPORARY => [
 				'title' => s("Planches temporaires ou en plein"),
-				'text' => s("Du plein champ retravaillé chaque saison, des rangs, des prairies. Vos cultures se placent librement sur une surface."),
+				'text' => s("Du plein champ retravaillé chaque saison, des rangs, des prairies. Vous placez vos cultures librement sur une surface."),
 				'mini' => '<div class="onboarding-mini onboarding-mini-surface"><span></span></div>'
 			]
 		];
@@ -238,8 +238,8 @@ class OnboardingUi {
 		$h = '<section class="onboarding-step" data-step="3" data-label="'.s("Votre parcelle").'" data-drawing-scope>';
 			$h .= '<h2>'.s("Créez votre première parcelle").'</h2>';
 			// Le lieu se choisit à l'étape 1 de ce même écran : c'est MapOnboarding.refreshZone() qui sait s'il y a une carte où dessiner
-			$h .= '<p class="onboarding-help" data-onboarding-help="later">'.s("La parcelle est le terrain que vous cultivez. Vous y rangerez ensuite vos jardins puis vos planches, et votre plan de ferme se construit à partir d'elle. Vous pourrez dessiner son contour sur la carte plus tard.").'</p>';
-			$h .= '<p class="onboarding-help hide" data-onboarding-help="now">'.s("La parcelle est le terrain que vous cultivez. Vous y rangerez ensuite vos jardins puis vos planches, et votre plan de ferme se construit à partir d'elle. Dessinez son contour sur la carte, sa surface se calcule d'après le dessin.").'</p>';
+			$h .= '<p class="onboarding-help" data-onboarding-help="later">'.s("La parcelle est le terrain que vous cultivez. Vous y rangerez ensuite vos jardins puis vos planches. Vous pourrez dessiner son contour sur la carte plus tard.").'</p>';
+			$h .= '<p class="onboarding-help hide" data-onboarding-help="now">'.s("La parcelle est le terrain que vous cultivez. Vous y rangerez ensuite vos jardins puis vos planches. Dessinez son contour sur la carte, sa surface est calculée d'après le dessin.").'</p>';
 			// Un seul bloc pour les champs, que l'écart de l'étape ne sépare pas (onboarding.css)
 			$h .= '<div>';
 				$h .= '<div class="onboarding-drawing-switch hide" data-onboarding-drawing>'.new MapUi()->getDrawingSwitch($form, s("Dessiner maintenant la parcelle"), 'MapOnboarding.changeDrawing(input)').'</div>';
@@ -286,7 +286,7 @@ class OnboardingUi {
 
 		$h = '<section class="onboarding-step" data-step="4" data-label="'.s("Vos jardins").'">';
 			$h .= '<h2>'.s("Comment est divisée la parcelle ?").'</h2>';
-			$h .= '<p class="onboarding-help">'.s("Votre parcelle peut se découper en différents lieux de culture appelés jardins, en plein champ ou sous abri. C'est là que vos planches se rangent.").'</p>';
+			$h .= '<p class="onboarding-help">'.s("Vous pouvez découper votre parcelle en lieux de culture appelés jardins, en plein champ ou sous abri. Vous rangerez ensuite vos planches dans ces jardins.").'</p>';
 			$h .= $this->getPlot($form, $eStructure, 1);
 			$h .= \main\DesignUi::getCallout('info', s("Vous ajouterez les autres jardins depuis votre plan de ferme."), 'mb-0');
 			$h .= $this->getStepFooter($form, next: s("Continuer vers les planches"), submit: TRUE, skip: TRUE);

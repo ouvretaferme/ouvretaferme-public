@@ -43,3 +43,11 @@ Botanique : famille des liliacées. La fiche OTF la range dans les amaryllidacé
 
 ## Jugement à l'aveugle (version t4)
 Lot 36, trois juges. Les trois la nomment tulipe, sûrs, sur le gobelet fermé dressé et les larges feuilles glauques à la base ; seconde hypothèse jacinthe ou renoncule. Défaut nommé par le juge exigeant : la coupe est anguleuse, un peu cubique, et dans le rang on lit des points roses sur des bâtons.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le gobelet est cubique, les tépales ne se distinguent pas, et la tige est un fil alors que la fiche la dit épaisse.
+- Trait retenu : une coupe dressée de trois tépales roses bombés, trois tépales sombres entre eux, une tige épaisse à trois pans, quatre rubans glauques pliés sur leur nervure.
+- Ton : le clair et le sombre d'une même couleur viennent des normales écrites dans le module.
+- Triangles 58 avant, 66 après, maximum 87.
+- À savoir : la coupe est entrouverte au sommet, quand la fiche dit le gobelet fermé ; quatre feuilles pour deux fleurs.
+- Source : cette fiche, aucune photo mesurée.

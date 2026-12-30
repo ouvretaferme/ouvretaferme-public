@@ -18,6 +18,10 @@
 	margin-bottom: 0.75rem;
 }
 
+.basket-flow-title:only-child {
+	margin-bottom: 0;
+}
+
 
 /* La saisie de la carte d'une commande collective, et ses paiements sur la confirmation */
 .shop-shared-card {

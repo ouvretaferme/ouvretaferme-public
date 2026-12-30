@@ -1,6 +1,8 @@
 <?php
 namespace amap;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * Accepter et refuser plusieurs demandes d'adhésion depuis la barre de sélection de la liste du bureau
  * (lot L3 de la simplification des demandes).
@@ -26,6 +28,8 @@ namespace amap;
  */
 class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 
+	use \mail\RefusedMailFixture;
+
 	private array $devSendOnly = [];
 
 	public function init(): void {
@@ -47,14 +51,10 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 		\mail\MailSetting::$devSendOnly = array_map(fn(string $name) => $this->email($name), ['agathe', 'basile', 'unpriced', 'answered', 'unconfirmed']);
 		\util\CurlLib::setLocked(TRUE);
 
-		// Le refus que l'envoi signale alors est tu, et lui seul.
-		set_error_handler(fn(int $code, string $message): bool => str_contains($message, 'HTTP requests are locked'));
-
 	}
 
 	public function tearDown(): void {
 
-		restore_error_handler();
 		\util\CurlLib::setLocked(FALSE);
 		\mail\MailSetting::$devSendOnly = $this->devSendOnly;
 
@@ -85,6 +85,8 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 			return;
 		}
 
+		$this->expectRefusedMail();
+
 		$eStructure = $this->getStructure($this->amap);
 
 		// Reçue avant que l'AMAP ait un tarif : le bureau le choisit en acceptant, sur sa ligne.
@@ -111,7 +113,7 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 
 		$this->assertEquals(
 			[\ReloadAction::class, 'MembershipRequest::acceptedCollection', NULL],
-			$this->actionOutcome('amap/membershipRequest:doAcceptCollection', ['ids' => [$eMembershipRequestAgathe['id'], $eMembershipRequestBasile['id']]]),
+			$this->actionOutcome('amap/membershipRequest:doAcceptCollection', ['ids' => [$eMembershipRequestAgathe['id'], $eMembershipRequestBasile['id']], 'amounts' => [$eMembershipRequestAgathe['id'] => '25', $eMembershipRequestBasile['id'] => '25']]),
 			'le bureau n\'accepte pas les deux demandes'
 		);
 
@@ -140,6 +142,8 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 			return;
 		}
 
+		$this->expectRefusedMail();
+
 		$eStructure = $this->getStructure($this->amap);
 
 		$this->configure($eStructure, fields: []);
@@ -150,7 +154,7 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 		$eMembershipRequestAnswered = $this->request($eStructure, 'answered');
 
 		// Un autre membre du bureau l'a acceptée depuis l'affichage de la liste.
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequestAnswered['id']]), 'témoin : l\'acceptation d\'une seule demande est refusée');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequestAnswered['id'], 'amount' => (string)$eMembershipRequestAnswered['amount']]), 'témoin : l\'acceptation d\'une seule demande est refusée');
 
 		$ids = [$eMembershipRequestAgathe['id'], $eMembershipRequestUnpriced['id'], $eMembershipRequestAnswered['id']];
 
@@ -193,6 +197,8 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 			return;
 		}
 
+		$this->expectRefusedMail();
+
 		$eStructure = $this->getStructure($this->amap);
 		$this->configure($eStructure, fields: [], amount: 25.0);
 
@@ -218,7 +224,7 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 		$fails = NULL;
 
 		try {
-			MembershipRequestLib::acceptCollection($c);
+			MembershipRequestLib::acceptCollection($c, array_fill_keys($ids, 25.0), []);
 		} catch(\FailAction $e) {
 			$fails = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($e)->format();
 		}
@@ -239,7 +245,7 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 		// La même réponse par la barre : la route rend l'alerte du Lib, et non une erreur de développement.
 		$this->assertEquals(
 			[\FailAction::class, 'MembershipRequest::status.answered', NULL],
-			$this->actionOutcome('amap/membershipRequest:doAcceptCollection', ['ids' => $ids]),
+			$this->actionOutcome('amap/membershipRequest:doAcceptCollection', ['ids' => $ids, 'amounts' => array_fill_keys($ids, '25')]),
 			'la barre rend une erreur de développement sur une demande tranchée ailleurs'
 		);
 
@@ -252,6 +258,8 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
+
+		$this->expectRefusedMail();
 
 		$eStructure = $this->getStructure($this->amap);
 		$this->configure($eStructure, fields: [], amount: 25.0);
@@ -272,7 +280,7 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 			$eMembershipRequest['refusedReason'] = 'Plus de place zzLot';
 		}
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequestAnswered['id']]), 'témoin : l\'acceptation d\'une seule demande est refusée');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequestAnswered['id'], 'amount' => (string)$eMembershipRequestAnswered['amount']]), 'témoin : l\'acceptation d\'une seule demande est refusée');
 
 		$emailLast = $this->emailLast();
 		$states = \ModuleModel::getTransactionStates();
@@ -314,6 +322,8 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 			return;
 		}
 
+		$this->expectRefusedMail();
+
 		$eStructure = $this->getStructure($this->amap);
 		$this->configure($eStructure, fields: [], amount: 25.0);
 
@@ -332,7 +342,7 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 
 		$this->assertEquals([\NotExpectedAction::class, 'Unconfirmed membership request'], $this->refusal('amap/membershipRequest:acceptCollection', ['ids' => $ids], 'GET'), 'le panneau d\'acceptation s\'ouvre sur une demande non confirmée');
 		$this->assertEquals([\NotExpectedAction::class, 'Unconfirmed membership request'], $this->refusal('amap/membershipRequest:refuseCollection', ['ids' => $ids], 'GET'), 'le panneau de refus s\'ouvre sur une demande non confirmée');
-		$this->assertEquals([\NotExpectedAction::class, 'acceptAccept'], $this->executePage('amap/membershipRequest:doAcceptCollection', ['ids' => $ids]), 'l\'écriture accepte une demande non confirmée');
+		$this->assertEquals([\NotExpectedAction::class, 'acceptAccept'], $this->executePage('amap/membershipRequest:doAcceptCollection', ['ids' => $ids, 'amounts' => [$eMembershipRequestAgathe['id'] => '25']]), 'l\'écriture accepte une demande non confirmée');
 		$this->assertEquals([\NotExpectedAction::class, 'acceptRefuse'], $this->executePage('amap/membershipRequest:doRefuseCollection', ['ids' => $ids]), 'l\'écriture refuse une demande non confirmée');
 
 		// La seconde AMAP, administrée par le même compte : sans la porte, la demande de l'une serait
@@ -368,6 +378,8 @@ class MembershipRequestCollectionTest extends MembershipRequestFixtureTest {
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
+
+		$this->expectRefusedMail();
 
 		$eStructure = $this->getStructure($this->amap);
 		$this->configure($eStructure, fields: []);

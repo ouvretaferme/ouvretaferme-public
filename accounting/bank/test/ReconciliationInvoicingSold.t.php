@@ -118,6 +118,7 @@ class ReconciliationInvoicingSoldTest extends ReconciliationFixtureTest {
 
 		if($data !== NULL) {
 			$this->checkCard($data->e['invoicing'], $eCashflowCredit, $label);
+			$this->assertFalse($data->e['invoicing']->isApprovedPartially(), $label.', la page ne charge pas les approbations que lit l\'avertissement de comptabilité');
 			$this->checkBody($route, $data, $eCashflowCredit, $label);
 		}
 

@@ -83,81 +83,161 @@ class DecorUploadUi {
 
 		$h = \main\DesignUi::getFilters(\main\DesignUi::getFilter(s("Partage accepté"), \util\TextUi::switch(['href' => $url], $shared), labelAttributes: ['href' => $url]), 'mb-2');
 
-		$h .= \main\DesignUi::getTitle('h3', s("À examiner").self::getCounter($nDecorUploadWaiting));
-
 		if($cDecorUploadWaiting->empty()) {
-			$h .= \main\DesignUi::getEmpty(s("Aucun modèle à examiner."), attributes: ['class' => 'mb-2']);
+			$waiting = \main\DesignUi::getEmpty(s("Aucun modèle à examiner."));
 		} else {
 
 			$form = new \util\FormUi();
 
-			$h .= $form->openAjax('/map/admin/decorUpload:doKeepAll', ['class' => 'mb-2']);
+			$waiting = $form->openAjax('/map/admin/decorUpload:doKeepAll');
 
-				$h .= '<div class="util-cards util-cards-fill">';
+				$waiting .= '<div class="util-cards util-cards-fill">';
 
 					foreach($cDecorUploadWaiting as $eDecorUpload) {
 
-						$h .= '<div class="util-card">';
-							$h .= $form->hidden('ids[]', $eDecorUpload['eMapDecorUpload']);
-							$h .= $this->getPreview($eDecorUpload, 'list');
-							$h .= '<div class="mt-1">'.$this->getAbout($eDecorUpload).'</div>';
-							$h .= '<div class="util-card-buttons util-card-foot">';
+						$waiting .= '<div class="util-card">';
+							$waiting .= $form->hidden('ids[]', $eDecorUpload['eMapDecorUpload']);
+							$waiting .= $this->getPreview($eDecorUpload, 'list');
+							$waiting .= '<div class="mt-1">'.$this->getAbout($eDecorUpload).'</div>';
+							$waiting .= '<div class="util-card-buttons util-card-foot">';
 								// Ni la liste ni la carte ne lisent le hash : le geste suit l'accord et la date, l'action rejuge le reste
 								if($eDecorUpload['sharedAt'] !== NULL and $eDecorUpload['chosenAt'] === NULL) {
-									$h .= $this->getChoose($eDecorUpload, 'btn btn-outline-primary btn-sm');
+									$waiting .= '<a '.$this->getChooseAttributes($eDecorUpload).' class="btn btn-outline-primary btn-sm">'.s("Sélectionner").'</a>';
 								}
-								$h .= '<a href="/map/admin/decorUpload:withdraw?id='.$eDecorUpload['eMapDecorUpload']['id'].'" class="btn btn-outline-primary btn-sm">'.s("Retirer").'</a>';
-							$h .= '</div>';
-						$h .= '</div>';
+								$waiting .= '<a href="/map/admin/decorUpload:withdraw?id='.$eDecorUpload['eMapDecorUpload']['id'].'" class="btn btn-outline-primary btn-sm">'.s("Retirer").'</a>';
+							$waiting .= '</div>';
+						$waiting .= '</div>';
 
 					}
 
-				$h .= '</div>';
+				$waiting .= '</div>';
 
-				$h .= '<div class="mt-2">'.$form->submit(s("Tout valider")).'</div>';
+				$waiting .= '<div class="mt-2">'.$form->submit(s("Tout valider")).'</div>';
 
-			$h .= $form->close();
+			$waiting .= $form->close();
 
 		}
 
-		$h .= \main\DesignUi::getTitle('h3', s("Examinés"), class: 'mt-2');
+		$h .= \main\AdminUi::getBlock($waiting, s("À examiner").self::getCounter($nDecorUploadWaiting));
 
 		if($cDecorUploadExamined->empty()) {
-			$h .= \main\DesignUi::getEmpty(s("Aucun modèle examiné."));
-			return $h;
+			return $h.\main\AdminUi::getBlock(\main\DesignUi::getEmpty(s("Aucun modèle examiné.")), s("Examinés"));
 		}
 
-		$h .= '<div class="util-table util-table-hover map-admin-uploads">';
+		$list = '<div class="util-table util-table-middle util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list map-admin-uploads">';
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Modèle").'</div>';
-				$h .= '<div>'.s("Nom").'</div>';
-				$h .= '<div class="hide-xs-down">'.s("État").'</div>';
-			$h .= '</div>';
+			$list .= '<div class="util-table-head">';
+				$list .= '<div class="util-table-stack-table-only">'.s("Modèle").'</div>';
+				$list .= '<div class="util-table-stack-headed-subject">'.s("Nom").'</div>';
+				$list .= '<div>'.s("État").'</div>';
+				$list .= '<div></div>';
+			$list .= '</div>';
 
 			foreach($cDecorUploadExamined as $eDecorUpload) {
-
-				$state = '<div>'.$this->getState($eDecorUpload).'</div>'.$this->getExaminedActions($eDecorUpload);
-
-				$h .= '<div class="util-table-row">';
-					$h .= '<div>'.$this->getPreview($eDecorUpload, 'list').'</div>';
-					// Pas util-action pour l'état et ses gestes : son retour à la ligne passerait l'engrenage sous l'état
-					// dès que l'état est plus large que la cellule, quand ici c'est l'état qui se replie à côté de lui
-					$h .= '<div>';
-						$h .= $this->getAbout($eDecorUpload);
-						if($eDecorUpload['sharedAt'] !== NULL) {
-							$h .= '<div class="mt-1"><span class="badge badge-info">'.s("Partage accepté").'</span></div>';
-						}
-						$h .= '<div class="hide-sm-up mt-1 flex-justify-space-between">'.$state.'</div>';
-					$h .= '</div>';
-					$h .= '<div class="hide-xs-down flex-justify-space-between">'.$state.'</div>';
-				$h .= '</div>';
-
+				$list .= $this->getExaminedRow($eDecorUpload);
 			}
+
+		$list .= '</div>';
+
+		return $h.\main\AdminUi::getBlock($list, s("Examinés"));
+
+	}
+
+	/**
+	 * Au téléphone, le rang ouvre son menu, dont la première entrée mène à la page qui modifie le compte de l'auteur. La
+	 * carte d'un modèle gardé ne dit que son état et sa date : le panneau de retrait donne la date d'import, l'entrée
+	 * « Sélectionner » le partage accepté. Un modèle retiré n'a ni l'un ni l'autre, et pas de roue au bureau : sa carte
+	 * garde la ligne d'import, puis dit qui l'a examiné et le motif.
+	 */
+	private function getExaminedRow(DecorUpload $eDecorUpload): string {
+
+		$name = self::getName($eDecorUpload);
+		$isChosen = ($eDecorUpload['status'] === DecorUpload::KEPT and $eDecorUpload['chosenAt'] !== NULL);
+		$hasGear = ($eDecorUpload['status'] === DecorUpload::KEPT);
+
+		$moderator = $eDecorUpload[$isChosen ? 'chosenBy' : 'moderatedBy']->getName();
+		$moderatedAt = \util\DateUi::numeric($eDecorUpload[$isChosen ? 'chosenAt' : 'moderatedAt'], \util\DateUi::DATE);
+		$reason = ($eDecorUpload['status'] === DecorUpload::WITHDRAWN) ? self::p('reason')->values[$eDecorUpload['reason']] : '';
+
+		$h = '<div class="util-table-row util-table-row-open util-table-stack-lead">';
+
+			$h .= '<div class="util-table-stack-lead-cell">'.$this->getPreview($eDecorUpload, 'list').'</div>';
+
+			$h .= '<div class="util-list-subject">';
+				$h .= '<div>'.$name.'</div>';
+				$h .= '<div class="util-annotation">'.encode($eDecorUpload['structure']['name']).' · <a href="'.self::urlAuthor($eDecorUpload).'" class="util-table-row-name">'.$eDecorUpload['createdBy']->getName().'</a></div>';
+				$h .= '<div class="util-annotation'.($hasGear ? ' util-table-stack-table-only' : '').'">'.self::getImported($eDecorUpload).($eDecorUpload['sharedAt'] === NULL ? '' : ' · '.s("Partage accepté")).'</div>';
+				if($reason !== '') {
+					$h .= '<div class="util-annotation util-table-stack-card-only">'.s("Examiné par {value}", $moderator).' · '.$reason.'</div>';
+				}
+			$h .= '</div>';
+
+			$h .= '<div class="util-table-stack-action">';
+				$h .= $this->getState($eDecorUpload);
+				$h .= '<div class="util-annotation util-table-stack-card-only">'.$moderatedAt.'</div>';
+				$h .= '<div class="util-table-stack-table-only">';
+					$h .= '<div class="util-annotation">'.s("Par {user} le {date}", ['user' => $moderator, 'date' => $moderatedAt]).'</div>';
+					$h .= $reason;
+				$h .= '</div>';
+			$h .= '</div>';
+
+			$gestures = $this->getExaminedGestures($eDecorUpload);
+
+			$h .= \main\DesignUi::getListSwipe($this->getSwipe($gestures), 'div');
+
+			$h .= '<div class="util-table-stack-action">';
+
+				$items = '<a href="'.self::urlAuthor($eDecorUpload).'" class="dropdown-item hide-md-up">'.s("Modifier l'utilisateur").'</a>'; // le CSS ne fait pas du nom de l'auteur une entrée de la roue
+
+				foreach($gestures as ['label' => $label, 'attributes' => $attributes]) {
+					$items .= '<a '.$attributes.' class="dropdown-item">'.$label.'</a>';
+				}
+
+				$gear = \main\DesignUi::getGear($items, $name, rowMenu: TRUE);
+
+				$h .= $hasGear ? $gear : '<div class="util-table-stack-card-only">'.$gear.'</div>';
+
+			$h .= '</div>';
 
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	private function getSwipe(array $gestures): string {
+
+		$h = '';
+
+		foreach($gestures as ['swipe' => $label, 'icon' => $icon, 'tone' => $tone, 'attributes' => $attributes]) {
+			$h .= \main\DesignUi::getListSwipeAction($icon, $label, $tone, $attributes);
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Les gestes sur un modèle examiné, pour sa roue et pour le plateau du glissé, où `swipe` les nomme. Un modèle retiré
+	 * n'en a aucun.
+	 *
+	 * @return array<array{label: string, swipe: string, icon: string, tone: string, attributes: string}>
+	 */
+	private function getExaminedGestures(DecorUpload $eDecorUpload): array {
+
+		if($eDecorUpload['status'] !== DecorUpload::KEPT) {
+			return [];
+		}
+
+		$gestures = [];
+
+		if($eDecorUpload['sharedAt'] !== NULL and $eDecorUpload['chosenAt'] === NULL) {
+			$gestures[] = ['label' => s("Sélectionner"), 'swipe' => s("Sélectionner"), 'icon' => 'check-lg', 'tone' => 'success', 'attributes' => $this->getChooseAttributes($eDecorUpload)];
+		}
+
+		$gestures[] = ['label' => s("Retirer le modèle"), 'swipe' => s("Retirer"), 'icon' => 'trash', 'tone' => 'danger', 'attributes' => 'href="/map/admin/decorUpload:withdraw?id='.$eDecorUpload['eMapDecorUpload']['id'].'"'];
+
+		return $gestures;
 
 	}
 
@@ -178,18 +258,28 @@ class DecorUploadUi {
 	}
 
 	/**
-	 * Le nom, la structure, puis l'auteur, qui mène à la fiche du compte et non à la recherche des utilisateurs, et la date
-	 * d'import, au même format dans les deux listes.
+	 * Le modèle à examiner : le nom, la structure, puis l'auteur et la date d'import.
 	 */
 	private function getAbout(DecorUpload $eDecorUpload): string {
 
 		$h = '<b>'.self::getName($eDecorUpload).'</b>';
 		$h .= '<div class="util-annotation">'.encode($eDecorUpload['structure']['name']).'</div>';
-		$h .= '<div class="mt-1"><a href="/user/admin/:update?id='.$eDecorUpload['createdBy']['id'].'">'.$eDecorUpload['createdBy']->getName().'</a></div>';
-		$h .= '<div class="util-annotation">'.s("Importé le {value}", \util\DateUi::numeric($eDecorUpload['createdAt'], \util\DateUi::DATE_HOUR_MINUTE)).'</div>';
+		$h .= '<div class="mt-1"><a href="'.self::urlAuthor($eDecorUpload).'">'.$eDecorUpload['createdBy']->getName().'</a></div>';
+		$h .= '<div class="util-annotation">'.self::getImported($eDecorUpload).'</div>';
 
 		return $h;
 
+	}
+
+	/**
+	 * La page de modification du compte et non la recherche des utilisateurs (`/user/admin/?id=`), qui ne trouve que les comptes publics.
+	 */
+	private static function urlAuthor(DecorUpload $eDecorUpload): string {
+		return '/user/admin/:update?id='.$eDecorUpload['createdBy']['id'];
+	}
+
+	private static function getImported(DecorUpload $eDecorUpload): string {
+		return s("Importé le {value}", \util\DateUi::numeric($eDecorUpload['createdAt'], \util\DateUi::DATE_HOUR_MINUTE));
 	}
 
 	/**
@@ -215,7 +305,7 @@ class DecorUploadUi {
 	/**
 	 * « Sélectionner » envoie le remerciement : la confirmation le dit, ou dit qu'il ne partira pas faute d'adresse.
 	 */
-	private function getChoose(DecorUpload $eDecorUpload, string $class): string {
+	private function getChooseAttributes(DecorUpload $eDecorUpload): string {
 
 		$name = $eDecorUpload['createdBy']->getName();
 
@@ -223,60 +313,20 @@ class DecorUploadUi {
 			s("Sélectionner ce modèle et envoyer un remerciement à {value} ?", $name) :
 			s("Sélectionner ce modèle ? {value} n'a plus d'adresse e-mail et ne recevra pas de remerciement.", $name);
 
-		return '<a data-ajax="/map/admin/decorUpload:doChoose" post-id="'.$eDecorUpload['eMapDecorUpload']['id'].'" class="'.$class.'" data-confirm="'.$confirm.'">'.s("Sélectionner").'</a>';
-
-	}
-
-	private function getExaminedActions(DecorUpload $eDecorUpload): string {
-
-		if($eDecorUpload['status'] !== DecorUpload::KEPT) {
-			return '';
-		}
-
-		$h = '';
-
-		if($eDecorUpload['sharedAt'] !== NULL and $eDecorUpload['chosenAt'] === NULL) {
-			$h .= $this->getChoose($eDecorUpload, 'dropdown-item');
-		}
-
-		$h .= '<a href="/map/admin/decorUpload:withdraw?id='.$eDecorUpload['eMapDecorUpload']['id'].'" class="dropdown-item">'.s("Retirer le modèle").'</a>';
-
-		return '<div>'.\main\DesignUi::getGear($h).'</div>';
+		return 'data-ajax="/map/admin/decorUpload:doChoose" post-id="'.$eDecorUpload['eMapDecorUpload']['id'].'" data-confirm="'.$confirm.'"';
 
 	}
 
 	/**
-	 * Une seule marque : « Sélectionné » remplace « Gardé », qu'il vaut, puis qui et quand.
+	 * Une seule marque : « Sélectionné » remplace « Gardé », qu'il vaut.
 	 */
 	private function getState(DecorUpload $eDecorUpload): string {
 
-		if($eDecorUpload['chosenAt'] !== NULL and $eDecorUpload['status'] === DecorUpload::KEPT) {
-
-			$h = '<span class="badge badge-success">'.s("Sélectionné").'</span>';
-			$h .= '<div class="util-annotation">'.s("Par {user} le {date}", [
-				'user' => $eDecorUpload['chosenBy']->getName(),
-				'date' => \util\DateUi::numeric($eDecorUpload['chosenAt'], \util\DateUi::DATE)
-			]).'</div>';
-
-			return $h;
-
-		}
-
-		$h = match($eDecorUpload['status']) {
-			DecorUpload::KEPT => '<span class="badge badge-success">'.s("Gardé").'</span>',
-			DecorUpload::WITHDRAWN => '<span class="badge badge-danger">'.s("Retiré").'</span>'
-		};
-
-		$h .= '<div class="util-annotation">'.s("Par {user} le {date}", [
-			'user' => $eDecorUpload['moderatedBy']->getName(),
-			'date' => \util\DateUi::numeric($eDecorUpload['moderatedAt'], \util\DateUi::DATE)
-		]).'</div>';
-
 		if($eDecorUpload['status'] === DecorUpload::WITHDRAWN) {
-			$h .= '<div>'.self::p('reason')->values[$eDecorUpload['reason']].'</div>';
+			return '<span class="badge badge-danger badge-text-sm-down">'.s("Retiré").'</span>';
 		}
 
-		return $h;
+		return '<span class="badge badge-success badge-text-sm-down">'.($eDecorUpload['chosenAt'] === NULL ? s("Gardé") : s("Sélectionné")).'</span>';
 
 	}
 
@@ -380,7 +430,7 @@ class DecorUploadUi {
 		return \main\MailSoftwareUi::format(
 			s("Merci pour votre modèle 3D"),
 			heroTitle: s("Merci pour votre modèle 3D"),
-			heroText: s("L'équipe de Ouvretaferme a sélectionné le modèle 3D « {name} » que vous avez importé le {date}. Comme vous l'avez accepté, nous le proposerons aux autres utilisateurs pour décorer leur plan. Merci pour ce partage !", [
+			heroText: s("L'équipe de Ouvretaferme a sélectionné le modèle 3D « {name} » que vous avez importé le {date}. Comme vous l'avez accepté, il sera proposé aux autres utilisateurs pour décorer leur plan. Merci pour ce partage.", [
 				'name' => self::getName($eDecorUpload),
 				'date' => \util\DateUi::textual($eDecorUpload['createdAt'], \util\DateUi::DATE)
 			])

@@ -204,12 +204,15 @@ class NotificationLib {
 	 * entre le cron et le traitement, ou une échéance repoussée entre-temps, retire la raison de la
 	 * notification. Le contrôle de l'échéance vaut aussi pour une tâche posée hors du cron,
 	 * `QueueLib::push()` étant public.
+	 *
+	 * Le montant annoncé est le reste à régler que l'accueil et la liste des factures en comptent, et non le prix de la
+	 * facture.
 	 */
 	private static function describeInvoice(\structure\Structure $eStructure, ?int $reference): \notification\Notification {
 
 		$mInvoice = Invoice::model()
 			->select([
-				'id', 'number', 'priceIncludingVat', 'dueDate',
+				'id', 'number', 'dueDate', 'netPriceIncludingVat', 'paymentAmount',
 				'customer' => ['name']
 			])
 			->whereId($reference)
@@ -230,7 +233,7 @@ class NotificationLib {
 				'customer' => $eInvoice['customer']['name'],
 				'number' => $eInvoice['number'],
 				'dueDate' => $eInvoice['dueDate'],
-				'amount' => $eInvoice['priceIncludingVat']
+				'amount' => \payment\PaymentTransactionLib::getRemainingByElement($eInvoice)
 			]
 		]);
 
@@ -332,7 +335,10 @@ class NotificationLib {
 	public static function getUrl(\notification\Notification $eNotification): string {
 
 		return match($eNotification['type']) {
-			self::CUSTOMER => CustomerUi::url(new Customer(['id' => $eNotification['reference']])),
+			// Une AMAP n'a pas de fiche client, son adhérent a la sienne
+			self::CUSTOMER => $eNotification['eStructure']->isAmap() ?
+				\amap\CustomerUi::url(new Customer(['id' => $eNotification['reference']])) :
+				CustomerUi::url(new Customer(['id' => $eNotification['reference']])),
 			self::INVOICE_DUE => InvoiceUi::url(new Invoice(['id' => $eNotification['reference']])),
 			self::MARKET_DEVICE_SET_ASIDE => self::getMarketDevicesUrl($eNotification['reference']),
 			self::MARKET_DEVICE_CARD => self::getMarketDevicesUrl($eNotification['reference']).'#market-devices'

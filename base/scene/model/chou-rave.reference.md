@@ -23,7 +23,7 @@ Chou-rave vert pâle, plant en pleine saison au potager, de la formation de la b
 
 ## Couleurs (quatre au plus)
 - Clair : `#c9dc94`, la boule (vert pâle).
-- Moyen : `#9fbf72`, les pétioles.
+- Moyen : `#a9c977`, les pétioles.
 - Sombre : `#46776d`, le limbe (vert bleuté).
 
 ## Sources
@@ -38,3 +38,10 @@ Chou-rave vert pâle, plant en pleine saison au potager, de la formation de la b
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des hexagones plats au bout de bâtons.
+- Trait retenu : une boule plus grosse, posée au sol, des pétioles qui sortent de ses flancs, des limbes pliés sur la côte.
+- Couleurs : inchangées.
+- Triangles 132 avant, 155 après, maximum 198.
+- Source : cette fiche, aucune photo mesurée.

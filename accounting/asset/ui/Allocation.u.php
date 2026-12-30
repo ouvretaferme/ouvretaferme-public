@@ -41,7 +41,7 @@ class AllocationUi {
 
 					$h .= '<div class="util-block-info">';
 						$h .= '<p>';
-							$h .= s("Aucune immobilisation amortissable n'est disponible.");
+							$h .= s("Aucune immobilisation amortissable. Créez d'abord la fiche du bien financé.");
 						$h .= '</p>';
 					$h .= '</div>';
 
@@ -88,50 +88,60 @@ class AllocationUi {
 
 			$h .= '<h3>'.s("Immobilisations financées").'</h3>';
 
-			$h .= '<div class="util-overflow-sm">';
-				$h .= '<table class="tr-even tr-hover">';
+			$h .= '<table class="tr-hover util-table-stack util-list-cards util-table-stack-bands util-table-compare util-table-compare-open">';
 
-					$h .= '<thead><tr>';
-						$h .= '<th>'.s("Immobilisation").'</th>';
-						$h .= '<th class="text-end">'.s("Valeur du bien").'</th>';
-						$h .= '<th class="text-end">'.s("Montant affecté").'</th>';
-						$h .= '<th class="text-end">'.s("Taux").'</th>';
-						$h .= '<th></th>';
-					$h .= '</tr></thead>';
+				$h .= '<thead>'.\main\DesignUi::getCompareHead(s("Immobilisation"), s("Montant affecté"), s("Valeur du bien"), s("Taux")).'<tr>';
+					$h .= '<th>'.s("Immobilisation").'</th>';
+					$h .= '<th class="text-end">'.s("Valeur du bien").'</th>';
+					$h .= '<th class="text-end">'.s("Montant affecté").'</th>';
+					$h .= '<th class="text-end">'.s("Taux").'</th>';
+					$h .= '<th></th>';
+				$h .= '</tr></thead>';
 
-					$h .= '<tbody>';
+				$h .= '<tbody>';
 
-						foreach($cAllocation as $eAllocation) {
+					foreach($cAllocation as $eAllocation) {
 
-							$eAsset = $eAllocation['asset'];
+						$eAsset = $eAllocation['asset'];
 
-							$h .= '<tr>';
-								$h .= '<td>';
-									$h .= '<a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">'.encode($eAsset['description']).'</a>';
-									if($eAllocation->isSettled()) {
-										$h .= '<div class="util-annotation">'.AssetUi::p('status')->values[$eAsset['status']].'</div>';
-									}
-								$h .= '</td>';
-								$h .= '<td class="text-end">'.\util\TextUi::money($eAsset['disposedValue'] ?? $eAsset['value']).'</td>';
-								$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($eAllocation['amount']).'</td>';
-								$h .= '<td class="text-end">';
-									if($eAllocation->isSettled() === FALSE) {
-										$h .= \util\TextUi::pc(($eAllocation['rate'] ?? 0) * 100, 1);
-									}
-								$h .= '</td>';
-								$h .= '<td class="td-min-content">';
-									if($eAllocation['canDelete']) {
-										$h .= \main\DesignUi::getGear('<a data-ajax="'.\structure\StructureUi::urlConnected('/asset/allocation:doDelete', $eStructure).'" post-id="'.$eAllocation['id'].'" data-confirm="'.s("Supprimer le rattachement de cette immobilisation à la subvention ?").'" class="dropdown-item">'.s("Supprimer le rattachement").'</a>');
-									}
-								$h .= '</td>';
-							$h .= '</tr>';
+						$link = \structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure);
+						$value = \util\TextUi::money($eAsset['disposedValue'] ?? $eAsset['value']);
 
-						}
+						$h .= '<tr class="util-table-row-open">';
+							$h .= '<td>';
+								$h .= \main\DesignUi::getCompareSubject('<a href="'.$link.'" class="util-table-row-name">'.encode($eAsset['description']).'</a>', $value);
+								if($eAllocation->isSettled()) {
+									$h .= '<div class="util-annotation">'.AssetUi::p('status')->values[$eAsset['status']].'</div>';
+								}
+							$h .= '</td>';
+							$h .= '<td class="text-end util-table-stack-table-only">'.$value.'</td>';
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($eAllocation['amount']).'</td>';
+							$h .= '<td class="text-end util-table-compare-before">';
+								if($eAllocation->isSettled() === FALSE) {
+									$h .= \util\TextUi::pc(($eAllocation['rate'] ?? 0) * 100, 1);
+								}
+							$h .= '</td>';
 
-					$h .= '</tbody>';
+							// Au téléphone, le rang ouvre le menu : la fiche que le nom ouvre au bureau en est la première entrée
+							if($eAllocation['canDelete']) {
 
-				$h .= '</table>';
-			$h .= '</div>';
+								$items = '<a href="'.$link.'" class="dropdown-item hide-md-up">'.s("Voir l'immobilisation").'</a>';
+								$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/asset/allocation:doDelete', $eStructure).'" post-id="'.$eAllocation['id'].'" data-confirm="'.s("Supprimer le rattachement de cette immobilisation à la subvention ?").'" class="dropdown-item">'.s("Supprimer le rattachement").'</a>';
+
+								$h .= '<td class="td-min-content util-table-stack-action">'.\main\DesignUi::getGear($items, encode($eAsset['description']), rowMenu: TRUE).'</td>';
+
+							} else {
+								$h .= '<td class="util-table-stack-table-only"></td>';
+								$h .= \main\DesignUi::getCompareOpen($link);
+							}
+
+						$h .= '</tr>';
+
+					}
+
+				$h .= '</tbody>';
+
+			$h .= '</table>';
 
 		$h .= '</div>';
 
@@ -150,7 +160,7 @@ class AllocationUi {
 		switch($property) {
 
 			case 'asset' :
-				$d->after = \util\FormUi::info(s("Seules les immobilisations qui s'amortissent apparaissent"));
+				$d->after = \util\FormUi::info(s("Seules les immobilisations amortissables sont proposées."));
 				break;
 
 			case 'amount' :

@@ -46,6 +46,9 @@ class CollectAutomaticTest extends CommunityDecorTest {
 
 		$eCollect = $this->seedCollect(date('Y-m-d', \Clock::shift('+10 days')), requested: TRUE, name: 'zzTest réponses automatiques');
 
+		$this->createPrice($first, $eQuotation);
+		$this->createPrice($second, $eQuotation);
+
 		SubmissionLib::confirmQuotation($first, $eQuotation);
 		$this->confirmBy($this->eUserMember, $second);
 
@@ -113,6 +116,10 @@ class CollectAutomaticTest extends CommunityDecorTest {
 		// colonne qu'aucun formulaire n'écrit.
 		Collect::model()->update($eCollect, ['createdAt' => $this->getDate(-2).' 12:00:00']);
 
+		// Sans prix dans la collecte, une confirmation n'y est pas une réponse (`CollectLib::getAnswersReader()`)
+		$this->createPrice($first, $eQuotation);
+		$this->createPrice($second, $eQuotation);
+
 		$this->setClock($this->getDate(-1).' 03:00:00');
 		SubmissionLib::confirmQuotation($first, $eQuotation);
 		$this->confirmBy($this->eUserMember, $second);
@@ -122,7 +129,7 @@ class CollectAutomaticTest extends CommunityDecorTest {
 		SubmissionLib::confirmQuotation($second, $eQuotation);
 
 		$this->setClock($this->getDate(1).' 00:05:00');
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 		$this->assertEquals(
 			$this->sortedKeys([
@@ -134,7 +141,12 @@ class CollectAutomaticTest extends CommunityDecorTest {
 		);
 
 		$this->setClock($this->getDate(2).' 04:20:00');
-		ReferenceLib::computeDay(ReferenceLib::getCurrentDate());
+		$arrested = ReferenceLib::getCurrentDate();
+
+		// À l'heure réelle, où cette date est ancienne : récente, elle ferait lire à l'arrêté le prévisionnel dans
+		// la base de chaque structure, que la dev n'a pas toutes.
+		\Clock::reset();
+		ReferenceLib::computeDay($arrested);
 
 		// Le gel attend le détail du jour d'arrêt (`ReferenceDailyLib::existsByDate()`), que les fermes du
 		// décor, sans prix, ne donnent pas : une ligne nationale d'une ferme hors du réseau le pose, sans
@@ -153,7 +165,7 @@ class CollectAutomaticTest extends CommunityDecorTest {
 		]));
 
 		$this->setClock($this->getDate(3).' 00:05:00');
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 		$eCollectFrozen = Collect::model()
 			->select(['answered', 'answeredAutomatic'])

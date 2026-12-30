@@ -18,12 +18,12 @@
 - Fruits (posés par le socle) : mûre de **2 à 3 cm**, ovoïde, faite de drupéoles, en **grappes de 4 à 8 au bout des latéraux**. Sur une grappe, les mûres mûrissent l'une après l'autre : **noires** luisantes, **rouges** avant maturité, quelques vertes.
 
 ## Traits qui font reconnaître, dans l'ordre
-1. **Un éventail** : des cannes qui rayonnent en V depuis une souche unique et se couchent le long de fils horizontaux. La silhouette est un triangle ouvert vers le haut, barré de lignes horizontales.
+1. **Des ronces arquées** : de longues cannes pourpres qui montent d'une souche unique, se croisent, passent près du fil du haut et retombent en arc de l'autre côté.
 2. **Le palissage** : piquets clairs et fils horizontaux qui courent le long du rang, d'un plant à l'autre.
 3. **Des grappes mêlées de noir et de rouge** pendues à mi-hauteur, devant un feuillage vert sombre (socle).
 
 ## Confusions et ce qui sépare
-- **Framboisier** : cannes **dressées et parallèles**, serrées en une bande étroite entre deux fils, nombreuses (10 à 15 au mètre), feuillage plus clair au revers blanchâtre, fruit **rouge** seul, creux. La mûre a des cannes **couchées en éventail** depuis un seul pied, plus épaisses et pourpres, des fruits **noirs mêlés de rouges**. À la silhouette : un V ouvert contre une bande verticale.
+- **Framboisier** : cannes **dressées et parallèles**, serrées en une bande étroite entre deux fils, nombreuses (10 à 15 au mètre), feuillage plus clair au revers blanchâtre, fruit **rouge** seul, creux. La mûre a des cannes **arquées qui retombent** depuis un seul pied, plus épaisses et pourpres, des fruits **noirs mêlés de rouges**. À la silhouette : des arcs qui retombent contre une bande de cannes droites.
 - **Concombre** : mur étroit sur filet clair à mailles, grandes feuilles triangulaires pendues, fruits vert sombre allongés. La mûre n'a pas de filet mais des fils espacés, des feuilles petites et composées, des tiges ligneuses pourpres visibles.
 - **Haricot à rames** : rames en A, lianes qui s'enroulent vers le haut, gousses vertes. La mûre est en V depuis le pied, sur des fils horizontaux, sans rame.
 - **Tomate** : un pied tuteuré seul, sans fil, fruits rouges ronds gros. La mûre a des fruits petits, noirs en majorité.
@@ -51,3 +51,11 @@
 
 ## Jugement à l'aveugle (au banc, avec FRUITS)
 Lot 35, trois juges. Les trois la nomment mûre ou ronce palissée, un sûr, deux hésitants, sur les cannes pourpres arquées au fil et le mélange de baies noires et rouges ; seconde hypothèse framboisier. Défaut nommé : des baies lisses plutôt qu'en drupéoles, pas d'épines.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des cannes raides en éventail, un feuillage en deux paquets, des mûres qui flottent devant.
+- Trait retenu : six longues ronces pourpres qui se croisent, passent près du fil du haut et retombent en arc de l'autre côté, avec de grandes feuilles sombres à trois folioles. Quatre d'entre elles passent là où la scène pend une grappe.
+- Écart à la conduite décrite plus haut : l'éventail en V couché sur les fils devient des ronces arquées qui retombent.
+- Le piquet et les quatre fils gardent leur place.
+- Triangles 292 avant, 298 après, maximum 438.
+- Source : cette fiche, aucune photo mesurée.

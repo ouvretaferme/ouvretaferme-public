@@ -102,6 +102,11 @@ class ApiDocNoDatabaseTest extends \Test {
 	/**
 	 * L'appel joué comme le workflow le joue : aucun serveur déclaré, donc toute lecture lève.
 	 *
+	 * Le cache est coupé avec la base : le runner n'a pas plus de Redis que de MySQL, et une lecture faite par
+	 * `Cache::query()` trouve en dev la valeur qu'une page a posée, sans rien demander à la base
+	 * (`reference\ProductionLib::getAll()`, lue par le constructeur de l'API des aides, a cassé le workflow
+	 * le 2026-12-17 sans faire rougir ce test).
+	 *
 	 * Les serveurs sont remis en place ensuite, les tests suivants du même processus en ayant besoin.
 	 * Database ne les rend pas : ses deux registres se lisent par réflexion.
 	 */
@@ -114,14 +119,19 @@ class ApiDocNoDatabaseTest extends \Test {
 		}
 
 		$saved = array_map(fn(\ReflectionProperty $property) => $property->getValue(), $properties);
+		$cacheEnabled = \Cache::isEnabled();
 
 		\Database::resetServers();
+		\Cache::disable();
 
 		try {
 			return $call();
 		} finally {
 			foreach($properties as $name => $property) {
 				$property->setValue(NULL, $saved[$name]);
+			}
+			if($cacheEnabled) {
+				\Cache::enable();
 			}
 		}
 

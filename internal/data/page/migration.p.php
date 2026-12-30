@@ -15,6 +15,8 @@
  * php framework/lime.php -e prod data/migration file=<date>-<slug> stdin=1 [show=1|plan=1] < <fichier>
  * php framework/lime.php -e prod data/migration file=<date>-<slug> stdin=1 step=N back=1 < <fichier>
  * php framework/lime.php -e dev data/migration file=<cas> corpus=1 …
+ * php framework/lime.php -e prod data/migration late=1 [constat=1] [format=json]
+ * php framework/lime.php -e prod data/migration late=1 stdin=1 [constat=1] [format=json] < <noms des fichiers marqués>
  *
  * Sans `show`, `check`, `plan` ni `play`, la commande rend la lecture du fichier : ses étapes typées et ses
  * refus. Une option ne vaut que par `=1`. `show` imprime ce qu'on tape pour chaque étape. `check` lance
@@ -73,6 +75,11 @@
  * qu'aucun autre compte ne lit (`MigrationPlayLib::getRefusalExecutor()`). Son arrêt renvoie alors à
  * `show=1`, qui imprime ce que l'étape efface, le texte à lire et les commandes.
  *
+ * Avant une étape `php` ou `configure` d'après le code, `play=1` migre par `data/migrate` les bases des structures en
+ * retard, hors dev, et refuse l'étape (code `apres`) si cette migration échoue (`MigrationPlayLib::migrateBases()`).
+ * Tant que des bases restent en retard, ni `play=1`, ni `declare=1`, ni `late=1 constat=1` n'inscrit une telle étape, et
+ * `check=1` répond ILLISIBLE là où son contrôle la dit jouée (`MigrationPlayLib::check()`).
+ *
  * Une étape jouée, déjà jouée ou sans objet par `play=1` s'inscrit dans la table du serveur
  * (`\migration\HistoryLib`), avec l'empreinte git du fichier lu dans `migration/`, et `back=1` en retire la
  * ligne de l'étape qu'il défait. Le corpus ne s'y inscrit pas.
@@ -93,6 +100,16 @@
  * Le même bloc, quand il lit A JOUER, dément la déclaration avant de jouer par `declare=1 deny=1 way=terminal`
  * (`MigrationPlayLib::attemptDenial()`), qui ne relit rien, ne vaut que pour une étape dont seul le bloc relit le
  * contrôle, et ne peut que rendre l'étape due.
+ *
+ * `late=1`, sans `file`, rend les étapes des fichiers de `migration/` que ce serveur n'a jamais jouées, chacune avec
+ * le verdict de son contrôle, des fichiers les plus anciens aux plus récents, 20 au plus (`MigrationPlayLib::getLate()`).
+ * Rien n'est joué. `constat=1` inscrit déjà jouées celles que leur contrôle dit faites, qui ne sont jamais rendues.
+ * Un serveur sans registre, la démo, ne rend rien. Sur la production et le bac à sable, un fichier marqué « En
+ * production le » n'est pas en retard. La marque se pose après la mise en production, et l'arbre du serveur ne la
+ * porte pas encore : `stdin=1` en donne les fichiers, un nom par ligne, lus par l'exécutant de Mycelium à la pointe du
+ * dépôt. Le json a pour clés `server`, `steps`, une ligne `file`, `step`, `verdict`, `message` et `writes`, faux pour
+ * une étape qui ne fait que lire, et `left`, les noms des fichiers pas contrôlés. Une route d'avant `late=1` répond
+ * par le refus `fichier`, ou `commande` avec `constat=1`.
  *
  * L'environnement n'est jamais lu dans le fichier : c'est celui de la machine, que `-e` redit. Les
  * branches qui en dépendent passent par `MigrationPlayLib::getServer()`, dont le docblock dit ce que les
@@ -130,7 +147,7 @@ new Page()
 		$answer = function(array $payload, string $text, string $last, int $code = 0, int $format = \data\MigrationFormatLib::FORMAT) use ($json, $name): void {
 
 			if($json) {
-				echo json_encode(['format' => $format, 'file' => $name] + $payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n";
+				echo json_encode(['format' => $format, 'file' => $name] + $payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)."\n";
 			} else {
 				echo $text.$last."\n";
 			}
@@ -151,7 +168,7 @@ new Page()
 		);
 
 		// Une option ne vaut que par « =1 » : « play=0 » ne doit ni jouer ni passer pour une lecture.
-		foreach(['show', 'check', 'plan', 'play', 'back', 'declare', 'block', 'corpus', 'stdin', 'alone', 'constat', 'attended', 'relu', 'deny'] as $option) {
+		foreach(['show', 'check', 'plan', 'play', 'back', 'declare', 'block', 'corpus', 'stdin', 'alone', 'constat', 'attended', 'relu', 'deny', 'late'] as $option) {
 
 			if(get_exists($option) and GET($option) !== '1') {
 				$refuse('commande', $option.' ne s\'écrit que '.$option.'=1.');
@@ -159,10 +176,10 @@ new Page()
 
 		}
 
-		$mode = array_values(array_filter(['show', 'check', 'plan', 'play', 'back', 'declare', 'block'], get_exists(...)));
+		$mode = array_values(array_filter(['show', 'check', 'plan', 'play', 'back', 'declare', 'block', 'late'], get_exists(...)));
 
 		if(count($mode) > 1) {
-			$refuse('commande', 'show, check, plan, play, back, declare et block ne se demandent pas ensemble.');
+			$refuse('commande', 'show, check, plan, play, back, declare, block et late ne se demandent pas ensemble.');
 		}
 
 		if(get_exists('executor') and $mode !== ['block']) {
@@ -183,8 +200,12 @@ new Page()
 			$refuse('commande', 'way et account ne se demandent qu\'avec declare=1.');
 		}
 
-		if(get_exists('constat') and $mode !== ['declare']) {
-			$refuse('commande', 'constat=1 ne se demande qu\'avec declare=1.');
+		if(get_exists('constat') and $mode !== ['declare'] and $mode !== ['late']) {
+			$refuse('commande', 'constat=1 ne se demande qu\'avec declare=1 ou late=1.');
+		}
+
+		if($mode === ['late'] and (get_exists('file') or get_exists('step') or get_exists('corpus'))) {
+			$refuse('commande', 'late=1 lit tous les fichiers de migration/ et ne se demande ni avec file, ni avec step, ni avec corpus.');
 		}
 
 		// L'exécutant de Mycelium dit par attended=1 que quelqu'un attend : la route qu'il lance a /dev/null pour entrée
@@ -237,6 +258,25 @@ new Page()
 
 		if(get_exists('corpus') and $server !== 'dev') {
 			$refuse('fichier', 'Le corpus ne se lit qu\'en dev.', next: str_replace(' -e '.LIME_ENV.' ', ' -e dev ', $shown()));
+		}
+
+		if($mode === ['late']) {
+
+			$marked = get_exists('stdin') ? array_values(array_filter(array_map(trim(...), explode("\n", stream_get_contents(STDIN))), fn(string $line) => $line !== '')) : NULL;
+
+			$late = \data\MigrationPlayLib::getLate($server, \Clock::format('Y-m-d H:i'), $marked, get_exists('constat'));
+			$first = $late['steps'][0] ?? NULL;
+
+			$answer(
+				['server' => $server] + $late,
+				\data\MigrationPlayLib::getLateText($late),
+				($first === NULL)
+					? $end('REUSSI', 'aucune étape en retard'.(($late['left'] !== []) ? ' dans les '.\data\MigrationPlayLib::LATE_FILES_MAX.' fichiers contrôlés' : '').' sur ce serveur')
+					: $end('EN ATTENTE', count($late['steps']).' étape'.((count($late['steps']) > 1) ? 's' : '').' en retard sur ce serveur', 'php framework/lime.php -e '.LIME_ENV.' data/migration file='.$first['file'].' step='.$first['step'].' show=1'),
+				($first === NULL) ? 0 : \data\MigrationPlayLib::EXIT_REFUSED
+			);
+			return;
+
 		}
 
 		if(get_exists('stdin')) {
@@ -361,7 +401,7 @@ new Page()
 
 				// Le texte est le bloc seul, que l'exécutant écrit tel quel dans le fichier du terminal
 				if($json) {
-					echo json_encode(['format' => \data\MigrationFormatLib::FORMAT, 'file' => $name, 'step' => $step['number'], 'block' => $block], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n";
+					echo json_encode(['format' => \data\MigrationFormatLib::FORMAT, 'file' => $name, 'step' => $step['number'], 'block' => $block], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)."\n";
 				} else {
 					echo $block."\n";
 				}
@@ -374,7 +414,7 @@ new Page()
 
 				foreach($steps as $step) {
 
-					$control = \data\MigrationPlayLib::control($step, $name, $server, readOnly: TRUE);
+					$control = \data\MigrationPlayLib::check($step, $name, $server);
 					$controls[$step['number']] = ['number' => $step['number'], 'title' => $step['title']] + $control;
 					$text .= 'Étape '.$step['number']."\t".$control['verdict']."\n".($control['message'] !== NULL ? $control['message']."\n" : '');
 

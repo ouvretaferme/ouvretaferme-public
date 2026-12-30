@@ -40,3 +40,10 @@ Plant adulte en pleine saison (juillet à septembre), au potager, coureurs étal
 - Truffaut, « Fabiola » F1 : H 50 cm, L 250 cm, port rampant ; feuilles de 15 à 30 cm, bleu-vert, profondément découpées ([lien](https://www.truffaut.com/pasteque-fabiola-f1-c-0-5l-327697.html)).
 
 Recoupement : un limbe de 15 cm sur un coureur de 2,5 m fait 6 % de l'étalement réel ; ramené à la butte de 0,4, il ferait 2,4 cm, illisible. Le modèle grossit donc les feuilles (environ le quart de la butte) et en réduit le nombre, ce qui garde le rapport de forme de chaque feuille, pas son rapport à l'étalement.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des étoiles à cinq pointes, qui ne sont pas une feuille de pastèque.
+- Trait retenu : une feuille bleutée découpée jusqu'à la nervure, deux paires de lobes et un lobe au bout.
+- Couleurs : inchangées.
+- Triangles 272 avant, 197 après, maximum 408.
+- Source : cette fiche, aucune photo mesurée.

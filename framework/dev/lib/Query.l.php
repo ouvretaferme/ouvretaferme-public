@@ -7,7 +7,8 @@ class QueryLib extends QueryCrud {
 
 		$eQuery = new Query([
 			'method' => \Route::getRequestMethod(),
-			'request' => ErrorPhpLib::hideSecretInUrls(SERVER('HTTP_HOST').LIME_REQUEST),
+			// MySQL refuse la ligne entière pour un octet hors UTF-8, et `Database::journal()` tait ce refus
+			'request' => mb_scrub(ErrorPhpLib::hideSecretInUrls(SERVER('HTTP_HOST').LIME_REQUEST)),
 			'page' => \Page::getRequest(),
 			'name' => \Page::getName(),
 			'mode' => \Route::getRequestedWith(),

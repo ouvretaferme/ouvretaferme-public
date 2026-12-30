@@ -49,7 +49,7 @@ new Page(function($data) {
 			throw new NotExistsAction();
 		}
 
-		$data->cAccount = \account\AccountLib::askByClasses(\overview\BalanceSheetModelLib::getAccountClasses([$data->post]));
+		$data->cAccount = \account\AccountLib::askByClasses(\overview\BalanceSheetModelLib::getAccountClasses([$data->post]), $eFinancialYear);
 
 		throw new ViewAction($data);
 

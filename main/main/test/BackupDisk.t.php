@@ -247,5 +247,28 @@ class BackupDiskTest extends \Test {
 
 	}
 
+	/**
+	 * Le nom d'une archive à effacer passe au shell : seuls ceux que la sauvegarde donne sont retenus.
+	 */
+	public function testOnlyBackupNamesAreCleaned(): void {
+
+		$today = '2026-09-23';
+		$expired = ['2026-09-07.tar.gz', '2026-09-07-structure.tar.gz', '2026-09-07.tar.gz.tmp'];
+
+		$this->assertEquals($expired, BackupLib::getExpired(['2026-09-20.tar.gz', ...$expired], $today), 'les archives passées sont effacées, celle de trois jours reste');
+
+		$this->assertEquals([], BackupLib::getExpired([
+			'2026-09-07.tar.gz;id',
+			'2026-09-07$(id).tar.gz',
+			'2026-09-07`id`.tar.gz',
+			'2026-09-07 autre',
+			'2026-09-07/../autre',
+			"2026-09-07.tar.gz\n",
+			'lost+found',
+			'',
+		], $today), 'un nom que la sauvegarde ne donne pas reste en place');
+
+	}
+
 }
 ?>

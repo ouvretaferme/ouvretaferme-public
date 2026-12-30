@@ -102,6 +102,13 @@ class RoleLib extends RoleCrud {
 
 		Role::model()->beginTransaction();
 
+			// Le rôle se verrouille avant le compte de ses adhésions : `MemberLib::create()` et `update()` le
+			// verrouillent avant de le poser, donc une adhésion ne prend pas un rôle effacé au même instant.
+			if(Role::model()->lockForUpdate($e) === FALSE) {
+				Role::model()->commit();
+				return;
+			}
+
 			if(
 				Member::model()
 					->whereStructure($e['structure'])
@@ -289,7 +296,11 @@ class RoleLib extends RoleCrud {
 
 	}
 
-	public static function createForStructure(\structure\Structure $eStructure): void {
+	/**
+	 * Les rôles que la structure reçoit à sa création, dans l'ordre de leur création. Le décor des tests y lit aussi
+	 * les droits que ses rôles doivent porter (`FixtureLib::getRoles()`).
+	 */
+	public static function getCreateCollection(Structure $eStructure): \Collection {
 
 		$c = new \Collection();
 
@@ -408,7 +419,13 @@ class RoleLib extends RoleCrud {
 
 		}
 
-		foreach($c as $e) {
+		return $c;
+
+	}
+
+	public static function createForStructure(\structure\Structure $eStructure): void {
+
+		foreach(self::getCreateCollection($eStructure) as $e) {
 
 			$e['structure'] = $eStructure;
 

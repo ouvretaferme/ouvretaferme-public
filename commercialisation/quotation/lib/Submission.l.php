@@ -96,8 +96,16 @@ class SubmissionLib extends SubmissionCrud {
 	 * DUPLICATE KEY, parce que l'unicité porte sur une colonne nullable — MySQL tient
 	 * deux NULL pour distincts, et la confirmation globale, qui n'a pas de cotation,
 	 * échapperait donc à la contrainte.
+	 *
+	 * Pour la même raison, la contrainte ne départage pas deux confirmations
+	 * simultanées : c'est le verrou de la structure (`SuggestionLib::lock()`) qui les
+	 * sérialise, la seconde relisant alors la ligne que la première vient d'écrire.
 	 */
 	private static function push(Submission $eSubmission): void {
+
+		Submission::model()->beginTransaction();
+
+		SuggestionLib::lock($eSubmission['structure']);
 
 		$mSubmission = Submission::model()
 			->select(['id'])
@@ -110,41 +118,50 @@ class SubmissionLib extends SubmissionCrud {
 			$mSubmission->whereQuotation(NULL) :
 			$mSubmission->whereQuotation($eQuotation);
 
-		$eSubmissionExisting = $mSubmission->get();
+		// En for-update : appelée dans une transaction déjà ouverte, une lecture nue rendrait
+		// l'instantané pris avant le verrou.
+		$eSubmissionExisting = $mSubmission->getForUpdate();
 
 		if($eSubmissionExisting->exists()) {
-
 			Submission::model()->update($eSubmissionExisting, $eSubmission->extracts(['quotations', 'prices', 'confirmedBy']));
-
-			return;
-
-		}
-
-		// Deux envois concurrents du formulaire passent tous les deux la lecture du
-		// dessus. Le doublon dit que l'autre requête vient d'écrire la confirmation du
-		// jour : on relit et on écrase, ce que la branche du dessus aurait fait si
-		// elle l'avait vue. C'est le même geste, corrigé.
-		try {
+		} else {
 			Submission::model()->insert($eSubmission);
 		}
-		catch(\DuplicateException) {
 
-			$eSubmissionExisting = $mSubmission->get();
+		Submission::model()->commit();
 
-			if($eSubmissionExisting->exists()) {
-				Submission::model()->update(
-					$eSubmissionExisting,
-					$eSubmission->extracts(['quotations', 'prices', 'confirmedBy'])
-				);
-			}
+	}
 
+	/**
+	 * La ferme entre dans les relevés de prix (`Feature.hasQuotation`) : elle lit les prix des autres (`isContributor()`)
+	 * et reçoit le rappel mensuel (`AlertLib::getRecipients()`). Il lui faut le partage de ses données et
+	 * `MINIMUM_PRICES` prix en cours, tous circuits confondus. Une ferme qui n'envoie ses prix qu'à son réseau, sans ce
+	 * partage ou en moins grand nombre, ne compte que pour lui et ne lit pas ceux des autres.
+	 *
+	 * À appeler après chaque geste qui peut réunir ces conditions : l'envoi de ses prix, le suivi automatique d'une
+	 * cotation, et l'accord au partage. La marque ne retombe jamais.
+	 */
+	public static function enter(\structure\Structure $eStructure): void {
+
+		$today = \Clock::date();
+
+		$prices = Suggestion::model()
+			->join(\structure\Structure::model(), 'm1.structure = m2.id')
+			->where('m1.structure', $eStructure)
+			->where('m1.startsAt', '<=', $today)
+			->where('m1.endsAt', '>=', $today)
+			->where('m2.consentData', TRUE)
+			->count();
+
+		if($prices >= QuotationSetting::MINIMUM_PRICES) {
+			\structure\FeatureLib::updateFeature($eStructure, 'hasQuotation', TRUE);
 		}
 
 	}
 
 	public static function isContributor(\structure\Structure $eStructure): bool {
 
-		// Deux conditions, et la première n'est pas redondante : des prix peuvent
+		// Trois conditions, et la première n'est pas redondante : des prix peuvent
 		// exister sans avoir jamais été transmis — proposés d'après les produits, ou
 		// hérités d'un import — et `hasQuotation` marque le geste, pas la donnée. Sans
 		// lui, une ferme qui n'a rien validé accédait aux fourchettes des autres.
@@ -154,10 +171,16 @@ class SubmissionLib extends SubmissionCrud {
 
 		$from = \Clock::now()->modify('-'.QuotationSetting::VALIDITY_MONTHS.' month')->format('Y-m-d H:i:s');
 
+		// Une ferme sans consentement ne pèse sur aucun prix publié (`ReferenceLib::getContributorsSql()`), elle ne
+		// lit donc pas ceux des autres en retour, jusqu'à ce qu'elle consente de nouveau. NULL vaut refus. Le
+		// consentement se lit dans la même requête que les prix, pour que la réponse ne dépende pas de ce que
+		// l'appelant a chargé de la ferme.
 		return Suggestion::model()
-			->whereStructure($eStructure)
-			->whereUpdatedAt('>=', $from)
-			->count() > 0;
+			->join(\structure\Structure::model(), 'm1.structure = m2.id')
+			->where('m1.structure', $eStructure)
+			->where('m1.updatedAt', '>=', $from)
+			->where('m2.consentData', TRUE)
+			->exists();
 
 	}
 

@@ -113,35 +113,8 @@ class Asset {
 
 	}
 
-	public static function removeCss(string $packageName, string $file): void {
-		$path = self::getCssPath($packageName, $file);
-
-		if(isset(self::$css[$path]) === TRUE) {
-			unset(self::$css[$path]);
-		}
-	}
-
 	public static function getCssPath(string $packageName, string $file): string {
 		return self::getPath($packageName, $file, 'css', withVersion: FALSE);
-	}
-
-	private static $hasGoogleFont = FALSE;
-
-	/**
-	 * Import Google Font
-	 * You can either set an URL (ie : http://www.test.com/jquery.js) or a couple of arguments (packageName, name of CSS file) (ie: 'user', 'user.js')
-	 *
-	 */
-	public static function googleFont(string $url): void {
-
-		if(self::$hasGoogleFont === FALSE) {
-			self::cssUrl('https://fonts.googleapis.com', ['rel' => 'preconnect']);
-			self::cssUrl('https://fonts.gstatic.com', ['rel' => 'preconnect', 'crossorigin']);
-			self::$hasGoogleFont = TRUE;
-		}
-
-		self::cssUrl($url);
-
 	}
 
 	/**
@@ -284,6 +257,7 @@ class Asset {
 		$h .= '<script type="text/javascript">';
 			$h .= 'Ajax.Asset.loaded = '.json_encode($loaded).';';
 			$h .= 'Ajax.Asset.version =  "'.self::getVersion().'";';
+			$h .= 'Lime.Asset.sprite = '.json_encode(self::getSpritePath()).';';
 		$h .= '</script>';
 
 		return $h;
@@ -429,6 +403,26 @@ class Asset {
 	}
 
 	/**
+	 * Le sprite des icônes et l'empreinte de son contenu, que porte son adresse : le fichier garde son nom quand il reçoit
+	 * un glyphe, et un navigateur garde quinze jours ce qu'il a chargé. La version des assets n'y convient pas, elle change
+	 * avec le moindre script et ferait retélécharger le sprite à chaque mise en production.
+	 */
+	private const SPRITE = 'bootstrap-icons-1.13.1.svg';
+	private static ?string $spriteVersion = NULL;
+
+	/**
+	 * L'adresse du sprite des icônes, suivie de `#<nom>` pour un symbole. Elle ne se compose qu'ici : un service worker et
+	 * le navigateur gardent un fichier par adresse, donc deux écritures différentes font deux fichiers.
+	 */
+	public static function getSpritePath(): string {
+
+		self::$spriteVersion ??= hash_file('crc32b', \Package::getPath('util').'/static/lib/'.self::SPRITE);
+
+		return self::directory('util').'/lib/'.self::SPRITE.'?'.self::$spriteVersion;
+
+	}
+
+	/**
 	 * Display an icon
 	 *
 	 * @param string $name
@@ -450,7 +444,7 @@ class Asset {
 		}
 
 		$icon = '<svg class="'.$class.'" fill="currentColor" '.attrs($attributes).'>';
-		  $icon .= '<use xlink:href="'.self::directory('util').'/lib/bootstrap-icons-1.13.1.svg#'.$name.'"/>';
+		  $icon .= '<use xlink:href="'.self::getSpritePath().'#'.$name.'"/>';
 		$icon .= '</svg>';
 
 		return $icon;
@@ -494,6 +488,14 @@ class Asset {
 		} else {
 			return self::$version;
 		}
+	}
+
+	/**
+	 * Dit si la version vient du serveur (`setVersion()`). Sinon `getVersion()` rend celle de l'en-tête de la requête,
+	 * quand elle en porte un, et c'est le client qui la choisit.
+	 */
+	public static function isVersionFixed(): bool {
+		return (self::$version !== NULL);
 	}
 
 }

@@ -321,9 +321,9 @@ class ReconciliationDeclarationPurchaseTest extends ReconciliationFixtureTest {
 	}
 
 	/**
-	 * Un avoir tracé (article 271 du CGI, II, 3) remboursé, saisi à la main : la taxe se retire et se reclasse dans le sens
-	 * de l'avoir, D 44566 / C 44585. Égale à la part, le 44585 se solde ; à 10 %, la saisie porte 10,91 et le 44585 garde
-	 * les 9,09 qu'aucune ligne ne porte.
+	 * Un avoir tracé (CGI, art. 271, II, 3, maintenu en 2027 ; voir aussi CIBS, art. L224-7) remboursé, saisi à la main :
+	 * la taxe se retire et se reclasse dans le sens de l'avoir, D 44566 / C 44585. Égale à la part, le 44585 se solde ; à
+	 * 10 %, la saisie porte 10,91 et le 44585 garde les 9,09 qu'aucune ligne ne porte.
 	 */
 	public function testManualEntryCreditNote(): void {
 		$this->checkCreditNote(20.0, 0.0);
@@ -391,6 +391,34 @@ class ReconciliationDeclarationPurchaseTest extends ReconciliationFixtureTest {
 			'invoicing' => $eInvoicing,
 			'paymentMethod' => $this->getMethod(),
 		]));
+
+	}
+
+	/**
+	 * L'onglet Factures d'achat de la période du règlement signale la taxe restée dans la charge de la saisie, et propose
+	 * de la retirer du compte que la saisie a débité.
+	 */
+	private function checkCharged(string $hash, float $amount): void {
+
+		$from = date('Y-m-01', strtotime(\Clock::date()));
+		$to = date('Y-m-t', strtotime($from));
+
+		$check = \vat\DeclarationPurchaseLib::getForCheck($this->eStructure, $this->getFinancialYear(), new \vat\Declaration(), $from, $to);
+		$charged = array_values(array_filter($check['charged'], fn(array $signal) => $signal['hash'] === $hash));
+
+		if($this->assertEquals([$amount], array_column($charged, 'amount'), 'l\'onglet signale la taxe restée en charge') === FALSE) {
+			return;
+		}
+
+		$description = \account\Account::model()
+			->whereFinancialYear($this->getFinancialYear())
+			->whereClass(self::ACCOUNT_PURCHASE)
+			->getValue('description');
+
+		$html = new \vat\DeclarationPurchaseUi()->getCheck($this->eStructure, ['charged' => $charged] + $check, ['from' => $from, 'to' => $to], \vat\Declaration::CA3, FALSE);
+
+		$this->assertDiffer('', (string)$description, 'contrôle du décor : le compte de la saisie a un nom');
+		$this->assertTrue(str_contains($html, '<span class="badge badge-reference">'.self::ACCOUNT_PURCHASE.'</span> '.encode($description).'</td>'), 'l\'écriture proposée crédite le compte de la saisie, avec son nom');
 
 	}
 
@@ -525,6 +553,7 @@ class ReconciliationDeclarationPurchaseTest extends ReconciliationFixtureTest {
 		$this->reconcile($eInvoicing, $eCashflow);
 
 		$this->assertEquals(round($before - 10.91, 2), $this->readDeductible(), 'rapprochée, la période retire la seule ligne de la saisie');
+		$this->checkCharged($hash, 9.09);
 
 		$this->depositPaymentPeriod();
 
@@ -560,6 +589,7 @@ class ReconciliationDeclarationPurchaseTest extends ReconciliationFixtureTest {
 		$this->reconcile($eInvoicing, $eCashflow);
 
 		$this->assertEquals($before, $this->readDeductible(), 'rapprochée, la case 0702 ne bouge pas');
+		$this->checkCharged($hash, self::AMOUNT_VAT);
 
 		$this->depositPaymentPeriod();
 

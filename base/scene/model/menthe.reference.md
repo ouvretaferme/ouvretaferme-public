@@ -16,3 +16,11 @@ Touffe dressée en juin. Calé sur l'ancien module. Proportions tenues de mémoi
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#58a03f`, `#3f8236` les feuilles · `#86c25a` les pousses.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des feuilles pâles qui flottent au-dessus de tiges nues.
+- Trait retenu : cinq tiges brun rouge, droites et serrées, garnies de paires croisées, chaque tige finie en croix claire.
+- Couleurs : `#7c4a4a` en plus, la tige brun rouge.
+- Triangles 68 avant, 101 après, maximum 102.
+- Ce qui reste faible : une seule passe après la première capture ; reste la plus proche de la mélisse par la forme.
+- Source : cette fiche, aucune photo mesurée.

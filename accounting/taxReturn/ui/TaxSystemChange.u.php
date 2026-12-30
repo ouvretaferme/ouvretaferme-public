@@ -76,9 +76,9 @@ class TaxSystemChangeUi {
 		if($receivables['isUnknown']) {
 
 			if($receivables['receivables'] === []) {
-				$h .= '<div class="util-block-todo">'.s("Ce montant peut être incorrect.").'</div>';
+				$h .= '<div class="util-block-todo">'.s("Ce montant peut être incorrect. Vérifiez-le.").'</div>';
 			} else {
-				$h .= '<div class="util-block-todo">'.s("Ce montant peut être incorrect. Vérifiez chaque créance dans le tableau ci-dessous.").'</div>';
+				$h .= '<div class="util-block-todo">'.s("Ce montant peut être incorrect. Vérifiez chaque créance.").'</div>';
 			}
 
 		}
@@ -179,9 +179,9 @@ class TaxSystemChangeUi {
 		$h = s("L'exercice {last} était au réel, et les sommes encore dues à sa clôture y ont été imposées.", ['last' => $receivables['yearLast']]).' ';
 
 		if($amount === NULL) {
-			$h .= s("Les recettes {first} que vous déclarez s'en trouvent diminuées.", ['first' => $eFinancialYear->getLabel()]);
+			$h .= s("Les recettes {first} que vous déclarez sont diminuées d'autant.", ['first' => $eFinancialYear->getLabel()]);
 		} else {
-			$h .= s("Les recettes {first} que vous déclarez s'en trouvent diminuées de {amount}.", ['first' => $eFinancialYear->getLabel(), 'amount' => $amount]);
+			$h .= s("Les recettes {first} que vous déclarez sont diminuées de {amount}.", ['first' => $eFinancialYear->getLabel(), 'amount' => $amount]);
 		}
 
 		return $h;

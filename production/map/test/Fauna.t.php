@@ -5,7 +5,7 @@ namespace map;
  * Les animaux de la scène (`static/js/sceneFauna.js`, `MapSceneFauna`, et son hérisson `static/js/sceneHedgehog.js`,
  * `MapSceneHedgehog`) et la saison et la taille des insectes (`static/js/scene.js`, `MapSceneInsects`), éprouvés sous node tels
  * que le navigateur charge les fichiers : qui se montre selon le décor et la semaine, à quelle taille, deux oiseaux jamais en vol
- * ensemble, un hérisson qui longe sa haie sans monter sur une planche.
+ * ensemble, un hérisson qui longe sa haie sans monter sur une planche, que ses pattes portent et qui ne tourne qu'en marchant.
  *
  * Aucune écriture, aucune base ouverte : le décor est écrit dans le scénario, en mètres, et un personnage monté est esquissé
  * par la géométrie fondue de ses pièces. L'horloge est celle que le scénario passe à `frame()`, par pas d'un dixième de seconde.
@@ -242,17 +242,234 @@ class FaunaTest extends \Test {
 				weeks[week] = h.figure.root.visible;
 			}
 
-			emit({ summer, weeks, aside: [Math.min(...aside), Math.max(...aside)], expected: .8 + .35 * h.scale, range: Math.max(...xs) - Math.min(...xs), onBed, rests: rests.slice(1), side: Math.sign(h.at.n) });
+			// L’écart se rapporte à sa taille, mesuré depuis le bord de la haie
+			const gaps = aside.map(value => (value - .8) / h.scale);
+
+			emit({ summer, weeks, along: gaps.filter(gap => Math.abs(gap - .35) < .01).length / gaps.length, gaps: [Math.min(...gaps), Math.max(...gaps)], range: Math.max(...xs) - Math.min(...xs), onBed, rests: rests.slice(1), side: Math.sign(h.at.n) });
 		');
 
 		$this->assertEquals([FALSE, FALSE, TRUE], $result['summer'], 'avec une haie et aucun arbre, le hérisson est là en semaine 20 et aucun oiseau');
 		$this->assertEquals([12 => FALSE, 13 => TRUE, 44 => TRUE, 45 => FALSE], $result['weeks'], 'le hérisson est absent de la semaine 45 à la semaine 12');
-		$this->assertEquals([round($result['expected'], 3), round($result['expected'], 3)], [round($result['aside'][0], 3), round($result['aside'][1], 3)], 'il longe la haie à distance constante de son axe');
+		$this->assertTrue($result['along'] > .75, 'il longe la haie à 35 cm de sa taille réelle, dont seuls ses demi-tours l\'écartent : '.round(100 * $result['along']).' % du temps');
+		$this->assertTrue($result['gaps'][0] > .12 and $result['gaps'][1] < .35 + 2 * .277, 'un demi-tour ne le mène ni dans la haie ni à plus de deux fois sa longueur de son chemin : de '.round($result['gaps'][0], 2).' à '.round($result['gaps'][1], 2).' m de son bord, à sa taille réelle');
 		$this->assertEquals(-1, $result['side'], 'du côté de la caméra, où la haie ne le cache pas');
 		$this->assertTrue($result['range'] > 4, 'il se déplace le long de la haie : '.$result['range'].' m parcourus d\'un bout à l\'autre');
 		$this->assertEquals(0, $result['onBed'], 'il ne monte jamais sur la planche');
 		$this->assertTrue(count($result['rests']) >= 10, 'il s\'arrête et repart : '.count($result['rests']).' arrêts en dix minutes');
 		$this->assertTrue(min($result['rests']) >= 5 and max($result['rests']) <= 15.2, 'un arrêt dure de 5 à 15 secondes : '.min($result['rests']).' à '.max($result['rests']));
+
+	}
+
+	/**
+	 * Le hérisson marche sur ses pattes : celle qui touche le sol n'en bouge pas, et il y en a une à chaque instant de sa trotte.
+	 * Une patte se juge à sa plante, le point du sol sous la hanche au repos, tel que la scène le dessine. La caméra le suit de
+	 * près et le terrain monte : posé sur son relief, il est à quatre mètres de haut.
+	 */
+	public function testHedgehogWalksOnItsPaws(): void {
+
+		$result = $this->run('
+			const ground = (x, n) => 4 + .05 * x;
+			const scene = stage([hedge("haie", [{ x: -12, n: 0 }, { x: 12, n: 0 }])], [], { zoom: 60, ground });
+
+			const h = scene.fauna.hedgehog;
+			const { root, bones } = h.figure;
+			const paws = Object.keys(bones).filter(name => name.startsWith("patte-")).map(name => ({ bone: bones[name], hip: models.herisson.pivots[name][1], at: new THREE.Vector3(), down: false, slip: 0 }));
+			const last = { x: 0, z: 0, turn: 0 };
+			const slips = [];
+			let way = 0;
+			let carried = 0;
+			let turned = 0;
+			let still = 0;
+
+			for(let i = 0; i < 25 * 300; i++) {
+
+				scene.camera.position.set(h.at.x + 300, ground(h.at.x, h.at.n) + 300, 300 - h.at.n);
+				scene.fauna.frame(i * 40, scene.date, 20, scene.camera, scene.controls);
+				root.updateMatrixWorld(true);
+
+				const step = Math.hypot(root.position.x - last.x, root.position.z - last.z);
+				const turn = Math.abs(root.rotation.y - last.turn);
+				let held = false;
+
+				for(const paw of paws) {
+
+					const at = paw.bone.localToWorld(new THREE.Vector3(0, -paw.hip, 0));
+					const down = (at.y - ground(at.x, -at.z) < .01 * .277 * h.scale);
+					const slip = Math.hypot(at.x - paw.at.x, at.z - paw.at.z);
+
+					if(i > 0 && down && paw.down) {
+						paw.slip += slip;
+						held = held || slip < .05 * step;
+					} else if(paw.down) {
+						slips.push(paw.slip / (.11 * h.scale));
+						paw.slip = 0;
+					}
+
+					paw.at.copy(at);
+					paw.down = down;
+
+				}
+
+				if(i > 0) {
+					way += step;
+					carried += held ? step : 0;
+					turned += turn;
+					still += (step < 1e-4) ? turn : 0;
+				}
+
+				last.x = root.position.x;
+				last.z = root.position.z;
+				last.turn = root.rotation.y;
+
+			}
+
+			emit({ paws: paws.length, way, carried: carried / way, stances: slips.length, slip: Math.max(...slips), turned, still });
+		');
+
+		$this->assertEquals(4, $result['paws'], 'il a quatre pattes à lui');
+		$this->assertTrue($result['way'] > 50 and $result['turned'] > 2 * M_PI and $result['stances'] > 500, 'en cinq minutes il trotte et se retourne : '.round($result['way']).' m, '.round($result['turned'], 1).' radians et '.$result['stances'].' appuis');
+		$this->assertTrue($result['slip'] < .02, 'une patte posée ne glisse pas : au pire '.round(100 * $result['slip'], 1).' % de sa foulée pendant un appui');
+		$this->assertTrue($result['carried'] > .99, 'une patte au moins, immobile au sol, le porte : '.round(100 * $result['carried'], 1).' % de son chemin');
+		$this->assertTrue($result['still'] < .001, 'il ne tourne qu\'en marchant : '.round($result['still'], 3).' radian sur place');
+
+	}
+
+	/**
+	 * Au bout d'une ligne que des planches ferment, il se retourne et repart, d'un bout à l'autre, sans jamais sauter d'une place à
+	 * une autre ni monter dessus.
+	 */
+	public function testHedgehogTurnsBackAtADeadEnd(): void {
+
+		$result = $this->run('
+			// Une haie droite que des planches ferment aux deux bouts, puis une haie en zigzag fermée d’un côté
+			const closed = [{ origin: { x: 5, n: -4 }, u: { x: 1, n: 0 }, w: { x: 0, n: 1 }, length: 6, width: 4 }, { origin: { x: -13, n: -6 }, u: { x: 1, n: 0 }, w: { x: 0, n: 1 }, length: 4, width: 5 }];
+			const places = { straight: [[{ x: -12, n: 0 }, { x: 12, n: 0 }], closed], bent: [[{ x: -12, n: 0 }, { x: -6, n: 3 }, { x: 0, n: 0 }, { x: 4, n: 3 }], [closed[0]]] };
+			const found = {};
+
+			for(const [name, [line, beds]] of Object.entries(places)) {
+
+				const scene = stage([hedge("haie", line)], beds);
+				const h = scene.fauna.hedgehog;
+				let last = null;
+				let onBed = 0;
+				let leap = 0;
+				let turns = 0;
+				let way = 0;
+
+				play(scene, 0, 1800, 20, () => {
+
+					if(h.path === null) {
+						return;
+					}
+
+					onBed += beds.some(({ origin, length, width }) => h.at.x > origin.x && h.at.x < origin.x + length && h.at.n > origin.n && h.at.n < origin.n + width) ? 1 : 0;
+
+					if(last !== null) {
+						leap = Math.max(leap, Math.hypot(h.at.x - last.x, h.at.n - last.n) / h.scale);
+					}
+
+					const now = Math.sign(h.goal - h.s);
+					turns += (now !== 0 && way !== 0 && now !== way) ? 1 : 0;
+					way = now || way;
+					last = { ...h.at };
+
+				});
+
+				found[name] = { onBed, leap, turns };
+
+			}
+
+			emit(found);
+		');
+
+		foreach(['straight' => 'droite', 'bent' => 'coudée'] as $name => $label) {
+			$this->assertTrue($result[$name]['turns'] > 30, 'le long d\'une haie '.$label.', il se retourne à chaque bout pendant une demi-heure : '.$result[$name]['turns'].' demi-tours');
+			$this->assertTrue($result[$name]['leap'] < .05, 'sans sauter d\'une place à une autre : au plus '.round($result[$name]['leap'], 3).' m en un dixième de seconde, à sa taille réelle');
+			$this->assertEquals(0, $result[$name]['onBed'], 'et sans monter sur une planche');
+		}
+
+	}
+
+	public function testHedgehogOutOfSightLeavesItsPawsWhereTheyAre(): void {
+
+		$result = $this->run('
+			const scene = stage([hedge("haie", [{ x: -12, n: 0 }, { x: 12, n: 0 }])]);
+			const h = scene.fauna.hedgehog;
+			const pose = () => h.legs.map(({ matrix }) => matrix.elements.join()).join("|");
+			const count = { seen: 0, unseen: 0 };
+			let time = 0;
+
+			const walk = key => {
+				let last = pose();
+				for(const until = time + 60; time < until; time += .1) {
+					scene.fauna.frame(time * 1000, scene.date, 20, scene.camera, scene.controls);
+					count[key] += (h.walk !== null && pose() !== last) ? 1 : 0;
+					last = pose();
+				}
+			};
+
+			const rest = pose();
+			walk("seen");
+			scene.camera.position.x += 400;
+			walk("unseen");
+
+			// Arrêté sous les yeux de l’utilisateur, il est de nouveau d’aplomb
+			scene.camera.position.x -= 400;
+			for(; h.walk !== null || h.rest <= .2; time += .1) {
+				scene.fauna.frame(time * 1000, scene.date, 20, scene.camera, scene.controls);
+			}
+			scene.fauna.frame(time * 1000, scene.date, 20, scene.camera, scene.controls);
+
+			emit({ count, back: pose() === rest });
+		');
+
+		$this->assertTrue($result['count']['seen'] > 100, 'sous les yeux de l\'utilisateur, ses pattes bougent : '.$result['count']['seen'].' images en une minute');
+		$this->assertEquals(0, $result['count']['unseen'], 'hors du champ de la caméra, aucune image ne les calcule');
+		$this->assertTrue($result['back'], 'et arrêté, il se tient comme au premier jour');
+
+	}
+
+	public function testPerchedBirdTurnsOnlyInTheAir(): void {
+
+		$result = $this->run('
+			const scene = stage([tree(0, 0)]);
+			const birds = scene.fauna.birds.map(() => ({ turned: 0, grounded: 0, last: null }));
+
+			for(let i = 0; i < 25 * 300; i++) {
+
+				scene.fauna.frame(i * 40, scene.date, 20, scene.camera, scene.controls);
+
+				for(const [index, bird] of scene.fauna.birds.entries()) {
+
+					const seen = birds[index];
+					const { root } = bird.perched;
+
+					if(root.visible === false) {
+						seen.last = null;
+						continue;
+					}
+
+					const now = { turn: root.rotation.y, high: root.position.y - bird.place.height };
+
+					if(seen.last !== null) {
+						const turn = Math.abs(now.turn - seen.last.turn);
+						seen.turned += turn;
+						seen.grounded += (now.high < 1e-6 && seen.last.high < 1e-6) ? turn : 0;
+					}
+
+					seen.last = now;
+
+				}
+
+			}
+
+			emit(birds.map(({ turned, grounded }) => [turned, grounded]));
+		');
+
+		foreach(['le merle', 'le rouge-gorge'] as $index => $name) {
+			$this->assertTrue($result[$index][0] > 3, 'posé, '.$name.' se tourne : '.round($result[$index][0], 1).' radians en cinq minutes');
+			$this->assertTrue($result[$index][1] < 1e-6, 'et jamais les pattes au sol : '.round($result[$index][1], 3).' radian');
+		}
 
 	}
 
@@ -672,18 +889,9 @@ class FaunaTest extends \Test {
 	public function testPlantPublishesItsFruitTreesAsPerches(): void {
 
 		$result = $this->run('
-			// plant() tel que la scène le joue, sur une planche de 12 m par 4 : seuls ses voisins sont esquissés, le calepinage (trois
-			// pieds sur un rang), le registre des modèles et le tampon des instances
+			// Une planche de 12 m par 4
 			const planted = [];
-			const crops = Object.assign(Object.create(MapSceneCrops.prototype), {
-				models: new Map([["pommier", { d: 3, h: 4, aligned: false, bare: null, picked: null, dressed: null }], ["carotte", { d: .2, h: .3, aligned: false, bare: null, picked: null, dressed: null }]]),
-				crop: { layout: model => ({ size: { d: model.d, h: model.h }, pitch: 4, band: .5, count: 3, rows: 1 }), scatter: () => 0, ridge: () => null },
-				woody: entry => entry.family === "tree",
-				fruit: { underground: new Set() },
-				first: "2020-01-01",
-				blooms: new Map(),
-				instance: (instances, key, x, top, n, d) => planted.push({ key, x, n, d })
-			});
+			const crops = planter({ pommier: { d: 3, h: 4 }, carotte: { d: .2, h: .3 } }, (instances, key, x, top, n, d) => planted.push({ key, x, n, d }));
 
 			const bed = greenhouse => ({ whole: null, rectangle: { width: 4, length: 12, origin: { x: -6, n: -2 }, u: { x: 1, n: 0 }, w: { x: 0, n: 1 }, greenhouse } });
 			const series = (slug, family) => ({ plant: slug, pulled: false, entry: { slug, family }, timeline: { kind: "planting", real: { start: "2021-03-01", harvestFirst: null } } });
@@ -734,7 +942,7 @@ class FaunaTest extends \Test {
 			const drawn = {};
 			const far = insects(5);
 
-			for(const week of [13, 14, 44, 45]) {
+			for(const week of [15, 16, 40, 41]) {
 				for(let i = 0; i < 30; i++) {
 					far.insects.frame(week * 100000 + i * 100, "2026-06-01", week, far.view.camera, far.view.controls);
 				}
@@ -756,7 +964,7 @@ class FaunaTest extends \Test {
 				return size();
 			};
 
-			const sizes = [at(15), at(5), at(2.5), at(.7), at(6.25), at(.79), at(.77), at(15)];
+			const sizes = [at(15), at(5), at(2), at(.7), at(6.25), at(.79), at(.77), at(15)];
 
 			// Le canevas perd la moitié de sa hauteur sans que le zoom bouge : 20 pixels par mètre au lieu de 40
 			height = 400;
@@ -768,19 +976,39 @@ class FaunaTest extends \Test {
 			const small = insects(15, 400);
 			small.insects.frame(1, "2026-06-01", 20, small.view.camera, small.view.controls);
 
-			emit({ drawn, sizes, reads, resized, small: Math.round(I.BUTTERFLY_SPAN * small.insects.butterflyScale * 100) / 100 });
+			// L\'abeille à côté du papillon, de près, en vue de travail et de loin
+			const beside = [60, 40, 20, 12, 8, 6].map(pixels => {
+				const { view, insects: both } = insects(pixels / 4);
+				both.frame(1, "2026-06-01", 20, view.camera, view.controls);
+				return (I.BEE_SIZE * both.beeScale) / (I.BUTTERFLY_SPAN * both.butterflyScale);
+			});
+
+			// Les abeilles, sur un pré de trois fleurs
+			const flowery = Object.assign(Object.create(MapSceneMeadow.prototype), { flowers: [{ x: 2, n: 1, y: .3 }, { x: -2, n: -1, y: .3 }, { x: 0, n: 2, y: .3 }], footprints: [] });
+			const gathering = [13, 14, 44, 45].map(week => {
+				const { view, insects: swarm } = insects(5);
+				swarm.meadow = flowery;
+				for(let i = 0; i < 30; i++) {
+					swarm.frame(i * 100, "2026-06-01", week, view.camera, view.controls);
+				}
+				return swarm.bee.count > 0;
+			});
+
+			emit({ gathering, beside, drawn, sizes, reads, resized, small: Math.round(I.BUTTERFLY_SPAN * small.insects.butterflyScale * 100) / 100 });
 		');
 
-		$this->assertEquals([13 => FALSE, 14 => TRUE, 44 => TRUE, 45 => FALSE], $result['drawn'], 'les papillons volent de la semaine 14 à la semaine 44');
-		$this->assertEquals([.39, 23.4, TRUE], $result['sizes'][0], 'à 60 pixels par mètre, un papillon a son envergure naturelle, 0,39 m, soit 3 fois le 1,3 que ce banc donne aux paysans');
-		$this->assertEquals([1.1, 22, TRUE], $result['sizes'][1], 'à 20 pixels par mètre il grossit pour tenir 22 pixels, soit 1,1 m');
-		$this->assertEquals([1.6, 16, TRUE], $result['sizes'][2], 'à 10 pixels par mètre il s\'arrête à son plafond de 1,6 m et fait 16 pixels');
+		$this->assertEquals([15 => FALSE, 16 => TRUE, 40 => TRUE, 41 => FALSE], $result['drawn'], 'les papillons volent de la semaine 16 à la semaine 40');
+		$this->assertEquals([.26, 15.6, TRUE], $result['sizes'][0], 'à 60 pixels par mètre, un papillon a son envergure naturelle, 0,26 m, soit 2 fois le 1,3 que ce banc donne aux paysans');
+		$this->assertEquals([.75, 15, TRUE], $result['sizes'][1], 'à 20 pixels par mètre il grossit pour tenir 15 pixels, soit 0,75 m');
+		$this->assertEquals([1.6, 12.8, TRUE], $result['sizes'][2], 'à 8 pixels par mètre il s\'arrête à son plafond de 1,6 m et fait 12,8 pixels');
 		$this->assertEquals([0, 0, FALSE], $result['sizes'][3], 'à 2,8 pixels par mètre il ferait 4,5 pixels, sous ses 5 pixels : il ne se dessine pas');
-		$this->assertEquals([.39, 23.4, TRUE], $result['sizes'][7], 'la vue revenue, il reprend sa taille naturelle');
-		$this->assertEquals([.88, 22, TRUE], $result['sizes'][4], 'à 25 pixels par mètre il fait 0,88 m, entre sa taille naturelle et son plafond, et tient 22 pixels');
+		$this->assertEquals([.26, 15.6, TRUE], $result['sizes'][7], 'la vue revenue, il reprend sa taille naturelle');
+		$this->assertEquals([.6, 15, TRUE], $result['sizes'][4], 'à 25 pixels par mètre il fait 0,60 m, entre sa taille naturelle et son plafond, et tient 15 pixels');
 		$this->assertEquals([[1.6, 5.1, TRUE], [0, 0, FALSE]], [$result['sizes'][5], $result['sizes'][6]], 'au bord du seuil, il se dessine encore à 5,06 pixels et plus à 4,93');
+		$this->assertEquals([FALSE, TRUE, TRUE, FALSE], $result['gathering'], 'les abeilles butinent tant que le pré fleurit, de la semaine 14 à la semaine 44');
+		$this->assertTrue(count($result['beside']) === 6 and min($result['beside']) > 0.3 and max($result['beside']) < 0.8, 'une abeille se voit et reste plus petite qu\'un papillon, de 60 à 6 pixels par mètre : '.json_encode($result['beside']));
 		$this->assertEquals(9, $result['reads'], 'la hauteur du canevas se lit une fois par changement de zoom ou de taille, jamais par image : 241 images jouées sur neuf paliers, redimensionnement compris');
-		$this->assertEquals([[.73, 22, TRUE], .73], [$result['resized'], $result['small']], 'le canevas réduit de moitié sans que le zoom bouge, le papillon prend la taille d\'une scène ouverte à cette hauteur');
+		$this->assertEquals([[.5, 15, TRUE], .5], [$result['resized'], $result['small']], 'le canevas réduit de moitié sans que le zoom bouge, le papillon prend la taille d\'une scène ouverte à cette hauteur');
 
 	}
 
@@ -843,7 +1071,7 @@ class FaunaTest extends \Test {
 			const insects = new MapSceneInsects({ THREE, addons: { mergeGeometries: pieces => pieces[0] }, crops: { blooms }, meadow, geometry: { height: () => 0 }, scale: 1.3, canvas: view.canvas, covers: () => [], parent: new THREE.Group(), gradientMap: null });
 			const drawn = {};
 
-			for(const week of [14, 26, 44]) {
+			for(const week of [16, 26, 40]) {
 				let most = 0;
 				for(let i = 0; i < 600; i++) {
 					insects.frame(week * 100000 + i * 100, "2026-06-01", week, view.camera, view.controls);
@@ -860,6 +1088,82 @@ class FaunaTest extends \Test {
 		foreach($result['drawn'] as $week => $drawn) {
 			$this->assertEquals($result['count'], $drawn, 'en semaine '.$week.', au-dessus de quarante planches en culture, ils volent tous et jamais davantage');
 		}
+
+	}
+
+	/**
+	 * Quand la scène est immobile, un papillon se tient posé sur ce qui pousse sous lui ce jour-là, sinon sur l'herbe : sur toute la
+	 * largeur d'une planche, sous un abri, dans un jardin entier, et au sommet de la plus haute de deux cultures d'une même place. À
+	 * côté d'une culture haute, sur la même planche ou dans le même jardin, une basse le porte à sa hauteur à elle.
+	 */
+	public function testAStillButterflyRestsOnWhatGrows(): void {
+
+		$result = $this->run('
+			// Une culture haute de 85 cm et une basse de 25, dont plant() pose les pieds et publie la place
+			const crops = planter({ haute: { d: .5, h: .848 }, basse: { d: .2, h: .248 } });
+			const bed = (x, n, length, width, more = {}) => ({ whole: null, rectangle: { origin: { x, n }, u: { x: 1, n: 0 }, w: { x: 0, n: 1 }, length, width, greenhouse: false, ...more } });
+			const wide = bed(-10, 3, 15, 20), shelter = bed(-20, -6, 12, 9, { greenhouse: true }), row = bed(-10, -13.1, 10, 1.2);
+
+			// Le jardin entier n\'a que la moitié de son rectangle, au-dessus de sa diagonale, et deux bandes qui se touchent en x = 8
+			const corner = [{ x: 10, n: -8 }, { x: 10, n: 3 }, { x: -2, n: 3 }], cut = [{ x: 8, n: 3 }, { x: 8, n: -37 / 6 }];
+			const bands = new Map([[6, { outline: [{ x: -2, n: 3 }, ...cut] }], [7, { outline: [...cut, { x: 10, n: -8 }, { x: 10, n: 3 }] }]]);
+			const garden = { ...bed(-2, -8, 12, 11), whole: { plot: { mode: "open-field" }, points: corner }, bands };
+
+			// Chaque série sur sa portion, de `offset` sur `length` mètres : la planche large et le jardin en portent une basse, puis une haute
+			const places = [[1, wide, "basse", 0, 5], [2, wide, "haute", 5, 10], [3, shelter, "haute", 0, 12], [4, row, "basse", 0, 10], [5, row, "haute", 0, 10], [6, garden, "basse", 0, 10], [7, garden, "haute", 10, 2]];
+
+			const grow = (date, growth) => places.forEach(([id, bed, slug, offset, length]) => {
+				const series = { plant: slug, pulled: false, entry: { slug, family: "vegetable" }, timeline: { kind: "planting", real: { start: "2026-04-01", harvestFirst: null } } };
+				crops.plant({ instances: [], fruits: [], fruitKeys: [], ridges: [] }, { id }, series, { key: "growing", growth, progress: growth }, bed, offset, length, 0, date, date, false);
+			});
+
+			const planted = p => p.n < 3 && 11 * p.x + 12 * p.n > 14;
+			const under = {
+				wide: p => p.x > -5 && p.x < 5 && p.n > 3,
+				beside: p => p.x > -10 && p.x < -5 && p.n > 3,
+				shelter: p => p.x < -8 && p.n > -6 && p.n < 3,
+				row: p => p.x > -10 && p.x < 0 && Math.abs(p.n + 12.5) < .6,
+				garden: p => p.x > 8 && p.x < 10 && planted(p),
+				band: p => p.x < 8 && planted(p)
+			};
+
+			const view = lens({ zoom: 10, intro: null });
+			const insects = new MapSceneInsects({ THREE, addons: { mergeGeometries: pieces => pieces[0] }, crops, meadow, geometry: { height: () => 2 }, scale: 1.3, canvas: view.canvas, covers: () => [], parent: new THREE.Group(), gradientMap: null });
+			insects.still = true;
+
+			// La hauteur au-dessus du sol des papillons de chaque culture, et de ceux qui n\'ont que l\'herbe
+			const rest = (date, growth, from) => {
+				grow(date, growth);
+				for(let i = 0; i < 100; i++) {
+					insects.frame(from + i * 100, date, 23, view.camera, view.controls);
+				}
+				const seen = insects.butterflies.filter(b => b.visible), on = Object.entries(under), heights = list => [...new Set(list.map(b => Math.round((b.y - 2) * 100) / 100))];
+				return { ...Object.fromEntries(on.map(([name, holds]) => [name, heights(seen.filter(b => holds(b.at)))])), grass: heights(seen.filter(b => on.every(([, holds]) => holds(b.at) === false))), places: insects.butterflies.map(b => [b.at.x, b.at.n]).join(" ") };
+			};
+
+			const [first, second] = [rest("2026-06-01", .7, 0), rest("2026-06-08", 1, 10000)];
+			emit({ first, second, held: first.places === second.places });
+		');
+
+		foreach(['first' => [0.65, 0.23, 'le 1er juin'], 'second' => [0.9, 0.3, 'une semaine plus tard, les cultures ayant poussé']] as $week => [$high, $low, $when]) {
+
+			$expected = [
+				'wide' => [$high, 'sur une planche de 20 m de large, loin de son axe aussi, au sommet de la culture'],
+				'beside' => [$low, 'sur la portion de cette planche que tient la culture basse, au sommet de celle-ci'],
+				'shelter' => [$high, 'sous un abri, au sommet de la culture'],
+				'row' => [$high, 'là où deux cultures partagent une place, au sommet de la plus haute'],
+				'garden' => [$high, 'dans un jardin entier, au sommet de la culture de sa bande'],
+				'band' => [$low, 'dans la bande voisine, au sommet de la culture basse'],
+				'grass' => [0.15, 'à côté d\'une culture, au bout d\'une planche large et hors du contour d\'un jardin, sur l\'herbe']
+			];
+
+			foreach($expected as $place => [$height, $where]) {
+				$this->assertEquals([$height], $result[$week][$place] ?? NULL, $when.', le papillon est '.$where.', à '.$height.' m du sol : '.json_encode($result[$week][$place] ?? NULL));
+			}
+
+		}
+
+		$this->assertTrue($result['held'] ?? FALSE, 'sans avoir changé de place');
 
 	}
 
@@ -1058,7 +1362,7 @@ class FaunaTest extends \Test {
 		$this->assertEquals(9, $result['colors'], 'avec leurs couleurs par sommet : six sommets et trois pour la tête');
 		$this->assertEquals([0.05, 0.09, 0], $result['tete'], 'l\'os est posé à son pivot');
 		$this->assertEquals([5, 0], [$result['before'], $result['after']], 'les cinq montages quittent la scène');
-		$this->assertEquals(22, $result['meshes'], 'un maillage par os : cinq par montage d\'oiseau, deux pour le hérisson');
+		$this->assertEquals(26, $result['meshes'], 'un maillage par os : cinq par montage d\'oiseau, six pour le hérisson, dont ses quatre pattes');
 		$this->assertEquals($result['meshes'], $result['geometries'], 'chaque géométrie montée est libérée, et la géométrie fondue dont elles sont tirées ne compte pas ici : elle est libérée dès le montage');
 		$this->assertEquals(0, $result['material'], 'la matière est celle de l\'équipe, qui la libère elle-même');
 
@@ -1088,9 +1392,10 @@ class FaunaTest extends \Test {
 	}
 
 	/**
-	 * La scène du plan joue exactement ce qu'elle jouait avant que le hérisson ne devienne optionnel et que la taille ne suive une
-	 * caméra en perspective : une heure de séance, relevée image par image, rend l'empreinte prise sur `sceneFauna.js` à e0dd24d75.
-	 * Un écart d'un milliardième sur une place, une taille ou une visibilité la change.
+	 * La scène du plan joue exactement ce qu'elle jouait : une heure de séance, relevée image par image, rend l'empreinte du
+	 * 2026-12-22. Un écart d'un milliardième sur une place, une taille ou une visibilité la change. Elle a été prise quand le
+	 * hérisson s'est mis à marcher sur ses pattes : ses trottes et ses demi-tours ont changé de durée, et ses décisions puisent au
+	 * même tirage que celles des oiseaux. Sans lui (`hedgehog: false`), leur heure de séance rendait la même empreinte avant et après.
 	 */
 	public function testPlanSceneUnchangedByDefault(): void {
 
@@ -1133,7 +1438,7 @@ class FaunaTest extends \Test {
 		');
 
 		$this->assertEquals(36000, $result['frames'], 'la séance joue une heure au dixième de seconde');
-		$this->assertEquals('f242611bcf1d73f54d0ca241a4d9ba22e1f47c4edf95502cbd91feb364804c8d', $result['print'], 'l\'heure de séance rend l\'empreinte relevée sur sceneFauna.js tel que poussé à e0dd24d75 : places, vols, tailles et visibilités inchangés');
+		$this->assertEquals('b0cfb84cbe3220eba809257aa1df17d91d478fe250e62128dfaddab99583fcad', $result['print'], 'l\'heure de séance rend l\'empreinte relevée le 2026-12-22 : places, vols, tailles et visibilités inchangés');
 		$this->assertEquals([5, TRUE], [$result['roots'], $result['hedgehog']], 'sans `hedgehog` passé, les quatre modèles des oiseaux et celui du hérisson sont montés');
 		$this->assertTrue($result['exact'], 'à chaque image, la taille de chaque animal vaut au bit près celle que MapSceneInsects donne sous la caméra orthographique');
 
@@ -1155,6 +1460,86 @@ class FaunaTest extends \Test {
 
 		$this->assertEquals([NULL, 4], [$result['hedgehog'], $result['roots']], 'sans hérisson, seuls les quatre modèles des oiseaux sont montés, même au bord d\'une haie');
 		$this->assertTrue($result['perched'] > 0, 'les oiseaux se posent des semaines 1 à 53, sans que l\'absence du hérisson fasse lever une image');
+
+	}
+
+	/**
+	 * Le paysage coupe le sol entre deux lieux que l'affichage rapproche (`MapSceneBreak`). Le fond va ici de x = 3 à x = 9.
+	 */
+	public function testAnimalsKeepToTheirPlaceBetweenTwoPlaces(): void {
+
+		$result = $this->run('
+			const backdrop = p => p.x > 3 && p.x < 9, east = p => p.x > 6, barred = (p, from = p) => backdrop(p) || east(p) !== east(from);
+			// Un arbre de chaque côté, deux au bord du fond et un dessus, et une haie qui le traverse
+			const scene = stage([tree(-8, 0), tree(1, 7), tree(6, 0), tree(12, -6), tree(18, 2), hedge("haie", [{ x: -14, n: -9 }, { x: 22, n: -9 }])], [], { zoom: 4, intro: null });
+			const { birds, hedgehog } = scene.fauna, seen = { before: 0, on: 0, crossed: 0, moved: 0, sides: new Set(), hog: [Infinity, -Infinity], perched: 0 };
+
+			play(scene, 0, 240, 20, () => { seen.before += [...birds.filter(({ place }) => place !== null).map(({ place }) => place.p), hedgehog.at].filter(backdrop).length; });
+
+			scene.fauna.bar(barred);
+			let last = birds.map(() => null);
+			play(scene, 240.1, 600, 20, () => {
+				birds.forEach(({ place, flight }, i) => {
+					if(place === null) return;
+					seen.perched++;
+					if(backdrop(place.p)) seen.on++;
+					if(last[i] !== null && last[i] !== place.p) { seen.moved++; if(east(last[i]) !== east(place.p)) seen.crossed++; }
+					last[i] = place.p;
+				});
+				if(hedgehog.path !== null) { seen.hog = [Math.min(seen.hog[0], hedgehog.at.x), Math.max(seen.hog[1], hedgehog.at.x)]; if(backdrop(hedgehog.at)) seen.on++; }
+			});
+
+			// Le paysage éteint, le plan entier leur revient
+			scene.fauna.bar(null);
+			let after = 0;
+			play(scene, 600.1, 1100, 20, () => { after += [...birds.filter(({ place }) => place !== null).map(({ place }) => place.p), hedgehog.at].filter(backdrop).length; });
+			emit({ ...seen, after });
+		');
+
+		$this->assertTrue($result['before'] > 0 and $result['after'] > 0, 'sans coupe, des animaux se tiennent aussi entre les deux lieux : '.$result['before'].' puis '.$result['after']);
+		$this->assertEquals(0, $result['on'], 'la coupe posée, plus aucun ne se tient sur le fond, ceux qui y étaient compris');
+		$this->assertTrue($result['perched'] > 1000 and $result['moved'] > 3, 'les oiseaux se posent toujours et changent de place : '.$result['moved'].' fois');
+		$this->assertEquals(0, $result['crossed'], 'mais un oiseau que l\'on voit reste dans son lieu');
+		$this->assertTrue($result['hog'][1] - $result['hog'][0] > 2 and ($result['hog'][1] <= 3 or $result['hog'][0] >= 9), 'le hérisson trotte le long de sa haie, d\'un seul côté : '.json_encode($result['hog']));
+
+	}
+
+	public function testInsectsKeepToTheirPlaceBetweenTwoPlaces(): void {
+
+		$result = $this->run('
+			const backdrop = p => p.x > 3 && p.x < 9, east = p => p.x > 6, barred = (p, from = p) => backdrop(p) || east(p) !== east(from);
+			// Des planches et un pré fleuri d\'un bout à l\'autre du cadre
+			const blooms = new Map(Array.from({ length: 20 }, (_, i) => [i + 1, { date: "2026-06-01", a: { x: 2 * i - 20, n: -6 }, b: { x: 2 * i - 20, n: 6 }, top: .5, height: .4, greenhouse: false, perches: [] }]));
+			const flowers = Array.from({ length: 60 * 40 }, (_, i) => ({ x: (i % 60) - 30, n: Math.floor(i / 60) - 20, y: .3 }));
+			const view = lens({ zoom: 8, intro: null });
+			const insects = new MapSceneInsects({ THREE, addons: { mergeGeometries: pieces => pieces[0] }, crops: { blooms }, meadow: Object.assign(Object.create(MapSceneMeadow.prototype), { flowers, footprints: [] }), geometry: { height: () => 0 }, scale: 1.3, canvas: view.canvas, covers: () => [], parent: new THREE.Group(), gradientMap: null });
+
+			const read = (from, until) => {
+				const found = { on: 0, crossed: 0, moved: 0, sides: new Set() }, last = new Map();
+				for(let i = from; i < until; i++) {
+					insects.frame(2600000 + i * 100, "2026-06-01", 26, view.camera, view.controls);
+					for(const [insect, p] of [...insects.butterflies.map(b => [b, b.anchor]), ...insects.bees.map(b => [b, b.goal])]) {
+						if(p === null) continue;
+						if(backdrop(p)) found.on++;
+						const was = last.get(insect);
+						if(was !== undefined && Math.hypot(was.x - p.x, was.n - p.n) > .01) found.moved++;
+						if(was !== undefined && east(was) !== east(p)) found.crossed++;
+						last.set(insect, { x: p.x, n: p.n });
+						found.sides.add(east(p));
+					}
+				}
+				return { ...found, sides: found.sides.size };
+			};
+
+			const before = read(0, 600);
+			insects.bar(barred);
+			emit({ before, cut: read(600, 1800) });
+		');
+
+		$this->assertTrue($result['before']['on'] > 0 and $result['before']['crossed'] > 0, 'sans coupe, les insectes vont partout');
+		$this->assertEquals(0, $result['cut']['on'], 'la coupe posée, aucun ne vise le fond, ceux qui y étaient compris');
+		$this->assertTrue($result['cut']['moved'] > 20, 'ils changent toujours de fleur : '.$result['cut']['moved'].' fois');
+		$this->assertEquals([0, 2], [$result['cut']['crossed'], $result['cut']['sides']], 'chacun reste dans son lieu, et les deux lieux en ont');
 
 	}
 
@@ -1235,17 +1620,29 @@ class FaunaTest extends \Test {
 				const vm = await import("node:vm");
 				const THREE = await import("file://" + directory + "/base/scene/static/lib/three-0.170.0.module.min.js");
 
-				const source = ["base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneFauna.js", "production/map/static/js/sceneHedgehog.js"].map(file => readFileSync(directory + "/" + file, "utf8")).join("\n");
+				const source = ["base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneFauna.js", "production/map/static/js/sceneGait.js", "production/map/static/js/sceneHedgehog.js"].map(file => readFileSync(directory + "/" + file, "utf8")).join("\n");
 				const context = vm.createContext({ window: {}, document: { addEventListener: () => {} }, console });
 				const { MapScene, MapSceneCrops, MapSceneFauna, MapSceneInsects, MapSceneMeadow, MapSceneDecor } = vm.runInContext(source + "\n;({ MapScene, MapSceneCrops, MapSceneFauna, MapSceneInsects, MapSceneMeadow, MapSceneDecor })", context);
 
 				// Les cinq modèles tels que la cuisson les indexe : l’emprise, un pivot par os, et les pièces dans l’ordre de la fusion,
 				// un os pouvant en porter deux qui ne se suivent pas
 				const bird = d => ({ d, pivots: { corps: [0, .07, 0], tete: [.05, .09, 0], queue: [-.06, .06, 0], "aile-g": [.03, .09, -.02], "aile-d": [.03, .09, .02] }, parts: [{ name: "tete", count: 6 }, { name: "queue", count: 3 }, { name: "aile-g", count: 3 }, { name: "aile-d", count: 3 }, { name: "corps", count: 9 }, { name: "tete", count: 3 }] });
-				const models = { merle: bird(.268), "merle.vol": bird(.333), "rouge-gorge": bird(.138), "rouge-gorge.vol": bird(.25), herisson: { d: .277, pivots: { corps: [0, .06, 0], tete: [.045, .04, 0] }, parts: [{ name: "corps", count: 12 }, { name: "tete", count: 6 }] } };
+				const models = { merle: bird(.268), "merle.vol": bird(.333), "rouge-gorge": bird(.138), "rouge-gorge.vol": bird(.25), herisson: { d: .277, pivots: { corps: [0, .061, 0], tete: [.045, .04, 0], "patte-avant-g": [.043, .045, -.05], "patte-avant-d": [.043, .045, .05], "patte-arriere-g": [-.066, .045, -.056], "patte-arriere-d": [-.066, .045, .056] }, parts: [{ name: "corps", count: 12 }, { name: "tete", count: 6 }, { name: "patte-avant-g", count: 3 }, { name: "patte-avant-d", count: 3 }, { name: "patte-arriere-g", count: 3 }, { name: "patte-arriere-d", count: 3 }] } };
 
 				// Le pré des papillons sans aucune fleur : ils ne visent que les places en culture
 				const meadow = { flowersInView: () => [], footprints: [] };
+
+				// plant() tel que la scène le joue : seuls ses voisins sont esquissés, le calepinage (trois pieds sur un rang), le registre des
+				// modèles, dont `sizes` donne le diamètre et la hauteur, et le tampon des instances
+				const planter = (sizes, instance = () => {}) => Object.assign(Object.create(MapSceneCrops.prototype), {
+					models: new Map(Object.entries(sizes).map(([slug, size]) => [slug, { ...size, aligned: false, bare: null, picked: null, dressed: null }])),
+					crop: { layout: model => ({ size: { d: model.d, h: model.h }, pitch: 4, band: .5, count: 3, rows: 1 }), scatter: () => 0, ridge: () => null },
+					woody: entry => entry.family === "tree",
+					fruit: { underground: new Set() },
+					first: "2020-01-01",
+					blooms: new Map(),
+					instance
+				});
 
 				// La caméra de la scène : orthographique, de trois quarts, sur un canevas de 800 px de haut et de 1 200 de large
 				const lens = ({ zoom = 4, intro = null, height = 800 } = {}) => {
@@ -1303,7 +1700,7 @@ class FaunaTest extends \Test {
 						covers: () => scene.covers,
 						// Les solides du décor : l’emprise de chaque haie, comme MapSceneDecor.solids()
 						decor: { elements, shows: () => scene.hidden === false, solids: () => elements.filter(e => e.path !== undefined).flatMap(e => MapSceneDecor.segments(e.path, e.thick / 2)) },
-						geometry: { beds, plots: new Map(), height: () => 0 },
+						geometry: { beds, plots: new Map(), height: view.ground ?? (() => 0) },
 						ambience: scene.ambience,
 						canvas: scene.canvas,
 						parent: scene.parent,

@@ -115,6 +115,30 @@ class ReadOtherTest extends ImportFixtureTest {
 
 	}
 
+	/** Les totaux imprimés l'emportent sur la base lue, dans les deux sens, comme sur une facture (`ReadBase.t.php`). */
+	public function testPrintedTotalsSettleTheBase(): void {
+
+		foreach([
+			'lignes TTC lues hors taxes' => ['ht', 10.55, 21.10, Document::INCLUDING],
+			'lignes hors taxes lues TTC' => ['ttc', 10.00, 20.00, Document::EXCLUDING],
+		] as $message => [$base, $first, $second, $expected]) {
+
+			$eDocument = $this->readOther(self::FIRST, $this->getOther([
+				$this->getLineOther('Courges', NULL, 1, $first, 5.5),
+				$this->getLineOther('Navets', NULL, 1, $second, 5.5),
+			], base: $base, total: 31.65, vat: 1.65));
+
+			$this->assertEquals($expected, $eDocument['taxes'], $message);
+
+			$cLine = $this->getLines($eDocument);
+
+			$this->assertEquals([10.55, 0.55], [$cLine['Courges']['amountIncludingVat'], $cLine['Courges']['vatAmount']], $message);
+			$this->assertEquals([21.10, 1.10], [$cLine['Navets']['amountIncludingVat'], $cLine['Navets']['vatAmount']], $message);
+
+		}
+
+	}
+
 	public function testPurchaseIsRefused(): void {
 
 		$siren = $this->getSiren();
@@ -287,7 +311,7 @@ class ReadOtherTest extends ImportFixtureTest {
 
 		$eLine = new Line(['document' => DocumentLib::getById($eDocument['id'])]);
 
-		LineLib::fillRemainder($eLine);
+		LineLib::fillRemainder($this->eStructure, $eLine);
 
 		$this->assertEquals(6.50, $eLine['amountIncludingVat'], 'l\'article qui comble le manque');
 

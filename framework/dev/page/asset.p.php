@@ -2,8 +2,8 @@
 
 /**
  * Regenerate asset.c.php, the cache-busting key appended to every CSS, JS and image URL
- * in production (Asset::getVersion()). Its value is a crc32 of the content of every
- * static/js, static/css and static/image file, see PackageLib::getAssetVersion().
+ * in production (Asset::getVersion()). Its value is a crc32 of the content of every file
+ * under PackageLib::ASSET_DIRECTORIES, see PackageLib::getAssetVersion().
  *
  * The file is not rebuilt on each dev request anymore: dev never reads it (Route::loadConf()
  * only loads it outside dev), so every workstation was rewriting a file it did not use, with

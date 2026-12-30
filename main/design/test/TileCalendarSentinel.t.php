@@ -6,8 +6,8 @@ namespace design;
  * une `util-tile-calendar`, sa feuille `util-tile-calendar-date` ou son corps `util-tile-calendar-body` écrits à la
  * main.
  *
- * Le mot, le jour et le mois de la feuille valent hors de la tuile, sur une carte qui en reprend les tailles (la carte
- * des formations de l'accueil public), et le logo blanc se passe à la tuile par son argument `more` : le motif ne
+ * Le mot, le jour et le mois de la feuille valent hors de la tuile, sur une carte qui en reprend les tailles,
+ * et le logo blanc se passe à la tuile par son argument `more` : le motif ne
  * compte donc ni `util-tile-calendar-banner`, ni `util-tile-calendar-logo`. Le jour et le mois restent à
  * `DesignSystemSentinel`.
  *

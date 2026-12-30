@@ -21,8 +21,8 @@ namespace toolbox;
  * Le matériel se donne à la création et ne change plus. Pas de route de suppression : un entretien
  * retiré reste nommé par les entretiens faits de l'historique, et s'écrit `PUT maintenance/{id}` avec
  * `{"properties": ["status"], "status": "deleted"}`. Un corps sans `properties` doit tout porter,
- * `status` compris, dont la seule valeur acceptée est `deleted` : une modification porte donc
- * toujours `properties`, les fréquences ensemble, les deux échéances ensemble.
+ * `status` compris, dont `active` relu laisse l'entretien en place. Avec `properties`, les fréquences
+ * s'écrivent ensemble, les deux échéances ensemble.
  *
  * `maintenanceList` écarte les entretiens retirés, que `?status=deleted` retrouve, comme `toolList`
  * écarte les matériels supprimés. Les entretiens faits une seule fois (`done`) restent rendus.
@@ -37,13 +37,14 @@ class Maintenance_0_1betaApi extends \ModuleApi {
 	/**
 	 * Les matériels de la structure tels que le carnet les montre, par requête : une liste de cent
 	 * entretiens ne relit le carnet qu'une fois. La clé est la requête et non la structure, pour que
-	 * rien ne survive à l'écriture qui a précédé la lecture.
+	 * rien ne survive à l'écriture qui a précédé la lecture. Commune aux instances : celle dont les closures lisent n'est
+	 * pas toujours celle que la route appelle (`afterUpdate()`).
 	 */
-	private \WeakMap $cEquipmentByData;
+	private static ?\WeakMap $cEquipmentByData = NULL;
 
 	public function __construct() {
 
-		$this->cEquipmentByData = new \WeakMap();
+		self::$cEquipmentByData ??= new \WeakMap();
 
 		$this->list(
 			'maintenanceList',
@@ -82,6 +83,11 @@ class Maintenance_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/** Relevées avant l'écriture pour dire ce que le corps change, les échéances se recalculent après elle. */
+	public function afterUpdate(\ApiData $data, array $properties): void {
+		unset(self::$cEquipmentByData[$data]);
+	}
+
 	/**
 	 * Ce que `MaintenanceLib::fill()` a posé sur l'entretien, lu dans le carnet de la structure : le
 	 * calcul de l'écran, pour que l'API et le carnet ne se contredisent jamais. Le carnet ne porte que
@@ -89,9 +95,9 @@ class Maintenance_0_1betaApi extends \ModuleApi {
 	 */
 	private function getFilled(\ApiData $data, Maintenance $e, string $property): mixed {
 
-		$this->cEquipmentByData[$data] ??= EquipmentLib::getByStructure($data->eStructure);
+		self::$cEquipmentByData[$data] ??= EquipmentLib::getByStructure($data->eStructure);
 
-		$cEquipment = $this->cEquipmentByData[$data];
+		$cEquipment = self::$cEquipmentByData[$data];
 
 		if($cEquipment->offsetExists($e['equipment']['id']) === FALSE) {
 			return NULL;

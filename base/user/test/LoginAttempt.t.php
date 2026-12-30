@@ -8,7 +8,8 @@ namespace user;
  * Tout se joue en transaction annulée par `tearDown()`, la dev étant partagée par plusieurs
  * sessions. L'adresse de la ligne de commande est remplacée par une adresse de test (TEST-NET-3),
  * le porteur des salons de l'équipe est retiré pour que rien ne parte, et les compteurs Redis de la limitation sont
- * effacés autour du cas qui passe par la vraie `ConnectionLib::logIn()`.
+ * effacés autour du cas qui passe par la vraie `ConnectionLib::logIn()`. Le menu des rangs de l'administration se juge
+ * dans `AdminAccount.t.php`.
  *
  * Lancement : dev/test package=user file=LoginAttempt
  */

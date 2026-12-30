@@ -15,6 +15,14 @@
  * duration: in `action=A,B`, B waits at every round for as many as a hundred tasks of A. The comma
  * list is for grouping fast families, never for sharing a line with a slow one.
  *
+ * **A family is served by several processes when several crontab lines name it**, one process per
+ * line: `TaskLib::reserve()` gives each task to one of them only. Spread their minutes over the hour
+ * (0, 20, 40), so that they do not all stop at once and one pass after another takes over. Two tasks
+ * of the family then run at the same moment, so its consumer must hold against a twin whose writes
+ * it cannot see yet: add the line once that is proven with two connections, and not before the runners
+ * started before the deployment have all ended. A runner keeps the code it started with, and it
+ * finishes the round it is in past the full hour, up to `QueueLib::BATCH` tasks of each action.
+ *
  * php framework/lime.php -e prod queue/cron/run action=notification.shop-sale,notification.shop-date-end
  */
 new Page()
@@ -27,7 +35,7 @@ new Page()
 			throw new \Exception('queue/cron/run: action= parameter is required');
 		}
 
-		$actions = array_map('trim', explode(',', GET('action')));
+		$actions = array_map(trim(...), explode(',', GET('action')));
 
 		foreach($actions as $action) {
 

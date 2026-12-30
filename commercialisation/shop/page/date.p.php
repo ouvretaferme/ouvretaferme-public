@@ -120,7 +120,7 @@ new \shop\DatePage()
 		$cSale = \selling\SaleLib::getForLabelsByDate($eStructure, $data->e, selectItems: TRUE, selectPoint: TRUE);
 
 		$hasStructure = $data->e['shop']->isShared();
-		$hasVat = $hasStructure ? TRUE : $data->e['structure']->hasVat();
+		$hasVat = ($hasStructure or \selling\CsvLib::hasVat($data->e['structure'], $cSale));
 
 		$export = \selling\CsvLib::getExportItemsBySales($cSale, $hasVat, $hasStructure);
 		array_unshift($export, new \selling\CsvUi()->getExportItemsBySalesHeader($hasVat, $hasStructure));
@@ -204,6 +204,9 @@ new Page(function($data) {
 		$fw->validate();
 
 		\shop\DateLib::createCollection($cDate);
+
+		// Une série dont un jour a été pris entre le formulaire et l'enregistrement est refusée (`DateLib::createCollection()`)
+		$fw->validate();
 
 		throw new ReloadAction('shop', 'Date::createdCollection');
 
@@ -309,12 +312,19 @@ new Page()
 		// de la structure qui vend la date, ou, sur une boutique partagée, de la gamme qu'un participant
 		// y a ouverte (RangeLib::hasCatalog()) : Shop::validateShare() ne suffit pas, sur une boutique
 		// personnelle elle juge le droit sur la boutique et non la structure du catalogue.
+		// Sur une boutique personnelle, le catalogue est l'un de ceux que l'écran propose : actif, et de la clientèle de la date.
 		if($newStatus) {
 
 			if($data->eDate['shop']->isShared()) {
 				$data->eCatalog->validateShop($data->eDate['shop']);
 			} else {
+
 				$data->eCatalog->validateProperty('structure', $data->eDate['structure']);
+
+				if(\catalog\CatalogLib::getForShop($data->eDate['shop'], $data->eDate['type'], [$data->eCatalog['id']])->offsetExists($data->eCatalog['id']) === FALSE) {
+					throw new NotExpectedAction('Catalog not offered for this date');
+				}
+
 			}
 
 		}

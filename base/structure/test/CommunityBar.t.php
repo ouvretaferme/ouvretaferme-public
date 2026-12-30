@@ -107,6 +107,35 @@ class CommunityBarTest extends \Test {
 
 	}
 
+	/** Un jeton prend le nom court que sa rubrique déclare ; sa feuille et un rang de Plus, où la place ne manque pas, gardent le nom entier. */
+	public function testShortName(): void {
+
+		$tabs = $this->getTabs([
+			'home' => [],
+			'quotation' => ['collect', 'result'],
+			'members' => [],
+			'learning' => [],
+			'aid' => [],
+			'settings' => []
+		]);
+		$tabs['quotation']['short'] = 'Court quotation';
+		$tabs['aid']['short'] = 'Court aid';
+
+		$tokens = StructureCommunityUi::getBarTabs($tabs, 'home');
+		$bar = StructureCommunityUi::getBar($tokens);
+
+		$this->assertEquals(1, preg_match_all('/label">Court quotation</', $bar), 'le jeton porte le nom court');
+		$this->assertEquals(0, substr_count($bar, 'Rubrique quotation'), 'et lui seul');
+		$this->assertEquals(1, preg_match_all('/label">Rubrique members</', $bar), 'une rubrique sans nom court garde le sien');
+
+		$sheets = StructureCommunityUi::getBarSheets($tokens);
+
+		$this->assertTrue(str_contains($sheets, 'Rubrique quotation'), 'la feuille porte le nom entier');
+		$this->assertTrue(str_contains($sheets, 'Rubrique aid'), 'un rang de Plus aussi');
+		$this->assertFalse(str_contains($sheets, 'Court '), 'aucun nom court dans les feuilles');
+
+	}
+
 	/**
 	 * Des rubriques `[clé => [pages]]` dans la forme que les gabarits passent à `getBarTabs()`, chaque adresse
 	 * et chaque icône nommée d'après sa clé pour que les assertions les reconnaissent.

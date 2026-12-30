@@ -51,8 +51,8 @@ class PanelUi {
 				$h .= \main\DesignUi::getDeckHead(
 					'lock-fill',
 					'commercialisation',
-					s("Renseignez vos prix pour accéder aux données complètes !"),
-					s("Les prix ci-dessous sont ouverts à tous. Votre position, votre écart à la moyenne et les données régionales sont réservés aux producteurs qui transmettent les leurs."),
+					s("Renseignez vos prix pour accéder aux données complètes"),
+					s("Les prix nationaux sont ouverts à tous. Votre position, votre écart à la référence et les données régionales sont réservés aux producteurs qui transmettent les leurs."),
 					more: $action,
 					after: $preview,
 					large: TRUE

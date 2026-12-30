@@ -3,11 +3,17 @@ namespace vat;
 
 Class VatLib {
 
+	/** La clé de getDepositDroppedByRate() pour un produit au taux 0 sous la règle exonérée. */
+	private const DEPOSIT_DROPPED_EXEMPT = 'exempt';
+
+	// La clé de la photo de la comptabilité (Declaration collectedData) qui dit que l'enregistrement a lu la base basculée
+	// sur la facture (getFlipBases()). Elle n'est pas une case : une case absente de la comptabilité du jour ne se compare
+	// pas (CerfaLib::getChangedFields())
+	const string FLIP_BASE_KEY = 'flipBaseOnInvoice';
+
 	/**
 	 * La suite commune des pages de la déclaration de TVA, une fois la structure chargée et son accès à la comptabilité
-	 * validé par la page elle-même. Une structure assujettie en cours d'exercice a une déclaration à faire :
-	 * l'assujettissement se lit sur tout l'exercice, pas à son premier jour. Une réponse encore absente passe, la porte la
-	 * pose.
+	 * validé par la page elle-même.
 	 */
 	public static function load(\stdClass $data): void {
 
@@ -15,22 +21,90 @@ Class VatLib {
 			throw new \RedirectAction('/comptabilite/parametrer?structure='.$data->eStructure['id']);
 		}
 
-		if(
-			\structure\ConfigurationLib::getConfigurationForDate($data->eStructure, 'hasVat', $data->eStructure['eFinancialYear']['startDate']) === FALSE and
-			\structure\ConfigurationLib::getHasVatPeriods($data->eStructure, $data->eStructure['eFinancialYear']['startDate'], $data->eStructure['eFinancialYear']['endDate']) === []
-		) {
+		if(self::isDeclarationOpen($data->eStructure) === FALSE) {
 			throw new \NotExistsAction();
 		}
 
 	}
 
 	/**
-	 * $eFinancialYear est l'exercice sélectionné dans l'application, qui sert seulement de point de
-	 * départ : la période recherchée peut appartenir au précédent, comme à l'écran.
+	 * Une structure assujettie en cours d'exercice a une déclaration à faire : l'assujettissement se lit sur tout
+	 * l'exercice sélectionné, pas à son premier jour. Une réponse encore absente passe, la porte la pose.
 	 */
-	public static function getPeriodForDates(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $from, string $to): ?array {
+	public static function isDeclarationOpen(\structure\Structure $eStructure): bool {
 
-		return self::getAllPeriodForDeclaration($eStructure, $eFinancialYear)[$from.'|'.$to] ?? NULL;
+		$eFinancialYear = $eStructure['eFinancialYear'];
+
+		return (
+			\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eFinancialYear['startDate']) !== FALSE or
+			\structure\ConfigurationLib::getHasVatPeriods($eStructure, $eFinancialYear['startDate'], $eFinancialYear['endDate']) !== []
+		);
+
+	}
+
+	/**
+	 * La période qui commence à cette date, NULL s'il n'y en a pas. L'exercice sélectionné dans l'application est lu
+	 * d'abord, puis tous les autres : il ne propose plus une période dont l'échéance est passée avant son ouverture, et
+	 * une adresse ou un formulaire ouverts plus tôt la désignent encore.
+	 *
+	 * @param ?string $to La fin de la période. NULL quand l'adresse ne porte que son début.
+	 */
+	public static function getPeriodForDates(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $from, ?string $to = NULL): ?array {
+
+		$isAsked = fn(array $period) => ($period['from'] === $from and ($to === NULL or $period['to'] === $to));
+
+		$period = array_find(self::getAllPeriodForDeclaration($eStructure, $eFinancialYear), $isAsked);
+
+		if($period !== NULL) {
+			return $period;
+		}
+
+		$cFinancialYear = \financialYear\FinancialYearLib::getAll();
+		$cFinancialYearOther = $cFinancialYear->find(fn($eFinancialYearOther) => $eFinancialYearOther->is($eFinancialYear) === FALSE, clone: FALSE);
+		$periodsComputed = self::getPeriods($eStructure, $cFinancialYear);
+
+		foreach($cFinancialYearOther as $eFinancialYearOther) {
+
+			$period = array_find(self::getPeriodsOfFinancialYear($eFinancialYearOther, $cFinancialYear, $periodsComputed), $isAsked);
+
+			if($period !== NULL) {
+				return $period;
+			}
+
+		}
+
+		if($to === NULL or \Filter::check('date', $from) === FALSE or \Filter::check('date', $to) === FALSE) {
+			return NULL;
+		}
+
+		// Un brouillon garde ses dates quand la fréquence de l'exercice change : aucune règle ne produit plus sa période
+		$eDeclaration = DeclarationLib::getByDates($from, $to);
+
+		return $eDeclaration->hasData() ? self::getPeriodForDeclaration($eStructure, $eDeclaration) : NULL;
+
+	}
+
+	/**
+	 * La période que l'adresse d'une page demande, NULL si elle n'existe pas. Sans date, c'est la période à déclarer de
+	 * l'exercice sélectionné.
+	 *
+	 * @param Declaration $eDeclaration Celle que l'adresse désigne par son numéro. Elle ne compte que si elle commence à
+	 *                    la date demandée : le menu retire la date et garde le numéro quand l'exercice sélectionné change,
+	 *                    et le même numéro désigne une autre période dans une autre structure.
+	 */
+	public static function getPeriodForAddress(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $from, Declaration $eDeclaration): ?array {
+
+		if($from === '') {
+
+			$allPeriods = self::getAllPeriodForDeclaration($eStructure, $eFinancialYear);
+
+			return ($allPeriods === []) ? NULL : self::extractCurrentPeriod($allPeriods, $from);
+
+		}
+
+		$isAsked = ($eDeclaration->notEmpty() and $eDeclaration['from'] === $from);
+
+		return self::getPeriodForDates($eStructure, $eFinancialYear, $from, $isAsked ? $eDeclaration['to'] : NULL);
 
 	}
 
@@ -980,12 +1054,374 @@ Class VatLib {
 
 	public static function getTurnoverOperations(\Search $search = new \Search()): \Collection {
 
-		return \journal\OperationLib::applySearch($search)
+		return self::getTurnoverModel(\journal\OperationLib::applySearch($search))
 			->select([
 				'compte' => new \Sql('SUBSTRING(accountNumber, 1, 2)', 'int'),
+				// Une vente, ou l'escompte accordé, inscrit au 665 (PCG, art. 1221-66), qui réduit sa base
+				// (CGI, art. 267, II, 1° ; repris au 1er janvier 2027 par CIBS, art. L213-71)
+				'isSale' => new \Sql('accountLabel LIKE "'.\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS.'%" OR accountLabel LIKE "'.\account\AccountSetting::CHARGE_ESCOMPTES_ACCOUNT_CLASS.'%"', 'bool'),
 				'vatRate',
 				'amount' => new \Sql('SUM(IF(type = "credit", amount, -1 * amount))', 'float'),
 			])
+			->group(['compte', 'isSale', 'vatRate'])
+			->getCollection()
+			->mergeCollection(self::getDepositAdvanceVatOperations($search))
+			->mergeCollection(self::getDepositDroppedOperations($search));
+
+	}
+
+	/**
+	 * La TVA que le 4191 d'un acompte compté au chiffre d'affaires porte encore : il entre pour son TTC, et seul son hors
+	 * taxe est une base (CGI, art. 266, 1, a). Sa TVA attend au 44587 de la même pièce, de sens contraire, que la facture
+	 * d'acompte débite et que la finale qui la reprend crédite : l'ajouter, signée comme les ventes, ramène l'acompte à sa
+	 * base (50,00 − 2,61) et la reprise à la sienne (−50,00 + 2,61). Même lecture que
+	 * \financialYear\EntryBalanceLib::getHtRatio().
+	 *
+	 * Le 44587 n'a pas de taux : l'export écrit chaque 44587 juste après le 4191 de son taux
+	 * (\preaccounting\FecLib::reverseDepositItem()), et l'import garde cet ordre. Il prend donc le taux du dernier 4191
+	 * qui le précède dans sa pièce, et ne compte que si ce 4191 compte. La même lecture vaut pour un acompte importé
+	 * avant que le 4191 de la reprise porte son taux.
+	 */
+	private static function getDepositAdvanceVatOperations(\Search $search): \Collection {
+
+		$cOperationAdvance = self::getTurnoverModel(\journal\OperationLib::applySearch($search))
+			->select(['id', 'hash', 'vatRate'])
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%')
+			->whereVatRate('>', 0)
+			->getCollection(NULL, NULL, 'id');
+
+		$amounts = [];
+
+		foreach(self::getDepositVatByAdvance($cOperationAdvance) as $operationId => $amount) {
+			$vatRate = (string)(float)$cOperationAdvance[$operationId]['vatRate'];
+			$amounts[$vatRate] = ($amounts[$vatRate] ?? 0.0) + $amount;
+		}
+
+		$cOperationVat = new \Collection();
+
+		foreach($amounts as $vatRate => $amount) {
+			$cOperationVat[] = new \journal\Operation([
+				'compte' => (int)substr(\account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS, 0, 2),
+				'isSale' => FALSE,
+				'vatRate' => (float)$vatRate,
+				'amount' => round($amount, 2),
+			]);
+		}
+
+		return $cOperationVat;
+
+	}
+
+	/**
+	 * Un acompte à un taux que sa finale ne porte plus reste déclaré à sa période, à son taux : sa taxe est due du seul
+	 * fait de sa facturation (CGI, art. 283, 3 ; repris au 1er janvier 2027 par CIBS, art. L212-9 ; CIBS, art. L215-11). La
+	 * reprise de la finale prend cette taxe sur son produit (\preaccounting\FecLib::getDepositProductByRate()), et y met le
+	 * hors taxe de l'acompte aux taux qu'elle porte. Deux corrections en suivent, réparties au prorata du TTC des produits
+	 * de la pièce par taux, le taux le plus haut prenant le reste de l'arrondi :
+	 * - à un taux taxé, la base est celle que la finale énonce (CGI, ann. II, art. 242 nonies A, I, 11°) : la taxe retirée
+	 *   y revient. Avec 60 € à 5,5 % et 40 € à 20 %, un acompte de 50 € et une finale de 100 € à 5,5 %, la reprise rend
+	 *   91,45 € de produit, et la base est 91,45 + 3,34 = 94,79 € ;
+	 * - au taux 0, les opérations non imposables (case 0033 de la CA3, ligne 02 de la CA12A) ne portent que le chiffre
+	 *   d'affaires hors taxe que rien n'a déclaré : ni le hors taxe de l'acompte, déclaré à son taux, ni les bases taxées
+	 *   que la finale énonce. Avec un acompte de 50 € à 20 % et une finale de 100 € à 0 %, 91,66 − 41,66 = 50,00 € ; avec
+	 *   60 € à 5,5 % et 40 € à 20 %, un acompte de 50 € et une finale de 70 € à 5,5 % et 30 € à 0 %,
+	 *   100 − 3,65 − 3,34 − 66,35 − 16,66 = 10,00 €.
+	 *
+	 * Le 4191 de ce taux garde le taux sous la règle standard (\preaccounting\ImportLib::getDepositVat()), hors du
+	 * chiffre d'affaires, et son 44587 le suit dans la pièce. Seules les pièces qui portent un tel 4191 sont lues, et leurs
+	 * lignes telles que le journal les porte. Une finale dont la taxe attend son encaissement a ses bases taxées dans la
+	 * bascule : elle ne reçoit ici que la correction du taux 0, qui n'a pas de taxe à basculer.
+	 *
+	 * @return array<string, float> par taux, la taxe qui revient à la base d'un taux taxé, le montant (négatif) qui sort
+	 * du taux 0, sous DEPOSIT_DROPPED_EXEMPT pour la règle exonérée
+	 */
+	private static function getDepositDroppedByRate(\Search $search): array {
+
+		$amounts = [];
+
+		$mOperationDropped = \journal\OperationLib::applySearch($search);
+
+		foreach(self::getDepositDroppedShares($mOperationDropped) as ['isPending' => $isPending, 'taxed' => $taxed, 'zero' => $zero]) {
+
+			// Les bases d'une pièce dont la taxe attend son encaissement entrent par sa bascule (getFlipBases())
+			$shares = $isPending ? $zero : $taxed + $zero;
+
+			foreach($shares as $vatRate => $amount) {
+				$amounts[$vatRate] = ($amounts[$vatRate] ?? 0.0) + $amount;
+			}
+
+		}
+
+		return array_map(fn(float $amount) => round($amount, 2), $amounts);
+
+	}
+
+	/**
+	 * Les corrections de getDepositDroppedByRate(), pièce par pièce, pour les 4191 de taux disparu que retient le modèle
+	 * donné.
+	 *
+	 * @return array<string, array{isPending: bool, taxed: array<string, float>, zero: array<string, float>}> par pièce, si
+	 * sa taxe attend son encaissement, la taxe qui revient aux taux taxés et ce qui sort du taux 0
+	 */
+	private static function getDepositDroppedShares(\journal\OperationModel $mOperationDropped): array {
+
+		$cOperationDropped = $mOperationDropped
+			->select(['id', 'hash', 'type', 'amount'])
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%')
+			->whereVatRate('>', 0)
+			->whereVatRule(\journal\Operation::VAT_STD)
+			->getCollection(NULL, NULL, 'id');
+
+		// La taxe et le hors taxe (négatif, signé comme les ventes) de chaque pièce
+		$dropped = [];
+
+		foreach(self::getDepositVatByAdvance($cOperationDropped) as $operationId => $tax) {
+
+			$eOperation = $cOperationDropped[$operationId];
+			$amount = ($eOperation['type'] === \journal\Operation::CREDIT) ? $eOperation['amount'] : -1 * $eOperation['amount'];
+
+			$dropped[$eOperation['hash']]['tax'] = ($dropped[$eOperation['hash']]['tax'] ?? 0.0) + $tax;
+			$dropped[$eOperation['hash']]['excludingVat'] = ($dropped[$eOperation['hash']]['excludingVat'] ?? 0.0) + $amount + $tax;
+
+		}
+
+		if($dropped === []) {
+			return [];
+		}
+
+		$cOperationProduct = \journal\Operation::model()
+			->select(['hash', 'vatRate', 'vatRule', 'vatAccountNumber', 'amount' => new \Sql('SUM(IF(type = "credit", amount, -1 * amount))', 'float')])
+			->whereHash('IN', array_keys($dropped))
+			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS.'%')
+			->whereVatRule('IN', [\journal\Operation::VAT_STD_COLLECTED, \journal\Operation::VAT_0])
+			->group(['hash', 'vatRate', 'vatRule', 'vatAccountNumber'])
+			->getCollection();
+
+		$productsByHash = [];
+		$pendingByHash = [];
+
+		foreach($cOperationProduct as $eOperation) {
+
+			if(\account\AccountLabelLib::isFromClass((string)$eOperation['vatAccountNumber'], \account\AccountSetting::VAT_SELL_PENDING_CLASS)) {
+				$pendingByHash[$eOperation['hash']] = TRUE;
+			}
+
+			// Le taux 0 se déclare par deux voies : la règle exonérée par RawLib::otherNonTaxable(), la règle collectée
+			// par les ventes à un taux sans ligne (Ca3_2025Lib::collect(), Ca12a_2025Lib::collect())
+			$vatRate = ($eOperation['vatRule'] === \journal\Operation::VAT_0) ? self::DEPOSIT_DROPPED_EXEMPT : (string)(float)$eOperation['vatRate'];
+
+			$productsByHash[$eOperation['hash']][$vatRate] = ($productsByHash[$eOperation['hash']][$vatRate] ?? 0.0) + $eOperation['amount'] * (1 + (float)$eOperation['vatRate'] / 100);
+
+		}
+
+		$shares = [];
+
+		foreach($dropped as $hash => ['tax' => $tax, 'excludingVat' => $excludingVat]) {
+
+			$amountsIncludingVat = $productsByHash[$hash] ?? [];
+			$total = round(array_sum($amountsIncludingVat), 2);
+
+			if($total === 0.0) {
+				continue;
+			}
+
+			$amountsTaxed = array_filter($amountsIncludingVat, fn(float $amount, string $vatRate) => (float)$vatRate > 0.0, ARRAY_FILTER_USE_BOTH);
+			$amountsZero = array_diff_key($amountsIncludingVat, $amountsTaxed);
+
+			// La part de la taxe qui revient aux taux taxés, au prorata de leur TTC : toute la taxe sans produit au taux 0
+			$taxTaxed = ($amountsZero === []) ? round($tax, 2) : round($tax * array_sum($amountsTaxed) / $total, 2);
+
+			$taxed = [];
+			$zero = [];
+
+			self::shareDepositDropped($taxed, $amountsTaxed, $taxTaxed);
+
+			// Le taux 0 ne garde que ce que rien n'a déclaré : le chiffre d'affaires hors taxe, moins le hors taxe de
+			// l'acompte déjà déclaré à son taux, moins les bases taxées que la finale énonce
+			self::shareDepositDropped($zero, $amountsZero, round($excludingVat - $taxTaxed, 2));
+
+			$shares[$hash] = ['isPending' => isset($pendingByHash[$hash]), 'taxed' => $taxed, 'zero' => $zero];
+
+		}
+
+		return $shares;
+
+	}
+
+	/**
+	 * Répartit un montant entre les taux donnés au prorata de leur TTC, le dernier dans l'ordre des taux prenant le reste
+	 * de l'arrondi, et l'ajoute à `$amounts`.
+	 *
+	 * @param array<string, float> $amountsIncludingVat le TTC des produits de la pièce par taux
+	 */
+	private static function shareDepositDropped(array &$amounts, array $amountsIncludingVat, float $amount): void {
+
+		if($amountsIncludingVat === []) {
+			return;
+		}
+
+		ksort($amountsIncludingVat, SORT_NUMERIC);
+
+		$total = round(array_sum($amountsIncludingVat), 2);
+		$lastVatRate = array_key_last($amountsIncludingVat);
+		$left = $amount;
+
+		foreach($amountsIncludingVat as $vatRate => $amountIncludingVat) {
+
+			// Des produits qui s'annulent n'ont pas de prorata : le dernier taux prend tout
+			$share = ($vatRate === $lastVatRate) ? $left : (($total === 0.0) ? 0.0 : round($amount * $amountIncludingVat / $total, 2));
+			$left = round($left - $share, 2);
+
+			$amounts[$vatRate] = ($amounts[$vatRate] ?? 0.0) + $share;
+
+		}
+
+	}
+
+	/** Les bases de la finale par taux, corrigées d'un acompte à un taux qu'elle ne porte plus (getDepositDroppedByRate()). */
+	private static function getDepositDroppedOperations(\Search $search): \Collection {
+
+		$cOperationBase = new \Collection();
+
+		foreach(self::getDepositDroppedByRate($search) as $vatRate => $amount) {
+
+			if($vatRate === self::DEPOSIT_DROPPED_EXEMPT) {
+				continue;
+			}
+
+			$cOperationBase[] = new \journal\Operation([
+				'compte' => (int)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS,
+				'isSale' => TRUE,
+				'vatRate' => (float)$vatRate,
+				'amount' => $amount,
+			]);
+
+		}
+
+		return $cOperationBase;
+
+	}
+
+	/**
+	 * La reprise d'un acompte taxé que l'import d'avant écrivait en produit au taux 0 sous la règle collectée : un 4191
+	 * débité sans taux, suivi de la TVA à régulariser qu'il solde (getDepositVatByAdvance()), et le produit de la reprise
+	 * au taux 0 dans la même pièce. Ce produit n'est pas une opération exonérée constituant le chiffre d'affaires (notice
+	 * 3517-AGR, ligne 02) : le chiffre d'affaires de l'acompte est déjà déclaré au taux de sa facture. Dans chaque pièce,
+	 * seul sort le produit au taux 0 dont le montant vaut le hors taxe d'un de ces 4191 (TTC moins sa TVA à régulariser) :
+	 * une vente à 0 % de la même pièce reste dans la ligne. Le 4191 au taux 0 d'un acompte qui n'a pas été taxé n'est
+	 * suivi d'aucune TVA à régulariser, et reste hors du calcul.
+	 */
+	public static function getDepositLegacyTakeover(\Search $search): float {
+
+		$cOperationAdvance = \journal\OperationLib::applySearch($search)
+			->select(['id', 'hash', 'type', 'amount'])
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%')
+			->whereType(\journal\Operation::DEBIT)
+			->whereVatRate(0)
+			->getCollection(NULL, NULL, 'id');
+
+		$advances = [];
+
+		foreach(self::getDepositVatByAdvance($cOperationAdvance) as $operationId => $tax) {
+
+			if($tax <= 0.0) {
+				continue;
+			}
+
+			$eOperation = $cOperationAdvance[$operationId];
+			$advances[$eOperation['hash']][] = round($eOperation['amount'] - $tax, 2);
+
+		}
+
+		if($advances === []) {
+			return 0.0;
+		}
+
+		$cOperationProduct = \journal\Operation::model()
+			->select(['hash', 'amount'])
+			->whereHash('IN', array_keys($advances))
+			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS.'%')
+			->whereVatRule(\journal\Operation::VAT_STD_COLLECTED)
+			->whereVatRate(0)
+			->whereType(\journal\Operation::CREDIT)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		$amount = 0.0;
+
+		// Chaque hors taxe de 4191 retire au plus un produit, du même montant
+		foreach($cOperationProduct as $eOperation) {
+
+			$position = array_search(round((float)$eOperation['amount'], 2), $advances[$eOperation['hash']], TRUE);
+
+			if($position !== FALSE) {
+				$amount += $eOperation['amount'];
+				unset($advances[$eOperation['hash']][$position]);
+			}
+
+		}
+
+		return $amount;
+
+	}
+
+	/** Ce qui sort des opérations non imposables quand la finale ne porte plus un taux de son acompte (getDepositDroppedByRate()). */
+	public static function getDepositDroppedNonTaxable(\Search $search): float {
+		return self::getDepositDroppedByRate($search)[self::DEPOSIT_DROPPED_EXEMPT] ?? 0.0;
+	}
+
+	/**
+	 * La taxe que chaque 4191 donné porte encore, signée comme les ventes : la somme des 44587 qui le suivent dans sa
+	 * pièce, jusqu'au 4191 suivant. Un 4191 sans 44587 n'a rien.
+	 *
+	 * @return array<int, float> par identifiant du 4191
+	 */
+	private static function getDepositVatByAdvance(\Collection $cOperationAdvance): array {
+
+		if($cOperationAdvance->empty()) {
+			return [];
+		}
+
+		$cOperation = \journal\Operation::model()
+			->select(['id', 'hash', 'accountLabel', 'type', 'amount'])
+			->whereHash('IN', array_unique($cOperationAdvance->getColumn('hash')))
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS.'%'),
+			)
+			->sort(['hash' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		$amounts = [];
+		$eOperationAdvance = new \journal\Operation();
+
+		foreach($cOperation as $eOperation) {
+
+			if(\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS)) {
+				$eOperationAdvance = $eOperation;
+				continue;
+			}
+
+			if(
+				$eOperationAdvance->empty() or
+				$eOperationAdvance['hash'] !== $eOperation['hash'] or
+				$cOperationAdvance->offsetExists($eOperationAdvance['id']) === FALSE
+			) {
+				continue;
+			}
+
+			$amounts[$eOperationAdvance['id']] = ($amounts[$eOperationAdvance['id']] ?? 0.0) + ($eOperation['type'] === \journal\Operation::CREDIT ? $eOperation['amount'] : -1 * $eOperation['amount']);
+
+		}
+
+		return $amounts;
+
+	}
+
+	/** Les écritures que le chiffre d'affaires retient, sur le modèle donné. */
+	private static function getTurnoverModel(\journal\OperationModel $mOperation): \journal\OperationModel {
+
+		return $mOperation
 			->or(
 				// Soit c'est de la TVA standard => on doit vérifier les numéros de compte : la même
 				// règle désigne de la TVA déductible sur un compte de charge
@@ -1018,9 +1454,7 @@ Class VatLib {
 			->where('NOT '.self::getRegularizationPieceSql())
 			// La vente omise d'une période passée, que la correction d'un cahier écrit dans celle-ci, n'est pas une vente de
 			// la période : sa taxe se déclare en insuffisance (getCashLedgerSaleTax())
-			->where('NOT '.\journal\OperationLib::getCashLedgerHashSql())
-			->group(['compte', 'vatRate'])
-			->getCollection();
+			->where('NOT '.\journal\OperationLib::getCashLedgerHashSql());
 
 	}
 
@@ -1034,7 +1468,7 @@ Class VatLib {
 	public static function getPendingFlipOperations(\Search $search = new \Search()): \Collection {
 
 		return self::applyUnlinkedVat($search)
-			->select(['accountNumber', 'amount', 'type', 'vatRate'])
+			->select(['id', 'hash', 'date', 'document', 'accountNumber', 'accountLabel', 'amount', 'type', 'vatRate'])
 			->whereVatRule('IN', [\journal\Operation::VAT_STD_COLLECTED, \journal\Operation::VAT_STD_DEDUCTIBLE])
 			->where(self::getPendingLineModel()->existsSql())
 			->getCollection();
@@ -1048,6 +1482,11 @@ Class VatLib {
 	 * là où la liquidation crédite le 4456 et débite le 4457. La pièce d'une omission de TVA collectée est écartée aussi :
 	 * la déclaration la compte en régularisation. Un import ne pose pas toujours la règle de TVA de la ligne,
 	 * donc son absence ne l'écarte pas.
+	 *
+	 * Chaque ligne dit si elle est la taxe d'un achat (`isPurchaseTax`), son montant, négatif pour un avoir (`tax`), la
+	 * dernière année où une déclaration déposée peut la déduire (`deductionYear`), si cette année est passée
+	 * (`isDeductionLost`), et si les charges en face la justifient (`isTaxCertain`) : aucune n'a déjà sa TVA, toutes peuvent
+	 * en avoir une, et un taux de la grille sur leur total la redonne au centime.
 	 */
 	public static function getUnlinkedOperations(\Search $search = new \Search()): \Collection {
 
@@ -1057,8 +1496,8 @@ Class VatLib {
 			' AND m1.isOpening = 0'.
 			' AND NOT '.self::getSettlementLineModel()->existsSql();
 
-		return self::applyUnlinkedVat($search)
-			->select(['id', 'hash', 'date', 'accountNumber', 'accountLabel', 'document', 'financialYear', 'description', 'vatRate', 'amount'])
+		$cOperation = self::applyUnlinkedVat($search)
+			->select(['id', 'hash', 'date', 'accountNumber', 'accountLabel', 'document', 'financialYear' => \financialYear\FinancialYearElement::getSelection(), 'description', 'vatRate', 'type', 'amount', 'number', 'vatDeclaration', 'isOpening'])
 			->or(
 				fn() => $this->whereVatRate('>', 0)->whereVatRule('IN', [\journal\Operation::VAT_STD_COLLECTED, \journal\Operation::VAT_STD_DEDUCTIBLE]),
 				fn() => $this->where($withoutRate),
@@ -1066,6 +1505,61 @@ Class VatLib {
 			->where('NOT '.self::getPendingLineModel()->existsSql())
 			->sort(['date' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
+
+		if($cOperation->empty()) {
+			return $cOperation;
+		}
+
+		$deadlineFrom = self::getDeductionDeadlineFrom(new \Search());
+		$vatRates = array_filter(\product\ProductSetting::getVatRates(\structure\Structure::getConnected()), fn(int|float|null $vatRate) => $vatRate > 0.0);
+
+		$ccOperationOrigin = \journal\Operation::model()
+			->select(['id', 'hash', 'accountLabel', 'type', 'amount'])
+			->whereHash('IN', array_unique($cOperation->getColumn('hash')))
+			// Une charge qui a déjà sa TVA n'en justifie pas une seconde : c'est plutôt un doublon
+			->where('NOT '.new \journal\OperationModel()->where('s1.operation', new \Sql('m1.id'))->existsSql())
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::ASSET_GENERAL_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::CHARGE_ACCOUNT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEPOSIT_CLASS.'%'),
+			)
+			->getCollection(index: ['hash', 'id']);
+
+		foreach($cOperation as $eOperation) {
+
+			$cOperationOrigin = $ccOperationOrigin->offsetExists($eOperation['hash']) ?
+				$ccOperationOrigin[$eOperation['hash']]->find(fn(\journal\Operation $e) => ($e['type'] === $eOperation['type'])) :
+				new \Collection();
+
+			$amount = $cOperationOrigin->sum('amount');
+
+			$eOperation['isPurchaseTax'] = \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX);
+			$eOperation['tax'] = (($eOperation['type'] === \journal\Operation::DEBIT) === $eOperation['isPurchaseTax']) ? $eOperation['amount'] : -$eOperation['amount'];
+			$eOperation['deductionYear'] = (int)mb_substr($eOperation['date'], 0, 4) + self::DEDUCTION_YEARS;
+			$eOperation['isDeductionLost'] = ($eOperation['date'] < $deadlineFrom);
+			$eOperation['isTaxCertain'] = (
+				$cOperationOrigin->notEmpty() and
+				$cOperationOrigin->contains(fn(\journal\Operation $e) => \account\AccountLib::acceptPurchaseVat($e['accountLabel']) === FALSE) === FALSE and
+				array_any($vatRates, fn(int|float $vatRate) => round(abs(round($amount * $vatRate / 100, 2) - $eOperation['amount']), 2) <= 0.01)
+			);
+
+		}
+
+		return $cOperation;
+
+	}
+
+	/**
+	 * Les mêmes lignes pour les écrans d'une déclaration. Déposée, elle n'a plus rien à chercher avant de partir, et une case
+	 * corrigée à la main a pu les compter.
+	 */
+	public static function getUnlinkedForDeclaration(Declaration $eDeclaration, \Search $search): \Collection {
+
+		if($eDeclaration->notEmpty() and $eDeclaration['status'] !== Declaration::DRAFT) {
+			return new \Collection();
+		}
+
+		return self::getUnlinkedOperations($search);
 
 	}
 
@@ -1094,6 +1588,55 @@ Class VatLib {
 	}
 
 	/**
+	 * Le solde débiteur de lignes de compte 4456, réparti entre le 44562 et le 44566.
+	 *
+	 * Le 44567 débiteur n'y entre pas : c'est le crédit d'une déclaration déjà déposée, que la suivante reprend sur sa
+	 * ligne de report. L'article 208 de l'annexe II au CGI le sépare (II) de la taxe dont la déduction a été omise (I).
+	 * Créditeur, il se retranche : c'est un crédit que l'État a remboursé sans qu'une liquidation l'ait d'abord débité,
+	 * donc une taxe déjà rendue. Son point le plus bas compte, jour après jour : le crédit qu'une liquidation constate
+	 * plus tard est un autre crédit, et n'annule pas ce remboursement.
+	 *
+	 * @return array<string, float>
+	 */
+	private static function sumDeductibleTax(\Collection $cOperation): array {
+
+		$byClass = [];
+		$creditByDate = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$amount = ($eOperation['type'] === \journal\Operation::DEBIT) ? $eOperation['amount'] : -$eOperation['amount'];
+
+			if(str_starts_with($eOperation['accountLabel'], \account\AccountSetting::VAT_CREDIT_CLASS)) {
+				$date = $eOperation['isOpening'] ? '' : $eOperation['date'];
+				$creditByDate[$date] = round(($creditByDate[$date] ?? 0.0) + $amount, 2);
+				continue;
+			}
+
+			$class = str_starts_with($eOperation['accountLabel'], \account\AccountSetting::VAT_ASSET_CLASS) ? \account\AccountSetting::VAT_ASSET_CLASS : \account\AccountSetting::VAT_BUY_CLASS_ACCOUNT;
+			$byClass[$class] = round(($byClass[$class] ?? 0.0) + $amount, 2);
+
+		}
+
+		ksort($creditByDate);
+
+		$credit = 0.0;
+		$refunded = 0.0;
+
+		foreach($creditByDate as $amount) {
+			$credit = round($credit + $amount, 2);
+			$refunded = min($refunded, $credit);
+		}
+
+		if($refunded < 0) {
+			$byClass[\account\AccountSetting::VAT_BUY_CLASS_ACCOUNT] = round(($byClass[\account\AccountSetting::VAT_BUY_CLASS_ACCOUNT] ?? 0.0) + $refunded, 2);
+		}
+
+		return $byClass;
+
+	}
+
+	/**
 	 * La TVA déductible que l'exercice reprend à ses à-nouveaux et qu'aucune déclaration n'a encore déduite, sur la
 	 * déclaration qui commence le $from.
 	 *
@@ -1118,23 +1661,15 @@ Class VatLib {
 		}
 
 		$cOperationOpening = \journal\Operation::model()
-			->select(['accountLabel', 'type', 'amount'])
+			->select(['accountLabel', 'type', 'amount', 'date', 'isOpening'])
 			->whereFinancialYear($eFinancialYear)
 			->whereIsOpening(TRUE)
 			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_CLASS_PREFIX.'%')
 			->getCollection();
 
-		$opening = [];
-
-		foreach($cOperationOpening as $eOperation) {
-
-			$class = str_starts_with($eOperation['accountLabel'], \account\AccountSetting::VAT_ASSET_CLASS) ? \account\AccountSetting::VAT_ASSET_CLASS : \account\AccountSetting::VAT_BUY_CLASS_ACCOUNT;
-			$opening[$class] = round(($opening[$class] ?? 0.0) + ($eOperation['type'] === \journal\Operation::DEBIT ? $eOperation['amount'] : -$eOperation['amount']), 2);
-
-		}
-
-		$opening = array_filter($opening, fn(float $amount) => $amount > 0);
+		$opening = self::sumDeductibleTax($cOperationOpening);
 		$openingTotal = round(array_sum($opening), 2);
+		$opening = array_filter($opening, fn(float $amount) => $amount > 0);
 
 		if($openingTotal <= 0) {
 			return $empty;
@@ -1161,7 +1696,7 @@ Class VatLib {
 		$settlement = self::getSettlementLineModel()->existsSql();
 
 		$mOperation = \journal\Operation::model()
-			->select(['type', 'amount'])
+			->select(['accountLabel', 'type', 'amount', 'date', 'isOpening'])
 			->whereFinancialYear($eFinancialYear)
 			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_CLASS_PREFIX.'%')
 			->or(
@@ -1175,12 +1710,7 @@ Class VatLib {
 			$mOperation->where('(m1.vatDeclaration IS NULL OR m1.vatDeclaration != '.(int)$eDeclaration['id'].')');
 		}
 
-		$balance = 0.0;
-
-		foreach($mOperation->getCollection() as $eOperation) {
-			$balance += ($eOperation['type'] === \journal\Operation::DEBIT ? $eOperation['amount'] : -$eOperation['amount']);
-		}
-
+		$balance = array_sum(self::sumDeductibleTax($mOperation->getCollection()));
 		$amount = round(max(0.0, min($openingTotal, $balance)), 2);
 
 		if($amount <= 0) {
@@ -1204,8 +1734,9 @@ Class VatLib {
 	 */
 	public static function getOpeningDeductibleTaxReport(\financialYear\FinancialYear $eFinancialYear, array $openingTax, array $cerfa, array $collectedData, int $precision): ?array {
 
-		// Une case que la comptabilité ne remplit pas est absente des valeurs collectées : elle vaut 0
-		$declaredBeyond = max(0.0, round(($cerfa['0059'] ?? 0) - ($collectedData['0059'] ?? 0), 2));
+		// Une case que la comptabilité ne remplit pas est absente des valeurs collectées, et une case vidée à la main est
+		// gardée en chaîne vide (CerfaLib::compute()) : l'une et l'autre valent 0
+		$declaredBeyond = max(0.0, round((float)($cerfa['0059'] ?? 0) - ($collectedData['0059'] ?? 0), 2));
 		$amount = round($openingTax['amount'] - $declaredBeyond, 2);
 
 		if(round($amount, $precision) <= 0) {
@@ -1264,13 +1795,14 @@ Class VatLib {
 	 */
 	private static function hasOpeningDeductibleDebit(\financialYear\FinancialYear $eFinancialYear): bool {
 
-		$balance = (float)\journal\Operation::model()
+		$cOperation = \journal\Operation::model()
+			->select(['accountLabel', 'type', 'amount', 'date', 'isOpening'])
 			->whereFinancialYear($eFinancialYear)
 			->whereIsOpening(TRUE)
 			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_CLASS_PREFIX.'%')
-			->getValue(new \Sql('SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount))', 'float'));
+			->getCollection();
 
-		return round($balance, 2) > 0;
+		return round(array_sum(self::sumDeductibleTax($cOperation)), 2) > 0;
 
 	}
 
@@ -1311,14 +1843,199 @@ Class VatLib {
 
 	}
 
+	/**
+	 * La ligne d'attente de la pièce : 44588 ou 44589, et la taxe constatée à la clôture, 44586 d'un achat ou 44587 d'une
+	 * vente, que le règlement ou la facture bascule. Les deux derniers se lisent aussi dans une régularisation à la main ou
+	 * un à-nouveau, qui ne basculent rien : ils ne comptent que face à une ligne de taxe qui porte son taux, dans l'autre
+	 * sens, hors à-nouveau. La part d'une facture qu'une déclaration a déjà déduite s'en retire
+	 * (DeclarationPurchaseLib::getFlipDeducted()).
+	 */
 	private static function getPendingLineModel(): \journal\OperationModel {
+
+		$accrued = fn(string $class, string $classWaiting): string =>
+			's1.accountLabel LIKE "'.$classWaiting.'%" AND m1.accountLabel LIKE "'.$class.'%"'.
+			' AND m1.vatRate > 0 AND m1.isOpening = 0 AND s1.type != m1.type';
 
 		return new \journal\OperationModel()
 			->where('s1.hash', new \Sql('m1.hash'))
+			->where('(s1.accountLabel LIKE "'.\account\AccountSetting::VAT_SELL_PENDING_CLASS.'%"'.
+				' OR s1.accountLabel LIKE "'.\account\AccountSetting::VAT_BUY_PENDING_CLASS.'%"'.
+				' OR ('.$accrued(\account\AccountSetting::VAT_BUY_CLASS_PREFIX, \account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS).')'.
+				' OR ('.$accrued(\account\AccountSetting::VAT_SELL_CLASS_PREFIX, \account\AccountSetting::VAT_CHARGES_TO_COLLECT_CLASS).'))');
+
+	}
+
+	/**
+	 * La base que fait passer une bascule de taxe : celle que la facture énonce à ce taux (CGI, art. 266, 1, a ; ann. II,
+	 * art. 242 nonies A, I, 11°), au prorata de la taxe basculée, et non la taxe arrondie divisée par le taux, qui donne
+	 * une base qu'aucune facture ne porte (1,57 ÷ 5,5 % = 28,55 € pour un acompte de 28,43 €).
+	 *
+	 * La pièce de la facture porte, par taux, ses bases en attente au 44588 et la taxe en attente qui leur est rattachée.
+	 * Ses bases se lisent comme le chiffre d'affaires les lit : le produit pour son hors taxe, le 4191 d'un acompte ou de
+	 * sa reprise pour son TTC moins la TVA à régulariser qui le suit (getDepositVatByAdvance()), et la taxe d'un acompte
+	 * à un taux que la finale ne porte plus, qui revient aux bases de la finale (getDepositDroppedShares()). La bascule se
+	 * relie à la pièce de la facture par sa pièce justificative, le numéro de la facture, que l'export écrit aussi sur la
+	 * pièce d'un règlement bancaire, ou, pour un règlement au cahier, dont la pièce porte le nom du cahier, par la ligne de
+	 * caisse qui l'a écrite et la facture qu'elle règle. Une bascule que rien ne relie garde la base déduite de sa taxe.
+	 *
+	 * @return array<int, float> la base, signée comme la taxe basculée, par identifiant de la ligne de bascule
+	 */
+	private static function getFlipBases(\structure\Structure $eStructure, \Collection $cOperationFlip): array {
+
+		$documents = [];
+		$hashes = [];
+
+		foreach($cOperationFlip as $eOperation) {
+			if(
+				$eOperation['vatRate'] > 0.0 and
+				\account\AccountLabelLib::isFromClass($eOperation['accountNumber'], \account\AccountSetting::VAT_SELL_CLASS_PREFIX)
+			) {
+				$hashes[] = $eOperation['hash'];
+				if($eOperation['document'] !== NULL) {
+					$documents[] = $eOperation['document'];
+				}
+			}
+		}
+
+		if($hashes === []) {
+			return [];
+		}
+
+		// Les règlements au cahier des factures de ces bascules, d'une période à l'autre
+		$cCashFlip = \cash\Cash::model()
+			->select(['invoice'])
+			->whereAccountingHash('IN', array_values(array_unique($hashes)))
+			->whereInvoice('!=', NULL)
+			->getCollection();
+
+		$documentsByCash = [];
+
+		if($cCashFlip->notEmpty()) {
+
+			$cCash = \cash\Cash::model()
+				->select(['accountingHash', 'invoice' => ['number']])
+				->whereInvoice('IN', $cCashFlip->getColumn('invoice'))
+				->whereAccountingHash('!=', NULL)
+				->getCollection();
+
+			foreach($cCash as $eCash) {
+				if($eCash['invoice']['number'] !== NULL) {
+					$documentsByCash[$eCash['accountingHash']] = $eCash['invoice']['number'];
+					$documents[] = $eCash['invoice']['number'];
+				}
+			}
+
+		}
+
+		if($documents === []) {
+			return [];
+		}
+
+		$documents = array_values(array_unique($documents));
+
+		// Les bases en attente des pièces de ces factures, et la taxe en attente qui leur est rattachée
+		$cOperationPending = \journal\Operation::model()
+			->select([
+				'id', 'hash', 'document', 'accountLabel', 'type', 'amount', 'vatRate',
+				'cOperation' => \journal\Operation::model()
+					->select(['amount', 'type'])
+					->whereAccountLabel('LIKE', \account\AccountSetting::VAT_SELL_PENDING_CLASS.'%')
+					->delegateCollection('operation'),
+			])
+			->whereDocument('IN', $documents)
+			->whereVatRule(\journal\Operation::VAT_STD_COLLECTED)
+			->whereVatAccountNumber('LIKE', \account\AccountSetting::VAT_SELL_PENDING_CLASS.'%')
+			->whereVatRate('>', 0)
+			->getCollection(NULL, NULL, 'id');
+
+		if($cOperationPending->empty()) {
+			return [];
+		}
+
+		$depositVat = self::getDepositVatByAdvance($cOperationPending->find(fn($eOperation) => \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS), clone: FALSE));
+
+		$pending = [];
+		$documentsByHash = [];
+
+		foreach($cOperationPending as $eOperation) {
+
+			$key = (string)self::getClosestVatRate($eStructure, (float)$eOperation['vatRate']);
+			$document = $eOperation['document'];
+			$documentsByHash[$eOperation['hash']] = $document;
+
+			$base = (($eOperation['type'] === \journal\Operation::CREDIT) ? $eOperation['amount'] : -1 * $eOperation['amount']) + ($depositVat[$eOperation['id']] ?? 0.0);
+
+			$tax = 0.0;
+
+			foreach($eOperation['cOperation'] as $eOperationVat) {
+				$tax += ($eOperationVat['type'] === \journal\Operation::CREDIT) ? $eOperationVat['amount'] : -1 * $eOperationVat['amount'];
+			}
+
+			$pending[$document][$key]['base'] = ($pending[$document][$key]['base'] ?? 0.0) + $base;
+			$pending[$document][$key]['tax'] = ($pending[$document][$key]['tax'] ?? 0.0) + $tax;
+
+		}
+
+		$mOperationDropped = \journal\Operation::model()->whereHash('IN', array_keys($documentsByHash));
+
+		foreach(self::getDepositDroppedShares($mOperationDropped) as $hash => ['isPending' => $isPending, 'taxed' => $taxed]) {
+
+			if($isPending === FALSE) {
+				continue;
+			}
+
+			foreach($taxed as $vatRate => $amount) {
+				$key = (string)self::getClosestVatRate($eStructure, (float)$vatRate);
+				$pending[$documentsByHash[$hash]][$key]['base'] = ($pending[$documentsByHash[$hash]][$key]['base'] ?? 0.0) + $amount;
+			}
+
+		}
+
+		// Toutes les bascules de ces factures, d'une période à l'autre, dans l'ordre où elles passent : chacune fait passer
+		// la base de la taxe basculée jusqu'à elle, moins celle des précédentes, pour que les règlements d'une facture
+		// fassent passer sa base au centime, sans que les arrondis de chacun s'additionnent
+		$cOperationFlipAll = \journal\Operation::model()
+			->select(['id', 'hash', 'document', 'accountNumber', 'amount', 'type', 'vatRate'])
+			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_SELL_CLASS_PREFIX.'%')
+			->whereOperation(NULL)
+			->whereVatRule(\journal\Operation::VAT_STD_COLLECTED)
+			->whereVatRate('>', 0)
 			->or(
-				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_SELL_PENDING_CLASS.'%'),
-				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_PENDING_CLASS.'%'),
-			);
+				fn() => $this->whereDocument('IN', $documents),
+				fn() => $this->whereHash('IN', array_keys($documentsByCash)),
+			)
+			->where(self::getPendingLineModel()->existsSql())
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		$bases = [];
+		$cumulated = [];
+
+		foreach($cOperationFlipAll as $eOperation) {
+
+			$document = $documentsByCash[$eOperation['hash']] ?? $eOperation['document'];
+			$key = (string)self::getClosestVatRate($eStructure, (float)$eOperation['vatRate']);
+			$byRate = $pending[$document][$key] ?? NULL;
+
+			if($byRate === NULL or round($byRate['tax'], 2) === 0.0) {
+				continue;
+			}
+
+			// La taxe basculée, signée comme les ventes
+			$flipped = ($eOperation['type'] === \journal\Operation::CREDIT) ? $eOperation['amount'] : -1 * $eOperation['amount'];
+
+			$before = $cumulated[$document][$key] ?? 0.0;
+			$cumulated[$document][$key] = $before + $flipped;
+
+			// Une facture ne fait pas passer plus que sa base : la ventilation d'un règlement par taux, arrondie à part,
+			// peut basculer un centime de taxe de plus que la facture n'en porte (\payment\PaymentTransactionLib::getRatios())
+			$share = fn(float $tax) => round($byRate['base'] * min(1.0, $tax / $byRate['tax']), 2);
+
+			$bases[$eOperation['id']] = round($share($before + $flipped) - $share($before), 2);
+
+		}
+
+		return array_intersect_key($bases, array_flip($cOperationFlip->getIds()));
 
 	}
 
@@ -1329,6 +2046,7 @@ Class VatLib {
 
 		// Regroupement par taux de TVA
 		$sales = [];
+		$zeroRatedSales = 0.0;
 		foreach($cOperationVentes as &$eOperationVentes) {
 
 			$closestVatRate = self::getClosestVatRate($eStructure, $eOperationVentes['vatRate']);
@@ -1342,6 +2060,12 @@ Class VatLib {
 			}
 			$sales[$key]['amount'] += $eOperationVentes['amount'];
 			$sales[$key]['tax'] += round($eOperationVentes['amount'] * $closestVatRate / 100, 2);
+
+			// La règle collectée retient tous les comptes au taux 0 : variations de stock, transferts de charges, produits
+			// financiers. Seules les ventes, réduites de leurs escomptes, sont du chiffre d'affaires (PCG, art. 821-2)
+			if((float)$closestVatRate === 0.0 and $eOperationVentes['isSale']) {
+				$zeroRatedSales += $eOperationVentes['amount'];
+			}
 		}
 
 		// Récupération des TVA enregistrées
@@ -1370,9 +2094,16 @@ Class VatLib {
 		}
 
 		// Les bascules : la taxe exacte, et côté ventes la base qu'elle représente, la pièce du
-		// règlement ne portant pas le produit
+		// règlement ne portant pas le produit. La base se lit sur la facture (getFlipBases()), et ne se déduit de la
+		// taxe que pour une bascule que rien n'y relie, ou quand la recherche demande la règle d'avant cette lecture
+		// (getSearchForPhoto())
+		$cOperationFlip = self::getPendingFlipOperations($search);
+		$flipBases = $search->get('flipBaseDeduced') === TRUE ? [] : self::getFlipBases($eStructure, $cOperationFlip);
+
 		$flippedSales = [];
-		foreach(self::getPendingFlipOperations($search) as $eOperation) {
+		$flippedBases = [];
+
+		foreach($cOperationFlip as $eOperation) {
 
 			$signed = self::addTax($taxes, $eStructure, $eOperation, $eOperation['vatRate']);
 
@@ -1381,21 +2112,45 @@ Class VatLib {
 				$eOperation['vatRate'] > 0.0 and
 				\account\AccountLabelLib::isFromClass($eOperation['accountNumber'], \account\AccountSetting::VAT_SELL_CLASS_PREFIX)
 			) {
+
 				$key = (string)self::getClosestVatRate($eStructure, $eOperation['vatRate']);
-				$flippedSales[$key] ??= 0.0;
-				$flippedSales[$key] += $signed;
+
+				if(array_key_exists($eOperation['id'], $flipBases)) {
+					$flippedBases[$key] ??= ['amount' => 0.0, 'tax' => 0.0];
+					$flippedBases[$key]['amount'] += $flipBases[$eOperation['id']];
+					$flippedBases[$key]['tax'] += $signed;
+				} else {
+					$flippedSales[$key] ??= 0.0;
+					$flippedSales[$key] += $signed;
+				}
+
 			}
 
 		}
 
+		// Une déclaration déposée après le règlement a pu déduire la taxe qu'il bascule
+		foreach(DeclarationPurchaseLib::getFlipDeducted($eStructure, $cOperationFlip) as $line) {
+			self::addTax($taxes, $eStructure, new \journal\Operation([
+				'accountNumber' => $line['account'],
+				'type' => \journal\Operation::CREDIT,
+				'amount' => $line['amount'],
+			]), $line['vatRate']);
+		}
+
 		foreach($flippedSales as $key => $tax) {
+			$flippedBases[$key] ??= ['amount' => 0.0, 'tax' => 0.0];
+			$flippedBases[$key]['amount'] += round($tax / (float)$key * 100, 2);
+			$flippedBases[$key]['tax'] += $tax;
+		}
+
+		foreach($flippedBases as $key => ['amount' => $amount, 'tax' => $tax]) {
 
 			$sales[$key] ??= [
 				'vatRate' => (float)$key,
 				'amount' => 0,
 				'tax' => 0,
 			];
-			$sales[$key]['amount'] += round($tax / (float)$key * 100, 2);
+			$sales[$key]['amount'] += round($amount, 2);
 			$sales[$key]['tax'] += round($tax, 2);
 
 		}
@@ -1432,6 +2187,7 @@ Class VatLib {
 
 		return [
 			'sales' => $sales,
+			'zeroRatedSales' => $zeroRatedSales,
 			'taxes' => $taxes,
 			'deposits' => [
 				\account\AccountSetting::VAT_CREDIT_CLASS => $cOperationTaxes[\account\AccountSetting::VAT_CREDIT_CLASS]['amount'] ?? 0,
@@ -1819,13 +2575,15 @@ Class VatLib {
 
 	/**
 	 * Le jour de la date limite d'une déclaration mensuelle ou trimestrielle, du 15 au 24 selon le département,
-	 * la catégorie juridique, l'initiale et le SIRET.
+	 * la catégorie juridique, l'initiale et le SIRET. La structure peut n'avoir saisi ni l'un ni l'autre :
+	 * le jour rendu est alors le plus proche de ceux qui restent possibles, donc celui de la région parisienne
+	 * sans code postal.
 	 */
 	private static function getPeriodLimitDay(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): int {
 
-		$isRegionParisienne = in_array(mb_substr($eStructure['legalPostcode'], 0, 2), ['75', '92', '93', '94']);
+		$isRegionParisienne = in_array(mb_substr($eStructure['legalPostcode'] ?? '', 0, 2), ['', '75', '92', '93', '94']);
 
-		$firstLetter = mb_strtolower(mb_substr($eStructure['legalName'], 0, 1));
+		$firstLetter = mb_substr(toFqn($eStructure['legalName'] ?? ''), 0, 1); // Sans son accent, « É » étant après « h »
 
 		if($isRegionParisienne) {
 			if($eFinancialYear['legalCategory'] === \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL) { // Entrepreneur individuel
@@ -1835,15 +2593,15 @@ Class VatLib {
 					$day = 17;
 				}
 			} else if($eFinancialYear['legalCategory'] >= \structure\StructureSetting::CATEGORIE_JURIDIQUE_SOCIETE_ANONYME['from'] and $eFinancialYear['legalCategory'] <= \structure\StructureSetting::CATEGORIE_JURIDIQUE_SOCIETE_ANONYME['to']) { // Société anonyme
-				if((int)mb_substr($eStructure['siret'], 0, 2) <= 74) {
+				if((int)mb_substr($eStructure['siret'] ?? '', 0, 2) <= 74) {
 					$day = 23;
 				} else {
 					$day = 24;
 				}
 			} else { // Autres sociétés
-				if((int)mb_substr($eStructure['siret'], 0, 2) <= 68) {
+				if((int)mb_substr($eStructure['siret'] ?? '', 0, 2) <= 68) {
 					$day = 19;
-				} else if((int)mb_substr($eStructure['siret'], 0, 2) <= 78) {
+				} else if((int)mb_substr($eStructure['siret'] ?? '', 0, 2) <= 78) {
 					$day = 20;
 				} else {
 					$day = 21;
@@ -1896,19 +2654,21 @@ Class VatLib {
 				'exportations' => RawLib::exportations($search, $precision),
 				'intracom' => RawLib::intracom($search, $precision),
 				'otherNonTaxable' => RawLib::otherNonTaxable($search, $precision),
-				'nonTaxableSubsidies' => RawLib::nonTaxableSubsidies($search, $precision),
+				'zeroRatedSales' => round($checkData['zeroRatedSales'], $precision),
+				'nonTaxableSubsidies' => RawLib::nonTaxableSubsidies($search, $eStructure, $precision),
+				'depositLegacyTakeover' => RawLib::depositLegacyTakeover($search, $precision),
 			],
 			// Cessions d'immobilisations : base et taxe, cette dernière ventilée par taux pour que
 			// les formulaires qui l'isolent puissent la retirer de la ligne du taux
 			'assetDisposal' => [
 				'base' => RawLib::assetDisposal($search, $eStructure, $precision),
-				'tax' => RawLib::assetDisposalTaxByRate($search, $eStructure, $precision),
+				'tax' => RawLib::assetDisposalTaxByRate($search, $eStructure),
 			],
 			// Retraits d'un bien dans le patrimoine privé passés au journal, livraisons à soi-même, que les
 			// formulaires retirent de la ligne du taux comme une cession
 			'assetWithdrawal' => [
 				'base' => RawLib::assetWithdrawal($search, $eStructure, $precision),
-				'tax' => RawLib::assetWithdrawalTaxByRate($search, $eStructure, $precision),
+				'tax' => RawLib::assetWithdrawalTaxByRate($search, $eStructure),
 			],
 			// Apports et retraits d'un exercice au livre des recettes, que seule leur fiche porte : aucune
 			// écriture ne les met sur la ligne du taux
@@ -1917,7 +2677,7 @@ Class VatLib {
 			// ligne du taux
 			'selfConsumption' => [
 				'base' => RawLib::selfConsumptionBase($search, $eStructure, $precision),
-				'tax' => RawLib::selfConsumptionTaxByRate($search, $eStructure, $precision),
+				'tax' => RawLib::selfConsumptionTaxByRate($search, $eStructure),
 			],
 			// L'OD de la sortie, le groupe de la TVA rendue sur l'autoconsommation et les autres crédits du 44552, et au
 			// livre des recettes, où ils ne s'écrivent pas, la fiche et la ligne de la TVA rendue ; à part, la TVA des
@@ -1926,7 +2686,7 @@ Class VatLib {
 			'deductibleTaxCredits' => $vatReversal['deductibleTaxCredits'],
 			'intracom' => [
 				'base' => RawLib::intracomAcquisitionByNature($search, $eStructure, $plan, $precision),
-				'tax' => RawLib::dueTaxIntracomByNature($search, $eStructure, $plan, $precision),
+				'tax' => RawLib::dueTaxIntracomByNature($search, $eStructure, $plan),
 			],
 			'caughtUp' => self::getCaughtUpTaxes($eStructure, $search),
 			// La taxe des factures reçues de biens, déduite sur la période où le droit est né avant leur règlement, en
@@ -2005,6 +2765,9 @@ Class VatLib {
 
 	}
 
+	/** Une déduction omise se déclare jusqu'à la fin de la deuxième année qui suit celle de l'omission. */
+	private const DEDUCTION_YEARS = 2;
+
 	/**
 	 * Le premier jour dont une déduction omise peut encore figurer sur la déclaration : le 1er janvier de la
 	 * deuxième année qui précède son dépôt, au jour du dépôt pour une déclaration déposée, aujourd'hui sinon.
@@ -2019,7 +2782,7 @@ Class VatLib {
 
 		$deposit = $search->isFiltered('vatDeclaration') ? $search->get('vatDeclaration')['declaredAt'] : \Clock::date();
 
-		return ((int)mb_substr($deposit, 0, 4) - 2).'-01-01';
+		return ((int)mb_substr($deposit, 0, 4) - self::DEDUCTION_YEARS).'-01-01';
 
 	}
 
@@ -2176,7 +2939,9 @@ Class VatLib {
 	 * Les écritures rattrapées d'une période, rangées pour le bloc qui les montre au-dessus du formulaire, par
 	 * période d'origine et par taux :
 	 *  - `collected` : les ventes comptées dans les lignes ordinaires, avec la mention de correspondance
-	 *    (BOI-TVA-DECLA-20-20-20-10, § 240) ;
+	 *    (BOI-TVA-DECLA-20-20-20-10, § 240). La reprise des acomptes d'une finale (\preaccounting\FecTakeoverLib) y est
+	 *    comptée aussi, mais n'est dans cette liste que si elle porte de la taxe : sinon elle déplace une base entre deux
+	 *    taux, sans rien omettre ;
 	 *  - `deductible` : la TVA déductible portée à la ligne des omissions, case 0059 ;
 	 *  - `lost` : celle dont le délai est passé (article 208 de l'annexe II au CGI), rattachée sans être comptée ;
 	 *  - `rectification` : les ventes qui se déclarent par une rectificative, que la déclaration ne prend pas ;
@@ -2186,8 +2951,10 @@ Class VatLib {
 	 * chaque formulaire numérote à sa façon.
 	 *
 	 * @param class-string<CerfaLib> $cerfaClass
+	 * @param array<string, float> $rateTaxExcess Les excédents que la déclaration prend, par case (getRateTaxExcess())
+	 * @param list<string> $carriedFields Les cases reportées à la ligne des régularisations (getRateTaxCarried())
 	 */
-	public static function getCaughtUp(\structure\Structure $eStructure, \Search $search, string $cerfaClass): array {
+	public static function getCaughtUp(\structure\Structure $eStructure, \Search $search, string $cerfaClass, array $rateTaxExcess = [], array $carriedFields = []): array {
 
 		$caughtUp = [
 			'collected' => [],
@@ -2224,13 +2991,12 @@ Class VatLib {
 
 			$searchOrigin = self::getSearchForOrigin($searchCounted, $origin);
 
-			foreach(self::getForCheck($eStructure, $searchOrigin)['sales'] as $key => $sale) {
-				$caughtUp['collected'][] = $origin + [
-					'vatRate' => (float)$key,
-					'base' => round($sale['amount'], 2),
-					'tax' => round($sale['tax'], 2),
-					'field' => $cerfaClass::getTaxRates($eStructure->getVatZone())[$key] ?? NULL,
-				];
+			$searchCollected = clone $searchOrigin;
+			$searchCollected->set('isDepositTakeover', FALSE);
+
+			foreach(self::getCaughtUpSales($eStructure, $searchCollected, $cerfaClass, $rateTaxExcess) as $sale) {
+				// La taxe d'une ligne reportée n'est pas dans sa case
+				$caughtUp['collected'][] = $origin + (in_array($sale['field'], $carriedFields, TRUE) ? ['field' => '0059'] : []) + $sale;
 			}
 
 			// Le délai court de la date de l'écriture (getCaughtUpTaxes()) : une période d'origine qui enjambe le
@@ -2275,11 +3041,11 @@ Class VatLib {
 
 				$range = self::getRectificationRange($search->get('vatRectificationRanges'), $origin['from']);
 
-				foreach(self::getForCheck($eStructure, self::getSearchForOrigin($searchRectification, $origin))['sales'] as $key => $sale) {
+				foreach(self::getCaughtUpSales($eStructure, self::getSearchForOrigin($searchRectification, $origin), $cerfaClass) as ['vatRate' => $vatRate, 'base' => $base, 'tax' => $tax]) {
 					$caughtUp['rectification'][] = $origin + [
-						'vatRate' => (float)$key,
-						'base' => round($sale['amount'], 2),
-						'tax' => round($sale['tax'], 2),
+						'vatRate' => $vatRate,
+						'base' => $base,
+						'tax' => $tax,
 						'reason' => $range['reason'],
 						'eDeclaration' => $range['eDeclaration'],
 						'eFinancialYear' => $range['eFinancialYear'],
@@ -2298,11 +3064,11 @@ Class VatLib {
 			$searchOrigin = self::getSearchForOrigin($searchRectified, $origin);
 			$rectifiedAt = max(\journal\OperationLib::applySearch($searchOrigin)->select('vatRectifiedAt')->getColumn('vatRectifiedAt'));
 
-			foreach(self::getForCheck($eStructure, $searchOrigin)['sales'] as $key => $sale) {
+			foreach(self::getCaughtUpSales($eStructure, $searchOrigin, $cerfaClass) as ['vatRate' => $vatRate, 'base' => $base, 'tax' => $tax]) {
 				$caughtUp['rectified'][] = $origin + [
-					'vatRate' => (float)$key,
-					'base' => round($sale['amount'], 2),
-					'tax' => round($sale['tax'], 2),
+					'vatRate' => $vatRate,
+					'base' => $base,
+					'tax' => $tax,
 					'rectifiedAt' => $rectifiedAt,
 				];
 			}
@@ -2310,6 +3076,56 @@ Class VatLib {
 		}
 
 		return $caughtUp;
+
+	}
+
+	/**
+	 * Les ventes que la recherche retient, par taux, avec la taxe que leur déclaration prend : la TVA collectée de la
+	 * comptabilité, ou base × taux sur une ligne de `CerfaLib::RATE_TAX_FIELDS`. Sur ces lignes, une taxe facturée au-delà
+	 * de base × taux n'est déclarée que si la déclaration prend l'excédent de la ligne (getRateTaxExcess()).
+	 *
+	 * @param class-string<CerfaLib> $cerfaClass
+	 * @param ?array<string, float> $rateTaxExcess NULL pour des ventes qui se déclarent par une rectificative, hors de la
+	 *   ligne de cette déclaration : l'excédent et le report se jugent alors sur elles seules
+	 * @return list<array{vatRate: float, base: float, tax: float, field: ?string}>
+	 */
+	private static function getCaughtUpSales(\structure\Structure $eStructure, \Search $search, string $cerfaClass, ?array $rateTaxExcess = NULL): array {
+
+		$check = self::getForCheck($eStructure, $search);
+		$fields = $cerfaClass::getTaxRates($eStructure->getVatZone());
+
+		$sales = [];
+
+		foreach($check['sales'] as $key => $sale) {
+
+			$base = round($sale['amount'], 2);
+			$tax = CerfaLib::accountTaxUnder($check, \account\AccountSetting::VAT_SELL_CLASS_PREFIX, [], 2, (string)$key);
+			$field = $fields[$key] ?? NULL;
+
+			if($field !== NULL and isset($cerfaClass::RATE_TAX_FIELDS[$field])) {
+
+				$taxAtRate = round($base * (float)$key / 100, 2);
+				$excess = round($tax - $taxAtRate, 2);
+				$isExcessDeclared = ($rateTaxExcess === NULL)
+					? ($excess >= $cerfaClass::RATE_TAX_TOLERANCE and $taxAtRate >= 0.0)
+					: isset($rateTaxExcess[$field]);
+
+				if($excess <= 0 or $isExcessDeclared === FALSE) {
+					$tax = $taxAtRate;
+				}
+
+			}
+
+			$sales[] = [
+				'vatRate' => (float)$key,
+				'base' => $base,
+				'tax' => $tax,
+				'field' => $field,
+			];
+
+		}
+
+		return $sales;
 
 	}
 
@@ -2705,7 +3521,7 @@ Class VatLib {
 	 * un blocage que la liquidation n'applique pas.
 	 *
 	 * @param array $declared Les cases de la déclaration affichée
-	 * @return array{gaps: array<string, float>, undeclared: array<string, float>}
+	 * @return array{gaps: array<string, float>, undeclared: array<string, float>, excess: array<string, float>, carried: list<string>}
 	 */
 	public static function getRateTaxGaps(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \Search $search, array $declared, Declaration $eDeclaration = new Declaration(), \financialYear\FinancialYear $eFinancialYearCerfa = new \financialYear\FinancialYear()): array {
 
@@ -2713,7 +3529,7 @@ Class VatLib {
 
 		// Un formulaire sans ligne du taux (CA3, 3517-S) n'a aucun écart à rendre : la comptabilité de la période n'est pas relue
 		if($class::RATE_TAX_FIELDS === []) {
-			return ['gaps' => [], 'undeclared' => []];
+			return ['gaps' => [], 'undeclared' => [], 'excess' => [], 'carried' => []];
 		}
 
 		$collected = $class::getCollected(self::getContext($eStructure, $eFinancialYear, $search, 2), 2);
@@ -2721,7 +3537,46 @@ Class VatLib {
 		return [
 			'gaps' => $class::getRateTaxGaps($collected),
 			'undeclared' => $class::getRateTaxUndeclared($collected, $declared),
+			'excess' => self::getRateTaxExcess($class, $collected),
+			'carried' => self::getRateTaxCarried($class, $collected),
 		];
+
+	}
+
+	/**
+	 * Les excédents de TVA facturée que la déclaration prend, par case. Une ligne reportée n'en prend pas : elle l'est en
+	 * base × taux (getRateTaxCarried()).
+	 *
+	 * @param class-string<CerfaLib> $cerfaClass
+	 * @param array $collected Les cases de la comptabilité, au centime
+	 * @return array<string, float>
+	 */
+	public static function getRateTaxExcess(string $cerfaClass, array $collected): array {
+
+		$carriedFields = self::getRateTaxCarried($cerfaClass, $collected);
+
+		return array_filter(
+			$cerfaClass::getRateTaxGaps($collected),
+			fn(float $gap, string $field) => $gap > 0 and in_array($field, $carriedFields, TRUE) === FALSE,
+			ARRAY_FILTER_USE_BOTH
+		);
+
+	}
+
+	/**
+	 * Les cases des lignes que leurs avoirs rendent négatives : leur taxe est reportée à la ligne des régularisations, case
+	 * 0059, et elles restent à 0 (`CerfaLib::carryCreditNotes()`).
+	 *
+	 * @param class-string<CerfaLib> $cerfaClass
+	 * @param array $collected Les cases de la comptabilité, au centime
+	 * @return list<string>
+	 */
+	public static function getRateTaxCarried(string $cerfaClass, array $collected): array {
+
+		return array_values(array_filter(
+			array_map(strval(...), array_keys($cerfaClass::RATE_TAX_FIELDS)),
+			fn(string $field) => ($collected[$field.'-credit-notes'] ?? 0.0) > 0
+		));
 
 	}
 
@@ -2739,8 +3594,11 @@ Class VatLib {
 	 *
 	 * Vide sur une déclaration enregistrée avant l'arrivée du champ : sans photo de référence, tout
 	 * écart serait une supposition.
+	 *
+	 * L'envoi de la déclaration (`$sending`) la compare à la comptabilité selon la règle du jour, celle des montants qu'il
+	 * dépose ; l'écran et le rejeu, selon la règle de sa photo (getSearchForPhoto()).
 	 */
-	public static function getAccountingChanges(\structure\Structure $eStructure, \Search $search, Declaration $eDeclaration, int $precision = 0): array {
+	public static function getAccountingChanges(\structure\Structure $eStructure, \Search $search, Declaration $eDeclaration, int $precision = 0, bool $sending = FALSE): array {
 
 		if($eDeclaration['collectedData'] === NULL) {
 			return [];
@@ -2751,10 +3609,41 @@ Class VatLib {
 		// l'écran la rend (cf. VatUi::getCerfa())
 		$class = $eDeclaration->getCerfaClass();
 
+		if($sending === FALSE) {
+			$search = self::getSearchForPhoto($search, $eDeclaration);
+		}
+
 		return $class::getChangedFields(
 			$eDeclaration['collectedData'],
 			$class::getCollected(self::getContext($eStructure, $eDeclaration['financialYear'], $search, $precision), $precision)
 		);
+
+	}
+
+	/**
+	 * La recherche qui relit la comptabilité d'une déclaration selon la règle de la base basculée qu'a suivie sa photo
+	 * (collectedData). Une photo prise quand cette base se déduisait encore de sa taxe ne porte pas FLIP_BASE_KEY : la
+	 * relire sur la facture la ferait s'écarter par la seule règle, sans qu'une écriture ait changé. Le statut n'y entre
+	 * pas, rien n'obligeant à passer « déclarée » une déclaration déposée. Relue selon la règle d'avant, la photo tait en
+	 * revanche une écriture passée depuis qui ne déplace que la base lue sur la facture (un 4191, un produit en attente),
+	 * comme avant cette lecture ; le prochain enregistrement prend la règle du jour (DeclarationLib::saveCerfa()), et
+	 * l'envoi la compare à elle (getAccountingChanges()).
+	 */
+	public static function getSearchForPhoto(\Search $search, Declaration $eDeclaration): \Search {
+
+		// Les photos enregistrées avant FLIP_BASE_KEY restent en base telles quelles, sans la clé
+		if(
+			$eDeclaration->empty() or
+			$eDeclaration['collectedData'] === NULL or
+			array_key_exists(self::FLIP_BASE_KEY, $eDeclaration['collectedData'])
+		) {
+			return $search;
+		}
+
+		$searchDeduced = clone $search;
+		$searchDeduced->set('flipBaseDeduced', TRUE);
+
+		return $searchDeduced;
 
 	}
 
@@ -2839,7 +3728,8 @@ Class VatLib {
 		$cerfaFromOperations = self::getVatDataDeclaration($eStructure, $eDeclaration['financialYear'], $search, precision: 2, eDeclaration: $eDeclaration);
 
 		// On récupère les données de la déclaration
-		$cerfa = $eDeclaration['data'];
+		// Une case vidée à la main est gardée en chaîne vide : elle déclare zéro
+		$cerfa = array_map(fn(mixed $value): mixed => ($value === '') ? 0.0 : $value, $eDeclaration['data']);
 
 		$cAccount = \account\Account::model()
 			->select(\account\Account::getSelection())
@@ -2858,6 +3748,8 @@ Class VatLib {
 				fn() => $this->whereClass('LIKE', \account\AccountSetting::VAT_REIMBURSE_CLASS.'%'),
 				fn() => $this->whereClass('LIKE', \account\AccountSetting::CHARGE_TURNOVER_UNRECUPERABLE_ACCOUNT_CLASS.'%'),
 			)
+			// Un numéro existe dans le plan de chaque exercice : la dernière ligne lue l'emporte, celle de l'exercice de la déclaration
+			->sort(new \Sql('financialYear = '.(int)$eDeclaration['financialYear']['id']))
 			->getCollection(index: 'class');
 
 		$eThirdParty = \thirdParty\ThirdPartyLib::getByName(VatUi::getTranslations('tresor-public'));
@@ -2903,9 +3795,12 @@ Class VatLib {
 		// lignes 4B et 2B), et la structure en passe la pièce dans la période : 44571 au crédit pour une omission, au
 		// débit pour un excédent, contre le produit. Ce 44571 sans vente liée n'entre dans aucune ligne du taux : la
 		// liquidation le solde contre la dette ou le crédit, à hauteur de la case. Ce que la case déclare au-delà,
-		// faute de pièce, reste à l'écart déclaré/calculé, en 658 ou en 758, comme avant.
+		// faute de pièce, reste à l'écart déclaré/calculé, en 658 ou en 758, comme les centimes de son arrondi.
+		//
+		// La vente omise que corrige un cahier préremplit la case (getCashLedgerSaleTax()) : le total calculé la compte déjà,
+		// et sa part de la régularisation prend sa place au lieu de s'y ajouter.
 		$vatRegularization = self::getRegularizationTaxes($search, round($cerfa['0602'] ?? 0, 2), round($cerfa['0603'] ?? 0, 2));
-		$vat44571Calculated = round($vat44571Calculated + $vatRegularization['insufficient'], 2);
+		$vat44571Calculated = round($vat44571Calculated - $cerfaFromOperations['0602'] + $vatRegularization['insufficient'], 2);
 
 		// 44552 - TVA antérieurement déduite à reverser : comptée dans la TVA brute par la ligne 0600, et
 		// créditée par la pièce de sortie ou le groupe de la TVA rendue sur l'autoconsommation, pas au 44571. Elle sort donc du débit du 44571 pour se solder sur
@@ -3267,37 +4162,51 @@ Class VatLib {
 
 	/**
 	 * La part des lignes de régularisation (5B ou 4B pour une omission, 2C ou 2B pour un excédent) que porte une pièce de
-	 * la période (getRegularizationPieceSql()) : le solde de son 4457 sans vente liée, au crédit pour une omission, au
-	 * débit pour un excédent, borné par la case. Quelle que soit sa règle de TVA : la saisie à la main pose la règle de la
-	 * vente, un import peut n'en poser aucune. Le 4457 d'une vente omise que corrige un cahier (getCashLedgerSaleTax())
-	 * en fait partie, vente liée comprise.
+	 * la période (getRegularizationPieceSql()) : ses 4457 sans vente liée, au crédit pour une omission, au débit pour un
+	 * excédent. Chaque côté est borné par sa case, sans se compenser avec l'autre : une case oubliée laisse sa taxe au
+	 * compte, où elle reste à régulariser. La case qui en est l'arrondi à l'euro la déclare en entier, et ses centimes ne
+	 * restent pas au compte. Les deux côtés se soldent en entier quand l'écart des deux cases est l'arrondi du leur. Quelle que
+	 * soit sa règle de TVA : la saisie à la main pose la règle de la vente, un import peut n'en poser aucune. Le 4457 d'une
+	 * vente omise que corrige un cahier (getCashLedgerSaleTax()) en fait partie, vente liée comprise.
 	 *
 	 * @return array{insufficient: float, excess: float}
 	 */
 	private static function getRegularizationTaxes(\Search $search, float $insufficientDeclared, float $excessDeclared): array {
 
-		if($insufficientDeclared <= 0.0 and $excessDeclared <= 0.0) {
-			return ['insufficient' => 0.0, 'excess' => 0.0];
-		}
-
-		$balance = round((float)\journal\OperationLib::applySearch($search)
+		$eOperation = \journal\OperationLib::applySearch($search)
+			->select([
+				'insufficient' => new \Sql('COALESCE(SUM(IF(type = "'.\journal\Operation::CREDIT.'", amount, 0)), 0)', 'float'),
+				'excess' => new \Sql('COALESCE(SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, 0)), 0)', 'float'),
+			])
 			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_SELL_CLASS_PREFIX.'%')
 			->where('(m1.operation IS NULL AND '.self::getRegularizationPieceSql().') OR '.\journal\OperationLib::getCashLedgerHashSql())
-			->getValue(new \Sql('SUM(IF(type = "'.\journal\Operation::CREDIT.'", amount, -amount))', 'float')), 2);
+			->get();
+
+		$insufficient = round($eOperation['insufficient'], 2);
+		$excess = round($eOperation['excess'], 2);
+		$insufficientDeclared = max($insufficientDeclared, 0.0);
+		$excessDeclared = max($excessDeclared, 0.0);
+
+		// Une pièce annulée puis repassée dans la période, ou un net déclaré sur une seule case
+		if($insufficientDeclared - $excessDeclared === round(round($insufficient - $excess, 2))) {
+			return ['insufficient' => $insufficient, 'excess' => $excess];
+		}
+
+		$getSettled = fn(float $declared, float $tax): float => ($declared === round($tax)) ? $tax : round(min($declared, $tax), 2);
 
 		return [
-			'insufficient' => round(min(max($insufficientDeclared, 0.0), max($balance, 0.0)), 2),
-			'excess' => round(min(max($excessDeclared, 0.0), max(-$balance, 0.0)), 2),
+			'insufficient' => $getSettled($insufficientDeclared, $insufficient),
+			'excess' => $getSettled($excessDeclared, $excess),
 		];
 
 	}
 
 	/**
 	 * La TVA des ventes omises d'une période déjà déclarée, que la correction d'un cahier (`cash\LedgerGapLib`) écrit
-	 * dans celle-ci : le solde au crédit de son 4457. Elle est due à la date de la vente (CGI art. 269) et se régularise
-	 * sur la ligne des insuffisances de la déclaration en cours, 5B de la CA3, AD de la CA12, 4B de la CA12A (notice
-	 * 3310-CA3-SD 2026, ligne 5B ; notice 3517-AGR-SD 2025, ligne 4B), que les formulaires en préremplissent, hors des
-	 * lignes du taux.
+	 * dans celle-ci : le solde au crédit de son 4457. Elle est due à la date de la vente (CGI, art. 269 ; repris au 1er
+	 * janvier 2027 par CIBS, art. L214-2) et se régularise sur la ligne des insuffisances de la déclaration en cours, 5B de
+	 * la CA3, AD de la CA12, 4B de la CA12A (notice 3310-CA3-SD 2026, ligne 5B ; notice 3517-AGR-SD 2025, ligne 4B), que
+	 * les formulaires en préremplissent, hors des lignes du taux.
 	 */
 	public static function getCashLedgerSaleTax(\Search $search, int $precision): float {
 
@@ -3428,6 +4337,15 @@ Class VatLib {
 
 	public static function createOperations(\structure\Structure $eStructure, \vat\Declaration $eDeclaration, \financialYear\FinancialYear $eFinancialYear): void {
 
+		$fw = new \FailWatch();
+
+		// Lu avant le calcul, qui peut créer le tiers du Trésor public et lever ses propres refus : un onglet resté ouvert
+		// sur une déclaration déjà comptabilisée ou rouverte lit le refus de son état. La relecture sous verrou, plus bas,
+		// tranche entre deux envois simultanés.
+		DeclarationLib::checkAccount($eDeclaration);
+
+		$fw->validate();
+
 		$data = self::generateOperationsFromDeclaration($eStructure, $eDeclaration);
 		$today = \Clock::date();
 
@@ -3464,8 +4382,6 @@ Class VatLib {
 			$index++;
 		}
 
-		$fw = new \FailWatch();
-
 		// Une écriture de liquidation déséquilibrée passait sans être arrêtée : prepareOperations()
 		// ne contrôle l'équilibre que sur la branche cashflow, et l'ajustement 658/758 compare le
 		// déclaré au calculé, il n'équilibre pas l'écriture. On refuse plutôt que d'écrire — un
@@ -3490,27 +4406,32 @@ Class VatLib {
 
 		\journal\Operation::model()->beginTransaction();
 
+		// La déclaration se verrouille avant les écritures et son statut se pose dans leur transaction : un second envoi
+		// parti de la même page attend ce verrou, puis relit la déclaration comptabilisée et se refuse
+		if(DeclarationLib::lockForAccount($eDeclaration) === FALSE) {
+			$fw->validate();
+		}
+
 		$cOperationLiquidation = \journal\OperationLib::prepareOperations($eStructure, $input);
 
 		if($fw->ko()) {
 			\journal\Operation::model()->rollBack();
 		} else {
+
 			\journal\OperationLib::attachLiquidationToVatDeclaration($cOperationLiquidation, $eDeclaration);
-			\journal\Operation::model()->commit();
-		}
-
-		$fw->validate();
-
-		if($fw->ok()) {
 
 			$eDeclaration['status'] = Declaration::ACCOUNTED;
 			$eDeclaration['accountedWithOperations'] = TRUE;
 			$eDeclaration['liquidatedByClosing'] = $data['isLiquidatedByClosing'];
 			DeclarationLib::update($eDeclaration, ['status', 'accountedWithOperations', 'liquidatedByClosing']);
 
-			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_VAT_CERFA_OPERATIONS, $eDeclaration);
+			\journal\Operation::model()->commit();
 
 		}
+
+		$fw->validate();
+
+		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_VAT_CERFA_OPERATIONS, $eDeclaration);
 
 	}
 }

@@ -24,7 +24,7 @@ class GardenChairsUi {
 	public function getTitle(\structure\Structure $eStructure, int $season): string {
 
 		return \main\DesignUi::getPageHeader(
-			s("Faire une rotation par jardin"),
+			s("Rotation par jardin"),
 			season: new \structure\StructureUi()->getSeason($eStructure, fn(int $selectedSeason) => self::url($eStructure, $selectedSeason), $season),
 			back: \structure\StructureUi::urlCultivationSoil($eStructure, season: $season)
 		);
@@ -34,7 +34,7 @@ class GardenChairsUi {
 	public function getGroups(\structure\Structure $eStructure, int $season, array $groups): string {
 
 		if($groups === []) {
-			return \main\DesignUi::getEmpty(s("Aucun jardin n'a le même nombre de planches et les mêmes dimensions qu'un autre en {value}.", $season));
+			return \main\DesignUi::getEmpty(s("Aucun jardin n'a le même mode de culture, le même nombre de planches et les mêmes dimensions qu'un autre en {value}.", $season));
 		}
 
 		$h = '<div class="util-block-info">';
@@ -141,9 +141,9 @@ class GardenChairsUi {
 					['icon' => 'exclamation-circle', 'text' => self::getCounter('missing', s("{value} jardin reste à définir", ['value' => '{value}']), s("{value} jardins restent à définir", ['value' => '{value}']))],
 					['icon' => 'arrow-right', 'text' => self::getCounter('series', s("{value} série de {season} change de jardin", ['value' => '{value}', 'season' => $season]), s("{value} séries de {season} changent de jardin", ['value' => '{value}', 'season' => $season]))],
 					['icon' => 'pin-angle', 'text' => self::getCounter('perennial', s("{value} série de plante pérenne reste en place ({list})", ['value' => '{value}', 'list' => '{list}']), s("{value} séries de plantes pérennes restent en place ({list})", ['value' => '{value}', 'list' => '{list}']))],
-					['icon' => 'exclamation-circle', 'text' => self::getCounter('watch', s("{value} planche à surveiller", ['value' => '{value}']), s("{value} planches à surveiller", ['value' => '{value}']))],
+					['icon' => 'exclamation-circle', 'text' => self::getCounter('watch', s("{value} planche où la rotation n'est pas respectée", ['value' => '{value}']), s("{value} planches où la rotation n'est pas respectée", ['value' => '{value}']))],
 				], [
-					self::getCounter('still', s("{value} jardin garde ses séries", ['value' => '{value}']), s("{value} jardins gardent leurs séries", ['value' => '{value}'])),
+					self::getCounter('still', s("{value} jardin sans changement", ['value' => '{value}']), s("{value} jardins sans changement", ['value' => '{value}'])),
 				], TRUE);
 
 				$h .= '<div class="garden-chairs-footer">';

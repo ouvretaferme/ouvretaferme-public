@@ -18,3 +18,10 @@ Pied tuteuré en été, en fleurs. Calé sur l'ancien module (emprise 0,79, haut
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#4a3d55` les tiges · `#4a8a3c` les feuilles · `#6fae4c` les feuilles hautes · `#9a55e0` les fleurs.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des disques posés à plat au bout de bâtons, et des fleurs qui flottent au-dessus.
+- Trait retenu : de grandes feuilles ovales à bord sinué, pliées sur la nervure et retombantes entre les fruits, un bois violet qui fourche en trois, des fleurs tenues par un pédoncule.
+- Couleurs : inchangées.
+- Triangles 224 avant, 228 après, maximum 336.
+- Source : cette fiche, aucune photo mesurée.

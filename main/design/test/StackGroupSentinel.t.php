@@ -27,6 +27,12 @@ class StackGroupSentinelTest extends ComponentHandWrittenSentinelTest {
 		// La première ligne de données d'une culture à plusieurs usages, qui ouvre son groupe : un rang de tableau et non
 		// une tête à libellé, qui attend la fonction du rang (getStackRow())
 		'production/work/ui/Routine.u.php' => 1,
+		// La première ligne d'un produit du catalogue E-Phy à plusieurs cultures, qui ouvre son groupe : un rang en lien
+		// vers sa fiche, et non une tête à libellé
+		'production/toolbox/ui/Catalog.u.php' => 1,
+		// La tête d'un groupe de fermes dans le suivi d'une collecte de prix, dont la case coche tout le groupe à côté du
+		// geste qui le replie : getStackGroup() ne porte pas de case
+		'commercialisation/quotation/ui/Community.u.php' => 2,
 	];
 
 	public function testDetector(): void {

@@ -37,7 +37,7 @@ Les proportions tiennent ensemble : tronc de 1,8 m, deux bras de 1,5 m qui font 
 - Accent des fruits (socle) : `#8a6a3c`, brun kiwi.
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`, `aligned: true`.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **312 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`, `aligned: true`.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le pied fait 60 px de long sur 40 px de haut.
 
 ## Sources
@@ -49,3 +49,10 @@ Les proportions tiennent ensemble : tronc de 1,8 m, deux bras de 1,5 m qui font 
 ## Jugement à l'aveugle (lot 54, t4, au banc avec ses fruits)
 
 3/3. Kiwi pour les trois juges, sûrs : pergola en T, tronc coudé, fruits bruns ovales pendus sous la nappe de feuilles. De loin les fruits bruns se perdent sur la terre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une nappe de plaques, des kiwis détachés du toit, un tronc presque droit.
+- Trait retenu : un toit plat de grandes feuilles en coeur de deux verts, un bord qui retombe, des cannes pendantes qui relient les kiwis au toit, un tronc tordu.
+- Inchangé : le T, les poteaux et les fils.
+- Triangles 298 avant, 312 après, maximum 447.
+- Source : cette fiche, aucune photo mesurée.

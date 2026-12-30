@@ -71,6 +71,25 @@ class LearningSetting extends \Settings {
 	const ?int COURSE_ACCOUNTING = NULL;
 
 	/**
+	 * Les sections de l'aide qui ont leur page (`/aide/{section}`), chacune par la phase de la formation d'aide
+	 * qu'elle montre. Les adresses ne changent pas quand une phase est renommée. Les identifiants sont ceux de la
+	 * production, que la copie publique garde comme ceux de `HelpUi::LESSONS`, ses liens menant à l'aide de la
+	 * production.
+	 * Une propriété et non une constante : un test y pose les phases de son décor le temps d'une méthode.
+	 */
+	public static array $helpSections = self::HELP_SECTIONS;
+
+	const HELP_SECTIONS = [
+		'amap' => 15,
+		'commercialiser' => 7,
+		'comptabilite' => 9,
+		'facturation-electronique' => 8,
+		'generalites' => 5,
+		'importer-exporter' => 10,
+		'produire' => 6,
+	];
+
+	/**
 	 * La formation en ligne du réseau des tutoriels que `/articles` montre : l'aide à la comptabilité
 	 * agricole, qui reprend les articles d'aide écrits auparavant dans le code. Un tutoriel parmi les
 	 * autres pour tout le reste, comme `$courseAccounting`.
@@ -148,6 +167,59 @@ class LearningSetting extends \Settings {
 	const ?int STRUCTURE_ZOOM = NULL;
 
 	/**
+	 * Les réseaux dont chaque inscription à une date s'anonymise `ANONYMIZE_YEARS` ans après le dernier
+	 * jour de cette date (`DateEnrollmentLib::anonymizeAll()`), comme le prévoit leur contrat de
+	 * partenariat (décidé le 2026-12-18). Vide : aucun réseau, jamais tous. Le même réseau en dev qu'en
+	 * production. Une propriété et non une constante, comme `$structureZoom` : un test y pose un réseau
+	 * du décor le temps d'une méthode.
+	 */
+	public static array $structuresAnonymized = self::STRUCTURES_ANONYMIZED;
+
+	#[\ClosedSource]
+	const STRUCTURES_ANONYMIZED = [];
+
+	const ANONYMIZE_YEARS = 6;
+
+	/**
+	 * Les réseaux dont une date en présentiel choisit entre la feuille papier et l'émargement électronique
+	 * (`Date::acceptSigning()`), ceux qui forment avec VIVEA (décidé le 2026-12-18). Vide : aucun réseau,
+	 * jamais tous. Une propriété et non une constante : un test y pose un réseau du décor le temps d'une
+	 * méthode.
+	 */
+	public static array $structuresSigning = self::STRUCTURES_SIGNING;
+
+	#[\ClosedSource]
+	const STRUCTURES_SIGNING = [];
+
+	/**
+	 * Les réseaux dont les paiements d'une place sont annoncés dans le salon des formations de l'équipe
+	 * (`\payment\DateEnrollmentSaleLib::announce()`), demandé le 2026-12-25. Vide : aucun réseau, jamais
+	 * tous. Une propriété et non une constante : un test y pose un réseau du décor le temps d'une méthode.
+	 */
+	public static array $structuresPaymentAnnounced = self::STRUCTURES_PAYMENT_ANNOUNCED;
+
+	#[\ClosedSource]
+	const STRUCTURES_PAYMENT_ANNOUNCED = [];
+
+	/**
+	 * Les réseaux dont une autre structure vend les places, indexés par réseau. La vente, son client
+	 * et sa facture sont chez le vendeur, qui encaisse par sa connexion Stripe et porte la TVA de son
+	 * produit `SELLER_PRODUCT` : SAS OTF vend ainsi les formations de son réseau, avec la connexion de
+	 * ses abonnements (décidé le 2026-12-16). Le bac à sable garde la liste, comme
+	 * `PaymentSetting::PLATFORM_STRUCTURE` : il ferme les formations de toute structure, `$active`
+	 * faux et `STRUCTURE_BETA` vide (`Structure::acceptLearningSetting()`), donc aucun réseau n'y vend
+	 * de place, la sienne ou par un vendeur. Une propriété et non une constante, comme `$structureZoom` : un test y pose une structure du
+	 * décor le temps d'une méthode.
+	 */
+	public static array $sellers = self::SELLERS;
+
+	#[\ClosedSource]
+	const SELLERS = [];
+
+	// Le produit du vendeur que porte l'article d'une place, retrouvé par sa référence (UNIQUE structure, reference), jamais par son nom. En majuscules : Product::reference y est ramené à chaque build().
+	const SELLER_PRODUCT = 'LEARNING-FORMATION';
+
+	/**
 	 * La recherche de `/tutoriels`, appelée à chaque frappe : le texte tapé est lu sur 100 caractères
 	 * au plus, le texte des leçons n'est cherché qu'à partir de 3, en deçà duquel presque toutes en
 	 * parlent, et 20 leçons au plus sortent par leur texte, la liste invitant à préciser au-delà.
@@ -162,11 +234,15 @@ class LearningSetting extends \Settings {
 	 * hors des mots qui tournent une question sans en dire le sujet, et 6 au plus, les plus fréquents,
 	 * chacun coûtant une requête sur le texte des leçons. Le `s` ou le `x` d'un pluriel ne se retire que
 	 * d'un mot de plus de 5 lettres, pour garder « prix » ou « mois ».
+	 *
+	 * La recherche de la communauté ignore les mêmes mots (`\forum\TopicLib::getSearchWords()`), et cherche dès
+	 * 2 lettres : ceux de 2 lettres et ceux qui portent une apostrophe, où les titres se coupent, ne servent qu'à elle.
 	 */
 	const RELATED_TERM_FROM = 3;
 	const RELATED_TERMS_MAX = 6;
 	const RELATED_PLURAL_FROM = 6;
 	const RELATED_STOPWORDS = [
+		'ai', 'au', 'ce', 'de', 'du', 'en', 'et', 'il', 'je', 'la', 'le', 'ma', 'me', 'ne', 'on', 'ou', 'sa', 'se', 'si', 'ta', 'te', 'tu', 'un',
 		'les', 'des', 'une', 'sur', 'par', 'pas', 'est', 'mon', 'mes', 'son', 'ses', 'qui', 'que', 'aux', 'ton', 'tes',
 		'leur', 'via', 'oui', 'non', 'ont', 'sont', 'fin', 'ans', 'moi', 'toi', 'lui', 'ils', 'eux', 'car',
 		'passe', 'passer', 'mettre', 'met', 'mets', 'alors', 'aussi', 'autre', 'autres', 'avant', 'avec', 'avez', 'avoir', 'bien', 'bonjour', 'ceci', 'cela',
@@ -174,6 +250,12 @@ class LearningSetting extends \Settings {
 		'encore', 'entre', 'est-ce', 'etre', 'fait', 'faire', 'faut', 'leurs', 'mais', 'merci', 'meme', 'mien',
 		'nous', 'notre', 'nos', 'peut', 'peux', 'plus', 'pour', 'pourquoi', 'quand', 'quel', 'quelle', 'quelles',
 		'quels', 'quoi', 'sans', 'sous', 'suis', 'tout', 'toute', 'tous', 'tres', 'vers', 'votre', 'vous', 'apres', 'contre',
+		'aujourd\'hui', 'quelqu\'un', 'quelqu\'une',
+		'jusqu\'a', 'jusqu\'alors', 'jusqu\'au', 'jusqu\'aux', 'jusqu\'en', 'jusqu\'ici', 'jusqu\'ou',
+		'lorsqu\'elle', 'lorsqu\'elles', 'lorsqu\'en', 'lorsqu\'il', 'lorsqu\'ils', 'lorsqu\'on', 'lorsqu\'un', 'lorsqu\'une',
+		'puisqu\'elle', 'puisqu\'elles', 'puisqu\'en', 'puisqu\'il', 'puisqu\'ils', 'puisqu\'on', 'puisqu\'un', 'puisqu\'une',
+		'quoiqu\'elle', 'quoiqu\'elles', 'quoiqu\'en', 'quoiqu\'il', 'quoiqu\'ils', 'quoiqu\'on', 'quoiqu\'un', 'quoiqu\'une',
+		'j\'y', 'l\'a', 'l\'y', 'm\'a', 'm\'y', 'n\'a', 'n\'y', 'qu\'a', 'qu\'y', 's\'y', 't\'a', 't\'y',
 	];
 
 	/**
@@ -218,9 +300,9 @@ class LearningSetting extends \Settings {
 
 	/**
 	 * Une inscription partie payer depuis la page publique (`DateEnrollment::PAYING`) reprend son
-	 * lien de paiement pendant `PAYING_LINK_DAYS`, et s'efface avec sa vente après
-	 * `PAYING_KEEP_DAYS` (`DateEnrollmentLib::purgePaying()`). L'écart couvre la session de paiement
-	 * de 24 heures ouverte juste avant que le lien ne se reprenne plus : aucune ne survit à la purge.
+	 * lien de paiement pendant `PAYING_LINK_DAYS`. La nuit suivante le coupe, et l'inscription s'efface
+	 * avec sa vente après `PAYING_KEEP_DAYS` (`DateEnrollmentLib::purgePaying()`). L'écart couvre la
+	 * session de paiement de 24 heures ouverte juste avant la coupure : aucune ne survit à la purge.
 	 */
 	const PAYING_LINK_DAYS = 1;
 	const PAYING_KEEP_DAYS = 2;
@@ -230,7 +312,8 @@ class LearningSetting extends \Settings {
 	 * `REMIND_TIME`, pour une date qui commence de `REMIND_FROM_DAYS` à `REMIND_TO_DAYS` jours plus
 	 * tard (inclus), sur une ligne confirmée depuis plus de `REMIND_CONFIRMED_DAYS` jour
 	 * (`DateEnrollmentLib::getRemindable()`). L'intervalle du cron reste écrit en clair, que la porte
-	 * du push lit : `DateEnrollmentRemindAheadTest` le lie à `REMIND_TIME`.
+	 * du push lit : `DateEnrollmentRemindAheadTest` le lie à `REMIND_TIME`. La passe des avis, plus tard
+	 * dans la matinée, reprend les lignes que celle-ci n'a pas rappelées.
 	 */
 	const REMIND_FROM_DAYS = 1;
 	const REMIND_TO_DAYS = 2;

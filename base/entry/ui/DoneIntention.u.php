@@ -232,8 +232,8 @@ class DoneIntentionUi extends IntentionUi {
 				'to' => week_number($refusal['to']),
 			]),
 			'unclaimed' => s("Un mot de la saisie n'est pas compris."),
-			'future' => s("Une intervention ne se marque pas comme faite à l'avance."),
-			'past' => s("Au-delà de {value} jours, l'intervention se marque comme faite depuis le planning.", $refusal['days']),
+			'future' => s("Vous ne pouvez pas marquer une intervention comme faite à l'avance."),
+			'past' => s("Cette intervention date de plus de {value} jours. Marquez-la comme faite depuis le planning.", $refusal['days']),
 			default => NULL,
 		};
 

@@ -219,6 +219,38 @@ class Payment extends PaymentElement {
 	}
 
 	/**
+	 * Un règlement payé que le panneau change encore, ou qu'il propose seulement de supprimer : rapproché en banque, ou
+	 * corrigé une première fois sur une facture électronique, il est figé (`updatable`) et se supprime toujours.
+	 */
+	public function acceptCorrect(): bool {
+
+		$this->expects(['status']);
+
+		return (
+			$this['status'] === Payment::PAID and
+			($this->acceptUpdate() or $this->acceptDelete())
+		);
+
+	}
+
+	/**
+	 * Le panneau de règlement de l'avoir d'un abonnement s'ouvre tant qu'il y reste à rendre au client (`refundLeftShown`,
+	 * `PaymentPageLib::getRefundLeft()`), puis pour corriger ou supprimer un remboursement déjà noté. Déduit de ce que doit
+	 * l'abonnement, l'avoir n'a ni l'un ni l'autre. Le panneau et les écrans qui y mènent posent la même question. Une autre
+	 * pièce n'a pas de `refundLeftShown`, et cette garde la laisse passer.
+	 */
+	public static function acceptRefundPanel(\Element $e): bool {
+
+		$e->expects(['cPayment']);
+
+		return (
+			($e['refundLeftShown'] ?? NULL) !== 0.0 or
+			$e['cPayment']->contains(fn(Payment $ePayment) => $ePayment->acceptCorrect())
+		);
+
+	}
+
+	/**
 	 * La date du règlement de l'argent reçu ou rendu par la cagnotte se corrige (`PaymentLib::updatePaidAt()`) tant que
 	 * rien ne l'a reprise hors de la cagnotte : la banque qui le rapproche, la comptabilité qui l'importe, un cahier de
 	 * caisse, la facture électronique qui le transmet, le TPE ou le paiement en ligne qui l'atteste.
@@ -231,7 +263,7 @@ class Payment extends PaymentElement {
 		return (
 			$this['source'] === Payment::WALLET and
 			$this['status'] === Payment::PAID and
-			$this->isExternallyLinked() === FALSE and
+			$this['externalId'] === NULL and
 			$this['cashflow']->empty() and
 			$this['accountingHash'] === NULL and
 			$this['cash']->empty() and
@@ -244,15 +276,28 @@ class Payment extends PaymentElement {
 	/**
 	 * Stripe ou SumUp a encaissé ce règlement et l'identifie : il ne se modifie ni ne se supprime plus ici, et se
 	 * rembourse chez le prestataire. Un identifiant posé sur un paiement en échec ne prouve aucun encaissement.
+	 *
+	 * Une carte refusée en ligne puis réglée autrement garde l'identifiant et la page du refus : l'argent reçu par cet
+	 * autre moyen n'est pas passé chez le prestataire. Le pointage SumUp identifie aussi une carte ordinaire, sans page.
 	 */
 	public function isExternallyLinked(): bool {
 
 		$this->expects(['externalId', 'status']);
 
-		return (
-			$this['externalId'] !== NULL and
-			$this['status'] === Payment::PAID
-		);
+		if(
+			$this['externalId'] === NULL or
+			$this['status'] !== Payment::PAID
+		) {
+			return FALSE;
+		}
+
+		$this->expects(['onlineCheckoutId', 'method' => ['fqn']]);
+
+		return match($this['method']['fqn']) {
+			MethodLib::ONLINE_CARD, MethodLib::SUMUP_CARD => TRUE,
+			MethodLib::CARD => ($this['onlineCheckoutId'] === NULL),
+			default => FALSE
+		};
 
 	}
 
@@ -438,17 +483,25 @@ class Payment extends PaymentElement {
 	}
 
 	/**
-	 * Un règlement de vente encaissé et sans trace se rapproche de plusieurs opérations bancaires, qui le
+	 * Un règlement de vente ou de facture encaissé et sans trace se rapproche de plusieurs opérations bancaires, qui le
 	 * découpent (`\bank\ReconciliationLib::createForPayment()`) ; les autres se rapprochent un par un,
-	 * depuis la liste des opérations.
+	 * depuis la liste des opérations. Une facture électronique n'en est pas : chacun de ses encaissements part
+	 * à la plateforme agréée.
 	 */
 	public function acceptReconciliateSplit(): bool {
 
 		$this->expects(['source', 'status', 'amountIncludingVat']);
 
+		if($this['source'] === Payment::INVOICE) {
+			$this->expects(['invoiceProfile']);
+		}
+
 		return (
 			$this->acceptReconciliateCashflow() and
-			$this['source'] === Payment::SALE and
+			(
+				$this['source'] === Payment::SALE or
+				($this['source'] === Payment::INVOICE and $this['invoiceProfile'] === Payment::FINAL)
+			) and
 			$this['status'] === Payment::PAID and
 			$this['amountIncludingVat'] > 0.0
 		);
@@ -609,6 +662,12 @@ class Payment extends PaymentElement {
 	 * entre le règlement et son mouvement bancaire (AccountLib::getGapAccountNumber()). Cet écart vaut
 	 * dans les deux sens : un mouvement plus petit que le règlement se rapproche jusqu'au seuil de la
 	 * structure (`Cashflow::getReconciliationPaymentMax()`).
+	 *
+	 * Une pièce réglée en plusieurs fois n'a pas d'écart avec ce qu'elle a reçu, chaque règlement n'écrit que sa part.
+	 * L'écart d'un de ces règlements avec son propre mouvement ne dépend pas des autres : la banque dit ce qu'elle a reçu.
+	 * Au-delà du seuil, la trésorerie le met en attente, car une opération importée n'accepte plus de rapprochement.
+	 * L'engagement ne l'écrit pas, et le livre des recettes non plus : sans compte d'attente, il en ferait un produit ou
+	 * une charge.
 	 */
 	public function getAccountingGap(): float {
 
@@ -626,6 +685,8 @@ class Payment extends PaymentElement {
 		// écart, et seul celui de son mouvement bancaire reste (\preaccounting\FecPaymentLib::isAdvancePayment())
 		$elementGap = \preaccounting\FecPaymentLib::isAdvancePayment($this) ? 0.0 : $this->getAccountingElementGap();
 
+		$isGapOnCashflow = $this->isAccountingGapOnCashflow();
+
 		// Un trop-perçu dont la structure a choisi l'issue (`OverpaidLib`) n'est pas un écart : la pièce du règlement
 		// l'écrit avec ses produits (`\preaccounting\FecLib::mergeOverpaymentLines()`). Une facture électronique n'a pas
 		// ce choix
@@ -634,38 +695,30 @@ class Payment extends PaymentElement {
 			$eElement instanceof \invoicing\Invoicing === FALSE and
 			$eElement['overpaidAllocation'] !== NULL and
 			$eElement['overpaidAllocation'] !== \selling\Sale::GAP and
-			$this->isAccountingGapOnCashflow() === FALSE
+			$isGapOnCashflow === FALSE
 		) {
 			return 0.0;
 		}
 
-		// Un règlement plus gros que son mouvement solde le mouvement : plus rien n'y reste à rapprocher,
-		// et c'est pourtant sa ligne bancaire, écrite au montant du règlement, qui doit être redressée
-		$isOverCashflow = (round($this->getCashflowAmountExpected() - abs($this['cashflow']['amount']), 2) > 0.0);
+		$isSinglePayment = $eElement->acceptManageAccountingGapAutomatically();
 
 		if(
-			(
-				$sign * $this['cashflow']->getReconciliationMissing() <= 0 and
-				$elementGap === 0.0 and
-				$isOverCashflow === FALSE
-			) or
-			$eElement->acceptManageAccountingGapAutomatically() === FALSE or
+			($isSinglePayment === FALSE and $isGapOnCashflow === FALSE) or
 			$this['cashflow']->acceptManageAccountingGapAutomatically() === FALSE
 		) {
 			return 0.0;
 		}
 
-		if($this->isAccountingGapOnCashflow()) {
-			$gap = round($sign * ($this->getCashflowAmountExpected() - abs($this['cashflow']['amount'])), 2);
-		} else {
-			$gap = round($sign * $elementGap, 2);
-		}
-
-		$isPartialPayment = ($this->isAccountingGapOnCashflow() === FALSE and $elementGap > 0.0);
+		$gap = round($sign * ($isGapOnCashflow ? $this->getCashflowGap() : $elementGap), 2);
+		$isPartialPayment = ($isGapOnCashflow === FALSE and $elementGap > 0.0);
 
 		if(
 			abs($gap) > \structure\Structure::getConnected()->conf(\account\Configuration::class)['reconciliationDifferenceAmountMax'] and
-			($isPartialPayment or \preaccounting\FecPaymentLib::isAccrualPayment($this))
+			(
+				$isPartialPayment or
+				\preaccounting\FecPaymentLib::isAccrualPayment($this) or
+				($isSinglePayment === FALSE and $this->isCashReceiptsEntry())
+			)
 		) {
 			return 0.0;
 		}
@@ -713,40 +766,48 @@ class Payment extends PaymentElement {
 		$eElement->expects([$dueProperty, 'paymentAmount']);
 
 		// Rien de réglé s'écrit NULL, sans règlement payé comme quand les règlements payés se compensent à zéro
-		// (`PaymentTransactionLib::recalculate()`), et se lit comme dans `PaymentTransactionLib::getOwedByElement()`
-		return round(abs($eElement[$dueProperty]) - abs($eElement['paymentAmount'] ?? 0.0), 2);
+		// (`PaymentTransactionLib::recalculate()`), et se lit comme dans `PaymentTransactionLib::getOwedByElement()`. Une
+		// vente sans article n'a pas de total, NULL, et n'attend rien (`SaleLib::recalculate()`)
+		return round(abs($eElement[$dueProperty] ?? 0.0) - abs($eElement['paymentAmount'] ?? 0.0), 2);
+
+	}
+
+	/** L'écriture du règlement va-t-elle au livre des recettes ? Sa date n'est pas toujours celle du mouvement bancaire. */
+	private function isCashReceiptsEntry(): bool {
+
+		return \financialYear\FinancialYearLib::getFinancialYearForDate(\preaccounting\FecPaymentLib::getEntryDate($this), new \Collection())->isCashReceipts();
 
 	}
 
 	public function isAccountingGapOnCashflow(): bool {
 
-		$this->expects(['amountIncludingVat', 'cashflow']);
+		$this->expects(['cashflow']);
 
 		return (
 			$this['cashflow']->notEmpty() and
-			round($this->getCashflowAmountExpected() - abs($this['cashflow']['amount']), 2) !== 0.0
+			$this->getCashflowGap() !== 0.0
 		);
 
 	}
 
 	/**
-	 * Ce que le mouvement bancaire devrait porter pour ce règlement : son montant, moins la commission
-	 * que le partenaire a retenue sur le virement (`bank\Cashflow::getCommission()`), qui s'écrit à part
-	 * (`preaccounting\FecLib::appendCommissionLines()`).
+	 * Ce qui sépare le règlement de ce que son mouvement bancaire lui laisse : positif quand il y manque de l'argent,
+	 * négatif quand il y en a de trop. Le règlement s'y compte sans la commission que le partenaire a retenue sur le
+	 * virement (`bank\Cashflow::getCommission()`), qui s'écrit à part (`preaccounting\FecLib::appendCommissionLines()`),
+	 * et le mouvement sans ce qu'une autre écriture en enregistre, que la banque compterait deux fois. Cette écriture ne
+	 * prend rien sur ce que le règlement a rapproché : une pièce liée à tout le mouvement ferait sinon du règlement entier
+	 * un écart.
 	 */
-	private function getCashflowAmountExpected(): float {
+	private function getCashflowGap(): float {
 
-		return round(abs($this['amountIncludingVat']) - $this['cashflow']->getCommission(), 2);
+		$this->expects(['amountIncludingVat', 'accountingHash']);
 
-	}
+		$amount = abs($this['cashflow']['amount']);
+		$expected = abs($this['amountIncludingVat']) - $this['cashflow']->getCommission();
+		$reconciliated = abs($this['cashflow']['cReconciliation']->sum('amount'));
+		$received = max($amount - abs($this['cashflow']->getRecordedAmount($this['accountingHash'])), min($expected, $amount, $reconciliated));
 
-	// On considère qu'un paiement par CB peut déterminer si payé ou non
-	// Si le mode de paiement est un autre, on peut considérer que le paiement est OK
-	public function isNotPaid(): bool {
-
-		$this->expects(['status']);
-
-		return ($this['status'] !== Payment::PAID);
+		return round($expected - $received, 2);
 
 	}
 
@@ -842,6 +903,30 @@ class Payment extends PaymentElement {
 				}
 
 				return $this['sale']->acceptManualPayment();
+
+			})
+			// Le panneau ne propose pas la cagnotte pour un abonnement que son offre ne fait pas régler par elle
+			// (`\pass\PaymentLib::acceptWallet()`) : seule une requête forgée la pose, et une ligne en attente qui la porterait se
+			// refuse aussi. À la différence de `passWallet`, elle juge le règlement d'une facture, d'où la vente relue par
+			// `getPassSale()`
+			->addAfterCheck('passOrdinary', function(\payment\Method $eMethod): bool {
+
+				$this->expects(['source']);
+
+				if(
+					$eMethod['fqn'] !== MethodLib::WALLET or
+					$this['source'] === Payment::WALLET
+				) {
+					return TRUE;
+				}
+
+				$eElement = match($this['source']) {
+					Payment::SALE => $this['sale'],
+					Payment::INVOICE => $this['invoice'],
+					Payment::INVOICING => $this['invoicing'],
+				};
+
+				return \pass\PaymentLib::acceptWallet(PaymentTransactionLib::getPassSale($eElement));
 
 			});
 

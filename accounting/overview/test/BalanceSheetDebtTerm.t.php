@@ -1,6 +1,8 @@
 <?php
 namespace overview;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * La part des dettes à plus d'un an au bilan (ANC 2020-04, art. 121-2, note 1), sur le décor F5 : 2025 clos,
  * 2026 et 2027 ouverts, un compte courant d'associé libre (45511) pour seule dette.
@@ -11,11 +13,14 @@ namespace overview;
  * - la borne, refusée par build() au-delà du Total des dettes hors avances reçues ;
  * - des écritures qui font baisser les dettes sous la saisie : la clôture et la refermeture la refusent ;
  * - des dettes passées sous zéro : le plafond reste nul, et une case à 0 ne bloque rien ;
- * - la porte : seul un exercice ouvert et terminé, tenu en comptabilité, se saisit.
+ * - la porte : seul un exercice ouvert et terminé, tenu en comptabilité, se saisit ;
+ * - la case enregistrée par sa page (`financialYear/index:doUpdateDebtBeyondOneYear`), puis vidée.
  *
  * Lancement : dev/test package=overview file=BalanceSheetDebtTerm
  */
 class BalanceSheetDebtTermTest extends \account\AccountingTest {
+
+	use \structure\PageReplayFixture;
 
 	const STRUCTURE = \structure\FixtureLib::F5;
 
@@ -182,6 +187,9 @@ class BalanceSheetDebtTermTest extends \account\AccountingTest {
 		$this->assertEquals(NULL, BalanceSheetModelLib::getDebtTermCheck($eFinancialYear), 'case vide, rien à vérifier');
 
 		$limit = BalanceSheetModelLib::getDebtLimit($eFinancialYear);
+
+		// Sans build() ni le Lib, la saisie étant éprouvée plus haut : la clôture relit cette part en base
+		\financialYear\FinancialYear::model()->update($eFinancialYear, ['debtBeyondOneYear' => $limit]);
 		$eFinancialYear['debtBeyondOneYear'] = $limit;
 
 		$this->assertEquals(['beyond' => $limit, 'limit' => $limit, 'isOver' => FALSE], BalanceSheetModelLib::getDebtTermCheck($eFinancialYear), 'saisie à la borne');
@@ -258,6 +266,84 @@ class BalanceSheetDebtTermTest extends \account\AccountingTest {
 
 	}
 
+	public function testPageSavesTheCaseThenEmptiesIt(): void {
+
+		$this->setClock(self::AFTER_2026);
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$this->insertLoan($eFinancialYear, '16400000', 10000.00);
+
+		$total = $this->getDebtTotal($eFinancialYear, new \financialYear\FinancialYear())['currentNet'];
+
+		// Sans build() : il borne la part aux dettes du bilan de l'exercice, et 2027 n'est ici qu'un voisin dont la valeur
+		// doit rester la même
+		\financialYear\FinancialYear::model()->update($this->financialYearByYear('2027'), ['debtBeyondOneYear' => 500.25]);
+		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+
+		$thrown = $this->postDebt($eFinancialYear, '1234.56');
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'la case s\'enregistre ('.$this->describeThrown($thrown).')');
+		$this->assertEquals(['2025-01-01' => NULL, '2026-01-01' => 1234.56, '2027-01-01' => 500.25], $this->getDebts(), 'au centime, sur son seul exercice');
+		$this->assertEquals(
+			['beyond' => 1234.56, 'below' => round($total - 1234.56, 2), 'isAuto' => FALSE],
+			$this->getDebtTerm($this->readFinancialYear($eFinancialYear), new \financialYear\FinancialYear())['current'],
+			'le bilan lit la part à plus d\'un an'
+		);
+
+		$thrown = $this->postDebt($eFinancialYear, '');
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'la case se vide ('.$this->describeThrown($thrown).')');
+		$this->assertEquals(['2025-01-01' => NULL, '2026-01-01' => NULL, '2027-01-01' => 500.25], $this->getDebts(), 'vidée, elle n\'est pas à zéro');
+		$this->assertEquals(
+			['beyond' => NULL, 'below' => NULL, 'isAuto' => FALSE],
+			$this->getDebtTerm($this->readFinancialYear($eFinancialYear), new \financialYear\FinancialYear())['current'],
+			'le bilan redemande la saisie'
+		);
+
+	}
+
+	private function postDebt(\financialYear\FinancialYear $eFinancialYear, string $debtBeyondOneYear): \Throwable {
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail('decor.f5.admin@example.org')
+			->get();
+
+		return $this->replayPage('financialYear/index', 'doUpdateDebtBeyondOneYear', 'POST', $eUser, [
+			'structure' => (string)static::STRUCTURE,
+			'id' => (string)$eFinancialYear['id'],
+			'debtBeyondOneYear' => $debtBeyondOneYear,
+		]);
+
+	}
+
+	/** La case de chaque exercice, relue en base. */
+	private function getDebts(): array {
+
+		return \financialYear\FinancialYear::model()
+			->select(['startDate', 'debtBeyondOneYear'])
+			->sort(['startDate' => SORT_ASC])
+			->getCollection()
+			->makeArray(function(\financialYear\FinancialYear $eFinancialYear, ?string &$key): ?float {
+
+				$key = $eFinancialYear['startDate'];
+
+				return $eFinancialYear['debtBeyondOneYear'];
+
+			});
+
+	}
+
+	private function readFinancialYear(\financialYear\FinancialYear $eFinancialYear): \financialYear\FinancialYear {
+
+		return \financialYear\FinancialYear::model()
+			->select(\financialYear\FinancialYear::getSelection())
+			->whereId($eFinancialYear['id'])
+			->get();
+
+	}
+
 	private function getDebtTerm(\financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison): array {
 		return BalanceSheetModelLib::getSheet($eFinancialYear, $eFinancialYearComparison, \financialYear\DocumentLib::CLOSING_PROVISIONAL, FALSE)['sheet']['debtTerm'];
 	}
@@ -308,7 +394,7 @@ class BalanceSheetDebtTermTest extends \account\AccountingTest {
 	private function insertOperations(\financialYear\FinancialYear $eFinancialYear, string $description, array $lines): void {
 
 		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_OD_BILAN);
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		foreach($lines as [$accountLabel, $type, $amount]) {
 

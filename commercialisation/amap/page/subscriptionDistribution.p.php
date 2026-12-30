@@ -75,10 +75,24 @@ $closedOnSheet = function(\amap\Subscription $eSubscription, bool $accepted): vo
 
 };
 
+/**
+ * Le côté qui nomme l'adhérent sur le panneau (`Subscription::getCustomerNamed()`) : l'adresse ne suffit pas, le nom
+ * qu'un producteur donne à son client ne se lit que chez lui.
+ */
+$getSide = fn(\amap\Subscription $eSubscription): string => (
+	GET('origin') === \amap\Subscription::PRODUCER and
+	$eSubscription['contract']['producer']['producer']->canSelling()
+) ? \amap\Subscription::PRODUCER : \amap\Subscription::AMAP;
+
+// La vente annulée avec le panier se dit à son seul producteur : l'adhérent et le référent n'en ont pas à suivre.
+$getAbsentOptions = fn(\amap\Subscription $eSubscription, bool $canceled): array => [
+	'canceled' => ($canceled and $eSubscription['contract']['producer']['producer']->canManage())
+];
+
 new \amap\SubscriptionDistributionPage()
 	->getElement(fn($data) => \amap\ProducerLib::readByElement('amap\\SubscriptionDistribution', INPUT('id', '?int')))
 	->applyElement(fn($data, \amap\SubscriptionDistribution $e) => \amap\SubscriptionDistributionLib::fillPickupDates(new Collection([$e['subscription']['id'] => $e['subscription']])))
-	->read('absent', function($data) use ($prepareAbsences, $prepareDuties, $closedOnSheet) {
+	->read('absent', function($data) use ($prepareAbsences, $prepareDuties, $closedOnSheet, $getSide) {
 
 		$e = $data->e;
 		$eSubscription = $e['subscription'];
@@ -86,12 +100,14 @@ new \amap\SubscriptionDistributionPage()
 		$closedOnSheet($eSubscription, $e->acceptAbsent());
 
 		\amap\SubscriptionDistributionLib::prepareHosting($e);
-		\amap\SubscriptionDistributionLib::fillWithYear(new Collection([$e, $e['eSubscriptionDistributionHosted']]));
+		\amap\SubscriptionDistributionLib::fillWithYear(new Collection([$e])->mergeCollection($e['cSubscriptionDistributionHosted']));
 		\amap\SubscriptionDistributionLib::fillFormulaShared($e);
 
 		$e['cDistributionHost'] = ($eSubscription['contract']['absence'] === \amap\Contract::POSTPONE)
 			? \amap\SubscriptionDistributionLib::getHosts($e)
 			: new \Collection();
+
+		\amap\SubscriptionDistributionLib::prepareAbsentPanel($e);
 
 		\amap\DistributionLib::fillWithYear($e['cDistributionHost']);
 
@@ -106,24 +122,28 @@ new \amap\SubscriptionDistributionPage()
 			\amap\Contract::POSTPONE => NULL
 		};
 
+		$data->side = $getSide($eSubscription);
+
 		throw new ViewAction($data);
 
 	}, validate: ['canAbsent'])
-	->write('doAbsent', function($data) {
+	->write('doAbsent', function($data) use ($getAbsentOptions) {
 
-		\amap\SubscriptionDistributionLib::absent($data->e, $_POST);
+		$canceled = \amap\SubscriptionDistributionLib::absent($data->e, $_POST);
 
-		throw new ReloadAction('amap', 'SubscriptionDistribution::absent');
+		throw new ReloadAction('amap', 'SubscriptionDistribution::absent', $getAbsentOptions($data->e['subscription'], $canceled));
 
 	}, validate: ['canAbsent'])
-	->read('keep', function($data) use ($closedOnSheet) {
+	->read('keep', function($data) use ($closedOnSheet, $getSide) {
 
 		$closedOnSheet($data->e['subscription'], $data->e->acceptKeep());
 
 		\amap\SubscriptionDistributionLib::fillWithYear(new Collection([$data->e]));
 		\amap\SubscriptionDistributionLib::fillFormulaShared($data->e);
+		\amap\SubscriptionDistributionLib::prepareKeepPanel($data->e);
 
 		$data->e['advanced'] = $data->e->isAdvanced();
+		$data->side = $getSide($data->e['subscription']);
 
 		throw new ViewAction($data);
 
@@ -142,7 +162,7 @@ new \amap\SubscriptionDistributionPage()
 new \amap\SubscriptionPage()
 	->getElement(fn($data) => \amap\ProducerLib::readByElement('amap\\Subscription', INPUT('id', '?int')))
 	->applyElement(fn($data, \amap\Subscription $e) => \amap\SubscriptionDistributionLib::fillPickupDates(new Collection([$e['id'] => $e])))
-	->read('absentNew', function($data) use ($prepareAbsences, $prepareDuties, $closedOnSheet) {
+	->read('absentNew', function($data) use ($prepareAbsences, $prepareDuties, $closedOnSheet, $getSide) {
 
 		$closedOnSheet($data->e, $data->e->acceptAbsent());
 
@@ -157,15 +177,17 @@ new \amap\SubscriptionPage()
 
 		$data->eSubscriptionDistribution['ccVolunteer'] = $prepareDuties($data, $data->e, $data->eSubscriptionDistribution['cSubscriptionDistributionAbsentable']->getColumnCollection('distribution'));
 
+		$data->side = $getSide($data->e);
+
 		throw new ViewAction($data);
 
 	}, validate: ['canAbsent'])
-	->write('doAbsentNew', function($data) {
+	->write('doAbsentNew', function($data) use ($getAbsentOptions) {
 
 		\amap\SubscriptionDistributionLib::fillAbsencesLeft(new Collection([$data->e['id'] => $data->e]));
-		\amap\SubscriptionDistributionLib::absentNew(\amap\SubscriptionDistributionLib::getNewAbsent($data->e), $_POST);
+		$canceled = \amap\SubscriptionDistributionLib::absentNew(\amap\SubscriptionDistributionLib::getNewAbsent($data->e), $_POST);
 
-		throw new ReloadAction('amap', 'SubscriptionDistribution::absent');
+		throw new ReloadAction('amap', 'SubscriptionDistribution::absent', $getAbsentOptions($data->e, $canceled));
 
 	}, validate: ['canAbsent']);
 ?>

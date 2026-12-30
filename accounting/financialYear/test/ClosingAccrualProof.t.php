@@ -506,6 +506,55 @@ class ClosingAccrualProofTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
+	 * Un justificatif sans fournisseur, constaté à côté de la dette d'un fournisseur, n'en prend pas le
+	 * tiers. Enregistrée de nouveau, la constatation le laisse au 408 : au 401 du fournisseur, il
+	 * augmenterait une dette que l'ouverture reporte, ou un avoir la retournerait.
+	 */
+	public function testWrittenLeavesTheProofWithoutThirdParty(): void {
+
+		if($this->requireCashAccounting() === FALSE) {
+			return;
+		}
+
+		foreach(['une facture' => [240.00, 200.00, 40.00], 'un avoir' => [-240.00, -200.00, -40.00]] as $case => [$amount, $amountExcludingVat, $vat]) {
+
+			$eThirdParty = $this->createThirdPartyWithCharges(\bank\BankSetting::SUGGESTION_THIRD_PARTY_MIN);
+
+			$eProofWith = $this->createProof(['thirdParty' => $eThirdParty, 'number' => 'FA-PJ-T-'.uniqid()]);
+			$eProofWithout = $this->createProof([
+				'thirdPartyName' => 'Vendeur inconnu',
+				'amount' => $amount,
+				'vatByRate' => [['rate' => 20, 'base' => $amountExcludingVat, 'amount' => $vat]],
+			]);
+
+			$candidateWithout = $this->getCandidate($eProofWithout);
+			$candidates = ClosingAccrualLib::applyProofAccounts($this->getFinancialYear(), [$this->getCandidate($eProofWith), $candidateWithout], $this->getAccounts(), ['accountNumber' => [$candidateWithout['key'] => self::ACCOUNT_PURCHASE]]);
+
+			foreach([1, 2] as $write) {
+
+				$this->writeEntry($candidates);
+
+				$label = $case.', enregistrement '.$write.' : ';
+
+				$this->assertEquals([$this->getEntryHash()], $this->getAttachedHashes($eProofWithout), $label.'rattaché à la constatation');
+				$this->assertTrue(\proof\ProofLib::getById($eProofWithout['id'])['thirdParty']->empty(), $label.'le justificatif reste sans tiers');
+				$this->assertEquals([
+					$eThirdParty->getSupplierAccountLabel().' '.$eThirdParty['id'] => 120.0,
+					\account\AccountLabelLib::pad(\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_TO_PAY_CLASS).' sans tiers' => $amount,
+				], $this->getWrittenDebts(), $label.'120 € dus au fournisseur, le reste au 408 sans tiers');
+				$this->assertEquals(120.0, OpeningLib::getAccrualCarried($this->getFinancialYear())['debt'], $label.'l\'ouverture reporte 120 € de dettes');
+
+				// La page relit les pièces, avec le tiers que leur justificatif porte alors, avant de réécrire le groupe
+				$check = $this->getAccrualCheck();
+				$candidates = [$this->findCandidate($check['candidates'], $eProofWith), $this->findCandidate($check['candidates'], $eProofWithout)];
+
+			}
+
+		}
+
+	}
+
+	/**
 	 * La contrepartie décide du libellé, plus la source : une saisie relue d'un groupe au 401 est une
 	 * dette, au 408 une facture non parvenue.
 	 */
@@ -560,7 +609,7 @@ class ClosingAccrualProofTest extends \preaccounting\FecFixtureTest {
 		$this->assertEquals(TRUE, $this->findCandidate($check['candidates'], $eProof)['isAccountMissing'], 'aucun compte proposé au justificatif du décor');
 		$this->assertEquals(1, preg_match('/data-wrapper="accountNumber\['.preg_quote($key, '/').'\]".*?<div class="[^"]*" data-account-missing>/s', $html), 'la ligne sans compte dit pourquoi sa case est grisée (G3-11)');
 		$this->assertEquals(TRUE, $this->findCandidate($check['candidates'], $eProof)['isThirdPartyMissing'], 'le vendeur lu n\'est pas un tiers');
-		$this->assertEquals(TRUE, str_contains($html, \proof\ProofUi::url($eProof)), 'la pièce mène à la fiche du justificatif');
+		$this->assertEquals(TRUE, str_contains($html, 'href="'.\proof\ProofUi::urlPreview($eProof).'"'), 'la pièce ouvre le document du justificatif');
 
 	}
 
@@ -592,6 +641,68 @@ class ClosingAccrualProofTest extends \preaccounting\FecFixtureTest {
 		}
 
 		$this->assertEquals(' hide', $match[1] ?? NULL, 'une ligne qui a son compte la porte cachée, pour que le retrait du compte la remontre');
+
+	}
+
+	/** La phrase suit la famille de la ligne : une vente sans compte constate une créance, un achat une dette. */
+	public function testManualRowWithoutAccountNamesItsFamily(): void {
+
+		$check = ['hasVat' => TRUE, 'groups' => []];
+		$notices = [];
+
+		foreach([ClosingAccrualLib::FAMILY_SUPPLIER, ClosingAccrualLib::FAMILY_CUSTOMER] as $family) {
+
+			$html = $this->renderAsManager(fn() => new ClosingAccrualUi()->getManualRow($check, 0, ['family' => $family]));
+
+			preg_match('/data-account-missing>([^<]*)</', $html, $match);
+			$notices[$family] = $match[1] ?? NULL;
+
+		}
+
+		$this->assertEquals([
+			ClosingAccrualLib::FAMILY_SUPPLIER => s("Choisissez un compte pour constater cette dette."),
+			ClosingAccrualLib::FAMILY_CUSTOMER => s("Choisissez un compte pour constater cette créance."),
+		], $notices, 'chaque famille nomme ce qu\'elle constate');
+
+	}
+
+	/**
+	 * Un exercice clos sans écriture passée ni proposée : le point dit encore ce qui était dû, et ne demande plus de
+	 * saisir une écriture, qu'un exercice clos refuserait.
+	 */
+	public function testClosedYearAsksForNoEntry(): void {
+
+		if($this->requireCashAccounting() === FALSE) {
+			return;
+		}
+
+		$eProof = $this->createProof(['thirdPartyName' => 'Quincaillerie du décor']);
+		$endDate = $this->getFinancialYear()['endDate'];
+		$eStructure = $this->getStructureAccounting();
+
+		// Écriture directe : seul l'état de l'exercice compte ici, et la vraie clôture exigerait un exercice prêt à clore
+		FinancialYear::model()->update($this->getFinancialYear(), ['status' => FinancialYear::CLOSE, 'closeDate' => $this->dayAfterEnd(1)]);
+		FinancialYearLib::deleteCache($this->eStructure);
+
+		$eFinancialYear = $this->getFinancialYear();
+		$check = $this->getAccrualCheck();
+
+		// Le justificatif seul, sans compte donc sans écriture proposée : les autres pièces de la structure en proposeraient une
+		$check['candidates'] = array_values(array_filter([$this->findCandidate($check['candidates'], $eProof)]));
+		$check = ClosingAccrualLib::getEntryData($check['candidates'], [], $check['cOperationWritten'], $this->getAccounts(), $eFinancialYear) + $check;
+		$check = ClosingAccrualLib::getScreenData($eFinancialYear, $check) + $check;
+
+		$this->setClock($this->dayAfterEnd(1).' 10:00:00');
+
+		if($this->assertEquals([TRUE, FALSE, 1, [], FALSE], [$eFinancialYear->isClosed(), $eFinancialYear->isClosingSimulation(), count($check['candidates']), $check['entry'], $check['isWritten']], 'décor : exercice clos et terminé, une pièce, aucune écriture passée ni proposée') === FALSE) {
+			return;
+		}
+
+		$html = $this->renderAsManager(fn() => new ClosingAccrualUi()->closeCheckDetail($eStructure, $eFinancialYear, $check));
+
+		$this->assertTrue(str_contains($html, s("Voici les pièces qui étaient encore dues au {date}.", ['date' => \util\DateUi::numeric($endDate, \util\DateUi::DATE)])), 'la phrase d\'état reste');
+		$this->assertTrue(str_contains($html, 'href="'.\proof\ProofUi::urlPreview($eProof).'"'), 'et la pièce aussi');
+		$this->assertFalse(str_contains($html, '<li>'), 'aucune liste de comptes où saisir une écriture');
 
 	}
 
@@ -752,6 +863,34 @@ class ClosingAccrualProofTest extends \preaccounting\FecFixtureTest {
 	private function getEntryHash(): ?string {
 
 		return ReconciliationLib::getEntryHash(ReconciliationLib::getByCheck($this->getFinancialYear(), ReconciliationLib::CHECK_ACCRUAL));
+
+	}
+
+	/** Ce que la constatation passe au crédit des comptes de fournisseurs, par compte et par tiers. */
+	private function getWrittenDebts(): array {
+
+		$cOperation = \journal\Operation::model()
+			->select(['accountLabel', 'thirdParty', 'type', 'amount'])
+			->whereHash($this->getEntryHash())
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS.'%')
+			->getCollection();
+
+		$debts = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$key = $eOperation['accountLabel'].' '.($eOperation['thirdParty']->empty() ? 'sans tiers' : $eOperation['thirdParty']['id']);
+
+			$debts[$key] = ($debts[$key] ?? 0.0) + match($eOperation['type']) {
+				\journal\Operation::DEBIT => -$eOperation['amount'],
+				\journal\Operation::CREDIT => $eOperation['amount'],
+			};
+
+		}
+
+		ksort($debts);
+
+		return $debts;
 
 	}
 

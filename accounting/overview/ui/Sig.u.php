@@ -12,8 +12,7 @@ Class SigUi {
 	public function getEmpty(): string {
 
 		return \main\DesignUi::getBlockEmpty(
-			s("Il n'y a aucune écriture comptable sur cet exercice"),
-			s("Les soldes intermédiaires de gestion s'afficheront dès que vous aurez enregistré vos premières écritures comptables.")
+			s("Il n'y a aucune écriture comptable sur cet exercice")
 		);
 
 	}
@@ -41,26 +40,40 @@ Class SigUi {
 
 		}
 
-		// Au téléphone, un exercice n'a plus que son montant : son titre couvre une colonne au lieu de deux,
-		// et la répartition comme la comparaison restent au-delà.
-		$h = '<tr class="tr-title">';
-			$h .= '<th rowspan="2"></th>';
-			$h .= '<th colspan="2" class="text-center hide-xs-down">'.s("Exercice {value}", $eFinancialYear->getLabel()).'</th>';
-			$h .= '<th class="text-center hide-sm-up">'.s("Exercice {value}", $eFinancialYear->getLabel()).'</th>';
-			if($hasComparison) {
-				$h .= '<th colspan="2" class="text-center hide-xs-down">'.s("Exercice {value}", $eFinancialYearComparison->getLabel()).'</th>';
-				$h .= '<th class="text-center hide-sm-up">'.s("Exercice {value}", $eFinancialYearComparison->getLabel()).'</th>';
-				$h .= '<th colspan="2" class="text-center hide-xs-down">'.s("Comparaison").'</th>';
-			}
-		$h .= '</tr>';
+		// Au téléphone, un exercice seul n'a plus que son montant : son titre couvre une colonne au lieu de deux. Deux
+		// exercices y prennent la tête de util-table-compare, et la répartition reste à l'ordinateur.
+		$year = s("Exercice {value}", $eFinancialYear->getLabel());
+
+		if($hasComparison) {
+
+			$yearComparison = s("Exercice {value}", $eFinancialYearComparison->getLabel());
+
+			$h = \main\DesignUi::getCompareHead('', $year, before: $eFinancialYearComparison->getLabel());
+			$h .= '<tr class="tr-title">';
+				$h .= '<th rowspan="2"></th>';
+				$h .= '<th colspan="2" class="text-center">'.$year.'</th>';
+				$h .= '<th colspan="2" class="text-center">'.$yearComparison.'</th>';
+				$h .= '<th colspan="2" class="text-center">'.s("Comparaison").'</th>';
+			$h .= '</tr>';
+
+		} else {
+
+			$h = '<tr class="tr-title">';
+				$h .= '<th rowspan="2"></th>';
+				$h .= '<th colspan="2" class="text-center hide-xs-down">'.$year.'</th>';
+				$h .= '<th class="text-center hide-sm-up">'.$year.'</th>';
+			$h .= '</tr>';
+
+		}
+
 		$h .= '<tr class="tr-title">';
 			$h .= '<th class="text-end no-border-left">'.s("Montant (€)").'</th>';
-			$h .= '<th class="text-center hide-xs-down">'.s("Répartition (%)").'</th>';
+			$h .= '<th class="text-center'.($hasComparison ? '' : ' hide-xs-down').'">'.s("Répartition (%)").'</th>';
 			if($hasComparison) {
 				$h .= '<th class="text-end">'.s("Montant (€)").'</th>';
-				$h .= '<th class="text-center hide-xs-down">'.s("Répartition (%)").'</th>';
-				$h .= '<th class="text-end hide-xs-down">'.s("Variation (€)").'</th>';
-				$h .= '<th class="text-center hide-xs-down">'.s("Variation (%)").'</th>';
+				$h .= '<th class="text-center">'.s("Répartition (%)").'</th>';
+				$h .= '<th class="text-end">'.s("Variation (€)").'</th>';
+				$h .= '<th class="text-center">'.s("Variation (%)").'</th>';
 			}
 		$h .= '</tr>';
 
@@ -90,7 +103,10 @@ Class SigUi {
 			$isCategory = in_array($account, SigLib::ACCOUNTS_TITLES);
 			$isPercentedCategory = ($isCategory and array_search($account, SigLib::ACCOUNTS_ORDER) >= array_search(SigLib::PRODUCTION_EXERCICE_NET_ACHAT_ANIMAUX, SigLib::ACCOUNTS_ORDER));
 
-			$classes = $isCategory ? ['sig-title'] : ['sig-content'];
+			// À l'écran, deux exercices se lisent au téléphone en util-table-compare, où tr-bold donne son fond à un solde
+			$isCompare = ($hasComparison and $isPdf === FALSE);
+
+			$classes = $isCategory ? ($isCompare ? ['sig-title', 'tr-bold'] : ['sig-title']) : ['sig-content'];
 
 			// Sur le web, les lignes nulles partout sont masquables d'un clic
 			if($isPdf === FALSE and $this->isEmptyRow($account, $valuesCurrent, $hasComparison ? $valuesComparison : NULL)) {
@@ -102,25 +118,25 @@ Class SigUi {
 				$amountCurrent = (float)($valuesCurrent[$account] ?? 0);
 				$amountComparison = $hasComparison ? (float)($valuesComparison[$account] ?? 0) : 0.0;
 
-				$h .= '<td class="sig-category-name">'.$this->name($account, '=').'</td>';
-				$h .= $this->getAmountCell($amountCurrent, $highlight, $isPdf);
+				$h .= '<td class="sig-category-name'.($isCompare ? ' util-list-subject' : '').'">'.$this->name($account, '=').'</td>';
+				$h .= $this->getAmountCell($amountCurrent, $highlight.($isCompare ? ' util-table-stack-action util-table-stack-action-text' : ''), $isPdf);
 
 				if($isPdf === FALSE) {
-					$h .= '<td class="text-center '.$highlight.' hide-xs-down">'.$this->getPercent($valuesCurrent, $account, $isPercentedCategory).'</td>';
+					$h .= '<td class="text-center '.$highlight.($hasComparison ? ' util-table-stack-table-only' : ' hide-xs-down').'">'.$this->getPercent($valuesCurrent, $account, $isPercentedCategory).'</td>';
 				}
 
 				if($hasComparison) {
 
 					[$value, $percent] = $this->getComparison($amountCurrent, $amountComparison, $isComparisonBefore);
 
-					$h .= $this->getAmountCell($amountComparison, $highlight, $isPdf);
-
 					if($isPdf) {
+						$h .= $this->getAmountCell($amountComparison, $highlight, $isPdf);
 						$h .= '<td class="text-end">'.$this->getVariation($percent).'</td>';
 					} else {
-						$h .= '<td class="text-center '.$highlight.' hide-xs-down">'.$this->getPercent($valuesComparison, $account, $isPercentedCategory).'</td>';
-						$h .= $this->getVariationCell($value, $account, $highlight, $isPdf);
-						$h .= '<td class="text-center '.$highlight.' hide-xs-down">'.$this->formatPercent($percent).'</td>';
+						$h .= $this->getAmountCell($amountComparison, $highlight.' util-table-compare-before', $isPdf, $this->getVariationBefore($value, $percent, $account));
+						$h .= '<td class="text-center '.$highlight.' util-table-stack-table-only">'.$this->getPercent($valuesComparison, $account, $isPercentedCategory).'</td>';
+						$h .= $this->getVariationCell($value, $account, $highlight);
+						$h .= '<td class="text-center '.$highlight.' util-table-stack-table-only">'.$this->formatPercent($percent).'</td>';
 					}
 
 				}
@@ -166,11 +182,15 @@ Class SigUi {
 
 	}
 
-	private function getAmountCell(float $amount, string $highlight, bool $isPdf): string {
+	private function getAmountCell(float $amount, string $class, bool $isPdf, string $before = ''): string {
 
-		$class = ($isPdf === FALSE and $amount < 0) ? ' sig-negative' : '';
+		$money = \util\TextUi::money($amount, precision: 0);
 
-		return '<td class="text-end '.$highlight.$class.'">'.\util\TextUi::money($amount, precision: 0).'</td>';
+		if($isPdf === FALSE and $amount < 0) {
+			$money = '<span class="color-danger">'.$money.'</span>';
+		}
+
+		return '<td class="text-end '.$class.'">'.$before.$money.'</td>';
 
 	}
 
@@ -178,18 +198,42 @@ Class SigUi {
 	 * Une hausse de charges est défavorable, une hausse de produits favorable : la couleur suit
 	 * le sens métier et non le signe arithmétique.
 	 */
-	private function getVariationCell(float $value, string $account, string $highlight, bool $isPdf): string {
+	private function isFavourable(float $value, string $account): bool {
+		return in_array($account, SigLib::ACCOUNTS_NEGATIVE, TRUE) ? ($value < 0) : ($value > 0);
+	}
 
-		$class = $isPdf ? '' : ' hide-xs-down';
+	private function getVariationCell(float $value, string $account, string $highlight): string {
 
-		if($isPdf === FALSE and $value != 0) {
+		$class = '';
 
-			$isFavourable = in_array($account, SigLib::ACCOUNTS_NEGATIVE, TRUE) ? ($value < 0) : ($value > 0);
-			$class .= $isFavourable ? ' sig-favourable' : ' sig-unfavourable';
+		if($value !== 0.0) {
+			$class = $this->isFavourable($value, $account) ? ' sig-favourable' : ' sig-unfavourable';
+		}
+
+		return '<td class="text-end '.$highlight.' util-table-stack-table-only'.$class.'">'.\util\TextUi::money($value, precision: 0).'</td>';
+
+	}
+
+	/**
+	 * L'écart en pourcentage devant le montant comparé, au téléphone : celui de la colonne « Variation (%) », que
+	 * getVariationPercent() recalculerait sans « n.s. », dans la teinte de la colonne « Variation (€) ».
+	 */
+	private function getVariationBefore(float $value, string|int|float $percent, string $account): string {
+
+		if(mb_strlen((string)$percent) === 0) {
+			return '';
+		}
+
+		$text = $this->formatPercent($percent);
+
+		if($percent !== 'n.s.') {
+
+			$tone = $this->isFavourable($value, $account) ? 'good' : 'bad';
+			$text = \main\DesignUi::getVariation(($percent > 0 ? '+' : '').$text, ((float)$percent === 0.0) ? '' : $tone);
 
 		}
 
-		return '<td class="text-end '.$highlight.$class.'">'.\util\TextUi::money($value, precision: 0).'</td>';
+		return '<span class="util-table-stack-card-only">'.$text.' </span>';
 
 	}
 
@@ -287,10 +331,10 @@ Class SigUi {
 			$h .= '</div>';
 
 			// Le tableau défile avec la page, et non dans un cadre, où rien ne dit qu'il continue plus bas.
-			// Avec un exercice comparé, ses colonnes ne tiennent plus sous 768 px : il y défile en largeur.
-			$h .= '<div class="'.($hasComparison ? 'util-overflow-md ' : '').'stick-xs">';
+			// Avec un exercice comparé, ses colonnes ne tiennent plus sous 768 px : il s'y lit en rangs.
+			$h .= '<div class="stick-xs">';
 
-				$h .= '<table class="overview tr-hover'.($hasComparison ? ' sig_has_previous' : '').'">';
+				$h .= '<table class="overview tr-hover'.($hasComparison ? ' util-table-stack util-list-cards util-table-compare util-table-compare-years util-table-stack-bare' : '').'">';
 
 					$h .= '<thead class="thead-sticky">';
 

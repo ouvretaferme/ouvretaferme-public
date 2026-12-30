@@ -95,16 +95,6 @@ class IncomeBookCashGapTest extends MicroBookFixtureTest {
 
 	}
 
-	/** Une ligne du cahier importée en comptabilité : son écriture porte l'empreinte que la ligne garde. */
-	private function createReceipt(\cash\Register $eRegister, string $source, string $class, string $type, float $amount): void {
-
-		$hash = OperationLib::generateHash(JournalSetting::HASH_LETTER_IMPORT_SELLING);
-
-		$this->createCash($eRegister, '2025-06-01', ($type === Operation::CREDIT) ? \cash\Cash::CREDIT : \cash\Cash::DEBIT, $source, $amount, accountingHash: $hash, accountNumber: $class);
-		$this->createOperation($this->financialYearByYear((string)self::YEAR), $class, $type, $amount, hash: $hash);
-
-	}
-
 	/** La section de l'année, vide si elle n'a pas de ligne. */
 	private function getSection(string $category): array {
 

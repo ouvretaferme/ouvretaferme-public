@@ -212,7 +212,7 @@ class WritingTest extends ProofFixtureTest {
 	public function testWritingFieldSaysWhatIsTaken(): void {
 
 		$eProof = $this->getProof(48.73, [['rate' => 20, 'base' => 40.61, 'amount' => 8.12]]);
-		$eProof->merge(['id' => 1, 'name' => NULL, 'nature' => NULL, 'number' => NULL, 'fileName' => 'IMG_2203.jpg', 'type' => Proof::JPEG, 'files' => 1, 'date' => '2026-09-06', 'thirdPartyName' => 'Intermarché', 'thirdParty' => new \thirdParty\ThirdParty(['id' => 1, 'name' => 'Intermarché'])]);
+		$eProof->merge(['id' => 1, 'name' => NULL, 'nature' => NULL, 'number' => NULL, 'fileName' => 'IMG_2203.jpg', 'type' => Proof::JPEG, 'files' => 1, 'erasedAt' => NULL, 'date' => '2026-09-06', 'thirdPartyName' => 'Intermarché', 'thirdParty' => new \thirdParty\ThirdParty(['id' => 1, 'name' => 'Intermarché'])]);
 
 		$writing = fn(string $fill, bool $used, ?float $rateKept, bool $hasAccount, int $rates = 1) => ['eProof' => $eProof, 'cProof' => new \Collection([$eProof]), 'fill' => $fill, 'used' => $used, 'rates' => $rates, 'rateKept' => $rateKept, 'hasAccount' => $hasAccount, 'readBase' => 35.23, 'readVat' => 8.12, 'vatOverAmount' => FALSE];
 

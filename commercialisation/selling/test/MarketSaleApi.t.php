@@ -23,11 +23,26 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 	/** Le marché ouvert du test en cours, remis à zéro à chaque méthode par setUp(). */
 	private ?int $marketSelling = NULL;
 
+	/**
+	 * Le ticket envoyé par e-mail rend une page vide (`\main\PdfLib::setBlank()`) : son rendu passe par une adresse de
+	 * www.dev, qui ne voit pas la vente restée dans la transaction de la méthode, et pdf.js refuse d'imprimer la page
+	 * d'erreur qu'elle rend. Ce que l'envoi décide (la vente fermée, la trace, l'e-mail, les refus) tourne en entier.
+	 */
 	public function setUp(): void {
 
 		parent::setUp();
 
+		\main\PdfLib::setBlank(TRUE);
+
 		$this->marketSelling = NULL;
+
+	}
+
+	public function tearDown(): void {
+
+		\main\PdfLib::setBlank(FALSE);
+
+		parent::tearDown();
 
 	}
 
@@ -208,6 +223,20 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/**
+	 * La caisse renvoie une vente déjà encaissée jusqu'à ce qu'elle passe : une colonne que ni le corps publié ni la lecture ne
+	 * portent ne la fait pas refuser, à la différence des autres créations (`property_not_written`). Elle n'est pas écrite.
+	 */
+	public function testCreateSaleAcceptsUnreadKey(): void {
+
+		$create = $this->callApi('POST', 'marketSale', body: ['market' => $this->getMarketSelling()['id'], 'comment' => 'Vente du décor']);
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+		$this->assertFalse(array_key_exists('comment', $create['body']), 'la lecture ne rend pas la colonne');
+		$this->assertEquals([NULL], [SaleLib::getById($create['body']['id'])['comment']], 'la colonne n\'est pas écrite');
+
+	}
+
 	/** On n'encaisse que sur un marché ouvert : celui-ci est confirmé, donc prêt mais pas encore ouvert. */
 	public function testCreateSaleRejectsMarketNotSelling(): void {
 
@@ -215,6 +244,7 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('market_not_selling', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_not_selling'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -419,9 +449,96 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
+	 * Deux envois simultanés du même article : les deux lignes existent quand chacun cherche celle qu'il remplace. Le
+	 * premier garde la ligne du second, plus récente, et le second efface celle du premier.
+	 */
+	public function testCreateItemKeepsTheLatestOfTwo(): void {
+
+		$market = $this->getMarketSelling()['id'];
+		$sale = $this->createMarketSale();
+
+		$item = $this->getMarketItems($market)[0];
+
+		$response = $this->callApi('POST', 'marketSaleItem', body: [
+			'sale' => $sale,
+			'parent' => $item['id'],
+			'locked' => Item::PRICE,
+			'number' => 1,
+			'unitPrice' => $item['unitPrice'],
+			'unitPriceInitial' => NULL,
+			'price' => NULL,
+			'packaging' => NULL
+		]);
+
+		$this->assertEquals(201, $response['status']);
+
+		$eItemFirst = ItemLib::getById($response['body']['id']);
+
+		// L'envoi simultané a écrit sa ligne et n'a pas encore cherché celle du premier
+		$eItemSecond = new Item(['id' => NULL] + $eItemFirst->getArrayCopy());
+		$eItemSecond['sale'] = SaleLib::getById($sale);
+
+		$fw = new \FailWatch();
+		ItemLib::create($eItemSecond);
+		$this->assertTrue($fw->ok(), 'contrôle : la seconde ligne s\'écrit, '.$fw);
+
+		$clean = function(Item $eItem): void {
+
+			$data = new \ApiData(['class' => MarketSaleItem_0_1betaApi::class], new \api\AccessToken());
+			$data->eStructure = $eItem['structure'];
+			$data->e = $eItem;
+
+			new MarketSaleItem_0_1betaApi()->afterCreate($data);
+
+		};
+
+		$getIds = fn() => Item::model()->whereSale($sale)->whereParent($item['id'])->getColumn('id');
+
+		$clean($eItemFirst);
+		$this->assertEquals(2, count($getIds()), 'le premier envoi n\'efface pas la ligne du second');
+
+		$clean($eItemSecond);
+		$this->assertEquals([$eItemSecond['id']], array_values($getIds()), 'le second efface celle du premier, et sa ligne reste');
+
+	}
+
+	/**
+	 * Une ligne que build() refuse ne prend la place de rien : la précédente du même article reste, et le total de la
+	 * vente avec elle. Le poste de caisse qui reçoit le refus garde l'ancienne ligne à l'écran.
+	 */
+	public function testRefusedBuildKeepsPrevious(): void {
+
+		$market = $this->getMarketSelling()['id'];
+		$sale = $this->createMarketSale();
+
+		$item = $this->getMarketItems($market)[0];
+
+		$post = fn(?float $number) => $this->callApi('POST', 'marketSaleItem', body: [
+			'sale' => $sale,
+			'parent' => $item['id'],
+			'locked' => Item::PRICE,
+			'number' => $number,
+			'unitPrice' => $item['unitPrice'],
+			'unitPriceInitial' => NULL,
+			'price' => NULL,
+			'packaging' => NULL
+		]);
+
+		$first = $post(2);
+
+		$this->assertEquals(201, $first['status'], 'contrôle : la première ligne est posée');
+
+		$refused = $post(NULL);
+
+		$this->assertEquals(400, $refused['status'], 'contrôle : sans quantité, la ligne est refusée');
+		$this->assertEquals(200, $this->callApi('GET', 'marketSaleItem/{id}', get: ['id' => $first['body']['id']])['status'], 'la ligne précédente reste');
+		$this->assertEquals(round($item['unitPrice'] * 2, 2), $this->callApi('GET', 'marketSale/{id}', get: ['id' => $sale])['body']['priceIncludingVat'], 'et le total de la vente avec elle');
+
+	}
+
+	/**
 	 * Qui ne vend pas reçoit le refus de son droit avant que la ligne précédente du même article ne cède la place :
-	 * `load()` la supprime hors de la transaction de la création, et `ModuleApi` ne jugerait la création qu'après
-	 * lui. Aucun appel de bout en bout n'atteint ce refus, `authorized()` ne servant le jeton de la caisse qu'à qui
+	 * `ModuleApi` juge le geste après `load()`, avant la création, après laquelle seulement elle cède la place. Aucun appel de bout en bout n'atteint ce refus, `authorized()` ne servant le jeton de la caisse qu'à qui
 	 * vend : le cas lit la route comme `ApiRoute::run()` avant le callback, sous un jeton qui n'est pas une clé, pour
 	 * la personne du planning de F1, que son rôle ne laisse pas vendre.
 	 */
@@ -467,7 +584,7 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 		$data->eStructure = $this->eStructure;
 		$data->body = $body;
 
-		// `Api::load()` relit le corps d'une écriture sur l'entrée de la requête, comme sous `callApi()`
+		// `ApiInternalData::readBody()` lit le corps d'une écriture sur l'entrée de la requête, comme sous `callApi()`
 		\dev\ApiTestInput::set(json_encode($body));
 
 		try {
@@ -943,6 +1060,32 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
+	 * Le mode se juge comme un argument de la route, sur sa forme, avant toute lecture : un tableau ou un texte
+	 * reçoit le refus du champ, et non une erreur du serveur.
+	 */
+	public function testPaymentRejectsMethodOfAnotherType(): void {
+
+		[$sale] = $this->createFilledSale();
+
+		foreach([[$this->getMethod()['id']], 'x'] as $method) {
+
+			$response = $this->callApi('PATCH', 'marketSale/{id}/payment', body: [
+				'method' => $method
+			], get: ['id' => $sale]);
+
+			$this->assertEquals(400, $response['status'], json_encode($method));
+			$this->assertEquals('Method::method.check', $response['body'][0]['code'] ?? NULL, json_encode($response['body']));
+
+		}
+
+		$response = $this->callApi('PATCH', 'marketSale/{id}/payment', get: ['id' => $sale]);
+
+		$this->assertEquals(400, $response['status'], 'sans mode');
+		$this->assertEquals('method.check', $response['body'][0]['code'] ?? NULL, 'sans mode');
+
+	}
+
+	/**
 	 * Sans règlement posé, il n'y a rien à encaisser. MarketLib::doPaidMarketSale() se contente d'un
 	 * Fail::log() : sans FailWatch autour, la route rendrait 200 en laissant le panier en brouillon.
 	 */
@@ -959,10 +1102,6 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(400, $pay['status']);
 		$this->assertEquals('Market::emptyPayment', $pay['body'][0]['code'] ?? NULL);
-
-		// Pas de relecture après ce refus : doPaidMarketSale() annule par rollBack(), qui remet le
-		// compteur d'imbrication à zéro (ModuleModel::rollBack()) et emporte donc aussi la transaction
-		// du test. Rien de ce qui précède n'existe plus à ce point.
 
 	}
 
@@ -1021,8 +1160,42 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$again = $this->callApi('PATCH', 'marketSale/{id}/pay', get: ['id' => $sale]);
 
+		$preconditions = DevObserverUi::apiRoutes();
+
 		$this->assertEquals(412, $again['status']);
 		$this->assertEquals('accept_market_sale_update', $again['body'][0]['code'] ?? NULL);
+		$this->assertEquals($preconditions['PATCH marketSale/{id}/pay']['precondition']['accept_market_sale_update'], $again['body'][0]['message'] ?? NULL);
+
+		// Les autres gestes sur une vente en cours rendent chacun la raison que leur route déclare
+		$refusals = [
+			'PATCH marketSale/{id}/payment' => ['accept_market_sale_update', $this->callApi('PATCH', 'marketSale/{id}/payment', body: ['method' => $this->getMethod()['id']], get: ['id' => $sale])],
+			'DELETE marketSale/{id}/payment' => ['accept_market_sale_update', $this->callApi('DELETE', 'marketSale/{id}/payment', get: ['id' => $sale, 'method' => $this->getMethod()['id']])],
+			'PATCH marketSale/{id}/dissociate' => ['accept_market_sale_update', $this->callApi('PATCH', 'marketSale/{id}/dissociate', get: ['id' => $sale])],
+			'PATCH marketSale/{id}/round' => ['sale_not_open', $this->callApi('PATCH', 'marketSale/{id}/round', get: ['id' => $sale])],
+		];
+
+		foreach($refusals as $route => [$code, $response]) {
+			$this->assertEquals([412, $code], [$response['status'], $response['body'][0]['code'] ?? NULL], $route.' : '.json_encode($response['body']));
+			$this->assertEquals($preconditions[$route]['precondition'][$code], $response['body'][0]['message'] ?? NULL, $route);
+		}
+
+	}
+
+	/**
+	 * Une vente close garde son client (Sale::acceptUpdateCustomer()). La clôture s'écrit à la main dans la
+	 * transaction du test : build() n'y vérifierait rien, `closed` n'étant posé que par la clôture du marché.
+	 */
+	public function testCustomerRejectsClosedSale(): void {
+
+		[$sale] = $this->createFilledSale();
+
+		Sale::model()->update(new Sale(['id' => $sale]), ['closed' => TRUE]);
+
+		$response = $this->callApi('PATCH', 'marketSale/{id}/customer', body: ['customer' => $this->getCollectiveCustomer()['id']], get: ['id' => $sale]);
+
+		$this->assertEquals(412, $response['status'], json_encode($response['body']));
+		$this->assertEquals('accept_update_customer', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH marketSale/{id}/customer']['precondition']['accept_update_customer'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1095,6 +1268,7 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $dissociate['status']);
 		$this->assertEquals('missing_customer', $dissociate['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH marketSale/{id}/dissociate']['precondition']['missing_customer'], $dissociate['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1151,6 +1325,7 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 			$this->assertEquals(200, $ticket['status']);
 			$this->assertTrue($ticket['body']['closed']);
+			$this->assertEquals($this->getAdmin()['id'], Sale::model()->whereId($sale)->getValue('closedBy')['id'] ?? NULL, 'la personne de la clé signe la fermeture, et non le compte de l\'API');
 
 		} finally {
 			$this->deleteTicketKey($sale, '1762430400000');
@@ -1241,6 +1416,7 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $ticket['status']);
 		$this->assertEquals('accept_send_ticket', $ticket['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH marketSale/{id}/ticket']['precondition']['accept_send_ticket'], $ticket['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1252,6 +1428,122 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(400, $ticket['status']);
 		$this->assertEquals('Sale::ticket.email', $ticket['body'][0]['code'] ?? NULL);
+
+	}
+
+	/**
+	 * Le refus d'un envoi de ticket qui ne part pas : son statut, son code et son message, et rien n'est fait de ce que
+	 * l'envoi aurait fait. La vente ne se ferme pas, aucune trace d'envoi ne s'écrit, et la clé de la demande part, pour
+	 * que la même demande puisse être rejouée une fois la cause levée (MarketLib::sendTicketOnce()).
+	 */
+	private function assertTicketRefused(int $sale, string $code, string $message, string $case): void {
+
+		$tickets = $this->countTicketsSent($sale);
+
+		try {
+
+			$ticket = $this->callApi('PATCH', 'marketSale/{id}/ticket', body: ['email' => 'test-api-'.uniqid().'@example.org', 'requestedAt' => 1762430400000], get: ['id' => $sale]);
+
+			$this->assertEquals(400, $ticket['status'], $case);
+			$this->assertEquals('resource_error', $ticket['body'][0]['type'] ?? NULL, $case);
+			$this->assertEquals($code, $ticket['body'][0]['code'] ?? NULL, $case);
+			$this->assertEquals($message, $ticket['body'][0]['message'] ?? NULL, $case);
+
+			$this->assertEquals($tickets, $this->countTicketsSent($sale), $case.' : aucun ticket ne part');
+			$this->assertFalse(SaleLib::getById($sale)['closed'], $case.' : la vente ne se ferme pas');
+			$this->assertFalse(\Cache::redis()->exists('selling-market-ticket-email-'.$sale.'-'.MarketLib::TICKET_API.'-1762430400000'), $case.' : la demande se rejoue');
+
+		} finally {
+			$this->deleteTicketKey($sale, '1762430400000');
+		}
+
+	}
+
+	/**
+	 * Une structure qui n'est pas installée n'envoie aucun document (StructureLib::checkInstalled()), à l'écran comme
+	 * par l'API. La catégorie s'écrit sur la structure du décor dans la transaction de la méthode : `build()` n'y
+	 * aurait rien vérifié de plus, `producerType` ne se modifie qu'à l'administration.
+	 */
+	public function testSendTicketRefusedForNotInstalledStructure(): void {
+
+		$sale = $this->createPaidSale();
+
+		\structure\Structure::model()->update($this->eStructure, ['producerType' => \structure\Structure::TEST]);
+
+		$this->assertTicketRefused($sale, 'Structure::notInstalled', 'Une ferme de test ne peut pas envoyer de documents à valeur légale.', 'structure de test');
+
+	}
+
+	/** Une vente qui porte un avoir n'a plus de ticket (MarketLib::closeTicket()). */
+	public function testSendTicketRefusedForCorrectedSale(): void {
+
+		$sale = $this->createPaidSale();
+
+		// La ligne vendue, rendue en entier par le panneau « Créer un avoir », comme le poste
+		// MarketCreditNoteBound::createCreditNote()
+		$eItem = Item::model()
+			->select(['parent', 'product', 'name', 'unitPrice', 'number', 'vatRate'])
+			->whereSale($sale)
+			->get();
+
+		$line = [
+			'parent' => $eItem['parent']['id'],
+			'product' => $eItem['product']['id'],
+			'nature' => Item::GOOD,
+			'organic' => \product\Product::NO,
+			'qualities' => [],
+			'name' => $eItem['name'],
+			'packaging' => '',
+			'locked' => Item::PRICE,
+			'unit' => '',
+			'unitPrice' => $eItem['unitPrice'],
+			'unitPriceDiscount' => '',
+			'number' => $eItem['number'],
+			'price' => '',
+			'vatRate' => $eItem['vatRate'],
+		];
+
+		$input = ['deliveredAt' => \Clock::date()];
+
+		foreach($line as $property => $value) {
+			$input[$property][0] = $value;
+		}
+
+		$fw = new \FailWatch();
+		$eSaleCreditNote = SaleLib::buildCreditNote(SaleLib::getById($sale), $input);
+		$this->assertTrue($fw->ok(), 'l\'avoir du décor est valide : '.json_encode($fw->get()));
+
+		SaleLib::creditNote($eSaleCreditNote);
+
+		$this->assertTrue(SaleLib::hasCreditNote(SaleLib::getById($sale)), 'la vente porte un avoir');
+
+		$this->assertTicketRefused($sale, 'Sale::marketCorrected', 'Cette vente a un avoir, son ticket n\'est plus disponible.', 'vente avec avoir');
+
+	}
+
+	/**
+	 * Là où l'e-mail est fermé (hier), le refus passe avant la fermeture de la vente (MailLib::checkOpen()). Une tâche de
+	 * la ligne de commande n'y est pas refusée : le test pose donc le contexte d'une requête sur `\Route`, comme
+	 * `yesterday/test/YesterdayMail.t.php`.
+	 */
+	public function testSendTicketRefusedWhereMailIsClosed(): void {
+
+		$sale = $this->createPaidSale();
+
+		$requestedWith = new \ReflectionProperty(\Route::class, 'requestedWith');
+		$requestedWithInitial = $requestedWith->getValue();
+
+		try {
+
+			\main\MainSetting::$mailOpen = FALSE;
+			$requestedWith->setValue(NULL, 'http');
+
+			$this->assertTicketRefused($sale, 'Mail::closed', 'Aucun e-mail ne part de la copie d\'hier.', 'e-mail fermé');
+
+		} finally {
+			\main\MainSetting::$mailOpen = TRUE;
+			$requestedWith->setValue(NULL, $requestedWithInitial);
+		}
 
 	}
 
@@ -1301,35 +1593,33 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 	 */
 	public function testDiscountAndRoundFillPayment(): void {
 
-		ConfigurationLib::updateProperty($this->eStructure, 'marketRound', TRUE);
+		$this->activateRound();
 
-		[$sale] = $this->createFilledSale(number: 1.5);
+		$sale = $this->createMarketSale();
+		$this->addLine($sale, 0, 1, 12.37);
 
-		$this->callApi('PATCH', 'marketSale/{id}/payment', body: ['method' => $this->getMethod()['id']], get: ['id' => $sale]);
+		$payment = $this->callApi('PATCH', 'marketSale/{id}/payment', body: ['method' => $this->getMethod()['id']], get: ['id' => $sale]);
+		$this->assertEquals([200, 12.37, [12.37]], $this->getTotalAndPayments($payment), 'le règlement prend le total de la vente');
 
 		$round = $this->callApi('PATCH', 'marketSale/{id}/round', get: ['id' => $sale]);
+		$this->assertEquals([200, 12.3, [12.3]], $this->getTotalAndPayments($round), 'il suit l\'arrondi');
 
-		$this->assertEquals(200, $round['status']);
-		$this->assertEquals($round['body']['priceIncludingVat'], $round['body']['payments'][0]['amountIncludingVat']);
+		$this->assertEquals([200, 11.13, [11.13]], $this->getTotalAndPayments($this->patchDiscount($sale, 10, NULL)), 'il suit la remise de 10 %, posée sur la vente avant son arrondi');
+		$this->assertEquals([200, 11.87, [11.87]], $this->getTotalAndPayments($this->patchDiscount($sale, NULL, 0.5)), 'il suit la remise de 0,50 € qui la remplace');
 
-		$percent = $this->callApi('PATCH', 'marketSale/{id}/discount', body: [
-			'discountValue' => NULL,
-			'discountPercent' => 10
-		], get: ['id' => $sale]);
+	}
 
-		$this->assertEquals(200, $percent['status']);
-		$this->assertEquals(1, count($percent['body']['payments']));
-		$this->assertEquals($percent['body']['priceIncludingVat'], $percent['body']['payments'][0]['amountIncludingVat']);
+	/** L'arrondi au bouton seulement : l'arrondi automatique le ferait déjà à chaque ligne ajoutée. */
+	private function activateRound(): void {
 
-		$value = $this->callApi('PATCH', 'marketSale/{id}/discount', body: [
-			'discountValue' => 0.5,
-			'discountPercent' => NULL
-		], get: ['id' => $sale]);
+		ConfigurationLib::updateProperty($this->eStructure, 'marketRound', TRUE);
+		ConfigurationLib::updateProperty($this->eStructure, 'marketRoundAuto', FALSE);
 
-		$this->assertEquals(200, $value['status']);
-		$this->assertEquals(1, count($value['body']['payments']));
-		$this->assertEquals($value['body']['priceIncludingVat'], $value['body']['payments'][0]['amountIncludingVat']);
+	}
 
+	/** Le statut, le total de la vente et le montant de chacun de ses règlements. */
+	private function getTotalAndPayments(array $response): array {
+		return [$response['status'], $response['body']['priceIncludingVat'] ?? NULL, array_column($response['body']['payments'] ?? [], 'amountIncludingVat')];
 	}
 
 	/**
@@ -1392,6 +1682,7 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $discount['status']);
 		$this->assertEquals('accept_market_discount', $discount['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH marketSale/{id}/discount']['precondition']['accept_market_discount'], $discount['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1553,25 +1844,32 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * L'arrondi aux 10 centimes inférieurs passe par la remise, il s'ajoute donc à celle déjà posée.
+	 * L'arrondi aux 10 centimes inférieurs passe par la remise : il s'ajoute à celle du vendeur, et sa part se lit seule.
 	 * Il n'existe que si la structure l'a activé : il l'est en base, dans la transaction du test.
 	 */
 	public function testRound(): void {
 
-		ConfigurationLib::updateProperty($this->eStructure, 'marketRound', TRUE);
+		$this->activateRound();
 
-		[$sale] = $this->createFilledSale(number: 1.5);
+		$sale = $this->createMarketSale();
+		$this->addLine($sale, 0, 1, 12.37);
 
-		$read = $this->callApi('GET', 'marketSale/{id}', get: ['id' => $sale]);
+		$this->assertEquals([200, 12.3, 0.07, 0.07], $this->patchRound($sale), 'une vente de 12,37 € sans remise');
 
-		$before = $read['body']['priceIncludingVat'];
-		$expected = round(floor($before * 10) / 10, 2);
+		$sale = $this->createMarketSale();
+		$this->addLine($sale, 0, 1, 12.37);
+		$this->patchDiscount($sale, NULL, 1.0);
+
+		$this->assertEquals([200, 11.3, 1.07, 0.07], $this->patchRound($sale), 'la même vente, remisée de 1 € par le vendeur');
+
+	}
+
+	/** Arrondit la vente, et rend le statut, le total, la remise en euros et la part de l'arrondi dans cette remise. */
+	private function patchRound(int $sale): array {
 
 		$round = $this->callApi('PATCH', 'marketSale/{id}/round', get: ['id' => $sale]);
 
-		$this->assertEquals(200, $round['status']);
-		$this->assertEquals($expected, $round['body']['priceIncludingVat']);
-		$this->assertEquals(round($before - $expected, 2), $round['body']['discountValue']);
+		return [$round['status'], $round['body']['priceIncludingVat'] ?? NULL, $round['body']['discountValue'] ?? NULL, $round['body']['discountRound'] ?? NULL];
 
 	}
 
@@ -1588,6 +1886,7 @@ class MarketSaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $round['status']);
 		$this->assertEquals('market_round_disabled', $round['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH marketSale/{id}/round']['precondition']['market_round_disabled'], $round['body'][0]['message'] ?? NULL);
 
 	}
 

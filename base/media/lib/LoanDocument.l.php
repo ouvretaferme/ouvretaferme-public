@@ -24,14 +24,6 @@ class LoanDocumentLib extends MediaLib {
 	}
 
 	/**
-	 * Le fichier qu'a écrit `send()`, quand la transaction de son envoi est annulée : la ligne `media` part
-	 * avec elle, le fichier reste sur le disque.
-	 */
-	public function deleteFile(string $hash): void {
-		MediaSetting::$mediaDriver->delete($this->type.'/'.$hash.'.'.MediaUi::getExtension($hash));
-	}
-
-	/**
 	 * Les hashes sont cités depuis les bases `structure_<id>`, que le nettoyage de nuit ne parcourt
 	 * pas : sans cette surcharge, `MediaLib::clean()` remettrait le type entier en ACTIVE, `field` étant
 	 * NULL, y compris les documents que `MediaLib::deleteByHash()` vient de passer en DELETED.

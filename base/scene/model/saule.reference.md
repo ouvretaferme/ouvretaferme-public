@@ -29,8 +29,8 @@ Source : aucune photo. Le saule taillé en têtard des bords de fossé et de pra
 
 | Valeur | Couleur | Ce qu'elle colore |
 |---|---|---|
-| Clair | `#a9c290` | le dessus de la touffe, le gris vert du saule |
-| Moyen | `#6f8f60` | les flancs de la touffe |
+| Clair | `#a9c98a` | le dessus de la touffe, le gris vert du saule |
+| Moyen | `#6f9a5c` | les flancs de la touffe |
 | Sombre | `#6f4b32` | le fût |
 | Rejets | `#8a6a3c` | les rejets et leurs pointes nues |
 
@@ -38,4 +38,11 @@ Gardé avec les rejets qui traversent la touffe : les pointes nues séparent le 
 
 ## Modèle
 
-`saule.js`, 280 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `saule.blend` (skill 3d). La touffe fait la pièce `feuillage`. Sans ancre.
+`saule.js`, 284 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `saule.blend` (skill 3d). La touffe fait la pièce `feuillage`. Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une touffe en éclats, des rejets rares.
+- Trait retenu : le saule têtard, une tête en poing sur un fût court, douze rejets nus au départ puis coiffés d'un plumet vert argenté.
+- Couleurs : `#6f8f60` et `#a9c290` deviennent `#6f9a5c` et `#a9c98a`.
+- Triangles 280 avant, 284 après.
+- Source : cette fiche, aucune photo mesurée.

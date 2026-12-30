@@ -48,19 +48,19 @@ Class SaleAccountUi {
 		// un débordement que le contenu ne demande pas. Même arbitrage qu'aux achats.
 		$h = '<div class="util-overflow">';
 
-			$h .= '<table class="tr-bordered sale-accounts" data-batch="#'.self::BATCH.'">';
+			$h .= '<table class="util-table-stack util-table-stack-headed util-list-cards sale-accounts" data-batch="#'.self::BATCH.'">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
-						$h .= '<th>'.s("Client").'</th>';
-						$h .= '<th><div class="sale-accounts-head">'.$this->getSelectAll($eStructure).s("Article vendu").'</div></th>';
-						$h .= '<th>'.s("Vu dans").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Client").'</th>';
+						$h .= '<th class="util-table-stack-headed-subject"><div class="sale-accounts-head">'.$this->getSelectAll($eStructure).s("Article vendu").'</div></th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Vu dans").'</th>';
 						// « Montant HT » et non « Montant » : le tableau des opérations, juste en dessous sur
 						// le même écran, porte une colonne « Montant » en TTC.
 						$h .= '<th class="td-min-content text-end">'.s("Montant HT").'</th>';
 						// La colonne reprend son titre depuis qu'elle porte un champ : une colonne de
 						// saisie se nomme, là où une colonne qui répétait la même case vide ne le méritait pas.
-						$h .= '<th>'.s("Numéro de compte").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Numéro de compte").'</th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
 
@@ -83,7 +83,7 @@ Class SaleAccountUi {
 
 								if($rank === 0) {
 
-									$h .= '<td rowspan="'.$rowspan.'" class="sale-accounts-group">';
+									$h .= '<td rowspan="'.$rowspan.'" class="sale-accounts-group util-table-stack-block">';
 										// Un rang de facture classique est clé par le seul libellé : il traverse
 										// tous les clients du mois. La cellule le dit dans le registre atténué
 										// des énoncés qui tiennent lieu de valeur (`Preaccounting.u.php:813`) ;
@@ -95,13 +95,13 @@ Class SaleAccountUi {
 
 								}
 
-								$h .= '<td><label class="sale-accounts-name">'.$this->getSelectRow($eStructure, $eLine).($eLine instanceof \invoicing\Line ? \invoicing\LineUi::getName($eLine['invoicing'], $eLine) : encode($eLine['name'])).'</label></td>';
+								$h .= '<td class="util-list-subject"><label class="sale-accounts-name">'.$this->getSelectRow($eStructure, $eLine).($eLine instanceof \invoicing\Line ? \invoicing\LineUi::getName($eLine['invoicing'], $eLine) : encode($eLine['name'])).'</label></td>';
 
-								$h .= '<td>'.$this->getInvoices($eLine).'</td>';
+								$h .= '<td class="util-table-stack-muted">'.$this->getInvoices($eLine).'</td>';
 
-								$h .= '<td class="td-min-content text-end color-muted">'.\util\TextUi::money($this->getAmount($eLine)).'</td>';
+								$h .= '<td class="td-min-content text-end sale-accounts-amount util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($this->getAmount($eLine)).'</td>';
 
-								$h .= '<td id="sale-account-'.$row.'">'.$this->getAccountField($eStructure, $eLine, $row).'</td>';
+								$h .= '<td id="sale-account-'.$row.'" class="util-table-stack-field">'.$this->getAccountField($eStructure, $eLine, $row).'</td>';
 
 							$h .= '</tr>';
 
@@ -333,17 +333,17 @@ Class SaleAccountUi {
 	 * (`form.js:1052-1064`). C'est l'événement qui porte la distinction, dans `detail.value`.
 	 * Le panneau, lui, a son bouton.
 	 */
-	private function getAccountAutocomplete(\util\FormUi $form, \structure\Structure $eStructure, bool $inline = FALSE, ?string $accountNumber = NULL, \account\Account $eAccount = new \account\Account(), bool $removable = FALSE): string {
+	public function getAccountAutocomplete(\util\FormUi $form, \structure\Structure $eStructure, bool $inline = FALSE, ?string $accountNumber = NULL, \account\Account $eAccount = new \account\Account(), bool $removable = FALSE, string $property = 'privateAccountNumber', ?string $queryName = NULL): string {
 
 		return $form->dynamicField(
 			new \product\Product(['structure' => $eStructure, 'privateAccountNumber' => $accountNumber, 'privateAccount' => $eAccount]),
-			'privateAccountNumber',
-			function($d) use ($inline, $removable) {
+			$property,
+			function($d) use ($inline, $removable, $queryName) {
 
 				$d->label = NULL;
 				// Court, parce qu'il n'est jamais rendu en entier : mesuré « Commencez à s… » sur les
 				// 37 rangs sous 1 200 px. Un texte tronqué au tiers ne dit rien.
-				$d->placeholder = s("Numéro de compte…");
+				$d->placeholder = ($queryName === NULL) ? s("Numéro de compte…") : s("Numéro ou nom du compte…");
 				// ⚠️ L'avertissement du describer se rend en dur dans la cellule, et le tableau en
 				// porterait autant que de rangs. Il a sa place sur la fiche produit.
 				$d->after = NULL;
@@ -356,6 +356,11 @@ Class SaleAccountUi {
 
 				if($inline) {
 					$d->attributes['data-preaccounting-account'] = $removable ? 'removable' : 'inline';
+				}
+
+				// Nommé, le texte tapé est envoyé avec le compte choisi
+				if($queryName !== NULL) {
+					$d->attributes['name'] = $queryName;
 				}
 
 			}
@@ -403,6 +408,13 @@ Class SaleAccountUi {
 
 	}
 
+	/** Le libellé du champ dans la carte du téléphone. Il part avec le champ, que la réponse d'un choix réécrit. */
+	private function getAccountLabel(\util\FormUi $form): string {
+
+		return '<label for="'.$form->getLastFieldId().'" class="form-control-label util-table-stack-card-only">'.s("Numéro de compte").'</label>';
+
+	}
+
 	/**
 	 * Le compte du rang, saisi sur place.
 	 *
@@ -444,7 +456,7 @@ Class SaleAccountUi {
 
 		$h .= $form->close();
 
-		return $h;
+		return $this->getAccountLabel($form).$h;
 
 	}
 
@@ -485,7 +497,7 @@ Class SaleAccountUi {
 
 		$h .= $form->close();
 
-		return $h;
+		return $this->getAccountLabel($form).$h;
 
 	}
 

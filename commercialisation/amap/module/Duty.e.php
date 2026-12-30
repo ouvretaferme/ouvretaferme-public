@@ -161,6 +161,21 @@ class Duty extends DutyElement {
 
 			});
 
+		// Un poste ne se réduit pas sous ses inscrits : l'un d'eux serait de trop sans que rien ne dise lequel.
+		// Celui que la liste du collectif a déjà mis en surnombre (`DutyLib::synchronize()`) se renomme encore.
+		$l->property('places')
+			->addAfterCheck('filled', function(int $places, \PropertyList $l): bool {
+
+				if($l->for !== 'update' or $places >= $this['places']) {
+					return TRUE;
+				}
+
+				$this['filled'] = VolunteerLib::countByDuty($this);
+
+				return ($places >= $this['filled']);
+
+			});
+
 	}
 
 }

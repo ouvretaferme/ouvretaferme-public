@@ -74,7 +74,7 @@ class DateEnrollmentViveaTest extends LearningDateFixtureTest {
 		$this->assertEquals([DateEnrollment::ATTESTATION, TRUE], [$eLine['viveaBlock'], $eLine['viveaCapped']], 'le pointage est écrit');
 
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/dateEnrollment:doMailAttestation', ['id' => $id]), 'la demande part');
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/dateEnrollment:doMailAttestation', ['id' => $id]), 'la suivante attend');
+		$this->assertEquals([\FailAction::class, 'DateEnrollment::attestationRecent'], $this->executePage('learning/dateEnrollment:doMailAttestation', ['id' => $id]), 'la suivante attend, et le dit');
 
 		// Hors de `build()` : la ligne a changé de statut depuis son blocage, ce qu'aucun formulaire
 		// n'écrit d'un geste, et c'est le seul cas où le blocage doit encore se lever.

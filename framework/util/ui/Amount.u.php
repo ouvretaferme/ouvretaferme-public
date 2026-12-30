@@ -7,12 +7,18 @@ namespace util;
  */
 class AmountUi {
 
+	/*
+	 * Depuis un montant toutes taxes comprises, le hors taxes s'arrondit d'abord, et la TVA est ce qui reste. Le calcul se
+	 * fait en centimes et en centièmes de point : divisés par 1 + taux / 100, 2,01 € à 20 % donnent 1,67499… au lieu de
+	 * 1,675, arrondis à 1,67 € au lieu de 1,68 €. `calculateExcludingFromIncluding()` de lime.js écrit la même formule.
+	 */
+
 	public static function fromIncluding(float $including, float $vatRate): float {
-		return round($including / (1 + $vatRate / 100), 2);
+		return round(round(round($including, 2) * 100) * 10000 / (10000 + round($vatRate * 100))) / 100;
 	}
 
 	public static function vatFromIncluding(float $including, float $vatRate): float {
-		return round($including - self::fromIncluding($including, $vatRate), 2);
+		return round(round($including, 2) - self::fromIncluding($including, $vatRate), 2);
 	}
 
 	/*

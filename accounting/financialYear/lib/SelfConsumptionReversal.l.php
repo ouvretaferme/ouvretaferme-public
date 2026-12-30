@@ -21,37 +21,76 @@ class SelfConsumptionReversalLib extends SelfConsumptionReversalCrud {
 
 	public static function create(SelfConsumptionReversal $e): void {
 
-		if(FinancialYearLib::getById($e['financialYear']['id'])->acceptAccountingWrite() === FALSE) {
-			SelfConsumptionReversal::fail('closed');
-			return;
+		$fail = NULL;
+
+		SelfConsumptionReversal::model()->beginTransaction();
+
+		try {
+
+			if(SelfConsumptionLib::getFinancialYearLocked($e['financialYear'])->acceptAccountingWrite()) {
+				parent::create($e);
+			} else {
+				$fail = 'closed';
+			}
+
+		} catch(\DuplicateException) {
+			// Deux saisies sur le même exercice se rencontrent sur la clé unique, que seule l'écriture voit.
+			$fail = 'duplicate';
+		} catch(\Throwable $exception) {
+			SelfConsumptionReversal::model()->rollBack();
+			throw $exception;
 		}
 
-		// Deux saisies sur le même exercice se rencontrent sur la clé unique, que seule l'écriture voit.
-		try {
-			parent::create($e);
-		} catch(\DuplicateException) {
-			SelfConsumptionReversal::fail('duplicate');
+		// Comme write() : un refus n'a rien écrit, et une annulation emporterait la transaction de l'appelant.
+		SelfConsumptionReversal::model()->commit();
+
+		if($fail !== NULL) {
+			SelfConsumptionReversal::fail($fail);
 		}
 
 	}
 
 	public static function update(SelfConsumptionReversal $e, array $properties): void {
 
-		// Comme la valeur : un montant écrit ne se corrige qu'en supprimant son groupe au journal.
-		if(self::isWritten($e)) {
-			SelfConsumptionReversal::fail('written');
-			return;
+		$fail = NULL;
+
+		SelfConsumptionReversal::model()->beginTransaction();
+
+		try {
+
+			// L'exercice se verrouille avant la ligne, dans l'ordre de create()
+			$eFinancialYear = SelfConsumptionLib::getFinancialYearLocked($e['financialYear']);
+
+			$eSelfConsumptionReversalLocked = SelfConsumptionReversal::model()
+				->select(['hash'])
+				->whereId($e)
+				->option('for-update')
+				->get();
+
+			// Comme la valeur : un montant écrit ne se corrige qu'en supprimant son groupe au journal.
+			if($eSelfConsumptionReversalLocked->notEmpty() and self::isWritten($eSelfConsumptionReversalLocked)) {
+				$fail = 'written';
+			} else if($eFinancialYear->acceptAccountingWrite() === FALSE) {
+				// Un exercice clôturé ne change plus : ce que la déclaration et la clôture ont lu reste ce qui est saisi.
+				$fail = 'closed';
+			} else {
+
+				$e['updatedAt'] = new \Sql('NOW()');
+
+				parent::update($e, array_merge($properties, ['updatedAt']));
+
+			}
+
+		} catch(\Throwable $exception) {
+			SelfConsumptionReversal::model()->rollBack();
+			throw $exception;
 		}
 
-		// Un exercice clôturé ne change plus : ce que la déclaration et la clôture ont lu reste ce qui est saisi.
-		if(FinancialYearLib::getById($e['financialYear']['id'])->acceptAccountingWrite() === FALSE) {
-			SelfConsumptionReversal::fail('closed');
-			return;
+		SelfConsumptionReversal::model()->commit();
+
+		if($fail !== NULL) {
+			SelfConsumptionReversal::fail($fail);
 		}
-
-		$e['updatedAt'] = new \Sql('NOW()');
-
-		parent::update($e, array_merge($properties, ['updatedAt']));
 
 	}
 
@@ -111,13 +150,16 @@ class SelfConsumptionReversalLib extends SelfConsumptionReversalCrud {
 
 		try {
 
+			// L'exercice avant la ligne, dans l'ordre de create()
+			$eFinancialYear = SelfConsumptionLib::getFinancialYearLocked($e['financialYear']);
+
 			$eSelfConsumptionReversalLocked = SelfConsumptionReversal::model()
 				->select(SelfConsumptionReversal::getSelection())
 				->whereId($e)
 				->option('for-update')
 				->get();
 
-			$fail = self::deleteLocked($eSelfConsumptionReversalLocked);
+			$fail = self::deleteLocked($eSelfConsumptionReversalLocked, $eFinancialYear);
 		} catch(\Throwable $exception) {
 			SelfConsumptionReversal::model()->rollBack();
 			throw $exception;
@@ -132,13 +174,13 @@ class SelfConsumptionReversalLib extends SelfConsumptionReversalCrud {
 
 	}
 
-	private static function deleteLocked(SelfConsumptionReversal $e): ?string {
+	private static function deleteLocked(SelfConsumptionReversal $e, FinancialYear $eFinancialYear): ?string {
 
 		if($e->empty()) {
 			return NULL;
 		}
 
-		if(SelfConsumptionLib::getFinancialYearLocked($e['financialYear'])->acceptAccountingWrite() === FALSE) {
+		if($eFinancialYear->acceptAccountingWrite() === FALSE) {
 			return 'closed';
 		}
 
@@ -250,13 +292,16 @@ class SelfConsumptionReversalLib extends SelfConsumptionReversalCrud {
 
 		try {
 
+			// L'exercice avant la ligne, dans l'ordre de create()
+			$eFinancialYear = SelfConsumptionLib::getFinancialYearLocked($e['financialYear']);
+
 			$eSelfConsumptionReversalLocked = SelfConsumptionReversal::model()
 				->select(SelfConsumptionReversal::getSelection())
 				->whereId($e)
 				->option('for-update')
 				->get();
 
-			$fail = self::writeLocked($eSelfConsumptionReversalLocked, $eAccountDebit);
+			$fail = self::writeLocked($eSelfConsumptionReversalLocked, $eFinancialYear, $eAccountDebit);
 		} catch(\Throwable $exception) {
 			SelfConsumptionReversal::model()->rollBack();
 			throw $exception;
@@ -275,13 +320,11 @@ class SelfConsumptionReversalLib extends SelfConsumptionReversalCrud {
 
 	}
 
-	private static function writeLocked(SelfConsumptionReversal $e, \account\Account $eAccountDebit): ?string {
+	private static function writeLocked(SelfConsumptionReversal $e, FinancialYear $eFinancialYear, \account\Account $eAccountDebit): ?string {
 
 		if(self::isWritten($e)) {
 			return 'written';
 		}
-
-		$eFinancialYear = SelfConsumptionLib::getFinancialYearLocked($e['financialYear']);
 
 		if($eFinancialYear->acceptAccountingWrite() === FALSE) {
 			return 'closed';

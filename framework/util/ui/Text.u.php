@@ -7,6 +7,8 @@ namespace util;
  */
 class TextUi {
 
+	private static array $formatters = [];
+
 	/**
 	 * Beautify a text
 	 *
@@ -169,11 +171,52 @@ class TextUi {
 	}
 
 	/**
-	 * Display a success message
+	 * Rend le message que l'adresse demande (`?success=`, `?error=`), ou rien quand il ne peut pas s'écrire : n'importe
+	 * qui compose l'adresse, et la page ne doit pas tomber pour un message. Celui qui compte ou qui nomme réclame une
+	 * option que l'adresse ne porte pas, et la clé absente l'arrête avant qu'il s'écrive à moitié.
+	 *
+	 * Ce manque ne s'enregistre pas, toute autre panne si. Une clé absente ne dit pas d'où elle vient : que le produit
+	 * ne demande jamais un tel message par une adresse, et qu'aucun message ne se taise pour une autre raison, c'est
+	 * `RequestedMessageTest` qui le tient.
+	 */
+	private static function getRequested(\Closure $getText): string {
+
+		$previous = set_error_handler(function(int $code, string $message, string $file, int $line) use(&$previous) {
+
+			// La dernière option d'une liste vide se lit à la clé NULL, que PHP signale autrement
+			if(str_starts_with($message, 'Undefined array key') or str_starts_with($message, 'Using null as an array offset')) {
+				throw new \OutOfBoundsException($message);
+			}
+
+			return ($previous === NULL) ? FALSE : $previous($code, $message, $file, $line);
+
+		});
+
+		try {
+			return $getText();
+		}
+		catch(\OutOfBoundsException|\ArgumentCountError) {
+			return '';
+		}
+		catch(\Throwable $e) {
+			$broken = $e;
+		}
+		finally {
+			restore_error_handler();
+		}
+
+		trigger_error('Requested message: '.$broken->getMessage().' ('.$broken->getFile().':'.$broken->getLine().')', E_USER_WARNING);
+
+		return '';
+
+	}
+
+	/**
+	 * Display the success message requested by the URL
 	 *
 	 * @param string $message
 	 */
-	public static function success(string $message): string {
+	public static function requestedSuccess(string $message): string {
 
 		$text = '';
 
@@ -184,7 +227,7 @@ class TextUi {
 			$class = '\\'.$package.'\AlertUi';
 
 			if(self::hasAlert($package)) {
-				$text = $class::getSuccess($fqn) ?? '';
+				$text = self::getRequested(fn(): string => $class::getSuccess($fqn) ?? '');
 			}
 
 		}
@@ -194,7 +237,17 @@ class TextUi {
 	}
 
 	/**
-	 * Display an error message
+	 * Display the error message requested by the URL
+	 *
+	 * @param string $message
+	 * @param array $options Options to help display
+	 */
+	public static function requestedError(string $message, array $options = []): string {
+		return self::getRequested(fn(): string => self::error($message, $options));
+	}
+
+	/**
+	 * Display an error message chosen by the product: a missing option is a mistake of the caller and it throws
 	 *
 	 * @param string $message
 	 * @param array $options Options to help display
@@ -214,7 +267,7 @@ class TextUi {
 				$output = $class::getError($fqn, $options);
 
 				if(is_closure($output)) {
-					$text = $output();
+					$text = $output() ?? '';
 				} else {
 					$text = $output ?? '';
 				}
@@ -282,8 +335,10 @@ class TextUi {
 
 			$h .= '</ul>';
 
+			// L'adresse entre ici dans un script : le navigateur décode l'attribut avant de le jouer, et une apostrophe reçue
+			// brute y fermerait une chaîne que encode() seul protège
 			$h .= $form->open(NULL, [
-				'onsubmit' => 'Lime.Pagination.form(\''.$url.'\', this'.($ajaxClass === NULL ? '' : ', \''.$ajaxClass.'\'').');'
+				'onsubmit' => 'Lime.Pagination.form('.json_encode($url).', this'.($ajaxClass === NULL ? '' : ', \''.$ajaxClass.'\'').');'
 			]);
 				$h .= $form->inputGroup(
 					$form->number("page", "", ["placeholder" => s("Aller à..."), 'min' => 1, 'max' => $nPage, 'class' => 'pagination-goto', 'style' => 'width: 75px']).
@@ -298,12 +353,13 @@ class TextUi {
 
 	protected static function getPaginationUrl(string $url, $page, ?string $ajaxClass = NULL) {
 
+		// L'adresse reprend par défaut la requête reçue telle quelle (LIME_REQUEST) : seul encode() empêche un guillemet d'y fermer l'attribut.
 		$selectedUrl = str_replace('{page}', $page, $url);
 
 		if($ajaxClass === NULL) {
-			return 'href="'.$selectedUrl.'"';
+			return attr('href', $selectedUrl);
 		} else {
-			return 'href="'.$selectedUrl.'" data-ajax="'.$selectedUrl.'" data-ajax-method="get" data-ajax-class="'.$ajaxClass.'"';
+			return attr('href', $selectedUrl).' '.attr('data-ajax', $selectedUrl).' data-ajax-method="get" data-ajax-class="'.$ajaxClass.'"';
 		}
 
 	}
@@ -392,12 +448,9 @@ class TextUi {
 
 		// Au plus $precision décimales, aucune si la valeur arrondie est entière : pc(50.0, 1) rend « 50 % ».
 		// $fixed les écrit toutes, pour qu'une colonne de taux aligne ses virgules : pc(50.0, 2, fixed: TRUE) rend « 50,00 % ».
-		$numberFormatter = self::getFormatter(\NumberFormatter::DECIMAL);
-		$numberFormatter->setAttribute(\NumberFormatter::MAX_FRACTION_DIGITS, $precision);
-
-		if($fixed) {
-			$numberFormatter->setAttribute(\NumberFormatter::MIN_FRACTION_DIGITS, $precision);
-		}
+		$numberFormatter = self::getFormatter(\NumberFormatter::DECIMAL, [
+			\NumberFormatter::MAX_FRACTION_DIGITS => $precision,
+		] + ($fixed ? [\NumberFormatter::MIN_FRACTION_DIGITS => $precision] : []));
 
 		$value = round($number, $precision);
 
@@ -425,14 +478,16 @@ class TextUi {
 
 		$dynamic ??= $precision;
 
-		$string = (string)$number;
+		// Une différence de montants garde un reste, 70 - 69,21 = 0,79000000000001, qui ne compte pas dans ses décimales
+		$string = (string)round($number, $dynamic);
 		$decimal = max($precision, min($dynamic, str_contains($string, '.') ? (strlen($string) - strpos($string, '.') - 1) : 0));
 
-		$numberFormatter = self::getFormatter(\NumberFormatter::CURRENCY);
-		$numberFormatter->setAttribute(\NumberFormatter::FRACTION_DIGITS, $decimal);
 		// NumberFormatter arrondit au pair par défaut, et 1 240,50 € s'écrirait « 1 240 € » à l'euro. Un
 		// montant affiché s'arrondit au commercial, comme round() et l'arrondi fiscal à l'euro.
-		$numberFormatter->setAttribute(\NumberFormatter::ROUNDING_MODE, \NumberFormatter::ROUND_HALFUP);
+		$numberFormatter = self::getFormatter(\NumberFormatter::CURRENCY, [
+			\NumberFormatter::FRACTION_DIGITS => $decimal,
+			\NumberFormatter::ROUNDING_MODE => \NumberFormatter::ROUND_HALFUP,
+		]);
 
 		return $numberFormatter->formatCurrency(self::unsignedZero($number, $decimal), $currency);
 
@@ -448,16 +503,8 @@ class TextUi {
 			$precision = is_int($number) ? 0 : 2;
 		}
 
-		$numberFormatter = self::getFormatter(\NumberFormatter::DECIMAL);
-
-		if($precision !== NULL) {
-
-			$numberFormatter->setAttribute(\NumberFormatter::FRACTION_DIGITS, $precision);
-			$formattedNumber = round($number, $precision);
-
-		} else {
-			$formattedNumber = $number;
-		}
+		$numberFormatter = self::getFormatter(\NumberFormatter::DECIMAL, ($precision !== NULL) ? [\NumberFormatter::FRACTION_DIGITS => $precision] : []);
+		$formattedNumber = ($precision !== NULL) ? round($number, $precision) : $number;
 
 		// Le zéro se juge à l'arrondi d'ICU, au pair, sur les décimales qu'il écrit : trois au plus sans précision. Avec
 		// une précision, round() a déjà arrondi le nombre et le mode ne change rien
@@ -479,10 +526,26 @@ class TextUi {
 	 * Le formateur de la langue, l'espace insécable U+00A0 entre les milliers d'un nombre comme d'un montant. Le français
 	 * d'ICU y met l'espace fine insécable U+202F, qui mesure 1,59 px en DM Sans à 12 px et disparaît derrière un « 1 » :
 	 * « 1 411 » s'y lit « 1411 ». Une langue qui sépare ses milliers par un autre signe, la virgule de l'anglais, le garde.
+	 *
+	 * Construire un formateur coûte plus de vingt fois l'écriture d'un nombre (mesuré le 2026-12-23) : chaque réglage a donc
+	 * le sien, réglé une seule fois, à sa création. Un appelant ne change jamais celui qu'il reçoit.
 	 */
-	private static function getFormatter(int $style): \NumberFormatter {
+	private static function getFormatter(int $style, array $attributes = []): \NumberFormatter {
 
-		$numberFormatter = new \NumberFormatter(\L::getLang(), $style);
+		$lang = \L::getLang();
+		$key = $style.' '.json_encode($attributes);
+
+		return self::$formatters[$lang][$key] ??= self::createFormatter($lang, $style, $attributes);
+
+	}
+
+	private static function createFormatter(string $lang, int $style, array $attributes): \NumberFormatter {
+
+		$numberFormatter = new \NumberFormatter($lang, $style);
+
+		foreach($attributes as $attribute => $value) {
+			$numberFormatter->setAttribute($attribute, $value);
+		}
 
 		foreach([\NumberFormatter::GROUPING_SEPARATOR_SYMBOL, \NumberFormatter::MONETARY_GROUPING_SEPARATOR_SYMBOL] as $symbol) {
 

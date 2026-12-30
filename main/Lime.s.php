@@ -1,5 +1,5 @@
 <?php
-Lime::setApps(['framework', 'agora', 'main', 'base', 'commercialisation', 'internal', 'production', 'crop', 'accounting']);
+Lime::setApps(['framework', 'agora', 'main', 'base', 'commercialisation', 'internal', 'production', 'crop', 'livestock', 'accounting']);
 
 L::setLang('fr_FR');
 L::setVariables([
@@ -85,7 +85,6 @@ define('FEATURE_PILOTAGE', TRUE);
 define('FEATURE_ACCOUNTING_ACCRUAL', FALSE);
 define('FEATURE_SYSTEM_PROMO', TRUE);
 define('FEATURE_SURVEY', TRUE);
-define('FEATURE_BETA_AMAP', TRUE);
 define('FEATURE_QUOTATION_VARIATION', FALSE);
 define('FEATURE_TRAINING', TRUE);
 // La date à partir de laquelle la colonne « Écart n-1 » du détail mensuel
@@ -126,6 +125,7 @@ switch(LIME_ENV) {
 			'storage' => 'ouvretaferme',
 			'structure' => 'ouvretaferme',
 			'aid' => 'ouvretaferme',
+			'trial' => 'ouvretaferme',
 			'analyze' => 'ouvretaferme',
 			'product' => 'ouvretaferme',
 			'catalog' => 'ouvretaferme',
@@ -154,6 +154,7 @@ switch(LIME_ENV) {
 			'agent' => 'ouvretaferme',
 			'forum' => 'ouvretaferme',
 			'moderation' => 'ouvretaferme',
+			'message' => 'ouvretaferme',
 			'project' => 'ouvretaferme',
 			'build' => 'ouvretaferme',
 
@@ -192,6 +193,7 @@ switch(LIME_ENV) {
 			'storage' => 'dev_ouvretaferme',
 			'structure' => 'dev_ouvretaferme',
 			'aid' => 'dev_ouvretaferme',
+			'trial' => 'dev_ouvretaferme',
 			'analyze' => 'dev_ouvretaferme',
 			'product' => 'dev_ouvretaferme',
 			'catalog' => 'dev_ouvretaferme',
@@ -219,6 +221,7 @@ switch(LIME_ENV) {
 			'agent' => 'dev_ouvretaferme',
 			'forum' => 'dev_ouvretaferme',
 			'moderation' => 'dev_ouvretaferme',
+			'message' => 'dev_ouvretaferme',
 			'project' => 'dev_ouvretaferme',
 			'build' => 'dev_ouvretaferme',
 			'api' => 'dev_ouvretaferme',
@@ -328,7 +331,7 @@ if(LIME_ENV === ENV_SANDBOX) {
 // d'API : écriture, bêta et quotas sont ceux de la veille (décidé le 2026-11-26). On n'y entre que par un lien
 // ouvert depuis la production, d'où aucune page sans session, et ce qu'on y écrit disparait à la restauration de la
 // nuit : une structure créée ou une identité changée sur place n'y survivrait pas. L'instance est coupée : le
-// paiement, le Discord et l'e-mail y refusent par un message plutôt que d'échouer sur un appel qui ne part pas. Seul le
+// paiement et l'e-mail y refusent par un message plutôt que d'échouer sur un appel qui ne part pas. Seul le
 // formulaire d'entrée que signe la production y connecte, et le client officiel de l'API y est fermé (décidé le 2026-11-27).
 if(LIME_ENV === ENV_YESTERDAY) {
 
@@ -336,7 +339,6 @@ if(LIME_ENV === ENV_YESTERDAY) {
 	\main\MainSetting::$anonymousOpen = FALSE;
 	\user\UserSetting::$accountOpen = FALSE;
 	\payment\PaymentSetting::$providerOpen = FALSE;
-	\communication\CommunicationSetting::$discordOpen = FALSE;
 	\main\MainSetting::$mailOpen = FALSE;
 	\main\MainSetting::$archiveOpen = FALSE;
 	\main\MainSetting::$officialOpen = FALSE;
@@ -652,13 +654,15 @@ class ApiData extends ApiInternalData {
 	 */
 	private function getUserActing(): \user\User {
 
-		// Le rôle relu par `authorized()` ne dit rien du compte : un compte fermé ou suspendu ne se connecte plus à
-		// l'écran, et son jeton ne le connecte pas davantage. Sa clé non plus, qui n'agit que par sa délégation.
+		// Le rôle relu par `authorized()` ne dit rien du compte : un compte fermé, suspendu ou banni ne se connecte plus
+		// à l'écran, et son jeton ne le connecte pas davantage. Sa clé non plus, qui n'agit que par sa délégation. Le
+		// bannissement se lit comme à la reconnexion automatique (`ConnectionLib`), sur le compte et sur l'adresse.
 		$eUser = \user\UserLib::getById($this->eAccessToken['user']['id']);
 
 		if(
 			$eUser->empty() or
-			$eUser->active() === FALSE
+			$eUser->active() === FALSE or
+			\user\BanLib::isBanned($eUser, getIp())
 		) {
 			throw new \ApiException('The user of this token can no longer use Ouvretaferme', 'user_not_allowed', 403);
 		}
@@ -899,10 +903,6 @@ function vat_from_excluding(float $amount, float $vatRate, int $precision = 2): 
 	return round($amount * $vatRate / 100, $precision);
 }
 
-function including_from_excluding(float $amount, float $vatRate, int $precision = 2): float {
-	return round($amount + vat_from_excluding($amount, $vatRate, $precision), $precision);
-}
-
 function excluding_from_including(float $amount, float $vatRate, int $precision = 2): float {
 	return round($amount - vat_from_including($amount, $vatRate, $precision), $precision);
 }
@@ -962,6 +962,8 @@ class CommunityAction extends \ViewAction {
 			\learning\ShareLib::hasNetworkByUser($this->data->eUserOnline, $eStructure)
 		);
 
+		$this->data->tabsEmpty ??= $this->getTabsEmpty($eStructure);
+
 		$ccStructure = $this->data->hasStructures
 			? \structure\AffiliationLib::groupStructuresByUser($this->getAffiliations())
 			: new \Collection();
@@ -992,10 +994,74 @@ class CommunityAction extends \ViewAction {
 		$this->prepareMe();
 		$this->prepareOnboarding();
 		$this->prepareCompare();
+		$this->prepareLibrary();
 		$this->prepareVegetable();
 		$this->prepareMap();
 
 		$view->render($this->data, NetworkTemplate::serves($eStructure) ? new NetworkTemplate() : new CommunityTemplate());
+
+	}
+
+	/**
+	 * La bibliothèque de cultures d'un réseau (décidé le 2026-12-16), sur les fermes de l'écran ou sur tout le parc
+	 * (décidé le 2026-12-17), selon la portée que l'adresse demande (`CommunityNetworkLib::isNetworkScope()`).
+	 *
+	 * ⚠️ Ici et non dans la route, comme `prepareCompare()` : `prepareSection()` vient de borner `cStructure` au
+	 * sous-groupe regardé, validé contre ceux du lecteur, et la population se calcule sur cette liste-là. Le
+	 * département de l'adresse ne vaut que s'il porte une ferme de la population (`CommunityNetworkLib::getPopulation()`).
+	 */
+	private function prepareLibrary(): void {
+
+		$this->data->libraryApply ??= FALSE;
+
+		if($this->data->libraryApply === FALSE) {
+			return;
+		}
+
+		$department = GET('departement', '?string');
+		$network = \plant\CommunityNetworkLib::isNetworkScope(GET('reseau', '?int'), $this->data->eSection, $department);
+
+		$this->data->population = \plant\CommunityNetworkLib::getPopulation(
+			$this->data->eStructure,
+			$this->data->cStructure,
+			($this->data->sectionScope === NULL) ? $this->data->cStructureCommunity : $this->data->cStructure,
+			$this->data->cSection,
+			$department,
+			$network
+		);
+
+		$cStructure = $this->data->population['cStructure'];
+
+		// Sous les deux portées, la bibliothèque ne s'ouvre qu'à un réseau dont des fermes y contribuent, comme elle ne
+		// s'ouvre qu'à une ferme qui consent (`Structure::acceptIntelligenceCropPlan()`).
+		if($cStructure->empty()) {
+			$this->data->library = NULL;
+			return;
+		}
+
+		$ePlant = $this->data->ePlant;
+
+		// La portée voyage dans les liens de la bibliothèque avec ses filtres (`CommunityUi::urlCropPlan()`).
+		$scope = [
+			'reseau' => $network ? 1 : NULL,
+			'section' => $this->data->eSection->empty() ? NULL : $this->data->eSection['id'],
+			'departement' => $this->data->population['department'],
+		];
+
+		$read = fn() => $ePlant->empty() ?
+			\plant\CommunityHomeLib::getHomePage($this->data->eStructure, $_GET) :
+			\plant\CommunityLib::getCropPlanPage($ePlant, \plant\CommunityLib::getCropPlanFilters($this->data->eStructure, $ePlant, $_GET), \plant\CommunityLib::getVarietySearch(GET('sort')));
+
+		// Toute la bibliothèque (décidé le 2026-12-17) se lit comme celle d'une ferme, sur tout le parc et sous ses planchers
+		// d'anonymat : hors de `CommunityNetworkLib::read()`, rien ne les lève.
+		$this->data->library = $network ? \plant\CommunityNetworkLib::read($cStructure, $read) : $read();
+
+		$this->data->library['filters'] += $scope;
+
+		// Les séries de l'espèce se lisent dans la base de chaque ferme de la même population, hors de l'agrégat. Sous toute
+		// la bibliothèque, elles ne se lisent pas (décidé le 2026-12-17) : la frise nomme des fermes du réseau, sous un calendrier
+		// qui compte tout le parc sans en nommer aucune.
+		$this->data->library['series'] = ($ePlant->empty() or $network === FALSE) ? [] : \plant\CommunityNetworkLib::getSeries($cStructure, $ePlant, $this->data->library['filters']);
 
 	}
 
@@ -1007,6 +1073,40 @@ class CommunityAction extends \ViewAction {
 	private function getAffiliations(): \Collection {
 
 		return $this->data->cAffiliation ??= \structure\AffiliationLib::getByCommunity($this->data->eStructure);
+
+	}
+
+	/**
+	 * Les rubriques d'un réseau dont la page n'a rien à montrer à un membre hors de l'équipe, que le menu ne lui propose
+	 * alors pas (décidé le 2026-12-24). L'équipe garde les siennes : c'est là qu'elle ouvre une collecte ou un essai.
+	 */
+	private function getTabsEmpty(\structure\Structure $eStructure): array {
+
+		if(
+			$eStructure->isNetwork() === FALSE or
+			$eStructure->canParticipate() === FALSE or
+			$this->data->eMember->isStaff()
+		) {
+			return [];
+		}
+
+		$tabs = [];
+
+		if(
+			$eStructure->acceptGroupQuotation() and
+			\quotation\CollectLib::hasVisible($eStructure, $this->data->eUserOnline) === FALSE
+		) {
+			$tabs[] = 'quotation';
+		}
+
+		if(
+			$eStructure->acceptCommunityFeature('hasCommunityTrial') and
+			\trial\TrialLib::hasByCommunity($eStructure) === FALSE
+		) {
+			$tabs[] = 'trial';
+		}
+
+		return $tabs;
 
 	}
 
@@ -1142,12 +1242,8 @@ class CommunityAction extends \ViewAction {
 		// est son choix ou celui du logiciel.
 		//
 		// ⚠️ La saison la plus fournie a été le défaut un temps : elle ouvrait FRAB Aura sur 2027,
-		// mesuré le 07/09/2026. Un écran qui s'ouvre sur l'an prochain sans le dire fait lire des
-		// prévisions pour des faits.
-		//
-		// À défaut, la plus récente que les fermes du groupe portent — même repli que
-		// `MemberLib::getDynamicSeason()`, qui retombe sur `seasonLast` pour une ferme.
-		$seasonDefault = $this->getCompareSeasonDefault($this->data->seasons);
+		// mesuré le 07/09/2026.
+		$seasonDefault = \series\CompareLib::getSeasonDefault($this->data->seasons);
 
 		$this->data->season = GET('season', 'int', $seasonDefault);
 
@@ -1157,22 +1253,7 @@ class CommunityAction extends \ViewAction {
 			$this->data->season = $seasonDefault;
 		}
 
-		// ⚠️ La fenêtre de la frise est **fixe et la même pour toutes les espèces** : du 1er
-		// septembre N-1 au 30 avril N+1. C'est une configuration de calendrier, pas un axe à
-		// écrire, donc l'écran de comparaison reçoit la même barre de saison que le plan de culture.
-		//
-		// ⚠️ Jamais dérivée des dates réelles, et c'est ce qui rend deux lignes comparables :
-		// mesurée sur la donnée, la fenêtre valait 20 mois sur la carotte, 9 sur l'aubergine et 6
-		// sur la courgette, donc deux frises du même groupe ne se superposaient pas. Le prix est
-		// qu'une courgette n'occupe qu'un tiers de la largeur.
-		// La barre de saison lit `calendarMonths`, que chaque calendrier construit à la main porte
-		// lui-même, comme `Configuration::getCalendarSeason()` : les quatre mois de N-1, les douze
-		// de N, les quatre de N+1.
-		$this->data->eConfiguration = new \map\Configuration([
-			'calendarMonthStart' => 9,
-			'calendarMonthStop' => 4,
-			'calendarMonths' => 20
-		]);
+		$this->data->eConfiguration = \series\CompareLib::getCalendar();
 
 		$this->data->cSpecies = ($this->data->eStructureFarm->empty() or get_exists('plant'))
 			? \series\CompareLib::getSpecies($cStructure, $this->data->season)
@@ -1212,14 +1293,6 @@ class CommunityAction extends \ViewAction {
 		foreach($cStructure as $eStructureCompared) {
 			$eStructureCompared['canReadSeries'] = $eStructureCompared->canRead();
 		}
-
-	}
-
-	private function getCompareSeasonDefault(array $seasons): int {
-
-		return in_array(\Clock::year(), $seasons, TRUE)
-			? \Clock::year()
-			: ($seasons[0] ?? \Clock::year());
 
 	}
 
@@ -1318,7 +1391,7 @@ class CommunityAction extends \ViewAction {
 
 		$seasons = \series\CompareLib::getSeasons($cStructureSharing);
 
-		return \series\CompareLib::getSpecies($cStructureSharing, $this->getCompareSeasonDefault($seasons))->notEmpty();
+		return \series\CompareLib::getSpecies($cStructureSharing, \series\CompareLib::getSeasonDefault($seasons))->notEmpty();
 
 	}
 
@@ -1494,7 +1567,10 @@ class CommunityAction extends \ViewAction {
 
 		if(
 			$welcome === FALSE and
-			$eStructure->conf(\structure\Feature::class)['hasStart'] === FALSE
+			(
+				$eStructure->conf(\structure\Feature::class)['hasStart'] === FALSE or
+				\structure\StructureCommunityLib::hasStarted($eStructure)
+			)
 		) {
 			return;
 		}
@@ -1525,8 +1601,8 @@ class CommunityAction extends \ViewAction {
 			$staffCount--;
 		}
 
-		// Une invitation épuisée reste listée jusqu'à son nettoyage (`InviteLib::clean()`), mais n'attend plus personne.
-		$cInvite = \structure\InviteLib::getMembersByStructure($eStructure)->find(fn(\structure\Invite $eInvite) => $eInvite->acceptLimit());
+		// Une invitation épuisée ou expirée reste listée jusqu'à son nettoyage (`InviteLib::clean()`), mais n'attend plus personne.
+		$cInvite = \structure\InviteLib::getMembersByStructure($eStructure)->find(fn(\structure\Invite $eInvite) => $eInvite->isValid());
 
 		$this->data->startCounts = [
 			// L'étape des invitations est faite dès que le lien du groupe existe, donc il compte comme les autres.
@@ -1550,12 +1626,10 @@ class CommunityAction extends \ViewAction {
 
 		$this->data->startOrigin = GET('origin', \structure\CommunityStartUi::ORIGINS, \structure\CommunityStartUi::ORIGIN_HOME);
 
-		$this->data->eInviteLink = array_key_exists('member', $roles) ? \structure\InviteLib::getLinkByStructure($eStructure) : new \structure\Invite();
+		// L'étape du partage porte le même interrupteur que le paramétrage.
+		\structure\AffiliationLib::fillStructuresToAsk($eStructure);
 
-		// L'étape du partage réemploie le formulaire du réglage, qui attend ces comptes : préparés
-		// ici comme l'écran de réglage les prépare, et non lus avec un défaut dans l'UI, qui ne va
-		// pas chercher sa donnée.
-		$eStructure['shareCounts'] = \structure\AffiliationLib::countSharesByCommunity($eStructure);
+		$this->data->eInviteLink = array_key_exists('member', $roles) ? \structure\InviteLib::getLinkByStructure($eStructure) : new \structure\Invite();
 
 		// ⚠️ L'étape ouverte vient de l'adresse quand un enregistrement vient de la poser, sinon
 		// c'est la première qui manque. Sans elle, passer une étape puis enregistrer la suivante
@@ -1597,15 +1671,7 @@ class CommunityAction extends \ViewAction {
 		// Le rôle borne ce qu'on peut choisir : un étudiant ne se voit proposer que ses promotions,
 		// et « toutes » veut alors dire « toutes les miennes ». Borné à aucune, il n'a pas de
 		// sélecteur du tout — c'est le même écran qu'un groupe sans sous-groupe.
-		if($this->data->sectionScope !== NULL) {
-
-			$scope = $this->data->sectionScope;
-
-			$this->data->cSection = $this->data->cSection->find(
-				fn(\structure\Section $eSection) => in_array($eSection['id'], $scope, TRUE)
-			);
-
-		}
+		$this->data->cSection = \structure\SectionLib::filterByScope($this->data->cSection, $this->data->sectionScope);
 
 		// ⚠️ Un choix ne s'affiche que s'il existe plus d'une option qui change le résultat, et
 		// cela se mesure sur la borne et non sur le groupe. Borné à un seul sous-groupe, un membre
@@ -1762,15 +1828,20 @@ class CommunityAction extends \ViewAction {
 	 * les utilisateurs rendus — une ferme n'entre pas dans la promotion parce que
 	 * l'administrateur, lui, y reste affiché. Ce que l'équipe apporte se garde ailleurs, dans
 	 * `SectionLib::keepsStructure()`.
+	 *
+	 * L'annuaire que lit l'équipe d'un réseau fait exception : la page d'un sous-groupe y dit qui y
+	 * est rangé, et l'équipe n'y parait que si elle l'est (décidé le 2026-12-25).
 	 */
 	private function filterMembers(): array {
 
 		$users = [];
 		$rolesEmpty = [];
 
+		$isDirectory = ($this->data->eStructure->isNetwork() and $this->data->eStructure->getMember()->isStaff());
+
 		foreach($this->data->ccMember as $role => $cMember) {
 
-			$cMemberKept = $cMember->find(function(\structure\Member $eMember) use (&$users) {
+			$cMemberKept = $cMember->find(function(\structure\Member $eMember) use ($isDirectory, &$users) {
 
 				$keep = $this->keepMember($eMember);
 
@@ -1778,9 +1849,10 @@ class CommunityAction extends \ViewAction {
 					$users[$eMember['user']['id']] = TRUE;
 				}
 
-				// ⚠️ Toujours visible : l'encadrement quand le lecteur choisit librement, et tout
-				// rôle de portée ALL quand il est borné. C'est ce qui fait qu'un étudiant voit son
-				// enseignant, lequel n'est rangé dans aucune promotion.
+				// ⚠️ Toujours visible : l'encadrement quand le lecteur choisit librement, sauf dans
+				// l'annuaire de l'équipe d'un réseau, et tout rôle de portée ALL quand il est borné. C'est
+				// ce qui fait qu'un étudiant voit son enseignant, lequel n'est rangé dans aucune
+				// promotion, et qu'un producteur garde à qui écrire.
 				//
 				// La seconde règle ne se généralise pas au premier cas : tous les rôles portent
 				// ALL par défaut, et le sélecteur cesserait de filtrer quoi que ce soit — mesuré,
@@ -1788,7 +1860,7 @@ class CommunityAction extends \ViewAction {
 				// trois `fqn` que le produit pose : en réseau il ajoute les conseillers et rien
 				// d'autre, `member` restant filtré.
 				$visible = ($this->data->sectionScope === NULL)
-					? $eMember->isStaff()
+					? ($isDirectory === FALSE and $eMember->isStaff())
 					: ($eMember['role']['sections'] === \structure\Role::ALL);
 
 				return ($keep or $visible);

@@ -19,6 +19,11 @@ new \catalog\OfferPage(fn($data) => \structure\StructureLib::connectByIds(\catal
 			\catalog\OfferLib::getVariantsByFamily($data->e) :
 			new Collection();
 
+		// Les lignes de la famille dans ce catalogue, rattachées ou non, que la confirmation de suppression compte
+		$data->e['cOfferVariant'] = $data->e['cProductVariant']
+			->getColumnCollection('eOffer')
+			->find(fn($eOffer) => $eOffer->notEmpty());
+
 		throw new ViewAction($data);
 
 	})
@@ -89,7 +94,8 @@ new Page(function($data) {
 
 		} else if(request_exists('catalog')) {
 
-			$data->e = \catalog\CatalogLib::getById(REQUEST('catalog'));
+			// La page du catalogue a pu rester ouverte pendant sa suppression, qui efface un catalogue sans offre et garde les autres
+			$data->e = \catalog\CatalogLib::getById(REQUEST('catalog'))->validate('acceptAddOffer', onFail: fn() => throw new FailAction('catalog\Offer::catalog.deleted'));
 
 		} else {
 			throw new NotExpectedAction('Invalid source');

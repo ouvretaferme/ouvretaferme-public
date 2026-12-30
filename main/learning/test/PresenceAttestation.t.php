@@ -172,8 +172,8 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 
 		$this->actAs($eUser);
 
-		$this->assertEquals(\NotExpectedAction::class, $this->executeView($path, []), 'la place n\'est pas pointée');
-		$this->assertEquals(\NotExpectedAction::class, $this->executeView($pathToken, []), 'ni celle du jeton');
+		$this->assertEquals(\FailAction::class, $this->executeView($path, []), 'la place n\'est pas pointée');
+		$this->assertEquals(\FailAction::class, $this->executeView($pathToken, []), 'ni celle du jeton');
 		$this->assertFalse(str_contains($this->getFicheHtml($eCourse), DateEnrollmentUi::urlPresence($eDateEnrollment)), 'la fiche ne propose rien');
 
 		$this->actAs($this->eUserAdmin);
@@ -216,8 +216,8 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * La liste d'une date finie : l'envoi caché quand rien n'attend, l'attestation de la seule place
-	 * pointée, et la date de l'envoi.
+	 * La page d'une date finie : l'envoi des attestations quand une personne est pointée, et l'attestation
+	 * de la seule place pointée.
 	 */
 	public function testList(): void {
 
@@ -233,27 +233,28 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 
 		$eDate = $this->moveDate($eDate, -2);
 
-		$html = $this->renderList($eDate);
-		$this->assertTrue(str_contains($html, 'hide" id="learning-date-attestation-send"'), 'caché, personne n\'est pointé');
+		$this->actAs($this->eUserAdmin);
+
+		$this->assertFalse(str_contains($this->renderDate($eDate), 'date:sendAttestations'), 'personne n\'est pointé, rien à envoyer');
 
 		DateEnrollmentLib::attend($this->getLine($eDateEnrollment['id']));
 
-		$html = $this->renderList($eDate);
-		$this->assertFalse(str_contains($html, 'hide" id="learning-date-attestation-send"'), 'l\'envoi paraît');
-		$this->assertTrue(str_contains($html, DateEnrollmentUi::urlPresence($eDateEnrollment)), 'vers son attestation');
+		$html = $this->renderDate($eDate);
+		$this->assertTrue(str_contains($html, 'href="/learning/date:sendAttestations?id='.$eDate['id'].'"'), 'une personne pointée, l\'envoi parait');
+		$this->assertTrue(str_contains($html, 'href="'.DateEnrollmentUi::urlPresence($eDateEnrollment).'"'), 'sa ligne mène à son attestation');
 		$this->assertFalse(str_contains($html, DateEnrollmentUi::urlPresence($eDateEnrollmentAbsent)), 'pas celle de l\'absente');
 
 		DateEnrollmentLib::sendAttestations(DateLib::getById($eDate['id']));
 
 		$this->assertEquals(\Clock::date(), substr($this->prepareAttestation($eDate)['attestationMailedAt'], 0, 10), 'l\'état après l\'envoi, au jour de l\'envoi');
+		$this->assertFalse(str_contains($this->renderDate($eDate), 'date:sendAttestations'), 'tout est parti, le geste aussi');
 
 	}
 
 	/**
 	 * Le pointage par l'interrupteur de la liste (lot G196) : l'action écrit la présence, et ce que sa
-	 * réponse redessine, la ligne, la présence de la fiche, l'état des envois qui la ferme et le disque
-	 * des attestations, se rend comme après un rechargement complet de la page. La première personne
-	 * pointée fait paraître l'état des envois, la dernière dépointée le retire.
+	 * réponse redessine, la ligne et le suivi de la date, se rend comme après un rechargement complet de la
+	 * page. La première personne pointée fait paraitre les envois, la dernière dépointée les retire.
 	 */
 	public function testAttendResponse(): void {
 
@@ -271,83 +272,34 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 
 		$this->actAs($this->eUserAdmin);
 
-		$ui = new DateEnrollmentUi();
-		$path = 'formation/date/'.$eDate['id'];
+		$id = 'learning-date-enrollment-'.$eDateEnrollment['id'];
 
-		$page = $this->executeView($path, []);
-		$this->assertTrue($page instanceof \stdClass, 'la page de la date s\'ouvre');
-		$this->assertEquals([], $ui->getSendItems($page->eDate), 'personne n\'est pointé : pas d\'état des envois');
-
-		// Ce que la réponse redessine, rendu depuis ce qu'elle prépare et depuis ce que la page prépare.
-		$compare = function(\stdClass $response, string $when) use($ui, $path, $eDateEnrollment): void {
-
-			$page = $this->executeView($path, []);
-			$eDateEnrollmentPage = $page->cDateEnrollment->find(fn(DateEnrollment $e) => $e->is($eDateEnrollment))->first();
-
-			$this->assertEquals($ui->getRow($page->eDate, $eDateEnrollmentPage, TRUE), $ui->getRow($response->eDate, $response->eDateEnrollment, TRUE), $when.' : la ligne');
-			$this->assertEquals($ui->getPresenceValue($page->eDate), $ui->getPresenceValue($response->eDate), $when.' : la présence de la fiche');
-			$this->assertEquals($ui->getSendItems($page->eDate), $ui->getSendItems($response->eDate), $when.' : l\'état des envois');
-			$this->assertEquals($ui->getAttestationDisc($page->eDate), $ui->getAttestationDisc($response->eDate), $when.' : le disque des attestations');
-
-			// Dans le navigateur, `renderAdjacentHTML()` refuse un fragment à plus d'un nœud racine et arrête
-			// la réponse : l'état des envois s'insère un élément à la fois.
-			$inserted = $this->getInserted($response);
-
-			$this->assertEquals($ui->getSendItems($response->eDate), $inserted, $when.' : la réponse insère l\'état des envois');
-
-			foreach($inserted as $html) {
-				$body = \Dom\HTMLDocument::createFromString('<!doctype html><html><body><ul>'.trim($html).'</ul></body></html>', LIBXML_NOERROR)->body;
-				$this->assertEquals(1, $body->firstChild->childNodes->length, $when.' : un seul nœud racine par insertion');
-			}
-
-		};
+		$this->assertFalse(str_contains($this->getNode($this->renderDate($eDate), 'learning-date-follow'), 'date:sendAttestations'), 'personne n\'est pointé, rien à envoyer');
 
 		$response = $this->executeView('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollment['id']], 'POST');
 		$this->assertTrue($response instanceof \stdClass, 'le pointage répond');
 		$this->assertTrue($this->getLine($eDateEnrollment['id'])['attendedAt'] !== NULL, 'la présence est écrite');
 		$this->assertEquals(1, $response->eDate['attended'], 'une personne pointée');
-		$this->assertTrue($ui->getSendItems($response->eDate) !== [], 'la première personne pointée fait paraître l\'état des envois');
-		$compare($response, 'pointée');
+
+		$drawn = $this->getDrawn($response);
+
+		$this->assertEquals(['learning-date-attend', $id, 'learning-date-follow'], array_keys($drawn), 'la réponse redessine le compte de l\'appel, la ligne et le suivi, rien d\'autre');
+		$this->assertTrue(str_contains($drawn['learning-date-follow'], 'date:sendAttestations'), 'la première personne pointée fait paraitre l\'envoi');
+		$this->assertDrawn($eDate, $drawn, 'pointée');
 
 		$response = $this->executeView('learning/dateEnrollment:doUnattend', ['id' => (string)$eDateEnrollment['id']], 'POST');
 		$this->assertEquals(NULL, $this->getLine($eDateEnrollment['id'])['attendedAt'], 'la présence est retirée');
-		$this->assertEquals([], $ui->getSendItems($response->eDate), 'la dernière dépointée retire l\'état des envois');
-		$compare($response, 'dépointée');
 
-	}
+		$drawn = $this->getDrawn($response);
 
-	/** Ce que la réponse du pointage insère dans la fiche (`view/dateEnrollment.v.php`), un fragment par insertion. */
-	private function getInserted(\stdClass $data): array {
-
-		$view = $this->getView('learning/dateEnrollment', 'attendance');
-		$template = new \AjaxTemplate();
-		$template->setData($data);
-
-		new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $template->getData(), $template);
-
-		$inserted = [];
-
-		foreach($template->formatInstructions() as $export) {
-
-			if($export[0] !== 'qs' or $export[1] !== '#learning-date-record-list') {
-				continue;
-			}
-
-			foreach($export[2] as [$method, $arguments]) {
-				if($method === 'insertAdjacentHtml') {
-					$inserted[] = $arguments[1];
-				}
-			}
-
-		}
-
-		return $inserted;
+		$this->assertFalse(str_contains($drawn['learning-date-follow'], 'date:sendAttestations'), 'la dernière dépointée le retire');
+		$this->assertDrawn($eDate, $drawn, 'dépointée');
 
 	}
 
 	/**
 	 * Une formation sans objectifs ne délivre pas d'attestation, que la loi veut citant ses objectifs :
-	 * l'envoi reste à sa place, éteint, et la roue des places ne mène pas aux objectifs ; la personne
+	 * le suivi de la date mène à l'éditeur, où ils s'écrivent, à la place de l'envoi ; la personne
 	 * n'a rien à télécharger, sans message ; le serveur refuse l'envoi en le disant, et le
 	 * téléchargement. Une fois les objectifs écrits, tout se délivre.
 	 */
@@ -377,10 +329,11 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 		$this->assertEquals(2, $eDatePrepared['attestationRecipients'], 'deux places l\'attendent');
 		$this->assertFalse($eDatePrepared->acceptSendAttestations(), 'l\'envoi ne s\'ouvre pas');
 
-		$html = $this->renderList($eDate);
+		$this->actAs($this->eUserAdmin);
+
+		$html = $this->renderDate($eDate);
 		$this->assertFalse(str_contains($html, 'date:sendAttestations'), 'pas d\'envoi');
-		$this->assertTrue(str_contains($html, 'id="learning-date-attestation-send"'), 'le disque reste à sa place, que le pointage redessine');
-		$this->assertFalse(str_contains($html, 'course:updateDetails'), 'ni l\'envoi ni la roue des places ne mènent aux objectifs');
+		$this->assertTrue(str_contains($this->getNode($html, 'learning-date-follow'), 'href="'.CourseUi::urlEdition($eCourse).'"'), 'le suivi mène aux objectifs');
 		$this->assertFalse(str_contains($html, DateEnrollmentUi::urlPresence($eDateEnrollment)), 'sans attestation à télécharger');
 
 		$lastMail = $this->getLastMail();
@@ -395,12 +348,12 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 		$eStructureCommunity = \structure\StructureLib::getById($this->eStructureNetwork['id']);
 		$ui = new DatePublicUi($eStructureCommunity, \structure\CommunityLib::getByStructure($eStructureCommunity), FALSE);
 
-		$this->assertEquals(\NotExpectedAction::class, $this->executeView($pathToken, []), 'le téléchargement du jeton refusé');
+		$this->assertEquals(\FailAction::class, $this->executeView($pathToken, []), 'le téléchargement du jeton refusé');
 		$this->assertFalse(str_contains($ui->getEnrollment($this->getPresenceLine($eDateEnrollmentPublic)), '/attestation'), 'la page du jeton ne propose rien');
 
 		$this->actAs($eUser);
 
-		$this->assertEquals(\NotExpectedAction::class, $this->executeView($path, []), 'le téléchargement du compte refusé');
+		$this->assertEquals(\FailAction::class, $this->executeView($path, []), 'le téléchargement du compte refusé');
 		$fiche = $this->getFicheHtml($eCourse);
 		$this->assertFalse(str_contains($fiche, DateEnrollmentUi::urlPresence($eDateEnrollment)), 'la fiche ne propose rien');
 		$this->assertFalse(str_contains($fiche, 'course:updateDetails'), 'et ne mène pas aux objectifs');
@@ -411,7 +364,7 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 
 		$this->assertTrue($this->getPresenceLine($eDateEnrollment)->acceptPresenceAttestation(), 'les objectifs écrits, elle se délivre');
 
-		$html = $this->renderList($eDate);
+		$html = $this->renderDate($eDate);
 		$this->assertTrue(str_contains($html, 'date:sendAttestations?id='.$eDate['id']), 'l\'envoi revient');
 		$this->assertTrue(str_contains($html, DateEnrollmentUi::urlPresence($eDateEnrollment)), 'la roue propose l\'attestation');
 
@@ -558,6 +511,9 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 
 		DateEnrollmentLib::fillLessons(new \Collection([$e]));
 		DateEnrollmentLib::fillLevels($e);
+		DateSignatureLib::fillTodo($e);
+		DateEnrollmentLib::fillAttendedByDate(new \Collection([$e['date']]));
+		$e['eReview'] = ReviewLib::getForDateEnrollment($e);
 
 		return $e;
 
@@ -573,30 +529,6 @@ class PresenceAttestationTest extends LearningDateFixtureTest {
 		DateEnrollmentLib::fillAttestationRecipients($eDate, DateEnrollmentLib::getByDate($eDate));
 
 		return $eDate;
-
-	}
-
-	private function renderList(Date $eDate): string {
-
-		$eDate = $this->prepareDate($eDate);
-		DateEnrollmentLib::fillAttendedByDate($eDate);
-
-		$cDateSheet = DateSheetLib::getByDate($eDate);
-		$eDate['sheets'] = $cDateSheet->count();
-
-		$cDateEnrollment = DateEnrollmentLib::getByDate($eDate);
-		DateEnrollmentLib::fillLosesLessons($eDate['course'], $cDateEnrollment);
-		DateEnrollmentLib::fillAttestationRecipients($eDate, $cDateEnrollment);
-		CommunityLib::fillRefunded($cDateEnrollment);
-		CommunityLib::fillPaidSale($cDateEnrollment);
-		ObjectiveAnswerLib::fillDate($eDate, $cDateEnrollment);
-		DateEnrollmentLib::fillPersonalColumns($eDate, $cDateEnrollment);
-
-		DateCertificateLib::fillMailed($eDate, $cDateEnrollment);
-
-		$ui = new DateEnrollmentUi();
-
-		return $ui->getListRecord($eDate, DateLib::getByCourse($eDate['course']), $cDateEnrollment).$ui->getList($eDate, $cDateEnrollment, $cDateSheet, '');
 
 	}
 

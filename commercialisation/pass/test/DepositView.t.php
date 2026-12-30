@@ -19,17 +19,16 @@ class DepositViewTest extends PassFixtureTest {
 		$ePass = $this->subscribe($this->createOffer(['type' => Offer::COUNT, 'deliveries' => 6]), ['startAt' => NULL, 'payments' => 2] + $this->getPaid(\Clock::date()));
 		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 
-		$ePass = PassLib::getById($ePass['id']);
-		PaymentLib::fill($ePass);
-		PassLib::fillDepositsToCancel($ePass);
+		$eInvoiceDeposit = \selling\Invoice::model()
+			->select('id')
+			->whereDepositSale($eSale)
+			->get();
 
-		if($this->assertDecorPresent($ePass['cInvoiceDepositCancel']->count() === 1, 'l\'acompte de la 1re échéance, proposé à l\'annulation') === FALSE) {
+		if($this->assertDecorPresent($eInvoiceDeposit->notEmpty(), 'la facture d\'acompte de la 1re échéance') === FALSE) {
 			return;
 		}
 
-		$eInvoiceDeposit = $ePass['cInvoiceDepositCancel']->first();
-
-		$this->assertTrue(PassLib::cancelPayment($ePass, $eInvoiceDeposit['depositPayment'], NULL), 'annulé');
+		$this->cancelUndelivered($ePass);
 
 		$eInvoiceCredit = \selling\Invoice::model()
 			->select('id')

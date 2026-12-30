@@ -69,9 +69,11 @@ class ReviewLib extends ReviewCrud {
 
 	/**
 	 * L'avis à écrire par le lien d'une inscription, sans compte connecté : seule la ligne du lien
-	 * l'ouvre, confirmée à une date planifiée terminée. Une ligne déjà rattachée à un compte écrit
-	 * l'avis au nom de ce compte, comme il l'écrirait depuis la fiche. `writesCourse` dit si ce compte
-	 * écrit la formation, ce que `Review::canCreateByLink()` pèse à la place du compte connecté.
+	 * l'ouvre, confirmée à une date planifiée terminée, sans absence notée
+	 * (`DateEnrollment::isAbsent()`, dont `attended` est posé par l'appelant). Une ligne déjà rattachée à
+	 * un compte écrit l'avis au nom de ce compte, comme il l'écrirait depuis la fiche. `writesCourse` dit
+	 * si ce compte écrit la formation, ce que `Review::canCreateByLink()` pèse à la place du compte
+	 * connecté.
 	 */
 	public static function getCreateElementByDateEnrollment(DateEnrollment $eDateEnrollment): Review {
 
@@ -80,7 +82,8 @@ class ReviewLib extends ReviewCrud {
 		$qualifies = (
 			$eDateEnrollment['status'] === DateEnrollment::CONFIRMED and
 			$eDateEnrollment['date']['status'] === Date::PLANNED and
-			$eDateEnrollment['date']['endAt'] < \Clock::datetime()
+			$eDateEnrollment['date']['endAt'] < \Clock::datetime() and
+			$eDateEnrollment->isAbsent() === FALSE
 		);
 
 		return new Review([
@@ -117,14 +120,13 @@ class ReviewLib extends ReviewCrud {
 	}
 
 	/**
-	 * La place la plus récente que le compte a tenue : confirmée, à une date planifiée terminée. Une
-	 * date passée ne s'annule plus, ni ses lignes (`Date::acceptCancel()`) : ce qui qualifie ne se
-	 * défait pas après coup.
+	 * La place la plus récente que le compte a tenue : confirmée, à une date planifiée terminée, sans
+	 * absence notée. Présente à une date et absente à une autre, la personne garde celle qu'elle a suivie.
 	 */
-	private static function getExperiencedDateEnrollment(Course $eCourse, \user\User $eUser): DateEnrollment {
+	public static function getExperiencedDateEnrollment(Course $eCourse, \user\User $eUser): DateEnrollment {
 
 		$cDateEnrollment = DateEnrollment::model()
-			->select(['id', 'date' => ['startAt']])
+			->select(['id', 'status', 'attendedAt', 'date' => Date::getSelectionWithoutCourse()])
 			->whereUser($eUser)
 			->whereStatus(DateEnrollment::CONFIRMED)
 			->whereDate('IN', new DateModel()
@@ -135,9 +137,19 @@ class ReviewLib extends ReviewCrud {
 				->getSql())
 			->getCollection();
 
+		foreach($cDateEnrollment as $eDateEnrollment) {
+			$eDateEnrollment['date']['course'] = $eCourse;
+		}
+
+		DateEnrollmentLib::fillAttendedByDate($cDateEnrollment->getColumnCollection('date'));
+
 		$eDateEnrollmentLast = new DateEnrollment();
 
 		foreach($cDateEnrollment as $eDateEnrollment) {
+			if($eDateEnrollment->isAbsent()) {
+				continue;
+			}
+
 			if(
 				$eDateEnrollmentLast->empty() or
 				$eDateEnrollment['date']['startAt'] > $eDateEnrollmentLast['date']['startAt']
@@ -192,6 +204,62 @@ class ReviewLib extends ReviewCrud {
 		$eReview = self::getByCourseAndUser($eCourse, $eUser);
 
 		return $eReview->empty() ? self::getCreateElement($eCourse, $eUser) : $eReview;
+
+	}
+
+	/**
+	 * L'avis de la personne par le lien de son inscription, celui qu'elle a donné ou celui qu'elle peut
+	 * écrire sur cette ligne (`getForUser()`, sans compte connecté). Pose les présences de la date, dont
+	 * dépend son absence (`DateEnrollment::isAbsent()`).
+	 */
+	public static function getForDateEnrollment(DateEnrollment $eDateEnrollment): Review {
+
+		DateEnrollmentLib::fillAttendedByDate(new \Collection([$eDateEnrollment['date']]));
+
+		$eReview = self::getByPerson($eDateEnrollment);
+
+		return $eReview->empty() ? self::getCreateElementByDateEnrollment($eDateEnrollment) : $eReview;
+
+	}
+
+	/**
+	 * L'avis du compte sur la formation de chaque date passée de Mes formations
+	 * (`DateEnrollmentLib::getPastByUser()`), donné ou à écrire, en une requête : ces lignes sont celles qui
+	 * ouvrent l'avis. Une absence notée ferme celui à écrire, pas celui que la personne a déjà donné.
+	 */
+	public static function fillByDateEnrollments(\Collection $cDateEnrollment, \user\User $eUser): void {
+
+		if($cDateEnrollment->empty()) {
+			return;
+		}
+
+		$cReview = Review::model()
+			->select(Review::getSelectionWithoutCourse())
+			->whereUser($eUser)
+			->whereCourse('IN', array_unique($cDateEnrollment->makeArray(fn(DateEnrollment $eDateEnrollment) => $eDateEnrollment['date']['course']['id'])))
+			->getCollection(index: 'course');
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+
+			$eCourse = $eDateEnrollment['date']['course'];
+
+			if($cReview->offsetExists($eCourse['id'])) {
+				$eCourse['eReview'] = $cReview[$eCourse['id']];
+				$eCourse['eReview']['course'] = $eCourse;
+			} else if($eDateEnrollment->isAbsent()) {
+				$eCourse['eReview'] = new Review();
+			} else {
+				$eCourse['eReview'] = new Review([
+					'course' => $eCourse,
+					'user' => $eUser,
+					'dateEnrollment' => $eDateEnrollment,
+					'experiencedAt' => mb_substr($eDateEnrollment['date']['startAt'], 0, 10),
+					'rating' => NULL,
+					'eReviewExisting' => new Review()
+				]);
+			}
+
+		}
 
 	}
 
@@ -287,14 +355,15 @@ class ReviewLib extends ReviewCrud {
 
 			if($eReviewExisting->notEmpty()) {
 
+				// `update()` relit l'avis sous verrou, première lecture de sa propre transaction, et peut le refuser
+				Review::model()->commit();
+
 				$eReviewExisting['rating'] = $e['rating'];
 				$eReviewExisting['text'] = $e['text'];
 
 				self::update($eReviewExisting, ['rating', 'text']);
 
 				$e['id'] = $eReviewExisting['id'];
-
-				Review::model()->commit();
 
 				return;
 
@@ -325,44 +394,69 @@ class ReviewLib extends ReviewCrud {
 
 		$e->expects(['status']);
 
-		$e['updatedAt'] = \Clock::datetime();
-		$properties[] = 'updatedAt';
+		Review::model()->beginTransaction();
 
-		$propertiesRead = array_values(array_intersect(['rating', 'text'], $properties));
-
-		if($propertiesRead !== []) {
-
-			$eReviewBefore = Review::model()
-				->select($propertiesRead)
-				->whereId($e)
-				->get();
-
-			if($eReviewBefore->extracts($propertiesRead) !== $e->extracts($propertiesRead)) {
-				$e['readAt'] = NULL;
-				$e['readBy'] = new \user\User();
-				$properties[] = 'readAt';
-				$properties[] = 'readBy';
+			if(Review::model()->reloadForUpdate($e, ['status']) === FALSE) {
+				Review::model()->commit();
+				throw new \NotExpectedAction('Review #'.$e['id'].' can no longer be updated');
 			}
 
-		}
+			// L'équipe a pu masquer l'avis depuis sa lecture : jugé sur elle, un avis gardé puis masqué redeviendrait public
+			if($e->acceptUpdate() === FALSE) {
+				Review::model()->commit();
+				Review::fail('updateHidden');
+				return;
+			}
 
-		if($e['status'] === Review::KEPT) {
-			$e['status'] = Review::PUBLISHED;
-			$properties[] = 'status';
-		}
+			$e['updatedAt'] = \Clock::datetime();
+			$properties[] = 'updatedAt';
 
-		parent::update($e, $properties);
+			$propertiesRead = array_values(array_intersect(['rating', 'text'], $properties));
+
+			if($propertiesRead !== []) {
+
+				$eReviewBefore = Review::model()
+					->select($propertiesRead)
+					->whereId($e)
+					->get();
+
+				if($eReviewBefore->extracts($propertiesRead) !== $e->extracts($propertiesRead)) {
+					$e['readAt'] = NULL;
+					$e['readBy'] = new \user\User();
+					$properties[] = 'readAt';
+					$properties[] = 'readBy';
+				}
+
+			}
+
+			if($e['status'] === Review::KEPT) {
+				$e['status'] = Review::PUBLISHED;
+				$properties[] = 'status';
+			}
+
+			parent::update($e, $properties);
+
+		Review::model()->commit();
 
 	}
 
+	/**
+	 * Répondre à un avis le marque lu : qui lui répond l'a lu (décidé le 2026-12-24).
+	 */
 	public static function answer(Review $e): void {
 
 		$e['answeredAt'] = \Clock::datetime();
 		$e['answeredBy'] = \user\ConnectionLib::getOnline();
 
-		Review::model()
-			->select(['answer', 'answeredAt', 'answeredBy'])
-			->update($e);
+		Review::model()->beginTransaction();
+
+			Review::model()
+				->select(['answer', 'answeredAt', 'answeredBy'])
+				->update($e);
+
+			self::read($e);
+
+		Review::model()->commit();
 
 	}
 

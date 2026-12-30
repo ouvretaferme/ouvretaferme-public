@@ -27,7 +27,9 @@ new HtmlView('sheet', function($data, PdfTemplate $t) {
 
 	$t->title = s("Feuille d'émargement");
 
-	echo new \learning\SheetUi()->get($data->eDate, $data->cDateEnrollment, $data->cStaff, $data->eStructureCommunity, $data->halfDays, $data->issuedAt);
+	\Asset::css('learning', 'learning.css');
+
+	echo new \learning\SheetUi()->get($data->eDate, $data->cDateEnrollment, $data->cStaff, $data->eStructureCommunity, $data->halfDays, $data->issuedAt, $data->verified);
 
 });
 ?>

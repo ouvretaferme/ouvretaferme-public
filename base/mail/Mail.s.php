@@ -22,6 +22,10 @@ class MailSetting extends \Settings {
 	public static ?array $smtp = NULL;
 	const MAX_WIDTH = 700;
 
+	// Un e-mail qu'un fournisseur en panne n'a pas pris repart après ce délai, tant qu'il n'a pas dépassé cette durée
+	const POSTPONE_DELAY = 300;
+	const POSTPONE_DURATION = '4 HOUR';
+
 	// La structure qui envoie l'infolettre de la plateforme et en tient les contacts, NULL sur une installation sans
 	// infolettre : son formulaire ne se propose pas et son inscription est refusée.
 	#[\ClosedSource]

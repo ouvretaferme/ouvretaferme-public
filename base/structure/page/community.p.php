@@ -20,6 +20,14 @@ new \structure\StructurePage(function($data) {
 	 */
 	->read(['/groupe/{id}', '/groupe/{id}/section/{section@int}'], function($data) {
 
+		// La page d'un sous-groupe de réseau est celle de ses membres : l'adresse y mène, un favori peut la porter.
+		if(
+			$data->eStructure->isNetwork() and
+			get_exists('section')
+		) {
+			throw new RedirectAction(\structure\StructureUi::urlCommunityMembers($data->eStructure, new \structure\Section(['id' => GET('section', 'int')])));
+		}
+
 		// Les deux comptes se lisent avec les lectures des deux écrans qu'ils résument, jamais avec
 		// une requête neuve : un chiffre calculé autrement finirait par diverger de la liste qu'il
 		// annonce, et l'écran se contredirait sans que rien ne le signale. Les membres viennent de
@@ -32,10 +40,12 @@ new \structure\StructurePage(function($data) {
 		// premier sous-onglet de l'écran des fermes, qui est aussi celui que la tuile ouvre.
 		$data->farms = 0;
 		$cStructure = new Collection();
+		$cStructureAffiliated = new Collection();
 
 		if($data->eStructure->acceptGroupStructure()) {
 			$data->cAffiliation = \structure\AffiliationLib::getByCommunity($data->eStructure);
-			$cStructure = \structure\AffiliationLib::findVisible($data->eStructure, \structure\AffiliationLib::groupByStructure($data->cAffiliation, $data->eUserOnline));
+			$cStructureAffiliated = \structure\AffiliationLib::groupByStructure($data->cAffiliation, $data->eUserOnline);
+			$cStructure = \structure\AffiliationLib::findVisible($data->eStructure, $cStructureAffiliated);
 			$data->farms = $cStructure->count();
 		}
 
@@ -78,24 +88,30 @@ new \structure\StructurePage(function($data) {
 		$data->cDateChart = new Collection();
 		$data->chart = ['seats' => NULL, 'max' => 1.0, 'days' => []];
 		$data->datesUpcoming = 0;
-		$data->requested = 0;
+		$data->cTrialOpen = new Collection();
+		$data->trials = 0;
 		$data->cInvite = new Collection();
 		$data->invites = 0;
 		$data->cEnrollmentLast = new Collection();
 		$data->cCourseShared = new Collection();
 		$data->shares = 0;
 
-		// L'accueil de l'équipe d'un réseau qui forme : sa date, ce qui attend un geste, puis les tuiles
-		// ci-dessous rangées dans « À suivre » (`learning\NetworkHomeLib`). `NULL` ailleurs, où la page
-		// garde ses tuiles seules.
+		// L'accueil de l'équipe d'un réseau : sa date, ce qu'elle peut créer, ce qui attend un geste, puis les
+		// tuiles ci-dessous rangées dans « À suivre » avec qui arrive et qui part (`learning\NetworkHomeLib`).
+		// `NULL` ailleurs, où la page garde ses tuiles seules.
 		$data->today = NULL;
 		$data->todo = NULL;
-		$data->courseCreate = FALSE;
+		$data->moves = NULL;
+		$data->creations = [];
 
 		// L'accueil de l'encadrant de formations qui n'est pas de l'équipe : la prochaine date qu'il
 		// anime et les questionnaires à envoyer (`learning\NetworkHomeLib::getSupervision()`). `NULL`
 		// pour qui n'encadre aucune formation du réseau.
 		$data->supervision = NULL;
+
+		// L'accueil d'un producteur du réseau : ce qui attend sa saisie, puis sa ferme (`learning\NetworkHomeLib::getMember()`).
+		// `NULL` pour l'équipe, pour l'encadrant, qu'il anime une formation ou non, et pour qui lit le réseau sans en être membre.
+		$data->member = NULL;
 
 		if($data->eStructure->acceptGroupQuotation()) {
 			$data->cCollectOpen = \quotation\CollectLib::getOpens(\quotation\CollectLib::getFilledByCommunity($data->eStructure, $data->eStructure->canManage(), $data->eUserOnline));
@@ -104,6 +120,8 @@ new \structure\StructurePage(function($data) {
 		$learning = ($data->eStructure->acceptLearning() and $data->eStructure->isNetwork());
 
 		if($data->eStructure->getMember()->isStaff()) {
+
+			$cCourse = new Collection();
 
 			if($learning) {
 
@@ -120,24 +138,35 @@ new \structure\StructurePage(function($data) {
 				$data->cDateUpcoming = $data->cDateChart->slice(0, min(\learning\DateLib::DASHBOARD_MAX, $data->datesUpcoming), preserveKeys: TRUE);
 				$data->chart = \learning\NetworkHomeLib::getChart($data->cDateChart);
 
-				$data->requested = \learning\DateEnrollmentLib::countRequestedByCommunity($data->eStructure);
 				$data->cEnrollmentLast = \learning\NetworkHomeLib::getLastEnrollments($data->eStructure, \learning\DateEnrollmentLib::LAST_MAX);
 
 			}
 
-			// Les invitations ne se lisent que pour qui peut les administrer, comme dans l'onglet. La ligne
-			// de « À faire » et la tuile Membres comptent les mêmes, lues une fois ici.
+			// Un producteur lit ses propres saisies sur son accueil, l'encadrant de formations n'y suit pas les essais.
+			if($data->eStructure->acceptCommunityFeature('hasCommunityTrial')) {
+				$data->cTrialOpen = \trial\TrialLib::getOpenByCommunity($data->eStructure);
+				$data->trials = $data->cTrialOpen->count();
+				$data->cTrialOpen->cut(\trial\TrialSetting::DASHBOARD_MAX);
+			}
+
+			// Les invitations ne se lisent que pour qui peut les administrer, comme dans l'onglet : une ligne de
+			// « À faire » dans un réseau, qui n'attend que les invitations restées sans réponse, la tuile Membres ailleurs.
 			if($data->eStructure->canManage()) {
-				$data->cInvite = \structure\InviteLib::getWaitingAddressedByStructure($data->eStructure);
+				$data->cInvite = \structure\InviteLib::getWaitingAddressedByStructure($data->eStructure, onlyLate: $data->eStructure->isNetwork());
 				$data->invites = $data->cInvite->count();
 				$data->cInvite->cut(\learning\DateLib::DASHBOARD_MAX);
 			}
 
-			if($learning) {
+			if($data->eStructure->isNetwork()) {
+
 				$data->today = \dashboard\DashboardLib::getToday();
 				$data->todo = \learning\NetworkHomeLib::getTodo($cCourse, $data->cInvite, $data->invites, $data->eStructure->canManage());
-				// Le droit que la route de création d'une formation (`learning/course:create`) juge.
-				$data->courseCreate = \learning\CourseLib::getCreateElement($data->eStructure, \learning\Course::ONLINE)->canCreate();
+				$data->creations = \learning\NetworkHomeLib::getCreations($data->eStructure);
+
+				// Le gabarit lit la même liste, il ne la relira pas (`CommunityAction::render()`).
+				$data->ccMember = \structure\MemberLib::getByStructure($data->eStructure);
+				$data->moves = \learning\NetworkHomeLib::getMoves($data->eStructure, $data->eUserOnline, $data->ccMember, $data->cSection, $data->cAffiliation);
+
 			}
 
 		} else if($learning) {
@@ -187,14 +216,29 @@ new \structure\StructurePage(function($data) {
 
 		}
 
-		$data->onboardingApply = TRUE;
+		if(
+			$data->eStructure->isNetwork() and
+			$data->eStructure->canParticipate() and
+			$data->eStructure->getMember()->isStaff() === FALSE and
+			$data->eStructure->getMember()->isRole('learning', \structure\Role::LIMITED) === FALSE
+		) {
+			$data->today = \dashboard\DashboardLib::getToday();
+			$data->member = \learning\NetworkHomeLib::getMember($data->eStructure, $data->eUserOnline, $data->cCollectOpen, $cStructureAffiliated);
+		}
+
+		// La tuile « Ma ferme » d'un producteur porte ce que le bandeau du groupe lui proposerait.
+		$data->onboardingApply = ($data->member === NULL);
 
 		// Le parcours de mise en route ne tient que l'accueil, les autres écrans n'en disent rien.
 		$data->startApply = TRUE;
 
 		// Le filtre agit ici : les deux chiffres et le tableau des sous-groupes ventilent ce que
-		// le sous-groupe choisi contient.
-		$data->sectionApply = TRUE;
+		// le sous-groupe choisi contient. L'accueil d'un réseau ne se choisit pas par sous-groupe, et
+		// n'est filtré que pour qui est borné aux siens.
+		$data->sectionApply = (
+			$data->eStructure->isNetwork() === FALSE or
+			\structure\SectionLib::getScope($data->eStructure) !== NULL
+		);
 
 		throw new CommunityAction($data);
 
@@ -248,7 +292,7 @@ new \structure\StructurePage(function($data) {
 			// ⚠️ La carte ne montre que les ateliers de culture : c'est ce qu'on vient étudier sur
 			// une ferme école. `find()` et non `filter()`, qui mute la collection en place — celle
 			// que `getSystemFigures()` vient de compter pour son « 1 atelier ».
-			$eStructureSchool['cProduction'] = $cProduction->find(fn($eProductionSchool) => in_array($eProductionSchool['fqn'], ['maraichage', 'legume'], TRUE));
+			$eStructureSchool['cProduction'] = $cProduction->find(fn($eProductionSchool) => in_array($eProductionSchool->getReference()['fqn'], ['maraichage', 'legume'], TRUE));
 
 		}
 
@@ -269,6 +313,8 @@ new \structure\StructurePage(function($data) {
 		$data->cStructureShared = \structure\StructureLib::findSharedByUser($data->eUserOnline, \structure\AffiliationLib::groupByStructure($data->cAffiliation, $data->eUserOnline));
 		$data->hasProducer = \structure\StructureLib::hasProducerByUser($data->eUserOnline);
 
+		\structure\SystemLib::fillStructures($data->cStructureShared);
+
 		throw new CommunityAction($data);
 
 	}, addValidate: ['acceptGroupStructure', 'canParticipate'])
@@ -286,14 +332,21 @@ new \structure\StructurePage(function($data) {
 	}, addValidate: ['canParticipate'])
 	->read('/groupe/{id}/fermes/gerer', function($data) {
 
+		// Un réseau retire une ferme depuis sa fiche ou la liste de ses fermes : l'adresse y mène, un favori peut la porter.
+		if($data->eStructure->isNetwork()) {
+			throw new RedirectAction(
+				$data->eStructure->getMember()->isStaff() ?
+					\network\ProducerUi::urlList($data->eStructure) :
+					\structure\StructureUi::urlCommunityFarms($data->eStructure)
+			);
+		}
+
 		$data->eStructure->validate('canManage');
 
 		$data->cAffiliation = \structure\AffiliationLib::getByCommunity($data->eStructure);
 		$cStructure = \structure\AffiliationLib::groupByStructure($data->cAffiliation, $data->eUserOnline);
 
 		\structure\AffiliationLib::fillStructureMembers($data->cAffiliation, $cStructure);
-
-		\structure\DuplicateLib::fillStructures($data->eStructure, $cStructure, $data->eStructure->assertDuplicate());
 
 		\structure\AffiliationLib::fillSharing($data->eStructure, $cStructure);
 		$seasons = \aggregate\VegetablePlanLib::getLastSeasons($cStructure->find(fn($eStructure) => $eStructure['sharing']['shareProduction']));
@@ -317,7 +370,6 @@ new \structure\StructurePage(function($data) {
 
 		$data->hasShareable = FALSE;
 		$data->hasProducer = FALSE;
-		$data->hasDuplicate = FALSE;
 		$data->cStructureMine = new \Collection();
 		$data->cStructureMember = new \Collection();
 		$data->cStructureProject = new \Collection();
@@ -328,12 +380,6 @@ new \structure\StructurePage(function($data) {
 
 			$data->cAffiliation = \structure\AffiliationLib::getByCommunity($data->eStructure);
 			$cStructure = \structure\AffiliationLib::findVisible($data->eStructure, \structure\AffiliationLib::groupByStructure($data->cAffiliation, $data->eUserOnline));
-
-			$canDuplicate = $data->eStructure->assertDuplicate();
-
-			$data->hasDuplicate = \structure\DuplicateLib::isShown($data->eStructure, $canDuplicate);
-
-			\structure\DuplicateLib::fillStructures($data->eStructure, $cStructure, $canDuplicate);
 
 			\structure\AffiliationLib::fillSharing($data->eStructure, $cStructure);
 			$seasons = \aggregate\VegetablePlanLib::getLastSeasons($cStructure->find(fn($eStructure) => $eStructure['sharing']['shareProduction']));
@@ -373,11 +419,27 @@ new \structure\StructurePage(function($data) {
 			// remplacerait, sur un écran déjà livré, le lien vers l'espace de travail par un lien
 			// mort. Les fermes des autres membres et celles d'étude n'avaient aucun lien : elles en
 			// gagnent un, mais seulement là où il mène quelque part.
+			//
+			// Dans un réseau, le nom d'une ferme mène à la fiche que le réseau en tient.
+			$cStructureAffiliated = new \Collection();
+
+			foreach([$data->cStructureMine, $data->cStructureMember] as $cStructure) {
+				foreach($cStructure as $eStructure) {
+					$cStructureAffiliated[$eStructure['id']] = $eStructure;
+				}
+			}
+
+			$cProducer = $data->eStructure->isNetwork() ?
+				\network\ProducerLib::getReadableByStructures($data->eStructure, $cStructureAffiliated) :
+				new \Collection();
+
 			foreach([$data->cStructureMine, $data->cStructureMember, $data->cStructureProject] as $cStructure) {
 
 				foreach($cStructure as $eStructure) {
 
-					if(\user\UserSetting::isInraeEnabled($data->eUserOnline)) {
+					if($data->eStructure->isNetwork() and $cStructure !== $data->cStructureProject) {
+						$eStructure['url'] = $cProducer->offsetExists($eStructure['id']) ? \network\ProducerUi::url($cProducer[$eStructure['id']]) : '';
+					} else if(\user\UserSetting::isInraeEnabled($data->eUserOnline)) {
 						$eStructure['url'] = \structure\StructureUi::urlProfile($eStructure);
 					} else {
 						$eStructure['url'] = $cStructure === $data->cStructureMine ? $eStructure->getAccessUrl() : '';
@@ -406,6 +468,15 @@ new \structure\StructurePage(function($data) {
 	 */
 	->read(['/groupe/{id}/membres', '/groupe/{id}/membres/{section@int}'], function($data) {
 
+		$data->cSection = \structure\SectionLib::getByStructure($data->eStructure);
+
+		// Le choix que la barre des sous-groupes montrera (`CommunityAction::prepareSection()`) : une adresse qui
+		// n'en nomme aucun que le lecteur peut choisir lit tout le réseau.
+		$eSection = \structure\SectionLib::getSelected(
+			\structure\SectionLib::filterByScope($data->cSection, \structure\SectionLib::getScope($data->eStructure)),
+			GET('section')
+		);
+
 		$data->cInvite = new \Collection();
 		$data->cInviteFinished = new \Collection();
 
@@ -415,7 +486,13 @@ new \structure\StructurePage(function($data) {
 		if($data->eStructure->canManage()) {
 
 			$cInvitePending = \structure\InviteLib::getMembersByStructure($data->eStructure);
-			[$data->cInvite, $data->cInviteFinished] = \structure\InviteLib::splitFinished($cInvitePending);
+
+			// Un sous-groupe ne montre que les invitations qui y rangent.
+			$cInviteShown = $eSection->empty() ?
+				$cInvitePending :
+				$cInvitePending->find(fn(\structure\Invite $eInvite) => $eInvite['memberSection']->is($eSection));
+
+			[$data->cInvite, $data->cInviteFinished] = \structure\InviteLib::splitFinished($cInviteShown);
 
 			// Le menu d'un membre dit, sur sa propre ligne, qui peut changer son rôle à sa place :
 			// la réponse dépend du nombre d'administrateurs, et l'UI ne va pas le chercher.
@@ -457,7 +534,7 @@ new \structure\StructurePage(function($data) {
 
 			}
 
-			if(GET('section', '?int') === NULL) {
+			if($eSection->empty()) {
 				$data->cPerson = $cPerson;
 			}
 
@@ -499,12 +576,12 @@ new \structure\StructurePage(function($data) {
 			throw new NotAllowedAction();
 		}
 
-		if($data->eStructure->acceptCommunityFeature('hasCommunityVegetable') === FALSE) {
+		if($data->eStructure->getMember()->isStaff() === FALSE) {
 			throw new NotAllowedAction();
 		}
 
-		if($data->eStructure->getMember()->isStaff() === FALSE) {
-			throw new NotAllowedAction();
+		if($data->eStructure->acceptCommunityFeature('hasCommunityVegetable') === FALSE) {
+			throw new FailAction('structure\Feature::disabled');
 		}
 
 		// Toutes les fermes rattachées, partageuses ou non : le tableau de bord agrège le réseau
@@ -543,6 +620,10 @@ new \structure\StructurePage(function($data) {
 	->read(['/groupe/{id}/comparer', '/groupe/{id}/comparer/{section@int}'], function($data) {
 
 		if($data->eStructure->acceptGroupStructure() === FALSE) {
+			throw new NotAllowedAction();
+		}
+
+		if($data->eStructure->canCompare() === FALSE) {
 			throw new NotAllowedAction();
 		}
 
@@ -587,7 +668,7 @@ new \structure\StructurePage(function($data) {
 		// L'écran suit sa fonctionnalité et non l'accueil des fermes : le menu ne mène plus ici
 		// quand elle est éteinte, et une adresse se tape.
 		if(\structure\CommunityFeatureLib::has($data->eStructure, 'hasCommunitySections') === FALSE) {
-			throw new NotAllowedAction();
+			throw new FailAction('structure\Section::disabled');
 		}
 
 		$cSection = \structure\SectionLib::getByStructure($data->eStructure);
@@ -724,11 +805,6 @@ new Page(function($data) {
 	 * question de tous les publics d'un coup et se refermait sur un « Enregistrer » : accorder la
 	 * lecture du plan de culture à l'équipe n'a rien à voir avec l'accorder aux autres fermes, et
 	 * lier ces décisions faisait dépendre quatre réponses du même geste.
-	 *
-	 * ⚠️ **Copier suppose de lire**, et la borne se tient dans les deux sens : retirer la lecture à
-	 * un public lui retire la copie dans la même écriture, et accorder la copie sans la lecture est
-	 * un état que rien ne doit pouvoir créer. L'écran ne propose pas d'interrupteur dans ce cas,
-	 * mais un POST se forge.
 	 */
 	->post('doUpdateStructureRight', function($data) {
 
@@ -736,7 +812,7 @@ new Page(function($data) {
 		$audience = POST('audience', 'int');
 
 		if(
-			in_array($right, \structure\CommunityRightLib::getAudienceRights($data->eStructure), TRUE) === FALSE or
+			in_array($right, \structure\CommunityRightLib::getRights($data->eStructure), TRUE) === FALSE or
 			\structure\CommunityRightLib::isOptional($data->eStructure, $right) === FALSE
 		) {
 			throw new NotExpectedAction('Ce droit ne se règle pas ici');
@@ -752,22 +828,35 @@ new Page(function($data) {
 			$eStructureProducer->empty() or
 			\structure\MemberLib::isAdmin($data->eUserOnline, $eStructureProducer) === FALSE
 		) {
-			\structure\Affiliation::fail('structureProducer.remove');
+			\structure\Affiliation::fail('structureProducer.remove', [$data->eStructure]);
 		}
 
 		if($fw->ok()) {
 
 			$on = (POST('value', 'int') === 1);
 
-			$granted = fn(string $property) => $data->eStructure->getGrantedCommunityAudiences($property, $eStructureProducer[$property]);
+			// Les rattachements se verrouillent, puis les droits de la ferme se relisent : deux publics
+			// basculés ensemble partiraient sinon de la même valeur, et le second effacerait le premier.
+			\structure\Affiliation::model()->beginTransaction();
 
-			if($on and \structure\CommunityRightLib::acceptsGrant($right, $audience, $granted) === FALSE) {
-				throw new NotExpectedAction('La copie sans la lecture');
-			}
+				\structure\AffiliationLib::lockByCouple($eStructureProducer, $data->eStructure);
 
-			$rights = \structure\CommunityRightLib::getGrantChange($right, $audience, $on, $granted);
+				$eStructureProducer = \structure\StructureLib::getSharedByUser($data->eUserOnline, $data->eStructure)[$eStructureProducer['id']] ?? new \structure\Structure();
 
-			\structure\AffiliationLib::setRights($eStructureProducer, $data->eStructure, $rights);
+				// Le rattachement a pu être retiré pendant l'attente du verrou.
+				if($eStructureProducer->empty()) {
+					\structure\Affiliation::model()->commit();
+					\structure\Affiliation::fail('structureProducer.remove', [$data->eStructure]);
+					$fw->validate();
+				}
+
+				$granted = fn(string $property) => $data->eStructure->getGrantedCommunityAudiences($property, $eStructureProducer[$property]);
+
+				$rights = \structure\CommunityRightLib::getGrantChange($right, $audience, $on, $granted);
+
+				\structure\AffiliationLib::setRights($eStructureProducer, $data->eStructure, $rights);
+
+			\structure\Affiliation::model()->commit();
 
 		}
 
@@ -792,7 +881,7 @@ new Page(function($data) {
 			$eStructureProducer->empty() or
 			\structure\MemberLib::isAdmin($data->eUserOnline, $eStructureProducer) === FALSE
 		) {
-			\structure\Affiliation::fail('structureProducer.remove');
+			\structure\Affiliation::fail('structureProducer.remove', [$data->eStructure]);
 		}
 
 		if($fw->ok()) {
@@ -839,11 +928,12 @@ new Page(function($data) {
 
 		$data->eMember = \structure\MemberLib::getById(GET('member'));
 
+		// Un membre parti n'a plus de ligne. Celui d'un autre groupe reçoit le même refus, qui ne dit donc pas s'il existe.
 		if(
 			$data->eMember->empty() or
 			$data->eMember['structure']['id'] !== $data->eStructure['id']
 		) {
-			throw new NotAllowedAction();
+			throw new FailAction('structure\Member::gone', [$data->eStructure]);
 		}
 
 		$data->cStructureShared = \structure\StructureLib::getSharedByUser($data->eMember['user'], $data->eStructure);
@@ -881,8 +971,8 @@ new Page(function($data) {
 	 * droits **au choix** — un droit imposé n'a pas d'interrupteur, et l'accepter ici laisserait un
 	 * POST forgé vider une colonne que le type impose toujours — et seuls les droits **à public**,
 	 * les autres se réglant là où ils produisent leur effet. Le public posté est borné aux publics
-	 * du droit : la grille rend un tiret pour les autres, et une valeur écrite là ne se retirerait
-	 * plus.
+	 * que le type donne au droit : l'écran ne propose pas les autres, et une valeur écrite là ne se
+	 * retirerait plus.
 	 */
 	->post('doUpdateShare', function($data) {
 
@@ -890,63 +980,63 @@ new Page(function($data) {
 		$audience = POST('audience', 'int');
 
 		if(
-			in_array($right, \structure\CommunityRightLib::getAudienceRights($data->eStructure), TRUE) === FALSE or
+			in_array($right, \structure\CommunityRightLib::getRights($data->eStructure), TRUE) === FALSE or
 			\structure\CommunityRightLib::isOptional($data->eStructure, $right) === FALSE or
-			in_array($audience, \structure\CommunityRightLib::getAudiences($right), TRUE) === FALSE
+			in_array($audience, $data->eStructure->getCommunityRightAudiences($right), TRUE) === FALSE
 		) {
 			throw new NotExpectedAction('Ce droit ne se règle pas ici');
 		}
 
+		$value = POST('value', 'int') === 1;
+
+		// Le nombre de fermes prévenues que l'écran a fait confirmer : un envoi qui le tait n'a rien confirmé.
+		$confirmed = POST('structures', '?int');
+
+		if(
+			$right === 'shareProduction' and
+			$value and
+			$confirmed === NULL
+		) {
+			throw new NotExpectedAction('Number of notified farms not confirmed');
+		}
+
 		$fw = new \FailWatch();
 
-		// ⚠️ Lu avant l'écriture : c'est le passage de FAUX à VRAI qui déclenche la demande aux
-		// fermes, pas la valeur d'arrivée. Éteindre puis rallumer sans que rien ne change ne doit
-		// pas renvoyer de courriel.
-		$avant = $data->eCommunity[$right];
-		$avant = ($avant instanceof \Set) ? $avant->get() : (int)$avant;
+		// La colonne se relit sous verrou : deux publics basculés ensemble partiraient sinon de la même
+		// valeur, et le second effacerait le premier. Le courriel se décide sur cette même lecture.
+		\structure\Community::model()->beginTransaction();
 
-		$set = new \Set($avant);
-		$set->value($audience, POST('value', 'int') === 1);
+			if(\structure\Community::model()->reloadForUpdate($data->eCommunity, [$right]) === FALSE) {
+				\structure\Community::model()->commit();
+				throw new NotExistsAction();
+			}
 
-		$data->eCommunity[$right] = $set;
+			// ⚠️ Lu avant l'écriture : c'est le passage de FAUX à VRAI qui déclenche la demande aux
+			// fermes, pas la valeur d'arrivée. Éteindre puis rallumer sans que rien ne change ne doit
+			// pas renvoyer de courriel.
+			$avant = $data->eCommunity[$right];
+			$avant = ($avant instanceof \Set) ? $avant->get() : (int)$avant;
 
-		\structure\CommunityLib::update($data->eCommunity, [$right]);
+			$set = new \Set($avant);
+			$set->value($audience, $value);
+
+			// Les fermes sont prévenues sur ce qui **s'ajoute** : un public de plus est une demande neuve pour
+			// elles, même si la colonne n'était pas vide.
+			if(
+				$right === 'shareProduction' and
+				($set->get() & ~$avant) !== 0
+			) {
+				\structure\AffiliationLib::askProduction($data->eStructure, $confirmed);
+			}
+
+			if($fw->ok()) {
+				$data->eCommunity[$right] = $set;
+				\structure\CommunityLib::update($data->eCommunity, [$right]);
+			}
+
+		\structure\Community::model()->commit();
 
 		$fw->validate();
-
-		// Le courriel part sur ce qui **s'ajoute** : un public de plus est une demande neuve pour
-		// les fermes, même si la colonne n'était pas vide.
-		if(($set->get() & ~$avant) !== 0) {
-
-			$labels = [];
-
-			foreach(\structure\StructureCommunityUi::getShareLabels(\structure\CommunityUi::POINT_PRODUCER) as $property => [$color, $label]) {
-				if($property === $right) {
-					$labels[] = $label;
-				}
-			}
-
-			foreach(\structure\AffiliationLib::getStructuresToAsk($data->eStructure, [$right]) as $email => $names) {
-
-				$content = \structure\StructureCommunityUi::getShareAskedMail($data->eStructure, $names, $labels);
-
-				\main\MailLib::getInstance()
-					->setTo($email)
-					->setContent(...$content)
-					->send();
-
-			}
-
-		}
-
-		// ⚠️ Depuis la mise en route, l'écran se recharge sur l'étape du partage : sans cela, le
-		// parcours rouvrirait sur la première étape, alors qu'on bascule souvent plusieurs droits.
-		// L'onglet de réglage ne poste pas d'origine et recharge comme avant.
-		$origin = POST('origin', \structure\CommunityStartUi::ORIGINS, NULL);
-
-		if($origin !== NULL) {
-			throw new RedirectAction(\structure\CommunityStartUi::urlStep($data->eStructure, \structure\CommunityStartUi::getStepNumber($data->eStructure, 'share'), $origin));
-		}
 
 		throw new ReloadAction('structure', 'Community::updated');
 
@@ -977,8 +1067,8 @@ new Page(function($data) {
 	/**
 	 * La deuxième étape : une promotion par ligne, plusieurs d'un coup.
 	 *
-	 * ⚠️ Une boucle sur `SectionLib::create()` et non une insertion de collection : c'est dans le
-	 * Lib que vivent les règles du module, et un lot n'en dispense pas.
+	 * Tout ou rien, comme les invitations de la dernière étape : une promotion refusée n'en laisse
+	 * écrire aucune, et la liste corrigée se renvoie entière sans buter sur celles qui le seraient déjà.
 	 *
 	 * ⚠️ Les lignes vides se jettent avant `build()` et non par lui : « je n'ai qu'une promotion à
 	 * créer » est un choix légitime, et le formulaire en propose toujours une de plus qu'on remplit.
@@ -993,23 +1083,17 @@ new Page(function($data) {
 
 		$fw = new \FailWatch();
 
-		$names = array_filter(POST('name', 'array', []), fn(string $name) => trim($name) !== '');
+		$names = array_filter(POST('name', 'string[]', []), fn(string $name) => $name !== '');
 
 		if($names === [] and \structure\SectionLib::getByStructure($data->eStructure)->empty()) {
 			\structure\Section::fail('name.first', wrapper: 'name[1]');
 		}
 
-		foreach($names as $index => $name) {
+		$cSection = \structure\SectionLib::prepareCollection($data->eStructure, $names);
 
-			$eSection = new \structure\Section(['structure' => $data->eStructure]);
+		$fw->validate();
 
-			$eSection->buildIndex(['name'], $_POST, $index);
-
-			if($fw->ok()) {
-				\structure\SectionLib::create($eSection);
-			}
-
-		}
+		\structure\SectionLib::createCollection($cSection);
 
 		$fw->validate();
 
@@ -1088,11 +1172,11 @@ new Page(function($data) {
 
 		$fw = new \FailWatch();
 
-		\structure\InviteLib::createLinkByStructure($data->eStructure);
+		$data->eInviteLink = \structure\InviteLib::createLinkByStructure($data->eStructure);
 
 		$fw->validate();
 
-		throw new RedirectAction(\structure\CommunityStartUi::urlStep($data->eStructure, \structure\CommunityStartUi::getStepNumber($data->eStructure, 'invite'), POST('origin', \structure\CommunityStartUi::ORIGINS, \structure\CommunityStartUi::ORIGIN_HOME)));
+		throw new ViewAction($data);
 
 	})
 	/**
@@ -1146,16 +1230,6 @@ new Page(function($data) {
 
 		\structure\FeatureLib::update($eFeature, [$feature]);
 
-		// ⚠️ Depuis la mise en route, l'écran se recharge sur l'étape des fonctionnalités et non
-		// là où il était : sans cela, la première allumée rend l'étape « faite » et le parcours
-		// rouvrirait sur la troisième, alors qu'on en allume souvent deux. L'onglet Fonctionnalités,
-		// lui, ne poste pas d'origine et recharge comme avant.
-		$origin = POST('origin', \structure\CommunityStartUi::ORIGINS, NULL);
-
-		if($origin !== NULL) {
-			throw new RedirectAction(\structure\CommunityStartUi::urlStep($data->eStructure, \structure\CommunityStartUi::getStepNumber($data->eStructure, 'feature'), $origin));
-		}
-
 		throw new ReloadAction('structure', 'Community::updated');
 
 	})
@@ -1171,7 +1245,7 @@ new Page(function($data) {
 		$eStructureProducer = $cStructure[POST('structureProducer', 'int')] ?? new \structure\Structure();
 
 		if($eStructureProducer->empty()) {
-			\structure\Affiliation::fail('structureProducer.remove');
+			\structure\Affiliation::fail('structureProducer.remove', [$data->eStructure]);
 		}
 
 		if($fw->ok()) {
@@ -1215,72 +1289,6 @@ new Page(function($data) {
 		);
 
 		throw new ViewAction($data);
-
-	})
-	->get('duplicateStructure', function($data) {
-
-		$data->eStructure->validate('canDuplicate', 'acceptDuplicate');
-
-		$data->eStructureSource = \structure\AffiliationLib::getStructureInScope($data->eStructure, $data->eUserOnline, \structure\SectionLib::getScope($data->eStructure), GET('structure', 'int'))->validate('notEmpty');
-
-		$data->asked = \structure\DuplicateLib::getAsked($data->eStructure);
-		$data->granted = \structure\DuplicateLib::getGranted($data->eStructure, $data->eStructureSource);
-
-		if(in_array(TRUE, $data->granted, TRUE) === FALSE) {
-			throw new NotAllowedAction();
-		}
-
-		$data->counts = \structure\DuplicateLib::getCounts($data->eStructureSource, array_keys(array_filter($data->granted)));
-
-		throw new ViewAction($data);
-
-	})
-	->post('doDuplicateStructure', function($data) {
-
-		if(OTF_DEMO) {
-			throw new \FailAction('user\User::demo.write');
-		}
-
-		$data->eStructure->validate('canDuplicate', 'acceptDuplicate');
-
-		$eStructureSource = \structure\AffiliationLib::getStructureInScope($data->eStructure, $data->eUserOnline, \structure\SectionLib::getScope($data->eStructure), POST('structure', 'int'))->validate('notEmpty');
-
-		$granted = \structure\DuplicateLib::getGranted($data->eStructure, $eStructureSource);
-
-		$production = POST('copyProduction', 'bool');
-		$selling = POST('copySelling', 'bool');
-
-		$fw = new FailWatch();
-
-		if($production === FALSE and $selling === FALSE) {
-			Fail::log('structure\\Structure::copyProduction.none');
-		}
-
-		if($production and $granted['production'] === FALSE) {
-			Fail::log('structure\\Structure::copyProduction.refused');
-		}
-
-		if($selling and $granted['selling'] === FALSE) {
-			Fail::log('structure\\Structure::copySelling.refused');
-		}
-
-		$eStructureNew = new \structure\Structure([
-			'type' => \structure\Structure::PRODUCER,
-			'legalEmail' => $data->eUserOnline['email'],
-			'owner' => $data->eUserOnline,
-		]);
-
-		$eStructureNew->build(['name'], $_POST);
-
-		$fw->validate();
-
-		\structure\DuplicateLib::duplicate($eStructureSource, $eStructureNew, $production, $selling);
-
-		if($production) {
-			throw new RedirectAction(\structure\StructureUi::urlCultivationSeries($eStructureNew, \structure\Member::AREA).'&success=structure\\Structure::duplicated');
-		} else {
-			throw new RedirectAction(\structure\StructureUi::urlSellingProductsAll($eStructureNew).'?success=structure\\Structure::duplicated');
-		}
 
 	});
 ?>

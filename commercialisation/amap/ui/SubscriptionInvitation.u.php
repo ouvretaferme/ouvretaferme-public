@@ -30,7 +30,7 @@ class SubscriptionInvitationUi {
 	/**
 	 * Sur la fiche du titulaire : l'invitation qui attend sa réponse, ou la réponse de la précédente.
 	 * Le geste qui en envoie une nouvelle est à côté de la fiche signée
-	 * (`SubscriptionUi::getMemberRecord()`). Une souscription qui a son second adhérent le dit dans son
+	 * (`SubscriptionUi::getMemberActions()`). Une souscription qui a son second adhérent le dit dans son
 	 * résumé, et n'a rien à montrer ici.
 	 */
 	public function getHolder(SubscriptionInvitation $eSubscriptionInvitationNew, SubscriptionInvitation $eSubscriptionInvitationLast): string {
@@ -59,7 +59,7 @@ class SubscriptionInvitationUi {
 			$answer = match($eSubscriptionInvitationLast['status']) {
 				SubscriptionInvitation::DECLINED => $eSubscriptionInvitationLast['membershipRequest']->empty() ?
 					s("{invitee} ne partage pas ce contrat.", $values) :
-					s("Le bureau n'a pas accepté l'adhésion de {invitee}, le contrat n'est pas partagé.", $values),
+					s("Le bureau n'a pas accepté la demande d'adhésion, et {invitee} ne partage pas ce contrat.", $values),
 				SubscriptionInvitation::SENT => s("Votre invitation à {invitee} a expiré le {date} sans réponse.", $values),
 				SubscriptionInvitation::ASKED, SubscriptionInvitation::ACCEPTED, SubscriptionInvitation::CANCELED => NULL
 			};
@@ -85,7 +85,7 @@ class SubscriptionInvitationUi {
 
 			$h .= match($e['status']) {
 				SubscriptionInvitation::SENT => ($e['shareRefusal'] === NULL) ?
-					s("Votre invitation à {invitee} attend sa réponse jusqu'au {date}.", $values) :
+					s("{invitee} peut répondre à votre invitation jusqu'au {date}.", $values) :
 					self::getShareRefusalReason($e['shareRefusal'], $e['subscription']['contract']['producer']['producer']['name']).' '.s("{invitee} ne peut plus accepter votre invitation.", $values),
 				SubscriptionInvitation::ASKED => s("{invitee} accepte votre invitation et attend que le bureau accepte son adhésion.", $values)
 			};
@@ -137,7 +137,7 @@ class SubscriptionInvitationUi {
 			$eContract = $eSubscription['contract'];
 			$eStructureAmap = $eContract['producer']['amap'];
 
-			$body = '<div>'.s("{holder} vous invite à partager sa souscription au contrat {contract} de {producer}.", [
+			$body = '<div>'.s("{holder} vous invite à partager sa souscription au contrat {contract} du producteur {producer}.", [
 				'holder' => encode($eSubscription['customer']->getName()),
 				'contract' => encode($eContract['name']),
 				'producer' => encode($eContract['producer']['producer']['name'])
@@ -190,7 +190,7 @@ class SubscriptionInvitationUi {
 	/** La page du lien quand il ne mène plus à rien : la même pour un jeton inconnu, échu ou déjà suivi. */
 	public function getExpired(): string {
 
-		return '<div class="util-block-info">'.s("Ce lien ne sert plus. L'invitation a reçu sa réponse, son auteur l'a retirée, ou elle a expiré.").'</div>';
+		return '<div class="util-block-info">'.s("Cette invitation n'est plus valable.").'</div>';
 
 	}
 
@@ -267,7 +267,7 @@ class SubscriptionInvitationUi {
 
 		$h = '<div id="amap-subscription-invitation-answer">';
 
-		$h .= '<p>'.s("{holder} vous invite à partager sa souscription au contrat {contract} de {producer}.", [
+		$h .= '<p>'.s("{holder} vous invite à partager sa souscription au contrat {contract} du producteur {producer}.", [
 			'holder' => '<b>'.$holder.'</b>',
 			'contract' => '<b>'.encode($eContract['name']).'</b>',
 			'producer' => encode($eContract['producer']['producer']['name'])
@@ -278,7 +278,8 @@ class SubscriptionInvitationUi {
 
 				// Une formule sans image n'a pas de vignette : le disque gris de `getVignette()` n'en dit rien.
 				if($eContract['profile'] === Contract::SEASON_BASKET) {
-					$h .= $pair(s("Produit"), ($eSubscription['product']['vignette'] === NULL ? '' : \product\ProductUi::getVignette($eSubscription['product'], '1.5rem', public: TRUE).' ').SubscriptionUi::getFormula($eSubscription));
+					$formula = SubscriptionUi::getFormula($eSubscription);
+					$h .= $pair(s("Produit"), $eSubscription['product']['vignette'] === NULL ? $formula : \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eSubscription['product'], '1.5rem', public: TRUE), '<span>'.$formula.'</span>'));
 				}
 
 				$h .= $pair(s("Point de retrait"), '<span class="text-break">'.encode($eSubscription['shopPoint']['name']).'</span>');
@@ -297,11 +298,11 @@ class SubscriptionInvitationUi {
 				$h .= $pair(s("Règlement"), s("{holder} règle la souscription", ['holder' => $holder]));
 
 				if($e['householdCovered']) {
-					$h .= $pair(s("Adhésion"), s("Couverte par l'adhésion de {holder}, du même ménage", ['holder' => $holder]));
+					$h .= $pair(s("Adhésion"), s("{holder} adhère déjà pour votre ménage", ['holder' => $holder]));
 				} else if($e['membershipAskable']) {
-					$h .= $pair(s("Adhésion"), s("Vous demandez à adhérer à {value}, le partage commence quand le bureau accepte", encode($eStructureAmap['name'])));
+					$h .= $pair(s("Adhésion"), s("Demandez à adhérer à l'AMAP. Le partage commencera quand le bureau aura accepté votre demande."));
 				} else if($e['membershipNeeded']) {
-					$h .= $pair(s("Adhésion"), s("Pour partager ce contrat, il faut adhérer à {value}", encode($eStructureAmap['name'])));
+					$h .= $pair(s("Adhésion"), s("Adhérez d'abord à l'AMAP, auprès de son bureau, pour partager ce contrat."));
 				}
 
 				$h .= $pair(s("Rappels"), s("Vous les recevez aussi"));
@@ -314,8 +315,8 @@ class SubscriptionInvitationUi {
 		if($e['emailVerificationAsked']) {
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<p>'.s("Si vous adhérez déjà à {value}, confirmez votre adresse e-mail pour retrouver votre adhésion.", encode($eStructureAmap['name'])).'</p>';
-				$h .= '<a data-ajax="/user/verify:doSend" class="btn btn-outline-primary">'.s("Recevoir le mail de confirmation").'</a>';
+				$h .= '<p>'.s("Si vous adhérez déjà à l'AMAP, confirmez votre adresse e-mail pour retrouver votre adhésion.").'</p>';
+				$h .= '<a data-ajax="/user/verify:doSend" class="btn btn-outline-primary">'.s("Recevoir l'e-mail de confirmation").'</a>';
 			$h .= '</div>';
 
 		}
@@ -373,6 +374,8 @@ class SubscriptionInvitationUi {
 
 			if($eMembershipRequest['membershipAsked']) {
 				$h .= $uiMembershipRequest->getMembership($form, $eConfiguration, $eMembershipRequest);
+			} else {
+				$h .= $uiMembershipRequest->getMembershipKept($eMembershipRequest);
 			}
 
 			$h .= '<div class="flex-buttons">';
@@ -390,14 +393,13 @@ class SubscriptionInvitationUi {
 	public function getAsked(SubscriptionInvitation $e): string {
 
 		$eSubscription = $e['subscription'];
-		$eStructureAmap = $eSubscription['contract']['producer']['amap'];
 
 		$h = '<div id="amap-subscription-invitation-answer">';
 
 			if($e['membershipRequestKept']) {
-				$sent = s("Le bureau de {value} a déjà reçu votre demande d'adhésion, c'est elle qui accompagne votre réponse.", encode($eStructureAmap['name']));
+				$sent = s("Votre réponse est jointe à la demande d'adhésion que le bureau de l'AMAP a déjà reçue.");
 			} else {
-				$sent = s("Le bureau de {value} a reçu votre demande d'adhésion.", encode($eStructureAmap['name']));
+				$sent = s("Le bureau de l'AMAP a reçu votre demande d'adhésion.");
 			}
 
 			$h .= '<div class="util-block-success mb-2">'.$sent.'</div>';
@@ -406,7 +408,7 @@ class SubscriptionInvitationUi {
 
 			foreach([
 				s("1. Le bureau répond") => s("Par e-mail, qu'il accepte votre adhésion ou non."),
-				s("2. Vous partagez le contrat") => s("Quand le bureau accepte, vous partagez la souscription de {holder} au contrat {contract}.", [
+				s("2. Vous partagez le contrat") => s("Quand le bureau accepte, vous partagez avec {holder} sa souscription au contrat {contract}.", [
 					'holder' => encode($eSubscription['customer']->getName()),
 					'contract' => encode($eSubscription['contract']['name'])
 				])
@@ -429,11 +431,10 @@ class SubscriptionInvitationUi {
 		$eStructureAmap = $eContract['producer']['amap'];
 
 		$intro = s("Bonjour,");
-		$text = s("{holder} vous invite à partager sa souscription au contrat « {contract} » de {producer}, à {amap}. L'invitation vaut jusqu'au {date}.", [
+		$text = s("{holder} vous invite à partager sa souscription au contrat « {contract} » du producteur {producer}. L'invitation vaut jusqu'au {date}.", [
 			'holder' => encode($eSubscription['customer']->getName()),
 			'contract' => encode($eContract['name']),
 			'producer' => encode($eContract['producer']['producer']['name']),
-			'amap' => encode($eStructureAmap['name']),
 			'date' => ContractWaitingUi::getDay($e['expiresAt'])
 		]);
 		$url = self::urlAnswerAbsolute($e);
@@ -442,7 +443,7 @@ class SubscriptionInvitationUi {
 		$rows .= \main\MailStructureUi::getText($text);
 		$rows .= \main\MailStructureUi::getAction(s("Voir l'invitation"), $url);
 
-		return \main\MailStructureUi::formatRows($eStructureAmap, s("{value} vous invite à partager un contrat", $eSubscription['customer']->getName()), $intro."\n\n".$text."\n\n".$url, $rows);
+		return \main\MailStructureUi::formatRows($eStructureAmap, s("{value} vous invite à partager un contrat", $eSubscription['customer']->getName()), \main\MailStructureUi::toText($intro."\n\n".$text)."\n\n".$url, $rows);
 
 	}
 

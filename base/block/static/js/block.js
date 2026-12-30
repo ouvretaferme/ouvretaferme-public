@@ -1238,16 +1238,13 @@ class BlockEditor {
 	/**
 	 * La requête qui enregistre un formulaire de bloc, et la lecture de sa réponse. Un refus ne laisse
 	 * qu'un signe à l'appelant : `Lime.Alert.showErrors()` marque le formulaire lui-même
-	 * (`form-error`). `hideErrors()`, appelé sur une réponse lisible, ne retire la marque que des descendants du
-	 * formulaire (`qsa()`), jamais du formulaire : la marque d'un premier refus survivrait à l'envoi
-	 * suivant, qui serait lu comme refusé même accepté, et `reopen()` chercherait alors le parent d'un
-	 * formulaire que la réponse a déjà remplacé. Elle se retire donc ici, avant chaque envoi.
+	 * (`form-error`). La marque se retire avant chaque envoi, pour que seule sa réponse la repose.
 	 */
 	static query(form) {
 
 		form.classList.remove('form-error');
 
-		return new Ajax.Query(form);
+		return new Ajax.Query(form).showFailure();
 
 	}
 
@@ -1255,11 +1252,6 @@ class BlockEditor {
 		return (form.classList.contains('form-error') === false);
 	}
 
-	/**
-	 * L'id du bloc que porte un voisin du bloc à écrire : une enveloppe de bloc, ou la place d'une étape
-	 * dans son parent (`BlockTypeUi::getUnit()`), qui en contient une. Le « + » de tête et l'aperçu du
-	 * « / » n'en portent pas.
-	 */
 	/**
 	 * Le bloc après lequel naît le bloc à écrire. Dans une liste d'étapes, les sous-étapes d'une étape sont
 	 * ses sœurs (`BlockTypeUi::getStepsItems()`) : une sous-étape posée en tête de la liste lettrée naît
@@ -1279,6 +1271,11 @@ class BlockEditor {
 
 	}
 
+	/**
+	 * L'id du bloc que porte un voisin du bloc à écrire : une enveloppe de bloc, ou la place d'une étape
+	 * dans son parent (`BlockTypeUi::getUnit()`), qui en contient une. Le « + » de tête et l'aperçu du
+	 * « / » n'en portent pas.
+	 */
 	static getBlockId(node) {
 
 		if(node === null) {
@@ -1403,15 +1400,15 @@ class BlockEditor {
 	 * sous-étape de l'étape, une sous-étape au bout des siennes ou juste après celle dont on part, et
 	 * une sous-section après la sienne. Il naît après son voisin comme celui de tout « + »
 	 * (`getPreviousId()`). Sa rangée attend dans le plan, choisie, et la page saute à son début
-	 * (`hold()`).
+	 * (`hold()`), sauf pour un geste parti du contenu (`insertInNew()`), qui a déjà la place sous les yeux.
 	 */
-	static insertAt(item) {
+	static insertAt(item, jump = true) {
 
 		if(
 			BlockEditor.pending !== null ||
 			BlockEditor.deleting !== null
 		) {
-			BlockEditor.flush().then(() => BlockEditor.insertAt(item));
+			BlockEditor.flush().then(() => BlockEditor.insertAt(item, jump));
 			return;
 		}
 
@@ -1423,7 +1420,7 @@ class BlockEditor {
 		if(qs('#block-new') !== null) {
 			BlockEditor.saving?.then(saved => {
 				if(saved) {
-					BlockEditor.insertAt(item);
+					BlockEditor.insertAt(item, jump);
 				}
 			});
 			return;
@@ -1469,7 +1466,10 @@ class BlockEditor {
 		const writable = BlockEditor.place(anchor, position, type, item.dataset.blockParentType);
 
 		BlockEditor.placePlanRow(item);
-		BlockEditor.hold(writable);
+
+		if(jump) {
+			BlockEditor.hold(writable);
+		}
 
 	}
 
@@ -1874,6 +1874,7 @@ class BlockEditor {
 			// rend le parent en entier. Ce sont ceux du parent rendu qui reprennent le geste, celui de ses
 			// enfants comme celui qui ajoute un bloc après lui.
 			const composite = (child !== null) ? button.closest('[data-block-composite]').dataset.block : null;
+			const place = BlockEditor.getWritablePlace(qs('#block-new'));
 
 			BlockEditor.saving.then(saved => {
 
@@ -1883,12 +1884,7 @@ class BlockEditor {
 					again = button.isConnected ? button : qs('#block-'+ composite +' [data-block-insert][data-block-child]');
 				} else if(beside) {
 
-					// La réponse a remplacé le bloc à écrire par le bloc né, à la même place. Né seul dans son
-					// objet, il a rendu la liste entière, où il se range en dernier (`insertInNew()`) quoi que
-					// l'objet ait reçu entre-temps.
-					const born = anchor.isConnected ?
-						anchor.nextElementSibling :
-						(Array.from(qsa('#block-list > [data-block]:not([inert])')).pop() ?? null);
+					const born = BlockEditor.getBorn(place);
 
 					if(born === null) {
 						again = null;
@@ -1928,14 +1924,15 @@ class BlockEditor {
 	}
 
 	/**
-	 * Le « + » d'un parent à écrire (étapes, accordéon, onglets ou chiffres qui naissent,
+	 * Le « + » d'un parent à écrire (étapes, réponses ou chiffres qui naissent,
 	 * `BlockTypeUi::getEditable()`) : un enfant n'existe que dans un parent enregistré, et un seul bloc
 	 * à écrire est ouvert à la fois. Le parent naît donc d'abord, avec son premier enfant, et c'est le
-	 * « + » du parent rendu qui reprend le geste. Sans rien d'écrit, il n'y a rien à faire naître : le curseur revient au premier champ.
+	 * « + » du parent rendu qui reprend le geste. Sans rien d'écrit, il n'y a rien à faire naître : le
+	 * curseur revient au premier champ.
 	 *
-	 * La réponse remplace le bloc à écrire à sa place (`block.v.php`) : le parent né se retrouve par
-	 * son voisin, qui reste dans la page. Sans voisin, c'est le premier bloc d'un objet vide, dont la
-	 * réponse rend la liste entière, et le bloc né sans voisin se range en dernier (`BlockLib::create()`).
+	 * Une liste d'étapes enregistrée n'a plus de « + » dans le contenu (`BlockTypeUi::renderComposite()`) :
+	 * le geste reprend par le menu de sa première étape dans le plan, que la même réponse rend, y compris
+	 * sous 768 px, où le plan est masqué.
 	 */
 	static insertInNew(button, key) {
 
@@ -1947,8 +1944,7 @@ class BlockEditor {
 			return;
 		}
 
-		const previous = writable.previousElementSibling;
-		const next = writable.nextElementSibling;
+		const place = BlockEditor.getWritablePlace(writable);
 
 		BlockEditor.release();
 
@@ -1958,27 +1954,71 @@ class BlockEditor {
 
 		BlockEditor.saving.then(saved => {
 
-			if(saved === false) {
+			const born = saved ? BlockEditor.getBorn(place) : null;
+
+			if(born === null) {
 				return;
 			}
 
-			let block;
-
-			if(previous !== null && previous.isConnected) {
-				block = previous.nextElementSibling;
-			} else if(next !== null && next.isConnected) {
-				block = next.previousElementSibling;
-			} else {
-				block = Array.from(qsa('#block-list > [data-block]:not([inert])')).pop() ?? null;
-			}
-
-			const again = block?.qs(':scope > .block-item [data-block-insert][data-block-child]') ?? null;
+			const again = born.qs(':scope > .block-item [data-block-insert][data-block-child]');
 
 			if(again !== null) {
 				BlockEditor.insert(again, key);
+				return;
+			}
+
+			const first = born.qs(':scope > .block-item [data-block]');
+			const item = (first === null) ? null : qs('#block-plan-'+ first.dataset.block +' [data-block-insert-at="'+ key +'"]');
+
+			if(item !== null) {
+				BlockEditor.insertAt(item, false);
 			}
 
 		});
+
+	}
+
+	/**
+	 * La place d'un bloc à écrire, relevée avant qu'il naisse, d'où `getBorn()` retrouve le bloc né.
+	 */
+	static getWritablePlace(writable) {
+
+		return {
+			previous: writable.previousElementSibling,
+			next: writable.nextElementSibling,
+			body: writable.parentElement.dataset.blockBody ?? null
+		};
+
+	}
+
+	/**
+	 * Le bloc né prend la place du bloc à écrire (`block.v.php`) : il se retrouve par son voisin, resté dans la
+	 * page. Deux réponses rendent aussi les voisins. Dans le corps d'un conteneur, elle rend le conteneur
+	 * entier : le voisin s'y retrouve par son id, et le bloc né sans bloc devant lui est le premier du corps.
+	 * Seul dans son objet, elle rend la liste entière, où il se range en dernier (`BlockLib::create()`) quoi que
+	 * l'objet ait reçu entre-temps.
+	 */
+	static getBorn(place) {
+
+		if(place.previous?.isConnected) {
+			return place.previous.nextElementSibling;
+		}
+
+		if(place.next?.isConnected) {
+			return place.next.previousElementSibling;
+		}
+
+		if(place.body !== null) {
+
+			const previousId = BlockEditor.getBlockId(place.previous);
+
+			return (previousId === null) ?
+				qs('[data-block-body="'+ place.body +'"] > [data-block]') :
+				(qs('#block-'+ previousId)?.nextElementSibling ?? null);
+
+		}
+
+		return Array.from(qsa('#block-list > [data-block]:not([inert])')).pop() ?? null;
 
 	}
 
@@ -2145,13 +2185,26 @@ class BlockEditor {
 
 		const writable = qs('#block-new');
 
-		// Un bloc du corps d'un conteneur a aussi son « + », qui ne propose que ce que le corps admet.
-		if(parentType === null || writable.parentElement.dataset.blockBody !== undefined) {
+		// Un bloc du corps d'un conteneur a aussi son « + », qui ne propose que ce que le corps admet, comme celui
+		// de son voisin. Une Sous-section n'en a pas après elle (`BlockUi::getContainer()`) : on ajoute à sa suite
+		// depuis son corps, une fois qu'elle est enregistrée.
+		const inBody = (writable.parentElement.dataset.blockBody !== undefined);
+		const beside = inBody ?
+			(anchor.closest('.block-insert, [data-block]')?.qs(':scope > .block-insert') ?? anchor.closest('.block-insert')) :
+			null;
 
-			const beside = anchor.closest('.block-insert, [data-block]')?.qs(':scope > .block-insert') ?? anchor.closest('.block-insert');
-			const html = (parentType === null) ? BlockEditor.getEditor().qs('template[data-block-beside]').innerHTML : (beside?.outerHTML ?? '');
+		if(
+			key !== 'block-subsection' &&
+			(parentType === null || beside !== null)
+		) {
 
-			writable.insertAdjacentHTML('beforeend', html);
+			const insert = BlockEditor.getEditor().qs('template[data-block-beside]').content.firstElementChild.cloneNode(true);
+
+			// Il ne prend au voisin que ses entrées et son titre. Copié en entier, il emporterait l'état de son
+			// menu, ouvert au moment du choix : il se croirait ouvert, sans liste, et ne répondrait plus.
+			Object.assign(insert.dataset, beside?.dataset);
+
+			writable.append(insert);
 
 		}
 

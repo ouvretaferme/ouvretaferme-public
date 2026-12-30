@@ -20,18 +20,24 @@ class CustomerApiTest extends \catalog\CatalogFixtureTest {
 	 * propriété construite, y compris celles qui n'ont pas de valeur. Les champs propres à une
 	 * catégorie (contactName pour un professionnel, electronicAddress selon la facturation
 	 * électronique) sont toujours envoyés, convertProperties() ignorant ce qui n'est pas dans la
-	 * liste du moment.
+	 * liste du moment. Seuls les noms de la catégorie sont remplis : un autre est refusé
+	 * (`CustomerReplacedApi`), et une catégorie inconnue n'en a aucun.
 	 */
 	private function getBody(string $category, array $override = []): array {
 
 		$country = $this->eStructure['legalCountry']['id'];
 
-		return $override + [
+		return $override + match($category) {
+			Customer::PRIVATE => ['firstName' => 'Test', 'lastName' => 'API '.uniqid()],
+			Customer::PRO => ['commercialName' => 'TEST API société '.uniqid()],
+			Customer::COLLECTIVE => ['name' => 'TEST API point de vente '.uniqid()],
+			default => []
+		} + [
 			'category' => $category,
-			'firstName' => 'Test',
-			'lastName' => 'API '.uniqid(),
-			'commercialName' => 'TEST API société '.uniqid(),
-			'name' => 'TEST API point de vente '.uniqid(),
+			'firstName' => NULL,
+			'lastName' => NULL,
+			'commercialName' => NULL,
+			'name' => NULL,
 			'legalName' => NULL,
 			'contactName' => NULL,
 			'deliveryCountry' => $country,
@@ -191,6 +197,39 @@ class CustomerApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** Une fiche fusionnée dans une autre ne se supprime plus : elle reste la trace de la fusion. */
+	public function testDeleteRejectsMergedCustomer(): void {
+
+		$ids = [];
+
+		foreach(['Kept', 'Merged'] as $name) {
+
+			$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE, [
+				'firstName' => $name,
+				'lastName' => 'TEST API '.uniqid()
+			]));
+
+			$this->assertEquals(201, $create['status']);
+
+			$ids[] = $create['body']['id'];
+
+		}
+
+		$cCustomer = Customer::model()
+			->select(Customer::getSelection())
+			->whereId('IN', $ids)
+			->getCollection(index: 'id');
+
+		CustomerMergeLib::merge($cCustomer[$ids[0]], $cCustomer[$ids[1]]);
+
+		$response = $this->callApi('DELETE', 'customer/{id}', get: ['id' => $ids[1]]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE customer/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
 	/** Un professionnel construit d'autres champs qu'un particulier, dont son nom commercial. */
 	public function testCreatePro(): void {
 
@@ -260,6 +299,28 @@ class CustomerApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(200, $update['status'], 'un PUT complet sans la clé garde l\'adresse du client');
 		$this->assertEquals('123456789', $update['body']['electronicAddress'] ?? NULL);
+
+	}
+
+	/** L'adresse que publie la référence s'écrit à la modification comme à la création, et null la retire. */
+	public function testUpdateProElectronicAddress(): void {
+
+		if($this->assertDecorPresent($this->eStructure->acceptInvoicing(), 'la structure du décor facture, sans quoi l\'adresse ne se construit pas') === FALSE) {
+			return;
+		}
+
+		$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRO, ['siret' => '12345678901234', 'electronicAddress' => NULL]));
+
+		$this->assertEquals([201, NULL], [$create['status'], $create['body']['electronicAddress'] ?? NULL]);
+
+		foreach(['123456789', NULL] as $electronicAddress) {
+
+			$update = $this->callApi('PUT', 'customer/{id}', body: ['properties' => ['electronicAddress'], 'electronicAddress' => $electronicAddress], get: ['id' => $create['body']['id']]);
+
+			$this->assertEquals(200, $update['status'], json_encode($update['body']));
+			$this->assertEquals($electronicAddress, CustomerLib::getById($create['body']['id'])['electronicAddress']);
+
+		}
 
 	}
 
@@ -382,19 +443,19 @@ class CustomerApiTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * Un client ne devient pas un point de vente : la liste d'un point de vente ne contient pas
-	 * 'category' à la modification (CustomerLib::getPropertiesDefault()), la demande reste donc sans
-	 * effet sur la catégorie, exactement comme un formulaire web où le champ n'est pas proposé.
+	 * Un client ne devient pas un point de vente, et la demande le dit au lieu de rester sans effet
+	 * derrière un 200. Le formulaire web ne propose pas ce type à la modification.
 	 */
-	public function testUpdateIgnoresCollective(): void {
+	public function testUpdateRejectsCollective(): void {
 
 		$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE));
 		$id = $create['body']['id'];
 
 		$update = $this->callApi('PUT', 'customer/{id}', body: $this->getBody(Customer::COLLECTIVE), get: ['id' => $id]);
 
-		$this->assertEquals(200, $update['status']);
-		$this->assertEquals(Customer::PRIVATE, $update['body']['category'] ?? NULL);
+		$this->assertEquals(400, $update['status']);
+		$this->assertEquals(['Customer::category.user'], array_column($update['body'], 'code'));
+		$this->assertEquals(Customer::PRIVATE, CustomerLib::getById($id)->getCategory(), 'le client garde sa catégorie');
 
 	}
 
@@ -570,7 +631,7 @@ class CustomerApiTest extends \catalog\CatalogFixtureTest {
 		foreach([
 			'category' => 'Customer::category.check',
 			'walletEnabled' => 'Customer::walletEnabled.check',
-			'vatNumber' => 'Customer::vatNumber.array'
+			'vatNumber' => 'Customer::vatNumber.check'
 		] as $property => $code) {
 
 			$response = $this->callApiCaught('POST', 'customer', $this->getBody(Customer::PRO, [$property => ['zz']]));
@@ -588,7 +649,25 @@ class CustomerApiTest extends \catalog\CatalogFixtureTest {
 		]));
 
 		$this->assertEquals(400, $response['status'], 'vatNumber en tableau sous autoliquidation est refusé, pas en erreur');
-		$this->assertEquals(['Customer::vatNumber.array'], array_column($response['body'], 'code'), 'vatNumber en tableau sous autoliquidation : son refus est le seul');
+		$this->assertEquals(['Customer::vatNumber.check'], array_column($response['body'], 'code'), 'vatNumber en tableau sous autoliquidation : son refus est le seul');
+
+	}
+
+	/**
+	 * Le numéro de TVA se refuse sous une seule clé, dont le message dépend du refus : la forme attendue quand c'est un texte,
+	 * et sinon qu'un texte est attendu.
+	 */
+	public function testCreateRejectsVatNumberThatIsNotAText(): void {
+
+		foreach([FALSE, TRUE, ['zz']] as $value) {
+
+			$response = $this->callApiCaught('POST', 'customer', $this->getBody(Customer::PRO, ['vatNumber' => $value]));
+
+			$this->assertEquals(400, $response['status'], 'vatNumber à '.json_encode($value).' est refusé, pas en erreur');
+			$this->assertEquals(['Customer::vatNumber.check'], array_column($response['body'], 'code'), 'vatNumber à '.json_encode($value).' : son refus est le seul');
+			$this->assertEquals([\structure\AlertUi::getErrorVatNumber(new Customer())], array_column($response['body'], 'message'), 'vatNumber à '.json_encode($value).' : le message ne parle pas de la forme');
+
+		}
 
 	}
 
@@ -628,6 +707,179 @@ class CustomerApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(404, $response['status']);
 		$this->assertEquals('not_found', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/** Un moyen de paiement qui ne se choisit plus se renvoie tel quel, et se juge de nouveau quand la catégorie change. */
+	public function testTheReadPaymentMethodNoLongerProposed(): void {
+
+		$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE));
+		$get = ['id' => $create['body']['id']];
+
+		$eMethod = new \payment\Method([
+			'structure' => $this->eStructure,
+			'name' => 'Moyen en ligne '.uniqid(),
+			'fqn' => NULL,
+			'online' => TRUE,
+		]);
+
+		\payment\Method::model()->insert($eMethod);
+		Customer::model()->update(new Customer($get), ['defaultPaymentMethod' => $eMethod]);
+
+		$read = $this->callApi('GET', 'customer/{id}', get: $get)['body'];
+
+		$this->assertEquals($eMethod['id'], $read['defaultPaymentMethod'], 'le client garde un moyen que l\'écran ne propose pas');
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['phone' => '0102030405'] + $read, get: $get);
+
+		$this->assertEquals([200, $eMethod['id']], [$response['status'], $response['body']['defaultPaymentMethod'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['category' => Customer::PRO, 'commercialName' => 'TEST API société', 'firstName' => NULL, 'lastName' => NULL, 'name' => NULL] + $read, get: $get);
+
+		$this->assertEquals(400, $response['status'], json_encode($response['body']));
+		$this->assertTrue(in_array('Customer::defaultPaymentMethod.check', array_column($response['body'], 'code')), json_encode($response['body']));
+
+		$eMethodOther = clone $eMethod;
+		$eMethodOther['id'] = NULL;
+		$eMethodOther['name'] = 'Autre moyen en ligne '.uniqid();
+		\payment\Method::model()->insert($eMethodOther);
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['defaultPaymentMethod' => $eMethodOther['id']] + $read, get: $get);
+
+		$this->assertEquals([400, ['Customer::defaultPaymentMethod.check']], [$response['status'], array_column($response['body'], 'code')], 'un autre moyen que l\'écran ne propose pas');
+
+	}
+
+	/** Le client d'un compte sans prénom se modifie, et le prénom se juge de nouveau quand son nom change. */
+	public function testTheReadCustomerWithoutFirstName(): void {
+
+		$eCustomer = $this->getCustomer();
+		$get = ['id' => $eCustomer['id']];
+
+		Customer::model()->update($eCustomer, ['firstName' => NULL]);
+
+		$read = $this->callApi('GET', 'customer/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['phone' => '0102030405'] + $read, get: $get);
+
+		$this->assertEquals([200, NULL], [$response['status'], $response['body']['firstName'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['lastName' => 'Autre'] + $read, get: $get);
+
+		$this->assertEquals(400, $response['status'], json_encode($response['body']));
+		$this->assertTrue(in_array('Customer::firstName.empty', array_column($response['body'], 'code')), json_encode($response['body']));
+
+	}
+
+	/** Un professionnel créé d'abord en particulier garde le nom de son contact, que l'écran efface. */
+	public function testTheReadProfessionalKeepsItsNames(): void {
+
+		$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRO, ['commercialName' => 'TEST API Halles']));
+		$get = ['id' => $create['body']['id']];
+		$names = ['Jeanne', 'Martin'];
+
+		// Par le modèle : aucune route ne donne un prénom à un professionnel
+		$setNames = fn() => Customer::model()->update(new Customer($get), ['firstName' => $names[0], 'lastName' => $names[1]]);
+		$getNames = fn(array $response): array => [$response['body']['firstName'] ?? NULL, $response['body']['lastName'] ?? NULL];
+
+		$setNames();
+
+		$read = $this->callApi('GET', 'customer/{id}', get: $get)['body'];
+		$put = fn(array $changes): array => $this->callApi('PUT', 'customer/{id}', body: $changes + $read, get: $get);
+
+		$response = $put(['phone' => '0102030405']);
+		$this->assertEquals([200, '0102030405', $names, 'TEST API Halles'], [$response['status'], $response['body']['phone'] ?? NULL, $getNames($response), $response['body']['name'] ?? NULL], json_encode($response['body']));
+
+		$response = $put(['firstName' => 'Lise']);
+		$this->assertEquals([400, ['Customer::firstName.unavailable']], [$response['status'], array_column($response['body'], 'code')], 'un autre prénom se refuse encore');
+
+		$response = $put(['firstName' => NULL]);
+		$this->assertEquals([200, [NULL, 'Martin']], [$response['status'], $getNames($response)], 'le prénom vidé, le nom reste');
+
+		$setNames();
+
+		$eCustomer = CustomerLib::getById($get['id']);
+
+		$fw = new \FailWatch();
+		$eCustomer->build(['firstName', 'lastName'], ['firstName' => 'Jeanne', 'lastName' => 'Martin'], new \PropertyList('update'));
+		$this->assertEquals([TRUE, NULL, NULL], [$fw->ok(), $eCustomer['firstName'], $eCustomer['lastName']], 'l\'écran les efface, comme avant');
+
+		// Il devient particulier, puis professionnel : au second passage, la catégorie change et les noms s'effacent
+		$response = $put(['category' => Customer::PRIVATE, 'commercialName' => NULL, 'contactName' => NULL, 'name' => NULL]);
+		$this->assertEquals([200, $names], [$response['status'], $getNames($response)], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['category' => Customer::PRO, 'commercialName' => 'TEST API Halles', 'name' => NULL] + $response['body'], get: $get);
+		$this->assertEquals([200, [NULL, NULL]], [$response['status'], $getNames($response)], json_encode($response['body']));
+
+	}
+
+	/** Le client d'un compte sans nom se modifie, et le nom se juge de nouveau quand le prénom change. */
+	public function testTheReadCustomerWithoutLastName(): void {
+
+		$eCustomer = $this->getCustomer();
+		$get = ['id' => $eCustomer['id']];
+
+		Customer::model()->update($eCustomer, ['firstName' => 'Jeanne', 'lastName' => NULL]);
+
+		$read = $this->callApi('GET', 'customer/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['phone' => '0102030405'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Jeanne', NULL], [$response['status'], $response['body']['firstName'] ?? NULL, $response['body']['lastName'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['firstName' => 'Lise'] + $read, get: $get);
+
+		$this->assertEquals(400, $response['status'], json_encode($response['body']));
+		$this->assertTrue(in_array('Customer::lastName.empty', array_column($response['body'], 'code')), json_encode($response['body']));
+
+	}
+
+	/** Un particulier sans prénom ni nom montre un nom que rien ne permet de recalculer : il se refuse au lieu de le perdre. */
+	public function testTheReadCustomerWithoutAnyNameIsRefused(): void {
+
+		foreach([$this->getCustomer()['id'], $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE))['body']['id']] as $id) {
+
+			Customer::model()->update(new Customer(['id' => $id]), ['firstName' => NULL, 'lastName' => NULL, 'name' => 'Client du marché']);
+
+			$read = $this->callApi('GET', 'customer/{id}', get: ['id' => $id])['body'];
+			$response = $this->callApi('PUT', 'customer/{id}', body: ['phone' => '0102030405'] + $read, get: ['id' => $id]);
+
+			$this->assertEquals([400, ['Customer::lastName.empty']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+			$this->assertEquals('Client du marché', CustomerLib::getById($id)['name']);
+
+		}
+
+	}
+
+	/** Le pays de facturation suit celui de livraison tant qu'aucune adresse de facturation n'est saisie, et seulement quand celui-ci change. */
+	public function testTheReadInvoiceCountryIsKept(): void {
+
+		$country = fn(string $code): int => \user\CountryLib::getByCode($code)['id'];
+
+		$get = ['id' => $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRO))['body']['id']];
+
+		Customer::model()->update(new Customer($get), ['invoiceCountry' => \user\CountryLib::getByCode('BE')]);
+
+		$read = $this->callApi('GET', 'customer/{id}', get: $get)['body'];
+		$getCountries = fn(array $response): array => [$response['status'], $response['body']['deliveryCountry'] ?? NULL, $response['body']['invoiceCountry'] ?? NULL];
+
+		$this->assertEquals([$country('FR'), $country('BE')], [$read['deliveryCountry'], $read['invoiceCountry']]);
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['phone' => '0102030405'] + $read, get: $get);
+		$this->assertEquals([200, $country('FR'), $country('BE')], $getCountries($response), json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['properties' => ['deliveryCountry'], 'deliveryCountry' => $country('FR')], get: $get);
+		$this->assertEquals([200, $country('FR'), $country('BE')], $getCountries($response), json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'customer/{id}', body: ['deliveryCountry' => $country('DE')] + $read, get: $get);
+		$this->assertEquals([200, $country('DE'), $country('DE')], $getCountries($response), json_encode($response['body']));
+
+		// L'écran reporte le pays de livraison à chaque enregistrement
+		$eCustomer = CustomerLib::getById($get['id']);
+		$eCustomer['invoiceCountry'] = \user\CountryLib::getByCode('BE');
+
+		$eCustomer->build(['deliveryCountry'], ['deliveryCountry' => $country('DE')], new \PropertyList('update'));
+		CustomerLib::update($eCustomer, ['deliveryCountry']);
+
+		$this->assertEquals($country('DE'), CustomerLib::getById($get['id'])['invoiceCountry']['id']);
 
 	}
 

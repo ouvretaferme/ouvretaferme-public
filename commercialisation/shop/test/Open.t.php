@@ -1,26 +1,43 @@
 <?php
 namespace shop;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * L'e-mail d'ouverture des ventes programmé (`OpenLib`, lot 12 du chantier commercialisation).
  *
  * Quatre familles de cas :
  * - l'instant d'envoi : jour de la semaine, heure, envoi encore en attente dans l'heure qui suit, règle
- *   des sept jours comptée en jours (R-06), changement d'heure ;
+ *   changement d'heure ;
  * - les dates qu'un envoi annonce, les quatre conditions que porte la requête (section 6 de la
  *   spécification), la cinquième, les produits, se vérifiant à l'envoi ;
  * - l'allumage, qui marque traité l'envoi qui le précède (R-02) ;
  * - la tâche : une campagne par type de client, la date marquée, la double exécution (CL-18), et
- *   chacun des envois qui avaient des dates et ne partent pas.
+ *   chacun des envois qui avaient des dates et ne partent pas, avec l'avis qui en donne la raison.
  *
  * Les envois se font sur une boutique posée dans la transaction avec ses clients particuliers livrés,
  * en `example.org`, domaine réservé où rien n'est délivré : la boutique est allumée dans la
  * transaction, annulée en tearDown(), comme les campagnes et les e-mails. En dev, `SendLib`
- * n'envoie de toute façon qu'aux adresses de `MailSetting::$devSendOnly`.
+ * n'enregistre un e-mail que pour les adresses de `MailSetting::$devSendOnly`, où chaque cas met les
+ * siennes, et les requêtes HTTP sont fermées : l'e-mail se lit en base, le fournisseur n'est jamais appelé.
  *
  * Lancement : dev/test package=shop file=Open
  */
 class OpenTest extends \dev\ApiTest {
+
+	use \mail\RefusedMailFixture;
+
+	/** Ce que dit l'avis de chaque raison, et lui seul. */
+	const NOTICES = [
+		OpenLib::REASON_PRODUCT => 'aucune des livraisons à annoncer ne propose de produit',
+		OpenLib::REASON_CUSTOMER => 'aucun client ne pouvait le recevoir',
+		OpenLib::REASON_LATE => 'il n\'a pas pu être envoyé dans l\'heure prévue',
+		OpenLib::REASON_LIMIT => 'il aurait dépassé la limite hebdomadaire',
+	];
+
+	private array|string|null $devSendOnly;
+
+	private int $emailIdLast;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new ShopModel();
@@ -32,10 +49,46 @@ class OpenTest extends \dev\ApiTest {
 
 		\user\ConnectionLib::setOnline(\user\UserLib::getById(\user\UserSetting::$apiUserId));
 
-		// Une autre boutique allumée ferait partir ses propres envois dans send(), dans la transaction
+		$this->emailIdLast = (int)\mail\Email::model()->getValue(new \Sql('MAX(id)'));
+
+		$this->devSendOnly = \mail\MailSetting::$devSendOnly;
+		\mail\MailSetting::$devSendOnly = [];
+		\util\CurlLib::setLocked(TRUE);
+
+	}
+
+	public function tearDown(): void {
+
+		\util\CurlLib::setLocked(FALSE);
+		\mail\MailSetting::$devSendOnly = $this->devSendOnly;
+
+		parent::tearDown();
+
+	}
+
+	/**
+	 * La tâche, comme le cron la joue. Elle traite toutes les boutiques allumées du parc : celles de la dev sont éteintes
+	 * juste avant, dans la transaction, pour qu'aucune ne fasse partir ses propres envois. Seuls les cas qui jouent la
+	 * tâche entière écrivent ces lignes, les autres appellent `sendShop()`.
+	 */
+	private function send(): void {
+
 		Shop::model()
 			->whereEmailOpen(TRUE)
+			->whereStructure('!=', $this->eStructure)
 			->update(['emailOpen' => FALSE]);
+
+		OpenLib::send();
+
+	}
+
+	/** Une adresse neuve, que l'environnement de dev laisse enregistrer. */
+	private function createEmail(): string {
+
+		$email = 'open-ai-'.uniqid().'@example.org';
+		\mail\MailSetting::$devSendOnly[] = $email;
+
+		return $email;
 
 	}
 
@@ -46,9 +99,11 @@ class OpenTest extends \dev\ApiTest {
 			'fqn' => 'test-open-'.uniqid(),
 			'structure' => $this->eStructure,
 			'type' => Shop::PRIVATE,
-			'shared' => FALSE
+			'shared' => FALSE,
+			'email' => $this->createEmail(),
 		]);
 
+		// Sans build() : il jugerait le nom, l'adresse et l'e-mail que saisit le gérant ; le test pose une boutique complète, à qui la tâche rend compte à son adresse
 		ShopLib::create($eShop);
 
 		return $this->getShop($eShop['id']);
@@ -65,43 +120,65 @@ class OpenTest extends \dev\ApiTest {
 		$eShop = $this->createShop();
 		$eDate = $this->createDate($eShop, date('Y-m-d', \Clock::shift('-14 days')));
 
-		foreach(['open-ai-'.uniqid().'@example.org', 'open-ai-'.uniqid().'@example.org', NULL] as $email) {
+		foreach([$this->createEmail(), $this->createEmail(), NULL] as $email) {
 
-			$eCustomer = new \selling\Customer([
-				'structure' => $this->eStructure,
+			$this->createDeliveredCustomer($eShop, $eDate, $email, [
 				'type' => \selling\Customer::PRIVATE,
 				'destination' => \selling\Customer::INDIVIDUAL,
 				'firstName' => 'Client',
 				'lastName' => 'Ouverture '.uniqid(),
-				'email' => $email,
-				'invoiceCountry' => \user\CountryLib::getByCode('FR'),
-				'deliveryCountry' => \user\CountryLib::getByCode('FR')
 			]);
-
-			// Sans build() : il jugerait le nom, l'adresse e-mail et le pays que saisit l'utilisateur ; le test pose des particuliers complets, et seule compte leur place parmi les destinataires
-			\selling\CustomerLib::create($eCustomer);
-
-			// Sans build() : il jugerait le client et alignerait la date de livraison sur la date de boutique ; le test pose en direct une vente déjà livrée, sans article et aux montants fixés, pour l'historique d'achat du client
-			\selling\SaleLib::create(new \selling\Sale([
-				'structure' => $this->eStructure,
-				'profile' => \selling\Sale::SALE,
-				'customer' => $eCustomer,
-				'type' => \selling\Customer::PRIVATE,
-				'taxes' => \selling\Sale::INCLUDING,
-				'hasVat' => TRUE,
-				'vatApplication' => \selling\Sale::NORMAL,
-				'preparationStatus' => \selling\Sale::DELIVERED,
-				'deliveredAt' => $eDate['deliveryDate'],
-				'shop' => $eShop,
-				'shopDate' => $eDate,
-				'shopShared' => FALSE,
-				'priceIncludingVat' => 12.0,
-				'priceExcludingVat' => 10.0
-			]));
 
 		}
 
 		return $this->getShop($eShop['id']);
+
+	}
+
+	/** Un client professionnel de la boutique, livré, et son adresse. */
+	private function createDeliveredPro(Shop $eShop): string {
+
+		$email = $this->createEmail();
+
+		$this->createDeliveredCustomer($eShop, $this->createDate($eShop, date('Y-m-d', \Clock::shift('-13 days')), ['type' => Date::PRO]), $email, [
+			'type' => \selling\Customer::PRO,
+			'destination' => \selling\Customer::COLLECTIVE,
+			'name' => 'Restaurant ouverture '.uniqid(),
+		]);
+
+		return $email;
+
+	}
+
+	private function createDeliveredCustomer(Shop $eShop, Date $eDate, ?string $email, array $properties): void {
+
+		$eCustomer = new \selling\Customer($properties + [
+			'structure' => $this->eStructure,
+			'email' => $email,
+			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
+			'deliveryCountry' => \user\CountryLib::getByCode('FR')
+		]);
+
+		// Sans build() : il jugerait le nom, l'adresse e-mail et le pays que saisit l'utilisateur ; le test pose des clients complets, et seule compte leur place parmi les destinataires
+		\selling\CustomerLib::create($eCustomer);
+
+		// Sans build() : il jugerait le client et alignerait la date de livraison sur la date de boutique ; le test pose en direct une vente déjà livrée, sans article et aux montants fixés, pour l'historique d'achat du client
+		\selling\SaleLib::create(new \selling\Sale([
+			'structure' => $this->eStructure,
+			'profile' => \selling\Sale::SALE,
+			'customer' => $eCustomer,
+			'type' => $eCustomer['type'],
+			'taxes' => \selling\Sale::INCLUDING,
+			'hasVat' => TRUE,
+			'vatApplication' => \selling\Sale::NORMAL,
+			'preparationStatus' => \selling\Sale::DELIVERED,
+			'deliveredAt' => $eDate['deliveryDate'],
+			'shop' => $eShop,
+			'shopDate' => $eDate,
+			'shopShared' => FALSE,
+			'priceIncludingVat' => 12.0,
+			'priceExcludingVat' => 10.0
+		]));
 
 	}
 
@@ -129,6 +206,7 @@ class OpenTest extends \dev\ApiTest {
 			'source' => 'date-catalog'
 		]);
 
+		// Sans build() : il jugerait l'ordre des bornes et la livraison que saisit le gérant ; les cas posent aussi des dates passées et des bornes déjà fermées
 		DateLib::create($eDate);
 
 		return $eDate;
@@ -175,6 +253,7 @@ class OpenTest extends \dev\ApiTest {
 			'priceInitial' => NULL
 		]);
 
+		// Sans build() : il jugerait le prix et le produit que saisit le gérant ; seule compte la présence d'une offre à la date
 		\catalog\OfferLib::create($eOffer);
 
 	}
@@ -202,6 +281,7 @@ class OpenTest extends \dev\ApiTest {
 			->select(\selling\Campaign::getSelection())
 			->whereSourceShop($eShop)
 			->whereOrigin(\selling\Campaign::SHOP_OPEN)
+			->sort(['id' => SORT_ASC])
 			->getCollection();
 
 	}
@@ -213,6 +293,58 @@ class OpenTest extends \dev\ApiTest {
 			->whereId($eDate)
 			->get()['openCampaign'];
 
+	}
+
+	/** Les adresses à qui une campagne a écrit, dans l'ordre alphabétique. */
+	private function getEmailsTo(\selling\Campaign $eCampaign): array {
+
+		$emails = \mail\Email::model()
+			->whereCampaign($eCampaign)
+			->getColumn('to');
+
+		sort($emails);
+
+		return $emails;
+
+	}
+
+	/** Les livraisons vers lesquelles mène un e-mail de la campagne : en HTML, en texte, et dans le contenu qu'elle garde. */
+	private function getDatesLinked(Shop $eShop, \selling\Campaign $eCampaign): array {
+
+		$eEmail = \mail\Email::model()
+			->select(['html', 'text'])
+			->whereCampaign($eCampaign)
+			->get();
+
+		return array_map(function(string $content) use($eShop) {
+
+			preg_match_all('/'.preg_quote(ShopUi::url($eShop), '/').'\/(\d+)/', html_entity_decode($content), $matches);
+
+			return array_values(array_unique(array_map(intval(...), $matches[1])));
+
+		}, [$eEmail['html'], $eEmail['text'], $eCampaign['content']]);
+
+	}
+
+	/**
+	 * Les raisons des avis que la boutique a reçus à son adresse, dans leur ordre d'envoi. Le destinataire n'a pas d'index :
+	 * seuls les e-mails du cas se lisent.
+	 */
+	private function getNotices(Shop $eShop): array {
+
+		return \mail\Email::model()
+			->select(['id', 'text'])
+			->whereId('>', $this->emailIdLast)
+			->whereTo($eShop['email'])
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(\mail\Email $eEmail) => $this->readReasons($eEmail['text']));
+
+	}
+
+	/** Les raisons qu'un avis donne : une seule attendue. */
+	private function readReasons(string $text): string {
+		return implode(', ', array_keys(array_filter(self::NOTICES, fn(string $notice) => str_contains($text, $notice))));
 	}
 
 	// ---- L'instant d'envoi
@@ -233,21 +365,16 @@ class OpenTest extends \dev\ApiTest {
 		$this->assertEquals('2026-09-16 08:00:00', OpenLib::getLastSendAt($eShop, '2026-09-23 07:59:00'), 'l\'envoi du jour ne compte qu\'à son heure');
 		$this->assertEquals('2026-09-23 08:00:00', OpenLib::getLastSendAt($eShop, '2026-09-23 08:00:00'), 'l\'envoi du jour compte dès son heure');
 
-		$this->assertEquals('2026-09-23 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-22 12:00:00', NULL), 'prochain envoi');
+		$this->assertEquals('2026-09-23 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-22 12:00:00'), 'prochain envoi');
 
 		// Passé de trente minutes et pas encore traité, l'envoi est encore à venir ; au-delà de l'heure, il ne part plus (R-15)
-		$this->assertEquals('2026-09-23 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-23 08:30:00', NULL), 'un envoi pas encore traité reste à venir dans l\'heure');
-		$this->assertEquals('2026-09-30 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-23 09:30:00', NULL), 'un envoi manqué de plus d\'une heure ne part plus');
+		$this->assertEquals('2026-09-23 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-23 08:30:00'), 'un envoi pas encore traité reste à venir dans l\'heure');
+		$this->assertEquals('2026-09-30 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-23 09:30:00'), 'un envoi manqué de plus d\'une heure ne part plus');
 
 		$eShop['emailOpenAt'] = '2026-09-23 08:00:00';
-		$this->assertEquals('2026-09-30 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-23 08:30:00', NULL), 'un envoi traité n\'est plus à venir');
+		$this->assertEquals('2026-09-30 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-23 08:30:00'), 'un envoi traité n\'est plus à venir');
 
-		// R-06 : un envoi parti le vendredi 18 écarte le mercredi 23, moins de sept jours après
-		$eShop['emailOpenAt'] = NULL;
-		$this->assertEquals('2026-09-30 08:00:00', OpenLib::getNextSendAt($eShop, '2026-09-22 12:00:00', '2026-09-18 10:00:00'), 'R-06 n\'écarte pas l\'envoi qui suit de moins de sept jours');
-		$this->assertTrue(OpenLib::acceptSendAt('2026-09-25 07:00:00', '2026-09-18 10:00:00'), 'R-06 se compte en jours : avancer l\'heure d\'une semaine sur l\'autre ne saute pas un envoi');
-
-		$this->assertEquals(NULL, OpenLib::getNextSendAt(new Shop(['emailOpenWeekday' => NULL, 'emailOpenTime' => NULL, 'emailOpenAt' => NULL]), '2026-09-22 12:00:00', NULL), 'sans jour d\'envoi, pas de prochain envoi');
+		$this->assertEquals(NULL, OpenLib::getNextSendAt(new Shop(['emailOpenWeekday' => NULL, 'emailOpenTime' => NULL, 'emailOpenAt' => NULL]), '2026-09-22 12:00:00'), 'sans jour d\'envoi, pas de prochain envoi');
 
 		// Le passage à l'heure d'hiver, le dimanche 25/10/2026, ne décale pas l'envoi du dimanche
 		$eShop = new Shop([
@@ -256,7 +383,7 @@ class OpenTest extends \dev\ApiTest {
 			'emailOpenAt' => '2026-10-18 08:00:00'
 		]);
 
-		$this->assertEquals('2026-10-25 08:00:00', OpenLib::getNextSendAt($eShop, '2026-10-19 12:00:00', '2026-10-18 08:00:00'), 'le changement d\'heure décale l\'envoi');
+		$this->assertEquals('2026-10-25 08:00:00', OpenLib::getNextSendAt($eShop, '2026-10-19 12:00:00'), 'le changement d\'heure décale l\'envoi');
 		$this->assertEquals('2026-11-01 08:00:00', OpenLib::getLastSendAt($eShop, '2026-11-01 09:00:00'), 'le changement d\'heure décale l\'envoi suivant');
 
 	}
@@ -333,6 +460,9 @@ class OpenTest extends \dev\ApiTest {
 		$this->createDate($eShop, $in(0), ['orderEndAt' => $in(0).' 07:00:00']);
 		$this->createDate($eShop, NULL);
 
+		// La même livraison, sur une autre boutique
+		$this->createDate($this->createShop(), $in(2));
+
 		$eDateAnnounced = $this->createDate($eShop, $in(4));
 
 		Date::model()->update($eDateAnnounced, [
@@ -404,6 +534,8 @@ class OpenTest extends \dev\ApiTest {
 
 	public function testSend(): void {
 
+		$this->expectRefusedMail();
+
 		$sendAt = date('Y-m-d H:i', strtotime('-5 minutes')).':00';
 		$day = substr($sendAt, 0, 10);
 
@@ -419,23 +551,33 @@ class OpenTest extends \dev\ApiTest {
 		$this->createOffer($eShop, $eDatePro, \catalog\Offer::PRO);
 
 		$recipients = OpenLib::getRecipients($eShop, \selling\Customer::PRIVATE);
-		$this->assertTrue(count($recipients) > 0, 'la boutique du décor n\'a aucun client particulier qui accepte les e-mails, le test n\'envoie rien');
+		$this->assertEquals(2, count($recipients), 'les deux clients particuliers de la boutique qui ont une adresse');
 
 		// L'onglet E-mails annonce l'envoi en attente et les dates qui ont un produit, de chaque type : la sans produit n'y est pas
 		$eShopExample = OpenLib::getExample($this->eStructure, $eShop);
 
 		$this->assertEquals([$eDateProducts['id'], $eDatePro['id']], $eShopExample['cDateNext']->getIds(), 'le prochain envoi n\'annonce pas les dates avec produit, de chaque type');
 
-		$h = OpenUi::getBlock($eShopExample, new \mail\Customize());
-		$this->assertTrue($h !== '', 'l\'onglet E-mails ne rend rien');
+		$this->assertEquals([2, 2], [$eShopExample['openCustomers'], $eShopExample['openRecipients']], 'l\'onglet compte les deux clients livrés qui ont une adresse');
 
-		OpenLib::send();
+		$h = OpenUi::getBlock($eShopExample, new \mail\Customize());
+
+		$this->assertTrue(str_contains($h, encode('Les commandes sont ouvertes sur '.$eShop['name'])), 'l\'onglet E-mails montre le titre de l\'e-mail');
+		$this->assertTrue(str_contains($h, ShopUi::dateUrl($eShopExample, $eDateProducts)), 'et le lien pour commander à la livraison annoncée');
+		$this->assertTrue(str_contains($h, 'href="/mail/customize:create?structure='.$this->eStructure['id'].'&type='.Shop::CUSTOMIZE_OPEN.'&shop='.$eShop['id'].'"'), 'et le lien qui le personnalise, pour cette boutique');
+
+		$this->send();
 
 		$cCampaign = $this->getCampaigns($eShop);
 
 		$this->assertEquals(1, $cCampaign->count(), 'une campagne par type de client qui a des destinataires');
 
 		$eCampaign = $cCampaign->first();
+
+		sort($recipients);
+
+		$this->assertEquals($recipients, $this->getEmailsTo($eCampaign), 'un e-mail à chacun des deux clients qui ont une adresse');
+		$this->assertEquals([''], $this->getNotices($eShop), 'la boutique reçoit le compte rendu, sans avis de refus');
 
 		$this->assertEquals(\selling\Campaign::SENT, $eCampaign['status'], 'la campagne n\'est pas marquée partie');
 		$this->assertEquals(count($recipients), $eCampaign['scheduled'], 'la campagne ne compte pas les clients particuliers qui acceptent les e-mails');
@@ -447,7 +589,7 @@ class OpenTest extends \dev\ApiTest {
 		$this->assertEquals($sendAt, $eShop['emailOpenAt'], 'l\'envoi n\'est pas marqué traité');
 
 		// CL-18 : la tâche relancée sur le même instant ne refait rien
-		OpenLib::send();
+		$this->send();
 		OpenLib::sendShop($eShop, $sendAt, \Clock::datetime());
 
 		$this->assertEquals(1, $this->getCampaigns($eShop)->count(), 'une seconde exécution de la tâche renvoie l\'e-mail');
@@ -474,6 +616,43 @@ class OpenTest extends \dev\ApiTest {
 
 	}
 
+	/** Chaque type de client a sa campagne, ses livraisons et ses destinataires. */
+	public function testSendByType(): void {
+
+		$this->expectRefusedMail();
+
+		$sendAt = date('Y-m-d H:i', strtotime('-5 minutes')).':00';
+		$day = substr($sendAt, 0, 10);
+
+		$eShop = $this->switchOn($this->createShopWithCustomers(), $sendAt);
+
+		$email = $this->createDeliveredPro($eShop);
+
+		$eDatePrivate = $this->createDate($eShop, date('Y-m-d', strtotime($day.' + 2 days')));
+		$this->createOffer($eShop, $eDatePrivate);
+
+		$eDatePro = $this->createDate($eShop, date('Y-m-d', strtotime($day.' + 3 days')), ['type' => Date::PRO]);
+		$this->createOffer($eShop, $eDatePro, \catalog\Offer::PRO);
+
+		$private = OpenLib::getRecipients($eShop, \selling\Customer::PRIVATE);
+		sort($private);
+
+		$this->assertEquals([2, FALSE], [count($private), in_array($email, $private)], 'deux particuliers, sans le professionnel');
+
+		OpenLib::sendShop($eShop, $sendAt, \Clock::datetime());
+
+		$cCampaign = $this->getCampaigns($eShop);
+
+		$this->assertEquals(2, count($cCampaign), 'une campagne pour les particuliers, une pour les professionnels');
+		$this->assertEquals([$private, [$email]], [$this->getEmailsTo($cCampaign->first()), $this->getEmailsTo($cCampaign->last())], 'chacune écrit aux clients de son type');
+		$this->assertEquals([$cCampaign->first()['id'], $cCampaign->last()['id']], [$this->getOpenCampaign($eDatePrivate)['id'] ?? NULL, $this->getOpenCampaign($eDatePro)['id'] ?? NULL], 'et marque la livraison de son type');
+
+		foreach([[$cCampaign->first(), $eDatePrivate], [$cCampaign->last(), $eDatePro]] as [$eCampaign, $eDate]) {
+			$this->assertEquals([[$eDate['id']], [$eDate['id']], [$eDate['id']]], $this->getDatesLinked($eShop, $eCampaign), 'l\'e-mail reçu et le contenu gardé par la campagne mènent à la livraison de type '.$eDate['type'].', et à elle seule');
+		}
+
+	}
+
 	/**
 	 * La boutique d'une AMAP qui a éteint sa fonction boutique reste ouverte en base, et ses clients n'y commandent
 	 * pas (`Shop::isClosedToCustomers()`) : la tâche ne l'annonce pas, et l'écran ne dit aucun envoi prévu. Une boutique
@@ -481,6 +660,8 @@ class OpenTest extends \dev\ApiTest {
 	 * ligne de configuration AMAP : ses fonctionnalités sont les défauts de `amap\Configuration`, boutique éteinte.
 	 */
 	public function testAmapShopTurnedOffIsNotAnnounced(): void {
+
+		$this->expectRefusedMail();
 
 		$sendAt = date('Y-m-d H:i', strtotime('-5 minutes')).':00';
 
@@ -495,30 +676,45 @@ class OpenTest extends \dev\ApiTest {
 		// il s'oublie en fin de méthode, les autres méthodes du fichier partageant l'identifiant de la structure du décor
 		\amap\ConfigurationLib::memorizeByStructures(new \Collection([$eShop['structure']]));
 
-		if($this->assertDecorPresent($eShop['status'] === Shop::OPEN and $eShop->acceptAmapShop() === FALSE, 'une boutique ouverte en base, dont l\'AMAP a éteint la fonction boutique') === FALSE) {
-			return;
+		try {
+
+			if($this->assertDecorPresent($eShop['status'] === Shop::OPEN and $eShop->acceptAmapShop() === FALSE, 'une boutique ouverte en base, dont l\'AMAP a éteint la fonction boutique') === FALSE) {
+				return;
+			}
+
+			$cDate = Date::model()
+				->select(Date::getSelection())
+				->whereId($eDate['id'])
+				->getCollection(index: 'id');
+
+			$this->assertEquals(OpenLib::NONE, OpenLib::getAnnounces($eShop, $cDate)[$eDate['id']]['state'], 'une livraison d\'une boutique que l\'AMAP a éteinte se dit annoncée au prochain envoi');
+
+			OpenLib::sendShop($eShop, $sendAt, \Clock::datetime());
+
+			$this->assertEquals(0, $this->getCampaigns($eShop)->count(), 'la tâche annonce une boutique que l\'AMAP a éteinte');
+
+			// La même boutique, rendue à sa structure productrice, a tout pour partir
+			$eShop['structure'] = $this->eStructure;
+
+			$this->assertEquals(OpenLib::PLANNED, OpenLib::getAnnounces($eShop, $cDate)[$eDate['id']]['state'], 'seule la fonction éteinte retenait la livraison');
+
+			OpenLib::sendShop($eShop, $sendAt, \Clock::datetime());
+
+			$this->assertEquals(1, $this->getCampaigns($eShop)->count(), 'seule la fonction éteinte retenait l\'envoi');
+
+		} finally {
+			\amap\ConfigurationLib::forget($this->eStructure);
 		}
-
-		$cDate = Date::model()
-			->select(Date::getSelection())
-			->whereId($eDate['id'])
-			->getCollection(index: 'id');
-
-		$this->assertEquals(OpenLib::NONE, OpenLib::getAnnounces($eShop, $cDate)[$eDate['id']]['state'], 'une livraison d\'une boutique que l\'AMAP a éteinte se dit annoncée au prochain envoi');
-
-		OpenLib::sendShop($eShop, $sendAt, \Clock::datetime());
-
-		$this->assertEquals(0, $this->getCampaigns($eShop)->count(), 'la tâche annonce une boutique que l\'AMAP a éteinte');
-
-		\amap\ConfigurationLib::forget($eShop['structure']);
 
 	}
 
 	/**
-	 * Le verrou seul protège un envoi qui n'est pas parti : la règle des sept jours ne connaît que les
-	 * campagnes. Une offre ajoutée après le passage de la tâche attend l'envoi suivant.
+	 * Le verrou protège seul un envoi déjà traité. Une offre ajoutée après le passage de la tâche attend
+	 * l'envoi suivant.
 	 */
 	public function testSendOnce(): void {
+
+		$this->expectRefusedMail();
 
 		$sendAt = date('Y-m-d H:i', strtotime('-5 minutes')).':00';
 
@@ -526,20 +722,70 @@ class OpenTest extends \dev\ApiTest {
 
 		$eDate = $this->createDate($eShop, date('Y-m-d', strtotime(substr($sendAt, 0, 10).' + 2 days')));
 
-		OpenLib::send();
+		$this->send();
+
+		$this->assertEquals([$sendAt, [OpenLib::REASON_PRODUCT]], [$this->getShop($eShop['id'])['emailOpenAt'], $this->getNotices($eShop)], 'l\'envoi sans produit est traité, et la boutique avisée');
 
 		$this->createOffer($eShop, $eDate);
 
-		OpenLib::send();
+		$this->send();
 
 		$this->assertEquals(0, $this->getCampaigns($eShop)->count(), 'la tâche refait un envoi déjà traité');
+		$this->assertEquals([OpenLib::REASON_PRODUCT], $this->getNotices($eShop), 'et n\'avise pas une seconde fois');
+
+		// Deux tâches qui ont lu la même liste : la seconde trouve l'envoi pris
+		$this->assertFalse(ShopLib::updateEmailOpenAt($eShop, $sendAt), 'un envoi pris ne se prend pas deux fois');
+		$this->assertTrue(ShopLib::updateEmailOpenAt($eShop, date('Y-m-d H:i:s', strtotime($sendAt.' + 7 days'))), 'celui de la semaine suivante se prend');
 
 	}
 
 	/**
-	 * Les envois qui avaient des dates et ne partent pas : aucune campagne, aucune date marquée.
+	 * Un jour d'envoi avancé avant une semaine de livraisons avancée : l'envoi part trois jours après le
+	 * précédent, et n'annonce que la livraison qu'il n'a pas annoncée.
+	 */
+	public function testSendAdvanced(): void {
+
+		$this->expectRefusedMail();
+
+		$sendAt = date('Y-m-d H:i', strtotime('-5 minutes')).':00';
+		$sendAtBefore = date('Y-m-d H:i:s', strtotime($sendAt.' - 3 days'));
+
+		$eShop = $this->switchOn($this->createShopWithCustomers(), $sendAt);
+
+		$eDateAnnounced = $this->createDate($eShop, date('Y-m-d', strtotime($sendAt.' + 1 day')));
+		$this->createOffer($eShop, $eDateAnnounced);
+
+		OpenLib::sendShop($eShop, $sendAtBefore, $sendAtBefore);
+
+		$this->assertEquals(1, $this->getCampaigns($eShop)->count(), 'l\'envoi précédent n\'est pas parti, le test ne juge rien');
+
+		$eDateNew = $this->createDate($eShop, date('Y-m-d', strtotime($sendAt.' + 2 days')));
+		$this->createOffer($eShop, $eDateNew);
+
+		$cDate = Date::model()
+			->select(Date::getSelection())
+			->whereId($eDateNew)
+			->getCollection(index: 'id');
+
+		$this->assertEquals(OpenLib::PLANNED, OpenLib::getAnnounces($eShop, $cDate)[$eDateNew['id']]['state'], 'l\'onglet ne dit pas que l\'envoi avancé annoncera la livraison');
+
+		$this->send();
+
+		$cCampaign = $this->getCampaigns($eShop);
+
+		$this->assertEquals(2, $cCampaign->count(), 'l\'envoi avancé ne part pas, trois jours après le précédent');
+		$this->assertEquals($cCampaign->last()['id'], $this->getOpenCampaign($eDateNew)['id'], 'l\'envoi avancé n\'annonce pas la livraison nouvelle');
+		$this->assertEquals($cCampaign->first()['id'], $this->getOpenCampaign($eDateAnnounced)['id'], 'l\'envoi avancé annonce de nouveau une livraison déjà annoncée');
+
+	}
+
+	/**
+	 * Les envois qui avaient des dates et ne partent pas : aucune campagne, aucune date marquée, et un avis à la
+	 * boutique qui en donne la raison.
 	 */
 	public function testSendRefused(): void {
+
+		$this->expectRefusedMail();
 
 		$sendAt = date('Y-m-d H:i', strtotime('-5 minutes')).':00';
 		$day = substr($sendAt, 0, 10);
@@ -554,6 +800,7 @@ class OpenTest extends \dev\ApiTest {
 
 		$this->assertEquals(0, $this->getCampaigns($eShop)->count(), 'un envoi en retard de plus d\'une heure part');
 		$this->assertTrue($this->getOpenCampaign($eDate)->empty(), 'un envoi en retard marque sa date');
+		$this->assertEquals([OpenLib::REASON_LATE], $this->getNotices($eShop), 'la boutique est avisée du retard');
 
 		// Aucune date avec produit
 		$eShopEmpty = $this->switchOn($this->createShop(), $sendAt);
@@ -563,6 +810,7 @@ class OpenTest extends \dev\ApiTest {
 
 		$this->assertEquals(0, $this->getCampaigns($eShopEmpty)->count(), 'un envoi sans produit part');
 		$this->assertTrue($this->getOpenCampaign($eDateEmpty)->empty(), 'un envoi sans produit marque sa date');
+		$this->assertEquals([OpenLib::REASON_PRODUCT], $this->getNotices($eShopEmpty), 'la boutique est avisée qu\'aucun produit n\'est proposé');
 
 		// Aucun client livré
 		$this->createOffer($eShopEmpty, $eDateEmpty);
@@ -570,14 +818,73 @@ class OpenTest extends \dev\ApiTest {
 		OpenLib::sendShop($eShopEmpty, $sendAt, \Clock::datetime());
 
 		$this->assertEquals(0, $this->getCampaigns($eShopEmpty)->count(), 'un envoi sans client part');
+		$this->assertTrue($this->getOpenCampaign($eDateEmpty)->empty(), 'un envoi sans client marque sa date');
+		$this->assertEquals([OpenLib::REASON_PRODUCT, OpenLib::REASON_CUSTOMER], $this->getNotices($eShopEmpty), 'la boutique est avisée qu\'aucun client ne peut le recevoir');
 
 		// Boutique fermée : l'envoi est traité, rien ne part (R-26)
 		Shop::model()->update($eShop, ['status' => Shop::CLOSED]);
 
-		OpenLib::send();
+		$this->send();
 
 		$this->assertEquals($sendAt, $this->getShop($eShop['id'])['emailOpenAt'], 'l\'envoi d\'une boutique fermée n\'est pas marqué traité');
 		$this->assertEquals(0, $this->getCampaigns($eShop)->count(), 'une boutique fermée envoie l\'e-mail');
+		$this->assertEquals([OpenLib::REASON_LATE], $this->getNotices($eShop), 'et ne reçoit aucun autre avis');
+
+	}
+
+	/**
+	 * La limite hebdomadaire des e-mails de campagne : un envoi qui la dépasse d'un seul e-mail ne part pour personne, et
+	 * celui qui l'atteint part. Une campagne programmée dans la semaine en occupe le reste. Particuliers et professionnels
+	 * comptent ensemble : aucun des deux types ne passe la limite à lui seul.
+	 */
+	public function testSendOverTheWeeklyLimit(): void {
+
+		$this->expectRefusedMail();
+
+		$sendAt = date('Y-m-d H:i', strtotime('-5 minutes')).':00';
+		$now = \Clock::datetime();
+
+		$eShop = $this->switchOn($this->createShopWithCustomers(), $sendAt);
+
+		$eDate = $this->createDate($eShop, date('Y-m-d', strtotime(substr($sendAt, 0, 10).' + 2 days')));
+		$this->createOffer($eShop, $eDate);
+
+		$this->createDeliveredPro($eShop);
+
+		$eDatePro = $this->createDate($eShop, date('Y-m-d', strtotime(substr($sendAt, 0, 10).' + 3 days')), ['type' => Date::PRO]);
+		$this->createOffer($eShop, $eDatePro, \catalog\Offer::PRO);
+
+		// Sans build() : il jugerait le sujet, le contenu et les destinataires que saisit l'utilisateur ; seul compte ici le nombre d'e-mails programmés
+		$eCampaign = new \selling\Campaign([
+			'structure' => $this->eStructure,
+			'source' => \selling\Campaign::ALL,
+			'to' => [],
+			'subject' => 'Campagne de la semaine',
+			'content' => '<p>Bonjour</p>',
+			'status' => \selling\Campaign::CONFIRMED,
+			'scheduledAt' => $now,
+		]);
+
+		\selling\CampaignLib::create($eCampaign);
+
+		// Il reste deux e-mails dans la semaine, pour deux particuliers et un professionnel
+		$scheduled = $this->eStructure->getCampaignLimit() - \selling\CampaignLib::countScheduled($this->eStructure, $now) - 2;
+
+		$this->assertTrue($scheduled >= 0, 'la structure n\'a pas déjà atteint sa limite');
+
+		\selling\Campaign::model()->update($eCampaign, ['scheduled' => $scheduled]);
+
+		OpenLib::sendShop($eShop, $sendAt, $now);
+
+		$this->assertEquals(0, $this->getCampaigns($eShop)->count(), 'un envoi qui dépasse la limite d\'un e-mail part');
+		$this->assertEquals([TRUE, TRUE], [$this->getOpenCampaign($eDate)->empty(), $this->getOpenCampaign($eDatePro)->empty()], 'un envoi qui dépasse la limite marque une de ses dates');
+		$this->assertEquals([OpenLib::REASON_LIMIT], $this->getNotices($eShop), 'la boutique est avisée de la limite');
+
+		\selling\Campaign::model()->update($eCampaign, ['scheduled' => $scheduled - 1]);
+
+		OpenLib::sendShop($eShop, $sendAt, $now);
+
+		$this->assertEquals([2, 1], array_values($this->getCampaigns($eShop)->makeArray(fn(\selling\Campaign $eCampaign) => count($this->getEmailsTo($eCampaign)))), 'un envoi qui atteint la limite sans la dépasser part, pour ses deux particuliers et son professionnel');
 
 	}
 
@@ -598,7 +905,12 @@ class OpenTest extends \dev\ApiTest {
 
 			[$title, $text, $html] = OpenUi::getNotice($eShop, $sendAt, $reason, $cDate, ['already' => 1900, 'attempt' => 200]);
 
-			$this->assertTrue($title !== '' and $text !== '' and $html !== '', 'avis « '.$reason.' » vide');
+			$this->assertTrue(str_contains($title, $eShop['name']), 'l\'avis « '.$reason.' » nomme la boutique');
+			$this->assertEquals($reason, $this->readReasons($text), 'l\'avis « '.$reason.' » donne sa raison, et elle seule');
+			$this->assertEquals($reason, $this->readReasons(html_entity_decode($html, ENT_QUOTES)), 'l\'avis « '.$reason.' » donne la même en HTML');
+
+			// Le nombre d'e-mails de la semaine n'éclaire que l'avis de la limite
+			$this->assertEquals($reason === OpenLib::REASON_LIMIT, str_contains($text, '1900 / '.$this->eStructure->getCampaignLimit()), 'les 1900 e-mails de la semaine, dans le seul avis de la limite');
 
 		}
 
@@ -609,6 +921,15 @@ class OpenTest extends \dev\ApiTest {
 
 		$this->assertTrue(str_contains($title, $eShop['name']), 'le sujet par défaut ne nomme pas la boutique');
 		$this->assertTrue(str_contains($text, 'Livraison du '), 'l\'e-mail ne présente pas la livraison');
+
+		// Une messagerie qui n'affiche que le texte donne de quoi se désinscrire
+		$footer = \mail\ContactUi::unsubscribe($this->eStructure, 'client@example.org');
+		$this->assertEquals(1, preg_match('/href="([^"]+)"/', $footer, $match), 'le pied porte un lien');
+
+		[, $text, $html] = OpenUi::getMail($eShop, new \mail\Customize(), $cDate, $sendAt, $footer);
+
+		$this->assertTrue(str_contains($html, $match[1]), 'l\'adresse de désinscription dans la version HTML');
+		$this->assertTrue(str_contains($text, html_entity_decode($match[1])), 'l\'adresse de désinscription dans la version texte');
 
 	}
 
@@ -694,8 +1015,8 @@ class OpenTest extends \dev\ApiTest {
 		$body = new \mail\CustomizeUi()->createDeclared($eCustomize, OpenUi::class, $eShopExample)->body;
 		$preview = substr($body, strpos($body, 'id="mail-customize-preview"'));
 
-		$this->assertTrue(str_contains($preview, 'Commander pour cette livraison</a>'), '@dates en HTML dans l\'aperçu');
-		$this->assertFalse(str_contains($preview, 'bgcolor='), 'la commande d\'une livraison est un lien, « Voir la boutique » reste le seul bouton');
+		$this->assertTrue(preg_match('/<a href="([^"]+)"[^>]*>Commander pour cette livraison<\/a>/', $preview, $link) === 1, '@dates en HTML dans l\'aperçu, avec le lien de commande');
+		$this->assertEquals(ShopUi::dateUrl($eShop, $eShopExample['cDateOpen']->first()), html_entity_decode($link[1]), 'le lien mène à la livraison montrée');
 		$this->assertTrue(str_contains($body, 'data-variable="@dates"'), '@dates se pose d\'un clic');
 
 	}
@@ -719,9 +1040,12 @@ class OpenTest extends \dev\ApiTest {
 		\selling\CustomerGroupLib::create($eCustomerGroup);
 
 		// Deux clients du groupe, dont un en majuscules que l'envoi rend en minuscules, un client hors groupe, et un du groupe sans adresse
+		$emailFirst = 'open-ai-'.uniqid().'@example.org';
+		$emailSecond = 'open-ai-'.uniqid().'@example.org';
+
 		foreach([
-			['open-ai-'.uniqid().'@example.org', [$eCustomerGroup['id']]],
-			['OPEN-AI-'.uniqid().'@example.org', [$eCustomerGroup['id']]],
+			[$emailFirst, [$eCustomerGroup['id']]],
+			[mb_strtoupper($emailSecond), [$eCustomerGroup['id']]],
 			['open-ai-'.uniqid().'@example.org', []],
 			[NULL, [$eCustomerGroup['id']]],
 		] as [$email, $groups]) {
@@ -741,30 +1065,17 @@ class OpenTest extends \dev\ApiTest {
 
 		}
 
-		$cCustomer = \selling\Customer::model()
-			->select(['email', 'groups'])
-			->whereStructure($this->eStructure)
-			->whereEmail('!=', NULL)
-			->getCollection();
-
-		$group = $eCustomerGroup['id'];
-
-		$expected = $cCustomer
-			->find(fn(\selling\Customer $eCustomer) => in_array($group, $eCustomer['groups']))
-			->getColumn('email');
-
 		$eShop = $this->createShop();
 		$eShop['limitCustomers'] = [];
-		$eShop['limitGroups'] = [$group];
+		$eShop['limitGroups'] = [$eCustomerGroup['id']];
 
 		$emails = OpenLib::getCustomers($eShop);
+		$expected = [$emailFirst, $emailSecond];
 
 		sort($emails);
-		$expected = array_values(array_unique(array_map(mb_strtolower(...), $expected)));
 		sort($expected);
 
-		$this->assertEquals(2, count($expected), 'les deux clients du groupe qui ont une adresse');
-		$this->assertEquals($expected, $emails);
+		$this->assertEquals($expected, $emails, 'les deux clients du groupe qui ont une adresse, en minuscules');
 
 	}
 

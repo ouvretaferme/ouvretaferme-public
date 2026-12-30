@@ -142,8 +142,9 @@ class HistoryLib extends HistoryCrud {
 	}
 
 	/**
-	 * Inscrit qu'une étape est déclarée faite sur ce serveur. Elle ne remplace qu'une déclaration démentie : une
-	 * ligne déjà là, constat ou déclaration, se garde. Rend vrai quand la ligne est écrite.
+	 * Inscrit qu'une étape est déclarée faite sur ce serveur. Elle ne remplace qu'une déclaration démentie, ou celle
+	 * d'un autre texte du fichier, que Mycelium ne compte plus (`writeConstat()`) : un constat, ou une déclaration du
+	 * même texte, se garde. Rend vrai quand la ligne est écrite.
 	 */
 	public static function writeDeclaration(?string $server, string $name, int $step, string $blob, string $way, ?string $account): bool {
 
@@ -173,7 +174,12 @@ class HistoryLib extends HistoryCrud {
 			->whereServer($value)
 			->whereName($name)
 			->whereStep($step)
-			->whereState(History::DENIED)
+			->whereState('IN', [History::DECLARED, History::DENIED])
+			->or(
+				fn() => $this->whereState(History::DENIED),
+				fn() => $this->whereBlob(NULL),
+				fn() => $this->whereBlob('!=', $blob)
+			)
 			->update([
 				'state' => History::DECLARED,
 				'blob' => $blob,

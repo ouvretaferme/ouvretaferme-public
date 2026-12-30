@@ -149,6 +149,30 @@ class ReadLib {
 			// AmapJ ne se relisent pas : ni l'un ni l'autre n'est une photo.
 			$rereadable = $cFile->first()->isPhoto();
 
+			// Un ticket de balance photographié dont une ligne s'écarte du prix habituel de son article se relit
+			// entier, une fois, par le même dernier recours (décidé le 2026-12-17) : le texte lu peut décaler la
+			// quantité et le montant d'un article sous le numéro de son voisin sans changer le total, que rien
+			// d'autre ne rattrape alors. La lecture qui porte le moins de prix inhabituels reste, la première à
+			// égalité, et la relecture faite ne se refait pas sur un illisible.
+			$unusual = $rereadable ? self::countPricesUnusual($eDocument, $eStructure, $reading) : NULL;
+
+			if($unusual !== NULL and $unusual > 0) {
+
+				if(self::isReading($eDocument) === FALSE) {
+					return;
+				}
+
+				$readingWhole = ReaderLib::readWhole($eStructure, $cFile, $deposited, $single, self::getCatalogReader($eStructure), self::getGapReader($eStructure), $deadline);
+				$unusualWhole = self::countPricesUnusual($eDocument, $eStructure, $readingWhole);
+
+				if($unusualWhole !== NULL and $unusualWhole < $unusual) {
+					$reading = $readingWhole;
+				}
+
+				$rereadable = FALSE;
+
+			}
+
 			$typed = self::writeLocked($eDocument, $eStructure, $reading, $refusal, is_array($sheet) ? $sheet : NULL, $isPdf, $rereadable);
 
 			if($typed === NULL) {
@@ -157,7 +181,7 @@ class ReadLib {
 				// pendant la lecture (R-34) : il ne repart pas en relecture
 				if(
 					$rereadable === FALSE or
-					Document::model()->select(['status'])->whereId($eDocument['id'])->get()['status'] !== Document::READING
+					self::isReading($eDocument) === FALSE
 				) {
 					return;
 				}
@@ -232,6 +256,43 @@ class ReadLib {
 			return self::getGap($reading, $cUnit);
 
 		};
+
+	}
+
+	// Un document abandonné pendant la lecture (R-34) ne se relit pas
+	private static function isReading(Document $eDocument): bool {
+		return (Document::model()->select(['status'])->whereId($eDocument['id'])->get()['status'] === Document::READING);
+	}
+
+	/**
+	 * Les lignes d'une lecture de ticket de balance dont le prix unitaire s'écarte du prix habituel de leur
+	 * article (`LineLib::countPricesUnusual()`), telles que `write()` les écrirait : associées par la mémoire
+	 * des correspondances, sur la balance lue. NULL pour une lecture qui n'est pas un ticket de balance
+	 * vendu, qui ne se compare pas.
+	 */
+	private static function countPricesUnusual(Document $eDocument, \structure\Structure $eStructure, ?array $reading): ?int {
+
+		if(
+			$reading === NULL or
+			$reading['type'] !== 'balance' or
+			$reading['nature'] !== 'vente' or
+			$reading['articles'] === []
+		) {
+			return NULL;
+		}
+
+		$eDocumentRead = new Document([
+			'id' => $eDocument['id'],
+			'type' => Document::BALANCE,
+			'scale' => self::getNumber($reading['balance'], 30),
+		]);
+
+		$cLine = self::getLinesRead($reading, \product\UnitLib::getByStructure($eStructure));
+		$cLine->setColumn('document', $eDocumentRead);
+
+		MappingLib::apply($cLine);
+
+		return LineLib::countPricesUnusual($eDocumentRead, $cLine);
 
 	}
 
@@ -317,9 +378,7 @@ class ReadLib {
 				continue;
 			}
 
-			\structure\StructureLib::connectDatabase($eStructure);
-
-			self::rescueStructure($eStructure);
+			\structure\StructureLib::runInPass($eStructure, 'ReadLib::rescue', fn(\structure\Structure $eStructure) => self::rescueStructure($eStructure));
 
 		}
 
@@ -426,6 +485,8 @@ class ReadLib {
 		if($type === NULL) {
 			return self::writeUnreadable($eDocument, FALSE, $rereadable);
 		}
+
+		$reading = self::repairBase($reading);
 
 		$cUnit = \product\UnitLib::getByStructure($eStructure);
 
@@ -686,7 +747,10 @@ class ReadLib {
 
 		$hasVat = $eStructure->hasVat();
 
-		$taxes = ($hasVat and $other['base'] === 'ht') ? Document::EXCLUDING : Document::INCLUDING;
+		$total = self::getAmount($other['total']);
+		$base = self::getBase($other['base'], array_column($other['lignes'], 'montant'), $total, self::getTotalExcludingVat($total, self::getAmount($other['tva'])));
+
+		$taxes = ($hasVat and $base === 'ht') ? Document::EXCLUDING : Document::INCLUDING;
 
 		$eDocument->merge([
 			'type' => Document::OTHER,
@@ -697,7 +761,7 @@ class ReadLib {
 			'documentDate' => self::getDocumentDate($other['date_document']),
 			'dueDate' => NULL,
 			'taxes' => $taxes,
-			'amountIncludingVat' => self::getAmount($other['total']),
+			'amountIncludingVat' => $total,
 			'vat' => self::getAmount($other['tva']),
 			'vatRates' => NULL,
 			'seller' => self::getParty($reading['emetteur']),
@@ -1040,7 +1104,7 @@ class ReadLib {
 
 	/**
 	 * Une ventilation couvre les lignes quand le montant qu'elle imprime, dans la base du document, retombe
-	 * sur leur total, à un centime près par ligne pour l'arrondi de chacune. Une ventilation sans base ne se
+	 * sur leur total, à l'arrondi près (`getRounding()`). Une ventilation sans base ne se
 	 * vérifie pas, et reste appliquée.
 	 *
 	 * @param array[] $vatRates
@@ -1060,7 +1124,7 @@ class ReadLib {
 
 		$amountLines = array_sum(array_column($amounts, 'amount'));
 
-		return (abs(round($amountPrinted - $amountLines, 2)) <= count($amounts) * 0.01);
+		return (abs(round($amountPrinted - $amountLines, 2)) <= self::getRounding(count($amounts)));
 
 	}
 
@@ -1388,13 +1452,94 @@ class ReadLib {
 	/**
 	 * Les lignes d'une lecture, telles que `write()` les écrit : les articles d'une balance remis dans
 	 * l'ordre du ticket et leurs numéros coupés réparés, chacun ramené au TTC par la base et la
-	 * ventilation de TVA lues (`getLines()`).
+	 * ventilation de TVA lues (`repairBase()`, `getLines()`).
 	 */
 	private static function getLinesRead(array $reading, \Collection $cUnit): \Collection {
 
+		$reading = self::repairBase($reading);
+
 		$articles = ($reading['type'] === 'balance') ? self::repairNumbersCut(self::sortPhotos($reading['articles'])) : $reading['articles'];
 
-		return self::getLines($articles, $cUnit, self::getTaxes($reading), self::getVatRatesRead($reading) ?? []);
+		return self::getLines($articles, $cUnit, self::getTaxes($reading), self::getVatRatesRead($reading) ?? [], self::getAmount($reading['total']), self::getAmount($reading['tva']));
+
+	}
+
+	/**
+	 * La lecture ramenée à la base que ses totaux imprimés donnent (`getBase()`). Une facture qui imprime un
+	 * prix unitaire hors taxes à côté d'un total de ligne TTC se lit souvent hors taxes, et chaque ligne
+	 * serait majorée de sa TVA. La TVA lue sur ces lignes ne se croit pas plus que la base quand la
+	 * ventilation est imprimée : elle s'y répartit, pour la raison que dit `fillVat()`. Une lecture déjà
+	 * réparée est rendue telle quelle.
+	 */
+	private static function repairBase(array $reading): array {
+
+		$total = self::getAmount($reading['total']);
+
+		$base = self::getBase(
+			$reading['base'],
+			array_column($reading['articles'], 'montant'),
+			$total,
+			self::getTotalExcludingVat($total, self::getAmount($reading['tva']), self::getVatRates($reading['tva_par_taux']) ?? [])
+		);
+
+		if($base === $reading['base']) {
+			return $reading;
+		}
+
+		$reading['base'] = $base;
+
+		if($reading['tva_par_taux'] !== []) {
+			foreach($reading['articles'] as $position => $article) {
+				$reading['articles'][$position]['tva'] = NULL;
+			}
+		}
+
+		return $reading;
+
+	}
+
+	/**
+	 * La base des montants des lignes, `ht` ou `ttc` : celle du seul total imprimé où tombe leur somme, à un
+	 * centime près par ligne pour l'arrondi de chacune. La base lue est gardée quand la somme tombe sur les
+	 * deux totaux ou sur aucun, et quand un total ou le montant d'une ligne manque.
+	 *
+	 * @param array<int|float|null> $amounts
+	 */
+	private static function getBase(string $base, array $amounts, ?float $total, ?float $totalExcludingVat): string {
+
+		if($total === NULL or $totalExcludingVat === NULL or in_array(NULL, $amounts, TRUE)) {
+			return $base;
+		}
+
+		$amountLines = array_sum($amounts);
+
+		// En centimes entiers, pour que l'écart d'un centime ne se perde pas dans l'arrondi des flottants
+		$isIncluding = (abs((int)round(($amountLines - $total) * 100)) <= count($amounts));
+		$isExcluding = (abs((int)round(($amountLines - $totalExcludingVat) * 100)) <= count($amounts));
+
+		if($isIncluding === $isExcluding) {
+			return $base;
+		}
+
+		return $isIncluding ? 'ttc' : 'ht';
+
+	}
+
+	/**
+	 * Le total hors taxes imprimé : la somme des bases de la ventilation quand toutes sont lues, sinon le
+	 * total moins la TVA, NULL quand l'un des deux manque.
+	 *
+	 * @param array[] $vatRates
+	 */
+	private static function getTotalExcludingVat(?float $total, ?float $vat, array $vatRates = []): ?float {
+
+		$bases = array_column($vatRates, 'base');
+
+		if($bases !== [] and in_array(NULL, $bases, TRUE) === FALSE) {
+			return array_sum($bases);
+		}
+
+		return ($total === NULL or $vat === NULL) ? NULL : $total - $vat;
 
 	}
 
@@ -1423,8 +1568,10 @@ class ReadLib {
 	 * libellé ne se pose qu'après le rattachement, pour qu'un libellé lu sur l'autre photo l'emporte.
 	 *
 	 * @param array[] $vatRates la ventilation imprimée, celle de `getVatRates()`
+	 * @param ?float $total le total TTC imprimé, qui dit si un article est hors de la base (`getOutOfBase()`)
+	 * @param ?float $vatTotal la TVA totale imprimée, qui dit si la ventilation est complète
 	 */
-	public static function getLines(array $articles, \Collection $cUnit, string $taxes = Document::INCLUDING, array $vatRates = []): \Collection {
+	public static function getLines(array $articles, \Collection $cUnit, string $taxes = Document::INCLUDING, array $vatRates = [], ?float $total = NULL, ?float $vatTotal = NULL): \Collection {
 
 		$lines = [];
 		$keptByKey = [];
@@ -1474,7 +1621,15 @@ class ReadLib {
 
 		}
 
-		$lines = self::fillVat($lines, $taxes, $vatRates);
+		// Une TVA imprimée sans son taux, mais à celui du document, ne met pas l'article hors de la base (`getOutOfBase()`).
+		// Seule la lecture le dit : la même TVA saisie ensuite par la structure l'en désigne
+		foreach($lines as $position => $line) {
+			if($line['rate'] === NULL and $line['vat'] !== NULL) {
+				$lines[$position]['rate'] = self::getRateSingleFromVat($line['amount'], $line['vat'], $taxes, $vatRates);
+			}
+		}
+
+		$lines = self::fillVat($lines, $taxes, $vatRates, $total, $vatTotal);
 
 		[, $quantityMax] = Line::model()->getPropertyRange('quantity');
 
@@ -1796,7 +1951,7 @@ class ReadLib {
 
 		} else {
 
-			foreach($eDocument['vatRates'] as $vatRate) {
+			foreach(self::addUpVatRates($eDocument['vatRates']) as $vatRate) {
 
 				if($vatRate['base'] !== NULL) {
 					$base = $vatRate['base'];
@@ -1816,13 +1971,16 @@ class ReadLib {
 
 			}
 
-			// Une ligne dont le taux ne se rapporte à aucun taux imprimé n'est décomptée d'aucun : les restes
-			// par taux la refont et dépassent le total, et un reste unique mêlerait des taux. Rien ne se
-			// complète alors, la ligne et l'écart restent à corriger à la vérification. Un article offert ne
-			// pèse dans aucun reste, son taux n'y change rien
-			$rates = array_map(fn(array $vatRate) => (float)$vatRate['rate'], $eDocument['vatRates']);
+			// Une ligne dont le taux ne se rapporte à aucun taux imprimé, ou à un taux imprimé à zéro, n'est
+			// décomptée d'aucun : les restes par taux la refont et dépassent le total, et un reste unique
+			// mêlerait des taux. Rien ne se complète alors, la ligne et l'écart restent à corriger à la
+			// vérification. Un article offert ne pèse dans aucun reste, son taux n'y change rien, et l'article
+			// hors de la base imprimée est justement celui que les taux imprimés ne comptent pas
+			$rates = array_column(self::getVatRatesUsed($eDocument['vatRates']), 'rate');
+			$positionsOutOfBase = self::getOutOfBaseByDocument($eDocument, $cLine)['keys'] ?? [];
 
 			if($cLine->find(fn(Line $eLine) => (
+				in_array($eLine['position'], $positionsOutOfBase, TRUE) === FALSE and
 				$eLine['amountIncludingVat'] !== 0.0 and
 				in_array(DocumentLib::getRate($eStructure, $eLine), $rates, TRUE) === FALSE
 			))->notEmpty()) {
@@ -1879,7 +2037,7 @@ class ReadLib {
 	 * @param array[] $vatRates
 	 * @return array[]
 	 */
-	public static function fillVat(array $lines, string $taxes, array $vatRates): array {
+	public static function fillVat(array $lines, string $taxes, array $vatRates, ?float $total = NULL, ?float $vatTotal = NULL): array {
 
 		// Une facture hors taxes qui imprime sa ventilation n'a pas besoin de la TVA de ses lignes, et
 		// c'est là que le modèle se trompe : la colonne « TVA » de Henrri imprime le taux (« 20,00 »),
@@ -1891,26 +2049,34 @@ class ReadLib {
 			}
 		}
 
-		return self::shareVat($lines, $taxes, $vatRates);
+		return self::shareVat($lines, $taxes, $vatRates, $total, $vatTotal);
 
 	}
 
 	/**
 	 * La TVA de chaque ligne qui n'en porte pas (`vat` à NULL), marquée `deduced`. Le taux d'une ligne
-	 * est celui qu'elle imprime, ou le seul de la ventilation. La TVA de chaque taux de la ventilation
-	 * imprimée est répartie sur les lignes de ce taux au prorata de leur montant, au centime, le reste
-	 * allant à la dernière, pour que la somme retombe sur la TVA imprimée (R-45). Sans ventilation, elle
-	 * se calcule depuis le taux de la ligne. Une ligne dont le taux reste inconnu garde une TVA nulle :
-	 * son taux apparent ne désigne alors rien, et l'écran la donne à corriger (R-22). La lecture la
-	 * joue une fois, chaque correction des lignes la rejoue (`LineLib::shareVat()`).
+	 * est celui qu'elle imprime, ou le seul de la ventilation, sans compter les taux imprimés à zéro
+	 * (`getVatRatesUsed()`). La TVA de chaque taux de la ventilation imprimée, ses rangées cumulées
+	 * (`addUpVatRates()`), est répartie sur les lignes de ce taux au prorata de leur montant, au centime,
+	 * pour que la somme retombe sur la TVA imprimée (R-45). Le reste d'arrondi va à la ligne de plus fort
+	 * montant en valeur absolue, la dernière à égalité : sur une petite ligne, il pourrait dépasser sa
+	 * TVA, et un article offert garde une TVA nulle. Sans ventilation, elle se calcule depuis le taux de
+	 * la ligne. Une ligne dont le taux reste inconnu garde une TVA nulle : son taux apparent ne désigne
+	 * alors rien, et l'écran la donne à corriger (R-22). C'est aussi le cas des articles que le document
+	 * laisse hors de sa base (`getOutOfBase()`) : ils ne prennent ni le seul taux ni une part, et la TVA que la
+	 * structure leur donne ensuite ne réduit pas celle des autres. La lecture la joue une fois, chaque correction
+	 * des lignes la rejoue (`LineLib::shareVat()`).
 	 *
 	 * @param array[] $lines
 	 * @param array[] $vatRates
 	 * @return array[]
 	 */
-	public static function shareVat(array $lines, string $taxes, array $vatRates): array {
+	public static function shareVat(array $lines, string $taxes, array $vatRates, ?float $total = NULL, ?float $vatTotal = NULL): array {
 
-		$rateSingle = (count($vatRates) === 1) ? $vatRates[0]['rate'] : NULL;
+		$vatRatesUsed = self::getVatRatesUsed($vatRates);
+		$rateSingle = (count($vatRatesUsed) === 1) ? $vatRatesUsed[0]['rate'] : NULL;
+
+		$positionsOutOfBase = self::getOutOfBase($lines, $taxes, $vatRates, $total, $vatTotal)['keys'] ?? [];
 
 		$positionsByRate = [];
 		$vatPrintedByRate = [];
@@ -1919,6 +2085,11 @@ class ReadLib {
 		foreach($lines as $position => $line) {
 
 			$lines[$position]['deduced'] = ($line['vat'] === NULL);
+
+			if(in_array($position, $positionsOutOfBase, TRUE)) {
+				$lines[$position]['vat'] ??= 0.0;
+				continue;
+			}
 
 			$rate = $line['rate'] ?? $rateSingle;
 
@@ -1952,10 +2123,11 @@ class ReadLib {
 
 		}
 
-		foreach($vatRates as $vatRate) {
+		foreach(self::addUpVatRates($vatRates) as $vatRate) {
 
 			$positions = $positionsByRate[(string)$vatRate['rate']] ?? [];
-			$base = array_sum(array_map(fn(int $position) => $lines[$position]['amount'], $positions));
+			// Au centime : des montants qui s'annulent laissent un reste flottant, dont le prorata ferait des milliards
+			$base = round(array_sum(array_map(fn(int $position) => $lines[$position]['amount'], $positions)), 2);
 
 			if($positions === [] or $base === 0.0) {
 				continue;
@@ -1974,19 +2146,231 @@ class ReadLib {
 			}
 
 			$vatToShare = round($vatRate['vat'] - ($vatPrintedByRate[(string)$vatRate['rate']] ?? 0.0), 2);
+
+			// Des lignes imprimées ou corrigées dépassent la TVA du taux : une part de signe contraire au montant serait
+			// fausse, chaque ligne garde la TVA de son taux et l'écart de TVA se montre. Quelques centimes ne sont que
+			// l'arrondi des lignes imprimées, et se répartissent
+			if($vatToShare * $base < 0.0 and abs($vatToShare) > self::getRounding(count($lines))) {
+				continue;
+			}
+
 			$remaining = $vatToShare;
+			$positionLargest = $positions[0];
 
-			foreach($positions as $index => $position) {
+			foreach($positions as $position) {
 
-				$vat = ($index === array_key_last($positions)) ?
-					round($remaining, 2) :
-					round($vatToShare * $lines[$position]['amount'] / $base, 2);
+				$lines[$position]['vat'] = round($vatToShare * $lines[$position]['amount'] / $base, 2);
+				$remaining -= $lines[$position]['vat'];
 
-				$lines[$position]['vat'] = $vat;
-				$remaining -= $vat;
+				if(abs($lines[$position]['amount']) >= abs($lines[$positionLargest]['amount'])) {
+					$positionLargest = $position;
+				}
 
 			}
 
+			$lines[$positionLargest]['vat'] = round($lines[$positionLargest]['vat'] + $remaining, 2);
+
+		}
+
+		return $lines;
+
+	}
+
+	/**
+	 * Les articles qu'un document à un seul taux laisse hors de la base qu'il imprime, NULL quand elle les
+	 * comprend tous. Les lignes sans autre taux dépassent alors la base, et le total imprimé dit de combien :
+	 * mesuré sur les seules lignes, un montant mal lu passerait pour un article hors de la base. Sans total lu,
+	 * les lignes le disent seules. Un écart d'un centime par ligne, ou de deux centimes, est un arrondi.
+	 * Une ventilation mal lue ne dit rien de ce qu'elle laisse dehors : il n'y a d'écart que si la TVA imprimée est celle
+	 * de sa base, et si la TVA du document (`$vatTotal`) est celle de sa ventilation (`isVatRateConsistent()`).
+	 *
+	 * `amount` est le montant hors de la base, et `rate` le taux imprimé. `keys` sont les lignes hors de la base : celles
+	 * qui ont une TVA et pas de taux, que la structure désigne en saisissant leur TVA (`LineLib::chooseOutOfBase()`), ou
+	 * sans elles la seule ligne de ce montant, si elle n'a pas de taux. Ce montant n'est qu'une déduction, qui s'efface
+	 * devant la première saisie. `remaining` est ce que les lignes de `keys` laissent encore hors de la base,
+	 * `candidates` les lignes qui y tiennent, et `exact` celles qui le font à elles seules. `exceeded` : les lignes de
+	 * `keys` dépassent le montant hors de la base, l'une d'elles y est à tort ou a un mauvais montant.
+	 * Le taux de ces articles ne se devine pas : les laisser hors de la base ne les rend pas exonérés (décidé le
+	 * 2026-12-28).
+	 *
+	 * @param array[] $lines
+	 * @param array[] $vatRates
+	 * @return array{amount: float, rate: float, keys: int[], remaining: float, candidates: int[], exact: int[], exceeded: bool}|null
+	 */
+	public static function getOutOfBase(array $lines, string $taxes, array $vatRates, ?float $total, ?float $vatTotal): ?array {
+
+		$vatRatesUsed = self::getVatRatesUsed($vatRates);
+
+		if(
+			count($vatRatesUsed) !== 1 or
+			$vatRatesUsed[0]['base'] === NULL or
+			$vatRatesUsed[0]['base'] <= 0.0
+		) {
+			return NULL;
+		}
+
+		['rate' => $rate, 'base' => $base, 'vat' => $vat] = $vatRatesUsed[0];
+
+		if(self::isVatRateConsistent($vatRatesUsed[0], $vatTotal, count($lines)) === FALSE) {
+			return NULL;
+		}
+
+		$excluding = ($taxes === Document::EXCLUDING);
+
+		$amountLines = 0.0;
+		$amountOtherRates = 0.0;
+		$amounts = [];
+
+		foreach($lines as $key => $line) {
+
+			// Une ligne de commande peut n'avoir aucun montant
+			if($line['amount'] === NULL) {
+				continue;
+			}
+
+			// Le total est TTC : une ligne hors taxes s'y compare avec la TVA qu'elle porte
+			$amountIncludingVat = $excluding ? $line['amount'] + ($line['vat'] ?? 0.0) : $line['amount'];
+
+			if($line['rate'] === NULL or $line['rate'] === $rate) {
+				$amountLines += $line['amount'];
+				$amounts[$key] = ($total === NULL) ? $line['amount'] : $amountIncludingVat;
+			} else {
+				$amountOtherRates += ($excluding and $line['vat'] === NULL) ?
+					$line['amount'] + self::getVatFromRate($line['amount'], $line['rate'], $taxes) :
+					$amountIncludingVat;
+			}
+
+		}
+
+		$excess = round($amountLines - ($excluding ? $base : $base + $vat), 2);
+		$amount = ($total === NULL) ? $excess : round($total - $base - $vat - $amountOtherRates, 2);
+
+		$rounding = self::getRounding(count($lines));
+
+		if($excess <= $rounding or $amount <= $rounding) {
+			return NULL;
+		}
+
+		$amounts = array_filter(array_map(fn(float $amountLine) => round($amountLine, 2), $amounts), fn(float $amountLine) => $amountLine !== 0.0);
+
+		$keys = array_keys(array_filter($amounts, fn(float $amountLine, int $key) => ($amountLine > 0.0 and $lines[$key]['rate'] === NULL and $lines[$key]['vat'] !== NULL), ARRAY_FILTER_USE_BOTH));
+
+		// Sans TVA saisie, le montant désigne seul un article, si aucun autre ne l'a
+		if($keys === []) {
+
+			$keysExact = array_keys($amounts, $amount, TRUE);
+
+			if(count($keysExact) === 1 and $lines[$keysExact[0]]['rate'] === NULL) {
+				$keys = $keysExact;
+			}
+
+		}
+
+		$remaining = round($amount - array_sum(array_intersect_key($amounts, array_flip($keys))), 2);
+		$exceeded = ($remaining < -$rounding);
+
+		if($remaining <= $rounding) {
+			$remaining = 0.0;
+		}
+
+		$candidates = array_filter(array_diff_key($amounts, array_flip($keys)), fn(float $amountLine) => ($remaining > 0.0 and $amountLine > 0.0 and $amountLine <= $remaining + $rounding));
+
+		return [
+			'amount' => $amount,
+			'rate' => $rate,
+			'keys' => $keys,
+			'remaining' => $remaining,
+			'candidates' => array_keys($candidates),
+			'exact' => array_keys($candidates, $remaining, TRUE),
+			'exceeded' => $exceeded,
+		];
+
+	}
+
+	/**
+	 * Le seul taux de la ventilation quand la TVA de la ligne en est, NULL sinon : au centime de son calcul, l'arrondi
+	 * d'une petite ligne l'éloignant de plus d'un point, ou à moins d'un point, comme `DocumentLib::getRate()`.
+	 */
+	public static function getRateSingleFromVat(float $amount, float $vat, string $taxes, array $vatRates): ?float {
+
+		$vatRatesUsed = self::getVatRatesUsed($vatRates);
+
+		if(count($vatRatesUsed) !== 1) {
+			return NULL;
+		}
+
+		$rate = $vatRatesUsed[0]['rate'];
+
+		$amountExcludingVat = ($taxes === Document::EXCLUDING) ? $amount : round($amount - $vat, 2);
+
+		$isRate = (
+			abs(round($vat - self::getVatFromRate($amount, $rate, $taxes), 2)) <= 0.01 or
+			($amountExcludingVat !== 0.0 and abs($vat / $amountExcludingVat * 100 - $rate) < 1)
+		);
+
+		return $isRate ? $rate : NULL;
+
+	}
+
+	/**
+	 * La base, le taux et la TVA d'une ventilation à un seul taux se tiennent, et sa TVA est celle du document.
+	 * Un document qui arrondit la TVA de chaque ligne s'écarte au plus d'un demi-centime par ligne de celle de sa base, et
+	 * d'un centime au moins, l'arrondi du total. Le double, `getRounding()`, laisserait passer une base mal lue de 5,00 €
+	 * sur un ticket de 28 lignes, dont la TVA ne s'écarte que de 0,27 €.
+	 */
+	private static function isVatRateConsistent(array $vatRate, ?float $vatTotal, int $lines): bool {
+
+		$tolerance = round(max(2, $lines) / 200, 3);
+
+		return (
+			abs(round($vatRate['base'] * $vatRate['rate'] / 100 - $vatRate['vat'], 2)) <= $tolerance and
+			($vatTotal === NULL or abs(round($vatTotal - $vatRate['vat'], 2)) <= $tolerance)
+		);
+
+	}
+
+	/**
+	 * L'écart qui n'est qu'un arrondi entre des lignes et ce que leur document imprime : un centime par ligne, et
+	 * deux au moins.
+	 */
+	public static function getRounding(int $lines): float {
+		return round(max(2, $lines) / 100, 2);
+	}
+
+	/**
+	 * `getOutOfBase()` sur les lignes d'un document lu, indexées par leur position. Une commande ne se contrôle
+	 * pas sur sa TVA, et ses lignes peuvent n'avoir aucun montant.
+	 *
+	 * @return array{amount: float, rate: float, keys: int[], remaining: float, candidates: int[], exact: int[], exceeded: bool}|null
+	 */
+	public static function getOutOfBaseByDocument(Document $eDocument, \Collection $cLine): ?array {
+
+		$eDocument->expects(['type', 'taxes', 'vatRates', 'amountIncludingVat', 'vat']);
+
+		if($eDocument->isOrder()) {
+			return NULL;
+		}
+
+		return self::getOutOfBase(self::getLinesPrinted($cLine, $eDocument['taxes']), $eDocument['taxes'], $eDocument['vatRates'] ?? [], $eDocument['amountIncludingVat'], $eDocument['vat']);
+
+	}
+
+	/**
+	 * Les lignes telles que le document les imprime, dans la forme que lit `shareVat()` : le montant qui ne bouge
+	 * pas est le TTC d'un document TTC, le HT d'un document hors taxes, et une TVA déduite n'est pas imprimée.
+	 *
+	 * @return array[]
+	 */
+	public static function getLinesPrinted(\Collection $cLine, string $taxes): array {
+
+		$lines = [];
+
+		foreach($cLine as $key => $eLine) {
+			$lines[$key] = [
+				'amount' => ($taxes === Document::EXCLUDING) ? round($eLine['amountIncludingVat'] - $eLine['vatAmount'], 2) : $eLine['amountIncludingVat'],
+				'vat' => $eLine['vatDeduced'] ? NULL : $eLine['vatAmount'],
+				'rate' => $eLine['vatRate'],
+			];
 		}
 
 		return $lines;
@@ -2059,6 +2443,57 @@ class ReadLib {
 		}
 
 		return ($rates === []) ? NULL : $rates;
+
+	}
+
+	/**
+	 * La ventilation, une entrée par taux : un document imprime parfois le même taux sur plusieurs rangées,
+	 * les marchandises puis le port. Une base non lue parmi elles rend inconnue celle du taux. La colonne
+	 * garde les rangées imprimées : le cumul se refait à chaque lecture de la ventilation.
+	 *
+	 * @param array[] $vatRates
+	 * @return array{rate: float, base: ?float, vat: float}[]
+	 */
+	private static function addUpVatRates(array $vatRates): array {
+
+		$rates = [];
+
+		foreach($vatRates as ['rate' => $rate, 'base' => $base, 'vat' => $vat]) {
+
+			$key = (string)$rate;
+
+			$rates[$key] ??= ['rate' => (float)$rate, 'base' => 0.0, 'vat' => 0.0];
+
+			$rates[$key]['base'] = ($base === NULL or $rates[$key]['base'] === NULL) ? NULL : round($rates[$key]['base'] + $base, 2);
+			$rates[$key]['vat'] = round($rates[$key]['vat'] + $vat, 2);
+
+		}
+
+		return array_values($rates);
+
+	}
+
+	/**
+	 * Les taux où le document a vendu : une caisse imprime souvent toute sa grille, et une rangée sans base
+	 * ni TVA n'y désigne aucune ligne. Une rangée sans TVA dont la base n'est pas lue est gardée, rien ne
+	 * disant qu'elle est vide. Une ventilation toute à zéro est rendue telle quelle.
+	 *
+	 * @param array[] $vatRates
+	 * @return array{rate: float, base: ?float, vat: float}[]
+	 */
+	public static function getVatRatesUsed(array $vatRates): array {
+
+		$vatRatesUsed = array_filter($vatRates, fn(array $vatRate) => (
+			$vatRate['base'] === NULL or
+			(float)$vatRate['base'] !== 0.0 or
+			(float)$vatRate['vat'] !== 0.0
+		));
+
+		if($vatRatesUsed === []) {
+			return array_map(fn(array $vatRate) => ['rate' => (float)$vatRate['rate']] + $vatRate, $vatRates);
+		}
+
+		return self::addUpVatRates($vatRatesUsed);
 
 	}
 

@@ -17,6 +17,9 @@ namespace invoicing;
  * « Facture en doublon (déjà émise / reçue) » est arrivé sur le rejet fr:213 de motif REJ_UNI de la
  * facture 16 d'une structure, le 07/10/2026, relevé en production le 06/11/2026.
  *
+ * « The buyer's VAT number (BT-48) <numéro> has a wrong check key… » est arrivé le 18/12/2026 sur le refus
+ * d'une facture émise : la clé du numéro de TVA du client ne correspondait pas à son SIREN.
+ *
  * « invalid peppol address » est arrivé le 16/09/2026, sur un rejet fr:213 de motif ADR_ERR reçu
  * par deux structures : la liste des achats rend une note par ligne, donc la notice
  * repartait à chaque affichage de l'écran des achats.
@@ -54,6 +57,7 @@ class NoteTranslationTest extends \Test {
 			$routingAddress = $this->translate('Routing address validity period has not started yet (valid_from: 2026-10-01)');
 			$peppolAddress = $this->translate('invalid peppol address');
 			$duplicate = $this->translate('Facture en doublon (déjà émise / reçue)');
+			$buyerVatKey = $this->translate('The buyer\'s VAT number (BT-48) FR11123456789 has a wrong check key: it must be FR, a 2-character key, then a valid SIREN.');
 
 		} finally {
 			restore_error_handler();
@@ -69,6 +73,9 @@ class NoteTranslationTest extends \Test {
 		$this->assertTrue(str_contains($peppolAddress, 'adresse de facturation électronique'), 'le rejet d\'adressage est nommé : '.$peppolAddress);
 
 		$this->assertTrue(str_contains($duplicate, 'numéro'), 'le doublon dit ce qui est en double : '.$duplicate);
+
+		$this->assertTrue(str_contains($buyerVatKey, 'FR11123456789'), 'le numéro de TVA refusé est repris : '.$buyerVatKey);
+		$this->assertTrue(str_contains($buyerVatKey, 'check key') === FALSE, 'le message anglais du PPF a disparu : '.$buyerVatKey);
 
 	}
 

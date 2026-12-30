@@ -783,23 +783,23 @@ class ImportTest extends ImportFixtureTest {
 		$eSaleUnmarked['imported'] = FALSE;
 
 		foreach([
-			'acceptUpdatePreparationStatus' => 'changement de statut',
-			'acceptStatusConfirmed' => 'confirmation',
-			'acceptStatusCanceled' => 'annulation',
-			'acceptUpdateCustomer' => 'changement de client',
-			'acceptDuplicate' => 'copie',
-		] as $accept => $gesture) {
-			$this->assertTrue($eSale->$accept(), $gesture.' d\'une vente importée');
-			$this->assertTrue($eSaleUnmarked->$accept(), $gesture.' d\'une vente livrée ordinaire');
+			'changement de statut' => fn(\selling\Sale $eSale) => $eSale->acceptUpdatePreparationStatus(),
+			'confirmation' => fn(\selling\Sale $eSale) => $eSale->acceptStatusConfirmed(),
+			'annulation' => fn(\selling\Sale $eSale) => $eSale->acceptStatusCanceled(),
+			'changement de client' => fn(\selling\Sale $eSale) => $eSale->acceptUpdateCustomer(),
+			'copie' => fn(\selling\Sale $eSale) => $eSale->acceptDuplicate(),
+		] as $gesture => $accept) {
+			$this->assertTrue($accept($eSale), $gesture.' d\'une vente importée');
+			$this->assertTrue($accept($eSaleUnmarked), $gesture.' d\'une vente livrée ordinaire');
 		}
 
 		foreach([
-			'acceptInvoice' => 'facturation',
+			'facturation' => fn(\selling\Sale $eSale) => $eSale->acceptInvoice(),
 			// Pas de bon de livraison : la vente vient d'un document déjà émis ailleurs (R-35, arbitré le 07/10/2026)
-			'acceptDeliveryNote' => 'bon de livraison',
-		] as $accept => $gesture) {
-			$this->assertFalse($eSale->$accept(), $gesture.' d\'une vente importée');
-			$this->assertTrue($eSaleUnmarked->$accept(), $gesture.' d\'une vente livrée ordinaire, le refus ne tient pas à la marque');
+			'bon de livraison' => fn(\selling\Sale $eSale) => $eSale->acceptDeliveryNote(),
+		] as $gesture => $accept) {
+			$this->assertFalse($accept($eSale), $gesture.' d\'une vente importée');
+			$this->assertTrue($accept($eSaleUnmarked), $gesture.' d\'une vente livrée ordinaire, le refus ne tient pas à la marque');
 		}
 
 		// Ni bon de commande : sans aucun document, la ligne « Documents » de la vente disparaît. Le bon de
@@ -825,7 +825,7 @@ class ImportTest extends ImportFixtureTest {
 		$items = function(\selling\Sale $eSale): array {
 
 			$cItem = \selling\Item::model()
-				->select(['id', 'structure', 'product' => ['profile'], 'sale' => \selling\Sale::getSelection()])
+				->select(['id', 'structure' => ['type', 'producerType'], 'product' => ['profile'], 'sale' => \selling\Sale::getSelection()])
 				->whereSale($eSale)
 				->getCollection();
 
@@ -914,10 +914,13 @@ class ImportTest extends ImportFixtureTest {
 
 		$eSale = ImportLib::import($this->createDocument(eCustomer: $this->createCustomer(\selling\Customer::PRO, NULL)), $this->getInput());
 
-		$response = $this->callApi('PATCH', 'sale/{id}/customer', body: ['customer' => $this->getCustomer()['id']], get: ['id' => $eSale['id']]);
+		// Le client d'arrivée est du type de la vente, seul changement qu'une vente admet
+		$eCustomerTo = $this->createCustomer(\selling\Customer::PRO, NULL);
+
+		$response = $this->callApi('PATCH', 'sale/{id}/customer', body: ['customer' => $eCustomerTo['id']], get: ['id' => $eSale['id']]);
 
 		$this->assertEquals(200, $response['status'], 'client');
-		$this->assertEquals($this->getCustomer()['id'], \selling\SaleLib::getById($eSale['id'])['customer']['id']);
+		$this->assertEquals($eCustomerTo['id'], \selling\SaleLib::getById($eSale['id'])['customer']['id']);
 
 		$response = $this->callApi('PATCH', 'sale/{id}/confirm', get: ['id' => $eSale['id']]);
 
@@ -1284,6 +1287,9 @@ class ImportTest extends ImportFixtureTest {
 
 		$eMethodCash = \payment\MethodLib::getByFqn($this->eStructure, \payment\MethodLib::CASH);
 
+		// Le client se crée avant le cahier : il écrit sur la structure partagée, ce qui interbloque une autre passe si les verrous du cahier sont déjà tenus
+		$cMethod = \payment\MethodLib::getForManualPayment($this->eStructure, $this->getCustomer());
+
 		$eRegister = new \cash\Register([
 			'paymentMethod' => $eMethodCash,
 			'hasAccounts' => FALSE,
@@ -1304,7 +1310,6 @@ class ImportTest extends ImportFixtureTest {
 		$eRegister = \cash\RegisterLib::getById($eRegister['id']);
 
 		// Ce que l'écran d'import annonce au cahier : les espèces du partage, et rien pour un autre moyen
-		$cMethod = \payment\MethodLib::getForManualPayment($this->eStructure, $this->getCustomer());
 		$eMethodCard = \payment\MethodLib::getByFqn($this->eStructure, \payment\MethodLib::CARD);
 
 		$this->assertEquals(10.00, ImportLib::getCashRegistered($this->eStructure, $cMethod, [$eMethodCash['id'] => 10.00, $eMethodCard['id'] => 1571.00]), 'les espèces annoncées au cahier');

@@ -29,9 +29,9 @@ class TownTrees {
 		[-19.92, -24.52, 'sapin', 2.876, 3.04, 6.853, false, false, 1.118, null, 9],
 		[27.32, -3.34, 'sapin', 2.358, 2.3, 7.137, true, true, 1.085, null, 10],
 		[73.71, -5.2, 'rond', 3.064, 1.36, 6.129, true, true, 1.025, 3.934, 11],
-		// Reculé de 1,46 m au nord de la place de la référence (z -38,8) : tout son tronc sort de l'aire du virage
-		// où le camion rentre par la rue du nord (`TownRoads.PARTS.depot`), et sa cime de la voie de ce camion
-		[-27.86, -40.26, 'rond', 1.425, 0.96, 7.035, true, true, 1.107, 4.524, 12],
+		// Reculé de 2,8 m au nord de la place de la référence (z -38,8) : tout son tronc sort de la terre peinte autour du virage
+		// où le camion rentre par la rue du nord (`TownRoads.getSoil()`), et sa cime de la voie de ce camion
+		[-27.86, -41.6, 'rond', 1.425, 0.96, 7.035, true, true, 1.107, 4.524, 12],
 		[58.77, -49.51, 'rond', 2.919, 4.18, 6.641, true, true, 1.132, 4.398, 14],
 		[-33.44, -35.89, 'sapin', 4.484, 5.33, 5.951, false, false, 0.956, null, 15],
 		[-13.49, -27.21, 'peuplier', 3.712, 5.5, 7.258, true, true, 1.061, 3.733, 16],
@@ -58,7 +58,9 @@ class TownTrees {
 		[-43.7, -13.5, 'fruitier', 0.163, 2.35, 5.332, true, true, 1.189, 3.722, 39],
 		[-19.24, 52.64, 'peuplier', 5.801, 0.77, 6.945, true, true, 1.035, 3.592, 40],
 		[-3.77, -47.43, 'sapin', 3.009, 0.66, 6.745, true, true, 1.081, null, 41],
-		[-30.92, 33.96, 'rond', 5.647, 4.68, 7.356, true, false, 1.187, 4.853, 42],
+		// Déplacé de 6,4 m à l'est de la place de la référence (x -30,92, z 33,96) : son tronc sort de la terre peinte entre la
+		// route du champ et le parvis de la préfecture (`TownRoads.getSoil()`)
+		[-24.8, 35.9, 'rond', 5.647, 4.68, 7.356, true, false, 1.187, 4.853, 42],
 		[-4.31, -25.14, 'sapin', 0.889, 5.84, 7.358, true, true, 1.136, null, 44],
 		[-13.83, 53.94, 'sapin', 2.612, 4.41, 7.693, true, true, 1.134, null, 46],
 		[70.49, -59.63, 'rond', 0.03, 4.94, 5.652, true, true, 0.953, 3.86, 47],
@@ -71,7 +73,9 @@ class TownTrees {
 		[-22.4, -47.11, 'rond', 4.844, 5.3, 6.376, false, false, 1.05, 4.142, 52],
 		[48.31, -43.26, 'rond', 1.238, 2.84, 7.305, true, true, 1.192, 4.882, 53],
 		[58.76, -56.54, 'rond', 3.369, 2.69, 5.872, true, true, 1.016, 3.8, 54],
-		[-19.83, 42.33, 'rond', 5.865, 2.94, 7.461, false, true, 1.199, 4.973, 55],
+		// Avancé de 3 cm à l'est de la place de la référence (x -19,83) : le milieu de son pied tombe dans la place que les
+		// poules prennent sans plan (`TownAnimals.getHens()`), et cet arbre n'est posé qu'avec un plan
+		[-19.8, 42.33, 'rond', 5.865, 2.94, 7.461, false, true, 1.199, 4.973, 55],
 		[-55.97, 7.89, 'rond', 4.983, 5.45, 6.077, true, true, 0.97, 4, 56],
 		[-31.24, -59.61, 'rond', 2.166, 0.62, 7.414, true, true, 1.189, 4.805, 57],
 		[-9.21, -43.85, 'rond', 1.732, 1.83, 6.31, false, false, 1.062, 4.2, 58],
@@ -79,9 +83,10 @@ class TownTrees {
 		[-9.82, -35.5, 'rond', 2.155, 2.94, 5.83, false, false, 0.949, 3.781, 157],
 		[8.31, -35.43, 'rond', 2.869, 1.48, 6.471, false, false, 1.123, 4.27, 158],
 		[4.95, -39.03, 'rond', 0.503, 3.64, 6.046, true, true, 0.974, 3.888, 159],
-		// Déplacé de 1,2 m à l'est-sud-est de la place de la référence (x 36,58, z -22,61) : le tracteur et la caisse d'un équipement,
-		// qui contournent la pile des investissements (`TownVehicles.ROUTES.tractor.fetch`), passent entre sa cime et cette pile
-		[37.68, -22.14, 'fruitier', 5.861, 4.25, 3.96, true, true, 0.926, 2.864, 160],
+		// Déplacé de 4,2 m au nord-est de la place de la référence (x 36,58, z -22,61) : son tronc sort de la terre peinte du
+		// sentier des associés, et sa cime du passage du tracteur et de la caisse d'un équipement, qui contournent la pile des
+		// investissements (`TownVehicles.ROUTES.tractor.fetch`)
+		[39.9, -25.2, 'fruitier', 5.861, 4.25, 3.96, true, true, 0.926, 2.864, 160],
 		[-24.77, 23.55, 'peuplier', 2.265, 5.8, 5.785, false, false, 0.869, 3.02, 161],
 		[-30.89, 26.68, 'rond', 3.758, 4.72, 7.541, false, false, 1.189, 4.95, 162],
 		[-14.87, -59.68, 'peuplier', 0.384, 3.95, 6.792, true, false, 1.035, 3.512, 163],
@@ -133,17 +138,15 @@ class TownTrees {
 	// Le retard d'un arbre à l'autre, en jours : jusqu'à un demi-mois de la référence
 	static LATE = Math.ceil(.5 * 365 / 12);
 
-	// Les fruits de la référence se rétrécissent vers le pivot de leur pièce, sur le tronc du fruitier : hauteurs du coeur et du
-	// pivot de son modèle, en mètres, dont le rapport ramène le pivot au coeur de chaque arbre
-	static FRUIT_PIVOT = { coeur: 3.1, pivot: 2.2 };
-
 	/**
 	 * L'année des arbres de la référence pour le décor (`MapSceneDecor.calendar()`), écrite en mois depuis le 1er janvier comme elle :
 	 * les feuilles poussent de m 2,3 à 4,2 et tombent de 9,7 à 10,8, le houppier d'un bloc ; les fruits viennent de 6,6 à 7,6 et
 	 * tombent de 9,4 à 9,9, sans retard ; la teinte multiplie la feuille ; d'un arbre à l'autre, le retard va jusqu'à un demi-mois et
 	 * le virage en prend la moitié. Un mois vaut 365 / 12 jours, et la chute se compte depuis le 1er octobre d'une année de 365
 	 * jours, comme le décor. La durée du virage du plan n'entre pas dans une teinte posée. Le houppier de chaque ligne de `rows` fond
-	 * vers son coeur, et ses fruits vers leur pivot, que le décor prend sur le tronc.
+	 * vers son coeur, que le décor prend sur le tronc, et ses fruits vers le même point : sous un houppier en couronne, un point du
+	 * tronc plus bas que le coeur ferait passer les fruits qui fondent sous le coeur, dans le creux où la couronne n'a pas de
+	 * feuilles.
 	 */
 	static calendar(rows) {
 
@@ -151,8 +154,6 @@ class TownTrees {
 		const october = 273;
 		const spring = [1.6, 1.5, .7];
 		const tint = [[0, spring], [2.3, spring], [4.4, [1, 1, 1]], [9, [1, 1, 1]], [9.35, [5.6, 1.4, .6]], [9.7, [8.5, .42, .4]], [10.9, [6.5, .3, .4]], [11.4, spring], [12, spring]];
-
-		const { coeur, pivot } = TownTrees.FRUIT_PIVOT;
 
 		// Un élément porte l'id de sa ligne (`getPlan()`)
 		const crown = e => rows[e.id - 1].coeur;
@@ -162,7 +163,7 @@ class TownTrees {
 			grow: { from: day(2.3), days: day(4.2 - 2.3) },
 			fall: { from: day(9.7) - october, days: day(10.8 - 9.7), fade: day(10.8 - 9.7) },
 			turn: { ...MapSceneDecor.calendar().turn, share: .5 },
-			fruit: { from: day(6.6), days: day(7.6 - 6.6), share: 0, fall: { from: day(9.4) - october, days: day(9.9 - 9.4) }, pivot: e => (crown(e) === null) ? null : crown(e) * pivot / coeur },
+			fruit: { from: day(6.6), days: day(7.6 - 6.6), share: 0, fall: { from: day(9.4) - october, days: day(9.9 - 9.4) }, pivot: crown },
 			tint: tint.map(([m, rgb]) => [day(m), rgb]),
 			crown
 		};
@@ -627,7 +628,9 @@ class TownTrees {
 				fruits: [...fruits.values()].map(({ points, color }) => {
 
 					const center = points.reduce((sum, point) => sum.add(point), new THREE.Vector3()).divideScalar(points.length);
-					const radius = Math.max(...points.map(point => point.distanceTo(center)));
+					// Un fruit est un dôme ouvert, dont la moyenne des sommets n'est pas le milieu : sa demi-largeur se lit entre ses deux
+					// sommets les plus éloignés
+					const radius = Math.max(...points.flatMap((point, i) => points.slice(i + 1).map(other => point.distanceTo(other)))) / 2;
 
 					return { center, color, at: mesh.localToWorld(center.clone()), radius: radius * e.size };
 

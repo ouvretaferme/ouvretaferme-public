@@ -32,7 +32,7 @@ a.dev-error-exit {
 .dev-error-php {
 	display: inline-block;
 	padding: 1rem;
-	background-color: white;
+	background-color: var(--background-surface, white);
 	border:2px #008 solid;
 	border-radius: 5px;
 	margin-right: 5px;

@@ -1,6 +1,8 @@
 <?php
 namespace financialYear;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Le point de clôture « Autoconsommation » (`ClosingSelfConsumptionLib`), sur F2 (décor de
  * `SelfConsumptionFixtureTest`) : le relevé des ventes par client, les valeurs enregistrées d'un geste et leurs
@@ -14,6 +16,23 @@ namespace financialYear;
  */
 class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 
+	use \structure\PageReplayFixture;
+
+	/** La contrepartie de l'autoconsommation, selon la forme juridique et le compte que désigne la fiche du client. */
+	const COUNTERPARTS = [
+		'108' => [\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL, NULL],
+		'45511' => [self::LEGAL_CATEGORY_COMPANY, '45511'],
+	];
+
+	public function tearDown(): void {
+
+		parent::tearDown();
+
+		// Le compte des cagnottes posé dans la transaction resterait en mémoire après son annulation
+		\selling\ConfigurationLib::forget($this->eStructure);
+
+	}
+
 	/**
 	 * Exploitant individuel, une vente de 1 000,00 HT : la valeur de 1 000,00 donne 108 D / 73 C, au livre des
 	 * recettes comme au réel (R17). La TVA à rendre est due s'il est assujetti, et le point n'est complet
@@ -24,15 +43,16 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
 			$label = self::label($accountingMode, $hasVat);
+			$vatRate = $hasVat ? 5.5 : 0.0;
 			$isAccounting = ($accountingMode === FinancialYear::ACCOUNTING);
 
 			$this->setRegime($accountingMode, $hasVat, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
 
 			$eCustomer = $this->createCustomer('Exploitant', NULL);
-			$this->createSale($eCustomer, 1000.0, 5.5, '2026-06-15');
+			$this->createSale($eCustomer, 1000.0, $vatRate, '2026-06-15');
 
 			$data = $this->getData();
-			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31');
+			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, $vatRate, '2026-12-31');
 
 			$this->assertEquals([$index], array_keys($data['rows']), $label.', une ligne pour le client et son taux');
 			$this->assertEquals(1, $data['rows'][$index]['sales'], $label.', une vente');
@@ -78,7 +98,8 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 	/**
 	 * Société, deux ventes au même client : 1 000,00 à 20 % et 333,33 à 5,5 %, deux lignes. Assujettie au réel,
 	 * 1 000,00 × 20 % = 200,00 et 333,33 × 5,5 % = 18,333 15 → 18,33, débit 1 200,00 et 351,66 au compte courant ;
-	 * non assujettie, aucun 4457. Aucune TVA à rendre en société (R18).
+	 * non assujettie, les deux ventes sont sans TVA, une ligne de 1 333,33 et aucun 4457. Aucune TVA à rendre en
+	 * société (R18).
 	 */
 	public function testCompanyTwoRates(): void {
 
@@ -97,38 +118,40 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			$data = $this->getData();
 			$indexTwenty = ClosingSelfConsumptionLib::getIndex($eCustomer, 20.0, '2026-12-31');
 			$indexFive = ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31');
-
-			$this->assertEquals(2, count($data['rows']), $label.', une ligne par taux');
-
-			$this->save($data, ['value' => [$indexTwenty => '1000', $indexFive => '333.33']]);
-
-			$data = $this->getData();
+			$indexZero = ClosingSelfConsumptionLib::getIndex($eCustomer, 0.0, '2026-12-31');
 
 			// Au livre comme au réel (R17)
 			if($hasVat) {
-				$expectedTwenty = [
-					['45511', \journal\Operation::DEBIT, 1200.0],
-					['73', \journal\Operation::CREDIT, 1000.0],
-					['44571', \journal\Operation::CREDIT, 200.0],
-				];
-				$expectedFive = [
-					['45511', \journal\Operation::DEBIT, 351.66],
-					['73', \journal\Operation::CREDIT, 333.33],
-					['44571', \journal\Operation::CREDIT, 18.33],
+				$values = [$indexFive => '333.33', $indexTwenty => '1000'];
+				$expected = [
+					$indexFive => [
+						['45511', \journal\Operation::DEBIT, 351.66],
+						['73', \journal\Operation::CREDIT, 333.33],
+						['44571', \journal\Operation::CREDIT, 18.33],
+					],
+					$indexTwenty => [
+						['45511', \journal\Operation::DEBIT, 1200.0],
+						['73', \journal\Operation::CREDIT, 1000.0],
+						['44571', \journal\Operation::CREDIT, 200.0],
+					],
 				];
 			} else {
-				$expectedTwenty = [
-					['45511', \journal\Operation::DEBIT, 1000.0],
-					['73', \journal\Operation::CREDIT, 1000.0],
-				];
-				$expectedFive = [
-					['45511', \journal\Operation::DEBIT, 333.33],
-					['73', \journal\Operation::CREDIT, 333.33],
+				$values = [$indexZero => '1333.33'];
+				$expected = [
+					$indexZero => [
+						['45511', \journal\Operation::DEBIT, 1333.33],
+						['73', \journal\Operation::CREDIT, 1333.33],
+					],
 				];
 			}
 
-			$this->assertEquals($expectedTwenty, $this->readGroup($data['rows'][$indexTwenty]['eSelfConsumption']['hash']), $label.', à 20 %');
-			$this->assertEquals($expectedFive, $this->readGroup($data['rows'][$indexFive]['eSelfConsumption']['hash']), $label.', à 5,5 %');
+			$this->assertEquals(array_keys($expected), array_keys($data['rows']), $label.', une ligne par taux');
+
+			$this->save($data, ['value' => $values]);
+
+			$data = $this->getData();
+
+			$this->assertEquals($expected, array_map(fn(array $row) => $this->readGroup($row['eSelfConsumption']['hash']), $data['rows']), $label.', l\'écriture de chaque ligne');
 
 			$this->assertFalse($data['reversal']['isDue'], $label.', aucune TVA à rendre en société');
 			$this->assertTrue($data['isComplete'], $label.', le point est complet');
@@ -157,18 +180,19 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
 			$label = self::label($accountingMode, $hasVat);
+			$vatRate = $hasVat ? 5.5 : 0.0;
 			$isAccounting = ($accountingMode === FinancialYear::ACCOUNTING);
 
 			$this->setRegime($accountingMode, $hasVat, \structure\StructureSetting::CATEGORIE_GAEC, FinancialYear::EXEMPTION);
 
 			$eCustomerFirst = $this->createCustomer('Premier', '45511');
 			$eCustomerSecond = $this->createCustomer('Second', '45512');
-			$this->createSale($eCustomerFirst, 600.0, 5.5, '2026-05-02');
-			$this->createSale($eCustomerSecond, 400.0, 5.5, '2026-05-03');
+			$this->createSale($eCustomerFirst, 600.0, $vatRate, '2026-05-02');
+			$this->createSale($eCustomerSecond, 400.0, $vatRate, '2026-05-03');
 
 			$this->save($this->getData(), ['value' => [
-				ClosingSelfConsumptionLib::getIndex($eCustomerFirst, 5.5, '2026-12-31') => '600',
-				ClosingSelfConsumptionLib::getIndex($eCustomerSecond, 5.5, '2026-12-31') => '400',
+				ClosingSelfConsumptionLib::getIndex($eCustomerFirst, $vatRate, '2026-12-31') => '600',
+				ClosingSelfConsumptionLib::getIndex($eCustomerSecond, $vatRate, '2026-12-31') => '400',
 			]]);
 
 			$data = $this->getData();
@@ -308,11 +332,129 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$data = $this->getData();
 
 		$this->assertFalse($data['isEditable'], 'un exercice clos ne se modifie plus');
+
+		// L'écran part des valeurs enregistrées, jamais de valeurs saisies : il relit ce qui est passé, sans geste
+		$html = new ClosingSelfConsumptionUi()->closeCheckDetail($this->eStructure, $this->eFinancialYear, $data);
+		$this->assertEquals([TRUE, FALSE], [str_contains($html, s("Écritures passées")), str_contains($html, s("Reprenez les écritures"))], 'exercice clos : les écritures passées, aucune demande de les reprendre');
+
 		$fw = new \FailWatch();
 		$this->save($data, ['value' => [$index => '900']]);
 
 		$this->assertTrue($fw->ko(), 'aucune valeur ne s\'y change');
 		$this->assertEquals(1000.0, (float)$this->getData()['rows'][$index]['eSelfConsumption']['value'], 'la valeur enregistrée reste');
+
+	}
+
+	/**
+	 * Clos entre la lecture de la page et le geste : la reconnaissance, comme son retrait, se juge sous le verrou et ne
+	 * change rien au point de l'exercice clos.
+	 */
+	public function testRecognitionOnAStaleYearIsRefused(): void {
+
+		foreach([TRUE, FALSE] as $isRecognized) {
+
+			$label = $isRecognized ? 'reconnaître' : 'ne plus reconnaître';
+
+			// Un exercice terminé : le point d'un exercice en cours ne se coche pas
+			$this->setClock('2027-02-01 10:00:00');
+
+			$this->setRegime(FinancialYear::ACCOUNTING, TRUE, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
+
+			$eFinancialYearStale = FinancialYearLib::getById($this->eFinancialYear['id']);
+
+			if($isRecognized === FALSE) {
+				CheckLib::verify($this->eFinancialYear, ClosingSelfConsumptionLib::CHECK_MANUAL, ['amount' => 500.0]);
+			}
+
+			$before = CheckLib::getByFinancialYear($this->eFinancialYear)->getColumn('checkKey');
+
+			$this->assertTrue($eFinancialYearStale->acceptCheck(), $label.' : contrôle du décor, l\'exercice lu accepte le geste');
+
+			// Le texte du refus lit la tenue de l'exercice que la page a chargé
+			\structure\Structure::getConnected()['eFinancialYear'] = $eFinancialYearStale;
+
+			// La clôture concurrente, sans le Lib : seul compte ici le statut qu'elle écrit
+			FinancialYear::model()->update($this->eFinancialYear, ['status' => FinancialYear::CLOSE, 'closeDate' => '2027-02-01 09:59:00']);
+
+			$fail = NULL;
+
+			try {
+				ClosingSelfConsumptionLib::recognizeManual($eFinancialYearStale, ['signature' => ['amount' => 500.0]], $isRecognized);
+			} catch(\FailAction $e) {
+				$fail = $e->getFailWatch()->format()[0][1] ?? NULL;
+			}
+
+			$this->assertTrue(str_starts_with((string)$fail, 'Quelqu\'un vient de clôturer cet exercice'), $label.' : refusé par un message, lu '.$fail);
+			$this->assertEquals($before, CheckLib::getByFinancialYear($this->eFinancialYear)->getColumn('checkKey'), $label.' : le point ne bouge pas');
+
+			$this->tearDown();
+			$this->setUp();
+
+		}
+
+	}
+
+	/**
+	 * Quelqu'un clôture pendant que la page reste ouverte : chacun de ses gestes reçoit un message, et rien n'est
+	 * écrit. Sur le même exercice encore ouvert, l'enregistrement passe : le refus vient bien de la clôture.
+	 */
+	public function testGesturesOfClosedFinancialYear(): void {
+
+		$eUser = \user\ConnectionLib::getOnline();
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) use($eUser) {
+
+			$label = self::label($accountingMode, $hasVat);
+			$vatRate = $hasVat ? 5.5 : 0.0;
+
+			$this->setRegime($accountingMode, $hasVat, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
+
+			$eCustomer = $this->createCustomer('Exploitant', NULL);
+			$this->createSale($eCustomer, 1000.0, $vatRate, '2026-06-15');
+
+			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, $vatRate, '2026-12-31');
+			$input = ['id' => (string)$this->eFinancialYear['id']];
+
+			$thrown = $this->replayPage('financialYear/selfConsumption', 'doSave', 'POST', $eUser, $input + ['value' => [$index => '1000']], ['structure' => (string)self::STRUCTURE]);
+			$this->assertEquals(\ReloadAction::class, $thrown::class, $label.', exercice ouvert : la valeur est enregistrée, lu : '.$this->describeThrown($thrown));
+
+			$this->closeFinancialYear();
+
+			$before = $this->readWritten();
+
+			foreach([
+				'doSave' => ['value' => [$index => '900']],
+				'doReversal' => ['amount' => '10'],
+				'doDeleteReversal' => [],
+				'doRecognizeManual' => [],
+				'doUnrecognizeManual' => [],
+			] as $action => $posted) {
+
+				$thrown = $this->replayPage('financialYear/selfConsumption', $action, 'POST', $eUser, $input + $posted, ['structure' => (string)self::STRUCTURE]);
+
+				$this->assertEquals(
+					'financialYear\\FinancialYear::checkClosed',
+					($thrown instanceof \FailAction) ? new \ReflectionProperty(\FailAction::class, 'fail')->getValue($thrown) : NULL,
+					$label.', '.$action.' : le message de la clôture, lu : '.$this->describeThrown($thrown)
+				);
+				$this->assertEquals($before, $this->readWritten(), $label.', '.$action.' : rien n\'est écrit');
+
+			}
+
+			$this->forgetSales();
+
+		});
+
+	}
+
+	/** Les valeurs et les montants enregistrés, et le nombre d'écritures de l'exercice. */
+	private function readWritten(): array {
+
+		return [
+			SelfConsumption::model()->select(['id', 'value'])->whereFinancialYear($this->eFinancialYear)->sort(['id' => SORT_ASC])->getCollection()->getColumn('value'),
+			SelfConsumptionReversal::model()->whereFinancialYear($this->eFinancialYear)->count(),
+			\journal\Operation::model()->whereFinancialYear($this->eFinancialYear)->count(),
+		];
 
 	}
 
@@ -339,6 +481,15 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		\structure\ConfigurationLib::forget($this->eStructure);
 
 		$eCustomer = $this->createCustomer('Associé', '45511');
+
+		// Sans build() : les deux ventes se créent après le changement, sous le réglage que la tâche de la nuit aurait posé.
+		// Celle de mars, saisie après coup, porte donc une TVA que sa période écarte
+		\structure\Configuration::model()
+			->whereStructure($this->eStructure)
+			->update(['hasVat' => TRUE]);
+
+		\structure\ConfigurationLib::forget($this->eStructure);
+
 		$this->createSale($eCustomer, 300.0, 20.0, '2026-03-10');
 		$this->createSale($eCustomer, 500.0, 20.0, '2026-09-10');
 
@@ -405,8 +556,8 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$this->setRegime(FinancialYear::CASH_RECEIPTS, FALSE, self::LEGAL_CATEGORY_COMPANY);
 
 		$eCustomer = $this->createCustomer('Associé', NULL);
-		$this->createSale($eCustomer, 500.0, 5.5, '2026-05-10');
-		$index = ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31');
+		$this->createSale($eCustomer, 500.0, 0.0, '2026-05-10');
+		$index = ClosingSelfConsumptionLib::getIndex($eCustomer, 0.0, '2026-12-31');
 
 		$this->save($this->getData(), ['value' => [$index => '500']]);
 
@@ -431,8 +582,8 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		\account\AccountLib::emptyCache($this->eStructure, $this->eFinancialYear);
 
 		$eCustomer = $this->createCustomer('Exploitant', NULL);
-		$this->createSale($eCustomer, 300.0, 5.5, '2026-06-15');
-		$index = ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31');
+		$this->createSale($eCustomer, 300.0, 0.0, '2026-06-15');
+		$index = ClosingSelfConsumptionLib::getIndex($eCustomer, 0.0, '2026-12-31');
 
 		$this->save($this->getData(), ['value' => [$index => '300']]);
 
@@ -459,13 +610,17 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			$this->setRegime($accountingMode, $hasVat, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
 
 			$eCustomer = $this->createCustomer('Exploitant', NULL);
-			$eSaleImported = $this->createSale($eCustomer, 100.0, 20.0, '2026-02-10');
-			$this->createSale($eCustomer, 250.0, 5.5, '2026-02-11');
+			$eSaleImported = $this->createSale($eCustomer, 100.0, $hasVat ? 20.0 : 0.0, '2026-02-10');
+			$this->createSale($eCustomer, 250.0, $hasVat ? 5.5 : 0.0, '2026-02-11');
+
+			$amountImported = $hasVat ? 120.0 : 100.0;
+			$indexImported = ClosingSelfConsumptionLib::getIndex($eCustomer, $hasVat ? 20.0 : 0.0, '2026-12-31');
+			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, $hasVat ? 5.5 : 0.0, '2026-12-31');
 
 			// Le groupe que l'ancien import écrivait pour une vente : 108 D / 73 C sous la lettre de l'autoconsommation
 			$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_SELF_CONSUMPTION);
-			$this->writeLine('2026-02-10', $hash, '108', \journal\Operation::DEBIT, 120.0);
-			$this->writeLine('2026-02-10', $hash, '73', \journal\Operation::CREDIT, 120.0);
+			$this->writeLine('2026-02-10', $hash, '108', \journal\Operation::DEBIT, $amountImported);
+			$this->writeLine('2026-02-10', $hash, '73', \journal\Operation::CREDIT, $amountImported);
 
 			// Sans le Lib : l'import qui marquait la vente n'existe plus, le cas pose la trace qu'il a laissée
 			\selling\Sale::model()
@@ -474,9 +629,9 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 
 			$data = $this->getData();
 
-			$this->assertEquals([ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31')], array_keys($data['rows']), $label.', le relevé ne montre que la vente non importée');
-			$this->assertEquals(250.0, $data['rows'][ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31')]['amountExcludingVat'], $label.', son total hors taxe');
-			$this->assertEquals(['count' => 1, 'amount' => 120.0], $data['importedSales'], $label.', 1 vente importée, 120,00 TTC');
+			$this->assertEquals([$index], array_keys($data['rows']), $label.', le relevé ne montre que la vente non importée');
+			$this->assertEquals(250.0, $data['rows'][$index]['amountExcludingVat'], $label.', son total hors taxe');
+			$this->assertEquals(['count' => 1, 'amount' => $amountImported], $data['importedSales'], $label.', 1 vente importée, à son prix TTC');
 			$this->assertEquals(0.0, $data['manual']['amount'], $label.', son 73 n\'est pas compté comme une écriture à la main');
 
 			\journal\OperationLib::deleteByHash($hash);
@@ -485,7 +640,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 
 			$this->assertEquals(NULL, \selling\SaleLib::getById($eSaleImported['id'])['accountingHash'], $label.', le groupe supprimé, la vente n\'est plus marquée');
 			$this->assertEquals(['count' => 0, 'amount' => 0.0], $data['importedSales'], $label.', elle quitte le signal');
-			$this->assertEquals(100.0, $data['rows'][ClosingSelfConsumptionLib::getIndex($eCustomer, 20.0, '2026-12-31')]['amountExcludingVat'], $label.', et revient au relevé');
+			$this->assertEquals($hasVat ? 100.0 : 350.0, $data['rows'][$indexImported]['amountExcludingVat'], $label.', et revient au relevé, sans TVA sur la même ligne que l\'autre');
 
 			$this->forgetSales();
 
@@ -494,24 +649,26 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 	}
 
 	/**
-	 * Une vente de 200,00 HT à 5,5 % à l'exploitant déclaré, réglée par un virement de 211,00 rapproché : l'import
-	 * du règlement crédite le 108, contre la banque au réel, le mouvement rapproché en tenant lieu au livre des
-	 * recettes, et aucun produit. La vente reste au relevé pour 200,00, et sa valeur saisie donne 108 D / 73 C :
-	 * elle n'est comptée qu'une fois, au 73. Les deux lignes du 108 ont le tiers du client. Le 108 garde au crédit
-	 * les 11,00 de TVA que la vente du décor facture dans les quatre régimes, la valeur prélevée par un exploitant
-	 * individuel n'étant pas taxée à la clôture (`SelfConsumptionLib::isTaxed()`).
+	 * Une vente de 200,00 HT à l'exploitant déclaré, réglée par un virement rapproché, de 211,00 à 5,5 % ou de 200,00
+	 * sans TVA : l'import du règlement crédite le 108, contre la banque au réel, le mouvement rapproché en tenant lieu au
+	 * livre des recettes, et aucun produit. La vente reste au relevé pour 200,00, et sa valeur saisie donne 108 D / 73 C :
+	 * elle n'est comptée qu'une fois, au 73. Les deux lignes du 108 ont le tiers du client. Assujettie, le 108 garde au
+	 * crédit les 11,00 de TVA que la vente facture, la valeur prélevée par un exploitant individuel n'étant pas taxée à
+	 * la clôture (`SelfConsumptionLib::isTaxed()`).
 	 */
 	public function testPaidSaleIsCountedOnce(): void {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
 			$label = self::label($accountingMode, $hasVat);
+			$vatRate = $hasVat ? 5.5 : 0.0;
 
 			$this->setRegime($accountingMode, $hasVat, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
 
 			$eCustomer = $this->createCustomer('Exploitant', NULL);
-			$eSale = $this->createSale($eCustomer, 200.0, 5.5, '2026-04-10');
+			$eSale = $this->createSale($eCustomer, 200.0, $vatRate, '2026-04-10');
 			$amount = $eSale['priceIncludingVat'];
+			$this->assertEquals($hasVat ? 211.0 : 200.0, $amount, $label.', le prix de la vente');
 
 			$eCashflow = $this->createSaleReconciled($eSale, '2026-04-12', $amount);
 
@@ -532,7 +689,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			$this->assertTrue(\journal\OperationCashflow::model()->whereCashflow($eCashflow)->whereHash($ePayment['accountingHash'])->exists(), $label.', ses écritures tiennent au mouvement rapproché');
 
 			$data = $this->getData();
-			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31');
+			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, $vatRate, '2026-12-31');
 
 			$this->assertEquals(1, $data['rows'][$index]['sales'], $label.', la vente reste au relevé');
 			$this->assertEquals(200.0, $data['rows'][$index]['amountExcludingVat'], $label.', pour son total hors taxe');
@@ -560,20 +717,22 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 	}
 
 	/**
-	 * Le même cas encaissé au cahier de caisse : l'encaissement de 211,00 crédite le 108 contre la caisse, et la
-	 * vente reste au relevé.
+	 * Le même cas encaissé au cahier de caisse : l'encaissement de 211,00, ou de 200,00 sans TVA, crédite le 108
+	 * contre la caisse, et la vente reste au relevé.
 	 */
 	public function testRegisterSaleIsCountedOnce(): void {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
 			$label = self::label($accountingMode, $hasVat);
+			$vatRate = $hasVat ? 5.5 : 0.0;
 
 			$this->setRegime($accountingMode, $hasVat, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
 
 			$eCustomer = $this->createCustomer('Exploitant', NULL);
-			$eSale = $this->createSale($eCustomer, 200.0, 5.5, '2026-04-10');
+			$eSale = $this->createSale($eCustomer, 200.0, $vatRate, '2026-04-10');
 			$amount = $eSale['priceIncludingVat'];
+			$this->assertEquals($hasVat ? 211.0 : 200.0, $amount, $label.', le prix de la vente');
 
 			[$eRegister, $eCash] = $this->createSaleInRegister($eSale, '2026-04-12');
 
@@ -590,11 +749,121 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			], $this->readGroupSorted($hash), $label.', l\'encaissement crédite le 108 contre la caisse');
 
 			$data = $this->getData();
-			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31');
+			$index = ClosingSelfConsumptionLib::getIndex($eCustomer, $vatRate, '2026-12-31');
 
 			$this->assertEquals(200.0, $data['rows'][$index]['amountExcludingVat'], $label.', la vente reste au relevé');
 			$this->assertEquals(['count' => 0, 'amount' => 0.0], $data['importedSales'], $label.', sans être signalée');
 			$this->assertEquals(0, $this->countProductLines([$hash]), $label.', rien au 70');
+
+			$this->forgetSales();
+
+		});
+
+	}
+
+	/**
+	 * Une vente et un retour de 50,00 TTC, au compte de l'exploitant individuel et au compte courant d'un associé, réglés
+	 * par un virement rapproché : 47,39 HT à 5,5 %, soit 2,61 de TVA, ou 50,00 sans TVA. Le règlement débite le 512 au
+	 * libellé du virement et crédite la contrepartie, le remboursement fait l'inverse, à l'export comme à l'import. Au
+	 * livre des recettes, la contrepartie est seule. Les lignes sont comparées en entier : ni 70 ni 4457.
+	 */
+	public function testPaymentAndRefundByBankOperation(): void {
+
+		$this->openAssociateAccount('45511');
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			foreach(self::COUNTERPARTS as $counterpart => [$legalCategory, $accountNumber]) {
+
+				$this->setRegime($accountingMode, $hasVat, $legalCategory);
+
+				foreach([50.0, -50.0] as $amount) {
+
+					$label = self::label($accountingMode, $hasVat).', '.$counterpart.', '.$amount;
+
+					$eSale = $this->createSaleFifty($this->createCustomer('Réglé en banque', $accountNumber), $amount, $hasVat);
+
+					$this->assertEquals($amount, $eSale['priceIncludingVat'], $label.', le prix de la vente');
+
+					$this->createSaleReconciled($eSale, '2026-04-12', $amount);
+
+					$this->assertEquals(
+						$this->getSettlementLines($accountingMode, $amount, (string)$counterpart, \account\AccountSetting::BANK_ACCOUNT_CLASS, 'Virement du décor', (string)$eSale['document']),
+						$this->exportSale($eSale),
+						$label.', à l\'export'
+					);
+
+					$this->importMonth('sale', '2026-04-01', new \cash\Register());
+
+					$this->assertEquals(
+						$this->getSettlementLines($accountingMode, $amount, (string)$counterpart, \account\AccountSetting::BANK_ACCOUNT_CLASS, 'Virement du décor', \selling\SaleUi::getName($eSale)),
+						$this->readPaymentLines($eSale),
+						$label.', à l\'import'
+					);
+
+				}
+
+			}
+
+			$this->forgetSales();
+
+		});
+
+	}
+
+	/**
+	 * Les mêmes montants sans opération bancaire. L'import ne prend un tel règlement que par la cagnotte, au compte des
+	 * cagnottes de la structure. L'export prend les deux : la cagnotte à ce même compte, un autre mode au compte d'attente.
+	 */
+	public function testPaymentAndRefundWithoutBankOperation(): void {
+
+		$this->openAssociateAccount('45511');
+
+		\selling\ConfigurationLib::updateProperty($this->eStructure, 'walletCustomerAccountNumber', '4191');
+
+		$eMethodWallet = \bank\BankFixtureTest::createMethodByFqn($this->eStructure, \payment\MethodLib::WALLET, 'Cagnotte');
+		$eMethodTransfer = \bank\BankFixtureTest::createTransferMethod($this->eStructure);
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) use ($eMethodWallet, $eMethodTransfer) {
+
+			foreach(self::COUNTERPARTS as $counterpart => [$legalCategory, $accountNumber]) {
+
+				$this->setRegime($accountingMode, $hasVat, $legalCategory);
+
+				foreach([50.0, -50.0] as $amount) {
+
+					$label = self::label($accountingMode, $hasVat).', '.$counterpart.', '.$amount;
+
+					$eSaleTransfer = $this->createSalePaid($this->createCustomer('Réglé sans banque', $accountNumber), $amount, $hasVat, $eMethodTransfer);
+
+					$this->assertEquals(
+						$this->getSettlementLines($accountingMode, $amount, (string)$counterpart, (string)\account\AccountSetting::WAITING_ACCOUNT_SUBCLASS, (string)$eSaleTransfer['document'], (string)$eSaleTransfer['document']),
+						$this->exportSale($eSaleTransfer),
+						$label.', virement sans opération, à l\'export'
+					);
+
+					$eCustomerWallet = $this->createCustomer('Réglé par cagnotte', $accountNumber);
+					\payment\WalletLib::enable($eCustomerWallet, 200.0);
+
+					$eSaleWallet = $this->createSalePaid(\selling\CustomerLib::getById($eCustomerWallet['id']), $amount, $hasVat, $eMethodWallet);
+
+					$this->assertEquals(
+						$this->getSettlementLines($accountingMode, $amount, (string)$counterpart, '4191', (string)$eSaleWallet['document'], (string)$eSaleWallet['document']),
+						$this->exportSale($eSaleWallet),
+						$label.', cagnotte, à l\'export'
+					);
+
+					$this->importMonth('wallet', '2026-04-01', new \cash\Register());
+
+					$this->assertEquals(
+						$this->getSettlementLines($accountingMode, $amount, (string)$counterpart, '4191', \selling\SaleUi::getName($eSaleWallet), \selling\SaleUi::getName($eSaleWallet)),
+						$this->readPaymentLines($eSaleWallet),
+						$label.', cagnotte, à l\'import'
+					);
+
+				}
+
+			}
 
 			$this->forgetSales();
 
@@ -641,7 +910,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 	}
 
 	/**
-	 * Une vente de 100,00 HT à 20 % réglée par deux virements de 60,00, le premier importé quand le client était
+	 * Une vente de 120,00 TTC réglée par deux virements de 60,00, le premier importé quand le client était
 	 * ordinaire : à l'engagement la pièce de la vente entre avec lui, au livre des recettes il écrit le produit.
 	 * Déclaré ensuite, le client n'y change rien, la vente étant déjà au journal au prix de vente : le second
 	 * règlement solde le 411 à l'engagement et écrit le produit au livre des recettes, rien au 108, et l'export
@@ -660,7 +929,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			// Sans le Lib : la fiche passe par l'écran comptable du client, que le cas n'a pas à traverser
 			\selling\Customer::model()->update($eCustomer, ['accountingNature' => NULL]);
 
-			$eSale = $this->createSale($eCustomer, 100.0, 20.0, '2026-05-10');
+			$eSale = $this->createSale($eCustomer, $hasVat ? 100.0 : 120.0, $hasVat ? 20.0 : 0.0, '2026-05-10');
 
 			// À l'engagement, une pièce dont un article n'a pas de compte attend, et ses règlements avec elle
 			$this->setItemsAccount($eSale);
@@ -713,21 +982,22 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
 			$label = self::label($accountingMode, $hasVat);
+			$vatRate = $hasVat ? 5.5 : 0.0;
 
 			$this->setRegime($accountingMode, $hasVat, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
 
 			$eCustomerAbsent = $this->createCustomer('Absent du relevé', NULL);
 			$eCustomerWritten = $this->createCustomer('Au relevé', NULL);
 
-			$eSaleAbsent = $this->createSale($eCustomerAbsent, 100.0, 5.5, '2026-12-10');
-			$eSaleWritten = $this->createSale($eCustomerWritten, 100.0, 5.5, '2026-12-10');
+			$eSaleAbsent = $this->createSale($eCustomerAbsent, 100.0, $vatRate, '2026-12-10');
+			$eSaleWritten = $this->createSale($eCustomerWritten, 100.0, $vatRate, '2026-12-10');
 
 			foreach([$eSaleAbsent, $eSaleWritten] as $eSale) {
 				$this->setItemsAccount($eSale);
 				$this->createSaleReconciled($eSale, '2026-12-20', $eSale['priceIncludingVat']);
 			}
 
-			$this->createSelfConsumption($eCustomerWritten, 100.0);
+			$this->createSelfConsumption($eCustomerWritten, 100.0, $vatRate);
 
 			$this->closeFinancialYear();
 
@@ -761,7 +1031,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$sales = [];
 
 		foreach(['2026-03-10', '2026-03-11', '2026-03-12', '2026-03-13'] as $date) {
-			$eSale = $this->createSale($eCustomer, 100.0, 5.5, $date);
+			$eSale = $this->createSale($eCustomer, 100.0, 0.0, $date);
 			$this->createSaleReconciled($eSale, $date, $eSale['priceIncludingVat']);
 			$sales[] = $eSale['id'];
 		}
@@ -796,15 +1066,15 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$this->setRegime(FinancialYear::CASH_RECEIPTS, FALSE, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
 
 		$eCustomer = $this->createCustomer('Exploitant', NULL);
-		$eSaleNeverPaid = $this->createSale($eCustomer, 80.0, 5.5, '2026-03-04');
-		$this->createSale($eCustomer, 45.5, 5.5, '2026-03-05');
+		$eSaleNeverPaid = $this->createSale($eCustomer, 80.0, 0.0, '2026-03-04');
+		$this->createSale($eCustomer, 45.5, 0.0, '2026-03-05');
 
 		// Sans le Lib : le statut de paiement se pose par l'écran de la vente, que le cas n'a pas à traverser
 		\selling\Sale::model()
 			->whereId($eSaleNeverPaid)
 			->update(['paymentStatus' => \selling\Sale::NEVER_PAID]);
 
-		$row = $this->getData()['rows'][ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31')];
+		$row = $this->getData()['rows'][ClosingSelfConsumptionLib::getIndex($eCustomer, 0.0, '2026-12-31')];
 
 		$this->assertEquals(2, $row['sales'], 'les deux ventes, la jamais payée comprise');
 		$this->assertEquals(125.5, $row['amountExcludingVat'], '80,00 + 45,50');
@@ -822,7 +1092,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$eCustomer = $this->createCustomer('Exploitant', NULL);
 		$this->createSale($eCustomer, 1000.0, 5.5, '2026-06-15');
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$this->writeLine('2026-12-31', $hash, '108', \journal\Operation::DEBIT, 500.0);
 		$eOperation = $this->writeLine('2026-12-31', $hash, '73', \journal\Operation::CREDIT, 500.0);
 
@@ -831,6 +1101,9 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 		$this->assertEquals(500.0, $data['manual']['amount'], 'l\'écriture à la main est relevée');
 		$this->assertFalse($data['manual']['isRecognized'], 'sans être reconnue');
 		$this->assertFalse($data['isValueComplete'], 'la valeur reste à dire');
+
+		// Un exercice terminé : le point d'un exercice en cours ne se coche pas
+		$this->setClock('2027-02-01 10:00:00');
 
 		ClosingSelfConsumptionLib::recognizeManual($this->eFinancialYear, $data['manual'], TRUE);
 
@@ -893,6 +1166,50 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 
 	}
 
+	/**
+	 * Le montant et son groupe sont enregistrés dans une seule transaction : le verrou pris sur l'exercice par le premier
+	 * dure jusqu'au second. Le compte débité, consulté pendant l'écriture du groupe, relève les transactions ouvertes :
+	 * celle du geste et celle de l'écriture, en plus de celle du test.
+	 */
+	public function testReversalIsSavedInOneTransaction(): void {
+
+		$this->setRegime(FinancialYear::ACCOUNTING, TRUE, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
+
+		$eCustomer = $this->createCustomer('Exploitant', NULL);
+		$this->createSale($eCustomer, 1000.0, 5.5, '2026-06-15');
+		$this->save($this->getData(), ['value' => [ClosingSelfConsumptionLib::getIndex($eCustomer, 5.5, '2026-12-31') => '1000']]);
+
+		$data = $this->getData();
+
+		$eSelfConsumptionReversal = ClosingSelfConsumptionLib::prepareReversal($this->eFinancialYear, $data, ['amount' => '37.50', 'account' => '6352']);
+
+		$eAccountDebit = new class($eSelfConsumptionReversal['eAccountDebit']->getArrayCopy()) extends \account\Account {
+
+			public static array $transactions = [];
+
+			public function notEmpty(): bool {
+				self::$transactions[] = array_sum(new \ReflectionProperty(\ModuleModel::class, 'dbTransactionStack')->getValue());
+				return parent::notEmpty();
+			}
+
+		};
+
+		$eSelfConsumptionReversal['eAccountDebit'] = $eAccountDebit;
+
+		$before = array_sum(new \ReflectionProperty(\ModuleModel::class, 'dbTransactionStack')->getValue());
+
+		$fw = new \FailWatch();
+		ClosingSelfConsumptionLib::saveReversal($eSelfConsumptionReversal);
+
+		$this->assertTrue($fw->ok(), 'le montant et son groupe sont enregistrés, lu : '.json_encode($fw->get()));
+		$this->assertEquals([
+			['6352', \journal\Operation::DEBIT, 37.5],
+			['44552', \journal\Operation::CREDIT, 37.5],
+		], $this->readGroup($eSelfConsumptionReversal['hash']), 'le groupe est passé');
+		$this->assertEquals($before + 2, $eAccountDebit::$transactions[0] ?? NULL, 'le groupe est écrit dans la transaction du montant');
+
+	}
+
 	/** Comme la page : la préparation, puis l'écriture quand rien n'y a été refusé. */
 	private function save(array $data, array $posted): void {
 
@@ -942,7 +1259,6 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			'customer' => $eCustomer,
 			'type' => $eCustomer['type'],
 			'taxes' => \selling\Sale::EXCLUDING,
-			'hasVat' => TRUE,
 			'vatApplication' => \selling\Sale::NORMAL,
 			'preparationStatus' => \selling\Sale::DELIVERED,
 			'deliveredAt' => $deliveredAt,
@@ -950,6 +1266,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			'shopDate' => new \shop\Date(),
 		]);
 
+		\selling\SaleLib::fillVat($eSale);
 		\selling\SaleLib::create($eSale);
 
 		$eSale = \selling\SaleLib::getById($eSale['id']);
@@ -1012,7 +1329,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 	 */
 	private function createSaleReconciled(\selling\Sale $eSale, string $date, float $amount): \bank\Cashflow {
 
-		$eCashflow = \cash\RegisterFixtureTest::createCashflow(\bank\Cashflow::CREDIT, $amount, 'Virement du décor', $date);
+		$eCashflow = \cash\RegisterFixtureTest::createCashflow(($amount < 0.0) ? \bank\Cashflow::DEBIT : \bank\Cashflow::CREDIT, $amount, 'Virement du décor', $date);
 		$eCashflow['account'] = \bank\BankFixtureTest::createBankAccount();
 
 		\bank\Cashflow::model()->select('account')->update($eCashflow);
@@ -1026,7 +1343,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 			'cashflow' => $eCashflow['id'],
 			'paymentMethod' => \bank\BankFixtureTest::createTransferMethod($this->eStructure)['id'],
 			'sale' => $eSale['id'],
-			'amount' => $amount,
+			'amount' => abs($amount),
 		]);
 
 		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('rapprochement du décor refusé : '.json_encode($fw->get())));
@@ -1098,6 +1415,98 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 
 	}
 
+	/** Une vente de 50,00 TTC, ou un retour de -50,00 : 47,39 HT à 5,5 %, ou 50,00 sans TVA. */
+	private function createSaleFifty(\selling\Customer $eCustomer, float $amount, bool $hasVat): \selling\Sale {
+
+		$amountExcludingVat = $hasVat ? 47.39 : 50.0;
+
+		return $this->createSale($eCustomer, ($amount > 0.0) ? $amountExcludingVat : -$amountExcludingVat, $hasVat ? 5.5 : 0.0, '2026-04-10');
+
+	}
+
+	/** Une vente, ou un retour, de 50,00 TTC, réglée en entier sur ce mode sans opération bancaire. */
+	private function createSalePaid(\selling\Customer $eCustomer, float $amount, bool $hasVat, \payment\Method $eMethod): \selling\Sale {
+
+		$eSale = $this->createSaleFifty($eCustomer, $amount, $hasVat);
+
+		\payment\PaymentTransactionLib::createForTransaction($eSale, new \payment\Payment([
+			'method' => $eMethod,
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => $amount,
+			'paidAt' => '2026-04-12',
+		]));
+
+		return \selling\SaleLib::getById($eSale['id']);
+
+	}
+
+	/**
+	 * Les lignes attendues d'un règlement, [compte, sens, montant, libellé], le débit d'abord : la trésorerie contre la
+	 * contrepartie, dans le sens de l'argent. Au livre des recettes, la contrepartie est seule.
+	 */
+	private function getSettlementLines(string $accountingMode, float $amount, string $counterpart, string $treasury, string $descriptionTreasury, string $description): array {
+
+		$isReceived = ($amount > 0.0);
+
+		$lineTreasury = [$treasury, $isReceived ? \journal\Operation::DEBIT : \journal\Operation::CREDIT, 50.0, $descriptionTreasury];
+		$lineCounterpart = [$counterpart, $isReceived ? \journal\Operation::CREDIT : \journal\Operation::DEBIT, 50.0, $description];
+
+		if($accountingMode === FinancialYear::CASH_RECEIPTS) {
+			return [$lineCounterpart];
+		}
+
+		return $isReceived ? [$lineTreasury, $lineCounterpart] : [$lineCounterpart, $lineTreasury];
+
+	}
+
+	/** Les lignes importées pour le règlement de la vente, comme `getSettlementLines()`. */
+	private function readPaymentLines(\selling\Sale $eSale): array {
+
+		$ePayment = \payment\Payment::model()
+			->select(['accountingHash'])
+			->whereSale($eSale)
+			->get();
+
+		if($ePayment['accountingHash'] === NULL) {
+			return [];
+		}
+
+		$lines = array_values(\journal\Operation::model()
+			->select(['accountNumber', 'type', 'amount', 'description'])
+			->whereHash($ePayment['accountingHash'])
+			->getCollection()
+			->makeArray(fn(\journal\Operation $eOperation) => [$eOperation['accountNumber'], $eOperation['type'], $eOperation['amount'], $eOperation['description']]));
+
+		return self::sortLines($lines);
+
+	}
+
+	/** Les lignes que l'export de l'exercice écrit pour la vente, comme `getSettlementLines()`, au numéro de compte sans ses zéros. */
+	private function exportSale(\selling\Sale $eSale): array {
+
+		return self::sortLines(array_map(function(array $line) {
+
+			$isDebit = ($line[\preaccounting\FecLib::FEC_COLUMN_DEBIT] !== 0.0);
+
+			return [
+				rtrim($line[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], '0'),
+				$isDebit ? \journal\Operation::DEBIT : \journal\Operation::CREDIT,
+				$line[$isDebit ? \preaccounting\FecLib::FEC_COLUMN_DEBIT : \preaccounting\FecLib::FEC_COLUMN_CREDIT],
+				$line[\preaccounting\FecLib::FEC_COLUMN_DESCRIPTION],
+			];
+
+		}, $this->generateSaleExport($eSale)));
+
+	}
+
+	private static function sortLines(array $lines): array {
+
+		usort($lines, fn(array $line1, array $line2) => [$line1[1] !== \journal\Operation::DEBIT, $line1[0]] <=> [$line2[1] !== \journal\Operation::DEBIT, $line2[0]]);
+
+		return $lines;
+
+	}
+
 	private function setItemsAccount(\selling\Sale $eSale): void {
 
 		// Sans le Lib : le compte d'un article est choisi à l'écran des ventes, que le décor n'a pas à traverser
@@ -1110,16 +1519,16 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 	/** Les lignes d'un groupe, [compte, sens, montant], le débit d'abord : l'ordre d'écriture tient au générateur. */
 	private function readGroupSorted(?string $hash): array {
 
-		$lines = $this->readGroup($hash);
-
-		usort($lines, fn(array $line1, array $line2) => [$line1[1] !== \journal\Operation::DEBIT, $line1[0]] <=> [$line2[1] !== \journal\Operation::DEBIT, $line2[0]]);
-
-		return $lines;
+		return self::sortLines($this->readGroup($hash));
 
 	}
 
 	/** Les comptes, à leur numéro complet, que l'export de l'exercice écrit pour la vente. */
 	private function exportSaleLabels(\selling\Sale $eSale): array {
+		return array_values(array_unique(array_column($this->generateSaleExport($eSale), \preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL)));
+	}
+
+	private function generateSaleExport(\selling\Sale $eSale): array {
 
 		$eFinancialYear = FinancialYearLib::getById($this->eFinancialYear['id']);
 		$cAccount = \account\AccountLib::deferred($this->eStructure, $eFinancialYear);
@@ -1129,7 +1538,7 @@ class ClosingSelfConsumptionTest extends SelfConsumptionFixtureTest {
 
 		[$fecData, ] = new \preaccounting\FecSaleLib($cAccount, eStructure: $this->eStructure, eSale: $eSaleExported)->generate();
 
-		return array_values(array_unique(array_column($fecData, \preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL)));
+		return $fecData;
 
 	}
 

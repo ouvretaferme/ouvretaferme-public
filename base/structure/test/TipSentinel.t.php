@@ -53,7 +53,7 @@ class TipSentinelTest extends \dev\SentinelTest {
 
 	/**
 	 * Le contenu se lit dans le source et non en rendant l'astuce, que plusieurs `case` composent
-	 * d'après la structure (campagnes, cagnottes) : sans `case`, `getContent()` lève sur la page.
+	 * d'après la structure (cagnottes, comptabilité) : sans `case`, `getContent()` lève sur la page.
 	 */
 	public function testListedTipsHaveContent(): void {
 

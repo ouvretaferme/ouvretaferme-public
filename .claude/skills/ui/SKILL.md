@@ -47,7 +47,9 @@ skill est la référence.
    l'est pas, c'est le texte qui explique **l'interface elle-même**. Une légende (`util-legend`) ne
    reste que si la donnée devient illisible sans elle : la couleur d'une série de graphique qui n'a
    pas d'autre libellé, l'échelle d'une carte. Une légende qui explique une lettre, une icône ou une
-   marque que l'écran pourrait écrire lui-même s'en va.
+   marque que l'écran pourrait écrire lui-même s'en va. Le texte qui reste, sur une planche comme
+   dans un diff, se juge par le skill `redacteur`, chargé à ce moment, et sa procédure
+   `relecture.md`.
 3. **Plus graphique, avec les images qu'on a.** « tu peux proposer des choses plus graphiques ? »,
    « il faut intégrer les images des produits quand on les a ». Une information prend d'abord la
    forme qui la porte (une tuile, un graphique, une pastille, un ordre, un regroupement), et une
@@ -57,7 +59,7 @@ skill est la référence.
 4. **Le composant existe déjà.** Le chercher dans l'index par besoin,
    `php framework/lime.php -e dev design/finder`, lu en entier avant tout balisage (« Trouver
    avant d'écrire »).
-5. **Même problème, même forme que l'écran voisin.** Ouvrir l'analogue dans le produit et le suivre.
+5. **Même problème, même forme que l'écran voisin.** Ouvrir l'analogue dans le produit et le suivre ; l'écran qui pose le composant se lit par `php framework/lime.php -e dev design/finder:screens` (« Trouver avant d'écrire »).
    Un outil d'écran (réglage d'affichage, bascule de vue, tri) se compare d'abord à l'écran sœur le
    plus récent de son secteur, avant d'écrire une ligne.
 6. **Aérer.** Rien n'est collé, et chaque bloc a l'espacement standard avec son voisin.
@@ -103,35 +105,34 @@ et le contrôle qui a fonctionné est la lecture du contre-recetteur.
 ## Source de vérité
 
 - Design tokens (couleurs, radius, ombres) : les custom properties `:root` dans `main/main/static/css/reboot.css` (ex. `--primary`, `--secondary`/`--commercialisation`, `--radius`, `--shadow-v2`). Ne jamais recopier de valeurs figées, elles ont déjà changé plusieurs fois. `--color-brand` ne s'emploie que pour un visiteur déconnecté (décidé le 2026-10-30) : un composant vu connecté lit `var(--primary-on-light, var(--primary))`. Les tokens de mouvement (`--duration-*`, `--ease-*`) font exception : ils vivent dans `main/main/static/css/juiciness.css` (avenant de charte du 2026-10-04).
-- Composants génériques : `main/main/static/css/component.css` (`util-*`), présentés sur la page design system `main/design/ui/Design.u.php`, servie sur http://design.dev-ouvretaferme.org/. **Un composant absent de cette page sera réécrit par quelqu'un d'autre.**
-  ⚠️ **Ce nom d'hôte n'est pas résolu sur tous les postes**, et le navigateur rend alors
-  `DNS_PROBE_FINISHED_NXDOMAIN`, ce qui se lit comme une page morte. Le serveur, lui, la sert :
-  `curl -s -o /dev/null -w '%{http_code}' -H 'Host: design.dev-ouvretaferme.org' http://127.0.0.1/`
-  répond, et `getent hosts design.dev-ouvretaferme.org` dit si le poste connaît le nom. Ce qui manque
-  est la ligne de `/etc/hosts`, un réglage système que l'utilisateur pose lui-même : le lui demander,
-  ne pas chercher un autre chemin vers la page. Sans elle, le repli est le banc, `css.md`.
+- Composants génériques : `main/main/static/css/component.css` (`util-*`), présentés sur la page design system `main/design/ui/Design.u.php`, servie sur http://www.dev-ouvretaferme.org/design/. **Un composant absent de cette page sera réécrit par quelqu'un d'autre.**
+  Elle répond aussi sur http://design.dev-ouvretaferme.org/, un nom d'hôte que tous les postes ne
+  résolvent pas (`DNS_PROBE_FINISHED_NXDOMAIN`, qui se lit comme une page morte) et qu'`INSTALL.md`
+  ne fait pas ajouter à `/etc/hosts` : l'adresse en `/design/` sert donc partout où le dev répond.
 
 ## Trouver avant d'écrire
 
 La page design system se termine par un index **par besoin** (« Trouver un composant », en bas de
-http://design.dev-ouvretaferme.org/) : on y cherche ce qu'on veut obtenir, pas le nom d'une classe.
+http://www.dev-ouvretaferme.org/design/) : on y cherche ce qu'on veut obtenir, pas le nom d'une classe.
 Il est en bas parce qu'un humain vient d'abord voir les composants ; un agent, lui, peut y aller
 directement.
 Un agent lit d'abord **l'index par besoin en texte**, en entier :
 `php framework/lime.php -e dev design/finder`, que `FinderSentinel` borne à `FinderLib::LIMIT`
 octets pour qu'il se lise d'un trait. Chaque entrée donne le composant, la fonction qui le monte,
-ses variantes, le voisin à prendre à sa place après « > » et le fichier du produit qui le pose le plus,
-suivi de « +N » quand N autres le posent ; sa clé
+ses variantes et le voisin à prendre à sa place après « > » ; sa clé
 entre crochets ouvre la fiche entière, `/design/?section=<clé>&agents`, qui ajoute les annotations,
 donc les pièges, et le balisage exact. La vue `?agents` entière
 (`php framework/lime.php -e dev design/configure/banc`) ne se lit pas d'un trait.
+Pour l'écran analogue, `php framework/lime.php -e dev design/finder:screens` rend à part une rangée
+`[clé] package/Fichier +N` par section qu'un écran pose : le fichier du produit qui pose le plus son composant, suivi
+de « +N » quand N autres le posent. L'index ne les porte pas, pour tenir sous sa limite.
 C'est la première chose à ouvrir devant une planche ou un diff CSS, et la réponse au reproche qui
 revient le plus dans les retours de l'utilisateur, « ce composant existe déjà ».
 
 - Un tableau dont les colonnes doivent se redistribuer sur petit écran est une **`util-table`** (autrefois
   `util-grid`), pas un `<table>`.
 - Un écran vide se dit avec l'un de ces trois, jamais à la main : `util-welcome` (accueil engageant
-  d'un onglet ou d'un écran encore vide, toujours formulé positivement), `util-start` (démarrer une
+  d'un onglet ou d'un écran encore vide, toujours formulé positivement), `util-start-poster` (démarrer une
   fonctionnalité pas encore configurée), `util-block-empty` (liste vide d'une section, même sous
   le titre de la section, avec sa phrase et le bouton d'ajout dans le bloc quand la personne peut
   ajouter, comme le montre `blocksCta()` de la page design system). Une liste vide ne prend jamais
@@ -142,9 +143,10 @@ revient le plus dans les retours de l'utilisateur, « ce composant existe déjà
   mot qui dit pourquoi la valeur manque, comme « non connu » ou « Sans numéro ». Une
   section vide sous `util-empty` est donc
   un défaut, et un constat de carte sous `util-block-empty` aussi.
-- L'écran vide d'une fonctionnalité jamais nourrie prend `util-start` avec ses gains
-  (`\main\DesignUi::getStartGains()`, page design system, fiche util-start dans « Le vide et l'invitation ») : une phrase, deux ou
-  trois gains lus sur l'écran rempli, le bouton du premier geste, un ami. Ce qui n'est pas un
+- L'écran vide d'une fonctionnalité jamais nourrie prend l'affiche
+  `util-start-poster`, rendue par `\main\DesignUi::getStartPoster()` (page design system, fiche util-start-poster dans
+  « Le vide et l'invitation ») : seul le titre est obligatoire, et s'y ajoutent une phrase, le bouton du premier geste
+  et un ami. Ce qui n'est pas un
   démarrage prend `util-block-info`, `util-block-empty` ou `util-block-success`.
 - Un parcours en plusieurs étapes après une création est `onboarding` (`main/main/static/css/onboarding.css`) ; avant
   d'en dessiner un, regarder si un autre chantier en a déjà validé un (précédent : `Feature.hasStart`).
@@ -172,13 +174,13 @@ revient le plus dans les retours de l'utilisateur, « ce composant existe déjà
   « Activer ».
 - **Les réglages d'affichage d'un écran se rangent derrière un jeton « Affichage »**
   (`DesignUi::getChipPanel()`, page design system,
-  fiche `displayChip` à `main/design/ui/Design.u.php:1786`), sous l'une de deux formes. Des valeurs au choix passent par
+  fiche `displayChip` de `main/design/ui/Design.u.php`), sous l'une de deux formes. Des valeurs au choix passent par
   `FormUi::segments()` en `util-segments-fill`
   (modèle : `getSoilDisplay()`, `crop/series/ui/Header.u.php:426`).
   Des réglages Oui/Non sont des rangs de deck, chacun avec son interrupteur
   (modèle : `getHarvestDisplay()`, `production/planning/ui/Tab.u.php:369`).
   Une console à sections s'ouvre dans une feuille, sur la même forme de rangs
-  (modèle : `getPlanConsole()`, `crop/series/ui/Cultivation.u.php:1167`).
+  (modèle : `getPlanConsole()`, `crop/series/ui/Cultivation.u.php:1163`).
   Un `TextUi::switch()` posé nu dans l'écran sert à un interrupteur qui agit sur un objet, pas à ce
   que l'écran montre. Pas de sentinelle : le sens sépare les deux cas, pas la forme.
 - Des champs qui forment une notion dans un formulaire vont dans un **`FormUi::fieldset()`** avec la
@@ -195,6 +197,16 @@ revient le plus dans les retours de l'utilisateur, « ce composant existe déjà
   ne sait pas dire passe par `FormUi::html()`, et un champ garde son describer. Modèle : l'appel
   `layout(` de `accounting/loan/ui/Loan.u.php`. Démonstration : `#design-formLayout`. Pas de sentinelle : du
   HTML qui agence un formulaire ne se sépare pas, par sa forme, de celui qui porte un composant.
+- **Une carte de formulaire qui porte un seul champ pose son libellé sur la ligne du champ**, dans un
+  formulaire en une colonne dont les cartes gardent leurs libellés au-dessus. Le formulaire pose lui-même
+  sur la rubrique `'attributes' => ['class' => 'form-columns form-columns-25 form-columns-xs']`, qui met le
+  libellé au quart de la ligne et le rend au-dessus sous 576 px. Un libellé qui ne tient pas sur
+  une ligne dans ce quart, au bureau, reste au-dessus, et un commentaire sur la rubrique dit pourquoi.
+  `layout()` ne pose pas la classe de lui-même : il compterait les champs sans lire la longueur des
+  libellés, et passerait en ligne une carte dont le libellé déborde. Un formulaire au tiers, le défaut de
+  `FormUi` (`'columns' => 2`), n'en a pas besoin, puisque son `form-columns-33` l'emporte. Modèle : la
+  rubrique « Point de vente » de `CustomerUi::write()` (commercialisation/selling/ui/Customer.u.php) ;
+  libellé gardé au-dessus : sa rubrique « Comptabilité ».
 - **Un état est une pastille avec un point, jamais un texte nu ni un bouton plein** : `badge` plus une
   teinte (`badge-danger`, `badge-confirmed`, `badge-reference`...) plus `badge-dot` pour l'état qu'on
   lit, et rien d'autre dans le cas courant, y compris dans une suite d'états qui retrace un parcours

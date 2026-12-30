@@ -5,7 +5,7 @@ namespace map;
  * « Continuer » sur un tracé posé (`static/js/sceneDecor.js`, `MapSceneDecor`), éprouvé sous node : il ne se propose que sur un
  * point d'extrémité choisi, prolonge depuis ce point, à la fin depuis le dernier et avant le premier depuis le premier, et Échap
  * n'y retire que les points neufs avant de rendre le tracé d'avant. Suppr sur un bout d'un tracé de deux points, qui se choisit
- * désormais pour « Continuer », retire le tracé.
+ * désormais pour « Continuer », retire le tracé. Le coin où une ligne se ferme se tire et se retire d'un bloc, sans l'ouvrir.
  *
  * Aucune écriture, aucune base ouverte : `update()` relève ce qui partirait.
  *
@@ -144,10 +144,119 @@ class DecorContinueTest extends \Test {
 
 	}
 
+	public function testTheCornerWhereALineClosesMovesAsOne(): void {
+
+		$result = $this->run('
+			const square = [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]].map(([x, n]) => ({ x, n }));
+			const dragged = (kit, points, index, steps, refused = () => false) => {
+				const decor = session(points, kit);
+				decor.reshape = (e, line) => { decor.lay(e, line); e.bad = refused(line) ? "bed" : null; };
+				decor.refusals = { bed: "planche" };
+				drag(decor, index, steps);
+				return { line: line(decor.selected), updates: decor.updates.length, point: decor.point };
+			};
+
+			emit({
+				first: dragged("cloture", square, 0, [{ x: -3, n: 0 }, { x: -5, n: -5 }]),
+				last: dragged("haie", square, 4, [{ x: -5, n: -5 }]),
+				path: dragged("chemin", square, 4, [{ x: -5, n: -5 }]),
+				middle: dragged("cloture", square, 2, [{ x: 25, n: 25 }]),
+				refused: dragged("cloture", square, 0, [{ x: -3, n: 0 }, { x: -9, n: 0 }], line => line[0].x < -5),
+				// Le bout d\'une ligne ouverte passe sur son départ, puis continue : il ne l\'emmène pas
+				through: dragged("cloture", [...square.slice(0, 4), { x: 0, n: 5 }], 4, [{ x: 0, n: 0 }, { x: -5, n: 0 }]),
+				onto: dragged("cloture", [...square.slice(0, 4), { x: 0, n: 5 }], 4, [{ x: 0, n: 0 }])
+			});
+		');
+
+		$moved = [[-5, -5], [20, 0], [20, 20], [0, 20], [-5, -5]];
+
+		$this->assertEquals(['line' => $moved, 'updates' => 1, 'point' => 0], $result['first'] ?? NULL, "le coin d'une clôture fermée emmène ses deux côtés, d'une seule écriture");
+		$this->assertEquals($moved, $result['last']['line'] ?? NULL, "par son dernier point comme par son premier");
+		$this->assertEquals($moved, $result['path']['line'] ?? NULL, "un chemin qui fait un tour aussi");
+		$this->assertEquals([[0, 0], [20, 0], [25, 25], [0, 20], [0, 0]], $result['middle']['line'] ?? NULL, "un autre point bouge seul");
+		$this->assertEquals([[-3, 0], [20, 0], [20, 20], [0, 20], [-3, 0]], $result['refused']['line'] ?? NULL, "refusé, il reste à sa dernière place permise, toujours fermé");
+		$this->assertEquals([[0, 0], [20, 0], [20, 20], [0, 20], [-5, 0]], $result['through']['line'] ?? NULL, "un bout ouvert qui passe sur l'autre ne l'emmène pas");
+		$this->assertEquals(0, $result['onto']['point'] ?? NULL, "amené sur l'autre, il ferme la ligne, et c'est son coin qui est choisi");
+
+	}
+
+	public function testRemovingACornerKeepsTheLineClosed(): void {
+
+		$result = $this->run('
+			const square = [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]].map(([x, n]) => ({ x, n }));
+			const triangle = [square[0], square[1], square[2], square[0]];
+			const removed = (points, index) => {
+				const decor = session(points, "cloture");
+				decor.point = index;
+				decor.unbend();
+				return line(decor.selected);
+			};
+
+			emit({
+				first: removed(square, 0), last: removed(square, 4), middle: removed(square, 1),
+				corner: removed(triangle, 0), side: removed(triangle, 1), open: removed(square.slice(0, 4), 0),
+				// Deux de ses points ont été amenés au même endroit
+				stacked: removed([square[0], square[0], square[2], square[3], square[0]], 3)
+			});
+		');
+
+		$this->assertEquals([[20, 0], [20, 20], [0, 20], [20, 0]], $result['first'] ?? NULL, "le coin retiré, la clôture se ferme sur le suivant");
+		$this->assertEquals($result['first'] ?? 'absent', $result['last'] ?? NULL, "par son dernier point comme par son premier");
+		$this->assertEquals([[0, 0], [20, 20], [0, 20], [0, 0]], $result['middle'] ?? NULL, "un autre point retiré la laisse fermée");
+		$this->assertEquals([[20, 0], [20, 20]], $result['corner'] ?? NULL, "à moins de trois points distincts, elle s'ouvre sur les deux qui restent");
+		$this->assertEquals([[0, 0], [20, 20]], $result['side'] ?? NULL, "quel que soit le point retiré, sans repasser sur elle-même");
+		$this->assertEquals([[0, 0], [20, 20]], $result['stacked'] ?? NULL, "deux points au même endroit ne comptent que pour un");
+		$this->assertEquals([[20, 0], [20, 20], [0, 20]], $result['open'] ?? NULL, "une ligne ouverte perd seulement son bout");
+
+	}
+
+	public function testAnEndBroughtOntoAStoredPointClosesTheLine(): void {
+
+		$result = $this->run('
+			// Relus de la base, à sept décimales de degré, les points s\'écartent de la grille de quelques millimètres
+			const stored = [[.004, -.003], [20.002, .001], [20.003, 20.004], [-.002, 19.996], [.001, 5.002]].map(([x, n]) => ({ x, n }));
+			const brought = (index, step) => {
+				const decor = session(stored, "cloture");
+				drag(decor, index, [step]);
+				const e = decor.selected;
+				return { looped: MapSceneDecor.looped(MapSceneDecor.lineOf(e)), point: decor.point, line: line(e).map(([x, n]) => [Math.round(x), Math.round(n)]) };
+			};
+
+			emit({ last: brought(4, { x: .3, n: .2 }), first: brought(0, { x: .2, n: 5.3 }), beside: brought(4, { x: 1, n: 0 }).looped });
+		');
+
+		$this->assertEquals(['looped' => TRUE, 'point' => 0, 'line' => [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]], $result['last'] ?? NULL, "le dernier point amené sur le premier ferme une clôture relue de la base");
+		$this->assertEquals([[0, 5], [20, 0], [20, 20], [0, 20], [0, 5]], ($result['first']['looped'] ?? FALSE) ? $result['first']['line'] : NULL, "et le premier amené sur le dernier aussi");
+		$this->assertFalse($result['beside'] ?? TRUE, "une case à côté, la ligne reste ouverte");
+
+	}
+
+	public function testAClosedFenceHasNoEndToContinue(): void {
+
+		$result = $this->run('
+			const square = [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]].map(([x, n]) => ({ x, n }));
+			const ends = kit => [0, 4].map(point => {
+				const decor = session(square, kit);
+				decor.point = point;
+				const end = decor.chosenEnd();
+				decor.extend();
+				return [end, decor.tracing !== null];
+			});
+
+			emit({ fence: ends("cloture"), hedge: ends("haie"), path: ends("chemin") });
+		');
+
+		$this->assertEquals([[NULL, FALSE], [NULL, FALSE]], $result['fence'] ?? NULL, "une clôture fermée ne propose pas « Continuer »");
+		$this->assertEquals([[NULL, FALSE], [NULL, FALSE]], $result['hedge'] ?? NULL, "une haie non plus");
+		$this->assertEquals([['first', TRUE], ['last', TRUE]], $result['path'] ?? NULL, "un chemin qui revient sur son départ peut en repartir");
+
+	}
+
 	/**
-	 * Joue un scénario sous node avec les fichiers de la scène, et rend ce qu'il émet. `session(points)` ouvre une pose sur un chemin
+	 * Joue un scénario sous node avec les fichiers de la scène, et rend ce qu'il émet. `session(points, kit)` ouvre une pose sur un chemin
 	 * de ces points, choisi, dont `update()` relève chaque écriture dans `updates` ; le dessin et la mise en page sont neutres, et
-	 * le pointeur d'un clic est le point du plan qu'il vise. `line(e)` rend la ligne d'un tracé en paires `[x, n]`, et `LINE` est un
+	 * le pointeur d'un clic est le point du plan qu'il vise. `drag(decor, index, steps)` tire la poignée d'un point.
+	 * `line(e)` rend la ligne d'un tracé en paires `[x, n]`, et `LINE` est un
 	 * chemin droit de trois points.
 	 */
 	private function run(string $scenario): array {
@@ -158,19 +267,26 @@ class DecorContinueTest extends \Test {
 
 			(async () => {
 				const { readFileSync } = await import("node:fs");
+				const listeners = {};
 				const vm = await import("node:vm");
 
 				const source = ["base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js"].map(file => readFileSync(directory + "/" + file, "utf8")).join("\n");
-				const { MapSceneDecor } = vm.runInContext(source + "\n;({ MapSceneDecor })", vm.createContext({ window: {}, document: { addEventListener: () => {} }, console }));
+				const { MapSceneDecor } = vm.runInContext(source + "\n;({ MapSceneDecor })", vm.createContext({ window: { addEventListener: (type, listener) => { listeners[type] = listener; }, removeEventListener: type => { delete listeners[type]; } }, document: { addEventListener: () => {} }, console, setTimeout: () => 0, clearTimeout: () => {} }));
 
 				const LINE = [{ x: 0, n: 0 }, { x: 10, n: 0 }, { x: 20, n: 0 }];
 
 				const line = e => MapSceneDecor.lineOf(e).map(q => [q.x, q.n]);
 
-				const session = points => {
+				const drag = (decor, index, steps) => {
+					decor.bend({ button: 0, isPrimary: true, preventDefault: () => {}, clientX: 0, clientY: 0 }, { dataset: { handle: "point", index: String(index) } });
+					steps.forEach(p => listeners.pointermove({ ...p, clientX: 100, clientY: 100 }));
+					listeners.pointerup();
+				};
+
+				const session = (points, kit = "chemin") => {
 
 					const decor = Object.create(MapSceneDecor.prototype);
-					const e = { ...MapSceneDecor.element("chemin", points[0]), id: 1, bad: null };
+					const e = { ...MapSceneDecor.element(kit, points[0]), id: 1, bad: null };
 
 					decor.lay(e, points);
 

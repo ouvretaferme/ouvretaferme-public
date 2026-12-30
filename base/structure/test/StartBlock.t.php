@@ -374,7 +374,7 @@ class StartBlockTest extends \dev\TransactionTest {
 	/** Un seul atelier de culture met le plan de culture en tête de « Par quoi démarrer », un élevage seul non. */
 	public function testACropMakesThePlanComeFirst(): void {
 
-		$productions = fn(array $fqns) => new Structure(['cProduction' => new \Collection(array_map(fn(string $fqn) => new Production(['fqn' => $fqn]), $fqns))]);
+		$productions = fn(array $fqns) => new Structure(['cProduction' => new \Collection(array_map(fn(string $fqn) => new Production(['fqn' => $fqn, 'production' => \reference\ProductionLib::getByFqn($fqn)]), $fqns))]);
 
 		$this->assertTrue($productions(['bovin', 'maraichage'])->hasCropProduction(), 'un élevage et un maraîchage');
 		$this->assertFalse($productions(['bovin'])->hasCropProduction(), 'un élevage seul');

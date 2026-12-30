@@ -63,7 +63,7 @@ class SubscriptionEngagementTest extends SubscriptionFixtureTest {
 			// L'état de la souscription se lit comme la route le lit (`$prepareFigures`).
 			SubscriptionRequestLib::fillCancelWaitingBySubscriptions(new \Collection([$eSubscription['id'] => $eSubscription]));
 
-			$producer = new SubscriptionUi()->getHeader($this->getStructure($this->structureFirst), $eSubscription, ['delivered' => 0, 'upcoming' => 0]);
+			$producer = SubscriptionUi::getActions($eSubscription, 0, Contract::PRODUCER);
 
 			// L'en-tête annonce le prix de la distribution et nomme la formule, ce que la route pose avant
 			// de le rendre (`$prepareFigures`, `page/subscription.p.php`).
@@ -72,8 +72,8 @@ class SubscriptionEngagementTest extends SubscriptionFixtureTest {
 
 			$member = $this->memberHeader($eStructureAmap, $eSubscription);
 
-			$this->assertEquals($expected, str_contains($producer, $link), $state.' : document dans la roue de la fiche du producteur');
-			$this->assertEquals($expected, str_contains($member, $link), $state.' : document dans la roue de la fiche de l\'adhérent');
+			$this->assertEquals($expected, str_contains($producer, $link), $state.' : document à côté de la fiche du producteur');
+			$this->assertEquals($expected, str_contains($member, $link), $state.' : document à côté de la fiche de l\'adhérent');
 
 		}
 
@@ -101,7 +101,7 @@ class SubscriptionEngagementTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		$producer = new SubscriptionUi()->getHeader($this->getStructure($this->structureFirst), $eSubscription, ['delivered' => 0, 'upcoming' => 0]);
+		$producer = SubscriptionUi::getActions($eSubscription, 0, Contract::PRODUCER);
 
 		// L'en-tête annonce le prix de la distribution et nomme la formule, ce que la route pose avant
 		// de le rendre (`$prepareFigures`, `page/subscription.p.php`).
@@ -110,8 +110,8 @@ class SubscriptionEngagementTest extends SubscriptionFixtureTest {
 
 		$member = $this->memberHeader($eStructureAmap, $eSubscription);
 
-		$this->assertTrue($this->isDownload($producer, PdfUi::urlEngagement($eSubscription)), 'l\'entrée PDF de la roue du producteur ne se télécharge pas');
-		$this->assertTrue($this->isDownload($member, PdfUi::urlEngagement($eSubscription)), 'l\'entrée PDF de la roue de l\'adhérent ne se télécharge pas');
+		$this->assertTrue($this->isDownload($producer, PdfUi::urlEngagement($eSubscription)), 'le document ne se télécharge pas depuis la fiche du producteur');
+		$this->assertTrue($this->isDownload($member, PdfUi::urlEngagement($eSubscription)), 'le document ne se télécharge pas');
 
 	}
 
@@ -176,10 +176,11 @@ class SubscriptionEngagementTest extends SubscriptionFixtureTest {
 		$record = $this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), FALSE);
 		$document = $this->engagement($eSubscription);
 
-		// La fiche rend l'échéancier en `util-table`, le document en `table`. Le chiffre de tête écarte
-		// l'intitulé « Montant », qui est aussi une cellule de la grille.
-		preg_match_all('/<div class="text-end">([0-9][^<]*)<\/div>/', $record, $match);
-		$amountsRecord = $match[1];
+		// La fiche range l'échéancier par état, le document en `table`. Le montant ferme le rang.
+		$amountsRecord = array_map(
+			fn(\Dom\Element $cell) => trim($cell->textContent),
+			iterator_to_array(\Dom\HTMLDocument::createFromString($record, LIBXML_NOERROR)->querySelectorAll('.amap-payment-dues .util-table-row > :last-child'))
+		);
 
 		preg_match_all('/<td class="text-end">([^<]+)<\/td>/', $document, $match);
 		$amountsDocument = $match[1];
@@ -668,19 +669,20 @@ class SubscriptionEngagementTest extends SubscriptionFixtureTest {
 
 	}
 
-	public function testAnAbsencePostponedFromACanceledDateSaysTheBasketDeducted(): void {
+	public function testAnAbsencePostponedFromACanceledDateSaysWhereItIsServed(): void {
 		$this->checkCanceledAbsence(3.5, 'Mona', s("annulée, distribution déduite"));
 	}
 
-	public function testAnAbsencePostponedFromACanceledDateWithNothingToDeductSaysCanceled(): void {
+	public function testAnAbsencePostponedFromACanceledDateWithNothingToDeductSaysWhereItIsServed(): void {
 		$this->checkCanceledAbsence(0.0, 'Nadia', s("annulée"));
 	}
 
 	/**
-	 * Une absence reportée, puis la date annulée par le bureau sans report : la déduction ne se dit que
-	 * si la fiche la chiffre (`amountWithdrawn`), et un panier à prix nul n'en a aucune.
+	 * Une absence reportée, puis la date quittée annulée par le bureau : le panier reste servi à sa date d'accueil, que
+	 * le document nomme. Que sa vente y soit annulée, il est déduit, et la déduction ne se dit que si la fiche la
+	 * chiffre (`amountWithdrawn`) : un panier à prix nul n'en a aucune.
 	 */
-	private function checkCanceledAbsence(float $price, string $firstName, string $note): void {
+	private function checkCanceledAbsence(float $price, string $firstName, string $noteUnserved): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -704,7 +706,22 @@ class SubscriptionEngagementTest extends SubscriptionFixtureTest {
 
 		$this->cancelCollection($eDistribution);
 
-		$this->assertLine($this->engagement($eSubscription), $cDistribution, $eDistribution, TRUE, $note, 'à '.$price.' € le panier, le document dit une déduction que la fiche ne chiffre pas, ou tait celle qu\'elle chiffre');
+		$eDistributionHost = $this->nth($cDistribution, 2);
+		$day = lcfirst(DistributionUi::getDayTitle($eDistributionHost['shopDate']['deliveryDate'], $this->isWithYear($eDistributionHost['shopDate']['deliveryDate'])));
+
+		$this->assertLine($this->engagement($eSubscription), $cDistribution, $eDistribution, TRUE, s("annulée").', '.s("absence, panier reporté au {value}", $day), 'à '.$price.' € le panier, le document ne dit pas la date où le panier déplacé est servi');
+
+		SaleLib::createByDistribution($eContract['producer'], $eDistributionHost);
+
+		\selling\SaleLib::updatePreparationStatusCollection(
+			\selling\Sale::model()
+				->select(\selling\Sale::getSelection())
+				->whereShopDate($eDistributionHost['shopDate'])
+				->getCollection(),
+			\selling\Sale::CANCELED
+		);
+
+		$this->assertLine($this->engagement($eSubscription), $cDistribution, $eDistribution, TRUE, $noteUnserved, 'à '.$price.' € le panier, le document dit une déduction que la fiche ne chiffre pas, ou tait celle qu\'elle chiffre');
 
 	}
 

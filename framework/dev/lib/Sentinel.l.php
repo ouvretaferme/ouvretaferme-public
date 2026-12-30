@@ -6,8 +6,8 @@ namespace dev;
  *
  * Une sentinelle lit le dépôt entier, pas seulement les packages : `Lime.s.php` vit à la racine
  * d'une app, les `.yml` et les feuilles de style à côté du PHP. Lire tout le PHP par l'analyseur
- * lexical coûte 0,35 s (2 481 fichiers mesurés le 2026-09-14), chaque sentinelle relit donc ce
- * dont elle a besoin sans cache partagé.
+ * lexical coûte une quinzaine de secondes (12 058 fichiers mesurés le 2026-12-28), et chaque sentinelle
+ * relit ce dont elle a besoin : `getPhpTokens()` prend les mots sans lesquels un fichier ne l'intéresse pas.
  *
  * Une règle que le dépôt enfreint déjà se protège par un cliquet : la sentinelle déclare, fichier
  * par fichier, le nombre d'occurrences existantes, et `compare()` refuse aussi bien une occurrence
@@ -22,8 +22,96 @@ class SentinelLib {
 	 */
 	const EXCLUDED = ['.git', '.claude', 'node_modules', 'nodejs', 'perso', 'vendor'];
 
+	/**
+	 * Les listes que git dresse de l'arbre, et la commande qui rend chacune.
+	 */
+	const LISTS = [
+		'tracked' => ['ls-files'],
+		'untracked' => ['ls-files', '--others', '--exclude-standard'],
+		'ignored' => ['ls-files', '--others', '--ignored', '--exclude-standard'],
+		'written' => ['diff', '--name-only', 'HEAD'],
+	];
+
+	/**
+	 * L'âge, en secondes, au-delà duquel des listes transmises sont refusées. Une passe complète tient
+	 * en moins d'une demi-heure.
+	 */
+	const LISTS_AGE = 3600;
+
 	public static function getRoot(): string {
 		return LIME_DIRECTORY;
+	}
+
+	/**
+	 * Une liste de `LISTS`, ou NULL quand git ne répond pas.
+	 *
+	 * Un partage de fichiers entre la machine et un conteneur peut servir un index absent ou ancien :
+	 * git y répond alors sans erreur, par une liste fausse. Celui qui lance la passe depuis la machine
+	 * y dresse donc les listes et les transmet par `OTF_SENTINEL_LISTS` ; sans cette variable, git
+	 * est interrogé ici. `$paths` borne la liste à des chemins exacts.
+	 *
+	 * @param string[] $paths
+	 * @return string[]|null
+	 */
+	public static function getGitList(string $name, array $paths = []): ?array {
+
+		static $transmitted = FALSE;
+
+		if($transmitted === FALSE) {
+			$value = getenv('OTF_SENTINEL_LISTS');
+			$transmitted = ($value === FALSE) ? NULL : self::readLists($value, self::getRoot(), \Clock::machine());
+		}
+
+		if($transmitted !== NULL) {
+			return ($paths === []) ? $transmitted[$name] : array_values(array_intersect($paths, $transmitted[$name]));
+		}
+
+		$output = self::getGitOutput('--literal-pathspecs', ...self::LISTS[$name], ...['-z', '--'], ...$paths);
+
+		return ($output === NULL) ? NULL : array_values(array_filter(explode("\0", $output), fn(string $path) => $path !== ''));
+
+	}
+
+	/**
+	 * Les listes transmises par `$value`, « <sha256 du fichier>:<chemin du fichier> », ou NULL quand
+	 * elles décrivent une autre racine que `$root` : une copie jetable hérite de la variable, et ses
+	 * fichiers ne sont pas ceux de l'arbre.
+	 *
+	 * Des listes illisibles, tronquées ou trop vieilles lèvent. Se rabattre sur git rendrait le
+	 * verdict que la transmission existe pour éviter, sans rien en dire.
+	 *
+	 * @return array<string, string[]>|null
+	 */
+	public static function readLists(string $value, string $root, int $now): ?array {
+
+		[$hash, $file] = explode(':', $value, 2) + [1 => ''];
+
+		$content = is_file($file) ? file_get_contents($file) : FALSE;
+
+		if($content === FALSE) {
+			throw new \Exception('OTF_SENTINEL_LISTS nomme un fichier absent ('.$file.') : relancer la passe par la commande qui dresse les listes');
+		}
+
+		if(hash('sha256', $content) !== $hash) {
+			throw new \Exception('Les listes de '.$file.' ne sont pas celles qui ont été transmises : relancer la passe par la commande qui les dresse');
+		}
+
+		$lists = json_decode($content, TRUE, flags: JSON_THROW_ON_ERROR);
+
+		if($lists['root'] !== $root) {
+			return NULL;
+		}
+
+		if($now - $lists['time'] > self::LISTS_AGE) {
+			throw new \Exception('Les listes de '.$file.' ont été dressées il y a '.(int)(($now - $lists['time']) / 60).' minutes : relancer la passe par la commande qui les dresse');
+		}
+
+		if($lists['tracked'] === []) {
+			throw new \Exception('Les listes de '.$file.' ne portent aucun fichier suivi : le relevé des sentinelles ne peut pas se faire');
+		}
+
+		return array_intersect_key($lists, self::LISTS);
+
 	}
 
 	/**
@@ -47,24 +135,13 @@ class SentinelLib {
 
 		if($tracked === FALSE) {
 
-			$output = [];
-			$status = 0;
-			exec('cd '.escapeshellarg(self::getRoot()).' && git ls-files -z 2>/dev/null', $output, $status);
+			$paths = self::getGitList('tracked');
 
-			$paths = [];
-
-			foreach(explode("\0", implode("\n", $output)) as $path) {
-				if($path !== '') {
-					$paths[$path] = TRUE;
-				}
-			}
-
-			// Les deux issues d'un relevé vide demandent l'inverse l'une de l'autre, et c'est le code
-			// de sortie qui les sépare. git absent ou en échec : on ne sait pas ce qui est suivi, et le
-			// repli est le système de fichiers, annoncé. git qui répond zéro fichier dans un dépôt :
-			// la commande n'a pas fait ce qu'elle dit, et s'appuyer dessus rendrait vert tout ce que
-			// l'inventaire compare.
-			if($status !== 0) {
+			// Les deux issues d'un relevé vide demandent l'inverse l'une de l'autre. git absent ou en
+			// échec, NULL : on ne sait pas ce qui est suivi, et le repli est le système de fichiers,
+			// annoncé. git qui répond zéro fichier dans un dépôt : la commande n'a pas fait ce qu'elle
+			// dit, et s'appuyer dessus rendrait vert tout ce que l'inventaire compare.
+			if($paths === NULL) {
 
 				$tracked = NULL;
 
@@ -75,7 +152,7 @@ class SentinelLib {
 			} else if($paths === []) {
 				throw new \Exception('git ls-files a répondu sans erreur et sans aucun fichier depuis '.self::getRoot().' : le relevé des sentinelles ne peut pas se faire');
 			} else {
-				$tracked = $paths;
+				$tracked = array_fill_keys($paths, TRUE);
 			}
 
 		}
@@ -143,7 +220,7 @@ class SentinelLib {
 	 */
 	public static function getUntracked(): ?array {
 
-		$paths = self::getGitPaths('ls-files', '--others', '--exclude-standard');
+		$paths = self::getGitList('untracked');
 
 		if($paths === NULL) {
 			return NULL;
@@ -185,21 +262,28 @@ class SentinelLib {
 
 		$tokens = [];
 		$line = 1;
+		// Le texte du dernier jeton qui porte sa ligne, tant que ses retours à la ligne ne sont pas comptés
+		$previous = '';
 
 		foreach(token_get_all($code) as $token) {
 
 			if(is_array($token)) {
 
-				[$type, $text, $line] = $token;
+				[$type, $previous, $line] = $token;
 
 				if($type !== T_WHITESPACE and $type !== T_COMMENT and $type !== T_DOC_COMMENT) {
-					$tokens[] = [$type, $text, $line];
+					$tokens[] = $token;
 				}
 
-				$line += substr_count($text, "\n");
-
 			} else {
+
+				if($previous !== '') {
+					$line += substr_count($previous, "\n");
+					$previous = '';
+				}
+
 				$tokens[] = [$token, $token, $line];
+
 			}
 
 		}
@@ -239,12 +323,13 @@ class SentinelLib {
 
 	}
 
+	/** Le premier espace de noms du fichier, vide pour un fichier qui n'en a pas comme pour un bloc `namespace {`. */
 	public static function getNamespace(array $tokens): string {
 
 		foreach($tokens as $i => [$type]) {
 
 			if($type === T_NAMESPACE) {
-				return $tokens[$i + 1][1];
+				return in_array($tokens[$i + 1][0], [T_STRING, T_NAME_QUALIFIED], TRUE) ? $tokens[$i + 1][1] : '';
 			}
 
 		}
@@ -289,7 +374,7 @@ class SentinelLib {
 				return $entry;
 			}
 
-			exec('git -C '.escapeshellarg(self::getRoot()).' rev-parse --verify --quiet '.escapeshellarg(self::getUpstream()).' 2>/dev/null', $lines, $status);
+			exec('git -C '.escapeshellarg(self::getRoot()).' rev-parse --verify --quiet '.escapeshellarg(self::getUpstream().'^{commit}').' 2>/dev/null', $lines, $status);
 
 			if($status !== 0) {
 				return $entry;
@@ -346,9 +431,9 @@ class SentinelLib {
 			return '';
 		}
 
-		$tracked = self::getGitPaths('--literal-pathspecs', 'ls-files', '--', ...$paths);
-		$ignored = self::getGitPaths('--literal-pathspecs', 'ls-files', '--others', '--ignored', '--exclude-standard', '--', ...$paths);
-		$written = self::getGitPaths('--literal-pathspecs', 'diff', '--name-only', 'HEAD', '--', ...$paths);
+		$tracked = self::getGitList('tracked', $paths);
+		$ignored = self::getGitList('ignored', $paths);
+		$written = self::getGitList('written', $paths);
 
 		if($tracked === NULL or $ignored === NULL or $written === NULL) {
 			return ' [état git non lu]';
@@ -403,7 +488,7 @@ class SentinelLib {
 	public static function explainNew(array $new, string $declaration, array $counts = [], array $declared = [], ?string $constant = NULL): array {
 
 		$behind = self::getGitPaths('diff', '--name-only', 'HEAD', self::getUpstream());
-		$written = self::getGitPaths('diff', '--name-only', 'HEAD');
+		$written = self::getGitList('written');
 		$upstream = self::getGitPaths('ls-tree', '-r', '--name-only', self::getUpstream());
 
 		$declaredUpstream = ($counts !== [] and $constant !== NULL) ? self::getUpstreamDeclaration($declaration, $constant) : NULL;

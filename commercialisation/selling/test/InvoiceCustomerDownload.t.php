@@ -6,7 +6,8 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
 /**
  * Une facture s'ouvre à deux audiences, par deux routes : le producteur par `/facture/{id}/telecharger`, brouillons
  * compris, et le client par `/factures/{id}/telecharger`, sur une facture qui lui est remise. Les listes du
- * client sur www n'affichent pas ses brouillons.
+ * client sur www ne retiennent que les factures numérotées : ni ses brouillons, ni une facture confirmée qui attend
+ * sa génération (proforma). L'espace client de circuitscourts.fr et son compteur se jugent dans `local/test/Space.t.php`.
  *
  * Décor : F1 et F2 du décor commun (`structure\FixtureLib`), le gérant de F1, et deux comptes sans structure
  * qui deviennent clients le temps d'une méthode.
@@ -30,8 +31,10 @@ class InvoiceCustomerDownloadTest extends \dev\TransactionTest {
 	private \user\User $eUserOther;
 
 	private Invoice $eInvoiceDraft;
+	private Invoice $eInvoiceConfirmed;
 	private Invoice $eInvoiceGenerated;
 	private Invoice $eInvoiceProDraft;
+	private Invoice $eInvoiceProConfirmed;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return Invoice::model();
@@ -62,9 +65,11 @@ class InvoiceCustomerDownloadTest extends \dev\TransactionTest {
 		$eSale = $this->createSale($this->createCustomer($eStructure, Customer::PRIVATE));
 
 		$this->eInvoiceDraft = $this->createInvoice($eSale, Invoice::DRAFT);
-		$this->eInvoiceGenerated = $this->createInvoice($eSale, Invoice::GENERATED);
+		$this->eInvoiceConfirmed = $this->createInvoice($eSale, Invoice::CONFIRMED);
+		$this->eInvoiceGenerated = $this->createInvoice($eSale, Invoice::GENERATED, 'FA-DECOR-1');
 
 		$this->eInvoiceProDraft = $this->inStructure($eStructurePro, fn() => $this->createInvoice($this->createSale($this->createCustomer($eStructurePro, Customer::PRO)), Invoice::DRAFT));
+		$this->eInvoiceProConfirmed = $this->createInvoice(SaleLib::getById(first($this->eInvoiceProDraft['sales'])), Invoice::CONFIRMED);
 
 	}
 
@@ -74,7 +79,16 @@ class InvoiceCustomerDownloadTest extends \dev\TransactionTest {
 
 		// Le brouillon se construit à la volée pour son producteur. La facture générée du décor n'a pas de PDF, et
 		// n'existe donc pas : c'est la dernière garde, passée seulement par qui a le droit
-		$this->assertEquals(\PdfAction::class, $call($this->eInvoiceDraft, $this->eUserProducer), 'le producteur ouvre son brouillon');
+		// Le PDF du brouillon est une page blanche (`\main\PdfLib::setBlank()`) : pdf.js l'imprimerait depuis une
+		// adresse de www.dev, qui ne voit pas la facture restée dans la transaction du test et répond 404
+		\main\PdfLib::setBlank(TRUE);
+
+		try {
+			$this->assertEquals(\PdfAction::class, $call($this->eInvoiceDraft, $this->eUserProducer), 'le producteur ouvre son brouillon');
+		} finally {
+			\main\PdfLib::setBlank(FALSE);
+		}
+
 		$this->assertEquals(\NotExistsAction::class, $call($this->eInvoiceGenerated, $this->eUserProducer), 'le producteur passe les gardes d\'une facture générée');
 
 		$this->assertEquals(\NotAllowedAction::class, $call($this->eInvoiceDraft, $this->eUserClient), 'le client n\'ouvre pas la route du producteur sur un brouillon');
@@ -101,23 +115,23 @@ class InvoiceCustomerDownloadTest extends \dev\TransactionTest {
 
 		[$action, $data] = $this->callRoute('/factures/particuliers', $this->eUserClient, withData: TRUE);
 		$this->assertEquals(\ViewAction::class, $action, '/factures/particuliers répond');
-		$this->assertEquals([$this->eInvoiceGenerated['id']], $this->getInvoiceIds($data->cInvoice), 'les factures des particuliers, sans brouillon');
+		$this->assertEquals([$this->eInvoiceGenerated['id']], $this->getInvoiceIds($data->cInvoice), 'les factures des particuliers, la numérotée seule, sans brouillon ni proforma');
 
 		[$action, $data] = $this->callRoute('/commandes/professionnels/'.\structure\FixtureLib::F2, $this->eUserClient, withData: TRUE);
 		$this->assertEquals(\ViewAction::class, $action, '/commandes/professionnels/{structure} répond');
-		$this->assertEquals([], $this->getInvoiceIds($data->cInvoice), 'les factures d\'un professionnel, sans brouillon');
+		$this->assertEquals([], $this->getInvoiceIds($data->cInvoice), 'les factures d\'un professionnel, sans brouillon ni proforma');
 
 		$customerSpace = CustomerLib::getSpaceByUser($this->eUserClient);
-		$this->assertEquals([$this->eInvoiceGenerated['id']], $this->getInvoiceIds($customerSpace['cInvoice']), 'l\'accueil du client, sans brouillon');
+		$this->assertEquals([$this->eInvoiceGenerated['id']], $this->getInvoiceIds($customerSpace['cInvoice']), 'l\'accueil du client, sans brouillon ni proforma');
 
-		$this->assertEquals([$this->eInvoiceProDraft['id']], InvoiceLib::getByCustomer($this->eInvoiceProDraft['customer'])->getIds(), 'la fiche client du producteur garde ses brouillons');
+		$this->assertEquals([$this->eInvoiceProConfirmed['id'], $this->eInvoiceProDraft['id']], InvoiceLib::getByCustomer($this->eInvoiceProDraft['customer'])->getIds(), 'la fiche client du producteur garde ses brouillons et ses proformas');
 
 	}
 
 	/** Les factures du décor dans une liste, que d'autres factures du compte dans la base de dev ne faussent pas */
 	private function getInvoiceIds(\Collection $cInvoice): array {
 
-		$decor = [$this->eInvoiceDraft['id'], $this->eInvoiceGenerated['id'], $this->eInvoiceProDraft['id']];
+		$decor = [$this->eInvoiceDraft['id'], $this->eInvoiceConfirmed['id'], $this->eInvoiceGenerated['id'], $this->eInvoiceProDraft['id'], $this->eInvoiceProConfirmed['id']];
 
 		return array_values(array_intersect($cInvoice->getIds(), $decor));
 
@@ -181,7 +195,7 @@ class InvoiceCustomerDownloadTest extends \dev\TransactionTest {
 
 		$fw = new \FailWatch();
 
-		// Le formulaire « Ajouter un client », construit comme son doCreate (forme de local\SpaceTest).
+		// Le formulaire « Nouveau client », construit comme son doCreate (forme de local\SpaceTest).
 		$eCustomer->build(['category', 'firstName', 'lastName', 'commercialName', 'email', 'deliveryCountry', 'invoiceCountry'], [
 			'category' => $type,
 			'firstName' => $this->eUserClient['firstName'],
@@ -235,11 +249,12 @@ class InvoiceCustomerDownloadTest extends \dev\TransactionTest {
 
 	}
 
-	private function createInvoice(Sale $eSale, string $status): Invoice {
+	private function createInvoice(Sale $eSale, string $status, ?string $number = NULL): Invoice {
 
 		// Insertion directe : InvoiceLib::create() numérote la facture et la génère depuis ses ventes, ce que les gardes
-		// d'accès ne lisent pas ; seuls le client, la structure et l'état comptent ici.
+		// d'accès ne lisent pas ; seuls le client, la structure, l'état et le numéro comptent ici.
 		$eInvoice = new Invoice([
+			'number' => $number,
 			'customer' => $eSale['customer'],
 			'structure' => $eSale['structure'],
 			'sales' => [$eSale['id']],

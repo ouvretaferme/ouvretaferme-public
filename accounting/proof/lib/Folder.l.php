@@ -36,10 +36,18 @@ class FolderLib extends FolderCrud {
 
 	/**
 	 * Ses justificatifs reviennent hors dossier, corbeille comprise, et aucun n'est supprimé (DL-6).
+	 *
+	 * Le dossier se verrouille avant d'être vidé : un rangement ou un dépôt le relit sous ce verrou avant d'écrire
+	 * (`ProofLib::lockCustomFolder()`), et attend donc la suppression au lieu de ranger dans un dossier disparu.
 	 */
 	public static function delete(Folder $e): void {
 
 		Folder::model()->beginTransaction();
+
+			if(Folder::model()->reloadForUpdate($e, ['name']) === FALSE) {
+				Folder::model()->commit();
+				return;
+			}
 
 			ProofLib::emptyFolder($e);
 

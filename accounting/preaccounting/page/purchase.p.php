@@ -10,6 +10,9 @@ new Page(function($data) {
 		throw new RedirectAction('/comptabilite/parametrer?structure='.$data->eStructure['id']);
 	}
 
+	// Une fenêtre de l'import ne montre que les comptes à choisir : elle n'a ni aperçu à repeindre, ni écran à quitter
+	$data->isPanel = (\Route::getRequestedOrigin() === 'panel');
+
 })
 	// L'adresse de l'écran des achats d'avant la synthèse commune, que portent encore des favoris et des
 	// liens déjà envoyés : un mois demandé ouvre ce mois, sinon la synthèse.
@@ -225,7 +228,7 @@ new Page(function($data) {
 
 		$eItemMissing = $cItemMissingRow->first();
 
-		$sectionsBefore = preaccountingPurchaseGetSections($data->eStructure, $from, $to);
+		$sectionsBefore = $data->isPanel ? [] : preaccountingPurchaseGetSections($data->eStructure, $from, $to);
 
 		// La décision vaut pour le couple, pas pour la ligne : un article acheté sept fois chez le même
 		// fournisseur se règle d'un clic. Bornée au mois affiché, parce qu'écrire au-delà serait une
@@ -254,7 +257,7 @@ new Page(function($data) {
 		// Le dernier compte posé retire l'étape entière : la repeinture ne touche que trois fragments et
 		// laisserait la tête de tableau, le filtre et la note d'import au-dessus d'un tableau qui n'a
 		// plus lieu d'être. Un seul rechargement, et le message porte la trace du geste.
-		if(\preaccounting\PurchaseLib::getWithoutAccount($cItemMissing)->empty()) {
+		if($data->isPanel === FALSE and \preaccounting\PurchaseLib::getWithoutAccount($cItemMissing)->empty()) {
 			throw new RedirectAction(
 				\structure\StructureUi::urlBase($data->eStructure).'/import/achats?from='.$from
 				.'&success=preaccounting\\Line::accountsAccepted'
@@ -267,7 +270,7 @@ new Page(function($data) {
 		$data->filtered = (POST('decision') === '1');
 		$data->isNature = \company\CompanySetting::isNatureActive($data->eStructure);
 
-		$data->import = preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows(new Collection([$eItemMissing])));
+		$data->import = $data->isPanel ? NULL : preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows(new Collection([$eItemMissing])));
 
 		// Sous les natures, le rang se relit sur la liste, qui seule porte sa proposition, et la réponse repeint
 		// aussi le titre du bloc, dont le compteur dit ce qui reste. Ailleurs, il se relit en base : l'écriture a
@@ -281,6 +284,32 @@ new Page(function($data) {
 		}
 
 		throw new ViewAction($data);
+
+	})
+	/** Les comptes choisis dans la fenêtre de l'import, une ligne par article. */
+	->post('doChooseAccounts', function($data) {
+
+		$data->eStructure->validate('canManageAccounting');
+
+		if($data->eStructure['eFinancialYear']->acceptAccountingWrite() === FALSE) {
+			throw new NotExpectedAction('Financial year is closed');
+		}
+
+		if($data->eStructure['eFinancialYear']->isCashReceipts()) {
+			throw new NotExpectedAction('Cash receipts book has no account step');
+		}
+
+		$month = \preaccounting\PurchaseLib::getMonthInFinancialYear($data->eStructure['eFinancialYear'], POST('from', '?string'));
+
+		if($month === NULL) {
+			throw new NotExistsAction();
+		}
+
+		[$from, $to] = $month;
+
+		\preaccounting\PurchaseLib::chooseAccounts($data->eStructure, $from, $to, POST('accountNumber', 'array'), POST('accountQuery', 'array'));
+
+		throw new ReloadLayerAction('preaccounting', 'Preaccounting::accountsChosen');
 
 	})
 	/**
@@ -344,7 +373,7 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		$sectionsBefore = preaccountingPurchaseGetSections($data->eStructure, $from, $to);
+		$sectionsBefore = $data->isPanel ? [] : preaccountingPurchaseGetSections($data->eStructure, $from, $to);
 
 		if($data->isNature) {
 
@@ -371,7 +400,7 @@ new Page(function($data) {
 		// Le dernier compte posé retire l'étape entière : la repeinture ne touche que trois fragments et
 		// laisserait la tête de tableau, le filtre et la note d'import au-dessus d'un tableau qui n'a
 		// plus lieu d'être.
-		if(\preaccounting\PurchaseLib::getWithoutAccount($cItemMissing)->empty()) {
+		if($data->isPanel === FALSE and \preaccounting\PurchaseLib::getWithoutAccount($cItemMissing)->empty()) {
 			throw new RedirectAction(
 				\structure\StructureUi::urlBase($data->eStructure).'/import/achats?from='.$from
 				.'&success=preaccounting\\Line::accountUpdated'
@@ -383,7 +412,7 @@ new Page(function($data) {
 		$data->from = $from;
 		$data->filtered = (POST('decision') === '1');
 
-		$data->import = preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows(new Collection([$eItemMissing])));
+		$data->import = $data->isPanel ? NULL : preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows(new Collection([$eItemMissing])));
 
 		if($data->isNature) {
 			$data->blocks = \preaccounting\PurchaseLib::getBlocks($data->cItemMissingAccount);
@@ -418,6 +447,10 @@ new Page(function($data) {
 		[$from, $to] = $month;
 
 		\preaccounting\PurchaseLib::acceptProposals($data->eStructure, $from, $to);
+
+		if($data->isPanel) {
+			throw new ReloadLayerAction('preaccounting', 'Line::accountsAccepted');
+		}
 
 		// Relue après le commit : ce qui reste à décider commande la destination, et l'exemplaire lu
 		// avant l'écriture porterait encore les comptes vides.
@@ -469,6 +502,8 @@ new Page(function($data) {
 		throw new NotExpectedAction('Natures are not active');
 	}
 
+	$data->isPanel = (\Route::getRequestedOrigin() === 'panel');
+
 })
 	->post('query', function($data) {
 
@@ -489,13 +524,13 @@ new Page(function($data) {
 
 		$lines = array_map(intval(...), POST('lines', 'array', []));
 
-		$sectionsBefore = preaccountingPurchaseGetSections($data->eStructure, $from, $to);
+		$sectionsBefore = $data->isPanel ? [] : preaccountingPurchaseGetSections($data->eStructure, $from, $to);
 
 		$cItemMissingSet = \preaccounting\PurchaseLib::chooseSet($data->eStructure, $from, $to, $lines, POST('accountNumber'));
 
 		$data->cItemMissingAccount = \preaccounting\PurchaseLib::getRowsByMonth($data->eStructure, $from, $to);
 
-		if(\preaccounting\PurchaseLib::getWithoutAccount($data->cItemMissingAccount)->empty()) {
+		if($data->isPanel === FALSE and \preaccounting\PurchaseLib::getWithoutAccount($data->cItemMissingAccount)->empty()) {
 			throw new RedirectAction(
 				\structure\StructureUi::urlBase($data->eStructure).'/import/achats?from='.$from
 				.'&success=preaccounting\\Line::accountUpdated'
@@ -517,7 +552,7 @@ new Page(function($data) {
 			POST('accountNumber')
 		);
 
-		$data->import = preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows($cItemMissingSet));
+		$data->import = $data->isPanel ? NULL : preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows($cItemMissingSet));
 
 		$data->accountLabels = \account\AccountLib::getLabels($data->eStructure, $data->eStructure['eFinancialYear']);
 		$data->from = $from;
@@ -537,7 +572,7 @@ new Page(function($data) {
 
 		$lines = array_map(intval(...), POST('lines', 'array', []));
 
-		$sectionsBefore = preaccountingPurchaseGetSections($data->eStructure, $from, $to);
+		$sectionsBefore = $data->isPanel ? [] : preaccountingPurchaseGetSections($data->eStructure, $from, $to);
 
 		$cItemMissingLeft = \preaccounting\PurchaseLib::leaveSet($data->eStructure, $from, $to, $lines);
 		$linesLeft = $cItemMissingLeft->getIds();
@@ -548,7 +583,7 @@ new Page(function($data) {
 		// Les rangs relus et non ceux du geste : la proposition d'un rang ne se calcule qu'à la lecture
 		$data->cLineLeft = $data->cItemMissingAccount->find(fn(\invoicing\Line $eItemMissing) => in_array($eItemMissing['id'], $linesLeft, TRUE));
 
-		$data->import = preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows($cItemMissingLeft));
+		$data->import = $data->isPanel ? NULL : preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, \preaccounting\PurchaseLib::getInvoicingsByRows($cItemMissingLeft));
 
 		$data->accountLabels = \account\AccountLib::getLabels($data->eStructure, $data->eStructure['eFinancialYear']);
 		$data->from = $from;
@@ -593,7 +628,7 @@ new Page(function($data) {
 		// Lue avant d'écrire : un écran périmé ne fait rien
 		$data->places = \preaccounting\PurchaseLib::getPlacesPosted(\preaccounting\PurchaseLib::getRowsByInvoicing($cItemMissing, $eLine['invoicing']), $_POST);
 
-		$sectionsBefore = preaccountingPurchaseGetSections($data->eStructure, $from, $to);
+		$sectionsBefore = $data->isPanel ? [] : preaccountingPurchaseGetSections($data->eStructure, $from, $to);
 
 		\preaccounting\PurchaseLib::shareLine($data->eStructure, $cItemMissing, $eItemMissing, $_POST);
 
@@ -605,7 +640,7 @@ new Page(function($data) {
 
 		// Une répartition qui accepte le dernier bien proposé retire l'étape entière (CL-I4-08), comme le
 		// dernier compte accepté
-		if(\preaccounting\PurchaseLib::getWithoutAccount($data->cItemMissingAccount)->empty()) {
+		if($data->isPanel === FALSE and \preaccounting\PurchaseLib::getWithoutAccount($data->cItemMissingAccount)->empty()) {
 			throw new RedirectAction(
 				\structure\StructureUi::urlBase($data->eStructure).'/import/achats?from='.$from
 				.'&success=preaccounting\\Line::accountUpdated'
@@ -617,14 +652,14 @@ new Page(function($data) {
 		$data->places = \preaccounting\PurchaseLib::getPlacesWritten($data->places, $data->cItemMissingInvoicing);
 
 		if($data->places === NULL) {
-			throw new ReloadAction();
+			throw $data->isPanel ? new ReloadLayerAction() : new ReloadAction();
 		}
 
 		$data->eLine = \preaccounting\PurchaseLib::getRow($data->cItemMissingAccount, $eLine);
 
 		// L'aperçu de l'import se repeint avec : c'est lui qui montre où la ligne de frais s'écrira, et
 		// combien d'opérations le bouton d'import écrira
-		$data->import = preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, new Collection([$eLine['invoicing']]));
+		$data->import = $data->isPanel ? NULL : preaccountingPurchaseGetImport($data->eStructure, $from, $to, $sectionsBefore, new Collection([$eLine['invoicing']]));
 
 		$data->accountLabels = \account\AccountLib::getLabels($data->eStructure, $data->eStructure['eFinancialYear']);
 		$data->from = $from;

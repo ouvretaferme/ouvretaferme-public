@@ -88,6 +88,36 @@ class DateOutCatalogTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** Des catalogues renvoyés tels quels, même dans un autre ordre, laissent à la date ses produits choisis un par un. */
+	public function testSameCatalogsKeepDirectProducts(): void {
+
+		$eDate = $this->createDirectDate();
+
+		$eCatalog = $this->createCatalog();
+		$eCatalogOther = $this->createCatalog();
+		$this->createOffer($eCatalog, $this->getProduct());
+
+		// Par le modèle : la date porte à la fois le catalogue et le produit qu'il contient
+		Date::model()->update($eDate, ['catalogs' => [$eCatalog['id'], $eCatalogOther['id']]]);
+
+		foreach([[$eCatalog['id'], $eCatalogOther['id']], [$eCatalogOther['id'], $eCatalog['id']]] as $catalogs) {
+
+			$eDate['catalogs'] = $catalogs;
+			DateLib::update($eDate, ['catalogs']);
+
+			$this->assertEquals(3, $this->getDirectProducts($eDate)->count());
+
+		}
+
+		// Un catalogue de moins change la liste : celui qui reste vend ce qu'il contient
+		$eDate['catalogs'] = [$eCatalog['id']];
+		DateLib::update($eDate, ['catalogs']);
+
+		$this->assertFalse(in_array($this->getProduct()['id'], $this->getDirectProducts($eDate)->getIds()));
+		$this->assertEquals(2, $this->getDirectProducts($eDate)->count());
+
+	}
+
 	public function testReleaseCatalog(): void {
 
 		$eDate = $this->createDirectDate();

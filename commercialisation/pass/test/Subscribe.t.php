@@ -4,8 +4,8 @@ namespace pass;
 /**
  * La souscription et les ventes des livraisons.
  *
- * - souscription : une vente livrée du jour liée à l'abonnement, une ligne par taux sur le produit de l'offre, une
- *   facture validée, N livraisons datées par le rythme ;
+ * - souscription : une vente livrée du jour liée à l'abonnement, une ligne par taux sur le produit de l'offre, N livraisons
+ *   datées par le rythme, et aucune facture, réglée ou non ;
  * - chaque livraison a sa vente `PASS`, une ligne par produit du contenu, et le TTC des N ventes refait celui de la
  *   souscription, la dernière au rang prenant le reste ;
  * - « Marquer livrée », « Remettre à livrer » et « Décaler » ne passent que par `DeliveryLib` ;
@@ -49,8 +49,7 @@ class SubscribeTest extends PassFixtureTest {
 		$this->assertTrue($eSale['pass']->is($ePass));
 		$this->assertEquals(30.0, $eSale['priceIncludingVat']);
 
-		// Sans règlement, la facture attend qu'il soit noté
-		$this->assertTrue($eSale['invoice']->empty());
+		$this->assertTrue($eSale['invoice']->empty(), 'aucune facture');
 
 		// 2,70 € à 5,5 % et 8,00 € à 20 % : deux lignes, au prorata de la valeur du contenu
 		$cItem = $this->getItems($eSale);
@@ -67,62 +66,79 @@ class SubscribeTest extends PassFixtureTest {
 	}
 
 	/**
-	 * Facture au paiement : un règlement noté à l'ajout facture la souscription à sa date, un règlement noté après coup
-	 * la facture quand la vente passe à payée, et un règlement daté avant la dernière facture de la structure est refusé.
+	 * Aucune facture ne nait du règlement, noté à l'ajout ou après coup, en une fois ou en plusieurs : le producteur la crée
+	 * depuis la vente, réglée ou non. Elle ne se mêle pas aux autres ventes de son client.
 	 */
-	public function testInvoiceOnPayment(): void {
+	public function testNoInvoiceOnPayment(): void {
 
 		$eOffer = $this->createOffer();
-
-		// Réglée à l'ajout
-		$ePass = $this->subscribe($eOffer, $this->getPaid(\Clock::date()));
-		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
-
-		$this->assertTrue($eSale['invoice']->notEmpty());
-		$this->assertEquals(\Clock::date(), \selling\InvoiceLib::getById($eSale['invoice']['id'])['date']);
-
-		// Réglée après coup
-		$ePass = $this->subscribe($eOffer, eCustomer: $this->getCustomerOther());
-		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
-
-		$this->assertTrue($eSale['invoice']->empty());
-
-		// Non réglée, elle échappe à la facturation de la vente, de la liste de factures et du mois
-		$this->assertFalse($eSale->acceptGenerateInvoice(), 'la souscription non réglée ne se facture pas depuis sa vente');
-		$this->assertTrue(\selling\SaleLib::getAcceptedForInvoice($eSale['customer'], [$eSale['id']])->empty(), 'la souscription non réglée ne se facture pas par une facture');
-
 		$cMethod = \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer());
+
+		$assertNothing = function(Pass $ePass, string $status, string $case): void {
+
+			$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+			PassLib::fillInvoiceRefusals(new \Collection([$eSale]));
+
+			$this->assertEquals($status, $eSale['paymentStatus'], 'prémisse, '.$case.' : le règlement est noté');
+			$this->assertEquals([TRUE, 0], [$eSale['invoice']->empty(), \selling\Invoice::model()->whereDepositSale($eSale)->count()], $case.' : ni facture ni acompte');
+			$this->assertTrue($eSale->acceptGenerateInvoice(), $case.' : la vente propose sa facture');
+			$this->assertTrue(\selling\SaleLib::getAcceptedForInvoice($eSale['customer'], [$eSale['id']])->empty(), $case.' : la vente ne se choisit pas parmi celles du client');
+
+		};
+
+		$assertNothing($this->subscribe($eOffer, $this->getPaid(\Clock::date()), invoiced: FALSE), \selling\Sale::PAID, 'réglé à l\'ajout');
+
+		$ePass = $this->subscribe($this->createOffer(['name' => 'Panier en trois fois']), ['payments' => 3] + $this->getPaid(\Clock::date()), invoiced: FALSE);
+		$assertNothing($ePass, \selling\Sale::PARTIAL_PAID, 'la première échéance réglée à l\'ajout');
+
+		foreach([\selling\Sale::PARTIAL_PAID, \selling\Sale::PAID] as $status) {
+
+			\payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($ePass['sale']['id']), new \Collection([
+				new \payment\Payment([
+					'structure' => $this->eStructure,
+					'method' => $cMethod->first(),
+					'amountIncludingVat' => 10.0,
+					'status' => \payment\Payment::PAID,
+					'paidAt' => \Clock::date(),
+				])
+			]));
+
+			$assertNothing($ePass, $status, 'une échéance de plus réglée après coup');
+
+		}
+
+		$ePass = $this->subscribe($this->createOffer(['name' => 'Panier réglé après coup']));
+		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 
 		\payment\PaymentTransactionLib::updateNotPaidMethod($eSale, $cMethod->first());
 		\payment\PaymentTransactionLib::updatePaid($eSale, [], \Clock::date());
 
-		$eSale = \selling\SaleLib::getById($eSale['id']);
+		$assertNothing($ePass, \selling\Sale::PAID, 'réglé en une fois après coup');
 
-		$this->assertEquals(\selling\Sale::PAID, $eSale['paymentStatus']);
-		$this->assertTrue($eSale['invoice']->notEmpty());
+	}
 
-		$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id'], \selling\Invoice::getSelection());
-		$this->assertTrue($eInvoice->isPassSubscription());
-		$this->assertEquals(\Clock::date(), $eInvoice['date']);
+	// La date d'un règlement noté à l'ajout peut précéder la dernière facture de la structure : aucune facture ne la prend
+	public function testPaidBeforeLastInvoice(): void {
 
-		// Un règlement daté avant la dernière facture de la structure
-		$ePassRefused = new Pass([
-			'structure' => $this->eStructure,
-			'offer' => $eOffer,
-		]);
+		$eOffer = $this->createOffer();
+		$this->subscribe($eOffer, $this->getPaid(\Clock::date()));
 
-		$fw = new \FailWatch();
+		if($this->assertDecorPresent(\selling\InvoiceLib::getLastDate($this->eStructure) === \Clock::date(), 'une facture de la structure datée du jour') === FALSE) {
+			return;
+		}
 
-		PassLib::buildPayment($ePassRefused, $this->getPaid(date('Y-m-d', strtotime(\Clock::date().' - 1 day'))));
+		$yesterday = date('Y-m-d', strtotime(\Clock::date().' - 1 day'));
+		$ePass = $this->subscribe($eOffer, $this->getPaid($yesterday), $this->getCustomerOther(), invoiced: FALSE);
 
-		$this->assertTrue($fw->has('Pass::paidAt.invoice'));
+		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+
+		$this->assertEquals([\selling\Sale::PAID, $yesterday], [$eSale['paymentStatus'], $eSale['paidAt']], 'le règlement garde sa date');
 
 	}
 
 	/**
-	 * Une souscription ne se facture que par `PassLib` : ni la facturation du mois, ni une facture qui la reprendrait
-	 * une fois facturée. Elle est réglée pour son montant entier, et une vente déjà reprise en comptabilité ne reçoit pas de facture
-	 * au règlement.
+	 * Une souscription se facture seule : ni la facturation du mois, ni les ventes à facturer du client, ni une facture qui la
+	 * reprendrait une fois facturée. Elle est réglée pour son montant entier.
 	 */
 	public function testInvoiceGuards(): void {
 
@@ -135,6 +151,9 @@ class SubscribeTest extends PassFixtureTest {
 
 		$monthly = fn() => \selling\SaleLib::getForMonthlyInvoice($this->eStructure, $month, NULL)->getColumn('list');
 		$this->assertFalse(in_array((string)$eSale['id'], explode(',', implode(',', $monthly())), TRUE), 'la souscription non réglée échappe à la facturation du mois');
+
+		$others = \selling\SaleLib::getForInvoiceByCustomer($eSale['customer'], new \Collection(), 90);
+		$this->assertFalse($others->contains(fn(\selling\Sale $e) => $e->is($eSale)), 'ni proposée parmi les ventes à facturer du client');
 
 		// Un règlement partiel se refuse
 		$cMethod = \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer());
@@ -170,27 +189,15 @@ class SubscribeTest extends PassFixtureTest {
 		\payment\PaymentTransactionLib::updateNotPaidMethod($eSale, $cMethod->first());
 		\payment\PaymentTransactionLib::updatePaid($eSale, [], \Clock::date());
 
+		$this->assertFalse(in_array((string)$eSale['id'], explode(',', implode(',', $monthly())), TRUE), 'réglée sans facture, elle échappe encore à la facturation du mois');
+
+		self::invoicePaid($eSale);
+
 		$eSale = \selling\SaleLib::getById($eSale['id']);
 
-		$this->assertTrue($eSale['invoice']->notEmpty());
-		$this->assertTrue(\selling\SaleLib::getAcceptedForInvoice($eSale['customer'], [$eSale['id']])->empty(), 'la souscription facturée ne se reprend pas dans une facture');
+		$this->assertTrue($eSale['invoice']->notEmpty(), 'décor : facturée');
+		$this->assertTrue(\selling\SaleLib::getAcceptedForInvoice($eSale['customer'], [$eSale['id']], pass: TRUE)->empty(), 'la souscription facturée ne se reprend pas dans une facture');
 		$this->assertFalse(in_array((string)$eSale['id'], explode(',', implode(',', $monthly())), TRUE), 'ni dans la facturation du mois');
-
-		// Reprise en comptabilité avant son règlement, elle ne reçoit pas de facture au règlement
-		$ePass = $this->subscribe($eOffer, eCustomer: $this->getCustomerOther());
-		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
-
-		\selling\Sale::model()
-			->whereId($eSale)
-			->update(['accountingHash' => 'test-pass']);
-
-		\payment\PaymentTransactionLib::updateNotPaidMethod($eSale, $cMethod->first());
-		\payment\PaymentTransactionLib::updatePaid($eSale, [], \Clock::date());
-
-		$eSale = \selling\SaleLib::getById($eSale['id']);
-
-		$this->assertEquals(\selling\Sale::PAID, $eSale['paymentStatus']);
-		$this->assertTrue($eSale['invoice']->empty(), 'une vente déjà reprise en comptabilité ne reçoit pas de facture au règlement');
 
 		// Un règlement verrouillé, que le formulaire ne reposte pas, compte dans le montant réglé
 		$ePass = $this->subscribe($this->createOffer());

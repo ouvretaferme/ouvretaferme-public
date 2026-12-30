@@ -5,6 +5,12 @@ class StructureSetting extends \Settings {
 
 	const INVITE_CUSTOMER_DELAY = 7;
 
+	/**
+	 * Une invitation de membre sans réponse entre dans « À faire » d'un réseau à partir de ce nombre de
+	 * jours après son envoi ou son dernier renvoi (décidé le 2026-12-27).
+	 */
+	const INVITE_UNANSWERED_DAYS = 7;
+
 	const CALENDAR_LIMIT = 20;
 
 	const NEW_SEASON = 10;
@@ -315,7 +321,7 @@ class StructureSetting extends \Settings {
 
 	public static function getStartPackages(): array {
 
-		$packages = ['securing', 'invoicing', 'notification', 'note', 'dashboard', 'hr', 'website', 'plant', 'work', 'sequence', 'map', 'toolbox', 'series', 'gallery', 'planning', 'pdp', 'thirdParty', 'help', 'external', 'projection', 'loan'];
+		$packages = ['securing', 'invoicing', 'notification', 'note', 'dashboard', 'hr', 'website', 'plant', 'work', 'sequence', 'map', 'toolbox', 'series', 'gallery', 'planning', 'pdp', 'thirdParty', 'help', 'external', 'projection', 'loan', 'animal'];
 
 		if(self::hasAccountingApp() === FALSE) {
 			$packages = array_values(array_diff($packages, ['invoicing', 'pdp', 'thirdParty', 'help', 'projection', 'loan']));

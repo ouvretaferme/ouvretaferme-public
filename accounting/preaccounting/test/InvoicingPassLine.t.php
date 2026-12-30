@@ -328,7 +328,7 @@ class InvoicingPassLineTest extends AssetPurchaseFixtureTest {
 
 	/**
 	 * L'avoir de la deuxième livraison de l'abonnement de `createPassInvoicing()`, et la pièce de la plateforme qui lui
-	 * répond en type 381, aux totaux positifs, remboursée par un virement du jour.
+	 * répond en type 381, aux totaux positifs et au net négatif, remboursée par un virement du jour.
 	 *
 	 * @return array{0: \invoicing\Invoicing, 1: \Collection} La pièce et les articles de l'avoir, celui à 5,5 % d'abord
 	 */
@@ -369,17 +369,17 @@ class InvoicingPassLineTest extends AssetPurchaseFixtureTest {
 		$eInvoice = $this->createInvoice($eSaleCredit);
 		$eInvoicing = $this->createInvoicing($eInvoice);
 
-		// La plateforme rend l'avoir en type 381, aux totaux positifs
+		// La plateforme rend l'avoir en type 381, aux totaux positifs ; son net reste celui de la facture de vente, négatif,
+		// et le règlement prend son signe
 		\invoicing\Invoicing::model()->update($eInvoicing, [
 			'type' => 381,
 			'priceExcludingVat' => abs($eInvoice['priceExcludingVat']),
 			'priceIncludingVat' => abs($eInvoice['priceIncludingVat']),
-			'netPriceIncludingVat' => abs($eInvoice['netPriceIncludingVat']),
 			'vat' => abs($eInvoice['vat']),
 			'vatByRate' => array_map(fn(array $vatByRate) => ['vatRate' => (float)$vatByRate['vatRate'], 'amount' => abs($vatByRate['amount']), 'vat' => abs($vatByRate['vat'])], $eInvoice['vatByRate']),
 		]);
 
-		$this->createPaymentOnInvoicing($eInvoicing, 29.10, $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, 29.10, 'Remboursement du client du décor'));
+		$this->createPaymentOnInvoicing($eInvoicing, -29.10, $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, -29.10, 'Remboursement du client du décor'));
 
 		return [$eInvoicing, $cItem];
 

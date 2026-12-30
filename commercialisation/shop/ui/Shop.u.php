@@ -76,7 +76,7 @@ class ShopUi {
 		);
 
 		$h .= $form->group(
-			self::p('banner')->label.\util\FormUi::info(s("Ce bandeau est affiché en haut de votre boutique et chaque thème l'utilise à sa façon.")),
+			self::p('banner')->label.\util\FormUi::info(s("La présentation du bandeau dépend du thème de votre boutique.")),
 			new ShopBannerUi()->getCamera($eShop, width: '24rem', height: '8rem')
 		);
 
@@ -200,7 +200,7 @@ class ShopUi {
 			if($eStructure->conf(\structure\Feature::class)['hasWallet']) {
 
 				$content = '<p>'.s("Vous pouvez autoriser vos clients à payer avec leur cagnotte sur cette boutique. Notez que les clients ne peuvent pas fractionner leur achat entre plusieurs modes de règlement.").'</p>';
-				$content .= '<p>'.s("Pour éviter que vos clients soient bloqués au moment de leur commande si leur cagnotte est trop faible, vous pouvez autoriser les cagnottes à afficher un solde négatif ou permettre à vos clients de recharger leur cagnotte par carte bancaire <link>dans les paramétres de votre ferme</link>.", ['link' => '<a href="/selling/configuration:updateWallet?id='.$eStructure['id'].'">']).'</p>';
+				$content .= '<p>'.s("Pour que vos clients puissent commander quand leur cagnotte est insuffisante, autorisez un solde négatif ou la recharge par carte bancaire <link>dans les paramètres de votre structure</link>.", ['link' => '<a href="/selling/configuration:updateWallet?id='.$eStructure['id'].'">']).'</p>';
 
 				$h .= $form->group(content: '<div class="util-block-info">'.$content.'</div>');
 
@@ -271,17 +271,18 @@ class ShopUi {
 
 	// Les deux prestataires sont reliés et la structure n'en a choisi aucun : le message de l'écran et celui du refus
 	public static function getCardPartnerNone(\structure\Structure $eStructure): string {
-		return s("Définissez avant quel moyen de paiement vous souhaitez utiliser par défaut, Stripe ou SumUp, <link>dans les paramètres du paiement par carte</link>.", ['link' => '<a href="'.\structure\StructureUi::urlPaymentStripe($eStructure).'">']);
+		return s("Choisissez d'abord entre Stripe et SumUp <link>dans les paramètres du paiement par carte</link>.", ['link' => '<a href="'.\structure\StructureUi::urlPaymentStripe($eStructure).'">']);
 	}
 
 	private static function getPartnerReconnect(\structure\Structure $eStructure, string $partner): string {
 
 		$name = \payment\PartnerUi::getName($partner);
 
-		$reconnect = s("Pour utiliser le paiement par carte via {partner} dans la boutique en ligne, votre compte {partner} doit être reconnecté avec les autorisations nécessaires.", ['partner' => $name]);
-
 		if($eStructure->canManage()) {
+			$reconnect = s("Reconnectez votre compte {partner} pour utiliser le paiement par carte dans la boutique en ligne.", ['partner' => $name]);
 			$reconnect .= ' '.\payment\PartnerUi::getConnectButton($eStructure, $partner, s("Reconnecter mon compte {partner}", ['partner' => $name]), '');
+		} else {
+			$reconnect = s("Le compte {partner} de la structure est à reconnecter pour le paiement par carte dans la boutique en ligne.", ['partner' => $name]);
 		}
 
 		return \util\FormUi::info($reconnect);
@@ -483,7 +484,7 @@ class ShopUi {
 				$h .= '<a data-ajax="/shop/:doUpdatePayment" post-id="'.$eShop['id'].'" post-has-payment="1" data-confirm="'.s("Souhaitez-vous réellement réactiver la page de choix du mode de règlement sur votre boutique ?").'" class="btn btn-outline-primary">'.s("Réactiver le choix du mode de règlement").'</a>';
 			} else {
 				$h .= '<h4>'.s("Le choix du mode de règlement par le client n'est pas activable sur les boutiques collectives").'</h4>';
-				$h .= '<p>'.s("C'est à vous d'informer vos clients de la façon dont ils peuvent régler leurs commandes.<br/>Chaque producteur peut choisir le mode de règlement appliqué à ses ventes sur cette boutique, depuis la liste des producteurs.").'</p>';
+				$h .= '<p>'.s("C'est à vous d'informer vos clients de la façon dont ils peuvent régler leurs commandes.<br/>Chaque producteur choisit le mode de règlement appliqué à ses ventes sur cette boutique.").'</p>';
 			}
 		$h .= '</div>';
 
@@ -623,15 +624,6 @@ class ShopUi {
 		[$title, , $html] = new MailUi()->getSaleCanceled($eSaleExample);
 		$h .= new \mail\CustomizeUi()->getMailExample($title, $html);
 
-		if($eSaleExample->isPaymentOnline()) {
-
-			$h .= \main\DesignUi::getTitle('h3', s("Paiement par carte bancaire échoué"), '<div class="btn disabled">'.s("Non personnalisable").'</div>');
-
-			[$title, , $html] = new MailUi()->getCardSaleFailed($eSaleExample, test: TRUE);
-			$h .= new \mail\CustomizeUi()->getMailExample($title, $html);
-
-		}
-
 		return $h;
 
 	}
@@ -651,6 +643,7 @@ class ShopUi {
 				];
 
 			if($for === 'update') {
+				$d->attributes['callbackRadioAttributes'] = fn() => ['onclick' => 'ShopManage.changeType(this)'];
 				$d->after = \util\FormUi::info(s("Le changement de grille tarifaire sera pris en compte pour les prochaines ventes que vous créerez"));
 			}
 
@@ -660,13 +653,13 @@ class ShopUi {
 
 	public function getEmbedScript(Shop $eShop, string $mode) {
 
-		return '<script type="text/javascript">(function() { const element = document.createElement("script"); element.src = "'.self::domain().'/embed-'.$mode.'.js?id='.$eShop['id'].'&target=otf-'.$mode.'-'.$eShop['id'].'"; document.getElementsByTagName("head")[0].appendChild(element); })()</script><div id="otf-'.$mode.'-'.$eShop['id'].'"></div>';
+		$target = 'otf-'.$mode.'-'.$eShop['id'];
+
+		return \website\WidgetUi::getEmbedScript(self::domain().'/embed-'.$mode.'.js?id='.$eShop['id'].'&target='.$target, $target);
 
 	}
 
 	public function displayWebsiteLimited(Shop $eShop, Date $eDate, \structure\Structure $eStructure, \website\Website $eWebsite): string {
-
-		\Asset::css('website', 'manage.css');
 
 		$h = '<h2>'.s("Option 1").'</h2>';
 		$h .= '<h3 style="text-transform: uppercase">'.s("Intégration simple").'</h3>';
@@ -674,38 +667,10 @@ class ShopUi {
 
 		$h .= '<h3>'.s("Intégration").'</h3>';
 
-		$h .= '<h4>'.s("Code à copier sur un site internet créé avec {siteName}").'</h4>';
-
-		$h .= '<div class="website-code">';
-
-			if($eWebsite->empty()) {
-
-				$h .= '<p class="util-empty">'.s("Vous n'avez pas encore créé votre site internet avec {siteName} !").'</p>';
-
-				$h .= '<a href="/website/manage?id='.$eStructure['id'].'" class="btn btn-primary">'.s("Créer mon site internet").'</a>';
-
-			} else {
-
-				$h .= '<dl class="util-presentation util-presentation-1">';
-					$h .= '<dt>'.s("Site internet").'</dt>';
-					$h .= '<dd>'.\website\WebsiteUi::link($eWebsite).'</dd>';
-				$h .= '</dl>';
-
-				$h .= '<br/>';
-
-				$h .= '<code>@shop='.$eShop['id'].'</code>';
-
-			}
-
-		$h .= '</div>';
-
-		$h .= '<h4>'.s("Code à copier sur un autre site internet").'</h4>';
-
-		$h .= '<div class="website-code">';
-			$h .= '<code>';
-				$h .= encode($this->getEmbedScript($eShop, 'limited'));
-			$h .= '</code>';
-		$h .= '</div>';
+		$h .= \website\WidgetUi::getCodes(
+			$eStructure, $eWebsite, '@shop='.$eShop['id'], $this->getEmbedScript($eShop, 'limited'),
+			'<p class="util-empty">'.s("Vous n'avez pas encore créé votre site internet avec {siteName} !").'</p>'
+		);
 
 		$h .= '<h3>'.s("Comportement").'</h3>';
 		$h .= '<p>'.s("Un bloc contenant le nom de votre boutique et la date de la prochaine vente sera affiché sur votre site internet. Si une vente est ouverte, un lien pour commander en ligne sera affiché à votre client.").'</p>';
@@ -729,8 +694,6 @@ class ShopUi {
 	}
 
 	public function displayWebsiteFull(Shop $eShop, Date $eDate, \structure\Structure $eStructure, \website\Website $eWebsite): string {
-
-		\Asset::css('website', 'manage.css');
 
 		$h = '<h2>'.s("Option 2").'</h2>';
 		$h .= '<h3 style="text-transform: uppercase">'.s("Intégration complète").'</h3>';
@@ -761,38 +724,10 @@ class ShopUi {
 
 				$h .= '<br/>';
 
-				$h .= '<h4>'.s("Code à copier sur un site internet créé avec {siteName}").'</h4>';
-
-				$h .= '<div class="website-code">';
-
-					if($eWebsite->empty()) {
-
-						$h .= '<p class="util-empty">'.s("Vous n'avez pas encore créé votre site internet avec {siteName} !").'</p>';
-
-						$h .= '<a href="/website/manage?id='.$eStructure['id'].'" class="btn btn-primary">'.s("Créer mon site internet").'</a>';
-
-					} else {
-
-						$h .= '<dl class="util-presentation util-presentation-1">';
-							$h .= '<dt>'.s("Site internet").'</dt>';
-							$h .= '<dd>'.\website\WebsiteUi::link($eWebsite).'</dd>';
-						$h .= '</dl>';
-
-						$h .= '<br/>';
-
-						$h .= '<code>@fullShop='.$eShop['id'].'</code>';
-
-					}
-
-				$h .= '</div>';
-
-				$h .= '<h4>'.s("Code à copier sur un autre site internet").'</h4>';
-
-				$h .= '<div class="website-code">';
-					$h .= '<code>';
-						$h .= encode($this->getEmbedScript($eShop, 'full'));
-					$h .= '</code>';
-				$h .= '</div>';
+				$h .= \website\WidgetUi::getCodes(
+					$eStructure, $eWebsite, '@fullShop='.$eShop['id'], $this->getEmbedScript($eShop, 'full'),
+					'<p class="util-empty">'.s("Vous n'avez pas encore créé votre site internet avec {siteName} !").'</p>'
+				);
 
 			}
 
@@ -831,7 +766,7 @@ class ShopUi {
 
 		$form = new \util\FormUi();
 
-		$h = \main\DesignUi::getCallout('info', s("Vous devez indiquer l'adresse du site internet sur lequel vous souhaitez intégrer votre boutique. C'est cette adresse qui sera utilisé par {siteName} pour rediriger vos clients sur votre site pendant le processus de prise de commande."));
+		$h = \main\DesignUi::getCallout('info', s("Indiquez l'adresse du site internet où vous intégrez votre boutique. Vos clients y seront redirigés si votre boutique n'est accessible que depuis ce site."));
 
 		$h .= $form->openAjax('/shop/:doUpdateEmbed');
 
@@ -893,7 +828,7 @@ class ShopUi {
 			TRUE
 		);
 
-		$h .= '<p>'.s("Les décisions doivent se prendre à plusieurs ? <link>Créez plutôt un groupement de producteurs</link>.", ['link' => '<a href="/demarrer/groupement">']).'</p>';
+		$h .= '<p>'.s("Vous prenez les décisions à plusieurs ? <link>Créez plutôt un groupement de producteurs</link>.", ['link' => '<a href="/demarrer/groupement">']).'</p>';
 
 		if($summary['hasCatalogToShare'] === FALSE) {
 			$footer = NULL;
@@ -924,7 +859,7 @@ class ShopUi {
 
 		$h = '<div class="util-block-info">';
 			$h .= '<h4>'.s("Associez d'abord un catalogue à cette boutique").'</h4>';
-			$h .= '<p>'.p("Sa livraison à venir vend des produits choisis un par un, que la bascule effacerait sans rien mettre à la place : une boutique collective ne vend que les catalogues de ses producteurs.", "Ses {value} livraisons à venir vendent des produits choisis un par un, que la bascule effacerait sans rien mettre à la place : une boutique collective ne vend que les catalogues de ses producteurs.", $summary['dates'], ['value' => \util\TextUi::number($summary['dates'])]).'</p>';
+			$h .= '<p>'.p("Vous vendez des produits choisis un par un sur votre livraison à venir. Une boutique collective ne vend que les catalogues de ses producteurs, et ces produits en seraient retirés.", "Vous vendez des produits choisis un par un sur vos {value} livraisons à venir. Une boutique collective ne vend que les catalogues de ses producteurs, et ces produits en seraient retirés.", $summary['dates'], ['value' => \util\TextUi::number($summary['dates'])]).'</p>';
 			$h .= '<a href="/shop/range:create?structure='.$eShop['structure']['id'].'&shop='.$eShop['id'].'" class="btn btn-secondary">'.s("Associer un catalogue à cette boutique").'</a>';
 		$h .= '</div>';
 
@@ -944,6 +879,10 @@ class ShopUi {
 			$consequences[] = ['icon' => 'people', 'text' => p("<b>Le producteur que vous accueillez</b> quittera la boutique, et ses produits avec lui.", "<b>Les {value} producteurs que vous accueillez</b> quitteront la boutique, et leurs produits avec eux.", $summary['producers'], ['value' => \util\TextUi::number($summary['producers'])])];
 		}
 
+		if($summary['invites'] > 0) {
+			$consequences[] = ['icon' => 'envelope', 'text' => p("<b>Une invitation en attente</b> sera annulée.", "<b>{value} invitations en attente</b> seront annulées.", $summary['invites'], ['value' => \util\TextUi::number($summary['invites'])])];
+		}
+
 		if($summary['emptied'] > 0) {
 			$consequences[] = ['icon' => 'calendar-x', 'text' => p("<b>Une livraison à venir</b> n'aura plus aucun produit. Elle restera ouverte, et vous choisirez ce que vous y remettez.", "<b>{value} livraisons à venir</b> n'auront plus aucun produit. Elles resteront ouvertes, et vous choisirez ce que vous y remettez.", $summary['emptied'], ['value' => \util\TextUi::number($summary['emptied'])])];
 		}
@@ -960,8 +899,8 @@ class ShopUi {
 			$consequences,
 			[
 				s("Vos produits, vos clients, vos modes de livraison et vos dates de vente ne changent pas."),
-				s("Les livraisons passées et les commandes qu'elles portent restent telles qu'elles ont eu lieu."),
-				s("Le choix du mode de règlement reste désactivé, et se réactive dans les réglages de paiement de la boutique.")
+				s("Les livraisons passées et leurs commandes ne changent pas."),
+				s("Le choix du mode de règlement reste désactivé, vous pourrez le réactiver dans les réglages de paiement de la boutique.")
 			],
 			TRUE
 		);
@@ -982,7 +921,7 @@ class ShopUi {
 
 	protected static function getWaitingCard(int $waiting, string $action): string {
 
-		return '<div class="util-block-info">'.p("<b>Une commande</b> de la boutique attend son paiement par carte. Vous pourrez {action} quand ce paiement sera réglé ou abandonné.", "<b>{value} commandes</b> de la boutique attendent leur paiement par carte. Vous pourrez {action} quand ces paiements seront réglés ou abandonnés.", $waiting, ['value' => \util\TextUi::number($waiting), 'action' => $action]).'</div>';
+		return '<div class="util-block-info">'.p("<b>Le paiement par carte d'une commande</b> de la boutique est en cours. Vous pourrez {action} quand il aura abouti ou sera abandonné.", "<b>Le paiement par carte de {value} commandes</b> de la boutique est en cours. Vous pourrez {action} quand ces paiements auront abouti ou seront abandonnés.", $waiting, ['value' => \util\TextUi::number($waiting), 'action' => $action]).'</div>';
 
 	}
 
@@ -1474,7 +1413,7 @@ class ShopUi {
 
 			// Vue de la ferme d'un producteur, la boutique d'une AMAP se lirait comme sa seule part.
 			if($eShop->isAmap() and $eShop['status'] === Shop::OPEN) {
-				$switch['data-confirm'] = s("La boutique de l'AMAP sera fermée pour tous ses adhérents. Continuer ?");
+				$switch['data-confirm'] = s("Fermer la boutique de l'AMAP pour tous ses adhérents ?");
 			}
 
 		} else {
@@ -1625,30 +1564,15 @@ class ShopUi {
 
 				}
 
-				if(
-					$eShop['cCustomerLimit']->notEmpty() or
-					$eShop['cGroupLimit']->notEmpty()
-				) {
+				// Une liste qui ne nomme plus que des fiches supprimées ferme encore la boutique à tous
+				// (`ShopLib::dissociateRestriction()` y garde la dernière entrée), et se dit alors par son nombre.
+				if($eShop['limitCustomers'] !== [] or $eShop['limitGroups'] !== []) {
 
 					$h .= '<dt>';
 						$h .= s("Clients autorisés");
 					$h .= '</dt>';
 					$h .= '<dd>';
-						$h .= new \selling\CustomerUi()->getRestrictions($eShop['cCustomerLimit'], $eShop['cGroupLimit']);
-					$h .= '</dd>';
-
-				}
-
-				if(
-					$eShop['structure']->is($eStructure) === FALSE and
-					($eShop['limitCustomers'] !== [] or $eShop['limitGroups'] !== [])
-				) {
-
-					$h .= '<dt>';
-						$h .= s("Clients autorisés");
-					$h .= '</dt>';
-					$h .= '<dd>';
-						$h .= new \selling\CustomerUi()->getRestrictionsCount($eShop['limitCustomers'], $eShop['limitGroups']);
+						$h .= ($eShop['structure']->is($eStructure) ? new \selling\CustomerUi()->getRestrictions($eShop['cCustomerLimit'], $eShop['cGroupLimit']) : '') ?: new \selling\CustomerUi()->getRestrictionsCount($eShop['limitCustomers'], $eShop['limitGroups']);
 					$h .= '</dd>';
 
 				}
@@ -1700,7 +1624,7 @@ class ShopUi {
 	 */
 	public function getLimitFields(\util\FormUi $form, \Element $e): string {
 
-		$h = '<fieldset>';
+		$h = '<fieldset data-wrapper="limitShops">';
 			$h .= '<legend>'.\Asset::icon('check-circle-fill').' '.s("Boutiques").'</legend>';
 			$h .= $form->dynamicField($e, 'limitShops');
 		$h .= '</fieldset>';
@@ -1724,7 +1648,7 @@ class ShopUi {
 	/** Le champ d'interdiction des boutiques, sous sa légende à la croix. */
 	public function getExcludeFields(\util\FormUi $form, \Element $e): string {
 
-		$h = '<fieldset>';
+		$h = '<fieldset data-wrapper="excludeShops">';
 			$h .= '<legend>'.\Asset::icon('x-circle-fill').' '.s("Boutiques").'</legend>';
 			$h .= $form->dynamicField($e, 'excludeShops');
 		$h .= '</fieldset>';
@@ -1769,7 +1693,7 @@ class ShopUi {
 
 		$d = Shop::model()->describer($property, [
 			'email' => s("Adresse e-mail de contact pour les clients"),
-			'hasPoint' => s("Activer le choix du mode de livraison"),
+			'hasPoint' => s("Choix du mode de livraison par les clients"),
 			'description' => s("Description de la boutique"),
 			'type' => s("Grille tarifaire"),
 			'fqn' => s('Adresse internet'),
@@ -1777,12 +1701,12 @@ class ShopUi {
 			'openingDelivery' => s("Modalités de livraison après la commande"),
 			'name' => s("Nom de la boutique"),
 			'logo' => s("Image de présentation"),
-			'paymentCard' => s("Activer le choix du paiement en ligne par carte bancaire"),
-			'paymentOffline' => s("Activer le choix du paiement en direct"),
+			'paymentCard' => s("Proposé à vos clients"),
+			'paymentOffline' => s("Proposé à vos clients"),
 			'paymentOfflineHow' => s("Modalités du paiement en direct"),
-			'paymentTransfer' => s("Activer le choix du paiement par virement bancaire"),
+			'paymentTransfer' => s("Proposé à vos clients"),
 			'paymentTransferHow' => s("Modalités du paiement par virement bancaire"),
-			'paymentWallet' => s("Activer le choix du paiement avec la cagnotte"),
+			'paymentWallet' => s("Proposé à vos clients"),
 			'paymentMethod' => s("Mode de règlement"),
 			'sharedGroup' => s("Groupage des produits sur la boutique"),
 			'preserveCategory' => s("Ranger les produits par catégorie à l'affichage"),
@@ -1997,7 +1921,7 @@ class ShopUi {
 
 			case 'paymentOfflineHow' :
 				$d->placeholder = s("Ex. : Règlement en espèces ou par chèque au moment du retrait des commandes.");
-				$d->after = \util\FormUi::info(s("Indiquez ici comment vous pouvez être payé par vos clients s'ils choisissent de régler leurs commandes en direct avec vous.<br/>Si vous n'autorisez que le paiement en direct sur cette boutique, nous vous suggérons de <link>désactiver la page de choix du mode de règlement</link> pour simplifier l'interface pour vos clients.", ['link' => '<a href="'.LIME_REQUEST.'#shop-payment-disabled">']));
+				$d->after = \util\FormUi::info(s("Indiquez ici comment vous pouvez être payé par vos clients s'ils choisissent de régler leurs commandes en direct avec vous.<br/>Si vous n'autorisez que le paiement en direct sur cette boutique, nous vous suggérons de <link>désactiver la page de choix du mode de règlement</link> pour simplifier l'interface pour vos clients.", ['link' => '<a '.attr('href', LIME_REQUEST.'#shop-payment-disabled').'>']));
 				break;
 
 			case 'paymentTransferHow' :
@@ -2066,8 +1990,8 @@ class ShopUi {
 				break;
 
 			case 'approximate' :
-				$d->field = fn(\util\FormUi $form, Shop $e, string $field) => ($e->isCardProposed() or $e['paymentWallet']) ? \main\DesignUi::getCallout('info', s("Ce paramètre est configurable uniquement si vous avez désactivé le paiement par carte bancaire et avec la cagnotte sur votre boutique.")) : $form->yesNo($field, $e['approximate']);
-				$d->after = fn(\util\FormUi $form, Shop $e) => ($e->isCardProposed() or $e['paymentWallet']) ? '' : \util\FormUi::info(s("Les clients seront informés que le montant que vous leur facturerez sera probablement différent de celui affiché sur la boutique si des produits nécessitent une pesée, c'est-à-dire dont l'unité de vente est le kg ou le gramme."));
+				$d->field = fn(\util\FormUi $form, Shop $e, string $field) => ($e->isCardProposed() or $e['paymentWallet']) ? \main\DesignUi::getCallout('info', s("Désactivez le paiement par carte bancaire et par la cagnotte pour régler ce paramètre.")) : $form->yesNo($field, $e['approximate']);
+				$d->after = fn(\util\FormUi $form, Shop $e) => ($e->isCardProposed() or $e['paymentWallet']) ? '' : \util\FormUi::info(s("Les clients seront prévenus que le montant facturé peut différer du montant affiché pour les produits vendus au poids."));
 				break;
 
 			case 'limitCustomers' :

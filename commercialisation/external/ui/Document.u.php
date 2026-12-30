@@ -153,8 +153,19 @@ class DocumentUi {
 	 * qu'il faut en ajouter une, et une facture en photos est un refus (r2) dont le contexte est le dépôt.
 	 * Une fois la lecture finie, le compte mène au panneau des fichiers (R-51c). En lecture, il ne
 	 * compte que les photos, sans lien : la fiche d'un document en lecture n'a que l'attente à montrer (R-51c).
+	 * Un document à vérifier ne dit là que son type : `getRecord()` l'identifie juste dessous.
 	 */
 	public function getHeader(Document $eDocument, string $state): string {
+
+		if($this->isVerified($eDocument)) {
+
+			return \main\DesignUi::getPageHeader(
+				title: self::getTitle($eDocument).\structure\FeatureUi::getBetaStampMenu(\structure\Structure::getConnected(), 'betaSalesImport'),
+				state: $state,
+				back: self::getBack($eDocument)
+			);
+
+		}
 
 		$context = [];
 
@@ -172,16 +183,10 @@ class DocumentUi {
 
 			if($eDocument['type'] === Document::INVOICE and $photos === FALSE) {
 
-				if($eDocument['documentDate'] !== NULL) {
+				$issued = self::getIssued($eDocument);
 
-					$date = \util\DateUi::numeric($eDocument['documentDate'], \util\DateUi::DATE);
-
-					$context[] = ($eDocument['software'] === NULL) ?
-						s("Émise le {date}", ['date' => $date]) :
-						s("Émise le {date} avec {software}", ['date' => $date, 'software' => encode($eDocument['software'])]);
-
-				} else if($eDocument['software'] !== NULL) {
-					$context[] = s("Émise avec {value}", encode($eDocument['software']));
+				if($issued !== '') {
+					$context[] = $issued;
 				}
 
 			}
@@ -212,10 +217,7 @@ class DocumentUi {
 			}
 
 			if($context === [] and $eDocument['proof']->empty()) {
-				$context[] = s("Déposé le {date} à {time}", [
-					'date' => \util\DateUi::numeric($eDocument['createdAt'], \util\DateUi::DATE),
-					'time' => \util\DateUi::numeric($eDocument['createdAt'], \util\DateUi::TIME_HOUR_MINUTE)
-				]);
+				$context[] = s("Déposé le {value}", self::getDepositedAt($eDocument));
 			}
 
 		}
@@ -223,7 +225,7 @@ class DocumentUi {
 		// Le justificatif d'origine, que `DocumentLib::fillProof()` ne garde que pour qui lit la comptabilité
 		if($eDocument['proof']->notEmpty()) {
 			$context[] = s("Depuis le justificatif {name}", [
-				'name' => '<a href="'.\proof\ProofUi::url($eDocument['proof']).'">'.encode(\proof\ProofUi::getName($eDocument['proof'])).'</a>',
+				'name' => '<a href="'.\proof\ProofUi::urlView($eDocument['proof']).'">'.encode(\proof\ProofUi::getName($eDocument['proof'])).'</a>',
 			]);
 		}
 
@@ -253,6 +255,41 @@ class DocumentUi {
 			state: $state,
 			back: self::getBack($eDocument)
 		);
+
+	}
+
+	// Le type du document, seul : une feuille AmapJ garde le nom qu'elle porte
+	protected static function getTitle(Document $eDocument): string {
+
+		if($eDocument->isSheet()) {
+			return s("Feuille de distribution");
+		}
+
+		return ($eDocument['type'] === Document::OTHER) ? s("Document") : self::p('type')->values[$eDocument['type']];
+
+	}
+
+	// L'émission d'une facture et le logiciel qui l'a faite, vide quand elle n'imprime ni l'une ni l'autre
+	protected static function getIssued(Document $eDocument): string {
+
+		if($eDocument['documentDate'] === NULL) {
+			return ($eDocument['software'] === NULL) ? '' : s("Émise avec {value}", encode($eDocument['software']));
+		}
+
+		$date = \util\DateUi::numeric($eDocument['documentDate'], \util\DateUi::DATE);
+
+		return ($eDocument['software'] === NULL) ?
+			s("Émise le {date}", ['date' => $date]) :
+			s("Émise le {date} avec {software}", ['date' => $date, 'software' => encode($eDocument['software'])]);
+
+	}
+
+	protected static function getDepositedAt(Document $eDocument, int $format = \util\DateUi::DATE): string {
+
+		return s("{date} à {time}", [
+			'date' => \util\DateUi::numeric($eDocument['createdAt'], $format),
+			'time' => \util\DateUi::numeric($eDocument['createdAt'], \util\DateUi::TIME_HOUR_MINUTE)
+		]);
 
 	}
 
@@ -393,7 +430,7 @@ class DocumentUi {
 			' onrender="ExternalRead.watchWaiting(this, \''.self::route('/external/document:checkWaiting').'\')"' :
 			'';
 
-		$h = '<div class="util-table util-table-even util-table-hover util-table-middle util-table-stack util-list-cards external-waiting"'.$watch.'>';
+		$h = '<div class="util-table util-table-even util-table-hover util-table-middle util-table-stack util-table-stack-compact util-list-cards external-waiting"'.$watch.'>';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div>'.s("Déposé le").'&nbsp;'.\Asset::icon('sort-alpha-down-alt').'</div>';
@@ -415,29 +452,48 @@ class DocumentUi {
 
 	}
 
+	/**
+	 * Un rang du tableau, et sa carte au téléphone : le client et le montant, le document et son état, puis ce qui reste à
+	 * faire. Sans montant, la date du dépôt prend la place du montant ; sans client, le document passe en tête de la carte et
+	 * la date du dépôt prend la sienne.
+	 */
 	public function getWaitingRow(Document $eDocument): string {
 
-		$deposited = s("{date} à {time}", [
-			'date' => \util\DateUi::numeric($eDocument['createdAt'], \util\DateUi::DATE),
-			'time' => \util\DateUi::numeric($eDocument['createdAt'], \util\DateUi::TIME_HOUR_MINUTE)
-		]);
+		$name = $this->getWaitingName($eDocument);
 
 		$reading = ($eDocument['status'] === Document::READING) ? ' data-reading="'.$eDocument['id'].'"' : '';
 
 		// Le client n'est relu que sur un document lu, le seul qui le montre
 		$customer = ($eDocument['status'] === Document::READ and $eDocument['customer']->notEmpty()) ? encode($eDocument['customer']->getName()) : '';
 
+		// Une vente de 0 € a un montant ; une commande n'en a pas, la lecture ne lui en pose aucun
+		$hasAmount = ($eDocument['amountIncludingVat'] !== NULL);
+
 		$h = '<div id="external-waiting-'.$eDocument['id'].'" class="util-table-row util-table-row-open"'.$reading.'>';
-			$h .= '<div class="external-waiting-deposited">'.$deposited.'</div>';
-			$h .= '<div class="external-waiting-document">'.\Asset::icon($this->getWaitingIcon($eDocument)).'<a href="'.self::url($eDocument).'">'.$this->getWaitingName($eDocument).'</a></div>';
-			$h .= '<div'.($customer === '' ? '' : ' data-label="'.s("Client").'"').'>'.$customer.'</div>';
-			$h .= '<div class="text-end util-table-veil external-waiting-amount">'.($eDocument['amountIncludingVat'] === NULL ? '' : \util\TextUi::money($eDocument['amountIncludingVat'])).'</div>';
-			$h .= '<div class="external-waiting-state util-table-stack-action">';
-				$h .= $this->getState($eDocument);
-				$h .= '<a href="'.self::url($eDocument).'" class="hide-md-up">'.\Asset::icon('chevron-right').'</a>'; // Sans jumeau : au bureau, le nom ouvre la fiche ; au téléphone, ce lien couvre la carte (util-table-row-open), le CSS ne sait pas le poser
+			// Le sujet de la carte est la première cellule du rang, où le tableau a la date du dépôt : il s'écrit pour elle seule
+			$h .= '<div class="util-list-subject util-table-stack-card-only">'.($customer === '' ? $name : $customer).'</div>';
+			$h .= '<div class="external-waiting-deposited util-table-edge-start'.($customer === '' ? '' : ' util-table-stack-table-only').'">'.self::getDepositedAt($eDocument).'</div>';
+			$h .= '<div class="external-waiting-document '.($customer === '' ? 'util-table-stack-lead-cell' : 'util-table-stack-muted').'">';
+				$h .= \Asset::icon($this->getWaitingIcon($eDocument));
+				$h .= '<a href="'.self::url($eDocument).'" class="util-table-row-name'.($customer === '' ? ' util-table-stack-table-only' : '').'">'.$name.'</a>';
 			$h .= '</div>';
-			$h .= '<div class="external-waiting-todo">'.$this->getWaitingTodo($eDocument).'</div>';
-			$h .= '<div class="hide-sm-down">'.$this->getWaitingAbandon($eDocument).'</div>';
+			$h .= '<div class="util-table-stack-table-only">'.$customer.'</div>';
+			$h .= '<div class="text-end util-table-veil external-waiting-amount util-table-stack-action util-table-stack-action-text util-table-stack-action-strong">';
+
+				if($hasAmount) {
+					$h .= \util\TextUi::money($eDocument['amountIncludingVat']);
+				} else if($customer !== '') {
+					// Deux commandes d'un même client et du même jour ne se distinguent que par leur dépôt. La carte l'écrit sans
+					// l'année en cours, que le CSS ne retire pas d'une date, pour laisser sa place au nom du client.
+					$format = (substr($eDocument['createdAt'], 0, 4) === (string)\Clock::year()) ? \util\DateUi::DAY_MONTH : \util\DateUi::DATE;
+					$h .= '<span class="util-annotation util-table-stack-card-only">'.self::getDepositedAt($eDocument, $format).'</span>';
+				}
+
+			$h .= '</div>';
+			$h .= '<div class="external-waiting-state util-list-state">'.$this->getState($eDocument).'</div>';
+			$h .= '<div class="external-waiting-todo util-table-stack-block">'.$this->getWaitingTodo($eDocument).'</div>';
+			$h .= '<div class="hide-sm-down util-table-edge-end">'.$this->getWaitingAbandon($eDocument).'</div>';
+			$h .= '<div class="util-table-stack-action util-table-stack-card-only"><a href="'.self::url($eDocument).'">'.\Asset::icon('chevron-right').'</a></div>';
 		$h .= '</div>';
 
 		return $h;
@@ -502,7 +558,7 @@ class DocumentUi {
 				Document::SHEET => s("Déposez la photo ou le PDF de la vente"),
 				Document::SHEETS => s("Déposez la feuille d'une seule date"),
 				Document::SHEET_GAP => s("Déposez la feuille sans la retoucher"),
-				Document::PURCHASE, Document::QUOTE, Document::CREDIT_NOTE => s("Abandonnez le document, il ne s'importe pas"),
+				Document::PURCHASE, Document::QUOTE, Document::CREDIT_NOTE => s("Abandonnez le document, il ne peut pas être importé"),
 			},
 			Document::READ => $this->getWaitingRead($eDocument),
 		};
@@ -687,8 +743,8 @@ class DocumentUi {
 		if($eDocument['status'] === Document::READING) {
 
 			$h = \main\DesignUi::getBlockEmpty(
-				\Asset::icon('hourglass', ['class' => 'util-animate-turn']).' '.p("Ouvretaferme lit actuellement votre fichier", "Ouvretaferme lit actuellement vos fichiers", $eDocument['cFile']->count()),
-				s("Cette page s'actualisera dès la fin de la lecture."),
+				\Asset::icon('hourglass', ['class' => 'util-animate-turn']).' '.p("Lecture de votre fichier en cours", "Lecture de vos fichiers en cours", $eDocument['cFile']->count()),
+				s("La page sera actualisée à la fin de la lecture."),
 				attributes: ['onrender' => 'ExternalRead.watch(this, \''.self::route('/external/document:check', $eDocument).'\')']
 			);
 
@@ -755,6 +811,11 @@ class DocumentUi {
 
 	}
 
+	// Lu, et sans rien qui empêche de le vérifier
+	protected function isVerified(Document $eDocument): bool {
+		return ($eDocument['status'] === Document::READ and $this->getBlock($eDocument) === '');
+	}
+
 	// Le bloc d'un document qui ne se vérifie pas, vide pour un document à vérifier
 	protected function getBlock(Document $eDocument): string {
 
@@ -818,19 +879,19 @@ class DocumentUi {
 			Document::PURCHASE => ($eDocument['sellerConfirmed'] === FALSE) ?
 				[
 					s("Cette facture n'a pas été émise par votre structure"),
-					s("Vous avez indiqué que cette facture n'est pas une de vos ventes. Seules les factures de vente s'importent ici."),
+					s("Vous avez indiqué que cette facture n'est pas une de vos ventes. Seules les factures de vente peuvent être importées ici."),
 					$abandon
 				] :
 				[
 					s("Cette facture est une facture d'achat"),
 					($eDocument['seller'] === NULL or $eDocument['seller']['name'] === NULL) ?
-						s("Elle est adressée à votre structure. Seules les factures de vente s'importent ici.") :
-						s("Elle est émise par {value} à votre structure. Seules les factures de vente s'importent ici.", encode($eDocument['seller']['name'])),
+						s("Elle est adressée à votre structure. Seules les factures de vente peuvent être importées ici.") :
+						s("Elle est émise par {value} à votre structure. Seules les factures de vente peuvent être importées ici.", encode($eDocument['seller']['name'])),
 					$abandon
 				],
 
 			Document::PHOTO_INVOICE => [
-				s("Une facture s'importe en PDF"),
+				s("Une facture ne peut être importée qu'en PDF"),
 				s("Ces photos montrent une facture. Déposez le PDF émis par votre logiciel de facturation, c'est lui qui est conservé avec la vente."),
 				'<a href="'.self::route('/external/document:create', arguments: ['replace' => $eDocument['id']]).'" class="btn btn-primary">'.\Asset::icon('cloud-upload').' '.s("Déposer le PDF").'</a>'.$abandon
 			],
@@ -838,8 +899,8 @@ class DocumentUi {
 			Document::DRAFT => [
 				s("Cette facture est provisoire"),
 				($eDocument['number'] === NULL) ?
-					s("Elle se dit provisoire. Déposez la facture définitive, une fois émise par votre logiciel de facturation.") :
-					s("Le numéro {value} la dit provisoire. Déposez la facture définitive, une fois émise par votre logiciel de facturation.", encode($eDocument['number'])),
+					s("Elle porte la mention provisoire. Déposez la facture définitive, une fois émise par votre logiciel de facturation.") :
+					s("Son numéro {value} indique une facture provisoire. Déposez la facture définitive, une fois émise par votre logiciel de facturation.", encode($eDocument['number'])),
 				$abandon
 			],
 
@@ -851,47 +912,47 @@ class DocumentUi {
 
 			Document::QUOTE => [
 				s("Ce document est un devis"),
-				s("Seule une facture ou un ticket s'importe comme une vente. Déposez la facture, une fois émise."),
+				s("Un devis ne peut pas être importé comme une vente. Déposez la facture, une fois émise."),
 				$abandon
 			],
 
 			Document::SEVERAL => match($type) {
 				Document::BALANCE => [
 					s("Ce document porte plusieurs rapports de balance"),
-					s("Une vente s'importe depuis un seul rapport. Déposez chaque rapport séparément."),
+					s("Déposez chaque rapport séparément, un rapport par vente."),
 					$this->getRereadAsSingle($eDocument, $type).$abandon
 				],
 				Document::RECEIPT => [
 					s("Ce document porte plusieurs tickets de caisse"),
-					s("Une vente s'importe depuis un seul ticket. Déposez chaque ticket séparément."),
+					s("Déposez chaque ticket séparément, un ticket par vente."),
 					$this->getRereadAsSingle($eDocument, $type).$abandon
 				],
 				Document::ORDER => [
 					s("Ce document porte plusieurs commandes"),
-					s("Une vente s'importe depuis une seule commande. Déposez chaque commande séparément."),
+					s("Déposez chaque commande séparément, une commande par vente."),
 					$this->getRereadAsSingle($eDocument, $type).$abandon
 				],
 				Document::OTHER => [
 					s("Ce document porte plusieurs ventes"),
-					s("Une vente s'importe depuis un seul document. Déposez chaque vente séparément."),
+					s("Déposez chaque vente séparément, un document par vente."),
 					$this->getRereadAsSingle($eDocument, $type).$abandon
 				],
 				Document::INVOICE => [
 					s("Ce document porte plusieurs factures"),
-					s("Une vente s'importe depuis un seul document. Déposez chaque facture séparément."),
+					s("Déposez chaque facture séparément, une facture par vente."),
 					$this->getRereadAsSingle($eDocument, $type).$abandon
 				]
 			},
 
 			Document::CREDIT_NOTE => [
 				s("Ce document est un avoir"),
-				s("Un avoir émis par un autre logiciel ne s'importe pas. Pour corriger une vente importée, créez un avoir depuis la vente."),
+				s("Un avoir émis par un autre logiciel ne peut pas être importé. Pour corriger une vente importée, créez un avoir depuis la vente."),
 				$abandon
 			],
 
 			Document::DEPOSIT => [
 				s("Cette facture est une facture d'acompte"),
-				s("Une vente importée est livrée. Déposez la facture finale, une fois émise."),
+				s("Déposez la facture finale, une fois la vente livrée et facturée."),
 				$abandon
 			],
 
@@ -999,7 +1060,7 @@ class DocumentUi {
 
 			Document::OTHER => [
 				s("Ce document est déjà importé"),
-				s("La vente livrée le {date} est dans la vente n°{number} à {customer}, importée le {imported}.", $sale)
+				s("Ce document est dans la vente n°{number} à {customer} du {date}, importée le {imported}.", $sale)
 			],
 
 		};
@@ -1106,10 +1167,10 @@ class DocumentUi {
 	protected function getDeductionBlocked(Document $eDocument): string {
 
 		$h = '<div class="util-block-danger">';
-			$h .= '<h4>'.s("Un ticket déjà importé ne se retire pas du rapport").'</h4>';
+			$h .= '<h4>'.s("Un ticket déjà importé ne correspond pas au rapport").'</h4>';
 			$h .= '<ul>';
 				foreach($eDocument['control']['deduction']['blocked'] as ['eDocument' => $eDocumentReceipt, 'eLine' => $eLine]) {
-					$h .= '<li>'.s("L'article {article} du ticket {ticket}, pour {amount}, ne trouve dans le rapport aucune ligne au même numéro et dans la même unité qui le contienne, ni de « Divers » à son taux.", [
+					$h .= '<li>'.s("L'article {article} du ticket {ticket}, pour {amount}, n'est pas retrouvé dans le rapport.", [
 						'article' => ($eLine['number'] === NULL) ? encode($eLine['label']) : s("n°{value}", encode($eLine['number'])),
 						'ticket' => ($eDocumentReceipt['number'] === NULL) ? s("du {value}", \util\DateUi::numeric($eDocumentReceipt['documentDate'], \util\DateUi::DATE)) : s("n°{value}", encode($eDocumentReceipt['number'])),
 						'amount' => \util\TextUi::money($eLine['amountIncludingVat']),
@@ -1185,7 +1246,16 @@ class DocumentUi {
 
 	protected function getAbandon(Document $eDocument, string $type): string {
 
-		[$confirm, $label] = match($type) {
+		[$confirm, $label] = self::getAbandonTexts($eDocument, $type);
+
+		return '<a data-ajax="'.self::route('/external/document:doAbandon').'" post-id="'.$eDocument['id'].'" class="btn btn-outline-primary" data-confirm="'.$confirm.'">'.\Asset::icon('trash').' '.$label.'</a>';
+
+	}
+
+	// La question que pose l'abandon, puis son geste
+	protected static function getAbandonTexts(Document $eDocument, string $type): array {
+
+		return match($type) {
 			Document::INVOICE => [s("La facture sera abandonnée et ne pourra plus être importée. Continuer ?"), s("Abandonner la facture")],
 			Document::BALANCE, Document::RECEIPT => [s("Le ticket sera abandonné et ne pourra plus être importé. Continuer ?"), s("Abandonner le ticket")],
 			Document::ORDER => $eDocument->isSheet() ?
@@ -1194,14 +1264,12 @@ class DocumentUi {
 			Document::OTHER => [s("Le document sera abandonné et ne pourra plus être importé. Continuer ?"), s("Abandonner le document")],
 		};
 
-		return '<a data-ajax="'.self::route('/external/document:doAbandon').'" post-id="'.$eDocument['id'].'" class="btn btn-outline-primary" data-confirm="'.$confirm.'">'.\Asset::icon('trash').' '.$label.'</a>';
-
 	}
 
 	/**
 	 * L'écran de vérification (B), mis en page comme un justificatif ouvert pour une facture (PB) : le
-	 * PDF dans la colonne de côté et le récapitulatif sous le règlement. Un ticket tient sur une colonne,
-	 * son import dans la présentation. Les cartes passent avant tout le reste, et tant qu'une carte
+	 * PDF dans la colonne de côté et le récapitulatif sous le règlement. Un ticket tient sur une colonne.
+	 * La fiche identifie le document et porte son abandon. Les cartes passent avant tout le reste, et tant qu'une carte
 	 * attend sa réponse, ni les lignes ni le règlement ne s'affichent : ils dépendent de l'émetteur et
 	 * du client.
 	 */
@@ -1212,7 +1280,11 @@ class DocumentUi {
 		$main = $this->getDuplicateWarning($eDocument);
 		$main .= $this->getLegalMissing($eDocument);
 		$main .= $cards;
-		$main .= $this->getPresentation($eDocument);
+
+		if($eDocument->isOrder()) {
+			$main .= $this->getCommission($eDocument);
+			$main .= $this->getRemarks($eDocument);
+		}
 
 		// Un retrait impossible ne laisse aucune vente dont donner le total : l'encadré nomme le ticket
 		if($eDocument['control']['deduction']['blocked'] !== []) {
@@ -1249,6 +1321,7 @@ class DocumentUi {
 				$main .= $form->close();
 			} else {
 				$main .= $this->getGaps($eDocument);
+				$main .= $this->getOutOfBase($eDocument);
 				$main .= new LineUi()->getTable($eDocument);
 				$main .= $this->getPayments($eDocument);
 			}
@@ -1261,11 +1334,8 @@ class DocumentUi {
 
 		$main .= $this->getEnd($eDocument);
 
-		if($aside) {
-			$h = \main\DesignUi::getLayoutAside($main, $this->getPdf($eDocument), NULL);
-		} else {
-			$h = $main;
-		}
+		$h = $this->getRecord($eDocument);
+		$h .= $aside ? \main\DesignUi::getLayoutAside($main, $this->getPdf($eDocument), NULL) : $main;
 
 		$h .= $this->getBar($eDocument);
 
@@ -1313,7 +1383,7 @@ class DocumentUi {
 
 	}
 
-	// Au téléphone, la ligne « Facture » de la présentation remplace l'aperçu (`getPresentation()`)
+	// Au téléphone, la ligne « Facture » de la fiche remplace l'aperçu (`getRecord()`)
 	protected function getPdf(Document $eDocument): string {
 
 		$eFile = $eDocument['cFile']->first();
@@ -1389,7 +1459,7 @@ class DocumentUi {
 		}
 
 		$buttons = '<a data-ajax="'.self::route('/external/document:doConfirmSeller').'" post-id="'.$eDocument['id'].'" class="btn btn-outline-primary">'.s("Oui, c'est ma structure").'</a>';
-		$buttons .= '<a data-ajax="'.self::route('/external/document:doRefuseSeller').'" post-id="'.$eDocument['id'].'" class="btn btn-outline-primary" data-confirm="'.s("Cette facture ne sera pas importée, seules les factures de vente s'importent ici. Continuer ?").'">'.s("Non, c'est un achat").'</a>';
+		$buttons .= '<a data-ajax="'.self::route('/external/document:doRefuseSeller').'" post-id="'.$eDocument['id'].'" class="btn btn-outline-primary" data-confirm="'.s("Ne pas importer cette facture ? Seules les factures de vente peuvent être importées.").'">'.s("Non, c'est un achat").'</a>';
 
 		return $this->getCard(
 			s("Est-ce votre structure qui a émis cette facture ?"),
@@ -1405,11 +1475,11 @@ class DocumentUi {
 		[$title, $text] = match($eDocument['type']) {
 			Document::INVOICE => [
 				s("{value} ne peut pas recevoir cette facture", encode($eCustomer->getName())),
-				s("Ce client est exonéré de TVA alors que la facture en porte. Choisissez un autre client pour la vente.")
+				s("Ce client est exonéré de TVA alors que la facture en comporte. Choisissez un autre client pour la vente.")
 			],
 			Document::BALANCE, Document::RECEIPT => [
 				s("{value} ne peut pas recevoir ce ticket", encode($eCustomer->getName())),
-				s("Ce client est exonéré de TVA alors que le ticket en a encaissé. Choisissez un autre client pour la vente.")
+				s("Ce client est exonéré de TVA alors que le ticket en comporte. Choisissez un autre client pour la vente.")
 			],
 		};
 
@@ -1546,7 +1616,7 @@ class DocumentUi {
 	 */
 	public static function getDuplicateProbable(\selling\Sale $eSale, Document $eDocument = new Document()): string {
 
-		$text = s("La vente n°{number} à {customer} du {date} vient déjà d'un document importé de {amount}.", [
+		$text = s("Un document de {amount} est déjà importé dans la vente n°{number} à {customer} du {date}.", [
 			'number' => $eSale['document'],
 			'customer' => encode($eSale['customer']->getName()),
 			'date' => \util\DateUi::numeric($eSale['deliveredAt'], \util\DateUi::DATE),
@@ -1562,133 +1632,181 @@ class DocumentUi {
 	}
 
 	/**
-	 * La présentation, sœur de celle d'une vente (`SaleUi::getPresentation()`) : le client et la date
-	 * se changent sur place, le total et la TVA viennent du document. Le client n'y entre qu'une fois
-	 * sa carte réglée. Une facture dit d'où vient la date de vente (R-52) et son total HT.
+	 * La fiche du document à vérifier : son client et sa date, qui se changent sur place, ce qui l'identifie (R-31), son
+	 * total et son abandon. Le client n'y entre qu'une fois sa carte réglée. Une feuille importée par adhérent n'en a pas :
+	 * chaque adhérent a le sien. Le total d'une commande se lit dans son récapitulatif.
 	 */
-	protected function getPresentation(Document $eDocument): string {
-
-		if($eDocument->isOrder()) {
-			return $this->getPresentationOrder($eDocument);
-		}
-
-		$control = $eDocument['control'];
-		$invoice = ($eDocument['type'] === Document::INVOICE);
+	protected function getRecord(Document $eDocument): string {
 
 		Document::setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
 
-		// Une date que la lecture n'a pas trouvée sur le document se choisit ici, comme une vente non planifiée
-		$date = ($eDocument['date'] === NULL) ?
-			'<span class="util-empty">'.s("À choisir").'</span>' :
-			\util\DateUi::numeric($eDocument['date'], \util\DateUi::DATE);
+		$items = '';
 
-		$h = '<div class="util-block stick-xs">';
+		if($eDocument->isSheetMember() === FALSE and $eDocument['customer']->notEmpty() and $eDocument['customerVat']) {
+			$items .= \main\DesignUi::getRecordItem(s("Client"), encode($eDocument['customer']->getName()), $eDocument->quick('customer', \Asset::icon('pencil')), 'util-record-item-open');
+		}
 
-			$h .= '<dl class="util-presentation util-presentation-2">';
+		$items .= $eDocument->acceptConfirmDate() ? $this->getRecordDateDeduced($eDocument) : $this->getRecordDate($eDocument);
 
-				if($eDocument['customer']->notEmpty() and $eDocument['customerVat']) {
-					$h .= '<dt>'.s("Client").'</dt>';
-					$h .= '<dd>'.$eDocument->quick('customer', encode($eDocument['customer']->getName())).'</dd>';
+		foreach(self::getIdentity($eDocument) as [$label, $value]) {
+			$items .= \main\DesignUi::getRecordItem($label, $value);
+		}
+
+		[$confirm, $label] = self::getAbandonTexts($eDocument, $eDocument['type']);
+
+		return \main\DesignUi::getLayoutAside(
+			\main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>'.($eDocument->isOrder() ? '' : $this->getRecordFoot($eDocument))),
+			'<div class="util-record-actions util-discs">'.\main\DesignUi::getDiscLink($label, 'trash', ['data-ajax' => self::route('/external/document:doAbandon'), 'post-id' => $eDocument['id'], 'data-confirm' => $confirm]).'</div>',
+			'md',
+			attributes: ['class' => 'mb-2']
+		);
+
+	}
+
+	// Une date que la lecture n'a pas trouvée se choisit ici, comme une vente non planifiée. Une date lue dit d'où elle vient (R-52)
+	protected function getRecordDate(Document $eDocument): string {
+
+		if($eDocument['date'] === NULL) {
+			return \main\DesignUi::getRecordItem(s("Date de vente"), '<span class="util-empty">'.s("À choisir").'</span>', $eDocument->quick('date', \Asset::icon('pencil')), 'util-record-item-open');
+		}
+
+		$origin = '';
+
+		if($eDocument->isOrder() and $eDocument['datePhrase'] !== NULL) {
+			$origin = s("D'après « {value} »", encode($eDocument['datePhrase']));
+		} else if($eDocument['date'] === $eDocument['documentDate']) {
+			$origin = match($eDocument['type']) {
+				Document::INVOICE => s("Date de la facture"),
+				Document::ORDER => $eDocument->isSheetMember() ? '' : s("Date de livraison du bon"),
+				Document::BALANCE, Document::RECEIPT, Document::OTHER => '',
+			};
+		}
+
+		$date = \util\DateUi::numeric($eDocument['date'], \util\DateUi::DATE);
+
+		if($origin !== '') {
+			$date .= ' <span class="util-annotation">'.$origin.'</span>';
+		}
+
+		return \main\DesignUi::getRecordItem(s("Date de vente"), $date, $eDocument->quick('date', \Asset::icon('pencil')), 'util-record-item-open');
+
+	}
+
+	// La date déduite du message qui portait la commande, à confirmer avant l'import
+	protected function getRecordDateDeduced(Document $eDocument): string {
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax(self::route('/external/document:doUpdateDate'));
+			$h .= $form->hidden('id', $eDocument);
+			$h .= $form->dynamicField($eDocument, 'date', function(\PropertyDescriber $d) {
+				$d->prepend = '<span class="color-warning">'.\Asset::icon('exclamation-triangle-fill').'</span>';
+				$d->attributes['onchange'] = 'this.form.requestSubmit()';
+			});
+		$h .= $form->close();
+
+		$h .= '<div class="util-annotation">';
+			$h .= ($eDocument['datePhrase'] === NULL) ?
+				s("Date du dépôt, le message ne donne pas de jour") :
+				s("Déduite de « {value} »", encode($eDocument['datePhrase']));
+		$h .= '</div>';
+
+		return \main\DesignUi::getRecordItem(
+			s("Date de vente"),
+			$h,
+			'<a data-ajax="'.self::route('/external/document:doConfirmDate').'" post-id="'.$eDocument['id'].'" class="btn btn-outline-primary">'.s("Oui, c'est cette date").'</a>',
+			'util-record-item-todo util-record-item-action-below'
+		);
+
+	}
+
+	/**
+	 * Ce qui identifie un document à vérifier, chaque libellé avec sa valeur. Le dépôt ne se dit que d'un document que
+	 * rien d'autre n'identifie, comme dans l'en-tête des autres écrans (`getHeader()`).
+	 */
+	protected function getIdentity(Document $eDocument): array {
+
+		$identity = [];
+
+		if($eDocument['type'] === Document::BALANCE) {
+
+			$read = [];
+
+			if($eDocument['report'] !== NULL) {
+				$read[] = s("rapport {value}", encode($eDocument['report']));
+			}
+
+			if($eDocument['tickets'] !== NULL) {
+				$read[] = p("{value} vente", "{value} ventes", $eDocument['tickets']);
+			}
+
+			if($eDocument['scale'] !== NULL or $read !== []) {
+				$identity[] = [s("Balance"), trim(($eDocument['scale'] === NULL ? '' : s("n°{value}", encode($eDocument['scale']))).' <span class="util-annotation">'.implode(' · ', $read).'</span>')];
+			}
+
+		}
+
+		if($eDocument['type'] === Document::RECEIPT and $eDocument['number'] !== NULL) {
+			$identity[] = [s("Ticket"), s("N°{value}", encode($eDocument['number']))];
+		}
+
+		// La feuille AmapJ porte le nom de son AMAP
+		if($eDocument->isSheet() and ($eDocument['buyer']['name'] ?? NULL) !== NULL) {
+			$identity[] = [s("AMAP"), encode($eDocument['buyer']['name'])];
+		}
+
+		$issued = ($eDocument['type'] === Document::INVOICE) ? self::getIssued($eDocument) : '';
+		$isIdentified = ($identity !== [] or $issued !== '');
+
+		if(self::hasPdfAside($eDocument)) {
+			$identity[] = [self::p('type')->values[$eDocument['type']], $this->getPdfLink($eDocument).($issued === '' ? '' : ' <span class="util-annotation">'.$issued.'</span>')];
+		}
+
+		// Le justificatif d'origine, que `DocumentLib::fillProof()` ne garde que pour qui lit la comptabilité
+		if($eDocument['proof']->notEmpty()) {
+			$identity[] = [s("Justificatif"), '<a href="'.\proof\ProofUi::urlView($eDocument['proof']).'">'.encode(\proof\ProofUi::getName($eDocument['proof'])).'</a>'];
+		} else if($isIdentified === FALSE) {
+			$identity[] = [s("Déposé le"), self::getDepositedAt($eDocument)];
+		}
+
+		return $identity;
+
+	}
+
+	// Le total lu et, quand il tombe juste, ce qu'il compte
+	protected function getRecordFoot(Document $eDocument): string {
+
+		$control = $eDocument['control'];
+
+		$h = '<div class="util-record-foot">';
+
+			$h .= '<span class="util-record-label">'.s("Montant total TTC").'</span>';
+			$h .= '<span class="util-record-lead">'.\util\TextUi::money($eDocument['amountIncludingVat']).'</span>';
+
+			$h .= '<div>';
+
+				if($eDocument['type'] === Document::INVOICE and $control['amountExcludingVat'] !== NULL) {
+					$h .= '<div>'.s("{value} HT", \util\TextUi::money($control['amountExcludingVat'])).'</div>';
 				}
 
-				$h .= '<dt>'.s("Date de vente").'</dt>';
-				$h .= '<dd>';
-					$h .= $eDocument->quick('date', $date);
-					if($invoice and $eDocument['date'] !== NULL and $eDocument['date'] === $eDocument['documentDate']) {
-						$h .= '<div class="util-annotation">'.s("Date de la facture").'</div>';
-					}
-				$h .= '</dd>';
-
-				$h .= '<dt>'.s("Montant total TTC").'</dt>';
-				$h .= '<dd>';
-					$h .= '<b>'.\util\TextUi::money($eDocument['amountIncludingVat']).'</b>';
-					if($invoice and $control['amountExcludingVat'] !== NULL) {
-						$h .= '<div class="util-annotation">'.s("{value} HT", \util\TextUi::money($control['amountExcludingVat'])).'</div>';
-					}
-				$h .= '</dd>';
-
 				if($eDocument['vat'] !== NULL) {
-
-					$h .= '<dt>'.(($control['rateSingle'] === NULL) ? s("Dont TVA") : s("Dont TVA {value} %", \util\TextUi::number($control['rateSingle'], NULL))).'</dt>';
-					$h .= '<dd>';
+					$h .= '<div>';
+						$h .= ($control['rateSingle'] === NULL) ? s("Dont TVA") : s("Dont TVA {value} %", \util\TextUi::number($control['rateSingle'], NULL));
+						$h .= ' ';
 						if(array_key_exists('vat', $control['doubts'])) {
 							$h .= new LineUi()->getDoubt().'&nbsp;';
 						}
 						$h .= \util\TextUi::money($eDocument['vat']);
-					$h .= '</dd>';
-
+					$h .= '</div>';
 				}
 
-				if($invoice) {
-					$h .= '<dt class="hide-lg-up">'.s("Facture").'</dt>';
-					$h .= '<dd class="hide-lg-up">'.$this->getPdfLink($eDocument).'</dd>';
-				} else {
-					$h .= '<dt>'.s("Produits vendus").'</dt>';
-					$h .= '<dd>'.$eDocument['cLine']->count().'</dd>';
+				if($control['amountGap'] === 0.0) {
+					$h .= '<div class="color-success">'.\Asset::icon('check-circle').' '.p("Total de la ligne", "Total des {value} lignes", $eDocument['cLine']->count()).'</div>';
 				}
 
-			$h .= '</dl>';
-
-			if($control['amountGap'] === 0.0) {
-
-				$lines = $eDocument['cLine']->count();
-
-				$text = $invoice ?
-					p("Le montant total de la facture correspond bien à la ligne.", "Le montant total de la facture correspond bien aux {value} lignes.", $lines) :
-					p("Le montant total indiqué sur le ticket correspond bien au produit vendu.", "Le montant total indiqué sur le ticket correspond bien aux {value} produits vendus.", $lines);
-
-				$h .= '<p class="color-success mt-1">'.\Asset::icon('check-circle').' '.$text.'</p>';
-
-			}
+			$h .= '</div>';
 
 		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	protected function getPresentationOrder(Document $eDocument): string {
-
-		Document::setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
-
-		$date = ($eDocument['date'] === NULL) ?
-			'<span class="util-empty">'.s("À choisir").'</span>' :
-			\util\DateUi::numeric($eDocument['date'], \util\DateUi::DATE);
-
-		$h = '<div class="util-block stick-xs">';
-
-			$h .= '<dl class="util-presentation util-presentation-2">';
-
-				if($eDocument['customer']->notEmpty()) {
-					$h .= '<dt>'.s("Client").'</dt>';
-					$h .= '<dd>'.$eDocument->quick('customer', encode($eDocument['customer']->getName())).'</dd>';
-				}
-
-				$h .= '<dt>'.s("Date de vente").'</dt>';
-				$h .= '<dd>';
-					if($eDocument->acceptConfirmDate()) {
-						$h .= $this->getDateDeduced($eDocument);
-					} else {
-						$h .= $eDocument->quick('date', $date);
-						if($eDocument['datePhrase'] !== NULL) {
-							$h .= '<div class="util-annotation">'.s("D'après « {value} »", encode($eDocument['datePhrase'])).'</div>';
-						} else if($eDocument['date'] !== NULL and $eDocument['date'] === $eDocument['documentDate']) {
-							$h .= '<div class="util-annotation">'.s("Date de livraison du bon").'</div>';
-						}
-					}
-				$h .= '</dd>';
-
-				if(self::hasPdfAside($eDocument)) {
-					$h .= '<dt class="hide-lg-up">'.s("Commande").'</dt>';
-					$h .= '<dd class="hide-lg-up">'.$this->getPdfLink($eDocument).'</dd>';
-				}
-
-			$h .= '</dl>';
-
-		$h .= '</div>';
-
-		$h .= $this->getCommission($eDocument);
-		$h .= $this->getRemarks($eDocument);
 
 		return $h;
 
@@ -1703,8 +1821,8 @@ class DocumentUi {
 		$commission = \util\TextUi::money($eDocument['commission']);
 
 		$text = $eDocument['customer']->empty() ?
-			s("Le client a retenu une commission de {value} sur cette vente. {siteName} ne l'enregistre pas, c'est à vous de la comptabiliser.", $commission) :
-			s("{customer} a retenu une commission de {value} sur cette vente. {siteName} ne l'enregistre pas, c'est à vous de la comptabiliser.", ['customer' => encode($eDocument['customer']->getName()), 'value' => $commission]);
+			s("Le client a retenu une commission de {value} sur cette vente. Elle n'est pas enregistrée avec la vente, comptabilisez-la vous-même.", $commission) :
+			s("{customer} a retenu une commission de {value} sur cette vente. Elle n'est pas enregistrée avec la vente, comptabilisez-la vous-même.", ['customer' => encode($eDocument['customer']->getName()), 'value' => $commission]);
 
 		return '<div class="util-block-info">'.$text.'</div>';
 
@@ -1728,32 +1846,6 @@ class DocumentUi {
 
 	}
 
-	protected function getDateDeduced(Document $eDocument): string {
-
-		$form = new \util\FormUi();
-
-		$h = $form->openAjax(self::route('/external/document:doUpdateDate'));
-			$h .= $form->hidden('id', $eDocument);
-			$h .= $form->dynamicField($eDocument, 'date', function(\PropertyDescriber $d) {
-				$d->prepend = '<span class="color-warning">'.\Asset::icon('exclamation-triangle-fill').'</span>';
-				$d->attributes['onchange'] = 'this.form.requestSubmit()';
-			});
-		$h .= $form->close();
-
-		$h .= '<div class="util-annotation">';
-			$h .= ($eDocument['datePhrase'] === NULL) ?
-				s("Date du dépôt, le message ne donne pas de jour") :
-				s("Déduite de « {value} »", encode($eDocument['datePhrase']));
-		$h .= '</div>';
-
-		$h .= '<div class="mt-1">';
-			$h .= '<a data-ajax="'.self::route('/external/document:doConfirmDate').'" post-id="'.$eDocument['id'].'" class="btn btn-outline-primary">'.s("Oui, c'est cette date").'</a>';
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
 	/**
 	 * Les écarts aux totaux imprimés (R-08, R-44), en un seul bloc : ce qui manque ou ce qui est en trop,
 	 * la TVA dans la même phrase, puis le geste qui le comble. Un manque se comble d'un article qui
@@ -1770,12 +1862,14 @@ class DocumentUi {
 		$control = $eDocument['control'];
 		$invoice = ($eDocument['type'] === Document::INVOICE);
 
-		// Une ligne dont la TVA attend son produit ou sa saisie la compte pour zéro : l'écart ne dirait que ce qui reste à compléter
+		// Une ligne dont la TVA attend son produit ou sa saisie la compte pour zéro : l'écart ne dirait que ce qui reste à compléter.
+		// Des articles désignés en trop hors de la base ont leur propre bloc (`getOutOfBase()`), et l'écart en vient
 		$vatGap = (
 			$eDocument['hasVat'] and
 			$control['vatMissing'] === [] and
 			$control['vatGap'] !== NULL and
-			$control['vatGap'] !== 0.0
+			$control['vatGap'] !== 0.0 and
+			($control['outOfBase']['exceeded'] ?? FALSE) === FALSE
 		);
 
 		$remainder = (
@@ -1803,7 +1897,8 @@ class DocumentUi {
 		}
 
 		if($vatGap) {
-			$values['vat'] = \util\TextUi::money($control['vat']);
+			// Sans la TVA des articles hors de la base, que le document ne compte pas dans la sienne
+			$values['vat'] = \util\TextUi::money($control['vat'] - $control['vatOutOfBase']);
 			$values['vatTotal'] = \util\TextUi::money($eDocument['vat']);
 		}
 
@@ -1883,6 +1978,284 @@ class DocumentUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Les articles que le document laisse hors de la base de TVA qu'il imprime (`ReadLib::getOutOfBase()`), un bloc par
+	 * chose à dire : chaque article dont la TVA reste à donner ou à corriger, la TVA comptée en plus de celle du
+	 * document, puis ce qui reste de l'écart sans article désigné. Ce reste ne se dit qu'une fois le total atteint : des
+	 * lignes qui ne tombent pas dessus ont d'abord cet écart à corriger (`getGaps()`).
+	 */
+	protected function getOutOfBase(Document $eDocument): string {
+
+		$control = $eDocument['control'];
+		$outOfBase = $control['outOfBase'];
+
+		if($outOfBase === NULL) {
+			return '';
+		}
+
+		$invoice = ($eDocument['type'] === Document::INVOICE);
+		$cLine = $control['cLine']->find(fn(Line $eLine) => in_array($eLine['position'], $outOfBase['keys'], TRUE));
+
+		$blocks = [];
+
+		foreach($cLine as $eLine) {
+
+			if($control['rates'][$eLine['position']] !== NULL) {
+				continue;
+			}
+
+			$text = $this->getLinesOutOfBase($invoice, new \Collection([$eLine])).' ';
+
+			if($eLine['vatDeduced']) {
+
+				$blocks[] = [s("Il manque la TVA d'un article"), $text.match($eDocument['taxes']) {
+					Document::EXCLUDING => s("Modifiez la ligne et saisissez la TVA. Saisissez 0 si l'article est vendu sans TVA."),
+					Document::INCLUDING => s("Associez-le à un produit qui a un taux de TVA, ou modifiez la ligne et saisissez la TVA. Saisissez 0 si l'article est vendu sans TVA."),
+				}];
+
+			} else {
+
+				$blocks[] = [s("La TVA d'un article ne correspond à aucun taux"), $text.match($eDocument['taxes']) {
+					Document::EXCLUDING => s("Vérifiez la TVA saisie."),
+					Document::INCLUDING => s("Vérifiez la TVA saisie, ou effacez-la et associez l'article à un produit qui a un taux de TVA."),
+				}];
+
+			}
+
+		}
+
+		if($outOfBase['exceeded']) {
+
+			$values = [
+				'amount' => \util\TextUi::money($cLine->sum('amountIncludingVat')),
+				'expected' => \util\TextUi::money($outOfBase['amount'])
+			];
+
+			$blocks[] = [
+				s("Vérifiez la TVA de {value}", $this->getLabelsExceeded($eDocument)),
+				$invoice ?
+					p("Une TVA est indiquée pour cet article, qui coûte {amount}. Mais il n'y a que {expected} d'articles qui ne sont pas comptés dans la TVA de la facture.", "Une TVA est indiquée pour chacun de ces articles, qui coûtent {amount} au total. Mais il n'y a que {expected} d'articles qui ne sont pas comptés dans la TVA de la facture.", $cLine->count(), $values) :
+					p("Une TVA est indiquée pour cet article, qui coûte {amount}. Mais il n'y a que {expected} d'articles qui ne sont pas comptés dans la TVA du ticket.", "Une TVA est indiquée pour chacun de ces articles, qui coûtent {amount} au total. Mais il n'y a que {expected} d'articles qui ne sont pas comptés dans la TVA du ticket.", $cLine->count(), $values),
+				$invoice ?
+					p("S'il est déjà compté dans la TVA de la facture, modifiez la ligne et effacez la TVA. Sinon, corrigez le montant de l'article.", "Si l'un d'eux est déjà compté dans la TVA de la facture, modifiez la ligne et effacez la TVA. Sinon, corrigez le montant de l'article qui est faux.", $cLine->count()) :
+					p("S'il est déjà compté dans la TVA du ticket, modifiez la ligne et effacez la TVA. Sinon, corrigez le montant de l'article.", "Si l'un d'eux est déjà compté dans la TVA du ticket, modifiez la ligne et effacez la TVA. Sinon, corrigez le montant de l'article qui est faux.", $cLine->count())
+			];
+
+		} else if($blocks === [] and $control['vatOutOfBase'] !== 0.0) {
+
+			$vat = \util\TextUi::money($control['vatOutOfBase']);
+
+			// Un article vendu sans TVA n'ajoute rien : le titre compte ceux qui en ajoutent
+			$added = $cLine->find(fn(Line $eLine) => $eLine['vatAmount'] !== 0.0)->count();
+
+			$blocks[] = [
+				$invoice ?
+					p("La TVA d'un article est ajoutée à celle de la facture", "La TVA de {value} articles est ajoutée à celle de la facture", $added) :
+					p("La TVA d'un article est ajoutée à celle du ticket", "La TVA de {value} articles est ajoutée à celle du ticket", $added),
+				$this->getLinesOutOfBase($invoice, $cLine).' '.s("La TVA de la vente sera plus élevée de {value}.", $vat)
+			];
+
+		}
+
+		if($outOfBase['remaining'] > 0.0 and $control['amountGap'] === 0.0) {
+			$blocks[] = $this->getRemainingOutOfBase($eDocument);
+		}
+
+		$h = '';
+
+		foreach($blocks as $texts) {
+			$h .= '<div class="util-block mt-2">';
+				$h .= '<h4>'.array_shift($texts).'</h4>';
+				$h .= '<p>'.implode('</p><p>', $texts).'</p>';
+			$h .= '</div>';
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Le titre et le texte de ce qui reste de l'écart sans article désigné : sur quel montant la TVA imprimée est
+	 * calculée, les articles qui peuvent manquer, puis ce que donne l'import sans rien modifier.
+	 *
+	 * @return string[]
+	 */
+	private function getRemainingOutOfBase(Document $eDocument): array {
+
+		$control = $eDocument['control'];
+		$outOfBase = $control['outOfBase'];
+		$invoice = ($eDocument['type'] === Document::INVOICE);
+
+		$amount = \util\TextUi::money($outOfBase['remaining']);
+
+		if($outOfBase['keys'] === []) {
+			$title = $invoice ? s("Il manque {value} d'articles dans la TVA de la facture", $amount) : s("Il manque {value} d'articles dans la TVA du ticket", $amount);
+		} else {
+			$title = $invoice ? s("Il manque encore {value} d'articles dans la TVA de la facture", $amount) : s("Il manque encore {value} d'articles dans la TVA du ticket", $amount);
+		}
+
+		$texts = [];
+
+		// Avec un article à un autre taux ou déjà désigné, la différence des deux montants n'est plus celle du titre
+		$amountPrinted = round(array_sum(array_column($eDocument['vatRates'], 'base')) + array_sum(array_column($eDocument['vatRates'], 'vat')), 2);
+
+		if(
+			$outOfBase['keys'] === [] and
+			round($eDocument['amountIncludingVat'] - $amountPrinted, 2) === $outOfBase['remaining']
+		) {
+
+			$values = [
+				'amount' => \util\TextUi::money($amountPrinted),
+				'total' => \util\TextUi::money($eDocument['amountIncludingVat'])
+			];
+
+			$texts[] = $invoice ?
+				s("La TVA de la facture est calculée sur {amount} d'articles, pour un total de {total}.", $values) :
+				s("La TVA du ticket est calculée sur {amount} d'articles, pour un total de {total}.", $values);
+
+		}
+
+		$cLineExact = $control['cLine']->find(fn(Line $eLine) => in_array($eLine['position'], $outOfBase['exact'], TRUE));
+		$exact = $cLineExact->count();
+
+		if($exact > 0) {
+
+			$values = [
+				'number' => $exact,
+				'labels' => $this->getLabelsQuoted($cLineExact),
+				'amount' => $amount
+			];
+
+			// `getLabels()` ne garde qu'un nom pour des articles qui ont le même
+			if($exact > 1 and count(array_unique($cLineExact->getColumn('label'))) === 1) {
+				$texts[] = s("{number} articles {labels} coûtent chacun {amount}.", $values);
+			} else {
+				$texts[] = p("L'article {labels} coûte {amount}.", "Les articles {labels} coûtent chacun {amount}.", $exact, $values);
+			}
+
+			$texts[] = match($exact) {
+				1 => $invoice ?
+					s("S'il n'est pas compté dans la TVA de la facture, modifiez la ligne et saisissez la TVA, ou 0 s'il est vendu sans TVA.") :
+					s("S'il n'est pas compté dans la TVA du ticket, modifiez la ligne et saisissez la TVA, ou 0 s'il est vendu sans TVA."),
+				2 => $invoice ?
+					s("Si l'un des deux n'est pas compté dans la TVA de la facture, modifiez la ligne et saisissez la TVA, ou 0 s'il est vendu sans TVA.") :
+					s("Si l'un des deux n'est pas compté dans la TVA du ticket, modifiez la ligne et saisissez la TVA, ou 0 s'il est vendu sans TVA."),
+				default => $invoice ?
+					s("Si l'un d'eux n'est pas compté dans la TVA de la facture, modifiez la ligne et saisissez la TVA, ou 0 s'il est vendu sans TVA.") :
+					s("Si l'un d'eux n'est pas compté dans la TVA du ticket, modifiez la ligne et saisissez la TVA, ou 0 s'il est vendu sans TVA."),
+			};
+
+		} else if($outOfBase['candidates'] !== []) {
+
+			$texts[] = $invoice ?
+				s("Modifiez la ligne de chaque article qui n'est pas compté dans la TVA de la facture et saisissez la TVA, ou 0 si l'article est vendu sans TVA.") :
+				s("Modifiez la ligne de chaque article qui n'est pas compté dans la TVA du ticket et saisissez la TVA, ou 0 si l'article est vendu sans TVA.");
+
+		} else {
+
+			$texts[] = ($outOfBase['keys'] === []) ?
+				s("Aucun article ne correspond à ces {value}. Vérifiez les montants et la TVA des articles avant d'importer.", $amount) :
+				s("Aucun autre article ne correspond à ces {value}. Vérifiez les montants et la TVA des articles avant d'importer.", $amount);
+
+		}
+
+		// Un écart de TVA ou une ligne sans taux retient l'import : il n'a alors aucun effet à dire
+		if(
+			$outOfBase['candidates'] !== [] and
+			$control['vatGap'] === 0.0 and
+			$control['rateUnknown'] === []
+		) {
+			$texts[] = $this->getImportOutOfBase($eDocument, $cLineExact);
+		}
+
+		return [$title, implode(' ', $texts)];
+
+	}
+
+	/**
+	 * Ce que donne l'import sans rien modifier. Un article sans le taux imprimé, désigné ou à un autre taux, ne prend
+	 * aucune part de la TVA imprimée. La TVA d'un article désigné s'ajoute à celle du document, et des tickets déjà
+	 * importés s'en retirent : la TVA de la vente se dit alors.
+	 *
+	 * @param \Collection $cLineExact les articles du montant de l'écart, qui ont le taux imprimé
+	 */
+	private function getImportOutOfBase(Document $eDocument, \Collection $cLineExact): string {
+
+		$control = $eDocument['control'];
+		$invoice = ($eDocument['type'] === Document::INVOICE);
+
+		$rate = $control['outOfBase']['rate'];
+		$vat = round($control['deduction']['cLine']->sum('vatAmount'), 2);
+
+		if(
+			$vat === $eDocument['vat'] and
+			$control['cLine']->find(fn(Line $eLine) => $eLine['vatRate'] !== $rate)->empty()
+		) {
+			return $invoice ?
+				s("Si vous importez sans rien modifier, la TVA de la facture sera répartie entre tous les articles.") :
+				s("Si vous importez sans rien modifier, la TVA du ticket sera répartie entre tous les articles.");
+		}
+
+		$values = ['rate' => \util\TextUi::number($rate, NULL)];
+
+		if($cLineExact->notEmpty()) {
+
+			$values['labels'] = $this->getLabelsQuoted($cLineExact);
+
+			$text = $invoice ?
+				s("Si vous importez sans rien modifier, la TVA de la facture sera répartie entre les articles à {rate} %, y compris {labels}.", $values) :
+				s("Si vous importez sans rien modifier, la TVA du ticket sera répartie entre les articles à {rate} %, y compris {labels}.", $values);
+
+		} else {
+			$text = $invoice ?
+				s("Si vous importez sans rien modifier, la TVA de la facture sera répartie entre les articles à {rate} %.", $values) :
+				s("Si vous importez sans rien modifier, la TVA du ticket sera répartie entre les articles à {rate} %.", $values);
+		}
+
+		if($vat !== $eDocument['vat']) {
+			$text .= ' '.s("La TVA de la vente sera de {value} au total.", \util\TextUi::money($vat));
+		}
+
+		return $text;
+
+	}
+
+	private function getLinesOutOfBase(bool $invoice, \Collection $cLine): string {
+
+		$values = [
+			'labels' => $this->getLabelsQuoted($cLine),
+			'amount' => \util\TextUi::money($cLine->sum('amountIncludingVat'))
+		];
+
+		return $invoice ?
+			p("L'article {labels} de {amount} n'est pas compté dans la TVA de la facture.", "Les articles {labels}, {amount} au total, ne sont pas comptés dans la TVA de la facture.", $cLine->count(), $values) :
+			p("L'article {labels} de {amount} n'est pas compté dans la TVA du ticket.", "Les articles {labels}, {amount} au total, ne sont pas comptés dans la TVA du ticket.", $cLine->count(), $values);
+
+	}
+
+	/**
+	 * Les articles désignés qui dépassent ce que la TVA imprimée laisse de côté, nommés dans l'encart et sous le bouton
+	 * d'import. `getLabels()` ne garde qu'un nom pour des articles qui ont le même.
+	 */
+	private function getLabelsExceeded(Document $eDocument): string {
+
+		$control = $eDocument['control'];
+		$cLine = $control['cLine']->find(fn(Line $eLine) => in_array($eLine['position'], $control['outOfBase']['keys'], TRUE));
+
+		$labels = $this->getLabelsQuoted($cLine);
+
+		if($cLine->count() > 1 and count(array_unique($cLine->getColumn('label'))) === 1) {
+			return s("{number} articles {labels}", ['number' => $cLine->count(), 'labels' => $labels]);
+		}
+
+		return $labels;
+
+	}
+
+	private function getLabelsQuoted(\Collection $cLine): string {
+		return self::getLabels(array_map(fn(string $label) => s("« {value} »", $label), $cLine->getColumn('label')));
 	}
 
 	protected function getAmountGap(float $gap): string {
@@ -2000,7 +2373,7 @@ class DocumentUi {
 	protected function getInvoiceTerms(Document $eDocument): string {
 
 		if($eDocument['paid'] === TRUE) {
-			return s("La facture se dit acquittée.");
+			return s("La facture porte la mention acquittée.");
 		}
 
 		if($eDocument['dueDate'] === NULL) {
@@ -2085,7 +2458,7 @@ class DocumentUi {
 		}
 
 		if($control['deduction']['blocked'] !== []) {
-			return s("Un ticket déjà importé ne se retire pas du rapport");
+			return s("Un ticket déjà importé ne correspond pas au rapport");
 		}
 
 		if($control['amountGap'] !== 0.0) {
@@ -2094,9 +2467,13 @@ class DocumentUi {
 				s("Le montant total des articles n'est pas égal au montant total du ticket");
 		}
 
+		if($control['outOfBase']['exceeded'] ?? FALSE) {
+			return s("Vérifiez d'abord la TVA de {value}", $this->getLabelsExceeded($eDocument));
+		}
+
 		if($control['ready'] === FALSE) {
 			return ($eDocument['type'] === Document::INVOICE) ?
-				s("L'import attend que la TVA des lignes fasse celle de la facture") :
+				s("Le montant de TVA des lignes n'est pas égal à celui de la facture") :
 				s("Le montant de TVA des articles n'est pas égal à celui du ticket");
 		}
 
@@ -2245,18 +2622,15 @@ class DocumentUi {
 
 	/**
 	 * Un ticket s'importe au pied de ses lignes, une facture dans son récapitulatif (`getSummary()`), et ce
-	 * qui retient l'import se lit au pied, face à l'abandon. Un document déposé par erreur s'abandonne à
-	 * toute étape avant l'import, pas seulement sous un refus.
+	 * qui retient l'import se lit au pied. Au téléphone, la barre dit l'un et l'autre (`getBar()`). Vide, le bloc reste :
+	 * un prix corrigé dans la page le remplace.
 	 */
 	public function getEnd(Document $eDocument): string {
 
-		// Pas util-action : son retour à la ligne passerait l'abandon sous la raison d'attente de l'import, quand ici
-		// c'est la raison qui se replie à côté de lui.
-		$h = '<div class="mt-2 flex-justify-space-between flex-align-center external-document-end" id="external-document-end">';
+		$h = '<div class="mt-2 hide-md-down" id="external-document-end">';
 			if($this->hasSummary($eDocument) === FALSE or $this->getWaiting($eDocument) !== NULL) {
-				$h .= '<div class="hide-md-down">'.$this->getImport($eDocument).'</div>';
+				$h .= $this->getImport($eDocument);
 			}
-			$h .= '<div>'.$this->getAbandon($eDocument, $eDocument['type']).'</div>';
 		$h .= '</div>';
 
 		return $h;
@@ -2286,7 +2660,7 @@ class DocumentUi {
 	}
 
 	/**
-	 * La barre du pied au téléphone. Retenue par la seule identité légale, elle mène toute entière au formulaire
+	 * La barre du pied au téléphone, le montant et ce qui retient l'import : la fiche dit le reste. Retenue par la seule identité légale, elle mène toute entière au formulaire
 	 * qui la complète, comme le bouton du bloc en tête de fiche.
 	 */
 	public function getBar(Document $eDocument): string {
@@ -2300,24 +2674,15 @@ class DocumentUi {
 			$waiting ??= $this->getWaitingLegal($eDocument);
 		}
 
-		$place = [];
-
-		if($sheet) {
-			$cMemberTodo = $this->getSheetTodo($eDocument);
-			$place[] = p("{value} vente", "{value} ventes", $cMemberTodo->count());
-		} else if($eDocument['customer']->notEmpty() and $eDocument['customerVat']) {
-			$place[] = encode($eDocument['customer']->getName());
-		}
-
-		if($eDocument['date'] !== NULL) {
-			$place[] = \util\DateUi::numeric($eDocument['date'], \util\DateUi::DATE);
-		}
+		$count = '';
 
 		$tag = $legal ? 'a' : 'div';
 
 		$h = '<'.$tag.($legal ? ' href="'.self::urlLegal().'"' : '').' class="util-basket-bar hide-lg-up" id="external-document-bar">';
 
 			if($sheet) {
+				$cMemberTodo = $this->getSheetTodo($eDocument);
+				$count = '<br/>'.p("{value} vente", "{value} ventes", $cMemberTodo->count());
 				$amount = s("{value} TTC", \util\TextUi::money($cMemberTodo->sum('amount')));
 			} else if($eDocument->isOrder() === FALSE) {
 				$amount = \util\TextUi::money($eDocument['control']['deduction']['amountIncludingVat']);
@@ -2327,7 +2692,7 @@ class DocumentUi {
 				$amount = ($eDocument['eSaleOrder']['priceComplete'] ? \util\TextUi::money($eDocument['eSaleOrder']['price']) : '?').' '.$eDocument['eSaleOrder']->getTaxes();
 			}
 
-			$h .= '<div><b>'.$amount.'</b><br/>'.implode(', ', $place).'</div>';
+			$h .= '<div><b>'.$amount.'</b>'.$count.'</div>';
 
 			if($waiting === NULL) {
 				$h .= '<button type="submit" form="document-import" class="btn btn-primary btn-lg">'.s("Importer").'</button>';
@@ -2521,7 +2886,7 @@ class DocumentUi {
 		return match($eFile['type']) {
 			File::PDF => \Asset::icon('file-pdf'),
 			File::XLS => \Asset::icon('file-spreadsheet'),
-			File::JPEG, File::PNG => '<img src="'.self::route('/external/file:content', $eFile).'" loading="lazy"/>',
+			File::JPEG, File::PNG => \main\DesignUi::getPreviewsImage(self::route('/external/file:content', $eFile)),
 		};
 
 	}
@@ -2573,7 +2938,7 @@ class DocumentUi {
 			$h .= '<dt>'.s("Date de vente").'</dt><dd>'.$date.'</dd>';
 			$h .= '<dt>'.s("Montant total TTC").'</dt><dd>'.\util\TextUi::money($deduction['amountIncludingVat']).'</dd>';
 			if($deduction['vat'] !== NULL) {
-				$h .= '<dt>'.s("Dont TVA").'</dt><dd>'.\util\TextUi::money($deduction['vat']).'</dd>';
+				$h .= '<dt>'.s("Dont TVA").'</dt><dd>'.\util\TextUi::money($eDocument['vatSale']).'</dd>';
 			}
 			$h .= '<dt>'.($invoice ? s("Lignes") : s("Produits vendus")).'</dt><dd>'.$deduction['cLine']->count().'</dd>';
 		$h .= '</dl>';
@@ -2608,13 +2973,22 @@ class DocumentUi {
 
 			$vat = [
 				'vat' => \util\TextUi::money($eDocument['vatSale']),
+				'printed' => \util\TextUi::money($deduction['vat'] ?? 0.0),
 				'computed' => \util\TextUi::money($eDocument['vatComputed'])
 			];
 
 			if($eDocument['vatPrinted'] === FALSE and $deduction['cDocument']->empty()) {
 				$text = $invoice ?
-					s("<b>La TVA de la vente</b> sera de {vat}, la somme de celle de chaque article, puisque la facture n'en imprime pas. Calculée sur le total de chaque taux, elle serait de {computed}.", $vat) :
-					s("<b>La TVA de la vente</b> sera de {vat}, la somme de celle de chaque article, puisque le ticket n'en imprime pas. Calculée sur le total de chaque taux, elle serait de {computed}.", $vat);
+					s("<b>La TVA de la vente</b> sera de {vat}, la somme de la TVA de chaque article, car la facture n'indique pas de TVA. Calculée sur le total des articles de chaque taux, elle serait de {computed}.", $vat) :
+					s("<b>La TVA de la vente</b> sera de {vat}, la somme de la TVA de chaque article, car le ticket n'indique pas de TVA. Calculée sur le total des articles de chaque taux, elle serait de {computed}.", $vat);
+			} else if($control['vatOutOfBase'] !== 0.0) {
+				if($invoice) {
+					$text = s("<b>La TVA de la vente</b> sera de {vat}, dont {printed} pour la TVA de la facture. Calculée à partir de vos taux, elle serait de {computed}.", $vat);
+				} else if($deduction['cDocument']->notEmpty()) {
+					$text = s("<b>La TVA de la vente</b> sera de {vat}, dont {printed} pour la TVA du rapport moins celle des tickets déjà importés. Calculée à partir de vos taux, elle serait de {computed}.", $vat);
+				} else {
+					$text = s("<b>La TVA de la vente</b> sera de {vat}, dont {printed} pour la TVA du ticket. Calculée à partir de vos taux, elle serait de {computed}.", $vat);
+				}
 			} else if($invoice) {
 				$text = s("<b>La TVA de la vente</b> sera celle imprimée sur la facture, {vat}. Calculée à partir de vos taux, elle serait de {computed}.", $vat);
 			} else if($deduction['cDocument']->notEmpty()) {
@@ -2765,19 +3139,7 @@ class DocumentUi {
 	 */
 	protected function getVerifySheet(Document $eDocument): string {
 
-		Document::setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
-
-		$date = ($eDocument['date'] === NULL) ?
-			'<span class="util-empty">'.s("À choisir").'</span>' :
-			\util\DateUi::numeric($eDocument['date'], \util\DateUi::DATE);
-
-		$h = '<div class="util-block stick-xs">';
-			$h .= '<dl class="util-presentation util-presentation-2">';
-				$h .= '<dt>'.s("Date de vente").'</dt>';
-				$h .= '<dd>'.$eDocument->quick('date', $date).'</dd>';
-			$h .= '</dl>';
-		$h .= '</div>';
-
+		$h = $this->getRecord($eDocument);
 		$h .= $this->getFiles($eDocument);
 		$h .= $this->getSheetChoice($eDocument);
 
@@ -2823,7 +3185,7 @@ class DocumentUi {
 						$h .= '<th>'.s("Sur la feuille").'</th>';
 						$h .= '<th>'.s("Client").'</th>';
 						$h .= '<th class="text-end">'.s("Montant").' <span class="util-annotation">'.s("TTC").'</span></th>';
-						$h .= '<th class="hide-sm-down">'.s("État").'</th>';
+						$h .= '<th>'.s("État").'</th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
 				$h .= '<tbody>';
@@ -2850,9 +3212,9 @@ class DocumentUi {
 
 		$h = '<tr class="external-line">';
 
-			$h .= '<td class="util-list-subject">';
-				$h .= encode($eMember['buyer']['name'] ?? '').'<span class="external-line-detail">'.implode(', ', $products).'</span>';
-				$h .= '<span class="external-line-detail hide-md-up">'.$this->getSheetMemberState($eMember).'</span>'; // Jumeau de la colonne de l'état, absente de la carte du téléphone : il passe sous le nom, comme la quantité d'une ligne de ticket, et le CSS ne fait pas passer une cellule sous le contenu d'une autre
+			$h .= '<td class="util-table-stack-parts">';
+				$h .= '<span class="util-list-subject">'.encode($eMember['buyer']['name'] ?? '').'</span>';
+				$h .= '<span class="external-line-detail util-table-stack-below">'.implode(', ', $products).'</span>';
 			$h .= '</td>';
 
 			$h .= '<td>';
@@ -2863,9 +3225,8 @@ class DocumentUi {
 				}
 			$h .= '</td>';
 
-			$h .= '<td class="text-end external-line-amount">'.\util\TextUi::money($eMember['amount']).'</td>';
-
-			$h .= '<td class="hide-sm-down">'.$this->getSheetMemberState($eMember).'</td>';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($eMember['amount']).'</td>';
+			$h .= '<td>'.$this->getSheetMemberState($eMember).'</td>';
 
 		$h .= '</tr>';
 

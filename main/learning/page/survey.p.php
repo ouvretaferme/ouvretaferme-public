@@ -6,12 +6,15 @@
  * l'administrateur du réseau et la personne qui anime une date lisent celle-ci, une à une
  * (`Date::canReadSurvey()`). Une date ne montre ses réponses qu'à partir de
  * `Date::SURVEY_RESULTS_MIN`, et seules ces dates entrent dans « Toutes les dates » et dans l'export.
+ *
+ * Une formation dont les inscriptions sont passées chez l'organisme n'envoie plus de questionnaire
+ * (`Course::acceptSurvey()`), mais les réponses déjà reçues se lisent toujours.
  */
 new Page(function($data) {
 
 		\user\ConnectionLib::checkLogged();
 
-		$data->eCourse = \learning\CourseLib::getById(INPUT('id'))->validate('acceptSurvey');
+		$data->eCourse = \learning\CourseLib::getById(INPUT('id'))->validate('isDated');
 		$data->eCourse['canWrite'] = $data->eCourse->canWrite();
 
 		$data->cDate = \learning\SurveyResponseLib::getDatesByCourse($data->eCourse)

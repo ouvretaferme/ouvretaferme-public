@@ -174,6 +174,26 @@ class StallRenderTest extends StallFixtureTest {
 	}
 
 	/**
+	 * L'unité qu'une structure a écrite avec une apostrophe ou une esperluette arrive telle quelle au script : il la relit
+	 * dans l'attribut et l'écrit à l'écran, où un second échappement se lirait en toutes lettres.
+	 */
+	public function testUnitReachesTheScriptAsWritten(): void {
+
+		$eProduct = $this->createProductPiece('Confiture du décor', 4.0, ['unit' => $this->createUnit('p\'tit&co')]);
+
+		$xpath = $this->renderCreateCollection($this->createSaleDraft($this->getCustomerOther()));
+
+		$getValues = fn(string $attribute): array => array_values(array_unique(array_map(
+			fn(\DOMAttr $node) => str_replace("\u{a0}", ' ', $node->value),
+			iterator_to_array($xpath->query('//*[@id="stall-card-'.$eProduct['id'].'" or @id="stall-row-'.$eProduct['id'].'"]/descendant-or-self::*/@'.$attribute))
+		)));
+
+		$this->assertEquals([' / p\'tit&co'], $getValues('data-unit'), 'l\'unité du prix');
+		$this->assertEquals(['p\'tit&co'], $getValues('data-unit-short'), 'l\'unité de la quantité');
+
+	}
+
+	/**
 	 * Le pavé d'une vente au particulier, par ce que ses scripts lisent : `item-write`, où `Item` retrouve les champs, le
 	 * produit resté dans la ligne, le bouton et la case du prix remisé que `PriceInitial` bascule, la croix qui relit le
 	 * montant, et la feuille vide où `SellingStall.open()` déplace le pavé.
@@ -329,6 +349,9 @@ class StallRenderTest extends StallFixtureTest {
 		$eComposition = $this->createComposition('Panier du rendu', 12.0);
 		$eProduct = $this->createProductPiece('Salade du panier', 1.2);
 
+		// La recherche ne se rend qu'à partir de deux produits
+		$this->createProductPiece('Blette du panier', 1.8);
+
 		$xpath = $this->renderComposition($this->prepareCompositionCreate($eComposition));
 
 		$this->assertTrue($this->getCard($xpath, $eProduct) !== NULL);
@@ -452,6 +475,7 @@ class StallRenderTest extends StallFixtureTest {
 
 		$eProductInCategory = $this->createProductPiece('Courge de la barre', 2.0, ['category' => $eCategory]);
 		$this->createProductPiece('Radis de la barre', 1.0, ['category' => $eCategory]);
+		$eProductWithoutCategory = $this->createProductPiece('Miel de la barre', 6.0);
 
 		$eSale = $this->prepareCreateCollection($this->createSaleDraft($this->getCustomerOther()));
 
@@ -486,9 +510,8 @@ class StallRenderTest extends StallFixtureTest {
 		$this->assertEquals('2', $category[0]['detail'], 'les produits de la catégorie');
 		$this->assertEquals((string)$eCategory['id'], $this->getCard($xpath, $eProductInCategory)->getAttribute('data-category'), 'la carte porte la valeur de sa catégorie');
 
-		if($eSale['cProduct']->match(fn($eProduct) => $eProduct['category']->empty())) {
-			$this->assertEquals(['Non catégorisé'], array_column(array_filter($suggestions, fn(array $suggestion) => $suggestion['value'] === 'category:empty'), 'label'), 'les produits sans catégorie, sous leur clé');
-		}
+		$this->assertEquals(['Non catégorisé'], array_column(array_filter($suggestions, fn(array $suggestion) => $suggestion['value'] === 'category:empty'), 'label'), 'les produits sans catégorie, sous leur clé');
+		$this->assertEquals('empty', $this->getCard($xpath, $eProductWithoutCategory)->getAttribute('data-category'), 'la carte d\'un produit sans catégorie porte cette clé');
 
 		// Les catalogues, dont le jeton dit qu'il en est un
 		$catalogs = array_values(array_filter($suggestions, fn(array $suggestion) => str_starts_with($suggestion['value'], 'catalog:')));
@@ -507,18 +530,23 @@ class StallRenderTest extends StallFixtureTest {
 	/** Une seule catégorie ne filtrerait rien, et une vente sans catalogue n'a pas leur famille. */
 	public function testToolsWithoutFamilies(): void {
 
+		$this->createProductPiece('Miel sans famille', 6.0);
+		$this->createProductPiece('Confiture sans famille', 4.0);
+
 		$eSale = $this->prepareCreateCollection($this->createSaleDraft($this->getCustomerOther()));
 
 		$eSale['cProduct'] = $eSale['cProduct']->find(fn($eProduct) => $eProduct['category']->empty());
 		$eSale['cCatalogSearch'] = new \Collection();
 
-		if($this->assertDecorPresent($eSale['cProduct']->notEmpty(), 'des produits sans catégorie') === FALSE) {
-			return;
+		// Les périodes de vente restent proposées, quelle que soit la date des ventes de la base
+		foreach($eSale['cProduct'] as $eProduct) {
+			$eProduct['soldDays'] = 1;
 		}
 
 		$panel = new ItemUi()->createCollectionBySale($eSale['structure'], $eSale);
 		$values = array_column($this->getSuggestions($this->parse($panel->body, (string)$panel->footer)), 'value');
 
+		$this->assertEquals(array_map(fn(int $days) => 'sold:'.$days, SellingSetting::SOLD_DAYS), array_values(array_filter($values, fn(string $value) => str_starts_with($value, 'sold:'))), 'les périodes de vente');
 		$this->assertEquals([], array_filter($values, fn(string $value) => str_starts_with($value, 'category:') or str_starts_with($value, 'catalog:')), 'ni catégorie ni catalogue');
 
 	}
@@ -554,10 +582,21 @@ class StallRenderTest extends StallFixtureTest {
 	}
 
 	/**
-	 * Les filtres que la recherche propose, tels que le rendu les donne au script.
+	 * Les filtres que la recherche propose, tels que le rendu les donne au script : sans filtre à proposer, il ne pose
+	 * pas l'attribut (`OmniboxUi::get()`).
 	 */
 	private function getSuggestions(\DOMXPath $xpath): array {
-		return json_decode($xpath->query('//*[@id="stall-search"]')->item(0)?->getAttribute('data-suggestions') ?? '[]', TRUE);
+
+		$box = $xpath->query('//*[@id="stall-search"]')->item(0);
+
+		$this->assertTrue($box !== NULL, 'le champ de recherche');
+
+		if($box === NULL or $box->hasAttribute('data-suggestions') === FALSE) {
+			return [];
+		}
+
+		return json_decode($box->getAttribute('data-suggestions'), TRUE);
+
 	}
 
 	private function getSuggestionValues(\DOMXPath $xpath, string $value): array {

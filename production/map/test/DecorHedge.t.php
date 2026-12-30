@@ -438,7 +438,7 @@ class DecorHedgeTest extends \Test {
 					return { geometry: null, height: 1 };
 				};
 
-				decor.makeTrace({ ...D.element("haie", points[0]), trace: [{ x: -6, n: 0 }, { x: 6, n: 0 }], seed, id });
+				decor.make({ ...D.element("haie", points[0]), trace: [{ x: -6, n: 0 }, { x: 6, n: 0 }], seed, id });
 
 				return passed;
 

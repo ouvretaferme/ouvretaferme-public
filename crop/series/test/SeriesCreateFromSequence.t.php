@@ -25,6 +25,8 @@ class SeriesCreateFromSequenceTest extends \Test {
 			'plant' => new \plant\Plant(['id' => $eCrop->empty() ? 0 : $eCrop['id']]),
 			'action' => new \work\Action(['fqn' => $fqn]),
 			'tools' => [],
+			'toolsQuantity' => NULL,
+			'toolsRemoved' => NULL,
 			'weekOnly' => $repeated ? NULL : $week,
 			'yearOnly' => $repeated ? NULL : $year,
 			'weekStart' => $repeated ? $week : NULL,

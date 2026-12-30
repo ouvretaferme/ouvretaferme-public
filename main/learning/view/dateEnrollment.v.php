@@ -5,6 +5,25 @@ new AdaptativeView('create', function($data, PanelTemplate $t) {
 
 });
 
+/**
+ * L'inscription écrite, le panneau devient la grille du niveau de départ, et la page se recharge à sa
+ * fermeture, que la personne donne son niveau ou non. Rendu par `pushPanel()` : `replacePanel()`
+ * laisserait l'enveloppe, qui est le formulaire d'inscription, et le navigateur y perdrait celui du niveau.
+ * Il garde la couche d'historique du formulaire : une seconde ferait recharger l'adresse du formulaire, qui
+ * refuse une personne déjà inscrite, au lieu de la page.
+ */
+new JsonView('doCreate', function($data, AjaxTemplate $t) {
+
+	$panel = new \learning\DateEnrollmentUi()->updateLevel($data->e);
+	$panel->layer = FALSE;
+
+	$t->pushPanel($panel);
+	$t->qs('#panel-learning-date-enrollment')->setAttribute('data-close', 'reload');
+
+	$t->js()->success('learning', 'DateEnrollment::'.$data->e['status']);
+
+});
+
 new AdaptativeView('get', function($data, PanelTemplate $t) {
 
 	return new \learning\DateEnrollmentUi()->get($data->e);
@@ -17,13 +36,14 @@ new AdaptativeView('/formation/date/{id}', function($data, CommunityCommonTempla
 
 	$t->tab = 'learning';
 	$t->title = s("Inscrits · {value}", $data->eCourse['name']);
-	$t->mainTitle = $ui->getListTitle($data->eDate, $data->origin);
-	$gear = new \learning\DateUi()->getEnrolledGear($data->eDate, $data->publicUrl);
+	$t->mainTitle = $ui->getListTitle($data->eDate, $data->publicUrl);
+	$t->mainFilter = $ui->getDateChip($data->eDate, $data->cDate);
 
-	$t->mainFilter = $ui->getDateFilter($data->eDate, $data->cDate, $gear, $data->origin);
-
-	echo $ui->getListRecord($data->eDate, $data->cDate, $data->cDateEnrollment, $gear);
-	echo $ui->getList($data->eDate, $data->cDateEnrollment, $data->cDateSheet, $data->publicUrl);
+	echo $ui->getList($data->eDate, $data->cDateEnrollment, $data->publicUrl);
+	echo $ui->getFollow($data->eDate, $data->cDateEnrollment);
+	echo new \learning\DateSignatureUi()->getSection($data->eDate, $data->eDate['cDateEnrollmentSigning'], $data->signingSlot);
+	echo $ui->getSheets($data->eDate, $data->cDateSheet);
+	echo $ui->getCanceledList($data->eDate, $data->cDateEnrollment);
 
 });
 
@@ -82,29 +102,26 @@ new JsonView('doMovePreview', function($data, AjaxTemplate $t) {
 
 });
 
-// Le pointage d'une personne ou ses heures corrigées : sa ligne, la présence de la fiche, les états
-// des envois qui la ferment, retirés puis remis à sa fin puisqu'une première personne pointée les fait
-// paraître, et les disques d'envoi.
+// Le pointage d'une personne ou ses heures corrigées : le compte de l'appel, sa ligne, et le suivi de la date
+// entier, dont les envois qu'une première personne pointée fait paraître.
 new JsonView('attendance', function($data, AjaxTemplate $t) {
 
 	$ui = new \learning\DateEnrollmentUi();
 
-	$t->qs('#learning-date-enrollment-'.$data->eDateEnrollment['id'])->outerHtml($ui->getRow($data->eDate, $data->eDateEnrollment, TRUE));
-	$t->qs('#learning-date-presence')->outerHtml($ui->getPresenceValue($data->eDate));
+	$t->qs('#learning-date-attend')->outerHtml($ui->getAttendHead($data->eDate, $data->cDateEnrollment));
+	$t->qs('#learning-date-enrollment-'.$data->eDateEnrollment['id'])->outerHtml($ui->getRow($data->eDate, $data->eDateEnrollment, $ui->getColumns($data->eDate, TRUE)));
+	$t->qs('#learning-date-follow')->outerHtml($ui->getFollow($data->eDate, $data->cDateEnrollment));
 
-	$t->qsa('#learning-date-record-list > li:has(#learning-date-attestation-row, #learning-date-closing-row)')->remove();
+});
 
-	foreach($ui->getSendItems($data->eDate) as $item) {
-		$t->qs('#learning-date-record-list')->insertAdjacentHtml('beforeend', $item);
-	}
+// « Tous présents » : le compte de l'appel, toutes ses lignes et le suivi de la date.
+new JsonView('attendanceAll', function($data, AjaxTemplate $t) {
 
-	if($ui->hasAttestation($data->eDate) and $data->eDate['canWrite']) {
-		$t->qs('#learning-date-attestation-send')->outerHtml($ui->getAttestationDisc($data->eDate));
-	}
+	$ui = new \learning\DateEnrollmentUi();
 
-	if($ui->hasClosing($data->eDate)) {
-		$t->qs('#learning-date-closing-send')->outerHtml($ui->getClosingDisc($data->eDate));
-	}
+	$t->qs('#learning-date-attend')->outerHtml($ui->getAttendHead($data->eDate, $data->cDateEnrollment));
+	$t->qs('#learning-date-places')->outerHtml($ui->getPlaces($data->eDate, $data->cDateEnrollment));
+	$t->qs('#learning-date-follow')->outerHtml($ui->getFollow($data->eDate, $data->cDateEnrollment));
 
 });
 

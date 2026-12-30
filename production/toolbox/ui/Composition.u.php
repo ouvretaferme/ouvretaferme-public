@@ -192,11 +192,11 @@ class CompositionUi {
 		];
 
 		$steps = [
-			'cultivated' => [s("Vous cultivez"), s("L'outil part de votre plan de culture, ou d'un calendrier type de votre climat. Il sait quels légumes vous aurez, et à quelles semaines.")],
-			'filled' => [s("L'outil remplit les paniers"), s("Chaque semaine, il met vos légumes dans chacun de vos paniers, jusqu'au prix que vous avez choisi.")],
+			'cultivated' => [s("Vous cultivez"), s("Les légumes de chaque semaine sont tirés de votre plan de culture, ou d'un calendrier type de votre climat.")],
+			'filled' => [s("Des paniers remplis chaque semaine"), s("Chaque semaine, chacun de vos paniers est rempli de vos légumes, jusqu'au prix que vous avez choisi.")],
 			'rhythm' => [s("Vous choisissez le rythme"), s("Pour chaque légume, vous dites s'il revient souvent ou de temps en temps.")],
-			'amended' => [s("Vous gardez la main"), s("Vous changez un légume ou une quantité quand vous voulez. L'outil garde vos changements.")],
-			'lean' => [s("L'outil vous prévient"), s("Une semaine manque de légumes ? L'outil vous le dit et vous propose des solutions. Il vous signale aussi quand votre plan de culture et vos paniers ne sont pas aux mêmes mois.")],
+			'amended' => [s("Vous gardez la main"), s("Vous changez un légume ou une quantité quand vous voulez, et vos changements sont conservés.")],
+			'lean' => [s("Des alertes sur les semaines à compléter"), s("Une semaine qui manque de légumes est signalée, avec des solutions. Un plan de culture et des paniers qui ne couvrent pas les mêmes mois le sont aussi.")],
 		];
 
 		$h = \main\DesignUi::getWelcome(
@@ -315,7 +315,7 @@ class CompositionUi {
 			word: s("Paniers"),
 			content: '<p>'.s("À partir de vos cultures et du prix de vos paniers, composez le contenu de chaque semaine livrée et voyez les quantités à produire sur l'année.").'</p>',
 			buttons: $buttons,
-			friend: 'petit-pois',
+			friend: 'panier-semaines',
 			tools: [
 				['basket', s("Vos paniers"), s("leurs noms, leurs prix et combien vous en vendez"), 'production'],
 				['calendar-week', s("Vos semaines"), s("celles que vous livrez"), 'production'],
@@ -380,7 +380,7 @@ class CompositionUi {
 		]));
 
 		$h = '<div class="text-end mb-1">';
-			$h .= '<a href="'.$urlCreate.'" class="btn btn-outline-primary" id="toolbox-composition-settings-add" '.attr('data-question', s("Les réglages que vous n'avez pas enregistrés ne seront pas gardés une fois le panier ajouté. Voulez-vous continuer ?")).'>'.\Asset::icon('plus-circle').' '.s("Ajouter un panier").'</a>';
+			$h .= '<a href="'.$urlCreate.'" class="btn btn-outline-primary" id="toolbox-composition-settings-add" '.attr('data-question', s("Ajouter un panier ? Les réglages que vous n'avez pas enregistrés seront perdus.")).'>'.\Asset::icon('plus-circle').' '.s("Ajouter un panier").'</a>';
 		$h .= '</div>';
 
 		$h .= $form->openAjax(self::urlAction('/toolbox/composition:doSettings'));
@@ -461,14 +461,14 @@ class CompositionUi {
 			}
 
 			$h .= $form->group(
-				content: $form->submit(s("Enregistrer"), ['data-question' => s("Voulez-vous continuer ?")])
+				content: $form->submit(s("Enregistrer"), ['data-question' => s("Enregistrer ces réglages ?")])
 			);
 
 		$h .= $form->close();
 
 		$h .= '<div class="util-block-optional mt-2">';
 			$h .= '<h3>'.s("Recommencer les paniers").'</h3>';
-			$h .= '<p>'.s("Les trois questions du départ reviennent avec vos réponses, dont le plan de culture suivi.").'</p>';
+			$h .= '<p>'.s("Reprenez les trois questions du départ, préremplies avec vos réponses.").'</p>';
 			$h .= '<a href="'.self::urlStart($eCompositionPlan['structure']).'" '.attr('data-confirm', $this->getRestartConfirm($eCompositionPlan)).' class="btn btn-outline-primary">'.s("Recommencer les paniers").'</a>';
 		$h .= '</div>';
 
@@ -703,7 +703,7 @@ class CompositionUi {
 			dialogOpen: $form->openAjax(self::urlAction('/toolbox/composition:doWeeks'), ['class' => 'panel-dialog']),
 			dialogClose: $form->close(),
 			body: $h,
-			footer: $form->submit(s("Enregistrer"), ['data-question' => s("Voulez-vous continuer ?")]),
+			footer: $form->submit(s("Enregistrer"), ['data-question' => s("Enregistrer ces semaines ?")]),
 		);
 
 	}
@@ -779,8 +779,8 @@ class CompositionUi {
 	 * neuve ou qu'on l'ait retirée (`CompositionSpeciesUi::add()`) : une espèce retirée n'a plus de
 	 * bloc à elle sous le tableau.
 	 *
-	 * `util-table-bordered`, parce que chaque rang porte ses gestes. Sous 575 px, le prix passe sous
-	 * la quantité et l'axe ne garde que le premier mois de chaque trimestre (`composition.css`).
+	 * Au téléphone, un rang tient en deux rangées, le nom et la quantité, puis la saison et le prix, et
+	 * la tête, collante, les nomme (`composition.css`, décidé le 2026-12-25).
 	 *
 	 * La saison s'y lit sans s'y régler (r51a, « uniquement en readonly les mois car on peut modifier
 	 * dans l'onglet d'un panier ») : elle se règle sur la grille d'une taille, à la semaine près
@@ -802,11 +802,11 @@ class CompositionUi {
 
 			$h .= '<div '.attrs(self::getSpeciesTableAttributes($eCompositionPlan)).'>';
 
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Espèce").'</div>';
+				$h .= '<div class="util-table-head toolbox-composition-table-head">';
+					$h .= '<div class="util-table-stack-headed-subject">'.s("Espèce").'</div>';
 					$h .= '<div class="text-end toolbox-composition-calendar-basket">'.s("Par panier").'</div>';
-					$h .= '<div class="text-end hide-xs-down" id="toolbox-composition-species-price">'.self::getSpeciesPriceHead($eCompositionPlan).'</div>';
-					$h .= '<div>'.self::getMonthsAxis('toolbox-composition-calendar-axis').'</div>';
+					$h .= '<div class="text-end toolbox-composition-calendar-price" id="toolbox-composition-species-price">'.self::getSpeciesPriceHead($eCompositionPlan).'</div>';
+					$h .= '<div class="toolbox-composition-calendar-season">'.self::getMonthsAxis('toolbox-composition-calendar-axis').'</div>';
 					$h .= '<div></div>';
 				$h .= '</div>';
 
@@ -825,14 +825,13 @@ class CompositionUi {
 	/**
 	 * Le tableau des espèces dit en tête de la colonne des prix la semaine du relevé que partagent tous
 	 * les prix de la communauté (`CompositionSpeciesLib::getWeekCommunity()`), et chaque prix de la
-	 * communauté porte la sienne, que `composition.css` masque alors. Sous 576 px, la colonne n'a plus de
-	 * tête, et chaque prix dit sa semaine à sa suite, sous la quantité.
+	 * communauté porte la sienne, que `composition.css` masque alors.
 	 */
 	protected static function getSpeciesTableAttributes(CompositionPlan $eCompositionPlan): array {
 
 		return [
 			'id' => 'toolbox-composition-species-table',
-			'class' => 'util-table util-table-bordered toolbox-composition-calendar-table'.(($eCompositionPlan['weekCommunity'] === NULL) ? '' : ' toolbox-composition-species-week-shared'),
+			'class' => 'util-table util-table-stack util-table-stack-headed util-table-sticky util-list-cards toolbox-composition-calendar-table'.(($eCompositionPlan['weekCommunity'] === NULL) ? '' : ' toolbox-composition-species-week-shared'),
 		];
 
 	}
@@ -848,10 +847,10 @@ class CompositionUi {
 	}
 
 	/**
-	 * La semaine du relevé d'un prix de la communauté : sous le prix au bureau, à sa suite au téléphone,
-	 * où le prix est déjà une annotation sous la quantité. Un prix que la structure fixe n'en a pas.
+	 * La semaine du relevé d'un prix de la communauté, sous le prix au bureau. Au téléphone, le titre du
+	 * menu de l'espèce la dit (`getSpeciesActions()`). Un prix que la structure fixe n'en a pas.
 	 */
-	protected static function getSpeciesPriceWeek(CompositionSpecies $eCompositionSpecies, bool $inline = FALSE): string {
+	protected static function getSpeciesPriceWeek(CompositionSpecies $eCompositionSpecies): string {
 
 		$week = $eCompositionSpecies['reference']['weekCommunity'];
 
@@ -859,11 +858,7 @@ class CompositionUi {
 			return '';
 		}
 
-		if($inline) {
-			return '<span class="toolbox-composition-species-week">, '.\util\TextUi::nonBreaking(s("semaine {value}", ['value' => $week])).'</span>';
-		}
-
-		return '<div class="util-annotation toolbox-composition-species-week">'.s("semaine {value}", ['value' => $week]).'</div>';
+		return '<div class="util-annotation util-table-stack-table-only toolbox-composition-species-week">'.s("semaine {value}", ['value' => $week]).'</div>';
 
 	}
 
@@ -901,6 +896,9 @@ class CompositionUi {
 	 * La corbeille retire l'espèce après confirmation, comme « Retirer de mes cultures » au pied de
 	 * son panneau, dont elle reprend la phrase. Qui ne peut pas écrire le plan ne voit ni elle, ni la
 	 * roue, ni le « + », ni le lien du nom, dont le panneau lui serait refusé.
+	 *
+	 * Au téléphone, ces trois gestes sont dans le menu que le rang ouvre, et le glissé découvre le
+	 * réglage et la variante. Le titre du menu porte la semaine du prix.
 	 */
 	protected function getSpeciesRow(CompositionPlan $eCompositionPlan, CompositionSpecies $eCompositionSpecies): string {
 
@@ -915,54 +913,30 @@ class CompositionUi {
 			'origin' => CompositionPlan::TAB_SPECIES,
 		]));
 
-		$h = '<div class="util-table-row" id="toolbox-composition-species-row-'.$speciesId.'">';
+		$canUpdate = $eCompositionPlan->assertUpdate();
+
+		$h = '<div class="util-table-row'.($canUpdate ? ' util-table-row-open' : '').'" id="toolbox-composition-species-row-'.$speciesId.'">';
 
 			$image = \plant\PlantUi::getVignette($eCompositionSpecies->getPlant(), '1.375rem');
 			$label = '<span>'.encode($eCompositionSpecies->getLabel()).'</span>';
 
-			$h .= '<div>';
-				if($eCompositionPlan->assertUpdate()) {
-					$h .= \main\DesignUi::getVignette('a', $image, $label, 'toolbox-composition-species-link', ['href' => $url]);
+			$h .= '<div class="util-list-subject">';
+				if($canUpdate) {
+					$h .= \main\DesignUi::getVignette('a', $image, $label, 'toolbox-composition-species-link util-table-row-name', ['href' => $url]);
 				} else {
 					$h .= \main\DesignUi::getVignette('span', $image, $label);
 				}
 			$h .= '</div>';
 
 			$h .= '<div class="text-end toolbox-composition-calendar-basket">'.$this->getSpeciesBasket($eCompositionSpecies).'</div>';
-			$h .= '<div class="text-end hide-xs-down toolbox-composition-calendar-price">'.CompositionSpeciesUi::getGridPrice($eCompositionSpecies).self::getSpeciesPriceWeek($eCompositionSpecies).'</div>';
-			$h .= '<div>'.$this->getSpeciesSeason($eCompositionSpecies).'</div>';
+			$h .= '<div class="text-end toolbox-composition-calendar-price util-table-stack-muted">'.CompositionSpeciesUi::getGridPrice($eCompositionSpecies).self::getSpeciesPriceWeek($eCompositionSpecies).'</div>';
+			$h .= '<div class="toolbox-composition-calendar-season">'.$this->getSpeciesSeason($eCompositionSpecies).'</div>';
 
-			$h .= '<div class="flex-buttons toolbox-composition-species-actions">';
-
-				if($eCompositionPlan->assertUpdate()) {
-
-					$h .= '<a href="'.$url.'" class="btn btn-only-icon btn-sm btn-color-primary toolbox-composition-species-update">'.\Asset::icon('gear-fill').'</a>';
-
-					if($eCompositionSpecies['name'] === NULL) {
-
-						$urlVariant = self::urlAction('/toolbox/composition:addSpecies?'.http_build_query([
-							'id' => $structureId,
-							'species' => $speciesId,
-						]));
-
-						$h .= '<a href="'.$urlVariant.'" class="btn btn-only-icon btn-sm btn-outline-primary toolbox-composition-species-variant">'.\Asset::icon('plus-lg').'</a>';
-
-					}
-
-					$posts = [
-						'structure' => $structureId,
-						'formula' => $formulaId,
-						'origin' => CompositionPlan::TAB_SPECIES,
-					];
-
-					// Le message passe par `attr()`, qui l'encode : le nom y entre tel quel.
-					$confirm = s("{plant} sort de tous vos paniers, sauf aux semaines que vous avez corrigées. Voulez-vous continuer ?", ['plant' => $eCompositionSpecies->getLabel()]);
-
-					$h .= '<a data-ajax="'.self::urlAction('/toolbox/compositionSpecies:doExclude').'" post-id="'.$eCompositionSpecies['id'].'" '.self::getPosts($posts).' '.attr('data-confirm', $confirm).' class="btn btn-only-icon btn-sm btn-outline-primary toolbox-composition-calendar-remove">'.\Asset::icon('trash').'</a>';
-
-				}
-
-			$h .= '</div>';
+			if($canUpdate) {
+				$h .= $this->getSpeciesActions($eCompositionPlan, $eCompositionSpecies, $url);
+			} else {
+				$h .= '<div class="toolbox-composition-species-actions"></div>';
+			}
 
 		$h .= '</div>';
 
@@ -971,18 +945,69 @@ class CompositionUi {
 	}
 
 	/**
-	 * La quantité qu'une espèce met au panier, et dessous son prix, qui n'a plus sa colonne sous
-	 * 575 px. Rien pour une espèce passée à la pièce ou à la botte que plus aucun poids ne convertit
-	 * (`CompositionLib::applyUnits()`) : elle n'entre dans aucun panier, et son panneau demande le poids.
+	 * Les gestes du rang d'une espèce : au téléphone le menu et le plateau du glissé, au bureau les trois
+	 * boutons.
+	 */
+	protected function getSpeciesActions(CompositionPlan $eCompositionPlan, CompositionSpecies $eCompositionSpecies, string $url): string {
+
+		$structureId = $eCompositionPlan['structure']['id'];
+
+		$posts = [
+			'structure' => $structureId,
+			'formula' => $eCompositionPlan['eCompositionFormula']['id'],
+			'origin' => CompositionPlan::TAB_SPECIES,
+		];
+
+		// Le message passe par `attr()`, qui l'encode : le nom y entre tel quel.
+		$confirm = s("Retirer {plant} de vos cultures ? L'espèce sort de tous vos paniers, sauf aux semaines que vous avez corrigées.", ['plant' => $eCompositionSpecies->getLabel()]);
+
+		$exclude = 'data-ajax="'.self::urlAction('/toolbox/compositionSpecies:doExclude').'" post-id="'.$eCompositionSpecies['id'].'" '.self::getPosts($posts).' '.attr('data-confirm', $confirm);
+
+		$items = '<a href="'.$url.'" class="dropdown-item">'.s("Régler l'espèce").'</a>';
+		$swipe = \main\DesignUi::getListSwipeAction('gear-fill', s("Régler"), 'secondary', 'href="'.$url.'"');
+		$buttons = '<a href="'.$url.'" class="btn btn-only-icon btn-sm btn-color-primary toolbox-composition-species-update">'.\Asset::icon('gear-fill').'</a>';
+
+		if($eCompositionSpecies['name'] === NULL) {
+
+			$urlVariant = self::urlAction('/toolbox/composition:addSpecies?'.http_build_query([
+				'id' => $structureId,
+				'species' => $eCompositionSpecies['id'],
+			]));
+
+			$items .= '<a href="'.$urlVariant.'" class="dropdown-item">'.s("Ajouter une variante").'</a>';
+			$swipe .= \main\DesignUi::getListSwipeAction('plus-lg', s("Variante"), 'primary', 'href="'.$urlVariant.'"');
+			$buttons .= '<a href="'.$urlVariant.'" class="btn btn-only-icon btn-sm btn-outline-primary toolbox-composition-species-variant">'.\Asset::icon('plus-lg').'</a>';
+
+		}
+
+		$items .= '<div class="dropdown-divider"></div>';
+		$items .= '<a '.$exclude.' class="dropdown-item">'.s("Retirer de mes cultures").'</a>';
+		$buttons .= '<a '.$exclude.' class="btn btn-only-icon btn-sm btn-outline-primary toolbox-composition-calendar-remove">'.\Asset::icon('trash').'</a>';
+
+		$title = encode($eCompositionSpecies->getLabel());
+
+		if($eCompositionSpecies['reference']['weekCommunity'] !== NULL) {
+			$title .= '<div class="util-annotation">'.s("Prix relevé semaine {value}", ['value' => $eCompositionSpecies['reference']['weekCommunity']]).'</div>';
+		}
+
+		$h = \main\DesignUi::getListSwipe($swipe, 'div');
+		$h .= '<div class="toolbox-composition-species-menu util-table-stack-card-only util-table-stack-muted">'.\main\DesignUi::getGear($items, $title, rowMenu: TRUE).'</div>';
+		$h .= '<div class="flex-buttons toolbox-composition-species-actions util-table-stack-table-only">'.$buttons.'</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La quantité qu'une espèce met au panier. Rien pour une espèce passée à la pièce ou à la botte que
+	 * plus aucun poids ne convertit (`CompositionLib::applyUnits()`) : elle n'entre dans aucun panier, et
+	 * son panneau demande le poids.
 	 */
 	protected function getSpeciesBasket(CompositionSpecies $eCompositionSpecies): string {
 
 		$quantity = ($eCompositionSpecies['basketQuantity'] === NULL) ? '' : self::getQuantity($eCompositionSpecies['basketQuantity'], $eCompositionSpecies['eUnit']);
 
-		$h = '<div class="toolbox-composition-species-quantity">'.$quantity.'</div>';
-		$h .= '<div class="hide-sm-up util-annotation toolbox-composition-calendar-price">'.CompositionSpeciesUi::getGridPrice($eCompositionSpecies, breakable: TRUE).self::getSpeciesPriceWeek($eCompositionSpecies, inline: TRUE).'</div>';
-
-		return $h;
+		return '<div class="toolbox-composition-species-quantity">'.$quantity.'</div>';
 
 	}
 
@@ -1235,9 +1260,8 @@ class CompositionUi {
 
 	/**
 	 * L'année en quantités (planche v12, Q6), l'onglet « Synthèse » : une colonne par taille, puis
-	 * l'année, groupées par famille comme la grille (`CompositionLib::getQuantities()`). Sous 575 px,
-	 * seule l'année reste. Une seule taille n'a qu'une colonne, à son nom, que rien ne masque : la
-	 * colonne de l'année la répéterait (planche r2).
+	 * l'année, groupées par famille comme la grille (`CompositionLib::getQuantities()`). Une seule
+	 * taille n'a qu'une colonne, à son nom : la colonne de l'année la répéterait (planche r2).
 	 *
 	 * Au-dessus, les chiffres de l'année en tuiles (`util-figures`, planche r26, question 4, option A),
 	 * comme la tête d'une taille : la valeur des paniers se lit au même endroit d'un onglet à l'autre,
@@ -1249,15 +1273,13 @@ class CompositionUi {
 	 * ou propose d'indiquer son poids (lot L3, `getQuantitiesWeight()`).
 	 *
 	 * Après l'année, les douze mois en barres (lot r19, `getQuantitiesMonths()`), leurs initiales en
-	 * tête de colonne. À 767 px et moins, la colonne disparaît et les barres passent sous le nom de
-	 * l'espèce avec leurs propres initiales : une tête de colonne masquée ne dirait plus rien. Le seuil
-	 * a été mesuré au lot r19, sur le tableau d'alors (767 px, 21 px de trop).
+	 * tête de colonne. Au téléphone, une espèce tient en deux rangées, le nom et le total, puis les mois
+	 * et chaque taille, et la tête, collante, les nomme (`composition.css`, décidé le 2026-12-25).
 	 *
 	 * Les tailles et le total de l'année se lisent ensemble (r33, #110, variante A) : un en-tête commun
 	 * « Sur l'année » les couvre, et leurs cellules portent un fond de groupe. Cet en-tête n'est pas un
-	 * `util-table-row`, que l'alternance compte : il décalerait la parité de tout le tableau. Sous
-	 * 576 px, l'année reste seule, il n'y a plus rien à grouper : l'en-tête commun part, et la colonne
-	 * reprend le nom « Sur l'année » qu'il lui donnait. Une taille seule n'a pas d'année, donc pas de groupe.
+	 * `util-table-row`, que l'alternance compte : il décalerait la parité de tout le tableau. Il part au
+	 * téléphone, qui n'a plus de colonnes à grouper. Une taille seule n'a pas d'année, donc pas de groupe.
 	 */
 	public function getQuantities(CompositionPlan $eCompositionPlan): string {
 
@@ -1284,27 +1306,24 @@ class CompositionUi {
 
 		if($quantities['groups'] !== []) {
 
-			$h .= '<div class="util-table util-table-even util-table-hover toolbox-composition-quantities'.($single ? ' toolbox-composition-quantities-single' : '').'" style="--sizes: '.$cCompositionFormula->count().'">';
+			$h .= '<div class="util-table util-table-hover util-table-stack util-table-stack-headed util-table-sticky util-list-cards toolbox-composition-quantities'.($single ? ' toolbox-composition-quantities-single' : '').'" style="--sizes: '.$cCompositionFormula->count().'">';
 
 				if($single === FALSE) {
-					$h .= '<div class="toolbox-composition-quantities-group">';
+					$h .= '<div class="toolbox-composition-quantities-group util-table-stack-table-only">';
 						$h .= '<div></div>';
 						$h .= '<div class="toolbox-composition-quantities-group-name">'.s("Sur l'année").'</div>';
 					$h .= '</div>';
 				}
 
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Espèce").'</div>';
+				$h .= '<div class="util-table-head toolbox-composition-table-head">';
+					$h .= '<div class="util-table-stack-headed-subject">'.s("Espèce").'</div>';
 					foreach($cCompositionFormula as $eCompositionFormula) {
-						$h .= '<div class="text-end'.($single ? '' : ' toolbox-composition-quantities-size util-table-veil').'">'.encode($eCompositionFormula['name']).'</div>';
+						$h .= '<div class="text-end '.($single ? 'toolbox-composition-quantities-year' : 'toolbox-composition-quantities-size util-table-veil').'"><div class="util-text-clamp util-text-clamp-2 toolbox-composition-quantities-size-name">'.encode($eCompositionFormula['name']).'</div></div>';
 					}
 					if($single === FALSE) {
-						$h .= '<div class="text-end toolbox-composition-quantities-year util-table-veil">';
-							$h .= '<span class="hide-xs-down">'.s("Total").'</span>';
-							$h .= '<span class="hide-sm-up">'.s("Sur l'année").'</span>';
-						$h .= '</div>';
+						$h .= '<div class="text-end toolbox-composition-quantities-year util-table-veil">'.s("Total").'</div>';
 					}
-					$h .= '<div class="hide-sm-down">'.self::getMonthsAxis().'</div>';
+					$h .= '<div class="toolbox-composition-quantities-months">'.self::getMonthsAxis('toolbox-composition-quantities-axis').'</div>';
 				$h .= '</div>';
 
 				foreach($quantities['groups'] as $group) {
@@ -1338,20 +1357,15 @@ class CompositionUi {
 		$single = ($cCompositionFormula->count() === 1);
 		$never = $row['unit']->empty();
 
-		$name = encode($row['species']->getLabel());
-		if($never === FALSE) {
-			$name .= '<div class="hide-md-up toolbox-composition-quantities-months-under">'.$this->getQuantitiesMonths($eCompositionPlan, $row).self::getMonthsAxis().'</div>';
-		}
-
 		$h = '<div class="util-table-row'.($never ? ' color-muted' : '').'"'.($never ? '' : ' id="toolbox-composition-quantities-'.$row['species']['id'].'-'.$row['unit']['id'].'"').'>';
 
-			$h .= '<div>';
-				$h .= \main\DesignUi::getVignette('div', \plant\PlantUi::getVignette($row['species']->getPlant(), '1.375rem'), '<div>'.$name.'</div>');
+			$h .= '<div class="util-list-subject'.($never ? ' color-muted' : '').'">';
+				$h .= \main\DesignUi::getVignette('div', \plant\PlantUi::getVignette($row['species']->getPlant(), '1.375rem'), '<div>'.encode($row['species']->getLabel()).'</div>');
 			$h .= '</div>';
 
 			if($single) {
 
-				$h .= '<div class="text-end">';
+				$h .= '<div class="text-end toolbox-composition-quantities-year">';
 					$h .= $never ? s("Dans aucun panier") : self::getQuantity(round($row['total']), $row['unit']).$this->getQuantitiesWeight($eCompositionPlan, $row);
 				$h .= '</div>';
 
@@ -1361,7 +1375,7 @@ class CompositionUi {
 
 					$quantity = $row['formulas'][$eCompositionFormula['id']];
 
-					$h .= '<div class="text-end toolbox-composition-quantities-size util-table-veil">';
+					$h .= '<div class="text-end toolbox-composition-quantities-size util-table-veil util-table-stack-muted">';
 						if($quantity !== NULL) {
 							$h .= self::getQuantity(round($quantity), $row['unit']);
 						}
@@ -1377,7 +1391,7 @@ class CompositionUi {
 
 			}
 
-			$h .= '<div class="hide-sm-down">'.($never ? '' : $this->getQuantitiesMonths($eCompositionPlan, $row)).'</div>';
+			$h .= '<div class="toolbox-composition-quantities-months">'.($never ? '' : $this->getQuantitiesMonths($eCompositionPlan, $row)).'</div>';
 
 		$h .= '</div>';
 
@@ -1413,13 +1427,12 @@ class CompositionUi {
 	}
 
 	/**
-	 * Les initiales des douze mois sous des barres (`util-bars-axis`) : en tête de la colonne, et sous
-	 * chaque diagramme à 767 px et moins, où il passe sous le nom de l'espèce. `$class` est la classe
-	 * que l'écran lui ajoute, celle de l'axe des saisons dans l'onglet « Espèces ».
+	 * Les initiales des douze mois (`util-bars-axis`), en tête des barres qu'elles nomment. `$class` est
+	 * la classe que l'écran leur ajoute : l'axe des saisons, ou celui des quantités.
 	 */
-	public static function getMonthsAxis(?string $class = NULL): string {
+	public static function getMonthsAxis(string $class): string {
 
-		$h = '<div class="util-bars-axis'.($class === NULL ? '' : ' '.$class).'">';
+		$h = '<div class="util-bars-axis '.$class.'">';
 			foreach(range(1, 12) as $month) {
 				$h .= '<span>'.mb_strtoupper(mb_substr(\util\DateUi::getMonthName($month), 0, 1)).'</span>';
 			}
@@ -1473,7 +1486,7 @@ class CompositionUi {
 			CompositionSpecies::setQuickAttribute($name, $value);
 		}
 
-		return '<div class="util-annotation"><a class="util-quick" '.$eCompositionSpecies->getQuickAttributes('weight').'>'.s("poids d'une {unit}", ['unit' => encode($eCompositionSpecies['eUnit']['singular'])]).'</a></div>';
+		return '<div class="util-annotation"><a class="util-quick" '.$eCompositionSpecies->getQuickAttributes('weight').'>'.s("indiquer le poids par {unit}", ['unit' => encode($eCompositionSpecies['eUnit']['singular'])]).'</a></div>';
 
 	}
 
@@ -1513,7 +1526,7 @@ class CompositionUi {
 
 	/**
 	 * L'onglet de la formule ouverte, qui se rend entier quand toute sa proposition change
-	 * (« Rejouer les paniers »).
+	 * (« Recomposer les paniers »).
 	 */
 	public function getFormulaPanel(CompositionPlan $eCompositionPlan): string {
 
@@ -1580,7 +1593,7 @@ class CompositionUi {
 
 		$h .= $this->getWeekQuantityTemplate($eCompositionPlan);
 
-		$h .= '<div class="util-cards util-cards-2 util-cards-start toolbox-composition-weeks" data-structure="'.$eCompositionPlan['structure']['id'].'" data-formula="'.$eCompositionFormula['id'].'" '.attr('data-failed', s("Ouvretaferme n'a peut-être pas enregistré vos derniers changements. Vérifiez votre connexion internet, puis rechargez la page.")).' onrender="ToolboxCompositionBasket.renderWeeks(this)">';
+		$h .= '<div class="util-cards util-cards-2 util-cards-start toolbox-composition-weeks" data-structure="'.$eCompositionPlan['structure']['id'].'" data-formula="'.$eCompositionFormula['id'].'" '.attr('data-failed', s("Vos derniers changements ne sont peut-être pas enregistrés. Vérifiez votre connexion internet, puis rechargez la page.")).' onrender="ToolboxCompositionBasket.renderWeeks(this)">';
 
 			foreach($weeks as $week) {
 				$h .= $this->getWeekCard($eCompositionPlan, $eCompositionFormula, $week);
@@ -1677,9 +1690,9 @@ class CompositionUi {
 		];
 
 		$confirm = match(count($weeks)) {
-			1 => s("La semaine {week} ne sera plus livrée, pour aucun de vos paniers. Voulez-vous continuer ?", ['week' => $weeks[0]]),
-			2 => s("Les semaines {from} et {to} ne seront plus livrées, pour aucun de vos paniers. Voulez-vous continuer ?", ['from' => min($weeks), 'to' => max($weeks)]),
-			default => s("Les semaines {from} à {to} ne seront plus livrées, pour aucun de vos paniers. Voulez-vous continuer ?", ['from' => min($weeks), 'to' => max($weeks)]),
+			1 => s("Retirer la semaine {week} de tous vos paniers ?", ['week' => $weeks[0]]),
+			2 => s("Retirer les semaines {from} et {to} de tous vos paniers ?", ['from' => min($weeks), 'to' => max($weeks)]),
+			default => s("Retirer les semaines {from} à {to} de tous vos paniers ?", ['from' => min($weeks), 'to' => max($weeks)]),
 		};
 
 		$h = '<div class="'.$class.'">';
@@ -1857,7 +1870,7 @@ class CompositionUi {
 
 	/**
 	 * Sous la tête de la formule, l'interrupteur « Régler la saisonnalité », et au bout de la ligne
-	 * « Rejouer les paniers » (planche v11, É13) : il agit sur la formule de l'onglet, et loin de
+	 * « Recomposer les paniers » (planche v11, É13) : il agit sur la formule de l'onglet, et loin de
 	 * « Recommencer les paniers », qui recommence toute la saison. Le décompte des semaines qui ouvrait
 	 * la ligne est parti dans les tuiles (r31, #97, `getSettings()`).
 	 *
@@ -1880,7 +1893,7 @@ class CompositionUi {
 			];
 
 			$replay = '<a data-ajax="'.self::urlAction('/toolbox/compositionFormula:doReplay').'" '.self::getPosts($posts).' '.attr('data-confirm', CompositionFormulaUi::getReplayConfirm($eCompositionFormula)).' data-waiter="'.s("Composition en cours").'" class="btn btn-sm btn-outline-primary toolbox-composition-replay">';
-				$replay .= \Asset::icon('arrow-repeat').' '.s("Rejouer les paniers");
+				$replay .= \Asset::icon('arrow-repeat').' '.s("Recomposer les paniers");
 			$replay .= '</a>';
 
 		}
@@ -2149,8 +2162,8 @@ class CompositionUi {
 		$names = array_map(fn(string $name) => s("« {name} »", ['name' => $name]), $eCompositionPlan['formulasAmended'][$week]);
 
 		return p(
-			"Vous avez corrigé la semaine {week} de {names}. Ne plus la livrer efface ses paniers et cette correction.",
-			"Vous avez corrigé la semaine {week} de {names}. Ne plus la livrer efface ses paniers et ces corrections.",
+			"Vous avez corrigé la semaine {week} de {names}. Si vous ne la livrez plus, ses paniers et cette correction seront effacés.",
+			"Vous avez corrigé la semaine {week} de {names}. Si vous ne la livrez plus, ses paniers et ces corrections seront effacés.",
 			count($names),
 			['week' => $week, 'names' => CompositionFormulaUi::getEnumeration($names)]
 		);
@@ -2585,7 +2598,7 @@ class CompositionUi {
 						'data-week' => $week,
 						'data-species' => $eCompositionLine['species']['id'],
 						'data-quantity' => $eCompositionLine['quantity'],
-						'data-unit' => \product\UnitUi::getSingular($eCompositionLine['unit'], short: TRUE),
+						'data-unit' => decode(\product\UnitUi::getSingular($eCompositionLine['unit'], short: TRUE)),
 					]).'>';
 						$h .= '<span><a class="util-quick" data-composition-quantity>'.$quantity.'</a></span>';
 					$h .= '</div>';
@@ -2813,7 +2826,7 @@ class CompositionUi {
 			$h .= $form->hidden('unit', $eCompositionLine['unit']);
 
 			$h .= $form->group(content: $form->dynamicField($eCompositionLine, 'quantity', function(\PropertyDescriber $d) {
-				$d->append = fn(\util\FormUi $form) => $form->submit(s("Valider"), ['class' => 'btn btn-primary']);
+				$d->append = fn(\util\FormUi $form) => $form->submit(s("Ajouter"), ['class' => 'btn btn-primary']);
 			}));
 
 		$h .= $form->close();

@@ -1,7 +1,9 @@
 <?php
 class StructureTemplate extends RootTemplate implements DynamicTemplate {
 
-	use MastheadTemplate;
+	use MastheadTemplate {
+		pullGesturesBar as private pullMastheadBar;
+	}
 	use StructureNavTemplate;
 
 	public string $template = 'structure ';
@@ -33,7 +35,16 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 	 */
 	public ?string $homeNav = NULL;
 
+	/**
+	 * Le texte du champ « Chercher une page » au pied de la colonne, que seule la page de la recherche pose : sur
+	 * un autre écran, le champ arrive vide.
+	 */
+	public ?string $searchQuery = NULL;
+
 	private ?array $gestures = NULL;
+
+	/** L'astuce de l'écran (`$data->tip`) tant qu'elle n'est pas posée, ou la chaîne vide. */
+	private string $tip = '';
 
 	public function __construct() {
 
@@ -69,6 +80,11 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 			case \structure\Structure::AMAP :
 				throw new NotExpectedAction('Unexpected AMAP');
 
+		}
+
+		// Avant la vue, qui peut la poser sous sa barre (`pullGesturesBar()`)
+		if($this->data->tip) {
+			$this->tip = new \structure\TipUi()->getTip($this->data->eStructure, $this->data->tip);
 		}
 
 		return parent::build($callback);
@@ -164,32 +180,10 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 
 	/**
 	 * Les univers ouverts à cette structure pour ce membre, sortis du rendu : les onglets et la barre
-	 * du téléphone les lisent tous deux ici. Deux listes construites séparément divergeraient.
+	 * du téléphone les lisent tous deux ici, et la recherche à la même source (`MenuUi::getUniverses()`).
 	 */
 	protected function getSections(): array {
-
-		$eStructure = $this->data->eStructure;
-
-		$sections = [];
-
-		if($eStructure->assertProduction()) {
-			$sections['production'] = [\Asset::icon('leaf'), s("Production")];
-		}
-
-		if($eStructure->assertCommercialisation()) {
-			$sections['commercialisation'] = [\Asset::icon('basket3'), s("Vente")];
-		}
-
-		if($eStructure->assertAccounting()) {
-			$sections['accounting'] = [\Asset::icon('piggy-bank'), s("Gestion")];
-		}
-
-		if($eStructure->canManage() or $eStructure->canManageAccounting()) {
-			$sections['settings'] = [\Asset::icon('sliders'), s("Paramètres")];
-		}
-
-		return $sections;
-
+		return new \structure\MenuUi()->getUniverses($this->data->eStructure);
 	}
 
 	/**
@@ -340,8 +334,8 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 
 			$h = $this->getMainTitle();
 
-			// L'astuce ouvre le contenu, dans le container qui lui donne ses marges.
-			$tip = $this->data->tip ? new \structure\TipUi()->getTip($this->data->eStructure, $this->data->tip) : '';
+			// L'astuce ouvre le contenu, dans le container qui lui donne ses marges, sauf quand la vue l'a posée sous sa barre.
+			$tip = $this->pullTip();
 
 			if($this->mainContainer) {
 				$h .= '<div class="container structure-template-main-container"'.$this->getMastheadStyle().'>'.$this->getVatZoneChange().$this->getHasVatEnabled().$tip.$this->getContent($stream).'</div>';
@@ -354,6 +348,28 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 			return $this->getMastheadScreen($h);
 
 		}
+
+	}
+
+	/**
+	 * La barre tient à la tête, ou aux onglets qui y montent : l'astuce de l'écran passe dessous. Sans barre, elle
+	 * reste en tête du contenu (`getMain()`).
+	 */
+	public function pullGesturesBar(): string {
+
+		$bar = $this->pullMastheadBar();
+
+		return ($bar === '') ? '' : $bar.$this->pullTip();
+
+	}
+
+	/** L'astuce de l'écran, rendue une fois : à qui la pose le premier, la barre de la vue ou `getMain()`. */
+	private function pullTip(): string {
+
+		$tip = $this->tip;
+		$this->tip = '';
+
+		return $tip;
 
 	}
 
@@ -412,21 +428,7 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 			return '';
 		}
 
-		$url = \structure\StructureUi::urlInterstitial($this->data->eStructure, $name);
-
-		// Le paramètre disparaît de la barre d'adresse avant même le chargement : il a
-		// été consommé, et le laisser rejouerait l'interstitiel au moindre
-		// rafraîchissement ou au retour arrière depuis la modale. `replaceState` plutôt
-		// qu'une redirection : la page est déjà là, et la recharger pour une histoire
-		// d'URL se verrait.
-		$request = \util\HttpUi::removeArgument(LIME_REQUEST, \structure\InterstitialLib::PARAMETER);
-
-		$h = '<div onrender="';
-			$h .= 'history.replaceState(history.state, \'\', \''.$request.'\'); ';
-			$h .= 'new Ajax.Navigation(this).url(\''.$url.'\').fetch()';
-		$h .= '"></div>';
-
-		return $h;
+		return new \structure\InterstitialUi()->getLoader($this->data->eStructure, $name, LIME_REQUEST);
 
 	}
 
@@ -447,8 +449,8 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 	}
 
 	/**
-	 * La tête d'un écran de structure garde ses gestes, sur la ligne du titre et en boutons séparés, comme
-	 * avant la bande (décidé le 2026-10-31) : la barre reste au groupe, au réseau et à l'AMAP.
+	 * La tête d'un écran de structure garde ses gestes, sur la ligne du titre et en boutons séparés
+	 * (décidé le 2026-10-31), sauf quand sa vue les sort dans la barre posée sous elle (`pullGesturesBar()`).
 	 */
 	protected function hasMastheadGestures(): bool {
 		return FALSE;
@@ -488,6 +490,12 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 		return parent::getTemplate().' structure-phone';
 	}
 
+	/** La couleur du menu que le compte a choisie (`User::nav`). */
+	#[\Override]
+	protected function getNavColor(): string {
+		return $this->data->eUserOnline->notEmpty() ? $this->data->eUserOnline['nav'] : parent::getNavColor();
+	}
+
 	protected function getNav(): string {
 
 		$h = $this->getNavTop();
@@ -517,10 +525,18 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 		return TRUE;
 	}
 
-	/** Le pied de la colonne : Paramètres, puis le compte calé à droite. */
+	/** « Chercher une page », sous la même garde que sa route (`search.p.php`). */
+	protected function hasSearch(): bool {
+		return ($this->data->isLogged and \search\SearchSetting::isEnabled($this->data->eStructure));
+	}
+
+	/** Le pied de la colonne : « Chercher une page » sur toute sa largeur, puis Paramètres et le compte calé à droite. */
 	protected function getNavFoot(): string {
 
 		$h = '<div class="structure-nav-foot">';
+			if($this->hasSearch()) {
+				$h .= new \search\SearchUi()->getFootField($this->data->eStructure, $this->searchQuery);
+			}
 			$h .= $this->getNavSettings();
 			$h .= $this->getNavAccount('top');
 		$h .= '</div>';
@@ -848,7 +864,7 @@ class StructureTemplate extends RootTemplate implements DynamicTemplate {
 
 			case 'planning' :
 			case 'cultivation' :
-			case 'toolbox' :
+			case 'farm' :
 			case 'analyze-production' :
 				$this->section = 'production';
 				$this->template .= ' structure-production ';

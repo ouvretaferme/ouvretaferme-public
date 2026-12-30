@@ -127,6 +127,11 @@ class DateRestrictionTest extends \catalog\CatalogFixtureTest {
 
 	private function scene(\structure\Structure $eStructureB): array {
 
+		// Les réglages des deux structures avant la boutique et l'entrée du producteur, qui allument une fonctionnalité, et
+		// F1 en tête : dans un autre ordre, deux tests s'interbloquent (`\structure\FixtureLib::lockRegimeRows()`).
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+		\structure\FixtureLib::lockRegimeRows($eStructureB);
+
 		$eShop = $this->createShop('Boutique collective restreinte '.uniqid(), ['shared' => TRUE, 'hasPoint' => FALSE]);
 
 		$this->joinAsProducer($eShop, $this->eStructure);

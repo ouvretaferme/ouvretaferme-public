@@ -3,12 +3,6 @@ namespace map;
 
 class MapUi {
 
-
-	public static function canCartography(\structure\Structure $eStructure): bool {
-		return ($eStructure->getSystem('placeLngLat') !== NULL);
-	}
-
-
 	/**
 	 * Les noms passent par json_encode(), qui échappe aussi la barre oblique : un nom en `</script>` ne ferme pas le
 	 * script qui les porte. `$withUndrawn` pose sous chaque jardin le compte de ses planches à dessiner, que

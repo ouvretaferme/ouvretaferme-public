@@ -27,6 +27,30 @@ class ProducerUi {
 		return \structure\StructureUi::urlAmapProducers($eProducer['amap']).'/'.$eProducer['id'];
 	}
 
+	/** Le nom du producteur au bureau, en lien vers sa fiche tant qu'il fait partie de l'AMAP. */
+	public static function getSheetName(Producer $eProducer): string {
+
+		$eProducer->expects(['status']);
+
+		$name = encode($eProducer['producer']['name']);
+
+		return ($eProducer['status'] === Producer::ACTIVE)
+			? '<a href="'.self::urlSheet($eProducer).'">'.$name.'</a>'
+			: $name;
+
+	}
+
+	/** Le lien du bureau vers la fiche du producteur, vide une fois qu'il est sorti de l'AMAP : il n'en a plus. */
+	public static function getSheetLink(Producer $eProducer): string {
+
+		$eProducer->expects(['status']);
+
+		return ($eProducer['status'] === Producer::ACTIVE)
+			? '<a href="'.self::urlSheet($eProducer).'" class="btn btn-sm btn-outline-primary">'.s("Voir le producteur").'</a>'
+			: '';
+
+	}
+
 	public static function urlInvite(\structure\Structure $eStructure, \structure\Role $eRole, string $origin = 'producer'): string {
 		return '/structure/invite:createMember?structure='.$eStructure['id'].'&memberRole='.$eRole['id'].'&origin='.$origin;
 	}
@@ -85,7 +109,7 @@ class ProducerUi {
 			return '';
 		}
 
-		return \main\DesignUi::getCallout('info', s("L'AMAP accueille déjà {value} producteurs, le plus grand nombre possible. Retirez-en un pour en inviter ou en réactiver un autre.", \shop\ShopSetting::PRODUCERS_MAX));
+		return \main\DesignUi::getCallout('info', s("L'AMAP accueille déjà {value} producteurs, le plus grand nombre possible. Sortez-en un pour en inviter ou en réactiver un autre.", \shop\ShopSetting::PRODUCERS_MAX));
 
 	}
 
@@ -167,7 +191,7 @@ class ProducerUi {
 					$h .= '<div>'.s("Référents").'</div>';
 					$h .= '<div>'.s("Livre").'</div>';
 				} else if($followed) {
-					$h .= '<div>'.s("Avec").'</div>';
+					$h .= '<div>'.s("Autres référents").'</div>';
 					$h .= '<div>'.s("Contrats").'</div>';
 				}
 				$h .= '<div>'.$since.'</div>';
@@ -181,15 +205,16 @@ class ProducerUi {
 				$eStructureProducer = $eProducer['producer'];
 
 				// Un retiré n'a pas de fiche (`ProducerLib::getByAmapAndId()`) et « Réactiver » reste son
-				// geste : sa ligne ne s'ouvre pas, y compris dans la liste active, où il paraît tant qu'il
-				// livre encore ses souscriptions.
+				// geste : sa ligne ne s'ouvre pas. Tant qu'il livre encore ses souscriptions, dans la liste
+				// active, son nom mène à ses contrats.
 				$open = ($eProducer['status'] === Producer::ACTIVE);
+				$delivering = ($open === FALSE and $status === Producer::ACTIVE);
 
 				$h .= '<div class="util-table-row'.($open ? ' util-table-row-open' : '').'">';
 					$h .= '<div class="amap-producers-logo util-table-stack-lead-cell">'.self::getLogo($eStructureProducer).'</div>';
 					$h .= '<div class="amap-producers-name">';
-						if($open) {
-							$h .= '<a href="'.self::urlSheet($eProducer).'"><b>'.encode($eStructureProducer['name']).'</b></a>';
+						if($open or $delivering) {
+							$h .= '<a href="'.($open ? self::urlSheet($eProducer) : ContractUi::url($eStructure, $eProducer)).'"><b>'.encode($eStructureProducer['name']).'</b></a>';
 						} else {
 							$h .= '<b>'.encode($eStructureProducer['name']).'</b>';
 						}
@@ -197,11 +222,8 @@ class ProducerUi {
 							$h .= '<div class="util-annotation">'.encode($eStructureProducer['legalCity']).'</div>';
 						}
 						// Dans la liste active, la ligne dit aussi qu'il est parti : l'onglet ne le dit pas pour lui.
-						if($eProducer['status'] === Producer::ARCHIVED and $eProducer['deliveringUntil'] !== NULL) {
-							$h .= '<div class="font-sm">'.match($status) {
-								Producer::ACTIVE => s("Ancien producteur, livre encore jusqu'au {value}", \util\DateUi::numeric($eProducer['deliveringUntil'])),
-								Producer::ARCHIVED => s("Livre encore jusqu'au {value}", \util\DateUi::numeric($eProducer['deliveringUntil']))
-							}.'</div>';
+						if($delivering) {
+							$h .= '<div class="font-sm">'.s("Ne fait plus partie de l'AMAP, livre encore jusqu'au {value}", \util\DateUi::numeric($eProducer['deliveringUntil'])).'</div>';
 						}
 						if($bureau) {
 							$refusal = self::getRestoreClosedSentence($eProducer);
@@ -215,11 +237,11 @@ class ProducerUi {
 						$h .= '<div data-label="'.s("Référents").'"'.($eProducer['cReferent']->empty() ? ' class="hide-sm-down"' : '').'>';
 							$h .= $this->getReferents($eProducer['cReferent']);
 						$h .= '</div>';
-						$h .= '<div data-label="'.s("Livre").'">'.self::getHolds($eProducer).'</div>';
+						$h .= '<div>'.self::getHolds($eProducer).'</div>';
 					} else if($followed) {
 						// Vide, la cellule dit qu'il suit seul le producteur : sans tiret, qui se lirait comme un référent manquant.
 						// Sur la ligne courte, elle ne s'écrit pas.
-						$h .= '<div data-label="'.s("Avec").'"'.($eProducer['cReferent']->empty() ? ' class="hide-sm-down"' : '').'>';
+						$h .= '<div data-label="'.s("Autres référents").'"'.($eProducer['cReferent']->empty() ? ' class="hide-sm-down"' : '').'>';
 							$h .= $eProducer['cReferent']->empty() ? '' : $this->getReferents($eProducer['cReferent']);
 						$h .= '</div>';
 						$contracts = $this->getContractsFollowed($eStructure, $eProducer);
@@ -231,8 +253,9 @@ class ProducerUi {
 						// Il précède les cellules de fin, la date et les gestes : la dernière porte la marge de bord du tableau.
 						$h .= '<div class="hide-md-up util-table-stack-action"><a href="'.self::urlSheet($eProducer).'">'.\Asset::icon('chevron-right').'</a></div>';
 					}
-					// Pour le référent, la date de sa désignation : depuis quand il suit le producteur.
-					$h .= '<div data-label="'.$since.'">'.\util\DateUi::numeric($followed ? $eProducer['eReferent']['createdAt'] : $eProducer['createdAt'], \util\DateUi::DATE).'</div>';
+					// Pour le référent, la date de sa désignation : depuis quand il suit le producteur. Au bureau, la ligne
+					// courte s'en passe quand elle ouvre la fiche, qui la porte (`getIdentity()`).
+					$h .= '<div data-label="'.$since.'"'.(($bureau and $open) ? ' class="hide-sm-down"' : '').'>'.\util\DateUi::numeric($followed ? $eProducer['eReferent']['createdAt'] : $eProducer['createdAt'], \util\DateUi::DATE).'</div>';
 					if($bureau) {
 						$h .= '<div class="amap-producers-gesture text-end '.($open ? 'hide-sm-down' : 'util-table-stack-action').'">'.$this->getLineActions($eProducer).'</div>';
 					} else if($gestures) {
@@ -407,7 +430,8 @@ class ProducerUi {
 	}
 
 	/**
-	 * La roue d'un producteur, la même sur la ligne de la liste et sur sa fiche.
+	 * La roue d'un producteur sur sa ligne de la liste. Sa fiche porte les mêmes gestes en disques
+	 * (`getSheetActions()`).
 	 *
 	 * Chaque entrée ne paraît que si l'action qu'elle ouvre l'accepte, sinon l'écran proposerait un
 	 * geste que l'action refuserait.
@@ -476,18 +500,20 @@ class ProducerUi {
 	}
 
 	/**
-	 * Les producteurs qu'un membre de l'AMAP tient (`cProducer`, posé par `ProducerLib::fillMembers()`),
-	 * logo et nom, dans la liste de l'équipe.
+	 * Les structures des producteurs qu'un membre de l'AMAP tient (`cProducer`, posé par
+	 * `ProducerLib::fillMembers()`), que la liste de l'équipe rend par `getVignettes()`.
+	 *
+	 * @return \structure\Structure[]
 	 */
 	public static function getMemberProducers(\structure\Member $eMember): array {
 
-		$entries = [];
+		$producers = [];
 
 		foreach($eMember['cProducer'] as $eProducer) {
-			$entries[] = self::getLogo($eProducer['producer']).'<div>'.encode($eProducer['producer']['name']).'</div>';
+			$producers[] = $eProducer['producer'];
 		}
 
-		return $entries;
+		return $producers;
 
 	}
 
@@ -556,7 +582,8 @@ class ProducerUi {
 			$buttons = '<a href="'.self::urlInvite($eStructure, $eRole).'" class="btn btn-primary">'.s("Inviter un producteur").'</a>';
 		}
 
-		$text = s("Invitez ceux qui la livrent : chacun ouvrira ses contrats depuis sa propre structure, et vous verrez ici ce qu'il propose et qui le suit.");
+		// L'appel à inviter ne se lit qu'avec le bouton : sans lui, le titre dit l'état seul.
+		$text = ($buttons !== '') ? s("Invitez les producteurs qui livrent l'AMAP. Chacun ouvre ses contrats depuis sa propre structure.") : '';
 
 		// Une AMAP dont tous les producteurs sont partis a une action à faire : le bloc prend la teinte
 		// des autres actions à faire de l'AMAP (`DistributionUi::getHeldAdded()`), et non le vert, réservé
@@ -590,8 +617,8 @@ class ProducerUi {
 	}
 
 	/**
-	 * La tête de la fiche : le logo et le nom de la structure productrice, le retour et la roue. Sa
-	 * commune et son ancienneté ouvrent la fiche (`getSheet()`), comme sur toute fiche d'un groupe. La
+	 * La tête de la fiche : le logo et le nom de la structure productrice, et le retour. Sa commune et son
+	 * ancienneté ouvrent la fiche (`getSheet()`), ses gestes à côté (`getSheetActions()`). La
 	 * bannière du profil public n'y est pas : la bande de l'AMAP porte déjà la tête, et deux bandes
 	 * empilées nommeraient deux fois la même structure (Q1, le 23/10).
 	 *
@@ -607,7 +634,6 @@ class ProducerUi {
 			encode($eStructureProducer['name']),
 			logo: $logo,
 			back: \structure\StructureUi::urlAmapProducers($eProducer['amap']),
-			settings: $this->getUpdate($eProducer),
 			backLabel: s("Producteurs"),
 			level: $level
 		);
@@ -616,7 +642,7 @@ class ProducerUi {
 
 	/**
 	 * La commune, l'année de création et le site de la structure productrice, quand elle les a renseignés, puis
-	 * les référents du producteur et la gestion de ses contrats par l'AMAP.
+	 * les référents du producteur et la gestion de ses contrats par l'AMAP, avec les gestes de la fiche.
 	 */
 	protected function getIdentity(Producer $eProducer, \Collection $cReferent): string {
 
@@ -636,15 +662,45 @@ class ProducerUi {
 			$items .= \main\DesignUi::getRecordItem(s("Site internet"), $this->getWebsite($eStructureProducer));
 		}
 
+		$items .= \main\DesignUi::getRecordItem(s("Rattaché le"), \util\DateUi::numeric($eProducer['createdAt'], \util\DateUi::DATE));
+
 		$items .= new ReferentUi()->getRecordItems($cReferent);
 
 		$items .= \main\DesignUi::getRecordItem(s("Gestion en son nom"), self::getManageValue($eProducer));
 
-		if($items === '') {
-			return '';
+		$record = '<ul class="util-record-list">'.$items.'</ul>';
+		$actions = $this->getSheetActions($eProducer);
+
+		if($actions === '') {
+			return \main\DesignUi::getRecord($record, class: 'mb-2');
 		}
 
-		return \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', class: 'mb-2');
+		return \main\DesignUi::getLayoutAside(\main\DesignUi::getRecord($record), $actions, 'md', attributes: ['class' => 'mb-2']);
+
+	}
+
+	/**
+	 * Les gestes de la fiche, ceux de la roue de sa ligne dans la liste (`getUpdate()`), sous les mêmes gardes. Tant
+	 * que la présentation manque, le bloc qui le dit porte seul le geste de l'écrire. La sortie est le seul geste qui
+	 * défait : elle se pose en dernier, sans menu.
+	 */
+	protected function getSheetActions(Producer $eProducer): string {
+
+		$h = '';
+
+		if($eProducer['description'] !== NULL and $eProducer->assertUpdate()) {
+			$h .= \main\DesignUi::getDiscLink(s("Modifier la présentation"), 'pencil', ['href' => self::urlUpdate($eProducer)]);
+		}
+
+		if(new Referent(['producer' => $eProducer])->assertCreate()) {
+			$h .= \main\DesignUi::getDiscLink(s("Ajouter un référent"), 'person-plus', ['href' => ReferentUi::urlCreate($eProducer)]);
+		}
+
+		if($eProducer->assertArchive()) {
+			$h .= \main\DesignUi::getDiscLink(s("Sortir de l'AMAP"), 'box-arrow-right', ['href' => self::urlArchive($eProducer)]);
+		}
+
+		return ($h === '') ? '' : '<div class="util-record-actions util-discs">'.$h.'</div>';
 
 	}
 
@@ -706,7 +762,7 @@ class ProducerUi {
 
 		$h = '<div class="util-block-info">';
 			$h .= '<h4>'.s("Le producteur a fait ces choix pour tous ses contrats dans cette AMAP").'</h4>';
-			$h .= self::getDeliveryValues($eProducer, $absences);
+			$h .= self::getDeliveryValues($eProducer, Contract::AMAP, $absences);
 		$h .= '</div>';
 
 		return $h;
@@ -733,7 +789,7 @@ class ProducerUi {
 			$h .= \main\DesignUi::getCallout(
 				'info',
 				$eProducer->canUpdateDelivery()
-					? s("Vous ne livrez plus cette AMAP.")
+					? self::getLeft($eProducer)
 					: s("Seuls les administrateurs de {value} peuvent changer ces paramètres.", encode($eStructureProducer['name']))
 			);
 		}
@@ -747,6 +803,21 @@ class ProducerUi {
 				self::getManageRow($eProducer)
 			);
 		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Au producteur qui ne fait plus partie de l'AMAP, le jour de sa dernière livraison s'il lui en reste. */
+	public static function getLeft(Producer $eProducer): string {
+
+		$eProducer->expects(['deliveringUntil']);
+
+		$h = s("Vous ne faites plus partie de cette AMAP.");
+
+		if($eProducer['deliveringUntil'] !== NULL) {
+			$h .= ' '.s("Vous y livrez encore jusqu'au {value}.", \util\DateUi::numeric($eProducer['deliveringUntil'], \util\DateUi::DATE));
+		}
 
 		return $h;
 
@@ -776,7 +847,7 @@ class ProducerUi {
 					Producer::CUSTOMER => s("Jusqu'au délai de prévenance du contrat."),
 					// Le référent pose toujours après le délai (`SubscriptionDistribution::canAbsent()`) :
 					// l'interrupteur n'ouvre que l'avant, et la note le dit.
-					Producer::REFERENT => s("Votre référent est l'adhérent que le bureau désigne pour vous suivre. Après le délai, il peut toujours poser une absence.")
+					Producer::REFERENT => s("Après le délai de prévenance, votre référent peut toujours poser une absence.")
 				});
 			$h .= '</div>';
 			$h .= '<div class="util-deck-aside">'.\util\TextUi::switch($attributes, $on, textOn: s("Oui"), textOff: s("Non")).'</div>';
@@ -807,11 +878,11 @@ class ProducerUi {
 	 */
 	public static function getContentAnnouncedRow(Producer $eProducer): string {
 
-		$value = self::getContentAnnouncedValue($eProducer);
+		$value = self::getContentAnnouncedValue($eProducer, Contract::PRODUCER);
 
 		$h = '<div class="util-deck-row" id="'.self::getContentAnnouncedRowId($eProducer).'">';
 			$h .= '<div class="util-deck-row-name">';
-				$h .= s("Annoncer le contenu des livraisons aux adhérents");
+				$h .= s("Contenu des livraisons annoncé aux adhérents");
 
 				if($eProducer->assertUpdateDelivery()) {
 
@@ -825,7 +896,7 @@ class ProducerUi {
 						['id' => $eProducer],
 						'<div data-wrapper="contentAnnouncedDays">'.$form->dynamicField($eProducer, 'contentAnnouncedDays').'</div>'
 					));
-					$h .= \main\QuickInlineUi::linked($box, s("Sans nombre, les adhérents voient le contenu dès que vous l'écrivez. Un clic ailleurs referme le champ sans rien modifier."), class: 'form-info');
+					$h .= \main\QuickInlineUi::linked($box, s("Vide, les adhérents voient le contenu dès que vous l'écrivez."), class: 'form-info');
 
 				} else {
 					$h .= \util\FormUi::info($value);
@@ -900,14 +971,14 @@ class ProducerUi {
 
 			$h .= '<h4>'.s("Vos choix pour tous vos contrats").'</h4>';
 
-			$h .= self::getDeliveryValues($eProducer, $absences);
+			$h .= self::getDeliveryValues($eProducer, Contract::PRODUCER, $absences);
 
 			// `flex-buttons` plutôt que `util-buttons` : un bouton seul y prend la largeur de son
 			// libellé, quand la grille de `util-buttons` le bornerait à une colonne et le replierait
 			// même au bureau. Le socle interdit le retour à la ligne dans tout `.btn`, et `btn-wrap`
 			// le rend à ce libellé long, qui se replie lorsque le bloc est plus étroit que lui.
 			$h .= '<div class="flex-buttons mt-1">';
-				$h .= '<a href="'.self::urlDelivery($eProducer['producer'], $eProducer).'" class="btn btn-outline-primary btn-wrap">'.s("Changer pour tous mes contrats dans cette AMAP").'</a>';
+				$h .= '<a href="'.self::urlDelivery($eProducer['producer'], $eProducer).'" class="btn btn-outline-primary btn-wrap">'.s("Modifier ces choix").'</a>';
 			$h .= '</div>';
 
 		$h .= '</div>';
@@ -936,7 +1007,7 @@ class ProducerUi {
 	 * du texte et non un contrôle désactivé, qui dirait « vous ne pouvez pas » là où l'écran annonce ce
 	 * qui est réglé ailleurs.
 	 */
-	protected static function getDeliveryValues(Producer $eProducer, bool $absences = TRUE): string {
+	protected static function getDeliveryValues(Producer $eProducer, string $side, bool $absences = TRUE): string {
 
 		// Chaque valeur est une phrase : au téléphone, son libellé passe au-dessus d'elle au lieu de la
 		// serrer dans la moitié de la largeur qu'il lui laisse.
@@ -944,13 +1015,11 @@ class ProducerUi {
 
 		$h = '<dl class="util-presentation util-presentation-1">';
 
-			// Un libellé sans « vous » : cette lecture sert aussi au bureau et au référent, pour qui
-			// « vous » ne désignerait pas le producteur.
 			if($absences) {
-				$h .= $rule(s("Qui pose une absence"), self::getAbsenceByValue($eProducer));
+				$h .= $rule(s("Qui pose une absence"), self::getAbsenceByValue($eProducer, $side));
 			}
 
-			$h .= $rule(self::p('contentAnnouncedDays')->label, self::getContentAnnouncedValue($eProducer));
+			$h .= $rule(self::p('contentAnnouncedDays')->label, self::getContentAnnouncedValue($eProducer, $side));
 
 		$h .= '</dl>';
 
@@ -958,21 +1027,28 @@ class ProducerUi {
 
 	}
 
-	protected static function getAbsenceByValue(Producer $eProducer): string {
+	protected static function getAbsenceByValue(Producer $eProducer, string $side): string {
 
-		return match([$eProducer['absenceBy']->value(Producer::CUSTOMER), $eProducer['absenceBy']->value(Producer::REFERENT)]) {
-			[FALSE, FALSE] => s("Le producteur avant le délai, le producteur et le référent après"),
-			[TRUE, FALSE] => s("Le producteur et l'adhérent avant le délai, le producteur et le référent après"),
-			[FALSE, TRUE] => s("Le producteur et le référent, avant le délai comme après"),
-			[TRUE, TRUE] => s("Le producteur, l'adhérent et le référent avant le délai, le producteur et le référent après")
+		return match([$side, $eProducer['absenceBy']->value(Producer::CUSTOMER), $eProducer['absenceBy']->value(Producer::REFERENT)]) {
+			[Contract::PRODUCER, FALSE, FALSE] => s("Vous avant le délai, vous et le référent après"),
+			[Contract::PRODUCER, TRUE, FALSE] => s("Vous et l'adhérent avant le délai, vous et le référent après"),
+			[Contract::PRODUCER, FALSE, TRUE] => s("Vous et le référent, avant le délai comme après"),
+			[Contract::PRODUCER, TRUE, TRUE] => s("Vous, l'adhérent et le référent avant le délai, vous et le référent après"),
+			[Contract::AMAP, FALSE, FALSE] => s("Le producteur avant le délai, le producteur et le référent après"),
+			[Contract::AMAP, TRUE, FALSE] => s("Le producteur et l'adhérent avant le délai, le producteur et le référent après"),
+			[Contract::AMAP, FALSE, TRUE] => s("Le producteur et le référent, avant le délai comme après"),
+			[Contract::AMAP, TRUE, TRUE] => s("Le producteur, l'adhérent et le référent avant le délai, le producteur et le référent après")
 		};
 
 	}
 
-	protected static function getContentAnnouncedValue(Producer $eProducer): string {
+	protected static function getContentAnnouncedValue(Producer $eProducer, string $side): string {
 
 		if($eProducer['contentAnnouncedDays'] === NULL) {
-			return s("Dès que vous l'écrivez");
+			return match($side) {
+				Contract::PRODUCER => s("Dès que vous l'écrivez"),
+				Contract::AMAP => s("Dès que le producteur l'écrit")
+			};
 		}
 
 		return p("{value} jour avant la distribution", "{value} jours avant la distribution", $eProducer['contentAnnouncedDays']);
@@ -1007,9 +1083,9 @@ class ProducerUi {
 		// Les produits vendus aux particuliers, sans pouvoir les modifier : `Contract::canCompose()` et
 		// `ContractProductLib::getSellableProductsByContract()`.
 		$lines = [
-			s("Le bureau et vos référents dans l'AMAP pourront ajouter, modifier et retirer dans vos contrats les produits que vous vendez aux particuliers, sans pouvoir modifier ces produits."),
+			s("Le bureau et vos référents dans l'AMAP pourront gérer vos contrats avec les produits que vous vendez aux particuliers, sans pouvoir modifier ces produits."),
 			s("Ils ne verront ni vos autres ventes, ni vos factures, ni votre comptabilité."),
-			s("Vous pourrez retirer votre accord à tout moment, plus bas dans cet onglet, en passant « {label} » à Non.", ['label' => self::p('manage')->label])
+			s("Vous pourrez retirer votre accord à tout moment, en passant « {label} » à Non.", ['label' => self::p('manage')->label])
 		];
 
 		$gesture = '';
@@ -1057,8 +1133,8 @@ class ProducerUi {
 					// Le retrait de la structure comme celui du bureau, que le courriel du retrait lui a dit.
 					$date = \util\DateUi::numeric($eProducer['manageAnsweredAt'], \util\DateUi::DATE);
 					$h .= \util\FormUi::info($eProducer['manageAnsweredBy']->empty()
-						? s("Retirée le {date}.", ['date' => $date])
-						: s("Retirée le {date} par {user}.", ['date' => $date, 'user' => $eProducer['manageAnsweredBy']->getName()]));
+						? s("Accord retiré le {date}.", ['date' => $date])
+						: s("Accord retiré le {date} par {user}.", ['date' => $date, 'user' => $eProducer['manageAnsweredBy']->getName()]));
 				}
 			$h .= '</div>';
 			$h .= '<div class="util-deck-aside">'.\util\TextUi::switch($attributes, $granted, textOn: s("Oui"), textOff: s("Non")).'</div>';
@@ -1116,7 +1192,7 @@ class ProducerUi {
 
 		if($eProducer->assertRequestManage()) {
 
-			$confirm = s("{producer} recevra un e-mail et pourra répondre depuis l'onglet Paramétrage de l'AMAP.", ['producer' => encode($eProducer['producer']['name'])]);
+			$confirm = s("{producer} recevra un e-mail et pourra accepter ou refuser votre demande.", ['producer' => encode($eProducer['producer']['name'])]);
 
 			$h .= ' <a data-ajax="/amap/producer:doRequestManage" post-id="'.$eProducer['id'].'" class="btn btn-sm btn-outline-primary" data-confirm="'.$confirm.'">'.s("Demander à gérer ses contrats").'</a>';
 
@@ -1177,7 +1253,7 @@ class ProducerUi {
 		// Le type `url` du cadriciel exige le schéma (`framework/core/Filter.php:617`) : l'hôte est donc toujours là.
 		$host = parse_url($eStructureProducer['url'], PHP_URL_HOST);
 
-		return '<a href="'.encode($eStructureProducer['url']).'" target="_blank" class="btn btn-outline-primary">'.encode($host).'</a>';
+		return '<a href="'.encode($eStructureProducer['url']).'" target="_blank">'.encode($host).'</a>';
 
 	}
 
@@ -1227,41 +1303,49 @@ class ProducerUi {
 	 */
 	public function archive(Producer $eProducer, \structure\Member $eMember = new \structure\Member(), int $referents = 0, int $holds = 0, ?string $holdsFrom = NULL): \Panel {
 
-		$eProducer->expects(['cSubscriptionRunning', 'deliveringUntil']);
+		$eProducer->expects(['cSubscriptionRunning', 'deliveringUntil', 'ordersDue', 'isSelling']);
 
 		$name = encode($eProducer['producer']['name']);
 		$cSubscriptionRunning = $eProducer['cSubscriptionRunning'];
 
-		// La liste du bureau garde le producteur jusqu'au jour de son dernier panier compris (`ProducerLib::getDeliveringSql()`), d'où « après le ».
-		// Une souscription résiliée qui doit encore un panier n'est pas listée ici : sans souscription en cours, la ligne ne date rien.
+		// La liste du bureau garde le producteur jusqu'au jour de sa dernière livraison compris (`ProducerLib::getDeliveringSql()`),
+		// d'où « après le », qu'il la doive à une souscription, résiliée ou non, ou à une commande de la boutique.
 		$goes = [
-			($cSubscriptionRunning->empty() or $eProducer['deliveringUntil'] === NULL)
+			($eProducer['deliveringUntil'] === NULL)
 				? s("<b>{name}</b> passera parmi les anciens producteurs de l'AMAP.", ['name' => $name])
-				: p("<b>{name}</b> passera parmi les anciens producteurs après le {date}, à la fin de sa souscription en cours.", "<b>{name}</b> passera parmi les anciens producteurs après le {date}, à la fin de ses souscriptions en cours.", $cSubscriptionRunning->count(), ['name' => $name, 'date' => \util\DateUi::numeric($eProducer['deliveringUntil'])]),
+				: s("<b>{name}</b> passera parmi les anciens producteurs après le {date}, jour de sa dernière livraison.", ['name' => $name, 'date' => \util\DateUi::numeric($eProducer['deliveringUntil'], \util\DateUi::DATE)]),
 			s("Les adhérents ne pourront plus souscrire à ses contrats.")
 		];
 
+		if($eProducer['isSelling']) {
+			$goes[] = s("Ses produits ne seront plus en vente dans la boutique.");
+		}
+
 		// Même ligne que le départ vu du producteur (`HeaderUi::leave()`), datée par la première date perdue.
 		if($holds > 0) {
-			$goes[] = p("Il ne livrera pas la distribution du {date}, où aucune souscription ne l'attend.", "Il ne livrera pas les {value} distributions où aucune souscription ne l'attend, à partir du {date}.", $holds, ['date' => \util\DateUi::numeric($holdsFrom)]);
+			$goes[] = p("Il ne livrera pas la distribution du {date}, où il n'a aucun panier à livrer.", "Il ne livrera pas les {value} distributions où il n'a aucun panier à livrer, à partir du {date}.", $holds, ['date' => \util\DateUi::numeric($holdsFrom)]);
 		}
 
 		if($referents > 0) {
-			$goes[] = p("{value} référent n'aura plus de producteur à suivre.", "{value} référents n'auront plus de producteur à suivre.", $referents);
+			$goes[] = p("{value} adhérent ne sera plus référent d'aucun producteur.", "{value} adhérents ne seront plus référents d'aucun producteur.", $referents);
 		}
 
 		$stays = [];
 
 		if($cSubscriptionRunning->notEmpty()) {
-			$stays[] = s("Le producteur livre une souscription gardée jusqu'à sa fin ou jusqu'à ce que le bureau la résilie, et elle reste visible chez l'adhérent comme sur la feuille de distribution.");
+			$stays[] = s("Le producteur livre ses souscriptions en cours jusqu'à leur fin ou jusqu'à leur résiliation.");
+		}
+
+		if($eProducer['ordersDue'] > 0) {
+			$stays[] = p("Le producteur livre la commande déjà passée dans la boutique.", "Le producteur livre les {value} commandes déjà passées dans la boutique.", $eProducer['ordersDue']);
 		}
 
 		$stays[] = s("Sa présentation et ses contrats restent attachés à ce producteur.");
-		$stays[] = s("Sa structure garde ses données.");
+		$stays[] = s("Ses données restent dans sa structure.");
 
 		if($eMember->notEmpty()) {
 
-			$user = encode($eMember['user']->getName());
+			$user = $eMember['user']->getName();
 
 			if($eMember['leaving']) {
 				$goes[] = s("{user} ne sera plus membre de l'AMAP.", ['user' => $user]);
@@ -1315,101 +1399,150 @@ class ProducerUi {
 	/**
 	 * Ce qui retient l'AMAP, producteur par producteur (`cProducerServing`, posé par
 	 * `CloseLib::fillProducersServing()`), dans le panneau qui refuse sa fermeture
-	 * (`\structure\StructureAmapUi::breakClose()`) : un formulaire sans action, pour la mise en colonnes des
-	 * lignes, comme le retrait d'un producteur (`ProducerUi::archive()`).
+	 * (`\structure\StructureAmapUi::breakClose()`). Un producteur seul est ouvert, plusieurs se replient sur ce
+	 * qui les retient.
 	 */
 	public function getCloseServing(\structure\Structure $eStructure): string {
 
-		$form = new \util\FormUi(['columns' => 2]);
+		$cProducer = $eStructure['cProducerServing'];
+		$open = ($cProducer->count() === 1);
 
-		$h = $form->open('structure-close-serving');
+		$h = '';
 
-			foreach($eStructure['cProducerServing'] as $eProducer) {
-				$h .= $this->getServing($form, $eProducer);
-			}
+		foreach($cProducer as $eProducer) {
 
-		$h .= $form->close();
+			$head = '<h3>'.\main\DesignUi::getFoldHead(encode($eProducer['producer']['name'])).'</h3>';
+			$head .= '<div class="util-fold-summary">'.$this->getServingSummary($eProducer).'</div>';
+
+			$h .= \main\DesignUi::getFold($head, $this->getServing($eProducer), open: $open, class: 'mt-2');
+
+		}
 
 		return $h;
 
 	}
 
+	/** Ce qui retient l'AMAP chez ce producteur, en une ligne : ce qu'il livre encore, puis ce qui lui est dû. */
+	protected function getServingSummary(Producer $eProducer): string {
+
+		$parts = [];
+
+		if($eProducer['subscriptionsServing'] > 0) {
+			$parts[] = p("{value} souscription jusqu'au {date}", "{value} souscriptions jusqu'au {date}", $eProducer['subscriptionsServing'], ['date' => ContractWaitingUi::getDay($eProducer['subscriptionsUntil'])]);
+		}
+
+		if($eProducer['ordersDue'] > 0) {
+			$parts[] = p("{value} commande de la boutique", "{value} commandes de la boutique", $eProducer['ordersDue']);
+		}
+
+		if($eProducer['unpaidAmount'] > 0.0) {
+			$parts[] = s("{value} à régler", \util\TextUi::money($eProducer['unpaidAmount']));
+		}
+
+		if($eProducer['unpaidUninvoiced'] > 0.0) {
+			$parts[] = s("{value} à facturer", \util\TextUi::money($eProducer['unpaidUninvoiced']));
+		}
+
+		if($eProducer['unpaid'] and $eProducer['unpaidByCustomer'] === []) {
+			$parts[] = s("des sommes à régler ou à facturer");
+		}
+
+		return mb_ucfirst(implode(' · ', $parts));
+
+	}
+
 	/**
-	 * Ce qui retient l'AMAP chez ce producteur, dans le panneau qui refuse sa fermeture : ses contrats qui
-	 * ont encore des paniers à livrer, ou, retiré, chacune de ses souscriptions qui en ont, que le bureau
-	 * peut résilier, puis ce que chaque adhérent doit encore. Quand un règlement y attend
-	 * (`unpaid`), le bloc finit par l'onglet du producteur où il se note, même quand aucune ligne ne le
-	 * nomme : une cause sans phrase, comme un contrat qui court sur facture, garde ainsi son renvoi.
+	 * Ce qui retient l'AMAP chez ce producteur, une ligne par chose : ses contrats qui ont encore des paniers à
+	 * livrer, ou, retiré, chacune de ses souscriptions qui en ont, que le bureau peut résilier, puis ses commandes de
+	 * la boutique, et ce que doit chaque adhérent, dont la ligne ouvre la fiche. Un règlement qui attend (`unpaid`)
+	 * sans qu'aucune ligne ne le nomme, comme un contrat qui court sur facture, se dit d'une phrase.
 	 */
-	public function getServing(\util\FormUi $form, Producer $eProducer): string {
+	protected function getServing(Producer $eProducer): string {
 
-		$name = encode($eProducer['producer']['name']);
-
-		$h = '<h3 class="mt-2">'.$name.'</h3>';
+		$rows = '';
 
 		foreach($eProducer['cContractServing'] as $eContract) {
-
-			$label = encode($eContract['name']);
-			$label .= '<div class="util-annotation">'.p("{value} souscription, dernière livraison le {date}", "{value} souscriptions, dernière livraison le {date}", $eContract['subscriptions'], ['date' => ContractWaitingUi::getDay($eContract['until'])]).'</div>';
-
-			$h .= $form->group(
-				label: $label,
-				content: '<a href="'.ContractUi::urlContract($eContract['producer']['amap'], $eContract).'" class="btn btn-sm btn-outline-primary">'.s("Voir les adhérents").'</a>'
+			$rows .= $this->getServingLink(
+				ContractUi::urlContract($eContract['producer']['amap'], $eContract),
+				encode($eContract['name']),
+				p("{value} souscription, dernière livraison le {date}", "{value} souscriptions, dernière livraison le {date}", $eContract['subscriptions'], ['date' => ContractWaitingUi::getDay($eContract['until'])])
 			);
-
 		}
+
+		$cancelable = FALSE;
 
 		foreach($eProducer['cSubscriptionServing'] as $eSubscription) {
 
-			$label = encode($eSubscription['customer']->getName());
-			$label .= '<div class="util-annotation">'.s("{contract}, dernière livraison le {date}", ['contract' => encode($eSubscription['contract']['name']), 'date' => ContractWaitingUi::getDay($eSubscription['until'])]).'</div>';
+			$cells = $this->getServingText(
+				encode($eSubscription['customer']->getName()),
+				s("{contract}, dernière livraison le {date}", ['contract' => encode($eSubscription['contract']['name']), 'date' => ContractWaitingUi::getDay($eSubscription['until'])])
+			);
 
 			// Une souscription résiliée qui livre encore ses dernières dates ne se résilie pas une seconde fois.
-			$content = $eSubscription->assertCancel(Subscription::AMAP) ?
-				'<a href="'.SubscriptionUi::urlCancel($eSubscription, Subscription::AMAP).'" class="btn btn-sm btn-outline-primary">'.s("Résilier cette souscription").'</a>'.
-				\util\FormUi::info(s("Un e-mail prévient {value} de la résiliation.", $name)) :
-				'';
+			if($eSubscription->assertCancel(Subscription::AMAP)) {
+				$cancelable = TRUE;
+				$cells .= '<div><a href="'.SubscriptionUi::urlCancel($eSubscription, Subscription::AMAP).'" class="btn btn-sm btn-outline-primary">'.s("Résilier").'</a></div>';
+			}
 
-			$h .= $form->group(
-				label: $label,
-				content: $content
-			);
+			$rows .= \main\DesignUi::getRow('div', $cells);
 
 		}
 
-		foreach($eProducer['unpaidByCustomer'] as ['eCustomer' => $eCustomer, 'cSubscriptionPayment' => $cSubscriptionPayment, 'wallet' => $wallet, 'owed' => $owed]) {
-
-			$lines = [];
-
-			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-				$lines[] = '<b>'.\util\TextUi::money($eSubscriptionPayment['amount']).'</b><div class="util-annotation">'.s("Échéance du {value}", ContractWaitingUi::getDay($eSubscriptionPayment['dueAt'])).'</div>';
-			}
-
-			if($wallet > 0.0) {
-				$lines[] = '<b>'.\util\TextUi::money($wallet).'</b><div class="util-annotation">'.s("À recharger sur la cagnotte pour les distributions déjà livrées").'</div>';
-			}
-
-			foreach($owed as $owedBySubscription) {
-				foreach(BalanceUi::getOwedParts($owedBySubscription) as $part) {
-					$lines[] = encode($part);
-				}
-			}
-
-			$h .= $form->group(
-				label: encode($eCustomer->getName()),
-				content: implode('', array_map(fn(string $line) => '<div class="mb-1">'.$line.'</div>', $lines))
+		if($eProducer['ordersDue'] > 0) {
+			$rows .= $this->getServingLink(
+				DistributionUi::urlList($eProducer['amap']),
+				s("Commandes de la boutique"),
+				p("{value} commande, dernière livraison le {date}", "{value} commandes, dernière livraison le {date}", $eProducer['ordersDue'], ['date' => ContractWaitingUi::getDay($eProducer['ordersUntil'])])
 			);
-
 		}
 
-		if($eProducer['unpaid']) {
-			$h .= $form->group(
-				content: \util\FormUi::info(s("{producer} voit dans son onglet Règlements ce qui reste à régler ou à facturer.", ['producer' => $name]))
-			);
+		foreach($eProducer['unpaidByCustomer'] as $unpaid) {
+			$rows .= $this->getServingLink(CustomerUi::url($unpaid['eCustomer']), encode($unpaid['eCustomer']->getName()), implode('<br/>', $this->getServingUnpaid($unpaid)));
+		}
+
+		$h = ($rows === '') ? '' : \main\DesignUi::getRows($rows);
+
+		if($cancelable) {
+			$h .= \util\FormUi::info(s("{value} recevra un e-mail au sujet de chaque résiliation.", encode($eProducer['producer']['name'])));
+		}
+
+		if($eProducer['unpaid'] and $eProducer['unpaidByCustomer'] === []) {
+			$h .= '<p>'.s("Des sommes restent à régler ou à facturer.").'</p>';
 		}
 
 		return $h;
 
+	}
+
+	/** @return list<string> ce que doit un adhérent (`CloseLib::getUnpaidByCustomer()`), un morceau par façon de régler */
+	protected function getServingUnpaid(array $unpaid): array {
+
+		$lines = [];
+
+		if($unpaid['scheduled'] > 0.0) {
+			$lines[] = p("{amount} à régler depuis le {date}", "{amount} à régler sur {value} échéances, depuis le {date}", $unpaid['cSubscriptionPayment']->count(), ['amount' => \util\TextUi::money($unpaid['scheduled']), 'date' => ContractWaitingUi::getDay($unpaid['cSubscriptionPayment']->first()['dueAt'])]);
+		}
+
+		if($unpaid['wallet'] > 0.0) {
+			$lines[] = s("{value} à recharger sur la cagnotte pour les distributions déjà livrées", \util\TextUi::money($unpaid['wallet']));
+		}
+
+		foreach($unpaid['owed'] as $owed) {
+			foreach(BalanceUi::getOwedParts($owed) as $part) {
+				$lines[] = encode($part);
+			}
+		}
+
+		return $lines;
+
+	}
+
+	protected function getServingLink(string $url, string $title, string $text): string {
+		return \main\DesignUi::getRow('a', $this->getServingText($title, $text).'<div>'.\Asset::icon('chevron-right').'</div>', attributes: ['href' => $url]);
+	}
+
+	protected function getServingText(string $title, string $text): string {
+		return '<div><b>'.$title.'</b><div class="util-annotation">'.$text.'</div></div>';
 	}
 
 	/**
@@ -1490,8 +1623,8 @@ class ProducerUi {
 		// Le rôle de l'invitation ne s'annonce qu'à qui n'est pas de l'équipe : les autres gardent le leur.
 		$lines = [
 			$eProducer['isMember']
-				? s("L'AMAP verra ce que vous proposez et qui vous suit.")
-				: s("Vous y serez <b>{role}</b>. L'AMAP verra ce que vous proposez et qui vous suit. Vous ne toucherez ni aux adhésions ni aux permanences.", ['role' => encode($eInvite['memberRole']['name'])])
+				? s("L'AMAP verra vos contrats et vos référents.")
+				: s("Vous y serez <b>{role}</b>. L'AMAP verra vos contrats et vos référents. Vous ne toucherez ni aux adhésions ni aux permanences.", ['role' => encode($eInvite['memberRole']['name'])])
 		];
 
 		$form = new \util\FormUi();
@@ -1883,7 +2016,7 @@ class ProducerUi {
 						$h .= '<div class="util-annotation">'.p("Contrat {names}", "Contrats {names}", count($contracts), ['names' => implode(', ', $contracts)]).'</div>';
 					}
 					if($eProducer['cReferent']->notEmpty()) {
-						$h .= '<div class="util-annotation mt-1">'.s("Suivi par").'</div>';
+						$h .= '<div class="util-annotation mt-1">'.s("Référents").'</div>';
 						foreach($eProducer['cReferent'] as $eReferent) {
 							$h .= '<div><span class="amap-referent-record">'.\user\UserUi::getPerson($eReferent['user'], '1.5rem').'</span></div>';
 						}
@@ -1902,8 +2035,8 @@ class ProducerUi {
 
 		$d = Producer::model()->describer($property, [
 			'producer' => s("Au nom de"),
-			'photo' => s("Photo de ce producteur sur le site internet"),
-			'description' => s("Présentation de ce producteur pour les adhérents et pour les visiteurs du site internet"),
+			'photo' => s("Photo sur le site internet"),
+			'description' => s("Présentation pour les adhérents et les visiteurs du site internet"),
 			'manage' => s("Laisser l'AMAP gérer vos contrats en votre nom"),
 			'contentAnnouncedDays' => s("Contenu des livraisons annoncé aux adhérents"),
 			'emailSubscription' => s("Recevoir un e-mail à chaque nouvelle souscription à vos contrats")

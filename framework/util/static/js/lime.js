@@ -115,6 +115,20 @@ const panelHeaderObserver = new ResizeObserver(entries => {
 
 });
 
+// Un bandeau posé sur un panneau suit son pied, qu'un script remplit, montre ou cache sans repeindre la fenêtre, et que
+// déplace une fenêtre qui grandit, s'agrandit ou change d'écran.
+const panelFooterObserver = new ResizeObserver(entries => {
+
+	entries.forEach(entry => {
+		if(entry.target.isConnected === false) {
+			panelFooterObserver.unobserve(entry.target);
+		}
+	});
+
+	Lime.Alert.placeStaticBoxes();
+
+});
+
 // Relevée tout de suite, sur une page encore vide, pour que le premier rendu ait déjà une largeur
 calculateScreenWidth();
 
@@ -210,23 +224,36 @@ function formatNumber(value, precision = 2) {
 
 }
 
+// Comme `round()` de PHP : une moitié s'éloigne de zéro, et se juge sur le nombre écrit. `Math.round()` donnerait 1 pour
+// 1,005 au centième, que le flottant garde en 1,00499…, et -1 pour -1,5
 function round(value, precision = 2) {
 
+	const number = Number(value);
+	const absolute = Math.abs(number);
 	const multiplier = Math.pow(10, precision);
 
-	return Math.round(value * multiplier) / multiplier;
+	const integral = Math.floor(absolute * multiplier);
+
+	if(integral >= 1e16) {
+		return number;
+	}
+
+	const rounded = (absolute >= (integral + 0.5) / multiplier) ? integral + 1 : integral;
+
+	return Math.sign(number) * rounded / multiplier;
+
+}
+
+// Comme `\util\AmountUi::fromIncluding()` et `vatFromIncluding()` : le HT s'arrondit d'abord, la TVA est ce qui reste
+function calculateExcludingFromIncluding(amount, vatRate) {
+
+	return round(round(round(amount) * 100, 0) * 10000 / (10000 + round(vatRate * 100, 0)), 0) / 100;
 
 }
 
 function calculateVatFromIncluding(amount, vatRate) {
 
-	return Math.round((amount / (1 + vatRate / 100)) * (vatRate / 100) * 100) / 100;
-
-}
-
-function calculateExcludingFromIncluding(amount, vatRate) {
-
-	return Math.round((amount - calculateVatFromIncluding(amount, vatRate)) * 100) / 100;
+	return round(round(amount) - calculateExcludingFromIncluding(amount, vatRate));
 
 }
 
@@ -681,26 +708,41 @@ Element.prototype.renderOuter = function(html) {
 
 Element.prototype.renderAdjacentHTML = function(where, html) {
 
-	if(html === '') {
-		return;
-	}
-
 	const template = document.createElement('template');
 	template.innerHTML = html.trimStart();
 
-	if(template.content.childNodes.length > 1) {
-		throw "HTML must be formed of only a root node";
+	const nodes = Array.from(template.content.childNodes);
+
+	switch(where) {
+
+		case 'beforebegin' :
+			this.before(...nodes);
+			break;
+
+		case 'afterbegin' :
+			this.prepend(...nodes);
+			break;
+
+		case 'beforeend' :
+			this.append(...nodes);
+			break;
+
+		case 'afterend' :
+			this.after(...nodes);
+			break;
+
+		default :
+			throw new Error('Unknown position \''+ where +'\'');
+
 	}
 
-	const node = template.content.firstChild;
-
-	if(node instanceof Text) {
-		this.insertAdjacentText(where, node.data);
-	} else {
-		this.insertAdjacentElement(where, node);
-		node.parseScripts();
-		node.parseRender();
-	}
+	// Une fois tous les nœuds en place : l'`onrender` du premier peut chercher les suivants
+	nodes.forEach(node => {
+		if(node instanceof Element) {
+			node.parseScripts();
+			node.parseRender();
+		}
+	});
 
 }
 
@@ -1019,42 +1061,35 @@ String.prototype.toFqn = function() {
 
 }
 
-String.prototype.removeArgument = function(name) {
+/**
+ * Remplace un argument de l'adresse, ou le retire quand `argument` vaut null. L'ancre reste à la fin : le navigateur ne
+ * l'envoie pas, et un argument écrit après elle serait perdu au rechargement.
+ */
+String.prototype.replaceArgument = function(name, argument) {
 
-	let location = this;
+	const [, path, request, anchor] = this.match(/^([^?#]*)\??([^#]*)(.*)$/s);
 
-	const regex = new RegExp('([\&\?])'+ name.replace('[', '\\[').replace(']', '\\]') +'(=[a-z0-9_/,\.\%\:\\-\\\\+\{\}]*)*[&]?', 'gi');
-	location = location.replace(regex, '$1');
-	location = location.replace('?&', '?');
-	location = location.replace('&&', '&');
+	const names = [name, encodeURIComponent(name)];
+	const isReplaced = current => names.includes(current.split('=', 1)[0]);
 
-	if(
-		location.charAt(location.length - 1) === '?' ||
-		location.charAt(location.length - 1) === '&'
-	) {
-		location = location.substring(0, location.length - 1);
+	const list = request.split('&').filter(current => current !== '');
+	const position = list.findIndex(isReplaced);
+	const newList = list.filter(current => isReplaced(current) === false);
+
+	if(argument !== null) {
+		newList.splice(position === -1 ? newList.length : position, 0, argument);
 	}
 
-	return location;
+	return path + (newList.length > 0 ? '?'+ newList.join('&') : '') + anchor;
 
 };
 
+String.prototype.removeArgument = function(name) {
+	return this.replaceArgument(name, null);
+};
+
 String.prototype.setArgument = function(name, value) {
-
-	let location = this;
-
-	const regex = new RegExp('([\&\?])'+ name +'(=[^\&]*|$|\&)', 'i');
-
-	const newArgument = (typeof value !== 'undefined') ? name +'='+ encodeURIComponent(value) : name;
-
-	if(location.match(regex)) {
-		location = location.replace(regex, '$1'+ newArgument);
-	} else {
-		location = location + (location .indexOf('?') === -1 ? '?' : '&') + newArgument;
-	}
-
-	return location;
-
+	return this.replaceArgument(name, (typeof value !== 'undefined') ? name +'='+ encodeURIComponent(value) : name);
 };
 
 /*
@@ -1215,6 +1250,8 @@ Lime.Alert = class {
 		document.getElementById('alert-danger').innerHTML = message + '<a onclick="Lime.Alert.hideStaticErrors()" class="util-block-close">'+ Lime.Asset.icon('x-circle') +'</a>';
 		document.getElementById('alert-danger').style.display = 'block';
 
+		this.placeStaticBoxes();
+
 		setTimeout(() => history.removeArgument('error'), 2500);
 
 	};
@@ -1224,6 +1261,7 @@ Lime.Alert = class {
 	};
 
 	// Un seul succès à la fois : le délai d'un succès remplacé ne retire pas celui qui le remplace.
+	// Un texte long reste le temps de sa lecture, à 60 ms par caractère : 5 s ne suffisent pas à deux phrases.
 	static successTimeout = null;
 
 	static showStaticSuccess(message) {
@@ -1239,9 +1277,11 @@ Lime.Alert = class {
 		document.getElementById('alert-success').innerHTML = message + '<a onclick="Lime.Alert.hideStaticSuccess()" class="util-block-close">'+ Lime.Asset.icon('x-circle') +'</a>';
 		document.getElementById('alert-success').style.display = 'block';
 
+		this.placeStaticBoxes();
+
 		setTimeout(() => history.removeArgument('success'), 2500);
 		clearTimeout(this.successTimeout);
-		this.successTimeout = setTimeout(() => this.hideStaticSuccess(), 5000);
+		this.successTimeout = setTimeout(() => this.hideStaticSuccess(), Math.max(5000, document.getElementById('alert-success').textContent.length * 60));
 
 	};
 
@@ -1461,6 +1501,59 @@ Lime.Alert = class {
 
 	};
 
+	/*
+	 * Un bandeau se pose en bas de l'écran, où le pied d'un panneau tient son bouton d'envoi : il passe au-dessus du pied
+	 * qu'il couvrirait, sinon il prend le clic à sa place.
+	 */
+	static placeStaticBoxes() {
+
+		const boxes = [...qsa('#alert-success, #alert-danger')];
+
+		if(boxes.length === 0) {
+			return;
+		}
+
+		const panel = [...qsa('.panel.open:not(.closing)')].reduce(
+			(last, panel) => (last === null || Number(panel.style.zIndex) >= Number(last.style.zIndex)) ? panel : last,
+			null
+		);
+
+		const footerHeight = panel?.querySelector('.panel-footer')?.offsetHeight ?? 0;
+
+		if(footerHeight === 0) {
+			boxes.forEach(box => box.style.bottom = '');
+			return;
+		}
+
+		// Une fenêtre plus haute que l'écran remonte de sa marge basse quand on la défile jusqu'au bout
+		const dialog = panel.querySelector('.panel-backdrop').nextElementSibling;
+
+		const under = Math.max(
+			panel.clientHeight - dialog.offsetTop - dialog.offsetHeight,
+			parseFloat(window.getComputedStyle(dialog).marginBottom)
+		);
+
+		const heights = boxes.map(box => box.offsetHeight);
+		const news = boxes.filter(box => box.usualBottom === undefined);
+
+		// La place que donne la feuille de style se lit une fois, avant que celle d'ici ne la recouvre
+		news.forEach(box => box.usualBottom = parseFloat(window.getComputedStyle(box).bottom));
+
+		// Un bandeau qu'aucun pied n'avait encore déplacé va à sa place sans y glisser : revealError() lit ce que l'écran montre
+		news.forEach(box => box.style.transition = 'none');
+
+		boxes.forEach((box, position) => {
+			const covers = (under < box.usualBottom + heights[position] && box.usualBottom < under + footerHeight);
+			box.style.bottom = covers ? 'calc('+ (under + footerHeight) +'px + var(--space-md))' : '';
+		});
+
+		news.forEach(box => {
+			box.getBoundingClientRect();
+			box.style.transition = '';
+		});
+
+	};
+
 	static hideStaticBox(id) {
 
 		qs(id, node => {
@@ -1470,6 +1563,7 @@ Lime.Alert = class {
 			node.removeAttribute('id');
 
 			node.classList.add('util-block-remove');
+			node.style.pointerEvents = 'none';
 			setTimeout(() => node.remove(), 500);
 
 		});
@@ -1477,6 +1571,9 @@ Lime.Alert = class {
 	};
 
 	static hideErrors(selector) {
+
+		const context = selector.parentElement?.closest('.form-error') ?? null;
+		const failed = (selector.matches('.form-error-wrapper') || selector.querySelector('.form-error-wrapper') !== null);
 
 		// Seuls tombent les blocs que la chaîne d'erreur a posés (`form-error-block`) : un écran peut montrer
 		// lui-même un util-block-danger dans le formulaire qu'il envoie, et ce bloc ne revient qu'avec la page.
@@ -1489,6 +1586,16 @@ Lime.Alert = class {
 		selector.qsa('.form-error', node => node.classList.remove('form-error'));
 		selector.qsa('.form-error-wrapper', node => node.classList.remove('form-error-wrapper'));
 		selector.qsa('p.form-error-message', node => node.remove());
+
+		// Le formulaire autour perd sa marque avec son dernier champ en faute, quel que soit le geste qui l'efface. Un refus
+		// dit au seul bandeau n'a marqué aucun champ : effacer un champ sans faute ne le lève pas.
+		if(
+			failed &&
+			context !== null &&
+			context.querySelector('.form-error-wrapper') === null
+		) {
+			context.classList.remove('form-error');
+		}
 
 	};
 
@@ -1551,10 +1658,14 @@ Lime.Alert = class {
 
 							// Dans une rangée de FormUi::row(), le message passe sous le champ : sous le libellé, il ferait descendre
 							// le champ en erreur, que ses voisins doivent garder aligné sur eux.
-							if(node.matches('.form-group-row .form-group-nested')) {
-								node.insertAdjacentHTML('beforeend', messageHtml);
-							} else {
-								node.qs('.form-control-label:first-child', nodeLabel => nodeLabel.insertAdjacentHTML('beforeend', messageHtml), () => node.insertAdjacentHTML('beforeend', messageHtml));
+							const nodeLabel = node.matches('.form-group-row .form-group-nested') ? null : node.querySelector('.form-control-label:first-child');
+
+							(nodeLabel ?? node).insertAdjacentHTML('beforeend', messageHtml);
+
+							// Un libellé que l'écran masque à cette largeur emporterait le message. Son affichage se lit après
+							// l'insertion : un libellé vide ne se montre qu'une fois rempli.
+							if(nodeLabel !== null && window.getComputedStyle(nodeLabel).display === 'none') {
+								node.append(nodeLabel.lastElementChild);
 							}
 
 						}
@@ -1610,37 +1721,77 @@ Lime.Alert = class {
 
 	/*
 	 * Ramène dans la vue le premier champ en faute quand il est caché, au-dessus de la fenêtre, sous la tête ou sous
-	 * le pied collé d'un panneau : envoyé depuis le pied, un formulaire semblerait sinon ne rien faire. Un champ déjà
-	 * visible ne bouge pas, et celui d'un onglet fermé est laissé à `Lime.Tab.reveal()`.
+	 * le pied collé d'un panneau, ou sous une barre que la page colle à l'écran : envoyé depuis le pied, un formulaire
+	 * semblerait sinon ne rien faire. Un champ visible en entier ne bouge pas, et celui d'un onglet fermé est laissé à
+	 * `Lime.Tab.reveal()`. Un groupe plus haut que la place, ou sans boîte (`display: contents`), peut laisser son message
+	 * hors de la vue une fois centré : c'est alors le message qui est ramené.
 	 */
 	static revealError(context) {
 
-		const node = context.querySelector('.form-error-wrapper');
+		const wrapper = context.querySelector('.form-error-wrapper');
 
-		if(
-			node === null ||
-			node.offsetParent === null
-		) {
+		if(wrapper === null) {
 			return;
 		}
 
 		let top = 0;
 		let bottom = window.innerHeight;
 
-		const panel = node.closest('.panel');
+		const panel = wrapper.closest('.panel');
 
 		if(panel !== null) {
 			panel.qs('.panel-header', header => top = Math.max(top, header.getBoundingClientRect().bottom));
 			panel.qs('.panel-footer:not(:empty)', footer => bottom = Math.min(bottom, footer.getBoundingClientRect().top));
 		}
 
-		const rect = node.getBoundingClientRect();
+		const fits = (wrapper.offsetParent !== null && wrapper.offsetHeight <= bottom - top);
+		const message = wrapper.querySelector('p.form-error-message') ?? wrapper;
+		const node = fits ? wrapper : message;
 
+		if(node.offsetParent === null) {
+			return;
+		}
+
+		// Les barres de la page ne se connaissent pas d'ici : ce que l'écran montre en haut et en bas du nœud dit si l'une
+		// d'elles le couvre. Rien ne s'y montre quand le nœud est sorti de l'écran par le côté.
+		const isSeen = node => {
+
+			const rect = node.getBoundingClientRect();
+
+			if(
+				rect.top < top ||
+				rect.bottom > bottom
+			) {
+				return false;
+			}
+
+			const x = (Math.max(rect.left, 0) + Math.min(rect.right, window.innerWidth)) / 2;
+
+			return [rect.top + 1, rect.bottom - 1].every(y => {
+
+				const shown = document.elementFromPoint(x, y);
+
+				return (
+					shown !== null &&
+					(wrapper.contains(shown) || shown.contains(node))
+				);
+
+			});
+
+		};
+
+		if(isSeen(node)) {
+			return;
+		}
+
+		node.scrollIntoView({block: 'center'});
+
+		// Un groupe qui tient dans la fenêtre peut dépasser de la place que les barres laissent
 		if(
-			rect.top < top ||
-			rect.bottom > bottom
+			node !== message &&
+			isSeen(message) === false
 		) {
-			node.scrollIntoView({block: 'center'});
+			message.scrollIntoView({block: 'center'});
 		}
 
 	};
@@ -1650,18 +1801,12 @@ Lime.Alert = class {
 /*
  * Ce que l'écran a dit d'un geste ne se lit plus sur l'écran suivant : une navigation retire le succès et les pastilles
  * posés avant elle. Une réponse qui enchaîne sur une navigation pose les siens une fois la page arrivée
- * (`renderRedirect()` d'ajax.js), et une pastille figée attend encore la réponse de son lien. Le succès qui part
- * quitte son id tout de suite : celui de la page d'arrivée, posé pendant son départ, s'écrirait sinon dedans.
+ * (`renderRedirect()` d'ajax.js), et une pastille figée attend encore la réponse de son lien.
  */
 document.addEventListener('navigationStart', () => {
 
 	clearTimeout(Lime.Alert.successTimeout);
-
-	qs('#alert-success', node => {
-		node.removeAttribute('id');
-		node.classList.add('util-block-remove');
-		setTimeout(() => node.remove(), 500);
-	});
+	Lime.Alert.hideStaticSuccess();
 
 	qsa('body > .util-toast-stack > .util-toast', toast => {
 		if(toast.toastHeld !== true) {
@@ -1717,6 +1862,7 @@ Lime.Panel = class {
 		}
 
 		const panelId = data.id;
+		const opening = (document.getElementById(panelId)?.classList.contains('closing') ?? true);
 		let panel;
 
 		if(document.getElementById(panelId) === null) {
@@ -1728,17 +1874,36 @@ Lime.Panel = class {
 		} else {
 
 			panel = document.getElementById(panelId);
+
+			// Rouverte pendant sa fermeture, avant que close() ne retire le nœud, la fenêtre repart à sa taille et à son
+			// adresse comme une fenêtre neuve, et reçoit de nouveau les gestes.
+			if(panel.classList.contains('closing')) {
+
+				panel.removeAttribute('data-panel-expanded');
+				panel.qs('.panel-backdrop').nextElementSibling.inert = false;
+
+				if(data.url) {
+					panel.dataset.url = data.url;
+				}
+
+			}
+
 			panel.classList.remove('closing');
 			panel.classList.remove('closing-last');
 			panel.dataset.new = 'false';
 
 			this.dialog(panel, data);
 
-			// Plusieurs constructions partagent un même id et chacune déclare sa largeur et son ancrage (new \Panel(width: …,
-			// placement: …)) : ils se reprennent de celle qui arrive, et se retirent quand celle-ci n'en porte pas, pour ne
-			// pas hériter de la précédente. Le reste des attributs n'est pas reposé, le client a pu le retoucher depuis la
-			// création du nœud.
-			for(const attribute of ['data-panel-width', 'data-panel-placement']) {
+			// Plusieurs constructions partagent un même id et chacune déclare sa largeur, son ancrage et son plein écran
+			// (new \Panel(width: …, placement: …, expandable: …)) : ils se reprennent de celle qui arrive, et se retirent
+			// quand celle-ci n'en porte pas, pour ne pas hériter de la précédente. Une fenêtre agrandie le reste sous une
+			// construction qui garde l'option, et revient à sa taille sous une autre. Le reste des attributs n'est pas
+			// reposé, le client a pu le retoucher depuis la création du nœud.
+			if(data.attributes?.['data-panel-expand-label'] === undefined) {
+				panel.removeAttribute('data-panel-expanded');
+			}
+
+			for(const attribute of ['data-panel-width', 'data-panel-placement', 'data-panel-expand-label']) {
 
 				const value = data.attributes?.[attribute] ?? null;
 
@@ -1760,7 +1925,80 @@ Lime.Panel = class {
 			Lime.Panel.unanchor(panel);
 		}
 
+		if(opening) {
+			Lime.Panel.enter(panel, button);
+		}
+
 		return panel;
+
+	};
+
+	/*
+	 * Tab entre dans la fenêtre qui s'ouvre, et sa fermeture rend le curseur à l'élément qui l'a ouverte : celui qui l'a,
+	 * ou à défaut `button`, comme pour `anchor()`, Safari ne donnant pas le curseur à un bouton cliqué. Un champ de la page
+	 * ou de la fenêtre garde le curseur : la recherche du menu ouvre la sienne pendant qu'on y tape.
+	 */
+	static enter(panel, button) {
+
+		const active = document.activeElement ?? document.body;
+
+		if(active !== document.body && (panel.contains(active) || active.matches('input, select, textarea, [contenteditable]'))) {
+			panel.opener = null;
+			return;
+		}
+
+		panel.opener = [active, button].find(node => (node instanceof Element && node !== document.body && panel.contains(node) === false)) ?? null;
+
+		this.startTab(panel.qs('.panel-backdrop').nextElementSibling);
+
+	};
+
+	/*
+	 * Rien quand le curseur est allé ailleurs, ni sous une autre fenêtre ouverte, dont Tab sortirait.
+	 */
+	static leave(panel) {
+
+		const opener = panel.opener ?? null;
+		const above = [...qsa('.panel.open:not(.closing)')].at(-1) ?? null;
+
+		if(
+			opener !== null &&
+			opener.isConnected &&
+			(document.activeElement === document.body || panel.contains(document.activeElement)) &&
+			(above === null || above.contains(opener))
+		) {
+
+			opener.focus({preventScroll: true});
+
+			// Un lien sans adresse ne prend pas le curseur
+			if(document.activeElement !== opener) {
+				this.startTab(opener);
+			}
+
+		}
+
+	};
+
+	/*
+	 * Le navigateur fait partir Tab du dernier élément visible qui a eu le curseur, même s'il l'a rendu. Le curseur ne
+	 * reste pas sur l'élément : les raccourcis de la page ne jouent que quand `document.activeElement` est son corps.
+	 */
+	static startTab(node) {
+
+		const tabindex = node.getAttribute('tabindex');
+
+		node.setAttribute('tabindex', '-1');
+		node.focus({preventScroll: true});
+
+		if(document.activeElement === node) {
+			node.blur();
+		}
+
+		if(tabindex === null) {
+			node.removeAttribute('tabindex');
+		} else {
+			node.setAttribute('tabindex', tabindex);
+		}
 
 	};
 
@@ -1955,6 +2193,14 @@ Lime.Panel = class {
 
 		panel.style.zIndex = Lime.getZIndex();
 
+		// Un panneau rouvert à la même taille ne se signalerait pas : ses nœuds se suivent de nouveau
+		[panel, panel.qs('.panel-backdrop').nextElementSibling, panel.qs('.panel-footer')].forEach(node => {
+			if(node !== null) {
+				panelFooterObserver.unobserve(node);
+				panelFooterObserver.observe(node);
+			}
+		});
+
 		panel.dispatchEvent(new CustomEvent('panelAfterShow'));
 
 	};
@@ -1966,6 +2212,10 @@ Lime.Panel = class {
 
 	}
 
+	/*
+	 * Rend de quoi attendre la fermeture quand elle vient plus tard, du retour en arrière du navigateur. Un panneau rendu
+	 * seul s'en va avec la page, et l'attente ne finit pas.
+	 */
 	static close(panel) {
 
 		switch(panel.dataset.context) {
@@ -1973,11 +2223,10 @@ Lime.Panel = class {
 			case 'new' :
 				Lime.History.forceRefreshOnBack = true;
 				history.go(-1);
-				break;
+				return new Promise(() => {});
 
 			case 'layer' :
-				Lime.History.popLayer(panel);
-				break;
+				return Lime.History.popLayer(panel);
 
 			default :
 				this.internalClose(panel);
@@ -1985,6 +2234,20 @@ Lime.Panel = class {
 
 
 		}
+
+	};
+
+	/*
+	 * Le bouton plein écran de la tête (new \Panel(expandable: TRUE), Instruction.php) agrandit la fenêtre à tout
+	 * l'écran, puis l'y ramène : lime.css lit data-panel-expanded au bureau, et en montre l'icône. Ni l'historique ni
+	 * l'adresse ne changent, et l'état part avec le nœud à la fermeture, ou à une réouverture pendant celle-ci.
+	 */
+	static expand(button) {
+
+		const panel = button.closest('.panel');
+		const expanded = panel.hasAttribute('data-panel-expanded') === false;
+
+		panel.toggleAttribute('data-panel-expanded', expanded);
 
 	};
 
@@ -2141,6 +2404,13 @@ Lime.Panel = class {
 		}
 
 		panel.classList.add('closing');
+
+		// La fenêtre reste sous les yeux le temps de sa sortie, et un second clic ou un second Entrée y referait le geste qui
+		// l'a fermée. Le panneau, lui, garde les appuis, qui iraient sinon à la page du dessous.
+		panel.qs('.panel-backdrop').nextElementSibling.inert = true;
+
+		this.leave(panel);
+
 		panel.dispatchEvent(new CustomEvent('panelClose'));
 
 		// No more panel open
@@ -2148,6 +2418,8 @@ Lime.Panel = class {
 			panel.classList.add('closing-last');
 			document.body.classList.remove('panel-open');
 		}
+
+		Lime.Alert.placeStaticBoxes();
 
 		// La sortie de .panel.closing (lime.css, juiciness.css) ne doit pas durer plus que ce délai, sinon le panneau est retiré avant la fin.
 		setTimeout(() => {
@@ -2186,11 +2458,22 @@ Lime.Panel = class {
 			}
 		h += '</div>';
 
+		// Le bouton plein écran, avant la croix : deux icônes, dont lime.css montre celle de l'état de la fenêtre, et son nom
+		// pour un lecteur d'écran, posé en texte plus bas.
+		if(panel.dataset.panelExpandLabel !== undefined) {
+			h += '<button type="button" class="panel-expand" onclick="Lime.Panel.expand(this)">'+ Lime.Asset.icon('fullscreen') + Lime.Asset.icon('fullscreen-exit') +'<span class="util-icon-name"></span></button>';
+		}
+
 		if(panel.dataset.close !== 'never') {
 			h += this.removeButton();
 		}
 
 		panel.qs('.panel-header').renderInner(h);
+
+		panel.qs('.panel-header > .panel-expand > .util-icon-name', name => {
+			name.textContent = panel.dataset.panelExpandLabel;
+		});
+
 		return this;
 
 	};
@@ -2998,9 +3281,21 @@ Lime.Dropdown = class {
 		button.setAttribute('data-dropdown-display', 'around');
 
 		const isTop = position.startsWith('top');
+		const title = isTop ? (button.closest('.batch-group-wrapper')?.querySelector('.batch-title') ?? null) : null;
 
 		let offsetX = (button.dataset.dropdownOffsetX === undefined) ? 5 : parseFloat(button.dataset.dropdownOffsetX) * rem();
-		let offsetY = (button.dataset.dropdownOffsetY === undefined) ? (isTop ? -5 : 5) : parseFloat(button.dataset.dropdownOffsetY) * rem();
+		let offsetY = isTop ? -5 : 5;
+
+		// Le titre d'une barre de sélection et sa croix dépassent au-dessus des boutons : le menu se pose au-dessus d'eux, où une
+		// longue liste défile. Sur la croix, le clic qui annule la sélection tomberait sur une entrée du menu.
+		if(title !== null) {
+
+			const { top } = title.getBoundingClientRect();
+
+			offsetY += top - button.getBoundingClientRect().top;
+			list.style.maxHeight = 'min(var(--dropdown-list-max-height, 100vh), '+ (top - 10) +'px)';
+
+		}
 
 		button.stick = new Lime.Stick(
 			button,
@@ -3259,6 +3554,7 @@ Lime.Dropdown = class {
 	static internalCloseAround(button, list) {
 
 		list.style.zIndex = '';
+		list.style.maxHeight = '';
 
 		this.closePlaceholder(button, list);
 
@@ -3615,12 +3911,10 @@ Lime.Stick = class {
  * sans `#nom` (`ExternalResourceMap::RequestResource`, dom/base/Document.cpp), et garde jusqu'à la
  * fin du document un chargement raté ou interrompu, sans jamais le refaire. La navigation ajax garde le
  * document, donc un seul raté vide toutes les icônes jusqu'au prochain rechargement complet. Une
- * adresse nouvelle (`?r=<n>`) ouvre une autre entrée, donc un autre chargement.
+ * adresse nouvelle (`&r=<n>`) ouvre une autre entrée, donc un autre chargement.
  * Ce code se retire quand Firefox refait un chargement raté, ou quand le sprite n'est plus externe.
  */
 Lime.Asset = class {
-
-	static SPRITE = '/static/framework/util/lib/bootstrap-icons-1.13.1.svg';
 
 	// Plusieurs relances seulement parce qu'un réseau qui revient par à-coups peut faire rater la
 	// suivante ; chacune retélécharge le sprite, d'où la borne.
@@ -3635,9 +3929,9 @@ Lime.Asset = class {
 	// décide pas seule d'une relance.
 	static SPRITE_PROBES = 3;
 
-	// L'adresse vaut pour tout le document : les icônes posées par le serveur ou par icon() après une
-	// relance la prennent aussi.
-	static sprite = this.SPRITE;
+	// L'adresse du sprite et sa version, que la page pose (`Asset::importHtml()`) : le serveur seul la connait. Elle
+	// vaut pour tout le document, donc une relance la change aussi pour les icônes que icon() pose ensuite.
+	static sprite = null;
 	static spriteRetries = 0;
 	static spriteReloadedAt = null;
 	static spriteObserver = null;
@@ -3707,13 +4001,13 @@ Lime.Asset = class {
 
 		this.spriteRetries++;
 		this.spriteReloadedAt = performance.now();
-		this.sprite = this.SPRITE +'?r='+ this.spriteRetries;
+		this.sprite = this.getRetry(this.sprite);
 
 		this.renewSprite(document.documentElement);
 
 		if(this.spriteObserver === null) {
 
-			// Ce que l'ajax injecte ensuite porte encore l'adresse nue écrite par le serveur.
+			// Ce que l'ajax injecte ensuite porte encore l'adresse écrite par le serveur, sans la relance.
 			this.spriteObserver = new MutationObserver(mutations => mutations.forEach(mutation => mutation.addedNodes.forEach(node => {
 				if(node.nodeType === Node.ELEMENT_NODE) {
 					this.renewSprite(node);
@@ -3726,9 +4020,18 @@ Lime.Asset = class {
 
 	}
 
+	/**
+	 * L'adresse `url` sous le numéro de la relance en cours, à la place de celui d'une relance passée. Elle garde sa
+	 * version, qui n'est pas toujours celle de la page : après une mise en production, une réponse ajax en porte une
+	 * plus récente, et la ramener à celle de la page lui rendrait un fichier où ses glyphes manquent.
+	 */
+	static getRetry(url) {
+		return url.replace(/(&r=[0-9]+)?(#.*)?$/, '&r='+ this.spriteRetries +'$2');
+	}
+
 	static renewSprite(root) {
 
-		const selector = 'use[*|href^="'+ this.SPRITE +'"]';
+		const selector = 'use[*|href^="'+ this.sprite.split('?')[0] +'?"]';
 		const uses = [...root.querySelectorAll(selector)];
 
 		if(root.matches(selector)) {
@@ -3741,8 +4044,8 @@ Lime.Asset = class {
 
 				const href = use.getAttributeNS(namespace, name);
 
-				if(href !== null && href.startsWith(this.sprite +'#') === false) {
-					use.setAttributeNS(namespace, name, this.sprite + href.slice(href.indexOf('#')));
+				if(href !== null && href !== this.getRetry(href)) {
+					use.setAttributeNS(namespace, name, this.getRetry(href));
 				}
 
 			});
@@ -3944,6 +4247,9 @@ Lime.History = class {
 	static forceRefreshOnBack = false;
 	static ignoreNextPopstate = 0;
 	static popstatePromises = [];
+	static returning = null;
+	static returnDelay = 1000;
+	static waiting = [];
 
 	// La page chargée est déjà une entrée d'historique : elle porte l'horodatage
 	// initial, et non 0. Sinon son défilement est enregistré sous la clé 0 alors
@@ -3953,7 +4259,15 @@ Lime.History = class {
 	static currentTimestamp = null;
 	static previousTimestamp = null;
 
-	static scrolls = [];
+	static scrolls = {};
+	static scrollsKey = 'history-scrolls';
+
+	// La page qui s'affiche l'a déjà été, et le cadriciel la rend là où elle a été quittée : un retour ou un avant dans la
+	// page chargée (`Ajax.Navigation`), ou un rechargement. Une page neuve choisit elle-même où elle s'ouvre.
+	static returned = false;
+
+	// L'historique est déjà sur la page où l'on revient, et l'écran encore sur celle que l'on quitte.
+	static arriving = false;
 
 	static layers = [];
 
@@ -3963,8 +4277,23 @@ Lime.History = class {
 
 	static init() {
 
-		this.currentTimestamp = this.initialTimestamp;
-		this.scrolls[this.initialTimestamp] = window.scrollY;
+		// Une page rechargée garde l'horodatage de son entrée, sous lequel un retour cherchera son défilement. L'entrée sans
+		// horodatage est alors celle d'une page ouverte avant elle.
+		const kept = this.pullScrolls();
+
+		if(history.state !== null) {
+			this.initialTimestamp = 0;
+			this.scrolls = kept.scrolls;
+		}
+
+		if(performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+			this.reload(kept.scrollY);
+		}
+
+		this.currentTimestamp = history.state ?? this.initialTimestamp;
+		this.scrolls[this.currentTimestamp] = window.scrollY;
+
+		window.addEventListener('pagehide', () => this.keepScrolls());
 
 		// Handles the navigation buttons in the browser
 		this.popped = (
@@ -3978,7 +4307,13 @@ Lime.History = class {
 
 			// Handle promise
 			if(this.popstatePromises.length > 0) {
-				this.popstatePromises.pop()();
+
+				const resolve = this.popstatePromises.pop();
+
+				resolve();
+				// Après la suite de la promesse, qui retire la couche quittée
+				Promise.resolve().then(() => this.endReturn(resolve));
+
 			}
 
 			// Ignore inital popstate that some browsers fire on page load
@@ -3990,13 +4325,14 @@ Lime.History = class {
 				return;
 			}
 
+			this.previousTimestamp = this.currentTimestamp;
+			this.currentTimestamp = e.state ?? this.initialTimestamp;
+
+			// Une couche fermée par le script rend l'entrée de la page, sous laquelle son défilement se rangera
 			if(this.ignoreNextPopstate > 0) {
 				this.ignoreNextPopstate--;
 				return;
 			}
-
-			this.previousTimestamp = this.currentTimestamp;
-			this.currentTimestamp = e.state ?? this.initialTimestamp;
 
 			const move = (this.previousTimestamp === null || this.currentTimestamp < this.previousTimestamp) ? 'back' : 'forward';
 
@@ -4009,17 +4345,20 @@ Lime.History = class {
 					this.purgeNextLayer();
 				}
 
-			} else if(move === 'back' && this.forceRefreshOnBack) {
-
-				document.location.reload();
-
 			} else {
-
-				this.forceRefreshOnBack = false;
 
 				if(this.previousTimestamp !== null) {
 					this.saveScroll(this.previousTimestamp);
 				}
+
+				this.arriving = true;
+
+				if(move === 'back' && this.forceRefreshOnBack) {
+					document.location.reload();
+					return;
+				}
+
+				this.forceRefreshOnBack = false;
 
 				const url = location.href;
 				const query = new Ajax.Navigation(document.body);
@@ -4041,13 +4380,63 @@ Lime.History = class {
 
 	};
 
+	/**
+	 * Le navigateur joue un retour plus tard, vers l'entrée qui précédait quand il a été demandé. Une entrée posée
+	 * entre-temps est quittée elle aussi, et le retour qui devait la dépiler quitterait la page. Poser une entrée et
+	 * demander un retour attendent donc la fin du retour en cours, `returnDelay` au plus, dans l'ordre des appels.
+	 *
+	 * `replaceState()` n'attend pas : l'adresse qu'il reçoit se calcule sur celle de la couche qui se ferme, et la page
+	 * prendrait cette adresse.
+	 */
+	static afterReturn(callback) {
+
+		if(this.returning !== null) {
+			this.waiting.push(callback);
+		} else {
+			callback();
+		}
+
+	}
+
+	static endReturn(resolve) {
+
+		if(this.returning === resolve) {
+			this.returning = null;
+			this.playWaiting();
+		}
+
+	}
+
+	static playWaiting() {
+
+		if(this.returning === null && this.waiting.length > 0) {
+
+			// Une entrée que le navigateur refuse ne retient pas la suite
+			try {
+				this.waiting.shift()();
+			} finally {
+				this.playWaiting();
+			}
+
+		}
+
+	}
+
 	static go(number) {
 
 		return new Promise((resolve) => {
 
-			this.popstatePromises.push(resolve);
+			this.afterReturn(() => {
 
-			history.go(-1);
+				this.popstatePromises.push(resolve);
+				this.returning = resolve;
+
+				history.go(-1);
+
+				// Un retour qui ne se joue pas dans la page, quittée puis rendue telle quelle, ne retient pas la suite
+				setTimeout(() => this.endReturn(resolve), this.returnDelay);
+
+			});
 
 		});
 
@@ -4055,12 +4444,21 @@ Lime.History = class {
 
 	static pushState(url) {
 
-		this.previousTimestamp = this.currentTimestamp;
-		this.currentTimestamp = new Date().getTime();
+		this.afterReturn(() => {
 
-		this.saveScroll(this.previousTimestamp);
+			this.previousTimestamp = this.currentTimestamp;
+			this.currentTimestamp = new Date().getTime();
 
-		history.pushState(this.currentTimestamp, '', url);
+			// Un lien suivi avant que le retour n'ait rendu sa page : l'écran n'est pas encore le sien
+			if(this.arriving === false) {
+				this.saveScroll(this.previousTimestamp);
+			}
+
+			this.arriving = false;
+
+			history.pushState(this.currentTimestamp, '', url);
+
+		});
 
 	}
 
@@ -4068,11 +4466,43 @@ Lime.History = class {
 		history.replaceState(history.state, '', url);
 	}
 
+	/**
+	 * `scrollRestoration` à « manual » retient le navigateur, au rechargement, de rendre la position comme de suivre
+	 * l'ancre de l'adresse : la page resterait en haut. La position l'emporte, comme dans un navigateur.
+	 */
+	static reload(scrollY) {
+
+		if(scrollY === null) {
+			document.getElementById(location.hash.substring(1))?.scrollIntoView();
+			return;
+		}
+
+		this.returned = true;
+
+		window.scrollTo(0, scrollY);
+
+		const reached = window.scrollY;
+
+		// Une image qui n'a pas encore sa hauteur laisse la page trop courte
+		if(reached < scrollY) {
+
+			window.addEventListener('load', () => {
+				if(window.scrollY === reached) {
+					window.scrollTo(0, scrollY);
+				}
+			}, {once: true});
+
+		}
+
+	}
+
 	static saveScroll(state) {
 		this.scrolls[state] = window.scrollY;
 	}
 
 	static restoreScroll(state) {
+
+		this.arriving = false;
 
 		const scroll = this.scrolls[state];
 
@@ -4082,13 +4512,64 @@ Lime.History = class {
 
 	}
 
+	/**
+	 * Les défilements passent un rechargement dans le stockage de l'onglet, avec l'entrée qui se recharge : elle seule les
+	 * relit. L'entrée sans horodatage d'une autre page prendrait sinon le défilement de celle-ci. Sous une couche, le
+	 * défilement est celui de la page qui la porte, et l'adresse celle de la couche : il ne se garde pas pour elle.
+	 */
+	static keepScrolls() {
+
+		const {[this.initialTimestamp]: initial, ...scrolls} = this.scrolls;
+
+		// La page rechargée retrouvera l'entrée sans horodatage sous 0 (`init()`)
+		if(initial !== undefined) {
+			scrolls[0] = initial;
+		}
+
+		const scrollY = this.arriving ? (this.scrolls[this.currentTimestamp] ?? null) : window.scrollY;
+
+		const kept = {
+			state: history.state,
+			url: location.href,
+			scrollY: (this.layers.length === 0) ? scrollY : null,
+			scrolls: scrolls
+		};
+
+		// sessionStorage lève dans une fenêtre privée sans stockage ou une iframe isolée
+		try {
+			sessionStorage.setItem(this.scrollsKey, JSON.stringify(kept));
+		} catch(e) {
+		}
+
+	}
+
+	static pullScrolls() {
+
+		let kept = null;
+
+		try {
+			kept = JSON.parse(sessionStorage.getItem(this.scrollsKey));
+		} catch(e) {
+		}
+
+		if(kept?.state !== history.state) {
+			return {scrollY: null, scrolls: {}};
+		}
+
+		return {
+			scrollY: (kept.url === location.href) ? kept.scrollY : null,
+			scrolls: kept.scrolls
+		};
+
+	}
+
 	static getElementsOfLayers() {
 		return this.layers.map(layer => layer.element);
 	}
 
 	static pushLayer(element, onPop, pushUrl, backReload) {
 
-		this.layers.push({
+		const layer = {
 			id: element.id,
 			element: element,
 			onPop: onPop,
@@ -4096,6 +4577,14 @@ Lime.History = class {
 			scrollY: window.scrollY,
 			title: document.title,
 			backReload: backReload
+		};
+
+		this.layers.push(layer);
+
+		// Ce que la couche rendra en se fermant est à la page, pas à la couche qui se ferme encore
+		this.afterReturn(() => {
+			layer.scrollY = window.scrollY;
+			layer.title = document.title;
 		});
 
 		if(pushUrl !== undefined) {

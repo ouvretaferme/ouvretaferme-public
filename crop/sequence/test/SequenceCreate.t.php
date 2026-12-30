@@ -210,5 +210,29 @@ class SequenceCreateTest extends \series\SeriesFixtureTest {
 
 	}
 
+	/** Une culture sur planches demande leur largeur, et le refus dit quoi faire ; une surface libre n'en a pas. */
+	public function testBedWidthIsAskedWithItsMessage(): void {
+
+		$ePlant = $this->createPlant();
+
+		foreach(['' => 'Sequence::bedWidth.required', '0' => 'Sequence::bedWidth.check'] as $bedWidth => $refusal) {
+
+			[$fw] = $this->create(['bedWidth' => (string)$bedWidth] + $this->getInput([[$ePlant, Crop::SOWING]]));
+
+			$this->assertEquals(
+				[$refusal => 'Indiquez la largeur des planches, en centimètres.'],
+				array_column($fw->format(), 1, 0),
+				'largeur postée : '.var_export($bedWidth, TRUE)
+			);
+
+		}
+
+		[$fw, $eSequence] = $this->create(['use' => Sequence::BLOCK, 'bedWidth' => '', 'alleyWidth' => ''] + $this->getInput([[$ePlant, Crop::SOWING]]));
+
+		$this->assertTrue($fw->ok(), 'une surface libre se crée sans largeur de planche');
+		$this->assertEquals(NULL, Sequence::model()->whereId($eSequence['id'])->getValue('bedWidth'), 'aucune largeur ne s\'écrit');
+
+	}
+
 }
 ?>

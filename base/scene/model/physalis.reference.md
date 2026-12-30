@@ -24,7 +24,7 @@ Plant adulte en pleine saison (août à octobre), au potager, cultivé en annuel
 
 ## Couleurs (quatre au plus)
 - Clair : `#9cb27f`, le dessus des feuilles hautes, vert grisé duveteux.
-- Moyen : `#6f8a59`, les feuilles basses et du pourtour, à l'ombre du dôme.
+- Moyen : `#5f7a4a`, les feuilles basses et du pourtour, à l'ombre du dôme.
 - Sombre : `#4e5a36`, les tiges, brun vert, qui se voient sous le feuillage là où pendront les lanternes.
 - Réservé au socle : `#e0a65a`, les lanternes beige orangé, le plus fort contraste du plant.
 
@@ -40,3 +40,7 @@ Plant adulte en pleine saison (août à octobre), au potager, cultivé en annuel
 - Wikipedia, *Physalis peruviana* : feuilles veloutées en cœur, calice en lanterne de papier ([lien](https://en.wikipedia.org/wiki/Physalis_peruviana)).
 - Truffaut, coqueret du Pérou : 80 cm de haut à maturité ([lien](https://www.truffaut.com/coqueret-du-perou-100-graines-physalis-peruviana.html)).
 - Kiepenkerl Physalis (Bloomling) : plantation à 60 × 80 cm ([lien](https://www.bloomling.ch/en-CH/kiepenkerl/physalis-2?sai=334)).
+
+## Version 5.6, 2026-12-22
+- Trait 2 : le dôme est tenu par huit rameaux, quatre feuilles intermédiaires et trois tiges dressées ; une flèche dépasse, imposée par la hauteur du module.
+- Sources : aucune consultée, traits tirés de cette fiche et de mémoire.

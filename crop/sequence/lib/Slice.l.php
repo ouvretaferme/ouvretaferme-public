@@ -87,9 +87,11 @@ class SliceLib extends SliceCrud {
 			throw new \FailException('sequence\Crop::variety.notExists', wrapper: $wrapper);
 		}
 
+		// Deux espèces de la structure peuvent renvoyer à la même espèce du référentiel, et porter chacune cette variété
 		$eVarietyStructure = \plant\Variety::model()
 			->select(\plant\Variety::getSelection())
 			->whereStructure($eCrop['structure'])
+			->wherePlant($eCrop['plant'])
 			->whereFqn($eVarietyReference['fqn'])
 			->get();
 
@@ -110,6 +112,17 @@ class SliceLib extends SliceCrud {
 	private static function getVarietyByCreate(Crop|\series\Cultivation $eCrop, string $name): \plant\Variety {
 
 		$eCrop->expects(['plant', 'structure']);
+
+		// Une variété partagée, sans espèce ni structure, se reprend plutôt que de se doubler dans la structure
+		$eVarietyShared = \plant\Variety::model()
+			->select(\plant\Variety::getSelection())
+			->whereId('IN', [\plant\PlantSetting::VARIETY_MIX, \plant\PlantSetting::VARIETY_UNKNOWN])
+			->whereName($name)
+			->get();
+
+		if($eVarietyShared->notEmpty()) {
+			return $eVarietyShared;
+		}
 
 		// On vérifie par acquit de conscience s'il n'en n'existe pas une du même nom
 		$eVariety = \plant\Variety::model()
@@ -142,7 +155,7 @@ class SliceLib extends SliceCrud {
 				$eVariety->offsetExists('id') === FALSE
 			) {
 
-				\plant\VarietyLib::setReference($eVariety);
+				\plant\VarietyLib::prepareCreate($eVariety);
 
 				try {
 					\plant\Variety::model()->insert($eVariety);
@@ -177,8 +190,8 @@ class SliceLib extends SliceCrud {
 
 	/**
 	 * Une répartition donnée comme l'API la rend, une part par variété (`variety`, `partPercent`,
-	 * `partArea`...), ramenée aux listes parallèles que prepare() lit, celles du formulaire. Une part
-	 * sans variété vaut la variété inconnue, comme une ligne laissée vide à l'écran. Les parts en
+	 * `partArea`...), ramenée aux listes parallèles que prepare() lit, celles du formulaire. Une variété
+	 * null vaut la variété inconnue, comme une ligne laissée vide à l'écran. Les parts en
 	 * plateaux se rangent sous le plateau de la culture (`varietyPartTray[<plateau>]`), comme le
 	 * formulaire les poste. Une variété ou une part d'un autre type passe telle quelle, et isInput()
 	 * la refuse.
@@ -197,9 +210,7 @@ class SliceLib extends SliceCrud {
 
 		foreach(array_values($slices) as $key => $slice) {
 
-			$slice = (array)$slice;
-
-			$variety = $slice['variety'] ?? NULL;
+			$variety = $slice['variety'];
 
 			if($variety === NULL) {
 				$input['variety'][$key] = '';
@@ -345,10 +356,13 @@ class SliceLib extends SliceCrud {
 			}
 
 			if($unit === \series\Cultivation::TRAY) {
-				$part = (float)($input['varietyPartTray'][$eCrop['varietiesTool']['id']][$key] ?? 0.0);
+				$part = $input['varietyPartTray'][$eCrop['varietiesTool']['id']][$key] ?? 0.0;
 			} else {
-				$part = (int)($input['varietyPart'.ucfirst($unit)][$key] ?? 0);
+				$part = $input['varietyPart'.ucfirst($unit)][$key] ?? 0.0;
 			}
+
+			\Filter::normalize('float32', $part);
+			$part = (float)$part;
 
 			if($eCrop instanceof Crop) {
 				$eSlice = new Slice([
@@ -374,6 +388,14 @@ class SliceLib extends SliceCrud {
 
 			if($part <= 0) {
 				throw new \FailException('sequence\Crop::variety.partZero', wrapper: $wrapper);
+			}
+
+			// Un pourcentage et un nombre de plateaux ont une virgule, une surface, une longueur et un nombre de plants n'en ont pas
+			if(
+				in_array($unit, [\series\Cultivation::AREA, \series\Cultivation::LENGTH, \series\Cultivation::PLANT], TRUE) and
+				\Filter::check('int32', $part) === FALSE
+			) {
+				throw new \FailException('sequence\Crop::variety.partInteger', wrapper: $wrapper);
 			}
 
 		}

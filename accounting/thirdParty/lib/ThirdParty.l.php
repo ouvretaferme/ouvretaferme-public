@@ -57,7 +57,7 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 		$properties = ['name', 'legalName', 'siret', 'siren', 'vatNumber'];
 
 		if($origin !== 'api') {
-			$properties = array_merge($properties, ['supplierAccountNumber', 'customerAccountNumber', 'user', 'contactName', 'contactEmail', 'contactPhone', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity', 'legalCityCode', 'profession']);
+			$properties = array_merge($properties, ['country', 'supplierAccountNumber', 'customerAccountNumber', 'user', 'contactName', 'contactEmail', 'contactPhone', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity', 'legalCityCode', 'profession']);
 		}
 
 		return $properties;
@@ -66,7 +66,7 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 
 	public static function getAll(\Search $search): \Collection {
 
-		$search->validateSort(['id', 'name']);
+		$search->validateSort(['id', 'name', 'legalName']);
 
 		if($search->get('direction') === \invoicing\Invoicing::IN) {
 			ThirdParty::model()
@@ -78,12 +78,117 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 				->where('m2.id IS NOT NULL');
 		}
 
+		self::applyName((string)$search->get('name'));
+		self::applyRole($search->get('role'));
+
 		return ThirdParty::model()
 	    ->select(ThirdParty::getSelection())
-	    ->whereName('LIKE', '%'.$search->get('name').'%', if: $search->get('name'))
 	    ->whereSiren('LIKE', '%'.$search->get('siren').'%', if: $search->get('siren'))
 	    ->sort($search->buildSort())
 	    ->getCollection(index: 'id');
+
+	}
+
+	/** Un texte qui commence comme un compte de client ou de fournisseur (411, 401DUPONT) cherche aussi les tiers de ce compte. */
+	public static function isAccountQuery(string $query): bool {
+		return preg_match('/^('.\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS.'|'.\account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS.')[0-9][0-9a-z]*$/i', $query) === 1;
+	}
+
+	private static function applyName(string $name): void {
+
+		if($name === '') {
+			return;
+		}
+
+		if(self::isAccountQuery($name) === FALSE) {
+			ThirdParty::model()->whereName('LIKE', '%'.$name.'%');
+			return;
+		}
+
+		ThirdParty::model()->or(
+			fn() => $this->whereName('LIKE', '%'.$name.'%'),
+			fn() => $this->whereCustomerAccountNumber('LIKE', mb_strtoupper($name).'%'),
+			fn() => $this->whereSupplierAccountNumber('LIKE', mb_strtoupper($name).'%'),
+			...self::getAccountConditions($name)
+		);
+
+	}
+
+	/**
+	 * Les clients ou les fournisseurs : le rôle appris des écritures, le numéro de compte de la fiche, ou une écriture sur un
+	 * compte de cette classe, que le rôle ne compte pas toujours. Un tiers peut être des deux côtés.
+	 */
+	private static function applyRole(?string $role): void {
+
+		if($role === NULL) {
+			return;
+		}
+
+		[$hasRole, $property, $class] = match($role) {
+			'customer' => ['JSON_CONTAINS_PATH(m1.roles, "one", "$.customer")', 'customerAccountNumber', \account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS],
+			'supplier' => ['JSON_CONTAINS_PATH(m1.roles, "one", "$.supplier")', 'supplierAccountNumber', \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS],
+		};
+
+		ThirdParty::model()->or(
+			fn() => $this->where($hasRole),
+			fn() => $this->where('m1.'.$property.' IS NOT NULL'),
+			...self::getAccountConditions($class)
+		);
+
+	}
+
+	/** Les tiers des écritures d'un compte. Une structure sans comptabilité n'a pas de table d'écritures. */
+	private static function getAccountConditions(string $account): array {
+
+		if(\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting'] === FALSE) {
+			return [];
+		}
+
+		$operations = new \journal\OperationModel()
+			->select('thirdParty')
+			->whereAccountLabel('LIKE', $account.'%')
+			->whereThirdParty('!=', NULL)
+			->getSql();
+
+		return [fn() => $this->where(new \Sql('m1.id'), 'IN', $operations)];
+
+	}
+
+	/** Pour chaque tiers, les comptes qui l'ont fait trouver : son nom ne dit pas pourquoi « 411 » le propose. */
+	public static function loadAccountsFound(\Collection $cThirdParty, string $query): void {
+
+		if($cThirdParty->empty() or self::isAccountQuery($query) === FALSE) {
+			return;
+		}
+
+		$accountsByThirdParty = [];
+
+		if(\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting']) {
+
+			$cOperation = \journal\Operation::model()
+				->select(['thirdParty', 'accountLabel'])
+				->whereAccountLabel('LIKE', $query.'%')
+				->whereThirdParty('!=', NULL)
+				->group(['thirdParty', 'accountLabel'])
+				->sort(['accountLabel' => SORT_ASC])
+				->getCollection();
+
+			foreach($cOperation as $eOperation) {
+				$accountsByThirdParty[$eOperation['thirdParty']['id']][] = $eOperation['accountLabel'];
+			}
+
+		}
+
+		foreach($cThirdParty as $eThirdParty) {
+
+			$accountNumbers = array_filter(
+				[$eThirdParty['customerAccountNumber'], $eThirdParty['supplierAccountNumber']],
+				fn(?string $accountNumber) => $accountNumber !== NULL and str_starts_with($accountNumber, mb_strtoupper($query))
+			);
+
+			$eThirdParty['accountsFound'] = array_values(array_unique([...$accountNumbers, ...$accountsByThirdParty[$eThirdParty['id']] ?? []]));
+
+		}
 
 	}
 
@@ -318,7 +423,7 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 	}
 
 	/** Le tiers qui porte le SIREN du client, sinon celui de son nom. */
-	private static function getByCustomer(\selling\Customer $eCustomer): ThirdParty {
+	public static function getByCustomer(\selling\Customer $eCustomer): ThirdParty {
 
 		$eThirdParty = self::getByCustomerSiren($eCustomer);
 
@@ -611,8 +716,8 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 	}
 
 	/**
-	 * Apprend les memos et l'empreinte d'un cashflow pour un tiers (rapprochement). Recharge le tiers
-	 * avec ses memos/fingerprints pour ne pas dépendre de l'état passé par l'appelant.
+	 * Apprend les memos et l'empreinte d'un cashflow pour un tiers (rapprochement). Les compteurs se
+	 * relisent sous verrou, deux rapprochements simultanés du même tiers perdant sinon un incrément.
 	 * À appeler une fois par (cashflow, tiers) rapproché.
 	 */
 	public static function learnFromCashflow(\bank\Cashflow $eCashflow, ThirdParty $eThirdParty): void {
@@ -621,114 +726,20 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 			return;
 		}
 
-		$eThirdParty = self::getById($eThirdParty['id'], ['id', 'memos', 'fingerprints']);
-		if($eThirdParty->empty()) {
-			return;
-		}
+		$eThirdPartyLocked = new ThirdParty(['id' => $eThirdParty['id']]);
 
-		$eThirdParty = self::recalculateMemos($eCashflow, $eThirdParty);
-		$eThirdParty = self::recalculateFingerprint($eCashflow, $eThirdParty);
-		self::update($eThirdParty, ['memos', 'fingerprints']);
-	}
+		ThirdParty::model()->beginTransaction();
 
-	/**
-	 * Le(s) tiers auxquels chaque cashflow est affecté (via ses écritures). Un cashflow peut porter
-	 * plusieurs écritures d'un même tiers (principale + TVA + banque) : on ne retient qu'une fois
-	 * chaque tiers, car un memo/une empreinte est une propriété du MOUVEMENT bancaire, pas de l'écriture.
-	 * → cashflowId => [thirdPartyId => TRUE]
-	 */
-	private static function getCashflowThirdParties(): array {
+			if(ThirdParty::model()->reloadForUpdate($eThirdPartyLocked, ['memos', 'fingerprints'])) {
 
-		$cOperationCashflow = \journal\OperationCashflow::model()
-			->select(['operation', 'cashflow'])
-			->getCollection();
+				$eThirdPartyLocked = self::recalculateMemos($eCashflow, $eThirdPartyLocked);
+				$eThirdPartyLocked = self::recalculateFingerprint($eCashflow, $eThirdPartyLocked);
+				self::update($eThirdPartyLocked, ['memos', 'fingerprints']);
 
-		$cOperation = \journal\Operation::model()
-			->select(['id', 'thirdParty'])
-			->whereThirdParty('!=', NULL)
-			->getCollection(index: 'id');
-
-		$byCashflow = [];
-		foreach($cOperationCashflow as $eOperationCashflow) {
-
-			$operationId = $eOperationCashflow['operation']['id'];
-
-			if($cOperation->offsetExists($operationId) === FALSE) {
-				continue;
 			}
 
-			$byCashflow[$eOperationCashflow['cashflow']['id']][$cOperation[$operationId]['thirdParty']['id']] = TRUE;
-		}
+		ThirdParty::model()->commit();
 
-		return $byCashflow;
-	}
-
-	/**
-	 * Reconstruit toutes les empreintes des tiers, une fois par (cashflow, tiers). Idempotent.
-	 * À lancer après l'ajout de la colonne (la structure doit être connectée).
-	 */
-	public static function rebuildFingerprints(): void {
-
-		$byCashflow = self::getCashflowThirdParties();
-		$cCashflow = \bank\Cashflow::model()
-			->select(['id', 'memo', 'name'])
-			->whereId('IN', array_keys($byCashflow))
-			->getCollection(index: 'id');
-
-		$byThirdParty = [];
-		foreach($byCashflow as $cashflowId => $thirdPartyIds) {
-
-			if($cCashflow->offsetExists($cashflowId) === FALSE) {
-				continue;
-			}
-
-			$fingerprint = self::fingerprint($cCashflow[$cashflowId]->getMemo());
-			if($fingerprint === '') {
-				continue;
-			}
-
-			foreach(array_keys($thirdPartyIds) as $thirdPartyId) {
-				$byThirdParty[$thirdPartyId][$fingerprint] = ($byThirdParty[$thirdPartyId][$fingerprint] ?? 0) + 1;
-			}
-		}
-
-		foreach($byThirdParty as $thirdPartyId => $fingerprints) {
-			self::update(new ThirdParty(['id' => $thirdPartyId, 'fingerprints' => $fingerprints]), ['fingerprints']);
-		}
-	}
-
-	/**
-	 * Reconstruit tous les memos des tiers, une fois par (cashflow, tiers), depuis le libellé bancaire.
-	 * Idempotent, et nettoie au passage les termes « fantômes » d'écritures supprimées.
-	 */
-	public static function rebuildMemos(): void {
-
-		$byCashflow = self::getCashflowThirdParties();
-		$cCashflow = \bank\Cashflow::model()
-			->select(['id', 'memo', 'name'])
-			->whereId('IN', array_keys($byCashflow))
-			->getCollection(index: 'id');
-
-		$eThirdPartyById = [];
-		foreach($byCashflow as $cashflowId => $thirdPartyIds) {
-
-			if($cCashflow->offsetExists($cashflowId) === FALSE) {
-				continue;
-			}
-
-			foreach(array_keys($thirdPartyIds) as $thirdPartyId) {
-
-				if(isset($eThirdPartyById[$thirdPartyId]) === FALSE) {
-					$eThirdPartyById[$thirdPartyId] = new ThirdParty(['id' => $thirdPartyId, 'memos' => []]);
-				}
-
-				$eThirdPartyById[$thirdPartyId] = self::recalculateMemos($cCashflow[$cashflowId], $eThirdPartyById[$thirdPartyId]);
-			}
-		}
-
-		foreach($eThirdPartyById as $eThirdParty) {
-			self::update($eThirdParty, ['memos']);
-		}
 	}
 
 	/**
@@ -746,8 +757,8 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 	}
 
 	/**
-	 * Enregistre le rôle déduit du compte d'une écriture. Le tiers d'une écriture n'est bâti que sur
-	 * son id (cast element de build()) : on le recharge avec ses rôles, sinon l'update les écraserait.
+	 * Enregistre le rôle déduit du compte d'une écriture. Les rôles se relisent sous verrou : l'update
+	 * réécrit le compteur entier, qu'une autre écriture du même tiers peut compter en même temps.
 	 */
 	public static function learnRoleFromOperation(ThirdParty $eThirdParty, ?string $accountNumber): void {
 
@@ -755,13 +766,15 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 			return;
 		}
 
-		$eThirdParty = self::getById($eThirdParty['id'], ['id', 'roles']);
+		$eThirdPartyLocked = new ThirdParty(['id' => $eThirdParty['id']]);
 
-		if($eThirdParty->empty()) {
-			return;
-		}
+		ThirdParty::model()->beginTransaction();
 
-		self::update(self::recalculateRoles($eThirdParty, $accountNumber), ['roles']);
+			if(ThirdParty::model()->reloadForUpdate($eThirdPartyLocked, ['roles'])) {
+				self::update(self::recalculateRoles($eThirdPartyLocked, $accountNumber), ['roles']);
+			}
+
+		ThirdParty::model()->commit();
 
 	}
 
@@ -1668,17 +1681,39 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 
 	}
 
+	/**
+	 * La page a jugé acceptDelete() avant la transaction : la garde se rejuge sur la ligne verrouillée, et
+	 * voit ce qui a été validé entre les deux. Une écriture, un compte, une ligne de caisse, une affectation,
+	 * une trame ou un client en cours d'ajout pendant la suppression ne sont pas vus : leurs écrivains ne
+	 * relisent pas le tiers sous verrou avant d'écrire. Les écritures ne se verrouillent pas ici, faute
+	 * d'index qui commence par le tiers : le verrou bloquerait tout le journal, et une saisie, qui verrouille
+	 * le tiers après son écriture, s'y interbloquerait. Un refus valide la transaction sans rien avoir
+	 * écrit, un rollBack défaisant aussi celle de l'appelant.
+	 */
 	public static function delete(ThirdParty $e): void {
 
-		if(
-			\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting'] and
-			\journal\PatternThirdParty::model()->whereThirdParty($e)->exists()
-		) {
-			ThirdParty::fail('deletePatternUsed');
-			return;
-		}
-
 		ThirdParty::model()->beginTransaction();
+
+			// Un double envoi trouve la ligne déjà supprimée, et ne doit pas journaliser une seconde suppression
+			if(ThirdParty::model()->reloadForUpdate($e, ['electronicAddresses']) === FALSE) {
+				ThirdParty::model()->commit();
+				throw new \NotExistsAction('ThirdParty #'.$e['id']);
+			}
+
+			if($e->acceptDelete() === FALSE) {
+				ThirdParty::fail('deleteUsed');
+				ThirdParty::model()->commit();
+				return;
+			}
+
+			if(
+				\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting'] and
+				\journal\PatternThirdParty::model()->whereThirdParty($e)->exists()
+			) {
+				ThirdParty::fail('deletePatternUsed');
+				ThirdParty::model()->commit();
+				return;
+			}
 
 			parent::delete($e);
 
@@ -1710,12 +1745,21 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 			->whereCustomerElectronicAddress('!=', NULL)
 			->getColumn('customerElectronicAddress');
 
-		$eThirdParty = self::getById($eThirdParty['id']);
+		// La liste se réécrit entière : relue sous verrou, elle garde une adresse ajoutée en même temps
+		$eThirdPartyLocked = new ThirdParty(['id' => $eThirdParty['id']]);
 
-		$electronicAddresses = array_unique(array_merge($eThirdParty['electronicAddresses'], $electronicAddresses));
-		sort($electronicAddresses);
+		ThirdParty::model()->beginTransaction();
 
-		ThirdParty::model()->update($eThirdParty, ['electronicAddresses' => $electronicAddresses]);
+			if(ThirdParty::model()->reloadForUpdate($eThirdPartyLocked, ['electronicAddresses'])) {
+
+				$electronicAddresses = array_unique(array_merge($eThirdPartyLocked['electronicAddresses'], $electronicAddresses));
+				sort($electronicAddresses);
+
+				ThirdParty::model()->update($eThirdPartyLocked, ['electronicAddresses' => $electronicAddresses]);
+
+			}
+
+		ThirdParty::model()->commit();
 
 	}
 
@@ -1741,20 +1785,27 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 			return;
 		}
 
-		if($eThirdParty['electronicAddresses'] === NULL) {
-			$eThirdParty['electronicAddresses'] = [];
-		}
+		// L'annuaire se consulte avant le verrou, qu'il tiendrait le temps d'un appel réseau. La liste se
+		// réécrit entière : relue sous verrou, elle garde une adresse ajoutée ou retirée en même temps.
+		ThirdParty::model()->beginTransaction();
 
-		if(in_array($electronicAddress, $eThirdParty['electronicAddresses'])) {
-			return;
-		}
+			if(
+				ThirdParty::model()->reloadForUpdate($eThirdParty, ['electronicAddresses']) === FALSE or
+				in_array($electronicAddress, $eThirdParty['electronicAddresses'] ?? [])
+			) {
+				ThirdParty::model()->commit();
+				return;
+			}
 
-		$eThirdParty['electronicAddresses'][] = $electronicAddress;
-		sort($eThirdParty['electronicAddresses']);
+			$eThirdParty['electronicAddresses'] ??= [];
+			$eThirdParty['electronicAddresses'][] = $electronicAddress;
+			sort($eThirdParty['electronicAddresses']);
 
-		ThirdParty::model()->update($eThirdParty, $eThirdParty->extracts(['electronicAddresses']));
+			ThirdParty::model()->update($eThirdParty, $eThirdParty->extracts(['electronicAddresses']));
 
-		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_THIRD_PARTY_ADDRESS_ADD, ['thirdParty' => $eThirdParty, 'address' => $electronicAddress]);
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_THIRD_PARTY_ADDRESS_ADD, ['thirdParty' => $eThirdParty, 'address' => $electronicAddress]);
+
+		ThirdParty::model()->commit();
 
 	}
 
@@ -1764,36 +1815,50 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 	 */
 	public static function deleteForeignElectronicAddresses(ThirdParty $eThirdParty, array $electronicAddresses): void {
 
-		$eThirdParty['electronicAddresses'] = array_values(array_diff($eThirdParty['electronicAddresses'], $electronicAddresses));
+		// La liste se réécrit entière : relue sous verrou, elle garde une adresse ajoutée en même temps
+		ThirdParty::model()->beginTransaction();
 
-		ThirdParty::model()->update($eThirdParty, $eThirdParty->extracts(['electronicAddresses']));
+			if(ThirdParty::model()->reloadForUpdate($eThirdParty, ['electronicAddresses'])) {
+
+				$eThirdParty['electronicAddresses'] = array_values(array_diff($eThirdParty['electronicAddresses'] ?? [], $electronicAddresses));
+
+				ThirdParty::model()->update($eThirdParty, $eThirdParty->extracts(['electronicAddresses']));
+
+			}
+
+		ThirdParty::model()->commit();
 
 	}
 
+	/**
+	 * La liste et l'usage de l'adresse se jugent sous verrou : la liste se réécrit entière, et une adresse
+	 * ajoutée en même temps resterait sinon hors de celle qu'on écrit.
+	 */
 	public static function deleteElectronicAddress(ThirdParty $eThirdParty, string $electronicAddress): void {
 
-		if(empty($eThirdParty['electronicAddresses']) or in_array($electronicAddress, $eThirdParty['electronicAddresses']) === FALSE) {
-			return;
-		}
+		ThirdParty::model()->beginTransaction();
 
-		// On vérifie qu'elle n'a pas été utilisée quelque part
-		if(AddressLib::isAddressUsed($electronicAddress)) {
-			\Fail::log('Address::alreadyInUse');
-			return;
-		}
+			if(
+				ThirdParty::model()->reloadForUpdate($eThirdParty, ['electronicAddresses']) === FALSE or
+				in_array($electronicAddress, $eThirdParty['electronicAddresses'] ?? []) === FALSE
+			) {
+				ThirdParty::model()->commit();
+				return;
+			}
 
-		$key = array_search($electronicAddress, $eThirdParty['electronicAddresses']);
-		if($key === FALSE) {
-			return;
-		}
+			if(AddressLib::areAddressesUsed(\structure\Structure::getConnected(), [$electronicAddress])) {
+				\Fail::log('Address::alreadyInUse');
+				ThirdParty::model()->commit();
+				return;
+			}
 
-		unset($eThirdParty['electronicAddresses'][$key]);
-		$eThirdParty['electronicAddresses'] = array_unique($eThirdParty['electronicAddresses']);
-		sort($eThirdParty['electronicAddresses']);
+			$eThirdParty['electronicAddresses'] = array_values(array_diff($eThirdParty['electronicAddresses'], [$electronicAddress]));
 
-		ThirdParty::model()->update($eThirdParty, $eThirdParty->extracts(['electronicAddresses']));
+			ThirdParty::model()->update($eThirdParty, $eThirdParty->extracts(['electronicAddresses']));
 
-		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_THIRD_PARTY_ADDRESS_DELETE, ['thirdParty' => $eThirdParty, 'address' => $electronicAddress]);
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_THIRD_PARTY_ADDRESS_DELETE, ['thirdParty' => $eThirdParty, 'address' => $electronicAddress]);
+
+		ThirdParty::model()->commit();
 
 	}
 
@@ -1968,7 +2033,10 @@ class ThirdPartyLib extends \thirdParty\ThirdPartyCrud {
 	public static function getCustomersByThirdParty(ThirdParty $eThirdParty): \Collection {
 
 		return \selling\Customer::model()
-			->select(\selling\Customer::getSelection())
+			->select(\selling\Customer::getSelection() + [
+				'invoiceCountry' => \user\CountryElement::getSelection(),
+				'deliveryCountry' => \user\CountryElement::getSelection(),
+			])
 			->whereStructure(\structure\Structure::getConnected())
 			->whereThirdParty($eThirdParty)
 			->getCollection();

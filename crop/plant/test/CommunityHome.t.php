@@ -217,7 +217,7 @@ class CommunityHomeTest extends \Test {
 
 		$home = CommunityHomeLib::buildHome($cPlant, $table, 3, FALSE, NULL, $this->getSearch());
 
-		$html = new CommunityHomeUi()->get(new \structure\Structure(['id' => 77]), $home, $this->getFilters(['month' => 3]), $this->getSearch());
+		$html = new CommunityHomeUi()->get(new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]), $home, $this->getFilters(['month' => 3]), $this->getSearch());
 
 		$this->assertTrue(str_contains($html, '/ferme/77/bibliotheque/navet?actionShown=planting&month=3&tab=slots#community-slot-3'));
 
@@ -365,7 +365,7 @@ class CommunityHomeTest extends \Test {
 		$cPlant[1]['isFallback'] = FALSE;
 
 		$html = new CommunityHomeUi()->get(
-			new \structure\Structure(['id' => 77]),
+			new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]),
 			['month' => 3, 'climate' => NULL, 'isAvailable' => TRUE, 'cPlant' => $cPlant, 'hasGreenhouse' => FALSE, 'structuresPeak' => 20],
 			$this->getFilters(['month' => 3, 'seasonCreate' => 2026]),
 			$this->getSearch()
@@ -384,7 +384,7 @@ class CommunityHomeTest extends \Test {
 	// L'échantillon revient de l'espèce ; sa conduite et le tri de ses variétés n'y reviennent pas, ceux de l'arrivée si.
 	public function testUrlHomeKeepsTheSampleAndTheChoicesOfTheHome(): void {
 
-		$eStructure = new \structure\Structure(['id' => 77]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]);
 
 		$url = CommunityUi::urlHome($eStructure, [
 			'month' => 3, 'harvest' => 1, 'plant' => 'laitue', 'mode' => 'greenhouse', 'altitude' => '0-400', 'climateRequested' => 'all',
@@ -402,7 +402,7 @@ class CommunityHomeTest extends \Test {
 
 		$ePlant = new \reference\Plant(['fqn' => 'navet', 'conduct' => self::SOWING, 'isConductDefault' => FALSE]);
 
-		$url = CommunityMonthUi::urlPlant(new \structure\Structure(['id' => 77]), $ePlant, $this->getFilters(['actionHome' => \series\Cultivation::SOWING, 'sortHome' => 'structures-', 'mode' => 'greenhouse']));
+		$url = CommunityMonthUi::urlPlant(new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]), $ePlant, $this->getFilters(['actionHome' => \series\Cultivation::SOWING, 'sortHome' => 'structures-', 'mode' => 'greenhouse']));
 
 		$this->assertEquals('/ferme/77/bibliotheque/navet?mode=greenhouse&action=sowing&actionHome=sowing&sortHome=structures-', $url);
 
@@ -413,7 +413,7 @@ class CommunityHomeTest extends \Test {
 	// au repos dans les deux cas. Sous une implantation choisie à l'arrivée, il la demande.
 	public function testRowOfTheYearLeavesTheDefaultConductToThePage(): void {
 
-		$eStructure = new \structure\Structure(['id' => 77]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]);
 		$cPlant = $this->getPlants([1 => 'Navet']);
 		$cPlant[1]['fqn'] = 'navet';
 		$table = $this->getTable([1 => $this->getMonths([3 => 20])], [
@@ -480,7 +480,7 @@ class CommunityHomeTest extends \Test {
 
 	public function testPlantOfTheAddressIsInThePath(): void {
 
-		$eStructure = new \structure\Structure(['id' => 77]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]);
 
 		$this->assertEquals('/ferme/77/bibliotheque/pomme-de-terre', CommunityUi::urlCropPlan($eStructure, [], ['plant' => 'pomme-de-terre']));
 		$this->assertEquals('/ferme/77/bibliotheque/laitue?mode=greenhouse', CommunityUi::urlCropPlan($eStructure, ['plant' => 'laitue', 'mode' => 'greenhouse'], []), 'l\'espèce des filtres');

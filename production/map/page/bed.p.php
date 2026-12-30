@@ -86,6 +86,11 @@ new \map\BedPage(fn($data) => \structure\StructureLib::load($data))
 
 		$e->validate('canWrite');
 
+		// Une planche supprimée n'est gardée que pour l'historique des séries qui l'ont occupée
+		if($e['status'] === \map\Bed::DELETED) {
+			throw new NotExistsAction($e);
+		}
+
 	})
 	->update(function($data) {
 
@@ -130,9 +135,13 @@ new \map\BedPage(fn($data) => \structure\StructureLib::load($data))
 			->validate('canWrite')
 			->validateProperty('structure', $data->eStructure);
 
+		$fw = new \FailWatch();
+
 		if($data->e->is($eBed2) === FALSE) {
 			\map\BedLib::swapSeries($data->season, $data->e, $eBed2);
 		}
+
+		$fw->validate();
 
 		throw new ReloadAction();
 
@@ -361,7 +370,9 @@ $putBedsTouched = function($data, \Collection $cBed) {
 		\map\PlotLib::putFromZone($data->cZone, season: $data->season);
 
 	}))
-	->get('updateSeasonCollection', fn($data) => $updateCollection($data))
+	->get('updateSeasonCollection', fn($data) => $updateCollection($data, function($data) {
+		$data->eBedSeason = \map\BedLib::getSeasonCommon($data->ePlot, $data->cBed);
+	}))
 	->post('doUpdateSeasonCollection', function($data) use($loadDrawingMap) {
 
 		// La saison que la réponse rend se lit avant d'écrire, comme pour les dimensions
@@ -369,17 +380,19 @@ $putBedsTouched = function($data, \Collection $cBed) {
 
 		$fw = new \FailWatch();
 
-		$e = new \map\Bed([
-			'plot' => $data->ePlot
-		]);
-
-		$e->build(['seasonFirst', 'seasonLast'], $_POST);
-
 		$c = \map\BedLib::buildIds($data->ePlot, POST('ids', 'array'));
 
 		$fw->validate();
 
-		\map\BedLib::updateCollection($c, $e, ['seasonFirst', 'seasonLast']);
+		$e = \map\BedLib::getSeasonCommon($data->ePlot, $c);
+
+		$properties = \map\BedLib::getPropertiesUpdateSeason($e, $_POST);
+
+		$e->build($properties, $_POST);
+
+		$fw->validate();
+
+		\map\BedLib::updateSeasonCollection($c, $e, $properties);
 
 		$fw->validate();
 

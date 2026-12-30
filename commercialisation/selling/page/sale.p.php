@@ -1,5 +1,41 @@
 <?php
 /**
+ * Une vente qui a changé depuis la lecture du lot garde son état, et les autres passent : le succès dit combien n'ont
+ * pas été modifiées, et le refus vient seul quand aucune ne passe.
+ */
+function sellingSaleUpdateStatusCollection(\Collection $cSale, string $status): never {
+
+	$cSaleSkipped = new \Collection();
+
+	$fw = new \FailWatch();
+
+	\selling\SaleLib::updatePreparationStatusCollection($cSale, $status, $cSaleSkipped);
+
+	$fw->validate();
+
+	throw $cSaleSkipped->empty() ?
+		new \ReloadAction() :
+		new \ReloadAction('selling', 'Sale::statusSkippedCollection', [$cSaleSkipped->count()]);
+
+}
+
+/**
+ * Les ventes du lot qui ne sont pas encore dans l'état demandé. Quand il n'en reste aucune, un premier envoi ou un autre
+ * appareil l'a déjà posé : la page se recharge et le montre, sans refus.
+ */
+function sellingSaleGetInOtherStatus(\Collection $cSale, string $status): \Collection {
+
+	$cSaleOther = $cSale->find(fn(\selling\Sale $eSale) => $eSale['preparationStatus'] !== $status);
+
+	if($cSaleOther->empty()) {
+		throw new \ReloadAction();
+	}
+
+	return $cSaleOther;
+
+}
+
+/**
  * La ligne de cahier d'un remboursement dont l'avoir est à créer depuis cette vente, vide sinon : un identifiant posté
  * qui ne désigne pas une telle ligne ne change rien.
  */
@@ -56,6 +92,11 @@ new \selling\SalePage()
 
 	})
 	->create(function($data) {
+
+		if($data->eStructure->isVatAccountingConfigured() === FALSE) {
+			\structure\StructureLib::loadAccounting($data->eStructure);
+			throw new ViewAction($data, ':createVat');
+		}
 
 		if($data->e->isComposition()) {
 
@@ -118,13 +159,22 @@ new \selling\SalePage()
 
 		throw new \ViewAction($data);
 
-	})
+	}, validate: ['canCreate', 'acceptCreatePanel'])
 	->doCreate(function($data) {
+
+		if($data->e->isComposition() === FALSE) {
+			throw new RedirectAction(\selling\SaleUi::url($data->e).'?success=selling\\Sale::created');
+		}
+
+		// Le producteur parti d'une distribution d'AMAP y revient, dans le contrat d'où il est parti
+		$eDistributionHolder = \amap\DistributionContentLib::getOrigin($data->e['compositionOf'], POST('origin', '?int'), POST('originContract', '?int'));
+
 		throw new RedirectAction(
-			$data->e->isComposition() ?
+			$eDistributionHolder->empty() ?
 				\selling\CompositionUi::urlOf($data->e, $data->e['compositionOf']).'success=selling\\Sale::createdComposition' :
-				\selling\SaleUi::url($data->e).'?success=selling\\Sale::created'
+				\amap\ContractUi::urlDistributionDate($eDistributionHolder['producer'], $eDistributionHolder['eContract'], $eDistributionHolder['distribution'], 'selling\\Sale::createdComposition')
 		);
+
 	});
 
 
@@ -188,7 +238,11 @@ new Page(function($data) {
 			$cCustomer->count() === 1 and
 			$eCustomer['destination'] === \selling\Customer::COLLECTIVE
 		) {
-			throw new RedirectAction('/selling/sale:create?structure='.$data->eStructure['id'].'&customer='.$eCustomer['id']);
+			// Le formulaire du client collectif part du même endroit (`SaleLib::fillForCreate()`)
+			throw new RedirectAction('/selling/sale:create?'.http_build_query(
+				['structure' => $data->eStructure['id'], 'customer' => $eCustomer['id']] +
+				array_intersect_key($_GET, array_flip(['shopDate', 'catalog', 'basket']))
+			));
 		}
 
 		$data->e = new \selling\Sale([
@@ -199,7 +253,12 @@ new Page(function($data) {
 			'comment' => NULL
 		]);
 
-		$data->e->validate('canCreate', 'acceptCreate');
+		$data->e->validate('canCreate', 'acceptCreatePanel');
+
+		if($data->eStructure->isVatAccountingConfigured() === FALSE) {
+			\structure\StructureLib::loadAccounting($data->eStructure);
+			throw new ViewAction($data, ':createVat');
+		}
 
 		\selling\SaleLib::fillForCreate($data->e);
 		\selling\ItemLib::fillSold($data->e);
@@ -321,10 +380,17 @@ new Page(function($data) {
 	// « Composer un panier » depuis un catalogue choisit d'abord le panier, quand la structure en a plusieurs de son type
 	->get('createComposition', function($data) {
 
-		new \selling\Sale([
+		$data->e = new \selling\Sale([
 			'structure' => $data->eStructure,
 			'profile' => \selling\Sale::COMPOSITION
-		])->validate('canCreate', 'acceptCreate');
+		]);
+
+		$data->e->validate('canCreate', 'acceptCreatePanel');
+
+		if($data->eStructure->isVatAccountingConfigured() === FALSE) {
+			\structure\StructureLib::loadAccounting($data->eStructure);
+			throw new ViewAction($data, ':createVat');
+		}
 
 		$data->eCatalog = \catalog\CatalogLib::getById(GET('catalog'))
 			->validateProperty('structure', $data->eStructure)
@@ -430,8 +496,14 @@ new Page(function($data) {
 		}
 
 		if(POST('register')) {
-			\structure\StructureLib::connectDatabase($data->eStructure);
-			$eRegister = \cash\RegisterLib::getById(POST('register'));
+
+			// Une caisse inconnue ne s'ignore pas : les ventes se créeraient sans le règlement qu'elle leur donne
+			$eRegister = \structure\StructureLib::runAccounting(
+				$data->eStructure,
+				fn() => \cash\RegisterLib::getById(POST('register'))->validate(),
+				fn() => throw new NotExistsAction('Cash register')
+			);
+
 		} else {
 			$eRegister = NULL;
 		}
@@ -468,7 +540,7 @@ new Page(function($data) {
 
 				\selling\SaleLib::create($eSale, eMethod: $eMethod);
 
-				if($eRegister !== NULL and $eRegister->notEmpty()) {
+				if($eRegister !== NULL) {
 
 					$paymentInput = [
 						'id' => $eSale['id'],
@@ -484,9 +556,10 @@ new Page(function($data) {
 				}
 			}
 
-		\selling\Sale::model()->commit();
+			// Le règlement d'une caisse se refuse sans lever : aucune vente de la sélection ne reste alors sans lui
+			$fw->validate(onKo: fn() => \selling\Sale::model()->rollBack());
 
-		$fw->validate();
+		\selling\Sale::model()->commit();
 
 		throw new RedirectAction(
 			$cSale->count() > 1 ?
@@ -505,14 +578,21 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 	->read('updateDiscount', fn($data) => throw new ViewAction($data), addValidate: ['acceptMarketDiscount'])
 	// `validate:` et non `addValidate:` comme sa voisine : la remise ne vise qu'une vente de marché, que
 	// le `canUpdate` du défaut refuse (`Sale::canUpdate()`). Le droit revient donc seul, par `canWrite`.
-	->doUpdateProperties('doUpdateDiscount', ['discountValue', 'discountPercent'], fn() => throw new ReloadAction(highlight: ['#market-summary-total']), validate: ['canWrite', 'acceptMarketDiscount'])
+	// `lock` relit sous verrou ce que juge `acceptMarketDiscount()` : une vente réglée ou clôturée entre la lecture de
+	// la page et l'écriture refuse la remise
+	->doUpdateProperties('doUpdateDiscount', ['discountValue', 'discountPercent'], fn() => throw new ReloadAction(highlight: ['#market-summary-total']), validate: ['canWrite', 'acceptMarketDiscount'], lock: ['profile', 'paymentStatus', 'closed'])
 	->write('doRound', function($data) {
 
 		if($data->e['structure']->conf(\selling\Configuration::class)->acceptRound() === FALSE) {
 			throw new NotExistsAction();
 		}
 
-		\selling\SaleLib::round($data->e);
+		$fw = new FailWatch();
+
+		// La garde de la page s'est jugée avant la transaction : la vente se rejuge sous son verrou
+		\selling\SaleLib::round($data->e, checkOpen: TRUE);
+
+		$fw->validate();
 
 		throw new ReloadAction(highlight: ['#market-summary-total']);
 
@@ -546,6 +626,16 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 			throw new TemporaryRedirectAction('/vente/'.$data->e['marketParent']['id'].'/marche/vente/'.$data->e['id']);
 		}
 
+		// La souscription d'un abonnement se lit et se règle sur sa fiche. En 302 et non en 301, que le navigateur garderait :
+		// une structure dont les abonnements se ferment ne retrouverait plus sa vente
+		if(
+			$data->e->isPassSubscription() and
+			\pass\PassSetting::isActive($data->eStructure) and
+			$data->eStructure->canSelling()
+		) {
+			throw new RedirectAction(\pass\PassUi::url($data->e['pass']).LIME_REQUEST_ARGS, 'replace', 'HTTP/1.1 302 Found');
+		}
+
 		$data->cItem = \selling\ItemLib::getBySale($data->e, withIngredients: TRUE);
 		\selling\GridLib::applyPriceStepsByCustomer($data->cItem, $data->e['customer'], $data->e['type']);
 
@@ -557,6 +647,8 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		$data->ccSaleMarket = \selling\SaleLib::getByParent($data->e);
 		$data->cHistory = \selling\HistoryLib::getBySale($data->e);
 		$data->ccPdf = \selling\PdfLib::getBySale($data->e);
+
+		\pass\PassLib::fillInvoiceRefusals(new Collection([$data->e]));
 
 		$data->e['shopPoint'] = \shop\PointLib::getById($data->e['shopPoint']);
 		$data->e['cLink'] = \payment\LinkLib::getByElement($data->e);
@@ -586,7 +678,15 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		$passActive = \pass\PassSetting::isActive($data->eStructure);
 
 		$data->e['ePassDelivery'] = ($passActive and $data->e->isPass()) ? \pass\DeliveryLib::getForSale($data->e) : new \pass\Delivery();
-		$data->e['ePassCredited'] = ($passActive and $data->e->isCreditNote() and $data->e->hasPass()) ? \pass\PassLib::getById($data->e['pass']['id'], ['id', 'offer' => ['name']]) : new \pass\Pass();
+		$data->e['ePassCredited'] = ($passActive and $data->e->isCreditNote() and $data->e->hasPass()) ? \pass\PassLib::getById($data->e['pass']['id'], ['id', 'offer' => ['name'], 'sale' => ['document']]) : new \pass\Pass();
+
+		// Le titre d'un avoir nomme la vente qu'il corrige (`SaleUi::getTitle()`). `duplicateOf` désigne aussi l'original d'une
+		// copie : celle d'un avoir ou d'un marché ne corrige aucune vente, et son titre garde son seul numéro
+		$eSaleOrigin = ($data->e->isCreditNote() and $data->e->isMarket() === FALSE and $data->e['duplicateOf']->notEmpty()) ?
+			\selling\SaleLib::getById($data->e['duplicateOf']['id'], ['id', 'document', 'priceExcludingVat']) :
+			new \selling\Sale();
+
+		$data->e['eSaleOrigin'] = ($eSaleOrigin->notEmpty() and $eSaleOrigin->isCreditNote() === FALSE) ? $eSaleOrigin : new \selling\Sale();
 
 		if($data->e->isImported() or \external\ExternalSetting::acceptStructure($data->eStructure)) {
 			\structure\StructureLib::connectDatabase($data->eStructure);
@@ -761,7 +861,10 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 			\selling\Pdf::DELIVERY_NOTE =>'Pdf::deliveryNoteSent'
 		});
 	})
-	->quick(['deliveredAt', 'shipping'], validate: ['canUpdate', 'isOpen'])
+	// `lock` relit sous verrou ce que jugent `canUpdate()`, `isOpen()` et `acceptUpdateComposition()`, et `statusAt` que
+	// rejuge l'étape de `deliveredAt` : une vente livrée, annulée, facturée ou clôturée entre sa lecture par la requête et
+	// l'écriture refuse la date et les frais de livraison
+	->quick(['deliveredAt', 'shipping'], validate: ['canUpdate', 'acceptUpdate', 'isOpen'], lock: ['profile', 'preparationStatus', 'closed', 'invoice', 'deliveredAt', 'statusAt'])
 	->update(function($data) {
 
 		$data->e['cPoint'] = \shop\PointLib::getAlphabeticalBySale($data->e);
@@ -794,12 +897,14 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		throw new ViewAction($data);
 
 	})
-	->update(\payment\PaymentPageLib::updatePayment(), page: 'updatePayment', validate: ['canWrite', 'acceptUpdatePayment', 'acceptManualPayment'])
-	->write('doUpdatePaymentCollection', \payment\PaymentPageLib::doUpdatePaymentCollection(), validate: ['canWrite', 'acceptUpdatePayment'])
-	->write('doUpdateNeverPaid', \payment\PaymentPageLib::doUpdateNeverPaid(), validate: ['canWrite', 'acceptNeverPaid'])
-	->update(\payment\PaymentPageLib::updateOverpaid(), page: 'updateOverpaid', validate: ['canWrite', 'acceptWrite', 'acceptOverpaid'])
-	->write('doUpdateOverpaid', \payment\PaymentPageLib::doUpdateOverpaid(), validate: ['canWrite', 'acceptWrite', 'acceptOverpaid'])
-	->write('doDeletePaymentCollection', \payment\PaymentPageLib::doDeletePaymentCollection(), validate: ['canWrite', 'acceptReplacePayment'])
+	->update(\payment\PaymentPageLib::updatePayment(), page: 'updatePayment', validate: ['canUpdatePayment', 'acceptUpdatePayment', 'acceptManualPayment'])
+	->write('doUpdatePaymentCollection', \payment\PaymentPageLib::doUpdatePaymentCollection(), validate: ['canUpdatePayment'])
+	->write('doUpdateNeverPaid', \payment\PaymentPageLib::doUpdateNeverPaid(), validate: ['canUpdatePayment', 'acceptManualPayment'])
+	// Le trop-perçu est un règlement : sa garde est celle des règlements (`acceptOverpaid()` par `acceptUpdatePayment()`), et
+	// non `acceptWrite()`, qui ferme la vente d'une place au groupe qui en reçoit les règlements
+	->update(\payment\PaymentPageLib::updateOverpaid(), page: 'updateOverpaid', validate: ['canUpdatePayment', 'acceptOverpaid'])
+	->write('doUpdateOverpaid', \payment\PaymentPageLib::doUpdateOverpaid(), validate: ['canUpdatePayment'])
+	->write('doDeletePaymentCollection', \payment\PaymentPageLib::doDeletePaymentCollection(), validate: ['canUpdatePayment'])
 	->read('updateShop', function($data) {
 
 		$data->e['cShop'] = \shop\ShopLib::getAroundByStructure($data->e['structure'], $data->e['type']);
@@ -812,7 +917,12 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		$data->e->validate('acceptAssociateShop');
 
 		\selling\SaleLib::getShopDateForCreate($data->e['structure'], POST('shopDate', '?int'));
+
+		$fw = new FailWatch();
+
 		\selling\SaleLib::associateShop($data->e, $_POST);
+
+		$fw->validate();
 
 		throw new ReloadAction('selling', 'Sale::updated');
 
@@ -838,7 +948,9 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 
 		$fw->validate();
 
-		\selling\SaleLib::updateCustomer($data->e, $data->e['customer']);
+		\selling\SaleLib::updateCustomerLocked($data->e, $data->e['customer']);
+
+		$fw->validate();
 
 		throw new ReloadAction('selling', 'Sale::customerUpdated');
 
@@ -853,6 +965,10 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 			$data->e['cItem'] = \selling\ItemLib::getBySaleForDuplicate($data->e);
 			\selling\GridLib::applyPriceStepsByCustomer($data->e['cItem'], $data->e['customer'], $data->e['type']);
 		}
+
+		// Le formulaire porte les champs de TVA de la copie (`SaleLib::buildDuplicate()`), une fois les lignes lues sous la
+		// TVA de la vente d'origine
+		\selling\SaleLib::fillVat($data->e);
 
 		throw new ViewAction($data);
 
@@ -875,6 +991,12 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		\selling\GridLib::applyPriceStepsByCustomer($data->e['cItem'], $data->e['customer'], $data->e['type']);
 
 		$data->eTransaction = get_exists('transaction') ? sellingSaleCreditNoteTransaction($data->e, GET('transaction', 'int')) : new \cash\Transaction();
+
+		// Avec ce que le cahier lui propose à la place d'un avoir
+		if($data->eTransaction->notEmpty()) {
+			$data->eTransaction = \cash\TransactionLib::getWaiting($data->eTransaction['register'], [$data->eTransaction['id']])->first();
+		}
+
 		$data->ePaymentStripe = get_exists('stripe') ? \payment\OnlineRefundLib::getPaymentForCreditNote($data->e, GET('stripe', 'int')) : new \payment\Payment();
 
 		$data->e['shippingCredited'] = \selling\SaleLib::isShippingCredited(\selling\SaleLib::getCreditNotes(new Collection([$data->e])));
@@ -989,7 +1111,7 @@ new Page(function($data) {
 
 		\selling\SaleLib::fillForExport($data->c);
 
-		$hasVat = $data->eStructure->hasVat();
+		$hasVat = \selling\CsvLib::hasVat($data->eStructure, $data->c);
 
 		$export = \selling\CsvLib::getExportItemsBySales($data->c, $hasVat);
 		array_unshift($export, new \selling\CsvUi()->getExportItemsBySalesHeader($hasVat));
@@ -999,13 +1121,15 @@ new Page(function($data) {
 	})
 	->post('doUpdateCanceledCollection', function($data) {
 
+		// `acceptWrite()` : la vente d'une place suit son inscription, un groupe ne l'annule pas
+		$data->c->validate('canWrite', 'acceptWrite');
+
 		// Une vente qu'un autre écran a changée depuis l'affichage le dit, plutôt que de refuser sans un mot
-		$data->c
-			->validate('canWrite')
+		$cSale = sellingSaleGetInOtherStatus($data->c, \selling\Sale::CANCELED)
 			->validate('acceptStatusCanceled', onFail: fn() => throw new FailAction('selling\Sale::statusCanceledCollection', [$data->c->count()]));
 
 		// Un montant parti au TPE refuse l'annulation tant que SumUp n'a pas répondu, et celui d'un marché est sur ses ventes
-		foreach($data->c as $eSale) {
+		foreach($cSale as $eSale) {
 
 			if($eSale->isMarket()) {
 				\payment\TerminalLib::synchronizeByMarket($eSale);
@@ -1015,78 +1139,79 @@ new Page(function($data) {
 
 		}
 
-		$fw = new FailWatch();
-
-		\selling\SaleLib::updatePreparationStatusCollection($data->c, \selling\Sale::CANCELED);
-
-		$fw->validate();
-
-		throw new ReloadAction();
+		sellingSaleUpdateStatusCollection($cSale, \selling\Sale::CANCELED);
 
 	})
 	->post('doUpdateDeliveredCollection', function($data) {
 
-		$data->c->validate('canWrite', 'acceptStatusDelivered');
+		$data->c->validate('canWrite');
 
-		\selling\SaleLib::updatePreparationStatusCollection($data->c, \selling\Sale::DELIVERED);
+		$cSale = sellingSaleGetInOtherStatus($data->c, \selling\Sale::DELIVERED)
+			->validate('acceptStatusDelivered', onFail: fn() => throw new FailAction('selling\Sale::statusDeliveredCollection', [$data->c->count()]));
 
-		throw new ReloadAction();
+		sellingSaleUpdateStatusCollection($cSale, \selling\Sale::DELIVERED);
 
 	})
 	->post('doUpdatePreparedCollection', function($data) {
 
-		$data->c->validate('canWrite', 'acceptStatusPrepared');
+		$data->c->validate('canWrite');
 
-		\selling\SaleLib::updatePreparationStatusCollection($data->c, \selling\Sale::PREPARED);
+		$cSale = sellingSaleGetInOtherStatus($data->c, \selling\Sale::PREPARED)
+			->validate('acceptStatusPrepared', onFail: fn() => throw new FailAction('selling\Sale::statusPreparedCollection', [$data->c->count()]));
 
-		throw new ReloadAction();
+		sellingSaleUpdateStatusCollection($cSale, \selling\Sale::PREPARED);
 
 	})
 	->post('doUpdateConfirmedCollection', function($data) {
 
-		$data->c->validate('canWrite', 'acceptStatusConfirmed');
+		$data->c->validate('canWrite', 'acceptWrite');
 
-		\selling\SaleLib::updatePreparationStatusCollection($data->c, \selling\Sale::CONFIRMED);
+		$cSale = sellingSaleGetInOtherStatus($data->c, \selling\Sale::CONFIRMED)
+			->validate('acceptStatusConfirmed', onFail: fn() => throw new FailAction('selling\Sale::statusConfirmedCollection', [$data->c->count()]));
 
-		throw new ReloadAction();
+		sellingSaleUpdateStatusCollection($cSale, \selling\Sale::CONFIRMED);
 
 	})
 	->post('doUpdateSellingCollection', function($data) {
 
-		$data->c->validate('canWrite', 'acceptStatusSelling');
+		$data->c->validate('canWrite');
 
-		\selling\SaleLib::updatePreparationStatusCollection($data->c, \selling\Sale::SELLING);
+		$cSale = sellingSaleGetInOtherStatus($data->c, \selling\Sale::SELLING)
+			->validate('acceptStatusSelling', onFail: fn() => throw new FailAction('selling\Sale::statusSellingCollection'));
 
-		$eSaleMarket = $data->c->first();
+		// Le marché, seul de son lot, refuse de s'ouvrir s'il a été annulé ou refermé sur un autre appareil depuis la lecture
+		$fw = new FailWatch();
+
+		\selling\SaleLib::updatePreparationStatusCollection($cSale, \selling\Sale::SELLING, new Collection());
+
+		$fw->validate();
+
+		$eSaleMarket = $cSale->first();
 
 		// La page de la vente poste la caisse qu'on y ouvre ; un autre appelant suit le choix déjà fixé du marché
 		if(post_exists('device')) {
 			throw new RedirectAction(POST('device', 'bool') ? \selling\SaleUi::urlMarketDevice($eSaleMarket) : \selling\SaleUi::urlMarket($eSaleMarket));
 		}
 
-		\selling\MarketLib::applyDeviceChoice($data->c);
+		\selling\MarketLib::applyDeviceChoice($cSale);
 
 		throw new RedirectAction(\selling\SaleUi::urlMarketPage($eSaleMarket));
 
 	})
 	->post('doUpdateDraftCollection', function($data) {
 
-		$data->c
-			->validate('canWrite')
+		$data->c->validate('canWrite');
+
+		$cSale = sellingSaleGetInOtherStatus($data->c, \selling\Sale::DRAFT)
 			->validate('acceptStatusDraft', onFail: fn() => throw new FailAction('selling\Sale::statusDraftCollection', [$data->c->count()]));
 
-		$fw = new FailWatch();
-
-		\selling\SaleLib::updatePreparationStatusCollection($data->c, \selling\Sale::DRAFT);
-
-		$fw->validate();
-
-		throw new ReloadAction();
+		sellingSaleUpdateStatusCollection($cSale, \selling\Sale::DRAFT);
 
 	})
 	->post('doDeleteCollection', function($data) {
 
-		$data->c->validate('canDelete', 'acceptDelete');
+		// `acceptWrite()` en plus : `acceptDelete()` laisse l'inscription supprimer la vente d'une place, pas un groupe
+		$data->c->validate('canDelete', 'acceptWrite', 'acceptDelete');
 
 		\selling\SaleLib::deleteCollection($data->c);
 

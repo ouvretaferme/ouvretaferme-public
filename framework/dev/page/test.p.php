@@ -7,12 +7,35 @@
 new Page()
 	->cli('index', function($data) {
 
+		// Un test qui rejoue des routes en processus passe assertCli(), PHP_SAPI valant cli : la passe se relancerait
+		// entière dans sa transaction, sur la base de dev partagée. Une exception, et non exit(), rend la main au test.
+		if(\dev\TestLib::$running !== NULL) {
+			throw new Exception('dev/test replayed inside '.\dev\TestLib::$running.': a pass does not start inside another one');
+		}
+
 		\dev\TestLib::addReset(fn() => \Clock::reset(), \dev\TestLib::FILE);
+		\dev\TestLib::addRequestReset();
 		\dev\TestLib::addReset(fn() => \session\SessionLib::reset(), \dev\TestLib::FILE);
 		\dev\TestLib::addReset(fn() => \Clock::reset(), \dev\TestLib::METHOD);
 
+		// Ignoré, un argument mal nommé jouerait une autre passe que celle demandée, et son vert ne dirait rien d'elle
+		foreach($_GET as $name => $value) {
+
+			if(in_array($name, ['package', 'file', 'method', 'jobs', 'diff', 'strict', 'summary', 'counters'], TRUE) === FALSE) {
+				echo "Error: Unknown argument '".$name."' (type /dev/test:help)\n";
+				exit(2);
+			}
+
+			if(is_array($value)) {
+				echo "Error: ".$name." is given several times, its values are separated by commas\n";
+				exit(2);
+			}
+
+		}
+
 		$selectedFile = GET('file', 'string', '*');
 		$selectedPackage = GET('package', 'string', '*');
+		$selectedMethod = GET('method');
 		$jobs = GET('jobs', 'int', 1);
 		$counters = GET('counters');
 		$diff = GET('diff');
@@ -28,6 +51,11 @@ new Page()
 
 		if($jobs > 1 and $selectedFile !== \dev\TestJobLib::PATTERN) {
 			echo "Error: jobs only runs with file='".\dev\TestJobLib::PATTERN."', the other tests write in the database\n";
+			exit(2);
+		}
+
+		if($jobs > 1 and $selectedMethod !== '') {
+			echo "Error: method runs in a single process, without jobs\n";
 			exit(2);
 		}
 
@@ -74,8 +102,26 @@ new Page()
 
 		}
 
+		if($selectedMethod !== '') {
+
+			$methods = explode(',', $selectedMethod);
+			$unknown = \dev\TestLib::getUnknownMethods($packages, $selectedFile, $methods);
+
+			if($unknown !== []) {
+				echo "Error: No selected test has a method '".implode("', '", $unknown)."'\n";
+				exit(2);
+			}
+
+			\dev\TestLib::$methods = $methods;
+
+		}
+
 		// Une passe répartie se reconnait dans dev/test:lock, ses processus nommant le sien.
 		$label = 'package='.$selectedPackage.' file='.$selectedFile;
+
+		if($selectedMethod !== '') {
+			$label .= ' method='.$selectedMethod;
+		}
 
 		if($jobs > 1) {
 			$label .= ' jobs='.$jobs;
@@ -90,11 +136,20 @@ new Page()
 		}
 
 		\dev\TestLockLib::take(\dev\TestLockLib::getPassKind($selectedFile), $label);
+
+		if($counters === '') {
+			\dev\TestLockLib::startFollowing($label);
+		}
+
 		\dev\TestLib::watchFatalError();
 
 		$start = microtime(TRUE);
 
 		\dev\TestLib::startOutput();
+
+		if($selectedMethod !== '') {
+			echo 'Passe bornée à method='.$selectedMethod.' : les autres méthodes ne sont pas jouées.'."\n\n";
+		}
 
 		if($diff !== '') {
 
@@ -183,6 +238,9 @@ new Page()
 		if($selectedFile === \dev\TestJobLib::PATTERN and \dev\TestLib::$failedFiles !== [] and \dev\TestUpstreamLib::isReplay() === FALSE) {
 
 			$failedFiles = array_values(array_unique(\dev\TestLib::$failedFiles));
+
+			\dev\TestLockLib::follow(\dev\TestLib::getProgress('the replay of the failed files on '.\dev\SentinelLib::getUpstream()));
+
 			[$upstream, $verdicts] = \dev\TestUpstreamLib::getVerdicts(array_combine($failedFiles, array_map(fn(string $file) => \dev\TestLib::$failureKeys[$file] ?? [], $failedFiles)));
 
 			echo "\n".($upstream === NULL ? 'Rouges, l\'amont ne s\'est pas relu :' : 'Rouges, rejoués sur '.\dev\SentinelLib::getUpstream().' '.substr($upstream, 0, 9).' :')."\n";
@@ -201,7 +259,7 @@ new Page()
 
 	})
 	/**
-	 * List the test passes and schema changes running on this machine
+	 * List the test passes and schema changes running on this machine, and the passes killed on the way
 	 */
 	->cli('lock', function($data) {
 
@@ -213,6 +271,10 @@ new Page()
 
 		foreach($live as $token) {
 			echo \dev\TestLockLib::describe($token)."\n";
+		}
+
+		foreach(\dev\TestLockLib::getStopped() as $stopped) {
+			echo "\n".$stopped;
 		}
 
 	})
@@ -266,6 +328,9 @@ new Page()
 		echo "		Limit the test to the specified file, or to the files matching a shell pattern.\n";
 		echo "		file=*Sentinel* runs the sentinel tests only.\n";
 		echo "		Several files or patterns can be separated by commas: file=Disposal,Resume.\n";
+		echo "	method=[method name]\n";
+		echo "		Limit the test to the specified methods of these files, with the same patterns and commas as file.\n";
+		echo "		A name that no selected test has is refused.\n";
 		echo "	jobs=[number]\n";
 		echo "		Runs the files in that many processes at once, one process per file, with the same Total line\n";
 		echo "		and exit status as a run in a single process. Only accepted with file='*Sentinel*', since the\n";
@@ -278,9 +343,11 @@ new Page()
 		echo "\n";
 		echo "EXIT STATUS\n";
 		echo "	0 if every test passed, 1 if a test failed or could not start, 2 if no test ran, including\n";
-		echo "	an unknown package or a refused jobs argument.\n";
+		echo "	an unknown package, an unknown argument or a refused value.\n";
 		echo "	255 if a fatal error such as an exhausted memory_limit stopped the run: no Total line,\n";
 		echo "	two FATAL ERROR lines name the test that was running and the error.\n";
+		echo "	A run that was killed says nothing. The same command, run again, starts with a STOPPED line that\n";
+		echo "	names the test it was in, and dev/test:lock lists the runs killed in the last 24 hours.\n";
 		echo "\n";
 		echo "SCHEMA CHANGE\n";
 		echo "	dev/test:schema label=[migration file] <<'JOUER' … JOUER\n";

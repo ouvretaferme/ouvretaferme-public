@@ -42,3 +42,10 @@ Les variétés du type « Bright Lights » ou « arc-en-ciel » ont des côtes j
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une vingtaine de pixels.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les feuilles se fondent en une tulipe sombre, les côtes ne se voient qu'au pied et par éclats.
+- Trait retenu : huit feuilles séparées, la côte jaune, rouge ou blanche creusée en gouttière, puis en pointe jusqu'au bout du limbe.
+- Triangles 112 avant, 112 après, maximum 168.
+- Écart à la fiche : le limbe passe sous la côte au lieu de la toucher bord à bord : elle ploie moins que lui au vent (.2 contre .5) et une fente s'ouvrait.
+- Source : cette fiche, aucune photo mesurée.

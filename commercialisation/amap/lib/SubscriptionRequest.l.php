@@ -62,8 +62,8 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	 * deux côtés, comme un constat. Le refus clôt la demande (décidé le 2026-12-04) : la
 	 * souscription continue et le bureau n'a rien à régler. C'est la dernière annulation posée sur la
 	 * souscription, une annulation demandée de nouveau après une réintégration remplaçant la précédente.
-	 * Elle ne se dit plus une fois la souscription résiliée, ni pour un adhérent réintégré, qui n'est
-	 * plus sorti de l'AMAP.
+	 * Elle ne se dit plus une fois la souscription résiliée, ni quand celui que le bureau avait retiré,
+	 * l'adhérent ou le producteur (`retired`), est revenu dans l'AMAP.
 	 */
 	public static function getRefusedCancelBySubscription(Subscription $eSubscription): SubscriptionRequest {
 
@@ -78,7 +78,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 			$eSubscriptionRequest->empty() or
 			$eSubscriptionRequest['status'] !== SubscriptionRequest::REFUSED or
 			$eSubscriptionRequest['subscription']['status'] !== Subscription::SIGNED or
-			$eSubscriptionRequest['subscription']['customer']['status'] !== \selling\Customer::INACTIVE
+			$eSubscriptionRequest->isStillRetired() === FALSE
 		) {
 			return new SubscriptionRequest();
 		}
@@ -151,13 +151,18 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 	/**
 	 * La demande en attente sur cette souscription, vide quand aucune n'attend. Une au plus : la porte
-	 * de la création refuse la seconde.
+	 * de la création refuse la seconde. Une souscription résiliée depuis n'en a plus, comme sur l'accueil
+	 * du producteur (`selectWaitingByProducers()`).
 	 */
 	public static function getWaitingBySubscription(Subscription $eSubscription): SubscriptionRequest {
 
 		return SubscriptionRequest::model()
 			->select(SubscriptionRequest::getSelection())
-			->whereSubscription($eSubscription)
+			->whereSubscription('IN', Subscription::model()
+				->select('id')
+				->whereId($eSubscription)
+				->whereStatus(Subscription::SIGNED)
+				->getSql())
 			->whereStatus(SubscriptionRequest::WAITING)
 			->get();
 
@@ -286,7 +291,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 			foreach($ccSubscriptionDistribution[$subscriptionId] as $eSubscriptionDistribution) {
 
-				if($eSubscriptionDistribution['inContract'] === FALSE) {
+				if(self::isStart($eSubscriptionDistribution) === FALSE) {
 					continue;
 				}
 
@@ -437,6 +442,21 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	}
 
 	/**
+	 * La souscription et celle qu'un changement de formule accepté lui fait remplacer, dont les échéances
+	 * marquées lui passeront à la signature (`SubscriptionPaymentLib::moveMarkedBySubscription()`). Une
+	 * fois signée, elle les a reçues.
+	 */
+	public static function getIdsWithReplaced(Subscription $eSubscription): array {
+
+		$eSubscriptionRequest = self::getAcceptedByNew($eSubscription, ['subscription']);
+
+		return $eSubscriptionRequest->empty()
+			? [$eSubscription['id']]
+			: [$eSubscription['id'], $eSubscriptionRequest['subscription']['id']];
+
+	}
+
+	/**
 	 * La demande acceptée qui a ouvert ce brouillon, vide quand il n'est né d'aucun accord. Tant
 	 * qu'elle le désigne, le brouillon se signe par `sign()` et non comme une souscription ordinaire :
 	 * sa signature doit clore l'ancienne, sans quoi l'adhérent serait servi deux fois sur les mêmes
@@ -559,6 +579,28 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	}
 
 	/**
+	 * `getReplacedSql()`, quand la nouvelle souscription compte encore : signée, ou résiliée en gardant une distribution
+	 * (`SubscriptionLib::getDistributionsTakenSql()`). Résiliée avant sa première distribution, elle laisse l'ancienne
+	 * compter seule.
+	 */
+	public static function getReplacedCountedSql(): \Sql {
+
+		return new SubscriptionRequestModel()
+			->where('s1.subscription', new \Sql('m1.id'))
+			->whereStatus(SubscriptionRequest::ACCEPTED)
+			->where(new SubscriptionModel()
+				->where('t1.id', new \Sql('s1.subscriptionNew'))
+				->whereStatus('!=', Subscription::DRAFT)
+				->or(
+					fn() => $this->whereStatus('!=', Subscription::CANCELED),
+					fn() => $this->where(SubscriptionLib::getDistributionsTakenSql('t1.id'))
+				)
+				->existsSql('t'))
+			->existsSql();
+
+	}
+
+	/**
 	 * Vrai pour une souscription `m1` née d'un changement de formule accepté, brouillon ou signée.
 	 */
 	public static function getReplacingSql(): \Sql {
@@ -618,7 +660,8 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	 *   moins ; `NULL` quand le contrat ne pose aucun délai, ce qui veut dire qu'il ne se demande pas
 	 *   (arbitrage du 11/10, H2) ;
 	 * - `eDistributionFirst`, la première distribution de la souscription encore ouverte, que la
-	 *   nouvelle formule servirait (`getOpen()`), et `eDistributionLast`, sa dernière ; pour un arrêt,
+	 *   nouvelle formule servirait (`getOpen()`), et `eDistributionLast`, la dernière dont la demande
+	 *   prend le panier (`getDistributionLast()`), avec `withYear` ; pour un arrêt,
 	 *   `eDistributionFirst` est la distribution d'où il part, qui ne précède jamais celle que
 	 *   l'adhérent a choisie (`getDistributionFrom()`), et `cDistributionOpen` celles entre lesquelles
 	 *   il choisit ;
@@ -632,7 +675,9 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	 *   `eSubscriptionRequestReplaced`, celui dont la nouvelle souscription est signée et remplace
 	 *   celle-ci (`sign()`) ;
 	 * - la saison avant et après, pour chaque formule proposée (`changes`) ;
-	 * - pour une annulation ou un arrêt, ce que son accord déduit (`prepareCancel()`).
+	 * - pour une annulation ou un arrêt, ce que son accord déduit (`prepareCancel()`), les paniers reportés qui se
+	 *   servent encore après la fin (`postponed`) et les ventes qui le refuseraient (`cSaleBlocking`), que la carte
+	 *   nomme à la place du geste.
 	 *
 	 * Les distributions comptées sont celles que la souscription garde dans le contrat
 	 * (`SubscriptionDistributionLib::fillInContract()`) : une date que le collectif a annulée ou que le
@@ -661,6 +706,8 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 		);
 
 		if($e['type'] !== SubscriptionRequest::CHANGE) {
+			$e['postponed'] = $e['eDistributionFirst']->empty() ? [] : SubscriptionDistributionLib::getPostponedAfter($eSubscription, self::getCancelEndAt($e));
+			$e['cSaleBlocking'] = $e['eDistributionFirst']->empty() ? new \Collection() : SaleLib::getBlocking(SaleLib::getBySubscriptionAfter($eSubscription, self::getCancelEndAt($e)));
 			self::prepareCancel($e, $e['eDistributionFirst']->empty() ? [] : SubscriptionDistributionLib::prepareDeductedBySubscriptions(new \Collection([$eSubscription['id'] => $eSubscription]), new \Collection([$eSubscription['id'] => $e['eDistributionFirst']]))[$eSubscription['id']]);
 		}
 
@@ -820,6 +867,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 		$deliveryDates = [];
 		$cDistribution = new \Collection();
+		$cDistributionStart = new \Collection();
 
 		foreach($cSubscriptionDistributionInContract as $eSubscriptionDistribution) {
 
@@ -828,28 +876,45 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 			$deliveryDates[] = $eDistribution['shopDate']['deliveryDate'];
 			$cDistribution[$eDistribution['id']] = $eDistribution;
 
+			if(self::isStart($eSubscriptionDistribution)) {
+				$cDistributionStart[$eDistribution['id']] = $eDistribution;
+			}
+
 		}
 
-		$cDistributionOpen = self::getOpen($eContract, $cDistribution, $saleTerms);
+		$cDistributionOpen = self::getOpen($eContract, $cDistributionStart, $saleTerms);
 
 		$e['changeDeadline'] = ($eContract['changeDelay'] === NULL or $deliveryDates === [])
 			? NULL
 			: $deliveryDates[self::getChangeRank($eContract, count($deliveryDates)) - 1];
 
 		$e['eDistributionFirst'] = self::getDistributionFrom($e, $cDistributionOpen);
-		$e['eDistributionLast'] = $cDistribution->empty() ? new Distribution() : $cDistribution->last();
+		$e['eDistributionLast'] = self::getDistributionLast($e['eDistributionFirst'], $cSubscriptionDistributionInContract);
+
+		DistributionLib::fillWithYear(new \Collection([$e['eDistributionLast']]));
+
 		$e['cDistributionOpen'] = $cDistributionOpen;
+
+		// Partie de la première distribution de la souscription, la demande n'en laisse aucune
+		$e['fromFirst'] = ($cDistribution->notEmpty() and $cDistribution->first()->is($e['eDistributionFirst']));
 
 		// Une commande par date n'a pas de formule : rien n'est à écarter, et la porte la refuse.
 		$e['eContractProductCurrent'] = ($eSubscription['product']->notEmpty() and $cContractProduct->offsetExists($eSubscription['product']['id']))
 			? $cContractProduct[$eSubscription['product']['id']]
 			: new ContractProduct();
 
+		// Le produit demandé que le producteur a désactivé reviendra s'il le réactive, celui que le contrat n'a plus s'il l'y
+		// remet : les cartes et les refus ne disent pas la même chose des deux.
+		$e['productsContract'] = $cContractProduct->getKeys();
+		$e['productsDisabled'] = $cContractProduct->find(fn(ContractProduct $eContractProduct) => $eContractProduct->isProductDisabled())->getKeys();
+
 		// Les formules que la souscription refuserait à l'accord ne s'offrent pas : sans prix
-		// (`Subscription::product.priced`) ou à prix négatif (`product.negative`).
+		// (`Subscription::product.priced`), à prix négatif (`product.negative`) ou désactivées
+		// (`product.disabled`).
 		$e['cContractProductOffered'] = $cContractProduct->find(fn(ContractProduct $eContractProduct) => (
 			($eSubscription['product']->empty() or $eContractProduct['product']->is($eSubscription['product']) === FALSE) and
-			$eContractProduct->isPriceZeroOrMore()
+			$eContractProduct->isPriceZeroOrMore() and
+			$eContractProduct->isProductDisabled() === FALSE
 		));
 
 		// La fiche dit de la demande en attente la date que son accord appliquerait, lue sur les mêmes
@@ -871,6 +936,23 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 		$e['eSubscriptionRequestReplaced'] = $signed ? $eSubscriptionRequestAccepted : new SubscriptionRequest();
 
 		self::prepareChanges($e, $cSubscriptionDistributionInContract);
+
+	}
+
+	/**
+	 * Une demande peut partir de la distribution de ce panier : il est au contrat et y compte à sa date. Partie de celle
+	 * d'un panier avancé, elle ne le retirerait pas, puisqu'il est servi avant elle. Une distribution annulée, ou que le
+	 * producteur ne livre plus, garde au contrat le panier déplacé qui l'a quittée (`SubscriptionDistribution::isMoved()`),
+	 * et rien ne peut y commencer ni s'y arrêter.
+	 */
+	private static function isStart(SubscriptionDistribution $eSubscriptionDistribution): bool {
+
+		return (
+			$eSubscriptionDistribution['inContract'] and
+			$eSubscriptionDistribution['distribution']['status'] === Distribution::ACTIVE and
+			$eSubscriptionDistribution['holderStatus'] !== DistributionHolder::CANCELED and
+			$eSubscriptionDistribution->getDistributionCounted()->is($eSubscriptionDistribution['distribution'])
+		);
 
 	}
 
@@ -918,6 +1000,29 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	}
 
 	/**
+	 * La dernière distribution dont le panier compte à partir de celle d'où part la demande : un panier avancé avant elle
+	 * reste dû, et sa date ne finit pas ce que la demande retire. Sans départ, la dernière de la souscription.
+	 */
+	private static function getDistributionLast(Distribution $eDistributionFirst, \Collection $cSubscriptionDistribution): Distribution {
+
+		if($eDistributionFirst->notEmpty()) {
+			$cSubscriptionDistribution = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->isCountedFrom($eDistributionFirst['shopDate']['deliveryDate']));
+		}
+
+		return $cSubscriptionDistribution->empty() ? new Distribution() : $cSubscriptionDistribution->last()['distribution'];
+
+	}
+
+	/** La fin que l'accord d'une annulation ou d'un arrêt donne à la souscription : la veille du premier panier qui sort. */
+	private static function getCancelEndAt(SubscriptionRequest $e): string {
+
+		return $e['fromFirst']
+			? $e['subscription']->getEndAtEmpty()
+			: new \DateTimeImmutable($e['eDistributionFirst']['shopDate']['deliveryDate'])->modify('-1 day')->format('Y-m-d');
+
+	}
+
+	/**
 	 * Ce que l'accord d'une annulation retire à la saison, posé sur la demande pour la carte du
 	 * producteur et le panneau de l'arrêt : `amountDeducted`, ce que les dates qui sortent déduisent,
 	 * et `amountSeasonCanceled`, ce que la souscription doit encore une fois résiliée
@@ -951,7 +1056,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	private static function prepareAccepted(SubscriptionRequest $e, SubscriptionRequest $eSubscriptionRequestAccepted): void {
 
 		foreach([
-			'changeDeadline', 'eDistributionFirst', 'eDistributionLast', 'eContractProductCurrent', 'cContractProductOffered',
+			'changeDeadline', 'eDistributionFirst', 'eDistributionLast', 'eContractProductCurrent', 'productsDisabled', 'cContractProductOffered',
 			'eSubscriptionRequestWaiting', 'eSubscriptionRequestReplaced',
 			'amountSeasonCurrent', 'changes'
 		] as $property) {
@@ -1000,7 +1105,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 		foreach($cSubscriptionDistributionInContract as $eSubscriptionDistribution) {
 
-			$side = ($dateFirst !== NULL and $eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] >= $dateFirst) ? 'after' : 'before';
+			$side = ($dateFirst !== NULL and $eSubscriptionDistribution->isCountedFrom($dateFirst)) ? 'after' : 'before';
 			$counts[$side][$eSubscriptionDistribution['status']]++;
 
 		}
@@ -1107,9 +1212,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 		$e->expects(['subscription', 'eSubscriptionRequestStopIdle']);
 
-		Subscription::model()
-			->whereId($e['subscription']['id'])
-			->getForUpdate();
+		Subscription::model()->lockForUpdate($e['subscription']);
 
 		$eSubscriptionRequestWaiting = self::getWaitingBySubscription($e['subscription']);
 
@@ -1132,14 +1235,18 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 	/**
 	 * L'annulation s'écrit à partir de la première distribution encore ouverte (`prepareChange()`),
-	 * sans formule ni parts, dans la transaction du retrait (`CustomerLib::retire()`), sous le verrou
-	 * de `lockForRequest()`.
+	 * sans formule ni parts, dans la transaction du retrait (`CustomerLib::retire()`,
+	 * `ProducerLib::archive()`), sous le verrou de `lockForRequest()`.
+	 *
+	 * `$retired` dit qui le bureau retire, l'adhérent ou le producteur. Il se garde sur la demande : quand
+	 * les deux sont sortis au moment de la réponse, leurs statuts ne disent plus lequel l'a motivée.
 	 */
-	public static function createCancel(SubscriptionRequest $e): void {
+	public static function createCancel(SubscriptionRequest $e, string $retired): void {
 
 		$e->expects(['eDistributionFirst']);
 
 		$e['distribution'] = $e['eDistributionFirst'];
+		$e['retired'] = $retired;
 
 		parent::create($e);
 
@@ -1306,7 +1413,10 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	 * La formule doit être encore proposée, avec un prix.
 	 *
 	 * La demande se relit sous verrou en tête de la transaction (`lockForAnswer()`) : deux accords
-	 * envoyés ensemble ouvriraient sinon deux brouillons.
+	 * envoyés ensemble ouvriraient sinon deux brouillons. La souscription aussi (`lockSigned()`) : le
+	 * brouillon d'une souscription résiliée ne se signerait pas, et tiendrait la place de l'adhérent au
+	 * contrat. Elle se verrouille la première, comme la prennent `lockForRequest()` et la résiliation
+	 * (`SubscriptionLib::cancel()`), qui touche ensuite aux demandes.
 	 */
 	private static function acceptChange(SubscriptionRequest $e): void {
 
@@ -1316,13 +1426,16 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 		if($e['eDistributionFirst']->empty()) {
 			SubscriptionRequest::fail('distribution.closed');
-		} else if($e['cContractProductOffered']->offsetExists($e['product']['id']) === FALSE) {
+		} else if($e->isProductDisabled()) {
+			SubscriptionRequest::fail('product.disabled', ['eStructureProducer' => $e['subscription']['contract']['producer']['producer']]);
+		} else if($e->isProductOffered() === FALSE) {
 			SubscriptionRequest::fail('product.withdrawn');
 		}
 
 		$fw->validate();
 
 		$cSubscriptionDistributionFrom = SubscriptionDistributionLib::getBySubscription($e['subscription']);
+		SubscriptionDistributionLib::fillInContract($e['subscription'], $cSubscriptionDistributionFrom);
 
 		$eSubscriptionNew = SubscriptionLib::getNewForChange($e['subscription'], $e['product'], (float)$e['parts'], $e['eDistributionFirst'], $cSubscriptionDistributionFrom);
 
@@ -1347,7 +1460,10 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 		SubscriptionRequest::model()->beginTransaction();
 
-			if(self::lockForAnswer($e) === FALSE) {
+			if(
+				self::lockSigned($e) === FALSE or
+				self::lockForAnswer($e) === FALSE
+			) {
 				SubscriptionRequest::model()->commit();
 				return;
 			}
@@ -1419,7 +1535,8 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 	/**
 	 * La résiliation que l'accord du producteur écrit : la souscription est résiliée la veille de la
-	 * distribution d'où la demande part (`prepareChange()`). Elle s'écrit dans la transaction de
+	 * distribution d'où la demande part (`prepareChange()`), et la veille de son début quand elle n'en garde
+	 * aucune (`Subscription::getEndAtEmpty()`), comme par `SubscriptionLib::cancel()`. Elle s'écrit dans la transaction de
 	 * l'appelant, après le verrou de l'AMAP et celui de la demande, et rend `FALSE` sans rien écrire
 	 * quand la souscription n'est plus signée.
 	 *
@@ -1427,23 +1544,17 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	 * qui sorte. Pour un arrêt, c'est qu'il a perdu sa dernière distribution entre la préparation de
 	 * la page et les verrous (`SubscriptionRequest::acceptWait()`).
 	 *
-	 * L'état de la souscription se relit sous les verrous, et non sur ce que la page a lu : le
-	 * producteur peut l'avoir résiliée depuis sa fiche. Les verrous sont les premières lectures de la
-	 * transaction, sans quoi la relecture verrait l'état d'avant l'attente (`getForUpdate()`).
+	 * L'état de la souscription se relit sous les verrous (`lockSigned()`). Les verrous sont les
+	 * premières lectures de la transaction, sans quoi la relecture verrait l'état d'avant l'attente
+	 * (`getForUpdate()`).
 	 */
 	private static function cancelSubscription(SubscriptionRequest $e): bool {
 
-		$eSubscription = $e['subscription'];
-
-		$eSubscriptionLocked = Subscription::model()
-			->select(['status'])
-			->whereId($eSubscription['id'])
-			->getForUpdate();
-
-		if($eSubscriptionLocked['status'] !== Subscription::SIGNED) {
-			SubscriptionRequest::fail('subscription.canceled');
+		if(self::lockSigned($e) === FALSE) {
 			return FALSE;
 		}
+
+		$eSubscription = $e['subscription'];
 
 		self::prepareChange($e);
 
@@ -1457,18 +1568,19 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 		// vidant la pile entière de la connexion.
 		$fw->validate(onKo: fn() => SubscriptionRequest::model()->commit());
 
-		$endAt = new \DateTimeImmutable($e['eDistributionFirst']['shopDate']['deliveryDate'])->modify('-1 day')->format('Y-m-d');
-		$started = ($eSubscription['startAt'] <= $endAt);
+		$endAt = self::getCancelEndAt($e);
+
+		$eSubscription['hasDelivered'] = SubscriptionDistributionLib::hasDeliveredBySubscription($eSubscription);
 
 		// La borne passe par `build()` comme dans `SubscriptionLib::cancel()`, dont ce geste est la
-		// résiliation : ses deux étapes la jugent, dans la période du contrat et pas avant le début.
-		$eSubscription->build(['endAt'], ['endAt' => $started ? $endAt : $eSubscription['startAt']]);
+		// résiliation : ses étapes la jugent, dans la période du contrat et pas avant le début.
+		$eSubscription->build(['endAt'], ['endAt' => $endAt]);
 
-		$cSale = SaleLib::getBySubscriptionAfter($eSubscription, $endAt);
+		$cSale = SaleLib::getBySubscriptionAfterForUpdate($eSubscription, $endAt);
 		$cSaleBlocking = SaleLib::getBlocking($cSale);
 
 		if($cSaleBlocking->notEmpty()) {
-			Subscription::fail('endAt.sales', ['cSale' => $cSaleBlocking]);
+			SubscriptionRequest::fail('accept.sales', ['cSale' => $cSaleBlocking]);
 		}
 
 		$fw->validate(onKo: fn() => SubscriptionRequest::model()->commit());
@@ -1484,9 +1596,36 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 		self::deleteAcceptedUnsignedBySubscription($eSubscription);
 
 		SubscriptionDistributionLib::deleteAfterBySubscription($eSubscription, $endAt);
-		SaleLib::deleteSubscriptionItems($cSale);
+		SaleLib::updateSubscriptionItems($cSale);
+
+		if($e['fromFirst']) {
+			SubscriptionPaymentLib::deleteUnpaidBySubscription($eSubscription, keepChecks: TRUE);
+		}
 
 		SubscriptionPaymentLib::deleteAfterBySubscription($eSubscription, $endAt);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * La souscription de la demande se relit sous verrou, et non sur ce que la page a lu : le producteur
+	 * peut l'avoir résiliée depuis sa fiche. `FALSE` dit à l'appelant de refermer sa transaction sans
+	 * rien écrire.
+	 */
+	private static function lockSigned(SubscriptionRequest $e): bool {
+
+		$eSubscriptionLocked = Subscription::model()
+			->select(['status', 'number'])
+			->whereId($e['subscription']['id'])
+			->getForUpdate();
+
+		if($eSubscriptionLocked['status'] !== Subscription::SIGNED) {
+			SubscriptionRequest::fail('subscription.canceled');
+			return FALSE;
+		}
+
+		$e['subscription']['number'] = $eSubscriptionLocked['number'];
 
 		return TRUE;
 
@@ -1607,6 +1746,10 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 		Subscription::model()->beginTransaction();
 
+			SubscriptionLib::lockCustomerForSign($eSubscriptionNew);
+
+			$fw->validate(onKo: fn() => Subscription::model()->commit());
+
 			// L'ancienne compte jusqu'ici et la nouvelle à partir d'ici (`getReplacedSql()`) : la
 			// signature prend les places que la nouvelle formule ajoute, sous le verrou du contrat
 			// comme `SubscriptionLib::sign()`, après celui de l'AMAP, et avant toute lecture non
@@ -1616,24 +1759,34 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 			$placesLeft = SubscriptionLib::getPlacesLeftForUpdate($eContract, new \Collection([$eSubscriptionNew['customer']]));
 
+			// La nouvelle peut avoir changé de mode depuis l'accord, seule ou avec son contrat : sous un
+			// mode sans échéances, le chèque reçu de l'ancienne n'aurait plus où aller
+			// (`SubscriptionPaymentLib::moveMarkedBySubscription()`). Lu avant l'ancienne, dont le
+			// verrou se prend après celui de sa fiche.
+			$cCustomerCheckReceived = SubscriptionPaymentLib::getCheckReceivedByModeChange(new SubscriptionModel()->whereId($eSubscriptionFrom), fn() => SubscriptionLib::getPaymentMode($eSubscriptionNew)[0], TRUE);
+
 			// L'état et la fin de l'ancienne se relisent sous verrou : la résiliation les écrit sous celui
 			// de l'AMAP, que cette transaction tient.
 			// ⚠️ L'instantané, figé après les deux verrous, voit ce qu'ont écrit les gestes qui tiennent
-			// l'AMAP, et c'est sur lui que le recalcul des échéances relit l'ancienne
-			// (`SubscriptionPaymentLib::getForAmounts()`). Un règlement (`SubscriptionPaymentLib::pay()`)
-			// ou une absence, qui ne la prennent pas, peuvent encore s'écrire après lui sans qu'il les voie.
+			// l'AMAP, et c'est sur lui que le recalcul relit le montant de l'ancienne
+			// (`SubscriptionPaymentLib::getForAmounts()`). Une absence, qui ne la prend pas, peut encore
+			// s'écrire après lui sans qu'il la voie. Les échéances, elles, se relisent sous leur verrou,
+			// que la note prend aussi (`SubscriptionPaymentLib::lockForRewrite()`).
 			$eSubscriptionFromLocked = Subscription::model()
-				->select(['status', 'endAt', 'absencesSigned', 'absencesBefore'])
+				->select(['status', 'endAt', 'number', 'absencesSigned', 'absencesBefore'])
 				->whereId($eSubscriptionFrom)
 				->getForUpdate();
 
 			$eSubscriptionFrom['status'] = $eSubscriptionFromLocked['status'];
 			$eSubscriptionFrom['endAt'] = $eSubscriptionFromLocked['endAt'];
+			$eSubscriptionFrom['number'] = $eSubscriptionFromLocked['number'];
 			$eSubscriptionFrom['absencesSigned'] = $eSubscriptionFromLocked['absencesSigned'];
 			$eSubscriptionFrom['absencesBefore'] = $eSubscriptionFromLocked['absencesBefore'];
 
 			if($e->acceptSignFrom() === FALSE) {
 				SubscriptionRequest::fail('subscription.canceledSince');
+			} else if($cCustomerCheckReceived->notEmpty()) {
+				SubscriptionRequest::fail('subscription.checkReceived', [$eContract['producer']['producer']]);
 			}
 
 			// Rien n'est encore écrit, comme pour `contract.signFull` : `commit()` et non `rollBack()`,
@@ -1645,6 +1798,8 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 			if($e['eDistributionFirst']->empty()) {
 				SubscriptionRequest::fail('distribution.closed');
+			} else if($e->isProductDisabled()) {
+				SubscriptionRequest::fail('product.signDisabled', ['eStructureProducer' => $e['subscription']['contract']['producer']['producer']]);
 			} else if($e['change'] === []) {
 				SubscriptionRequest::fail('product.withdrawn');
 			}
@@ -1662,12 +1817,12 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 			$started = ($eSubscriptionFrom['startAt'] <= $endAt);
 			$endAtFrom = $started ? $endAt : $eSubscriptionFrom['startAt'];
 
-			$cSale = SaleLib::getBySubscriptionAfter($eSubscriptionFrom, $endAt);
+			$cSale = SaleLib::getBySubscriptionAfterForUpdate($eSubscriptionFrom, $endAt);
 
 			$cSaleBlocking = SaleLib::getBlocking($cSale);
 
 			if($cSaleBlocking->notEmpty()) {
-				Subscription::fail('endAt.sales', ['cSale' => $cSaleBlocking]);
+				Subscription::fail('sign.sales', ['cSale' => $cSaleBlocking, 'regularize' => $eSubscriptionFrom['contract']['producer']['producer']->canManage()]);
 			}
 
 			$fw->validate(onKo: fn() => Subscription::model()->commit());
@@ -1681,6 +1836,10 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 			$fw->validate(onKo: fn() => Subscription::model()->commit());
 
+			SubscriptionLib::signConditions($eSubscriptionNew, $eContract, $input);
+
+			$fw->validate(onKo: fn() => Subscription::model()->commit());
+
 			$cSubscriptionDistributionFrom = SubscriptionDistributionLib::getBySubscription($eSubscriptionFrom);
 
 			$eSubscriptionNew['status'] = Subscription::SIGNED;
@@ -1691,7 +1850,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 			$e['distribution'] = $e['eDistributionFirst'];
 
-			$affected = SubscriptionLib::updateDraft($eSubscriptionNew, ['status', 'signedAt', 'startAt', 'absencesSigned', 'absencesBefore', 'acceptConditions', 'acceptCharter']);
+			$affected = SubscriptionLib::updateDraft($eSubscriptionNew, ['status', 'signedAt', 'startAt', 'absencesSigned', 'absencesBefore', 'acceptConditions', 'conditions', 'acceptCharter']);
 
 			if($affected === 0) {
 
@@ -1703,8 +1862,10 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 			self::update($e, ['distribution']);
 
-			SubscriptionDistributionLib::deleteBeforeBySubscription($eSubscriptionNew, $dateFirst);
+			// L'absence se recopie d'abord : c'est elle qui dit si le panier est avancé avant ce jour, et
+			// donc laissé à l'ancienne.
 			SubscriptionDistributionLib::synchronizeAbsent($eSubscriptionNew, $cSubscriptionDistributionFrom);
+			SubscriptionDistributionLib::deleteBeforeBySubscription($eSubscriptionNew, $dateFirst);
 
 			$eSubscriptionFrom['endAt'] = $endAtFrom;
 
@@ -1717,7 +1878,7 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 			}
 
 			SubscriptionDistributionLib::deleteAfterBySubscription($eSubscriptionFrom, $endAt);
-			SaleLib::deleteSubscriptionItems($cSale);
+			SaleLib::updateSubscriptionItems($cSale);
 
 			SubscriptionPaymentLib::moveMarkedBySubscription($eSubscriptionFrom, $eSubscriptionNew);
 			SubscriptionPaymentLib::deleteUnpaidBySubscription($eSubscriptionFrom);
@@ -1784,7 +1945,8 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 	 * La demande telle que ses courriels la lisent : la structure productrice et l'AMAP entières, que
 	 * le gabarit habille de leur bannière, et ce que la carte du producteur dit (`prepareChange()`).
 	 * Une annulation écrite ne se relit pas : la souscription n'a plus les dates d'où ses chiffres se
-	 * calculaient, et ses courriels ne disent que la date de la demande.
+	 * calculaient, et ses courriels ne disent que la date de la demande et les chèques reçus que l'accord laisse à
+	 * remplacer ou à rendre.
 	 */
 	public static function getForMail(SubscriptionRequest $e): SubscriptionRequest {
 
@@ -1804,6 +1966,10 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 			($eSubscriptionRequest['type'] === SubscriptionRequest::CANCEL and $eSubscriptionRequest['status'] === SubscriptionRequest::REFUSED)
 		) {
 			self::prepareChange($eSubscriptionRequest);
+		}
+
+		if($eSubscriptionRequest['type'] !== SubscriptionRequest::CHANGE and $eSubscriptionRequest['status'] === SubscriptionRequest::ACCEPTED) {
+			$eSubscriptionRequest['subscription']['cSubscriptionPaymentExceeding'] = SubscriptionPaymentLib::findExceeding(SubscriptionPaymentLib::getBySubscription($eSubscriptionRequest['subscription']));
 		}
 
 		return $eSubscriptionRequest;
@@ -1889,8 +2055,8 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 
 	/**
 	 * Les annulations qui attendent encore le producteur sur ces souscriptions se retirent, à la
-	 * réintégration de leur adhérent (`CustomerLib::restore()`). Toutes viennent de son retrait, seul
-	 * geste qui demande une annulation (`createCancel()`).
+	 * réintégration de leur adhérent (`CustomerLib::restore()`). Celles que le retrait du producteur a
+	 * demandées restent : lui n'est pas revenu.
 	 */
 	public static function withdrawCancelBySubscriptions(\Collection $cSubscription): void {
 
@@ -1898,10 +2064,36 @@ class SubscriptionRequestLib extends SubscriptionRequestCrud {
 			return;
 		}
 
+		self::withdrawCancel($cSubscription, SubscriptionRequest::CUSTOMER);
+
+	}
+
+	/**
+	 * Les annulations demandées en retirant ce producteur se retirent à sa réactivation
+	 * (`ProducerLib::restore()`), comme celles d'un adhérent à la sienne : ce qui les motivait n'est plus.
+	 */
+	public static function withdrawCancelByProducer(Producer $eProducer): void {
+
+		self::withdrawCancel(
+			Subscription::model()
+				->select('id')
+				->whereContract('IN', Contract::model()
+					->select('id')
+					->whereProducer($eProducer)
+					->getSql())
+				->getSql(),
+			SubscriptionRequest::PRODUCER
+		);
+
+	}
+
+	private static function withdrawCancel(\Collection|\Sql|NULL $subscriptions, string $retired): void {
+
 		$cSubscriptionRequest = SubscriptionRequest::model()
 			->select(['id', 'status'])
-			->whereSubscription('IN', $cSubscription)
+			->whereSubscription('IN', $subscriptions)
 			->whereType(SubscriptionRequest::CANCEL)
+			->whereRetired($retired)
 			->whereStatus(SubscriptionRequest::WAITING)
 			->getCollection();
 

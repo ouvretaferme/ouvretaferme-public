@@ -43,9 +43,26 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 		\mail\MailSetting::$devSendOnly[] = self::EMAIL_READER;
 		\main\MainSetting::$emailDevSendOnly[] = self::EMAIL_READER;
 
+		// L'e-mail s'enregistre et le fournisseur n'est jamais appelé : le refus que l'envoi signale alors est tu, et
+		// lui seul. Le reste va au gestionnaire du lanceur, que PHP n'appelle pas de lui-même et qui compte les avertissements.
+		\util\CurlLib::setLocked(TRUE);
+		$previous = NULL;
+		$previous = set_error_handler(function(int $code, string $message, ...$context) use(&$previous): bool {
+
+			if(str_contains($message, 'HTTP requests are locked')) {
+				return TRUE;
+			}
+
+			return ($previous === NULL) ? FALSE : (bool)$previous($code, $message, ...$context);
+
+		});
+
 	}
 
 	public function tearDown(): void {
+
+		restore_error_handler();
+		\util\CurlLib::setLocked(FALSE);
 
 		\mail\MailSetting::$devSendOnly = $this->devSendOnlyInitial;
 		\main\MainSetting::$emailDevSendOnly = $this->devSendOnlyMainInitial;
@@ -139,6 +156,57 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
+	 * Un collègue confirme la demande pendant que l'écran est ouvert : la personne qui la retire et le
+	 * réseau qui l'annule lisent qu'elle a changé, la ligne reste confirmée et aucun e-mail d'annulation
+	 * ne part. Le droit se juge avant l'état et reste une erreur.
+	 */
+	public function testCancelAfterConfirm(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->seed();
+
+		$eEnrollment = $this->request($this->createFundable(), $this->eUserReader, $this->eStructureFarm, '2026-08-14 10:00:00');
+		$post = ['id' => (string)$eEnrollment['id']];
+
+		$eEnrollmentStale = $this->getEnrollment($eEnrollment['id']);
+
+		EnrollmentLib::confirm($this->getEnrollment($eEnrollment['id']));
+
+		$before = $this->getLastMail();
+
+		$fw = new \FailWatch();
+		EnrollmentLib::cancel($eEnrollmentStale);
+		$this->assertTrue($fw->has('Enrollment::changed'), 'un retrait lu avant la confirmation se refuse');
+
+		$this->assertEquals([\NotAllowedAction::class, NULL], $this->executePage('learning/enrollment:doCancel', $post), 'le réseau ne retire pas la demande à la place de la personne');
+		$this->assertEquals([\FailAction::class, 'Enrollment::changed'], $this->executePage('learning/enrollment:doCancelByCommunity', $post), 'le réseau annule une demande confirmée entre-temps');
+
+		$this->actAs($this->eUserReader);
+
+		$this->assertEquals([\NotAllowedAction::class, NULL], $this->executePage('learning/enrollment:doCancelByCommunity', $post), 'la personne n\'annule pas au nom du réseau');
+		$this->assertEquals([\FailAction::class, 'Enrollment::changed'], $this->executePage('learning/enrollment:doCancel', $post), 'la personne retire une demande confirmée entre-temps');
+
+		$this->actAs($this->eUserAdmin);
+
+		$this->assertEquals(Enrollment::CONFIRMED, $this->getEnrollment($eEnrollment['id'])['status'], 'l\'inscription reste confirmée');
+		$this->assertEquals([], $this->getMailSubjects($before), 'aucun e-mail d\'annulation');
+
+		$eEnrollmentOpen = $this->request($this->createFundable(), $this->eUserReader, $this->eStructureFarm, '2026-08-14 10:00:00');
+
+		$this->actAs($this->eUserReader);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/enrollment:doCancel', ['id' => (string)$eEnrollmentOpen['id']]), 'une demande qui attend se retire');
+
+		$this->actAs($this->eUserAdmin);
+
+		$this->assertEquals(Enrollment::CANCELED, $this->getEnrollment($eEnrollmentOpen['id'])['status'], 'et la ligne le dit');
+
+	}
+
+	/**
 	 * Le réseau annule : la ligne passe à `CANCELED`, ne se confirme plus, et la personne s'inscrit de
 	 * nouveau sur la même ligne, rouverte et datée du jour.
 	 */
@@ -202,14 +270,14 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 		$this->assertEquals([\NotAllowedAction::class, NULL], $this->executePage('learning/enrollment:doCancelByCommunity', ['id' => (string)$eEnrollmentReader['id']]), 'l\'annuler au nom du réseau');
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/enrollment:doCancel', ['id' => (string)$eEnrollmentReader['id']]), 'retirer sa demande');
 		$this->assertEquals(Enrollment::CANCELED, $this->getEnrollment($eEnrollmentReader['id'])['status'], 'retirée');
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/enrollment:doCancel', ['id' => (string)$eEnrollmentReader['id']]), 'une demande retirée ne se retire pas deux fois');
+		$this->assertEquals([\FailAction::class, 'Enrollment::changed'], $this->executePage('learning/enrollment:doCancel', ['id' => (string)$eEnrollmentReader['id']]), 'une demande retirée ne se retire pas deux fois');
 
 		$this->actAs($this->eUserAdmin);
 
 		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/enrollment:doConfirm', ['id' => (string)$eEnrollmentReader['id']]), 'une demande retirée ne se confirme pas');
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/enrollment:doConfirm', ['id' => (string)$eEnrollmentAdmin['id']]), 'le réseau confirme');
 		$this->assertEquals(Enrollment::CONFIRMED, $this->getEnrollment($eEnrollmentAdmin['id'])['status'], 'confirmée');
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/enrollment:doCancelByCommunity', ['id' => (string)$eEnrollmentAdmin['id']]), 'une inscription confirmée ne s\'annule pas comme une demande');
+		$this->assertEquals([\FailAction::class, 'Enrollment::changed'], $this->executePage('learning/enrollment:doCancelByCommunity', ['id' => (string)$eEnrollmentAdmin['id']]), 'une inscription confirmée ne s\'annule pas comme une demande');
 
 	}
 
@@ -406,7 +474,7 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 
 		$oneClick = '<a data-ajax="/learning/enrollment:doCreate" post-course="'.$eCourse['id'].'" post-structure="'.$this->eStructureFarm['id'].'"';
 		$panelLink = '<a href="/learning/enrollment:create?course='.$eCourse['id'].'"';
-		$send = s("Envoyer la demande");
+		$send = s("Demander l'inscription");
 		$titles = [];
 
 		foreach([
@@ -434,7 +502,7 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 			$this->assertTrue(str_contains($fiche, '>'.$panel->title.'</a>'), $onlineConfirm.' : le titre du panneau est le mot de son bouton : '.$fiche);
 			$this->assertEquals($question, str_contains($panel->body, 'name="fundingRequested"'), $onlineConfirm.' : la question');
 			$this->assertFalse(str_contains($panel->body, 'checked'), $onlineConfirm.' : rien de coché');
-			$this->assertEquals($question, str_contains($panel->footer, 'data-label="'.encode($label).'" data-label-requested="'.$send.'"'), $onlineConfirm.' : le bouton, et le titre avec lui, prêts à le dire sur « Je demande une prise en charge »');
+			$this->assertEquals($question, str_contains($panel->footer, 'data-label="'.encode($label).'" data-label-requested="'.encode($send).'"'), $onlineConfirm.' : le bouton, et le titre avec lui, prêts à le dire sur « Je demande une prise en charge »');
 
 		}
 
@@ -463,11 +531,11 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 		$this->actAs($this->eUserAdmin);
 		$this->setOnlineConfirm(\structure\Community::ALWAYS);
 
-		$send = s("Envoyer la demande");
+		$send = s("Demander l'inscription");
 
 		$fiche = $this->renderFiche($eCourse);
 
-		$this->assertFalse(str_contains($fiche, $send), 'sans « Envoyer la demande » : '.$fiche);
+		$this->assertFalse(str_contains($fiche, $send), 'sans « Demander l\'inscription » : '.$fiche);
 
 		$panel = $this->renderCreate($eCourse);
 
@@ -636,6 +704,64 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
+	 * La question de la prise en charge ne se pose pas quand il n'y a rien à prendre en charge, une
+	 * formation gratuite pour tous et sans financeur : l'inscription part d'un clic et une réponse
+	 * postée à la main ne s'écrit pas. Elle reste posée sur une formation gratuite que VIVEA finance et
+	 * sur une formation dont le prix n'est pas renseigné. « Toujours confirmer » demande encore.
+	 */
+	public function testFundingFree(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->seed();
+
+		foreach([
+			'gratuite sans financeur' => [\structure\Community::FUNDING, TRUE, NULL, FALSE, Enrollment::CONFIRMED],
+			'gratuite et financée' => [\structure\Community::FUNDING, TRUE, Course::VIVEA, TRUE, Enrollment::REQUESTED],
+			'sans prix renseigné' => [\structure\Community::FUNDING, FALSE, NULL, TRUE, Enrollment::REQUESTED],
+			'gratuite, toujours confirmer' => [\structure\Community::ALWAYS, TRUE, NULL, FALSE, Enrollment::REQUESTED],
+		] as $case => [$onlineConfirm, $free, $funding, $question, $status]) {
+
+			$this->actAs($this->eUserAdmin);
+			$this->setOnlineConfirm($onlineConfirm);
+
+			$eCourse = $this->createFundable();
+			$this->createLesson($this->createChapter($eCourse, 'zzTest module'), 'zzTest leçon', 10);
+
+			if($free) {
+				$eCourse = $this->setFree($eCourse);
+			}
+
+			if($funding !== NULL) {
+				$eCourse['funding'] = new \Set($funding);
+				CourseLib::update($eCourse, ['funding']);
+			}
+
+			$this->actAs($this->eUserReader);
+
+			$this->assertEquals($question, str_contains($this->renderCreate($eCourse)->body, 'name="fundingRequested"'), $case.' : la question');
+
+			$result = $this->executePage('learning/enrollment:doCreate', ['course' => (string)$eCourse['id'], 'structure' => (string)$this->eStructureFarm['id'], 'fundingRequested' => '1', 'vivea' => DateEnrollment::FARMER] + self::PERSONAL);
+
+			$this->assertEquals([\RedirectAction::class, NULL], $result, $case.' : l\'envoi passe');
+
+			$this->actAs($this->eUserAdmin);
+
+			$eEnrollment = Enrollment::model()
+				->select(['id', 'status', 'fundingRequested'])
+				->whereUser($this->eUserReader)
+				->whereCourse($eCourse)
+				->get();
+
+			$this->assertEquals([$status, $question ? TRUE : NULL], [$eEnrollment['status'], $eEnrollment['fundingRequested']], $case.' : l\'état et la réponse');
+
+		}
+
+	}
+
+	/**
 	 * Une demande retirée se rouvre à l'envoi suivant avec la nouvelle réponse : sans prise en
 	 * charge, la ligne rouverte est confirmée et annoncée.
 	 */
@@ -731,6 +857,7 @@ class EnrollmentRequestTest extends LearningNetworkFixtureTest {
 		$eCommunity = new \structure\Community([
 			'learningConfirm' => TRUE,
 			'learningOnlineConfirm' => \structure\Community::model()->getDefaultValue('learningOnlineConfirm'),
+			'learningAccount' => \structure\Community::model()->getDefaultValue('learningAccount'),
 			'learningConditions' => NULL,
 		]);
 

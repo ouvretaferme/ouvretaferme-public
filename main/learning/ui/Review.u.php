@@ -36,6 +36,10 @@ class ReviewUi {
 		return '/learning/review:update?id='.$eReview['id'];
 	}
 
+	public static function urlAnswer(Review $eReview): string {
+		return '/learning/review:answer?id='.$eReview['id'];
+	}
+
 	/**
 	 * Sous le titre de la carte, à partir du seuil : une étoile, la moyenne et le nombre d'avis.
 	 */
@@ -106,6 +110,37 @@ class ReviewUi {
 	}
 
 	/**
+	 * Le même bouton sur la page d'une inscription (`eReview`, posé par
+	 * `ReviewLib::getForDateEnrollment()`) : il mène à la page de l'avis par le jeton, ou au panneau du compte
+	 * pour une ligne qui n'en a pas.
+	 */
+	public static function getLinkButton(DateEnrollment $eDateEnrollment, \structure\Community $eCommunity, string $class): string {
+
+		$eDateEnrollment->expects(['eReview']);
+
+		$eReview = $eDateEnrollment['eReview'];
+
+		if($eReview->exists()) {
+			$label = $eReview->acceptUpdate() ? s("Modifier mon avis") : s("Voir mon avis");
+		} else if($eReview->assertCreateByLink()) {
+			$label = s("Donner mon avis");
+		} else {
+			return '';
+		}
+
+		if($eDateEnrollment->isPublic()) {
+			$url = self::urlPublic($eCommunity, $eDateEnrollment['token']);
+		} else if($eReview->exists()) {
+			$url = self::urlUpdate($eReview);
+		} else {
+			$url = '/learning/review:create?course='.$eDateEnrollment['date']['course']['id'];
+		}
+
+		return '<a href="'.$url.'" class="'.$class.'">'.\Asset::icon('star').' '.$label.'</a>';
+
+	}
+
+	/**
 	 * La section « Avis » de la fiche, seulement pour une formation au catalogue public (CL-23) et
 	 * qui peut encore en recevoir (`ReviewLib::fillCourse()`) : la grande note et la répartition à
 	 * partir du seuil, la mention L111-7-2, puis le fil.
@@ -135,7 +170,7 @@ class ReviewUi {
 				if($eCourse['rating'] !== NULL) {
 					$h .= $this->getSummary($eCourse);
 				} else if($eCourse['reviews'] > 0) {
-					$h .= '<p class="util-annotation">'.p("{value} avis.", "{value} avis.", $eCourse['reviews']).' '.p("La note moyenne paraît à partir de {value} avis.", "La note moyenne paraît à partir de {value} avis.", LearningSetting::REVIEWS_THRESHOLD).'</p>';
+					$h .= '<p class="util-annotation">'.p("{value} avis.", "{value} avis.", $eCourse['reviews']).' '.p("La note moyenne parait à partir de {value} avis.", "La note moyenne parait à partir de {value} avis.", LearningSetting::REVIEWS_THRESHOLD).'</p>';
 				}
 
 				$h .= $this->getMention();
@@ -236,7 +271,7 @@ class ReviewUi {
 	private function getMention(): string {
 
 		$h = '<p class="util-annotation">';
-			$h .= s("Ouvretaferme vérifie que chaque auteur a suivi la formation, en ligne jusqu'à la dernière leçon, en présentiel ou en visio à une date où sa place était confirmée. Les avis paraissent sans contrepartie, du plus récent au plus ancien, sans tri par note.");
+			$h .= s("Ouvretaferme vérifie que chaque auteur a suivi la formation. Aucun avis n'est rémunéré ni échangé contre un avantage, et les avis sont classés du plus récent au plus ancien, sans tri par note.");
 			$h .= ' <a href="'.self::urlRules().'">'.s("Comment les avis sont publiés").'</a>';
 		$h .= '</p>';
 
@@ -246,14 +281,16 @@ class ReviewUi {
 
 	public function getRow(Course $eCourse, Review $eReview): string {
 
-		$h = '<div class="util-deck-row util-deck-row-top'.(($eReview['status'] === Review::HIDDEN) ? ' util-deck-row-muted' : '').'" id="learning-review-'.$eReview['id'].'">';
+		$actions = $this->getActions($eReview);
+
+		$h = '<div class="util-deck-row util-deck-row-top'.(($actions === '') ? '' : ' util-table-row-open').(($eReview['status'] === Review::HIDDEN) ? ' util-deck-row-muted' : '').'" id="learning-review-'.$eReview['id'].'">';
 
 			$h .= self::getVignette($eReview);
 			$h .= $this->getRowName($eCourse, $eReview, self::getExperienced($eCourse, $eReview));
 
 			$h .= '<div class="util-thread-side">';
 				$h .= '<span class="util-annotation">'.self::getPublished($eReview).'</span>';
-				$h .= $this->getActions($eReview);
+				$h .= $actions;
 			$h .= '</div>';
 
 		$h .= '</div>';
@@ -286,7 +323,7 @@ class ReviewUi {
 
 			if($eReview['answer'] !== NULL) {
 				$h .= '<div class="learning-review-answer">';
-					$h .= '<b>'.s("Réponse de {value}", self::getCourseAuthor($eCourse)).'</b> ';
+					$h .= '<b>'.s("Réponse · {value}", self::getCourseAuthor($eCourse)).'</b> ';
 					$h .= '<span class="util-annotation">'.\util\DateUi::textual($eReview['answeredAt'], \util\DateUi::DATE).'</span>';
 					$h .= '<p class="mb-0 learning-review-text text-break">'.\util\TextUi::multiline($eReview['answer']).'</p>';
 				$h .= '</div>';
@@ -344,8 +381,7 @@ class ReviewUi {
 		) {
 
 			return \main\DesignUi::getBlockEmpty(
-				s("Aucun avis pour le moment"),
-				s("Les avis que les stagiaires donnent sur les formations du groupe seront lus ici.")
+				s("Aucun avis pour le moment")
 			);
 
 		}
@@ -376,32 +412,48 @@ class ReviewUi {
 
 	/**
 	 * Une ligne de la boite, que « Marquer comme lu » redessine seule : celle de la fiche, avec le nom
-	 * de la formation devant la date suivie, et la roue de la fiche après l'état lu.
+	 * de la formation devant la date suivie. Un avis nouveau porte le geste qu'il attend : y répondre,
+	 * ou le marquer lu quand il a déjà sa réponse, que son auteur l'a retouché depuis, ou qu'il est masqué.
 	 */
 	public function getInboxRow(Review $eReview): string {
 
 		$eCourse = $eReview['course'];
 		$new = ($eReview['readAt'] === NULL);
+		$answerable = ($new and $eReview['answer'] === NULL and $eReview->assertAnswer());
 
-		$h = '<div class="util-deck-row '.($new ? 'util-deck-row-unread' : 'util-deck-row-read').' util-deck-row-top" id="learning-review-'.$eReview['id'].'">';
+		$actions = $this->getActions($eReview, $answerable);
+
+		$annotation = '<a href="'.CourseUi::url($eCourse).'">'.encode($eCourse['name']).'</a> · '.self::getExperienced($eCourse, $eReview);
+
+		if($eReview['updatedAt'] !== NULL) {
+			$annotation .= ' · '.s("avis modifié le {value}", \util\DateUi::textual($eReview['updatedAt'], \util\DateUi::DATE));
+		}
+
+		$h = '<div class="util-deck-row '.($new ? 'util-deck-row-unread' : 'util-deck-row-read').' util-deck-row-top'.(($actions === '') ? '' : ' util-table-row-open').'" id="learning-review-'.$eReview['id'].'">';
 
 			$h .= self::getVignette($eReview);
-			$h .= $this->getRowName($eCourse, $eReview, '<a href="'.CourseUi::url($eCourse).'">'.encode($eCourse['name']).'</a> · '.self::getExperienced($eCourse, $eReview));
+			$h .= $this->getRowName($eCourse, $eReview, $annotation);
 
 			$h .= '<div class="util-thread-side">';
-				$h .= '<span class="util-annotation">'.self::getPublished($eReview).'</span>';
-				if($new) {
-					$h .= '<a data-ajax="/learning/review:doRead" post-id="'.$eReview['id'].'" class="btn btn-outline-primary">'.\Asset::icon('check2').' '.s("Marquer comme lu").'</a>';
+				$h .= '<span class="util-annotation">'.\util\DateUi::textual($eReview['createdAt'], \util\DateUi::DATE).'</span>';
+				if($answerable) {
+					$h .= '<a href="'.self::urlAnswer($eReview).'" class="btn btn-sm btn-outline-primary">'.s("Répondre").'</a>';
+				} else if($new) {
+					$h .= '<a '.self::getReadAttributes($eReview).' class="btn btn-sm btn-outline-primary">'.s("Marquer comme lu").'</a>';
 				} else {
 					$h .= '<span class="util-annotation">'.s("Lu par {value}", ['value' => \user\UserUi::name($eReview['readBy'])]).'</span>';
 				}
-				$h .= $this->getActions($eReview);
+				$h .= $actions;
 			$h .= '</div>';
 
 		$h .= '</div>';
 
 		return $h;
 
+	}
+
+	private static function getReadAttributes(Review $eReview): string {
+		return 'data-ajax="/learning/review:doRead" post-id="'.$eReview['id'].'"';
 	}
 
 	/**
@@ -477,14 +529,17 @@ class ReviewUi {
 	/**
 	 * La roue d'un avis, dans le fil (`util-thread`) : répondre et signaler pour qui
 	 * écrit la formation, masquer et réafficher pour l'équipe, séparés puisqu'ils ne viennent pas des
-	 * mêmes personnes. Qui n'a aucun geste n'a pas de roue.
+	 * mêmes personnes. Au téléphone, toucher l'avis ouvre ce menu. Qui n'a aucun geste n'a pas de roue. `$answerable` dit que la ligne porte déjà
+	 * « Répondre » : la roue porte à sa place de quoi marquer lu un avis qu'on laisse sans réponse.
 	 */
-	private function getActions(Review $eReview): string {
+	private function getActions(Review $eReview, bool $answerable = FALSE): string {
 
 		$items = [];
 
-		if($eReview->assertAnswer()) {
-			$items[] = '<a href="/learning/review:answer?id='.$eReview['id'].'" class="dropdown-item">'.($eReview['answer'] === NULL ? s("Répondre à l'avis") : s("Modifier la réponse")).'</a>';
+		if($answerable) {
+			$items[] = '<a '.self::getReadAttributes($eReview).' class="dropdown-item">'.s("Marquer comme lu").'</a>';
+		} else if($eReview->assertAnswer()) {
+			$items[] = '<a href="'.self::urlAnswer($eReview).'" class="dropdown-item">'.($eReview['answer'] === NULL ? s("Répondre à l'avis") : s("Modifier la réponse")).'</a>';
 		}
 
 		if($eReview->assertReport()) {
@@ -511,7 +566,7 @@ class ReviewUi {
 		}
 		$menu .= implode('', $moderate);
 
-		return \main\DesignUi::getGear($menu, s("Avis de {value}", encode($eReview->getAuthorName())));
+		return \main\DesignUi::getGear($menu, s("Avis · {value}", encode($eReview->getAuthorName())), rowMenu: TRUE);
 
 	}
 
@@ -583,7 +638,7 @@ class ReviewUi {
 			if($eReview->isCatalog()) {
 				$h .= '<p class="util-annotation">'.s("Publié le {value}.", \util\DateUi::textual($eReview['createdAt'], \util\DateUi::DATE)).'</p>';
 			} else {
-				$h .= '<p class="util-annotation">'.s("Donné le {date}, lu par {network}.", ['date' => \util\DateUi::textual($eReview['createdAt'], \util\DateUi::DATE), 'network' => self::getCourseAuthor($eReview['course'])]).'</p>';
+				$h .= '<p class="util-annotation">'.s("Donné le {date}, visible par {network} seulement.", ['date' => \util\DateUi::textual($eReview['createdAt'], \util\DateUi::DATE), 'network' => self::getCourseAuthor($eReview['course'])]).'</p>';
 			}
 
 			$form = new \util\FormUi();
@@ -607,7 +662,7 @@ class ReviewUi {
 
 		if($eReview['answer'] !== NULL and $eReview->isCatalog() === FALSE) {
 			$h .= '<div class="util-block mb-2">';
-				$h .= '<b>'.s("Réponse de {value}", self::getCourseAuthor($eReview['course'])).'</b> ';
+				$h .= '<b>'.s("Réponse · {value}", self::getCourseAuthor($eReview['course'])).'</b> ';
 				$h .= '<span class="util-annotation">'.\util\DateUi::textual($eReview['answeredAt'], \util\DateUi::DATE).'</span>';
 				$h .= '<p class="mb-0 learning-review-text text-break">'.\util\TextUi::multiline($eReview['answer']).'</p>';
 			$h .= '</div>';
@@ -681,7 +736,7 @@ class ReviewUi {
 				// hors catalogue : seul son avenir au catalogue se dit.
 				$h .= $form->dynamicGroup($eReview, 'answer', function(\PropertyDescriber $d) use($eReview) {
 					$d->after = \util\FormUi::info($eReview['user']->notEmpty()
-						? s("Lue par l'auteur de l'avis seul. Elle sera publiée sous l'avis si la formation entre au catalogue public.")
+						? s("Seul l'auteur de l'avis peut la lire. Elle sera publiée sous l'avis si la formation entre au catalogue public.")
 						: s("Elle sera publiée sous l'avis si la formation entre au catalogue public.")
 					);
 				});
@@ -767,13 +822,13 @@ class ReviewUi {
 		$author = encode($eReview->getAuthorName());
 
 		if($eReview->getAuthorEmail() === NULL) {
-			$h = s("{value} n'a plus d'adresse e-mail et ne sera pas prévenu.", $author);
+			$h = s("{value} n'a plus d'adresse e-mail et ne le recevra pas.", $author);
 		} else {
 			$h = s("{value} le reçoit par e-mail.", $author);
 		}
 
 		if($eReview['status'] === Review::REPORTED) {
-			$h .= ' '.s("{value} le lit sous son signalement.", encode($eReview['course']['community']['name']));
+			$h .= ' '.s("{value}, qui a signalé l'avis, peut aussi le lire.", encode($eReview['course']['community']['name']));
 		}
 
 		return $h;
@@ -793,81 +848,43 @@ class ReviewUi {
 	}
 
 	/**
-	 * L'onglet de l'équipe : les avis signalés à juger, puis les avis masqués, qu'une roue réaffiche.
+	 * La page de l'équipe : les avis signalés à juger, puis les avis masqués, qu'une roue réaffiche.
 	 */
 	public function getAdmin(\Collection $cReviewReported, \Collection $cReviewHidden): string {
 
-		$h = CourseUi::getAdminTabs('reviews');
+		return $this->getAdminReported($cReviewReported).$this->getAdminHidden($cReviewHidden);
 
-		$h .= \main\DesignUi::getTitle('h3', s("Signalés").self::getCounter($cReviewReported->count()));
+	}
+
+	private function getAdminReported(\Collection $cReviewReported): string {
+
+		$title = s("Signalés").self::getCounter($cReviewReported->count());
 
 		if($cReviewReported->empty()) {
-			$h .= '<div class="util-empty mb-2">'.s("Aucun avis signalé à examiner.").'</div>';
-		} else {
-
-			$h .= '<div class="util-table util-table-hover learning-table-reviews mb-2">';
-
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Avis").'</div>';
-					$h .= '<div class="hide-xs-down">'.s("Signalement").'</div>';
-					$h .= '<div class="hide-xs-down">'.s("Formation").'</div>';
-					$h .= '<div></div>';
-				$h .= '</div>';
-
-				foreach($cReviewReported as $eReview) {
-
-					$community = encode($eReview['course']['community']['name']);
-					$reason = \util\TextUi::multiline($eReview['reportReason']);
-
-					$h .= '<div class="util-table-row">';
-						$h .= '<div>';
-							$h .= $this->getAdminReview($eReview);
-							$h .= '<div class="hide-sm-up mt-1"><div class="util-label">'.s("Signalement de {value}", $community).'</div>'.$reason.'</div>';
-						$h .= '</div>';
-						$h .= '<div class="hide-xs-down"><div class="util-label">'.$community.'</div>'.$reason.'</div>';
-						$h .= '<div class="hide-xs-down">'.$this->getAdminCourse($eReview).'</div>';
-						$h .= '<div class="learning-row-actions">';
-							$h .= '<a href="/learning/admin/review:hide?id='.$eReview['id'].'" class="btn btn-outline-primary">'.s("Masquer").'</a>';
-							$h .= '<a data-ajax="/learning/admin/review:doKeep" post-id="'.$eReview['id'].'" class="btn btn-outline-primary" data-waiter>'.s("Garder").'</a>';
-						$h .= '</div>';
-					$h .= '</div>';
-
-				}
-
-			$h .= '</div>';
-
+			return \main\AdminUi::getBlock('<div class="util-empty">'.s("Aucun avis signalé à examiner.").'</div>', $title);
 		}
 
-		$h .= \main\DesignUi::getTitle('h3', s("Masqués").self::getCounter($cReviewHidden->count()), class: 'mt-2');
-
-		if($cReviewHidden->empty()) {
-			$h .= '<div class="util-empty">'.s("Aucun avis masqué.").'</div>';
-			return $h;
-		}
-
-		$h .= '<div class="util-table util-table-hover learning-table-reviews">';
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-list-cards util-list-cards-subject-md-up learning-table-reviews admin-list">';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div>'.s("Avis").'</div>';
-				$h .= '<div class="hide-xs-down">'.s("Motif").'</div>';
-				$h .= '<div class="hide-xs-down">'.s("Formation").'</div>';
+				$h .= '<div>'.s("Signalement").'</div>';
+				$h .= '<div>'.s("Formation").'</div>';
 				$h .= '<div></div>';
 			$h .= '</div>';
 
-			foreach($cReviewHidden as $eReview) {
-
-				$reason = \util\TextUi::multiline($eReview['hideReason']);
+			foreach($cReviewReported as $eReview) {
 
 				$h .= '<div class="util-table-row">';
-					$h .= '<div>';
-						$h .= $this->getAdminReview($eReview);
-						$h .= '<div class="hide-sm-up mt-1"><div class="util-label">'.s("Motif").'</div>'.$reason.'</div>';
+					$h .= '<div>'.$this->getAdminReview($eReview).'</div>';
+					$h .= '<div class="util-annotation util-annotation-long text-break learning-table-reviews-context">';
+						$h .= '<div class="util-label">'.self::getAdminMark('flag').encode($eReview['course']['community']['name']).'</div>';
+						$h .= \util\TextUi::multiline($eReview['reportReason']);
 					$h .= '</div>';
-					$h .= '<div class="hide-xs-down">'.$reason.'</div>';
-					$h .= '<div class="hide-xs-down">'.$this->getAdminCourse($eReview).'</div>';
-					$h .= '<div class="learning-row-actions">';
-						$items = '<a data-ajax="/learning/admin/review:doShow" post-id="'.$eReview['id'].'" class="dropdown-item" data-waiter>'.s("Réafficher l'avis").'</a>';
-						$h .= \main\DesignUi::getGear($items, s("Avis de {value}", encode($eReview->getAuthorName())));
+					$h .= '<div class="util-annotation util-annotation-long learning-table-reviews-context">'.$this->getAdminCourse($eReview).'</div>';
+					$h .= '<div class="util-table-stack-answer util-table-stack-answer-end">';
+						$h .= '<a href="/learning/admin/review:hide?id='.$eReview['id'].'" class="btn btn-outline-primary">'.s("Masquer").'</a>';
+						$h .= '<a data-ajax="/learning/admin/review:doKeep" post-id="'.$eReview['id'].'" class="btn btn-outline-primary" data-waiter>'.s("Garder").'</a>';
 					$h .= '</div>';
 				$h .= '</div>';
 
@@ -875,19 +892,59 @@ class ReviewUi {
 
 		$h .= '</div>';
 
-		return $h;
+		return \main\AdminUi::getBlock($h, $title);
+
+	}
+
+	private function getAdminHidden(\Collection $cReviewHidden): string {
+
+		$title = s("Masqués").self::getCounter($cReviewHidden->count());
+
+		if($cReviewHidden->empty()) {
+			return \main\AdminUi::getBlock('<div class="util-empty">'.s("Aucun avis masqué.").'</div>', $title);
+		}
+
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-list-cards util-list-cards-subject-md-up learning-table-reviews admin-list">';
+
+			$h .= '<div class="util-table-head">';
+				$h .= '<div>'.s("Avis").'</div>';
+				$h .= '<div>'.s("Motif").'</div>';
+				$h .= '<div>'.s("Formation").'</div>';
+				$h .= '<div></div>';
+			$h .= '</div>';
+
+			foreach($cReviewHidden as $eReview) {
+
+				$show = 'data-ajax="/learning/admin/review:doShow" post-id="'.$eReview['id'].'" data-waiter';
+				$items = '<a '.$show.' class="dropdown-item">'.s("Réafficher l'avis").'</a>';
+
+				$h .= '<div class="util-table-row util-table-row-open">';
+					$h .= '<div>'.$this->getAdminReview($eReview).'</div>';
+					$h .= '<div class="util-annotation util-annotation-long text-break learning-table-reviews-context">'.self::getAdminMark('eye-slash').\util\TextUi::multiline($eReview['hideReason']).'</div>';
+					$h .= '<div class="util-annotation util-annotation-long learning-table-reviews-context">'.$this->getAdminCourse($eReview).'</div>';
+					$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('eye', s("Réafficher"), 'success', $show), 'div');
+					// Au téléphone, le rang ouvre ce menu et non la fiche, qui n'a plus d'avis quand la formation a quitté le catalogue
+					$h .= '<div class="text-end util-table-stack-action">'.\main\DesignUi::getGear($items, s("Avis · {value}", encode($eReview->getAuthorName())), rowMenu: TRUE).'</div>';
+				$h .= '</div>';
+
+			}
+
+		$h .= '</div>';
+
+		return \main\AdminUi::getBlock($h, $title);
 
 	}
 
 	private function getAdminReview(Review $eReview): string {
 
-		$h = \main\DesignUi::getRating($eReview['rating']).' <b>'.encode($eReview->getAuthorName()).'</b>';
+		$h = '<div class="util-list-subject">';
+			$h .= \main\DesignUi::getRating($eReview['rating']).' '.encode($eReview->getAuthorName());
+			$h .= ' <span class="util-annotation">'.\util\DateUi::numeric($eReview['createdAt'], \util\DateUi::DATE).'</span>';
+		$h .= '</div>';
 
 		if($eReview['text'] !== NULL) {
 			$h .= '<div class="learning-review-text text-break">'.\util\TextUi::multiline($eReview['text']).'</div>';
 		}
-
-		$h .= '<div class="util-annotation">'.\util\DateUi::textual($eReview['createdAt'], \util\DateUi::DATE).'</div>';
 
 		return $h;
 
@@ -895,6 +952,13 @@ class ReviewUi {
 
 	private function getAdminCourse(Review $eReview): string {
 		return '<a href="'.self::urlCourse($eReview['course']).'">'.encode($eReview['course']['name']).'</a>';
+	}
+
+	/**
+	 * Ce qui sépare le signalement ou le motif du texte de l'avis au téléphone, où la tête qui les nomme n'est plus là.
+	 */
+	private static function getAdminMark(string $icon): string {
+		return '<span class="util-table-stack-card-only">'.\Asset::icon($icon).' </span>';
 	}
 
 	/** Un compteur à zéro s'afficherait : il n'est pas posé. */
@@ -905,8 +969,8 @@ class ReviewUi {
 	/**
 	 * Pourquoi la ligne n'ouvre pas l'avis, dans l'ordre où la personne le comprend : la formation
 	 * n'est plus au catalogue, l'avis est masqué, le compte de la place écrit la formation, la date
-	 * n'a pas été suivie. `NULL` quand elle l'ouvre. Le refus remplace le formulaire : la page n'en
-	 * propose aucun qui échouerait à l'envoi.
+	 * n'est pas passée ou l'appel y a noté son absence. `NULL` quand elle l'ouvre. Le refus remplace le
+	 * formulaire : la page n'en propose aucun qui échouerait à l'envoi.
 	 */
 	public static function getRefusal(DateEnrollment $eDateEnrollment, Review $eReview): ?string {
 
@@ -929,11 +993,15 @@ class ReviewUi {
 		}
 
 		if($eDateEnrollment['status'] !== DateEnrollment::CONFIRMED) {
-			return s("Un avis se donne sur une date où votre place était confirmée.");
+			return s("Vous ne pouvez donner un avis que sur une date où votre place était confirmée.");
 		}
 
 		if($eDateEnrollment['date']['status'] === Date::CANCELED) {
 			return s("Cette date a été annulée : il n'y a pas d'avis à donner.");
+		}
+
+		if($eDateEnrollment->isAbsent()) {
+			return s("Votre absence {value} a été notée. Vous ne pouvez donner un avis que sur une date que vous avez suivie.", DateEnrollmentUi::getDayOn($eDateEnrollment));
 		}
 
 		return s("Vous pourrez donner votre avis une fois la formation passée.");
@@ -973,10 +1041,10 @@ class ReviewUi {
 	public function getRules(): string {
 
 		$h = '<div class="util-block">';
-			$h .= '<p>'.s("Seule une personne qui a suivi la formation peut la noter : en ligne, après la dernière leçon ; en présentiel ou en visio, à une date où sa place était confirmée, une fois la date passée. Ouvretaferme le vérifie avant d'ouvrir l'avis.").'</p>';
+			$h .= '<p>'.s("Seule une personne qui a suivi la formation peut la noter : en ligne, après la dernière leçon ; en présentiel ou en visio, à une date où sa place était confirmée et où son absence n'a pas été notée, une fois la date passée. Ouvretaferme le vérifie avant qu'elle puisse donner son avis.").'</p>';
 			$h .= '<p>'.s("Aucun avis n'est rémunéré ni échangé contre un avantage.").'</p>';
-			$h .= '<p>'.p("Un avis paraît dès qu'il est envoyé, sans relecture. Les avis se lisent du plus récent au plus ancien, sans tri par note. La note moyenne paraît à partir de {value} avis.", "Un avis paraît dès qu'il est envoyé, sans relecture. Les avis se lisent du plus récent au plus ancien, sans tri par note. La note moyenne paraît à partir de {value} avis.", LearningSetting::REVIEWS_THRESHOLD).'</p>';
-			$h .= '<p>'.s("L'organisme qui propose la formation peut répondre à un avis et le signaler. L'équipe de Ouvretaferme examine chaque signalement : elle garde l'avis ou le masque, et envoie alors le motif à son auteur.").'</p>';
+			$h .= '<p>'.p("Un avis parait dès qu'il est envoyé, sans relecture. Les avis sont classés du plus récent au plus ancien, sans tri par note. La note moyenne parait à partir de {value} avis.", "Un avis parait dès qu'il est envoyé, sans relecture. Les avis sont classés du plus récent au plus ancien, sans tri par note. La note moyenne parait à partir de {value} avis.", LearningSetting::REVIEWS_THRESHOLD).'</p>';
+			$h .= '<p>'.s("L'organisme qui propose la formation peut répondre à un avis et le signaler. L'équipe de Ouvretaferme examine chaque signalement : elle garde l'avis, ou le masque et envoie le motif à son auteur.").'</p>';
 			$h .= '<p class="mb-0">'.s("Un avis reste publié tant que la formation est au catalogue public. Son auteur le modifie ou le retire quand il veut. Il est conservé tant que la formation existe.").'</p>';
 		$h .= '</div>';
 

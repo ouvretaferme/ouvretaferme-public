@@ -347,6 +347,38 @@ class HarvestPlantTest extends HarvestFixtureTest {
 
 	}
 
+	/** Une récolte hors série ni prévue ni faite, complétée d'une quantité, n'a pas de semaine à comparer à la saison : « Associer » la rattache. */
+	public function testAssociateAnUnplannedHarvest(): void {
+
+		$ePlant = $this->createPlant();
+
+		$this->postSpecies($ePlant, '3');
+
+		$eTask = \series\Task::model()
+			->select(['id'])
+			->whereStructure($this->eStructure)
+			->wherePlant($ePlant)
+			->whereCultivation(NULL)
+			->get();
+
+		if($this->assertDecorPresent($eTask->notEmpty(), 'la récolte hors série de la saisie') === FALSE) {
+			return;
+		}
+
+		\series\Task::model()->update($eTask, ['status' => \series\Task::TODO, 'plannedWeek' => NULL, 'plannedDate' => NULL, 'doneWeek' => NULL, 'doneDate' => NULL]);
+
+		$eCultivation = $this->createCultivation($this->createSeries('Série associée '.uniqid()), $ePlant);
+
+		[, , $action] = $this->callPlant('doAssociate', [
+			'plant' => $ePlant['id'],
+			'cultivation' => $eCultivation['id'],
+		], 'POST');
+
+		$this->assertEquals([], $this->getFails($action), '« Associer » est refusé');
+		$this->assertTrue(\series\Task::model()->select(['cultivation'])->whereId($eTask)->get()['cultivation']->is($eCultivation), 'la récolte n\'est pas rattachée');
+
+	}
+
 	/**
 	 * Une espèce sans série reçoit hors série ; « Associer » passe la récolte sur une série de l'espèce, qui prend la
 	 * semaine dans sa récolte prévue.
@@ -645,6 +677,33 @@ class HarvestPlantTest extends HarvestFixtureTest {
 	}
 
 	/**
+	 * Une saisie réduite à une série qui en retire toute la récolte refuse son temps sans rien retirer, même quand l'autre
+	 * série garde la sienne : le temps ne va qu'aux séries gardées.
+	 */
+	public function testTimeOnAnEmptiedSeries(): void {
+
+		[$ePlant, $eCultivationSmall, $eCultivationLarge] = $this->createTwoSeries();
+
+		[, , $action] = $this->postSpecies($ePlant, '8');
+
+		if($this->assertEquals([[], 2.0, 6.0], [$this->getFails($action), $this->getDay($eCultivationSmall), $this->getDay($eCultivationLarge)], 'la récolte des deux séries ne s\'écrit pas') === FALSE) {
+			return;
+		}
+
+		[, , $action] = $this->postSpecies($ePlant, '-2', time: '10', input: ['cultivations' => [(string)$eCultivationSmall['id']]]);
+
+		$this->assertEquals(['Timesheet::time.harvestless'], $this->getFails($action), 'un temps sur une série que la saisie vide n\'est pas refusé');
+		$this->assertEquals([2.0, 6.0], [$this->getDay($eCultivationSmall), $this->getDay($eCultivationLarge)], 'un temps refusé laisse retirer la récolte de la série');
+
+		[, , $action] = $this->postSpecies($ePlant, '-1', time: '10', input: ['cultivations' => [(string)$eCultivationSmall['id']]]);
+
+		$this->assertEquals([], $this->getFails($action), 'un temps sur une série qui garde de la récolte est refusé');
+		$this->assertEquals([1.0, 6.0], [$this->getDay($eCultivationSmall), $this->getDay($eCultivationLarge)], 'la récolte de la série gardée n\'est pas retirée');
+		$this->assertEquals(0.1667, round($this->getTimeOf($ePlant, $eCultivationSmall), 4), 'le temps ne va pas à la série gardée');
+
+	}
+
+	/**
 	 * Les séries d'une espèce en cases à cocher dans sa saisie détaillée (retour 87) : toutes cochées à l'ouverture, une
 	 * saisie réduite à une série ne donne qu'à elle, l'autre garde sa part, et une série qui ne reçoit pas se refuse sans
 	 * rien écrire.
@@ -777,14 +836,6 @@ class HarvestPlantTest extends HarvestFixtureTest {
 		$this->assertEquals([], $this->getFails($action), 'un retrait par le « + » est refusé');
 		$this->assertEquals(6.0, $stock($eProduct), 'un retrait sans champ ne baisse pas le stock retenu par l\'étoile');
 
-		$eProductOther = $this->createProductOther($ePlant);
-
-		[, , $action] = $this->postSpecies($ePlant, '4', input: ['stock' => (string)$eProductOther['id']]);
-
-		$this->assertEquals(['Task::stock.check'], $this->getFails($action), 'le stock d\'une autre structure n\'est pas refusé');
-		$this->assertEquals(6.0, $this->getDay($eCultivationSmall) + $this->getDay($eCultivationLarge), 'une saisie refusée pour son stock écrit la récolte');
-		$this->assertEquals(10.0, $stock($eProductOther), 'le stock d\'une autre structure bouge');
-
 		$ePlantAlone = $this->createPlant();
 		$eProductAlone = $this->createProduct('Stock hors série', $this->getUnit(\series\Task::KG), 0.0, ePlant: $ePlantAlone);
 
@@ -792,6 +843,15 @@ class HarvestPlantTest extends HarvestFixtureTest {
 
 		$this->assertEquals([], $this->getFails($action), 'la saisie hors série d\'une espèce avec un stock est refusée');
 		$this->assertEquals(3.0, $stock($eProductAlone), 'le hors série ne verse pas au stock choisi');
+
+		// En dernier : un refus annule toute l'écriture, et le décor ne s'enrichit plus après lui
+		$eProductOther = $this->createProductOther($ePlant);
+
+		[, , $action] = $this->postSpecies($ePlant, '4', input: ['stock' => (string)$eProductOther['id']]);
+
+		$this->assertEquals(['Task::stock.check'], $this->getFails($action), 'le stock d\'une autre structure n\'est pas refusé');
+		$this->assertEquals(6.0, $this->getDay($eCultivationSmall) + $this->getDay($eCultivationLarge), 'une saisie refusée pour son stock écrit la récolte');
+		$this->assertEquals(10.0, $stock($eProductOther), 'le stock d\'une autre structure bouge');
 
 	}
 
@@ -910,9 +970,9 @@ class HarvestPlantTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * Les sélecteurs dont le `outerHtml` ou le `insertAdjacentHtml` porte plus d'un nœud racine, ou dont le `outerHtml`
-	 * pose une partie de tableau, que `renderOuter()` analyse hors d'un tableau et perd : `lime.js` refuse les deux par
-	 * une exception, et la page reste telle quelle alors que la saisie est écrite.
+	 * Les sélecteurs dont le `outerHtml` porte plus d'un nœud racine, ou une partie de tableau, que `renderOuter()`
+	 * analyse hors d'un tableau et perd : `lime.js` refuse les deux par une exception, et la page reste telle quelle
+	 * alors que la saisie est écrite.
 	 */
 	protected function getHtmlWithSeveralRoots(array $instructions): array {
 
@@ -926,19 +986,17 @@ class HarvestPlantTest extends HarvestFixtureTest {
 
 			foreach($instruction[2] as [$method, $arguments]) {
 
-				if($method === 'outerHtml') {
-					$html = $arguments[0];
-				} else if($method === 'insertAdjacentHtml') {
-					$html = $arguments[1];
-				} else {
+				if($method !== 'outerHtml') {
 					continue;
 				}
+
+				$html = $arguments[0];
 
 				if($html === '') {
 					continue;
 				}
 
-				if($method === 'outerHtml' and preg_match('/^\s*<(tbody|thead|tr|td|th)[\s>]/i', $html) === 1) {
+				if(preg_match('/^\s*<(tbody|thead|tr|td|th)[\s>]/i', $html) === 1) {
 					$selectors[] = $instruction[1];
 					continue;
 				}

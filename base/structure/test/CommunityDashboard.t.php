@@ -77,11 +77,13 @@ class CommunityDashboardTest extends \dev\TransactionTest {
 			return;
 		}
 
-		// L'accueil de l'équipe lit sa file « À faire » sur les mêmes dates que la tuile des formations,
-		// et le conseiller, qui ne gère pas le réseau, n'y reçoit pas la ligne des invitations.
+		// L'accueil de l'équipe porte sa file « À faire », dont la tuile des formations reprend le compte
+		// des demandes (`learning/test/NetworkHome.t.php`), et le conseiller, qui ne gère pas le réseau,
+		// n'y reçoit pas la ligne des invitations.
 		$this->assertTrue(is_array($data->todo) and is_array($data->today), 'le conseiller reçoit la date du jour et la file « À faire »');
-		$this->assertEquals($data->requested, ($data->todo['requested'] === NULL) ? 0 : $data->todo['requested']['count'], 'qui compte les demandes à confirmer comme la tuile des formations');
+		$this->assertTrue($data->todo['requested'] !== NULL and $data->todo['requested']['count'] >= 1, 'qui compte la demande du décor');
 		$this->assertTrue($data->todo['invites'] === NULL, 'sans la ligne des invitations, réservée à l\'administrateur');
+		$this->assertTrue($data->moves !== NULL and $data->creations !== [], 'avec qui arrive et qui part, et ce qu\'il peut créer (`network/test/Home.t.php`)');
 
 		// Le graphique de la tuile porte toutes les dates à venir, la liste dessous les premières, et le
 		// chiffre de la tuile les compte comme l'onglet des dates.
@@ -99,9 +101,10 @@ class CommunityDashboardTest extends \dev\TransactionTest {
 		$this->assertEquals([], $data->cCollectOpen->find(fn(\quotation\Collect $e) => $e->offsetExists('answers'))->getIds(), 'un adhérent ne reçoit le décompte d\'aucune collecte');
 		$this->assertEquals(0, $data->cEnrollmentLast->count(), 'ni aucune inscription');
 		$this->assertEquals(0, $data->cInvite->count(), 'ni aucune invitation');
-		$this->assertEquals([0, 0, 0], [$data->cDateUpcoming->count(), $data->datesUpcoming, $data->requested], 'ni les dates de l\'équipe, ni ses demandes à confirmer');
+		$this->assertEquals([0, 0], [$data->cDateUpcoming->count(), $data->datesUpcoming], 'ni les dates de l\'équipe');
 		$this->assertEquals(0, $data->cDateChart->count(), 'ni leur graphique');
-		$this->assertTrue($data->todo === NULL, 'ni la file « À faire » de l\'équipe, sa vue restant celle d\'avant');
+		$this->assertTrue($data->todo === NULL, 'ni la file « À faire » de l\'équipe, ses demandes à confirmer comprises, sa vue restant celle d\'avant');
+		$this->assertEquals([NULL, []], [$data->moves, $data->creations], 'ni qui arrive et qui part, ni ses créations');
 
 		$this->setFeature($eStructure, 'hasQuotation', FALSE);
 
@@ -115,6 +118,51 @@ class CommunityDashboardTest extends \dev\TransactionTest {
 		$data = $this->callDashboard($eStructure, $eUserStaff);
 
 		$this->assertEquals(0, $data->cEnrollmentLast->count(), 'formations éteintes, il ne lit plus d\'inscription');
+
+	}
+
+	/**
+	 * La file « À faire » de l'administrateur d'un réseau n'attend une invitation que sept jours après son envoi
+	 * (décidé le 2026-12-27). Avant, elle se lit dans l'onglet des membres.
+	 */
+	public function testInvitesWaitSevenDays(): void {
+
+		$eStructure = StructureLib::getById(FixtureLib::G3);
+		$eUser = $this->getUser(self::STAFF);
+
+		if($this->assertDecorPresent($eStructure->notEmpty() and $eUser->notEmpty(), 'le réseau G3 et son conseiller du décor') === FALSE) {
+			return;
+		}
+
+		// Hors du Lib, qui préviendrait l'équipe du changement : seul le rôle compte pour lire la file
+		Member::model()
+			->whereStructure($eStructure)
+			->whereUser($eUser)
+			->update(['role' => RoleLib::getOne($eStructure, 'admin')]);
+
+		$invites = $this->callDashboard($eStructure, $eUser)->invites;
+
+		$eInvite = new Invite([
+			'structure' => $eStructure,
+			'type' => Invite::MEMBER,
+			'memberRole' => RoleLib::getOne($eStructure, 'advisor'),
+			'email' => 'zztest.tableau.invitation@example.org',
+			'limit' => NULL,
+			'notifyEmail' => FALSE,
+			'sendMail' => FALSE
+		]);
+
+		// Sans `build()`, dont `memberSection.check` attend la liste des sous-groupes que seul l'écran prépare
+		InviteLib::create($eInvite);
+
+		$this->assertEquals($invites, $this->callDashboard($eStructure, $eUser)->invites, 'envoyée à l\'instant, elle n\'est pas à relancer');
+
+		$this->setClock(date('Y-m-d H:i:s', \Clock::shift('+7 days')));
+
+		$data = $this->callDashboard($eStructure, $eUser);
+
+		$this->assertTrue(in_array($eInvite['id'], $data->cInvite->getIds()), 'sept jours après, elle l\'est');
+		$this->assertEquals($data->invites, $data->todo['invites']['count'], 'et la ligne la compte');
 
 	}
 
@@ -209,9 +257,10 @@ class CommunityDashboardTest extends \dev\TransactionTest {
 		$data->cDateUpcoming = new \Collection();
 		$data->cDateChart = new \Collection();
 		$data->datesUpcoming = 0;
-		$data->requested = 0;
 		$data->today = NULL;
 		$data->todo = NULL;
+		$data->moves = NULL;
+		$data->creations = [];
 
 		try {
 			\Page::execute(\Route::getCompatiblePages('groupe/'.$eStructure['id']), $data);

@@ -13,8 +13,17 @@ class CustomerGroupLib extends CustomerGroupCrud {
 		return ['name', 'color'];
 	}
 
+	/** Comme pour les clients (`CustomerLib::getForRestrictions()`), un groupe supprimé est rendu avec son seul identifiant. */
 	public static function getForRestrictions(array $groups): \Collection {
-		return self::getByIds($groups, sort: ['name' => SORT_ASC]);
+
+		$cCustomerGroup = self::getByIds($groups, sort: ['name' => SORT_ASC]);
+
+		foreach(array_diff($groups, $cCustomerGroup->getIds()) as $group) {
+			$cCustomerGroup[] = new CustomerGroup(['id' => $group]);
+		}
+
+		return $cCustomerGroup;
+
 	}
 
 	public static function getRestrictedByCollection(\Collection $c): \Collection {
@@ -146,13 +155,21 @@ class CustomerGroupLib extends CustomerGroupCrud {
 
 			CampaignLib::detachGroup($e);
 
+			\catalog\OfferLib::dissociateGroup($e);
+			\payment\MethodLib::dissociateGroup($e);
+			\shop\ShopLib::dissociateGroup($e);
+
 			parent::delete($e);
 
 		CustomerGroup::model()->commit();
 
 	}
 
-	public static function buildCollection(\Element $e, mixed &$groups, bool $checkType): bool {
+	/**
+	 * Comme pour les clients (`CustomerLib::buildCollection()`), une liste dont aucun groupe n'est gardé se refuse, et un
+	 * groupe supprimé que la liste enregistrée, `$groupsSaved`, porte encore y reste tant qu'il est renvoyé.
+	 */
+	public static function buildCollection(\Element $e, mixed &$groups, bool $checkType, array $groupsSaved): bool {
 
 		$e->expects(['structure']);
 
@@ -160,14 +177,26 @@ class CustomerGroupLib extends CustomerGroupCrud {
 			$e->expects(['type']);
 		}
 
+		$isEmpty = ($groups === []);
+		$groupsPosted = (array)($groups ?? []);
+
 		$groups = \selling\CustomerGroup::model()
 			->select('id')
-			->whereId('IN', (array)($groups ?? []))
+			->whereId('IN', $groupsPosted)
 			->whereStructure($e['structure'])
 			->whereType(fn() => $e['type'], if: $checkType)
 			->getColumn('id');
 
-		return TRUE;
+		$groupsMissing = array_filter(array_diff($groupsSaved, $groups), fn(int $group): bool => (
+			in_array($group, $groupsPosted, TRUE) or
+			in_array((string)$group, $groupsPosted, TRUE)
+		));
+
+		if($groupsMissing !== []) {
+			$groups = array_merge($groups, array_diff($groupsMissing, self::getByIds($groupsMissing, ['id'])->getIds()));
+		}
+
+		return ($isEmpty or $groups !== []);
 
 	}
 

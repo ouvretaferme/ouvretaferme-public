@@ -7,6 +7,8 @@ namespace learning;
  */
 class ThemeLib extends ThemeCrud {
 
+	use \util\PositionLib;
+
 	/**
 	 * Le référentiel des thématiques, dans son ordre : chacune avec ses anciens noms, son icône
 	 * (`Theme::ICONS`), la section dont elle prend la couleur (`Theme::COLORS`) et ses
@@ -34,6 +36,15 @@ class ThemeLib extends ThemeCrud {
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name', 'icon', 'color'];
+	}
+
+	protected static function getPositionModel(\Element $e): ThemeModel {
+		return Theme::model();
+	}
+
+	/** Les thématiques sont communes à toutes les formations, donc aucun parent ne porte leur liste. */
+	protected static function getPositionLock(\Element $e): Theme {
+		return new Theme();
 	}
 
 	/**
@@ -81,49 +92,24 @@ class ThemeLib extends ThemeCrud {
 
 	public static function create(Theme $e): void {
 
-		$e['position'] = Theme::model()->count();
-
-		parent::create($e);
-
-	}
-
-	public static function updatePositions(array $ids): void {
-
-		$cTheme = Theme::model()
-			->select('id')
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cTheme->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cTheme->getIds()) !== []
-		) {
-			Theme::fail('positionsIncomplete');
-			return;
-		}
-
 		Theme::model()->beginTransaction();
 
-			foreach($cTheme as $eTheme) {
+			$e['position'] = self::getPositionNext($e);
 
-				$eTheme['position'] = $positions[$eTheme['id']];
-
-				Theme::model()
-					->select('position')
-					->update($eTheme);
-
-			}
+			parent::create($e);
 
 		Theme::model()->commit();
 
 	}
 
+	public static function updatePositions(array $ids): void {
+		self::writePositions(new Theme(), $ids);
+	}
+
 	/**
 	 * Les formations de la thématique passent à celle qui la reçoit, puis elle disparaît avec ses
 	 * sous-thématiques. Les formations déplacées perdent la leur, qui n'appartient pas à la
-	 * thématique qui les reçoit (`CourseLib::update()`).
+	 * thématique qui les reçoit : elle se vide ici, sans relire la formation hors verrou.
 	 */
 	public static function merge(Theme $e, Theme $eThemeTarget): void {
 
@@ -139,16 +125,22 @@ class ThemeLib extends ThemeCrud {
 
 		Theme::model()->beginTransaction();
 
+			self::lockPositions($e);
+
+			// Lues sous verrou : une formation qui vient de passer sur la thématique est déplacée aussi,
+			// et aucune n'y passe plus avant le commit.
 			$cCourse = Course::model()
 				->select(['id'])
 				->whereTheme($e)
+				->option('for-update')
 				->getCollection();
 
 			foreach($cCourse as $eCourse) {
 
 				$eCourse['theme'] = $eThemeTarget;
+				$eCourse['subtheme'] = new Subtheme();
 
-				CourseLib::update($eCourse, ['theme']);
+				CourseLib::update($eCourse, ['theme', 'subtheme']);
 
 			}
 
@@ -168,14 +160,22 @@ class ThemeLib extends ThemeCrud {
 	 */
 	public static function delete(Theme $e): void {
 
-		// Le refus se pose avant la transaction : un `return` sous une transaction ouverte laisse le
-		// compteur à 1 et le COMMIT ne part jamais.
-		if(Course::model()->whereTheme($e)->exists()) {
-			Theme::fail('deleteUsed');
-			return;
-		}
-
 		Theme::model()->beginTransaction();
+
+			self::lockPositions($e);
+
+			// Lue sous verrou, la garde voit une formation validée ailleurs depuis l'instantané, et
+			// aucune ne peut prendre la thématique avant le commit.
+			if(
+				Course::model()
+					->whereTheme($e)
+					->option('for-update')
+					->exists()
+			) {
+				Theme::model()->commit();
+				Theme::fail('deleteUsed');
+				return;
+			}
 
 			SubthemeLib::deleteByTheme($e);
 
@@ -403,23 +403,8 @@ class ThemeLib extends ThemeCrud {
 
 	}
 
-	/**
-	 * Les positions renumérotées à partir de zéro, après un retrait. `create()` pose
-	 * `position = Theme::model()->count()` : un trou laissé au milieu ferait naître la thématique
-	 * suivante à égalité de position avec une autre.
-	 */
 	public static function reorder(): void {
-
-		$position = 0;
-
-		foreach(self::getAll() as $eTheme) {
-
-			Theme::model()->update($eTheme, [
-				'position' => $position++
-			]);
-
-		}
-
+		self::renumberPositions(new Theme());
 	}
 
 }

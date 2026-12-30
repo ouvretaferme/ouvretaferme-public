@@ -68,6 +68,44 @@ class CollectResponseLib extends CollectResponseCrud {
 	}
 
 	/**
+	 * Pose sur chaque collecte `answeredByEmail` : une réponse sans compte, laissée à l'adresse de cet utilisateur, y a
+	 * envoyé des prix depuis l'ouverture. C'est tout ce qui rattache sa réponse à un membre sans ferme.
+	 *
+	 * L'adresse d'un compte peut ne pas être vérifiée : ni les prix de cette réponse ni le lien qui les modifie ne se
+	 * montrent à qui la porte. Une réponse que le réseau a exclue en est une aussi, qui n'a pas à en envoyer une seconde, et
+	 * la date écarte la ligne que l'exclusion d'une réponse plus ancienne a posée (`exclude()`).
+	 */
+	public static function fillAnsweredByEmail(\structure\Structure $eStructureCommunity, \user\User $eUser, \Collection $cCollect): void {
+
+		if($cCollect->empty()) {
+			return;
+		}
+
+		$cCollectResponse = CollectResponse::model()
+			->select([
+				'collect',
+				'answeredAt' => new \Sql('MAX(answeredAt)'),
+			])
+			->whereCollect('IN', $cCollect->getIds())
+			->whereResponse('IN', new ResponseModel()
+				->select('id')
+				->whereCommunity($eStructureCommunity)
+				->whereEmail($eUser['email'])
+				->whereStatus(Response::ACTIVE)
+				->getSql())
+			->group('collect')
+			->getCollection(index: 'collect');
+
+		foreach($cCollect as $eCollect) {
+			$eCollect['answeredByEmail'] = (
+				$cCollectResponse->offsetExists($eCollect['id']) and
+				$cCollectResponse[$eCollect['id']]['answeredAt'] >= $eCollect['createdAt']
+			);
+		}
+
+	}
+
+	/**
 	 * Les réponses exclues de chaque collecte, indexées par collecte : la liste de leurs ids.
 	 */
 	public static function getExcludedByCollects(\Collection $cCollect): array {

@@ -87,44 +87,73 @@ class ThemeUi {
 
 	public function getList(\Collection $cTheme, \Collection $cLevel): string {
 
-		$h = \main\DesignUi::getTitle('h3', s("Thématiques").' '.\main\DesignUi::getCounter($cTheme->count()), '<div><a href="/learning/admin/theme:create" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter une thématique").'</a></div>');
+		$rows = '';
 
-		$h .= '<div class="util-table util-table-hover learning-table-themes" '.\main\SortUi::getAttributes('/learning/admin/theme:doUpdatePositions').'>';
+		foreach($cTheme as $eThemeRow) {
+
+			$urlUpdate = '/learning/admin/theme:update?id='.$eThemeRow['id'];
+
+			$items = '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Modifier la thématique").'</a>';
+			$items .= '<a href="/learning/admin/theme:subthemes?id='.$eThemeRow['id'].'" class="dropdown-item">'.s("Sous-thématiques").'</a>';
+			if($eThemeRow->assertDelete()) {
+				$items .= '<div class="dropdown-divider"></div>';
+				$items .= '<a data-ajax="/learning/admin/theme:doDelete" post-id="'.$eThemeRow['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cette thématique ?").'" data-waiter>'.s("Supprimer la thématique").'</a>';
+			} else if($cTheme->count() > 1) {
+				$items .= '<a href="/learning/admin/theme:merge?id='.$eThemeRow['id'].'" class="dropdown-item">'.s("Fusionner avec une autre thématique").'</a>';
+			}
+
+			$rows .= $this->getListRow($eThemeRow, $items, $urlUpdate, s("Modifier"), self::getIcon($eThemeRow));
+
+		}
+
+		$h = $this->getSortableList(s("Thématique"), $rows, '/learning/admin/theme:doUpdatePositions', 'learning-table-themes admin-list', hasIcon: TRUE);
+
+		$levels = \main\AdminUi::getBlock($this->getLevels($cLevel), s("Niveaux").' '.\main\DesignUi::getCounter($cLevel->count()), '<div><a href="/learning/admin/theme:createLevel" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' <span>'.s("Ajouter <more>un niveau</more>", ['more' => '<span class="hide-sm-down">']).'</span></a></div>');
+
+		return \main\AdminUi::getBlock($h, s("Thématiques").' '.\main\DesignUi::getCounter($cTheme->count()), '<div><a href="/learning/admin/theme:create" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' <span>'.s("Ajouter <more>une thématique</more>", ['more' => '<span class="hide-sm-down">']).'</span></a></div>').$levels;
+
+	}
+
+	/**
+	 * Les trois listes triables de l'administration, thématiques, niveaux et sous-thématiques, dont `$rows` vient de
+	 * `getListRow()`. Leurs rangs n'ouvrent aucune fiche : au téléphone, un rang ouvre le menu de sa roue.
+	 */
+	protected function getSortableList(string $label, string $rows, string $sort, string $class, string $attributes = '', bool $hasIcon = FALSE): string {
+
+		$h = '<div class="util-table util-table-hover util-table-middle util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up '.$class.'" '.\main\SortUi::getAttributes($sort).$attributes.'>';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div></div>';
-				$h .= '<div>'.s("Thématique").'</div>';
-				$h .= '<div class="text-end hide-xs-down"></div>';
+				if($hasIcon) {
+					$h .= '<div class="util-table-stack-table-only"></div>';
+				}
+				$h .= '<div class="util-table-stack-headed-subject">'.$label.'</div>';
+				$h .= '<div class="text-end">'.s("Formations").'</div>';
 				$h .= '<div></div>';
 			$h .= '</div>';
 
-			foreach($cTheme as $eThemeRow) {
-
-				$h .= '<div class="util-table-row" data-sort-id="'.$eThemeRow['id'].'">';
-					$h .= '<div>'.self::getIcon($eThemeRow).'</div>';
-					$h .= '<div><b>'.encode($eThemeRow['name']).'</b></div>';
-					$h .= '<div class="text-end hide-xs-down color-muted">'.p("{value} formation", "{value} formations", $eThemeRow['courses']).'</div>';
-					$h .= '<div class="text-end learning-row-actions">';
-						$h .= \main\DesignUi::getDragHandle();
-						$items = '<a href="/learning/admin/theme:update?id='.$eThemeRow['id'].'" class="dropdown-item">'.s("Modifier la thématique").'</a>';
-						$items .= '<a href="/learning/admin/theme:subthemes?id='.$eThemeRow['id'].'" class="dropdown-item">'.s("Sous-thématiques").'</a>';
-						if($eThemeRow->assertDelete()) {
-							$items .= '<div class="dropdown-divider"></div>';
-							$items .= '<a data-ajax="/learning/admin/theme:doDelete" post-id="'.$eThemeRow['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cette thématique ?").'" data-waiter>'.s("Supprimer la thématique").'</a>';
-						} else if($cTheme->count() > 1) {
-							$items .= '<a href="/learning/admin/theme:merge?id='.$eThemeRow['id'].'" class="dropdown-item">'.s("Fusionner dans...").'</a>';
-						}
-						$h .= \main\DesignUi::getGear($items, encode($eThemeRow['name']));
-					$h .= '</div>';
-				$h .= '</div>';
-
-			}
+			$h .= $rows;
 
 		$h .= '</div>';
 
-		$h .= \main\DesignUi::getTitle('h3', s("Niveaux").' '.\main\DesignUi::getCounter($cLevel->count()), '<div><a href="/learning/admin/theme:createLevel" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter un niveau").'</a></div>', 'mt-2');
+		return $h;
 
-		$h .= $this->getLevels($cLevel);
+	}
+
+	/** `$urlUpdate`, première entrée de la roue, est aussi le geste que le glissé du rang découvre, sous le mot `$update`. */
+	protected function getListRow(Theme|Level|Subtheme $e, string $items, string $urlUpdate, string $update, string $icon = ''): string {
+
+		$h = '<div class="util-table-row util-table-row-open" data-sort-id="'.$e['id'].'">';
+			if($icon !== '') {
+				$h .= '<div class="util-table-stack-lead-cell">'.$icon.'</div>';
+			}
+			$h .= '<div class="util-list-subject">'.encode($e['name']).'</div>';
+			$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">'.$e['courses'].'</div>';
+			$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('pencil', $update, 'secondary', 'href="'.$urlUpdate.'"'), 'div');
+			$h .= '<div class="util-table-stack-action learning-row-actions">';
+				$h .= \main\DesignUi::getDragHandle();
+				$h .= \main\DesignUi::getGear($items, encode($e['name']), rowMenu: TRUE);
+			$h .= '</div>';
+		$h .= '</div>';
 
 		return $h;
 
@@ -157,7 +186,7 @@ class ThemeUi {
 			);
 
 			$h .= $form->group(
-				content: $form->submit(s("Fusionner"), ['data-confirm' => s("Les formations de cette thématique passeront dans celle choisie, et cette thématique sera supprimée. Continuer ?")])
+				content: $form->submit(s("Fusionner"), ['data-confirm' => s("Fusionner cette thématique dans celle choisie ? Ses formations y passeront sans sous-thématique, et cette thématique sera supprimée avec ses sous-thématiques.")])
 			);
 
 		$h .= $form->close();
@@ -198,37 +227,25 @@ class ThemeUi {
 
 	public function getLevels(\Collection $cLevel): string {
 
-		$h = '<div class="util-table util-table-hover learning-table-levels" '.\main\SortUi::getAttributes('/learning/admin/theme:doUpdateLevelPositions').'>';
+		$rows = '';
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Niveau").'</div>';
-				$h .= '<div class="text-end hide-xs-down"></div>';
-				$h .= '<div></div>';
-			$h .= '</div>';
+		foreach($cLevel as $eLevel) {
 
-			foreach($cLevel as $eLevel) {
+			$urlUpdate = '/learning/admin/theme:updateLevel?id='.$eLevel['id'];
 
-				$h .= '<div class="util-table-row" data-sort-id="'.$eLevel['id'].'">';
-					$h .= '<div><b>'.encode($eLevel['name']).'</b></div>';
-					$h .= '<div class="text-end hide-xs-down color-muted">'.p("{value} formation", "{value} formations", $eLevel['courses']).'</div>';
-					$h .= '<div class="text-end learning-row-actions">';
-						$h .= \main\DesignUi::getDragHandle();
-						$items = '<a href="/learning/admin/theme:updateLevel?id='.$eLevel['id'].'" class="dropdown-item">'.s("Renommer le niveau").'</a>';
-						if($eLevel->assertDelete()) {
-							$items .= '<div class="dropdown-divider"></div>';
-							$items .= '<a data-ajax="/learning/admin/theme:doDeleteLevel" post-id="'.$eLevel['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer ce niveau ?").'" data-waiter>'.s("Supprimer le niveau").'</a>';
-						} else if($cLevel->count() > 1) {
-							$items .= '<a href="/learning/admin/theme:mergeLevel?id='.$eLevel['id'].'" class="dropdown-item">'.s("Fusionner dans...").'</a>';
-						}
-						$h .= \main\DesignUi::getGear($items, encode($eLevel['name']));
-					$h .= '</div>';
-				$h .= '</div>';
-
+			$items = '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Renommer le niveau").'</a>';
+			if($eLevel->assertDelete()) {
+				$items .= '<div class="dropdown-divider"></div>';
+				$items .= '<a data-ajax="/learning/admin/theme:doDeleteLevel" post-id="'.$eLevel['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer ce niveau ?").'" data-waiter>'.s("Supprimer le niveau").'</a>';
+			} else if($cLevel->count() > 1) {
+				$items .= '<a href="/learning/admin/theme:mergeLevel?id='.$eLevel['id'].'" class="dropdown-item">'.s("Fusionner avec un autre niveau").'</a>';
 			}
 
-		$h .= '</div>';
+			$rows .= $this->getListRow($eLevel, $items, $urlUpdate, s("Renommer"));
 
-		return $h;
+		}
+
+		return $this->getSortableList(s("Niveau"), $rows, '/learning/admin/theme:doUpdateLevelPositions', 'learning-table-levels admin-list');
 
 	}
 
@@ -259,7 +276,7 @@ class ThemeUi {
 			);
 
 			$h .= $form->group(
-				content: $form->submit(s("Fusionner"), ['data-confirm' => s("Les formations de ce niveau passeront dans celui choisi, et ce niveau sera supprimé. Continuer ?")])
+				content: $form->submit(s("Fusionner"), ['data-confirm' => s("Fusionner ce niveau dans celui choisi ? Ses formations y passeront, et ce niveau sera supprimé.")])
 			);
 
 		$h .= $form->close();
@@ -316,42 +333,32 @@ class ThemeUi {
 
 		} else {
 
-			$h = \main\DesignUi::getTitle('h3', s("Sous-thématiques").' '.\main\DesignUi::getCounter($cSubtheme->count()), '<div><a href="'.$create.'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter une sous-thématique").'</a></div>');
+			$h = \main\DesignUi::getTitle('h3', s("Sous-thématiques").' '.\main\DesignUi::getCounter($cSubtheme->count()), '<div><a href="'.$create.'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' <span>'.s("Ajouter <more>une sous-thématique</more>", ['more' => '<span class="hide-sm-down">']).'</span></a></div>');
 
-			$h .= '<div class="util-table util-table-hover learning-table-levels" '.\main\SortUi::getAttributes('/learning/admin/theme:doUpdateSubthemePositions').' post-id="'.$eTheme['id'].'">';
+			$rows = '';
 
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Sous-thématique").'</div>';
-					$h .= '<div class="text-end hide-xs-down"></div>';
-					$h .= '<div></div>';
-				$h .= '</div>';
+			foreach($cSubtheme as $eSubtheme) {
 
-				foreach($cSubtheme as $eSubtheme) {
+				$urlUpdate = '/learning/admin/theme:updateSubtheme?id='.$eSubtheme['id'];
 
-					$h .= '<div class="util-table-row" data-sort-id="'.$eSubtheme['id'].'">';
-						$h .= '<div><b>'.encode($eSubtheme['name']).'</b></div>';
-						$h .= '<div class="text-end hide-xs-down color-muted">'.p("{value} formation", "{value} formations", $eSubtheme['courses']).'</div>';
-						$h .= '<div class="text-end learning-row-actions">';
-							$h .= \main\DesignUi::getDragHandle();
-							$items = '<a href="/learning/admin/theme:updateSubtheme?id='.$eSubtheme['id'].'" class="dropdown-item">'.s("Renommer la sous-thématique").'</a>';
-							$items .= '<div class="dropdown-divider"></div>';
-							// L'entrée reste à sa place, désactivée, quand des formations portent la
-							// sous-thématique : elle dit pourquoi le geste n'est pas offert (S1).
-							if($eSubtheme->assertDelete()) {
-								$items .= '<a data-ajax="/learning/admin/theme:doDeleteSubtheme" post-id="'.$eSubtheme['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cette sous-thématique ?").'" data-waiter>'.s("Supprimer la sous-thématique").'</a>';
-							} else {
-								$items .= '<a class="dropdown-item disabled">';
-									$items .= '<div class="util-item-label">'.s("Supprimer la sous-thématique").'</div>';
-									$items .= '<div class="util-item-more">'.p("{value} formation la porte encore.", "{value} formations la portent encore.", $eSubtheme['courses']).'</div>';
-								$items .= '</a>';
-							}
-							$h .= \main\DesignUi::getGear($items, encode($eSubtheme['name']));
-						$h .= '</div>';
-					$h .= '</div>';
-
+				$items = '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Renommer la sous-thématique").'</a>';
+				$items .= '<div class="dropdown-divider"></div>';
+				// L'entrée reste à sa place, désactivée, quand des formations portent la
+				// sous-thématique : elle dit pourquoi le geste n'est pas offert (S1).
+				if($eSubtheme->assertDelete()) {
+					$items .= '<a data-ajax="/learning/admin/theme:doDeleteSubtheme" post-id="'.$eSubtheme['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cette sous-thématique ?").'" data-waiter>'.s("Supprimer la sous-thématique").'</a>';
+				} else {
+					$items .= '<a class="dropdown-item disabled">';
+						$items .= '<div class="util-item-label">'.s("Supprimer la sous-thématique").'</div>';
+						$items .= '<div class="util-item-more">'.p("Encore utilisée par {value} formation.", "Encore utilisée par {value} formations.", $eSubtheme['courses']).'</div>';
+					$items .= '</a>';
 				}
 
-			$h .= '</div>';
+				$rows .= $this->getListRow($eSubtheme, $items, $urlUpdate, s("Renommer"));
+
+			}
+
+			$h .= $this->getSortableList(s("Sous-thématique"), $rows, '/learning/admin/theme:doUpdateSubthemePositions', 'learning-table-levels', ' post-id="'.$eTheme['id'].'"');
 
 		}
 

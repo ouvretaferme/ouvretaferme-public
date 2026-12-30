@@ -16,7 +16,8 @@ namespace taxReturn;
  * - un compte se rattache par le début de son numéro, le plus long l'emportant (R5) ;
  * - les comptes des classes 4 et 5 se classent compte par compte selon le sens de leur solde, et les
  *   comptes collectifs de tiers (401, 404, 411) tiers par tiers, sans compensation entre actif et
- *   passif (R6, article L123-19 du code de commerce).
+ *   passif (R6 : PCG, art. 112-2, applicable au bénéfice réel agricole par l'article 72 du CGI et
+ *   l'article 38 quater de l'annexe III au CGI, et article L123-19 du code de commerce pour un commerçant).
  *
  * Les cases sont arrondies une à une à l'euro, et les totaux additionnent les cases arrondies (R12,
  * S4) : c'est ce que recalcule le formulaire en ligne, où l'on recopie. Les mêmes totaux sont aussi
@@ -36,6 +37,12 @@ class TaxReturnLib {
 	const FORM_2065_2050 = '2065-2050';
 
 	/**
+	 * Ce que la page d'envoi en EDI ouvre (getSendAccess()).
+	 */
+	const SEND_OPEN = 'open';
+	const SEND_FOLLOW = 'follow';
+
+	/**
 	 * Les liasses qui partent aux impôts en EDI-TDFC depuis Ouvretaferme.
 	 */
 	const FORMS_EDI = [self::FORM_2065_2033, self::FORM_2143];
@@ -48,7 +55,7 @@ class TaxReturnLib {
 	 */
 	const FORMS = [
 		self::FORM_2139 => ['class' => Form2139_2026Lib::class, 'year' => 2026, 'photoVersion' => 15],
-		self::FORM_2065_2033 => ['class' => Form2033_2026Lib::class, 'year' => 2026, 'photoVersion' => 5],
+		self::FORM_2065_2033 => ['class' => Form2033_2026Lib::class, 'year' => 2026, 'photoVersion' => 6],
 		self::FORM_2143 => ['class' => Form2143_2026Lib::class, 'year' => 2026, 'photoVersion' => 4],
 	];
 
@@ -114,6 +121,7 @@ class TaxReturnLib {
 	const SCREEN_PLAN = 'plan';
 	const SCREEN_ANCILLARY_CORPORATE = 'ancillaryCorporate';
 	const SCREEN_ANCILLARY_INCOMPLETE = 'ancillaryIncomplete';
+	const SCREEN_LEGAL_FORM = 'legalForm';
 	const SCREEN_GATE = 'gate';
 
 	/**
@@ -198,6 +206,17 @@ class TaxReturnLib {
 
 		$data->eDeposit = DepositLib::getCurrent($data->eFinancialYear);
 		$data->isDeposited = $data->eDeposit->notEmpty();
+
+		// Hors du plan agricole, la liasse est fermée (acceptPlan()) : sans dépôt en vigueur la page n'existe pas, et une
+		// liasse déposée avant se lit sans aucun geste
+		$data->isPlanClosed = (self::acceptPlan($data->eStructure, $data->eFinancialYear) === FALSE);
+
+		if(
+			$data->isPlanClosed and
+			($data->isDeposited === FALSE or \Route::getRequestMethod() !== 'GET')
+		) {
+			throw new \NotExistsAction();
+		}
 
 		// Le formulaire du régime et de l'impôt saisis, sans l'activité annexe : la porte n'enregistre que pour la
 		// 2139 ou un impôt pas encore saisi, et l'écran d'un formulaire non produit le nomme
@@ -1023,6 +1042,45 @@ class TaxReturnLib {
 	}
 
 	/**
+	 * Les feuillets d'un formulaire pour un exercice, que la page, ses contrôles et le détail d'une case lisent tous ici,
+	 * pour qu'une case ait le même montant partout.
+	 *
+	 * @param array<string, float> $balances Les soldes de getBalances()
+	 * @param array<string, float> $ancillaryBalances Les soldes de l'activité annexe déclarée à part (getAncillary()), que
+	 * la 2033 ne lit pas : elle porte toute la comptabilité (D1)
+	 * @param array|null $disposals Les cessions de FixedAssetLib::getDisposals() quand l'appelant les a déjà, lues sur le
+	 * registre sinon. Seule la 2143 en dépend, par les cessions d'animaux reproducteurs (N43-21)
+	 */
+	public static function computeForm(string $form, \financialYear\FinancialYear $eFinancialYear, array $balances, bool $hasVat, array $ancillaryBalances, ?array $disposals = NULL): array {
+
+		$formClass = self::getFormClass($form);
+		$thirdPartyBalances = self::getThirdPartyBalances($eFinancialYear, $balances);
+
+		switch($form) {
+
+			case self::FORM_2139 :
+				return self::compute($balances, $hasVat, $ancillaryBalances, $formClass, thirdPartyBalances: $thirdPartyBalances);
+
+			case self::FORM_2065_2033 :
+				return self::compute($balances, $hasVat, [], $formClass, $eFinancialYear->isAgriculturalPlan(), thirdPartyBalances: $thirdPartyBalances);
+
+			case self::FORM_2143 :
+
+				$disposals ??= FixedAssetLib::getDisposals($eFinancialYear, \asset\AmortizationLib::getByFinancialYear($eFinancialYear, 'asset'));
+
+				return self::compute(
+					$balances, $hasVat, $ancillaryBalances, $formClass,
+					$eFinancialYear->isAgriculturalPlan(),
+					$eFinancialYear->hasExceptionalClassesClosed(),
+					FixedAsset2143Lib::getBreedingDisposals($disposals)['transfers'],
+					$thirdPartyBalances
+				);
+
+		}
+
+	}
+
+	/**
 	 * Les feuillets depuis les soldes de getBalances().
 	 *
 	 * Chaque case calculée porte une valeur, zéro quand aucun compte ne l'alimente.
@@ -1276,6 +1334,7 @@ class TaxReturnLib {
 			in_array($code, array_column(array_merge(self::getAccounts($formClass, TRUE), self::getAccounts($formClass, FALSE)), 0), TRUE) or
 			$code === self::ANCILLARY_RESULT or
 			array_key_exists($code, self::getParts($formClass, TRUE) + self::getParts($formClass, FALSE)) or
+			array_key_exists($code, $formClass::TRANSFERS) or
 			array_key_exists($code, $formClass::TOTALS)
 		);
 
@@ -1471,13 +1530,12 @@ class TaxReturnLib {
 
 		$eStructureDeclarant = \financialYear\FinancialYearLib::getDeclarant($eStructure, $eFinancialYear);
 		$balances = self::getBalances($eFinancialYear);
-		$thirdPartyBalances = self::getThirdPartyBalances($eFinancialYear, $balances);
 		$movements = self::getMovements($eFinancialYear);
 		$cAsset = \asset\AssetLib::getAssetsByFinancialYear($eFinancialYear);
 		$amortizations = \asset\AmortizationLib::getByAssets($cAsset, $eFinancialYear);
 		$grantsLeft = TaxSystemChangeLib::getGrantsLeft($eFinancialYear);
 
-		$taxReturn = self::compute($balances, $hasVat, $ancillary['balances'], Form2139_2026Lib::class, thirdPartyBalances: $thirdPartyBalances);
+		$taxReturn = self::computeForm(self::FORM_2139, $eFinancialYear, $balances, $hasVat, $ancillary['balances']);
 
 		$fixedAssets = FixedAssetLib::computeFixedAssets($balances, $movements, $hasVat);
 		$disposals = FixedAssetLib::getDisposals($eFinancialYear, $amortizations);
@@ -1499,9 +1557,9 @@ class TaxReturnLib {
 				// Le cadre A se recopie sur une ligne du formulaire, et une adresse corrigée se saisit dans un champ d'une ligne
 				'address' => self::getAddressText($eStructureDeclarant),
 				'siret' => $eStructureDeclarant['siret'],
-				'startDate' => $eFinancialYear['startDate'],
-				'endDate' => $eFinancialYear['endDate'],
-			],
+				// L'exercice précédent se lit ici : TaxSystemChangeLib::getReceivables(), que la page du détail d'une ligne appelle
+				// sans la liasse, garde sa propre lecture
+			] + PeriodLib::getIdentity($eFinancialYear, \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear)),
 			'balances' => $balances,
 			'ancillary' => $ancillary,
 			'taxReturn' => $taxReturn,
@@ -1510,7 +1568,7 @@ class TaxReturnLib {
 			'disposalTotals' => FixedAssetLib::getDisposalTotals($disposals),
 			'excessReintegration' => FixedAssetLib::getExcessReintegration($amortizations, $eFinancialYear, $disposals),
 			'nonDeductibleDepreciation' => self::getNonDeductibleDepreciation($eFinancialYear),
-			// L9c : l'exonération ne dépend d'aucune saisie, refreshEntries() la reprend telle quelle
+			// L9c : de toutes les saisies de l'exercice, seule sa clôture change l'exonération, que refreshExemption() reprend alors
 			'exemption' => ($disposals === []) ? [] : ExemptionLib::applyAmounts(ExemptionLib::getSmallBusiness($eStructure, $eFinancialYear), $disposals),
 			'provisions' => $provisions,
 			'excess' => $excess,
@@ -1639,13 +1697,16 @@ class TaxReturnLib {
 
 	/**
 	 * Recalcule ce que les saisies de l'exercice font varier, et seulement cela : la section B, les
-	 * cases à renseigner et les deux écarts qui en viennent (R78). Balances, mouvements et
-	 * amortissements ne dépendent d'aucune saisie : l'enregistrement d'une case les reprend de la
-	 * lecture faite avant d'écrire, au lieu de relire l'exercice entier.
+	 * cases à renseigner, les deux écarts qui en viennent (R78) et l'exonération, quand la clôture
+	 * déclarée change (refreshExemption()). Balances, mouvements et amortissements ne dépendent
+	 * d'aucune saisie : l'enregistrement d'une case les reprend de la lecture faite avant d'écrire,
+	 * au lieu de relire l'exercice entier.
 	 */
 	public static function refreshEntries(\financialYear\FinancialYear $eFinancialYear, array $data): array {
 
 		$saved = EntryLib::getByFinancialYear($eFinancialYear);
+
+		$data['exemption'] = self::refreshExemption(self::FORM_2139, $data['exemption'], $data['disposals'], $data['identity'], $saved['entries']);
 
 		// La section B et la déclaration portent le résultat de l'activité agricole, le bilan celui de toute la structure
 		$balancesAgricultural = self::withoutAncillary($data['balances'], $data['ancillary']['balances']);
@@ -1678,10 +1739,7 @@ class TaxReturnLib {
 
 		$data['provisions'] = ProvisionLib::withCows($data['provisions'], EntryLib::getCows($eFinancialYear));
 
-		$data['gaps'] = ProvisionLib::getCowsGaps($data['provisions'], ProvisionLib::getCowsCeiling(
-			$eFinancialYear['legalCategory'],
-			$data['cAssociate']->find(fn($eAssociate) => $eAssociate['type'] === Associate::NATURAL)->count()
-		), $eFinancialYear['endDate']) + $data['gaps'];
+		$data['gaps'] = ProvisionLib::getCowsGaps($data['provisions'], ProvisionLib::getCowsCeiling($eFinancialYear), $eFinancialYear['endDate']) + $data['gaps'];
 
 		// Ce qui compose GA ou l'empêche d'être pré-calculée, que la ligne dit sous la case (R75)
 		$data['result']['collectedVat'] = $data['collectedVat'];
@@ -1705,6 +1763,8 @@ class TaxReturnLib {
 		);
 
 		$data['declaration']['isCompany'] = $isCompany;
+
+		$data['gaps'] = PeriodLib::getGaps($eFinancialYear, self::FORM_2139, $data['declaration']['cases']) + $data['gaps'];
 
 		$data['shares'] = ShareLib::compute(
 			$isCompany ? $data['cAssociate'] : new \Collection(),
@@ -1734,6 +1794,11 @@ class TaxReturnLib {
 		$data['gaps']['declarationTotals'] = $data['declaration']['gaps']['totals'];
 		$data['gaps']['dep'] = $data['declaration']['gaps']['dep'];
 		$data['gaps']['depCeiling'] = DeclarationLib::getDepCeilingGap(
+			(int)$data['declaration']['cases'][DeclarationLib::DEP]['value'],
+			DeclarationLib::getDepBound($data['declaration'], $data['result'], $isCompany === FALSE),
+			$eFinancialYear
+		);
+		$data['gaps']['depUnchecked'] = DeclarationLib::getDepUncheckedGap(
 			(int)$data['declaration']['cases'][DeclarationLib::DEP]['value'],
 			DeclarationLib::getDepBound($data['declaration'], $data['result'], $isCompany === FALSE),
 			$eFinancialYear
@@ -1773,6 +1838,30 @@ class TaxReturnLib {
 		$data['isToFillOpen'] = ControlLib::isToFillOpen($data['controls']);
 
 		return $data;
+
+	}
+
+	/**
+	 * L'exonération de l'article 151 septies après une saisie, à la 2139 comme à la 2143. La clôture que la liasse déclare
+	 * est le terme des cinq ans d'activité : corrigée, ou rendue au calcul, elle les refait avec les montants. Toute autre
+	 * saisie laisse l'exonération telle qu'elle a été lue.
+	 *
+	 * @param array $exemption Ce que rend ExemptionLib::applyAmounts(), vide sans cession
+	 * @param array $disposals Les cessions qui l'ont donnée (FixedAssetLib::getDisposals())
+	 */
+	private static function refreshExemption(string $form, array $exemption, array $disposals, array $identity, array $entries): array {
+
+		if($exemption === []) {
+			return [];
+		}
+
+		$endDate = PeriodLib::getComputable($form, $identity, PeriodLib::getCases($form, $identity, $entries))['endDate'];
+
+		if($endDate === $exemption['endDate']) {
+			return $exemption;
+		}
+
+		return ExemptionLib::applyAmounts(ExemptionLib::applyEndDate($exemption, $endDate), $disposals);
 
 	}
 
@@ -1852,11 +1941,10 @@ class TaxReturnLib {
 		$formClass = self::getFormClass(self::FORM_2065_2033);
 
 		$balances = self::getBalances($eFinancialYear);
-		$thirdPartyBalances = self::getThirdPartyBalances($eFinancialYear, $balances);
 		$cAsset = \asset\AssetLib::getAssetsByFinancialYear($eFinancialYear);
 		$amortizations = \asset\AmortizationLib::getByAssets($cAsset, $eFinancialYear);
 
-		$taxReturn = self::compute($balances, $hasVat, [], $formClass, $eFinancialYear->isAgriculturalPlan(), thirdPartyBalances: $thirdPartyBalances);
+		$taxReturn = self::computeForm(self::FORM_2065_2033, $eFinancialYear, $balances, $hasVat, []);
 
 		$movements = self::getMovements($eFinancialYear);
 		$amortizationMovements = self::getAmortizationMovements($eFinancialYear);
@@ -1877,18 +1965,12 @@ class TaxReturnLib {
 
 		$eFinancialYearPrevious = \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
 		$photoPrevious = $eFinancialYearPrevious->empty() ? NULL : DepositLib::getCurrentPhoto($eFinancialYearPrevious, self::FORM_2065_2033);
+		$corporateTaxPrevious = ($photoPrevious === NULL) ? NULL : $photoPrevious['taxReturnData']['corporateTax'];
 
 		$cAssociate = AssociateLib::getByFinancialYear($eFinancialYear);
 		$cSubsidiary = SubsidiaryLib::getByFinancialYear($eFinancialYear);
 
-		// Une activité annexe au-delà des seuils de l'article 75 du CGI fait passer l'exercice à l'IS sans que son
-		// impôt choisi le dise : un exercice qui peut en porter une n'est pas sûrement à l'IR, et annoncer qu'aucun
-		// premier acompte n'est dû à une société qui en doit un serait faux
-		$isPreviousIncomeTax = (
-			$eFinancialYearPrevious->notEmpty() and
-			$eFinancialYearPrevious->isCorporateTax() === FALSE and
-			$eFinancialYearPrevious->acceptAncillaryResult() === FALSE
-		);
+		$isPreviousIncomeTax = self::isPreviousIncomeTax($eFinancialYearPrevious);
 
 		return self::refreshEntries2033($eFinancialYear, [
 			'isEmpty' => ($balances === []),
@@ -1898,9 +1980,7 @@ class TaxReturnLib {
 				'address' => self::getAddressText($eStructureDeclarant),
 				'email' => $eStructureDeclarant['legalEmail'],
 				'siret' => $eStructureDeclarant['siret'],
-				'startDate' => $eFinancialYear['startDate'],
-				'endDate' => $eFinancialYear['endDate'],
-			] + self::getOldAddress($eStructure, $eStructureDeclarant, $eFinancialYearPrevious),
+			] + PeriodLib::getIdentity($eFinancialYear, $eFinancialYearPrevious) + self::getOldAddress($eStructure, $eStructureDeclarant, $eFinancialYearPrevious),
 			'legalCategory' => $eFinancialYear['legalCategory'],
 			'balances' => $balances,
 			'taxReturn' => $taxReturn,
@@ -1910,13 +1990,19 @@ class TaxReturnLib {
 			'excessReintegration' => FixedAssetLib::getExcessReintegration($amortizations, $eFinancialYear, $disposals),
 			'nonDeductibleDepreciation' => self::getNonDeductibleDepreciation($eFinancialYear),
 			'deficitPrevious' => ($photoPrevious === NULL) ? NULL : $photoPrevious['taxReturnData']['taxReturn']['cases'][Form2033_2026Lib::DEFICIT_REMAINING],
-			// Les entreprises individuelles n'ont à servir ni le 2033-F ni le 2033-G (notice 2033 de 2026)
+			// Les entreprises individuelles n'ont à servir ni le 2033-F ni le 2033-G (notice 2033 de 2026). Une association
+			// n'a ni capital ni associés (BOI-IS-LIQ-20-10, § 20) : le 2033-F n'a rien à lui faire porter. Elle garde le
+			// 2033-G, la liste de ses filiales et participations, que le texte ne rattache pas au capital du déclarant
+			// (annexe III au CGI, art. 38, III, 2°)
 			'isCompany' => $eFinancialYear->isCompany(),
+			'isIndividual' => $eFinancialYear->isIndividual(),
 			'cAssociate' => $cAssociate,
 			'capital' => ShareLib::getCapital2033($cAssociate),
 			'cSubsidiary' => $cSubsidiary,
 			'corporateTaxPaid' => self::getCorporateTaxPaid($eFinancialYear),
-			'corporateTaxPrevious' => ($photoPrevious === NULL or $photoPrevious['taxReturnData']['corporateTax'] === NULL) ? NULL : $photoPrevious['taxReturnData']['corporateTax']['annual'],
+			'corporateTaxPrevious' => ($corporateTaxPrevious === NULL) ? NULL : $corporateTaxPrevious['annual'],
+			// La durée est celle que la liasse a déclarée, que les dates de l'exercice ne disent pas quand l'ouverture est corrigée
+			'isCorporateTaxPreviousProrated' => ($corporateTaxPrevious !== NULL and $corporateTaxPrevious['months'] !== 12.0),
 			'isPreviousIncomeTax' => $isPreviousIncomeTax,
 			'financialYearPrevious' => $eFinancialYearPrevious->empty() ? NULL : $eFinancialYearPrevious->extracts(['startDate', 'endDate']),
 			'collectedVat' => VatLib::getByFinancialYear($eStructure, $eFinancialYear, $hasVat),
@@ -1975,7 +2061,14 @@ class TaxReturnLib {
 		$data['taxReturn']['cases'] = array_replace($data['taxReturn']['cases'], $valueAdded);
 		$values = array_replace($values, $valueAdded);
 
-		$turnover = ValueAddedLib::getTurnover($data['taxReturn']['cases'], self::getMonths($eFinancialYear));
+		// L'impôt suit la période que la 2065 déclare, dont les dates peuvent être corrigées dans le mois
+		['startDate' => $startDate, 'endDate' => $endDate] = PeriodLib::getComputable(
+			self::FORM_2065_2033,
+			$data['identity'],
+			PeriodLib::getCases(self::FORM_2065_2033, $data['identity'], $saved['entries'])
+		);
+
+		$turnover = ValueAddedLib::getTurnover($data['taxReturn']['cases'], self::getProratedMonths($startDate, $endDate));
 
 		$data['valueAdded'] = [
 			'turnover' => $turnover,
@@ -1984,8 +2077,8 @@ class TaxReturnLib {
 
 		$data['corporateTax'] = CorporateTaxLib::compute(
 			profit: (int)$values[Form2033_2026Lib::PROFIT],
-			startDate: $eFinancialYear['startDate'],
-			endDate: $eFinancialYear['endDate'],
+			startDate: $startDate,
+			endDate: $endDate,
 			turnover: $turnover,
 			isCompany: $eFinancialYear->isCompany(),
 			isPaidUp: CorporateTaxLib::isPaidUp($data['balances']),
@@ -1994,7 +2087,13 @@ class TaxReturnLib {
 			credits: (int)$values[CorporateTaxLib::CREDITS],
 			annualPrevious: $data['corporateTaxPrevious'],
 			isPreviousIncomeTax: $data['isPreviousIncomeTax'],
-			previous: $data['financialYearPrevious']
+			// L'exercice précédent reste celui qui finit la veille de l'exercice, et non de l'ouverture déclarée
+			previous: $data['financialYearPrevious'] ?? \financialYear\FinancialYearLib::getPreviousFinancialYearDates($eFinancialYear),
+			// L'ouverture ne se corrige que pour le jour où l'activité a commencé, la clôture que pour celui où une liquidation
+			// s'achève
+			isStarted: ($startDate !== $eFinancialYear['startDate']),
+			isLiquidated: ($endDate !== $eFinancialYear['endDate']),
+			isPreviousProrated: $data['isCorporateTaxPreviousProrated']
 		);
 
 		$data['form2065'] = Form2065_2026Lib::compute(
@@ -2021,6 +2120,7 @@ class TaxReturnLib {
 
 		$data['gaps']['parts'] = ResultLib::getPartsGaps($formClass::PART_LINES, $values, $formClass::COUNTS);
 		$data['gaps']['carryBack'] = Result2033Lib::getCarryBackGap((int)$values['356'], $computed['354']);
+		$data['gaps'] = PeriodLib::getGaps($eFinancialYear, self::FORM_2065_2033, $data['form2065']['cases']) + $data['gaps'];
 		$data['gaps']['valueAddedDisposals'] = ValueAddedLib::getDisposalsGap($data['balances'], (int)$values['119']);
 
 		$data['controls'] = ControlLib::getForm2033($eFinancialYear, $data, $formClass);
@@ -2110,7 +2210,6 @@ class TaxReturnLib {
 
 		$eStructureDeclarant = \financialYear\FinancialYearLib::getDeclarant($eStructure, $eFinancialYear);
 		$balances = self::getBalances($eFinancialYear);
-		$thirdPartyBalances = self::getThirdPartyBalances($eFinancialYear, $balances);
 		$cAsset = \asset\AssetLib::getAssetsByFinancialYear($eFinancialYear);
 		$amortizations = \asset\AmortizationLib::getByAssets($cAsset, $eFinancialYear);
 		$isAgriculturalPlan = $eFinancialYear->isAgriculturalPlan();
@@ -2120,7 +2219,7 @@ class TaxReturnLib {
 		$disposals = FixedAssetLib::getDisposals($eFinancialYear, $amortizations);
 		$breeding = FixedAsset2143Lib::getBreedingDisposals($disposals);
 
-		$taxReturn = self::compute($balances, $hasVat, $ancillary['balances'], Form2143_2026Lib::class, $isAgriculturalPlan, $hasExceptionalClassesClosed, $breeding['transfers'], $thirdPartyBalances);
+		$taxReturn = self::computeForm(self::FORM_2143, $eFinancialYear, $balances, $hasVat, $ancillary['balances'], $disposals);
 
 		$movements = self::getMovements($eFinancialYear);
 		$amortizations2148 = FixedAsset2143Lib::computeAmortizations($movements, self::getAmortizationMovements($eFinancialYear));
@@ -2131,6 +2230,7 @@ class TaxReturnLib {
 		$disposals2152 = FixedAsset2143Lib::computeDisposals($disposals);
 		$cAssociate = AssociateLib::getByFinancialYear($eFinancialYear);
 		$cSubsidiary = SubsidiaryLib::getByFinancialYear($eFinancialYear);
+		$eFinancialYearPrevious = \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
 
 		return self::refreshEntries2143($eFinancialYear, [
 			'isEmpty' => ($balances === []),
@@ -2139,9 +2239,7 @@ class TaxReturnLib {
 				'name' => $eStructureDeclarant['legalName'] ?? $eStructureDeclarant['name'],
 				'address' => self::getAddressText($eStructureDeclarant),
 				'siret' => $eStructureDeclarant['siret'],
-				'startDate' => $eFinancialYear['startDate'],
-				'endDate' => $eFinancialYear['endDate'],
-			] + self::getOldAddress($eStructure, $eStructureDeclarant, \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear)),
+			] + PeriodLib::getIdentity($eFinancialYear, $eFinancialYearPrevious) + self::getOldAddress($eStructure, $eStructureDeclarant, $eFinancialYearPrevious),
 			'balances' => $balances,
 			'ancillary' => $ancillary,
 			'taxReturn' => $taxReturn,
@@ -2151,13 +2249,12 @@ class TaxReturnLib {
 			'loanCosts' => FixedAsset2143Lib::computeLoanCosts($movements),
 			'provisionAmounts' => $provisionAmounts,
 			'debtAmounts' => $debtAmounts,
-			'cowsCeiling' => ProvisionLib::getCowsCeiling(
-				$eFinancialYear['legalCategory'],
-				$cAssociate->find(fn($eAssociate) => $eAssociate['type'] === Associate::NATURAL)->count()
-			),
+			'cowsCeiling' => ProvisionLib::getCowsCeiling($eFinancialYear),
 			'cAssociate' => $cAssociate,
 			'cSubsidiary' => $cSubsidiary,
 			'disposals' => $disposals2152,
+			// Les cessions du registre, d'où refreshExemption() refait les montants exonérés : le 2152 n'en garde pas les provisions
+			'disposalsRegistry' => $disposals,
 			// La 2151 reprend les plus-values et moins-values nettes de la ligne 22 du 2152, et du registre ce que la 2139
 			// réintègre et déduit des cessions
 			'disposalTotals' => array_replace(FixedAssetLib::getDisposalTotals($disposals), $disposals2152['net']),
@@ -2226,6 +2323,8 @@ class TaxReturnLib {
 
 		$saved = EntryLib::getByFinancialYear($eFinancialYear);
 
+		$data['exemption'] = self::refreshExemption(self::FORM_2143, $data['exemption'], $data['disposalsRegistry'], $data['identity'], $saved['entries']);
+
 		$data['toFill'] = ResultLib::getEntries(Form2143_2026Lib::TO_FILL, $saved['entries']);
 
 		foreach(Form2143_2026Lib::OPTIONAL as $code) {
@@ -2256,6 +2355,7 @@ class TaxReturnLib {
 		$cowsGaps = ProvisionLib::getCowsGaps($data['provisions']['provisions'], $data['cowsCeiling'], $eFinancialYear['endDate']);
 		$data['gaps']['cowsReduction'] = $cowsGaps['cowsReduction'];
 		$data['gaps']['cowsCeiling'] = $cowsGaps['cowsCeiling'];
+		$data['gaps']['cowsUnchecked'] = $cowsGaps['cowsUnchecked'];
 		$data['gaps']['cowsClosed'] = $cowsGaps['cowsClosed'];
 		$data['gaps']['cowsDeduction'] = $cowsGaps['cowsDeduction'];
 		$data['gaps']['debtsExceeds'] = $data['debts']['exceeds'];
@@ -2318,13 +2418,18 @@ class TaxReturnLib {
 		$data['details'] = Details2143Lib::compute($data['taxReturn'], $data['isAgriculturalPlan'], $section, $data['result']['social'], $data['collectedVat']['value'], $saved['entries']);
 		$data['details']['collectedVat'] = $data['collectedVat'];
 
-		$data['gaps'] = array_replace($data['gaps'], $data['result']['gaps'], $data['details']['gaps']);
+		$data['gaps'] = array_replace($data['gaps'], $data['result']['gaps'], $data['details']['gaps'], PeriodLib::getGaps($eFinancialYear, self::FORM_2143, $data['declaration']['cases']));
 		$data['gaps']['compensationCredit'] = $section['gaps']['compensationCredit'];
 		$data['gaps']['replacementIncome'] = $section['gaps']['replacementIncome'];
 		$data['gaps']['penalties'] = ResultLib::getPenalties(self::withoutAncillary($data['balances'], $data['ancillary']['balances']), $data['isAgriculturalPlan']);
 		$data['gaps']['youngFarmerAncillary'] = DeclarationLib::getYoungFarmerAncillaryGap($data['ancillary']['state'], (int)$data['declaration']['cases'][Form2143_2026Lib::DECLARATION_YOUNG_FARMER]['value']);
 		$data['gaps'] += Declaration2143Lib::getBoundGaps($data['declaration'], $section, $isCompany === FALSE);
 		$data['gaps']['depCeiling'] = DeclarationLib::getDepCeilingGap(
+			(int)$data['declaration']['cases'][Form2143_2026Lib::DECLARATION_DEP]['value'],
+			Declaration2143Lib::getDepBound($data['declaration'], $section, $isCompany === FALSE),
+			$eFinancialYear
+		);
+		$data['gaps']['depUnchecked'] = DeclarationLib::getDepUncheckedGap(
 			(int)$data['declaration']['cases'][Form2143_2026Lib::DECLARATION_DEP]['value'],
 			Declaration2143Lib::getDepBound($data['declaration'], $section, $isCompany === FALSE),
 			$eFinancialYear
@@ -2749,6 +2854,24 @@ class TaxReturnLib {
 	}
 
 	/**
+	 * L'exercice précédent est-il sûrement à l'IR, ce qui ne demande aucun premier acompte d'IS ? Une activité annexe
+	 * au-delà des seuils de l'article 75 du CGI fait passer l'exercice à l'IS sans que son impôt choisi le dise : un
+	 * exercice qui peut en porter une n'est pas sûrement à l'IR, et annoncer qu'aucun premier acompte n'est dû à une
+	 * société qui en doit un serait faux. Une association est à l'IS quoi que dise son exercice
+	 * (`\financialYear\FinancialYear::isAssociation()`), et une forme sans impôt saisi lit celui qu'elle propose.
+	 */
+	public static function isPreviousIncomeTax(\financialYear\FinancialYear $eFinancialYearPrevious): bool {
+
+		return (
+			$eFinancialYearPrevious->notEmpty() and
+			$eFinancialYearPrevious->isCorporateTax() === FALSE and
+			$eFinancialYearPrevious->isAssociation() === FALSE and
+			$eFinancialYearPrevious->acceptAncillaryResult() === FALSE
+		);
+
+	}
+
+	/**
 	 * Le formulaire de la liasse d'un exercice, déduit du régime et de l'impôt, et d'eux seuls (R1) :
 	 *
 	 * | | IR | IS |
@@ -2764,17 +2887,22 @@ class TaxReturnLib {
 	 *
 	 * Il n'y en a aucun au micro, ni au livre des recettes, qui ne tient pas de bilan (CL-07), ni tant que
 	 * l'impôt n'est pas saisi (CL-01). L'appelant peut passer l'impôt à lire à la place de celui saisi, et une
-	 * activité annexe qui fait passer la société à l'IS l'emporte sur les deux (CL-02, article 75 du CGI).
+	 * activité annexe qui fait passer la société à l'IS l'emporte sur les deux (CL-02, article 75 du CGI). Une
+	 * association est à l'IS quoi que disent l'exercice et l'appelant (`FinancialYear::getIncomeTax()`) : elle n'a
+	 * jamais de 2139 ni de 2143.
 	 */
 	public static function getForm(\financialYear\FinancialYear $eFinancialYear, array $ancillary = [], ?string $incomeTax = NULL): ?string {
 
-		$eFinancialYear->expects(['taxSystem', 'accountingMode', 'incomeTax']);
+		$eFinancialYear->expects(['taxSystem', 'accountingMode', 'incomeTax', 'plan', 'legalCategory']);
 
 		if($eFinancialYear->isAccounting() === FALSE) {
 			return NULL;
 		}
 
-		if($ancillary !== [] and $ancillary['state'] === self::ANCILLARY_CORPORATE_TAX) {
+		if(
+			$eFinancialYear->isAssociation() or
+			($ancillary !== [] and $ancillary['state'] === self::ANCILLARY_CORPORATE_TAX)
+		) {
 			$incomeTax = \financialYear\FinancialYear::IS;
 		} else {
 			$incomeTax ??= $eFinancialYear['incomeTax'];
@@ -2834,7 +2962,8 @@ class TaxReturnLib {
 	 *
 	 * Fermée, la page garde l'ordre des écrans du réel simplifié, l'impôt sur les sociétés en tête. Hors du plan
 	 * agricole, la 2139 et la 2143 renvoient au plan comptable. Au réel normal, la porte demande l'impôt avant le
-	 * plan, puisque c'est lui qui dit si la liasse lit le plan agricole (2143) ou les deux (2050).
+	 * plan, puisque c'est lui qui dit si la liasse lit le plan agricole (2143) ou les deux (2050). Une forme que rien
+	 * ne classe (`FinancialYear::isLegalFormKnown()`) ferme la page avant tout calcul, sauf sur une liasse déposée.
 	 */
 	public static function getScreen(\financialYear\FinancialYear $eFinancialYear, ?bool $hasVat, array $ancillary, ?string $depositedForm): string {
 
@@ -2851,6 +2980,12 @@ class TaxReturnLib {
 			$hasVat !== NULL
 		) {
 			return self::FORM_SCREENS[$depositedForm];
+		}
+
+		// La forme dit s'il y a des associés et un capital, dont dépendent les feuillets, le capital versé et le taux
+		// réduit de l'IS : une forme que rien ne classe se demande avant tout calcul, sans rien présumer
+		if($eFinancialYear->isLegalFormKnown() === FALSE) {
+			return self::SCREEN_LEGAL_FORM;
 		}
 
 		$pdfForm = self::getPdfForm($eFinancialYear);
@@ -2874,7 +3009,7 @@ class TaxReturnLib {
 		// la page le dit plutôt que de renvoyer au plan comptable, qui n'y changerait rien
 		if(
 			$eFinancialYear->isRealGeneral() and
-			$eFinancialYear['incomeTax'] === \financialYear\FinancialYear::IR
+			$eFinancialYear->getIncomeTax() === \financialYear\FinancialYear::IR
 		) {
 			return self::SCREEN_NO_RETURN;
 		}
@@ -2888,7 +3023,7 @@ class TaxReturnLib {
 		}
 
 		if(
-			$eFinancialYear['incomeTax'] === \financialYear\FinancialYear::IS and
+			$eFinancialYear->getIncomeTax() === \financialYear\FinancialYear::IS and
 			self::isProduced($form) === FALSE
 		) {
 			return self::SCREEN_NOT_PRODUCED;
@@ -2945,11 +3080,69 @@ class TaxReturnLib {
 	 */
 	public static function getFormShown(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): ?string {
 
-		$hasVat = \structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eFinancialYear['startDate']);
-		$ancillary = self::getAncillary($eFinancialYear, \overview\ThresholdLib::getArticle75($eStructure, $eFinancialYear));
 		$eDeposit = DepositLib::getCurrent($eFinancialYear);
 
+		// Hors du plan agricole, seule une liasse déposée a encore un formulaire (acceptPlan())
+		if(
+			$eDeposit->empty() and
+			self::acceptPlan($eStructure, $eFinancialYear) === FALSE
+		) {
+			return NULL;
+		}
+
+		$hasVat = \structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eFinancialYear['startDate']);
+		$ancillary = self::getAncillary($eFinancialYear, \overview\ThresholdLib::getArticle75($eStructure, $eFinancialYear));
+
 		return self::getScreenForm(self::getScreen($eFinancialYear, $hasVat, $ancillary, $eDeposit->notEmpty() ? $eDeposit->getForm() : NULL));
+
+	}
+
+	/**
+	 * La structure hors du plan agricole à qui la liasse s'ouvre, copiée de la constante. Un test la change par
+	 * réflexion, pour lire la règle sur la valeur vide de la copie publique.
+	 */
+	private static ?int $nonAgriculturalStructure = \financialYear\FinancialYearSetting::TAX_RETURN_NON_AGRICULTURAL_STRUCTURE;
+
+	/**
+	 * La liasse ne s'ouvre qu'à un exercice tenu au plan comptable agricole (décision du 17/12/2026), le plan que porte
+	 * l'exercice et que lisent déjà la 2139 et la 2143 (getPdfForm()), sauf à une seule structure
+	 * (`FinancialYearSetting::TAX_RETURN_NON_AGRICULTURAL_STRUCTURE`). Une liasse déposée avant la décision reste lisible :
+	 * chaque appelant lit le dépôt à côté.
+	 */
+	public static function acceptPlan(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): bool {
+
+		$eFinancialYear->expects(['plan']);
+
+		if($eFinancialYear['plan'] === \financialYear\FinancialYear::AGRICULTURAL) {
+			return TRUE;
+		}
+
+		return (
+			self::$nonAgriculturalStructure !== NULL and
+			$eStructure->notEmpty() and
+			$eStructure['id'] === self::$nonAgriculturalStructure
+		);
+
+	}
+
+	/**
+	 * Ce que la page d'envoi en EDI ouvre : l'envoi (SEND_OPEN) tant que la liasse peut partir, le suivi des envois faits
+	 * (SEND_FOLLOW) sinon, et rien (NULL) sans envoi. Hors du plan agricole (acceptPlan()), la liasse ne part plus, et un
+	 * envoi fait avant se suit encore, comme une liasse déposée se lit.
+	 *
+	 * @param bool $acceptSend La liasse peut partir (`Deposit::acceptSend()`)
+	 * @param bool $hasTransmission Un envoi de cette liasse existe
+	 */
+	public static function getSendAccess(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, bool $acceptSend, bool $hasTransmission): ?string {
+
+		if(
+			$acceptSend and
+			self::acceptPlan($eStructure, $eFinancialYear)
+		) {
+			return self::SEND_OPEN;
+		}
+
+		return $hasTransmission ? self::SEND_FOLLOW : NULL;
 
 	}
 

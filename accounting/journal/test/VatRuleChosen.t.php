@@ -7,9 +7,12 @@ namespace journal;
  * formulaire, qui poste une chaîne vide, tient à l'enregistrement. Sur une structure non assujettie, toute ligne est
  * exonérée, quoi qu'on poste.
  *
- * Le 757 ne reçoit aucune règle de son compte : sa cession est exonérée ou taxable selon que le bien a ouvert droit à
- * déduction (article 261 du CGI, 3, 1° a), ce que seule la structure sait. Le 775, qui porte les cessions des
- * exercices ouverts avant 2025 (règlement ANC 2022-06), non plus ; les autres comptes du 77 restent hors champ.
+ * Le 757 ne reçoit aucune règle de son compte. La cession est exonérée, sauf si le bien a ouvert droit à déduction,
+ * même partielle, à son achat (article 261 du CGI, 3, 1° a). À partir du 1er janvier 2027, elle ne l'est plus que pour
+ * un bien utilisé exclusivement pour des opérations exonérées (CIBS, art. L213-79) ou dont la TVA d'achat a été payée
+ * puis exclue en entier du droit à déduction par la loi (CIBS, art. L213-80). Seule la structure le sait. Le 775, qui
+ * porte les cessions des exercices ouverts avant 2025 (règlement ANC 2022-06), n'en reçoit pas non plus ; les autres
+ * comptes du 77 restent hors champ.
  *
  * Lancement : dev/test package=journal file=VatRuleChosen
  */

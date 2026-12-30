@@ -37,4 +37,12 @@ structures : une case pour l'apport frais, une pour le tas qui chauffe, une pour
 
 ## Modèle
 
-`compost.js`, 173 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `compost.blend` (skill 3d). Ouvert vers +Z, le tas frais à gauche. Sans ancre.
+`compost.js`, 241 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `compost.blend` (skill 3d). Ouvert vers +Z, le tas frais à gauche. Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : trois boules posées au milieu des cases.
+- Trait retenu : trois tas qui remplissent leur case d'une cloison à l'autre et coulent vers l'avant, le frais en couches de paille et de terre, des brins couchés dessus sans toucher les lattes.
+- Fond et cloisons : trois lattes ajourées au lieu de deux planches. Un pan d'ombre derrière les jours du fond.
+- Couleurs inchangées.
+- Triangles 173 avant, 241 après.
+- Source : cette fiche, aucune photo mesurée.

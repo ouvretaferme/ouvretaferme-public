@@ -33,3 +33,9 @@ La haie taillée au carré, mur vert étroit et haut. Demandée le 2026-10-12 po
 ## Modèle
 
 `haie.charmille.js`, 68 triangles, 2 couleurs. Tronçon de 3 m selon +Z, pied à y = 0, axe à x = 0, bouts fixes et symétriques à la section de la charmille (0,8 m de large au pied, dessus de 0,6 m à 2,2 m) : il ne sert qu'à l'intérieur d'une série, dont la première et la dernière travée sont `haie.charmille.bout`. Généré par Blender depuis `haie.charmille.blend` (skill 3d), sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un parallélépipède.
+- Trait retenu : la taille au cordeau, un très léger relief et des reprises claires.
+- Triangles 68 avant, 68 après.
+- Source : cette fiche, aucune photo mesurée.

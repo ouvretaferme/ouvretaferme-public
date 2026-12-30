@@ -767,6 +767,29 @@ class MarketSaleLockTest extends MarketDeviceFixtureTest {
 
 	}
 
+	/** « Non payé » envoyé d'un écran resté ouvert, alors que la vente s'est terminée ou annulée sur un autre. */
+	public function testNotPaidIsRefusedByAMessageOnASaleEndedMeanwhile(): void {
+
+		$eSaleMarket = $this->openMarket();
+		$eCustomer = $this->getCustomer();
+
+		foreach([Sale::CANCELED, Sale::DELIVERED] as $preparationStatus) {
+
+			$eSale = $this->createSaleDraft($eSaleMarket);
+
+			Sale::model()->update($eSale, ['customer' => $eCustomer, 'preparationStatus' => $preparationStatus]);
+
+			$action = $this->runPageAsSeller('selling/market:doNotPaidMarketSale', ['id' => $eSale['id']]);
+
+			$this->assertTrue($action instanceof \FailAction, $preparationStatus.' : '.get_class($action));
+			$this->assertEquals(['Sale::market.status'], array_column(new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action)->get(), 1), $preparationStatus);
+			$this->assertEquals($preparationStatus, $this->getStatus($eSale));
+			$this->assertEquals(Sale::SALE_MARKET, Sale::model()->whereId($eSale['id'])->getValue('profile'), 'la vente reste dans sa caisse');
+
+		}
+
+	}
+
 	/** L'écran refuse l'ouverture et la clôture à une ferme école par `acceptWrite` : l'API demande la même chose. */
 	public function testSchoolNeitherOpensNorClosesThroughTheApi(): void {
 
@@ -791,12 +814,14 @@ class MarketSaleLockTest extends MarketDeviceFixtureTest {
 
 			$this->assertEquals(412, $close['status'], json_encode($close['body']));
 			$this->assertEquals('market_school', $close['body'][0]['code'] ?? NULL);
+			$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/close']['precondition']['market_school'], $close['body'][0]['message'] ?? NULL);
 			$this->assertEquals(Sale::SELLING, $this->getStatus($eSaleMarketOpen));
 
 			$open = $this->callApi('PATCH', 'market/{id}/open', get: ['id' => $eSaleMarketConfirmed['id']]);
 
 			$this->assertEquals(412, $open['status'], json_encode($open['body']));
 			$this->assertEquals('market_school', $open['body'][0]['code'] ?? NULL);
+			$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/open']['precondition']['market_school'], $open['body'][0]['message'] ?? NULL);
 			$this->assertEquals(Sale::CONFIRMED, $this->getStatus($eSaleMarketConfirmed));
 
 		} finally {

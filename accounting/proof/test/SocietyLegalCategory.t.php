@@ -55,7 +55,7 @@ class SocietyLegalCategoryTest extends ProofFixtureTest {
 
 			$this->assertEquals($kind, WithoutProofLib::getKind($eFinancialYear), $label.' : la forme de l\'exercice');
 
-			$withoutProof = WithoutProofLib::prepare(\structure\Structure::getConnected(), $eFinancialYear, 10.0);
+			$withoutProof = WithoutProofLib::prepare(\structure\Structure::getConnected(), $eFinancialYear);
 
 			$this->assertEquals($kind, $withoutProof['kind'], $label.' : hors des charges');
 			$this->assertEquals($kind !== WithoutProofLib::COMPANY, $withoutProof['cAccount']->offsetExists($owner), $label.' : le 108 hors des charges, sauf pour une société');

@@ -7,34 +7,14 @@ namespace selling;
  *
  * - une facture datée hors de tout exercice suit le dernier exercice qui commence avant elle, régime et
  *   catégories des comptes compris (`InvoiceLib::getFinancialYearForVat()`) ;
- * - un exercice sans régime de TVA déclaré prend celui que son régime fiscal propose (`FinancialYear::getVatSystemOrProposed()`) ;
- * - une structure sans comptabilité ne porte pas la mention.
+ * - un exercice sans régime de TVA déclaré prend celui que son régime fiscal propose (`FinancialYear::getVatSystemOrProposed()`).
  *
- * Tout se construit en mémoire, sans base. Le dernier cas connecte une structure qui n'existe qu'en mémoire, sous
- * un id qu'aucune structure ne porte, ses réglages posés dans les mémos de `Structure::conf()` et retirés par
- * `tearDown()` avec la connexion. Hors de la bêta de l'activité annexe, `Account::isAncillaryWritable()` rend
- * FALSE juste après la garde : le cas tient le résultat, il ne prouve pas à lui seul que la garde passe avant.
+ * Tout se construit en mémoire, sans base. La structure sans comptabilité, qui ne porte pas la mention, se joue dans
+ * `InvoiceCashChargeability`, dont le décor ouvre l'activité annexe.
  *
  * Lancement : dev/test package=selling file=InvoiceCashChargeabilityRegime
  */
 class InvoiceCashChargeabilityRegimeTest extends \Test {
-
-	private const STRUCTURE = 999999903;
-
-	public function tearDown(): void {
-
-		foreach([\structure\FeatureLib::class, \account\ConfigurationLib::class] as $class) {
-			$property = new \ReflectionProperty($class, 'cachedByStructure');
-			$memo = $property->getValue();
-			unset($memo[self::STRUCTURE]);
-			$property->setValue(NULL, $memo);
-		}
-
-		\structure\Structure::resetConnected();
-
-		parent::tearDown();
-
-	}
 
 	/** Le régime et les comptes se lisent sur le dernier exercice qui commence avant la facture. */
 	public function testADateOutsideAnyExerciseReadsTheLastOne(): void {
@@ -74,32 +54,6 @@ class InvoiceCashChargeabilityRegimeTest extends \Test {
 
 		$eFinancialYear['vatSystem'] = \financialYear\FinancialYear::REEL_NORMAL;
 		$this->assertEquals(\financialYear\FinancialYear::REEL_NORMAL, $eFinancialYear->getVatSystemOrProposed($eFinancialYear['vatFrequency']), 'un régime déclaré l\'emporte');
-
-	}
-
-	/** Une structure sans comptabilité ne porte pas la mention, même avec l'activité annexe et la lettre envoyée. */
-	public function testWithoutAccountingNoMention(): void {
-
-		$eStructure = new \structure\Structure(['id' => self::STRUCTURE]);
-
-		$this->setMemo(\structure\FeatureLib::class, new \structure\Feature(['structure' => $eStructure, 'hasAccounting' => FALSE]));
-		$this->setMemo(\account\ConfigurationLib::class, new \account\Configuration(['hasAncillaryActivity' => TRUE, 'ancillaryTaxOfficeInformedAt' => '2026-01-15']));
-
-		\structure\Structure::setConnected($eStructure);
-
-		$eInvoice = new Invoice(['structure' => $eStructure, 'date' => '2026-10-07']);
-
-		$this->assertFalse($eStructure->hasAccounting(), 'la structure du cas n\'a pas la comptabilité');
-		$this->assertFalse(new \ReflectionMethod(InvoiceLib::class, 'isCashChargeable')->invoke(NULL, $eInvoice, new \Collection()), 'sans comptabilité : aucune mention');
-
-	}
-
-	private function setMemo(string $class, \Element $e): void {
-
-		$property = new \ReflectionProperty($class, 'cachedByStructure');
-		$memo = $property->getValue();
-		$memo[self::STRUCTURE] = $e;
-		$property->setValue(NULL, $memo);
 
 	}
 

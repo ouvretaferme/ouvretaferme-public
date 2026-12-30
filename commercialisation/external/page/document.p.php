@@ -99,6 +99,14 @@ $fill = function(\stdClass $data): void {
 
 };
 
+/**
+ * Le refus d'un geste sur un document importé ou abandonné depuis l'ouverture de la page.
+ */
+$refuseStale = fn(?string $test) => throw match($test) {
+	'acceptUpdate', 'acceptUpdatePricing', 'acceptUpdateSheet', 'acceptImportAlone', 'acceptAbandon' => new FailAction('external\Document::status'),
+	default => new NotAllowedAction(error: 'can not validate '.$test)
+};
+
 new \external\DocumentPage(function($data) {
 
 	\structure\StructureLib::load($data);
@@ -117,7 +125,7 @@ new \external\DocumentPage(function($data) {
 	 * qu'on attend, ni les photos d'une facture (r2), qui doit revenir en PDF, ni celles d'un document
 	 * qu'on reprend en entier (`retake`), un rapport non clôturé que remplace le rapport de clôture.
 	 */
-	->create(function($data) {
+	->create(function($data) use($refuseStale) {
 
 		$replace = GET('replace', '?int');
 
@@ -125,7 +133,7 @@ new \external\DocumentPage(function($data) {
 
 		if($data->eDocumentReplaced->notEmpty()) {
 
-			$data->eDocumentReplaced->validate('canWrite', 'acceptAbandon');
+			$data->eDocumentReplaced->validate('canWrite', 'acceptAbandon', onFail: $refuseStale);
 
 			$data->eDocumentReplaced['cFile'] = ($data->eDocumentReplaced['refusal'] === \external\Document::PHOTO_INVOICE or GET('retake', 'bool')) ?
 				new Collection() :
@@ -206,9 +214,11 @@ new \external\DocumentPage(function($data) {
 
 	})
 	// Le ticket ne porte que l'id de son client, et le champ du changement rapide l'affiche comme un client entier
+	// Le statut se relit sous le verrou que l'import prend sur le document (`ImportLib::lock()`) : un document importé
+	// pendant la saisie ne change plus de client
 	->quick(['customer', 'date'], [
 		'customer' => fn($data) => $data->e['customer'] = \selling\CustomerLib::getById($data->e['customer']),
-	])
+	], lock: ['status'])
 	->read('/@/vente-externe/{id}', function($data) use($fill) {
 
 		if($data->e['status'] === \external\Document::ABANDONED) {
@@ -308,14 +318,14 @@ new \external\DocumentPage(function($data) {
 
 		throw new ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptImportAlone'])
+	}, validate: ['canWrite', 'acceptImportAlone', 'onFail' => $refuseStale])
 	->write('doImport', function($data) {
 
 		$eSale = \external\ImportLib::import($data->e, $_POST);
 
 		throw new RedirectAction(\selling\SaleUi::url($eSale).'?success=external\\Document::imported');
 
-	}, validate: ['canWrite', 'acceptImportAlone'])
+	}, validate: ['canWrite', 'acceptImportAlone', 'onFail' => $refuseStale])
 	/**
 	 * La pesée de l'import d'une feuille AmapJ par adhérent : elle rejoue ce que l'import vérifie sur les
 	 * lignes de la feuille, sans rien écrire. La vente de chaque adhérent se prépare à l'import, dans sa
@@ -333,14 +343,14 @@ new \external\DocumentPage(function($data) {
 
 		throw new ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptUpdateSheet'])
+	}, validate: ['canWrite', 'acceptUpdateSheet', 'onFail' => $refuseStale])
 	->write('doImportSheet', function($data) {
 
 		\external\ImportLib::importSheet($data->e);
 
 		throw new RedirectAction(\external\DocumentUi::url($data->e).'?success=external\\Document::importedSheet');
 
-	}, validate: ['canWrite', 'acceptUpdateSheet'])
+	}, validate: ['canWrite', 'acceptUpdateSheet', 'onFail' => $refuseStale])
 	// Le choix entre une vente par adhérent et une vente pour la feuille, retenu pour l'AMAP de la feuille
 	->write('doUpdateSheet', function($data) {
 
@@ -352,7 +362,7 @@ new \external\DocumentPage(function($data) {
 
 		throw new ReloadAction();
 
-	}, validate: ['canWrite', 'acceptUpdateSheet'])
+	}, validate: ['canWrite', 'acceptUpdateSheet', 'onFail' => $refuseStale])
 	->write('doConfirmSeller', function($data) {
 
 		\external\DocumentLib::confirmSeller($data->e);
@@ -386,18 +396,18 @@ new \external\DocumentPage(function($data) {
 
 		throw new ReloadAction();
 
-	})
+	}, validate: ['canUpdate', 'acceptUpdate', 'onFail' => $refuseStale], lock: ['status'])
 	->doUpdateProperties('doUpdateDate', ['date'], function($data) {
 
 		throw new ReloadAction();
 
-	})
+	}, validate: ['canUpdate', 'acceptUpdate', 'onFail' => $refuseStale])
 	// La base de prix d'une commande lue : le choix change le prix de toutes les lignes et le total de la vente
 	->doUpdateProperties('doUpdatePricing', ['pricing'], function($data) {
 
 		throw new ReloadAction();
 
-	}, validate: ['canUpdate', 'acceptUpdatePricing'])
+	}, validate: ['canUpdate', 'acceptUpdatePricing', 'onFail' => $refuseStale])
 	->write('doAbandon', function($data) {
 
 		\external\DocumentLib::abandon($data->e);
@@ -419,5 +429,5 @@ new \external\DocumentPage(function($data) {
 
 		throw new RedirectAction(\structure\StructureUi::urlSelling($data->eStructure, 'sale').'?success=external\\Document::abandoned');
 
-	}, validate: ['canWrite', 'acceptAbandon']);
+	}, validate: ['canWrite', 'acceptAbandon', 'onFail' => $refuseStale]);
 ?>

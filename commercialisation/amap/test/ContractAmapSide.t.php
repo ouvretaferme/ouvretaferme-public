@@ -23,7 +23,9 @@ namespace amap;
  *    qui court et terminé compris, et garde le bloc vide pour un producteur sans contrat ;
  * 9. son calendrier est celui de l'écran du producteur, et une date n'y ouvre que ce que le lecteur
  *    a le droit d'ouvrir : la feuille de la distribution pour le bureau, rien pour un référent, et
- *    jamais la fiche d'une date de la ferme.
+ *    jamais la fiche d'une date de la ferme ;
+ * 10. la fiche du producteur porte ses gestes à côté d'elle, une fois chacun, pour le bureau seul, et sa tête n'a
+ *    plus de roue.
  *
  * Décor : celui de `SubscriptionFixtureTest`, dont l'AMAP a pour propriétaire `USER`, qui fait le
  * bureau. Les comptes du référent, de son voisin et de l'adhérent sont semés comme dans
@@ -85,9 +87,28 @@ class ContractAmapSideTest extends SubscriptionFixtureTest {
 
 		$this->connect(self::USER);
 
-		$this->assertTrue(
-			$this->executePage('ferme/'.$this->amap.'/producteurs/'.$eProducerOther['id'].'/contrats/'.$eContract['id'], [], 'GET')[0] !== \ViewAction::class,
-			'un contrat ne se lit que sous son propre rattachement'
+		if($this->assertDecorPresent($eProducerOther->notEmpty(), 'un second producteur rattaché à l\'AMAP') === FALSE) {
+			return;
+		}
+
+		foreach(['', '/distributions', '/produits', '/reglages'] as $tab) {
+
+			[$class, $refusal] = $this->executePage('ferme/'.$this->amap.'/producteurs/'.$eProducerOther['id'].'/contrats/'.$eContract['id'].$tab, [], 'GET');
+
+			$this->assertEquals(\NotExistsAction::class, $class, 'un contrat ne se lit que sous son propre rattachement, onglet « '.$tab.' »');
+			$this->assertTrue(str_contains((string)$refusal, 'Data does not exist: amap\Contract'), 'et c\'est le contrat qui y manque, onglet « '.$tab.' »');
+
+		}
+
+		// Témoin : sous ce même rattachement, son propre contrat s'ouvre à la même personne.
+		$eContractOther = $this->draft($eProducerOther, self::USER);
+
+		$this->connect(self::USER);
+
+		$this->assertEquals(
+			[\DynamicAction::class, NULL],
+			$this->executePage('ferme/'.$this->amap.'/producteurs/'.$eProducerOther['id'].'/contrats/'.$eContractOther['id'], [], 'GET'),
+			'témoin : l\'autre rattachement ouvre son contrat'
 		);
 
 	}
@@ -105,10 +126,10 @@ class ContractAmapSideTest extends SubscriptionFixtureTest {
 
 		$this->connect(self::USER);
 
-		$this->assertTrue(
-			$this->executePage('ferme/'.$this->amap.'/producteurs/'.$eProducer['id'].'/contrats/'.$eContract['id'].'/publier', [], 'GET')[0] !== \ViewAction::class,
-			'la marche « publier » n\'existe pas côté collectif'
-		);
+		// La page introuvable (`error:404`) répond en ligne de commande par une DataAction de code 2.
+		$action = $this->executePageAction('ferme/'.$this->amap.'/producteurs/'.$eProducer['id'].'/contrats/'.$eContract['id'].'/publier', [], 'GET');
+
+		$this->assertEquals([\DataAction::class, 2], [$action::class, $action->getExitCode()], 'la marche « publier » n\'existe pas côté collectif');
 
 		// Témoin : la même marche s'ouvre au producteur, sous ses propres adresses.
 		$this->connect($actors[self::PRODUCER]);
@@ -500,7 +521,47 @@ class ContractAmapSideTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		$this->assertTrue(str_contains(new DistributionUi()->getHeld($dataProducer->eProducer, $dataProducer->eDistributionNext, $dataProducer->cDistributionCanceled, $dataProducer->months, $dataProducer->cDistributionDesignable, $dataProducer->cDistributionAdded), '/amap/index:heldDeck'), 'témoin : le producteur ouvre ses dates dans la fiche d\'une date');
+		$this->assertTrue(str_contains(new DistributionUi()->getHeld($dataProducer->eProducer, $dataProducer->eDistributionNext, $dataProducer->cDistributionCanceled, $dataProducer->months, $dataProducer->cDistributionDesignable, $dataProducer->cDistributionAdded, $dataProducer->eDistributionLast, $dataProducer->past, $dataProducer->hasPast), '/amap/index:heldDeck'), 'témoin : le producteur ouvre ses dates dans la fiche d\'une date');
+
+	}
+
+	public function testTheSheetCarriesItsGestures(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eProducer = $this->link($this->structureFirst);
+		$actors = $this->actors($eProducer);
+
+		$path = 'ferme/'.$this->amap.'/producteurs/'.$eProducer['id'];
+
+		$this->connect(self::USER);
+
+		$this->assertEquals(['Ajouter un référent', 'Sortir de l\'AMAP'], $this->discs($path), 'la fiche sans présentation ne porte pas ses deux gestes, ou propose de modifier un texte absent');
+
+		// Sans `ProducerLib::update()` : le décor ne veut que la fiche d'un producteur présenté.
+		Producer::model()->update($eProducer, ['description' => '<main><p>Pain de campagne au levain.</p></main>']);
+
+		$this->assertEquals(['Modifier la présentation', 'Ajouter un référent', 'Sortir de l\'AMAP'], $this->discs($path), 'la fiche ne porte pas ses trois gestes, la sortie en dernier');
+		$this->assertFalse(str_contains($this->header($path), 'dropdown-toggle'), 'la tête garde une roue à côté des gestes de la fiche');
+
+		$this->connect($actors[self::REFERENT]);
+
+		$this->assertEquals([], $this->discs($path), 'la personne référente lit des gestes qui sont au bureau');
+
+	}
+
+	/** Les libellés des disques de la fiche, dans leur ordre, sur ce que sa page prépare. */
+	private function discs(string $path): array {
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction($path, [], 'GET'));
+		$html = new ProducerUi()->getSheet($data->eProducer, $data->cReferent, $data->cDistributionHeld, $data->months);
+
+		return array_map(
+			fn(\Dom\Element $disc): string => trim($disc->textContent),
+			iterator_to_array(\Dom\HTMLDocument::createFromString('<body>'.$html.'</body>', LIBXML_NOERROR)->querySelectorAll('.util-discs > .util-disc-link'))
+		);
 
 	}
 

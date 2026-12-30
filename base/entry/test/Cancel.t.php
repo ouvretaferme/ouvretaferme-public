@@ -5,9 +5,8 @@ namespace entry;
  * L'annulation d'une récolte saisie, depuis le lien « Annuler » de sa pastille : ce qu'elle défait,
  * et ce qu'elle refuse.
  *
- * Aucun refus éprouvé ici ne passe par un `rollBack()` : la transaction du test l'emporterait avec
- * lui (`EntryAtomicity.t.php`). Une seconde annulation est donc éprouvée par la voie séquentielle,
- * où la récolte n'est déjà plus lue avant la transaction.
+ * Aucun refus éprouvé ici ne passe par un `rollBack()` (`EntryAtomicity.t.php`) : une seconde annulation
+ * est éprouvée par la voie séquentielle, où la récolte n'est déjà plus lue avant la transaction.
  */
 class CancelTest extends EntryFixtureTest {
 
@@ -98,6 +97,61 @@ class CancelTest extends EntryFixtureTest {
 		$this->cancel($eHarvest);
 
 		$this->assertEquals(0.2, round((float)$this->getHarvest($eCultivation)->first()['harvest'], 6), 'il reste 0,2 kg');
+
+	}
+
+	/**
+	 * Au-delà de 10 000, MySQL rend un flottant simple à six chiffres : la quantité retirée est celle du journal, au centième.
+	 */
+	public function testExistingLarge(): void {
+
+		$eCultivation = $this->createCultivationInPhase(TRUE);
+
+		$this->write('12 kg');
+
+		foreach(['10000,25', '12345,63', '12345,67'] as $quantity) {
+
+			$this->cancel($this->write($quantity.' kg'));
+
+			$eTask = $this->getHarvest($eCultivation)->first();
+
+			$this->assertEquals(12.0, (float)$eTask['harvest'], $quantity.' kg annulés laissent un reste sur l\'intervention');
+			$this->assertEquals(1, $this->countHarvest($eTask), $quantity.' kg annulés restent au journal');
+
+		}
+
+	}
+
+	/** Seule sur l'intervention, elle s'annule sans être jugée négative : 12 345,63 se lit 12 345,6, moins que ce qui se retire. */
+	public function testCreatedLarge(): void {
+
+		$eCultivation = $this->createCultivationInPhase(TRUE);
+
+		$cancellation = $this->cancel($this->write('12345,63 kg'));
+
+		$this->assertTrue($cancellation['created'], 'l\'intervention est reconnue comme créée par la saisie');
+		$this->assertEquals(0, $this->getHarvest($eCultivation)->count(), 'l\'intervention créée est supprimée');
+
+	}
+
+	/** Une intervention à faire qui portait déjà une récolte la retrouve au centième. */
+	public function testTodoRestoredLarge(): void {
+
+		$eCultivation = $this->createCultivationInPhase(TRUE);
+		$eTask = $this->createTask($eCultivation, ACTION_RECOLTE, \series\Task::TODO, \Clock::week());
+
+		\series\Task::model()
+			->whereId($eTask['id'])
+			->update(['harvest' => 12345.67, 'harvestUnit' => \series\Task::KG]);
+
+		$eHarvest = $this->write('10000,25 kg');
+
+		$this->assertEquals($eTask['id'], $eHarvest['task']['id'], 'la saisie remplit l\'intervention à faire de la semaine');
+
+		$this->cancel($eHarvest);
+
+		$this->assertEquals(\series\Task::TODO, $this->getTaskState($eTask, ['status'])['status'], 'l\'intervention revient à faire');
+		$this->assertEquals(12345.67, \series\TaskLib::getHarvestsExact(new \Collection([$eTask]))[$eTask['id']], 'elle perd ses centièmes');
 
 	}
 
@@ -208,6 +262,40 @@ class CancelTest extends EntryFixtureTest {
 		$this->assertEquals(1, $cTask->count(), 'l\'intervention commentée reste');
 		$this->assertEquals(0.0, (float)$cTask->first()['harvest']);
 		$this->assertEquals(0, $this->countHarvest($eTask));
+
+	}
+
+	/**
+	 * Un commentaire écrit entre la lecture de l'annulation et sa transaction : jugée créée à la lecture,
+	 * l'intervention se rejuge sous verrou et reste, avec le commentaire.
+	 */
+	public function testCommentedBetweenPrepareAndCancel(): void {
+
+		$eCultivation = $this->createCultivationInPhase(TRUE);
+
+		$eHarvest = $this->write('12 kg');
+
+		$cancellation = EntryLib::prepareCancel($this->eStructure, 'harvest', $this->tickets[$eHarvest['id']]);
+
+		$this->assertTrue($cancellation['created'], 'à la lecture, l\'intervention est celle de la saisie');
+
+		$eTask = \series\Task::model()
+			->select(['id', 'structure', 'series', 'cultivation'])
+			->whereId($eHarvest['task'])
+			->get();
+
+		\series\CommentLib::create(new \series\Comment([
+			'task' => $eTask,
+			'text' => 'Commentaire du décor',
+		]));
+
+		EntryLib::cancel($this->eStructure, 'harvest', $cancellation);
+
+		$cTask = $this->getHarvest($eCultivation);
+
+		$this->assertEquals(1, $cTask->count(), 'l\'intervention commentée reste');
+		$this->assertEquals(0, $this->countHarvest($eTask), 'la récolte de la saisie part');
+		$this->assertTrue(\series\Comment::model()->whereTask($eTask)->exists(), 'le commentaire reste');
 
 	}
 
@@ -341,6 +429,63 @@ class CancelTest extends EntryFixtureTest {
 		}
 
 		$this->assertEquals(1, $this->countHarvest($eHarvest['task']), 'rien n\'a été annulé');
+
+	}
+
+	public function testEntryBetweenReadingAndWriting(): void {
+		$this->assertOtherEntryKept(2.0);
+	}
+
+	public function testEntryBetweenReadingAndWritingWithoutHarvest(): void {
+		$this->assertOtherEntryKept(NULL);
+	}
+
+	/**
+	 * Une saisie de 3 kg arrive entre la lecture d'une saisie et son écriture, sur la même intervention à faire. Annuler
+	 * la seconde n'efface pas la première : l'intervention reste faite, avec la récolte de son journal.
+	 */
+	private function assertOtherEntryKept(?float $carried): void {
+
+		$eCultivation = $this->createCultivationInPhase(TRUE);
+		$eTask = $this->createTask($eCultivation, ACTION_RECOLTE, \series\Task::TODO, \Clock::week());
+
+		if($carried !== NULL) {
+
+			\series\Task::model()
+				->whereId($eTask['id'])
+				->update(['harvestUnit' => \series\Task::KG]);
+
+			$this->createHarvestRecorded($eTask, $carried, \Clock::date());
+
+		}
+
+		$reading = $this->read($this->getText('4 kg '));
+
+		HarvestIntentionLib::prepare($this->eStructure, $reading);
+
+		$eHarvestOther = $this->write('3 kg');
+
+		$this->assertEquals($eTask['id'], $eHarvestOther['task']['id'], 'la saisie intercalée remplit l\'intervention à faire');
+
+		\series\Task::model()->beginTransaction();
+
+			HarvestIntentionLib::write($this->eStructure, $reading);
+
+		\series\Task::model()->commit();
+
+		HarvestIntentionLib::afterCommit($this->eStructure, $reading);
+
+		$this->assertEquals($eTask['id'], $reading['confirmation']['eTask']['id'], 'la saisie lue avant remplit la même intervention');
+
+		$this->cancelUndo($reading['undo']);
+
+		$journal = round(array_sum(\series\Harvest::model()
+			->whereTask($eTask)
+			->getColumn('quantity')), 2);
+
+		$this->assertEquals(($carried ?? 0.0) + 3.0, $journal, 'le journal garde les autres saisies');
+		$this->assertEquals($journal, \series\TaskLib::getHarvestsExact(new \Collection([$eTask]))[$eTask['id']], 'la récolte de l\'intervention est celle du journal');
+		$this->assertEquals(\series\Task::DONE, $this->getTaskState($eTask, ['status'])['status'], 'l\'intervention reste faite');
 
 	}
 

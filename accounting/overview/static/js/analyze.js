@@ -187,6 +187,9 @@ class AccountingAnalyze extends UtilChart {
 
         new Chart(target, {
             type: 'bar',
+            plugins: [{
+                afterUpdate: chart => this.fitBarsHeight(chart, wrapped.length * perItem * rem())
+            }],
             data: {
                 labels: wrapped,
                 datasets: [
@@ -260,16 +263,22 @@ class AccountingAnalyze extends UtilChart {
 
         const colors = this.getDefaultColors();
 
+        // Au-delà de la palette, ses couleurs reviennent éclaircies, par une opacité que Chart.js sait foncer au survol
+        const getColor = index => (index < colors.length) ? colors[index] : colors[index % colors.length] + 'A6';
+
         this.applyDefaults();
 
         new Chart(target, {
             type: 'bar',
+            plugins: [{
+                afterUpdate: chart => this.fitLegendHeight(chart)
+            }],
             data: {
                 labels: labels,
                 datasets: series.map((serie, i) => ({
                     label: serie.label,
                     data: serie.values,
-                    backgroundColor: colors[i % colors.length]
+                    backgroundColor: getColor(i)
                 }))
             },
             options: {
@@ -300,7 +309,12 @@ class AccountingAnalyze extends UtilChart {
                 },
                 plugins: {
                     legend: {
-                        position: 'bottom'
+                        position: 'bottom',
+                        // Chart.js coupe une légende plus haute que la moitié du graphique, sans le dire
+                        maxHeight: Infinity,
+                        labels: {
+                            generateLabels: chart => this.fitLegendLabels(chart)
+                        }
                     },
                     tooltip: {
                         mode: 'index',
@@ -313,6 +327,85 @@ class AccountingAnalyze extends UtilChart {
                 }
             }
         });
+
+    }
+
+    /**
+     * Les libellés d'une légende posée sous le graphique, chacun ramené à sa largeur : Chart.js y écrit un
+     * libellé sur une seule ligne, et rogne des deux côtés, couleur comprise, celui qui dépasse. Le numéro de
+     * compte entre parenthèses à la fin distingue deux comptes du même nom, l'ellipse le laisse entier.
+     */
+    static fitLegendLabels(chart) {
+
+        const options = chart.legend.options.labels;
+        const font = Chart.helpers.toFont(options.font);
+        const maxWidth = chart.width - 2 * options.padding - options.boxWidth - font.size / 2;
+
+        const items = Chart.defaults.plugins.legend.labels.generateLabels(chart);
+
+        chart.ctx.save();
+        chart.ctx.font = font.string;
+
+        items.forEach(item => {
+
+            if(chart.ctx.measureText(item.text).width <= maxWidth) {
+                return;
+            }
+
+            let [, name, number] = item.text.match(/^(.*?)( \([^()]*\))?$/s);
+            number = number ?? '';
+
+            while(name !== '' && chart.ctx.measureText(name + '…' + number).width > maxWidth) {
+                name = name.slice(0, -1).trimEnd();
+            }
+
+            item.text = name + '…' + number;
+
+        });
+
+        chart.ctx.restore();
+
+        return items;
+
+    }
+
+    /**
+     * La légende prend une ligne de plus quand les comptes n'y tiennent plus : le cadre du graphique grandit
+     * d'autant, et les barres gardent la hauteur qu'elles ont sous une légende d'une ligne.
+     *
+     * Le graphique prend sa nouvelle hauteur avant d'être peint, sinon les barres apparaissent tassées puis
+     * s'étirent. Ce redimensionnement rappelle la méthode, qui s'arrête quand la hauteur n'a plus changé.
+     */
+    static fitLegendHeight(chart) {
+
+        const frame = chart.canvas.parentNode;
+        const boxes = chart.legend.legendHitBoxes;
+        const height = frame.style.height;
+
+        // La hauteur de la feuille de style, qui dépend de la largeur de l'écran
+        frame.style.height = '';
+        frame.style.height = (frame.clientHeight + boxes.at(-1).top - boxes[0].top) + 'px';
+
+        if(frame.style.height !== height) {
+            chart.resize();
+        }
+
+    }
+
+    /**
+     * Les barres gardent au moins `height`, en pixels, sous l'axe et la légende : leurs hauteurs dépendent de la largeur
+     * de l'écran, qui incline les montants de l'axe et met la légende sur deux lignes. Avec une seule barre, elles
+     * prenaient toute la hauteur du cadre. Le cadre grandit de ce qui manque, et le redimensionnement rappelle la
+     * méthode, qui s'arrête quand la place y est.
+     */
+    static fitBarsHeight(chart, height) {
+
+        const missing = Math.ceil(height - (chart.chartArea.bottom - chart.chartArea.top));
+
+        if(missing > 0) {
+            chart.canvas.parentNode.style.height = (chart.height + missing) + 'px';
+            chart.resize();
+        }
 
     }
 

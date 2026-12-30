@@ -516,7 +516,7 @@ class StartUi {
 	protected function getTips(array $slugs): string {
 
 		$tips = [
-			'date' => s("Les commandes se ferment avant la livraison, ce qui vous laisse le temps de récolter et de préparer les paniers."),
+			'date' => s("Les commandes sont closes avant la livraison, pour vous laisser le temps de récolter et de préparer les paniers."),
 		];
 
 		$h = '<div class="util-card onboarding-tip">'.\Asset::icon('info-circle').'<div>';

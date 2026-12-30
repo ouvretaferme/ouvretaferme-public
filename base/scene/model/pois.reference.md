@@ -17,3 +17,11 @@ Pois potager à rames en fin de printemps. Les gousses sont posées par la scèn
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#6fb39c`, `#8fc7a4` les folioles · `#f1ecdc` les rames.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des étages de losanges posés à plat sur deux fils, pas de fleur.
+- Trait retenu : des feuilles à deux paires de folioles rondes de chaque côté des rames, quatre fleurs blanches sur la moitié haute, une vrille au bout des feuilles du haut.
+- Couleurs : `#fdfbf4` en plus (les fleurs). `#6fb39c`, `#8fc7a4` et `#f1ecdc` inchangés.
+- Triangles 112 avant, 136 après, maximum 168.
+- Petite largeur : 0,39 m, au lieu de 0,30.
+- Source : cette fiche, aucune photo mesurée.

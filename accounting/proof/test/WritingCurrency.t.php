@@ -11,7 +11,8 @@ namespace proof;
  * - le libellé porte le montant d'origine et le cours tel que la BCE l'écrit, cinq chiffres significatifs ;
  * - l'écriture proposée suit le régime : jamais au livre des recettes, HT et TVA pour une structure
  *   assujettie, TTC sans TVA sinon ;
- * - l'attribution d'une opération bancaire et celle d'une ligne de caisse reprennent la même conversion.
+ * - l'attribution d'une opération bancaire et celle d'une ligne de caisse reprennent la même conversion ;
+ * - l'achat enregistré avant sa facture la dit déjà écrite, quel que soit le cours de la banque.
  *
  * Les taux sont posés dans la transaction sur XTS, code ISO 4217 réservé aux essais, que la BCE ne publie
  * pas.
@@ -25,6 +26,9 @@ class WritingCurrencyTest extends ProofFixtureTest {
 	public function setUp(): void {
 
 		parent::setUp();
+
+		// Trois taux de change se posent sur les premiers jours de l'exercice, et un taux à venir est refusé
+		$this->setClock('2026-12-20 10:00:00');
 
 		$this->connectAuthor();
 
@@ -164,6 +168,54 @@ class WritingCurrencyTest extends ProofFixtureTest {
 
 		$this->assertEquals(0, $this->countQueries(fn() => WritingLib::fillWritable($cProofAttached)), 'un justificatif rapproché en devise ne fait lire aucun taux');
 		$this->assertFalse($cProofAttached->first()['isWritable'], 'et la liste ne le propose pas');
+
+	}
+
+	/**
+	 * La facture en devise enregistrée dans l'exercice précédent, au cours de la banque ou au compte du fournisseur : son
+	 * écriture dit la pièce déjà écrite, sur la fiche comme sur la liste, bien que son montant diffère de la conversion.
+	 * La date reste comparée.
+	 */
+	public function testAPurchaseWrittenBeforeItsInvoiceIsWritten(): void {
+
+		$date = $this->setRates(['1.1267'], date('Y-m-d', strtotime($this->getFinancialYear()['startDate'].' next weekday')));
+		$dateBefore = date('Y-m-d', strtotime($this->getFinancialYear()['startDate'].' - 10 days'));
+
+		$eFinancialYearBefore = \financialYear\FinancialYearLib::getByDate($dateBefore);
+
+		if($this->assertDecorPresent($eFinancialYearBefore->notEmpty(), 'un exercice avant l\'exercice ouvert de la structure '.static::STRUCTURE) === FALSE) {
+			return;
+		}
+
+		$purchase = [['606', \journal\Operation::DEBIT], ['512', \journal\Operation::CREDIT]];
+		$invoice = [['606', \journal\Operation::DEBIT], ['401', \journal\Operation::CREDIT]];
+
+		foreach([
+			'payée au cours de la banque' => [$purchase, $dateBefore, TRUE],
+			'facture au 401' => [$invoice, $dateBefore, TRUE],
+			'payée six mois avant' => [$purchase, date('Y-m-d', strtotime($dateBefore.' - 6 months')), FALSE],
+		] as $case => [$lines, $dateOperation, $isWritten]) {
+
+			$eProof = $this->getWritableProofs([$date])->first();
+			$eProof['number'] = 'XTS-'.uniqid();
+			$eProof['thirdParty'] = $this->createThirdPartyByName('Fournisseur en devise '.uniqid());
+			ProofLib::update($eProof, ['number', 'thirdParty']);
+
+			$hash = $this->createOperationGroup(131.12, 'Achat en devise', $dateOperation, $lines, $eProof['thirdParty']);
+
+			// Sans OperationLib, qui demande le formulaire entier : le cas ne lit que la pièce et l'exercice
+			\journal\Operation::model()
+				->whereHash($hash)
+				->update(['document' => $eProof['number'], 'financialYear' => $eFinancialYearBefore]);
+
+			$cProof = new \Collection([$this->reload($eProof)]);
+			WritingLib::fillWritable($cProof);
+
+			$this->assertTrue($cProof->first()['isWritable'], $case.', contrôle du décor : la pièce en devise se saisit');
+			$this->assertEquals($isWritten, $cProof->first()['eOperationDocumented']->notEmpty(), $case.' : la liste');
+			$this->assertEquals($isWritten, WritingLib::getOperationByNumber($cProof->first())->notEmpty(), $case.' : la fiche');
+
+		}
 
 	}
 

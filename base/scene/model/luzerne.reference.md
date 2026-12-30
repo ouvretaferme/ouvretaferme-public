@@ -17,3 +17,9 @@ Pied en fleur (Medicago sativa), en couvert ou en prairie. Calé sur l'ancien mo
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#58a83c` et `#2f6b2a` les feuilles et les tiges · `#9a55d6` les grappes.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : cinq fuseaux au bout de fils nus, peu de feuilles.
+- Trait retenu : cinq tiges garnies de trois trèfles chacune, et une tête violette courte et ronde au bout.
+- Triangles 70 avant, 80 après, maximum 105.
+- Source : cette fiche, aucune photo mesurée.

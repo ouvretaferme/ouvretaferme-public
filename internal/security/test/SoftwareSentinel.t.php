@@ -44,6 +44,8 @@ class SoftwareSentinelTest extends \Test {
 		// Les commandes de la publication de la démonstration se composent en tableau, hors de l'appel qui les lance.
 		'base/sandbox/lib/DemoExport.l.php' => ['git', 'gzip', 'tar', 'timeout', 'ssh'],
 		'base/scene/lib/Upload.l.php' => ['bash', 'timeout', 'env', 'node'],
+		// Les programmes des tests passent par une seule méthode, en tableau, sans shell ; ce fichier n'en nomme qu'un, dans `Test::evalNode()`.
+		'framework/core/Test.php' => ['node'],
 		'framework/language/lib/Prepare.l.php' => ['git', 'grep', 'wc', 'cut', 'xargs', 'xgettext', 'msgfmt'],
 		'framework/storage/lib/Buffer.l.php' => ['jpeg-recompress'],
 		// `pcntl_exec()` n'est pas lu par la sentinelle : la copie de l'exécutant se lance sous setsid, par PHP_BINARY, et la

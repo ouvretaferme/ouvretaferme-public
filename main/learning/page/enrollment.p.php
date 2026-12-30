@@ -20,9 +20,27 @@ new \learning\EnrollmentPage(function($data) {
 	})
 	->getCreateElement(function($data) {
 
+		$eCourse = \learning\CourseLib::getById(INPUT('course'));
+
+		// Un envoi parti d'une page ouverte avant la dépublication le dit. Une formation absente ou restée en
+		// brouillon reçoit la même phrase : un identifiant forgé n'apprend pas qu'un brouillon existe. L'équipe
+		// de la formation, elle, commence son brouillon.
+		if(
+			Route::getRequestMethod() === 'POST' and
+			(
+				$eCourse->empty() or
+				(
+					$eCourse['status'] !== \learning\Course::PUBLISHED and
+					$eCourse->assertPublicRead() === FALSE
+				)
+			)
+		) {
+			throw new FailAction('learning\Course::unpublished');
+		}
+
 		$eEnrollment = new \learning\Enrollment([
 			'user' => \user\ConnectionLib::getOnline(),
-			'course' => \learning\CourseLib::getById(INPUT('course'))->validate('assertPublicRead'),
+			'course' => $eCourse->validate('assertPublicRead'),
 			'fundingRequested' => NULL
 		]);
 
@@ -107,13 +125,21 @@ new \learning\EnrollmentPage(function($data) {
 		throw new RedirectAction(\learning\LessonUi::url($eLesson));
 
 	})
+	/**
+	 * L'état d'une demande qui s'annule ne se juge que dans `EnrollmentLib`, à l'écriture : jugé ici, il
+	 * rendrait une page introuvable à qui agit depuis une page ouverte avant le geste d'un autre.
+	 */
 	->write('doCancel', function($data) {
+
+		$fw = new FailWatch();
 
 		\learning\EnrollmentLib::cancel($data->e);
 
+		$fw->validate();
+
 		throw new ReloadAction('learning', 'Enrollment::canceled');
 
-	}, validate: ['canCancel', 'acceptCancel'])
+	}, validate: ['canCancel'])
 	->write('doLeave', function($data) {
 
 		\learning\EnrollmentLib::leave($data->e);
@@ -153,13 +179,17 @@ new \learning\EnrollmentPage(function($data) {
 	 */
 	->write('doCancelByCommunity', function($data) {
 
+		$fw = new FailWatch();
+
 		\learning\EnrollmentLib::cancelByCommunity($data->e);
+
+		$fw->validate();
 
 		$data->cEnrollmentRequest = \learning\EnrollmentLib::getRequestsByCourse($data->e['course']);
 
 		throw new ViewAction($data);
 
-	}, validate: ['canManage', 'acceptCancel'])
+	}, validate: ['canManage'])
 	->write('doConfirm', function($data) {
 
 		$fw = new FailWatch();

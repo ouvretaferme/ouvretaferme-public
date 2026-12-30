@@ -1,5 +1,11 @@
 # Roquette · fiche de référence
 
+## Ce qui change (2026-12-21)
+- Lu avant par les juges : épinard (3 juges).
+- Trait qui lève la confusion : la feuille en lyre se découpe pour de bon : trois paires de lobes ronds séparés par le vide jusqu'à la nervure claire, un grand lobe rond au bout ; rosette plus basse, feuilles du tour couchées.
+- Hauteur et emprise inchangées.
+- Juges à l'aveugle, tour 2 : persil plat (2e hypothèse roquette), épinard ou oseille, rosette (non lu).
+
 Roquette cultivée (Eruca sativa) au stade de récolte, dans le potager, avant la montaison. C'est l'état de la plus grande partie de sa saison : on la coupe feuille à feuille, et elle est arrachée quand elle monte en fleur.
 
 ## Proportions
@@ -23,9 +29,9 @@ Recoupement : 12 feuilles de 15 cm ouvertes à 55° donnent une emprise de 2 × 
 - **Pissenlit** : rosette plaquée au sol, lobes pointus en dents de scie tournés vers le cœur. La roquette est dressée, ses lobes sont arrondis et le lobe terminal domine.
 
 ## Couleurs (quatre au plus)
-- Sombre : `#2c5e27`, le limbe des feuilles extérieures et les lobes latéraux.
-- Moyen : `#3f7d33`, le grand lobe terminal des feuilles du cœur, qui prend la lumière.
-- Clair : `#8fb862`, la nervure et le pétiole, courts, qui dessinent l'axe de la lyre.
+- Sombre : `#2b5f26`, les feuilles du tour, couchées.
+- Moyen : `#3f8034`, les feuilles du cœur, plus dressées, qui prennent la lumière.
+- Clair : `#86b35c`, la nervure, qui dessine l'axe de la lyre.
 
 ## Sources
 - Wisconsin Horticulture, « Arugula » : https://hort.extension.wisc.edu/articles/arugula (rosette, montaison jusqu'à 0,8 m)
@@ -35,9 +41,15 @@ Recoupement : 12 feuilles de 15 cm ouvertes à 55° donnent une emprise de 2 × 
 - Ville de Trois-Rivières, fiche roquette de jardin : https://www.v3r.net/wp-content/uploads/2025/02/Fiche_8-5x11_BS_Roquette_De-jardin_2025.pdf
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **391 triangles**, **3 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`).
 - Aucun fruit posé par le socle. Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m).
 
 ## Jugement à l'aveugle (version r)
 
 Au lot 19, la version r est nommée roquette par les 3 juges : deux hésitent, le troisième ne sait pas. Leur deuxième hypothèse est le pissenlit. L'ancienne version est lue fraisier par deux juges ; le troisième ne la nomme roquette que sans être sûr. La version r compte 297 triangles : une rosette basse de 11 feuilles en lyre, au limbe continu.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : des folioles séparées jusqu'à la nervure, lues persil plat, épinard et rosette.
+- Trait retenu : un limbe continu en lyre, deux paires de lobes en languette et un grand lobe ovale au bout, sur un long pétiole pâle.
+- Triangles 391, maximum 405 ; hauteur, emprise et vent de l'ancien module.
+- Photos regardées : https://commons.wikimedia.org/wiki/File:Eruca_sativa_0006842.jpg (Juan Carlos Fonseca Mata, CC BY-SA 4.0) ; https://commons.wikimedia.org/wiki/File:Arugula.jpg (Eric Bear Albrecht, domaine public).

@@ -437,7 +437,8 @@ class NotificationLib {
 	}
 
 	/**
-	 * Où mène un clic sur la notification : la commande qu'elle annonce, le créneau, ou les producteurs
+	 * Où mène un clic sur la notification : la commande qu'elle annonce (la fiche de l'adhérent pour une AMAP, qui n'a pas
+	 * de page de vente), le créneau, ou les producteurs
 	 * de la boutique. Le créneau passe par l'adresse qui redirige chaque structure vers sa propre page
 	 * (`page/date.p.php`), une participante n'ayant pas accès à celle de la structure qui tient la
 	 * boutique.
@@ -445,7 +446,9 @@ class NotificationLib {
 	public static function getUrl(\notification\Notification $eNotification): string {
 
 		return match($eNotification['type']) {
-			self::SALE, self::SALE_UPDATED, self::SALE_CANCELED => \selling\SaleUi::url(new \selling\Sale(['id' => $eNotification['reference']])),
+			self::SALE, self::SALE_UPDATED, self::SALE_CANCELED => $eNotification['eStructure']->isAmap() ?
+				\amap\SaleLib::getNotificationUrl($eNotification) :
+				\selling\SaleUi::url(new \selling\Sale(['id' => $eNotification['reference']])),
 			self::DATE_END => '/ferme/'.$eNotification['eStructure']['id'].'/date/'.$eNotification['reference'],
 			self::SHARE => ShopUi::producersUrl($eNotification['eStructure'], new Shop(['id' => $eNotification['content']['shopId']]))
 		};

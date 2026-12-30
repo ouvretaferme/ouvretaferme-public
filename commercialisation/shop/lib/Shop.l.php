@@ -762,8 +762,9 @@ class ShopLib extends ShopCrud {
 
 	/**
 	 * Ce que le retour en boutique personnelle va changer, compté sur les livraisons encore à venir :
-	 * les producteurs qui quittent la boutique, les livraisons qui n'auront plus aucun produit, et les
-	 * commandes de ces producteurs, qui restent dans les livraisons sans entrer dans les totaux.
+	 * les producteurs qui quittent la boutique, les invitations en attente qu'il annule, les livraisons
+	 * qui n'auront plus aucun produit, et les commandes de ces producteurs, qui restent dans les
+	 * livraisons sans entrer dans les totaux.
 	 *
 	 * Le panneau l'affiche, l'action le rejoue : les deux partent de la même liste de dates et du
 	 * même partage entre les catalogues de la propriétaire et ceux des invités.
@@ -797,6 +798,7 @@ class ShopLib extends ShopCrud {
 			'cShare' => $cShare,
 			'catalogsOwned' => $catalogsOwned,
 			'producers' => $cShare->count(),
+			'invites' => ShopInviteLib::getProducersByShop($e)->count(),
 			'emptied' => $emptied,
 			'waitingCard' => self::countWaitingCardPayment($e),
 			'pending' => $cShare->empty() ? 0 : \selling\Sale::model()
@@ -832,6 +834,10 @@ class ShopLib extends ShopCrud {
 		Shop::model()->beginTransaction();
 
 			self::updateNotShared($e);
+
+			// Une boutique personnelle n'a pas d'autre producteur que sa structure : l'invitation en attente se clôt avec
+			// les participations
+			ShopInviteLib::closeProducersByShop($e);
 
 			$cRange = Range::model()
 				->select(RangeElement::getSelection())
@@ -993,7 +999,7 @@ class ShopLib extends ShopCrud {
 	 * Ne garder que les identifiants de boutique qui peuvent réellement servir ce catalogue.
 	 *
 	 * Même office que `CustomerLib::buildCollection()` : ce qui est posté est filtré avant d'être
-	 * écrit, jamais cru sur parole.
+	 * écrit, jamais cru sur parole, et une liste dont aucune boutique n'est gardée se refuse.
 	 */
 	public static function buildCollectionByCatalog(\Element $e, mixed &$shops): bool {
 
@@ -1004,11 +1010,13 @@ class ShopLib extends ShopCrud {
 			return TRUE;
 		}
 
+		$isEmpty = ($shops === []);
+
 		$shops = self::getByCatalog($e['catalog'])
 			->find(fn(Shop $eShop) => in_array($eShop['id'], (array)($shops ?? [])))
 			->getIds();
 
-		return TRUE;
+		return ($isEmpty or $shops !== []);
 
 	}
 
@@ -1038,6 +1046,35 @@ class ShopLib extends ShopCrud {
 	}
 
 	/**
+	 * Retire un client ou un groupe supprimé des listes d'autorisation des boutiques de sa structure.
+	 *
+	 * Appelées par `CustomerLib::delete()` et `CustomerGroupLib::delete()`. Une liste d'autorisation
+	 * dont l'identifiant est la dernière entrée le garde : la vider ouvrirait la boutique à tous les
+	 * clients, quand l'identifiant d'une fiche disparue ne l'ouvre à personne.
+	 */
+	public static function dissociateCustomer(\selling\Customer $eCustomer): void {
+		self::dissociateRestriction($eCustomer['structure'], 'limitCustomers', $eCustomer['id']);
+	}
+
+	public static function dissociateGroup(\selling\CustomerGroup $eCustomerGroup): void {
+		self::dissociateRestriction($eCustomerGroup['structure'], 'limitGroups', $eCustomerGroup['id']);
+	}
+
+	private static function dissociateRestriction(\structure\Structure $eStructure, string $propertyLimit, int $id): void {
+
+		// Une écriture de masse garde un tableau de valeurs : `update()` sur un élément porteur d'un id
+		// ajouterait `AND id = <id>` et ne toucherait qu'une ligne.
+		Shop::model()
+			->whereStructure($eStructure)
+			->where('JSON_CONTAINS('.Shop::model()->field($propertyLimit).', \''.$id.'\')')
+			->where('JSON_LENGTH('.Shop::model()->field('limitCustomers').') + JSON_LENGTH('.Shop::model()->field('limitGroups').') > 1')
+			->update([
+				$propertyLimit => new \Sql(Shop::model()->pdo()->api->jsonRemove($propertyLimit, $id))
+			]);
+
+	}
+
+	/**
 	 * Marque l'envoi de l'e-mail d'ouverture des ventes traité, et rend FALSE si une autre exécution du
 	 * cron l'a marqué entre-temps : la condition et l'écriture sont atomiques, une lecture préalable
 	 * laisserait passer deux envois.
@@ -1060,6 +1097,24 @@ class ShopLib extends ShopCrud {
 
 	}
 
+	/**
+	 * Tient la ligne de la boutique jusqu'à la fin de la transaction ouverte. Ce qu'une boutique compte
+	 * parmi ses lignes (la ligne En continu, les jours de livraison déjà pris)
+	 * n'a aucun index unique qui le garde : deux gestes simultanés le liraient chacun avant l'écriture de
+	 * l'autre. Le verrou les fait passer l'un après l'autre, et la relecture qui le suit voit ce que le
+	 * premier a validé.
+	 */
+	public static function lock(Shop $eShop): void {
+
+		$eShop->expects(['id']);
+
+		Shop::model()
+			->select('id')
+			->whereId($eShop)
+			->getForUpdate();
+
+	}
+
 	public static function update(Shop $e, array $properties): void {
 
 		Shop::model()->beginTransaction();
@@ -1072,10 +1127,7 @@ class ShopLib extends ShopCrud {
 			$e->isShared()
 		) {
 
-			Shop::model()
-				->select('id')
-				->whereId($e)
-				->getForUpdate();
+			Shop::model()->lockForUpdate($e);
 
 			ShareLib::clearCache($e);
 
@@ -1117,6 +1169,20 @@ class ShopLib extends ShopCrud {
 
 		OpenLib::prepareUpdate($e, $properties);
 
+		// La commande sans compte n'existe qu'aux prix particuliers, et sa case quitte le formulaire avec eux
+		if(
+			in_array('type', $properties) and
+			$e->acceptAnonymous() === FALSE
+		) {
+
+			$e['anonymous'] = FALSE;
+
+			if(in_array('anonymous', $properties) === FALSE) {
+				$properties[] = 'anonymous';
+			}
+
+		}
+
 		if(in_array('hasPayment', $properties)) {
 
 			if($e['hasPayment']) {
@@ -1149,9 +1215,16 @@ class ShopLib extends ShopCrud {
 
 	}
 
+	/**
+	 * Les boutiques où une vente de la structure peut s'ajouter, chacune avec ses dates proches. Celle d'une AMAP que la
+	 * structure a quittée n'y est pas, `Date::canCreateSale()` y refusant la vente.
+	 */
 	public static function getAroundByStructure(\structure\Structure $eStructure, string $type, string $period = '8 DAY'): \Collection {
 
-		$cShop = self::getList($eStructure)['selling'];
+		$cShop = self::getList($eStructure)['selling']->find(fn(Shop $eShop) => (
+			$eShop->isAmap() === FALSE or
+			\amap\ProducerLib::isRetired($eShop['structure'], $eStructure) === FALSE
+		));
 
 		Shop::model()
 			->select([
@@ -1233,13 +1306,7 @@ class ShopLib extends ShopCrud {
 
 			// Une invitation en attente se lit sur l'accueil de l'invité, avec le nom de sa boutique :
 			// elle ne peut pas survivre à la boutique qu'elle propose de rejoindre.
-			foreach(ShopInviteLib::getProducersByShop($e) as $eInvite) {
-
-				$eInvite['status'] = \structure\Invite::INVALID;
-
-				\structure\InviteLib::update($eInvite, ['status']);
-
-			}
+			ShopInviteLib::closeProducersByShop($e);
 
 			if(Date::model()
 				->whereShop($e)
@@ -1401,13 +1468,14 @@ class ShopLib extends ShopCrud {
 
 	/**
 	 * Ce que d'autres packages vendent sur la page de la boutique hors de ses dates, chacun sous sa clé, que
-	 * `ShopUi::getPublicOffers()` leur rend pour l'affichage.
+	 * `ShopUi::getPublicOffers()` leur rend pour l'affichage. Chacun juge ce que le client `$eCustomer`, ou à défaut de fiche
+	 * le compte `$eUser`, peut en acheter.
 	 */
-	public static function getPublicOffers(Shop $eShop): array {
+	public static function getPublicOffers(Shop $eShop, \selling\Customer $eCustomer, \user\User $eUser): array {
 
 		$offers = [];
 
-		foreach(self::notify('getPublicOffers', $eShop) as $output) {
+		foreach(self::notify('getPublicOffers', $eShop, $eCustomer, $eUser) as $output) {
 			$offers += $output;
 		}
 
@@ -1513,6 +1581,7 @@ class ShopLib extends ShopCrud {
 
 			if(
 				$eCustomer->acceptWallet() and
+				$eCustomer->canSpendWalletFromShop() and
 				$eShop['paymentWallet']
 			) {
 				$payments[] = \payment\MethodLib::WALLET;
@@ -1530,7 +1599,8 @@ class ShopLib extends ShopCrud {
 		} else {
 
 			if(
-				$eCustomer->acceptWallet() and (
+				$eCustomer->acceptWallet() and
+				$eCustomer->canSpendWalletFromShop() and (
 					$ePoint['paymentWallet'] or
 					($ePoint['paymentWallet'] === NULL and $eShop['paymentWallet'])
 				)

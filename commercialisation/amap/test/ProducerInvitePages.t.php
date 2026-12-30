@@ -25,6 +25,8 @@ class ProducerInvitePagesTest extends SubscriptionFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$eInvite = $this->createInvite();
 
 		$this->connect($this->userProducer);

@@ -3,7 +3,8 @@
  * Les fiches de ferme qu'un réseau tient, depuis l'onglet « Fermes » et la fiche d'une personne : l'équipe du réseau,
  * qui l'administre ou le conseille, les ajoute, les corrige et les retire du réseau (`Producer::canRead()`). Une ferme
  * rattachée au réseau se nomme sur Ouvretaferme, ne s'écrit pas ici et n'en sort qu'en se détachant
- * (`Producer::acceptUpdate()`).
+ * (`Producer::acceptUpdate()`). Une ferme rattachée qui ne partage pas ses données de production en reçoit d'ici
+ * l'invitation (`doInviteProduction`).
  *
  * Créée depuis la fiche d'une personne (`person`), la ferme lui est liée dans la même transaction.
  */
@@ -98,6 +99,17 @@ new \network\ProducerPage()
 		throw new ViewAction($data);
 
 	}, validate: ['canWrite', 'acceptRestore'])
+	->write('doInviteProduction', function($data) {
+
+		$fw = new \FailWatch();
+
+		\network\ProducerLib::inviteProduction($data->e);
+
+		$fw->validate();
+
+		throw new ReloadAction('network', 'Producer::productionInvited');
+
+	}, validate: ['canInviteProduction', 'acceptInviteProduction'])
 	->post('query', function($data) {
 
 		$eStructure = \structure\StructureLib::getById(POST('community', 'int'))->validate();

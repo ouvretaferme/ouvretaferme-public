@@ -19,6 +19,12 @@ new \structure\StructurePage()
 		// L'étape des adhérents de la mise en route porte « Ajouter depuis mes clients ».
 		if(array_key_exists('amap-start', $data->blocks)) {
 			\amap\CustomerLinkLib::fillAddable($data->eStructure, \user\ConnectionLib::getOnline());
+			$data->welcome = ($data->blocks['amap-start']['data']['counts']['points'] === 0);
+			$data->startHelp = TRUE;
+			$data->feedbackUrl = \main\ForumLib::getPublishUrl(\amap\AmapSetting::SPACE_FEEDBACK);
+		} else {
+			$data->welcome = FALSE;
+			$data->startHelp = FALSE;
 		}
 
 		// Une AMAP fermée garde son tableau de bord, qui sert ce qui court : la tête dit la fermeture.
@@ -28,13 +34,9 @@ new \structure\StructurePage()
 			\amap\CloseLib::fillServing($data->eStructure);
 		}
 
-		// La bande paraît tant qu'une distribution tenue est à venir : une distribution annulée n'aura pas
-		// lieu. Sans elle, le bureau n'a plus rien à suivre ici, et l'AMAP retrouve la tête ordinaire.
-		$data->hero = (\amap\DistributionLib::getSummary(\amap\DistributionLib::getByAmap($data->eStructure))['upcoming'] > 0);
-
-		if($data->hero) {
-			$data->figures = \amap\DashboardLib::getFigures($data->eStructure, \Clock::date());
-		}
+		// Les chiffres de la tête comptent ce qui est souscrit : sans distribution tenue à venir, il n'y a rien à suivre.
+		$upcoming = \amap\DistributionLib::getSummary(\amap\DistributionLib::getByAmap($data->eStructure))['upcoming'];
+		$data->figures = ($upcoming > 0) ? \amap\DashboardLib::getFigures($data->eStructure, \Clock::date()) : [];
 
 		throw new AmapAction($data);
 

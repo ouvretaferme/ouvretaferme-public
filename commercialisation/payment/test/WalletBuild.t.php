@@ -42,7 +42,7 @@ class WalletBuildTest extends \dev\TransactionTest {
 
 		$fw = new \FailWatch();
 
-		// Le formulaire « Ajouter un client », construit comme son doCreate (forme de structure/test/InviteApi).
+		// Le formulaire « Nouveau client », construit comme son doCreate (forme de structure/test/InviteApi).
 		$eCustomer->build(['category', 'firstName', 'lastName', 'email', 'deliveryCountry', 'invoiceCountry'], [
 			'category' => \selling\Customer::PRIVATE,
 			'firstName' => 'Cagnotte',

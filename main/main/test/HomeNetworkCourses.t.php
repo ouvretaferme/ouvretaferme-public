@@ -10,8 +10,9 @@ require_once \Package::getPath('learning').'/test/LearningDateFixture.t.php';
  * rend ensuite sur ce que la page a préparé, sans que le test lise son markup.
  *
  * Le décor est celui de `LearningDateFixture.t.php` : le lecteur fictif, membre de la ferme rattachée, entre
- * dans le réseau G3 sous le rôle `member`, qui n'est pas de l'équipe ; l'administrateur du décor y est
- * conseiller, donc de l'équipe.
+ * dans le réseau G3 sous le rôle `member`, qui n'est pas de l'équipe ; un second compte fictif y entre
+ * administrateur, donc de l'équipe. Le compte administrateur du décor est une vraie personne, qui voit aussi
+ * les formations de ses vrais réseaux : aucun cas ne lit son accueil.
  *
  * Lancement : dev/test package=main file=HomeNetworkCourses
  */
@@ -69,7 +70,10 @@ class HomeNetworkCoursesTest extends \learning\LearningDateFixtureTest {
 
 		$this->seedCourses();
 
-		$dataTeam = $this->execute($this->eUserAdmin);
+		$eUserTeam = $this->createUser('zztest.g202.equipe@example.org');
+		$this->join($eUserTeam, $this->eStructureNetwork);
+
+		$dataTeam = $this->execute($eUserTeam);
 
 		$this->assertEquals([], $dataTeam->cCourseNetwork->getIds(), 'l\'équipe du réseau écrit ses formations, l\'accueil ne les lui propose pas');
 		$this->assertEquals(0, $dataTeam->networksHome);
@@ -131,15 +135,13 @@ class HomeNetworkCoursesTest extends \learning\LearningDateFixtureTest {
 		try {
 			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, 'index'), $data);
 			throw new \Exception('l\'accueil n\'a levé aucune vue');
-		} catch(\ViewAction $action) {
+		} catch(\ViewAction) {
 			// La vue que la page lève, rendue plus bas.
 		} finally {
 			$requestMethod->setValue(NULL, $requestMethodInitial);
 		}
 
-		require_once \Package::getFileFromUri('main/index', 'view');
-
-		$view = \View::get('logged', $action);
+		$view = $this->getView('main/index', 'logged');
 		$template = new \ReflectionMethod(\View::class, 'getTemplate')->invoke($view);
 		$template->setData($data);
 

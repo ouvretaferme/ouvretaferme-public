@@ -59,7 +59,6 @@ class NumericInputSentinelTest extends SentinelTest {
 		'accounting/proof/lib/Proof.l.php:getSearch' => 'une recherche par montant dans les justificatifs : une expression régulière n\'en garde que deux décimales au plus, sinon la recherche ne porte pas sur un montant',
 		'framework/core/Filter.php:normalize' => 'la normalisation elle-même, sur une chaîne dont la forme vient d\'être vérifiée',
 		'main/learning/module/Date.e.php:castHours' => 'des heures saisies, converties en minutes sur une colonne entière, où build() ne normalise pas la virgule : is_numeric() juge le résultat',
-		'main/main/lib/Csv.l.php:formatFloat' => 'les nombres d\'un CSV importé (produits, ventes, immobilisations) : rien ne les juge, et (float) lit « 1 000,50 » comme 1, à reprendre par \\Filter::normalize() et un contrôle',
 		'crop/plant/module/Plant.e.php:properties' => 'le poids d\'une caisse, que build() normalise déjà avant cette étape : l\'expression qui suit juge la forme et refuse la notation scientifique',
 		'crop/series/module/Task.e.php:castDecimal' => 'les quantités récoltées, propriétés hors du modèle que build() ne normalise pas : l\'expression qui suit juge la forme',
 		'production/toolbox/lib/Rain.l.php:getImport' => 'les relevés d\'un CSV de pluie : is_numeric() juge la valeur avant CsvLib::formatFloat()',
@@ -68,7 +67,6 @@ class NumericInputSentinelTest extends SentinelTest {
 	const ARRAY_REFUSED = 'refuse un tableau sous son propre nom, et laisse le nombre au cast du cadriciel';
 	const VARIANT_SKIPPED = 'saute la propriété d\'une variante, qui la reçoit du principal, sans lire le nombre';
 	const SHARED_SKIPPED = 'saute le prix d\'une variante en prix commun, sans lire le nombre';
-	const FREE_COURSE = 'pose 0 sur une formation gratuite, sans lire le nombre';
 	const INHERITED_DATE = 'pose NULL sur une date qui suit sa formation, et saute la propriété quand le choix est invalide, sans lire le nombre';
 	const HOURS = 'lit des heures et les convertit en minutes : accepte la virgule (« 7,5 ») sur une colonne entière, que le cadriciel y refuse, et la notation scientifique, qu\'admet is_numeric()';
 	const METER = 'refuse ce qui n\'est pas un entier écrit en chiffres, pour qu\'« abc » ne pose pas un compteur à zéro ; « 1 000 », normalisé avant elle, passe';
@@ -91,9 +89,9 @@ class NumericInputSentinelTest extends SentinelTest {
 		'base/product/module/Product.e.php:proPriceInitial' => self::SHARED_SKIPPED,
 		'base/product/module/Product.e.php:proStep' => self::SHARED_SKIPPED,
 		'base/product/module/Product.e.php:vat' => self::VARIANT_SKIPPED,
+		'commercialisation/pass/module/Offer.e.php:payments' => 'pose 1 sur une offre réglée par la cagnotte, et garde le nombre de l\'offre quand le champ n\'est pas posté, que le cast ramènerait à 0, sans lire le nombre',
+		'commercialisation/selling/module/Item.e.php:unitPrice' => 'refuse NULL par l\'API quand aucun calcul ne déduit le prix, que le cast ramènerait à 0, sans lire le nombre',
 		'main/learning/module/Course.e.php:enrollmentEndDays' => 'saute la propriété quand elle n\'est pas postée, que le cast ramènerait à 0, sans lire le nombre',
-		'main/learning/module/Course.e.php:price' => self::FREE_COURSE,
-		'main/learning/module/Course.e.php:priceFunded' => self::FREE_COURSE,
 		'main/learning/module/Date.e.php:price' => self::INHERITED_DATE,
 		'main/learning/module/Date.e.php:priceFunded' => self::INHERITED_DATE,
 		'main/learning/module/Date.e.php:minutes' => self::HOURS,
@@ -107,6 +105,7 @@ class NumericInputSentinelTest extends SentinelTest {
 		'production/toolbox/module/MaintenanceDone.e.php:value' => 'oublie la valeur postée quand le compteur n\'est pas mis à jour, puis la juge comme un relevé : '.self::METER,
 		'production/toolbox/module/WaterReading.e.php:changedValue' => self::WATER,
 		'production/toolbox/module/WaterReading.e.php:value' => self::WATER,
+		'production/trial/module/Trial.e.php:reminderDays' => 'saute le nombre de jours d\'un essai sans relance automatique, sans lire le nombre',
 	];
 
 	/**

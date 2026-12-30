@@ -9,8 +9,8 @@ d'image, réduits à leur silhouette : un vrai chêne ou un vrai peuplier d'Ital
 
 | Essence | Emprise | Hauteur | Rapport | Ce qui la dessine |
 |---|---|---|---|---|
-| Feuillu en boule | 3,6 m | 5,3 m | 1,45 fois plus haut que large | une boule de couronne sur un tronc qui monte à mi-hauteur, une bosse sur l'épaule |
-| Sapin | 2,9 m | 5,7 m | 2 fois plus haut que large | trois jupes coniques qui se recouvrent, sur un tronc court |
+| Feuillu en boule | 3,8 m | 5,2 m | 1,4 fois plus haut que large | une boule de couronne sur un tronc qui monte à mi-hauteur, une bosse sur l'épaule |
+| Sapin | 2,8 m | 5,7 m | 2 fois plus haut que large | quatre étages en étoile qui se recouvrent, sur un tronc court |
 | Peuplier | 1,8 m | 6,1 m | 3,4 fois plus haut que large | un fuseau au ventre dans le tiers bas, à pointe effilée |
 
 Le feuillu porte cinq branches maitresses et une flèche, coudées à mi-rayon, chacune finie par un éventail de quatre rameaux,
@@ -47,8 +47,8 @@ les deux verts du modèle sont ceux qu'elle remplace.
 | Slug | Triangles | Couleurs |
 |---|---|---|
 | `arbre` | 364 | 4 |
-| `arbre.sapin` | 60 | 3 |
-| `arbre.peuplier` | 200 | 4 |
+| `arbre.sapin` | 90 | 3 |
+| `arbre.peuplier` | 297 | 4 |
 
 Plafond d'un objet 900. Graine fixe 1 : la cuisson rend toujours le même arbre, et la scène le varie par la rotation, l'échelle et
 la teinte du feuillage. Le feuillage porte le nom `feuillage`, pour que la scène le teinte à la saison et retire l'hiver celui des
@@ -56,7 +56,15 @@ feuillus. Ancre : `cime`, au sommet.
 
 ## Ce qui reste faible
 
-- Le feuillu porte encore 252 triangles de charpente nue, qu'on ne voit qu'en hiver. Ses brindilles sont retirées pour qu'un bosquet
-  de feuillus tienne sous 1 500 triangles en moyenne, comme demandé le 2026-10-11.
+- Le feuillu porte une charpente nue qu'on ne voit qu'en hiver. Ses brindilles sont retirées pour qu'un bosquet de feuillus tienne
+  sous 1 500 triangles en moyenne, comme demandé le 2026-10-11.
 - Une seule graine par essence : un bosquet de feuillus montre le même arbre tourné, que l'échelle et la teinte ne déguisent qu'à
   distance.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une boule percée de rameaux l'été, une cage de bâtons l'hiver.
+- Trait retenu : une couronne de masses fondues, l'épaule d'un côté, la cime de l'autre ; un pied évasé ; nu, des charpentières coudées à rameaux en pointe.
+- Triangles 364 avant, 364 après. Le bois finit sous la peau, à 0,9 fois son rayon.
+- Le sapin a quatre étages en étoile, 60 triangles avant, 90 après.
+- Écarts de cotes de la graine 1 : largeur 3,635 m puis 3,799 m, hauteur 5,258 m puis 5,227 m.
+- Source : cette fiche, aucune photo mesurée.

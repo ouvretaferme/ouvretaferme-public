@@ -88,7 +88,8 @@ Cultivation:
   LIB: CultivationLib
   INDEX: [
     ["plant", "online", "startAction", "seedling"],
-    ["online"]
+    ["online"],
+    ["structure", "online"]
   ]
 
 CultivationVariety:

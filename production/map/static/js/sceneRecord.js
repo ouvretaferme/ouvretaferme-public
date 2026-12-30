@@ -1,8 +1,8 @@
 /**
  * Le film de la saison, depuis le mode photo : après un décompte, la Lecture de janvier à décembre réglée pour durer une minute,
- * filmée en temps réel dans le cadre choisi, avec la saison et la frise des mois en bas de l'image. La frise se dessine sur un canevas posé
- * sur la scène, que le film recopie : l'écran montre pendant le film la frise du fichier. Tout se fait dans le navigateur, sans
- * conversion : MP4 quand il sait l'écrire, WebM sinon.
+ * filmée en temps réel dans le cadre choisi, avec la saison et la frise des mois en bas de l'image, sous la mention de l'IGN. Elles se
+ * dessinent sur un canevas posé sur la scène, que le film recopie : l'écran montre pendant le film celles du fichier. Tout se fait dans
+ * le navigateur, sans conversion : MP4 quand il sait l'écrire, WebM sinon.
  *
  * Seule la saison jouée jusqu'au bout se télécharge. Arrêter, Échap, la sortie du mode photo ou du plein écran, un geste qui arrête
  * la Lecture, la scène qui change de taille ou l'onglet passé en arrière-plan jettent le film : un onglet caché ralentit le
@@ -23,12 +23,33 @@ class MapSceneRecord {
 
 	static DURATION = 60000;
 
-	// La taille des mois suit la hauteur de l'image, sans passer sous le plancher de ceux de la barre d'outils (`least`)
+	// La taille des mois suit le petit côté de l'image, sans passer sous le plancher de ceux de la barre d'outils (`least`) : prise sur la
+	// hauteur, elle ne laissait la place que de deux ou trois mois sur un téléphone tenu debout
 	static TEXT = .026;
 
 	// L'ombre de `util-card` (`--shadow-v2`, .06) ne se voit pas sur l'herbe : la carte et le curseur la portent à .12, écart
 	// relevé par la passe ui de la planche T25c
 	static SHADOW = 'rgba(0, 0, 0, .12)';
+
+	// La taille de la mention de l'IGN suit le petit côté de l'image : une photo de téléphone, étroite, la garde sous la moitié de sa largeur
+	static CREDIT = .024;
+
+	// Et sa largeur, sur une image basse et large où le petit côté la rendrait illisible : un téléphone tenu couché
+	static CREDIT_WIDE = .0106;
+
+	// Le liseré qui la détache d'un pré clair, où le blanc seul se perdrait
+	static CREDIT_EDGE = 'rgba(0, 0, 0, .55)';
+
+	// Ce qui la sépare de la frise, dans le `rem` du film
+	static CREDIT_GAP = .75;
+
+	// Ce qui sépare au moins, sur 255, le rouge et le bleu du pixel où se lit leur échange (`readReversed()`). Sur
+	// des captures de janvier de quatre plans, au moins un pixel sur quatre cents passe ce seuil (mesuré le 2026-12-26)
+	static CONTRAST = 48;
+
+	// Ce que la recopie peut changer à une valeur, de l'arrondi à la conversion d'un profil de couleur. Sous la moitié de `CONTRAST`, un
+	// pixel ne ressemble jamais à la fois à sa couleur et à sa couleur échangée
+	static TOLERANCE = 16;
 
 	/**
 	 * `source` est le canevas du rendu, `speed` la vitesse de la Lecture (`SceneSpeed`), `months` les mois de la frise de l'écran
@@ -58,6 +79,12 @@ class MapSceneRecord {
 		this.overlay.className = 'map-scene-record-months hide';
 		this.overlayContext = this.overlay.getContext('2d');
 		source.after(this.overlay);
+
+		// Une carte graphique perdue puis rendue vide aussi ce canevas : la frise s'y redessine à chaque image, pas la mention
+		this.overlay.addEventListener('contextrestored', () => this.drawCredit());
+
+		// Rouge et bleu échangés par la recopie du canevas : null tant qu'aucune image du film ne l'a dit
+		this.reversed = null;
 
 		this.format = ('MediaRecorder' in window) ? (MapSceneRecord.FORMATS.find(format => MediaRecorder.isTypeSupported(format.type)) ?? null) : null;
 		this.startedAt = null;
@@ -140,7 +167,7 @@ class MapSceneRecord {
 		// La Lecture compte un pas de `PLAY_DAY / factor` par jour de la saison : le facteur se règle pour qu'elle tienne dans la durée
 		// du film, quelle que soit la vitesse choisie à l'écran, qui revient après lui. Le pas est une milliseconde entière
 		// (`MapScene` arrondit celui de son battement) : arrondi au-dessus, il ne finit pas le film avant sa durée
-		const day = Math.ceil(MapSceneRecord.DURATION / ((this.months.span + 1) * 7));
+		const day = Math.ceil(MapSceneRecord.DURATION / (this.months.span + 1));
 		this.speed.set(MapScene.PLAY_DAY / day);
 
 		this.countdown.qs('[data-scene-record-seconds]').textContent = MapSceneRecord.DURATION / 1000;
@@ -206,7 +233,10 @@ class MapSceneRecord {
 		recording.media.start();
 
 		this.recorder = recording;
+		this.reversed = null;
 		this.second = null;
+
+		this.drawCredit();
 
 		SceneSwap.swap([this.countdown], [this.progress, this.overlay], this.container);
 
@@ -282,10 +312,16 @@ class MapSceneRecord {
 		// après la relance du film écrirait dans le bandeau condamné, qui disparaitrait avec son message. Il en part un neuf
 		MapSceneRecord.alert()?.remove();
 		Lime.Alert.showStaticError(message);
+		MapSceneRecord.raise(this.container);
 
-		// Un message non vide crée toujours le bandeau
-		if(document.fullscreenElement === this.container) {
-			this.container.append(MapSceneRecord.alert());
+	}
+
+	static raise(container) {
+
+		const banner = MapSceneRecord.alert();
+
+		if(document.fullscreenElement === container && banner !== null) {
+			container.append(banner);
 		}
 
 	}
@@ -339,14 +375,54 @@ class MapSceneRecord {
 			return;
 		}
 
-		this.overlayContext.clearRect(0, 0, width, height);
-		this.drawMonths(width, height, this.at());
+		// La mention, au-dessus de la frise, reste d'une image à l'autre : ni l'effacement ni l'ombre de la carte ne montent jusqu'à elle
+		const card = this.layoutMonths(width, height);
 
-		this.filmContext.drawImage(this.source, 0, 0, width, height);
-		this.filmContext.drawImage(this.overlay, 0, 0, width, height);
+		this.overlayContext.save();
+		this.overlayContext.beginPath();
+		this.overlayContext.rect(0, card.above, width, height - card.above);
+		this.overlayContext.clip();
+		this.overlayContext.clearRect(0, card.above, width, height - card.above);
+		this.drawMonths(card, this.at());
+		this.overlayContext.restore();
 
 		const elapsed = (this.startedAt === null) ? 0 : Math.min(MapSceneRecord.DURATION, performance.now() - this.startedAt);
 		const second = Math.floor(elapsed / 1000);
+
+		// Un contexte que la carte graphique a perdu n'a plus d'image à lire, et `copyImage()` y lèverait : la recopie directe la remplace
+		// jusqu'à ce que le navigateur le rende
+		const gl = this.source.getContext('webgl2');
+		const lost = gl.isContextLost();
+
+		if(this.reversed !== true || lost) {
+			this.filmContext.drawImage(this.source, 0, 0, width, height);
+		}
+
+		if(lost === false) {
+
+			try {
+
+				// La première image répond, sauf trop grise. La lecture attend la carte graphique : elle ne se refait alors qu'une fois par seconde
+				if(this.reversed === null && second !== this.second) {
+					this.reversed = this.readReversed(width, height);
+				}
+
+				// Plus lent que `drawImage()`, et réservé aux navigateurs qui échangent les couleurs. Du rendu, `copyImage()` ne prend que le contexte
+				if(this.reversed) {
+					SceneLoader.copyImage({ getContext: () => gl }, this.filmContext);
+				}
+
+			} catch(error) {
+
+				// Un navigateur peut refuser la lecture d'un canevas, ou manquer de mémoire pour elle. three ne redemande une image qu'une
+				// fois celle-ci finie : l'erreur figerait la scène, pour des couleurs qui ne sont que celles du film. Il se finit en recopie directe
+				this.reversed = false;
+
+			}
+
+		}
+
+		this.filmContext.drawImage(this.overlay, 0, 0, width, height);
 
 		if(second !== this.second) {
 
@@ -360,30 +436,150 @@ class MapSceneRecord {
 	}
 
 	/**
+	 * Dit si l'image de la scène que le film vient de recevoir a le rouge et le bleu échangés, ce que `drawImage()` fait sous certains
+	 * couples de navigateur et de pilote (`SceneLoader.copyImage()`) : un pixel du rendu où les deux s'écartent se compare au même
+	 * pixel du film. Null quand l'image est trop grise pour en avoir un. Une couleur qui n'est ni la bonne ni l'échangée, celle d'un
+	 * navigateur qui brouille la lecture des canevas, ne prouve aucun échange.
+	 *
+	 * Le pixel du film passe par un canevas à lui : lire celui du film peut le faire quitter la carte graphique, et chaque image
+	 * suivante coûterait davantage.
+	 */
+	readReversed(width, height) {
+
+		const gl = this.source.getContext('webgl2');
+		const pixels = new Uint8Array(width * height * 4);
+
+		gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+		let at = 0;
+
+		// Le rendu d'un pixel translucide est multiplié par son opacité, celui du film ne l'est pas : seul un pixel opaque se compare
+		while(at < pixels.length && (pixels[at + 3] < 255 || Math.abs(pixels[at] - pixels[at + 2]) < MapSceneRecord.CONTRAST)) {
+			at += 4;
+		}
+
+		if(at === pixels.length) {
+			return null;
+		}
+
+		const probe = document.createElement('canvas');
+		probe.width = probe.height = 1;
+
+		// `readPixels()` rend les lignes de bas en haut
+		const index = at / 4;
+		const context = probe.getContext('2d', { willReadFrequently: true });
+		context.drawImage(this.film, index % width, height - 1 - Math.floor(index / width), 1, 1, 0, 0, 1, 1);
+
+		const [red, , blue] = context.getImageData(0, 0, 1, 1).data;
+
+		return Math.abs(red - pixels[at + 2]) <= MapSceneRecord.TOLERANCE && Math.abs(blue - pixels[at]) <= MapSceneRecord.TOLERANCE;
+
+	}
+
+	/**
+	 * La mention de l'IGN telle que l'écran l'écrit, sans les sources que `MapScene.attribute()` y cache : vide sans aucun calque de l'IGN.
+	 * Le mode photo retire la frise qui la porte, d'où la lecture des classes et non de ce qui s'affiche.
+	 */
+	static readCredit(container) {
+
+		const attribution = container.qs('[data-scene-attribution]');
+
+		if(attribution === null || attribution.classList.contains('hide')) {
+			return '';
+		}
+
+		return [...attribution.childNodes].filter(node => node.classList?.contains('hide') !== true).map(node => node.textContent).join('');
+
+	}
+
+	/**
+	 * La mention sur une image à garder, photo ou film : `place` dit où elle commence et où elle finit en bas, dans le coin sinon.
+	 */
+	static writeCredit(context, container, place = null) {
+
+		const credit = MapSceneRecord.readCredit(container);
+
+		if(credit === '') {
+			return;
+		}
+
+		const { width, height } = context.canvas;
+		const size = Math.max(Math.min(width, height) * MapSceneRecord.CREDIT, width * MapSceneRecord.CREDIT_WIDE);
+		const { left, bottom } = place ?? { left: size, bottom: height - size };
+
+		context.save();
+
+		context.font = size +'px '+ getComputedStyle(container).fontFamily;
+		context.textAlign = 'left';
+		context.textBaseline = 'bottom';
+		context.lineJoin = 'round';
+		context.lineWidth = .25 * size;
+		context.strokeStyle = MapSceneRecord.CREDIT_EDGE;
+		context.fillStyle = 'white';
+
+		context.strokeText(credit, left, bottom);
+		context.fillText(credit, left, bottom);
+
+		context.restore();
+
+	}
+
+	/**
+	 * La mention du film, écrite au départ, puis quand un calque de l'IGN arrive ou s'en va (`MapScene.attribute()`).
+	 */
+	drawCredit() {
+
+		if(this.recorder === null) {
+			return;
+		}
+
+		const { width, height } = this.overlay;
+		const { left, above } = this.layoutMonths(width, height);
+
+		this.overlayContext.clearRect(0, 0, width, above);
+		MapSceneRecord.writeCredit(this.overlayContext, this.container, { left, bottom: above });
+
+	}
+
+	/**
+	 * La carte de la frise en bas de l'image, et `above`, la hauteur où la mention finit. Un pixel entier : à cheval sur deux, celui du
+	 * bord ne s'effacerait qu'en partie à chaque image.
+	 */
+	layoutMonths(width, height) {
+
+		const text = Math.max(Math.min(width, height) * MapSceneRecord.TEXT, this.style.least);
+		const rem = text / .9;
+		const thumb = 1.75 * rem;
+		const padding = .75 * rem;
+		const card = { text, rem, thumb, padding, left: rem, width: width - 2 * rem, height: 2 * padding + thumb + rem };
+
+		card.top = height - rem - card.height;
+		card.above = Math.floor(card.top - MapSceneRecord.CREDIT_GAP * rem);
+
+		return card;
+
+	}
+
+	/**
 	 * La frise de la barre d'outils dans sa carte, en bas de l'image, sur le canevas posé sur la scène : la saison à gauche, puis la
 	 * piste, le trait et le curseur jusqu'au jour joué, chaque mois sous la marque de son premier jour et le mois en cours en gras. Ses mesures sont
 	 * celles de la barre d'outils (scene.css), comptées dans le `rem` de la frise du film, où les mois font .9rem.
 	 */
-	drawMonths(width, height, { position, month }) {
+	drawMonths(card, { position, month }) {
 
 		const context = this.overlayContext;
-		const text = Math.max(height * MapSceneRecord.TEXT, this.style.least);
-		const rem = text / .9;
+		const { text, rem, thumb, padding } = card;
 		const font = text +'px '+ this.style.font;
 		const bold = 'bold '+ font;
 
-		const thumb = 1.75 * rem;
 		const track = .5 * rem;
-		const padding = .75 * rem;
-		const card = { left: rem, width: width - 2 * rem, height: 2 * padding + thumb + rem };
-		card.top = height - rem - card.height;
 
 		context.font = bold;
 		const season = context.measureText(this.style.season).width + rem;
 
 		const left = card.left + rem + season + thumb / 2;
 		const span = card.width - 2 * rem - season - thumb;
-		const at = week => left + (week - this.months.min) / this.months.span * span;
+		const at = day => left + day / this.months.span * span;
 		const played = left + span * Math.min(1, Math.max(0, position));
 		const middle = card.top + padding + thumb / 2;
 
@@ -436,7 +632,7 @@ class MapSceneRecord {
 		context.arc(played, middle, thumb / 2 - 3 * line, 0, 2 * Math.PI);
 		context.fill();
 
-		const shown = this.shownMonths(at, font, bold, month, rem);
+		const shown = this.shownMonths(at, bold, month, rem);
 		const below = middle + track / 2 + .2 * rem;
 
 		context.fillStyle = this.style.text;
@@ -451,7 +647,7 @@ class MapSceneRecord {
 
 		shown.forEach(index => {
 
-			const x = at(this.months.list[index].week);
+			const x = at(this.months.list[index].day);
 
 			context.fillRect(Math.round(x), below, line, 5 * line);
 
@@ -463,26 +659,27 @@ class MapSceneRecord {
 	}
 
 	/**
-	 * Les mois qui tiennent sous la frise, comme sous celle de la barre d'outils : les douze, sinon un sur deux. Le mois en cours
-	 * s'écrit toujours, et ses voisins qui le toucheraient s'effacent.
+	 * Les mois qui tiennent sous la frise, comme sous celle de la barre d'outils : les douze, sinon un sur deux, un sur trois, et moins
+	 * encore sur une image étroite. Le mois en cours s'écrit toujours, et ses voisins qui le toucheraient s'effacent. Tous se mesurent en
+	 * gras : la mesure ne dépend pas du mois en cours, et les autres gardent leur place pendant tout le film.
 	 */
-	shownMonths(at, font, bold, month, gap) {
+	shownMonths(at, bold, month, gap) {
 
 		const context = this.overlayContext;
-		const indexes = this.months.list.map((shown, index) => index);
+		context.font = bold;
 
-		const box = index => {
-			context.font = (index === month) ? bold : font;
-			const half = context.measureText(this.months.list[index].label).width / 2;
-			const x = at(this.months.list[index].week);
-			return [x - half, x + half];
-		};
+		const boxes = this.months.list.map(({ label, day }) => {
+			const half = context.measureText(label).width / 2;
+			return [at(day) - half, at(day) + half];
+		});
 
-		const fits = indexes.every(index => index === 0 || box(index - 1)[1] + gap <= box(index)[0]);
-		const kept = fits ? indexes : indexes.filter(index => index % 2 === 0 || index === month);
-		const current = box(month);
+		const apart = (before, after) => boxes[before][1] + gap <= boxes[after][0];
+		const every = step => [...boxes.keys()].filter(index => index % step === 0);
 
-		return kept.filter(index => index === month || box(index)[1] + gap <= current[0] || box(index)[0] >= current[1] + gap);
+		// Un sur douze tient toujours : il est seul
+		const kept = [1, 2, 3, 4, 6, 12].map(every).find(indexes => indexes.every((index, rank) => rank === 0 || apart(indexes[rank - 1], index)));
+
+		return [...boxes.keys()].filter(index => index === month || (kept.includes(index) && (apart(index, month) || apart(month, index))));
 
 	}
 

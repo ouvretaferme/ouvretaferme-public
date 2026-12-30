@@ -4,6 +4,17 @@ namespace amap;
 class SubscriptionInvitationLib extends SubscriptionInvitationCrud {
 
 	/**
+	 * Les invitations qu'un même compte crée au plus en 24 heures. Le module n'en laisse courir qu'une
+	 * par souscription, mais une invitation retirée laisse la place à la suivante, et chacune fait
+	 * partir un e-mail à l'adresse saisie : sans plafond, retirer et recommencer en enverrait autant
+	 * qu'on veut. Le chiffre couvre une adresse corrigée plusieurs fois sur plusieurs contrats (valeur
+	 * estimée, à revoir sur la mesure de la production).
+	 */
+	const THROTTLE_SCOPE = 'amap-invitation';
+	const THROTTLE_WINDOW = 86400;
+	const THROTTLE_LIMIT = 10;
+
+	/**
 	 * Le titulaire choisit l'adresse, le retrait et, avec la cotisation par ménage, le ménage. Le
 	 * règlement ne se poste pas : seul le titulaire règle, la moitié chacun demandant au second adhérent
 	 * ses propres chèques chez le producteur, ce qu'aucune fiche ne lui ouvre.
@@ -46,6 +57,7 @@ class SubscriptionInvitationLib extends SubscriptionInvitationCrud {
 			'payment' => SubscriptionInvitation::HOLDER,
 			'household' => FALSE,
 			'eConfiguration' => $eSubscription['contract']['producer']['amap']->conf(Configuration::class),
+			'distributionsLeft' => SubscriptionDistributionLib::countKeptFrom($eSubscription, \Clock::date()),
 			'eSubscriptionInvitationRunning' => $eSubscriptionInvitationRunning
 		]);
 
@@ -207,6 +219,14 @@ class SubscriptionInvitationLib extends SubscriptionInvitationCrud {
 				return;
 			}
 
+			// Compté après les refus d'état, qui n'envoient rien, et jugé sur la valeur que rend
+			// l'incrément : deux envois simultanés liraient sinon le même compte.
+			if(\user\ThrottleLib::increment(self::THROTTLE_SCOPE, (string)\user\ConnectionLib::getOnline()['id'], self::THROTTLE_WINDOW) > self::THROTTLE_LIMIT) {
+				SubscriptionInvitation::model()->commit();
+				SubscriptionInvitation::fail('throttled');
+				return;
+			}
+
 			$e['token'] = $e->getNewToken();
 			$e['expiresAt'] = date('Y-m-d', \Clock::shift('+'.$e['eConfiguration']['formConfirmDays'].' days'));
 			$e['status'] = SubscriptionInvitation::SENT;
@@ -301,8 +321,13 @@ class SubscriptionInvitationLib extends SubscriptionInvitationCrud {
 		$eMembershipRequest['email'] = $e['email'];
 		$eMembershipRequest['firstName'] = $eUserIdentity['firstName'];
 		$eMembershipRequest['lastName'] = $eUserIdentity['lastName'];
-		$eMembershipRequest['phone'] = $eUserIdentity['phone'];
-		$eMembershipRequest['membershipEndAt'] = MembershipLib::getDefaultEndAt($e['eConfiguration'], \Clock::date());
+		// Un numéro que la demande refuserait compte pour absent : la carte le demande alors, là où l'invité
+		// peut l'écrire, un compte ayant pu le recevoir sous toute forme.
+		$eMembershipRequest['phone'] = ($eUserIdentity['phone'] === NULL) ? NULL : MembershipRequest::parsePhone($eUserIdentity['phone']);
+		$eMembershipRequest['customer'] = \selling\CustomerLib::getByEmailAndStructureKept($e['email'], $eStructureAmap);
+
+		MembershipRequestLib::fillMembershipKept($eMembershipRequest, $eMembershipRequest['customer']);
+		MembershipRequestLib::fillPeriod($e['eConfiguration'], new \Collection([$eMembershipRequest]));
 
 		// La carte ne demande de l'identité que ce que le compte ne porte pas.
 		$eMembershipRequest['propertiesAsked'] = array_values(array_filter(['firstName', 'lastName', 'phone'], fn(string $property) => $eMembershipRequest[$property] === NULL));
@@ -321,15 +346,19 @@ class SubscriptionInvitationLib extends SubscriptionInvitationCrud {
 	 * l'a écrite, le formulaire public étant ouvert à qui connaît l'adresse, et la confirmer ferait
 	 * partir au bureau une identité, des listes d'attente et un tarif qu'il n'a pas vus.
 	 *
-	 * ⚠️ Les verrous en premières instructions, puis la relecture de l'état : la demande, puis la
-	 * souscription, puis l'invitation. La demande avant la souscription, comme dans
-	 * `MembershipRequestLib::accept()`, pour que le bureau ne la tranche pas entre la lecture et le lien.
+	 * ⚠️ Les verrous en premières instructions, puis la relecture de l'état : l'AMAP, la demande, puis
+	 * la souscription, puis l'invitation. L'AMAP d'abord, comme dans `MembershipRequestLib::create()`,
+	 * qui la prend avant la même file : sans elle, deux envois à la même adresse se verrouillent en
+	 * croix. La demande avant la souscription, comme dans `MembershipRequestLib::accept()`, pour que le
+	 * bureau ne la tranche pas entre la lecture et le lien.
 	 */
 	public static function ask(SubscriptionInvitation $e, MembershipRequest $eMembershipRequest, \user\User $eUser): void {
 
 		$e->expects(['subscription' => ['customer', 'contract' => ['producer' => ['amap', 'producer' => ['name']]]], 'eConfiguration']);
 
 		SubscriptionInvitation::model()->beginTransaction();
+
+			DistributionLib::lockAmap($eMembershipRequest['amap']);
 
 			$eMembershipRequestWaiting = MembershipRequestLib::lockWaitingByEmail($eMembershipRequest['amap'], $e['eConfiguration'], $e['email']);
 

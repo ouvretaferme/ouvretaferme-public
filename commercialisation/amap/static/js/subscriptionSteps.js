@@ -55,6 +55,25 @@ class AmapSubscriptionSteps extends MainOnboarding {
 			}
 		});
 
+		// Une date compte dès qu'un produit y est commandé, comme à l'envoi (`SubscriptionLib::prepareKept()`).
+		const order = this.root.qs('.onboarding-step.is-current [data-order-min]');
+
+		if(order !== null) {
+
+			const dates = new Set();
+
+			order.qsa('.amap-subscription-quantity input', input => {
+				if(parseFloat(input.value) > 0) {
+					dates.add(input.closest('tr'));
+				}
+			});
+
+			if(dates.size < parseInt(order.dataset.orderMin)) {
+				errors.push(['Subscription::dates.minimum', order.dataset.orderMissing, 'kept']);
+			}
+
+		}
+
 		if(errors.length > 0) {
 			Lime.Alert.showErrors(this.form, errors);
 		} else {

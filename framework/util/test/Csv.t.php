@@ -65,6 +65,27 @@ class CsvTest extends \Test {
 
 	}
 
+	/** Un tableur finit ses lignes par LF, CRLF ou CR seul, et garde dans une cellule citée ses propres retours à la ligne. */
+	public function testParseLineEndings() {
+
+		$expected = [['name', 'price'], ['Carotte', '2'], ['Radis', '3']];
+
+		foreach(['LF' => "\n", 'CRLF' => "\r\n", 'CR seul, « CSV (Macintosh) » d\'Excel' => "\r"] as $case => $end) {
+			$this->assertEquals($expected, $this->parse('name;price'.$end.'Carotte;2'.$end.'Radis;3'.$end), $case);
+		}
+
+		$this->assertEquals([['name', 'note'], ['Carotte', "a\nb"], ['Radis', 'c']], $this->parse("name;note\rCarotte;\"a\nb\"\rRadis;c"), 'un LF cité ne cache pas des lignes finies par CR');
+		$this->assertEquals([['name', 'note'], ['Carotte', "a\rb"]], $this->parse("name;note\nCarotte;\"a\rb\""), 'un CR cité reste dans sa cellule');
+		$this->assertEquals([["a\rb", 'c']], $this->parse("\"a\rb\";c"), 'sur une seule ligne aussi');
+		$this->assertEquals([['a"b', 'c'], ['d', 'e']], $this->parse("\"a\"\"b\";c\rd;e"), 'un guillemet doublé reste un guillemet');
+		$this->assertEquals([], $this->parse(''), 'un fichier vide');
+
+	}
+
+	private function parse(string $content): array {
+		return \util\CsvLib::parseCsv('data://text/plain;base64,'.base64_encode($content));
+	}
+
 }
 
 ?>

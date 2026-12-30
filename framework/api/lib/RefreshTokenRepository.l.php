@@ -1,6 +1,8 @@
 <?php
 namespace api;
 
+require_once __DIR__.'/../vendor/autoload.php';
+
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
 use League\OAuth2\Server\Entities\Traits\EntityTrait;
 use League\OAuth2\Server\Entities\Traits\RefreshTokenTrait;
@@ -97,8 +99,12 @@ class RefreshTokenRepositoryLib implements RefreshTokenRepositoryInterface {
 		// (`/api/oauth/token`), cette méthode n'étant qu'une question posée par league au milieu de l'échange.
 		// Sauf dans le délai de grâce : la paire qui lui a succédé n'a pas encore tourné, et l'application qui a perdu la
 		// réponse de sa rotation la reçoit à nouveau.
+		// Un jeton d'accès encore vivant dit que la rotation n'est pas allée au bout : le renouvellement vient d'être pris
+		// par le contrôle d'un échange en cours, que league n'a pas encore mené jusqu'à révoquer le jeton d'accès, ou qu'il
+		// a refusé ensuite. Aucun successeur n'existe, personne n'en détient un, et la lignée reste ouverte.
 		if(
 			$eRefreshToken['revoked'] and
+			$eRefreshToken['accessToken']['revoked'] and
 			$eRefreshToken['accessToken']['client']['isConfidential'] === FALSE
 		) {
 
@@ -119,6 +125,21 @@ class RefreshTokenRepositoryLib implements RefreshTokenRepositoryInterface {
 			$eRefreshToken['revoked'] or
 			$eRefreshToken['accessToken']['revoked']
 		) {
+			return TRUE;
+		}
+
+		// Le contrôle prend le renouvellement : league ne le révoque qu'après l'avoir contrôlé (`revokeRefreshToken()`),
+		// et deux renouvellements simultanés le liraient tous deux libre. L'UPDATE conditionnel n'aboutit qu'une fois.
+		// Celui qui le perd est refusé sans être pris pour un rejeu : le gagnant détient le successeur, et couper la
+		// lignée ferait perdre son accès à l'application qui a envoyé deux fois le même renouvellement. Un perdant qui
+		// n'arrive qu'entre l'écriture du jeton d'accès successeur et celle de son renouvellement ne voit encore aucun
+		// successeur dans le délai de grâce : il est pris pour un rejeu, et la lignée du gagnant tombe.
+		$affected = RefreshToken::model()
+			->whereTokenId($tokenId)
+			->whereRevoked(FALSE)
+			->update(['revoked' => TRUE]);
+
+		if($affected === 0) {
 			return TRUE;
 		}
 

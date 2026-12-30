@@ -3,10 +3,9 @@ class ProductVariant {
 	/**
 	 * Le glissement des variantes, motif repris de WebsiteManage.initMenuEditor()
 	 * (main/website/static/js/manage.js). Ce qui diffère de lui : la liste est
-	 * plate, donc ni group ni onMove ni parent posté ; le conteneur de la grille est une
-	 * table dont chaque variante est un <tbody> ; et la même liste est rendue deux fois,
-	 * en grille au-dessus de 767 px et en cartes en dessous, donc les deux conteneurs
-	 * s'arment et le jumeau se remet dans l'ordre au dépôt.
+	 * plate, donc ni group ni onMove ni parent posté ; et le conteneur est une table dont
+	 * chaque variante est un <tbody>. Sous 768 px, ses rangs sont les cartes d'une liste que la
+	 * feuille ne dessine que dans la table : le fantôme y reste, au lieu de partir dans <body>.
 	 */
 	static initSort(node) {
 
@@ -24,14 +23,10 @@ class ProductVariant {
 				ghostClass: 'util-drag-ghost',
 				chosenClass: 'util-drag-chosen',
 				forceFallback: true,
-				fallbackOnBody: true,
+				fallbackOnBody: ProductVariant.hasColumns(),
 				onChoose: e => ProductVariant.freezeColumns(e.item),
 				onUnchoose: e => ProductVariant.freezeColumns(e.item, false),
-				onEnd: e => {
-					// e.to et non le premier conteneur venu : la grille et les cartes rendent
-					// la même liste, et c'est celle où le doigt a glissé qui fait foi
-					ProductVariant.saveSort(node, e.to);
-				}
+				onEnd: () => ProductVariant.saveSort(node, list)
 			});
 
 		});
@@ -48,18 +43,22 @@ class ProductVariant {
 	 * CARACTÉRISTIQUES tombant à 5 px. Figer les largeurs en ligne avant le clone les lui
 	 * transmet.
 	 *
-	 * ⚠️ Le crochet est onChoose et NON onStart : _dragStarted() (Sortable-1.11.0.js:1688)
+	 * ⚠️ Le crochet est onChoose et NON onStart : _dragStarted() (Sortable-1.15.7.js:1424)
 	 * appelle _appendGhost() TROIS LIGNES AVANT de dispatcher « start ». onStart n'est pas
 	 * avant le premier déplacement, il est dedans, après le clone. onChoose part au
-	 * pointerdown (:1548), lui.
+	 * pointerdown (:1303), lui.
 	 *
-	 * Le dégel est sur onUnchoose, qui part à chaque relâchement (:2464, inconditionnel
+	 * Le dégel est sur onUnchoose, qui part à chaque relâchement (:1963, inconditionnel
 	 * dans _onDrop) : onEnd ne partirait pas sur un clic de poignée sans glissement, et
 	 * les largeurs resteraient figées.
 	 *
-	 * Sans effet sur une carte, qui n'a pas de cellules et dont le fantôme est déjà juste.
+	 * Un rang sans colonnes n'a rien à figer : son fantôme reste dans la table, où il est déjà juste.
 	 */
 	static freezeColumns(item, freeze = true) {
+
+		if(freeze && ProductVariant.hasColumns() === false) {
+			return;
+		}
 
 		const cells = [];
 		const widths = [];
@@ -72,29 +71,15 @@ class ProductVariant {
 
 	}
 
+	static hasColumns() {
+		return window.matchMedia('(min-width: 768px)').matches;
+	}
+
 	static saveSort(node, list) {
 
 		const ids = [];
 
 		list.qsa('[data-variant-id]', item => ids.push(parseInt(item.dataset.variantId)));
-
-		node.qsa('[data-variant-sort]', twin => {
-
-			// insertBefore et non appendChild : dans la grille, la ligne « Ajouter une
-			// variante » ferme la table et doit le rester
-			const end = twin.qs('[data-variant-add]');
-
-			ids.forEach(id => {
-
-				const item = twin.qs('[data-variant-id="'+ id +'"]');
-
-				if(item !== null) {
-					twin.insertBefore(item, end);
-				}
-
-			});
-
-		});
 
 		new Ajax.Query()
 			.url('/product/product:doUpdatePositions')

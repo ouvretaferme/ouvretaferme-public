@@ -1,0 +1,2 @@
+# Les paquets se réinstallent depuis package-lock.json ; seuls les fichiers recopiés par copy.js sont suivis.
+node_modules/

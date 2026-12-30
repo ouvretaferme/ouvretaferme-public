@@ -81,5 +81,18 @@ class Bed_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/**
+	 * Les saisons vont ensemble : leur cohérence n'est jugée que sur `seasonLast` (Bed::properties(), étape `consistency`).
+	 */
+	public function getStandalonePropertiesUpdate(\ApiData $data): array {
+
+		return [
+			'group' => [
+				['seasonFirst', 'seasonLast'],
+			]
+		] + parent::getStandalonePropertiesUpdate($data);
+
+	}
+
 }
 ?>

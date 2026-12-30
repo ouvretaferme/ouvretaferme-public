@@ -50,7 +50,7 @@ class SmsTest extends \Test {
 
 			try {
 				SmsLib::send('+33612345678', 'zzTest');
-				$this->fail('un SMS sans expéditeur ne lève pas');
+				$this->assertFail('un SMS sans expéditeur ne lève pas');
 			} catch(\Exception $exception) {
 				$this->assertEquals('No SMS sender', $exception->getMessage());
 			}

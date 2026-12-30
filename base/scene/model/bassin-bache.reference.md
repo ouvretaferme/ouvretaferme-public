@@ -32,8 +32,15 @@ La réserve d'eau d'irrigation creusée entre quatre talus enherbés et tapissé
 |---|---|---|
 | Clair | `#d8d2c0` | les sacs de lest, la crépine, le repère |
 | Moyen | `#6f9e4a`, `#2c8592` | le talus ; l'eau |
-| Sombre | `#2c3136` | la bâche, le tuyau |
+| Sombre | `#343a40` | la bâche, le tuyau |
 
 ## Modèle
 
-`bassin-bache.js`, 468 triangles, 4 couleurs, plafond d'un objet 900. Emprise de 13,09 m, 1,65 m de haut. Généré par Blender depuis `bassin-bache.blend` (skill 3d). Rigide, sans ancre, le grand côté selon X.
+`bassin-bache.js`, 444 triangles, 4 couleurs, plafond d'un objet 900. Emprise de 13,09 m, 1,65 m de haut. Généré par Blender depuis `bassin-bache.blend` (skill 3d). Rigide, sans ancre, le grand côté selon X.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un anneau noir uni, des sacs en brique.
+- Trait retenu : une bâche plissée, serrée dans les angles, son bord ondulé sur la crête sous treize sacs affaissés ; une rive plus sombre que le large ; un repère de niveau à bandes.
+- Couleurs : bâche `#343a40` au lieu de `#2c3136`.
+- Triangles 468 avant, 444 après.
+- Source : cette fiche, aucune photo mesurée.

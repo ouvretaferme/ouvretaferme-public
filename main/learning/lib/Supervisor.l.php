@@ -366,9 +366,7 @@ class SupervisorLib extends SupervisorCrud {
 
 		Supervisor::model()->beginTransaction();
 
-			Supervisor::model()
-				->whereId($e)
-				->getForUpdate();
+			Supervisor::model()->lockForUpdate($e);
 
 			$eStaff = Staff::model()
 				->whereSupervisor($e)
@@ -730,7 +728,7 @@ class SupervisorLib extends SupervisorCrud {
 		$eInvite = self::getInviteElement($e);
 
 		if($eInvite['memberRole']->empty()) {
-			Supervisor::fail('invite.noRole');
+			Supervisor::fail('invite.noRole', [$e['community']]);
 			return new \structure\Invite();
 		}
 

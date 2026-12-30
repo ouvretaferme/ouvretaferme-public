@@ -21,7 +21,8 @@ namespace amap;
  *    message générique, et l'invitation bâtie par le formulaire, qui ne porte de son rôle que
  *    l'identifiant, se choisit quand même sur ce rôle ;
  * 7. un contrat complet ne rend pas le formulaire d'inscription, qui ne pourrait qu'échouer ;
- * 8. la fiche d'un adhérent propose au bureau les contrats ouverts à l'inscription, et eux seuls.
+ * 8. la fiche d'un adhérent propose au bureau les contrats ouverts à l'inscription, et eux seuls ;
+ * 9. l'écran d'inscription d'un contrat clos, commencé ou terminé dit sa raison au lieu d'un refus nu.
  *
  * Décor : `SubscriptionFixtureTest`. Le référent est le compte `userEmployee`, désigné par la méthode
  * qui en a besoin, sur le rattachement qu'elle choisit.
@@ -97,8 +98,19 @@ class SubscriptionEnrollTest extends SubscriptionFixtureTest {
 
 		foreach($sides as $side => [$user, $url]) {
 			$this->connect($user);
-			$this->assertEquals(\NotAllowedAction::class, $this->executePage($url, [], 'GET')[0], 'un contrat aux souscriptions closes ouvre encore son formulaire d\'inscription, '.$side);
+			$this->assertRefusedOnPage($url, 'Les souscriptions sont closes depuis le '.\util\DateUi::numeric($this->day(-1), \util\DateUi::DATE), 'un contrat aux souscriptions closes, '.$side);
+			$this->assertFalse(str_contains($this->flatten($this->renderRoute($url)), 'Vous pouviez inscrire'), 'un contrat sans délai de gestion annonce une date qui n\'a jamais compté, '.$side);
 		}
+
+		// Le délai de gestion, passé lui aussi, a sa date à lui.
+		$this->tune($eContract, ['subscriptionEndAt' => $this->day(-5), 'subscriptionDelay' => 2]);
+
+		foreach($sides as $side => [$user, $url]) {
+			$this->connect($user);
+			$this->assertRefusedOnPage($url, 'Vous pouviez inscrire un adhérent jusqu\'au '.\util\DateUi::numeric($this->day(-3), \util\DateUi::DATE).'.', 'un délai de gestion passé, '.$side);
+		}
+
+		$this->tune($eContract, ['subscriptionEndAt' => $this->day(-1)]);
 
 		// Le délai de gestion rouvre les deux côtés d'un même geste, celui qui inscrit le portant.
 		$this->tune($eContract, ['subscriptionDelay' => 2]);
@@ -114,7 +126,7 @@ class SubscriptionEnrollTest extends SubscriptionFixtureTest {
 
 		foreach($sides as $side => [$user, $url]) {
 			$this->connect($user);
-			$this->assertEquals(\NotAllowedAction::class, $this->executePage($url, [], 'GET')[0], 'un contrat commencé qui refuse les souscriptions en cours de route ouvre encore son formulaire d\'inscription, '.$side);
+			$this->assertRefusedOnPage($url, 'Ce contrat n\'accepte pas de souscription après son début', 'un contrat commencé qui refuse les souscriptions en cours de route, '.$side);
 		}
 
 		$this->tune($eContract, ['subscriptionLate' => Contract::PRORATA]);
@@ -414,7 +426,7 @@ class SubscriptionEnrollTest extends SubscriptionFixtureTest {
 
 		$uiSubscription = new SubscriptionUi();
 
-		return $uiSubscription->getHeader($data->eStructure, $data->eSubscription, $data->countsByDeliveryDate, $data->side).
+		return $uiSubscription->getHeader($data->eStructure, $data->eSubscription, $data->side).
 			$uiSubscription->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer);
 
 	}
@@ -424,6 +436,15 @@ class SubscriptionEnrollTest extends SubscriptionFixtureTest {
 		$action = $this->executePageAction($url, [], 'GET');
 
 		return new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+	}
+
+	/** La page dit pourquoi le contrat ne prend plus personne, à la place du formulaire et non d'un refus d'accès. */
+	private function assertRefusedOnPage(string $url, string $reason, string $case): void {
+
+		$html = $this->renderRoute($url);
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($this->flatten($html), $reason), str_contains($html, 'amap/subscription:doCreate')], $case.' : la raison manque, ou le formulaire s\'ouvre encore');
 
 	}
 

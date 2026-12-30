@@ -1000,14 +1000,24 @@ class BalanceSheetModelLib {
 	}
 
 	/**
+	 * Le bilan de l'exercice à sa clôture, réparti en postes, sans exercice comparé. Il relit toutes les écritures de
+	 * l'exercice : qui en tire plusieurs chiffres le calcule une fois et le passe.
+	 */
+	public static function getClosingSheet(\financialYear\FinancialYear $eFinancialYear): array {
+		return self::getSheet($eFinancialYear, new \financialYear\FinancialYear(), \financialYear\DocumentLib::CLOSING_PROVISIONAL, FALSE)['sheet'];
+	}
+
+	/**
 	 * Le plafond de la part des dettes à plus d'un an : le Total des dettes du bilan de clôture, moins les
 	 * avances et acomptes reçus sur commandes en cours, que la note (c) du modèle sort de la répartition.
 	 * Jamais sous zéro : des dettes que des soldes débiteurs ramènent à rien ou en dessous laissent une part
 	 * nulle possible, et une case à 0 ne doit jamais bloquer ni la saisie ni la clôture.
+	 *
+	 * @param ?array $sheet La feuille de getClosingSheet(), quand l'appelant l'a déjà calculée
 	 */
-	public static function getDebtLimit(\financialYear\FinancialYear $eFinancialYear): float {
+	public static function getDebtLimit(\financialYear\FinancialYear $eFinancialYear, ?array $sheet = NULL): float {
 
-		$sheet = self::getSheet($eFinancialYear, new \financialYear\FinancialYear(), \financialYear\DocumentLib::CLOSING_PROVISIONAL, FALSE)['sheet'];
+		$sheet ??= self::getClosingSheet($eFinancialYear);
 
 		return max(0.0, round(self::getCurrentNet($sheet, self::LIABILITIES, 'total', 'debts') - self::getCurrentNet($sheet, self::LIABILITIES, 'post', 'advancesReceived'), 2));
 
@@ -1018,11 +1028,11 @@ class BalanceSheetModelLib {
 	 * ceux que comparent à la moitié du capital social l'article L223-42 du code de commerce pour une
 	 * SARL, et l'article L225-248 du code de commerce pour une SA ou une SAS. Subventions
 	 * d'investissement et provisions réglementées comprises, autres fonds propres exclus, comme au bilan.
+	 *
+	 * @param array $sheet La feuille de getClosingSheet()
 	 */
-	public static function getEquity(\financialYear\FinancialYear $eFinancialYear): float {
-
-		return self::getSheet($eFinancialYear, new \financialYear\FinancialYear(), \financialYear\DocumentLib::CLOSING_PROVISIONAL, FALSE)['sheet']['figures']['equity'];
-
+	public static function getEquity(array $sheet): float {
+		return $sheet['figures']['equity'];
 	}
 
 	/**
@@ -1040,8 +1050,10 @@ class BalanceSheetModelLib {
 	 * vérifier, dans les cas où acceptDebtBeyondOneYear() refuse la saisie hors exercice clos, ou quand la case
 	 * est vide. Des écritures passées après la saisie peuvent faire baisser le Total des dettes sous elle, et la
 	 * part à moins d'un an passerait alors sous zéro dans le bilan arrêté.
+	 *
+	 * @param ?array $sheet La feuille de getClosingSheet(), quand l'appelant l'a déjà calculée
 	 */
-	public static function getDebtTermCheck(\financialYear\FinancialYear $eFinancialYear): ?array {
+	public static function getDebtTermCheck(\financialYear\FinancialYear $eFinancialYear, ?array $sheet = NULL): ?array {
 
 		$eFinancialYear->expects(['accountingMode', 'plan', 'debtBeyondOneYear']);
 
@@ -1053,7 +1065,7 @@ class BalanceSheetModelLib {
 			return NULL;
 		}
 
-		$limit = self::getDebtLimit($eFinancialYear);
+		$limit = self::getDebtLimit($eFinancialYear, $sheet);
 
 		return [
 			'beyond' => $eFinancialYear['debtBeyondOneYear'],

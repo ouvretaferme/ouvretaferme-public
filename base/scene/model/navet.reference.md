@@ -25,6 +25,7 @@ Navet blanc à collet violet, plant en pleine saison au potager, de la levée de
 - Clair : `#f4f0e8`, le corps de la racine (blanc crème).
 - Moyen : `#6f9f57`, les feuilles (vert franc, la couleur `leaf` de `base/scene/model/species.json`), nettement plus clair que le limbe du céleri-rave.
 - Sombre : `#8e3f86`, le dessus de la racine (violet).
+- Pétioles : `#aac983`, vert pâle.
 
 ## Sources
 - Vascular Plants of Williamson County, [Brassica rapa](https://w3.biosci.utexas.edu/prc/K12/pdf/Brassica%20rapa) : feuilles basales lyrées, jusqu'à 350 × 30-90 mm, pétioles de 40 à 90 mm, rosette hispide.
@@ -39,3 +40,10 @@ Navet blanc à collet violet, plant en pleine saison au potager, de la levée de
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une dizaine de pixels.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : cinq pelles lisses plantées dans un bol coiffé d'un couvercle violet.
+- Trait retenu : une boule dont le violet descend en coulures inégales, et une rosette de huit feuilles lyrées à pétiole clair.
+- Couleurs : `#aac983` arrive.
+- Triangles 91 avant, 136 après, maximum 136.
+- Source : cette fiche, aucune photo mesurée.

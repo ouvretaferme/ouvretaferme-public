@@ -25,7 +25,7 @@ class LineCreatePageTest extends ImportFixtureTest {
 				$eLine['remainder'] = $remainder;
 
 				if($remainder) {
-					LineLib::fillRemainder($eLine);
+					LineLib::fillRemainder($this->eStructure, $eLine);
 				}
 
 				$this->assertTrue($eLine->offsetExists('number') and $eLine['number'] === NULL, $type.' : la ligne neuve dit qu\'elle n\'a pas de numéro d\'article');

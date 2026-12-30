@@ -154,6 +154,37 @@ class PlaceholderTest extends \Test {
 	}
 
 	/**
+	 * Un refus cite 100 signes de la balise au plus, coupe comprise : l'API rend ce qu'il cite, et le garde dans son journal.
+	 */
+	public function testLongPlaceholderIsCut(): void {
+
+		new \FailWatch();
+
+		$cut = '{{'.str_repeat('é', 97).'…';
+		$long = '{{'.str_repeat('é', 5000).'}}';
+		$whole = '{{'.str_repeat('é', 96).'}}';
+
+		foreach([
+			'dans un bloc' => fn(string $placeholder) => PlaceholderLib::check('<p>'.$placeholder.'</p>', FALSE, $this->getTeam()),
+			'hors d\'un bloc' => fn(string $placeholder) => PlaceholderLib::checkOutside($placeholder, $this->getTeam())
+		] as $where => $check) {
+
+			foreach([[$long, $cut], [$whole, $whole]] as [$placeholder, $expected]) {
+
+				try {
+					$check($placeholder);
+					$this->assertFail($where.' : la balise est refusée');
+				} catch(\FailException $e) {
+					$this->assertEquals($expected, $e->arguments['placeholder'], $where.' : ce que cite le refus d\'une balise de '.mb_strlen($placeholder).' signes');
+				}
+
+			}
+
+		}
+
+	}
+
+	/**
 	 * Hors d'un bloc, toute balise est refusée dans une formation où des noms valent, connue ou non.
 	 */
 	public function testOutside(): void {

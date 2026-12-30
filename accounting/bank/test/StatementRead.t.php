@@ -77,6 +77,46 @@ class StatementReadTest extends StatementReadFixtureTest {
 
 	}
 
+	/**
+	 * Un passage de la file lit plusieurs relevés d'affilée, et garde les modes de règlement lus pour le premier. SumUp
+	 * relié pendant ce temps met son mode en service : le virement du relevé suivant est reconnu comme tel.
+	 */
+	public function testAMethodActivatedSinceThePreviousStatementIsSuggested(): void {
+
+		$eMethod = self::createMethodByFqn($this->eStructure, \payment\MethodLib::SUMUP_CARD, \payment\MethodLib::SUMUP_NAME);
+
+		// Sans MethodLib, ici et plus bas : elle viderait la mémoire de ce processus, que celui de la page ne vide pas
+		\payment\Method::model()->update($eMethod, ['status' => \payment\Method::INACTIVE]);
+		\payment\MethodLib::deleteCache($this->eStructure);
+
+		$eImport = $this->deposit();
+		$reading = $this->getReading(100.0, 172.92, [
+			$this->movement($this->getDay(2), NULL, 'VIREMENT SUMUP zzRELEVE', NULL, 72.92),
+		]);
+
+		self::getReaderProperty()->setValue(NULL, ['read' => fn() => [$reading, 'ocr']] + self::getReaderProperty()->getValue());
+
+		$this->assertEquals(\payment\Method::INACTIVE, \payment\MethodLib::getByFqn($this->eStructure, \payment\MethodLib::SUMUP_CARD)['status'], 'contrôle du décor : le relevé d\'avant a lu le mode hors service');
+
+		\payment\Method::model()->update($eMethod, ['status' => \payment\Method::ACTIVE]);
+
+		\queue\QueueLib::serve(new \queue\Task([
+			'reference' => $this->eStructure['id'],
+			'action' => StatementReadLib::TREAT,
+			'element' => $eImport['id'],
+			'tries' => 0,
+		]));
+
+		$eCashflow = $this->getCashflows($eImport)->first() ?? new Cashflow();
+
+		if($this->assertDecorPresent($eCashflow->notEmpty(), 'l\'opération du relevé') === FALSE) {
+			return;
+		}
+
+		$this->assertTrue($eCashflow['suggestedMethod']->is($eMethod), 'le virement est suggéré sur le mode mis en service depuis');
+
+	}
+
 	/** CL-01 */
 	public function testEmptyStatementCoversItsPeriod(): void {
 
@@ -511,7 +551,7 @@ class StatementReadTest extends StatementReadFixtureTest {
 
 	}
 
-	/** Le chemin entre dans une chaîne PostScript : un chemin qui porte une parenthèse ne se compte pas. */
+	/** Ghostscript compte une copie du fichier : une parenthèse dans le chemin, hors de la chaîne PostScript, ne gêne pas. */
 	public function testPagesOfPathOutsideAlphabet(): void {
 
 		$filepath = $this->writePdf(self::getPdf(2));
@@ -521,7 +561,11 @@ class StatementReadTest extends StatementReadFixtureTest {
 		$this->filepaths[] = $filepathOutside;
 
 		$this->assertEquals(2, ImportLib::countPages($filepath), 'le témoin se compte');
-		$this->assertEquals(NULL, ImportLib::countPages($filepathOutside), 'le même PDF sous un chemin hors de l\'alphabet ne se compte pas');
+		$this->assertEquals(2, ImportLib::countPages($filepathOutside), 'le même PDF sous un chemin à parenthèses se compte aussi');
+
+		$filepathUnreadable = $this->writePdf('pas un PDF');
+
+		$this->assertEquals(NULL, ImportLib::countPages($filepathUnreadable), 'un fichier qui n\'est pas un PDF ne se compte pas');
 
 	}
 
@@ -989,6 +1033,9 @@ class StatementReadTest extends StatementReadFixtureTest {
 	 * pose en tête de la seconde, devant la première opération plus ancienne (CL-62).
 	 */
 	public function testGapsByPage(): void {
+
+		// Le décor importe ses opérations au jour du test : hors des relevés, il ouvrirait un trou de plus
+		$this->setClock($this->getDay(22).' 12:00:00');
 
 		$this->createAccountImport(Import::OFX, Import::FULL, $this->getDay(1), $this->getDay(5));
 		$this->createAccountImport(Import::OFX, Import::FULL, $this->getDay(20), $this->getDay(25));

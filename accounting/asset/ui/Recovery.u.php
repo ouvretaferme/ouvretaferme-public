@@ -29,9 +29,9 @@ class RecoveryUi {
 				$h .= '<div class="util-block-info">';
 					$h .= '<p>';
 						if($eAsset['hasAmortizationPlan'] ?? TRUE) {
-							$h .= s("La reprise se constate au {date}, à la clôture de l'exercice en cours, et le plan repart d'une valeur nette relevée à partir de l'exercice suivant.", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'])]);
+							$h .= s("La reprise est constatée au {date}, à la clôture de l'exercice en cours, et le plan repart d'une valeur nette relevée à partir de l'exercice suivant.", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'])]);
 						} else {
-							$h .= s("La reprise se constate au {date}, à la clôture de l'exercice en cours. Cette immobilisation ne s'amortit pas : la reprise relève directement sa valeur au bilan.", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'])]);
+							$h .= s("La reprise est constatée au {date}, à la clôture de l'exercice en cours. Cette immobilisation n'est pas amortie, la reprise relève directement sa valeur au bilan.", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'])]);
 						}
 					$h .= '</p>';
 				$h .= '</div>';
@@ -50,7 +50,7 @@ class RecoveryUi {
 
 					$h .= '<div class="util-block-warning">';
 						$h .= '<p>';
-							$h .= s("Un mouvement de {value} a déjà été enregistré sur cet exercice. Celui-ci le remplacera : un exercice n'en garde qu'un, et le montant saisi est un total, pas un complément.", \util\TextUi::money(round($eDepreciation['amount'], 2)));
+							$h .= s("Un mouvement de {value} est déjà enregistré sur cet exercice. Cette reprise le remplacera, saisissez le total et pas un complément.", \util\TextUi::money(round($eDepreciation['amount'], 2)));
 						$h .= '</p>';
 					$h .= '</div>';
 
@@ -60,7 +60,7 @@ class RecoveryUi {
 
 					$h .= '<div class="util-block-info">';
 						$h .= '<p>';
-							$h .= s("La reprise ne peut pas porter la valeur du bien au-dessus de celle que son plan d'amortissement initial prévoyait. Depuis la dépréciation, le plan amortit moins vite qu'à l'origine, et cet écart réduit d'autant ce qui reste reprenable. Les {value} qui ne peuvent pas l'être seront repris à la sortie du bien.", \util\TextUi::money(round($balance - $recoverable, 2)));
+							$h .= s("La reprise ne peut pas porter la valeur du bien au-dessus de celle que prévoyait son plan d'amortissement initial. Les {value} restants seront repris à la sortie du bien.", \util\TextUi::money(round($balance - $recoverable, 2)));
 						$h .= '</p>';
 					$h .= '</div>';
 

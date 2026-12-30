@@ -13,6 +13,16 @@ namespace structure;
 class WebhookUi {
 
 	/**
+	 * `$url` est l'adresse de la liste des abonnements sur la page qui les montre, celle où mènent leurs liens : la
+	 * page des intégrations de la structure quand elle manque. Une autre page la donne (Mes accès à l'API de
+	 * Construire), et la suppression la recharge au lieu de ramener aux intégrations.
+	 */
+	public function __construct(
+		protected ?string $url = NULL
+	) {
+	}
+
+	/**
 	 * `$secret` est le secret de signature que la page ne montre qu'une fois, après une création ou un
 	 * changement de secret : `['value' => …, 'rotated' => bool]`, NULL sinon.
 	 */
@@ -70,7 +80,7 @@ class WebhookUi {
 
 		$h = $this->getSecret($secret);
 
-		$h .= '<p class="mb-1"><a href="'.self::url($eStructure).'">'.\Asset::icon('arrow-left').' '.s("Tous les abonnements").'</a></p>';
+		$h .= '<p class="mb-1"><a href="'.$this->getUrl($eStructure).'">'.\Asset::icon('arrow-left').' '.s("Tous les abonnements").'</a></p>';
 
 		$h .= '<div class="util-cards util-cards-1 mb-2">'.$this->getCard($eStructure, $eWebhook, $closed, TRUE).'</div>';
 
@@ -78,8 +88,8 @@ class WebhookUi {
 			'h3',
 			s("Envois des {value} derniers jours", \api\ApiSetting::WEBHOOK_RETENTION_DAYS),
 			$failed ?
-				'<a href="'.self::urlView($eStructure, $eWebhook).'" class="btn btn-outline-primary">'.\Asset::icon('funnel').' '.s("Voir tous les envois").'</a>' :
-				'<a href="'.self::urlView($eStructure, $eWebhook, failed: TRUE).'" class="btn btn-outline-primary">'.\Asset::icon('funnel').' '.s("Voir les échecs seulement").'</a>'
+				'<a href="'.$this->getUrlView($eStructure, $eWebhook).'" class="btn btn-outline-primary">'.\Asset::icon('funnel').' '.s("Voir tous les envois").'</a>' :
+				'<a href="'.$this->getUrlView($eStructure, $eWebhook, TRUE).'" class="btn btn-outline-primary">'.\Asset::icon('funnel').' '.s("Voir les échecs seulement").'</a>'
 		);
 
 		if($nWebhookDelivery === 0) {
@@ -87,21 +97,21 @@ class WebhookUi {
 			if($failed) {
 				$h .= \main\DesignUi::getBlockEmpty(s("Aucun échec ces {value} derniers jours", \api\ApiSetting::WEBHOOK_RETENTION_DAYS));
 			} else {
-				$h .= \main\DesignUi::getBlockEmpty(s("Aucun envoi ces {value} derniers jours", \api\ApiSetting::WEBHOOK_RETENTION_DAYS), s("Les messages envoyés à cette adresse apparaitront ici."));
+				$h .= \main\DesignUi::getBlockEmpty(s("Aucun envoi ces {value} derniers jours", \api\ApiSetting::WEBHOOK_RETENTION_DAYS));
 			}
 
 			return $h;
 
 		}
 
-		$h .= '<table class="tr-even apiKey-log">';
+		$h .= '<table class="util-table-stack util-list-cards apiKey-log">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th>'.s("Date").'</th>';
 					$h .= '<th>'.\api\WebhookDeliveryUi::p('kind')->label.'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Tentative").'</th>';
-					$h .= '<th class="hide-sm-down text-end">'.s("Durée").'</th>';
+					$h .= '<th>'.s("Tentative").'</th>';
+					$h .= '<th class="text-end">'.s("Durée").'</th>';
 					$h .= '<th></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -118,7 +128,7 @@ class WebhookUi {
 
 		$h .= '</table>';
 
-		$h .= \util\TextUi::pagination($page, $nPage, self::urlView($eStructure, $eWebhook, failed: $failed), argument: 'webhookPage');
+		$h .= \util\TextUi::pagination($page, $nPage, $this->getUrlView($eStructure, $eWebhook, $failed), argument: 'webhookPage');
 
 		return $h;
 
@@ -226,7 +236,7 @@ class WebhookUi {
 					]);
 				}
 				if($eWebhook->acceptRotate() === FALSE) {
-					return s("L'ancien secret signe encore les messages jusqu'au {date}. Le secret ne pourra pas être changé de nouveau avant.", ['date' => \api\WebhookUi::getDateTime($eWebhook['secretPreviousUntil'])]);
+					return s("Les messages sont encore signés avec l'ancien secret jusqu'au {date}. Vous pourrez changer le secret de nouveau après cette date.", ['date' => \api\WebhookUi::getDateTime($eWebhook['secretPreviousUntil'])]);
 				}
 				return '';
 
@@ -248,7 +258,7 @@ class WebhookUi {
 			return ($eWebhook->acceptPause() ? $this->getPauseDoor($eStructure, $eWebhook) : '').$this->getDeleteDoor($eStructure, $eWebhook);
 		}
 
-		return $this->getStateDoor($eStructure, $eWebhook).'<a href="'.self::urlView($eStructure, $eWebhook).'" class="btn btn-sm btn-light">'.\Asset::icon('list-ul').' '.s("Voir l'abonnement").'</a>';
+		return $this->getStateDoor($eStructure, $eWebhook).'<a href="'.$this->getUrlView($eStructure, $eWebhook).'" class="btn btn-sm btn-light">'.\Asset::icon('list-ul').' '.s("Voir l'abonnement").'</a>';
 
 	}
 
@@ -261,7 +271,7 @@ class WebhookUi {
 		$h = $this->getStateDoor($eStructure, $eWebhook);
 
 		if($eWebhook->acceptRotate()) {
-			$h .= $this->getDoor($eStructure, $eWebhook, 'doWebhookRotate', 'arrow-repeat', s("Changer le secret"), confirm: s("Voulez-vous vraiment changer le secret de signature ? L'ancien secret signera encore les messages pendant {value} heures.", \api\ApiSetting::WEBHOOK_ROTATION_HOURS));
+			$h .= $this->getDoor($eStructure, $eWebhook, 'doWebhookRotate', 'arrow-repeat', s("Changer le secret"), confirm: s("Changer le secret de signature ? Les messages seront encore signés avec l'ancien secret pendant {value} heures.", \api\ApiSetting::WEBHOOK_ROTATION_HOURS));
 		}
 
 		if($eWebhook->acceptPause()) {
@@ -301,12 +311,12 @@ class WebhookUi {
 	}
 
 	protected function getDeleteDoor(Structure $eStructure, \api\Webhook $eWebhook): string {
-		return $this->getDoor($eStructure, $eWebhook, 'doWebhookDelete', 'trash', s("Supprimer"), confirm: s("Voulez-vous vraiment supprimer cet abonnement ? Ses envois seront supprimés avec lui."), danger: TRUE);
+		return $this->getDoor($eStructure, $eWebhook, 'doWebhookDelete', 'trash', s("Supprimer"), confirm: s("Supprimer cet abonnement ? Votre serveur n'en recevra plus aucun message, et vous perdrez la liste de ses envois."), danger: TRUE);
 	}
 
 	protected function getDoor(Structure $eStructure, \api\Webhook $eWebhook, string $action, string $icon, string $label, ?string $confirm = NULL, bool $danger = FALSE): string {
 
-		$h = '<a data-ajax="/structure/apiKey:'.$action.'" post-structure="'.$eStructure['id'].'" post-id="'.$eWebhook['id'].'" class="btn btn-sm '.($danger ? 'btn-danger-light' : 'btn-light').'"'.($confirm === NULL ? '' : ' data-confirm="'.encode($confirm).'"').'>';
+		$h = '<a data-ajax="/structure/apiKey:'.$action.'" post-structure="'.$eStructure['id'].'" post-id="'.$eWebhook['id'].'"'.($this->url === NULL ? '' : ' post-reload="1"').' class="btn btn-sm '.($danger ? 'btn-danger-light' : 'btn-light').'"'.($confirm === NULL ? '' : ' data-confirm="'.encode($confirm).'"').'>';
 			$h .= \Asset::icon($icon).' '.$label;
 		$h .= '</a>';
 
@@ -319,12 +329,21 @@ class WebhookUi {
 	}
 
 	/**
-	 * Un envoi : sa date, son état et son message, l'essai où il en est, sa durée, et le renvoi d'un échec.
+	 * Un envoi : sa date, son état et son message, la tentative où il en est, sa durée, et le renvoi d'un échec. Au
+	 * téléphone, la durée se lit sous le message, après la cause d'un échec, avec le nombre de tentatives à partir de la
+	 * deuxième, et le rang d'un échec ouvre le menu qui porte son renvoi.
 	 */
 	protected function getDelivery(Structure $eStructure, \api\WebhookDelivery $eWebhookDelivery, bool $resend): string {
 
 		$type = \api\WebhookDeliveryUi::getMessage($eWebhookDelivery);
-		$extras = \api\WebhookDeliveryUi::getDetails($eWebhookDelivery);
+		$details = \api\WebhookDeliveryUi::getDetails($eWebhookDelivery);
+
+		// Le code d'un envoi reçu s'écrit en texte au téléphone, comme celui d'un appel réussi (`ApiKeyUi::getLogStatus()`)
+		if($eWebhookDelivery['status'] === \api\WebhookDelivery::SUCCESS and $eWebhookDelivery['code'] !== NULL) {
+			$status = '<span class="badge badge-success badge-text-sm-down">'.$eWebhookDelivery['code'].'</span>';
+		} else {
+			$status = \api\WebhookDeliveryUi::getStatus($eWebhookDelivery);
+		}
 
 		$tries = s("Tentative {tries} sur {maximum}", ['tries' => $eWebhookDelivery['tries'], 'maximum' => $eWebhookDelivery->getTriesMaximum()]);
 		$time = ($eWebhookDelivery['time'] === NULL) ? '' : s("{value} s", \util\TextUi::number($eWebhookDelivery['time'], 3));
@@ -332,29 +351,44 @@ class WebhookUi {
 		// Sans essai, pas de durée à mesurer : la cellule reste vide. Un essai qui n'a pas pu signer (secret illisible) n'a rien mesuré : son tiret reste
 		$timeCell = ($time === '' and $eWebhookDelivery['tries'] > 0) ? \util\TextUi::none() : $time;
 
-		$h = '<tr>';
+		$acceptResend = ($resend and $eWebhookDelivery->acceptResend());
+		$resendLabel = s("Renvoyer");
+		$resendAttributes = 'data-ajax="/structure/apiKey:doWebhookResend" post-structure="'.$eStructure['id'].'" post-id="'.$eWebhookDelivery['id'].'"';
 
-			$h .= '<td class="td-min-content apiKey-log-date">'.\util\DateUi::numeric($eWebhookDelivery['createdAt']).'</td>';
+		$h = '<tr'.($acceptResend ? ' class="util-table-row-open"' : '').'>';
 
-			$h .= '<td class="apiKey-log-request">';
+			$h .= '<td class="td-min-content apiKey-log-date util-table-stack-table-only">'.\util\DateUi::numeric($eWebhookDelivery['createdAt']).'</td>';
 
-				$h .= '<div class="apiKey-log-line">'.\api\WebhookDeliveryUi::getStatus($eWebhookDelivery).'<span class="apiKey-log-method">'.$type.'</span></div>';
+			$h .= '<td class="util-table-stack-parts">';
 
-				if($extras !== []) {
-					$h .= '<div class="util-annotation">'.implode(' · ', $extras).'</div>';
+				$h .= '<div class="util-list-subject apiKey-log-line">'.$status.' <span class="apiKey-log-method">'.$type.'</span></div>';
+
+				$figures = implode(' · ', array_filter([
+					$time,
+					($eWebhookDelivery['tries'] > 1) ? s("{tries} tentatives sur {maximum}", ['tries' => $eWebhookDelivery['tries'], 'maximum' => $eWebhookDelivery->getTriesMaximum()]) : ''
+				]));
+
+				if($details !== []) {
+					$h .= '<div class="util-annotation util-table-stack-block">'.implode(' · ', $details).($figures === '' ? '' : '<span class="util-table-stack-card-only"> · '.$figures.'</span>').'</div>';
+				} else if($figures !== '') {
+					$h .= '<div class="util-annotation util-table-stack-block util-table-stack-card-only">'.$figures.'</div>';
 				}
-
-				// L'essai et la durée sont redonnés ici parce que leurs colonnes disparaissent sous 768px
-				$h .= '<div class="apiKey-log-meta hide-md-up">'.implode(' · ', array_filter([$tries, $time])).'</div>';
 
 			$h .= '</td>';
 
-			$h .= '<td class="td-min-content hide-sm-down">'.$tries.'</td>';
-			$h .= '<td class="td-min-content text-end apiKey-log-time hide-sm-down">'.$timeCell.'</td>';
+			$h .= '<td class="td-min-content util-table-stack-table-only">'.$tries.'</td>';
+			$h .= '<td class="td-min-content text-end apiKey-log-time util-table-stack-table-only">'.$timeCell.'</td>';
 
-			$h .= '<td class="td-min-content text-end">';
-				if($resend and $eWebhookDelivery->acceptResend()) {
-					$h .= '<a data-ajax="/structure/apiKey:doWebhookResend" post-structure="'.$eStructure['id'].'" post-id="'.$eWebhookDelivery['id'].'" class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getActionLabel('arrow-clockwise', s("Renvoyer")).'</a>';
+			$h .= ApiKeyUi::getLogMoment($eWebhookDelivery['createdAt']);
+
+			if($acceptResend) {
+				$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('arrow-clockwise', $resendLabel, 'secondary', $resendAttributes));
+			}
+
+			$h .= '<td class="td-min-content text-end util-table-stack-action">';
+				if($acceptResend) {
+					$h .= '<div class="util-table-stack-table-only"><a '.$resendAttributes.' class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getActionLabel('arrow-clockwise', $resendLabel).'</a></div>';
+					$h .= '<div class="util-table-stack-card-only">'.\main\DesignUi::getGear('<a '.$resendAttributes.' class="dropdown-item">'.$resendLabel.'</a>', $type, rowMenu: TRUE).'</div>';
 				}
 			$h .= '</td>';
 
@@ -417,9 +451,9 @@ class WebhookUi {
 		$subjects = array_map(\api\WebhookUi::getScopeSubject(...), array_unique(array_values($eWebhook['typeScopes'])));
 
 		$reason = match(count($subjects)) {
-			1 => s("La clé choisie ne lit pas les {value}, aucun événement ne peut lui être envoyé.", $subjects[0]),
-			2 => s("La clé choisie ne lit ni les {first} ni les {second}, aucun événement ne peut lui être envoyé.", ['first' => $subjects[0], 'second' => $subjects[1]]),
-			default => s("La clé choisie ne lit aucune des données de ces événements, aucun événement ne peut lui être envoyé."),
+			1 => s("La clé choisie n'a pas accès aux {value}. Choisissez une clé qui y a accès pour recevoir ces événements.", $subjects[0]),
+			2 => s("La clé choisie n'a accès ni aux {first} ni aux {second}. Choisissez une clé qui y a accès pour recevoir ces événements.", ['first' => $subjects[0], 'second' => $subjects[1]]),
+			default => s("La clé choisie n'a accès aux données d'aucun de ces événements. Choisissez une autre clé."),
 		};
 
 		return new \util\FormUi()->dynamicGroup($eWebhook, 'types*', function(\PropertyDescriber $d) use ($reason) {
@@ -472,12 +506,29 @@ class WebhookUi {
 
 	}
 
+	protected function getUrl(Structure $eStructure): string {
+		return $this->url ?? self::url($eStructure);
+	}
+
+	protected function getUrlView(Structure $eStructure, \api\Webhook $eWebhook, bool $failed = FALSE): string {
+		return self::setWebhook($this->getUrl($eStructure), $eWebhook, $failed);
+	}
+
+	// L'adresse de la page des intégrations peut ne porter aucun argument (`StructureUi::urlStructureApi()`).
 	public static function url(Structure $eStructure): string {
-		return StructureUi::urlStructureApi($eStructure).'&tab=webhooks';
+		return \util\HttpUi::setArgument(StructureUi::urlStructureApi($eStructure), 'tab', 'webhooks');
 	}
 
 	public static function urlView(Structure $eStructure, \api\Webhook $eWebhook, bool $failed = FALSE): string {
-		return self::url($eStructure).'&webhook='.$eWebhook['id'].($failed ? '&failed=1' : '');
+		return self::setWebhook(self::url($eStructure), $eWebhook, $failed);
+	}
+
+	private static function setWebhook(string $url, \api\Webhook $eWebhook, bool $failed): string {
+
+		$url = \util\HttpUi::setArgument($url, 'webhook', $eWebhook['id']);
+
+		return $failed ? \util\HttpUi::setArgument($url, 'failed', 1) : $url;
+
 	}
 
 }

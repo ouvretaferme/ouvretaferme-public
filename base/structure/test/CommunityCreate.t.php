@@ -223,6 +223,7 @@ class CommunityCreateTest extends \Test {
 			'producerType' => NULL,
 			'inviteKey' => NULL,
 			'aidQuery' => NULL,
+			'eStructureNetwork' => new Structure(),
 			'firstName' => NULL,
 			'canCreateNetwork' => TRUE,
 			'canJoinCommunity' => FALSE,

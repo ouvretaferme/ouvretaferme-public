@@ -6,14 +6,12 @@ namespace sequence;
  * (Module::rollBack()), l'itinéraire compris. La production suivante ne doit pas s'écrire seule, hors de la transaction
  * annulée.
  *
- * `rollBack()` remet la pile du cadriciel à zéro quel que soit l'étage : la transaction de `setUp()` est annulée avec
- * celle d'`updateWithCrops()`, c'est ce que la classe éprouve (`CLOSED_BY_TEST`). Le cas ne fait plus que lire ensuite.
+ * L'itinéraire semé par le cas survit à l'annulation (`openTestTransaction()`, `framework/core/Module.php`), et c'est sur
+ * ses productions que se lit ce que le geste a défait.
  *
  * Lancement : dev/test package=sequence file=SequenceUpdateRollBack
  */
 class SequenceUpdateRollBackTest extends \series\SeriesFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new SequenceModel();
@@ -96,13 +94,17 @@ class SequenceUpdateRollBackTest extends \series\SeriesFixtureTest {
 
 		$cCropCreate->first()['plant'] = $ePlantFirst;
 
+		$cropIds = Crop::model()->whereSequence($eSequence)->getColumn('id');
+
+		$this->assertEquals(1, count($cropIds), 'témoin : l\'itinéraire porte une production');
+
 		try {
 			SequenceLib::updateWithCrops($eSequence, $properties, $cCropUpdate, $cCropCreate, $cCropDelete);
 		} catch(\FailAction) {
 		}
 
 		$this->assertTrue($fw->has('Crop::plant.duplicate'), 'la production d\'une espèce déjà présente est refusée');
-		$this->assertEquals(0, Crop::model()->whereSequence($eSequence)->count(), 'la production suivante ne s\'écrit pas hors de la transaction annulée');
+		$this->assertEquals($cropIds, Crop::model()->whereSequence($eSequence)->getColumn('id'), 'la production suivante ne s\'écrit pas hors de la transaction annulée');
 		$this->assertFalse($this->getTransactionModel()->inTransaction(), 'le refus a défait sa transaction, rien ne reste ouvert');
 
 	}

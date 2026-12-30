@@ -19,3 +19,11 @@ Claytone (pourpier d’hiver) en pleine récolte. Calée sur l'ancien module (em
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#5f9f3c` les feuilles du tour · `#80bf50` les feuilles du dessus et les pétioles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des polygones qui flottent sur des pétioles d'un cheveu.
+- Trait retenu : des disques ronds creusés, traversés par la tige, une petite fleur blanche au centre.
+- Couleurs : `#f4f2e6` en plus, la fleur ; c'est déjà la couleur d'accent de l'espèce dans `species.json`.
+- Triangles 76 avant, 100 après, maximum 114.
+- Écart à la fiche : dix disques et sept feuilles simples au pied, la fiche en demande vingt à quarante.
+- Source : cette fiche, aucune photo mesurée.

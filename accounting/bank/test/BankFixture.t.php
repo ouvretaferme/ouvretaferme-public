@@ -38,8 +38,8 @@ abstract class BankFixtureTest extends \cash\RegisterFixtureTest {
 	const VAT_RATE = 5.5;
 
 	/**
-	 * `prepareOperations()` lit le code de journal et le mode de règlement dans la superglobale, pas
-	 * dans son entrée : ce qu'une méthode y pose ne doit pas survivre à la suivante.
+	 * `prepareOperations()` lit dans la superglobale le code de journal et le mode de règlement que son
+	 * entrée ne porte pas : ce qu'une méthode y pose ne doit pas survivre à la suivante.
 	 */
 	public function setUp(): void {
 
@@ -224,16 +224,12 @@ abstract class BankFixtureTest extends \cash\RegisterFixtureTest {
 	/**
 	 * Un mouvement bancaire sur le compte du décor, rechargé avec ses rapprochements et ses écritures.
 	 *
-	 * Le décor de caisse pose ses mouvements sans compte, ce qu'un import réel ne fait jamais, et la
-	 * contrepartie de banque d'une allocation lit le compte du mouvement. Le compte se pose par le
-	 * modèle : aucun geste du produit n'écrit le compte d'un mouvement, il vient de l'import.
+	 * La contrepartie de banque d'une allocation lit le compte du mouvement, qui est donc celui de ce décor et non
+	 * celui que le décor de caisse crée à défaut. Un débit s'écrit négatif, même passé positif (`createCashflow()`).
 	 */
 	protected function createBankCashflow(string $type, float $amount, string $memo, string $date = ''): Cashflow {
 
-		$eCashflow = $this->createCashflow($type, $amount, $memo, $date);
-		$eCashflow['account'] = $this->getBankAccount();
-
-		Cashflow::model()->select('account')->update($eCashflow);
+		$eCashflow = $this->createCashflow($type, $amount, $memo, $date, $this->getBankAccount());
 
 		return CashflowLib::getById($eCashflow['id']);
 
@@ -244,17 +240,14 @@ abstract class BankFixtureTest extends \cash\RegisterFixtureTest {
 	 * panneau : elles lisent son type, sa date et le plus gros règlement qu'il accepte
 	 * (`Cashflow::getReconciliationPaymentMax()`), donc son montant, ses rapprochements et la commission
 	 * qu'un justificatif d'achat rattaché dirait retenue (`proof\CashflowLib::fillCommission()`), aucune
-	 * pour un mouvement que rien n'a encore justifié.
+	 * pour un mouvement que rien n'a encore justifié. Son montant suit la règle de `createCashflow()`.
 	 */
 	protected function buildCashflow(string $type, float $amount, string $date = ''): Cashflow {
 
 		return new Cashflow([
 			'type' => $type,
 			'date' => $date ?: \Clock::date(),
-			'amount' => match($type) {
-				Cashflow::DEBIT => -1 * abs($amount),
-				Cashflow::CREDIT => abs($amount),
-			},
+			'amount' => self::getCashflowAmount($type, $amount, 'mouvement non persisté'),
 			'cReconciliation' => new \Collection(),
 			'cOperationCashflow' => new \Collection(),
 			'eProofCommission' => new \proof\Proof(),

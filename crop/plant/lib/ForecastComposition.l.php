@@ -39,7 +39,7 @@ class ForecastCompositionLib {
 	 * volume s'arrondit à l'entier, comme la colonne qui le reçoit. Le prix est la moyenne des prix figés des lignes (`CompositionLine.unitPrice`), pondérée par ce qu'elles
 	 * servent, sans les lignes qui n'en ont pas, au centime ; NULL quand aucune ligne n'en a.
 	 *
-	 * Une espèce du référentiel se lit sur sa copie chez la structure, la plus ancienne quand elle en a plusieurs
+	 * Une espèce du référentiel se lit sur sa copie chez la structure, celle qui en porte le `fqn` quand elle en a plusieurs
 	 * (`toolbox\CompositionLib::getPlantsStructure()`). Sans copie, `ePlant` est vide et `ePlantReference` dit l'espèce
 	 * que l'écriture recopiera (`PlantLib::duplicateReference()`).
 	 */

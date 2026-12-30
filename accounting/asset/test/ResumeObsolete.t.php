@@ -393,7 +393,7 @@ class ResumeObsoleteTest extends \dev\ApiTest {
 		}
 
 		$body = $this->getInputCreate(['startDate' => $this->day(1)]);
-		unset($body['economicDurationScale'], $body['fiscalDurationScale']);
+		unset($body['economicDurationScale'], $body['fiscalDurationScale'], $body['isExcess']);
 
 		$response = $this->callApi('POST', 'asset', body: $body);
 
@@ -415,7 +415,7 @@ class ResumeObsoleteTest extends \dev\ApiTest {
 
 		$create = function(array $input): array {
 			$body = $this->getInputCreate($input);
-			unset($body['economicDurationScale'], $body['fiscalDurationScale']);
+			unset($body['economicDurationScale'], $body['fiscalDurationScale'], $body['isExcess']);
 			return [$this->callApi('POST', 'asset', body: $body), $body['description']];
 		};
 

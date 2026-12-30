@@ -11,6 +11,18 @@ new AdaptativeView('updateRole', function($data, PanelTemplate $t) {
 	return new \structure\InviteUi()->updateRole($data->e);
 });
 
+new AdaptativeView('updateLimits', function($data, PanelTemplate $t) {
+	return new \structure\InviteUi()->updateLimits($data->e);
+});
+
+// Le panneau reste ouvert sur le lien créé, et recharge en se fermant la liste des invitations qu'il recouvre.
+new JsonView('doCreateLink', function($data, AjaxTemplate $t) {
+
+	$t->qs('#invite-network [data-link-new]')->insertAdjacentHtml('beforebegin', new \structure\InviteUi()->getNetworkLink($data->eInviteLink, created: TRUE));
+	$t->qs('#panel-invite-network')->setAttribute('data-close', 'reload');
+
+});
+
 new AdaptativeView('/invitation', function($data, BaseTemplate $t) {
 
 	$t->title = s("Accepter une invitation");

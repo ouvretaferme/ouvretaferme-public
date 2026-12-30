@@ -4,7 +4,9 @@ namespace vat;
 /**
  * Les factures citées par une première demande de remboursement de 3519 (R-86) : ce que la demande retient d'un
  * justificatif d'achat, la proposition des cinq plus fortes TVA de la période, le choix aligné sous verrou, et le
- * justificatif cité, qui ne se supprime plus tant que la demande le cite.
+ * justificatif cité, qui ne se supprime plus tant que la demande le cite. La remise à zéro d'une déclaration se joue par
+ * sa page (`vat/declaration:doReset`). La fiche du justificatif donne un lien vers la page de la déclaration quand cette
+ * page s'ouvre sous l'exercice sélectionné. Sous l'exercice de la demande, la page en montre la période.
  *
  * Lancement : dev/test package=vat file=DeclarationProof
  */
@@ -85,7 +87,11 @@ class DeclarationProofTest extends \proof\ProofFixtureTest {
 		$fw = $this->synchronize($eDeclaration, [$eProof1['id'], $eProof2['id']]);
 
 		$this->assertTrue($fw->ok(), 'deux factures choisies : '.json_encode($fw->get()));
-		$this->assertEquals([$eProof1['id'], $eProof2['id']], DeclarationProofLib::getByDeclaration($eDeclaration)->getKeys(), 'les deux lignes, par justificatif');
+
+		$proofIds = DeclarationProofLib::getByDeclaration($eDeclaration)->getKeys();
+		sort($proofIds);
+
+		$this->assertEquals([$eProof1['id'], $eProof2['id']], $proofIds, 'les deux lignes, par justificatif');
 
 		// Sans build() : la correction d'un justificatif passe par son écran, et ce cas ne regarde que la valeur figée
 		\proof\Proof::model()->update($eProof1, ['thirdPartyName' => 'Garage Martin et fils']);
@@ -271,6 +277,203 @@ class DeclarationProofTest extends \proof\ProofFixtureTest {
 		DeclarationProofLib::deleteByFinancialYear($this->getFinancialYear());
 
 		$this->assertTrue(DeclarationProofLib::getByDeclaration($eDeclaration)->empty(), 'l\'exercice supprimé emporte les factures de ses demandes');
+
+	}
+
+	public function testPageResetsADraftAndFreesItsInvoice(): void {
+
+		$this->connectAuthor();
+
+		$eDeclaration = $this->createDeclaration();
+		$eProof = $this->depositInvoice('Garage Martin', '4412', '2026-08-02', 1200.0, [200.0]);
+		$this->synchronize($eDeclaration, [$eProof['id']]);
+
+		$eDeclarationOther = $this->createDeclaration('2026-11-01', '2026-11-30');
+		$eProofOther = $this->depositInvoice('Coopérative du Pré', 'F-2026-118', '2026-11-14', 600.0, [100.0]);
+		$this->synchronize($eDeclarationOther, [$eProofOther['id']]);
+
+		// Une déclaration ne se remet à zéro qu'une fois sa période finie
+		$this->setClock('2027-01-10 10:00:00');
+
+		$this->assertFalse($this->reload($eProof)->acceptDelete(), 'contrôle du décor : cité, le justificatif ne se supprime pas');
+
+		$periods = $this->getPeriodsReset();
+		$transactions = \ModuleModel::getTransactionStates();
+
+		$action = $this->runPage('doReset', 'POST', ['id' => (string)$eDeclaration['id']], 'vat/declaration');
+
+		$this->assertTrue($action instanceof \ReloadAction, 'la remise à zéro passe, pas '.get_class($action));
+		$this->assertEquals($transactions, \ModuleModel::getTransactionStates(), 'sans transaction laissée ouverte');
+		$this->assertFalse(Declaration::model()->whereId($eDeclaration['id'])->exists(), 'la déclaration et ses valeurs saisies sont effacées');
+		$this->assertTrue(DeclarationProofLib::getByDeclaration($eDeclaration)->empty(), 'elle ne cite plus de facture');
+		$this->assertTrue($this->reload($eProof)->acceptDelete(), 'le justificatif se supprime de nouveau');
+		$this->assertEquals([...$periods, ['2026-12-01', '2026-12-31']], $this->getPeriodsReset(), 'le journal nomme la période remise à zéro');
+
+		$eDeclarationOtherRead = Declaration::model()
+			->select(['data'])
+			->whereId($eDeclarationOther['id'])
+			->get();
+
+		$this->assertEquals(['0705' => 1000, '8002' => 1000], $eDeclarationOtherRead['data'], 'la déclaration de novembre garde ses valeurs');
+		$this->assertFalse($this->reload($eProofOther)->acceptDelete(), 'et sa facture reste citée');
+
+	}
+
+	/**
+	 * Une demande d'octobre 2026, lue sous l'exercice 2026 puis sous le suivant : assujettie au 01/07/2026, la structure
+	 * n'était pas assujettie au premier jour de 2026 ; sortie de la TVA au 01/12/2026, elle ne l'est aucun jour de 2027.
+	 * Au 20/12/2026, la page montre novembre à qui ne lui demande aucune période : octobre prouve qu'elle suit l'adresse.
+	 */
+	public function testEachRegimeTheProofLinksToADeclarationThatOpens(): void {
+
+		$eProof = $this->depositDeclaredInvoice();
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) use($eProof): void {
+
+			foreach(['2026', '2027'] as $year) {
+				$this->applyRegime($this->financialYearByYear($year), $accountingMode, $hasVat);
+			}
+
+			\structure\ConfigurationHistoryLib::createForPeriod($this->eStructure, 'hasVat', $hasVat === FALSE, '2024-01-01');
+			\structure\ConfigurationHistoryLib::createForPeriod($this->eStructure, 'hasVat', $hasVat, $hasVat ? '2026-07-01' : '2026-12-01');
+
+			foreach([['2026', TRUE], ['2027', $hasVat]] as [$year, $isOpen]) {
+
+				$label = $accountingMode.', '.($hasVat ? 'assujettie au 01/07/2026' : 'sortie de la TVA au 01/12/2026').', exercice '.$year;
+
+				$this->viewFinancialYear($year);
+
+				$this->assertEquals($isOpen ? $this->getDeclarationUrl() : NULL, $this->getDeclarationLink($eProof, $year, $accountingMode, $label), $label.' : le lien de la fiche');
+
+				[$class, $path, $from] = $this->getDeclarationAnswer();
+
+				$this->assertEquals($isOpen ? [\ViewAction::class, NULL] : [\NotExistsAction::class, NULL], [$class, $path], $label.' : la page de la déclaration');
+
+				// Sous 2027, la page ne propose plus octobre, dont l'échéance tombe avant l'ouverture de l'exercice
+				if($year === '2026') {
+					$this->assertEquals('2026-10-01', $from, $label.' : la période que la page montre');
+				}
+
+			}
+
+		});
+
+	}
+
+	/** Une structure qui n'a pas dit si elle est assujettie : la page s'ouvre sur la question, et la fiche y mène. */
+	public function testWithoutAnAnswerTheProofLinksToTheQuestion(): void {
+
+		$eProof = $this->depositDeclaredInvoice();
+
+		\structure\Configuration::model()->whereStructure($this->eStructure)->update(['hasVat' => NULL]);
+		\structure\ConfigurationLib::forget($this->eStructure);
+
+		// Le droit de répondre se lit sur la structure connectée, dont la sélection du décor ne charge pas cette colonne
+		\structure\Structure::getConnected()['isLegal'] = $this->getStructureFull()['isLegal'];
+
+		$this->viewFinancialYear('2026');
+
+		$this->assertEquals($this->getDeclarationUrl(), $this->getDeclarationLink($eProof, '2026', \financialYear\FinancialYear::ACCOUNTING, 'sans réponse'), 'le lien de la fiche');
+		$this->assertEquals([\ViewAction::class, ':hasVatGate', NULL], $this->getDeclarationAnswer(), 'la page de la déclaration pose la question');
+
+	}
+
+	/** Un justificatif cité par la demande d'octobre 2026, chaque exercice déclarant sa TVA au mois. */
+	private function depositDeclaredInvoice(): \proof\Proof {
+
+		$this->setClock('2026-12-20 10:00:00');
+		$this->connectAuthor();
+
+		foreach(\financialYear\FinancialYearLib::getAll() as $eFinancialYear) {
+			// Sans le Lib : le régime de TVA se confirme à l'ouverture de l'exercice, dont ces cas ne jouent pas le formulaire
+			\financialYear\FinancialYear::model()->update($eFinancialYear, ['vatSystem' => \financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, 'vatFrequency' => \financialYear\FinancialYear::MONTHLY]);
+		}
+
+		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+
+		$eProof = $this->depositInvoice('Garage Martin', '4412', '2026-10-02', 1200.0, [200.0]);
+
+		$fw = $this->synchronize($this->createDeclaration('2026-10-01', '2026-10-31'), [$eProof['id']]);
+
+		$this->assertTrue($fw->ok(), 'contrôle du décor : la demande cite le justificatif');
+
+		return $eProof;
+
+	}
+
+	/**
+	 * L'exercice que la personne a sélectionné, en mémoire seulement : l'adresse (`financialYear`) le garderait pour ce
+	 * membre au-delà du test. `tearDown()` vide cette mémoire.
+	 */
+	private function viewFinancialYear(string $year): void {
+
+		new \ReflectionProperty(\structure\MemberLib::class, 'viewsCached')->setValue(NULL, [
+			'structure-member-view-'.static::STRUCTURE.'-'.\user\ConnectionLib::getOnline()['id'] => ['viewAccountingYear' => $this->financialYearByYear($year)['id']],
+		]);
+
+	}
+
+	private function getDeclarationUrl(): string {
+		return '/declaration-de-tva?structure='.static::STRUCTURE.'&from=2026-10-01&tab=cerfa';
+	}
+
+	/**
+	 * L'adresse que la fiche donne à la demande qui cite le justificatif, NULL quand elle n'en montre que le nom. La fiche se
+	 * lit sous l'exercice et la tenue que le cas a posés.
+	 */
+	private function getDeclarationLink(\proof\Proof $eProof, string $year, string $accountingMode, string $label): ?string {
+
+		$action = $this->runPage('index', 'GET', ['id' => (string)$eProof['id']], 'proof/proof');
+
+		$this->assertTrue($action instanceof \ViewAction, $label.' : la fiche s\'ouvre, pas '.$action::class);
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		$this->assertEquals(
+			['startDate' => $year.'-01-01', 'accountingMode' => $accountingMode],
+			$data->eStructure['eFinancialYear']->extracts(['startDate', 'accountingMode']),
+			$label.' : contrôle du décor, l\'exercice sélectionné'
+		);
+
+		$presentation = new \proof\ProofUi()->getReadPresentation($data->e, $data->acceptRead);
+
+		$this->assertTrue(str_contains($presentation, 'du 01/10/2026 au 31/10/2026'), $label.' : la fiche nomme la demande');
+
+		return (preg_match('#<a href="(/declaration-de-tva[^"]*)"#', $presentation, $match) === 1) ? $match[1] : NULL;
+
+	}
+
+	/**
+	 * Ce que répond l'adresse que donne la fiche : la classe de l'action, sa vue quand ce n'est pas celle de la page, et le
+	 * premier jour de la période montrée. La page qui pose la question n'a pas encore choisi de période.
+	 */
+	private function getDeclarationAnswer(): array {
+
+		parse_str(parse_url($this->getDeclarationUrl(), PHP_URL_QUERY), $input);
+
+		$action = $this->runPage('/declaration-de-tva', 'GET', $input, 'vat/vat');
+
+		if($action instanceof \ViewAction === FALSE) {
+			return [$action::class, NULL, NULL];
+		}
+
+		return [
+			$action::class,
+			new \ReflectionProperty(\ViewAction::class, 'path')->getValue($action),
+			new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->vatParameters['from'] ?? NULL,
+		];
+
+	}
+
+	/** Les périodes des remises à zéro que porte le journal de la structure. */
+	private function getPeriodsReset(): array {
+
+		return \securing\Log::model()
+			->select(['data'])
+			->whereEvent(\securing\LogSetting::EVENT_VAT_CERFA_RESET)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(\securing\Log $eLog) => [$eLog['data']['from'], $eLog['data']['to']]);
 
 	}
 

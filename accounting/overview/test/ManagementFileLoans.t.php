@@ -409,7 +409,8 @@ class ManagementFileLoansTest extends \preaccounting\FecFixtureTest {
 
 	/**
 	 * Les trois régimes à la partie double (§ 7) : engagement et trésorerie, assujettie ou non. Le livre des
-	 * recettes n'a pas de compte 16 ; il est éprouvé par `testPages()`. Chaque tour repart d'un exercice sans écriture.
+	 * recettes n'a pas de compte 16 ; il est éprouvé par `testPages()`. L'état des emprunts ne dépend pas de la TVA, ce que
+	 * chaque cas vérifie dans les deux. Chaque tour repart d'un exercice sans écriture.
 	 */
 	private function eachAccountingRegime(\Closure $scenario): void {
 
@@ -421,9 +422,9 @@ class ManagementFileLoansTest extends \preaccounting\FecFixtureTest {
 
 			foreach([\financialYear\FinancialYear::ACCRUAL, \financialYear\FinancialYear::CASH] as $accountingType) {
 
-				$this->setRegime($accountingMode);
-				$this->setAccountingType($accountingType);
-				$this->setHasVat($hasVat);
+				$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat, $accountingType);
+				$this->assertEquals($hasVat, $this->eStructure->conf()['hasVat'], $accountingType.' : le produit lit l\'assujettissement annoncé');
+
 				$this->deleteOperations();
 
 				$scenario($accountingType.($hasVat ? ', assujettie' : ', non assujettie'));
@@ -437,18 +438,6 @@ class ManagementFileLoansTest extends \preaccounting\FecFixtureTest {
 	/** Sans le Lib : le cas repart d'un exercice vide, ce que le produit ne fait que par la remise à zéro de toute la comptabilité ; le rollback rend les écritures. */
 	private function deleteOperations(): void {
 		\journal\Operation::model()->whereFinancialYear($this->getFinancialYear())->delete();
-	}
-
-	/**
-	 * L'assujettissement du jour écrit sans `build()`, comme `ManagementFileDaysTest::setHasVat()` : l'état des
-	 * emprunts ne dépend pas de la TVA, le cas le vérifie dans les deux, sans formulaire de configuration à valider.
-	 */
-	private function setHasVat(bool $hasVat): void {
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
 	}
 
 	/** Un emprunt par le formulaire de création, `build()` puis `LoanLib::create()`, comme `\loan\GapTest`. */

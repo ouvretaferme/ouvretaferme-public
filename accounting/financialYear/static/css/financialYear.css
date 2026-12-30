@@ -246,10 +246,13 @@
 }
 
 /* Le champ de contrepartie porte un numéro de compte et son libellé : assez large pour se lire,
-   borné pour ne pas manger la colonne de saisie qui, elle, est ce qu'on vient remplir. */
-.financial-year-inventory-variation .input-group {
-	width: 18rem;
-	max-width: 100%;
+   borné pour ne pas manger la colonne de saisie qui, elle, est ce qu'on vient remplir. Au téléphone, il a la
+   largeur de sa carte. */
+@media (min-width: 768px) {
+	.financial-year-inventory-variation .input-group {
+		width: 18rem;
+		max-width: 100%;
+	}
 }
 
 /* Le compteur d'affectation : le libellé chiffré à gauche, la barre de progression à droite, qui
@@ -343,9 +346,27 @@
 	color: var(--color-neutral);
 }
 
-.financial-year-reconciliation-input {
+.financial-year-reconciliation-split .financial-year-reconciliation-input {
 	width: 11rem;
 	flex: none;
+}
+
+@media (min-width: 768px) {
+
+	td > .financial-year-reconciliation-input {
+		width: 11rem;
+	}
+
+}
+
+/* Dans la carte du téléphone, le champ prend la largeur de sa cellule, et le montant saisi s'aligne sous celui de la
+   comptabilité. */
+@media not all and (min-width: 768px) {
+
+	.financial-year-reconciliation-stated {
+		text-align: right;
+	}
+
 }
 
 /* La saisie des FNP et FAE défile dans la carte du point à partir de 992 px ; en dessous, chaque ligne se lit en
@@ -492,19 +513,27 @@
 
 .financial-year-reconciliation-table {
 	width: 100%;
-	min-width: 52rem;
+}
+
+/* Sous 768 px, un tableau qui se remplit se lit en carte (util-table-stack) et tient dans celle du point. */
+@media (min-width: 768px) {
+
+	.financial-year-reconciliation-table {
+		min-width: 52rem;
+	}
+
 }
 
 .financial-year-reconciliation-table th {
 	vertical-align: bottom;
 }
 
-/* Un tableau en lecture, réduit à ce qui tient au téléphone : sans largeur imposée, ses en-têtes
-   passent à la ligne au lieu de faire défiler la carte. */
-@media not all and (min-width: 576px) {
+/* Un tableau en lecture, réduit à ce qui tient au téléphone : sans largeur imposée sous 576 px, ses en-têtes
+   y passent à la ligne au lieu de faire défiler la carte. */
+@media (min-width: 576px) {
 
 	.financial-year-reconciliation-table-compact {
-		min-width: 0;
+		min-width: 52rem;
 	}
 
 }
@@ -513,9 +542,53 @@
 	vertical-align: top;
 }
 
-/* Le capital remboursé tient sur une ligne : coupé en deux, il se lit comme deux informations. */
-.financial-year-reconciliation-table td .color-muted {
+/* Le capital remboursé tient sur une ligne : coupé en deux, il se lit comme deux informations. Dans la carte du
+   téléphone, la note a la largeur du point et passe à la ligne. */
+.financial-year-reconciliation-table-compact td .color-muted {
 	white-space: nowrap;
+}
+
+@media (min-width: 768px) {
+
+	.financial-year-reconciliation-table td .color-muted {
+		white-space: nowrap;
+	}
+
+}
+
+/* Le numéro de compte est en gras au bureau, où il ouvre la ligne. Dans la carte du téléphone, il est sous le nom et
+   s'efface devant lui, même quand il garde son lien. */
+@media not all and (min-width: 768px) {
+
+	.financial-year-reconciliation-number {
+		font-weight: normal;
+		color: inherit;
+	}
+
+}
+
+/* Dans la carte du téléphone, le solde est en gras, et le mot qui dit s'il est débiteur ou créditeur ne l'est pas, comme au
+   bureau. */
+@media not all and (min-width: 768px) {
+
+	.financial-year-balance-side {
+		font-weight: normal;
+	}
+
+}
+
+/* Dans la carte du téléphone, un point sépare le numéro de compte de ce qui le suit. La marge le met au milieu, l'écart
+   entre deux cellules étant plus large qu'une espace. */
+@media not all and (min-width: 768px) {
+
+	.financial-year-after-number {
+		margin-left: calc(-1 * var(--space-xs));
+	}
+
+	.financial-year-after-number::before {
+		content: "· ";
+	}
+
 }
 
 .financial-year-reconciliation-table .financial-year-reconciliation-flag {
@@ -594,6 +667,24 @@
 	font-size: 1.1rem;
 }
 
+/* Dans la carte du téléphone, le signe se tient au bout du libellé du champ, au-dessus de son bord droit : sa cellule, sans
+   largeur, ne prend rien au champ, et le libellé lui laisse sa place. */
+@media not all and (min-width: 768px) {
+
+	table.util-table-stack > :is(tbody, tfoot) > tr > .financial-year-reconciliation-state:not(:empty) {
+		display: flex;
+		justify-content: flex-end;
+		align-self: flex-start;
+		width: 0;
+		margin-left: calc(-1 * var(--space-sm));
+	}
+
+	td:has(+ .financial-year-reconciliation-state:not(:empty)) > .financial-year-reconciliation-label {
+		padding-right: var(--space-lg);
+	}
+
+}
+
 .financial-year-reconciliation-extracted {
 	font-size: 0.8rem;
 	margin-top: 0.25rem;
@@ -653,6 +744,54 @@
 
 	table.util-list-cards > tbody > .util-list-row > .financial-year-import-bank-comment[data-label] {
 		flex-basis: 100%;
+	}
+
+}
+
+/* Le nom d'un fichier joint n'a souvent aucune espace : il se coupe au lieu de sortir du panneau au téléphone. */
+.financial-year-delete-files {
+	overflow-wrap: anywhere;
+}
+
+/* Au téléphone, la ligne des totaux des extournes et celle du bilan d'entrée prennent le fond de leurs cellules
+   (row-highlight), qui s'arrêterait sinon au bord de chacune. */
+@media not all and (min-width: 768px) {
+
+	.financialYear-item-table.util-table-stack > tbody > .row-highlight {
+		--background-odd: var(--background-dark);
+	}
+
+}
+
+/* Ce que la structure a à demander aux impôts ne se lit que sous le régime qu'elle a coché. */
+.field-radio-group-item:not(:has(> input:checked)) .financial-year-tax-system-reason {
+	display: none;
+}
+
+/* À l'ouverture, la réponse d'une écriture est un bouton seul dans la cellule de sa colonne : toute la cellule le coche. */
+.financial-year-reversal-answer {
+	position: relative;
+}
+
+.financial-year-reversal-choice {
+	cursor: pointer;
+}
+
+.financial-year-reversal-choice::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+}
+
+/* Au téléphone, les deux réponses partagent la dernière rangée de la carte, à la hauteur d'une cible. */
+@media not all and (min-width: 768px) {
+
+	.financial-year-reversal > tbody > tr > .financial-year-reversal-answer {
+		flex: 1 1 0;
+	}
+
+	.financial-year-reversal-choice {
+		line-height: var(--touch-target);
 	}
 
 }

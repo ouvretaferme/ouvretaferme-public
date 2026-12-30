@@ -24,7 +24,7 @@ class EmailLib {
 	/**
 	 * Sends the account closing confirmation mail
 	 */
-	public static function sendClose(User $eUser) {
+	public static function sendClose(User $eUser, bool $hasApiAccess) {
 
 		$eUser->expects(['id', 'email']);
 
@@ -32,7 +32,7 @@ class EmailLib {
 			return FALSE;
 		}
 
-		$content = UserUi::getCloseMail($eUser);
+		$content = UserUi::getCloseMail($eUser, $hasApiAccess);
 
 		\main\MailLib::getInstance()
 			->setFromName(UserUi::getAccountBrand($eUser))
@@ -122,12 +122,53 @@ class EmailLib {
 		}
 
 
-		// Swith the user as verified
-		$eUser['verified'] = TRUE;
+		if(self::verify($eUser) === FALSE) {
+			return User::fail('invalidHash');
+		}
 
-		\user\User::model()
-			->select('verified')
-			->update($eUser);
+	}
+
+	/**
+	 * Vérifie l'adresse que porte `$eUser`, lue avec la preuve qu'il la détient. Rend FALSE si le compte en a changé depuis.
+	 *
+	 * L'adresse borne l'écriture : `SignUpLib::updateEmail()` tient la ligne du compte pendant sa transaction, et une
+	 * écriture par le seul compte attendrait sa fin, puis vérifierait l'adresse nouvelle, que rien n'a prouvée.
+	 */
+	public static function verify(User $eUser): bool {
+
+		$eUser->expects(['id', 'email']);
+
+		if($eUser['email'] === NULL) {
+			return FALSE;
+		}
+
+		$affected = User::model()
+			->whereId($eUser)
+			->whereEmail($eUser['email'])
+			->update(['verified' => TRUE]);
+
+		// Une adresse déjà vérifiée ne compte aucune ligne changée : un second clic sur le lien réussit comme le premier
+		return (
+			$affected > 0 or
+			User::model()
+				->whereId($eUser)
+				->whereEmail($eUser['email'])
+				->whereVerified(TRUE)
+				->exists()
+		);
+
+	}
+
+	/**
+	 * Vérifie l'adresse de `$eUser`, dont le mot de passe vient de changer, si `$hash` est le code que porte le lien de
+	 * l'e-mail. Absent, faux, d'un autre compte ou d'une ancienne adresse, l'adresse garde son état et rien ne le signale :
+	 * le mot de passe, lui, a changé.
+	 */
+	public static function verifyByReset(User $eUser, string $hash): void {
+
+		if(hash_equals(self::computeHash($eUser), $hash)) {
+			self::verify($eUser);
+		}
 
 	}
 

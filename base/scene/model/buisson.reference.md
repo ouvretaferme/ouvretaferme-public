@@ -33,10 +33,18 @@ le long d'un chemin.
 |---|---|---|
 | Clair | `feuille` `#4d9a4a` | les faces tournées vers le soleil |
 | Sombre | `feuilleSombre` `#2f7d3d` | les flancs et le dessous |
+| Bois | `#6b4a2f` | les deux tiges au pied |
 
 Deux couleurs suffisent : un buisson n'a rien d'autre que son feuillage, et la scène le teinte d'un des trois verts du décor.
 
 ## Modèle
 
-`buisson.js`, 40 triangles, 2 couleurs, plafond d'un objet 900. Généré par Blender depuis `buisson.blend` (skill 3d), une seule
+`buisson.js`, 60 triangles, 3 couleurs, plafond d'un objet 900. Généré par Blender depuis `buisson.blend` (skill 3d), une seule
 forme : la scène le varie par la rotation, l'échelle et la teinte. Le kit `buissons` du décor le compose. Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un caillou posé sur sa pointe.
+- Trait retenu : trois boules inégales détachées, deux tiges nues au pied.
+- Couleurs : `#6b4a2f` en plus, les tiges.
+- Triangles 40 avant, 60 après, maximum 60.
+- Source : cette fiche, aucune photo mesurée.

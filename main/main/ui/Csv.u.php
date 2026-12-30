@@ -66,7 +66,7 @@ class CsvUi {
 	public static function getSyntaxInfo(): string {
 
 		$h = '<ul>';
-			$h .= '<li>'.s("La première ligne du fichier CSV correspond aux en-têtes qui doivent être recopiées sans modification").'</li>';
+			$h .= '<li>'.s("Recopiez sans modification les en-têtes sur la première ligne du fichier").'</li>';
 			$h .= '<li>'.s("Le séparateur des colonnes dans le fichier est la virgule (,)").'</li>';
 			$h .= '<li>'.s("Le fichier doit être enregistré au format UTF-8 ou UTF-16").'</li>';
 		$h .= '</ul>';
@@ -89,17 +89,17 @@ class CsvUi {
 
 				$h .= '<h4 class="color-danger">'.p("{value} problème a été trouvé dans le fichier CSV", "{value} problèmes ont été trouvés dans le fichier CSV", $count).'</h4>';
 
-				$h .= '<p>'.s("Vous pouvez parcourir le tableau ci-dessous pour identifier ces problèmes et les corriger. Pour que {siteName} puisse importer vos données sans erreur, il est indispensable que le format CSV soit strictement respecté. Si vous n'êtes pas à l'aise avec cela, nous vous recommandons de ne pas utiliser cette fonctionnalité et de saisir vos données manuellement.").'</p>';
+				$h .= '<p>'.s("Corrigez votre fichier puis importez-le à nouveau, ou saisissez vos données à la main.").'</p>';
 
 				if($hasDoc) {
-					$h .= \learning\HelpUi::getButton($url, name: s("Lire l'aide sur le format"));
+					$h .= \learning\HelpUi::getButtonLabel($url, s("Lire l'aide sur le format"));
 				}
 
 			} else {
 
 				$h .= '<h4 class="color-danger">'.p("{value} problème empêche cette copie", "{value} problèmes empêchent cette copie", $count).'</h4>';
 
-				$h .= '<p>'.s("Le tableau ci-dessous les détaille. Ils tiennent à ce que la ferme d'arrivée ne connaît pas — une espèce, une unité de récolte, un outil — et se règlent dans ses réglages à elle.").'</p>';
+				$h .= '<p>'.s("Ajoutez à la ferme d'arrivée ce qui lui manque pour recevoir ce plan, par exemple une espèce ou un plateau de semis.").'</p>';
 
 			}
 
@@ -115,7 +115,7 @@ class CsvUi {
 
 		$required = FALSE;
 
-		$h = '<div class="util-overflow-lg">';
+		$h = '<div class="util-overflow-lg util-overflow-lg-auto">';
 			$h .= '<table class="tr-bordered mb-1 util-table-stack util-list-cards">';
 				$h .= '<thead>';
 					$h .= '<tr>';

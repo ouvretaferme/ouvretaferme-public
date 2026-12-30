@@ -12,11 +12,13 @@ class AnalyzeUi {
 
 	}
 
-	public function getArea(array $seasons, int $season, array $area, array $areaByGreenhouse): string {
+	public function getArea(\structure\Structure $eStructure, array $seasons, int $season, ?int $seasonCompare, array $area, array $areaByGreenhouse): string {
+
+		$getHead = fn(string $title, string $detail = '') => $this->getAreaHead($eStructure, $seasons, $season, $seasonCompare, $title, $detail);
 
 		$h = $this->getAreaByGreenhouse($areaByGreenhouse);
-		$h .= $this->getAreaSummary($seasons, $season, $area);
-		$h .= $this->getAreaContent($seasons, $area);
+		$h .= $this->getAreaSummary($seasons, $season, $seasonCompare, $area, $getHead);
+		$h .= $this->getAreaContent($seasons, $season, $seasonCompare, $area, $getHead);
 
 		return $h;
 
@@ -24,88 +26,119 @@ class AnalyzeUi {
 
 	public function getAreaByGreenhouse(array $areaByGreenhouse): string {
 
-		$h = '<div class="util-cards util-cards-3 mb-2">';
+		$record = '';
+		$cards = '';
 
-			foreach([
-				'area' => s("Surface des planches"),
-				'areaField' => s("En plein champ"),
-				'areaGreenhouse' => s("Sous abri")
-			] as $key => $label) {
+		foreach([
+			'area' => s("Surface des planches"),
+			'areaField' => s("En plein champ"),
+			'areaGreenhouse' => s("Sous abri")
+		] as $key => $label) {
 
-				$h .= '<div class="util-card">';
-					$h .= '<div class="util-card-title">'.$label.'</div>';
-					$h .= '<div class="analyze-plant-area-value">'.s("{value} m²", \util\TextUi::number($areaByGreenhouse[$key], 0)).'</div>';
+			$value = s("{value} m²", \util\TextUi::number($areaByGreenhouse[$key], 0));
+			$share = ($key !== 'area' and $areaByGreenhouse['area'] > 0) ? round($areaByGreenhouse[$key] / $areaByGreenhouse['area'] * 100) : NULL;
 
-					if($key !== 'area' and $areaByGreenhouse['area'] > 0) {
-						$h .= '<div class="util-annotation">'.s("{value} % de la surface", round($areaByGreenhouse[$key] / $areaByGreenhouse['area'] * 100)).'</div>';
+			$record .= \main\DesignUi::getRecordItem($label, $value.($share === NULL ? '' : ' <span class="color-muted util-unit">'.\util\TextUi::pc($share).'</span>'));
+
+			$cards .= '<div class="util-card">';
+				$cards .= '<div class="util-card-title">'.$label.'</div>';
+				$cards .= '<div class="analyze-plant-area-value">'.$value.'</div>';
+
+				if($share !== NULL) {
+					$cards .= '<div class="util-annotation">'.s("{value} % de la surface", $share).'</div>';
+				}
+
+			$cards .= '</div>';
+
+		}
+
+		// Trois tuiles empilées prennent un écran entier au téléphone : les mêmes chiffres y sont une fiche. Déclaré dans DuplicateMarkupSentinel.
+		$h = '<div class="hide-md-up mb-2">'.\main\DesignUi::getRecord('<ul class="util-record-list">'.$record.'</ul>', fit: 'wide').'</div>';
+		$h .= '<div class="util-cards util-cards-3 mb-2 hide-sm-down">'.$cards.'</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La tête d'une liste de surfaces au téléphone, qui y choisit la saison lue et celle qu'on lui compare. Les deux valent pour
+	 * toutes les listes de la page, et la page reste où elle est.
+	 */
+	protected function getAreaHead(\structure\Structure $eStructure, array $seasons, int $season, ?int $seasonCompare, string $title, string $detail): string {
+
+		if($seasonCompare === NULL) {
+			return \main\DesignUi::getCompareHead('<h3>'.$title.'</h3>', (string)$season, $detail);
+		}
+
+		$getMenu = function(string $label, int $selected, \Closure $getSeasons) use($eStructure, $seasons): string {
+
+			$h = '<a data-dropdown="bottom-end" class="dropdown-toggle">'.$selected.'</a>';
+			$h .= '<div class="dropdown-list">';
+				$h .= '<div class="dropdown-title">'.$label.'</div>';
+				foreach($seasons as $choice) {
+					[$read, $compare] = $getSeasons($choice);
+					$url = \structure\StructureUi::urlAnalyzeCultivation($eStructure, $read, \structure\Member::AREA).'?compare='.$compare;
+					$h .= '<a '.attr('href', $url).' class="dropdown-item'.($choice === $selected ? ' selected' : '').'" data-ajax-keep-scroll>'.s("Saison {value}", $choice).'</a>';
+				}
+			$h .= '</div>';
+
+			return $h;
+
+		};
+
+		// Choisir d'un côté la saison de l'autre les échange : la même deux fois ne compare rien
+		return \main\DesignUi::getCompareHead(
+			'<h3>'.$title.'</h3>',
+			$getMenu(s("Lire la saison"), $season, fn(int $choice) => [$choice, $choice === $seasonCompare ? $season : $seasonCompare]),
+			$detail,
+			$getMenu(s("Comparer avec"), $seasonCompare, fn(int $choice) => [$choice === $season ? $seasonCompare : $season, $choice])
+		);
+
+	}
+
+	/**
+	 * Une surface, une saison par colonne. Le téléphone ne garde que deux d'entre elles, l'une sous l'autre. `$getShare` rend la
+	 * part d'une saison, dans la colonne que `$withShare` ajoute derrière chacune, et à la suite de la valeur au téléphone.
+	 */
+	protected function getAreaRow(string $label, array $seasons, int $season, ?int $seasonCompare, \Closure $getValue, ?\Closure $getShare = NULL, bool $withShare = TRUE, string $class = ''): string {
+
+		$h = '<tr>';
+			$h .= '<td class="util-list-subject'.($class === '' ? '' : ' '.$class).'">'.$label.'</td>';
+
+			foreach($seasons as $column) {
+
+				$share = ($getShare === NULL) ? '' : $getShare($column);
+
+				$role = match($column) {
+					$season => 'util-table-stack-action util-table-stack-action-text',
+					$seasonCompare => 'util-table-compare-before',
+					default => 'util-table-stack-table-only'
+				};
+
+				$h .= '<td class="text-end '.$role.(($withShare === FALSE and $column === $season) ? ' selected' : '').'">';
+					$h .= $getValue($column);
+					if($share !== '') {
+						$h .= ' <span class="util-annotation util-table-stack-card-only">'.$share.'</span>';
 					}
+				$h .= '</td>';
 
-				$h .= '</div>';
+				if($withShare) {
+					$h .= '<td class="util-table-stack-table-only">'.($share === '' ? '' : '<div class="util-annotation">'.$share.'</div>').'</td>';
+				}
 
 			}
 
-		$h .= '</div>';
+		$h .= '</tr>';
 
 		return $h;
 
 	}
 
-	public function getAreaSummary(array $seasons, int $currentSeason, array $area): string {
+	protected function getAreaTable(array $seasons, string $head, string $rows): string {
 
-		$h = '<br/>';
-
-		$h .= '<h3>'.s("Surfaces développées").'</h3>';
-
-		$h .= '<div class="util-overflow-md mb-2">';
-
-			$h .= '<table class="tr-even">';
-
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th></th>';
-						foreach($seasons as $season) {
-							$h .= '<th class="text-end">'.s("Saison {value}", $season).'</th>';
-						}
-					$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
-
-					foreach(['Annual', 'Perennial'] as $type) {
-
-						$h .= '<tr>';
-							$h .= '<td>';
-								$h .= match($type) {
-									'Annual' => s("Espèces annuelles"),
-									'Perennial' => s("Espèces pérennes"),
-								};
-							$h .= '</td>';
-
-							foreach($seasons as $season) {
-								$h .= '<td class="text-end '.($season === $currentSeason ? ' selected' : '').'">'.s("{value} m²", \util\TextUi::number($area[$season]['bedsAreaDeveloped'.$type] + $area[$season]['blockAreaDeveloped'.$type], precision: 0)).'</td>';
-							}
-
-						$h .= '</tr>';
-
-					}
-
-				$h .= '</tbody>';
-			$h .= '</table>';
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-
-	public function getAreaContent(array $seasons, array $area): string {
-
-		$h = '<h3>'.s("Cultures sur planches permanentes").'</h3>';
-
-		$h .= '<div class="util-overflow-md stick-xs">';
-
-			$h .= '<table class="tr-even analyze-plant-area">';
-				$h .= '<thead>';
+		$h = '<table class="util-table-stack util-list-cards util-list-cards-plain util-table-compare util-table-stack-bands">';
+			$h .= '<thead>';
+				$h .= $head;
 				$h .= '<tr>';
 					$h .= '<th></th>';
 					foreach($seasons as $season) {
@@ -113,136 +146,113 @@ class AnalyzeUi {
 						$h .= '<th></th>';
 					}
 				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>'.$rows.'</tbody>';
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	public function getAreaSummary(array $seasons, int $season, ?int $seasonCompare, array $area, \Closure $getHead): string {
+
+		$title = s("Surfaces développées");
+		$detail = s("Surface réellement couverte par des séries au cours de la saison");
+
+		$h = '<br class="hide-sm-down"/>';
+
+		$h .= '<div class="hide-sm-down">';
+			$h .= '<h3 class="mb-0">'.$title.'</h3>';
+			$h .= '<div class="util-annotation mb-1">'.$detail.'</div>';
+		$h .= '</div>';
+
+		$h .= '<div class="mb-2">';
+
+			$h .= '<table class="util-table-stack util-list-cards util-list-cards-plain util-table-compare util-table-stack-bands">';
+
+				$h .= '<thead>';
+					$h .= $getHead($title, $detail);
+					$h .= '<tr>';
+						$h .= '<th></th>';
+						foreach($seasons as $column) {
+							$h .= '<th class="text-end">'.s("Saison {value}", $column).'</th>';
+						}
+					$h .= '</tr>';
 				$h .= '</thead>';
 				$h .= '<tbody>';
-					$h .= '<tr>';
-						$h .= '<td>'.s("Nombre de planches déclarées").'</td>';
-						foreach($seasons as $season) {
-							$h .= '<td class="text-end">'.$area[$season]['beds'].'</td>';
-							$h .= '<td></td>';
-						}
-					$h .= '</tr>';
-					$h .= '<tr>';
-						$h .= '<td>'.s("Surface des planches déclarées").'</td>';
-						foreach($seasons as $season) {
-							$h .= '<td class="text-end">'.s("{value} m²", \util\TextUi::number($area[$season]['bedsArea'], 0)).'</td>';
-							$h .= '<td></td>';
-						}
-					$h .= '</tr>';
-					if($area[$season]['beds'] > 0) {
 
-						$h .= '<tr>';
-							$h .= '<td class="text-sm">&nbsp;&nbsp;'.\Asset::icon('arrow-return-right').'&nbsp;&nbsp;'.s("Surface cultivée avec des espèces annuelles").'</td>';
-							foreach($seasons as $season) {
-								$h .= '<td class="text-end">'.s("{value} m²", \util\TextUi::number($area[$season]['bedsAreaAnnual'], 0)).'</td>';
-								$h .= '<td>';
-									if($area[$season]['bedsArea'] > 0) {
-										$h .= '<div class="util-annotation">';
-											$h .= \util\TextUi::pc($area[$season]['bedsAreaAnnual'] / $area[$season]['bedsArea'] * 100);
-										$h .= '</div>';
-									}
-								$h .= '</td>';
-							}
-						$h .= '</tr>';
-						$h .= '<tr>';
-							$h .= '<td class="text-sm">&nbsp;&nbsp;'.\Asset::icon('arrow-return-right').'&nbsp;&nbsp;'.s("Surface cultivée avec des espèces pérennes").'</td>';
-							foreach($seasons as $season) {
-								$h .= '<td class="text-end">'.s("{value} m²", \util\TextUi::number($area[$season]['bedsAreaPerennial'], 0)).'</td>';
-								$h .= '<td>';
-									if($area[$season]['bedsArea'] > 0) {
-										$h .= '<div class="util-annotation">';
-											$h .= \util\TextUi::pc($area[$season]['bedsAreaPerennial'] / $area[$season]['bedsArea'] * 100);
-										$h .= '</div>';
-									}
-								$h .= '</td>';
-							}
-						$h .= '</tr>';
-						$h .= '<tr>';
-							$h .= '<td>'.s("Nombre d'espèces cultivées").'</td>';
-							foreach($seasons as $season) {
-								$h .= '<td class="text-end">'.$area[$season]['bedsPlants'].'</td>';
-								$h .= '<td></td>';
-							}
-						$h .= '</tr>';
-
+					foreach([
+						'Annual' => s("Espèces annuelles"),
+						'Perennial' => s("Espèces pérennes"),
+					] as $type => $label) {
+						$h .= $this->getAreaRow($label, $seasons, $season, $seasonCompare, fn(int $column) => s("{value} m²", \util\TextUi::number($area[$column]['bedsAreaDeveloped'.$type] + $area[$column]['blockAreaDeveloped'.$type], precision: 0)), withShare: FALSE);
 					}
 
 				$h .= '</tbody>';
 			$h .= '</table>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+
+	public function getAreaContent(array $seasons, int $season, ?int $seasonCompare, array $area, \Closure $getHead): string {
+
+		$getRow = fn(string $label, \Closure $getValue) => $this->getAreaRow($label, $seasons, $season, $seasonCompare, $getValue);
+		$getAreaRow = fn(string $label, string $property) => $getRow($label, fn(int $column) => s("{value} m²", \util\TextUi::number($area[$column][$property], 0)));
+		$getBedsRow = fn(string $label, string $property) => $this->getAreaRow(
+			\Asset::icon('arrow-return-right').' '.$label,
+			$seasons,
+			$season,
+			$seasonCompare,
+			fn(int $column) => s("{value} m²", \util\TextUi::number($area[$column][$property], 0)),
+			fn(int $column) => $area[$column]['bedsArea'] > 0 ? \util\TextUi::pc($area[$column][$property] / $area[$column]['bedsArea'] * 100) : '',
+			class: 'text-sm'
+		);
+
+		$title = s("Cultures sur planches permanentes");
+
+		$h = '<h3 class="hide-sm-down">'.$title.'</h3>';
+
+		$h .= '<div class="mb-2">';
+
+			$rows = $getRow(s("Nombre de planches déclarées"), fn(int $column) => $area[$column]['beds']);
+			$rows .= $getAreaRow(s("Surface des planches déclarées"), 'bedsArea');
+
+			if($area[last($seasons)]['beds'] > 0) {
+				$rows .= $getBedsRow(s("Surface cultivée avec des espèces annuelles"), 'bedsAreaAnnual');
+				$rows .= $getBedsRow(s("Surface cultivée avec des espèces pérennes"), 'bedsAreaPerennial');
+				$rows .= $getRow(s("Nombre d'espèces cultivées"), fn(int $column) => $area[$column]['bedsPlants']);
+			}
+
+			$h .= $this->getAreaTable($seasons, $getHead($title), $rows);
+
+			$title = s("Pour les espèces annuelles");
+
 			$h .= '<br/>';
-			$h .= '<h4>'.s("Pour les espèces annuelles").'</h4>';
-			$h .= '<table class="tr-even analyze-plant-area">';
-				$h .= '<thead class="analyze-plant-area-developed">';
-					$h .= '<tr>';
-						$h .= '<th></th>';
-						foreach($seasons as $season) {
-							$h .= '<th class="analyze-plant-area-season">'.$season.'</th>';
-							$h .= '<th></th>';
-						}
-					$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
-					$h .= '<tr>';
-						$h .= '<td>';
-							$h .= s("Surface développée");
-							$h .= '<div class="util-annotation">'.s("Surface réellement couverte par des séries au cours de la saison").'</div>';
-						$h .= '</td>';
-						foreach($seasons as $season) {
-							$h .= '<td class="text-end">'.s("{value} m²", \util\TextUi::number($area[$season]['bedsAreaDevelopedAnnual'])).'</td>';
-							$h .= '<td></td>';
-						}
-					$h .= '</tr>';
-					$h .= '<tr>';
-						$h .= '<td>'.s("Taux d'utilisation annuel des planches cultivées").'</td>';
-						foreach($seasons as $season) {
-							$h .= '<td class="text-end">'.($area[$season]['bedsAreaRateAnnual'] ? \util\TextUi::number($area[$season]['bedsAreaRateAnnual'], 1) : \util\TextUi::none()).'</td>';
-							$h .= '<td></td>';
-						}
-					$h .= '</tr>';
-				$h .= '</tbody>';
-			$h .= '</table>';
+			$h .= '<h4 class="hide-sm-down">'.$title.'</h4>';
+
+			$rows = $getAreaRow(s("Surface développée"), 'bedsAreaDevelopedAnnual');
+			$rows .= $getRow(s("Taux d'utilisation annuel des planches cultivées"), fn(int $column) => $area[$column]['bedsAreaRateAnnual'] ? \util\TextUi::number($area[$column]['bedsAreaRateAnnual'], 1) : \util\TextUi::none());
+
+			$h .= $this->getAreaTable($seasons, $getHead($title), $rows);
 
 		$h .= '</div>';
 
-		$h .='<br/>';
-		$h .= '<h3>'.s("Cultures sur surfaces libres et planches temporaires").'</h3>';
+		$title = s("Cultures sur surfaces libres et planches temporaires");
 
-		$h .= '<div class="util-overflow-md stick-xs">';
+		$h .= '<br class="hide-sm-down"/>';
+		$h .= '<h3 class="hide-sm-down">'.$title.'</h3>';
 
-			$h .= '<table class="tr-even analyze-plant-area">';
-				$h .= '<thead>';
-				$h .= '<tr>';
-					$h .= '<th></th>';
-					foreach($seasons as $season) {
-						$h .= '<th class="analyze-plant-area-season">'.$season.'</th>';
-						$h .= '<th></th>';
-					}
-				$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
-					$h .= '<tr>';
-						$h .= '<td>'.s("Surface développée avec des espèces annuelles").'</td>';
-						foreach($seasons as $season) {
-							$h .= '<td class="text-end">'.s("{value} m²", \util\TextUi::number($area[$season]['blockAreaDevelopedAnnual'], 0)).'</td>';
-							$h .= '<td></td>';
-						}
-					$h .= '</tr>';
-					$h .= '<tr>';
-						$h .= '<td>'.s("Surface développée avec des espèces pérennes").'</td>';
-						foreach($seasons as $season) {
-							$h .= '<td class="text-end">'.s("{value} m²", \util\TextUi::number($area[$season]['blockAreaDevelopedPerennial'], 0)).'</td>';
-							$h .= '<td></td>';
-						}
-					$h .= '</tr>';
-					$h .= '<tr>';
-						$h .= '<td>'.s("Nombre d'espèces cultivées").'</td>';
-						foreach($seasons as $season) {
-							$h .= '<td class="text-end">'.$area[$season]['blockPlants'].'</td>';
-							$h .= '<td></td>';
-						}
-					$h .= '</tr>';
-				$h .= '</tbody>';
-			$h .= '</table>';
+		$h .= '<div>';
+
+			$rows = $getAreaRow(s("Surface développée avec des espèces annuelles"), 'blockAreaDevelopedAnnual');
+			$rows .= $getAreaRow(s("Surface développée avec des espèces pérennes"), 'blockAreaDevelopedPerennial');
+			$rows .= $getRow(s("Nombre d'espèces cultivées"), fn(int $column) => $area[$column]['blockPlants']);
+
+			$h .= $this->getAreaTable($seasons, $getHead($title), $rows);
 
 		$h .= '</div>';
 
@@ -547,14 +557,23 @@ class AnalyzeUi {
 			]
 		]));
 
+		$hasBefore = $ccCultivationPlant->offsetExists($season - 1);
+
 		$area = $ccCultivationPlant[$season]->sum('area');
-		$areaBefore = $ccCultivationPlant->offsetExists($season - 1) ? $ccCultivationPlant[$season - 1]->sum('area') : 0;
+		$areaBefore = $hasBefore ? $ccCultivationPlant[$season - 1]->sum('area') : 0;
 
-		$h = '<div class="util-overflow-xs stick-xs">';
+		$h = '<div>';
 
-			$h .= '<table class="tr-even analyze-values">';
+			$h .= '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($hasBefore ? ' util-table-compare-years' : '').' util-table-compare-open util-table-stack-bands">';
 
 				$h .= '<thead>';
+
+					$h .= \main\DesignUi::getCompareHead(
+						s("Espèce"),
+						s("Surface {value}", $season),
+						$hasBefore ? s("Récolté {value}", $season) : s("Récolté"),
+						$hasBefore ? (string)($season - 1) : ''
+					);
 
 					$h .= '<tr>';
 						$h .= '<th></th>';
@@ -575,15 +594,29 @@ class AnalyzeUi {
 
 					foreach($ccCultivationPlant[$season] as $eCultivationPlant) {
 
-						$eCultivationPlantBefore = $ccCultivationPlant[$season - 1][$eCultivationPlant['plant']['id']] ?? new \series\Cultivation();
+						$ePlant = $eCultivationPlant['plant'];
+						$eCultivationPlantBefore = $ccCultivationPlant[$season - 1][$ePlant['id']] ?? new \series\Cultivation();
+
+						$url = PlantUi::url($ePlant);
+
+						$harvested = [];
+
+						foreach($eCultivationPlant['harvested'] ?? [] as $unit => $value) {
+							$harvested[] = \product\UnitUi::getValue(round($value), $unit, short: TRUE);
+						}
+
+						$name = '<a href="'.$url.'" class="util-table-row-name">'.encode($ePlant['name']).'</a>';
 
 						$h .= '<tr>';
 							$h .= '<td>';
-								$h .= PlantUi::getVignette($eCultivationPlant['plant'], '2rem').'&nbsp;&nbsp;';
-								$h .= PlantUi::link($eCultivationPlant['plant']);
+								$h .= \main\DesignUi::getVignette('span', PlantUi::getVignette($ePlant, '2rem'), '<span>'.\main\DesignUi::getCompareSubject($name, implode(' · ', $harvested)).'</span>');
 							$h .= '</td>';
 							$h .= $this->getBestPlantsYear($eCultivationPlant, $area);
-							$h .= $this->getBestPlantsYear($eCultivationPlantBefore, $areaBefore, 'color-muted');
+							$h .= $this->getBestPlantsYear($eCultivationPlantBefore, $areaBefore, TRUE);
+							if($hasBefore) {
+								$h .= $this->getCardBefore($eCultivationPlantBefore);
+							}
+							$h .= \main\DesignUi::getCompareOpen($url);
 						$h .= '</tr>';
 
 					}
@@ -597,23 +630,37 @@ class AnalyzeUi {
 
 	}
 
-	protected function getBestPlantsYear(\series\Cultivation $eCultivation, int $area, string $class = '') {
+	/**
+	 * La surface de la saison d'avant dans la carte, sous celle de la saison lue.
+	 */
+	private function getCardBefore(\series\Cultivation $eCultivationBefore): string {
+		return '<td class="util-table-compare-before util-table-stack-card-only">'.($eCultivationBefore->empty() ? \util\TextUi::none() : $this->getCultivationArea($eCultivationBefore)).'</td>';
+	}
+
+	private function getCultivationArea(\series\Cultivation $eCultivation): string {
+		return s("{value} m²", \util\TextUi::number($eCultivation['area']));
+	}
+
+	protected function getBestPlantsYear(\series\Cultivation $eCultivation, int $area, bool $before = FALSE): string {
+
+		// La carte du téléphone ne garde de ces colonnes que la surface de la saison lue
+		$class = 'util-table-stack-table-only'.($before ? ' color-muted' : '');
 
 		if($eCultivation->empty()) {
 
 			$h = '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
-			$h .= '<td></td>';
+			$h .= '<td class="'.$class.'"></td>';
 			$h .= '<td class="text-end '.$class.'">'.\util\TextUi::none().'</td>';
-			$h .= '<td></td>';
+			$h .= '<td class="'.$class.'"></td>';
 
 			return $h;
 
 		}
 
-		$h = '<td class="text-end '.$class.'">';
-			$h .= s("{value} m²", \util\TextUi::number($eCultivation['area']));
+		$h = '<td class="text-end '.($before ? $class : 'util-table-stack-action util-table-stack-action-text').'">';
+			$h .= $this->getCultivationArea($eCultivation);
 		$h .= '</td>';
-		$h .= '<td class="util-annotation">';
+		$h .= '<td class="util-annotation util-table-stack-table-only">';
 			if($area > 0) {
 				$h .= \util\TextUi::pc($eCultivation['area'] / $area * 100);
 			}
@@ -683,14 +730,25 @@ class AnalyzeUi {
 			]
 		]));
 
+		$hasBefore = $ccCultivationFamily->offsetExists($season - 1);
+		$hasReturn = ($search->get('use') === \series\Series::BED and $search->get('cycle') !== \series\Series::PERENNIAL);
+
 		$areaCurrent = $ccCultivationFamily[$season]->sum('area');
-		$areaBefore = $ccCultivationFamily->offsetExists($season - 1) ? $ccCultivationFamily[$season - 1]->sum('area') : 0;
+		$areaBefore = $hasBefore ? $ccCultivationFamily[$season - 1]->sum('area') : 0;
 
-		$h = '<div class="util-overflow-xs stick-xs">';
+		$bedsArea = ($search->get('cycle') === \series\Series::ANNUAL) ? 'bedsAreaAnnual' : 'bedsArea';
 
-			$h .= '<table class="tr-even analyze-values">';
+		// Sans surface permanente, il n'y a pas de taux d'utilisation : la cellule reste vide
+		$getReturn = fn(\series\Cultivation $eCultivation, int $season) => ($eCultivation['areaPermanent'] > 0) ? round($area[$season][$bedsArea] / $eCultivation['areaPermanent'], 1) : NULL;
+		$getReturnValue = fn(?float $return) => ($return === NULL) ? '' : \util\TextUi::number($return, 1);
+
+		$h = '<div>';
+
+			$h .= '<table class="analyze-values util-table-stack util-list-cards util-table-compare'.($hasBefore ? ' util-table-compare-years' : '').' util-table-stack-bands">';
 
 				$h .= '<thead>';
+
+					$h .= \main\DesignUi::getCompareHead(s("Famille"), s("Surface {value}", $season), $hasReturn ? s("Années de retour") : '', $hasBefore ? (string)($season - 1) : '');
 
 					$h .= '<tr>';
 						$h .= '<th rowspan="2">'.$search->linkSort('family', s("Espèce")).'</th>';
@@ -717,60 +775,42 @@ class AnalyzeUi {
 
 						$eCultivationFamilyBefore = $ccCultivationFamily[$season - 1][$familyKey] ?? new \series\Cultivation();
 
+						$name = $eCultivationFamily['family']->empty() ? '<i>'.s("Non renseignée").'</i>' : encode($eCultivationFamily['family']['name']);
+						$return = $hasReturn ? $getReturn($eCultivationFamily, $season) : NULL;
+
 						$h .= '<tr>';
-							$h .= '<td>';
-								if($eCultivationFamily['family']->empty()) {
-									$h .= '<i>'.s("Non renseignée").'</i>';
-								} else {
-									$h .= encode($eCultivationFamily['family']['name']);
-								}
+							$h .= '<td>'.\main\DesignUi::getCompareSubject($name, ($return === NULL) ? '' : p("{value} an", "{value} ans", $return, ['value' => $getReturnValue($return)])).'</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">';
+								$h .= $this->getCultivationArea($eCultivationFamily);
 							$h .= '</td>';
-							$h .= '<td class="text-end">';
-								$h .= s("{value} m²", \util\TextUi::number($eCultivationFamily['area']));
-							$h .= '</td>';
-							$h .= '<td class="util-annotation">';
+							$h .= '<td class="util-annotation util-table-stack-table-only">';
 								if($areaCurrent > 0) {
 									$h .= \util\TextUi::pc($eCultivationFamily['area'] / $areaCurrent * 100);
 								}
 							$h .= '</td>';
 
 							if($eCultivationFamilyBefore->notEmpty()) {
-								$h .= '<td class="text-end">';
-									$h .= s("{value} m²", \util\TextUi::number($eCultivationFamilyBefore['area']));
+								$h .= '<td class="text-end util-table-stack-table-only">';
+									$h .= $this->getCultivationArea($eCultivationFamilyBefore);
 								$h .= '</td>';
-								$h .= '<td class="util-annotation">';
+								$h .= '<td class="util-annotation util-table-stack-table-only">';
 									if($areaBefore > 0) {
 										$h .= \util\TextUi::pc($eCultivationFamilyBefore['area'] / $areaBefore * 100);
 									}
 								$h .= '</td>';
 							} else {
-								$h .= '<td class="text-end">'.\util\TextUi::none().'</td>';
-								$h .= '<td></td>';
+								$h .= '<td class="text-end util-table-stack-table-only">'.\util\TextUi::none().'</td>';
+								$h .= '<td class="util-table-stack-table-only"></td>';
 							}
 
-							if(
-								$search->get('use') === \series\Series::BED and
-								$search->get('cycle') !== \series\Series::PERENNIAL
-							) {
+							if($hasReturn) {
+								$h .= '<td class="text-end util-table-stack-table-only">'.$getReturnValue($return).'</td>';
+								// Une famille absente l'an d'avant n'a pas de comparaison : le tiret
+								$h .= '<td class="text-end util-table-stack-table-only">'.($eCultivationFamilyBefore->empty() ? \util\TextUi::none() : $getReturnValue($getReturn($eCultivationFamilyBefore, $season - 1))).'</td>';
+							}
 
-								$bedsArea = ($search->get('cycle') === \series\Series::ANNUAL) ? 'bedsAreaAnnual' : 'bedsArea';
-
-								$h .= '<td class="text-end">';
-									// Sans surface permanente, il n'y a pas de taux d'utilisation : la cellule reste vide
-									if($eCultivationFamily['areaPermanent'] > 0) {
-										$h .= \util\TextUi::number($area[$season][$bedsArea] / $eCultivationFamily['areaPermanent'], 1);
-									}
-								$h .= '</td>';
-
-								$h .= '<td class="text-end">';
-									// Une famille absente l'an d'avant n'a pas de comparaison : le tiret. Sans surface permanente, il n'y a pas de taux : la cellule reste vide
-									if($eCultivationFamilyBefore->empty()) {
-										$h .= \util\TextUi::none();
-									} else if($eCultivationFamilyBefore['areaPermanent'] > 0) {
-										$h .= \util\TextUi::number($area[$season - 1][$bedsArea] / $eCultivationFamilyBefore['areaPermanent'], 1);
-									}
-								$h .= '</td>';
-
+							if($hasBefore) {
+								$h .= $this->getCardBefore($eCultivationFamilyBefore);
 							}
 
 						$h .= '</tr>';

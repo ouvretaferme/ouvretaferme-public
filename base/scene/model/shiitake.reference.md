@@ -40,3 +40,10 @@ Ces mesures tiennent ensemble : un rondin de 12 cm incliné à 20° sur 0,36 m m
 ## Jugement à l aveugle (lot 56, t3)
 
 3 juges sur 3 nomment le shiitake sur sa bûche. Deuxième hypothèse : pleurote sur bûche. Sur le rang, la bûche se confond avec la planche.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les chapeaux sont d'un brun uni, sans marge, et un bouton flotte devant le rondin.
+- Trait retenu : quatre chapeaux ouverts en ombrelle et un bouton, centre brun foncé, bande brun chaud, éclats crème près de la marge et lames crème dessous, sur un rondin couché à bouts clairs.
+- Triangles 143 avant, 199 après, maximum 214.
+- À savoir : le rondin est couché, la fiche le veut incliné ou couché. Les éclats crème disent les écailles, ils ne sont pas à l'échelle.
+- Source : cette fiche, aucune photo mesurée.

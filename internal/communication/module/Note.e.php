@@ -10,6 +10,17 @@ class Note extends NoteElement {
 
 	}
 
+	/**
+	 * La note est partie de chez tous ses destinataires. Le dernier jour, elle y est encore.
+	 */
+	public function isOver(): bool {
+
+		$this->expects(['until']);
+
+		return $this['until'] < \Clock::date();
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		// Les cases cochées arrivent en liste : la clé que le navigateur leur donne ne dit rien, et une

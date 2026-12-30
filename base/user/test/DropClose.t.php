@@ -127,13 +127,21 @@ class DropCloseTest extends \dev\TransactionTest {
 
 			}
 
-			// Hors build() : une période passée commencée, que `from` refuserait.
-			\hr\PresenceLib::create(new \hr\Presence([
+			$ePresence = new \hr\Presence([
 				'structure' => $this->eStructureOther,
 				'user' => $eUser,
 				'from' => '2020-01-01',
 				'to' => NULL
-			]));
+			]);
+
+			if($teammate) {
+				// Hors build() : une période passée commencée, que `from` refuserait.
+				\hr\PresenceLib::create($ePresence);
+			} else {
+				// Écriture directe : `PresenceLib::create()` refuse une période sans ligne d'équipe, que des données
+				// posées avant ce refus peuvent encore porter.
+				\hr\Presence::model()->insert($ePresence);
+			}
 
 		});
 
@@ -325,7 +333,18 @@ class DropCloseTest extends \dev\TransactionTest {
 	 */
 	public function testLeaveRefusedWritesNothing(): void {
 
-		$eUser = $this->createUser('Chevauchement', [['2019-01-01', $this->day(-30)], ['2020-01-01', NULL]]);
+		$eUser = $this->createUser('Chevauchement', [['2019-01-01', $this->day(-30)]]);
+
+		$ePresence = new \hr\Presence([
+			'structure' => $this->eStructure,
+			'user' => $eUser,
+			'from' => '2020-01-01',
+			'to' => NULL
+		]);
+
+		// Écriture directe : `PresenceLib::create()` rejuge le chevauchement sous verrou et refuserait cette période,
+		// dont le cas a besoin pour éprouver le refus de la sortie.
+		\hr\Presence::model()->insert($ePresence);
 
 		$eMailCode = DropLib::sendCloseCode($eUser);
 
@@ -364,6 +383,45 @@ class DropCloseTest extends \dev\TransactionTest {
 
 		$this->assertEquals($this->day(-1), $this->getPresences($eUser)->first()['to'], 'la période en cours finit la veille');
 		$this->assertEquals(User::CLOSED, $this->getUser($eUser)['status'], 'puis le compte est clôturé');
+
+	}
+
+	/**
+	 * Chaque compte échu se relit sous verrou, avec son échéance, avant sa fermeture : une demande retirée depuis la
+	 * lecture de la liste le garde ouvert.
+	 */
+	public function testExpiredReadAgainUnderLock(): void {
+
+		$eUser = $this->createUser('Relu', []);
+
+		// Hors Lib : une demande dont l'échéance est passée, que seul le délai de `requestClose()` pose autrement.
+		User::model()->update($eUser, ['deletedAt' => '2020-01-01 00:00:00']);
+
+		$queries = \Database::capture(fn() => DropLib::closeExpired());
+
+		$lock = $this->findLock($queries, $eUser);
+
+		$this->assertTrue($lock !== NULL, 'le compte se verrouille avant sa fermeture');
+		$this->assertTrue(str_contains($queries[$lock], 'deletedAt'), 'la lecture sous verrou rejuge l\'échéance');
+		$this->assertEquals(User::CLOSED, $this->getUser($eUser)['status'], 'le compte échu est clôturé');
+
+	}
+
+	/** Une erreur remonte à l'appelant qui tient une transaction : la défaire emporterait ce qu'il a écrit. */
+	public function testFailureGoesUpUnderACallerTransaction(): void {
+
+		$eUser = $this->createUser('Appelant', []);
+
+		$caught = NULL;
+
+		try {
+			DropLib::closeExpiredCollection([new \structure\Structure(['id' => 1])]);
+		} catch(\TypeError $error) {
+			$caught = $error;
+		}
+
+		$this->assertTrue($caught !== NULL, 'l\'appelant reçoit l\'erreur');
+		$this->assertTrue($this->getUser($eUser)->notEmpty(), 'ce que l\'appelant a écrit reste');
 
 	}
 

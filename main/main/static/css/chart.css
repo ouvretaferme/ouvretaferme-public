@@ -7,6 +7,13 @@ div.analyze-chart-table {
 	margin-bottom: 1rem;
 }
 
+/* Le graphique avant ses chiffres au téléphone, quand leur liste est plus haute que l'écran. */
+div.analyze-chart-table-lead {
+	grid-template-areas:
+		"pie"
+		"values";
+}
+
 div.analyze-chart-table .analyze-values {
 	grid-area: values;
 }

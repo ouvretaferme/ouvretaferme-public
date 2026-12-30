@@ -30,12 +30,14 @@ class AttackBenchTest extends \account\AccountingTest {
 		'vat/declaration:doUpdatePaymentStatus' => 'declarationAccounted',
 	];
 
-	/** La période déclarée, que les trois routes de `vat` relisent dans les périodes de l'exercice ouvert (`getInput()`). */
+	/** La période déclarée, que les routes de `vat` relisent dans les périodes de l'exercice ouvert (`getInput()`). */
 	const INPUTS = [
 		'vat/vat:/vat/saveCerfa' => ['from' => 'periodFrom', 'to' => 'periodTo'],
+		'vat/vat:/vat/doKeepAmounts' => ['from' => 'periodFrom', 'to' => 'periodTo', 'accounting_shown' => '{"fields":{},"invoicings":[]}'],
 		'vat/vat:/vat/doMarkRectified' => ['from' => 'periodFrom', 'to' => 'periodTo'],
 		'vat/vat:/vat/doUpdateDeductionChoice' => ['from' => 'periodFrom', 'to' => 'periodTo', 'vatDeductionChoice' => \invoicing\Invoicing::PAYMENT],
-		'vat/vat:/declaration-de-tva/detail' => ['field' => '0600'],
+		'vat/vat:/declaration-de-tva' => ['from' => 'declarationFrom'],
+		'vat/vat:/declaration-de-tva/detail' => ['from' => 'declarationFrom', 'field' => '0600'],
 	];
 
 	/**
@@ -44,12 +46,14 @@ class AttackBenchTest extends \account\AccountingTest {
 	 */
 	const POSTS = [
 		'vat/vat:/vat/saveCerfa' => [\structure\Structure::class, 'id'],
+		'vat/vat:/vat/doKeepAmounts' => ['declarationInPeriods', 'id'],
 		'vat/vat:/vat/doMarkRectified' => [\structure\Structure::class, 'id'],
 		'vat/vat:/vat/doUpdateDeductionChoice' => [\invoicing\Invoicing::class, 'invoicing'],
 	];
 
 	const ATTACK_A_ONLY = [
 		'vat/vat:/vat/saveCerfa' => 'la déclaration se désigne par sa période dans la base de la structure postée : en (b), B déclarerait la même période chez F2, ce qu\'il a le droit de faire',
+		'vat/vat:/vat/doKeepAmounts' => 'la déclaration se désigne par sa période dans la base de la structure postée : en (b), B garderait les montants de la sienne, ce qu\'il a le droit de faire',
 		'vat/vat:/vat/doMarkRectified' => 'les écritures de journal se désignent par leur période dans la base de la structure postée : en (b), B marquerait celles de F2, ce qu\'il a le droit de faire',
 	];
 
@@ -126,10 +130,10 @@ class AttackBenchTest extends \account\AccountingTest {
 		$this->attackPosts();
 	}
 
-	/** La première période de l'exercice que la page ouvre pour le témoin. */
+	/** La première période de l'exercice que la page ouvre pour le témoin, ou le premier jour de la déclaration du banc. */
 	protected function getInput(string $name, mixed $value): mixed {
 
-		if(in_array($value, ['periodFrom', 'periodTo'], TRUE) === FALSE) {
+		if(in_array($value, ['periodFrom', 'periodTo', 'declarationFrom'], TRUE) === FALSE) {
 			return $value;
 		}
 
@@ -139,7 +143,14 @@ class AttackBenchTest extends \account\AccountingTest {
 		$eStructure = \structure\StructureLib::getById(\structure\FixtureLib::F1);
 
 		try {
-			$period = first(VatLib::getAllPeriodForDeclaration($eStructure, $this->getWitnessFinancialYear($eStructure)));
+			$eFinancialYear = $this->getWitnessFinancialYear($eStructure);
+
+			// La déclaration du banc commence avec l'exercice (createDeclarationInPeriods())
+			if($value === 'declarationFrom') {
+				return $eFinancialYear['startDate'];
+			}
+
+			$period = first(VatLib::getAllPeriodForDeclaration($eStructure, $eFinancialYear));
 		} finally {
 			\user\ConnectionLib::setOnline($eUserOnline);
 		}

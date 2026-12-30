@@ -11,15 +11,11 @@
 	font-size: .8rem;
 }
 
-.contact-item-customers {
-	font-size: 0.9rem;
-}
-
 .contact-item-email {
 	letter-spacing: -0.2px;
 }
 
-@media (max-width: 1199px) {
+@media (min-width: 768px) and (max-width: 1199px) {
 
 	.contact-item-email {
 		max-width: 16rem;

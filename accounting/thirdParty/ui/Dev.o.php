@@ -17,5 +17,28 @@ class DevObserverUi {
 
 	}
 
+	public static function apiFields(): array {
+
+		return [
+			'thirdParty\ThirdParty' => [
+				'siret' => ['type' => 'string', 'minLength' => 1, 'nullable' => TRUE, 'example' => '00000001800010', 'description' => s("Numéro SIRET, 14 chiffres. Les espaces sont retirés.")],
+				'siren' => ['type' => 'string', 'minLength' => 1, 'nullable' => TRUE, 'example' => '000000018', 'description' => s("Numéro SIREN, 9 chiffres. Les espaces sont retirés.")],
+			],
+		];
+
+	}
+
+	public static function apiRoutes(): array {
+
+		return [
+			'DELETE thirdParty/{id}' => [
+				'precondition' => [
+					'accept_delete' => s("Vous ne pouvez plus supprimer un tiers déjà utilisé dans votre comptabilité ou votre facturation."),
+				],
+			],
+		];
+
+	}
+
 }
 ?>

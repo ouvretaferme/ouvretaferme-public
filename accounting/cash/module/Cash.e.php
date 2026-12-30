@@ -70,27 +70,22 @@ class Cash extends CashElement {
 		}
 
 		// Une écriture qui solde une transaction n'est pas une saisie libre mais la contrepartie
-		// obligatoire d'un mouvement déjà survenu sur le compte. Ni le blocage des cahiers Stripe
-		// ni le plafond du brouillard n'ont à l'empêcher : l'import automatique n'y est pas soumis
-		// non plus, et la refuser empêcherait de résorber le brouillard au lieu de le contenir.
+		// obligatoire d'un mouvement déjà survenu sur le compte. Le blocage des cahiers Stripe n'a
+		// pas à l'empêcher : l'import automatique n'y est pas soumis non plus.
 		if(($this['transaction'] ?? new Transaction())->notEmpty()) {
 			return TRUE;
 		}
 
-		// La régularisation d'un écart que plus rien n'explique passe elle aussi : le plafond du
-		// brouillard n'a pas à la retenir, un cahier plein étant justement un cahier qui ne peut plus
-		// ni régulariser ni clôturer. La propriété vient de `RegisterLib::getRegularization()`, posée
-		// par la page ; absente, elle vaut refus.
+		// La régularisation d'un écart que plus rien n'explique passe elle aussi, sans quoi un cahier
+		// alimenté par son compte ne pourrait plus ni régulariser ni clôturer. La propriété vient de
+		// `RegisterLib::getRegularization()`, posée par la page ; absente, elle vaut refus.
 		if(($this['register']['stripeRegularization'] ?? NULL) !== NULL) {
 			return TRUE;
 		}
 
 		// Un cahier Stripe ou SumUp relié n'est alimenté que par son compte : ni saisie libre, ni
 		// import de suggestion, et un cahier Stripe non relié est suspendu
-		return (
-			$this['register']->isFedByPartner() === FALSE and
-			$this['register']['pending?']('draft') < CashSetting::DRAFT_LIMIT
-		);
+		return ($this['register']->isFedByPartner() === FALSE);
 
 	}
 
@@ -242,7 +237,8 @@ class Cash extends CashElement {
 
 	}
 
-	private function checkMissingProof(string $property, mixed $value, \PropertyList $l): bool {
+	/** Le compte d'une ligne marquée se change avec son traitement, qu'une clé d'API n'envoie pas. */
+	private function checkMissingProof(?string $accountNumber, \PropertyList $l): bool {
 
 		if(
 			$l->hasProperty('isWithoutProof') or
@@ -251,9 +247,9 @@ class Cash extends CashElement {
 			return TRUE;
 		}
 
-		$this->expects([$property]);
+		$this->expects(['accountNumber']);
 
-		return ($value === $this[$property]);
+		return ($accountNumber === $this['accountNumber']);
 
 	}
 
@@ -381,6 +377,70 @@ class Cash extends CashElement {
 		}
 
 		return ($this->getPrivateAccountByDate() === \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS);
+
+	}
+
+	/**
+	 * Ce numéro est-il un compte courant actif de l'associé choisi, au plan de l'exercice de la date ? Un associé peut
+	 * en avoir plusieurs, et `AccountLib::getAssociate()` ne rend que le premier.
+	 *
+	 * $isStored dit que l'écriture porte déjà ce numéro. Choisi sans associé, il peut être un compte désactivé ou un
+	 * 4552 : il suffit alors qu'il soit à l'associé, pour que le nommer ne déplace pas l'écriture.
+	 */
+	public function isAssociateAccount(?string $accountNumber, bool $isStored = FALSE): bool {
+
+		$this->expects(['associate', 'date']);
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getByDate($this['date']);
+
+		// Le plan générique, lu hors de tout exercice, n'ouvre de compte à personne
+		if($accountNumber === NULL or $eFinancialYear->empty()) {
+			return FALSE;
+		}
+
+		$eAccount = \account\AccountLib::askByClass($accountNumber, eFinancialYear: $eFinancialYear);
+
+		return (
+			$eAccount->notEmpty() and
+			$eAccount['thirdParty']->is($this['associate']) and
+			(
+				$isStored or
+				($eAccount->isActive() and \account\AccountLib::isAssociateClass($eAccount['class'], $eFinancialYear))
+			)
+		);
+
+	}
+
+	/**
+	 * L'associé d'un apport ou d'un prélèvement déjà enregistré, vide pour toute autre opération. Il n'a pas de colonne
+	 * (`acceptAccountCompletion()`) : c'est le tiers du compte courant que porte l'opération, au plan de l'exercice de sa
+	 * date. Le cahier ne se lit pas ici : une opération supprimée lui survit (`CashLib::deleteByRegister()`). Les deux
+	 * lectures sont mémoïsées, une liste d'opérations l'appelle pour chacune.
+	 */
+	public function getAssociate(): \thirdParty\ThirdParty {
+
+		$this->expects([
+			'source', 'date', 'accountNumber'
+		]);
+
+		if(
+			in_array($this['source'], CashSetting::SOURCE_PRIVATE_ACCOUNTS, TRUE) === FALSE or
+			$this['accountNumber'] === NULL or
+			str_starts_with($this['accountNumber'], \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS) === FALSE
+		) {
+			return new \thirdParty\ThirdParty();
+		}
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($this['date'], new \Collection());
+
+		// Le plan générique, lu hors de tout exercice, n'ouvre de compte à personne
+		if($eFinancialYear->empty()) {
+			return new \thirdParty\ThirdParty();
+		}
+
+		$eAccount = \account\AccountLib::askByClass($this['accountNumber'], eFinancialYear: $eFinancialYear);
+
+		return $eAccount->empty() ? new \thirdParty\ThirdParty() : $eAccount['thirdParty'];
 
 	}
 
@@ -596,6 +656,38 @@ class Cash extends CashElement {
 	}
 
 	/**
+	 * Qui apporte ou retire les espèces : un membre au plan des associations (`isOnAssociationPlan()`), un associé quand
+	 * l'exercice de la date envoie l'opération au compte courant d'associé (`getPrivateAccount()`), l'exploitant sinon,
+	 * forme inconnue comprise. L'exercice se lit une fois, pour chaque ligne du cahier qui se nomme.
+	 *
+	 * Hors de l'exercice de la date, seul le plan de l'exercice le plus proche compte (`getFinancialYearForPlan()`) : le titre
+	 * ne lit pas la forme de la structure connectée, que chaque écran connecte avec sa propre sélection (la fiche d'un
+	 * registre de justificatifs sans elle, `\company\ProofRegisterLib::getForSheet()`), et aucun exercice ne fixe
+	 * alors la forme. L'opération garde le titre de l'exploitant.
+	 */
+	public function getPrivateHolder(): string {
+
+		$eFinancialYear = $this->getFinancialYearForPlan();
+
+		if($eFinancialYear->empty()) {
+			return CashSetting::PRIVATE_OWNER;
+		}
+
+		if($eFinancialYear['plan'] === \financialYear\FinancialYear::ASSOCIATION) {
+			return CashSetting::PRIVATE_MEMBER;
+		}
+
+		if(\financialYear\FinancialYearLib::isDateInFinancialYear($this['date'], $eFinancialYear) === FALSE) {
+			return CashSetting::PRIVATE_OWNER;
+		}
+
+		return ($this->getPrivateAccount($eFinancialYear) === \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS)
+			? CashSetting::PRIVATE_ASSOCIATE
+			: CashSetting::PRIVATE_OWNER;
+
+	}
+
+	/**
 	 * Le compte que la forme juridique donne, celle de l'exercice ou, sans exercice pour la dire, celle de la
 	 * structure : le 108 de l'exploitant individuel (PCG, art. 1211-10), le 455 d'une société
 	 * (`CashSetting::SOCIETY_LEGAL_CATEGORIES`, PCG, art. 1214-45). Une autre forme, ou une forme non renseignée, peut
@@ -746,10 +838,12 @@ class Cash extends CashElement {
 
 	/**
 	 * Un bien acheté dans un autre pays de l'Union et ramené en France est une acquisition intracommunautaire, dont
-	 * l'acheteur doit la TVA (article 256 bis du CGI, I, 3°, et article 283 du CGI, 2 bis). La structure redevable la
-	 * déclare et la déduit du même montant. Une structure en franchise ne la déduit pas (article 293 E du CGI, I) :
-	 * l'écriture qui la déduit ne lui vaut pas, et la case ne lui est pas offerte. Seul un achat saisi à la main la
-	 * porte, les autres lignes tenant leur TVA d'un document.
+	 * l'acheteur doit la TVA (CGI, art. 256 bis, I, 3° ; repris au 1er janvier 2027 par CIBS, art. L211-5, et
+	 * CIBS, art. L211-52 ; CGI, art. 283, 2 bis ; repris au 1er janvier 2027 par CIBS, art. L215-2). La structure
+	 * redevable la déclare et la déduit du même montant. Une structure en franchise ne la déduit pas (CGI, art. 293 E, I ;
+	 * repris au 1er janvier 2027 par CIBS, art. L221-4, et CIBS, art. L233-21) : l'écriture qui la déduit ne lui vaut
+	 * pas, et la case ne lui est pas offerte. Seul un achat saisi à la main la porte, les autres lignes tenant leur TVA
+	 * d'un document.
 	 */
 	public function acceptVatAutoLiquidation(): bool {
 
@@ -777,7 +871,7 @@ class Cash extends CashElement {
 
 	/**
 	 * Une ligne enregistrée cochée, dont ce build ne poste pas la case. Quand la case est postée, son étape
-	 * `vatAutoLiquidation.accept` la rejuge elle-même, après la date, le compte et le choix sans justificatif.
+	 * `vatAutoLiquidation.accept` la rejuge elle-même, après la date et le compte.
 	 */
 	private function isVatAutoLiquidationKept(\PropertyList $l): bool {
 
@@ -821,6 +915,20 @@ class Cash extends CashElement {
 			})
 			->replaceSet(function(\thirdParty\ThirdParty $eThirdParty): void {
 				$this['associate'] = $eThirdParty;
+			})
+			// « Un associé » choisi sans associé : le refus porte sur le champ de l'associé, et non sur le choix du
+			// compte, qui est fait. Le numéro se construit après l'associé et se lit donc dans l'entrée
+			->addAfterCheck('empty', function(\thirdParty\ThirdParty $eThirdParty, \PropertyList $l): bool {
+
+				if(
+					$this->requireAssociateAccount() === FALSE or
+					var_filter($l->input['accountNumber'] ?? NULL, '?string') !== NULL
+				) {
+					return TRUE;
+				}
+
+				return $eThirdParty->notEmpty();
+
 			});
 
 		// Un tiers d'une autre base de structure n'existe pas dans celle-ci
@@ -864,7 +972,7 @@ class Cash extends CashElement {
 			});
 
 		$l->property('type')
-			->replaceCheck(function(string $type) {
+			->replaceCheck(function(?string $type) {
 
 				if($this['source'] === Cash::INITIAL) {
 					return ($type === Cash::CREDIT);
@@ -891,6 +999,22 @@ class Cash extends CashElement {
 			->addAfterCheck('year', function(string $date) {
 
 				return ($date >= CashUi::getFirstDate());
+
+			})
+			// Une ligne qui entre dans un exercice clos n'en sort plus (`acceptUpdate()`, `acceptDelete()`), et la comptabilité
+			// la refuse. Le solde initial n'est pas une opération, sa correction a ses propres bornes (`correctionBefore`), et
+			// la date d'un mouvement du compte ne se choisit pas
+			->addAfterCheck('closed', function(string $date): bool {
+
+				if(
+					in_array($this['source'], [Cash::INITIAL, Cash::INITIAL_CORRECTION], TRUE) or
+					($this['transaction'] ?? new Transaction())->notEmpty() or
+					($this->exists() and $this['date'] === $date)
+				) {
+					return TRUE;
+				}
+
+				return (\proof\ProofLib::isClosedDate($date) === FALSE);
 
 			})
 			->addAfterCheck('autoLiquidation', fn(string $date, \PropertyList $l): bool => $this->acceptVatAutoLiquidationWith('date', $date, $l))
@@ -998,9 +1122,8 @@ class Cash extends CashElement {
 				return ($this['source'] !== Cash::INITIAL_CORRECTION or $description !== NULL);
 			});
 
-		$l->property('amountIncludingVat')
-			->addAfterCheck('missingProof', fn(?float $amount, \PropertyList $l): bool => $this->checkMissingProof('amountIncludingVat', $amount, $l));
-
+		// Refusés sur une opération sans TVA, sauf un HT égal au TTC, un taux et une TVA à zéro : la saisie écrit elle-même
+		// ces valeurs (`CashLib::createWithVat()`), et un corps relu avant la première modification les porte encore
 		$l->property('amountExcludingVat')
 			->addAfterCheck('empty', function(?float &$amount) {
 
@@ -1012,7 +1135,9 @@ class Cash extends CashElement {
 				return ($amount !== NULL);
 
 			})
-			->addAfterCheck('missingProof', fn(?float $amount, \PropertyList $l): bool => $this->checkMissingProof('amountExcludingVat', $amount, $l));
+			// Ce que lit `requireVat()` et les montants liés. Une opération sans TVA enregistrée avant que la structure en doive
+			->acceptStored(['empty'], ['date', 'accountNumber', 'amountIncludingVat', 'vatRate', 'vat', 'vatAutoLiquidation', 'proofStatus'])
+			->refuseReplaced(fn(?float $amountExcludingVat): ?float => $amountExcludingVat ?? $this['amountIncludingVat']);
 
 		$l->property('vatAutoLiquidation')
 			->addAfterCheck('accept', fn(bool $vatAutoLiquidation): bool => ($vatAutoLiquidation === FALSE or $this->acceptVatAutoLiquidation()));
@@ -1028,6 +1153,8 @@ class Cash extends CashElement {
 				return ($vatRate !== NULL);
 
 			})
+			// Comme `amountExcludingVat` : le taux manquant reste vide, jamais 0, qui dirait une opération à 0 %
+			->acceptStored(['empty'], ['date', 'accountNumber', 'amountIncludingVat', 'amountExcludingVat', 'vat', 'vatAutoLiquidation', 'proofStatus'])
 			// La TVA autoliquidée se calcule au taux français du bien : sans taux, il n'y a rien à déclarer
 			->addAfterCheck('autoLiquidation', function(?float $vatRate, \PropertyList $l): bool {
 
@@ -1038,22 +1165,7 @@ class Cash extends CashElement {
 				return ($vatRate !== NULL and $vatRate > 0.0);
 
 			})
-			->addAfterCheck('missingProof', fn(?float $vatRate, \PropertyList $l): bool => $this->checkMissingProof('vatRate', $vatRate, $l))
-			->addAfterCheck('withoutProof', function(?float $vatRate): bool {
-
-				if(
-					$vatRate === NULL or
-					$vatRate === 0.0 or
-					$this->acceptWithoutProof() === FALSE
-				) {
-					return TRUE;
-				}
-
-				$this->expects(['isWithoutProof']);
-
-				return ($this['isWithoutProof'] === FALSE);
-
-			});
+			->refuseReplaced(fn(?float $vatRate): ?float => $vatRate ?? 0.0);
 
 		$l->property('vat')
 			->addAfterCheck('empty', function(?float &$amount) {
@@ -1066,28 +1178,17 @@ class Cash extends CashElement {
 				return ($amount !== NULL and $amount >= 0.0);
 
 			})
-			->addAfterCheck('missingProof', fn(?float $vat, \PropertyList $l): bool => $this->checkMissingProof('vat', $vat, $l))
-			->addAfterCheck('withoutProof', function(?float $vat): bool {
-
-				if(
-					$vat === NULL or
-					$vat === 0.0 or
-					$this->acceptWithoutProof() === FALSE
-				) {
-					return TRUE;
-				}
-
-				$this->expects(['isWithoutProof']);
-
-				return ($this['isWithoutProof'] === FALSE);
-
-			})
 			->addAfterCheck('consistency', function(?float $vat, \PropertyList $l) {
 
 				if(
 					$this->requireVat() === FALSE or
+					// Construit, un montant absent n'a passé `empty` que parce que rien n'a changé (`acceptStored()`). Un hors taxes
+					// que l'envoi ne porte pas n'a été jugé par personne
+					$vat === NULL or
+					($this['amountExcludingVat'] === NULL and $l->hasProperty('amountExcludingVat')) or
 					$l->isInvalid('amountIncludingVat') or
 					$l->isInvalid('amountExcludingVat') or
+					$l->isInvalid('vatRate') or
 					$l->isInvalid('vat')
 				) {
 					return TRUE;
@@ -1112,7 +1213,10 @@ class Cash extends CashElement {
 					throw new \FailException('cash\Cash::amountConsistency');
 				}
 
-			});
+			})
+			// Comme `amountExcludingVat`
+			->acceptStored(['empty'], ['date', 'accountNumber', 'amountIncludingVat', 'amountExcludingVat', 'vatRate', 'vatAutoLiquidation', 'proofStatus'])
+			->refuseReplaced(fn(?float $vat): ?float => $vat ?? 0.0);
 
 		// Construit après le compte (CashLib::getPropertiesUpdate()) : le choix se décide sur le compte posté
 		$l->property('isWithoutProof')
@@ -1148,10 +1252,6 @@ class Cash extends CashElement {
 					? \account\AccountLabelLib::isChargeClass($this['accountNumber'])
 					: \proof\WithoutProofLib::isNotChargeAccount($this['accountNumber']);
 
-			})
-			// Une dépense sans justificatif ne déduit aucune TVA (`vatRate.withoutProof`), celle d'une acquisition non plus
-			->addAfterCheck('autoLiquidation', function(bool $isWithoutProof, \PropertyList $l): bool {
-				return ($isWithoutProof === FALSE or $this->isVatAutoLiquidationKept($l) === FALSE);
 			});
 
 		$l->property('accountNumber')
@@ -1246,14 +1346,30 @@ class Cash extends CashElement {
 				return $this->isCashReceiptsNature($accountNumber);
 
 			})
+			// À part de `empty`, dont la dispense laisserait renvoyer ce vide : une ligne validée ne se rouvre que pour
+			// recevoir son numéro. L'associé envoyé avec lui, qui le donne, est jugé par `associate.empty`
+			->addAfterCheck('completion', function(?string $accountNumber, \PropertyList $l): bool {
+
+				if(
+					$accountNumber === NULL and
+					$this->acceptAccountCompletion() and
+					($l->hasProperty('associate') and $this->requireAssociateAccount()) === FALSE
+				) {
+					throw new \FailException('cash\Cash::accountNumber.'.($this->acceptCashReceiptsNature() ? 'cashReceiptsNature' : 'empty'));
+				}
+
+				return TRUE;
+
+			})
 			->addAfterCheck('empty', function(?string &$accountNumber, \PropertyList $l) {
 
 				if($this->acceptAssociationFunds()) {
 					return $accountNumber !== NULL;
 				}
 
+				// Sans compte ni associé, le refus est déjà dit sous le champ de l'associé (`associate.empty`)
 				if($this->requireAssociateAccount()) {
-					return ($accountNumber !== NULL or ($l->isBuilt('associate') and $this['associate']->notEmpty()));
+					return ($accountNumber !== NULL or ($l->isBuilt('associate') and $this['associate']->notEmpty()) or $l->isInvalid('associate'));
 				}
 
 				// La ligne validée ne rouvre que son numéro : l'enregistrer vide ne ferait rien
@@ -1309,7 +1425,27 @@ class Cash extends CashElement {
 				return \account\AccountLib::askByClass($accountNumber, eFinancialYear: $eFinancialYear)->notEmpty();
 
 			})
-			->addAfterCheck('missingProof', fn(?string $accountNumber, \PropertyList $l): bool => $this->checkMissingProof('accountNumber', $accountNumber, $l));
+			->addAfterCheck('missingProof', fn(?string $accountNumber, \PropertyList $l): bool => $this->checkMissingProof($accountNumber, $l))
+			// Une opération enregistrée avant que son numéro ou sa nature soit demandé. `requireAccount()` lit aussi si le cahier
+			// tient ses comptes, que cette route ne modifie pas
+			->acceptStored(['cashReceiptsNature', 'empty'], ['date', 'amountIncludingVat', 'associate'])
+			// Le compte de l'associé envoyé l'emporte sur un numéro qui n'est pas à lui (`CashLib::update()`). Hors de tout
+			// exercice, aucun compte ne s'ouvre à un associé, et l'écriture refuse avec ou sans numéro
+			->refuseReplaced(function(?string $accountNumber, \PropertyList $l): ?string {
+
+				if(
+					$l->isBuilt('associate') and
+					$this['associate']->notEmpty() and
+					$this->requireAssociateAccount() and
+					\financialYear\FinancialYearLib::getByDate($this['date'])->notEmpty() and
+					$this->isAssociateAccount($accountNumber) === FALSE
+				) {
+					return NULL;
+				}
+
+				return $accountNumber;
+
+			});
 
 	}
 

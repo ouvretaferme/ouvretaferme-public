@@ -2,10 +2,13 @@
 namespace pass;
 
 /**
- * « Noter le règlement » de l'échéancier d'un abonnement : un seul, sur la première échéance non réglée, en retard ou
- * à venir, et il ouvre le panneau de règlement de la vente sur une ligne neuve à Payé (`selling/sale:updatePayment`
- * avec `new`). Sans `new`, le panneau reste celui de tous ses autres appelants. Le champ « Règlement » rendu de
- * nouveau par `pass/pass:payments` sait s'il sert l'ajout de plusieurs abonnés.
+ * « Noter le règlement » de la fiche d'un abonnement : un seul, au pied du bloc « Règlements », et il ouvre le panneau de
+ * règlement de la vente sur une ligne neuve à Payé (`selling/sale:updatePayment` avec `new`). Sans `new`, le panneau reste
+ * celui de tous ses autres appelants. Marqué « Ne sera pas payé », l'abonnement garde ce lien : un règlement noté lève la
+ * marque.
+ * Ouvert par-dessus la fiche, le panneau la laisse se recharger avec son adresse, donc avec la vue et la recherche où son
+ * retour ramène ; rendu seul, il mène à elle.
+ * Le champ « Règlement » rendu de nouveau par `pass/pass:payments` sait s'il sert l'ajout de plusieurs abonnés.
  *
  * Le rendu n'est lu que pour ce qui se suit ou se poste : l'adresse du lien, et l'état et le montant de chaque ligne
  * du formulaire des règlements.
@@ -42,7 +45,7 @@ class PaymentNoteTest extends PassFixtureTest {
 		$this->assertTrue($ePass['cPayment'][1]['paid'], 'prémisse : la 1re échéance est réglée');
 		$this->assertFalse($ePass['cPayment'][2]['late'], 'prémisse : la 2e est à venir');
 
-		$this->assertEquals([0, 1, 0], $this->countNotes($ePass), 'le lien est sur la 2e échéance, à venir');
+		$this->assertEquals(1, $this->countNotes($ePass), 'un lien au pied des règlements, la 2e échéance à venir');
 
 	}
 
@@ -58,11 +61,94 @@ class PaymentNoteTest extends PassFixtureTest {
 		$this->assertTrue($ePass['cPayment'][1]['late'] and $ePass['cPayment'][2]['late'], 'prémisse : deux échéances en retard');
 		$this->assertFalse($ePass['cPayment'][3]['late'], 'prémisse : la 3e à venir');
 
-		$this->assertEquals([1, 0, 0], $this->countNotes($ePass), 'un seul lien, sur la première échéance non réglée');
+		[, $html] = $this->renderRecordHead($ePass);
 
-		$rows = $this->getRows($ePass);
-		$this->assertTrue(str_contains($rows[1], 'pass/payment:doRemind'), 'la 2e échéance en retard garde sa relance');
-		$this->assertFalse(str_contains($rows[2], 'pass/payment:doRemind'), 'la 3e, à venir, n\'a pas de relance');
+		$this->assertEquals([1, 1], [count($this->getRecordUrls($ePass)), $this->countNotes($ePass)], 'un seul lien sur la fiche, pour les deux échéances en retard');
+		$this->assertEquals(1, substr_count($html, 'pass/payment:doRemind'), 'et une seule relance, celle de la plus ancienne');
+		$this->assertEquals((string)$cPayment[1]['id'], $this->findRendered($html, '[data-ajax="/pass/payment:doRemind"]')->getAttribute('post-id'), 'la 1re échéance');
+
+	}
+
+	/**
+	 * En une fois, la fiche porte un seul lien vers le règlement de la vente (`new`, `origin`), l'échéance à venir comme le
+	 * jour de la première livraison. Il ouvre le panneau à Payé, au prix de l'abonnement ; un moyen choisi sans règlement n'y
+	 * change rien, ni un règlement en plusieurs fois. Marquée « Ne sera pas payée », la vente garde le lien. Une vente
+	 * annulée par la résiliation et une vente facturée n'en ont pas. « Changer le règlement » ouvre le même panneau sans
+	 * `new` (`RecordSettle`).
+	 */
+	public function testNoteOnRecord(): void {
+
+		// Un samedi : la première livraison de l'offre, et l'échéance de ce jour, tombent le mardi qui vient
+		$this->setClock('2026-12-05 12:00:00');
+
+		$ePass = $this->subscribe($this->createOffer());
+		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+		$url = '/selling/sale:updatePayment?id='.$eSale['id'].'&new=1&origin=pass';
+
+		$this->assertEquals([$url], $this->getRecordUrls($ePass), 'en une fois, un seul lien');
+		$this->assertEquals(1, $this->countNotes($ePass), 'au pied des règlements');
+
+		$this->setClock('2026-12-08 12:00:00');
+
+		$this->assertEquals([$url], $this->getRecordUrls($ePass), 'le jour de la première livraison, un seul lien aussi');
+		$this->assertEquals(1, $this->countNotes($ePass), 'à la même place');
+
+		$this->setClock('2026-12-05 12:00:00');
+
+		$this->assertEquals([[\payment\Payment::PAID, '30.00']], $this->getLines($eSale, TRUE), 'le panneau s\'ouvre à Payé, au prix de l\'abonnement');
+
+		\payment\PaymentTransactionLib::updateNeverPaid($eSale);
+
+		$this->assertEquals(\selling\Sale::NEVER_PAID, \selling\SaleLib::getById($eSale['id'])['paymentStatus'], 'décor : la vente ne sera pas payée');
+		$this->assertEquals([$url], $this->getRecordUrls($ePass), 'un règlement noté lève la marque : le lien reste');
+		$this->assertEquals(1, $this->countNotes($ePass), 'à la même place, plus aucune échéance n\'y étant réclamée');
+
+		$ePassPending = $this->subscribe($this->createOffer());
+		\payment\PaymentTransactionLib::updateNotPaidMethod(\selling\SaleLib::getById($ePassPending['sale']['id']), \payment\MethodLib::getById($this->getPaid(\Clock::date())['method']));
+
+		$this->assertEquals([\payment\Payment::NOT_PAID], \selling\SaleLib::getById($ePassPending['sale']['id'])['cPayment']->getColumn('status'), 'décor : un moyen choisi, rien de réglé');
+		$this->assertEquals(['/selling/sale:updatePayment?id='.$ePassPending['sale']['id'].'&new=1&origin=pass'], $this->getRecordUrls($ePassPending), 'un moyen choisi, le même lien, et lui seul');
+
+		$ePassCanceled = $this->subscribe($this->createOffer());
+
+		$this->assertTrue(PassLib::cancel(new Pass(['id' => $ePassCanceled['id'], 'canceledReason' => NULL, 'cancelEnd' => 0])), 'décor : résilié sans livraison prise');
+		$this->assertEquals(\selling\Sale::CANCELED, \selling\SaleLib::getById($ePassCanceled['sale']['id'])['preparationStatus'], 'décor : la vente est annulée');
+		$this->assertEquals([], $this->getRecordUrls($ePassCanceled), 'la vente annulée ne reçoit plus de règlement');
+
+		$ePassSeveral = $this->subscribe($this->createOffer(), ['payments' => 3]);
+
+		$this->assertEquals(['/selling/sale:updatePayment?id='.$ePassSeveral['sale']['id'].'&new=1&origin=pass'], $this->getRecordUrls($ePassSeveral), 'en plusieurs fois, un seul lien');
+		$this->assertEquals(1, $this->countNotes($ePassSeveral), 'au pied des règlements');
+
+		$ePassPaid = $this->subscribe($this->createOffer(), $this->getPaid(\Clock::date()));
+
+		$this->assertTrue(\selling\SaleLib::getById($ePassPaid['sale']['id'])['invoice']->notEmpty(), 'décor : réglé, l\'abonnement est facturé');
+		$this->assertEquals([], $this->getRecordUrls($ePassPaid), 'la vente facturée ne reçoit plus de règlement');
+
+	}
+
+	/**
+	 * La fiche d'une ferme école se lit de tout compte connecté, qui n'écrit pas dans ses ventes : le lien ne se rend qu'à
+	 * qui note un règlement. Jugé sur le lien seul : la structure du décor n'est pas une ferme école.
+	 */
+	public function testNoteReaderOnly(): void {
+
+		$eSale = \selling\SaleLib::getById($this->subscribe($this->createOffer())['sale']['id']);
+		$getNoteLink = fn(): string => new \ReflectionMethod(PassUi::class, 'getNoteLink')->invoke(NULL, $eSale);
+
+		$this->assertTrue($eSale->acceptUpdatePayment(), 'décor : la vente reçoit un règlement');
+		$this->assertTrue(str_contains($getNoteLink(), '/selling/sale:updatePayment?id='.$eSale['id'].'&new=1&origin=pass"'), 'témoin : qui écrit dans les ventes a le lien');
+
+		$eUserOnline = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline($this->getUser());
+		\structure\MemberLib::clearCache();
+
+		try {
+			$this->assertEquals('', $getNoteLink(), 'un compte sans la structure ne l\'a pas');
+		} finally {
+			\user\ConnectionLib::setOnline($eUserOnline);
+			\structure\MemberLib::clearCache();
+		}
 
 	}
 
@@ -152,66 +238,89 @@ class PaymentNoteTest extends PassFixtureTest {
 	}
 
 	/**
-	 * Réglée en entier, la souscription est facturée et son panneau ne se recharge plus : l'enregistrement ouvre une page.
-	 * Ouvert depuis la fiche de l'abonnement (`origin`), il y ramène ; d'ailleurs, il ouvre la vente comme avant.
+	 * Une fiche ouverte depuis « Reste dû » et un nom cherchés ensemble, où le règlement se note par le panneau que son lien
+	 * ouvre par-dessus elle : le retour de la fiche où l'on arrive mène encore à cette recherche.
 	 */
-	public function testRedirectOrigin(): void {
+	public function testNoteKeepsView(): void {
 
-		$redirect = function(string $origin): array {
+		$this->setClock('2026-12-05 12:00:00');
 
-			$ePass = $this->subscribe($this->createOffer());
-			$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+		$ePass = $this->subscribe($this->createOffer());
 
-			$action = $this->runOpen(fn() => $this->runPage('selling/sale', 'doUpdatePaymentCollection', 'POST', [
-				'id' => $eSale['id'],
-				'origin' => $origin,
-				'payment' => ['', ''],
-				'method' => [$this->getPaid(\Clock::date())['method'], ''],
-				'status' => [\payment\Payment::PAID, ''],
-				'amountIncludingVat' => ['30', ''],
-				'paidAt' => [\Clock::date(), '']
-			]));
+		$this->setClock('2026-12-08 12:00:00');
 
-			$this->assertEquals(\RedirectAction::class, get_class($action), 'la souscription réglée en entier ouvre une page');
+		[, $html] = $this->renderView('pass/index', '/ferme/{id}/abonnements', ['id' => (string)$this->eStructure['id'], 'search' => $ePass['customer']->getName(), 'due' => 'owed']);
 
-			return [
-				new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action),
-				PassUi::url($ePass),
-				\selling\SaleUi::url($eSale)
-			];
+		$url = $this->findRendered($html, 'a[href^="'.PassUi::url($ePass).'?"]')->getAttribute('href');
+		$back = '/ferme/'.$this->eStructure['id'].'/abonnements?'.http_build_query(['tab' => 'passes', 'search' => $ePass['customer']->getName(), 'due' => 'owed']);
 
-		};
+		[$data, $html] = $this->openRecord($ePass, $url);
 
-		// Le lien de la fiche porte l'origine (`countNotes()`), que le formulaire réémet
-		$eSale = \selling\SaleLib::getById($this->subscribe($this->createOffer())['sale']['id']);
-		$data = $this->getPanelData($eSale, TRUE);
+		$this->assertEquals($back, $data->back, 'témoin : ouverte depuis la vue, la fiche y ramène');
 
-		$getBefore = $_GET;
-		$_GET['origin'] = 'pass';
+		parse_str(explode('?', $this->findRendered($html, 'a[href^="/selling/sale:updatePayment?"]')->getAttribute('href'))[1], $get);
 
-		try {
-			$html = new \selling\SaleUi()->updatePayment($data->e, $data->cInvoiceDeposit, $data->paymentNext, $data->paymentSteps, $data->paymentNew)->body;
-		} finally {
-			$_GET = $getBefore;
-		}
+		// Vendu un autre jour, l'abonnement laisse la date du règlement à choisir
+		$input = $this->payFirstLine($this->readPanelForm($this->renderPanel('selling/sale', 'updatePayment', $get, 'ajax')), 30.0);
+		$input['paidAt'][0] = \Clock::date();
 
-		$this->assertEquals(1, preg_match('/<input[^>]*name="origin"[^>]*value="pass"/', $html), 'le formulaire poste l\'origine du lien');
+		$action = $this->postSalePanel($input);
 
-		[$url, $urlPass] = $redirect('pass');
-		$this->assertEquals($urlPass.'?success=selling\\Sale::updatedPayment', $url, 'depuis la fiche de l\'abonnement, la fiche');
+		$this->assertEquals(\selling\Sale::PAID, \selling\SaleLib::getById($ePass['sale']['id'])['paymentStatus'], 'le règlement est noté');
 
-		[$url, , $urlSale] = $redirect('');
-		$this->assertEquals($urlSale.'?success=selling\\Sale::updatedPayment', $url, 'sans origine, la vente');
+		// Rechargée, la fiche garde son adresse ; une redirection porte la sienne
+		$urlAfter = ($action instanceof \RedirectAction) ? $this->describeAction($action)[1] : $url;
+
+		$this->assertEquals([$url, $back], [$urlAfter, $this->openRecord($ePass, $urlAfter)[0]->back], 'la fiche garde son adresse, et son retour la vue et la recherche');
 
 	}
 
 	/**
-	 * Résilié après une livraison faite et sans rien réglé, l'abonnement est facturé : la finale émise par la résiliation
-	 * porte la souscription entière, l'avoir en déduit les livraisons annulées, et l'échéance qui reste dit ce que le
-	 * client doit. La vente facturée ne reçoit plus de règlement (`\selling\Sale::acceptUpdatePayment()`) : « Noter le
-	 * règlement » ouvre le panneau de la finale, au montant de l'échéance et non au net de la facture, et l'enregistrement
-	 * ramène à la fiche, où l'échéance est réglée. Tant que la finale attend sa génération, elle ne reçoit pas de
-	 * règlement, et l'échéance n'a pas de geste.
+	 * Rendu seul, le panneau de la vente poste l'origine que porte le lien de la fiche et mène à elle, comme celui de la
+	 * facture (`testNoteOnInvoicedDebt()`) : rechargé sur sa propre adresse, il proposerait un second règlement, vide. Ouvert
+	 * par-dessus la fiche ou depuis la vente, il recharge la page, et l'origine postée pour une vente ordinaire ne mène à
+	 * aucune fiche. Réglée en entier, la souscription n'est pas facturée.
+	 */
+	public function testReloadOrigin(): void {
+
+		$settle = function(\selling\Sale $eSale, float $amount, string $origin): array {
+
+			$action = $this->runOpen(fn() => $this->runPage('selling/sale', 'doUpdatePaymentCollection', 'POST', [
+				'id' => (string)$eSale['id'],
+				'origin' => $origin,
+				'payment' => ['', ''],
+				'method' => [$this->getPaid(\Clock::date())['method'], ''],
+				'status' => [\payment\Payment::PAID, ''],
+				'amountIncludingVat' => [(string)$amount, ''],
+				'paidAt' => [\Clock::date(), '']
+			]));
+
+			$eSale = \selling\SaleLib::getById($eSale['id']);
+
+			return [$this->describeAction($action), $eSale['paymentStatus'], $eSale['invoice']->empty()];
+
+		};
+
+		$ePass = $this->subscribe($this->createOffer());
+
+		$this->assertEquals(['pass', ''], $this->readOrigins('selling/sale', $ePass['sale']), 'le formulaire poste l\'origine du lien, rendu seul et pas par-dessus la fiche');
+		$this->assertEquals('', $this->readPanelForm($this->renderSalePanel($ePass['sale']))['origin'], 'ouvert depuis la vente, aucune');
+
+		$reloaded = [[\ReloadAction::class, 'Sale::updatedPayment'], \selling\Sale::PAID, TRUE];
+
+		$this->assertEquals([[\RedirectAction::class, PassUi::url($ePass).'?success=selling\\Sale::updatedPayment', 'HTTP/1.1 302 Found'], \selling\Sale::PAID, TRUE], $settle($ePass['sale'], 30.0, 'pass'), 'rendu seul, il mène à la fiche, la vente réglée et sans facture');
+		$this->assertEquals($reloaded, $settle($this->subscribe($this->createOffer())['sale'], 30.0, ''), 'par-dessus la fiche ou depuis la vente, la page se recharge');
+		$this->assertEquals($reloaded, $settle($this->createOrdinarySale(), 12.0, 'pass'), 'une vente ordinaire n\'a pas de fiche, la page se recharge');
+
+	}
+
+	/**
+	 * Facturé après une livraison faite et sans rien réglé, puis résilié : la facture porte la souscription entière, l'avoir
+	 * de la résiliation en déduit les livraisons annulées, et l'échéance qui reste dit ce que le client doit. La vente
+	 * facturée ne reçoit plus de règlement (`\selling\Sale::acceptUpdatePayment()`) : « Noter le règlement » ouvre le
+	 * panneau de la finale, au montant de l'échéance et non au net de la facture, et l'enregistrement ramène à la fiche, où
+	 * l'échéance est réglée. Tant que la finale attend sa génération, elle ne reçoit pas de règlement : le bouton est
+	 * éteint, et la fiche dit qu'elle est en cours de création.
 	 */
 	public function testNoteOnInvoicedDebt(): void {
 
@@ -219,6 +328,7 @@ class PaymentNoteTest extends PassFixtureTest {
 
 		$eDelivery = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 1)->first();
 		$this->assertTrue(DeliveryLib::done($eDelivery), 'prémisse : la 1re livraison est faite');
+		self::createInvoices($ePass['sale']);
 
 		$this->assertTrue(PassLib::cancel(new Pass(['id' => $ePass['id'], 'canceledReason' => 'Déménagement', 'cancelEnd' => $eDelivery['id']])), 'prémisse : résilié après la livraison faite');
 
@@ -231,20 +341,27 @@ class PaymentNoteTest extends PassFixtureTest {
 		$due = PaymentLib::getDue($ePassRead, $eSale);
 
 		$this->assertTrue($due > 0.0 and $due < $eInvoice['netPriceIncludingVat'], 'prémisse : le dû est sous le net de la finale, l\'avoir en déduit une part');
-		$this->assertEquals([0], $this->countNotesBy($ePassRead, 'updatePayment?id='), 'finale en attente de génération : l\'échéance n\'a pas de geste');
+
+		$creation = s("Facture en cours de création");
+		$block = $this->getPaymentsBlock($ePass);
+
+		$this->assertEquals([FALSE, TRUE, TRUE], [str_contains($block, 'updatePayment?id='), str_contains($block, 'disabled">'.s("Noter le règlement").'<'), str_contains($block, $creation)], 'finale en attente de génération : le geste est éteint, avec sa cause');
 
 		PassFixtureTest::setGenerated($eInvoice);
 
 		$url = '/selling/invoice:updatePayment?id='.$eInvoice['id'].'&new=1&origin=pass';
 
-		$ePassRead = $this->getPass($ePass);
-		$this->assertEquals([1], $this->countNotesBy($ePassRead, $url), 'finale générée : l\'échéance ouvre le panneau de la finale');
+		$block = $this->getPaymentsBlock($ePass);
+
+		$this->assertEquals([1, FALSE], [substr_count($block, $url), str_contains($block, $creation)], 'finale générée : le bouton ouvre le panneau de la finale');
+		$this->assertEquals(1, substr_count($this->renderRecordHead($ePass)[1], 'updatePayment?id='), 'et la fiche ne le répète pas');
 
 		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('selling/invoice', 'updatePayment', 'GET', ['id' => $eInvoice['id'], 'new' => 1])));
 
 		$this->assertEquals($due, $data->paymentNext, 'le panneau propose le montant de l\'échéance');
 		$this->assertEquals([1, $due], [$data->ePassPayment['position'], $data->ePassPayment['amountLeft']], 'et porte son nom');
 		$this->assertEquals([[\payment\Payment::PAID, number_format($due, 2, '.', '')]], $this->getLinesOf(new \selling\InvoiceUi()->updatePayment($data->e, $data->cInvoiceDeposit, $data->paymentNext, $data->paymentNew)->body), 'une ligne à Payé, au montant de l\'échéance');
+		$this->assertEquals(['pass', ''], $this->readOrigins('selling/invoice', $eInvoice), 'rendu seul, il poste l\'origine du lien, et pas par-dessus la fiche');
 
 		$action = $this->runOpen(fn() => $this->runPage('selling/invoice', 'doUpdatePaymentCollection', 'POST', [
 			'id' => $eInvoice['id'],
@@ -264,10 +381,17 @@ class PaymentNoteTest extends PassFixtureTest {
 		$ePassRead = $this->getPass($ePass);
 
 		$this->assertEquals([TRUE], array_values($ePassRead['cPayment']->getColumn('paid')), 'l\'échéance est réglée');
-		$this->assertEquals([0], $this->countNotesBy($ePassRead, 'updatePayment?id='), 'plus rien à noter');
 
-		// L'avoir et le règlement de l'échéance soldent la finale (`\selling\Invoice::acceptUpdatePaymentUnsettled()`)
-		$this->assertTrue($this->runOpen(fn() => $this->runPage('selling/invoice', 'updatePayment', 'GET', ['id' => $eInvoice['id'], 'new' => 1])) instanceof \NotExpectedAction, 'rouvert par son adresse, le panneau de la finale soldée se refuse');
+		$html = $this->renderRecordHead($ePass)[1];
+
+		$this->assertEquals([FALSE, TRUE], [str_contains($html, '&new=1'), str_contains($html, '/selling/invoice:updatePayment?id='.$eInvoice['id'].'&origin=pass"')], 'plus rien à noter, le règlement noté se change');
+
+		// L'avoir et le règlement de l'échéance soldent la finale : son panneau corrige ce règlement
+		// (`\selling\Invoice::acceptCorrectPayment()`), sans en proposer un autre
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('selling/invoice', 'updatePayment', 'GET', ['id' => $eInvoice['id'], 'new' => 1])));
+
+		$this->assertFalse($data->paymentNew, 'rouvert par la même adresse, le panneau de la finale soldée n\'ajoute pas de ligne');
+		$this->assertEquals([[\payment\Payment::PAID, number_format($due, 2, '.', '')]], $this->getLinesOf(new \selling\InvoiceUi()->updatePayment($data->e, $data->cInvoiceDeposit, $data->paymentNext, $data->paymentNew)->body), 'il ne montre que le règlement noté');
 
 	}
 
@@ -281,11 +405,8 @@ class PaymentNoteTest extends PassFixtureTest {
 			'payments' => 3,
 		];
 
-		// La fonctionnalité Abonnements, que `acceptSubscribe()` exige, comme dans Renew : écrite sans build(),
-		// l'interrupteur refusant une structure hors de `PassSetting::STRUCTURES`, refus qui n'est pas le sujet
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-		$eFeature['hasContracts'] = TRUE;
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+		// La fonctionnalité Abonnements, que `acceptSubscribe()` exige
+		$this->setContracts();
 
 		$action = $this->runOpen(fn() => $this->runPage('pass/pass', 'payments', 'POST', $input + ['collection' => 1]));
 		$this->assertTrue($this->getViewData($action)->collection, 'le panneau de plusieurs abonnés le dit à la route');
@@ -293,29 +414,46 @@ class PaymentNoteTest extends PassFixtureTest {
 
 	}
 
-	// Le nombre de liens « Noter le règlement » de chaque échéance, qui ouvrent le panneau à Payé
-	private function countNotes(Pass $ePass): array {
+	// La fiche de l'abonnement, ouverte à une adresse que le produit rend
+	private function openRecord(Pass $ePass, string $url): array {
 
-		$url = '/selling/sale:updatePayment?id='.$ePass['sale']['id'].'&new=1&origin=pass';
+		parse_str((string)parse_url($url, PHP_URL_QUERY), $input);
 
-		return array_map(fn(string $row) => substr_count($row, $url), $this->getRows($ePass));
+		return $this->renderView('pass/pass', '/abonnement/{id}', ['id' => (string)$ePass['id']] + $input);
 
 	}
 
-	// Le nombre de rangs d'échéance qui portent `$needle`
-	private function countNotesBy(Pass $ePass, string $needle): array {
-		return array_map(fn(string $row) => substr_count($row, $needle), $this->getRows($ePass));
+	/**
+	 * L'origine que poste le panneau ouvert à l'adresse de « Noter le règlement », rendu seul puis par-dessus la fiche.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	private function readOrigins(string $page, \selling\Sale|\selling\Invoice $e): array {
+
+		$get = ['id' => (string)$e['id'], 'new' => '1', 'origin' => 'pass'];
+
+		return array_map(fn(string $requestedWith) => $this->readPanelForm($this->renderPanel($page, 'updatePayment', $get, $requestedWith))['origin'], ['http', 'ajax']);
+
 	}
 
-	// La fiche lit les échéances complétées par la carte (`PassLib::fillCard()`), avant de les rendre
-	private function getRows(Pass $ePass): array {
+	// Le nombre de liens « Noter le règlement » du bloc « Règlements », qui ouvrent le panneau à Payé
+	private function countNotes(Pass $ePass): int {
+		return substr_count($this->getPaymentsBlock($ePass), '/selling/sale:updatePayment?id='.$ePass['sale']['id'].'&new=1&origin=pass');
+	}
 
-		PassLib::fillCard($ePass);
+	// Les adresses que « Noter le règlement » ouvre sur la vente, dans toute la fiche de l'abonnement
+	private function getRecordUrls(Pass $ePass): array {
 
-		$html = new \ReflectionMethod(PassUi::class, 'getPayments')->invoke(new PassUi(), $ePass, TRUE);
+		[, $html] = $this->renderView('pass/pass', '/abonnement/{id}', ['id' => (string)$ePass['id']]);
 
-		return array_slice(explode('<div class="util-table-row', $html), 1);
+		preg_match_all('/href="(\/selling\/sale:updatePayment\?id='.$ePass['sale']['id'].'&new=1[^"]*)"/', $html, $matches);
 
+		return $matches[1];
+
+	}
+
+	private function getPaymentsBlock(Pass $ePass): string {
+		return $this->getRecordBlock($this->renderRecordHead($ePass)[1], s("Règlements"));
 	}
 
 	private function getPass(Pass $ePass): Pass {

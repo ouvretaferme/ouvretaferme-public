@@ -148,19 +148,32 @@ class VariantLib {
 	// « Activer les variantes » : le produit devient sa première variante et un principal neuf
 	// naît autour de lui. Il garde son id ; le principal n'accepte aucune vente (acceptSell()).
 	/**
-	 * Commun si les deux lignes portent le même prix sur les deux canaux ET la même unité : un prix
-	 * commun entre la botte et le kilo vendrait une botte au prix d'un kilo.
+	 * Commun si les deux lignes portent la même unité ET les mêmes valeurs sur tout ce qu'un prix de famille
+	 * impose : un prix commun entre la botte et le kilo vendrait une botte au prix d'un kilo, et un colis
+	 * différent serait remplacé par celui de la famille. Un champ que la seconde ligne n'a pas construit prendra
+	 * la valeur de la première, il ne les sépare pas.
 	 */
 	public static function getFirstPriceMode(Product $eProductFirst, Product $eProductSecond): string {
 
 		$eProductFirst->expects(['privatePrice', 'proPrice', 'unit']);
 		$eProductSecond->expects(['privatePrice', 'proPrice', 'unit']);
 
-		return (
-			$eProductFirst['privatePrice'] === $eProductSecond['privatePrice'] and
-			$eProductFirst['proPrice'] === $eProductSecond['proPrice'] and
-			$eProductFirst['unit']->is($eProductSecond['unit'])
-		) ? Product::SHARED : Product::VARIANT;
+		if($eProductFirst['unit']->is($eProductSecond['unit']) === FALSE) {
+			return Product::VARIANT;
+		}
+
+		foreach(Product::VARIANT_PRICE as $property) {
+
+			if(
+				$eProductSecond->offsetExists($property) and
+				$eProductFirst[$property] !== $eProductSecond[$property]
+			) {
+				return Product::VARIANT;
+			}
+
+		}
+
+		return Product::SHARED;
 
 	}
 
@@ -214,14 +227,21 @@ class VariantLib {
 
 		$e->expects(['id', 'structure', 'variantOf', 'variants']);
 
-		if($e->acceptEnableVariants() === FALSE) {
+		Product::model()->beginTransaction();
+
+		// La garde se juge sous verrou : deux activations simultanées créeraient sinon deux principaux,
+		// dont le premier garderait une variante qu'aucune ligne ne porte.
+		// Aucune écriture n'a eu lieu avant un refus : commit() ferme sans vider la transaction d'un appelant.
+		if(
+			Product::model()->reloadForUpdate($e, ['variantOf', 'variants']) === FALSE or
+			$e->acceptEnableVariants() === FALSE
+		) {
+			Product::model()->commit();
 			Product::fail('enableVariants');
 			return new Product();
 		}
 
 		$eProduct = ProductLib::getById($e['id'], ProductElement::getSelection());
-
-		Product::model()->beginTransaction();
 
 		// La référence reste au produit : la déplacer repointerait les imports CSV vers le
 		// principal. Les comptes sont copiés, synchronizeVariantOf() les abandonnant ensuite.
@@ -289,15 +309,20 @@ class VariantLib {
 
 		$e->expects(['id', 'variantOf', 'variants']);
 
-		if($e->acceptDisableVariants() === FALSE) {
+		Product::model()->beginTransaction();
+
+		// Jugé sous verrou, comme enable() : une seconde variante ajoutée entre-temps resterait sans principal
+		if(
+			Product::model()->reloadForUpdate($e, ['variantOf', 'variants']) === FALSE or
+			$e->acceptDisableVariants() === FALSE
+		) {
+			Product::model()->commit();
 			Product::fail('disableVariants');
 			return new Product();
 		}
 
 		$eProductPrincipal = ProductLib::getById($e['id'], ProductElement::getSelection());
 		$eProductVariant = self::getByVariantOf($e)->first();
-
-		Product::model()->beginTransaction();
 
 		$properties = array_merge(
 			['variantOf', 'variantPosition'],

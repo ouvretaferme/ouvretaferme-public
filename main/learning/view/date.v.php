@@ -95,13 +95,13 @@ new JsonView('doUpdateEnrollmentPaused', function($data, AjaxTemplate $t) {
 
 });
 
-// La durée d'une date finie changée sur place : le tableau des places et la durée de la fiche.
+// La durée d'une date finie changée sur place : le tableau des places et la durée du suivi.
 new JsonView('minutes', function($data, AjaxTemplate $t) {
 
 	$ui = new \learning\DateEnrollmentUi();
 
 	$t->qs('#learning-date-places')->outerHtml($ui->getPlaces($data->e, $data->cDateEnrollment));
-	$t->qs('#learning-date-record-list .util-quick[post-property="minutes"]')->outerHtml($ui->getDuration($data->e));
+	$t->qs('#learning-date-follow .util-quick[post-property="minutes"]')->outerHtml($ui->getDuration($data->e));
 
 });
 

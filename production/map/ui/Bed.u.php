@@ -251,7 +251,7 @@ class BedUi {
 		// Toujours « + Poser » : ce que la planche porte déjà ne change rien au
 		// geste, et annoncer un reste laissait croire que le bouton en dépendait.
 		return [
-			'label' => s("+ Ajouter").self::getFamilyLast($eBed),
+			'label' => \series\PlaceGardenUi::getPoseLabel().self::getFamilyLast($eBed),
 			'left' => round($target[0], 2),
 			'width' => round($target[1] - $target[0], 2),
 			'faint' => FALSE,
@@ -654,11 +654,7 @@ class BedUi {
 					['data-wrapper' => 'width length alleyWidth']
 				);
 
-				$h .= $form->group(
-					s("Exploitée"),
-					new SeasonUi()->getField($form, $eBed),
-					['data-wrapper' => 'seasonFirst seasonLast']
-				);
+				$h .= new SeasonUi()->getField($form, $eBed, s("Exploitée"));
 
 				$h .= $form->group(
 					content: $form->submit(s("Enregistrer"))
@@ -746,26 +742,10 @@ class BedUi {
 
 	}
 
-	// Les mêmes dimensions en trois groupes, le libellé au-dessus de chaque champ, pour une colonne trop étroite pour leurs libellés en préfixe
-	public function getSizeGroups(\util\FormUi $form, Bed $eBed): string {
-
-		$h = '<div class="bed-write-size">';
-			foreach(['length', 'width', 'alleyWidth'] as $property) {
-				$h .= $form->dynamicGroup($eBed, $property, function(\PropertyDescriber $d) {
-					$d->prepend = NULL;
-				});
-			}
-			$h .= $this->getSizeArea(0);
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
 	protected function getSizeArea(float $area): string {
 
 		$h = '<div class="bed-write-size-area" data-area="'.$area.'">';
-			$h .= s("Surface de planche : {value} m²", '<span>'.$area.'</span>');
+			$h .= s("{value} m² par planche", '<span>'.$area.'</span>');
 		$h .= '</div>';
 
 		return $h;
@@ -809,7 +789,7 @@ class BedUi {
 
 	}
 
-	public function updateSeasonCollection(int $season, Plot $ePlot, \Collection $cBed, ?string $origin): \Panel {
+	public function updateSeasonCollection(int $season, Plot $ePlot, \Collection $cBed, Bed $eBedSeason, ?string $origin): \Panel {
 
 		MapboxUi::loadCartography();
 
@@ -824,17 +804,7 @@ class BedUi {
 
 			$h .= $this->updateCollection($form, $ePlot, $cBed);
 
-			$eBedField = new Bed([
-				'plot' => $ePlot,
-				'zone' => $ePlot['zone'],
-				'structure' => $ePlot['structure'],
-			]);
-
-			$h .= $form->group(
-				s("Exploité"),
-				new SeasonUi()->getField($form, $eBedField),
-				['data-wrapper' => 'seasonFirst seasonLast']
-			);
+			$h .= new SeasonUi()->getField($form, $eBedSeason, s("Exploité"));
 
 			$h .= $form->group(
 				content: $form->submit(s("Enregistrer"), ['class' => 'btn btn-secondary'])
@@ -913,7 +883,7 @@ class BedUi {
 
 			$h .= '<div class="util-block-info">';
 				$h .= '<h3>'.s("Échanger les séries entre deux planches").'</h3>';
-				$h .= '<p>'.s("Vous pouvez choisissez une deuxième planche avec laquelle toutes les séries de la saison {value} de la première planche seront échangées.", $season).'</p>';
+				$h .= '<p>'.s("Choisissez la deuxième planche. Toutes les séries de la saison {value} passeront d'une planche à l'autre.", $season).'</p>';
 			$h .= '</div>';
 
 			$bed1 = s("Zone {value}", '<b>'.encode($eBed['zone']['name'])).'</b>';

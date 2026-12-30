@@ -20,15 +20,18 @@ class CsvDateFormatTest extends \account\AccountingTest {
 
 		parent::setUp();
 
+		// Les biens de juin 2026 s'importent dans l'exercice ouvert du jour, qui doit être celui de leur mise en service
+		$this->setClock('2026-12-20 10:00:00');
+
 		$this->eStructure['eFinancialYear'] = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
 		\structure\Structure::getConnected()['eFinancialYear'] = $this->eStructure['eFinancialYear'];
 
 	}
 
-	private function upload(array $lines): array {
+	private function upload(array $lines, string $head = self::HEAD): array {
 
 		$file = tempnam(sys_get_temp_dir(), 'csv-').'.csv';
-		file_put_contents($file, implode("\n", array_merge([self::HEAD], $lines)));
+		file_put_contents($file, implode("\n", array_merge([$head], $lines)));
 
 		\Upload::simulate('csv', file_get_contents($file), 'test.csv');
 
@@ -226,6 +229,82 @@ class CsvDateFormatTest extends \account\AccountingTest {
 
 		$this->assertEquals(Asset::WITHOUT, $asset['economicMode'], 'le mode est celui du fichier');
 		$this->assertEquals(NULL, $asset['nonAmortizableAccount'], 'rien n\'a été changé, rien à signaler');
+
+	}
+
+	/**
+	 * Une ligne plus longue que l'en-tête garde ses valeurs : elle recevait les titres des colonnes à la place. Les cellules
+	 * vides qu'un tableur ajoute ne comptent pas, une cellule remplie barre l'import et se dit.
+	 */
+	public function testLineLongerThanTheHead(): void {
+
+		$line = '2154,Tracteur,1200.00,L,60,0,L,60,2026-06-23,2026-06-23,0';
+
+		$data = $this->upload([$line, $line.',,', $line.', ,oubli']);
+
+		$this->assertEquals([[], [], ['extraCells']], array_column($data['import'] ?? [], 'errors'), 'seule la cellule remplie est refusée');
+		$this->assertEquals(['Tracteur', 'Tracteur', 'Tracteur'], array_column($data['import'], 'description'), 'et chaque ligne garde ses valeurs');
+		$this->assertEquals(1, $data['errorsCount'], 'l\'import est barré');
+
+	}
+
+	/**
+	 * Une virgule décimale non protégée décale la ligne sans rien remplir après l'en-tête quand le dérogatoire est vide :
+	 * 100,50 de valeur résiduelle entrerait pour 100, avec 50 de dérogatoire que personne n'a saisis.
+	 */
+	public function testDecimalCommaShiftsIntoTheExcess(): void {
+
+		$head = self::HEAD.',excess_amortization';
+		$start = '2154,Tracteur,1200.00,L,60,700,L,60,2023-01-01,2023-01-01,';
+
+		$getErrors = fn(array $lines, string $head) => array_column($this->upload($lines, $head)['import'] ?? [], 'errors');
+
+		$this->assertEquals([['extraCells']], $getErrors([$start.'100,50,'], $head), 'la ligne décalée est refusée');
+		$this->assertEquals([[], []], $getErrors([$start.'100.50,', $start.'"100,50",'], $head), 'la même valeur lisible est acceptée');
+		$this->assertEquals([[]], $getErrors([$start.'100.50,,'], $head), 'une cellule vide en trop, sans dérogatoire, ne dit rien');
+
+		$this->assertEquals([['extraCells']], $getErrors([$start.'100,50,,'], $head.','), 'la ligne décalée l\'est aussi sous un séparateur final');
+
+	}
+
+	/** Un séparateur final sur toutes les lignes, en-tête compris, ne change rien à la lecture, dérogatoire donné ou non. */
+	public function testTrailingSeparatorOnEveryLine(): void {
+
+		$start = '2154,Tracteur,1200.00,L,60,0,L,60,2026-06-23,2026-06-23,100.50';
+
+		foreach([
+			'sans dérogatoire' => [self::HEAD.',', $start.','],
+			'plusieurs séparateurs' => [self::HEAD.',,,', $start.',,,'],
+			'colonne du dérogatoire' => [self::HEAD.',excess_amortization,', $start.',0,'],
+		] as $label => [$head, $line]) {
+
+			$import = $this->upload([$line], $head)['import'] ?? [];
+
+			$this->assertEquals([[]], array_column($import, 'errors'), $label.' : la ligne est lue sans erreur');
+			$this->assertEquals([100.5], array_column($import, 'residualValue'), $label.' : avec sa valeur');
+
+		}
+
+		$this->assertEquals([['extraCells']], array_column($this->upload([$start.',oubli'], self::HEAD.',')['import'] ?? [], 'errors'), 'une valeur sous une colonne sans titre reste refusée');
+
+	}
+
+	/** Lire le premier exercice trie une copie : la liste mémorisée reste du plus récent au plus ancien. */
+	public function testFirstFinancialYearLeavesTheListSorted(): void {
+
+		$getStartDates = fn() => \financialYear\FinancialYearLib::getAll()->getColumn('startDate');
+
+		$startDates = $getStartDates();
+
+		$this->assertTrue(count($startDates) > 1, 'plusieurs exercices');
+
+		AssetLib::getStartedBeforeFirstFinancialYear();
+		$this->assertEquals($startDates, $getStartDates(), 'après la lecture des fiches commencées avant');
+
+		$this->upload(['2154,Tracteur,1200.00,L,60,0,L,60,2026-06-23,2026-06-23,0']);
+		new Asset(['startDate' => '2026-06-23', 'economicDuration' => 60, 'economicMode' => Asset::LINEAR, 'status' => Asset::ONGOING])
+			->build(['startDate', 'economicMode', 'economicDuration', 'resumeDate'], ['startDate' => '2026-06-23', 'economicMode' => Asset::LINEAR, 'economicDuration' => 60, 'economicDurationScale' => 'month', 'resumeDate' => NULL]);
+		$this->assertEquals($startDates, $getStartDates(), 'après la saisie d\'une fiche');
 
 	}
 

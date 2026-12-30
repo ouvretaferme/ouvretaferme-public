@@ -103,68 +103,57 @@ class ReferenceLib extends ReferenceCrud {
 
 		$stats = ['farms' => count($rows), 'rows' => 0, 'dropped' => 0, 'declaredOnly' => 0, 'observedOnly' => 0, 'both' => 0];
 
+		$cReference = self::aggregate($date, $rows, $stats);
+
+		if($write === FALSE) {
+			return $stats;
+		}
+
 		// Le détail par structure ne se garde que `DAILY_RETENTION` jours : le reconstruire pour une
 		// date ancienne reviendrait à écrire cent mille lignes que la purge effacerait
 		// dans la foulée. La reconstitution d'historique s'en passe donc — et elle le
 		// peut, `getDaily()` repartant des suggestions et des ventes et ne lisant
 		// jamais ReferenceDaily, qui n'est qu'une sortie. Un rejeu au-delà de la
 		// rétention rend donc bien un arrêté complet.
-		if($write and $daily) {
+		$cDaily = $daily ? self::buildDaily($date, $rows) : new \Collection();
 
-			ReferenceDaily::model()->whereDate($date)->delete();
+		// Les répondants suivent la référence et non le détail : ils survivent à
+		// la purge, et un rejeu d'historique les reconstitue avec elle.
+		$cRespondent = self::buildRespondents($date, $rows);
 
-			self::insert(ReferenceDaily::model(), self::buildDaily($date, $rows));
+		// Une date s'écrit en entier ou pas du tout : `getLastDate()` et le rattrapage `missing`
+		// la tiennent pour arrêtée dès qu'une ligne de Reference la porte, et chaque table se
+		// remplit en plusieurs requêtes de `INSERT_BATCH` lignes. Une seule transaction couvre
+		// les trois tables, qui partagent la connexion (la pile est par serveur, `Module::beginTransaction()`).
+		Reference::model()->beginTransaction();
 
-		}
+			try {
 
-		$cReference = self::aggregate($date, $rows, $stats);
+				if($daily) {
+					ReferenceDaily::model()->whereDate($date)->delete();
+					self::insert(ReferenceDaily::model(), $cDaily);
+				}
 
-		if($write) {
+				Reference::model()->whereDate($date)->delete();
+				self::insert(Reference::model(), $cReference);
 
-			Reference::model()->whereDate($date)->delete();
+				Respondent::model()->whereDate($date)->delete();
+				self::insert(Respondent::model(), $cRespondent);
 
-			self::insert(Reference::model(), $cReference);
-
-			// Les répondants suivent la référence et non le détail : ils survivent à
-			// la purge, et un rejeu d'historique les reconstitue avec elle.
-			Respondent::model()->whereDate($date)->delete();
-
-			self::insert(Respondent::model(), self::buildRespondents($date, $rows));
-
-			if($daily) {
-				self::purge($date);
+			} catch(\Throwable $exception) {
+				Reference::model()->rollBack();
+				throw $exception;
 			}
 
+		Reference::model()->commit();
+
+		// Hors de la transaction : la purge n'efface que des jours déjà arrêtés, et la passe
+		// suivante la rejoue telle quelle.
+		if($daily) {
+			self::purge($date);
 		}
 
 		return $stats;
-
-	}
-
-	/**
-	 * Arrête une date pour quelques cotations seulement, sans toucher aux autres.
-	 *
-	 * Sert à donner un dernier prix aux cotations hors saison depuis le lancement,
-	 * que le repli du tableau montrerait sinon sans valeur. Ni le détail par
-	 * structure ni les répondants ne sont écrits : ils décrivent un arrêté entier, et
-	 * celui-ci n'en couvre qu'une part.
-	 */
-	public static function seedDay(string $date, array $quotations): int {
-
-		$rows = array_filter(self::getDaily($date), fn(array $row) => in_array($row['quotation'], $quotations, TRUE));
-
-		$stats = ['rows' => 0, 'dropped' => 0, 'declaredOnly' => 0, 'observedOnly' => 0, 'both' => 0];
-
-		$cReference = self::aggregate($date, $rows, $stats);
-
-		Reference::model()
-			->whereDate($date)
-			->whereQuotation('IN', $quotations)
-			->delete();
-
-		self::insert(Reference::model(), $cReference);
-
-		return $cReference->count();
 
 	}
 
@@ -200,112 +189,24 @@ class ReferenceLib extends ReferenceCrud {
 		// les réglages), et peut-il parler de cette date (il n'a pas d'historique).
 		$forecasts = (QuotationSetting::FORECAST_ENABLED and self::isRecent($date)) ? self::getForecasts($date) : [];
 		$communities = self::getCommunities($date);
-		$seasons = self::getSeasons();
-		$month = (int)date('n', strtotime($date));
 		$rows = [];
 
-		$cSuggestion = Suggestion::model()
-			->select([
-				'structure' => ['id', 'legalPostcode', 'membership', 'legalCountry' => ['id', 'code']],
-				'quotation', 'type', 'price', 'startsAt', 'updatedAt',
-			])
-			// Les prix des réponses sans compte sont lus par getResponses() et pas ici :
-			// depuis qu'une suggestion peut appartenir à l'une ou à l'autre, cette
-			// sélection les ramassait avec une structure vide.
-			// ⚠️ L'index sur `response` rend un `EXPLAIN` en `ref`, et la requête est pourtant
-			// deux fois plus lente qu'un balayage (84 ms contre 40 ms, mesuré le 13/09) :
-			// `response IS NULL` couvre presque toute la table, et MySQL paie alors en accès
-			// aléatoires ce qu'il lirait d'un trait. Accepté, la requête nourrit l'arrêté et
-			// aucun écran ne l'attend.
-			->whereResponse(NULL)
-			->whereStructure('IN', \structure\StructureLib::getInstalledSql())
-			->whereStartsAt('<=', $date)
-			->whereEndsAt('>=', $date)
-			->sort(['startsAt' => SORT_ASC, 'id' => SORT_ASC])
-			->getCollection();
+		foreach(self::getDeclared($date, $communities) as $key => $row) {
 
-		foreach($cSuggestion as $eSuggestion) {
-
-			$eStructure = $eSuggestion['structure'];
-			$areas = self::getAreas($eStructure, $communities);
-
-			if($areas === []) {
-				continue;
-			}
-
-			// Le tri place la ligne la plus récente en dernier : elle écrase, une
-			// structure ne comptant jamais deux fois.
-			$key = $eStructure['id'].'|'.$eSuggestion['quotation']['id'].'|'.$eSuggestion['type'];
+			$structureId = $row['eStructure']['id'];
 
 			$rows[$key] = [
-				'eStructure' => $eStructure,
+				'eStructure' => $row['eStructure'],
 				'eResponse' => new Response(),
-				'quotation' => $eSuggestion['quotation']['id'],
-				'type' => $eSuggestion['type'],
-				'areas' => $areas,
-				'organic' => $organics[$eStructure['id']] ?? NULL,
-				'membership' => (bool)$eStructure['membership'],
-				'active' => array_key_exists($eStructure['id'], $active),
-				'productPrice' => (float)$eSuggestion['price'],
-				'productAge' => max(0, (int)((strtotime($date) - strtotime(mb_substr($eSuggestion['updatedAt'], 0, 10))) / 86400)),
-				'itemPrice' => NULL,
-				'itemQuantity' => NULL,
-				'forecastPrice' => $forecasts[$key] ?? NULL,
-			];
-
-		}
-
-		// Le tarif tient lieu de prix déclaré quand la structure n'a rien saisi : elle
-		// a rattaché ses produits, ils se vendent, et ce qu'elle affiche vaut mieux
-		// que rien. Posé **après** les suggestions et jamais à leur place — une
-		// réponse explicite prime toujours sur une valeur reconstituée.
-		//
-		// La colonne est un instantané sans historique : l'appliquer à une date
-		// ancienne collerait les tarifs d'aujourd'hui sur un arrêté d'il y a six
-		// mois. D'où la même condition de fraîcheur que le prévisionnel.
-		foreach(self::isRecent($date) ? self::getCatalogues() : [] as $key => $price) {
-
-			if(isset($rows[$key])) {
-				continue;
-			}
-
-			[$structureId, $quotationId, $type] = explode('|', $key);
-
-			// Hors saison, un tarif de catalogue n'atteste de rien : il ne s'efface
-			// jamais, et la fenêtre de vente qui le valide déborde forcément sur la
-			// saison précédente. Mesuré sur la fève au 21/08/2026 — 97 tarifs pour
-			// 4 ventes sur le mois. Le contrôle est refait ici parce qu'une ligne
-			// écartée plus tard aurait déjà pesé sur le détail par structure.
-			if(self::isInSeason((int)$quotationId, $month, $seasons) === FALSE) {
-				continue;
-			}
-
-			$eStructure = self::getStructure((int)$structureId);
-
-			if($eStructure->empty()) {
-				continue;
-			}
-
-			$areas = self::getAreas($eStructure, $communities);
-
-			if($areas === []) {
-				continue;
-			}
-
-			$rows[$key] = [
-				'eStructure' => $eStructure,
-				'eResponse' => new Response(),
-				'quotation' => (int)$quotationId,
-				'type' => $type,
-				'areas' => $areas,
-				'organic' => $organics[$eStructure['id']] ?? NULL,
-				'membership' => (bool)$eStructure['membership'],
-				'active' => array_key_exists($eStructure['id'], $active),
-				'productPrice' => $price,
-				// L'âge mesure depuis quand un producteur n'a pas revu sa réponse.
-				// Un tarif reconstitué n'a pas d'âge en ce sens : le dater de la nuit
-				// dernière le ferait passer pour le plus frais de tous.
-				'productAge' => NULL,
+				'quotation' => $row['quotation'],
+				'type' => $row['type'],
+				'areas' => $row['areas'],
+				'organic' => $organics[$structureId] ?? NULL,
+				'membership' => (bool)$row['eStructure']['membership'],
+				// Ses ventes pèsent sur le poids de son prix : elles ne se lisent que si la ferme partage ses données
+				'active' => ($row['eStructure']['consentData'] === TRUE and array_key_exists($structureId, $active)),
+				'productPrice' => $row['price'],
+				'productAge' => $row['age'],
 				'itemPrice' => NULL,
 				'itemQuantity' => NULL,
 				'forecastPrice' => $forecasts[$key] ?? NULL,
@@ -408,14 +309,141 @@ class ReferenceLib extends ReferenceCrud {
 	}
 
 	/**
+	 * Le prix que chaque ferme déclare à une date, par cotation et par circuit : celui qu'elle a saisi, ou à défaut le tarif
+	 * de ses produits rattachés. Une ferme sans zone n'y est pas. `age` est l'ancienneté de sa saisie.
+	 *
+	 * `$structures` borne la lecture à ces fermes, pour dire d'une collecte ouverte ce que la nuit en retiendrait
+	 * (`countBestCovered()`) : une seule règle, et la nuit la lit sans borne. La pause n'y est pas appliquée, l'appelant la
+	 * pose sur toutes ses sources à la fois.
+	 */
+	private static function getDeclared(string $date, array $communities, ?array $structures = NULL): array {
+
+		if($structures === []) {
+			return [];
+		}
+
+		$declared = [];
+
+		$cSuggestion = Suggestion::model()
+			->select([
+				'structure' => ['id', 'legalPostcode', 'membership', 'consentData', 'legalCountry' => ['id', 'code']],
+				'quotation', 'type', 'price', 'startsAt', 'updatedAt',
+			])
+			// Les prix des réponses sans compte sont lus par getResponses() et pas ici :
+			// depuis qu'une suggestion peut appartenir à l'une ou à l'autre, cette
+			// sélection les ramassait avec une structure vide.
+			// ⚠️ L'index sur `response` rend un `EXPLAIN` en `ref`, et la requête est pourtant
+			// deux fois plus lente qu'un balayage (84 ms contre 40 ms, mesuré le 13/09) :
+			// `response IS NULL` couvre presque toute la table, et MySQL paie alors en accès
+			// aléatoires ce qu'il lirait d'un trait. Accepté, la requête nourrit l'arrêté et
+			// aucun écran ne l'attend. Bornée à des fermes, elle prend l'index sur `structure`.
+			->whereResponse(NULL)
+			->whereStructure('IN', self::getDeclarantsSql(array_keys($communities)))
+			->whereStructure('IN', $structures, if: $structures !== NULL)
+			->whereStartsAt('<=', $date)
+			->whereEndsAt('>=', $date)
+			->sort(['startsAt' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		foreach($cSuggestion as $eSuggestion) {
+
+			$eStructure = $eSuggestion['structure'];
+			$areas = self::getAreas($eStructure, $communities);
+
+			if($areas === []) {
+				continue;
+			}
+
+			// Le tri place la ligne la plus récente en dernier : elle écrase, une
+			// structure ne comptant jamais deux fois.
+			$declared[$eStructure['id'].'|'.$eSuggestion['quotation']['id'].'|'.$eSuggestion['type']] = [
+				'eStructure' => $eStructure,
+				'quotation' => $eSuggestion['quotation']['id'],
+				'type' => $eSuggestion['type'],
+				'areas' => $areas,
+				'price' => (float)$eSuggestion['price'],
+				'age' => SuggestionLib::getDays($eSuggestion['updatedAt'], $date),
+			];
+
+		}
+
+		// Le tarif tient lieu de prix déclaré quand la structure n'a rien saisi : elle
+		// a rattaché ses produits, ils se vendent, et ce qu'elle affiche vaut mieux
+		// que rien. Posé **après** les suggestions et jamais à leur place — une
+		// réponse explicite prime toujours sur une valeur reconstituée.
+		//
+		// La colonne est un instantané sans historique : l'appliquer à une date
+		// ancienne collerait les tarifs d'aujourd'hui sur un arrêté d'il y a six
+		// mois. D'où la même condition de fraîcheur que le prévisionnel.
+		if(self::isRecent($date) === FALSE) {
+			return $declared;
+		}
+
+		$seasons = self::getSeasons();
+		$month = (int)date('n', strtotime($date));
+
+		foreach(self::getCatalogues($structures) as $key => $price) {
+
+			if(isset($declared[$key])) {
+				continue;
+			}
+
+			[$structureId, $quotationId, $type] = explode('|', $key);
+
+			// Hors saison, un tarif de catalogue n'atteste de rien : il ne s'efface
+			// jamais, et la fenêtre de vente qui le valide déborde forcément sur la
+			// saison précédente. Mesuré sur la fève au 21/08/2026 — 97 tarifs pour
+			// 4 ventes sur le mois. Le contrôle est refait ici parce qu'une ligne
+			// écartée plus tard aurait déjà pesé sur le détail par structure.
+			if(self::isInSeason((int)$quotationId, $month, $seasons) === FALSE) {
+				continue;
+			}
+
+			$eStructure = self::getStructure((int)$structureId);
+
+			if($eStructure->empty()) {
+				continue;
+			}
+
+			$areas = self::getAreas($eStructure, $communities);
+
+			if($areas === []) {
+				continue;
+			}
+
+			$declared[$key] = [
+				'eStructure' => $eStructure,
+				'quotation' => (int)$quotationId,
+				'type' => $type,
+				'areas' => $areas,
+				'price' => $price,
+				// L'âge mesure depuis quand un producteur n'a pas revu sa réponse.
+				// Un tarif reconstitué n'a pas d'âge en ce sens : le dater de la nuit
+				// dernière le ferait passer pour le plus frais de tous.
+				'age' => NULL,
+			];
+
+		}
+
+		return $declared;
+
+	}
+
+	/**
 	 * Les prix des réponses sans compte, cinquième source du détail d'une journée.
 	 *
 	 * Elles rejoignent les quatre autres dans le même tableau et sous la même forme,
 	 * pour que l'agrégation ne connaisse qu'un genre de contributeur. La clé est
 	 * préfixée : un identifiant de réponse et un identifiant de structure se
 	 * ressemblent, et rien ne garantit qu'ils ne se croisent pas.
+	 *
+	 * `$responses` borne la lecture à ces réponses, comme `getDeclared()` à des fermes.
 	 */
-	private static function getResponses(string $date): array {
+	private static function getResponses(string $date, ?array $responses = NULL): array {
+
+		if($responses === []) {
+			return [];
+		}
 
 		$rows = [];
 
@@ -425,6 +453,7 @@ class ReferenceLib extends ReferenceCrud {
 				'quotation', 'type', 'price', 'startsAt', 'updatedAt',
 			])
 			->whereResponse('!=', NULL)
+			->whereResponse('IN', $responses, if: $responses !== NULL)
 			->whereStartsAt('<=', $date)
 			->whereEndsAt('>=', $date)
 			->sort(['startsAt' => SORT_ASC, 'id' => SORT_ASC])
@@ -461,7 +490,7 @@ class ReferenceLib extends ReferenceCrud {
 				'membership' => FALSE,
 				'active' => FALSE,
 				'productPrice' => (float)$eSuggestion['price'],
-				'productAge' => max(0, (int)((strtotime($date) - strtotime(mb_substr($eSuggestion['updatedAt'], 0, 10))) / 86400)),
+				'productAge' => SuggestionLib::getDays($eSuggestion['updatedAt'], $date),
 				'itemPrice' => NULL,
 				'itemQuantity' => NULL,
 				'forecastPrice' => NULL,
@@ -548,6 +577,11 @@ class ReferenceLib extends ReferenceCrud {
 	 * Rend un tableau vide si la structure est hors zone couverte — un groupe ne
 	 * rattrape pas une structure dont le pays n'est pas coté, la question de la
 	 * devise se posant de la même façon.
+	 *
+	 * ⚠️ **C'est le seul point qui décide de la portée d'une ferme qui ne partage pas ses données avec
+	 * Ouvretaferme** : ses groupes et leurs départements, jamais le pays, la région ni le département. Elle
+	 * n'entre donc ni dans la mercuriale générale, ni dans le relevé d'un groupe dont elle n'est pas, qui
+	 * lit les fermes du dehors sur leur ligne de département (`getCollectRows()`).
 	 */
 	private static function getAreas(\structure\Structure $eStructure, array $communities): array {
 
@@ -559,8 +593,12 @@ class ReferenceLib extends ReferenceCrud {
 
 		$list = [];
 
-		foreach($areas as $level => $area) {
-			$list[] = [$level, $area];
+		if($eStructure['consentData'] === TRUE) {
+
+			foreach($areas as $level => $area) {
+				$list[] = [$level, $area];
+			}
+
 		}
 
 		foreach($communities[$eStructure['id']] ?? [] as $communityId) {
@@ -1097,6 +1135,8 @@ class ReferenceLib extends ReferenceCrud {
 			->whereStatus('IN', [\selling\Sale::CONFIRMED, \selling\Sale::PREPARED, \selling\Sale::DELIVERED])
 			->whereProfile('IN', [\selling\Item::SALE, \selling\Item::MARKET])
 			->group(['structure'])
+			// Le regroupement fait sinon suivre à MySQL l'index des structures, qui va chercher chaque ligne de vente une à une
+			->option('index-force', ['id'])
 			->getCollection();
 
 		return array_flip($cItem->getColumnCollection('structure')->getIds());
@@ -1134,6 +1174,8 @@ class ReferenceLib extends ReferenceCrud {
 			->whereStatus('IN', [\selling\Sale::CONFIRMED, \selling\Sale::PREPARED, \selling\Sale::DELIVERED])
 			->whereProfile('IN', [\selling\Item::SALE, \selling\Item::MARKET])
 			->group(['structure', 'product', 'type'])
+			// Vingt mille produits rattachés font sinon suivre à MySQL leur index, ligne par ligne, plus lentement qu'un balayage
+			->option('index-force', ['id'])
 			->getCollection();
 
 		$sums = [];
@@ -1176,6 +1218,42 @@ class ReferenceLib extends ReferenceCrud {
 	}
 
 	/**
+	 * Les structures dont les données entrent dans un arrêté : installées, et qui ont consenti au partage de leurs
+	 * données. `consentData` à NULL vaut refus au même titre que FALSE. Les tarifs, les ventes par les rattachements et le
+	 * prévisionnel s'y bornent : un consentement retiré les sort de l'arrêté suivant sans effacer les rattachements de la
+	 * ferme, qu'un consentement rendu remet en jeu tels quels. Les prix saisis se lisent plus large (`getDeclarantsSql()`).
+	 */
+	private static function getContributorsSql(): \Sql {
+
+		// Préfixe `t` pour la lisibilité du SQL rendu : la requête des structures installées, citée ici, prend déjà `s`.
+		return new \structure\StructureModel()
+			->select(['id'])
+			->whereConsentData(TRUE)
+			->whereId('IN', \structure\StructureLib::getInstalledSql())
+			->getSql('t');
+
+	}
+
+	/**
+	 * Les structures dont les prix saisis entrent dans un arrêté : celles de `getContributorsSql()`, et les fermes
+	 * installées de `$structures`, qui alimentent un groupe sans partager leurs données avec Ouvretaferme. Un prix saisi
+	 * est envoyé à ce groupe par la ferme elle-même, là où ses tarifs et ses ventes se liraient sans qu'elle l'ait demandé.
+	 * `getAreas()` les garde dans leurs groupes.
+	 */
+	private static function getDeclarantsSql(array $structures): \Sql {
+
+		return new \structure\StructureModel()
+			->select(['id'])
+			->or(
+				fn() => $this->whereConsentData(TRUE),
+				fn() => $this->whereId('IN', $structures)
+			)
+			->whereId('IN', \structure\StructureLib::getInstalledSql())
+			->getSql('t');
+
+	}
+
+	/**
 	 * Toutes les structures, chargées une fois pour tout le processus.
 	 *
 	 * Rien ne le vide : au rejeu, les 136 arrêtés partagent le même tableau. C'est
@@ -1194,7 +1272,7 @@ class ReferenceLib extends ReferenceCrud {
 		if(self::$cStructure === []) {
 
 			$cStructure = \structure\Structure::model()
-				->select(['id', 'legalPostcode', 'membership', 'legalCountry' => ['id', 'code']])
+				->select(['id', 'legalPostcode', 'membership', 'consentData', 'legalCountry' => ['id', 'code']])
 				->getCollection(index: 'id');
 
 			foreach($cStructure as $eStructure) {
@@ -1228,8 +1306,7 @@ class ReferenceLib extends ReferenceCrud {
 
 		$cStructureConsenting = \structure\Structure::model()
 			->select(['id'])
-			->whereConsentData(TRUE)
-			->whereId('IN', \structure\StructureLib::getInstalledSql())
+			->whereId('IN', self::getContributorsSql())
 			->getCollection(index: 'id');
 
 		$cQuotation = Quotation::model()
@@ -1261,7 +1338,19 @@ class ReferenceLib extends ReferenceCrud {
 
 		$cForecast = \plant\ForecastLib::getBySeasonAndStructures($season, $cStructureConsenting, ['structure', 'plant' => ['reference'], 'unit', 'privatePrice', 'proPrice']);
 
-		$forecasts = [];
+		return self::averageForecasts($cForecast, $byPlant);
+
+	}
+
+	/**
+	 * Une structure n'a qu'un prix par cotation et par circuit : quand plusieurs de ses espèces renvoient à la même
+	 * espèce de référence, leurs prix se moyennent, comme ceux de ses produits dans `getCatalogues()`.
+	 *
+	 * @param array $byPlant les cotations, par espèce de référence puis par famille d'unité
+	 */
+	private static function averageForecasts(\Collection $cForecast, array $byPlant): array {
+
+		$sums = [];
 
 		foreach($cForecast as $eForecast) {
 
@@ -1283,12 +1372,18 @@ class ReferenceLib extends ReferenceCrud {
 						continue;
 					}
 
-					$forecasts[$eForecast['structure']['id'].'|'.$quotationId.'|'.$type] = (float)$price;
+					$sums[$eForecast['structure']['id'].'|'.$quotationId.'|'.$type][] = (float)$price;
 
 				}
 
 			}
 
+		}
+
+		$forecasts = [];
+
+		foreach($sums as $key => $prices) {
+			$forecasts[$key] = array_sum($prices) / count($prices);
 		}
 
 		return $forecasts;
@@ -1382,12 +1477,13 @@ class ReferenceLib extends ReferenceCrud {
 	 * ramené à l'unité de la cotation ; il ne reste ici qu'à moyenner les produits
 	 * qu'une structure a rattachés à la même ligne.
 	 */
-	private static function getCatalogues(): array {
+	private static function getCatalogues(?array $structures = NULL): array {
 
 		$cQuotationProduct = Product::model()
 			->select(['structure', 'quotation', 'catalogPricePrivate', 'catalogPricePro'])
 			->whereStatus(Product::ACCEPTED)
-			->whereStructure('IN', \structure\StructureLib::getInstalledSql())
+			->whereStructure('IN', self::getContributorsSql())
+			->whereStructure('IN', $structures, if: $structures !== NULL)
 			->getCollection();
 
 		$sums = [];
@@ -1423,14 +1519,14 @@ class ReferenceLib extends ReferenceCrud {
 		$cQuotationProduct = Product::model()
 			->select([
 				'quotation' => ['id', 'unit' => ['id', 'fqn']],
-				'structure' => ['id', 'legalPostcode', 'membership', 'legalCountry' => ['id', 'code']],
+				'structure' => ['id', 'legalPostcode', 'membership', 'consentData', 'legalCountry' => ['id', 'code']],
 				'product' => ['id', 'unit' => ['id', 'fqn', 'singular']],
 			])
 			// ⚠️ ACCEPTED et rien d'autre : une suggestion non tranchée ne doit pas
 			// peser sur un prix publié. Le filtre remplace l'ancien `quotation IS NOT
 			// NULL`, devenu sans objet depuis que la colonne est obligatoire.
 			->whereStatus(Product::ACCEPTED)
-			->whereStructure('IN', \structure\StructureLib::getInstalledSql())
+			->whereStructure('IN', self::getContributorsSql())
 			->getCollection();
 
 		$attachments = [];
@@ -2071,25 +2167,6 @@ class ReferenceLib extends ReferenceCrud {
 
 	}
 
-	public static function getByAreas(string $date, string $level, array $areas, string $type, string $organic): \Collection {
-
-		if($areas === []) {
-			return new \Collection();
-		}
-
-		// Un seul IN : un second, sur les cotations, fait prendre à MySQL l'index unique au lieu de
-		// celui qui commence par `area`, et le coût est multiplié par douze.
-		return Reference::model()
-			->select(['quotation' => ['id', 'name', 'sector' => ['name', 'position', 'community'], 'plant' => ['id', 'name', 'fqn'], 'unit' => ['id', 'short', 'singular']], 'area', 'price', 'confidence'])
-			->whereArea('IN', $areas)
-			->whereLevel($level)
-			->whereDate($date)
-			->whereType($type)
-			->whereOrganic($organic)
-			->getCollection();
-
-	}
-
 	public static function getByLevel(string $date, string $level, string $type, string $organic = Reference::ALL): \Collection {
 
 		return Reference::model()
@@ -2614,16 +2691,11 @@ class ReferenceLib extends ReferenceCrud {
 			new \Collection()
 		);
 
-		$departments = ($eCollect['departments'] !== []) ? $eCollect['departments'] : CollectLib::getDepartments($eStructureCommunity);
+		$departments = self::getCollectDepartments($eCollect);
 
-		// Une collecte en bio ne retient que les lignes en bio, à tous les niveaux : celles des
-		// fermes hors réseau, et celles du réseau, dont le mode est celui du jour où elle se lit.
-		$mReferenceDaily = ReferenceDaily::model()
+		$mReferenceDaily = self::whereDailyByCollect($eCollect, $date)
 			->select(['quotation', 'type', 'level', 'area', 'organic', 'structure', 'response', 'productPrice', 'active'])
-			->whereDate($date)
-			->whereQuotation('IN', $cQuotation->getIds())
-			->whereProductPrice('!=', NULL)
-			->whereOrganic(ReferenceDaily::YES, if: $eCollect['organic'] === Collect::YES);
+			->whereQuotation('IN', $cQuotation->getIds());
 
 		$wheres = [
 			fn() => $this
@@ -2655,6 +2727,103 @@ class ReferenceLib extends ReferenceCrud {
 					: $cResponse->offsetExists($eReferenceDaily['response']['id']);
 
 			});
+
+	}
+
+	/** Les départements d'une collecte, ceux du réseau quand elle n'en choisit pas : c'est là que se lisent ses fermes hors réseau. */
+	private static function getCollectDepartments(Collect $eCollect): array {
+		return ($eCollect['departments'] !== []) ? $eCollect['departments'] : CollectLib::getDepartments($eCollect['community']);
+	}
+
+	/**
+	 * Le détail d'un jour où une collecte lit ses prix. Une collecte en bio ne retient que les lignes en bio, à tous les
+	 * niveaux : celles des fermes hors réseau, et celles du réseau, dont le mode est celui du jour où elle se lit.
+	 */
+	private static function whereDailyByCollect(Collect $eCollect, string $date): ReferenceDailyModel {
+
+		return ReferenceDaily::model()
+			->whereDate($date)
+			->whereProductPrice('!=', NULL)
+			->whereOrganic(ReferenceDaily::YES, if: $eCollect['organic'] === Collect::YES);
+
+	}
+
+	/**
+	 * Le nombre de fermes du produit le mieux couvert d'une collecte ouverte, circuit par circuit, si elle se terminait
+	 * aujourd'hui : sous le seuil du réseau, aucun prix ne sera publié.
+	 *
+	 * Il se lit sur ce que la nuit retiendra d'une collecte (`getCollectRows()`) : les prix déclarés et les tarifs repris des
+	 * fermes du périmètre, les réponses sans compte, moins les cotations en pause, et les fermes hors réseau si le réseau
+	 * les compte. Celles-ci se lisent sur le dernier arrêté, leur détail du jour n'existant pas encore.
+	 *
+	 * La saison n'est pas regardée : une cotation hors saison peut faire croire à tort qu'un prix sortira, jamais le
+	 * contraire.
+	 *
+	 * `$cStructureMember` est tout le réseau, `$cStructure` et `$cResponse` ce que le périmètre en retient, mode de
+	 * production compris (`CollectLib::applyScope()`).
+	 */
+	public static function countBestCovered(Collect $eCollect, \structure\Community $eCommunity, \Collection $cStructureMember, \Collection $cStructure, \Collection $cResponse): int {
+
+		$eStructureCommunity = $eCollect['community'];
+		$date = \Clock::date();
+		$area = [Reference::COMMUNITY, (string)$eStructureCommunity['id']];
+
+		$quotations = array_flip(array_diff(
+			Quotation::model()
+				->whereStatus(Quotation::ACTIVE)
+				->whereId('IN', CommunityLib::getQuotationsSql($eStructureCommunity, $eCollect))
+				->getColumn('id'),
+			array_keys(CommunityLib::getExclusions($eStructureCommunity))
+		));
+
+		$paused = PauseLib::getPairs($date);
+
+		$contributors = [];
+
+		foreach(self::getDeclared($date, self::getCommunities($date), $cStructure->getIds()) as $row) {
+
+			$structureId = $row['eStructure']['id'];
+
+			if(
+				isset($quotations[$row['quotation']]) and
+				isset($paused[$structureId.'|'.$row['quotation']]) === FALSE and
+				in_array($area, $row['areas'], TRUE)
+			) {
+				$contributors[$row['quotation'].'|'.$row['type']][$structureId] = TRUE;
+			}
+
+		}
+
+		foreach(self::getResponses($date, $cResponse->getIds()) as $row) {
+
+			if(
+				isset($quotations[$row['quotation']]) and
+				in_array($area, $row['areas'], TRUE)
+			) {
+				$contributors[$row['quotation'].'|'.$row['type']][self::getContributorKey($row)] = TRUE;
+			}
+
+		}
+
+		$departments = $eCommunity['quotationOutside'] ? self::getCollectDepartments($eCollect) : [];
+
+		if($departments !== [] and $quotations !== []) {
+
+			$cReferenceDaily = self::whereDailyByCollect($eCollect, self::getLastDate())
+				->select(['quotation', 'type', 'structure'])
+				->whereQuotation('IN', array_keys($quotations))
+				->whereLevel(Reference::DEPARTMENT)
+				->whereArea('IN', $departments)
+				->whereStructure('NOT IN', $cStructureMember, if: $cStructureMember->notEmpty())
+				->getCollection();
+
+			foreach($cReferenceDaily as $eReferenceDaily) {
+				$contributors[$eReferenceDaily['quotation']['id'].'|'.$eReferenceDaily['type']][$eReferenceDaily['structure']['id']] = TRUE;
+			}
+
+		}
+
+		return ($contributors === []) ? 0 : max(array_map(count(...), $contributors));
 
 	}
 

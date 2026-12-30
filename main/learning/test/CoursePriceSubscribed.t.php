@@ -38,7 +38,7 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 
 	private function updatePrice(Course $eCourse, array $input): array {
 
-		return $this->executePage('learning/course:doUpdatePrice', $input + [
+		return $this->postParameters($input + [
 			'id' => (string)$eCourse['id'],
 			'paid' => '1',
 			'priceFunded' => '',
@@ -49,7 +49,7 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Sans le package subscription, le réseau désigné refuse le prix abonné comme un autre réseau.
+	 * Sans le package subscription, le prix abonné du réseau désigné est ignoré comme celui d'un autre réseau.
 	 */
 	private function assertSubscriptionPackage(Course $eCourse): bool {
 
@@ -57,8 +57,8 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 			return TRUE;
 		}
 
-		$this->assertEquals([\FailAction::class, 'Course::priceSubscribed.network'], $this->updatePrice($eCourse, ['priceSubscribed' => '0']), 'sans le package subscription, le prix abonné se refuse');
-		$this->assertEquals(NULL, $this->getCourse($eCourse['id'])['priceSubscribed'], 'sans le package subscription, rien n\'est écrit');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updatePrice($eCourse, ['priceSubscribed' => '0']), 'sans le package subscription, l\'envoi passe');
+		$this->assertEquals(NULL, $this->getCourse($eCourse['id'])['priceSubscribed'], 'sans le package subscription, aucun prix abonné n\'est écrit');
 
 		return FALSE;
 
@@ -80,7 +80,7 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 			return;
 		}
 
-		$this->executePage('learning/course:updatePrice', ['id' => (string)$eCourse['id']], 'GET', data: $data);
+		$this->executePage('learning/course:updateParameters', ['id' => (string)$eCourse['id']], 'GET', data: $data);
 		$this->assertTrue($data->e['acceptPriceSubscribed'], 'le réseau désigné voit le champ');
 
 		$eCourseOnline = $this->getCourse($this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONLINE)['id']);
@@ -88,13 +88,14 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 
 		LearningSetting::$structureSubscription = NULL;
 
-		$this->executePage('learning/course:updatePrice', ['id' => (string)$eCourse['id']], 'GET', data: $data);
+		$this->executePage('learning/course:updateParameters', ['id' => (string)$eCourse['id']], 'GET', data: $data);
 		$this->assertFalse($data->e['acceptPriceSubscribed'], 'un autre réseau ne voit pas le champ');
 
 	}
 
 	/**
-	 * Vide, 0, un montant, et « Autre public » lui-même s'écrivent tels quels ; au-dessus, refusé.
+	 * Vide, 0, un montant, et « Autre public » lui-même s'écrivent tels quels, et l'onglet dit ceux qui
+	 * sont saisis ; au-dessus, refusé.
 	 */
 	public function testAmounts(): void {
 
@@ -113,6 +114,12 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 			$this->assertEquals([\ReloadAction::class, NULL], $this->updatePrice($eCourse, ['priceSubscribed' => (string)$posted]), 'posté « '.$posted.' »');
 			$this->assertEquals($expected, $this->getCourse($eCourse['id'])['priceSubscribed'], 'écrit, « '.$posted.' »');
 
+			$tab = $this->executeView('formation/'.$eCourse['id'].'/edition', ['tab' => 'organisation'])->eCourse;
+			$price = new \ReflectionMethod(CourseUi::class, 'getEditionPrice')->invoke(new CourseUi(), $tab);
+			$said = ($expected !== NULL and str_contains($price, CourseUi::getAmount($expected)));
+
+			$this->assertEquals([$expected !== NULL, $expected !== NULL], [str_contains($price, 'Avec un abonnement'), $said], 'lu dans l\'onglet, « '.$posted.' »');
+
 		}
 
 		$this->assertEquals([\FailAction::class, 'Course::priceSubscribed.amount'], $this->updatePrice($eCourse, ['priceSubscribed' => '211']), 'au-dessus d\'« Autre public »');
@@ -124,8 +131,8 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Hors du réseau désigné ou sur une formation en ligne, un prix posté par un POST forgé se refuse,
-	 * même à 0, et rien ne s'écrit (R2).
+	 * Hors du réseau désigné ou sur une formation en ligne, un prix posté par un POST forgé est
+	 * ignoré, même à 0, et celui que la formation porte déjà reste.
 	 */
 	public function testNetwork(): void {
 
@@ -137,16 +144,24 @@ class CoursePriceSubscribedTest extends LearningDateFixtureTest {
 
 		LearningSetting::$structureSubscription = NULL;
 
-		$this->assertEquals([\FailAction::class, 'Course::priceSubscribed.network'], $this->updatePrice($eCourse, ['priceSubscribed' => '0']), 'à 0 sur un autre réseau');
-		$this->assertEquals(NULL, $this->getCourse($eCourse['id'])['priceSubscribed'], 'rien n\'est écrit');
-		$this->assertEquals([\ReloadAction::class, NULL], $this->updatePrice($eCourse, ['priceSubscribed' => '']), 'vide, il passe');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updatePrice($eCourse, ['priceSubscribed' => '0']), 'à 0 sur un autre réseau');
+		$this->assertEquals([210.0, NULL], [$this->getCourse($eCourse['id'])['price'], $this->getCourse($eCourse['id'])['priceSubscribed']], 'le prix est écrit, pas le prix abonné');
+
+		// Hors de `build()`, qui le refuse à ce réseau : l'état d'un réseau qui n'est plus désigné.
+		Course::model()->update($eCourse, ['priceSubscribed' => 90.0]);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updatePrice($eCourse, ['priceSubscribed' => '']), 'vide sur un autre réseau');
+		$this->assertEquals(90.0, $this->getCourse($eCourse['id'])['priceSubscribed'], 'le prix abonné d\'avant reste');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updatePrice($eCourse, ['paid' => '0']), 'devenue gratuite');
+		$this->assertEquals(NULL, $this->getCourse($eCourse['id'])['priceSubscribed'], 'elle le perd avec les autres montants');
 
 		LearningSetting::$structureSubscription = self::COMMUNITY_NETWORK;
 
 		$eCourseOnline = $this->getCourse($this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONLINE)['id']);
 
-		$this->assertEquals([\FailAction::class, 'Course::priceSubscribed.network'], $this->updatePrice($eCourseOnline, ['priceSubscribed' => '0']), 'à 0 sur une formation en ligne');
-		$this->assertEquals(NULL, $this->getCourse($eCourseOnline['id'])['priceSubscribed'], 'rien n\'est écrit');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updatePrice($eCourseOnline, ['priceSubscribed' => '0']), 'à 0 sur une formation en ligne');
+		$this->assertEquals(NULL, $this->getCourse($eCourseOnline['id'])['priceSubscribed'], 'aucun prix abonné n\'est écrit');
 
 	}
 

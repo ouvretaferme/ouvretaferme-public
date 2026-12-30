@@ -486,6 +486,7 @@ class MaintenanceApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $again['status']);
 		$this->assertEquals('accept_update', $again['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT maintenance/{id}']['precondition']['accept_update'], $again['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -545,6 +546,45 @@ class MaintenanceApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(405, $response['status']);
 		$this->assertEquals('method_not_allowed', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/** Un entretien relu et renommé garde son statut et ses échéances au compteur, même quand son matériel n'a plus de compteur. */
+	public function testTheReadMaintenanceIsRenamed(): void {
+
+		$this->setClock(self::CLOCK);
+
+		$equipment = $this->follow();
+
+		if($equipment === NULL) {
+			return;
+		}
+
+		$get = ['id' => $this->plan($equipment, ['everyValue' => 100, 'plannedValue' => 200])['body']['id']];
+
+		// Par le modèle : l'écran ne retire pas le compteur d'un matériel dont un entretien dépend
+		Equipment::model()->update(new Equipment(['id' => $equipment]), ['meter' => NULL]);
+
+		$read = $this->callApi('GET', 'maintenance/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'maintenance/{id}', body: ['name' => 'Vidange du moteur'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Vidange du moteur', Maintenance::ACTIVE], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['status'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals([100, 200], [$response['body']['everyValue'] ?? NULL, $response['body']['plannedValue'] ?? NULL], 'ses échéances restent');
+		$this->assertEquals('overdue', $this->callApi('PUT', 'maintenance/{id}', body: ['plannedDate' => '2020-01-01'] + $read, get: $get)['body']['due'] ?? NULL, 'l\'échéance rendue est celle d\'après l\'écriture');
+
+		$read = $this->callApi('GET', 'maintenance/{id}', get: $get)['body'];
+
+		foreach(['everyValue' => 150, 'plannedValue' => 250] as $property => $value) {
+
+			$response = $this->callApi('PUT', 'maintenance/{id}', body: [$property => $value] + $read, get: $get);
+
+			$this->assertEquals([400, ['Maintenance::'.$property.'.meter']], [$response['status'], array_column($response['body'], 'code')], $property.' changée se refuse : '.json_encode($response['body']));
+
+		}
+
+		$response = $this->callApi('PUT', 'maintenance/{id}', body: ['status' => Maintenance::DONE] + $read, get: $get);
+
+		$this->assertEquals([400, ['Maintenance::status.deleted']], [$response['status'], array_column($response['body'], 'code')], 'done ne se poste pas');
 
 	}
 

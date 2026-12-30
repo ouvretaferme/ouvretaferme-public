@@ -345,8 +345,11 @@ class ExpenseLib extends ExpenseCrud {
 			->whereName('LIKE', '%'.$query.'%')
 			->getSql();
 
-		if(preg_match('/^[0-9]+([.,][0-9]{1,2})?$/', $query)) {
-			$conditions[] = 'm1.amount = '.\journal\Operation::model()->format((float)str_replace(',', '.', $query));
+		$amount = (float)str_replace(',', '.', $query);
+
+		// Un nombre trop grand pour un flottant devient INF, qu'aucun montant ne vaut et que le SQL lirait comme une colonne
+		if(preg_match('/^[0-9]+([.,][0-9]{1,2})?$/', $query) and is_finite($amount)) {
+			$conditions[] = 'm1.amount = '.\journal\Operation::model()->format($amount);
 		}
 
 		if(preg_match('/^([0-9]{2})\/([0-9]{2})\/([0-9]{4})$/', $query, $matches) and checkdate((int)$matches[2], (int)$matches[1], (int)$matches[3])) {

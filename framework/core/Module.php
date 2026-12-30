@@ -230,13 +230,6 @@ abstract class ModuleModel {
 	protected string $suffix = '';
 
 	/**
-	 * Persistent suffix
-	 *
-	 * @var string
-	 */
-	protected static $persistentSuffix = [];
-
-	/**
 	 * Previous suffix
 	 *
 	 * @var string
@@ -330,10 +323,8 @@ abstract class ModuleModel {
 	 */
 	private array $splitUnions = [];
 
+	// Les modules générés (*.m.php) appellent parent::__construct().
 	public function __construct() {
-
-		$this->suffix($this->getPersistentSuffix());
-
 	}
 
 	/**
@@ -387,7 +378,7 @@ abstract class ModuleModel {
 	/**
 	 * Save a callable element property
 	 */
-	public function saveCallable(string $name, callable $value): void {
+	public function saveCallable(string $name, Closure $value): void {
 
 		$this->propertiesCallable[$name] = $value;
 
@@ -783,16 +774,19 @@ abstract class ModuleModel {
 
 				break;
 
+			// Un point ou un polygone, seuls types que getCast() lit ainsi. La base et un formulaire le donnent en JSON, un corps
+			// d'API le porte déjà décodé : Filter::check() juge le tableau
 			case 'json':
 
-				if(is_string($value)) {
-					try {
-						$value = json_decode($value, TRUE, 512, JSON_THROW_ON_ERROR);
-					} catch(Exception $e) {
-						$value = NULL;
-					}
-				} else {
+				$decoded = is_string($value) ? json_decode($value, TRUE) : $value;
+
+				if(is_array($decoded)) {
+					$value = $decoded;
+				} else if(in_array($value, [NULL, '', 'null'], TRUE)) {
 					$value = NULL;
+				} else {
+					// Lue NULL, une valeur illisible viderait la colonne sans rien dire
+					return FALSE;
 				}
 
 				break;
@@ -870,8 +864,9 @@ abstract class ModuleModel {
 	}
 
 	/**
-	 * Une chaîne non numérique, un booléen ou un tableau ne deviennent pas un nombre, un tableau ni
-	 * un objet ne deviennent une chaîne, et un booléen n'accepte que Filter::BOOL_VALUES : le contrôle du schéma les refuserait
+	 * Un booléen n'est ni un nombre ni un texte : FALSE deviendrait '', qu'une propriété nullable lit comme une absence, et
+	 * TRUE « 1 ». Une chaîne non numérique ou un tableau ne deviennent pas un nombre, un tableau ni un objet ne deviennent
+	 * une chaîne, et un booléen n'accepte que Filter::BOOL_VALUES : le contrôle du schéma les refuserait
 	 * (Filter::check()), il doit donc les voir tels quels. Un entier n'accepte qu'une valeur entière,
 	 * la conversion tronquant « 2.5 » en un 2 que le contrôle laisserait passer. Un nombre entier
 	 * écrit en décimal reste admis, json_decode() rendant 3.0 pour le 3.0 d'un corps d'API, mais
@@ -890,7 +885,7 @@ abstract class ModuleModel {
 		return match($cast) {
 			'int' => (is_int($value) or (is_float($value) and floor($value) === $value and $value >= -2 ** 63 and $value < 2 ** 63) or (is_string($value) and preg_match('/^-?\d+\z/', $value) === 1 and is_int($value + 0))),
 			'float' => (is_int($value) or is_float($value) or (is_string($value) and is_numeric($value))),
-			'string' => (is_array($value) === FALSE and is_object($value) === FALSE),
+			'string' => (is_array($value) === FALSE and is_object($value) === FALSE and is_bool($value) === FALSE),
 			'bool' => in_array($value, \Filter::BOOL_VALUES, TRUE),
 			'array' => TRUE
 		};
@@ -1291,6 +1286,9 @@ abstract class ModuleModel {
 
 	protected function whereBuild(string|Sql $property, string $operator, mixed $value): ?string {
 
+		// Le nom avec son alias de jointure, où acceptWhereValue() lit de quelle table vient la colonne
+		$propertyJoin = $property;
+
 		if($property instanceof Sql) {
 			$field = $property->__toString();
 		} else if($this->join and strpos($property, '.') !== FALSE) {
@@ -1321,7 +1319,7 @@ abstract class ModuleModel {
 					$value = (array)$value;
 				}
 
-				$valueAccepted = array_filter($value, fn($item) => $this->acceptWhereValue($property, $item));
+				$valueAccepted = array_filter($value, fn($item) => $this->acceptWhereValue($propertyJoin, $item));
 
 				// Une valeur que le type refuse ne désigne aucune ligne : l'écarter ne change rien à un IN,
 				// et ne peut rien exclure d'un NOT IN. Un NOT IN qu'elle seule remplissait n'exclut donc
@@ -1368,7 +1366,7 @@ abstract class ModuleModel {
 							throw new Exception('BETWEEN expects two non-empty scalar bounds for property '.$property);
 						}
 
-						if($this->acceptWhereValue($property, $bound) === FALSE) {
+						if($this->acceptWhereValue($propertyJoin, $bound) === FALSE) {
 							return ($operator === 'BETWEEN') ? '(0)' : '(1)';
 						}
 
@@ -1393,7 +1391,7 @@ abstract class ModuleModel {
 			case 'NOT LIKE' :
 			case 'NOT' :
 
-				if($operator === '=' and $this->acceptWhereValue($property, $value) === FALSE) {
+				if($operator === '=' and $this->acceptWhereValue($propertyJoin, $value) === FALSE) {
 					return '(0)';
 				}
 
@@ -1442,7 +1440,10 @@ abstract class ModuleModel {
 
 	/**
 	 * MySQL compare une chaîne à une colonne entière par son début numérique : « 12abc », « 12e0 »
-	 * et « 12 » précédé d'une espace y valent 12. Une valeur que le type refuse ne désigne aucune ligne.
+	 * et « 12 » précédé d'une espace y valent 12. Un booléen y vaut 1 ou 0, ce qu'une colonne `int` compare
+	 * et qu'un identifiant refuse. Une valeur que le type refuse ne désigne aucune ligne.
+	 * Seuls `=`, `IN`, `BETWEEN`, `NOT IN` et `NOT BETWEEN` sont jugés, et les deux derniers n'excluent rien pour elle.
+	 * Un paramètre PHP typé `int` a déjà changé `true` en 1 : la garde ne le voit pas.
 	 */
 	protected function acceptWhereValue(string|Sql $property, mixed $value): bool {
 
@@ -1474,6 +1475,10 @@ abstract class ModuleModel {
 			return FALSE;
 		}
 
+		if(is_bool($value)) {
+			return str_starts_with($type, 'int');
+		}
+
 		if(is_string($value)) {
 			return (preg_match('/^\-?\d+\z/', $value) === 1);
 		}
@@ -1496,7 +1501,8 @@ abstract class ModuleModel {
 			if($joinModule === $this->aliasPrefix.'1') {
 				return $this;
 			} else {
-				return $this->join[(int)substr($joinModule, strlen($this->aliasPrefix)) - 1][0];
+				// Écrite avant la jointure qu'elle nomme, une condition se juge sur la table principale, qui n'est pas la sienne
+				return $this->join[(int)substr($joinModule, strlen($this->aliasPrefix)) - 1][0] ?? $this;
 			}
 
 		} else {
@@ -1518,7 +1524,7 @@ abstract class ModuleModel {
 	 * @param string $conditionAttribute: 'condition' for where() OR 'having' for having()
 	 * @param string $condition
 	 */
-	private function setCondition($conditionAttribute, string $condition): ModuleModel {
+	private function setCondition(string $conditionAttribute, string $condition): ModuleModel {
 
 		if($condition === NULL) {
 
@@ -1526,8 +1532,13 @@ abstract class ModuleModel {
 
 		} else {
 
-			$this->{$conditionAttribute} ??= '';
-			$this->{$conditionAttribute} .= '('.$condition.') AND ';
+			if($conditionAttribute === 'condition') {
+				$this->condition = ($this->condition ?? '').'('.$condition.') AND ';
+			} else if($conditionAttribute === 'having') {
+				$this->having = ($this->having ?? '').'('.$condition.') AND ';
+			} else {
+				throw new Exception('Unknown condition attribute \''.$conditionAttribute.'\'');
+			}
 
 			return $this;
 		}
@@ -1816,20 +1827,6 @@ abstract class ModuleModel {
 	}
 
 	/**
-	 * Used in float encoding to round a value.
-	 * This gives us a precision of about 1e-9 without rounding errors.
-	 */
-	protected function recast($value, $factor): int {
-		$approx = ($value * $factor * 100) / 100;
-		$high = ceil($approx);
-
-		if(abs($approx - $high) < 0.2) {
-			return $high;
-		}
-		return (int)$approx;
-	}
-
-	/**
 	 * Decode a property value got from the storage engine
 	 *
 	 * @param string $property Property name
@@ -1854,9 +1851,10 @@ abstract class ModuleModel {
 
  		// $db isn't empty but doesn't contain the searched connection
 		if(isset(self::$db[$server]) === FALSE) {
-			self::$db[$server] = self::dbInstance($connection);
+			self::$db[$server] = new Database($connection);
 			self::$dbTransactionStack[$server] = 0;
 			self::$dbTransactionBase[$server] = 0;
+			self::$dbTransactionTest[$server] = FALSE;
 		}
 
 		$this->setConnection($connection);
@@ -1885,36 +1883,6 @@ abstract class ModuleModel {
 
 		foreach(self::$db as $database) {
 			$database->exec('SET timestamp = '.($timestamp ?? 'DEFAULT'));
-		}
-
-	}
-
-	protected static function dbInstance(string $connection, array $options = []): Database {
-
-		try {
-			return new Database($connection, $options);
-		}
-		catch(ConnectionDatabaseException $e) {
-
-			if($e->getCode() === ConnectionDatabaseException::ERROR_DENIED) {
-				return new Database($connection, $options);
-			} else {
-				throw $e;
-			}
-
-		}
-
-	}
-
-	/**
-	 * Check if a connection exists
-	 */
-	public function canAt(string $name): bool {
-
-		if(strpos($name, '@') !== FALSE) {
-			return Database::hasConnection($name);
-		} else {
-			return Database::hasConnection($this->getPackage().'@'.$name);
 		}
 
 	}
@@ -2121,13 +2089,22 @@ abstract class ModuleModel {
 			$this->db();
 		}
 
+		$begun = TRUE;
+
+		if(self::$dbTransactionStack[$this->server] === self::$dbTransactionBase[$this->server]) {
+
+			if(self::$dbTransactionTest[$this->server]) {
+				$begun = self::$db[$this->server]->beginSavepoint();
+			} else {
+				$begun = self::$db[$this->server]->beginTransaction();
+			}
+
+		}
+
+		// Compté une fois ouverte : après une ouverture qui a levé, le rollBack() de l'appelant n'a rien à défaire
 		self::$dbTransactionStack[$this->server]++;
 
-		if(self::$dbTransactionStack[$this->server] === 1) {
-			return self::$db[$this->server]->beginTransaction();
-		} else {
-			return TRUE;
-		}
+		return $begun;
 
 	}
 
@@ -2142,22 +2119,34 @@ abstract class ModuleModel {
 			$this->db();
 		}
 
-		if(self::$dbTransactionStack[$this->server] === 0) {
+		if(self::$dbTransactionStack[$this->server] === self::$dbTransactionBase[$this->server]) {
 			return TRUE;
 		}
 
 		self::$dbTransactionStack[$this->server]--;
 
-		if(self::$dbTransactionStack[$this->server] === 0) {
-			$committed = self::$db[$this->server]->commit();
-		} else {
-			$committed = TRUE;
+		if(self::$dbTransactionStack[$this->server] !== self::$dbTransactionBase[$this->server]) {
+			return TRUE;
 		}
 
-		if(
-			$committed and
-			self::$dbTransactionStack[$this->server] === self::$dbTransactionBase[$this->server]
-		) {
+		try {
+
+			if(self::$dbTransactionTest[$this->server]) {
+				$committed = self::$db[$this->server]->commitSavepoint();
+			} else {
+				$committed = self::$db[$this->server]->commit();
+			}
+
+		} catch(\Throwable $exception) {
+
+			// La pile est déjà vide, le rollBack() de l'appelant ne les effacerait pas : la transaction suivante les jouerait
+			unset(self::$dbCommitCallbacks[$this->server]);
+
+			throw $exception;
+
+		}
+
+		if($committed) {
 			$this->runCommitCallbacks();
 		}
 
@@ -2171,15 +2160,25 @@ abstract class ModuleModel {
 	private static array $dbCommitCallbacks = [];
 
 	/**
-	 * Depth of the stack that stands for « no transaction » on each server: 0, except under a test that
-	 * wraps its case in a transaction of its own, where a gesture's commit brings the stack back to 1
-	 * and never to 0 (`setTransactionBase()`)
+	 * Depth of the stack that stands for « no transaction » on each server: 0, except under the
+	 * transaction of a test, where a gesture's commit brings the stack back to 1 (`openTestTransaction()`)
 	 */
 	private static array $dbTransactionBase = [];
 
 	/**
+	 * Servers whose connection holds the transaction of a test, under the stack (`openTestTransaction()`)
+	 */
+	private static array $dbTransactionTest = [];
+
+	/**
+	 * Seconds a test waits for a row held by another pass. All the passes of a machine share the same
+	 * fixtures, and each holds the rows it takes until its method ends.
+	 */
+	private const TEST_LOCK_WAIT = 300;
+
+	/**
 	 * Runs $callback once the transaction open on the server is committed, right away when none is.
-	 * A rollBack() drops it with the writes it followed. A second callback under the same key replaces
+	 * A rollBack() or a commit that fails drops it with the writes it followed. A second callback under the same key replaces
 	 * the first, which lets a caller push the same request once per transaction however many times it
 	 * asks; without a key, every callback runs.
 	 *
@@ -2212,17 +2211,124 @@ abstract class ModuleModel {
 	}
 
 	/**
-	 * Declares the depth of the stack that stands for « no transaction » on the server. Reserved for
-	 * tests: one that wraps its case in a transaction it never commits declares it, and without it
-	 * nothing passed to afterCommit() would ever run there (`dev\TransactionTest`).
+	 * Opens the transaction a test wraps its case in (`dev\TransactionTest`), and that production does
+	 * not have: the code under test begins, commits and rolls back a savepoint inside it. Its commit
+	 * runs what afterCommit() holds, and its rollBack() undoes its own writes and leaves those of the
+	 * test, which are rolled back with the rest by closeTestTransaction().
+	 *
+	 * A transaction already open is refused. After a rollBack() of a transaction the code opened, the
+	 * stack is at 0 as in production, whatever the depth it had: a second call takes back the
+	 * transaction of the test, decor included. When the code had opened nothing, the stack stays at 1:
+	 * a test reads what the code left open by inCallerTransaction().
+	 *
+	 * A row of the shared decor held by another run is awaited TEST_LOCK_WAIT seconds, and the setting
+	 * stays on the connection once the transaction is closed. So does the name of the process, by which
+	 * the next test finds this connection and closes it when the process was killed (`dev\TestConnectionLib`).
+	 *
+	 * ⚠️ A savepoint keeps the row locks and the snapshot of the transaction: a test that needs a
+	 * second connection to see what the code wrote closes the transaction first.
 	 */
-	public function setTransactionBase(int $depth): void {
+	public function openTestTransaction(): void {
+
+		if($this->inTransaction()) {
+			throw new Exception('openTestTransaction() on a transaction already open: the previous test did not close it, closeTestTransaction() comes first');
+		}
+
+		$this->beginTransaction();
+
+		self::$dbTransactionBase[$this->server] = 1;
+		self::$dbTransactionTest[$this->server] = TRUE;
+
+		self::$db[$this->server]->exec('SET SESSION innodb_lock_wait_timeout = '.self::TEST_LOCK_WAIT.', @testConnection = GET_LOCK(\''.\dev\TestConnectionLib::getName(getmypid()).'\', 0)');
+
+	}
+
+	/**
+	 * Rolls back everything written since openTestTransaction(). What follows reaches the database for
+	 * good, as in production, until the next openTestTransaction().
+	 */
+	public function closeTestTransaction(): void {
 
 		if(empty(self::$db[$this->server])) {
 			$this->db();
 		}
 
-		self::$dbTransactionBase[$this->server] = $depth;
+		self::$dbTransactionStack[$this->server] = 0;
+		self::$dbTransactionBase[$this->server] = 0;
+		self::$dbTransactionTest[$this->server] = FALSE;
+
+		unset(self::$dbCommitCallbacks[$this->server]);
+
+		self::$db[$this->server]->rollBackIfOpened();
+
+	}
+
+	/**
+	 * Keeps what the test has written since openTestTransaction(): rewindTestTransaction() comes back
+	 * here as many times as asked. A second call moves the point.
+	 */
+	public function keepTestTransaction(): void {
+
+		if(empty(self::$db[$this->server])) {
+			$this->db();
+		}
+
+		if(
+			self::$dbTransactionTest[$this->server] === FALSE or
+			$this->inCallerTransaction()
+		) {
+			throw new Exception('keepTestTransaction() outside the transaction of a test, or under one the code left open: nothing to keep');
+		}
+
+		self::$db[$this->server]->keepSavepoint();
+
+		// A rollBack() of the code leaves the stack at 0: what follows starts as after each rewind
+		self::$dbTransactionStack[$this->server] = 1;
+		self::$dbTransactionBase[$this->server] = 1;
+
+	}
+
+	/**
+	 * Undoes everything written since keepTestTransaction(), whatever the code did of the stack, and
+	 * leaves it as openTestTransaction() does. Returns FALSE when the point is gone with its
+	 * transaction, rolled back by MySQL or committed by a DDL statement: closeTestTransaction() then
+	 * openTestTransaction() come next. Without a point kept, MySQL raises.
+	 *
+	 * ⚠️ Only the database comes back: a cache, a static property or a file keeps what the code left
+	 * in it. The row locks stay too, until the transaction is closed.
+	 */
+	public function rewindTestTransaction(): bool {
+
+		if(empty(self::$db[$this->server])) {
+			$this->db();
+		}
+
+		if(self::$db[$this->server]->rewindSavepoint() === FALSE) {
+			return FALSE;
+		}
+
+		self::$dbTransactionStack[$this->server] = 1;
+		self::$dbTransactionBase[$this->server] = 1;
+
+		unset(self::$dbCommitCallbacks[$this->server]);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Raises when MySQL has rolled back the transaction of a test, and its decor with it, even if the code under test
+	 * has swallowed the exception. Without the transaction of a test, nothing is checked.
+	 */
+	public function checkTestTransaction(): void {
+
+		if(empty(self::$db[$this->server])) {
+			$this->db();
+		}
+
+		if(self::$dbTransactionTest[$this->server]) {
+			self::$db[$this->server]->checkTestTransaction();
+		}
 
 	}
 
@@ -2256,15 +2362,30 @@ abstract class ModuleModel {
 			$this->db();
 		}
 		
-		if(self::$dbTransactionStack[$this->server] === 0) {
+		if(self::$dbTransactionStack[$this->server] === self::$dbTransactionBase[$this->server]) {
 			return TRUE;
 		}
 
-		self::$dbTransactionStack[$this->server] = 0;
+		return self::emptyTransactionStack($this->server);
 
-		unset(self::$dbCommitCallbacks[$this->server]);
+	}
 
-		return self::$db[$this->server]->rollBack();
+	/**
+	 * Every depth is left at once, the one of a test included: its transaction stays open on the
+	 * connection, and the stack reads as it does in production after a rollBack()
+	 */
+	private static function emptyTransactionStack(string $server): bool {
+
+		self::$dbTransactionStack[$server] = 0;
+		self::$dbTransactionBase[$server] = 0;
+
+		unset(self::$dbCommitCallbacks[$server]);
+
+		if(self::$dbTransactionTest[$server]) {
+			return self::$db[$server]->rollBackSavepoint();
+		} else {
+			return self::$db[$server]->rollBack();
+		}
 
 	}
 
@@ -2286,12 +2407,102 @@ abstract class ModuleModel {
 	}
 
 	/**
+	 * Is a transaction open by the caller, and not only by a test
+	 *
+	 * The transaction of a test (`openTestTransaction()`) does not exist in production: a lock taken
+	 * under it alone would pass in the test and be released at the end of its statement for the user.
+	 */
+	public function inCallerTransaction(): bool {
+
+		return (
+			$this->pdo()->inTransaction() and
+			self::$dbTransactionStack[$this->server] > self::$dbTransactionBase[$this->server]
+		);
+
+	}
+
+	/**
+	 * Runs $write in a transaction, commits it and returns what $write returns
+	 *
+	 * A deadlock plays $write again from the start, $replays times at most, then is raised. Any other exception rolls
+	 * back and is raised at once: after a timed-out wait for a lock, a second attempt would make the user wait twice, and
+	 * a connection lost during the commit does not tell whether it went through.
+	 *
+	 * In the transaction of a caller, $write runs alone, and nothing is rolled back nor played again: a deadlock has also
+	 * undone what the caller had written, which only the caller can write again.
+	 *
+	 * ⚠️ Only the database comes back between two attempts. An element created outside $write keeps what the first one
+	 * changed in it, its `id` included, and a fail already logged stays: $write builds or reads again what it writes.
+	 */
+	public function playTransaction(\Closure $write, int $replays = 1): mixed {
+
+		if($this->inCallerTransaction()) {
+			return $write();
+		}
+
+		while(TRUE) {
+
+			$this->beginTransaction();
+
+			try {
+				$result = $write();
+			} catch(\Throwable $exception) {
+
+				$this->rollBack();
+
+				if($exception instanceof DeadLockException and $replays > 0) {
+					$replays--;
+					continue;
+				}
+
+				throw $exception;
+
+			}
+
+			// Outside the try: commit() runs the afterCommit(), and an exception of theirs would replay a committed gesture
+			$this->commit();
+
+			return $result;
+
+		}
+
+	}
+
+	/**
+	 * Did MySQL stop the gesture on a lock: a deadlock, which undoes the whole transaction, or a wait that timed out,
+	 * which undoes its statement alone
+	 *
+	 * The second has no class of its own: a read raises it as PDO does, exec() as a QueryDatabaseException, and a write
+	 * of the model as a ModuleException.
+	 */
+	public static function isLockFailure(\Throwable $e): bool {
+
+		if($e instanceof DeadLockException) {
+			return TRUE;
+		}
+
+		if($e instanceof PDOException) {
+			return (($e->errorInfo[1] ?? NULL) === QueryDatabaseException::ERROR_LOCK_WAIT_TIMEOUT);
+		}
+
+		return (
+			($e instanceof QueryDatabaseException or $e instanceof ModuleException) and
+			$e->getCode() === QueryDatabaseException::ERROR_LOCK_WAIT_TIMEOUT
+		);
+
+	}
+
+	/**
 	 * State of the transaction on every open server
 	 *
 	 * The stack and the connection are read side by side because they diverge: an implicit commit
-	 * (DDL) closes the connection's transaction and leaves the stack untouched.
+	 * (DDL) closes the connection's transaction and leaves the stack untouched. `base` is the part of
+	 * the stack that belongs to openTestTransaction(): a stack above it is a transaction of the code,
+	 * after a rollBack() of the code as well, which takes both to 0. `test` tells whether the connection
+	 * holds the transaction of openTestTransaction(). `connection` stays TRUE on a transaction MySQL has rolled
+	 * back, until rollBack(): it still has to be closed.
 	 *
-	 * @return array<string, array{stack: int, connection: bool}>
+	 * @return array<string, array{stack: int, base: int, test: bool, connection: bool}>
 	 */
 	public static function getTransactionStates(): array {
 
@@ -2301,7 +2512,9 @@ abstract class ModuleModel {
 
 			$states[$server] = [
 				'stack' => self::$dbTransactionStack[$server],
-				'connection' => $database->inTransaction(),
+				'base' => self::$dbTransactionBase[$server],
+				'test' => self::$dbTransactionTest[$server],
+				'connection' => ($database->inTransaction() or $database->isTransactionLost()),
 			];
 
 		}
@@ -2326,14 +2539,12 @@ abstract class ModuleModel {
 
 		foreach(self::$dbTransactionStack as $server => $number) {
 
-			if($number === 0) {
+			if($number === self::$dbTransactionBase[$server]) {
 				continue;
 			}
 
-			self::$dbTransactionStack[$server] = 0;
-
 			try {
-				self::$db[$server]->rollBack();
+				self::emptyTransactionStack($server);
 			} catch(\Throwable $e) {
 				$error ??= $e;
 			}
@@ -2357,43 +2568,13 @@ abstract class ModuleModel {
 	}
 
 	/**
-	 * Set a persistent suffix
-	 *
-	 * @param string $value
-	 */
-	public function persistentSuffix($value) {
-		self::$persistentSuffix[$this->module] = (string)$value;
-		$this->suffix = self::$persistentSuffix[$this->module];
-		return $this;
-	}
-
-	/**
-	 * Get current persistent suffix
-	 *
-	 * @param string $value
-	 */
-	public function getPersistentSuffix() {
-		return self::$persistentSuffix[$this->module] ?? '';
-	}
-
-	/**
-	 * Set a persistent suffix
-	 *
-	 * @param string $value
-	 */
-	public function resetPersistentSuffix() {
-		self::$persistentSuffix[$this->module] = '';
-		$this->suffix = '';
-	}
-
-	/**
 	 * Reset current suffix
 	 *
 	 * @return string Current suffix
 	 */
 	public function resetSuffix(): string {
 		$this->previousSuffix = $this->suffix;
-		$this->suffix = $this->getPersistentSuffix();
+		$this->suffix = '';
 		return $this->previousSuffix;
 	}
 
@@ -3241,7 +3422,7 @@ abstract class ModuleModel {
 
 				} else {
 
-					$database = self::dbInstance($this->getConnection(), [
+					$database = new Database($this->getConnection(), [
 						\Pdo\Mysql::ATTR_USE_BUFFERED_QUERY => FALSE,
 					]);
 
@@ -3290,7 +3471,7 @@ abstract class ModuleModel {
 	 * @param int $number Number of results
 	 * @return array An array
 	 */
-	public function callback(callable $callback, ?int $offset = NULL, ?int $number = NULL) {
+	public function callback(Closure $callback, ?int $offset = NULL, ?int $number = NULL) {
 
 		// We could use >recordset() if we are sure there are no sub-properties
 		$cElement = $this->getCollection($offset, $number);
@@ -3313,6 +3494,8 @@ abstract class ModuleModel {
 			$this->whereId('IN', $value);
 		} else if($value instanceof Element) {
 			if($value->empty() or $value->offsetExists('id') === FALSE) {
+				// `Xxx::model()` est un singleton : ce qui resterait posé s'ajouterait à la requête suivante
+				$this->reset();
 				return FALSE;
 			} else {
 				$this->whereId($value['id']);
@@ -3529,7 +3712,10 @@ abstract class ModuleModel {
 	 */
 	public function getForUpdate(): Element {
 
-		if($this->pdo()->inTransaction() === FALSE) {
+		// La requête posée par l'appelant tombe avec le refus : laissée sur le modèle partagé (`Module::model()`), elle
+		// s'ajouterait à la suivante, qu'un appelant qui attrape l'exception lancerait sur le même modèle.
+		if($this->inCallerTransaction() === FALSE) {
+			$this->reset();
 			throw new Exception(__CLASS__.'::getForUpdate() called outside a transaction');
 		}
 
@@ -3540,6 +3726,76 @@ abstract class ModuleModel {
 		}
 
 		return $this->option('for-update')->get();
+
+	}
+
+	/**
+	 * Relit sous verrou les propriétés d'un élément qui gardent l'écriture qui suit, et les reporte sur lui :
+	 * la garde (`$e->acceptX()`, un statut, un solde) se juge ensuite sur la ligne tenue, qu'aucune autre
+	 * transaction ne peut plus changer avant le commit. Jugée sur l'élément lu avant la transaction, elle
+	 * laisserait deux requêtes simultanées passer la même garde.
+	 *
+	 * Seules les propriétés nommées sont relues et reportées : une propriété déléguée revient en élément nu,
+	 * et ce que l'élément porte d'autre reste tel quel. Les mêmes règles que `getForUpdate()` s'appliquent :
+	 * dans une transaction, en première lecture.
+	 *
+	 * @return bool FALSE si la ligne n'existe plus, l'élément restant alors intact
+	 */
+	public function reloadForUpdate(Element $e, array $properties): bool {
+
+		if($e instanceof $this->module === FALSE) {
+			throw new Exception(__CLASS__.'::reloadForUpdate() called with an element of '.get_class($e).' on '.$this->module);
+		}
+
+		if($properties === []) {
+			throw new Exception(__CLASS__.'::reloadForUpdate() called without properties');
+		}
+
+		if($e->empty()) {
+			throw new Exception(__CLASS__.'::reloadForUpdate() called with an empty element');
+		}
+
+		$eLocked = $this
+			->select($properties)
+			->whereId($e)
+			->getForUpdate();
+
+		if($eLocked->empty()) {
+			return FALSE;
+		}
+
+		foreach($properties as $property) {
+			$e[$property] = $eLocked[$property];
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Verrouille la ligne d'un élément jusqu'à la fin de la transaction, sans rien relire d'elle : la file
+	 * d'attente qu'elle ouvre sérialise les écritures qui la prennent aussi. Ce qui garde l'écriture se relit
+	 * par `reloadForUpdate()`, qui pose le même verrou.
+	 *
+	 * Les mêmes règles que `getForUpdate()` s'appliquent : dans une transaction, en première lecture.
+	 *
+	 * @return bool FALSE si la ligne n'existe plus
+	 */
+	public function lockForUpdate(Element $e): bool {
+
+		if($e instanceof $this->module === FALSE) {
+			throw new Exception(__CLASS__.'::lockForUpdate() called with an element of '.get_class($e).' on '.$this->module);
+		}
+
+		if($e->empty()) {
+			throw new Exception(__CLASS__.'::lockForUpdate() called with an empty element');
+		}
+
+		return $this
+			->select('id')
+			->whereId($e)
+			->getForUpdate()
+			->notEmpty();
 
 	}
 
@@ -4106,27 +4362,26 @@ abstract class ModuleModel {
 		list($condition, $group, $having, $join, $suffix) = $this->foundInfo;
 		$this->foundInfo = NULL;
 
-		if(
+		$single = (
 			$this->isSplitted() === FALSE or
 			$suffix !== ''
-		) {
-			$method = 'countSingle';
-		} else {
-			$method = 'countUnion';
-		}
+		);
 
 		if($group !== NULL) {
 			$this->group($group);
 		}
 
-		$found = $this
+		$this
 			->joinSeveral($join)
 			->suffix($suffix)
 			->where($condition)
-			->having($having)
-			->$method();
+			->having($having);
 
-		return $found;
+		if($single) {
+			return $this->countSingle();
+		} else {
+			return $this->countUnion();
+		}
 
 	}
 
@@ -4302,6 +4557,12 @@ abstract class ModuleModel {
 	 */
 	protected function insertSeveral(Collection $cElement): int {
 
+		// Rien ne s'écrit, mais l'option posée se consomme quand même, comme dans exists()
+		if($cElement->empty()) {
+			$this->reset();
+			return 0;
+		}
+
 		// Adds elements for non-splitted tables or if a table suffix has already been defined
 		if($this->getSplitMode() !== 'sequence' or $this->suffix !== '') {
 			return $this->insertSeveralProcessing($cElement);
@@ -4321,10 +4582,6 @@ abstract class ModuleModel {
 	 * @throws ModuleException
 	 */
 	protected function insertSeveralProcessing(Collection $cElement): int {
-
-		if($cElement->empty()) {
-			return 0;
-		}
 
 		$values = [];
 		$fields = [];
@@ -4633,6 +4890,8 @@ abstract class ModuleModel {
 				->deleteInternal(NULL);
 
 		} else {
+			// Rien ne s'efface, mais les conditions posées se consomment quand même, comme dans exists()
+			$this->reset();
 			return 0;
 		}
 
@@ -4902,7 +5161,14 @@ abstract class ModuleModel {
 			$sql = implode(' UNION ', $parts);
 
 		} else {
+
 			$sql = $this->buildSelectPart($select, $table, $condition, $groupBuild, $having);
+
+			// Under lock, a tie-break that no longer fits the index would sort every row, and so lock every row
+			if($sortBuild !== NULL and $groupBuild === NULL and $number > 1 and isset($options['for-update']) === FALSE) {
+				$sortBuild = $this->buildSortTie($sortBuild, $select);
+			}
+
 		}
 
 		if($sortBuild !== NULL) {
@@ -5070,7 +5336,7 @@ abstract class ModuleModel {
 		}
 
 		$sql .= " INTO ".$table."(
-			".implode(', ', array_map([$this, 'field'], $fields))."
+			".implode(', ', array_map($this->field(...), $fields))."
 		) VALUES";
 
 		$rows = [];
@@ -5297,6 +5563,28 @@ abstract class ModuleModel {
 		} else {
 			throw new ModuleException("Bad arguments for sorting");
 		}
+
+	}
+
+	/**
+	 * End the sort of a page with the identifier of the main table, in the direction of its last criterion.
+	 *
+	 * MySQL keeps no order between equal rows from one LIMIT to the next: a row then shows on two pages, and another on none.
+	 */
+	private function buildSortTie(string $sort, string $select): string {
+
+		if(
+			$this->hasProperty('id') === FALSE or
+			// MySQL refuses to sort a DISTINCT on a column out of its selection
+			preg_match('/^\s*DISTINCT\b/i', $select) === 1 or
+			preg_match('/(^|,)\s*`?('.$this->aliasPrefix.'1`?[._]`?)?id`?(\s+(ASC|DESC))?\s*(,|$)/i', $sort) === 1
+		) {
+			return $sort;
+		}
+
+		$direction = (preg_match('/\sDESC\s*$/i', $sort) === 1) ? 'DESC' : 'ASC';
+
+		return $sort.', '.$this->field($this->aliasPrefix.'1.id').' '.$direction;
 
 	}
 
@@ -5528,7 +5816,7 @@ abstract class ModuleModel {
 					$type = 'unique';
 				}
 
-				$field = array_map([$this, 'field'], $field);
+				$field = array_map($this->field(...), $field);
 
 				if(empty($id)) {
 					throw new ModuleException("The index or unique constraint for ".implode(', ', $field)." can not be found");
@@ -5885,11 +6173,11 @@ abstract class ModulePage extends Page {
 
 	}
 
-	public function doUpdate(\Closure $action, ?array $propertiesUpdate = NULL, array|string $page = 'doUpdate', array $validate = ['canUpdate', 'acceptUpdate'], array $addValidate = [], ?Closure $onKo = NULL, string $for = 'update'): ModulePage {
+	public function doUpdate(\Closure $action, ?array $propertiesUpdate = NULL, array|string $page = 'doUpdate', array $validate = ['canUpdate', 'acceptUpdate'], array $addValidate = [], ?Closure $onKo = NULL, string $for = 'update', array $lock = [], ?Closure $update = NULL): ModulePage {
 
 		$validate = array_merge($validate, $addValidate);
 
-		$this->post($page, function($data) use($action, $propertiesUpdate, $validate, $onKo, $for) {
+		$this->post($page, function($data) use($action, $propertiesUpdate, $validate, $onKo, $for, $lock, $update) {
 
 			$e = $this->element->call($this, $data);
 
@@ -5908,19 +6196,27 @@ abstract class ModulePage extends Page {
 
 			$this->applyElement->call($this, $data, $e);
 
-			$e->validate(...$validate);
+			$this->writeLocked($e, $lock, function() use($e, $validate, $propertiesUpdate, $for, $onKo, $update) {
 
-			$fw = new \FailWatch();
+				$e->validate(...$validate);
 
-			$properties = $this->getPropertiesUpdate($e, $propertiesUpdate);
+				$fw = new \FailWatch();
 
-			$e->build($properties, $_POST, new \PropertyList($for));
+				$properties = $this->getPropertiesUpdate($e, $propertiesUpdate);
 
-			$fw->validate(onKo: $onKo);
+				$e->build($properties, $_POST, new \PropertyList($for));
 
-			($this->module.'Lib')::update($e, $properties);
+				$fw->validate(onKo: $onKo);
 
-			$fw->validate(onKo: $onKo);
+				if($update) {
+					$update($e, $properties);
+				} else {
+					($this->module.'Lib')::update($e, $properties);
+				}
+
+				$fw->validate(onKo: $onKo);
+
+			});
 
 			$data->e = $e;
 			$action->call($this, $data);
@@ -5931,7 +6227,23 @@ abstract class ModulePage extends Page {
 
 	}
 
-	public function quick(array $propertiesAllowed, array $callbacks = [], ?Closure $action = NULL, array|Closure $validate = ['canUpdate', 'acceptUpdate'], array $addValidate = []): ModulePage {
+	/**
+	 * Les propriétés que la saisie rapide de $property écrit : elle-même, ou celles que la page range sous son nom. Vide
+	 * quand la page ne l'ouvre pas, le rang d'une propriété de la liste compris, que PHP tient pour une clé comme une autre.
+	 */
+	private static function getQuickProperties(string $property, array $propertiesAllowed): array {
+
+		if(in_array($property, $propertiesAllowed, TRUE)) {
+			return [$property];
+		}
+
+		$properties = $propertiesAllowed[$property] ?? [];
+
+		return is_array($properties) ? $properties : [];
+
+	}
+
+	public function quick(array $propertiesAllowed, array $callbacks = [], ?Closure $action = NULL, array|Closure $validate = ['canUpdate', 'acceptUpdate'], array $addValidate = [], array $lock = [], ?Closure $update = NULL): ModulePage {
 
 		if(is_array($validate)) {
 
@@ -5943,10 +6255,7 @@ abstract class ModulePage extends Page {
 
 			$property = POST('property');
 
-			if(
-				in_array($property, $propertiesAllowed, TRUE) === FALSE and
-				array_key_exists($property, $propertiesAllowed) === FALSE
-			) {
+			if(self::getQuickProperties($property, $propertiesAllowed) === []) {
 				throw new NotAllowedAction('Property '.$this->module.'::'.$property.' not allowed for quick update');
 			}
 
@@ -5984,14 +6293,11 @@ abstract class ModulePage extends Page {
 
 		});
 
-		$this->post('/@module/'.str_replace('\\', '/', $this->module).'/doQuick', function($data) use($propertiesAllowed, $action, $validate) {
+		$this->post('/@module/'.str_replace('\\', '/', $this->module).'/doQuick', function($data) use($propertiesAllowed, $action, $validate, $lock, $update) {
 
 			$property = POST('property');
 
-			if(
-				in_array($property, $propertiesAllowed, TRUE) === FALSE and
-				array_key_exists($property, $propertiesAllowed) === FALSE
-			) {
+			if(self::getQuickProperties($property, $propertiesAllowed) === []) {
 				throw new NotAllowedAction('Property '.$this->module.'::'.$property.' not allowed for quick update');
 			}
 
@@ -6012,18 +6318,25 @@ abstract class ModulePage extends Page {
 
 			$this->applyElement->call($this, $data, $data->e);
 
-			$data->e->validate(...$validate($property));
+			$this->writeLocked($data->e, $lock, function() use($data, $property, $propertiesAllowed, $validate, $update) {
 
-			$fw = new \FailWatch();
+				$data->e->validate(...$validate($property));
 
-			$build = in_array($property, $propertiesAllowed, TRUE) ? [$property] : $propertiesAllowed[$property];
-			$properties = new \PropertyList('update');
-			$data->e->build($build, $_POST, $properties);
-			$fw->validate();
+				$fw = new \FailWatch();
 
-			($this->module.'Lib')::update($data->e, $properties->getBuilt());
+				$properties = new \PropertyList('update');
+				$data->e->build(self::getQuickProperties($property, $propertiesAllowed), $_POST, $properties);
+				$fw->validate();
 
-			$fw->validate();
+				if($update) {
+					$update($data->e, $properties->getBuilt());
+				} else {
+					($this->module.'Lib')::update($data->e, $properties->getBuilt());
+				}
+
+				$fw->validate();
+
+			});
 
 			if($action) {
 				$action($data);
@@ -6037,11 +6350,11 @@ abstract class ModulePage extends Page {
 
 	}
 
-	public function doUpdateProperties(string $page, array|Closure $properties, \Closure $action, array $validate = ['canUpdate', 'acceptUpdate'], array $addValidate = [], string $for = 'update'): ModulePage {
+	public function doUpdateProperties(string $page, array|Closure $properties, \Closure $action, array $validate = ['canUpdate', 'acceptUpdate'], array $addValidate = [], string $for = 'update', array $lock = []): ModulePage {
 
 		$validate = array_merge($validate, $addValidate);
 
-		$this->post($page, function($data) use($properties, $action, $validate, $for) {
+		$this->post($page, function($data) use($properties, $action, $validate, $for, $lock) {
 
 			$e = $this->element->call($this, $data);
 
@@ -6060,21 +6373,25 @@ abstract class ModulePage extends Page {
 
 			$this->applyElement->call($this, $data, $e);
 
-			$e->validate(...$validate);
+			$this->writeLocked($e, $lock, function() use($e, $validate, $properties, $for) {
 
-			$fw = new \FailWatch();
+				$e->validate(...$validate);
 
-			if($properties instanceof Closure) {
-				$properties = $properties->call($this, $e);
-			}
+				$fw = new \FailWatch();
 
-			$e->build($properties, $_POST, new \PropertyList($for));
+				if($properties instanceof Closure) {
+					$properties = $properties->call($this, $e);
+				}
 
-			$fw->validate();
+				$e->build($properties, $_POST, new \PropertyList($for));
 
-			($this->module.'Lib')::update($e, $properties);
+				$fw->validate();
 
-			$fw->validate();
+				($this->module.'Lib')::update($e, $properties);
+
+				$fw->validate();
+
+			});
 
 			$data->e = $e;
 			$action->call($this, $data);
@@ -6111,13 +6428,14 @@ abstract class ModulePage extends Page {
 
 			$fw = new \FailWatch();
 
+			// Une closure se joue sur chaque élément : les propriétés ouvertes à l'un ne valent pas pour les autres
+			$propertiesByElement = [];
+
 			foreach($c as $e) {
 
-				if($properties instanceof Closure) {
-					$properties = $properties->call($this, $e);
-				}
+				$propertiesByElement[$e['id']] = ($properties instanceof Closure) ? $properties->call($this, $e) : $properties;
 
-				$e->build($properties, $_POST, new \PropertyList('update'));
+				$e->build($propertiesByElement[$e['id']], $_POST, new \PropertyList('update'));
 
 			}
 
@@ -6126,7 +6444,7 @@ abstract class ModulePage extends Page {
 			($this->module)::model()->beginTransaction();
 
 			foreach($c as $e) {
-				($this->module.'Lib')::update($e, $properties);
+				($this->module.'Lib')::update($e, $propertiesByElement[$e['id']]);
 			}
 
 			$fw->validate();
@@ -6259,11 +6577,51 @@ abstract class ModulePage extends Page {
 
 	}
 
-	public function doDelete(\Closure $action, string $page = 'doDelete', array $validate = ['canDelete', 'acceptDelete'], array $addValidate = [], ?Closure $onEmpty = NULL): ModulePage {
+	/**
+	 * Juge les gardes de l'écriture et l'écrit sur la ligne verrouillée quand la page le demande par `lock`, la liste
+	 * des propriétés dont l'état garde l'écriture (un statut, un solde). Elles sont relues par
+	 * `ModuleModel::reloadForUpdate()` dans une transaction tenue jusqu'à l'écriture : l'`accept*` lit alors un état
+	 * qu'aucune autre requête ne peut plus changer. Jugé sur l'élément lu avant, il laisserait deux requêtes
+	 * simultanées passer la même garde et écrire deux fois.
+	 *
+	 * Sans `lock`, l'écriture se fait comme avant, sans transaction de plus. La réponse de la page (`$action`) se joue
+	 * après le commit : elle lève une `Action` qui ne doit ni défaire ni retenir l'écriture.
+	 *
+	 * `$update` de `quick()` et de `doUpdate()`, et `$delete` de `doDelete()`, remplacent l'écriture par le Lib quand elle
+	 * doit prendre un verrou propre au métier (modèle : `commercialisation/payment/page/payment.p.php`).
+	 */
+	private function writeLocked(Element $e, array $lock, Closure $write): void {
+
+		if($lock === []) {
+			$write();
+			return;
+		}
+
+		$m = ($this->module)::model();
+		$transaction = \ApiRoute::beginTransactionOf($m);
+
+		try {
+
+			if($m->reloadForUpdate($e, $lock) === FALSE) {
+				throw new \NotExistsAction($this->module.' #'.$e['id']);
+			}
+
+			$write();
+
+		} catch(\Throwable $exception) {
+			\ApiRoute::endTransactionOf($transaction, FALSE);
+			throw $exception;
+		}
+
+		\ApiRoute::endTransactionOf($transaction, TRUE);
+
+	}
+
+	public function doDelete(\Closure $action, string $page = 'doDelete', array $validate = ['canDelete', 'acceptDelete'], array $addValidate = [], ?Closure $onEmpty = NULL, array $lock = [], ?Closure $delete = NULL): ModulePage {
 
 		$validate = array_merge($validate, $addValidate);
 
-		$this->post($page, function($data) use($action, $validate, $onEmpty) {
+		$this->post($page, function($data) use($action, $validate, $onEmpty, $lock, $delete) {
 
 			$e = $this->element->call($this, $data);
 
@@ -6286,13 +6644,21 @@ abstract class ModulePage extends Page {
 
 			$this->applyElement->call($this, $data, $e);
 
-			$e->validate(...$validate);
+			$this->writeLocked($e, $lock, function() use($e, $validate, $delete) {
 
-			$fw = new \FailWatch();
+				$e->validate(...$validate);
 
-			($this->module.'Lib')::delete($e);
+				$fw = new \FailWatch();
 
-			$fw->validate();
+				if($delete) {
+					$delete($e);
+				} else {
+					($this->module.'Lib')::delete($e);
+				}
+
+				$fw->validate();
+
+			});
 
 			$data->e = $e;
 			$action->call($this, $data);

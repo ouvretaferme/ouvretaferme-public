@@ -145,7 +145,7 @@ class ApiScopeConsequenceSentinelTest extends \dev\SentinelTest {
 		'commercialisation/payment/api/Method_0_1beta.a.php:commercialisation.sales' => 'les moyens de paiement',
 		'commercialisation/payment/api/Payment_0_1beta.a.php:commercialisation.sales' => 'les paiements avec le cahier de caisse où chacun est passé',
 		'commercialisation/selling/api/CompositionItem_0_1beta.a.php:commercialisation.products' => 'la composition des paniers',
-		'commercialisation/selling/api/Composition_0_1beta.a.php:commercialisation.products' => 'la composition des paniers',
+		'commercialisation/selling/api/Composition_0_1beta.a.php:commercialisation.products' => 'la composition des paniers avec son commentaire',
 		'commercialisation/selling/api/Configuration_0_1beta.a.php:commercialisation.sales' => 'les réglages de vente',
 		'commercialisation/selling/api/CustomerGroup_0_1beta.a.php:commercialisation.customers' => 'les groupes de clients',
 		'commercialisation/selling/api/Customer_0_1beta.a.php:commercialisation.customers' => 'les clients avec leur nom, leur adresse électronique, leur téléphone',

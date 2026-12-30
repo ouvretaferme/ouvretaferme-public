@@ -114,11 +114,11 @@ class StartLib {
 
 	/**
 	 * Ce que « Poser les dates » propose dans l'étape, comme le panneau
-	 * (`amap/distribution:createCollection`) : le point que chaque date neuve reçoit, le jour, la
+	 * (`amap/distribution:createCollection`) : le point que chaque date neuve reçoit, les jours, la
 	 * fermeture des commandes, et le calendrier de la période proposée. L'étape n'est à faire qu'avant
 	 * la première date, donc la période part d'aujourd'hui (`DistributionLib::getCollectionStart()`).
 	 *
-	 * @return array{calendar: array, weekday: int, point: string, orderEndWeekday: int, orderEndDays: int, orderEndTime: string, window: bool, producers: int}
+	 * @return array{calendar: array, weekdays: int[], point: string, orderEndWeekdays: int[], orderEndDays: int, orderEndTime: string, window: bool, producers: int}
 	 */
 	protected static function getCollection(\structure\Structure $eStructure, Configuration $eConfiguration): array {
 
@@ -131,9 +131,9 @@ class StartLib {
 
 		return [
 			'calendar' => DistributionLib::getCollectionCalendar($eConfiguration, $eShop, $cPoint, $periodStart, DistributionLib::getCollectionEnd($periodStart), Producer::W1, NULL),
-			'weekday' => DistributionLib::getWeekday($eConfiguration),
+			'weekdays' => $eConfiguration->getWeekdays(),
 			'point' => ConfigurationLib::getPointDefault($eConfiguration, $cPoint)['name'],
-			'orderEndWeekday' => $eConfiguration->getOrderWeekday('orderEnd'),
+			'orderEndWeekdays' => $eConfiguration->getOrderWeekdays('orderEnd'),
 			'orderEndDays' => $eConfiguration['orderEndDays'],
 			'orderEndTime' => $eConfiguration['orderEndTime'],
 			'window' => $eConfiguration->acceptUpdateWindow(),
@@ -158,8 +158,6 @@ class StartLib {
 	 */
 	public static function getCounts(\structure\Structure $eStructure, Configuration $eConfiguration): array {
 
-		$eConfiguration->expects(['day']);
-
 		$cPoint = DistributionLib::getCollectionPoints($eStructure);
 		$eWebsite = \website\WebsiteLib::getByStructure($eStructure);
 
@@ -167,6 +165,7 @@ class StartLib {
 			'points' => $cPoint->count(),
 			'seasonMissing' => DistributionLib::getCollectionMissing($cPoint, $eConfiguration),
 			'distributions' => DistributionLib::countByAmap($eStructure),
+			'distributionsUpcoming' => DistributionLib::countUpcomingByAmap($eStructure),
 			'producers' => ProducerLib::getCountsByAmap($eStructure)[Producer::ACTIVE],
 			'admins' => \structure\MemberLib::countAdminsByStructure($eStructure),
 			'adminInvites' => \structure\InviteLib::countAdminsByStructure($eStructure),
@@ -202,8 +201,9 @@ class StartLib {
 	 *
 	 * ⚠️ **Le lieu se juge sur ses points, les distributions sur les dates posées.** Le lieu est fait
 	 * avec un point de retrait actif. Les distributions sont faites dès qu'une date existe, passée ou
-	 * annulée comprise, et le restent quand le dernier point est retiré (décidé le 2026-11-21). Le jour
-	 * et la fenêtre de commande ne font pas l'étape, aucune distribution ne naissant sans eux.
+	 * annulée comprise, et le restent quand le dernier point est retiré (décidé le 2026-11-21) ; la rangée
+	 * n'annonce que les dates tenues à venir (`distributionsUpcoming`, 2026-12-21). Le jour et la fenêtre
+	 * de commande ne font pas l'étape, aucune distribution ne naissant sans eux.
 	 *
 	 * Le site est fait quand il est en ligne : un site hors ligne ne montre rien aux adhérents.
 	 *

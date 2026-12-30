@@ -114,6 +114,7 @@ class PublicDataSentinelTest extends \Test {
 		'framework/util/lib/Fixtures/Crawlers.php' => 'l\'auteur de la bibliothèque tierce, sous licence MIT',
 		'framework/util/lib/Fixtures/Exclusions.php' => 'l\'auteur de la bibliothèque tierce, sous licence MIT',
 		'framework/util/lib/Fixtures/Headers.php' => 'l\'auteur de la bibliothèque tierce, sous licence MIT',
+		'main/main/static/fonts/custom/LICENSES.txt' => 'les auteurs des polices, dont la licence impose de garder la mention',
 	];
 
 	/**
@@ -139,6 +140,10 @@ class PublicDataSentinelTest extends \Test {
 	 */
 	const AUTHOR_NAME_LINES = [
 		'accounting/financialYear/FinancialYear.s.php' => 1,
+		// Le nom d'une police proposée à la personnalisation, pas un auteur : il ne compte que depuis
+		// qu'un auteur du dépôt porte le même prénom.
+		'main/main/static/css/font/patrick-hand.css' => 2,
+		'main/main/ui/Customize.u.php' => 1,
 	];
 
 	/**
@@ -156,14 +161,17 @@ class PublicDataSentinelTest extends \Test {
 		'accounting/financialYear/FinancialYear.s.php:MANAGEMENT_FILE_STRUCTURE_BETA',
 		'accounting/financialYear/FinancialYear.s.php:MICRO_ENTREPRISE_STRUCTURE_BETA_DEV',
 		'accounting/financialYear/FinancialYear.s.php:REVIEW_USERS',
+		'accounting/financialYear/FinancialYear.s.php:TAX_RETURN_NON_AGRICULTURAL_STRUCTURE',
 		'accounting/financialYear/FinancialYear.s.php:TAX_RETURN_STRUCTURE_BETA_DEV',
 		'accounting/financialYear/FinancialYear.s.php:TAX_RETURN_STRUCTURE_BETA_PROD',
 		'accounting/financialYear/FinancialYear.s.php:TAX_SYSTEM_GENERAL_STRUCTURE_BETA',
 		'accounting/financialYear/lib/Rejeu.l.php:SET_ASIDE',
 		'accounting/financialYear/lib/Rejeu.l.php:STATE_AMORTIZATIONS',
+		'accounting/financialYear/lib/Rejeu.l.php:STATE_OPENING_TRANSFERS',
 		'accounting/financialYear/lib/Rejeu.l.php:STATE_OPENINGS',
 		'accounting/projection/Projection.s.php:PROJECTION_STRUCTURE_BETA',
 		'base/mail/Mail.s.php:NEWSLETTER_STRUCTURE',
+		'base/search/Search.s.php:COURSE_BUILD',
 		'base/structure/Structure.s.php:API_STRUCTURE_BETA',
 		'base/structure/Structure.s.php:API_UNLIMITED_STRUCTURES',
 		'base/structure/Structure.s.php:SCHOOL_STRUCTURES',
@@ -171,15 +179,17 @@ class PublicDataSentinelTest extends \Test {
 		'base/user/User.s.php:DESIGN_USERS',
 		'base/user/User.s.php:INRAE_USERS',
 		'base/user/User.s.php:TOS_URL',
-		'commercialisation/amap/Amap.s.php:BETA_STRUCTURES',
-		'commercialisation/amap/Amap.s.php:BETA_USERS',
-		'commercialisation/pass/Pass.s.php:STRUCTURES',
 		'commercialisation/quotation/Quotation.s.php:REGIONS_USERS',
 		'commercialisation/shop/Shop.s.php:SHARED_CARD_PILOTS_DEV',
+		'internal/data/lib/Migrate.l.php:ASSET_VAT_STRUCTURE',
 		'internal/security/Security.s.php:THRESHOLDS',
 		'main/learning/Learning.s.php:ARTICLES',
 		'main/learning/Learning.s.php:COURSE_ACCOUNTING',
 		'main/learning/Learning.s.php:COURSE_ARTICLES',
+		'main/learning/Learning.s.php:SELLERS',
+		'main/learning/Learning.s.php:STRUCTURES_ANONYMIZED',
+		'main/learning/Learning.s.php:STRUCTURES_PAYMENT_ANNOUNCED',
+		'main/learning/Learning.s.php:STRUCTURES_SIGNING',
 		'main/learning/Learning.s.php:STRUCTURE_BETA_PROD',
 		'main/learning/Learning.s.php:STRUCTURE_SUBSCRIPTION_DEV',
 		'main/learning/Learning.s.php:STRUCTURE_SUBSCRIPTION_PROD',
@@ -189,6 +199,7 @@ class PublicDataSentinelTest extends \Test {
 		'main/main/Main.s.php:SAS_STRUCTURE',
 		'main/website/Website.s.php:BLOG_STRUCTURE',
 		'main/website/Website.s.php:DOMAINS_RESERVED',
+		'production/map/Map.s.php:LANDSCAPE_DEV_STRUCTURES',
 	];
 
 	/**

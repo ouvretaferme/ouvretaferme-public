@@ -107,12 +107,14 @@ class Point extends PointElement {
 		$l->property('place')
 			->addAfterCheck('notNull', function(?string $place) {
 				return ($place !== NULL);
-			});
+			})
+			->acceptStored(['notNull'], []);
 
 		$l->property('address')
 			->addAfterCheck('notNull', function(?string $address) {
 				return ($address !== NULL);
-			});
+			})
+			->acceptStored(['notNull'], []);
 
 		$l->property('zone')
 			->addAfterCheck('notNull', function(?string $zone) {
@@ -142,15 +144,18 @@ class Point extends PointElement {
 
 			});
 
-		// Comme sur la boutique (Shop::properties()) ; NULL hérite de la boutique, qui porte le même refus
+		// NULL hérite de la boutique, qui porte son propre refus (`Shop::properties()`) sans y juger l'absence de prestataire.
+		// Le choix de n'avoir personne ne se pose que sur deux prestataires reliés : une structure sans prestataire se juge à part
 		$l->property('paymentCard')
 			->addAfterCheck('cardPartnerNone', function(?bool $paymentCard): bool {
 
 				$this->expects(['structure']);
 
 				return (
-					$paymentCard !== TRUE or
-					\payment\ConfigurationLib::isCardPartnerNone($this['structure']) === FALSE
+					$paymentCard !== TRUE or (
+						ShopLib::hasCardPartner($this['structure']) and
+						\payment\ConfigurationLib::isCardPartnerNone($this['structure']) === FALSE
+					)
 				);
 
 			});

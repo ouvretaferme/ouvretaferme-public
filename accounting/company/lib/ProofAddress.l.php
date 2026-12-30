@@ -89,12 +89,7 @@ class ProofAddressLib extends ProofAddressCrud {
 
 		$cProofAddress = self::getValidByStructure($eStructure);
 
-		if(self::needsRenewal($cProofAddress)) {
-			self::renew($eStructure);
-			$cProofAddress = self::getValidByStructure($eStructure);
-		}
-
-		return $cProofAddress;
+		return self::needsRenewal($cProofAddress) ? self::renew($eStructure) : $cProofAddress;
 
 	}
 
@@ -170,11 +165,18 @@ class ProofAddressLib extends ProofAddressCrud {
 
 	/**
 	 * Deux onglets qui ouvrent la page au même moment créeraient chacun une adresse : la ligne de la
-	 * structure se verrouille, puis les adresses se relisent et le besoin se rejuge sous ce verrou. Une
-	 * lecture simple rendrait l'instantané de la transaction, d'où une adresse créée par l'autre onglet
-	 * resterait absente.
+	 * structure se verrouille, puis les adresses se relisent et le besoin se rejuge sous ce verrou.
+	 *
+	 * Cette relecture ne verrouille rien : sur une structure sans adresse, elle tiendrait l'index jusqu'à la
+	 * structure voisine, qui ne pourrait plus créer la sienne. Le verrou de la structure est la première lecture de
+	 * la transaction, donc la relecture voit ce que l'autre onglet a validé. Dans une transaction ouverte par
+	 * l'appelant, qui a pu lire avant, elle rendrait un instantané d'avant ce verrou : elle verrouille alors.
+	 *
+	 * @return \Collection Les adresses qui marchent, relues sous le verrou
 	 */
-	private static function renew(\structure\Structure $eStructure): void {
+	private static function renew(\structure\Structure $eStructure): \Collection {
+
+		$viewBefore = ProofAddress::model()->inCallerTransaction();
 
 		ProofAddress::model()->beginTransaction();
 
@@ -184,7 +186,7 @@ class ProofAddressLib extends ProofAddressCrud {
 				->option('for-update')
 				->get();
 
-			$cProofAddress = self::getValidByStructure($eStructure, forUpdate: TRUE);
+			$cProofAddress = self::getValidByStructure($eStructure, forUpdate: $viewBefore);
 
 			if(self::needsRenewal($cProofAddress)) {
 
@@ -203,9 +205,13 @@ class ProofAddressLib extends ProofAddressCrud {
 
 				self::create($eProofAddress);
 
+				$cProofAddress = self::getValidByStructure($eStructure, forUpdate: $viewBefore);
+
 			}
 
 		ProofAddress::model()->commit();
+
+		return $cProofAddress;
 
 	}
 
@@ -216,12 +222,14 @@ class ProofAddressLib extends ProofAddressCrud {
 	 * Une adresse née après n'a pas pu sortir, d'où le seuil, qui rend aussi l'appel rejouable : l'adresse
 	 * neuve n'est jamais avancée à son tour.
 	 *
-	 * Le verrou est celui de `renew()`, pour qu'une lecture qui renouvelle au même moment voie l'échéance
-	 * avancée ou la sienne.
+	 * Le verrou et la relecture sont ceux de `renew()`, pour qu'une lecture qui renouvelle au même moment voie
+	 * l'échéance avancée ou la sienne.
 	 *
 	 * @return int Le nombre d'adresses avancées
 	 */
 	public static function expire(\structure\Structure $eStructure, string $createdBefore): int {
+
+		$viewBefore = ProofAddress::model()->inCallerTransaction();
 
 		ProofAddress::model()->beginTransaction();
 
@@ -232,7 +240,7 @@ class ProofAddressLib extends ProofAddressCrud {
 				->get();
 
 			$expiresAt = self::getRenewalLimit();
-			$cProofAddress = self::getExpirable($eStructure, $createdBefore, forUpdate: TRUE);
+			$cProofAddress = self::getExpirable($eStructure, $createdBefore, forUpdate: $viewBefore);
 
 			foreach($cProofAddress as $eProofAddress) {
 

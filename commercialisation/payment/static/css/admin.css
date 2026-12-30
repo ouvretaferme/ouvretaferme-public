@@ -1,0 +1,46 @@
+/* Les paiements de toutes les structures, dans l'administration. Un rang range ses valeurs en deux groupes : d'où vient
+   le paiement (client, source, moyen) et où il en est (statut, date). La structure et le client prennent la place que les
+   autres laissent : la source, le moyen et le statut s'arrêtent à la largeur de leurs valeurs courantes, et le nom
+   d'une date se lit sur deux lignes. */
+.payment-admin-payments {
+	--payment-admin-label: fit-content(10rem);
+	--payment-admin-status: fit-content(8rem);
+	grid-template-columns: auto minmax(min-content, 3fr) minmax(min-content, 2fr) var(--payment-admin-label) auto var(--payment-admin-label) var(--payment-admin-status) repeat(2, min-content);
+}
+
+/* En tableau, chaque valeur a sa colonne, et le montant garde la sienne entre la source et le moyen de paiement. */
+@media (min-width: 992px) {
+
+	.payment-admin-payments > .util-table-row > :is(.payment-admin-origin, .payment-admin-outcome) {
+		display: contents;
+	}
+
+	:is(.payment-admin-origin, .payment-admin-outcome) > * {
+		padding: inherit;
+	}
+
+	.payment-admin-origin > :last-child,
+	.payment-admin-outcome > *,
+	.payment-admin-payments > .util-table-row > .payment-admin-created {
+		order: 1;
+	}
+
+}
+
+/* En carte, la structure ouvre la première rangée, d'où le numéro part. La seconde dit à gauche d'où vient le paiement,
+   le client d'abord, et à droite, sous le montant, où il en est. */
+@media not all and (min-width: 992px) {
+
+	.payment-admin-payments > .util-table-row > .payment-admin-structure {
+		order: 1;
+	}
+
+	:is(.payment-admin-origin, .payment-admin-outcome) > * {
+		display: inline;
+	}
+
+	:is(.payment-admin-origin, .payment-admin-outcome) > :not(:last-child, :has(+ :empty)) {
+		margin-right: var(--space-xs);
+	}
+
+}

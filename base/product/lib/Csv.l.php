@@ -84,9 +84,9 @@ class CsvLib {
 				'type' => $line['type'] ?: NULL,
 				'name' => $line['name'] ?: NULL,
 				'unit' => $line['unit'] ?: NULL,
-				'price_private' => ($line['price_private'] !== '') ? \main\CsvLib::formatFloat($line['price_private']) : NULL,
-				'price_pro' => ($line['price_pro'] !== '') ? \main\CsvLib::formatFloat($line['price_pro']) : NULL,
-				'vat_rate' => \main\CsvLib::formatFloat($line['vat_rate']),
+				'price_private' => \main\CsvLib::readNumber($line['price_private'], '€'),
+				'price_pro' => \main\CsvLib::readNumber($line['price_pro'], '€'),
+				'vat_rate' => \main\CsvLib::readNumber($line['vat_rate'], '%') ?? 0.0,
 				'additional' => $line['additional'] ?: NULL,
 				'distribution' => $line['distribution'] ?: NULL,
 				'reference' => $line['reference'] ?: NULL,
@@ -167,7 +167,7 @@ class CsvLib {
 				if(
 					$eProduct['reference'] !== NULL and
 					Product::model()
-						->select(['id', 'variantOf', 'variants', 'priceMode', 'profileCurrent' => new \Sql('profile')])
+						->select(['id', 'variantOf', 'variants', 'priceMode', 'privatePriceInitial', 'proPriceInitial', 'profileCurrent' => new \Sql('profile')])
 						->whereStructure($eStructure)
 						->whereReference($eProduct['reference'])
 						->get($eProduct)
@@ -182,12 +182,27 @@ class CsvLib {
 						$eProduct['profile'] = $eProduct['profileCurrent'];
 					}
 
-					ProductLib::update($eProduct, [
+					$properties = [
 						'name',
 						'private', 'privatePrice', 'pro', 'proPrice', 'vat',
 						'profile', 'distribution', 'additional', 'origin', 'organic', 'qualities',
 						'plant', 'variety', 'frozen', 'packaging', 'ingredients', 'allergens', 'description'
-					]);
+					];
+
+					// Le fichier ne porte que le prix de vente : une remise en cours tient tant qu'il reste sous le prix de base
+					foreach(['privatePrice', 'proPrice'] as $property) {
+
+						if(
+							$eProduct[$property.'Initial'] !== NULL and
+							($eProduct[$property] === NULL or $eProduct[$property] >= $eProduct[$property.'Initial'])
+						) {
+							$eProduct[$property.'Initial'] = NULL;
+							$properties[] = $property.'Initial';
+						}
+
+					}
+
+					ProductLib::update($eProduct, $properties);
 
 				} else {
 
@@ -370,7 +385,7 @@ class CsvLib {
 				$errors[] = 'nameMissing';
 			}
 
-			$l = new \PropertyList();
+			$l = new \PropertyList(origin: 'import');
 
 			$properties = ['reference'];
 
@@ -401,6 +416,17 @@ class CsvLib {
 				} else {
 					$errorsGlobal['units'][] = $product['unit'];
 					$errors[] = 'unitInvalid';
+				}
+
+			}
+
+			foreach(['price_private' => 'privatePrice', 'price_pro' => 'proPrice'] as $column => $property) {
+
+				if(
+					$product[$column] !== NULL and
+					(is_string($product[$column]) or Product::model()->check($property, $product[$column]) === FALSE)
+				) {
+					$errors[] = 'priceError';
 				}
 
 			}

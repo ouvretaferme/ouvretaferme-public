@@ -1,6 +1,8 @@
 <?php
 namespace bank;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Repartir d'une opération similaire : les opérations déjà affectées qu'on propose dans le champ des
  * trames, le rejeu de leur affectation sur l'opération en cours, et le compte de charge que le même
@@ -16,6 +18,8 @@ namespace bank;
  * Lancement : dev/test package=bank file=CashflowSimilar
  */
 class CashflowSimilarTest extends BankFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	/** Un compte de charge du plan agricole, autre que le salaire du décor, pour distinguer deux affectations. */
 	private const ACCOUNT_OTHER = '6226';
@@ -38,8 +42,8 @@ class CashflowSimilarTest extends BankFixtureTest {
 	}
 
 	/**
-	 * Une opération affectée par le formulaire de la banque, comme le produit le fait : c'est
-	 * `prepareOperations()` qui pose la contrepartie de banque et les liaisons que la détection lit.
+	 * Une opération affectée par `CashflowLib::allocate()`, que la page `bank/cashflow:doAllocate` appelle : elle
+	 * pose la contrepartie de banque et les liaisons que la détection lit.
 	 *
 	 * L'empreinte se pose par le modèle : l'import la calcule (`CashflowLib::getFingerprint()`), le
 	 * décor de caisse crée ses opérations sans passer par lui.
@@ -60,7 +64,7 @@ class CashflowSimilarTest extends BankFixtureTest {
 			'paymentMethod' => $eMethod['id'],
 		];
 
-		\journal\OperationLib::prepareOperations(\structure\Structure::getConnected(), [
+		$input = [
 			'financialYear' => $this->getFinancialYear()['id'],
 			'cashflow' => $eCashflow['id'],
 			'paymentMethod' => $eMethod['id'],
@@ -75,7 +79,9 @@ class CashflowSimilarTest extends BankFixtureTest {
 			'amount' => [0 => $amountExcludingVat],
 			'vatRate' => [0 => (string)$vatRate],
 			'vatValue' => [0 => (string)round(abs($amount) - $amountExcludingVat, 2)],
-		], 'create', $eCashflow);
+		];
+
+		CashflowLib::allocate(\structure\Structure::getConnected(), $eCashflow, $this->getFinancialYear(), $input, FALSE, $input);
 
 		$_POST = [];
 
@@ -98,6 +104,66 @@ class CashflowSimilarTest extends BankFixtureTest {
 	private function getSimilarIds(Cashflow $eCashflow): array {
 
 		return array_values(CashflowLib::getSimilar($eCashflow, $this->getFinancialYear())->getIds());
+
+	}
+
+	/**
+	 * Les opérations similaires que la page du champ « Repartir de » prépare pour la saisie tapée, rejouée
+	 * par le comptable du décor, qui gère la comptabilité.
+	 */
+	private function getQueriedIds(Cashflow $eCashflow, string $query): array {
+
+		$thrown = $this->replayPage('journal/pattern', 'query', 'POST', \user\UserLib::getByEmail('decor.f1.comptable@example.org'), [
+			'structure' => (string)\structure\Structure::getConnected()['id'],
+			'cashflow' => (string)$eCashflow['id'],
+			'query' => $query,
+		]);
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'la recherche des trames ne rend pas sa liste : '.get_class($thrown).' '.$thrown->getMessage());
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($thrown);
+
+		return array_values($data->cCashflowSimilar->getIds());
+
+	}
+
+	/** Un mot tapé du libellé bancaire garde l'opération similaire qui le porte, et écarte celle qui ne le porte pas. */
+	public function testQueryFiltersSimilarByLabel(): void {
+
+		if($this->requireSimilarDecor() === FALSE) {
+			return;
+		}
+
+		$eCashflowAtypic = $this->createSimilar('PRLV SEPA ATYPYC ENERGIE 20260917', -80.00, self::ACCOUNT_SALARY, fingerprint: 'decor filtre');
+		$eCashflowOther = $this->createSimilar('PRLV SEPA EAU DU BASSIN 20260403', -75.00, self::ACCOUNT_OTHER, fingerprint: 'decor filtre');
+
+		$eCashflow = $this->createWaiting('PRLV SEPA FOURNISSEUR 20261017', -82.00, 'decor filtre');
+
+		$this->assertEquals([$eCashflowOther['id'], $eCashflowAtypic['id']], $this->getQueriedIds($eCashflow, ''), 'champ vide : les deux opérations de même empreinte, la plus récente d\'abord');
+		$this->assertEquals([$eCashflowAtypic['id']], $this->getQueriedIds($eCashflow, 'atypyc'), 'la saisie garde l\'opération dont le libellé porte le mot, et elle seule');
+		$this->assertEquals([$eCashflowOther['id']], $this->getQueriedIds($eCashflow, 'Bassin'), 'la casse du mot tapé compte');
+		$this->assertEquals([], $this->getQueriedIds($eCashflow, 'orange'), 'un mot qu\'aucun libellé ne porte ne garde aucune opération');
+		$this->assertEquals([$eCashflowAtypic['id']], $this->getQueriedIds($eCashflow, 'atypyc 0917'), 'deux mots tapés gardent l\'opération qui porte chacun, même séparés dans le libellé');
+		$this->assertEquals([], $this->getQueriedIds($eCashflow, 'atypyc bassin'), 'deux mots que portent deux opérations différentes n\'en gardent aucune');
+
+	}
+
+	/** Les accents comptent pour rien des deux côtés, et les chiffres tapés comptent comme ceux du relevé. */
+	public function testQueryIgnoresAccentsAndKeepsDigits(): void {
+
+		if($this->requireSimilarDecor() === FALSE) {
+			return;
+		}
+
+		$eCashflowFirst = $this->createSimilar('VIR ÉLECTRICITÉ FACT 4512', -61.00, self::ACCOUNT_SALARY, fingerprint: 'decor chiffres');
+		$eCashflowSecond = $this->createSimilar('VIR ELECTRICITE FACT 7788', -62.00, self::ACCOUNT_OTHER, fingerprint: 'decor chiffres');
+
+		$eCashflow = $this->createWaiting('VIR FOURNISSEUR 20261017', -63.00, 'decor chiffres');
+
+		$this->assertEquals([$eCashflowSecond['id'], $eCashflowFirst['id']], $this->getQueriedIds($eCashflow, 'électricité'), 'le mot accentué trouve le libellé sans accent');
+		$this->assertEquals([$eCashflowSecond['id'], $eCashflowFirst['id']], $this->getQueriedIds($eCashflow, 'electricite'), 'le mot tapé sans accent trouve le libellé accentué');
+		$this->assertEquals([$eCashflowSecond['id']], $this->getQueriedIds($eCashflow, '7788'), 'une référence tapée garde l\'opération qui la porte, et elle seule');
+		$this->assertEquals([], $this->getQueriedIds($eCashflow, 'fact 0'), 'le chiffre 0 tapé seul compte comme un mot, qu\'aucun des deux libellés ne porte');
 
 	}
 

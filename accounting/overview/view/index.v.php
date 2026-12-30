@@ -74,7 +74,7 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_FINANCIAL_YEAR, function($data, Str
 
 		$declarations = '';
 
-		if($data->subscriptionClosed === FALSE and $data->eStructure->canObserveAccounting() and $data->eStructure->conf()['hasVat']) {
+		if($data->hasVatDeclarations and $data->eStructure->canObserveAccounting()) {
 
 			if($data->hasVatSettings === FALSE) {
 				$declarations .= new \vat\VatUi()->getVatSettingsStep($data->eStructure, $data->eStructure['eFinancialYear']);
@@ -92,7 +92,7 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_FINANCIAL_YEAR, function($data, Str
 		) {
 			$declarations .= new \taxReturn\TaxReturnUi()->getAncillaryCorporateSummary($data->eFinancialYear, $data->ancillaryForm);
 		} else if($data->hasTaxReturn) {
-			$declarations .= new \taxReturn\TaxReturnUi()->getCard($data->eStructure, $data->eFinancialYear, $data->taxReturnForm, $data->taxReturnBlocking, $data->ancillaryState);
+			$declarations .= new \taxReturn\TaxReturnUi()->getCard($data->eStructure, $data->eFinancialYear, $data->taxReturnForm, $data->taxReturnBlocking, $data->ancillaryState, $data->taxReturnDepositedForm);
 		} else if($data->hasTaxSystem) {
 			$declarations .= new \taxReturn\TaxReturnUi()->getTaxSystem($data->eStructure, $data->eFinancialYear, $data->taxSystemForm, $data->realNormal, $data->eFinancialYear['canWriteIncome'], $data->eFinancialYear['canWriteStartedAt']);
 		}
@@ -185,6 +185,7 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_BALANCE_SHEET, function($data, Stru
 		eFinancialYear: $data->eStructure['eFinancialYear'],
 		eFinancialYearComparison: $data->eFinancialYearComparison,
 		hasDetailedSibling: $data->hasBalanceSheetDetailedSibling,
+		hasModel: $data->model !== NULL,
 	) : '';
 
 	$t->mainTitle = new \overview\HeaderUi()->getTitle($data->eStructure, $data->view, $data->eFinancialYearDocument, $data->isBalanceSheetEmpty === FALSE, hasTabs: $data->hasBalanceSheetTabs, search: $search);
@@ -224,18 +225,8 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_BALANCE_SHEET, function($data, Stru
 			echo \main\DesignUi::getCallout('info', $content);
 		}
 
-		if(count($data->brutDiscrepancies) > 0) {
-
-			$accounts = join(', ', array_keys($data->brutDiscrepancies));
-			$total = array_sum(array_map(fn($discrepency) => abs($discrepency['gap']), $data->brutDiscrepancies));
-
-			echo \main\DesignUi::getCallout('danger', '<p>'.p(
-				"{value} compte d'immobilisation ({accounts}) présente un écart entre le registre des fiches et les écritures comptables. Le bilan étant calculé sur les écritures comptables, ces montants d'un total de {money} n'y figurent pas : vérifiez les fiches ou les écritures d'à-nouveau manquantes.",
-				"{value} comptes d'immobilisation ({accounts}) présentent un écart entre le registre des fiches et les écritures comptables. Le bilan étant calculé sur les écritures comptables, ces montants d'un total de {money} n'y figurent pas : vérifiez les fiches ou les écritures d'à-nouveau manquantes.",
-				count($data->brutDiscrepancies),
-				['accounts' => $accounts, 'money' => \util\TextUi::money($total)]
-			).'</p>');
-		}
+		echo new \overview\BalanceSheetUi()->getAssetDiscrepancies($data->eStructure, $data->eStructure['eFinancialYear'], $data->eFinancialYearOpen, $data->brutDiscrepancies, $data->cAccount, $data->cFinancialYearToClose);
+		echo new \overview\BalanceSheetUi()->getWithoutThirdParty($data->eStructure, $data->eFinancialYearOffset, $data->eFinancialYearOpen, $data->isOpeningOffset, $data->thirdPartyOffsets, $data->hashesWithoutThirdParty, $data->hashesLocked, $data->cAccount);
 
 		if($data->model !== NULL) {
 
@@ -252,6 +243,7 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_BALANCE_SHEET, function($data, Stru
 				isOpening               : $data->isOpening,
 				debtTermCurrent         : $data->debtTermCurrent,
 				isDebtBeyondOneYearEditable: $data->isDebtBeyondOneYearEditable,
+				gross                   : $data->search->get('gross'),
 			);
 
 			return;
@@ -266,7 +258,7 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_BALANCE_SHEET, function($data, Stru
 			balanceSheetGroups      : $data->balanceSheetGroups,
 			totals                  : $data->totals,
 			cAccount                : $data->cAccount,
-			hasDetail               : $data->search->get('view') === \overview\BalanceSheetLib::VIEW_DETAILED,
+			hasDetail               : $data->search->get('type') === \overview\BalanceSheetLib::VIEW_DETAILED,
 			isOpening               : $data->isOpening,
 			isProvisional           : $data->isProvisionalBalance
 		);
@@ -304,7 +296,6 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_INCOME_STATEMENT, function($data, S
 			eFinancialYear: $data->eStructure['eFinancialYear'],
 			resultData: $data->resultData,
 			cAccount: $data->cAccount,
-			displaySummary: (bool)$data->search->get('view') === \overview\IncomeStatementLib::VIEW_DETAILED,
 		);
 
 	}
@@ -335,6 +326,6 @@ new AdaptativeView(\overview\AnalyzeLib::TAB_MANAGEMENT_FILE, function($data, St
 
 	$t->mainTitle = new \overview\HeaderUi()->getTitle($data->eStructure, $data->view, hasData: TRUE);
 
-	echo new \overview\ManagementFileUi()->display($data->eStructure, $data->managementFile, $data->managementFilePages, $data->managementFilePage, $data->loansLink, $data->loanCreate);
+	echo new \overview\ManagementFileUi()->display($data->eStructure, $data->managementFile, $data->managementFilePages, $data->managementFilePage, $data->loansLink, $data->loanCreate, $data->managementFileComparison);
 
 });

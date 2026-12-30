@@ -108,6 +108,7 @@ class InvoiceReminderTest extends \dev\TransactionTest {
 			'structure' => $this->eStructure,
 			'customer' => $this->eCustomer,
 			'number' => 'AI-'.uniqid(),
+			'sales' => [],
 			'profile' => Invoice::FINAL,
 			'taxes' => Invoice::INCLUDING,
 			'hasVat' => FALSE,
@@ -126,6 +127,8 @@ class InvoiceReminderTest extends \dev\TransactionTest {
 		]);
 
 		Invoice::model()->insert($eInvoice);
+
+		$eInvoice['passSubscription'] = FALSE;
 
 		return $eInvoice;
 
@@ -159,7 +162,7 @@ class InvoiceReminderTest extends \dev\TransactionTest {
 
 		$mInvoice = new InvoiceModel();
 
-		InvoiceLib::applyReminder($mInvoice, $this->eConfiguration, $reminder);
+		InvoiceLib::applyReminder($mInvoice, $this->eConfiguration, new \Collection(), $reminder);
 
 		return $mInvoice
 			->select('id')
@@ -245,7 +248,7 @@ class InvoiceReminderTest extends \dev\TransactionTest {
 			$this->eConfiguration['invoiceSecondReminderDays'] = $days;
 
 			$cases = $this->seedCases();
-			$nInvoiceReminder = InvoiceLib::countReminder($this->eStructure);
+			$nInvoiceReminder = $this->countReminder();
 
 			foreach([
 				Invoice::REMINDER_FIRST => $nInvoiceReminder[Invoice::REMINDER_FIRST],
@@ -278,26 +281,26 @@ class InvoiceReminderTest extends \dev\TransactionTest {
 
 		$this->eConfiguration['invoiceSecondReminderDays'] = NULL;
 
-		$before = InvoiceLib::countReminder($this->eStructure);
+		$before = $this->countReminder();
 
 		$this->createInvoice(100.00, '2026-06-01', Invoice::NOT_PAID, '2026-06-02');
 
-		$this->assertEquals($before, InvoiceLib::countReminder($this->eStructure), 'une facture relancée sans deuxième relance permise ne compte dans aucune file');
+		$this->assertEquals($before, $this->countReminder(), 'une facture relancée sans deuxième relance permise ne compte dans aucune file');
 
 		$this->createInvoice(100.00, '2026-06-01', Invoice::NOT_PAID);
 
-		$after = InvoiceLib::countReminder($this->eStructure);
+		$after = $this->countReminder();
 
 		$this->assertEquals($before[Invoice::REMINDER_FIRST] + 1, $after[Invoice::REMINDER_FIRST], 'une facture jamais relancée compte pour une 1re relance');
 		$this->assertEquals($before[Invoice::REMINDER_SECOND], $after[Invoice::REMINDER_SECOND], 'et pas pour une 2e');
 
 		$this->eConfiguration['invoiceSecondReminderDays'] = self::SECOND_DAYS;
 
-		$beforeSecond = InvoiceLib::countReminder($this->eStructure);
+		$beforeSecond = $this->countReminder();
 
 		$this->createInvoice(100.00, '2026-06-01', Invoice::NOT_PAID, '2026-06-02');
 
-		$afterSecond = InvoiceLib::countReminder($this->eStructure);
+		$afterSecond = $this->countReminder();
 
 		$this->assertEquals($beforeSecond[Invoice::REMINDER_SECOND] + 1, $afterSecond[Invoice::REMINDER_SECOND], 'relancée treize jours plus tôt, elle compte pour une 2e relance au délai de dix jours');
 		$this->assertEquals($beforeSecond[Invoice::REMINDER_FIRST], $afterSecond[Invoice::REMINDER_FIRST], 'et pas pour une 1re');
@@ -457,6 +460,10 @@ class InvoiceReminderTest extends \dev\TransactionTest {
 
 	}
 
+	/** @return array{first: int, second: int} Les factures que comptent la tuile de la 1re relance et celle de la 2e */
+	private function countReminder(): array {
+		return array_intersect_key(InvoiceLib::getFigures($this->eStructure), array_flip([Invoice::REMINDER_FIRST, Invoice::REMINDER_SECOND]));
+	}
 
 }
 ?>

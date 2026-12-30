@@ -34,7 +34,7 @@ new AdaptativeView('updatePreaccounting', function($data, StructureTemplate $t) 
 
 	} else if($data->eStructure->isVatAccountingConfigured() === FALSE) {
 
-		echo '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+		echo '<h3>'.s("Renseignez la TVA de votre structure pour configurer la précomptabilité").'</h3>';
 		echo new \structure\ConfigurationUi()->updateVat($data->eStructure, new Collection());
 	}
 

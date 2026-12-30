@@ -83,7 +83,7 @@ class CashPrivateLegalCategoryTest extends RegisterFixtureTest {
 
 					} else {
 
-						$this->assertTrue($fw->has('Cash::accountNumber.empty'), $label.' : l\'apport sans associé est refusé, lu : '.json_encode($fw->get()));
+						$this->assertTrue($fw->has('Cash::associate.empty'), $label.' : l\'apport sans associé est refusé, lu : '.json_encode($fw->get()));
 
 						$eCash = $this->newPrivate($eRegister);
 
@@ -241,7 +241,7 @@ class CashPrivateLegalCategoryTest extends RegisterFixtureTest {
 
 							$fw = new \FailWatch();
 							(clone $eCash)->build(CashLib::getPropertiesUpdate()($eCash), $input);
-							$this->assertTrue($fw->has('Cash::accountNumber.empty'), $label.' : sans associé, le déplacement est refusé, lu : '.json_encode($fw->get()));
+							$this->assertTrue($fw->has('Cash::associate.empty'), $label.' : sans associé, le déplacement est refusé, lu : '.json_encode($fw->get()));
 							unset($fw);
 
 							$input['associate'] = $this->createThirdParty()['id'];

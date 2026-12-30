@@ -18,35 +18,39 @@ class HelpUi {
 	 * leçon. Les ancres sont celles que l'auteur a enregistrées sur chaque partie, que rien ne recalcule.
 	 */
 	const SCREENS = [
-		'close' => ['amap-demarrer', 'fermer-l-amap'],
-		'contract' => ['amap-contrats', NULL],
+		'close' => ['amap-fermer', NULL],
+		'contract' => ['amap-contrat-modifier', NULL],
 		'contract-publish' => ['amap-contrats', 'publier-le-contrat'],
 		'contract-tunnel' => ['amap-contrats', NULL],
 		'customers' => ['amap-adherents', NULL],
-		'dashboard' => ['amap-demarrer', NULL],
 		'distribution-cancel' => ['amap-distributions', 'annuler-une-distribution'],
 		'distribution-postpone' => ['amap-distributions', 'reporter-une-livraison'],
 		'distributions' => ['amap-distributions', NULL],
 		'duties' => ['amap-permanences', NULL],
 		'enroll' => ['amap-souscriptions', 'souscrire-a-un-contrat'],
-		'holder-cancel' => ['amap-producteur', 'les-distributions'],
-		'holder-postpone' => ['amap-producteur', 'les-distributions'],
+		'holder-cancel' => ['amap-producteur-distribution', 'je-ne-peux-pas-livrer-une-date-que-faire'],
+		'holder-postpone' => ['amap-producteur-distribution', 'je-ne-peux-pas-livrer-une-date-que-faire'],
 		'producer-contracts' => ['amap-contrats', NULL],
 		'producer-delivery' => ['amap-producteur', 'vos-regles-de-retrait'],
-		'producer-distributions' => ['amap-producteur', 'les-distributions'],
+		'producer-distributions' => ['amap-producteur-distribution', NULL],
 		'producer-payments' => ['amap-reglements', NULL],
 		'producers' => ['amap-producteurs', NULL],
 		'producers-contracts' => ['amap-contrats', NULL],
-		'producers-wallets' => ['amap-reglements', 'les-cagnottes-vues-du-bureau'],
-		'referent-space' => ['amap-producteurs', 'les-referents'],
-		'referents' => ['amap-producteurs', 'les-referents'],
-		'requests' => ['amap-formulaire', 'recevoir-les-demandes'],
-		'settings' => ['amap-demarrer', 'choisir-les-fonctionnalites-de-l-amap'],
-		'settings-charter' => ['amap-demarrer', 'la-charte'],
-		'settings-remind' => ['amap-demarrer', 'les-rappels-aux-adherents'],
-		'sheet' => ['amap-distributions', 'la-feuille-de-distribution'],
-		'sheet-producer' => ['amap-producteur', 'les-distributions'],
+		'producers-wallets' => ['amap-reglements-bureau', NULL],
+		'referent-space' => ['amap-referents', 'a-quoi-sert-un-referent-et-comment-le-choisir'],
+		'referents' => ['amap-referents', 'a-quoi-sert-un-referent-et-comment-le-choisir'],
+		'requests' => ['amap-demandes', NULL],
+		'settings' => ['amap-options', NULL],
+		'settings-charter' => ['amap-options', 'a-quoi-sert-la-charte'],
+		'settings-remind' => ['amap-options', 'prevenir-les-adherents-avant-une-distribution'],
+		'sheet' => ['amap-jour-distribution', NULL],
+		'sheet-producer' => ['amap-producteur-distribution', 'que-faire-le-jour-de-la-distribution'],
 	];
+
+	/**
+	 * L'écran dont la pastille ouvre toute l'aide des AMAP (`urlSection()`), et non une leçon.
+	 */
+	const DASHBOARD = 'dashboard';
 
 	/**
 	 * Les leçons en ligne dont la clé n'est pas encore dans `LESSONS` : leurs pastilles restent
@@ -57,6 +61,9 @@ class HelpUi {
 	/**
 	 * Le lien de la pastille d'un écran, ou `NULL` quand sa leçon n'est pas dans `$lessons`. Les leçons
 	 * se passent en argument pour qu'un test éprouve l'allumage d'une leçon sans toucher à la constante.
+	 *
+	 * L'aide vit sur le site principal, quand l'AMAP s'ouvre aussi sur circuitscourts.fr : de là, le lien emporte le
+	 * compte (`PassageUi`). Une installation sans aide mène déjà à l'adresse entière de celle de la production.
 	 */
 	public static function getUrl(string $screen, array $lessons = \learning\HelpUi::LESSONS): ?string {
 
@@ -66,8 +73,19 @@ class HelpUi {
 			return NULL;
 		}
 
-		return \learning\HelpUi::url($lesson).($anchor === NULL ? '' : '#section-'.$anchor);
+		return self::getPassage(\learning\HelpUi::url($lesson).($anchor === NULL ? '' : '#section-'.$anchor));
 
+	}
+
+	/**
+	 * Toute l'aide des AMAP sur une page, où mène le tableau de bord, qui n'a pas de leçon à lui.
+	 */
+	public static function urlSection(): string {
+		return self::getPassage(\learning\HelpUi::urlSection('amap'));
+	}
+
+	private static function getPassage(string $url): string {
+		return str_starts_with($url, '/') ? \user\PassageUi::urlRelative($url) : $url;
 	}
 
 	/**
@@ -80,7 +98,7 @@ class HelpUi {
 			return '';
 		}
 
-		$url = self::getUrl($screen);
+		$url = ($screen === self::DASHBOARD) ? self::urlSection() : self::getUrl($screen);
 
 		if($url === NULL) {
 			return '';

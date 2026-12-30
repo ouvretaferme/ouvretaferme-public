@@ -28,6 +28,8 @@ class ProductionLib extends ProductionCrud {
 
 		$e->expects(['structure']);
 
+		self::prepareProduction($e);
+
 		try {
 			parent::create($e);
 		} catch(\DuplicateException) {
@@ -37,7 +39,7 @@ class ProductionLib extends ProductionCrud {
 
 		StructureLib::synchronizeDefaultLogo($e['structure']);
 
-		\Cache::redis()->delete(self::getCacheKey($e['structure']));
+		self::deleteCache($e['structure']);
 
 	}
 
@@ -49,13 +51,31 @@ class ProductionLib extends ProductionCrud {
 
 		StructureLib::synchronizeDefaultLogo($e['structure']);
 
-		\Cache::redis()->delete(self::getCacheKey($e['structure']));
+		self::deleteCache($e['structure']);
 
 	}
 
 	public static function createCollection(\Collection $cProduction): void {
 
+		foreach($cProduction as $eProduction) {
+			self::prepareProduction($eProduction);
+		}
+
 		Production::model()->insert($cProduction);
+
+	}
+
+	/**
+	 * `production` cite par son id l'atelier du référentiel que `fqn` nomme, et s'écrit avec lui à chaque création. Un
+	 * métier absent du référentiel la laisse vide, comme `build()` refuse ce métier à l'écran et à l'API.
+	 */
+	private static function prepareProduction(Production $e): void {
+
+		$e->expects(['fqn']);
+
+		$cProductionReference = \reference\ProductionLib::getAll();
+
+		$e['production'] = $cProductionReference->offsetExists($e['fqn']) ? $cProductionReference[$e['fqn']] : new \reference\Production();
 
 	}
 
@@ -73,7 +93,7 @@ class ProductionLib extends ProductionCrud {
 
 		Production::model()->commit();
 
-		\Cache::redis()->delete(self::getCacheKey($eStructure));
+		self::deleteCache($eStructure);
 
 	}
 
@@ -81,7 +101,7 @@ class ProductionLib extends ProductionCrud {
 
 		parent::update($eProduction, $properties);
 
-		\Cache::redis()->delete(self::getCacheKey($eProduction['structure']));
+		self::deleteCache($eProduction['structure']);
 
 	}
 
@@ -159,17 +179,15 @@ class ProductionLib extends ProductionCrud {
 	 */
 	public static function getDomainOpen(\Collection $cProduction): array {
 
-		$fqns = $cProduction->getColumn('fqn');
+		foreach(Production::DOMAINS as $domain) {
 
-		foreach(Production::DOMAINS as $productions) {
-
-			if(array_intersect($productions, $fqns) !== []) {
-				return $productions;
+			if($cProduction->contains(fn(Production $eProduction) => $eProduction->isDomain($domain))) {
+				return Production::getByDomain($domain);
 			}
 
 		}
 
-		return Production::CROP;
+		return Production::getByDomain(\reference\Production::CROP);
 
 	}
 
@@ -217,13 +235,23 @@ class ProductionLib extends ProductionCrud {
 	 * en direct par le modèle — c'est la règle du dépôt — et contourne donc aussi les caches que
 	 * les Libs entretiennent. Ceux-là ne se réparent pas seuls : la copie d'une ferme école a
 	 * laissé pendant 24 h un cache vide sur des lignes bien écrites.
+	 *
+	 * Dans une transaction, le cache s'efface deux fois : tout de suite, pour que l'écrivain relise ce qu'il vient
+	 * d'écrire, et après la validation, une autre requête ayant pu le remplir entre-temps des lignes d'avant, gardées
+	 * alors 24 h (`RoleLib::deleteCache()`).
 	 */
 	public static function deleteCache(Structure $eStructure): void {
-		\Cache::redis()->delete(self::getCacheKey($eStructure));
+
+		if(Production::model()->inTransaction()) {
+			\Cache::redis()->delete(self::getCacheKey($eStructure));
+		}
+
+		Production::model()->afterCommit('structure-productions-'.$eStructure['id'], fn() => \Cache::redis()->delete(self::getCacheKey($eStructure)));
+
 	}
 
 	private static function getCacheKey(Structure $eStructure): string {
-		return 'production-'.$eStructure['id'];
+		return 'structure-production-'.$eStructure['id'];
 	}
 
 }

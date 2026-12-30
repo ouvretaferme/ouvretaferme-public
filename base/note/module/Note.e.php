@@ -70,7 +70,13 @@ class Note extends NoteElement {
 
 				return TRUE;
 
-			});
+			})
+			// À l'écran, une figure qui n'est pas une photo se retire. Un client de l'API ne voit pas la note qu'il
+			// écrit : ce que le nettoyage retirerait lui est refusé, comme pour un bloc (`Block::content.figure`).
+			->addAfterCast('figure', fn(?string $value, \PropertyList $l): bool => (
+				$l->origin !== 'api' or
+				\block\BlockLib::keepsFigures($l->input['content'] ?? NULL, $value)
+			));
 
 		// Un id de carnet se poste comme un autre : il doit être un carnet de la structure de la note.
 		// Le carnet vide, « Non classé », est toujours permis.

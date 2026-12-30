@@ -1,4 +1,7 @@
 <?php
+// Le code et son vérificateur s'échangent contre un jeton : le journal des erreurs ne les garde pas
+\dev\ErrorPhpLib::hideParameter('code', 'code_verifier');
+
 new Page(function($data) {
 
 	if(\api\ApiSetting::IS_API_ACTIVE === FALSE) {

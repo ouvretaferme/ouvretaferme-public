@@ -10,17 +10,17 @@ namespace amap;
  * Ce qui s'y prouve, sur une date où Camille est absente avec son panier reporté à la date suivante,
  * Inès tient le sien et Malo, sorti de l'AMAP, garde son panier engagé :
  * 1. les panneaux du bureau, d'une date comme d'une sélection, et celui du producteur nomment les
- *    mêmes prévenus, Camille, Inès et Malo : le panier reporté de Camille est déduit avec la date d'où
- *    il vient, et celui de Malo l'est aussi ;
+ *    mêmes prévenus, Inès et Malo : le panier que Camille a déplacé reste dû et servi à la date
+ *    suivante, l'annulation de la date quittée ne la concerne pas (`SubscriptionDistribution::isMoved()`) ;
  * 2. le panneau du producteur dit le même nombre d'adhérents dans son sous-titre, dans les rangs du
  *    tableau des déductions et parmi les prévenus ;
- * 3. l'annulation du bureau, prévenue, écrit à Camille, à Inès et à Malo ;
- * 4. l'annulation du producteur écrit de même, et l'e-mail de Camille lui dit sa déduction ;
- * 5. le déplacement de la date, qui ne déduit rien, ne prévient pas Malo ;
- * 6. le sous-titre du producteur ne compte que les adhérents des rangs : celui dont le seul panier du
- *    jour suit à la date suivante n'y entre pas, et il est prévenu ;
+ * 3. l'annulation du bureau, prévenue, écrit à Inès et à Malo, pas à Camille ;
+ * 4. l'annulation du producteur écrit de même ;
+ * 5. le déplacement de la date prévient aussi Malo, dont le panier change de jour ;
+ * 6. le sous-titre comptait 18 adhérents quand le pied en prévenait 20 : celui dont le seul panier du
+ *    jour passe à la date suivante y entre, au bureau comme chez le producteur ;
  * 7. le sous-titre du bureau prend la forme de celui du producteur, le seul contrat de la date ne se
- *    répète pas sur ses rangs, et aucun des deux ne dit zéro quand aucun rang n'est déduit.
+ *    répète pas sur ses rangs, et les deux comptent un adhérent quand son seul panier suit.
  *
  * `SendLib::send()` n'écrit aucune ligne pour une adresse hors de `MailSetting::$devSendOnly`, vidé
  * le temps de chaque méthode : ce qui s'observe est ce que l'annulation a remis, qu'elle laisse sur
@@ -63,35 +63,36 @@ class DistributionCancelNotifiedTest extends SubscriptionFixtureTest {
 		}
 
 		[$eContract, $eDistribution, $subscriptions] = $this->absenceScene();
+		$subscriptionsServed = array_diff_key($subscriptions, ['Camille' => TRUE]);
 
 		$data = $this->panelData($eDistribution);
 
 		$this->assertEquals(
-			$this->linesOf($subscriptions, $eDistribution),
+			$this->linesOf($subscriptionsServed, $eDistribution),
 			$this->sorted($data->cSubscriptionDistributionDeducted->getIds()),
-			'témoin : le bureau ne déduit pas les trois paniers de la date, le panier reporté de Camille compris'
+			'le bureau ne déduit pas les deux paniers de la date, ou déduit celui que Camille a déplacé'
 		);
 
-		$expected = $this->customersOf($subscriptions, ['Camille', 'Ines', 'Malo']);
+		$expected = $this->customersOf($subscriptions, ['Ines', 'Malo']);
 
 		$this->assertEquals($expected, $this->sorted($data->e['cCustomerNotified']->getIds()), 'le bureau ne prévient pas chaque adhérent dont le panier est déduit, Malo compris');
-		$this->assertEquals([[$eContract['name']], FALSE, 3], [$data->e['contracts'], $data->e['withContract'], $data->e['customers']], 'le panneau du bureau ne porte pas au sous-titre le seul contrat de la date et les adhérents des rangs, ou le répète sur chaque rang');
+		$this->assertEquals([[$eContract['name']], FALSE, 2], [$data->e['contracts'], $data->e['withContract'], $data->e['customers']], 'le panneau du bureau ne porte pas au sous-titre le seul contrat de la date et les adhérents des rangs, ou le répète sur chaque rang');
 
 		[$cCustomerNotified] = DistributionLib::getNotifiedByDistributions(DistributionLib::getByIds([$eDistribution['id']]));
 
 		$this->assertEquals($expected, $this->sorted($cCustomerNotified->getIds()), 'la sélection du bureau ne prévient pas chaque adhérent dont le panier est déduit, Malo compris');
 
 		$eDistributionMoved = DistributionLib::getByIds([$eDistribution['id']])->first();
-		DistributionLib::fillNotified($eDistributionMoved);
+		DistributionLib::fillNotifiedMoved(new \Collection([$eDistributionMoved]));
 
-		$this->assertFalse($eDistributionMoved['cCustomerNotified']->offsetExists($subscriptions['Malo']['customer']['id']), 'le déplacement prévient Malo, sorti de l\'AMAP, dont il ne déduit rien');
+		$this->assertTrue($eDistributionMoved['cCustomerNotified']->offsetExists($subscriptions['Malo']['customer']['id']), 'le déplacement ne prévient pas Malo, sorti de l\'AMAP, dont le panier change de jour');
 
 		$eDistributionHolder = $this->producerPanelData($eContract, $eDistribution);
 
 		$this->assertEquals(
-			$this->linesOf($subscriptions, $eDistribution),
+			$this->linesOf($subscriptionsServed, $eDistribution),
 			$this->sorted($eDistributionHolder['cSubscriptionDistributionDeducted']->getIds()),
-			'témoin : le producteur ne déduit pas les trois paniers de la date, le panier reporté de Camille compris'
+			'le producteur ne déduit pas les deux paniers de la date, ou déduit celui que Camille a déplacé'
 		);
 
 		$this->assertEquals($expected, $this->sorted($eDistributionHolder['cCustomerNotified']->getIds()), 'le producteur ne prévient pas chaque adhérent dont le panier est déduit, Malo compris');
@@ -103,7 +104,7 @@ class DistributionCancelNotifiedTest extends SubscriptionFixtureTest {
 		}
 
 		$this->assertEquals(
-			[3, 3, 3],
+			[2, 2, 2],
 			[$eDistributionHolder['customers'], count($customersDeducted), $eDistributionHolder['cCustomerNotified']->count() + $eDistributionHolder['cCustomerUnreachable']->count()],
 			'le sous-titre du producteur, les rangs du tableau des déductions et les prévenus ne disent pas le même nombre d\'adhérents'
 		);
@@ -122,7 +123,7 @@ class DistributionCancelNotifiedTest extends SubscriptionFixtureTest {
 
 		$mails = $this->mails($c->first()['mailsNotified']);
 
-		$this->assertTrue(isset($mails['zztest.camille@example.org']), 'l\'annulation du bureau n\'écrit pas à Camille, dont le panier reporté est déduit');
+		$this->assertFalse(isset($mails['zztest.camille@example.org']), 'l\'annulation du bureau écrit à Camille, dont le panier déplacé reste servi à la date suivante');
 		$this->assertTrue(isset($mails['zztest.ines@example.org']), 'l\'annulation du bureau n\'écrit pas à Inès');
 		$this->assertTrue(isset($mails['zztest.malo@example.org']), 'l\'annulation du bureau n\'écrit pas à Malo, sorti de l\'AMAP, dont le panier est déduit');
 
@@ -144,7 +145,7 @@ class DistributionCancelNotifiedTest extends SubscriptionFixtureTest {
 
 		$mails = $this->mails($eDistributionHolder['mailsNotified']);
 
-		$this->assertTrue(isset($mails['zztest.camille@example.org']), 'l\'annulation du producteur n\'écrit pas à Camille, dont le panier reporté est déduit');
+		$this->assertFalse(isset($mails['zztest.camille@example.org']), 'l\'annulation du producteur écrit à Camille, dont le panier déplacé reste servi à la date suivante');
 		$this->assertTrue(isset($mails['zztest.ines@example.org']), 'l\'annulation du producteur n\'écrit pas à Inès');
 		$this->assertTrue(isset($mails['zztest.malo@example.org']), 'l\'annulation du producteur n\'écrit pas à Malo, sorti de l\'AMAP, dont le panier est déduit');
 		$this->assertTrue(isset($mails[$this->sceneAmap['legalEmail']]), 'témoin : l\'annulation du producteur n\'écrit plus au bureau');
@@ -157,7 +158,7 @@ class DistributionCancelNotifiedTest extends SubscriptionFixtureTest {
 	 * l'interdit à l'absence). Le décor repose cet état : le panier de Noé de la date précédente porté
 	 * sur la date annulée, où il n'a pas de ligne.
 	 */
-	public function testTheProducerSubtitleCountsOnlyTheCustomersOfTheRows(): void {
+	public function testTheSubtitleCountsTheCustomersOfBothTables(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -189,20 +190,27 @@ class DistributionCancelNotifiedTest extends SubscriptionFixtureTest {
 		}
 
 		$this->assertFalse(isset($customersDeducted[$eCustomer['id']]), 'témoin : le tableau des déductions porte un rang pour Noé, dont rien n\'est déduit');
-		$this->assertEquals([3, 3], [$eDistributionHolder['customers'], count($customersDeducted)], 'le sous-titre du producteur compte Noé, dont le seul panier du jour suit, alors que les rangs ne le portent pas');
+		$this->assertEquals([3, 2], [$eDistributionHolder['customers'], count($customersDeducted)], 'le sous-titre du producteur ne compte pas Noé, dont le seul panier du jour passe à la date suivante');
 		$this->assertTrue($eDistributionHolder['cCustomerNotified']->offsetExists($eCustomer['id']), 'Noé, dont le panier suit, n\'est pas prévenu');
+
+		$data = $this->panelData($eDistribution);
+
+		$this->assertEquals(
+			[3, 3],
+			[$data->e['customers'], $data->e['cCustomerNotified']->count() + $data->e['cCustomerUnreachable']->count()],
+			'le bureau ne compte pas en tête les adhérents qu\'il prévient'
+		);
 
 	}
 
 	/**
 	 * Le panier de Noé, seul de la date, est reporté sur elle et suit à la date suivante : aucun rang
-	 * n'est déduit. Au bureau comme chez le producteur, le panneau garde le contrat et compte zéro
-	 * adhérent, que le sous-titre tait (décidé le 2026-11-24, `DistributionUi::getCancelSubtitle()`).
+	 * n'est déduit. Au bureau comme chez le producteur, le panneau garde le contrat et compte Noé.
 	 * Le décor repose l'état que les reports retirés ont laissé, comme
-	 * `testTheProducerSubtitleCountsOnlyTheCustomersOfTheRows()`. Une livraison refusée sur la date
+	 * `testTheSubtitleCountsTheCustomersOfBothTables()`. Une livraison refusée sur la date
 	 * n'efface pas le contrat du panier qui suit, au bureau.
 	 */
-	public function testTheSubtitleNeverSaysZero(): void {
+	public function testABasketThatFollowsIsCounted(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -228,13 +236,13 @@ class DistributionCancelNotifiedTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals([0, 1], [$data->cSubscriptionDistributionDeducted->count(), $data->cSubscriptionDistributionFollowing->count()], 'témoin : le bureau déduit un panier, ou le panier de Noé ne suit pas');
 
-		$this->assertEquals([[$eContract['name']], 0], [$data->e['contracts'], $data->e['customers']], 'le bureau compte l\'adhérent dont le seul panier suit, ou perd le contrat de la date');
+		$this->assertEquals([[$eContract['name']], 1], [$data->e['contracts'], $data->e['customers']], 'le bureau ne compte pas l\'adhérent dont le seul panier suit, ou perd le contrat de la date');
 
 		$eDistributionHolder = $this->producerPanelData($eContract, $eDistribution);
 
 		$this->assertEquals([0, 1], [$eDistributionHolder['cSubscriptionDistributionDeducted']->count(), $eDistributionHolder['cSubscriptionDistributionFollowing']->count()], 'témoin : le producteur déduit un panier, ou le panier de Noé ne suit pas');
 
-		$this->assertEquals([[$eContract['name']], 0], [$eDistributionHolder['contracts'], $eDistributionHolder['customers']], 'le producteur compte l\'adhérent dont le seul panier suit, ou perd le contrat de la date');
+		$this->assertEquals([[$eContract['name']], 1], [$eDistributionHolder['contracts'], $eDistributionHolder['customers']], 'le producteur ne compte pas l\'adhérent dont le seul panier suit, ou perd le contrat de la date');
 
 		// Sans `DistributionHolderLib` : le décor veut une livraison refusée sur la date qui accueille le
 		// panier de Noé, l'état d'une AMAP où le producteur a refusé la date après le report.

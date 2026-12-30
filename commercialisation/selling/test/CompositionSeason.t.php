@@ -17,6 +17,10 @@ class CompositionSeasonTest extends \catalog\CatalogFixtureTest {
 
 	private function createBasket(string $profile = \product\Product::COMPOSITION): \product\Product {
 
+		// Avant le panier, qui allume une fonctionnalité de la structure, que les autres tests écrivent après ces lignes :
+		// dans l'ordre inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		return $this->createProduct('zz Panier', [
 			'profile' => $profile,
 			'compositionVisibility' => \product\Product::PRIVATE,

@@ -51,7 +51,7 @@ class TaskUi {
 			$menu .= '<a data-planning-batch-harvest-open="'.$urlHarvest.'" class="batch-one-item batch-harvest">'.\Asset::icon('basket2').'<span>'.s("Récolte").'</span></a>';
 		}
 		if($eStructure->canPlanning()) {
-			$menu .= '<a data-ajax-submit="/series/task:doUpdateTodoCollection" class="batch-one-item batch-todo" data-confirm="'.s("Annuler la réalisation de cette intervention ?").'">'.\Asset::icon('arrow-up-left').'<span>'.s("À faire").'</span></a>';
+			$menu .= '<a data-ajax-submit="/series/task:doUpdateTodoCollection" class="batch-one-item batch-todo" data-confirm="'.s("Remettre cette intervention à faire ?").'">'.\Asset::icon('arrow-up-left').'<span>'.s("À faire").'</span></a>';
 		}
 		if($eStructure->canPlanning()) {
 
@@ -71,7 +71,7 @@ class TaskUi {
 			$menu .= '<a class="batch-one-item batch-update" data-structure="'.$eStructure['id'].'">'.\Asset::icon('gear-fill').'<span>'.s("Modifier").'</span></a>';
 		}
 		if($eStructure->canPlanning()) {
-			$menu .= '<a data-ajax-submit="/series/task:doDeleteCollection" class="batch-one-item batch-item-delete" data-confirm="'.s("Confirmer la suppression de cette intervention ?").'">'.\Asset::icon('trash').'<span>'.s("Supprimer").'</span></a>';
+			$menu .= '<a data-ajax-submit="/series/task:doDeleteCollection" class="batch-one-item batch-item-delete" data-confirm="'.s("Supprimer cette intervention ?").'">'.\Asset::icon('trash').'<span>'.s("Supprimer").'</span></a>';
 		}
 
 		$h = \util\BatchUi::one('batch-task-one', $menu);
@@ -104,10 +104,10 @@ class TaskUi {
 			// Une semaine vide vaut la semaine courante, une semaine absente est refusée (`doUpdateDoneCollection`).
 			$menu .= '<a data-ajax-submit="/series/task:doUpdateDoneCollection" post-done-week="" class="batch-item batch-done">';
 				$menu .= \Asset::icon('check-lg');
-				$menu .= '<span>'.s("Fait !").'</span>';
+				$menu .= '<span>'.s("Fait").'</span>';
 			$menu .= '</a>';
 
-			$menu .= '<a data-ajax-submit="/series/task:doUpdateTodoCollection" data-confirm="'.s("Annuler la réalisation des interventions ?").'" class="batch-item batch-todo">';
+			$menu .= '<a data-ajax-submit="/series/task:doUpdateTodoCollection" data-confirm="'.s("Remettre ces interventions à faire ?").'" class="batch-item batch-todo">';
 				$menu .= \Asset::icon('arrow-up-left');
 				$menu .= '<span>'.s("À faire").'</span>';
 			$menu .= '</a>';
@@ -137,7 +137,7 @@ class TaskUi {
 
 		if($eStructure->canPlanning()) {
 
-			$danger = '<a data-ajax-submit="/series/task:doDeleteCollection" data-confirm="'.s("Confirmer la suppression de ces interventions ?").'" class="batch-item batch-item-delete">';
+			$danger = '<a data-ajax-submit="/series/task:doDeleteCollection" data-confirm="'.s("Supprimer ces interventions ?").'" class="batch-item batch-item-delete">';
 				$danger .= \Asset::icon('trash');
 				$danger .= '<span>'.s("Supprimer").'</span>';
 			$danger .= '</a>';
@@ -256,7 +256,7 @@ class TaskUi {
 		if($eTask['series']->empty() === FALSE) {
 			$name = '<span class="tasks-planning-item-series-name">'.SeriesUi::name($eTask['series']).'</span>';
 			$place .= '<span>';
-				$place .= s("Série {value}", $name);
+				$place .= s("<word>Série</word> {value}", ['word' => '<span class="tasks-planning-item-series-word">', 'value' => $name]);
 				// La structure connectée est celle dont la base a fourni l'intervention
 				$place .= \sequence\CropUi::start($eTask['cultivation'], \work\WorkSetting::getMainActions(\structure\Structure::getConnected()));
 				if(
@@ -327,19 +327,43 @@ class TaskUi {
 
 	/**
 	 * Les produits puis les outils d'une intervention, à la suite de son complément, avec la dose d'un produit
-	 * phytosanitaire : le planning actuel et la grille de la Semaine les écrivent ainsi. `FlowUi::getTools()` en
-	 * fait un bloc à part, sans la dose, qui ne se place pas sur la ligne du complément.
+	 * phytosanitaire et le nombre d'un matériel : le planning actuel et la grille de la Semaine les écrivent ainsi.
+	 * Ce que l'intervention retire vient après, sur sa ligne quand elle pose aussi du matériel ou porte des produits.
+	 * `FlowUi::getTools()` en fait un bloc à part, sans la dose, qui ne se place pas sur la ligne du complément.
 	 */
 	public function getTaskTools(Task $eTask): string {
 
+		$eTask->expects(['toolsUses', 'toolsTaken']);
+
+		$cTool = $eTask['cTool?']();
+		$cToolLaid = \work\ToolUi::getLaid($cTool, $eTask['toolsTaken']);
+		$cToolTaken = \work\ToolUi::getTaken($cTool, $eTask['toolsTaken']);
+
 		$h = '';
 
-		foreach(new \Collection()->mergeCollection($eTask['cProduct?']())->mergeCollection($eTask['cTool?']()) as $eTool) {
-			$h .= ' <span class="flow-tool-name">'.\work\ToolUi::getVignette($eTool, '2rem', '1.5rem').' '.encode($eTool['name']).$this->getTreatmentSummary($eTask, $eTool).'</span> ';
+		foreach(new \Collection()->mergeCollection($eTask['cProduct?']())->mergeCollection($cToolLaid) as $eTool) {
+			$h .= $this->getTaskTool($eTool, $eTask['toolsUses'][$eTool['id']]['quantity'] ?? NULL, $this->getTreatmentSummary($eTask, $eTool));
+		}
+
+		if($cToolTaken->notEmpty()) {
+
+			$taken = ' <span class="flow-tool-name">'.\work\ToolUi::getTakenTitle($eTask).'</span> ';
+
+			foreach($cToolTaken as $eTool) {
+				['quantity' => $quantity, 'left' => $left] = $eTask['toolsTaken'][$eTool['id']];
+				$taken .= $this->getTaskTool($eTool, $quantity, \work\ToolUi::getLeft($left));
+			}
+
+			$h .= ($h === '') ? $taken : '<div>'.$taken.'</div>';
+
 		}
 
 		return $h;
 
+	}
+
+	private function getTaskTool(\work\Tool $eTool, mixed $quantity, string $complement): string {
+		return ' <span class="flow-tool-name">'.\work\ToolUi::getVignette($eTool, '2rem', '1.5rem').' '.\work\ToolUi::getQuantityName($eTool, $quantity).$complement.'</span> ';
 	}
 
 	protected function getTreatmentSummary(Task $eTask, \work\Tool $eTool): string {
@@ -352,7 +376,7 @@ class TaskUi {
 			return '';
 		}
 
-		$h = ' · '.\util\TextUi::number($eTask['treatment']['dose'], NULL).' '.($eTask['treatment']['unit'] ?? $eTool['routineValue']['unit']);
+		$h = ' · '.\work\RoutineUi::getDoseNumber($eTask['treatment']['dose']).' '.($eTask['treatment']['unit'] ?? $eTool['routineValue']['unit']);
 
 		if($eTool['routineValue']['readyToUse'] === FALSE and $eTask['treatment']['water'] !== NULL) {
 			$h .= ' · '.s("{value} L/ha", $eTask['treatment']['water']);
@@ -465,10 +489,14 @@ class TaskUi {
 					$h .= '</div>';
 					$h .= '<div></div>';
 					$h .= '<div class="util-table-header flow-timeline-rows-header">';
-						$h .= '<label class="flow-timeline-update">';
-							$h .= $form->inputCheckbox(attributes: ['onclick' => 'Task.checkPlanningSeries(this)', 'class' => 'batch-all']);
-							$h .= '<span>'.s("Intervention").'</span>';
-						$h .= '</label>';
+						if($eStructure->canPlanningLimited()) {
+							$h .= '<label class="flow-timeline-update">';
+								$h .= $form->inputCheckbox(attributes: ['onclick' => 'Task.checkPlanningSeries(this)', 'class' => 'batch-all']);
+								$h .= '<span>'.s("Intervention").'</span>';
+							$h .= '</label>';
+						} else {
+							$h .= '<div class="flow-timeline-update flow-timeline-update-readonly">'.s("Intervention").'</div>';
+						}
 					$h .= '</div>';
 
 				$h .= '</div>';
@@ -497,7 +525,7 @@ class TaskUi {
 						// et la case à droite ; le matériel et les commentaires dessous.
 						$h = '<div class="flow-timeline-card-head">';
 							$h .= $update;
-							$h .= '<a href="'.\planning\TaskDetailUi::url($eTask).'" class="flow-timeline-text">'.$this->getAction($eTask).'</a>';
+							$h .= '<a href="'.\planning\TaskDetailUi::url($eTask).'" class="flow-timeline-text">'.$this->getAction($eTask).\work\ToolUi::getDepartureNote($eTask).'</a>';
 							$h .= $this->getDescription($eTask);
 							$h .= '<div class="flow-timeline-card-side">';
 								if($eStructure->conf(\structure\Feature::class)['time']) {
@@ -581,7 +609,7 @@ class TaskUi {
 
 		$h = '<div id="series-task-wrapper" data-structure="'.$eSeries['structure']['id'].'" data-series="'.$eSeries['id'].'">';
 			$h .= \main\DesignUi::getTitle('h3', s("Interventions"), $this->planTask($eSeries));
-			$h .= \main\DesignUi::getEmpty(s("Vous n'avez pas encore saisi d'intervention pour cette série."));
+			$h .= \main\DesignUi::getEmpty(s("Aucune intervention sur cette série."));
 		$h .= '</div>';
 
 		return $h;
@@ -673,7 +701,7 @@ class TaskUi {
 							sort($weeks);
 							$h .= '<li>';
 								$h .= '<span class="series-item-timeline-choice-harvest">'.s("R").'</span> ';
-								$h .= s("Récolte attendue de {value}", encode($eCultivation['plant']['name']));
+								$h .= s("Récolte attendue · {value}", encode($eCultivation['plant']['name']));
 								$h .= '<span>'.s("s{from} – s{to}", ['from' => week_number($weeks[0]), 'to' => week_number(end($weeks))]).'</span>';
 							$h .= '</li>';
 						}
@@ -681,7 +709,7 @@ class TaskUi {
 
 				} else {
 
-					$h .= '<div class="series-item-timeline-choice-alone">'.s("Rien ne suit cette intervention : elle se déplace seule.").'</div>';
+					$h .= '<div class="series-item-timeline-choice-alone">'.s("Aucune intervention ni récolte ne suit celle-ci, vous la déplacez seule.").'</div>';
 
 				}
 
@@ -762,12 +790,12 @@ class TaskUi {
 		$postTask = ' post-structure="'.$eTask['structure']['id'].'" post-origin="'.$origin.'"';
 
 		if($eTask['repeat']->empty()) {
-			return '<a data-ajax="/series/task:doDelete" class="dropdown-item" post-id="'.$eTask['id'].'"'.$postTask.' data-confirm="'.s("Confirmer la suppression de cette intervention ?").'">'.s("Supprimer l'intervention").'</a>';
+			return '<a data-ajax="/series/task:doDelete" class="dropdown-item" post-id="'.$eTask['id'].'"'.$postTask.' data-confirm="'.s("Supprimer cette intervention ?").'">'.s("Supprimer l'intervention").'</a>';
 		}
 
 		$h = '<div class="dropdown-subtitle">'.s("Supprimer").'</div>';
-		$h .= '<a data-ajax="/series/task:doDelete" class="dropdown-item" post-id="'.$eTask['id'].'"'.$postTask.' data-confirm="'.s("Confirmer la suppression de cette intervention ?").'"> '.\Asset::icon('arrow-right').'  '.s("Uniquement cette intervention").'</a>';
-		$h .= '<a data-ajax="/series/task:doDeleteRepeat" class="dropdown-item" post-id="'.$eTask['id'].'"'.$postTask.' data-confirm="'.s("Confirmer la suppression de cette intervention et de toutes les suivantes ?").'"> '.\Asset::icon('arrow-right').'  '.s("Cette intervention et toutes les suivantes").'</a>';
+		$h .= '<a data-ajax="/series/task:doDelete" class="dropdown-item" post-id="'.$eTask['id'].'"'.$postTask.' data-confirm="'.s("Supprimer cette intervention ?").'"> '.\Asset::icon('arrow-right').'  '.s("Uniquement cette intervention").'</a>';
+		$h .= '<a data-ajax="/series/task:doDeleteRepeat" class="dropdown-item" post-id="'.$eTask['id'].'"'.$postTask.' data-confirm="'.s("Supprimer cette intervention et toutes les suivantes ?").'"> '.\Asset::icon('arrow-right').'  '.s("Cette intervention et toutes les suivantes").'</a>';
 
 		return $h;
 
@@ -786,7 +814,7 @@ class TaskUi {
 			'data-ajax' => '/series/task:doUpdateTodoCollection',
 			// Le corps que `attrAjaxBody()` écrirait, en tableau parce que le disque prend ses attributs ainsi.
 			'data-ajax-body' => json_encode([['structure', $eTask['structure']['id']], ['ids[]', $eTask['id']]]),
-			'data-confirm' => s("Annuler la réalisation de l'intervention ?")
+			'data-confirm' => s("Remettre cette intervention à faire ?")
 		];
 	}
 
@@ -879,15 +907,6 @@ class TaskUi {
 
 	}
 
-	public static function convertTimeText(float $time): string {
-
-		$hours = intval($time);
-		$minutes = round(($time - $hours) * 60);
-
-		return $hours.' h '.sprintf('%02d', $minutes);
-
-	}
-
 	// Le diagramme du plan de culture, posé à la verticale : toutes les semaines
 	// de la série (plus trois de marge de part et d'autre) forment une colonne
 	// continue, une bande par semaine — occupée ou non. Sur le rail : le ruban de
@@ -902,6 +921,9 @@ class TaskUi {
 		$months = \util\DateUi::months();
 		$monthOf = fn(string $week) => (int)date('n', strtotime($week.' + 3 DAY'));
 		$monthLast = fn(string $week) => $monthOf($week) !== $monthOf(toWeek(strtotime($week.' + 1 WEEK')));
+
+		// Une récolte attendue se déplace par qui peut modifier sa production
+		$harvestMovable = ($harvestMovable and $cCultivation->contains(fn(Cultivation $eCultivation) => $eCultivation->canWrite()));
 
 		// Les interventions par semaine ; celles sans semaine à part, en tête.
 		$byWeek = [];
@@ -974,7 +996,8 @@ class TaskUi {
 		$keyTaskOf = function(string $w, ?int $cultivationId) use($byWeek, $isKey): ?Task {
 			$eTaskKey = NULL;
 			foreach($byWeek[$w] ?? [] as $eTask) {
-				if($isKey($eTask) and ($cultivationId === NULL or $eTask['cultivation']['id'] === $cultivationId)) {
+				// Une étape posée sur toute la série n'a pas de culture
+				if($isKey($eTask) and ($cultivationId === NULL or ($eTask['cultivation']->notEmpty() and $eTask['cultivation']['id'] === $cultivationId))) {
 					$eTaskKey = $eTask;
 				}
 			}
@@ -1259,7 +1282,7 @@ class TaskUi {
 			$class = 'series-item-timeline-event-expected';
 		}
 
-		$movable = ($canWrite and $eTask->acceptPostpone());
+		$movable = ($canWrite and $eTask->canWrite() and $eTask->acceptPostpone());
 
 		return '<div class="flow-timeline-pill '.$class.($movable ? ' flow-timeline-pill-movable' : '').'" data-task="'.$eTask['id'].'" data-week="'.$eTask['display'].'" style="'.$style.'">'.\work\ActionUi::getShort($eAction).'</div>';
 
@@ -1267,7 +1290,8 @@ class TaskUi {
 
 	protected function getTimelineRow(Task $eTask, array $callbacks, bool $canWrite, array $starts = []): string {
 
-		$update = $canWrite ? ($callbacks['update'])($eTask) : '';
+		// Un rôle sans geste sur les interventions n'a rien à sélectionner, la barre d'actions s'ouvrirait vide
+		$update = ($canWrite and $eTask['structure']->canPlanningLimited()) ? ($callbacks['update'])($eTask) : '';
 
 		$h = '<div class="flow-timeline-row" data-task="'.$eTask['id'].'">';
 			$h .= $this->getTimelinePill($eTask, $canWrite);
@@ -1343,11 +1367,19 @@ class TaskUi {
 	 * indexées par la propriété qui les porte, chacune seulement si elle a une valeur : la série, les dates,
 	 * l'affectation et la répétition, puis les intrants et le matériel, et la description en dernier : un texte de
 	 * plusieurs lignes, qui éloignerait de la tête les valeurs courtes posées après lui. L'affectation n'y vient que si le
-	 * tableau de l'équipe ne la porte pas (`$assign`).
+	 * tableau de l'équipe ne la porte pas (`$assign`). Le matériel que l'intervention retire suit ses dates : c'est souvent
+	 * tout ce qu'elle a à faire.
 	 */
 	public function getDetailPanelItems(Task $eTask, \Collection $cUser, bool $assign): array {
 
-		$eTask->expects(['cTool', 'cProduct']);
+		$eTask->expects(['cTool', 'toolsUses', 'toolsTaken', 'cProduct']);
+
+		$cToolLaid = \work\ToolUi::getLaid($eTask['cTool'], $eTask['toolsTaken']);
+		$cToolTaken = \work\ToolUi::getTaken($eTask['cTool'], $eTask['toolsTaken']);
+
+		// Une rangée de fiche met en ligne le bloc qu'elle porte (`.util-record-value > div`), où une liste en flex perdrait
+		// l'écart entre ses vignettes : c'est l'enveloppe qui passe en ligne
+		$getList = fn(string $list): string => '<div>'.$list.'</div>';
 
 		$items = [];
 
@@ -1356,6 +1388,10 @@ class TaskUi {
 		}
 
 		$items += $this->getDetailScheduleItems($eTask);
+
+		if($cToolTaken->notEmpty()) {
+			$items['toolsRemoved'] = ['label' => \work\ToolUi::getTakenLabel($eTask), 'value' => $getList(new \work\ToolUi()->getTakenList($cToolTaken, $eTask['toolsTaken']))];
+		}
 
 		if($assign) {
 			$items += $this->getDetailAssignedItems($eTask, $cUser);
@@ -1366,16 +1402,77 @@ class TaskUi {
 		if($eTask['cProduct']->notEmpty()) {
 			$items['cProduct'] = [
 				'label' => ($eTask['action']['fqn'] === ACTION_TRAITEMENT ? s("Produit") : s("Intrants")),
-				'value' => new \work\ToolUi()->getList($eTask['cProduct'])
+				'value' => $getList(new \work\ToolUi()->getList($eTask['cProduct']))
 			];
 		}
 
-		if($eTask['cTool']->notEmpty()) {
-			$items['cTool'] = ['label' => s("Matériel"), 'value' => new \work\ToolUi()->getList($eTask['cTool'])];
+		if($cToolLaid->notEmpty()) {
+			$items['cTool'] = ['label' => s("Matériel"), 'value' => $getList(new \work\ToolUi()->getList($cToolLaid, $eTask['toolsUses']))];
+			$items += $this->getDetailDepartureItems($eTask, $cToolLaid);
 		}
 
 		if($eTask['description'] !== NULL) {
 			$items['description'] = ['label' => s("Description"), 'value' => $this->getDescription($eTask), 'class' => 'util-record-item-wide'];
+		}
+
+		return $items;
+
+	}
+
+	/**
+	 * Les interventions qui retirent plus tard ce que celle-ci pose (`\work\ToolLib::fillRemovals()`), une rangée chacune.
+	 * Une seule qui emporte tout se dit par sa semaine, sinon chacune dit ce qu'elle emporte.
+	 */
+	protected function getDetailDepartureItems(Task $eTask, \Collection $cToolLaid): array {
+
+		$eTask->expects(['toolsDepartures']);
+
+		$tasks = [];
+		$isWhole = TRUE;
+
+		foreach($cToolLaid as $eTool) {
+
+			$departures = $eTask['toolsDepartures'][$eTool['id']] ?? [];
+
+			if($eTool->isRemovable() and ($departures === [] or array_last($departures)['left'] !== 0)) {
+				$isWhole = FALSE;
+			}
+
+			foreach($departures as ['e' => $eTaskDeparture, 'year' => $year, 'done' => $done, 'quantity' => $quantity, 'left' => $left, 'shared' => $shared]) {
+
+				// Le nombre d'un retrait partagé avec une autre pose ne dit pas ce qui part de celle-ci
+				$name = \work\ToolUi::getQuantityName($eTool, $shared ? NULL : $quantity);
+
+				$tasks[$eTaskDeparture['id']]['eTask'] = $eTaskDeparture;
+				$tasks[$eTaskDeparture['id']]['year'] = $year;
+				$tasks[$eTaskDeparture['id']]['done'] = $done;
+				$tasks[$eTaskDeparture['id']]['tools'][] = ($shared and $left !== 0) ? s("{value} en partie", $name) : $name;
+
+			}
+
+		}
+
+		uasort($tasks, fn(array $task1, array $task2) => $task1['eTask']['display'] <=> $task2['eTask']['display']);
+
+		$isAlone = ($isWhole and count($tasks) === 1);
+		$items = [];
+
+		foreach($tasks as $id => ['eTask' => $eTaskDeparture, 'year' => $year, 'done' => $done, 'tools' => $tools]) {
+
+			$week = week_number($eTaskDeparture['display']);
+
+			$h = '<a href="'.\planning\TaskDetailUi::url($eTaskDeparture).'">';
+				$h .= ($year === NULL) ? s("Semaine {value}", $week) : s("Semaine {week}, {year}", ['week' => $week, 'year' => $year]);
+			$h .= '</a>';
+
+			if($isAlone) {
+				$h .= $this->getDetailDays($eTaskDeparture['display']);
+			} else {
+				$h .= ' <span class="util-annotation">'.implode(', ', $tools).'</span>';
+			}
+
+			$items['toolsDeparture'.$id] = ['label' => $done ? s("Retrait") : s("Retrait prévu"), 'value' => $h];
+
 		}
 
 		return $items;
@@ -1443,7 +1540,11 @@ class TaskUi {
 	}
 
 	protected function getDetailWeek(string $week): string {
-		return s("Semaine {value}", week_number($week)).'<span class="task-item-presentation-week-days">'.\util\DateUi::weekToDays($week).'</span>';
+		return s("Semaine {value}", week_number($week)).$this->getDetailDays($week);
+	}
+
+	private function getDetailDays(string $week): string {
+		return '<span class="task-item-presentation-week-days">'.\util\DateUi::weekToDays($week).'</span>';
 	}
 
 	/**
@@ -1658,7 +1759,7 @@ class TaskUi {
 	public function getTitle(Task $eTask): string {
 
 		if($eTask['plant']->notEmpty()) {
-			$title = s("{action} de {plant}", ['action' => encode($eTask['action']['name']), 'plant' => encode($eTask['plant']['name'])]);
+			$title = s("{action} · {plant}", ['action' => encode($eTask['action']['name']), 'plant' => encode($eTask['plant']['name'])]);
 		} else {
 			$title = encode($eTask['action']['name']);
 		}
@@ -1673,26 +1774,26 @@ class TaskUi {
 
 		$ePlant = $eTask['plant'];
 
-		$h = '<h3>'.\plant\PlantUi::getVignette($ePlant, '2rem').'  '.encode($ePlant['name']).'</h3>';
+		$h = \main\DesignUi::getVignette('h3', \plant\PlantUi::getVignette($ePlant, '2rem'), '<span>'.encode($ePlant['name']).'</span>');
 
 		if($eTask['cultivation']->notEmpty()) {
 
 			$info = [
-				'plant' => \plant\PlantUi::getVignette($ePlant, '1.5rem').' <a href="/plant/plant:update?structure='.\structure\Structure::getConnected()['id'].'&id='.$ePlant['id'].'">'.encode($ePlant['name']).'</a>'
+				'plant' => \plant\PlantUi::getVignette($ePlant, '1.5rem').'<a class="ml-1" href="/plant/plant:update?structure='.\structure\Structure::getConnected()['id'].'&id='.$ePlant['id'].'">'.encode($ePlant['name']).'</a>'
 			];
 
 			switch($eTask['cultivation']['sliceError']) {
 
 				case 'density' :
-					$h .= \main\DesignUi::getCallout('todo', s("Il manque la densité d'implantation de la production pour afficher ces informations."));
+					$h .= \main\DesignUi::getCallout('todo', s("Il manque la densité d'implantation de la production pour connaitre les quantités de semences ou de plants."));
 					break;
 
 				case 'area' :
-					$h .= \main\DesignUi::getCallout('todo', s("Il manque la surface de cette série pour afficher ces informations."));
+					$h .= \main\DesignUi::getCallout('todo', s("Il manque la surface de cette série pour connaitre les quantités de semences ou de plants."));
 					break;
 
 				case 'seedling' :
-					$h .= \main\DesignUi::getCallout('todo', s("Il manque le choix d'implantation de la production pour afficher ces informations."));
+					$h .= \main\DesignUi::getCallout('todo', s("Il manque l'implantation de la production pour connaitre les quantités de semences ou de plants."));
 					break;
 
 				default :
@@ -1702,7 +1803,7 @@ class TaskUi {
 						case Cultivation::SOWING :
 							if($ePlant['seedsSafetyMargin'] !== NULL) {
 								$h .= '<div class="util-block-info">';
-									$h .= s("Les quantités indiquées incluent la marge de sécurité de {value} % sur vos semis directs de {plant}.", ['value' => $ePlant['seedsSafetyMargin']] + $info);
+									$h .= s("Les quantités indiquées incluent la marge de sécurité de {value} % sur vos semis directs de l'espèce {plant}.", ['value' => $ePlant['seedsSafetyMargin']] + $info);
 								$h .= '</div>';
 							}
 							break;
@@ -1710,7 +1811,7 @@ class TaskUi {
 						case Cultivation::YOUNG_PLANT :
 							if($ePlant['plantsSafetyMargin'] !== NULL) {
 								$h .= '<div class="util-block-info">';
-									$h .= s("Les quantités indiquées incluent la marge de sécurité de {value} % sur vos plants autoproduits de {plant}.", ['value' => $ePlant['plantsSafetyMargin']] + $info);
+									$h .= s("Les quantités indiquées incluent la marge de sécurité de {value} % sur vos plants autoproduits de l'espèce {plant}.", ['value' => $ePlant['plantsSafetyMargin']] + $info);
 								$h .= '</div>';
 							}
 							break;
@@ -1933,7 +2034,7 @@ class TaskUi {
 
 					$h .= $form->inputGroup(
 						$form->addon(s("Dose")).
-						$form->number('treatment[dose]', $treatment['dose'], ['step' => 0.001, 'min' => 0]).
+						$form->number('treatment[dose]', $treatment['dose'], ['step' => 0.0001, 'min' => 0]).
 						$form->select('treatment[unit]', array_combine(\work\RoutineLib::PHYTO_UNITS, \work\RoutineLib::PHYTO_UNITS), $unit, ['required' => TRUE])
 					);
 
@@ -1974,7 +2075,7 @@ class TaskUi {
 			} else {
 
 				$h .= '<p>';
-					$h .= ($treatment['dose'] === NULL) ? s("Dose non renseignée") : s("Dose de {value}", \util\TextUi::number($treatment['dose'], NULL).' '.$unit);
+					$h .= ($treatment['dose'] === NULL) ? s("Dose non renseignée") : s("Dose de {value}", \work\RoutineUi::getDoseNumber($treatment['dose']).' '.$unit);
 					if($treatment['water'] !== NULL) {
 						$h .= ', '.s("bouillie de {value} L/ha", $treatment['water']);
 					}
@@ -2154,7 +2255,7 @@ class TaskUi {
 
 		foreach($cTool as $eTool) {
 
-			$name = encode($eTool['name']);
+			$name = $eTool['name'];
 
 			[$major, $minor] = new \work\RoutineUi()->getSeparateFertilizer($eTool['routineValue'], ' ');
 
@@ -2303,16 +2404,14 @@ class TaskUi {
 	protected function getPresentationSize(Series $eSeries): string {
 
 		if($eSeries['length'] !== NULL) {
-			$size = s("{value}\u{00A0}mL", $eSeries['length']);
+			$h = '<dt>'.s("Linéaire").'</dt>';
+			$h .= '<dd>'.s("{value}\u{00A0}mL", $eSeries['length']).'</dd>';
 		} else if($eSeries['area'] > 0) {
-			$size = s("{value} m²", $eSeries['area']);
+			$h = '<dt>'.s("Surface").'</dt>';
+			$h .= '<dd>'.s("{value} m²", $eSeries['area']).'</dd>';
 		} else {
-			$size = NULL;
+			$h = '';
 		}
-
-
-		$h = '<dt>'.s("Surface").'</dt>';
-		$h .= '<dd>'.$size.'</dd>';
 
 		return $h;
 
@@ -2437,7 +2536,7 @@ class TaskUi {
 	 * l'intervention repliée sur son action et choisie dans sa seule catégorie, la variété repliée sur sa valeur, Quand
 	 * dans les semaines autour de la sienne. Une récolte ne change pas d'action (`TaskLib::getPropertiesUpdate()`).
 	 */
-	public function update(Task $eTask, \Collection $cActionShortcut, array $weeks, string $when, array $days, ?string $date, bool $unplanned): \Panel {
+	public function update(Task $eTask, \Collection $cActionShortcut, array $weeks, string $when, array $days, ?string $date, bool $unplanned, \Collection $cTaskImplantation): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -2467,11 +2566,11 @@ class TaskUi {
 				if($eTask['series']['cCultivation']->count() > 1) {
 
 					$values = [
-						'' => s("Partagé")
+						'' => s("Toute la série")
 					];
 
 					foreach($eTask['series']['cCultivation'] as $eCultivation) {
-						$values[$eCultivation['id']] = \plant\PlantUi::getVignette($eCultivation['plant'], '2rem').' '.encode($eCultivation['plant']['name']);
+						$values[$eCultivation['id']] = \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eCultivation['plant'], '2rem'), '<span>'.encode($eCultivation['plant']['name']).'</span>');
 					}
 
 					$h .= $form->group(
@@ -2488,7 +2587,7 @@ class TaskUi {
 				}
 
 			} else if($eTask['plant']->notEmpty()) {
-				$h .= $form->group(s("Espèce"), \plant\PlantUi::getVignette($eTask['plant'], '2rem').' '.encode($eTask['plant']['name']));
+				$h .= $form->group(s("Espèce"), \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eTask['plant'], '2rem'), '<span>'.encode($eTask['plant']['name']).'</span>'));
 			}
 
 			$h .= '<div data-ref="varieties">';
@@ -2512,7 +2611,7 @@ class TaskUi {
 					Task::DONE => \util\FormUi::asterisk(),
 					Task::TODO => '',
 				},
-				\planning\TaskCreateUi::getWhenWrapper($eTask['structure'], $eTask['status'], new \planning\TaskCreateUi()->getWhen($eTask['structure'], $weeks, $when, $days, $date, $eTask['status'], $property, $unplanned), $property).
+				\planning\TaskCreateUi::getWhenWrapper($eTask['structure'], $eTask['status'], new \planning\TaskCreateUi()->getWhen($eTask['structure'], $weeks, $when, $days, $date, $eTask['status'], $property, $unplanned, $cTaskImplantation, $eTask), $property, $eTask['series'], $eTask).
 				match($eTask['status']) {
 					Task::DONE => '',
 					Task::TODO => \planning\TaskCreateUi::getUnplanned($form, $property, $unplanned)
@@ -2608,7 +2707,7 @@ class TaskUi {
 			);
 
 			$h .= $form->group(
-				content: $form->submit(s("Valider"))
+				content: $form->submit(s("Décaler"))
 			);
 
 		$h .= $form->close();
@@ -2664,7 +2763,7 @@ class TaskUi {
 			}
 
 			$h .= $form->group(
-				content: $form->submit(s("Valider"))
+				content: $form->submit(s("Enregistrer"))
 			);
 
 		$h .= $form->close();
@@ -2693,7 +2792,7 @@ class TaskUi {
 			$h .= $form->dynamicGroup($cTask->first(), 'plannedWeek');
 
 			$h .= $form->group(
-				content: $form->submit(s("Valider"))
+				content: $form->submit(s("Planifier"))
 			);
 
 		$h .= $form->close();
@@ -2749,9 +2848,10 @@ class TaskUi {
 							}
 							$h .= '<td>';
 								if($eTask['plant']->notEmpty()) {
-									$h .= \plant\PlantUi::getVignette($eTask['plant'], '1.5rem').'&nbsp;&nbsp;';
+									$h .= \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eTask['plant'], '1.5rem'), '<span>'.$this->getAction($eTask).'</span>');
+								} else {
+									$h .= $this->getAction($eTask);
 								}
-								$h .= $this->getAction($eTask);
 							$h .= '</td>';
 							if($displayPlanned) {
 								$h .= '<td>';
@@ -2884,14 +2984,11 @@ class TaskUi {
 
 		foreach($cProductStock as $eProductStock) {
 
-			$name = \product\ProductUi::getVignette($eProductStock, '2rem').'  ';
-			$name .= encode($this->getStockText($eProductStock));
-
-			$values[$eProductStock['id']] = $name;
+			$values[$eProductStock['id']] = \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eProductStock, '2rem'), '<span>'.encode($this->getStockText($eProductStock)).'</span>');
 
 		}
 
-		$confirmText = s("Ajouter automatiquement les quantités récoltées de {value} à ce stock dans le futur ?", $this->getStockText(new \product\Product([
+		$confirmText = s("Ajouter désormais à ce stock les récoltes de l'espèce {value} ?", $this->getStockText(new \product\Product([
 			'name' => $eTask['plant']['name'],
 			'variety' => $eTask['variety']->notEmpty() ? $eTask['variety']['name'] : NULL,
 			'unit' => $eTask['harvestUnit'] ?? $eTask['cultivation']['mainUnit']
@@ -2909,9 +3006,10 @@ class TaskUi {
 
 	}
 
+	/** Non encodé : une entrée du choix l'échappe elle-même, et la confirmation de l'étoile s'affiche en texte. */
 	protected function getStockText(\product\Product $eProduct): string {
 
-		$text = encode($eProduct['name']).' ('.\product\UnitUi::getSingular($eProduct['unit']).')';
+		$text = $eProduct['name'].' ('.decode(\product\UnitUi::getSingular($eProduct['unit'])).')';
 
 		if($eProduct['variety'] !== NULL) {
 			$text .= ' / '.$eProduct['variety'];
@@ -2942,12 +3040,13 @@ class TaskUi {
 				$h .= $form->hidden('id', $eTask['id']);
 
 				$h .= $form->group(
-					s("Nouvelle série"),
+					s("Série"),
 					$form->dynamicField($eTask, 'cultivation', function($d) use($cCultivation) {
 
 						$d->values = $cCultivation->makeArray(function($eCultivation, &$key) {
 							$key = $eCultivation['id'];
-							return $eCultivation['series']['name'].' / '.\sequence\CropUi::startText($eCultivation);
+							$start = \sequence\CropUi::startText($eCultivation);
+							return $eCultivation['series']['name'].($start === '' ? '' : ' / '.$start);
 						});
 						asort($d->values);
 
@@ -2959,7 +3058,7 @@ class TaskUi {
 				);
 
 				$h .= $form->group(
-					content: $form->submit(s("Valider"))
+					content: $form->submit(s("Changer de série"))
 				);
 
 			$h .= $form->close();
@@ -3069,14 +3168,19 @@ class TaskUi {
 				$d->label = s("Produit");
 				$d->placeholder = s("Nom commercial ou numéro d'AMM");
 				$d->multiple = FALSE;
-				$d->autocompleteDefault = fn(Task $e) => $e['cProduct?']()->empty() ? new \work\Tool() : $e['cProduct?']()->first();
+				// Le champ ne montre qu'un produit de traitement : un engrais posé sur un traitement ne compte pas comme son produit
+				// (`Task::getDoneMissing()`), et s'afficher ici le laisserait croire choisi.
+				$d->autocompleteDefault = function(Task $e) {
+					$cTool = $e['cProduct?']()->find(fn(\work\Tool $eTool) => $eTool['routineName'] === 'phyto');
+					return $cTool->empty() ? new \work\Tool() : $cTool->first();
+				};
 			}).
 			$form->hidden('productQuery', '').
 			$this->getProductNewField($form),
 
 			ACTION_FERTILISATION => $eTask['hasProducts']->empty() ? '' : $form->dynamicGroup($eTask, 'products', function(\PropertyDescriber $d) {
 				$d->label = s("Intrants");
-				$d->placeholder = s("Ajoutez un intrant");
+				$d->placeholder = s("Nom de l'intrant…");
 				$d->multiple = TRUE;
 			}),
 
@@ -3160,7 +3264,7 @@ class TaskUi {
 
 		$h = $form->inputGroup(
 			$form->addon(s("Dose")).
-			$form->number('treatment[dose]', $treatment['dose'] ?? NULL, ['step' => 0.001, 'min' => 0, 'placeholder' => $placeholder]).
+			$form->number('treatment[dose]', $treatment['dose'] ?? NULL, ['step' => 0.0001, 'min' => 0, 'placeholder' => $placeholder]).
 			$form->select('treatment[unit]', $units, $treatment['unit'] ?? $unitDefault, $unitAttributes)
 		);
 
@@ -3174,7 +3278,7 @@ class TaskUi {
 		$h .= match($surface) {
 			'part' => $this->getTreatmentPartGroup($form, $eTask, TRUE, $eTask['series']->empty() ? NULL : $eTask['series']->getAreaOrTarget()),
 			'area' => $this->getTreatmentAreaGroup($form, $eTask),
-			'choice' => $this->getTreatmentPartGroup($form, $eTask, TRUE, NULL).$this->getTreatmentAreaGroup($form, $eTask),
+			'choice' => $this->getTreatmentPartGroup($form, $eTask, TRUE, NULL, s("Surface des séries")).$this->getTreatmentAreaGroup($form, $eTask, labelMixed: s("Surface hors série")),
 			NULL => '',
 		};
 
@@ -3296,8 +3400,10 @@ class TaskUi {
 	 * La part de la série, suivie de la surface qu'elle donne (`SeriesTreatmentSurface`, task.js), sauf
 	 * dans le bloc de l'intervention, dont le tableau donne déjà le total. Une série connue d'avance donne
 	 * sa surface au groupe (`$area`) ; sinon elle est sur chaque série que le formulaire laisse choisir.
+	 * `$labelMixed` remplace « Surface traitée » quand les choix mêlent série et espèce hors série, et que
+	 * le % et le m² se montrent ensemble (`SeriesTreatmentSurface.update()`).
 	 */
-	public function getTreatmentPartGroup(\util\FormUi $form, Task $eTask, bool $withResult, ?int $area): string {
+	public function getTreatmentPartGroup(\util\FormUi $form, Task $eTask, bool $withResult, ?int $area, ?string $labelMixed = NULL): string {
 
 		$attributes = [
 			'class' => $withResult ? 'task-treatment-surface task-treatment-surface-result' : 'task-treatment-surface',
@@ -3315,7 +3421,7 @@ class TaskUi {
 		}
 
 		return $form->inputGroup(
-			$form->addon(s("Surface traitée")).
+			$this->getTreatmentSurfaceLabel($form, $labelMixed).
 			$form->number('treatment[part]', $eTask->exists() ? $eTask->getTreatmentPart() : 100, ['min' => 1, 'max' => 100, 'step' => 0.1]).
 			$form->unit(s("%")).
 			($withResult ? '<span class="input-group-addon field-week-preview" data-treatment="result" data-text="'.encode(s("soit {value} m²", '{value}')).'"></span>' : ''),
@@ -3326,17 +3432,28 @@ class TaskUi {
 
 	/**
 	 * La surface hors série, suivie dans le bloc de l'intervention de la quantité de produit qu'elle
-	 * demande (`$result`), rendue de nouveau à l'enregistrement.
+	 * demande (`$result`), rendue de nouveau à l'enregistrement. `$labelMixed` comme pour la part.
 	 */
-	public function getTreatmentAreaGroup(\util\FormUi $form, Task $eTask, string $result = ''): string {
+	public function getTreatmentAreaGroup(\util\FormUi $form, Task $eTask, string $result = '', ?string $labelMixed = NULL): string {
 
 		return $form->inputGroup(
-			$form->addon(s("Surface traitée")).
+			$this->getTreatmentSurfaceLabel($form, $labelMixed).
 			$form->number('treatment[area]', $eTask->exists() ? $eTask->getTreatmentArea() : NULL, ['min' => 0.1, 'step' => 0.1]).
 			$form->unit(s("m²")).
 			($result === '' ? '' : '<span class="input-group-addon field-week-preview">'.$result.'</span>'),
 			['class' => ($result === '') ? 'task-treatment-surface' : 'task-treatment-surface task-treatment-surface-result', 'data-treatment' => 'area']
 		);
+
+	}
+
+	protected function getTreatmentSurfaceLabel(\util\FormUi $form, ?string $labelMixed): string {
+
+		$attributes = ($labelMixed === NULL) ? [] : [
+			'data-treatment-label' => s("Surface traitée"),
+			'data-treatment-label-mixed' => $labelMixed,
+		];
+
+		return $form->addon(s("Surface traitée"), $attributes);
 
 	}
 
@@ -3434,13 +3551,13 @@ class TaskUi {
 		if($byArea === 'noSeries') {
 			$values['area'] = '<span class="color-muted">'.$values['area'].' - '.\Asset::icon('info-circle').' '.s("indisponible car au moins une intervention n'est pas liée à une série").'</span>';
 		} else if($byArea === 'noArea') {
-			$values['area'] = '<span class="color-muted">'.$values['area'].' - '.\Asset::icon('info-circle').' '.s("indisponible car vous n'avez pas saisi la surface de toutes les séries").'</span>';
+			$values['area'] = '<span class="color-muted">'.$values['area'].' - '.\Asset::icon('info-circle').' '.s("indisponible, une série n'est pas assolée").'</span>';
 		}
 
 		if($byPlant === 'noSeries') {
 			$values['plant'] = '<span class="color-muted">'.$values['plant'].' - '.\Asset::icon('info-circle').' '.s("indisponible car au moins une intervention n'est pas liée à une série").'</span>';
 		} else if($byPlant === 'noDensity') {
-			$values['plant'] = '<span class="color-muted">'.$values['plant'].' - '.\Asset::icon('info-circle').' '.s("indisponible car vous n'avez pas saisi la densité de toutes les séries").'</span>';
+			$values['plant'] = '<span class="color-muted">'.$values['plant'].' - '.\Asset::icon('info-circle').' '.s("indisponible, une production n'a pas de densité").'</span>';
 		}
 
 		return $form->radios('distribution', $values, $default, [
@@ -3494,6 +3611,7 @@ class TaskUi {
 				$d->values = fn(Task $e) => $e['cAction'] ?? $e->expects(['cAction']);
 				$d->attributes = [
 					'columns' => 3,
+					'callbackRadioContent' => fn(\work\Action $eAction) => encode($eAction['name']),
 					'callbackRadioAttributes' => function(\work\Action $eAction) {
 						return [
 							'disabled' => ($eAction['disabled'] ?? FALSE) ? 'disabled' : NULL,
@@ -3674,7 +3792,7 @@ class TaskUi {
 				break;
 
 			case 'harvestSize' :
-				$d->attributes = ['placeholder' => s("Aucun")];
+				$d->attributes = ['placeholder' => s("Sans calibre")];
 				$d->values = fn(Task $e) => $e['cSize'] ?? $e->expects(['cSize']);
 				break;
 
@@ -3699,16 +3817,19 @@ class TaskUi {
 				break;
 
 			case 'tools' :
-				$d->autocompleteDefault = fn(Task $e) => ($e['cTool?'] ?? $e->expects(['cTool?']))();
 				$d->autocompleteBody = function(\util\FormUi $form, Task $e) {
 					$e->expects(['action', 'structure']);
 					return [
 						'action' => $e['action']['id'],
-						'structure' => $e['structure']['id']
+						'structure' => $e['structure']['id'],
+						'uses' => TRUE
 					];
 				};
-				new \work\ToolUi()->query($d, TRUE);
-				$d->wrapper = 'tools';
+				new \work\ToolUi()->queryUses($d);
+				break;
+
+			case 'toolsRemoved' :
+				new \work\ToolUi()->queryRemovable($d);
 				break;
 
 			case 'products' :

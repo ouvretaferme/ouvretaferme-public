@@ -1,6 +1,8 @@
 <?php
 namespace asset;
 
+require_once(LIME_DIRECTORY.'/base/structure/test/PageReplayFixture.php');
+
 /**
  * Un plan d'amortissement révisé repart de la valeur nette comptable sur la durée qui reste.
  *
@@ -16,6 +18,8 @@ namespace asset;
  * Lancement : dev/test package=asset file=RevisionPlan
  */
 class RevisionPlanTest extends AssetFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	private const VALUE = 1200.0;
 
@@ -71,6 +75,11 @@ class RevisionPlanTest extends AssetFixtureTest {
 			'fiscalDuration' => $duration,
 		], enteredBeforeResumeRule: TRUE);
 
+	}
+
+	/** Les codes d'un refus, dans l'ordre : un refus par un autre contrôle que l'attendu se voit. */
+	private function getCodes(\FailWatch $fw): array {
+		return array_column($fw->get(), 1);
 	}
 
 	/** Une révision au 1er janvier 2026 : 600 € restent à amortir à cette date. */
@@ -263,7 +272,7 @@ class RevisionPlanTest extends AssetFixtureTest {
 		// Un jour quelconque du même exercice : refusé.
 		$fwMidYear = new \FailWatch();
 		new Revision()->build($properties, $values + ['date' => $eFinancialYear['endDate']]);
-		$this->assertEquals(FALSE, $fwMidYear->ok(), 'une date en cours d\'exercice est refusée');
+		$this->assertEquals(['Revision::date.inconsistent'], $this->getCodes($fwMidYear), 'une date en cours d\'exercice est refusée');
 
 	}
 
@@ -329,7 +338,7 @@ class RevisionPlanTest extends AssetFixtureTest {
 		foreach([0, AssetSetting::AMORTIZATION_DURATION_MAX + 1, 25000] as $duration) {
 			$fw = new \FailWatch();
 			new Revision()->build($properties, $values + ['durationNew' => $duration]);
-			$this->assertEquals(FALSE, $fw->ok(), $duration.' mois est refusé');
+			$this->assertEquals(['Revision::durationNew.check'], $this->getCodes($fw), $duration.' mois est refusé');
 		}
 
 	}
@@ -355,7 +364,7 @@ class RevisionPlanTest extends AssetFixtureTest {
 
 		$properties = array_merge(array_keys($values), ['economicDuration']);
 
-		foreach([['month', 600, TRUE], ['month', 601, FALSE], ['month', 25000, FALSE], ['year', 50, TRUE], ['year', 51, FALSE]] as [$scale, $duration, $expected]) {
+		foreach([['month', 600, []], ['month', 601, ['Asset::economicDuration.tooLong']], ['month', 25000, ['Asset::economicDuration.tooLong']], ['year', 50, []], ['year', 51, ['Asset::economicDuration.tooLong']]] as [$scale, $duration, $expected]) {
 
 			$fw = new \FailWatch();
 
@@ -364,7 +373,7 @@ class RevisionPlanTest extends AssetFixtureTest {
 				$values + ['economicDuration' => $duration, 'economicDurationScale' => $scale]
 			);
 
-			$this->assertEquals($expected, $fw->ok(), $duration.' '.$scale.($expected ? ' est accepté' : ' est refusé'));
+			$this->assertEquals($expected, $this->getCodes($fw), $duration.' '.$scale.($expected === [] ? ' est accepté' : ' est refusé'));
 
 		}
 
@@ -395,46 +404,83 @@ class RevisionPlanTest extends AssetFixtureTest {
 
 		// Entièrement amortie : la base amortissable est déjà couverte par les dotations.
 		$eAssetEnded = clone $eAssetBase;
-		$eAssetEnded['residualValue'] = 0.0;
-		$eAssetEnded['value'] = $eAssetEnded->sumAmortizations();
+		$eAssetEnded['cAmortization'] = new \Collection([
+			new Amortization(['date' => '2024-12-31', 'type' => Amortization::ECONOMIC, 'amount' => 300.0]),
+			new Amortization(['date' => '2025-12-31', 'type' => Amortization::ECONOMIC, 'amount' => 900.0]),
+		]);
 		$this->assertEquals(FALSE, $eAssetEnded->acceptRevise(), 'ni une immobilisation entièrement amortie');
+
+		$eAssetAlmostEnded = clone $eAssetBase;
+		$eAssetAlmostEnded['cAmortization'] = new \Collection([
+			new Amortization(['date' => '2024-12-31', 'type' => Amortization::ECONOMIC, 'amount' => 300.0]),
+			new Amortization(['date' => '2025-12-31', 'type' => Amortization::ECONOMIC, 'amount' => 899.99]),
+		]);
+		$this->assertEquals(TRUE, $eAssetAlmostEnded->acceptRevise(), 'un centime restant se révise encore');
 
 	}
 
 	/**
 	 * Ce que le formulaire envoie ne doit jamais écraser ce que le serveur calcule. La date porte au
-	 * premier jour de l'exercice courant et la base est la valeur nette comptable à cette date : un
-	 * POST forgé qui les porte doit rester sans effet.
-	 *
-	 * C'est un piège d'opérateur, pas de logique : le + de PHP garde la clé de GAUCHE, donc les
-	 * valeurs calculées doivent précéder $_POST. Écrit dans l'autre sens, le POST gagnait.
+	 * premier jour de l'exercice courant et la base est ce qui reste à amortir à cette date : un POST
+	 * forgé qui les porte doit rester sans effet. La page est jouée telle qu'elle reçoit l'envoi, et
+	 * la révision relue en base.
 	 */
 	public function testPostCannotOverrideServerValues(): void {
 
-		$eFinancialYear = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
 		$eAsset = $this->createLinearAsset();
 
-		\structure\Structure::getConnected()['eFinancialYear'] = $eFinancialYear;
-
-		$serverValues = [
+		$input = [
+			'structure' => $this->eStructure['id'],
 			'asset' => $eAsset['id'],
-			'type' => Revision::DURATION,
-			'date' => $eFinancialYear['startDate'],
-			'financialYear' => $eFinancialYear['id'],
-			'amortizableBase' => 1000.0,
-			'durationOld' => 60,
+			'durationNew' => 72,
+			'reason' => 'test',
+			// Ce que le formulaire ne porte pas, et qu'un envoi forgé tente de poser.
+			'type' => Revision::DEPRECIATION,
+			'date' => '2020-01-01',
+			'amortizableBase' => 99999.99,
+			'durationOld' => 12,
 		];
 
-		// Un formulaire malveillant qui tente de poser sa propre date et sa propre base.
-		$forged = ['durationNew' => 72, 'reason' => 'test', 'date' => '2020-01-01', 'amortizableBase' => 99999.99];
+		// L'exercice de la révision est celui que l'écran montre, choisi dans l'adresse comme le fait le sélecteur d'exercice.
+		// Un exercice ouvert autre que celui du jour : celui du jour, la page le prendrait aussi en ignorant le choix.
+		$eFinancialYearCurrent = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
+		$eFinancialYear = \financialYear\FinancialYearLib::getOpenFinancialYears()->find(fn($e) => $e->is($eFinancialYearCurrent) === FALSE, limit: 1, default: new \financialYear\FinancialYear());
 
-		$eRevision = new Revision();
-		$eRevision->build(array_merge(array_keys($serverValues), ['durationNew', 'reason']), $serverValues + $forged);
+		if($this->assertDecorPresent($eFinancialYear->notEmpty(), 'un second exercice ouvert, autre que celui du jour') === FALSE) {
+			return;
+		}
 
+		$thrown = $this->replayPage('asset/revision', 'doCreate', 'POST', $this->getUser(), $input, address: ['financialYear' => $eFinancialYear['id']]);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'la révision est acceptée : '.$this->describeThrown($thrown));
+
+		$cRevision = Revision::model()
+			->select(Revision::getSelection())
+			->whereAsset($eAsset)
+			->getCollection();
+
+		if($this->assertEquals(1, $cRevision->count(), 'une révision est écrite') === FALSE) {
+			return;
+		}
+
+		$eRevision = $cRevision->first();
+
+		$this->assertTrue($eRevision['financialYear']->is($eFinancialYear), 'la révision porte sur l\'exercice que l\'écran montre');
 		$this->assertEquals($eFinancialYear['startDate'], $eRevision['date'], 'la date reste celle du serveur');
-		$this->assertEquals(1000.0, $eRevision['amortizableBase'], 'la base aussi');
-		$this->assertEquals(72, $eRevision['durationNew'], 'seule la durée vient du formulaire');
+		$this->assertEquals(Revision::DURATION, $eRevision['type'], 'le type aussi');
+		$this->assertEquals(48, (int)$eRevision['durationOld'], 'la durée d\'origine est celle de la fiche');
+
+		// 1 200 € amortis sur 48 mois depuis 2024, soit 300 € par exercice écoulé.
+		$yearsElapsed = (int)substr($eFinancialYear['startDate'], 0, 4) - 2024;
+		$this->assertEquals(self::VALUE - 300.0 * $yearsElapsed, (float)$eRevision['amortizableBase'], 'et la base ce qui reste à amortir');
+
+		$this->assertEquals(72, (int)$eRevision['durationNew'], 'la durée vient du formulaire');
 		$this->assertEquals('test', $eRevision['reason'], 'et le motif');
+		$this->assertEquals(72, (int)AssetLib::getById($eAsset['id'])['economicDuration'], 'la fiche porte la nouvelle durée');
 
 	}
 
@@ -504,9 +550,9 @@ class RevisionPlanTest extends AssetFixtureTest {
 		$eAssetLinear = new Asset(['economicMode' => Asset::LINEAR]);
 
 		foreach([
-			[$eAssetDegressive, 24, FALSE, 'refusé sous trois ans en dégressif'],
-			[$eAssetDegressive, 36, TRUE, 'accepté à trois ans en dégressif'],
-			[$eAssetLinear, 24, TRUE, 'le linéaire garde son plancher à un mois'],
+			[$eAssetDegressive, 24, ['Revision::durationNew.degressive'], 'refusé sous trois ans en dégressif'],
+			[$eAssetDegressive, 36, [], 'accepté à trois ans en dégressif'],
+			[$eAssetLinear, 24, [], 'le linéaire garde son plancher à un mois'],
 		] as [$eAsset, $duration, $expected, $label]) {
 
 			$eRevision = new Revision(['asset' => $eAsset]);
@@ -514,7 +560,7 @@ class RevisionPlanTest extends AssetFixtureTest {
 			$fw = new \FailWatch();
 			$eRevision->build(['durationNew'], ['durationNew' => $duration]);
 
-			$this->assertEquals($expected, $fw->ok(), $label);
+			$this->assertEquals($expected, $this->getCodes($fw), $label);
 
 		}
 
@@ -545,6 +591,144 @@ class RevisionPlanTest extends AssetFixtureTest {
 		$cDepreciation = $this->cRevision(36, Revision::DEPRECIATION);
 
 		$this->assertEquals(TRUE, RevisionLib::getForDuration($cDepreciation)->notEmpty(), 'une dépréciation seule fournit la durée par défaut');
+
+	}
+
+	/**
+	 * Un exercice clos ne se révise pas : la révision réécrirait la durée de la fiche et un plan que sa clôture a doté
+	 * (PCG 122-5). L'écran s'ouvre pourtant sur un exercice clos, choisi par le sélecteur d'exercice, d'où le refus de la
+	 * page et le geste retiré du menu de la fiche. L'exercice ouvert est le témoin.
+	 */
+	public function testClosedFinancialYearRefusesTheRevision(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		$eFinancialYearOpen = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
+		$eFinancialYearClosed = \financialYear\FinancialYearLib::getAll()->find(fn($e) => $e->isClosed(), limit: 1, default: new \financialYear\FinancialYear());
+
+		if($this->assertDecorPresent($eFinancialYearClosed->notEmpty(), 'un exercice clos') === FALSE) {
+			return;
+		}
+
+		$eAsset = $this->createLinearAsset();
+
+		$input = [
+			'structure' => $this->eStructure['id'],
+			'asset' => $eAsset['id'],
+			'durationNew' => 72,
+			'reason' => 'test',
+		];
+
+		foreach(['create' => 'GET', 'doCreate' => 'POST'] as $page => $method) {
+
+			$thrown = $this->replayPage('asset/revision', $page, $method, $this->getUser(), $input, address: ['financialYear' => $eFinancialYearClosed['id']]);
+
+			$this->assertTrue(
+				$thrown instanceof \NotExpectedAction and str_contains((string)$this->getRefusedText($thrown), 'acceptCreate'),
+				$page.' : l\'exercice clos refuse la révision ('.$this->describeThrown($thrown).')'
+			);
+
+		}
+
+		$this->assertEquals(0, Revision::model()->whereAsset($eAsset)->count(), 'aucune révision n\'est écrite');
+		$this->assertEquals(48, (int)AssetLib::getById($eAsset['id'])['economicDuration'], 'et la durée de la fiche ne bouge pas');
+
+		foreach([[$eFinancialYearClosed, FALSE], [$eFinancialYearOpen, TRUE]] as [$eFinancialYear, $canRevise]) {
+
+			$thrown = $this->replayPage('asset/index', '/immobilisation/{id}', 'GET', $this->getUser(), [
+				'structure' => $this->eStructure['id'],
+				'id' => $eAsset['id'],
+			], address: ['financialYear' => $eFinancialYear['id']]);
+
+			$this->assertTrue($thrown instanceof \ViewAction, 'la fiche s\'ouvre : '.$this->describeThrown($thrown));
+			$this->assertEquals($canRevise, $this->getElementReplayed()['canRevise'], 'le menu de la fiche, exercice '.$eFinancialYear['status']);
+
+		}
+
+	}
+
+	/**
+	 * La page juge l'exercice et la fiche avant la transaction. Une clôture ou une vente validée entre-temps se rejoue ici
+	 * par un élément périmé : l'exercice clos lu ouvert, puis la fiche vendue lue à l'actif.
+	 */
+	public function testRevisionIsJudgedAgainUnderLock(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		\user\ConnectionLib::setOnline($this->getUser());
+
+		$eFinancialYearOpen = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
+		$eFinancialYearClosed = \financialYear\FinancialYearLib::getAll()->find(fn($e) => $e->isClosed(), limit: 1, default: new \financialYear\FinancialYear());
+
+		if($this->assertDecorPresent($eFinancialYearClosed->notEmpty(), 'un exercice clos') === FALSE) {
+			return;
+		}
+
+		$eAsset = $this->createLinearAsset();
+
+		$getRefusal = function(\financialYear\FinancialYear $eFinancialYear, Asset $eAsset): ?string {
+
+			try {
+				RevisionLib::create(new Revision([
+					'asset' => $eAsset,
+					'type' => Revision::DURATION,
+					'date' => $eFinancialYear['startDate'],
+					'financialYear' => $eFinancialYear,
+					'amortizableBase' => 500.0,
+					'durationOld' => 48,
+					'durationNew' => 72,
+				]));
+			} catch(\FailAction $e) {
+				return new \ReflectionProperty(\FailAction::class, 'fail')->getValue($e);
+			}
+
+			return NULL;
+
+		};
+
+		$eFinancialYearRead = clone $eFinancialYearClosed;
+		$eFinancialYearRead['status'] = \financialYear\FinancialYear::OPEN;
+
+		$this->assertEquals('asset\\Revision::date.inconsistent', $getRefusal($eFinancialYearRead, AssetLib::getById($eAsset['id'])), 'exercice clos entre-temps');
+
+		$eAssetRead = AssetLib::getById($eAsset['id']);
+		Asset::model()->update($eAsset, ['status' => Asset::SOLD]);
+
+		$this->assertEquals('asset\\Asset::update.frozen', $getRefusal($eFinancialYearOpen, $eAssetRead), 'fiche vendue entre-temps');
+		$this->assertEquals(0, Revision::model()->whereAsset($eAsset)->count(), 'aucune révision n\'est écrite');
+		$this->assertEquals(48, (int)AssetLib::getById($eAsset['id'])['economicDuration'], 'et la durée ne bouge pas');
+
+		Asset::model()->update($eAsset, ['status' => Asset::ONGOING]);
+
+		$this->assertEquals(NULL, $getRefusal($eFinancialYearOpen, AssetLib::getById($eAsset['id'])), 'sans rien entre-temps, le changement passe');
+
+	}
+
+	/** Une dépréciation ouvre aussi un segment par une révision, que le refus d'un exercice clos ne ferme pas. */
+	public function testDepreciationStillOpensItsSegment(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
+		$eAsset = $this->createLinearAsset();
+
+		$thrown = $this->replayPage('asset/depreciation', 'doCreate', 'POST', $this->getUser(), [
+			'structure' => $this->eStructure['id'],
+			'asset' => $eAsset['id'],
+			'amount' => '50',
+			'type' => Depreciation::NORMAL,
+			'nonDeductible' => '0',
+			'reason' => 'test',
+		], address: ['financialYear' => $eFinancialYear['id']]);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'la dépréciation est acceptée : '.$this->describeThrown($thrown));
+		$this->assertEquals([Revision::DEPRECIATION], Revision::model()->select('type')->whereAsset($eAsset)->getCollection()->getColumn('type'), 'avec sa révision');
 
 	}
 

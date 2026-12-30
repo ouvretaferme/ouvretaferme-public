@@ -20,8 +20,20 @@ class AmapCustomer {
 
 	}
 
+	/**
+	 * « Marquer réglées » a deux formes : chaque cotisation garde son moyen, ou un moyen se choisit pour celles qui
+	 * n'en ont pas. Une seule se montre, selon la sélection.
+	 */
 	static changeSelection() {
-		return Batch.changeSelection('#batch-amap-customer');
+
+		return Batch.changeSelection('#batch-amap-customer', null, selection => {
+
+			const form = (selection.filter('[data-batch~="ask-method"]').length > 0) ? 'ask' : 'known';
+
+			qsa('#batch-amap-customer [data-pay-method]:not([data-pay-method="'+ form +'"])', node => node.classList.add('hide'));
+
+		});
+
 	}
 
 	static hideSelection() {

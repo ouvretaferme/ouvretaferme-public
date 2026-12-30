@@ -580,8 +580,8 @@ class ShareUi {
 
 		if($computed === NULL) {
 			return ($value < 0) ?
-				s("{user} a saisi un déficit de {value} le {date}. La page 1 ne porte encore ni bénéfice ni déficit à répartir.", $arguments) :
-				s("{user} a saisi un bénéfice de {value} le {date}. La page 1 ne porte encore ni bénéfice ni déficit à répartir.", $arguments);
+				s("{user} a saisi un déficit de {value} le {date}. Il n'y a pas encore de bénéfice ni de déficit à répartir en page 1.", $arguments) :
+				s("{user} a saisi un bénéfice de {value} le {date}. Il n'y a pas encore de bénéfice ni de déficit à répartir en page 1.", $arguments);
 		}
 
 		$arguments['computed'] = \util\TextUi::money(abs($computed), precision: 0);

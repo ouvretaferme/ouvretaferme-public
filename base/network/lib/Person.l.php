@@ -19,6 +19,10 @@ class PersonLib extends PersonCrud {
 	 * les a saisis ; à défaut, une fiche naît au nom du compte, sans adresse, celle du compte n'étant lue que par qui
 	 * administre le réseau (`\structure\Structure::canManage()`). À la sortie, la fiche reste au compte et garde son
 	 * nom, que l'écran ne lira plus sur le compte.
+	 *
+	 * Le départ d'un membre se date ici et nulle part ailleurs (`leftAt`) : une personne que l'équipe retire de
+	 * l'annuaire sans qu'elle ait été membre n'a pas quitté le réseau, sa fiche reste sans date. Chaque retour
+	 * l'efface, ici, à la création et à l'invitation.
 	 */
 	public static function synchronizeMember(\structure\Member $eMember): void {
 
@@ -49,10 +53,11 @@ class PersonLib extends PersonCrud {
 			if($ePerson->notEmpty()) {
 
 				$ePerson['status'] = Person::INACTIVE;
+				$ePerson['leftAt'] = \Clock::datetime();
 				$ePerson['firstName'] = $eUser['firstName'];
 				$ePerson['lastName'] = $eUser['lastName'];
 
-				self::update($ePerson, ['status', 'firstName', 'lastName']);
+				self::update($ePerson, ['status', 'leftAt', 'firstName', 'lastName']);
 
 			}
 
@@ -68,8 +73,9 @@ class PersonLib extends PersonCrud {
 
 			$ePerson['user'] = $eUser;
 			$ePerson['status'] = Person::ACTIVE;
+			$ePerson['leftAt'] = NULL;
 
-			self::update($ePerson, ['user', 'status']);
+			self::update($ePerson, ['user', 'status', 'leftAt']);
 
 		} else {
 
@@ -331,6 +337,29 @@ class PersonLib extends PersonCrud {
 	}
 
 	/**
+	 * Les personnes qui ont quitté un réseau depuis ce jour, la dernière partie d'abord, chacune avec ses fermes. L'état
+	 * de la fiche et sa date en décident, jamais son compte : un ancien membre qui ferme le sien n'est pas moins parti.
+	 */
+	public static function getLeftSince(\structure\Structure $eStructure, string $since): \Collection {
+
+		$cPerson = Person::model()
+			->select(['id', 'community', 'firstName', 'lastName', 'email', 'leftAt'])
+			->whereCommunity($eStructure)
+			->whereStatus(Person::INACTIVE)
+			->whereLeftAt('>=', $since)
+			->sort([
+				'leftAt' => SORT_DESC,
+				'id' => SORT_DESC
+			])
+			->getCollection(index: 'id');
+
+		self::fillProducers($eStructure, $cPerson);
+
+		return $cPerson;
+
+	}
+
+	/**
 	 * Le nombre de fiches de chaque état : les membres comptent parmi les actives.
 	 */
 	public static function countByCommunity(\structure\Structure $eStructure): array {
@@ -375,6 +404,7 @@ class PersonLib extends PersonCrud {
 		}
 
 		ProducerLib::fillLinked($eStructure, $cProducer);
+		ProducerLib::fillPlace($cProducer);
 
 		foreach($cPerson as $ePerson) {
 			$ePerson['cProducer'] = new \Collection();
@@ -454,9 +484,9 @@ class PersonLib extends PersonCrud {
 	}
 
 	/**
-	 * Une fiche à l'adresse d'une invitation à rejoindre le réseau qui attend encore est marquée « Invitation envoyée »
-	 * (`invited`), même échue : une seconde invitation à la même adresse serait refusée (`Invite::email.duplicate`), et
-	 * l'échue se relance depuis le bloc des invitations. Les adresses se comparent sans la casse : celle d'une
+	 * Une fiche à l'adresse d'une invitation à rejoindre le réseau est marquée « Invitation envoyée » (`invited`) tant
+	 * que l'invitation peut être acceptée : une seconde à la même adresse serait refusée (`Invite::email.duplicate`),
+	 * alors qu'une invitation échue laisse inviter de nouveau. Les adresses se comparent sans la casse : celle d'une
 	 * invitation est écrite en minuscules, celle d'une fiche ancienne peut ne pas l'être.
 	 */
 	public static function fillInvited(\Collection $cPerson, \Collection $cInvite): void {
@@ -465,7 +495,10 @@ class PersonLib extends PersonCrud {
 
 		foreach($cInvite as $eInvite) {
 
-			if($eInvite['email'] !== NULL) {
+			if(
+				$eInvite['email'] !== NULL and
+				$eInvite->isValid()
+			) {
 				$emails[] = mb_strtolower($eInvite['email']);
 			}
 
@@ -525,8 +558,9 @@ class PersonLib extends PersonCrud {
 			if($ePersonOld->notEmpty()) {
 
 				$ePersonOld['status'] = Person::ACTIVE;
+				$ePersonOld['leftAt'] = NULL;
 
-				parent::update($ePersonOld, ['status']);
+				parent::update($ePersonOld, ['status', 'leftAt']);
 
 				// La fiche revenue garde son nom, que l'écran qui l'annonce lit sur l'élément créé.
 				$e['id'] = $ePersonOld['id'];
@@ -604,7 +638,7 @@ class PersonLib extends PersonCrud {
 			->whereCommunity($eStructure)
 			->whereEmail($eInvite['email'])
 			->whereStatus(Person::INACTIVE)
-			->update(['status' => Person::ACTIVE]);
+			->update(['status' => Person::ACTIVE, 'leftAt' => NULL]);
 
 	}
 

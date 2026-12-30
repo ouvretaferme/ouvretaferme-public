@@ -13,12 +13,17 @@ class SubscriptionLib extends SubscriptionCrud {
 
 	const REFUSED_OVER = 'over';
 	const REFUSED_COLLECTIVE_CLOSED = 'collective-closed';
+	const REFUSED_PRODUCER_GONE = 'producer-gone';
+	const REFUSED_CUSTOMER_GONE = 'customer-gone';
 	const REFUSED_SUBSCRIPTION_CLOSED = 'subscription-closed';
 	const REFUSED_LATE_DENIED = 'late-denied';
+	const REFUSED_PRODUCTS_DISABLED = 'products-disabled';
 
 	const RENEW_DRAFT = 'draft';
 	const RENEW_COLLECTIVE_CLOSED = 'collective-closed';
+	const RENEW_PRODUCER_GONE = 'producer-gone';
 	const RENEW_CLOSED = 'closed';
+	const RENEW_DISABLED = 'disabled';
 	const RENEW_FULL = 'full';
 	const RENEW_UNDATED = 'undated';
 
@@ -29,6 +34,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	const RENEWAL_READY = 'ready';
 	const RENEWAL_PRESENT = 'present';
 	const RENEWAL_PRODUCT = 'product';
+	const RENEWAL_DISABLED = 'disabled';
 	const RENEWAL_CUSTOMER = 'customer';
 	const RENEWAL_POINT = 'point';
 	const RENEWAL_PREPARING = 'preparing';
@@ -145,15 +151,17 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * tout `build()`, et l'étape `endAt.consistency` lit `startAt` sur l'élément.
 	 *
 	 * La période part de celle du contrat, et la souscription tardive la resserre : en `PRORATA`, on
-	 * ne s'engage que sur ce qui reste, à partir d'aujourd'hui (R-19, B-7). En `DENIED`, la période
-	 * reste entière et c'est la liste des contrats souscriptibles qui refuse.
+	 * ne s'engage que sur ce qui reste, à partir du premier jour qui se prend encore
+	 * (`getEntryFrom()`, R-19, B-7). En `DENIED`, la période
+	 * reste entière et c'est la liste des contrats souscriptibles qui refuse. `$todayEnded` est celui de
+	 * `getEntryFrom()`.
 	 */
-	public static function getNew(Contract $eContract): Subscription {
+	public static function getNew(Contract $eContract, ?bool $todayEnded = NULL): Subscription {
 
 		$eContract->expects(['startAt', 'endAt', 'subscriptionLate']);
 
-		$startAt = ($eContract['subscriptionLate'] === Contract::PRORATA and $eContract['startAt'] < \Clock::date())
-			? \Clock::date()
+		$startAt = ($eContract['subscriptionLate'] === Contract::PRORATA)
+			? max($eContract['startAt'], self::getEntryFrom($eContract, $todayEnded))
 			: $eContract['startAt'];
 
 		// `product` et `shopPoint` naissent vides et non absents : le formulaire les lit pour savoir
@@ -177,12 +185,36 @@ class SubscriptionLib extends SubscriptionCrud {
 			'eSubscriptionReplaced' => new Subscription(),
 			'eMembershipRenewal' => new Membership(),
 			'placeFreeFrom' => NULL,
+			'shopDatesRefusing' => [],
 			'customerAddable' => FALSE,
 			// La grille d'une commande par date naît vide, sauf celle qu'une reconduction recopie
 			// (`prepareContinuation()`) : `order` pour l'écran, les cases pour le montant.
 			'order' => [],
 			'cSubscriptionDistributionProduct' => new \Collection()
 		]);
+
+	}
+
+	/**
+	 * Le premier jour qu'une souscription peut encore prendre sur ce contrat : aujourd'hui, ou demain quand la
+	 * distribution du jour a passé son heure de fin, celle du dernier point qui ferme. Plus personne n'y retire de
+	 * panier, et l'engager ferait devoir un panier que l'adhérent ne reçoit pas. Sans heure de fin, la
+	 * distribution se prend jusqu'au soir. Rien ne se lit pour un contrat qui n'a pas commencé.
+	 *
+	 * `$todayEnded` (`DistributionLib::isTodayEnded()`) vaut pour toute l'AMAP : une liste de contrats le lit une
+	 * fois et le passe à chacun.
+	 */
+	public static function getEntryFrom(Contract $eContract, ?bool $todayEnded = NULL): string {
+
+		$eContract->expects(['startAt', 'producer' => ['amap']]);
+
+		$today = \Clock::date();
+
+		if($eContract['startAt'] > $today or ($todayEnded ?? DistributionLib::isTodayEnded($eContract['producer']['amap'])) === FALSE) {
+			return $today;
+		}
+
+		return new \DateTimeImmutable($today)->modify('+1 day')->format('Y-m-d');
 
 	}
 
@@ -283,7 +315,7 @@ class SubscriptionLib extends SubscriptionCrud {
 			$e['placesLeft'] = self::getPlacesLeft($eContract, $cCustomerOnline);
 			$e['placesLeftOther'] = $cCustomerOnline->empty() ? $e['placesLeft'] : self::getPlacesLeft($eContract);
 			$e['cCustomerHeld'] = $customersHeld[$eContract['id']];
-			$e['cDistributionContract'] = $distributions[$eContract['id']]->find(fn(Distribution $eDistribution) => ($eDistribution['holderStatus'] === DistributionHolder::ACTIVE));
+			$e['cDistributionContract'] = self::findDistributionsOffered($distributions[$eContract['id']]);
 			$e['hasCharter'] = $hasCharter;
 			$e['membershipRequired'] = $membershipRequired;
 			$e['cCustomerMembershipValid'] = $cCustomerMembershipValid;
@@ -324,7 +356,14 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function getDistributionsOffered(Contract $eContract): \Collection {
 
-		return ContractLib::getDistributionsByContract($eContract)->find(fn(Distribution $eDistribution) => ($eDistribution['holderStatus'] === DistributionHolder::ACTIVE));
+		return self::findDistributionsOffered(ContractLib::getDistributionsByContract($eContract));
+
+	}
+
+	/** `getDistributionsOffered()` sur les dates déjà lues d'un contrat (`ContractLib::getDistributionsByContracts()`). */
+	public static function findDistributionsOffered(\Collection $cDistribution): \Collection {
+
+		return $cDistribution->find(fn(Distribution $eDistribution) => $eDistribution->isServedByHolder());
 
 	}
 
@@ -332,7 +371,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * Les dates qu'une souscription neuve garde dans sa période, puis celles qu'elle peut encore
 	 * commander, les dates closes d'une commande par date posées en `closed`. Le formulaire et la carte
 	 * d'un contrat ouvert comptent tous deux par ici : le minimum que l'une annonce est celui que
-	 * l'autre exige.
+	 * l'autre exige. Les dates restantes qui ne se prennent plus restent à l'écran (`cDistributionClosed`).
 	 *
 	 * @return array{0: \Collection, 1: \Collection} les dates restantes, puis les dates commandables
 	 */
@@ -350,7 +389,11 @@ class SubscriptionLib extends SubscriptionCrud {
 			SubscriptionDistributionProductLib::prepareClosed($e, $cDistributionRemaining);
 		}
 
-		return [$cDistributionRemaining, self::getOrderable($e, $cDistributionRemaining)];
+		$cDistributionOrderable = self::getOrderable($e, $cDistributionRemaining);
+
+		$e['cDistributionClosed'] = $cDistributionRemaining->find(fn(Distribution $eDistribution) => $cDistributionOrderable->offsetExists($eDistribution['id']) === FALSE);
+
+		return [$cDistributionRemaining, $cDistributionOrderable];
 
 	}
 
@@ -378,7 +421,7 @@ class SubscriptionLib extends SubscriptionCrud {
 		$e['profile'] = $eContract['profile'];
 		$e['cContractProduct'] = self::getProductsByContract($eContract);
 		self::fillProductStructure($eContract, $e['cContractProduct']);
-		$e['cContractProductOffered'] = self::getProductsOffered($e['cContractProduct']);
+		$e['cContractProductOffered'] = self::getProductsOffered($e['cContractProduct'], ($e['status'] === Subscription::DRAFT) ? new \product\Product() : $e['product']);
 		$e['cShopPointServed'] = ProducerLib::getPointsByAmap($eContract['producer']['amap']);
 
 		if($e['status'] === Subscription::SIGNED) {
@@ -464,14 +507,20 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
-	 * Les formules que le formulaire propose : celles dont le produit a un taux de TVA, comme la
-	 * boutique ne propose pas un produit sans taux (`catalog\OfferLib::findAvailable()`). La liste
-	 * entière reste dans `cContractProduct`, que les étapes `product.selectable` et `product.vat`
-	 * interrogent : réduite, elle ferait tomber le refus du taux sous celui d'une formule inconnue.
+	 * Les formules que le formulaire propose : celles dont le produit a un taux de TVA et n'est pas
+	 * désactivé, comme la boutique ne propose ni l'un ni l'autre (`catalog\OfferLib::findAvailable()`,
+	 * `catalog\Offer::isOnSale()`). La liste entière reste dans `cContractProduct`, que les étapes
+	 * `product.selectable`, `product.disabled` et `product.vat` interrogent : réduite, elle ferait
+	 * tomber leur refus sous celui d'une formule inconnue.
+	 *
+	 * `$eProductHeld` est le produit d'une souscription signée, qu'elle garde même désactivé.
 	 */
-	public static function getProductsOffered(\Collection $cContractProduct): \Collection {
+	public static function getProductsOffered(\Collection $cContractProduct, \product\Product $eProductHeld = new \product\Product()): \Collection {
 
-		return $cContractProduct->find(fn(ContractProduct $eContractProduct) => $eContractProduct['product']->acceptVatRate());
+		return $cContractProduct->find(fn(ContractProduct $eContractProduct) => (
+			$eContractProduct['product']->acceptVatRate() and
+			($eContractProduct->isProductDisabled() === FALSE or $eContractProduct['product']->is($eProductHeld))
+		));
 
 	}
 
@@ -680,6 +729,8 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		// Lu une fois pour toute la liste et non par contrat : le collectif est le même partout.
 		$cPointAmap = ProducerLib::getPointsByAmap($eStructureAmap);
+		$contractsOffered = ContractWaitingLib::getContractsOffered($eStructureAmap);
+		$todayEnded = DistributionLib::isTodayEnded($eStructureAmap);
 
 		$cContract = Contract::model()
 			->select(Contract::getSelection())
@@ -690,7 +741,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		return $cContract->find(fn(Contract $eContract) => (
 			$eContract->acceptNewSubscription() and
-			self::isSubscribable($eContract, $cPointAmap)
+			self::isSubscribable($eContract, $cPointAmap, $contractsOffered, $todayEnded)
 		));
 
 	}
@@ -698,7 +749,9 @@ class SubscriptionLib extends SubscriptionCrud {
 	/**
 	 * Ce contrat se souscrit-il aujourd'hui, par la personne connectée ? La règle de
 	 * `getSubscribableByAmap()`, pour un seul contrat : l'aperçu d'un geste (`subscription:planned`)
-	 * la pose sans relire tous ceux du collectif. `$cPointAmap` est `ProducerLib::getPointsByAmap()`.
+	 * la pose sans relire tous ceux du collectif. `$cPointAmap` est `ProducerLib::getPointsByAmap()`, et
+	 * `$contractsOffered` ce que `Subscription::canSubscribe()` lit d'une liste, `$todayEnded` ce que
+	 * `getEntryFrom()` en lit.
 	 *
 	 * L'état et la fin de saison sont aussi le filtre de la requête de la liste, qui n'en remonte pas
 	 * d'autres : ils se pèsent ici pour le contrat qu'on reçoit sans elle.
@@ -706,11 +759,11 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * Le collectif fermé que la liste écarte aussi (`Contract::acceptNewSubscription()`) n'est pas
 	 * pesé ici : l'aperçu le refuse par `Subscription::acceptCreate()`, qui sait le dire à l'écran.
 	 */
-	public static function isSubscribable(Contract $eContract, \Collection $cPointAmap): bool {
+	public static function isSubscribable(Contract $eContract, \Collection $cPointAmap, ?array $contractsOffered = NULL, ?bool $todayEnded = NULL): bool {
 
-		$eContract->expects(['status', 'startAt', 'endAt', 'subscriptionLate', 'producer']);
+		$eContract->expects(['status', 'startAt', 'endAt', 'subscriptionLate', 'producer', 'productsDisabled']);
 
-		if($eContract['status'] !== Contract::OPEN or $eContract['endAt'] < \Clock::date()) {
+		if($eContract['status'] !== Contract::OPEN or $eContract['endAt'] < self::getEntryFrom($eContract, $todayEnded)) {
 			return FALSE;
 		}
 
@@ -728,7 +781,10 @@ class SubscriptionLib extends SubscriptionCrud {
 			return FALSE;
 		}
 
-		return new Subscription(['contract' => $eContract])->canSubscribe();
+		return (
+			new Subscription(['contract' => $eContract])->canSubscribe($contractsOffered) and
+			$eContract['productsDisabled'] === FALSE
+		);
 
 	}
 
@@ -750,7 +806,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	/**
 	 * Pourquoi un contrat publié ne se souscrit plus, ou `NULL` s'il se souscrit encore.
 	 *
-	 * Les quatre raisons sont les quatre refus de `getSubscribableByAmap()`, dans le même ordre et par
+	 * Les cinq raisons sont les cinq refus de `getSubscribableByAmap()`, dans le même ordre et par
 	 * les mêmes termes : la liste écarte, celle-ci dit pourquoi, et les tenir ensemble est ce qui
 	 * garantit qu'un contrat écarté par l'une ait une raison à lire dans l'autre.
 	 */
@@ -760,14 +816,16 @@ class SubscriptionLib extends SubscriptionCrud {
 			return NULL;
 		}
 
-		$eContract->expects(['startAt', 'endAt', 'subscriptionLate']);
+		$eContract->expects(['startAt', 'endAt', 'subscriptionLate', 'productsDisabled']);
 
-		if($eContract['endAt'] < \Clock::date()) {
+		if($eContract['endAt'] < self::getEntryFrom($eContract)) {
 			return self::REFUSED_OVER;
 		}
 
-		if($eContract->acceptNewSubscription() === FALSE) {
-			return self::REFUSED_COLLECTIVE_CLOSED;
+		$refusal = $eContract->getNewSubscriptionRefusal();
+
+		if($refusal !== NULL) {
+			return $refusal;
 		}
 
 		if($eContract['startAt'] <= \Clock::date() and $eContract['subscriptionLate'] === Contract::DENIED) {
@@ -776,6 +834,10 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		if(new Subscription(['contract' => $eContract])->canSubscribe() === FALSE) {
 			return self::REFUSED_SUBSCRIPTION_CLOSED;
+		}
+
+		if($eContract['productsDisabled']) {
+			return self::REFUSED_PRODUCTS_DISABLED;
 		}
 
 		return NULL;
@@ -802,6 +864,26 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
+	 * La fiche de l'adhérent, relue sous verrou au début de la transaction qui signe : le bureau qui le retire
+	 * l'écrit sous ce verrou (`CustomerLib::retire()`), et un ancien adhérent ne signe plus. Premier verrou de la
+	 * signature, comme il est celui du retrait.
+	 */
+	public static function lockCustomerForSign(Subscription $eSubscription): void {
+
+		$eCustomerLocked = \selling\Customer::model()
+			->select(['status'])
+			->whereId($eSubscription['customer'])
+			->getForUpdate();
+
+		$eSubscription['customer']['status'] = $eCustomerLocked['status'];
+
+		if($eSubscription->isCustomerGone()) {
+			Subscription::fail('customer.gone', ['eCustomer' => $eSubscription['customer']]);
+		}
+
+	}
+
+	/**
 	 * Les places encore libres, comptées sous le verrou du contrat, dans la transaction de l'appelant.
 	 * Les trois gestes qui prennent une place le prennent : la souscription en un passage
 	 * (`create()`), la signature d'un brouillon (`sign()`) et la place proposée
@@ -817,9 +899,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function getPlacesLeftForUpdate(Contract $eContract, \Collection $cCustomerHolder = new \Collection()): ?int {
 
-		Contract::model()
-			->whereId($eContract)
-			->getForUpdate();
+		Contract::model()->lockForUpdate($eContract);
 
 		return self::getPlacesLeft($eContract, $cCustomerHolder);
 
@@ -853,14 +933,67 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function getPlaceFreeFrom(Contract $eContract, \Collection $cCustomerHolder = new \Collection(), int $places = 1): ?string {
 
-		return self::getPlaceFreeFromPlacesLeft($eContract, self::getPlacesLeft($eContract, $cCustomerHolder), $places);
+		$placesLeft = self::getPlacesLeft($eContract, $cCustomerHolder);
+
+		if($placesLeft === NULL or $placesLeft < $places) {
+			return NULL;
+		}
+
+		return self::getPlaceFreeFromPlacesLeft(
+			$eContract,
+			$placesLeft,
+			self::getCanceledRunningByContracts(new \Collection([$eContract]))[$eContract['id']] ?? new \Collection(),
+			$places
+		);
 
 	}
 
 	/**
-	 * `getPlaceFreeFrom()` sur des places libres déjà comptées, pour la même personne engagée.
+	 * Les résiliées qui courent encore sur chacun de ces contrats, par borne décroissante, avec les places
+	 * que chacune garde jusque-là.
 	 */
-	private static function getPlaceFreeFromPlacesLeft(Contract $eContract, ?int $placesLeft, int $places = 1): ?string {
+	private static function getCanceledRunningByContracts(\Collection $cContract): \Collection {
+
+		if($cContract->empty()) {
+			return new \Collection();
+		}
+
+		return Subscription::model()
+			->select([
+				'contract', 'endAt',
+				'places' => new \Sql(self::getPlacesSql(), 'int')
+			])
+			->whereContract('IN', $cContract)
+			->whereStatus(Subscription::CANCELED)
+			->whereEndAt('>=', \Clock::date())
+			// Une souscription résiliée avant sa première distribution finit avant son début : elle ne court pas.
+			->where('m1.endAt >= m1.startAt')
+			->where('NOT '.SubscriptionRequestLib::getReplacedSql())
+			->sort(['endAt' => SORT_DESC])
+			->getCollection(NULL, NULL, ['contract', NULL]);
+
+	}
+
+	/**
+	 * Pose sur chaque contrat ses adhérents résiliés que le producteur sert encore, jusqu'à leur
+	 * dernière distribution (`canceledRunning`). Ils ne prennent plus de place et ne comptent pas
+	 * parmi les adhérents.
+	 */
+	public static function fillCanceledRunning(\Collection $cContract): void {
+
+		$ccSubscription = self::getCanceledRunningByContracts($cContract);
+
+		foreach($cContract as $eContract) {
+			$eContract['canceledRunning'] = $ccSubscription->offsetExists($eContract['id']) ? $ccSubscription[$eContract['id']]->count() : 0;
+		}
+
+	}
+
+	/**
+	 * `getPlaceFreeFrom()` sur des places libres déjà comptées, pour la même personne engagée, et sur les
+	 * résiliées qui courent encore (`getCanceledRunningByContracts()`).
+	 */
+	private static function getPlaceFreeFromPlacesLeft(Contract $eContract, ?int $placesLeft, \Collection $cSubscriptionRunning, int $places = 1): ?string {
 
 		$eContract->expects(['places', 'producer', 'startAt', 'endAt']);
 
@@ -869,20 +1002,6 @@ class SubscriptionLib extends SubscriptionCrud {
 		}
 
 		$placesSpare = $placesLeft - $places;
-
-		// Chaque résiliée prend au moins une place : au-delà de `L - N + 1` lignes, le cumul a déjà
-		// dépassé le reste.
-		$cSubscriptionRunning = Subscription::model()
-			->select([
-				'endAt',
-				'places' => new \Sql(self::getPlacesSql(), 'int')
-			])
-			->whereContract($eContract)
-			->whereStatus(Subscription::CANCELED)
-			->whereEndAt('>=', \Clock::date())
-			->where('NOT '.SubscriptionRequestLib::getReplacedSql())
-			->sort(['endAt' => SORT_DESC])
-			->getCollection(0, $placesSpare + 1);
 
 		$endAt = NULL;
 		$placesHeld = 0;
@@ -943,6 +1062,37 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
+	 * Les dates de boutique où l'adhérent a déjà chez ce producteur, par un autre contrat, une commande qui
+	 * n'accueille plus de ligne (`shopDatesRefusing`) : elles se ferment dès le formulaire (`getOrderable()`),
+	 * que l'envoi refuserait sinon à la dernière étape (`checkKeptPreparing()`). Après `prepareStart()`, qui
+	 * fixe les dates restantes, et par les mêmes appelants.
+	 *
+	 * Un producteur n'a de vente que sur ses prochaines dates : sans vente, l'adhérent ne se cherche pas.
+	 */
+	public static function prepareRefusing(Subscription $e, \selling\Customer $eCustomer): void {
+
+		$e->expects(['contract' => ['producer' => ['producer']]]);
+
+		if($eCustomer->empty()) {
+			return;
+		}
+
+		$eStructureProducer = $e['contract']['producer']['producer'];
+		$cShopDate = self::getRemaining($e)->getColumnCollection('shopDate');
+
+		if(SaleLib::existsByShopDates($eStructureProducer, $cShopDate) === FALSE) {
+			return;
+		}
+
+		$eCustomerProducer = self::getCustomerProducer($eCustomer, $eStructureProducer);
+
+		if($eCustomerProducer->notEmpty()) {
+			$e['shopDatesRefusing'] = SaleLib::getShopDatesRefusingByCustomer($eStructureProducer, $eCustomerProducer, $cShopDate);
+		}
+
+	}
+
+	/**
 	 * Le premier jour qu'engage la signature d'un brouillon : son début, ou le jour de la signature
 	 * quand des distributions sont passées pendant qu'il attendait.
 	 *
@@ -951,23 +1101,24 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * `DistributionLib::getForSales()`). Signer après elle engage donc à partir du jour de la signature,
 	 * comme une souscription tardive au prorata commence le jour où elle s'écrit (`getNew()`), et les
 	 * distributions d'avant comptent comme celles d'avant l'entrée (`getAbsencesBefore()`). Le jour
-	 * même reste engagé : ses ventes naissent encore, `getForSales()` lisant `deliveryDate` à partir
-	 * d'aujourd'hui.
+	 * même reste engagé jusqu'à la fin de sa distribution (`getEntryFrom()`) : ses ventes naissent encore,
+	 * `getForSales()` lisant `deliveryDate` à partir d'aujourd'hui.
 	 */
-	public static function getSignedFrom(string $startAt): string {
-		return max($startAt, \Clock::date());
+	public static function getSignedFrom(string $startAt, Contract $eContract): string {
+		return max($startAt, self::getEntryFrom($eContract));
 	}
 
 	/**
-	 * Les lignes d'un brouillon que sa signature n'engage pas, celles d'avant `getSignedFrom()`.
+	 * Les lignes d'un brouillon que sa signature n'engage pas, celles d'avant `getSignedFrom()`, un panier
+	 * avancé avant ce jour compris (`SubscriptionDistribution::isCountedFrom()`).
 	 */
-	public static function getPassedBeforeSign(Subscription $eSubscription, \Collection $cSubscriptionDistribution): \Collection {
+	public static function getPassedBeforeSign(Subscription $eSubscription, Contract $eContract, \Collection $cSubscriptionDistribution): \Collection {
 
 		$eSubscription->expects(['startAt']);
 
-		$signedFrom = self::getSignedFrom($eSubscription['startAt']);
+		$signedFrom = self::getSignedFrom($eSubscription['startAt'], $eContract);
 
-		return $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => ($eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] < $signedFrom));
+		return $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => ($eSubscriptionDistribution->isCountedFrom($signedFrom) === FALSE));
 
 	}
 
@@ -991,7 +1142,7 @@ class SubscriptionLib extends SubscriptionCrud {
 			return NULL;
 		}
 
-		$dateFirst = SubscriptionDistributionLib::getFirstDateFrom($eSubscription, self::getSignedFrom($eContract['startAt']));
+		$dateFirst = SubscriptionDistributionLib::getFirstDateFrom($eSubscription, self::getSignedFrom($eContract['startAt'], $eContract));
 
 		return ($dateFirst !== NULL and $dateFirst < $placeFreeFrom) ? $placeFreeFrom : NULL;
 
@@ -1022,7 +1173,7 @@ class SubscriptionLib extends SubscriptionCrud {
 		$eSubscription->expects(['endAt']);
 		$eContract->expects(['profile', 'distributionsMin', 'absencesMax', 'producer', 'startAt', 'endAt']);
 
-		$cSubscriptionDistributionOut = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => ($eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] < $placeFreeFrom));
+		$cSubscriptionDistributionOut = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => ($eSubscriptionDistribution->isCountedFrom($placeFreeFrom) === FALSE));
 
 		$cDistributionIn = new \Collection();
 
@@ -1090,7 +1241,7 @@ class SubscriptionLib extends SubscriptionCrud {
 		$eSubscription['startAt'] = $placeFreeFrom;
 		$eSubscription['placeFreeFrom'] = $placeFreeFrom;
 
-		$counts[SubscriptionDistribution::KEPT] += $cDistributionIn->count() - $cSubscriptionDistributionOut->count();
+		$counts[SubscriptionDistribution::KEPT] = $eSubscription['keptInContract'] + $cDistributionIn->count();
 
 		return $counts;
 
@@ -1106,7 +1257,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function fillAmountsSigned(Subscription $eSubscription, \Collection $cSubscriptionDistribution): array {
 
-		$cSubscriptionDistributionPassed = self::getPassedBeforeSign($eSubscription, $cSubscriptionDistribution);
+		$cSubscriptionDistributionPassed = self::getPassedBeforeSign($eSubscription, $eSubscription['contract'], $cSubscriptionDistribution);
 		$cSubscriptionDistributionSigned = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $cSubscriptionDistributionPassed->offsetExists($eSubscriptionDistribution['id']) === FALSE);
 
 		if($cSubscriptionDistributionPassed->notEmpty()) {
@@ -1126,7 +1277,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function countKeptSigned(Subscription $eSubscription, \Collection $cSubscriptionDistribution): int {
 
-		$cSubscriptionDistributionPassed = self::getPassedBeforeSign($eSubscription, $cSubscriptionDistribution);
+		$cSubscriptionDistributionPassed = self::getPassedBeforeSign($eSubscription, $eSubscription['contract'], $cSubscriptionDistribution);
 
 		return $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => (
 			$eSubscriptionDistribution['status'] === SubscriptionDistribution::KEPT and
@@ -1150,15 +1301,14 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		[$cSubscriptionDistributionPassed, $cSubscriptionDistributionSigned] = self::fillAmountsSigned($eSubscription, $cSubscriptionDistribution);
 
-		$eSubscription['startAt'] = self::getSignedFrom($eSubscription['startAt']);
-
-		if($cSubscriptionDistributionPassed->empty()) {
-			return [$counts, $cSubscriptionDistribution];
-		}
+		$eSubscription['startAt'] = self::getSignedFrom($eSubscription['startAt'], $eSubscription['contract']);
 
 		foreach($cSubscriptionDistributionPassed as $eSubscriptionDistribution) {
 			$counts[$eSubscriptionDistribution['status']]--;
 		}
+
+		// Une distribution annulée garde sa ligne et sort du montant : le panneau ne l'annonce pas retenue
+		$counts[SubscriptionDistribution::KEPT] = $eSubscription['keptInContract'];
 
 		return [$counts, $cSubscriptionDistributionSigned];
 
@@ -1183,16 +1333,20 @@ class SubscriptionLib extends SubscriptionCrud {
 
 	/**
 	 * Les places restantes de chaque contrat d'une liste, pour la colonne « Places » de l'espace
-	 * client.
-	 *
-	 * Une requête par contrat et non une requête groupée : la même boucle que celle des contrats
-	 * souscriptibles, qui pèse déjà un droit en PHP sur la même liste. Écrire ici un `COUNT(*)`
-	 * groupé mettrait la règle des places à deux endroits, et c'est elle qui compte, pas la requête.
+	 * client : `getPlacesLeft()` sans personne à qui une place proposée revienne, en deux lectures pour
+	 * toute la liste. La règle des places prises reste à un seul endroit (`applyPlacesTaken()`).
 	 */
 	public static function fillPlacesLeft(\Collection $cContract): void {
 
+		$cContractLimited = $cContract->find(fn(Contract $eContract) => $eContract['places'] !== NULL);
+
+		$counts = self::countPlacesTakenByContracts($cContractLimited);
+		$offers = ContractWaitingLib::countOffersByContracts($cContractLimited);
+
 		foreach($cContract as $eContract) {
-			$eContract['placesLeft'] = self::getPlacesLeft($eContract);
+			$eContract['placesLeft'] = ($eContract['places'] === NULL)
+				? NULL
+				: ($eContract['places'] - $counts[$eContract['id']]['places'] - $offers[$eContract['id']]);
 		}
 
 	}
@@ -1205,11 +1359,20 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function fillPlaceFreeFrom(\Collection $cContract): void {
 
+		$cContract->expects(['placesLeft']);
+
+		// Ni un contrat sans limite de places ni un contrat complet n'ont de date où une place se libère
+		$ccSubscriptionRunning = self::getCanceledRunningByContracts(
+			$cContract->find(fn(Contract $eContract) => ($eContract['placesLeft'] !== NULL and $eContract['placesLeft'] > 0))
+		);
+
 		foreach($cContract as $eContract) {
 
-			$eContract->expects(['placesLeft']);
-
-			$eContract['placeFreeFrom'] = self::getPlaceFreeFromPlacesLeft($eContract, $eContract['placesLeft']);
+			$eContract['placeFreeFrom'] = self::getPlaceFreeFromPlacesLeft(
+				$eContract,
+				$eContract['placesLeft'],
+				$ccSubscriptionRunning[$eContract['id']] ?? new \Collection()
+			);
 
 		}
 
@@ -1224,14 +1387,17 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * d'avance, vide sans échéancier (`SubscriptionPaymentLib::getPlanned()`).
 	 *
 	 * Les comptes passent par la souscription neuve que le formulaire préparerait
-	 * (`getDistributionsNew()`), une lecture des dates par contrat : un collectif en ouvre une poignée.
+	 * (`getDistributionsNew()`), les dates de tous les contrats lues une fois.
 	 */
 	public static function fillEngagement(\Collection $cContract): void {
 
+		$distributions = ContractLib::getDistributionsByContracts($cContract);
+		$todayEnded = DistributionLib::isTodayEnded($cContract->first()['producer']['amap']);
+
 		foreach($cContract as $eContract) {
 
-			$eSubscription = self::getNew($eContract);
-			$eSubscription['cDistributionContract'] = self::getDistributionsOffered($eContract);
+			$eSubscription = self::getNew($eContract, $todayEnded);
+			$eSubscription['cDistributionContract'] = self::findDistributionsOffered($distributions[$eContract['id']]);
 
 			[$cDistributionRemaining, $cDistributionOrderable] = self::getDistributionsNew($eSubscription);
 
@@ -1248,13 +1414,37 @@ class SubscriptionLib extends SubscriptionCrud {
 
 			ksort($served);
 
-			// Des dates gardées en base sous un mode qui n'en demande pas ne sont pas des échéances : la
-			// carte ne les compte pas.
-			$eContract['dueDates'] = $eContract->hasPaymentSchedule()
-				? array_keys(SubscriptionPaymentLib::getPlanned($eContract, NULL, $served, $eSubscription['startAt'], $eSubscription['paymentCount']))
-				: [];
+			$eContract['dueDates'] = array_keys(SubscriptionPaymentLib::getPlanned($eContract, NULL, $served, $eSubscription['startAt'], $eSubscription['paymentCount']));
 
 		}
+
+	}
+
+	/**
+	 * Les contrats où cet adhérent a encore une distribution à prendre, parmi ceux que son espace lui propose : la page
+	 * d'inscription des autres dit qu'il n'en reste aucune (`SubscriptionUi::getExhausted()`), sur le même compte.
+	 */
+	public static function findNotExhausted(\Collection $cContract, \selling\Customer $eCustomer): \Collection {
+
+		if($cContract->empty()) {
+			return $cContract;
+		}
+
+		$distributions = ContractLib::getDistributionsByContracts($cContract);
+		$todayEnded = DistributionLib::isTodayEnded($cContract->first()['producer']['amap']);
+
+		return $cContract->find(function(Contract $eContract) use ($eCustomer, $distributions, $todayEnded) {
+
+			$eSubscription = self::getNew($eContract, $todayEnded);
+			$eSubscription['cDistributionContract'] = self::findDistributionsOffered($distributions[$eContract['id']]);
+
+			self::prepareRefusing($eSubscription, $eCustomer);
+
+			[, $cDistributionOrderable] = self::getDistributionsNew($eSubscription);
+
+			return $cDistributionOrderable->notEmpty();
+
+		});
 
 	}
 
@@ -1452,6 +1642,9 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * nul ou négatif quand la nouvelle formule n'en prend pas plus, et `placesForSignAdded` le dit aux
 	 * écrans, qui parlent alors de places en plus.
 	 *
+	 * `cProductDisabledForSign` porte les produits désactivés que la signature prendrait
+	 * (`Subscription::acceptSignProducts()`), que le contrat limite ses places ou non.
+	 *
 	 * Les deux signatures recomptent sous le verrou du contrat : ce qui est pesé ici décide d'un
 	 * bouton, jamais de l'écriture.
 	 */
@@ -1466,9 +1659,16 @@ class SubscriptionLib extends SubscriptionCrud {
 			$eSubscription['placesLeftForSign'] = NULL;
 			$eSubscription['placesForSign'] = NULL;
 			$eSubscription['placesForSignAdded'] = FALSE;
+			$eSubscription['cProductDisabledForSign'] = new \Collection();
 		}
 
-		if($eContract['places'] === NULL or $cSubscriptionDraft->empty()) {
+		if($cSubscriptionDraft->empty()) {
+			return;
+		}
+
+		self::fillProductsDisabledForSign($eContract, $cSubscriptionDraft);
+
+		if($eContract['places'] === NULL) {
 			return;
 		}
 
@@ -1498,6 +1698,94 @@ class SubscriptionLib extends SubscriptionCrud {
 			}
 
 		}
+
+	}
+
+	/**
+	 * Pose sur chaque brouillon d'un même contrat les produits désactivés que sa signature prendrait :
+	 * la formule d'une saison, les cases d'une commande sur ses dates à venir, les passées ne se signant
+	 * pas (`getSignedFrom()`). La signature les relit sous verrou (`$forUpdate`).
+	 */
+	private static function fillProductsDisabledForSign(Contract $eContract, \Collection $cSubscription, bool $forUpdate = FALSE): void {
+
+		$eContract->expects(['profile']);
+
+		$ccProduct = new \Collection();
+
+		if($eContract['profile'] === Contract::ORDER_BY_DATE) {
+
+			$cSubscriptionDistributionProduct = SubscriptionDistributionProduct::model()
+				->select([
+					'product',
+					'subscription' => new \Sql('m2.subscription', 'int')
+				])
+				->join(SubscriptionDistribution::model(), 'm1.subscriptionDistribution = m2.id')
+				->join(Distribution::model(), 'm2.distribution = m3.id')
+				->join(\shop\Date::model(), 'm3.shopDate = m4.id')
+				->where('m2.subscription', 'IN', $cSubscription)
+				->where('m2.status', SubscriptionDistribution::KEPT)
+				->where('m4.deliveryDate', '>=', \Clock::date())
+				->getCollection();
+
+			foreach($cSubscriptionDistributionProduct as $eSubscriptionDistributionProduct) {
+
+				$subscriptionId = $eSubscriptionDistributionProduct['subscription'];
+
+				if($ccProduct->offsetExists($subscriptionId) === FALSE) {
+					$ccProduct[$subscriptionId] = new \Collection();
+				}
+
+				$ccProduct[$subscriptionId][$eSubscriptionDistributionProduct['product']['id']] = $eSubscriptionDistributionProduct['product'];
+
+			}
+
+		} else {
+
+			foreach($cSubscription as $eSubscription) {
+				$ccProduct[$eSubscription['id']] = new \Collection([$eSubscription['product']['id'] => $eSubscription['product']]);
+			}
+
+		}
+
+		$cProduct = new \Collection();
+
+		foreach($ccProduct as $cProductSubscription) {
+			$cProduct->mergeCollection($cProductSubscription);
+		}
+
+		$cProductDisabled = self::getProductsDisabled($cProduct, $forUpdate);
+
+		foreach($cSubscription as $eSubscription) {
+			$cProductSubscription = $ccProduct->get($eSubscription['id'], new \Collection());
+			$eSubscription['cProductDisabledForSign'] = $cProductDisabled->find(fn(\product\Product $eProduct) => $cProductSubscription->offsetExists($eProduct['id']));
+		}
+
+	}
+
+	/**
+	 * Ceux de ces produits que le producteur a désactivés (`ContractProduct::isProductDisabled()`).
+	 *
+	 * Avec `$forUpdate`, la relecture sous le verrou du contrat, pour la raison d'`isFormulaRemoved()` :
+	 * `build()` a jugé l'état du produit avant l'attente, et un appelant a pu figer son instantané.
+	 */
+	private static function getProductsDisabled(\Collection $cProduct, bool $forUpdate): \Collection {
+
+		if($cProduct->empty()) {
+			return new \Collection();
+		}
+
+		$mProduct = \product\Product::model()
+			->select(['id', 'name', 'status', 'structure'])
+			->whereId('IN', $cProduct)
+			->sort(['id' => SORT_ASC]);
+
+		if($forUpdate) {
+			$mProduct->option('for-update');
+		}
+
+		return $mProduct
+			->getCollection(NULL, NULL, 'id')
+			->find(fn(\product\Product $eProduct) => $eProduct['status'] === \product\Product::INACTIVE);
 
 	}
 
@@ -1652,19 +1940,122 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * souscriptions au même contrat pour la même personne, donc rien n'exclut d'avance qui que ce
 	 * soit. Ce que la complétion propose et ce que l'écriture accepte restent deux questions : le
 	 * refus d'un doublon de foyer est l'étape `customerSecond.duplicate`, sur la valeur postée.
+	 *
+	 * Le producteur y trouve ceux qu'il a déjà pour clients (`$cSubscriptionNamed`, `getNamedByProducer()`)
+	 * sous leur nom chez lui comme sous celui de l'AMAP. La liste se range par le nom qu'elle montre avant de
+	 * s'arrêter à vingt : coupée par les noms de l'AMAP, elle irait jusqu'à Z et paraitrait complète.
 	 */
-	public static function getSubscribersByAmap(\structure\Structure $eStructureAmap, string $query): \Collection {
+	public static function getSubscribersByAmap(\structure\Structure $eStructureAmap, string $query, \Collection $cSubscriptionNamed = new \Collection()): \Collection {
 
 		$eStructureAmap->expects(['id']);
 
-		return \selling\Customer::model()
+		\selling\Customer::model()
 			->select(['id', 'firstName', 'lastName', 'name', 'email', 'status', 'user' => ['firstName', 'lastName', 'email']])
 			->whereStructure($eStructureAmap)
 			->whereStatus(\selling\Customer::ACTIVE)
 			->whereMergedTo(NULL)
-			->whereName('LIKE', '%'.$query.'%')
-			->sort(['lastName' => SORT_ASC, 'firstName' => SORT_ASC])
-			->getCollection(0, 20);
+			->sort(['lastName' => SORT_ASC, 'firstName' => SORT_ASC]);
+
+		$cSubscriptionFound = $cSubscriptionNamed->find(fn(Subscription $eSubscription) => str_contains(toFqn($eSubscription['customerProducer']->getName(), ' '), toFqn($query, ' ')));
+
+		if($cSubscriptionFound->empty()) {
+			\selling\Customer::model()->whereName('LIKE', '%'.$query.'%');
+		} else {
+			\selling\Customer::model()->or(
+				fn() => $this->whereName('LIKE', '%'.$query.'%'),
+				fn() => $this->whereId('IN', $cSubscriptionFound->getColumnCollection('customer'))
+			);
+		}
+
+		if($cSubscriptionNamed->empty()) {
+			return \selling\Customer::model()->getCollection(0, 20);
+		}
+
+		$cCustomer = \selling\Customer::model()->getCollection();
+
+		self::nameCustomers($cCustomer, $cSubscriptionNamed);
+		$cCustomer->sort(['lastName', 'firstName'], natural: TRUE);
+
+		return $cCustomer->slice(0, min(20, $cCustomer->count()));
+
+	}
+
+	/**
+	 * Les souscriptions qui donnent à un adhérent de l'AMAP son nom chez ce producteur, indexées par sa fiche
+	 * de l'AMAP : la plus récente de chacun, ou celle du seul `$eCustomer`. Celui que le producteur n'a
+	 * encore jamais eu pour client n'y est pas.
+	 */
+	public static function getNamedByProducer(Producer $eProducer, \selling\Customer $eCustomer = new \selling\Customer()): \Collection {
+
+		$eProducer->expects(['id']);
+
+		return Subscription::model()
+			->select(['customer', 'customerProducer' => ['firstName', 'lastName', 'name']])
+			->join(Contract::model(), 'm1.contract = m2.id')
+			->where('m2.producer', $eProducer)
+			->where('m1.customer', $eCustomer, if: $eCustomer->notEmpty())
+			->where('m1.customerProducer IS NOT NULL')
+			->sort(new \Sql('m1.id'))
+			->getCollection(NULL, NULL, 'customer');
+
+	}
+
+	/**
+	 * Donne à chaque adhérent le nom de sa fiche chez le producteur, comme ses souscriptions le nomment
+	 * (`Subscription::getCustomerNamed()`). Celui qui n'y a pas de fiche garde celui de l'AMAP. `$property` désigne
+	 * l'autre fiche de la souscription, pour nommer dans l'autre sens (`nameSalesByAmap()`).
+	 */
+	public static function nameCustomers(\Collection $cCustomer, \Collection $cSubscriptionNamed, string $property = 'customerProducer'): void {
+
+		foreach($cCustomer as $eCustomer) {
+
+			if($cSubscriptionNamed->offsetExists($eCustomer['id'])) {
+
+				$eCustomerNamed = $cSubscriptionNamed[$eCustomer['id']][$property];
+
+				$eCustomer['firstName'] = $eCustomerNamed['firstName'];
+				$eCustomer['lastName'] = $eCustomerNamed['lastName'];
+				$eCustomer['name'] = $eCustomerNamed['name'];
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Donne au client de chaque vente le nom de sa fiche dans l'AMAP, sous lequel le bureau le connait : la vente porte
+	 * la fiche que le producteur tient. Celui d'une commande de la boutique, sans souscription, garde le sien.
+	 */
+	public static function nameSalesByAmap(\Collection $cSale, \structure\Structure $eStructureAmap): void {
+
+		if($cSale->empty()) {
+			return;
+		}
+
+		$cCustomer = $cSale->getColumnCollection('customer');
+
+		$cSubscriptionNamed = Subscription::model()
+			->select(['customerProducer', 'customer' => ['firstName', 'lastName', 'name']])
+			->join(Contract::model(), 'm1.contract = m2.id')
+			->join(Producer::model(), 'm2.producer = m3.id')
+			->where('m3.amap', $eStructureAmap)
+			->where('m1.customerProducer', 'IN', $cCustomer)
+			->sort(new \Sql('m1.id'))
+			->getCollection(NULL, NULL, 'customerProducer');
+
+		self::nameCustomers($cCustomer, $cSubscriptionNamed, 'customer');
+
+	}
+
+	/** Le même nom pour l'adhérent choisi dans le formulaire du producteur : son champ, sa relecture, « Je signe pour … ». */
+	public static function nameSubscriber(Subscription $e): void {
+
+		$e->expects(['contract' => ['producer'], 'customer']);
+
+		if($e['customer']->notEmpty()) {
+			self::nameCustomers(new \Collection([$e['customer']]), self::getNamedByProducer($e['contract']['producer'], $e['customer']));
+		}
 
 	}
 
@@ -1677,8 +2068,8 @@ class SubscriptionLib extends SubscriptionCrud {
 				'id', 'customer' => ['firstName', 'lastName', 'name', 'user', 'status'],
 				'customerSecond' => ['firstName', 'lastName', 'name', 'user'],
 				'secondPickup', 'secondFrom',
-				'customerProducer',
-				'product' => ['name', 'variantOf'],
+				'customerProducer' => ['name'],
+				'product' => ['name', 'unit' => \product\Unit::getSelection(), 'variantOf'],
 				'shopPoint' => ['name'],
 				'unitPrice', 'number', 'parts', 'startAt', 'endAt', 'status', 'signedAt', 'canceledAt', 'createdAt',
 				'paymentMode', 'invoicing'
@@ -1706,26 +2097,48 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
-	 * Combien de souscriptions ce contrat porte, toutes confondues : c'est le compte que le badge de
-	 * l'onglet et le compteur de son titre annoncent, donc exactement le nombre de lignes que
-	 * `getByContract()` rend.
-	 *
-	 * Ce n'est ni le compte des engagements (`countEngagedByContract()`), ni celui des places prises
-	 * (`countPlacesTaken()`), et les trois ne servent pas le même écran : un compteur posé au-dessus
-	 * d'une liste compte ce que la liste montre.
+	 * Les adhérents d'un contrat, que compte son onglet : les souscriptions signées, le compte
+	 * `subscribers` de la liste des contrats (`countPlacesTakenByContracts()`). La grille de l'onglet
+	 * montre aussi les brouillons et les résiliées, chacun avec son badge.
 	 *
 	 * L'index `(contract, status)` du `.yml` sert le filtre en préfixe.
 	 */
 	public static function countByContract(Contract $eContract): int {
 
-		return Subscription::model()
+		return self::applyPlacesTaken(Subscription::model())
 			->whereContract($eContract)
-			->whereDeclinedAt(NULL)
-			->or(
-				fn() => $this->whereRenewedFrom(NULL),
-				fn() => $this->whereStatus('!=', Subscription::DRAFT)
-			)
 			->count();
+
+	}
+
+	/**
+	 * Combien d'adhérents ont déjà signé un panier de saison de ces producteurs sans avoir de panier à une de
+	 * ces dates, que leur souscription couvre pourtant : une date ajoutée n'entre dans aucune souscription
+	 * signée.
+	 *
+	 * Une commande par date n'y compte pas, l'adhérent peut encore y commander, ni un contrat qui écarte la
+	 * date (`ContractExclusionLib::excludeHeldLater()`), dont aucune souscription ne la porte.
+	 */
+	public static function countUnserved(\Collection $cProducer, \Collection $cDistribution): int {
+
+		if($cProducer->empty() or $cDistribution->empty()) {
+			return 0;
+		}
+
+		return Subscription::model()
+			->join(Contract::model(), 'm1.contract = m2.id')
+			->join(Producer::model(), 'm2.producer = m3.id')
+			->join(Distribution::model(), 'm3.amap = m4.amap')
+			->join(\shop\Date::model(), 'm4.shopDate = m5.id AND m5.deliveryDate BETWEEN m1.startAt AND m1.endAt')
+			->join(SubscriptionDistribution::model(), 'm6.subscription = m1.id AND m6.distribution = m4.id', 'LEFT')
+			->join(ContractExclusion::model(), 'm7.contract = m2.id AND m7.distribution = m4.id', 'LEFT')
+			->where('m1.status', Subscription::SIGNED)
+			->where('m2.producer', 'IN', $cProducer)
+			->where('m2.profile', Contract::SEASON_BASKET)
+			->where('m4.id', 'IN', $cDistribution)
+			->where('m6.id IS NULL')
+			->where('m7.id IS NULL')
+			->getValue(new \Sql('COUNT(DISTINCT m1.customer)', 'int'));
 
 	}
 
@@ -1935,6 +2348,14 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * retrouve ses souscriptions par cette clé.
 	 */
 	public static function getRunningByAmapAndCustomer(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer): \Collection {
+		return self::getRunningForHomes($eStructureAmap, new \Collection([$eCustomer]))[$eCustomer['id']] ?? new \Collection();
+	}
+
+	/**
+	 * `getRunningByAmapAndCustomer()` pour chacun de ces adhérents, sous l'id de sa fiche, sans une requête
+	 * de plus par adhérent. Une souscription partagée est chez ses deux adhérents.
+	 */
+	public static function getRunningForHomes(\structure\Structure $eStructureAmap, \Collection $cCustomer): \Collection {
 
 		$eStructureAmap->expects(['id']);
 
@@ -1955,7 +2376,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		$cSubscription = Subscription::model()
 			->select([
-				'id', 'status', 'endAt', 'contract', 'shopPoint', 'remindPayment',
+				'id', 'customer', 'customerSecond', 'status', 'endAt', 'contract', 'shopPoint', 'remindPayment',
 				'distributionsTaken' => self::getDistributionsTakenSql()
 			])
 			->whereContract('IN', $cContract)
@@ -1964,8 +2385,8 @@ class SubscriptionLib extends SubscriptionCrud {
 			// ne sont pas celles de l'adhérent.
 			->whereDeclinedAt(NULL)
 			->or(
-				fn() => $this->whereCustomer($eCustomer),
-				fn() => $this->whereCustomerSecond($eCustomer)
+				fn() => $this->whereCustomer('IN', $cCustomer),
+				fn() => $this->whereCustomerSecond('IN', $cCustomer)
 			)
 			->getCollection(NULL, NULL, 'id');
 
@@ -1973,7 +2394,25 @@ class SubscriptionLib extends SubscriptionCrud {
 			$eSubscription['contract'] = $cContract[$eSubscription['contract']['id']];
 		}
 
-		return self::withoutChangeDrafts(self::withoutDraftsArchived($cSubscription, $cProducer));
+		$customers = $cCustomer->getIds();
+		$ccSubscription = new \Collection();
+
+		foreach(self::withoutChangeDrafts(self::withoutDraftsArchived($cSubscription, $cProducer)) as $eSubscription) {
+
+			foreach([$eSubscription['customer'], $eSubscription['customerSecond']] as $eCustomer) {
+
+				if($eCustomer->empty() or in_array($eCustomer['id'], $customers, TRUE) === FALSE) {
+					continue;
+				}
+
+				$ccSubscription[$eCustomer['id']] ??= new \Collection();
+				$ccSubscription[$eCustomer['id']][$eSubscription['id']] = $eSubscription;
+
+			}
+
+		}
+
+		return $ccSubscription;
 
 	}
 
@@ -2441,6 +2880,14 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
+	 * Les absences qu'une souscription neuve n'a pas à poser pour atteindre le minimum du contrat : les
+	 * distributions d'avant son entrée (`getAbsencesBefore()`), et celles que `getOrderable()` lui ferme.
+	 */
+	public static function getAbsencesCovered(Subscription $e, \Collection $cDistributionRemaining, \Collection $cDistributionOrderable): int {
+		return self::getAbsencesBefore($e) + $cDistributionRemaining->count() - $cDistributionOrderable->count();
+	}
+
+	/**
 	 * Les distributions du contrat d'avant l'entrée d'une souscription, qu'elle n'a pas pu retenir :
 	 * elles comptent comme des absences pour atteindre le minimum, jamais pour le maximum (décidé le
 	 * 2026-11-25). Seules celles d'avant `startAt` : les dates d'après `endAt` ne sont pas passées.
@@ -2455,10 +2902,10 @@ class SubscriptionLib extends SubscriptionCrud {
 
 	/**
 	 * Les deux nombres qu'une souscription d'une saison de paniers fige en signant : les dates de sa
-	 * période qu'elle ne retient pas (`absencesSigned`), et les distributions d'avant son entrée
-	 * (`absencesBefore`). Les absences qu'elle pose ensuite complètent le premier
-	 * (`getAbsencesAllowed()`), et le minimum d'absences d'un contrat se juge sur la somme des deux
-	 * (`countBelowAbsencesMin()`).
+	 * période qu'elle a laissées (`absencesSigned`), et celles qu'elle ne pouvait pas prendre, avant son
+	 * entrée ou fermées par `getOrderable()` (`absencesBefore`). Les absences qu'elle pose ensuite
+	 * complètent le premier (`getAbsencesAllowed()`), et le minimum d'absences d'un contrat se juge sur
+	 * la somme des deux (`countBelowAbsencesMin()`).
 	 *
 	 * Figés plutôt que relus sur le calendrier du jour : une date ajoutée au contrat après la signature
 	 * n'entre pas dans la souscription, et recomptée elle deviendrait une absence de l'adhérent.
@@ -2477,8 +2924,40 @@ class SubscriptionLib extends SubscriptionCrud {
 			return;
 		}
 
-		$e['absencesSigned'] = self::getRemaining($e)->find(fn(Distribution $eDistribution) => in_array($eDistribution['id'], $distributionsKept, TRUE) === FALSE)->count();
-		$e['absencesBefore'] = self::getAbsencesBefore($e);
+		$cDistributionLeft = self::getLeft($e, $distributionsKept);
+		$cDistributionOrderable = self::getOrderable($e, $cDistributionLeft);
+
+		$e['absencesSigned'] = $cDistributionOrderable->count();
+		$e['absencesBefore'] = self::getAbsencesCovered($e, $cDistributionLeft, $cDistributionOrderable);
+
+	}
+
+	/**
+	 * Les dates de sa période qu'une souscription ne retient pas.
+	 *
+	 * @param int[] $distributionsKept
+	 */
+	private static function getLeft(Subscription $e, array $distributionsKept): \Collection {
+
+		return self::getRemaining($e)->find(fn(Distribution $eDistribution) => in_array($eDistribution['id'], $distributionsKept, TRUE) === FALSE);
+
+	}
+
+	/**
+	 * Les absences que fige la signature d'un brouillon (`prepareAbsences()`), dont les dates fermées se
+	 * relisent ce jour : le brouillon ne garde pas la raison d'une date qu'il n'a pas retenue.
+	 *
+	 * @param int[] $distributionsKept
+	 */
+	private static function prepareAbsencesDraft(Subscription $e, \selling\Customer $eCustomerProducer, array $distributionsKept): void {
+
+		$e->expects(['contract' => ['profile', 'producer' => ['producer']]]);
+
+		$e['shopDatesRefusing'] = ($e['contract']['profile'] === Contract::SEASON_BASKET and $eCustomerProducer->notEmpty())
+			? SaleLib::getShopDatesRefusingByCustomer($e['contract']['producer']['producer'], $eCustomerProducer, self::getLeft($e, $distributionsKept)->getColumnCollection('shopDate'))
+			: [];
+
+		self::prepareAbsences($e, $distributionsKept);
 
 	}
 
@@ -2502,7 +2981,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		$absentBefore = $cSubscriptionDistributionFrom->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => (
 			$eSubscriptionDistribution['status'] === SubscriptionDistribution::ABSENT and
-			$eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] < $dateFirst
+			$eSubscriptionDistribution->isCountedFrom($dateFirst) === FALSE
 		))->count();
 
 		$eSubscriptionNew['absencesSigned'] = $eSubscriptionFrom['absencesSigned'] + $absentBefore;
@@ -2514,7 +2993,8 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * Les souscriptions signées de ce contrat qui comptent moins d'absences que `$absencesMin`, que
 	 * `Contract::absencesMin.locked` refuse et que son message compte. Leurs absences sont ce qu'elles
 	 * n'ont pas retenu en signant et les distributions d'avant leur entrée (`prepareAbsences()`). Une
-	 * souscription résiliée ne compte pas : elle ne choisit plus ses dates.
+	 * souscription résiliée ou remplacée par un changement de formule ne compte pas : elle ne choisit
+	 * plus ses dates.
 	 *
 	 * Une signée sans ses nombres compte zéro absence : elle bloque un minimum relevé au lieu de le
 	 * laisser passer sans avoir été pesée.
@@ -2525,6 +3005,7 @@ class SubscriptionLib extends SubscriptionCrud {
 			->select(['absencesSigned', 'absencesBefore'])
 			->whereContract($eContract)
 			->whereStatus(Subscription::SIGNED)
+			->where('NOT '.SubscriptionRequestLib::getReplacedSql())
 			->getCollection();
 
 		return $cSubscription->find(fn(Subscription $eSubscription) => ((int)$eSubscription['absencesSigned'] + (int)$eSubscription['absencesBefore'] < $absencesMin))->count();
@@ -2579,20 +3060,20 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function getAbsencesSignedShown(Subscription $e, \Collection $cSubscriptionDistribution): ?int {
 
-		$e->expects(['status', 'absencesSigned', 'startAt', 'endAt', 'contract' => ['profile']]);
+		$e->expects(['status', 'absencesSigned', 'startAt', 'endAt', 'customerProducer', 'contract' => ['profile']]);
 
 		if($e['status'] !== Subscription::DRAFT) {
 			return $e['absencesSigned'];
 		}
 
 		$eSubscriptionSigned = new Subscription([
-			'startAt' => self::getSignedFrom($e['startAt']),
+			'startAt' => self::getSignedFrom($e['startAt'], $e['contract']),
 			'endAt' => $e['endAt'],
 			'contract' => $e['contract'],
 			'cDistributionContract' => self::getDistributionsOffered($e['contract'])
 		]);
 
-		self::prepareAbsences($eSubscriptionSigned, self::getDistributionsSigned($cSubscriptionDistribution, NULL));
+		self::prepareAbsencesDraft($eSubscriptionSigned, $e['customerProducer'], self::getDistributionsSigned($cSubscriptionDistribution, NULL));
 
 		return $eSubscriptionSigned['absencesSigned'];
 
@@ -2657,10 +3138,12 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
-	 * Les dates qu'une souscription neuve peut encore commander : les restantes, moins celles qu'une
+	 * Les dates qu'une souscription neuve peut encore prendre : les restantes, moins celles qu'une
 	 * commande par date a fermées (`closed`, que `SubscriptionDistributionProductLib::getClosed()`
 	 * calcule, et que `SubscriptionDistributionProductLib::prepareBySubscription()` et `$prepareForm`
-	 * posent sur la souscription).
+	 * posent sur la souscription), et sur une saison de paniers celles où la commande de l'adhérent est
+	 * déjà préparée (`shopDatesRefusing`, `prepareRefusing()`). Une telle date vaut une distribution d'avant
+	 * l'entrée : ni panier, ni absence, et elle couvre le minimum d'absences (`getAbsencesCovered()`).
 	 *
 	 * Le minimum d'une souscription neuve se compte sur elles, et l'écran l'annonce sur la même liste :
 	 * une date que le formulaire refuse ne peut pas compter dans ce qu'il exige, sans quoi un contrat
@@ -2677,7 +3160,9 @@ class SubscriptionLib extends SubscriptionCrud {
 		$e->expects(['contract' => ['profile']]);
 
 		return match($e['contract']['profile']) {
-			Contract::SEASON_BASKET => $cDistributionRemaining,
+			Contract::SEASON_BASKET => ($e['shopDatesRefusing'] === [])
+				? $cDistributionRemaining
+				: $cDistributionRemaining->find(fn(Distribution $eDistribution) => in_array($eDistribution['shopDate']['id'], $e['shopDatesRefusing'], TRUE) === FALSE),
 			Contract::ORDER_BY_DATE => $cDistributionRemaining->find(fn(Distribution $eDistribution) => array_key_exists($eDistribution['id'], $e['closed']) === FALSE)
 		};
 
@@ -2727,7 +3212,13 @@ class SubscriptionLib extends SubscriptionCrud {
 			$maximum = NULL;
 		} else {
 			$minimum = self::getDistributionsKeptMin($e['contract'], $cDistributionOrderable);
-			$maximum = self::getDistributionsKeptMax($e['contract'], $cDistributionOrderable, self::getAbsencesBefore($e));
+
+			// Une date fermée et postée quand même a son propre refus (`checkKeptPreparing()`), et n'en
+			// laisse pas un second, sur le nombre de dates, le cacher.
+			$maximum = (
+				self::getDistributionsKeptMax($e['contract'], $cDistributionOrderable, self::getAbsencesCovered($e, $cDistributionRemaining, $cDistributionOrderable)) +
+				$cDistributionKept->find(fn(Distribution $eDistribution) => $cDistributionOrderable->offsetExists($eDistribution['id']) === FALSE)->count()
+			);
 		}
 
 		$belowMinimum = ($cDistributionKept->count() < $minimum);
@@ -2760,14 +3251,14 @@ class SubscriptionLib extends SubscriptionCrud {
 		if($copied) {
 			self::prepareAbsentNone($e);
 		} else {
-			self::prepareAbsent($e, $cDistributionRemaining, $input, $belowMinimum === FALSE);
+			self::prepareAbsent($e, $cDistributionOrderable, $input, $belowMinimum === FALSE);
 		}
 
 	}
 
 	/**
 	 * Les absences d'une souscription qui naît sur un contrat où une date décochée en devient une
-	 * (`Contract::hasAbsencesAtSignature()`) : les dates restantes que le formulaire n'a pas cochées
+	 * (`Contract::hasAbsencesAtSignature()`) : les dates encore ouvertes que le formulaire n'a pas cochées
 	 * (`cDistributionAbsent`), et la distribution qui reçoit la livraison de chacune (`postponedTo`,
 	 * indexé par la date quittée, vide tant que rien n'est choisi). Hors de ce régime, aucune.
 	 *
@@ -2779,7 +3270,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * chiffrage d'un geste (`prepareAmountsByInput()`) ne refuse rien : l'adhérent n'a peut-être pas
 	 * encore choisi, et l'envoi gardera le refus.
 	 */
-	public static function prepareAbsent(Subscription $e, \Collection $cDistributionRemaining, array $input, bool $check): void {
+	public static function prepareAbsent(Subscription $e, \Collection $cDistributionOrderable, array $input, bool $check): void {
 
 		$e->expects(['contract' => ['profile', 'absence', 'absencesMax'], 'cDistributionKept']);
 
@@ -2790,7 +3281,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		$cDistributionKept = $e['cDistributionKept'];
 
-		$cDistributionAbsent = $cDistributionRemaining->find(fn(Distribution $eDistribution) => $cDistributionKept->offsetExists($eDistribution['id']) === FALSE);
+		$cDistributionAbsent = $cDistributionOrderable->find(fn(Distribution $eDistribution) => $cDistributionKept->offsetExists($eDistribution['id']) === FALSE);
 
 		$posted = (array)($input['postponedTo'] ?? []);
 		$postponedTo = [];
@@ -2873,25 +3364,41 @@ class SubscriptionLib extends SubscriptionCrud {
 	/**
 	 * La fiche que ce foyer possède déjà chez le producteur, ou une fiche vide, sans rien écrire.
 	 *
-	 * Trois voies, de la plus identifiante à la moins identifiante. Un adhérent qui a un compte ne
-	 * se cherche que par lui : c'est la voie que `createCustomerProducer()` emprunte ensuite pour
-	 * créer la fiche qui manque, et une fiche trouvée par l'adresse en ferait deux pour un même
-	 * compte. La troisième voie existe parce que l'écran d'inscription est précisément celui où le
-	 * producteur engage quelqu'un qui n'a ni compte ni adresse : sans elle, chaque engagement de ce
-	 * foyer, qui est le cas courant d'une AMAP qui saisit ses adhérents à la main, fabriquait une
-	 * fiche de plus chez le producteur, et rien à l'écran ne le disait.
+	 * Trois voies, de la plus identifiante à la moins identifiante. Un adhérent qui a un compte se
+	 * cherche d'abord par la fiche de ses souscriptions précédentes, puis par son compte : c'est la
+	 * voie que `createCustomerProducer()` emprunte ensuite pour créer la fiche qui manque, et une
+	 * fiche trouvée par l'adresse en ferait deux pour un même compte. La voie par les souscriptions
+	 * précédentes vaut aussi sans compte, parce que l'écran d'inscription est précisément celui où le
+	 * producteur engage quelqu'un qui n'a pas de compte : sans elle, chaque engagement de ce foyer,
+	 * qui est le cas courant d'une AMAP qui saisit ses adhérents à la main, fabriquait une fiche de
+	 * plus chez le producteur, et rien à l'écran ne le disait.
+	 *
+	 * ⚠️ Une fiche sans compte ne se rapproche jamais d'une fiche du producteur par la seule adresse :
+	 * le collectif saisit cette adresse librement, et la vente de distribution débite la cagnotte de
+	 * la fiche retenue (`SaleLib::debitWallet()`). Le rapprochement d'un client que le producteur
+	 * connait déjà passe par sa fiche d'origine, que le producteur coche lui-même. Une boutique sans
+	 * compte refuse la cagnotte pour la même raison (`\selling\Customer::canSpendWalletFromShop()`).
 	 *
 	 * Un adhérent ajouté depuis les clients du producteur porte sa fiche d'origine
-	 * (`CustomerLinkLib::getByCustomerAndProducer()`), lue juste après le compte : elle a été cochée
-	 * par le producteur lui-même, alors que l'adresse et la souscription ne font que la supposer. Le
-	 * compte reste avant elle, une fiche qui porte le compte de l'adhérent étant la sienne quoi qu'ait
-	 * coché le producteur.
+	 * (`CustomerLinkLib::getByCustomerAndProducer()`). Sans compte, elle passe avant les souscriptions
+	 * précédentes : elle a été cochée par le producteur lui-même, alors que la souscription ne fait que
+	 * la supposer. Avec un compte, elle vient en dernier, une fiche qui porte déjà les souscriptions du
+	 * foyer ou son compte étant la sienne quoi qu'ait coché le producteur.
 	 */
 	public static function getCustomerProducer(\selling\Customer $eCustomer, \structure\Structure $eStructureProducer): \selling\Customer {
 
-		$eCustomer->expects(['user', 'email']);
+		$eCustomer->expects(['user']);
 
 		if($eCustomer['user']->notEmpty()) {
+
+			// Le compte arrive souvent après la première souscription : la fiche qu'elle a reçue porte
+			// déjà les souscriptions et la cagnotte du foyer, et la fiche sans compte que l'adresse du
+			// compte trouverait chez le producteur en séparerait la suite.
+			$eCustomerProducer = self::getCustomerProducerBySubscription($eCustomer, $eStructureProducer);
+
+			if($eCustomerProducer->notEmpty()) {
+				return $eCustomerProducer;
+			}
 
 			$eCustomerProducer = \selling\CustomerLib::getByUserOrEmailAndStructure($eCustomer['user'], $eStructureProducer);
 
@@ -2907,16 +3414,6 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		if($eCustomerProducer->notEmpty()) {
 			return $eCustomerProducer;
-		}
-
-		if($eCustomer['email'] !== NULL) {
-
-			$eCustomerProducer = \selling\CustomerLib::getByEmailAndStructure($eCustomer['email'], $eStructureProducer);
-
-			if($eCustomerProducer->notEmpty()) {
-				return $eCustomerProducer;
-			}
-
 		}
 
 		return self::getCustomerProducerBySubscription($eCustomer, $eStructureProducer);
@@ -3186,7 +3683,7 @@ class SubscriptionLib extends SubscriptionCrud {
 		$fw = new \FailWatch();
 
 		$eContract = Contract::model()
-			->select(['id', 'places', 'startAt', 'endAt', 'paymentMode', 'paymentDates', 'profile', 'distributionsMin', 'absencesMin', 'absencesMax', 'conditions', 'producer' => ['amap']])
+			->select(['id', 'places', 'startAt', 'endAt', 'paymentMode', 'paymentDates', 'profile', 'distributionsMin', 'absencesMin', 'absencesMax', 'conditions', 'producer' => ['amap', 'producer']])
 			->whereId($eSubscription['contract']['id'])
 			->get();
 
@@ -3214,7 +3711,7 @@ class SubscriptionLib extends SubscriptionCrud {
 		//
 		// La couverture se rejuge à la signature et non à la seule création du brouillon : une
 		// adhésion annulée ou échue depuis ne laisse pas signer sans cotisation.
-		$membershipDate = self::getMembershipDateByContract($eContract, self::getSignedFrom($eSubscription['startAt']));
+		$membershipDate = self::getMembershipDateByContract($eContract, self::getSignedFrom($eSubscription['startAt'], $eContract));
 
 		$eMembership = self::getMembershipRenewal($eSubscription, $eContract, $membershipDate);
 
@@ -3239,6 +3736,14 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		Subscription::model()->beginTransaction();
 
+			self::lockCustomerForSign($eSubscription);
+
+			$fw->validate(onKo: fn() => Subscription::model()->commit());
+
+			if($eMembership->notEmpty()) {
+				DistributionLib::lockAmap($eMembership['amap']);
+			}
+
 			// Les places se comptent sous le verrou du contrat, que prennent aussi la souscription en un
 			// passage et la place proposée : comptées avant, une offre ou une autre signature pouvait
 			// prendre la dernière entre le compte et l'écriture.
@@ -3257,14 +3762,14 @@ class SubscriptionLib extends SubscriptionCrud {
 
 			// Les distributions passées pendant que le brouillon attendait sortent avant tout compte
 			// (`getSignedFrom()`), comme le panneau les a écartées (`prepareSignedFrom()`).
-			$cSubscriptionDistributionPassed = self::getPassedBeforeSign($eSubscription, $cSubscriptionDistribution);
+			$cSubscriptionDistributionPassed = self::getPassedBeforeSign($eSubscription, $eContract, $cSubscriptionDistribution);
 			$cSubscriptionDistribution = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $cSubscriptionDistributionPassed->offsetExists($eSubscriptionDistribution['id']) === FALSE);
 
 			$shift = ($placeFreeFrom !== NULL and $eSubscription['renewedFrom']->notEmpty())
 				? self::getRenewalShift($eSubscription, $eContract, $cSubscriptionDistribution, $placeFreeFrom)
 				: NULL;
 
-			$startAtSigned = self::getSignedFrom(($shift === NULL) ? $eSubscription['startAt'] : $placeFreeFrom);
+			$startAtSigned = self::getSignedFrom(($shift === NULL) ? $eSubscription['startAt'] : $placeFreeFrom, $eContract);
 
 			// Les dates que la signature écrit, après le recalage d'un renouvellement, qui en retire et en
 			// ajoute, et la période qu'elle signe : les absences se comptent sur elles.
@@ -3277,13 +3782,28 @@ class SubscriptionLib extends SubscriptionCrud {
 
 			$distributionsKept = self::getDistributionsSigned($cSubscriptionDistribution, $shift);
 
-			self::prepareAbsences($eSubscriptionSigned, $distributionsKept);
+			self::prepareAbsencesDraft($eSubscriptionSigned, $eSubscription['customerProducer'], $distributionsKept);
 
 			$keptAbove = self::getKeptAboveAbsencesMin($eSubscriptionSigned, $eContract, $distributionsKept);
 
+			self::fillProductsDisabledForSign($eContract, new \Collection([$eSubscription]), forUpdate: TRUE);
+
+			if(self::isFormulaRemoved($eSubscription, $eContract)) {
+
+				$affected = 0;
+
+				Subscription::fail('product.selectable');
+
+			} else if($eSubscription->acceptSignProducts() === FALSE) {
+
+				$affected = 0;
+
+				// Sous le bouton, comme `contract.signAbsencesMin`.
+				Subscription::fail('product.signDisabled', ['eSubscription' => $eSubscription], wrapper: 'startAt');
+
 			// `!== NULL` n'est pas redondant devant `<= 0` : PHP juge `NULL <= 0` vrai, et un contrat qui
 			// ne limite pas ses places serait alors le seul à ne jamais pouvoir se signer.
-			if($placesLeft !== NULL and $placesLeft <= 0) {
+			} else if($placesLeft !== NULL and $placesLeft <= 0) {
 
 				$affected = 0;
 
@@ -3308,9 +3828,13 @@ class SubscriptionLib extends SubscriptionCrud {
 				// Sous le bouton, comme `startAt.placeMoved` : c'est le geste de signer qui est refusé.
 				Subscription::fail('contract.signAbsencesMin', ['minimum' => $eContract['absencesMin'], 'missing' => $keptAbove], wrapper: 'startAt');
 
+			} else if(self::signConditions($eSubscription, $eContract, $input) === FALSE) {
+
+				$affected = 0;
+
 			} else {
 
-				$properties = ['status', 'signedAt', 'declinedAt', 'acceptConditions', 'acceptCharter'];
+				$properties = ['status', 'signedAt', 'declinedAt', 'acceptConditions', 'conditions', 'acceptCharter'];
 
 				// La date que la page du renouvellement a lue voyage dans le formulaire, et se juge ici sous
 				// le verrou (`Subscription::properties()`, `startAt.placeMoved`). Un appel qui ne la poste
@@ -3465,14 +3989,17 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * est verrouillante parce que l'engagement a déjà lu avant ce verrou : une lecture nue rendrait
 	 * l'état d'avant l'attente.
 	 *
+	 * Les trois appelants prennent d'abord le verrou de l'AMAP (`DistributionLib::lockAmap()`), premier
+	 * de leur transaction, avant ceux des contrats et de la souscription : le renouvellement en lot du
+	 * bureau (`MembershipLib::renewCollection()`) le tient pour juger les adhésions de toutes ses fiches,
+	 * et une signature qui ne le prendrait pas écrirait une seconde adhésion à côté de la sienne.
+	 *
 	 * ⚠️ `MembershipLib::create()` construit la vente de la cotisation dans cette transaction ouverte :
 	 * un refus de son `build()` interrompt la signature sans COMMIT, et la connexion fermée l'annule.
 	 */
 	private static function createMembershipRenewal(Membership $eMembership, string $date): void {
 
-		\selling\Customer::model()
-			->whereId($eMembership['customer'])
-			->getForUpdate();
+		\selling\Customer::model()->lockForUpdate($eMembership['customer']);
 
 		if(MembershipLib::getCoveringForUpdate($eMembership['amap'], $eMembership['customer'], $date)->notEmpty()) {
 			return;
@@ -3483,15 +4010,134 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
+	 * Les contrats dont les conditions particulières ne sont plus celles que le formulaire a montrées, d'après
+	 * l'empreinte postée pour chacun (`Contract::getConditionsDigest()`) : changées, ajoutées ou retirées depuis.
+	 */
+	public static function getConditionsChanged(\Collection $cContract, array $input): \Collection {
+
+		$read = $input['conditionsRead'] ?? NULL;
+
+		if(is_array($read) === FALSE) {
+			$read = [];
+		}
+
+		return $cContract->find(fn(Contract $eContract) => $eContract->getConditionsDigest() !== ($read[$eContract['id']] ?? ''));
+
+	}
+
+	/**
+	 * Garde sur la souscription les conditions particulières qu'elle accepte, relues sous le verrou du contrat. Le
+	 * producteur les change ensuite sans toucher à ce qui est signé. `FALSE` dit qu'elles ne sont plus celles que le
+	 * formulaire a montrées, et le refus est posé.
+	 */
+	public static function signConditions(Subscription $e, Contract $eContract, array $input): bool {
+
+		$eContractLocked = Contract::model()
+			->select(['id', 'conditions'])
+			->whereId($eContract['id'])
+			->get();
+
+		if(self::getConditionsChanged(new \Collection([$eContractLocked]), $input)->notEmpty()) {
+			Subscription::fail('conditions.changed');
+			return FALSE;
+		}
+
+		$e['conditions'] = $eContractLocked['conditions'];
+
+		return TRUE;
+
+	}
+
+	/** Les conditions particulières acceptées à la signature, que seul le document d'engagement imprime. */
+	public static function fillConditions(Subscription $e): void {
+
+		$e->expects(['id']);
+
+		$e['conditions'] = Subscription::model()
+			->whereId($e)
+			->getValue('conditions');
+
+	}
+
+	/**
 	 * L'écriture d'un brouillon qu'on signe, gardée par son statut : deux signatures simultanées
 	 * passent toutes deux la lecture, et seule la première trouve encore le brouillon. Le nombre de
 	 * lignes écrites dit à l'appelant s'il a signé.
 	 */
 	public static function updateDraft(Subscription $e, array $properties): int {
 
-		return Subscription::model()
+		$affected = Subscription::model()
 			->select($properties)
 			->whereStatus(Subscription::DRAFT)
+			->update($e);
+
+		if($affected > 0) {
+			self::signSecond($e);
+		}
+
+		return $affected;
+
+	}
+
+	/**
+	 * L'alternance du retrait se fige à la signature, sauf celle qu'un changement de formule a reprise de
+	 * la souscription qu'il remplace (`prepareSecond()`). Le second adhérent se relit après l'écriture qui
+	 * signe, elle qui verrouille la ligne : il a pu être désigné depuis la lecture de l'appelant.
+	 */
+	private static function signSecond(Subscription $e): void {
+
+		$eSubscriptionSigned = Subscription::model()
+			->select([
+				'id', 'customerSecond', 'secondFrom', 'secondDistributions', 'signedAt',
+				'contract' => ['producer', 'startAt', 'endAt']
+			])
+			->whereId($e)
+			->get();
+
+		if(
+			$eSubscriptionSigned['customerSecond']->empty() or
+			$eSubscriptionSigned['secondDistributions'] !== NULL
+		) {
+			return;
+		}
+
+		$e['secondDistributions'] = SubscriptionDistributionLib::getShared($eSubscriptionSigned);
+
+		Subscription::model()
+			->select('secondDistributions')
+			->update($e);
+
+	}
+
+	/**
+	 * Une date ajoutée au contrat depuis la signature prend son tour quand la souscription la commande,
+	 * à la suite des autres : deux dates ajoutées ne reviennent pas à la même personne, et les tours
+	 * déjà connus ne changent pas.
+	 *
+	 * L'appelant tient la souscription sous verrou, et `$e` porte ce que cette lecture a rendu.
+	 */
+	public static function extendSecond(Subscription $e, \Collection $cDistribution): void {
+
+		$e->expects(['secondFrom', 'secondDistributions']);
+
+		if($e['secondDistributions'] === NULL) {
+			return;
+		}
+
+		$distributions = $cDistribution
+			->find(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] >= $e['secondFrom'])
+			->getIds();
+
+		$distributionsAdded = array_diff($distributions, $e['secondDistributions']);
+
+		if($distributionsAdded === []) {
+			return;
+		}
+
+		$e['secondDistributions'] = [...$e['secondDistributions'], ...array_values($distributionsAdded)];
+
+		Subscription::model()
+			->select('secondDistributions')
 			->update($e);
 
 	}
@@ -3547,7 +4193,7 @@ class SubscriptionLib extends SubscriptionCrud {
 		$e['status'] = Subscription::SIGNED;
 		$e['signedAt'] = \Clock::datetime();
 
-		self::create($e, byMember: TRUE, eMembershipRenewal: $eMembership);
+		self::create($e, byMember: TRUE, eMembershipRenewal: $eMembership, input: $input);
 
 		$fw->validate();
 
@@ -3564,14 +4210,14 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * `customer.membership` refuse l'adhérent dont l'adhésion ne couvre pas le contrat, comme pour le
 	 * brouillon que `doCreate` laisse.
 	 */
-	public static function signCreate(Subscription $e): void {
+	public static function signCreate(Subscription $e, array $input): void {
 
 		$fw = new \FailWatch();
 
 		$e['status'] = Subscription::SIGNED;
 		$e['signedAt'] = \Clock::datetime();
 
-		self::create($e);
+		self::create($e, input: $input);
 
 		$fw->validate();
 
@@ -3669,7 +4315,16 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		Subscription::model()->beginTransaction();
 
+			if($eMembershipRenewal->notEmpty()) {
+				DistributionLib::lockAmap($eMembershipRenewal['amap']);
+			}
+
 			self::lockContracts($cContract);
+
+			// Avant les comptes de `checkLocked()`, pour la raison écrite dans `create()`.
+			if($cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['customerProducer']->empty())->notEmpty()) {
+				self::lockCustomer($cSubscription->first());
+			}
 
 			$fails = [];
 
@@ -3679,7 +4334,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 				$fw = new \FailWatch();
 
-				self::checkLocked($eSubscription, $cContract[$contract]);
+				self::checkLocked($eSubscription, $cContract[$contract], $input);
 
 				$fails[$contract] = $fw->get();
 
@@ -3897,7 +4552,8 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * le gabarit habille de sa bannière, le choix de la copie, et les chiffres de la fiche, posés par
 	 * les mêmes appels que `$prepareFigures` dans `page/subscription.p.php`, pour que l'accusé ne dise
 	 * pas un autre montant que l'écran. Les dates voyagent avec la souscription : une commande par
-	 * date les liste avec leurs produits (`MailUi::getSubscriptionFacts()`).
+	 * date les liste avec leurs produits (`MailUi::getSubscriptionFacts()`). Les chèques reçus aussi, qu'une
+	 * souscription née d'un changement de produit reprend de l'ancienne, et qui peuvent dépasser ses échéances.
 	 */
 	public static function getForMail(Subscription $e): Subscription {
 
@@ -3915,8 +4571,40 @@ class SubscriptionLib extends SubscriptionCrud {
 		self::fillContractProducts(new \Collection([$eSubscription]));
 
 		$eSubscription['cSubscriptionDistribution'] = $cSubscriptionDistribution;
+		$eSubscription['cSubscriptionPaymentExceeding'] = SubscriptionPaymentLib::findExceeding(SubscriptionPaymentLib::getBySubscription($eSubscription));
 
 		return $eSubscription;
+
+	}
+
+	/**
+	 * Ce que « Résilier » annonce pour la dernière distribution choisie, posé sur `canceled` sans rien écrire :
+	 * les distributions qu'elle laisse sur celles que la souscription compte, une absence reportée comprise
+	 * (`getBilledDistributions()`), les paniers reportés qui se servent encore ensuite (`postponed`), le montant du
+	 * contrat avant et après, puis ce qui est réglé, dû ou réglé en trop, et les chèques reçus qu'elle laisse à remplacer
+	 * ou à rendre (`SubscriptionPaymentLib::prepareCancel()`). Les ventes qui la refuseraient (`cSaleBlocking`) se lisent
+	 * sans verrou, `cancel()` les juge de nouveau.
+	 */
+	public static function prepareCancel(Subscription $e, string $endAt): void {
+
+		$e->expects(['id', 'startAt', 'customerProducer']);
+
+		$cSubscription = new \Collection([$e['id'] => $e]);
+
+		$amounts = SubscriptionDistributionLib::prepareDeductedBySubscriptions($cSubscription, new \Collection([
+			$e['id'] => new Distribution(['shopDate' => new \shop\Date(['deliveryDate' => new \DateTimeImmutable($endAt)->modify('+1 day')->format('Y-m-d')])])
+		]))[$e['id']];
+
+		$e['canceled'] = [
+			'endAt' => $endAt,
+			'billed' => $amounts['billed'],
+			'billedLeft' => $amounts['billedLeft'],
+			'postponed' => SubscriptionDistributionLib::getPostponedAfter($e, $endAt),
+			'cSaleBlocking' => SaleLib::getBlocking(SaleLib::getBySubscriptionAfter($e, $endAt)),
+			'amountBefore' => round(self::getAmountSum($amounts['deducted'], $amounts['due']), 2),
+			'amountAfter' => $amounts['due'],
+			...SubscriptionPaymentLib::prepareCancel($e, $endAt, $amounts['due'])
+		];
 
 	}
 
@@ -3945,19 +4633,6 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		$fw->validate();
 
-		// R10 retire les lignes des dates qui sortent, et R12 refuse le geste avant toute écriture si
-		// l'une de leurs ventes ne peut plus être retouchée (`SaleLib::getBlocking()`). Le refus se
-		// pose sur la borne : c'est elle qui décide quelles dates sortent, et une borne plus tardive
-		// peut le lever.
-		$cSale = SaleLib::getBySubscriptionAfter($e, $e['endAt']);
-		$cSaleBlocking = SaleLib::getBlocking($cSale);
-
-		if($cSaleBlocking->notEmpty()) {
-			Subscription::fail('endAt.sales', ['cSale' => $cSaleBlocking]);
-		}
-
-		$fw->validate();
-
 		Subscription::model()->beginTransaction();
 
 		// L'annulation d'une distribution par le bureau retire et recompte les mêmes dates : les deux
@@ -3969,12 +4644,28 @@ class SubscriptionLib extends SubscriptionCrud {
 		// prolonge pas une souscription, et une borne ramenée sans le dire résilierait à une date que
 		// personne n'a choisie (décision du 17/11). Rien n'est encore écrit, d'où `commit()`.
 		$eSubscriptionLocked = Subscription::model()
-			->select(['endAt'])
+			->select(['endAt', 'number'])
 			->whereId($e['id'])
 			->getForUpdate();
 
+		// La quantité d'un panier, que `SubscriptionLib::update()` change sous ce verrou, est ce que la vente en perd.
+		$e['number'] = $eSubscriptionLocked['number'];
+
 		if($e['endAt'] > $eSubscriptionLocked['endAt']) {
 			Subscription::fail('endAt.extended', ['endAt' => $eSubscriptionLocked['endAt']]);
+		}
+
+		$fw->validate(onKo: fn() => Subscription::model()->commit());
+
+		// R10 retire les lignes des dates qui sortent, et R12 refuse le geste avant toute écriture si
+		// l'une de leurs ventes ne peut plus être retouchée (`SaleLib::getBlocking()`). Le refus se
+		// pose sur la borne : c'est elle qui décide quelles dates sortent, et une borne plus tardive
+		// peut le lever.
+		$cSale = SaleLib::getBySubscriptionAfterForUpdate($e, $e['endAt']);
+		$cSaleBlocking = SaleLib::getBlocking($cSale);
+
+		if($cSaleBlocking->notEmpty()) {
+			Subscription::fail('endAt.sales', ['cSale' => $cSaleBlocking, 'regularize' => $e['contract']['producer']['producer']->canManage()]);
 		}
 
 		$fw->validate(onKo: fn() => Subscription::model()->commit());
@@ -4003,13 +4694,14 @@ class SubscriptionLib extends SubscriptionCrud {
 		SubscriptionDistributionLib::deleteAfterBySubscription($e, $e['endAt']);
 
 		// Sans aucune distribution, rien ne reste à régler : les échéances non réglées sortent toutes,
-		// y compris celles qui tombent avant la veille du début, que la borne seule laisserait.
+		// y compris celles qui tombent avant la veille du début, que la borne seule laisserait. Celles dont le
+		// chèque est reçu restent, à zéro, jusqu'à ce que le producteur le rende.
 		if($e['endAt'] === $e->getEndAtEmpty()) {
-			SubscriptionPaymentLib::deleteUnpaidBySubscription($e);
+			SubscriptionPaymentLib::deleteUnpaidBySubscription($e, keepChecks: TRUE);
 		}
 
 		SubscriptionPaymentLib::deleteAfterBySubscription($e, $e['endAt']);
-		SaleLib::deleteSubscriptionItems($cSale);
+		SaleLib::updateSubscriptionItems($cSale);
 
 		Subscription::model()->commit();
 
@@ -4062,7 +4754,8 @@ class SubscriptionLib extends SubscriptionCrud {
 				'customerSecond' => NULL,
 				'secondPickup' => NULL,
 				'secondPayment' => NULL,
-				'secondFrom' => NULL
+				'secondFrom' => NULL,
+				'secondDistributions' => NULL
 			]);
 
 	}
@@ -4642,7 +5335,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		$e['cDistributionKept'] = $cDistributionKept;
 
-		self::prepareAbsent($e, $cDistributionRemaining, $input, FALSE);
+		self::prepareAbsent($e, self::getOrderable($e, $cDistributionRemaining), $input, FALSE);
 		self::prepareServed($e, $cDistributionKept);
 
 		$product = $input['product'] ?? '';
@@ -4788,6 +5481,80 @@ class SubscriptionLib extends SubscriptionCrud {
 		$e['number'] = round($e['parts'] * ContractProductLib::getPartNumber($eContractProduct), 2);
 
 	}
+	/**
+	 * La formule d'une souscription qui change de produit ou de parts. Un produit gardé garde le prix
+	 * et la quantité d'une part figés avec lui (R-13), même quand les parts changent : le tarif ou la
+	 * quantité que le producteur a revus depuis ne valent que pour un produit nouveau, qui se fige au
+	 * prix du jour. `$eSubscriptionBefore` est la souscription en base, `$e` porte le produit et les
+	 * parts choisis.
+	 *
+	 * La quantité d'une part se retrouve en divisant la quantité figée par ses parts, à la précision
+	 * de la ligne du contrat dont elle vient.
+	 */
+	public static function prepareFormulaChange(Subscription $e, Subscription $eSubscriptionBefore): void {
+
+		$e->expects(['product', 'parts']);
+		$eSubscriptionBefore->expects(['product', 'unitPrice', 'number', 'parts']);
+
+		if($e['product']->is($eSubscriptionBefore['product']) === FALSE) {
+			self::prepareFormula($e);
+			return;
+		}
+
+		$e['unitPrice'] = $eSubscriptionBefore['unitPrice'];
+		$e['number'] = round($e['parts'] * self::getPartNumber($eSubscriptionBefore), 2);
+
+	}
+
+	/**
+	 * Ce que « Changer de produit » donnera du produit et des parts construits sur `$e`, posé sur
+	 * `productChanges` sans rien écrire. `$eSubscriptionBefore` est la souscription telle que lue.
+	 */
+	public static function fillProductChanges(Subscription $e, Subscription $eSubscriptionBefore): void {
+
+		$e['parts'] = $e['number'];
+
+		self::prepareFormulaChange($e, $eSubscriptionBefore);
+
+		$e['productChanges'] = SubscriptionPaymentLib::getProductChanges($e);
+
+	}
+
+	/**
+	 * La carte du produit actuel, parmi celles que « Changer de produit » propose, à son prix et à sa
+	 * quantité figés : le garder ne le fait pas passer au prix du jour, celui des autres cartes
+	 * (`prepareFormulaChange()`).
+	 */
+	public static function fillProductSigned(Subscription $e): void {
+
+		$e->expects(['product', 'unitPrice', 'cContractProductOffered']);
+
+		if($e['cContractProductOffered']->offsetExists($e['product']['id']) === FALSE) {
+			return;
+		}
+
+		$eContractProduct = $e['cContractProductOffered'][$e['product']['id']];
+		$partNumber = self::getPartNumber($e);
+
+		$eContractProduct['price'] = $e['unitPrice'];
+
+		// Une ligne sans quantité la laisse à l'adhérent, et une part y vaut une unité du produit.
+		if($eContractProduct['number'] !== NULL or $partNumber !== 1.0) {
+			$eContractProduct['number'] = $partNumber;
+		}
+
+		ContractProductLib::fillPricePart($eContractProduct);
+
+	}
+
+	/** La quantité de produit d'une part, telle qu'elle est figée sur la souscription. */
+	public static function getPartNumber(Subscription $e): float {
+
+		$e->expects(['number', 'parts']);
+
+		return round($e['number'] / $e['parts'], 2);
+
+	}
 
 	/**
 	 * La ligne du contrat de chaque souscription, en `eContractProduct`, pour les écrans qui nomment la
@@ -4855,7 +5622,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * `$byMember` dit que l'adhérent souscrit lui-même (`subscribe()`) : ses refus lui parlent de sa
 	 * propre commande.
 	 */
-	public static function create(Subscription $e, bool $byMember = FALSE, Membership $eMembershipRenewal = new Membership()): void {
+	public static function create(Subscription $e, bool $byMember = FALSE, Membership $eMembershipRenewal = new Membership(), array $input = []): void {
 
 		$fw = new \FailWatch();
 
@@ -4869,24 +5636,38 @@ class SubscriptionLib extends SubscriptionCrud {
 		// verrou ne laisse pas de fiche derrière elle.
 		Subscription::model()->beginTransaction();
 
+			if($eMembershipRenewal->notEmpty()) {
+				DistributionLib::lockAmap($eMembershipRenewal['amap']);
+			}
+
 			// Une souscription qui naît signée prend une place, et la compte sous le verrou du contrat
 			// comme une signature (`sign()`) : celle que `build()` a comptée libre a pu partir depuis.
 			// Elle naît signée quand l'adhérent souscrit lui-même (`subscribe()`), et la place qu'on lui
 			// propose lui revient, ou quand celui qui l'inscrit signe pour lui (`signCreate()`). Le
 			// brouillon que l'adhérent se crée (`doCreate`) passe aussi sous le verrou, pour l'étape
 			// `contract.held` : deux brouillons nés ensemble se signeraient ensuite l'un après l'autre.
-			if(
+			$locksContract = (
 				$e['status'] === Subscription::SIGNED or
 				self::isSubscribedByOnline($e)
-			) {
+			);
 
+			if($locksContract) {
 				self::lockContracts(new \Collection([$eContract['id'] => $eContract]));
+			}
 
-				if(self::checkLocked($e, $eContract) === FALSE) {
-					Subscription::model()->commit();
-					return;
-				}
+			// Avant les comptes de `checkLocked()` : en REPEATABLE READ, l'instantané se fige à la première
+			// lecture simple, et la recherche que `write()` refait sous ce verrou ne verrait pas sinon la
+			// fiche validée pendant l'attente.
+			if($e['customerProducer']->empty()) {
+				self::lockCustomer($e);
+			}
 
+			if(
+				$locksContract and
+				self::checkLocked($e, $eContract, $input) === FALSE
+			) {
+				Subscription::model()->commit();
+				return;
 			}
 
 			self::write($e, $eContract);
@@ -4957,6 +5738,18 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
+	 * La fiche du collectif verrouillée, avant de chercher de nouveau celle du foyer chez le producteur :
+	 * deux inscriptions simultanées du même foyer, qui n'en avaient trouvé aucune, en créeraient chacune
+	 * une, et aucun `UNIQUE` ne peut les départager, un foyer pouvant porter plusieurs fiches chez le même
+	 * producteur (`getCustomerProducerBySubscription()`). La seconde attend la première et trouve sa fiche.
+	 */
+	private static function lockCustomer(Subscription $e): void {
+
+		\selling\Customer::model()->lockForUpdate($e['customer']);
+
+	}
+
+	/**
 	 * Vrai quand la personne engagée est celle qui souscrit, hors changement de formule, où elle tient
 	 * le contrat par l'ancienne souscription.
 	 */
@@ -4977,7 +5770,16 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * qui naît signée. Rien ne s'écrit : `FALSE` dit qu'un refus est tombé, et l'appelant referme la
 	 * transaction sans écrire.
 	 */
-	private static function checkLocked(Subscription $e, Contract $eContract): bool {
+	private static function checkLocked(Subscription $e, Contract $eContract, array $input): bool {
+
+		if(self::isFormulaRemoved($e, $eContract)) {
+			Subscription::fail('product.selectable');
+			return FALSE;
+		}
+
+		if(self::refuseProductsDisabled($e, $eContract)) {
+			return FALSE;
+		}
 
 		$cCustomerHolder = new \Collection([$e['customer']]);
 
@@ -4991,6 +5793,10 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		if($e['status'] !== Subscription::SIGNED) {
 			return TRUE;
+		}
+
+		if(self::signConditions($e, $eContract, $input) === FALSE) {
+			return FALSE;
 		}
 
 		$placesLeft = self::getPlacesLeft($eContract, $cCustomerHolder);
@@ -5028,13 +5834,88 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
+	 * La formule jugée par `build()` (`product.selectable`) l'a été sur une lecture d'avant le verrou du
+	 * contrat, que prend aussi son retrait (`ContractProductLib::delete()`) : retirée pendant l'attente,
+	 * elle se relit sous ce verrou, sans quoi l'engagement porterait sur une formule disparue. La
+	 * relecture verrouille parce qu'un appelant a pu figer son instantané avant l'attente.
+	 */
+	private static function isFormulaRemoved(Subscription $e, Contract $eContract): bool {
+
+		$e->expects(['product']);
+
+		return (
+			$e['product']->notEmpty() and
+			ContractProduct::model()
+				->whereContract($eContract)
+				->whereProduct($e['product'])
+				->option('for-update')
+				->exists() === FALSE
+		);
+
+	}
+
+	/**
+	 * Le produit désactivé pendant que la souscription attendait le verrou du contrat, dit par le refus
+	 * que `build()` lui aurait donné : `product.disabled` sur une formule, `number.disabled` sous la
+	 * première case d'une commande qui le prend.
+	 */
+	private static function refuseProductsDisabled(Subscription $e, Contract $eContract): bool {
+
+		if($eContract['profile'] !== Contract::ORDER_BY_DATE) {
+
+			$cProductDisabled = self::getProductsDisabled(new \Collection([$e['product']]), TRUE);
+
+			if($cProductDisabled->empty()) {
+				return FALSE;
+			}
+
+			Subscription::fail('product.disabled', ['eProduct' => $cProductDisabled->first()]);
+
+			return TRUE;
+
+		}
+
+		$cProduct = new \Collection();
+		$indexes = [];
+
+		foreach($e['cSubscriptionDistributionProduct'] as $distributionId => $cSubscriptionDistributionProduct) {
+
+			foreach($cSubscriptionDistributionProduct as $productId => $eSubscriptionDistributionProduct) {
+				$cProduct[$productId] = $eSubscriptionDistributionProduct['product'];
+				$indexes[$productId] ??= $distributionId.'_'.$productId;
+			}
+
+		}
+
+		$cProductDisabled = self::getProductsDisabled($cProduct, TRUE);
+
+		foreach($cProductDisabled as $eProduct) {
+			SubscriptionDistributionProduct::fail('number.disabled', ['eProduct' => $eProduct], wrapper: 'number['.$indexes[$eProduct['id']].']');
+		}
+
+		return $cProductDisabled->notEmpty();
+
+	}
+
+	/**
 	 * Les écritures d'une souscription jugée, dans la transaction de l'appelant, qui ne l'ouvre ni ne la
 	 * referme : `subscribeSelection()` en enchaîne plusieurs avant un seul commit.
+	 *
+	 * L'appelant tient déjà la fiche du foyer au collectif (`lockCustomer()`) quand la fiche chez le
+	 * producteur manque, et l'a prise avant sa première lecture simple.
 	 */
 	private static function write(Subscription $e, Contract $eContract): void {
 
+		// La fiche que `prepareCustomerProducer()` n'a pas trouvée hors de la transaction se cherche de
+		// nouveau sous le verrou de l'appelant : une inscription du même foyer a pu la créer depuis.
 		if($e['customerProducer']->empty()) {
-			self::createCustomerProducer($e);
+
+			$e['customerProducer'] = self::getCustomerProducer($e['customer'], $e['contract']['producer']['producer']);
+
+			if($e['customerProducer']->empty()) {
+				self::createCustomerProducer($e);
+			}
+
 		}
 
 		self::prepareSecond($e, []);
@@ -5075,7 +5956,9 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * Une souscription qui part emporte ses dates et ses échéances, une par une et par leur Lib, puis
 	 * l'accord d'un changement de formule qui l'a ouverte (`SubscriptionRequestLib::withdrawByNew()`).
 	 *
-	 * `acceptDelete()` ne laisse supprimer qu'un brouillon, et un brouillon ne portait aucune ligne
+	 * `acceptDelete()` ne laisse supprimer qu'un brouillon, jugé par la page sur le statut relu sous
+	 * verrou (`lock` de `doDelete`) : une signature validée pendant le geste le refuse au lieu de perdre
+	 * la souscription signée. Un brouillon ne portait aucune ligne
 	 * tant que le semis attendait la signature : la cascade n'avait donc rien à faire. Elle en a
 	 * maintenant, et sans elle `doDelete` laisserait derrière lui des dates rattachées à une
 	 * souscription qui n'existe plus.
@@ -5100,16 +5983,6 @@ class SubscriptionLib extends SubscriptionCrud {
 	}
 
 	/**
-	 * Le prix et la quantité suivent la formule (`prepareFormula()`), et le prix ne se poste jamais : `unitPrice` est absent des deux listes de
-	 * propriétés construites, parce que la ligne du contrat le donne et que l'adhérent ne le choisit
-	 * pas. Changer de formule sans le refiger laissait donc le prix de l'ancienne sur la souscription,
-	 * alors que le panneau qui porte le geste promet le contraire à l'écran, et tous les montants de
-	 * la fiche en découlent.
-	 *
-	 * La formule, le nombre de parts et le prix font le montant, et le mode de règlement dit si la
-	 * souscription a des échéances : chacun refait les échéances dans la même transaction.
-	 */
-	/**
 	 * Le partage suit le second adhérent : sans lui, il n'y a rien à partager ; avec lui, le retrait
 	 * est celui qui a été choisi, l'un ou l'autre à défaut, et le titulaire règle seul tant que le
 	 * règlement à deux n'existe pas. Quand la même personne reste, son retrait et son premier jeudi
@@ -5119,6 +5992,9 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * jeudi d'une souscription neuve, et à l'arrivée d'une autre personne sur une souscription qui
 	 * existe déjà, son premier jeudi encore livré. Quand il n'en reste aucun, le partage commence le
 	 * jour de la désignation, et tous les jeudis de la souscription restent au titulaire.
+	 * L'arrivée d'une autre personne sur une souscription signée fige aussi les distributions entre
+	 * lesquelles l'alternance se compte (`secondDistributions`). Un brouillon qui ne continue aucun
+	 * partage n'en a pas, et suit le calendrier de son contrat jusqu'à sa signature (`signSecond()`).
 	 *
 	 * L'annonce d'un départ (`leaveShare()`) tombe à l'arrivée d'un second adhérent : le titulaire n'a
 	 * plus à lire que le précédent est parti.
@@ -5134,13 +6010,17 @@ class SubscriptionLib extends SubscriptionCrud {
 			$e['secondPickup'] = NULL;
 			$e['secondPayment'] = NULL;
 			$e['secondFrom'] = NULL;
+			$e['secondDistributions'] = NULL;
 
 		} else {
 
 			if($e->exists()) {
 
 				$eSubscriptionStored = Subscription::model()
-					->select(['customerSecond', 'secondPickup', 'secondFrom'])
+					->select([
+						'id', 'status', 'customerSecond', 'secondPickup', 'secondFrom', 'secondDistributions', 'signedAt',
+						'contract' => ['producer', 'startAt', 'endAt']
+					])
 					->whereId($e)
 					->get();
 
@@ -5149,9 +6029,9 @@ class SubscriptionLib extends SubscriptionCrud {
 			} else {
 
 				// Un changement de formule continue le partage de la souscription qu'il remplace, avec
-				// le même second adhérent. Le même premier jeudi partagé suffit à ce que chaque jeudi
-				// revienne à celui à qui il revenait : l'alternance se compte sur les jeudis du contrat
-				// (`SubscriptionDistributionLib::fillPickupDates()`), pas sur ceux de la souscription.
+				// le même second adhérent : le même premier jeudi partagé et les mêmes distributions
+				// rendent chaque jeudi à celui à qui il revenait
+				// (`SubscriptionDistributionLib::fillPickupDates()`).
 				$eSubscriptionReplaced = $e['eSubscriptionReplaced'];
 
 				$eSubscriptionShared = ($eSubscriptionReplaced->notEmpty() and $eSubscriptionReplaced['customerSecond']->is($e['customerSecond'])) ? $eSubscriptionReplaced : new Subscription();
@@ -5171,16 +6051,27 @@ class SubscriptionLib extends SubscriptionCrud {
 			$properties = [...$properties, 'secondLeftName', 'secondLeftAt'];
 
 			if($eSubscriptionShared->notEmpty()) {
+
 				$e['secondFrom'] = $eSubscriptionShared['secondFrom'];
+				$e['secondDistributions'] = $eSubscriptionShared['secondDistributions'];
+
 			} else if($e->exists()) {
+
 				$e['secondFrom'] = SubscriptionDistributionLib::getFirstDateFrom($e, \Clock::date()) ?? \Clock::date();
+
+				$eSubscriptionStored['secondFrom'] = $e['secondFrom'];
+				$e['secondDistributions'] = ($eSubscriptionStored['status'] === Subscription::DRAFT) ? NULL : SubscriptionDistributionLib::getShared($eSubscriptionStored);
+
 			} else {
+
 				$e['secondFrom'] = self::getFirstKept($e);
+				$e['secondDistributions'] = ($e['status'] === Subscription::DRAFT) ? NULL : SubscriptionDistributionLib::getShared($e);
+
 			}
 
 		}
 
-		return array_values(array_unique([...$properties, 'secondPickup', 'secondPayment', 'secondFrom']));
+		return array_values(array_unique([...$properties, 'secondPickup', 'secondPayment', 'secondFrom', 'secondDistributions']));
 
 	}
 
@@ -5226,6 +6117,14 @@ class SubscriptionLib extends SubscriptionCrud {
 
 	}
 
+	/**
+	 * Le prix et la quantité suivent la formule (`prepareFormulaChange()`), et le prix ne se poste
+	 * jamais : `unitPrice` est absent des deux listes de propriétés construites, parce que l'adhérent
+	 * ne le choisit pas.
+	 *
+	 * La formule, le nombre de parts et le prix font le montant, et le mode de règlement dit si la
+	 * souscription a des échéances : chacun refait les échéances dans la même transaction.
+	 */
 	public static function update(Subscription $e, array $properties): void {
 
 		// `side` et `notify` n'ont pas de colonne : ils disent quel côté fait le geste et si l'adhérent en
@@ -5244,8 +6143,8 @@ class SubscriptionLib extends SubscriptionCrud {
 		$formula = FALSE;
 
 		// Un nombre posté est celui des parts, comme à la création. Sans lui, un changement de formule
-		// garde les parts enregistrées : la quantité se recalcule sur la formule choisie, à sa quantité
-		// du jour.
+		// garde les parts enregistrées. Le prix et la quantité se décident sous le verrou de la
+		// souscription (`prepareFormulaChange()`), qui dit quel produit elle tient au moment du geste.
 		if(array_intersect(['product', 'number'], $properties) !== []) {
 
 			$e->expects(['status', 'customer', 'contract' => ['places'], 'product', 'parts', 'cContractProduct']);
@@ -5253,8 +6152,6 @@ class SubscriptionLib extends SubscriptionCrud {
 			if(in_array('number', $properties, TRUE)) {
 				$e['parts'] = $e['number'];
 			}
-
-			self::prepareFormula($e);
 
 			$properties = array_values(array_unique([...$properties, 'parts', 'unitPrice', 'number']));
 
@@ -5297,9 +6194,27 @@ class SubscriptionLib extends SubscriptionCrud {
 				$placesLeft = self::getPlacesLeftForUpdate($e['contract'], new \Collection([$e['customer']]));
 
 				$eSubscriptionBefore = Subscription::model()
-					->select(['status', 'product', 'unitPrice', 'number', 'places' => new \Sql(self::getPlacesSql(), 'int')])
+					->select(['status', 'product', 'unitPrice', 'number', 'parts', 'places' => new \Sql(self::getPlacesSql(), 'int')])
 					->whereId($e['id'])
 					->getForUpdate();
+
+				self::prepareFormulaChange($e, $eSubscriptionBefore);
+
+				// Le panneau poste le produit et les parts à chaque enregistrement : validé sans rien
+				// changer, il n'écrit rien et ne repartage aucune échéance.
+				if(
+					array_diff($properties, ['product', 'parts', 'unitPrice', 'number']) === [] and
+					$e['product']->is($eSubscriptionBefore['product']) and
+					$e['parts'] === $eSubscriptionBefore['parts']
+				) {
+
+					Subscription::model()->commit();
+
+					$e['notified'] = 0;
+
+					return;
+
+				}
 
 				$placesAdded = self::getPlacesByFormula($e['cContractProduct'], $e['product'], $e['parts']) - $eSubscriptionBefore['places'];
 
@@ -5326,7 +6241,21 @@ class SubscriptionLib extends SubscriptionCrud {
 				SubscriptionPaymentLib::hasPaidByModeChange(new SubscriptionModel()->whereId($e), fn(Subscription $eSubscription) => $e['paymentMode'] ?? $eSubscription['contract']['paymentMode'], TRUE)
 			) {
 
-				Subscription::fail('paymentMode.paid');
+				Subscription::fail('paymentMode.paid', ['eStructureProducer' => $e['contract']['producer']['producer']]);
+
+				Subscription::model()->commit();
+
+				return;
+
+			}
+
+			// L'étape `paymentMode.checkReceived`, rejugée pour la même raison.
+			if(
+				in_array('paymentMode', $properties, TRUE) and
+				SubscriptionPaymentLib::getCheckReceivedByModeChange(new SubscriptionModel()->whereId('IN', SubscriptionRequestLib::getIdsWithReplaced($e)), fn(Subscription $eSubscription) => $e['paymentMode'] ?? $eSubscription['contract']['paymentMode'], TRUE)->notEmpty()
+			) {
+
+				Subscription::fail('paymentMode.checkReceived', ['eStructureProducer' => $e['contract']['producer']['producer']]);
 
 				Subscription::model()->commit();
 
@@ -5452,8 +6381,8 @@ class SubscriptionLib extends SubscriptionCrud {
 	/**
 	 * La souscription telle que les courriels d'un geste du bureau la lisent : les deux structures
 	 * entières, l'AMAP signant et la structure productrice recevant, la ligne du contrat qui nomme la
-	 * formule (`SubscriptionUi::getFormula()`), et le règlement en vigueur, celui du contrat quand la
-	 * souscription n'y déroge pas.
+	 * formule (`SubscriptionUi::getFormula()`), le règlement en vigueur, celui du contrat quand la
+	 * souscription n'y déroge pas, et les chèques reçus à remplacer ou à rendre.
 	 */
 	public static function getForMailByAmap(Subscription $e): Subscription {
 
@@ -5466,6 +6395,7 @@ class SubscriptionLib extends SubscriptionCrud {
 		self::fillContractProducts(new \Collection([$eSubscription]));
 
 		$eSubscription['payment'] = self::getPaymentMode($eSubscription);
+		$eSubscription['cSubscriptionPaymentExceeding'] = SubscriptionPaymentLib::findExceeding(SubscriptionPaymentLib::getBySubscription($eSubscription));
 
 		return $eSubscription;
 
@@ -5537,16 +6467,18 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		$cSubscription = new \Collection();
 
-		foreach($cContractTo as $eContractTo) {
-			$cSubscription[$eContractTo['id']] = self::getNew($eContractTo);
-		}
-
 		if($cContractTo->empty()) {
 			return $cSubscription;
 		}
 
 		$eContractFirst = $cContractTo->first();
 		$eContractFirst->expects(['producer' => ['amap']]);
+
+		$todayEnded = DistributionLib::isTodayEnded($eContractFirst['producer']['amap']);
+
+		foreach($cContractTo as $eContractTo) {
+			$cSubscription[$eContractTo['id']] = self::getNew($eContractTo, $todayEnded);
+		}
 
 		self::prepareCreateCollection($cSubscription, $eContractFirst['producer']['amap'], $cContractSubscribable);
 
@@ -5578,13 +6510,17 @@ class SubscriptionLib extends SubscriptionCrud {
 		// Chaque brouillon reconduit est une souscription qui naît, et `renew()` l'écrit par `create()`
 		// sans repasser la porte de la création : elle se pèse ici, une fois pour toutes les lignes.
 		// Le contrat archivé étant déjà refusé par `acceptRenew()`, ce qu'elle refuse ici est le
-		// collectif fermé.
+		// collectif fermé, ou le producteur qui en est parti.
 		if($eSubscriptionNew->acceptCreate() === FALSE) {
-			return self::RENEW_COLLECTIVE_CLOSED;
+			return ($eSubscriptionNew['contract']->getNewSubscriptionRefusal() === self::REFUSED_PRODUCER_GONE)
+				? self::RENEW_PRODUCER_GONE
+				: self::RENEW_COLLECTIVE_CLOSED;
 		}
 
 		if($eSubscriptionNew['cContractSubscribable']->offsetExists($eSubscriptionNew['contract']['id']) === FALSE) {
-			return self::RENEW_CLOSED;
+			return (self::getRefusal($eSubscriptionNew['contract']) === self::REFUSED_PRODUCTS_DISABLED)
+				? self::RENEW_DISABLED
+				: self::RENEW_CLOSED;
 		}
 
 		// Le même test que `sign()`, qui refuse dès zéro : des places ramenées sous le nombre de
@@ -5603,7 +6539,8 @@ class SubscriptionLib extends SubscriptionCrud {
 
 	/**
 	 * Le rapport de reconduction, avant toute écriture : chaque engagement signé ou arrivé au terme
-	 * de la source, avec ce qu'il deviendra sur la cible (`renewal`). Une ligne reprise porte la
+	 * de la source, sauf celui qu'un changement de formule a remplacé, avec ce qu'il deviendra sur la
+	 * cible (`renewal`). Une ligne reprise porte la
 	 * souscription construite (`eSubscriptionRenewed`) et la formule retrouvée (`eProductRenewed`), ou
 	 * pour une commande par date les cases reprises (`cSubscriptionDistributionProductRenewed`). Une
 	 * ligne écartée faute de produit nomme celui qui manque (`eProductMissing`).
@@ -5630,8 +6567,9 @@ class SubscriptionLib extends SubscriptionCrud {
 			->select(self::getRenewalSelection())
 			->whereContract($eContractFrom)
 			->whereStatus(Subscription::SIGNED)
+			->where('NOT '.SubscriptionRequestLib::getReplacedSql())
 			->getCollection(NULL, NULL, 'id')
-			->sort(['customer' => ['name' => SORT_ASC]], natural: TRUE);
+			->sort(['customerProducer' => ['name' => SORT_ASC]], natural: TRUE);
 
 		if($eContractFrom['profile'] === Contract::ORDER_BY_DATE) {
 			self::fillRenewalOrder($cSubscriptionFrom);
@@ -5657,8 +6595,9 @@ class SubscriptionLib extends SubscriptionCrud {
 		return [
 			'id', 'parts', 'paymentMode', 'invoicing', 'paymentCount',
 			'customer' => ['name', 'email'],
+			'customerProducer' => ['name'],
 			'customerSecond' => ['name'],
-			'product' => ['name'],
+			'product' => ['name', 'unit' => \product\Unit::getSelection()],
 			'shopPoint' => ['name']
 		];
 
@@ -5713,6 +6652,10 @@ class SubscriptionLib extends SubscriptionCrud {
 		// Ce que la cible prend de la source : la formule et son nombre de parts, ou la dernière
 		// commande recopiée sur chaque date restante. Le premier produit que la cible ne remplace pas
 		// écarte la souscription, et le rapport le nomme.
+		// Un produit remplacé par un autre du même nom reste souvent au contrat, désactivé : l'homonyme se
+		// cherche parmi ceux qui se prennent.
+		$cContractProductEnabled = $eSubscriptionNew['cContractProduct']->find(fn(ContractProduct $eContractProduct) => $eContractProduct->isProductDisabled() === FALSE);
+
 		if($eContract['profile'] === Contract::ORDER_BY_DATE) {
 
 			$order = [];
@@ -5720,11 +6663,11 @@ class SubscriptionLib extends SubscriptionCrud {
 
 			foreach($eSubscriptionFrom['cSubscriptionDistributionProductLast'] as $eSubscriptionDistributionProductFrom) {
 
-				$eProduct = self::getRenewalProduct($eSubscriptionDistributionProductFrom['product'], $eSubscriptionNew['cContractProduct']);
+				$eProduct = self::getRenewalProduct($eSubscriptionDistributionProductFrom['product'], $cContractProductEnabled);
 
 				if($eProduct->empty()) {
 					$eSubscriptionFrom['eProductMissing'] = $eSubscriptionDistributionProductFrom['product'];
-					return self::RENEWAL_PRODUCT;
+					return self::getRenewalProductRefusal($eSubscriptionFrom['eProductMissing'], $eSubscriptionNew['cContractProduct']);
 				}
 
 				foreach($kept as $distributionId) {
@@ -5745,11 +6688,11 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		} else {
 
-			$eProduct = self::getRenewalProduct($eSubscriptionFrom['product'], $eSubscriptionNew['cContractProduct']);
+			$eProduct = self::getRenewalProduct($eSubscriptionFrom['product'], $cContractProductEnabled);
 
 			if($eProduct->empty()) {
 				$eSubscriptionFrom['eProductMissing'] = $eSubscriptionFrom['product'];
-				return self::RENEWAL_PRODUCT;
+				return self::getRenewalProductRefusal($eSubscriptionFrom['eProductMissing'], $eSubscriptionNew['cContractProduct']);
 			}
 
 			$input = [
@@ -5827,10 +6770,12 @@ class SubscriptionLib extends SubscriptionCrud {
 			$eSubscriptionFrom['eSubscriptionRenewed'] = $eSubscription;
 			$eSubscriptionFrom['eCustomerSecondRenewed'] = $eCustomerSecond;
 
-			match($eContract['profile']) {
-				Contract::SEASON_BASKET => $eSubscriptionFrom['eProductRenewed'] = $eProduct,
-				Contract::ORDER_BY_DATE => $eSubscriptionFrom['cSubscriptionDistributionProductRenewed'] = $cSubscriptionDistributionProductRenewed
-			};
+			if($eContract['profile'] === Contract::ORDER_BY_DATE) {
+				$eSubscriptionFrom['cSubscriptionDistributionProductRenewed'] = $cSubscriptionDistributionProductRenewed;
+			} else {
+				$eSubscriptionFrom['eProductRenewed'] = $eProduct;
+				$eSubscriptionFrom['eContractProductRenewed'] = $cContractProductEnabled[$eProduct['id']];
+			}
 
 			return self::RENEWAL_READY;
 
@@ -5889,6 +6834,11 @@ class SubscriptionLib extends SubscriptionCrud {
 
 	}
 
+	/** Le contrat porte encore le produit à reprendre, désactivé, ou ne l'a plus. */
+	private static function getRenewalProductRefusal(\product\Product $eProductFrom, \Collection $cContractProduct): string {
+		return self::getRenewalProduct($eProductFrom, $cContractProduct)->notEmpty() ? self::RENEWAL_DISABLED : self::RENEWAL_PRODUCT;
+	}
+
 	/**
 	 * Invite à re-souscrire les lignes reprises du rapport que la page a cochées : chacune devient un
 	 * brouillon sur la cible par `create()`, avec ses dates et les échéances de la cible, qui garde la
@@ -5926,9 +6876,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 		Subscription::model()->beginTransaction();
 
-			Contract::model()
-				->whereId($eContractTo)
-				->getForUpdate();
+			Contract::model()->lockForUpdate($eContractTo);
 
 			$renewedIds = self::getRenewedFromIdsByContract($eContractTo);
 
@@ -5960,7 +6908,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 	/**
 	 * Ce que l'adhérent reprend de sa saison, d'un geste et sans attendre l'invitation du producteur :
-	 * une ligne par copie (`Contract.duplicatedFrom`) d'un contrat où il tient une souscription signée,
+	 * une ligne par suite (`Contract::isContinuation()`) d'un contrat où il tient une souscription signée,
 	 * indexée par la copie : celles qui demandent une réponse (`hasContinuationsAnswerable()`) d'abord,
 	 * les autres ensuite, chaque groupe dans l'ordre des noms. La ligne est la souscription reprise,
 	 * qui porte la copie (`eContractContinued`) et ce qu'elle y devient (`continuation`) :
@@ -6003,6 +6951,7 @@ class SubscriptionLib extends SubscriptionCrud {
 			->select([...self::getRenewalSelection(), 'contract'])
 			->whereCustomer($eCustomer)
 			->whereStatus(Subscription::SIGNED)
+			->where('NOT '.SubscriptionRequestLib::getReplacedSql())
 			->sort(['signedAt' => SORT_DESC, 'id' => SORT_DESC])
 			->getCollection(NULL, NULL, 'id');
 
@@ -6024,7 +6973,8 @@ class SubscriptionLib extends SubscriptionCrud {
 			->whereDuplicatedFrom('IN', $cSubscriptionSource->getKeys())
 			->whereStatus('IN', [Contract::DRAFT, Contract::OPEN])
 			->sort(['name' => SORT_ASC, 'id' => SORT_ASC])
-			->getCollection(NULL, NULL, 'id');
+			->getCollection(NULL, NULL, 'id')
+			->find(fn(Contract $eContract) => $eContract->isContinuation(), clone: FALSE);
 
 		if($cContractContinued->empty()) {
 			return new \Collection();
@@ -6111,7 +7061,7 @@ class SubscriptionLib extends SubscriptionCrud {
 
 				$eSubscriptionFrom['renewRefusal'] = self::getRenewRefusal($eSubscriptionNew);
 
-				if(in_array($eSubscriptionFrom['renewRefusal'], [self::RENEW_COLLECTIVE_CLOSED, self::RENEW_CLOSED], TRUE)) {
+				if(in_array($eSubscriptionFrom['renewRefusal'], [self::RENEW_COLLECTIVE_CLOSED, self::RENEW_PRODUCER_GONE, self::RENEW_CLOSED, self::RENEW_DISABLED], TRUE)) {
 					continue;
 				}
 
@@ -6357,31 +7307,38 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * Les adhérents de l'original qui n'ont encore rien répondu sur cette copie : ni repris, ni
 	 * décliné, ni invités, et qui ne la tiennent pas autrement. Le suivi du producteur les ajoute à
 	 * ceux de ses invitations (`ContractUi::getRenewed()`), et les invite d'ici s'il le veut. Une copie
-	 * qui n'est pas ouverte n'en a aucun : personne n'a encore pu lui répondre.
+	 * qui n'est pas ouverte n'en a aucun : personne n'a encore pu lui répondre. Ni une copie qui n'est
+	 * pas la suite de l'original (`Contract::isContinuation()`) : personne n'a à lui répondre.
 	 */
-	public static function getContinuationsAwaitedByContract(Contract $eContract): \Collection {
+	public static function getContinuationsAwaitedByContract(Contract $eContract, string $side): \Collection {
 
 		$eContract->expects(['id', 'status', 'duplicatedFrom']);
 
-		if($eContract['duplicatedFrom']->empty() or $eContract['status'] !== Contract::OPEN) {
+		if($eContract['status'] !== Contract::OPEN or $eContract->isContinuation() === FALSE) {
 			return new \Collection();
 		}
 
 		$renewedIds = self::getRenewedFromIdsByContract($eContract);
 		$cCustomerTaken = self::getCustomersByContract($eContract);
+		$collator = \L::getCollator(TRUE);
 
 		return Subscription::model()
 			->select([
 				'id', 'parts',
 				'customer' => ['firstName', 'lastName', 'name'],
+				'customerProducer' => ['name'],
 				'product' => ['name']
 			])
 			->whereContract($eContract['duplicatedFrom'])
 			->whereStatus(Subscription::SIGNED)
+			->where('NOT '.SubscriptionRequestLib::getReplacedSql())
 			->whereId('NOT IN', $renewedIds, if: $renewedIds !== [])
 			->whereCustomer('NOT IN', $cCustomerTaken, if: $cCustomerTaken->notEmpty())
 			->getCollection(NULL, NULL, 'id')
-			->sort(['customer' => ['name' => SORT_ASC]], natural: TRUE);
+			->sort(fn(Subscription $e1, Subscription $e2) => (
+				$collator->compare($e1->getCustomerNamed($side)->getName(), $e2->getCustomerNamed($side)->getName()) ?:
+				($e1['id'] <=> $e2['id'])
+			));
 
 	}
 
@@ -6404,12 +7361,16 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * signé depuis ou non, avec la souscription qu'il reprend. Une souscription résiliée depuis sa
 	 * signature sort du suivi, qui dit seulement qui a repris : la grille des adhérents la montre.
 	 */
-	public static function getRenewedByContract(Contract $eContract): \Collection {
+	public static function getRenewedByContract(Contract $eContract, string $side): \Collection {
+
+		$collator = \L::getCollator(TRUE);
 
 		$cSubscription = Subscription::model()
 			->select([
 				'id', 'status', 'signedAt', 'invitedAt', 'declinedAt',
-				'customer' => ['firstName', 'lastName', 'name', 'email'],
+				'customer' => ['firstName', 'lastName', 'name', 'email', 'status'],
+				'customerProducer' => ['name'],
+				'product' => ['status'],
 				'renewedFrom' => [
 					'parts',
 					'product' => ['name']
@@ -6419,7 +7380,10 @@ class SubscriptionLib extends SubscriptionCrud {
 			->whereRenewedFrom('!=', NULL)
 			->whereStatus('IN', [Subscription::DRAFT, Subscription::SIGNED])
 			->getCollection(NULL, NULL, 'id')
-			->sort(['customer' => ['name' => SORT_ASC]], natural: TRUE);
+			->sort(fn(Subscription $e1, Subscription $e2) => (
+				$collator->compare($e1->getCustomerNamed($side)->getName(), $e2->getCustomerNamed($side)->getName()) ?:
+				($e1['id'] <=> $e2['id'])
+			));
 
 		foreach($cSubscription as $eSubscription) {
 			$eSubscription['contract'] = $eContract;
@@ -6512,9 +7476,10 @@ class SubscriptionLib extends SubscriptionCrud {
 	 *
 	 * Le brouillon et les colonnes du contrat que lit `Subscription::isRenewalOpen()` se relisent sous
 	 * les verrous : la page ne juge que le droit, et une page restée ouverte sur un contrat archivé ou
-	 * clos entre-temps reçoit l'alerte. Le statut de l'AMAP et l'adresse de la fiche sont ceux que la page
-	 * a lus, sans verrou : la fermeture prend `DistributionLib::lockAmap()`, que ni `renew()` ni
-	 * `remindRenewals()` ne prennent non plus, et la fenêtre est celle d'une requête.
+	 * clos entre-temps reçoit l'alerte. L'état des produits, qu'aucun de ces verrous ne tient, le statut
+	 * de l'AMAP et l'adresse de la fiche sont ceux que la page a lus : la fermeture prend
+	 * `DistributionLib::lockAmap()`, que ni `renew()` ni `remindRenewals()` ne prennent non plus, et la
+	 * fenêtre est celle d'une requête.
 	 */
 	public static function remindRenewal(Subscription $e): void {
 
@@ -6528,6 +7493,7 @@ class SubscriptionLib extends SubscriptionCrud {
 				->getForUpdate();
 
 			$eContractLocked['producer'] = $e['contract']['producer'];
+			$eContractLocked['productsDisabled'] = $e['contract']['productsDisabled'];
 
 			$eSubscriptionLocked = Subscription::model()
 				->select(['status', 'renewedFrom', 'invitedAt', 'declinedAt'])
@@ -6535,6 +7501,7 @@ class SubscriptionLib extends SubscriptionCrud {
 				->getForUpdate();
 
 			$eSubscriptionLocked['contract'] = $eContractLocked;
+			$eSubscriptionLocked['product'] = $e['product'];
 			$eSubscriptionLocked['customer'] = $e['customer'];
 
 			if($eSubscriptionLocked->acceptRemindRenewal() === FALSE) {
@@ -6584,6 +7551,7 @@ class SubscriptionLib extends SubscriptionCrud {
 				->getForUpdate();
 
 			$eSubscriptionLocked['contract'] = $eContractLocked;
+			$eSubscriptionLocked['customer'] = $e['customer'];
 
 			if($eSubscriptionLocked->acceptDeclineRenewal() === FALSE) {
 				Subscription::model()->commit();
@@ -6616,6 +7584,7 @@ class SubscriptionLib extends SubscriptionCrud {
 				->getForUpdate();
 
 			$eContractLocked['producer'] = $e['contract']['producer'];
+			$eContractLocked['productsDisabled'] = $e['contract']['productsDisabled'];
 
 			$eSubscriptionLocked = Subscription::model()
 				->select(['status', 'renewedFrom', 'declinedAt'])
@@ -6623,6 +7592,7 @@ class SubscriptionLib extends SubscriptionCrud {
 				->getForUpdate();
 
 			$eSubscriptionLocked['contract'] = $eContractLocked;
+			$eSubscriptionLocked['product'] = $e['product'];
 			$eSubscriptionLocked['customer'] = $e['customer'];
 
 			if($eSubscriptionLocked->acceptReinviteRenewal() === FALSE) {
@@ -6647,17 +7617,22 @@ class SubscriptionLib extends SubscriptionCrud {
 	/**
 	 * La clé d'alerte d'une relance, d'une réinvitation ou d'un refus que l'`accept*` du geste vient de
 	 * refuser sous le verrou. D'abord le brouillon déjà signé ou annulé, puis le contrat qui ne reçoit
-	 * plus d'invitation (`Subscription::isRenewalOpen()`), puis la fiche sans adresse quand le geste
-	 * envoie un e-mail, et `$answered` en dernier : il ne reste alors que `declinedAt`, que l'helper ne
-	 * relit pas. Une invitation déclinée entre-temps sur une fiche sans adresse rend donc l'adresse. À ne
-	 * pas confondre avec `getRenewRefusal()`, qui juge la saison d'une reconduction.
+	 * plus d'invitation (`Subscription::isRenewalOpen()`), puis, quand le geste envoie un e-mail, le
+	 * produit désactivé (`Subscription::acceptRenewalProduct()`) et la fiche sans adresse, et `$answered`
+	 * en dernier : il ne reste alors que `declinedAt`, que l'helper ne relit pas. Une invitation déclinée
+	 * entre-temps sur une fiche sans adresse rend donc l'adresse. À ne pas confondre avec
+	 * `getRenewRefusal()`, qui juge la saison d'une reconduction.
 	 */
 	private static function getRenewalRefusal(Subscription $eSubscriptionLocked, string $answered, bool $email): string {
 
 		if($eSubscriptionLocked['status'] !== Subscription::DRAFT) {
 			return $answered;
+		} else if($eSubscriptionLocked->isCustomerGone()) {
+			return 'renewal.gone';
 		} else if($eSubscriptionLocked->isRenewalOpen() === FALSE) {
 			return 'closed';
+		} else if($email and $eSubscriptionLocked->acceptRenewalProduct() === FALSE) {
+			return $eSubscriptionLocked['product']->empty() ? 'renewal.disabledAll' : 'renewal.disabled';
 		} else if($email and $eSubscriptionLocked['customer']['email'] === NULL) {
 			return 'renewal.email';
 		} else {
@@ -6674,9 +7649,9 @@ class SubscriptionLib extends SubscriptionCrud {
 	 * ⚠️ Le verrou du contrat est la première lecture de la transaction, comme dans `renew()`, et pour
 	 * la même raison : deux relances groupées simultanées ne relancent chaque adhérent qu'une fois.
 	 *
-	 * Un contrat qui ne prend plus de souscription refuse le geste entier, comme la reconduction :
-	 * chaque ligne y serait sautée (`Subscription::isRenewalOpen()`), et un compte rendu à zéro ne
-	 * dirait pas pourquoi.
+	 * Un contrat qui ne prend plus de souscription, ou dont tous les produits sont désactivés, refuse le
+	 * geste entier, comme la reconduction : chaque ligne y serait sautée (`Subscription::isRenewalOpen()`,
+	 * `Subscription::acceptRenewalProduct()`), et un compte rendu à zéro ne dirait pas pourquoi.
 	 */
 	public static function remindRenewals(Contract $eContract): array {
 
@@ -6685,19 +7660,22 @@ class SubscriptionLib extends SubscriptionCrud {
 			return [0, 0];
 		}
 
+		if($eContract['productsDisabled']) {
+			Subscription::fail('renewal.disabledAll');
+			return [0, 0];
+		}
+
 		$cSubscriptionReminded = new \Collection();
 		$skipped = 0;
 
 		Subscription::model()->beginTransaction();
 
-			Contract::model()
-				->whereId($eContract)
-				->getForUpdate();
+			Contract::model()->lockForUpdate($eContract);
 
 			// Lecture verrouillante : appelée dans une transaction déjà ouverte, une lecture nue lirait
 			// l'instantané d'avant le verrou du contrat, sans la relance unitaire qui vient de passer.
 			$cSubscriptionAwaited = Subscription::model()
-				->select(['id', 'status', 'renewedFrom', 'invitedAt', 'declinedAt', 'customer' => ['email']])
+				->select(['id', 'status', 'renewedFrom', 'invitedAt', 'declinedAt', 'product' => ['status'], 'customer' => ['email', 'status']])
 				->whereContract($eContract)
 				->whereRenewedFrom('!=', NULL)
 				->whereStatus(Subscription::DRAFT)
@@ -6871,7 +7849,7 @@ class SubscriptionLib extends SubscriptionCrud {
 	 */
 	public static function getNewForChange(Subscription $eSubscriptionFrom, \product\Product $eProduct, float $parts, Distribution $eDistributionFirst, \Collection $cSubscriptionDistributionFrom): Subscription {
 
-		$eSubscriptionFrom->expects(['customer', 'customerSecond', 'secondPickup', 'secondFrom', 'shopPoint', 'endAt', 'paymentMode', 'invoicing', 'contract' => ['producer' => ['amap']]]);
+		$eSubscriptionFrom->expects(['customer', 'customerSecond', 'secondPickup', 'secondFrom', 'secondDistributions', 'shopPoint', 'endAt', 'paymentMode', 'invoicing', 'contract' => ['producer' => ['amap']]]);
 
 		$eContract = $eSubscriptionFrom['contract'];
 
@@ -6890,6 +7868,14 @@ class SubscriptionLib extends SubscriptionCrud {
 		// (`SubscriptionDistributionLib::synchronizeAbsent()`). Le jeu offert à une souscription neuve
 		// (`getDistributionsOffered()`) l'écarterait, et l'adhérent perdrait ce panier.
 		$e['cDistributionContract'] = ContractLib::getDistributionsByContract($eContract);
+
+		// Celles que le calendrier n'a plus et dont l'adhérent avait déplacé le panier, payé et servi à sa date
+		// d'accueil (`SubscriptionDistribution::isMoved()`).
+		foreach($cSubscriptionDistributionFrom as $eSubscriptionDistribution) {
+			if($eSubscriptionDistribution['inContract'] and $eSubscriptionDistribution->isMoved()) {
+				$e['cDistributionContract'][$eSubscriptionDistribution['distribution']['id']] ??= $eSubscriptionDistribution['distribution'];
+			}
+		}
 
 		$e['cContractSubscribable'] = new \Collection([$eContract['id'] => $eContract]);
 		// Les deux, et non la première seule : `contract.full` lit `placesLeftOther` quand la personne

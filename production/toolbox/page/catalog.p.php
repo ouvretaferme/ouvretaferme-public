@@ -8,7 +8,12 @@ new Page(function($data) {
 	})
 	->get('/ferme/{id}/outils/produits', function($data) {
 
-		$data->toolsFavorite = \toolbox\ToolLib::getFavorites($data->eStructure);
+		// Le catalogue vit dans l'onglet Produits du registre (demande du 19/12/2026) : un lien ancien y mène, avec sa recherche.
+		// La redirection suit le rôle, elle ne se met pas en cache : un membre qui perd la gestion garde le catalogue ici.
+		if($data->eStructure->canManage()) {
+			$query = array_intersect_key($_GET, array_flip(['plant', 'target', 'function', 'product', 'organic', 'page']));
+			throw new RedirectAction(\toolbox\CatalogUi::urlManage($data->eStructure, $query), httpStatus: 'HTTP/1.1 302 Found');
+		}
 
 		$data->start = (
 			get_exists('open') === FALSE and

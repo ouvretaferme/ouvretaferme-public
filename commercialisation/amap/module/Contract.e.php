@@ -4,16 +4,18 @@ namespace amap;
 class Contract extends ContractElement {
 
 	/**
-	 * L'état courant se dérive de la période et de l'AMAP, il ne se stocke pas : ces quatre valeurs ne
+	 * L'état courant se dérive de la période et de l'AMAP, il ne se stocke pas : ces cinq valeurs ne
 	 * sont donc pas des valeurs de l'enum `status`, et elles portent un autre mot pour qu'on ne les y
 	 * range jamais. `DRAFT`, `OPEN` et `ARCHIVED` restent les seules valeurs stockables, chacune étant
-	 * la trace d'un geste humain. `STAGE_CLOSED` ne sort que de `getStageShown()`, pour une AMAP
-	 * fermée comme pour une clôture des souscriptions passée.
+	 * la trace d'un geste humain. `STAGE_CLOSED` et `STAGE_FULL` ne sortent que de `getStageShown()`,
+	 * l'une pour une AMAP fermée comme pour une clôture des souscriptions passée, l'autre pour un
+	 * contrat dont toutes les places sont prises.
 	 */
 	const STAGE_OPEN = 'stage-open';
 	const STAGE_RUNNING = 'stage-running';
 	const STAGE_FINISHED = 'stage-finished';
 	const STAGE_CLOSED = 'stage-closed';
+	const STAGE_FULL = 'stage-full';
 
 	/**
 	 * Le groupe d'un contrat terminé dans le tableau des terminés, posé par `ContractLib::split()` sur
@@ -75,7 +77,10 @@ class Contract extends ContractElement {
 				'amap' => ['name', 'logo', 'defaultLogo', 'banner', 'type', 'legalEmail', 'status'],
 				// Le pays et le code postal choisissent la grille où se lisent les taux de TVA du producteur (`Structure::getVatZone()`)
 				'producer' => ['name', 'logo', 'defaultLogo', 'type', 'producerType', 'legalEmail', 'legalCountry', 'legalPostcode']
-			]
+			],
+			// `isContinuation()` compare la fin de l'original au début de sa copie.
+			'duplicatedFrom' => ['endAt'],
+			'productsDisabled' => ContractProductLib::delegateDisabled()
 		];
 
 	}
@@ -108,18 +113,98 @@ class Contract extends ContractElement {
 
 	}
 
+	/** Archivé, ou passé sa dernière date : plus rien ne s'y engage. */
+	public function isOver(): bool {
+		return in_array($this->getStage(), [Contract::STAGE_FINISHED, Contract::ARCHIVED], TRUE);
+	}
+
+	/**
+	 * La liste d'attente du contrat vit encore : elle finit avec lui, avec le départ de son producteur et avec
+	 * l'AMAP fermée, où plus personne ne souscrit (`getNewSubscriptionRefusal()`). La clôture des souscriptions la
+	 * laisse, parce que le producteur peut les prolonger.
+	 */
+	public function hasWaitingList(): bool {
+		return ($this->isOver() === FALSE and $this->getNewSubscriptionRefusal() === NULL);
+
+	}
+
+	/**
+	 * Le dernier jour où une place proposée se prend encore : le dernier où quelqu'un inscrit sur ce contrat,
+	 * délai de gestion compris. Une commande figée à la clôture ne laisserait à l'adhérent aucune date à choisir
+	 * après elle (`isOrderFrozen()`), et un contrat qui refuse l'entrée en cours ne prend plus personne dès son
+	 * premier jour (`isLateDenied()`).
+	 */
+	public function getOfferEndAt(): string {
+
+		$this->expects(['startAt', 'endAt', 'subscriptionEndClosesOrder', 'subscriptionDelay', 'subscriptionLate']);
+
+		$offerEndAt = min(
+			$this['endAt'],
+			new Subscription(['contract' => $this])->getSubscriptionDeadline($this['subscriptionEndClosesOrder'] ? NULL : $this['subscriptionDelay'])
+		);
+
+		if($this['subscriptionLate'] === Contract::DENIED) {
+			return min($offerEndAt, new \DateTimeImmutable($this['startAt'])->modify('-1 day')->format('Y-m-d'));
+		}
+
+		return $offerEndAt;
+
+	}
+
+	public function hasOfferAhead(): bool {
+		return (\Clock::date() <= $this->getOfferEndAt());
+	}
+
+	/** Pourquoi une place libre ne se propose plus, `NULL` tant qu'elle se propose. */
+	public function getOfferClosed(): ?string {
+
+		if($this->hasOfferAhead()) {
+
+			$this->expects(['productsDisabled']);
+
+			return $this['productsDisabled'] ? SubscriptionLib::REFUSED_PRODUCTS_DISABLED : NULL;
+
+		}
+
+		return $this->isLateDenied() ? SubscriptionLib::REFUSED_LATE_DENIED : SubscriptionLib::REFUSED_SUBSCRIPTION_CLOSED;
+
+	}
+
+	/**
+	 * Un adhérent peut-il encore prendre ce contrat de lui-même, les places mises à part. C'est ce que l'écran
+	 * dit ouvert (`getStageShown()`) et ce qu'il propose d'annoncer aux adhérents. Le délai de gestion qui suit la
+	 * clôture n'ouvre qu'à celui qui inscrit (`Subscription::canSubscribe()`), et n'y compte pas.
+	 */
+	public function isOpenToCustomers(): bool {
+
+		$this->expects(['subscriptionEndAt', 'productsDisabled']);
+
+		return (
+			in_array($this->getStage(), [Contract::STAGE_OPEN, Contract::STAGE_RUNNING], TRUE) and
+			$this->isLateDenied() === FALSE and
+			$this->acceptNewSubscription() and
+			($this['subscriptionEndAt'] === NULL or $this->hasSubscriptionEndAhead()) and
+			$this['productsDisabled'] === FALSE
+		);
+
+	}
+
 	/**
 	 * L'état que les écrans montrent : un contrat ouvert aux souscriptions n'en prend plus dans une
 	 * AMAP fermée (`acceptNewSubscription()`), ni une fois sa clôture passée, où l'adhérent lit que les
 	 * souscriptions sont closes (`SubscriptionLib::REFUSED_SUBSCRIPTION_CLOSED`). Le dire ouvert
-	 * promettrait un geste refusé. Le délai de gestion qui suit la clôture n'ouvre qu'à celui qui
-	 * inscrit (`Subscription::canSubscribe()`), et ne rouvre pas le contrat aux adhérents. Un contrat
-	 * en cours ou terminé le reste, ce qui y est signé se servant jusqu'au bout de sa saison.
+	 * promettrait un geste refusé. Il en est de même tant que tous ses produits sont désactivés
+	 * (`acceptEnroll()`), et il se rouvre au premier réactivé. Le délai de gestion qui suit la clôture
+	 * n'ouvre qu'à celui qui inscrit (`Subscription::canSubscribe()`), et ne rouvre pas le contrat aux
+	 * adhérents. Un contrat en cours ou terminé le reste, ce qui y est signé se servant jusqu'au bout de
+	 * sa saison.
+	 *
+	 * `$full` dit que toutes ses places sont prises ou proposées, ce que chaque écran a déjà compté.
 	 *
 	 * `getStage()` reste l'état des dates du contrat, que les calculs lisent : la fermeture de l'AMAP
 	 * et la clôture ne changent ni la saison ni ce qui s'y sert, seulement ce que l'écran propose.
 	 */
-	public function getStageShown(): string {
+	public function getStageShown(bool $full): string {
 
 		$stage = $this->getStage();
 
@@ -127,16 +212,11 @@ class Contract extends ContractElement {
 			return $stage;
 		}
 
-		$this->expects(['subscriptionEndAt']);
-
-		if(
-			$this->acceptNewSubscription() === FALSE or
-			($this['subscriptionEndAt'] !== NULL and $this->hasSubscriptionEndAhead() === FALSE)
-		) {
+		if($this->isOpenToCustomers() === FALSE) {
 			return Contract::STAGE_CLOSED;
 		}
 
-		return $stage;
+		return $full ? Contract::STAGE_FULL : $stage;
 
 	}
 
@@ -150,6 +230,28 @@ class Contract extends ContractElement {
 
 		$this->expects(['startAt']);
 		return ($this['startAt'] !== NULL);
+
+	}
+
+	/**
+	 * Une copie prend la suite de son original quand elle commence après la dernière date de celui-ci
+	 * (décidé le 2026-12-22). Un contrat dupliqué sur ses propres dates est un contrat de plus : ses
+	 * adhérents tiennent encore l'original, et n'ont rien à reconduire.
+	 */
+	public function isContinuation(): bool {
+
+		$this->expects(['duplicatedFrom']);
+
+		if($this['duplicatedFrom']->empty()) {
+			return FALSE;
+		}
+
+		$this->expects(['duplicatedFrom' => ['endAt']]);
+
+		return (
+			$this->hasPeriod() and
+			$this['startAt'] > $this['duplicatedFrom']['endAt']
+		);
 
 	}
 
@@ -183,6 +285,14 @@ class Contract extends ContractElement {
 		$this->expects(['conditions']);
 		return ($this['conditions'] !== NULL);
 
+	}
+
+	/**
+	 * L'empreinte des conditions particulières, que le formulaire de signature poste (`SubscriptionUi::getConditions()`)
+	 * et que la signature compare au texte du jour. Vide sans conditions.
+	 */
+	public function getConditionsDigest(): string {
+		return $this->hasConditions() ? hash('sha256', $this['conditions']) : '';
 	}
 
 	/**
@@ -318,18 +428,20 @@ class Contract extends ContractElement {
 	 * l'action refusera, et non pour doubler la route.
 	 *
 	 * ⚠️ Aucun ne se déduit de `status`, qui vaut encore `OPEN` sur un contrat dont les souscriptions
-	 * sont closes, dont les places sont prises, que plus aucun point ne sert, ou qui a commencé en
-	 * refusant les souscriptions en cours de route (`isLateDenied()`).
+	 * sont closes, dont les places sont prises, que plus aucun point ne sert, dont tous les produits
+	 * sont désactivés, ou qui a commencé en refusant les souscriptions en cours de route
+	 * (`isLateDenied()`).
 	 *
 	 * `placesLeft` et `pointsServed` sont posés par la page : les compter coûte une requête, et un
 	 * élément n'en fait pas.
 	 */
 	public function acceptEnroll(): bool {
 
-		$this->expects(['status', 'profile', 'placesLeft', 'pointsServed']);
+		$this->expects(['status', 'profile', 'placesLeft', 'pointsServed', 'productsDisabled']);
 
 		return (
 			$this['status'] === Contract::OPEN and
+			$this['productsDisabled'] === FALSE and
 			// `NULL` est le contrat qui ne limite pas ses places, et non une place manquante.
 			($this['placesLeft'] === NULL or $this['placesLeft'] > 0) and
 			// Sans point actif, `shopPoint` partirait en caché sur une valeur qui n'existe pas et le
@@ -540,11 +652,10 @@ class Contract extends ContractElement {
 	 */
 	public function acceptPublish(): bool {
 
-		$this->expects(['status', 'producer' => ['status']]);
+		$this->expects(['status']);
 
 		return (
 			$this['status'] === Contract::DRAFT and
-			$this['producer']['status'] === Producer::ACTIVE and
 			$this->hasPeriod() and
 			$this->acceptNewSubscription()
 		);
@@ -553,11 +664,13 @@ class Contract extends ContractElement {
 
 	const PUBLISH_REFUSED_PRODUCER = 'producer';
 	const PUBLISH_REFUSED_PRODUCTS = 'products';
+	const PUBLISH_REFUSED_DISABLED = 'disabled';
 	const PUBLISH_REFUSED_VAT = 'vat';
 	const PUBLISH_REFUSED_NEGATIVE = 'negative';
 	const PUBLISH_REFUSED_PERIOD = 'period';
 	const PUBLISH_REFUSED_DISTRIBUTIONS = 'distributions';
 	const PUBLISH_REFUSED_PAYMENT_METHODS = 'payment-methods';
+	const PUBLISH_REFUSED_PAYMENT_DATES = 'payment-dates';
 
 	/**
 	 * Ce qui manque encore au contrat pour se publier, au-delà de son état : vide quand il se publie.
@@ -573,7 +686,7 @@ class Contract extends ContractElement {
 	 */
 	public function getPublishRefusals(): array {
 
-		$this->expects(['profile', 'startAt', 'paymentMode', 'paymentMethods', 'producer' => ['status'], 'cContractProduct', 'cDistribution']);
+		$this->expects(['profile', 'startAt', 'paymentMode', 'paymentMethods', 'paymentDates', 'producer' => ['status'], 'cContractProduct', 'cDistribution']);
 
 		if($this['producer']['status'] !== Producer::ACTIVE) {
 			return [self::PUBLISH_REFUSED_PRODUCER];
@@ -583,6 +696,8 @@ class Contract extends ContractElement {
 
 		if($this['cContractProduct']->empty()) {
 			$refusals[] = self::PUBLISH_REFUSED_PRODUCTS;
+		} else if($this['cContractProduct']->find(fn(ContractProduct $eContractProduct) => $eContractProduct->isProductDisabled() === FALSE, limit: 1)->empty()) {
+			$refusals[] = self::PUBLISH_REFUSED_DISABLED;
 		} else if($this->getProductsVatRateMissing()->notEmpty()) {
 			$refusals[] = self::PUBLISH_REFUSED_VAT;
 		} else if($this->getProductsTotalNegative()->notEmpty()) {
@@ -597,6 +712,12 @@ class Contract extends ContractElement {
 
 		if($this['paymentMethods'] === [] and $this->asksPaymentMethods()) {
 			$refusals[] = self::PUBLISH_REFUSED_PAYMENT_METHODS;
+		}
+
+		// Sans date, la souscription entière serait due le jour de sa signature (`SubscriptionPaymentLib::getDueDates()`).
+		// Les échéances se posent dans la période : tant qu'elle manque, c'est elle qui se demande.
+		if($this->hasPeriod() and $this->hasScheduleUndated()) {
+			$refusals[] = self::PUBLISH_REFUSED_PAYMENT_DATES;
 		}
 
 		return $refusals;
@@ -854,19 +975,32 @@ class Contract extends ContractElement {
 	/**
 	 * Le contrat peut-il encore faire naître une souscription : la créer, signer un brouillon,
 	 * reconduire, accepter un changement de formule, ou inviter à l'un de ces gestes. Un collectif
-	 * fermé n'en prend plus, et ce qui y est déjà signé se sert jusqu'au bout de sa saison : aucune
-	 * écriture sur l'existant ne pèse cette règle.
+	 * fermé n'en prend plus, ni un producteur qui en est parti, et ce qui est déjà signé se sert
+	 * jusqu'au bout de sa saison : aucune écriture sur l'existant ne pèse cette règle.
 	 *
-	 * La condition se lit sur le collectif du contrat, parce que les envois qui la pèsent reçoivent le
-	 * contrat posté. Elle est plus étroite que la porte des écrans de l'adhérent
+	 * La condition se lit sur le rattachement du contrat, parce que les envois qui la pèsent reçoivent
+	 * le contrat posté. Elle est plus étroite que la porte des écrans de l'adhérent
 	 * (`CustomerLib::acceptSpace()`), qui laisse entrer dans un collectif fermé celui qui y suit
 	 * encore une souscription : il y voit son contrat sans pouvoir y souscrire.
 	 */
 	public function acceptNewSubscription(): bool {
+		return ($this->getNewSubscriptionRefusal() === NULL);
+	}
 
-		$this->expects(['producer' => ['amap' => ['status']]]);
+	/** Ce qui ferme le contrat à toute souscription, la fermeture de l'AMAP avant le départ du producteur, ou `NULL`. */
+	public function getNewSubscriptionRefusal(): ?string {
 
-		return $this['producer']['amap']->active();
+		$this->expects(['producer' => ['status', 'amap' => ['status']]]);
+
+		if($this['producer']['amap']->active() === FALSE) {
+			return SubscriptionLib::REFUSED_COLLECTIVE_CLOSED;
+		}
+
+		if($this['producer']['status'] !== Producer::ACTIVE) {
+			return SubscriptionLib::REFUSED_PRODUCER_GONE;
+		}
+
+		return NULL;
 
 	}
 
@@ -923,6 +1057,15 @@ class Contract extends ContractElement {
 			Contract::SCHEDULE => TRUE,
 			Contract::SALE, Contract::WALLET, Contract::INVOICE => FALSE
 		};
+
+	}
+
+	/** Un échéancier sans échéance. */
+	public function hasScheduleUndated(): bool {
+
+		$this->expects(['paymentDates']);
+
+		return ($this->asksPaymentDates() and $this['paymentDates'] === NULL);
 
 	}
 
@@ -1386,7 +1529,8 @@ class Contract extends ContractElement {
 			// grilles sans retirer de droit. Les listes construisent l'option avant la clôture, donc
 			// l'élément porte l'option postée et encore la clôture enregistrée, et l'étape voit les deux
 			// sens d'un même envoi : éteindre l'option et vider la clôture passent ensemble. Le message
-			// distingue les trois refus sur la valeur postée et la clôture enregistrée.
+			// distingue les trois refus sur la valeur postée et la clôture enregistrée. Le compte se rejuge
+			// sous le verrou du contrat (`ContractLib::checkLocked()`).
 			->addAfterCheck('closesOrder', function(?string $subscriptionEndAt, \PropertyList $l): bool {
 
 				$l->skipIfInvalid(['subscriptionEndClosesOrder']);
@@ -1418,7 +1562,8 @@ class Contract extends ContractElement {
 		// L'option ne change plus, dans un sens comme dans l'autre, dès qu'une souscription est signée ou
 		// résiliée, comme le régime d'absence : l'allumer retirerait à l'adhérent un droit qu'il avait en
 		// signant, l'éteindre lui en donnerait un que le producteur n'a pas proposé. L'étape tourne avant
-		// l'écriture, l'élément porte encore l'option enregistrée.
+		// l'écriture, l'élément porte encore l'option enregistrée, et se rejuge sous le verrou du contrat
+		// (`ContractLib::checkLocked()`).
 		$l->property('subscriptionEndClosesOrder')
 			->addAfterCheck('signed', function(?bool $subscriptionEndClosesOrder): bool {
 
@@ -1438,7 +1583,8 @@ class Contract extends ContractElement {
 		// Le régime ne change plus dès qu'une souscription signée ou résiliée porte une absence : il dit
 		// si ces absences sont facturées, et en changer facturerait ou déduirait après coup des paniers
 		// que l'adhérent a laissés sous l'autre règle. L'étape tourne avant l'écriture, l'élément porte
-		// encore le régime enregistré.
+		// encore le régime enregistré, et se rejuge sous les verrous du contrat et de ses souscriptions
+		// (`ContractLib::checkLocked()`).
 		$l->property('absence')
 			->addAfterCheck('locked', function(?string $absence): bool {
 
@@ -1531,6 +1677,26 @@ class Contract extends ContractElement {
 				return TRUE;
 
 			})
+			// Un brouillon attend ses dates jusqu'à sa publication (`getPublishRefusals()`). Un contrat publié sans date
+			// avant cette règle garde ses autres réglages ouverts, d'où `scheduleUndated`, lu avant que le mode posté
+			// n'y soit construit (`ContractLib::prepareSettings()`).
+			->addAfterCheck('empty', function(?array $paymentDates, \PropertyList $l): bool {
+
+				if(
+					$paymentDates !== NULL or
+					$this->exists() === FALSE or
+					$this['status'] === Contract::DRAFT
+				) {
+					return TRUE;
+				}
+
+				$l->skipIfInvalid(['paymentMode']);
+
+				$this->expects(['scheduleUndated']);
+
+				return ($this['scheduleUndated'] or $this->asksPaymentDates() === FALSE);
+
+			})
 			->addAfterCheck('afterEnd', function(?array $paymentDates, \PropertyList $l): bool {
 
 				if($paymentDates === NULL) {
@@ -1542,6 +1708,14 @@ class Contract extends ContractElement {
 				$l->skipIfInvalid(['endAt']);
 
 				return (end($paymentDates) <= $this['endAt']);
+
+			})
+			// Une échéance que le contrat porte déjà reste, même passée : l'écran la reposte avec les autres réglages.
+			->addAfterCheck('past', function(?array $paymentDates): bool {
+
+				$paymentDatesBefore = $this->exists() ? ($this['paymentDates'] ?? []) : [];
+
+				return (array_any(array_diff($paymentDates ?? [], $paymentDatesBefore), fn(string $paymentDate) => $paymentDate < \Clock::date()) === FALSE);
 
 			})
 			->addAfterCheck('duplicate', fn(?array $paymentDates): bool => ($paymentDates === NULL or count(array_unique($paymentDates)) === count($paymentDates)))
@@ -1584,7 +1758,24 @@ class Contract extends ContractElement {
 			->addAfterCheck('paid', fn(string $paymentMode): bool => (
 				$this->exists() === FALSE or
 				SubscriptionPaymentLib::hasPaidByModeChange(new SubscriptionModel()->whereContract($this)->wherePaymentMode(NULL), fn() => $paymentMode, FALSE) === FALSE
-			));
+			))
+			// Ni ne perd un chèque reçu en passant à un mode sans échéances
+			// (`SubscriptionPaymentLib::getCheckReceivedByModeChange()`), rejugé de même.
+			->addAfterCheck('checkReceived', function(string $paymentMode): bool {
+
+				if($this->exists() === FALSE) {
+					return TRUE;
+				}
+
+				$cCustomer = SubscriptionPaymentLib::getCheckReceivedByModeChange(new SubscriptionModel()->whereContract($this)->wherePaymentMode(NULL), fn() => $paymentMode, FALSE);
+
+				if($cCustomer->notEmpty()) {
+					throw new \FailException('amap\Contract::paymentMode.checkReceived', ['eStructureProducer' => $this['producer']['producer'], 'cCustomer' => $cCustomer]);
+				}
+
+				return TRUE;
+
+			});
 
 		$l->property('paymentMethods')
 			->addAfterCast('integers', $integers)

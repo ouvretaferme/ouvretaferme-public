@@ -6,8 +6,8 @@ new \structure\StructurePage()
 
 		$year = GET('year', 'int');
 
-		[$export, $vatRates] = \selling\AnalyzeLib::getExportInvoices($data->e, $year);
-		array_unshift($export, new \selling\AnalyzeUi()->getExportInvoicesHeader($data->e, $vatRates));
+		[$export, $hasVat, $vatRates] = \selling\AnalyzeLib::getExportInvoices($data->e, $year);
+		array_unshift($export, new \selling\AnalyzeUi()->getExportInvoicesHeader($hasVat, $vatRates));
 
 		throw new CsvAction($export, 'factures-'.$year.'.csv');
 
@@ -18,8 +18,8 @@ new \structure\StructurePage()
 
 		$year = GET('year', 'int');
 
-		$export = \selling\AnalyzeLib::getExportSales($data->e, $year);
-		array_unshift($export, new \selling\AnalyzeUi()->getExportSalesHeader($data->e));
+		[$export, $hasVat] = \selling\AnalyzeLib::getExportSales($data->e, $year);
+		array_unshift($export, new \selling\AnalyzeUi()->getExportSalesHeader($hasVat));
 
 		throw new CsvAction($export, 'ventes-'.$year.'.csv');
 
@@ -30,8 +30,8 @@ new \structure\StructurePage()
 
 		$year = GET('year', 'int');
 
-		$export = \selling\AnalyzeLib::getExportItems($data->e, $year);
-		array_unshift($export, new \selling\AnalyzeUi()->getExportItemsHeader($data->e));
+		[$export, $hasVat] = \selling\AnalyzeLib::getExportItems($data->e, $year);
+		array_unshift($export, new \selling\AnalyzeUi()->getExportItemsHeader($data->e, $hasVat));
 
 		throw new CsvAction($export, 'articles-'.$year.'.csv');
 
@@ -53,15 +53,18 @@ new \structure\StructurePage()
 
 		$data->eStructure = $data->e;
 
-		if(get_exists('reset')) {
-			\selling\CsvLib::resetPrices($data->eStructure);
-		}
-
 		$data->data = \selling\CsvLib::getPrices($data->eStructure);
 
 		throw new ViewAction($data, $data->data ? ':importPriceFile' : NULL);
 
 	}, validate: ['canManage', 'acceptImportExport'])
+	->write('doResetPrices', function($data) {
+
+		\selling\CsvLib::resetPrices($data->e);
+
+		throw new RedirectAction('/selling/csv:importPrices?id='.$data->e['id']);
+
+	}, addValidate: ['canManage', 'acceptImportExport'])
 	->write('doImportPrices', function($data) {
 
 		$fw = new FailWatch();
@@ -101,15 +104,18 @@ new \structure\StructurePage()
 		$data->eStructure = $data->e;
 		$data->eStructure['hasCustomersDoc'] = ($data->eStructure->isAmap() === FALSE or \amap\AmapSetting::isEnabled(\user\ConnectionLib::getOnline()));
 
-		if(get_exists('reset')) {
-			\selling\CsvLib::resetCustomers($data->eStructure);
-		}
-
 		$data->data = \selling\CsvLib::getCustomers($data->eStructure);
 
 		throw new DynamicAction($data, $data->data ? ':importCustomerFile' : NULL);
 
 	}, validate: ['canManage', 'acceptImportExport', 'acceptNewCustomer'])
+	->write('doResetCustomers', function($data) {
+
+		\selling\CsvLib::resetCustomers($data->e);
+
+		throw new RedirectAction('/selling/csv:importCustomers?id='.$data->e['id']);
+
+	}, addValidate: ['canManage', 'acceptImportExport', 'acceptNewCustomer'])
 	->write('doImportCustomers', function($data) {
 
 		$fw = new FailWatch();

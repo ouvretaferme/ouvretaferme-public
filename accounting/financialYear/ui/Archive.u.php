@@ -79,8 +79,8 @@ Class ArchiveUi {
 
 		$h = '<div class="util-block-info">';
 		$h .= '<p>'.($isCashReceipts ?
-			s("Les archives de votre livre des recettes peuvent être communiquées à l'administration fiscale en cas de contrôle ou être utilisées pour vos analyses personnelles.") :
-			s("Les archives de vos données de comptabilité peuvent être communiquées à l'administration fiscale en cas de contrôle ou être utilisées pour vos analyses personnelles.")).'</p>';
+			s("Vous pouvez communiquer les archives de votre livre des recettes à l'administration fiscale en cas de contrôle, ou vous en servir pour vos analyses personnelles.") :
+			s("Vous pouvez communiquer les archives de vos données de comptabilité à l'administration fiscale en cas de contrôle, ou vous en servir pour vos analyses personnelles.")).'</p>';
 		$h .= '</div>';
 
 		if($cArchive->empty()) {
@@ -88,78 +88,80 @@ Class ArchiveUi {
 			return $h;
 		}
 
-		$h .= '<div class="util-overflow-md">';
+		$period = $isCashReceipts ? s("Année") : s("Exercice");
 
-			$h .= '<table class="tr-even">';
-				$h .= '<thead>';
+		$h .= '<table class="util-table-stack util-table-stack-bands util-table-stack-md-down util-table-stack-headed util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th class="td-min-content text-center util-table-stack-table-only">'.s("Archive").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.$period.'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">';
+						$h .= '<span class="util-table-stack-table-only">'.s("Début").'</span>';
+						$h .= '<span class="util-table-stack-card-only">'.s("Période").'</span>';
+						$h .= \main\DesignUi::getHeadBelow(implode(' · ', [s("Archive"), $period, s("Création")]));
+					$h .= '</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Fin").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Créée le").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Création").'</th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			foreach($cArchive as $eArchive) {
+
+				$h .= '<tbody>';
 					$h .= '<tr>';
-						$h .= '<th class="td-min-content text-center">'.s("Archive").'</th>';
-						$h .= '<th>'.($isCashReceipts ? s("Année") : s("Exercice")).'</th>';
-						$h .= '<th>'.s("Début").'</th>';
-						$h .= '<th>'.s("Fin").'</th>';
-						$h .= '<th>'.s("Généré").'</th>';
-						$h .= '<th>'.s("Génération").'</th>';
-						$h .= '<th></th>';
+						$h .= '<td class="text-center td-min-content util-table-stack-dot">';
+							$h .= '<span class="badge badge-reference">'.$eArchive['id'].'</span>';
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-dot">';
+							$h .= FinancialYearUi::getYear($eArchive['financialYear']);
+						$h .= '</td>';
+						$h .= '<td class="util-list-subject">';
+							$h .= \util\DateUi::numeric($eArchive['from']);
+							$h .= '<span class="util-table-stack-card-only"> '.s("au {date}", ['date' => \util\DateUi::numeric($eArchive['to'])]).'</span>';
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-table-only">';
+							$h .= \util\DateUi::numeric($eArchive['to']);
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-dot">';
+							$h .= \util\DateUi::numeric($eArchive['createdAt'], \util\DateUi::DATE_HOUR_MINUTE);
+						$h .= '</td>';
+						$h .= '<td>';
+							$h .= match($eArchive['reason']) {
+								Archive::MANUAL => s("Manuelle"),
+								Archive::CLOSING => s("À la clôture"),
+							};
+						$h .= '</td>';
 					$h .= '</tr>';
-				$h .= '</thead>';
 
-
-				foreach($cArchive as $eArchive) {
-
-					$h .= '<tbody>';
+					if($eArchive['cDocument']->notEmpty()) {
 						$h .= '<tr>';
-							$h .= '<td class="text-center td-min-content">';
-								$h .= '<span class="badge badge-reference">'.$eArchive['id'].'</span>';
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= FinancialYearUi::getYear($eArchive['financialYear']);
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= \util\DateUi::numeric($eArchive['from']);
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= \util\DateUi::numeric($eArchive['to']);
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= \util\DateUi::numeric($eArchive['createdAt'], \util\DateUi::DATE_HOUR_MINUTE);
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= match($eArchive['reason']) {
-									Archive::MANUAL => s("Manuelle"),
-									Archive::CLOSING => s("À la clôture"),
-								};
+							$h .= '<td></td>';
+							$h .= '<td colspan="5" class="util-table-stack-block">';
+								$h .= '<table class="archive-documents-table tr-hover util-table-stack util-table-stack-bands util-table-stack-md-down util-table-stack-inset">';
+									foreach($eArchive['cDocument'] as $eArchiveDocument) {
+
+										$h .= '<tr>';
+											$h .= '<td class="td-min-content text-center util-table-stack-table-only">'.\Asset::icon('arrow-return-right').'</td>';
+											$h .= '<td class="util-list-subject">'.new ArchiveDocumentUi()->getTypeName($eArchiveDocument['type']).'</td>';
+											$h .= '<td class="util-table-stack-below">';
+												$h .= '<span class="util-annotation">'.$eArchiveDocument['sha256'].'</span>';
+											$h .= '</td>';
+											$h .= '<td class="td-min-content util-table-stack-action">';
+												$h .= '<a href="'.\structure\StructureUi::urlConnected('/financialYear/archives:get').'&id='.$eArchiveDocument['id'].'" data-ajax-download data-waiter class="btn btn-outline-primary">'.s("Télécharger").'</a>';
+											$h .= '</td>';
+										$h .= '</tr>';
+
+									}
+								$h .= '</table>';
 							$h .= '</td>';
 						$h .= '</tr>';
+					}
 
-						if($eArchive['cDocument']->notEmpty()) {
-							$h .= '<tr>';
-								$h .= '<td></td>';
-								$h .= '<td colspan="5">';
-									$h .= '<table class="archive-documents-table tr-hover">';
-										foreach($eArchive['cDocument'] as $eArchiveDocument) {
-
-											$h .= '<tr>';
-												$h .= '<td class="td-min-content text-center">'.\Asset::icon('arrow-return-right').'</td>';
-												$h .= '<td>'.new ArchiveDocumentUi()->getTypeName($eArchiveDocument['type']).'</td>';
-												$h .= '<td>';
-													$h .= '<span class="util-annotation">'.$eArchiveDocument['sha256'].'</span>';
-												$h .= '</td>';
-												$h .= '<td class="td-min-content">';
-													$h .= '<a href="'.\structure\StructureUi::urlConnected('/financialYear/archives:get').'&id='.$eArchiveDocument['id'].'" data-ajax-download data-waiter class="btn btn-outline-primary">'.s("Télécharger").'</a>';
-												$h .= '</td>';
-											$h .= '</tr>';
-
-										}
-									$h .= '</table>';
-								$h .= '</td>';
-							$h .= '</tr>';
-						}
-
-					$h .= '</tbody>';
-				}
-			$h .= '</table>';
-
-		$h .= '</div>';
+				$h .= '</tbody>';
+			}
+		$h .= '</table>';
 
 		return $h;
 

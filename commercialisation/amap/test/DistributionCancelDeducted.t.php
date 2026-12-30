@@ -48,7 +48,8 @@ class DistributionCancelDeductedTest extends SubscriptionFixtureTest {
 
 		$eDistributionPanel = $this->withYear($cDistributionCanceled->first());
 		DutyLib::fillWithdrawn($eDistributionPanel);
-		DistributionLib::fillNotified($eDistributionPanel);
+		DistributionLib::fillSalesAttached(new \Collection([$eDistributionPanel]));
+		DistributionLib::fillNotified($eDistributionPanel, new \Collection([$eDistributionPanel['id'] => $eDistributionPanel]));
 		DistributionLib::fillCancelContracts($eDistributionPanel, $cSubscriptionDistributionDeducted, new \Collection());
 		$eDistributionPanel['origin'] = NULL;
 
@@ -164,7 +165,7 @@ class DistributionCancelDeductedTest extends SubscriptionFixtureTest {
 
 		$this->assertWaitsForTheLock(
 			'\\amap\\DistributionLib::lockForCancelCollection(\\amap\\DistributionLib::getByIds(['.$eDistributionFirst['id'].']));',
-			fn() => DistributionLib::lockForCancelCollection(DistributionLib::getByIds([$eDistributionSecond['id']])),
+			fn() => $this->lockAsCaller(fn() => DistributionLib::lockForCancelCollection(DistributionLib::getByIds([$eDistributionSecond['id']]))),
 			'l\'annulation d\'une autre date de la même AMAP n\'attend pas la première'
 		);
 

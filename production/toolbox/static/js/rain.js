@@ -9,6 +9,7 @@ class ToolboxRain {
 		const form = field.closest('form');
 
 		new Ajax.Query(form)
+			.latest('toolbox-rain')
 			.url('/toolbox/rain:day')
 			.body(new FormData(form))
 			.fetch();

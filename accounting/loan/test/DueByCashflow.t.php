@@ -364,7 +364,7 @@ class DueByCashflowTest extends \account\AccountingTest {
 
 		$this->assertEquals('66120000', $this->getPatternLabels($eLoan, $due)[1], 'la trame livrée, sans écriture');
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		foreach([['16400000', '164'], ['66110000', '6611']] as [$accountLabel, $accountNumber]) {
 

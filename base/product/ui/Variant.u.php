@@ -15,12 +15,15 @@ namespace product;
  */
 class VariantUi {
 
+	/** Les prix d'une famille qui tiennent sur une rangée au téléphone, sous une tête qui les nomme. */
+	private const UNIFY_HEAD_MAX = 5;
+
 	public function __construct() {
 
 		\Asset::css('product', 'product.css');
 		// Déclarée écran par écran, comme \website\ManageUi le fait : le cadriciel la porte
 		// (framework/util/static/lib/), aucune page ne la charge globalement
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 		\Asset::js('product', 'variant.js');
 
 	}
@@ -172,8 +175,8 @@ class VariantUi {
 	}
 
 	/**
-	 * La section Variantes de la fiche d'un principal, dans son onglet : grille
-	 * sur grand écran, cartes sous 767 px, lien d'ajout en pied. Le principal
+	 * La section Variantes de la fiche d'un principal, dans son onglet : une grille,
+	 * que le téléphone lit comme la liste des produits, lien d'ajout en pied. Le principal
 	 * n'y figure pas : il ne se vend plus, la grille ne porte que les lignes
 	 * vendables (décision du 01/09).
 	 */
@@ -199,19 +202,10 @@ class VariantUi {
 
 		$h = '<div id="product-variants" data-product="'.$eProduct['id'].'"'.($sortable ? ' onrender="ProductVariant.initSort(this)"' : '').'>';
 
-			$h .= '<div class="hide-sm-down">';
-				$h .= $this->getTable($eProduct, $cProductVariant, $withPrivate, $withPro, $sortable);
-				if($addActions) {
-					$h .= '<div class="mt-1 product-variant-add-actions">';
-						$h .= self::getAddActions($eProduct);
-					$h .= '</div>';
-				}
-			$h .= '</div>';
-
-			$h .= $this->getCards($eProduct, $cProductVariant, $withPrivate, $withPro, $sortable);
+			$h .= $this->getTable($eProduct, $cProductVariant, $withPrivate, $withPro, $sortable);
 
 			if($addActions) {
-				$h .= '<div class="hide-md-up mt-1 product-variant-add-actions">';
+				$h .= '<div class="mt-1 product-variant-add-actions">';
 					$h .= self::getAddActions($eProduct);
 				$h .= '</div>';
 			}
@@ -241,17 +235,38 @@ class VariantUi {
 
 	private function getTable(Product $eProduct, \Collection $cProductVariant, bool $withPrivate, bool $withPro, bool $sortable = FALSE): string {
 
-		// Le cadre défile à toute largeur parce que la grille ne paraît qu'à partir de 768 px, où
+		// Au téléphone, la grille se lit comme la liste des produits : les deux prix au bout du rang, ou le seul que la
+		// famille vend, et sous le nom ce que la tête nomme
+		$detail = [s("Unité")];
+
+		if($cProductVariant->match(fn($eProductVariant) => ProductUi::getCompareStock($eProductVariant) !== '')) {
+			$detail[] = s("Stock");
+		}
+
+		if($cProductVariant->match(fn($eProductVariant) => $eProductVariant['reference'] !== NULL)) {
+			$detail[] = s("Référence");
+		}
+
+		$prices = array_keys(array_filter(['private' => $withPrivate, 'pro' => $withPro]));
+		$headPrices = array_map(fn(string $for) => ProductUi::getCompareHeadPrice($eProduct['structure'], $for), $prices);
+
+		// La poignée, sur la largeur d'une cible, tient lieu du retrait du rang devant l'image
+		$lead = $sortable ? 'calc(var(--touch-target) + 2.5rem - var(--space-md))' : '2.5rem';
+
+		// Le cadre défile à toute largeur parce que la grille n'en a une qu'à partir de 768 px, où
 		// util-overflow-md ne défile plus et où util-overflow-lg imposerait à la table la largeur
 		// de son seuil. Un cadre qui défile garde dans sa boîte la marge basse de ce qu'il contient,
 		// donc la marge passe de la table au cadre, où elle se fond avec la marge haute du pied.
 		$h = '<div class="util-overflow mb-1">';
 			// Le conteneur triable est la table elle-même : ses éléments sont les <tbody> des
 			// variantes, un par ligne, et le <thead> en est exclu par le sélecteur draggable
-			$h .= '<table class="tbody-even mb-0"'.($sortable ? ' data-variant-sort' : '').'>';
+			$h .= '<table class="tbody-even mb-0 util-table-stack util-list-cards util-table-compare util-table-compare-open" style="--util-table-stack-lead: '.$lead.'"'.($sortable ? ' data-variant-sort' : '').'>';
 
 				$h .= '<thead>';
-					 $h .= '<tr>';
+
+					$h .= \main\DesignUi::getCompareHead(s("Nom de la variante"), $headPrices[0] ?? '', implode('&nbsp;· ', $detail), $headPrices[1] ?? '');
+
+					$h .= '<tr>';
 						$h .= '<th class="td-min-content"></th>';
 						$h .= '<th class="td-vignette"></th>';
 						$h .= '<th>'.s("Nom de la variante").'</th>';
@@ -283,27 +298,70 @@ class VariantUi {
 
 	private function getVariantRow(Product $eProduct, Product $eProductVariant, bool $withPrivate, bool $withPro, bool $sortable = FALSE): string {
 
-		// Le centrage se pose sur le corps de la ligne et non sur la table, qui centrerait aussi les
-		// en-têtes que le socle cale en bas.
-		$h = '<tbody class="td-vertical-align-middle" data-variant-id="'.$eProductVariant['id'].'"><tr class="'.($eProductVariant['status'] === Product::INACTIVE ? 'tr-disabled' : '').'">';
+		$menu = $this->getVariantMenu($eProduct, $eProductVariant);
 
-			$h .= '<td class="td-min-content">'.($sortable ? \main\DesignUi::getDragHandle() : '').'</td>';
-			$h .= '<td class="td-vignette">'.new \media\ProductVignetteUi()->getCamera($eProductVariant, size: '3.5rem').'</td>';
-			$h .= '<td class="product-item-name">'.$eProductVariant->quick('name', $eProductVariant->getName('html')).'</td>';
-			$h .= '<td class="product-variant-quick">'.$eProductVariant->quick('reference', self::getReference($eProductVariant)).'</td>';
-			$h .= '<td class="product-item-unit">'.$eProductVariant->quick('unit', self::getUnit($eProductVariant)).'</td>';
+		$classes = 'util-table-stack-lead';
+
+		// Au téléphone, un toucher du rang ouvre le menu de sa roue, que n'a pas qui ne modifie pas la variante
+		if($menu !== '') {
+			$classes .= ' util-table-row-open';
+		}
+
+		if($eProductVariant['status'] === Product::INACTIVE) {
+			$classes .= ' tr-disabled';
+		}
+
+		$vignette = new \media\ProductVignetteUi();
+
+		// Le centrage se pose sur le corps de la ligne et non sur la table, qui centrerait aussi les
+		// en-têtes que le socle cale en bas. L'ordre des variantes se lit sur ce corps, et sur lui seul (variant.js).
+		$h = '<tbody class="td-vertical-align-middle" data-variant-id="'.$eProductVariant['id'].'"><tr id="product-row-'.$eProductVariant['id'].'" class="'.$classes.'">';
+
+			// L'image suit la poignée dans sa cellule au téléphone, où elle n'a pas de colonne à elle
+			$h .= '<td class="td-min-content">';
+				$h .= $sortable ? \main\DesignUi::getDragHandle() : '';
+				$h .= '<div class="util-table-stack-card-only">'.$vignette->getCamera($eProductVariant, size: '2.5rem').'</div>';
+			$h .= '</td>';
+			$h .= '<td class="td-vignette util-table-stack-table-only">'.$vignette->getCamera($eProductVariant, size: '3.5rem').'</td>';
+
+			$h .= '<td class="product-item-name">';
+
+				$h .= '<div class="util-list-subject">'.$eProductVariant->quick('name', $eProductVariant->getName('html')).'</div>';
+				$h .= ProductUi::getCompareDetail($eProductVariant, ProductUi::getCompareStock($eProductVariant, link: TRUE), ['reference', 'packaging', 'additional']);
+
+				// L'espace reste sans badge : `doUpdateStatus` pose le sien après lui (product.v.php)
+				$h .= ' ';
+
+				if($eProductVariant['status'] === Product::INACTIVE) {
+					$h .= ProductUi::getDisabledBadge();
+				}
+
+			$h .= '</td>';
+
+			$h .= '<td class="product-variant-quick util-table-stack-table-only">'.$eProductVariant->quick('reference', self::getReference($eProductVariant)).'</td>';
+			$h .= '<td class="product-item-unit util-table-stack-table-only">'.$eProductVariant->quick('unit', self::getUnit($eProductVariant)).'</td>';
 			// Chaque variante tient son propre stock : celle qui n'en tient aucun le dit par la
 			// croix des prix plutôt que par un vide.
-			$h .= '<td class="product-item-stock">'.($eProductVariant->acceptStock() ? StockUi::link($eProductVariant, 'color-text') : \Asset::icon('x')).'</td>';
+			$h .= '<td class="product-item-stock util-table-stack-table-only">'.($eProductVariant->acceptStock() ? StockUi::link($eProductVariant, 'color-text') : \Asset::icon('x')).'</td>';
 			if($withPrivate) {
-				$h .= '<td class="text-end t-highlight product-variant-quick">'.$eProductVariant->quick('privatePrice', self::getPrice($eProductVariant, 'private')).'</td>';
+				$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.self::getRowPrice($eProductVariant, 'private').'</td>';
 			}
 			if($withPro) {
-				$h .= '<td class="text-end t-highlight product-variant-quick">'.$eProductVariant->quick('proPrice', self::getPrice($eProductVariant, 'pro')).'</td>';
+				$h .= '<td class="text-end t-highlight '.($withPrivate ? 'util-table-compare-before color-text' : 'util-table-stack-action util-table-stack-action-text').'">'.self::getRowPrice($eProductVariant, 'pro').'</td>';
 			}
-			$h .= '<td class="util-annotation">'.self::getInfosSummary($eProductVariant).'</td>';
-			$h .= '<td class="text-center">'.new ProductUi()->toggle($eProductVariant).'</td>';
-			$h .= '<td class="text-end">'.$this->getVariantMenu($eProduct, $eProductVariant).'</td>';
+			$h .= '<td class="util-annotation util-table-stack-table-only">'.self::getInfosSummary($eProductVariant).'</td>';
+			$h .= '<td class="text-center util-table-stack-table-only">'.new ProductUi()->toggle($eProductVariant).'</td>';
+
+			// En prix commun, la fiche écrit ces conditions avec les prix de la famille
+			$conditions = ($eProduct['priceMode'] === Product::VARIANT) ? self::getConditions($eProductVariant) : [];
+
+			if($conditions !== []) {
+				$h .= '<td class="util-annotation util-table-row-detail util-table-stack-card-only">'.implode('&nbsp;· ', $conditions).'</td>';
+			}
+
+			$h .= \main\DesignUi::getListSwipe(new ProductUi()->getSwipe($eProductVariant));
+
+			$h .= '<td class="text-end util-table-stack-action">'.$menu.'</td>';
 
 		$h .= '</tr></tbody>';
 
@@ -311,61 +369,53 @@ class VariantUi {
 
 	}
 
-	private function getCards(Product $eProduct, \Collection $cProductVariant, bool $withPrivate, bool $withPro, bool $sortable = FALSE): string {
+	/**
+	 * Un prix d'une variante, au bureau puis au téléphone, qui l'écrit comme la liste des produits. Chacun ouvre sa saisie à sa
+	 * façon (`ProductUi::getComparePrice()`).
+	 */
+	private static function getRowPrice(Product $eProductVariant, string $type): string {
 
-		$h = '<div class="util-cards util-cards-1 hide-md-up"'.($sortable ? ' data-variant-sort' : '').'>';
-
-			foreach($cProductVariant as $eProductVariant) {
-
-				$h .= '<div class="util-deck'.($eProductVariant['status'] === Product::INACTIVE ? ' product-variant-card-disabled' : '').'" data-variant-id="'.$eProductVariant['id'].'">';
-					$h .= \main\DesignUi::getDeckHeadVisual(
-						$sortable ? \main\DesignUi::getDragHandle() : '',
-						$eProductVariant->quick('name', $eProductVariant->getName('html')),
-						aside: $this->getVariantMenu($eProduct, $eProductVariant)
-					);
-					$h .= '<div class="util-deck-content">';
-						$h .= '<dl class="util-presentation">';
-							$h .= '<dt>'.s("Unité").'</dt><dd>'.$eProductVariant->quick('unit', self::getUnit($eProductVariant)).'</dd>';
-							$h .= '<dt>'.s("Stock").'</dt><dd>'.($eProductVariant->acceptStock() ? StockUi::link($eProductVariant) : \Asset::icon('x')).'</dd>';
-							if($withPrivate or $withPro) {
-
-								$types = array_keys(array_filter(['private' => $withPrivate, 'pro' => $withPro]));
-
-								// Une même absence se dit une fois : quand aucun des prix montrés n'est posé, la
-								// carte ne garde que la saisie rapide du premier, plutôt que deux tirets séparés
-								// d'un point. La grille, elle, a une colonne par prix.
-								$present = array_filter($types, fn(string $type) => $eProductVariant[$type] === FALSE or $eProductVariant[$type.'Price'] !== NULL);
-
-								if($present === []) {
-									$types = array_slice($types, 0, 1);
-								}
-
-								$prices = array_map(fn(string $type) => $eProductVariant->quick($type.'Price', self::getPrice($eProductVariant, $type)), $types);
-
-								$h .= '<dt>'.s("Prix").'</dt><dd>'.implode(' · ', $prices).'</dd>';
-
-							}
-							// La carte porte les mêmes lignes que la grille en toutes circonstances :
-							// le tiret de none() remplit un dd qui serait resté vide, ce qui écarte du
-							// même geste le « / » que component.css y substituerait
-							// (dl.util-presentation dt:not(:empty) + dd:empty:before).
-							$h .= '<dt>'.s("Infos").'</dt><dd class="font-sm">'.self::getInfosSummary($eProductVariant).'</dd>';
-							$h .= '<dt>'.s("Référence").'</dt><dd class="product-variant-quick product-variant-reference">'.$eProductVariant->quick('reference', self::getReference($eProductVariant)).'</dd>';
-							$h .= '<dt>'.s("Activé").'</dt><dd>'.new ProductUi()->toggle($eProductVariant, 'card').'</dd>';
-						$h .= '</dl>';
-					$h .= '</div>';
-				$h .= '</div>';
-
-			}
-
-		$h .= '</div>';
+		$h = '<div class="product-variant-quick util-table-stack-table-only">'.$eProductVariant->quick($type.'Price', self::getPrice($eProductVariant, $type)).'</div>';
+		$h .= '<span class="util-table-stack-card-only">'.ProductUi::getComparePrice($eProductVariant, $type, quick: TRUE).'</span>';
 
 		return $h;
 
 	}
 
 	/**
-	 * Le menu d'engrenage d'une ligne de variante. `$eProduct` est le principal de la
+	 * Ce qui complète les prix d'une variante, que le bureau écrit sous chacun ou sous son nom, et le téléphone au bas de son
+	 * rang : ses paliers, dont le premier de chaque public le nomme, l'absence de remise, et le hors taxes d'un prix pro saisi
+	 * toutes taxes comprises. Celui-ci vient en dernier : devant les paliers, il les ferait lire hors taxes. Vide pour la
+	 * plupart des variantes.
+	 */
+	private static function getConditions(Product $eProductVariant): array {
+
+		$conditions = [];
+
+		foreach(['private' => s("Particulier"), 'pro' => s("Pro")] as $for => $label) {
+
+			$packaging = ($for === 'pro') ? $eProductVariant['proPackaging'] : NULL;
+
+			foreach(ProductUi::getEffectivePriceStepsDisplayed($eProductVariant, $for) as $position => $step) {
+				$conditions[] = ($position === 0 ? $label.' ' : '').ProductUi::getVolumeText($step, $eProductVariant['unit'], $packaging);
+			}
+
+		}
+
+		if($eProductVariant['discountable'] === FALSE) {
+			$conditions[] = s("Pas de remise");
+		}
+
+		if($eProductVariant['proPrice'] !== NULL and $eProductVariant->isProPriceIncluding()) {
+			$conditions[] = s("Pro {value} HT", \util\TextUi::money($eProductVariant['proPrice']));
+		}
+
+		return $conditions;
+
+	}
+
+	/**
+	 * Le menu d'engrenage d'une ligne de variante, que le rang entier ouvre au téléphone. `$eProduct` est le principal de la
 	 * famille : c'est lui qui porte `priceMode`, jamais la variante (retour du 2026-09-04).
 	 */
 	private function getVariantMenu(Product $eProduct, Product $eProductVariant): string {
@@ -375,6 +425,13 @@ class VariantUi {
 		}
 
 		$items = '<a href="/product/product:update?id='.$eProductVariant['id'].'" class="dropdown-item">'.s("Modifier la variante").'</a>';
+
+		// Au bureau, le stock et l'état se règlent dans leur colonne : le CSS ne fait pas une ligne de menu d'une cellule
+		if($eProductVariant->canStock() and $eProductVariant->acceptStock()) {
+			$items .= '<a href="/product/stock:update?id='.$eProductVariant['id'].'" class="dropdown-item hide-md-up">'.s("Modifier le stock").'</a>';
+		}
+
+		$items .= self::getMenuStatus($eProductVariant);
 
 		if(\structure\StructureSetting::hasCommercialisationApp()) {
 			$items .= \selling\ProductUi::getVariantEntries($eProduct, $eProductVariant);
@@ -425,7 +482,20 @@ class VariantUi {
 			$items .= '<div class="dropdown-divider"></div>'.$stock;
 		}
 
-		return \main\DesignUi::getGear($items, encode($eProductVariant->getName()));
+		return \main\DesignUi::getGear($items, encode($eProductVariant->getName()), rowMenu: TRUE);
+
+	}
+
+	/**
+	 * L'état d'une variante dans le menu de son rang, au téléphone, où l'interrupteur part. La réponse de `doUpdateStatus` le
+	 * remplace : il ne lit que `id` et `status`.
+	 */
+	public static function getMenuStatus(Product $eProductVariant): string {
+
+		$isActive = ($eProductVariant['status'] === Product::ACTIVE);
+
+		// Même exception que « Modifier le stock » (getVariantMenu())
+		return '<a id="product-menu-status-'.$eProductVariant['id'].'" data-ajax="/product/product:doUpdateStatus" post-id="'.$eProductVariant['id'].'" post-status="'.($isActive ? Product::INACTIVE : Product::ACTIVE).'" class="dropdown-item hide-md-up">'.($isActive ? s("Désactiver la variante") : s("Activer la variante")).'</a>';
 
 	}
 
@@ -437,7 +507,7 @@ class VariantUi {
 		};
 
 		if($sold === FALSE) {
-			return '<span class="color-muted">'.\Asset::icon('x').'</span>';
+			return '<div class="util-quick-value"><span class="color-muted">'.\Asset::icon('x').'</span></div>';
 		}
 
 		$price = match($type) {
@@ -451,7 +521,7 @@ class VariantUi {
 
 		if($type === 'pro') {
 			$taxes = $eProduct['structure']->conf()['hasVat'] ? ' <span class="util-annotation">'.ProductUi::getProTaxes($eProduct).'</span>' : '';
-			return ProductUi::getProPriceValue($eProduct, $price, $taxes);
+			return '<div class="util-quick-value">'.ProductUi::getProPriceValue($eProduct, $price, $taxes).'</div>';
 		}
 
 		$h = \util\TextUi::money($price);
@@ -460,7 +530,7 @@ class VariantUi {
 			$h .= ' <span class="util-annotation">'.ProductUi::getTaxes($type).'</span>';
 		}
 
-		return $h;
+		return '<div class="util-quick-value">'.$h.'</div>';
 
 	}
 
@@ -488,7 +558,7 @@ class VariantUi {
 
 	private static function getReference(Product $eProduct): string {
 
-		return ($eProduct['reference'] === NULL) ? self::getEmptyValue() : encode($eProduct['reference']);
+		return ($eProduct['reference'] === NULL) ? self::getEmptyValue() : '<div class="util-quick-value">'.encode($eProduct['reference']).'</div>';
 
 	}
 
@@ -524,6 +594,8 @@ class VariantUi {
 	 * pour la même raison : copié à l'activation des variantes, c'est un champ de variante qui
 	 * peut diverger d'une ligne à l'autre, pas une caractéristique de la famille (retour du
 	 * 2026-09-03, capture « Ail frais » — « Autour de 170 g » descendu depuis une variante).
+	 *
+	 * Au téléphone, l'origine se lit sous le nom, devant le bouton qui déplie les variantes.
 	 */
 	public static function getListFamilyName(Product $eProduct, bool $displayStock, string $displayColumn): string {
 
@@ -531,24 +603,24 @@ class VariantUi {
 
 			$h .= '<div>';
 
-				if($eProduct->canWrite()) {
-					$h .= '<a href="'.ProductUi::url($eProduct).'" class="product-item-label-name util-list-subject">'.$eProduct->getName('html').'</a>';
-				} else {
-					$h .= '<span class="product-item-label-name util-list-subject">'.$eProduct->getName('html').'</span>';
+				$h .= ProductUi::getLabelName($eProduct, card: TRUE).' ';
+
+				if($eProduct['origin'] !== NULL) {
+					$h .= '<span class="util-annotation util-table-stack-card-only">'.encode($eProduct['origin']).'&nbsp;· </span>';
 				}
 
-				$h .= ' '.self::getListVariantsToggle($eProduct, $displayStock, $displayColumn);
+				$h .= self::getListVariantsToggle($eProduct, $displayStock, $displayColumn);
 
 			$h .= '</div>';
 
-			$h .= ProductUi::getMarksLogos($eProduct, '1.5rem');
+			$h .= ProductUi::getLabelMarks($eProduct, card: TRUE);
 
 		$h .= '</div>';
 
 		$details = ProductUi::getDetails($eProduct, ['reference', 'origin']);
 
 		if($details) {
-			$h .= '<div class="product-item-infos">'.implode(' | ', $details).'</div>';
+			$h .= '<div class="product-item-infos util-table-stack-table-only">'.implode(' | ', $details).'</div>';
 		}
 
 		return $h;
@@ -580,6 +652,8 @@ class VariantUi {
 	 * voit. Un seul lien obligerait la réponse ajax à réécrire son propre déclencheur, ou le
 	 * repli à fabriquer du HTML en JS.
 	 *
+	 * Au téléphone, util-table-compare-fold le lit en lien, à la suite de la seconde ligne du rang.
+	 *
 	 * `stock` et `column` voyagent dans la requête parce que le nombre de colonnes de la table
 	 * est décidé sur toute la page (`ProductUi::getList()`) et qu'une sous-ligne qui n'en
 	 * porterait pas autant décalerait la table. C'est le serveur qui a écrit ces valeurs dans
@@ -590,11 +664,11 @@ class VariantUi {
 		$url = '/product/variant:list?id='.$eProduct['id'].'&stock='.(int)$displayStock.'&column='.$displayColumn;
 		$count = p("{value} variante", "{value} variantes", $eProduct['variants']);
 
-		$h = '<a class="btn btn-outline-primary btn-sm product-family-toggle product-family-expand" href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'variants', $eProduct['id'], FALSE).'" data-ajax="'.$url.'" data-ajax-method="get">';
+		$h = '<a class="btn btn-outline-primary btn-sm product-family-toggle product-family-expand util-table-compare-fold" '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'variants', $eProduct['id'], FALSE)).' '.attr('data-ajax', $url).' data-ajax-method="get">';
 			$h .= $count.' '.\Asset::icon('chevron-down');
 		$h .= '</a>';
 
-		$h .= '<a class="btn btn-outline-primary btn-sm product-family-toggle product-family-collapse" onclick="ProductVariant.collapseFamily(this)">';
+		$h .= '<a class="btn btn-outline-primary btn-sm product-family-toggle product-family-collapse util-table-compare-fold" onclick="ProductVariant.collapseFamily(this)">';
 			$h .= $count.' '.\Asset::icon('chevron-up');
 		$h .= '</a>';
 
@@ -608,26 +682,20 @@ class VariantUi {
 	 * `additional` est justement le champ que getListFamilyName() refuse à la ligne de tête
 	 * parce qu'il est propre à chaque variante : c'est ici qu'il distingue (D4, validé le 29/08).
 	 *
-	 * $includeUnit pour l'appelant qui n'a pas de colonne Unité, ou qui la cache : la liste des produits
-	 * a la sienne au bureau (`td.product-item-unit`) et redit l'unité sur la ligne du nom au téléphone,
-	 * par `$unitClass`, la table des catalogues n'en a pas et y remplace le prix d'une
-	 * sous-ligne rattachée par « = » — sans cela l'unité, seule différence entre deux variantes
-	 * homonymes, n'y paraîtrait nulle part.
+	 * $includeUnit pour l'appelant qui n'a pas de colonne Unité : la table des catalogues remplace par « = » le prix
+	 * d'une sous-ligne rattachée, et l'unité, seule différence entre deux variantes homonymes, n'y serait nulle part.
+	 * $card comme dans `ProductUi::getInfos()`.
 	 */
-	public static function getListVariantName(Product $eProductVariant, bool $includeUnit = FALSE, string $unitClass = ''): string {
+	public static function getListVariantName(Product $eProductVariant, bool $includeUnit = FALSE, bool $card = FALSE): string {
 
 		$h = '<div class="product-item-label product-variant-name">';
 
 			$h .= '<div>';
 
-				if($eProductVariant->canWrite()) {
-					$h .= '<a href="'.ProductUi::url($eProductVariant).'" class="product-item-label-name util-list-subject">'.$eProductVariant->getName('html').'</a>';
-				} else {
-					$h .= '<span class="product-item-label-name util-list-subject">'.$eProductVariant->getName('html').'</span>';
-				}
+				$h .= ProductUi::getLabelName($eProductVariant, card: $card);
 
-				if($includeUnit and $eProductVariant['unit']->notEmpty()) {
-					$h .= '<span class="product-item-label-unit '.$unitClass.'">'.UnitUi::getSingular($eProductVariant['unit']).'</span>';
+				if($includeUnit) {
+					$h .= ProductUi::getLabelUnit($eProductVariant, $card);
 				}
 
 			$h .= '</div>';
@@ -637,7 +705,7 @@ class VariantUi {
 		$details = ProductUi::getDetails($eProductVariant, ['reference', 'additional']);
 
 		if($details) {
-			$h .= '<div class="product-item-infos product-variant-name">'.implode(' | ', $details).'</div>';
+			$h .= '<div class="product-item-infos product-variant-name'.($card ? ' util-table-stack-table-only' : '').'">'.implode(' | ', $details).'</div>';
 		}
 
 		return $h;
@@ -898,19 +966,30 @@ class VariantUi {
 
 	}
 
-	private static function getPriceWithTaxes(Product $eProduct, float $price, string $type): string {
+	/** « TTC » ou « HT » pour un prix du produit, rien pour une structure sans TVA. */
+	private static function getPriceTaxes(Product $eProduct, string $type): string {
 
-		if($type === 'pro') {
-			return ProductUi::getProPriceValue($eProduct, $price, $eProduct['structure']->conf()['hasVat'] ? ' '.ProductUi::getProTaxes($eProduct) : '');
+		if($eProduct['structure']->conf()['hasVat'] === FALSE) {
+			return '';
 		}
 
-		$h = \util\TextUi::money($price);
+		return ($type === 'pro') ? ProductUi::getProTaxes($eProduct) : ProductUi::getTaxes($type);
 
-		if($eProduct['structure']->conf()['hasVat']) {
-			$h .= ' '.ProductUi::getTaxes($type);
+	}
+
+	/** `$card` laisse « TTC » et « HT » à la tête d'un tableau que le téléphone lit en cartes. */
+	private static function getPriceWithTaxes(Product $eProduct, float $price, string $type, bool $card = FALSE): string {
+
+		$taxes = self::getPriceTaxes($eProduct, $type);
+
+		if($taxes !== '') {
+			$taxes = ' '.($card ? '<span class="util-table-stack-table-only">'.$taxes.'</span>' : $taxes);
 		}
 
-		return $h;
+		return match($type) {
+			'private' => \util\TextUi::money($price).$taxes,
+			'pro' => ProductUi::getProPriceValue($eProduct, $price, $taxes)
+		};
 
 	}
 
@@ -1008,61 +1087,98 @@ class VariantUi {
 	 * Une colonne n'apparaît que si au moins une ligne y diverge : sur la famille de
 	 * mesure, 5 colonnes au lieu de 10, et 70 cellules dont 41 sans intérêt en moins.
 	 * VariantLib::countUnifyPrices() rend la liste, dans l'ordre de VARIANT_PRICE.
+	 *
+	 * Au téléphone, tant que les prix tiennent sur une rangée, la tête nomme chacun une fois et chaque variante les
+	 * montre à parts égales, l'ancien au-dessus du nouveau. Au-delà, ou dès qu'une remise sur volume change, dont une
+	 * pastille est plus large que sa part, chaque prix prend sa ligne, après son nom.
 	 */
 	private function getUnifyTable(Product $eProduct, array $unify): string {
 
-		$h = '<div class="util-overflow-sm">';
-			$h .= '<table class="tr-even product-unify-table">';
+		$hasHead = (
+			count($unify['properties']) <= self::UNIFY_HEAD_MAX and
+			array_intersect(['privatePriceSteps', 'proPriceSteps'], $unify['properties']) === []
+		);
 
-				$h .= '<thead><tr>';
+		$h = '<table class="product-unify-table util-table-stack '.($hasHead ? 'util-table-stack-equal util-table-stack-equal-head ' : '').'util-list-cards">';
+
+			$h .= '<thead>';
+
+				if($hasHead) {
+
+					$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
+						foreach($unify['properties'] as $property) {
+							$h .= '<th>'.self::getUnifyColumn($property).self::getUnifyTaxes($eProduct, $property).'</th>';
+						}
+					$h .= '</tr>';
+
+				}
+
+				$h .= '<tr>';
 					$h .= '<th>'.s("Variante").'</th>';
 					foreach($unify['properties'] as $property) {
 						$h .= '<th class="text-end">'.self::getUnifyColumn($property).'</th>';
 					}
-				$h .= '</tr></thead>';
+				$h .= '</tr>';
 
-				$h .= '<tbody>';
+			$h .= '</thead>';
 
-					foreach($unify['cProductVariant'] as $eProductVariant) {
+			$h .= '<tbody>';
 
-						$h .= '<tr>';
-							$h .= '<td>'.encode($eProductVariant->getName()).'</td>';
+				foreach($unify['cProductVariant'] as $eProductVariant) {
 
-							foreach($unify['properties'] as $property) {
+					$h .= '<tr>';
+						$h .= '<td class="util-list-subject">'.encode($eProductVariant->getName()).'</td>';
 
-								$change = $eProductVariant['changes'][$property];
-								$to = self::getUnifyValue($eProduct, $property, $change['to']);
+						foreach($unify['properties'] as $property) {
 
-								if($change['changed'] === FALSE) {
-									$h .= '<td class="text-end color-muted">'.$to.'</td>';
-									continue;
-								}
+							$class = 'text-end '.($hasHead ? '' : 'util-table-stack-block ');
+							$label = 'data-label="'.self::getUnifyColumn($property).'"';
+							$change = $eProductVariant['changes'][$property];
+							$to = self::getUnifyValue($eProduct, $property, $change['to'], $hasHead);
 
-								$from = self::getUnifyValue($eProduct, $property, $change['from']);
-
-								// Ce que la variante n'avait pas et va recevoir n'est pas une
-								// destruction, à commencer par un canal de vente fermé qui se rouvre :
-								// son avant ne se barre pas.
-								$opened = ($change['from'] === NULL or $change['from'] === FALSE);
-
-								$h .= '<td class="text-end '.($opened ? 'product-unify-open' : 'product-unify-change').'">';
-									$h .= '<span class="product-unify-was">'.$from.'</span>';
-									$h .= '<span class="product-unify-arrow">'.\Asset::icon('arrow-right').'</span>';
-									$h .= '<span class="product-unify-now">'.$to.'</span>';
-								$h .= '</td>';
-
+							if($change['changed'] === FALSE) {
+								$h .= '<td class="'.$class.'color-muted" '.$label.'>'.$to.'</td>';
+								continue;
 							}
 
-						$h .= '</tr>';
+							$from = self::getUnifyValue($eProduct, $property, $change['from'], $hasHead);
 
-					}
+							// Ce que la variante n'avait pas et va recevoir n'est pas une
+							// destruction, à commencer par un canal de vente fermé qui se rouvre :
+							// son avant ne se barre pas.
+							$opened = ($change['from'] === NULL or $change['from'] === FALSE);
 
-				$h .= '</tbody>';
+							$h .= '<td class="'.$class.($opened ? 'product-unify-open' : 'product-unify-change').'" '.$label.'>';
+								$h .= '<span class="product-unify-was">'.$from.'</span>';
+								$h .= $hasHead ? '<br class="util-table-stack-card-only"/>' : '';
+								$h .= '<span class="product-unify-arrow'.($hasHead ? ' util-table-stack-table-only' : '').'">'.\Asset::icon('arrow-right').'</span>';
+								$h .= '<span class="product-unify-now">'.$to.'</span>';
+							$h .= '</td>';
 
-			$h .= '</table>';
-		$h .= '</div>';
+						}
+
+					$h .= '</tr>';
+
+				}
+
+			$h .= '</tbody>';
+
+		$h .= '</table>';
 
 		return $h;
+
+	}
+
+	/** « TTC » ou « HT » après le nom d'un prix, dans la tête du téléphone, dont les valeurs ne le redisent pas. */
+	private static function getUnifyTaxes(Product $eProduct, string $property): string {
+
+		$taxes = match($property) {
+			'privatePrice', 'privatePriceInitial' => self::getPriceTaxes($eProduct, 'private'),
+			'proPrice', 'proPriceInitial' => self::getPriceTaxes($eProduct, 'pro'),
+			default => ''
+		};
+
+		return ($taxes === '') ? '' : ' '.$taxes;
 
 	}
 
@@ -1091,7 +1207,7 @@ class VariantUi {
 
 	}
 
-	private static function getUnifyValue(Product $eProduct, string $property, mixed $value): string {
+	private static function getUnifyValue(Product $eProduct, string $property, mixed $value, bool $card = FALSE): string {
 
 		if($value === NULL) {
 			return s("aucun");
@@ -1101,8 +1217,8 @@ class VariantUi {
 
 			'private', 'pro', 'discountable' => $value ? s("oui") : s("non"),
 
-			'privatePrice', 'privatePriceInitial' => self::getPriceWithTaxes($eProduct, $value, 'private'),
-			'proPrice', 'proPriceInitial' => self::getPriceWithTaxes($eProduct, $value, 'pro'),
+			'privatePrice', 'privatePriceInitial' => self::getPriceWithTaxes($eProduct, $value, 'private', $card),
+			'proPrice', 'proPriceInitial' => self::getPriceWithTaxes($eProduct, $value, 'pro', $card),
 
 			'privateStep', 'proStep', 'proPackaging' => UnitUi::getValue($value, $eProduct['unit']),
 

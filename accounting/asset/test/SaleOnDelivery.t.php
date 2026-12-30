@@ -391,8 +391,7 @@ class SaleOnDeliveryTest extends SaleFixtureTest {
 		$eAsset = $this->createAsset();
 		$this->attachProduct($eAsset, $this->insertOperation('757', 2000.0, \journal\Operation::CREDIT, self::RECEIPT_DATE));
 
-		// Par build() seul : le refus de disposeFromInput() passe par un rollBack() qui refermerait la
-		// transaction de la méthode (`SaleRollBackTest`)
+		// Par build() seul, qui porte la règle : les refus de disposeFromInput() sont dans `SaleRollBackTest`
 		$this->assertEquals(['Asset::endedDate.beforeSale'], $this->getDisposalErrors($eAsset, self::ENDED_DATE), 'aux débits, la cession datée avant l\'encaissement est refusée');
 		$this->assertEquals([], $this->getDisposalErrors($eAsset, self::RECEIPT_DATE), 'datée de l\'encaissement, elle passe');
 
@@ -434,6 +433,7 @@ class SaleOnDeliveryTest extends SaleFixtureTest {
 		$eAsset = AssetLib::getById($eAsset['id']);
 		$this->setDisposalReasons($eAsset);
 		AssetLib::prepareSummary($eAsset, AssetLib::getDisposalFinancialYear($eAsset));
+		AssetLib::prepareValueVat($this->getStructure(), $eAsset);
 
 		$panel = new RegisterUi()->dispose(
 			$this->getStructure(),
@@ -519,6 +519,7 @@ class SaleOnDeliveryTest extends SaleFixtureTest {
 		$this->assertFalse($eAssetSold['isDisposedAtCashReceipts'], 'à l\'engagement, la fiche dit sa valeur nette');
 		$this->assertTrue($eAssetSold['disposalResult'] !== NULL, 'et son résultat de cession');
 
+		AssetLib::prepareValueVat($this->getStructure(), $eAssetSold);
 		$hAccrual = AssetUi::getSummary($this->getStructure(), $eAssetSold);
 
 		$this->setRegime($this->eFinancialYear(), \financialYear\FinancialYear::CASH_RECEIPTS, FALSE);
@@ -1056,7 +1057,7 @@ class SaleOnDeliveryTest extends SaleFixtureTest {
 			'type' => $type,
 			'vatRate' => $vatRate,
 			'vatRule' => \journal\Operation::VAT_STD_COLLECTED,
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_CASHFLOW),
 		]);
 
 		// Hors build() : seule la saisie construit `vatRule`, et le cas pose la ligne qu'il éprouve sans passer

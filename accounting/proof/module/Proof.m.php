@@ -74,6 +74,7 @@ abstract class ProofElement extends \Element {
 	const PAGES = 'pages';
 	const FILES = 'files';
 	const IMPORTED = 'imported';
+	const IGNORED = 'ignored';
 
 	const STRUCTURE = 'structure';
 	const DEPOSITOR = 'depositor';
@@ -160,7 +161,7 @@ class ProofModel extends \ModuleModel {
 			'customFolder' => ['element32', 'proof\Folder', 'null' => TRUE, 'cast' => 'element'],
 			'email' => ['element32', 'proof\Email', 'null' => TRUE, 'cast' => 'element'],
 			'bankImport' => ['element32', 'bank\Import', 'null' => TRUE, 'cast' => 'element'],
-			'bankImportRefusal' => ['enum', [\proof\Proof::ACCOUNT, \proof\Proof::REAL_SERVICE, \proof\Proof::TEST, \proof\Proof::SIZE, \proof\Proof::FORMAT, \proof\Proof::LOCKED, \proof\Proof::UNREADABLE, \proof\Proof::PAGES, \proof\Proof::FILES, \proof\Proof::IMPORTED], 'null' => TRUE, 'cast' => 'enum'],
+			'bankImportRefusal' => ['enum', [\proof\Proof::ACCOUNT, \proof\Proof::REAL_SERVICE, \proof\Proof::TEST, \proof\Proof::SIZE, \proof\Proof::FORMAT, \proof\Proof::LOCKED, \proof\Proof::UNREADABLE, \proof\Proof::PAGES, \proof\Proof::FILES, \proof\Proof::IMPORTED, \proof\Proof::IGNORED], 'null' => TRUE, 'cast' => 'enum'],
 			'payer' => ['enum', [\proof\Proof::STRUCTURE, \proof\Proof::DEPOSITOR], 'null' => TRUE, 'cast' => 'enum'],
 			'deletedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 			'createdAt' => ['datetime', 'cast' => 'string'],

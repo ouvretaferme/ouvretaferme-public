@@ -8,11 +8,12 @@ namespace selling;
  * La décision se prend une fois, à l'émission (`InvoiceLib::fillVatMentions()`), et se fige sur la facture
  * (`mentionDebitsOption`) : le PDF, l'UBL et le Factur-X se construisent plus tard, sur la facture relue, et
  * la lisent tous trois. Ce fichier éprouve la décision et le PDF ; les deux XML sont éprouvés sur les mêmes
- * cas par `invoicing/CiiBuilder::testDebitOptionCode()`.
+ * cas par `invoicing/CiiBuilder::testDebitOptionCode()`, et la facture qui porte aussi la mention des encaissements
+ * par `selling/InvoiceCashChargeability::testAServiceAndAnAncillaryGoodCarryBothMentions()`.
  *
  * La facture et la structure sont construites en mémoire, sans base : la configuration est posée dans les
- * mémos de `Structure::conf()` et de `ConfigurationLib::getByStructure()`, sous un id qu'aucune structure ne
- * porte, comme le fait `invoicing/CiiBuilder`.
+ * mémos de `Structure::conf()` et de `ConfigurationLib::getByStructure()`, les exercices dans celui de
+ * `FinancialYearLib::getAll()`, sous un id qu'aucune structure ne porte, comme le fait `invoicing/CiiBuilder`.
  *
  * Lancement : dev/test package=selling file=InvoiceDebitsOption
  */
@@ -30,6 +31,8 @@ class InvoiceDebitsOptionTest extends \Test {
 			$property->setValue(NULL, $configurations);
 		}
 
+		\financialYear\FinancialYearLib::deleteCache(new \structure\Structure(['id' => self::STRUCTURE]));
+
 		parent::tearDown();
 
 	}
@@ -38,6 +41,8 @@ class InvoiceDebitsOptionTest extends \Test {
 
 		return [
 			\structure\Configuration::class => new \ReflectionProperty(\structure\ConfigurationLib::class, 'cachedByStructure'),
+			\structure\Feature::class => new \ReflectionProperty(\structure\FeatureLib::class, 'cachedByStructure'),
+			\account\Configuration::class => new \ReflectionProperty(\account\ConfigurationLib::class, 'cachedByStructure'),
 			Configuration::class => new \ReflectionProperty(ConfigurationLib::class, 'cachedByStructure'),
 		];
 
@@ -62,17 +67,92 @@ class InvoiceDebitsOptionTest extends \Test {
 	}
 
 	/**
-	 * La mention des encaissements ne se pose qu'au régime simplifié agricole, sur une facture qui porte un bien de
-	 * l'activité annexe : sans service, l'option n'y a pas de prise ; avec un service, celui-ci l'emporte et les
-	 * deux mentions coexistent.
+	 * À l'émission, la décision se lit sur l'option de la structure, sur le régime de l'exercice à la date de la facture et
+	 * sur la nature de chaque ligne de ses ventes. L'UBL et le Factur-X en portent le code.
 	 */
-	public function testAServiceOutweighsTheCashMention(): void {
+	public function testTheDecisionIsTakenOnTheInvoice(): void {
 
-		$this->assertFalse(InvoiceLib::isDebitsOptionMentioned(TRUE, \financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, FALSE), 'régime simplifié agricole, mention des encaissements, biens seuls, option cochée : rien');
-		$this->assertTrue(InvoiceLib::isDebitsOptionMentioned(TRUE, \financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, TRUE), 'régime simplifié agricole, mention des encaissements, un service, option cochée : la mention');
-		$this->assertEquals(3, \invoicing\UblBuilderLib::getDebitOptionCode(InvoiceLib::isDebitsOptionMentioned(TRUE, \financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, TRUE)), 'et BT-8 = 3 en UBL');
-		$this->assertEquals('5', \invoicing\CiiBuilderLib::getDebitOptionCode(InvoiceLib::isDebitsOptionMentioned(TRUE, \financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, TRUE)), 'et 5 en CII');
-		$this->assertFalse(InvoiceLib::isDebitsOptionMentioned(FALSE, \financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, TRUE), 'le même sans l\'option : rien');
+		$option = $this->getStructure(vatDebitsOption: TRUE);
+
+		$this->assertFalse($this->decide($option, [[Item::GOOD, Item::GOOD]]), 'régime simplifié agricole, biens seuls : rien');
+		$this->assertTrue($this->decide($option, [[Item::GOOD, Item::SERVICE]]), 'un service parmi des biens : la mention');
+		$this->assertTrue($this->decide($option, [[Item::GOOD], [Item::SERVICE]]), 'un service dans la seconde vente : la mention');
+		$this->assertTrue($this->decide($option, [[Item::GOOD]], date: '2025-06-15'), 'biens seuls, facture datée de l\'exercice d\'avant, au régime général : la mention');
+		$this->assertFalse($this->decide($option, [[Item::GOOD, Item::SERVICE]], hasVat: FALSE), 'une facture sans TVA n\'en dit rien');
+
+		$this->assertEquals(3, \invoicing\UblBuilderLib::getDebitOptionCode($this->decide($option, [[Item::SERVICE]])), 'avec la mention, BT-8 = 3 en UBL');
+		$this->assertEquals('5', \invoicing\CiiBuilderLib::getDebitOptionCode($this->decide($option, [[Item::SERVICE]])), 'et 5 en CII');
+
+		$this->assertFalse($this->decide($this->getStructure(vatDebitsOption: FALSE), [[Item::GOOD, Item::SERVICE]]), 'sans l\'option : rien');
+
+	}
+
+	/** Sans structure connectée ni comptabilité, le régime n'est pas connu : l'option déclarée vaut pour la facture. */
+	public function testTheDecisionWithoutARegimeFollowsTheOption(): void {
+
+		$eStructure = $this->getStructure(vatDebitsOption: TRUE);
+
+		$this->assertTrue($this->decide($eStructure, [[Item::GOOD]], isConnected: FALSE), 'structure non connectée, biens seuls : la mention');
+
+		$eStructure->conf(\structure\Feature::class)['hasAccounting'] = FALSE;
+
+		$this->assertTrue($this->decide($eStructure, [[Item::GOOD]]), 'structure sans comptabilité, biens seuls : la mention');
+
+	}
+
+	/**
+	 * La mention que `fillVatMentions()` pose sur une facture dont les ventes portent des lignes de ces natures. La
+	 * structure a un exercice 2025 au régime général et un exercice 2026 au régime simplifié agricole.
+	 */
+	private function decide(\structure\Structure $eStructure, array $sales, string $date = '2026-06-15', bool $hasVat = TRUE, bool $isConnected = TRUE): bool {
+
+		// Sans build(), ni pour les ventes, ni pour la facture, ni pour les exercices : rien n'est écrit, et `fillVatMentions()`
+		// ne lit que ces valeurs
+		$cSale = new \Collection();
+
+		foreach($sales as $natures) {
+			$cSale[] = new Sale([
+				'structure' => $eStructure,
+				'hasVat' => $hasVat,
+				'vatApplication' => Sale::NORMAL,
+				'vat' => $hasVat ? 0.55 : 0.0,
+				'priceExcludingVat' => 10.0,
+				'cItem' => new \Collection(array_map(fn(string $nature) => new Item(['nature' => $nature, 'vatCode' => NULL]), $natures)),
+			]);
+		}
+
+		$eInvoice = new Invoice([
+			'structure' => $eStructure,
+			'date' => $date,
+			'hasVat' => $hasVat,
+		]);
+
+		new \ReflectionProperty(\financialYear\FinancialYearLib::class, 'cAllByStructure')->setValue(NULL, [
+			self::STRUCTURE => new \Collection([
+				2 => new \financialYear\FinancialYear(['id' => 2, 'startDate' => '2026-01-01', 'endDate' => '2026-12-31', 'taxSystem' => \financialYear\FinancialYear::BA_REEL_SIMPLIFIE, 'vatSystem' => \financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, 'vatFrequency' => \financialYear\FinancialYear::ANNUALLY]),
+				1 => new \financialYear\FinancialYear(['id' => 1, 'startDate' => '2025-01-01', 'endDate' => '2025-12-31', 'taxSystem' => \financialYear\FinancialYear::BA_REEL_SIMPLIFIE, 'vatSystem' => \financialYear\FinancialYear::REEL_SIMPLIFIE, 'vatFrequency' => \financialYear\FinancialYear::ANNUALLY]),
+			])
+		]);
+
+		$eStructureConnected = \structure\Structure::hasConnected() ? \structure\Structure::getConnected() : NULL;
+
+		if($isConnected) {
+			\structure\Structure::setConnected($eStructure);
+		} else {
+			\structure\Structure::resetConnected();
+		}
+
+		try {
+			new \ReflectionMethod(InvoiceLib::class, 'fillVatMentions')->invoke(NULL, $eInvoice, $cSale);
+		} finally {
+			if($eStructureConnected === NULL) {
+				\structure\Structure::resetConnected();
+			} else {
+				\structure\Structure::setConnected($eStructureConnected);
+			}
+		}
+
+		return $eInvoice['mentionDebitsOption'];
 
 	}
 
@@ -117,7 +197,7 @@ class InvoiceDebitsOptionTest extends \Test {
 
 	}
 
-	/** Sans structure connectée ni comptabilité, le régime n'est pas connu : l'option déclarée vaut pour la facture. */
+	/** Un régime inconnu laisse l'option décider seule. */
 	public function testAnUnknownRegimeKeepsTheOption(): void {
 
 		$this->assertTrue(InvoiceLib::isDebitsOptionMentioned(TRUE, NULL, FALSE), 'régime inconnu, biens seuls : la mention');
@@ -166,7 +246,15 @@ class InvoiceDebitsOptionTest extends \Test {
 				'vatChargeability' => \structure\Configuration::DEBIT,
 				'vatDebitsOption' => $vatDebitsOption,
 			],
+			\structure\Feature::class => [
+				'hasAccounting' => TRUE,
+			],
+			\account\Configuration::class => [
+				'hasAncillaryActivity' => FALSE,
+				'ancillaryTaxOfficeInformedAt' => NULL,
+			],
 			Configuration::class => [
+				'invoiceVatArticle293' => FALSE,
 				'invoiceCollection' => NULL,
 				'invoiceLateFees' => NULL,
 				'invoiceDiscount' => NULL,
@@ -190,6 +278,7 @@ class InvoiceDebitsOptionTest extends \Test {
 			'priceExcludingVat' => 10.0,
 			'mentionArticle293' => FALSE,
 			'mentionArticle262' => FALSE,
+			'mentionArticle262Ter' => FALSE,
 			'mentionArticle259' => FALSE,
 			'mentionAutoliquidation' => FALSE,
 			'mentionCashChargeability' => FALSE,

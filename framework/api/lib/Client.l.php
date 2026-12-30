@@ -290,12 +290,45 @@ class ClientLib extends ClientCrud {
 
 	}
 
+	/**
+	 * Une application dont l'auteur est banni ou parti reste désactivée. Réactivée, elle ne garde aucun accès : celui
+	 * qu'un échange commencé avant la désactivation a laissé reprendrait sans nouvelle autorisation de la structure.
+	 */
 	public static function enable(Client $e): void {
 
 		$e->expects(['id', 'isPersonal', 'status']);
 
+		Client::model()->beginTransaction();
+
+		// Déjà réactivée par un autre membre de l'équipe, l'application a peut-être reçu de nouvelles autorisations, que la
+		// révocation couperait. `rollBack()` vide toute la pile des transactions (`ModuleModel::rollBack()`) : rien n'est
+		// encore écrit, la transaction se referme par `commit()`, qui lève le verrou.
+		if(
+			Client::model()->reloadForUpdate($e, ['status']) === FALSE or
+			$e->acceptEnable() === FALSE
+		) {
+			Client::model()->commit();
+			Client::fail('enabledElsewhere');
+			return;
+		}
+
+		$eUser = ClientRequestLib::getUserByClient($e);
+
+		if(
+			$eUser->notEmpty() and
+			\user\UserLib::acceptApiClient($eUser) === FALSE
+		) {
+			Client::model()->commit();
+			Client::fail('requesterGone');
+			return;
+		}
+
 		$e['status'] = Client::ACTIVE;
 		parent::update($e, ['status']);
+
+		AccessTokenLib::revokeByClient($e);
+
+		Client::model()->commit();
 
 	}
 

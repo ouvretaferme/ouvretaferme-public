@@ -6,8 +6,7 @@ Affiliation:
   contributesQuotation: bool = TRUE # Sans public, contrairement aux deux suivantes : contribuer aux relevés n'ouvre aucune lecture, les prix n'y entrent qu'agrégés
   shareProduction: set(STAFF, MEMBER) = 0 # Les publics à qui cette ferme accorde la lecture de sa production. Le périmètre se gèle au rattachement : la charte acceptée dit ce que le groupe lira, et l'élargir ensuite côté groupe la ferait mentir sur des données déjà confiées. Les mêmes colonnes sur Community disent ce que le groupe demande
   shareProductionExport: set(STAFF, MEMBER) = 0 # Les publics à qui elle accorde la copie du plan de culture vers une autre ferme. Gelée au rattachement comme shareProduction et pour la même raison : un droit accordé ne s'élargit pas dans le dos de celui qui l'a donné
-  shareProductionDuplicate: set(STAFF, MEMBER) = 0 # Les publics à qui elle accorde la duplication de sa production vers une nouvelle ferme. Gelée au rattachement comme shareProduction ; seule l'équipe du groupe peut la recevoir
-  shareSellingDuplicate: set(STAFF, MEMBER) = 0 # Les publics à qui elle accorde la duplication de ses produits, rapports et ventes regroupées. Gelée au rattachement ; seule l'équipe du groupe peut la recevoir
+  productionInvitedAt: ?datetime # La dernière invitation du réseau à partager les données de production, qui en espace deux d'au moins Affiliation::PRODUCTION_INVITATION_DAYS jours
   INDEX: [
     ["user", "structureProducer"],
     ["structureProducer"],
@@ -36,13 +35,8 @@ Community:
   id: serial32
   structure: structure\Structure
   fqn: fqn # L'adresse de la page publique du groupe, reseau.<domaine>/{fqn}. Unique parmi les adresses actuelles et redirigées (CommunityRedirect)
-  visibility: enum(PRIVATE, PUBLIC) = PRIVATE
   shareProduction: set(STAFF, MEMBER) = 0 # Les publics pour lesquels le groupe demande la lecture de la production. Le type dit si le droit existe et s'il se demande ou s'impose, l'affiliation dit ce que cette ferme-là a accordé
   shareProductionExport: set(STAFF, MEMBER) = 0 # Les publics pour lesquels il demande la copie du plan de culture
-  shareProductionDuplicate: set(STAFF, MEMBER) = 0 # Les publics pour lesquels le groupe demande la duplication de la production
-  shareSellingDuplicate: set(STAFF, MEMBER) = 0 # Les publics pour lesquels il demande la duplication de la commercialisation
-  contributesQuotation: bool = FALSE # Le groupe demande-t-il que les prix de ses fermes alimentent ses relevés ; sans public, ce droit n'ouvrant aucune lecture
-  hasSellingDuplicate: bool = FALSE # La duplication de la commercialisation est-elle ouverte à ce groupe ; posé à la main en base, faux elle n'existe nulle part
   rules: ?editor16(1, 2048) # Les règles que le groupe écrit et dont il répond, présentées à toute ferme et à toute personne qui le rejoint, sous l'encadré factuel que le produit engendre. Jamais versionnées : un texte n'ouvre aucun accès, c'est le périmètre qui le fait et lui est gelé au rattachement
   quotationHelp: ?editor16(1, 2048) # Le mode d'emploi que le réseau écrit en tête de sa page de saisie publique ; l'encart ne se rend que rempli
   quotationResponseMinimum: int8(1, 50) = 1 # Prix qu'une réponse renseigne au minimum sur la page de saisie publique du réseau ; 1 garde le comportement d'avant le réglage
@@ -51,16 +45,17 @@ Community:
   quotationTrimHigh: int8(0, 49) = 10 # Part des prix les plus hauts écartée, même borne et même raison
   quotationRatioHigh: ?decimal(4, 2, 2.0, null) # Facteur au-delà duquel un prix est écarté avant l'écrêtage, rapporté à la moyenne de la série brute. NULL éteint le filtre, et les deux facteurs s'éteignent ensemble
   quotationRatioLow: ?decimal(4, 2, 2.0, null) # Facteur sous lequel un prix est écarté, la moyenne étant divisée par lui
-  quotationRegion: ?text8 @charset(ascii) # La région dont le téléchargement propose aussi le relevé, le réseau avec les autres fermes ; un code de QuotationSetting::getRegions(), NULL n'en propose aucun. Elle ouvre aussi la comparaison du réseau aux régions.
+  quotationRegion: ?text8 @charset(ascii) # La région face à laquelle s'ouvre la comparaison du réseau aux régions ; un code de QuotationSetting::getRegions(), NULL l'ouvre face à la France
   quotationOutside: bool = FALSE # Inclure au relevé d'une collecte terminée les fermes hors réseau qui partagent leurs prix avec la mercuriale générale, dans les départements de la collecte ; valeur de départ de chaque collecte, que le choix fait sur une collecte ne change pas
   learningConfirm: bool = TRUE # Une inscription à une date de formation du réseau attend-elle que le réseau la confirme ; faux, elle est acquise dès l'envoi dans la limite des places. Ne vaut que pour les demandes suivantes, celles en cours restant à confirmer
   learningAccount: bool = FALSE # Une date du réseau ne prend-elle d'inscription que d'un compte connecté ; faux, la page publique inscrit aussi sans compte
   learningOnlineConfirm: enum(IMMEDIATE, FUNDING, ALWAYS) = FUNDING # Une inscription à une formation en ligne du réseau attend-elle que le réseau la confirme : jamais, seulement quand la personne dit demander une prise en charge, ou toujours. Ne vaut que pour les inscriptions suivantes, les demandes en cours restant à confirmer
   learningConditions: ?editor16 # Les conditions de participation que le réseau écrit pour ses formations, lues et acceptées à chaque inscription à une date ou à une formation en ligne. Jamais versionnées, comme les règles du groupe : l'inscription garde seulement quand elle les a acceptées
   learningSurveyIntro: ?editor16 # Le texte que le réseau place en tête du questionnaire de satisfaction de ses dates, copié sur la date à l'envoi (`learning\Date::surveyIntro`)
-  learningVat: ?int16(0, null) # Le taux de TVA d'une place de formation payée en ligne, une clé de \product\ProductSetting::getVatRates() sur la grille du réseau. NULL exonère la place, comme toute formation professionnelle continue (CGI, art. 261, 4, 4°, a). Ne joue que pour un réseau redevable de la TVA
+  learningVat: ?int16(0, null) # Le taux de TVA d'une place de formation payée en ligne, une clé de \product\ProductSetting::getVatRates() sur la grille du réseau. NULL exonère la place, ce qui suppose que le réseau soit un organisme public ou détienne l'attestation ou la reconnaissance d'organisme de formation professionnelle continue (CGI, art. 261, 4, 4°, a, jusqu'au 31/12/2026 ; CIBS, art. L213-93 à partir du 01/01/2027). Ne joue que pour un réseau redevable de la TVA
   learningAdvanceWaiting: bool = FALSE # Une place libérée sur une date du réseau va-t-elle d'office aux personnes en attente, la plus ancienne d'abord ; faux, elle reste au réseau, qui la donne depuis la liste des inscrits
   learningMailContact: bool = TRUE # Les e-mails des formations du réseau finissent-ils par la phrase qui dit à qui écrire (DateEnrollmentUi::getContact()) ; faux, elle n'y paraît pas
+  learningMailPaid: bool = TRUE # Le réseau reçoit-il un e-mail quand une place d'une de ses dates est réglée par un lien de paiement (`payment\LinkLib::postPaymentSucceed()`) ; faux, il ne reçoit que ceux qui lui demandent un geste
   sections: int16(0, null) = 0 # Le nombre de sous-groupes du groupe, tenu par SectionLib à la création et à la suppression. Un compteur et non un COUNT() : il se lit sur chaque rendu de la rangée d'onglets, qui décide avec lui si l'écran des fermes existe, et une requête de plus par écran pour un chiffre qui bouge deux fois par an ne se justifie pas
   departments: json = PHP([]) # Les départements où intervient un réseau d'accompagnement, des codes de \structure\SchoolLib::DEPARTMENTS ; l'outil Aides agricoles y borne sa recherche, la liste vide le laisse sur toute la France
   UNIQUE: [
@@ -100,6 +95,7 @@ ConfigurationHistory:
   value: json = PHP([])
   effectiveAt: date
   overwrittenBy: ?date
+  salesIgnoredAt: ?datetime # Quand la structure a demandé de ne plus signaler les ventes que ce changement laisse à corriger, celles créées après étant signalées de nouveau ; NULL, toutes le sont
   createdAt: datetime = SPECIAL(now)
   createdBy: ?user\User = SPECIAL(user)
   INDEX: [
@@ -112,6 +108,7 @@ Feature:
   production: bool = TRUE
   time: bool = TRUE # Le temps de travail, saisi dans le planning ; sans effet si la production est éteinte
   wallet: bool = FALSE # Les cagnottes au menu Commercialisation, allumé aussi par la première cagnotte ouverte (hasWallet)
+  sequence: bool = FALSE # Les itinéraires techniques, éteints chez un nouvel inscrit ; sans effet si la production est éteinte
   hasHr: bool = FALSE # Contrats, absences, heures supplémentaires et récapitulatif ; sans effet si la production est éteinte
   hasContracts: bool = FALSE # Les abonnements d'une structure, offres et abonnés du package pass ; s'allume avec l'offre Gestion, ne s'éteint qu'une fois chaque abonnement terminé
   hasShops: bool = FALSE
@@ -141,6 +138,7 @@ Feature:
   hasCommunitySchools: bool = FALSE
   hasCommunityLearning: bool = FALSE
   hasCommunityAid: bool = FALSE
+  hasCommunityTrial: bool = FALSE
   hasStart: bool = FALSE
   # S'éteint au dernier retrait, une structure pouvant livrer plusieurs AMAP.
   hasAmap: bool = FALSE
@@ -279,6 +277,8 @@ Production:
   id: serial32
   structure: structure\Structure
   fqn: text8
+  # L'atelier de `fqn`, écrit avec lui. Vide permis tant que `fqn` reste : le code d'avant la colonne insère sans elle.
+  production: ?reference\Production
   area: ?float(0, 500)
   areaGreenhouse: ?int(50, null)
   mechanisation: ?enum(MANUAL, WALKING_TRACTOR, TRACTOR)

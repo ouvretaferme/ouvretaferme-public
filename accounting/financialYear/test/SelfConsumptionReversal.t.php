@@ -224,6 +224,68 @@ class SelfConsumptionReversalTest extends SelfConsumptionFixtureTest {
 
 	}
 
+	/** La saisie du montant tient l'exercice qu'elle a lu ouvert, comme celle de la valeur. */
+	public function testCreateHoldsTheFinancialYear(): void {
+
+		$fw = NULL;
+
+		$queries = \Database::capture(function() use(&$fw): void {
+			[, $fw] = $this->createReversal(37.5, '2026-12-31');
+		});
+
+		$this->assertTrue($fw->ok(), 'le montant est saisi');
+		$this->assertTrue($this->findLock($queries, $this->eFinancialYear) !== NULL, 'la saisie tient l\'exercice');
+
+	}
+
+	/** La correction de même. */
+	public function testUpdateHoldsTheFinancialYear(): void {
+
+		$e = new SelfConsumptionReversal([
+			'financialYear' => $this->eFinancialYear,
+			'status' => SelfConsumptionReversal::ENTERED,
+			'date' => '2026-12-31',
+			'amount' => 37.5,
+			'hash' => NULL,
+		]);
+		SelfConsumptionReversal::model()->insert($e);
+
+		$e['amount'] = 40.0;
+		$queries = \Database::capture(fn() => SelfConsumptionReversalLib::update($e, ['amount']));
+
+		$this->assertEquals(40.0, SelfConsumptionReversalLib::getById($e['id'], ['amount'])['amount'], 'le montant est corrigé');
+		$this->assertTrue($this->findLock($queries, $this->eFinancialYear) !== NULL, 'la correction tient l\'exercice');
+
+	}
+
+	/**
+	 * L'exercice est verrouillé avant la ligne par chaque geste, comme par la saisie, qui n'a pas encore de ligne : dans
+	 * l'ordre inverse, une suppression et une saisie simultanées de la même TVA à rendre s'attendraient l'une l'autre.
+	 */
+	public function testEveryGestureLocksTheFinancialYearFirst(): void {
+
+		$this->setRegime(FinancialYear::ACCOUNTING, TRUE, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL);
+
+		[$e, ] = $this->createReversal(37.5, '2026-12-31');
+
+		foreach([
+			'correction' => fn() => SelfConsumptionReversalLib::update($e, ['amount']),
+			'écriture' => fn() => SelfConsumptionReversalLib::write($e),
+			'suppression' => fn() => SelfConsumptionReversalLib::delete($e),
+		] as $label => $gesture) {
+
+			$queries = \Database::capture($gesture);
+
+			$financialYear = $this->findLock($queries, $this->eFinancialYear);
+			$row = $this->findLock($queries, $e);
+
+			$this->assertTrue($financialYear !== NULL and $row !== NULL, $label.' : l\'exercice et la ligne sont verrouillés');
+			$this->assertTrue($financialYear < $row, $label.' : l\'exercice d\'abord');
+
+		}
+
+	}
+
 	/** Les parts se calculent sans base, sur un plan et des valeurs posés en mémoire. */
 	public function testSharesWithoutDatabase(): void {
 

@@ -11,8 +11,8 @@ namespace journal;
  * Les à-nouveaux que la structure saisit à la main, quand aucun exercice ne précède dans OTF, se modifient comme
  * une écriture, et une écriture de l'exercice reprise d'un FEC aussi.
  *
- * Les pages sont exécutées pour de vrai (`\Page::execute`). `operation:doUpdate` ne l'est pas : son refus annule
- * la transaction, et le décor du test avec elle. Son enregistrement se joue par `prepareOperations()`.
+ * Les pages sont exécutées pour de vrai (`\Page::execute`). `operation:doUpdate` ne l'est pas : son enregistrement se
+ * joue par `prepareOperations()`, qui porte le refus.
  *
  * Décor : F5, exercice 2026 ouvert, son régime et l'assujettissement posés tour à tour dans la transaction.
  *
@@ -36,7 +36,7 @@ class OpeningFrozenTest extends \account\AccountingTest {
 			'écriture de l\'exercice reprise d\'un FEC' => [JournalSetting::HASH_LETTER_FEC_IMPORT, FALSE, TRUE],
 		];
 
-		$this->eachDecor(function(string $label, \financialYear\FinancialYear $eFinancialYear) use ($cases) {
+		$this->eachDecor(function(string $label, \financialYear\FinancialYear $eFinancialYear, bool $hasVat) use ($cases) {
 
 			foreach($cases as $name => [$hashLetter, $isOpening, $isUpdatable]) {
 
@@ -52,6 +52,12 @@ class OpeningFrozenTest extends \account\AccountingTest {
 
 				$this->assertEquals([$isUpdatable, $isUpdatable === FALSE], [$cOperation->notEmpty(), $fw->has('Operation::notUpdatable')], $case.'l\'envoi du formulaire '.$fw);
 				$this->assertEquals($isUpdatable ? 777.0 : 500.0, Operation::model()->whereId($eOperation['id'])->getValue('amount'), $case.'le montant en base');
+
+				// Un constat de ce que le produit écrit, sans texte de droit ni montant en jeu : aucune règle au compte de
+				// capital chez une assujettie, `VAT_0` chez l'autre, comme sur toute ligne qu'elle saisit
+				if($isUpdatable) {
+					$this->assertEquals($hasVat ? NULL : Operation::VAT_0, OperationLib::getById($cOperation->first()['id'])['vatRule'], $case.'la règle de TVA que le produit écrit au compte de capital');
+				}
 
 				foreach(['description' => 'Libellé précisé', 'document' => 'AN-2026'] as $property => $value) {
 
@@ -114,26 +120,10 @@ class OpeningFrozenTest extends \account\AccountingTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) use ($eFinancialYear, $scenario) {
 
-			// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-			\structure\Configuration::model()
-				->whereStructure($this->eStructure)
-				->update(['hasVat' => $hasVat]);
-
-			// Sans build() : le cas pose le régime d'un exercice qui a déjà des écritures, ce que l'écran refuserait
-			\financialYear\FinancialYear::model()
-				->whereId($eFinancialYear['id'])
-				->update([
-					'accountingMode' => $accountingMode,
-					'accountingType' => \financialYear\FinancialYear::CASH,
-				]);
-
-			$eFinancialYear['accountingMode'] = $accountingMode;
-			$eFinancialYear['accountingType'] = \financialYear\FinancialYear::CASH;
-
-			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+			$this->applyRegime($eFinancialYear, $accountingMode, $hasVat, \financialYear\FinancialYear::CASH);
 			\account\AccountLib::emptyCache($this->eStructure, $eFinancialYear);
 
-			$scenario($accountingMode.($hasVat ? ', assujettie' : ', non assujettie'), $eFinancialYear);
+			$scenario($accountingMode.($hasVat ? ', assujettie' : ', non assujettie'), $eFinancialYear, $hasVat);
 
 		});
 

@@ -7,25 +7,32 @@ class ExpenseUi {
 		\Asset::css('asset', 'asset.css');
 	}
 
-	public function getCreateMenuEntry(Asset $eAsset): string {
+	public function getCreateDisc(Asset $eAsset): string {
 
-		return '<a href="'.\structure\StructureUi::urlConnected('/asset/expense:create').'&asset='.$eAsset['id'].'" class="dropdown-item">'.s("Imputer un frais").'</a>';
+		return \main\DesignUi::getDiscLink(s("Imputer un frais"), 'receipt', ['href' => \structure\StructureUi::urlConnected('/asset/expense:create').'&asset='.$eAsset['id']]);
 
 	}
 
 	/** Le coût de l'exercice consulté, dans le résumé de la fiche, sous la valeur nette (Q2 = B, F-10). */
 	public function getCostPresentation(array $cost, \financialYear\FinancialYear $eFinancialYear): string {
 
-		$h = '<dt>'.s("Coût de l'exercice {value}", \financialYear\FinancialYearUi::getYear($eFinancialYear)).'</dt>';
-		$h .= '<dd>';
-			$h .= '<b>'.\util\TextUi::money($cost['total']).'</b>';
-			$h .= '<div class="util-annotation">'.s("dont {expenses} de frais et {amortization} de dotation", [
+		[$label, $total, $detail] = $this->getCost($cost, $eFinancialYear);
+
+		return '<dt>'.$label.'</dt><dd><b>'.$total.'</b>'.$detail.'</dd>';
+
+	}
+
+	/** Le coût de l'exercice consulté : son libellé, son total et ce qui le compose. */
+	public function getCost(array $cost, \financialYear\FinancialYear $eFinancialYear): array {
+
+		return [
+			s("Coût de l'exercice {value}", \financialYear\FinancialYearUi::getYear($eFinancialYear)),
+			\util\TextUi::money($cost['total']),
+			'<div class="util-annotation">'.s("dont {expenses} de frais et {amortization} de dotation", [
 				'expenses' => \util\TextUi::money($cost['expenses']),
 				'amortization' => \util\TextUi::money($cost['amortization']),
-			]).'</div>';
-		$h .= '</dd>';
-
-		return $h;
+			]).'</div>',
+		];
 
 	}
 
@@ -56,8 +63,10 @@ class ExpenseUi {
 
 			$h .= \main\DesignUi::getTitle('h3', s("Exercice {value}", \financialYear\FinancialYearUi::getYear($eFinancialYear)).($eFinancialYear->isClosed() ? ' '.\Asset::icon('lock-fill') : ''), class: 'mt-2');
 
+			$hasProof = ($eAsset['canProof'] and array_any($exercise['accounts'], fn(array $account) => $account['cExpense']->find(fn(Expense $eExpense) => new \proof\ProofUi()->getOperationTags($eExpense['operation'], FALSE) !== '')->notEmpty()));
+
 			$h .= '<div class="stick-xs">';
-				$h .= '<table class="tbody-even asset-expense-table">';
+				$h .= '<table class="tbody-even asset-expense-table util-table-stack util-list-cards util-table-compare util-table-compare-open">';
 
 					$h .= '<colgroup>';
 						$h .= '<col class="asset-expense-date">';
@@ -69,6 +78,7 @@ class ExpenseUi {
 					$h .= '</colgroup>';
 
 					$h .= '<thead>';
+						$h .= \main\DesignUi::getCompareHead(s("Libellé"), s("Montant"), $hasProof ? s("Date · tiers · justificatif") : s("Date · tiers"));
 						$h .= '<tr>';
 							$h .= '<th>'.s("Date").'</th>';
 							$h .= '<th>'.s("Libellé").'</th>';
@@ -82,7 +92,7 @@ class ExpenseUi {
 					foreach($exercise['accounts'] as $account) {
 
 						$h .= '<tbody class="tbody-group tbody-group-head tbody-group-fold'.($account['isOpen'] ? ' tbody-group-open' : '').'">';
-							$h .= '<tr class="tr-title">';
+							$h .= '<tr class="tr-title util-table-stack-title-inline">';
 								$h .= '<td colspan="2">';
 									$h .= '<a class="tbody-group-toggle" '.attr('onclick', 'this.closest("tbody").classList.toggle("tbody-group-open")').'>';
 										$h .= encode($account['accountLabel'].' '.$account['eAccount']['description']);
@@ -92,7 +102,7 @@ class ExpenseUi {
 								$h .= '</td>';
 								$h .= self::getHiddenCells();
 								$h .= '<td class="text-end">'.\util\TextUi::money($account['total']).'</td>';
-								$h .= '<td></td>';
+								$h .= '<td class="util-table-stack-table-only"></td>';
 							$h .= '</tr>';
 						$h .= '</tbody>';
 
@@ -106,10 +116,10 @@ class ExpenseUi {
 
 					$h .= '<tbody>';
 						$h .= '<tr class="tr-bold">';
-							$h .= '<td colspan="2">'.s("Total frais exercice {value}", \financialYear\FinancialYearUi::getYear($eFinancialYear)).'</td>';
+							$h .= '<td colspan="2"><span class="util-list-subject">'.s("Total frais exercice {value}", \financialYear\FinancialYearUi::getYear($eFinancialYear)).'</span></td>';
 							$h .= self::getHiddenCells();
-							$h .= '<td class="text-end">'.\util\TextUi::money($exercise['total']).'</td>';
-							$h .= '<td></td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($exercise['total']).'</td>';
+							$h .= '<td class="util-table-stack-table-only"></td>';
 						$h .= '</tr>';
 					$h .= '</tbody>';
 
@@ -124,7 +134,7 @@ class ExpenseUi {
 
 	/** Les colonnes que le petit écran cache restent des cellules à part, pour que les montants tombent sous leur en-tête à toute largeur. */
 	private static function getHiddenCells(): string {
-		return '<td class="hide-sm-down"></td><td class="hide-md-down"></td>';
+		return '<td class="util-table-stack-table-only"></td><td class="util-table-stack-table-only hide-md-down"></td>';
 	}
 
 	private function getLine(Asset $eAsset, Expense $eExpense): string {
@@ -134,16 +144,29 @@ class ExpenseUi {
 		$eExpense->setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
 		$eExpense->setQuickAttribute('property', 'amount');
 
-		$h = '<tr class="tr-sub">';
-			$h .= '<td>'.\util\DateUi::numeric($eOperation['date']).'</td>';
-			$h .= '<td>';
-				$h .= encode($eOperation['description']);
-				$h .= self::getShared($eExpense['cExpenseOther'], 'color-muted');
-			$h .= '</td>';
-			$h .= '<td class="hide-sm-down">'.($eOperation['thirdParty']->empty() ? \util\TextUi::none() : encode($eOperation['thirdParty']['name'])).'</td>';
-			$h .= '<td class="hide-md-down">'.($eAsset['canProof'] ? new \proof\ProofUi()->getOperationTags($eOperation, FALSE) : '').'</td>';
-			$h .= '<td class="text-end">'.$eExpense->quick('amount', \util\TextUi::money($eExpense['amount'])).'</td>';
-			$h .= '<td class="td-min-content">'.$this->getActions($eExpense).'</td>';
+		$date = \util\DateUi::numeric($eOperation['date']);
+		$proof = $eAsset['canProof'] ? new \proof\ProofUi()->getOperationTags($eOperation, FALSE) : '';
+		$shared = self::getShared($eExpense['cExpenseOther'], 'color-muted');
+		$amount = \util\TextUi::money($eExpense['amount']);
+
+		// En lien et non par `quick()` : au téléphone, le rang ouvre son menu et laisse son geste à un lien util-quick
+		if($eExpense->assertUpdate()) {
+			$amount = '<a class="util-quick" '.$eExpense->getQuickAttributes('amount').'>'.$amount.'</a>';
+		}
+
+		$details = [
+			$date,
+			$eOperation['thirdParty']->empty() ? '' : encode($eOperation['thirdParty']['name']),
+			$proof,
+		];
+
+		$h = '<tr class="tr-sub util-table-row-open">';
+			$h .= '<td class="util-table-stack-table-only">'.$date.'</td>';
+			$h .= '<td>'.\main\DesignUi::getCompareSubject(encode($eOperation['description']), implode(' · ', array_filter($details, fn(string $detail) => $detail !== ''))).$shared.'</td>';
+			$h .= '<td class="util-table-stack-table-only">'.($eOperation['thirdParty']->empty() ? \util\TextUi::none() : encode($eOperation['thirdParty']['name'])).'</td>';
+			$h .= '<td class="util-table-stack-table-only hide-md-down">'.$proof.'</td>';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$amount.'</td>';
+			$h .= '<td class="td-min-content util-table-stack-action">'.$this->getActions($eExpense).'</td>';
 		$h .= '</tr>';
 
 		return $h;
@@ -157,7 +180,7 @@ class ExpenseUi {
 			$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/asset/expense:doDelete').'" post-id="'.$eExpense['id'].'" data-confirm="'.s("Retirer ce frais du bien ? L'écriture reste.").'" class="dropdown-item">'.s("Retirer").'</a>';
 		}
 
-		return \main\DesignUi::getGear($items);
+		return \main\DesignUi::getGear($items, encode($eExpense['operation']['description']), rowMenu: TRUE);
 
 	}
 

@@ -36,6 +36,11 @@
 
 }
 
+/* L'adresse du foyer et le message du bureau sont des textes libres : un mot plus long que sa colonne se coupe. */
+.amap-requests > .util-table-row > div {
+	overflow-wrap: anywhere;
+}
+
 /* Les boutons de la ligne se replient plutôt que de pousser la colonne hors de l'écran. */
 .amap-requests > .util-table-row > :last-child {
 	white-space: normal;

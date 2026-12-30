@@ -9,8 +9,8 @@ class PatternLineUi {
 			'accountNumber' => s("Compte"),
 			'accountLabel' => s("Numéro de compte"),
 			'description' => s("Libellé"),
-			'type' => s("Type (débit / crédit)"),
-			'amountMode' => s("Montant HT"),
+			'type' => s("Sens"),
+			'amountMode' => s("Calcul du montant"),
 			'amountValue' => s("Part"),
 			'amountFixed' => s("Montant"),
 			'vatRate' => s("Taux de TVA"),
@@ -60,7 +60,7 @@ class PatternLineUi {
 					PatternLine::FULL => s("Tout le montant"),
 					PatternLine::PERCENTAGE => s("Une part du montant TTC d'entrée"),
 					PatternLine::REMAINING => s("Ce qui reste à ventiler"),
-					PatternLine::VAT_COMPLEMENT => s("Le complément de TVA"),
+					PatternLine::VAT_COMPLEMENT => s("Complément de la TVA non déduite"),
 					PatternLine::FIXED_AMOUNT => s("Un montant précis (HT)"),
 				];
 				$d->field = 'select';
@@ -75,17 +75,17 @@ class PatternLineUi {
 			case 'amountFixed' :
 				$d->field = 'calculation';
 				$d->unit = '€';
-				$d->after = \util\FormUi::info(s("Seulement pour un montant précis. Il se retire du montant d'entrée avant tout autre calcul."));
+				$d->after = \util\FormUi::info(s("Seulement pour un montant précis, retiré du montant d'entrée avant tout autre calcul."));
 				break;
 
 			case 'vatRate' :
 				$d->unit = '%';
-				$d->after = \util\FormUi::info(s("Laisser vide pour prendre le taux du compte, ou si l'écriture ne porte pas de TVA."));
+				$d->after = \util\FormUi::info(s("Laissez vide pour prendre le taux du compte, ou si l'écriture n'a pas de TVA."));
 				break;
 
 			case 'vatCoefficient' :
 				$d->unit = '%';
-				$d->after = \util\FormUi::info(s("Part de la TVA réellement déduite : 100 % dans le cas courant, 80 % pour un véhicule de tourisme. Laisser les deux champs vides si l'écriture ne porte pas de TVA."));
+				$d->after = \util\FormUi::info(s("Part de la TVA réellement déduite, 100 % dans le cas courant, 80 % pour le carburant d'un véhicule de tourisme. Laissez les deux champs vides si l'écriture n'a pas de TVA."));
 				break;
 
 		}

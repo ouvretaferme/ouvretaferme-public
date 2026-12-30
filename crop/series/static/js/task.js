@@ -6,6 +6,7 @@ document.delegateEventListener('change', '[data-action="task-fertilizer-element"
 	request = request.setArgument('tool', qs('[data-action="task-fertilizer-tool"]').value);
 
 	new Ajax.Query(this)
+		.latest('task-fertilizer')
 		.method('get')
 		.url(request)
 		.fetch();
@@ -38,8 +39,9 @@ document.delegateEventListener('autocompleteUpdate', 'input[data-planning-task-e
 /*
  * La surface que donne la part traitée, après son « % ». Les séries se lisent sur le groupe (une série
  * connue d'avance) ou sur les choix d'« Espèce ou série » de « Nouvelle intervention », où une série
- * choisie par deux cultures ne compte qu'une fois. Des choix tous hors série n'ont pas de surface à
- * laquelle rapporter un % : le champ en m² prend sa place.
+ * choisie par deux cultures ne compte qu'une fois. Une intervention hors série n'a pas de surface à laquelle
+ * rapporter un %, seulement sa surface en m² : le % suit les séries choisies, le m² suit une espèce hors série ou
+ * l'absence de choix, et les deux se montrent quand les choix mêlent l'une et l'autre.
  */
 class SeriesTreatmentSurface {
 
@@ -56,10 +58,18 @@ class SeriesTreatmentSurface {
 
 		form.qs('[data-treatment="area"]', groupArea => {
 
-			const outside = (values.length > 0 && values.every(value => value.startsWith('plant:')));
+			const outside = values.filter(value => value.startsWith('plant:'));
 
-			this.toggle(group, outside === false);
-			this.toggle(groupArea, outside);
+			const partShown = (outside.length < values.length);
+			const areaShown = (values.length === 0 || outside.length > 0);
+
+			this.toggle(group, partShown);
+			this.toggle(groupArea, areaShown);
+
+			// Deux « Surface traitée » côte à côte ne diraient pas laquelle vaut pour les séries.
+			form.qsa('[data-treatment-label]', label => {
+				label.textContent = (partShown && areaShown) ? label.dataset.treatmentLabelMixed : label.dataset.treatmentLabel;
+			});
 
 		});
 
@@ -122,6 +132,7 @@ class SeriesTreatmentSurface {
 document.delegateEventListener('change', '[data-action="task-treatment-sprayer"]', function(e) {
 
 	new Ajax.Query(this)
+		.latest('task-sprayer')
 		.method('get')
 		.url(document.location.href.setArgument('sprayer', this.value))
 		.fetch();
@@ -521,6 +532,10 @@ class Task {
 				return;
 			}
 
+			// Tout se mesure avant que le premier fantôme entre dans la page, qui
+			// recalculerait sinon sa mise en page à chaque mesure suivante.
+			const ghosts = [];
+
 			// La campagne attendue suit aussi : son fantôme se pose sur les bandes
 			// d'arrivée, du début à la fin décalés (bornés au diagramme).
 			if(withSelection === false && harvestFollows) {
@@ -535,28 +550,12 @@ class Task {
 					}
 
 					// À la même place latérale que la barre d'origine.
-					const box0 = segments[0].getBoundingClientRect();
-					const top = shifted[0].getBoundingClientRect().top;
-					const bottom = shifted[shifted.length - 1].getBoundingClientRect().bottom;
-
-					const ghost = document.createElement('div');
-					ghost.className = 'flow-timeline-harvest-ghost';
-					ghost.style.left = (box0.left + box0.width / 2) + 'px';
-					ghost.style.width = box0.width + 'px';
-					ghost.style.setProperty('--harvest-width', box0.width + 'px');
-					ghost.style.top = (top + 3) + 'px';
-					ghost.style.height = (bottom - top - 6) + 'px';
-
-					// Le fantôme porte le repère de sa barre : la vignette, la lettre, ou
-					// rien quand la barre n'en a pas la place (Task.u.php).
-					const mark = segments.map(node => node.qs('.flow-timeline-harvest-plant, .flow-timeline-harvest-label')).find(node => node !== null) ?? null;
-
-					if(mark !== null) {
-						ghost.append(mark.cloneNode(true));
-					}
-
-					document.body.append(ghost);
-					followers.push(ghost);
+					ghosts.push({
+						segments: segments,
+						box0: segments[0].getBoundingClientRect(),
+						top: shifted[0].getBoundingClientRect().top,
+						bottom: shifted[shifted.length - 1].getBoundingClientRect().bottom
+					});
 
 				});
 
@@ -565,6 +564,7 @@ class Task {
 			// Plusieurs pastilles sur la même bande d'arrivée s'empilent, comme
 			// elles le feront une fois posées.
 			const stacked = {};
+			const clones = [];
 
 			(withSelection ? selected : following).forEach(node => {
 
@@ -577,13 +577,45 @@ class Task {
 
 				stacked[week] = (stacked[week] || 0) + 1;
 
-				const box = band.getBoundingClientRect();
+				clones.push({
+					node: node,
+					box: band.getBoundingClientRect(),
+					rank: stacked[week]
+				});
+
+			});
+
+			ghosts.forEach(({segments, box0, top, bottom}) => {
+
+				const ghost = document.createElement('div');
+				ghost.className = 'flow-timeline-harvest-ghost';
+				ghost.style.left = (box0.left + box0.width / 2) + 'px';
+				ghost.style.width = box0.width + 'px';
+				ghost.style.setProperty('--harvest-width', box0.width + 'px');
+				ghost.style.top = (top + 3) + 'px';
+				ghost.style.height = (bottom - top - 6) + 'px';
+
+				// Le fantôme porte le repère de sa barre : la vignette, la lettre, ou
+				// rien quand la barre n'en a pas la place (Task.u.php).
+				const mark = segments.map(node => node.qs('.flow-timeline-harvest-plant, .flow-timeline-harvest-label')).find(node => node !== null) ?? null;
+
+				if(mark !== null) {
+					ghost.append(mark.cloneNode(true));
+				}
+
+				document.body.append(ghost);
+				followers.push(ghost);
+
+			});
+
+			clones.forEach(({node, box, rank}) => {
+
 				const clone = document.createElement('div');
 				clone.className = 'flow-timeline-pill-follower';
 				clone.textContent = node.textContent;
 				clone.style.cssText = node.getAttribute('style') || '';
 				clone.style.left = railX + 'px';
-				clone.style.top = (box.top + 6 + 12 + (stacked[week] - 1) * 30) + 'px';
+				clone.style.top = (box.top + 6 + 12 + (rank - 1) * 30) + 'px';
 				document.body.append(clone);
 				followers.push(clone);
 
@@ -924,7 +956,13 @@ class Task {
 
 	// L'arrivée d'un délai vise une pastille précise (semis, plantation…) qui
 	// n'est pas forcément la première de sa semaine : sa hauteur se mesure.
+	//
+	// Toutes les mesures d'une passe avant ses écritures : une mesure après une
+	// écriture recalcule la mise en page à chaque tour. Les traits sont en
+	// position absolue, leurs hauteurs ne déplacent rien de ce qui se mesure.
 	static layoutDelays(wrapper) {
+
+		const heights = [];
 
 		wrapper.qsa('.flow-timeline-delay-end-pill[data-task]', segment => {
 
@@ -936,7 +974,7 @@ class Task {
 			}
 
 			const box = pill.getBoundingClientRect();
-			segment.style.height = (box.top + box.height / 2 - band.getBoundingClientRect().top) + 'px';
+			heights.push([segment, box.top + box.height / 2 - band.getBoundingClientRect().top]);
 
 		});
 
@@ -950,9 +988,11 @@ class Task {
 				return;
 			}
 
-			segment.style.height = (band.getBoundingClientRect().bottom - segment.getBoundingClientRect().top) + 'px';
+			heights.push([segment, band.getBoundingClientRect().bottom - segment.getBoundingClientRect().top]);
 
 		});
+
+		heights.forEach(([segment, height]) => segment.style.height = height + 'px');
 
 		// Le nombre se centre sur le trait entier, d'une pastille à l'autre — pas
 		// sur la seule bande vide qui le porte.
@@ -969,13 +1009,11 @@ class Task {
 			}
 		});
 
-		Object.values(groups).forEach(group => {
-			if(group.label === null) {
-				return;
-			}
-			const parent = group.label.parentElement.getBoundingClientRect();
-			group.label.style.top = ((group.top + group.bottom) / 2 - parent.top) + 'px';
-		});
+		const tops = Object.values(groups)
+			.filter(group => group.label !== null)
+			.map(group => [group.label, (group.top + group.bottom) / 2 - group.label.parentElement.getBoundingClientRect().top]);
+
+		tops.forEach(([label, top]) => label.style.top = top + 'px');
 
 	}
 
@@ -1221,6 +1259,7 @@ class Task {
 	static changeHarvestUnit(task, target) {
 
 		new Ajax.Query(target)
+			.latest('task-harvest-unit')
 			.body({
 				structure: target.firstParent('form').qs('[name="structure"]').value,
 				id: task,
@@ -1236,12 +1275,14 @@ class Task {
 		const form = target.firstParent('form');
 
 		if(target.value === '') {
+			Ajax.Query.cancel('task-varieties');
 			form.ref('varieties', wrapper => wrapper.renderInner(''));
 		} else {
 
 			form.ref('varieties', wrapper => {
 
 				new Ajax.Query(target)
+					.latest('task-varieties')
 					.url('/series/task:getVarietiesField')
 					.body({
 						structure: form.qs('[name="structure"]').value,

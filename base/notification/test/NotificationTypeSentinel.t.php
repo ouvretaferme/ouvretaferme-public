@@ -202,6 +202,7 @@ class NotificationTypeSentinelTest extends \Test {
 			'content' => [
 				'structure' => 'zzTest ferme',
 				'productions' => ['maraichage'],
+				'productionIds' => [1],
 				'structureType' => 'community',
 				'communityType' => 'network'
 			]

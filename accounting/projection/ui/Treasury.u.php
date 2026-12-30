@@ -664,9 +664,9 @@ class TreasuryUi extends ProjectionUi {
 		}
 
 		if($payments['carried'] !== NULL) {
-			$lines[] = s("Crédit de {value} reporté au-delà de {month}", [
+			$lines[] = s("Crédit de {value} reporté au-delà {month}", [
 				'value' => $this->getMoney($payments['carried']['amount']),
-				'month' => \util\DateUi::textual($payments['carried']['month'].'-01', \util\DateUi::MONTH_YEAR),
+				'month' => \entry\IntentionUi::of(\util\DateUi::textual($payments['carried']['month'].'-01', \util\DateUi::MONTH_YEAR)),
 			]);
 		}
 

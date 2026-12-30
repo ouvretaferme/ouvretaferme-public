@@ -76,8 +76,7 @@ class UsageUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Aucun lecteur inscrit"),
-			s("Les inscriptions, la progression des lecteurs et leurs avis viendront ici dès la première inscription."),
-			$buttons
+			buttons: $buttons
 		);
 
 	}
@@ -222,7 +221,6 @@ class UsageUi {
 
 				$h .= '<thead>';
 					$h .= '<tr>';
-						$h .= '<th class="td-min-content"></th>';
 						$h .= '<th>'.s("Leçon").'</th>';
 						$h .= '<th class="hide-xs-down"></th>';
 						$h .= '<th class="text-end td-min-content">'.s("Suivie par").'</th>';
@@ -235,8 +233,7 @@ class UsageUi {
 					$h .= '<tbody>';
 
 						$h .= '<tr class="tr-title">';
-							$h .= '<td class="td-min-content text-end learning-program-number"><span class="hide-xxs-down">'.s("Module").' </span>'.$eChapter['number'].'</td>';
-							$h .= '<td colspan="4">'.encode($eChapter['name']).'</td>';
+							$h .= '<td colspan="4">'.encode($eChapter['name']).'<div class="util-annotation">'.s("Module {value}", $eChapter['number']).'</div></td>';
 						$h .= '</tr>';
 
 						foreach($eChapter['cLesson'] as $eLesson) {
@@ -257,9 +254,8 @@ class UsageUi {
 	protected function getLesson(Lesson $eLesson, array $lesson, int $readersActive): string {
 
 		$h = '<tr>';
-			$h .= '<td class="td-min-content text-end learning-program-number">'.$eLesson['number'].'</td>';
 			$h .= '<td>';
-				$h .= encode($eLesson['name']);
+				$h .= $eLesson['number'].'. '.encode($eLesson['name']);
 				if($lesson['quizFirstAttemptRate'] !== NULL) {
 					$h .= '<div class="util-annotation">'.s("Quiz, {value}&nbsp;% réussi au premier essai", $lesson['quizFirstAttemptRate']).'</div>';
 				}

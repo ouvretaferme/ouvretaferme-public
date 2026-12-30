@@ -55,11 +55,20 @@ class SignUpLib {
 		// Avant la lecture du formulaire : une inscription fermée répond par son refus, pas par les erreurs de saisie.
 		self::checkPasswordOpen();
 
+		if(ThrottleLib::acceptSignUp() === FALSE) {
+			User::fail('signUpThrottled');
+		}
+
 		$fw->validate();
 
-		self::match(UserAuth::BASIC, $eUser, $input);
+		// Le code de campagne du lien suivi (`User::filterSource()`), que le formulaire renvoie quand le lien en porte un
+		self::match(UserAuth::BASIC, $eUser, $input, ['source']);
 		self::matchBasicPassword('create', $eUser, $input);
 		self::checkTos($input);
+
+		if($fw->has('User::email.duplicate')) {
+			ThrottleLib::failSignUp();
+		}
 
 		$fw->validate();
 
@@ -218,7 +227,7 @@ class SignUpLib {
 	public static function getBasicAuth(User $eUser): UserAuth {
 
 		return UserAuth::model()
-			->select('id', 'password')
+			->select('id', 'user', 'password')
 			->whereType(UserAuth::BASIC)
 			->whereUser($eUser)
 			->get();
@@ -230,14 +239,22 @@ class SignUpLib {
 	 */
 	public static function checkCurrentPassword(UserAuth $eUserAuth, ?string $password): bool {
 
-		$eUserAuth->expects(['password']);
+		$eUserAuth->expects(['user', 'password']);
 
-		if(
-			$password === NULL or
-			password_verify($password, $eUserAuth['password']) === FALSE
-		) {
+		if($password === NULL) {
 			return UserAuth::fail('passwordOld.invalid');
 		}
+
+		// Une session volée essaierait sinon des mots de passe sans fin, jusqu'à prendre le compte
+		if(ThrottleLib::checkPassword($eUserAuth['user']) === FALSE) {
+			return FALSE;
+		}
+
+		if(password_verify($password, $eUserAuth['password']) === FALSE) {
+			return UserAuth::fail('passwordOld.invalid');
+		}
+
+		ThrottleLib::succeedPassword($eUserAuth['user']);
 
 		return TRUE;
 

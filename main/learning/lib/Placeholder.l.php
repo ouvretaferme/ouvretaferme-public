@@ -117,7 +117,7 @@ class PlaceholderLib {
 
 			[$fail, $placeholder] = $refusal;
 
-			throw new \FailException($fail, ['placeholder' => $placeholder], $wrapper);
+			throw new \FailException($fail, ['placeholder' => \ApiException::getExcerpt($placeholder)], $wrapper);
 
 		}
 
@@ -138,9 +138,10 @@ class PlaceholderLib {
 			return;
 		}
 
+		// Une accolade jamais refermée prend tout le texte qui la suit
 		preg_match('/\{\{[^}]*\}?\}?/u', $text, $match);
 
-		throw new \FailException('learning\Placeholder::outside', ['placeholder' => $match[0]], $wrapper);
+		throw new \FailException('learning\Placeholder::outside', ['placeholder' => \ApiException::getExcerpt($match[0])], $wrapper);
 
 	}
 

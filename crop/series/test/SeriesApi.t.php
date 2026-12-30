@@ -160,30 +160,231 @@ class SeriesApiTest extends SeriesFixtureTest {
 	}
 
 	/**
-	 * `actionsTools` est la frise du formulaire (retour 141) : posé dans une culture de l'API, il ne crée pas de matériel
-	 * (Series_0_1betaApi::getCreateInput()). `tasks`, que la frise ne poste plus (décidé le 2026-12-04), ne crée pas
-	 * d'intervention.
+	 * Une clé qu'une culture ne connait pas refuse la série, comme une étape que ses `actions` ne connaissent pas : `action`
+	 * au lieu d'`actions`, ou `semis_direct`, la créait sans son intervention d'implantation, derrière un 201 (relevé le
+	 * 2026-12-25). Le matériel de la frise de l'écran (`actionsTools`) est refusé aussi, l'API n'en écrit pas par là, comme
+	 * les colonnes que la lecture d'une culture ne rend pas.
 	 */
-	public function testCreateIgnoresFriseFields(): void {
+	public function testCreateRefusesUnknownCultivationKey(): void {
 
-		$eAction = new \work\Action([
-			'name' => 'Action de la frise '.uniqid(),
-			'structure' => $this->eStructure,
-			'categories' => [$this->getCategoryCulture()['id']],
-			'series' => TRUE,
-		]);
+		$name = 'Test API Series clé inconnue';
+		$first = $this->getCultivationBody($this->createPlant()['id']);
+		$second = $this->getCultivationBody($this->createPlant()['id'], ['seedling' => Cultivation::YOUNG_PLANT_BOUGHT]);
+		$week = [ACTION_PLANTATION => $this->season.'-W20'];
 
-		\work\ActionLib::create($eAction);
+		foreach([
+			'actions mal écrit' => [[$first, $second + ['action' => $week]], 'cultivations[1].action'],
+			'actions avec une majuscule' => [[$first, $second + ['Actions' => $week]], 'cultivations[1].Actions'],
+			'les interventions de l\'ancienne frise' => [[$first + ['tasks' => [['week' => $this->season.'-W20']]], $second], 'cultivations[0].tasks'],
+			'le matériel de la frise' => [[$first, $second + ['actions' => $week, 'actionsTools' => [ACTION_PLANTATION => [1]]]], 'cultivations[1].actionsTools'],
+			'une étape mal écrite' => [[$first, ['seedling' => Cultivation::SOWING, 'seedlingSeeds' => 1, 'actions' => ['semis_direct' => $this->season.'-W20']] + $second], 'cultivations[1].actions.semis_direct'],
+			'une semaine sans son étape' => [[$first, $second + ['actions' => array_values($week)]], 'cultivations[1].actions.0'],
+			'un champ obligatoire mal écrit' => [[$first, ['plants' => $second['plant']] + array_diff_key($second, ['plant' => TRUE])], 'cultivations[1].plants'],
+			'le début de la culture' => [[$first, $second + ['startWeek' => 20]], 'cultivations[1].startWeek'],
+			'la première étape de la culture' => [[$first, $second + ['startAction' => Cultivation::SOWING]], 'cultivations[1].startAction'],
+			'le quinconce' => [[$first, $second + ['stagger' => TRUE]], 'cultivations[1].stagger'],
+			'la structure' => [[$first, $second + ['structure' => $this->eStructure['id']]], 'cultivations[1].structure'],
+			'l\'itinéraire dans la culture' => [[$first, $second + ['sequence' => NULL]], 'cultivations[1].sequence'],
+			'le récolté' => [[$first, $second + ['harvested' => 12.5]], 'cultivations[1].harvested'],
+			'le récolté ramené au kilo' => [[$first, $second + ['harvestedNormalized' => 12.5]], 'cultivations[1].harvestedNormalized'],
+			'la date de création' => [[$first, $second + ['createdAt' => '2026-01-01 00:00:00']], 'cultivations[1].createdAt'],
+			'l\'auteur' => [[$first, $second + ['createdBy' => 1]], 'cultivations[1].createdBy'],
+		] as $label => [$cultivations, $property]) {
+
+			$response = $this->callApi('POST', 'series', body: $this->getSeriesBody($cultivations, ['name' => $name]));
+
+			$this->assertEquals([400, ['property_unknown']], [$response['status'], array_column($response['body'], 'code')], $label.' : '.json_encode($response['body']));
+			$this->assertEquals('La propriété '.$property.' n\'existe pas', $response['body'][0]['message'] ?? NULL, $label);
+			$this->assertEquals(0, Series::model()->whereName($name)->count(), $label.', aucune série n\'est créée');
+
+		}
+
+		$response = $this->callApi('POST', 'series', body: $this->getSeriesBody([$first, $second + ['actions' => $week]], ['name' => $name]));
+
+		$this->assertEquals(201, $response['status'], json_encode($response['body']));
+		$this->assertEquals($week, $this->getWeeks($response), 'la plantation est créée sa semaine');
+
+	}
+
+	/**
+	 * Une étape datée d'une autre implantation refuse la série, en nommant l'étape : elle la créait sans elle, derrière un
+	 * 201, même avec une semaine illisible (relevé le 2026-12-26). Sans semaine, elle passe.
+	 */
+	public function testCreateRefusesActionOfAnotherSeedling(): void {
+
+		$name = 'Test API Series étape d\'une autre implantation';
+		$week = $this->season.'-W20';
+
+		$create = fn(array $cultivation): array => $this->callApi('POST', 'series', body: $this->getSeriesBody([
+			$this->getCultivationBody($this->createPlant()['id']),
+			$this->getCultivationBody($this->createPlant()['id'], $cultivation)
+		], ['name' => $name]));
+
+		foreach([
+			'semis direct et plantation' => [Cultivation::SOWING, 1, [ACTION_SEMIS_DIRECT => $week, ACTION_PLANTATION => $week], [ACTION_PLANTATION]],
+			'semis direct et semaine illisible' => [Cultivation::SOWING, 1, [ACTION_SEMIS_DIRECT => $week, ACTION_PLANTATION => 'x'], [ACTION_PLANTATION]],
+			'plant autoproduit et semis direct' => [Cultivation::YOUNG_PLANT, 1, [ACTION_SEMIS_DIRECT => $week], [ACTION_SEMIS_DIRECT]],
+			'plant acheté et semis en pépinière' => [Cultivation::YOUNG_PLANT_BOUGHT, NULL, [ACTION_SEMIS_PEPINIERE => $week, ACTION_PLANTATION => $week], [ACTION_SEMIS_PEPINIERE]],
+			'aucune implantation' => [NULL, NULL, [ACTION_SEMIS_PEPINIERE => $week, ACTION_PLANTATION => $week], [ACTION_SEMIS_PEPINIERE, ACTION_PLANTATION]],
+			'une implantation vide' => ['', NULL, [ACTION_PLANTATION => $week], [ACTION_PLANTATION]],
+		] as $label => [$seedling, $seedlingSeeds, $actions, $refused]) {
+
+			$response = $create(['seedling' => $seedling, 'seedlingSeeds' => $seedlingSeeds, 'actions' => $actions]);
+
+			$this->assertEquals([400, array_fill(0, count($refused), 'Crop::actions.unavailable')], [$response['status'], array_column($response['body'], 'code')], $label.' : '.json_encode($response['body']));
+			$this->assertEquals(
+				array_map(fn(string $fqn) => 'cultivations[1].actions.'.$fqn.' ne correspond pas à seedling. Envoyez semis-direct pour sowing, semis-pepiniere et plantation pour young-plant, plantation pour young-plant-bought, et aucune étape pour null.', $refused),
+				array_column($response['body'], 'message'),
+				$label
+			);
+			$this->assertEquals(0, Series::model()->whereName($name)->count(), $label.', aucune série n\'est créée');
+
+		}
+
+		foreach(['null' => NULL, 'une semaine vide' => ''] as $label => $empty) {
+
+			$response = $create(['seedling' => Cultivation::SOWING, 'seedlingSeeds' => 1, 'actions' => [ACTION_SEMIS_DIRECT => $week, ACTION_SEMIS_PEPINIERE => $empty, ACTION_PLANTATION => $empty]]);
+
+			$this->assertEquals(201, $response['status'], $label.' : '.json_encode($response['body']));
+			$this->assertEquals([ACTION_SEMIS_DIRECT => $week], $this->getWeeks($response), $label.', le semis seul est créé');
+
+		}
+
+		// Sans son implantation, la culture est refusée pour elle, et non pour ses étapes
+		$response = $this->callApi('POST', 'series', body: $this->getSeriesBody([
+			array_diff_key($this->getCultivationBody($this->createPlant()['id'], ['actions' => [ACTION_PLANTATION => $week]]), ['seedling' => TRUE])
+		]));
+
+		$this->assertEquals([400, ['Cultivation::seedling.missing']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+
+	}
+
+	/** Les interventions de la série que rend `$response`, leur semaine sous leur action. */
+	private function getWeeks(array $response): array {
+
+		return array_column(Task::model()
+			->select(['plannedWeek', 'action' => ['fqn']])
+			->whereSeries($response['body']['id'] ?? 0)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(Task $eTask) => [$eTask['action']['fqn'], $eTask['plannedWeek']]), 1, 0);
+
+	}
+
+	/** Une culture relue se renvoie avec les étapes de son implantation, que la lecture ne rend pas, sous chacune d'elles. */
+	public function testReadCultivationIsRecreatedWithItsActions(): void {
+
+		foreach([
+			[NULL, NULL, []],
+			[Cultivation::SOWING, 1, [ACTION_SEMIS_DIRECT => $this->season.'-W12']],
+			[Cultivation::YOUNG_PLANT, 1, [ACTION_SEMIS_PEPINIERE => $this->season.'-W08', ACTION_PLANTATION => $this->season.'-W15']],
+			[Cultivation::YOUNG_PLANT_BOUGHT, NULL, [ACTION_PLANTATION => $this->season.'-W15']],
+		] as [$seedling, $seedlingSeeds, $actions]) {
+
+			$create = $this->callApi('POST', 'series', body: $this->getSeriesBody([
+				$this->getCultivationBody($this->createPlant()['id'], ['seedling' => $seedling, 'seedlingSeeds' => $seedlingSeeds, 'actions' => $actions])
+			]));
+
+			$this->assertEquals(201, $create['status'], $seedling.' : '.json_encode($create['body']));
+			$this->assertEquals($actions, $this->getWeeks($create), $seedling.', les étapes envoyées');
+
+			$read = $this->callApi('GET', 'seriesList', get: ['ids' => [$create['body']['id']], 'withCultivations' => TRUE, 'season' => $this->season]);
+			$cultivations = array_map(fn(array $cultivation) => $cultivation + ['actions' => $actions], $read['body']['list'][0]['cultivations'] ?? []);
+
+			$this->assertEquals([$seedling], array_column($cultivations, 'seedling'));
+
+			$again = $this->callApi('POST', 'series', body: $this->getSeriesBody($cultivations));
+
+			$this->assertEquals(201, $again['status'], $seedling.' : '.json_encode($again['body']));
+			$this->assertEquals($actions, $this->getWeeks($again), $seedling.', la culture relue garde ses étapes');
+
+		}
+
+	}
+
+	/** Les poids écrits pour chaque culture de la série que rend `$response`, d'une pièce puis d'une botte. */
+	private function getWeights(array $response): array {
+
+		return Cultivation::model()
+			->select(['unitWeight', 'bunchWeight'])
+			->whereSeries($response['body']['id'] ?? 0)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(Cultivation $eCultivation) => [$eCultivation['unitWeight'], $eCultivation['bunchWeight']]);
+
+	}
+
+	/**
+	 * Le poids d'une pièce et celui d'une botte s'écrivent avec leur culture, quelle que soit son unité de récolte, comme
+	 * à sa modification : la création les perdait derrière un 201 (relevé le 2026-12-26). Ils restent facultatifs, et une
+	 * culture relue se renvoie avec les siens.
+	 */
+	public function testCreateWritesWeights(): void {
 
 		$create = $this->callApi('POST', 'series', body: $this->getSeriesBody([
-			$this->getCultivationBody($this->createPlant()['id'], [
-				'tasks' => [['action' => $eAction['id'], 'week' => $this->season.'-W20']],
-				'actionsTools' => [ACTION_PLANTATION => [1]],
-			])
-		], ['name' => 'Test API Series sans frise']));
+			$this->getCultivationBody($this->createPlant()['id'], ['unitWeight' => 0.35, 'bunchWeight' => 0.6]),
+			$this->getCultivationBody($this->createPlant()['id'], ['mainUnit' => Cultivation::BUNCH, 'bunchWeight' => 0.25]),
+			$this->getCultivationBody($this->createPlant()['id']),
+			$this->getCultivationBody($this->createPlant()['id'], ['mainUnit' => Cultivation::UNIT, 'unitWeight' => 1.5, 'bunchWeight' => NULL]),
+		]));
+
+		$weights = [[0.35, 0.6], [NULL, 0.25], [NULL, NULL], [1.5, NULL]];
 
 		$this->assertEquals(201, $create['status'], json_encode($create['body']));
-		$this->assertEquals(0, Task::model()->whereSeries($create['body']['id'] ?? 0)->whereAction($eAction)->count(), 'aucune intervention de la frise n\'est créée par l\'API');
+		$this->assertEquals($weights, $this->getWeights($create), 'chaque culture a les siens');
+
+		$read = $this->callApi('GET', 'seriesList', get: ['ids' => [$create['body']['id']], 'withCultivations' => TRUE]);
+		$again = $this->callApi('POST', 'series', body: $this->getSeriesBody($read['body']['list'][0]['cultivations'] ?? []));
+
+		$this->assertEquals(201, $again['status'], json_encode($again['body']));
+		$this->assertEquals($weights, $this->getWeights($again), 'une culture relue garde les siens');
+
+		$eSequence = $this->createSequence(1);
+		$eCrop = $this->getCrops($eSequence)->first();
+
+		$create = $this->callApi('POST', 'series', body: $this->getSeriesBody([
+			$this->getCultivationBody($eCrop['plant']['id'], ['crop' => $eCrop['id'], 'unitWeight' => 0.35, 'bunchWeight' => 0.6])
+		], ['sequence' => $eSequence['id']]));
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+		$this->assertEquals([[0.35, 0.6]], $this->getWeights($create), 'une culture d\'itinéraire aussi');
+
+	}
+
+	/**
+	 * Un poids est jugé à la création d'une série comme à la modification d'une culture : la même valeur est écrite pareil
+	 * ou refusée sous le même nom, sans qu'aucune série ne naisse d'un refus.
+	 */
+	public function testCreateJudgesWeightsLikeUpdate(): void {
+
+		$plant = $this->createPlant()['id'];
+		$cultivation = $this->createCultivation()['id'];
+
+		foreach(['unitWeight', 'bunchWeight'] as $property) {
+
+			$update = fn(mixed $value): array => $this->callApi('PUT', 'seriesCultivation/{id}', body: ['properties' => [$property], $property => $value], get: ['id' => $cultivation]);
+			$create = fn(mixed $value, string $name): array => $this->callApi('POST', 'series', body: $this->getSeriesBody([$this->getCultivationBody($plant, [$property => $value])], ['name' => $name]));
+
+			foreach(['négatif' => -0.001, 'un texte' => 'abc', 'un booléen' => TRUE, 'une liste' => [1]] as $label => $value) {
+
+				$response = $create($value, 'Test API Series poids refusé');
+
+				$this->assertEquals([400, ['Cultivation::'.$property.'.check']], [$response['status'], array_column($response['body'], 'code')], $property.' '.$label.' : '.json_encode($response['body']));
+				$this->assertEquals($update($value), $response, $property.' '.$label.', le refus de la modification');
+				$this->assertEquals(0, Series::model()->whereName('Test API Series poids refusé')->count(), $property.' '.$label.', aucune série n\'est créée');
+
+			}
+
+			foreach(['zéro' => [0, 0.0], 'une virgule' => ['0,3', 0.3], 'une chaine vide' => ['', NULL]] as $label => [$value, $expected]) {
+
+				$response = $create($value, 'Test API Series poids accepté');
+
+				$this->assertEquals([201, $expected], [$response['status'], Cultivation::model()->whereSeries($response['body']['id'] ?? 0)->getValue($property)], $property.' '.$label);
+				$this->assertEquals([200, $expected], [$update($value)['status'], Cultivation::model()->whereId($cultivation)->getValue($property)], $property.' '.$label.', à la modification');
+
+			}
+
+		}
 
 	}
 
@@ -200,6 +401,32 @@ class SeriesApiTest extends SeriesFixtureTest {
 		$response = $this->callApi('POST', 'series', body: $body);
 
 		$this->assertEquals(201, $response['status'], json_encode($response['body']));
+
+	}
+
+	/** Une clé que la ressource ne connait pas est refusée, et rien ne se crée : elle passait derrière un 201 sans être écrite. */
+	public function testCreateRefusesUnknownKey(): void {
+
+		$body = $this->getSeriesBody([$this->getCultivationBody($this->createPlant()['id'])], ['name' => 'Test API Series clé inconnue']);
+
+		$response = $this->callApi('POST', 'series', body: $body + ['startweek' => 12]);
+
+		$this->assertEquals([400, 'property_unknown'], [$response['status'], $response['body'][0]['code'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals(0, Series::model()->whereName('Test API Series clé inconnue')->count(), 'le refus ne crée rien');
+
+		$response = $this->callApi('POST', 'series', body: $body);
+
+		$this->assertEquals(201, $response['status'], 'témoin, sans la clé : '.json_encode($response['body']));
+
+	}
+
+	/** Une colonne de la série que ni la création n'écrit ni la lecture ne rend est refusée comme un champ relu. */
+	public function testCreateRefusesUnreadColumn(): void {
+
+		$response = $this->callApi('POST', 'series', body: $this->getSeriesBody([$this->getCultivationBody($this->createPlant()['id'])], ['name' => 'Test API Series colonne', 'createdAt' => '2020-01-01 00:00:00']));
+
+		$this->assertEquals([400, 'property_not_written'], [$response['status'], $response['body'][0]['code'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals(0, Series::model()->whereName('Test API Series colonne')->count(), 'le refus ne crée rien');
 
 	}
 
@@ -303,10 +530,10 @@ class SeriesApiTest extends SeriesFixtureTest {
 	}
 
 	/**
-	 * Les listes du formulaire posées en tête du corps ne sont plus lues : sans `cultivations`, la série
-	 * est refusée comme l'écran refuse une série sans espèce.
+	 * Les listes du formulaire posées en tête du corps sont refusées : la route ne lit que `cultivations`, et le refus
+	 * nomme la clé de trop au lieu de dire que la série n'a pas d'espèce.
 	 */
-	public function testCreateIgnoresFormLists(): void {
+	public function testCreateRefusesFormLists(): void {
 
 		$ePlant = \plant\Plant::model()
 			->select(['id'])
@@ -319,8 +546,7 @@ class SeriesApiTest extends SeriesFixtureTest {
 			'distance' => [Cultivation::SPACING]
 		]));
 
-		$this->assertEquals(400, $response['status']);
-		$this->assertEquals('Series::plantsCheck', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals([400, 'property_unknown'], [$response['status'], $response['body'][0]['code'] ?? NULL], json_encode($response['body']));
 
 	}
 
@@ -624,6 +850,147 @@ class SeriesApiTest extends SeriesFixtureTest {
 
 	}
 
+	/** Une saison vide se refuse comme une saison hors du plan, au lieu de lever sur l'étape typée. */
+	public function testEmptySeasonIsRefused(): void {
+
+		$eSequence = $this->createSequence(1, 'Itinéraire en planches '.uniqid());
+
+		$response = $this->callApi('POST', 'series', body: ['season' => '', 'sequence' => $eSequence['id'], 'lengthTarget' => 100]);
+
+		$this->assertEquals(400, $response['status'], json_encode($response['body']));
+
+	}
+
+	/**
+	 * Une largeur postée seule se juge sur l'utilisation du sol de la série, au lieu d'être sautée sans refus : la
+	 * réponse disait un succès et la largeur n'était pas écrite. La surface d'une série en planches suit la largeur.
+	 */
+	public function testWidthAloneIsWritten(): void {
+
+		$eSequence = $this->createSequence(1, 'Itinéraire en planches '.uniqid());
+
+		$create = $this->callApi('POST', 'series', body: ['season' => $this->season, 'sequence' => $eSequence['id'], 'lengthTarget' => 100]);
+
+		if($this->assertEquals(201, $create['status'], json_encode($create['body'])) === FALSE) {
+			return;
+		}
+
+		foreach([
+			['bedWidth', 90],
+			['alleyWidth', 30],
+		] as [$property, $value]) {
+
+			$response = $this->callApi('PUT', 'series/{id}', body: ['properties' => [$property], $property => $value], get: ['id' => $create['body']['id']]);
+			$this->assertEquals(200, $response['status'], $property.' seule : '.json_encode($response['body']));
+
+			$eSeries = Series::model()->select('use', 'bedWidth', 'alleyWidth', 'lengthTarget', 'areaTarget')->whereId($create['body']['id'])->get();
+
+			$this->assertEquals($value, $eSeries[$property], $property.' seule est écrite');
+			$this->assertEquals((int)round($eSeries['lengthTarget'] * ($eSeries['bedWidth'] + ($eSeries['alleyWidth'] ?? 0)) / 100), $eSeries['areaTarget'], 'la surface suit '.$property);
+
+		}
+
+	}
+
+	/**
+	 * Une largeur postée sur une série en surface libre ne s'écrit pas : elle est refusée, au lieu de se perdre derrière
+	 * un 200 ou un 201. La largeur enregistrée passe, quand un corps relu ne change que l'utilisation du sol.
+	 */
+	public function testWidthIsRefusedOnBlock(): void {
+
+		$eSeries = $this->createSeries('Série en surface libre '.uniqid());
+
+		foreach(['bedWidth', 'alleyWidth'] as $property) {
+
+			$put = $this->callApi('PUT', 'series/{id}', body: ['properties' => [$property], $property => 90], get: ['id' => $eSeries['id']]);
+
+			$this->assertEquals(400, $put['status'], $property.' : '.json_encode($put['body']));
+			$this->assertEquals('Series::'.$property.'.unavailable', $put['body'][0]['code'] ?? NULL);
+			$this->assertTrue(str_contains($put['body'][0]['message'] ?? '', 'surface libre'), 'le refus a son message');
+
+			$null = $this->callApi('PUT', 'series/{id}', body: ['properties' => [$property], $property => NULL], get: ['id' => $eSeries['id']]);
+			$this->assertEquals(200, $null['status'], $property.' nulle : '.json_encode($null['body']));
+
+			$post = $this->callApi('POST', 'series', body: $this->getSeriesBody([$this->getCultivationBody($this->createPlant()['id'])], [$property => 90]));
+
+			$this->assertEquals(400, $post['status'], $property.' en création : '.json_encode($post['body']));
+			$this->assertEquals('Series::'.$property.'.unavailable', $post['body'][0]['code'] ?? NULL);
+
+		}
+
+		$eSequence = $this->createSequence(1, 'Itinéraire en planches '.uniqid());
+
+		// Les largeurs que la route compose depuis l'itinéraire ne sont pas celles de l'appelant
+		$composed = $this->callApi('POST', 'series', body: ['season' => $this->season, 'sequence' => $eSequence['id'], 'use' => Series::BLOCK]);
+		$this->assertEquals(201, $composed['status'], json_encode($composed['body']));
+
+		$create = $this->callApi('POST', 'series', body: ['season' => $this->season, 'sequence' => $eSequence['id']]);
+
+		if($this->assertEquals(201, $create['status'], json_encode($create['body'])) === FALSE) {
+			return;
+		}
+
+		$body = [
+			'properties' => ['use', 'bedWidth', 'alleyWidth'],
+			'use' => Series::BLOCK,
+			'bedWidth' => $create['body']['bedWidth'],
+			'alleyWidth' => $create['body']['alleyWidth']
+		];
+
+		$use = $this->callApi('PUT', 'series/{id}', body: $body, get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(200, $use['status'], json_encode($use['body']));
+		$this->assertEquals([Series::BLOCK, NULL, NULL], [$use['body']['use'], $use['body']['bedWidth'], $use['body']['alleyWidth']]);
+
+		// Le même corps rejoué porte des largeurs que la série n'a plus
+		$again = $this->callApi('PUT', 'series/{id}', body: $body, get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(400, $again['status'], json_encode($again['body']));
+		$this->assertEquals(['Series::bedWidth.unavailable', 'Series::alleyWidth.unavailable'], array_column($again['body'], 'code'));
+
+	}
+
+	/** Le formulaire poste les largeurs qu'il cache en surface libre : elles s'effacent sans refus. */
+	public function testFormClearsWidthOnBlock(): void {
+
+		$eSeries = SeriesLib::getById($this->createSeries('Série du formulaire '.uniqid())['id']);
+
+		$fw = new \FailWatch();
+		$eSeries->build(['use', 'bedWidth', 'alleyWidth'], ['use' => Series::BLOCK, 'bedWidth' => 80, 'alleyWidth' => 40], new \PropertyList('update', 'page'));
+
+		$this->assertTrue($fw->ok());
+		$this->assertEquals([NULL, NULL], [$eSeries['bedWidth'], $eSeries['alleyWidth']]);
+
+	}
+
+	/**
+	 * Le début de l'itinéraire est un nombre quand la clé est envoyée : null ne vaut pas absence. Sans la clé, la série
+	 * garde les semaines de l'itinéraire.
+	 */
+	public function testStartRefusesNull(): void {
+
+		$eSequence = $this->createSequence(1, 'Itinéraire sans début '.uniqid());
+		$body = ['season' => $this->season, 'sequence' => $eSequence['id']];
+
+		foreach(['startWeek' => [NULL, 0, 53, '12'], 'startYear' => [NULL, 1, '0']] as $property => $values) {
+
+			foreach($values as $value) {
+
+				$response = $this->callApi('POST', 'series', body: $body + [$property => $value]);
+
+				$this->assertEquals(400, $response['status'], $property.' '.json_encode($value).' : '.json_encode($response['body']));
+				$this->assertEquals('Series::'.$property.'.check', $response['body'][0]['code'] ?? NULL);
+				$this->assertTrue(($response['body'][0]['message'] ?? '') !== '', 'le refus a un message');
+
+			}
+
+		}
+
+		$this->assertEquals(201, $this->callApi('POST', 'series', body: $body)['status'], 'sans début');
+		$this->assertEquals(201, $this->callApi('POST', 'series', body: $body + ['startWeek' => 12, 'startYear' => 0])['status'], 'avec un début');
+
+	}
+
 	/**
 	 * Une clé qui écrit les séries sans lire les itinéraires ne tire pas une série d'un itinéraire, ni par le corps
 	 * court ni par le corps long : la série en recopierait la conduite et les interventions, qu'elle lirait ensuite
@@ -828,6 +1195,45 @@ class SeriesApiTest extends SeriesFixtureTest {
 	}
 
 	/**
+	 * Sans itinéraire, une culture n'a pas d'espèce d'itinéraire à désigner : `crop` se perdait derrière un 201 (relevé le
+	 * 2026-12-26). Chaque culture qui le donne est refusée à sa position, que `sequence` soit null, vide ou absent. Un `crop`
+	 * null ou vide passe.
+	 */
+	public function testCreateRejectsCropWithoutSequence(): void {
+
+		$name = 'Test API Series espèce sans itinéraire';
+		$eCrop = $this->getCrops($this->createSequence())->first();
+
+		$body = fn(array $crops, array $more = []): array => $this->getSeriesBody(
+			array_map(fn(int|string|null $crop) => $this->getCultivationBody($this->createPlant()['id'], ['crop' => $crop]), $crops),
+			$more + ['name' => $name]
+		);
+
+		foreach([
+			'deux cultures, sequence à null' => [$body([$eCrop['id'], $eCrop['id']]), [0, 1]],
+			'la seconde, sequence vide' => [$body([NULL, $eCrop['id']], ['sequence' => '']), [1]],
+			'la seconde, sequence absent' => [array_diff_key($body(['', $eCrop['id']]), ['sequence' => TRUE]), [1]],
+		] as $label => [$refused, $positions]) {
+
+			$response = $this->callApi('POST', 'series', body: $refused);
+
+			$this->assertEquals([400, array_fill(0, count($positions), 'Cultivation::crop.unavailable')], [$response['status'], array_column($response['body'], 'code')], $label.' : '.json_encode($response['body']));
+			$this->assertEquals(
+				array_map(fn(int $position) => 'La série n\'a pas d\'itinéraire technique. Retirez cultivations['.$position.'].crop, ou indiquez un itinéraire dans sequence.', $positions),
+				array_column($response['body'], 'message'),
+				$label
+			);
+			$this->assertEquals(0, Series::model()->whereName($name)->count(), $label.', aucune série n\'est créée');
+
+		}
+
+		$response = $this->callApi('POST', 'series', body: $body([NULL, '']));
+
+		$this->assertEquals(201, $response['status'], json_encode($response['body']));
+
+	}
+
+	/**
 	 * Une espèce d'une autre structure ne se met pas en culture ici. Le contrôle de
 	 * Cultivation::plant.check compare les structures depuis le 9 septembre, là où il pesait
 	 * Plant::canRead() : il refusait déjà ce cas pour un membre d'une seule structure, il le refuse
@@ -983,6 +1389,82 @@ class SeriesApiTest extends SeriesFixtureTest {
 
 	}
 
+	/**
+	 * Une culture se modifie par sa propre route : changée dans le corps de sa série, elle se perdait derrière un 200
+	 * (relevé le 2026-12-26). La série que `seriesList` rend avec ses cultures se renvoie telle quelle.
+	 */
+	public function testUpdateRefusesChangedCultivations(): void {
+
+		$ePlant = $this->createPlant();
+		$ePlantOther = $this->createPlant();
+		$variety = $this->createVariety($ePlantOther)['id'];
+
+		// La seconde espèce d'abord : l'ordre des cultures n'est pas celui du nom de leur espèce
+		$create = $this->callApi('POST', 'series', body: $this->getSeriesBody([
+			$this->getCultivationBody($ePlantOther['id'], [
+				'varieties' => [['variety' => $variety, 'partPercent' => 33], ['variety' => NULL, 'partPercent' => 67]],
+				'rows' => 3, 'plantSpacing' => 12.35, 'rowSpacing' => 33.33, 'yieldExpected' => 2.55,
+				'seedling' => Cultivation::YOUNG_PLANT, 'seedlingSeeds' => 2,
+				'harvestPeriodExpected' => Cultivation::WEEK, 'harvestMonthsExpected' => NULL, 'harvestWeeksExpected' => [$this->season.'-W20', $this->season.'-W21'],
+			]),
+			$this->getCultivationBody($ePlant['id'], ['distance' => Cultivation::DENSITY, 'density' => 4.25]),
+		]));
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+		$id = $create['body']['id'];
+
+		Cultivation::model()
+			->whereSeries($id)
+			->update(['harvestedByUnit' => ['kg' => 3.257, 'unit' => 4], 'unitWeight' => 0.123456]);
+
+		$get = fn(): array => $this->callApi('GET', 'seriesList', get: ['ids' => [$id], 'withCultivations' => TRUE, 'season' => $this->season])['body']['list'][0];
+		$put = fn(array $body): array => $this->callApi('PUT', 'series/{id}', body: $body, get: ['id' => $id]);
+
+		$read = $get();
+		[$first, $second] = $read['cultivations'];
+
+		$this->assertEquals([$ePlantOther['id'], $ePlant['id']], [$first['plant'], $second['plant']]);
+
+		foreach([
+			'une culture changée' => [['rows' => 7] + $first, $second],
+			'une clé inconnue' => [['truc' => 7] + $first, $second],
+			'une culture de moins' => [$first],
+			'une culture de plus' => [$first, $second, $second],
+			'une liste vide' => [],
+			'null' => NULL,
+			'un texte' => 'x',
+		] as $label => $cultivations) {
+
+			foreach(['corps entier' => [], 'properties' => ['properties' => ['name']]] as $form => $properties) {
+
+				$response = $put($properties + ['name' => 'Test API Series renommée', 'cultivations' => $cultivations] + $read);
+
+				$this->assertEquals([400, ['property_not_written']], [$response['status'], array_column($response['body'], 'code')], $label.', '.$form.' : '.json_encode($response['body']));
+				$this->assertEquals('Cette requête n\'écrit pas la propriété cultivations, retirez-la ou envoyez sa valeur actuelle', $response['body'][0]['message'] ?? NULL, $label);
+				$this->assertEquals($read, $get(), $label.', '.$form.', rien n\'est écrit');
+
+			}
+
+		}
+
+		foreach([
+			'relue' => $read,
+			'relue, ses clés dans un autre ordre' => ['cultivations' => [array_reverse($first, TRUE), $second]] + $read,
+			'relue, par properties' => ['properties' => ['name']] + $read,
+			'sans ses cultures' => array_diff_key($read, ['cultivations' => TRUE]),
+		] as $label => $body) {
+
+			$name = 'Test API Series '.$label;
+			$response = $put(['name' => $name] + $body);
+
+			$this->assertEquals([200, $name], [$response['status'], $response['body']['name'] ?? NULL], $label.' : '.json_encode($response['body']));
+			$this->assertEquals($read['cultivations'], $get()['cultivations'], $label.', les cultures restent');
+
+		}
+
+	}
+
 	public function testCloseAndOpen(): void {
 
 		$id = $this->createSeries('Série à clôturer')['id'];
@@ -998,6 +1480,14 @@ class SeriesApiTest extends SeriesFixtureTest {
 
 		$this->assertEquals(412, $closeAgain['status']);
 		$this->assertEquals('accept_close', $closeAgain['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH series/{id}/close']['precondition']['accept_close'], $closeAgain['body'][0]['message'] ?? NULL);
+
+		// Une série clôturée refuse le PUT comme l'assolement (Series::acceptUpdate())
+		$update = $this->callApi('PUT', 'series/{id}', body: ['properties' => ['areaTarget'], 'areaTarget' => 60], get: ['id' => $id]);
+
+		$this->assertEquals(412, $update['status']);
+		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT series/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
 
 		$open = $this->callApi('PATCH', 'series/{id}/open', get: ['id' => $id]);
 
@@ -1010,6 +1500,7 @@ class SeriesApiTest extends SeriesFixtureTest {
 
 		$this->assertEquals(412, $openAgain['status']);
 		$this->assertEquals('accept_open', $openAgain['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH series/{id}/open']['precondition']['accept_open'], $openAgain['body'][0]['message'] ?? NULL);
 
 		$closeEmpty = $this->callApi('PATCH', 'series/{id}/close', body: [], get: ['id' => $id]);
 
@@ -1048,6 +1539,7 @@ class SeriesApiTest extends SeriesFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_close', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH series/{id}/close']['precondition']['accept_close'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1076,6 +1568,57 @@ class SeriesApiTest extends SeriesFixtureTest {
 		$this->assertEquals(404, $response['status']);
 		$this->assertEquals('not_found', $response['body'][0]['code'] ?? NULL);
 		$this->assertEquals(Series::OPEN, Series::model()->select('status')->whereId($eSeriesForeign['id'])->getValue('status'));
+
+	}
+
+	/**
+	 * Une série lue seule rend avec `withCultivations` ce que seriesList en rend, ses cultures dans le même ordre :
+	 * l'argument y était ignoré sans rien dire (relevé le 2026-12-26).
+	 */
+	public function testReadWithCultivations(): void {
+
+		$create = $this->callApi('POST', 'series', body: $this->getSeriesBody([
+			$this->getCultivationBody($this->createPlant()['id'], ['rows' => 3, 'varieties' => [['variety' => NULL, 'partPercent' => 100]]]),
+			$this->getCultivationBody($this->createPlant()['id'], ['rows' => 2]),
+		]));
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+		$id = $create['body']['id'];
+		$read = fn(array $arguments = []): array => $this->callApi('GET', 'series/{id}', get: ['id' => $id] + $arguments);
+
+		$series = $this->callApi('GET', 'seriesList', get: ['ids' => [$id], 'withCultivations' => '1'])['body']['list'][0];
+
+		$this->assertEquals([3, 2], array_column($series['cultivations'], 'rows'));
+		$this->assertEquals(['status' => 200, 'body' => $series], $read(['withCultivations' => '1']), 'la série de la liste');
+
+		$withoutCultivations = ['status' => 200, 'body' => array_diff_key($series, ['cultivations' => TRUE])];
+
+		$this->assertEquals($withoutCultivations, $read(), 'sans l\'argument, la série seule');
+		$this->assertEquals($withoutCultivations, $read(['withCultivations' => '0']), 'à 0, la série seule');
+		$this->assertEquals($withoutCultivations, $read(['withCultivations' => '']), 'vide, la série seule, comme dans la liste');
+
+		$response = $read(['withCultivations' => 'chien']);
+
+		$this->assertEquals([400, ['withCultivations.check']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'series/{id}', body: $read(['withCultivations' => '1'])['body'], get: ['id' => $id]);
+
+		$this->assertEquals($withoutCultivations, $response, 'la série relue se renvoie telle quelle');
+
+		$response = $this->callApi('GET', 'series/{id}', get: ['id' => 999999999, 'withCultivations' => '1']);
+
+		$this->assertEquals([404, ['not_found']], [$response['status'], array_column($response['body'], 'code')], 'une série inconnue le reste');
+
+		$table = ' FROM `'.Series::model()->getDatabase().'`.`'.Series::model()->getTable().'` AS `m1`';
+
+		foreach([[], ['withCultivations' => '1']] as $arguments) {
+
+			$queries = \Database::capture(fn() => $read($arguments));
+
+			$this->assertEquals(1, count(array_filter($queries, fn(string $query) => str_contains($query, $table))), 'une seule lecture de la série : '.json_encode($arguments));
+
+		}
 
 	}
 
@@ -1131,6 +1674,67 @@ class SeriesApiTest extends SeriesFixtureTest {
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals(['Series::use.check'], array_column($response['body'], 'code'));
 		$this->assertTrue(AlertUi::getError('Series::use.check') !== NULL, 'le refus a un message à afficher');
+
+	}
+
+	/** Une série d'une saison retirée du plan se modifie, sans changer de saison. */
+	public function testTheReadSeasonOutOfThePlan(): void {
+
+		$eSeries = $this->createSeries();
+		$get = ['id' => $eSeries['id']];
+
+		// Par le modèle : aucune saison hors du plan ne se saisit
+		Series::model()->update($eSeries, ['season' => 1990]);
+
+		$read = $this->callApi('GET', 'series/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'series/{id}', body: ['name' => 'Série renommée'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Série renommée', 1990], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['season'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'series/{id}', body: ['season' => 1991] + $read, get: $get);
+
+		$this->assertEquals([400, 'Series::season.check'], [$response['status'], $response['body'][0]['code'] ?? NULL], 'une autre saison hors du plan');
+
+		$response = $this->callApi('PUT', 'series/{id}', body: ['season' => $this->getSeason()] + $read, get: $get);
+
+		$this->assertEquals([200, $this->getSeason()], [$response['status'], $response['body']['season'] ?? NULL], 'la série revient dans le plan : '.json_encode($response['body']));
+
+	}
+
+	/** L'étape qui refuse la saison pose d'abord l'ancienne, que l'écriture lit : le refus admis la laisse posée. */
+	public function testTheStoredSeasonStillSetsTheOldOne(): void {
+
+		$eSeries = SeriesLib::getById($this->createSeries()['id']);
+		$eSeries['season'] = 1990;
+
+		$l = new \PropertyList('update', 'api');
+		$l->setChanged([], clone $eSeries);
+
+		$fw = new \FailWatch();
+		$eSeries->build(['season'], ['season' => 1990], $l);
+
+		$this->assertTrue($fw->ok(), json_encode($fw->get()));
+		$this->assertEquals([1990, 1990], [$eSeries['oldSeason'], $eSeries['season']]);
+
+	}
+
+	/** Une durée de vie sous le minimum du schéma se renvoie telle quelle. */
+	public function testTheReadLifetimeTooShort(): void {
+
+		$eSeries = $this->createSeriesPerennial();
+		$get = ['id' => $eSeries['id']];
+
+		Series::model()->update($eSeries, ['perennialLifetime' => 1]);
+
+		$read = $this->callApi('GET', 'series/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'series/{id}', body: ['name' => 'Pérenne renommée'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Pérenne renommée', 1], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['perennialLifetime'] ?? NULL], json_encode($response['body']));
+
+		$read = $this->callApi('GET', 'series/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'series/{id}', body: ['perennialLifetime' => 0] + $read, get: $get);
+
+		$this->assertEquals([400, 'Series::perennialLifetime.check'], [$response['status'], $response['body'][0]['code'] ?? NULL], 'une autre durée trop courte');
 
 	}
 

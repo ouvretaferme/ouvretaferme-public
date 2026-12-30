@@ -13,7 +13,7 @@ class ActionUi {
 
 		\Asset::css('structure', 'action.css');
 
-		return '<div class="action-circle" style="background-color: '.$eAction['color'].'"></div>';
+		return '<span class="action-circle" style="background-color: '.$eAction['color'].'"></span>';
 
 	}
 
@@ -128,7 +128,9 @@ class ActionUi {
 
 		}
 
-		$h .= '<div class="util-block-info">';
+		$linkCategories = '<a href="/work/category:manage?structure='.$eStructure['id'].'" class="btn btn-outline-primary">'.s("Personnaliser les catégories").'</a>';
+
+		$h .= '<div class="util-block-info hide-sm-down">';
 			$h .= '<div class="util-block-info-text">';
 			$h .= '<p>';
 				$h .= s("Plusieurs interventions sont activées par défaut et ne peuvent pas être modifiées ou supprimées, mais vous pouvez en ajouter d'autres afin de refléter fidèlement votre contexte de production.").' ';
@@ -139,27 +141,27 @@ class ActionUi {
 				}
 				$h .= '</p>';
 			$h .= '</div>';
-			$h .= '<div class="util-block-info-actions">';
-				$h .= '<a href="/work/category:manage?structure='.$eStructure['id'].'" class="btn btn-outline-primary">'.s("Personnaliser les catégories").'</a>';
-			$h .= '</div>';
+			$h .= '<div class="util-block-info-actions">'.$linkCategories.'</div>';
 		$h .= '</div>';
+
+		$h .= '<div class="hide-md-up mb-1">'.$linkCategories.'</div>'; // le bouton de l'encart, seul : aucune variante du socle ne retire le cadre et l'icône d'un util-block-info
 
 		$methodHelp = $cAction->contains(fn($eAction) => $eAction['cMethod']->notEmpty()) ? '' : '&help';
 
-		$h .= '<div class="stick-xs">';
-
-		$h .= '<table class="tbody-even">';
+		$h .= '<table class="util-table-stack util-list-cards action-manage">';
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th colspan="2">'.s("Nom").'</th>';
-					$h .= '<th class="hide-xs-down">'.s("Catégories").'</th>';
+					$h .= '<th>'.s("Catégories").'</th>';
 					$h .= '<th>'.s("Méthodes de travail").'</th>';
-					$h .= '<th class="text-end hide-xs-down">'.s("Utilisations").'</th>';
+					$h .= '<th class="text-end">'.s("Utilisations").'</th>';
 					$h .= '<th></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
 
 			Method::setQuickAttribute('structure', $eStructure['id']);
+
+			$h .= '<tbody>';
 
 			foreach($cAction as $eAction) {
 
@@ -169,85 +171,147 @@ class ActionUi {
 					return encode($cCategory[$category]['name']);
 				}, $eAction['categories']);
 
-				$h .= '<tbody>';
+				$urlUpdate = '/work/action:update?structure='.$eStructure['id'].'&id='.$eAction['id'];
+				$urlMethod = '/work/method:create?structure='.$eStructure['id'].'&action='.$eAction['id'].$methodHelp;
+				$urlTasks = ($eAction['tasks'] !== NULL) ? '/series/analyze:tasks?id='.$eStructure['id'].'&action='.$eAction['id'] : NULL;
+				$favorite = 'data-ajax="/work/action:doUpdateFavorite" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" post-favorite="'.($eAction['favorite'] ? 0 : 1).'"';
 
-					$h .= '<tr>';
-						$h .= '<td>';
-							$h .= \work\ActionUi::getCircle($eAction);
-							$h .= encode($eAction['name']);
-							$h .= '<div class="action-manage-categories hide-sm-up">'.implode(' / ', $categories).'</div>';
-						$h .= '</td>';
-						$h .= '<td class="td-min-content">';
-							if($eAction['favorite']) {
-								$h .= '<a data-ajax="/work/action:doUpdateFavorite" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" post-favorite="0">'.\Asset::icon('star-fill').'</a>';
-							} else {
-								$h .= '<a data-ajax="/work/action:doUpdateFavorite" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" post-favorite="1">'.\Asset::icon('star').'</a>';
+				$h .= '<tr class="util-table-row-open util-table-stack-lead">';
+					$h .= '<td class="util-list-subject">';
+						$h .= '<span class="util-table-stack-table-only">'.\work\ActionUi::getCircle($eAction).'</span>';
+						$h .= encode($eAction['name']);
+					$h .= '</td>';
+					// Au téléphone, la pastille a sa cellule, et les deux rangées s'alignent sur le nom : le socle ne cale au bord du
+					// rang qu'une cellule entière (`util-table-stack-lead-cell`), et celle du bureau est dans la cellule du nom.
+					// Elle suit celle du nom, qui garde au bureau le retrait du bord (`tr > *:first-child`, reboot.css).
+					$h .= '<td class="util-table-stack-lead-cell util-table-stack-card-only">'.\work\ActionUi::getCircle($eAction).'</td>';
+					// Au téléphone, seule l'étoile d'un favori se montre : son geste est dans le menu du rang
+					$h .= '<td class="td-min-content action-manage-favorite'.($eAction['favorite'] ? '' : ' util-table-stack-table-only').'">';
+						$h .= '<a '.$favorite.' class="util-table-row-name">'.\Asset::icon($eAction['favorite'] ? 'star-fill' : 'star').'</a>';
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-block util-table-stack-muted action-manage-details">';
+						$h .= implode('<span class="util-table-stack-card-only">, </span><br class="util-table-stack-table-only"/>', $categories);
+						$h .= $this->getManageDetails($uses, $eAction['cMethod']);
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-table-only" style="max-width: 25rem">';
+						$h .= '<div class="action-manage-methods">';
+							foreach($eAction['cMethod'] as $eMethod) {
+								$h .= '<a data-dropdown="bottom-start" class="dropdown-toggle btn btn-sm btn-outline-primary">'.encode($eMethod['name']).'</a> ';
+								$h .= '<div class="dropdown-list">';
+									$h .= '<div class="dropdown-title">'.encode($eMethod['name']).'</div>';
+									$h .= $this->getMethodItems($eStructure, $eMethod);
+								$h .= '</div>';
 							}
-						$h .= '</td>';
-						$h .= '<td class="hide-xs-down">';
-							$h .= implode('<br/>', $categories);
-						$h .= '</td>';
-						$h .= '<td style="max-width: 25rem">';
-							$h .= '<div class="action-manage-methods">';
-								foreach($eAction['cMethod'] as $eMethod) {
-									$h .= '<a data-dropdown="bottom-start" class="dropdown-toggle btn btn-sm btn-outline-primary">'.encode($eMethod['name']).'</a> ';
-									$h .= '<div class="dropdown-list">';
-										$h .= '<div class="dropdown-title">'.encode($eMethod['name']).'</div>';
+							$h .= '<a href="'.$urlMethod.'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('plus').'</a>';
+						$h .= '</div>';
+					$h .= '</td>';
+					$h .= '<td class="text-end util-table-stack-table-only">';
+						if($urlTasks !== NULL) {
+							$h .= '<a href="'.$urlTasks.'">'.$uses.'</a>';
+						} else {
+							$h .= '/';
+						}
+					$h .= '</td>';
 
-											$h .= '<a class="dropdown-item" '.$eMethod->getQuickAttributes('name').'>'.s("Renommer la méthode").'</a>';
+					$h .= \main\DesignUi::getListSwipe(
+						\main\DesignUi::getListSwipeAction('plus', s("Méthode"), 'success', 'href="'.$urlMethod.'"').
+						\main\DesignUi::getListSwipeAction('pencil', s("Modifier"), 'secondary', 'href="'.$urlUpdate.'"')
+					);
 
-											$h .= '<div class="dropdown-divider"></div>';
+					$h .= '<td class="text-end util-table-stack-action" style="white-space: nowrap">';
 
-											$h .= '<a data-ajax="/work/method:doDelete" data-confirm="'.s("Supprimer définitivement cette méthode ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eMethod['id'].'" class="dropdown-item">'.s("Supprimer la méthode").'</a>';
+						$items = '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Modifier l'intervention").'</a>';
+						$items .= '<a href="'.$urlMethod.'" class="dropdown-item">'.s("Ajouter une méthode de travail").'</a>';
 
-									$h .= '</div>';
-								}
-								$h .= '<a href="/work/method:create?structure='.$eStructure['id'].'&action='.$eAction['id'].$methodHelp.'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('plus').'</a>';
-							$h .= '</div>';
-						$h .= '</td>';
-						$h .= '<td class="text-end hide-xs-down">';
-							if($eAction['tasks'] !== NULL) {
-								$h .= '<a href="/series/analyze:tasks?id='.$eStructure['id'].'&action='.$eAction['id'].'">'.$uses.'</a>';
-							} else {
-								$h .= '/';
+						$items .= '<div class="hide-md-up">'; // les gestes que le bureau pose sur l'étoile, sur le compte et sur chaque méthode : le CSS n'en fait pas des entrées de la roue
+
+							if($urlTasks !== NULL) {
+								$items .= '<a href="'.$urlTasks.'" class="dropdown-item">'.s("Voir les interventions").'</a>';
 							}
-						$h .= '</td>';
-						$h .= '<td class="text-end" style="white-space: nowrap">';
 
-							$items = '<a href="/work/action:update?structure='.$eStructure['id'].'&id='.$eAction['id'].'" class="dropdown-item">'.s("Modifier l'intervention").'</a>';
-							$items .= '<a href="/work/method:create?structure='.$eStructure['id'].'&action='.$eAction['id'].$methodHelp.'" class="dropdown-item">'.s("Ajouter une méthode de travail").'</a>';
+							$items .= '<a '.$favorite.' class="dropdown-item">'.($eAction['favorite'] ? s("Retirer des favoris") : s("Ajouter aux favoris")).'</a>';
 
-							if($eAction->isProtected() === FALSE) {
+							if($eAction['cMethod']->notEmpty()) {
 
 								$items .= '<div class="dropdown-divider"></div>';
 
-								if($uses === 0) {
-
-									$items .= '<a data-ajax="/work/action:doDelete" data-confirm="'.s("Supprimer cette intervention ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" class="dropdown-item">';
-										$items .= s("Supprimer l'intervention");
-									$items .= '</a>';
-
-								} else {
-
-									$items .= match($eAction['status']) {
-										Action::ACTIVE => '<a data-ajax="/work/action:doUpdateStatus" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" post-status="'.Action::INACTIVE.'" data-confirm="'.s("Désactiver cette intervention ?").'" post-id="'.$eAction['id'].'" class="dropdown-item">'.s("Désactiver l'intervention").'</a>',
-										Action::INACTIVE => '<a data-ajax="/work/action:doUpdateStatus" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" post-status="'.Action::ACTIVE.'" post-id="'.$eAction['id'].'" class="dropdown-item">'.s("Réactiver l'intervention").'</a>'
-									};
+								foreach($eAction['cMethod'] as $eMethod) {
+									$items .= '<button type="button" class="dropdown-item dropdown-item-group" data-dropdown-keep '.attr('onclick', 'this.classList.toggle("dropdown-item-group-open")').'>';
+										$items .= encode($eMethod['name']).' <span class="dropdown-item-group-chevron">'.\Asset::icon('chevron-down').'</span>';
+									$items .= '</button>';
+									$items .= '<div class="dropdown-item-group-items">'.$this->getMethodItems($eStructure, $eMethod).'</div>';
 								}
 
 							}
 
-							$h .= \main\DesignUi::getGear($items, encode($eAction['name']));
+						$items .= '</div>';
 
-						$h .= '</td>';
-					$h .= '</tr>';
-				$h .= '</tbody>';
+						if($eAction->isProtected() === FALSE) {
+
+							$items .= '<div class="dropdown-divider"></div>';
+
+							if($uses === 0) {
+
+								$items .= '<a data-ajax="/work/action:doDelete" data-confirm="'.s("Supprimer cette intervention ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" class="dropdown-item">';
+									$items .= s("Supprimer l'intervention");
+								$items .= '</a>';
+
+							} else {
+
+								$items .= match($eAction['status']) {
+									Action::ACTIVE => '<a data-ajax="/work/action:doUpdateStatus" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" post-status="'.Action::INACTIVE.'" data-confirm="'.s("Désactiver cette intervention ?").'" post-id="'.$eAction['id'].'" class="dropdown-item">'.s("Désactiver l'intervention").'</a>',
+									Action::INACTIVE => '<a data-ajax="/work/action:doUpdateStatus" post-structure="'.$eStructure['id'].'" post-id="'.$eAction['id'].'" post-status="'.Action::ACTIVE.'" post-id="'.$eAction['id'].'" class="dropdown-item">'.s("Réactiver l'intervention").'</a>'
+								};
+							}
+
+						}
+
+						$h .= \main\DesignUi::getGear($items, encode($eAction['name']), rowMenu: TRUE);
+
+					$h .= '</td>';
+				$h .= '</tr>';
 
 			}
 
+			$h .= '</tbody>';
+
 		$h .= '</table>';
 
-		$h .= '</div>';
+		return $h;
+
+	}
+
+	/**
+	 * Ce que la seconde rangée du téléphone dit après les catégories, et que le bureau range dans deux colonnes : le
+	 * CSS ne fait pas une phrase de plusieurs cellules.
+	 */
+	protected function getManageDetails(int $uses, \Collection $cMethod): string {
+
+		$details = [];
+
+		if($uses > 0) {
+			$details[] = '<span class="util-unit">'.p("{value} utilisation", "{value} utilisations", $uses).'</span>';
+		}
+
+		// Une méthode dit son nom ; plusieurs se comptent, et le menu du rang les nomme
+		if($cMethod->count() === 1) {
+			$details[] = encode($cMethod->first()['name']);
+		} else if($cMethod->count() > 1) {
+			$details[] = '<span class="util-unit">'.p("{value} méthode de travail", "{value} méthodes de travail", $cMethod->count()).'</span>';
+		}
+
+		// Le point reste au bout de la ligne quand la rangée se replie
+		return ($details === []) ? '' : '<span class="util-table-stack-card-only">&nbsp;· '.implode('&nbsp;· ', $details).'</span>';
+
+	}
+
+	protected function getMethodItems(\structure\Structure $eStructure, Method $eMethod): string {
+
+		$h = '<a class="dropdown-item" '.$eMethod->getQuickAttributes('name').'>'.s("Renommer la méthode").'</a>';
+
+		$h .= '<div class="dropdown-divider"></div>';
+
+		$h .= '<a data-ajax="/work/method:doDelete" data-confirm="'.s("Supprimer définitivement cette méthode ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eMethod['id'].'" class="dropdown-item">'.s("Supprimer la méthode").'</a>';
 
 		return $h;
 
@@ -347,7 +411,9 @@ class ActionUi {
 							'all' => TRUE,
 							'callbackCheckboxAttributes' => fn($eCategory) => [
 								'data-fqn' => $eCategory['fqn'],
-							]
+							],
+							// Le nom d'une catégorie est saisi : il s'écrit encodé, la liste le poserait tel quel.
+							'callbackCheckboxContent' => fn(Category $eCategory) => encode($eCategory['name'])
 						]);
 
 					return $h;

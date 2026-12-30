@@ -12,7 +12,8 @@ class Panel implements Instruction {
 	// fiche pour la fiche d'un objet ou un formulaire en deux colonnes, large pour une liste ou un tableau. Large est la
 	// borne de .panel-dialog, celle de tout panneau qui ne déclare rien. Au téléphone, la feuille prend toute la largeur.
 	// Lime.Panel.create() (lime.js) ne pose les attributs du panneau qu'à la création de son nœud, et Lime.Panel.render()
-	// ne repose que sa largeur et son ancrage : un panneau rendu de nouveau sous le même id garde son data-close.
+	// ne repose que sa largeur, son ancrage et son plein écran : un panneau rendu de nouveau sous le même id garde son
+	// data-close.
 	const SHORT = 'short';
 	const RECORD = 'record';
 	const LARGE = 'large';
@@ -23,6 +24,11 @@ class Panel implements Instruction {
 	// pas.
 	const CENTER = 'center';
 	const BOTTOM_END = 'bottom-end';
+
+	// $expandable pose dans la tête du panneau, au bureau, un bouton qui agrandit la fenêtre à tout l'écran et l'y
+	// ramène (Lime.Panel.expand(), lime.js), pour une fenêtre qui porte l'éditeur d'un long texte. Éteint par défaut.
+	// La fenêtre repart à sa taille à chaque ouverture, et garde son plein écran quand elle est rendue de nouveau sous
+	// le même id ; une construction sans l'option le lui retire.
 
 	public function __construct(
 		public string $id,
@@ -40,6 +46,7 @@ class Panel implements Instruction {
 		public ?string $url = NULL,
 		public string $width = self::LARGE,
 		public string $placement = self::CENTER,
+		public bool $expandable = FALSE,
 		public array $attributes = []
 	) {
 
@@ -117,6 +124,10 @@ class Panel implements Instruction {
 			'data-panel-width' => $this->width,
 			'data-panel-placement' => $this->placement
 		];
+
+		if($this->expandable) {
+			$output['attributes']['data-panel-expand-label'] = s("Plein écran");
+		}
 
 		return $output;
 	}

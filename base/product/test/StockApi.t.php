@@ -182,6 +182,35 @@ class StockApiTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
+	 * Ouvrir un suivi déjà ouvert ou fermer un suivi fermé est refusé, avec la raison que la route déclare.
+	 * Les deux codes se construisent par concaténation (Product_0_1beta.a.php), d'où leur entrée dans
+	 * CONSTRUCTED d'ApiPreconditionSentinel : c'est ce test qui prouve qu'ils sortent.
+	 */
+	public function testStockToggleRefusedInSameState(): void {
+
+		$eProduct = $this->getProduct();
+
+		$this->assertEquals(Product::INACTIVE, $eProduct['stockStatus'], 'le produit du décor ne suit pas son stock');
+
+		$preconditions = DevObserverUi::apiRoutes();
+
+		$disable = $this->callApi('PATCH', 'product/{id}/disableStock', get: ['id' => $eProduct['id']]);
+
+		$this->assertEquals(412, $disable['status']);
+		$this->assertEquals('accept_disablestock', $disable['body'][0]['code'] ?? NULL);
+		$this->assertEquals($preconditions['PATCH product/{id}/disableStock']['precondition']['accept_disablestock'], $disable['body'][0]['message'] ?? NULL);
+
+		$this->assertEquals(200, $this->callApi('PATCH', 'product/{id}/enableStock', get: ['id' => $eProduct['id']])['status'], 'le suivi est ouvert une première fois');
+
+		$enable = $this->callApi('PATCH', 'product/{id}/enableStock', get: ['id' => $eProduct['id']]);
+
+		$this->assertEquals(412, $enable['status']);
+		$this->assertEquals('accept_enablestock', $enable['body'][0]['code'] ?? NULL);
+		$this->assertEquals($preconditions['PATCH product/{id}/enableStock']['precondition']['accept_enablestock'], $enable['body'][0]['message'] ?? NULL);
+
+	}
+
+	/**
 	 * Une tête de famille ne suit jamais de stock : elle ne se vend pas, et chaque variante tient le
 	 * sien. Elle n'est pas non plus dans la liste des produits de l'API, mais la garde ne tient pas à
 	 * cela : elle vit sur l'élément.

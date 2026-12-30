@@ -192,6 +192,47 @@ class StaffInviteTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Une formation de l'équipe n'a pas de réseau : la personne saisie avec son adresse s'y ajoute sans invitation,
+	 * et rien ne se lit sur le réseau absent.
+	 */
+	public function testTeamCourse(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourseTeam = $this->createCourse(new \structure\Structure(), Course::DRAFT, Course::PRIVATE);
+
+		$warnings = [];
+		set_error_handler(function(int $level, string $message) use(&$warnings): bool {
+			$warnings[] = $message;
+			return TRUE;
+		});
+
+		try {
+			$result = $this->executePage('learning/staff:doCreate', [
+				'course' => (string)$eCourseTeam['id'],
+				'source' => 'new',
+				'name' => 'zzTest Équipe',
+				'email' => self::EMAIL
+			], success: $success);
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertEquals([\ReloadAction::class, 'Staff::created'], [$result[0], $success], 'la personne est ajoutée, sans invitation annoncée');
+		$this->assertEquals([], $warnings, 'aucun avertissement');
+
+		$cStaff = StaffLib::getByCourse($eCourseTeam);
+
+		$this->assertEquals([self::EMAIL], $cStaff->makeArray(fn(Staff $eStaff) => $this->getSupervisor($eStaff)['email']), 'sa ligne existe, à son adresse');
+		$this->assertEquals(0, \structure\Invite::model()->whereEmail(self::EMAIL)->count(), 'aucune invitation, dans aucune structure');
+
+	}
+
+	/**
 	 * Une invitation expirée, que le nettoyage n'a pas encore retirée, est remplacée par une neuve.
 	 */
 	public function testExpired(): void {

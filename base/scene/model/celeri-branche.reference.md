@@ -26,9 +26,9 @@ Recoupement : une côte nue de 28 cm (56 % de 50 cm) inclinée de 15° s'écarte
 - **Céleri-rave** : boule beige au pied, côtes fines en éventail ouvert. Le céleri branche n'a pas de boule, ses côtes sont épaisses et serrées.
 
 ## Couleurs (quatre au plus)
-- Clair : `#c9e08e`, les côtes du cœur, plus pâles (vert presque blanc).
-- Moyen : `#94c255`, les côtes du bord, vert pâle franc.
-- Sombre : `#2f6b2a`, les folioles, comme le céleri-rave : le plus fort contraste est entre côtes et plumet.
+- Clair : `#b9d97c`, les côtes du cœur, plus pâles (vert presque blanc).
+- Moyen : `#a5cc66`, les côtes du bord, vert pâle franc.
+- Sombre : `#4d9034` et `#7db843`, les folioles : le plus fort contraste est entre côtes et plumet.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
@@ -41,3 +41,9 @@ Recoupement : une côte nue de 28 cm (56 % de 50 cm) inclinée de 15° s'écarte
 - Futura-Sciences : https://www.futura-sciences.com/planete/definitions/botanique-celeri-branche-7431/ (30 cm sur le rang, 40 cm entre rangs).
 - OQLF, fiche « céleri » : https://vitrinelinguistique.oqlf.gouv.qc.ca/fiche-gdt/fiche/26520180/celeri (pied charnu).
 - Brevet « Celery morphology » : https://patents.justia.com/patent/11690337 (pétiole mesuré du pied au premier nœud, limbe au-delà).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les côtes se fondent en un cornet lisse et les feuilles sont des ovales sans découpe.
+- Trait retenu : treize côtes séparées, chacune à deux pans clair et vert autour d'une arête, nues jusqu'à plus de la moitié ; au bout, trois folioles à trois lobes pointus.
+- Triangles 296 avant, 208 après, maximum 444.
+- Source : cette fiche, aucune photo mesurée.

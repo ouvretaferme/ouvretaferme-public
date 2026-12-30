@@ -268,7 +268,7 @@ class EntryBalanceUi {
 		$rule = $eOperation['entryRule'];
 
 		if(in_array($rule, [EntryBalanceLib::RULE_RECEIVABLE, EntryBalanceLib::RULE_DEBT], TRUE)) {
-			return $eOperation['thirdParty']->notEmpty() ? encode($eOperation['thirdParty']['name']) : \util\TextUi::none();
+			return $eOperation['thirdParty']->notEmpty() ? encode($eOperation['thirdParty']['name']) : $this->getUnnamed($eOperation);
 		}
 
 		if($eOperation['eAsset']->notEmpty()) {
@@ -310,10 +310,19 @@ class EntryBalanceUi {
 		}
 
 		if($eOperation['accountNumber'] === NULL) {
-			return \util\TextUi::none();
+			return $this->getUnnamed($eOperation);
 		}
 
 		return encode(\account\Account::askByClass($eOperation['accountNumber'])['description']);
+
+	}
+
+	/** Une ligne que ni tiers ni compte ne nomme prend le nom lu sur la pièce ou, à défaut, le libellé de l'écriture. */
+	private function getUnnamed(\journal\Operation $eOperation): string {
+
+		$name = in_array($eOperation['entryName'], [NULL, ''], TRUE) ? $eOperation['description'] : $eOperation['entryName'];
+
+		return in_array($name, [NULL, ''], TRUE) ? \util\TextUi::none() : encode($name);
 
 	}
 
@@ -493,9 +502,11 @@ class EntryBalanceUi {
 
 			$h .= '<td colspan="2" class="util-table-stack-block">';
 				$h .= '<div class="financial-year-stock-account" data-wrapper="account['.$key.']">';
-					$h .= $form->dynamicField(new Inventory(), 'accountLabel', function($d) use ($key) {
+					$h .= $form->dynamicField(new Inventory(), 'accountLabel', function($d) use ($key, $eFinancialYear) {
 						$d->label = NULL;
 						$d->name = 'account['.$key.']';
+						// Les comptes sont ceux de l'exercice qui s'ouvre : l'exercice affiché peut être le livre qui le précède
+						$d->autocompleteBody = ['date' => $eFinancialYear['startDate']] + $d->autocompleteBody;
 					});
 				$h .= '</div>';
 			$h .= '</td>';
@@ -563,7 +574,6 @@ class EntryBalanceUi {
 						$form->number($name, $duration, [
 							'step' => 1,
 							'min' => 1,
-							'placeholder' => s("Durée en mois"),
 						]).
 						$form->unit(s("mois"))
 					),
@@ -572,7 +582,7 @@ class EntryBalanceUi {
 
 				$h .= $form->group(
 					'',
-					$form->submit(s("Proposer la valeur"))
+					$form->submit(s("Calculer la valeur"))
 				);
 
 			$h .= $form->close();

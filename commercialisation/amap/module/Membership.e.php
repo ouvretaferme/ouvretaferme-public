@@ -17,11 +17,11 @@ class Membership extends MembershipElement {
 	public static function getSelection(): array {
 
 		return parent::getSelection() + [
-			'customer' => ['firstName', 'lastName', 'name', 'type', 'destination'],
+			'customer' => ['firstName', 'lastName', 'name', 'type', 'destination', 'status'],
 			'method' => ['fqn', 'name'],
 			'sale' => [
 				'structure' => \structure\StructureElement::getSelection(),
-				'profile', 'preparationStatus', 'secured', 'closed', 'imported', 'invoice', 'priceIncludingVat', 'paymentStatus', 'paymentAmount', 'paidAt',
+				'profile', 'preparationStatus', 'secured', 'closed', 'imported', 'invoice', 'pass', 'duplicateOf', 'priceIncludingVat', 'paymentStatus', 'paymentAmount', 'paidAt',
 				'cPayment' => \payment\PaymentTransactionLib::delegateBySale()
 			]
 		];
@@ -143,14 +143,14 @@ class Membership extends MembershipElement {
 	 * « Marquer réglées », sur la liste des adhérents : une cotisation due dont la vente se pointe à la main,
 	 * avec un moyen connu (`getPayMethod()`).
 	 */
-	public function acceptPay(): bool {
+	public function acceptPay(bool $replace = FALSE): bool {
 
 		$this->expects(['due']);
 
 		return (
 			$this['due'] and
-			$this->getPayMethod()->notEmpty() and
-			$this->acceptPaySumup()
+			$this->getPayMethod($replace)->notEmpty() and
+			$this->acceptPaySumup($replace)
 		);
 
 	}
@@ -160,8 +160,8 @@ class Membership extends MembershipElement {
 	 * transaction se cherche (`PaymentTransactionLib::searchPaid()`), et une transaction introuvable,
 	 * ou plusieurs, se tranchent dans le formulaire des règlements de la vente.
 	 */
-	public function acceptPaySumup(): bool {
-		return $this->acceptSumupMethod($this->getPayMethod());
+	public function acceptPaySumup(bool $replace = FALSE): bool {
+		return $this->acceptSumupMethod($this->getPayMethod($replace));
 	}
 
 	/**
@@ -186,8 +186,11 @@ class Membership extends MembershipElement {
 	 * n'attend aucun règlement, le moyen annoncé à l'adhésion, s'il est toujours accepté et se pointe
 	 * à la main (étape `method.manual`). Un règlement partiel ou en échec ne se solde pas d'un geste
 	 * de masse, il se reprend sur la vente.
+	 *
+	 * Avec `$replace`, le moyen de l'adhésion est celui que le geste vient de choisir
+	 * (`MembershipLib::buildPayMethod()`), et il prend la place de celui que la vente attend.
 	 */
-	public function getPayMethod(): \payment\Method {
+	public function getPayMethod(bool $replace = FALSE): \payment\Method {
 
 		$this->expects(['method', 'sale', 'eConfiguration' => ['cMethodAccepted']]);
 
@@ -198,12 +201,20 @@ class Membership extends MembershipElement {
 		$ePayment = $this->getSalePaymentNotPaid();
 
 		if($ePayment->notEmpty()) {
-			return $this['sale']->acceptPayPayment() ? $ePayment['method'] : new \payment\Method();
+
+			if($this['sale']->acceptPayPayment() === FALSE) {
+				return new \payment\Method();
+			}
+
+			if($replace === FALSE) {
+				return $ePayment['method'];
+			}
+
+		} else if($this->isPayMethodOpen() === FALSE) {
+			return new \payment\Method();
 		}
 
 		if(
-			$this['sale']->acceptUpdatePayment() === FALSE or
-			in_array($this['sale']['paymentStatus'], [NULL, \selling\Sale::NOT_PAID], TRUE) === FALSE or
 			$this['method']->empty() or
 			$this['eConfiguration']['cMethodAccepted']->offsetExists($this['method']['id']) === FALSE
 		) {
@@ -213,6 +224,37 @@ class Membership extends MembershipElement {
 		$eMethod = $this['eConfiguration']['cMethodAccepted'][$this['method']['id']];
 
 		return $eMethod->acceptManualUpdate() ? $eMethod : new \payment\Method();
+
+	}
+
+	/**
+	 * « Marquer réglée » demande-t-il le moyen : la cotisation est due, et ni sa vente ni l'adhésion n'en donnent un
+	 * que l'AMAP accepte encore. Le moyen choisi se pose sur l'adhésion (`MembershipLib::buildPayMethod()`), où
+	 * `getPayMethod()` le lit.
+	 */
+	public function acceptPayMethod(): bool {
+
+		$this->expects(['due']);
+
+		return (
+			$this['due'] and
+			$this->isPayMethodOpen() and
+			$this->getPayMethod()->empty()
+		);
+
+	}
+
+	/** La vente de la cotisation se pointe à la main et n'attend aucun règlement : rien n'y fixe le moyen. */
+	private function isPayMethodOpen(): bool {
+
+		$this->expects(['sale']);
+
+		return (
+			$this['sale']->notEmpty() and
+			$this->getSalePaymentNotPaid()->empty() and
+			$this['sale']->acceptUpdatePayment() and
+			in_array($this['sale']['paymentStatus'], [NULL, \selling\Sale::NOT_PAID], TRUE)
+		);
 
 	}
 

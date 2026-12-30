@@ -30,6 +30,8 @@ class FileLib extends \financialYear\FileCrud {
 
 	const MAX_SIZE = 10 * 1024 * 1024;
 
+	const MAX_NAMES = 3; // Au-delà, le panneau de suppression d'un exercice donne le nombre de fichiers sans leurs noms
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['financialYear', 'type', 'reference', 'name', 'content'];
 	}
@@ -89,6 +91,22 @@ class FileLib extends \financialYear\FileCrud {
 
 	}
 
+	/**
+	 * Les noms des fichiers d'un exercice, tels qu'ils ont été envoyés.
+	 *
+	 * @return string[]
+	 */
+	public static function getNames(FinancialYear $eFinancialYear): array {
+
+		return File::model()
+			->select('name')
+			->whereFinancialYear($eFinancialYear)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->getColumn('name');
+
+	}
+
 	public static function getContent(File $eFile): ?string {
 
 		if($eFile->empty()) {
@@ -108,21 +126,34 @@ class FileLib extends \financialYear\FileCrud {
 	 */
 	public static function store(FinancialYear $eFinancialYear, string $type, array $file, string $reference = ''): void {
 
-		if(empty($file['tmp_name']) or is_uploaded_file($file['tmp_name']) === FALSE) {
-			throw new \FailAction('File::fileInvalid');
+		[$name, $content] = self::readUpload($type, $file);
+
+		self::save($eFinancialYear, $type, $name, $content, $reference);
+
+	}
+
+	/**
+	 * Contrôle l'envoi et rend le nom et le contenu de la pièce, sans rien écrire : un appelant qui dépose sous un verrou
+	 * refuse ainsi le fichier avant de le prendre.
+	 *
+	 * @return array{string, string}
+	 */
+	public static function readUpload(string $type, array $file): array {
+
+		// Un fichier vide est un envoi accepté par PHP, et il remplacerait la pièce déjà déposée
+		if(
+			empty($file['tmp_name']) or
+			is_uploaded_file($file['tmp_name']) === FALSE or
+			empty($file['size'])
+		) {
+			throw new \FailAction('financialYear\\File::fileInvalid');
 		}
 
-		if(($file['size'] ?? 0) > self::MAX_SIZE) {
-			throw new \FailAction('File::fileTooBig');
+		if($file['size'] > self::MAX_SIZE) {
+			throw new \FailAction('financialYear\\File::fileTooBig');
 		}
 
-		self::save(
-			$eFinancialYear,
-			$type,
-			basename($file['name'] ?? $type),
-			file_get_contents($file['tmp_name']),
-			$reference
-		);
+		return [basename($file['name'] ?? $type), file_get_contents($file['tmp_name'])];
 
 	}
 
@@ -182,6 +213,17 @@ class FileLib extends \financialYear\FileCrud {
 			]);
 
 		}
+
+	}
+
+	/**
+	 * Les pièces de clôture d'un exercice supprimé. Un seul événement est journalisé, celui de la suppression de l'exercice.
+	 */
+	public static function deleteByFinancialYear(FinancialYear $eFinancialYear): void {
+
+		File::model()
+			->whereFinancialYear($eFinancialYear)
+			->delete();
 
 	}
 

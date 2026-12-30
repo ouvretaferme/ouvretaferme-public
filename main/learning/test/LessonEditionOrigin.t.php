@@ -156,6 +156,14 @@ class LessonEditionOriginTest extends LearningFixtureTest {
 
 		$this->assertEquals(3, QuestionLib::countByLesson($eLesson), 'les trois ajouts écrits, quel que soit le retour');
 
+		[$first, $second] = QuestionLib::getByLesson($eLesson)->getIds();
+
+		$this->assertEquals(1, preg_match('/data-ajax="\/learning\/question:doDelete" post-id="'.$first.'" post-origin="quiz"/', $panel('update', ['id' => $first])), 'la suppression, comme une page, poste l\'onglet');
+		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('learning/question:doDelete', ['id' => (string)$first, 'origin' => 'quiz'], redirect: $url), 'supprimée comme une page');
+		$this->assertEquals($edition.'?tab=quiz&success=learning\\Question::deleted', $url, 'rouverte sur le quiz');
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/question:doDelete', ['id' => (string)$second, 'origin' => '']), 'par-dessus l\'écran, la section du quiz seule');
+		$this->assertEquals(1, QuestionLib::countByLesson($eLesson), 'les deux sont parties');
+
 	}
 
 	private function createLessonInCourse(): Lesson {

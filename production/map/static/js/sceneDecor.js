@@ -10,8 +10,8 @@
  * « Annuler » rejoue à l'envers ce que la séance a écrit.
  *
  * Un tracé, chemin, cours d'eau, haie, bande fleurie ou clôture, se dessine d'un glissé, que le relâché simplifie et termine, ou se
- * pose point par point, d'un clic chacun, et se termine d'un double-clic, d'Entrée ou de « Terminer ». Échap retire le dernier
- * geste, glissé entier ou point, puis le tracé. Un tuyau et une rampe ne se posent qu'au clic. Posé, un tracé ne se déplace pas
+ * pose point par point, d'un clic chacun, et se termine d'un clic sur le dernier, de la coche à côté de lui, d'Entrée ou de
+ * « Terminer ». Échap retire le dernier geste, glissé entier ou point, puis le tracé. Un tuyau et une rampe ne se posent qu'au clic. Posé, un tracé ne se déplace pas
  * d'un bloc : sa largeur ou son modèle se changent par les outils, et sa ligne par ses poignées : un point se glisse, un milieu de
  * segment en insère un, la pastille du point choisi le retire. « Continuer » le reprend depuis le bout choisi, premier ou dernier
  * point.
@@ -44,16 +44,13 @@ class MapSceneDecor {
 	static GRID_OPACITY = .22;
 	static GRID_FADE = { full: 8, gone: 3 };
 
-	// Le cerne d'encre sous le trait du geste déborde du trait comme celui de la Carte, dont le trait de 3 pixels passe sur un cerne
-	// de 5 (`MapCartography.GESTURE`) : en mètres, la scène n'a pas de largeur fixe à l'écran, seulement ce rapport
-	static STROKE_CASING = 5 / 3;
-
 	// L'écart gardé entre le mot dit au-dessus d'un élément et le bord de la scène, en pixels
 	static SAY_EDGE = 4;
 
 	// La hauteur dont l'emprise de l'enseigne au nom de la structure se lève pour que le mot ne la couvre pas. Une lettre de SIZE
 	// mètres monte sur ses piquets à (1.6 + .45 + 6) × 6 / 6 = 8.05 mètres (`MapSceneSign.letters()`), un accent plus haut ; l'emprise
-	// porte déjà l'ombre des lettres, si bien que la zone évitée déborde le nom d'une hauteur de lettre au plus, accents compris
+	// porte déjà l'ombre des lettres, si bien que la zone évitée déborde le nom d'une hauteur de lettre au plus, accents compris. Des lettres
+	// que le paysage monte la lèvent d'autant
 	static SIGN_HEIGHT = 8.1;
 
 	// Un élément tourne par crans de 15°
@@ -105,6 +102,10 @@ class MapSceneDecor {
 	// Un glissé en cours verse sa ligne dans le corps du tracé par FREEHAND_BODY points : entre deux, seul le bout qui suit la main se
 	// refait (`shapeTrace()`)
 	static FREEHAND_BODY = 16;
+
+	// La longueur sur laquelle s'affine le bout d'un cours d'eau tracé que le paysage laisse sans suite (`narrow()`), en mètres, et un tiers
+	// du tracé au plus
+	static POINT = 14;
 
 	// Une clôture ou une haie se pose par travées, d'un piquet au suivant : un piquet au plus coudé de chaque virage qui tourne de
 	// BEND au moins, en comptant ensemble les coudes à moins de BEND_REACH mètres l'un de l'autre, et d'autres entre eux au pas du modèle
@@ -171,6 +172,82 @@ class MapSceneDecor {
 	// prises à la palette des modèles (`base/scene/model/helpers.js`). Le chemin passe au-dessus de l'eau : leur croisement se lit
 	// comme un gué
 	static STREAM = [[1.2, .04, '#d5c6ab'], [0, .07, '#9fd0dc']];
+	// Ce que la berge d'un cours d'eau garde sous l'eau, en mètres de chaque côté
+	static SHORE = .1;
+	// Au bord de l'eau, la berge s'étend de BANK[0] à BANK[1] fois la part que STREAM lui donne, et l'eau avance ou se retire de LAP
+	// mètre, d'un tirage qui change le long de chaque rive (`drift()`) : une bande égale des deux côtés se lit comme un canal
+	static BANK = [.1, 1.9];
+	static LAP = .16;
+	// Ce que les nappes claires et sombres changent à la teinte de l'eau. Une mare tient dans une seule d'entre elles, qui la teindrait en
+	// entier et pour longtemps : elles y sont à peine, et son eau garde la teinte de son modèle jusqu'à un liseré clair de LIP mètres au
+	// ras de sa rive, à la taille 1
+	static SHEEN = .16;
+	static POND_SHEEN = .03;
+	static LIP = .3;
+	// Le courant, en mètres par seconde, et le dénivelé entre ses deux bouts au-delà duquel la pente dit son sens, en mètres
+	static PACE = .9;
+	static FALL = .3;
+
+	/**
+	 * L'eau et sa berge, en GLSL : la même matière pour l'eau que l'utilisateur pose ou trace et pour celle du paysage
+	 * (`MapSceneLandscape.water()`), dans un nuanceur qui porte `MapScene.HASH`. `at` est en mètres le long et en travers du courant,
+	 * `reach` la demi-largeur de l'eau et `pace` son courant, négatif quand il remonte le tracé. Une étendue n'a pas de courant : `at` y
+	 * est un point du sol, et `reach` va de 0 en son milieu à 1 au bord. `px` est la taille d'un pixel au sol : de loin, les filets se
+	 * fondent et les nappes claires restent, à la force de `sheen`.
+	 */
+	static WATER = `
+uniform float waterTime;
+// Un bruit à lui : l'eau le lit à une place qui avance avec l'heure, où le sinus de mapNoise() perdrait sa précision
+float waterNoise(vec2 p) {
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3. - 2. * f);
+	return mix(mix(meadowHash(i), meadowHash(i + vec2(1., 0.)), f.x), mix(meadowHash(i + vec2(0., 1.)), meadowHash(i + vec2(1., 1.)), f.x), f.y);
+}
+vec3 waterShade(vec3 color, vec2 at, float reach, float pace, float px, float sheen) {
+	bool flows = abs(pace) > .001;
+	float shore = flows ? abs(at.y) / max(reach, .01) : reach;
+	// Loin de la caméra, aucun reflet n'est calculé
+	float swell, near = 1. - (flows ? smoothstep(.05, .16, px) : smoothstep(.07, .22, px)), glint = 0.;
+	if(flows) {
+		// De loin, de longues bandes claires et sombres montrent le courant ; de près, des reflets fins qu'il étire, chaque filet d'eau à
+		// son pas
+		swell = .6 * waterNoise(vec2((at.x - waterTime * pace) * .13, at.y * .7 + 9.)) + .4 * waterNoise(vec2((at.x - waterTime * pace * 1.25) * .42 + 40., at.y * 2.2));
+		for(int k = 0; k < 2 && near > 0.; k++) {
+			float row = at.y / .32 + float(k) * .5, lane = floor(row) + float(k) * 64.;
+			float go = (at.x - waterTime * pace * (.75 + .5 * meadowHash(vec2(lane, 3.)))) / 2.8 + 9. * meadowHash(vec2(lane, 8.));
+			float cell = floor(go), draw = meadowHash(vec2(cell, lane)), size = .12 + .26 * meadowHash(vec2(lane, cell + 5.));
+			float x = abs(fract(go) - .5) / size, y = (fract(row) - .5) * .32 + .04 * sin(go * 5. + draw * 6.);
+			glint += step(.62, draw) * (1. - smoothstep(.1, 1., x)) * (1. - smoothstep(.2, 1., abs(y) / (.024 * (1. - .7 * min(x, 1.)) + .5 * px)));
+		}
+	} else {
+		// Une eau sans courant frissonne : des rides courtes nées sur place, allumées et éteintes une à une. Leur sens change d'un endroit à
+		// l'autre, avec un écart pour chacune : le même pour toutes ferait croire à un courant
+		vec2 broad = mat2(.8, -.6, .6, .8) * at, fold = 2.4 * vec2(waterNoise(at * .21 + 5.), waterNoise(at * .21 + 31.));
+		swell = .6 * waterNoise((broad + fold) * .15 + waterTime * vec2(.05, -.03)) + .4 * waterNoise((at + fold) * .45 - waterTime * vec2(.06, .04) + 20.);
+		for(int k = 0; k < 2 && near > 0.; k++) {
+			vec2 grid = at / 1.6 + float(k) * .5, cell = floor(grid) + float(k) * 64.;
+			float draw = meadowHash(cell), size = .25 + .4 * meadowHash(cell + 5.), live = smoothstep(.35, .95, sin(waterTime * (.5 + .7 * meadowHash(cell + 9.)) + 40. * draw));
+			float turn = 9. * waterNoise(at * .035 + 12.) + 1.4 * (meadowHash(cell + 3.) - .5);
+			vec2 p = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * ((fract(grid) - .5) * 1.6 + (vec2(meadowHash(cell + 2.), meadowHash(cell + 7.)) - .5) * .5);
+			float x = abs(p.x) / size, y = p.y + .05 * sin(p.x * 4. + waterTime * 1.4 + 6. * draw);
+			glint += live * (1. - smoothstep(.1, 1., x)) * (1. - smoothstep(.2, 1., abs(y) / (.035 * (1. - .7 * min(x, 1.)) + .5 * px)));
+		}
+	}
+	color = mix(color * vec3(.8, .91, .96), color, smoothstep(.0, .8, shore));
+	color *= 1. + sheen * (smoothstep(.35, .65, swell) - .5);
+	color = mix(color, vec3(.72, .87, .84), .5 * smoothstep(.66, 1., shore));
+	return mix(color, vec3(.82, .93, .94), min(1., glint) * .6 * near);
+}
+vec3 bankShade(vec3 color, vec2 at, float reach, float px) {
+	float dry = smoothstep(-.05, .4, abs(at.y) - reach);
+	color *= mix(vec3(.74, .7, .64), vec3(1.), dry);
+	vec2 cell = floor(at / .34);
+	float stone = step(.86, meadowHash(cell)) * (1. - smoothstep(.07, .11, length(fract(at / .34) - .5 - .25 * (vec2(meadowHash(cell + 3.), meadowHash(cell + 7.)) - .5)) * .34));
+	return mix(color, color * (meadowHash(cell + 1.) > .5 ? 1.18 : .78), stone * (1. - smoothstep(.04, .1, px)));
+}
+`;
+	// Une eau à l'ombre renvoie encore le ciel : elle ne prend que VEIL de l'ombre portée, qui sous une arche ferait une plaque bleu nuit
+	static VEIL = .45;
 	static TRACK = [[.3, .09, '#d5c6ab'], [0, .11, '#dccfae']];
 	// La route, un cran au-dessus du chemin, passe sur lui à leur croisement : une chaussée d'asphalte lisse et son bas-côté clair.
 	// Bombée, elle demanderait des sommets en travers que son plafond de triangles n'admet pas
@@ -205,6 +282,11 @@ class MapSceneDecor {
 	// Les pierres de taille des murs de tête, pièce `pierre` du modèle, se posent une à une, à leur taille. Sur une rampe allongée,
 	// une pierre sur deux monte de BRIDGE_COURSE, une assise, sans quoi elles feraient une ligne
 	static BRIDGE_COURSE = .2;
+	// Le seuil du modèle, la hauteur de son tablier au bout des rampes, et un cheveu de plus : il finit sous une chaussée peinte dans le sol
+	static BRIDGE_SILL = .14;
+	// Les deux ornières d'un chemin de terre du paysage : leur écart à son milieu, leur demi-largeur, ce qu'elles ont de plus sombre, et la
+	// demi-largeur sous laquelle un chemin n'en a pas
+	static RUTS = { at: .68, half: .36, dark: .11, from: 1.1 };
 
 	// Les deux verts d'un feuillage cuit, en clair et en ombre. Chaque arbre prend l'un des trois verts de GREENS, pour que deux
 	// arbres voisins ne se fondent pas l'un dans l'autre : le premier garde ceux du modèle, les deux autres les tirent vers un
@@ -221,53 +303,78 @@ class MapSceneDecor {
 		rond: ['arbre'],
 		sapin: ['arbre.sapin'],
 		peuplier: ['arbre.peuplier'],
-		fruitier: ['fruitier', 'fruitier.rouge', 'fruitier.or']
+		fruitier: ['fruitier', 'fruitier.rouge', 'fruitier.or'],
+		// Le même arbre à un tiers de triangles en moins, pour un verger qui en plante six
+		verger: ['fruitier.verger', 'fruitier.verger.rouge', 'fruitier.verger.or']
 	};
 
 	// Ce que la saison fait d'un sommet, dans l'attribut `season` de chaque géométrie du décor, en [sorte, retard, rang de chute] : 0
 	// rien, 1 la feuille d'un arbre caduc, 2 le feuillage persistant d'une haie ou d'un buisson, 3 la bande d'un chemin, 4 le fruit
-	// d'un arbre caduc, qui tombe avec ses feuilles sans en prendre la teinte. Une feuille se reconnait à son vert, plus vert que rouge
+	// d'un arbre caduc, qui tombe avec ses feuilles sans en prendre la teinte, 5 l'eau et 6 sa berge, qui n'ont pas de saison et portent
+	// à la place leur courant (`wet()`). Seul un fruit a un rang : une feuille d'arbre porte à la place la hauteur du coeur de son houppier
+	// sous le vent (`sway()`). Une feuille se reconnait à son vert, plus vert que rouge
 	// de LEAF_GREEN fois, un fruit à la pièce `fruit` de son modèle, et un tronc garde sa couleur en toute saison
 	static SEASON_LEAF = 1;
 	static SEASON_HEDGE = 2;
 	static SEASON_PATH = 3;
 	static SEASON_FRUIT = 4;
+	static SEASON_WATER = 5;
+	static SEASON_BANK = 6;
 	static LEAF_GREEN = 1.3;
-	static DECIDUOUS = ['arbre', 'arbre.peuplier', 'fruitier', 'fruitier.rouge', 'fruitier.or', 'chene', 'saule', 'bouleau'];
+	static DECIDUOUS = ['arbre', 'arbre.peuplier', 'fruitier', 'fruitier.rouge', 'fruitier.or', 'fruitier.verger', 'fruitier.verger.rouge', 'fruitier.verger.or', 'chene', 'saule', 'bouleau'];
+
+	// La force du vent dans les arbres et les haies : ce dont une cime penche sous la plus forte rafale, en part de la hauteur de son
+	// houppier. Une haie et un buisson, qui n'ont pas de tronc, penchent dès le sol comme un houppier de HEDGE_TALL mètres
+	static LEAN = .18;
+	static HEDGE_TALL = 2;
 
 	// Les dates de la scène de la comptabilité, que les deux scènes vivent ensemble. Le feuillage d'un arbre caduc se compte en jours de
-	// l'année : vert tendre au printemps, vert d'été dès août. L'automne se compte en jours depuis le 1er
-	// octobre : la feuille vire en LEAF_TURN_DAYS jours, de l'orangé au brun roux en AUTUMN_DAYS jours, puis tombe facette par facette
-	// en LEAF_FALL_DAYS jours à partir du LEAF_FALL_START, le 21 octobre. Chaque arbre suit avec un retard de zéro à LEAF_LATE_DAYS - 1
-	// jours, pour qu'un bosquet ne vire ni ne se dépouille d'un seul bloc : le dernier est nu le 24 novembre. Une facette ne disparait
-	// pas d'un coup : elle se rétrécit vers son centre en LEAF_FADE_DAYS jours, pris dans les LEAF_FALL_DAYS, sans quoi la lecture,
-	// qui avance d'un jour à la fois, arracherait à chaque pas un paquet de feuilles. Au printemps, les feuilles d'un arbre regrandissent
-	// depuis leur centre en autant de jours, à partir du jour où pousse un fruitier des cultures (`MapSceneCrops.LEAF_ON`, la mi-mars),
-	// avec le même retard qu'à l'automne : les deux arbres voisins reverdissent ensemble. Les fruits ne viennent qu'au FRUIT_ON, le
-	// 25 juin, et grandissent comme une feuille, en autant de jours et avec le même retard. La teinte de saison multiplie la couleur de
+	// l'année : vert tendre de la première feuille à la mi-avril, vert d'été au 1er juin. L'automne se compte en jours depuis le 1er
+	// octobre : la feuille prend le ton de son arbre (`AUTUMN_TONES`) en LEAF_TURN_DAYS jours, puis le houppier fond
+	// d'un bloc vers son coeur (`heart()`), en LEAF_FALL_DAYS jours à partir du LEAF_FALL_START, le 21 octobre. C'est une coque creuse :
+	// des facettes qui se rétréciraient chacune pour soi l'ouvriraient, et l'herbe se verrait au travers. Chaque arbre suit avec un retard
+	// de zéro à LEAF_LATE_DAYS - 1 jours, pour qu'un bosquet ne vire ni ne se dépouille d'un seul coup : le dernier est nu le 24 novembre.
+	// Au printemps, le houppier regrandit depuis son coeur en LEAF_GROW_DAYS jours, à partir du jour où pousse un ligneux des cultures
+	// (`MapSceneCrops.LEAF_ON`, la mi-mars), avec le retard de l'automne : le premier arbre est plein le 30 avril, le dernier le 7 mai. Une
+	// espèce de `FLOWERING` ou de `LEAFING` commence à verdir après lui, et pousse en `MapSceneCrops.LEAF_DAYS` jours. Les fruits ne
+	// viennent qu'au FRUIT_ON, le 25 juin, et grandissent sur place, en FRUIT_FADE_DAYS jours et avec le même retard. Ils se
+	// rétrécissent de même en tombant : ceux d'un arbre les premiers, avant que le houppier ne s'éloigne d'eux, ceux d'une haie tout au long
+	// des LEAF_FALL_DAYS, une travée après l'autre. La teinte de saison multiplie la couleur de
 	// chaque feuille par son rapport au vert d'été, compté en couleurs linéaires, où un écart de teinte se creuse. Le vert tendre
-	// relève le vert et baisse le rouge : relever le rouge tirerait le vert gris d'un saule vers le jaune pâle, plus clair que l'herbe
-	static FOLIAGE_SEASON = [[0, null], [95, '#4b9030'], [120, '#4d8d33'], [230, '#4f8a35'], [366, '#4f8a35']];
+	// relève le vert et baisse à peine le rouge : relever le rouge tirerait le vert gris d'un saule vers le jaune pâle, plus clair que l'herbe
+	static FOLIAGE_SEASON = [[0, null], [104, '#4da033'], [151, '#4f8a35'], [366, '#4f8a35']];
 	static FOLIAGE_SUMMER = '#4f8a35';
-	static AUTUMN = ['#c9893a', '#a8552e'];
-	static AUTUMN_DAYS = 37;
 	static LEAF_TURN_DAYS = 21;
 	static LEAF_FALL_START = 20;
 	static LEAF_FALL_DAYS = 27;
 	static LEAF_LATE_DAYS = 8;
-	static LEAF_FADE_DAYS = 4;
+	static LEAF_GROW_DAYS = 45;
 	static FRUIT_ON = 175;
+	static FRUIT_FADE_DAYS = 4;
+
+	// Les tons d'automne des arbres qui perdent leurs feuilles, jaune, roux, ocre et vert encore, chacun jusqu'à une part de 0 à 1. Un arbre
+	// du décor tire le sien de son retard, qu'il garde d'une année à l'autre et quand on le déplace : le premier à virer est jaune, le
+	// dernier encore vert. Un arbre du paysage, dessiné en nombre depuis un seul modèle, le tire de sa place, proche de celui de ses
+	// voisins pour que le bois ne fasse pas un semis de confettis
+	static AUTUMN_TONES = [[.34, '#e2bf60'], [.58, '#d2965c'], [.8, '#d2ae62'], [1, '#a0bd62']];
+
+	// Le bois à l'aplomb du milieu des feuilles se cherche à moins de cette part de la demi-largeur du houppier (`heart()`) : plus près, le
+	// tronc d'un arbre au houppier décalé en sort, et le coeur tombe au sol ; plus loin, les branches d'un gobelet y entrent, et le coeur
+	// remonte dans le vide entre elles
+	static HEART_REACH = .25;
 
 	/**
 	 * Le calendrier des arbres, en jours, lu dans les statiques ci-dessus à chaque appel : c'est celui du plan, et une scène qui suit
 	 * une autre année (le bourg de la comptabilité) passe le sien au constructeur. `late` est le nombre de retards d'un arbre à
-	 * l'autre. La pousse compte depuis le 1er janvier, la chute depuis le 1er octobre, et `fade` est la part de la chute que met une
-	 * facette à se rétrécir. `turn.share` est la part du retard que prend le virage, `fruit.share` celle que prennent les fruits, et
-	 * `fruit.fall`, quand il est posé, les fait tomber avant les feuilles. `tint`, quand il est posé, est une table [jour, [r, g, b]]
-	 * qui multiplie la couleur de la feuille à la place des teintes du plan. `crown`, quand il est posé, rend pour un élément et l'un
-	 * de ses plants la hauteur en mètres du coeur de son houppier, vers lequel le houppier se rétrécit d'un bloc au lieu de chaque
-	 * facette vers la sienne ; `fruit.pivot`, de même, celle du point vers lequel ses fruits se rétrécissent au lieu de leur centre.
-	 * Les deux points se prennent sur l'axe du tronc (`axis()`).
+	 * l'autre. La pousse compte depuis le 1er janvier, la chute depuis le 1er octobre, et `fade` est le nombre de jours de la chute que
+	 * met un houppier ou un fruit à se rétrécir, tous quand il n'est pas posé. Un houppier les prend toujours tous : son départ se lirait
+	 * sinon dans le troisième nombre de `season`, un rang chez un fruit mais la hauteur du coeur chez une feuille (`sway()`), et l'arbre
+	 * partirait entier à une mauvaise date. `turn.share` est la part du retard que prend le virage, `fruit.share` celle que prennent les
+	 * fruits, et `fruit.fall`, quand il est posé, leur chute à eux, qui est sinon celle des feuilles. `tint`, quand il est posé, est une
+	 * table [jour, [r, g, b]] qui multiplie la couleur de la feuille à la place des teintes du plan. `crown`, quand il est posé, rend pour
+	 * un élément et l'un de ses plants la hauteur en mètres du coeur de son houppier, au lieu de celui que lit `heart()` ; `fruit.pivot`,
+	 * de même, celle du point vers lequel ses fruits se rétrécissent au lieu de leur centre. Les deux points se prennent sur l'axe du tronc
+	 * (`axis()`).
 	 */
 	static calendar() {
 
@@ -275,14 +382,19 @@ class MapSceneDecor {
 
 		return {
 			late: D.LEAF_LATE_DAYS,
-			grow: { from: MapSceneCrops.LEAF_ON, days: D.LEAF_FADE_DAYS },
-			fall: { from: D.LEAF_FALL_START, days: D.LEAF_FALL_DAYS, fade: D.LEAF_FADE_DAYS },
+			grow: { from: MapSceneCrops.LEAF_ON, days: D.LEAF_GROW_DAYS },
+			fall: { from: D.LEAF_FALL_START, days: D.LEAF_FALL_DAYS },
 			turn: { days: D.LEAF_TURN_DAYS, share: 1 },
-			fruit: { from: D.FRUIT_ON, days: D.LEAF_FADE_DAYS, share: 1, fall: null, pivot: null },
+			fruit: { from: D.FRUIT_ON, days: D.FRUIT_FADE_DAYS, share: 1, fall: { from: D.LEAF_FALL_START, days: D.LEAF_FALL_DAYS, fade: D.FRUIT_FADE_DAYS }, pivot: null },
 			tint: null,
 			crown: null
 		};
 
+	}
+
+	// La part d'une chute du calendrier que met un houppier ou un fruit à se rétrécir
+	static fadeShare({ days, fade = days }) {
+		return fade / days;
 	}
 
 	// Un nombre du calendrier en flottant GLSL, écrit en entier : un entier prend son point, une fraction l'a déjà. Un arrondi
@@ -291,12 +403,13 @@ class MapSceneDecor {
 		return Number.isInteger(x) ? x +'.' : String(x);
 	}
 
-	// L'habillage d'hiver, du 1er janvier au 15 février : la haie ternit vers HEDGE_WINTER et la feuille d'automne s'assagit de
-	// AUTUMN_SOBER vers son gris. Il arrive en WINTER_FADE jours à partir du 1er janvier et se retire en autant de jours avant le 15
-	// février : posé d'un coup, il faisait sauter la haie du 31 décembre au 1er janvier, et rien n'en déborde sur le printemps
+	// La haie garde ses feuilles : elle verdit du 1er mars à la mi-avril, au vert tendre des arbres, se dore un peu du 1er au 26 octobre, et
+	// retrouve chaque fois son vert d'été. Du 1er janvier au 15 février, elle ternit vers HEDGE_WINTER. Cet habillage d'hiver arrive en
+	// WINTER_FADE jours à partir du 1er janvier et se retire en autant de jours avant le 15 février : posé d'un coup, il faisait sauter la
+	// haie du 31 décembre au 1er janvier
+	static HEDGE_SEASON = [[0, '#4f8a37'], [59, '#4f8a37'], [104, '#4da035'], [151, '#4f8a37'], [273, '#4f8a37'], [298, '#78903b'], [334, '#4f8a37'], [366, '#4f8a37']];
 	static HEDGE_SUMMER = '#4f8a37';
 	static HEDGE_WINTER = '#66704a';
-	static AUTUMN_SOBER = .35;
 	static WINTER_LAST = 45;
 	static WINTER_FADE = 14;
 
@@ -399,14 +512,14 @@ class MapSceneDecor {
 		roseaux: MapSceneDecor.wild('roseaux', [.6, 2]),
 		rocher: { ...MapSceneDecor.wild('rocher', [.5, 2.5]), tilts: true },
 		pierrier: { ...MapSceneDecor.wild('pierrier', [.6, 2]), tilts: true },
-		'bande-fleurie': { family: 'tree', traced: true, thick: 1.4, pieces: () => MapSceneDecor.strip() },
-		haie: { family: 'tree', traced: true, thick: 1.6, pieces: () => MapSceneDecor.hedge() },
+		'bande-fleurie': { family: 'tree', traced: true, closes: true, thick: 1.4, pieces: () => MapSceneDecor.strip() },
+		haie: { family: 'tree', traced: true, closes: true, thick: 1.6, pieces: () => MapSceneDecor.hedge() },
 		chemin: { family: 'fence', traced: true, widths: [1, 2, 3], layers: MapSceneDecor.TRACK },
 		// Une seule bande en travers : rien ne varie sur la largeur d'une chaussée lisse, et la route coûte 4 triangles au mètre en ligne
 		// droite, le double coudée à chaque mètre (4 036 et 8 012 sur TRACE_LENGTH mètres, mesurés dans Chrome le 2026-10-22), ce que
 		// `DecorLib::TRACE_WEIGHT` compte sous le plafond de la scène
 		route: { family: 'fence', traced: true, wide: 5, across: 1, barrier: true, layers: MapSceneDecor.ROAD, ramp: MapSceneDecor.BRIDGE_ROAD_RAMP, marked: true },
-		cloture: { family: 'fence', traced: true, thick: .6, models: Object.keys(MapSceneDecor.FENCES), pieces: model => MapSceneDecor.fence(model) },
+		cloture: { family: 'fence', traced: true, closes: true, thick: .6, models: Object.keys(MapSceneDecor.FENCES), pieces: model => MapSceneDecor.fence(model) },
 		portail: { family: 'fence', model: 'portail', joins: true },
 		enclos: { family: 'fence', enclosure: true, models: [...Object.keys(MapSceneDecor.FENCES), null] },
 		panneau: { family: 'other', model: 'panneau', size: [.5, 2] },
@@ -596,7 +709,7 @@ class MapSceneDecor {
 					continue;
 				}
 
-				plants.push(MapSceneDecor.tree(r, [(k - 1) * 3.4 + MapSceneDecor.between(r, -.5, .5), (row - .5) * 3.4 + MapSceneDecor.between(r, -.5, .5)], MapSceneDecor.between(r, .7, 1.3), ['fruitier']));
+				plants.push(MapSceneDecor.tree(r, [(k - 1) * 3.4 + MapSceneDecor.between(r, -.5, .5), (row - .5) * 3.4 + MapSceneDecor.between(r, -.5, .5)], MapSceneDecor.between(r, .7, 1.3), ['verger']));
 
 			}
 		}
@@ -711,8 +824,9 @@ class MapSceneDecor {
 		return (e.def.enclosure === true) ? (e.hedge || e.model === null) : (e.def.pieces !== undefined && e.def.pieces(e.model).mixed === true);
 	}
 
-	// La graine d'une haie neuve, tirée du point où elle commence et de son rang dans le décor : elle part avec la pose, avant que
-	// l'élément ait un id, et la haie qu'on a vue se tracer est celle qu'on garde. Un entier positif de 31 bits, ce que la base retient
+	// La graine d'une haie neuve ou des rives d'un cours d'eau neuf, tirée du point où il commence et de son rang dans le décor : elle
+	// part avec la pose, avant que l'élément ait un id, et le tracé qu'on a vu se faire est celui qu'on garde. Un entier positif de
+	// 31 bits, ce que la base retient
 	static hedgeSeed(p, rank) {
 		return (Math.imul(Math.round(p.x * 100), 73856093) + Math.imul(Math.round(p.n * 100), 19349663) + Math.imul(rank, 83492791)) >>> 1;
 	}
@@ -752,7 +866,8 @@ class MapSceneDecor {
 
 	// Un élément neuf d'un kit, à sa largeur et à son modèle par défaut ; un tracé n'a pas de ligne tant qu'on n'en a pas posé deux
 	// points, ni un enclos de tour tant qu'il ne clôt rien. Ni l'un ni l'autre ne se monte alors dans la scène. `weighed` est ce que
-	// sa ligne pèse sous le plafond du décor (`cost()`), rien tant qu'elle n'est pas partie
+	// sa ligne pèse sous le plafond du décor (`cost()`), rien tant qu'elle n'est pas partie. `stored` et `writes` suivent ses écritures (`depart()`),
+	// `home` est la place du défaut que « Annuler » lui rend (`cancel()`)
 	static element(kit, p) {
 
 		const def = MapSceneDecor.KITS[kit];
@@ -762,8 +877,9 @@ class MapSceneDecor {
 			id: null, seed: null, kit, def, p, angle: 0, size: 1, building: null, object: null,
 			wide: (def.widths === undefined) ? null : def.widths[1],
 			model: (def.models === undefined) ? null : def.models[0],
-			trace: null, root: null, pad: null, label: null,
-			area: null, ring: null, hedge: false, gate: null, ripples: null, flat: false, weighed: 0, adrift: false
+			trace: null, start: 0, tip: null, root: null, pad: null, label: null,
+			area: null, ring: null, hedge: false, gate: null, ripples: null, flow: null, flat: false, weighed: 0, adrift: false,
+			stored: null, home: null, writes: {}
 		};
 
 	}
@@ -942,6 +1058,28 @@ class MapSceneDecor {
 		return (a === null || b === null) ? (a === b) : (Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.n - b.n) < 1e-6);
 	}
 
+	// Une ligne qui revient sur son départ en entourant quelque chose : son premier et son dernier point se confondent
+	static looped(line) {
+		return (line.length > 3 && MapSceneDecor.samePoint(line[0], line.at(-1)));
+	}
+
+	// La ligne sans son point `index`. Fermée, elle le reste tant qu'il lui reste trois points distincts, puis s'ouvre sur les deux
+	// derniers : fermée, elle repasserait sur elle-même. Deux points amenés au même endroit n'en font qu'un
+	static without(line, index) {
+
+		if(MapSceneDecor.looped(line) === false) {
+			return line.filter((p, k) => k !== index);
+		}
+
+		const corners = line.slice(0, -1);
+		corners.splice(index % corners.length, 1);
+
+		const distinct = corners.filter((p, k) => corners.findIndex(q => MapSceneDecor.samePoint(p, q)) === k);
+
+		return (distinct.length === 2) ? distinct : [...corners, corners[0]];
+
+	}
+
 	// Un kit qui se dessine d'un glissé et franchit la portée du terrain. Un tuyau et une rampe se posent au clic, d'une vanne à
 	// l'autre, et restent à portée comme les objets
 	static freehand(def) {
@@ -951,8 +1089,9 @@ class MapSceneDecor {
 	/**
 	 * La ligne d'un glissé réduite aux points dont elle s'écarte de plus de `tolerance` mètres (Ramer-Douglas-Peucker) : les deux
 	 * bouts restent, et chaque point retiré est à moins de `tolerance` du segment qui le remplace. La pile tient lieu de récursion.
+	 * `gap(p, a, b)` mesure cet écart, à plat par défaut.
 	 */
-	static simplify(line, tolerance) {
+	static simplify(line, tolerance, gap = ScenePlanGeometry.distanceToSegment) {
 
 		const kept = new Array(line.length).fill(false);
 		const spans = [[0, line.length - 1]];
@@ -967,7 +1106,7 @@ class MapSceneDecor {
 
 			for(let i = from + 1; i < to; i++) {
 
-				const distance = ScenePlanGeometry.distanceToSegment(line[i], line[from], line[to]);
+				const distance = gap(line[i], line[from], line[to]);
 
 				if(distance > farthest.distance) {
 					farthest = { index: i, distance };
@@ -1202,7 +1341,7 @@ class MapSceneDecor {
 				last = meeting.at;
 
 				if(meeting.sine >= D.BRIDGE_SINE && meeting.at >= length / 2 && total - meeting.at >= length / 2) {
-					bridges.push({ point: meeting.point, axis: meeting.axis, flow: meeting.flow, sine: meeting.sine, at: meeting.at, water, track, lift, element: e, ramp, length, color });
+					bridges.push({ point: meeting.point, axis: meeting.axis, flow: meeting.flow, stream, sine: meeting.sine, at: meeting.at, water, track, lift, element: e, ramp, length, color });
 				}
 
 			}
@@ -1440,10 +1579,11 @@ class MapSceneDecor {
 	}
 
 	/**
-	 * Le tour fermé d'une ligne, à `half` de part et d'autre et arrondi à chaque bout comme la bande de `strip()` : le côté gauche
-	 * à l'aller, le bout d'arrivée, le côté droit au retour, puis le bout de départ. Le contour revient à son premier point.
+	 * Le tour fermé d'une ligne, à `halves` de part et d'autre, une distance par point, et arrondi à chaque bout comme la bande de
+	 * `strip()` : le côté gauche à l'aller, le bout d'arrivée, le côté droit au retour, puis le bout de départ. Le contour revient à son
+	 * premier point.
 	 */
-	static around(line, half) {
+	static around(line, halves) {
 
 		const G = ScenePlanGeometry;
 		const last = line.length - 1;
@@ -1456,24 +1596,39 @@ class MapSceneDecor {
 			const tangent = G.norm(G.add(into, out));
 			const scale = 1 / Math.max(.5, tangent.x * into.x + tangent.n * into.n);
 
-			return G.add(q, G.mul(left(tangent), sign * half * scale));
+			return G.add(q, G.mul(left(tangent), sign * halves[i] * scale));
 
 		});
 
 		// Un demi-tour autour du bout `q`, d'un côté à l'autre en passant devant lui dans la direction `d`
-		const cap = (q, d) => Array.from({ length: 7 }, (_, k) => {
+		const cap = (q, half, d) => Array.from({ length: 7 }, (_, k) => {
 			const angle = Math.PI * (k + 1) / 8;
 			return G.add(q, G.add(G.mul(left(d), half * Math.cos(angle)), G.mul(d, half * Math.sin(angle))));
 		});
 
 		const loop = [
 			...side(1),
-			...cap(line[last], G.norm(G.sub(line[last], line[last - 1]))),
+			...cap(line[last], halves[last], G.norm(G.sub(line[last], line[last - 1]))),
 			...side(-1).reverse(),
-			...cap(line[0], G.norm(G.sub(line[0], line[1])))
+			...cap(line[0], halves[0], G.norm(G.sub(line[0], line[1])))
 		];
 
 		return [...loop, loop[0]];
+
+	}
+
+	// Le tour d'un tracé, à un demi-mètre de sa bande, qui s'affine avec elle (`tipOf()`)
+	static rim(e) {
+
+		const D = MapSceneDecor;
+		const line = (e.tip === null) ? e.path : D.cut(e.path, 1);
+		const share = D.share(e.tip, D.lengthOf(line));
+		let along = 0;
+
+		return D.around(line, line.map((q, i) => {
+			along += (i === 0) ? 0 : ScenePlanGeometry.length(ScenePlanGeometry.sub(q, line[i - 1]));
+			return (e.thick * share(along) + 1) / 2;
+		}));
 
 	}
 
@@ -1639,10 +1794,12 @@ class MapSceneDecor {
 		this.calendar = calendar;
 		this.graine = graine;
 		this.attached = false;
-		// Le sol se creuse déjà sous les étendues d'eau au montage, avant qu'aucun écran n'écoute
+		// Un creux a changé le sol. Il se creuse déjà sous les étendues d'eau au montage, avant que la scène n'écoute
 		this.carved = () => {};
+		// Les pancartes, que les outils de l'élément choisi ne couvrent pas, et la place de l'enseigne, que le mot de la pose ne couvre
+		// pas : la scène les donne quand elle les a posées
 		this.boards = [];
-		this.sign = [];
+		this.sign = { raise: 0, footprint: [] };
 		this.removals = [];
 		// La file des écritures, l'une derrière l'autre (`send()` et les choix de terrain) : sans la pose rien n'y entre, mais la
 		// bascule du relief l'attend avant de relire la scène (`MapScene.toggleRelief()`), sur toute page qui montre le relief, qu'elle
@@ -1657,6 +1814,7 @@ class MapSceneDecor {
 		this.spreadRetried = false;
 		this.spreadSize = null;
 		this.tracing = null;
+		this.ends = null;
 		this.closed = false;
 		// Le message que redit la pose d'une page qui n'écrit plus, faute de savoir ce que la base porte : null tant qu'elle écrit
 		this.frozen = null;
@@ -1682,6 +1840,9 @@ class MapSceneDecor {
 		// Les éléments que la scène masque le temps d'un effet (`MapSceneRuins`) : leur copie se montre à leur place, et leur calque
 		// ne les rallume pas
 		this.ruined = new Set();
+		// Ceux du décor par défaut que le paysage allumé couvre d'une route, d'un chemin ou d'eau, et ce qui le dit d'un point (`cover()`)
+		this.covered = new Set();
+		this.covering = null;
 
 		// Les bâtiments composés par la structure et leur fabrique (`building.js`) : une scène qui ne montre pas une structure,
 		// celle d'une commune, n'a ni les uns ni l'autre. Chaque bâtiment se monte une fois, partagé par ses poses
@@ -1800,10 +1961,10 @@ class MapSceneDecor {
 	/**
 	 * Le décor dans l'écran du plan : la carte des calques et ce que l'utilisateur y a masqué, les pastilles qui suivent la vue, et
 	 * la feuille de pose pour qui peut poser. `crew` est le groupe des paysans, qu'un clic choisit comme un élément ; `switched()`
-	 * dit que la pose s'ouvre ou se ferme, `terrain(terrain)` qu'elle a changé l'herbe ou la terre, `zoneTerrain(zone, terrain)`
-	 * qu'elle a changé celles d'une parcelle, `carved()` qu'un creux a changé le sol.
+	 * dit que la pose s'ouvre ou se ferme, ou qu'un calque part, `terrain(terrain)` qu'elle a changé l'herbe ou la terre, `zoneTerrain(zone, terrain)`
+	 * qu'elle a changé celles d'une parcelle.
 	 */
-	attach({ container, canvas, camera, controls, crew, switched, terrain, zoneTerrain, carved }) {
+	attach({ container, canvas, camera, controls, crew, switched, terrain, zoneTerrain }) {
 
 		this.container = container;
 		this.canvas = canvas;
@@ -1813,7 +1974,6 @@ class MapSceneDecor {
 		this.switched = switched;
 		this.paintTerrain = terrain;
 		this.paintZoneTerrain = zoneTerrain;
-		this.carved = carved;
 		this.attached = true;
 
 		this.layers.attach({
@@ -1886,6 +2046,7 @@ class MapSceneDecor {
 			}
 
 			this.mark(geometry, 0);
+			this.pool(geometry, this.baked.index.models[slug].parts);
 
 			this.geometries.set(key, geometry);
 
@@ -1917,54 +2078,64 @@ class MapSceneDecor {
 
 	}
 
+	// Le nuanceur `fragment` dont l'ombre portée s'allège où l'expression GLSL `wet` reconnait l'eau
+	static veiled(THREE, fragment, wet) {
+		const intensity = 'directionalLightShadow.shadowIntensity';
+		return fragment.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(intensity, `${intensity} * ((${wet}) ? ${MapSceneDecor.VEIL} : 1.)`));
+	}
+
 	/**
 	 * Ce que la saison fait du décor, sur son matériau et sur celui de son ombre, d'après l'attribut `season` que `mark()` pose sur
-	 * chaque sommet. La teinte d'automne remplace celle de la feuille au lieu de la multiplier : un vert clair multiplié par un roux
-	 * donnerait un orange vif, un vert sombre un brun. La feuille n'y garde qu'une part de sa clarté, rapportée à celle du vert d'été,
-	 * et un écart de teinte borné : un vert jaune donne un brun plus ocre, un vert profond un brun plus rouge. L'ombre se rétrécit
-	 * avec les facettes du houppier, et les autres teintes de saison se rapportent à celles du plein été, où elles valent un blanc.
+	 * chaque sommet. Le ton d'automne remplace la couleur de la feuille au lieu de la multiplier : un vert clair multiplié par un roux
+	 * donnerait un orange vif, un vert sombre un brun. La feuille n'y garde qu'une part de sa clarté.
+	 * L'ombre se rétrécit avec le houppier, et les autres teintes de saison se rapportent à celles du plein été, où elles valent un blanc.
 	 */
 	seasonize() {
 
 		const THREE = this.THREE;
 		const D = MapSceneDecor;
 
-		// `decorAutumn` porte la teinte d'automne du jour et, en w, les jours écoulés depuis le 1er octobre, négatifs avant, que `glide()`
-		// avance d'une fraction de jour pendant la lecture à partir de `turn`, ceux du jour montré. `decorSpring` compte de même les jours
-		// depuis la pousse, à partir de `spring`
+		// `decorAutumn` compte les jours écoulés depuis le 1er octobre, négatifs avant, que `glide()` avance d'une fraction de jour pendant
+		// la lecture à partir de `turn`, ceux du jour montré. `decorSpring` compte de même les jours depuis la pousse, à partir de `spring`
 		this.turn = -366;
 		this.spring = 366;
 		this.seasonUniforms = {
-			decorAutumn: { value: new THREE.Vector4(0, 0, 0, -366) },
+			decorAutumn: { value: -366 },
 			decorFoliage: { value: new THREE.Color(1, 1, 1) },
 			decorHedge: { value: new THREE.Color(1, 1, 1) },
 			decorPath: { value: new THREE.Color(1, 1, 1) },
 			decorSpring: { value: 366 }
 		};
+		// L'heure de l'eau, en secondes, que `animate()` pose, et que le paysage lit aussi : un cours d'eau tracé et la rivière qu'il
+		// prolonge coulent du même pas
+		this.clock = { waterTime: { value: 0 } };
 
 		const calendar = this.calendar;
 		const float = MapSceneDecor.float;
 		const tinted = (calendar.tint !== null);
 
-		const head = 'uniform vec4 decorAutumn;\nuniform vec3 decorFoliage;\nuniform vec3 decorHedge;\nuniform vec3 decorPath;\nvarying vec3 vSeason;\nvarying float vDecorLeft;\n';
+		const head = 'uniform float decorAutumn;\nuniform vec3 decorFoliage;\nuniform vec3 decorHedge;\nuniform vec3 decorPath;\nvarying vec3 vSeason;\nvarying float vDecorLeft;\n';
 		const tintHead = tinted ? 'uniform float decorSpring;\n'+ this.tintShader() : '';
 		const leaf = 'abs(vSeason.x - '+ D.SEASON_LEAF +'.) < .5';
 		const fruit = 'abs(vSeason.x - '+ D.SEASON_FRUIT +'.) < .5';
 		const shed = 'vDecorLeft <= 0.';
 
-		// Chaque écart du calendrier à celui du plan s'écrit à part, pour que le plan garde son nuanceur à l'octet près
+		// Ce qu'un calendrier donne aux fruits à part des feuilles ne s'écrit que s'il en diffère
 		const isFruit = `(abs(season.x - ${D.SEASON_FRUIT}.) < .5)`;
 		const { grow, fall, fruit: fruits } = calendar;
-		const fade = (fall.fade / fall.days).toFixed(6);
+		const [fadeLeaf, fadeFruit] = [fall, fruits.fall ?? fall].map(falling => MapSceneDecor.fadeShare(falling).toFixed(6));
+		const fade = (fadeFruit === fadeLeaf) ? fadeLeaf : `(${isFruit} ? ${fadeFruit} : ${fadeLeaf})`;
 		const late = (fruits.share === 1) ? 'season.y' : `(season.y * (${isFruit} ? ${float(fruits.share)} : 1.))`;
-		const falling = (start, days) => `(decorAutumn.w - ${late} - ${float(start)}) / ${float(days)}`;
-		const fallen = (fruits.fall === null) ? falling(fall.from, fall.days) : `${isFruit} ? ${falling(fruits.fall.from, fruits.fall.days)} : ${falling(fall.from, fall.days)}`;
+		const falling = (start, days) => `(decorAutumn - ${late} - ${float(start)}) / ${float(days)}`;
+		const [fallLeaf, fallFruit] = [fall, fruits.fall ?? fall].map(({ from, days }) => falling(from, days));
+		const fallen = (fallFruit === fallLeaf) ? fallLeaf : `${isFruit} ? ${fallFruit} : ${fallLeaf}`;
 		const growing = (fruits.days === grow.days) ? float(grow.days) : `(${isFruit} ? ${float(fruits.days)} : ${float(grow.days)})`;
 
 		// Ce qui reste d'une feuille ou d'un fruit, de 0 à 1 au printemps puis de 1 à 0 à l'automne, et la forme qui grandit ou se
-		// rétrécit autour de son point d'attache. Le rang de chute place le début du rétrécissement sur la part des LEAF_FALL_DAYS qui
-		// précède le fondu : la première facette commence le premier jour de la chute, la dernière finit le dernier, comme quand elles
-		// tombaient d'un coup. Au printemps, un arbre pousse d'un bloc, et ses fruits de même, FRUIT_ON - LEAF_ON jours plus tard
+		// rétrécit autour de son point d'attache. Le rang de chute place le début du rétrécissement sur la part de la chute qui
+		// précède le fondu : le premier fruit commence le premier jour, le dernier finit le dernier. Une feuille n'a pas de rang, et porte à
+		// sa place la hauteur du coeur de son houppier, que cette part, nulle pour elle, efface. Les fruits poussent d'un bloc,
+		// FRUIT_ON - LEAF_ON jours après les feuilles
 		const shrink = `vDecorLeft = 1.;
 			if(abs(season.x - ${D.SEASON_LEAF}.) < .5 || abs(season.x - ${D.SEASON_FRUIT}.) < .5) {
 				float fall = ${fallen};
@@ -1977,26 +2148,46 @@ class MapSceneDecor {
 
 		// La teinte d'un calendrier qui en porte une multiplie la feuille au jour de l'année, moins la part du retard que prend le virage
 		const tint = `diffuseColor.rgb *= decorTint(clamp(decorSpring + ${float(MapSceneCrops.LEAF_ON)} - vSeason.y * ${float(calendar.turn.share)}, 0., 365.));`;
-		const season = tinted ? tint : `float warm = clamp((vColor.r / max(vColor.g, .001) - .2) / .16, -1., 1.);
-					vec3 autumn = decorAutumn.rgb * mix(1., dot(vColor.rgb, vec3(.3, .6, .1)) / .18, .55) * vec3(1., 1. + .12 * warm, 1. - .1 * warm);
+		const tone = color => `vec3(${new THREE.Color(color).toArray().map(value => value.toFixed(4)).join()})`;
+		const [[, last], ...others] = [...D.AUTUMN_TONES].reverse();
+		const tones = others.reduce((rest, [to, color]) => `vTone < ${to} ? ${tone(color)} : ${rest}`, tone(last));
+		const season = tinted ? tint : `vec3 autumn = (${tones}) * mix(1., dot(vColor.rgb, vec3(.3, .6, .1)) / .22, .5);
 					// La teinte de saison est celle d'une feuille verte : ce qui tire sur le bleu autant que sur le vert garde sa couleur
 					vec3 foliage = (vColor.g > vColor.r * ${D.LEAF_GREEN} && vColor.g > vColor.b) ? decorFoliage : vec3(1.);
-					diffuseColor.rgb = mix(diffuseColor.rgb * foliage, autumn, smoothstep(0., ${float(calendar.turn.days)}, decorAutumn.w - vSeason.y));`;
+					diffuseColor.rgb = mix(diffuseColor.rgb * foliage, autumn, smoothstep(0., ${float(calendar.turn.days)}, decorAutumn - vSeason.y));`;
 
 		// Deux décors aux calendriers différents ne partagent pas un programme : celui du plan garde la clé qu'il a toujours eue
 		const print = JSON.stringify(calendar);
 		const key = (print === JSON.stringify(MapSceneDecor.calendar())) ? '' : ':'+ print;
 
+		// Le ton d'un arbre (`AUTUMN_TONES`), qu'une scène qui porte sa table de teinte ne lit pas. Les pieds du paysage d'un même carré de
+		// quatorze mètres se partagent 45 % de l'éventail
+		const toneHead = tinted ? '' : 'varying float vTone;\n';
+		const toned = tinted ? '' : `
+#ifdef USE_INSTANCING
+vec4 foot = vec4(floor(instanceMatrix[3].xz * 4.), floor(instanceMatrix[3].xz / 14.));
+vec2 draw = fract(sin(vec2(dot(foot.xy, vec2(12.9898, 78.233)), dot(foot.zw, vec2(12.9898, 78.233)))) * 43758.5453);
+vTone = fract(draw.y + .45 * draw.x);
+#else
+vTone = season.y / ${float(calendar.late)};
+#endif`;
+
 		const vertex = shader => {
 			Object.assign(shader.uniforms, this.seasonUniforms);
-			shader.vertexShader = 'uniform vec4 decorAutumn;\nuniform float decorSpring;\nattribute vec3 season;\nattribute vec3 anchor;\nvarying vec3 vSeason;\nvarying float vDecorLeft;\n'+ shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeason = season;\n'+ shrink);
+			shader.vertexShader = 'uniform float decorAutumn;\nuniform float decorSpring;\nattribute vec3 season;\nattribute vec3 anchor;\nvarying vec3 vSeason;\nvarying float vDecorLeft;\n'+ shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeason = season;\n'+ shrink);
 		};
 
 		this.material.onBeforeCompile = shader => {
 
 			vertex(shader);
+			Object.assign(shader.uniforms, this.clock);
+			shader.vertexShader = toneHead +'varying vec2 vFlow;\n'+ shader.vertexShader.replace('vSeason = season;', `vSeason = season;${toned}
+vFlow = anchor.xy;
+// Une étendue porte sa place dans son modèle : au sol, ses rides gardent leur taille quelle que soit la sienne, et deux mares ont chacune les leurs
+if(abs(season.x - ${D.SEASON_WATER}.) < .5 && anchor.y == 0.) vSeason.yz = (modelMatrix * vec4(season.y, 0., season.z, 1.)).xz;`);
 
-			shader.fragmentShader = head + tintHead + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+			shader.fragmentShader = head + tintHead + toneHead +'varying vec2 vFlow;\n'+ MapScene.HASH + D.WATER + D.veiled(THREE, shader.fragmentShader, `abs(vSeason.x - ${D.SEASON_WATER}.) < .5`).replace('#include <color_fragment>', `#include <color_fragment>
+				float waterPixel = max(fwidth(vSeason.y), fwidth(vSeason.z));
 				if(${leaf}) {
 					if(${shed}) discard;
 					${season}
@@ -2006,6 +2197,12 @@ class MapSceneDecor {
 					diffuseColor.rgb *= decorHedge;
 				} else if(abs(vSeason.x - ${D.SEASON_PATH}.) < .5) {
 					diffuseColor.rgb *= decorPath;
+				} else if(abs(vSeason.x - ${D.SEASON_WATER}.) < .5) {
+					// Sans courant, une mare : à .7, \`waterShade()\` n'assombrit ni n'éclaircit son eau
+					bool waterStill = vFlow.y == 0.;
+					diffuseColor.rgb = waterShade(diffuseColor.rgb, vSeason.yz, waterStill ? 1. - .3 * smoothstep(0., ${float(D.LIP)}, vFlow.x) : vFlow.x, vFlow.y, waterPixel, waterStill ? ${float(D.POND_SHEEN)} : ${float(D.SHEEN)});
+				} else if(abs(vSeason.x - ${D.SEASON_BANK}.) < .5) {
+					diffuseColor.rgb = bankShade(diffuseColor.rgb, vSeason.yz, vFlow.x, waterPixel);
 				}`);
 
 		};
@@ -2029,14 +2226,16 @@ class MapSceneDecor {
 	 * Pose sur chaque sommet ce que la saison en fait, en [sorte, retard, rang de chute] : `kind` sur les sommets d'une feuille et 0
 	 * ailleurs, sauf pour un chemin, teint en entier. Les fruits d'un arbre caduc, dont `base()` a noté les sommets, tombent avec lui, et
 	 * ceux d'une haie aux mêmes dates, sur un feuillage qui reste. `late` est le retard de l'arbre, en jours, et le rang de chute se tire de `seed`
-	 * une fois par triangle. Les sommets d'une géométrie indexée appartiennent à plusieurs triangles et tirent chacun le leur.
+	 * une fois par triangle. Les sommets d'une géométrie indexée appartiennent à plusieurs triangles et tirent chacun le leur. Un fruit, seul à
+	 * en garder un, prend le rang de sa première facette et tombe d'un bloc. Ceux d'un arbre, quand ils se rétrécissent sur place, ont tous le premier rang :
+	 * plus tard, le houppier qui fond les laisserait en l'air.
 	 *
-	 * Pose aussi, dans `anchor`, le point vers lequel chacun se rétrécit en tombant : le centre de sa facette pour une feuille, le centre
-	 * du fruit pour un fruit, qui prend le rang de sa première facette et tombe d'un bloc. Toute géométrie marquée le porte, pour que
-	 * `mergeGeometries()` trouve partout les mêmes attributs. Une géométrie indexée n'a pas de facette à elle : chaque sommet y est son
-	 * propre point d'attache, et une feuille qui s'y trouverait disparaitrait d'un coup, à la fin de son fondu. `crown` donne à toutes
-	 * les feuilles un même point d'attache, le coeur du houppier, et `pivot` à tous les fruits le leur (`calendar().crown`,
-	 * `calendar().fruit.pivot`), chacun dans le repère de la géométrie.
+	 * Pose aussi, dans `anchor`, le point vers lequel chacun se rétrécit en tombant : le même pour toutes les feuilles d'un arbre, `crown` ou
+	 * à défaut le coeur de son houppier (`heart()`), et pour un fruit `pivot` ou à défaut son centre (`calendar().crown`,
+	 * `calendar().fruit.pivot`), chacun dans le repère de la géométrie. Toute géométrie marquée le porte, pour que `mergeGeometries()`
+	 * trouve partout les mêmes attributs.
+	 *
+	 * Pose enfin un penchant au vent nul là où `sway()` n'en a pas écrit.
 	 */
 	mark(geometry, kind, late = 0, seed = 0, crown = null, pivot = null) {
 
@@ -2061,71 +2260,356 @@ class MapSceneDecor {
 			const fruit = fruits.find(([from, to]) => i >= from && i < to);
 
 			if(fruit !== undefined && i === fruit[0]) {
-				fruitDrop = drop;
+				fruitDrop = (kind === MapSceneDecor.SEASON_LEAF && pivot === null) ? 0 : drop;
 			}
 
 			const leafy = (whole || (kind !== 0 && color.getY(i) > color.getX(i) * MapSceneDecor.LEAF_GREEN));
 
-			season.set([fruit !== undefined ? MapSceneDecor.SEASON_FRUIT : (leafy ? kind : 0), late, (fruit !== undefined) ? fruitDrop : drop], i * 3);
+			season.set([fruit !== undefined ? MapSceneDecor.SEASON_FRUIT : (leafy ? kind : 0), late, (fruit !== undefined) ? fruitDrop : 0], i * 3);
 
 		}
 
-		const center = (from, to) => {
+		// Seuls la feuille d'un arbre caduc et un fruit lisent leur point d'attache : le reste garde un zéro que le nuanceur ne lit pas
+		if(kind === MapSceneDecor.SEASON_LEAF) {
 
-			let x = 0;
-			let y = 0;
-			let z = 0;
+			const point = (crown ?? this.heart(position, season)).toArray();
 
-			for(let i = from; i < to; i++) {
-				x += position.getX(i);
-				y += position.getY(i);
-				z += position.getZ(i);
-			}
-
-			for(let i = from; i < to; i++) {
-				anchor.set([x / (to - from), y / (to - from), z / (to - from)], i * 3);
-			}
-
-		};
-
-		// Seuls une feuille et un fruit lisent leur point d'attache : le reste garde un zéro que le nuanceur ne lit pas
-		if(indexed && kind === MapSceneDecor.SEASON_LEAF) {
-			anchor.set(position.array);
-		} else if(indexed === false) {
-
-			for(let i = 0; i < count; i += 3) {
+			for(let i = 0; i < count; i++) {
 				if(season[i * 3] === MapSceneDecor.SEASON_LEAF) {
-					center(i, i + 3);
+					anchor.set(point, i * 3);
 				}
 			}
 
-			for(const [from, to] of fruits) {
-				center(from, to);
+		}
+
+		for(const [from, to] of fruits) {
+
+			const point = (pivot ?? this.middle(position, () => true, from, to)).toArray();
+
+			for(let i = from; i < to; i++) {
+				anchor.set(point, i * 3);
 			}
 
 		}
 
-		// Un houppier qui fond d'un bloc se rétrécit vers son coeur, et ses fruits vers leur pivot, comme une pièce réduite autour du sien
-		for(let i = 0; i < count; i++) {
-
-			let point = null;
-
-			if(season[i * 3] === MapSceneDecor.SEASON_LEAF) {
-				point = crown;
-			} else if(season[i * 3] === MapSceneDecor.SEASON_FRUIT) {
-				point = pivot;
-			}
-
-			if(point !== null) {
-				anchor.set([point.x, point.y, point.z], i * 3);
-			}
-
+		if(geometry.attributes.sway === undefined) {
+			geometry.setAttribute('sway', new this.THREE.BufferAttribute(new Float32Array(count), 1));
 		}
 
 		geometry.setAttribute('season', new this.THREE.BufferAttribute(season, 3));
 		geometry.setAttribute('anchor', new this.THREE.BufferAttribute(anchor, 3));
 
 		return geometry;
+
+	}
+
+	// Le milieu des sommets `from` à `to` que `keeps` garde, d'après leur numéro
+	middle(position, keeps, from = 0, to = position.count) {
+
+		const point = new this.THREE.Vector3();
+		const middle = new this.THREE.Vector3();
+		let count = 0;
+
+		for(let i = from; i < to; i++) {
+			if(keeps(i)) {
+				middle.add(point.fromBufferAttribute(position, i));
+				count++;
+			}
+		}
+
+		return middle.divideScalar(count);
+
+	}
+
+	/**
+	 * Le coeur du houppier d'un arbre caduc, où `season` dit ses feuilles : leur milieu, quand du bois y monte. Le tronc d'un fruitier ou
+	 * d'un saule se divise plus bas, et ce milieu tombe dans le vide entre leurs branches : le coeur descend alors à la fourche, et le
+	 * houppier qui fond glisse le long des branches au lieu de finir en l'air. Un fourré, qui n'a pas de bois, fond vers le sol.
+	 */
+	heart(position, season) {
+
+		const D = MapSceneDecor;
+		const heart = this.middle(position, i => season[i * 3] === D.SEASON_LEAF);
+		// L'écart à l'aplomb du coeur, au carré : il ne sert qu'à comparer
+		const reach = i => (position.getX(i) - heart.x) ** 2 + (position.getZ(i) - heart.z) ** 2;
+		let wide = 0;
+		let wood = 0;
+
+		for(let i = 0; i < position.count; i++) {
+			if(season[i * 3] === D.SEASON_LEAF) {
+				wide = Math.max(wide, reach(i));
+			}
+		}
+
+		for(let i = 0; i < position.count; i++) {
+			if(season[i * 3] === 0 && reach(i) < wide * D.HEART_REACH ** 2) {
+				wood = Math.max(wood, position.getY(i));
+			}
+		}
+
+		return heart.setY(Math.min(heart.y, wood));
+
+	}
+
+	/**
+	 * Ce que le vent fait pencher chaque sommet `first` à `last` d'une plante, en mètres sous la plus forte rafale : rien jusqu'à la
+	 * hauteur `foot`, puis de plus en plus jusqu'à `top`. Négatif sur un arbre qui perd ses feuilles, que le vent penche moins une fois nu.
+	 *
+	 * Le houppier d'un arbre caduc fond vers son coeur, où le bois penche moins : chaque feuille porte aussi dans `season` la hauteur de ce
+	 * coeur au-dessus de `foot`, à l'échelle où un penchant à la puissance deux tiers est une hauteur, pour que le nuanceur la fasse pencher
+	 * comme le bois qu'elle rejoint (`MapSceneAmbience.lean()`). `mark()` passe donc avant.
+	 */
+	sway(geometry, foot, top, sheds, first = 0, last = geometry.attributes.position.count) {
+
+		const { position, sway, season, anchor } = geometry.attributes;
+		const most = MapSceneDecor.LEAN / Math.sqrt(top - foot) * (sheds ? -1 : 1);
+		const scale = Math.cbrt(most ** 2);
+
+		for(let i = first; i < last; i++) {
+
+			sway.setX(i, most * Math.max(0, position.getY(i) - foot) ** 1.5);
+
+			if(anchor !== undefined && season.getX(i) === MapSceneDecor.SEASON_LEAF) {
+				season.setZ(i, (anchor.getY(i) - foot) * scale);
+			}
+
+		}
+
+	}
+
+	// La hauteur des premières feuilles d'un modèle, entre deux de ses sommets : son tronc s'arrête là
+	crownFoot(geometry, first = 0, last = geometry.attributes.position.count) {
+
+		const { position, color } = geometry.attributes;
+		let foot = Infinity;
+
+		for(let i = first; i < last; i++) {
+			if(color.getY(i) > color.getX(i) * MapSceneDecor.LEAF_GREEN) {
+				foot = Math.min(foot, position.getY(i));
+			}
+		}
+
+		return foot;
+
+	}
+
+	/**
+	 * Fait des sommets `first` à `last` d'une géométrie de l'eau ou sa berge, selon `kind` : ce que `mark()` y a posé pour la saison
+	 * porte leur courant, dans l'ordre que `WATER` lit. `at(i)` le rend pour le sommet i, en [le long, en travers, demi-largeur ou
+	 * écart à la rive, courant].
+	 */
+	wet(geometry, kind, at, first = 0, last = geometry.attributes.position.count) {
+
+		const { season, anchor } = geometry.attributes;
+
+		for(let i = first; i < last; i++) {
+			const [along, across, reach, pace] = at(i);
+			season.setXYZ(i, kind, along, across);
+			anchor.setXYZ(i, reach, pace, 0);
+		}
+
+		return geometry;
+
+	}
+
+	// L'eau d'un modèle, sa pièce `eau` : une étendue, dont chaque sommet porte son écart à la rive. La rive est faite des côtés qu'un
+	// seul de ses triangles touche
+	pool(geometry, parts) {
+
+		const position = geometry.attributes.position;
+		let from = 0;
+
+		for(const { name, count } of parts) {
+
+			if(name === 'eau') {
+
+				const points = Array.from({ length: count }, (_, i) => ({ x: position.getX(from + i), n: position.getZ(from + i) }));
+				const sides = new Map();
+
+				points.forEach((a, i) => {
+					const b = points[(i % 3 === 2) ? i - 2 : i + 1];
+					const side = [a, b].map(({ x, n }) => x.toFixed(3) +' '+ n.toFixed(3)).sort().join(' ');
+					sides.set(side, sides.has(side) ? null : [a, b]);
+				});
+
+				const shore = [...sides.values()].filter(side => side !== null);
+				const gap = p => Math.min(...shore.map(([a, b]) => ScenePlanGeometry.distanceToSegment(p, a, b)));
+
+				this.wet(geometry, MapSceneDecor.SEASON_WATER, i => [position.getX(i), position.getZ(i), gap(points[i - from]), 0], from, from + count);
+
+			}
+
+			from += count;
+
+		}
+
+	}
+
+	/**
+	 * Le sens où coule un tracé, 1 dans le sens de sa ligne `line`, -1 contre lui : la pente quand ses deux bouts en ont une, sinon celui
+	 * que le paysage lui a donné (`course()`), sinon celui du tracé. La pente passe avant le paysage : l'eau remonterait vers une rivière
+	 * qui part du haut du tracé.
+	 */
+	current(e, line) {
+
+		const [first, last] = [line[0], line.at(-1)].map(q => this.geometry.height(e.p.x + q.x, e.p.n + q.n));
+
+		return (Math.abs(last - first) > MapSceneDecor.FALL) ? Math.sign(first - last) : e.flow ?? 1;
+
+	}
+
+	/**
+	 * Fait couler un cours d'eau tracé dans le sens `flow`, celui de la rivière du paysage qu'il prolonge, sans remonter l'élément : sa
+	 * pente, si elle se lit, l'emporte (`current()`). Null lui rend son sens à lui.
+	 */
+	course(e, flow) {
+
+		if(e.kit !== 'cours-eau' || e.path === undefined) {
+			return;
+		}
+
+		e.flow = flow;
+
+		// Le sens déjà peint se lit sur le volume : une mare creusée depuis change la pente sans que le cours d'eau se refasse
+		const pace = this.current(e, e.path) * MapSceneDecor.PACE;
+		let turned = false;
+
+		e.root?.traverse(({ geometry }) => {
+
+			const { season, anchor } = geometry?.attributes ?? {};
+
+			if(season === undefined) {
+				return;
+			}
+
+			for(let i = 0; i < season.count; i++) {
+				if([MapSceneDecor.SEASON_WATER, MapSceneDecor.SEASON_BANK].includes(season.getX(i)) && anchor.getY(i) * pace < 0) {
+					anchor.setY(i, pace);
+					turned = true;
+				}
+			}
+
+			anchor.needsUpdate = turned;
+
+		});
+
+		if(turned) {
+			this.queueBridges();
+		}
+
+	}
+
+	/**
+	 * Affine les bouts des cours d'eau tracés que le paysage laisse sans suite : `ends(e, line)` rend ce qui reste de leur largeur aux deux
+	 * bouts de la ligne `line`, en coordonnées du plan. Un tracé en main les lit à chaque pas, comme une fois posé. Null rend leur largeur
+	 * à tous. Par tranches, un cours d'eau après l'autre.
+	 */
+	*narrow(ends) {
+
+		this.ends = ends;
+
+		const changed = [];
+
+		for(const e of this.elements.filter(e => e.kit === 'cours-eau' && e.root !== null)) {
+			const { root, p: { x, n } } = e, tip = yield* this.tips(e, e.path);
+			if(JSON.stringify(tip) !== JSON.stringify(e.tip)) changed.push({ e, tip, root, x, n });
+			yield;
+		}
+
+		for(const { e, tip, root, x, n } of changed) {
+			// La pointe lue sert à la pose, sauf à un cours d'eau refait ou déplacé depuis, ou pendant qu'un tracé est en main : il relit la sienne.
+			// Une mare qui a creusé le sol entre deux tranches le fait refaire aussi, sur le sol neuf
+			const carves = () => [...(this.geometry.relief?.carves.values() ?? [])], dug = carves();
+			const same = () => this.tracing === null && e.root === root && e.p.x === x && e.p.n === n && carves().length === dug.length && carves().every((carve, i) => carve === dug[i]);
+			// Le volume se fait sur une copie de l'élément, qui garde le sien jusqu'à la pose
+			const made = same() ? yield* this.makeTrace({ ...e }, tip) : null;
+			yield;
+			// Retiré du plan entre deux tranches, il ne revient pas. Refait, il garde l'emprise que la pose montrait, même si le montage s'arrête là
+			const shown = e.pad?.visible;
+			if(e.root !== null) {
+				if(made !== null && same()) this.build(e, tip, made);
+				else this.build(e);
+			}
+			if(shown) e.pad.visible = true;
+			yield;
+		}
+
+		// Les ombres se relisent une fois, tous refaits
+		if(changed.length > 0 && this.pads !== undefined) {
+			this.refresh();
+		}
+
+	}
+
+	/**
+	 * Ce qui reste de sa largeur aux deux bouts d'un cours d'eau, `ends`, et la longueur où il la perd, `reach`. Null quand il la garde.
+	 * Les deux morceaux d'un tracé en main (`shapeTrace()`) se lisent sur la ligne entière : le joint entre eux n'est pas un bout.
+	 */
+	tipOf(e, line) {
+		return (this.ends === null) ? null : MapScene.through(this.tips(e, line));
+	}
+
+	*tips(e, line) {
+
+		const D = MapSceneDecor;
+
+		if(this.ends === null) {
+			return null;
+		}
+
+		const { tracing } = this, cut = (tracing !== null && (e === tracing.e || e === tracing.tail)) ? tracing.cut : null;
+		const ends = yield* this.ends(e.body ?? e, cut?.line ?? line.map(q => ScenePlanGeometry.add(e.p, q)));
+
+		if(cut !== null) {
+			ends[(e === tracing.e) ? cut.joint : 1 - cut.joint] = 1;
+		}
+
+		return ends.every(end => end === 1) ? null : { ends, reach: (cut === null) ? Math.min(D.POINT, D.lengthOf(line) / 3) : D.POINT };
+
+	}
+
+	// La part de sa largeur que garde un cours d'eau de `length` mètres à `along` mètres de son départ : une ogive à chaque bout affiné
+	static share(tip, length) {
+
+		if(tip === null) {
+			return () => 1;
+		}
+
+		const ogive = (end, away) => {
+			const t = Math.max(0, Math.min(1, away / tip.reach));
+			return end + (1 - end) * t * (2 - t);
+		};
+
+		return along => ogive(tip.ends[0], along) * ogive(tip.ends[1], length - along);
+
+	}
+
+	// Un tirage continu de 0 à 1 le long d'une rive, `seed` la distinguant des autres : il change tous les deux à trois mètres. Le bourg pose
+	// ce décor sans le paysage, dont `noise()` tirerait la même chose en deux dimensions
+	static drift(seed, along) {
+
+		const at = along / 4.2;
+		const i = Math.floor(at);
+		const k = at - i;
+		const draw = j => {
+			const v = Math.sin(j * 127.1 + seed * 311.7) * 43758.5453;
+			return v - Math.floor(v);
+		};
+
+		return draw(i) + (draw(i + 1) - draw(i)) * k * k * (3 - 2 * k);
+
+	}
+
+	/**
+	 * Le bord de l'eau et celui de sa berge à `along` mètres d'un cours d'eau de demi-largeur `half`, sur la rive `side` (1 ou -1), à
+	 * compter de son milieu.
+	 */
+	static shoreline(half, seed, along, side) {
+
+		const D = MapSceneDecor;
+		const water = half + D.LAP * Math.min(1, half) * (2 * D.drift(seed + side * .37, along) - 1);
+
+		return [water, water + D.STREAM[0][0] / 2 * (D.BANK[0] + (D.BANK[1] - D.BANK[0]) * D.drift(seed + side * .71 + 5, along))];
 
 	}
 
@@ -2175,15 +2659,12 @@ class MapSceneDecor {
 		};
 
 		const foliage = D.seasonColor(THREE, D.FOLIAGE_SEASON, day);
-		const autumn = new THREE.Color(D.AUTUMN[0]).lerp(new THREE.Color(D.AUTUMN[1]), Math.max(0, Math.min(1, turn / D.AUTUMN_DAYS)));
-		const grey = autumn.r * .3 + autumn.g * .6 + autumn.b * .1;
-		autumn.lerp(new THREE.Color(grey, grey, grey), D.AUTUMN_SOBER * dress);
 
 		const uniforms = this.seasonUniforms;
 
 		this.turn = turn;
 		this.spring = day - MapSceneCrops.LEAF_ON;
-		uniforms.decorAutumn.value.set(autumn.r, autumn.g, autumn.b, turn);
+		uniforms.decorAutumn.value = turn;
 		uniforms.decorSpring.value = this.spring;
 
 		if(foliage !== null) {
@@ -2192,7 +2673,7 @@ class MapSceneDecor {
 
 		// La haie ternit le jour où les feuillus ont perdu la moitié de leurs feuilles
 		const fallen = (foliage === null || turn >= D.LEAF_FALL_START + D.LEAF_FALL_DAYS / 2);
-		const hedge = new THREE.Color(D.HEDGE_SUMMER);
+		const hedge = D.seasonColor(THREE, D.HEDGE_SEASON, day);
 
 		if(fallen) {
 			hedge.lerp(new THREE.Color(D.HEDGE_WINTER), dress);
@@ -2211,20 +2692,36 @@ class MapSceneDecor {
 	 * avec elles.
 	 */
 	glide(days) {
-		this.seasonUniforms.decorAutumn.value.w = this.turn + days;
+		this.seasonUniforms.decorAutumn.value = this.turn + days;
 		this.seasonUniforms.decorSpring.value = this.spring + days;
 	}
 
 	/**
 	 * Ce qui reste des feuilles d'un arbre de retard `late`, de 0 à 1, au jour que montrent les uniformes, tel que le nuanceur le
-	 * calcule pour la première facette à tomber : une scène y lit ce que fait un arbre sans relire ses sommets.
+	 * calcule : une scène y lit ce que fait un arbre sans relire ses sommets.
 	 */
 	leaves(late) {
 		return this.left(late, false);
 	}
 
 	/**
-	 * Ce qui reste des fruits d'un arbre de retard `late`, de 0 à 1, comme `leaves()`.
+	 * Ce qui reste en moyenne du feuillage des arbres qui perdent leurs feuilles, de 0 à 1, au même jour, tous retards confondus.
+	 */
+	foliage() {
+
+		const { late } = this.calendar;
+		let left = 0;
+
+		for(let delay = 0; delay < late; delay++) {
+			left += this.leaves(delay);
+		}
+
+		return left / late;
+
+	}
+
+	/**
+	 * Ce qui reste des fruits d'un arbre de retard `late`, de 0 à 1, comme `leaves()`, et de la première travée d'une haie à perdre les siens.
 	 */
 	fruits(late) {
 		return this.left(late, true);
@@ -2238,9 +2735,9 @@ class MapSceneDecor {
 		const falling = (fruit && fruits.fall !== null) ? fruits.fall : fall;
 		const days = fruit ? fruits.days : grow.days;
 		const spring = decorSpring.value - ((fruit ? fruits.from : grow.from) - MapSceneCrops.LEAF_ON);
-		const fade = fall.fade / fall.days;
+		const fade = MapSceneDecor.fadeShare(falling);
 
-		return MapScene.smooth(delay, delay + days, spring) * (1 - MapScene.smooth(0, fade, (decorAutumn.value.w - delay - falling.from) / falling.days));
+		return MapScene.smooth(delay, delay + days, spring) * (1 - MapScene.smooth(0, fade, (decorAutumn.value - delay - falling.from) / falling.days));
 
 	}
 
@@ -2281,11 +2778,13 @@ class MapSceneDecor {
 	}
 
 	/**
-	 * Les ondes des mares, à chaque image, `time` en millisecondes.
+	 * Le courant et les ondes des mares, à chaque image, `time` en millisecondes.
 	 */
 	animate(time) {
 
 		const D = MapSceneDecor;
+
+		this.clock.waterTime.value = time / 1000;
 
 		// Les pastilles se placent d'après le canevas du plan, qu'un décor dessiné sans écran n'a pas
 		if(this.attached) {
@@ -2471,13 +2970,13 @@ class MapSceneDecor {
 			const y = (1 - vector.y) / 2 * height + said.lift;
 
 			// Le mot reste entier dans la scène : près d'un bord, il glisse le long de son point d'attache au lieu d'y être rogné. Il
-			// ne couvre pas non plus le nom de la structure, que l'enseigne dresse à l'écran
+			// ne couvre pas non plus le nom de la structure, que l'enseigne dresse à l'écran, ni la pastille qui termine le tracé
 			const frame = { left: 0, right: width, top, bottom };
-			const sign = this.sign.flatMap(q => [0, MapSceneDecor.SIGN_HEIGHT].map(lift => {
+			const sign = this.sign.footprint.flatMap(q => [0, MapSceneDecor.SIGN_HEIGHT + this.sign.raise].map(lift => {
 				vector.set(q.x, lift, -q.n).project(this.camera);
 				return { x: (vector.x + 1) / 2 * width, y: (1 - vector.y) / 2 * height };
 			}));
-			const held = MapSceneDecor.clear(MapSceneDecor.held({ x, y, width: said.width, height: said.height }, frame), said, sign, frame);
+			const held = [sign, this.endingCorners].reduce((at, points) => MapSceneDecor.clear(at, said, points, frame), MapSceneDecor.held({ x, y, width: said.width, height: said.height }, frame));
 
 			// Un mot qui vient de se montrer n'a de taille qu'une fois rendu : il attend l'image suivante, où la passe se refait, pour
 			// ne pas paraitre une image durant à cheval sur le bord
@@ -2669,37 +3168,21 @@ class MapSceneDecor {
 	}
 
 	/**
-	 * Le trait du geste, dans `material`, posé sur son cerne d'encre : un enfant du trait, que sa visibilité emporte, dessiné juste
-	 * avant lui. Les deux attendent leur ligne de `strokeAlong()`.
+	 * Le trait du geste autour de `loop`, un contour fermé du plan : dans les axes de la scène, ou dans ceux d'un tracé posé en `at`.
 	 */
-	stroke(material) {
+	surround(mesh, loop, at = null) {
 
-		const THREE = this.THREE;
+		const from = (at === null) ? [0, 0, 0] : [at.x, this.geometry.height(at.x, at.n), -at.n];
 
-		const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
-		mesh.renderOrder = 5;
+		const ground = (positions, a, b, lift) => {
 
-		const casing = new THREE.Mesh(new THREE.BufferGeometry(), this.pads.casing);
-		casing.renderOrder = 4;
-		mesh.add(casing);
+			const line = [];
+			this.groundLine(line, a, b, lift);
+			positions.push(...line.map((value, i) => value - from[i % 3]));
 
-		return mesh;
+		};
 
-	}
-
-	/**
-	 * Le trait d'un geste de `wide` mètres le long d'une ligne du plan, et son cerne, `STROKE_CASING` fois plus large et un peu
-	 * plus bas.
-	 */
-	strokeAlong(mesh, line, wide) {
-
-		const [casing] = mesh.children;
-
-		mesh.geometry.dispose();
-		casing.geometry.dispose();
-
-		mesh.geometry = this.strip(line, wide, .12, '#ffffff');
-		casing.geometry = this.strip(line, wide * MapSceneDecor.STROKE_CASING, .11, '#ffffff');
+		MapSceneStroke.draw(this.THREE, mesh, [{ look: MapSceneStroke.CHOSEN, points: loop }], ground);
 
 	}
 
@@ -2708,9 +3191,11 @@ class MapSceneDecor {
 	 * est découpée au mètre en long et en `across` bandes en travers, au mètre par défaut, et chaque sommet s'écarte de la ligne
 	 * sur la bissectrice de ses deux segments, d'autant plus que le coude est serré : la bande garde sa largeur dans le virage,
 	 * sans jour ni pli. Elle se calcule en coordonnées de la scène, où le côté droit d'une direction (X, Z) est (Z, -X) et où
-	 * l'ordre des sommets tourne la face vers le haut.
+	 * l'ordre des sommets tourne la face vers le haut. Avec `hollow`, elle ne garde que son tour, et laisse vides ces mètres du milieu.
+	 * `edge(along, column)` déplace chaque sommet en travers, pour une bande au bord irrégulier. La géométrie garde dans `userData.flow`
+	 * la place de chaque sommet le long de la ligne et en travers, en mètres.
 	 */
-	strip(line, wide, lift, color, across = Math.max(1, Math.round(wide))) {
+	strip(line, wide, lift, color, across = Math.max(1, Math.round(wide)), hollow = 0, edge = (along, column) => column) {
 
 		const THREE = this.THREE;
 		const G = ScenePlanGeometry;
@@ -2734,9 +3219,16 @@ class MapSceneDecor {
 		};
 
 		const half = wide / 2;
+		const columns = (hollow > 0) ? [-half, -hollow / 2, hollow / 2, half] : Array.from({ length: across + 1 }, (_, j) => (j / across - .5) * wide);
 		const last = dense.length - 1;
 		const positions = [];
 		const index = [];
+		const flow = [];
+		const runs = [0];
+
+		for(let i = 1; i <= last; i++) {
+			runs.push(runs[i - 1] + G.length(G.sub(dense[i], dense[i - 1])));
+		}
 
 		dense.forEach((q, i) => {
 
@@ -2745,31 +3237,61 @@ class MapSceneDecor {
 			const tangent = heading({ x: 0, n: 0 }, { x: into.X + out.X, n: -(into.Z + out.Z) });
 			const scale = 1 / Math.max(.5, tangent.X * into.X + tangent.Z * into.Z);
 
-			for(let j = 0; j <= across; j++) {
-				const offset = (j / across - .5) * wide * scale;
+			for(const column of columns) {
+				const place = edge(runs[i], column);
+				const offset = place * scale;
 				positions.push(q.x + tangent.Z * offset, lift, -q.n - tangent.X * offset);
+				flow.push(runs[i], place);
 			}
 
 		});
 
 		for(let i = 0; i < last; i++) {
-			for(let j = 0; j < across; j++) {
-				const a = i * (across + 1) + j;
-				const c = a + across + 1;
+			for(let j = 0; j < columns.length - 1; j++) {
+
+				if(hollow > 0 && j === 1) {
+					continue;
+				}
+
+				const a = i * columns.length + j;
+				const c = a + columns.length;
 				index.push(a, c, a + 1, a + 1, c, c + 1);
+
 			}
 		}
 
-		// Un demi-disque à chaque bout, en éventail : vers l'arrière au départ, vers l'avant à l'arrivée
-		const cap = (q, side, toward) => {
+		// Un demi-disque à chaque bout, en éventail : vers l'arrière au départ, vers l'avant à l'arrivée. Évidé, un demi-anneau. `sign` est
+		// le côté de la bande où l'arc commence, et son rayon va du bord de ce côté à celui de l'autre
+		const cap = (q, side, toward, run, sign) => {
 
 			const center = positions.length / 3;
-			positions.push(q.x, lift, -q.n);
+			const arc = radius => {
+				const [from, to] = [sign, -sign].map(hand => Math.abs(edge(run, hand * radius)));
+				for(let k = 0; k <= 8; k++) {
+					const angle = Math.PI * k / 8;
+					const wide = from + (to - from) * k / 8;
+					positions.push(q.x + wide * (side.X * Math.cos(angle) + toward.X * Math.sin(angle)), lift, -q.n + wide * (side.Z * Math.cos(angle) + toward.Z * Math.sin(angle)));
+					flow.push(run + sign * -wide * Math.sin(angle), sign * wide * Math.cos(angle));
+				}
+			};
 
-			for(let k = 0; k <= 8; k++) {
-				const angle = Math.PI * k / 8;
-				positions.push(q.x + half * (side.X * Math.cos(angle) + toward.X * Math.sin(angle)), lift, -q.n + half * (side.Z * Math.cos(angle) + toward.Z * Math.sin(angle)));
+			if(hollow > 0) {
+
+				arc(hollow / 2);
+				arc(half);
+
+				for(let k = 0; k < 8; k++) {
+					const a = center + k;
+					index.push(a, a + 9, a + 10, a, a + 10, a + 1);
+				}
+
+				return;
+
 			}
+
+			positions.push(q.x, lift, -q.n);
+			flow.push(run, 0);
+			arc(half);
 
 			for(let k = 0; k < 8; k++) {
 				index.push(center, center + 1 + k, center + 2 + k);
@@ -2780,8 +3302,8 @@ class MapSceneDecor {
 		const first = heading(dense[0], dense[1]);
 		const end = heading(dense[last - 1], dense[last]);
 
-		cap(dense[0], { X: first.Z, Z: -first.X }, { X: -first.X, Z: -first.Z });
-		cap(dense[last], { X: -end.Z, Z: end.X }, end);
+		cap(dense[0], { X: first.Z, Z: -first.X }, { X: -first.X, Z: -first.Z }, 0, 1);
+		cap(dense[last], { X: -end.Z, Z: end.X }, end, runs[last], -1);
 
 		const count = positions.length / 3;
 		const tint = new THREE.Color(color);
@@ -2791,6 +3313,7 @@ class MapSceneDecor {
 		geometry.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [0, 1, 0]).flat(), 3));
 		geometry.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [tint.r, tint.g, tint.b]).flat(), 3));
 		geometry.setIndex(index);
+		geometry.userData.flow = flow;
 
 		return geometry;
 
@@ -2859,6 +3382,23 @@ class MapSceneDecor {
 
 			}
 
+			// Le vent se compte depuis le pied, avant que la travée ne suive le sol
+			if(mixed !== null) {
+
+				this.sway(geometry, 0, D.HEDGE_TALL, false);
+
+				if(base.userData.trees.length > 0) {
+
+					const crown = Math.min(...base.userData.trees.map(([first, last]) => this.crownFoot(geometry, first, last)));
+
+					for(const [first, last] of base.userData.trees) {
+						this.sway(geometry, crown, models[slug].h * height, false, first, last);
+					}
+
+				}
+
+			}
+
 			if(origin !== null) {
 				this.geometry.relief.conform(geometry, origin, base.userData.trees.map(([first, last]) => ({ first, last, x: foot.x, z: foot.z })));
 			}
@@ -2919,9 +3459,9 @@ class MapSceneDecor {
 
 	/**
 	 * Le volume d'un tracé, dans le repère de son centre : sa ligne montrée, `path`, celle des piquets pour une clôture ou une haie, et
-	 * l'épaisseur de son emprise, `thick`.
+	 * l'épaisseur de son emprise, `thick`. `tip`, la pointe d'un cours d'eau, se lit à défaut (`tipOf()`).
 	 */
-	makeTrace(e) {
+	*makeTrace(e, tip) {
 
 		if(e.def.pipe === true) {
 			return this.makePipe(e);
@@ -2930,11 +3470,15 @@ class MapSceneDecor {
 		const smooth = MapSceneDecor.smooth(e.trace);
 		let made;
 
+		if(e.def.water === true) {
+			e.tip = (tip === undefined) ? this.tipOf(e, smooth) : tip;
+		}
+
 		if(e.def.layers !== undefined) {
 
 			// Une largeur fixe est celle du kit : l'élément n'en porte pas, `map\Decor.width` n'en enregistrant que de un à trois mètres
 			const wide = e.wide ?? e.def.wide;
-			const layers = e.def.layers.map(([margin, lift, color]) => this.mark(this.onGround(this.strip(smooth, wide + margin, lift, color, e.def.across), e), (e.kit === 'chemin') ? MapSceneDecor.SEASON_PATH : 0));
+			const layers = (e.def.water === true) ? yield* this.streamLayers(e, smooth, wide) : e.def.layers.map(([margin, lift, color]) => this.mark(this.onGround(this.strip(smooth, wide + margin, lift, color, e.def.across), e), (e.kit === 'chemin') ? MapSceneDecor.SEASON_PATH : 0));
 
 			made = { geometry: this.addons.mergeGeometries(layers), path: smooth, thick: wide + Math.max(...e.def.layers.map(([margin]) => margin)), height: .15, flat: true };
 			layers.forEach(layer => layer.dispose());
@@ -2953,6 +3497,40 @@ class MapSceneDecor {
 		made.depth = 2 * Math.max(...made.path.map(q => Math.abs(q.n))) + made.thick;
 
 		return made;
+
+	}
+
+	/**
+	 * La berge et l'eau d'un cours d'eau tracé, le long de sa ligne `line`, chacune à son bord irrégulier (`shoreline()`). La berge
+	 * épouse le sol par d'autres sommets que l'eau : entière, elle la percerait dans un creux du relief. Seul son tour se dessine. Elles
+	 * s'affinent ensemble à un bout sans suite (`tipOf()`).
+	 */
+	*streamLayers(e, line, wide) {
+
+		const D = MapSceneDecor;
+		const [[margin, sandy, sand], [, wet, blue]] = e.def.layers;
+		const half = wide / 2;
+		const seed = e.seed ?? e.id ?? 0;
+		const shore = (along, side) => D.shoreline(half, seed, e.start + along, side);
+		const share = D.share(e.tip, D.lengthOf(line));
+		const pace = this.current(e, line) * D.PACE;
+		const lay = (kind, geometry) => {
+			const flow = geometry.userData.flow;
+			return this.wet(this.mark(this.onGround(geometry, e), 0), kind, i => [e.start + flow[i * 2], flow[i * 2 + 1], half * share(flow[i * 2]), pace]);
+		};
+
+		// Des sommets de la bande, seuls ceux du bord bougent : ceux du tour intérieur de la berge restent sous l'eau, où qu'elle s'arrête
+		const bank = (along, column) => {
+			const side = Math.sign(column);
+			const [water, land] = shore(along, side);
+			return side * (Math.abs(column) > half ? land : water - D.SHORE) * share(along);
+		};
+		const water = (along, column) => ((Math.abs(column) < half) ? column : Math.sign(column) * shore(along, Math.sign(column))[0]) * share(along);
+
+		const land = lay(D.SEASON_BANK, this.strip(line, wide + margin, sandy, sand, 1, wide - 2 * D.SHORE, bank));
+		yield;
+
+		return [land, lay(D.SEASON_WATER, this.strip(line, wide, wet, blue, undefined, 0, water))];
 
 	}
 
@@ -3083,12 +3661,12 @@ class MapSceneDecor {
 	/**
 	 * Le volume d'un élément à la taille 1 : sa géométrie, à libérer avec lui quand `owned`, et son emprise.
 	 */
-	make(e) {
+	make(e, tip) {
 
 		const def = e.def;
 
 		if(def.traced === true) {
-			return this.makeTrace(e);
+			return MapScene.through(this.makeTrace(e, tip));
 		}
 
 		if(def.enclosure === true) {
@@ -3142,7 +3720,7 @@ class MapSceneDecor {
 			// à sa taille, puis suit le plant
 			const at = height => (height === null) ? null : this.axis(plant.model, height / (e.size * plant.scale)).applyMatrix4(matrix);
 
-			return this.mark(
+			this.mark(
 				piece,
 				season(plant.slug),
 				(index * 5 + seed) % this.calendar.late,
@@ -3150,6 +3728,17 @@ class MapSceneDecor {
 				(crown === null) ? null : at(crown(e, plant)),
 				(pivot === null) ? null : at(pivot(e, plant))
 			);
+
+			const sheds = MapSceneDecor.DECIDUOUS.includes(plant.slug);
+
+			// Une pierre et une souche restent en place
+			if(plant.slug === 'buisson') {
+				this.sway(piece, 0, MapSceneDecor.HEDGE_TALL, false);
+			} else if(sheds || plant.slug === 'arbre.sapin') {
+				this.sway(piece, this.crownFoot(piece), this.baked.index.models[plant.model].h * plant.scale, sheds);
+			}
+
+			return piece;
 
 		});
 		const geometry = this.addons.mergeGeometries(pieces);
@@ -3881,13 +4470,24 @@ class MapSceneDecor {
 
 	}
 
-	build(e) {
+	// `made` est le volume d'un cours d'eau déjà fait, affiné à la pointe `tip` (`narrow()`)
+	build(e, tip, made = null) {
 
 		const THREE = this.THREE;
 
 		this.drop(e);
 
-		const made = this.make(e);
+		if(made === null) {
+			made = this.make(e, tip);
+		} else {
+			e.tip = tip;
+		}
+
+		// Le relief monte les sommets d'un plant (`fitGround()`) : il prend sa copie d'une forme que d'autres poses partagent
+		if(this.geometry.relief !== null && made.feet !== undefined && made.owned === false) {
+			made.geometry = made.geometry.clone();
+			made.owned = true;
+		}
 
 		const mesh = new THREE.Mesh(made.geometry, this.material);
 		mesh.scale.setScalar(e.size);
@@ -3949,14 +4549,12 @@ class MapSceneDecor {
 		if(this.pads !== undefined) {
 
 			// L'emprise colorée d'un tracé en fait le tour, celle d'un enclos suit son tour, celle d'un kit d'arbres le pied de chacun.
-			// Un tracé couvert d'une bande se confondrait avec un chemin de la même couleur. Le tour d'un tracé est un trait du geste,
-			// cerné comme sur la Carte ; les autres emprises sont des aplats
+			// Un tracé couvert d'une bande se confondrait avec un chemin de la même couleur. Le tour d'un tracé est un trait du geste
+			// (`MapSceneStroke`), les autres emprises sont des aplats
 			if(e.path !== undefined) {
 
-				e.pad = this.stroke(this.pads.allowedLine);
-				this.strokeAlong(e.pad, MapSceneDecor.around(e.path, (e.thick + 1) / 2), .8);
-				this.onGround(e.pad.geometry, e);
-				this.onGround(e.pad.children[0].geometry, e);
+				e.pad = MapSceneStroke.mesh(THREE, this.pads.allowedLine, 5);
+				this.surround(e.pad, MapSceneDecor.rim(e).map(q => ScenePlanGeometry.add(e.p, q)), e.p);
 
 			} else {
 
@@ -4014,7 +4612,6 @@ class MapSceneDecor {
 		}
 
 		e.pad?.geometry.dispose();
-		e.pad?.children.forEach(casing => casing.geometry.dispose());
 		e.ripples?.forEach(({ ring }) => ring.material.dispose());
 		e.plinth?.geometry.dispose();
 
@@ -4053,8 +4650,8 @@ class MapSceneDecor {
 			}
 		}
 
-		// L'emprise d'un tracé n'en fait que le tour, d'une largeur fixe en mètres qui tombe à deux pixels au recul de la pose : le
-		// tracé refusé rougit lui-même. Seule la pose refuse, et elle seule crée `refusedMaterial`
+		// L'emprise d'un tracé n'en fait que le tour, de quelques pixels : le tracé refusé rougit lui-même. Seule la pose refuse, et elle
+		// seule crée `refusedMaterial`
 		if(e.def.traced === true) {
 			e.root.children[0].material = (e.bad === null) ? this.material : this.refusedMaterial;
 		}
@@ -4678,14 +5275,15 @@ class MapSceneDecor {
 
 	}
 
-	// La matière du décor teintée de `color`, qui garde son dessin, teinte de saison et rétrécissement compris : clone() ne recopie
-	// ni l'un ni l'autre
+	// La matière du décor teintée de `color`, qui garde son dessin, teinte de saison, rétrécissement et vent compris : clone() ne recopie
+	// ni son nuanceur, ni sa clé, ni ce qu'un sommet sans `sway` y lit
 	static tinted(material, color) {
 
 		const tinted = material.clone();
 		tinted.color.set(color);
 		tinted.onBeforeCompile = material.onBeforeCompile;
 		tinted.customProgramCacheKey = material.customProgramCacheKey;
+		tinted.defaultAttributeValues = material.defaultAttributeValues;
 
 		return tinted;
 
@@ -4764,8 +5362,9 @@ class MapSceneDecor {
 	/**
 	 * Ce qui interdit la pose : un coin hors du terrain, une planche ou une serre sous l'emprise, ou un autre élément chevauché. Un
 	 * arbre ne gêne que par son pied, par son seul tronc un tracé à plat qui passe sous sa cime, et se plante dans une haie ;
-	 * l'eau touche l'eau, les tracés se croisent et se raccordent entre eux, portail compris, et le tour d'un enclos ne gêne rien,
-	 * sauf une route, que seuls le chemin, une autre route, le cours d'eau et le portail croisent.
+	 * un cours d'eau touche l'eau, une mare qu'on mène bute sur une autre, les tracés se croisent et se raccordent entre eux, portail
+	 * compris, et le tour d'un enclos ne gêne rien, sauf une route, que seuls le chemin, une autre route, le cours d'eau et le portail
+	 * croisent.
 	 * L'arrêt au bord pose la question des dizaines de fois par mouvement du pointeur : un obstacle dont la boite ne touche pas
 	 * celle de l'emprise est écarté sans le test des quatre axes.
 	 */
@@ -4966,6 +5565,11 @@ class MapSceneDecor {
 			return false;
 		}
 
+		// Seul l'élément qu'on mène se refuse : celui qui se repose sous lui, sur le sol qu'une mare creuse (`resettle()`), n'a pas bougé
+		if(other === this.held?.e) {
+			return false;
+		}
+
 		const tree = item => (item.def.family === 'tree');
 		const joins = item => (item.def.traced === true || item.def.joins === true);
 		const hedged = (tree(e) && tree(other) && (e.def.traced === true || other.def.traced === true));
@@ -4975,8 +5579,12 @@ class MapSceneDecor {
 		const barred = (item, by) => (by.def.barrier === true && item.def.traced === true && item.def.water !== true && MapSceneDecor.WALKED.includes(item.kit) === false);
 		const crossed = (joins(e) && joins(other) && barred(e, other) === false && barred(other, e) === false);
 
+		// Une mare ne se pose pas sur une autre, mais deux mares déjà superposées ne se refusent pas tant qu'aucune ne se déplace
+		const led = (e === this.armed || (e === this.held?.e && this.held.soaked?.includes(other) !== true));
+		const flows = (e.def.water && other.def.water && (joins(e) || joins(other) || led === false));
+
 		// Ce qu'un enclos clôt reste libre, et son tour se franchit : il ne gêne rien, sauf une route, qui bute sur sa clôture et sa haie
-		if((e.def.water && other.def.water) || hedged || crossed || (other.def.enclosure === true && e.def.barrier !== true)) {
+		if(flows || hedged || crossed || (other.def.enclosure === true && e.def.barrier !== true)) {
 			return false;
 		}
 
@@ -5106,6 +5714,55 @@ class MapSceneDecor {
 	}
 
 	/**
+	 * Mène en `to` l'élément qu'on tient. Une place prise l'arrête à son contact (`approach()`), où il glisse tant que le pointeur reste
+	 * sur lui ou à une demi-cible de lui à l'écran. Au-delà, il passe sous le pointeur, refusé, et ne reprend le contact que quand le
+	 * pointeur revient sur lui : à une seule limite, il sauterait d'une place à l'autre dès que le pointeur la longe. `this.contact`
+	 * garde alors la place du contact, d'où le glissé continue sans se montrer.
+	 */
+	lead(e, event, to) {
+
+		const from = this.contact ?? this.allowed?.p ?? null;
+		const reached = (from === null) ? to : this.approach(e, from, to);
+
+		e.p = reached;
+
+		if(reached === to || this.covers(e, event, (this.contact === null) ? this.halfTarget() : 0)) {
+			this.contact = null;
+		} else {
+			this.contact = reached;
+			e.p = to;
+		}
+
+		this.seat(e);
+		this.settle(e);
+
+		if(e.bad === null) {
+			this.allowed = this.keep(e);
+			this.contact = null;
+			this.hush();
+		} else {
+			this.tell(e, this.refusalText(e), true);
+		}
+
+		this.showFine(e);
+		this.refresh();
+
+	}
+
+	// Le pointeur est sur le volume de l'élément à l'écran, ou à `margin` pixels au plus de lui
+	covers(e, event, margin) {
+
+		const G = ScenePlanGeometry;
+		const box = this.canvas.getBoundingClientRect();
+		const corners = MapSceneDecor.corners(MapSceneDecor.rectangle(e));
+		const outline = G.hull([0, e.height].flatMap(lift => this.project(corners, box, lift)).map(({ x, y }) => ({ x, n: y })));
+		const at = { x: event.clientX, n: event.clientY };
+
+		return (G.inside(at, outline) || outline.some((a, i) => G.distanceToSegment(at, a, outline[(i + 1) % outline.length]) <= margin));
+
+	}
+
+	/**
 	 * La pose : le catalogue, les outils et les gestes. Rien de tout cela n'existe quand la page ne propose pas la pose.
 	 */
 	bind() {
@@ -5121,7 +5778,10 @@ class MapSceneDecor {
 		this.point = null;
 		this.downOnTrace = null;
 		this.allowed = null;
+		this.contact = null;
 		this.journal = [];
+		// Le suivi des écritures du terrain (`depart()`), par parcelle, sous la clé null pour celui de la structure
+		this.grounds = new Map();
 		this.family = null;
 		this.thumbnails = false;
 		this.chosen = null;
@@ -5151,6 +5811,7 @@ class MapSceneDecor {
 		this.hedgeTile = this.enclosure.qs('[data-hedge]');
 		this.areaTerrainGroups = this.enclosure.qsa('[data-area-terrain]');
 		this.areaTerrainTiles = this.enclosure.qsa('[data-area-terrain] > .map-scene-decor-tile');
+		this.undoButton = this.container.qs('[data-scene-decor-undo]');
 		this.cancelButton = this.container.qs('[data-scene-decor-cancel]');
 		this.doneButton = this.container.qs('[data-scene-decor-done]');
 		this.layerHead = this.sheet.qs('[data-scene-decor-layer]');
@@ -5164,23 +5825,17 @@ class MapSceneDecor {
 		this.buildingName = this.buildingBand.qs('[data-scene-decor-building-name]');
 		this.buildingEdit = this.buildingBand.qs('[data-scene-decor-building-edit]');
 
-		// Le geste a la couleur de celui de la Carte (--maptool-ring, reboot.css) : l'aplat d'une emprise, et le trait qui fait le
-		// tour d'un tracé ou d'une parcelle choisie, plein sur son cerne d'encre (--maptool-ink), dont un trait translucide
-		// laisserait voir l'encre au travers. Le refus prend le rouge de l'outil qui retire et de la cote d'un refus
-		// (--maptool-danger) : un seul rouge dit non sur la scène. Tous restent dans la liste translucide de three, où ils se
-		// rangent par `renderOrder` avec les autres couches translucides au lieu de passer avant toutes, et où le cerne se dessine
-		// avant son trait (`stroke()`)
-		const style = getComputedStyle(this.container);
-		const ring = style.getPropertyValue('--maptool-ring').trim();
-		const danger = style.getPropertyValue('--maptool-danger').trim();
+		// Le geste est clair : l'aplat d'une emprise, et le trait qui fait le tour d'un tracé ou d'une parcelle choisie, cerné comme les
+		// limites du calque. Le refus prend le rouge de l'outil qui retire et de la cote d'un refus (--maptool-danger) : un seul rouge
+		// dit non sur la scène, et son trait se cerne de blanc
+		const danger = getComputedStyle(this.container).getPropertyValue('--maptool-danger').trim();
 		const pad = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
 
 		this.pads = {
-			allowed: pad(ring, .45),
+			allowed: pad(MapSceneStroke.LIGHT, .6),
 			refused: pad(danger, .6),
-			allowedLine: pad(ring, 1),
-			refusedLine: pad(danger, 1),
-			casing: pad(style.getPropertyValue('--maptool-ink').trim(), 1)
+			allowedLine: MapSceneStroke.material(THREE, MapSceneStroke.LIGHT, MapSceneStroke.DARK),
+			refusedLine: MapSceneStroke.material(THREE, danger, MapSceneStroke.LIGHT)
 		};
 
 		this.refusedMaterial = MapSceneDecor.tinted(this.material, danger);
@@ -5199,10 +5854,8 @@ class MapSceneDecor {
 		this.parent.add(this.fine);
 
 		// Le tour d'une emprise choisie, avant qu'un modèle la clôture
-		this.outline = this.stroke(this.pads.allowedLine);
+		this.outline = MapSceneStroke.mesh(THREE, this.pads.allowedLine, 5);
 		this.outline.visible = false;
-		this.outline.frustumCulled = false;
-		this.outline.children[0].frustumCulled = false;
 		this.outlined = null;
 		this.parent.add(this.outline);
 
@@ -5223,6 +5876,25 @@ class MapSceneDecor {
 		this.unpoint.visible = false;
 		this.parent.add(this.unpoint);
 		this.unpointAt = null;
+
+		// La pastille qui termine le tracé qu'on pose, au bout de sa ligne
+		const ending = document.createElement('a');
+		ending.className = 'map-scene-decor-tool map-scene-decor-ending';
+		ending.innerHTML = '<span>'+ Lime.Asset.icon('check-lg') +'</span>';
+		ending.addEventListener('click', () => {
+			if(this.active && this.tracing !== null) {
+				this.endTrace();
+			}
+		});
+		this.ending = new this.addons.CSS2DObject(ending);
+		this.ending.visible = false;
+		this.parent.add(this.ending);
+		// Deux coins opposés de sa cible sur le canevas, aucun tant qu'elle ne se montre pas
+		this.endingCorners = [];
+
+		// La place des outils sur le canevas, null tant qu'ils ne se montrent pas : la distance entre deux lieux (MapSceneBreak) leur laisse
+		// la leur
+		this.toolsAt = null;
 		this.handlesAt = [];
 
 		// L'étiquette du diamètre que les poignées d'un tuyau écartent
@@ -5231,6 +5903,7 @@ class MapSceneDecor {
 		this.ray = new THREE.Raycaster();
 
 		this.button.addEventListener('click', () => this.setMode(true));
+		this.undoButton.addEventListener('click', () => this.undo());
 		this.cancelButton.addEventListener('click', () => this.cancel());
 		this.doneButton.addEventListener('click', () => this.done());
 		this.sheet.qs('[data-scene-decor-finish]').addEventListener('click', () => this.done());
@@ -5348,24 +6021,7 @@ class MapSceneDecor {
 
 		this.pipe.qsa('[data-laying]', button => button.addEventListener('click', () => this.setPipe({ laying: button.dataset.laying })));
 
-		// Le geste sur un élément passe avant la caméra, qui ne le voit pas : l'élément se déplace, la vue ne bouge pas
-		this.canvas.addEventListener('pointerdown', event => this.down(event), { capture: true });
-		this.canvas.addEventListener('pointermove', event => this.hover(event));
-		this.canvas.addEventListener('pointerup', event => this.up(event));
-		this.canvas.addEventListener('dblclick', () => {
-			if(this.active && this.tracing !== null) {
-				this.endTrace();
-			}
-		});
-		// Pendant un tracé, le bouton droit tourne la vue, et le menu part à l'appui sur certains systèmes : il ne lâche rien, Échap et
-		// « Annuler » abandonnent le tracé
-		this.canvas.addEventListener('contextmenu', event => {
-			if(this.active && this.tracing !== null) {
-				event.preventDefault();
-			} else if(this.active && this.letGo()) {
-				event.preventDefault();
-			}
-		});
+		this.listen();
 
 		this.onKey = event => {
 
@@ -5373,14 +6029,30 @@ class MapSceneDecor {
 				return;
 			}
 
+			if((event.ctrlKey || event.metaKey) && event.shiftKey === false && event.altKey === false && event.key.toLowerCase() === 'z') {
+
+				// Un champ garde l'annulation de sa saisie, et un panneau ouvert couvre la scène
+				if(event.target.closest?.('input, select, textarea, [contenteditable]') || qs('.panel.open') !== null) {
+					return;
+				}
+
+				event.preventDefault();
+
+				// Une touche tenue déferait toute la séance
+				if(event.repeat === false) {
+					this.undo();
+				}
+
+				return;
+
+			}
+
 			// Le tracé qu'on pose répond d'abord : Échap y annule le glissé en cours, sinon retire le dernier geste, Entrée le termine
 			// hors d'un glissé, que le relâché termine
 			if(this.tracing !== null) {
 
-				if(event.key === 'Escape' && this.tracing.freehand !== null) {
-					this.cancelFreehand();
-				} else if(event.key === 'Escape') {
-					this.unplot();
+				if(event.key === 'Escape') {
+					this.stepBack();
 				} else if(event.key === 'Enter' && this.tracing.freehand === null) {
 					event.preventDefault();
 					this.endTrace();
@@ -5420,6 +6092,28 @@ class MapSceneDecor {
 		};
 
 		this.controls.addEventListener('change', this.onView);
+
+	}
+
+	// Les gestes du pointeur sur le canevas. Un double-clic n'a pas d'écouteur : son second clic termine déjà le tracé (`press()`), et un
+	// refus du point visé reste dit
+	listen() {
+
+		// Le geste sur un élément passe avant la caméra, qui ne le voit pas : l'élément se déplace, la vue ne bouge pas
+		this.canvas.addEventListener('pointerdown', event => this.down(event), { capture: true });
+		this.canvas.addEventListener('pointermove', event => this.hover(event));
+		this.canvas.addEventListener('pointerup', event => this.up(event));
+		this.canvas.addEventListener('pointerleave', event => this.leave(event));
+
+		// Pendant un tracé, le bouton droit tourne la vue, et le menu part à l'appui sur certains systèmes : il ne lâche rien, Échap et
+		// « Annuler » abandonnent le tracé
+		this.canvas.addEventListener('contextmenu', event => {
+			if(this.active && this.tracing !== null) {
+				event.preventDefault();
+			} else if(this.active && this.letGo()) {
+				event.preventDefault();
+			}
+		});
 
 	}
 
@@ -5522,6 +6216,7 @@ class MapSceneDecor {
 
 			} else {
 				this.canvas.style.cursor = '';
+				this.layers.leave();
 			}
 
 		} finally {
@@ -5531,9 +6226,10 @@ class MapSceneDecor {
 			}
 
 			if(on) {
-				SceneSwap.swap([this.button], [this.cancelButton, this.doneButton], this.container);
+				// « Annuler » en tête : le focus tenu au clavier passe au premier, et « Défaire » n'a encore rien à défaire
+				SceneSwap.swap([this.button], [this.cancelButton, this.undoButton, this.doneButton], this.container);
 			} else {
-				SceneSwap.swap([this.cancelButton, this.doneButton], [this.button], this.container);
+				SceneSwap.swap([this.cancelButton, this.undoButton, this.doneButton], [this.button], this.container);
 			}
 			this.timeline.classList.toggle('hide', on);
 			this.container.classList.toggle('map-scene-posing', on);
@@ -5646,10 +6342,10 @@ class MapSceneDecor {
 
 	/**
 	 * Une herbe, un sol ou un pré choisi pour la parcelle `area` se voit aussitôt dans la scène et s'enregistre, les trois valeurs
-	 * ensemble : une valeur absente de l'envoi y deviendrait null (`zone:doUpdateDecor`). Comme le terrain de la structure, il
-	 * n'entre pas au journal des gestes : « Annuler » rend celui de l'ouverture.
+	 * ensemble : une valeur absente de l'envoi y deviendrait null (`zone:doUpdateDecor`). `journaled` et `undone` sont ceux de
+	 * `chooseTerrain()`.
 	 */
-	chooseAreaTerrain(area, change) {
+	chooseAreaTerrain(area, change, journaled = true, undone = null) {
 
 		const before = this.zoneTerrains.get(area.id);
 		const terrain = { ...before, ...change };
@@ -5658,16 +6354,8 @@ class MapSceneDecor {
 			return;
 		}
 
-		this.zoneTerrains.set(area.id, terrain);
-		this.paintZoneTerrain(area.id, terrain);
-		this.showAreaTerrain(area);
-
-		const values = { structure: this.sheet.dataset.structure, id: area.id, season: this.planSeason, decorGrass: terrain.grass ?? '', decorSoil: terrain.soil ?? '', decorMeadow: terrain.meadow ?? '' };
-
-		// Dans la file des écritures du décor, avec celles de la structure : deux choix rapprochés arrivent dans l'ordre où ils ont été faits
-		this.queue = this.queue
-			.then(() => new Ajax.Query(this.sheet).url('/map/zone:doUpdateDecor').body(values).fetch())
-			.catch(() => null);
+		this.layGround(area.id, terrain);
+		this.writeGround(area.id, before, terrain, journaled, undone);
 
 	}
 
@@ -5679,27 +6367,106 @@ class MapSceneDecor {
 	}
 
 	/**
-	 * Une herbe, un sol ou un pré choisi se voit aussitôt dans la scène et s'enregistre. Le terrain n'entre pas au journal des gestes :
-	 * « Annuler » le ramène à celui de l'ouverture.
+	 * Une herbe, un sol ou un pré choisi se voit aussitôt dans la scène et s'enregistre. Le choix entre au journal des gestes, pour
+	 * « Défaire ». « Annuler » ramène d'un seul envoi celui de l'ouverture : il ne journalise rien (`journaled`). `undone` est le geste
+	 * que l'écriture défait.
 	 */
-	chooseTerrain(change) {
+	chooseTerrain(change, journaled = true, undone = null) {
 
-		const terrain = { ...this.terrain, ...change };
+		const before = this.terrain;
+		const terrain = { ...before, ...change };
 
-		if(terrain.grass === this.terrain.grass && terrain.soil === this.terrain.soil && terrain.meadow === this.terrain.meadow) {
+		if(terrain.grass === before.grass && terrain.soil === before.soil && terrain.meadow === before.meadow) {
 			return;
 		}
 
-		this.terrain = terrain;
-		this.paintTerrain(terrain);
-		this.showTerrain();
+		this.layGround(null, terrain);
+		this.writeGround(null, before, terrain, journaled, undone);
 
-		const values = { structure: this.sheet.dataset.structure, decorGrass: terrain.grass, decorSoil: terrain.soil, decorMeadow: terrain.meadow };
+	}
 
-		// Dans la file des écritures du décor : deux choix rapprochés arrivent dans l'ordre où ils ont été faits
-		this.queue = this.queue
-			.then(() => new Ajax.Query(this.sheet).url('/map/configuration:doCreate').body(values).fetch())
-			.catch(() => null);
+	// Le terrain de la parcelle `zone`, ou de la structure quand elle est null, se montre dans la scène et sur ses vignettes
+	layGround(zone, terrain) {
+
+		if(zone === null) {
+			this.terrain = terrain;
+			this.paintTerrain(terrain);
+			this.showTerrain();
+		} else {
+			this.zoneTerrains.set(zone, terrain);
+			this.paintZoneTerrain(zone, terrain);
+			this.showAreaTerrain({ id: zone });
+		}
+
+	}
+
+	/**
+	 * L'écriture d'un terrain, dans la file de celles du décor : deux choix rapprochés arrivent dans l'ordre où ils ont été faits. Un
+	 * terrain refusé revient à celui de la base.
+	 */
+	writeGround(zone, before, after, journaled, undone) {
+
+		const operation = { type: 'terrain', zone, before: { ...before }, after: { ...after } };
+
+		if(journaled) {
+			this.journal.push(operation);
+		}
+
+		const ground = this.ground(zone);
+		const turn = this.depart(ground, 'terrain', before, undone);
+
+		this.refresh();
+
+		const target = (undone === null) ? operation.after : undone.before;
+		const structure = this.sheet.dataset.structure;
+
+		const query = () => (zone === null) ?
+			new Ajax.Query(this.sheet).url('/map/configuration:doCreate').body({ structure, decorGrass: target.grass, decorSoil: target.soil, decorMeadow: target.meadow }) :
+			new Ajax.Query(this.sheet).url('/map/zone:doUpdateDecor').body({ structure, id: zone, season: this.planSeason, decorGrass: target.grass ?? '', decorSoil: target.soil ?? '', decorMeadow: target.meadow ?? '' });
+
+		const written = this.queue.then(() => {
+			const sent = query();
+			return sent.fetch().then(json => MapSceneDecor.failNames(json).length === 0, () => (sent.status === 404) ? null : false);
+		});
+
+		this.queue = written;
+
+		written.then(accepted => {
+
+			// La scène a pu se fermer pendant la requête
+			if(this.closed) {
+				return;
+			}
+
+			// Une autre fenêtre a supprimé la parcelle : ses gestes n'ont plus rien à défaire
+			if(accepted === null) {
+				this.journal = this.journal.filter(item => item.type !== 'terrain' || item.zone !== zone);
+				this.refresh();
+				return;
+			}
+
+			const state = this.settleWrite(ground, { route: 'terrain', turn, after: target, operation, undone, accepted });
+
+			if(state !== null) {
+				this.layGround(zone, state);
+			}
+
+			if(accepted === false) {
+				this.refresh();
+			}
+
+		});
+
+	}
+
+	// Ce qui suit les écritures du terrain d'une parcelle, ou de la structure, comme chaque élément suit les siennes
+	ground(zone) {
+
+		if(this.grounds.has(zone) === false) {
+			this.grounds.set(zone, { stored: null, writes: {} });
+		}
+
+		return this.grounds.get(zone);
 
 	}
 
@@ -5791,7 +6558,7 @@ class MapSceneDecor {
 
 	/**
 	 * La grille de 5 m, tracée seulement là où la pose est permise, et le contour de ce terrain : son étendue montre la limite avant
-	 * tout refus.
+	 * tout refus. En plusieurs lieux, les deux s'arrêtent avec la terre de chacun (`MapSceneBreak.dress()`).
 	 */
 	showGrid() {
 
@@ -5803,17 +6570,21 @@ class MapSceneDecor {
 		const cell = MapSceneDecor.CELL;
 		const all = this.geometry.land.islands.flatMap(island => island.reach);
 
+		// De chaque côté, jusqu'au premier nœud hors de la portée, même quand elle finit sur un nœud : le contour passe toujours entre un nœud
+		// permis et un nœud qui ne l'est pas
 		this.bounds = {
-			x0: Math.floor(Math.min(...all.map(p => p.x)) / cell) * cell,
-			x1: Math.ceil(Math.max(...all.map(p => p.x)) / cell) * cell,
-			n0: Math.floor(Math.min(...all.map(p => p.n)) / cell) * cell,
-			n1: Math.ceil(Math.max(...all.map(p => p.n)) / cell) * cell
+			x0: (Math.ceil(Math.min(...all.map(p => p.x)) / cell) - 1) * cell,
+			x1: (Math.floor(Math.max(...all.map(p => p.x)) / cell) + 1) * cell,
+			n0: (Math.ceil(Math.min(...all.map(p => p.n)) / cell) - 1) * cell,
+			n1: (Math.floor(Math.max(...all.map(p => p.n)) / cell) + 1) * cell
 		};
 
-		this.grid = new THREE.LineSegments(this.gridLines(this.bounds, cell), this.lines.grid);
+		const nodes = this.gridNodes(this.bounds, cell);
+
+		this.grid = new THREE.LineSegments(this.gridLines(nodes), this.lines.grid);
 		this.grid.frustumCulled = false;
 
-		this.limit = new THREE.LineSegments(this.limitLines(), this.lines.limit);
+		this.limit = new THREE.LineSegments(this.limitLines(nodes), this.lines.limit);
 		this.limit.frustumCulled = false;
 		this.grid.add(this.limit);
 
@@ -5854,80 +6625,95 @@ class MapSceneDecor {
 
 	}
 
-	gridLines({ x0, x1, n0, n1 }, step) {
+	/**
+	 * Les nœuds d'une trame de `step` mètres, ceux où la pose est permise (`open`), et là où elle cesse de l'être entre un nœud permis et son
+	 * voisin qui ne l'est pas (`edge()`). La grille et le contour lisent la même trame : les lignes de l'une finissent sur l'autre.
+	 */
+	gridNodes({ x0, x1, n0, n1 }, step) {
 
-		const G = ScenePlanGeometry;
-		const positions = [];
+		const [nx, nn] = [x1 - x0, n1 - n0].map(length => Math.round(length / step));
+		const at = ([i, j]) => ({ x: x0 + i * step, n: n0 + j * step });
+		const open = Array.from({ length: nx + 1 }, (_, i) => Array.from({ length: nn + 1 }, (_, j) => this.islandOf(at([i, j])) !== null));
+		const edges = new Map();
 
-		const segment = (a, b) => {
+		const edge = (a, b) => {
 
-			const cuts = Math.max(1, Math.round(G.length(G.sub(b, a)) / step));
+			const key = [...a, ...b].join();
 
-			for(let k = 0; k < cuts; k++) {
+			if(edges.has(key) === false) {
 
-				if(this.islandOf(G.lerp(a, b, (k + .5) / cuts)) === null) {
-					continue;
+				let [inside, outside] = [0, 1];
+
+				// À deux centimètres près sur une case de cinq mètres
+				for(let k = 0; k < 8; k++) {
+
+					const t = (inside + outside) / 2;
+
+					if(this.islandOf(ScenePlanGeometry.lerp(at(a), at(b), t)) === null) {
+						outside = t;
+					} else {
+						inside = t;
+					}
+
 				}
 
-				this.groundLine(positions, G.lerp(a, b, k / cuts), G.lerp(a, b, (k + 1) / cuts), MapSceneDecor.GRID_LIFT);
+				edges.set(key, ScenePlanGeometry.lerp(at(a), at(b), inside));
 
 			}
 
+			return edges.get(key);
+
 		};
 
-		for(let x = x0; x <= x1 + 1e-6; x += step) {
-			segment({ x, n: n0 }, { x, n: n1 });
-		}
+		return { nx, nn, at, open: ([i, j]) => open[i][j], edge };
 
-		for(let n = n0; n <= n1 + 1e-6; n += step) {
-			segment({ x: x0, n }, { x: x1, n });
+	}
+
+	gridLines({ nx, nn, at, open, edge }) {
+
+		const positions = [];
+
+		const draw = (a, b) => {
+			if(open(a) || open(b)) {
+				this.groundLine(positions, open(a) ? at(a) : edge(b, a), open(b) ? at(b) : edge(a, b), MapSceneDecor.GRID_LIFT);
+			}
+		};
+
+		for(let i = 0; i <= nx; i++) {
+			for(let j = 0; j <= nn; j++) {
+
+				if(j < nn) {
+					draw([i, j], [i, j + 1]);
+				}
+
+				if(i < nx) {
+					draw([i, j], [i + 1, j]);
+				}
+
+			}
 		}
 
 		return MapSceneDecor.lineGeometry(this.THREE, positions);
 
 	}
 
-	// Le contour du terrain permis, suivi sur la trame de la grille : le bord de chaque case permise dont la voisine ne l'est pas
-	limitLines() {
+	// Le contour du terrain permis, d'un côté à l'autre de chaque case qu'il traverse
+	limitLines({ nx, nn, open, edge }) {
 
-		const cell = MapSceneDecor.CELL;
-		const { x0, x1, n0, n1 } = this.bounds;
-		const nx = Math.round((x1 - x0) / cell);
-		const nn = Math.round((n1 - n0) / cell);
-		const opened = [];
-
-		for(let i = 0; i < nx; i++) {
-			opened.push(Array.from({ length: nn }, (_, j) => this.islandOf({ x: x0 + (i + .5) * cell, n: n0 + (j + .5) * cell }) !== null));
-		}
-
-		const open = (i, j) => (i >= 0 && j >= 0 && i < nx && j < nn && opened[i][j]);
 		const positions = [];
-		const edge = (ax, an, bx, bn) => this.groundLine(positions, { x: ax, n: an }, { x: bx, n: bn }, MapSceneDecor.LIMIT_LIFT);
 
 		for(let i = 0; i < nx; i++) {
 			for(let j = 0; j < nn; j++) {
 
-				if(open(i, j) === false) {
-					continue;
-				}
+				const corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+				const ends = corners.flatMap((a, k) => {
+					const b = corners[(k + 1) % 4];
+					return (open(a) === open(b)) ? [] : [open(a) ? edge(a, b) : edge(b, a)];
+				});
 
-				const x = x0 + i * cell;
-				const n = n0 + j * cell;
-
-				if(open(i - 1, j) === false) {
-					edge(x, n, x, n + cell);
-				}
-
-				if(open(i + 1, j) === false) {
-					edge(x + cell, n, x + cell, n + cell);
-				}
-
-				if(open(i, j - 1) === false) {
-					edge(x, n, x + cell, n);
-				}
-
-				if(open(i, j + 1) === false) {
-					edge(x, n + cell, x + cell, n + cell);
+				// Deux bouts, ou quatre quand seuls deux coins opposés sont permis
+				for(let k = 0; k < ends.length; k += 2) {
+					this.groundLine(positions, ends[k], ends[k + 1], MapSceneDecor.LIMIT_LIFT);
 				}
 
 			}
@@ -5944,12 +6730,12 @@ class MapSceneDecor {
 		const { x0, x1, n0, n1 } = this.bounds;
 
 		this.fine.geometry.dispose();
-		this.fine.geometry = this.gridLines({
+		this.fine.geometry = this.gridLines(this.gridNodes({
 			x0: Math.max(x0, Math.round(e.p.x) - half),
 			x1: Math.min(x1, Math.round(e.p.x) + half),
 			n0: Math.max(n0, Math.round(e.p.n) - half),
 			n1: Math.min(n1, Math.round(e.p.n) + half)
-		}, MapSceneDecor.SNAP);
+		}, MapSceneDecor.SNAP));
 		this.fine.visible = true;
 
 	}
@@ -6203,7 +6989,7 @@ class MapSceneDecor {
 		// Un tracé se pose point par point, le premier au prochain clic
 		if(e.def.traced === true) {
 
-			this.tracing = { e, points: [], kept: 0, cursor: null, before: null, reversed: false, freehand: null, strokes: [], shaped: null, verdict: null, contacts: null, tail: null };
+			this.tracing = { e, points: [], kept: 0, cursor: null, before: null, reversed: false, freehand: null, strokes: [], struck: null, shaped: null, verdict: null, contacts: null, cut: null, tail: null };
 			this.aimTrace(p);
 
 			// La boite d'un tuyau se règle dès la prise en main, avant le premier point
@@ -6214,6 +7000,7 @@ class MapSceneDecor {
 
 		this.build(e);
 		this.allowed = this.keep(e);
+		this.contact = null;
 
 		this.showFine(e);
 		this.refresh();
@@ -6259,19 +7046,7 @@ class MapSceneDecor {
 			return;
 		}
 
-		e.p = (this.allowed !== null) ? this.approach(e, this.allowed.p, MapSceneDecor.snap(p)) : MapSceneDecor.snap(p);
-		this.seat(e);
-		this.settle(e);
-
-		if(e.bad === null) {
-			this.allowed = this.keep(e);
-			this.hush();
-		} else {
-			this.tell(e, this.refusalText(e), true);
-		}
-
-		this.showFine(e);
-		this.refresh();
+		this.lead(e, event, MapSceneDecor.snap(p));
 
 	}
 
@@ -6302,19 +7077,19 @@ class MapSceneDecor {
 	}
 
 	/**
-	 * Un tracé se pose au clic, point par point : un clic pose un point au mètre, et la ligne va du dernier au pointeur. Le
-	 * double-clic, Entrée ou « Terminer », seul des trois qu'ait le doigt, le termine. Il se dessine aussi d'un glissé
-	 * (`startFreehand()`), que le relâché termine. Échap retire le dernier geste, puis abandonne le tracé. « Continuer » reprend de
-	 * même un tracé posé depuis son premier ou son dernier point. `this.tracing` porte l'élément, ses points en coordonnées du plan,
-	 * le pointeur, l'état d'avant d'un tracé repris (null pour un tracé neuf, l'élément en main), `kept`, le nombre de points
-	 * qu'Échap ne retire pas, ceux du tracé repris, `reversed`, vrai pour un tracé repris par son premier point, dont les points sont
-	 * alors tenus à l'envers, `freehand`, le glissé en cours ou null, et `strokes`, la place de chaque glissé gardé dans les points,
-	 * qu'Échap retire d'un coup.
+	 * Un tracé se pose au clic, point par point : un clic pose un point au mètre, et la ligne va du dernier au pointeur. Un clic sur
+	 * le dernier point (`overEnd()`), la pastille à côté de lui (`beside()`), Entrée ou « Terminer » le termine. Un clic sur le
+	 * premier (`overStart()`) ferme et termine celui d'un kit `closes`. Il se dessine aussi d'un glissé (`startFreehand()`), que le
+	 * relâché termine. Échap retire le dernier geste, puis abandonne le tracé. « Continuer » reprend de même un tracé posé depuis
+	 * son premier ou son dernier point. `this.tracing` porte l'élément, ses points en coordonnées du plan, le pointeur, l'état
+	 * d'avant d'un tracé repris (null pour un tracé neuf, l'élément en main), `kept`, le nombre de points qu'Échap ne retire pas,
+	 * ceux du tracé repris, `reversed`, vrai pour un tracé repris par son premier point, dont les points sont alors tenus à
+	 * l'envers, `freehand`, le glissé en cours ou null, et `strokes`, la place de chaque glissé gardé dans les points, qu'Échap
+	 * retire d'un coup. `struck` garde du dernier clic le point posé et le lieu visé, que la grille écarte de lui.
 	 */
-	aimTrace(p) {
+	aimTrace(p, cursor = (p === null) ? null : MapSceneDecor.snap(p)) {
 
 		const tracing = this.tracing;
-		const cursor = (p === null) ? null : MapSceneDecor.snap(p);
 
 		// Le pointeur envoie bien plus d'un mouvement par mètre : le tracé ne se refait qu'à chaque point de la grille
 		if(MapSceneDecor.samePoint(cursor, tracing.cursor)) {
@@ -6334,7 +7109,8 @@ class MapSceneDecor {
 	 * sauter l'image. Elle se monte donc en deux morceaux : le corps, l'élément lui-même, sur les points posés et le glissé versé
 	 * par FREEHAND_BODY points, qui ne se refait que lorsqu'ils changent, et le bout, un élément à part (`tracing.tail`), de son
 	 * dernier point au pointeur ou à la main. Le verdict compose les deux (`traceRefusal()`). Le joint ne s'arrondit qu'au point
-	 * suivant, où le corps se refait. Un tuyau se refait entier, sa pastille se posant au milieu de toute sa ligne.
+	 * suivant, où le corps se refait. Un tuyau se refait entier, sa pastille se posant au milieu de toute sa ligne. Un cours d'eau qui
+	 * s'affine dans le paysage laisse sa pointe entière à son bout (`solid()`).
 	 */
 	shapeTrace() {
 
@@ -6348,7 +7124,12 @@ class MapSceneDecor {
 		const oriented = part => tracing.reversed ? part.slice().reverse() : part;
 
 		const held = (freehand === null) ? 0 : freehand.line.length - freehand.line.length % MapSceneDecor.FREEHAND_BODY;
-		const body = { points: tracing.points, count: tracing.points.length + held };
+		const moving = (this.ends !== null && e.kit === 'cours-eau' && (freehand !== null || line.length > points.length));
+		const count = moving ? MapSceneDecor.solid(line, tracing.points.length, held) : tracing.points.length + held;
+
+		tracing.cut = (moving && count > 1) ? { line: oriented(line), joint: tracing.reversed ? 0 : 1 } : null;
+
+		const body = { points: tracing.points, count, joint: tracing.cut?.joint };
 
 		if(line.length < 2) {
 
@@ -6365,7 +7146,7 @@ class MapSceneDecor {
 
 		} else {
 
-			if(e.id === null && e.seed === null && MapSceneDecor.hedged(e)) {
+			if(e.id === null && e.seed === null && (e.def.water === true || MapSceneDecor.hedged(e))) {
 				e.seed = MapSceneDecor.hedgeSeed(line[0], this.elements.length);
 			}
 
@@ -6379,7 +7160,7 @@ class MapSceneDecor {
 			} else {
 
 				// Les points posés changent toujours de liste (`plot()`, `unplot()`, `finishFreehand()`) : la comparer suffit
-				if(tracing.shaped === null || tracing.shaped.points !== body.points || tracing.shaped.count !== body.count) {
+				if(tracing.shaped === null || tracing.shaped.points !== body.points || tracing.shaped.count !== body.count || tracing.shaped.joint !== body.joint) {
 					this.lay(e, oriented(line.slice(0, body.count)));
 					this.build(e);
 					tracing.shaped = body;
@@ -6416,6 +7197,21 @@ class MapSceneDecor {
 
 	}
 
+	// Le nombre de points de `line` que porte le corps d'un tracé dont le bout s'affine : au plus les `posted` posés et les `held` que le
+	// glissé y verse, à POINT mètres au moins du pointeur. Un seul, donc aucun corps, tant que la ligne n'a pas la place de ses deux pointes
+	static solid(line, posted, held) {
+
+		const D = MapSceneDecor;
+		let count = posted + held;
+
+		while(count > 1 && D.lengthOf(line.slice(count - 1)) < D.POINT) {
+			count -= (count > posted) ? D.FREEHAND_BODY : 1;
+		}
+
+		return (D.lengthOf(line) < 3 * D.POINT || D.lengthOf(line.slice(0, count)) < D.POINT) ? 1 : count;
+
+	}
+
 	// Le bout du tracé qu'on pose, sur `line` : un élément du même kit, hors de `elements`, que son corps juge avec lui (`settle()`)
 	shapeTail(line) {
 
@@ -6426,8 +7222,9 @@ class MapSceneDecor {
 			tracing.tail = Object.assign(MapSceneDecor.element(e.kit, e.p), { body: e });
 		}
 
-		// Le bout reprend à chaque fois ce qui fait la forme du corps, que `cycle()` change sans refaire la ligne
-		Object.assign(tracing.tail, { layer: e.layer, wide: e.wide, model: e.model, seed: e.seed ?? e.id });
+		// Le bout reprend à chaque fois ce qui fait la forme du corps, que `cycle()` change sans refaire la ligne, et les rives d'un cours
+		// d'eau là où le corps les laisse, à `start` mètres de leur départ
+		Object.assign(tracing.tail, { layer: e.layer, wide: e.wide, model: e.model, seed: e.seed ?? e.id, start: (e.def.water === true && tracing.reversed === false) ? MapSceneDecor.lengthOf(e.path) : 0 });
 		this.lay(tracing.tail, line);
 		this.build(tracing.tail);
 
@@ -6484,31 +7281,57 @@ class MapSceneDecor {
 
 	}
 
-	// Un clic pose le point visé, s'il ne fait pas refuser la ligne
-	plot(event) {
+	// Un clic sur le bout du tracé qu'on pose le termine là, sur son départ il le ferme et le termine, ailleurs il pose un point. Un
+	// tracé repris par « Continuer » et qui n'a encore aucun point neuf n'a rien à terminer à son bout
+	press(event) {
+
+		const tracing = this.tracing;
+		const p = this.pick(event);
+
+		if(this.overEnd(event, p)) {
+			if(tracing.points.length > tracing.kept) {
+				this.endTrace();
+			}
+		} else if(this.overStart(event, p)) {
+			if(this.plot(event, tracing.points[0])) {
+				this.endTrace();
+			}
+		} else {
+			this.plot(event);
+		}
+
+	}
+
+	// Un clic pose le point visé, `at` ou celui de la grille, s'il ne fait pas refuser la ligne. Rend vrai quand il est posé
+	plot(event, at = null) {
 
 		const tracing = this.tracing;
 		const p = this.pick(event);
 
 		if(p === null) {
-			return;
+			return false;
 		}
 
-		tracing.cursor = MapSceneDecor.snap(p);
+		tracing.cursor = at ?? MapSceneDecor.snap(p);
 
-		// Le second clic d'un double-clic retombe sur le point que le premier a posé
+		// Un point ne se pose pas deux fois de suite
 		if(MapSceneDecor.samePoint(tracing.cursor, tracing.points.at(-1) ?? null)) {
-			return;
+			return false;
 		}
 
 		const line = this.shapeTrace();
 
 		// Le corps prend aussitôt le point posé, sans bout (`shapeTrace()`) : entre deux gestes, l'élément porte toute sa ligne
-		if(tracing.e.bad === null) {
-			tracing.points = line;
-			this.shapeTrace();
-			this.showTracing();
+		if(tracing.e.bad !== null) {
+			return false;
 		}
+
+		tracing.points = line;
+		tracing.struck = { end: line.at(-1), p };
+		this.shapeTrace();
+		this.showTracing();
+
+		return true;
 
 	}
 
@@ -6517,6 +7340,8 @@ class MapSceneDecor {
 	 * qui font tourner la vue (celles de MapControls), sur un tracé qui n'a encore aucun point à lui, ou depuis le rond de son bout
 	 * libre. Ailleurs, l'appui reste à la vue. La vue n'est pas coupée de l'appui, elle cesse seulement de se déplacer : un second
 	 * doigt la reprend pour zoomer et tourner, et annule le glissé. Sous 4 px au relâché, l'appui reste un clic (`up()`).
+	 * Sur le rond du départ qui ferme une ligne déjà commencée, l'appui attend (`waiting`) : relâché sans en être sorti, il la ferme
+	 * comme un clic, et sorti, il rend le geste à la vue, qui rattrape le chemin fait depuis l'appui.
 	 */
 	startFreehand(event) {
 
@@ -6528,27 +7353,48 @@ class MapSceneDecor {
 
 		const fromEnd = this.onFreeEnd(event);
 
-		if(tracing.points.length > tracing.kept && fromEnd === false) {
-			return;
-		}
-
 		const p = this.pick(event);
 
 		if(p === null) {
 			return;
 		}
 
-		const round = MapSceneDecor.centimetre;
+		// Le rond que l'appui touche, celui du bout libre ou du départ qui ferme la ligne : sans en sortir, la main n'y dessine rien
+		const round = fromEnd ? tracing.points.at(-1) : (this.overStart(event, p) ? tracing.points[0] : null);
+		const waiting = (tracing.points.length > tracing.kept && fromEnd === false);
+
+		if(waiting && round === null) {
+			return;
+		}
+
+		const centimetre = MapSceneDecor.centimetre;
 		const start = { x: event.clientX, y: event.clientY };
-		const freehand = { pointer: event.pointerId, line: fromEnd ? [] : [round(p)], joined: fromEnd, drawn: false, end: null };
+		const freehand = { pointer: event.pointerId, line: (fromEnd || waiting) ? [] : [centimetre(p)], joined: fromEnd, waiting, round, drawn: false, left: (round === null), end: null };
 
 		const move = ev => {
 
-			if(ev.pointerId !== freehand.pointer || (freehand.drawn === false && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 4)) {
+			if(ev.pointerId !== freehand.pointer) {
+				return;
+			}
+
+			this.controls.enablePan = false;
+
+			if(freehand.drawn === false && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 4) {
 				return;
 			}
 
 			freehand.drawn = true;
+			freehand.left = (freehand.left || this.near(ev, [round]) === false);
+
+			if(waiting) {
+
+				if(freehand.left) {
+					this.cancelFreehand();
+				}
+
+				return;
+
+			}
 
 			const q = this.pick(ev);
 			const last = freehand.line.at(-1) ?? tracing.points.at(-1);
@@ -6557,7 +7403,7 @@ class MapSceneDecor {
 				return;
 			}
 
-			freehand.line.push(round(q));
+			freehand.line.push(centimetre(q));
 			this.shapeTrace();
 
 		};
@@ -6574,7 +7420,9 @@ class MapSceneDecor {
 			this.controls.enablePan = true;
 		};
 
-		this.controls.enablePan = false;
+		// MapControls ne suit que l'appui où la vue peut se déplacer : un appui qui attend la lui laisse, et `move()`, qui passe avant son
+		// écouteur, la retient ensuite
+		this.controls.enablePan = waiting;
 		this.canvas.addEventListener('pointermove', move);
 		this.canvas.addEventListener('pointercancel', cancel);
 
@@ -6593,22 +7441,103 @@ class MapSceneDecor {
 
 		const end = this.tracing.points.at(-1);
 
-		if(end === undefined) {
+		return (end !== undefined && this.near(event, [end]));
+
+	}
+
+	// Le pointeur est à une demi-cible au plus, à l'écran, de l'un de ces points du plan
+	near(event, points) {
+		return (this.away(event, points) <= this.halfTarget());
+	}
+
+	// La moitié d'une cible du doigt, en pixels
+	halfTarget() {
+		return parseFloat(getComputedStyle(this.tools).getPropertyValue('--scene-control')) / 2;
+	}
+
+	// La distance à l'écran du pointeur au plus proche de ces points du plan
+	away(event, points) {
+		return Math.min(...this.project(points, this.canvas.getBoundingClientRect()).map(at => Math.hypot(event.clientX - at.x, event.clientY - at.y)));
+	}
+
+	/**
+	 * Le pointeur, qui vise `p`, est sur le dernier point du tracé qu'on pose : sur son rond, sur sa case de la grille, ou là où le
+	 * clic qui l'a posé est tombé. De près, la grille écarte ce lieu du rond de plus d'une demi-cible, et le second clic d'un
+	 * double-clic au bord d'une case poserait un point de plus. Le départ d'une ligne reste visable à côté de son bout, pour la
+	 * fermer : le pointeur plus près de lui que du bout ne termine rien, sauf à 4 px du bout, où un double-clic peut trembler.
+	 */
+	overEnd(event, p) {
+
+		const { points, struck } = this.tracing;
+		const end = points.at(-1);
+
+		if(p === null || end === undefined) {
 			return false;
 		}
 
-		const box = this.canvas.getBoundingClientRect();
-		const size = parseFloat(getComputedStyle(this.tools).getPropertyValue('--scene-control'));
-		const [at] = this.project([end], box);
+		const aimed = MapSceneDecor.snap(p);
 
-		return (Math.hypot(event.clientX - at.x, event.clientY - at.y) <= size / 2);
+		if(MapSceneDecor.samePoint(aimed, end)) {
+			return true;
+		}
+
+		const ends = (struck?.end === end) ? [end, struck.p] : [end];
+		const away = this.away(event, ends);
+
+		if(points.length > 2 && (MapSceneDecor.samePoint(aimed, points[0]) || (away > 4 && this.away(event, [points[0]]) < away))) {
+			return false;
+		}
+
+		return this.near(event, ends);
+
+	}
+
+	// Le tracé qu'on pose peut se fermer sur son départ : son kit entoure (`closes`), et il a trois points au moins, dont le dernier
+	// n'est pas déjà sur le premier
+	closable() {
+
+		const tracing = this.tracing;
+
+		return (
+			tracing !== null && tracing.freehand === null && tracing.e.def.closes === true &&
+			tracing.points.length > 2 && MapSceneDecor.samePoint(tracing.points[0], tracing.points.at(-1)) === false
+		);
+
+	}
+
+	// Le pointeur, qui vise `p`, est sur le départ d'un tracé qui peut se fermer : sur son rond, ou sur sa case de la grille. Son bout,
+	// tout près, se demande avant (`overEnd()`)
+	overStart(event, p) {
+
+		if(p === null || this.closable() === false) {
+			return false;
+		}
+
+		const start = this.tracing.points[0];
+
+		return (MapSceneDecor.samePoint(MapSceneDecor.snap(p), start) || this.near(event, [start]));
+
+	}
+
+	// Le tracé qu'on pose peut se terminer là où il en est : `endTrace()` ne le refuserait pas
+	endable() {
+
+		const tracing = this.tracing;
+
+		return (
+			tracing !== null && tracing.freehand === null &&
+			tracing.points.length > Math.max(1, tracing.kept) &&
+			(tracing.shaped === null || tracing.verdict === null) &&
+			MapSceneDecor.lengthOf(tracing.points) >= MapSceneDecor.TRACE_MIN
+		);
 
 	}
 
 	/**
 	 * Le relâché d'un glissé : rend faux quand l'appui n'a pas bougé de 4 px, qui reste un clic. Une main de moins de FREEHAND_STEP
-	 * pose un point comme un clic, pour qu'une main qui tremble sur un clic ne dessine pas un bout de ligne trop court pour tenir.
-	 * Le point se pose ici par `plot()` : au-delà de 4 px, `up()` jetterait le geste sans rien poser. Sinon la main se simplifie, à une
+	 * pose un point comme un clic, pour qu'une main qui tremble sur un clic ne dessine pas un bout de ligne trop court pour tenir, et
+	 * une main partie du bout libre, ou du départ qui ferme la ligne, sans quitter son rond le termine comme un clic.
+	 * Le clic se joue ici par `press()` : au-delà de 4 px, `up()` jetterait le geste sans rien poser. Sinon la main se simplifie, à une
 	 * tolérance qui double jusqu'à ce que le tracé tienne sous le plafond de points et sous le poids du décor, ou jusqu'à ses deux
 	 * bouts, qui bornent la boucle. Le point de départ d'un glissé parti du bout libre est ce bout, compté une fois. Le relâché
 	 * termine le tracé, et refusé, le tracé reste en main avec le glissé, qu'Échap retire d'un coup. Le point du relâché finit la
@@ -6634,8 +7563,16 @@ class MapSceneDecor {
 			hand.push(MapSceneDecor.centimetre(p));
 		}
 
-		if(hand.length < 2 || MapSceneDecor.lengthOf(hand) < MapSceneDecor.FREEHAND_STEP) {
-			this.plot(event);
+		// En vue large, un appui sur un rond qui tremble de quelques pixels fait plus d'un mètre sans le quitter
+		const still = (freehand.left === false && this.near(event, [freehand.round]));
+
+		// Relâché hors du rond qu'il attendait de quitter, l'appui ne ferme ni ne pose rien
+		if(freehand.waiting && still === false) {
+			return true;
+		}
+
+		if(still || hand.length < 2 || MapSceneDecor.lengthOf(hand) < MapSceneDecor.FREEHAND_STEP) {
+			this.press(event);
 			return true;
 		}
 
@@ -6674,8 +7611,10 @@ class MapSceneDecor {
 
 	}
 
-	// Échap, un second doigt ou un pointeur perdu annulent le glissé en cours : le tracé revient à ses points d'avant
+	// Échap, un second doigt ou un pointeur perdu annulent le glissé en cours : le tracé revient à ses points d'avant, et le relâché
+	// qui suit n'est plus un clic
 	cancelFreehand() {
+		this.downAt = null;
 		this.dropFreehand();
 		this.shapeTrace();
 	}
@@ -6737,6 +7676,17 @@ class MapSceneDecor {
 
 	}
 
+	// Échap et « Défaire » pendant un tracé
+	stepBack() {
+
+		if(this.tracing.freehand !== null) {
+			this.cancelFreehand();
+		} else {
+			this.unplot();
+		}
+
+	}
+
 	// Échap retire le dernier geste : un glissé gardé en main d'un coup, un point posé au clic seul
 	unplot() {
 
@@ -6776,7 +7726,7 @@ class MapSceneDecor {
 
 	}
 
-	// « Terminer » termine d'abord le tracé qu'on pose, le doigt n'ayant ni double-clic ni Entrée ; sans point posé, il clôt la pose
+	// « Terminer » termine d'abord le tracé qu'on pose, le doigt n'ayant pas Entrée ; sans point posé, il clôt la pose
 	done() {
 
 		if(this.tracing !== null && this.tracing.points.length > this.tracing.kept) {
@@ -6790,8 +7740,10 @@ class MapSceneDecor {
 
 	/**
 	 * Les poignées du tracé choisi, ou de celui qu'on pose : un rond sur chaque point, et au milieu de chaque segment assez long à
-	 * l'écran une poignée qui y insère un point. Celles du tracé qu'on pose ne se prennent pas : un clic sur l'un de ses points y
-	 * pose le suivant, ce qui referme une clôture sur son départ. La pastille qui retire le point choisi se montre à côté de lui,
+	 * l'écran une poignée qui y insère un point. Le coin où une ligne se ferme n'en a qu'un, celui de son premier point. Celles du
+	 * tracé qu'on pose ne se prennent pas : un clic sur l'un de ses points y pose le suivant, sur le premier, marqué quand la ligne
+	 * peut s'y fermer, la ferme et la termine, et sur le dernier la termine, comme la pastille qui se tient à côté de lui et ne se
+	 * place que d'après les points posés, sans suivre le pointeur. La pastille qui retire le point choisi se montre à côté de lui,
 	 * tant que le tracé en garde plus de deux, et l'étiquette du diamètre d'un tuyau s'écarte de ses poignées. Toutes les places se
 	 * mesurent, puis toutes s'écrivent ; les poignées et la pastille ne gagnent leur place qu'au rendu suivant.
 	 */
@@ -6816,19 +7768,35 @@ class MapSceneDecor {
 		const box = this.canvas.getBoundingClientRect();
 		const size = parseFloat(getComputedStyle(this.tools).getPropertyValue('--scene-control'));
 		const screen = this.project(points, box);
-		const shown = MapSceneDecor.sparse(screen, size, chosen);
+		const looped = MapSceneDecor.looped(points);
+		const shown = MapSceneDecor.sparse(screen, size, chosen).filter(index => looped === false || index < points.length - 1);
+		const closable = this.closable();
 		const middles = (tracing === null) ? this.middles(screen, size) : [];
 		const handlesAt = [...shown.map(index => screen[index]), ...middles.map(index => ({ x: (screen[index].x + screen[index + 1].x) / 2, y: (screen[index].y + screen[index + 1].y) / 2 }))];
 
-		let aside = null;
-
-		if(chosen !== null && points.length > 2) {
+		// La place libre de la scène, où les pastilles se tiennent
+		const area = () => {
 
 			const bar = this.container.qs('.map-scene-bar').getBoundingClientRect();
 			const sheet = this.sheet.getBoundingClientRect();
 			const margin = parseFloat(getComputedStyle(this.tools).left);
 
-			aside = this.aside(screen[chosen], handlesAt, { ...this.free(box, bar, sheet, margin), left: box.left + margin, right: box.right - margin }, size);
+			return { ...this.free(box, bar, sheet, margin), left: box.left + margin, right: box.right - margin };
+
+		};
+
+		const aside = (chosen !== null && points.length > 2) ? this.aside(screen[chosen], handlesAt, area(), size) : null;
+
+		let ending = null;
+
+		if(this.active && this.endable()) {
+
+			// La demi-largeur du tracé à l'écran, sur l'axe du plan où la vue la montre la plus grande
+			const end = tracing.points.at(-1);
+			const half = traced.thick / 2;
+			const [at, ...edges] = this.project([end, { x: end.x + half, n: end.n }, { x: end.x, n: end.n + half }], box);
+
+			ending = MapSceneDecor.beside(this.project(tracing.points, box), Math.max(...edges.map(edge => Math.hypot(edge.x - at.x, edge.y - at.y))), area(), size);
 
 		}
 
@@ -6851,7 +7819,7 @@ class MapSceneDecor {
 				handle.position.set(want.p.x, this.geometry.height(want.p.x, want.p.n), -want.p.n);
 				handle.element.dataset.handle = want.kind;
 				handle.element.dataset.index = want.index;
-				handle.element.classList.toggle('selected', want.kind === 'point' && want.index === chosen);
+				handle.element.classList.toggle('selected', want.kind === 'point' && (want.index === chosen || (closable && want.index === 0)));
 				handle.element.classList.toggle('map-scene-decor-handle-still', tracing !== null);
 			}
 
@@ -6863,6 +7831,13 @@ class MapSceneDecor {
 
 		if(aside !== null) {
 			this.unpoint.position.copy(this.unproject(aside, box));
+		}
+
+		this.ending.visible = (ending !== null);
+		this.endingCorners = (ending === null) ? [] : [-size / 2, size / 2].map(d => ({ x: ending.x - box.left + d, y: ending.y - box.top + d }));
+
+		if(ending !== null) {
+			this.ending.position.copy(this.unproject(ending, box));
 		}
 
 		const label = (traced?.label ?? null);
@@ -6877,14 +7852,14 @@ class MapSceneDecor {
 	}
 
 	// La place à l'écran des points d'une ligne du plan, dans le repère de la fenêtre, avec leur profondeur pour y revenir
-	project(points, box) {
+	project(points, box, lift = 0) {
 
 		const vector = new this.THREE.Vector3();
 
 		this.camera.updateMatrixWorld();
 
 		return points.map(p => {
-			vector.set(p.x, this.geometry.height(p.x, p.n), -p.n).project(this.camera);
+			vector.set(p.x, this.geometry.height(p.x, p.n) + lift, -p.n).project(this.camera);
 			return { x: box.left + (vector.x + 1) / 2 * box.width, y: box.top + (1 - vector.y) / 2 * box.height, z: vector.z };
 		});
 
@@ -6934,6 +7909,43 @@ class MapSceneDecor {
 
 	}
 
+	/**
+	 * La place à l'écran de la pastille qui termine un tracé, à une cible du bord de sa ligne `line`, large de deux fois `half` : en
+	 * biais vers l'arrière du dernier segment, en bas d'abord, la longueur se disant au-dessus de la ligne. Le point suivant se vise
+	 * devant ou à l'équerre, un clic y tomberait sur la pastille : ces places ne viennent qu'après. La première qui tient dans la
+	 * place libre sans couvrir la ligne l'emporte ; à défaut, celle qui y est ramenée.
+	 */
+	static beside(line, half, area, size) {
+
+		const G = ScenePlanGeometry;
+		const plane = line.map(p => ({ x: p.x, n: p.y }));
+		const end = plane.at(-1);
+		const from = plane.findLast(p => G.length(G.sub(end, p)) > 1) ?? { x: end.x - 1, n: end.n };
+		const along = G.norm(G.sub(end, from));
+		const down = (along.x < 0) ? { x: along.n, n: -along.x } : { x: -along.n, n: along.x };
+		const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+		const places = [[-1, 1], [-1, -1], [0, 1], [0, -1], [1, 1], [1, -1]].map(([ahead, side]) => {
+
+			const toward = G.norm(G.add(G.mul(along, ahead), G.mul(down, side)));
+			const wanted = G.add(end, G.mul(toward, size + half));
+			const at = {
+				x: clamp(wanted.x, area.left + size / 2, area.right - size / 2),
+				n: clamp(wanted.n, area.top + size / 2, area.bottom - size / 2)
+			};
+			const covers = plane.slice(1).some((p, index) => G.distanceToSegment(at, plane[index], p) < size / 2 + half);
+			const moved = (at.x !== wanted.x || at.n !== wanted.n);
+
+			return { at, cost: (covers ? 2 : 0) + (moved ? 1 : 0) };
+
+		});
+
+		const { at } = places.reduce((best, place) => (place.cost < best.cost) ? place : best);
+
+		return { x: at.x, y: at.n, z: line.at(-1).z };
+
+	}
+
 	handle() {
 
 		const element = document.createElement('div');
@@ -6949,9 +7961,10 @@ class MapSceneDecor {
 	}
 
 	/**
-	 * Un point du tracé choisi suit le pointeur depuis sa poignée, au mètre ; la poignée d'un milieu y insère d'abord un point. Un pas
-	 * refusé laisse le tracé à son dernier état permis. Sans glissé, le point touché se choisit, ou se lâche s'il l'était, et le point
-	 * inséré reste choisi. Les poignées se redistribuent à chaque pas : le geste suit la fenêtre, pas la poignée qu'on a prise.
+	 * Un point du tracé choisi suit le pointeur depuis sa poignée, au mètre ; la poignée d'un milieu y insère d'abord un point. Un
+	 * pas refusé laisse le tracé à son dernier état permis. Sans glissé, le point touché se choisit, ou se lâche s'il l'était, et le
+	 * point inséré reste choisi. Le coin où une ligne se ferme emmène ses deux bouts, et elle reste fermée. Les poignées se
+	 * redistribuent à chaque pas : le geste suit la fenêtre, pas la poignée qu'on a prise.
 	 */
 	bend(event, handle) {
 
@@ -6973,6 +7986,11 @@ class MapSceneDecor {
 		let refused = false;
 
 		const opening = allowed;
+		// Le coin se lit au départ du geste : un bout ouvert qui passe sur l'autre pendant le glissé ne l'emmène pas
+		const corner = (inserted === false && MapSceneDecor.looped(opening) && (index === 0 || index === opening.length - 1));
+		const last = opening.length - 1;
+		// L'autre bout d'une ligne ouverte, quand c'est un bout qu'on tire
+		const other = (inserted || corner || last < 3 || (index !== 0 && index !== last)) ? null : opening[last - index];
 
 		if(inserted) {
 
@@ -7015,7 +8033,10 @@ class MapSceneDecor {
 
 			moved = true;
 
-			const p = MapSceneDecor.snap(q);
+			// Un bout amené sur la case de l'autre prend sa place exacte, et ferme la ligne : relu de la base, un point s'écarte de la
+			// grille de quelques millimètres
+			const aimed = MapSceneDecor.snap(q);
+			const p = (other !== null && MapSceneDecor.samePoint(aimed, MapSceneDecor.snap(other))) ? other : aimed;
 
 			if(MapSceneDecor.samePoint(p, allowed[index])) {
 				return;
@@ -7023,6 +8044,11 @@ class MapSceneDecor {
 
 			const line = allowed.slice();
 			line[index] = p;
+
+			if(corner) {
+				line[0] = p;
+				line[line.length - 1] = p;
+			}
 
 			this.reshape(e, line);
 
@@ -7065,7 +8091,8 @@ class MapSceneDecor {
 
 			if(moved || inserted) {
 
-				this.point = choosable ? index : null;
+				// Un bout amené sur l'autre a fermé la ligne : son coin se choisit par son premier point, seul à garder une poignée
+				this.point = choosable ? ((MapSceneDecor.looped(line) && index === line.length - 1) ? 0 : index) : null;
 
 				// La ligne n'a pas d'autre état que le dernier permis : un glissé dont chaque pas a été refusé n'a rien à écrire
 				if(allowed !== opening) {
@@ -7100,7 +8127,7 @@ class MapSceneDecor {
 
 	}
 
-	// Le point choisi se retire, tant que le tracé en garde deux ; refusé, le tracé revient à sa ligne d'avant
+	// Le point choisi se retire (`without()`), tant que le tracé en garde deux ; refusé, le tracé revient à sa ligne d'avant
 	unbend() {
 
 		const e = this.selected;
@@ -7111,12 +8138,8 @@ class MapSceneDecor {
 		}
 
 		const before = this.describe(e);
-		const line = MapSceneDecor.lineOf(e);
-
-		line.splice(index, 1);
-
 		this.point = null;
-		this.reshape(e, line);
+		this.reshape(e, MapSceneDecor.without(MapSceneDecor.lineOf(e), index));
 
 		if(e.bad === null) {
 			this.update(e, before, this.describe(e), true);
@@ -7238,46 +8261,6 @@ class MapSceneDecor {
 	}
 
 	/**
-	 * La bulle qui nomme le calque d'un élément qu'on a touché hors du calque actif, là où on l'a touché. Un élément se touche
-	 * jusqu'au bord de la scène : la bulle s'y recale à la marge de la feuille, et c'est la sienne, pour que ce décalage ne
-	 * reste pas sur les bulles des refus.
-	 */
-	sayLayer(e, at) {
-
-		this.hush();
-
-		if(this.sayAway === undefined) {
-			const say = document.createElement('div');
-			say.className = 'map-scene-decor-say';
-			this.sayAway = new this.addons.CSS2DObject(say);
-			this.parent.add(this.sayAway);
-		}
-
-		const say = this.sayAway.element;
-
-		say.textContent = this.sheet.dataset.layer.replace('{value}', this.layers.nameOf(e.layer));
-		say.style.marginLeft = '';
-		const where = at ?? e.p;
-		this.sayAway.position.set(where.x, this.geometry.height(where.x, where.n) + 2, -where.n);
-		this.sayAway.visible = true;
-
-		// La scène place la bulle à son prochain rendu : elle se mesure après
-		requestAnimationFrame(() => requestAnimationFrame(() => {
-
-			const box = say.getBoundingClientRect();
-			const frame = this.container.getBoundingClientRect();
-			const margin = this.sheet.getBoundingClientRect().left - frame.left;
-
-			say.style.marginLeft = (Math.min(0, frame.right - margin - box.right) + Math.max(0, frame.left + margin - box.left)) +'px';
-
-		}));
-
-		clearTimeout(this.noticeAway);
-		this.noticeAway = setTimeout(() => this.sayAway.visible = false, 2500);
-
-	}
-
-	/**
 	 * Un calque ajouté n'a pas de familles : la feuille porte son nom et le catalogue de son type. Masqué, rien ne s'y pose, et la
 	 * feuille le dit à la place des vignettes. Le calque de base garde ses familles, que `showFamily()` vient de montrer.
 	 */
@@ -7286,18 +8269,16 @@ class MapSceneDecor {
 		const active = this.layers.active;
 		const type = this.layers.typeOf(active);
 		const masked = (this.layers.isShown(active) === false);
-		const named = (type !== null || masked);
 
-		// Un calque ajouté n'a jamais de familles et en rend la place ; le décor masqué garde la leur, qui reviennent à son affichage
 		this.families.classList.toggle('hide', type !== null);
-		this.families.classList.toggle('map-scene-decor-away', type === null && masked);
-		this.layerHead.classList.toggle('hide', named === false);
-		this.layerHead.qs('[data-scene-decor-layer-name]').textContent = this.layers.nameOf(active);
+		this.layerHead.classList.toggle('hide', type === null);
 		this.masked.classList.toggle('hide', masked === false);
 
-		if(named === false) {
+		if(type === null) {
 			return;
 		}
+
+		this.layerHead.qs('[data-scene-decor-layer-name]').textContent = this.layers.nameOf(active);
 
 		for(const tile of this.tiles) {
 			tile.classList.toggle('hide', masked || MapSceneDecor.KITS[tile.dataset.kit]?.layer !== type || this.offers(tile) === false);
@@ -7431,7 +8412,12 @@ class MapSceneDecor {
 	}
 
 	shows(e) {
-		return this.layers.isShown(e.layer) && this.ruined.has(e) === false;
+		return this.laid(e) && this.ruined.has(e) === false;
+	}
+
+	// L'élément tient sa place sur le sol : son calque est montré et le paysage ne le couvre pas. Celui qui tombe en ruine la tient encore
+	laid(e) {
+		return this.layers.isShown(e.layer) && this.covered.has(e) === false;
 	}
 
 	mask(e, masked) {
@@ -7453,12 +8439,47 @@ class MapSceneDecor {
 	}
 
 	/**
+	 * Le paysage s'allume ou se relit, `on` disant si ce qu'il dessine passe en un point du sol, ou s'éteint, `on` étant null. Un élément du
+	 * décor par défaut, tiré sans lui, ne se montre pas là où il en a un pied. Un élément de la structure reste où elle l'a posé, et celui
+	 * qu'elle a choisi, qu'elle le tienne ou non, reste sous sa main.
+	 *
+	 * Le paysage se relit à chaque geste qui change le décor, donc en pleine pose : la feuille, le tracé commencé et l'objet pris au catalogue
+	 * n'en savent rien.
+	 */
+	cover(on) {
+
+		const feet = e => MapSceneDecor.footprint(e).pieces.map(({ rectangle }) => MapSceneBoards.center(rectangle));
+		const before = this.covered;
+
+		this.covering = on;
+		// Un élément retiré avant une adoption qui a échoué reste dans le défaut sans être dans la scène
+		this.covered = new Set((on === null) ? [] : this.fallback.filter(e => e.root !== null && e !== this.selected && feet(e).some(on)));
+
+		// L'ombre ne se refait que pour un élément qui se masque ou se remontre
+		if(before.size > 0 || this.covered.size > 0) {
+
+			for(const e of this.elements) {
+				e.root.visible = this.shows(e);
+			}
+
+			this.changed();
+
+		}
+
+	}
+
+	/**
 	 * Le calque actif ou un affichage a changé : changer de calque lâche ce qu'on tenait, chaque élément suit l'affichage du sien, et
 	 * un élément choisi qui disparait se lâche.
 	 */
 	layersChanged() {
 
 		const active = this.layers.active;
+
+		// Avant de masquer : le tracé commencé s'enregistre et se choisit, puis se masque et se lâche avec son calque
+		if(this.active === true && active === this.shownLayer) {
+			this.release();
+		}
 
 		for(const e of this.elements) {
 			e.root.visible = this.shows(e);
@@ -7469,7 +8490,8 @@ class MapSceneDecor {
 
 		if(this.active === true) {
 
-			if(active !== this.shownLayer || this.selected?.root.visible === false) {
+			// Trop court ou refusé, il reste en main (`release()`) : rien ne se pose dans un calque masqué, il s'abandonne
+			if(active !== this.shownLayer || this.selected?.root.visible === false || (this.tracing !== null && this.layers.isShown(active) === false)) {
 				this.letGo();
 				this.choose(null);
 				this.select(null);
@@ -7504,6 +8526,13 @@ class MapSceneDecor {
 				this.select(null);
 			}
 
+			this.refresh();
+
+		}
+
+		// La vue de toute la structure et le plancher du zoom comptaient ces éléments. Pendant la pose, c'est sa fermeture qui les relit
+		if(this.active !== true) {
+			this.switched();
 		}
 
 	}
@@ -7657,12 +8686,13 @@ class MapSceneDecor {
 
 	}
 
-	// Le bout choisi du tracé choisi, 'first' ou 'last', ou null quand le point choisi est au milieu ou qu'aucun ne l'est
+	// Le bout choisi du tracé choisi, 'first' ou 'last', ou null quand le point choisi est au milieu ou qu'aucun ne l'est. Un kit
+	// `closes` refermé n'a pas de bout ; un chemin qui revient sur son départ peut en repartir
 	chosenEnd() {
 
 		const e = this.selected;
 
-		if(e?.def.traced !== true || this.point === null) {
+		if(e?.def.traced !== true || this.point === null || (e.def.closes === true && MapSceneDecor.looped(e.trace))) {
 			return null;
 		}
 
@@ -7690,7 +8720,7 @@ class MapSceneDecor {
 		const points = reversed ? line.reverse() : line;
 
 		this.point = null;
-		this.tracing = { e, points, kept: points.length, cursor: null, before: this.describe(e), reversed, freehand: null, strokes: [], shaped: null, verdict: null, contacts: null, tail: null };
+		this.tracing = { e, points, kept: points.length, cursor: null, before: this.describe(e), reversed, freehand: null, strokes: [], struck: null, shaped: null, verdict: null, contacts: null, cut: null, tail: null };
 		this.refresh();
 
 	}
@@ -7704,18 +8734,7 @@ class MapSceneDecor {
 
 		if(area !== null && area !== this.outlined) {
 
-			const loop = this.loopOf(area);
-
-			this.strokeAlong(this.outline, [...loop, loop[0]], 1.2);
-
-			if(this.geometry.relief !== null) {
-				for(const mesh of [this.outline, this.outline.children[0]]) {
-					const flat = mesh.geometry;
-					mesh.geometry = this.geometry.relief.drape(this.THREE, flat);
-					flat.dispose();
-				}
-			}
-
+			this.surround(this.outline, this.loopOf(area));
 			this.outlined = area;
 
 		}
@@ -7785,6 +8804,7 @@ class MapSceneDecor {
 		this.showPipe();
 		this.showBuilding();
 		this.showTracing();
+		this.showUndo();
 		this.showEnclosure();
 		this.showHandles();
 		this.placeTools();
@@ -7799,6 +8819,26 @@ class MapSceneDecor {
 	 */
 	showTracing() {
 		this.container.classList.toggle('map-scene-tracing', this.active && this.tracing !== null && this.tracing.points.length > this.tracing.kept);
+	}
+
+	/**
+	 * « Défaire » se grise quand il n'y a rien à défaire. « Annuler » ne demande une confirmation que s'il ferait perdre un geste : ce
+	 * qu'on tient en main se lâche sans question. Sa classe et non `disabled`, qui ferait perdre les touches à la scène quand le bouton a
+	 * le focus.
+	 */
+	showUndo() {
+
+		const holding = (this.tracing !== null || this.armed !== null);
+		const done = (this.lastGesture() !== undefined);
+
+		this.undoButton.classList.toggle('disabled', holding === false && done === false);
+
+		if(holding === false && done) {
+			this.cancelButton.dataset.confirm = this.cancelButton.dataset.confirmGestures;
+		} else {
+			delete this.cancelButton.dataset.confirm;
+		}
+
 	}
 
 	/**
@@ -7850,8 +8890,9 @@ class MapSceneDecor {
 
 	/**
 	 * Les outils sous l'élément choisi, hors de son volume, ou au-dessus quand le bas de la scène manque ; sous un tracé, hors de
-	 * ses points et de leurs poignées. Ils gardent du bord de la scène, de la rangée du haut et de la feuille la marge des autres
-	 * surcouches, celle que leur feuille de style leur donne en `left`.
+	 * ses points et de leurs poignées. Un élément qu'ils cacheraient, plus petit qu'eux à l'écran, reste découvert où qu'ils
+	 * aillent, et compte au moins pour une cible, que le doigt le prenne sans les toucher. Ils gardent du bord de la scène, de la
+	 * rangée du haut et de la feuille la marge des autres surcouches, celle que leur feuille de style leur donne en `left`.
 	 * Les outils se montrent d'abord, puis tout se mesure, leur taille comprise, et leur place s'écrit en dernier.
 	 */
 	placeTools() {
@@ -7861,6 +8902,7 @@ class MapSceneDecor {
 
 		if(e === null) {
 			this.tools.classList.add('hide');
+			this.toolsAt = null;
 			return;
 		}
 
@@ -7907,8 +8949,14 @@ class MapSceneDecor {
 			anchor = MapSceneDecor.corners(MapSceneDecor.rectangle(e));
 		}
 
+		// Un tracé, un enclos et un objet penché suivent le sol sous chacun de leurs points ; tout autre élément se tient droit sur son pied
+		const drapes = (e.def.traced === true || e.def.enclosure === true || MapSceneDecor.tilts(e));
+
 		for(const corner of anchor) {
-			for(const lift of [0, e.height]) {
+
+			const foot = drapes ? this.geometry.height(corner.x, corner.n) : e.root.position.y;
+
+			for(const lift of [foot, foot + e.height]) {
 
 				point.set(corner.x, lift, -corner.n).project(this.camera);
 
@@ -7921,6 +8969,18 @@ class MapSceneDecor {
 				screen.bottom = Math.max(screen.bottom, y);
 
 			}
+		}
+
+		if(e.def.traced !== true) {
+
+			const wide = Math.max(0, 2 * half - (screen.right - screen.left)) / 2;
+			const high = Math.max(0, 2 * half - (screen.bottom - screen.top)) / 2;
+
+			screen.left -= wide;
+			screen.right += wide;
+			screen.top -= high;
+			screen.bottom += high;
+
 		}
 
 		// La pastille qui retire le point choisi d'un tracé compte dans son emprise
@@ -7960,7 +9020,13 @@ class MapSceneDecor {
 			.filter(y => y >= top && y + height <= bottom)
 			.flatMap(y => [center, screen.left, screen.right - width].map(x => ({ x: along(x), y })));
 
-		const clear = place => obstacles.every(rect => rect.right <= place.x || rect.left >= place.x + width || rect.bottom <= place.y || rect.top >= place.y + height);
+		const beyond = (rect, place) => (rect.right <= place.x || rect.left >= place.x + width || rect.bottom <= place.y || rect.top >= place.y + height);
+		const clear = place => obstacles.every(rect => beyond(rect, place));
+
+		// Une pancarte ou un nom se laisse couvrir avant un élément que les outils cacheraient
+		const small = (e.def.traced !== true && (screen.right - screen.left <= width || screen.bottom - screen.top <= height));
+		const uncovered = place => beyond(screen, place);
+		const wishes = small ? [place => uncovered(place) && clear(place), uncovered, clear] : [clear];
 
 		// La place libre ne se balaie qu'à défaut, placeTools() tournant à chaque image d'une rotation de la vue
 		const nearest = () => {
@@ -7973,9 +9039,9 @@ class MapSceneDecor {
 				}
 			}
 
-			return grid
-				.sort((p, q) => Math.hypot(p.x - center, p.y - below) - Math.hypot(q.x - center, q.y - below))
-				.find(clear);
+			grid.sort((p, q) => Math.hypot(p.x - center, p.y - below) - Math.hypot(q.x - center, q.y - below));
+
+			return wishes.reduce((found, wish) => found ?? grid.find(wish), undefined);
 
 		};
 
@@ -7983,6 +9049,8 @@ class MapSceneDecor {
 			x: along(center),
 			y: Math.max(top, Math.min(bottom - height, (below + height > bottom) ? above : below))
 		};
+
+		this.toolsAt = [x - box.left, y - box.top, x - box.left + width, y - box.top + height];
 
 		// La translation part de la place que la feuille de style donne aux outils, à `margin` du coin du cadre
 		this.tools.style.transform = 'translate('+ Math.round(x - frame.left - margin) +'px, '+ Math.round(y - frame.top - margin) +'px)';
@@ -8199,11 +9267,9 @@ class MapSceneDecor {
 			return;
 		}
 
-		// Un élément d'un autre calque ne se choisit pas : la bulle dit où il est, et le relâché ne choisit rien
+		// La pose suit l'élément qu'on touche : son calque, ou le décor, devient l'actif
 		if(e.layer !== this.layers.active) {
-			this.sayLayer(e, this.pick(event));
-			this.downAt = null;
-			return;
+			this.layers.pick(e.layer);
 		}
 
 		// Un tracé ne se déplace pas d'un bloc, il se modifie par ses poignées : il se choisit au relâché, et un glissé fait bouger la vue
@@ -8236,6 +9302,7 @@ class MapSceneDecor {
 		let moved = false;
 
 		this.allowed = this.keep(e);
+		this.contact = null;
 
 		const move = ev => {
 
@@ -8247,20 +9314,7 @@ class MapSceneDecor {
 
 			moved = true;
 
-			const wanted = MapSceneDecor.snap(ScenePlanGeometry.sub(q, offset));
-			e.p = (this.allowed !== null) ? this.approach(e, this.allowed.p, wanted) : wanted;
-			this.seat(e);
-			this.settle(e);
-
-			if(e.bad === null) {
-				this.allowed = this.keep(e);
-				this.hush();
-			} else {
-				this.tell(e, this.refusalText(e), true);
-			}
-
-			this.showFine(e);
-			this.refresh();
+			this.lead(e, ev, MapSceneDecor.snap(ScenePlanGeometry.sub(q, offset)));
 
 		};
 
@@ -8353,15 +9407,35 @@ class MapSceneDecor {
 		}
 
 		if(this.tracing !== null) {
-			this.carry(event);
-			this.canvas.style.cursor = 'crosshair';
+
+			const p = this.pick(event);
+			const over = this.overEnd(event, p);
+			const closing = (over === false && this.overStart(event, p));
+
+			// Sur le dernier point et sur le départ d'une ligne qui se ferme, la ligne se montre telle que le clic la terminera
+			if(closing) {
+				this.aimTrace(p, this.tracing.points[0]);
+			} else {
+				this.aimTrace(over ? null : p);
+			}
+
+			this.canvas.style.cursor = ((over && this.endable()) || (closing && this.tracing.e.bad === null)) ? 'pointer' : 'crosshair';
+
 		} else if(this.armed !== null) {
 			this.carry(event);
 		} else {
 			const e = this.target(event).e;
-			this.canvas.style.cursor = (e?.layer !== this.layers.active) ? '' : ((e.def.traced === true) ? 'pointer' : 'grab');
+			this.canvas.style.cursor = (e === null) ? '' : ((e.def.traced === true) ? 'pointer' : 'grab');
 		}
 
+	}
+
+	// La souris qui quitte le plan ou passe sur un bouton n'y vise plus de point. Un doigt levé quitte aussi le canevas, juste après le
+	// toucher dont le refus doit rester lisible
+	leave(event) {
+		if(this.active && this.tracing !== null && this.tracing.freehand === null && event.pointerType === 'mouse') {
+			this.aimTrace(null);
+		}
 	}
 
 	up(event) {
@@ -8380,7 +9454,7 @@ class MapSceneDecor {
 		}
 
 		if(this.tracing !== null) {
-			this.plot(event);
+			this.press(event);
 			return;
 		}
 
@@ -8453,6 +9527,9 @@ class MapSceneDecor {
 		const from = this.pick(event);
 		let moved = false;
 
+		// Les mares que celle-ci recouvre déjà : la tourner ou la rapetisser sur place reste permis
+		const soaked = this.elements.filter(other => other !== e && e.kit === 'mare' && other.kit === 'mare' && MapSceneDecor.touches(MapSceneDecor.footprint(e), MapSceneDecor.footprint(other)));
+
 		this.allowed = this.keep(e);
 
 		const move = ev => {
@@ -8490,7 +9567,7 @@ class MapSceneDecor {
 			this.finish(e, before, moved);
 		};
 
-		this.held = { e, before, end };
+		this.held = { e, before, end, soaked };
 
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
@@ -8501,12 +9578,14 @@ class MapSceneDecor {
 	// Fin d'un geste : l'élément reste à son dernier état permis, ou revient à celui d'avant le geste quand il n'en a eu aucun
 	finish(e, before, moved) {
 
+		const allowed = this.allowed;
+
 		this.hush();
 		this.fine.visible = false;
 		this.allowed = null;
 
 		if(moved && e.bad !== null) {
-			this.restore(e, before);
+			this.restore(e, allowed ?? before);
 		}
 
 		this.refresh();
@@ -8571,7 +9650,9 @@ class MapSceneDecor {
 	 * écrire, son retrait n'étant parti qu'à « Terminer ».
 	 *
 	 * Le décor par défaut enregistré au premier geste de la séance se défait en dernier, ligne par ligne, et redevient le défaut :
-	 * ses éléments déplacés ou retirés reviennent dans la scène sans rien écrire, puisque leurs lignes s'en vont avec lui.
+	 * ses éléments déplacés ou retirés reviennent dans la scène sans rien écrire, puisque leurs lignes s'en vont avec lui. Les éléments
+	 * posés pendant la séance se nomment avec lui : quand le paysage le couvrait tout entier, ce sont eux qui ont fait du plan celui de la
+	 * structure.
 	 */
 	cancel() {
 
@@ -8581,45 +9662,41 @@ class MapSceneDecor {
 
 		this.select(null);
 
-		const adopted = this.journal.find(operation => operation.type === 'adopt')?.elements ?? [];
+		// Un geste que « Défaire » a déjà défait n'est plus à défaire, et un terrain revient plus bas à celui de l'ouverture
+		const journal = this.journal.filter(operation => operation.undone !== true && operation.type !== 'terrain');
+		const adopted = journal.find(operation => operation.type === 'adopt')?.elements ?? [];
+		const posed = journal.filter(operation => operation.type === 'create').map(({ e }) => e);
 
-		for(const operation of this.journal.reverse()) {
-
-			const e = operation.e;
+		for(const operation of journal.reverse()) {
 
 			if(operation.type === 'adopt') {
-
-				this.unadopt(operation.elements);
-
-			} else if(operation.type === 'create') {
-
-				this.drop(e);
-				this.elements.splice(this.elements.indexOf(e), 1);
-				this.delete(e, false);
-
-			} else if(operation.type === 'update') {
-
-				this.restore(e, operation.before);
-
-				if(adopted.includes(e) === false) {
-					this.update(e, operation.after, operation.before, false);
-				}
-
+				this.unadopt(operation, posed);
 			} else {
-
-				this.build(e);
-				this.elements.push(e);
-
+				this.revert(operation, adopted.includes(operation.e) === false);
 			}
 
 		}
 
+		// Le défaut se rend à ses places : la réponse d'une écriture encore en route ne déplace plus ses éléments
+		adopted.forEach(e => {
+
+			// Supprimé par une autre fenêtre (`vanish()`), il est encore du décor par défaut
+			if(this.elements.includes(e) === false) {
+				this.build(e);
+				this.elements.push(e);
+			}
+
+			e.writes = {};
+			e.home = this.describe(e);
+
+		});
+
 		this.journal = [];
 		this.removals = [];
-		this.chooseTerrain(this.terrainOpening);
+		this.chooseTerrain(this.terrainOpening, false);
 
 		for(const [id, terrain] of this.zoneTerrainOpening) {
-			this.chooseAreaTerrain({ id }, terrain);
+			this.chooseAreaTerrain({ id }, terrain, false);
 		}
 
 		this.setMode(false);
@@ -8627,10 +9704,107 @@ class MapSceneDecor {
 	}
 
 	/**
+	 * « Défaire » : le tracé en cours perd son dernier geste, comme avec Échap, ce qu'on tient se lâche, sinon le dernier geste de la
+	 * séance se défait. Son calque redevient l'actif et l'élément rendu se choisit, pour que le retour se voie. L'adoption du décor par
+	 * défaut reste : la rendre attend la réponse du serveur, et un geste fait entre-temps s'écrirait sur un décor qui s'en va. Seul
+	 * « Annuler », qui ferme la séance, la défait.
+	 */
+	undo() {
+
+		if(this.active === false) {
+			return;
+		}
+
+		if(this.tracing !== null) {
+			this.stepBack();
+			return;
+		}
+
+		if(this.letGo()) {
+			return;
+		}
+
+		const operation = this.lastGesture();
+
+		if(operation === undefined) {
+			return;
+		}
+
+		if(operation.type === 'terrain') {
+
+			if(operation.zone === null) {
+				this.chooseTerrain(operation.before, false, operation);
+			} else {
+				this.chooseAreaTerrain({ id: operation.zone }, operation.before, false, operation);
+			}
+
+			return;
+
+		}
+
+		const e = operation.e;
+
+		if(e.layer !== this.layers.active) {
+			this.layers.pick(e.layer);
+		}
+
+		this.select(null);
+
+		if(operation.type === 'create') {
+			this.journal.find(({ type }) => type === 'adopt')?.withdrawn.push(e);
+		} else if(operation.type === 'delete') {
+			this.journal = this.journal.filter(item => item !== operation);
+			this.removals = this.removals.filter(item => item !== e);
+		}
+
+		this.revert(operation, true);
+		this.select((operation.type === 'create') ? null : e);
+
+	}
+
+	// Le dernier geste que « Défaire » a encore à défaire
+	lastGesture() {
+		return this.journal.findLast(operation => operation.type !== 'adopt' && operation.undone !== true);
+	}
+
+	/**
+	 * Un geste sur un élément se défait dans la scène, et en base par la route qui le défait. Un retrait n'y est pas parti (`delete()`).
+	 * `written` est faux pour un élément du défaut que « Annuler » rend avec son adoption.
+	 */
+	revert(operation, written) {
+
+		const e = operation.e;
+
+		if(operation.type === 'create') {
+
+			this.drop(e);
+			this.elements.splice(this.elements.indexOf(e), 1);
+			this.delete(e, false, operation);
+
+		} else if(operation.type === 'update') {
+
+			this.restore(e, { ...this.describe(e), ...MapSceneDecor.writtenBy(operation.before, MapSceneDecor.routeOf(operation)) });
+
+			if(written) {
+				this.update(e, operation.after, operation.before, false, operation);
+			}
+
+		} else {
+
+			this.build(e);
+			this.elements.push(e);
+			this.queueWalk();
+
+		}
+
+	}
+
+	/**
 	 * Ce que la scène remontée par `MapScene.restart()` reprend du décor (`resume()`) : la carte des calques et, pendant la pose, la
 	 * séance, que « Annuler » défait encore après la remontée. Le geste en cours se lâche, comme au premier « Annuler ». La scène se
-	 * relit derrière toutes les écritures de la séance : chaque élément s'y retrouve par son id. Les retraits sortent de la séance
-	 * ici, sans quoi la fermeture de la scène les enverrait (`dispose()`) et « Annuler » ne pourrait plus les rendre.
+	 * relit derrière toutes les écritures de la séance : chaque élément s'y retrouve par son id. Ceux que l'adoption a laissés de côté
+	 * (`hidden`) n'ont pas de ligne où se relire, et y passent tels quels. Les retraits sortent de la séance ici, sans quoi la fermeture de
+	 * la scène les enverrait (`dispose()`) et « Annuler » ne pourrait plus les rendre.
 	 */
 	suspend() {
 
@@ -8651,7 +9825,15 @@ class MapSceneDecor {
 			session: {
 				family: this.family,
 				selected: this.selected?.id ?? null,
-				journal: this.journal.map(({ e, elements, ...operation }) => (operation.type === 'adopt') ? { ...operation, ids: elements.map(adopted => adopted.id) } : { ...operation, id: e.id }),
+				journal: this.journal.map(({ e, elements, withdrawn, ...operation }) => {
+					if(operation.type === 'adopt') {
+						return { ...operation, ids: elements.map(adopted => adopted.id), withdrawn: withdrawn.map(({ id }) => ({ id })) };
+					} else if(operation.type === 'terrain') {
+						return operation;
+					} else {
+						return { ...operation, id: e.id };
+					}
+				}),
 				removals,
 				terrain: this.terrainOpening,
 				zoneTerrains: [...this.zoneTerrainOpening]
@@ -8681,8 +9863,16 @@ class MapSceneDecor {
 		const found = ids => ids.filter(id => byId.has(id)).map(id => byId.get(id));
 
 		this.journal = session.journal
-			.filter(operation => operation.type === 'adopt' || byId.has(operation.id))
-			.map(({ id, ids, ...operation }) => (operation.type === 'adopt') ? { ...operation, elements: found(ids) } : { ...operation, e: byId.get(id) });
+			.filter(operation => ['adopt', 'terrain'].includes(operation.type) || byId.has(operation.id))
+			.map(({ id, ids, ...operation }) => {
+				if(operation.type === 'adopt') {
+					return { ...operation, elements: found(ids) };
+				} else if(operation.type === 'terrain') {
+					return operation;
+				} else {
+					return { ...operation, e: byId.get(id) };
+				}
+			});
 
 		this.removals = found(session.removals);
 
@@ -8704,9 +9894,9 @@ class MapSceneDecor {
 	 * Les écritures partent l'une après l'autre, dans l'ordre des gestes : un déplacement attend l'id de l'élément que sa pose
 	 * attend encore. `body` se lit au départ de la requête ; il rend null quand l'élément n'a jamais eu d'id, et rien ne part.
 	 * Un refus du serveur se résout sans id, comme une requête qui n'aboutit pas : la promesse rend alors null. `read` tire de la
-	 * réponse ce que la route rend, l'id d'un élément par défaut.
+	 * réponse ce que la route rend, l'id d'un élément par défaut. Un élément qu'une autre fenêtre a supprimé rend `missing`.
 	 */
-	send(route, body, read = json => (typeof json?.id === 'number') ? json.id : null) {
+	send(route, body, read = json => (typeof json?.id === 'number') ? json.id : null, missing = null) {
 
 		const sent = this.queue.then(() => {
 
@@ -8721,11 +9911,11 @@ class MapSceneDecor {
 				return null;
 			}
 
-			return new Ajax.Query(this.sheet)
+			const query = new Ajax.Query(this.sheet)
 				.url('/map/decor:'+ route)
-				.body({ structure: this.sheet.dataset.structure, ...values })
-				.fetch()
-				.then(read, () => null);
+				.body({ structure: this.sheet.dataset.structure, ...values });
+
+			return query.fetch().then(read, () => (query.status === 404) ? missing : null);
 
 		});
 
@@ -8733,6 +9923,127 @@ class MapSceneDecor {
 		this.queue = sent.catch(() => null);
 
 		return sent;
+
+	}
+
+	// Ce que chaque route écrit d'un état décrit
+	static WRITTEN = {
+		doUpdatePosition: ['p', 'trace', 'angle', 'size', 'wide'],
+		doUpdateEnclosure: ['model', 'hedge', 'gate'],
+		doUpdatePipe: ['diameter', 'laying'],
+		terrain: ['grass', 'soil', 'meadow']
+	};
+
+	static writtenBy(state, route) {
+		return Object.fromEntries(MapSceneDecor.WRITTEN[route].map(key => [key, state[key]]));
+	}
+
+	// Un geste change la place ou la largeur, ou bien le modèle, la haie ou le portail, qui ont leur route : jamais les deux à la fois
+	static routeOf({ type, before, after }) {
+
+		if(type === 'terrain') {
+			return 'terrain';
+		} else if(after.model !== before.model || after.hedge !== before.hedge || after.gate !== before.gate) {
+			return 'doUpdateEnclosure';
+		} else if(after.diameter !== before.diameter || after.laying !== before.laying) {
+			return 'doUpdatePipe';
+		} else {
+			return 'doUpdatePosition';
+		}
+
+	}
+
+	/**
+	 * Une écriture entre dans la file. `owner`, un élément ou un terrain (`ground()`), garde dans `stored` ce que la base porte de lui,
+	 * que chaque réponse tient à jour, et dans `writes` la dernière écriture de chaque route, qui seule décide de ce que la scène montre.
+	 * Le geste `undone` qu'elle défait reste au journal jusqu'à sa réponse : refusé, il y retrouve sa place.
+	 */
+	depart(owner, route, before, undone) {
+
+		const turn = {};
+
+		owner.stored ??= { ...before };
+		owner.writes = { ...owner.writes, [route]: turn };
+
+		if(undone !== null) {
+			undone.undone = true;
+			undone.turn = turn;
+		}
+
+		return turn;
+
+	}
+
+	/**
+	 * La réponse d'une écriture : `accepted`, la base porte `after`, sinon elle garde `stored`. Rend ce que la scène doit reprendre, null
+	 * quand elle montre déjà la base ou qu'une écriture plus récente décidera.
+	 */
+	settleWrite(owner, { route, turn, after, operation, undone, accepted }) {
+
+		const keys = MapSceneDecor.WRITTEN[route];
+		const same = item => ['update', 'terrain'].includes(item.type) && (item.e ?? this.ground(item.zone)) === owner && MapSceneDecor.routeOf(item) === route;
+
+		// L'adoption a pu enregistrer l'élément là où le geste l'a mené (`adopt()`) : refusé derrière elle, il n'a rien perdu
+		if(accepted || keys.every(key => owner.stored[key] === after[key])) {
+
+			Object.assign(owner.stored, MapSceneDecor.writtenBy(after, route));
+
+			// Un geste dont le retour a été refusé n'est plus dans l'état qu'une écriture plus récente a posé
+			this.journal = this.journal.filter(item => item !== undone && (item.refused === true && same(item)) === false);
+
+			return null;
+
+		}
+
+		// Une page figée ne sait plus ce que la base porte
+		if(this.frozen !== null) {
+			return null;
+		}
+
+		let shown = null;
+
+		if(undone !== null) {
+			undone.refused = true;
+		} else if(this.journal.includes(operation)) {
+
+			const later = this.journal.slice(this.journal.indexOf(operation) + 1).filter(same);
+
+			this.journal = this.journal.filter(item => item !== operation);
+
+			// Le geste suivant repart de l'état d'avant celui qui n'a pas eu lieu, et n'est plus un geste s'il y revient. Défait
+			// entre-temps, il a rendu cet état à celui qui le suit
+			for(const next of later) {
+
+				Object.assign(next.before, MapSceneDecor.writtenBy(operation.before, route));
+
+				if(keys.every(key => next.before[key] === next.after[key])) {
+					this.journal = this.journal.filter(item => item !== next);
+				}
+
+				if(next.undone !== true) {
+					break;
+				}
+
+				// Aucun geste ne le suit : la scène montre encore l'état refusé
+				if(next.turn === owner.writes[route]) {
+					shown = MapSceneDecor.writtenBy(next.before, route);
+				}
+
+			}
+
+		}
+
+		// Retiré de la scène par « Défaire », l'élément attend la réponse de son retrait
+		if(owner.writes[route] !== turn || this.journal.some(item => item.type === 'create' && item.undone === true && item.e === owner)) {
+			return shown;
+		}
+
+		this.journal.filter(item => item.refused === true && same(item)).forEach(item => {
+			item.undone = false;
+			item.refused = false;
+		});
+
+		return MapSceneDecor.writtenBy(owner.stored, route);
 
 	}
 
@@ -8842,11 +10153,8 @@ class MapSceneDecor {
 
 		}
 
-		const model = this.baked.index.models.pont;
-		const foot = model.anchors.arche[0];
-		const cuts = { key: model.anchors.cle[0], foot, post: model.anchors.borne[0], end: model.box[1][0] };
-		const ramps = (model.box[1][0] - model.box[0][0]) - 2 * foot;
-		const crossings = D.crossings(walked, streams, ramps);
+		const cuts = this.bridgeCuts();
+		const crossings = D.crossings(walked, streams, cuts.ramps);
 
 		if(crossings.length === 0) {
 
@@ -8858,6 +10166,40 @@ class MapSceneDecor {
 
 		}
 
+		this.bridges = new THREE.Mesh(this.raise(crossings, cuts), this.material);
+		this.bridges.castShadow = true;
+		this.bridges.receiveShadow = true;
+		this.bridges.customDepthMaterial = this.depthMaterial;
+
+		this.parent.add(this.bridges);
+		this.changed();
+
+		return crossings;
+
+	}
+
+	/**
+	 * Les cotes du modèle `pont` sur son axe (`shapeBridge()`), et la longueur de ses deux rampes.
+	 */
+	bridgeCuts() {
+
+		const model = this.baked.index.models.pont;
+		const foot = model.anchors.arche[0];
+
+		return { key: model.anchors.cle[0], foot, post: model.anchors.borne[0], end: model.box[1][0], ramps: (model.box[1][0] - model.box[0][0]) - 2 * foot };
+
+	}
+
+	/**
+	 * Les ponts des croisements `crossings` (`crossings()`), d'une seule géométrie : ceux du décor (`bridge()`) et ceux que le paysage
+	 * pose où l'une de ses routes ou l'un de ses cours d'eau est en jeu (`MapSceneLandscape.span()`). Écrit dans chacun le profil `deck`
+	 * de son tablier et son repère `place`.
+	 */
+	raise(crossings, cuts = this.bridgeCuts()) {
+
+		const THREE = this.THREE;
+		const D = MapSceneDecor;
+		const model = this.baked.index.models.pont;
 		const water = new THREE.Color(D.STREAM.at(-1)[2]);
 		const deck = new THREE.Color(D.BRIDGE_DECK);
 		const value = new THREE.Color();
@@ -8891,7 +10233,15 @@ class MapSceneDecor {
 			const shift = (width - D.BRIDGE_ACROSS) / 2;
 
 			D.shapeBridge(piece.attributes.position.array, cuts, chord, shift, crossing.ramp);
-			piece.computeVertexNormals();
+
+			// Sur le relief, le pont se pose à la plus haute des deux berges, pour que l'arche ne s'enfonce pas d'un côté, et chaque rampe
+			// rejoint le sol de son bout, sous une route peinte dans le sol, ou sur le tracé que le décor y a posé
+			const reach = chord / 2 + (cuts.end - cuts.foot) * crossing.ramp;
+			const ground = (x, z = 0) => this.geometry.height(crossing.point.x + crossing.axis.x * x + crossing.axis.n * z, crossing.point.n + crossing.axis.n * x - crossing.axis.x * z);
+			const bank = Math.max(ground(-chord / 2), ground(chord / 2));
+			const ends = [-1, 1].map(side => Math.min(...[-1, 0, 1].map(edge => ground(side * reach, edge * width / 2))) - bank - ((crossing.element.painted === true) ? D.BRIDGE_SILL : 0));
+			const settle = x => ends[(x < 0) ? 0 : 1] * Math.max(0, (Math.abs(x) - chord / 2) / (reach - chord / 2));
+			const settled = positions => { for(let i = 0; i < positions.length; i += 3) positions[i + 1] += settle(positions[i]); return positions; };
 
 			// Le tablier, reconnu à sa couleur comme le feuillage d'un arbre, prend celle de la chaussée, et son dessus donne au
 			// marquage la hauteur du pont tout du long
@@ -8914,7 +10264,12 @@ class MapSceneDecor {
 			crossing.deck = [...heights].sort(([first], [second]) => first - second);
 
 			// Les pierres de taille, toutes de la couleur du modèle, tournées vers le dehors de leur mur
-			const laid = D.layBridgeStones(stone, cuts, chord, shift, crossing.ramp, crossing.deck);
+			const laid = settled(D.layBridgeStones(stone, cuts, chord, shift, crossing.ramp, crossing.deck));
+
+			settled(position.array);
+			piece.computeVertexNormals();
+			crossing.deck = crossing.deck.map(([x, y]) => [x, y + settle(x)]);
+
 			const stones = new THREE.BufferGeometry();
 
 			stones.setAttribute('position', new THREE.Float32BufferAttribute(laid, 3));
@@ -8935,29 +10290,49 @@ class MapSceneDecor {
 			sheet.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: 6 }, () => [water.r, water.g, water.b]).flat(), 3));
 			this.mark(sheet, 0);
 
-			// Le repère du pont : x le long du chemin, que la scène porte en (x, -n). Sur le relief, il se pose à la plus haute des deux
-			// berges, pour que l'arche ne s'enfonce pas d'un côté
-			const banks = [-1, 1].map(side => ScenePlanGeometry.add(crossing.point, ScenePlanGeometry.mul(crossing.axis, side * chord / 2)));
-			const bank = Math.max(...banks.map(q => this.geometry.height(q.x, q.n)));
+			// Le courant passe sous l'arche dans le sens du cours, dont la direction en z du pont est l'opposé de sa part à droite de l'axe
+			const toward = (crossing.flow.x * crossing.axis.n - crossing.flow.n * crossing.axis.x) * this.current(crossing.stream, crossing.stream.path);
+			const across = half * crossing.sine;
+			this.wet(sheet, D.SEASON_WATER, i => [[-1, 1, 1, -1, 1, -1][i] * width / 2, [-1, -1, 1, -1, 1, 1][i] * across, across, Math.sign(toward) * D.PACE]);
+
+			// Les ornières d'un chemin de terre peint dans le sol, qui passent sur le tablier où le sol les laisse
+			const ruts = [];
+
+			if(crossing.element.painted === true && crossing.element.def.marked !== true && crossing.track > 2 * D.RUTS.from) {
+
+				const dark = paint.clone().multiplyScalar(1 - D.RUTS.dark), tint = [], along = crossing.deck.map(([x, y]) => [x, y + .015]);
+
+				const strip = [], put = ([x, y], z, color) => { strip.push(x, y, z); tint.push(color.r, color.g, color.b); };
+
+				for(const side of [-1, 1]) for(let i = 1; i < along.length; i++) for(const [out, from, to] of [[-1, paint, dark], [0, dark, paint]]) {
+					const [near, far] = [out, out + 1].map(k => side * D.RUTS.at + k * D.RUTS.half), [a, b] = [along[i - 1], along[i]];
+					put(a, near, from), put(a, far, to), put(b, far, to), put(a, near, from), put(b, far, to), put(b, near, from);
+				}
+
+				const worn = new THREE.BufferGeometry();
+
+				worn.setAttribute('position', new THREE.Float32BufferAttribute(strip, 3));
+				worn.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+				worn.computeVertexNormals();
+				this.mark(worn, 0);
+				ruts.push(worn);
+
+			}
+
+			// Le repère du pont : x le long du chemin, que la scène porte en (x, -n)
 			const place = new THREE.Matrix4().makeRotationY(Math.atan2(crossing.axis.n, crossing.axis.x)).setPosition(crossing.point.x, bank, -crossing.point.n);
 
 			crossing.place = place;
 
-			return [piece, stones, sheet].map(geometry => geometry.applyMatrix4(place));
+			return [piece, stones, sheet, ...ruts].map(geometry => geometry.applyMatrix4(place));
 
 		});
 
-		this.bridges = new THREE.Mesh(this.addons.mergeGeometries(pieces), this.material);
-		this.bridges.castShadow = true;
-		this.bridges.receiveShadow = true;
-		this.bridges.customDepthMaterial = this.depthMaterial;
+		const geometry = this.addons.mergeGeometries(pieces);
 		pieces.forEach(piece => piece.dispose());
 		body.dispose();
 
-		this.parent.add(this.bridges);
-		this.changed();
-
-		return crossings;
+		return geometry;
 
 	}
 
@@ -9166,7 +10541,10 @@ class MapSceneDecor {
 		if(journaled) {
 			this.adopt();
 			this.journal.push(operation);
+			this.refresh();
 		}
+
+		e.stored = { ...state };
 
 		this.queueWalk();
 
@@ -9196,6 +10574,19 @@ class MapSceneDecor {
 				// Retiré avant le refus, l'élément n'a plus de ligne à retirer ni de place où revenir à « Annuler »
 				this.journal = this.journal.filter(item => item !== operation && item.e !== e);
 				this.removals = this.removals.filter(item => item !== e);
+
+				const gestures = this.journal.filter(item => item.type !== 'terrain');
+				const [adoption] = gestures;
+
+				// L'adoption d'un défaut masqué tout entier n'a rien écrit : sans la pose qui devait faire du plan celui de la structure, le
+				// défaut est encore le sien. Une pose enregistrée puis défaite l'a fait
+				if(gestures.length === 1 && adoption.type === 'adopt' && adoption.elements.length === 0 && adoption.withdrawn.every(item => item.id === null)) {
+					this.journal = this.journal.filter(item => item !== adoption);
+					this.giveDefault(adoption);
+				}
+
+				this.refresh();
+
 				return;
 
 			}
@@ -9217,10 +10608,10 @@ class MapSceneDecor {
 
 	}
 
-	update(e, before, after, journaled) {
+	// `undone` est le geste que l'écriture défait, null pour un geste neuf
+	update(e, before, after, journaled, undone = null) {
 
-		// Un geste change la place ou la largeur, ou bien le modèle, la haie ou le portail, qui ont leur route : jamais les deux à la fois
-		const route = (after.model !== before.model || after.hedge !== before.hedge || after.gate !== before.gate) ? 'doUpdateEnclosure' : ((after.diameter !== before.diameter || after.laying !== before.laying) ? 'doUpdatePipe' : 'doUpdatePosition');
+		const route = MapSceneDecor.routeOf({ before, after });
 
 		// `doUpdatePosition` réécrit chaque point du tracé par `coordinates()`, qui ôterait à celui d'un ilot absent de la saison le
 		// décalage d'un autre (`adrift()`) : quel que soit le geste qui l'appelle, une telle écriture déplacerait le tracé sans le montrer
@@ -9233,7 +10624,10 @@ class MapSceneDecor {
 		if(journaled) {
 			this.adopt();
 			this.journal.push(operation);
+			this.refresh();
 		}
+
+		const turn = this.depart(e, route, before, undone);
 
 		this.queueWalk();
 
@@ -9242,19 +10636,30 @@ class MapSceneDecor {
 
 		e.weighed = this.cost(e);
 
-		this.send(route, () => (e.id === null) ? null : { id: e.id, ...values() }).then(id => {
+		this.send(route, () => (e.id === null) ? null : { id: e.id, ...values() }, undefined, 'missing').then(id => {
 
 			// La scène a pu se fermer pendant la requête
 			if(this.closed) {
 				return;
 			}
 
-			if(id === null && e.root !== null && journaled) {
-				this.restore(e, before);
-				e.weighed = this.cost(e);
-				this.journal = this.journal.filter(item => item !== operation);
+			if(id === 'missing') {
+				// Une écriture d'avant « Annuler » ne retire rien au décor par défaut qu'il a rendu
+				if(turn === e.writes[route]) {
+					this.vanish(e);
+				}
+
+				return;
+			}
+
+			const state = this.settleWrite(e, { route, turn, after, operation, undone, accepted: id !== null });
+
+			if(state !== null) {
+				this.giveBack(e, state);
+			}
+
+			if(id === null) {
 				this.refresh();
-				this.queueWalk();
 			}
 
 		});
@@ -9262,11 +10667,63 @@ class MapSceneDecor {
 	}
 
 	/**
+	 * Une autre fenêtre a supprimé l'élément : il quitte la scène avec ses gestes, comme ceux d'un calque supprimé (`removeLayer()`), sans
+	 * quoi « Défaire » le redemanderait au serveur à chaque essai. Il garde sa place d'avant la séance, où « Annuler » le remet avec le
+	 * décor par défaut.
+	 */
+	vanish(e) {
+
+		if(this.held?.e === e || this.tracing?.e === e) {
+			this.letGo();
+		}
+
+		this.journal.filter(item => item.type === 'update' && item.e === e).reverse().forEach(item => Object.assign(e, MapSceneDecor.writtenBy(item.before, MapSceneDecor.routeOf(item))));
+
+		if(this.elements.includes(e)) {
+			this.drop(e);
+			this.elements.splice(this.elements.indexOf(e), 1);
+		}
+
+		if(this.selected === e) {
+			this.select(null);
+		}
+
+		this.journal = this.journal.filter(item => item.e !== e);
+		this.removals = this.removals.filter(item => item !== e);
+		this.refresh();
+		this.queueWalk();
+
+	}
+
+	// L'élément reprend `state`, ce que la base porte de lui. Un geste en cours sur lui se lâche d'abord : il repart d'un état refusé
+	giveBack(e, state) {
+
+		if(this.held?.e === e || this.tracing?.e === e) {
+			this.letGo();
+		}
+
+		// Retiré pendant la séance, il reviendra dans cet état
+		if(e.root === null) {
+			Object.assign(e, state);
+			Object.assign(this.journal.find(item => item.type === 'delete' && item.e === e)?.before ?? {}, state);
+			return;
+		}
+
+		this.restore(e, { ...this.describe(e), ...state });
+		// L'adoption qui échoue avec ce geste a rendu le défaut avant que l'élément ne revienne : le paysage l'a jugé là où il était poussé
+		this.cover(this.covering);
+		e.weighed = this.cost(e);
+		this.queueWalk();
+
+	}
+
+	/**
 	 * Un élément retiré pendant la séance quitte la scène, mais sa ligne ne part qu'à « Terminer » (`sendRemovals()`) : « Annuler »
 	 * le remet en scène sous son id, sans rien écrire. L'état noté au retrait est celui de la base, d'où repart un enclos que
-	 * `fence()` reprend. Le retrait d'un élément posé, quand « Annuler » défait la séance, part aussitôt.
+	 * `fence()` reprend. Le retrait d'un élément posé, quand « Annuler » défait la séance ou « Défaire » le geste `undone`, part aussitôt ;
+	 * refusé, l'élément revient tel que la base le porte.
 	 */
-	delete(e, journaled) {
+	delete(e, journaled, undone = null) {
 
 		this.queueWalk();
 
@@ -9274,10 +10731,53 @@ class MapSceneDecor {
 			this.adopt();
 			this.journal.push({ type: 'delete', e, before: this.describe(e) });
 			this.removals.push(e);
+			this.refresh();
 			return;
 		}
 
-		this.send('doDelete', () => (e.id === null) ? null : { id: e.id });
+		if(undone !== null) {
+			undone.undone = true;
+		}
+
+		this.send('doDelete', () => (e.id === null) ? null : { id: e.id }, undefined, 'missing').then(id => {
+
+			// La scène a pu se fermer pendant la requête
+			if(this.closed) {
+				return;
+			}
+
+			if(id !== null) {
+				this.journal = this.journal.filter(item => item.e !== e);
+				return;
+			}
+
+			if(e.id === null || this.frozen !== null) {
+				return;
+			}
+
+			this.journal.filter(item => item === undone || (item.e === e && item.refused === true)).forEach(item => {
+				item.undone = false;
+				item.refused = false;
+			});
+
+			Object.assign(e, e.stored);
+			this.comeBack(e);
+
+		});
+
+	}
+
+	// Un élément dont le retrait est refusé revient dans la scène, sauf si son calque, son bâtiment ou son modèle importé l'a emporté
+	comeBack(e) {
+
+		if(this.layers.of(e.layer) !== e.layer || (e.building !== null && this.buildings.has(e.building) === false) || (e.object !== null && this.objects.has(e.object) === false)) {
+			return;
+		}
+
+		this.build(e);
+		this.elements.push(e);
+		this.refresh();
+		this.queueWalk();
 
 	}
 
@@ -9294,7 +10794,7 @@ class MapSceneDecor {
 
 		for(const e of removals) {
 
-			this.send('doDelete', () => (e.id === null) ? null : { id: e.id }).then(id => {
+			this.send('doDelete', () => (e.id === null) ? null : { id: e.id }, undefined, 'missing').then(id => {
 
 				// La scène a pu se fermer pendant la requête
 				if(this.closed) {
@@ -9302,10 +10802,7 @@ class MapSceneDecor {
 				}
 
 				if(id === null && (e.id !== null || this.fallback.includes(e))) {
-					this.build(e);
-					this.elements.push(e);
-					this.refresh();
-					this.queueWalk();
+					this.comeBack(e);
 				}
 
 			});
@@ -9316,22 +10813,15 @@ class MapSceneDecor {
 
 	/**
 	 * Le décor par défaut (`MapSceneDecorDefault`), tant que la structure n'a pas son propre décor, même vidé depuis. Il se tire une
-	 * fois, après les pancartes et l'enseigne qu'il évite et face à l'œil d'ouverture `eye`, et reste en scène pendant la pose.
-	 * `boards` est la liste des pancartes (`MapSceneBoards.boards`), `sign` l'emprise de l'enseigne, vides quand la scène n'en pose
-	 * pas.
+	 * fois, face à l'œil d'ouverture `eye`, avant les pancartes et l'enseigne qui l'évitent, et reste en scène pendant la pose.
 	 */
-	byDefault(plan, { boards, sign, eye }) {
-
-		// Les pancartes des jardins, que les outils de l'élément choisi ne couvrent pas, et l'emprise de l'enseigne, que le mot ne
-		// couvre pas
-		this.boards = boards;
-		this.sign = sign;
+	byDefault(plan, eye) {
 
 		if(plan.decorAdopted) {
 			return;
 		}
 
-		const drawn = new MapSceneDecorDefault({ decor: this, plan, geometry: this.geometry, boards, sign, eye }).draw();
+		const drawn = new MapSceneDecorDefault({ decor: this, plan, geometry: this.geometry, eye }).draw();
 
 		this.fallback = drawn.filter(e => this.reachable(plan.decorReach, e));
 		drawn.filter(e => this.fallback.includes(e) === false).forEach(e => this.drop(e));
@@ -9376,6 +10866,10 @@ class MapSceneDecor {
 	 * Au premier geste sur un décor par défaut, il devient celui de la structure : tous ses éléments s'enregistrent d'un bloc, tels
 	 * qu'ils sont posés, avant le geste qui attend leurs ids dans la file. Le serveur refuse si une autre fenêtre a déjà donné son
 	 * décor à la structure : la séance se défait sans rien écrire (`freeze()`).
+	 *
+	 * La structure adopte ce qu'elle voit : ceux que le paysage couvre quittent la scène sans s'enregistrer, sans quoi ils surgiraient au
+	 * milieu d'une route au geste même, ou à la page suivante. S'il les couvre tous, le serveur n'a rien à enregistrer, et la pose qui
+	 * suit fait d'elle-même du plan celui de la structure (`DecorLib::create()`).
 	 */
 	adopt() {
 
@@ -9383,16 +10877,29 @@ class MapSceneDecor {
 			return;
 		}
 
-		const elements = this.fallback;
-		const operation = { type: 'adopt', elements };
+		const hidden = this.fallback.filter(e => this.covered.has(e));
+		const elements = this.fallback.filter(e => hidden.includes(e) === false);
+		// `withdrawn` retient ce que « Défaire » retire : « Annuler » le nomme encore pour rendre le défaut (`unadopt()`)
+		const operation = { type: 'adopt', elements, hidden, withdrawn: [] };
 
 		this.fallback = [];
 		this.journal.push(operation);
 
+		hidden.forEach(e => this.drop(e));
+		this.elements = this.elements.filter(e => hidden.includes(e) === false);
+
+		if(elements.length === 0) {
+			return;
+		}
+
 		// Les places se lisent au départ de la requête, comme celles d'une pose : le geste qui suit a déjà pu en déplacer une
+		let states = [];
+
 		const values = () => {
 
-			const positions = elements.map(e => this.position(e, this.describe(e)));
+			states = elements.map(e => this.describe(e));
+
+			const positions = elements.map((e, index) => this.position(e, states[index]));
 
 			return {
 				structure: this.sheet.dataset.structure,
@@ -9423,25 +10930,50 @@ class MapSceneDecor {
 			// sans rien écrire, et le suivant retente l'adoption
 			if(ids === null) {
 				this.journal = this.journal.filter(item => item !== operation);
-				this.fallback = elements;
+				this.giveDefault(operation);
 				return;
 			}
 
-			elements.forEach((e, index) => e.id = ids[index]);
+			// La route n'enregistre d'un élément que sa place, là où le geste qui adopte l'a mené
+			elements.forEach((e, index) => {
+				const { p, angle, size } = states[index];
+				e.id = ids[index];
+				e.stored = { ...(e.stored ?? states[index]), p, angle, size };
+			});
 
 		});
 
 	}
 
 	/**
-	 * Annuler défait l'adoption de la séance : la structure retrouve le décor par défaut, ses éléments perdent leur ligne et
-	 * leur id. Une adoption qui n'a rien écrit, refusée ou partie d'une page figée, se défait sans requête. Le serveur refuse si
-	 * une autre fenêtre a posé un élément entre-temps, et un échec laisse la base inconnue : la page se fige dans les deux cas,
-	 * puisque la scène vient de rendre au défaut des places que la base n'a peut-être pas suivies.
+	 * Le décor par défaut n'est pas, ou plus, celui de la structure : il redevient entier dans la scène, avec ceux que l'adoption a laissés de
+	 * côté, que le paysage masque encore s'il est allumé. Une adoption qui échoue une fois « Annuler » demandé l'a déjà rendu.
 	 */
-	unadopt(elements) {
+	giveDefault({ elements, hidden }) {
 
-		const values = () => elements.some(e => e.id !== null) ? { structure: this.sheet.dataset.structure, id: elements.filter(e => e.id !== null).map(e => e.id) } : null;
+		for(const e of hidden.filter(e => this.elements.includes(e) === false)) {
+			this.build(e);
+			this.elements.push(e);
+		}
+
+		this.fallback = [...elements, ...hidden];
+		this.cover(this.covering);
+
+	}
+
+	/**
+	 * Annuler défait l'adoption de la séance : la structure retrouve le décor par défaut, ses éléments perdent leur ligne et
+	 * leur id. `posed` est ce que la séance a posé, que le serveur ne prend pas alors pour la pose d'une autre fenêtre, comme ce que
+	 * « Défaire » a retiré (`withdrawn`), seul à nommer quand le paysage couvrait tout le défaut. Une adoption qui
+	 * n'a rien écrit, refusée ou partie d'une page figée, se défait sans requête. Le serveur refuse si une autre fenêtre a posé un élément
+	 * entre-temps, et un échec laisse la base inconnue : la page se fige dans les deux cas, puisque la scène vient de rendre au défaut des
+	 * places que la base n'a peut-être pas suivies.
+	 */
+	unadopt(operation, posed) {
+
+		const added = [...new Set([...posed, ...operation.withdrawn])];
+		const ids = () => [...operation.elements, ...added].filter(e => e.id !== null).map(e => e.id);
+		const values = () => (ids().length > 0) ? { structure: this.sheet.dataset.structure, id: ids() } : null;
 		const read = json => MapSceneDecor.failNames(json).includes('Decor::structure.unadopted') ? 'refused' : ((MapSceneDecor.failNames(json).length === 0) ? 'done' : null);
 
 		this.send('doUnadopt', values, read).then(result => {
@@ -9456,15 +10988,23 @@ class MapSceneDecor {
 				return;
 			}
 
-			if(result === null && elements.some(e => e.id !== null)) {
+			if(result === null && ids().length > 0) {
 				this.frozen = this.sheet.dataset.unrestored;
 				Lime.Alert.showStaticError(this.frozen);
 				return;
 			}
 
-			elements.forEach(e => e.id = null);
+			operation.elements.forEach(e => {
+				e.id = null;
+				// Un geste fait depuis « Annuler », refusé faute de ligne, y ramène l'élément
+				e.stored = e.home;
+			});
 
-			this.fallback = elements;
+			// Un retrait refusé juste avant avait rendu l'élément à la scène : sa ligne vient de partir avec le reste
+			this.elements.filter(e => added.includes(e)).forEach(e => this.drop(e));
+			this.elements = this.elements.filter(e => added.includes(e) === false);
+
+			this.giveDefault(operation);
 			this.queueWalk();
 
 		});
@@ -9746,6 +11286,7 @@ class MapSceneDecor {
 			this.say.element.remove();
 			this.handles.forEach(handle => handle.element.remove());
 			this.unpoint.element.remove();
+			this.ending.element.remove();
 
 			if(this.grid !== null) {
 				this.grid.geometry.dispose();
@@ -9753,7 +11294,6 @@ class MapSceneDecor {
 			}
 
 			this.outline.geometry.dispose();
-			this.outline.children[0].geometry.dispose();
 
 		}
 
@@ -9766,10 +11306,360 @@ class MapSceneDecor {
 		this.rippleGeometry.dispose();
 		this.xray.dispose();
 		this.layers.dispose();
-		this.sayAway?.element.remove();
-		clearTimeout(this.noticeAway);
 		this.material.dispose();
 		this.depthMaterial.dispose();
+
+	}
+
+}
+
+/**
+ * Un trait au sol, de largeur constante à l'écran et cerné d'une couleur contraire : les parcelles et les jardins du calque
+ * (`MapSceneLimits`), et le tour de ce qu'on a choisi dans la pose (`MapSceneDecor`). Une ligne de WebGL fait un pixel quoi qu'on
+ * demande : chaque segment est ici un rectangle que le nuanceur élargit à ses pixels.
+ *
+ * Tous les contours d'un trait tiennent en un seul appel de dessin, les cernes d'abord et les traits ensuite : deux contours qui se
+ * touchent partagent leur cerne au lieu de se couvrir l'un l'autre.
+ */
+class MapSceneStroke {
+
+	// La largeur du trait et ce dont son cerne le déborde de chaque côté, en pixels. `dash` est la part pleine d'un tiret et la plus
+	// petite longueur à l'écran, en pixels, de son pas. Le choix se distingue d'une parcelle du calque allumé par son cerne surtout
+	static PLOT = { width: 2.25, casing: 1.25, dash: { share: .6, step: 15 } };
+	static ZONE = { width: 3, casing: 1.5, dash: null };
+	static CHOSEN = { width: 4, casing: 3, dash: null };
+
+	static LIGHT = '#ffffff';
+	static DARK = '#1d3b22';
+
+	// Au-dessus du dessus des planches (`MapScene.BED_BASE` + `MapScene.BED_HEIGHT`), qui couvriraient le trait d'un jardin à leur bord
+	static LIFT = .06;
+
+	// L'écart en mètres sous lequel les morceaux d'un côté, coupé à chaque triangle du relief, se dessinent d'un seul segment
+	static FLATNESS = .02;
+
+	// Un angle moins fermé, en degrés, appartient à une courbe, que les tirets suivent sans recommencer leur compte
+	static CORNER = 25;
+
+	// Deux bords à moins de `SHARED` mètres l'un de l'autre et de `PARALLEL` degrés se lisent comme un seul, qui se dessine une fois
+	static SHARED = .8;
+	static PARALLEL = 12;
+
+	static material(THREE, light, dark) {
+
+		return new THREE.ShaderMaterial({
+			transparent: true,
+			depthWrite: false,
+			uniforms: { uLight: { value: new THREE.Color(light) }, uDark: { value: new THREE.Color(dark) }, uPixels: { value: 1 }, uSoft: { value: 1 } },
+			vertexShader: `
+				attribute vec3 before, start, end, after, along;
+				attribute vec4 look;
+				uniform float uPixels, uSoft;
+				varying float vAcross, vAlong;
+				flat varying vec2 vHalf;
+				flat varying vec3 vDash;
+
+				// De combien de demi-largeurs un bout avance pour fermer le coin qu'il fait avec son voisin, sur son bord gauche (side 1) ou droit (-1),
+				// ou pour finir au carré sans voisin. Dans un coin aigu, le bord intérieur avance moins, il dépasserait de l'autre côté
+				// du voisin ; un contour qui revient sur ses pas finit au carré
+				float corner(vec2 into, vec2 onward, float side) {
+					float sizes = length(into) * length(onward);
+					if(sizes < 1e-6) return 1.;
+					float turn = dot(into, onward) / sizes;
+					float edge = sqrt(max(0., 1. - turn) / max(.005, 1. + turn));
+					float inner = side * (into.x * onward.y - into.y * onward.x);
+					return min(1.6, (inner > 0. && edge > 1.) ? mix(1. / edge, edge, .15) : edge);
+				}
+
+				void main() {
+					vec3 a = (modelViewMatrix * vec4(start, 1.)).xyz, b = (modelViewMatrix * vec4(end, 1.)).xyz;
+					vec2 way = b.xy - a.xy;
+					float size = length(way);
+					way = (size < 1e-4) ? vec2(1., 0.) : way / size;
+
+					vec2 into = a.xy - (modelViewMatrix * vec4(before, 1.)).xy, onward = (modelViewMatrix * vec4(after, 1.)).xy - b.xy;
+					// Vus de loin, les jardins ne font plus que quelques pixels, et leurs tirets plus fins laissent voir les planches
+					vHalf = look.xy * ((look.z < 1.) ? mix(.6, 1., smoothstep(2., 8., uPixels)) : 1.);
+					float rim = (vHalf.x + vHalf.y + uSoft) / uPixels;
+					float past = (vHalf.x + vHalf.y) / uPixels * ((position.x < .5) ? -corner(into, way, position.y) : corner(way, onward, position.y));
+					vec2 offset = way * past + vec2(-way.y, way.x) * position.y * rim;
+
+					// Le rectangle prend sa largeur à plat sur le sol : face à la vue, sa moitié basse passerait dessous. Il avance un peu vers
+					// l'oeil, faute de connaitre la pente du sol en travers du trait
+					vec3 up = normalize((modelViewMatrix * vec4(0., 1., 0., 0.)).xyz);
+					float facing = max(.2, up.z);
+					vec3 at = mix(a, b, position.x) + vec3(offset, .03 + (.3 * rim - dot(up.xy, offset)) / facing);
+					gl_Position = projectionMatrix * vec4(at, 1.);
+
+					vAcross = position.y * rim * uPixels;
+
+					// Le pas des tirets est en mètres au sol et double quand la vue recule : ils ne glissent pas quand elle tourne. Entre deux coins
+					// tient un nombre entier de pas, un tiret à cheval sur chaque coin
+					float metres = (size < 1e-4) ? 1. : (along.y - along.x) / size;
+					vAlong = mix(along.x, along.y, position.x) + past * metres;
+					float pitch = exp2(ceil(log2(max(1e-3, look.w) / uPixels)));
+					vDash = vec3(along.z / max(1., floor(along.z / pitch + .5)), look.z, uPixels / max(1e-3, metres));
+				}`,
+			fragmentShader: `
+				uniform vec3 uLight, uDark;
+				uniform float uSoft;
+				varying float vAcross, vAlong;
+				flat varying vec2 vHalf;
+				flat varying vec3 vDash;
+
+				void main() {
+					// Le lissage du bord est fait ici, le téléphone n'ayant pas d'anticrénelage
+					float alpha = clamp((vHalf.x + vHalf.y - abs(vAcross)) / uSoft + .5, 0., 1.);
+					if(vDash.y < 1.) {
+						float past = abs(fract(vAlong / vDash.x + .5) - .5) * vDash.x - vDash.x * vDash.y * .5;
+						alpha *= clamp((vHalf.y - past * vDash.z) / uSoft + .5, 0., 1.);
+					}
+					if(alpha <= 0.) discard;
+					gl_FragColor = vec4((vHalf.y > 0.) ? uDark : uLight, alpha);
+					#include <colorspace_fragment>
+				}`
+		});
+
+	}
+
+	/**
+	 * Un trait encore sans contour, dans `material`. Il ne répond pas au pointeur : la forme que three y lirait est celle d'un rectangle
+	 * d'un mètre, avant que le nuanceur ne la place.
+	 */
+	static mesh(THREE, material, order) {
+
+		const mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), material);
+
+		mesh.renderOrder = order;
+		mesh.frustumCulled = false;
+		mesh.raycast = () => {};
+
+		mesh.onBeforeRender = (renderer, scene, camera) => {
+			const { uPixels, uSoft } = mesh.material.uniforms;
+			const height = renderer.getRenderTarget()?.height ?? renderer.domElement.height;
+			uSoft.value = 1 / renderer.getPixelRatio();
+			uPixels.value = height * camera.zoom / (camera.top - camera.bottom) * uSoft.value;
+		};
+
+		return mesh;
+
+	}
+
+	/**
+	 * Les contours `rings`, `{ look, points }` en coordonnées du plan, que `ground(positions, a, b, lift)` pose au sol
+	 * (`MapSceneDecor.groundLine()`). Un bord que deux contours partagent revient au premier de la liste, et le dernier passe sous les
+	 * autres là où ils se croisent.
+	 */
+	static draw(THREE, mesh, rings, ground) {
+
+		const shared = [];
+
+		const outlines = rings.map(({ look, points }) => {
+
+			// Seuls comptent les côtés à portée du contour, quelques-uns sur les centaines d'un grand plan
+			const span = axis => [Math.min(...points.map(p => p[axis])) - MapSceneStroke.SHARED, Math.max(...points.map(p => p[axis])) + MapSceneStroke.SHARED];
+			const [[x0, x1], [n0, n1]] = [span('x'), span('n')];
+			const near = shared.filter(({ a, b }) => Math.max(a.x, b.x) > x0 && Math.min(a.x, b.x) < x1 && Math.max(a.n, b.n) > n0 && Math.min(a.n, b.n) < n1);
+			const ring = MapSceneStroke.join(points, near);
+			const legs = MapSceneStroke.legs(ring, near, ground);
+
+			shared.push(...ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] })));
+
+			return { look, legs };
+
+		}).reverse();
+
+		const parts = { before: [], start: [], end: [], after: [], along: [], look: [] };
+
+		for(const casing of [true, false]) {
+			for(const { look, legs } of outlines) {
+				legs.forEach((leg, i) => {
+
+					const { points, run } = leg;
+					const last = points.length - 1;
+					const previous = legs.at(i - 1).points;
+					const next = legs[(i + 1) % legs.length].points;
+					// Sans voisin, un bout se donne lui-même pour voisin
+					const before = MapSceneStroke.same(previous.at(-1), points[0]) ? previous.at(-2) : points[0];
+					const after = MapSceneStroke.same(next[0], points[last]) ? next[1] : points[last];
+
+					for(let k = 0; k < last; k++) {
+						const [a, b] = [points[k], points[k + 1]];
+						[['before', points[k - 1] ?? before], ['start', a], ['end', b], ['after', points[k + 2] ?? after]].forEach(([name, { x, y, z }]) => parts[name].push(x, y, z));
+						parts.along.push(a.along, b.along, run.length);
+						parts.look.push(look.width / 2, casing ? look.casing : 0, look.dash?.share ?? 1, look.dash?.step ?? 1);
+					}
+
+				});
+			}
+		}
+
+		const geometry = new THREE.InstancedBufferGeometry();
+
+		geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
+		geometry.setIndex([0, 1, 2, 0, 2, 3]);
+		Object.entries(parts).forEach(([name, values]) => geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(values), (name === 'look') ? 4 : 3)));
+		geometry.instanceCount = parts.look.length / 4;
+
+		mesh.geometry.dispose();
+		mesh.geometry = geometry;
+
+	}
+
+	static same(a, b) {
+		return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 1e-6;
+	}
+
+	/**
+	 * Un contour dont les sommets à moins de SHARED d'un côté déjà dessiné se rangent dessus, sur son bout s'il est aussi près : un
+	 * jardin tracé au bord de sa parcelle s'y raccorde, sans jour ni pointe qui dépasse. Seul le dessin bouge, pas l'emprise.
+	 */
+	static join(points, shared) {
+
+		const G = ScenePlanGeometry;
+		const far = (p, q) => G.length(G.sub(p, q));
+
+		const joined = points.map(p => {
+
+			const reached = shared.map(({ a, b }) => {
+				const d = G.sub(b, a);
+				const foot = G.add(a, G.mul(d, Math.max(0, Math.min(1, G.dot(G.sub(p, a), d) / Math.max(1e-6, G.dot(d, d))))));
+				return { end: [a, b].find(q => far(p, q) < MapSceneStroke.SHARED) ?? null, foot, distance: far(p, foot) };
+			}).filter(({ distance }) => distance < MapSceneStroke.SHARED).sort((s, t) => s.distance - t.distance);
+
+			return reached.find(({ end }) => end !== null)?.end ?? reached[0]?.foot ?? p;
+
+		});
+
+		return joined.filter((p, i) => far(p, joined.at(i - 1)) > .01);
+
+	}
+
+	/**
+	 * Les morceaux d'un contour qui se dessinent, chacun en points de la scène qui portent leur distance `along` depuis le dernier coin.
+	 * `run.length` est la longueur d'un coin au suivant, morceaux tus compris, où les tirets se répartissent.
+	 */
+	static legs(ring, shared, ground) {
+
+		const G = ScenePlanGeometry;
+		const count = ring.length;
+		const way = i => G.norm(G.sub(ring[(i + 1) % count], ring[i % count]));
+		const corner = i => G.dot(way(i + count - 1), way(i)) < Math.cos(MapSceneStroke.CORNER * Math.PI / 180);
+		const first = Math.max(0, ring.findIndex((_, i) => corner(i)));
+		const legs = [];
+		let run = { length: 0 };
+
+		for(let k = 0; k < count; k++) {
+
+			const a = ring[(first + k) % count];
+			const b = ring[(first + k + 1) % count];
+
+			if(corner((first + k) % count)) {
+				run = { length: 0 };
+			}
+
+			for(const [p, q] of MapSceneStroke.alone(a, b, shared)) {
+
+				const flat = [];
+				ground(flat, p, q, MapSceneStroke.LIFT);
+
+				// Un segment tient en deux points, dont le premier est le dernier du segment d'avant
+				const points = Array.from({ length: flat.length / 6 + 1 }, (_, i) => {
+					const [x, y, z] = flat.slice(Math.max(0, i * 6 - 3), Math.max(0, i * 6 - 3) + 3);
+					return { x, y, z, along: run.length + G.length(G.sub({ x, n: -z }, a)) };
+				});
+
+				const leg = legs.at(-1);
+
+				if(leg?.run === run && MapSceneStroke.same(leg.points.at(-1), points[0])) {
+					leg.points.push(...points.slice(1));
+				} else {
+					legs.push({ run, points });
+				}
+
+			}
+
+			run.length += G.length(G.sub(b, a));
+
+		}
+
+		return legs.map(leg => ({ run: leg.run, points: MapSceneDecor.simplify(leg.points, MapSceneStroke.FLATNESS, MapSceneStroke.gap) }));
+
+	}
+
+	/**
+	 * Ce qu'un côté garde à lui, en droites du plan : les bouts qu'aucun côté de `shared` ne longe. Un bout finit sur le côté qu'il
+	 * rejoint, à SHARED au plus de sa place.
+	 */
+	static alone(a, b, shared) {
+
+		const G = ScenePlanGeometry;
+		const length = G.length(G.sub(b, a));
+		const taken = [];
+
+		for(const side of shared) {
+
+			const along = G.norm(G.sub(side.b, side.a));
+			const across = { x: -along.n, n: along.x };
+
+			if(Math.abs(G.dot(across, G.sub(b, a))) > length * Math.sin(MapSceneStroke.PARALLEL * Math.PI / 180)) {
+				continue;
+			}
+
+			let [from, to] = [0, 1];
+
+			for(const [axis, low, high] of [[across, -MapSceneStroke.SHARED, MapSceneStroke.SHARED], [along, 0, G.length(G.sub(side.b, side.a))]]) {
+
+				const [s, t] = [a, b].map(p => G.dot(axis, G.sub(p, side.a)));
+				const cuts = (Math.abs(t - s) < 1e-9) ? ((s >= low && s <= high) ? [0, 1] : [1, 0]) : [(low - s) / (t - s), (high - s) / (t - s)].sort((u, v) => u - v);
+
+				from = Math.max(from, cuts[0]);
+				to = Math.min(to, cuts[1]);
+
+			}
+
+			if((to - from) * length > MapSceneStroke.SHARED) {
+				const onto = t => {
+					const p = G.lerp(a, b, t);
+					return G.sub(p, G.mul(across, G.dot(across, G.sub(p, side.a))));
+				};
+				taken.push({ from, to, start: onto(from), end: onto(to) });
+			}
+
+		}
+
+		taken.sort((s, t) => s.from - t.from);
+
+		const pieces = [];
+		let [from, start] = [0, a];
+
+		for(const cut of taken) {
+
+			if((cut.from - from) * length > .1) {
+				pieces.push([start, cut.start]);
+			}
+
+			if(cut.to > from) {
+				[from, start] = [cut.to, cut.end];
+			}
+
+		}
+
+		if((1 - from) * length > .1) {
+			pieces.push([start, b]);
+		}
+
+		return pieces;
+
+	}
+
+	// L'écart d'un point de la scène à un segment, hauteur comprise : une ligne posée au sol garde ses plis
+	static gap(p, a, b) {
+
+		const [dx, dy, dz] = [b.x - a.x, b.y - a.y, b.z - a.z];
+		const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / Math.max(1e-9, dx * dx + dy * dy + dz * dz)));
+
+		return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y, a.z + dz * t - p.z);
 
 	}
 

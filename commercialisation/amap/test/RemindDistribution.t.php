@@ -12,9 +12,11 @@ namespace amap;
  *    fenêtre, et une passe manquée se rattrape tant qu'elle n'est pas passée ;
  * 3. une distribution ne part qu'une fois, et une date annulée jamais ;
  * 4. seul reçoit l'e-mail un adhérent joignable qui retire quelque chose : ni un panier absent, ni
- *    celui qui a arrêté l'e-mail, ni une fiche sans adresse ou désactivée ;
+ *    celui qui a arrêté l'e-mail, ni une fiche sans adresse ; l'adhérent sorti de l'AMAP que son contrat sert encore
+ *    le reçoit, avec un bouton et un lien d'arrêt qui lui sont ouverts ;
  * 5. une commande par date encore ouverte fait partir l'e-mail, et plus une fois close : la carte rend
- *    alors une autre date que celle que la passe a réservée ;
+ *    alors une autre date que celle que la passe a réservée. L'adhérent sorti, qui ne peut plus commander, ne la
+ *    reçoit pas ;
  * 6. d'une souscription partagée un jeudi sur deux, chacun ne reçoit que ses jeudis ;
  * 7. le réglage nait vide, la page l'écrit et le vide, et une AMAP ne lit pas les dates de sa voisine ;
  * 8. le lien de pied ouvre une page qui n'écrit rien, ses boutons arrêtent et reprennent l'e-mail pour
@@ -111,6 +113,73 @@ class RemindDistributionTest extends SubscriptionFixtureTest {
 	}
 
 	/**
+	 * La passe lit les souscriptions, les points et les producteurs de la date une fois pour tous. Chaque
+	 * destinataire y garde sa carte : d'un panier à récupérer par l'un ou l'autre, les deux adhérents sont
+	 * prévenus, et celui qui n'a pas de panier avec eux ne lit que le sien.
+	 */
+	public function testThePassReadsTheDateOnceForEveryRecipient(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(3);
+
+		$this->turnOn($eStructureAmap, 2);
+
+		$eCustomerNoe = $this->member($eStructureAmap, 'Noé');
+		$eCustomerLea = $this->member($eStructureAmap, 'Léa');
+		$eCustomerInes = $this->member($eStructureAmap, 'Inès');
+
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		$eSubscriptionNoe = $this->engage($eStructureAmap, $eContract, $eCustomerNoe, $eProduct, $ePoint, $cDistribution);
+
+		$this->setClock($this->before($eDistribution, 2));
+
+		$recipients = [];
+
+		$reads = function() use($eStructureAmap, $eDistribution, &$recipients): int {
+
+			$queries = \Database::capture(function() use($eStructureAmap, $eDistribution, &$recipients) {
+				$recipients = RemindLib::getDistributionRecipients($this->configuration($eStructureAmap), $eDistribution);
+			});
+
+			// Les producteurs de l'AMAP, ceux de la date, et l'adresse des points
+			return count(preg_grep('/WHERE \(\(`?amap`? = |WHERE \(\(`?m2`?\.`?distribution`? = |SELECT `?id`?, `?address`?, `?place`?/', preg_replace('/\s+/', ' ', $queries)));
+
+		};
+
+		$readsOne = $reads();
+
+		$this->assertEquals([$eCustomerNoe['id']], array_keys($recipients), 'témoin : Noé n\'est pas le seul à prévenir');
+
+		$eSubscriptionNoe = SubscriptionLib::getById($eSubscriptionNoe['id'], Subscription::getSelection());
+		$eSubscriptionNoe['customerSecond'] = $eCustomerLea;
+		$eSubscriptionNoe['secondPickup'] = Subscription::EITHER;
+		SubscriptionLib::update($eSubscriptionNoe, ['customerSecond', 'secondPickup']);
+
+		$eSubscriptionInes = $this->engage($eStructureAmap, $eContract, $eCustomerInes, $eProduct, $ePoint, $cDistribution);
+
+		$readsThree = $reads();
+
+		$this->assertEquals(
+			[$eCustomerNoe['id'] => [$eSubscriptionNoe['id']], $eCustomerLea['id'] => [$eSubscriptionNoe['id']], $eCustomerInes['id'] => [$eSubscriptionInes['id']]],
+			array_map(
+				fn(Distribution $eDistributionHome) => array_values($eDistributionHome['cPointHome']->first()['cSubscriptionDistribution']->getColumnCollection('subscription')->getIds()),
+				$recipients
+			),
+			'une carte ne porte pas les paniers de son adhérent'
+		);
+
+		$this->assertTrue($readsOne > 0, 'témoin : aucune lecture n\'est vue');
+		$this->assertEquals($readsOne, $readsThree, 'un destinataire de plus relit la date');
+
+	}
+
+	/**
 	 * Points 2 et 3. La passe n'envoie rien avant le délai du réglage, écrit à chaque adhérent le jour où
 	 * la distribution y entre, puis plus jamais pour elle, et une date annulée n'envoie rien.
 	 */
@@ -192,7 +261,7 @@ class RemindDistributionTest extends SubscriptionFixtureTest {
 
 	/**
 	 * Point 4. Un adhérent reçoit l'e-mail pour un panier qu'il retire. Celui dont le panier est absent,
-	 * celui qui a arrêté l'e-mail, une fiche sans adresse et une fiche désactivée ne reçoivent rien, et
+	 * celui qui a arrêté l'e-mail, et une fiche sans adresse ne reçoivent rien, l'adhérent sorti encore servi le reçoit, et
 	 * la date qui accueille un panier reporté le dit.
 	 */
 	public function testOnlyAMemberWhoPicksSomethingUpIsWritten(): void {
@@ -238,8 +307,23 @@ class RemindDistributionTest extends SubscriptionFixtureTest {
 		// dans CustomerRetire, et build() n'aurait à juger qu'une constante de l'énumération.
 		\selling\Customer::model()->update($eCustomerGone, ['status' => \selling\Customer::INACTIVE]);
 
-		$this->assertEquals([$eCustomerLea['id']], $this->recipients($eStructureAmap, $eDistribution), 'ni l\'absent, ni celle qui a arrêté l\'e-mail, ni la fiche désactivée ne sont à prévenir');
-		$this->assertEquals(1, $this->pass($eStructureAmap), 'et la passe n\'écrit qu\'à Léa');
+		$this->assertEquals([$eCustomerLea['id'], $eCustomerGone['id']], $this->recipients($eStructureAmap, $eDistribution), 'ni l\'absent, ni celle qui a arrêté l\'e-mail, ni la fiche désactivée ne sont à prévenir');
+		$this->assertEquals(2, $this->pass($eStructureAmap), 'la passe n\'écrit pas à Léa et à Dora, sortie de l\'AMAP mais encore servie');
+
+		[, $textGone, $htmlGone] = MailUi::getDistributionRemindMail(RemindLib::getDistributionRecipients($this->configuration($eStructureAmap), $eDistribution)[$eCustomerGone['id']], new \mail\Customize());
+
+		[, $textLea] = MailUi::getDistributionRemindMail(RemindLib::getDistributionRecipients($this->configuration($eStructureAmap), $eDistribution)[$eCustomerLea['id']], new \mail\Customize());
+
+		$this->assertEquals(
+			[TRUE, FALSE, TRUE],
+			[str_contains($textLea, 'pouvez encore commander'), str_contains($textGone, 'commander'), str_contains($textGone, 'avant chaque distribution où un panier vous attend.')],
+			'l\'e-mail dit à Dora, sortie de l\'AMAP, qu\'elle peut encore commander'
+		);
+
+		$url = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $this->getDeliveryDate($eDistribution), retired: TRUE);
+
+		$this->assertEquals([1, 1], [substr_count($htmlGone, 'href="'.encode($url).'"'), substr_count($textGone, $url)], 'le bouton de Dora mène à un onglet que sa sortie lui a fermé');
+		$this->assertTrue(RemindStopLib::getByStopKey($eStructureAmap, RemindStopLib::getStopKey($eCustomerGone))->is($eCustomerGone), 'Dora ne peut pas arrêter l\'e-mail qu\'elle reçoit');
 
 		// La carte de Noé pour la date quittée, rangée comme la passe la range : rien ne s'y retire.
 		$eDistributionHome = SubscriptionDistributionLib::getHome(
@@ -248,13 +332,13 @@ class RemindDistributionTest extends SubscriptionFixtureTest {
 			$eCustomerNoe
 		);
 
-		RemindLib::groupHomeByProducer($eDistributionHome);
+		RemindLib::groupHomesByProducer($eDistribution, [$eDistributionHome]);
 
 		$this->assertFalse($eDistributionHome['picks'], 'la carte de l\'absent ne porte rien à retirer');
 
 		RemindStopLib::resume($eCustomerInes);
 
-		$this->assertEquals([$eCustomerLea['id'], $eCustomerInes['id']], $this->recipients($eStructureAmap, $eDistribution), 'l\'e-mail repris, Inès est de nouveau à prévenir');
+		$this->assertEquals([$eCustomerLea['id'], $eCustomerInes['id'], $eCustomerGone['id']], $this->recipients($eStructureAmap, $eDistribution), 'l\'e-mail repris, Inès est de nouveau à prévenir');
 
 		// La date qui accueille le panier reporté de Noé en sert deux.
 		$recipients = RemindLib::getDistributionRecipients($this->configuration($eStructureAmap), $eDistributionHost);
@@ -316,6 +400,13 @@ class RemindDistributionTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(1, substr_count($html, 'href="'.encode($url).'"'), 'l\'e-mail porte le lien vers la grille de la souscription');
 		$this->assertEquals(1, substr_count($text, $url), 'le texte brut aussi');
+
+		// Sans build(), comme plus haut : le geste du bureau est éprouvé dans CustomerRetire.
+		\selling\Customer::model()->update($eCustomer, ['status' => \selling\Customer::INACTIVE]);
+
+		$this->assertEquals([], $this->recipients($eStructureAmap, $eDistribution), 'l\'adhérent sorti est prié de commander quand il ne le peut plus');
+
+		\selling\Customer::model()->update($eCustomer, ['status' => \selling\Customer::ACTIVE]);
 
 		// Les commandes ferment la veille à midi (`redate()`) : une minute après, la date ne s'ouvre plus.
 		$this->setClock(new \DateTimeImmutable($date)->modify('-1 day')->format('Y-m-d').' 12:01:00');

@@ -23,6 +23,14 @@ new AdaptativeView('/@/import/banque', function($data, StructureTemplate $t) {
 
 });
 
+new AdaptativeView('doTryAccount', function($data, AjaxTemplate $t) {
+
+	$t->qs('#'.\preaccounting\SaleUi::getTableRowId($data->eCashflow))->outerHtml(
+		new \preaccounting\SaleUi()->getTableRow($data->eStructure, $data->eCashflow, hasPaymentMethod: FALSE, form: new \util\FormUi())
+	);
+
+});
+
 // L'interrupteur ne change que lui-même et le nombre des boutons : l'opération reste où on l'a décochée
 new AdaptativeView('doDecline', function($data, AjaxTemplate $t) {
 

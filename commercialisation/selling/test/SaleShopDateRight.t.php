@@ -8,8 +8,10 @@ namespace selling;
  * L'étape `shopDate.type` de `Sale::properties()` ne juge plus que l'état de la date, par
  * `\shop\Date::acceptSaleBy()` : sur une boutique partagée, la structure de la vente n'est pas celle
  * de la boutique et elle est dans le partage ; sur une boutique non partagée, la date est à elle. Le
- * droit du membre connecté passe par `SaleLib::getShopDateForCreate()`, que chaque chemin web qui
- * pose une date appelle avant `build()`.
+ * droit du membre connecté passe par `SaleLib::getShopDateForCreate()`, que chaque saisie d'une vente
+ * sur une date appelle avant `build()`. « Créer les ventes » d'une AMAP lit seulement si la structure
+ * tient la boutique ou y participe : un producteur sorti de l'AMAP n'y saisit plus de vente, et y crée
+ * encore celles de ses paniers.
  *
  * Ce qui s'y prouve :
  * 1. hors connexion, `build()` accepte la date pour un producteur du partage, et refuse toujours une
@@ -18,9 +20,10 @@ namespace selling;
  *    `build()` avec le droit ;
  * 3. les quatre chemins web qui posent une date refusent un membre d'une structure absente du
  *    partage par une `NotAction`, avant `build()` : la date d'une boutique où la structure ne participe
- *    pas est introuvable (`NotExpectedAction`), le droit refusé ailleurs (`NotAllowedAction`). Sans
- *    l'appel, le refus viendrait de `build()` sous forme de `FailAction` : c'est ce qui distingue un
- *    chemin qui vérifie la date d'un chemin qui s'en remet à l'état ;
+ *    pas est introuvable (`NotExpectedAction`), et non refusée faute de droit (`NotAllowedAction`), ce
+ *    qui dirait qu'elle existe. Sans l'appel, le refus viendrait de `build()` sous forme de
+ *    `FailAction` : c'est ce qui distingue un chemin qui vérifie la date d'un chemin qui s'en remet à
+ *    l'état ;
  * 4. l'API ne construit jamais la date, donc n'a jamais fait tourner l'étape.
  *
  * Décor : `\amap\SubscriptionFixtureTest`, dont la boutique du collectif est partagée. Le producteur
@@ -112,13 +115,13 @@ class SaleShopDateRightTest extends \amap\SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		[$action] = $this->executePage('selling/sale:doCreate', [
+		$refusal = $this->executePage('selling/sale:doCreate', [
 			'structure' => $eStructure['id'],
 			'customer' => $eCustomer['id'],
 			'shopDate' => $this->nth($cDistribution, 0)['shopDate']['id']
 		]);
 
-		$this->assertTrue(is_a($action, \NotAction::class, TRUE), 'la création d\'une vente ne vérifie pas le droit sur la date avant build() : '.$action);
+		$this->assertDateNotFound($refusal, 'la création d\'une vente ne vérifie pas le droit sur la date avant build()');
 
 	}
 
@@ -140,13 +143,13 @@ class SaleShopDateRightTest extends \amap\SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		[$action] = $this->executePage('selling/sale:doCreateCollection', [
+		$refusal = $this->executePage('selling/sale:doCreateCollection', [
 			'structure' => $eStructure['id'],
 			'customers' => [$eCustomer['id']],
 			'shopDate' => $this->nth($cDistribution, 0)['shopDate']['id']
 		]);
 
-		$this->assertTrue(is_a($action, \NotAction::class, TRUE), 'la création groupée ne vérifie pas le droit sur la date avant build() : '.$action);
+		$this->assertDateNotFound($refusal, 'la création groupée ne vérifie pas le droit sur la date avant build()');
 
 	}
 
@@ -187,12 +190,12 @@ class SaleShopDateRightTest extends \amap\SubscriptionFixtureTest {
 
 		$this->inStructure($eStructure, fn() => SaleLib::create($eSale));
 
-		[$action] = $this->executePage('selling/sale:doAssociateShop', [
+		$refusal = $this->executePage('selling/sale:doAssociateShop', [
 			'id' => $eSale['id'],
 			'shopDate' => $this->nth($cDistribution, 0)['shopDate']['id']
 		]);
 
-		$this->assertTrue(is_a($action, \NotAction::class, TRUE), 'le rattachement d\'une vente à une date ne vérifie pas le droit avant build() : '.$action);
+		$this->assertDateNotFound($refusal, 'le rattachement d\'une vente à une date ne vérifie pas le droit avant build()');
 
 	}
 
@@ -219,18 +222,28 @@ class SaleShopDateRightTest extends \amap\SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		[$action] = $this->executePage('amap/index:doCreateSales', [
+		$refusal = $this->executePage('amap/index:doCreateSales', [
 			'id' => $eStructure['id'],
 			'producer' => $eProducer['id'],
 			'distribution' => $this->nth($cDistribution, 0)['id']
 		]);
 
-		$this->assertTrue(is_a($action, \NotAction::class, TRUE), 'le geste « Créer les ventes » ne vérifie pas le droit sur la date avant build() : '.$action);
+		$this->assertDateNotFound($refusal, 'le geste « Créer les ventes » ne vérifie pas le droit sur la date avant build()');
 
 		// Le retrait est annulé avec la transaction, mais pas ce que `ShareLib::match()` en a mémoïsé
 		// dans sa propriété statique : sans cet oubli, tous les tests lancés après celui-ci verraient la
 		// structure hors du partage.
 		\shop\ShareLib::clearCache($this->shop($eStructureAmap));
+
+	}
+
+	/** La date introuvable de `SaleLib::getShopDateForCreate()` et de « Créer les ventes », lue par `executePage()`. */
+	private function assertDateNotFound(array $refusal, string $message): void {
+
+		[$action, $reason] = $refusal;
+
+		$this->assertEquals(\NotExpectedAction::class, $action, $message);
+		$this->assertTrue(str_contains((string)$reason, 'Date out of the shops of the structure'), $message.' : '.$reason);
 
 	}
 

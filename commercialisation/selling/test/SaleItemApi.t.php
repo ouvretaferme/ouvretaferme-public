@@ -381,7 +381,9 @@ class SaleItemApiTest extends \catalog\CatalogFixtureTest {
 
 		$plain = $this->callApi('GET', 'saleItem/{id}', get: ['id' => $eItemPlain['id']])['body'];
 
-		$this->assertEquals(array_keys($plain), array_keys($ingredient));
+		// Le cadenas de sa colonne est celui du panier, et un ingrédient ne se modifie pas : il ne le rend pas
+		$this->assertTrue(in_array('locked', array_keys($plain), TRUE));
+		$this->assertEquals(array_values(array_diff(array_keys($plain), ['locked'])), array_keys($ingredient));
 
 	}
 
@@ -541,6 +543,43 @@ class SaleItemApiTest extends \catalog\CatalogFixtureTest {
 		$this->assertEquals($name, $create['body']['name'] ?? NULL);
 		$this->assertEquals(NULL, $create['body']['product']);
 		$this->assertEquals(Item::SERVICE, $create['body']['nature'] ?? NULL);
+
+	}
+
+	/**
+	 * Un prix unitaire nul se déduit du montant et de la quantité quand le cadenas le demande. Sous un autre cadenas, la
+	 * ligne s'écrivait à 0 €.
+	 */
+	public function testNullUnitPriceIsDeducedOrRefused(): void {
+
+		$sale = ['sale' => $this->getWritableSale()['id']];
+
+		$refused = $this->callApi('POST', 'saleItem', body: $sale + $this->getItem(['unitPrice' => NULL]));
+
+		$this->assertEquals([400, ['Item::unitPrice.locked']], [$refused['status'], array_column($refused['body'], 'code')], 'le montant n\'a rien pour se calculer');
+
+		$create = $this->callApi('POST', 'saleItem', body: $sale + $this->getItem([
+			'locked' => Item::UNIT_PRICE,
+			'unitPrice' => NULL,
+			'number' => 4,
+			'price' => 10.0
+		]));
+
+		$this->assertEquals([201, 2.5], [$create['status'], $create['body']['unitPrice'] ?? NULL], 'le prix est le montant divisé par la quantité');
+
+		$update = $this->callApi('PUT', 'saleItem/{id}', body: [
+			'properties' => ['locked', 'number', 'unitPrice', 'price'],
+			'locked' => Item::PRICE,
+			'number' => 4,
+			'unitPrice' => NULL,
+			'price' => NULL
+		], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals([400, ['Item::unitPrice.locked']], [$update['status'], array_column($update['body'], 'code')], 'une modification le refuse aussi');
+
+		$free = $this->callApi('POST', 'saleItem', body: $sale + $this->getItem(['name' => 'TEST API offert', 'unitPrice' => 0]));
+
+		$this->assertEquals([201, 0.0], [$free['status'], $free['body']['unitPrice'] ?? NULL], 'un article offert s\'écrit par un prix de 0');
 
 	}
 
@@ -785,11 +824,13 @@ class SaleItemApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $update['status']);
 		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT saleItem/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'saleItem/{id}', get: ['id' => $item]);
 
 		$this->assertEquals(412, $delete['status']);
 		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE saleItem/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -872,6 +913,66 @@ class SaleItemApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_create', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST saleItem']['precondition']['accept_create'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
+	/** Une facture créée pendant l'envoi lit la vente avant ou après ses lignes, jamais entre les deux. */
+	public function testAddingLocksTheSaleBeforeTheItem(): void {
+
+		foreach([
+			'POST saleItem' => [201, fn(int $sale) => $this->callApi('POST', 'saleItem', body: ['sale' => $sale] + $this->getItem())],
+			'PATCH sale/{id}/addProducts' => [200, fn(int $sale) => $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => [$this->getItem()]], get: ['id' => $sale])],
+		] as $name => [$status, $call]) {
+
+			$sale = $this->createSaleByApi();
+			$response = [];
+
+			$queries = \Database::capture(function() use($call, $sale, &$response) {
+				$response = $call($sale);
+			});
+
+			$this->assertEquals($status, $response['status'], $name.' : '.json_encode($response['body']));
+
+			$mItem = Item::model();
+			$table = '`'.$mItem->getDatabase().'`.`'.$mItem->getTable().'`';
+
+			$lock = $this->findQuery($queries, fn(string $query) => $this->isLock($query, Sale::model()) and str_contains($query, 'overpaidAllocation'));
+			$write = $this->findQuery($queries, fn(string $query) => preg_match('/^\s*(INSERT|REPLACE|UPDATE|DELETE)\b/', $query) === 1 and str_contains($query, $table));
+
+			$this->assertTrue($write !== NULL, $name.' : contrôle, l\'écriture de la ligne se trouve dans les requêtes');
+			$this->assertTrue($lock !== NULL and $lock < $write, $name.' : la vente est verrouillée avant l\'écriture de la ligne');
+
+		}
+
+	}
+
+	/** La modification et la suppression verrouillent la vente avant la ligne, comme les pages. */
+	public function testWritingLocksTheSaleBeforeTheItem(): void {
+
+		foreach([
+			'PUT' => [200, ['properties' => ['number'], 'number' => 3]],
+			'DELETE' => [200, []]
+		] as $method => [$status, $body]) {
+
+			$create = $this->callApi('POST', 'saleItem', body: ['sale' => $this->createSaleByApi()] + $this->getItem());
+			$this->assertEquals(201, $create['status'], $method.' : contrôle, la ligne est créée');
+
+			$response = [];
+
+			$queries = \Database::capture(function() use($method, $body, $create, &$response) {
+				$response = $this->callApi($method, 'saleItem/{id}', body: $body, get: ['id' => $create['body']['id']]);
+			});
+
+			$this->assertEquals($status, $response['status'], $method.' : '.json_encode($response['body']));
+
+			$lockSale = $this->findQuery($queries, fn(string $query) => $this->isLock($query, Sale::model()));
+			$lockItem = $this->findQuery($queries, fn(string $query) => $this->isLock($query, Item::model()));
+
+			$this->assertTrue($lockItem !== NULL, $method.' : contrôle, le verrou de la ligne se trouve dans les requêtes');
+			$this->assertTrue($lockSale !== NULL and $lockSale < $lockItem, $method.' : la vente est verrouillée avant la ligne');
+
+		}
 
 	}
 

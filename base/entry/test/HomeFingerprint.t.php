@@ -113,17 +113,26 @@ class HomeFingerprintTest extends HomeFixtureTest {
 	}
 
 	/**
-	 * Un nom posté que l'intention ne déclare pas ne fait rien lire.
+	 * Un nom posté que l'intention ne déclare pas ne fait rien lire. L'écran montre déjà tout ce que l'écriture
+	 * touche, bilan de l'année compris, que fait paraître une première récolte : sans cela un bloc paraîtrait,
+	 * la réponse rendrait les colonnes entières et aucun bloc à part, et l'absence serait vraie d'office.
 	 */
 	public function testShownOutsideDeclared(): void {
 
 		$this->createCultivationInPhase(TRUE);
 
+		$this->write($this->render(), '3 kg');
+
 		$before = $this->render();
 
-		$this->write($before, '12 kg', ['blocks' => 'selling-deliveries,planning-harvest']);
+		$this->write($before, '12 kg', ['blocks' => $this->getShown($before).',selling-deliveries']);
 
-		$this->assertTrue(array_key_exists('selling-deliveries', $this->lastData->homeChange['replace']) === FALSE, 'un bloc que l\'intention ne déclare pas n\'est pas relu');
+		$change = $this->lastData->homeChange;
+
+		$this->assertEquals(NULL, $change['columns'], 'la réponse redessine des blocs à part, sans rendre les colonnes entières');
+		$this->assertTrue(array_key_exists('planning-harvest', $change['replace']), 'un bloc que l\'intention déclare est relu');
+		$this->assertTrue(array_key_exists('selling-deliveries', $change['replace']) === FALSE, 'un bloc que l\'intention ne déclare pas n\'est pas redessiné');
+		$this->assertTrue(in_array('selling-deliveries', $change['remove'], TRUE) === FALSE, 'ni retiré');
 
 	}
 

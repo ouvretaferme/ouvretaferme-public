@@ -64,16 +64,12 @@
 		"proche"
 	],
 	"Eryngium": [
-		"bleuet",
-		"proche"
-	],
-	"Echinops": [
-		"bleuet",
-		"proche"
+		"eryngium",
+		"même espèce"
 	],
 	"Agératum": [
-		"bleuet",
-		"proche"
+		"ageratum",
+		"même espèce"
 	],
 	"Sauge": [
 		"sauge",
@@ -94,38 +90,23 @@
 		"ammi",
 		"même espèce"
 	],
-	"Orlaya": [
-		"aneth",
-		"proche",
-		{
-			"color": "#f4f1e4"
-		}
-	],
 	"Bupleurum rotundifolium": [
-		"aneth",
-		"proche"
+		"bupleurum",
+		"même espèce"
+	],
+	"Bupleurum": [
+		"bupleurum",
+		"même espèce"
 	],
 	"Pyrethre": [
 		"camomille",
 		"proche"
 	],
 	"Tanacetum": [
-		"camomille",
-		"proche"
-	],
-	"Gypsophile": [
-		"camomille",
-		"proche"
-	],
-	"Ammobium": [
-		"camomille",
+		"tanaisie",
 		"proche"
 	],
 	"Anthémis des teinturier": [
-		"rudbeckia",
-		"proche"
-	],
-	"Gaillarde": [
 		"rudbeckia",
 		"proche"
 	],
@@ -137,17 +118,13 @@
 		"rudbeckia",
 		"proche"
 	],
-	"Craspedia": [
-		"rudbeckia",
-		"proche"
-	],
 	"Rose d'inde": [
 		"tagete",
 		"même espèce"
 	],
 	"Carthamus": [
-		"calendula",
-		"proche"
+		"carthame",
+		"même espèce"
 	],
 	"Asclepias": [
 		"calendula",
@@ -158,19 +135,27 @@
 		"proche"
 	],
 	"Echinacée": [
-		"zinnia",
-		"proche"
+		"echinacee",
+		"même espèce"
 	],
 	"Dianthus vivace": [
-		"zinnia",
+		"oeillet",
 		"proche"
 	],
+	"Oeillet": [
+		"oeillet",
+		"même espèce"
+	],
 	"Dianthus bisannuelle": [
-		"zinnia",
+		"oeillet-de-poete",
 		"proche"
 	],
 	"Dianthus annuel": [
-		"zinnia",
+		"oeillet",
+		"proche"
+	],
+	"Dianthus": [
+		"oeillet",
 		"proche"
 	],
 	"Phlox annuel": [
@@ -181,48 +166,24 @@
 		"zinnia",
 		"proche"
 	],
-	"Glaïeul": [
-		"digitale",
-		"proche"
-	],
 	"Tabac d'ornement": [
-		"digitale",
-		"proche",
-		{
-			"color": "#f3f0e2",
-			"accent": "#cfd9a0"
-		}
-	],
-	"Molucelle": [
-		"digitale",
-		"proche",
-		{
-			"color": "#8fc45a",
-			"accent": "#6fa046"
-		}
-	],
-	"Giroflée": [
-		"lupin",
+		"tabac",
 		"proche"
 	],
 	"Lunaria bisannuelle": [
-		"lupin",
-		"proche"
+		"monnaie-du-pape",
+		"même espèce"
 	],
 	"Hesperis": [
-		"lupin",
-		"proche"
-	],
-	"Lys": [
-		"tulipe",
-		"proche"
-	],
-	"Alstroemère": [
-		"tulipe",
-		"proche"
+		"julienne-des-dames",
+		"même espèce"
 	],
 	"viola cornuta": [
-		"campanule",
+		"pensee",
+		"proche"
+	],
+	"Pensée sauvage": [
+		"pensee",
 		"proche"
 	],
 	"Heuchère": [
@@ -234,7 +195,7 @@
 		"même espèce"
 	],
 	"Trèfle ornemental": [
-		"celosie",
+		"trefle",
 		"proche"
 	],
 	"Trachelium": [
@@ -243,10 +204,6 @@
 		{
 			"color": "#6f4fb0"
 		}
-	],
-	"Gomphrena": [
-		"scabieuse",
-		"proche"
 	],
 	"Talinum": [
 		"sarrasin",
@@ -269,19 +226,15 @@
 		"proche"
 	],
 	"Chasmanthium": [
-		"avoine",
+		"briza",
 		"proche"
 	],
 	"Polypogon": [
-		"orge",
+		"lagurus",
 		"proche"
 	],
 	"Pennisetum": [
-		"orge",
-		"proche"
-	],
-	"Lagurus": [
-		"orge",
+		"lagurus",
 		"proche"
 	],
 	"Miscanthus": [
@@ -289,10 +242,6 @@
 		"proche"
 	],
 	"Silène vivace": [
-		"cosmos",
-		"proche"
-	],
-	"Nielle des blés": [
 		"cosmos",
 		"proche"
 	],
@@ -317,32 +266,17 @@
 		"proche"
 	],
 	"Godetia": [
-		"coquelicot",
-		"proche",
-		{
-			"color": "#ea7fa8"
-		}
-	],
-	"Myosotis": [
-		"bourrache",
-		"proche"
-	],
-	"Cerinthe": [
-		"bourrache",
-		"proche"
-	],
-	"Mauve": [
-		"hibiscus",
-		"proche",
-		{
-			"accent": "#e58fb5"
-		}
+		"clarkia",
+		"même espèce"
 	],
 	"Malope": [
-		"hibiscus",
+		"lavatere",
 		"proche",
 		{
-			"accent": "#d0408a"
+			"color": "#d0408a",
+			"repaint": {
+				"#fbb9d3": "#dd5f9f"
+			}
 		}
 	],
 	"Léonotis": [
@@ -383,10 +317,11 @@
 		}
 	],
 	"Agapanthe": [
-		"ciboulette",
+		"allium",
 		"proche",
 		{
-			"color": "#5f7fe0"
+			"color": "#5f7fe0",
+			"accent": "#3a55b0"
 		}
 	],
 	"Figuier": [
@@ -401,16 +336,48 @@
 		"poire",
 		"proche"
 	],
+	"Amandier": [
+		"amande",
+		"même espèce"
+	],
+	"Citronnier": [
+		"citron",
+		"même espèce"
+	],
+	"Clémentinier": [
+		"clementine",
+		"même espèce"
+	],
 	"Grenadier": [
-		"pomme",
-		"proche"
+		"grenade",
+		"même espèce"
 	],
-	"Œillet de poète": [
-		"zinnia",
-		"proche"
+	"Jujubier": [
+		"jujube",
+		"même espèce"
 	],
-	"tomate cerise": [
-		"tomate",
+	"Plaqueminier": [
+		"kaki",
+		"même espèce"
+	],
+	"Mandarinier": [
+		"mandarine",
+		"même espèce"
+	],
+	"Oranger": [
+		"orange",
+		"même espèce"
+	],
+	"Pistachier": [
+		"pistache",
+		"même espèce"
+	],
+	"Pamplemousse": [
+		"pomelo",
+		"même espèce"
+	],
+	"Pamplemoussier": [
+		"pomelo",
 		"même espèce"
 	],
 	"chou chinois": [
@@ -419,14 +386,6 @@
 	],
 	"salade": [
 		"laitue",
-		"proche"
-	],
-	"potimarron": [
-		"courge",
-		"même espèce"
-	],
-	"butternut": [
-		"courge",
 		"proche"
 	],
 	"oignon botte": [
@@ -439,10 +398,205 @@
 	],
 	"oignon blanc": [
 		"oignon",
+		"même espèce",
+		{
+			"color": "#f3efe2",
+			"repaint": {
+				"#e39a2c": "#f8f5ea",
+				"#b8651f": "#cfd3a8"
+			}
+		}
+	],
+	"romaine": [
+		"laitue-romaine",
 		"même espèce"
 	],
-	"sucrine": [
+	"salade romaine": [
+		"laitue-romaine",
+		"même espèce"
+	],
+	"pommée": [
+		"laitue-pommee",
+		"même espèce"
+	],
+	"salade pommée": [
+		"laitue-pommee",
+		"même espèce"
+	],
+	"laitue beurre": [
+		"laitue-pommee",
+		"même espèce"
+	],
+	"laitue pommée beurre": [
+		"laitue-pommee",
+		"même espèce"
+	],
+	"laitue sucrine": [
+		"sucrine",
+		"même espèce"
+	],
+	"salade sucrine": [
+		"sucrine",
+		"même espèce"
+	],
+	"little gem": [
+		"sucrine",
+		"même espèce"
+	],
+	"batavia": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"salade batavia": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia blonde": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"laitue batavia blonde": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia verte": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"plts batavia": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia -fdc - laitue": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia rouge": [
+		"laitue-batavia",
+		"même espèce",
+		{
+			"color": "#8c4148",
+			"leaf": "#7c763c",
+			"accent": "#a8d158"
+		}
+	],
+	"laitue batavia rouge": [
+		"laitue-batavia",
+		"même espèce",
+		{
+			"color": "#8c4148",
+			"leaf": "#7c763c",
+			"accent": "#a8d158"
+		}
+	],
+	"salade batavia rouge": [
+		"laitue-batavia",
+		"même espèce",
+		{
+			"color": "#8c4148",
+			"leaf": "#7c763c",
+			"accent": "#a8d158"
+		}
+	],
+	"iceberg": [
+		"laitue-pommee",
+		"même espèce"
+	],
+	"laitue iceberg": [
+		"laitue-pommee",
+		"même espèce"
+	],
+	"beurre pommée": [
+		"laitue-pommee",
+		"même espèce"
+	],
+	"laitue coeur de sucrine": [
+		"sucrine",
+		"même espèce"
+	],
+	"batavia PC": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia blonde Amaroza": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia blonde Ferega": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia Reine des glaces": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"salade | batavia": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"batavia V": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"laitue bata": [
+		"laitue-batavia",
+		"même espèce"
+	],
+	"salade Carmen": [
+		"laitue-batavia",
+		"même espèce",
+		{
+			"color": "#8c4148",
+			"leaf": "#7c763c",
+			"accent": "#a8d158"
+		}
+	],
+	"laitue 2ème succession": [
 		"laitue",
+		"même espèce"
+	],
+	"laitues 3ème série": [
+		"laitue",
+		"même espèce"
+	],
+	"salades": [
+		"laitue",
+		"proche"
+	],
+	"courge butternut": [
+		"butternut",
+		"même espèce"
+	],
+	"courge potimarron": [
+		"potimarron",
+		"même espèce"
+	],
+	"potimaron": [
+		"potimarron",
+		"même espèce"
+	],
+	"potimarion": [
+		"potimarron",
+		"même espèce"
+	],
+	"courge potimaron": [
+		"potimarron",
+		"même espèce"
+	],
+	"potimarrons": [
+		"potimarron",
+		"même espèce"
+	],
+	"potiron": [
+		"courge",
+		"même espèce"
+	],
+	"courges": [
+		"courge",
+		"même espèce"
+	],
+	"courge spaguetti": [
+		"courge-spaghetti",
 		"même espèce"
 	],
 	"tomate ancienne": [
@@ -467,7 +621,14 @@
 	],
 	"oignon rouge": [
 		"oignon",
-		"même espèce"
+		"même espèce",
+		{
+			"color": "#8e2a55",
+			"repaint": {
+				"#e39a2c": "#a83a68",
+				"#b8651f": "#74204a"
+			}
+		}
 	],
 	"achillée millefeuille": [
 		"achillee",
@@ -551,6 +712,380 @@
 	],
 	"Eschscholtzia": [
 		"pavot-californie",
+		"même espèce"
+	],
+	"Noisetier": [
+		"noisette",
+		"même espèce"
+	],
+	"Casseille": [
+		"caseille",
+		"même espèce"
+	],
+	"Chayote": [
+		"chayotte",
+		"même espèce"
+	],
+	"Christophine": [
+		"chayotte",
+		"même espèce"
+	],
+	"Chouchou": [
+		"chayotte",
+		"même espèce"
+	],
+	"Cacahuète": [
+		"arachide",
+		"même espèce"
+	],
+	"Pois chiches": [
+		"pois-chiche",
+		"même espèce"
+	],
+	"Salsifi": [
+		"salsifis",
+		"même espèce"
+	],
+	"Armoise commune": [
+		"armoise",
+		"même espèce"
+	],
+	"Oeillet de poète": [
+		"oeillet-de-poete",
+		"même espèce"
+	],
+	"Oeillet du poète": [
+		"oeillet-de-poete",
+		"même espèce"
+	],
+	"Dianthus barbatus": [
+		"oeillet-de-poete",
+		"même espèce"
+	],
+	"Matthiola": [
+		"giroflee",
+		"même espèce"
+	],
+	"Gypsophila": [
+		"gypsophile",
+		"même espèce"
+	],
+	"Gypsophile annuel": [
+		"gypsophile",
+		"même espèce"
+	],
+	"Gypsophile vivace": [
+		"gypsophile",
+		"proche"
+	],
+	"Gomphréna": [
+		"gomphrena",
+		"même espèce"
+	],
+	"Glaieul": [
+		"glaieul",
+		"même espèce"
+	],
+	"Glaïeuls": [
+		"glaieul",
+		"même espèce"
+	],
+	"Nielle": [
+		"nielle-des-bles",
+		"même espèce"
+	],
+	"Agrostemma": [
+		"nielle-des-bles",
+		"même espèce"
+	],
+	"Cérinthe": [
+		"cerinthe",
+		"même espèce"
+	],
+	"Echinops ritro": [
+		"echinops",
+		"même espèce"
+	],
+	"Mauve sylvestre": [
+		"mauve",
+		"même espèce"
+	],
+	"Mauve des bois": [
+		"mauve",
+		"même espèce"
+	],
+	"Mauve de Mauritanie": [
+		"mauve",
+		"même espèce"
+	],
+	"Molucella": [
+		"molucelle",
+		"même espèce"
+	],
+	"navet jaune": [
+		"navet",
+		"même espèce",
+		{
+			"color": "#eebf3a",
+			"repaint": {
+				"#f4f0e8": "#f4d469",
+				"#8e3f86": "#d99a24"
+			}
+		}
+	],
+	"navet blanc": [
+		"navet",
+		"même espèce",
+		{
+			"color": "#f4f0e8",
+			"repaint": {
+				"#8e3f86": "#d3dcaa"
+			}
+		}
+	],
+	"blette blanche": [
+		"blette",
+		"même espèce",
+		{
+			"repaint": {
+				"#f2c230": "#f3f0df",
+				"#d4283f": "#ece8d2"
+			}
+		}
+	],
+	"radis rave blanc": [
+		"radis-rave",
+		"même espèce",
+		{
+			"color": "#f3efe6",
+			"repaint": {
+				"#2a2724": "#f6f2e9",
+				"#4b463f": "#d5dcb4"
+			}
+		}
+	],
+	"radis rave violet": [
+		"radis-rave",
+		"même espèce",
+		{
+			"color": "#7b3f8f",
+			"repaint": {
+				"#2a2724": "#7d3f92",
+				"#4b463f": "#a873b8"
+			}
+		}
+	],
+	"radis rave rose": [
+		"radis-rave",
+		"même espèce",
+		{
+			"color": "#e2557f",
+			"repaint": {
+				"#2a2724": "#e2557f",
+				"#4b463f": "#f19ab3"
+			}
+		}
+	],
+	"chou rave violet": [
+		"chou-rave",
+		"même espèce",
+		{
+			"color": "#8a4a93",
+			"accent": "#a675ad"
+		}
+	],
+	"carotte violette": [
+		"carotte",
+		"même espèce",
+		{
+			"color": "#6b2f63",
+			"repaint": {
+				"#f27a12": "#743468"
+			}
+		}
+	],
+	"carotte jaune": [
+		"carotte",
+		"même espèce",
+		{
+			"color": "#f3cb45",
+			"repaint": {
+				"#f27a12": "#f5cf45"
+			}
+		}
+	],
+	"betterave jaune": [
+		"betterave",
+		"même espèce",
+		{
+			"color": "#eda326",
+			"repaint": {
+				"#b81f47": "#f0a92a",
+				"#8e1f3f": "#cf7f1c",
+				"#8a1238": "#e8b63a"
+			}
+		}
+	],
+	"courgette jaune": [
+		"courgette",
+		"même espèce",
+		{
+			"color": "#fbe654",
+			"repaint": {
+				"#1f4f1c": "#fdee6a"
+			}
+		}
+	],
+	"Herbe aux chats": [
+		"cataire",
+		"même espèce"
+	],
+	"Chataire": [
+		"cataire",
+		"même espèce"
+	],
+	"Citronnelle de Madagascar": [
+		"citronnelle",
+		"même espèce"
+	],
+	"Géranium odorant": [
+		"geranium-rosat",
+		"même espèce"
+	],
+	"Laurier sauce": [
+		"laurier",
+		"même espèce"
+	],
+	"Verveine odorante": [
+		"verveine-citronnee",
+		"même espèce"
+	],
+	"Verveine citronnelle": [
+		"verveine-citronnee",
+		"même espèce"
+	],
+	"Lis": [
+		"lys",
+		"même espèce"
+	],
+	"Alstroemeria": [
+		"alstroemere",
+		"même espèce"
+	],
+	"Panicauts": [
+		"eryngium",
+		"même espèce"
+	],
+	"Alcea": [
+		"rose-tremiere",
+		"même espèce"
+	],
+	"Roses trémières": [
+		"rose-tremiere",
+		"même espèce"
+	],
+	"Orpin": [
+		"sedum",
+		"même espèce"
+	],
+	"Lunaire": [
+		"monnaie-du-pape",
+		"même espèce"
+	],
+	"Lunaria": [
+		"monnaie-du-pape",
+		"même espèce"
+	],
+	"Ageratums": [
+		"ageratum",
+		"même espèce"
+	],
+	"Ammobiums": [
+		"ammobium",
+		"même espèce"
+	],
+	"Asters": [
+		"aster",
+		"même espèce"
+	],
+	"Carthames": [
+		"carthame",
+		"même espèce"
+	],
+	"Godetias": [
+		"clarkia",
+		"même espèce"
+	],
+	"Clarkias": [
+		"clarkia",
+		"même espèce"
+	],
+	"Coréopsis": [
+		"coreopsis",
+		"même espèce"
+	],
+	"Cynoglossum": [
+		"cynoglosse",
+		"même espèce"
+	],
+	"Cynoglosses": [
+		"cynoglosse",
+		"même espèce"
+	],
+	"Myosotis chinois": [
+		"cynoglosse",
+		"même espèce"
+	],
+	"Gaillardes": [
+		"gaillarde",
+		"même espèce"
+	],
+	"Briza": [
+		"briza",
+		"même espèce"
+	],
+	"Amourettes": [
+		"briza",
+		"même espèce"
+	],
+	"Queue de lièvre": [
+		"lagurus",
+		"même espèce"
+	],
+	"Queues de lièvre": [
+		"lagurus",
+		"même espèce"
+	],
+	"Amélanchier": [
+		"amelanchier",
+		"même espèce"
+	],
+	"Épinard de Malabar": [
+		"baselle",
+		"même espèce"
+	],
+	"Crosne du Japon": [
+		"crosne",
+		"même espèce"
+	],
+	"Persil racine": [
+		"persil-tubereux",
+		"même espèce"
+	],
+	"Persil à grosse racine": [
+		"persil-tubereux",
+		"même espèce"
+	],
+	"Tétragone cornue": [
+		"tetragone",
+		"même espèce"
+	],
+	"Valériane officinale": [
+		"valeriane",
+		"même espèce"
+	],
+	"Salsifis noir": [
+		"scorsonere",
 		"même espèce"
 	]
 }

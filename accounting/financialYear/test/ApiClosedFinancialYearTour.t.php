@@ -109,9 +109,12 @@ class ApiClosedFinancialYearTourTest extends \account\AccountingApiTest {
 			$response = $this->callApi('PUT', 'account/{id}', ['properties' => ['description'], 'description' => 'Après clôture'], ['id' => $eAccount['id']]);
 			$this->assertEquals(412, $response['status'], $label.'PUT account sur l\'exercice clos');
 			$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL, $label.'refusé par accept_update');
+			$this->assertEquals(\account\DevObserverUi::apiRoutes()['PUT account/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL, $label.'le refus dit la règle déclarée');
 
 			$response = $this->callApi('DELETE', 'account/{id}', get: ['id' => $eAccount['id']]);
 			$this->assertEquals(412, $response['status'], $label.'DELETE account sur l\'exercice clos');
+			$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL, $label.'refusé par accept_delete');
+			$this->assertEquals(\account\DevObserverUi::apiRoutes()['DELETE account/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL, $label.'le refus dit la règle déclarée');
 
 			$this->assertEquals($before, $this->readAccount($eAccount['id']), $label.'le compte est inchangé');
 
@@ -233,12 +236,18 @@ class ApiClosedFinancialYearTourTest extends \account\AccountingApiTest {
 
 			}
 
+			$this->assertEquals($hasVat, \cash\Cash::model()->whereId($ids['clos'])->getValue('hasVat'), $label.'la ligne s\'enregistre avec l\'assujettissement de la structure');
+
 			$response = $this->callApi('PUT', 'cash/{id}', ['properties' => ['amountIncludingVat'], 'amountIncludingVat' => 555], ['id' => $ids['clos']]);
 			$this->assertEquals(412, $response['status'], $label.'PUT cash daté dans l\'exercice clos');
+			$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL, $label.'refusé par accept_update');
+			$this->assertEquals(\cash\DevObserverUi::apiRoutes()['PUT cash/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL, $label.'le refus dit la règle déclarée');
 			$this->assertEquals(10.0, \cash\Cash::model()->whereId($ids['clos'])->getValue('amountIncludingVat'), $label.'la ligne est inchangée');
 
 			$response = $this->callApi('DELETE', 'cash/{id}', get: ['id' => $ids['clos']]);
 			$this->assertEquals(412, $response['status'], $label.'DELETE cash daté dans l\'exercice clos');
+			$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL, $label.'refusé par accept_delete');
+			$this->assertEquals(\cash\DevObserverUi::apiRoutes()['DELETE cash/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL, $label.'le refus dit la règle déclarée');
 
 			// Le contrôle sait laisser passer : la même ligne datée dans l'exercice ouvert se modifie
 			$response = $this->callApi('PUT', 'cash/{id}', ['properties' => ['description'], 'description' => 'Exercice ouvert'], ['id' => $ids['ouvert']]);
@@ -352,6 +361,8 @@ class ApiClosedFinancialYearTourTest extends \account\AccountingApiTest {
 
 			if($accountingMode === FinancialYear::CASH_RECEIPTS) {
 				$this->assertEquals(412, $response['status'], $label.'le livre des recettes n\'a pas de FEC');
+				$this->assertEquals('no_fec', $response['body'][0]['code'] ?? NULL, $label.'refusé par no_fec');
+				$this->assertEquals(DevObserverUi::apiRoutes()['GET financialYear/{id}/fec']['precondition']['no_fec'], $response['body'][0]['message'] ?? NULL, $label.'le refus dit la règle déclarée');
 				return;
 			}
 

@@ -21,34 +21,7 @@ class SharedCardUi {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$sharedCard ??= self::check(self::notify('getSharedCardUi'));
-
-		return (self::$sharedCard === []) ? NULL : self::$sharedCard[0];
-
-	}
-
-	/**
-	 * Les mêmes refus que `SharedCardLib::check()`, sur le contrat de l'écran.
-	 *
-	 * @return array<class-string<SharedCardProviderUi>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one shared card screen can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, SharedCardProviderUi::class) === FALSE) {
-			throw new \Exception('Shared card screen \''.$class.'\' does not extend SharedCardProviderUi');
-		}
-
-		return [$class];
+		return array_first(self::$sharedCard ??= self::notifyProvider('getSharedCardUi', SharedCardProviderUi::class));
 
 	}
 

@@ -32,35 +32,7 @@ class ConnectedAccountLib {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$connectedAccount ??= self::check(self::notify('getConnectedAccount'));
-
-		return (self::$connectedAccount === []) ? NULL : self::$connectedAccount[0];
-
-	}
-
-	/**
-	 * Refuse deux déclarations et une classe qui n'étend pas le contrat. Pure, pour être éprouvée sur des déclarations
-	 * construites par un test sans toucher au registre chargé.
-	 *
-	 * @return array<class-string<ConnectedAccountProviderLib>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one connected account provider can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, ConnectedAccountProviderLib::class) === FALSE) {
-			throw new \Exception('Connected account provider \''.$class.'\' does not extend ConnectedAccountProviderLib');
-		}
-
-		return [$class];
+		return array_first(self::$connectedAccount ??= self::notifyProvider('getConnectedAccount', ConnectedAccountProviderLib::class));
 
 	}
 
@@ -69,14 +41,6 @@ class ConnectedAccountLib {
 		$provider = self::getProvider();
 
 		return ($provider === NULL) ? FALSE : $provider::isConnectedAccount($eStructure);
-
-	}
-
-	public static function countShared(\structure\Structure $eStructure): int {
-
-		$provider = self::getProvider();
-
-		return ($provider === NULL) ? 0 : $provider::countShared($eStructure);
 
 	}
 

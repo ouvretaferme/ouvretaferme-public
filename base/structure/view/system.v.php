@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('update', function($data, StructureTemplate $t) {
 
-	$t->title = s("Les productions de {value}", $data->eStructure['name']);
+	$t->title = s("Système de production · {value}", $data->eStructure['name']);
 	$t->nav = 'feature';
 	$t->subNav = 'settings-production';
 
@@ -16,7 +16,7 @@ new AdaptativeView('update', function($data, StructureTemplate $t) {
 
 new AdaptativeView('updateProductions', function($data, BaseTemplate $t) {
 
-	$t->title = s("Les ateliers de {value}", $data->e['structure']['name']);
+	$t->title = s("Ateliers · {value}", $data->e['structure']['name']);
 	// La question porte déjà le nom de la structure sous son logo.
 	$t->header = '';
 
@@ -26,6 +26,10 @@ new AdaptativeView('updateProductions', function($data, BaseTemplate $t) {
 
 new AdaptativeView('updatePlace', function($data, PanelTemplate $t) {
 	return new \structure\SystemUi()->updatePlace($data->e, $data->origin);
+});
+
+new AdaptativeView('updateShare', function($data, PanelTemplate $t) {
+	return new \structure\SystemUi()->updateSharePanel($data->e);
 });
 
 // La réponse ne repeint pas le panneau : MainOnboarding::start() rejoue goTo(1) sur tout contenu

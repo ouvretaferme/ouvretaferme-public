@@ -270,14 +270,24 @@ class PlaceApiTest extends SeriesFixtureTest {
 
 		$eBed = $this->getFreeBed();
 
-		$response = $this->callApi('PATCH', 'series/{id}/addBeds', body: ['beds' => [$eBed['id']]], get: ['id' => $eSeries['id']]);
+		$preconditions = DevObserverUi::apiRoutes();
 
-		$this->assertEquals(412, $response['status']);
-		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
+		$calls = [
+			'PATCH series/{id}/addBeds' => ['beds' => [$eBed['id']]],
+			'PATCH series/{id}/removeBeds' => ['beds' => [$eBed['id']]],
+			'PATCH series/{id}/bedSize' => ['bed' => $eBed['id'], 'size' => 1],
+			'PATCH series/{id}/clearBeds' => [],
+		];
 
-		$clear = $this->callApi('PATCH', 'series/{id}/clearBeds', body: [], get: ['id' => $eSeries['id']]);
+		foreach($calls as $route => $body) {
 
-		$this->assertEquals(412, $clear['status']);
+			$response = $this->callApi('PATCH', substr($route, 6), body: $body, get: ['id' => $eSeries['id']]);
+
+			$this->assertEquals(412, $response['status'], $route);
+			$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL, $route);
+			$this->assertEquals($preconditions[$route]['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL, $route);
+
+		}
 
 	}
 

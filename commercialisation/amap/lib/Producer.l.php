@@ -9,6 +9,9 @@ class ProducerLib extends ProducerCrud {
 	 */
 	const HOLDER_ORIGINS = ['dashboard', 'distributions', 'producer', 'tunnel'];
 
+	/** Ce qui retient une AMAP que rien ne retient (`getServingByAmaps()`). */
+	const SERVING_NONE = ['subscriptions' => 0, 'orders' => 0, 'until' => NULL, 'unpaid' => FALSE];
+
 	// Qui agit sur la page d'un élément (`readByElement()`)
 	const ACTOR_ANY = 'any';
 	const ACTOR_LINK = 'link';
@@ -78,8 +81,11 @@ class ProducerLib extends ProducerCrud {
 	 * La sélection du producteur est explicite, comme celle de la fiche publique
 	 * (`structure/page/profile.p.php`) : `Structure::getSelection()` ferait descendre le SIRET,
 	 * l'adresse légale et une entrée paresseuse dont la closure ouvre la base de la ferme.
+	 *
+	 * Un producteur qui ne fait plus partie de l'AMAP n'a plus de fiche. `$archived` le rend aux pages
+	 * de ses contrats et de ses souscriptions, que le bureau suit jusqu'à leur terme.
 	 */
-	public static function getByAmapAndId(\structure\Structure $eStructureAmap, mixed $id): Producer {
+	public static function getByAmapAndId(\structure\Structure $eStructureAmap, mixed $id, bool $archived = FALSE): Producer {
 
 		$eStructureAmap->expects(['id']);
 
@@ -102,7 +108,7 @@ class ProducerLib extends ProducerCrud {
 				]
 			)
 			->whereAmap($eStructureAmap)
-			->whereStatus(Producer::ACTIVE)
+			->whereStatus(Producer::ACTIVE, if: $archived === FALSE)
 			->whereId($id)
 			->get();
 
@@ -175,7 +181,7 @@ class ProducerLib extends ProducerCrud {
 
 	/**
 	 * Les producteurs qui livrent encore cette AMAP : les actifs, et les retirés qui doivent encore un
-	 * panier (`getOwingSql()`). C'est la lecture de ce qui est dû, souscriptions, ventes et chèques,
+	 * panier ou une commande (`getOwingSql()`). C'est la lecture de ce qui est dû, souscriptions, ventes et chèques,
 	 * quand `getByAmap()` reste celle de ce qui se propose.
 	 */
 	public static function getDeliveringByAmap(\structure\Structure $eStructure, array $properties = []): \Collection {
@@ -207,6 +213,38 @@ class ProducerLib extends ProducerCrud {
 	}
 
 	/**
+	 * Les anciens producteurs de cette AMAP : sortis, et qui ne lui doivent plus aucune livraison. Avec
+	 * `getDeliveringByAmap()`, chaque rattachement est dans une liste du bureau et une seule.
+	 */
+	public static function getFormerByAmap(\structure\Structure $eStructure): \Collection {
+
+		$eStructure->expects(['id']);
+
+		return Producer::model()
+			->select(Producer::getSelection())
+			->whereAmap($eStructure)
+			->where(new \Sql('NOT '.self::getDeliveringSql('m1')))
+			->getCollection()
+			->sort(['producer' => ['name']], natural: TRUE);
+
+	}
+
+	/**
+	 * Le compte de chaque liste du bureau, `getDeliveringByAmap()` puis `getFormerByAmap()`, sous l'état
+	 * qui la nomme dans l'adresse. `getCountsByAmap()` compte, lui, par état du rattachement.
+	 */
+	public static function getListCountsByAmap(\structure\Structure $eStructure): array {
+
+		$delivering = self::countDeliveringByAmap($eStructure);
+
+		return [
+			Producer::ACTIVE => $delivering,
+			Producer::ARCHIVED => array_sum(self::getCountsByAmap($eStructure)) - $delivering
+		];
+
+	}
+
+	/**
 	 * La condition de `getDeliveringByAmap()`, sur le rattachement d'alias `$alias` de la requête qui la
 	 * pose.
 	 */
@@ -218,7 +256,7 @@ class ProducerLib extends ProducerCrud {
 
 	/**
 	 * Vrai quand le rattachement `$producer`, une colonne de la requête qui cite, doit encore un panier
-	 * à partir d'aujourd'hui (`selectBasketsDue()`).
+	 * (`selectBasketsDue()`) ou une commande de la boutique (`selectOrdersDue()`) à partir d'aujourd'hui.
 	 *
 	 * Le retrait d'un producteur ne touche à aucune souscription (`archive()`) : celles que le bureau
 	 * garde courent jusqu'à leur fin ou jusqu'à ce qu'il les résilie, et celles qu'il annule au retrait
@@ -226,9 +264,24 @@ class ProducerLib extends ProducerCrud {
 	 */
 	public static function getOwingSql(string $producer): \Sql {
 
-		return self::selectBasketsDue('s')
+		$baskets = self::selectBasketsDue('s')
 			->where('s3.producer', new \Sql($producer))
 			->existsSql();
+
+		$orders = self::selectOrdersDue(nested: TRUE)
+			->where('s1.id', new \Sql($producer))
+			->existsSql();
+
+		return new \Sql('('.$baskets.' OR '.$orders.')');
+
+	}
+
+	/** Le contrat doit-il encore un panier ? Son archivage n'arrête pas ses livraisons. */
+	public static function isServingContract(Contract $eContract): bool {
+
+		return self::selectBasketsDue('m')
+			->where('m2.contract', $eContract)
+			->exists();
 
 	}
 
@@ -239,10 +292,34 @@ class ProducerLib extends ProducerCrud {
 	 *
 	 * Un panier se lit à sa date de livraison (`getBasketDateSql()`) et non à la fin de la souscription
 	 * (`endAt`), qui reste celle du contrat quand l'adhérent ne prend pas les dernières dates : la
-	 * dette s'éteint avec le dernier panier, le jour où l'onglet des retirés cesse de dire « Livre
-	 * encore jusqu'au » (`fillDeliveringUntil()`).
+	 * dette s'éteint avec le dernier panier, et le producteur sorti passe ce jour-là parmi les anciens
+	 * (`getFormerByAmap()`).
 	 */
 	private static function selectBasketsDue(string $alias): SubscriptionDistributionModel {
+
+		return self::selectBaskets($alias)
+			->where(self::getBasketDateSql($alias).' >= '.\shop\Date::model()->format(\Clock::date()));
+
+	}
+
+	/**
+	 * Vrai quand le rattachement `$producer`, une colonne de la requête qui cite, a sur l'une de ces dates un panier
+	 * dont la vente n'est pas née : la date passée que le bureau rétablit sert aussi les paniers d'un producteur sorti
+	 * depuis, qui ne doit plus rien à venir (`SaleLib::createResumedByDistributions()`).
+	 */
+	public static function getUnsoldSql(string $producer, \Collection $cDistribution): \Sql {
+
+		return self::selectBaskets('s')
+			->where('s3.producer', new \Sql($producer))
+			->where('s1.saleCreatedAt', NULL)
+			->where(new \Sql('IF(s1.postponedTo IS NULL, s1.distribution, s1.postponedTo)'), 'IN', $cDistribution)
+			->where(self::getBasketDateSql('s').' IS NOT NULL')
+			->existsSql();
+
+	}
+
+	/** Les lignes des souscriptions engagées, sur les jointures que lit `getBasketDateSql()`. */
+	private static function selectBaskets(string $alias): SubscriptionDistributionModel {
 
 		return new SubscriptionDistributionModel()
 			->join(new SubscriptionModel(), $alias.'1.subscription = '.$alias.'2.id AND '.$alias.'2.status != '.Subscription::model()->format(Subscription::DRAFT))
@@ -252,8 +329,31 @@ class ProducerLib extends ProducerCrud {
 			->join(new DistributionModel(), $alias.'1.postponedTo = '.$alias.'6.id', 'LEFT')
 			->join(new \shop\DateModel(), $alias.'6.shopDate = '.$alias.'7.id', 'LEFT')
 			->join(new DistributionHolderModel(), $alias.'8.distribution = '.$alias.'1.distribution AND '.$alias.'8.producer = '.$alias.'3.producer', 'LEFT')
-			->where($alias.'1.status', '!=', SubscriptionDistribution::DEDUCTED)
-			->where(self::getBasketDateSql($alias).' >= '.\shop\Date::model()->format(\Clock::date()));
+			->where($alias.'1.status', '!=', SubscriptionDistribution::DEDUCTED);
+
+	}
+
+	/**
+	 * Les rattachements qui ont une commande de la boutique à livrer à partir d'aujourd'hui, une ligne par
+	 * article, d'où le `COUNT(DISTINCT)` de qui les compte. Une commande est ce que
+	 * `SaleLib::getOrdersByShopDates()` rend.
+	 *
+	 * Elle est due comme un panier (décidé le 2026-12-24) : le client vient la chercher ce jour-là, que son
+	 * producteur soit encore de l'AMAP ou non. Celui qui ne la livre pas annule ou reporte sa livraison, ce
+	 * qui prévient le client.
+	 */
+	private static function selectOrdersDue(bool $nested = FALSE): ProducerModel {
+
+		// Dans une sous-requête (`existsSql()`), les tables s'écrivent en `s`, comme celles de `selectBasketsDue()`
+		$alias = $nested ? 's' : 'm';
+
+		return new ProducerModel()
+			->join(new DistributionModel(), $alias.'2.amap = '.$alias.'1.amap')
+			->join(new \shop\DateModel(), $alias.'2.shopDate = '.$alias.'3.id AND '.$alias.'3.deliveryDate >= '.\shop\Date::model()->format(\Clock::date()))
+			->join(new \selling\SaleModel(), $alias.'4.shopDate = '.$alias.'3.id AND '.$alias.'4.structure = '.$alias.'1.producer')
+			->join(new \selling\ItemModel(), $alias.'5.sale = '.$alias.'4.id AND '.$alias.'5.subscription IS NULL')
+			->where($alias.'4.profile', '!=', \selling\Sale::SHARED)
+			->where($alias.'4.preparationStatus', 'IN', [\selling\Sale::CONFIRMED, \selling\Sale::PREPARED]);
 
 	}
 
@@ -272,7 +372,8 @@ class ProducerLib extends ProducerCrud {
 	 *
 	 * Un panier reporté n'a son jour d'accueil que si sa ligne d'origine est au contrat, la règle que la
 	 * feuille applique à sa seconde passe (`SubscriptionDistributionLib::applyInContract()`) : la date
-	 * d'origine dans la période du contrat, et tenue (`DistributionHolder::getInContractSql()`). Elle
+	 * d'origine dans la période du contrat, et tenue (`DistributionHolder::getInContractSql()`), ou
+	 * quittée par l'adhérent qui a déplacé son panier (`SubscriptionDistribution::isMoved()`). Elle
 	 * s'écrit ici sur les jointures de `selectBasketsDue()`, qui portent déjà la date d'origine, le
 	 * contrat et la désignation : la citation de la feuille (`getInContractExistsSql()`) les
 	 * rejoindrait pour chaque ligne. Une ligne sans désignation (`{$alias}8` à gauche) rend la
@@ -285,7 +386,7 @@ class ProducerLib extends ProducerCrud {
 			' AND ('.$alias.'8.id IS NULL OR '.$alias.'8.status != '.DistributionHolder::model()->format(DistributionHolder::CANCELED).')';
 
 		$inContract = $alias.'5.deliveryDate BETWEEN '.$alias.'3.startAt AND '.$alias.'3.endAt'.
-			' AND '.DistributionHolder::getInContractSql($alias.'4', $alias.'8');
+			' AND ('.DistributionHolder::getInContractSql($alias.'4', $alias.'8').' OR '.SubscriptionDistribution::getMovedSql($alias.'1').')';
 
 		return 'IF('.$alias.'1.postponedTo IS NULL, IF('.$kept.', '.$alias.'5.deliveryDate, NULL), IF('.$inContract.', '.$alias.'7.deliveryDate, NULL))';
 
@@ -326,10 +427,10 @@ class ProducerLib extends ProducerCrud {
 
 	/**
 	 * La dernière date où chacun de ces producteurs, retiré ou sur le point de l'être, livre encore un
-	 * panier, posée en `deliveringUntil`, NULL pour celui qui ne doit plus rien : c'est ce que les deux
-	 * listes du bureau disent de la ligne d'un retiré, et le jour que les panneaux de retrait et de
-	 * départ annoncent. Les paniers sont ceux de `getOwingSql()` : la ligne se tait le lendemain du
-	 * dernier.
+	 * panier ou une commande de la boutique, posée en `deliveringUntil`, NULL pour celui qui ne doit plus
+	 * rien : c'est ce que les deux listes du bureau disent de la ligne d'un retiré, et le jour que les
+	 * panneaux de retrait et de départ annoncent, avec le nombre de ces commandes (`fillOrdersDue()`). Ce
+	 * qui est dû est ce que lit `getOwingSql()` : la ligne se tait le lendemain du dernier jour.
 	 */
 	public static function fillDeliveringUntil(\Collection $cProducer): void {
 
@@ -352,8 +453,37 @@ class ProducerLib extends ProducerCrud {
 
 		}
 
+		self::fillOrdersDue($cProducer);
+
 		foreach($cProducer as $eProducer) {
-			$eProducer['deliveringUntil'] = $deliveringUntil[$eProducer['id']] ?? NULL;
+			$eProducer['deliveringUntil'] = max($deliveringUntil[$eProducer['id']] ?? NULL, $eProducer['ordersUntil']);
+		}
+
+	}
+
+	/**
+	 * Le nombre de commandes de la boutique que chacun de ces producteurs doit encore livrer (`ordersDue`),
+	 * et le jour de la dernière (`ordersUntil`), NULL sans commande (`selectOrdersDue()`).
+	 */
+	public static function fillOrdersDue(\Collection $cProducer): void {
+
+		$cProducerOrdered = $cProducer->empty() ? new \Collection() : self::selectOrdersDue()
+			->select([
+				'id',
+				'ordersDue' => new \Sql('COUNT(DISTINCT m4.id)', 'int'),
+				'ordersUntil' => new \Sql('MAX(m3.deliveryDate)')
+			])
+			->where('m1.id', 'IN', $cProducer)
+			->group(new \Sql('m1.id'))
+			->getCollection(index: 'id');
+
+		foreach($cProducer as $eProducer) {
+
+			$isOrdered = $cProducerOrdered->offsetExists($eProducer['id']);
+
+			$eProducer['ordersDue'] = $isOrdered ? $cProducerOrdered[$eProducer['id']]['ordersDue'] : 0;
+			$eProducer['ordersUntil'] = $isOrdered ? $cProducerOrdered[$eProducer['id']]['ordersUntil'] : NULL;
+
 		}
 
 	}
@@ -436,9 +566,22 @@ class ProducerLib extends ProducerCrud {
 		return Producer::model()
 			->select($select)
 			->whereProducer($eStructureProducer)
-			->where(new \Sql('(m1.status = '.Producer::model()->format(Producer::ACTIVE).' OR '.self::getServingSql('m1.id').')'))
+			->where(self::getHoldingSql())
 			->getCollection(index: 'id')
 			->sort(['amap' => ['name']], natural: TRUE);
+
+	}
+
+	/**
+	 * Vrai quand le rattachement de la requête garde l'espace AMAP à sa structure : il est actif, ou elle y doit
+	 * une livraison ou y attend un règlement (`getServingSql()`). Il est cité en `m1`, ou en `v1` dans une
+	 * sous-requête, dont cette règle emploie déjà l'alias par défaut.
+	 */
+	private static function getHoldingSql(bool $nested = FALSE): \Sql {
+
+		$alias = $nested ? 'v1' : 'm1';
+
+		return new \Sql('('.$alias.'.status = '.Producer::model()->format(Producer::ACTIVE).' OR '.self::getServingSql($alias.'.id').')');
 
 	}
 
@@ -590,7 +733,7 @@ class ProducerLib extends ProducerCrud {
 
 	/**
 	 * Vrai quand le rattachement `$producer`, une colonne de la requête qui cite, retient encore son
-	 * AMAP : un panier qu'il doit à partir d'aujourd'hui (`getOwingSql()`) ou un règlement qui y attend
+	 * AMAP : une livraison qu'il doit à partir d'aujourd'hui (`getOwingSql()`) ou un règlement qui y attend
 	 * (`getUnpaidSql()`). C'est ce qui garde un retiré dans l'espace de sa ferme (`getByProducer()`) et
 	 * une AMAP fermée ouverte à son équipe jusqu'à sa fin (`CloseLib`).
 	 *
@@ -616,11 +759,11 @@ class ProducerLib extends ProducerCrud {
 	/**
 	 * Ce qui retient chacune de ces AMAP, pour la ligne que lit le bureau d'une AMAP fermée et pour le
 	 * refus de sa fermeture (`CloseLib::fillServing()`) : le nombre de
-	 * souscriptions qui ont encore un panier à recevoir, et le jour du dernier, comme
-	 * `fillDeliveringUntil()` le lit pour un producteur, et si un règlement y attend. Une AMAP que
-	 * rien ne retient n'a pas d'entrée.
+	 * souscriptions qui ont encore un panier à recevoir, celui des commandes de la boutique à livrer, le
+	 * jour de la dernière livraison, comme `fillDeliveringUntil()` le lit pour un producteur, et si un
+	 * règlement y attend. Une AMAP que rien ne retient n'a pas d'entrée.
 	 *
-	 * @return array<int, array{subscriptions: int, until: ?string, unpaid: bool}>
+	 * @return array<int, array{subscriptions: int, orders: int, until: ?string, unpaid: bool}>
 	 */
 	public static function getServingByAmaps(\Collection $cStructureAmap): array {
 
@@ -644,9 +787,30 @@ class ProducerLib extends ProducerCrud {
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
 			$serving[$eSubscriptionDistribution['amap']] = [
 				'subscriptions' => $eSubscriptionDistribution['subscriptions'],
+				'orders' => 0,
 				'until' => $eSubscriptionDistribution['until'],
 				'unpaid' => FALSE
 			];
+		}
+
+		$cProducerOrdered = self::selectOrdersDue()
+			->select([
+				'amap',
+				'orders' => new \Sql('COUNT(DISTINCT m4.id)', 'int'),
+				'until' => new \Sql('MAX(m3.deliveryDate)')
+			])
+			->where('m1.amap', 'IN', $cStructureAmap)
+			->group(new \Sql('m1.amap'))
+			->getCollection();
+
+		foreach($cProducerOrdered as $eProducer) {
+
+			$amap = $eProducer['amap']['id'];
+
+			$serving[$amap] ??= self::SERVING_NONE;
+			$serving[$amap]['orders'] = $eProducer['orders'];
+			$serving[$amap]['until'] = max($serving[$amap]['until'], $eProducer['until']);
+
 		}
 
 		$amaps = Producer::model()
@@ -656,10 +820,7 @@ class ProducerLib extends ProducerCrud {
 			->getIds();
 
 		foreach($amaps as $amap) {
-			$serving[$amap] ??= [
-				'subscriptions' => 0,
-				'until' => NULL
-			];
+			$serving[$amap] ??= self::SERVING_NONE;
 			$serving[$amap]['unpaid'] = TRUE;
 		}
 
@@ -997,7 +1158,7 @@ class ProducerLib extends ProducerCrud {
 
 		$cInvite = \structure\InviteLib::getValidByUser($eUser, $key)->find(fn(\structure\Invite $eInvite) => (
 			$eInvite->isAmapProducer() and
-			$eInvite->acceptAmapActive()
+			$eInvite->acceptStructureActive()
 		));
 
 		foreach($cInvite as $eInvite) {
@@ -1032,8 +1193,16 @@ class ProducerLib extends ProducerCrud {
 	 * verrouillée voit la dernière version validée, là où une lecture simple rendrait l'instantané que
 	 * l'acceptation de l'invitation a déjà pris (`InviteLib::acceptMember()`), et deux acceptations simultanées
 	 * passeraient toutes deux le plafond.
+	 *
+	 * L'AMAP se verrouille avant ses lignes (`DistributionLib::lockAmap()`) : dans une AMAP sans producteur, la
+	 * lecture ne verrouille que la place vide où chacun va écrire. Deux acceptations la tiendraient ensemble, et
+	 * chacune attendrait l'autre pour entrer.
 	 */
 	public static function isFull(\structure\Structure $eStructureAmap, bool $lock = FALSE): bool {
+
+		if($lock) {
+			DistributionLib::lockAmap($eStructureAmap);
+		}
 
 		$mProducer = Producer::model()
 			->select('id')
@@ -1098,6 +1267,20 @@ class ProducerLib extends ProducerCrud {
 		return self::$activeByStructure[$eStructureProducer['id']] ??= \structure\Structure::model()
 			->whereId($eStructureProducer)
 			->whereStatus(\structure\Structure::ACTIVE)
+			->exists();
+
+	}
+
+	/**
+	 * Vrai quand cette structure est sortie de l'AMAP, qu'elle y livre encore ou non : elle garde sa participation à la
+	 * boutique le temps d'y livrer ses commandes, et n'y remet rien en vente (`\shop\Range::acceptCreate()`).
+	 */
+	public static function isRetired(\structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer): bool {
+
+		return Producer::model()
+			->whereAmap($eStructureAmap)
+			->whereProducer($eStructureProducer)
+			->whereStatus(Producer::ARCHIVED)
 			->exists();
 
 	}
@@ -1276,6 +1459,120 @@ class ProducerLib extends ProducerCrud {
 
 	}
 
+	/**
+	 * Les producteurs sortis qui ont des ventes à créer sur une date rétablie reprennent leur place dans la boutique,
+	 * sans gamme ni catalogue : `\shop\Date::acceptSaleBy()` refuse la vente d'une structure hors du partage.
+	 * `releaseArchived()` la leur retire une fois ces ventes nées. L'erreur de l'un se journalise et laisse servir les
+	 * autres.
+	 */
+	public static function resumeShop(\Collection $cProducer): void {
+
+		foreach($cProducer as $eProducer) {
+
+			$eShop = \shop\ShopLib::getByAmap($eProducer['amap']);
+
+			if($eShop->empty()) {
+				continue;
+			}
+
+			\structure\StructureLib::runIsolated(
+				'amap/cron/sale:create: producer '.$eProducer['id'],
+				fn() => \shop\ShareLib::resume($eShop, $eProducer['producer'], $eProducer['user'])
+			);
+
+		}
+
+	}
+
+	/**
+	 * Ce qu'un producteur sorti n'a plus à garder : l'espace AMAP de sa structure quand plus aucune AMAP ne l'y
+	 * retient, et sa place dans la boutique, entière tant qu'il y doit une livraison.
+	 */
+	private static function release(Producer $e): void {
+
+		$holds = Producer::model()
+			->whereProducer($e['producer'])
+			->where(self::getHoldingSql())
+			->exists();
+
+		if($holds === FALSE) {
+			\structure\FeatureLib::updateFeature($e['producer'], 'hasAmap', FALSE);
+		}
+
+		// La vente d'un panier dû passe par la boutique du collectif, comme la commande d'un client : hors du
+		// partage, le cron la refuserait (`selling\Sale::shopDate.type`).
+		$owes = Producer::model()
+			->whereId($e['id'])
+			->where(self::getOwingSql('m1.id'))
+			->exists();
+
+		if($owes) {
+			self::closeShop($e);
+		} else {
+			self::leaveShop($e);
+		}
+
+	}
+
+	/**
+	 * Les producteurs sortis que plus rien ne retient, retirés de la boutique ou de l'espace AMAP qu'ils gardent
+	 * (`release()`). Ce qu'ils doivent s'éteint sans geste, le jour d'après la dernière livraison, ou par bien des
+	 * gestes : une livraison annulée ou reportée, une commande annulée par le client, une souscription résiliée, un
+	 * dernier règlement. La passe les lit tous de la même façon, et rattrape celui qui y serait resté.
+	 *
+	 * Un producteur qui livre encore n'y est pas lu : il garde sa participation, où passent ses ventes.
+	 *
+	 * `$mProducer` borne la lecture, pour un décor ou un test qui ne touche qu'à son AMAP.
+	 */
+	public static function releaseArchived(ProducerModel $mProducer = new ProducerModel()): void {
+
+		$mShare = new \shop\ShareModel()
+			->join(new \shop\ShopModel(), 'u1.shop = u2.id')
+			->where('u1.structure = m1.producer')
+			->where('u2.structure = m1.amap')
+			->where('u2.status', '!=', \shop\Shop::DELETED);
+
+		$mFeature = new \structure\FeatureModel()
+			->whereStructure(new \Sql('m1.producer'))
+			->whereHasAmap(TRUE);
+
+		$mProducerHolding = new ProducerModel()
+			->whereProducer(new \Sql('m1.producer'))
+			->where(self::getHoldingSql(nested: TRUE));
+
+		$inShop = new \Sql($mShare->existsSql('u').' AND NOT '.self::getOwingSql('m1.id'));
+		$inSpace = new \Sql($mFeature->existsSql('u').' AND NOT '.$mProducerHolding->existsSql('v'));
+
+		$cProducer = $mProducer
+			->select(Producer::getSelection())
+			->whereStatus(Producer::ARCHIVED)
+			->or(
+				fn() => $this->where($inShop),
+				fn() => $this->where($inSpace)
+			)
+			->getCollection();
+
+		foreach($cProducer as $eProducer) {
+
+			\structure\StructureLib::runInStructurePass($eProducer['amap'], 'amap/cron/sale:deliver', migrate: FALSE, closure: function() use($eProducer) {
+
+				Producer::model()->beginTransaction();
+
+					Producer::model()->reloadForUpdate($eProducer, ['status']);
+
+					// Le bureau peut l'avoir réactivé depuis la lecture
+					if($eProducer['status'] === Producer::ARCHIVED) {
+						self::release($eProducer);
+					}
+
+				Producer::model()->commit();
+
+			});
+
+		}
+
+	}
+
 	private static function leaveShop(Producer $e): void {
 
 		$eShop = \shop\ShopLib::getByAmap($e['amap']);
@@ -1287,6 +1584,33 @@ class ProducerLib extends ProducerCrud {
 		// La participation et les gammes du producteur sont à lui, et seules elles s'effacent. Les autres participations
 		// ne font que se renuméroter.
 		\shop\ShopLib::leaveShared($eShop, $e['producer']);
+
+	}
+
+	/**
+	 * Un producteur retiré qui doit encore une livraison garde sa participation à la boutique, ses ventes y
+	 * passant, et ne prend plus de commande : ses gammes et ses catalogues quittent la boutique et ses dates à
+	 * venir, comme au départ de la participation (`\shop\ShareLib::delete()`). Son retour ne les remet pas en
+	 * vente, le producteur les rouvre.
+	 */
+	private static function closeShop(Producer $e): void {
+
+		$eShop = \shop\ShopLib::getByAmap($e['amap']);
+
+		if($eShop->empty()) {
+			return;
+		}
+
+		foreach(\shop\RangeLib::getByShop($eShop)[$e['producer']['id']] ?? [] as $eRange) {
+			\shop\RangeLib::dissociate($eRange, FALSE);
+		}
+
+		$cCatalog = \catalog\Catalog::model()
+			->select('id')
+			->whereStructure($e['producer'])
+			->getCollection();
+
+		\shop\DateLib::deleteCatalogsByShop($eShop, $cCatalog);
 
 	}
 
@@ -1319,16 +1643,21 @@ class ProducerLib extends ProducerCrud {
 	 *
 	 * La participation à la boutique du collectif, elle, est retirée : elle n'est pas un historique
 	 * mais un droit de vendre, et `ShareLib::delete()` détache du même geste les catalogues du
-	 * producteur des livraisons de la boutique. Le retour la recrée (`restore()`). Un producteur qui
-	 * doit encore des paniers la garde, ses ventes y passant.
+	 * producteur des livraisons à venir de la boutique. Le retour la recrée (`restore()`). Un producteur qui
+	 * doit encore des paniers ou des commandes la garde, sans rien y vendre (`closeShop()`), jusqu'à ce que plus
+	 * rien ne l'y retienne (`releaseArchived()`).
 	 *
 	 * ⚠️ `deleteInternal()` et non `delete()` : le départ est souvent fait par la personne elle-même,
 	 * que `delete()` refuse (`Member::deleteItself`).
 	 *
 	 * Les annulations demandées (`retire()`) se verrouillent avant la première écriture
 	 * (`SubscriptionRequestLib::lockForRequest()`), et leurs courriels partent après la transaction.
+	 *
+	 * Deux départs simultanés n'en font qu'un : le second attend le verrou du rattachement, le trouve archivé et n'écrit rien.
+	 *
+	 * @return bool si ce départ a été écrit
 	 */
-	public static function archive(Producer $e, \Collection $cSubscriptionRequestCancel = new \Collection()): void {
+	public static function archive(Producer $e, \Collection $cSubscriptionRequestCancel = new \Collection()): bool {
 
 		$e->expects(['id', 'amap', 'producer', 'user']);
 
@@ -1339,11 +1668,21 @@ class ProducerLib extends ProducerCrud {
 		// (`CloseLib`), avant la transaction, où la migration qui peut y jouer ne joue pas, un DDL la validant.
 		Producer::model()->beginTransaction();
 
+			$eProducerLocked = Producer::model()
+				->select('status')
+				->whereId($e['id'])
+				->getForUpdate();
+
+			if($eProducerLocked['status'] !== Producer::ACTIVE) {
+				Producer::model()->commit();
+				return FALSE;
+			}
+
 			foreach($cSubscriptionRequestCancel as $eSubscriptionRequest) {
 
 				if(SubscriptionRequestLib::lockForRequest($eSubscriptionRequest) === FALSE) {
 					Producer::model()->commit();
-					return;
+					return FALSE;
 				}
 
 			}
@@ -1353,38 +1692,22 @@ class ProducerLib extends ProducerCrud {
 			self::update($e, ['status', ...self::prepareManageArchive($e)]);
 
 			foreach($cSubscriptionRequestCancel as $eSubscriptionRequest) {
-				SubscriptionRequestLib::createCancel($eSubscriptionRequest);
+				SubscriptionRequestLib::createCancel($eSubscriptionRequest, SubscriptionRequest::PRODUCER);
 			}
 
 			if($eMember->notEmpty() and $eMember['leaving']) {
 				\structure\MemberLib::deleteInternal($eMember);
 			}
 
-			$serves = Producer::model()
-				->whereProducer($e['producer'])
-				->where(new \Sql('(m1.status = '.Producer::model()->format(Producer::ACTIVE).' OR '.self::getServingSql('m1.id').')'))
-				->exists();
-
-			if($serves === FALSE) {
-				\structure\FeatureLib::updateFeature($e['producer'], 'hasAmap', FALSE);
-			}
-
-			// La vente d'un panier dû passe par la boutique du collectif : hors du partage, le cron la
-			// refuserait (`selling\Sale::shopDate.type`).
-			$owes = Producer::model()
-				->whereId($e['id'])
-				->where(self::getOwingSql('m1.id'))
-				->exists();
-
-			if($owes === FALSE) {
-				self::leaveShop($e);
-			}
+			self::release($e);
 
 		Producer::model()->commit();
 
 		foreach($cSubscriptionRequestCancel as $eSubscriptionRequest) {
 			SubscriptionRequestLib::notifyCreated($eSubscriptionRequest);
 		}
+
+		return TRUE;
 
 	}
 
@@ -1406,13 +1729,10 @@ class ProducerLib extends ProducerCrud {
 		$subscriptions = SubscriptionLib::countRunningByProducer($e);
 		$holds = DistributionHolderLib::countUpcomingUnservedByProducer($e);
 		$holdsFrom = DistributionHolderLib::getFirstUpcomingUnservedByProducer($e);
+		self::fillOrdersDue(new \Collection([$e]));
 		$cUserReferent = ReferentLib::getLastByProducer($e);
 
-		$fw = new \FailWatch();
-
-		self::archive($e);
-
-		if($fw->ok()) {
+		if(self::archive($e)) {
 			self::notifyLeave($e, $subscriptions, $holds, $holdsFrom, $cUserReferent);
 		}
 
@@ -1423,7 +1743,7 @@ class ProducerLib extends ProducerCrud {
 		$eStructureAmap = \structure\StructureLib::getById($e['amap']);
 		$eStructureProducer = \structure\StructureLib::getById($e['producer']);
 
-		$content = MailUi::getProducerLeftMail($eStructureAmap, $eStructureProducer, $subscriptions, $holds, $holdsFrom, $cUserReferent);
+		$content = MailUi::getProducerLeftMail($eStructureAmap, $eStructureProducer, $subscriptions, $e['ordersDue'], $holds, $holdsFrom, $cUserReferent);
 
 		// Le bureau qui répond écrit à la ferme qui part. `legalEmail` est requis par le schéma de la
 		// structure : aucune ferme n'est sans adresse, donc aucun repli sur celle de l'AMAP.
@@ -1446,7 +1766,8 @@ class ProducerLib extends ProducerCrud {
 	 * Le retrait par le bureau, sur ce que `prepareArchive()` a posé : le choix de chaque souscription
 	 * se construit depuis le formulaire (`leave[<souscription>]`), et celles à annuler deviennent des
 	 * demandes au producteur dans la transaction du retrait. La ferme qui part n'a pas ce choix, une
-	 * annulation y serait une demande adressée à elle-même : elle passe par `leave()`.
+	 * annulation y serait une demande adressée à elle-même : elle passe par `leave()`. Un producteur sorti
+	 * depuis la lecture du panneau se refuse (`retire.archived`) : les choix du bureau ne s'écriraient pas.
 	 */
 	public static function retire(Producer $e, array $input): void {
 
@@ -1470,7 +1791,30 @@ class ProducerLib extends ProducerCrud {
 
 		}
 
-		self::archive($e, $cSubscriptionRequestCancel);
+		if(
+			self::archive($e, $cSubscriptionRequestCancel) === FALSE and
+			$fw->ok()
+		) {
+			Producer::fail('retire.archived');
+		}
+
+	}
+
+	/**
+	 * `isSelling` sur le producteur : il a un catalogue dans la boutique que l'AMAP ouvre à ses adhérents, que sa
+	 * sortie en retire (`closeShop()`). Une boutique éteinte garde ses catalogues, où personne ne commande.
+	 */
+	public static function fillSelling(Producer $e): void {
+
+		$eShop = $e['amap']->conf(Configuration::class)->hasFeature('shop') ? \shop\ShopLib::getByAmap($e['amap']) : new \shop\Shop();
+
+		$e['isSelling'] = (
+			$eShop->notEmpty() and
+			\shop\Range::model()
+				->whereShop($eShop)
+				->whereStructure($e['producer'])
+				->exists()
+		);
 
 	}
 
@@ -1479,7 +1823,7 @@ class ProducerLib extends ProducerCrud {
 	 * `cSubscriptionRunning`, les souscriptions signées qui courent chez lui, chacune avec son compte
 	 * au jour du retrait et l'annulation qu'elle demanderait (`SubscriptionLib::prepareLeave()`),
 	 * puis `deliveringUntil`, le jour où il passera parmi les anciens : la liste du bureau le lit sur
-	 * les mêmes paniers (`fillDeliveringUntil()`).
+	 * les mêmes livraisons (`fillDeliveringUntil()`).
 	 */
 	public static function prepareArchive(Producer $e): void {
 
@@ -1524,7 +1868,8 @@ class ProducerLib extends ProducerCrud {
 
 	/**
 	 * La réactivation par le bureau : la ligne redevient `ACTIVE` et retrouve ce qu'elle portait,
-	 * donc la même présentation, les mêmes contrats et les mêmes référents qu'avant le retrait.
+	 * donc la même présentation, les mêmes contrats et les mêmes référents qu'avant le retrait. Les
+	 * annulations que le retrait avait demandées et qui attendent encore se retirent avec lui.
 	 *
 	 * Seule l'adhésion que le retrait a pu retirer est recréée, au rôle Producteur, et seulement si
 	 * la personne n'a plus aucune adhésion à l'AMAP.
@@ -1571,6 +1916,8 @@ class ProducerLib extends ProducerCrud {
 			$e['status'] = Producer::ACTIVE;
 
 			self::update($e, ['status']);
+
+			SubscriptionRequestLib::withdrawCancelByProducer($e);
 
 			\structure\FeatureLib::updateFeature($e['producer'], 'hasAmap', TRUE);
 
@@ -2041,23 +2388,42 @@ class ProducerLib extends ProducerCrud {
 	 *
 	 * Sans rythme, la période n'a servi qu'à borner le calendrier du panneau et ne se garde pas
 	 * (`amap.yml`). Le rythme ne crée jamais de date tenue : seules les cases postées le font.
+	 *
+	 * L'AMAP se verrouille avant la ligne du producteur (`DistributionLib::lockAmap()`) : la
+	 * synchronisation la prend, et la fermeture de l'AMAP prend l'AMAP puis ses producteurs
+	 * (`CloseLib::lockForClose()`). Écrire le producteur d'abord croiserait les deux gestes.
+	 *
+	 * `$cDistributionOpen` porte les dates que le panneau laissait décocher à son ouverture, dont le
+	 * retrait se refuse quand il n'est plus possible (`DistributionHolderLib::synchronizeByProducer()`).
+	 *
+	 * Quand le producteur enregistre (`$isAnswered`), `datesAnsweredAt` avance jusqu'à la dernière date que
+	 * le panneau montrait : une date ajoutée laissée décochée a reçu sa réponse, et l'écran ne la redemande
+	 * pas (`DistributionLib::getAdded()`).
 	 */
-	public static function updateDates(Producer $e, \Collection $cDistributionDesignable, \Collection $cDistribution): void {
+	public static function updateDates(Producer $e, \Collection $cDistributionDesignable, \Collection $cDistribution, \Collection $cDistributionOpen = new \Collection(), bool $isAnswered = FALSE): \Collection {
 
-		$e->expects(['datesFrequency']);
+		$e->expects(['amap', 'datesFrequency', 'datesAnsweredAt']);
 
 		if($e['datesFrequency'] === NULL) {
 			$e['datesStartAt'] = NULL;
 			$e['datesEndAt'] = NULL;
 		}
 
+		if($isAnswered and $cDistributionDesignable->notEmpty()) {
+			$e['datesAnsweredAt'] = max($e['datesAnsweredAt'], $cDistributionDesignable->last()['shopDate']['deliveryDate']);
+		}
+
 		Producer::model()->beginTransaction();
 
-			self::update($e, self::getPropertiesDates());
+			DistributionLib::lockAmap($e['amap']);
 
-			DistributionHolderLib::synchronizeByProducer($e, $cDistributionDesignable, $cDistribution);
+			self::update($e, [...self::getPropertiesDates(), 'datesAnsweredAt']);
+
+			$cDistributionAdded = DistributionHolderLib::synchronizeByProducer($e, $cDistributionDesignable, $cDistribution, $cDistributionOpen);
 
 		Producer::model()->commit();
+
+		return $cDistributionAdded;
 
 	}
 

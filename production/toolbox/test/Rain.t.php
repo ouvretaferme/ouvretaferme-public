@@ -6,8 +6,8 @@ namespace toolbox;
  * (arbitrage Q7 B de la planche pf-l8-v2), et l'écran compare le cumul de l'année à celui de
  * l'année d'avant arrêté au même jour.
  *
- * Isolation : une transaction par méthode, annulée en tearDown(). Les pluviomètres se posent sur
- * une structure qui n'en porte aucun, pour que `getGauges()` ne lise que ceux du test.
+ * Isolation : une transaction par méthode, annulée en tearDown(). Les pluviomètres de la structure
+ * sont effacés dans la transaction (`clearGauges()`), pour que `getGauges()` ne lise que ceux du test.
  *
  * Lancement : dev/test package=toolbox file=Rain
  */
@@ -30,22 +30,49 @@ class RainTest extends \Test {
 	 */
 	public function setUp(): void {
 
-		self::getStructure();
+		$eStructure = self::getStructure();
 
 		Rain::model()->beginTransaction();
+
+		self::clearGauges($eStructure);
 
 	}
 
 	public function tearDown(): void {
+
 		Rain::model()->rollBack();
+
+		// Le rollback ne défait pas la mémoïsation de `conf()`
+		\structure\FeatureLib::forgetAll();
+
 	}
 
 	/**
-	 * La première structure qui a assolé et n'a aucun pluviomètre, actif ou non, sa base connectée.
-	 * Une structure qui a assolé a tracé des zones : les candidates sont celles que la base commune dit
-	 * cultiver (`structureFeature.hasCultivations`), et chacune s'éprouve dans sa base, où vivent ses
-	 * emplacements et ses pluviomètres. La dev n'a la base que d'une partie d'entre elles, et seules les
-	 * 50 premières qui en ont une sont lues.
+	 * La structure telle qu'elle était avant son premier pluviomètre : ni pluviomètre, ni relevé, ni la
+	 * pluviométrie parmi ses outils. Ne se joue que dans la transaction du test.
+	 */
+	public static function clearGauges(\structure\Structure $eStructure): void {
+
+		// Sans Lib : le produit ne supprime jamais un pluviomètre ni ses relevés, ni ne retire un outil
+		Rain::model()->whereStructure($eStructure)->delete();
+		Gauge::model()->whereStructure($eStructure)->delete();
+
+		$tools = \structure\Feature::model()->whereStructure($eStructure)->getValue('hasToolbox');
+
+		\structure\Feature::model()
+			->whereStructure($eStructure)
+			->update(['hasToolbox' => array_values(array_diff($tools, [ToolboxSetting::TOOL_RAIN]))]);
+
+		\structure\FeatureLib::forgetAll();
+
+	}
+
+	/**
+	 * La première structure qui a assolé, sa base connectée. Une structure qui a assolé a tracé des
+	 * zones : les candidates sont celles que la base commune dit cultiver
+	 * (`structureFeature.hasCultivations`), et chacune s'éprouve dans sa base, où vivent ses
+	 * emplacements. La dev n'a la base que d'une partie d'entre elles, et seules les 50 premières qui en
+	 * ont une sont lues.
 	 */
 	public static function getStructure(): \structure\Structure {
 
@@ -69,21 +96,18 @@ class RainTest extends \Test {
 
 			$eStructure = self::connect(\structure\StructureLib::getById($eStructure['id']));
 
-			if(
-				\series\Place::model()->whereStructure($eStructure)->exists() and
-				Gauge::model()->whereStructure($eStructure)->exists() === FALSE
-			) {
+			if(\series\Place::model()->whereStructure($eStructure)->exists()) {
 				return $eStructure;
 			}
 
 		}
 
-		throw new \Exception('Aucune des 50 premières structures qui cultivent et ont une base n\'a assolé sans pluviomètre');
+		throw new \Exception('Aucune des 50 premières structures qui cultivent et ont une base n\'a assolé');
 
 	}
 
 	/**
-	 * Une zone d'une structure sans pluviomètre, actif ou non.
+	 * Une zone de la structure.
 	 */
 	public static function getZone(): \map\Zone {
 
@@ -355,7 +379,7 @@ class RainTest extends \Test {
 
 		$render = function() use($eStructure): string {
 			$eStructureRead = self::connect(\structure\StructureLib::getById($eStructure['id']));
-			return new ToolUi()->getList($eStructureRead, [], RainLib::getGauges($eStructureRead), new \Collection(), TreatmentLib::getSummary($eStructureRead), EquipmentLib::getSummary($eStructureRead));
+			return new ToolUi()->getList($eStructureRead, [], RainLib::getGauges($eStructureRead), new \Collection(), EquipmentLib::getSummary($eStructureRead), WaterReadingLib::getSummary($eStructureRead));
 		};
 
 		$this->assertEquals(2031, RainLib::getGauges($eStructure)->first()['cumulativeYear'], 'l\'année du cumul est celle de l\'horloge');

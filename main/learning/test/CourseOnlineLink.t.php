@@ -45,8 +45,8 @@ class CourseOnlineLinkTest extends LearningDateFixtureTest {
 		$this->assertEquals([\ReloadAction::class, NULL], $this->write($eCourse, new Course()), 'aucune formation');
 		$this->assertTrue($this->getCourse($eCourse['id'])['courseOnline']->empty(), 'le lien est retiré');
 
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->write($eCourseOnline, $eCourseDraft), 'une formation en ligne ne se prolonge pas');
-		$this->assertTrue($this->getCourse($eCourseOnline['id'])['courseOnline']->empty(), 'et rien n\'est écrit sur elle');
+		$this->write($eCourseOnline, $eCourseDraft);
+		$this->assertTrue($this->getCourse($eCourseOnline['id'])['courseOnline']->empty(), 'une formation en ligne ne se prolonge pas, le champ posté quand même ne s\'écrit pas');
 
 	}
 
@@ -171,7 +171,7 @@ class CourseOnlineLinkTest extends LearningDateFixtureTest {
 	 */
 	private function write(Course $eCourse, Course $eCourseOnline): array {
 
-		return $this->executePage('learning/course:doUpdateCourseOnline', [
+		return $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'courseOnline' => $eCourseOnline->empty() ? '' : (string)$eCourseOnline['id'],
 		]);

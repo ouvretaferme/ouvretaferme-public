@@ -6,8 +6,7 @@
  * `SellingKeypad` y ajoute ce qui ne vaut que pour un article : Remise, le colisage, les prix à deux décimales et les
  * paliers de remise sur volume. Le panneau « Modifier un article », qui n'a que les cases, l'emploie tel quel
  * (`init()`). Une feuille qui montre le pavé le prolonge, et dit quel pavé est ouvert (`getCurrent()`) et ce que fait OK
- * (`validate()`) : l'étal (`SellingStall`, stall.js), la saisie rapide d'un article de la vente (`SellingItemKeypad`) et
- * l'article en cours du champ de saisie (`SellingEntryKeypad`).
+ * (`validate()`) : l'étal (`SellingStall`, stall.js) et la saisie rapide d'un article de la vente (`SellingItemKeypad`).
  */
 class SellingKeypad extends MainKeypad {
 
@@ -366,100 +365,3 @@ class SellingItemKeypad extends SellingKeypad {
 document.addEventListener('navigation.wakeup', () => SellingItemKeypad.close());
 
 Lime.Escape.register(() => SellingItemKeypad.closeEscape());
-
-/**
- * L'article en cours du champ de saisie (`SaleIntentionUi::getPad()`) : le champ tient le pavé et le pose
- * (`EntryField.setPad()`), Vendu se réécrit dans la phrase et les autres cases partent avec elle
- * (`EntryField.changePad()`), OK valide l'article comme sa ligne de la liste.
- */
-class SellingEntryKeypad extends SellingKeypad {
-
-	static init(keypad, touch) {
-
-		this.listen(keypad);
-		this.listenSheet(keypad);
-
-		keypad.keypadTouch = touch;
-
-		// Au doigt, sans clavier du système : le pavé écrit dans les cases, et sa touche Remise remplace le bouton
-		if(touch) {
-			keypad.qsa('.util-keypad-fields input', node => node.inputMode = 'none');
-			keypad.qs('[data-price-discount="link"]')?.classList.add('hide');
-		}
-
-		// « Remiser », au bureau, ouvre le prix remisé pour qu'on l'écrive : la frappe y va, pas dans la phrase
-		keypad.qs('[data-price-discount="link"]')?.addEventListener('click', () => setTimeout(() => keypad.qs('[name^="unitPriceDiscount"]')?.focus({preventScroll: true}), 0));
-
-		// La case touchée devient celle où écrit la touche (`listen()`, qui la retient avant)
-		keypad.addEventListener('focusin', () => this.refreshTarget(keypad));
-
-		this.refreshLock(keypad);
-		this.refreshForm(keypad);
-		this.refreshTarget(keypad);
-
-	}
-
-	// La case où écrit une touche : la dernière case touchée du pavé, même quand le focus est retourné à la phrase, sinon
-	// Vendu, ou la première case libre quand il est verrouillé. Le pavé que la lecture de la phrase remplace repart de
-	// Vendu (`EntryField.setPad()`). Une case verrouillée depuis ne reçoit rien (`press()`).
-	static getTarget(keypad) {
-
-		if(this.keyField !== null && keypad.contains(this.keyField)) {
-			return this.keyField;
-		}
-
-		return keypad.qs('input.util-keypad-input[name^="number["]:not(.disabled)') ?? this.getFreeField(keypad);
-
-	}
-
-	// Au doigt, la phrase garde le focus, que le pavé ne lui prend pas pendant la frappe : la case où écrira la touche
-	// suivante se marque comme la case active de l'étal (keypad.css), tant qu'aucune n'a le focus. À la souris, sans
-	// touches, la frappe va à la phrase et aucune case ne se marque.
-	static refreshTarget(keypad) {
-
-		const field = (keypad.keypadTouch === true) ? this.getTarget(keypad) : null;
-		const target = (field !== null && field.classList.contains('disabled') === false) ? field.closest('.util-keypad-field') : null;
-
-		keypad.qsa('.util-keypad-field', node => node.classList.toggle('util-keypad-target', node === target));
-
-	}
-
-	static getCurrent() {
-		return EntryField.getPadKeypad(qs('#entry-omnibox'));
-	}
-
-	// La phrase se tape dans le champ, sans case du pavé sous le focus : une touche écrit alors dans la case marquée
-	// (`getTarget()`), Vendu tant qu'aucune n'a été touchée, sa valeur sélectionnée comme une case qu'on vient de toucher.
-	static press(button) {
-
-		const keypad = this.getCurrent();
-
-		if(keypad !== null && this.getTarget(keypad) !== this.keyField) {
-			this.keyField = this.getTarget(keypad);
-			this.keySelected = true;
-		}
-
-		super.press(button);
-
-	}
-
-	static validate() {
-		EntryField.validatePad(qs('#entry-omnibox'));
-	}
-
-	static refresh() {
-
-		const keypad = this.getCurrent();
-
-		if(keypad === null) {
-			return;
-		}
-
-		this.refreshForm(keypad);
-		this.refreshTarget(keypad);
-
-		EntryField.changePad(qs('#entry-omnibox'));
-
-	}
-
-}

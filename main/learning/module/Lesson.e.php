@@ -208,6 +208,26 @@ class Lesson extends LessonElement {
 
 	}
 
+	/**
+	 * Une personne confirmée à une date envoie le quiz sans avoir commencé les leçons : c'est l'envoi qui
+	 * l'y inscrit (`EnrollmentLib::prepareByQuiz()`). Il lui faut ce que demande « Commencer la formation »
+	 * (`Enrollment::acceptCreate()`), posé sur la formation (`acceptEnrollment`), et aucune demande qui
+	 * attende (`eEnrollmentRequest`), dont la ligne existe déjà. Une formation en ligne garde son
+	 * bouton, qui peut poser des questions avant d'inscrire (`Enrollment::hasPanel()`).
+	 */
+	public function isEnrolledByQuiz(): bool {
+
+		$this->expects(['validation', 'course' => ['acceptEnrollment', 'eEnrollmentRequest']]);
+
+		return (
+			$this['validation'] === Lesson::QUIZ and
+			$this['course']['acceptEnrollment'] and
+			$this['course']->isDated() and
+			$this['course']['eEnrollmentRequest']->empty()
+		);
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		// La formation suit le module : elle se déduit ici, et n'est jamais postée.

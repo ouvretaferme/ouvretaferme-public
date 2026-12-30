@@ -37,8 +37,10 @@ class OmniboxTest extends \account\AccountingTest {
 		// La pagination repart de zéro dès qu'un filtre bouge : la page 4 d'une recherche qui n'en
 		// compte plus qu'une est vide.
 		'page',
-		// Lu par l'action `attach`, jamais par l'écran de liste.
+		// Lus par les panneaux `attach` et `merge` pour savoir sur quelles écritures ils portent (`hashes` par `merge`
+		// seul), jamais par l'écran de liste.
 		'ids',
+		'hashes',
 		// Ouvre un panneau une fois. Le rejouer à chaque geste rouvrirait l'écriture sans qu'on l'ait
 		// demandé.
 		'operation',

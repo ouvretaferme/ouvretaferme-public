@@ -9,6 +9,7 @@ class PlaceLib {
 
 		if(
 			$eStructure->notEmpty() and
+			$eStructure['legalCountry']->notEmpty() and
 			$eStructure['legalCountry']['id'] === \user\UserSetting::FR and
 			preg_match('/^\d{5}$/', $name)
 		) {
@@ -65,12 +66,26 @@ class PlaceLib {
 
 	}
 
+	/**
+	 * Le délai et le rattrapage sont ceux de `getCodesByLngLat()` : la recherche part à chaque frappe, et un service
+	 * qui ne répond plus ne doit tenir aucun processus au-delà, ni lever. Sans réponse, aucune proposition.
+	 */
 	private static function searchCommunes(array $arguments): array {
 
-		$values = new \util\CurlLib()->exec('https://geo.api.gouv.fr/communes', $arguments + [
-			'fields' => 'nom,centre,departement',
-			'format' => 'json'
-		]);
+		try {
+
+			$values = new \util\CurlLib()->exec('https://geo.api.gouv.fr/communes', $arguments + [
+				'fields' => 'nom,centre,departement',
+				'format' => 'json'
+			], options: [
+				CURLOPT_CONNECTTIMEOUT => 5,
+				CURLOPT_TIMEOUT => 6,
+				CURLOPT_FOLLOWLOCATION => FALSE
+			]);
+
+		} catch(\Exception) {
+			return [];
+		}
 
 		$locations = [];
 
@@ -143,7 +158,8 @@ class PlaceLib {
 
 	private static function getCountryArguments(\structure\Structure $eStructure): array {
 
-		if($eStructure->empty()) {
+		// Sans pays légal, aucun filtre : un élément vide remis à get() chargerait la première ligne de la table
+		if($eStructure->empty() or $eStructure['legalCountry']->empty()) {
 			return [];
 		}
 
@@ -357,12 +373,24 @@ class PlaceLib {
 		return (preg_match('/^[0-9][0-9AB][0-9]{3}$/', $code) === 1);
 	}
 
+	/**
+	 * Le délai et le rattrapage sont ceux de `searchCommunes()`, l'altitude étant demandée pendant la saisie du lieu.
+	 */
 	public static function searchAltitudeByLngLat(array $lngLat): ?int {
 
-		$values = new \util\CurlLib()->exec('https://api.open-meteo.com/v1/elevation', [
-			'longitude' => $lngLat[0],
-			'latitude' => $lngLat[1]
-		]);
+		try {
+
+			$values = new \util\CurlLib()->exec('https://api.open-meteo.com/v1/elevation', [
+				'longitude' => $lngLat[0],
+				'latitude' => $lngLat[1]
+			], options: [
+				CURLOPT_CONNECTTIMEOUT => 5,
+				CURLOPT_TIMEOUT => 6
+			]);
+
+		} catch(\Exception) {
+			return NULL;
+		}
 
 		$altitude = json_decode($values, TRUE)['elevation'][0] ?? NULL;
 

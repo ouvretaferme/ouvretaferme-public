@@ -7,7 +7,7 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 	$t->title = s("Les tiers de {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/';
 
-	$omnibox = $data->isThirdPartyEmpty ? '' : new \thirdParty\ThirdPartyUi()->getOmnibox($data->eStructure, $data->search, $data->cThirdParty->count());
+	$omnibox = $data->isThirdPartyEmpty ? '' : new \thirdParty\ThirdPartyUi()->getOmnibox($data->eStructure, $data->search, $data->isAccountQuery, $data->cThirdParty->count());
 
 	$t->mainTitle = new \thirdParty\ThirdPartyUi()->getThirdPartyTitle($data->eStructure, $data->canCreateThirdPartyInHeader, $omnibox);
 
@@ -34,7 +34,7 @@ new AdaptativeView('update', function($data, PanelTemplate $t) {
 
 new JsonView('omnibox', function($data, AjaxTemplate $t) {
 
-	$t->push('results', new \thirdParty\ThirdPartyUi()->getOmniboxSuggestions($data->eStructure, $data->query, $data->sort, $data->cThirdParty));
+	$t->push('results', new \thirdParty\ThirdPartyUi()->getOmniboxSuggestions($data->eStructure, $data->query, $data->isAccountQuery, $data->name, $data->role, $data->sort, $data->cThirdParty));
 
 });
 

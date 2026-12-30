@@ -24,11 +24,11 @@ new AdaptativeView(['/vente/{id}/marche', '/caisse/{id@int}/'], function($data, 
 			echo '<h2 class="market-default-title">';
 
 				if($data->e['preparationStatus'] === \selling\Sale::DELIVERED) {
-					echo s("Cette vente est terminée !");
+					echo s("Ce marché est clôturé.");
 				} else if($data->e['preparationStatus'] === \selling\Sale::CANCELED) {
-					echo s("Vous avez annulé la caisse enregistreuse.");
+					echo s("Ce marché est annulé.");
 				} else {
-					echo OTF_DEMO ? s("Bienvenue sur la caisse enregistreuse de démonstration, à vous de jouer !") : s("Bienvenue sur la caisse enregistreuse, à vous de jouer !");
+					echo OTF_DEMO ? s("Caisse enregistreuse de démonstration") : s("Caisse enregistreuse");
 				}
 
 			echo '</h2>';
@@ -36,7 +36,7 @@ new AdaptativeView(['/vente/{id}/marche', '/caisse/{id@int}/'], function($data, 
 			if($data->nItems === 0) {
 
 				echo '<div class="util-block-info market-default-info">';
-					echo '<p>'.s("Vous n'avez pas encore ajouté d'article à votre vente, vous risquez de décevoir vos clients !").'</p>';
+					echo '<p>'.s("Vous n'avez encore ajouté aucun article à vendre.").'</p>';
 					echo '<a href="'.\selling\SaleUi::urlMarketPage($data->e, 'articles').'" class="btn btn-secondary">'.s("Ajouter des articles").'</a>';
 				echo '</div>';
 
@@ -143,7 +143,7 @@ new AdaptativeView(['/vente/{id}/marche/ventes', '/caisse/{id@int}/ventes'], fun
 
 		echo '<h2>'.s("Ventes").'</h2>';
 		echo '<div class="util-empty">';
-			echo s("Vous n'avez encore saisi aucune vente !");
+			echo s("Vous n'avez encore saisi aucune vente.");
 		echo '</div>';
 
 	} else {
@@ -167,7 +167,7 @@ new AdaptativeView(['/vente/{id}/marche/configuration', '/caisse/{id@int}/config
 
 	$t->selected = 'settings';
 
-	echo '<h2>'.s("Réglages de la caisse enregistreuse").'</h2>';
+	echo '<h2>'.s("Réglages").'</h2>';
 	echo new \selling\ConfigurationUi()->updateMarket($data->eConfiguration);
 
 });
@@ -182,12 +182,17 @@ new AdaptativeView(['/vente/{id}/marche/postes', '/caisse/{id@int}/postes'], fun
 	echo '<h2>'.s("Postes de caisse").'</h2>';
 
 	echo '<div class="util-block-info">';
-		echo '<p>'.s("Un poste de caisse est un téléphone, une tablette ou un ordinateur sur lequel un vendeur a chargé la caisse. Il peut vendre même sans réseau et envoie ses ventes dès que le réseau revient.").'</p>';
-		echo '<p>'.s("Un marché accepte jusqu'à {value} postes de caisse ouverts en même temps. Chaque vendeur ferme son poste de caisse en fin de marché, une fois ses ventes envoyées.", \selling\SellingSetting::MARKET_DEVICE_OPEN).'</p>';
+		echo '<p>';
+			echo s("Un poste de caisse est un téléphone, une tablette ou un ordinateur sur lequel un vendeur a chargé la caisse.");
+			if($data->e->acceptMarketOffline()) {
+				echo ' '.s("Le vendeur encaisse même sans réseau, et ses ventes partent dès que le réseau revient.");
+			}
+		echo '</p>';
+		echo '<p>'.s("Chaque vendeur ferme son poste de caisse en fin de marché, une fois ses ventes envoyées.").'</p>';
 	echo '</div>';
 
 	if($data->e['marketDevices'] > 0 or $data->e['marketDevicesSetAsideWithoutDevice'] > 0) {
-		echo new \selling\MarketDeviceUi()->getSection($data->e, $data->cMarketDeviceOpen, $data->cMarketDeviceSetAside, $data->cMarketDeviceEnded, $data->ended, $data->cardsToVerify);
+		echo new \selling\MarketDeviceUi()->getSection($data->e, $data->cMarketDeviceOpen, $data->cMarketDeviceSetAside, $data->cMarketDeviceEnded, $data->cardsToVerify);
 	} else {
 		echo \main\DesignUi::getBlockEmpty(s("Aucun poste de caisse n'a encore été ouvert sur ce marché"), s("Un vendeur ouvre un poste de caisse en chargeant la caisse sur son appareil."));
 	}

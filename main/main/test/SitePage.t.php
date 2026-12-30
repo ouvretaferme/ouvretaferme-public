@@ -73,7 +73,9 @@ class SitePageTest extends \Test {
 		\user\SignUpLib::checkTos(['tos' => '1']);
 		$this->assertTrue($fw->ok(), 'la case cochée passe');
 
-		$this->assertTrue(str_contains(\user\UserUi::getTosLabel(), 'href="/presentation/service"'), 'le lien de la case mène aux conditions');
+		// Une boutique sert le même formulaire sous son hôte, qui n'a pas cette page : le lien nomme donc le site, comme
+		// en ligne de commande, qui n'a pas d'hôte. Chaque hôte est éprouvé par `SiteUrl.t.php`.
+		$this->assertTrue(str_contains(\user\UserUi::getTosLabel(), 'href="'.\Lime::getUrl().'/presentation/service"'), 'le lien de la case mène aux conditions du site');
 
 	}
 

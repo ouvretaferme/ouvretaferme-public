@@ -28,10 +28,10 @@ cartes, ni un geste dans une barre puis sous elle. Ce qui change de place se dé
 d'un nœud unique (`util-table`, dont les lignes se redistribuent sous une media query), et ce qui
 part à une largeur part sans jumeau : un `hide-*-down` seul est un retrait et non un double, et
 l'exigence de ne retirer aucune fonction, plus haut, dit s'il est permis. Le
-même texte rendu deux fois tombe sous la règle : l'en-tête d'une colonne redit dans chaque ligne
-s'imprime par le CSS sur la cellule qui le porte en attribut (modèle : `[data-label]::before` de
-`util-table-stack`, `main/main/static/css/component.css`), et un libellé raccourci que le CSS ne
-sait pas tirer du libellé entier se déclare en exception. Deux rendus se corrigent séparément, et
+même texte rendu deux fois tombe sous la règle : quand une valeur a besoin au téléphone du libellé de
+sa colonne, ce que la règle 4 n'admet que rarement, le CSS l'imprime sur la cellule qui le porte en
+attribut (modèle : `[data-label]::before` de `util-table-stack`, `main/main/static/css/component.css`),
+et un libellé raccourci que le CSS ne sait pas tirer du libellé entier se déclare en exception. Deux rendus se corrigent séparément, et
 leur écart ne se voit qu'à la largeur où l'on ne regarde pas. Une exception se déclare sur place,
 par un commentaire sur la ligne qui rend le second élément, qui dit pourquoi le CSS ne peut pas
 déplacer le premier, et dans `DECLARED` de `main/design/test/DuplicateMarkupSentinel.t.php`, avec
@@ -77,19 +77,34 @@ d'une ligne de haut, hors tête de carte, icône, bouton, badge et compteur.
    (`a.util-figures-line-item`), l'état le plus urgent d'abord. Le serveur le calcule sur toute la
    liste filtrée, jamais sur la page montrée. Un chiffre nul ne s'affiche pas, un chiffre ne répète
    pas un groupe affiché dessous, une date n'est jamais un chiffre. Une liste dont aucun état ne
-   fait agir n'a pas de chiffres et s'ouvre sur ses groupes.
+   fait agir n'a pas de chiffres et s'ouvre sur ses groupes. Des chiffres qui décrivent l'ensemble sans
+   filtrer la liste gardent au téléphone leurs tuiles et leur ordre du bureau, l'intitulé en gras au-dessus du
+   chiffre (`labelTop: TRUE`) et le détail visible, sans rien à déplier. Les tuiles
+   gardent la largeur de leur contenu, ou vont par deux
+   (`\main\DesignUi::getFigures(layout: '2-sm-down')`) quand un intitulé long prendrait une rangée à lui
+   seul. Ce qui filtre reste dans `a.util-figures-line-item`.
+   Dans l'administration, une recherche à plusieurs critères tient dans un seul champ, au bureau comme au
+   téléphone : un critère s'y tape ou s'y choisit, et chaque critère retenu y reste en jeton
+   (`\main\AdminUi::getSearch()`, au-dessus de la liste). Ailleurs, une liste qui cherche déjà par un champ
+   unique le garde (`\main\OmniboxUi::getFromSearch()`), et un formulaire à champs séparés ne change de
+   forme au bureau que sur une maquette validée.
 3. **Dessous, les groupes**, avec le libellé du bureau et leur compte (`util-counter`), sans
-   ordre de tri affiché ni filet de couleur. Un groupe vide ne s'affiche pas. Chaque groupe s'ouvre
-   déplié, et sa tête le replie (`util-table-group-fold`), sauf dans un formulaire de saisie, où un
-   groupe sans valeur s'ouvre replié et un groupe qui en porte s'ouvre déplié. Ce qui est fait se range en fin de liste,
-   en un seul groupe. Un groupe ouvre une liste, jamais une fiche. La colonne qui sert de groupe ne
-   se répète pas sur la ligne.
+   ordre de tri affiché ni filet de couleur. Un groupe sans rang ne s'affiche pas. Chaque groupe s'ouvre
+   déplié, à toute largeur, et sa tête le replie (`util-table-group-fold`). Une grille de saisie suit la
+   même règle, aucune valeur saisie comprise : le groupe encore vide est celui qu'on vient remplir, et son
+   seul compte ne dit pas ce qu'il attend. Ce qui est fait se range en fin de liste, en un seul groupe. Un
+   groupe ouvre une liste, jamais une fiche. La colonne qui sert de groupe ne se répète pas sur la ligne.
 4. **Une ligne d'objet tient en deux rangées et ouvre sa fiche** (`a.util-table-row`, chevron au
    bout). La première porte Qui et Combien. La seconde porte le Repère et le seul badge qui fait
    agir : l'état attendu n'en porte pas (une absence validée), un état qui attend une réponse ou
    qui s'en écarte en porte un (en attente, refusée). Un état attendu que la liste doit pourtant
    laisser lire (une adhésion valide, expirée, à venir) s'écrit en texte au téléphone, sans pastille,
    par `badge-text-sm-down` posé à côté de la teinte.
+   **Un badge ou un bouton du bureau dont l'information sert à lire la ligne garde sa forme au téléphone** (un
+   numéro de compte, un code de journal) : en texte gris, il se confond avec l'annotation, et le geste qu'il
+   portait ne se voit plus. Un numéro qui se lit reste `badge badge-reference`, un numéro qui se clique
+   `btn btn-badge btn-xs badge badge-reference`. Ce n'est pas un état, donc il ne compte pas dans le seul badge
+   ci-dessus, et `badge-text-sm-down` ne s'y applique pas.
    Quand l'objet est une période (une absence,
    un séjour), ses dates en sont le titre ; quand elles ne sont que le Repère d'une personne, elles
    ouvrent la seconde rangée au corps et au ton du texte (`util-table-stack-mark`, paramètre `mark`
@@ -105,6 +120,34 @@ d'une ligne de haut, hors tête de carte, icône, bouton, badge et compteur.
    `util-table-stack-line`, dont la première cellule prend toute la largeur du rang. Un rang qui
    porte une case ou une image prend `util-table-stack-compact`, qui la garde à côté du sujet : la
    case s'y coche au-dessus du lien qui ouvre le rang, ce que `-line` ne permet plus.
+   **Un champ à remplir garde son libellé au-dessus de lui**, sur chaque ligne qui en porte plusieurs, même
+   si la tête de la liste le dit déjà : un mot répété coûte moins qu'une valeur saisie dans le mauvais champ.
+   La règle qui suit vaut pour ce qui se lit, pas pour ce qui se saisit.
+   **Un tableau qui compare deux périodes montre deux valeurs par rang** : celle du moment au bout de la première
+   rangée, celle d'avant dessous, avec l'écart. La tête nomme les deux périodes une fois pour toute la
+   liste. Au-delà de deux, le téléphone en montre deux à la fois et la tête laisse choisir lesquelles. **Seule la
+   valeur d'avant est au gris** : une mesure écrite à gauche, du même gris, se lit comme celle d'avant. Ce qui est de
+   la période lue prend l'encre du texte, et la tête date aussi la mesure de gauche quand elle en annonce une. La
+   même règle vaut pour deux zones ou deux origines comparées. La forme est `util-table-compare`, avec
+   `util-table-compare-years` quand les périodes sont des années, sa tête `DesignUi::getCompareHead()`, le nom d'un
+   rang `getCompareSubject()`, le chevron qui l'ouvre `getCompareOpen()` et l'écart `getVariationPercent()`.
+   **Aucun mot ne se réécrit d'un rang à l'autre** : le nom d'une colonne imprimé à chaque rang fait
+   lire la même suite de mots là où l'on cherche des valeurs. Une valeur se lit seule, par sa forme ou
+   par le mot qu'elle porte en elle (« n° 7 », « finit le 24/12 », une unité), ou bien la tête de la
+   liste ou du groupe porte le mot une fois : `util-table-stack-headed` garde au téléphone la tête du bureau
+   avec ses tris, `DesignUi::getHeadBelow()` y nomme dessous une valeur de la seconde rangée, et
+   `util-table-stack-equal-head` nomme une seconde rangée à parts égales, jamais les deux sur la même liste. Un `data-label` ne reste que sur une valeur que la plupart
+   des rangs n'ont pas et qui ne se lit pas seule. Contrôle à 360, sur une liste d'au moins cinq rangs :
+   `lists.labels` de `widthsProbe()` est vide, et chaque texte de `lists.shared` est une valeur que les
+   rangs partagent, pas un intitulé ni le mot d'un bouton.
+   **Un rang n'a qu'un premier plan, son sujet.** La valeur qu'on vient lire est à l'encre du texte, l'état
+   se tient à la même place d'un rang à l'autre, le reste est atténué, et un numéro de repère l'est
+   aussi. Plusieurs valeurs au même poids sur une rangée obligent à la lire mot à mot.
+   **Un numéro affiché se lit sous le nom qu'il désigne**, atténué, en tête de la seconde ligne, et ce
+   qui le suit s'en sépare par « · » (« #161138 · adresse@exemple.org »). Il ne prend ni une cellule à
+   lui ni le bout de la première rangée, qui revient à la valeur qu'on vient lire, une date, un montant
+   ou un état. Au bureau il garde sa colonne. Modèle : la liste des factures, `invoice-list-number`
+   (`commercialisation/selling/ui/Invoice.u.php`).
 5. **La tête se tranche une fois pour tout le produit, jamais par une page qui migre** (décidé le
    2026-11-04, rouvert pour le téléphone le 2026-11-08). Au bureau, titre, bouton d'action, onglets et titre d'onglet ne changent pas.
    Ce qui suit porte sur le second niveau de menu, les onglets de la page (`tabs-page`,
@@ -125,19 +168,44 @@ d'une ligne de haut, hors tête de carte, icône, bouton, badge et compteur.
    la forme ni la couleur du bouton d'action, qui passe en contour. Une ombre au bord qui cache des
    onglets, au doigt comme à la souris, et une barre fine qui n'apparaît qu'à la souris disent que
    la rangée défile, et sous 768 px le bouton d'action se pose au bord droit
-   de la ligne du titre (décidé le 2026-11-09). Une page qui migre reprend la tête du socle
+   de la ligne du titre (décidé le 2026-11-09).
+   **La barre de gestes sous le titre est la forme retenue pour tout le site, et les écrans y passent un
+   par un**, dans l'ordre que tient le design system. Un écran déjà converti la garde : ses gestes de tête
+   sont dans `util-gestures-bar`, sous les onglets quand il en a, au bureau comme au téléphone, et non au
+   bout du titre, où les remettre déferait la conversion. Il se reconnaît à `$t->pullGesturesBar()` dans sa
+   vue (`git grep -n 'pullGesturesBar()' -- '*.v.php'`). Une page existante qui migre au téléphone garde la
+   forme de tête qu'elle a, sans convertir la sienne ; un écran neuf demande sa forme à la session qui tient
+   le design system. Une page qui migre reprend la tête du socle
    (`getPageTabs()`, `tabs-page`) telle qu'elle est, sans en dessiner une à elle. La méthode travaille le contenu sous la tête. Un geste du
    contenu garde la place qu'il a au bureau, au bout du titre de sa section ou sous les rangées,
    jamais dans une barre collée au bas de l'écran, sauf la barre de sélection d'un geste de lot que
    le bureau porte déjà, qui garde sa forme. Pas de sélection multiple ni de geste de lot que
    le bureau n'a pas.
-6. **Un geste n'a qu'une place**, au bout d'une rangée, au bout d'un titre ou dans la roue d'une rangée, jamais
-   à deux de ces endroits, bureau compris : le passage au téléphone retire aussi le doublon du
-   bureau, qui est un défaut du bureau. Une page ne mêle pas les deux formes : quand ses rangs ouvrent par un
-   chevron ou un crayon, une rangée qui n'a pas de fiche ouvre un panneau qui porte ses gestes, au lieu d'une
-   roue. Le plateau qu'un glissé découvre sous une carte (`util-list-swipe`, démonstration
-   `#design-list-swipe`) est, au téléphone, la place des gestes que le bureau met dans la roue de la
-   rangée : une place par largeur, jamais les deux à la même largeur. Les gestes
+   **La page d'un objet ne présente pas l'objet dans sa tête.** Quand la tête empile un long titre, une
+   précision et une roue, la migration la reprend sous la forme des fiches : la tête garde la flèche et
+   un titre court, une fiche `util-record` porte ce que l'objet est, et ses gestes se posent à droite en
+   disques (`getLayoutAside($record, $actions, 'md')`), à toutes les largeurs. Contrôle : la capture à
+   360 px à côté de la fiche d'une série, et plus aucun `settings:` dans son `getPageHeader()`. Modèle :
+   `SeriesUi::getHeader()`, `getRecord()` et `getActions()` (`crop/series/ui/Series.u.php`). La tête
+   d'une liste n'est pas concernée.
+6. **Un geste n'a qu'une place**, au bout d'une rangée, au bout d'un titre ou, au bureau, dans la roue d'une
+   rangée, jamais à deux de ces endroits, bureau compris : le passage au téléphone retire aussi le doublon du
+   bureau, qui est un défaut du bureau. **Sous 768 px, une rangée n'a pas de roue** : elle prend la place d'une
+   valeur et répète la même icône à chaque rang. Ses gestes vont dans la fiche que le rang ouvre, à défaut
+   dans un panneau qui les porte, ou, pour un rang qui n'a ni fiche ni valeur de plus à montrer, dans le menu
+   de sa roue, que le rang entier ouvre au toucher (`\main\DesignUi::getGear(rowMenu: TRUE)`, sur un rang en
+   `util-table-row-open`). **Un rang qui a des gestes en propose aussi un ou deux au glissé**, dans le plateau
+   découvert sous la carte (`util-list-swipe`, `\main\DesignUi::getListSwipe()`, démonstration
+   `#design-list-swipe`) : ceux qu'on vient faire depuis cette liste, avec les attributs et les gardes du menu.
+   Le glissé ne se voit pas. C'est donc un raccourci, seule exception à « un geste n'a qu'une place », et le
+   geste reste dans la fiche ou le menu. Un geste rare ou qui détruit n'y va que s'il est la raison d'être de
+   la liste. Une liste dont aucun rang ne glisse le dit dans le rendu, avec sa raison. **Un rang n'ouvre qu'une chose** :
+   quand il ouvre un menu, la page que son nom ouvre au bureau devient la première entrée de ce menu, et un second lien
+   ne reste dans le rang que s'il se voit, souligné ou coloré. Il mène à la fiche de l'objet, jamais à une liste
+   filtrée sur lui, qu'il faudrait toucher encore. **Un lien que le bureau logeait dans un mot ou une cellule ne
+   devient pas une ligne ou un bouton de plus au téléphone** : il prend la place d'un élément qui y est déjà, ou il
+   se retire, et l'avant et l'après nomme le chemin perdu à qui valide l'écran. Une liste n'emploie qu'une de ces
+   formes au toucher, et chaque geste de la roue du bureau y a sa place nommée. Contrôle à 360 : `lists.gears` de `widthsProbe()` vaut 0. Les gestes
    d'une fiche `util-record`, ou d'une carte qui présente un objet seul, sont des disques légendés
    (`util-discs`), posés à côté de la fiche par `\main\DesignUi::getDiscLink()`, comme
    `CustomerUi::getActions()` (`selling/ui/Customer.u.php`). Une fiche qui ne peut
@@ -146,8 +214,8 @@ d'une ligne de haut, hors tête de carte, icône, bouton, badge et compteur.
    (`\main\DesignUi::getDiscMore()`, comme `CustomerUi::getMoreActions()`), ce qui défait l'objet après un trait, même quand l'état de
    l'objet n'en laisse qu'un : la forme se juge sur la fiche, pour que le geste ne change pas de place
    d'un objet à l'autre. Quand la fiche à disques présente l'objet de la page, au-dessus de
-   ses onglets s'il y en a, la tête n'a pas de roue : la roue reste le geste d'une rangée de liste ou
-   de tableau. Une fiche rendue dans un onglet ne prend pas les gestes de la page, et la tête garde
+   ses onglets s'il y en a, la tête n'a pas de roue : la roue reste, au bureau, le geste d'une rangée de
+   liste ou de tableau. Une fiche rendue dans un onglet ne prend pas les gestes de la page, et la tête garde
    alors sa roue.
 7. **La fiche a une seule identité**, le titre de la page, qui est le nom de l'objet. Une piste qui
    déplace le bureau pour tenir ce titre, ou toute autre règle de ce skill, nomme la règle tenue, et
@@ -236,23 +304,31 @@ n'appartient à aucun lot, donc aucune passe de lot ne la voit (décidé le 2026
    imprime après le nombre sous 768 px. Une unité ne s'écrit ni par une règle `::after` de la feuille
    du package, ni par un `[data-unit]` attrapé sous un ancêtre, qui prend aussi les cellules des
    autres listes rangées dessous.
+   Un graphique posé à côté d'une liste, un anneau de répartition par exemple, reste au téléphone, sous elle. La
+   part qu'il dessine ne se réécrit pas en pourcentage sur les rangs, sauf quand la part est la valeur qu'on vient
+   lire (une répartition de surfaces).
 18. **Une carte qui s'ouvre sur son détail se replie par `DesignUi::getDeckToggle()`.** Le bloc
    replié est un `util-deck`, et l'élément qui le déplie porte l'attribut que rend
    `getDeckToggle()` (`$container` nomme `util-deck-slot` pour l'emplacement d'un deck à plusieurs),
    jamais un `onclick` écrit à la main ni un état tenu en JS. L'état est la classe `util-deck-open`,
    que le socle lit pour le chevron et le résumé (`util-deck-chevron`, `util-deck-summary`). Ce qui ne
    se lit qu'une fois dans une page garde `util-fold-sm-down` (piste 2 ci-dessous). Modèle :
-   `getDeckToggle()`, `main/main/ui/Design.u.php:533`.
+   `getDeckToggle()`, `main/main/ui/Design.u.php:548`.
 
-Une page migrée se contrôle à 360, 767 et 1199 px par `widthsProbe()`, dans chacun de ses onglets et
+Une page migrée se contrôle à 360, 767 et 1199 px par `widthsProbe()`, plus 768 et 834 quand elle porte un
+tableau (skill `migrer-mobile`, « 2. L'inventaire »), dans chacun de ses onglets et
 chacun des panneaux qu'on y ouvre, pas seulement dans l'état au chargement, et chacun de ses boutons se
-clique à 360 avant d'être dit conforme. À 360, rien ne défile de côté, et rien ne se coupe sans le
+clique à 360 avant d'être dit conforme. **Elle se contrôle pleine** : chaque liste porte au moins cinq
+rangs, et le relevé donne leur nombre (`lists.rows`, `lists.empty`). Un écran vide ne montre ni un mot
+répété, ni une roue, ni un rang trop haut, et son relevé se lit pourtant comme un écran sain. À 360, rien ne défile de côté, et rien ne se coupe sans le
 dire : un bloc plus large que son conteneur, rogné par un `overflow` en `hidden` ou en `clip` sans le
 signe d'une ellipse, est un défaut au même titre que le défilement. Une valeur coupée par
 `util-text-ellipsis` le dit et reste permise, et `clipped` de `widthsProbe()`, qui compte aussi les
 ellipses, se lit en les écartant (décidé le 2026-11-08). Seule la rangée d'onglets de la tête défile
 de côté (règle 5). Tout autre bloc qui défile, que `widthsProbe()` relève à chaque largeur, se
-justifie par un arbitrage écrit qui l'a voulu défilant, ou il se corrige.
+justifie par un arbitrage écrit qui l'a voulu défilant, ou il se corrige. Un bouton étendu à
+tout un bloc passe sous les liens de ce bloc, qui gardent leur propre toucher, et `covered` de
+`widthsProbe()` est vide.
 
 **Beaucoup de contenu sur un petit écran se règle par la première de ces pistes qui suffit**, dans
 cet ordre :

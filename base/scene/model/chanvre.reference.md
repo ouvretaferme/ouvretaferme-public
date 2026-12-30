@@ -17,4 +17,11 @@ Chanvre en végétation. Calé sur l'ancien module (emprise 0,70, hauteur 1,49).
 - Tomate : feuilles composées pennées, tuteur.
 
 ## Couleurs (celles du module, reprises de l'ancien module)
-- `#7f8f4c` la tige · `#2f5a26` et `#3f7030` les feuilles · `#c2d67a` la tête.
+- `#7f8f4c` la tige · `#2f5a26` et `#5a9440` les feuilles · `#c2d67a` la tête.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : peu de feuilles : au rang, il ne reste que des tiges.
+- Trait retenu : douze feuilles en main à cinq doigts étroits, chacune au bout d'un pétiole, par paires croisées ; une tête serrée de douze bractées pâles.
+- Couleurs : le second vert `#3f7030` devient `#5a9440`, pour séparer les mains au rang.
+- Triangles 87 avant, 111 après, maximum 130.
+- Source : cette fiche, aucune photo mesurée.

@@ -53,6 +53,7 @@ new \product\ProductPage(fn($data) => \structure\StructureLib::connectByIds(\pro
 	->read('update', function($data) {
 
 		$data->cStock = \product\StockLib::getByProduct($data->e);
+		$data->sold = \product\StockLib::getSoldToday($data->e);
 
 		throw new ViewAction($data);
 
@@ -71,7 +72,14 @@ new \product\ProductPage(fn($data) => \structure\StructureLib::connectByIds(\pro
 		$fw->validate();
 
 		if($sign === NULL) {
-			\product\StockLib::set($data->e, $eStock['quantity'], $eStock);
+
+			// Le formulaire dit sur quel stock il s'est ouvert : la quantité laissée telle quelle n'est pas une saisie
+			if(post_exists('opening') and $eStock['quantity'] === POST('opening', '?float')) {
+				\product\StockLib::keep($data->e, $eStock);
+			} else {
+				\product\StockLib::set($data->e, $eStock['quantity'], $eStock);
+			}
+
 		} else {
 
 			if($eStock['quantity'] !== NULL) {

@@ -23,17 +23,6 @@ Class CsvLib {
 
 		$vide = ['errors' => [], 'warning' => NULL];
 
-		// Une reprise due au seul plan fiscal ne donne pas de passé au plan économique. Sans reprise,
-		// Asset::build() refuse déjà (economicAmortization.unresumed) : un seul refus par ligne.
-		if(
-			$asset['economicAmortization'] != 0.0 and
-			$asset['economicMode'] !== Asset::WITHOUT and
-			self::getResumeDate($asset, $eFinancialYear) !== NULL and
-			self::getPlanStartDate($asset, 'economic') >= $eFinancialYear['startDate']
-		) {
-			return ['errors' => ['economicAmortizationUnstarted'], 'warning' => NULL];
-		}
-
 		// Une ligne sans date de mise en service n'a aucun plan à contrôler, et le contrôle ne sait
 		// pas s'en passer : il remonte jusqu'à l'exercice qui contient cette date, une recherche qui
 		// ne converge jamais quand il n'y en a pas.
@@ -78,7 +67,7 @@ Class CsvLib {
 
 		// Le sens de l'écart compte, mais un seul est atteignable : sur un plan achevé le théorique
 		// vaut la base entière, donc un cumul EXCÉDENTAIRE dépasserait la valeur du bien, ce que
-		// Asset::build() refuse déjà (economicAmortization.tooMuch). Seul le manque arrive ici.
+		// Asset::build() refuse déjà (economicAmortization.inconsistent). Seul le manque arrive ici.
 		if($endDate < $eFinancialYear['startDate'] and -$ecart > $tolerance) {
 			return ['errors' => ['economicAmortizationEnded'], 'warning' => NULL];
 		}
@@ -107,30 +96,14 @@ Class CsvLib {
 	}
 
 	/**
-	 * Lu sur la ligne du fichier et non sur l'élément : Asset::build() annule l'acquisition d'une
-	 * immobilisation en cours, et reprend l'acquisition quand le livre des recettes ne poste pas de mise
-	 * en service (startDate.inconsistency). Le dégressif part du premier jour du mois d'acquisition et un
-	 * exercice commence un premier du mois : l'acquisition précède l'exercice quand ce départ le fait.
-	 */
-	private static function getPlanStartDate(array $asset, string $type): ?string {
-
-		if(
-			$asset['startDate'] !== NULL and
-			$asset[$type.'Mode'] === Asset::LINEAR
-		) {
-			return $asset['startDate'];
-		}
-
-		return $asset['acquisitionDate'];
-
-	}
-
-	/**
 	 * Le début de l'exercice quand l'un des deux plans est parti avant lui, aucune date sinon. Un
 	 * mode « sans » n'a pas de départ : il ne compte que si les deux plans le sont, et l'acquisition
 	 * juge alors. Une ligne sans date garde la reprise : rien ne dit que le bien est de l'exercice.
 	 * La reprise que `Asset::isResumeObsolete()` dit sans objet n'est pas posée, `build()` la
 	 * refuserait sur une date que l'utilisateur n'a pas saisie.
+	 *
+	 * Lu sur la ligne du fichier : Asset::build() annule l'acquisition d'une immobilisation en cours, et reprend
+	 * l'acquisition quand le livre des recettes ne poste pas de mise en service (startDate.inconsistency).
 	 */
 	public static function getResumeDate(array $asset, \financialYear\FinancialYear $eFinancialYear): ?string {
 
@@ -138,7 +111,7 @@ Class CsvLib {
 
 		foreach(['economic', 'fiscal'] as $type) {
 			if($asset[$type.'Mode'] !== Asset::WITHOUT) {
-				$startDates[] = self::getPlanStartDate($asset, $type);
+				$startDates[] = new Asset($asset)->getPlanStartDate($type);
 			}
 		}
 
@@ -166,9 +139,39 @@ Class CsvLib {
 
 	}
 
+	/**
+	 * Une clôture ne dote que les fiches qu'elle a lues : l'import l'attend avant de construire les siennes, et `build()`
+	 * juge leurs dates sur les exercices qu'elle laisse.
+	 */
 	public static function importAssets(\financialYear\FinancialYear $eFinancialYear, array $assets, ?string $fileName = NULL, ?string $fileContent = NULL): bool {
 
 		$fw = new \FailWatch();
+
+		Asset::model()->beginTransaction();
+
+			\financialYear\FinancialYearLib::lockAll();
+
+			$cAsset = self::buildAssets($eFinancialYear, $assets);
+
+			$fw->validate(onKo: fn() => Asset::model()->commit());
+
+			Asset::model()->insert($cAsset);
+
+		Asset::model()->commit();
+
+		ExpenseLib::emptyCache();
+
+		// Hors de la transaction : les fiches sont écrites, l'archive ne doit pas pouvoir les
+		// emporter avec elle si elle échoue.
+		if($fileContent !== NULL) {
+			ImportLib::archive($eFinancialYear, $fileName ?? 'immobilisations.csv', $fileContent, $cAsset->count());
+		}
+
+		return TRUE;
+	}
+
+	/** Les fiches que `build()` accepte, une ligne refusée laissant son message au FailWatch de l'appelant. */
+	private static function buildAssets(\financialYear\FinancialYear $eFinancialYear, array $assets): \Collection {
 
 		$cAsset = new \Collection();
 
@@ -229,7 +232,7 @@ Class CsvLib {
 			$eAsset->build(array_keys($values), $values, $l);
 
 			// build() ne pose pas une propriété qu'il refuse, et isExcessProfile() lit les deux
-			// modes : sur une ligne refusée, l'appel lève avant que $fw->validate() n'ait rendu le
+			// modes : sur une ligne refusée, l'appel lève avant que l'appelant n'ait rendu le
 			// refus, et l'écran reçoit une exception à la place de son message. La ligne écartée
 			// ici n'est pas perdue, son fail est déjà enregistré.
 			if($l->getInvalidMessages() === []) {
@@ -249,23 +252,8 @@ Class CsvLib {
 
 		}
 
-		$fw->validate();
+		return $cAsset;
 
-		Asset::model()->beginTransaction();
-
-			Asset::model()->insert($cAsset);
-
-		Asset::model()->commit();
-
-		ExpenseLib::emptyCache();
-
-		// Hors de la transaction : les fiches sont écrites, l'archive ne doit pas pouvoir les
-		// emporter avec elle si elle échoue.
-		if($fileContent !== NULL) {
-			ImportLib::archive($eFinancialYear, $fileName ?? 'immobilisations.csv', $fileContent, $cAsset->count());
-		}
-
-		return TRUE;
 	}
 
 	public static function reset(\structure\Structure $eStructure): bool {
@@ -323,6 +311,11 @@ Class CsvLib {
 
 			if($eAccount->empty()) {
 				$errors[] = 'accountId';
+			}
+
+			// Un aperçu déposé avant que cette clé existe reste en cache sans elle
+			if($asset['hasExtraCells'] ?? FALSE) {
+				$errors[] = 'extraCells';
 			}
 
 			// Un terrain, un droit au bail, un fonds commercial ou un aménagement permanent
@@ -395,6 +388,7 @@ Class CsvLib {
 			'resumeDate' => $eFinancialYear['startDate'],
 			'fileName' => $import['fileName'] ?? NULL,
 			'fileContent' => $import['fileContent'] ?? NULL,
+			'eImportDuplicate' => ImportLib::getDuplicate($import['fileContent'] ?? '', $assets),
 		];
 
 	}
@@ -412,6 +406,14 @@ Class CsvLib {
 			$import['fileContent'] = file_get_contents($_FILES['csv']['tmp_name']);
 
 			$head = array_shift($assets);
+
+			// Un tableur ajoute les mêmes séparateurs en fin de chaque ligne, en-tête compris
+			$columns = count($head);
+
+			while($head !== [] and trim(end($head)) === '') {
+				array_pop($head);
+			}
+
 			$expectedHead = ['account', 'description', 'value', 'economic_mode', 'economic_duration', 'economic_amortization', 'fiscal_mode', 'fiscal_duration', 'acquisition_date', 'start_date', 'residual_value'];
 
 			// La colonne du dérogatoire est optionnelle : les fichiers antérieurs à son ajout
@@ -428,10 +430,23 @@ Class CsvLib {
 
 				foreach($assets as $asset) {
 
+					// Les cellules vides ajoutées en fin de ligne ne disent rien. Une cellule remplie vient d'un séparateur saisi
+					// dans une valeur, qui a décalé les colonnes : la ligne se lit, et l'aperçu la refuse. Le décalage ne pousse
+					// qu'une cellule vide quand le dérogatoire n'est pas donné : « 100,50 » de valeur résiduelle devient 100, et
+					// 50 de dérogatoire. Une ligne plus longue que l'en-tête est donc aussi refusée quand elle en porte un.
+					$hasExtraCells = (
+						trim(implode('', array_slice($asset, count($expectedHead)))) !== '' or
+						(
+							count($asset) > $columns and
+							in_array('excess_amortization', $expectedHead) and
+							trim($asset[count($expectedHead) - 1]) !== ''
+						)
+					);
+
 					if(count($asset) < count($expectedHead)) {
 						$asset = array_merge($asset, array_fill(0, count($expectedHead) - count($asset), ''));
 					} else if(count($expectedHead) < count($asset)) {
-						$asset = array_slice($expectedHead, 0, count($expectedHead));
+						$asset = array_slice($asset, 0, count($expectedHead));
 					}
 
 					$line = array_combine($expectedHead, $asset) + [
@@ -463,13 +478,6 @@ Class CsvLib {
 					$economicAmortization = \main\CsvLib::formatFloat($line['economic_amortization']);
 					$excessAmortization = \main\CsvLib::formatFloat($line['excess_amortization']);
 
-					// CsvLib::upload() a déjà converti le fichier entier, mais il s'appuie sur
-					// mb_detect_encoding() qui rend UTF-8 un peu trop volontiers : la reprise reste
-					// utile quand il s'est trompé, et doit être sautée sinon, sous peine de rendre
-					// « matériel » en « matÃ©riel ».
-					$description = mb_check_encoding($line['description'], 'UTF-8')
-						? $line['description']
-						: iconv('CP1252', 'UTF-8', $line['description']);
 					$account = trim($line['account'], '0');
 
 					// Une ligne par immobilisation, dans l'ordre du fichier. Les lignes étaient indexées
@@ -489,8 +497,9 @@ Class CsvLib {
 						'residualValue' => $residualValue,
 						'economicAmortization' => $economicAmortization,
 						'excessAmortization' => $excessAmortization,
-						'description' => $description,
+						'description' => $line['description'],
 						'account' => $account,
+						'hasExtraCells' => $hasExtraCells,
 					];
 				}
 

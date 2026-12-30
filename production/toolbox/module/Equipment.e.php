@@ -89,7 +89,7 @@ class Equipment extends EquipmentElement {
 			// et le refus le dit avant que l'étape `new` ne juge le matériel à créer.
 			->addBeforeCast('newApi', fn(mixed $value, \PropertyList $l): bool => ($value !== 'new' or $l->origin !== 'api'))
 			// Un nom tapé sans être choisi dans la liste ne poste aucun matériel. Le formulaire dit alors
-			// les deux gestes possibles, et « Valider » un nom neuf ne se propose qu'à qui peut créer le
+			// les deux gestes possibles, et « Créer » un nom neuf ne se propose qu'à qui peut créer le
 			// matériel (`page/equipment.p.php`, `query`) : le refus ne nomme que ce que la liste offre.
 			// L'API n'a pas de liste, son refus reste celui du contrôle.
 			->addBeforeCast('unvalidated', fn(mixed $value, \PropertyList $l): bool => ($this->isToolUnselected($value, $l) === FALSE or $this['structure']->canManage() === FALSE))
@@ -201,7 +201,8 @@ class Equipment extends EquipmentElement {
 
 		// Le seul changement de statut est « Ne plus suivre » (`acceptUpdate()`).
 		$l->property('status')
-			->addAfterCheck('deleted', fn(string $status): bool => $status === Equipment::INACTIVE);
+			->addAfterCheck('deleted', fn(string $status): bool => $status === Equipment::INACTIVE)
+			->acceptStored(['deleted'], []);
 
 	}
 

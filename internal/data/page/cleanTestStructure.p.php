@@ -46,6 +46,8 @@ new Page()
 			throw new Exception('Ce nettoyage ne tourne qu\'en dev, jamais en '.LIME_ENV.'.');
 		}
 
+		\data\CommandLib::check(['write', 'also', 'days', 'only', 'except'], 'php framework/lime.php -e '.LIME_ENV.' data/cleanTestStructure');
+
 		$write = (bool)GET('write', 'int', 0);
 		$also = array_filter(array_map(intval(...), explode(',', (string)GET('also', 'string', ''))));
 		$days = GET('days', 'int', 0);

@@ -127,10 +127,395 @@ class CashflowUpdateTest extends \bank\BankFixtureTest {
 	}
 
 	/**
+	 * Le rapprochement d'un FEC relie une pièce à une banque dont le numéro n'est pas celui du fichier, ou qui n'en a pas
+	 * encore. Modifiée depuis le panneau, la pièce garde sa ligne de banque au compte du fichier, une seule fois et à son montant.
+	 */
+	public function testUpdateKeepsTheAccountOfTheBankLine(): void {
+
+		if($this->requireAllocationDecor(self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		$bankLine = [\account\AccountLabelLib::pad(\account\AccountSetting::BANK_ACCOUNT_CLASS), Operation::CREDIT, abs(self::AMOUNT)];
+
+		foreach([NULL, '5123'] as $accountNumber) {
+
+			foreach([TRUE, FALSE] as $withIds) {
+
+				$case = 'banque '.($accountNumber ?? 'sans numéro').', '.($withIds ? 'groupe réécrit en place' : 'groupe reconstruit');
+
+				$this->setBankNumber(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+				$eCashflow = $this->createAllocatedCashflow(self::AMOUNT);
+				$hash = $this->getAllocationHash($eCashflow);
+
+				$this->setBankNumber($accountNumber);
+
+				$eCashflow = \bank\CashflowLib::getById($eCashflow['id']);
+
+				$cOperationDisplayed = new OperationWriteUi()->formatOperationForUpdate($eCashflow, OperationLib::getByHash($hash));
+
+				$this->assertEquals(1, $cOperationDisplayed->count(), $case.' : le panneau n\'affiche que la ligne saisie');
+				$this->assertFalse(\account\AccountLabelLib::isFromClass($cOperationDisplayed->first()['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS), $case.' : et pas celle de la banque');
+
+				$_POST = ['description' => ['Salaire corrigé']] + $this->buildInputFromGroup($eCashflow, $withIds);
+
+				$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'update', $eCashflow);
+
+				$this->assertTrue($cOperation->notEmpty(), $case.' : la correction est enregistrée');
+
+				$lines = $this->getLines($cOperation->first()['hash']);
+				$bankLines = array_values(array_filter($lines, fn(array $line) => str_starts_with($line['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS)));
+
+				$this->assertEquals(2, count($lines), $case.' : la pièce garde ses deux lignes');
+				$this->assertEquals([$bankLine], array_map(fn(array $line) => [$line['accountLabel'], $line['type'], $line['amount']], $bankLines), $case.' : la ligne de banque reste au compte du fichier');
+				$this->assertTrue(in_array('Salaire corrigé', array_column($lines, 'description'), TRUE), $case.' : la ligne saisie est corrigée');
+				$this->assertEquals(0.0, \bank\CashflowLib::getReconciliationMissing($eCashflow['id']), $case.' : l\'opération bancaire reste entièrement affectée');
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Un virement interne importé d'un FEC porte la ligne de chaque banque. Modifié depuis l'opération de celle qui paie, il
+	 * garde les deux au montant du virement : la contrepartie ne compte pas la ligne de l'autre banque dans le reste à affecter.
+	 */
+	public function testUpdateKeepsTheTwoLinesOfATransfer(): void {
+
+		if($this->requireAllocationDecor(self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		$receiving = ['accountNumber' => \account\AccountSetting::BANK_ACCOUNT_CLASS, 'accountLabel' => \account\AccountLabelLib::pad('5121')];
+
+		foreach([NULL, '5123'] as $accountNumber) {
+
+			foreach([TRUE, FALSE] as $withIds) {
+
+				$case = 'banque '.($accountNumber ?? 'sans numéro').', '.($withIds ? 'groupe réécrit en place' : 'groupe reconstruit');
+
+				$this->setBankNumber(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+				$eCashflow = $this->createAllocatedCashflow(self::AMOUNT);
+				$input = $this->buildInputFromGroup($eCashflow, $withIds);
+				[$eOperationTyped] = $this->splitAllocation(OperationLib::getByHash($input['hash']));
+
+				// Sans build() : aucune saisie n'écrit les deux lignes d'un virement dans la même pièce, seul un FEC le fait
+				Operation::model()
+					->whereId($eOperationTyped)
+					->update($receiving);
+
+				$this->setBankNumber($accountNumber);
+
+				$eCashflow = \bank\CashflowLib::getById($eCashflow['id']);
+
+				$_POST = [
+					'accountNumber' => [$receiving['accountNumber']],
+					'accountLabel' => [$receiving['accountLabel']],
+					'description' => ['Virement corrigé'],
+				] + $input;
+
+				$fw = new \FailWatch();
+
+				$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'update', $eCashflow);
+
+				$this->assertTrue($cOperation->notEmpty(), $case.' : la correction est enregistrée '.$fw);
+
+				if($cOperation->empty()) {
+					continue;
+				}
+
+				$lines = array_map(fn(array $line) => [$line['accountLabel'], $line['type'], $line['amount']], $this->getLines($cOperation->first()['hash']));
+				sort($lines);
+
+				$this->assertEquals([
+					[\account\AccountLabelLib::pad(\account\AccountSetting::BANK_ACCOUNT_CLASS), Operation::CREDIT, abs(self::AMOUNT)],
+					[$receiving['accountLabel'], Operation::DEBIT, abs(self::AMOUNT)],
+				], $lines, $case.' : chaque banque garde sa ligne');
+
+			}
+
+		}
+
+	}
+
+	/** Une opération dont une facture règle déjà une partie : la pièce qui en écrit le reste se modifie et garde ce reste. */
+	public function testUpdateKeepsTheRemainderOfAPartlyReconciledCashflow(): void {
+
+		if($this->requireAllocationDecor(self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		$input = array_diff_key($this->buildInputFromGroup($this->createAllocatedCashflow(self::AMOUNT)), ['hash' => TRUE]);
+
+		foreach([\account\AccountSetting::BANK_ACCOUNT_CLASS, NULL] as $accountNumber) {
+
+			$case = 'banque '.($accountNumber ?? 'sans numéro');
+
+			$this->setBankNumber(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+			$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -300.00, 'Virement du décor bancaire');
+
+			$eReconciliation = new \bank\Reconciliation([
+				'cashflow' => $eCashflow,
+				'source' => \bank\Reconciliation::CASH,
+				'amount' => -200.00,
+				'paidAt' => $eCashflow['date'],
+			]);
+
+			// Sans ReconciliationLib : le cas ne lit que le montant déjà rapproché
+			\bank\Reconciliation::model()->insert($eReconciliation);
+			\bank\Cashflow::model()->whereId($eCashflow)->update(['reconciliationStatus' => \bank\Cashflow::PARTIAL]);
+
+			$_POST = ['cashflow' => $eCashflow['id'], 'amount' => ['100']] + $input;
+
+			$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'create', \bank\CashflowLib::getById($eCashflow['id']));
+
+			$this->assertEquals([100.0, 100.0], array_values($cOperation->getColumn('amount')), $case.' : la pièce écrit le reste de l\'opération');
+
+			$this->setBankNumber($accountNumber);
+
+			$eCashflow = \bank\CashflowLib::getById($eCashflow['id']);
+			$hash = $cOperation->first()['hash'];
+
+			$this->assertEquals(1, new OperationWriteUi()->formatOperationForUpdate($eCashflow, OperationLib::getByHash($hash))->count(), $case.' : le panneau n\'affiche pas la ligne de banque');
+
+			$_POST = ['description' => ['Reste corrigé']] + $this->buildInputFromGroup($eCashflow, withIds: TRUE);
+
+			$fw = new \FailWatch();
+
+			$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'update', $eCashflow);
+
+			$this->assertTrue($cOperation->notEmpty(), $case.' : la correction est enregistrée '.$fw);
+
+			if($cOperation->notEmpty()) {
+				$this->assertEquals([100.0, 100.0], array_column($this->getLines($cOperation->first()['hash']), 'amount'), $case.' : les deux lignes gardent le reste');
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une opération comptée deux fois, par sa pièce et par une facture rapprochée sans écriture : rien n'en reste, et la
+	 * pièce garde pourtant sa ligne de banque.
+	 */
+	public function testUpdateKeepsTheBankLineOfACashflowCountedTwice(): void {
+
+		if($this->requireAllocationDecor(self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		foreach([\account\AccountSetting::BANK_ACCOUNT_CLASS, NULL] as $accountNumber) {
+
+			foreach([TRUE, FALSE] as $withIds) {
+
+				$case = 'banque '.($accountNumber ?? 'sans numéro').', '.($withIds ? 'groupe réécrit en place' : 'groupe reconstruit');
+
+				$this->setBankNumber(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+				$eCashflow = $this->createAllocatedCashflow(self::AMOUNT);
+
+				$eReconciliation = new \bank\Reconciliation([
+					'cashflow' => $eCashflow,
+					'source' => \bank\Reconciliation::CASH,
+					'amount' => $eCashflow['amount'],
+					'paidAt' => $eCashflow['date'],
+				]);
+
+				// Sans ReconciliationLib, qui refuserait une opération déjà affectée : l'état se trouve dans les bases
+				\bank\Reconciliation::model()->insert($eReconciliation);
+
+				$this->setBankNumber($accountNumber);
+
+				$eCashflow = \bank\CashflowLib::getById($eCashflow['id']);
+				$hash = $eCashflow['cOperationCashflow']->first()['operation']['hash'];
+				$linesBank = fn(string $hash) => array_values(array_map(
+					fn(array $line) => [$line['accountLabel'], $line['type'], $line['amount']],
+					array_filter($this->getLines($hash), fn(array $line) => str_starts_with($line['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS))
+				));
+				$expected = $linesBank($hash);
+
+				$this->assertEquals(0.0, round($eCashflow->getReconciliationMissing() + $eCashflow->getOperationAmount($hash), 2), $case.' : le décor ne laisse rien de l\'opération');
+				$this->assertEquals(1, new OperationWriteUi()->formatOperationForUpdate($eCashflow, OperationLib::getByHash($hash))->count(), $case.' : le panneau n\'affiche pas la ligne de banque');
+
+				$_POST = ['description' => ['Pièce corrigée']] + $this->buildInputFromGroup($eCashflow, $withIds);
+
+				$fw = new \FailWatch();
+
+				$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'update', $eCashflow);
+
+				$this->assertTrue($cOperation->notEmpty(), $case.' : la correction est enregistrée '.$fw);
+
+				if($cOperation->notEmpty()) {
+					$this->assertEquals($expected, $linesBank($cOperation->first()['hash']), $case.' : la ligne de banque garde son compte, son sens et son montant');
+				}
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une opération comptée en trop, par sa pièce entière et par un règlement rapproché d'une partie : la pièce ramenée à ce que
+	 * le règlement laisse prend ce reste, et un montant qui n'est ni le sien ni ce reste est refusé.
+	 */
+	public function testUpdateTakesTheRemainderOfACashflowCountedInExcess(): void {
+
+		if($this->requireAllocationDecor(self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		foreach([-200.00, 200.00] as $total) {
+
+			foreach([TRUE, FALSE] as $withIds) {
+
+				foreach(['200' => TRUE, '80' => TRUE, '150' => FALSE] as $amount => $isAccepted) {
+
+					$case = 'opération de '.$total.', '.($withIds ? 'groupe réécrit en place' : 'groupe reconstruit').', pièce envoyée à '.$amount;
+
+					$eCashflow = $this->createAllocatedCashflow($total);
+
+					$eReconciliation = new \bank\Reconciliation([
+						'cashflow' => $eCashflow,
+						'source' => \bank\Reconciliation::CASH,
+						'amount' => $total * 0.6,
+						'paidAt' => $eCashflow['date'],
+					]);
+
+					// Sans ReconciliationLib, qui refuserait une opération déjà affectée : le rapprochement d'un FEC laisse cet état
+					\bank\Reconciliation::model()->insert($eReconciliation);
+
+					$eCashflow = \bank\CashflowLib::getById($eCashflow['id']);
+					$_POST = ['amount' => [(string)$amount]] + $this->buildInputFromGroup($eCashflow, $withIds);
+
+					$fw = new \FailWatch();
+
+					$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'update', $eCashflow);
+
+					$this->assertEquals($isAccepted, $cOperation->notEmpty(), $case.' : '.($isAccepted ? 'enregistrée' : 'refusée').' '.$fw);
+
+					if($isAccepted === FALSE) {
+						$this->assertTrue($fw->has('Operation::cashflow.unbalanced'), $case.' : le refus dit que le total ne correspond pas');
+						continue;
+					}
+
+					if($cOperation->notEmpty()) {
+						$this->assertEquals([(float)$amount, (float)$amount], array_map(floatval(...), array_column($this->getLines($cOperation->first()['hash']), 'amount')), $case.' : la ligne de banque est au montant de la pièce');
+					}
+
+				}
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Le panneau n'affiche pas la ligne de banque. Un formulaire qui l'envoie quand même, ouvert avant qu'elle soit
+	 * masquée ou composé à la main, la garderait à côté de sa contrepartie, qui s'écrirait à 0,00 €.
+	 */
+	public function testThePostedBankLineIsRefused(): void {
+
+		if($this->requireAllocationDecor(self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		foreach([NULL, '5123'] as $accountNumber) {
+
+			foreach([TRUE, FALSE] as $withIds) {
+
+				$case = 'banque '.($accountNumber ?? 'sans numéro').', '.($withIds ? 'groupe réécrit en place' : 'groupe reconstruit');
+
+				$this->setBankNumber(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+				$eCashflow = $this->createAllocatedCashflow(self::AMOUNT);
+
+				$this->setBankNumber($accountNumber);
+
+				$eCashflow = \bank\CashflowLib::getById($eCashflow['id']);
+
+				$_POST = $this->buildInputFromGroup($eCashflow, $withIds, withBankLine: TRUE);
+
+				$this->assertEquals(2, count($_POST['amount']), $case.' : l\'envoi porte la ligne saisie et celle de la banque');
+
+				$fw = new \FailWatch();
+
+				$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'update', $eCashflow);
+
+				$this->assertTrue($cOperation->empty(), $case.' : rien n\'est rendu');
+				$this->assertTrue($fw->has('Operation::attach.bankAccount'), $case.' : le refus nomme le compte de la banque '.$fw);
+
+			}
+
+		}
+
+	}
+
+	/** Une opération sans pièce s'écrit au compte de sa banque : sans numéro, elle est refusée, et passe une fois le numéro indiqué. */
+	public function testANewEntryAwaitsTheNumberOfTheBank(): void {
+
+		if($this->requireAllocationDecor(self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		$input = array_diff_key($this->buildInputFromGroup($this->createAllocatedCashflow(self::AMOUNT)), ['hash' => TRUE]);
+		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, self::AMOUNT, 'Virement du décor bancaire');
+
+		$_POST = ['cashflow' => $eCashflow['id']] + $input;
+
+		$this->setBankNumber(NULL);
+
+		$operationsBefore = Operation::model()->count();
+		$fw = new \FailWatch();
+
+		$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'create', \bank\CashflowLib::getById($eCashflow['id']));
+
+		$this->assertTrue($cOperation->empty(), 'rien n\'est rendu sans le numéro de la banque');
+		$this->assertTrue($fw->has('Operation::cashflow.accountNumberMissing'), 'le refus demande le numéro '.$fw);
+		$this->assertEquals($operationsBefore, Operation::model()->count(), 'aucune écriture n\'est créée');
+
+		$this->setBankNumber(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+		$cOperation = OperationLib::prepareOperations($this->eStructure, $_POST, 'create', \bank\CashflowLib::getById($eCashflow['id']));
+
+		$this->assertEquals(2, $cOperation->count(), 'la même saisie passe une fois le numéro indiqué');
+
+	}
+
+	/**
+	 * Le modèle et non build(), qui refuse le 512 à une banque et de vider le numéro d'une banque rattachée : ce sont les
+	 * états que laisse la reprise d'un FEC, pas une saisie.
+	 */
+	private function setBankNumber(?string $accountNumber): void {
+
+		\bank\BankAccount::model()
+			->whereId($this->getBankAccount())
+			->update(['accountNumber' => $accountNumber]);
+
+	}
+
+	private function getLines(string $hash): array {
+
+		return Operation::model()
+			->select(['id', 'accountLabel', 'type', 'amount', 'description'])
+			->whereHash($hash)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->getArrayCopy();
+
+	}
+
+	/**
 	 * Reconstruit le tableau $_POST attendu par prepareOperations depuis les lignes non bancaires du groupe. Avec les
 	 * identifiants, comme les poste le panneau, le groupe se réécrit en place ; sans eux, il se reconstruit.
+	 * `$withBankLine` y ajoute la ligne de banque, que le panneau n'envoie pas.
 	 */
-	private function buildInputFromGroup(\bank\Cashflow $eCashflow, bool $withIds = FALSE): array {
+	private function buildInputFromGroup(\bank\Cashflow $eCashflow, bool $withIds = FALSE, bool $withBankLine = FALSE): array {
 
 		$hash = $this->getAllocationHash($eCashflow);
 		$cOperation = OperationLib::getByHash($hash);
@@ -148,7 +533,7 @@ class CashflowUpdateTest extends \bank\BankFixtureTest {
 		foreach($cOperation as $eOperation) {
 
 			// On saute la ligne banque : elle est régénérée automatiquement.
-			if(\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS)) {
+			if($withBankLine === FALSE and \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS)) {
 				continue;
 			}
 

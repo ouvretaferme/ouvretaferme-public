@@ -48,3 +48,11 @@
 ## Jugement à l aveugle (lot 56, reprise r5)
 
 2 juges sur 3 : « seigle ou blé », « seigle » ; le troisième lit orge ou blé, seigle en second. La teinte bleutée du chaume a tranché. Défaut nommé : épi peu contrasté sur le fond.
+
+## Version 5.6, 2026-12-22
+- Trait 1, précisé : cinq talles de hauteurs différentes, au lieu de quatre, sur des chaumes bleutés nus.
+- Trait 2, précisé : les cinq épis penchent du même côté, comme sous le vent. Chacun est une lame longue, mince et arquée, à deux rangs de grains qui se recouvrent ; la pointe de chaque grain dépasse et fait la frange, trois barbes ferment le bout.
+- Emprise : la gerbe n'est plus centrée sur son pied, elle déborde du côté où elle penche. Elle tient dans l'emprise du contrat.
+- Couleurs : inchangées par rapport à l'arbre.
+- Triangles 60 avant, 88 après, maximum 90.
+- Source : cette fiche, aucune photo mesurée.

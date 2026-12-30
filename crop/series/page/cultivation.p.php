@@ -35,6 +35,8 @@ new \series\CultivationPage(fn($data) => \structure\StructureLib::load($data))
 		throw new ReloadLayerAction();
 
 	})
+	// La période de récolte d'une série clôturée ne se déplace plus, comme le reste de la culture (décidé le
+	// 2026-12-17) : `write()` ne juge que `acceptWrite()`, qui ne lit pas la série, d'où `acceptUpdate()`
 	->write('doUpdateHarvestPeriod', function($data) {
 
 		$fw = new FailWatch();
@@ -45,7 +47,7 @@ new \series\CultivationPage(fn($data) => \structure\StructureLib::load($data))
 
 		throw new ReloadAction();
 
-	})
+	}, validate: ['canWrite', 'acceptUpdate'])
 	->read('harvest', function($data) {
 
 		$data->cTask = \series\TaskLib::getHarvestedByCultivation($data->e);

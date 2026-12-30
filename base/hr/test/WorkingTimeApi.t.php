@@ -218,20 +218,33 @@ class WorkingTimeApiTest extends \dev\ApiTest {
 	}
 
 	/**
-	 * Sous horaires, la journée se poste par l'arrivée, le départ et la pause, et sa durée s'en calcule : la
-	 * durée postée n'est pas lue.
+	 * Sous horaires, la journée se poste par l'arrivée, le départ et la pause, et sa durée s'en calcule : une
+	 * durée postée est refusée, sans écrire la journée ni toucher à celle qui existe.
 	 */
 	public function testRangeCreate(): void {
 
 		$this->withTimeRange(function() {
 
-			$create = $this->createRange(['start' => '08:00', 'end' => '16:30', 'pause' => 1.0, 'time' => 2.0]);
+			$range = ['start' => '08:00', 'end' => '16:30', 'pause' => 1.0];
+			$before = $this->getDays();
+
+			$this->assertNotWritten('time', $this->createRange($range + ['time' => 2.0]));
+			$this->assertEquals($before, $this->getDays(), 'le refus n\'écrit pas la journée');
+
+			$create = $this->createRange($range);
 
 			$this->assertEquals(201, $create['status']);
 			$this->assertEquals(7.5, $create['body']['time']);
 			$this->assertEquals('08:00', substr($create['body']['start'], 0, 5));
 			$this->assertEquals('16:30', substr($create['body']['end'], 0, 5));
 			$this->assertEquals(1.0, $create['body']['pause']);
+
+			$written = $this->getDays();
+
+			$this->assertEquals([['time' => 7.5, 'start' => '08:00:00', 'end' => '16:30:00', 'pause' => 1.0]], $written);
+
+			$this->assertNotWritten('time', $this->createRange(['start' => '09:00', 'end' => '12:00', 'pause' => NULL, 'time' => 3.0]));
+			$this->assertEquals($written, $this->getDays(), 'le refus laisse la journée déjà saisie');
 
 			// Une pause nulle compte la plage entière. Elle se poste quand même : l'API exige toute propriété de
 			// la liste (`Api::convertProperties()`).
@@ -242,6 +255,72 @@ class WorkingTimeApiTest extends \dev\ApiTest {
 			$this->assertEquals(0.0, $create['body']['pause']);
 
 		});
+
+	}
+
+	/** Sous durée, les horaires se relisent à null et se renvoient ainsi, un horaire rempli est refusé. */
+	public function testCreateRefusesTheRange(): void {
+
+		$before = $this->getDays();
+
+		foreach(['start' => '08:00', 'end' => '16:30', 'pause' => 1.0] as $property => $value) {
+			$this->assertNotWritten($property, $this->createWorkingTime([$property => $value]));
+		}
+
+		$this->assertEquals($before, $this->getDays(), 'aucun refus n\'écrit la journée');
+
+		$create = $this->createWorkingTime(['start' => NULL, 'end' => NULL, 'pause' => NULL]);
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+		$this->assertEquals([['time' => 7.0, 'start' => NULL, 'end' => NULL, 'pause' => NULL]], $this->getDays());
+
+	}
+
+	/**
+	 * La référence publie les horaires et la durée ensemble (`writeDoc`), faute de lire le réglage de la structure. Elle
+	 * n'ouvre rien : selon la saisie de la structure, les horaires ou la durée se refusent comme sans elle.
+	 */
+	public function testWriteDocOpensNothing(): void {
+
+		$range = ['start' => '08:00', 'end' => '16:30', 'pause' => 1.0];
+
+		$post = fn(): array => [
+			'horaires' => $this->createWorkingTime($range),
+			'durée' => $this->createRange($range + ['time' => 2.0]),
+		];
+
+		$published = $post();
+
+		$this->assertNotWritten('start', $published['horaires']);
+		$this->assertEquals($this->withoutWriteDoc($post), $published, 'sous durée');
+
+		$this->withTimeRange(function() use($post) {
+
+			$published = $post();
+
+			$this->assertNotWritten('time', $published['durée']);
+			$this->assertEquals($this->withoutWriteDoc($post), $published, 'sous horaires');
+
+		});
+
+	}
+
+	private function assertNotWritten(string $property, array $response): void {
+
+		$this->assertEquals([400, 'property_not_written'], [$response['status'], $response['body'][0]['code'] ?? NULL], $property);
+		$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', 'la propriété '.$property.','), 'le refus nomme '.$property);
+
+	}
+
+	private function getDays(): array {
+
+		return WorkingTime::model()
+			->select(['time', 'start', 'end', 'pause'])
+			->whereStructure($this->eStructure)
+			->whereUser($this->getUserMember())
+			->whereDate(self::DATE)
+			->getCollection()
+			->makeArray(fn(WorkingTime $eWorkingTime): array => $eWorkingTime->extracts(['time', 'start', 'end', 'pause']));
 
 	}
 

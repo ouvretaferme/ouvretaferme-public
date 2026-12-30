@@ -201,16 +201,16 @@ class MainPlace {
 			}
 		};
 
-		add(form.qs('input[name="legalName"]'), () => form.qs(querySelector +'-name').innerHTML);
+		add(form.qs('input[name="legalName"]'), () => form.qs(querySelector +'-name').textContent);
 
 		const name = form.qs('input[name="name"]');
 
 		if(name !== null && name.value.length === 0) {
-			add(name, () => form.qs(querySelector +'-name').innerHTML);
+			add(name, () => form.qs(querySelector +'-name').textContent);
 		}
 
 		['street1', 'street2', 'postcode', 'city'].forEach(property => {
-			add(form.qs('input[name="'+ this.field(prefix, property) +'"]'), () => form.qs(querySelector +'-'+ property).innerHTML);
+			add(form.qs('input[name="'+ this.field(prefix, property) +'"]'), () => form.qs(querySelector +'-'+ property).textContent);
 		});
 
 		// Le code INSEE de l'ancienne commune ne vaut plus pour la nouvelle : il se vide, et la déclaration des
@@ -224,7 +224,7 @@ class MainPlace {
 		// Le bloc du SIRET porte le SIREN, celui du SIREN porte le SIRET
 		['siren', 'siret'].forEach(property => {
 			if(form.qs(querySelector +'-'+ property) !== null) {
-				add(form.qs('input[name="'+ property +'"]'), () => form.qs(querySelector +'-'+ property).innerHTML);
+				add(form.qs('input[name="'+ property +'"]'), () => form.qs(querySelector +'-'+ property).textContent);
 			}
 		});
 
@@ -244,17 +244,17 @@ class MainPlace {
 
 	static queryFound(type, wrapper, result) {
 
-		wrapper.qs('.'+ type +'-name').innerHTML = result.legalName;
-		wrapper.qs('.'+ type +'-street1').innerHTML = result.legalStreet1;
-		wrapper.qs('.'+ type +'-street2').innerHTML = result.legalStreet2;
-		wrapper.qs('.'+ type +'-postcode').innerHTML = result.legalPostcode;
-		wrapper.qs('.'+ type +'-city').innerHTML = result.legalCity;
+		wrapper.qs('.'+ type +'-name').textContent = result.legalName;
+		wrapper.qs('.'+ type +'-street1').textContent = result.legalStreet1;
+		wrapper.qs('.'+ type +'-street2').textContent = result.legalStreet2;
+		wrapper.qs('.'+ type +'-postcode').textContent = result.legalPostcode;
+		wrapper.qs('.'+ type +'-city').textContent = result.legalCity;
 
 		if(wrapper.qs('.'+ type +'-siren')) {
-			wrapper.qs('.'+ type +'-siren').innerHTML = result.siren;
+			wrapper.qs('.'+ type +'-siren').textContent = result.siren;
 		}
 		if(wrapper.qs('.'+ type +'-siret')) {
-			wrapper.qs('.'+ type +'-siret').innerHTML = result.siret;
+			wrapper.qs('.'+ type +'-siret').textContent = result.siret;
 		}
 
 		// Un formulaire qui n'a aucun champ à remplir, comme la modification rapide du seul numéro, garde le bloc pour
@@ -381,6 +381,7 @@ class MainPlace {
 				lng: lngLat[0],
 				lat: lngLat[1]
 			})
+			.latest('place-marker')
 			.fetch()
 			.then((json) => {
 
@@ -414,12 +415,12 @@ class MainPlace {
 				lng: lngLat[0],
 				lat: lngLat[1]
 			})
+			.latest('place-altitude')
 			.fetch()
 			.then((json) => {
 
-				if(json.altitude !== null) {
-					altitude.value = json.altitude;
-				}
+				// L'altitude du lieu précédent ne vaut pas pour celui-ci, même quand la sienne est inconnue
+				altitude.value = json.altitude ?? '';
 
 			});
 

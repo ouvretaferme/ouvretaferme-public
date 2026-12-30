@@ -75,11 +75,6 @@ body:not(.bed-updating):not(.panel-open) .bed-write {
 	margin-bottom: 0.5rem;
 }
 
-.panel .zone-corner {
-	background-color: white;
-	left: 0;
-}
-
 .soil-views {
 	position: sticky;
 	top: var(--mainSticky);
@@ -126,59 +121,6 @@ body:not(.bed-updating):not(.panel-open) .bed-write {
 .panel .soil-views {
 	top: var(--soil-views-top, 0px);
 	background-color: white;
-}
-
-.panel .zone-wrapper {
-	scroll-margin-top: calc(var(--soil-views-top, 0px) + var(--soil-views-height, 0px));
-}
-
-/* Un jardin, ou son titre à la Liste, vers lequel le menu des parcelles mène s'arrête sous la rangée collante des onglets, son titre en vue
-   (MapZone.reveal(), qui lit aussi cette marge pour savoir s'il se voit déjà) */
-#zone-container :is(.plot-wrapper, .plot-title, .garden-plot) {
-	scroll-margin-top: calc(var(--mainSticky) + var(--soil-views-height, 0px) + var(--space-xs));
-}
-
-.panel #zone-container :is(.plot-wrapper, .plot-title, .garden-plot) {
-	scroll-margin-top: calc(var(--soil-views-top, 0px) + var(--soil-views-height, 0px) + var(--space-xs));
-}
-
-.soil-views-aside {
-	padding-right: 0;
-}
-
-/* La rangée du panneau d'assolement d'une série (`series/ui/Place.u.php`), qui n'a pas de feuille où monter. */
-.tabs.soil-views div.tabs-item-wrapper {
-	grid-template-columns: max-content minmax(0, 1fr);
-	grid-row-gap: 0;
-	align-items: center;
-	margin-bottom: 1.5rem;
-}
-
-.tabs.soil-views div.tabs-item {
-	margin-bottom: 0;
-}
-
-.soil-views-aside .zone-corner {
-	position: static;
-	align-self: auto;
-	justify-content: flex-end;
-	padding: 0 !important;
-	margin-bottom: 0;
-	background-color: transparent;
-}
-
-.soil-views-aside .zone-button {
-	flex: none;
-	width: max-content;
-	max-width: 100%;
-}
-
-.soil-views-aside .zone-dropdown {
-	flex: 0 1 auto;
-	min-width: 0;
-	max-width: none;
-	overflow: hidden;
-	text-overflow: ellipsis;
 }
 
 body[data-touch="no"] main .zone-corner {
@@ -444,6 +386,7 @@ body[data-touch="no"] main #zone-content #zone-header {
 
 .place-zone-bar {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.75rem;
 	background-color: var(--production);
@@ -457,12 +400,12 @@ body[data-touch="no"] main #zone-content #zone-header {
 	font-size: 1rem;
 }
 
+/* Sous la rangée des onglets, collée elle-même sous l'en-tête du panneau, dont zone.js donne la hauteur au bandeau */
 .zone-wrapper > .place-zone-bar {
 	position: sticky;
-	top: var(--soil-views-height, 4.625rem);
+	top: calc(var(--mainSticky) + var(--soil-views-height, 0px));
 	z-index: 430;
 }
-
 
 .place-zone-bar-info {
 	opacity: 0.8;

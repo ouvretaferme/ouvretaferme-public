@@ -118,7 +118,7 @@ class VatReversalLineTest extends \account\AccountingTest {
 		}
 
 		$eFinancialYear = $this->financialYear();
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		foreach([['6352', \journal\Operation::DEBIT], [\account\AccountSetting::VAT_DEDUCTED_TO_REVERSE_CLASS, \journal\Operation::CREDIT]] as [$class, $type]) {
 			\journal\OperationLib::createFromValues([

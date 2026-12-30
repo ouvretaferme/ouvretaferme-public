@@ -177,7 +177,8 @@ class SellingMarketNetwork {
 
 	static getContent(node) {
 
-		const content = node.closest('#market-content');
+		// Une liste ouverte vit sous `body` (Lime.Dropdown.open()), son bouton reste dans la caisse
+		const content = (node.closest('.dropdown-list')?.button ?? node).closest('#market-content');
 
 		if(
 			content === null ||
@@ -205,6 +206,9 @@ class SellingMarketNetwork {
 
 			this.unanswered.set(parent, class extends parent {
 
+				// Lue à l'envoi : une vente redessinée avant l'échec emporte le lien touché, et la liste qui le portait
+				content = SellingMarketNetwork.getContent(this.context);
+
 				renderOk(json) {
 
 					SellingMarketNetwork.hide();
@@ -215,7 +219,11 @@ class SellingMarketNetwork {
 
 				renderKo(text) {
 
-					if(SellingMarketDeviceQueue.getFailure(this.status) !== 'unanswered') {
+					// Un nœud garde la classe que `adopt()` lui a donnée, même une fois sorti de la caisse
+					if(
+						this.content === null ||
+						SellingMarketDeviceQueue.getFailure(this.status) !== 'unanswered'
+					) {
 						return super.renderKo(text);
 					}
 
@@ -223,7 +231,7 @@ class SellingMarketNetwork {
 						this.hideWaiter();
 					}
 
-					SellingMarketNetwork.show(SellingMarketNetwork.getContent(this.context)?.dataset.marketUnanswered);
+					SellingMarketNetwork.show(this.content.dataset.marketUnanswered);
 
 					return Promise.resolve();
 
@@ -237,7 +245,8 @@ class SellingMarketNetwork {
 
 	}
 
-	// Les gestes de la caisse en ligne partent par une requête qui sait dire qu'elle est restée sans réponse
+	// Les gestes de la caisse en ligne partent par une requête qui sait dire qu'elle est restée sans réponse, et qui
+	// s'abandonne au délai rendu sur `#market-content`
 	static adopt(event) {
 
 		if((event.target instanceof Element) === false) {
@@ -250,13 +259,29 @@ class SellingMarketNetwork {
 
 		if(
 			node === null ||
-			node.dataset.ajaxClass !== undefined ||
-			this.getContent(node) === null
+			node.dataset.ajaxClass !== undefined
 		) {
 			return;
 		}
 
+		const content = this.getContent(node);
+
+		if(content === null) {
+			return;
+		}
+
 		node.dataset.ajaxClass = (event.type === 'submit') ? 'SellingMarketNetwork.Navigation' : 'SellingMarketNetwork.Query';
+
+		const method = (event.type === 'submit') ? node.getAttribute('method') : node.dataset.ajaxMethod;
+
+		// Le bouton se rend à ce délai : un envoi que la caisse attendrait encore partirait une seconde fois. Une lecture n'en
+		// a pas besoin, et un geste que le serveur sait plus long porte le sien
+		if(
+			(method ?? 'post').toLowerCase() === 'post' &&
+			node.dataset.ajaxTimeout === undefined
+		) {
+			node.dataset.ajaxTimeout = content.dataset.marketTimeout;
+		}
 
 	}
 

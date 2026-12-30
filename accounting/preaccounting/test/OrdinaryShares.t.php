@@ -15,8 +15,9 @@ namespace preaccounting;
  *   sa finale (`FecLib::generateInvoicingDepositTakeover()`).
  *
  * Les écritures attendues sont celles que rendait l'export avant le partage par produit, relevées sur origin/main
- * c828c17054 le 2026-12-11 : le décor dit que ce partage ne change rien hors abonnement. Seuls les comptes de produit,
- * de TVA et d'acompte se relèvent, ceux de tiers et de trésorerie dépendant du décor de chaque lancement.
+ * c828c17054 le 2026-12-11 : le décor dit que ce partage ne change rien hors abonnement. La finale d'un acompte porte
+ * depuis, à chaque compte, le hors taxes de la vente sans acompte (`FecLib::getDepositProductByRate()`). Seuls les comptes
+ * de produit, de TVA et d'acompte se relèvent, ceux de tiers et de trésorerie dépendant du décor de chaque lancement.
  *
  * Lancement : dev/test package=preaccounting file=OrdinaryShares
  */
@@ -27,46 +28,50 @@ class OrdinarySharesTest extends AssetPurchaseFixtureTest {
 	/** Les classes de compte relevées : produits, TVA, acomptes reçus. */
 	private const CLASSES = ['7', '445', '419'];
 
-	/** Par régime et tenue, puis par pièce, le solde signé de chaque compte relevé, dans l'ordre où l'export les écrit. */
+	/**
+	 * Par régime et tenue, puis par pièce, le solde signé de chaque compte relevé. Avec TVA, dans l'ordre où l'export les
+	 * écrit, le 44587 derrière son 4191. Sans TVA, dans l'ordre des comptes : les deux articles sont au même taux, et
+	 * l'export d'une vente ou de sa facture suit l'ordre où la base les rend, que rien ne demande.
+	 */
 	private const EXPECTED = [
 		'accounting / accrual / TVA' => [
 			'vente' => ['70700000' => -60.0, '44588000' => -7.3, '70600000' => -20.0],
 			'acompte' => ['41910000' => -30.0, '44588000' => -2.5, '44587000' => 2.5],
-			'finale' => ['70700000' => -60.68, '44588000' => -4.8, '70600000' => -19.32, '41910000' => 30.0, '44587000' => -2.5],
+			'finale' => ['70700000' => -60.0, '44588000' => -4.8, '70600000' => -20.0, '41910000' => 30.0, '44587000' => -2.5],
 			'avoir' => ['70700000' => 20.0, '44588000' => 3.1, '70600000' => 10.0],
 			'facture plateforme' => ['70700000' => -60.0, '44588000' => -7.3, '70600000' => -20.0],
 			'acompte plateforme' => ['41910000' => -30.0, '44588000' => -2.5, '44587000' => 2.5],
-			'finale plateforme' => ['70700000' => -61.81, '44588000' => -4.8, '70600000' => -18.19, '41910000' => 30.0, '44587000' => -2.5],
+			'finale plateforme' => ['70700000' => -60.0, '44588000' => -4.8, '70600000' => -20.0, '41910000' => 30.0, '44587000' => -2.5],
 			'avoir plateforme' => ['70700000' => 20.0, '44588000' => 3.1, '70600000' => 10.0],
 		],
 		'accounting / cash / TVA' => [
 			'vente' => ['70700000' => -60.0, '44571000' => -7.3, '70600000' => -20.0],
 			'acompte' => ['41910000' => -30.0, '44571000' => -2.5, '44587000' => 2.5],
-			'finale' => ['70700000' => -60.68, '44571000' => -4.8, '70600000' => -19.32, '41910000' => 30.0, '44587000' => -2.5],
+			'finale' => ['70700000' => -60.0, '44571000' => -4.8, '70600000' => -20.0, '41910000' => 30.0, '44587000' => -2.5],
 			'avoir' => [],
 			'facture plateforme' => [],
 			'acompte plateforme' => ['41910000' => -30.0, '44571000' => -2.5, '44587000' => 2.5],
-			'finale plateforme' => ['70700000' => -61.81, '44571000' => -4.8, '70600000' => -18.19, '41910000' => 30.0, '44587000' => -2.5],
+			'finale plateforme' => ['70700000' => -60.0, '44571000' => -4.8, '70600000' => -20.0, '41910000' => 30.0, '44587000' => -2.5],
 			'avoir plateforme' => [],
 		],
 		'accounting / accrual / sans TVA' => [
-			'vente' => ['70700000' => -63.3, '70600000' => -24.0],
+			'vente' => ['70600000' => -24.0, '70700000' => -63.3],
 			'acompte' => ['41910000' => -30.0],
-			'finale' => ['70700000' => -63.3, '70600000' => -24.0, '41910000' => 30.0],
-			'avoir' => ['70700000' => 21.1, '70600000' => 12.0],
-			'facture plateforme' => ['70700000' => -63.3, '70600000' => -24.0],
+			'finale' => ['41910000' => 30.0, '70600000' => -24.0, '70700000' => -63.3],
+			'avoir' => ['70600000' => 12.0, '70700000' => 21.1],
+			'facture plateforme' => ['70600000' => -24.0, '70700000' => -63.3],
 			'acompte plateforme' => ['41910000' => -30.0],
-			'finale plateforme' => ['70700000' => -63.3, '70600000' => -24.0, '41910000' => 30.0],
-			'avoir plateforme' => ['70700000' => 21.1, '70600000' => 12.0],
+			'finale plateforme' => ['41910000' => 30.0, '70600000' => -24.0, '70700000' => -63.3],
+			'avoir plateforme' => ['70600000' => 12.0, '70700000' => 21.1],
 		],
 		'accounting / cash / sans TVA' => [
-			'vente' => ['70700000' => -63.3, '70600000' => -24.0],
+			'vente' => ['70600000' => -24.0, '70700000' => -63.3],
 			'acompte' => ['41910000' => -30.0],
-			'finale' => ['70700000' => -63.3, '70600000' => -24.0, '41910000' => 30.0],
+			'finale' => ['41910000' => 30.0, '70600000' => -24.0, '70700000' => -63.3],
 			'avoir' => [],
 			'facture plateforme' => [],
 			'acompte plateforme' => ['41910000' => -30.0],
-			'finale plateforme' => ['70700000' => -63.3, '70600000' => -24.0, '41910000' => 30.0],
+			'finale plateforme' => ['41910000' => 30.0, '70600000' => -24.0, '70700000' => -63.3],
 			'avoir plateforme' => [],
 		],
 		'cash-receipts / cash / TVA' => [
@@ -82,11 +87,11 @@ class OrdinarySharesTest extends AssetPurchaseFixtureTest {
 		'cash-receipts / cash / sans TVA' => [
 			'vente' => ['70000000' => -87.3],
 			'acompte' => ['41910000' => -30.0],
-			'finale' => ['70000000' => -87.3, '41910000' => 30.0],
+			'finale' => ['41910000' => 30.0, '70000000' => -87.3],
 			'avoir' => [],
 			'facture plateforme' => [],
 			'acompte plateforme' => ['41910000' => -30.0],
-			'finale plateforme' => ['70000000' => -87.3, '41910000' => 30.0],
+			'finale plateforme' => ['41910000' => 30.0, '70000000' => -87.3],
 			'avoir plateforme' => [],
 		],
 	];
@@ -154,7 +159,7 @@ class OrdinarySharesTest extends AssetPurchaseFixtureTest {
 	}
 
 	/**
-	 * Les pièces du cas, chacune exportée seule et agrégée par compte relevé, en solde signé.
+	 * Les pièces du cas, chacune exportée seule et agrégée par compte relevé, en solde signé, et rangée par compte sans TVA.
 	 *
 	 * @return array<string, array<string, float>>
 	 */
@@ -216,11 +221,21 @@ class OrdinarySharesTest extends AssetPurchaseFixtureTest {
 
 		$documents['avoir plateforme'] = $this->generate($this->getInvoicing($eInvoicingCredit));
 
-		return array_map(fn(array $fec) => array_filter(
-			$this->aggregateFec($fec),
-			fn(string $label) => array_any(self::CLASSES, fn(string $class) => str_starts_with($label, $class)),
-			ARRAY_FILTER_USE_KEY
-		), $documents);
+		return array_map(function(array $fec) use($hasVat): array {
+
+			$aggregated = array_filter(
+				$this->aggregateFec($fec),
+				fn(string $label) => array_any(self::CLASSES, fn(string $class) => str_starts_with($label, $class)),
+				ARRAY_FILTER_USE_KEY
+			);
+
+			if($hasVat === FALSE) {
+				ksort($aggregated, SORT_STRING);
+			}
+
+			return $aggregated;
+
+		}, $documents);
 
 	}
 

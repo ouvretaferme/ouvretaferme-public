@@ -4,11 +4,11 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("Autoconsommation de {year} de {structure}", ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Autoconsommation {year} · {structure}", ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \financialYear\ClosingSelfConsumptionUi::url($data->eStructure, $data->e);
 
 	$t->mainTitle = \main\DesignUi::getPageHeader(
-		s("Autoconsommation de {year}", ['year' => \financialYear\FinancialYearUi::getYear($data->e)]),
+		s("Autoconsommation {year}", ['year' => \financialYear\FinancialYearUi::getYear($data->e)]),
 		back: $data->e->isCashReceipts()
 			? \structure\StructureUi::urlFinancialYear($data->e, $data->eStructure)
 			: \structure\StructureUi::urlConnected('/financialYear/:close', $data->eStructure).'&id='.$data->e['id']

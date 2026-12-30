@@ -37,8 +37,8 @@ class ContractProduct extends ContractProductElement {
 			// productrice **et** le collectif, `acceptCreate()` lit l'état du rattachement. Un délégué
 			// nu ferait lever `expects()` dans la porte, pas ici.
 			'contract' => ['producer' => ['amap', 'producer', 'status', 'manage'], 'status', 'profile'],
-			'product' => ['name', 'description', 'vignette', 'profile', 'vat', 'unit' => \product\Unit::getSelection(), 'private', 'privatePrice', 'privatePriceSteps'],
-			'catalog' => ['name', 'type']
+			'product' => ['name', 'description', 'vignette', 'profile', 'vat', 'unit' => \product\Unit::getSelection(), 'status', 'private', 'privatePrice', 'privatePriceSteps'],
+			'catalog' => ['name', 'type', 'status']
 		];
 
 	}
@@ -198,6 +198,19 @@ class ContractProduct extends ContractProductElement {
 		}
 
 		return NULL;
+
+	}
+
+	/**
+	 * Le producteur a désactivé le produit : la ligne reste au contrat, mais plus personne ne le prend
+	 * tant qu'il ne l'a pas réactivé (décidé le 2026-12-25), comme dans ses boutiques
+	 * (`\catalog\Offer::isProductDisabled()`). Ce qui est signé ou commandé reste dû.
+	 */
+	public function isProductDisabled(): bool {
+
+		$this->expects(['product' => ['status']]);
+
+		return ($this['product']['status'] === \product\Product::INACTIVE);
 
 	}
 

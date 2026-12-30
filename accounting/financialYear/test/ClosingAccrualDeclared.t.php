@@ -5,8 +5,10 @@ namespace financialYear;
  * La clôture en trésorerie d'une facture reçue dont une déclaration a déjà déduit la taxe avant le règlement
  * (ClosingAccrualLib::getVatDeducted(), vat\DeclarationPurchaseLib::getDeductedDueAt()) : la dette se constate au 401, et
  * la taxe que la déclaration a déduite se solde au débit du 44585 au lieu d'être posée une seconde fois au 44586. La
- * taxe d'un bien est exigible à la livraison (CGI, art. 269, 2, a) et se déduit au titre du mois où le droit naît
- * (CGI, art. 271, I, 2 et 3) : c'est la déclaration de ce mois qui l'a constatée, au 44566 ou au 44562 contre le 44585.
+ * taxe d'un bien est exigible à la livraison (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2) et
+ * se déduit au titre du mois où le droit naît (CGI, art. 271, I, 2 ; repris au 1er janvier 2027 par CIBS, art. L222-2 ;
+ * CGI, art. 271, I, 3, encore applicable en 2027 ; CIBS, art. L224-2) : c'est la déclaration de ce mois qui l'a
+ * constatée, au 44566 ou au 44562 contre le 44585.
  *
  * Le décor est celui de ClosingAccrualTrace : l'exercice 2026 de la structure de référence, tenu en trésorerie, et les
  * pièces que chaque cas pose. Une facture de novembre 2026 est déclarée par la CA3 de novembre, déposée le 10/12/2026 ;
@@ -524,6 +526,7 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 
 		[$queriesOne, $remainingOne] = $count($cInvoicingOne);
 		[$queriesTen, $remainingTen] = $count($cInvoicing);
+		ksort($remainingTen);
 
 		$this->assertEquals(array_fill_keys($cInvoicing->getIds(), ['vat' => 10.00, 'vatAsset' => 0.0]), $remainingTen, 'chacune garde 10 € de sa trace');
 		$this->assertEquals($remainingOne, array_intersect_key($remainingTen, $remainingOne), 'la première se lit seule comme avec les autres');
@@ -632,17 +635,13 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 
 			$cInvoicing = \preaccounting\InvoicingLib::getByIds(array_slice($invoicingIds, 0, $invoicings));
 
-			ob_start();
-			\Database::setDebug(TRUE);
+			$fec = [];
 
-			try {
+			$queriesExport = \Database::capture(function() use($cAccount, $cInvoicing, &$fec) {
 				[$fec, ] = new \preaccounting\FecInvoicingLib($cAccount, cInvoicing: $cInvoicing)->generate();
-			} finally {
-				\Database::setDebug(FALSE);
-				$trace = ob_get_clean();
-			}
+			});
 
-			$queries = count(array_filter(explode("\n", $trace), fn(string $line) => preg_match('/FROM (`[^`]+`\.)?`'.preg_quote($tableDeclarationPurchase, '/').'` AS `m1`/', $line) === 1));
+			$queries = count(array_filter($queriesExport, fn(string $query) => preg_match('/FROM (`[^`]+`\.)?`'.preg_quote($tableDeclarationPurchase, '/').'` AS `m1`/', $query) === 1));
 
 			$deducted = [];
 
@@ -662,6 +661,7 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 		[$queriesOne, $deductedOne] = $export(1);
 		[$queriesTwo, ] = $export(2);
 		[$queriesFive, $deductedFive] = $export(5);
+		ksort($deductedFive);
 
 		$this->assertEquals(array_fill_keys($invoicingIds, 20.00), $deductedFive, 'chaque règlement solde au 44585 les 20 € que la CA3 a déduits');
 		$this->assertEquals($deductedOne, array_intersect_key($deductedFive, $deductedOne), 'la première s\'exporte seule comme avec les autres');
@@ -957,6 +957,7 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 			$this->label(\account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS) => -20.00,
 			$this->label(\account\AccountSetting::BANK_ACCOUNT_CLASS) => -120.00,
 		]), $this->sortByAccount($this->aggregateOperations($hashPayment)), 'avant le dépôt, le règlement bascule le 44586 de la clôture au 44566');
+		$this->assertEquals(20.00, $this->getJanuaryTax(), 'avant le dépôt, janvier déduit la taxe du règlement');
 
 		$eDeclaration = $this->depositNovember('2027-01-22 10:00:00', '2027-01-25 10:00:00');
 
@@ -968,6 +969,7 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 
 		$this->assertEquals([20.00, 0.00], [(float)$eDeclarationPurchase['vat'], (float)$eDeclarationPurchase['vatAsset']], 'la déclaration déduit toujours la taxe de la facture');
 		$this->assertEquals([], $this->aggregateOperations($eDeclarationPurchase['hash']), 'la constatation n\'écrit rien : la taxe est déjà au 44566');
+		$this->assertEquals(0.00, $this->getJanuaryTax(), 'novembre l\'a déduite, janvier ne la déduit pas une seconde fois');
 
 		$hashes = [$hashClosing, $hashPayment, $eDeclarationPurchase['hash']];
 		$expected = [
@@ -1072,6 +1074,16 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 		], $this->getBalances([$hashClosing, $paymentFirst[1], $eDeclarationPurchase['hash'], $paymentSecond[1]]), 'la taxe déduite une fois, au 44566 ; le 44585, le 44586 et le 401 soldés');
 
 		$this->assertEquals([], \vat\DeclarationPurchaseLib::getDeductedDueAt($this->getStructureAccounting(), new \Collection([$eInvoicing['id'] => $eInvoicing]), $eFinancialYearClosed), 'la clôture de 2026 ne lit pas la constatation écrite en 2027');
+		$this->assertEquals(0.00, $this->getJanuaryTax(), 'novembre a déduit toute la taxe : ni le premier règlement ni le second n\'en font déduire');
+
+	}
+
+	/** La taxe déductible que compte la déclaration de janvier 2027. */
+	private function getJanuaryTax(): float {
+
+		$taxes = \vat\VatLib::getForCheck($this->getStructureAccounting(), \vat\VatLib::getSearchForPeriod('2027-01-01', '2027-01-31'))['taxes'];
+
+		return round(array_sum(array_column($taxes[\account\AccountSetting::VAT_BUY_CLASS_ACCOUNT] ?? [], 'amount')), 2);
 
 	}
 
@@ -1179,6 +1191,8 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 			$this->label(\account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS) => -$findingExpected,
 		]), $this->sortByAccount($finding), $label.' : la constatation n\'écrit que la part que le remboursement n\'a pas reportée, au 44586 que la clôture a crédité');
 		$this->assertEquals($findingExpected, (float)$eDeclarationPurchase['vatAccrued'], $label.' : la trace porte la part au 44586, signée comme elle');
+
+		$this->assertEquals(0.00, $this->getJanuaryTax(), $label.' : novembre a repris la taxe de l\'avoir, janvier ne la reprend pas une seconde fois');
 
 		$hashes = [$hashClosing, $paymentBefore[1]];
 
@@ -2220,6 +2234,41 @@ class ClosingAccrualDeclaredTest extends \preaccounting\FecFixtureTest {
 			$this->assertEquals($balances, $this->getBalances([$this->getClosingHash()], $finding), $label.' garde les soldes');
 
 		}
+
+	}
+
+	/** Une pièce qui occupe toute sa colonne : le libellé de sa dette est coupé, et le dépôt retrouve quand même ses lignes. */
+	public function testDeductedLongNumber(): void {
+
+		if($this->requireCash() === FALSE) {
+			return;
+		}
+
+		$number = str_repeat('F', 255);
+		$eInvoicing = $this->createPurchase(100.00, properties: ['number' => $number]);
+
+		$this->writeClosing([['isChecked' => TRUE] + $this->getCandidate($eInvoicing)]);
+
+		$hash = $this->getClosingHash();
+
+		$this->assertEquals(['Dette '.str_repeat('F', 249)], array_values(array_unique(\journal\Operation::model()->whereHash($hash)->getColumn('description'))), 'le libellé est coupé à la borne de sa colonne');
+		$this->assertEquals($this->sortByAccount([
+			$this->label(self::ACCOUNT_PURCHASE) => 100.00,
+			$this->label(\account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS) => 20.00,
+			$this->label(\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASS) => -120.00,
+		]), $this->sortByAccount($this->aggregateOperations($hash)), 'avant le dépôt, la taxe au 44586');
+
+		$this->depositNovember();
+
+		if($this->requireTrace($eInvoicing) === FALSE) {
+			return;
+		}
+
+		$this->assertEquals($this->sortByAccount([
+			$this->label(self::ACCOUNT_PURCHASE) => 100.00,
+			$this->label(\account\AccountSetting::VAT_BUY_UNPAID_DEDUCTED_CLASS) => 20.00,
+			$this->label(\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASS) => -120.00,
+		]), $this->sortByAccount($this->aggregateOperations($this->getClosingHash())), 'après le dépôt, la taxe déduite au 44585');
 
 	}
 

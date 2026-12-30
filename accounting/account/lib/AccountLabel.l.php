@@ -5,6 +5,9 @@ class AccountLabelLib {
 
 	const ACCOUNT_LABEL_SIZE = 8;
 
+	// Le plus court numéro qu'un compte du plan accepte (`Account::class.size`), le plus long étant `ACCOUNT_LABEL_SIZE`
+	const ACCOUNT_CLASS_SIZE_MIN = 4;
+
 	public static function isValid(string $account): string {
 
 		return (

@@ -343,6 +343,34 @@ class MigrationFormatTest extends \Test {
 
 	}
 
+	/**
+	 * Dans un bloc sql, une valeur {nom} n'est admise qu'entre apostrophes. Un commentaire, de ligne ou de bloc,
+	 * n'ouvre aucune chaine, même quand il porte une apostrophe, et une chaine entre guillemets ne vaut pas apostrophes.
+	 * Un commentaire exécutable (`/*!`) ou un indice (`/*+`) se lit comme du sql.
+	 */
+	public function testASqlValueIsQuotedAsMysqlReadsIt(): void {
+
+		$quoted = new \ReflectionMethod(MigrationFormatLib::class, 'isQuotedSql');
+
+		foreach([
+			"-- l'identifiant saisi\nDELETE FROM t WHERE id = {id} AND nom = 'x';" => FALSE,
+			"/* l'id */ DELETE FROM t WHERE id = {id} AND n = 'a';" => FALSE,
+			"# l'id\nSELECT {id};" => FALSE,
+			"WHERE id = {id};" => FALSE,
+			"WHERE a = \"{id}\"" => FALSE,
+			"SELECT 1--{id}" => FALSE,
+			"/*!50000 DELETE FROM t WHERE id = {id} */;" => FALSE,
+			"SELECT /*+ BKA(t) */ * FROM t WHERE id = {id};" => FALSE,
+			"/*!50000 DELETE FROM t WHERE id = '{id}' */;" => TRUE,
+			"WHERE id = '{id}' -- l'id" => TRUE,
+			"WHERE a = 'l''{id}' AND b = '-- {id}'" => TRUE,
+			"WHERE a = \"l'x\" AND b = '{id}'" => TRUE,
+		] as $code => $expected) {
+			$this->assertEquals($expected, $quoted->invoke(NULL, $code), $code);
+		}
+
+	}
+
 	private function summarize(array $step): array {
 
 		return [

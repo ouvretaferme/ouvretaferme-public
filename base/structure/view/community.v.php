@@ -23,12 +23,6 @@ new AdaptativeView('breakMember', function($data, PanelTemplate $t) {
 
 });
 
-new AdaptativeView('duplicateStructure', function($data, PanelTemplate $t) {
-
-	return new \structure\StructureDuplicateUi()->duplicate($data->eStructure, $data->eStructureSource, $data->asked, $data->granted, $data->counts);
-
-});
-
 new AdaptativeView('shareStructure', function($data, PanelTemplate $t) {
 
 	// L'instanciation passe par getClass() et non par le nom de classe : les quatre
@@ -124,16 +118,24 @@ new AdaptativeView(['/groupe/{id}', '/groupe/{id}/section/{section@int}'], funct
 		new \quotation\CollectUi()->getDashboard($data->e, $data->cCollectOpen, $data->e->canManage()) :
 		'';
 
+	$trials = $data->cTrialOpen->notEmpty() ?
+		new \trial\TrialUi()->getDashboard($data->e, $data->cTrialOpen, $data->trials) :
+		'';
+
 	// Seule sur l'accueil de l'encadrant, sans la carte de sa prochaine date, la tuile des dates prend la largeur.
 	$datesWide = ($data->todo === NULL and $data->supervision !== NULL and $data->supervision['eDateNext']->empty());
-	$dates = new \learning\DateUpcomingUi()->getDashboard($data->e, $data->cDateUpcoming, $data->datesUpcoming, $data->requested, $data->cDateChart, $data->chart, $datesWide);
+	$dates = new \learning\DateUpcomingUi()->getDashboard($data->e, $data->cDateUpcoming, $data->datesUpcoming, $data->cDateChart, $data->chart, $datesWide);
 	$shares = new \learning\ShareUi()->getDashboard($data->e, $data->cCourseShared, $data->shares);
 
 	$tiles = [
 		$collects,
+		$trials,
 		$dates,
 		$shares,
-		new $class()->getDashboardInvites($data->e, $data->cInvite, $data->invites),
+		// « À faire » dit les invitations sans réponse d'un réseau, sa tuile Membres qui arrive et qui part.
+		($data->moves === NULL) ?
+			new $class()->getDashboardInvites($data->e, $data->cInvite, $data->invites) :
+			new \learning\NetworkHomeUi()->getMoves($data->e, $data->moves),
 	];
 
 	// L'onglet des inscriptions est réservé à l'équipe : l'encadrant n'en a pas le lien.
@@ -141,14 +143,30 @@ new AdaptativeView(['/groupe/{id}', '/groupe/{id}/section/{section@int}'], funct
 
 	$figures = new $class()->getDashboardFigures($data->e, $data->members, $data->farms);
 
-	// L'équipe d'un réseau qui forme lit son accueil sous la date, qui tient lieu de titre : la bande
+	// L'équipe d'un réseau lit son accueil sous la date, qui tient lieu de titre : la bande
 	// ne se rend pas, et ses deux chiffres passent dans la tête. Les tuiles y sont celles de « À suivre », les
 	// dernières inscriptions en pleine largeur dessous.
 	if($data->todo !== NULL) {
 
 		$t->mainTitle = '';
 
-		echo new \learning\NetworkHomeUi()->get($data->e, $data->today, $data->todo, $figures, $tiles, $last, $data->e->canManage(), $data->courseCreate);
+		// Le bandeau de fin de la mise en route tient la place de l'appel à inviter, sans en porter le geste.
+		$onboarding = ($data->startWelcome === FALSE and $data->onboarding['state'] !== \structure\StructureCommunityLib::NOTHING);
+
+		echo new \learning\NetworkHomeUi()->get($data->e, $data->today, $data->todo, $figures, $tiles, $last, $data->creations, $onboarding);
+
+		return;
+
+	}
+
+	// Le producteur du réseau lit la même tête datée, puis ce qui attend sa saisie, sa ferme, ses formations et la présentation
+	// du réseau.
+	if($data->member !== NULL) {
+
+		$t->title = s("Tableau de bord");
+		$t->mainTitle = '';
+
+		echo new \learning\NetworkHomeUi()->getMember($data->e, $data->today, $figures, $data->member, $shares);
 
 		return;
 
@@ -180,7 +198,7 @@ new AdaptativeView(['/groupe/{id}', '/groupe/{id}/section/{section@int}'], funct
 new AdaptativeView(['/groupe/{id}/maraichage', '/groupe/{id}/maraichage/{section@int}'], function($data, CommunityCommonTemplate $t) {
 
 	$t->tab = 'production';
-	$t->title = s("Maraîchage");
+	$t->title = s("Maraichage");
 
 	$class = \structure\StructureUi::getClass($data->e);
 
@@ -205,7 +223,7 @@ new AdaptativeView(['/groupe/{id}/maraichage', '/groupe/{id}/maraichage/{section
 new AdaptativeView(['/groupe/{id}/comparer', '/groupe/{id}/comparer/{section@int}'], function($data, CommunityCommonTemplate $t) {
 
 	$t->tab = 'production';
-	$t->title = s("Maraîchage");
+	$t->title = s("Maraichage");
 
 	$class = \structure\StructureUi::getClass($data->e);
 
@@ -271,7 +289,8 @@ new AdaptativeView('/groupe/{id}/fermes/ecole', function($data, CommunityCommonT
 
 new AdaptativeView('/groupe/{id}/mes-fermes', function($data, CommunityCommonTemplate $t) {
 
-	$t->tab = $data->e->isEducation() ? 'structures' : 'members';
+	// La page s'ouvre depuis le profil, dont elle garde la rubrique.
+	$t->tab = $data->e->isEducation() ? 'settings' : 'profile';
 
 	$t->title = s("Mes fermes");
 
@@ -304,7 +323,7 @@ new AdaptativeView('/groupe/{id}/profil', function($data, CommunityCommonTemplat
 
 new AdaptativeView('/groupe/{id}/sous-groupes', function($data, CommunityCommonTemplate $t) {
 
-	$t->tab = 'home';
+	$t->tab = 'settings';
 
 	// Le titre du document et celui de la page : le second se rend dans le contenu, le premier
 	// nomme l'onglet du navigateur. Le panneau que cette page remplace le posait par ricochet,
@@ -356,7 +375,12 @@ new AdaptativeView(['/groupe/{id}/fermes', '/groupe/{id}/fermes/{section@int}'],
 
 	$settings = '';
 
-	if($data->e->canManage() and $data->hasStructures) {
+	// Un réseau gère ses fermes dans leur onglet (`network\ProducerUi::getList()`)
+	if(
+		$data->e->canManage() and
+		$data->hasStructures and
+		$data->e->isNetwork() === FALSE
+	) {
 
 		// La gestion sait filtrer par sous-groupe : y arriver sans le filtre qu'on vient de poser
 		// serait l'incohérence. /mes-fermes ne le réémet pas, elle liste les fermes de la personne
@@ -410,7 +434,6 @@ new AdaptativeView(['/groupe/{id}/fermes', '/groupe/{id}/fermes/{section@int}'],
 			$data->e->canManage(),
 			$data->hasShareable,
 			$data->hasProducer,
-			$data->hasDuplicate,
 			$data->eSection,
 			$onboarding,
 			$membersHead
@@ -424,6 +447,15 @@ new AdaptativeView(['/groupe/{id}/fermes', '/groupe/{id}/fermes/{section@int}'],
 	// une page qui ne porte rien n'est pas une page. Le geste d'invitation y est toujours valable,
 	// c'est le seul qui fasse venir ce que le groupe n'a pas.
 	echo new $class()->getEmptyStart($data->e, $data->e->canManage(), $onboarding);
+
+});
+
+new JsonView('doStartLink', function($data, AjaxTemplate $t) {
+
+	$step = \structure\CommunityStartUi::getStepNumber($data->eStructure, 'invite');
+
+	$t->qs('.onboarding [data-onboarding-links]')->outerHtml(\structure\CommunityStartUi::getLink($data->eStructure, $data->eInviteLink));
+	$t->qs('.onboarding-stepper [data-onboarding-name="'.$step.'"]')->addClass('is-done');
 
 });
 

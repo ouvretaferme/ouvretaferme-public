@@ -217,7 +217,7 @@ class Form2065Ui extends DeclarationUi {
 			Form2065_2026Lib::NORMAL_BASE => ($declaration['cases'][$code]['value'] === NULL and $declaration['corporateTaxReasons'] !== []) ?
 				$this->getCorporateTaxNote(first($declaration['corporateTaxReasons'])) :
 				NULL,
-			Form2065_2026Lib::SALARIES => s("Calculé depuis les comptes {account}. Le total des bases brutes fiscales de vos DSN fait foi. La case exclut les rémunérations des apprentis et des travailleurs handicapés. La comptabilité ne les sépare pas, retirez-les du montant.", ['account' => Form2065_2026Lib::SALARIES_ACCOUNT]),
+			Form2065_2026Lib::SALARIES => s("Calculé depuis les comptes {account}. Le total des bases brutes fiscales de vos DSN fait foi. La case exclut les rémunérations des apprentis et des travailleurs handicapés. Elles ne sont pas séparées en comptabilité, retirez-les du montant.", ['account' => Form2065_2026Lib::SALARIES_ACCOUNT]),
 			default => NULL,
 		};
 
@@ -229,10 +229,10 @@ class Form2065Ui extends DeclarationUi {
 	protected function getCorporateTaxNote(string $reason): string {
 
 		return match($reason) {
-			CorporateTaxLib::CALENDAR_YEAR => s("Ne se répartit pas entre les deux taux pour un exercice qui couvre une année civile sans bilan."),
-			CorporateTaxLib::ASSOCIATES_MISSING => s("Se répartit entre les deux taux une fois les associés saisis au 2033-F."),
-			CorporateTaxLib::SHARES_OVER => s("Se répartit entre les deux taux une fois corrigées les parts du 2033-F, qui dépassent 100 %."),
-			CorporateTaxLib::SHARES_INCOMPLETE => s("Se répartit entre les deux taux une fois complétées les parts du 2033-F."),
+			CorporateTaxLib::CALENDAR_YEAR => s("Pas de répartition entre les deux taux pour un exercice qui couvre une année civile sans bilan."),
+			CorporateTaxLib::ASSOCIATES_MISSING => s("Réparti entre les deux taux une fois les associés saisis au 2033-F."),
+			CorporateTaxLib::SHARES_OVER => s("Réparti entre les deux taux une fois corrigées les parts du 2033-F, qui dépassent 100 %."),
+			CorporateTaxLib::SHARES_INCOMPLETE => s("Réparti entre les deux taux une fois complétées les parts du 2033-F."),
 		};
 
 	}

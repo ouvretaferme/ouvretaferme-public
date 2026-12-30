@@ -57,8 +57,16 @@
 	position: relative;
 }
 
-/* Un règlement seul n'a ni numéro ni croix : « < Choisir > » le retire déjà */
+/* Un règlement seul n'a pas de numéro. Il garde sa croix ou son bouton « Supprimer », qui seuls le retirent, sauf s'il n'est pas encore enregistré */
 #payment-update-list .payment-update:only-child .payment-update-title {
+	visibility: hidden;
+}
+
+#payment-update-list .payment-update:only-child :is(.payment-update-action, .payment-update-delete) {
+	visibility: visible;
+}
+
+#payment-update-list .payment-update:only-child:not(:has(> input[name^="payment["]:not([value=""]), .payment-update-delete)) .payment-update-title {
 	display: none;
 }
 

@@ -24,7 +24,7 @@ Romarin officinal (Salvia rosmarinus, ex-Rosmarinus officinalis), pied installé
 
 ## Couleurs (quatre au plus)
 - Sombre : `#34502f`, le dessus des aiguilles, l'essentiel des rameaux.
-- Moyen : `#7d8f7c`, gris-vert, le revers des aiguilles sur les têtes et le flanc des rameaux extérieurs.
+- Moyen : `#8a9c88`, gris-vert, le revers des aiguilles sur les têtes et le flanc des rameaux extérieurs.
 - Clair : `#a9c0e6`, bleu pâle, les fleurs.
 - Bois : `#6e5940`, la souche et le bas des rameaux.
 
@@ -46,3 +46,10 @@ Ce qui reste faible : au rang à 20 px/m, la gerbe reste aérée, faite de brins
 
 ## Jugement à l'aveugle (version r5)
 Lot 31, trois juges. Les trois la nomment romarin, un sûr et deux hésitants, avec la lavande en seconde hypothèse. La version précédente était lue poireau. Défaut restant, nommé par l'Opus : fleurs trop rares pour être lues, aiguilles assez grandes pour faire hésiter avec un petit conifère, touches bleues presque perdues dans le rang.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un petit arbre à éventails, dont les fleurs ne se voient pas.
+- Trait retenu : dix rameaux garnis dès le bas d'aiguilles relevées en pointe, seize bouquets bleu pâle au lieu de quatre points.
+- Triangles 299 avant, 298 après, maximum 300.
+- Ce qui reste faible : au rang, la gerbe est plus ajourée que la précédente et le bleu ne s'y voit presque pas ; le pied de bois est plus court à l'oeil.
+- Source : cette fiche, aucune photo mesurée.

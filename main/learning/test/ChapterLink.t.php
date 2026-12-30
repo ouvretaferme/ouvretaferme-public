@@ -172,7 +172,7 @@ class ChapterLinkTest extends LearningDateFixtureTest {
 		$eChapterPaid = $this->createChapter($eCoursePaid, 'Module payant');
 		$eLessonPaid = $this->createLessonWritten($eChapterPaid, 'Leçon payante', 10);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', ['id' => (string)$eCoursePaid['id'], 'paid' => '1', 'priceFunded' => '', 'price' => '350', 'fundingNote' => '']), 'la formation du réseau prend un prix');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters(['id' => (string)$eCoursePaid['id'], 'paid' => '1', 'priceFunded' => '', 'price' => '350', 'fundingNote' => '']), 'la formation du réseau prend un prix');
 
 		if($this->assertDecorPresent($this->getCourse($eCoursePaid['id'])->isPaid() === TRUE, 'la formation du réseau est payante') === FALSE) {
 			return;

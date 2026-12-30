@@ -1,23 +1,34 @@
 class AmapConfiguration {
 
-	// Même calcul que \shop\DateLib::getWeekdayBefore() : le jour de la semaine qui tombe N jours avant le jour de distribution.
-	// Sans jour ou sans nombre de jours, l'addon prend le texte qui ne parle pas du jour : on ne lit jamais « le  à ».
-	// À 0 jour, il dit « le jour même », comme ConfigurationUi::getWindowLabel().
 	static updateWeekday(form, bound) {
 
-		const weekdays = JSON.parse(form.dataset.weekdays);
-		const days = JSON.parse(form.dataset.days);
+		this.updateDelay(
+			form.dataset,
+			parseInt(form.qs('[name="'+ bound +'Days"]').value),
+			form.qs('[data-wrapper~="'+ bound +'Days"] .input-group-addon'),
+			form.qs('#amap-configuration-window-'+ bound)
+		);
 
-		const day = days[form.dataset.day];
-		const daysBefore = parseInt(form.qs('[name="'+ bound +'Days"]').value);
-		const addon = form.qs('[data-wrapper~="'+ bound +'Days"] .input-group-addon');
+	}
+
+	// Les jours d'un délai viennent de ConfigurationUi::getDaysByDelay(). Une AMAP de plusieurs jours les lit sous le champ
+	// (`info`), une AMAP d'un seul jour à côté. Sans jour ou sans nombre de jours, l'addon prend le texte qui ne parle pas du
+	// jour. À 0 jour, il dit « le jour même », comme ConfigurationUi::getWindowLabel().
+	static updateDelay(dataset, daysBefore, addon, info) {
+
+		const days = JSON.parse(dataset.days);
+		const isNamed = (days.length > 0 && daysBefore > 0);
 
 		if(daysBefore === 0) {
-			addon.innerHTML = form.dataset.labelSameDay;
-		} else if(day === undefined || isNaN(daysBefore) || daysBefore < 0) {
-			addon.innerHTML = form.dataset.labelEmpty;
+			addon.innerHTML = dataset.labelSameDay;
+		} else if(isNamed && info === null) {
+			addon.innerHTML = dataset.labelWeekday.replace('{days}', days[daysBefore % 7]);
 		} else {
-			addon.innerHTML = form.dataset.labelWeekday.replace('{day}', weekdays[((day - daysBefore - 1) % 7 + 7) % 7 + 1]);
+			addon.innerHTML = dataset.labelEmpty;
+		}
+
+		if(info !== null) {
+			info.innerHTML = isNamed ? dataset.labelInfo.replace('{days}', days[daysBefore % 7]) : '';
 		}
 
 	}

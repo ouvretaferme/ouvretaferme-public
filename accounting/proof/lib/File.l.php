@@ -9,6 +9,12 @@ class FileLib extends FileCrud {
 	 */
 	const HEIF_BRANDS = ['heic', 'heix', 'heim', 'heis', 'hevc', 'mif1', 'msf1'];
 
+	/** Le code d'Imagick pour une image qu'il refuse sans la dire abîmée (`ImageError`, `magick/exception.h`). */
+	const IMAGE_REFUSED = 465;
+
+	/** Les types de couleur d'un PNG, au 26e octet, dont les pixels portent leurs couleurs, sans et avec transparence. */
+	const PNG_COLORS = [2, 6];
+
 	public static function getByProofs(array $proofIds): \Collection {
 
 		return File::model()
@@ -32,7 +38,7 @@ class FileLib extends FileCrud {
 	public static function getByContent(string $content): File {
 
 		$selection = File::getSelection();
-		$selection['proof'] = [...Proof::getNameSelection(), 'files', 'status', 'erasedAt', 'createdAt', 'folder', 'customFolder' => ['name']];
+		$selection['proof'] = [...Proof::getNameSelection(), 'files', 'status', 'createdAt', 'folder', 'customFolder' => ['name']];
 
 		return File::model()
 			->select($selection)
@@ -100,6 +106,10 @@ class FileLib extends FileCrud {
 				->select(array_merge(['id', 'files', 'reading', 'folder'], self::getDepositSelection($deposit)))
 				->whereId($e['proof'])
 				->getForUpdate();
+
+			if($eProof->empty()) {
+				throw new \FailAction('proof\File::proof.deleted');
+			}
 
 			if($eProof['files'] >= ProofSetting::MAX_FILES) {
 				throw new \FailAction('proof\File::proof.full');
@@ -177,21 +187,46 @@ class FileLib extends FileCrud {
 	 * La dernière page emporte le justificatif, sous les règles de `ProofLib::delete()`, à qui passent
 	 * `$cancel` et `$deposit`. `$deposit` relit aussi l'état du dépôt sous le verrou, quelle que soit la
 	 * page (`getDepositSelection()`).
+	 *
+	 * La route a lu la page et son justificatif avant la transaction : un autre retrait, une suppression ou un
+	 * effacement validés entre-temps ne s'y voient pas. Les deux se relisent sous le verrou du justificatif, que
+	 * chacun de ces gestes prend aussi.
 	 */
 	public static function delete(File $e, bool $cancel = FALSE, bool $deposit = FALSE): void {
 
 		$e->expects(['id', 'proof' => ['fileName'], 'position', 'size', 'hash']);
 
+		$positionRead = $e['position'];
+
 		File::model()->beginTransaction();
 
 			$eProof = Proof::model()
 				->select(array_merge([
-					'id', 'files', 'number', 'date', 'fileName', 'reading', 'folder',
+					'id', 'status', 'erasedAt', 'files', 'number', 'date', 'fileName', 'reading', 'folder',
 					'attached' => ProofLib::getAttachedSql(),
 					'declared' => ProofLib::getDeclaredSql(),
 				], self::getDepositSelection($deposit)))
 				->whereId($e['proof'])
 				->getForUpdate();
+
+			if(
+				$eProof->empty() or
+				$eProof['status'] === Proof::DELETED
+			) {
+
+				File::model()->rollBack();
+
+				throw new \FailAction('proof\File::proof.deleted');
+
+			}
+
+			if(File::model()->reloadForUpdate($e, ['position', 'size', 'hash']) === FALSE) {
+
+				File::model()->rollBack();
+
+				throw new \FailAction('proof\File::page.removed');
+
+			}
 
 			if(
 				$deposit and
@@ -203,6 +238,17 @@ class FileLib extends FileCrud {
 				throw new \FailAction('proof\File::proof.deposit');
 
 			}
+
+			if($eProof->isErased()) {
+
+				File::model()->rollBack();
+
+				throw new \FailAction('proof\File::proof.erased');
+
+			}
+
+			// La route y lit ensuite si la page retirée était la dernière
+			$e['proof']['files'] = $eProof['files'];
 
 			if($eProof['files'] === 1) {
 
@@ -280,6 +326,9 @@ class FileLib extends FileCrud {
 
 				if($deposit) {
 					$e['proof']['fileName'] = $eProof->getBaseName().'.'.$cFile->first()->getExtension();
+				} else if($positionRead !== 1) {
+					// Devenue page 1 par un autre retrait : la route n'a construit aucun nom
+					$e['proof']['fileName'] = $eProof['fileName'];
 				}
 
 				ProofLib::update($e['proof'], ['fileName']);
@@ -293,6 +342,39 @@ class FileLib extends FileCrud {
 		File::model()->commit();
 
 		\media\ProofFileLib::deleteFiles();
+
+	}
+
+	/**
+	 * Une page déjà partie quand son retrait arrive, avec le justificatif `$proofId` où l'écran la montrait : la ligne
+	 * supprimée ne dit plus à qui elle était. Rendue seulement si ce justificatif est à la personne, `$can` en jugeant,
+	 * ou si elle l'a supprimé elle-même : il a alors l'état `DELETED`. Vide sinon, et la page reste introuvable, comme
+	 * celle d'une autre structure.
+	 */
+	public static function getRemoved(?int $id, ?int $proofId, \Closure $can): File {
+
+		if($id === NULL or $proofId === NULL) {
+			return new File();
+		}
+
+		$eProof = ProofLib::getById($proofId, ['id', 'status', 'createdBy']);
+
+		if($eProof->empty()) {
+
+			$eProof = new Proof(['id' => $proofId, 'status' => Proof::DELETED]);
+
+			$isOwn = \securing\LogLib::existsByProof($eProof, \securing\LogSetting::EVENT_PROOF_DELETE, \user\ConnectionLib::getOnline());
+
+		} else {
+			$isOwn = $can($eProof);
+		}
+
+		if($isOwn === FALSE) {
+			return new File();
+		}
+
+		// Sa place n'est plus connue : à partir de la première, toutes les pages qui restent se redessinent
+		return new File(['id' => $id, 'proof' => $eProof, 'position' => 1]);
 
 	}
 
@@ -326,6 +408,10 @@ class FileLib extends FileCrud {
 				->select(['id', 'status', 'erasedAt', 'retentionDate'])
 				->whereId($e['proof'])
 				->getForUpdate();
+
+			if($eProof->empty()) {
+				throw new \FailAction('proof\File::proof.deleted');
+			}
 
 			self::send($eFileNew);
 
@@ -436,21 +522,28 @@ class FileLib extends FileCrud {
 	}
 
 	/**
-	 * Recompresse un PNG sans perte (R-04, décidé le 2026-10-03) : mêmes pixels, mêmes métadonnées,
-	 * seul le niveau de compression change. Le fichier d'origine est gardé s'il était déjà plus petit,
-	 * ou si Imagick ne sait pas le lire. Un PNG coupé est gardé tel quel : Imagick en réécrirait un
-	 * fichier complet avec ce qu'il a pu lire, et `isTruncated()` ne verrait plus la coupure.
+	 * Recompresse un PNG sans perte (R-04, décidé le 2026-10-03) : mêmes pixels, mêmes métadonnées sauf
+	 * les dates (`readImage()`), seul le niveau de compression change. Le fichier d'origine est gardé s'il était déjà
+	 * plus petit, ou si Imagick ne sait pas le lire. Un PNG coupé est gardé tel quel : Imagick en réécrirait un
+	 * fichier complet avec ce qu'il a pu lire, et `isTruncated()` ne verrait plus la coupure. Un PNG qu'Imagick a déjà
+	 * écrit avec ses dates l'est aussi : il rétrécirait en les perdant et, retéléchargé puis redéposé, ne serait plus
+	 * vu en doublon.
+	 *
+	 * Imagick rouvre l'image pour écrire un PNG dont les pixels tiennent en gris ou en palette, ce que rien ne dit
+	 * avant de l'avoir lue : la place des deux est comptée dans tous les cas.
 	 */
 	public static function optimizePng(string $content): string {
 
-		if(self::isTruncated($content)) {
+		if(
+			self::isTruncated($content) or
+			str_contains($content, "tEXtdate:create\0")
+		) {
 			return $content;
 		}
 
 		try {
 
-			$image = new \Imagick();
-			$image->readImageBlob($content);
+			$image = self::readImage($content, isReopened: TRUE);
 			$image->setOption('png:compression-level', '9');
 
 			$optimized = $image->getImageBlob();
@@ -547,10 +640,15 @@ class FileLib extends FileCrud {
 
 	/**
 	 * Réduit sur le serveur une photo que le navigateur n'a pas réduite, celle reçue par e-mail (E-3),
-	 * comme `MainDrop.reduce()` le fait au dépôt (R-04b) : le grand côté ramené à `PHOTO_SIZE`, un
-	 * PNG plus lourd que la borne passé en JPEG sur fond blanc. Une photo qui n'a rien à gagner ressort
-	 * octet pour octet, ce qui laisse intacte celle que le navigateur a déjà réduite, et un doublon reste
-	 * un doublon. Un PNG coupé est gardé tel quel, pour la même raison que dans `optimizePng()`.
+	 * comme `MainDrop.reduce()` le fait au dépôt (R-04b) : ramenée à sa taille de lecture
+	 * (`getPhotoRatio()`), un PNG plus lourd que la borne passé en JPEG sur fond blanc, qu'il le soit avant ou
+	 * après réduction : une trame de deux couleurs pèse plus une fois réduite, ses points mêlés. Une photo qui n'a
+	 * rien à gagner ressort octet pour octet, ce qui laisse intacte celle que le navigateur a déjà réduite,
+	 * et un doublon reste un doublon. Un PNG coupé est gardé tel quel, pour la même raison que dans
+	 * `optimizePng()`.
+	 *
+	 * Une image allongée garde un grand côté au-delà de `PHOTO_SIZE`, et son JPEG peut encore dépasser la
+	 * borne : `getPhotoJpeg()` le réduit jusqu'à y tenir.
 	 */
 	public static function reducePhoto(string $content): string {
 
@@ -565,35 +663,38 @@ class FileLib extends FileCrud {
 
 		try {
 
-			$image = new \Imagick();
-			$image->readImageBlob($content);
+			$image = self::readImage($content);
 
-			$large = (max($image->getImageWidth(), $image->getImageHeight()) > ProofSetting::PHOTO_SIZE);
-			$heavy = ($type === Proof::PNG and strlen($content) > ProofSetting::MAX_SIZE);
+			$heavy = (
+				strlen($content) > ProofSetting::MAX_SIZE and
+				($type === Proof::PNG or self::isLong($image))
+			);
 
-			if($large === FALSE and $heavy === FALSE) {
+			if(self::getPhotoRatio($image->getImageWidth(), $image->getImageHeight()) === 1.0 and $heavy === FALSE) {
 				$image->clear();
 				return $content;
 			}
 
 			$image->autoOrient();
 
-			if($large) {
-				$image->thumbnailImage(ProofSetting::PHOTO_SIZE, ProofSetting::PHOTO_SIZE, TRUE);
-			}
+			self::resizePhoto($image);
 
-			if($type === Proof::JPEG or $heavy) {
+			if($type === Proof::PNG and $heavy === FALSE) {
 
-				// Un JPEG n'a pas de transparence : sans fond posé, elle sortirait en noir
-				$image->setImageBackgroundColor('white');
-				$image = $image->mergeImageLayers(\Imagick::LAYERMETHOD_FLATTEN);
+				$reduced = $image->getImageBlob();
 
-				$image->setImageFormat('jpeg');
-				$image->setImageCompressionQuality(ProofSetting::PHOTO_QUALITY);
+				if(strlen($reduced) <= ProofSetting::MAX_SIZE) {
+					$image->clear();
+					return $reduced;
+				}
 
 			}
 
-			$reduced = $image->getImageBlob();
+			// Un JPEG n'a pas de transparence : sans fond posé, elle sortirait en noir
+			$image->setImageBackgroundColor('white');
+			$image = $image->mergeImageLayers(\Imagick::LAYERMETHOD_FLATTEN);
+
+			$reduced = self::getPhotoJpeg($image);
 
 			$image->clear();
 
@@ -615,19 +716,13 @@ class FileLib extends FileCrud {
 
 		try {
 
-			$image = new \Imagick();
-			$image->readImageBlob($content);
+			$image = self::readImage($content);
 			$image->setIteratorIndex(0);
 			$image->autoOrient();
 
-			if(max($image->getImageWidth(), $image->getImageHeight()) > ProofSetting::PHOTO_SIZE) {
-				$image->thumbnailImage(ProofSetting::PHOTO_SIZE, ProofSetting::PHOTO_SIZE, TRUE);
-			}
+			self::resizePhoto($image);
 
-			$image->setImageFormat('jpeg');
-			$image->setImageCompressionQuality(ProofSetting::PHOTO_QUALITY);
-
-			$converted = $image->getImageBlob();
+			$converted = self::getPhotoJpeg($image);
 
 			$image->clear();
 
@@ -640,19 +735,240 @@ class FileLib extends FileCrud {
 	}
 
 	/**
+	 * Ce qu'il reste d'un côté de la photo à sa taille de lecture, 1 quand elle n'est pas réduite, la même
+	 * règle que `MainDrop.getRatio()` : le grand côté est ramené à `PHOTO_SIZE`, sauf si le petit tombe avant
+	 * à `PHOTO_SIDE`. Une longue capture ou un ticket déroulé serait sinon réduit à une bande illisible.
+	 */
+	private static function getPhotoRatio(int $width, int $height): float {
+
+		return min(1.0, max(
+			ProofSetting::PHOTO_SIZE / max($width, $height),
+			ProofSetting::PHOTO_SIDE / min($width, $height)
+		));
+
+	}
+
+	private static function isLong(\Imagick $image): bool {
+		return (max($image->getImageWidth(), $image->getImageHeight()) > ProofSetting::PHOTO_SIZE);
+	}
+
+	private static function resizePhoto(\Imagick $image): void {
+
+		$ratio = self::getPhotoRatio($image->getImageWidth(), $image->getImageHeight());
+
+		if($ratio < 1.0) {
+			self::resizeImage($image, $ratio);
+		}
+
+	}
+
+	/**
+	 * `thumbnailImage()` retire aussi les métadonnées de la prise de vue. Sous un dixième de la surface, elle passe
+	 * par une image de cinq fois la taille voulue, que la machine refuse pour une photo de 48 mégapixels :
+	 * `scaleImage()` l'amène d'abord au double. Il lit ligne à ligne, là où `resizeImage()` met près de deux
+	 * minutes sur une image de 127 mégapixels, qu'Imagick tient sur le disque.
+	 */
+	private static function resizeImage(\Imagick $image, float $ratio): void {
+
+		$width = max(1, (int)round($image->getImageWidth() * $ratio));
+		$height = max(1, (int)round($image->getImageHeight() * $ratio));
+
+		if(10 * $width * $height <= $image->getImageWidth() * $image->getImageHeight()) {
+			$image->scaleImage(2 * $width, 2 * $height);
+		}
+
+		$image->thumbnailImage($width, $height);
+
+	}
+
+	/**
+	 * Le JPEG d'une photo à sa taille de lecture. Celui d'une image allongée peut dépasser le poids que le
+	 * serveur stocke : elle est réduite encore jusqu'à y tenir, sans descendre sous `PHOTO_SIZE` de grand côté.
+	 */
+	private static function getPhotoJpeg(\Imagick $image): string {
+
+		$image->setImageFormat('jpeg');
+		$image->setImageCompressionQuality(ProofSetting::PHOTO_QUALITY);
+
+		$jpeg = $image->getImageBlob();
+
+		while(strlen($jpeg) > ProofSetting::MAX_SIZE and self::isLong($image)) {
+
+			self::resizeImage($image, max(
+				ProofSetting::PHOTO_SIZE / max($image->getImageWidth(), $image->getImageHeight()),
+				0.95 * sqrt(ProofSetting::MAX_SIZE / strlen($jpeg))
+			));
+
+			$jpeg = $image->getImageBlob();
+
+		}
+
+		return $jpeg;
+
+	}
+
+	/**
+	 * Lit une image en entier, ou lève comme Imagick quand il n'a pas la place de la lire.
+	 *
+	 * Imagick ouvre une image une seconde fois, à côté de la première, quand elle change de forme : à la lecture
+	 * ou à l'assemblage d'une image en gris, à l'écriture d'un PNG qui tient en gris ou en palette
+	 * (`$isReopened`). Si la place manque à ce moment, il garde la première jusqu'à la fin du processus, et les
+	 * images suivantes n'ont plus la leur. La place des deux est donc comptée avant de lire.
+	 */
+	private static function readImage(string $content, bool $isReopened = FALSE): \Imagick {
+
+		$image = new \Imagick();
+		$image->pingImageBlob($content);
+
+		if(
+			($isReopened or $image->getImageColorspace() === \Imagick::COLORSPACE_GRAY) and
+			self::hasRoom(2 * $image->getImageWidth() * $image->getImageHeight()) === FALSE
+		) {
+			$image->clear();
+			throw new \ImagickException('No room to open the image twice');
+		}
+
+		$image->clear();
+		$image->readImageBlob($content);
+
+		// Imagick écrit l'heure du moment dans un PNG : le même fichier déposé deux fois aurait deux empreintes
+		$image->setOption('png:exclude-chunks', 'date,time');
+
+		return $image;
+
+	}
+
+	/**
+	 * Vrai quand il reste à Imagick, en mémoire ou sur le disque, la place de ces pixels : cinq valeurs chacun au
+	 * plus, les trois couleurs, la transparence et le rang dans la palette.
+	 */
+	private static function hasRoom(int $pixels): bool {
+
+		$size = $pixels * 5 * \Imagick::getQuantumDepth()['quantumDepthLong'] / 8;
+
+		return array_any(
+			[\Imagick::RESOURCETYPE_MEMORY, \Imagick::RESOURCETYPE_DISK],
+			fn(int $type) => ($size <= \Imagick::getResourceLimit($type) - \Imagick::getResource($type))
+		);
+
+	}
+
+	/**
 	 * Vrai pour un PDF ou un PNG coupé avant sa fin (CL-34) : un envoi interrompu, une copie partielle.
 	 * Un PDF se termine par `%%EOF`, suivi au plus de quelques octets que certains logiciels ajoutent ;
-	 * un PNG par son bloc `IEND`. Un JPEG n'est pas contrôlé : il porte souvent des données après son
-	 * marqueur de fin (aperçus, métadonnées de fabricant), et celui que le navigateur réduit est
-	 * réécrit entier par le canvas.
+	 * un PNG par son bloc `IEND`. La fin d'un JPEG ne se contrôle pas : il porte souvent des données après
+	 * son marqueur de fin (aperçus, métadonnées de fabricant). Il est refusé quand rien ne l'ouvre
+	 * (`readJpeg()`) ; coupé plus loin, il s'ouvre encore, sur le haut de la photo. Celui que la machine
+	 * refuse pour ses dimensions n'est pas coupé (`getTooLargeSize()`).
 	 */
 	public static function isTruncated(?string $content): bool {
 
 		return match(self::detectType($content)) {
 			Proof::PDF => (str_contains(substr($content, -1024), '%%EOF') === FALSE),
 			Proof::PNG => (str_ends_with($content, "IEND\xAE\x42\x60\x82") === FALSE),
-			Proof::JPEG, NULL => FALSE,
+			Proof::JPEG => (self::readJpeg($content) === NULL and self::getTooLargeSize($content) === NULL),
+			NULL => FALSE,
 		};
+
+	}
+
+	/**
+	 * Les dimensions d'une photo plus large ou plus haute que ce que la machine permet à Imagick (`policy.xml`),
+	 * NULL pour tout autre fichier. Imagick la refuse alors à chaque lecture, celle de l'assemblage comprise.
+	 *
+	 * Un JPEG est recopié dans le PDF sans être décodé, et Imagick n'en lit que l'en-tête : il n'est trop grand que
+	 * s'il refuse déjà celui-ci, comme il le fait pour une image en gris. Un JPEG abîmé peut annoncer n'importe
+	 * quelles dimensions, et c'est le code du refus qui l'écarte.
+	 *
+	 * Les autres limites ne sont pas jugées : au-delà de l'aire permise, l'image passe par le disque, et la place
+	 * qui lui reste en mémoire ou sur le disque dépend de ce que le processus a lu avant elle.
+	 */
+	public static function getTooLargeSize(?string $content): ?array {
+
+		$type = self::detectType($content);
+
+		if(
+			in_array($type, [Proof::JPEG, Proof::PNG], TRUE) === FALSE or
+			($type === Proof::JPEG and self::isImageRefused($content) === FALSE)
+		) {
+			return NULL;
+		}
+
+		$size = getimagesizefromstring($content);
+
+		if($size === FALSE) {
+			return NULL;
+		}
+
+		[$width, $height] = $size;
+
+		if(
+			$width <= \Imagick::getResourceLimit(\Imagick::RESOURCETYPE_WIDTH) and
+			$height <= \Imagick::getResourceLimit(\Imagick::RESOURCETYPE_HEIGHT)
+		) {
+			return NULL;
+		}
+
+		return ['width' => $width, 'height' => $height];
+
+	}
+
+	private static function isImageRefused(string $content): bool {
+
+		try {
+
+			$image = new \Imagick();
+			$image->pingImageBlob($content);
+			$image->clear();
+
+			return FALSE;
+
+		} catch(\ImagickException $exception) {
+			return ($exception->getCode() === self::IMAGE_REFUSED);
+		}
+
+	}
+
+	/**
+	 * Vrai pour une page stockée qui ne s'ouvre pas, ou pas en entier. Les blocs d'un PNG sont relus un à
+	 * un : `isTruncated()` n'en regarde que la fin.
+	 */
+	private static function isDamaged(string $content): bool {
+
+		if(self::detectType($content) === Proof::PNG) {
+			return (self::isPngIntact($content) === FALSE);
+		}
+
+		return self::isTruncated($content);
+
+	}
+
+	/**
+	 * Les dimensions et l'espace de couleur d'un JPEG, NULL quand rien ne l'ouvre : `detectType()` le
+	 * reconnaît à ses trois premiers octets, qu'une photo abîmée peut garder. Imagick refuse alors le
+	 * fichier, ou rend une image sans dimensions. `getimagesizefromstring()` ne trancherait pas : il lit
+	 * des dimensions dans des octets quelconques.
+	 */
+	private static function readJpeg(string $content): ?array {
+
+		try {
+
+			$image = new \Imagick();
+			$image->pingImageBlob($content);
+
+			$jpeg = [
+				'width' => $image->getImageWidth(),
+				'height' => $image->getImageHeight(),
+				'colorspace' => $image->getImageColorspace(),
+			];
+
+			$image->clear();
+
+		} catch(\ImagickException) {
+			return NULL;
+		}
+
+		return ($jpeg['width'] === 0 or $jpeg['height'] === 0) ? NULL : $jpeg;
 
 	}
 
@@ -774,7 +1090,15 @@ class FileLib extends FileCrud {
 
 	}
 
-	public static function write(Proof $eProof, string $file): bool {
+	/**
+	 * Écrit dans `$file` le justificatif tel qu'il se télécharge : une page seule telle qu'elle a été
+	 * déposée, plusieurs assemblées en un PDF. Rend FALSE quand ses fichiers sont effacés, ou quand aucune
+	 * des pages à assembler ne se lit.
+	 *
+	 * `$cFileUnread` reçoit les pages que l'assemblage n'a pas lues (`writePdf()`), et la page seule qui est
+	 * abîmée ou que le stockage a perdue.
+	 */
+	public static function write(Proof $eProof, string $file, ?\Collection $cFileUnread = NULL): bool {
 
 		$eProof->expects(['files', 'cFile']);
 
@@ -785,11 +1109,17 @@ class FileLib extends FileCrud {
 		}
 
 		if($eProof['files'] > 1) {
-			self::writePdf($cFile, $file);
-			return TRUE;
+			return self::writePdf($cFile, $file, $cFileUnread);
 		}
 
 		$content = self::getContent($cFile->first());
+
+		if(
+			$cFileUnread !== NULL and
+			($content === NULL or self::isDamaged($content))
+		) {
+			$cFileUnread[] = $cFile->first();
+		}
 
 		if($content === NULL) {
 			return FALSE;
@@ -805,8 +1135,15 @@ class FileLib extends FileCrud {
 	 * La politique d'ImageMagick des serveurs interdit d'écrire un PDF, d'où l'écriture à la main. Elle
 	 * se fait page après page dans un fichier, les décalages comptés au fil : quinze pages PNG en RGB
 	 * dépassent ensemble la mémoire que cette même politique accorde.
+	 *
+	 * Une page abîmée, ou que le stockage a perdue, est sautée, et les autres restent. Rend FALSE quand il
+	 * n'en reste aucune, le fichier écrit n'ayant alors pas de page.
+	 *
+	 * `$cFileUnread` reçoit les pages sautées, à charge pour l'appelant de les signaler. Sans elle, un PNG
+	 * qu'Imagick refuse alors que tous ses blocs sont justes n'est pas sauté : l'exception remonte. Il dépasse
+	 * le plus souvent une limite d'Imagick et s'ouvre ailleurs, et le PDF le perdrait sans que personne le sache.
 	 */
-	public static function writePdf(\Collection $cFile, string $file): void {
+	public static function writePdf(\Collection $cFile, string $file, ?\Collection $cFileUnread = NULL): bool {
 
 		$handle = fopen($file, 'wb');
 
@@ -827,18 +1164,41 @@ class FileLib extends FileCrud {
 
 			$content = self::getContent($eFile);
 
-			if($content === NULL) {
-				continue;
-			}
+			try {
 
-			$image = match($eFile['type']) {
-				File::JPEG => self::getPdfJpeg($content),
-				File::PNG => self::getPdfPng($content),
-			};
+				$image = ($content === NULL) ? NULL : match($eFile['type']) {
+					File::JPEG => self::getPdfJpeg($content),
+					File::PNG => self::getPdfPng($content),
+				};
+
+			} catch(\ImagickException $exception) {
+
+				if($cFileUnread === NULL) {
+					throw $exception;
+				}
+
+				$image = NULL;
+
+			}
 
 			unset($content);
 
-			$scale = 842 / max($image['width'], $image['height']);
+			if($image === NULL) {
+
+				if($cFileUnread !== NULL) {
+					$cFileUnread[] = $eFile;
+				}
+
+				continue;
+
+			}
+
+			// Le grand côté d'une page A4, 842 points. Une image allongée garde la densité d'une photo à sa taille de
+			// lecture, sur une page plus longue : tenue dans une page A4, elle n'y serait qu'une bande illisible.
+			$scale = max(
+				842 / max($image['width'], $image['height']),
+				self::getPhotoRatio($image['width'], $image['height']) * 842 / ProofSetting::PHOTO_SIZE
+			);
 			$width = round($image['width'] * $scale, 2);
 			$height = round($image['height'] * $scale, 2);
 
@@ -881,17 +1241,23 @@ class FileLib extends FileCrud {
 
 		fclose($handle);
 
+		return ($pages !== []);
+
 	}
 
-	private static function getPdfJpeg(string $content): array {
+	private static function getPdfJpeg(string $content): ?array {
 
-		$size = getimagesizefromstring($content);
+		$jpeg = self::readJpeg($content);
 
-		$colorSpace = match($size['channels']) {
-			1 => '/ColorSpace /DeviceGray',
-			3 => '/ColorSpace /DeviceRGB',
+		if($jpeg === NULL) {
+			return NULL;
+		}
+
+		$colorSpace = match($jpeg['colorspace']) {
+			\Imagick::COLORSPACE_GRAY => '/ColorSpace /DeviceGray',
 			// Un JPEG CMYK d'Adobe, la quasi-totalité, stocke ses composantes inversées.
-			4 => '/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]',
+			\Imagick::COLORSPACE_CMYK => '/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]',
+			default => '/ColorSpace /DeviceRGB',
 		};
 
 		$exif = @exif_read_data('data://image/jpeg;base64,'.base64_encode(substr($content, 0, 65536)));
@@ -904,8 +1270,8 @@ class FileLib extends FileCrud {
 		};
 
 		return [
-			'width' => $size[0],
-			'height' => $size[1],
+			'width' => $jpeg['width'],
+			'height' => $jpeg['height'],
 			'dictionary' => $colorSpace.' /BitsPerComponent 8 /Filter /DCTDecode',
 			'rotate' => $rotate,
 			'data' => $content,
@@ -913,10 +1279,21 @@ class FileLib extends FileCrud {
 
 	}
 
-	private static function getPdfPng(string $content): array {
+	private static function getPdfPng(string $content): ?array {
 
-		$image = new \Imagick();
-		$image->readImageBlob($content);
+		try {
+			// Un PNG en gris ou en palette est assemblé en couleurs, ce qui le rouvre
+			$image = self::readImage($content, isReopened: in_array(ord(substr($content, 25, 1)), self::PNG_COLORS, TRUE) === FALSE);
+		} catch(\ImagickException $exception) {
+
+			if(self::isPngIntact($content)) {
+				throw $exception;
+			}
+
+			return NULL;
+
+		}
+
 		$image->setImageBackgroundColor('white');
 		$image->setImageAlphaChannel(\Imagick::ALPHACHANNEL_REMOVE);
 		$image->transformImageColorspace(\Imagick::COLORSPACE_SRGB);
@@ -955,6 +1332,41 @@ class FileLib extends FileCrud {
 			'rotate' => 0,
 			'data' => $data,
 		];
+
+	}
+
+	/**
+	 * Imagick refuse avec le même code un PNG abîmé et un PNG qui dépasse ses limites. Le fichier les
+	 * distingue : chacun de ses blocs se termine par la somme de contrôle de son contenu.
+	 */
+	private static function isPngIntact(string $content): bool {
+
+		$size = strlen($content);
+		$offset = 8;
+
+		while($offset + 12 <= $size) {
+
+			$length = unpack('N', substr($content, $offset, 4))[1];
+
+			if($offset + 12 + $length > $size) {
+				return FALSE;
+			}
+
+			$chunk = substr($content, $offset + 4, 4 + $length);
+
+			if(crc32($chunk) !== unpack('N', substr($content, $offset + 8 + $length, 4))[1]) {
+				return FALSE;
+			}
+
+			if(str_starts_with($chunk, 'IEND')) {
+				return TRUE;
+			}
+
+			$offset += 12 + $length;
+
+		}
+
+		return FALSE;
 
 	}
 

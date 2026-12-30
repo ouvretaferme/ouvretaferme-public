@@ -11,6 +11,9 @@ abstract class SubscriptionRequestElement extends \Element {
 	const CANCEL = 'cancel';
 	const STOP = 'stop';
 
+	const CUSTOMER = 'customer';
+	const PRODUCER = 'producer';
+
 	const WAITING = 'waiting';
 	const ACCEPTED = 'accepted';
 	const REFUSED = 'refused';
@@ -59,6 +62,7 @@ class SubscriptionRequestModel extends \ModuleModel {
 			'id' => ['serial32', 'cast' => 'int'],
 			'subscription' => ['element32', 'amap\Subscription', 'cast' => 'element'],
 			'type' => ['enum', [\amap\SubscriptionRequest::CHANGE, \amap\SubscriptionRequest::CANCEL, \amap\SubscriptionRequest::STOP], 'cast' => 'enum'],
+			'retired' => ['enum', [\amap\SubscriptionRequest::CUSTOMER, \amap\SubscriptionRequest::PRODUCER], 'null' => TRUE, 'cast' => 'enum'],
 			'status' => ['enum', [\amap\SubscriptionRequest::WAITING, \amap\SubscriptionRequest::ACCEPTED, \amap\SubscriptionRequest::REFUSED, \amap\SubscriptionRequest::WITHDRAWN], 'cast' => 'enum'],
 			'product' => ['element32', 'product\Product', 'null' => TRUE, 'cast' => 'element'],
 			'parts' => ['decimal', 'digits' => 8, 'decimal' => 2, 'min' => 0.01, 'max' => 999999.99, 'null' => TRUE, 'cast' => 'float'],
@@ -72,7 +76,7 @@ class SubscriptionRequestModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'subscription', 'type', 'status', 'product', 'parts', 'distribution', 'subscriptionNew', 'refusedReason', 'createdAt', 'createdBy', 'answeredAt', 'answeredBy'
+			'id', 'subscription', 'type', 'retired', 'status', 'product', 'parts', 'distribution', 'subscriptionNew', 'refusedReason', 'createdAt', 'createdBy', 'answeredAt', 'answeredBy'
 		]);
 
 		$this->propertiesToModule += [
@@ -119,6 +123,9 @@ class SubscriptionRequestModel extends \ModuleModel {
 			case 'type' :
 				return ($value === NULL) ? NULL : (string)$value;
 
+			case 'retired' :
+				return ($value === NULL) ? NULL : (string)$value;
+
 			case 'status' :
 				return ($value === NULL) ? NULL : (string)$value;
 
@@ -147,6 +154,10 @@ class SubscriptionRequestModel extends \ModuleModel {
 
 	public function whereType(...$data): SubscriptionRequestModel {
 		return $this->where('type', ...$data);
+	}
+
+	public function whereRetired(...$data): SubscriptionRequestModel {
+		return $this->where('retired', ...$data);
 	}
 
 	public function whereStatus(...$data): SubscriptionRequestModel {

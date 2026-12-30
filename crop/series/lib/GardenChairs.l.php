@@ -374,6 +374,15 @@ class GardenChairsLib {
 
 		Place::model()->beginTransaction();
 
+		// Toutes les séries se verrouillent avant la première lecture de la transaction : une série placée ailleurs
+		// pendant le déplacement des premières se lirait sinon telle qu'elle était (`PlaceLib::deleteLocked()`)
+		Series::model()
+			->select('id')
+			->whereId('IN', $cSeries)
+			->sort('id')
+			->option('for-update')
+			->getCollection();
+
 		foreach($cSeries as $eSeries) {
 
 			$from = $beds[$eSeries['id']] ?? [];

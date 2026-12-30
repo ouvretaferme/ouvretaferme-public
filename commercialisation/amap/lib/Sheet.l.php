@@ -26,7 +26,7 @@ class SheetLib {
 		'customer' => ['firstName', 'lastName', 'name', 'status'],
 		'customerSecond' => ['firstName', 'lastName', 'name', 'status'],
 		'customerProducer' => ['firstName', 'lastName', 'name', 'status'],
-		'product' => ['name'],
+		'product' => ['name', 'unit' => ['singular', 'plural', 'short']],
 		'contract' => ['name', 'profile', 'paymentMode', 'invoicing']
 	];
 
@@ -42,10 +42,15 @@ class SheetLib {
 
 	/**
 	 * Toute la feuille, posée sur la distribution : ses points de retrait (`cPoint`), ses postes de
-	 * permanence et qui les tient (`cDuty`), sur chaque producteur ses rangs (`fillProducer()`), et la
-	 * feuille rangée par point (`cPointSheet`, `fillPointsSheet()`).
+	 * permanence et qui les tient (`cDuty`), sur chaque producteur ses rangs (`fillProducer()`) et le
+	 * nombre de commandes de la boutique qu'il lui reste à remettre (`orders`), la feuille rangée par
+	 * point (`cPointSheet`, `fillPointsSheet()`), et sur chaque point ses paniers réunis par qui retire
+	 * (`fillPointsPickup()`).
+	 *
+	 * `$side` est la page qui la montre : elle range ses rangs par le nom qu'elle affiche
+	 * (`Subscription::getCustomerNamed()`).
 	 */
-	public static function fill(Distribution $eDistribution, \Collection $cProducer): void {
+	public static function fill(Distribution $eDistribution, \Collection $cProducer, string $side = Contract::AMAP): void {
 
 		$cDistribution = new \Collection([$eDistribution['id'] => $eDistribution]);
 
@@ -53,12 +58,16 @@ class SheetLib {
 		DistributionLib::fillPoints($cDistribution);
 
 		DutyLib::fillStaffing($cDistribution);
+		DistributionLib::fillOrders($cDistribution);
 
 		foreach($cProducer as $eProducer) {
-			self::fillProducer($eDistribution, $eProducer);
+			self::fillProducer($eDistribution, $eProducer, side: $side);
+			$eProducer['orders'] = $eDistribution['ordersStructure'][$eProducer['producer']['id']] ?? 0;
 		}
 
-		self::fillPointsSheet($eDistribution, $cProducer);
+		self::fillPointsSheet($eDistribution, $cProducer, $side);
+		self::fillPointsDuty($eDistribution);
+		self::fillPointsPickup($eDistribution, $cProducer, $side);
 
 		DistributionContentLib::fillSheet($eDistribution, $cProducer);
 
@@ -77,10 +86,10 @@ class SheetLib {
 	 *
 	 * Chaque section porte ses rangs par producteur (`ccSubscription`, indexée par producteur) et leur
 	 * nombre (`subscriptions`), ses absents (`cSubscriptionDistributionAbsent`), le compte de ses
-	 * paniers (`baskets`) et les postes de permanence qui s'y tiennent (`cDuty`, G11-11), un poste
+	 * paniers (`baskets`) et les postes de permanence qui s'y tiennent (`cDuty`, `fillPointsDuty()`), un poste
 	 * allant au point où il se tient (`Duty::getPointAmong()`), sinon à la première section.
 	 */
-	protected static function fillPointsSheet(Distribution $eDistribution, \Collection $cProducer): void {
+	protected static function fillPointsSheet(Distribution $eDistribution, \Collection $cProducer, string $side = Contract::AMAP): void {
 
 		$cPointSheet = new \Collection();
 
@@ -136,30 +145,41 @@ class SheetLib {
 
 			}
 
-			$ePoint['cSubscriptionDistributionAbsent']->sort(fn(SubscriptionDistribution $e1, SubscriptionDistribution $e2) => $collator->compare($e1['subscription']['cCustomerPickup']->first()->getName(), $e2['subscription']['cCustomerPickup']->first()->getName()));
+			$ePoint['cSubscriptionDistributionAbsent']->sort(fn(SubscriptionDistribution $e1, SubscriptionDistribution $e2) => $collator->compare(self::getNameFirst($e1['subscription'], $side), self::getNameFirst($e2['subscription'], $side)));
 
 			$ePoint['baskets'] = self::countBaskets($ePoint['ccSubscription']);
 			$ePoint['cDuty'] = new \Collection();
 
 		}
 
+		$eDistribution['cPointSheet'] = $cPointSheet;
+		$eDistribution['isUpcoming'] = ($eDistribution['shopDate']['deliveryDate'] > \Clock::date());
+
+	}
+
+	private static function fillPointsDuty(Distribution $eDistribution): void {
+
+		$cPointSheet = $eDistribution['cPointSheet'];
+
 		foreach($eDistribution['cDuty'] as $eDuty) {
 
 			$ePoint = $eDuty->getPointAmong($eDistribution['cPoint']);
 			$ePointSheet = ($ePoint->notEmpty() and $cPointSheet->offsetExists($ePoint['id'])) ? $cPointSheet[$ePoint['id']] : $cPointSheet->first();
 
+			// Le poste se lit avec sa date, qui dit s'il est encore à pourvoir (`Duty::acceptWrite()`).
+			$eDuty['distribution'] = $eDistribution;
 			$ePointSheet['cDuty'][$eDuty['id']] = $eDuty;
 
 		}
 
-		$eDistribution['cPointSheet'] = $cPointSheet;
-
 	}
 
 	/**
-	 * La feuille d'émargement du bureau, jouée après `fill()` sur ce qu'il a lu, sans requête : sur
-	 * chaque point, les rangs de tous les producteurs réunis par qui retire (`ccSubscriptionPickup`),
-	 * un groupe par signature. La clé d'un groupe est ce que la case du nom écrit, qui retire puis le
+	 * La feuille rangée par personne, à l'écran comme sur la feuille d'émargement imprimée, sur ce que
+	 * `fillPointsSheet()` a rangé, sans requête : sur chaque point, les rangs de tous les producteurs
+	 * réunis par qui retire (`ccSubscriptionPickup`), un groupe par signature. Chaque point porte aussi
+	 * ses personnes (`members`, `countMembers()`) et, par producteur, ce qui s'y remet et à combien
+	 * (`totals`). La clé d'un groupe est ce que la case du nom écrit, qui retire puis le
 	 * titulaire quand il n'en est pas : « A » et « A ou B » font deux groupes, comme « B » et « B,
 	 * souscription de A », puisqu'une signature ne vaut que pour qui la pose. Un absent n'a pas de rang,
 	 * donc pas de groupe.
@@ -169,7 +189,7 @@ class SheetLib {
 	 * nom d'un contrat d'un autre producteur de la date se nomme avec son producteur
 	 * (`eProducerHomonym`, vide sinon).
 	 */
-	public static function fillPointsPickup(Distribution $eDistribution, \Collection $cProducer): void {
+	private static function fillPointsPickup(Distribution $eDistribution, \Collection $cProducer, string $side = Contract::AMAP): void {
 
 		$collator = \L::getCollator(TRUE);
 
@@ -203,7 +223,7 @@ class SheetLib {
 			}
 
 			uksort($groups, fn(string $key1, string $key2) => (
-				$collator->compare($groups[$key1][0][1]['cCustomerPickup']->first()->getName(), $groups[$key2][0][1]['cCustomerPickup']->first()->getName()) ?:
+				$collator->compare(self::getNameFirst($groups[$key1][0][1], $side), self::getNameFirst($groups[$key2][0][1], $side)) ?:
 				strcmp($key1, $key2)
 			));
 
@@ -227,7 +247,106 @@ class SheetLib {
 
 			}
 
+			$ePoint['members'] = self::countMembers($ePoint['ccSubscription']);
+			$ePoint['totals'] = [];
+
+			foreach($cProducer as $producerId => $eProducer) {
+
+				$ccSubscriptionProducer = new \Collection([$producerId => $ePoint['ccSubscription'][$producerId]]);
+
+				$ePoint['totals'][$producerId] = [
+					'baskets' => self::countBaskets($ccSubscriptionProducer),
+					'members' => self::countMembers($ccSubscriptionProducer)
+				];
+
+			}
+
 		}
+
+	}
+
+	/**
+	 * Les personnes attendues et celles dont tous les paniers sont émargés. Une personne compte une fois,
+	 * quel que soit le nombre de ses rangs : « A ou B » compte avec A, son titulaire.
+	 *
+	 * @param \Collection $ccSubscription des rangs d'un point, indexés par producteur
+	 * @return array{number: int, collected: int}
+	 */
+	private static function countMembers(\Collection $ccSubscription): array {
+
+		$collected = [];
+
+		foreach($ccSubscription as $cSubscription) {
+
+			foreach($cSubscription as $eSubscription) {
+
+				$customerId = $eSubscription['cCustomerPickup']->first()['id'];
+
+				$collected[$customerId] ??= TRUE;
+
+				if($eSubscription['collected'] === FALSE) {
+					$collected[$customerId] = FALSE;
+				}
+
+			}
+
+		}
+
+		return [
+			'number' => count($collected),
+			'collected' => count(array_filter($collected))
+		];
+
+	}
+
+	/**
+	 * La feuille relue pour un émargement, qui change le rang d'une personne et les comptes de tous les
+	 * producteurs, mais aucun règlement : ni les ventes ni les cagnottes ne se lisent.
+	 */
+	public static function fillCollect(Distribution $eDistribution, \Collection $cProducer): void {
+
+		DistributionLib::fillPoints(new \Collection([$eDistribution['id'] => $eDistribution]));
+
+		foreach($cProducer as $eProducer) {
+			self::fillProducer($eDistribution, $eProducer, payments: FALSE);
+		}
+
+		self::fillPointsSheet($eDistribution, $cProducer);
+		self::fillPointsPickup($eDistribution, $cProducer);
+
+	}
+
+	/** Le point et le rang où cette souscription se retire, vides quand elle n'est pas servie ce jour-là sur la feuille lue. */
+	public static function getPickup(Distribution $eDistribution, int $subscriptionId): array {
+
+		foreach($eDistribution['cPointSheet'] as $ePoint) {
+
+			foreach($ePoint['ccSubscriptionPickup'] as $cSubscription) {
+
+				if($cSubscription->offsetExists($subscriptionId)) {
+					return [$ePoint, $cSubscription];
+				}
+
+			}
+
+		}
+
+		return [new \shop\Point(), new \Collection()];
+
+	}
+
+	/** Les paniers que « Tout émarger » émarge : ceux qui restent à la personne de ce rang, chez tous les producteurs de la feuille lue. */
+	public static function getCollectable(Distribution $eDistribution, int $subscriptionId): \Collection {
+
+		[, $cSubscription] = self::getPickup($eDistribution, $subscriptionId);
+
+		$cSubscriptionDistribution = new \Collection();
+
+		foreach($cSubscription as $eSubscription) {
+			$cSubscriptionDistribution->appendCollection($eSubscription['cSubscriptionDistributionServed']->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->acceptCollect()));
+		}
+
+		return $cSubscriptionDistribution;
 
 	}
 
@@ -274,10 +393,12 @@ class SheetLib {
 	 * - son mode de règlement (`paymentMode`) et ce qu'il fait lire : le solde de la cagnotte et ce qui
 	 *   lui manque pour cette date (`fillWallets()`), les ventes à régler pour un
 	 *   règlement à chaque distribution (`SaleLib::fillSheetSales()`), et les moyens de « Réglé »
-	 *   que leurs contrats acceptent (`fillPaymentMethods()`) ;
+	 *   que leurs contrats acceptent (`SaleLib::fillPayableMethods()`) ;
 	 * - ce que la vente du jour vaudra avant d'être créée (`amountExpected`, `getAmountExpected()`).
+	 *
+	 * `$payments` à `FALSE` ne lit aucun règlement : ni ventes, ni cagnottes, ni moyens (`fillCollect()`).
 	 */
-	public static function fillProducer(Distribution $eDistribution, Producer $eProducer): void {
+	public static function fillProducer(Distribution $eDistribution, Producer $eProducer, bool $payments = TRUE, string $side = Contract::AMAP): void {
 
 		$cSubscriptionDistribution = SubscriptionDistributionLib::getSheetByProducersAndDistribution(new \Collection([$eProducer['id'] => $eProducer]), $eDistribution, self::PROPERTIES_SUBSCRIPTION);
 
@@ -317,6 +438,7 @@ class SheetLib {
 
 			$cSubscriptionDistributionServed = $eSubscription['cSubscriptionDistributionServed'];
 
+			$eSubscription['eProducer'] = $eProducer;
 			$eSubscription['cSubscriptionLine'] = SaleLib::aggregateCustomers($cSubscriptionDistributionServed)->first()['cSubscription'];
 			$eSubscription['collected'] = ($cSubscriptionDistributionServed->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['collectedAt'] === NULL)->empty());
 			$eSubscription['collectable'] = ($cSubscriptionDistributionServed->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->acceptCollect())->notEmpty());
@@ -343,23 +465,15 @@ class SheetLib {
 		$collator = \L::getCollator(TRUE);
 
 		$eProducer['cSubscription'] = $cSubscription->sort(fn(Subscription $e1, Subscription $e2) => (
-			$collator->compare($e1['cCustomerPickup']->first()->getName(), $e2['cCustomerPickup']->first()->getName()) ?:
+			$collator->compare(self::getNameFirst($e1, $side), self::getNameFirst($e2, $side)) ?:
 			($e1['id'] <=> $e2['id'])
 		));
 
 		$eProducer['paymentModes'] = array_values($paymentModes);
 
-		// Sans clone : les deux lectures posent leurs valeurs sur les rangs eux-mêmes.
-		self::fillWallets($eDistribution, $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['paymentMode'] === Contract::WALLET, clone: FALSE));
-		SaleLib::fillSheetSales($cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['paymentMode'] === Contract::SALE, clone: FALSE), $eDistribution, $eProducer);
-
-		// Sans le client : le moyen « cagnotte » ne paie pas une vente du jour, et le moyen se choisit
-		// une fois pour tout le bloc. Ni l'effet de commerce, que l'AMAP n'accepte pas.
-		$eProducer['cMethod'] = in_array(Contract::SALE, $paymentModes, TRUE)
-			? \payment\MethodLib::getForManualPayment($eProducer['producer'], new \selling\Customer())->find(fn(\payment\Method $eMethod) => SubscriptionPaymentLib::isMethodAccepted($eMethod))
-			: new \Collection();
-
-		self::fillPaymentMethods($eProducer, $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['paymentMode'] === Contract::SALE, clone: FALSE));
+		if($payments) {
+			self::fillPayments($eDistribution, $eProducer, $cSubscription);
+		}
 
 		$eProducer['cSubscriptionDistributionAbsent'] = SubscriptionDistributionLib::getAbsentByProducerAndDistribution($eProducer, $eDistribution, self::PROPERTIES_SUBSCRIPTION);
 		DistributionLib::fillWithYear($eProducer['cSubscriptionDistributionAbsent']->getColumnCollection('postponedTo'));
@@ -367,6 +481,82 @@ class SheetLib {
 
 		foreach($eProducer['cSubscriptionDistributionAbsent'] as $eSubscriptionDistribution) {
 			$eSubscriptionDistribution['eProducer'] = $eProducer;
+		}
+
+	}
+
+	/** Ce que chaque rang fait lire de son règlement, et les moyens que son producteur peut noter à la main (`cMethod`). */
+	private static function fillPayments(Distribution $eDistribution, Producer $eProducer, \Collection $cSubscription): void {
+
+		// Sans clone : chaque lecture pose ses valeurs sur les rangs eux-mêmes.
+		$cSubscriptionWallet = $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['paymentMode'] === Contract::WALLET, clone: FALSE);
+		$cSubscriptionSale = $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['paymentMode'] === Contract::SALE, clone: FALSE);
+
+		self::fillWallets($eDistribution, $cSubscriptionWallet);
+
+		SaleLib::fillSheetSales($cSubscriptionSale, $eDistribution, $eProducer);
+		self::fillSalesOnce($cSubscriptionSale);
+
+		SaleLib::fillPayableMethods($eProducer, $cSubscriptionSale);
+
+	}
+
+	/**
+	 * Une vente réunit les contrats d'une même fiche chez ce producteur, et le retard est celui de la
+	 * fiche : posés sur chacun de ses rangs, l'un et l'autre se liraient et s'encaisseraient deux fois.
+	 * Un seul rang les porte, celui que le titulaire retire seul quand il y en a un, puis le premier par
+	 * le nom du contrat. Un autre rang de la même vente n'a rien à encaisser et nomme celui qui la porte
+	 * (`eSubscriptionSale`, vide sinon) ; un autre rang d'une autre vente du jour n'encaisse que la sienne.
+	 */
+	private static function fillSalesOnce(\Collection $cSubscription): void {
+
+		$collator = \L::getCollator(TRUE);
+
+		$rank = fn(Subscription $eSubscription) => [$eSubscription['eCustomerHolder']->notEmpty(), $eSubscription['cCustomerPickup']->count()];
+
+		$subscriptions = $cSubscription->makeArray(fn(Subscription $eSubscription) => $eSubscription);
+
+		usort($subscriptions, fn(Subscription $e1, Subscription $e2) => (
+			($rank($e1) <=> $rank($e2)) ?:
+			$collator->compare($e1['contract']['name'], $e2['contract']['name']) ?:
+			($e1['id'] <=> $e2['id'])
+		));
+
+		$customers = [];
+		$cSubscriptionSale = new \Collection();
+
+		foreach($subscriptions as $eSubscription) {
+
+			$eSale = $eSubscription['eSale'];
+
+			if(
+				$eSale->notEmpty() and
+				$cSubscriptionSale->offsetExists($eSale['id'])
+			) {
+				$eSubscription['eSubscriptionSale'] = $cSubscriptionSale[$eSale['id']];
+			} else {
+
+				$eSubscription['eSubscriptionSale'] = new Subscription();
+
+				if($eSale->notEmpty()) {
+					$cSubscriptionSale[$eSale['id']] = $eSubscription;
+				}
+
+			}
+
+			$customerId = $eSubscription['customerProducer']['id'];
+
+			if(isset($customers[$customerId])) {
+
+				$eSubscription['cSaleForgotten'] = new \Collection();
+				$eSubscription['cSalePayable'] = $eSubscription['cSalePayable']->find(fn(\selling\Sale $eSalePayable) => $eSubscription['eSubscriptionSale']->empty() and $eSalePayable->is($eSale));
+				$eSubscription['cSaleSent'] = $eSubscription['cSaleSent']->find(fn(\selling\Sale $eSaleSent) => $eSubscription['cSalePayable']->offsetExists($eSaleSent['id']));
+				$eSubscription['amountPayable'] = round($eSubscription['cSalePayable']->sum('owed'), 2);
+
+			}
+
+			$customers[$customerId] = TRUE;
+
 		}
 
 	}
@@ -387,47 +577,9 @@ class SheetLib {
 
 	}
 
-	/**
-	 * Les moyens de « Réglé » sur chaque rang réglé à la distribution (`cMethod`) : ceux du bloc,
-	 * bornés aux moyens que les contrats de ses ventes à régler acceptent, par la même source que le
-	 * panneau de règlement d'une vente (`SaleLib::getPaymentMethodsAcceptedBySales()`), en une requête
-	 * pour toute la feuille. Les ventes d'un rang se règlent d'un seul geste, donc le rang accepte
-	 * l'union de leurs moyens, comme une vente accepte l'union de ceux de ses contrats, et une seule
-	 * vente qui n'en borne aucun laisse au rang tous les moyens du bloc.
-	 */
-	protected static function fillPaymentMethods(Producer $eProducer, \Collection $cSubscription): void {
-
-		$cSale = new \Collection();
-
-		foreach($cSubscription as $eSubscription) {
-			foreach($eSubscription['cSalePayable'] as $eSale) {
-				$cSale[$eSale['id']] = $eSale;
-			}
-		}
-
-		$methodsBySale = SaleLib::getPaymentMethodsAcceptedBySales($cSale);
-
-		foreach($cSubscription as $eSubscription) {
-
-			$methods = [];
-
-			foreach($eSubscription['cSalePayable'] as $eSale) {
-
-				if($methodsBySale[$eSale['id']] === NULL) {
-					$methods = NULL;
-					break;
-				}
-
-				$methods = array_merge($methods, $methodsBySale[$eSale['id']]);
-
-			}
-
-			$eSubscription['cMethod'] = ($methods === NULL)
-				? $eProducer['cMethod']
-				: $eProducer['cMethod']->find(fn(\payment\Method $eMethod) => in_array($eMethod['id'], $methods, TRUE));
-
-		}
-
+	/** Le nom du premier de ceux qui retirent ce panier, tel que ce côté l'affiche. */
+	private static function getNameFirst(Subscription $eSubscription, string $side): string {
+		return $eSubscription->getCustomerNamed($side, $eSubscription['cCustomerPickup']->first())->getName();
 	}
 
 	/**
@@ -467,7 +619,7 @@ class SheetLib {
 
 					$productId = $eSubscriptionLine['product']['id'];
 
-					$baskets[$productId] ??= ['name' => $eSubscriptionLine['product']['name'], 'number' => 0.0];
+					$baskets[$productId] ??= ['eProduct' => $eSubscriptionLine['product'], 'number' => 0.0];
 					$baskets[$productId]['number'] += $eSubscriptionLine['numberDistribution'];
 
 				}
@@ -481,13 +633,13 @@ class SheetLib {
 	}
 
 	/**
-	 * Le rang d'une souscription sur la feuille, tel que l'écran le montre : le bloc de son producteur
-	 * se lit entier, par la même lecture que la page, et le rang en est tiré. Vide quand la souscription
+	 * Le rang d'une souscription sur la feuille, tel que l'écran le montre : les rangs de son producteur
+	 * se lisent tous, par la même lecture que la page, et le sien en est tiré. Vide quand la souscription
 	 * n'est pas servie sur la date chez ce producteur.
 	 */
-	public static function getRow(Distribution $eDistribution, Producer $eProducer, int $subscriptionId): Subscription {
+	public static function getRow(Distribution $eDistribution, Producer $eProducer, int $subscriptionId, bool $payments = TRUE): Subscription {
 
-		self::fillProducer($eDistribution, $eProducer);
+		self::fillProducer($eDistribution, $eProducer, $payments);
 
 		return $eProducer['cSubscription']->get($subscriptionId, new Subscription());
 

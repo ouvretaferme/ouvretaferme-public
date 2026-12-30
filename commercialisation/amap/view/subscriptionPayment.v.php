@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/cagnottes-adherents', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les cagnottes de {value}", $data->eStructure['name']);
+	$t->title = s("Cagnottes · {value}", $data->eStructure['name']);
 
 	$t->nav = 'amap-producer';
 	$t->subNav = 'wallet';
@@ -35,7 +35,8 @@ new AdaptativeView('payCollection', function($data, PanelTemplate $t) {
 
 /**
  * Un geste sur un rang du tableau Échéances ne renvoie que ce rang, à sa place, le titre de sa date,
- * dont le total et le retard suivent, et le groupe « Chèques à remettre », qu'une échéance au chèque change. La barre de sélection recompte : la case d'un rang réglé part.
+ * dont le total et le retard suivent, la tête de l'onglet, qui les compte tous, et le groupe « Chèques à remettre »,
+ * qu'une échéance au chèque change. La barre de sélection recompte : la case d'un rang réglé part.
  */
 new AdaptativeView('doRow', function($data, AjaxTemplate $t) {
 
@@ -43,6 +44,8 @@ new AdaptativeView('doRow', function($data, AjaxTemplate $t) {
 
 	$t->qs('#'.\amap\SubscriptionPaymentUi::getScheduledRowId($data->eSubscriptionPayment))->innerHtml($ui->getScheduledCells($data->eStructure, $data->eProducer, $data->group, $data->eSubscriptionPayment));
 	$t->qs('#'.\amap\SubscriptionPaymentUi::getScheduledTitleId($data->group['date']))->outerHtml($ui->getScheduledTitle($data->eStructure, $data->eProducer, $data->group, $data->dates));
+
+	$t->qs('#amap-payment-head')->outerHtml($ui->getHead($data->eStructure, $data->eProducer, $data->modes, 'scheduled', $data->late));
 
 	// Le groupe « Chèques à remettre » se redessine entier sous la tête du tableau, où il peut paraître ou partir.
 	$t->qs('#amap-payment-checks')->remove();

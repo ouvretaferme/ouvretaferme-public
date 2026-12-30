@@ -45,10 +45,23 @@ class SurveyResultsTest extends LearningDateFixtureTest {
 		$this->assertTrue($data->eDate->empty(), 'le conseiller lit toutes les dates');
 		$this->assertEquals(['mailed' => 0, 'responses' => 0, 'percent' => NULL], $data->figures, 'une date sous le seuil n\'y compte pas, envois compris');
 
+		// Ces zéros ne se montrent pas : quatre questionnaires sont partis et deux ont répondu.
+		$all = fn(\stdClass $data): string => strip_tags(new SurveyResponseUi()->getCourse($data->eCourse, $data->eDate, $data->cDateResults, $data->figures, $data->results, $data->texts));
+		$community = fn(): string => strip_tags(new SurveyResponseUi()->getCommunity(SurveyResponseLib::getByCommunity($this->eStructureNetwork)));
+
+		$this->assertFalse(str_contains($all($data), 'sur 0'), 'toutes les dates ne disent pas « 0 sur 0 »');
+		$this->assertTrue(str_contains($all($data), 'Aucune date n\'a encore '.Date::SURVEY_RESULTS_MIN.' réponses'), 'mais ce qui manque');
+		$this->assertTrue(str_contains($community(), encode($eCourse['name'])), 'le tableau du réseau liste la formation');
+		$this->assertFalse(str_contains($community(), 'sur 0'), 'sans « 0 sur 0 réponse » ni « 0 date sur 0 formation »');
+
 		$this->answer($lines[2], $questions, '4', '1', ['0'], '');
 
 		$this->assertEquals([\CommunityAction::class, NULL], $this->executePage($this->getUrl($eCourse), ['date' => $eDate['id']], 'GET', data: $data), 'la page de la date répond');
 		$this->assertEquals(['mailed' => 4, 'responses' => 3, 'percent' => 75], $data->figures, 'trois réponses sur quatre');
+		$this->assertTrue(str_contains($community(), 'sur 4'), 'le seuil atteint, le tableau du réseau porte les chiffres de la date');
+
+		$this->assertEquals([\CommunityAction::class, NULL], $this->executePage($this->getUrl($eCourse), [], 'GET', data: $dataAll), 'toutes les dates répondent encore');
+		$this->assertTrue(str_contains($all($dataAll), 'sur 4'), 'et portent ses chiffres');
 
 		$results = $data->results['questions'];
 
@@ -175,6 +188,79 @@ class SurveyResultsTest extends LearningDateFixtureTest {
 		} finally {
 			$this->actAs($this->eUserAdmin);
 		}
+
+	}
+
+	/**
+	 * Les inscriptions passent sur le site de l'organisme quand des réponses sont déjà là : elles se lisent, s'exportent et
+	 * comptent au tableau du réseau comme avant, et une personne qui a reçu l'e-mail répond encore. Plus aucun envoi ne
+	 * part, et une formation de l'organisme sans questionnaire envoyé reste hors du tableau.
+	 */
+	public function testExternalKeepsAnswers(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse, $eDate, $lines, $questions] = $this->prepareSurveySent(4, withSummary: TRUE);
+		$eDateEnrollmentLast = array_pop($lines);
+
+		foreach($lines as $eDateEnrollment) {
+			$this->answer($eDateEnrollment, $questions, '5', '0', ['0'], 'zzTest avant');
+		}
+
+		[$eCourseNoSurvey] = $this->seedCourse(quiz: FALSE, first: FALSE);
+		$this->createDate($eCourseNoSurvey, 2);
+
+		$resultsBefore = $this->executeView($this->getUrl($eCourse), []);
+		$lineBefore = SurveyResponseLib::getByCommunity($this->eStructureNetwork)['courses'][$eCourse['id']];
+
+		foreach([$eCourse, $eCourseNoSurvey] as $e) {
+			$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
+				'id' => (string)$e['id'],
+				'externalOnly' => '1',
+				'externalUrl' => 'https://organisme.example.org/inscription',
+			]), 'une collègue passe les inscriptions sur le site de l\'organisme');
+		}
+
+		$this->assertTrue(CourseLib::getById($eCourse['id'])['externalOnly'], 'prémisse, les inscriptions sont chez l\'organisme');
+
+		$this->assertEquals([\CommunityAction::class, NULL], $this->executePage($this->getUrl($eCourse), [], 'GET'), 'les réponses se lisent encore');
+		$this->assertEquals([\CsvAction::class, NULL], $this->executePage('learning/survey:export', ['id' => (string)$eCourse['id']], 'GET'), 'et s\'exportent');
+
+		$courses = SurveyResponseLib::getByCommunity($this->eStructureNetwork)['courses'];
+
+		$this->assertTrue(array_key_exists($eCourse['id'], $courses), 'la formation reste au tableau du réseau');
+		$this->assertEquals([1, 4, 3, 100], [$courses[$eCourse['id']]['dates'] ?? NULL, $courses[$eCourse['id']]['mailed'] ?? NULL, $courses[$eCourse['id']]['responses'] ?? NULL, $courses[$eCourse['id']][EnrollmentQuestion::SATISFACTION]['percent'] ?? NULL], 'avec ses chiffres d\'avant');
+		$this->assertEquals($lineBefore['responses'], $courses[$eCourse['id']]['responses'] ?? NULL);
+		$this->assertFalse(array_key_exists($eCourseNoSurvey['id'], $courses), 'une formation de l\'organisme sans questionnaire envoyé n\'y entre pas');
+
+		$this->answer($eDateEnrollmentLast, $questions, '1', '0', ['0'], 'zzTest après');
+
+		$results = $this->executeView($this->getUrl($eCourse), []);
+		$this->assertEquals([3, 4], [$resultsBefore->figures['responses'] ?? NULL, $results->figures['responses'] ?? NULL], 'la réponse arrivée après s\'ajoute');
+
+		$this->assertFalse($this->prepareSurveyDate($eCourse, $eDate)->acceptSendSurvey(), 'mais plus aucun questionnaire ne part');
+
+		$this->actAs($this->eUserReader);
+
+		try {
+			$this->assertEquals([\NotAllowedAction::class, NULL], $this->executePage($this->getUrl($eCourse), [], 'GET'), 'hors du réseau, toujours pas de réponses');
+		} finally {
+			$this->actAs($this->eUserAdmin);
+		}
+
+	}
+
+	// Une date jamais questionnée, prête à l'être si la formation le permettait.
+	private function prepareSurveyDate(Course $eCourse, Date $eDate): Date {
+
+		$eDate = $this->prepareDate($eDate);
+		$eDate['course'] = CourseLib::getById($eCourse['id']);
+		$eDate['surveyMailedAt'] = NULL;
+		$eDate['surveyQuestions'] = 1;
+
+		return $eDate;
 
 	}
 

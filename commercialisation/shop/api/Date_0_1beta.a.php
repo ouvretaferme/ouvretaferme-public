@@ -139,9 +139,10 @@ class Date_0_1betaApi extends \ModuleApi {
 		}
 
 		$data->body['source'] = self::SOURCE_CATALOG;
-		$data->body['continuous'] = (bool)($data->body['continuous'] ?? FALSE);
+		$data->body['continuous'] ??= FALSE;
 
-		$data->e['continuous'] = $data->body['continuous'];
+		// La valeur reçue se juge à la construction (`Date::properties()`) : ici, elle ne choisit que les champs attendus
+		$data->e['continuous'] = (bool)$data->body['continuous'];
 		$data->e['shop'] = $eShop;
 		$data->e['structure'] = $eShop['structure'];
 		$data->e['type'] = $eShop['type'];

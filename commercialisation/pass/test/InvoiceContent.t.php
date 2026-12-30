@@ -257,7 +257,7 @@ class InvoiceContentTest extends InvoiceContentFixtureTest {
 			return;
 		}
 
-		\payment\PaymentTransactionLib::addCollection($eSale, new \Collection([$this->getPaymentOf(\Clock::date(), 20.0)]));
+		self::runDepositsWithoutPdf($this->eStructure, fn() => \payment\PaymentTransactionLib::addCollection($eSale, new \Collection([$this->getPaymentOf(\Clock::date(), 20.0)])));
 
 		$eSale = \selling\SaleLib::getById($eSale['id']);
 
@@ -372,7 +372,7 @@ class InvoiceContentTest extends InvoiceContentFixtureTest {
 		$table = substr($html, strpos($html, '<table class="table-unstyled pdf-document-items">'));
 		$table = substr($table, 0, strpos($table, '<tr class="pdf-document-item-total">'));
 
-		$expected = '<table class="table-unstyled pdf-document-items"><thead><tr><td class="pdf-document-item-header" colspan="6">Désignation</td></tr></thead><tbody><tr><td colspan="6"><div>Reçu '.encode($ePayment['methodName']).' de '.\util\TextUi::money(5.0).' le '.\util\DateUi::numeric(\Clock::date()).'</div></td></tr>';
+		$expected = '<table class="table-unstyled pdf-document-items"><thead><tr><td class="pdf-document-item-header" colspan="6">Désignation</td></tr></thead><tbody><tr><td colspan="6"><div>Reçu '.\util\TextUi::money(5.0).' le '.\util\DateUi::numeric(\Clock::date()).' ('.encode($ePayment['methodName']).')</div></td></tr>';
 
 		$this->assertEquals($expected, $table, 'le tableau d\'une facture d\'acompte hors abonnement');
 		$this->assertTrue(str_contains($html, '<div class="pdf-document-vat-rates"><div>Taux TVA</div><div>Total TTC</div><div>TVA</div>'), 'la boite des taux d\'avant, en TTC');

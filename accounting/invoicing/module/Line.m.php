@@ -77,7 +77,7 @@ class LineModel extends \ModuleModel {
 			'netPriceIncludingVat' => ['decimal', 'digits' => 10, 'decimal' => 2, 'min' => -99999999.99, 'max' => 99999999.99, 'null' => TRUE, 'cast' => 'float'],
 			'periodStartDate' => ['date', 'null' => TRUE, 'cast' => 'string'],
 			'periodEndDate' => ['date', 'null' => TRUE, 'cast' => 'string'],
-			'packaging' => ['decimal', 'digits' => 10, 'decimal' => 2, 'min' => -99999999.99, 'max' => 99999999.99, 'null' => TRUE, 'cast' => 'float'],
+			'packaging' => ['decimal', 'digits' => 14, 'decimal' => 6, 'min' => -99999999.999999, 'max' => 99999999.999999, 'null' => TRUE, 'cast' => 'float'],
 			'allowances' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'attributes' => ['json', 'cast' => 'array'],
 			'vatRate' => ['decimal', 'digits' => 4, 'decimal' => 2, 'min' => 0.0, 'max' => 99.99, 'null' => TRUE, 'cast' => 'float'],

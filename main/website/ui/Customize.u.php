@@ -30,7 +30,7 @@ class CustomizeUi extends \main\CustomizeUi {
 
 				$h .= '<div class="customize-options">';
 
-					$h .= $this->getDesigns(s("Template"), $cWebsiteDesign, $settings['customDesign']);
+					$h .= $this->getDesigns(s("Thème"), $cWebsiteDesign, $settings['customDesign']);
 					$h .= $this->getColors($settings);
 					$h .= $this->getFonts($settings);
 					$h .= $this->getText($settings['customText']);

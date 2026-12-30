@@ -289,12 +289,27 @@ class ChallengeLib extends ChallengeCrud {
 	/**
 	 * Le code saisi est-il celui du défi ? Un refus de plus compte ; au cinquième, le défi se ferme,
 	 * Discord le sait, et la connexion repart du mot de passe.
+	 *
+	 * L'essai se compte avant la comparaison, par une incrémentation atomique : des essais envoyés en
+	 * même temps reçoivent chacun leur rang, et seuls les cinq premiers comparent leur code. Compté après,
+	 * chacun lirait le compteur d'avant et comparerait. Sans compteur, rien ne borne les essais, et le code
+	 * ne se compare pas.
 	 */
 	public static function verifyCode(Challenge $e, ?string $code): bool {
 
 		$e->expects(['id', 'code', 'user']);
 
 		$subject = (string)$e['id'];
+
+		$attempt = ThrottleLib::increment('challenge-code', $subject, self::LIFETIME);
+
+		if($attempt === 0) {
+			return Challenge::fail('expired');
+		}
+
+		if($attempt > self::MAX_FAILURES) {
+			return Challenge::fail('exceeded');
+		}
 
 		if(self::matchCode($code, $e['code'])) {
 
@@ -308,13 +323,9 @@ class ChallengeLib extends ChallengeCrud {
 
 		}
 
-		ThrottleLib::hit('challenge-code', $subject, self::LIFETIME);
-
-		$failures = ThrottleLib::count('challenge-code', $subject);
-
-		if($failures >= self::MAX_FAILURES) {
-
-			ThrottleLib::clear('challenge-code', $subject);
+		// Le compteur reste jusqu'à sa fin de vie : remis à zéro ici, il rouvrirait la comparaison aux essais partis
+		// en même temps que celui-ci, qui ont lu le défi avant sa fermeture.
+		if($attempt >= self::MAX_FAILURES) {
 
 			self::close($e, Challenge::FAILURES);
 			self::notify($e, self::NOTIFY_FAILURES);
@@ -325,7 +336,7 @@ class ChallengeLib extends ChallengeCrud {
 
 		}
 
-		return Challenge::fail('code.invalid', ['remaining' => self::MAX_FAILURES - $failures]);
+		return Challenge::fail('code.invalid', ['remaining' => self::MAX_FAILURES - $attempt]);
 
 	}
 

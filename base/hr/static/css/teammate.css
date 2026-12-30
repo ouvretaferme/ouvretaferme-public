@@ -59,9 +59,9 @@
 }
 
 /* Sous 768 px, les deux tableaux de l'onglet Personnes (`TeammateUi::getManage()`) se lisent en cartes
-   (util-table-stack) : la vignette, le nom et le chevron sur la première rangée, puis la période, le rôle et le
-   contrat sur une ligne, et la frise sur toute la largeur. Une seule écriture de la page, que seul le CSS dispose
-   (skill ui, « Une page n'a qu'un balisage »). Le rang entier ouvre ce qu'ouvre son chevron (`TeammateUi::getOpen()`) :
+   (util-table-stack) : la vignette, le nom et le chevron sur la première rangée, puis la période et le rôle sur une
+   ligne, le contrat sur la sienne, et la frise sur toute la largeur. Une seule écriture de la page, que seul le CSS
+   dispose (skill ui, « Une page n'a qu'un balisage »). Le rang entier ouvre ce qu'ouvre son chevron (`TeammateUi::getOpen()`) :
    la frise n'y est plus un lien, et les boutons d'une ligne qui ouvre un écran y partent, l'écran les portant (sauf
    `hr-teammate-open-keep`). */
 @media not all and (min-width: 768px) {
@@ -105,18 +105,11 @@
 		display: none;
 	}
 
-	/* Le point sépare une valeur de celle qui la précède à l'écran, et l'ordre de l'écran n'est pas celui des
-	   cellules : le contrat vient avant le rôle dans la ligne du tableau. Un bouton se lit seul, sans point devant
-	   lui. */
-	.hr-teammate-table > tbody > tr.tr-sub > .hr-teammate-period:not(:empty) ~ .hr-teammate-access:not(:empty):not(:has(> .btn))::before,
-	.hr-teammate-table > tbody > tr.tr-sub:has(> .hr-teammate-period:not(:empty), > .hr-teammate-access:not(:empty)) > .hr-teammate-contract:not(:empty)::before {
+	/* Le point sépare le rôle de la période qui le précède. Un bouton se lit seul, sans point devant lui. */
+	.hr-teammate-table > tbody > tr.tr-sub > .hr-teammate-period:not(:empty) ~ .hr-teammate-access:not(:empty):not(:has(> .btn))::before {
 		content: "·";
 		margin-right: var(--space-sm);
 		color: var(--muted);
-	}
-
-	.hr-teammate-table > tbody > tr.tr-sub > .hr-teammate-period > [data-label]::before {
-		content: attr(data-label) " ";
 	}
 
 	.hr-teammate-table > tbody > tr.tr-sub:has(> .hr-teammate-open:not(.hr-teammate-open-keep) > a) .btn,

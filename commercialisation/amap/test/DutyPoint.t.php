@@ -35,6 +35,8 @@ class DutyPointTest extends SubscriptionFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->connect(self::USER);
 
 		$this->solePoint($this->getStructure($this->amap));
@@ -599,6 +601,8 @@ class DutyPointTest extends SubscriptionFixtureTest {
 	 * `DistributionPointsTest::scenePoints()`.
 	 */
 	private function scenePoints(): array {
+
+		self::lockDecor();
 
 		$this->connect(self::USER);
 

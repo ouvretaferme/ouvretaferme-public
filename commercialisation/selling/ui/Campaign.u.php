@@ -10,12 +10,12 @@ class CampaignUi {
 
 	}
 
-	public static function getMailingHeader(\structure\Structure $eStructure, int $level = 1): string {
+	public static function getMailingHeader(\structure\Structure $eStructure, int $level = 1, bool $create = TRUE): string {
 
 		return \main\DesignUi::getPageHeader(
 			s("E-mailing"),
 			level: $level,
-			create: new Campaign(['structure' => $eStructure])->canCreate()
+			create: ($create and new Campaign(['structure' => $eStructure])->canCreate())
 				? \main\DesignUi::getCreateButton('/selling/campaign:createSelect?id='.$eStructure['id'], s("Nouvelle campagne"))
 				: ''
 		);
@@ -88,8 +88,6 @@ class CampaignUi {
 		$amap = $eProducer->empty() ? '' : '&amap='.$eProducer['id'];
 
 		$h = '';
-
-		$h .= '<div class="util-block-info">'.s("Envoyez un e-mail groupé à tous les clients qui correspondent à l'un des critères ci-dessus.").'</div>';
 
 		if($cCustomerGroup->notEmpty()) {
 
@@ -356,7 +354,7 @@ class CampaignUi {
 
 		if($eAttachment->notEmpty()) {
 			$add .= '<div class="flex-buttons" data-attachment="chosen">';
-				$add .= '<span>'.\Asset::icon('paperclip').' <b>'.encode($eAttachment['name']).'</b> <span class="campaign-attachment-size color-muted">'.\util\TextUi::size($eAttachment['size']).'</span></span>';
+				$add .= '<span>'.\Asset::icon('paperclip').' <b>'.encode($eAttachment['name']).'</b> <span class="color-muted">'.\util\TextUi::size($eAttachment['size']).'</span></span>';
 				$add .= '<a class="btn btn-only-icon btn-outline-danger" onclick="SellingCampaign.removeAttachment(this)">'.\Asset::icon('x-lg').'</a>';
 			$add .= '</div>';
 		}
@@ -432,160 +430,55 @@ class CampaignUi {
 
 	}
 
+	/** L'état d'une campagne, à côté de son titre. */
+	public static function getStatusBadge(Campaign $eCampaign): string {
+
+		return match($eCampaign['status']) {
+			Campaign::CONFIRMED => '<span class="badge badge-info">'.s("Programmée").'</span>',
+			Campaign::SENT => '<span class="badge badge-success">'.s("Envoyée").'</span>',
+		};
+
+	}
+
 	public function get(Campaign $e, \Collection $cEmail): string {
 
-		$status = match($e['status']) {
-			Campaign::CONFIRMED => s("Programmée"),
-			Campaign::SENT => s("Envoyée"),
-		};
-		$h = '<h2>'.encode($e['subject']).'</h2>';
-
-		$h .= '<div class="util-block stick-xs">';
-			$h .= '<dl class="util-presentation util-presentation-2">';
-				$h .= '<dt>'.s("État de la campagne").'</dt>';
-				$h .= '<dd>'.$status.'</dd>';
-				$h .= '<dt>'.s("Destinataires").'</dt>';
-				$h .= '<dd>'.$e['scheduled'].'</dd>';
-
-				if($e['attachmentName'] !== NULL) {
-
-					$h .= '<dt>'.self::p('attachment')->label.'</dt>';
-					$h .= '<dd>';
-
-						if(
-							$e['status'] === Campaign::CONFIRMED and
-							$e['attachment']->notEmpty()
-						) {
-							$h .= '<a href="/selling/campaign:downloadAttachment?id='.$e['id'].'" data-ajax-navigation="never">'.\Asset::icon('paperclip').' '.encode($e['attachmentName']).'</a> <span class="campaign-attachment-size color-muted">'.\util\TextUi::size($e['attachment']['size']).'</span>';
-						} else {
-							$h .= \Asset::icon('paperclip').' '.encode($e['attachmentName']);
-							$h .= \util\FormUi::info(s("Le fichier est parti avec l'e-mail et n'est pas gardé ensuite."));
-						}
-
-					$h .= '</dd>';
-
-				}
-
-			$h .= '</dl>';
-		$h .= '</div>';
+		$h = \main\DesignUi::getLayoutAside(
+			$this->getRecord($e),
+			'<div class="util-record-actions util-discs">'.$this->getDiscs($e).'</div>',
+			'md',
+			attributes: ['class' => 'mb-2']
+		);
 
 		if($e['status'] === Campaign::SENT) {
-
-			$h .= '<ul class="util-summarize">';
-				$h .= '<li>';
-					$h .= '<h5><div style="margin-bottom: .25rem">'.self::getIcon(\mail\Email::SENT).'</div>'.s("Envoyés").'</h5>';
-					$h .= '<div>'.$e['sent'].'</div>';
-				$h .= '</li>';
-				$h .= '<li>';
-					$h .= '<h5><div style="margin-bottom: .25rem">'.self::getIcon(\mail\Email::DELIVERED).'</div>'.s("Reçus").'</h5>';
-					$h .= '<div>'.$e['delivered'].'</div>';
-				$h .= '</li>';
-				$h .= '<li>';
-					$h .= '<h5><div style="margin-bottom: .25rem">'.self::getIcon(\mail\Email::OPENED).'</div>'.s("Ouverts").'</h5>';
-					$h .= '<div>'.$e['opened'].'</div>';
-				$h .= '</li>';
-				$h .= '<li>';
-					$h .= '<h5><div style="margin-bottom: .25rem">'.self::getIcon(\mail\Email::ERROR_BLOCKED).'</div>'.s("Bloqués").'</h5>';
-					$h .= '<div>'.$e['failed'].'</div>';
-				$h .= '</li>';
-				if($e['spam'] > 0) {
-					$h .= '<li>';
-						$h .= '<h5><div style="margin-bottom: .25rem">'.\Asset::icon('flag').'</div>'.s("Signalés comme indésirables").'</h5>';
-						$h .= '<div>'.$e['spam'].'</div>';
-					$h .= '</li>';
-				}
-			$h .= '</ul>';
-
+			$h .= $this->getFigures($e);
 		}
 
 		$h .= '<br/>';
 
 		$h .= '<h2>'.s("Destinataires").'</h2>';
 
-		if($e['consent']) {
-
-			$h .= '<h3>'.\Asset::icon('exclamation-triangle').' '.s("Refus de consentement ou envoi d'e-mail désactivé").'</h3>';
-			$h .= '<code class="mb-2">';
-				$h .= encode(implode(', ', $e['consent']));
-			$h .= '</code>';
-
-		}
-
-		if($e['limited']) {
-
-			$h .= '<h3>'.\Asset::icon('exclamation-triangle').' '.s("Limite d'envoi hebdomadaire dépassée").'</h3>';
-			$h .= '<code class="mb-2">';
-				$h .= encode(implode(', ', $e['limited']));
-			$h .= '</code>';
-
-		}
-
 		if($cEmail->notEmpty()) {
-
-			if($cEmail->notEmpty()) {
-
-				$h .= '<h3>'.s("E-mails").'</h3>';
-
-				$h .= '<table class="tr-even">';
-					$h .= '<thead>';
-						$h .= '<tr>';
-							$h .= '<th>'.s("E-mail").'</th>';
-							$h .= '<th>'.s("État").'</th>';
-							$h .= '<th>'.s("Commentaire").'</th>';
-						$h .= '</tr>';
-					$h .= '</thead>';
-
-					$h .= '<tbody>';
-
-						foreach($cEmail as $eEmail) {
-
-							// Un e-mail signalé indésirable a été remis : il se lit comme un e-mail reçu ou ouvert, son signalement en commentaire
-							$status = $eEmail['status'];
-							if($status === \mail\Email::ERROR_SPAM) {
-								$status = ($eEmail['openedAt'] !== NULL) ? \mail\Email::OPENED : \mail\Email::DELIVERED;
-							}
-
-							$h .= '<tr>';
-								$h .= '<td>'.encode($eEmail['to']).'</td>';
-								$h .= '<td>';
-
-									$h .= self::getIcon($status).' ';
-
-									$h .= match($status) {
-										\mail\Email::WAITING, \mail\Email::SENDING => s("En attente"),
-										\mail\Email::SENT => s("Envoyé"),
-										\mail\Email::DELIVERED => s("Reçu"),
-										\mail\Email::OPENED => s("Ouvert"),
-										\mail\Email::ERROR_PROVIDER, \mail\Email::ERROR_BOUNCE, \mail\Email::ERROR_INVALID, \mail\Email::ERROR_BLOCKED => '<b>'.s("Bloqué").'</b>'
-									};
-
-								$h .= '</td>';
-								$h .= '<td>';
-									if($status === \mail\Email::OPENED) {
-										$h .= s("Ouvert le {date}", ['date' => \util\DateUi::numeric($eEmail['openedAt'])]);
-									}
-									if($eEmail->isBlocked() or $eEmail['status'] === \mail\Email::ERROR_SPAM) {
-										$h .= '<div class="color-danger-on-light">'.new \mail\EmailUi()->getErrorDetail($eEmail).'</div>';
-									}
-								$h .= '</td>';
-							$h .= '</tr>';
-
-						}
-
-					$h .= '</tbody>';
-				$h .= '</table>';
-
-			}
-
+			$h .= $this->getEmails($e, $cEmail);
 		} else {
 
-			if($e['status'] === Campaign::SENT) {
-				$h .= \main\DesignUi::getCallout('info', s("Les informations détaillées sur les destinataires ne sont conservées que 12 mois."));
+			$withheld = $this->getWithheldRows($e, 1);
+
+			if($withheld !== '') {
+				$h .= '<table class="util-table-stack util-list-cards mb-1"><tbody>'.$withheld.'</tbody></table>';
 			}
 
-			$h .= '<code>';
-				$h .= encode(implode(', ', $e['to']));
-			$h .= '</code>';
+			// Une campagne dont chaque adresse a été écartée n'a pas d'autre destinataire à montrer que ceux de ses groupes
+			if(count($e['consent']) + count($e['limited']) !== $e['scheduled']) {
+
+				if($e['status'] === Campaign::SENT) {
+					$h .= \main\DesignUi::getCallout('info', s("Les informations détaillées sur les destinataires ne sont conservées que 12 mois."));
+				}
+
+				$h .= '<code>';
+					$h .= encode(implode(', ', $e['to']));
+				$h .= '</code>';
+
+			}
 
 		}
 
@@ -596,6 +489,178 @@ class CampaignUi {
 		$h .= '<div class="util-block" style="max-width: '.\mail\MailSetting::MAX_WIDTH.'px">'.new \editor\ReadorFormatterUi()->getFromXml($e['content'], ['isEmail' => TRUE]).'</div>';
 
 		return $h;
+
+	}
+
+	protected function getRecord(Campaign $e): string {
+
+		$items = \main\DesignUi::getRecordItem(s("Titre de l'e&#8209;mail"), '<span class="util-record-lead">'.encode($e['subject']).'</span>');
+		$items .= \main\DesignUi::getRecordItem(s("Date d'envoi"), \util\DateUi::numeric($e['scheduledAt'], \util\DateUi::DATE_HOUR_MINUTE));
+		$items .= \main\DesignUi::getRecordItem(s("Destinataires"), \util\TextUi::number($e['scheduled']));
+
+		if($e['attachmentName'] !== NULL) {
+
+			$attachment = \Asset::icon('paperclip').' '.encode($e['attachmentName']);
+
+			// Le fichier est supprimé une fois la campagne envoyée
+			if(
+				$e['status'] === Campaign::CONFIRMED and
+				$e['attachment']->notEmpty()
+			) {
+				$attachment = '<a href="/selling/campaign:downloadAttachment?id='.$e['id'].'" data-ajax-navigation="never">'.$attachment.'</a> <span class="color-muted">'.\util\TextUi::size($e['attachment']['size']).'</span>';
+			}
+
+			$items .= \main\DesignUi::getRecordItem(self::p('attachment')->label, $attachment);
+
+		}
+
+		return \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', fit: 'wide');
+
+	}
+
+	/** Les gestes de la fiche, ceux que la liste des campagnes range dans son menu (`getMenu()`). */
+	protected function getDiscs(Campaign $e): string {
+
+		$h = '';
+
+		if($e->acceptUpdate()) {
+			$h .= \main\DesignUi::getDiscLink(s("Modifier la campagne"), 'pencil', ['href' => '/selling/campaign:update?id='.$e['id']]);
+			$h .= \main\DesignUi::getDiscLink(s("Envoyer un e-mail de test"), 'envelope', $this->getTestAttributes($e));
+		}
+
+		$h .= \main\DesignUi::getDiscLink(s("Dupliquer la campagne"), 'copy', ['href' => self::urlCreate($e).'&copy='.$e['id']]);
+
+		if($e->acceptDelete()) {
+			$h .= \main\DesignUi::getDiscLink(s("Supprimer la campagne"), 'trash', $this->getDeleteAttributes($e));
+		}
+
+		return $h;
+
+	}
+
+	protected function getFigures(Campaign $e): string {
+
+		$figures = [
+			\main\DesignUi::getFigure(\util\TextUi::number($e['sent']), s("Envoyés"), labelTop: TRUE),
+			\main\DesignUi::getFigure(\util\TextUi::number($e['delivered']), s("Reçus"), labelTop: TRUE),
+			\main\DesignUi::getFigure(\util\TextUi::number($e['opened']), s("Ouverts"), labelTop: TRUE),
+			\main\DesignUi::getFigure(\util\TextUi::number($e['failed']), s("Bloqués"), labelTop: TRUE),
+		];
+
+		if($e['spam'] > 0) {
+			$figures[] = \main\DesignUi::getFigure(\util\TextUi::number($e['spam']), s("Signalés comme indésirables"), labelTop: TRUE);
+		}
+
+		return \main\DesignUi::getFigures($figures);
+
+	}
+
+	/** Un rang par adresse : celles à qui la campagne n'est pas partie, puis ce qu'il est advenu de chaque e-mail. */
+	protected function getEmails(Campaign $e, \Collection $cEmail): string {
+
+		$withheld = $this->getWithheldRows($e, 3);
+
+		$h = '<table class="util-table-stack util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("E-mail").'</th>';
+					$h .= '<th>'.s("État").'</th>';
+					$h .= '<th>'.s("Commentaire").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			$h .= '<tbody>';
+
+				$h .= $withheld;
+
+				// Seul dans son tableau, le groupe des e-mails n'a pas de titre
+				if($withheld !== '') {
+					$h .= $this->getEmailGroup(s("E-mails"), $cEmail->count(), 3);
+				}
+
+				foreach($cEmail as $eEmail) {
+
+					// Un e-mail signalé indésirable a été remis : il se lit comme un e-mail reçu ou ouvert, son signalement en commentaire
+					$status = $eEmail['status'];
+					if($status === \mail\Email::ERROR_SPAM) {
+						$status = ($eEmail['openedAt'] !== NULL) ? \mail\Email::OPENED : \mail\Email::DELIVERED;
+					}
+
+					$h .= '<tr>';
+						$h .= '<td class="util-list-subject">'.encode($eEmail['to']).'</td>';
+						$h .= '<td class="td-min-content util-table-stack-action util-table-stack-action-text">';
+
+							$h .= '<span class="util-table-stack-table-only">'.self::getIcon($status).' </span>';
+
+							$h .= match($status) {
+								\mail\Email::WAITING, \mail\Email::SENDING => s("En attente"),
+								\mail\Email::SENT => s("Envoyé"),
+								\mail\Email::DELIVERED => s("Reçu"),
+								\mail\Email::OPENED => s("Ouvert"),
+								\mail\Email::ERROR_PROVIDER, \mail\Email::ERROR_BOUNCE, \mail\Email::ERROR_INVALID, \mail\Email::ERROR_BLOCKED => '<b>'.s("Bloqué").'</b>'
+							};
+
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-muted">';
+							if($status === \mail\Email::OPENED) {
+								$h .= $this->getOpenedAt($eEmail['openedAt']);
+							}
+							if($eEmail->isBlocked() or $eEmail['status'] === \mail\Email::ERROR_SPAM) {
+								$h .= '<div class="color-danger-on-light">'.new \mail\EmailUi()->getErrorDetail($eEmail).'</div>';
+							}
+						$h .= '</td>';
+					$h .= '</tr>';
+
+				}
+
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	/** Les adresses à qui la campagne n'est pas partie, groupées par raison. */
+	protected function getWithheldRows(Campaign $e, int $columns): string {
+
+		$h = '';
+
+		foreach([
+			[s("Refus de consentement ou envoi d'e-mail désactivé"), $e['consent']],
+			[s("Limite d'envoi hebdomadaire dépassée"), $e['limited']],
+		] as [$label, $emails]) {
+
+			if($emails) {
+
+				$h .= $this->getEmailGroup(\Asset::icon('exclamation-triangle').' '.$label, count($emails), $columns);
+
+				foreach($emails as $email) {
+					$h .= '<tr><td class="util-list-subject" colspan="'.$columns.'">'.encode($email).'</td></tr>';
+				}
+
+			}
+
+		}
+
+		return $h;
+
+	}
+
+	protected function getEmailGroup(string $label, int $count, int $columns): string {
+		return '<tr class="tr-title"><td class="color-muted" colspan="'.$columns.'">'.$label.' '.\main\DesignUi::getCounter($count).'</td></tr>';
+	}
+
+	/** Le jour où un e-mail a été ouvert. Au téléphone, l'état dit déjà « Ouvert » et l'année en cours va de soi. */
+	protected function getOpenedAt(string $openedAt): string {
+
+		$date = \util\DateUi::numeric($openedAt, \util\DateUi::DATE);
+		$day = \util\DateUi::numeric($openedAt, \util\DateUi::DAY_MONTH);
+
+		if((int)substr($openedAt, 0, 4) === \Clock::year() and str_starts_with($date, $day)) {
+			$date = $day.'<span class="util-table-stack-table-only">'.substr($date, strlen($day)).'</span>';
+		}
+
+		return s("<wide>Ouvert le</wide> {date}", ['wide' => '<span class="util-table-stack-table-only">', 'date' => $date]);
 
 	}
 
@@ -613,16 +678,12 @@ class CampaignUi {
 
 	public function getList(\structure\Structure $eStructure, \Collection $cCampaign, int $nCampaign, int $page, array $scheduledByWeek, int $campaignLimit, int $contactLimit, array $limitOffers) {
 
-		$h = '';
-
-		if($cCampaign->empty()) {
-
-			$h .= \main\DesignUi::getBlockEmpty(s("Aucune campagne d'envoi d'e-mails"));
-			return $h;
-
+		// Et non une page vide, que rend aussi une adresse au-delà de la dernière
+		if($nCampaign === 0) {
+			return $this->getEmpty($eStructure);
 		}
 
-		$h .= $this->getLimits($eStructure, $scheduledByWeek, $campaignLimit, $contactLimit, $limitOffers);
+		$h = $this->getLimits($eStructure, $scheduledByWeek, $campaignLimit, $contactLimit, $limitOffers);
 
 		$h .= '<div class="util-table util-table-even util-table-stack campaign-table">';
 
@@ -639,7 +700,7 @@ class CampaignUi {
 				foreach([
 					\mail\Email::SENT => s("Envoyés"),
 					\mail\Email::DELIVERED => s("Reçus"),
-					\mail\Email::OPENED => s("Lus"),
+					\mail\Email::OPENED => s("Ouverts"),
 					\mail\Email::ERROR_BLOCKED => s("Bloqués"),
 				] as $status => $label) {
 					$h .= '<div class="text-center util-table-veil"><div class="campaign-table-icon font-xl">'.self::getIcon($status).'</div>'.$label.'</div>';
@@ -741,7 +802,7 @@ class CampaignUi {
 								}
 							$h .= '</div>';
 
-							$h .= '<div class="campaign-item-stat util-table-veil" data-label="'.s("Lus").'">';
+							$h .= '<div class="campaign-item-stat util-table-veil" data-label="'.s("Ouverts").'">';
 								if($eCampaign['delivered'] > 0) {
 									$h .= '<span>'.$eCampaign['opened'].'</span>';
 									$h .= '<div class="campaign-item-stat-percent">'.\util\TextUi::pc($eCampaign['opened'] / $eCampaign['delivered'] * 100).'</div>';
@@ -776,6 +837,28 @@ class CampaignUi {
 		$h .= \main\DesignUi::getCallout('info', s("* Les statistiques d'e-mails reçus, lus et bloqués sont des estimations qui ne sont pas fiables à 100 %."));
 
 		return $h;
+
+	}
+
+	/** Ce qu'est une campagne, pour une structure qui n'en a aucune, et le geste qui crée la première. */
+	private function getEmpty(\structure\Structure $eStructure): string {
+
+		$h = '<p>'.($eStructure->isAmap() ?
+			s("Envoyez un e-mail groupé à une partie de vos contacts, aux adhérents d'un contrat pour les prévenir d'un changement à la prochaine distribution par exemple.") :
+			s("Envoyez un e-mail groupé à une partie de vos contacts, aux clients d'une boutique pour annoncer la prochaine vente par exemple.")
+		).'</p>';
+		$h .= '<p>'.s("Les contacts pour qui vous avez désactivé l'envoi et ceux qui ont refusé vos communications n'en reçoivent pas.").'</p>';
+		$h .= '<p>'.s("Un envoi non sollicité, ou un désabonnement refusé, engage votre responsabilité et vous expose à un bannissement à vie de {siteName}.").'</p>';
+
+		return \main\DesignUi::getStartPoster(
+			title: s("Les campagnes d'e-mailing"),
+			word: s("campagnes d'e-mailing"),
+			content: $h,
+			buttons: new Campaign(['structure' => $eStructure])->canCreate()
+				? '<a href="/selling/campaign:createSelect?id='.$eStructure['id'].'" class="btn btn-xl btn-primary">'.\Asset::icon('plus-circle').' '.s("Nouvelle campagne").'</a>'
+				: '',
+			friend: 'panneau'
+		);
 
 	}
 
@@ -835,22 +918,39 @@ class CampaignUi {
 
 		if($eCampaign->acceptUpdate()) {
 			$items .= '<a href="/selling/campaign:update?id='.$eCampaign['id'].'" class="dropdown-item">'.s("Modifier la campagne").'</a> ';
-			$items .= '<a data-ajax="/selling/campaign:doTest" post-id="'.$eCampaign['id'].'" data-confirm="'.($eCampaign['structure']->isAmap() ?
-				s("L'e-mail de cette campagne sera envoyé pour vos tests à l'adresse e-mail de l'AMAP {email}. Continuer ?", ['email' => $eCampaign['structure']['legalEmail']]) :
-				s("L'e-mail de cette campagne sera envoyé pour vos tests à l'adresse e-mail de la ferme {email}. Continuer ?", ['email' => $eCampaign['structure']['legalEmail']])
-			).'" class="dropdown-item">'.s("Envoyer un e-mail de test").'</a> ';
+			$items .= '<a '.attrs($this->getTestAttributes($eCampaign)).' class="dropdown-item">'.s("Envoyer un e-mail de test").'</a> ';
 		}
 
 		$items .= '<a href="'.self::urlCreate($eCampaign).'&copy='.$eCampaign['id'].'" class="dropdown-item">'.s("Nouvelle campagne à partir de celle-ci").'</a>';
 
 		if($eCampaign->acceptDelete()) {
 			$items .= '<div class="dropdown-divider"></div>';
-			$items .= '<a data-ajax="/selling/campaign:doDelete" post-id="'.$eCampaign['id'].'" data-confirm="'.s("Vous allez supprimer une campagne et les e-mails ne seront pas envoyés. Continuer ?").'" class="dropdown-item">'.s("Supprimer la campagne").'</a>';
+			$items .= '<a '.attrs($this->getDeleteAttributes($eCampaign)).' class="dropdown-item">'.s("Supprimer la campagne").'</a>';
 		}
 
 		$title = s("Campagne du {date}", ['date' => \util\DateUi::textual($eCampaign['scheduledAt'], \util\DateUi::DATE_HOUR_MINUTE)]);
 
 		return \main\DesignUi::getGear($items, $title);
+
+	}
+
+	protected function getTestAttributes(Campaign $eCampaign): array {
+
+		return [
+			'data-ajax' => '/selling/campaign:doTest',
+			'post-id' => $eCampaign['id'],
+			'data-confirm' => s("Envoyer un e-mail de test de cette campagne à l'adresse de votre compte ?")
+		];
+
+	}
+
+	protected function getDeleteAttributes(Campaign $eCampaign): array {
+
+		return [
+			'data-ajax' => '/selling/campaign:doDelete',
+			'post-id' => $eCampaign['id'],
+			'data-confirm' => s("Supprimer cette campagne ? Ses e-mails ne seront pas envoyés.")
+		];
 
 	}
 
@@ -868,7 +968,7 @@ class CampaignUi {
 
 			case 'scheduledAt' :
 				$d->prepend = s("Envoyer le");
-				$d->after = fn(\util\FormUi $form, Campaign $e) => ($e->getMinScheduledAt() > \Clock::datetime()) ? \util\FormUi::info(s("Au plus tôt le {date} pour laisser le temps d'amender l'e-mail si nécessaire", ['date' => \util\DateUi::numeric($e->getMinScheduledAt(), \util\DateUi::DATE_HOUR_MINUTE)])) : '';
+				$d->after = fn(\util\FormUi $form, Campaign $e) => ($e->getMinScheduledAt() > \Clock::datetime()) ? \util\FormUi::info(s("Au plus tôt le {date}", ['date' => \util\DateUi::numeric($e->getMinScheduledAt(), \util\DateUi::DATE_HOUR_MINUTE)])) : '';
 				// Ce qui reste dans la semaine ne se relit que pour une campagne qui y est soumise : l'autre
 				// n'affiche pas la limite que la réponse viendrait remplacer.
 				$d->attributes = function(\util\FormUi $form, Campaign $e) {

@@ -152,6 +152,7 @@ class Campaign extends CampaignElement {
 					$to = $toVerified;
 					return TRUE;
 				} else {
+					$this['toRefused'] = array_diff($to, array_map(mb_strtolower(...), $toVerified));
 					return FALSE;
 				}
 

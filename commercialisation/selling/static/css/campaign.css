@@ -47,11 +47,6 @@
 	font-size: .8rem;
 }
 
-/* Le poids d'une pièce jointe s'écrit sans gras, y compris dans la valeur en gras d'une présentation */
-.campaign-attachment-size {
-	font-weight: normal;
-}
-
 /* En carte, une statistique se lit sur une ligne, son nom puis son chiffre et sa part : le voile, qui
    distingue le groupe de colonnes, n'a plus de colonne à distinguer. */
 @media (max-width: 767px) {

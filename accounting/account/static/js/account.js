@@ -29,6 +29,71 @@ document.delegateEventListener('input', '[data-ancillary-move] input[type="check
 
 });
 
+/**
+ * Le numéro de compte déduit du compte choisi. La recherche ne passe pas par la liste du champ, qui ignore sa réponse
+ * dès qu'un autre champ s'ouvre ou qu'un clic la ferme : le numéro d'une colonne quittée trop tôt resterait vide.
+ */
+class AccountLabel {
+
+	static fill(input) {
+
+		const body = this.getBody(input);
+		const focused = document.activeElement;
+
+		new Ajax.Query()
+			.url(input.dataset.autocompleteUrl)
+			.method('post')
+			.body(body)
+			.fetch()
+			.then(json => {
+
+				// En plein écran, le champ dont la liste est ouverte est sorti de son formulaire, et sa liste le remplit
+				if(input.isConnected === false || input.closest('form') === null || input.value !== '') {
+					return;
+				}
+
+				// Le compte a changé pendant l'attente
+				if(this.getBody(input).get('accountNumber') !== body.get('accountNumber')) {
+					return;
+				}
+
+				if(json.results.length === 1) {
+					this.apply(input, {...json.results[0], isFilled: true});
+				} else if(document.activeElement === focused && input.classList.contains('autocomplete-open') === false) {
+					AutocompleteField.query(input);
+				}
+
+			});
+
+	}
+
+	// Le compte et le tiers s'ajoutent comme à la recherche de la liste (`autocompleteBeforeQuery`)
+	static getBody(input) {
+
+		const body = new URLSearchParams({query: ''});
+
+		AutocompleteField.onBeforeQuery(input, {body: body, query: ''});
+
+		return body;
+
+	}
+
+	// `AutocompleteField.apply()` annulerait la recherche en cours dans le champ où l'utilisateur est passé
+	static apply(input, result) {
+
+		if(document.activeElement === input) {
+			AutocompleteField.apply(input, result);
+			return;
+		}
+
+		input.value = result.itemText;
+		AutocompleteField.chosen[input.id] = input.value;
+		AutocompleteField.dispatch(input, 'autocompleteSelect', result);
+
+	}
+
+}
+
 class Account {
 
 	static checkBreakdown(input) {

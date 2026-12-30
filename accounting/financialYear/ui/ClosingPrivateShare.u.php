@@ -28,7 +28,7 @@ class ClosingPrivateShareUi extends ClosingSelectionUi {
 		return [];
 	}
 
-	protected function getNewCandidatesNotice(int $newCandidates): string {
+	protected function getNewCandidatesRequest(int $newCandidates): string {
 		return '';
 	}
 
@@ -87,8 +87,8 @@ class ClosingPrivateShareUi extends ClosingSelectionUi {
 							$h .= '<div class="util-annotation">'.s("{value} au {date}", ['value' => \util\TextUi::money($balance['total']), 'date' => $endDate]).'</div>';
 							if($balance['accountLabel'] === $check['insuranceLine']) {
 								$h .= '<div class="util-annotation">'.($eFinancialYear->isIndividual()
-									? s("Une cotisation de retraite Madelin de l'exploitant va au compte n°646, et ne se déduit que dans une limite fixée chaque année.")
-									: s("Une cotisation de retraite Madelin d'un associé payée par la société va au compte n°646, et se reporte sur la part de résultat de cet associé.")).'</div>';
+									? s("Votre cotisation de retraite Madelin va au compte n°646, et n'est déductible que dans une limite fixée chaque année.")
+									: s("Une cotisation de retraite Madelin d'un associé payée par la société va au compte n°646, et est reportée sur la part de résultat de cet associé.")).'</div>';
 							}
 						$h .= '</td>';
 
@@ -175,13 +175,13 @@ class ClosingPrivateShareUi extends ClosingSelectionUi {
 			$h .= $this->getEntryTable($check['writtenLines']);
 
 			$h .= '<div class="util-card-buttons mt-1">';
-				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?description='.urlencode($description).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre journal").'</a>';
+				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?description='.urlencode($description).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre-journal").'</a>';
 				if($eFinancialYear->acceptCheck()) {
 					$h .= $this->getSaveButton($form, $check, 'btn btn-outline-primary btn-sm');
 				}
 			$h .= '</div>';
 
-			$h .= $this->getChangeNotice($check);
+			$h .= $this->getChangeNotice($eFinancialYear, $check);
 
 		} else if($check['entry'] !== []) {
 
@@ -204,7 +204,7 @@ class ClosingPrivateShareUi extends ClosingSelectionUi {
 
 			$h .= $this->getEntryTable($lines);
 
-			$h .= $this->getChangeNotice($check);
+			$h .= $this->getChangeNotice($eFinancialYear, $check);
 
 			if($check['ratesOver'] === [] and $eFinancialYear->acceptCheck()) {
 				$h .= '<div class="util-card-buttons mt-1">'.$this->getSaveButton($form, $check, 'btn btn-primary').'</div>';

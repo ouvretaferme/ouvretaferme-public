@@ -19,10 +19,11 @@ class SystemUi {
 	/**
 	 * `$inviteKey`, la clé de l'invitation d'AMAP qui a fait créer la structure : les ateliers la
 	 * transmettent à la page d'arrivée (`StructureUi::urlStart()`). `$aidQuery`, la sélection d'aides d'où
-	 * vient la personne, que les ateliers transmettent à l'outil (`AidUi::urlSelection()`).
+	 * vient la personne, que les ateliers transmettent à l'outil (`AidUi::urlSelection()`). `$eStructureNetwork`, le réseau d'où elle
+	 * crée sa ferme, où les ateliers la ramènent pour l'y partager.
 	 */
-	public static function urlUpdateProductions(System $eSystem, ?string $inviteKey = NULL, ?string $aidQuery = NULL): string {
-		return '/structure/system:updateProductions?id='.$eSystem['id'].(($inviteKey !== NULL) ? '&inviteKey='.urlencode($inviteKey) : '').(($aidQuery !== NULL) ? '&aidQuery='.urlencode($aidQuery) : '');
+	public static function urlUpdateProductions(System $eSystem, ?string $inviteKey = NULL, ?string $aidQuery = NULL, Structure $eStructureNetwork = new Structure()): string {
+		return '/structure/system:updateProductions?id='.$eSystem['id'].(($inviteKey !== NULL) ? '&inviteKey='.urlencode($inviteKey) : '').(($aidQuery !== NULL) ? '&aidQuery='.urlencode($aidQuery) : '').($eStructureNetwork->notEmpty() ? '&network='.$eStructureNetwork['id'] : '');
 	}
 
 	/**
@@ -30,6 +31,13 @@ class SystemUi {
 	 * ramène (`urlOrigin()`). Un jeton, jamais une adresse : un autre retour serait une redirection ouverte.
 	 */
 	const ORIGINS = ['instantanes', 'alertes', 'producteurs', 'fiche'];
+
+	/** Le panneau « Décrire ma ferme » ouvert depuis un réseau, que `doUpdateShare` distingue de l'assistant de partage. */
+	const ORIGIN_NETWORK = 'reseau';
+
+	public static function urlUpdateShare(System $eSystem): string {
+		return '/structure/system:updateShare?id='.$eSystem['id'];
+	}
 
 	public static function urlUpdate(System $eSystem, ?string $origin = NULL): string {
 		return '/structure/system:update?id='.$eSystem['id'].(($origin !== NULL) ? '&origin='.urlencode($origin) : '');
@@ -81,7 +89,7 @@ class SystemUi {
 	public function getStart(System $eSystem) {
 
 		$start = '<p>';
-			$start .= s("Renseignez les ateliers de votre ferme pour mieux profiter des fonctionnalités à venir sur {siteName} !");
+			$start .= s("Renseignez les ateliers de votre ferme.");
 		$start .= '</p>';
 
 		return \main\DesignUi::getStartPoster(
@@ -89,7 +97,7 @@ class SystemUi {
 			word: s("ateliers"),
 			content: $start,
 			buttons: '<a href="/structure/system:update?id='.$eSystem['id'].'" class="btn btn-xl btn-outline-primary">'.s("Démarrer").'</a>',
-			friend: 'libellule',
+			friend: 'ferme-ateliers',
 			friendAbove: TRUE
 		);
 
@@ -120,7 +128,7 @@ class SystemUi {
 					foreach($cProduction as $eProduction) {
 
 						$h .= '<dt>';
-							$h .= ProductionUi::get($eProduction['fqn']);
+							$h .= encode(ProductionUi::get($eProduction->getReference()['fqn']));
 						$h .= '</dt>';
 
 						$h .= '<dd>';
@@ -204,7 +212,7 @@ class SystemUi {
 
 			if($eSystem['hrFarmer'] or $eSystem['hrEmployee'] or $eSystem['hrOther']) {
 
-				$list .= '<dt>'.s("Main d'oeuvre").'</dt>';
+				$list .= '<dt>'.s("Main d'œuvre").'</dt>';
 				$list .= '<dd>';
 
 					$values = [];
@@ -232,7 +240,7 @@ class SystemUi {
 				$h .= '<hr/>';
 
 				$h .= '<h4>';
-					$h .= s("Système");
+					$h .= s("Système de production");
 				$h .= '</h4>';
 				$h .= '<dl class="util-presentation util-presentation-2">';
 					$h .= $list;
@@ -265,7 +273,7 @@ class SystemUi {
 			$h .= '<div class="onboarding-panel onboarding-panel-plain onboarding-panel-question onboarding-narrow">';
 				$h .= '<div class="onboarding-steps">';
 
-					$h .= StructureProducerUi::getCreateProgress($eSystem['aidQuery'], 3);
+					$h .= StructureProducerUi::getCreateProgress(StructureProducerUi::isCreateReturning($eSystem), 3);
 
 					$h .= $form->openAjax('/structure/system:doUpdateProductions', ['class' => 'onboarding-step is-current']);
 
@@ -279,6 +287,10 @@ class SystemUi {
 							$h .= $form->hidden('aidQuery', $eSystem['aidQuery']);
 						}
 
+						if($eSystem['eStructureNetwork']->notEmpty()) {
+							$h .= $form->hidden('network', $eSystem['eStructureNetwork']);
+						}
+
 						$title = '<div>'.encode($eStructure['name']).'</div>';
 						$title .= '<h2>'.s("Que produisez-vous ?").'</h2>';
 
@@ -286,9 +298,9 @@ class SystemUi {
 
 						$h .= new ProductionUi()->chooseDomains($form, $eStructure, $eSystem['cProduction'], $eSystem['productionsOpen'], $eSystem['propertiesProduction']);
 
-						// Venue de l'outil des aides, la création y retourne : sa barre s'arrête ici.
+						// Venue de l'outil des aides ou d'un réseau, la création y retourne : sa barre s'arrête ici.
 						$h .= '<div class="onboarding-footer">';
-							$h .= '<div class="onboarding-footer-main">'.$form->submit(($eSystem['aidQuery'] === NULL) ? s("Continuer") : s("Terminer"), ['class' => 'btn btn-primary']).'</div>';
+							$h .= '<div class="onboarding-footer-main">'.$form->submit(StructureProducerUi::isCreateReturning($eSystem) ? s("Terminer") : s("Continuer"), ['class' => 'btn btn-primary']).'</div>';
 						$h .= '</div>';
 
 					$h .= $form->close();
@@ -304,6 +316,18 @@ class SystemUi {
 
 	public function update(System $eSystem, ?string $origin = NULL): string {
 		return $this->getUpdateForm($eSystem, '/structure/system:doUpdate', s("Enregistrer"), workforce: TRUE, origin: $origin);
+	}
+
+	/** Le même formulaire en panneau, ouvert depuis « Mes fermes » d'un réseau et sans la main d'oeuvre, comme `updateShare()`. */
+	public function updateSharePanel(System $eSystem): \Panel {
+
+		return new \Panel(
+			id: 'panel-system-share',
+			title: s("Décrire ma ferme"),
+			subTitle: encode($eSystem['structure']['name']),
+			body: $this->getUpdateForm($eSystem, '/structure/system:doUpdateShare', s("Enregistrer"), workforce: FALSE, origin: self::ORIGIN_NETWORK)
+		);
+
 	}
 
 	/**
@@ -329,15 +353,7 @@ class SystemUi {
 			}
 
 			$h .= $form->group(
-				content: '<h3>'.s("Ateliers").'</h3>'
-			);
-
-			$h .= new ProductionUi()->choose($form, $eSystem['structure'], $eSystem['cProduction']);
-
-			$h .= '<br/>';
-
-			$h .= $form->group(
-				content: '<h3>'.s("Système de production").'</h3>'
+				content: '<h3>'.s("Lieu").'</h3>'
 			);
 
 			$h .= $form->dynamicGroups($eSystem, ['place', 'placeLngLat']);
@@ -350,9 +366,23 @@ class SystemUi {
 
 			$h .= $form->dynamicGroups($eSystem, ['climate']);
 
+			$h .= '<br/>';
+
+			$h .= $form->group(
+				content: '<h3>'.s("Ateliers").'</h3>'
+			);
+
+			$h .= new ProductionUi()->choose($form, $eSystem['structure'], $eSystem['cProduction']);
+
+			$h .= '<br/>';
+
+			$h .= $form->group(
+				content: '<h3>'.s("Système de production").'</h3>'
+			);
+
 			$h .= '<div data-for-global="'.implode(' ', Production::getOptions('systemFarming')).'">';
 				$h .= $form->group(
-					s("Informations sur le système"),
+					s("Surface et sol"),
 					$form->dynamicFieldsets($eSystem, ['totalArea', 'soil', 'ph'])
 
 				);
@@ -374,7 +404,7 @@ class SystemUi {
 
 			if($workforce) {
 				$h .= $form->group(
-					s("Main d'oeuvre disponible"),
+					s("Main d'œuvre disponible"),
 					$form->dynamicFieldsets($eSystem, ['hrFarmer', 'hrEmployee', 'hrOther'])
 
 				);

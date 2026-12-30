@@ -62,6 +62,17 @@ class TextFormatTest extends \Test {
 
 	}
 
+	/** Une somme ou une différence de montants s'écrit au centime, le reste de son calcul ne compte pas dans ses décimales. */
+	public function testMoneyOfACalculation(): void {
+
+		$this->assertEquals("0,79\u{A0}€", TextUi::money(70 - 69.21), 'la monnaie à rendre sur 70 €');
+		$this->assertEquals("-0,79\u{A0}€", TextUi::money(69.21 - 70), 'et son opposé');
+		$this->assertEquals("0,30\u{A0}€", TextUi::money(0.1 + 0.2), 'une somme');
+		$this->assertEquals("12,345\u{A0}€", TextUi::money(12.345), 'un prix unitaire à trois décimales garde les siennes');
+		$this->assertEquals("12,3456\u{A0}€", TextUi::money(12.3456), 'et à quatre');
+
+	}
+
 	/**
 	 * Un nombre, un montant ou un pourcentage que l'arrondi aux décimales affichées ramène à zéro s'écrit sans signe,
 	 * -0.0 compris : « -0,00 » se lirait comme une dette sur une facture. Le serveur écrit ainsi ce que formatNumber() et
@@ -114,6 +125,72 @@ class TextFormatTest extends \Test {
 		}
 
 		$this->assertEquals('<span style="white-space: nowrap">0,00 %</span>', TextUi::pc(-0.0, 2, fixed: TRUE), 'un zéro négatif à décimales fixes');
+
+	}
+
+	/** Un réglage se construit une seule fois : le même formateur revient, et un autre réglage ou une autre langue a le sien. */
+	public function testAFormatterIsBuiltOnce() {
+
+		$langSaved = \L::getLang();
+		$getFormatter = new \ReflectionMethod(TextUi::class, 'getFormatter');
+
+		$read = fn(int $digits) => $getFormatter->invoke(NULL, \NumberFormatter::DECIMAL, [\NumberFormatter::FRACTION_DIGITS => $digits]);
+
+		try {
+
+			\L::setLang('fr_FR');
+
+			$formatter = $read(2);
+
+			$this->assertFalse($formatter === $read(0), 'un autre réglage a son formateur');
+			$this->assertTrue($formatter === $read(2), 'le même réglage rend le même formateur, un autre joué entre-temps');
+
+			\L::setLang('en_US');
+
+			$this->assertFalse($formatter === $read(2), 'une autre langue a le sien');
+
+		} finally {
+			\L::setLang($langSaved);
+		}
+
+	}
+
+	/**
+	 * Un formateur gardé ne porte rien d'un appel à l'autre : un montant à l'euro ne retire pas ses centimes au suivant, un
+	 * montant en dollars ne lui laisse pas sa devise, un nombre à trois décimales n'en donne pas à un compte, et une autre
+	 * langue ne change rien au retour de la première.
+	 */
+	public function testASettingStaysWithItsFormatter() {
+
+		$langSaved = \L::getLang();
+
+		try {
+
+			foreach(['premier passage', 'second passage'] as $pass) {
+
+				\L::setLang('fr_FR');
+
+				$this->assertEquals("1\u{A0}241\u{A0}€", TextUi::money(1240.5, precision: 0), $pass.', un montant à l\'euro');
+				$this->assertEquals("1\u{A0}240,50\u{A0}€", TextUi::money(1240.5), $pass.', le montant suivant garde ses centimes');
+				$this->assertEquals("1\u{A0}240,50\u{A0}\$US", TextUi::money(1240.5, 'USD'), $pass.', le même montant dans une autre devise');
+				$this->assertEquals("1\u{A0}240,50\u{A0}€", TextUi::money(1240.5), $pass.', le montant suivant revient à l\'euro');
+				$this->assertEquals("0,125\u{A0}€", TextUi::money(0.125), $pass.', un prix à trois décimales');
+				$this->assertEquals('2,125', TextUi::number(2.125, 3), $pass.', un nombre à trois décimales');
+				$this->assertEquals('12', TextUi::number(12), $pass.', un compte n\'en prend aucune');
+				$this->assertEquals('12,5', TextUi::number(12.5, NULL), $pass.', un nombre sans précision garde les siennes');
+				$this->assertEquals('<span style="white-space: nowrap">50,00 %</span>', TextUi::pc(50.0, 2, fixed: TRUE), $pass.', un taux à décimales fixes');
+				$this->assertEquals('<span style="white-space: nowrap">50 %</span>', TextUi::pc(50.0, 2), $pass.', le taux suivant n\'en prend pas');
+
+				\L::setLang('en_US');
+
+				$this->assertEquals('€1,241', TextUi::money(1240.5, precision: 0), $pass.', le même réglage en anglais');
+				$this->assertEquals('12.5', TextUi::number(12.5, NULL), $pass.', le point décimal de l\'anglais');
+
+			}
+
+		} finally {
+			\L::setLang($langSaved);
+		}
 
 	}
 

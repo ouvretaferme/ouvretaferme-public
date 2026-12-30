@@ -123,8 +123,7 @@ class OutboundSentinelTest extends \dev\SentinelTest {
 	 * Rien ne sort : la commande ne joint que la machine. La raison dit ce qui le garantit.
 	 */
 	const LOCAL = [
-		'accounting/invoicing/lib/Facturx.l.php:FacturxLib::embed:node' => 'facturx.js ne requiert que minimist, fs, crypto et pdf-lib : il réassemble un PDF déjà écrit',
-		'accounting/invoicing/lib/Facturx.l.php:FacturxLib::read:node' => 'facturxRead.js ne requiert que minimist, fs et pdf-lib : il lit un PDF déjà écrit',
+		'accounting/invoicing/lib/Facturx.l.php:FacturxLib::runNode:node' => 'lancé par embed() sur facturx.js et par read() sur facturxRead.js, qui ne requièrent que minimist, fs, crypto et pdf-lib : ils réassemblent ou lisent un PDF déjà écrit',
 		'base/user/lib/UserAvatar.l.php:UserAvatarLib::checkCapture:node' => 'node --version, qui n\'ouvre aucun fichier',
 		'base/user/lib/UserAvatar.l.php:UserAvatarLib::checkCapture:google-chrome' => 'présence du binaire lue par is_executable(), rien n\'est lancé',
 		'commercialisation/selling/lib/MarketCalculation.l.php:MarketCalculationLib::runNode:node' => 'node -e sur le calcul de caisse du dépôt, qui ne requiert aucun module de réseau',

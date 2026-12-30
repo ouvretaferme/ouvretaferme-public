@@ -14,8 +14,25 @@ Class PurchaseUi {
 	 */
 	const PROPOSALS_MIN_ACCEPT_ALL = 3;
 
+	// Le tableau est dans une fenêtre de l'import : chaque geste y laisse la personne, et le dit à la route
+	private bool $isPanel = FALSE;
+
 	public function __construct() {
 		\Asset::css('preaccounting', 'preaccounting.css');
+	}
+
+	public function setPanel(bool $isPanel): PurchaseUi {
+
+		$this->isPanel = $isPanel;
+
+		return $this;
+
+	}
+
+	private function getAjaxOrigin(): array {
+
+		return $this->isPanel ? ['data-ajax-origin' => 'panel'] : [];
+
 	}
 
 	/** Le second niveau de « Import en comptabilité », comme l'écran d'une source de vente (`PreaccountingUi::getMonthHeader()`) */
@@ -29,7 +46,7 @@ Class PurchaseUi {
 
 		$t->mainTitle = \main\DesignUi::getPageHeader(
 			PreaccountingUi::getImportTitle($eStructure),
-			back: \structure\StructureUi::urlBase($eStructure).'/import/ventes:synthese',
+			back: PreaccountingUi::urlMonth($eStructure, mb_substr($from, 0, 7)),
 			create: $create
 		);
 
@@ -130,14 +147,10 @@ Class PurchaseUi {
 		// et rien ne garantit que leur somme tienne dans la largeur — un fournisseur au nom long ou un
 		// article vu dans huit factures les pousse. Le débordement va alors au conteneur, jamais à la page.
 		//
-		// Trois chiffres de la feuille se mesurent et ne se devinent pas, et rien ne les rappelle là-bas.
-		// Le plancher de la colonne de l'article : sans lui, elle absorbe seule ce que les cinq autres ne
-		// cèdent pas, et un libellé s'y replie sur six lignes dès 768 px. La largeur minimale du champ en
-		// deux lignes, 13.5rem : son texte de substitution occupe 119 px, plus 18 px de retrait interne et
-		// 25 px pour la croix d'effacement, et il est alors la seule étiquette du champ — la grille perd
-		// son en-tête à cette largeur. Et le champ y enjambe **deux** pistes : mis en face du seul montant,
-		// c'est lui qui dicterait cette piste, et le fournisseur de la ligne du dessus se replierait dans
-		// ce qui reste — mesuré à 360 px, il demande 155 px et n'en recevait que 129.
+		// Le plancher de la colonne de l'article se mesure et ne se devine pas, et rien ne le rappelle dans la
+		// feuille : sans lui, elle absorbe seule ce que les cinq autres ne cèdent pas, et un libellé s'y replie
+		// sur six lignes. Jusqu'à 991 px, la feuille fait de chaque article une carte, où la tête ne garde que
+		// le nom des montants et où le compte porte son libellé (`getAccountFieldLabel()`).
 		$h = '<div class="util-overflow">';
 
 			$h .= '<div class="util-table util-table-bordered purchase-accounts">';
@@ -146,7 +159,7 @@ Class PurchaseUi {
 					$h .= '<div>'.s("Fournisseur").'</div>';
 					$h .= '<div>'.s("Vu dans").'</div>';
 					$h .= '<div>'.s("Article acheté").'</div>';
-					$h .= '<div class="text-end">'.s("Montant").'</div>';
+					$h .= '<div class="text-end">'.s("Montant HT").'</div>';
 					// « Numéro de compte » et non « compte de charge » : c'est le mot du menu d'action
 					// groupée de cet écran, et un achat peut être une immobilisation.
 					$h .= '<div>'.s("Numéro de compte").'</div>';
@@ -160,10 +173,9 @@ Class PurchaseUi {
 					foreach($lines as $rank => $eLine) {
 
 						// ⚠️ Le fournisseur et ses factures sont rendus sur **chaque** rang, et c'est la feuille
-						// qui décide de les montrer : en colonne, le premier rang ne les porte qu'une fois, en deux
-						// lignes chaque article est une carte qui se lit seule. Le balisage ne peut pas trancher,
-						// il ne connaît pas la largeur.
-						$h .= '<div class="util-table-row'.($rank === 0 ? '' : ' purchase-accounts-followup').'">';
+						// qui décide de les montrer : ils ne se lisent qu'au premier article de chaque facture, en colonnes
+						// comme dans la carte.
+						$h .= '<div class="util-table-row util-table-row-open'.($rank === 0 ? '' : ' purchase-accounts-followup').'">';
 
 							$h .= '<div class="purchase-accounts-supplier">';
 								$h .= encode($eLine['eThirdParty']->getInvoiceName());
@@ -177,7 +189,7 @@ Class PurchaseUi {
 								$h .= \invoicing\LineUi::getName($eLine['invoicing'], $eLine);
 							$h .= '</div>';
 
-							$h .= '<div class="purchase-accounts-amount text-end color-muted">'.\util\TextUi::money($eLine['amount']).'</div>';
+							$h .= '<div class="purchase-accounts-amount text-end">'.\util\TextUi::money($eLine['amount']).'</div>';
 
 							$h .= $this->getAccountCell($eStructure, $eLine, $accountLabels, $from, $filtered);
 
@@ -207,7 +219,7 @@ Class PurchaseUi {
 	 */
 	private function getFilterNote(): string {
 
-		return '<div class="util-annotation purchase-accounts-note">'.s("L'import prend toutes les lignes du mois, y compris celles que le filtre masque.").'</div>';
+		return '<div class="util-annotation purchase-accounts-note">'.s("Toutes les lignes du mois sont importées, y compris celles que le filtre masque.").'</div>';
 
 	}
 
@@ -287,7 +299,7 @@ Class PurchaseUi {
 
 			$form = new \util\FormUi();
 
-			$accept = $form->openAjax(\structure\StructureUi::urlConnected('/preaccounting/purchase:doAcceptAllAccounts', $eStructure));
+			$accept = $form->openAjax(\structure\StructureUi::urlConnected('/preaccounting/purchase:doAcceptAllAccounts', $eStructure), $this->getAjaxOrigin());
 				$accept .= $form->hidden('from', $from);
 				$accept .= '<button type="submit" class="btn btn-sm btn-primary">'.s("Accepter les {value} propositions", $blocks['acceptable']).'</button>';
 			$accept .= $form->close();
@@ -367,11 +379,11 @@ Class PurchaseUi {
 
 							$h .= '<div class="purchase-accounts-name"><div class="util-text-clamp util-text-clamp-2" '.attr('onclick', 'Preaccounting.unfoldPurchaseName(this)').'>'.encode($eOperation['assetName']).'</div></div>';
 
-							$h .= '<div class="purchase-accounts-amount text-end color-muted">'.\util\TextUi::money($eOperation['assetAmount']).'</div>';
+							$h .= '<div class="purchase-accounts-amount text-end">'.\util\TextUi::money($eOperation['assetAmount']).'</div>';
 
 							$h .= '<div class="purchase-accounts-account">'.$this->getAccountValue($eOperation['accountNumber'], $accountLabels).'</div>';
 
-							$h .= '<div class="purchase-accounts-buttons"><div class="flex-buttons">'.\asset\AssetUi::getOperationActions($eStructure, $eOperation).'</div></div>';
+							$h .= '<div class="purchase-accounts-buttons purchase-accounts-buttons-wide"><div class="flex-buttons">'.\asset\AssetUi::getOperationActions($eStructure, $eOperation).'</div></div>';
 
 						$h .= '</div>';
 
@@ -405,7 +417,7 @@ Class PurchaseUi {
 			'data-url' => \structure\StructureUi::urlConnected('/preaccounting/purchase:doChooseSet', $eStructure),
 			'data-leave-url' => \structure\StructureUi::urlConnected('/preaccounting/purchase:doLeaveSet', $eStructure),
 			'data-from' => $from,
-		]);
+		] + $this->getAjaxOrigin());
 
 	}
 
@@ -461,7 +473,7 @@ Class PurchaseUi {
 
 		$h = $form->openAjax(\structure\StructureUi::urlConnected('/preaccounting/purchase:doChooseSet', $eStructure), [
 			'class' => 'purchase-accounts-field',
-		]);
+		] + $this->getAjaxOrigin());
 
 			$eLineField = new \invoicing\Line([
 				'account' => new \account\Account(),
@@ -472,14 +484,14 @@ Class PurchaseUi {
 
 		$h .= $form->close();
 
-		return $h;
+		return $this->getAccountFieldLabel($form).$h;
 
 	}
 
 	/**
 	 * ⚠️ Le fournisseur et ses factures sont rendus sur chaque rang, et c'est la feuille qui décide de
-	 * les montrer : en colonne, le premier rang ne les porte qu'une fois, en deux lignes chaque article est une
-	 * carte qui se lit seule.
+	 * les montrer : ils ne se lisent qu'au premier article de la facture, dans sa colonne comme dans la carte
+	 * qu'il devient jusqu'à 991 px.
 	 *
 	 * `data-order` rend aux lignes d'un groupe masqué l'ordre de leur facture, et `data-amount` permet
 	 * à la tête de se recompter sans relire un montant formaté.
@@ -495,12 +507,12 @@ Class PurchaseUi {
 
 		foreach($cLine as $eLine) {
 
-			$h .= '<div class="util-table-row'.($eLine['followup'] ? ' purchase-accounts-followup' : '').($inSet ? ' util-table-group-sub purchase-accounts-set-sub' : '').'" id="'.self::getNatureRowId($eLine).'" data-order="'.$eLine['id'].'"'.($inSet ? ' '.attr('data-set', $set).' '.attr('data-amount', $eLine['amount']) : '').'>';
+			$h .= '<div class="util-table-row'.($eLine['followup'] ? ' purchase-accounts-followup' : '').($inSet ? ' util-table-group-sub purchase-accounts-set-sub' : '').'" id="'.self::getNatureRowId($eLine).'" data-order="'.$eLine['id'].'"'.($inSet ? ' '.attr('data-set', $set).' '.attr('data-amount', $eLine['amount']) : '').' '.attrs($this->getAjaxOrigin()).'>';
 
 				$h .= '<div class="purchase-accounts-supplier">'.encode($eLine['eThirdParty']->getInvoiceName()).'</div>';
 				$h .= '<div class="purchase-accounts-referent">'.$this->getInvoices($eLine).'</div>';
 				$h .= '<div class="purchase-accounts-name"><div class="util-text-clamp util-text-clamp-2" '.attr('onclick', 'Preaccounting.unfoldPurchaseName(this)').'>'.\invoicing\LineUi::getName($eLine['invoicing'], $eLine).'</div></div>';
-				$h .= '<div class="purchase-accounts-amount text-end color-muted">'.\util\TextUi::money($eLine['amount']).'</div>';
+				$h .= '<div class="purchase-accounts-amount text-end">'.\util\TextUi::money($eLine['amount']).'</div>';
 
 				$h .= '<div class="purchase-accounts-account" id="purchase-account-'.$eLine['id'].'">';
 					$h .= $this->getNatureContent($eStructure, $eLine, $accountLabels, $from, $inSet, $isFold);
@@ -603,7 +615,7 @@ Class PurchaseUi {
 					'post-line' => $eLine['id'],
 					'post-from' => $from,
 					'post-account-number' => $accountNumberPill,
-				] + ($inSet ? ['post-set' => '1'] : []))
+				] + ($inSet ? ['post-set' => '1'] : []) + $this->getAjaxOrigin())
 			);
 
 		}
@@ -638,7 +650,7 @@ Class PurchaseUi {
 
 		$h = $form->openAjax(\structure\StructureUi::urlConnected('/preaccounting/purchase:doChooseAccount', $eStructure), [
 			'class' => 'purchase-accounts-field',
-		]);
+		] + $this->getAjaxOrigin());
 
 			$h .= $form->hidden('line', $eLine);
 			$h .= $form->hidden('from', $from);
@@ -663,7 +675,7 @@ Class PurchaseUi {
 
 		$h .= $form->close();
 
-		return $h;
+		return $this->getAccountFieldLabel($form).$h;
 
 	}
 
@@ -671,27 +683,37 @@ Class PurchaseUi {
 	 * Le champ de recherche du compte, celui d'une ligne comme celui de la tête d'un groupe.
 	 *
 	 * @param $accountNumbers les comptes de la nature, mis en tête de la liste
+	 * @param $queryName le nom sous lequel le texte tapé est envoyé avec le compte choisi
 	 */
-	private function getAccountInput(\util\FormUi $form, \structure\Structure $eStructure, \invoicing\Line $eLineField, array $accountLabels, array $accountNumbers): string {
+	public function getAccountInput(\util\FormUi $form, \structure\Structure $eStructure, \invoicing\Line $eLineField, array $accountLabels, array $accountNumbers, string $property = 'accountNumber', ?string $queryName = NULL): string {
 
 		// Le describer s'exécute lié au formulaire (`Closure::call()`) : l'intitulé se lit avant
 		$accountLabel = ($eLineField['accountNumber'] === NULL) ? '' : $this->getAccountLabel($accountLabels, $eLineField['accountNumber']);
 
-		return $form->dynamicField($eLineField, 'accountNumber', function($d) use($eStructure, $accountLabel, $accountNumbers) {
+		return $form->dynamicField($eLineField, $property, function($d) use($eStructure, $accountLabel, $accountNumbers, $queryName) {
 
 			$d->label = NULL;
-			$d->placeholder = s("Numéro ou intitulé du compte…");
+			$d->placeholder = s("Numéro ou nom du compte…");
 			$d->attributes['data-preaccounting-account'] = 'inline';
 
-			$d->autocompleteUrl = \structure\StructureUi::urlConnected('/preaccounting/purchase:query', $eStructure);
-
-			$body = [];
-
-			foreach(array_values(array_filter($accountNumbers)) as $index => $accountNumberFirst) {
-				$body['accounts['.$index.']'] = $accountNumberFirst;
+			if($queryName !== NULL) {
+				$d->attributes['name'] = $queryName;
 			}
 
-			$d->autocompleteBody = $body;
+			// La recherche des natures met ces comptes en tête, et n'est ouverte qu'à leur bêta : sans proposition, celle du
+			// describer cherche dans les mêmes classes, pour toutes les structures
+			if($accountNumbers !== []) {
+
+				$body = [];
+
+				foreach(array_values(array_filter($accountNumbers)) as $index => $accountNumberFirst) {
+					$body['accounts['.$index.']'] = $accountNumberFirst;
+				}
+
+				$d->autocompleteUrl = \structure\StructureUi::urlConnected('/preaccounting/purchase:query', $eStructure);
+				$d->autocompleteBody = $body;
+
+			}
 
 			// Le défaut du describer lirait chaque compte en base ; sans lui, le cadriciel rend la valeur du
 			// champ par `autocompleteResults`. Un défaut d'élément n'y paraîtrait que s'il existe en base, ce
@@ -771,7 +793,7 @@ Class PurchaseUi {
 
 		$form = new \util\FormUi();
 
-		$h = $form->openAjax(\structure\StructureUi::urlConnected('/preaccounting/purchase:doAcceptAccount', $eStructure));
+		$h = $form->openAjax(\structure\StructureUi::urlConnected('/preaccounting/purchase:doAcceptAccount', $eStructure), $this->getAjaxOrigin());
 			$h .= $form->hidden('line', $eLine);
 			$h .= $form->hidden('from', $from);
 			if($inSet) {
@@ -803,15 +825,15 @@ Class PurchaseUi {
 			$h .= '<span class="purchase-accounts-pills-label">'.s("Avec le bien").' :</span>';
 
 			foreach($eLine['share']['goods'] as $lineId => $good) {
-				$h .= '<a '.attrs(['data-ajax' => $url, 'data-ajax-class' => 'PreaccountingPurchaseQuery', 'post-line' => $eLine['id'], 'post-from' => $from, 'post-good' => $lineId]).' class="btn btn-xxs btn-outline-primary">'.encode($good['name']).'</a>';
+				$h .= '<a '.attrs(['data-ajax' => $url, 'data-ajax-class' => 'PreaccountingPurchaseQuery', 'post-line' => $eLine['id'], 'post-from' => $from, 'post-good' => $lineId] + $this->getAjaxOrigin()).' class="btn btn-xxs btn-outline-primary">'.encode($good['name']).'</a>';
 			}
 
 		$h .= '</div>';
 
 		if(count($eLine['share']['goods']) > 1) {
-			$h .= '<div class="purchase-accounts-under"><a '.attrs(['data-ajax' => $url, 'data-ajax-class' => 'PreaccountingPurchaseQuery', 'post-line' => $eLine['id'], 'post-from' => $from, 'post-split' => '1']).'>'.s("Répartir entre les biens").'</a></div>';
+			$h .= '<div class="purchase-accounts-under"><a '.attrs(['data-ajax' => $url, 'data-ajax-class' => 'PreaccountingPurchaseQuery', 'post-line' => $eLine['id'], 'post-from' => $from, 'post-split' => '1'] + $this->getAjaxOrigin()).'>'.s("Répartir entre les biens").'</a></div>';
 		} else {
-			$h .= '<div class="purchase-accounts-under"><a '.attrs(['data-ajax' => $url, 'data-ajax-class' => 'PreaccountingPurchaseQuery', 'post-line' => $eLine['id'], 'post-from' => $from, 'post-good' => array_key_first($eLine['share']['goods'])]).'>'.s("Laisser une part en charge").'</a></div>';
+			$h .= '<div class="purchase-accounts-under"><a '.attrs(['data-ajax' => $url, 'data-ajax-class' => 'PreaccountingPurchaseQuery', 'post-line' => $eLine['id'], 'post-from' => $from, 'post-good' => array_key_first($eLine['share']['goods'])] + $this->getAjaxOrigin()).'>'.s("Laisser une part en charge").'</a></div>';
 		}
 
 		return $h;
@@ -835,7 +857,7 @@ Class PurchaseUi {
 			'post-line' => $eLine['id'],
 			'post-from' => $from,
 			'post-unshare' => '1',
-		]) : NULL;
+		] + $this->getAjaxOrigin()) : NULL;
 
 		if($share['mode'] === PurchaseLib::SHARE_GOOD) {
 
@@ -920,7 +942,7 @@ Class PurchaseUi {
 		$h = $form->openAjax(\structure\StructureUi::urlConnected('/preaccounting/purchase:doShareLine', $eStructure), [
 			'class' => 'purchase-accounts-share',
 			'data-total' => $share['total'],
-		]);
+		] + $this->getAjaxOrigin());
 
 			$h .= $form->hidden('line', $eLine);
 			$h .= $form->hidden('from', $from);
@@ -1042,7 +1064,7 @@ Class PurchaseUi {
 
 		$h .= $form->close();
 
-		return $h;
+		return $this->getAccountFieldLabel($form).$h;
 
 	}
 
@@ -1070,6 +1092,16 @@ Class PurchaseUi {
 
 			}
 		);
+
+	}
+
+	/**
+	 * Le libellé du champ dans la carte, relié au champ que le formulaire vient de rendre. En colonnes, la tête du tableau
+	 * le nomme. Il part avec le champ, que la réponse d'un choix réécrit.
+	 */
+	private function getAccountFieldLabel(\util\FormUi $form): string {
+
+		return '<label for="'.$form->getLastFieldId().'" class="form-control-label hide-lg-up">'.s("Numéro de compte").'</label>';
 
 	}
 
@@ -1197,7 +1229,7 @@ Class PurchaseUi {
 		}
 
 		// purchase-accounts-menu borne cette liste à la largeur de l'écran
-		return \main\DesignUi::getGear($items, \invoicing\LineUi::getName($eLine['invoicing'], $eLine), 'btn-sm', listClass: 'purchase-accounts-menu');
+		return \main\DesignUi::getGear($items, \invoicing\LineUi::getName($eLine['invoicing'], $eLine), 'btn-sm', listClass: 'purchase-accounts-menu', rowMenu: TRUE);
 
 	}
 

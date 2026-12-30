@@ -181,7 +181,7 @@ class BalanceFixtureTest extends SubscriptionFixtureTest {
 			'side' => $data->side,
 			'hasDates' => $data->hasDates,
 			'notify' => $data->notify,
-			'body' => new ContractUi()->archive($data->e, $data->open, $data->side, $data->hasDates, $data->notify)->body
+			'body' => new ContractUi()->archive($data->e, $data->open, $data->side, $data->serving, $data->hasDates, $data->notify)->body
 		];
 
 	}

@@ -14,7 +14,8 @@ namespace structure;
  * Il existe en production comme en dev, invisible du produit par la constante (lot 6.2a), et il ne
  * change que par ce fichier : `check()` compare la base à `DECOR` et nomme chaque écart, `apply()`
  * amène la base à `DECOR` depuis n'importe quel état et se rejoue sans rien écrire quand tout est en
- * place. Le script `structure/fixture` porte les deux.
+ * place. Le script `structure/fixture` porte les deux. `apply()` remet aussi les vues des comptes au
+ * défaut du schéma, dont `checkUsers()` nomme les écarts à part.
  *
  * Tout passe par les Lib, comme depuis l'écran : le décor doit se comporter comme une structure
  * réelle, et une écriture directe poserait un état que le produit ne sait pas fabriquer. Ce que
@@ -31,9 +32,9 @@ namespace structure;
  * Ce qu'`apply()` ne redresse pas, faute de geste du produit pour le faire : le type d'une structure
  * hors du passage en ferme projet, sa catégorie, son pays une fois vérifié, des données légales sur
  * une structure qui n'en déclare pas, une structure fermée à rouvrir pour de bon, une comptabilité ou un
- * exercice en trop, une pièce ou un compte du plan qui s'écarte de sa déclaration, un compte qui a
- * reçu un moyen de connexion. `check()` les nomme, et le script refuse de conclure tant qu'ils
- * restent.
+ * exercice en trop, une pièce ou un compte du plan qui s'écarte de sa déclaration, un rôle que `DECOR`
+ * donne à un membre et que la structure n'a plus sous le `fqn` ou le nom de sa création, un compte qui a
+ * reçu un moyen de connexion. `check()` les nomme, et le script refuse de conclure tant qu'ils restent.
  *
  * Ajouter une structure au décor : `base/structure/CLAUDE.md`.
  */
@@ -83,8 +84,10 @@ class FixtureLib {
 	const AUTHOR = 'decor.f1.admin@example.org';
 
 	/**
-	 * Les rôles sans `fqn`, que `RoleLib::createForStructure()` pose sur une ferme et qui ne se
-	 * distinguent que par leurs droits : leur nom est traduit, il ne se compare pas.
+	 * Les rôles sans `fqn`, que `RoleLib::getCreateCollection()` pose sur une ferme. Ils se reconnaissent
+	 * au nom de leur création (`getRole()`), unique dans la structure, jamais à leurs droits : un droit
+	 * changé ferait prendre un rôle pour un autre, et déplacer un membre. Le nom passe par `s()`, mais la
+	 * langue est la même pour tout processus, écran ou script (`main/Lime.s.php`).
 	 */
 	const ROLE_PLANNING = 'planning';
 	const ROLE_ACCOUNTANT = 'accountant';
@@ -145,9 +148,8 @@ class FixtureLib {
 	 * - `features` : les fonctionnalités vérifiées. `hasEnableBanking` y est à FALSE partout, et
 	 *   `hasPdp` partout sauf sur F3, parce que les crons d'e-facturation et de banque visitent toute
 	 *   structure qui les porte, décor compris. F3 tient le rôle de la structure sur la PA sans
-	 *   comptabilité, que demandent les tests de la file (`pdp/test/Queue.t.php`,
-	 *   `invoicing/test/Queue.t.php`) ; elle n'a aucun partenaire, et ces crons sautent une
-	 *   structure sans partenaire valide ;
+	 *   comptabilité, que demande le test de la file (`invoicing/test/Queue.t.php`) ; elle n'a
+	 *   aucun partenaire, et ces crons sautent une structure sans partenaire valide ;
 	 * - `legal` : les données légales saisies sur l'écran de la structure, ou NULL pour les laisser
 	 *   vides. Le pays y figure parce que l'écran le demande avec elles, et qu'il ne se change plus une
 	 *   fois vérifié ;
@@ -214,11 +216,11 @@ class FixtureLib {
 				'decor.f1.observateur@example.org' => self::ROLE_OBSERVER,
 			],
 			'ghosts' => [],
-			'affiliations' => [self::G3 => TRUE],
+			'affiliations' => [self::G3 => TRUE, self::G4 => TRUE],
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasShops' => TRUE, 'hasSales' => TRUE, 'hasInvoices' => TRUE, 'hasPurchases' => TRUE,
+				'sequence' => TRUE, 'hasShops' => TRUE, 'hasSales' => TRUE, 'hasInvoices' => TRUE, 'hasPurchases' => TRUE,
 				'hasCultivations' => TRUE, 'hasStock' => TRUE, 'hasWallet' => TRUE,
 				'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
 				'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
@@ -303,7 +305,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasSales' => TRUE, 'hasInvoices' => TRUE,
+				'sequence' => TRUE, 'hasSales' => TRUE, 'hasInvoices' => TRUE,
 				'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
 				'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
@@ -375,7 +377,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => FALSE, 'hasPdp' => TRUE, 'hasEnableBanking' => FALSE,
+				'sequence' => TRUE, 'hasAccounting' => FALSE, 'hasPdp' => TRUE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [],
 			'database' => TRUE,
@@ -501,7 +503,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
+				'sequence' => TRUE, 'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [],
 			'database' => TRUE,
@@ -540,7 +542,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
+				'sequence' => TRUE, 'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
 				'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			// Un exercice écrit puis clos, et le suivant ouvert sur son à-nouveau. Le résultat de 2025,
@@ -630,6 +632,8 @@ class FixtureLib {
 			'members' => [
 				'decor.c.admin@example.org' => 'admin',
 				'decor.c.lecteur@example.org' => 'admin',
+				'decor.f1.admin@example.org' => 'member',
+				'decor.f2.admin@example.org' => 'advisor',
 			],
 			'ghosts' => [],
 			'affiliations' => [],
@@ -753,7 +757,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
+				'sequence' => TRUE, 'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [],
 			'database' => TRUE,
@@ -782,7 +786,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
+				'sequence' => TRUE, 'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
 				'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [
@@ -835,7 +839,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
+				'sequence' => TRUE, 'hasAccounting' => TRUE, 'hasFinancialYears' => TRUE,
 				'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [
@@ -888,7 +892,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
+				'sequence' => TRUE, 'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [],
 			'database' => TRUE,
@@ -917,7 +921,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
+				'sequence' => TRUE, 'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [],
 			'database' => TRUE,
@@ -946,7 +950,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
+				'sequence' => TRUE, 'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [],
 			'database' => TRUE,
@@ -977,7 +981,7 @@ class FixtureLib {
 			'asks' => FALSE,
 			'subscription' => TRUE,
 			'features' => [
-				'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
+				'sequence' => TRUE, 'hasAccounting' => FALSE, 'hasPdp' => FALSE, 'hasEnableBanking' => FALSE,
 			],
 			'financialYears' => [],
 			'database' => TRUE,
@@ -1141,13 +1145,15 @@ class FixtureLib {
 
 	/**
 	 * Ce que les comptes du décor portent hors de lui, nommé un par un : une adhésion à une structure
-	 * que `DECOR` ne sème pas, ou une colonne de vue ou de visite écartée de son défaut. Les tests
+	 * que `DECOR` ne sème pas, ou une colonne de vue écartée de son défaut. Les tests
 	 * lisent ces lignes, et un script ou un écran qui emprunte un compte du décor les fait bouger sans
 	 * que rien relie le rouge qui suit à sa cause. Un tableau vide veut dire que les comptes sont
 	 * restés au décor.
 	 *
 	 * Hors de `check()`, que des tests bornent aux structures qu'ils lisent : une adhésion en trop
 	 * ailleurs ne doit pas faire échouer ce qui ne la lit pas.
+	 *
+	 * `apply()` remet les colonnes, et laisse l'adhésion en trop : elle tient à une structure hors du décor.
 	 *
 	 * @return string[]
 	 */
@@ -1157,22 +1163,7 @@ class FixtureLib {
 
 			$gaps = [];
 
-			$properties = array_values(array_filter(
-				Member::model()->getProperties(),
-				fn(string $property) => (str_starts_with($property, 'view') or $property === 'visitedAt')
-			));
-
-			$cMember = Member::model()
-				->select([
-					'id', 'structure',
-					'user' => ['email'],
-					...$properties
-				])
-				->whereUser('IN', self::getUsers())
-				->sort('id')
-				->getCollection();
-
-			foreach($cMember as $eMember) {
+			foreach(self::getUserMembers() as $eMember) {
 
 				$label = 'le compte '.$eMember['user']['email'];
 				$structure = $eMember['structure']['id'];
@@ -1182,13 +1173,10 @@ class FixtureLib {
 					continue;
 				}
 
-				$propertiesChanged = array_filter(
-					$properties,
-					fn(string $property) => self::isMemberDefault($property, $eMember[$property]) === FALSE
-				);
+				$properties = self::getMemberGaps($eMember);
 
-				if($propertiesChanged !== []) {
-					$gaps[] = $label.' porte sur la structure '.$structure.' (structureMember '.$eMember['id'].') '.implode(', ', $propertiesChanged).' hors de leur défaut';
+				if($properties !== []) {
+					$gaps[] = $label.' porte sur la structure '.$structure.' (structureMember '.$eMember['id'].') '.implode(', ', $properties).' hors de leur défaut';
 				}
 
 			}
@@ -1199,16 +1187,46 @@ class FixtureLib {
 
 	}
 
+	/**
+	 * Les colonnes de vue d'une adhésion. Sa dernière visite n'est pas du décor : une session peut ouvrir un onglet
+	 * sous un de ces comptes, et `MemberLib::visit()` la date dès la première page de structure du jour.
+	 */
+	private static function getMemberProperties(): array {
+
+		return array_values(array_filter(
+			Member::model()->getProperties(),
+			fn(string $property) => str_starts_with($property, 'view')
+		));
+
+	}
+
+	private static function getUserMembers(): \Collection {
+
+		return Member::model()
+			->select([
+				'id', 'structure',
+				'user' => ['email'],
+				...self::getMemberProperties()
+			])
+			->whereUser('IN', self::getUsers())
+			->sort('id')
+			->getCollection();
+
+	}
+
+	private static function getMemberGaps(Member $eMember): array {
+
+		return array_values(array_filter(
+			self::getMemberProperties(),
+			fn(string $property) => self::isMemberDefault($property, $eMember[$property]) === FALSE
+		));
+
+	}
+
 	private static function isMemberDefault(string $property, mixed $value): bool {
 
 		// `MemberLib::create()` écrit les colonnes de Séries d'une adhésion neuve, et ce script refait les adhésions par lui
 		if($property === 'viewSeriesColumns' and $value === Member::SERIES_COLUMNS_CREATE) {
-			return TRUE;
-		}
-
-		// Ces défauts ont changé pour une adhésion neuve seulement : les adhésions déjà posées ont gardé l'ancien
-		// (migration/2026-11-30-recoltes-par-espece.md, migration/2026-12-07-assolement-dense-par-defaut.md)
-		if(($property === 'viewPlanningHarvestEntry' and $value === Member::SERIES) or ($property === 'viewSoilDensity' and $value === Member::LARGE)) {
 			return TRUE;
 		}
 
@@ -1257,12 +1275,18 @@ class FixtureLib {
 				$decor = self::DECOR[$id];
 
 				self::applyProfile($eStructure, $decor);
-				self::applyMembers($eStructure, $decor, $cUser);
+
+				$cRoleCreate = self::getRoles($eStructure, $decor);
+
+				self::applyRoles($cRoleCreate);
+				self::applyMembers($eStructure, $cRoleCreate, $decor, $cUser);
 				self::applyAccounting($eStructure, $decor);
 				self::applyFeatures($eStructure, $decor);
 				self::applySubscription($eStructure, $decor);
 
 			}
+
+			self::applyViews();
 
 			// Après tous les membres : le compte qui rattache une ferme doit déjà être membre du groupe.
 			foreach(self::ORDER as $id) {
@@ -1402,24 +1426,81 @@ class FixtureLib {
 	}
 
 	/**
-	 * Le rôle que désigne une clé de `DECOR` : son `fqn` quand il en a un, ses droits sinon.
+	 * Les rôles que la création pose sur la structure, avec tous leurs droits. `eRole` porte celui de la
+	 * base, reconnu à son `fqn`, ou à son nom quand il n'en a pas, et vide quand elle ne l'a plus. Un rôle
+	 * ajouté à la main n'y figure pas.
+	 *
+	 * Le type est celui de `DECOR` : changé en base, il ne fait pas dire absents des rôles présents.
 	 */
-	private static function getRole(Structure $eStructure, string $key): Role {
+	private static function getRoles(Structure $eStructure, array $decor): \Collection {
 
-		$matcher = match($key) {
-			self::ROLE_PLANNING => fn(Role $eRole) => ($eRole['admin'] === FALSE and $eRole['planning'] === Role::LIMITED),
-			self::ROLE_ACCOUNTANT => fn(Role $eRole) => ($eRole['admin'] === FALSE and $eRole['accounting'] === Role::FULL),
-			self::ROLE_OBSERVER => fn(Role $eRole) => ($eRole['admin'] === FALSE and $eRole['productionAnalyze'] === TRUE and $eRole['planning'] === Role::DENIED),
-			default => fn(Role $eRole) => $eRole['fqn'] === $key,
-		};
-
-		return Role::model()
+		$cRole = Role::model()
 			->select(Role::getSelection())
 			->whereStructure($eStructure)
-			->sort(['id' => SORT_ASC])
-			->getCollection()
-			->find($matcher)
-			->first() ?? new Role();
+			->getCollection();
+
+		$cRoleCreate = RoleLib::getCreateCollection(new Structure([
+			'type' => $decor['type'],
+			'communityType' => $decor['communityType'],
+		]));
+
+		foreach($cRoleCreate as $eRoleCreate) {
+
+			foreach(['fqn', ...self::getRoleProperties()] as $property) {
+				$eRoleCreate->add([$property => Role::model()->getDefaultValue($property)]);
+			}
+
+			$eRoleCreate['eRole'] = $cRole->find(fn(Role $eRole) => (
+				$eRole['fqn'] === $eRoleCreate['fqn'] and
+				($eRole['fqn'] !== NULL or $eRole['name'] === $eRoleCreate['name'])
+			), limit: 1, default: new Role());
+
+		}
+
+		return $cRoleCreate;
+
+	}
+
+	/**
+	 * Le rôle de la base que désigne une clé de `DECOR`, parmi ceux de `getRoles()`.
+	 */
+	private static function getRole(\Collection $cRoleCreate, string $key): Role {
+
+		$name = match($key) {
+			self::ROLE_PLANNING => RoleUi::getDefaultTemporary(),
+			self::ROLE_ACCOUNTANT => RoleUi::getDefaultAccountant(),
+			self::ROLE_OBSERVER => RoleUi::getDefaultObserverProduction(),
+			default => NULL,
+		};
+
+		$eRoleCreate = $cRoleCreate->find(
+			fn(Role $eRoleCreate) => ($name === NULL) ? $eRoleCreate['fqn'] === $key : $eRoleCreate['name'] === $name,
+			limit: 1,
+			default: new Role(['eRole' => new Role()])
+		);
+
+		return $eRoleCreate['eRole'];
+
+	}
+
+	/**
+	 * Ce qui se compare d'un rôle : toutes ses colonnes sauf son identité et sa date, donc aussi un droit
+	 * ajouté plus tard.
+	 */
+	private static function getRoleProperties(): array {
+		return array_values(array_diff(Role::model()->getProperties(), ['id', 'name', 'fqn', 'structure', 'createdAt']));
+	}
+
+	/**
+	 * Les droits dont le rôle de la base s'écarte, avec la valeur que pose la création.
+	 */
+	private static function getRoleGaps(Role $eRoleCreate): array {
+
+		return array_filter(
+			$eRoleCreate->extracts(self::getRoleProperties()),
+			fn(mixed $expected, string $property) => $eRoleCreate['eRole'][$property] !== $expected,
+			ARRAY_FILTER_USE_BOTH
+		);
 
 	}
 
@@ -1483,7 +1564,7 @@ class FixtureLib {
 			$gaps[] = $label.' n\'a pas hasVat = '.var_export($decor['hasVat'], TRUE).' dans son historique au début de son premier exercice';
 		}
 
-		if($eStructure['type'] === Structure::COMMUNITY) {
+		if($decor['type'] === Structure::COMMUNITY) {
 
 			$asked = (CommunityLib::getByStructure($eStructure)['shareProduction']->get() !== 0);
 
@@ -1493,12 +1574,11 @@ class FixtureLib {
 
 		}
 
-		array_push($gaps, ...self::checkMembers($label, $eStructure, $decor));
-		array_push($gaps, ...self::checkAffiliations($label, $eStructure, $decor));
+		$cRoleCreate = self::getRoles($eStructure, $decor);
 
-		if(\communication\DiscordAccess::model()->whereStructure($eStructure)->exists()) {
-			$gaps[] = $label.' porte un accès Discord';
-		}
+		array_push($gaps, ...self::checkRoles($label, $cRoleCreate, $decor));
+		array_push($gaps, ...self::checkMembers($label, $eStructure, $cRoleCreate, $decor));
+		array_push($gaps, ...self::checkAffiliations($label, $eStructure, $decor));
 
 		if(StructureSetting::hasSubscriptionPackage() and self::notify('hasFixtureSubscription', $eStructure)[0] !== $decor['subscription']) {
 			$gaps[] = $label.' '.($decor['subscription'] ? 'ne tient pas' : 'tient').' Pilotage offert par l\'équipe sur toute la période du décor';
@@ -1617,9 +1697,50 @@ class FixtureLib {
 	}
 
 	/**
+	 * Un rôle de la création que la structure n'a plus n'est un écart que si `DECOR` le donne à un membre.
+	 *
 	 * @return string[]
 	 */
-	private static function checkMembers(string $label, Structure $eStructure, array $decor): array {
+	private static function checkRoles(string $label, \Collection $cRoleCreate, array $decor): array {
+
+		$gaps = [];
+
+		foreach($cRoleCreate as $eRoleCreate) {
+
+			$eRole = $eRoleCreate['eRole'];
+
+			if($eRole->empty()) {
+				continue;
+			}
+
+			foreach(self::getRoleGaps($eRoleCreate) as $property => $expected) {
+				$gaps[] = $label.' porte '.$property.' = '.var_export($eRole[$property], TRUE).' sur le rôle '.$eRole['name'].', attendu '.var_export($expected, TRUE);
+			}
+
+		}
+
+		$roles = array_unique(array_values($decor['members']));
+
+		if($decor['ghosts'] !== []) {
+			$roles[] = 'ghost';
+		}
+
+		foreach($roles as $role) {
+
+			if(self::getRole($cRoleCreate, $role)->empty()) {
+				$gaps[] = $label.' n\'a pas de rôle '.$role;
+			}
+
+		}
+
+		return $gaps;
+
+	}
+
+	/**
+	 * @return string[]
+	 */
+	private static function checkMembers(string $label, Structure $eStructure, \Collection $cRoleCreate, array $decor): array {
 
 		$gaps = [];
 		$found = [];
@@ -1637,7 +1758,7 @@ class FixtureLib {
 
 			if(array_key_exists($email, $decor['members']) === FALSE) {
 				$gaps[] = $label.' compte un membre en trop, '.$email;
-			} else if($eMember['role']->is(self::getRole($eStructure, $decor['members'][$email])) === FALSE) {
+			} else if($eMember['role']->is(self::getRole($cRoleCreate, $decor['members'][$email])) === FALSE) {
 				$gaps[] = $label.' donne à '.$email.' un autre rôle que '.$decor['members'][$email];
 			}
 
@@ -1653,7 +1774,7 @@ class FixtureLib {
 
 			if($eMember->empty()) {
 				$gaps[] = $label.' ne garde pas '.$email.' en fantôme';
-			} else if($eMember['status'] !== Member::OUT or $eMember['role']->is(self::getRole($eStructure, 'ghost')) === FALSE) {
+			} else if($eMember['status'] !== Member::OUT or $eMember['role']->is(self::getRole($cRoleCreate, 'ghost')) === FALSE) {
 				$gaps[] = $label.' garde '.$email.' autrement qu\'en fantôme sorti de l\'équipe';
 			}
 
@@ -2052,13 +2173,13 @@ class FixtureLib {
 		self::applyPlace($eStructure, $decor);
 		self::applyProject($eStructure, $decor);
 
-		if($eStructure['type'] === Structure::COMMUNITY) {
+		if($decor['type'] === Structure::COMMUNITY) {
 
 			$eCommunity = CommunityLib::getByStructure($eStructure);
 
 			if(($eCommunity['shareProduction']->get() !== 0) !== $decor['asks']) {
 
-				$eCommunity['shareProduction'] = \Set::fromArray($decor['asks'] ? [Community::STAFF, Community::MEMBER] : []);
+				$eCommunity['shareProduction'] = \Set::fromArray($decor['asks'] ? $eStructure->getCommunityRightAudiences('shareProduction') : []);
 
 				CommunityLib::update($eCommunity, ['shareProduction']);
 
@@ -2158,7 +2279,34 @@ class FixtureLib {
 
 	}
 
-	private static function applyMembers(Structure $eStructure, array $decor, \Collection $cUser): void {
+	private static function applyRoles(\Collection $cRoleCreate): void {
+
+		foreach($cRoleCreate as $eRoleCreate) {
+
+			$eRole = $eRoleCreate['eRole'];
+
+			if($eRole->empty()) {
+				continue;
+			}
+
+			$gaps = self::getRoleGaps($eRoleCreate);
+
+			if($gaps === []) {
+				continue;
+			}
+
+			$eRole->merge($gaps);
+
+			// Sans `build()`, qui contrôlerait une saisie : ces valeurs sont celles que la création écrit elle-même
+			RoleLib::update($eRole, array_keys($gaps));
+
+			self::write();
+
+		}
+
+	}
+
+	private static function applyMembers(Structure $eStructure, \Collection $cRoleCreate, array $decor, \Collection $cUser): void {
 
 		$cMember = self::getMembers($eStructure);
 
@@ -2185,7 +2333,7 @@ class FixtureLib {
 
 		foreach($decor['members'] as $email => $role) {
 
-			$eRole = self::getRole($eStructure, $role);
+			$eRole = self::getRole($cRoleCreate, $role);
 
 			if($eRole->empty()) {
 				throw new \Exception('La structure '.$eStructure['id'].' n\'a pas de rôle '.$role.'.');
@@ -2223,7 +2371,7 @@ class FixtureLib {
 
 		foreach($decor['ghosts'] as $email) {
 
-			$eRole = self::getRole($eStructure, 'ghost');
+			$eRole = self::getRole($cRoleCreate, 'ghost');
 
 			if($eRole->empty()) {
 				throw new \Exception('La structure '.$eStructure['id'].' n\'a pas de rôle ghost.');
@@ -2262,6 +2410,36 @@ class FixtureLib {
 	}
 
 	/**
+	 * Les vues au défaut du schéma, aussi sur une adhésion créée avant que ce défaut change.
+	 */
+	private static function applyViews(): void {
+
+		foreach(self::getUserMembers() as $eMember) {
+
+			if(array_key_exists($eMember['structure']['id'], self::DECOR) === FALSE) {
+				continue;
+			}
+
+			$properties = self::getMemberGaps($eMember);
+
+			if($properties === []) {
+				continue;
+			}
+
+			foreach($properties as $property) {
+				$eMember[$property] = Member::model()->getDefaultValue($property);
+			}
+
+			// Sans `build()`, qui contrôlerait une saisie : ces valeurs sont celles que pose le schéma
+			MemberLib::update($eMember, $properties);
+
+			self::write();
+
+		}
+
+	}
+
+	/**
 	 * La comptabilité et les exercices, par les deux gestes de l'écran d'accueil de la comptabilité :
 	 * l'activation, puis la création du premier exercice et de sa ligne d'historique de TVA
 	 * (`company/page/public.p.php`). Les exercices sont ensuite ouverts et clos par
@@ -2290,6 +2468,7 @@ class FixtureLib {
 		foreach($decor['financialYears'] as $financialYear) {
 
 			if(\financialYear\FinancialYear::model()->whereStartDate($financialYear['startDate'])->exists()) {
+				self::applyFinancialYearMode($financialYear);
 				continue;
 			}
 
@@ -2319,6 +2498,56 @@ class FixtureLib {
 		}
 
 		self::applyFinancialYearStates($eStructure, $decor);
+
+	}
+
+	/**
+	 * La tenue d'un exercice existant, rendue par le geste de modification de l'écran (doUpdate de
+	 * financialYear/page/index.p.php) : un test qui a validé sa transaction peut la laisser changée.
+	 * L'écran ne la propose que sur un exercice sans écriture, et un exercice qui en porte garde son
+	 * écart, que check() nomme.
+	 */
+	private static function applyFinancialYearMode(array $financialYear): void {
+
+		$eFinancialYear = \financialYear\FinancialYear::model()
+			->select(\financialYear\FinancialYear::getSelection())
+			->whereStartDate($financialYear['startDate'])
+			->get();
+
+		if(
+			$eFinancialYear['accountingMode'] === $financialYear['accountingMode'] and
+			$eFinancialYear['accountingType'] === $financialYear['accountingType']
+		) {
+			return;
+		}
+
+		$eFinancialYear['eOld'] = clone $eFinancialYear;
+		$eFinancialYear['nOperation'] = \journal\OperationLib::countByFinancialYear($eFinancialYear);
+
+		$properties = \financialYear\FinancialYearLib::getPropertiesUpdate()($eFinancialYear);
+
+		if(in_array('accountingMode', $properties) === FALSE) {
+			return;
+		}
+
+		// Le formulaire porte l'impôt que l'écran propose, et le refus de build() le réclame (incomeTax.required)
+		\financialYear\FinancialYearLib::proposeIncomeTax($eFinancialYear);
+
+		$input = $eFinancialYear->extracts($properties);
+		$input['accountingMode'] = $financialYear['accountingMode'];
+		$input['accountingType'] = $financialYear['accountingType'];
+
+		$fw = new \FailWatch();
+
+		$eFinancialYear->build($properties, $input);
+
+		$fw->validate();
+
+		\financialYear\FinancialYearLib::update($eFinancialYear, $properties);
+
+		$fw->validate();
+
+		self::write();
 
 	}
 
@@ -2665,9 +2894,12 @@ class FixtureLib {
 
 			$eStructureCommunity = $cStructure[$community];
 
-			// Rien de coché, pour une ferme silencieuse : `create()` borne ce choix à ce que le groupe
-			// demande, et sans choix il accorde toute la demande.
-			$rights = $share ? NULL : array_fill_keys(AffiliationLib::SHARES, []);
+			// L'accord s'écrit en entier : sans choix, `create()` laisse éteint l'accès aux données de production.
+			$rights = [];
+
+			foreach(AffiliationLib::SHARES as $right) {
+				$rights[$right] = $share ? $eStructureCommunity->askedCommunityAudiences($right) : [];
+			}
 
 			$eAffiliation = Affiliation::model()
 				->select(['id', 'shareProduction'])
@@ -2706,19 +2938,54 @@ class FixtureLib {
 
 			} else if(($eAffiliation['shareProduction']->get() !== 0) !== $share) {
 
-				$rightsGranted = [];
-
-				foreach(AffiliationLib::SHARES as $right) {
-					$rightsGranted[$right] = $share ? $eStructureCommunity->askedCommunityAudiences($right) : [];
-				}
-
-				AffiliationLib::setRights($eStructure, $eStructureCommunity, $rightsGranted);
+				AffiliationLib::setRights($eStructure, $eStructureCommunity, $rights);
 
 				self::write();
 
 			}
 
 		}
+
+	}
+
+	/**
+	 * Les trois lignes de réglage que les tests d'une structure écrivent, prises dans un ordre fixe en tête de
+	 * test : la configuration de la structure, l'historique de TVA, puis la configuration des ventes. Deux tests
+	 * qui les prennent toutes ainsi s'attendent au lieu de s'interbloquer, ce qu'ils faisaient en les prenant au
+	 * fil du cas, dans un ordre qui dépendait de ce que chacun écrivait d'abord.
+	 *
+	 * La configuration de la structure passe en premier parce qu'elle existe toujours, en une ligne : le second
+	 * test attend dessus. Sur une structure sans historique de TVA, le verrou de l'historique ne porte sur aucune
+	 * ligne, deux tests le tiendraient ensemble, et l'insertion de l'un buterait sur celui de l'autre.
+	 *
+	 * Un test qui écrit sur plusieurs structures prend d'abord les lignes de F1, puis celles des autres par identifiant
+	 * croissant, avant toute fonctionnalité, fiche de structure ou connexion de paiement : deux tests qui commencent par
+	 * des structures différentes s'interbloqueraient aussi.
+	 *
+	 * Les verrous se prennent dans la transaction du test, sans étage de plus : `getForUpdate()` la refuse
+	 * (`inCallerTransaction()`), et un étage ouvert ici ferait passer la transaction du test pour celle de
+	 * l'appelant, où un `getForUpdate()` du produit appelé hors transaction doit rester refusé.
+	 */
+	public static function lockRegimeRows(Structure $eStructure): void {
+
+		Configuration::model()
+			->select('id')
+			->whereStructure($eStructure)
+			->option('for-update')
+			->get();
+
+		ConfigurationHistory::model()
+			->select('structure')
+			->whereStructure($eStructure)
+			->whereField('IN', ['hasVat', 'vatChargeability'])
+			->option('for-update')
+			->getCollection();
+
+		\selling\Configuration::model()
+			->select('id')
+			->whereStructure($eStructure)
+			->option('for-update')
+			->get();
 
 	}
 

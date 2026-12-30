@@ -76,9 +76,9 @@ class CatalogUi {
 			$items .= '<a href="'.$url.'" class="dropdown-item">'.s("Composer un panier").'</a>';
 		}
 		if($hasCustomPrice) {
-			$items .= '<a data-ajax="/catalog/catalog:doSynchronizePrices" post-id="'.$eCatalogSelected['id'].'" data-confirm="'.s("Les prix différents des prix de base seront actualisés. Voulez-vous continuer ?").'" class="dropdown-item">'.s("Synchroniser les prix du catalogue<br/>avec les prix de base des produits").'</a>';
+			$items .= '<a data-ajax="/catalog/catalog:doSynchronizePrices" post-id="'.$eCatalogSelected['id'].'" data-confirm="'.s("Remplacer les prix personnalisés du catalogue par les prix de base des produits ?").'" class="dropdown-item">'.s("Synchroniser les prix du catalogue<br/>avec les prix de base des produits").'</a>';
 		}
-		if($eCatalogSelected->acceptDuplicate()) {
+		if($eCatalogSelected->canWrite() and $eCatalogSelected->acceptDuplicate()) {
 			$items .= '<a href="/catalog/catalog:duplicate?id='.$eCatalogSelected['id'].'" class="dropdown-item">'.s("Dupliquer le catalogue").'</a>';
 		}
 		if($eCatalogSelected->canDelete()) {
@@ -135,7 +135,7 @@ class CatalogUi {
 
 			$url = \util\HttpUi::setArgument(LIME_REQUEST, 'catalog', $eCatalog['id'], FALSE);
 
-			$tabs .= '<a href="'.$url.'" class="tab-item '.(($eCatalogSelected->notEmpty() and $eCatalogSelected->is($eCatalog)) ? 'selected' : '').'">';
+			$tabs .= '<a '.attr('href', $url).' class="tab-item '.(($eCatalogSelected->notEmpty() and $eCatalogSelected->is($eCatalog)) ? 'selected' : '').'">';
 				$tabs .= '<div>';
 					$tabs .= '<span class="tab-item-name">'.encode($eCatalog['name']).'</span> '.\main\DesignUi::getCounter($products[$eCatalog['id']] ?? 0, 'solid');
 					$tabs .= '<span class="tab-item-detail">';

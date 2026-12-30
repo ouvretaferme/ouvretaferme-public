@@ -140,6 +140,48 @@ class ApiUserActingTest extends \dev\ApiTest {
 	}
 
 	/**
+	 * Un compte banni reste actif et garde son adhésion : le bannissement refuse son jeton comme il refuse sa
+	 * reconnexion à l'écran, sous un jeton tiers comme sous le jeton officiel.
+	 */
+	public function testTokenOfABannedAccountIsRefused(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eUser = $this->getAdmin();
+
+		// Sans `BanLib::createBan()`, qui tue aussi les sessions du compte et révoque ses jetons et ses clés, hors de la
+		// transaction pour les sessions : le cas ne veut que la ligne de bannissement, annulée avec la transaction.
+		$eBan = new \user\Ban([
+			'admin' => $this->getUserApi(),
+			'reason' => 'zzTest jeton banni',
+			'ip' => NULL,
+			'user' => $eUser,
+			'until' => new \Sql('NOW() + INTERVAL 1 DAY'),
+		]);
+
+		\user\Ban::model()->insert($eBan);
+
+		if($this->assertDecorPresent(\user\BanLib::isBanned($eUser, getIp()), 'le compte du décor banni dans la transaction du cas') === FALSE) {
+			return;
+		}
+
+		foreach($this->getPersonTokens($eUser) as $token => $accessToken) {
+
+			\api\ApiSetting::$devAccessToken = $accessToken;
+			ApiUserActingProbeLib::$steps = [];
+
+			$response = $this->callApi('POST', self::ROUTE);
+
+			$this->assertEquals([403, 'user_not_allowed'], [$response['status'], $response['body'][0]['code'] ?? NULL], $token.' d\'un compte banni : refusé, '.json_encode($response['body']));
+			$this->assertEquals([], ApiUserActingProbeLib::$steps, $token.' d\'un compte banni : rien ne s\'est construit ni écrit');
+
+		}
+
+	}
+
+	/**
 	 * Une personne de l'équipe du site qui autorise une application garde par le jeton les droits de son rôle dans la
 	 * structure, jamais son rôle de plateforme (`ConnectionLib::isSuper()`, et par lui `User::isSuper()` et `MemberLib::getVisitor()`) : l'application
 	 * agirait sinon en administrateur du site, au-delà de ce que la personne a autorisé. Une clé ne le porte pas
@@ -401,9 +443,17 @@ class ApiUserActingProbeApi extends \ModuleApi {
 		return new ApiUserActingProbe();
 	}
 
-	/** Rien n'est écrit en base : l'élément se rend construit, sous l'identifiant de l'appel ou celui que la création pose. */
+	/**
+	 * Rien n'est écrit en base : l'élément se rend construit, sous l'identifiant de l'appel ou celui que la création pose.
+	 * Sans ligne à verrouiller, la relecture d'une modification ou d'une suppression se marque faite, comme
+	 * `ModuleApi::getById()` après son for-update.
+	 */
 	public function getById(\ApiData $data): \Element {
+
+		$data->lockedForUpdate = $data->lockForUpdate;
+
 		return new ApiUserActingProbe(['id' => (int)$data->get('id')]);
+
 	}
 
 	public function getPropertiesCreate(\ApiData $data): array {

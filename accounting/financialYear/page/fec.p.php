@@ -85,12 +85,15 @@ new \financialYear\ImportPage(function($data) {
 			$content = ($files['error'][$index] === UPLOAD_ERR_OK) ? file_get_contents($files['tmp_name'][$index]) : '';
 			$problems = \financialYear\ImportLib::read($data->eStructure, $eImport, $name, $content);
 
+			if($problems === []) {
+				$problems = \financialYear\ImportLib::deposit($data->eStructure, $eImport);
+			}
+
 			if($problems !== []) {
 				$data->problems[$name] = $problems;
 				continue;
 			}
 
-			\financialYear\ImportLib::create($eImport);
 			\financialYear\ImportLib::queueTreatment($data->eStructure, $eImport);
 
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_CREATE, $eImport);

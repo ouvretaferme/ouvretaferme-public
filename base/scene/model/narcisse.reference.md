@@ -46,3 +46,10 @@ Botanique : famille des amaryllidacées.
 ## Jugement à l'aveugle (lot 49, t4)
 
 3 juges sur 3 nomment le narcisse, tous sûrs. La trompette orange sur l'étoile jaune pâle et les lames gris-vert se lisent aux trois échelles. Reste faible : en silhouette, les deux fleurs superposées forment un seul bloc.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les deux fleurs se présentent par la tranche, l'étoile ne se voit pas.
+- Trait retenu : deux fleurs tournées de côté vers la caméra de la scène, six tépales en pointe, trompette à cinq pans fermée au fond ; hampes coudées ; sept rubans.
+- Triangles 59 avant, 77 après, maximum 88.
+- À savoir : au rang, l'orange prend un peu sur le jaune pâle.
+- Source : cette fiche, aucune photo mesurée.

@@ -549,8 +549,9 @@ abstract class CompositionFixtureTest extends \Test {
 	/**
 	 * Les structures qui cultivent et ont une base, dans l'ordre de leur id. Une culture se lit dans la base
 	 * de sa structure, et la base commune dit seulement qui porte des cultures
-	 * (`structureFeature.hasCultivations`). La dev n'a la base que d'une partie d'entre elles. La liste ne
-	 * dépend d'aucune structure connectée et ne change pas pendant une passe : elle se lit une fois.
+	 * (`structureFeature.hasCultivations`). La dev n'a la base que d'une partie d'entre elles, et une création
+	 * arrêtée en laisse une sans ses tables. La liste ne dépend d'aucune structure connectée et ne change pas
+	 * pendant une passe : elle se lit une fois.
 	 */
 	public static function getStructuresCultivating(): \Collection {
 
@@ -559,7 +560,16 @@ abstract class CompositionFixtureTest extends \Test {
 			->whereHasCultivations(TRUE)
 			->sort(['structure' => SORT_ASC])
 			->getColumn('structure')
-			->find(fn(\structure\Structure $eStructure) => \data\SchemaLib::hasDatabase(\structure\StructureSetting::getDatabaseName($eStructure)));
+			->find(function(\structure\Structure $eStructure): bool {
+
+				$base = \structure\StructureSetting::getDatabaseName($eStructure);
+
+				return (
+					\data\SchemaLib::hasDatabase($base) and
+					\data\SchemaLib::hasTable($base, 'seriesCultivation')
+				);
+
+			});
 
 		return self::$cStructureCultivating;
 

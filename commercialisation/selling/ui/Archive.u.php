@@ -63,10 +63,10 @@ class ArchiveUi {
 				s("Référence d'origine"),
 				s("Marché d'origine"),
 				s("Numéro de caisse"),
-				s("Numéro de suite"),
-				s("Heure de l'appareil"),
+				s("Numéro de vente sur la caisse"),
+				s("Heure de la vente sur l'appareil"),
 				s("Heure de réception"),
-				s("Porteur du service"),
+				s("Vendeur"),
 			]
 		];
 
@@ -80,12 +80,12 @@ class ArchiveUi {
 			],
 			[
 				s("Numéro de caisse"),
-				s("Numéro de suite"),
+				s("Numéro de vente sur la caisse"),
 				s("Motif"),
 				s("État"),
 				s("Référence de la vente reprise"),
-				s("Numéro de suite d'origine"),
-				s("Heure de l'appareil"),
+				s("Numéro de la vente corrigée sur la caisse"),
+				s("Heure de la vente sur l'appareil"),
 				s("Heure de réception"),
 				s("Montant TTC"),
 				s("Règlements"),
@@ -140,13 +140,18 @@ class ArchiveUi {
 				$cItem[$item['parent']]['sale']->is($eMarketDeviceSetAside['market'])
 			);
 
-			$lines[] = s("Article {parent}, {name}, quantité {number}, montant {price}, TVA {vatRate}", [
+			$values = [
 				'parent' => $item['parent'],
-				'name' => $isKnown ? $cItem[$item['parent']]['name'] : '',
 				'number' => \util\TextUi::csvNumber($item['number'] / 10000 * ($item['packaging'] ?? 10000) / 10000),
 				'price' => \util\TextUi::csvNumber($item['price'] / 100),
-				'vatRate' => $isKnown ? \util\TextUi::csvNumber($cItem[$item['parent']]['vatRate']) : '',
-			]);
+			];
+
+			$lines[] = $isKnown ?
+				s("Article {parent}, {name}, quantité {number}, montant {price}, TVA {vatRate}", $values + [
+					'name' => $cItem[$item['parent']]['name'],
+					'vatRate' => \util\TextUi::csvNumber($cItem[$item['parent']]['vatRate']),
+				]) :
+				s("Article {parent} inconnu, quantité {number}, montant {price}", $values);
 
 		}
 
@@ -193,7 +198,7 @@ class ArchiveUi {
 	public static function getClosed(string $path): string {
 
 		$h = '<div class="util-block-info">';
-			$h .= '<p>'.s("Téléchargez et générez vos archives sur Ouvretaferme.").'</p>';
+			$h .= '<p>'.s("Créez et téléchargez vos archives sur Ouvretaferme.").'</p>';
 			$h .= '<a href="'.\main\MainSetting::$productionOrigin.$path.'" class="btn btn-primary">'.s("Ouvrir les archives").'</a>';
 		$h .= '</div>';
 
@@ -207,7 +212,7 @@ class ArchiveUi {
 			$h = self::getClosed(\structure\StructureUi::urlSellingSalesArchives($eStructure));
 		} else {
 			$h = '<div class="util-block-info">';
-			$h .= '<p>'.s("Les archives de vos données de vente contiennent l'intégralité de vos ventes destinées aux clients particuliers pour lesquelles un paiement a été enregistré ou qui ont été marquées comme livrées. Elles peuvent être communiquées à l'administration fiscale en cas de contrôle ou être utilisées pour vos analyses personnelles.").'</p>';
+			$h .= '<p>'.s("Les archives contiennent vos ventes aux clients particuliers payées ou livrées. Vous pouvez les remettre à l'administration fiscale lors d'un contrôle, ou vous en servir pour vos analyses.").'</p>';
 			$h .= '</div>';
 		}
 
@@ -216,53 +221,56 @@ class ArchiveUi {
 			return $h;
 		}
 
-		$h .= '<div class="util-overflow-md">';
+		$h .= '<table class="util-table-stack util-table-stack-headed util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th class="td-min-content text-center util-table-stack-table-only">'.s("Archive").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">';
+						$h .= '<span class="util-table-stack-table-only">'.s("Début").'</span>';
+						$h .= '<span class="util-table-stack-card-only">'.s("Période").'</span>';
+						$h .= \main\DesignUi::getHeadBelow(s("Archive, date de création, SHA256"));
+					$h .= '</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Fin").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("SHA256").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Créée le").'</th>';
+					if(new Archive()->acceptRead()) {
+						$h .= '<th class="util-table-stack-table-only"></th>';
+					}
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-			$h .= '<table class="tr-even">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th class="td-min-content text-center">'.s("Archive").'</th>';
-						$h .= '<th>'.s("Début").'</th>';
-						$h .= '<th>'.s("Fin").'</th>';
-						$h .= '<th>'.s("SHA256").'</th>';
-						$h .= '<th>'.s("Généré").'</th>';
-						if(new Archive()->acceptRead()) {
-							$h .= '<th></th>';
-						}
-					$h .= '</tr>';
-				$h .= '</thead>';
+			$h .= '<tbody>';
 
-				$h .= '<tbody>';
+			foreach($cArchive as $eArchive) {
 
-				foreach($cArchive as $eArchive) {
+				$to = \util\DateUi::numeric($eArchive['to']);
 
-					$h .= '<tr>';
-						$h .= '<td class="text-center">';
-							$h .= '<span class="badge badge-reference">'.$eArchive['id'].'</span>';
+				$h .= '<tr>';
+					$h .= '<td class="text-center">';
+						$h .= '<span class="badge badge-reference">'.$eArchive['id'].'</span>';
+					$h .= '</td>';
+					$h .= '<td class="util-list-subject">';
+						$h .= \util\DateUi::numeric($eArchive['from']);
+						$h .= '<span class="util-table-stack-card-only"> '.s("au {date}", ['date' => $to]).'</span>';
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-table-only">';
+						$h .= $to;
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-below">';
+						$h .= '<span class="text-break util-annotation">'.$eArchive['sha256'].'</span>';
+					$h .= '</td>';
+					$h .= '<td>';
+						$h .= \util\DateUi::numeric($eArchive['createdAt'], \util\DateUi::DATE_HOUR_MINUTE);
+					$h .= '</td>';
+					if($eArchive->acceptRead()) {
+						$h .= '<td class="util-table-stack-action">';
+							$h .= '<a href="/selling/archives:get?id='.$eArchive['id'].'" data-ajax-download data-waiter class="btn btn-outline-primary">'.\Asset::icon('file-earmark-zip').' '.s("Télécharger").'</a>';
 						$h .= '</td>';
-						$h .= '<td>';
-							$h .= \util\DateUi::numeric($eArchive['from']);
-						$h .= '</td>';
-						$h .= '<td>';
-							$h .= \util\DateUi::numeric($eArchive['to']);
-						$h .= '</td>';
-						$h .= '<td>';
-							$h .= '<span class="sale-archive-sha256 util-annotation">'.$eArchive['sha256'].'</span>';
-						$h .= '</td>';
-						$h .= '<td>';
-							$h .= \util\DateUi::numeric($eArchive['createdAt'], \util\DateUi::DATE_HOUR_MINUTE);
-						$h .= '</td>';
-						if($eArchive->acceptRead()) {
-							$h .= '<td>';
-								$h .= '<a href="/selling/archives:get?id='.$eArchive['id'].'" data-ajax-download data-waiter class="btn btn-outline-primary">'.\Asset::icon('file-earmark-zip').' '.s("Télécharger").'</a>';
-							$h .= '</td>';
-						}
-					$h .= '</tr>';
-				}
-				$h .= '</tbody>';
-			$h .= '</table>';
-
-		$h .= '</div>';
+					}
+				$h .= '</tr>';
+			}
+			$h .= '</tbody>';
+		$h .= '</table>';
 
 		return $h;
 
@@ -287,9 +295,9 @@ class ArchiveUi {
 		])."\n\n";
 
 		$text .= s("CONTENU")."\n\n";
-		$text .= s("Le fichier {value} contient les ventes aux clients particuliers sécurisées pendant la période, les paiements reçus pour ces ventes, leurs articles et les ventes mises de côté de la période.", $file)." ".s("La date d'une transaction est celle de sa création. Une vente créée à la fin d'une période et sécurisée au début de la suivante figure donc dans l'archive de la suivante.")."\n\n";
+		$text .= s("Le fichier {value} contient les ventes aux clients particuliers sécurisées pendant la période, les paiements reçus pour ces ventes, leurs articles et les ventes mises de côté de la période.", $file)." ".s("La date d'une transaction est celle de la vente, pas celle de sa sécurisation. Une vente faite à la fin d'une période et sécurisée au début de la suivante figure donc dans l'archive de la suivante.")."\n\n";
 		$text .= s("Il est au format CSV, encodé en UTF-8, avec le point-virgule comme séparateur de champs et la virgule comme séparateur décimal. Les dates sont écrites année-mois-jour, suivies de l'heure pour la date d'une transaction.")."\n\n";
-		$text .= s("Il enchaîne quatre tableaux. Chacun s'ouvre sur une ligne de titre, puis sur une ligne qui nomme ses colonnes, dans l'ordre ci-dessous. Les trois premiers se relient par la référence de la vente, ou par celle de sa facture pour un paiement qui ne désigne pas de vente. Les transactions donnent cette référence dans la colonne Facture. Le quatrième n'entre dans aucun total, sauf une reprise, désignée par la référence de sa vente.")."\n";
+		$text .= s("Il enchaine quatre tableaux. Chacun s'ouvre sur une ligne de titre, puis sur une ligne qui nomme ses colonnes, dans l'ordre ci-dessous. Les trois premiers sont reliés par la référence de la vente, ou par celle de sa facture pour un paiement qui ne désigne pas de vente. Les transactions donnent cette référence dans la colonne Facture. Le quatrième, les ventes mises de côté, n'entre dans aucun total ; une vente reprise y donne la référence de la vente créée dans les transactions.")."\n";
 
 		foreach([$this->getCsvTransactionHeader(), $this->getCsvPaymentHeader(), $this->getCsvItemHeader(), $this->getCsvSetAsideHeader()] as [$title, $columns]) {
 
@@ -338,8 +346,8 @@ class ArchiveUi {
 	public static function p(string $property): \PropertyDescriber {
 
 		$d = \selling\Archive::model()->describer($property, [
-			'from' => s("Début des données à archiver"),
-			'to' => s("Fin des données à archiver"),
+			'from' => s("Début"),
+			'to' => s("Fin"),
 		]);
 
 		return $d;

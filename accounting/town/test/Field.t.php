@@ -405,7 +405,7 @@ class FieldTest extends \Test {
 			const paths = TownField.getEarth(field.outline).filter(({ name }) => ["road", "descent"].includes(name)).length;
 
 			// Le mutant : le tirage que fait le plan 3D, sur le même champ
-			field.field.byDefault(unadopted, { boards: [], sign: [], eye: { x: -60, y: 60, z: 60 } });
+			field.field.byDefault(unadopted);
 			const drawn = field.field.decor.elements.length;
 
 			field.dispose();
@@ -585,7 +585,8 @@ class FieldTest extends \Test {
 	/**
 	 * Au-dessus du plafond, le champ plante les variantes légères avant d'écarter les pieds : une planche garde ses pieds tant
 	 * que les variantes suffisent. Les modèles et les fruits sont alors ceux de la cuisson légère, et seulement eux : un modèle
-	 * sans variante (le chou-fleur) et un fruit sans forme légère restent pleins.
+	 * sans variante (le chou-fleur) et un fruit sans forme légère restent pleins. Un fruit tient au modèle que le champ plante, plein
+	 * ou léger (`fruit.js`), que la pose reçoit donc avec lui.
 	 */
 	public function testLightVariantsComeBeforeTheSpacing(): void {
 
@@ -594,6 +595,13 @@ class FieldTest extends \Test {
 				const field = plan({ beds: 40, planted: 40 });
 				field.series[0].cultivations[0].fqn = fqn;
 				return field;
+			};
+
+			const { place } = socle.fruit;
+			let given = null;
+			socle.fruit.place = (...pose) => {
+				given = pose.at(-1).models;
+				return place(...pose);
 			};
 
 			const mounted = (fqn, budget) => {
@@ -606,6 +614,7 @@ class FieldTest extends \Test {
 					spacing: field.frame.spacing,
 					peak: field.peak(),
 					triangles: [...crops.models.values()].map(model => model.triangles),
+					held: given === crops.models,
 					fruits: Object.fromEntries([...crops.fruitShapes].map(([name, geometry]) => [name, geometry.index ? geometry.index.count / 3 : geometry.attributes.position.count / 3]))
 				};
 				field.dispose();
@@ -652,7 +661,7 @@ class FieldTest extends \Test {
 		$this->assertTrue(count($full) > 5 and array_keys($full) === array_keys($light), 'les formes de fruits pleines et légères portent les mêmes noms');
 		$this->assertEquals([], $moved, 'formes de fruits légères qui n\'ont pas la boite de leur forme pleine, et que la scène poserait à une autre taille : garder la boite dans LIGHT de fruit.js');
 
-		// Les sept formes de LIGHT, et elles seules, changent, chacune à la moitié des triangles de sa pleine au plus : une forme
+		// Les quatorze formes de LIGHT, et elles seules, changent, chacune à la moitié des triangles de sa pleine au plus : une forme
 		// légère qui ne gagne rien prendrait sa place dans LIGHT sans libérer de pieds
 		$lightened = [];
 		$heavy = [];
@@ -666,7 +675,7 @@ class FieldTest extends \Test {
 			}
 		}
 
-		$this->assertEquals(['boule', 'courge', 'melon', 'pasteque', 'cloche', 'cylindre', 'fuseau'], $lightened, 'les formes de fruits qui changent sous light sont celles de LIGHT dans fruit.js : une forme de LIGHT qui ne change plus rien s\'allège ou sort de LIGHT et de cette liste, une forme ajoutée à LIGHT s\'ajoute à cette liste');
+		$this->assertEquals(['boule', 'courge', 'butternut', 'potimarron', 'melon', 'galia', 'oblongue', 'ovale', 'tache', 'charentais', 'pasteque', 'cloche', 'cylindre', 'fuseau'], $lightened, 'les formes de fruits qui changent sous light sont celles de LIGHT dans fruit.js : une forme de LIGHT qui ne change plus rien s\'allège ou sort de LIGHT et de cette liste, une forme ajoutée à LIGHT s\'ajoute à cette liste');
 		$this->assertEquals([], $heavy, 'formes de fruits légères au-dessus de la moitié des triangles de leur forme pleine : alléger la forme dans LIGHT de fruit.js, ou la retirer de LIGHT');
 
 		foreach(['laitue', 'poivron'] as $fqn) {
@@ -679,6 +688,7 @@ class FieldTest extends \Test {
 
 		}
 
+		$this->assertEquals([TRUE, TRUE], [$out['poivron']['full']['held'] ?? NULL, $out['poivron']['light']['held'] ?? NULL], 'les poivrons tiennent aux modèles que le champ plante, pleins puis légers : scene.js les passe à fruit.place()');
 		$this->assertTrue(($out['poivron']['light']['fruits']['cloche'] ?? PHP_INT_MAX) * 2 <= ($out['poivron']['full']['fruits']['cloche'] ?? 0), 'le poivron allégé porte des cloches de moitié moins de triangles : '.($out['poivron']['light']['fruits']['cloche'] ?? 0).' pour '.($out['poivron']['full']['fruits']['cloche'] ?? 0));
 		$this->assertEquals($out['poivron']['full']['fruits']['aubergine'] ?? NULL, $out['poivron']['light']['fruits']['aubergine'] ?? 0, 'une forme de fruit sans variante légère reste pleine');
 		$this->assertEquals($out['chou-fleur']['full']['triangles'] ?? NULL, $out['chou-fleur']['light']['triangles'] ?? [], 'le chou-fleur, sans variante, reste plein sous le plafond');
@@ -2075,17 +2085,20 @@ class FieldTest extends \Test {
 			field.dispose();
 
 			const [x, z] = TownAnimals.getHens(false);
-			// Au plus loin de leur fuite, chacune s\'écarte du centre du groupe de FLEE_REACH dans son axe (`updateHens()`)
-			const fled = TownAnimals.HENS.hens.map(([dx, dz]) => x + dx * (1 + TownAnimals.FLEE_REACH / Math.hypot(dx, dz)));
-			const west = Math.min(...fled);
-			const east = Math.max(...fled);
+
+			// Le corps de chacune, à sa place puis tout au long de sa fuite, demi-tours compris
+			const animals = new TownAnimals(THREE, { build: slug => sceneBuildModel(THREE, town, slug), material, drawnField: false, field: [], moving: true });
+			animals.scatter();
+			const [[left, , tail], [right, , beak]] = town.index.models.poule.box;
+			const across = ({ x, turn }) => [left, right].flatMap(side => [tail, beak].map(end => x + (side * Math.cos(turn) + end * Math.sin(turn)) * TownAnimals.SCALE));
+			const placed = animals.hens.flatMap(across);
+			const fled = animals.hens.flatMap(({ out, back }) => [...out.points, ...back.points]).flatMap(across);
 
 			emit({
 				gap: box.min.x - x,
 				share: (z - box.min.z) / (box.max.z - box.min.z),
-				// Le bord est de la première colonne du nord, à une allée du flanc ouest du hangar (`getShelves()`)
-				west, edge: box.min.x - TownField.BAND_ALLEY * TownField.SCALE,
-				clear: east < box.min.x,
+				hangar: box.min.x - Math.max(...fled),
+				alley: Math.min(...placed) - Math.min(...fled),
 				// L\'allée de cette colonne, où passe une brouette de `BARROW_CLEAR` de large (`getAlleys()`), au milieu de la leur
 				lane: Math.min(...TownAnimals.HENS.hens.map(([dx]) => x + dx)) - (box.min.x - TownField.BAND_ALLEY * TownField.SCALE / 2),
 				barrow: TownPeople.BARROW_CLEAR,
@@ -2096,8 +2109,8 @@ class FieldTest extends \Test {
 
 		$this->assertEquals(3.2, round($result['gap'] ?? 0, 1), 'avec un plan, les poules picorent à 3,2 m du flanc ouest du hangar, comme dans la maquette');
 		$this->assertEquals(.55, round($result['share'] ?? 0, 2), 'aux 55 centièmes de sa longueur depuis le fond');
-		$this->assertTrue(($result['west'] ?? -INF) > ($result['edge'] ?? INF), 'égaillées, elles restent dans l\'allée entre le hangar et la première colonne du nord ('.round($result['west'] ?? 0, 2).' contre '.round($result['edge'] ?? 0, 2).')');
-		$this->assertTrue($result['clear'] ?? FALSE, 'sans entrer dans le hangar');
+		$this->assertTrue(($result['hangar'] ?? 0) > 0, 'égaillées, elles n\'entrent pas dans le hangar, demi-tours compris : au plus près à '.round($result['hangar'] ?? 0, 2).' m de son mur');
+		$this->assertTrue(($result['alley'] ?? INF) < .1, 'et leur fuite ne prend pas plus que leur place sur l\'allée des brouettes : '.round($result['alley'] ?? 0, 2).' m');
 		$this->assertTrue(($result['lane'] ?? 0) >= ($result['barrow'] ?? INF), 'à leur place, aucune n\'est sur le passage d\'une brouette dans cette allée (au plus près à '.round($result['lane'] ?? 0, 2).' m de son axe)');
 		$this->assertEquals($result['at'] ?? NULL, $result['plateau'] ?? [], 'sans plan, elles gardent leur place sur le plateau');
 
@@ -2420,7 +2433,7 @@ class FieldTest extends \Test {
 				// Un nom de culture sans modèle se peint sur un canevas, qui ne sert ici qu\'à ne pas lever
 				const canvas = () => ({ width: 0, height: 0, getContext: () => ({ measureText: text => ({ width: text.length * 40 }), strokeText: () => {}, fillText: () => {} }) });
 
-				const files = ["base/scene/static/js/loader.js", "base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneDecorDefault.js", "accounting/town/static/js/town.js", "accounting/town/static/js/townVehicles.js", "accounting/town/static/js/townCurves.js", "accounting/town/static/js/townMotion.js", "accounting/town/static/js/townPeople.js", "accounting/town/static/js/townField.js", "accounting/town/static/js/townSeason.js", "accounting/town/static/js/townAnimals.js", "accounting/town/static/js/townDecor.js"];
+				const files = ["base/scene/static/js/loader.js", "base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneDecorDefault.js", "production/map/static/js/sceneGait.js", "accounting/town/static/js/town.js", "accounting/town/static/js/townVehicles.js", "accounting/town/static/js/townCurves.js", "accounting/town/static/js/townMotion.js", "accounting/town/static/js/townPeople.js", "accounting/town/static/js/townField.js", "accounting/town/static/js/townSeason.js", "accounting/town/static/js/townAnimals.js", "accounting/town/static/js/townDecor.js"];
 				const source = files.map(file => read(file).toString("utf8")).join("\n");
 				const context = vm.createContext({ window: {}, document: { addEventListener: () => {}, createElement: canvas }, console, clearTimeout, structuredClone, matchMedia: () => ({ matches: false }) });
 				const { SceneLoader, TownWalls, TownScene, TownField, TownHarvest, TownRoads, TownMotion, TownVehicles, TownPeople, TownStall, TownSales, TownTreasuryCurve, TownResultCurve, TownAnimals, ScenePlanGeometry, ScenePlanLand, MapSceneDecor } = vm.runInContext(source + "\n;({ SceneLoader, TownWalls, TownScene, TownField, TownHarvest, TownRoads, TownMotion, TownVehicles, TownPeople, TownStall, TownSales, TownTreasuryCurve, TownResultCurve, TownAnimals, ScenePlanGeometry, ScenePlanLand, MapSceneDecor })", context);

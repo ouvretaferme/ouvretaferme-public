@@ -90,10 +90,11 @@ class OperationDeletedTest extends RegisterFixtureTest {
 			'Cash::deletedSale' => [Cash::SELL_SALE, 20.0],
 			'Cash::deletedCreditNote' => [Cash::SELL_SALE, -20.0],
 			'Cash::deletedInvoice' => [Cash::SELL_INVOICE, 20.0],
+			'Cash::deletedPayment' => [Cash::INVOICING, 20.0],
 			'Cash::deleted' => [Cash::SELL_MANUAL, 20.0],
 		] as $success => [$source, $amount]) {
 
-			$eSale = $this->createSale(abs($amount), \Clock::date(), withPayment: FALSE);
+			$eSale = $this->createSale(abs($amount), \Clock::date(), withPayment: ($source === Cash::INVOICING));
 
 			if($amount < 0) {
 				$eSale['priceExcludingVat'] = -1 * abs($eSale['priceExcludingVat']);
@@ -126,6 +127,16 @@ class OperationDeletedTest extends RegisterFixtureTest {
 				\selling\InvoiceLib::create($eInvoice);
 
 				$eCash['invoice'] = \selling\InvoiceLib::getById($eInvoice['id']);
+
+			} else if($source === Cash::INVOICING) {
+
+				$eCash['invoicing'] = new \invoicing\Invoicing(['direction' => \invoicing\Invoicing::IN, 'type' => 380, 'hasVat' => FALSE]);
+
+				// Le message ne lit que la présence du règlement, pris ici sur une vente
+				$eCash['payment'] = \payment\Payment::model()
+					->select(\payment\Payment::getSelection())
+					->whereSale($eSale)
+					->get();
 
 			}
 

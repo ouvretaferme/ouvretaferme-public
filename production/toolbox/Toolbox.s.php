@@ -8,6 +8,12 @@ class ToolboxSetting extends \Settings {
 	 * valeurs, qui le nomme partout, dans les outils d'une structure (`structure\Feature.hasToolbox`)
 	 * comme dans ceux qu'une personne épingle à son menu (`structure\Member.viewToolboxFavorites`).
 	 * L'ordre de `TOOLS` est celui des cartes de la Boite à outils.
+	 *
+	 * Le registre phytosanitaire a quitté la Boite pour l'onglet Ferme du menu (demande du 18/12/2026) : il n'est plus
+	 * dans `TOOLS`, ni carte, ni favori, et `TOOL_TREATMENT` reste le nom de sa page, que lisent les statistiques
+	 * (`admin\StatisticToolLib`), `Feature.hasToolbox` et le raccourci d'accueil (`toolbox\DashboardLib`). Le catalogue
+	 * E-Phy l'a suivi dans l'onglet Produits du registre (demande du 19/12/2026), sous les mêmes conditions :
+	 * `TOOL_CATALOG` nomme encore l'outil de la communauté et son raccourci d'accueil.
 	 */
 	const TOOL_RAIN = 'rain';
 	const TOOL_BASKET = 'basket';
@@ -22,9 +28,7 @@ class ToolboxSetting extends \Settings {
 	const TOOLS = [
 		self::TOOL_RAIN,
 		self::TOOL_BASKET,
-		self::TOOL_TREATMENT,
 		self::TOOL_DENSITY,
-		self::TOOL_CATALOG,
 		self::TOOL_MAINTENANCE,
 		self::TOOL_WATER,
 		self::TOOL_FERTILIZATION,

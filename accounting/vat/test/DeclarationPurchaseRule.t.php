@@ -6,7 +6,8 @@ namespace vat;
  * (DeclarationPurchaseLib::getRight(), getTaken(), getRemainingRatio()).
  *
  * Chaque date attendue se lit dans le texte qui fixe la branche, cité sur le cas : article 269 du CGI, 2-a et 2-c,
- * article 271 du CGI, I-2, article 242 nonies A de l'annexe II au CGI, I, 10°, BR-CL-06 et BR-FR-08. Les montants sont
+ * article 271 du CGI, I-2, article 242 nonies A de l'annexe II au CGI, I, 10°, BR-CL-06 et BR-FR-08. Au 1er janvier
+ * 2027, les mêmes dates se lisent dans CIBS, art. L214-2 ; CIBS, art. L214-6 ; CIBS, art. L222-2. Les montants sont
  * posés à la main.
  *
  * Test purement unitaire : les factures sont fabriquées en mémoire, aucune connexion à la base n'est ouverte.

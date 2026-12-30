@@ -5,6 +5,10 @@ new Page(function($data) {
 
 		$data->eUser = \user\UserLib::getNew();
 
+		// Le code de campagne du lien de création du compte, que le choix du rôle et le formulaire
+		// reportent jusqu'à l'envoi, qui l'écrit sur le compte (`SignUpLib::createBasic()`).
+		$data->source = \user\User::filterSource(GET('source', '?string') ?? POST('source', '?string'));
+
 		$data->chooseRole = TRUE;
 
 		switch($data->__page['name']) {
@@ -75,17 +79,23 @@ new Page(function($data) {
 
 		$redirect = \main\OutsideLib::getReturn(POST('redirect', '?string'), Lime::getHostUrl());
 
+		$eInvite = post_exists('invite') ? \structure\InviteLib::getByKey(POST('invite')) : new \structure\Invite();
+
+		if($eInvite->isNetworkMember()) {
+			\structure\InviteLib::prepareSignUp($eInvite, $data->eUser);
+		}
+
 		user\SignUpLib::createBasic($data->eUser, $_POST);
 
-		if(post_exists('invite')) {
-			$eInvite = \structure\InviteLib::getByKey(POST('invite'));
-			if($eInvite->notEmpty()) {
-				if($eInvite->isAmapProducer()) {
-					$redirect = $eInvite->getLink();
-				} else {
-					\structure\InviteLib::accept($eInvite, $data->eUser);
-				}
+		if($eInvite->notEmpty()) {
+
+			// L'invitation d'un producteur d'AMAP et celle d'un réseau demandent quelle ferme y entre : le compte neuf y revient.
+			if($eInvite->isAmapProducer() or $eInvite->isNetworkMember()) {
+				$redirect = $eInvite->getLink();
+			} else {
+				\structure\InviteLib::accept($eInvite, $data->eUser, signedUp: TRUE);
 			}
+
 		}
 
 		user\ConnectionLib::logInUser($data->eUser, POST('remember', 'bool'));

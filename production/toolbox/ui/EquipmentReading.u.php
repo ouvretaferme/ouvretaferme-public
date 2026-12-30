@@ -17,7 +17,7 @@ class EquipmentReadingUi {
 		$items .= '<div class="dropdown-divider"></div>';
 		$items .= '<a data-ajax="/toolbox/equipmentReading:doDelete" post-structure="'.$eEquipmentReading['structure']['id'].'" post-id="'.$eEquipmentReading['id'].'" class="dropdown-item" '.attr('data-confirm', s("Supprimer ce relevé du compteur ?")).'>'.s("Supprimer le relevé").'</a>';
 
-		return \main\DesignUi::getGear($items, s("Relevé du compteur"), 'btn-sm');
+		return \main\DesignUi::getGear($items, s("Relevé du compteur"), 'btn-sm', rowMenu: TRUE);
 
 	}
 
@@ -153,9 +153,9 @@ class EquipmentReadingUi {
 		];
 
 		if($eEquipmentReading['date'] < $eEquipmentReadingNew['date']) {
-			return s("Le compteur était à {value} le {date}. Si ce relevé était faux, corrigez-le dans l'historique. Enregistrer quand même {valueNew} le {dateNew} ?", $arguments);
+			return s("Le compteur était à {value} le {date}. Si le relevé du {date} était faux, corrigez-le dans l'historique. Enregistrer quand même {valueNew} le {dateNew} ?", $arguments);
 		} else {
-			return s("Le compteur n'était qu'à {value} le {date}, après ce relevé. Si ce relevé du {date} était faux, corrigez-le dans l'historique. Enregistrer quand même {valueNew} le {dateNew} ?", $arguments);
+			return s("Le compteur n'était qu'à {value} le {date}, après le {dateNew}. Si le relevé du {date} était faux, corrigez-le dans l'historique. Enregistrer quand même {valueNew} le {dateNew} ?", $arguments);
 		}
 
 	}

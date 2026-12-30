@@ -88,7 +88,7 @@ class WebpageUi {
 						Webpage::INACTIVE => Webpage::ACTIVE,
 					},
 					'data-confirm' => match($eWebpage['status']) {
-						Webpage::ACTIVE => s("La page deviendra inaccessible au public, voulez-vous continuer ?"),
+						Webpage::ACTIVE => s("Mettre hors ligne la page ? Elle ne sera plus accessible au public."),
 						Webpage::INACTIVE => NULL,
 					}
 				], $eWebpage['status'] === Webpage::ACTIVE, s("En ligne"), s("Hors ligne")).'</div>';
@@ -117,7 +117,7 @@ class WebpageUi {
 			$submit = $form->submit(s("Modifier la page"));
 			// La suppression de la roue du bureau, rendue ici pour le seul téléphone, où la roue part.
 			if($eWebpage->assertDelete()) {
-				$submit = \main\DesignUi::getActionBar($submit, '<a data-ajax="/website/webpage:doDelete" post-structure="'.$eWebpage['structure']['id'].'" post-id="'.$eWebpage['id'].'" class="btn btn-outline-primary hide-md-up" data-confirm="'.s("La page ainsi que toutes les données qui s'y trouvent seront supprimées, êtes-vous sûr de vouloir continuer ?").'">'.s("Supprimer").'</a>');
+				$submit = \main\DesignUi::getActionBar($submit, '<a data-ajax="/website/webpage:doDelete" post-structure="'.$eWebpage['structure']['id'].'" post-id="'.$eWebpage['id'].'" class="btn btn-outline-primary hide-md-up" data-confirm="'.s("Supprimer définitivement la page et son contenu ?").'">'.s("Supprimer").'</a>');
 			}
 
 			$h .= $form->group(
@@ -181,10 +181,6 @@ class WebpageUi {
 		$h .= $form->openAjax('/website/webpage:doUpdateContent', ['id' => 'webpage-update-content']);
 
 			$h .= \main\DesignUi::getTitle(NULL, '<div class="website-update-content-title">'.encode($eWebpage['title']).'</div>', '<a href="'.WebsiteUi::url($eWebpage['website']['eWebsiteDomain'], '/'.$eWebpage['url']).'" class="btn btn-outline-primary" target="_blank">'.s("Consulter la page").'</a>', 'mb-2');
-
-			if($eWebpage['content'] === NULL) {
-				$h .= \main\DesignUi::getCallout('info', s("L'éditeur de texte vous permet de rédiger le contenu de cette page en ajoutant des textes et des photos."));
-			}
 
 			$h .= $form->hidden('structure', $eWebpage['structure']);
 			$h .= $form->hidden('id', $eWebpage['id']);

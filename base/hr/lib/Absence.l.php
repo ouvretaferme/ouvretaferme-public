@@ -33,11 +33,11 @@ class AbsenceLib extends AbsenceCrud {
 	/**
 	 * Une borne d'absence en date et heure, depuis les morceaux du formulaire. Une absence à la journée commence
 	 * le matin ou à midi et finit à midi ou le soir ; une absence à l'heure prend l'heure saisie. Rend NULL
-	 * quand un morceau manque, que le contrôle de la borne refuse.
+	 * quand un morceau manque ou n'est pas un texte, que le contrôle de la borne refuse.
 	 */
-	public static function compose(?string $unit, ?string $date, ?string $half, ?string $time, bool $start): ?string {
+	public static function compose(?string $unit, mixed $date, mixed $half, mixed $time, bool $start): ?string {
 
-		if($date === NULL or $date === '') {
+		if(is_string($date) === FALSE or $date === '') {
 			return NULL;
 		}
 
@@ -47,7 +47,7 @@ class AbsenceLib extends AbsenceCrud {
 				'morning' => $start ? self::DAY_START : self::NOON,
 				default => $start ? self::DAY_START : self::DAY_END
 			},
-			Absence::HOUR => ($time === NULL or $time === '') ? NULL : $date.' '.$time.':00',
+			Absence::HOUR => (is_string($time) === FALSE or $time === '') ? NULL : $date.' '.$time.':00',
 			default => NULL
 		};
 

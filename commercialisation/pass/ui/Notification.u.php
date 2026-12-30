@@ -14,7 +14,7 @@ class NotificationUi {
 	public function getTypeName(string $type): string {
 
 		return match($type) {
-			NotificationLib::SUBSCRIPTION => s("Nouvel abonnement en boutique"),
+			NotificationLib::SUBSCRIPTION => s("Nouvel abonnement en ligne"),
 			NotificationLib::CARD_FAILED => s("Débit d'échéance refusé")
 		};
 
@@ -23,8 +23,8 @@ class NotificationUi {
 	public function getTypeDescription(string $type, \structure\Structure $eStructure): string {
 
 		return match($type) {
-			NotificationLib::SUBSCRIPTION => s("Un client s'abonne à une offre sur une boutique en ligne."),
-			NotificationLib::CARD_FAILED => s("La carte d'un abonné refuse le débit d'une échéance.")
+			NotificationLib::SUBSCRIPTION => s("Un client souscrit un abonnement en ligne."),
+			NotificationLib::CARD_FAILED => s("Le débit d'une échéance sur la carte d'un abonné n'aboutit pas.")
 		};
 
 	}
@@ -75,7 +75,7 @@ class NotificationUi {
 			return s("Finissez votre dossier chez {provider} pour encaisser l'échéance du {date} de {customer}", $values + ['provider' => encode($eNotification['content']['chargesPending'])]);
 		}
 
-		return s("La carte de {customer} refuse le débit de l'échéance du {date}", $values);
+		return s("La banque du client {customer} refuse le débit de l'échéance du {date}", $values);
 
 	}
 
@@ -95,8 +95,8 @@ class NotificationUi {
 			$values['provider'] = encode($eNotificationHead['content']['chargesPending']);
 
 			return $eNotificationHead['earlier'] ?
-				p("{value} échéance de {offer} attendait plus tôt votre dossier chez {provider}", "{value} échéances de {offer} attendaient plus tôt votre dossier chez {provider}", $number, $values) :
-				p("{value} échéance de {offer} attend votre dossier chez {provider}", "{value} échéances de {offer} attendent votre dossier chez {provider}", $number, $values);
+				p("{value} échéance non encaissée et déjà signalée sur {offer}, finissez votre dossier chez {provider}", "{value} échéances non encaissées et déjà signalées sur {offer}, finissez votre dossier chez {provider}", $number, $values) :
+				p("{value} échéance sur {offer} non encaissée, finissez votre dossier chez {provider}", "{value} échéances sur {offer} non encaissées, finissez votre dossier chez {provider}", $number, $values);
 
 		}
 
@@ -127,21 +127,25 @@ class NotificationUi {
 	}
 
 	/**
-	 * La boutique et le montant, comme une commande reçue en boutique.
+	 * La boutique et le montant, comme une commande reçue en boutique, ou le montant seul par un lien.
 	 */
 	public function getDetails(\notification\Notification $eNotification): array {
 
 		return match($eNotification['type']) {
-			NotificationLib::SUBSCRIPTION => [encode($eNotification['content']['shop']), \notification\NotificationUi::getMoney($eNotification['amount'])],
+			NotificationLib::SUBSCRIPTION => [...self::getShop($eNotification), \notification\NotificationUi::getMoney($eNotification['amount'])],
 			NotificationLib::CARD_FAILED => [encode($eNotification['content']['offer']), \notification\NotificationUi::getMoney($eNotification['amount'])]
 		};
 
 	}
 
+	private static function getShop(\notification\Notification $eNotification): array {
+		return ($eNotification['content']['shop'] === NULL) ? [] : [encode($eNotification['content']['shop'])];
+	}
+
 	public function getGroupDetails(\notification\Notification $eNotificationHead): array {
 
 		return match($eNotificationHead['type']) {
-			NotificationLib::SUBSCRIPTION => [encode($eNotificationHead['content']['shop']), \notification\NotificationUi::getMoney($eNotificationHead['amountGroup'])],
+			NotificationLib::SUBSCRIPTION => [...self::getShop($eNotificationHead), \notification\NotificationUi::getMoney($eNotificationHead['amountGroup'])],
 			NotificationLib::CARD_FAILED => [encode($eNotificationHead['content']['offer']), \notification\NotificationUi::getMoney($eNotificationHead['amountGroup'])]
 		};
 

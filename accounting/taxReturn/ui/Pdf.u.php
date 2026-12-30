@@ -40,9 +40,10 @@ class PdfUi {
 	 * L'en-tête que Puppeteer répète sur chaque page (R127). Un gabarit d'en-tête ne voit aucune feuille de
 	 * style de la page et part d'une police minuscule : tout s'y écrit en ligne, tailles comprises.
 	 *
+	 * @param array{startDate: string, endDate: string} $period Les dates que la liasse déclare (PeriodLib::getByDeposit())
 	 * @param string $generatedAt L'instant où le PDF est produit, qui sur une liasse déposée s'ajoute à la date du dépôt
 	 */
-	public function getHeader(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $form, Deposit $eDepositShown, \Collection $cDeposit, string $generatedAt): string {
+	public function getHeader(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $period, string $form, Deposit $eDepositShown, \Collection $cDeposit, string $generatedAt): string {
 
 		if($eDepositShown->notEmpty()) {
 			$state = new DepositUi()->getStateBadge($eFinancialYear, $eDepositShown, $cDeposit)[0];
@@ -52,7 +53,7 @@ class PdfUi {
 			$state = s("Brouillon arrêté");
 		}
 
-		$meta = new \financialYear\PdfUi()->getPeriod($eStructure, $eFinancialYear).' · '.s("Liasse {form}, millésime {value}", ['form' => $this->getFormNumber($form), 'value' => TaxReturnLib::FORMS[$form]['year']]);
+		$meta = new \financialYear\PdfUi()->getPeriod($eStructure, new \financialYear\FinancialYear($period)).' · '.s("Liasse {form}, millésime {value}", ['form' => $this->getFormNumber($form), 'value' => TaxReturnLib::FORMS[$form]['year']]);
 
 		$h = '<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1cm; width: 100%; margin: 0 1cm; padding-bottom: 2mm; border-bottom: 2px solid #1a1a1a; font-family: \'Open Sans\', sans-serif; font-size: 8px; color: #212529;">';
 			$h .= '<div>';

@@ -143,7 +143,7 @@ class ListUi {
 		// structure archivée dans une AMAP, partie ou sortie, y revient de même, par le bureau.
 		return \main\DesignUi::getBlockEmpty(
 			$archived ? s("Vous ne livrez plus aucune AMAP") : s("Vous ne livrez aucune AMAP"),
-			$archived ? s("Une AMAP vous fait revenir en vous réactivant ou en vous invitant de nouveau.") : self::getJoinRule().' '.s("L'AMAP apparait ensuite ici.")
+			$archived ? s("Pour livrer de nouveau une AMAP, demandez à son bureau de vous faire revenir.") : self::getJoinRule()
 		);
 
 	}
@@ -168,7 +168,7 @@ class ListUi {
 				s("Lien ou code de l'invitation"),
 				$form->inputGroup(
 					$form->text('invitation', NULL, ['placeholder' => s("Collez le lien reçu")]).
-					$form->submit(s("Continuer"))
+					$form->submit(s("Ouvrir l'invitation"))
 				)
 			);
 
@@ -187,7 +187,7 @@ class ListUi {
 	 * la même règle avec les mêmes mots.
 	 */
 	protected static function getJoinRule(): string {
-		return s("L'AMAP vous invite en vous envoyant un lien, puis vous choisissez la structure qui la livrera.");
+		return s("Une AMAP vous invite en vous envoyant un lien, puis vous choisissez la structure qui la livrera.");
 	}
 
 	/** Le logo d'une AMAP à la taille d'un `util-icon`, 2,5 rem, celle des cartes voisines. */

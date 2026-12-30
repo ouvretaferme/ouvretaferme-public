@@ -16,7 +16,9 @@ new \company\AccountingHelpPage(function($data) {
 		// et une nouvelle ne s'ouvre que sur demande. Elle vaut pour toute la structure, pas pour
 		// celui qui l'a déposée.
 		$data->eAccountingHelp = \company\AccountingHelpLib::getLastByStructure($data->eStructure);
-		$data->origin = GET('origin');
+		// Le paramètre ne peut pas s'appeler `origin` : la réécriture des écrans de structure pose son propre
+		// `origin=internal` (main/main/conf/rewrite), qui recouvre celui du lien
+		$data->origin = GET('helpOrigin');
 
 		if(
 			$data->eAccountingHelp->notEmpty() and

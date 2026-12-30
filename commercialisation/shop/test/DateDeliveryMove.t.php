@@ -94,6 +94,38 @@ class DateDeliveryMoveTest extends ShopPageFixtureTest {
 
 	}
 
+	/** Une livraison passée renvoyée par l'API avec son propre jour laisse chaque vente au sien, et un autre jour les déplace. */
+	public function testTheSameDayMovesNoSale(): void {
+
+		$eShop = $this->createShop();
+		$eDate = $this->createDate($eShop, -3);
+		$eSale = $this->createSale($eShop, $eDate);
+		$get = ['id' => $eDate['id']];
+		$dayOther = date('Y-m-d', strtotime($eDate['deliveryDate'].' + 1 day'));
+		$readDay = fn(): string => \selling\Sale::model()->whereId($eSale)->getValue('deliveredAt');
+
+		// Par le modèle : `SaleLib` donne à une vente de boutique le jour de sa date
+		\selling\Sale::model()->update($eSale, ['deliveredAt' => $dayOther]);
+
+		$read = $this->callApi('GET', 'shopDate/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: $read, get: $get);
+
+		$this->assertEquals([200, $eDate['deliveryDate']], [$response['status'], $response['body']['deliveryDate'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals($dayOther, $readDay(), 'le jour renvoyé tel quel a déplacé la vente');
+
+		// L'écran renvoie aussi le jour, `$e` portant la valeur postée
+		DateLib::update(DateLib::getById($eDate['id']), ['deliveryDate']);
+
+		$this->assertEquals($dayOther, $readDay(), 'le jour écrit à l\'identique par le Lib a déplacé la vente');
+
+		$dayNext = date('Y-m-d', strtotime('5 days'));
+		$response = $this->callApi('PUT', 'shopDate/{id}', body: ['deliveryDate' => $dayNext] + $read, get: $get);
+
+		$this->assertEquals([200, $dayNext], [$response['status'], $response['body']['deliveryDate'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals($dayNext, $readDay(), 'la vente ne suit pas le nouveau jour');
+
+	}
+
 	/** Un article libre, que `ItemLib::createCollection()` date de la livraison de sa vente. */
 	private function createItem(\selling\Sale $eSale): void {
 

@@ -1,4 +1,7 @@
 <?php
+// Le code reçu par e-mail ou par SMS ouvre le compte : le journal des erreurs ne le garde pas
+\dev\ErrorPhpLib::hideParameter('code');
+
 new Page()
 	/**
 	 * Display login form
@@ -229,24 +232,21 @@ new Page()
 	})
 	->get('loginLink', function($data) {
 
+		// Le lien s'ouvre souvent dans le navigateur par défaut du téléphone, où le compte est
+		// resté connecté alors que la session s'est perdue dans un autre, ou une seconde fois depuis
+		// l'e-mail : il mène à l'accueil, qu'il vaille encore ou non. Redirection temporaire, le même lien
+		// connectant encore une fois déconnecté
+		if(user\ConnectionLib::isLogged()) {
+			throw new RedirectAction(Lime::getHostUrl(), httpStatus: 'HTTP/1.1 302 Found');
+		}
+
 		$data->token = GET('token');
 		$data->eLoginLink = user\LoginLinkLib::getByToken($data->token);
 
-		// Le lien s'ouvre souvent dans le navigateur par défaut du téléphone, où le compte est
-		// resté connecté alors que la session s'est perdue dans un autre : il mène à l'accueil
-		if(
-			user\ConnectionLib::isLogged() and
-			$data->eLoginLink->notEmpty() and
-			$data->eLoginLink['user']->is(user\ConnectionLib::getOnline())
-		) {
-			throw new RedirectAction(Lime::getHostUrl());
-		}
-
-		if(
-			user\ConnectionLib::isLogged() or
-			$data->eLoginLink->empty()
-		) {
-			throw new NotExistsAction();
+		// Un lien qui ne connecte plus personne a sa page, qui en propose un autre. Elle ne dit rien du compte : un jeton
+		// inconnu, un compte suspendu et un lien déjà servi la rendent pareille
+		if($data->eLoginLink->empty()) {
+			throw new ViewAction($data, ':loginLinkExpired');
 		}
 
 		throw new ViewAction($data);

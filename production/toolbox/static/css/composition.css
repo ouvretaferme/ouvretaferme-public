@@ -488,7 +488,6 @@
 	.toolbox-composition-number > .toolbox-composition-number-decrease,
 	.toolbox-composition-number > .toolbox-composition-number-increase {
 		--btn-height: 2rem;
-		font-size: 0.9rem;
 	}
 
 	.toolbox-composition-cell-menu > form .input-group > * {
@@ -706,21 +705,95 @@ a.toolbox-composition-grid-plant:hover {
 }
 
 /* L'onglet « Espèces » (r48a) : l'espèce, sa quantité au panier, son prix, sa saison, sa roue et sa
-   corbeille.
-   Sous 575 px, le prix passe sous la quantité et sa piste part avec lui : `hide-xs-down` cache la
-   colonne et `hide-sm-up` le prix empilé, qui basculent au même seuil. `hide-xs-up` s'arrête à
-   450 px et laissait la ligne sans prix de 450 à 575 px. */
-.toolbox-composition-calendar-table {
-	grid-template-columns: 1fr 6rem 8rem auto auto;
-	column-gap: 1rem;
-}
+   corbeille. */
+@media (min-width: 768px) {
 
-.toolbox-composition-calendar-table .util-table-head {
-	align-items: end;
+	.toolbox-composition-calendar-table {
+		grid-template-columns: 1fr 6rem 8rem auto auto;
+		column-gap: var(--space-md);
+	}
+
+	.toolbox-composition-calendar-table > .toolbox-composition-table-head {
+		align-items: end;
+	}
+
+	/* La tête de ce tableau et celle de la Synthèse ne restent à l'écran qu'au téléphone, où elles nomment les deux
+	   rangées de chaque espèce (décidé le 2026-12-25). */
+	:is(.toolbox-composition-calendar-table, .toolbox-composition-quantities) > .toolbox-composition-table-head {
+		position: static;
+		background-color: transparent;
+	}
+
 }
 
 .toolbox-composition-calendar-table .util-table-head > * {
 	white-space: nowrap;
+}
+
+/* Au téléphone, une espèce tient en deux rangées dans les deux tableaux : son nom et sa valeur, puis ses mois et ce qui
+   les accompagne. La tête suit les mêmes places. */
+@media not all and (min-width: 768px) {
+
+	:is(.toolbox-composition-calendar-table, .toolbox-composition-quantities).util-table-stack > :is(.util-table-head, .util-table-row) {
+		align-items: baseline;
+		gap: 2px var(--space-sm);
+		padding-inline: var(--space-md);
+	}
+
+	:is(.toolbox-composition-calendar-table, .toolbox-composition-quantities).util-table-stack > .toolbox-composition-table-head {
+		padding-block: var(--space-xs);
+	}
+
+	:is(.toolbox-composition-calendar-table, .toolbox-composition-quantities).util-table-stack > :is(.util-table-head, .util-table-row) > :not(.util-list-swipe) {
+		padding: 0;
+	}
+
+	.toolbox-composition-table-head :is(.toolbox-composition-calendar-axis, .toolbox-composition-quantities-axis) {
+		margin-top: 0;
+		font-size: var(--font-size-floor);
+		font-weight: normal;
+		letter-spacing: 0;
+	}
+
+	.toolbox-composition-calendar-table.util-table-stack > :is(.util-table-head, .util-table-row) {
+		display: grid;
+		grid-template-columns: minmax(10rem, 1fr) auto auto;
+	}
+
+	.toolbox-composition-calendar-table.util-table-stack > * > :first-child {
+		grid-area: 1 / 1;
+	}
+
+	.toolbox-composition-calendar-table.util-table-stack > * > .toolbox-composition-calendar-basket {
+		grid-area: 1 / 2;
+		text-align: right;
+	}
+
+	.toolbox-composition-calendar-table.util-table-stack > * > .toolbox-composition-calendar-season {
+		grid-area: 2 / 1;
+		align-self: end;
+	}
+
+	.toolbox-composition-calendar-table.util-table-stack > * > .toolbox-composition-calendar-price {
+		grid-area: 2 / 2;
+		text-align: right;
+	}
+
+	.toolbox-composition-calendar-table.util-table-stack > .util-table-head > .toolbox-composition-calendar-price {
+		font-weight: normal;
+	}
+
+	.toolbox-composition-calendar-table.util-table-stack > .util-table-head > :empty,
+	.toolbox-composition-calendar-table.util-table-stack > .util-table-row > .toolbox-composition-species-menu {
+		grid-area: 1 / 3 / span 2;
+		align-self: center;
+	}
+
+	/* Le plateau va jusqu'au bord de l'écran, hors du retrait du rang. */
+	.toolbox-composition-calendar-table.util-table-stack > .util-table-row > .util-list-swipe {
+		grid-area: auto;
+	}
+
 }
 
 /* La roue crantée, le « + » d'une espèce nue (r76 lot 2) et la corbeille d'un rang (r59), assez
@@ -748,8 +821,6 @@ a.toolbox-composition-grid-plant:hover {
 	min-height: var(--touch-target);
 }
 
-/* La colonne du prix seulement : empilé sous la quantité, le prix passe son unité à la ligne
-   (`CompositionSpeciesUi::getGridPrice()`, r71). */
 .toolbox-composition-calendar-table .util-table-row > .toolbox-composition-calendar-price {
 	white-space: nowrap;
 }
@@ -758,14 +829,10 @@ a.toolbox-composition-grid-plant:hover {
 	font-variant-numeric: tabular-nums;
 }
 
-/* Une semaine que partagent tous les prix de la communauté se lit en tête de la colonne, qui n'a plus de
-   tête sous 576 px (`CompositionUi::getSpeciesTableAttributes()`). */
-@media (min-width: 576px) {
-
-	.toolbox-composition-species-week-shared .toolbox-composition-species-week {
-		display: none;
-	}
-
+/* Une semaine que partagent tous les prix de la communauté se lit en tête de la colonne
+   (`CompositionUi::getSpeciesTableAttributes()`). */
+.toolbox-composition-species-week-shared .toolbox-composition-species-week {
+	display: none;
 }
 
 /* Le nom ouvre « Régler une espèce » et garde le dessin d'un nom, comme dans la grille
@@ -775,10 +842,9 @@ a.toolbox-composition-species-link {
 }
 
 /* Le nom ne se coupe pas au milieu du mot (r71) : sa colonne ne descend pas sous le mot le plus long
-   (`1fr` sur la table comme dans `util-vignette`), et ce sont les colonnes `auto` qui cèdent, le prix
-   empilé passant son unité à la ligne. Avec un plancher à zéro, ces colonnes prenaient d'abord toute
-   leur largeur et le nom se coupait à 360 px (« Carot te »). Seul un mot plus long que la ligne
-   entière se coupe encore, plutôt que de déborder. */
+   (`1fr` sur la table comme dans `util-vignette`). Avec un plancher à zéro, les colonnes `auto`
+   prenaient d'abord toute leur largeur et le nom se coupait à 360 px (« Carot te »). Seul un mot plus
+   long que la ligne entière se coupe encore, plutôt que de déborder. */
 #toolbox-composition-species .util-vignette {
 	overflow-wrap: break-word;
 }
@@ -906,17 +972,6 @@ a.toolbox-composition-species-link:hover {
    premier mois de chaque trimestre, écrit sans être rogné par sa colonne. */
 @media (max-width: 575px) {
 
-	.toolbox-composition-calendar-table {
-		grid-template-columns: 1fr auto auto auto;
-		column-gap: .5rem;
-	}
-
-	/* « Par panier » passe à la ligne comme le prix empilé dessous : d'un seul tenant, sa tête tenait
-	   la colonne plus large que ce qu'elle porte, aux dépens du nom (r71). */
-	.toolbox-composition-calendar-table .util-table-head > .toolbox-composition-calendar-basket {
-		white-space: normal;
-	}
-
 	.toolbox-composition-calendar .util-bars,
 	.toolbox-composition-calendar-axis {
 		width: 5.5rem;
@@ -939,33 +994,23 @@ a.toolbox-composition-species-link:hover {
 
 }
 
-/* À 360 px, le nom le plus long d'un mot (« Concombre ») et sa vignette demandent 12 px de plus que ce
-   que laissent les autres colonnes : la saison les rend, ses trimestres restant lisibles (r71). */
-@media (max-width: 399px) {
+/* Dans le tableau des espèces, la saison a sa rangée au téléphone : les douze mois y gardent leur initiale. */
+@media not all and (min-width: 768px) {
+
+	.toolbox-composition-calendar-table .toolbox-composition-calendar {
+		display: block;
+	}
 
 	.toolbox-composition-calendar-table .toolbox-composition-calendar .util-bars,
 	.toolbox-composition-calendar-table .toolbox-composition-calendar-axis {
-		width: 4.5rem;
+		--bars: 12;
+		width: 10rem;
 	}
 
-}
-
-/* Sous 450 px, trois cibles de 44 px côte à côte prennent la place du nom : les boutons et leur écart
-   se serrent, et la cible de chacun s'arrête à mi-écart de ses voisins pour qu'aucune ne recouvre
-   l'autre. Elle garde la hauteur d'un doigt. */
-@media (max-width: 449px) {
-
-	.toolbox-composition-calendar-table .toolbox-composition-species-actions {
-		gap: 4px;
-	}
-
-	.toolbox-composition-calendar-table .toolbox-composition-species-actions > .btn {
-		padding-left: 3px;
-		padding-right: 3px;
-	}
-
-	.toolbox-composition-calendar-table .toolbox-composition-species-actions > .btn::after {
-		width: calc(100% + 4px);
+	.toolbox-composition-calendar-table .toolbox-composition-calendar-axis > span,
+	.toolbox-composition-quantities-axis > span {
+		display: flex;
+		justify-content: center;
 	}
 
 }
@@ -1319,13 +1364,30 @@ a.toolbox-composition-species-link:hover {
    les mois une et demie. Avec un nom en `1fr` seul, il prenait toute la largeur libre et poussait
    les chiffres contre le bord droit, loin du nom qu'ils chiffrent. */
 .toolbox-composition-quantities {
-	grid-template-columns: minmax(10rem, 2fr) repeat(var(--sizes), minmax(max-content, 1fr)) minmax(max-content, 1fr) minmax(10rem, 1.5fr);
 	font-variant-numeric: tabular-nums;
 }
 
-/* Une seule taille : sa colonne, sans celle de l'année, qui la répéterait. */
-.toolbox-composition-quantities.toolbox-composition-quantities-single {
-	grid-template-columns: minmax(10rem, 2fr) minmax(max-content, 1fr) minmax(10rem, 1.5fr);
+@media (min-width: 768px) {
+
+	.toolbox-composition-quantities {
+		grid-template-columns: minmax(var(--quantities-name, 10rem), 2fr) repeat(var(--sizes), minmax(var(--quantities-size, max-content), 1fr)) minmax(max-content, 1fr) minmax(10rem, 1.5fr);
+	}
+
+	/* Une seule taille : sa colonne, sans celle de l'année, qui la répéterait. */
+	.toolbox-composition-quantities.toolbox-composition-quantities-single {
+		grid-template-columns: minmax(10rem, 2fr) minmax(max-content, 1fr) minmax(10rem, 1.5fr);
+	}
+
+	/* De 768 à 991 px, le nom d'une taille passe à la ligne au lieu de pousser les mois hors de l'écran. */
+	@media not all and (min-width: 992px) {
+
+		.toolbox-composition-quantities {
+			--quantities-name: 8rem;
+			--quantities-size: min-content;
+		}
+
+	}
+
 }
 
 /* Les tailles et le total de l'année forment un groupe (r33, #110, variante A), sous un en-tête commun
@@ -1361,59 +1423,79 @@ a.toolbox-composition-species-link:hover {
 	color: var(--commercialisation);
 }
 
-/* À 767 px et moins, la colonne des mois disparaît (`hide-sm-down`) et les barres passent sous le
-   nom de l'espèce, avec leurs initiales : une largeur fixe, pour que les mois de deux espèces
-   restent l'un sous l'autre. */
-.toolbox-composition-quantities-months-under {
-	width: 10rem;
-	max-width: 100%;
-	margin: 0.25rem 0;
-}
-
-/* Les mêmes tableaux sans la colonne des mois, qui passe sous le nom (`hide-sm-down`). */
-@media (max-width: 767px) {
+/* Au téléphone, le nom et le total de l'année sur la première rangée, puis les mois et la quantité de chaque taille. Les
+   tailles se partagent ce que les mois laissent, et les mois cèdent de la place à partir de la quatrième. */
+@media not all and (min-width: 768px) {
 
 	.toolbox-composition-quantities {
-		grid-template-columns: minmax(8rem, 2fr) repeat(var(--sizes), minmax(max-content, 1fr)) minmax(max-content, 1fr);
+		--quantities-months: calc(10rem - max(0, var(--sizes) - 3) * 2.5rem);
 	}
 
-	.toolbox-composition-quantities.toolbox-composition-quantities-single {
-		grid-template-columns: minmax(8rem, 2fr) minmax(max-content, 1fr);
+	.toolbox-composition-quantities.util-table-stack > :is(.util-table-head, .util-table-row) {
+		display: flex;
+		flex-wrap: wrap;
 	}
 
-	/* La colonne des mois n'existe plus : le groupe va jusqu'au bord. */
-	.toolbox-composition-quantities-group > .toolbox-composition-quantities-group-name {
-		grid-column: 2 / -1;
+	/* Le passage à la seconde rangée. */
+	.toolbox-composition-quantities > :is(.util-table-head, .util-table-row)::before {
+		content: '';
+		order: 2;
+		flex: 0 0 100%;
+		margin-top: -2px;
+	}
+
+	.toolbox-composition-quantities.util-table-stack > * > :first-child {
+		order: 0;
+		flex: 1 1 0;
+		min-width: 0;
+	}
+
+	.toolbox-composition-quantities.util-table-stack > * > .toolbox-composition-quantities-year {
+		order: 1;
+		flex: none;
+		align-self: baseline;
+		max-width: 65%;
+		text-align: right;
+	}
+
+	/* Les kilos d'une quantité comptée à la pièce se lisent devant elle, sur la même rangée. */
+	.toolbox-composition-quantities > .util-table-row > .toolbox-composition-quantities-year:has(.util-annotation) {
+		display: flex;
+		flex-flow: row-reverse wrap;
+		align-items: baseline;
+		gap: 0 var(--space-sm);
+	}
+
+	.toolbox-composition-quantities.util-table-stack > * > .toolbox-composition-quantities-months {
+		order: 3;
+		flex: 0 0 var(--quantities-months);
+		align-self: flex-end;
+	}
+
+	/* Une taille où l'espèce n'est pas servie garde sa place, sans quoi les suivantes prendraient la sienne. */
+	.toolbox-composition-quantities.util-table-stack > * > .toolbox-composition-quantities-size {
+		display: block;
+		order: 4;
+		flex: 1 1 0;
+		min-width: 0;
+		align-self: flex-end;
+		text-align: right;
+	}
+
+	.toolbox-composition-quantities > .util-table-head > .toolbox-composition-quantities-size {
+		font-size: var(--font-size-floor);
+		font-weight: normal;
+		line-height: 1.2;
 	}
 
 }
 
-/* À 575 px et moins, restent le nom et l'année. */
-@media (max-width: 575px) {
+/* Aligné à droite, un nom de taille coupé pose son ellipse au-delà du bord : la place lui est laissée. */
+@media not all and (min-width: 992px) {
 
-	.toolbox-composition-quantities,
-	.toolbox-composition-quantities.toolbox-composition-quantities-single {
-		grid-template-columns: minmax(0, 1fr) max-content;
-	}
-
-	.toolbox-composition-quantities-size {
-		display: none;
-	}
-
-	/* L'année reste seule : plus rien à grouper, ni en-tête commun ni fond. */
-	.toolbox-composition-quantities-group {
-		display: none;
-	}
-
-	.toolbox-composition-quantities > * > .toolbox-composition-quantities-year {
-		background-image: none;
-	}
-
-	/* Sous le nom, les mois n'ont que la colonne du nom moins la vignette : à 10rem, ils y comptaient
-	   comme largeur minimum et la débordaient (lot r21). Ils prennent la largeur de la colonne, la
-	   même d'un rang à l'autre, et restent l'un sous l'autre. */
-	.toolbox-composition-quantities-months-under {
-		width: 100%;
+	.toolbox-composition-quantities-size-name {
+		padding-right: 1em;
+		margin-right: -1em;
 	}
 
 }

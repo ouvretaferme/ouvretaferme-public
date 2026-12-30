@@ -33,9 +33,19 @@ abstract class AccountingApiTest extends AccountingTest {
 
 	}
 
+	public function tearDown(): void {
+
+		parent::tearDown();
+
+		\structure\ConfigurationLib::forget($this->eStructure);
+
+	}
+
 	/**
 	 * Le régime de tous les exercices de la structure et son assujettissement. Sans `build()` : le régime d'un
 	 * exercice se choisit à son ouverture, et le cas ne veut que l'état sur lequel il joue la route.
+	 *
+	 * Sans `applyRegime()`, qui demande un exercice : un cas joue la route sur une structure qui n'en a aucun.
 	 */
 	protected function setRegime(string $accountingMode, bool $hasVat): void {
 
@@ -50,6 +60,8 @@ abstract class AccountingApiTest extends AccountingTest {
 			->whereStructure($this->eStructure)
 			->update(['hasVat' => $hasVat]);
 
+		// Le produit garde les réglages d'une structure en mémoire, comme le dit `applyRegime()`
+		\structure\ConfigurationLib::forget($this->eStructure);
 		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 
 	}
@@ -69,6 +81,43 @@ abstract class AccountingApiTest extends AccountingTest {
 		$this->assertTrue($eFinancialYear->notEmpty() and $eFinancialYear->isClosed(), 'décor : l\'exercice 2025 de la structure '.static::STRUCTURE.' est clos');
 
 		return $eFinancialYear;
+
+	}
+
+	/** Toutes les colonnes de l'élément, `updatedAt` compris quand la table en a un. */
+	protected function getRow(\Element $e): array {
+
+		$model = $e::model();
+
+		return $model->pdo()->query('SELECT * FROM '.$model->getDatabase().'.'.$model->getTable().' WHERE id = '.(int)$e['id'])->fetch(\PDO::FETCH_ASSOC);
+
+	}
+
+	/** Les écritures de la session MySQL depuis son ouverture, toutes tables confondues. */
+	private function countWrites(): int {
+
+		$rows = \financialYear\FinancialYear::model()->pdo()->query('SHOW SESSION STATUS WHERE Variable_name IN ("Com_insert", "Com_insert_select", "Com_update", "Com_update_multi", "Com_delete", "Com_delete_multi", "Com_replace", "Com_replace_select")')->fetchAll(\PDO::FETCH_KEY_PAIR);
+
+		return array_sum(array_map(intval(...), $rows));
+
+	}
+
+	/**
+	 * Renvoie l'élément tel que lu, avec ces changements. Rend la réponse, le nombre d'écritures en base de l'envoi, journal de
+	 * l'API exclu, et si la ligne est restée la même.
+	 */
+	protected function putReadCounting(string $route, \Element $e, array $changes = []): array {
+
+		$row = $this->getRow($e);
+		$writes = $this->countWrites();
+		$body = $changes + $this->callApi('GET', $route, get: ['id' => $e['id']])['body'];
+
+		// Une lecture n'écrit que l'appel et sa réponse au journal de l'API : au-delà, l'envoi a écrit autre chose
+		$writesLog = $this->countWrites() - $writes;
+
+		$response = $this->callApi('PUT', $route, $body, ['id' => $e['id']]);
+
+		return [$response, $this->countWrites() - $writes - 2 * $writesLog, $this->getRow($e) === $row];
 
 	}
 

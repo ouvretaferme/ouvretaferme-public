@@ -399,6 +399,42 @@ class DuplicateTest extends LearningFixtureTest {
 	}
 
 	/**
+	 * Le panneau « Dupliquer » s'ouvre pour la formation d'un groupe comme pour celle de l'équipe, qui n'a pas
+	 * de groupe à nommer, et envoie la copie de cette formation. Celle d'un réseau est dans `DuplicateDated.t.php`.
+	 */
+	public function testPanel(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$courses = [
+			'd\'un groupe' => $this->createCourse($this->getCommunity(self::COMMUNITY_EDUCATION), Course::PUBLISHED, Course::PRIVATE),
+			'de l\'équipe' => $this->createCourse(new \structure\Structure(), Course::PUBLISHED, Course::ACCEPTED),
+		];
+
+		foreach($courses as $owner => $eCourse) {
+
+			$data = $this->executeView('learning/course:duplicate', ['id' => (string)$eCourse['id']]);
+
+			if($this->assertDecorPresent($data instanceof \stdClass, 'la page du panneau, pour la formation '.$owner) === FALSE) {
+				continue;
+			}
+
+			$panel = new CourseUi()->duplicate($data->eCourse, $data->eCourseNew, $data->cChapter);
+
+			preg_match('~<input(?=[^>]* name="id")[^>]* value="([0-9]+)"~', $panel->body, $matches);
+
+			$this->assertTrue(str_contains($panel->dialogOpen, '/learning/course:doDuplicate'), 'le panneau de la formation '.$owner.' envoie la copie');
+			$this->assertEquals((string)$eCourse['id'], $matches[1] ?? NULL, 'de cette formation');
+
+		}
+
+	}
+
+	/**
 	 * Une formation de l'équipe ne se copie plus dans un groupe (demande du 06/10) : la
 	 * fiche ne le propose plus à l'administrateur d'un groupe, et un `community` posté à la main ne
 	 * mène plus la copie dans ce groupe. « Dupliquer » reste, dans le groupe de l'original.

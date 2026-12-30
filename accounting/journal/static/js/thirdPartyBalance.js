@@ -63,6 +63,8 @@ class JournalThirdPartyLettering {
 		fields.forEach(field => {
 			field.disabled = (account !== null && field.dataset.account !== account);
 			field.closest('tr').classList.toggle('util-tr-group-selected', field.checked);
+			// Au téléphone, un rang dont la case vient d'être grisée s'atténue comme ceux qui n'en ont pas (DesignUi::getListPressIdle()).
+			field.closest('tr').classList.toggle('util-list-press-idle', field.disabled);
 		});
 
 		fieldsAll.forEach(fieldAll => {

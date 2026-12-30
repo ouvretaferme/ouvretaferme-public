@@ -84,7 +84,7 @@ class MaskLib {
 	 * secondes là où cette lecture coûte quelques requêtes. Une structure vide (base commune) n'a aucune
 	 * valeur : seules les formes (IBAN, RIB) se masquent alors.
 	 *
-	 * Les tiers des comptes 4551 et les comptes bancaires vivent dans la base de la structure, ouverte par
+	 * Les tiers des comptes 4551, les comptes bancaires et les exercices vivent dans la base de la structure, ouverte par
 	 * l'appelant, et ne se lisent que si sa comptabilité existe : une demande d'aide ou un
 	 * document de vente se lisent sans elle.
 	 *
@@ -100,22 +100,12 @@ class MaskLib {
 
 		$eStructureMasked = \structure\StructureLib::getById($eStructure['id'], ['id', 'name', 'legalName', 'phone', 'siret', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity']);
 
-		$values[self::STRUCTURE] = [(string)$eStructureMasked['name'], (string)$eStructureMasked['legalName']];
-		$values[self::ADDRESS] = [
-			(string)$eStructureMasked['legalStreet1'],
-			(string)$eStructureMasked['legalStreet2'],
-			// Le code postal avec la ville : la ville seule peut être celle d'un fournisseur
-			$eStructureMasked['legalPostcode'].' '.$eStructureMasked['legalCity'],
-		];
+		$values[self::STRUCTURE] = [(string)$eStructureMasked['name']];
+		self::addIdentity($values, $eStructureMasked);
+
 		// Son téléphone, en plus de la forme : enregistré à l'étranger ou imprimé sans séparateur ni annonce,
 		// la forme ne le voit pas. Une adresse électronique se reconnaît toujours à son `@`.
 		$values[self::PHONE] = [(string)$eStructureMasked['phone']];
-
-		$siret = preg_replace('/\D/', '', (string)$eStructureMasked['siret']);
-
-		if(strlen($siret) >= 9) {
-			$values[self::SIREN] = [$siret, substr($siret, 0, 9)];
-		}
 
 		foreach(\structure\MemberLib::getUsersActiveByStructure($eStructureMasked) as $eUser) {
 
@@ -137,6 +127,16 @@ class MaskLib {
 				$values[self::PERSON][] = $name;
 				$values[self::PERSON][] = implode(' ', array_reverse($words));
 
+			}
+
+			// L'identité figée à la clôture : une raison sociale ou une adresse changée depuis figure encore sur les pièces anciennes
+			$cFinancialYear = \financialYear\FinancialYear::model()
+				->select(['legalName', 'siret', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity'])
+				->whereSiret('!=', NULL)
+				->getCollection();
+
+			foreach($cFinancialYear as $eFinancialYear) {
+				self::addIdentity($values, $eFinancialYear);
 			}
 
 			// Tous les comptes, désactivés compris : leur IBAN figure encore sur les pièces anciennes
@@ -174,6 +174,25 @@ class MaskLib {
 		}
 
 		return $values;
+
+	}
+
+	/** La raison sociale, l'adresse et le SIRET de la structure du jour ou d'un exercice clos. */
+	private static function addIdentity(array &$values, \structure\Structure|\financialYear\FinancialYear $e): void {
+
+		$values[self::STRUCTURE][] = (string)$e['legalName'];
+
+		$values[self::ADDRESS][] = (string)$e['legalStreet1'];
+		$values[self::ADDRESS][] = (string)$e['legalStreet2'];
+		// Le code postal avec la ville : la ville seule peut être celle d'un fournisseur
+		$values[self::ADDRESS][] = $e['legalPostcode'].' '.$e['legalCity'];
+
+		$siret = preg_replace('/\D/', '', (string)$e['siret']);
+
+		if(strlen($siret) >= 9) {
+			$values[self::SIREN][] = $siret;
+			$values[self::SIREN][] = substr($siret, 0, 9);
+		}
 
 	}
 
@@ -757,7 +776,12 @@ class MaskLib {
 	/** Sans casse, sans accents, les mots séparés d'une seule espace. */
 	private static function normalize(string $value): string {
 
-		$value = transliterator_transliterate('Any-Latin; Latin-ASCII; Lower()', $value);
+		static $transliterator = NULL;
+
+		// Gardé d'un appel à l'autre : chaque mot d'un texte passe ici, et la compilation des règles coûte plus que leur application
+		$transliterator ??= \Transliterator::create('Any-Latin; Latin-ASCII; Lower()');
+
+		$value = $transliterator->transliterate($value);
 
 		return trim(preg_replace('/[^a-z0-9]+/', ' ', $value));
 

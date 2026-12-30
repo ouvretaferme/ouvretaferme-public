@@ -54,6 +54,32 @@ class FecCashTest extends FecFixtureTest {
 
 	}
 
+	/**
+	 * Le libellé saisi au cahier est celui de l'écriture, dans les quatre régimes : le refus d'une date d'exercice clos
+	 * (`Cash::date.closed`) y fait écrire la date réelle de l'opération.
+	 */
+	public function testDescriptionIsTheLabelOfTheEntry(): void {
+
+		$description = 'Dépôt du 15/12/2025';
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) use ($description) {
+
+			$this->setRegime($accountingMode);
+
+			foreach([\cash\Cash::BANK_MANUAL => $this->getRegister()['bankAccountNumber'], \cash\Cash::BALANCE => NULL] as $source => $accountNumber) {
+
+				$eCash = $this->createCash($source, \cash\Cash::DEBIT, 20.00, ['description' => $description, 'accountNumber' => $accountNumber]);
+				$labels = array_column($this->generateCash($eCash), FecLib::FEC_COLUMN_DESCRIPTION);
+
+				$this->assertTrue(count($labels) > 0, $accountingMode.', '.$source.' : la ligne a des écritures');
+				$this->assertEquals([$description], array_values(array_unique($labels)), $accountingMode.', '.$source.' : chaque ligne porte le libellé saisi');
+
+			}
+
+		});
+
+	}
+
 	/** Un prélèvement privé d'une société : le produit exige le compte courant de l'associé avant l'import. */
 	public function testPrivate(): void {
 

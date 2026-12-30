@@ -13,7 +13,7 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 
 		return parent::getSelection() + [
 			'subscription' => Subscription::getSelection(),
-			'product' => ['name', 'vignette', 'profile', 'unit'],
+			'product' => ['name', 'status', 'vignette', 'profile', 'unit' => \product\Unit::getSelection()],
 			'distribution' => ['status', 'shopDate' => ['deliveryDate']],
 			'subscriptionNew' => ['status'],
 			'createdBy' => ['firstName', 'lastName']
@@ -74,7 +74,7 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 		}
 
 		$this->expects([
-			'subscription' => ['status', 'contract' => ['profile', 'changeDelay', 'producer' => ['status']]],
+			'subscription' => ['status', 'contract' => ['profile', 'changeDelay']],
 			'changeDeadline', 'eDistributionFirst', 'cContractProductOffered', 'eSubscriptionRequestWaiting', 'eSubscriptionRequestAccepted'
 		]);
 
@@ -86,7 +86,6 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 		return (
 			$eSubscription->acceptWrite() and
 			$eSubscription['status'] === Subscription::SIGNED and
-			$eSubscription['contract']['producer']['status'] === Producer::ACTIVE and
 			$eSubscription['contract']->acceptNewSubscription() and
 			$eSubscription['contract']['profile'] === Contract::SEASON_BASKET and
 			$this['changeDeadline'] !== NULL and
@@ -104,8 +103,22 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 	}
 
 	/**
+	 * Vrai tant que celui que le bureau a retiré en demandant cette annulation, l'adhérent ou le
+	 * producteur (`retired`), n'est pas revenu dans l'AMAP.
+	 */
+	public function isStillRetired(): bool {
+
+		$this->expects(['retired', 'subscription' => ['customer' => ['status'], 'contract' => ['producer' => ['status']]]]);
+
+		return ($this['retired'] === SubscriptionRequest::PRODUCER)
+			? $this['subscription']['contract']['producer']['status'] === Producer::ARCHIVED
+			: $this['subscription']['customer']['status'] === \selling\Customer::INACTIVE;
+
+	}
+
+	/**
 	 * La porte de l'annulation que le bureau demande au producteur en retirant l'adhérent de l'AMAP
-	 * (`CustomerLib::retire()`), lue sur ce que `SubscriptionRequestLib::prepareChange()` a posé : une
+	 * (`CustomerLib::retire()`) ou en le retirant lui (`ProducerLib::retire()`), lue sur ce que `SubscriptionRequestLib::prepareChange()` a posé : une
 	 * souscription signée, qu'aucun changement signé n'a remplacée, une distribution encore ouverte
 	 * d'où l'annulation part, et aucune demande qui attend la réponse du producteur ou la signature de
 	 * l'adhérent. Le droit est celui du bureau sur la fiche de l'adhérent, que la page vérifie.
@@ -145,7 +158,7 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 
 	/**
 	 * Une demande se retire tant que le producteur n'a pas répondu. L'annulation ne se retire pas :
-	 * c'est le bureau qui l'a demandée en retirant l'adhérent de l'AMAP, et non l'adhérent.
+	 * c'est le bureau qui l'a demandée en retirant l'adhérent ou le producteur, et non l'adhérent.
 	 */
 	public function acceptWithdraw(): bool {
 
@@ -200,8 +213,9 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 	 * marquant l'instant où la dernière distribution se ferme, et c'est cette porte que lisent les
 	 * fiches, « À traiter », les compteurs et les deux réponses.
 	 *
-	 * Un changement de formule et une annulation attendent toujours leur réponse : l'accord y dit
-	 * lui-même ce qui le retient (`distribution.closed`, `distribution.over`), et le refus rend la main.
+	 * Un changement de formule et une annulation attendent toujours leur réponse : sans distribution d'où
+	 * partir, la carte le dit et n'offre que le refus (`SubscriptionRequestUi`), et l'accord se refuse
+	 * (`distribution.closed`, `distribution.over`).
 	 */
 	public function acceptWait(): bool {
 
@@ -227,16 +241,13 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 	 */
 	public function acceptAccept(): bool {
 
-		$this->expects(['type', 'subscription' => ['contract' => ['producer' => ['status']]]]);
+		$this->expects(['type', 'subscription' => ['contract']]);
 
 		return (
 			$this->acceptAnswer() and
 			(
 				$this['type'] !== SubscriptionRequest::CHANGE or
-				(
-					$this['subscription']['contract']['producer']['status'] === Producer::ACTIVE and
-					$this['subscription']['contract']->acceptNewSubscription()
-				)
+				$this['subscription']['contract']->acceptNewSubscription()
 			)
 		);
 
@@ -260,6 +271,40 @@ class SubscriptionRequest extends SubscriptionRequestElement {
 		$this->expects(['eDistributionFirst', 'change']);
 
 		return ($this['eDistributionFirst']->notEmpty() and $this['change'] !== []);
+
+	}
+
+	/** Le contrat propose encore le produit demandé : il le porte, avec un prix, et le producteur ne l'a pas désactivé. */
+	public function isProductOffered(): bool {
+
+		$this->expects(['product', 'cContractProductOffered']);
+
+		return $this['cContractProductOffered']->offsetExists($this['product']['id']);
+
+	}
+
+	/**
+	 * Le produit demandé a quitté le contrat et peut y revenir : il est encore en vente, et le contrat reçoit encore des
+	 * produits. Resté au contrat sans prix, il n'est pas à y remettre.
+	 */
+	public function acceptProductBack(): bool {
+
+		$this->expects(['product' => ['status'], 'productsContract', 'subscription' => ['contract']]);
+
+		return (
+			in_array($this['product']['id'], $this['productsContract'], TRUE) === FALSE and
+			$this['product']['status'] === \product\Product::ACTIVE and
+			$this['subscription']['contract']->acceptUpdate()
+		);
+
+	}
+
+	/** Le contrat porte encore le produit demandé, que le producteur a désactivé. */
+	public function isProductDisabled(): bool {
+
+		$this->expects(['product', 'productsDisabled']);
+
+		return in_array($this['product']['id'], $this['productsDisabled'], TRUE);
 
 	}
 

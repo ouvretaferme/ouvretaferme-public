@@ -366,8 +366,8 @@ class SceneLoader {
 	}
 
 	/**
-	 * Un fichier statique du produit, les fichiers cuits comme le sprite des icônes d'espèces : rien n'y
-	 * est envoyé et aucune instruction ajax n'en revient, d'où une lecture directe et non `Ajax.Query`.
+	 * Un fichier statique du produit, comme les fichiers cuits : rien n'y est envoyé et aucune instruction
+	 * ajax n'en revient, d'où une lecture directe et non `Ajax.Query`.
 	 */
 	static read(url, as) {
 

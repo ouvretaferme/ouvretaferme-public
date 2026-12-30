@@ -307,7 +307,9 @@ class ClassifiedTest extends LearningFixtureTest {
 
 	/**
 	 * La durée non estimée est une valeur, pas un zéro : un module dont aucune leçon n'est estimée
-	 * et une formation sans leçon rendent `NULL`, que `CourseUi::getDuration()` ne rend pas comme un zéro.
+	 * et une formation sans leçon rendent `NULL`, que `CourseUi::getDuration()` ne rend pas comme un
+	 * zéro. Une leçon vide ne compte pas, une leçon écrite sans durée retire le total : la somme des
+	 * autres se lirait comme la durée entière.
 	 */
 	public function testDurationNotEstimated(): void {
 
@@ -333,10 +335,41 @@ class ClassifiedTest extends LearningFixtureTest {
 		$this->createLessonWritten($eChapter, 'zzTest leçon estimée', 45);
 
 		$cChapter = ChapterLib::getByCourse($eCourse);
-		$this->assertEquals(45, $cChapter->first()['minutes'], 'le module n\'additionne que ce qui est estimé');
+		$this->assertEquals(45, $cChapter->first()['minutes'], 'la leçon vide ne compte pas dans le module');
+		$this->assertEquals(45, ChapterLib::sumMinutes($cChapter), 'ni dans la formation');
+
+		CourseLib::fillCounts($cCourse);
+		$this->assertEquals(45, $cCourse->first()['minutes'], 'ni dans les compteurs de la liste');
+
+		$eChapterPartial = $this->createChapter($eCourse, 'zzTest module partiel');
+		$this->createLessonWritten($eChapterPartial, 'zzTest leçon estimée du second module', 20);
+		$this->createBlock($this->createLessonWithoutMinutes($eChapterPartial, 'zzTest leçon écrite sans durée'), \block\BlockTypeLib::STEPS, \block\BlockTypeLib::NUMBERS, 'zzTest première étape');
+
+		$cChapter = ChapterLib::getByCourse($eCourse);
+		$this->assertEquals([45, NULL], [$cChapter->first()['minutes'], $cChapter->last()['minutes']], 'une leçon écrite sans durée retire celle de son module, et de lui seul');
+		$this->assertEquals(NULL, ChapterLib::sumMinutes($cChapter), 'et celle de la formation');
+
+		CourseLib::fillCounts($cCourse);
+		$this->assertEquals(NULL, $cCourse->first()['minutes'], 'comme dans les compteurs de la liste');
 
 		$this->assertEquals('', CourseUi::getDuration(NULL), 'non estimée, la durée ne se rend pas, ni tiret ni zéro');
 		$this->assertEquals(s("{value}&nbsp;min", 45), CourseUi::getDuration(45), 'une durée estimée');
+
+	}
+
+	/**
+	 * Une formation à des dates ne dit pas la durée de ses leçons : elle se lirait comme celle de la
+	 * formation, qui dure ce que durent ses journées.
+	 */
+	public function testDurationDated(): void {
+
+		foreach([Course::ONLINE => TRUE, Course::REMOTE => FALSE, Course::ONSITE => FALSE, Course::MIXED => FALSE] as $type => $expected) {
+
+			$volume = CourseUi::getVolume(new Course(['type' => $type, 'lessons' => 3, 'minutes' => 45]));
+
+			$this->assertEquals($expected, str_contains($volume, CourseUi::getDuration(45)), $type.' : '.$volume);
+
+		}
 
 	}
 

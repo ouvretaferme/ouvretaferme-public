@@ -98,6 +98,162 @@ class ProbeDeclareRequired extends \structure\Community {
 
 }
 
+class ProbeDeclareStatic extends \structure\Community {
+
+	public static function properties(\PropertyList $l): void {
+
+		$l->property('quotationMinimum')
+			->required(static fn(\PropertyList $l): bool => $l->for === 'create')
+			->addAfterCheck('even', static fn(?int $value): bool => $value % 2 === 0);
+
+	}
+
+}
+
+class ProbeDeclareOwnObject extends \structure\Community {
+
+	public static function properties(\PropertyList $l): void {
+
+		$l->property('quotationMinimum')
+			->addAfterCheck('multiple', new ProbeMultiple(5)->getStep());
+
+	}
+
+}
+
+class ProbeMultiple {
+
+	public function __construct(private int $divisor) {}
+
+	public function getStep(): \Closure {
+		return fn(?int $value): bool => $value % $this->divisor === 0;
+	}
+
+}
+
+class ProbeDeclareOwnClass extends \dev\ErrorTrace {
+
+	public static function properties(\PropertyList $l): void {
+
+		$l->property('line')
+			->addAfterCheck('limit', ProbeLimit::getStep());
+
+	}
+
+}
+
+class ProbeLimit {
+
+	private const LIMIT = 10;
+
+	public static function getStep(): \Closure {
+		return fn(?int $value): bool => $value <= self::LIMIT;
+	}
+
+}
+
+class ProbeDeclareReplaced extends \structure\Community {
+
+	public static function properties(\PropertyList $l): void {
+
+		// Chaque étape remplace la valeur comme un module le fait : une valeur déduite, un texte réécrit, des valeurs
+		// retirées sur place. `learningVat`, `quotationMargin` et `quotationTrimLow` sont déduites ailleurs.
+		$l->property('quotationMinimum')
+			->addAfterCast('replace', function(?int &$value): bool {
+				$value = 10;
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('sections')
+			->addAfterCast('replace', function(int &$value): bool {
+				$value = 4;
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('quotationTrimHigh')
+			->replaceArgument(fn(string $property): string => 'trim')
+			->addAfterCast('replace', function(int &$value): bool {
+				$value = 10;
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('quotationRatioHigh')
+			->addAfterCast('replace', function(?float &$value): bool {
+				$value = 2.5;
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('quotationRegion')
+			->addAfterCast('replace', function(?string &$value): bool {
+				$value = 'BRETAGNE';
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('structure')
+			->addAfterCast('replace', function(\Element &$eStructure): bool {
+				$eStructure = self::getStructure(5);
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('shareProduction')
+			->addAfterCast('member', function(\Set $share): bool {
+				$share->value(self::STAFF, FALSE);
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('learningVat')
+			->refuseReplaced(fn(?int $vat, \PropertyList $l): ?int => ($l->for === 'create') ? 1 : $this['sections']);
+
+		// Par une méthode et par une closure statiques, qui n'ont pas de $this à recevoir
+		$l->property('quotationMargin')
+			->refuseReplaced(self::derive(...));
+
+		$l->property('quotationTrimLow')
+			->refuseReplaced(static fn(?int $value, \PropertyList $l): int => 5);
+
+		// Un objet que son étape complète ou réduit, une liste d'identifiants qu'elle filtre : hors colonne, comme ce qu'un
+		// module range dans une colonne json
+		$l->property('dose')
+			->addAfterCast('complete', function(?array &$dose): bool {
+				$dose = ['value' => (float)$dose['value'], 'unit' => $dose['unit'] ?? 'kg', 'water' => NULL];
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('doseKnown')
+			->addAfterCast('known', function(?array &$dose): bool {
+				$dose = array_intersect_key($dose, ['value' => TRUE, 'unit' => TRUE]);
+				return TRUE;
+			})
+			->refuseReplaced();
+
+		$l->property('references')
+			->addAfterCast('known', function(?array &$references): bool {
+				$references = array_values(array_intersect([6, 5], $references));
+				return TRUE;
+			})
+			->refuseReplaced();
+
+	}
+
+	public static function derive(?int $value, \PropertyList $l): int {
+		return 5;
+	}
+
+	// La seule référence que porte cet élément
+	public static function getStructure(int $id): \Element {
+		return new \structure\Structure(['id' => $id]);
+	}
+
+}
+
 class PropertyDeclareTest extends \Test {
 
 	private function accepts(\Element $e, int $value, string $key = 'quotationMinimum'): bool {
@@ -158,6 +314,60 @@ class PropertyDeclareTest extends \Test {
 
 		$this->assertTrue($this->accepts($e, 10), '10 >= sections (10)');
 		$this->assertFalse($this->accepts($e, 9), '9 < sections (10) : la closure a bien lu $this');
+
+	}
+
+	/**
+	 * Une étape et une condition écrites `static` n'ont pas de $this à recevoir : elles se jouent telles
+	 * quelles, sans avertissement de PHP.
+	 */
+	public function testStaticStepsArePlayedAsTheyAre(): void {
+
+		$warnings = [];
+
+		set_error_handler(function(int $errno, string $message) use(&$warnings): bool {
+			$warnings[] = $message;
+			return TRUE;
+		});
+
+		try {
+
+			$isEvenAccepted = $this->accepts(new ProbeDeclareStatic(), 10);
+			$isOddAccepted = $this->accepts(new ProbeDeclareStatic(), 9);
+
+			$fw = new \FailWatch();
+			new ProbeDeclareStatic()->build(['quotationMinimum'], [], new \PropertyList('create'));
+
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertEquals([], $warnings, 'une étape statique a fait avertir PHP');
+		$this->assertTrue($isEvenAccepted, 'l\'étape statique refuse 10');
+		$this->assertFalse($isOddAccepted, 'l\'étape statique ne refuse pas 9');
+		$this->assertEquals(['Community::quotationMinimum.required'], array_map(fn($fail) => $fail[1], $fw->get()), 'la condition statique n\'a pas été lue');
+
+	}
+
+	/**
+	 * Une étape écrite dans la méthode d'un objet garde cet objet pour $this : build() ne lui donne pas l'élément.
+	 */
+	public function testAStepKeepsItsOwnObject(): void {
+
+		$this->assertTrue($this->accepts(new ProbeDeclareOwnObject(), 10), 'l\'étape refuse un multiple de 5');
+		$this->assertFalse($this->accepts(new ProbeDeclareOwnObject(), 9), 'l\'étape ne refuse pas 9');
+
+	}
+
+	/**
+	 * Une étape écrite dans une autre classe lit les constantes de cette classe par `self::`, pas celles de l'élément.
+	 */
+	public function testAStepKeepsItsOwnClass(): void {
+
+		$fw = new \FailWatch();
+		new ProbeDeclareOwnClass()->build(['line'], ['line' => 11], new \PropertyList('update'));
+
+		$this->assertEquals(['ErrorTrace::line.limit'], array_map(fn($fail) => $fail[1], $fw->get()), 'l\'étape n\'a pas lu la limite de sa classe');
 
 	}
 
@@ -301,6 +511,299 @@ class PropertyDeclareTest extends \Test {
 			new \Property('q')->addBeforeCast('trim', fn() => TRUE)->required()->chain(TRUE),
 			'required passe avant toute étape, quel que soit l\'ordre de déclaration'
 		);
+
+	}
+
+	/**
+	 * Les refus de la construction d'une seule valeur, sous une clé d'API sauf `$origin` contraire.
+	 */
+	private function getRefused(\Element $e, string $property, mixed $value, string $for = 'update', ?string $origin = 'api'): array {
+
+		$fw = new \FailWatch();
+		$e->build([$property], [$property => $value], new \PropertyList($for, $origin));
+
+		return array_map(fn($fail) => $fail[1], $fw->get());
+
+	}
+
+	/**
+	 * refuseReplaced() : une valeur postée que la construction a remplacée est refusée, sauf nulle, vide,
+	 * égale à celle qui s'écrit ou, en modification, égale à celle qui est enregistrée.
+	 */
+	public function testReplacedValueIsRefused(): void {
+
+		$refused = ['Community::quotationMinimum.unavailable'];
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced(['quotationMinimum' => 20]);
+
+		$e = $get();
+
+		$this->assertEquals($refused, $this->getRefused($e, 'quotationMinimum', 30), 'ni 10, qui s\'écrit, ni 20, qui est enregistrée');
+		$this->assertEquals(20, $e['quotationMinimum'], 'le refus précède le set');
+
+		$e = $get();
+
+		$this->assertEquals([], $this->getRefused($e, 'quotationMinimum', NULL), 'nulle');
+		$this->assertEquals(10, $e['quotationMinimum'], 'contrôle du contrôle : la construction a bien remplacé la valeur');
+
+		$this->assertEquals([], $this->getRefused($get(), 'quotationMinimum', 10), 'celle qui s\'écrit');
+		$this->assertEquals([], $this->getRefused($get(), 'quotationMinimum', 20), 'celle qui est enregistrée');
+
+		$e = $get();
+
+		$this->assertEquals([], $this->getRefused($e, 'quotationMinimum', 30, origin: NULL), 'à l\'écran');
+		$this->assertEquals(10, $e['quotationMinimum']);
+
+		$this->assertEquals([], $this->getRefused($get(), 'quotationMinimum', 30, origin: 'import'), 'à l\'import');
+
+	}
+
+	/**
+	 * Une création n'a rien d'enregistré : seule la valeur qui s'écrit passe, sans lire l'élément. En
+	 * modification, une propriété que la route n'a pas chargée lève, au lieu de refuser la valeur lue.
+	 */
+	public function testReplacedValueReadsTheStoredOne(): void {
+
+		$this->assertEquals([], $this->getRefused(new ProbeDeclareReplaced(), 'quotationMinimum', 10, 'create'));
+		$this->assertEquals(['Community::quotationMinimum.unavailable'], $this->getRefused(new ProbeDeclareReplaced(), 'quotationMinimum', 20, 'create'));
+		$this->assertEquals(['Community::quotationMinimum.unavailable'], $this->getRefused(new ProbeDeclareReplaced(['quotationMinimum' => 20]), 'quotationMinimum', 20, 'create'), 'une valeur posée sur l\'élément neuf n\'est pas enregistrée');
+
+		$this->assertThrows(fn() => $this->getRefused(new ProbeDeclareReplaced(), 'quotationMinimum', 20), 'Property quotationMinimum of Element dev\ProbeDeclareReplaced is not set');
+
+	}
+
+	/**
+	 * L'absence se juge sur l'entrée : le cast la ramène à 0 sur une colonne non nullable, et 0 posté
+	 * est une valeur.
+	 */
+	public function testReplacedValueTellsNullFromZero(): void {
+
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced(['sections' => 3]);
+
+		$this->assertEquals([], $this->getRefused($get(), 'sections', NULL), 'nulle');
+		$this->assertEquals(['Community::sections.unavailable'], $this->getRefused($get(), 'sections', 0), 'zéro');
+
+	}
+
+	/**
+	 * Un texte vide ou fait d'espaces est une absence, que le cast ramène à NULL : le champ que la
+	 * construction remplit ne le refuse pas.
+	 */
+	public function testReplacedValueTellsEmptyFromText(): void {
+
+		foreach(['', '   '] as $empty) {
+
+			$e = new ProbeDeclareReplaced(['quotationRegion' => 'OCCITANIE']);
+
+			$this->assertEquals([], $this->getRefused($e, 'quotationRegion', $empty), json_encode($empty));
+			$this->assertEquals('BRETAGNE', $e['quotationRegion'], json_encode($empty).', contrôle du contrôle : la construction a bien rempli le champ');
+
+		}
+
+	}
+
+	/**
+	 * La valeur postée est celle que build() a convertie : lue sous la clé de replaceArgument(), et
+	 * gardée d'avant les étapes, qui peuvent la modifier sur place.
+	 */
+	public function testReplacedValueIsTheCastOne(): void {
+
+		$fw = new \FailWatch();
+		new ProbeDeclareReplaced(['quotationTrimHigh' => 20])->build(['quotationTrimHigh'], ['trim' => 30, 'quotationTrimHigh' => 10], new \PropertyList('update', 'api'));
+
+		$this->assertEquals(['Community::quotationTrimHigh.unavailable'], array_map(fn($fail) => $fail[1], $fw->get()), 'la clé de replaceArgument(), pas celle de la propriété');
+
+		$this->assertEquals([], $this->getRefused(new ProbeDeclareReplaced(['quotationRatioHigh' => 3.0]), 'quotationRatioHigh', '2,5'), 'un nombre écrit à la française');
+		$this->assertEquals([], $this->getRefused(new ProbeDeclareReplaced(['quotationMinimum' => 20]), 'quotationMinimum', '20'), 'un nombre écrit en texte');
+
+		$staff = ProbeDeclareReplaced::STAFF;
+		$member = ProbeDeclareReplaced::MEMBER;
+
+		$this->assertEquals(['Community::shareProduction.unavailable'], $this->getRefused(new ProbeDeclareReplaced(['shareProduction' => new \Set($member)]), 'shareProduction', [$staff, $member]), 'une valeur retirée du Set sur place');
+
+	}
+
+	/**
+	 * Une seule règle de comparaison, ModuleApi::isSameValue() : l'arrondi des nombres, une référence par
+	 * son identifiant, un Set par sa somme.
+	 */
+	public function testReplacedValueIsCompared(): void {
+
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced([
+			'quotationRatioHigh' => 3.0,
+			'structure' => ProbeDeclareReplaced::getStructure(7),
+			'shareProduction' => new \Set([ProbeDeclareReplaced::STAFF, ProbeDeclareReplaced::MEMBER]),
+		]);
+
+		$this->assertEquals([], $this->getRefused($get(), 'quotationRatioHigh', 2.50001), 'sous la quatrième décimale');
+		$this->assertEquals([], $this->getRefused($get(), 'quotationRatioHigh', 3), 'entier posté, décimal enregistré');
+		$this->assertEquals(['Community::quotationRatioHigh.unavailable'], $this->getRefused($get(), 'quotationRatioHigh', 2.501));
+
+		$this->assertEquals([], $this->getRefused($get(), 'structure', 5), 'la référence qui s\'écrit');
+		$this->assertEquals([], $this->getRefused($get(), 'structure', ['id' => 7]), 'la référence enregistrée');
+		$this->assertEquals(['Community::structure.unavailable'], $this->getRefused($get(), 'structure', 6));
+
+		$this->assertEquals([], $this->getRefused($get(), 'shareProduction', [ProbeDeclareReplaced::MEMBER]), 'le Set qui s\'écrit');
+		$this->assertEquals([], $this->getRefused($get(), 'shareProduction', [ProbeDeclareReplaced::MEMBER, ProbeDeclareReplaced::STAFF]), 'le Set enregistré, dans un autre ordre');
+
+		$this->assertTrue(\ModuleApi::isSameValue(new ProbeDeclareReplaced(), NULL), 'aucune référence');
+		$this->assertFalse(\ModuleApi::isSameValue(new ProbeDeclareReplaced(['id' => 5]), NULL));
+		$this->assertTrue(\ModuleApi::isSameValue(new \Set(0), NULL), 'aucune valeur cochée');
+		$this->assertFalse(\ModuleApi::isSameValue(new \Set(1), NULL));
+
+		// Une étape ou une closure qui rend un identifiant ou une liste diffère, sans lever
+		$this->assertFalse(\ModuleApi::isSameValue(new ProbeDeclareReplaced(['id' => 5]), 5));
+		$this->assertFalse(\ModuleApi::isSameValue(new ProbeDeclareReplaced(), 0));
+		$this->assertFalse(\ModuleApi::isSameValue(new \Set(1), [1]));
+		$this->assertFalse(\ModuleApi::isSameValue(new \Set(0), []));
+
+		// Dans l'autre sens aussi : le JSON d'un Set est `{}`, que la liste vide valait
+		$this->assertFalse(\ModuleApi::isSameValue([], new \Set(3)));
+		$this->assertFalse(\ModuleApi::isSameValue([1], new \Set(1)));
+		$this->assertFalse(\ModuleApi::isSameValue(5, new ProbeDeclareReplaced(['id' => 5])));
+		$this->assertFalse(\ModuleApi::isSameValue(NULL, new \Set(1)));
+		$this->assertTrue(\ModuleApi::isSameValue(NULL, new \Set(0)), 'aucune valeur cochée');
+		$this->assertTrue(\ModuleApi::isSameValue(NULL, new ProbeDeclareReplaced()), 'aucune référence');
+
+	}
+
+	/**
+	 * Un texte que la construction réécrit dans une autre casse, sans ses espaces ou sans ses caractères
+	 * invisibles n'est pas remplacé. Cette tolérance ne vaut ni pour la valeur enregistrée, que le client
+	 * renvoie telle qu'il l'a lue, ni hors de l'étape : une clé que la route n'écrit pas se compare à
+	 * l'identique.
+	 */
+	public function testReplacedTextIgnoresCaseAndInvisible(): void {
+
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced(['quotationRegion' => 'OCCITANIE']);
+
+		$this->assertEquals([], $this->getRefused($get(), 'quotationRegion', 'Bre tagne'));
+
+		foreach([
+			'espace insécable' => "\u{A0}", 'espace de largeur nulle' => "\u{200B}", 'gluon de mots' => "\u{2060}", 'marque d\'ordre des octets' => "\u{FEFF}",
+			'premier contrôle de sens' => "\u{202A}", 'sens forcé' => "\u{202E}", 'sens isolé' => "\u{2066}", 'dernier contrôle de sens' => "\u{2069}", 'caractère nul' => "\0"
+		] as $name => $invisible) {
+			$this->assertEquals([], $this->getRefused($get(), 'quotationRegion', 'Bre'.$invisible.'tagne'), $name);
+		}
+
+		$this->assertEquals(['Community::quotationRegion.unavailable'], $this->getRefused($get(), 'quotationRegion', 'Bre-tagne'), 'un caractère visible de plus');
+		$this->assertEquals(['Community::quotationRegion.unavailable'], $this->getRefused($get(), 'quotationRegion', "Bre\u{200D}tagne"), 'un liant, dont la perte défait un emoji composé');
+
+		$this->assertEquals([], $this->getRefused($get(), 'quotationRegion', 'OCCITANIE'), 'la valeur enregistrée');
+		$this->assertEquals(['Community::quotationRegion.unavailable'], $this->getRefused($get(), 'quotationRegion', 'Occitanie'), 'la valeur enregistrée, que le client n\'a pas lue ainsi');
+		$this->assertEquals(['Community::quotationRegion.unavailable'], $this->getRefused($get(), 'quotationRegion', 'Normandie'));
+
+		$this->assertFalse(\ModuleApi::isSameValue('Bretagne', 'BRETAGNE'));
+		$this->assertFalse(\ModuleApi::isSameValue('Bre tagne', 'Bretagne'));
+
+	}
+
+	/**
+	 * Une clé nulle et une clé absente se valent, que la construction ajoute l'une ou retire l'autre. Une
+	 * clé envoyée avec une valeur puis effacée est un écart, comme un rang nul d'une liste.
+	 */
+	public function testReplacedObjectIgnoresNullKeys(): void {
+
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced(['dose' => ['value' => 9.0, 'unit' => 'kg', 'water' => NULL]]);
+
+		$this->assertEquals([], $this->getRefused($get(), 'dose', ['value' => 2, 'unit' => 'l']), 'la clé absente se relit nulle');
+		$this->assertEquals([], $this->getRefused($get(), 'dose', ['unit' => 'kg', 'value' => 9]), 'l\'objet enregistré, sans sa clé nulle');
+		$this->assertEquals([], $this->getRefused($get(), 'dose', ['value' => 2, 'unit' => 'l', 'water' => NULL]), 'toutes les clés');
+		$this->assertEquals([], $this->getRefused($get(), 'dose', ['value' => '2', 'unit' => 'l']), 'un nombre écrit en texte');
+		$this->assertEquals(['Community::dose.unavailable'], $this->getRefused($get(), 'dose', ['value' => 2, 'unit' => 'l', 'water' => 300]), 'une clé effacée');
+		$this->assertEquals(['Community::dose.unavailable'], $this->getRefused($get(), 'dose', ['value' => 2]), 'une clé absente que la construction remplit');
+
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced(['doseKnown' => ['value' => 9]]);
+
+		$this->assertEquals([], $this->getRefused($get(), 'doseKnown', ['value' => 2, 'water' => NULL]), 'une clé nulle que la construction retire');
+		$this->assertEquals(['Community::doseKnown.unavailable'], $this->getRefused($get(), 'doseKnown', ['value' => 2, 'water' => 300]), 'une clé remplie que la construction retire');
+		$this->assertEquals(['Community::references.unavailable'], $this->getRefused(new ProbeDeclareReplaced(['references' => [5]]), 'references', [6, 5, NULL]), 'un rang nul d\'une liste n\'est pas une clé');
+
+		$this->assertFalse(\ModuleApi::isSameValue(['value' => 2], ['value' => 2, 'water' => NULL]), 'hors de l\'étape, une clé absente reste un écart');
+
+	}
+
+	/**
+	 * Une liste de références se compare par ses identifiants, dans leur ordre : une référence écartée est
+	 * un écart.
+	 */
+	public function testReplacedReferencesAreComparedByIds(): void {
+
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced(['references' => [5, 7]]);
+
+		$this->assertEquals([], $this->getRefused($get(), 'references', [6, 5]), 'toutes gardées');
+		$this->assertEquals([], $this->getRefused($get(), 'references', ['6', '5']), 'écrites en texte');
+		$this->assertEquals([], $this->getRefused($get(), 'references', [5, 7]), 'celles qui sont enregistrées');
+		$this->assertEquals(['Community::references.unavailable'], $this->getRefused($get(), 'references', [5, 6, 7]), 'une référence écartée');
+		$this->assertEquals(['Community::references.unavailable'], $this->getRefused($get(), 'references', [7, 5]), 'dans un autre ordre');
+
+	}
+
+	/**
+	 * La closure de refuseReplaced() rend la valeur qu'un Lib déduira après la construction, qui laisse
+	 * ici la valeur postée telle quelle. Elle lit l'élément et la liste comme toute autre étape.
+	 */
+	public function testReplacedValueCanBeDerived(): void {
+
+		$get = fn(): ProbeDeclareReplaced => new ProbeDeclareReplaced(['sections' => 3, 'learningVat' => 2]);
+
+		$this->assertEquals([], $this->getRefused($get(), 'learningVat', 3), 'la valeur déduite');
+		$this->assertEquals([], $this->getRefused($get(), 'learningVat', 2), 'la valeur enregistrée');
+		$this->assertEquals([], $this->getRefused($get(), 'learningVat', NULL), 'nulle');
+		$this->assertEquals(['Community::learningVat.unavailable'], $this->getRefused($get(), 'learningVat', 4), 'une autre, que build() poserait');
+		$this->assertEquals([], $this->getRefused($get(), 'learningVat', 1, 'create'));
+
+		foreach(['quotationMargin', 'quotationTrimLow'] as $property) {
+			$this->assertEquals([], $this->getRefused(new ProbeDeclareReplaced([$property => 7]), $property, 5), $property.' : la valeur déduite sans $this');
+			$this->assertEquals(['Community::'.$property.'.unavailable'], $this->getRefused(new ProbeDeclareReplaced([$property => 7]), $property, 6), $property.' : une autre');
+		}
+
+	}
+
+	/**
+	 * L'étape vient après toutes les autres et avant le set, et ne se déclare qu'une fois. Un module qui
+	 * ne la déclare pas garde son étape `unavailable` à lui.
+	 */
+	public function testReplacedStepIsDeclaredOnce(): void {
+
+		$this->assertThrows(fn() => new \Property('x')->refuseReplaced()->refuseReplaced(), 'Property \'x\': step \'unavailable\' is declared twice');
+		$this->assertThrows(fn() => new \Property('x')->refuseReplaced()->addAfterCheck('unavailable', fn() => TRUE), 'Property \'x\': step \'unavailable\' is declared twice');
+		$this->assertThrows(fn() => new \Property('x')->addAfterCheck('unavailable', fn() => TRUE)->refuseReplaced(), 'Property \'x\': step \'unavailable\' is declared twice');
+
+		$this->assertEquals(
+			['q.cast' => 'default', 'q.check' => 'default', 'q.even' => 'declared', 'q.unavailable' => 'default', 'q.set' => 'default', 'q.end' => 'default'],
+			new \Property('q')->refuseReplaced()->addAfterCheck('even', fn() => TRUE)->chain(TRUE)
+		);
+
+		$this->assertEquals(
+			['q.cast' => 'default', 'q.check' => 'default', 'q.unavailable' => 'declared', 'q.set' => 'default', 'q.end' => 'default'],
+			new \Property('q')->addAfterCheck('unavailable', fn() => TRUE)->chain(TRUE)
+		);
+
+	}
+
+	/**
+	 * Le refus porte le message commun de l'API, ou celui du package quand son `Alert.u.php` en a un.
+	 */
+	public function testReplacedValueHasItsMessage(): void {
+
+		$getMessage = function(\Element $e, string $property, mixed $value): ?string {
+
+			$fw = new \FailWatch();
+			$e->build([$property], [$property => $value], new \PropertyList('update', 'api'));
+
+			return \ApiRoute::getResourceErrors($fw)[0]['message'] ?? NULL;
+
+		};
+
+		$message = \api\AlertUi::getError('Api::property.unavailable', ['property' => 'quotationMinimum']);
+
+		$this->assertTrue(str_contains($message, 'quotationMinimum'), 'contrôle du contrôle : le message commun existe et nomme la propriété');
+		$this->assertEquals($message, $getMessage(new ProbeDeclareReplaced(['quotationMinimum' => 20]), 'quotationMinimum', 30));
+
+		$message = \product\AlertUi::getError('Product::variety.unavailable', []);
+
+		$this->assertTrue($message !== NULL, 'contrôle du contrôle : le package a son message');
+		$this->assertEquals($message, $getMessage(new \product\Product(['profile' => \product\Product::FOOD, 'variety' => NULL]), 'variety', 'Cerise'));
 
 	}
 

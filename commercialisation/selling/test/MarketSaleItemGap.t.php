@@ -12,8 +12,8 @@ namespace selling;
  * ne les sépare pas, puisque ce sont deux ventes.
  *
  * Un deadlock demande deux connexions, et les verrous de la transaction du test ne départagent rien : le décor y
- * tient déjà l'intervalle de fin de l'index, dont l'insertion hérite avec ou sans correctif. Le test lit donc la
- * trace des requêtes (`\Database::setDebug()`) : aucun effacement de `sellingItem` ne se filtre sur `sale`.
+ * tient déjà l'intervalle de fin de l'index, dont l'insertion hérite avec ou sans correctif. Le test lit donc les
+ * requêtes du geste (`\Database::capture()`) : aucun effacement de `sellingItem` ne se filtre sur `sale`.
  *
  * Lancement : dev/test package=selling file=MarketSaleItemGap
  */
@@ -56,16 +56,10 @@ class MarketSaleItemGapTest extends MarketDeviceFixtureTest {
 			'packaging' => [$itemMarket => ''],
 		];
 
-		ob_start();
-		\Database::setDebug(TRUE);
-
-		try {
+		$queries = \Database::capture(function() use($eSale, $input) {
 			MarketLib::updateSaleItems($eSale, $input);
 			MarketLib::updateSaleItems(SaleLib::getById($eSale['id']), $input);
-		} finally {
-			\Database::setDebug(FALSE);
-			$trace = ob_get_clean();
-		}
+		});
 
 		$this->assertTrue($fw->ok(), (string)$fw);
 		$this->assertEquals(1, Item::model()->whereSale($eSale)->count(), 'la ligne remplacée cède la place');
@@ -73,11 +67,11 @@ class MarketSaleItemGapTest extends MarketDeviceFixtureTest {
 		$table = '`'.Item::model()->getTable().'`';
 
 		$deletes = array_values(array_filter(
-			explode("\n", $trace),
-			fn(string $line) => preg_match('/DELETE\s+FROM\s+(`[^`]+`\.)?'.preg_quote($table, '/').'/i', $line)
+			$queries,
+			fn(string $query) => preg_match('/DELETE\s+FROM\s+(`[^`]+`\.)?'.preg_quote($table, '/').'/i', $query)
 		));
 
-		$this->assertTrue($deletes !== [], 'le remplacement efface la ligne précédente : '.$trace);
+		$this->assertTrue($deletes !== [], 'le remplacement efface la ligne précédente : '.json_encode($queries));
 
 		foreach($deletes as $delete) {
 			$this->assertEquals(0, preg_match('/[\s.(`]sale`?\s*(=|IN)/i', $delete), 'un effacement filtré sur sale verrouille l\'intervalle qui suit la vente : '.$delete);

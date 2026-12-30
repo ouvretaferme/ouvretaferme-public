@@ -153,6 +153,8 @@ class HarvestLib extends HarvestCrud {
 	 * Les kilos récoltés par la structure, par espèce de référence, du jour `$from` au jour `$to` inclus :
 	 * `[id de reference\Plant => kilos]`, sans les espèces dont le total n'est pas positif. Une récolte n'a pas d'espèce à
 	 * elle, elle prend celle de son intervention, et une espèce propre à la structure, sans référence, n'est pas rendue.
+	 * Un calibre qui ne compte pas dans le rendement n'entre pas dans le total, comme dans l'analyse des espèces
+	 * (`TaskLib::getHarvestedBySeries()`).
 	 *
 	 * L'index (structure, date) est imposé pour la même raison que dans `TimesheetLib::getTimeByWeeks()` : dans la base
 	 * d'une structure, `structure` vaut la même chose sur toutes les lignes, et MySQL lit sinon toute la structure par
@@ -161,6 +163,8 @@ class HarvestLib extends HarvestCrud {
 	 * @return array<int, float>
 	 */
 	public static function getKilosByReferences(\structure\Structure $eStructure, string $from, string $to): array {
+
+		$sizesWithoutYield = TaskLib::getSizesWithoutYield($eStructure);
 
 		$cHarvest = Harvest::model()
 			->option('index-force', ['structure', 'date'])
@@ -174,6 +178,11 @@ class HarvestLib extends HarvestCrud {
 			->where('m1.date', 'BETWEEN', [$from, $to])
 			->where('m1.unit', Harvest::KG)
 			->where('m3.reference IS NOT NULL')
+			->or(
+				fn() => $this->where('m2.harvestSize', NULL),
+				fn() => $this->where('m2.harvestSize', 'NOT IN', $sizesWithoutYield),
+				if: $sizesWithoutYield !== []
+			)
 			->group(new \Sql('m3.reference'))
 			->getCollection();
 

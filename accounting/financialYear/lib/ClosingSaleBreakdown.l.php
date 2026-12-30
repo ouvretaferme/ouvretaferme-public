@@ -91,7 +91,7 @@ class ClosingSaleBreakdownLib {
 	}
 
 	/**
-	 * La répartition relue du groupe passé : ce qu'il a crédité sur chaque compte de destination.
+	 * La répartition relue du groupe passé : ce qu'il a crédité sur chaque compte de destination, une part négative étant débitée.
 	 */
 	public static function getWrittenAmounts(array $targets, \Collection $cOperationWritten): array {
 
@@ -208,22 +208,20 @@ class ClosingSaleBreakdownLib {
 
 	}
 
-	/** Les montants du groupe passé, par compte, pour un sens donné. */
+	/** Les montants du groupe passé, par compte, positifs dans le sens donné et négatifs dans l'autre. Un compte soldé n'y est pas. */
 	private static function sumWritten(\Collection $cOperationWritten, string $type): array {
 
 		$sums = [];
 
 		foreach($cOperationWritten as $eOperation) {
 
-			if($eOperation['type'] !== $type) {
-				continue;
-			}
+			$amount = ($eOperation['type'] === $type) ? $eOperation['amount'] : -$eOperation['amount'];
 
-			$sums[$eOperation['accountLabel']] = round(($sums[$eOperation['accountLabel']] ?? 0.0) + $eOperation['amount'], 2);
+			$sums[$eOperation['accountLabel']] = round(($sums[$eOperation['accountLabel']] ?? 0.0) + $amount, 2);
 
 		}
 
-		return $sums;
+		return array_filter($sums, fn(float $sum) => $sum !== 0.0);
 
 	}
 

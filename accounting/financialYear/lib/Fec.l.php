@@ -80,10 +80,10 @@ class FecLib  {
 
 		$eOperation = \journal\Operation::model()
 			->select([
-				'noJournal' => new \Sql('SUM(IF(journalCode IS NULL, 1, 0))', 'int'),
-				'hasJournal' => new \Sql('SUM(IF(journalCode IS NOT NULL, 1, 0))', 'int'),
-				'noDocument' => new \Sql('SUM(IF('.\journal\OperationLib::getMissingDocumentSql($eStructure).', 1, 0))', 'int'),
-				'hasDocument' => new \Sql('SUM(IF(document IS NOT NULL, 1, 0))', 'int'),
+				'noJournal' => new \Sql('COALESCE(SUM(IF(journalCode IS NULL, 1, 0)), 0)', 'int'),
+				'hasJournal' => new \Sql('COALESCE(SUM(IF(journalCode IS NOT NULL, 1, 0)), 0)', 'int'),
+				'noDocument' => new \Sql('COALESCE(SUM(IF('.\journal\OperationLib::getMissingDocumentSql($eStructure).', 1, 0)), 0)', 'int'),
+				'hasDocument' => new \Sql('COALESCE(SUM(IF(document IS NOT NULL, 1, 0)), 0)', 'int'),
 			])
 			->whereFinancialYear($eFinancialYear)
 			->get();
@@ -95,6 +95,7 @@ class FecLib  {
 				'isBalanced' => new \Sql('SUM(IF(type = "debit", amount, 0)) = SUM(IF(type = "credit", amount, 0))', 'bool'),
 				'journalCode'
 			])
+			->whereFinancialYear($eFinancialYear)
 			->group('journalCode')
 			->getCollection();
 

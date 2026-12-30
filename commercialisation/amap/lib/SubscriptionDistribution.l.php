@@ -77,7 +77,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$cSubscriptionDistribution = SubscriptionDistribution::model()
 			->select([
 				'id', 'subscription', 'distribution' => Distribution::getSelection(),
-				'postponedTo' => ['status', 'movedFrom', 'movedAt', 'shopDate' => ['deliveryDate']],
+				'postponedTo' => ['status', 'movedFrom', 'movedAt', 'shopDate' => ['deliveryDate', 'points']],
 				'status', 'deductedAt', 'number', 'collectedAt',
 				'holderStatus' => SubscriptionDistribution::getHolderStatusSql(),
 				'holderCanceledAt' => SubscriptionDistribution::getHolderCanceledAtSql(),
@@ -191,7 +191,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * Les lignes dont la livraison du producteur sur cette date sert le panier : les dates retenues de
 	 * ses souscriptions, et les paniers reportés sur elle (`selectHosted()`), d'une absence comme d'une
 	 * livraison reportée. Ce sont celles que son report déplace (G9-21, H2), ou celui du bureau, et dont
-	 * son annulation prévient les adhérents.
+	 * son annulation prévient les adhérents. Le second adhérent d'un panier partagé vient avec le
+	 * titulaire, sans les jeudis où l'alternance se compte (`fillPickupDates()`).
 	 *
 	 * Les brouillons sont lus avec les autres : un brouillon signé après le report serait sinon servi
 	 * sur une date que le producteur ne livre plus. `engaged` dit ceux dont l'adhérent est prévenu, un
@@ -201,17 +202,45 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * l'ordre des lignes.
 	 */
 	public static function getServedByHolder(DistributionHolder $e): \Collection {
+		return self::getServedByHolders(new \Collection([$e]))->first();
+	}
 
-		$e->expects(['distribution', 'producer']);
+	/**
+	 * `getServedByHolder()` pour les livraisons de plusieurs distributions, sous la clé de chacune, en
+	 * autant de requêtes que pour une seule.
+	 */
+	public static function getServedByHolders(\Collection $cDistributionHolder): \Collection {
+
+		$ccSubscriptionDistribution = new \Collection();
+
+		if($cDistributionHolder->empty()) {
+			return $ccSubscriptionDistribution;
+		}
+
+		$cDistributionHolder->expects(['distribution', 'producer']);
+
+		$holders = [];
+
+		foreach($cDistributionHolder as $holder => $eDistributionHolder) {
+			$holders[$eDistributionHolder['distribution']['id']][$eDistributionHolder['producer']['id']] = $holder;
+			$ccSubscriptionDistribution[$holder] = new \Collection();
+		}
+
+		$cDistribution = $cDistributionHolder->getColumnCollection('distribution', 'distribution');
+		$cProducer = $cDistributionHolder->getColumnCollection('producer', 'producer');
+
+		$propertiesCustomer = ['firstName', 'lastName', 'name', 'email', 'status'];
 
 		$properties = [
 			'id', 'status', 'number', 'postponedTo',
 			'distribution' => ['shopDate'],
 			'subscription' => [
-				'status', 'number',
-				'customer' => ['firstName', 'lastName', 'name', 'email', 'status'],
-				'product' => ['name'],
-				'contract' => ['name', 'profile', 'startAt', 'endAt']
+				'status', 'number', 'shopPoint', 'secondPickup', 'secondFrom',
+				'customer' => $propertiesCustomer,
+				'customerProducer' => ['name'],
+				'customerSecond' => $propertiesCustomer,
+				'product' => ['name', 'unit' => \product\Unit::getSelection()],
+				'contract' => ['name', 'producer', 'profile', 'startAt', 'endAt']
 			]
 		];
 
@@ -219,19 +248,32 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			->select($properties)
 			->join(Subscription::model(), 'm1.subscription = m2.id')
 			->join(Contract::model(), 'm2.contract = m3.id')
-			->where('m3.producer', $e['producer'])
-			->where('m1.distribution', $e['distribution'])
+			->where('m3.producer', 'IN', $cProducer)
+			->where('m1.distribution', 'IN', $cDistribution)
 			->where('m1.status', SubscriptionDistribution::KEPT)
 			->where('m1.postponedTo IS NULL')
 			->getCollection(NULL, NULL, 'id')
-			->appendCollection(self::selectHosted($properties, new \Collection([$e['distribution']['id'] => $e['distribution']]), $e['producer'])->getCollection(NULL, NULL, 'id'))
+			->appendCollection(self::selectHosted($properties, $cDistribution)->where('m4.producer', 'IN', $cProducer)->getCollection(NULL, NULL, 'id'))
 			->sort('id');
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
-			$eSubscriptionDistribution['engaged'] = $eSubscriptionDistribution['subscription']->isEngaged();
+
+			$eSubscription = $eSubscriptionDistribution['subscription'];
+			$eDistribution = $eSubscriptionDistribution['postponedTo']->empty() ? $eSubscriptionDistribution['distribution'] : $eSubscriptionDistribution['postponedTo'];
+
+			$holder = $holders[$eDistribution['id']][$eSubscription['contract']['producer']['id']] ?? NULL;
+
+			// Chaque producteur est lu sur toutes les distributions, y compris celles qu'il ne livre pas.
+			if($holder === NULL) {
+				continue;
+			}
+
+			$eSubscriptionDistribution['engaged'] = $eSubscription->isEngaged();
+			$ccSubscriptionDistribution[$holder][$eSubscriptionDistribution['id']] = $eSubscriptionDistribution;
+
 		}
 
-		return $cSubscriptionDistribution;
+		return $ccSubscriptionDistribution;
 
 	}
 
@@ -255,12 +297,13 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	/** `getAbsentByProducerAndDistribution()` sur plusieurs dates en une lecture, rangée par date. */
 	public static function getAbsentByProducerAndDistributions(Producer $eProducer, \Collection $cDistribution, array $propertiesSubscription): \Collection {
 
-		$ccSubscriptionDistribution = self::selectEngaged(new \Collection([$eProducer['id'] => $eProducer]), $propertiesSubscription)
+		$ccSubscriptionDistribution = self::selectEngaged($propertiesSubscription)
 			->select([
 				'status',
 				'distribution' => ['shopDate' => ['deliveryDate']],
 				'postponedTo' => ['shopDate' => ['deliveryDate']]
 			])
+			->where('m3.producer', $eProducer)
 			->where('m1.distribution', 'IN', $cDistribution)
 			->where('m1.status', 'IN', [SubscriptionDistribution::ABSENT, SubscriptionDistribution::DEDUCTED])
 			->getCollection(NULL, NULL, ['distribution', 'id']);
@@ -307,7 +350,19 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 */
 	public static function getMissingByProducersAndDistributions(\Collection $cProducer, \Collection $cDistribution, array $propertiesSubscription): \Collection {
 
-		return self::getTwoPasses($cDistribution, fn(string $column) => self::selectMissing($cProducer, $propertiesSubscription, $column));
+		return self::getTwoPasses($cDistribution, fn(string $column) => self::selectMissing($propertiesSubscription, $column)
+			->where('m3.producer', 'IN', $cProducer));
+
+	}
+
+	/**
+	 * Les mêmes engagements à servir, lus pour ces souscriptions et non pour des producteurs : ce que
+	 * l'adhérent aura à régler d'une vente qui n'est pas née (`SaleLib::getPlannedBySubscriptions()`).
+	 */
+	public static function getMissingBySubscriptions(\Collection $cSubscription, \Collection $cDistribution, array $propertiesSubscription): \Collection {
+
+		return self::getTwoPasses($cDistribution, fn(string $column) => self::selectMissing($propertiesSubscription, $column)
+			->where('m1.subscription', 'IN', $cSubscription));
 
 	}
 
@@ -318,7 +373,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 */
 	public static function getEngagedByProducersAndDistributions(\Collection $cProducer, \Collection $cDistribution, array $propertiesSubscription): \Collection {
 
-		return self::getTwoPasses($cDistribution, fn(string $column) => self::selectEngaged($cProducer, $propertiesSubscription));
+		return self::getTwoPasses($cDistribution, fn(string $column) => self::selectEngaged($propertiesSubscription)
+			->where('m3.producer', 'IN', $cProducer));
 
 	}
 
@@ -366,7 +422,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		$cDistribution = new \Collection([$eDistribution['id'] => $eDistribution]);
 
-		return self::getTwoPasses($cDistribution, fn(string $column) => self::selectEngaged($cProducer, $propertiesSubscription)
+		return self::getTwoPasses($cDistribution, fn(string $column) => self::selectEngaged($propertiesSubscription)
 			->select([
 				'holderStatus' => SubscriptionDistribution::getHolderStatusSql(),
 				'distribution' => ['status', 'shopDate' => ['deliveryDate']],
@@ -374,6 +430,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				'collectedAt',
 				'collectedBy' => ['firstName', 'lastName']
 			])
+			->where('m3.producer', 'IN', $cProducer)
 			->where('NOT '.SubscriptionDistribution::getUnservedSql(0))
 		)->get($eDistribution['id'], new \Collection());
 
@@ -496,37 +553,47 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * celui qui le note. Avant le jour de la distribution, la feuille se lit et s'imprime mais ne
 	 * s'émarge pas, et le refus le dit.
 	 *
-	 * L'`UPDATE` est gardé par `collectedAt IS NULL` : deux émargements simultanés, du producteur et du
-	 * bureau, passent tous deux la lecture, et le premier garde son heure et son nom.
+	 * Le refus se juge sur les lignes relues sous le verrou d'une absence (`getForCollect()`) : posée au
+	 * même instant, elle laisserait sinon un panier absent et émargé. Un panier déplacé et une
+	 * souscription résiliée depuis la lecture de la feuille se refusent ainsi. Deux émargements simultanés, du
+	 * producteur et du bureau, s'attendent de même, et l'`UPDATE` reste gardé par `collectedAt IS NULL`.
 	 */
 	public static function collect(\Collection $cSubscriptionDistribution): void {
 
 		$fw = new \FailWatch();
 
-		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
-
-			if($eSubscriptionDistribution->acceptCollect()) {
-				continue;
-			}
-
-			$eDistributionServed = $eSubscriptionDistribution->getDistributionServed();
-
-			if(
-				$eDistributionServed->notEmpty() and
-				$eDistributionServed['shopDate']['deliveryDate'] > \Clock::date()
-			) {
-				SubscriptionDistribution::fail('collect.early');
-			} else {
-				SubscriptionDistribution::fail('collect.refused');
-			}
-
-			break;
-
-		}
-
-		$fw->validate();
-
 		SubscriptionDistribution::model()->beginTransaction();
+
+			$cSubscriptionDistributionLocked = self::getForCollect($cSubscriptionDistribution);
+
+			foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+
+				// Une résiliation a pu effacer la ligne depuis la lecture.
+				$isLeft = ($cSubscriptionDistributionLocked->offsetExists($eSubscriptionDistribution['id']) === FALSE);
+
+				if($isLeft === FALSE and $cSubscriptionDistributionLocked[$eSubscriptionDistribution['id']]->acceptCollect()) {
+					continue;
+				}
+
+				$eDistributionServed = $isLeft ? new Distribution() : $cSubscriptionDistributionLocked[$eSubscriptionDistribution['id']]->getDistributionServed();
+
+				// Un panier déplacé depuis la lecture ne s'émargera plus ici, même le jour venu.
+				if(
+					$eDistributionServed->notEmpty() and
+					$eDistributionServed->is($eSubscriptionDistribution->getDistributionServed()) and
+					$eDistributionServed['shopDate']['deliveryDate'] > \Clock::date()
+				) {
+					SubscriptionDistribution::fail('collect.early');
+				} else {
+					SubscriptionDistribution::fail('collect.refused');
+				}
+
+				break;
+
+			}
+
+			// Comme `absent()` : rien n'est encore écrit, le refus referme la transaction.
+			$fw->validate(onKo: fn() => SubscriptionDistribution::model()->commit());
 
 			foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
 
@@ -541,6 +608,26 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			}
 
 		SubscriptionDistribution::model()->commit();
+
+	}
+
+	/**
+	 * Les lignes à émarger, relues sous le verrou de leurs souscriptions, pris par identifiant croissant : c'est celui
+	 * que prend une absence avant d'écrire sa ligne (`lockForAbsence()`).
+	 */
+	private static function getForCollect(\Collection $cSubscriptionDistribution): \Collection {
+
+		Subscription::model()
+			->select('id')
+			->whereId('IN', $cSubscriptionDistribution->getColumnCollection('subscription'))
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
+
+		return SubscriptionDistribution::model()
+			->select(SubscriptionDistribution::getSelection())
+			->whereId('IN', $cSubscriptionDistribution)
+			->getCollection(NULL, NULL, 'id');
 
 	}
 
@@ -861,6 +948,46 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
+	 * Les formules de ces contrats que la feuille sert à ces dates, un panier reporté comptant à la date qui
+	 * l'accueille : par distribution, puis par contrat, puis par produit.
+	 *
+	 * @return array<int, array<int, array<int, TRUE>>>
+	 */
+	public static function getProductsServedByContracts(\Collection $cContract, \Collection $cDistribution): array {
+
+		$products = [];
+
+		if($cContract->empty() or $cDistribution->empty()) {
+			return $products;
+		}
+
+		foreach(['distribution', 'postponedTo'] as $property) {
+
+			$cSubscriptionDistribution = self::applyPass(
+				self::applyEngaged(SubscriptionDistribution::model())->select([
+					$property,
+					'contract' => new \Sql('m2.contract', 'int'),
+					'product' => new \Sql('m2.product', 'int')
+				]),
+				$property,
+				$cDistribution
+			)
+				->where('m2.contract', 'IN', $cContract)
+				->where('NOT '.SubscriptionDistribution::getUnservedSql(0))
+				->group([new \Sql('m1.'.$property), new \Sql('m2.contract'), new \Sql('m2.product')])
+				->getCollection();
+
+			foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+				$products[$eSubscriptionDistribution[$property]['id']][$eSubscriptionDistribution['contract']][$eSubscriptionDistribution['product']] = TRUE;
+			}
+
+		}
+
+		return $products;
+
+	}
+
+	/**
 	 * Les lignes de souscription dont la date est encore dans le contrat, pour les comptes que le
 	 * montant lit (`SubscriptionLib::fillAmounts()`).
 	 *
@@ -871,6 +998,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * (`DistributionHolder::getInContractSql()`). `fillPeriod()`, qui a déjà le calendrier du
 	 * contrat, en teste l'appartenance, et le test des trois écrans tient les deux d'accord. Les dates
 	 * que le contrat écarte n'ont pas à s'y retirer : aucune ligne n'en porte (`ContractExclusionLib`).
+	 * Un panier que son adhérent a déplacé y reste quand la date quittée est annulée
+	 * (`SubscriptionDistribution::isMoved()`).
 	 *
 	 * Une date qu'aucune vente ne sert plus (`SubscriptionDistribution::getUnservedSql()`) n'y est pas :
 	 * le montant la perd comme une date annulée. Une ligne gardée n'est donc jamais non servie, et les
@@ -904,7 +1033,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			->join(new ContractModel(), $alias.'3.contract = '.$alias.'4.id')
 			->join(new \shop\DateModel(), $alias.'2.shopDate = '.$alias.'5.id AND '.$alias.'5.deliveryDate BETWEEN '.$alias.'4.startAt AND '.$alias.'4.endAt')
 			->join(new DistributionHolderModel(), $alias.'6.distribution = '.$alias.'1.distribution AND '.$alias.'6.producer = '.$alias.'4.producer')
-			->where(DistributionHolder::getInContractSql($alias.'2', $alias.'6'))
+			->where('('.DistributionHolder::getInContractSql($alias.'2', $alias.'6').' OR '.SubscriptionDistribution::getMovedSql($alias.'1').')')
 			->where('NOT '.SubscriptionDistribution::getUnservedSql($depth));
 
 	}
@@ -962,19 +1091,20 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			->join(Subscription::model(), 'm1.subscription = m3.id')
 			->join(Contract::model(), 'm3.contract = m4.id')
 			->join(DistributionHolder::model(), 'm5.distribution = m1.distribution AND m5.producer = m4.producer', 'LEFT')
-			->where('('.DistributionHolder::getWithdrawnSql('m2', 'm5').' OR '.SubscriptionDistribution::getUnservedSql(0).')');
+			->where('('.self::getCancellationSql().' OR '.SubscriptionDistribution::getUnservedSql(0).')');
 
 	}
 
 	/**
 	 * La cause d'une ligne de `selectCanceled()`, à lire dans la même requête : vrai pour une date que
-	 * le collectif ou le producteur a annulée, faux pour une date qu'aucune vente ne sert plus. Une date
+	 * le collectif ou le producteur a annulée, faux pour une date qu'aucune vente ne sert plus. L'annulation
+	 * d'une date ne touche pas le panier que son adhérent en a déplacé (`SubscriptionDistribution::isMoved()`). Une date
 	 * annulée après la naissance de ses ventes est aussi non servie, et c'est l'annulation qui la nomme,
 	 * comme sur le badge de sa ligne (`SubscriptionDistribution::isCanceled()`). Le compte des dates
 	 * reste le même, seul le mot qui les dit change.
 	 */
 	private static function getCancellationSql(): \Sql {
-		return new \Sql(DistributionHolder::getWithdrawnSql('m2', 'm5'), 'bool');
+		return new \Sql('('.DistributionHolder::getWithdrawnSql('m2', 'm5').' AND NOT '.SubscriptionDistribution::getMovedSql('m1').')', 'bool');
 	}
 
 	/**
@@ -999,10 +1129,115 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
-	 * Les jeudis partagés de chaque souscription qui a un second adhérent (`pickupDates`) : les jeudis
-	 * du contrat depuis le premier jeudi du partage (`secondFrom`). L'alternance s'y compte
-	 * (`Subscription::getPickupCustomers()`), et le second adhérent y cherche un jeudi à venir qui
-	 * soit le sien (`Subscription::hasPickupAhead()`).
+	 * Les jeudis partagés de chaque souscription qui a un second adhérent (`pickupDates`), chacun à son
+	 * rang. L'alternance s'y compte (`Subscription::getPickupCustomers()`), et le second adhérent y
+	 * cherche un jeudi à venir qui soit le sien (`Subscription::hasPickupAhead()`).
+	 *
+	 * Une souscription signée porte la liste de ses distributions partagées (`secondDistributions`,
+	 * `getShared()`), et chacune se lit ici au jour où elle a lieu : une date que le producteur ajoute,
+	 * retire ou déplace après la signature ne change le tour de personne. Un brouillon suit le
+	 * calendrier de son contrat (`getDatesShared()`), comme un partage signé sans cette liste.
+	 *
+	 * Le rang est la clé, et non la place : une distribution qui n'existe plus laisse le sien vide.
+	 */
+	public static function fillPickupDates(\Collection $cSubscription): void {
+
+		$cSubscriptionSecond = $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['customerSecond']->notEmpty());
+
+		$dates = [];
+
+		if($cSubscriptionSecond->notEmpty()) {
+
+			$cSubscriptionShared = Subscription::model()
+				->select([
+					'id', 'secondFrom', 'secondDistributions',
+					'contract' => ['producer', 'startAt', 'endAt']
+				])
+				->whereId('IN', $cSubscriptionSecond)
+				->getCollection(NULL, NULL, 'id');
+
+			$cSubscriptionListed = $cSubscriptionShared->find(fn(Subscription $eSubscription) => $eSubscription['secondDistributions'] !== NULL);
+			$cSubscriptionUnlisted = $cSubscriptionShared->find(fn(Subscription $eSubscription) => $eSubscription['secondDistributions'] === NULL);
+
+			if($cSubscriptionListed->notEmpty()) {
+
+				$cDistribution = Distribution::model()
+					->select([
+						'id',
+						'shopDate' => ['deliveryDate']
+					])
+					->whereId('IN', array_values(array_unique(array_merge(...array_values($cSubscriptionListed->getColumn('secondDistributions'))))))
+					->getCollection(NULL, NULL, 'id');
+
+				foreach($cSubscriptionListed as $eSubscriptionListed) {
+
+					$dates[$eSubscriptionListed['id']] = [];
+
+					foreach($eSubscriptionListed['secondDistributions'] as $rank => $distribution) {
+						if($cDistribution->offsetExists($distribution)) {
+							$dates[$eSubscriptionListed['id']][$rank] = $cDistribution[$distribution]['shopDate']['deliveryDate'];
+						}
+					}
+
+				}
+
+			}
+
+			if($cSubscriptionUnlisted->notEmpty()) {
+				$dates += array_map(array_values(...), self::getDatesShared($cSubscriptionUnlisted));
+			}
+
+		}
+
+		foreach($cSubscription as $eSubscription) {
+			$eSubscription['pickupDates'] = $dates[$eSubscription['id']] ?? [];
+		}
+
+	}
+
+	/**
+	 * Les distributions entre lesquelles l'alternance d'une souscription signée se compte, dans leur
+	 * ordre du moment : celles que rend le calendrier du contrat (`getDatesShared()`), sauf une date que
+	 * le producteur a ajoutée depuis la signature et que la souscription ne sert pas.
+	 *
+	 * Des identifiants et non des jours : une distribution change de jour sans changer de tour.
+	 *
+	 * @return int[]
+	 */
+	public static function getShared(Subscription $e): array {
+
+		$e->expects(['signedAt', 'contract' => ['producer']]);
+
+		$distributions = array_keys(self::getDatesShared(new \Collection([$e]))[0]);
+
+		if($e->exists() === FALSE) {
+			return $distributions;
+		}
+
+		$distributionsAdded = DistributionHolder::model()
+			->select('distribution')
+			->whereProducer($e['contract']['producer'])
+			->whereDistribution('IN', $distributions)
+			->whereCreatedAt('>', $e['signedAt'])
+			->getCollection()
+			->getColumnCollection('distribution')
+			->getIds();
+
+		$distributionsServed = SubscriptionDistribution::model()
+			->select('distribution')
+			->whereSubscription($e)
+			->whereDistribution('IN', $distributionsAdded)
+			->getCollection()
+			->getColumnCollection('distribution')
+			->getIds();
+
+		return array_values(array_diff($distributions, array_diff($distributionsAdded, $distributionsServed)));
+
+	}
+
+	/**
+	 * Les jeudis du contrat de chaque souscription depuis le premier jeudi du partage (`secondFrom`),
+	 * par distribution et dans leur ordre, sous la clé de la souscription dans la collection.
 	 *
 	 * Les jeudis du contrat et non les lignes de la souscription (H6) : une date que le collectif ou
 	 * le producteur annule, ou dont les paniers sont reportés, reste un jeudi du contrat, et ne fait
@@ -1017,69 +1252,53 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * contrat, et la compter donnerait le panier à l'autre adhérent. Les désignations se lisent par
 	 * producteur, sur l'enveloppe des périodes, et les dates écartées se retirent contrat par contrat.
 	 *
-	 * Trois requêtes pour toute la collection, les autres souscriptions recevant une liste vide.
+	 * @return array<int, array<int, string>> le jour de chaque distribution
 	 */
-	public static function fillPickupDates(\Collection $cSubscription): void {
+	private static function getDatesShared(\Collection $cSubscriptionShared): array {
 
-		$cSubscriptionSecond = $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['customerSecond']->notEmpty());
+		$cContract = $cSubscriptionShared->getColumnCollection('contract');
+
+		$cDistributionHolder = DistributionHolder::model()
+			->select([
+				'id', 'producer', 'distribution',
+				'deliveryDate' => new \Sql('m3.deliveryDate')
+			])
+			->join(Distribution::model(), 'm1.distribution = m2.id')
+			->join(\shop\Date::model(), 'm2.shopDate = m3.id')
+			->where('m1.producer', 'IN', $cContract->getColumnCollection('producer'))
+			->where('m1.status', 'IN', DistributionHolder::getStatusesDesignated())
+			->where('m3.deliveryDate', 'BETWEEN', new \Sql(DistributionHolder::model()->format(min($cContract->getColumn('startAt'))).' AND '.DistributionHolder::model()->format(max($cContract->getColumn('endAt')))))
+			->sort(new \Sql('m3.deliveryDate'))
+			->getCollection();
+
+		$distributionsExcluded = ContractExclusionLib::getByContracts($cContract);
+
+		$datesByProducer = [];
+
+		foreach($cDistributionHolder as $eDistributionHolder) {
+			$datesByProducer[$eDistributionHolder['producer']['id']][$eDistributionHolder['distribution']['id']] = $eDistributionHolder['deliveryDate'];
+		}
 
 		$dates = [];
 
-		if($cSubscriptionSecond->notEmpty()) {
+		foreach($cSubscriptionShared as $key => $eSubscriptionShared) {
 
-			$cSubscriptionShared = Subscription::model()
-				->select([
-					'id', 'secondFrom',
-					'contract' => ['producer', 'startAt', 'endAt']
-				])
-				->whereId('IN', $cSubscriptionSecond)
-				->getCollection(NULL, NULL, 'id');
+			$eContract = $eSubscriptionShared['contract'];
+			$from = max($eContract['startAt'], $eSubscriptionShared['secondFrom']);
 
-			$cContract = $cSubscriptionShared->getColumnCollection('contract');
-
-			$cDistributionHolder = DistributionHolder::model()
-				->select([
-					'id', 'producer', 'distribution',
-					'deliveryDate' => new \Sql('m3.deliveryDate')
-				])
-				->join(Distribution::model(), 'm1.distribution = m2.id')
-				->join(\shop\Date::model(), 'm2.shopDate = m3.id')
-				->where('m1.producer', 'IN', $cContract->getColumnCollection('producer'))
-				->where('m1.status', 'IN', DistributionHolder::getStatusesDesignated())
-				->where('m3.deliveryDate', 'BETWEEN', new \Sql(DistributionHolder::model()->format(min($cContract->getColumn('startAt'))).' AND '.DistributionHolder::model()->format(max($cContract->getColumn('endAt')))))
-				->sort(new \Sql('m3.deliveryDate'))
-				->getCollection();
-
-			$distributionsExcluded = ContractExclusionLib::getByContracts($cContract);
-
-			$datesByProducer = [];
-
-			foreach($cDistributionHolder as $eDistributionHolder) {
-				$datesByProducer[$eDistributionHolder['producer']['id']][$eDistributionHolder['distribution']['id']] = $eDistributionHolder['deliveryDate'];
-			}
-
-			foreach($cSubscriptionShared as $eSubscriptionShared) {
-
-				$eContract = $eSubscriptionShared['contract'];
-				$from = max($eContract['startAt'], $eSubscriptionShared['secondFrom']);
-
-				$dates[$eSubscriptionShared['id']] = array_values(array_filter(
-					$datesByProducer[$eContract['producer']['id']] ?? [],
-					fn(string $date, int $distribution) => (
-						$date >= $from and
-						$date <= $eContract['endAt'] and
-						in_array($distribution, $distributionsExcluded[$eContract['id']], TRUE) === FALSE
-					),
-					ARRAY_FILTER_USE_BOTH
-				));
-
-			}
+			$dates[$key] = array_filter(
+				$datesByProducer[$eContract['producer']['id']] ?? [],
+				fn(string $date, int $distribution) => (
+					$date >= $from and
+					$date <= $eContract['endAt'] and
+					in_array($distribution, $distributionsExcluded[$eContract['id']], TRUE) === FALSE
+				),
+				ARRAY_FILTER_USE_BOTH
+			);
 
 		}
 
-		foreach($cSubscription as $eSubscription) {
-			$eSubscription['pickupDates'] = $dates[$eSubscription['id']] ?? [];
-		}
+		return $dates;
 
 	}
 
@@ -1115,14 +1334,11 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * Deux requêtes et non une condition alternative : le panier reporté se lit par la date qui
 	 * l'accueille, et sa ligne n'a pas de livraison sur celle-ci à joindre.
 	 *
-	 * `$cDistributionCanceled` porte toutes les dates de l'annulation, la distribution comprise
-	 * (`selectHosted()`).
-	 *
 	 * Chaque ligne dit si elle est un panier reporté sur la date (`hosted`), et s'il y est avancé
 	 * (`advanced`) : le panneau nomme la date d'où il vient, pour que deux paniers de la même souscription
 	 * ne se confondent pas. Le panier accueilli vient avec sa date d'origine, son jour et son année.
 	 */
-	public static function getEngagedInContractByDistribution(Distribution $eDistribution, Producer $eProducer = new Producer(), \Collection $cDistributionCanceled = new \Collection()): \Collection {
+	public static function getEngagedInContractByDistribution(Distribution $eDistribution, Producer $eProducer = new Producer()): \Collection {
 
 		$properties = [
 			'id', 'status',
@@ -1142,7 +1358,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				...$properties,
 				'distribution' => ['shopDate' => ['deliveryDate']],
 				'postponedTo' => ['shopDate' => ['deliveryDate']]
-			], new \Collection([$eDistribution['id'] => $eDistribution]), $eProducer, $cDistributionCanceled)
+			], new \Collection([$eDistribution['id'] => $eDistribution]), $eProducer)
 			->where('m3.status', '!=', Subscription::DRAFT)
 			->getCollection(NULL, NULL, 'id');
 
@@ -1162,6 +1378,37 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
+	 * Ce que `getEngagedInContractByDistribution()` rendra d'une distribution annulée une fois rétablie, à
+	 * lire avant le geste : les paniers que `selectBilled()` compterait, sans la date active qu'il exige ni
+	 * les ventes que le rétablissement remet à créer (`resetSaleCreatedByDistributions()`). Les paniers
+	 * reportés sur elle n'y sont pas : l'annulation les a envoyés ailleurs ou déduits.
+	 */
+	public static function getReturnedByDistribution(Distribution $eDistribution): \Collection {
+
+		$cSubscriptionDistribution = self::selectCanceled([
+				'id', 'status', 'distribution',
+				'subscription' => Subscription::getSelection()
+			])
+			->join(\shop\Date::model(), 'm2.shopDate = m6.id AND m6.deliveryDate BETWEEN m4.startAt AND m4.endAt')
+			->where('m1.distribution', $eDistribution)
+			->where('m1.status', 'IN', [SubscriptionDistribution::KEPT, SubscriptionDistribution::ABSENT])
+			->where('NOT (m1.status = '.SubscriptionDistribution::model()->format(SubscriptionDistribution::ABSENT).' AND m4.absence = '.Contract::model()->format(Contract::DEDUCT).')')
+			->where('m3.status', '!=', Subscription::DRAFT)
+			->where('m5.status', DistributionHolder::ACTIVE)
+			->getCollection(NULL, NULL, 'id');
+
+		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+			$eSubscriptionDistribution['hosted'] = FALSE;
+			$eSubscriptionDistribution['advanced'] = FALSE;
+		}
+
+		self::fillOrdered($cSubscriptionDistribution);
+
+		return $cSubscriptionDistribution;
+
+	}
+
+	/**
 	 * Les paniers que l'annulation de ces souscriptions leur retire, chacune à partir de sa date
 	 * (`$fromDates`, par identifiant de souscription), sur les lignes encore dans le contrat
 	 * (`selectInContract()`). Ni le statut de la ligne ni le régime d'absence ne filtrent la lecture :
@@ -1169,8 +1416,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * l'absence qu'un contrat en déduction ne facture plus (`prepareDeductedBySubscriptions()`). Les
 	 * lignes sont rangées par date, l'ordre dans lequel le calcul les retire.
 	 *
-	 * Une requête depuis la date la plus tôt, puis une répartition qui écarte, pour chacune, les lignes
-	 * d'avant sa date.
+	 * Une requête depuis la date la plus tôt, puis une répartition qui écarte, pour chacune, les paniers
+	 * qui comptent avant sa date (`SubscriptionDistribution::isCountedFrom()`).
 	 *
 	 * @return array<int, \Collection> par identifiant de souscription
 	 */
@@ -1189,7 +1436,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$cSubscriptionDistribution = self::selectInContract([
 				'id', 'status',
 				'subscription' => ['paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']],
-				'distribution' => ['shopDate' => ['deliveryDate']]
+				'distribution' => ['shopDate' => ['deliveryDate']],
+				'postponedTo' => ['shopDate' => ['deliveryDate']]
 			])
 			->where('m1.subscription', 'IN', $cSubscription)
 			->where('m5.deliveryDate', '>=', min($fromDates))
@@ -1202,7 +1450,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 			$subscriptionId = $eSubscriptionDistribution['subscription']['id'];
 
-			if($eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] >= $fromDates[$subscriptionId]) {
+			if($eSubscriptionDistribution->isCountedFrom($fromDates[$subscriptionId])) {
 				$ccSubscriptionDistribution[$subscriptionId][$eSubscriptionDistribution['id']] = $eSubscriptionDistribution;
 			}
 
@@ -1248,7 +1496,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		foreach($cDistributionSorted as $eDistribution) {
 
-			$cSubscriptionDistribution = self::getEngagedInContractByDistribution($eDistribution, $eProducer, $cDistribution)
+			$cSubscriptionDistribution = self::getEngagedInContractByDistribution($eDistribution, $eProducer)
 				->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => in_array($eSubscriptionDistribution['id'], $following, TRUE) === FALSE);
 
 			$cSubscriptionNew = new \Collection();
@@ -1284,12 +1532,14 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		}
 
-		// L'ordre du panneau : par date, puis par adhérent, comme le panneau des ventes.
+		// L'ordre du panneau : par date, puis par adhérent, comme le panneau des ventes, et sous le nom qu'il affiche. Un
+		// producteur n'est donné que pour annuler sa livraison.
 		$collator = \L::getCollator(TRUE);
+		$side = $eProducer->empty() ? Contract::AMAP : Contract::PRODUCER;
 
 		$cSubscriptionDistributionDeducted->sort(fn(SubscriptionDistribution $e1, SubscriptionDistribution $e2) => (
 			[$e1['eDistributionCanceled']['shopDate']['deliveryDate'], $e1['eDistributionCanceled']['id']] <=> [$e2['eDistributionCanceled']['shopDate']['deliveryDate'], $e2['eDistributionCanceled']['id']] ?:
-			$collator->compare($e1['subscription']['customer']->getName(), $e2['subscription']['customer']->getName()) ?:
+			$collator->compare($e1['subscription']->getCustomerNamed($side)->getName(), $e2['subscription']->getCustomerNamed($side)->getName()) ?:
 			($e1['id'] <=> $e2['id'])
 		));
 
@@ -1308,6 +1558,42 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
+	 * Les jours où la souscription reçoit encore un panier après sa fin : celui d'une date qu'elle garde, jusqu'à
+	 * `$endAt` comprise, et qui est reporté au-delà. Un panier déduit ne se sert plus, ni celui dont la ligne est
+	 * sortie du contrat après le report (`SubscriptionDistribution::getDistributionServed()`).
+	 *
+	 * @return string[] dans l'ordre, un par panier
+	 */
+	public static function getPostponedAfter(Subscription $eSubscription, string $endAt): array {
+
+		$eSubscription->expects(['id']);
+
+		$cSubscriptionDistribution = SubscriptionDistribution::model()
+			->select([
+				'status',
+				'distribution' => ['status', 'shopDate' => ['deliveryDate']],
+				'postponedTo' => ['shopDate' => ['deliveryDate']],
+				'holderStatus' => SubscriptionDistribution::getHolderStatusSql(),
+				'unserved' => SubscriptionDistribution::getUnservedSql(0)
+			])
+			->whereSubscription($eSubscription)
+			->whereStatus('!=', SubscriptionDistribution::DEDUCTED)
+			->wherePostponedTo('!=', NULL)
+			->getCollection()
+			->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => (
+				$eSubscriptionDistribution->isWithdrawn() === FALSE and
+				$eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] <= $endAt and
+				$eSubscriptionDistribution['postponedTo']['shopDate']['deliveryDate'] > $endAt
+			));
+
+		$dates = array_values($cSubscriptionDistribution->makeArray(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['postponedTo']['shopDate']['deliveryDate']));
+		sort($dates);
+
+		return $dates;
+
+	}
+
+	/**
 	 * Ce que l'annulation de ces souscriptions leur déduirait, chacune à partir de sa distribution
 	 * (`$cDistributionFrom`, par identifiant de souscription), par le calcul de
 	 * `prepareDeductedByDistributions()` pris par la souscription : chacune des dates qui sortent
@@ -1317,8 +1603,9 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * En un nombre de requêtes qui ne dépend pas du nombre de souscriptions : le retrait d'un
 	 * producteur prépare l'annulation de chacune (`SubscriptionRequestLib::getNewCancelBySubscriptions()`).
 	 *
-	 * @return array<int, array{deducted: float, due: float}> par identifiant de souscription, `due`
-	 * étant ce que la souscription doit encore une fois les dates sorties
+	 * @return array<int, array{deducted: float, due: float, billed: int, billedLeft: int}> par identifiant de
+	 * souscription, `due` étant ce que la souscription doit encore une fois les dates sorties, `billed` et
+	 * `billedLeft` les distributions qu'elle facture avant et après (`SubscriptionLib::getBilledDistributions()`)
 	 */
 	public static function prepareDeductedBySubscriptions(\Collection $cSubscription, \Collection $cDistributionFrom): array {
 
@@ -1350,13 +1637,26 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 			$deducted = 0.0;
 
+			// Lus avant la boucle : `getDeducted()` les tient à jour d'une date à l'autre pour une saison de paniers.
+			$kept = $eSubscriptionRead['keptInContract'];
+			$absent = $eSubscriptionRead['absentInContract'];
+
+			$statusesOut = array_count_values($ccSubscriptionDistributionOut[$subscriptionId]->getColumn('status')) + [
+				SubscriptionDistribution::KEPT => 0,
+				SubscriptionDistribution::ABSENT => 0
+			];
+
 			foreach($ccSubscriptionDistributionOut[$subscriptionId] as $eSubscriptionDistribution) {
 				$deducted = SubscriptionLib::getAmountSum($deducted, self::getDeducted($eSubscriptionRead, $eSubscriptionDistribution));
 			}
 
+			// Du montant facturé, arrondi comme ceux que `getDeducted()` compare : 10,005 € moins 10,01 €
+			// laisserait -0,01 € à une saison entièrement retirée.
 			$amounts[$subscriptionId] = [
 				'deducted' => $deducted,
-				'due' => round(SubscriptionLib::getAmountSum($eSubscriptionRead['amount'], -$deducted), 2)
+				'due' => round(SubscriptionLib::getAmountSum(SubscriptionPaymentLib::getAmountPlanned($eSubscriptionRead['amount']), -$deducted), 2),
+				'billed' => SubscriptionLib::getBilledDistributions($eSubscriptionRead['contract'], $kept, $absent),
+				'billedLeft' => SubscriptionLib::getBilledDistributions($eSubscriptionRead['contract'], $kept - $statusesOut[SubscriptionDistribution::KEPT], $absent - $statusesOut[SubscriptionDistribution::ABSENT])
 			];
 
 		}
@@ -1455,6 +1755,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			// L'absence qu'un contrat en déduction ne facture pas n'a plus de panier à retirer : le miroir
 			// de `SubscriptionLib::getBilledDistributions()`.
 			->where('NOT (m1.status = '.SubscriptionDistribution::model()->format(SubscriptionDistribution::ABSENT).' AND m4.absence = '.Contract::model()->format(Contract::DEDUCT).')')
+			// Le panier déplacé tient à sa date d'accueil, qui seule le retire (`selectHosted()`).
+			->where('NOT '.SubscriptionDistribution::getMovedSql('m1'))
 			->where('m3.status', '!=', Subscription::DRAFT)
 			->where('m6.status', DistributionHolder::ACTIVE);
 
@@ -1471,22 +1773,14 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * Un panier déjà déduit n'est plus reporté nulle part, il garde sa date d'accueil pour la trace. Le
 	 * statut de la souscription est à l'appelant.
 	 *
-	 * `$cDistributionCanceled` porte les dates qu'une même annulation retire. Un panier reporté de
-	 * l'une sur l'autre alors que sa livraison d'origine reste tenue, celui d'une absence, est retiré
-	 * par sa date d'origine comme une ligne de celle-ci, et ne se retire pas une seconde fois par sa
-	 * date d'accueil. Celui d'une livraison reportée n'est plus servi par sa date d'origine : sa date
-	 * d'accueil le retire.
+	 * Un panier reporté d'une date annulée sur une autre du même geste se retire une fois, par sa date
+	 * d'accueil : sa date d'origine ne le compte plus (`selectBilled()`).
 	 */
-	protected static function selectHosted(array $properties, \Collection $cDistribution, Producer $eProducer = new Producer(), \Collection $cDistributionCanceled = new \Collection()): SubscriptionDistributionModel {
+	protected static function selectHosted(array $properties, \Collection $cDistribution, Producer $eProducer = new Producer()): SubscriptionDistributionModel {
 
 		return self::selectInContract($properties)
 			->where('m1.postponedTo', 'IN', $cDistribution)
 			->where('m1.status', 'IN', [SubscriptionDistribution::KEPT, SubscriptionDistribution::ABSENT])
-			->or(
-				fn() => $this->where('m1.distribution', 'NOT IN', $cDistributionCanceled),
-				fn() => $this->where('m6.status', '!=', DistributionHolder::ACTIVE),
-				if: $cDistributionCanceled->notEmpty()
-			)
 			->where('m4.producer', $eProducer, if: $eProducer->notEmpty());
 
 	}
@@ -1568,6 +1862,30 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
+	 * Les dates où partent les paniers reportés de `getHostedNext()`, indexées par identifiant.
+	 * L'annulation les lit avant sa transaction pour les verrouiller avec les dates qu'elle annule
+	 * (`DistributionLib::lockForCancelCollection()`, `DistributionHolderLib::lockForCancel()`), puis les
+	 * relit dessous (`DistributionLib::deductCollection()`).
+	 */
+	public static function getDistributionsNext(\Collection $cSubscriptionDistributionHosted): \Collection {
+
+		$cDistribution = new \Collection();
+
+		foreach($cSubscriptionDistributionHosted as $eSubscriptionDistribution) {
+
+			$eDistributionNext = $eSubscriptionDistribution['eDistributionNext'];
+
+			if($eDistributionNext->notEmpty()) {
+				$cDistribution[$eDistributionNext['id']] = $eDistributionNext;
+			}
+
+		}
+
+		return $cDistribution;
+
+	}
+
+	/**
 	 * Les paniers reportés sur ces distributions que leur annulation, par le bureau ou par ce
 	 * producteur, fait suivre à une autre date (`getHostedNext()`), pour le panneau qui le dit avant le
 	 * geste : celui qui n'a plus de suite est déduit, et se lit avec les autres paniers déduits
@@ -1583,6 +1901,74 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
 			$cDistributionNamed[] = $eSubscriptionDistribution['distribution'];
 			$cDistributionNamed[] = $eSubscriptionDistribution['eDistributionNext'];
+		}
+
+		DistributionLib::fillWithYear($cDistributionNamed);
+
+		return $cSubscriptionDistribution;
+
+	}
+
+	/**
+	 * Les paniers, reportés sur des dates annulées, que leur rétablissement ne ramène pas : ceux que
+	 * l'annulation a envoyés à une autre date (`Distribution.cancelMoved`) et qui y sont encore, avec cette
+	 * date dans `eDistributionNext`, et ceux qu'elle a déduits faute de distribution suivante, qui n'en ont
+	 * pas.
+	 */
+	public static function getLeftByCancel(\Collection $cDistribution): \Collection {
+
+		$cDistribution->expects(['canceledAt', 'cancelMoved']);
+
+		$properties = [
+			'id', 'status', 'deductedAt',
+			'distribution' => ['shopDate' => ['deliveryDate']],
+			'postponedTo' => ['shopDate' => ['deliveryDate']],
+			'subscription' => Subscription::getSelection()
+		];
+
+		$cSubscriptionDistribution = self::selectInContract($properties)
+			->where('m1.postponedTo', 'IN', $cDistribution)
+			->where('m1.status', SubscriptionDistribution::DEDUCTED)
+			->sort(new \Sql('m1.id ASC'))
+			->getCollection(NULL, NULL, 'id')
+			->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['deductedAt'] >= $cDistribution[$eSubscriptionDistribution['postponedTo']['id']]['canceledAt']);
+
+		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+			$eSubscriptionDistribution['eDistributionNext'] = new Distribution();
+		}
+
+		$moved = [];
+
+		foreach($cDistribution as $eDistribution) {
+			$moved = [...$moved, ...($eDistribution['cancelMoved'] ?? [])];
+		}
+
+		if($moved !== []) {
+
+			$cSubscriptionDistributionMoved = self::selectInContract($properties)
+				->where('m1.id', 'IN', $moved)
+				->where('m1.status', 'IN', [SubscriptionDistribution::KEPT, SubscriptionDistribution::ABSENT])
+				->where('m1.postponedTo', 'NOT IN', $cDistribution)
+				->sort(new \Sql('m1.id ASC'))
+				->getCollection(NULL, NULL, 'id');
+
+			foreach($cSubscriptionDistributionMoved as $eSubscriptionDistribution) {
+				$eSubscriptionDistribution['eDistributionNext'] = $eSubscriptionDistribution['postponedTo'];
+			}
+
+			$cSubscriptionDistribution->appendCollection($cSubscriptionDistributionMoved);
+
+		}
+
+		$cDistributionNamed = new \Collection();
+
+		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+
+			$eSubscriptionDistribution['advanced'] = $eSubscriptionDistribution->isAdvanced();
+
+			$cDistributionNamed[] = $eSubscriptionDistribution['distribution'];
+			$cDistributionNamed[] = $eSubscriptionDistribution['postponedTo'];
+
 		}
 
 		DistributionLib::fillWithYear($cDistributionNamed);
@@ -1690,8 +2076,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
-	 * Les engagements de ces producteurs, quelle que soit la suite qui leur a été donnée : le
-	 * producteur borné par le contrat et les brouillons écartés.
+	 * Les engagements, quelle que soit la suite qui leur a été donnée, les brouillons écartés. L'appelant
+	 * les borne : par le producteur, que le contrat porte (`m3.producer`), ou par la souscription.
 	 *
 	 * Deux jointures et non deux sous-sélections : une propriété déléguée part en requête séparée,
 	 * sans alias dans celle-ci, donc aucun filtre ne pourrait s'y appuyer (même contrainte que
@@ -1703,7 +2089,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * que `SaleLib::aggregateCustomers()` fait une ligne de vente par produit. `unserved` aussi : le
 	 * panneau des ventes dit non servi l'adhérent que plus aucune vente ne sert, et la feuille l'écarte.
 	 */
-	protected static function selectEngaged(\Collection $cProducer, array $propertiesSubscription): SubscriptionDistributionModel {
+	protected static function selectEngaged(array $propertiesSubscription): SubscriptionDistributionModel {
 
 		return self::applyEngaged(SubscriptionDistribution::model())
 			->select([
@@ -1712,8 +2098,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				'distribution', 'postponedTo', 'status', 'number',
 				'unserved' => SubscriptionDistribution::getUnservedSql(0),
 				'cSubscriptionDistributionProduct' => SubscriptionDistributionProductLib::delegateBySubscriptionDistribution()
-			])
-			->where('m3.producer', 'IN', $cProducer);
+			]);
 
 	}
 
@@ -1750,9 +2135,9 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * `Sale::preparationStatus`. La constante se lit donc sur `Sale` et se formate par le modèle de
 	 * `Item`, jamais en littéral, la valeur en base se dérivant du nom de la constante.
 	 */
-	protected static function selectMissing(\Collection $cProducer, array $propertiesSubscription, string $column): SubscriptionDistributionModel {
+	protected static function selectMissing(array $propertiesSubscription, string $column): SubscriptionDistributionModel {
 
-		return self::selectEngaged($cProducer, $propertiesSubscription)
+		return self::selectEngaged($propertiesSubscription)
 			->join(Distribution::model(), $column.' = m4.id')
 			->join(\selling\Item::model(), 'm1.subscription = m5.subscription AND m5.shopDate = m4.shopDate AND m5.status != '.\selling\Item::model()->format(\selling\Sale::CANCELED), 'LEFT')
 			->where('m1.saleCreatedAt IS NULL')
@@ -1800,9 +2185,10 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * ventes ont été annulées avec elles (`DistributionLib::cancelCollection()`), et c'est la passe
 	 * des ventes qui les recrée.
 	 *
-	 * Seules les lignes retenues sur ces dates : une ligne partie d'elles en report est servie par sa
-	 * date d'accueil, que l'annulation n'a pas touchée, et un report qu'elles recevaient a quitté la
-	 * date à son annulation (`postponeHosted()`). L'appelant tient la transaction.
+	 * Seules les lignes retenues sur ces dates et servies par elles : une ligne partie d'elles en report, par son
+	 * adhérent ou avec la livraison que son producteur a reportée, est servie par sa date d'accueil, que l'annulation
+	 * n'a pas touchée, et un report qu'elles recevaient a quitté la date à son annulation (`postponeHosted()`).
+	 * L'appelant tient la transaction.
 	 *
 	 * Une écriture de masse, sur un tableau de valeurs : la même valeur pour toutes les lignes des
 	 * dates, que le geste désigne par leur date et non une à une.
@@ -1812,6 +2198,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		SubscriptionDistribution::model()
 			->whereDistribution('IN', $cDistribution)
 			->whereStatus(SubscriptionDistribution::KEPT)
+			->wherePostponedTo(NULL)
 			->update([
 				'saleCreatedAt' => NULL
 			]);
@@ -1991,8 +2378,17 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * change la quantité de la souscription et ses ventes, et il est la première lecture de la
 	 * transaction, pour que les lectures suivantes voient ce qu'un geste concurrent a validé avant lui
 	 * (`getForUpdate()`, `framework/core/Module.php`).
+	 *
+	 * La date de la ligne et celle qui accueille son report se verrouillent ensuite, avant la première
+	 * lecture qui n'est pas verrouillante, pour que l'instantané des lectures suivantes se fige après
+	 * l'attente. C'est le verrou sous lequel `SaleLib::createByDistribution()` crée les ventes d'une
+	 * date et marque les lignes qu'elle sert : sans lui, une absence posée pendant la création ne
+	 * trouverait aucune ligne de vente à reprendre, la vente naitrait avec le panier absent, et les
+	 * deux gestes écriraient la ligne d'engagement et la ligne de vente dans l'ordre inverse l'un de
+	 * l'autre. L'ordre est celui du paquet : la souscription, puis les distributions par identifiant
+	 * croissant, puis les ventes.
 	 */
-	private static function lockForAbsence(SubscriptionDistribution $e): void {
+	private static function lockForAbsence(SubscriptionDistribution $e, Distribution $eDistributionHost): void {
 
 		$eSubscriptionLocked = Subscription::model()
 			->select(['status', 'number', 'absencesSigned'])
@@ -2003,17 +2399,39 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$e['subscription']['number'] = $eSubscriptionLocked['number'];
 		$e['subscription']['absencesSigned'] = $eSubscriptionLocked['absencesSigned'];
 
+		$distributions = [$e['distribution']['id']];
+
+		if($eDistributionHost->notEmpty()) {
+			$distributions[] = $eDistributionHost['id'];
+		}
+
+		// Bornée à l'AMAP de la ligne : la date d'accueil d'une pose arrive du formulaire, et `build()`
+		// ne la juge qu'après ce verrou.
+		Distribution::model()
+			->select('id')
+			->whereId('IN', $distributions)
+			->whereAmap($e['distribution']['amap'])
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
+
 		$eSubscriptionDistributionLocked = SubscriptionDistribution::model()
 			->select([
 				'status', 'collectedAt', 'number',
-				'postponedTo' => ['status', 'shopDate' => ['deliveryDate']]
+				'distribution' => ['status'],
+				'postponedTo' => ['status', 'shopDate' => ['deliveryDate']],
+				'holderStatus' => SubscriptionDistribution::getHolderStatusSql(),
+				'unserved' => SubscriptionDistribution::getUnservedSql(0)
 			])
 			->whereId($e['id'])
 			->get();
 
-		foreach(['status', 'collectedAt', 'number', 'postponedTo'] as $property) {
+		foreach(['status', 'collectedAt', 'number', 'postponedTo', 'holderStatus', 'unserved'] as $property) {
 			$e[$property] = $eSubscriptionDistributionLocked[$property];
 		}
+
+		// La date peut avoir été annulée pendant l'attente, par le bureau ou par son producteur.
+		$e['distribution']['status'] = $eSubscriptionDistributionLocked['distribution']['status'];
 
 	}
 
@@ -2036,15 +2454,22 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * panier entre dans une vente de la date d'accueil, vide sinon, pour que la tâche des ventes le
 	 * serve. Une absence sans report n'est servie nulle part et reste sans marque.
 	 * Une vente qui ne change plus (`SaleLib::getBlocking()`) refuse le geste en se nommant.
+	 *
+	 * Rend vrai quand la vente de la date quittée, restée sans panier, est annulée.
 	 */
-	public static function absent(SubscriptionDistribution $e, array $input): void {
+	public static function absent(SubscriptionDistribution $e, array $input): bool {
 
-		$e->expects(['number', 'subscription' => ['contract', 'number'], 'distribution' => ['shopDate']]);
+		$e->expects(['number', 'subscription' => ['contract', 'number'], 'distribution' => ['amap', 'shopDate']]);
 
 		$eSubscription = $e['subscription'];
 		$eContract = $eSubscription['contract'];
 
 		$fw = new \FailWatch();
+
+		// La date d'accueil postée se verrouille avant d'être construite : `build()` lit le contrat et
+		// les dates retenues, des lectures qui figeraient l'instantané avant le verrou.
+		$postponedTo = (int)($input['postponedTo'] ?? 0);
+		$eDistributionHostPosted = ($postponedTo > 0) ? new Distribution(['id' => $postponedTo]) : new Distribution();
 
 		// Tout ce qui décide se lit sous le verrou de `lockForAbsence()`, refus compris : un refus
 		// referme la transaction par `commit()` et non `rollBack()`, rien n'étant encore écrit, et
@@ -2053,7 +2478,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		SubscriptionDistribution::model()->beginTransaction();
 
-			self::lockForAbsence($e);
+			self::lockForAbsence($e, $eDistributionHostPosted);
 
 			if($e->acceptAbsent() === FALSE) {
 				SubscriptionDistribution::fail('absent.refused');
@@ -2069,8 +2494,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$fw->validate(onKo: $commit);
 
 			if($e->acceptRelease() === FALSE) {
-				self::fillWithYear(new \Collection([$e['eSubscriptionDistributionHosted']]));
-				SubscriptionDistribution::fail('absent.hosted', [$e['eSubscriptionDistributionHosted']]);
+				self::fillWithYear($e['cSubscriptionDistributionHosted']);
+				SubscriptionDistribution::fail('absent.hosted', [$e['cSubscriptionDistributionHosted']]);
 			}
 
 			$fw->validate(onKo: $commit);
@@ -2086,12 +2511,12 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 			$eDistributionHost = $e['postponedTo']->empty() ? new Distribution() : $e['cDistributionContract'][$e['postponedTo']['id']];
 
-			[$cSale, $cSaleOrigin, $cSaleHost] = self::getSales($e, $eDistributionHost);
+			[$cSale, $cSaleOrigin, $cSaleHost] = self::getSalesForUpdate($e, $eDistributionHost);
 
 			$cSaleBlocking = SaleLib::getBlocking($cSale);
 
 			if($cSaleBlocking->notEmpty()) {
-				SubscriptionDistribution::fail('absent.sales', ['cSale' => $cSaleBlocking]);
+				SubscriptionDistribution::fail('absent.sales', ['cSale' => $cSaleBlocking, 'regularize' => $eContract['producer']['producer']->canManage()]);
 			}
 
 			$fw->validate(onKo: $commit);
@@ -2106,11 +2531,15 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 			self::update($e, ['status', 'postponedTo', 'saleCreatedAt']);
 
-			SaleLib::updateSubscriptionItems($cSale);
+			$cSaleCanceled = SaleLib::updateSubscriptionItems($cSale);
 
 			SubscriptionPaymentLib::recalculateBySubscriptions(new \Collection([$eSubscription]));
 
 		SubscriptionDistribution::model()->commit();
+
+		self::notifyShared($e, $eDistributionHost, SubscriptionDistribution::ABSENT);
+
+		return $cSaleCanceled->notEmpty();
 
 	}
 
@@ -2128,29 +2557,36 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 */
 	public static function keep(SubscriptionDistribution $e): void {
 
-		$e->expects(['number', 'postponedTo', 'subscription' => ['number'], 'distribution' => ['shopDate']]);
+		$e->expects(['number', 'postponedTo', 'subscription' => ['number'], 'distribution' => ['amap', 'shopDate']]);
 
 		$fw = new \FailWatch();
 
 		// Même verrou et même fermeture des refus que dans `absent()`, pour la même raison.
 		$commit = fn() => SubscriptionDistribution::model()->commit();
 
+		$eDistributionHostLocked = $e['postponedTo'];
+
 		SubscriptionDistribution::model()->beginTransaction();
 
-			self::lockForAbsence($e);
+			self::lockForAbsence($e, $eDistributionHostLocked);
 
+			// Un report que l'annulation de sa date d'accueil a fait suivre ailleurs depuis la lecture de
+			// la page (`postponeHosted()`) a quitté la date verrouillée : ses ventes s'y liraient hors
+			// verrou.
 			if($e->acceptKeep() === FALSE) {
 				SubscriptionDistribution::fail('keep.refused');
+			} else if($e['postponedTo']->is($eDistributionHostLocked) === FALSE) {
+				SubscriptionDistribution::fail('keep.moved');
 			}
 
 			$fw->validate(onKo: $commit);
 
-			[$cSale, $cSaleOrigin, $cSaleHost] = self::getSales($e, $e['postponedTo']);
+			[$cSale, $cSaleOrigin, $cSaleHost] = self::getSalesForUpdate($e, $e['postponedTo']);
 
 			$cSaleBlocking = SaleLib::getBlocking($cSale);
 
 			if($cSaleBlocking->notEmpty()) {
-				SubscriptionDistribution::fail('keep.sales', ['cSale' => $cSaleBlocking]);
+				SubscriptionDistribution::fail('keep.sales', ['cSale' => $cSaleBlocking, 'regularize' => $e['subscription']['contract']['producer']['producer']->canManage()]);
 			}
 
 			$fw->validate(onKo: $commit);
@@ -2172,6 +2608,83 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		SubscriptionDistribution::model()->commit();
 
+		self::notifyShared($e, $eDistributionHostLocked, SubscriptionDistribution::KEPT);
+
+	}
+
+	/**
+	 * Une absence posée ou annulée sur un panier partagé se dit à l'autre adhérent, qui sinon viendrait le chercher, ou
+	 * manquerait la date où il l'attend. Une absence sur une souscription non partagée ne prévient personne.
+	 */
+	private static function notifyShared(SubscriptionDistribution $e, Distribution $eDistributionHost, string $status): void {
+
+		if($e['subscription']['customerSecond']->empty()) {
+			return;
+		}
+
+		$eStructureAmap = \structure\StructureLib::getById($e['distribution']['amap']);
+
+		foreach(self::getSharedMails($eStructureAmap, $e, $eDistributionHost, $status) as [$eCustomer, $content]) {
+
+			new \mail\SendLib()
+				->setStructure($eStructureAmap)
+				->setCustomer($eCustomer)
+				->setFromName($eStructureAmap['name'])
+				->setTo($eCustomer['email'])
+				->setReplyTo($eStructureAmap['legalEmail'])
+				->setContent(...$content)
+				->send();
+
+		}
+
+	}
+
+	/**
+	 * Un e-mail à chacun de ceux qui retirent le panier à la date quittée ou à la date d'accueil, sauf à celui qui vient
+	 * de faire le geste. `$status` est l'état que le geste donne à la ligne.
+	 */
+	public static function getSharedMails(\structure\Structure $eStructureAmap, SubscriptionDistribution $e, Distribution $eDistributionHost, string $status): array {
+
+		$eSubscription = $e['subscription'];
+
+		self::fillPickupDates(new \Collection([$eSubscription['id'] => $eSubscription]));
+
+		$cDistribution = new \Collection([$e['distribution']]);
+
+		if($eDistributionHost->notEmpty()) {
+			$cDistribution[] = $eDistributionHost;
+		}
+
+		DistributionLib::fillWithYear($cDistribution);
+
+		$mails = [];
+
+		foreach(self::getSharedNotified($eSubscription, $cDistribution) as $eCustomer) {
+			$mails[] = [$eCustomer, MailUi::getAbsenceSharedMail($eStructureAmap, $e, $eDistributionHost, $eCustomer, $status)];
+		}
+
+		return $mails;
+
+	}
+
+	/** Ceux qui retirent un panier partagé à l'une de ces dates, sauf la personne connectée et les fiches sans adresse. */
+	private static function getSharedNotified(Subscription $eSubscription, \Collection $cDistribution): \Collection {
+
+		$cCustomer = new \Collection();
+
+		if($eSubscription['customerSecond']->empty()) {
+			return $cCustomer;
+		}
+
+		foreach($cDistribution as $eDistribution) {
+			$cCustomer->appendCollection($eSubscription->getPickupCustomers($eDistribution['shopDate']['deliveryDate']));
+		}
+
+		return $cCustomer->find(fn(\selling\Customer $eCustomer) => (
+			$eCustomer->canPublic() === FALSE and
+			$eCustomer['email'] !== NULL
+		));
+
 	}
 
 	/**
@@ -2184,9 +2697,14 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * posé par `fillAbsencesLeft()` ou par la page) : l'annulation d'une absence posée reste, c'est elle
 	 * qui rend une place.
 	 *
-	 * Chaque ligne porte aussi les paniers qu'elle remet (`quantity`), dont ceux reportés d'une autre
-	 * date (`quantityHosted`), et si elle est déjà livrée (`delivered`). Un brouillon n'engendre aucune
-	 * vente, donc aucune livraison : ses dates passées ne sont pas livrées.
+	 * Une date qui accueille un panier reporté (`hosted`), ou dont la vente ne change plus (`sales`, avec ses
+	 * ventes en `cSaleBlocking`), refuserait l'absence : elle garde un geste, que le producteur ouvre sur sa raison,
+	 * et que la liste de l'adhérent remplace par elle. Une absence que la vente de sa date ou de sa date d'accueil
+	 * empêche d'annuler (`keepSales`) se traite de même.
+	 *
+	 * Chaque ligne porte aussi les paniers qu'elle remet (`quantity`), dont ceux reportés d'autres
+	 * dates (`quantityHosted`), si son jour est passé (`passed`) et si elle est déjà livrée (`delivered`). Un
+	 * brouillon n'engendre aucune vente, donc aucune livraison : ses dates passées ne sont pas livrées.
 	 */
 	public static function fillGestures(Subscription $eSubscription, \Collection $cSubscriptionDistribution): void {
 
@@ -2204,13 +2722,19 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			// sur la date d'accueil (`getDistributionServed()`).
 			$served = $eSubscriptionDistribution->getDistributionServed()->is($eSubscriptionDistribution['distribution']);
 
-			$eSubscriptionDistribution['quantityHosted'] = $eSubscriptionDistribution['eSubscriptionDistributionHosted']->empty() ? 0 : $eSubscription['number'];
-			$eSubscriptionDistribution['quantity'] = ($served ? $eSubscription['number'] : 0) + $eSubscriptionDistribution['quantityHosted'];
-			$eSubscriptionDistribution['delivered'] = (
-				$engaged and
+			$eSubscriptionDistribution['quantityHosted'] = 0.0;
+
+			foreach($eSubscriptionDistribution['cSubscriptionDistributionHosted'] as $eSubscriptionDistributionHosted) {
+				$eSubscriptionDistribution['quantityHosted'] += $eSubscriptionDistributionHosted['number'] ?? $eSubscription['number'];
+			}
+
+			$eSubscriptionDistribution['quantity'] = ($served ? ($eSubscriptionDistribution['number'] ?? $eSubscription['number']) : 0.0) + $eSubscriptionDistribution['quantityHosted'];
+			$eSubscriptionDistribution['passed'] = (
 				$served and
 				$eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] < \Clock::date()
 			);
+
+			$eSubscriptionDistribution['delivered'] = ($engaged and $eSubscriptionDistribution['passed']);
 
 			if($absencesLeft and $eSubscriptionDistribution->assertAbsent()) {
 				$eSubscriptionDistribution['gesture'] = $eSubscriptionDistribution->acceptRelease() ? 'absent' : 'hosted';
@@ -2222,12 +2746,44 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		}
 
+		$cSubscriptionDistributionOpen = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['gesture'] !== NULL, clone: FALSE);
+		$cDistributionTouched = new \Collection();
+
+		foreach($cSubscriptionDistributionOpen as $eSubscriptionDistribution) {
+			$cDistributionTouched->appendCollection($eSubscriptionDistribution->getDistributionsTouched());
+		}
+
+		$cSaleBlocking = self::getSalesBlocking($eSubscription, $cDistributionTouched);
+
+		foreach($cSubscriptionDistributionOpen as $eSubscriptionDistribution) {
+
+			$cShopDateTouched = $eSubscriptionDistribution->getDistributionsTouched()->getColumnCollection('shopDate');
+			$cSaleBlockingDate = $cSaleBlocking->find(fn(\selling\Sale $eSale) => $cShopDateTouched->contains(fn(\shop\Date $eDate) => $eDate->is($eSale['shopDate'])));
+
+			if($cSaleBlockingDate->notEmpty()) {
+				$eSubscriptionDistribution['gesture'] = ($eSubscriptionDistribution['gesture'] === 'keep') ? 'keepSales' : 'sales';
+				$eSubscriptionDistribution['cSaleBlocking'] = $cSaleBlockingDate;
+			}
+
+		}
+
+	}
+
+	/** Les ventes de ces dates qui refusent qu'un panier de la souscription y change (`SaleLib::getBlocking()`). */
+	private static function getSalesBlocking(Subscription $eSubscription, \Collection $cDistribution): \Collection {
+
+		if($cDistribution->empty()) {
+			return new \Collection();
+		}
+
+		return SaleLib::getBlocking(SaleLib::getBySubscriptionAndDistributions($eSubscription, $cDistribution));
+
 	}
 
 	/**
 	 * Ce que `acceptHost()` et `acceptRelease()` lisent de toute la souscription, posé sur chaque ligne
-	 * d'un jeu complet : les distributions que la souscription retient, et la ligne dont le panier est
-	 * reporté sur celle-ci, vide si elle n'en accueille aucun.
+	 * d'un jeu complet : les distributions que la souscription retient, et les lignes dont le panier est
+	 * reporté sur celle-ci, dans l'ordre du jeu. Une même date peut en accueillir plusieurs.
 	 *
 	 * Une date retenue n'accueille un report que si son producteur la livre : une livraison annulée ou
 	 * reportée n'a plus de panier à donner (`holderStatus`). Une date qu'aucune vente ne sert plus
@@ -2252,7 +2808,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				// Un report dont la ligne est sortie du contrat n'est accueilli nulle part
 				// (`SubscriptionDistribution::getDistributionServed()`).
 				if($eSubscriptionDistribution->getDistributionServed()->notEmpty()) {
-					$hosted[$eSubscriptionDistribution['postponedTo']['id']] = $eSubscriptionDistribution;
+					$hosted[$eSubscriptionDistribution['postponedTo']['id']] ??= new \Collection();
+					$hosted[$eSubscriptionDistribution['postponedTo']['id']][] = $eSubscriptionDistribution;
 				}
 
 			} else if(
@@ -2267,7 +2824,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
 			$eSubscriptionDistribution['distributionsKept'] = $distributionsKept;
-			$eSubscriptionDistribution['eSubscriptionDistributionHosted'] = $hosted[$eSubscriptionDistribution['distribution']['id']] ?? new SubscriptionDistribution();
+			$eSubscriptionDistribution['cSubscriptionDistributionHosted'] = $hosted[$eSubscriptionDistribution['distribution']['id']] ?? new \Collection();
 		}
 
 	}
@@ -2739,14 +3296,38 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
+	 * Les dates de `getForMember()` sur des pages de calendrier (`\main\DesignUi::getCalendarMonths()`). Les
+	 * dates perdues de la formule que la souscription remplace n'y sont pas : ce jour porte la sienne.
+	 *
+	 * @return list<array{month: string, offset: int, days: array<int, SubscriptionDistribution>}>
+	 */
+	public static function getCalendar(\Collection $cSubscriptionDistributionMember): array {
+
+		$days = [];
+
+		foreach($cSubscriptionDistributionMember as $eSubscriptionDistribution) {
+			if($eSubscriptionDistribution['replaced'] === FALSE) {
+				$days[$eSubscriptionDistribution['distribution']['shopDate']['deliveryDate']] = $eSubscriptionDistribution;
+			}
+		}
+
+		return \main\DesignUi::getCalendarMonths($days, new SubscriptionDistribution());
+
+	}
+
+	/**
 	 * Les distributions de la fiche de l'adhérent : ses lignes, et chaque date active qui accueille un
-	 * de ses paniers sans en porter de ligne, comme l'accueil la montre (`getHome()`). C'est une date du
-	 * collectif après la saison, où le producteur a reporté sa livraison, ou une date que l'adhérent
-	 * n'a pas retenue. Ces dates naissent sans identifiant et n'ouvrent aucun geste : aucune ligne à
-	 * quitter, donc aucune absence à poser. Lit ce que `fillGestures()` a posé.
+	 * ou plusieurs de ses paniers sans en porter de ligne, comme l'accueil la montre (`getHome()`).
+	 * C'est une date du collectif après la saison, où le producteur a reporté sa livraison, ou une date
+	 * que l'adhérent n'a pas retenue. Elle n'a qu'une ligne, quel que soit le nombre de paniers reçus,
+	 * née sans identifiant et sans aucun geste : aucune ligne à quitter, donc aucune absence à poser.
+	 * Lit ce que `fillGestures()` a posé.
 	 *
 	 * S'y rangent aussi, à leur date, les dates perdues de la formule que la souscription remplace
 	 * (`fillWithdrawnReplaced()`) : ses échéances ont baissé avec elles.
+	 *
+	 * Chaque ligne porte `ePointOther`, le lieu où son panier se retire quand ce n'est pas celui de la
+	 * souscription, vide sinon et sur une date sans panier.
 	 */
 	public static function getForMember(Subscription $eSubscription, \Collection $cSubscriptionDistribution): \Collection {
 
@@ -2754,7 +3335,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$engaged = $eSubscription->isEngaged();
 
 		$cSubscriptionDistributionMember = new \Collection();
-		$cSubscriptionDistributionHosted = new \Collection();
+		$cSubscriptionDistributionHost = new \Collection();
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
 
@@ -2775,16 +3356,17 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				continue;
 			}
 
-			$cSubscriptionDistributionHosted[] = new SubscriptionDistribution([
+			$cSubscriptionDistributionHost[$eDistributionHost['id']] ??= new SubscriptionDistribution([
 				'subscription' => $eSubscription,
 				'distribution' => $eDistributionHost,
 				'status' => SubscriptionDistribution::KEPT,
 				'holderStatus' => DistributionHolder::ACTIVE,
 				'unserved' => FALSE,
 				'postponedTo' => new Distribution(),
-				'eSubscriptionDistributionHosted' => $eSubscriptionDistribution,
-				'quantityHosted' => $eSubscription['number'],
-				'quantity' => $eSubscription['number'],
+				'cSubscriptionDistributionHosted' => new \Collection(),
+				'quantityHosted' => 0.0,
+				'quantity' => 0.0,
+				'passed' => ($eDistributionHost['shopDate']['deliveryDate'] < \Clock::date()),
 				'delivered' => ($engaged and $eDistributionHost['shopDate']['deliveryDate'] < \Clock::date()),
 				'gesture' => NULL,
 				'amountWithdrawn' => 0.0,
@@ -2794,19 +3376,74 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				'moved' => ($eDistributionHost['movedFrom'] !== NULL and self::isAfterSignature($eSubscription, $eDistributionHost['movedAt']))
 			]);
 
+			$eSubscriptionDistributionHost = $cSubscriptionDistributionHost[$eDistributionHost['id']];
+			$eSubscriptionDistributionHost['cSubscriptionDistributionHosted'][] = $eSubscriptionDistribution;
+			$eSubscriptionDistributionHost['quantityHosted'] += $eSubscriptionDistribution['number'] ?? $eSubscription['number'];
+			$eSubscriptionDistributionHost['quantity'] = $eSubscriptionDistributionHost['quantityHosted'];
+
 		}
 
 		// Ajoutées une fois toutes les lignes posées : une date sans identifiant prend la clé qui suit la
 		// plus haute, que la ligne suivante, d'identifiant consécutif, écraserait.
-		foreach($cSubscriptionDistributionHosted as $eSubscriptionDistributionHosted) {
-			$cSubscriptionDistributionMember[] = $eSubscriptionDistributionHosted;
+		foreach($cSubscriptionDistributionHost as $eSubscriptionDistributionHost) {
+			$cSubscriptionDistributionMember[] = $eSubscriptionDistributionHost;
+		}
+
+		// Un panier reporté se retire à la date qui l'accueille, dont la rangée dit alors le lieu.
+		$cDistributionServed = new \Collection();
+
+		foreach($cSubscriptionDistributionMember as $eSubscriptionDistribution) {
+
+			$eSubscriptionDistribution['ePointOther'] = new \shop\Point();
+
+			if(
+				$eSubscriptionDistribution->isWithdrawn() === FALSE and
+				$eSubscriptionDistribution->getDistributionServed()->is($eSubscriptionDistribution['distribution'])
+			) {
+				$cDistributionServed[$eSubscriptionDistribution['distribution']['id']] = $eSubscriptionDistribution['distribution'];
+			}
+
+		}
+
+		$cPointOther = self::getPointsOther($eSubscription, $cDistributionServed);
+
+		foreach($cSubscriptionDistributionMember as $eSubscriptionDistribution) {
+			if($cPointOther->offsetExists($eSubscriptionDistribution['distribution']['id'])) {
+				$eSubscriptionDistribution['ePointOther'] = $cPointOther[$eSubscriptionDistribution['distribution']['id']];
+			}
 		}
 
 		foreach($eSubscription['cSubscriptionDistributionReplaced'] as $eSubscriptionDistributionReplaced) {
+			$eSubscriptionDistributionReplaced['ePointOther'] = new \shop\Point();
 			$cSubscriptionDistributionMember[] = $eSubscriptionDistributionReplaced;
 		}
 
 		return $cSubscriptionDistributionMember->sort(['distribution' => ['shopDate' => ['deliveryDate']]]);
+
+	}
+
+	/**
+	 * Le lieu des distributions qui ne se tiennent pas à celui de la souscription
+	 * (`Subscription::getPointOtherAmong()`), par identifiant de distribution : une date absente se tient au
+	 * lieu habituel.
+	 */
+	public static function getPointsOther(Subscription $eSubscription, \Collection $cDistribution): \Collection {
+
+		DistributionLib::fillPoints($cDistribution);
+
+		$cPointOther = new \Collection();
+
+		foreach($cDistribution as $eDistribution) {
+
+			$ePoint = $eSubscription->getPointOtherAmong($eDistribution['cPoint']);
+
+			if($ePoint->notEmpty()) {
+				$cPointOther[$eDistribution['id']] = $ePoint;
+			}
+
+		}
+
+		return $cPointOther;
 
 	}
 
@@ -2905,7 +3542,18 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		self::fillHosting($cSubscriptionDistribution);
 
 		$e['distributionsKept'] = $cSubscriptionDistribution[$e['id']]['distributionsKept'];
-		$e['eSubscriptionDistributionHosted'] = $cSubscriptionDistribution[$e['id']]['eSubscriptionDistributionHosted'];
+		$e['cSubscriptionDistributionHosted'] = $cSubscriptionDistribution[$e['id']]['cSubscriptionDistributionHosted'];
+
+		if($e['cSubscriptionDistributionHosted']->empty()) {
+			return;
+		}
+
+		// La raison de la date dit si l'absence d'origine s'annule encore (`SubscriptionDistributionUi::getHosted()`).
+		self::fillPickupDates(new \Collection([$e['subscription']['id'] => $e['subscription']]));
+
+		foreach($e['cSubscriptionDistributionHosted'] as $eSubscriptionDistributionHosted) {
+			$eSubscriptionDistributionHosted['subscription'] = $e['subscription'];
+		}
 
 	}
 
@@ -2922,13 +3570,51 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
+	 * Les ventes que l'absence ferait changer, jugées avant le formulaire : celles de la date quittée ferment le
+	 * panneau (`cSaleBlocking`), et une date dont la vente ne change plus n'est pas proposée pour accueillir le panier
+	 * (`cDistributionHost`).
+	 */
+	public static function prepareAbsentPanel(SubscriptionDistribution $e): void {
+
+		$e->expects(['subscription', 'distribution', 'cDistributionHost']);
+
+		$cSaleBlocking = self::getSalesBlocking($e['subscription'], new \Collection([$e['distribution']])->mergeCollection($e['cDistributionHost']));
+
+		$e['cSaleBlocking'] = $cSaleBlocking->find(fn(\selling\Sale $eSale) => $eSale['shopDate']->is($e['distribution']['shopDate']));
+		$e['cDistributionHost'] = self::withoutSales($e['cDistributionHost'], $cSaleBlocking);
+
+		// La date d'accueil n'est pas encore choisie : seuls ceux de la date manquée sont prévenus à coup sûr.
+		$e['cCustomerNotified'] = self::getSharedNotified($e['subscription'], new \Collection([$e['distribution']]));
+
+	}
+
+	/** Les ventes qui refusent que l'absence s'annule remplacent le bouton du panneau par leur raison (`cSaleBlocking`). */
+	public static function prepareKeepPanel(SubscriptionDistribution $e): void {
+
+		$cDistribution = $e->getDistributionsTouched();
+
+		$e['cSaleBlocking'] = self::getSalesBlocking($e['subscription'], $cDistribution);
+		$e['cCustomerNotified'] = self::getSharedNotified($e['subscription'], $cDistribution);
+
+	}
+
+	/** Les distributions dont aucune de ces ventes n'est celle. */
+	private static function withoutSales(\Collection $cDistribution, \Collection $cSale): \Collection {
+
+		$shopDates = $cSale->getColumnCollection('shopDate')->getIds();
+
+		return $cDistribution->find(fn(Distribution $eDistribution) => in_array($eDistribution['shopDate']['id'], $shopDates) === FALSE);
+
+	}
+
+	/**
 	 * L'absence que le bouton « Poser une absence » de la fiche s'apprête à poser, avant que la date
 	 * manquée soit choisie : la souscription, les dates que le panneau propose, indexées par
 	 * distribution, et celles qui accueillent un report.
 	 *
 	 * Une date est proposée quand son jeton porte le geste (`fillGestures()`), donc avec le droit, le
 	 * délai et l'état du panneau d'un jeton, et, pour un report, quand une autre date peut accueillir
-	 * son panier. Les dates d'accueil sont celles d'au moins une date proposée : l'étape
+	 * son panier, sans une vente qui ne change plus. Les dates d'accueil sont celles d'au moins une date proposée : l'étape
 	 * `postponedTo.host` refuse ensuite celle qui ne convient pas à la date choisie, la date quittée
 	 * elle-même comprise.
 	 *
@@ -2944,10 +3630,19 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$cDistributionContract = ContractLib::getDistributionsByContract($eSubscription['contract']);
 		$postpone = ($eSubscription['contract']['absence'] === Contract::POSTPONE);
 
+		$cDistributionOpen = $postpone
+			? self::withoutSales($cDistributionContract, self::getSalesBlocking($eSubscription, $cDistributionContract))
+			: new \Collection();
+
 		$cSubscriptionDistributionAbsentable = new \Collection();
+		$cSaleBlocking = new \Collection();
 		$hosts = [];
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+
+			if($eSubscriptionDistribution['gesture'] === 'sales') {
+				$cSaleBlocking->appendCollection($eSubscriptionDistribution['cSaleBlocking']);
+			}
 
 			if($eSubscriptionDistribution['gesture'] !== 'absent') {
 				continue;
@@ -2955,7 +3650,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 			if($postpone) {
 
-				$cDistributionHost = $cDistributionContract->find(fn(Distribution $eDistribution) => $eSubscriptionDistribution->acceptHost($eDistribution));
+				$cDistributionHost = $cDistributionOpen->find(fn(Distribution $eDistribution) => $eSubscriptionDistribution->acceptHost($eDistribution));
 
 				if($cDistributionHost->empty()) {
 					continue;
@@ -2969,12 +3664,21 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		}
 
+		// La date manquée n'est pas encore choisie : seuls ceux que chacune des dates proposées prévient se nomment.
+		$cDistributionAbsentable = $cSubscriptionDistributionAbsentable->getColumnCollection('distribution');
+
+		$cCustomerNotified = self::getSharedNotified($eSubscription, $cDistributionAbsentable)->find(fn(\selling\Customer $eCustomer) => $cDistributionAbsentable->contains(
+			fn(Distribution $eDistribution) => $eSubscription->getPickupCustomers($eDistribution['shopDate']['deliveryDate'])->offsetExists($eCustomer['id']) === FALSE
+		) === FALSE);
+
 		return new SubscriptionDistribution([
 			'subscription' => $eSubscription,
 			'distribution' => new Distribution(),
 			'postponedTo' => new Distribution(),
+			'cCustomerNotified' => $cCustomerNotified,
 			'cSubscriptionDistribution' => $cSubscriptionDistribution,
 			'cSubscriptionDistributionAbsentable' => $cSubscriptionDistributionAbsentable,
+			'cSaleBlocking' => $cSaleBlocking,
 			'cDistributionContract' => $cDistributionContract,
 			'cDistributionHost' => $cDistributionContract->find(fn(Distribution $eDistribution) => in_array($eDistribution['id'], $hosts, TRUE))
 		]);
@@ -2984,15 +3688,15 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	/**
 	 * Ce qui ferme le panneau du bouton quand il n'a aucune date à proposer, du plus général au plus
 	 * précis : les absences toutes posées, aucune date à venir encore retenue, des dates qui
-	 * accueillent toutes un report, le délai de prévenance qui les a toutes passées, aucune date pour
-	 * accueillir un report. `NULL` quand le
-	 * panneau propose au moins une date.
+	 * accueillent toutes un report, des ventes qui ne changent plus (`cSaleBlocking`), le délai de
+	 * prévenance qui les a toutes passées, aucune date pour accueillir un report. `NULL` quand le panneau
+	 * propose au moins une date.
 	 *
 	 * `$absencesLeft` vaut `NULL` quand le contrat ne pose pas de minimum.
 	 */
 	public static function getNewAbsentRefusal(SubscriptionDistribution $e, ?int $absencesLeft): ?string {
 
-		$e->expects(['cSubscriptionDistribution', 'cSubscriptionDistributionAbsentable']);
+		$e->expects(['cSubscriptionDistribution', 'cSubscriptionDistributionAbsentable', 'cSaleBlocking']);
 
 		if($absencesLeft === 0) {
 			return 'exhausted';
@@ -3013,7 +3717,13 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		}
 
 		if($cSubscriptionDistributionUpcoming->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['gesture'] === 'absent')->empty()) {
-			return 'delay';
+
+			if($e['cSaleBlocking']->notEmpty()) {
+				return 'sales';
+			}
+
+			return $e['subscription']->isAbsentAfterDelay() ? 'referent' : 'delay';
+
 		}
 
 		return 'host';
@@ -3029,7 +3739,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * l'ouverture du panneau, annulée par exemple, est refusée ici, sans transaction, et `absent()`
 	 * rejuge la ligne sous son propre verrou.
 	 */
-	public static function absentNew(SubscriptionDistribution $e, array $input): void {
+	public static function absentNew(SubscriptionDistribution $e, array $input): bool {
 
 		$fw = new \FailWatch();
 
@@ -3051,20 +3761,20 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		$fw->validate();
 
-		self::absent($e['cSubscriptionDistributionAbsentable'][$e['distribution']['id']], $input);
+		return self::absent($e['cSubscriptionDistributionAbsentable'][$e['distribution']['id']], $input);
 
 	}
 
 	/**
-	 * Les ventes de la souscription sur la date de la ligne et sur la date d'accueil de son report,
-	 * toutes ensemble pour le refus, puis séparées par date pour le sens de la quantité.
+	 * Les ventes de la souscription sur la date de la ligne et sur la date d'accueil de son report, sous
+	 * leur verrou, toutes ensemble pour le refus, puis séparées par date pour le sens de la quantité.
 	 *
 	 * ⚠️ Les deux parts sont des `find(clone: FALSE)` de la même collection, et non des `find()`, qui
 	 * clone chaque élément (`framework/core/Data.php`) : ce que `SaleLib::prepareSubscriptionNumber()`
 	 * pose sur l'une doit se lire sur la collection entière, que `SaleLib::updateSubscriptionItems()`
 	 * écrit.
 	 */
-	private static function getSales(SubscriptionDistribution $e, Distribution $eDistributionHost): array {
+	private static function getSalesForUpdate(SubscriptionDistribution $e, Distribution $eDistributionHost): array {
 
 		$cDistribution = new \Collection([$e['distribution']['id'] => $e['distribution']]);
 
@@ -3072,7 +3782,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$cDistribution[$eDistributionHost['id']] = $eDistributionHost;
 		}
 
-		$cSale = SaleLib::getBySubscriptionAndDistributions($e['subscription'], $cDistribution);
+		$cSale = SaleLib::getBySubscriptionAndDistributionsForUpdate($e['subscription'], $cDistribution);
 
 		$cSaleOrigin = $cSale->find(fn(\selling\Sale $eSale) => $eSale['shopDate']->is($e['distribution']['shopDate']), clone: FALSE);
 		$cSaleHost = $cSale->find(fn(\selling\Sale $eSale) => $eSale['shopDate']->is($e['distribution']['shopDate']) === FALSE, clone: FALSE);
@@ -3155,7 +3865,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 	/**
 	 * La résiliation (R-22) : les dates qui dépassent la dernière distribution prise sortent, les
-	 * livrées restent.
+	 * livrées restent. Un panier avancé jusqu'à elle reste aussi, il y est servi
+	 * (`SubscriptionDistribution::isCountedFrom()`).
 	 *
 	 * ⚠️ La date se lit sur la boutique et non sur la distribution, qui n'en porte pas : la borne
 	 * s'applique donc sur la collection lue, et non dans un `where`. C'est aussi ce qui évite de
@@ -3163,17 +3874,20 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 */
 	public static function deleteAfterBySubscription(Subscription $eSubscription, string $untilAt): void {
 
-		self::deleteBySubscriptionWhen($eSubscription, fn(string $date) => $date > $untilAt);
+		$from = new \DateTimeImmutable($untilAt)->modify('+1 day')->format('Y-m-d');
+
+		self::deleteBySubscriptionWhen($eSubscription, fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->isCountedFrom($from));
 
 	}
 
 	/**
 	 * Les dates d'avant la première distribution d'une nouvelle formule, qu'elle ne sert pas : celles
 	 * qui ont fermé pendant que son brouillon attendait la signature (`SubscriptionRequestLib::sign()`).
+	 * Un panier avancé avant ce jour en est : la souscription d'avant le garde (`deleteAfterBySubscription()`).
 	 */
 	public static function deleteBeforeBySubscription(Subscription $eSubscription, string $fromAt): void {
 
-		self::deleteBySubscriptionWhen($eSubscription, fn(string $date) => $date < $fromAt);
+		self::deleteBySubscriptionWhen($eSubscription, fn(SubscriptionDistribution $eSubscriptionDistribution) => ($eSubscriptionDistribution->isCountedFrom($fromAt) === FALSE));
 
 	}
 
@@ -3185,10 +3899,14 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$eSubscription->expects(['id']);
 
 		$cSubscriptionDistribution = SubscriptionDistribution::model()
-			->select(['id', 'distribution' => ['shopDate' => ['deliveryDate']]])
+			->select([
+				'id', 'status',
+				'distribution' => ['shopDate' => ['deliveryDate']],
+				'postponedTo' => ['shopDate' => ['deliveryDate']]
+			])
 			->whereSubscription($eSubscription)
 			->getCollection()
-			->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $isOut($eSubscriptionDistribution['distribution']['shopDate']['deliveryDate']));
+			->find($isOut);
 
 		SubscriptionDistributionProductLib::deleteBySubscriptionDistributions($cSubscriptionDistribution);
 
@@ -3206,8 +3924,12 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * Une seconde lecture compose le montant des cases des commandes par date sur les mêmes dates
 	 * (`orderedInContract`, `getOrderedBySubscriptions()`) : jointes à la première, elles en
 	 * multiplieraient les lignes, donc les comptes. Un contrat `SEASON_BASKET` ne la fait pas.
+	 *
+	 * Avec `$until`, le montant des seuls paniers comptés jusqu'à ce jour compris, pour le bilan d'une
+	 * période (`BalanceLib::getByPeriod()`). Un panier reporté compte au jour qui le sert, et une absence
+	 * facturée sans report à sa propre date, comme au mois (`fillSubscriptionsMonth()`).
 	 */
-	public static function fillAmountsBySubscriptions(\Collection $cSubscription): void {
+	public static function fillAmountsBySubscriptions(\Collection $cSubscription, ?string $until = NULL): void {
 
 		foreach($cSubscription as $eSubscription) {
 			$eSubscription['keptInContract'] = 0;
@@ -3217,7 +3939,22 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		if($cSubscription->notEmpty()) {
 
-			$cSubscriptionDistributionInContract = self::selectInContract([
+			$select = function(array $properties) use($until): SubscriptionDistributionModel {
+
+				$mSubscriptionDistribution = self::selectInContract($properties);
+
+				if($until !== NULL) {
+					$mSubscriptionDistribution
+						->join(Distribution::model(), 'm7.id = m1.postponedTo', 'LEFT')
+						->join(\shop\Date::model(), 'm8.id = m7.shopDate', 'LEFT')
+						->where('COALESCE(m8.deliveryDate, m5.deliveryDate) <= '.$mSubscriptionDistribution->format($until));
+				}
+
+				return $mSubscriptionDistribution;
+
+			};
+
+			$cSubscriptionDistributionInContract = $select([
 					'subscription', 'status',
 					'total' => new \Sql('COUNT(*)', 'int')
 				])
@@ -3248,7 +3985,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 			if($cSubscriptionOrderByDate->notEmpty()) {
 
-				$cSubscriptionDistributionOrdered = self::selectInContract(['id', 'subscription'])
+				$cSubscriptionDistributionOrdered = $select(['id', 'subscription'])
 					->whereSubscription('IN', $cSubscriptionOrderByDate)
 					->where('m1.status', '!=', SubscriptionDistribution::DEDUCTED)
 					->getCollection(NULL, NULL, 'id');
@@ -3356,7 +4093,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	/**
 	 * Ce que chaque souscription d'une liste a livré, pour la fiche d'un adhérent qui les montre
 	 * toutes : `delivered`, en paniers pour une saison et en dates pour une commande par date, et
-	 * `deliveredAmount`.
+	 * `deliveredAmount`. `upcoming`, dans la même unité, dit ce qui reste à livrer.
 	 *
 	 * Le compte est celui des tuiles de la fiche d'une souscription, `countKeptByDeliveryDate()` sur
 	 * les dates encore dans le contrat, lu pour toute la liste en une requête et non une par ligne.
@@ -3375,6 +4112,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		foreach($cSubscription as $eSubscription) {
 			$eSubscription['delivered'] = 0;
+			$eSubscription['upcoming'] = 0;
 			$eSubscription['deliveredAmount'] = 0.0;
 			$eSubscription['deliveredCalculationShown'] = TRUE;
 		}
@@ -3413,10 +4151,12 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 			if($eSubscription['contract']['profile'] === Contract::SEASON_BASKET) {
 				$eSubscription['delivered'] = $counts['deliveredBaskets'];
+				$eSubscription['upcoming'] = $counts['upcomingBaskets'];
 				$eSubscription['deliveredAmount'] = round(SubscriptionLib::getAmountByDistributions($eSubscription['amountDistribution'], $counts['deliveredBaskets']), 2);
 				$eSubscription['deliveredCalculationShown'] = (round(SubscriptionLib::getAmountByDistributions($eSubscription['amountDistributionShown'], $counts['deliveredBaskets']), 2) === $eSubscription['deliveredAmount']);
 			} else {
 				$eSubscription['delivered'] = $counts['delivered'];
+				$eSubscription['upcoming'] = $counts['upcoming'];
 			}
 
 		}
@@ -3641,7 +4381,10 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * distribution (`SubscriptionLib::cancel()`), et c'est l'absence de ligne qui l'arrête, non son
 	 * statut. Une résiliation au 16/10 posée le 10/10 laisse ainsi un panier dû le 16/10.
 	 *
-	 * Chaque souscription engagée porte sa part de ces montants (`amountsServed`, par date servie) :
+	 * Chaque souscription porte les paniers que chaque date lui sert (`quantitiesServed`), dont ceux
+	 * d'un report (`received`) : la case de la grille du mois, dont la somme sur les engagées est le
+	 * compte de la date. Et chaque souscription engagée porte sa part de ces montants (`amountsServed`,
+	 * par date servie) :
 	 * la couverture d'une cagnotte (`WalletLib::fillCoverageByCustomers()`) additionne celles de ses
 	 * souscriptions, quand un contrat en réunit de plusieurs cagnottes.
 	 *
@@ -3667,7 +4410,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 */
 	public static function fillPeriod(Contract $eContract): void {
 
-		$eContract->expects(['cSubscription', 'cDistribution', 'absence']);
+		$eContract->expects(['cSubscription', 'cDistribution', 'absence', 'startAt', 'endAt']);
 
 		$cSubscription = $eContract['cSubscription'];
 
@@ -3693,6 +4436,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$eSubscription['absentOutside'] = 0;
 			$eSubscription['cSubscriptionDistribution'] = new \Collection();
 			$eSubscription['received'] = array_fill_keys($distributionIds, 0.0);
+			$eSubscription['quantitiesServed'] = array_fill_keys($distributionIds, 0.0);
 			$eSubscription['amountsServed'] = array_fill_keys($distributionIds, 0.0);
 			$eSubscription['orderedInContract'] = 0.0;
 		}
@@ -3726,10 +4470,18 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				$distributionId = $eSubscriptionDistribution['distribution']['id'];
 
 				// Une date qu'aucune vente ne sert plus garde sa colonne, mais se compte comme une date
-				// annulée, ainsi que `selectCanceled()` la désigne.
-				$inContract = (
-					array_key_exists($distributionId, $eContract['baskets']) and
-					$eSubscriptionDistribution['unserved'] === FALSE
+				// annulée, ainsi que `selectCanceled()` la désigne. Un panier déplacé reste au contrat
+				// quand la date quittée, annulée, n'y a plus de colonne (`selectInContract()`).
+				$column = array_key_exists($distributionId, $eContract['baskets']);
+
+				$eSubscriptionDistribution['inContract'] = (
+					$eSubscriptionDistribution['unserved'] === FALSE and (
+						$column or (
+							$eSubscriptionDistribution->isMoved() and
+							$eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] >= $eContract['startAt'] and
+							$eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'] <= $eContract['endAt']
+						)
+					)
 				);
 
 				// Une commande par date porte ses quantités et ses prix dans ses cases, une saison de
@@ -3786,7 +4538,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				// Une date facturée sans colonne dans la grille l'est parce qu'elle est annulée, par le
 				// collectif ou par le producteur, ou parce qu'elle est sortie de la période : la grille dit
 				// laquelle des deux.
-				if($inContract) {
+				if($eSubscriptionDistribution['inContract']) {
 
 					$eSubscription[$property.'InContract']++;
 
@@ -3794,7 +4546,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 						$eSubscription['orderedInContract'] = SubscriptionLib::getAmountSum($eSubscription['orderedInContract'], $eSubscriptionDistribution['amount']);
 					}
 
-					if($property === 'absent' and $eSubscription->isEngaged()) {
+					if($property === 'absent' and $column and $eSubscription->isEngaged()) {
 						$eContract['absents'][$distributionId]++;
 					}
 
@@ -3818,6 +4570,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				}
 
 				$distributionIdServed = $eDistributionServed['id'];
+
+				$eSubscription['quantitiesServed'][$distributionIdServed] += $eSubscriptionDistribution['quantity'];
 
 				if($distributionIdServed !== $distributionId) {
 					$eSubscription['received'][$distributionIdServed] += $eSubscriptionDistribution['quantity'];
@@ -3874,7 +4628,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 *   écrites à côté d'elles (l'arrivée d'un adhérent, le jour où les ventes se créent).
 	 *
 	 * Le mois demandé n'est retenu que s'il a des dates : la frise ne fait pas un lien d'un mois
-	 * vide. Sinon le mois courant ; avant la saison, son premier mois ; après, son dernier.
+	 * vide. Sinon le mois de la prochaine date, que l'on vient préparer, et non le mois courant, dont
+	 * les dates peuvent être toutes passées ; après la saison, son dernier mois.
 	 */
 	public static function fillPeriodMonth(Contract $eContract, ?string $month): void {
 
@@ -3940,12 +4695,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$selected = NULL;
 		} else if($month !== NULL and in_array($month, $monthsDated, TRUE)) {
 			$selected = $month;
-		} else if($current < $monthsDated[0]) {
-			$selected = $monthsDated[0];
-		} else if($current > end($monthsDated)) {
-			$selected = end($monthsDated);
 		} else {
-			$selected = $current;
+			$selected = array_find($monthsDated, fn(string $monthDated) => $upcoming[$monthDated] > 0) ?? end($monthsDated);
 		}
 
 		$eContract['periodMonths'] = $months;
@@ -3977,9 +4728,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * retenus pour une saison de paniers, leurs commandes pour une commande par date, dont les
 	 * produits ne s'additionnent pas.
 	 *
-	 * Après `fillPeriodMonth()`, qui pose `withdrawn` sur les dates du contrat, et après
-	 * `SaleLib::fillSalesStates()` : une date perdue n'attend aucune vente, et ses adhérents n'ont plus
-	 * de conditions de vente à y lire.
+	 * Après `fillPeriodMonth()`, qui pose `withdrawn` sur les dates du contrat.
 	 */
 	public static function fillPeriodWithdrawn(Contract $eContract): void {
 
@@ -4034,11 +4783,6 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 *   fiche : un clic au calendrier rouvre la page sur sa date, qui part de ce jour ;
 	 * - `cDistributionDeck`, les fiches des onglets qui s'ouvrent, celle de la date ouverte comprise,
 	 *   lues ensemble (`DistributionHolderLib::getHeldDecks()`) ;
-	 * - `cDistributionFollowing`, les dates à venir hors la prochaine quand elle a sa fiche, que la liste
-	 *   du téléphone montre sous la fiche. Elle se calcule contre la prochaine et non contre la date
-	 *   choisie, pour qu'un clic ne déplace pas la liste. `nextHeld` dit si la prochaine en est retirée ;
-	 * - `eDistributionSales`, la première d'entre elles encore livrée, dont l'état des ventes se dit une
-	 *   fois au-dessus de la liste du téléphone ;
 	 * - `heldDeck` sur chaque date, qui dit si son jour ouvre sa fiche. Seule s'ouvre une date que le
 	 *   producteur tient encore (`DistributionHolderLib::getHeldDeck()` refuserait les autres), et sur un
 	 *   brouillon celle qui a déjà des ventes, les seules qui y aient quelque chose à montrer.
@@ -4048,19 +4792,9 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$eContract->expects(['status', 'cDistributionSeason', 'eDistributionNext', 'absents', 'postponed']);
 
 		$today = \Clock::date();
-		$producer = ($side === Contract::PRODUCER);
-		$draft = ($eContract['status'] === Contract::DRAFT);
+		$eDistributionNext = $eContract['eDistributionNext'];
 
-		$held = self::fillHeldDeck($eContract, $eProducer, $side);
-
-		// `getHeldDeck()` ne rend une fiche que pour une date de `$held` : savoir si la prochaine en a
-		// une se lit donc ici, sans construire une fiche qu'une date choisie remplacerait.
-		$nextHeld = (
-			$producer and
-			$draft === FALSE and
-			$eContract['eDistributionNext']->notEmpty() and
-			in_array($eContract['eDistributionNext']['id'], $held)
-		);
+		self::fillHeldDeck($eContract, $eProducer, $side);
 
 		// La date de l'adresse ne s'ouvre qu'aux conditions de son jour au calendrier, qui y mène : une
 		// date périmée ou étrangère au contrat rend la prochaine.
@@ -4072,25 +4806,18 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		if($dateOpened) {
 			$openedId = $date;
-		} else if($nextHeld) {
-			$openedId = $eContract['eDistributionNext']['id'];
+		} else if($eDistributionNext->notEmpty() and $eContract['cDistributionSeason'][$eDistributionNext['id']]['heldDeck']) {
+			$openedId = $eDistributionNext['id'];
 		} else {
 			$openedId = NULL;
 		}
-
-		$eContract['nextHeld'] = $nextHeld;
 
 		foreach($eContract['cDistributionSeason'] as $eDistribution) {
 			$eDistribution['selected'] = ($eDistribution['id'] === $openedId);
 		}
 
-		$eContract['cDistributionFollowing'] = $eContract['cDistributionSeason']->find(fn(Distribution $eDistribution) => (
-			$eDistribution['shopDate']['deliveryDate'] >= $today and
-			($nextHeld === FALSE or $eDistribution->is($eContract['eDistributionNext']) === FALSE)
-		));
-
 		if($openedId === NULL) {
-			$eContract['cDistributionComing'] = $eContract['cDistributionFollowing']->slice(0, min(DistributionLib::COMING, $eContract['cDistributionFollowing']->count()), preserveKeys: TRUE);
+			$eContract['cDistributionComing'] = $eContract['cDistributionSeason']->find(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] >= $today, limit: DistributionLib::COMING);
 		} else {
 			// La date ouverte est à venir, donc celles qui la suivent aussi.
 			$eContract['cDistributionComing'] = DistributionLib::getComing($eContract['cDistributionSeason'], $eContract['cDistributionSeason'][$openedId]);
@@ -4113,25 +4840,19 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$eContract['cDistributionDeck'] = DistributionHolderLib::getHeldDecks($eProducer, $deckIds, $eContract);
 		$eContract['eDistributionHeld'] = ($openedId === NULL) ? new Distribution() : $eContract['cDistributionDeck'][$openedId];
 
-		$eContract['eDistributionSales'] = $producer
-			? $eContract['cDistributionFollowing']->find(fn(Distribution $eDistribution) => $eDistribution['withdrawn'] === FALSE, limit: 1, default: new Distribution())
-			: new Distribution();
-
 		$eContract['calendar'] = DistributionLib::getCalendar($eContract['cDistributionSeason']);
 
 	}
 
 	/**
 	 * Les dates de la saison sur l'onglet Adhérents d'un contrat qui n'a aucune rangée à montrer, sous
-	 * son bloc vide : le calendrier et la liste du téléphone de l'onglet Distributions (`fillPeriodCalendar()`),
-	 * sans les fiches qu'aucune date n'y ouvre. La prochaine date est marquée, comme dans la grille, et la
-	 * liste part d'elle. Après `fillPeriodMonth()`, qui la pose.
+	 * son bloc vide : le calendrier de l'onglet Distributions (`fillPeriodCalendar()`), sans les fiches
+	 * qu'aucune date n'y ouvre. La prochaine date est marquée, comme dans la grille. Après
+	 * `fillPeriodMonth()`, qui la pose.
 	 */
 	public static function fillPeriodDates(Contract $eContract, Producer $eProducer, string $side): void {
 
 		$eContract->expects(['status', 'cDistributionSeason', 'eDistributionNext']);
-
-		$today = \Clock::date();
 
 		self::fillHeldDeck($eContract, $eProducer, $side);
 
@@ -4139,37 +4860,49 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$eDistribution['selected'] = $eDistribution->is($eContract['eDistributionNext']);
 		}
 
-		$eContract['cDistributionFollowing'] = $eContract['cDistributionSeason']->find(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] >= $today);
 		$eContract['calendar'] = DistributionLib::getCalendar($eContract['cDistributionSeason']);
 
 	}
 
 	/**
-	 * `heldDeck` sur chaque date de la saison, qui dit si son jour ouvre sa fiche, et les dates que le
-	 * producteur tient, qu'il rend. Seule s'ouvre une date que le producteur tient encore
-	 * (`DistributionHolderLib::getHeldDeck()` refuserait les autres), et sur un brouillon celle qui a
-	 * déjà des ventes, les seules qui y aient quelque chose à montrer.
+	 * `heldDeck` sur chaque date de la saison, qui dit si son jour ouvre sa fiche. Seule s'ouvre une date que le producteur tient encore
+	 * (`DistributionHolderLib::getHeldDeck()` refuserait les autres), et aucune sur un brouillon, où
+	 * personne n'est engagé.
+	 *
+	 * `isPostponed` y dit une date dont le producteur a reporté la livraison, passée comprise, avec
+	 * `postponedTo` et `advanced` : le contrat la garde, mais personne n'y est servi, comme sur le
+	 * calendrier du producteur.
 	 *
 	 * `getHeldDecks()` relit ces dates pour les fiches, trois requêtes : `getHeldDeck()` l'appelle
 	 * seule depuis l'écran de l'AMAP (`index:heldDeck`), qui n'a pas cette lecture à lui passer.
 	 */
-	private static function fillHeldDeck(Contract $eContract, Producer $eProducer, string $side): array {
+	private static function fillHeldDeck(Contract $eContract, Producer $eProducer, string $side): void {
 
 		$producer = ($side === Contract::PRODUCER);
-		$draft = ($eContract['status'] === Contract::DRAFT);
-
 		$held = $producer ? DistributionHolderLib::getUpcomingByProducer($eProducer)->getIds() : [];
 
+		$postponed = DistributionHolderLib::getDistributionIdsByProducer($eProducer, [DistributionHolder::POSTPONED]);
+
+		$cDistributionPostponed = new \Collection();
+
 		foreach($eContract['cDistributionSeason'] as $eDistribution) {
+
+			$eDistribution['isPostponed'] = in_array($eDistribution['id'], $postponed);
+
+			if($eDistribution['isPostponed']) {
+				$eDistribution['holderStatus'] = DistributionHolder::POSTPONED;
+				$cDistributionPostponed[] = $eDistribution;
+			}
+
 			$eDistribution['heldDeck'] = (
 				$producer and
+				$eContract['status'] !== Contract::DRAFT and
 				$eDistribution['withdrawn'] === FALSE and
-				in_array($eDistribution['id'], $held) and
-				($draft === FALSE or $eDistribution['salesCount'] > 0)
+				in_array($eDistribution['id'], $held)
 			);
 		}
 
-		return $held;
+		DistributionHolderLib::fillPostponedToByProducer($eProducer, $cDistributionPostponed);
 
 	}
 
@@ -4181,22 +4914,28 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * d'inscription ne dit rien à qui la lit.
 	 *
 	 * Sur chaque souscription, `amountMonth` : ce que le mois facture, selon la règle du montant de
-	 * la saison (`SubscriptionLib::getBilledDistributions()`) appliquée aux seules dates du mois, de
-	 * sorte que les mois d'une souscription s'additionnent en son `amount`. Sur une commande par date,
-	 * la somme quantité × prix figé des cases des dates du mois. `NULL` pour un brouillon,
-	 * qui n'engage rien, et `amountMonthShown` au centime pour l'écran. Et `joinedAt`, le début d'une
-	 * souscription prise en cours de saison.
+	 * la saison (`SubscriptionLib::getBilledDistributions()`) appliquée aux paniers du mois. Un panier
+	 * reporté compte dans le mois où il est servi, comme dans les paniers et le montant de la frise
+	 * (`fillPeriodMonth()`), et dans celui de sa propre date quand il n'est servi à aucune date du
+	 * contrat : une absence facturée sans report, ou un report après la fin de la période. Chaque
+	 * panier compte ainsi une fois, et les mois d'une souscription s'additionnent en son `amount`
+	 * (décidé le 2026-12-22). Sur une commande par date, la somme quantité × prix figé des cases de ces
+	 * mêmes dates. `NULL` pour un brouillon, qui n'engage rien, et `amountMonthShown` au centime pour
+	 * l'écran. Et `joinedAt`, le début d'une souscription prise en cours de saison.
 	 */
-	public static function fillSubscriptionsMonth(Contract $eContract): void {
+	public static function fillSubscriptionsMonth(Contract $eContract, string $side): void {
 
-		$eContract->expects(['startAt', 'profile', 'cSubscription', 'cDistributionMonth']);
+		$eContract->expects(['startAt', 'profile', 'cSubscription', 'cDistribution', 'cDistributionMonth']);
 
 		$collator = \L::getCollator(TRUE);
 
 		$eContract['cSubscription']->sort(fn(Subscription $e1, Subscription $e2) => (
-			$collator->compare($e1['customer']->getName(), $e2['customer']->getName()) ?:
+			$collator->compare($e1->getCustomerNamed($side)->getName(), $e2->getCustomerNamed($side)->getName()) ?:
 			($e1['id'] <=> $e2['id'])
 		));
+
+		$distributions = $eContract['cDistribution']->getIds();
+		$distributionsMonth = $eContract['cDistributionMonth']->getIds();
 
 		foreach($eContract['cSubscription'] as $eSubscription) {
 
@@ -4214,11 +4953,19 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			];
 			$ordered = 0.0;
 
-			foreach($eContract['cDistributionMonth'] as $eDistribution) {
+			foreach($eSubscription['cSubscriptionDistribution'] as $eSubscriptionDistribution) {
 
-				$eSubscriptionDistribution = $eSubscription['cSubscriptionDistribution']->get($eDistribution['id'], new SubscriptionDistribution());
+				if($eSubscriptionDistribution['inContract'] === FALSE) {
+					continue;
+				}
 
-				if($eSubscriptionDistribution->empty()) {
+				$eDistributionServed = $eSubscriptionDistribution->getDistributionServed();
+
+				$distributionCounted = ($eDistributionServed->notEmpty() and in_array($eDistributionServed['id'], $distributions, TRUE))
+					? $eDistributionServed['id']
+					: $eSubscriptionDistribution['distribution']['id'];
+
+				if(in_array($distributionCounted, $distributionsMonth, TRUE) === FALSE) {
 					continue;
 				}
 
@@ -4262,9 +5009,10 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * Les dates retenues encore dans le contrat seulement (`selectInContract()`), comme le montant et
 	 * les tuiles de la carte : une date annulée ou sortie de la période reste gardée sur la ligne de
 	 * l'adhérent, et la carte annonçait sinon pour prochaine une distribution qui n'aura pas lieu. Une
-	 * date reportée, qui reste au contrat, n'est pas annoncée non plus : son panier arrive ailleurs.
-	 * La jointure sur la boutique, que le filtre pose de toute façon, porte aussi la borne du jour.
-	 * Le minimum se prend sur la collection lue, qui ne dépasse jamais les dates d'un adhérent.
+	 * date reportée, qui reste au contrat, n'est pas annoncée non plus : son panier se retire sur la date
+	 * d'accueil, que la seconde lecture (`selectPostponed()`) annonce, même quand le contrat n'a pas de
+	 * panier à elle ce jour-là. La jointure sur la boutique porte aussi la borne du jour. Le minimum se
+	 * prend sur les collections lues, qui ne dépassent jamais les dates d'un adhérent.
 	 *
 	 * Chaque souscription porte aussi `ePointNext`, le point où se retire le panier de cette prochaine
 	 * date, par la règle de la souscription (`Subscription::getPointAmong()`) : la carte qui annonce la
@@ -4295,23 +5043,32 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			->where('m5.deliveryDate', '>=', \Clock::date())
 			->getCollection();
 
-		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+		$cSubscriptionDistributionPostponed = self::selectPostponed(['subscription', 'postponedTo' => ['shopDate' => ['deliveryDate', 'points']]], $cSubscriptionEngaged)
+			->join(\shop\Date::model(), 'm2.shopDate = m6.id')
+			->where('m6.deliveryDate', '>=', \Clock::date())
+			->getCollection();
 
-			$eDistribution = $eSubscriptionDistribution['distribution'];
+		foreach(['distribution' => $cSubscriptionDistribution, 'postponedTo' => $cSubscriptionDistributionPostponed] as $property => $cSubscriptionDistributionServed) {
 
-			$eSubscription = $cSubscription[$eSubscriptionDistribution['subscription']['id']];
-			$eDistributionNext = $eSubscription['eDistributionNext'];
+			foreach($cSubscriptionDistributionServed as $eSubscriptionDistribution) {
 
-			if(
-				$eDistributionNext->empty() or
-				$eDistribution['shopDate']['deliveryDate'] < $eDistributionNext['shopDate']['deliveryDate']
-			) {
-				$eSubscription['eDistributionNext'] = $eDistribution;
+				$eDistribution = $eSubscriptionDistribution[$property];
+
+				$eSubscription = $cSubscription[$eSubscriptionDistribution['subscription']['id']];
+				$eDistributionNext = $eSubscription['eDistributionNext'];
+
+				if(
+					$eDistributionNext->empty() or
+					$eDistribution['shopDate']['deliveryDate'] < $eDistributionNext['shopDate']['deliveryDate']
+				) {
+					$eSubscription['eDistributionNext'] = $eDistribution;
+				}
+
 			}
 
-		}
+			DistributionLib::fillWithYear($cSubscriptionDistributionServed->getColumnCollection($property));
 
-		DistributionLib::fillWithYear($cSubscriptionDistribution->getColumnCollection('distribution'));
+		}
 
 		// Sans clone : la règle pose le point sur les souscriptions de l'appelant.
 		$cSubscriptionNext = $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['eDistributionNext']->notEmpty(), clone: FALSE);
@@ -4321,6 +5078,27 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		foreach($cSubscriptionNext as $eSubscription) {
 			$eSubscription['ePointNext'] = $eSubscription->getPointAmong($eSubscription['eDistributionNext']['cPoint']);
 		}
+
+	}
+
+	/**
+	 * Les paniers de ces souscriptions qu'un report sert sur une autre date (`postponedTo`), quelle qu'elle
+	 * soit : la carte d'une distribution et la prochaine date d'un contrat les lisent ici. La date
+	 * d'accueil ne sert que si le producteur du contrat la livre, comme la seconde passe des ventes
+	 * (`getTwoPasses()`). Un panier déduit garde sa date d'accueil pour la trace, sans y être servi, comme
+	 * celui dont la ligne est sortie du contrat.
+	 */
+	private static function selectPostponed(array $properties, \Collection $cSubscription): SubscriptionDistributionModel {
+
+		return SubscriptionDistribution::model()
+			->select($properties)
+			->join(Distribution::model(), 'm1.postponedTo = m2.id AND m2.status = '.Distribution::model()->format(Distribution::ACTIVE))
+			->join(Subscription::model(), 'm1.subscription = m3.id')
+			->join(Contract::model(), 'm3.contract = m4.id')
+			->join(DistributionHolder::model(), 'm5.distribution = m1.postponedTo AND m5.producer = m4.producer AND m5.status = '.DistributionHolder::model()->format(DistributionHolder::ACTIVE))
+			->where('m1.subscription', 'IN', $cSubscription)
+			->where('m1.status', '!=', SubscriptionDistribution::DEDUCTED)
+			->where(self::getInContractExistsSql());
 
 	}
 
@@ -4421,9 +5199,12 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	 * rien à retirer ne s'annonçant pas d'elle-même (G9-21).
 	 *
 	 * `$following` demande aussi les dates du foyer qui suivent celle de la carte (`cDistributionFollowing`),
-	 * chacune avec ses paniers (`cSubscriptionDistribution`), sans porte.
+	 * chacune avec ses paniers (`cSubscriptionDistribution`), sans porte, et les lieux où ils se retirent quand
+	 * ce n'est pas celui de leur souscription (`cPointOther`).
+	 *
+	 * `$past` ouvre la dernière date quand plus aucune n'est à venir : les voisines mènent aux précédentes.
 	 */
-	public static function getHome(\Collection $cSubscription, ?string $date, \selling\Customer $eCustomer = new \selling\Customer(), int $following = 0): Distribution {
+	public static function getHome(\Collection $cSubscription, ?string $date, \selling\Customer $eCustomer = new \selling\Customer(), int $following = 0, bool $past = FALSE): Distribution {
 
 		// ⚠️ `find()` et non `filter()`, qui muterait la collection que la page relit ensuite.
 		$cSubscriptionEngaged = $cSubscription->find(fn(Subscription $eSubscription) => $eSubscription->isEngaged());
@@ -4468,23 +5249,13 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			->getCollection(NULL, NULL, 'id')
 			->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $picks($eSubscriptionDistribution, $eSubscriptionDistribution['distribution']), clone: FALSE);
 
-		$cSubscriptionDistributionPostponed = SubscriptionDistribution::model()
-			->select([
-				'id', 'subscription', 'number',
-				'distribution' => ['shopDate' => ['deliveryDate']],
+		$cSubscriptionDistributionPostponed = self::selectPostponed([
+				'id', 'subscription', 'number', 'status', 'collectedAt',
+				'holderStatus' => SubscriptionDistribution::getHolderStatusSql(),
+				'unserved' => new \Sql('FALSE', 'bool'),
+				'distribution' => ['status', 'shopDate' => ['deliveryDate']],
 				'postponedTo' => ['shopDate' => ['deliveryDate']]
-			])
-			->join(Distribution::model(), 'm1.postponedTo = m2.id AND m2.status = '.Distribution::model()->format(Distribution::ACTIVE))
-			// La date d'accueil ne sert que si le producteur du contrat la livre, comme la seconde passe
-			// des ventes (`getTwoPasses()`).
-			->join(Subscription::model(), 'm1.subscription = m3.id')
-			->join(Contract::model(), 'm3.contract = m4.id')
-			->join(DistributionHolder::model(), 'm5.distribution = m1.postponedTo AND m5.producer = m4.producer AND m5.status = '.DistributionHolder::model()->format(DistributionHolder::ACTIVE))
-			->where('m1.subscription', 'IN', $cSubscriptionEngaged)
-			// Un panier déduit garde sa date d'accueil pour la trace, sans y être servi, comme celui dont
-			// la ligne est sortie du contrat.
-			->where('m1.status', '!=', SubscriptionDistribution::DEDUCTED)
-			->where(self::getInContractExistsSql())
+			], $cSubscriptionEngaged)
 			->getCollection(NULL, NULL, 'id')
 			->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $picks($eSubscriptionDistribution, $eSubscriptionDistribution['postponedTo']), clone: FALSE);
 
@@ -4552,8 +5323,12 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		}
 
 		// Les dates de chaque commande par date encore modifiable, lues une fois pour tous les contrats :
-		// la date demandée et la date rendue s'y cherchent ensuite sans requête.
-		$cSubscriptionOrderable = $cSubscriptionHome->find(fn(Subscription $eSubscription) => $eSubscription->acceptUpdateOrder(), clone: FALSE);
+		// la date demandée et la date rendue s'y cherchent ensuite sans requête. Le titulaire sorti de l'AMAP garde ce qu'il
+		// a commandé, et ne commande plus : sa souscription lui est fermée.
+		$cSubscriptionOrderable = $cSubscriptionHome->find(fn(Subscription $eSubscription) => (
+			$eSubscription->acceptUpdateOrder() and
+			$eSubscription['customer']['status'] === \selling\Customer::ACTIVE
+		), clone: FALSE);
 
 		$cContractOrderable = new \Collection();
 
@@ -4591,7 +5366,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		asort($dates);
 
-		$current = self::getHomeCurrent($dates, $date);
+		$current = self::getHomeCurrent($dates, $date, $past);
 
 		if($current === NULL) {
 			return new Distribution();
@@ -4600,13 +5375,17 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$distributionIds = array_keys($dates);
 		$position = array_search($current, $distributionIds, TRUE);
 
-		$eDistribution = Distribution::model()
+		$distributionsFollowing = array_slice($distributionIds, $position + 1, $following);
+
+		$cDistributionShown = Distribution::model()
 			->select(['id', 'status', 'slotStart', 'slotEnd', 'shopDate' => ['deliveryDate', 'points']])
-			->whereId($current)
-			->get();
+			->whereId('IN', [$current, ...$distributionsFollowing])
+			->getCollection(NULL, NULL, 'id');
 
 		// Les paniers se rangent au lieu de la date (`groupHomeByPoint()`), que la carte et le rappel disent.
-		DistributionLib::fillPoints(new \Collection([$eDistribution['id'] => $eDistribution]));
+		DistributionLib::fillPoints($cDistributionShown);
+
+		$eDistribution = $cDistributionShown[$current];
 
 		$neighbour = fn(int $position) => isset($distributionIds[$position]) ? new Distribution([
 			'id' => $distributionIds[$position],
@@ -4615,6 +5394,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		$eDistribution['eDistributionPrevious'] = $neighbour($position - 1);
 		$eDistribution['eDistributionNext'] = $neighbour($position + 1);
+		$eDistribution['hasUpcoming'] = (max($dates) >= \Clock::date());
 
 		$cSubscriptionDistribution = self::getHomeLines($current, $cSubscriptionHome, $cSubscriptionDistributionDate, $cSubscriptionDistributionPostponed, $cSubscriptionDistributionWithdrawn, doors: TRUE);
 
@@ -4630,7 +5410,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$cSubscriptionDistributionProducts[] = $eSubscriptionDistribution;
 		}
 
-		foreach(array_slice($distributionIds, $position + 1, $following) as $distributionFollowing) {
+		foreach($distributionsFollowing as $distributionFollowing) {
 
 			$cSubscriptionDistributionFollowing = self::getHomeLines($distributionFollowing, $cSubscriptionHome, $cSubscriptionDistributionDate, $cSubscriptionDistributionPostponed, $cSubscriptionDistributionWithdrawn, doors: FALSE);
 
@@ -4638,14 +5418,12 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				$cSubscriptionDistributionProducts[] = $eSubscriptionDistribution;
 			}
 
-			// Une date annulée n'a plus que les paniers qu'elle a sortis du contrat.
-			$canceled = $cSubscriptionDistributionFollowing->contains(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['withdrawn']);
-
 			$eDistribution['cDistributionFollowing'][$distributionFollowing] = new Distribution([
 				'id' => $distributionFollowing,
-				'status' => $canceled ? Distribution::CANCELED : Distribution::ACTIVE,
+				'status' => $cDistributionShown[$distributionFollowing]['status'],
 				'shopDate' => new \shop\Date(['deliveryDate' => $dates[$distributionFollowing]]),
-				'cSubscriptionDistribution' => $cSubscriptionDistributionFollowing
+				'cSubscriptionDistribution' => $cSubscriptionDistributionFollowing,
+				'cPointOther' => self::getHomePointsOther($cDistributionShown[$distributionFollowing]['cPoint'], $cSubscriptionDistributionFollowing)
 			]);
 
 		}
@@ -4699,6 +5477,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		self::fillHomeDoors($cSubscriptionDistribution);
 
 		SaleLib::fillHomeDue($eDistribution);
+		SaleLib::fillHomeSettled($eDistribution);
 		DistributionContentLib::fillHome($eDistribution);
 
 		$cDistributionDated = $cSubscriptionDistribution->getColumnCollection('postponedTo');
@@ -4729,10 +5508,32 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
+	 * Les lieux où des paniers d'une date (`getHomeLines()`) se retirent sans que ce soit celui de leur
+	 * souscription. Une ligne sans panier à retirer n'en a aucun.
+	 */
+	private static function getHomePointsOther(\Collection $cPoint, \Collection $cSubscriptionDistribution): \Collection {
+
+		$cPointOther = new \Collection();
+
+		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+
+			$ePoint = $eSubscriptionDistribution['subscription']->getPointOtherAmong($cPoint);
+
+			if($ePoint->notEmpty() and $eSubscriptionDistribution['quantity'] > 0.0) {
+				$cPointOther[$ePoint['id']] = $ePoint;
+			}
+
+		}
+
+		return $cPointOther;
+
+	}
+
+	/**
 	 * Les paniers du foyer à une date de sa carte, une ligne par souscription, rangés par producteur puis par
 	 * panier : la ligne de la date, à laquelle s'ajoute ce qu'un report y fait arriver (`cSubscriptionDistributionHosted`),
 	 * ou la ligne qu'une date annulée a sortie du contrat (`withdrawn`). `$doors` pose la porte d'absence de
-	 * chaque ligne, que seule la carte ouvre.
+	 * chaque ligne, ou ce qui la ferme (`closeHomeDoors()`), que seule la carte montre.
 	 */
 	private static function getHomeLines(int $distribution, \Collection $cSubscriptionHome, \Collection $cSubscriptionDistributionDate, \Collection $cSubscriptionDistributionPostponed, \Collection $cSubscriptionDistributionWithdrawn, bool $doors): \Collection {
 
@@ -4754,11 +5555,12 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 				SubscriptionDistribution::ABSENT, SubscriptionDistribution::DEDUCTED => 0.0
 			};
 			$eSubscriptionDistribution['advanced'] = $eSubscriptionDistribution->isAdvanced();
+			$eSubscriptionDistribution['collected'] = ($eSubscriptionDistribution['collectedAt'] !== NULL);
 			$eSubscriptionDistribution['cSubscriptionDistributionHosted'] = new \Collection();
 			$eSubscriptionDistribution['withdrawn'] = FALSE;
-			// Même règle que les jetons de la fiche (`fillGestures()`) : sans place au compte des absences,
-			// la porte ne mènerait qu'au refus.
-			$eSubscriptionDistribution['absentDoor'] = ($doors and $eSubscription->hasAbsencesLeft() and $eSubscriptionDistribution->assertAbsent());
+			$eSubscriptionDistribution['absentDoor'] = ($doors and $eSubscriptionDistribution->assertAbsent());
+			$eSubscriptionDistribution['keepDoor'] = ($doors and $eSubscriptionDistribution->assertKeep());
+			$eSubscriptionDistribution['doorRefusal'] = NULL;
 
 			$cSubscriptionDistribution[$eSubscription['id']] = $eSubscriptionDistribution;
 
@@ -4773,22 +5575,27 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$eSubscription = $cSubscriptionHome[$eSubscriptionDistributionPostponed['subscription']['id']];
 			$number = $eSubscriptionDistributionPostponed['number'] ?? $eSubscription['number'];
 
+			$eSubscriptionDistributionPostponed['subscription'] = $eSubscription;
 			$eSubscriptionDistributionPostponed['quantity'] = $number;
 			$eSubscriptionDistributionPostponed['advanced'] = $eSubscriptionDistributionPostponed->isAdvanced();
 
 			if($cSubscriptionDistribution->offsetExists($eSubscription['id'])) {
 				$cSubscriptionDistribution[$eSubscription['id']]['quantity'] += $number;
+				$cSubscriptionDistribution[$eSubscription['id']]['collected'] = ($cSubscriptionDistribution[$eSubscription['id']]['collected'] and $eSubscriptionDistributionPostponed['collectedAt'] !== NULL);
 			} else {
 				$cSubscriptionDistribution[$eSubscription['id']] = new SubscriptionDistribution([
 					'subscription' => $eSubscription,
 					'status' => SubscriptionDistribution::KEPT,
 					'postponedTo' => new Distribution(),
 					'quantity' => $number,
+					'collected' => ($eSubscriptionDistributionPostponed['collectedAt'] !== NULL),
 					'cSubscriptionDistributionHosted' => new \Collection(),
 					'withdrawn' => FALSE,
 					// Un panier reporté sur une date que la souscription ne retient pas : aucune ligne
 					// à quitter, donc aucune absence à poser.
-					'absentDoor' => FALSE
+					'absentDoor' => FALSE,
+					'keepDoor' => FALSE,
+					'doorRefusal' => NULL
 				]);
 			}
 
@@ -4813,10 +5620,14 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$eSubscriptionDistribution['cSubscriptionDistributionHosted'] = new \Collection();
 			$eSubscriptionDistribution['withdrawn'] = TRUE;
 			$eSubscriptionDistribution['absentDoor'] = FALSE;
+			$eSubscriptionDistribution['keepDoor'] = FALSE;
+			$eSubscriptionDistribution['doorRefusal'] = NULL;
 
 			$cSubscriptionDistribution[$eSubscription['id']] = $eSubscriptionDistribution;
 
 		}
+
+		self::closeHomeDoors($cSubscriptionDistribution);
 
 		// Une commande par date n'a pas de formule : elle se range au nom de son contrat.
 		$name = fn(Subscription $eSubscription) => match($eSubscription['contract']['profile']) {
@@ -4833,6 +5644,69 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		]);
 
 		return $cSubscriptionDistribution;
+
+	}
+
+	/**
+	 * Une porte « Je ne viendrai pas » ou « Annuler l'absence » que le geste refuserait se ferme et dit pourquoi
+	 * (`doorRefusal`), sur la même règle que les gestes de la fiche (`fillGestures()`) : les absences permises toutes
+	 * posées (`exhausted`), un panier reporté que la date accueille (`hosted`), une vente qui ne change plus (`sales`
+	 * et `keepSales`, `cSaleBlocking`). Un contrat qui ne permet aucune absence n'en dit rien : personne ne l'attend à
+	 * chaque date.
+	 */
+	private static function closeHomeDoors(\Collection $cSubscriptionDistribution): void {
+
+		$cSubscriptionDistributionOpen = new \Collection();
+
+		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+
+			if($eSubscriptionDistribution['keepDoor']) {
+
+				$cSaleBlocking = self::getSalesBlocking($eSubscriptionDistribution['subscription'], $eSubscriptionDistribution->getDistributionsTouched());
+
+				if($cSaleBlocking->notEmpty()) {
+					$eSubscriptionDistribution['keepDoor'] = FALSE;
+					$eSubscriptionDistribution['doorRefusal'] = 'keepSales';
+					$eSubscriptionDistribution['cSaleBlocking'] = $cSaleBlocking;
+				}
+
+			}
+
+			if($eSubscriptionDistribution['absentDoor'] === FALSE) {
+				continue;
+			}
+
+			$eSubscription = $eSubscriptionDistribution['subscription'];
+
+			if($eSubscription->hasAbsencesLeft() === FALSE) {
+				$eSubscriptionDistribution['absentDoor'] = FALSE;
+				$eSubscriptionDistribution['doorRefusal'] = ($eSubscription['absencesAllowed'] === 0) ? NULL : 'exhausted';
+			} else {
+				$cSubscriptionDistributionOpen[] = $eSubscriptionDistribution;
+			}
+
+		}
+
+		if($cSubscriptionDistributionOpen->empty()) {
+			return;
+		}
+
+		$cSaleBlocking = SaleLib::getBlockingByDistribution($cSubscriptionDistributionOpen, $cSubscriptionDistributionOpen->first()['distribution']);
+
+		foreach($cSubscriptionDistributionOpen as $eSubscriptionDistribution) {
+
+			$cSaleBlockingSubscription = $cSaleBlocking->find(fn(\selling\Sale $eSale) => in_array($eSubscriptionDistribution['subscription']['id'], $eSale['cItemSubscription']->getColumnCollection('subscription')->getIds()));
+
+			if($cSaleBlockingSubscription->notEmpty()) {
+				$eSubscriptionDistribution['absentDoor'] = FALSE;
+				$eSubscriptionDistribution['doorRefusal'] = 'sales';
+				$eSubscriptionDistribution['cSaleBlocking'] = $cSaleBlockingSubscription;
+			} else if($eSubscriptionDistribution->acceptRelease() === FALSE) {
+				$eSubscriptionDistribution['absentDoor'] = FALSE;
+				$eSubscriptionDistribution['doorRefusal'] = 'hosted';
+			}
+
+		}
 
 	}
 
@@ -4862,16 +5736,16 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 	}
 
 	/**
-	 * Les portes « Je ne viendrai pas » se distinguent par leur contrat, et deux souscriptions d'un même
-	 * contrat, que le producteur peut inscrire chacune sur sa formule, par leur produit en plus :
-	 * `absentDoorShared` le dit sur chaque ligne.
+	 * Les portes « Je ne viendrai pas » et « Annuler l'absence » se distinguent par leur contrat, et deux
+	 * souscriptions d'un même contrat, que le producteur peut inscrire chacune sur sa formule, par leur produit en
+	 * plus : `doorShared` le dit sur chaque ligne.
 	 */
 	public static function fillHomeDoors(\Collection $cSubscriptionDistribution): void {
 
 		$contractsWithDoor = [];
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
-			if($eSubscriptionDistribution['absentDoor']) {
+			if($eSubscriptionDistribution['absentDoor'] or $eSubscriptionDistribution['keepDoor']) {
 				$contractsWithDoor[] = $eSubscriptionDistribution['subscription']['contract']['id'];
 			}
 		}
@@ -4879,8 +5753,8 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$doorsByContract = array_count_values($contractsWithDoor);
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
-			$eSubscriptionDistribution['absentDoorShared'] = (
-				$eSubscriptionDistribution['absentDoor'] and
+			$eSubscriptionDistribution['doorShared'] = (
+				($eSubscriptionDistribution['absentDoor'] or $eSubscriptionDistribution['keepDoor']) and
 				$doorsByContract[$eSubscriptionDistribution['subscription']['contract']['id']] > 1
 			);
 		}
@@ -5000,7 +5874,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 		$cSubscriptionDistributionProduct = $cSubscriptionDistributionOrder->empty() ? new \Collection() : SubscriptionDistributionProduct::model()
 			->select([
 				'subscriptionDistribution',
-				'product' => ['name', 'vignette', 'profile'],
+				'product' => ['name', 'vignette', 'profile', 'unit' => \product\Unit::getSelection()],
 				'number'
 			])
 			->whereSubscriptionDistribution('IN', $cSubscriptionDistributionOrder)
@@ -5026,10 +5900,10 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 	/**
 	 * La date à afficher parmi celles du foyer, triées : la demandée si elle en est, sinon la première
-	 * à venir. Une date demandée hors du foyer ne se refuse pas, c'est une adresse restée ouverte
-	 * pendant qu'une date sortait du contrat.
+	 * à venir, sinon la dernière si `$past` l'ouvre. Une date demandée hors du foyer ne se refuse pas, c'est
+	 * une adresse restée ouverte pendant qu'une date sortait du contrat.
 	 */
-	private static function getHomeCurrent(array $dates, ?string $date): ?int {
+	private static function getHomeCurrent(array $dates, ?string $date, bool $past): ?int {
 
 		// Une AMAP n'a qu'une boutique, et une date de boutique qu'une distribution : la date de
 		// l'adresse en désigne donc une seule parmi celles du foyer.
@@ -5047,7 +5921,7 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 
 		}
 
-		return NULL;
+		return $past ? array_key_last($dates) : NULL;
 
 	}
 
@@ -5216,28 +6090,6 @@ class SubscriptionDistributionLib extends SubscriptionDistributionCrud {
 			$eSubscription['absencesLeft'] = SubscriptionLib::getAbsencesLeft($eSubscription, $countsSubscription);
 
 		}
-
-	}
-
-	/**
-	 * Les jours, à partir de `$from`, où l'adhérent vient prendre le panier de cette souscription : les
-	 * dates encore au contrat que son producteur livre lui-même, où l'adhérent n'est pas absent et dont
-	 * le panier n'est pas reporté ailleurs. Rangés dans l'ordre.
-	 *
-	 * @return string[]
-	 */
-	public static function getKeptDaysBySubscription(Subscription $eSubscription, string $from): array {
-
-		return self::selectInContract(['day' => new \Sql('m5.deliveryDate')])
-			->where('m1.subscription', $eSubscription)
-			->where('m1.status', SubscriptionDistribution::KEPT)
-			->where('m1.postponedTo IS NULL')
-			->where('m2.status', Distribution::ACTIVE)
-			->where('m6.status', DistributionHolder::ACTIVE)
-			->where('m5.deliveryDate', '>=', $from)
-			->sort(new \Sql('m5.deliveryDate ASC'))
-			->getCollection()
-			->getColumn('day');
 
 	}
 

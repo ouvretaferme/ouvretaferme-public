@@ -11,8 +11,7 @@ namespace series;
  * quand `SeriesLib::updatePerennialContinued()` l'écrit : une saison n'a jamais deux suites. Ici, la course se
  * rejoue par deux copies de la même saison lues avant la première écriture, ce que voit la seconde demande.
  *
- * Le refus d'un emplacement qui n'existe plus la saison suivante défait la transaction du test avec la sienne : il est
- * éprouvé à part, par SeriesPerennialApiRollBackTest.
+ * Le refus d'un emplacement qui n'existe plus la saison suivante est éprouvé à part, par SeriesPerennialApiRollBackTest.
  *
  * Lancement : dev/test package=series file=SeriesPerennialApi
  */
@@ -35,7 +34,10 @@ class SeriesPerennialApiTest extends SeriesFixtureTest {
 
 	}
 
+	/** Une série à continuer : la saison qui suit la sienne est ouverte, sans quoi la suite se refuse. */
 	private function createPerennial(): Series {
+
+		$this->openSeason($this->getSeason() + 1);
 
 		return SeriesLib::getById($this->createSeriesPerennial()['id']);
 

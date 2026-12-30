@@ -27,14 +27,22 @@ class HelpUi extends TutorialUi {
 		'amap-adherent' => 426,
 		'amap-adherents' => 123,
 		'amap-adhesions' => 129,
+		'amap-contrat-modifier' => 451,
 		'amap-contrats' => 126,
+		'amap-demandes' => 448,
 		'amap-demarrer' => 121,
 		'amap-distributions' => 425,
+		'amap-fermer' => 462,
 		'amap-formulaire' => 130,
+		'amap-jour-distribution' => 457,
+		'amap-options' => 446,
 		'amap-permanences' => 122,
 		'amap-producteur' => 125,
+		'amap-producteur-distribution' => 459,
 		'amap-producteurs' => 124,
+		'amap-referents' => 447,
 		'amap-reglements' => 128,
+		'amap-reglements-bureau' => 456,
 		'amap-souscriptions' => 127,
 		'annexe-declarer' => 184,
 		'autoconsommation' => 183,
@@ -48,6 +56,7 @@ class HelpUi extends TutorialUi {
 		'caisse-a-quoi' => 104,
 		'caisse-tenir' => 149,
 		'caisse-tpe-sumup' => 106,
+		'cloture-ouverture' => 445,
 		'compta-introduction' => 138,
 		'compta-istea' => 143,
 		'compta-premier-exercice' => 141,
@@ -214,7 +223,8 @@ class HelpUi extends TutorialUi {
 	}
 
 	/**
-	 * Le lien vers l'aide hors d'une phrase, en pastille seule : tête de page, rangée de boutons, encart.
+	 * Le lien vers l'aide hors d'une phrase, en pastille seule : tête de page, rangée de boutons. Seul dans un bloc,
+	 * il prend un bouton avec son texte, `getButtonLabel()`.
 	 * La pastille prend la hauteur de ses voisins par `btn`, et le carré d'une icône seule par la règle
 	 * de `btn-only-icon` (component.css), sans la classe : son nom, que l'œil lit dans le dessin, reste
 	 * écrit pour un lecteur d'écran, ce qui en fait un bouton à libellé.
@@ -227,6 +237,17 @@ class HelpUi extends TutorialUi {
 		$h .= '</a>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Le lien vers l'aide seul dans un bloc (erreurs d'un import, encart d'information, bloc vide) : un bouton
+	 * ordinaire, l'icône d'une question puis le texte que dit l'appelant, sur la forme de « Questions fréquentes ».
+	 * Une rangée de boutons garde la pastille de `getButton()`, qui ferme la rangée.
+	 */
+	public static function getButtonLabel(string $url, string $name, bool $blank = FALSE): string {
+
+		return '<a href="'.$url.'"'.self::getTarget($url, $blank).' class="btn btn-outline-primary">'.\Asset::icon('question-circle').' '.$name.'</a>';
 
 	}
 
@@ -257,6 +278,14 @@ class HelpUi extends TutorialUi {
 	}
 
 	/**
+	 * La page d'une section de l'aide, par sa clé dans `LearningSetting::$helpSections`, sur la production pour une
+	 * installation sans aide.
+	 */
+	public static function urlSection(string $section): string {
+		return self::getOrigin().'/aide/'.$section;
+	}
+
+	/**
 	 * Une installation sans réseau des tutoriels n'a pas d'aide : ses liens mènent à celle de la production
 	 * (décidé le 2026-11-27 pour le bac à sable), où les leçons portent les identifiants de `LESSONS`. La
 	 * copie publique, dont l'export vide `STRUCTURE_TUTORIAL`, mène de même aux leçons de la production.
@@ -273,6 +302,21 @@ class HelpUi extends TutorialUi {
 			icon: 'question-circle',
 			back: '',
 			search: $this->getOmnibox('/learning/help:query')
+		);
+
+	}
+
+	/**
+	 * La tête d'une section : son nom, le retour vers toute l'aide et la recherche dans ses seules leçons.
+	 */
+	public function getHeroSection(Phase $ePhase, string $section): string {
+
+		return \main\DesignUi::getPageHero(
+			encode($ePhase['name']),
+			label: '<a href="'.self::urlHome().'">'.s("Toute l'aide").'</a>',
+			back: self::urlHome(),
+			lead: ($ePhase['summary'] === NULL) ? '' : encode($ePhase['summary']),
+			search: $this->getOmnibox('/learning/help:query', ['section' => $section])
 		);
 
 	}
@@ -302,10 +346,11 @@ class HelpUi extends TutorialUi {
 	 * La recherche lit le serveur à chaque frappe, dans les seules leçons de la formation que la page
 	 * montre.
 	 */
-	protected function getOmnibox(string $url): string {
+	protected function getOmnibox(string $url, array $body = []): string {
 
 		return \main\OmniboxUi::get(
 			suggestionsUrl: $url,
+			suggestionsBody: $body,
 			placeholder: s("Une question, un mot..."),
 			class: 'util-omnibox-hero mt-2'
 		);
@@ -320,6 +365,26 @@ class HelpUi extends TutorialUi {
 		return PhaseUi::getTint($ePhase);
 	}
 
+	/**
+	 * Le nom d'une section mène à sa page, quand elle en a une.
+	 */
+	protected function getPhaseHeading(Phase $ePhase): string {
+
+		$section = $ePhase->getHelpSection();
+		$heading = parent::getPhaseHeading($ePhase);
+
+		// La page d'une section n'existe pas sans leçon écrite
+		if(
+			$section === NULL or
+			$ePhase['cChapter']->contains(fn(Chapter $eChapter) => $eChapter['eLessonFirst']->notEmpty()) === FALSE
+		) {
+			return $heading;
+		}
+
+		return '<a href="'.self::urlSection($section).'">'.$heading.' '.\Asset::icon('chevron-right').'</a>';
+
+	}
+
 	protected function getPhaseBadge(Phase $ePhase): string {
 		return PhaseUi::getBadge($ePhase);
 	}
@@ -331,7 +396,8 @@ class HelpUi extends TutorialUi {
 	/**
 	 * Une formation de l'aide sans phase se lit comme l'aide : une bande par module, son nom en tête de
 	 * la colonne et ce qu'il contient sous le filet, ses leçons à droite. Une seule bande sans titre
-	 * laisserait les modules sans repère.
+	 * laisserait les modules sans repère. Au téléphone, la colonne part et les bandes se rejoignent
+	 * (`util-band-rows-sm-down`) : chaque module y dit déjà son nom dans la liste.
 	 */
 	protected function getCourse(Course $eCourse, array $faqsByChapter): string {
 
@@ -357,7 +423,7 @@ class HelpUi extends TutorialUi {
 		foreach($eCourse['cChapterWithoutPhase'] as $eChapter) {
 
 			$caption = [
-				s("Formation {value}", $eChapter['number']),
+				s("Module {value}", $eChapter['number']),
 				p("{value} leçon", "{value} leçons", $eChapter['cLesson']->count())
 			];
 
@@ -366,10 +432,10 @@ class HelpUi extends TutorialUi {
 			// Un nombre ne se sépare pas de son mot en fin de ligne.
 			$side .= '<p class="util-rule-caption">'.implode(' · ', array_map(\util\TextUi::nonBreaking(...), $caption)).'</p>';
 
-			$content = \main\DesignUi::getLayoutAsideSide($side);
+			$content = \main\DesignUi::getLayoutAsideSide($side, attributes: ['class' => 'hide-sm-down']);
 			$content .= $this->getChapters($eCourse, new \Collection([$eChapter['id'] => $eChapter]), $faqsByChapter);
 
-			$h .= \main\DesignUi::getBand($content, ($alternate ? 'util-band-alt ' : '').$tint, container: \main\DesignUi::getLayoutAsideContainer('19rem'));
+			$h .= \main\DesignUi::getBand($content, 'util-band-rows-sm-down '.($alternate ? 'util-band-alt ' : '').$tint, container: \main\DesignUi::getLayoutAsideContainer('19rem'));
 
 			$alternate = !$alternate;
 
@@ -379,12 +445,31 @@ class HelpUi extends TutorialUi {
 
 	}
 
-	protected function getChapters(Course $eCourse, \Collection $cChapter, array $faqsByChapter): string {
+	/**
+	 * Une section de l'aide seule (`CourseLib::getHelpSection()`), que la tête de la page nomme : ses modules, en
+	 * cartes à la teinte de son univers, sans la colonne qui redirait leur nom et leur nombre de leçons. Un module
+	 * seul arrive déplié au téléphone, où la page ne montrerait sinon que son nom.
+	 */
+	public function getSection(Course $eCourse, array $faqsByChapter): string {
 
-		$h = '<div class="util-stack">';
+		$eCourse->expects(['ePhase']);
+
+		return \main\DesignUi::getBand(
+			$this->getChapters($eCourse, $eCourse['ePhase']['cChapter'], $faqsByChapter, open: ($eCourse['ePhase']['cChapter']->count() === 1)),
+			'util-band-rows-sm-down '.$this->getPhaseTint($eCourse['ePhase'])
+		);
+
+	}
+
+	protected function getChapters(Course $eCourse, \Collection $cChapter, array $faqsByChapter, bool $open = FALSE): string {
+
+		$h = '<div class="util-stack util-cards-rows-sm-down">';
 
 			foreach($cChapter as $eChapter) {
-				$h .= $this->getChapter($eCourse, $eChapter, $faqsByChapter);
+				if($eChapter['soonFirst']) {
+					$h .= '<div class="util-label">'.self::getSoon().'</div>';
+				}
+				$h .= $this->getChapter($eCourse, $eChapter, $faqsByChapter, $open);
 			}
 
 		$h .= '</div>';

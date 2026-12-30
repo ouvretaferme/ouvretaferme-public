@@ -18,6 +18,18 @@ namespace planning;
 class HarvestWeekTest extends \series\SeriesFixtureTest {
 
 	/**
+	 * Les cas récoltent en septembre et octobre de la saison, et une récolte à venir se refuse
+	 * (`Task::harvestDates.future`) : le jour est posé après, sans quoi ils rougiraient de janvier à septembre.
+	 */
+	public function setUp(): void {
+
+		$this->setClock($this->getSeason().'-11-15 10:00:00');
+
+		parent::setUp();
+
+	}
+
+	/**
 	 * L'état vide propose « Nouvelle récolte » seulement quand la semaine accepte une saisie (`$canCreate`),
 	 * jamais sur une semaine à venir.
 	 */
@@ -92,7 +104,10 @@ class HarvestWeekTest extends \series\SeriesFixtureTest {
 	public function testMonthPeriodAstrideWeek(): void {
 
 		$season = $this->getSeason();
-		$week = toWeek($season.'-10-01');
+
+		// Les deux règles ne divergent que sur un mois qui commence un mardi, un mercredi ou un jeudi
+		$month = array_find(range(2, 12), fn(int $month) => in_array((int)date('N', mktime(0, 0, 0, $month, 1, $season)), [2, 3, 4], TRUE));
+		$week = toWeek($season.'-'.sprintf('%02d', $month).'-01');
 
 		$monday = date('Y-m', strtotime($week));
 		$thursday = date('Y-m', strtotime($week.' + 3 DAYS'));
@@ -646,8 +661,7 @@ class HarvestWeekTest extends \series\SeriesFixtureTest {
 		$eCultivation = $this->createCultivation();
 
 		// L'intervention de la culture du cas, et non getTaskHarvest() : sa culture reprendrait la série et
-		// l'espèce du décor, que l'index unique (series, plant) refuse, et create() fermerait alors la
-		// transaction du test, laissant en base tout ce qui s'écrit ensuite.
+		// l'espèce du décor, que l'index unique (series, plant) refuse.
 		$eTask = $this->createTaskHarvest($eCultivation, $week, $date);
 
 		$before = HarvestWeekLib::get($this->eStructure, $week)->getIds();

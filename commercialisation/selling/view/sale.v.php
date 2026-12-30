@@ -10,7 +10,7 @@ new AdaptativeView('salePanel', function($data, PanelTemplate $t) {
 
 		return new \Panel(
 			id: 'panel-sale',
-			title: \selling\SaleUi::getName($data->e),
+			title: \selling\SaleUi::getTitle($data->e, $data->e['eSaleOrigin']),
 			body: $h,
 			close: 'reload'
 		);
@@ -19,7 +19,7 @@ new AdaptativeView('salePanel', function($data, PanelTemplate $t) {
 
 new AdaptativeView('salePlain', function($data, StructureTemplate $t) {
 
-	$t->title = \selling\SaleUi::getName($data->e);
+	$t->title = \selling\SaleUi::getTitle($data->e, $data->e['eSaleOrigin']);
 
 	$t->nav = 'selling';
 	$t->subNav = 'sale';
@@ -40,9 +40,9 @@ new AdaptativeView('salePlain', function($data, StructureTemplate $t) {
 new AdaptativeView('saleCommunity', function($data, CommunityCommonTemplate $t) {
 
 	$t->tab = 'learning';
-	$t->title = \selling\SaleUi::getName($data->e);
+	$t->title = \selling\SaleUi::getTitle($data->e);
 
-	$t->mainTitle = \main\DesignUi::getPageHeader(\selling\SaleUi::getName($data->e), state: \selling\SaleUi::getStatusBadge($data->e));
+	$t->mainTitle = \main\DesignUi::getPageHeader(\selling\SaleUi::getTitle($data->e), state: \selling\SaleUi::getStatusBadge($data->e));
 
 	echo new \payment\DateEnrollmentSaleUi()->getSalePresentation($data->e, $data->e['eDateEnrollmentSale']);
 	echo new \selling\SaleUi()->getSummary($data->e);
@@ -52,7 +52,7 @@ new AdaptativeView('saleCommunity', function($data, CommunityCommonTemplate $t) 
 
 new AdaptativeView('salePreparing', function($data, StructureTemplate $t) {
 
-	$t->title = \selling\SaleUi::getName($data->e);
+	$t->title = \selling\SaleUi::getTitle($data->e, $data->e['eSaleOrigin']);
 
 	$t->nav = 'selling';
 	$t->subNav = 'sale';
@@ -97,6 +97,10 @@ new AdaptativeView('doGenerateDocument', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('create', function($data, PanelTemplate $t) {
 	return new \selling\SaleUi()->create($data->e);
+});
+
+new AdaptativeView('createVat', function($data, PanelTemplate $t) {
+	return new \selling\SaleUi()->createVat($data->e);
 });
 
 new AdaptativeView('createComposition', function($data, PanelTemplate $t) {

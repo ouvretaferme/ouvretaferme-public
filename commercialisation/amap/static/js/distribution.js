@@ -1,9 +1,13 @@
 class AmapDistribution {
 
-	/* Le panneau d'une date ne propose de prévenir que si le jour saisi n'est plus le sien */
-	static changeDay(input) {
+	/* Le panneau d'une date ne propose de prévenir que si le jour, le lieu ou le créneau n'est plus celui de l'ouverture */
+	static changeMoved(form) {
 
-		input.form.qs('[data-moved]', group => group.classList.toggle('hide', input.value === input.dataset.day));
+		const changed = [...form.elements].some(field => ['deliveryDate', 'point', 'slotStart', 'slotEnd'].includes(field.name) && (
+			field.type === 'radio' ? field.checked !== field.defaultChecked : field.value !== field.defaultValue
+		));
+
+		form.qs('[data-moved]', group => group.classList.toggle('hide', changed === false));
 
 	}
 
@@ -50,7 +54,8 @@ class AmapDistribution {
 	 * « Poser les dates » lui dit le rythme et les gestes du bureau, que le formulaire retient
 	 * (`collectGestures()`) : une date décochée le reste à travers chaque rythme, une date en plus ne survit
 	 * qu'à un changement de période (`keepExtra`), comme dans « Choisir les dates »
-	 * (`refreshHolderCalendar()`).
+	 * (`refreshHolderCalendar()`). Un rythme choisi sur un calendrier sans aucune case cochée repart de toutes
+	 * les dates (`isCleared()`).
 	 */
 	static refreshCollectionCalendar(form, keepExtra) {
 
@@ -71,7 +76,13 @@ class AmapDistribution {
 			this.collectGestures(form);
 
 			if(keepExtra === false) {
+
 				form.collectionExtra.clear();
+
+				if(this.isCleared(form, 'dates[]')) {
+					form.collectionUnchecked.clear();
+				}
+
 			}
 
 			query.append('datesFrequency', form.qs('[name="datesFrequency"]').value);
@@ -80,8 +91,12 @@ class AmapDistribution {
 
 		}
 
-		// Le formulaire en contexte place le refus de la période sous ses champs.
-		new AmapDistribution.Calendar(form)
+		// Le formulaire en contexte place le refus de la période sous ses champs. Il ne se verrouille pas : un envoi cliqué
+		// pendant le recompte serait perdu.
+		const recount = new Ajax.Query(form).latest('amap-distribution-calendar');
+		recount.locked = false;
+
+		recount
 			.url('/amap/distribution:'+ (isUpdate ? 'getUpdateCalendar' : 'getCollectionCalendar') +'?'+ query.toString())
 			.method('get')
 			.fetch()
@@ -242,12 +257,22 @@ class AmapDistribution {
 	}
 
 	/**
+	 * Aucune date cochée parmi celles qu'on peut encore changer : le geste de « Tout décocher », qui recommence
+	 * le choix. Les dates décochées une à une sont retenues d'un rythme à l'autre, et les retenir toutes
+	 * laisserait vide chaque rythme choisi ensuite.
+	 */
+	static isCleared(form, name) {
+		return (form.qs('[name="'+ name +'"]:checked:not(:disabled)') === null);
+	}
+
+	/**
 	 * Le calendrier d'un producteur se recompte au serveur, qui seul connaît le calendrier de l'AMAP sur
 	 * lequel tombe le rythme. Une date du rythme décochée le reste, comme dans « Plusieurs dates » d'une
 	 * boutique, y compris à travers un rythme qui ne la contient pas : le formulaire retient les dates
 	 * décochées (`holderUnchecked`) jusqu'à ce que le bureau les coche. Une date en plus ne survit qu'à
 	 * un changement de période (`keepExtra`) : un autre rythme redessine ce qui se livre, et garder les
-	 * dates cochées hors de l'ancien le noierait.
+	 * dates cochées hors de l'ancien le noierait. Un rythme choisi sur un calendrier sans aucune case
+	 * cochée repart de toutes les dates (`isCleared()`).
 	 *
 	 * Une période refusée ne rend que son erreur, posée à la place du calendrier : celui-ci est masqué
 	 * sans être retiré, et ses cases reviennent avec les gestes du bureau une fois la période corrigée.
@@ -292,6 +317,10 @@ class AmapDistribution {
 			}
 
 		});
+
+		if(keepExtra === false && this.isCleared(form, 'distributions[]')) {
+			form.holderUnchecked.clear();
+		}
 
 		form.holderUnchecked.forEach(value => query.append('distributionsUnchecked[]', value));
 
@@ -364,6 +393,39 @@ class AmapDistribution {
 
 	}
 
+	/**
+	 * « Cocher les mardis » (`DistributionUi::getCheckWeekdays()`) coche les dates d'un jour et laisse les autres. Une
+	 * date annulée de « Modifier les dates » reste annulée : la cocher la rétablirait. Le titre et le bouton se
+	 * recomptent ici, le geste n'émettant pas `change`.
+	 */
+	static checkWeekday(link) {
+
+		const form = link.firstParent('form');
+		const weekday = parseInt(link.dataset.checkWeekday);
+		const datesCanceled = new Set();
+
+		form.qsa('[name="datesCanceled[]"]', field => datesCanceled.add(field.value));
+
+		form.qsa('[name="dates[]"], [name="distributions[]"]', field => {
+
+			const weekdayField = (field.dataset.weekday === undefined) ? (new Date(field.value +'T12:00:00').getDay() || 7) : parseInt(field.dataset.weekday);
+
+			if(field.disabled === false && weekdayField === weekday && datesCanceled.has(field.value) === false) {
+				field.checked = true;
+			}
+
+		});
+
+		if(form.matches('#amap-producer-holder')) {
+			this.updateHolderCount(form);
+		} else if(form.dataset.calendarUrl !== undefined) {
+			AmapContract.updateCalendarCount(form);
+		} else {
+			this.updateCount(form);
+		}
+
+	}
+
 	// « Tout cocher / Tout décocher » (`shop\DateUi::getCalendarCheckAll()`) laisse les dates verrouillées
 	// comme elles sont (`CheckboxField.check()`), et recompte le titre : le geste n'émet pas `change`.
 	// Le formulaire d'un producteur porte un champ `id`, que `form.id` rendrait à la place de l'attribut.
@@ -384,38 +446,135 @@ class AmapDistribution {
 }
 
 /**
- * Un recompte numéroté sur son formulaire : chaque chiffre tapé dans une date relance l'aperçu, et la date
- * encore incomplète peut répondre après la date entière. Une réponse arrivée après une demande plus récente
- * ne fait rien, ni ses instructions, ni l'effacement des refus de son contexte, que `ok()` fait avant elles
- * et qui ôterait celui de la bonne réponse. Même garde que `LoanForm.Calculate`
- * (`accounting/loan/static/js/loan.js`). Le recompte ne verrouille pas son formulaire : une réponse dépassée
- * passe par `unlock()` avant `ok()`, et rendrait actif le bouton que la plus récente venait de couper sur une
- * période refusée.
+ * Prendre plusieurs dates en glissant la souris sur « Choisir les dates » d'un producteur, « Poser les
+ * dates » et « Modifier les dates », par le geste des semaines d'une composition
+ * (`ToolboxCompositionWeeks`). La date où la souris s'appuie dit si le geste coche ou décoche, et toutes
+ * celles jusqu'à la date sous la souris, d'un mois à l'autre, prennent cet état. Revenir en arrière rend
+ * aux dates quittées l'état d'avant le geste.
+ *
+ * Une date verrouillée ou barrée se traverse sans changer.
+ *
+ * Un clic sans mouvement reste le clic natif de la case. Au toucher, le doigt qui glisse fait défiler la
+ * page : seul le tap prend une date.
  */
-AmapDistribution.Calendar = class extends Ajax.Query {
+class AmapDistributionDrag {
 
-	constructor(form) {
+	static CALENDARS = '#amap-producer-holder .util-date, #amap-distribution-create .util-date, #amap-distribution-update .util-date';
 
-		super(form);
+	static drag = null;
+	static suppressClick = false;
 
-		this.form = form;
-		this.sequence = (form.collectionCalendarSequence = (form.collectionCalendarSequence ?? 0) + 1);
+	static start(day, event) {
 
-		this.locked = false;
-
-	}
-
-	ok(text, resolve, reject) {
-
-		if(this.sequence !== this.form.collectionCalendarSequence) {
+		if(event.pointerType !== 'mouse' || event.button !== 0) {
 			return;
 		}
 
-		super.ok(text, resolve, reject);
+		// Par les cases et non par les dates : une date barrée n'en a pas (`DistributionUi::getHolderCalendar()`)
+		const fields = new Map(
+			[...day.firstParent('form').qsa('.util-date input[type="checkbox"]:not(:disabled)')]
+				.map(field => [field.closest('.util-date'), field])
+		);
+
+		if(fields.has(day) === false) {
+			return;
+		}
+
+		this.drag = {
+			fields: fields,
+			days: [...fields.keys()],
+			start: day,
+			current: day,
+			touched: [],
+			before: new Map([...fields].map(([node, field]) => [node, field.checked])),
+			checked: (fields.get(day).checked === false),
+			moved: false
+		};
 
 	}
 
-};
+	static move(event) {
+
+		const drag = this.drag;
+
+		if(drag === null) {
+			return;
+		}
+
+		// Le relâché peut ne pas arriver à la page, qui a cédé la souris à un menu du navigateur : sans bouton
+		// appuyé, le geste est fini, et le survol ne prend plus de date.
+		if(event.buttons === 0) {
+			this.drag = null;
+			return;
+		}
+
+		const day = document.elementFromPoint(event.clientX, event.clientY)?.closest('.util-date');
+
+		if(day === drag.current || drag.fields.has(day) === false) {
+			return;
+		}
+
+		drag.moved = true;
+		drag.current = day;
+
+		const from = drag.days.indexOf(drag.start);
+		const to = drag.days.indexOf(day);
+		const range = drag.days.slice(Math.min(from, to), Math.max(from, to) + 1);
+
+		drag.touched
+			.filter(touched => range.includes(touched) === false)
+			.forEach(touched => this.check(drag.fields.get(touched), drag.before.get(touched)));
+
+		range.forEach(touched => this.check(drag.fields.get(touched), drag.checked));
+		drag.touched = range;
+
+	}
+
+	// La case change comme sous un clic : l'écouteur de `change` recompte le titre
+	static check(field, checked) {
+
+		if(field.checked === checked) {
+			return;
+		}
+
+		field.checked = checked;
+		field.dispatchEvent(new Event('input', {bubbles: true}));
+		field.dispatchEvent(new Event('change', {bubbles: true}));
+
+	}
+
+	// Le navigateur émet le clic sur l'ancêtre commun de l'appui et du relâché : il ne tombe sur une date que
+	// si le geste revient finir sur celle où il a commencé, et sa case serait basculée une fois de trop.
+	static end(event) {
+
+		const drag = this.drag;
+
+		if(drag === null) {
+			return;
+		}
+
+		this.drag = null;
+		this.suppressClick = (drag.moved && event.type === 'pointerup' && drag.start.contains(event.target));
+
+	}
+
+	static click(event) {
+
+		if(this.suppressClick) {
+			this.suppressClick = false;
+			event.preventDefault();
+		}
+
+	}
+
+}
+
+document.delegateEventListener('pointerdown', AmapDistributionDrag.CALENDARS, e => AmapDistributionDrag.start(e.delegateTarget, e));
+document.delegateEventListener('click', AmapDistributionDrag.CALENDARS, e => AmapDistributionDrag.click(e));
+
+document.addEventListener('pointermove', e => AmapDistributionDrag.move(e));
+document.addEventListener('pointerup', e => AmapDistributionDrag.end(e));
+document.addEventListener('pointercancel', e => AmapDistributionDrag.end(e));
 
 document.delegateEventListener('change', '#amap-distribution-create [name="periodStart"], #amap-distribution-create [name="periodEnd"], #amap-distribution-update [name="periodStart"], #amap-distribution-update [name="periodEnd"]', e => {
 
@@ -460,5 +619,11 @@ document.delegateEventListener('change', '#amap-producer-holder [name="distribut
 document.delegateEventListener('click', '#amap-distribution-create [data-check-all], #amap-producer-holder [data-check-all]', e => {
 
 	AmapDistribution.checkCalendar(e.delegateTarget);
+
+});
+
+document.delegateEventListener('click', '[data-check-weekday]', e => {
+
+	AmapDistribution.checkWeekday(e.delegateTarget);
 
 });

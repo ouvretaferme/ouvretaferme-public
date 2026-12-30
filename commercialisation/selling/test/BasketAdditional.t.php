@@ -31,6 +31,10 @@ class BasketAdditionalTest extends \catalog\CatalogFixtureTest {
 
 	private function createBasket(string $name, ?string $additional): \product\Product {
 
+		// Avant le panier, qui allume une fonctionnalité de la structure, que les autres tests écrivent après ces lignes :
+		// dans l'ordre inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		return $this->createProduct($name, [
 			'profile' => \product\Product::BASKET,
 			'compositionVisibility' => \product\Product::PRIVATE,

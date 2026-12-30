@@ -1,5 +1,11 @@
 # Cardon · fiche de référence
 
+## Ce qui change (2026-12-21)
+- Lu avant par les juges : sauge officinale (3 juges).
+- Trait qui lève la confusion : des feuilles d'un mètre, arquées, déchiquetées en cinq paires de segments pointus de part et d'autre d'une côte large et pâle visible du pied à la pointe. L'actuel, un buisson de petites feuilles grises, se lisait sauge par la taille de ses feuilles.
+- Hauteur et emprise inchangées.
+- Juges à l'aveugle, tour 2 : absinthe, cardon ou artichaut, artichaut ou cardon (2 sur 3 le citent, à 30 %).
+
 Cardon (*Cynara cardunculus*, groupe Altilis), cultivé en annuelle au potager : semé en mai, il forme tout l'été et l'automne une grande touffe de feuilles, puis il est lié et blanchi quelques semaines avant la récolte des côtes en octobre et novembre. Il ne monte pas en fleur dans l'année (on coupe la hampe si elle apparait) : la fiche décrit la touffe d'été et d'automne, sans capitule.
 
 ## Proportions
@@ -19,11 +25,11 @@ Cardon (*Cynara cardunculus*, groupe Altilis), cultivé en annuelle au potager :
 - **Chardon, cirse** : plante maigre verte à petites têtes violettes. Le cardon est massif, argenté, sans fleur dans la saison.
 - **Sauge, armoise** : touffe grise mais petite et basse, feuilles entières ou fines.
 
-## Couleurs (quatre au plus)
-- Clair : `#c3cfc6`, le dessus argenté des feuilles du tour, un gris plus blanc que celui de l'artichaut.
-- Moyen : `#8a9e90`, les feuilles du cœur et celles du dedans, plus sombres, qui creusent la touffe et donnent son relief au vase.
-- Pâle : `#e2e4cf`, les côtes, vert pâle blanchâtre.
-- Accent : `#c4a64e`, les épines jaune paille au bout des dents.
+## Couleurs (trois)
+- Clair : `#c3cfc6`, deux feuilles sur trois, d'un gris argenté plus blanc que celui de l'artichaut.
+- Moyen : `#8a9e90`, une feuille sur trois, plus sombre, qui creuse la touffe et donne son relief au vase.
+- Pâle : `#e2e4cf`, les côtes, vert pâle blanchâtre, du pied à la pointe.
+- Les épines jaune paille ne sont pas dessinées.
 
 ## Sources
 - RHS, *Cynara cardunculus* : https://www.rhs.org.uk/plants/76926/wd/details (1,5 à 2,5 m hampe comprise, 1 à 1,5 m d'emprise, feuilles argentées pennatifides épineuses jusqu'à 1 m, port colonnaire dressé).
@@ -34,7 +40,7 @@ Cardon (*Cynara cardunculus*, groupe Altilis), cultivé en annuelle au potager :
 - Futura Sciences, Cardon : https://www.futura-sciences.com/planete/definitions/botanique-cardon-19940/ (côte large vert pâle, blanchie avant récolte).
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **411 triangles**, **3 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`).
 - Pas de fruit posé par le socle : le cardon se mange par ses côtes, rien ne pend.
 - La scène grossit le plant d'un facteur k = min(2,5, max(1,2, largeur × 1,3 / d)) et la hauteur un peu plus (k × 1,25) : à d = 1,3 sur une planche de 1 m, la touffe paraît encore un peu plus haute que large, ce qui sert le trait qui la sépare de l'artichaut.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m).
@@ -42,3 +48,9 @@ Cardon (*Cynara cardunculus*, groupe Altilis), cultivé en annuelle au potager :
 ## Jugement à l'aveugle
 
 Lot 16, contre l'artichaut, le chou-fleur, le tournesol et le fenouil : 2 sur 3, hésitants. Le troisième lit un artichaut sans capitule.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : des folioles maigres en arête de poisson, lues absinthe, puis cardon ou artichaut à 30 %.
+- Trait retenu : de très grandes feuilles argentées en fontaine, à segments pointus jetés vers l'avant, sur des cardes pâles et épaisses réunies en botte au pied.
+- Triangles 411, maximum 418 ; hauteur, emprise et vent de l'ancien module.
+- Photos regardées : https://commons.wikimedia.org/wiki/File:Cardoon_plant.jpg (Oregon State University, CC BY-SA 2.0) ; https://commons.wikimedia.org/wiki/File:20210620_Hortus_botanicus_Leiden_-_Cynara_cardunculus_(leaves).jpg (Rudolphous, CC BY-SA 4.0).

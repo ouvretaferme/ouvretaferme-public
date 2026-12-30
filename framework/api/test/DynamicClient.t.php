@@ -202,12 +202,7 @@ class DynamicClientTest extends \dev\TransactionTest {
 
 		AccessToken::model()->insert($eAccessToken);
 
-		$token = new AccessTokenRepositoryLib()->getNewToken(new ClientRepositoryLib()->getClientEntity($eClient['clientId']), [], (string)$eUser['id']);
-		$token->setIdentifier($eAccessToken['tokenId']);
-		$token->setExpiryDateTime(new \DateTimeImmutable('@'.(\Clock::machine() + 3600)));
-		$token->setPrivateKey(new \League\OAuth2\Server\CryptKey(ApiSetting::getPrivateKeyPath()));
-
-		return $token->toString();
+		return \dev\ApiTest::signAccessToken($eAccessToken, \Clock::machine() + 3600);
 
 	}
 

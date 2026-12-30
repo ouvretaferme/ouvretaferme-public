@@ -45,7 +45,7 @@ class InviteRoleSentinelTest extends \Test {
 
 		foreach(Structure::model()->getPropertyEnum('type') as $type) {
 
-			// Un groupe sans type est la famille que le sélecteur nomme « Mes groupes ».
+			// Un groupe sans type est la famille des réseaux et des groupes, sans type choisi.
 			$communityTypes = ($type === Structure::COMMUNITY) ? [...Structure::model()->getPropertyEnum('communityType'), NULL] : [NULL];
 
 			foreach($communityTypes as $communityType) {

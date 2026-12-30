@@ -9,6 +9,8 @@ namespace financialYear;
  * colonne. Un compte de vente qui ressortirait sans règle ferait disparaître le chiffre d'affaires
  * importé de la CA3 / CA12 — c'est ce que faisait l'import FEC, qui ne posait pas la colonne.
  *
+ * L'import lit l'historique d'assujettissement une fois pour le fichier, et l'applique à la date de chaque ligne.
+ *
  * Lancement : dev/test package=financialYear file=ImportVatRule
  */
 class ImportVatRuleTest extends \account\AccountingTest {
@@ -36,6 +38,107 @@ class ImportVatRuleTest extends \account\AccountingTest {
 		}
 
 		return \account\AccountLib::getVatRule($this->eStructure, $eAccount, $this->eFinancialYear, $this->eFinancialYear['startDate']);
+
+	}
+
+	/** Traite un FEC de `$number` ventes au comptant et rend ses requêtes. */
+	private function treat(string $prefix, int $number): array {
+
+		$lines = ['JournalCode|JournalLib|EcritureNum|EcritureDate|CompteNum|CompteLib|CompAuxNum|CompAuxLib|PieceRef|PieceDate|EcritureLib|Debit|Credit'];
+
+		for($position = 1; $position <= $number; $position++) {
+			$date = ($position % 2 === 0) ? '20260310' : '20260910';
+			$lines[] = 'OD|OD|'.$position.'|'.$date.'|5120000|Banque|||V'.$position.'|'.$date.'|'.$prefix.'|10,00|0,00';
+			$lines[] = 'OD|OD|'.$position.'|'.$date.'|7010000|Ventes|||V'.$position.'|'.$date.'|'.$prefix.'|0,00|10,00';
+		}
+
+		$eImport = new Import([
+			'financialYear' => $this->financialYearByYear('2026'),
+			'filename' => $prefix.'.txt',
+			'status' => Import::CREATED,
+			'financialYearStatus' => NULL,
+			'content' => implode("\n", $lines),
+			'rules' => [],
+			'warningOpening' => FALSE,
+			'warningResume' => FALSE,
+			'createdBy' => new \user\User(['id' => 1]),
+		]);
+
+		// Sans ImportLib::create() : le traitement part d'un import dont l'étape des journaux est passée
+		Import::model()->insert($eImport);
+
+		$eImport = ImportLib::getById($eImport['id']);
+		$isTreated = FALSE;
+
+		$queries = \Database::capture(function() use($eImport, &$isTreated) {
+			$isTreated = ImportLib::treatImport($this->eStructure, $eImport);
+		});
+
+		$this->assertTrue($isTreated, $prefix.' : le fichier est écrit');
+
+		return $queries;
+
+	}
+
+	private function countHistoryReads(array $queries): int {
+		return count(array_filter($queries, fn(string $query) => str_contains($query, \structure\ConfigurationHistory::model()->getTable())));
+	}
+
+	public function testHistoryIsReadOnceForTheFile(): void {
+
+		// Une première passe remplit ce que le processus garde en mémoire
+		$this->treat('zzVatRuleA', 1);
+
+		$few = $this->countHistoryReads($this->treat('zzVatRuleB', 2));
+		$many = $this->countHistoryReads($this->treat('zzVatRuleC', 20));
+
+		$this->assertTrue($few > 0, 'le contrôle du contrôle : la lecture de l\'historique se voit');
+		$this->assertEquals($few, $many, 'autant de lectures pour 4 lignes que pour 40');
+
+	}
+
+	/** Chaque ligne prend la règle de sa date, quand l'assujettissement commence en cours d'exercice. */
+	public function testRuleFollowsTheDateOfTheLine(): void {
+
+		\structure\ConfigurationHistory::model()
+			->whereStructure($this->eStructure)
+			->whereField('hasVat')
+			->delete();
+
+		foreach(['2026-01-01' => FALSE, '2026-07-01' => TRUE] as $effectiveAt => $hasVat) {
+
+			// Sans ConfigurationHistoryLib::create(), qui réécrit la configuration courante de la structure
+			$eConfigurationHistory = new \structure\ConfigurationHistory([
+				'structure' => $this->eStructure,
+				'field' => 'hasVat',
+				'value' => ['hasVat' => $hasVat],
+				'effectiveAt' => $effectiveAt,
+				'createdBy' => new \user\User(['id' => 1]),
+			]);
+			\structure\ConfigurationHistory::model()->insert($eConfigurationHistory);
+
+		}
+
+		$this->treat('zzVatRuleD', 2);
+
+		$rules = [];
+
+		$cOperation = \journal\Operation::model()
+			->select(['id', 'date', 'vatRule'])
+			->whereDescription('zzVatRuleD')
+			->whereAccountLabel('LIKE', '701%')
+			->getCollection();
+
+		foreach($cOperation as $eOperation) {
+			$rules[$eOperation['date']] = $eOperation['vatRule'];
+		}
+
+		ksort($rules);
+
+		$this->assertEquals([
+			'2026-03-10' => \journal\Operation::VAT_0,
+			'2026-09-10' => \journal\Operation::VAT_STD_COLLECTED,
+		], $rules);
 
 	}
 

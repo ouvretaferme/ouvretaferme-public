@@ -45,8 +45,8 @@ class SubscriptionInvitation extends SubscriptionInvitationElement {
 	 * ⚠️ Épinglé, l'héritage coupé : `acceptCreate()` retombe sur `acceptWrite()`, et une invitation
 	 * neuve ne porte pas encore de `status`.
 	 *
-	 * On invite sur une souscription signée qui court encore et n'a pas de second adhérent, et qui n'a
-	 * pas déjà une invitation en cours : une seule à la fois, pour que deux personnes ne puissent pas
+	 * On invite sur une souscription signée qui court encore, dont il reste une distribution à partager
+	 * (`distributionsLeft`), qui n'a pas de second adhérent, et qui n'a pas déjà une invitation en cours : une seule à la fois, pour que deux personnes ne puissent pas
 	 * accepter la même place. `SubscriptionInvitationLib::create()` repose la question sous verrou.
 	 *
 	 * Chez un producteur retiré de l'AMAP, on n'invite plus : il livre jusqu'à leur fin les
@@ -58,13 +58,13 @@ class SubscriptionInvitation extends SubscriptionInvitationElement {
 	 */
 	public function acceptCreate(): bool {
 
-		$this->expects(['subscription' => ['status', 'endAt', 'customerSecond', 'contract' => ['producer' => ['status']]], 'eSubscriptionInvitationRunning']);
+		$this->expects(['subscription' => ['status', 'endAt', 'customerSecond', 'contract'], 'distributionsLeft', 'eSubscriptionInvitationRunning']);
 
 		return (
 			$this['subscription']['status'] === Subscription::SIGNED and
-			$this['subscription']['contract']['producer']['status'] === Producer::ACTIVE and
 			$this['subscription']['contract']->acceptNewSubscription() and
 			SubscriptionLib::isRunning($this['subscription']) and
+			$this['distributionsLeft'] > 0 and
 			$this['subscription']['customerSecond']->empty() and
 			$this['eSubscriptionInvitationRunning']->empty()
 		);
@@ -114,11 +114,11 @@ class SubscriptionInvitation extends SubscriptionInvitationElement {
 	 */
 	public function getShareRefusal(): ?string {
 
-		$this->expects(['subscription' => ['status', 'endAt', 'contract' => ['producer' => ['status']]]]);
+		$this->expects(['subscription' => ['status', 'endAt', 'contract' => ['producer' => ['status', 'amap' => ['status']]]]]);
 
 		$eSubscription = $this['subscription'];
 
-		if($eSubscription['contract']->acceptNewSubscription() === FALSE) {
+		if($eSubscription['contract']['producer']['amap']->active() === FALSE) {
 			return 'status.closed';
 		} else if($eSubscription['contract']['producer']['status'] !== Producer::ACTIVE) {
 			return 'producer.retired';

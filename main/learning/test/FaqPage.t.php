@@ -2,11 +2,12 @@
 namespace learning;
 
 require_once __DIR__.'/LearningTutorialFixture.t.php';
+require_once __DIR__.'/../../main/test/PhoneFixture.php';
 
 /**
  * Les questions d'utilisation, `/faq` (lot T6b), et les questions fréquentes d'un réseau,
  * `/reseau/{fqn}/faq` (lot T6c) : ce que les pages préparent pour le visiteur sans compte, avec
- * le module où mène chaque question (lot T7).
+ * le module où mène chaque question (lot T7), et le nom d'écran ou de module que le téléphone lit une fois par groupe.
  *
  * Le réseau des tutoriels est celui du décor (`LearningTutorialFixtureTest`), l'autre réseau est G3
  * du décor commun, ouvert aux formations en dev (`LearningSetting::STRUCTURE_BETA`), et les
@@ -15,6 +16,8 @@ require_once __DIR__.'/LearningTutorialFixture.t.php';
  * Lancement : dev/test package=learning file=FaqPage
  */
 class FaqPageTest extends LearningTutorialFixtureTest {
+
+	use \main\PhoneFixture;
 
 	const COMMUNITY_NETWORK = \structure\FixtureLib::G3;
 
@@ -360,6 +363,69 @@ class FaqPageTest extends LearningTutorialFixtureTest {
 	}
 
 	/**
+	 * Le module se lit au-dessus de chaque question tant qu'il en distingue : un réseau qui range tout
+	 * au même endroit le lirait sur chaque carte. Il se juge sur toutes les questions du réseau, que la
+	 * page envoie d'un coup : une recherche ou un filtre n'y change rien. L'écran de `/faq`, dont la
+	 * carte est la même, reste.
+	 */
+	public function testNetworkModuleOnlyWhenItDistinguishes(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructureNetwork = $this->getCommunity(self::COMMUNITY_NETWORK);
+		$path = 'reseau/'.\structure\CommunityLib::getByStructure($eStructureNetwork)['fqn'].'/faq';
+
+		$this->actAs($this->eUserAdmin);
+
+		if($this->assertDecorPresent(FaqLib::countPublishedByCommunity($eStructureNetwork) === 0, 'le réseau '.self::COMMUNITY_NETWORK.' sans question publiée en base') === FALSE) {
+			return;
+		}
+
+		$eCourse = $this->createCourse($eStructureNetwork, Course::PUBLISHED, Course::PRIVATE);
+		$eChapter = $this->createChapter($eCourse, 'zzTest poser le cadre');
+
+		$eFaqGeneral = $this->createFaq($eStructureNetwork, NULL, Faq::PUBLISHED);
+		$eFaqGeneralOther = $this->createFaq($eStructureNetwork, NULL, Faq::PUBLISHED);
+
+		$this->assertEquals([
+			$eFaqGeneral['id'] => ['Possible'],
+			$eFaqGeneralOther['id'] => ['Possible'],
+		], $this->getKickers($path), 'des questions générales seules : le verdict, sans module');
+		$this->assertEquals([NULL, [], NULL], $this->getRail($path), 'et rien à choisir : ses deux choix rendraient la même liste, et leur nombre est déjà dans la tête');
+
+		$this->actAs($this->eUserAdmin);
+		$eFaqChapter = $this->createFaq($eStructureNetwork, NULL, Faq::PUBLISHED, $eChapter);
+
+		$kickers = $this->getKickers($path);
+
+		$this->assertEquals(3, count($kickers), 'trois questions rendues');
+		$this->assertEquals(['Possible', 'Questions générales'], $kickers[$eFaqGeneral['id']], 'un module à côté : une question générale se nomme');
+		$this->assertEquals(['Possible', 'Questions générales'], $kickers[$eFaqGeneralOther['id']], 'l\'autre aussi');
+		$this->assertEquals('Possible', $kickers[$eFaqChapter['id']][0], 'la question du module garde son verdict');
+		$this->assertTrue(str_contains($kickers[$eFaqChapter['id']][1], 'zzTest poser le cadre'), 'et nomme son module, lu « '.$kickers[$eFaqChapter['id']][1].' »');
+		$this->assertEquals(['chapter', [(string)$eChapter['id'], ''], '3 questions'], $this->getRail($path), 'et le rail filtre par module : celui de la formation, puis les questions générales, et la liste dit combien il en laisse');
+
+		$this->actAs($this->eUserAdmin);
+
+		FaqLib::delete($eFaqGeneral);
+		FaqLib::delete($eFaqGeneralOther);
+
+		$this->assertEquals([$eFaqChapter['id'] => ['Possible']], $this->getKickers($path), 'un module seul ne se nomme pas non plus');
+		$this->assertEquals([NULL, [], NULL], $this->getRail($path), 'et ne se choisit pas');
+
+		$this->actAs($this->eUserAdmin);
+		$this->createFaq($this->eStructureTutorial, NULL, Faq::PUBLISHED);
+
+		$this->actAs(new \user\User());
+		$data = $this->executeView('faq', []);
+
+		$this->assertEquals([['Possible', 'Questions générales']], array_values($this->readKickers(new FaqUi()->getBody($data->ccFaq, $data->faqs))), 'sur /faq, la carte garde son écran');
+
+	}
+
+	/**
 	 * Un réseau qui n'a que des brouillons n'a rien à annoncer, et sa page rend l'état vide.
 	 */
 	public function testNetworkDraftOnly(): void {
@@ -484,6 +550,201 @@ class FaqPageTest extends LearningTutorialFixtureTest {
 		$this->assertEquals([\ViewAction::class, NULL], [$action, $view], 'sa racine se sert, avec sa date');
 		$this->assertEquals(0, $data->faqs, 'sans décompte de questions');
 		$this->assertEquals('', new DatePublicUi($this->eStructureTutorial, $eCommunityTutorial, embed: FALSE)->getFaqAccess($data->faqs), 'donc sans carte');
+
+	}
+
+	/**
+	 * Au bureau, chaque question porte le nom de son écran ou de son module. Au téléphone, la feuille l'imprime une fois en
+	 * tête du groupe, depuis `data-label`, et les questions ne le portent plus. Un groupe dont le filtre masque toutes les
+	 * questions part avec son nom. Un réseau qui range tout au même endroit n'a rien à nommer.
+	 */
+	public function testPhoneNamesEachGroupOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructureNetwork = $this->getCommunity(self::COMMUNITY_NETWORK);
+		$path = 'reseau/'.\structure\CommunityLib::getByStructure($eStructureNetwork)['fqn'].'/faq';
+
+		$this->actAs($this->eUserAdmin);
+
+		if($this->assertDecorPresent(FaqLib::countPublishedByCommunity($eStructureNetwork) === 0, 'le réseau '.self::COMMUNITY_NETWORK.' sans question publiée en base') === FALSE) {
+			return;
+		}
+
+		$eFaqSeries = $this->createFaq($this->eStructureTutorial, Faq::SERIES, Faq::PUBLISHED);
+		$eFaqSeriesOther = $this->createFaq($this->eStructureTutorial, Faq::SERIES, Faq::PUBLISHED);
+		$eFaqPlanning = $this->createFaq($this->eStructureTutorial, Faq::PLANNING, Faq::PUBLISHED);
+
+		$this->actAs(new \user\User());
+
+		$data = $this->executeView('faq', []);
+
+		$this->assertGroups([
+			['Plan de culture', [$eFaqSeries['id'], $eFaqSeriesOther['id']]],
+			['Planning', [$eFaqPlanning['id']]],
+		], new FaqUi()->getBody($data->ccFaq, $data->faqs), 'sur /faq');
+
+		$this->actAs($this->eUserAdmin);
+
+		$eChapter = $this->createChapter($this->createCourse($eStructureNetwork, Course::PUBLISHED, Course::PRIVATE), 'zzTest le "cadre" & <la suite>');
+		$eFaqChapter = $this->createFaq($eStructureNetwork, NULL, Faq::PUBLISHED, $eChapter);
+		$eFaqChapterOther = $this->createFaq($eStructureNetwork, NULL, Faq::PUBLISHED, $eChapter);
+
+		$this->assertGroups([], $this->getNetworkHtml($path), 'sur un réseau qui range tout au même endroit');
+		$this->assertEquals([$eFaqChapter['id'] => ['Possible'], $eFaqChapterOther['id'] => ['Possible']], $this->getKickers($path), 'où aucune question ne porte de module');
+
+		$this->actAs($this->eUserAdmin);
+		$eFaqGeneral = $this->createFaq($eStructureNetwork, NULL, Faq::PUBLISHED);
+
+		$this->assertGroups([
+			['Module 1 · zzTest le "cadre" & <la suite>', [$eFaqChapter['id'], $eFaqChapterOther['id']]],
+			['Questions générales', [$eFaqGeneral['id']]],
+		], $this->getNetworkHtml($path), 'sur un réseau qui en distingue');
+
+	}
+
+	/**
+	 * Les groupes qu'imprime la feuille au téléphone, chacun avec son nom et ses questions. Le bureau lit ce même nom sur
+	 * chacune, le téléphone sur aucune.
+	 *
+	 * @param array<int, array{0: string, 1: int[]}> $expected
+	 */
+	private function assertGroups(array $expected, string $html, string $where): void {
+
+		// La borne au gabarit se retire : le moteur de sélecteurs de PHP ne descend que d'un niveau sous `:where()`. Il ne lit
+		// pas non plus au-delà du premier enfant dans `:has(> :not(…))`, d'où le `*` de la feuille.
+		$declarations = \dev\CssLib::parse(str_replace(':where(body[data-template~="presentation"]) ', '', file_get_contents(LIME_DIRECTORY.'/main/main/static/css/template-presentation.css')));
+
+		$printed = array_filter($declarations, fn(array $declaration) => $declaration['value'] === 'attr(data-label)' and str_ends_with($declaration['selector'], '.presentation-group::before'));
+
+		if($this->assertEquals(['@media not all and (min-width: 992px)'], array_values(array_column($printed, 'media')), $where.', la feuille imprime le nom des groupes sous la largeur où les questions le perdent') === FALSE) {
+			return;
+		}
+
+		$document = $this->getServedDocument($html);
+
+		$groups = iterator_to_array($document->querySelectorAll(str_replace('::before', '', array_first($printed)['selector'])));
+		$getQuestions = fn(\Dom\Element $group) => array_map(fn(\Dom\Element $item) => (int)substr($item->id, strlen('faq-')), iterator_to_array($group->querySelectorAll('[id^="faq-"]')));
+
+		$this->assertEquals($expected, array_map(fn(\Dom\Element $group) => [preg_replace('/\s+/u', ' ', $group->getAttribute('data-label')), $getQuestions($group)], $groups), $where.', chaque groupe porte son nom et ses questions');
+
+		$getKickers = fn(string $html) => array_map(fn(array $texts) => preg_replace('/\s+/u', ' ', $texts), $this->readKickers($html));
+
+		$kickers = $getKickers($html);
+		$kickersPhone = $getKickers($this->getPhoneDocument($html)->body->innerHTML);
+
+		foreach($expected as [$label, $questions]) {
+			foreach($questions as $question) {
+				$this->assertEquals([['Possible', $label], ['Possible']], [$kickers[$question], $kickersPhone[$question]], $where.', le bureau lit « '.$label.' » au-dessus de la question, et le téléphone son seul verdict');
+			}
+		}
+
+		if($expected === []) {
+			return;
+		}
+
+		$hidden = array_filter($declarations, fn(array $declaration) => $declaration['property'] === 'display' and $declaration['value'] === 'none' and str_contains($declaration['selector'], '.presentation-group'));
+		$getHidden = fn() => array_merge(...array_map(fn(array $declaration) => iterator_to_array($document->querySelectorAll($declaration['selector'])), array_values($hidden)));
+
+		$this->assertEquals([], $getHidden(), $where.', sans filtre, aucun groupe ne part');
+
+		$first = $groups[0]->querySelectorAll('[id^="faq-"]');
+
+		$first->item(0)->classList->add('hide');
+		$this->assertEquals([], $getHidden(), $where.', une question masquée sur deux laisse le nom du groupe');
+
+		$first->item(1)->classList->add('hide');
+		$this->assertTrue($getHidden() === [$groups[0]], $where.', toutes ses questions masquées, le groupe part, et lui seul');
+
+	}
+
+	private function getNetworkHtml(string $path): string {
+
+		$this->actAs(new \user\User());
+
+		[, , $data] = $this->call($path);
+
+		return new FaqUi()->getNetworkBody($data->cccFaq, $data->faqs, $data->withCourse);
+
+	}
+
+	/**
+	 * Ce que chaque carte écrit au-dessus de sa question, tel que le visiteur le lit sur la page d'un réseau.
+	 */
+	private function getKickers(string $path): array {
+
+		$this->actAs(new \user\User());
+
+		[, , $data] = $this->call($path);
+
+		return $this->readKickers(new FaqUi()->getNetworkBody($data->cccFaq, $data->faqs, $data->withCourse));
+
+	}
+
+	/**
+	 * Ce que `faq.js` lit sur la page d'un réseau pour filtrer : la dimension que nomme la racine de la
+	 * liste, la valeur de chaque choix proposé, et le nombre de questions qu'il réécrit au-dessus d'elle.
+	 *
+	 * @return array{0: ?string, 1: string[], 2: ?string}
+	 */
+	private function getRail(string $path): array {
+
+		$this->actAs(new \user\User());
+
+		[, , $data] = $this->call($path);
+
+		$xpath = $this->getXPath(new FaqUi()->getNetworkBody($data->cccFaq, $data->faqs, $data->withCourse));
+
+		$list = $xpath->query('//*[@id="learning-faq-list"]')->item(0);
+		$this->assertTrue($list !== NULL, 'la liste des questions est rendue');
+
+		$choices = [];
+		foreach($xpath->query('.//*[@data-chapter and not(starts-with(@id, "faq-"))]', $list) as $node) {
+			$choices[] = $node->getAttribute('data-chapter');
+		}
+
+		$count = $xpath->query('.//*[@data-faq-count]', $list)->item(0);
+
+		return [
+			$list->hasAttribute('data-filter') ? $list->getAttribute('data-filter') : NULL,
+			$choices,
+			($count === NULL) ? NULL : trim($count->textContent)
+		];
+
+	}
+
+	private function readKickers(string $html): array {
+
+		$xpath = $this->getXPath($html);
+		$kickers = [];
+
+		foreach($xpath->query('//*[starts-with(@id, "faq-")]') as $item) {
+
+			$texts = [];
+			foreach($xpath->query('.//*[contains(concat(" ", @class, " "), " util-deck-kicker ")]/*', $item) as $node) {
+				$texts[] = trim($node->textContent);
+			}
+
+			$kickers[(int)substr($item->getAttribute('id'), 4)] = $texts;
+
+		}
+
+		return $kickers;
+
+	}
+
+	private function getXPath(string $html): \DOMXPath {
+
+		// libxml ne connaît pas les balises SVG des icônes et le dirait en avertissement.
+		$document = new \DOMDocument();
+		$errors = libxml_use_internal_errors(TRUE);
+		$document->loadHTML('<?xml encoding="utf-8"?><body>'.$html.'</body>');
+		libxml_clear_errors();
+		libxml_use_internal_errors($errors);
+
+		return new \DOMXPath($document);
 
 	}
 

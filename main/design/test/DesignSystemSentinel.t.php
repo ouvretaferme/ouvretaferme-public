@@ -64,7 +64,7 @@ class DesignSystemSentinelTest extends \dev\SentinelTest {
 	 * un préfixe ; la valeur nomme le helper, pour que le lecteur sache où regarder.
 	 */
 	const RENDERED_BY = [
-		'util-start-' => '\main\DesignUi::getStart()',
+		'util-start-' => '\main\DesignUi::getStartPoster()',
 		'util-keypad-' => '\main\KeypadUi',
 		'util-omnibox-' => '\util\OmniboxUi',
 		'util-quick-' => 'lime.js (util-quick-dropdown) et \util\FormUi (util-quick-form)',
@@ -90,6 +90,11 @@ class DesignSystemSentinelTest extends \dev\SentinelTest {
 		'util-share-legend' => '\main\DesignUi::getShareRow()',
 		'util-share-rest' => '\main\DesignUi::getShareRest()',
 		'util-share-total' => '\main\DesignUi::getShareTotal()',
+		// Les pièces de l'accueil couché sur une ligne, que la page montre par sa fonction.
+		'util-welcome-line-content' => '\main\DesignUi::getWelcomeLine()',
+		'util-welcome-line-title' => '\main\DesignUi::getWelcomeLine()',
+		'util-welcome-line-text' => '\main\DesignUi::getWelcomeLine()',
+		'util-welcome-line-action' => '\main\DesignUi::getWelcomeLine()',
 	];
 
 	/**
@@ -127,7 +132,6 @@ class DesignSystemSentinelTest extends \dev\SentinelTest {
 	 * le travail de ce test. Une classe qui reçoit une règle doit sortir d'ici.
 	 */
 	const UNSTYLED = [
-		'util-omnibox-check-template' => 'main/main/ui/Omnibox.u.php : marque un <template>, que le navigateur ne peint jamais ; le JS s\'en sert pour retrouver la coche d\'une suggestion. Une règle ici ne s\'appliquerait à rien.',
 		'util-omnibox-token-template' => 'main/main/ui/Omnibox.u.php : marque un <template>, que le navigateur ne peint jamais ; le JS s\'en sert pour retrouver le gabarit du jeton. Une règle ici ne s\'appliquerait à rien.',
 		'util-omnibox-more-template' => 'main/main/ui/Omnibox.u.php : marque un <template>, que le navigateur ne peint jamais ; le JS s\'en sert pour retrouver l\'icône de la ligne qui montre la réserve d\'une famille. Une règle ici ne s\'appliquerait à rien.',
 		'dropdown-list-bottom' => 'accounting/journal/ui/OperationWrite.u.php (3) et accounting/asset/ui/Register.u.php (1), et posée aussi par framework/util/static/js/lime.js:1696, qui choisit entre elle et dropdown-list-top selon la place disponible. Aucune des deux n\'a de règle dans aucune feuille : le placement qu\'elles annoncent n\'est dessiné nulle part. Non traitée ici, c\'est le socle.',
@@ -159,6 +163,13 @@ class DesignSystemSentinelTest extends \dev\SentinelTest {
 		'util-record-dense' => 'util-record-branches',
 		// Retirée le 2026-12-03, toute valeur de util-record-branches revenant à la ligne dès 768 px au lieu d'être coupée (même lot)
 		'util-record-wrap' => 'util-record-branches, sans modificateur',
+		// Retirées le 2026-12-28 avec le cadre peint et ses tuiles de gains (chantier mobile, lot socle-pinceau)
+		'util-start' => 'util-start-poster',
+		'util-start-icon' => 'util-start-poster',
+		'util-start-image' => 'util-start-poster',
+		'util-start-upcoming' => 'util-start-poster',
+		'util-start-gains' => 'util-start-poster',
+		'util-start-gain' => 'util-start-poster',
 	];
 
 	/**
@@ -262,8 +273,6 @@ class DesignSystemSentinelTest extends \dev\SentinelTest {
 	const LINK_MUTED = [
 		// Les actions d'une immobilisation dans le registre, atténuées à côté de son libellé
 		'accounting/asset/ui/Register.u.php' => 3,
-		// Le compte d'un tiers dans la balance, cité par la recette de la liasse
-		'accounting/journal/ui/ThirdPartyBalance.u.php' => 1,
 		// L'adresse de livraison d'une vente, vers la carte, atténuée sous le nom du client
 		'commercialisation/selling/ui/Sale.u.php' => 3,
 		// Le contre-exemple de #convention-gris-inactif, montré pour être écarté
@@ -564,6 +573,27 @@ class DesignSystemSentinelTest extends \dev\SentinelTest {
 		// Parties d'un tout que l'index nomme : on ne cherche pas par besoin la ligne d'un tableau
 		// qu'on a déjà trouvé.
 		'util-soil-preview' => 'partie du menu d\'affichage de l\'assolement, util-soil-menu',
+		'util-start-art' => 'partie de l\'affiche, util-start-poster',
+		'util-start-button' => 'partie de l\'affiche, util-start-poster',
+		'util-start-card' => 'partie de l\'affiche, util-start-poster',
+		'util-start-column' => 'partie de l\'affiche, util-start-poster',
+		'util-start-content' => 'partie de l\'affiche, util-start-poster',
+		'util-start-flyer' => 'partie de l\'affiche, util-start-poster',
+		'util-start-friend' => 'partie de l\'affiche, util-start-poster',
+		'util-start-ground' => 'partie de l\'affiche, util-start-poster',
+		'util-start-head' => 'partie de l\'affiche, util-start-poster',
+		'util-start-home' => 'contexte de la marque autour d\'une affiche, util-start-poster',
+		'util-start-perch' => 'partie de l\'affiche, util-start-poster',
+		'util-start-pill' => 'partie de l\'affiche, util-start-poster',
+		'util-start-screenshot' => 'partie de l\'affiche, util-start-poster',
+		'util-start-seed' => 'partie de l\'affiche, util-start-poster',
+		'util-start-stage' => 'partie de l\'affiche, util-start-poster',
+		'util-start-stamp' => 'partie de l\'affiche, util-start-poster',
+		'util-start-tab' => 'partie de l\'affiche, util-start-poster',
+		'util-start-text' => 'partie de l\'affiche, util-start-poster',
+		'util-start-title' => 'partie de l\'affiche, util-start-poster',
+		'util-start-word' => 'partie de l\'affiche, util-start-poster',
+		'util-start-wrapper' => 'hôte d\'une affiche remplacé par une réponse, util-start-poster',
 
 		// Têtes dont l'index nomme les variantes, qui sont ce qu'on cherche : personne ne cherche
 		// « un bloc », on cherche « une liste vide qui appelle un geste ».

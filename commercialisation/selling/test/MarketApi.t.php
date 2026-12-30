@@ -419,9 +419,17 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 		$this->assertEquals(200, $response['status']);
 		$this->assertEquals($expected, $response['body']['count']);
 
+		$createdAt = Sale::model()
+			->select(['id', 'createdAt'])
+			->whereId('IN', array_column($response['body']['list'], 'id'))
+			->getColumn('createdAt', index: 'id');
+
 		foreach($response['body']['list'] as $sale) {
 
 			$this->assertEquals($eMarket['id'], $sale['market']);
+			// L'heure de la vente, que la caisse mobile affiche sur la liste du marché comme la page du marché
+			$this->assertEquals($createdAt[$sale['id']], $sale['createdAt']);
+			$this->assertEquals(1, preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/', $sale['createdAt']), $sale['createdAt']);
 			// Une liste ne traîne pas les lignes ni les règlements de chaque vente
 			$this->assertFalse(array_key_exists('items', $sale));
 			$this->assertFalse(array_key_exists('payments', $sale));
@@ -434,6 +442,9 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 	public function testSalesListFiltersByStatus(): void {
 
 		$eMarket = $this->getMarketSelling();
+
+		// Une vente encore ouverte à côté de la vente encaissée, que le filtre doit écarter
+		$this->assertEquals(201, $this->callApi('POST', 'marketSale', body: ['market' => $eMarket['id']])['status']);
 
 		$expected = Sale::model()
 			->whereStructure($this->eStructure)
@@ -549,6 +560,47 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/**
+	 * Un marché ne calcule aucun montant, donc aucun prix unitaire : un prix nul y est refusé sous tous les cadenas, quand
+	 * l'article s'affichait à 0 € à l'étal.
+	 */
+	public function testCreateRejectsNullUnitPrice(): void {
+
+		$getBody = fn(array $item): array => [
+			'customer' => $this->getCollectiveCustomer()['id'],
+			'deliveredAt' => date('Y-m-d'),
+			'source' => 'sale-direct',
+			'catalogs' => [],
+			'productsList' => [$item + [
+				'product' => NULL,
+				'nature' => Item::SERVICE,
+				'organic' => Item::NO,
+				'qualities' => [],
+				'name' => 'TEST API article de marché',
+				'packaging' => NULL,
+				'unit' => NULL,
+				'unitPriceInitial' => NULL,
+				'number' => 4,
+				'price' => 10.0,
+				'vatRate' => 20.0
+			]],
+			'preparationStatus' => Sale::DRAFT
+		];
+
+		foreach([Item::UNIT_PRICE, Item::PRICE, Item::NUMBER] as $locked) {
+
+			$refused = $this->callApi('POST', 'market', body: $getBody(['locked' => $locked, 'unitPrice' => NULL]));
+
+			$this->assertEquals([400, 'Item::unitPrice.locked'], [$refused['status'], $refused['body'][0]['code'] ?? NULL], 'un prix nul sous le cadenas '.$locked);
+
+		}
+
+		$create = $this->callApi('POST', 'market', body: $getBody(['locked' => Item::UNIT_PRICE, 'unitPrice' => 2.0]));
+
+		$this->assertEquals([201, 2.0], [$create['status'], $create['body']['items'][0]['unitPrice'] ?? NULL], 'un prix indiqué reste celui de l\'étal');
+
+	}
+
 	/** Un marché n'accepte pas d'être créé ouvert : il se prépare, puis s'ouvre. */
 	public function testCreateRejectsSellingStatus(): void {
 
@@ -587,7 +639,7 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** Sans catalogue, un marché n'a rien à proposer : 'catalogs.check' le refuse à la création. */
+	/** Sans catalogue, un marché n'a rien à proposer : l'étape 'catalogs.source' le refuse à la création, et dit quoi faire. */
 	public function testCreateRejectsEmptyCatalogs(): void {
 
 		$response = $this->callApi('POST', 'market', body: [
@@ -601,6 +653,7 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Sale::catalogs.source', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals('Choisissez au moins un catalogue dans la liste.', $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -674,11 +727,19 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $early['status']);
 		$this->assertEquals('accept_status_selling', $early['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/open']['precondition']['accept_status_selling'], $early['body'][0]['message'] ?? NULL);
 
 		$confirm = $this->callApi('PATCH', 'market/{id}/confirm', get: ['id' => $id]);
 
 		$this->assertEquals(200, $confirm['status']);
 		$this->assertEquals(Sale::CONFIRMED, $confirm['body']['preparationStatus'] ?? NULL);
+
+		// Un marché confirmé ne se confirme pas une seconde fois (Sale::acceptStatusConfirmed())
+		$again = $this->callApi('PATCH', 'market/{id}/confirm', get: ['id' => $id]);
+
+		$this->assertEquals(412, $again['status']);
+		$this->assertEquals('accept_status_confirmed', $again['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/confirm']['precondition']['accept_status_confirmed'], $again['body'][0]['message'] ?? NULL);
 
 		$open = $this->callApi('PATCH', 'market/{id}/open', get: ['id' => $id]);
 
@@ -711,6 +772,7 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $open['status']);
 		$this->assertEquals('accept_status_selling', $open['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/open']['precondition']['accept_status_selling'], $open['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -730,6 +792,7 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $close['status']);
 		$this->assertEquals('market_not_selling', $close['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/close']['precondition']['market_not_selling'], $close['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -907,6 +970,128 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/**
+	 * Une liste de prix d'une autre forme, ou un article désigné par autre chose qu'un entier, reçoit le refus du champ,
+	 * et non une erreur du serveur.
+	 */
+	public function testUpdatePricesRejectsValuesOfAnotherType(): void {
+
+		$eMarket = $this->getMarketSelling();
+
+		$read = $this->callApi('GET', 'market/{id}', get: ['id' => $eMarket['id']]);
+
+		$item = $read['body']['items'][0];
+
+		foreach([
+			'x',
+			['x'],
+			[['item' => [$item['id']], 'unitPrice' => 5.0]],
+			[['unitPrice' => 5.0]],
+			['first' => ['item' => $item['id'], 'unitPrice' => 5.0]]
+		] as $prices) {
+
+			$response = $this->callApi('PATCH', 'market/{id}/prices', body: [
+				'prices' => $prices
+			], get: ['id' => $eMarket['id']]);
+
+			$this->assertEquals(400, $response['status'], json_encode($prices).' : '.json_encode($response['body']));
+			$this->assertEquals('prices.check', $response['body'][0]['code'] ?? NULL, json_encode($prices));
+
+		}
+
+		$this->assertEquals($item['unitPrice'], $this->callApi('GET', 'market/{id}', get: ['id' => $eMarket['id']])['body']['items'][0]['unitPrice'], 'aucun prix écrit');
+
+	}
+
+	/**
+	 * Un prix sous un autre nom que `unitPrice` passait pour un prix absent, et l'appel répondait 200 sans rien changer
+	 * (relevé le 2026-12-25). Il se refuse, un article envoyé sans prix restant accepté.
+	 */
+	public function testUpdatePricesRejectsUnknownKey(): void {
+
+		$eMarket = $this->getMarketSelling();
+
+		$read = $this->callApi('GET', 'market/{id}', get: ['id' => $eMarket['id']]);
+
+		[$first, $second] = $read['body']['items'];
+
+		$update = fn(array $prices): array => $this->callApi('PATCH', 'market/{id}/prices', body: ['prices' => $prices], get: ['id' => $eMarket['id']]);
+
+		$getPrices = fn(): array => Item::model()
+			->select(['id', 'unitPrice'])
+			->whereId('IN', [$first['id'], $second['id']])
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->getColumn('unitPrice');
+
+		$before = $getPrices();
+
+		$this->assertTrue(in_array(8.88, $before, TRUE) === FALSE, 'le prix envoyé n\'est pas déjà celui du décor');
+
+		foreach([
+			'prix' => [[['item' => $first['id'], 'prix' => 8.88]], 'prices[0].prix'],
+			'une clé de trop, après un article juste' => [[['item' => $first['id'], 'unitPrice' => 8.88], ['item' => $second['id'], 'unitPrice' => 8.88, 'price' => 8.88]], 'prices[1].price'],
+			'id au lieu de item' => [[['id' => $first['id'], 'unitPrice' => 8.88]], 'prices[0].id'],
+		] as $case => [$prices, $name]) {
+
+			$response = $update($prices);
+
+			$this->assertEquals([400, ['property_unknown']], [$response['status'], array_column($response['body'], 'code')], $case.' : '.json_encode($response['body']));
+			$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $name.' '), $case.' : le message nomme '.$name.', « '.($response['body'][0]['message'] ?? '').' »');
+			$this->assertEquals($before, $getPrices(), $case.' : aucun prix ne change');
+
+		}
+
+		$this->assertEquals(200, $update([['item' => $first['id']], ['item' => $second['id'], 'unitPrice' => 8.88]])['status'], 'un article sans prix reste accepté');
+		$this->assertEquals([$first['unitPrice'], 8.88], [Item::model()->whereId($first['id'])->getValue('unitPrice'), Item::model()->whereId($second['id'])->getValue('unitPrice')], 'il garde le sien, et l\'autre change');
+
+	}
+
+	/** Un marché se crée avec ses articles : l'un d'eux sans la clé `product` refuse le marché. */
+	public function testCreateRefusesAnItemWithoutProduct(): void {
+
+		$item = [
+			'product' => NULL,
+			'nature' => Item::GOOD,
+			'organic' => Item::NO,
+			'qualities' => [],
+			'name' => 'TEST API article sans produit',
+			'packaging' => NULL,
+			'locked' => Item::PRICE,
+			'unit' => NULL,
+			'unitPrice' => 3.0,
+			'unitPriceInitial' => NULL,
+			'number' => NULL,
+			'price' => NULL,
+			'vatRate' => 5.5
+		];
+
+		$eCustomer = $this->getCollectiveCustomer();
+		$count = fn(): int => Sale::model()->whereCustomer($eCustomer)->whereProfile(Sale::MARKET)->count();
+		$before = $count();
+
+		$create = fn(array $productsList): array => $this->callApi('POST', 'market', body: [
+			'customer' => $eCustomer['id'],
+			'deliveredAt' => date('Y-m-d'),
+			'source' => 'sale-direct',
+			'catalogs' => [],
+			'shipping' => NULL,
+			'preparationStatus' => Sale::DRAFT,
+			'productsList' => $productsList
+		]);
+
+		$refused = $create([$item, ['name' => 'TEST API sans la clé'] + array_diff_key($item, ['product' => TRUE])]);
+
+		$this->assertEquals([400, ['Sale::productsList.product', 'Item::createCollectionError']], [$refused['status'], array_column($refused['body'], 'code')], json_encode($refused['body']));
+		$this->assertTrue(str_contains($refused['body'][0]['message'] ?? '', 'productsList[1].product '), 'le refus nomme l\'article');
+		$this->assertEquals($before, $count(), 'aucun marché n\'est créé');
+
+		$created = $create([$item]);
+
+		$this->assertEquals([201, 1], [$created['status'], $created['body']['itemsCount'] ?? NULL], 'le même article, product à null, est accepté : '.json_encode($created['body']));
+
+	}
+
 	/** Un article d'un autre marché n'a rien à faire dans ce lot. */
 	public function testUpdatePricesRejectsForeignItem(): void {
 
@@ -927,6 +1112,22 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** Un identifiant précédé de zéros est un entier valable, quelle que soit sa longueur : le refus n'en rend que le début. */
+	public function testUpdatePricesExcerptsUnknownItem(): void {
+
+		$response = $this->callApi('PATCH', 'market/{id}/prices', body: [
+			'prices' => [
+				['item' => str_repeat('0', 1000000).'5', 'unitPrice' => 5.0]
+			]
+		], get: ['id' => $this->getMarketSelling()['id']]);
+
+		$size = strlen(\JsonView::formatArray($response['body']));
+
+		$this->assertEquals([404, 'unknown_item'], [$response['status'], $response['body'][0]['code'] ?? NULL]);
+		$this->assertTrue($size > 0 and $size < 1000, 'la réponse pèse '.$size.' octets');
+
+	}
+
 	/** Les prix ne se touchent que marché ouvert : un marché clôturé est figé. */
 	public function testUpdatePricesRejectsClosedMarket(): void {
 
@@ -941,6 +1142,7 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('market_not_selling', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/prices']['precondition']['market_not_selling'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -969,15 +1171,18 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 		$id = $create['body']['id'];
 
+		$this->assertEquals(3, Item::model()->whereSale($id)->count(), 'le marché porte les trois articles du catalogue');
+
 		$this->assertEquals(200, $this->callApi('DELETE', 'market/{id}', get: ['id' => $id])['status']);
 		$this->assertEquals(404, $this->callApi('GET', 'market/{id}', get: ['id' => $id])['status']);
+		$this->assertEquals(0, Item::model()->whereSale($id)->count(), 'aucun article ne reste derrière le marché supprimé');
 
 	}
 
 	/**
-	 * Un marché ouvert ne se supprime pas : Sale::getDeleteStatuses() ne retient pas SELLING, et rien ne
-	 * ramène un marché ouvert en arrière (acceptStatusDraft() comme acceptStatusConfirmed() l'excluent).
-	 * Il faut le clôturer d'abord, cf testDeleteClosedMarket().
+	 * Un marché ouvert ne se supprime pas : Sale::getDeleteStatuses() ne retient pas SELLING, et ni
+	 * acceptStatusDraft() ni acceptStatusConfirmed() ne l'acceptent. Le clôturer n'y change rien, cf
+	 * testDeleteRejectsClosedMarket().
 	 */
 	public function testDeleteRejectsSellingMarket(): void {
 
@@ -1006,6 +1211,7 @@ class MarketApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $draft['status']);
 		$this->assertEquals('accept_status_draft', $draft['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH market/{id}/draft']['precondition']['accept_status_draft'], $draft['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'market/{id}', get: ['id' => $market]);
 

@@ -27,7 +27,7 @@ new Page(function($data) {
 
 		$data->balanceSheetGroups = \overview\BalanceSheetLib::getGroups($data->balanceSheetData);
 
-		$data->cAccount = \account\AccountLib::askByClasses(\overview\BalanceSheetLib::getAccountClasses($data->balanceSheetData));
+		$data->cAccount = \account\AccountLib::askByClasses(\overview\BalanceSheetLib::getAccountClasses($data->balanceSheetData), $eFinancialYear);
 
 		$data->isDetailed = $isDetailed;
 		$data->eFinancialYearPrevious = $eFinancialYearPrevious;

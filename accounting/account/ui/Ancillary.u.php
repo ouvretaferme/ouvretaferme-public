@@ -51,20 +51,9 @@ class AncillaryUi {
 	 */
 	public function getMoveNotice(Account $eAccount, array $movable): string {
 
-		$arguments = ['parent' => encode($movable['eAccountParent']['class'])];
-
-		if($movable['isSwitch']) {
-			$help = s("Si vous souhaitez basculer vers ce compte les produits vendus sur le {parent} qui relèvent de l'activité annexe, faites-le sur la page du déplacement.", $arguments);
-		} else if($movable['nOperationMovable'] === 0) {
-			$help = s("Si vous souhaitez déplacer sur ce compte les ventes du {parent} qui concernent l'activité annexe, faites-le sur la page du déplacement.", $arguments);
-		} else {
-			$help = s("Si vous souhaitez déplacer sur ce compte les écritures du {parent} qui concernent l'activité annexe, faites-le sur la page du déplacement.", $arguments);
-		}
-
 		$h = '<div class="util-block-info">';
 			$h .= '<div class="util-block-info-text">';
 				$h .= '<div class="util-block-info-title">'.s("Vous avez modifié le {value}.", encode($eAccount['class'])).self::getBetaStamp().'</div>';
-				$h .= '<div class="util-block-info-help">'.$help.'</div>';
 			$h .= '</div>';
 			$h .= '<div class="util-block-info-actions">';
 				$h .= '<a href="'.\structure\StructureUi::urlConnected('/account/ancillary:move').'&id='.$eAccount['id'].'" class="btn btn-outline-primary">'.$this->getMoveTitle($eAccount, $movable).'</a>';
@@ -205,7 +194,7 @@ class AncillaryUi {
 		}
 
 		if($nProduct > 0) {
-			$rest[] = s("Les ventes déjà faites gardent leur compte.");
+			$rest[] = s("Le compte des ventes déjà faites ne change pas.");
 		}
 
 		$form = new \util\FormUi();
@@ -228,7 +217,7 @@ class AncillaryUi {
 			);
 
 			// Le bouton suit la pesée, qui résume tout : sous une centaine de lignes, il finirait loin du titre
-			$h .= '<div class="mb-2">'.$form->submit($this->getMoveButton($movable), $this->getMoveButtonTexts($movable)).'</div>';
+			$h .= '<div class="mb-2">'.$form->submit($this->getMoveButton($movable), ['class' => 'btn btn-primary btn-wrap'] + $this->getMoveButtonTexts($movable)).'</div>';
 
 			if($movable['cProduct']->notEmpty()) {
 				$h .= '<h3 class="mt-2">'.s("Produits").' '.\main\DesignUi::getCounter($movable['cProduct']->count()).'</h3>';
@@ -383,6 +372,7 @@ class AncillaryUi {
 		return match($refusal) {
 			NULL => '.',
 			'validated' => p(", car elle est validée.", ", car elles sont validées.", $number),
+			'vatDeclaration' => p(", car elle est rattachée à une déclaration de TVA.", ", car elles sont rattachées à une déclaration de TVA.", $number),
 			'closing' => p(", car elle a été écrite par la clôture.", ", car elles ont été écrites par la clôture.", $number),
 			'asset' => p(", car elle est liée à une immobilisation.", ", car elles sont liées à une immobilisation.", $number),
 			'lettered' => p(", car elle est lettrée.", ", car elles sont lettrées.", $number),
@@ -573,6 +563,7 @@ class AncillaryUi {
 
 		return match($eOperation['refusal']) {
 			'validated' => s("écriture validée, n°{value}", $eOperation['number']),
+			'vatDeclaration' => s("rattachée à une déclaration de TVA"),
 			'closing' => s("écrite par la clôture"),
 			'asset' => s("liée à une immobilisation"),
 			'lettered' => s("écriture lettrée"),
@@ -667,7 +658,7 @@ class AncillaryUi {
 									if($eCash['refusal'] !== NULL) {
 										$h .= '<div class="util-annotation">'.\Asset::icon('lock-fill').' '.s("une de ses écritures reste sur le {value}", encode($eAccountParent['class'])).'</div>';
 									} else if($eCash['followsOperations']) {
-										$h .= '<div class="util-annotation">'.s("Déjà en comptabilité, elle part avec ses écritures. Si l'une d'elles est décochée, la ligne et toutes ses écritures restent sur le {value}.", encode($eAccountParent['class'])).'</div>';
+										$h .= '<div class="util-annotation">'.s("Cette opération est déjà en comptabilité et sera déplacée avec toutes ses écritures. Si vous en décochez une, tout reste sur le {value}.", encode($eAccountParent['class'])).'</div>';
 									}
 								$h .= '</td>';
 								$h .= '<td class="text-end">'.\util\TextUi::money($eCash['amountAccount']).'</td>';
@@ -794,7 +785,7 @@ class AncillaryUi {
 				'info',
 				'arrow-counterclockwise',
 				NULL,
-				s("Le {date}, {list} sont passés du {parent} vers le {class}.", $arguments + [
+				s("Le {date}, vous avez déplacé {list} du {parent} vers le {class}.", $arguments + [
 					'date' => \util\DateUi::numeric($eAncillaryMove['createdAt'], \util\DateUi::DATE),
 					'list' => $this->getMovedList($eAncillaryMove),
 				]),
@@ -806,7 +797,7 @@ class AncillaryUi {
 				NULL
 			);
 
-			$h .= '<div class="mb-2">'.$form->submit($this->getCancelButton($nOperation, $nCash, $nProduct)).'</div>';
+			$h .= '<div class="mb-2">'.$form->submit($this->getCancelButton($nOperation, $nCash, $nProduct), ['class' => 'btn btn-primary btn-wrap']).'</div>';
 
 			if($nOperationStaying > 0) {
 				$h .= '<h3 class="mt-2">'.s("Écritures qui ne reviennent pas sur le {parent}", $arguments).' '.\main\DesignUi::getCounter($nOperationStaying).'</h3>';
@@ -876,7 +867,7 @@ class AncillaryUi {
 
 			foreach($cAncillaryMove as $eAncillaryMove) {
 
-				$title = s("{list} déplacés du {parent} vers le {class}", [
+				$title = s("Déplacement de {list} du {parent} vers le {class}", [
 					'list' => $this->getMovedList($eAncillaryMove),
 					'parent' => encode($eAncillaryMove['parentClass']),
 					'class' => encode($eAncillaryMove['account']['class']),

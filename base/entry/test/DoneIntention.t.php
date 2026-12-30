@@ -6,8 +6,7 @@ namespace entry;
  * retient, ce qu'elle demande, ce qu'elle écrit, et ce que l'annulation défait. Avec une durée, la phrase reste
  * le temps du lot 2b. Rien de prévu, elle crée l'intervention faite sur la série demandée (lot S4b).
  *
- * Aucun refus éprouvé ici ne passe par un `rollBack()`, que la transaction du test emporterait
- * (`EntryAtomicity.t.php`).
+ * Aucun refus éprouvé ici ne passe par un `rollBack()` (`EntryAtomicity.t.php`).
  */
 class DoneIntentionTest extends EntryFixtureTest {
 
@@ -537,6 +536,59 @@ class DoneIntentionTest extends EntryFixtureTest {
 
 	}
 
+	/**
+	 * Faite par un autre geste entre la préparation de la coche et son écriture, au même jour : la coche ne la fait
+	 * pas, et Annuler ne la remet pas à faire, même si rien ne l'a changée depuis (décidé le 2026-12-18).
+	 */
+	public function testCancelDoneElsewhere(): void {
+
+		if($this->requireAction(ACTION_FERTILISATION) === FALSE) {
+			return;
+		}
+
+		$eTask = $this->createTaskPlanned($this->createCultivationInPhase(TRUE), 1);
+
+		$reading = $this->read($this->getDoneText());
+
+		// Les étapes de `EntryLib::write()`, et l'autre geste dans la fenêtre entre la préparation, qui juge
+		// l'intervention à faire, et la transaction qui la coche.
+		DoneIntentionLib::prepare($this->eStructure, $reading);
+
+		\series\TaskLib::updateDoneCollection(new \Collection([\series\TaskLib::getById($eTask['id'])]), NULL, \Clock::date());
+
+		DoneIntentionLib::write($this->eStructure, $reading);
+		DoneIntentionLib::afterCommit($this->eStructure, $reading);
+
+		$this->assertTrue($this->getCancelFail($reading['undo']), 'l\'annulation ne remet pas à faire ce que la coche n\'a pas fait');
+		$this->assertEquals(\series\Task::DONE, $this->getTaskRead($eTask)['status']);
+
+	}
+
+	/**
+	 * Un traitement à faire sans produit, dose ni surface ne se coche pas par une phrase, qui ne les dit pas : la
+	 * lecture le refuse, et l'intervention reste à faire.
+	 */
+	public function testTreatmentIncomplete(): void {
+
+		if($this->requireAction(ACTION_TRAITEMENT) === FALSE) {
+			return;
+		}
+
+		$eTask = $this->createTaskPlanned($this->createCultivationInPhase(TRUE), action: ACTION_TRAITEMENT);
+
+		try {
+			$this->read($this->getAction(ACTION_TRAITEMENT)['name'].' '.$this->getPlant()['name'].' ');
+			$fails = [];
+		} catch(\FailAction $e) {
+			$fails = array_column($e->getFailWatch()->get(), 1);
+		}
+
+		$this->assertEquals(['Task::done.treatmentIncomplete'], $fails, 'la lecture refuse le traitement incomplet');
+
+		$this->assertEquals(\series\Task::TODO, $this->getTaskRead($eTask)['status'], 'le traitement reste à faire');
+
+	}
+
 	private function getCancelFail(array $undo): bool {
 
 		try {
@@ -630,6 +682,8 @@ class DoneIntentionTest extends EntryFixtureTest {
 		if($this->requireAction(ACTION_FERTILISATION) === FALSE or $this->requireAction(ACTION_SEMIS_DIRECT) === FALSE) {
 			return;
 		}
+
+		$this->setClockInSeason();
 
 		$week = week_number(\Clock::week());
 
@@ -960,6 +1014,210 @@ class DoneIntentionTest extends EntryFixtureTest {
 	}
 
 	/**
+	 * Une intervention prévue qui pose et retire du matériel, `[matériel => nombre]` de chaque côté. Sans `build()`, qui ne
+	 * vérifierait que l'action et la série de ce matériel : le cas est celui d'une intervention déjà enregistrée.
+	 */
+	private function setUses(\series\Task $eTask, array $laid, array $removed): void {
+
+		\series\Task::model()->update($eTask, [
+			'tools' => [...array_keys($laid), ...array_keys($removed)],
+			'toolsQuantity' => $laid + $removed,
+			'toolsRemoved' => array_keys($removed),
+		]);
+
+	}
+
+	/** Ce que l'intervention pose et retire en base, `[matériel => [nombre, retiré]]`, par matériel. */
+	private function getUsesRead(\series\Task $eTask): array {
+
+		$eTaskRead = \series\Task::model()
+			->select(['tools', 'toolsQuantity', 'toolsRemoved'])
+			->whereId($eTask['id'])
+			->get();
+
+		$uses = array_map(fn(array $use): array => array_values($use), \work\ToolLib::getUses($eTaskRead));
+		ksort($uses);
+
+		return $uses;
+
+	}
+
+	/**
+	 * Une intervention qui retire 25 arceaux : ils ne se montrent ni ne se proposent parmi le matériel employé, et rien de ce
+	 * qu'on y choisit ne les efface, un autre matériel ajouté, ôté, ou le leur envoyé quand même.
+	 */
+	public function testDetailsRemoval(): void {
+
+		if($this->requireAction(ACTION_FERTILISATION) === FALSE or $this->requireAction(ACTION_RECOLTE) === FALSE) {
+			return;
+		}
+
+		[, , , $eToolRemoved] = $this->createDetails();
+		[, , , $eTool] = $this->createDetails();
+
+		$removal = [$eToolRemoved['id'] => [25, TRUE]];
+
+		$eTask = $this->createTaskPlanned($this->createCultivationInPhase(TRUE), 1);
+		$this->setUses($eTask, [], [$eToolRemoved['id'] => 25]);
+
+		$reading = $this->read($this->getDoneText());
+
+		$this->assertEquals([], $reading['confirmation']['tools'], 'le matériel retiré n\'est pas employé');
+		$this->assertFalse(in_array($eToolRemoved['id'], $reading['confirmation']['cTool']->getIds()), 'il ne se propose pas non plus');
+		$this->assertTrue(in_array($eTool['id'], $reading['confirmation']['cTool']->getIds()), 'les autres se proposent');
+
+		$reading = $this->read($this->getDoneText(), ['tools' => [$eTool['id'], $eToolRemoved['id']], 'chosen' => ['tool']]);
+
+		$this->assertEquals([$eTool['id']], $reading['confirmation']['tools'], 'seul le matériel ajouté se montre retenu');
+
+		EntryLib::write($this->eStructure, $reading);
+
+		$this->assertEquals($removal + [$eTool['id'] => [NULL, FALSE]], $this->getUsesRead($eTask), 'un autre matériel ajouté');
+
+		$this->cancelUndo($reading['undo']);
+
+		$this->assertEquals($removal, $this->getUsesRead($eTask), 'l\'annulation rend le retrait seul');
+
+		$this->setUses($eTask, [$eTool['id'] => 3], [$eToolRemoved['id'] => 25]);
+
+		$this->assertEquals([$eTool['id']], $this->read($this->getDoneText())['confirmation']['tools'], 'le matériel posé se montre retenu');
+
+		// Archivé, l'action ne le propose plus : c'est l'intervention qui le garde sous les yeux.
+		$eTool['status'] = \work\Tool::INACTIVE;
+		\work\ToolLib::update($eTool, ['status']);
+
+		$this->assertTrue(in_array($eTool['id'], $this->read($this->getDoneText())['confirmation']['cTool']->getIds()), 'le matériel posé se propose même archivé');
+
+		$reading = $this->read($this->getDoneText(), ['tools' => [], 'chosen' => ['tool']]);
+
+		$this->assertEquals([], $reading['confirmation']['tools']);
+
+		EntryLib::write($this->eStructure, $reading);
+
+		$this->assertEquals($removal, $this->getUsesRead($eTask), 'le matériel posé ôté');
+
+		$this->cancelUndo($reading['undo']);
+
+		$this->assertEquals($removal + [$eTool['id'] => [3, FALSE]], $this->getUsesRead($eTask), 'l\'annulation le rend avec son nombre');
+
+	}
+
+	/** Un retrait que l'API a ôté de l'intervention : choisi ensuite parmi le matériel employé, l'arceau est posé, sans nombre. */
+	public function testDetailsRemovalDroppedByTheApi(): void {
+
+		if($this->requireAction(ACTION_FERTILISATION) === FALSE or $this->requireAction(ACTION_RECOLTE) === FALSE) {
+			return;
+		}
+
+		[, , , $eTool] = $this->createDetails();
+
+		$eTask = $this->createTaskPlanned($this->createCultivationInPhase(TRUE), 1);
+		$this->setUses($eTask, [], [$eTool['id'] => 25]);
+
+		$update = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['tools'], 'tools' => []], get: ['id' => $eTask['id']]);
+		$this->assertEquals(200, $update['status'], json_encode($update['body']));
+
+		// L'appel laisse en ligne le compte de sa clé, qui n'a pas la saisie rapide de la structure
+		\user\ConnectionLib::setOnline($this->getMember());
+
+		$reading = $this->read($this->getDoneText(), ['tools' => [$eTool['id']], 'chosen' => ['tool']]);
+
+		$this->assertEquals([$eTool['id']], $reading['confirmation']['tools'], 'le matériel choisi se montre retenu');
+
+		EntryLib::write($this->eStructure, $reading);
+
+		$this->assertEquals([$eTool['id'] => [NULL, FALSE]], $this->getUsesRead($eTask), 'il est posé, sans nombre');
+
+	}
+
+	/**
+	 * Le nombre saisi au planning après la coche retient tout le matériel : il ne se rend pas à moitié.
+	 */
+	public function testDetailsCancelQuantityTouched(): void {
+
+		if($this->requireAction(ACTION_FERTILISATION) === FALSE or $this->requireAction(ACTION_RECOLTE) === FALSE) {
+			return;
+		}
+
+		[, , , $eToolBefore] = $this->createDetails();
+		[, , , $eTool] = $this->createDetails();
+
+		$eTask = $this->createTaskPlanned($this->createCultivationInPhase(TRUE), 1);
+		$this->setUses($eTask, [$eToolBefore['id'] => 3], []);
+
+		$reading = $this->read($this->getDoneText(), ['tools' => [$eTool['id']], 'chosen' => ['tool']]);
+
+		EntryLib::write($this->eStructure, $reading);
+
+		$this->setUses($eTask, [$eTool['id'] => 5], []);
+
+		$this->cancelUndo($reading['undo']);
+
+		$this->assertEquals(\series\Task::TODO, $this->getDetailsRead($eTask)['status']);
+		$this->assertEquals([$eTool['id'] => [5, FALSE]], $this->getUsesRead($eTask), 'le matériel retouché reste');
+
+	}
+
+	/** « Modifier » enregistré après la coche sans toucher au matériel le range autrement : ce n'est pas une retouche. */
+	public function testDetailsCancelToolsReordered(): void {
+
+		if($this->requireAction(ACTION_FERTILISATION) === FALSE or $this->requireAction(ACTION_RECOLTE) === FALSE) {
+			return;
+		}
+
+		[, , , $eToolRemoved] = $this->createDetails();
+		[, , , $eToolBefore] = $this->createDetails();
+		[, , , $eTool] = $this->createDetails();
+
+		$eTask = $this->createTaskPlanned($this->createCultivationInPhase(TRUE), 1);
+		$this->setUses($eTask, [$eToolBefore['id'] => 3], [$eToolRemoved['id'] => 25]);
+
+		$reading = $this->read($this->getDoneText(), ['tools' => [$eTool['id']], 'chosen' => ['tool']]);
+
+		EntryLib::write($this->eStructure, $reading);
+
+		$getTools = fn(): array => \series\Task::model()->select('tools')->whereId($eTask['id'])->getValue('tools');
+
+		$this->assertEquals([$eToolRemoved['id'], $eTool['id']], $getTools(), 'la coche range ce qu\'elle ajoute après le retrait');
+
+		// Sans `build()` : seul compte l'ordre du formulaire, qui range le retrait après le matériel posé
+		\series\Task::model()->update($eTask, ['tools' => array_reverse($getTools())]);
+
+		$this->cancelUndo($reading['undo']);
+
+		$this->assertEquals([$eToolRemoved['id'] => [25, TRUE], $eToolBefore['id'] => [3, FALSE]], $this->getUsesRead($eTask), 'le matériel d\'avant la coche revient');
+
+	}
+
+	/** Cochées ensemble, l'une retire ce que l'autre pose : chacune garde le sien. */
+	public function testDetailsRemovalSeveral(): void {
+
+		if($this->requireAction(ACTION_FERTILISATION) === FALSE or $this->requireAction(ACTION_RECOLTE) === FALSE) {
+			return;
+		}
+
+		[, , , $eToolShared] = $this->createDetails();
+		[, , , $eTool] = $this->createDetails();
+
+		$eTaskA = $this->createTaskPlanned($this->createCultivationInPhase(TRUE, 'Série A'), 1);
+		$eTaskB = $this->createTaskPlanned($this->createCultivationInPhase(TRUE, 'Série B'), 1);
+
+		$this->setUses($eTaskA, [], [$eToolShared['id'] => 25]);
+		$this->setUses($eTaskB, [$eToolShared['id'] => 40], []);
+
+		$reading = $this->read($this->getDoneText(), ['all' => TRUE, 'tools' => [$eTool['id']], 'chosen' => ['tool']]);
+
+		$this->assertEquals([$eTool['id']], $reading['confirmation']['tools']);
+		$this->assertFalse(in_array($eToolShared['id'], $reading['confirmation']['cTool']->getIds()), 'sa puce ne vaudrait que pour une des deux');
+
+		EntryLib::write($this->eStructure, $reading);
+
+		$this->assertEquals([$eToolShared['id'] => [25, TRUE], $eTool['id'] => [NULL, FALSE]], $this->getUsesRead($eTaskA), 'celle qui retire');
+		$this->assertEquals([$eToolShared['id'] => [40, FALSE], $eTool['id'] => [NULL, FALSE]], $this->getUsesRead($eTaskB), 'celle qui pose');
+
+	}
+
+	/**
 	 * L'annulation ne reprend pas ce qu'on a retouché depuis la coche.
 	 */
 	public function testDetailsCancelTouched(): void {
@@ -1051,6 +1309,8 @@ class DoneIntentionTest extends EntryFixtureTest {
 		if($this->requireAction(ACTION_FERTILISATION) === FALSE) {
 			return;
 		}
+
+		$this->setClockInSeason();
 
 		$ePlant = $this->createPlant($this->getAction(ACTION_FERTILISATION)['name'].'zz');
 		$this->createTaskPlanned($this->createCultivation($this->createSeries('Série F'), $ePlant));

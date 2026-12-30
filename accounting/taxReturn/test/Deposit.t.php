@@ -4,11 +4,12 @@ namespace taxReturn;
 /**
  * Le dépôt de la liasse (incrément 5, bout 2) : la photo gardée au geste et relue à l'identique (R119),
  * les refus du geste (R116, R118, CL-157), la date du dépôt (R117), sa correction et le retour au
- * brouillon (R124, R125), la rectificative (R131), et la saisie fermée sur une liasse déposée (R121).
+ * brouillon (R124, R125), la rectificative (R131), la saisie fermée sur une liasse déposée (R121), même
+ * pendant l'attente d'un verrou, et la reprise de l'exercice précédent, qu'un dépôt fait sauter.
  *
  * Tout s'écrit dans la transaction d'AccountingTest, sur l'exercice 2025 de F5 (`FixtureLib`), clos,
  * écrit par le décor, qui ne le dépose jamais : chaque méthode le vérifie avant de s'en servir. Le dépôt calcule la
- * liasse entière, comme l'écran : la photo relue se compare à ce calcul.
+ * liasse entière, comme l'écran : la photo relue se compare à ce calcul. La reprise se joue de 2025 vers 2026.
  *
  * Ni la tenue ni l'assujettissement n'entrent dans le dépôt, qui garde la liasse telle que le calcul la
  * rend dans chacun des quatre régimes : le test tourne sur la tenue de F5, la trésorerie, sans parcours
@@ -19,6 +20,12 @@ namespace taxReturn;
 class DepositTest extends \account\AccountingTest {
 
 	const STRUCTURE = \structure\FixtureLib::F5;
+
+	/** Paris */
+	const FRANCE = 75;
+
+	/** Un SIREN fictif dont la clé de Luhn est juste */
+	const SIREN = '000000018';
 
 	/**
 	 * Un dépôt porte son auteur (`createdBy`, `updatedBy`), et le CLI n'a personne de connecté. Il calcule
@@ -90,25 +97,22 @@ class DepositTest extends \account\AccountingTest {
 
 	}
 
-	/**
-	 * Un dépôt refusé défait sa transaction par `rollBack()`, qui remet la pile du cadriciel à zéro, sans
-	 * savepoint (framework/core/Module.php) : il emporte la transaction ouverte par `setUp()` et tout ce
-	 * que la méthode a écrit avant lui. Le refus est donc la dernière écriture de sa méthode, et la
-	 * transaction est rouverte pour que rien d'écrit ensuite, journal compris, ne reste en base.
-	 */
 	private function refused(\financialYear\FinancialYear $eFinancialYear, bool $isConfirmed): string {
+		return $this->getRolledBackFail(fn() => $this->deposit($eFinancialYear, \Clock::date(), $isConfirmed));
+	}
+
+	/** Joue une écriture que le produit refuse et défait, et rend le message du refus. */
+	private function getRolledBackFail(\Closure $write): string {
 
 		$fail = '';
 
 		try {
-			$this->deposit($eFinancialYear, \Clock::date(), $isConfirmed);
+			$write();
 		} catch(\FailAction $action) {
 			$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
 		}
 
 		$this->assertEquals(FALSE, $this->getTransactionModel()->inTransaction(), 'le refus a défait sa transaction');
-
-		$this->getTransactionModel()->beginTransaction();
 
 		return $fail;
 
@@ -983,6 +987,315 @@ class DepositTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * La page juge l'écriture avant que l'enregistrement attende le verrou de l'exercice : le dépôt validé pendant cette
+	 * attente se relit après le verrou, et l'écriture est refusée sans rien toucher. Chaque cas se prépare sur le
+	 * brouillon : le dépôt du cas précédent se retire avant lui.
+	 */
+	public function testDepositDuringTheWaitRefusesWrite(): void {
+
+		$eFinancialYear = $this->financialYear();
+		$photo = DepositLib::encodePhoto(DepositLib::getPhoto(\structure\Structure::getConnected(), $eFinancialYear, TaxReturnLib::FORM_2139), TaxReturnLib::FORM_2139);
+
+		$getEntry = fn(string $code, int $value) => new Entry(['financialYear' => $eFinancialYear, 'code' => $code, 'value' => $value]);
+
+		// Chaque cas prépare sur le brouillon ce que son écriture vise, et rend l'écriture jouée après le dépôt
+		$cases = [
+			'une case saisie' => fn() => fn() => EntryLib::saveCase($getEntry('FM', 1200), 1000),
+			'une case saisie à son calcul' => fn() => fn() => EntryLib::saveCase($getEntry('FM', 1000), 1000),
+			'une case qui vide son opposée' => fn() => fn() => EntryLib::saveCase($getEntry('FS', 1200), NULL),
+			'une case remise au calcul' => fn() => fn() => EntryLib::reset($eFinancialYear, 'FM'),
+			'une ligne libre ajoutée' => function() use($eFinancialYear) {
+				$eEntry = $this->buildLine($eFinancialYear);
+				return fn() => EntryLib::create($eEntry);
+			},
+			'une ligne libre modifiée' => function() use($eFinancialYear) {
+				$eEntry = $this->createLine($eFinancialYear);
+				return fn() => EntryLib::update($eEntry, EntryLib::getPropertiesUpdate());
+			},
+			'une ligne libre supprimée' => function() use($eFinancialYear) {
+				$eEntry = $this->createLine($eFinancialYear);
+				return fn() => EntryLib::delete($eEntry);
+			},
+			'un associé ajouté' => function() use($eFinancialYear) {
+				$eAssociate = $this->buildAssociate($eFinancialYear);
+				return fn() => AssociateLib::create($eAssociate);
+			},
+			'un associé modifié' => function() use($eFinancialYear) {
+				$eAssociate = $this->createAssociate($eFinancialYear);
+				return fn() => AssociateLib::update($eAssociate, ['lastName']);
+			},
+			'un associé supprimé' => function() use($eFinancialYear) {
+				$eAssociate = $this->createAssociate($eFinancialYear);
+				$this->saveShare($eFinancialYear, $eAssociate);
+				return fn() => AssociateLib::delete($eAssociate);
+			},
+			'une filiale ajoutée' => function() use($eFinancialYear) {
+				$eSubsidiary = $this->buildSubsidiary($eFinancialYear);
+				return fn() => SubsidiaryLib::create($eSubsidiary);
+			},
+			'une filiale modifiée' => function() use($eFinancialYear) {
+				$eSubsidiary = $this->createSubsidiary($eFinancialYear);
+				return fn() => SubsidiaryLib::update($eSubsidiary, ['legalName']);
+			},
+			'une filiale supprimée' => function() use($eFinancialYear) {
+				$eSubsidiary = $this->createSubsidiary($eFinancialYear);
+				return fn() => SubsidiaryLib::delete($eSubsidiary);
+			},
+		];
+
+		$tables = array_map(fn(\ModuleModel $m) => '`'.$m->getTable().'`', [Entry::model(), Associate::model(), Subsidiary::model()]);
+		$tableDeposit = '`'.Deposit::model()->getTable().'`';
+
+		foreach($cases as $name => $prepare) {
+
+			Deposit::model()
+				->whereFinancialYear($eFinancialYear)
+				->delete();
+
+			$write = $prepare();
+
+			$this->insertDeposit($eFinancialYear, $photo);
+
+			$fail = NULL;
+
+			$queries = \Database::capture(function() use($write, &$fail) {
+				$fail = $this->getRolledBackFail($write);
+			});
+
+			$this->assertEquals('taxReturn\\Deposit::deposited', $fail, $name.' : refusée');
+
+			// Une lecture passée avant le verrou figerait ce que voit la transaction : le dépôt validé pendant l'attente
+			// lui resterait invisible, même relu après
+			$this->assertEquals(0, $this->findLock($queries, $eFinancialYear), $name.' : aucune requête ne précède le verrou');
+			$this->assertEquals(1, $this->findQuery($queries, fn(string $query) => str_contains($query, $tableDeposit)), $name.' : le dépôt se lit après le verrou');
+			$this->assertEquals(NULL, $this->findQuery($queries, fn(string $query) => array_any($tables, fn(string $table) => str_contains($query, $table))), $name.' : ni saisie, ni associé, ni filiale n\'est lu ou écrit');
+
+		}
+
+	}
+
+	/** Un dépôt remis au brouillon rouvre la saisie : cases, lignes libres, associés et filiales. */
+	public function testWithdrawnDepositAcceptsWrite(): void {
+
+		$eFinancialYear = $this->financialYear();
+
+		[, $eDeposit] = $this->deposit($eFinancialYear, \Clock::date());
+
+		DepositLib::withdraw($eDeposit);
+
+		$stack = $this->getStack();
+
+		EntryLib::saveCase(new Entry(['financialYear' => $eFinancialYear, 'code' => 'FM', 'value' => 1200]), 1000);
+		$this->assertEquals($stack, $this->getStack(), 'la case enregistrée : la transaction est validée');
+
+		$this->assertEquals(1200, EntryLib::getByFinancialYear($eFinancialYear)['entries']['FM']['value'] ?? NULL, 'la case est enregistrée');
+
+		EntryLib::reset($eFinancialYear, 'FM');
+		$this->assertEquals($stack, $this->getStack(), 'la case remise au calcul : la transaction est validée');
+
+		$this->assertFalse(isset(EntryLib::getByFinancialYear($eFinancialYear)['entries']['FM']), 'puis remise au calcul');
+
+		$eEntry = $this->createLine($eFinancialYear);
+		$this->assertEquals($stack, $this->getStack(), 'la ligne ajoutée : la transaction est validée');
+		$eEntry['value'] = 450;
+		EntryLib::update($eEntry, ['value']);
+		$this->assertEquals($stack, $this->getStack(), 'la ligne modifiée : la transaction est validée');
+
+		$this->assertEquals([['Amendes', 450]], array_map(fn(array $line) => [$line['label'], $line['value']], EntryLib::getByFinancialYear($eFinancialYear)['lines']['FP']), 'la ligne libre est ajoutée, puis modifiée');
+
+		EntryLib::delete($eEntry);
+		$this->assertEquals($stack, $this->getStack(), 'la ligne supprimée : la transaction est validée');
+
+		$this->assertEquals([], EntryLib::getByFinancialYear($eFinancialYear)['lines']['FP'], 'puis supprimée');
+
+		$eAssociate = $this->createAssociate($eFinancialYear);
+		$this->assertEquals($stack, $this->getStack(), 'l\'associé ajouté : la transaction est validée');
+		$eAssociate['lastName'] = 'Durand';
+		AssociateLib::update($eAssociate, ['lastName']);
+		$this->assertEquals($stack, $this->getStack(), 'l\'associé modifié : la transaction est validée');
+		$this->saveShare($eFinancialYear, $eAssociate);
+		$this->assertEquals($stack, $this->getStack(), 'la part saisie : la transaction est validée');
+
+		$this->assertEquals([$eAssociate['id'] => 'Durand'], AssociateLib::getByFinancialYear($eFinancialYear)->getColumn('lastName', 'id'), 'l\'associé est ajouté, puis modifié');
+		$this->assertEquals([$eAssociate['id']], array_keys(EntryLib::getByFinancialYear($eFinancialYear)['shares']), 'avec sa part');
+
+		AssociateLib::delete($eAssociate);
+		$this->assertEquals($stack, $this->getStack(), 'l\'associé supprimé : la transaction est validée');
+
+		$this->assertEquals(0, AssociateLib::getByFinancialYear($eFinancialYear)->count(), 'puis supprimé');
+		$this->assertEquals([], EntryLib::getByFinancialYear($eFinancialYear)['shares'], 'et sa part avec lui');
+
+		$eSubsidiary = $this->createSubsidiary($eFinancialYear);
+		$this->assertEquals($stack, $this->getStack(), 'la filiale ajoutée : la transaction est validée');
+		$eSubsidiary['legalName'] = 'SAS La Seconde';
+		SubsidiaryLib::update($eSubsidiary, ['legalName']);
+		$this->assertEquals($stack, $this->getStack(), 'la filiale modifiée : la transaction est validée');
+
+		$this->assertEquals([$eSubsidiary['id'] => 'SAS La Seconde'], SubsidiaryLib::getByFinancialYear($eFinancialYear)->getColumn('legalName', 'id'), 'la filiale est ajoutée, puis modifiée');
+
+		SubsidiaryLib::delete($eSubsidiary);
+		$this->assertEquals($stack, $this->getStack(), 'la filiale supprimée : la transaction est validée');
+
+		$this->assertEquals(0, SubsidiaryLib::getByFinancialYear($eFinancialYear)->count(), 'puis supprimée');
+
+	}
+
+	/**
+	 * L'ouverture de la page reprend l'exercice précédent : quand la liasse est déposée pendant l'attente du verrou, elle
+	 * ne reprend rien, ne pose pas la marque et ne refuse rien, puis reprend une fois la liasse revenue au brouillon.
+	 */
+	public function testDepositDuringTheWaitSkipsCopy(): void {
+
+		$eFinancialYearSource = $this->financialYear();
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$count = fn() => [
+			Associate::model()->whereFinancialYear($eFinancialYear)->count(),
+			Subsidiary::model()->whereFinancialYear($eFinancialYear)->count(),
+			Entry::model()->whereFinancialYear($eFinancialYear)->count(),
+		];
+
+		$this->assertEquals([0, 0, 0], $count(), '2026 n\'a ni associé, ni filiale, ni saisie, ni marque de reprise');
+
+		$this->createAssociate($eFinancialYearSource);
+		$this->createSubsidiary($eFinancialYearSource);
+		EntryLib::saveCase(new Entry(['financialYear' => $eFinancialYearSource, 'code' => DeclarationLib::ACTIVITY, 'text' => 'Maraîchage']), NULL);
+
+		$photo = DepositLib::encodePhoto(DepositLib::getPhoto(\structure\Structure::getConnected(), $eFinancialYearSource, TaxReturnLib::FORM_2139), TaxReturnLib::FORM_2139);
+		$eDeposit = $this->insertDeposit($eFinancialYear, $photo);
+
+		$stack = $this->getStack();
+
+		$queries = \Database::capture(fn() => AssociateLib::copyFromPrevious($eFinancialYear));
+
+		$this->assertEquals($stack, $this->getStack(), 'la reprise sautée referme sa transaction');
+
+		$this->assertEquals(1, $this->findLock($queries, $eFinancialYear), 'seule la marque se lit avant le verrou, hors de la transaction');
+		$this->assertEquals(2, $this->findQuery($queries, fn(string $query) => str_contains($query, '`'.Deposit::model()->getTable().'`')), 'le dépôt se lit après le verrou');
+		$this->assertEquals([0, 0, 0], $count(), 'rien n\'est repris sur la liasse déposée, marque comprise');
+
+		DepositLib::withdraw($eDeposit);
+
+		AssociateLib::copyFromPrevious($eFinancialYear);
+
+		$this->assertEquals($stack, $this->getStack(), 'la reprise faite aussi');
+		$this->assertEquals([1, 1, 2], $count(), 'revenue au brouillon, elle reprend l\'associé, la filiale et la case, et pose la marque');
+		$this->assertEquals($eFinancialYearSource['id'], AssociateLib::getCopiedFrom($eFinancialYear)['id'], 'la marque nomme l\'exercice repris');
+
+	}
+
+	/** Le nombre de transactions ouvertes : un `commit()` oublié laisse l'écriture hors de la base, où le test la lit pourtant. */
+	private function getStack(): int {
+		return array_sum(array_column(\ModuleModel::getTransactionStates(), 'stack'));
+	}
+
+	/** Hors Lib : DepositLib::create() recalculerait la liasse entière, et refuse un exercice qui n'est pas terminé. */
+	private function insertDeposit(\financialYear\FinancialYear $eFinancialYear, array $photo): Deposit {
+
+		$eDeposit = new Deposit([
+			'financialYear' => $eFinancialYear,
+			'depositedOn' => \Clock::date(),
+			'withdrawnAt' => NULL,
+			'photo' => $photo,
+		]);
+
+		Deposit::model()->insert($eDeposit);
+
+		return $eDeposit;
+
+	}
+
+	private function buildLine(\financialYear\FinancialYear $eFinancialYear): Entry {
+		return $this->built(new Entry(['financialYear' => $eFinancialYear]), EntryLib::getPropertiesCreate(), ['code' => 'FP', 'label' => 'Amendes', 'value' => '300']);
+	}
+
+	private function createLine(\financialYear\FinancialYear $eFinancialYear): Entry {
+
+		$eEntry = $this->buildLine($eFinancialYear);
+		EntryLib::create($eEntry);
+
+		return $eEntry;
+
+	}
+
+	private function buildAssociate(\financialYear\FinancialYear $eFinancialYear): Associate {
+
+		$eAssociate = new Associate(['financialYear' => $eFinancialYear, 'form' => TaxReturnLib::FORM_2139]);
+
+		return $this->built($eAssociate, AssociateLib::getPropertiesCreate()($eAssociate), [
+			'type' => Associate::NATURAL,
+			'title' => Associate::MR,
+			'lastName' => 'Dupont',
+			'firstNames' => 'Jean-Baptiste',
+			'birthDate' => '1980-05-12',
+			'birthCity' => 'Aurillac',
+			'birthDepartment' => '15',
+			'birthCountry' => (string)self::FRANCE,
+			'quality' => Associate::MANAGER,
+			'capitalShare' => '50',
+			'shares' => '500',
+			'profitShare' => '50',
+		] + $this->address());
+
+	}
+
+	private function createAssociate(\financialYear\FinancialYear $eFinancialYear): Associate {
+
+		$eAssociate = $this->buildAssociate($eFinancialYear);
+		AssociateLib::create($eAssociate);
+
+		return $eAssociate;
+
+	}
+
+	private function saveShare(\financialYear\FinancialYear $eFinancialYear, Associate $eAssociate): void {
+		EntryLib::saveShare(new Entry(['financialYear' => $eFinancialYear, 'associate' => $eAssociate, 'code' => ShareLib::RESULT, 'value' => 1200]), 1000);
+	}
+
+	private function buildSubsidiary(\financialYear\FinancialYear $eFinancialYear): Subsidiary {
+
+		return $this->built(new Subsidiary(['financialYear' => $eFinancialYear]), SubsidiaryLib::getPropertiesCreate(), [
+			'legalCategory' => '5410',
+			'legalName' => 'SARL La Filiale',
+			'siren' => self::SIREN,
+			'share' => '12.5',
+		] + $this->address());
+
+	}
+
+	private function createSubsidiary(\financialYear\FinancialYear $eFinancialYear): Subsidiary {
+
+		$eSubsidiary = $this->buildSubsidiary($eFinancialYear);
+		SubsidiaryLib::create($eSubsidiary);
+
+		return $eSubsidiary;
+
+	}
+
+	private function address(): array {
+
+		return [
+			'street1' => 'Le Bourg',
+			'postcode' => '15130',
+			'city' => 'Ytrac',
+			'country' => (string)self::FRANCE,
+		];
+
+	}
+
+	private function built(\Element $e, array $properties, array $input): \Element {
+
+		$fw = new \FailWatch();
+
+		$e->build($properties, $input, new \PropertyList('create'));
+
+		$this->assertEquals(TRUE, $fw->ok(), 'la saisie se construit');
+
+		return $e;
+
+	}
+
 	/** R127 : seul le dépôt en vigueur sort sans filigrane, un dépôt retiré dit sur chaque page ce qu'il est devenu (audit du 28/09/2026, I15). */
 	public function testPdfWatermark(): void {
 
@@ -1079,15 +1392,16 @@ class DepositTest extends \account\AccountingTest {
 		$eFinancialYear = $this->financialYear();
 		$eStructure = \structure\Structure::getConnected();
 		$uiPdf = new PdfUi();
+		$period = $eFinancialYear->extracts(['startDate', 'endDate']);
 
 		// L'état de son envoi aux impôts, que la page pose sur la liasse affichée (`$getDepositShown`, page index)
 		$eDeposit = new Deposit(['id' => 1, 'financialYear' => $eFinancialYear, 'depositedOn' => '2026-05-12', 'withdrawnAt' => NULL, 'hasTransmissionPending' => FALSE, 'transmissionSentAt' => NULL, 'transmissionAnsweredAt' => NULL, 'isSentTransmissionRejected' => FALSE]);
-		$header = $uiPdf->getHeader($eStructure, $eFinancialYear, TaxReturnLib::FORM_2139, $eDeposit, new \Collection(), '2026-09-28 01:30:00');
+		$header = $uiPdf->getHeader($eStructure, $eFinancialYear, $period, TaxReturnLib::FORM_2139, $eDeposit, new \Collection(), '2026-09-28 01:30:00');
 
 		$this->assertEquals(TRUE, str_contains($header, s("Déposée le {value}", \util\DateUi::numeric('2026-05-12'))), 'la date du dépôt reste');
 		$this->assertEquals(TRUE, str_contains($header, s("Généré le {value}", \util\DateUi::numeric('2026-09-28 01:30:00', \util\DateUi::DATE_HOUR_MINUTE))), 'l\'instant du PDF s\'y ajoute');
 
-		$header = $uiPdf->getHeader($eStructure, $eFinancialYear, TaxReturnLib::FORM_2139, new Deposit(), new \Collection(), '2026-09-28 01:30:00');
+		$header = $uiPdf->getHeader($eStructure, $eFinancialYear, $period, TaxReturnLib::FORM_2139, new Deposit(), new \Collection(), '2026-09-28 01:30:00');
 
 		$this->assertEquals(TRUE, str_contains($header, s("Généré le {value}", \util\DateUi::numeric('2026-09-28 01:30:00', \util\DateUi::DATE_HOUR_MINUTE))), 'un brouillon le dit aussi');
 

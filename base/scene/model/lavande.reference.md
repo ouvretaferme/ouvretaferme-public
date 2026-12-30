@@ -41,3 +41,10 @@ Reprise r1 à r8 sur ce défaut : le coussin n'est plus une calotte lisse mais u
 
 ## Jugement à l'aveugle (reprise r8, contre la t5)
 Lot 39, trois juges, les deux versions côte à côte sans le savoir. r8 : lavande 3 sur 3, sûrs (« touffe gris-vert de feuilles linéaires, épis violets dressés, lecture immédiate au rang »). t5 : lavande 3 sur 3, hésitants, et le défaut du rocher nommé par les trois. r8 bat la t5 et lève le défaut, à 59 triangles contre 60. Reste nommé : épis en flammes larges plutôt que fins sur hampes nues.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des lames larges comme celles d'une agave et des épis réunis d'un côté.
+- Trait retenu : un coussin rond de vingt-neuf brins, dix-huit hampes nues en gerbe et dix-huit épis en goutte.
+- Triangles 59 avant, 88 après, maximum 88.
+- Ce qui reste faible : les brins du coussin sont encore un peu larges, il en faudrait plus ; les épis sont en goutte, pas en grains.
+- Source : cette fiche, aucune photo mesurée.

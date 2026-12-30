@@ -17,3 +17,7 @@ Chou cabus à maturité. Calé sur l'ancien module (rapport hauteur sur emprise 
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#d2e79a` le dessus de la pomme · `#a3c98e` ses flancs et le cœur des feuilles · `#6f9fa0` la couronne.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : la pomme reste lisse et pâle, et une couture qui tourne y montre une feuille passée sur l'autre.
+- Trait 2 : chaque feuille de la couronne porte une grosse côte claire, `#cfe3d0`.

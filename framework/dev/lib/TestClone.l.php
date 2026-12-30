@@ -121,7 +121,7 @@ class TestCloneLib {
 			return;
 		}
 
-		self::removeWithoutLinks($path);
+		remove_tree($path);
 
 	}
 
@@ -150,7 +150,7 @@ class TestCloneLib {
 				continue;
 			}
 
-			self::removeWithoutLinks($path);
+			remove_tree($path);
 
 		}
 
@@ -216,37 +216,6 @@ class TestCloneLib {
 		}
 
 		return (preg_match('/^'.preg_quote(self::PREFIX, '/').'[0-9]+-[0-9a-f]+$/', explode('/', substr($path, strlen($root)))[0]) === 1);
-
-	}
-
-	private static function removeWithoutLinks(string $path): void {
-
-		if(is_link($path)) {
-			unlink($path);
-			return;
-		}
-
-		if(is_dir($path) === FALSE) {
-
-			if(file_exists($path)) {
-				unlink($path);
-			}
-
-			return;
-
-		}
-
-		foreach(scandir($path) ?: [] as $name) {
-
-			if($name === '.' or $name === '..') {
-				continue;
-			}
-
-			self::removeWithoutLinks($path.'/'.$name);
-
-		}
-
-		rmdir($path);
 
 	}
 

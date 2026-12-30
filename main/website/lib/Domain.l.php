@@ -321,7 +321,7 @@ class DomainLib {
 
 		foreach($cWebsiteDomain as $eWebsiteDomain) {
 
-			\structure\StructureLib::runInStructure($eWebsiteDomain['structure'], migrate: FALSE, closure: function() use($eWebsiteDomain) {
+			\structure\StructureLib::runInStructurePass($eWebsiteDomain['structure'], 'website/cron/certbot:ping #'.$eWebsiteDomain['id'], migrate: FALSE, closure: function() use($eWebsiteDomain) {
 
 				$domain = self::getDomain($eWebsiteDomain);
 

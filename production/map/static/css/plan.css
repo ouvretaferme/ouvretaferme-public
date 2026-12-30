@@ -397,7 +397,6 @@
 }
 
 .plan-schema-format .util-counter {
-	font-size: 0.7rem;
 	padding: 0.1rem 0.3rem;
 }
 
@@ -673,18 +672,7 @@
 }
 
 table.plan-table {
-	width: 100%;
 	margin: 0;
-}
-
-table.plan-table td.plan-table-select,
-table.plan-table th.plan-table-select {
-	width: 2rem;
-	text-align: center;
-}
-
-.plan-table-name {
-	font-weight: bold;
 }
 
 .plan-table-actions {

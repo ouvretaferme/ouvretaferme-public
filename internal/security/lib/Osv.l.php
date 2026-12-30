@@ -191,7 +191,14 @@ class OsvLib {
 			return self::MEDIUM;
 		}
 
-		$score = max($scores);
+		return self::getLevelByScore(max($scores));
+
+	}
+
+	/**
+	 * Le niveau d'un score CVSS de base, aux seuils de la spécification du FIRST.
+	 */
+	public static function getLevelByScore(float $score): int {
 
 		if($score >= 9) {
 			return self::CRITICAL;

@@ -135,18 +135,31 @@ class HeaderUi {
 	 * transition, parce que c'est le même fait : cette structure ne livre plus cette AMAP. Seule la
 	 * note change, et elle dit ce que la structure ne peut pas faire : revenir d'elle-même.
 	 */
-	public static function leave(\structure\Structure $eStructureProducer, Producer $eProducer, \structure\Member $eMember = new \structure\Member(), int $referents = 0, int $holds = 0, ?string $holdsFrom = NULL, int $subscriptions = 0, bool $notifies = FALSE): \Panel {
+	public static function leave(\structure\Structure $eStructureProducer, Producer $eProducer, \structure\Member $eMember = new \structure\Member(), int $referents = 0, int $holds = 0, ?string $holdsFrom = NULL, int $subscriptions = 0, bool $notifies = FALSE, \Collection $cContractSubscribable = new \Collection(), array $returnable = ['amount' => 0.0, 'customers' => 0]): \Panel {
 
-		$eProducer->expects(['deliveringUntil']);
+		$eProducer->expects(['deliveringUntil', 'ordersDue', 'isSelling']);
 
 		$name = encode($eProducer['amap']['name']);
 
 		// Même ligne que le retrait par le bureau (`ProducerUi::archive()`), sur les mêmes conditions.
 		$goes = [
-			($subscriptions === 0 or $eProducer['deliveringUntil'] === NULL)
+			($eProducer['deliveringUntil'] === NULL)
 				? s("Vous passerez parmi les anciens producteurs de {name}.", ['name' => $name])
-				: p("Vous passerez parmi les anciens producteurs après le {date}, à la fin de votre souscription en cours.", "Vous passerez parmi les anciens producteurs après le {date}, à la fin de vos souscriptions en cours.", $subscriptions, ['date' => \util\DateUi::numeric($eProducer['deliveringUntil'])])
+				: s("Vous passerez parmi les anciens producteurs après le {date}, jour de votre dernière livraison.", ['date' => \util\DateUi::numeric($eProducer['deliveringUntil'], \util\DateUi::DATE)])
 		];
+
+		if($cContractSubscribable->notEmpty()) {
+			$goes[] = p(
+				"Les adhérents ne pourront plus souscrire au contrat {name}.",
+				"Les adhérents ne pourront plus souscrire à vos {value} contrats ouverts.",
+				$cContractSubscribable->count(),
+				['name' => encode($cContractSubscribable->first()['name'])]
+			);
+		}
+
+		if($eProducer['isSelling']) {
+			$goes[] = s("Vos produits ne seront plus en vente dans la boutique.");
+		}
 
 		if($referents > 0) {
 			$goes[] = p("{value} référent n'aura plus de producteur à suivre.", "{value} référents n'auront plus de producteur à suivre.", $referents);
@@ -159,7 +172,26 @@ class HeaderUi {
 		// La structure qui part garde toutes ses souscriptions (`ProducerLib::archive()`) et les livre
 		// jusqu'à leur fin. La phrase sur la liste du bureau les compte déjà, avec le moment où la
 		// structure la quitte : le panneau ne les redit pas ici.
-		$stays = [s("Votre compte n'est pas touché.")];
+		$stays = [];
+
+		if($returnable['customers'] > 0) {
+			$stays[] = p(
+				"Vous aurez {amount} de cagnotte à rendre à un adhérent.",
+				"Vous aurez {amount} de cagnotte à rendre à {value} adhérents.",
+				$returnable['customers'],
+				['amount' => \util\TextUi::money($returnable['amount'])]
+			);
+		}
+
+		if($eProducer['ordersDue'] > 0) {
+			$stays[] = p(
+				"Vous livrez la commande déjà passée dans la boutique. Pour ne pas la livrer, annulez ou reportez votre livraison.",
+				"Vous livrez les {value} commandes déjà passées dans la boutique. Pour ne pas les livrer, annulez ou reportez vos livraisons.",
+				$eProducer['ordersDue']
+			);
+		}
+
+		$stays[] = s("Votre compte n'est pas touché.");
 
 		if($eMember->notEmpty()) {
 

@@ -50,10 +50,9 @@ class Point_0_1betaApi extends \ModuleApi {
 	}
 
 	/**
-	 * Le jeu de propriétés attendu à la création dépend du type et du mode, que ModuleApi::load() ne
-	 * peut pas connaître : il appelle getNewElement() avant d'avoir lu le corps de la requête. Ils sont
-	 * donc posés ici, après parent::load(), Seul le type est contrôlé ici, un type inconnu étant une requête malformée ; que le couple se
-	 * tienne relève de Point::acceptCreate(), que le socle appelle avant de demander les propriétés.
+	 * Le jeu de propriétés attendu à la création dépend du type et du mode, posés ici sur l'élément neuf. Seules leurs
+	 * valeurs sont contrôlées ici, un type ou un mode inconnu étant une requête malformée ; que le couple se tienne
+	 * relève de Point::acceptCreate(), que le socle appelle avant de demander les propriétés.
 	 */
 	public function load(\ApiData $data, array $routeInfo): void {
 
@@ -69,8 +68,18 @@ class Point_0_1betaApi extends \ModuleApi {
 			throw new \ApiException('Missing or unknown type', 'invalid_type', 400);
 		}
 
+		$mode = $data->body['mode'] ?? NULL;
+
+		$fw = new \FailWatch();
+
+		if(Point::model()->check('mode', $mode) === FALSE) {
+			Point::fail('mode.check');
+		}
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
 		$data->e['type'] = $type;
-		$data->e['mode'] = $data->body['mode'] ?? NULL;
+		$data->e['mode'] = $mode;
 
 	}
 
@@ -88,6 +97,42 @@ class Point_0_1betaApi extends \ModuleApi {
 		$ePoint['hasCardPartner'] = \shop\ShopLib::hasCardPartner($data->eStructure);
 
 		return $ePoint;
+
+	}
+
+	/**
+	 * L'écran ne propose la carte qu'à une structure reliée à un prestataire. Ici, envoyée sans prestataire, elle se
+	 * construit pour être jugée (`Point::paymentCard.cardPartnerNone`), sauf dans un corps complet qui l'omet ou la renvoie
+	 * telle que lue : elle reste vraie sur un point dont la structure a perdu son prestataire.
+	 */
+	public function getPropertiesUpdate(\ApiData $data): \Closure {
+
+		return function(Point $ePoint) use($data) {
+
+			$properties = PointLib::getPropertiesUpdate('api')->call($this, $ePoint);
+
+			if(
+				$ePoint->acceptOptions() === FALSE or
+				($ePoint['hasCardPartner'] === FALSE and self::isCardUnchanged($data, $ePoint))
+			) {
+				return $properties;
+			}
+
+			return array_values(array_unique([...$properties, 'paymentCard']));
+
+		};
+
+	}
+
+	/** Hors de la closure, dont `ApiDocLib::isUnionComplete()` lit le source : `paymentCard` entre crochets y ouvrirait la référence. */
+	private static function isCardUnchanged(\ApiData $data, Point $ePoint): bool {
+
+		return (
+			$data->body['properties'] === NULL and (
+				array_key_exists('paymentCard', $data->body) === FALSE or
+				$data->body['paymentCard'] === $ePoint['paymentCard']
+			)
+		);
 
 	}
 

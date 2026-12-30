@@ -116,6 +116,8 @@ class HomeGlanceTest extends SubscriptionFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->connect(self::USER);
 
 		$this->solePoint($this->getStructure($this->amap));

@@ -3,6 +3,16 @@ namespace journal;
 
 class OperationCashflowLib extends OperationCashflowCrud {
 
+	public static function createCollection(\Collection $cOperationCashflow): void {
+
+		if($cOperationCashflow->empty()) {
+			return;
+		}
+
+		OperationCashflow::model()->insert($cOperationCashflow);
+
+	}
+
 	public static function delegateByCashflow(): OperationCashflowModel {
 
 		// L'élément parent est l'opération bancaire elle-même : la relire sous chacune de ses écritures,

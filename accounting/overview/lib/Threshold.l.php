@@ -147,6 +147,9 @@ class ThresholdLib {
 
 	const MICRO_BA = 'micro-ba';
 
+	/** En dessous de ce total hors taxes, les ventes dont rien ne dit si elles sont payées ne rendent pas l'année estimée. */
+	const MICRO_BA_UNPROVEN_MIN = 1.0;
+
 	/**
 	 * Le seuil du micro-BA de l'article 69 du CGI, I, dont les montants par années sont ceux du barème : 120 000 € HT
 	 * pour 2024 et 2025, 129 200 € pour 2026 à 2028 (BOI-BAREME-000044 § 30, version du 19/08/2026).
@@ -215,6 +218,9 @@ class ThresholdLib {
 		\account\AccountSetting::PRODUCT_OTHER_ACCOUNT_CLASS => TRUE,
 		'754' => TRUE,
 		\account\AccountSetting::PRODUCT_OTHER_CLASS => TRUE,
+		// L'écart en moins du règlement d'une recette du cahier, seule ligne du 658 que lit `getMicroBaReceipts()` : la
+		// recette est la somme encaissée (article 64 bis du CGI, I ; BOI-BA-REG-10-20-10 § 80)
+		\account\AccountSetting::CHARGES_OTHER_CLASS => TRUE,
 		// Les redevances (§ 350), les recettes non agricoles (§ 360), les cessions (§ 320) et ce qui n'est pas une recette (§ 1)
 		'751' => FALSE,
 		'752' => FALSE,
@@ -713,6 +719,9 @@ class ThresholdLib {
 		// Le calcul de la limite d'un GAEC quand elle passe à 60 % par associé, que la carte détaille
 		$threshold['groupShare'] = NULL;
 
+		// Les années qui manquent et qui peuvent se saisir : la carte ne propose que celles-là
+		$threshold['writable'] = array_values(array_filter($threshold['missing'], \financialYear\IncomeLib::acceptYear(...)));
+
 		// Chaque année de la carte, avec son montant ou NULL quand elle manque : la carte les montre en regard, la
 		// moyenne connue ou non
 		$threshold['receipts'] = [];
@@ -1020,7 +1029,11 @@ class ThresholdLib {
 
 		foreach(self::getIncomeOperations($cFinancialYear) as $eOperation) {
 
-			if(\account\AccountLabelLib::isFromClasses($eOperation['accountNumber'], $classesExcluded)) {
+			// Le réel normal se mesure en créances acquises (article 69 du CGI, V) : la vente y compte à son prix
+			if(
+				$eOperation['isCashGap'] or
+				\account\AccountLabelLib::isFromClasses($eOperation['accountNumber'], $classesExcluded)
+			) {
 				continue;
 			}
 
@@ -1509,6 +1522,10 @@ class ThresholdLib {
 			'before' => $yearsBefore,
 			'unranged' => [],
 			'partial' => [],
+			'unpaid' => [],
+			'unpaidOutside' => [],
+			'carried' => [],
+			'uncounted' => [],
 			'entered' => [],
 			'replaced' => [],
 			'microBa' => self::getMicroBaYears($yearsMicroBa, $coverageMicroBa, $cFinancialYearCashByYear, $categoriesByClass, $cIncome),
@@ -1566,9 +1583,13 @@ class ThresholdLib {
 	 * l'engagement ou qu'elle précède Ouvretaferme, se rabat sur la saisie de l'année quand elle existe (R48, Q14).
 	 * La saisie ne connaît que la ligne agricole HT, aides d'exploitation comprises (B6-A41).
 	 *
+	 * Une année que ses exercices couvrent sans aucune vente payée (`getMicroBaReceipts()`) se lit de même à sa saisie, zéro
+	 * compris, et manque sinon (`unpaid`) : c'est le plus souvent une année dont les paiements ne sont pas enregistrés, et la
+	 * compter pour zéro donnerait une moyenne trop basse.
+	 *
 	 * @param array<int, array> $coverage la couverture de chaque année par ses exercices en trésorerie
 	 * @param array<int, \Collection> $cFinancialYearByYear les exercices en trésorerie de chaque année
-	 * @return array{missing: int[], before: int[], unranged: array<int, \Collection>, partial: int[], entered: int[], replaced: array<int, \Collection>, receipts: array<int, float>}
+	 * @return array{missing: int[], before: int[], unranged: array<int, \Collection>, partial: int[], unpaid: int[], unpaidOutside: int[], carried: array<int, float>, uncounted: array<int, float>, entered: int[], replaced: array<int, \Collection>, receipts: array<int, float>}
 	 */
 	private static function getMicroBaYears(array $years, array $coverage, array $cFinancialYearByYear, array $categoriesByClass, \Collection $cIncome): array {
 
@@ -1577,6 +1598,10 @@ class ThresholdLib {
 			'before' => [],
 			'unranged' => [],
 			'partial' => [],
+			'unpaid' => [],
+			'unpaidOutside' => [],
+			'carried' => [],
+			'uncounted' => [],
 			'entered' => [],
 			'replaced' => [],
 			'receipts' => [],
@@ -1631,9 +1656,35 @@ class ThresholdLib {
 
 		}
 
-		foreach(self::getMicroBaReceipts($cFinancialYearReadByYear, $categoriesByClass)['years'] as $year => $reading) {
-			$microBa['receipts'][$year] = $reading['receipts'];
+		$reading = self::getMicroBaReceipts($cFinancialYearReadByYear, $categoriesByClass);
+
+		foreach($reading['years'] as $year => $receipts) {
+			$microBa['receipts'][$year] = $receipts['receipts'];
 		}
+
+		$microBa['unpaidOutside'] = $reading['yearsUnpaidOutside'];
+		$microBa['carried'] = self::getMicroBaCarried($reading);
+		$microBa['uncounted'] = self::getMicroBaUncounted($reading);
+
+		foreach($reading['yearsUnpaid'] as $year) {
+
+			// L'exercice n'a aucune vente payée : il ne remplace pas la saisie
+			unset($microBa['replaced'][$year]);
+
+			$cIncomeOfYear = $cIncome->offsetExists($year) ? $cIncome[$year] : new \Collection();
+
+			if($cIncomeOfYear->offsetExists(\financialYear\Income::AGRICULTURAL)) {
+				$microBa['entered'][] = $year;
+				$microBa['receipts'][$year] = $cIncomeOfYear[\financialYear\Income::AGRICULTURAL]['amountExcludingVat'];
+			} else {
+				$microBa['missing'][] = $year;
+				$microBa['unpaid'][] = $year;
+			}
+
+		}
+
+		sort($microBa['missing']);
+		sort($microBa['entered']);
 
 		return $microBa;
 
@@ -1664,6 +1715,10 @@ class ThresholdLib {
 			'before' => array_values(array_filter($ancillary['before'], $isRead)),
 			'unranged' => array_intersect_key($ancillary['unranged'], $byYear),
 			'partial' => array_values(array_filter($ancillary['partial'], $isRead)),
+			'unpaid' => array_values(array_filter($ancillary['unpaid'], $isRead)),
+			'unpaidOutside' => array_values(array_filter($ancillary['unpaidOutside'], $isRead)),
+			'carried' => array_intersect_key($ancillary['carried'], $byYear),
+			'uncounted' => array_intersect_key($ancillary['uncounted'], $byYear),
 			'entered' => array_values(array_filter($ancillary['entered'], $isRead)),
 			'replaced' => array_intersect_key($ancillary['replaced'], $byYear),
 			'associatesMissing' => FALSE,
@@ -1731,6 +1786,11 @@ class ThresholdLib {
 	 * (`IncomeBookLib::isAgriculturalIncome()`). Le TTC se reconstitue ligne par ligne par son taux, et une ligne
 	 * à un taux non nul est soumise à la TVA (B6-9) : la part taxée est une colonne de la même requête. Un avoir
 	 * vient en moins.
+	 *
+	 * L'écart de règlement d'une recette du cahier suit la tenue de l'exercice : il compte en trésorerie et au livre des
+	 * recettes, qui lisent la somme encaissée, et non à l'engagement, qui lit la créance acquise (BOI-BA-CHAMP-10-40
+	 * § 290 admet les deux). Il est toujours agricole, le 658 et le 758 du plan ne se rangeant pas dans l'annexe. Aucun
+	 * texte ne dit laquelle des deux bases vaut pour la TVA : elle suit l'article 75 (décidé le 2026-12-20).
 	 *
 	 * Côté saisie, les montants TTC des lignes de l'année : la ligne agricole d'un côté, les lignes annexes de
 	 * l'autre, une catégorie annexe sans ligne valant zéro, et la part taxée des lignes annexes (B6-A1).
@@ -1802,6 +1862,16 @@ class ThresholdLib {
 				continue;
 			}
 
+			if($eOperation['isCashGap']) {
+
+				if(\journal\IncomeBookLib::getTenure($cFinancialYear[$eOperation['financialYear']['id']]) !== \financialYear\FinancialYear::ACCRUAL) {
+					$income[$year]['agricultural'] += $eOperation['income'];
+				}
+
+				continue;
+
+			}
+
 			$category = $categoriesByClass[$eOperation['financialYear']['id']][$eOperation['accountNumber']] ?? \financialYear\Income::AGRICULTURAL;
 
 			if($category === \financialYear\Income::AGRICULTURAL) {
@@ -1839,9 +1909,13 @@ class ThresholdLib {
 	 * que lisent l'article 75, la TVA et le réel normal, hors écritures d'ouverture et hors 747, bornées aux années
 	 * `$years` quand elles sont données. Le micro-BA a sa propre lecture (`getMicroBaReceipts()`).
 	 *
+	 * `isCashGap` met à part l'écart de règlement d'une recette du cahier, que chaque appelant retient ou non.
+	 *
 	 * @param list<string> $classes les racines lues en plus des ventes
 	 */
 	private static function getIncomeOperations(\Collection $cFinancialYear, array $years = [], array $classes = \journal\IncomeBookLib::AGRICULTURAL_CLASSES): \Collection {
+
+		$isCashGap = \journal\IncomeBookLib::getCashGapSql();
 
 		$mOperation = \journal\Operation::model()
 			->select([
@@ -1850,6 +1924,7 @@ class ThresholdLib {
 				'year' => new \Sql('YEAR(m1.date)', 'int'),
 				'income' => new \Sql('SUM(IF(m1.type = "'.\journal\Operation::CREDIT.'", m1.amount, -m1.amount) * (1 + m1.vatRate / 100))', 'float'),
 				'incomeExcludingVat' => new \Sql('SUM(IF(m1.type = "'.\journal\Operation::CREDIT.'", m1.amount, -m1.amount))', 'float'),
+				'isCashGap' => new \Sql($isCashGap, 'bool'),
 				'taxable' => new \Sql('SUM(IF(m1.vatRate > 0, IF(m1.type = "'.\journal\Operation::CREDIT.'", m1.amount, -m1.amount) * (1 + m1.vatRate / 100), 0))', 'float'),
 			])
 			->whereFinancialYear('IN', $cFinancialYear);
@@ -1862,10 +1937,13 @@ class ThresholdLib {
 			->whereIsOpening(FALSE)
 			->or(
 				fn() => $this->whereAccountLabel('LIKE', \journal\IncomeBookLib::SALES_CLASS.'%'),
+				fn() => $this
+					->whereAccountLabel('LIKE', \account\AccountSetting::CHARGES_OTHER_CLASS.'%')
+					->where($isCashGap),
 				...array_map(fn(string $class) => fn() => $this->whereAccountLabel('LIKE', $class.'%'), array_unique($classes))
 			)
 			->whereAccountLabel('NOT LIKE', \journal\IncomeBookLib::AGRICULTURAL_EXCLUDED_CLASS.'%')
-			->group(['financialYear', 'accountNumber', new \Sql('YEAR(m1.date)')])
+			->group(['financialYear', 'accountNumber', new \Sql('YEAR(m1.date)'), new \Sql('isCashGap')])
 			->getCollection();
 
 	}
@@ -1875,23 +1953,36 @@ class ThresholdLib {
 	 * pour elle : la lecture que partagent la carte et la page du seuil du dossier de gestion, pour qu'une même
 	 * année n'ait qu'une moyenne. L'appelant choisit les exercices, qui doivent couvrir l'année.
 	 *
-	 * Une seule requête groupée par exercice, compte et année, sur la classe 7 en crédit moins débit, bornée aux
-	 * années lues : un exercice décalé donne à chacune ses lignes. Les à-nouveaux, leurs extournes et les produits
-	 * constatés à la clôture, à l'engagement ou d'avance, ne sont pas des sommes encaissées dans l'année (§ 1) :
-	 * la lettre de leur groupe les écarte. Une ligne d'un compte rangé dans une catégorie annexe sort, quel que soit
-	 * son numéro (BOI-BA-CHAMP-10-40 § 200 et § 210), et se compte à part ; les autres suivent `MICRO_BA_ACCOUNTS`.
+	 * Une seule requête groupée par exercice, compte et année, sur la classe 7 et l'écart en moins du règlement d'une
+	 * recette du cahier (`IncomeBookLib::getCashGapSql()`), en crédit moins débit, bornée aux années lues : un exercice
+	 * décalé donne à chacune ses lignes. Une vente portée au compte d'un client compte à ses règlements, dans l'année civile
+	 * de chacun (`CollectedIncomeLib::getLines()`) : ses lignes sortent de la requête, et les règlements s'y ajoutent, sous
+	 * la même règle de comptes. Les à-nouveaux, leurs extournes et les produits constatés à la clôture, à
+	 * l'engagement ou d'avance, ne sont pas des sommes encaissées dans l'année (§ 1) : la lettre de leur groupe les
+	 * écarte. Une constatation saisie ou importée n'a pas cette lettre : son journal extournable l'écarte
+	 * (`applyMicroBaReversable()`). Une ligne d'un compte rangé dans une catégorie annexe sort, quel que soit son numéro
+	 * (BOI-BA-CHAMP-10-40 § 200 et § 210), et se compte à part ; les autres suivent `MICRO_BA_ACCOUNTS`.
 	 *
 	 * `vatRefund` porte le remboursement forfaitaire de TVA de chaque exercice au plan agricole, sorti du seuil mais
 	 * compté dans le bénéfice déclaré (BOI-BA-BASE-15-10), que la page du seuil rappelle.
 	 *
+	 * `yearsUnpaid` porte les années à qui il manque des ventes payées (`isMicroBaYearUnpaid()`). Une année se lit quand ses
+	 * ventes encaissées retenues font un total positif : une aide n'est pas une vente. Des ventes encaissées que le seuil ne
+	 * retient pas, celles d'une catégorie annexe comprises, la font lire aussi, pour zéro, sauf si une vente agricole récente a
+	 * pu rester impayée, si l'année d'avant n'est pas tenue ici, ou si l'une des deux est au livre des recettes.
+	 * `yearsUnpaidOutside` porte celles de ces années où de telles ventes, ou une créance reprise, sont payées : l'écran n'y dit
+	 * pas qu'aucune vente n'est payée.
+	 *
 	 * @param array<int, \Collection> $cFinancialYearByYear les exercices lus de chaque année
 	 * @param array<int, array<string, string>> $categoriesByClass `IncomeBookLib::getCategoriesByClass()` sur ces exercices
-	 * @return array{years: array<int, array{receipts: float, accounts: array<string, array{amount: float, rule: string}>, unlisted: array<string, float>, ancillary: float}>, vatRefund: array<int, float>}
+	 * @return array{years: array<int, array{receipts: float, accounts: array<string, array{amount: float, rule: string}>, unlisted: array<string, float>, ancillary: float, carried: float, uncounted: float, hasAmountToCheck: bool}>, yearsUnpaid: int[], yearsUnpaidOutside: int[], vatRefund: array<int, float>}
 	 */
 	public static function getMicroBaReceipts(array $cFinancialYearByYear, array $categoriesByClass): array {
 
 		$reading = [
 			'years' => [],
+			'yearsUnpaid' => [],
+			'yearsUnpaidOutside' => [],
 			'vatRefund' => [],
 		];
 
@@ -1899,7 +1990,7 @@ class ThresholdLib {
 
 		foreach($cFinancialYearByYear as $year => $cFinancialYearOfYear) {
 
-			$reading['years'][$year] = ['receipts' => 0.0, 'accounts' => [], 'unlisted' => [], 'ancillary' => 0.0];
+			$reading['years'][$year] = ['receipts' => 0.0, 'accounts' => [], 'unlisted' => [], 'ancillary' => 0.0, 'carried' => 0.0, 'uncounted' => 0.0, 'hasAmountToCheck' => FALSE];
 
 			foreach($cFinancialYearOfYear as $eFinancialYear) {
 				$cFinancialYear[$eFinancialYear['id']] = $eFinancialYear;
@@ -1912,7 +2003,13 @@ class ThresholdLib {
 			return $reading;
 		}
 
+		// Avant la règle des journaux et la requête, dont cette lecture partage le modèle
+		$linesCollected = \journal\CollectedIncomeLib::getLines($cFinancialYear);
+		$idsReplaced = array_column($linesCollected['replaced'], 'id');
+
 		$years = array_keys($cFinancialYearByYear);
+
+		self::applyMicroBaReversable();
 
 		$cOperation = \journal\Operation::model()
 			->select([
@@ -1921,11 +2018,18 @@ class ThresholdLib {
 				'accountLabel',
 				'year' => new \Sql('YEAR(m1.date)', 'int'),
 				'amount' => new \Sql('SUM(IF(m1.type = "'.\journal\Operation::CREDIT.'", m1.amount, -m1.amount))', 'float'),
+				'isAncillaryInvoiced' => new \Sql($linesCollected['ancillaryIds'] === [] ? 'FALSE' : 'm1.id IN ('.implode(', ', $linesCollected['ancillaryIds']).')', 'bool'),
 			])
 			->whereFinancialYear('IN', $cFinancialYear)
 			->whereDate('BETWEEN', new \Sql(\journal\Operation::model()->format(\journal\IncomeBookLib::getStartDate(min($years))).' AND '.\journal\Operation::model()->format(\journal\IncomeBookLib::getEndDate(max($years)))))
-			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_ACCOUNT_CLASS.'%')
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_ACCOUNT_CLASS.'%'),
+				fn() => $this
+					->whereAccountLabel('LIKE', \account\AccountSetting::CHARGES_OTHER_CLASS.'%')
+					->where(\journal\IncomeBookLib::getCashGapSql())
+			)
 			->whereIsOpening(FALSE)
+			->whereId('NOT IN', $idsReplaced, if: $idsReplaced !== [])
 			->or(
 				fn() => $this->whereHash(NULL),
 				fn() => $this
@@ -1933,32 +2037,114 @@ class ThresholdLib {
 					->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ACCRUAL)
 					->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_DEFERRAL),
 			)
-			->group(['financialYear', 'accountNumber', 'accountLabel', new \Sql('YEAR(m1.date)')])
+			->group(['financialYear', 'accountNumber', 'accountLabel', new \Sql('YEAR(m1.date)'), new \Sql('isAncillaryInvoiced')])
 			->getCollection();
 
+		$receiptsRead = [];
+
 		foreach($cOperation as $eOperation) {
+			$receiptsRead[] = [
+				'year' => $eOperation['year'],
+				'eFinancialYear' => $cFinancialYear[$eOperation['financialYear']['id']],
+				'accountLabel' => $eOperation['accountLabel'],
+				'amount' => $eOperation['amount'],
+				'carried' => 0.0,
+				'category' => $categoriesByClass[$eOperation['financialYear']['id']][$eOperation['accountNumber']] ?? \financialYear\Income::AGRICULTURAL,
+				'isAncillaryInvoiced' => $eOperation['isAncillaryInvoiced'],
+			];
+		}
 
-			$year = $eOperation['year'];
+		// Un règlement ne vient que d'une vente agricole : celle d'une catégorie annexe reste à sa date, dans la requête
+		foreach($linesCollected['added'] as $line) {
+			$receiptsRead[] = [
+				'year' => (int)substr($line['date'], 0, 4),
+				'eFinancialYear' => $cFinancialYear[$line['eFinancialYear']['id']],
+				'accountLabel' => $line['accountLabel'],
+				'amount' => $line['amount'],
+				'carried' => $line['carried'],
+				'category' => \financialYear\Income::AGRICULTURAL,
+				'isAncillaryInvoiced' => FALSE,
+			];
+		}
 
-			// Les bornes des années lues en recouvrent une qui ne l'est pas quand elles ne se suivent pas
+		// Ces aides comptent une autre année que celle de leur versement, ou manquent. Une somme que rien n'explique sur un compte de l'État est
+		// sans doute une aide aussi : son montant ne s'ajoute pas, mais celui de l'année n'est plus sûr
+		foreach($linesCollected['uncounted'] as $line) {
+
+			$year = (int)substr($line['date'], 0, 4);
+
 			if(array_key_exists($year, $reading['years']) === FALSE) {
 				continue;
 			}
 
-			$eFinancialYear = $cFinancialYear[$eOperation['financialYear']['id']];
-			$accountLabel = $eOperation['accountLabel'];
-			$amount = $eOperation['amount'];
+			if($line['form'] !== \journal\CollectedIncomeLib::UNCOUNTED_TO_CHECK) {
+				$reading['years'][$year]['uncounted'] = round($reading['years'][$year]['uncounted'] + $line['amount'], 2);
+			} else if(\account\AccountLabelLib::isFromClasses($line['eOperation']['accountLabel'], \journal\CollectedIncomeLib::GRANT_STATE_CLASSES)) {
+				$reading['years'][$year]['hasAmountToCheck'] = TRUE;
+			}
 
-			$category = $categoriesByClass[$eFinancialYear['id']][$eOperation['accountNumber']] ?? \financialYear\Income::AGRICULTURAL;
+		}
+
+		// Une vente est soldée sans que rien ne dise si elle est payée, qu'elle compte ou non : le montant de l'année n'est plus sûr
+		$unproven = [];
+
+		foreach($linesCollected['unproven'] as $line) {
+
+			$year = (int)substr($line['date'], 0, 4);
+
+			if(
+				array_key_exists($year, $reading['years']) and
+				self::isMicroBaRetained($line['accountLabel'], $cFinancialYear[$line['eFinancialYear']['id']]->isAgriculturalPlan()) !== FALSE
+			) {
+				$unproven[$year] = ($unproven[$year] ?? 0.0) + $line['amount'];
+			}
+
+		}
+
+		foreach($unproven as $year => $amount) {
+			if(abs(round($amount, 2)) >= self::MICRO_BA_UNPROVEN_MIN) {
+				$reading['years'][$year]['hasAmountToCheck'] = TRUE;
+			}
+		}
+
+		$salesByYear = array_fill_keys($years, ['retained' => 0.0, 'carried' => 0.0, 'other' => 0.0]);
+
+		// Une vente annexe reste comptée à sa facture, qui ne prouve pas que les paiements de l'année sont enregistrés
+		foreach($linesCollected['ancillaryPaid'] as $line) {
+
+			$year = (int)substr($line['date'], 0, 4);
+
+			if(array_key_exists($year, $salesByYear) and \account\AccountLabelLib::isFromClass($line['accountLabel'], \journal\IncomeBookLib::SALES_CLASS)) {
+				$salesByYear[$year]['other'] += $line['amount'];
+			}
+
+		}
+
+		foreach($receiptsRead as ['year' => $year, 'eFinancialYear' => $eFinancialYear, 'accountLabel' => $accountLabel, 'amount' => $amount, 'carried' => $carried, 'category' => $category, 'isAncillaryInvoiced' => $isAncillaryInvoiced]) {
+
+			// Les bornes des années lues en recouvrent une qui ne l'est pas quand elles ne se suivent pas, et un exercice
+			// décalé a des règlements hors des années lues
+			if(array_key_exists($year, $reading['years']) === FALSE) {
+				continue;
+			}
 
 			if($category !== \financialYear\Income::AGRICULTURAL) {
 
 				$rule = self::RECEIPT_ANCILLARY;
 				$reading['years'][$year]['ancillary'] += $amount;
 
+				if($isAncillaryInvoiced === FALSE and \account\AccountLabelLib::isFromClass($accountLabel, \journal\IncomeBookLib::SALES_CLASS)) {
+					$salesByYear[$year]['other'] += $amount;
+				}
+
 			} else {
 
 				$isRetained = self::isMicroBaRetained($accountLabel, $eFinancialYear->isAgriculturalPlan());
+
+				if(\account\AccountLabelLib::isFromClass($accountLabel, \journal\IncomeBookLib::SALES_CLASS)) {
+					$salesByYear[$year][$isRetained === FALSE ? 'other' : 'retained'] += $amount;
+					$salesByYear[$year]['carried'] += ($isRetained === FALSE) ? 0.0 : $carried;
+				}
 
 				if($isRetained === FALSE) {
 
@@ -1975,6 +2161,7 @@ class ThresholdLib {
 
 					$rule = self::RECEIPT_RETAINED;
 					$reading['years'][$year]['receipts'] += $amount;
+					$reading['years'][$year]['carried'] += $carried;
 
 					if($isRetained === NULL) {
 						$reading['years'][$year]['unlisted'][$accountLabel] = ($reading['years'][$year]['unlisted'][$accountLabel] ?? 0.0) + $amount;
@@ -1994,6 +2181,17 @@ class ThresholdLib {
 		foreach($reading['years'] as $year => $receipts) {
 			$reading['years'][$year]['receipts'] = round($receipts['receipts'], 2);
 			$reading['years'][$year]['ancillary'] = round($receipts['ancillary'], 2);
+			$reading['years'][$year]['carried'] = round($receipts['carried'], 2);
+
+			if(self::isMicroBaYearUnpaid($year, $salesByYear[$year], $cFinancialYearByYear[$year], $linesCollected)) {
+
+				$reading['yearsUnpaid'][] = $year;
+
+				if(round($salesByYear[$year]['other'] + $salesByYear[$year]['carried'], 2) > 0.0) {
+					$reading['yearsUnpaidOutside'][] = $year;
+				}
+
+			}
 		}
 
 		$reading['vatRefund'] = array_map(fn(float $amount) => round($amount, 2), $reading['vatRefund']);
@@ -2003,11 +2201,117 @@ class ThresholdLib {
 	}
 
 	/**
+	 * Ce que chaque année lue doit au paiement de créances reprises à une ouverture : leur vente n'est pas dans les écritures,
+	 * et rien ne dit si elle est agricole. Une année qui manque n'a pas de montant à nuancer.
+	 *
+	 * @param array $reading `getMicroBaReceipts()`
+	 * @return array<int, float>
+	 */
+	public static function getMicroBaCarried(array $reading): array {
+
+		$carried = array_map(fn(array $receipts) => $receipts['carried'], $reading['years']);
+
+		return array_filter(array_diff_key($carried, array_flip($reading['yearsUnpaid'])), fn(float $amount) => $amount !== 0.0);
+
+	}
+
+	/**
+	 * Ce que chaque année lue devrait gagner, ou perdre s'il est négatif, pour que chaque aide compte à son versement
+	 * (`\journal\CollectedIncomeLib::readUncounted()`). Une aide versée l'année d'après quitte une année pour l'autre : la moyenne ne change
+	 * que si elle n'en contient qu'une. Une somme à vérifier y met son année sans montant : le versement que rien n'explique au compte
+	 * d'une aide, et les ventes soldées sans que rien ne dise si elles sont payées, à partir de `MICRO_BA_UNPROVEN_MIN`.
+	 *
+	 * @param array $reading `getMicroBaReceipts()`
+	 * @return array<int, float> par année dont le montant n'est pas sûr : 0,00 quand rien ne dit de combien, la somme restant à vérifier
+	 */
+	public static function getMicroBaUncounted(array $reading): array {
+
+		$years = array_filter(array_diff_key($reading['years'], array_flip($reading['yearsUnpaid'])), fn(array $receipts) => ($receipts['uncounted'] !== 0.0 or $receipts['hasAmountToCheck']));
+
+		return array_map(fn(array $receipts) => $receipts['uncounted'], $years);
+
+	}
+
+	/**
+	 * @param array{retained: float, carried: float, other: float} $sales les ventes encaissées de l'année, retenues au seuil ou non, et ce que les premières doivent à une créance reprise
+	 * @param \Collection $cFinancialYear les exercices lus de l'année
+	 * @param array $linesCollected `CollectedIncomeLib::getLines()`
+	 */
+	private static function isMicroBaYearUnpaid(int $year, array $sales, \Collection $cFinancialYear, array $linesCollected): bool {
+
+		$retained = round($sales['retained'], 2);
+
+		if($retained < 0.0 or ($retained === 0.0 and round($sales['other'], 2) <= 0.0)) {
+			return TRUE;
+		}
+
+		// Une vente de la fin de l'année d'avant a pu être payée dans celle-ci sans que le paiement soit enregistré ; une créance
+		// plus ancienne ne dit rien de l'année. Le port et l'achat-revente n'entrent pas au seuil, payés ou non
+		$due = array_filter($linesCollected['unpaid'], fn(array $line) => ($line['year'] === $year and self::isMicroBaRetained($line['accountLabel'], TRUE) !== FALSE));
+		$isDue = (round(array_sum(array_column($due, 'recent')), 2) > 0.0);
+
+		// Le paiement d'une créance reprise ne dit pas que ceux des ventes agricoles sont enregistrés
+		if($retained > 0.0) {
+			return ($isDue and round($sales['retained'] - $sales['carried'], 2) <= 0.0);
+		}
+
+		$hasBook = fn(\Collection $cFinancialYearRead) => $cFinancialYearRead->contains(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear->isCashReceipts());
+
+		// Le livre des recettes n'écrit pas ce que les clients doivent encore : rien n'y dit que tout est payé
+		if($hasBook($cFinancialYear)) {
+			return TRUE;
+		}
+
+		// Ni après lui, ni la première année tenue ici, rien ne dit les ventes d'avant encore dues : l'ouverture en reprend le solde
+		// du client, sans dire s'il vient d'une vente agricole
+		$cFinancialYearBefore = \journal\IncomeBookLib::getFinancialYears($year - 1);
+
+		if($cFinancialYearBefore->empty() or $hasBook($cFinancialYearBefore)) {
+			return TRUE;
+		}
+
+		return $isDue;
+
+	}
+
+	/**
+	 * Écarte de la prochaine lecture des écritures les produits d'un journal extournable, créance constatée ou correction
+	 * d'une créance de clôture : la recette compte à son règlement. Une écriture qui a aussi un compte de trésorerie, de
+	 * l'exploitant ou d'associé est une somme encaissée, et reste lue.
+	 *
+	 * L'ouverture suivante contrepasse ce journal (`\financialYear\OpeningLib::getReversableData()`), sauf si la structure
+	 * le décoche ou passe à l'engagement. Une contrepassation écrite dans un journal ordinaire annule alors le règlement :
+	 * la recette manque aux deux années, et le seuil prévient trop tard.
+	 */
+	private static function applyMicroBaReversable(): void {
+
+		$journalCodesNotReversable = \journal\JournalCodeLib::deferred()
+			->find(fn($e) => $e['isReversable'] === FALSE)
+			->getIds();
+
+		$mOperationCollected = new \journal\OperationModel()
+			->whereHash(new \Sql('m1.hash'))
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::FINANCIAL_GENERAL_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::OWNER_S_ACCOUNT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS.'%'),
+			);
+
+		\journal\Operation::model()
+			->or(
+				fn() => $this->whereJournalCode(NULL),
+				fn() => $this->whereJournalCode('IN', $journalCodesNotReversable),
+				fn() => $this->where($mOperationCollected->existsSql()),
+			);
+
+	}
+
+	/**
 	 * La règle de `MICRO_BA_ACCOUNTS` pour un compte, à sa plus longue racine, ou NULL quand aucune ne le couvre. Le
 	 * plan général range au 741 les subventions d'exploitation, qui entrent (§ 260), là où le plan agricole y met le
 	 * remboursement forfaitaire de TVA (ANC 2020-04, art. 131-1) : c'est le seul compte que le plan départage.
 	 */
-	private static function isMicroBaRetained(string $accountLabel, bool $isAgriculturalPlan): ?bool {
+	public static function isMicroBaRetained(string $accountLabel, bool $isAgriculturalPlan): ?bool {
 
 		if(
 			$isAgriculturalPlan === FALSE and

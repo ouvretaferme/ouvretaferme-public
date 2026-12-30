@@ -1,5 +1,10 @@
 # Pak-choï · fiche de référence
 
+## Lecture à l'aveugle (2026-12-21)
+- Lu avant par les juges : blette à cardes blanches (2 juges sur 3).
+- Trait qui lève la confusion : le pied renflé en bulbe blanc, les pétioles qui s'évasent en vase sous des limbes ronds en cuillère, vert sombre, rabattus vers le dehors.
+- Juges à l'aveugle, tour 1 : pak choï ×2 (70 et 75 %), fenouil bulbeux.
+
 Pak-choï à côtes blanches (type « White Stem », Joi Choi), plant adulte au potager, de la mi-croissance à la récolte, avant la montée à graines. Les types « Shanghai » à côtes vertes et les formes naines (12 à 15 cm) sont des variantes.
 
 ## Proportions
@@ -22,10 +27,9 @@ Pak-choï à côtes blanches (type « White Stem », Joi Choi), plant adulte au 
 - **Céleri branche** : botte serrée de côtes vertes, folioles découpées. Le pak-choï a des côtes blanches et des limbes pleins et ronds.
 
 ## Couleurs (quatre au plus)
-- Clair : `#eef1df`, les pétioles et le bulbe, blanc à peine verdi.
-- Moyen : `#c9d7a4`, le cœur du bulbe et le pied des pétioles, blanc verdâtre dans l'ombre.
-- Sombre : `#2d5a29`, les limbes, vert sombre luisant.
-- Moyen sombre : `#4a7d35`, les jeunes feuilles du cœur, plus claires que les limbes extérieurs.
+- Clair : `#eef1df`, les pétioles et la nervure, blanc à peine verdi.
+- Sombre : `#2d5a29`, les limbes des six feuilles du tour, vert sombre luisant.
+- Moyen : `#4a7d35`, les trois jeunes feuilles du cœur, plus claires que les limbes du tour.
 
 ## Sources
 - NParks Flora & Fauna Web, [Brassica rapa Chinensis Group](https://www.nparks.gov.sg/florafaunaweb/flora/6/5/6525) : limbe d'environ 13 × 8 cm, bases creusées en cuillère et chevauchantes, 15 à 20 cm de haut pour les types locaux.
@@ -38,3 +42,9 @@ Pak-choï à côtes blanches (type « White Stem », Joi Choi), plant adulte au 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une quinzaine de pixels.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : un pied en cylindre et des feuilles en parasol fermé, lus pak-choï par deux juges sur trois et fenouil par le troisième.
+- Trait retenu : un bulbe blanc renflé qui s'étrangle avant de s'ouvrir, puis cinq grandes cuillères rondes écartées, la nervure blanche courant dans le limbe.
+- Triangles 146, maximum 148 ; hauteur, emprise et vent de l'ancien module.
+- Photos regardées : https://commons.wikimedia.org/wiki/File:Baby_Pak_Choi_(01).JPG (Karl-Heinz Wellmann, CC BY-SA 3.0) ; https://commons.wikimedia.org/wiki/File:Bok_Choy.JPG (JS and new VpuipV, CC BY-SA 3.0).

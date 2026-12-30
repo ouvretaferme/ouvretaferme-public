@@ -74,7 +74,7 @@ class TaskYearUi {
 				$uiTab->getSearch($eMember, '/planning/taskYear:query', ['id' => $eStructure['id'], 'week' => $week]),
 				$uiTab->getTaskDisplay($eMember).TaskCreateUi::getButton($eStructure, 'taskYear', $week, $canCreateByStatus, current: $week),
 				start: $uiTab->getPeriod('year', TaskWeekUi::url($eStructure, $week), TaskDayUi::url($eStructure, $week), self::url($eStructure, $week)),
-				searchWithStart: TRUE
+				searchWithStart: TRUE, wide: TRUE
 			));
 
 			$h .= $uiTab->getSearchEmpty();
@@ -144,7 +144,7 @@ class TaskYearUi {
 
 				if($column['cTask']->empty()) {
 
-					$h .= \main\DesignUi::getBlockEmpty($column['hidden'] ? s("Rien ne reste à montrer") : s("Rien cette semaine"));
+					$h .= \main\DesignUi::getBlockEmpty($column['hidden'] ? s("Les interventions faites sont masquées") : s("Rien cette semaine"));
 
 				} else {
 					$h .= $this->getTasks($eStructure, $week, $column['cTask']);

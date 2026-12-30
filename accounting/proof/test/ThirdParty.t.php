@@ -9,6 +9,7 @@ namespace proof;
  *   le marque corrigé. Le test rejoue ces trois temps comme `thirdParty/page/index.p.php` les mène.
  * - Proposition D6 (R-11b) : `ProofLib::getThirdPartyRetained()` rend le tiers retenu à la main pour
  *   un autre justificatif au même nom lu, et ne pose rien.
+ * - Le SIREN de la structure lu sur une pièce ne préremplit ni n'atteint aucun tiers, et « Retenir » s'en passe.
  *
  * Les lectures se posent par `ProofLib::update()`, le chemin de `ReadLib::write()`, sans modèle.
  *
@@ -79,6 +80,48 @@ class ThirdPartyTest extends ProofFixtureTest {
 		ProofLib::fillThirdParty($eProof, $eThirdParty, fn(array $params) => throw new \Exception('l\'annuaire ne s\'appelle pas sur un nom tapé'));
 
 		$this->assertEquals('Nom tapé', $eThirdParty['name'], 'un nom tapé dans l\'autocomplétion reste');
+
+	}
+
+	/** Le SIREN et le numéro de TVA de la structure ne sont pas ceux du tiers à créer, et l'annuaire en donnerait le nom de la structure. */
+	public function testFillingDoesNotTakeTheNumbersOfTheStructure(): void {
+
+		$siren = $this->getSiren();
+		$vatNumber = ReadLib::getVatNumberBySiren($siren);
+		$sirenOther = $this->getSiren();
+		$vatNumberOther = ReadLib::getVatNumberBySiren($sirenOther);
+
+		$requested = [];
+		$request = function(array $params) use(&$requested): string {
+			$requested[] = $params['q'];
+			return $this->getCompanyApiResponse($params['q'], 'QUENOUILLE DISTRIBUTION');
+		};
+
+		$fill = function(?string $sirenRead, ?string $vatNumberRead) use($request, &$requested): array {
+
+			$requested = [];
+			$eThirdParty = new \thirdParty\ThirdParty(['name' => NULL, 'legalName' => NULL]);
+
+			ProofLib::fillThirdParty($this->readAs(self::NAME, $sirenRead, $vatNumberRead), $eThirdParty, $request);
+
+			return [$eThirdParty['name'], $eThirdParty['legalName'], $eThirdParty['siren'], $eThirdParty['vatNumber'], $requested];
+
+		};
+
+		foreach(self::getStructureNumbers($siren) as $case => [$siretStructure, $vatNumberStructure]) {
+
+			$this->setStructureNumbers($siretStructure, $vatNumberStructure);
+
+			$this->assertEquals([self::NAME, NULL, NULL, NULL, []], $fill($siren, $vatNumber), $case.' : le nom lu reste proposé, sans SIREN, sans numéro de TVA et sans appel à l\'annuaire');
+			$this->assertEquals([self::NAME, NULL, NULL, NULL, []], $fill(NULL, $vatNumber), $case.' : de même quand seul le numéro de TVA de la structure est lu');
+			$this->assertEquals(['Quenouille Distribution', 'Quenouille Distribution', $sirenOther, NULL, [$sirenOther]], $fill($sirenOther, $vatNumber), $case.' : le SIREN du tiers préremplit, le numéro de TVA de la structure non');
+			$this->assertEquals(['Quenouille Distribution', 'Quenouille Distribution', $sirenOther, $vatNumberOther, [$sirenOther]], $fill($sirenOther, $vatNumberOther), $case.' : les numéros d\'une autre entreprise préremplissent');
+
+		}
+
+		$this->setStructureNumbers(NULL, NULL);
+
+		$this->assertEquals(['Quenouille Distribution', 'Quenouille Distribution', $siren, $vatNumber, [$siren]], $fill($siren, $vatNumber), 'ni SIRET ni numéro de TVA enregistré : ces numéros sont ceux du tiers');
 
 	}
 
@@ -169,6 +212,50 @@ class ThirdPartyTest extends ProofFixtureTest {
 		$this->assertEquals($siren, $this->getThirdPartySiren($eThirdParty), 'choisi sur la fiche, le tiers reçoit le SIREN du justificatif');
 
 		$this->assertEquals($eThirdParty['id'], $this->readAsMatched('Autre nom lu', $siren)['id'], 'les justificatifs suivants le reconnaissent par lui');
+
+	}
+
+	/** Le SIREN de la structure, lu ou saisi sur la pièce, ne devient pas celui du tiers : ses vraies pièces le contrediraient ensuite. */
+	public function testChoosingAThirdPartyDoesNotGiveItTheSirenOfTheStructure(): void {
+
+		$siren = $this->getSiren();
+		$vatNumber = ReadLib::getVatNumberBySiren($siren);
+
+		foreach(self::getStructureNumbers($siren) as $case => [$siretStructure, $vatNumberStructure]) {
+
+			$this->setStructureNumbers($siretStructure, $vatNumberStructure);
+
+			$eProof = $this->readAs(self::NAME, $siren);
+			$eThirdParty = $this->createThirdPartyByName('Brimbelle, '.$case);
+			$this->choose($eProof, $eThirdParty);
+
+			$this->assertEquals(NULL, $this->getThirdPartySiren($eThirdParty), $case.' : le tiers choisi ne reçoit pas le SIREN de la structure');
+			$this->assertTrue($this->reload($eProof)['thirdParty']->is($eThirdParty), $case.' : le choix vaut pour ce justificatif');
+
+			$eThirdPartyVat = $this->createThirdPartyByName('Pommeraie, '.$case);
+			$this->choose($this->readAs(self::NAME, vatNumber: $vatNumber), $eThirdPartyVat);
+
+			$this->assertEquals(NULL, $this->getThirdPartySiren($eThirdPartyVat), $case.' : ni celui que donne le numéro de TVA de la structure');
+
+			$sirenOther = $this->getSiren();
+			$eThirdPartyOther = $this->createThirdPartyByName('Coudraie, '.$case);
+			$this->choose($this->readAs(self::NAME, $sirenOther), $eThirdPartyOther);
+
+			$this->assertEquals($sirenOther, $this->getThirdPartySiren($eThirdPartyOther), $case.' : le SIREN d\'une autre entreprise se pose');
+
+		}
+
+		$this->setStructureNumbers(NULL, NULL);
+
+		$eThirdParty = $this->createThirdPartyByName('Zéphyrine Pommeraie');
+		$this->choose($this->readAs(self::NAME, $siren), $eThirdParty);
+
+		$this->assertEquals($siren, $this->getThirdPartySiren($eThirdParty), 'ni SIRET ni numéro de TVA enregistré : ce SIREN est celui du tiers');
+
+		$this->setStructureNumbers($siren.'00017', NULL);
+		$this->choose($this->readAs(self::NAME, $siren), $eThirdParty);
+
+		$this->assertEquals($siren, $this->getThirdPartySiren($eThirdParty), 'un tiers qui porte déjà le SIREN de la structure le garde');
 
 	}
 
@@ -383,6 +470,46 @@ class ThirdPartyTest extends ProofFixtureTest {
 
 	}
 
+	public function testTheSirenOfTheStructureDoesNotDiscardTheRetainedThirdParty(): void {
+
+		$siren = $this->getSiren();
+
+		$eThirdPartyStructure = $this->createThirdPartyByName('Structure elle-même', $siren);
+		$eThirdPartyRead = $this->createThirdPartyByName('Brimbelle Voltaïque');
+		$eThirdPartyPerson = $this->createThirdPartyByName('Zéphyrine Pommeraie', $this->getSiren());
+
+		$eThirdParty = $this->createThirdPartyByName('Ardoisière du Causse', $this->getSiren());
+		$this->choose($this->readAs(self::NAME), $eThirdParty);
+
+		foreach(self::getStructureNumbers($siren) as $case => [$siretStructure, $vatNumberStructure]) {
+
+			$this->setStructureNumbers($siretStructure, $vatNumberStructure);
+
+			$this->assertEquals($eThirdParty['id'], ProofLib::getThirdPartyRetained($this->readAs(self::NAME, $siren))['id'] ?? NULL, $case.' : le tiers retenu pour le nom est proposé, malgré son propre SIREN');
+
+			$eProof = $this->readAs(self::NAME, $siren);
+			$eProof['thirdParty'] = $eThirdPartyRead;
+
+			// Posé sans `build()`, comme la lecture qui reconnaît un tiers par le nom
+			ProofLib::update($eProof, ['thirdParty']);
+
+			$this->assertEquals($eThirdParty['id'], ProofLib::getThirdPartyRetained($this->reload($eProof))['id'] ?? NULL, $case.' : aussi à la place d\'un tiers que ce SIREN n\'a pas pu désigner');
+			$this->assertEquals($eThirdPartyPerson['id'], ProofLib::getThirdPartyRetained($this->readAs('Pommeraie Zéphyrine', $siren))['id'] ?? NULL, $case.' : la personne lue est cherchée parmi tous les tiers');
+			$this->assertTrue(ProofLib::getThirdPartyRetained($this->readAs('Autre nom lu', $siren))->empty(), $case.' : le tiers au SIREN de la structure n\'est pas proposé');
+
+			$sirenOther = $this->getSiren();
+
+			$this->assertTrue(ProofLib::getThirdPartyRetained($this->readAs(self::NAME, $sirenOther))->empty(), $case.' : le SIREN d\'une autre entreprise écarte toujours le tiers retenu');
+			$this->assertTrue(ProofLib::getThirdPartyRetained($this->readAs('Pommeraie Zéphyrine', $sirenOther))->empty(), $case.' : et la personne qui a le sien');
+
+		}
+
+		$this->setStructureNumbers(NULL, NULL);
+
+		$this->assertEquals($eThirdPartyStructure['id'], ProofLib::getThirdPartyRetained($this->readAs(self::NAME, $siren))['id'] ?? NULL, 'ni SIRET ni numéro de TVA enregistré : le tiers du SIREN lu est proposé');
+
+	}
+
 	public function testTheLatestRetainedThirdPartyIsProposed(): void {
 
 		$eThirdParty = $this->createThirdPartyByName(self::NAME);
@@ -467,6 +594,32 @@ class ThirdPartyTest extends ProofFixtureTest {
 
 	}
 
+	/** Lues au SIREN de la structure, les pièces de deux fournisseurs peuvent avoir le même nom, celui de la structure. */
+	public function testAChoiceDoesNotSpreadToTheSirenOfTheStructure(): void {
+
+		$siren = $this->getSiren();
+		$name = 'Structure elle-même';
+
+		$eThirdParty = $this->createThirdPartyByName('Ardoisière du Causse', $this->getSiren());
+
+		foreach(self::getStructureNumbers($siren) as $case => [$siretStructure, $vatNumberStructure]) {
+
+			$this->setStructureNumbers($siretStructure, $vatNumberStructure);
+
+			$eProof = $this->readAs($name, $siren);
+			$eProofSame = $this->readAs($name, $siren);
+			$eProofWithout = $this->readAs($name);
+
+			$this->choose($eProof, $eThirdParty);
+
+			$this->assertTrue($this->reload($eProof)['thirdParty']->is($eThirdParty), $case.' : contrôle du décor, le tiers est choisi');
+			$this->assertTrue($this->reload($eProofWithout)['thirdParty']->is($eThirdParty), $case.' : contrôle du décor, il se pose sur une pièce du même nom sans SIREN');
+			$this->assertTrue($this->reload($eProofSame)['thirdParty']->empty(), $case.' : mais pas sur celle au SIREN de la structure');
+
+		}
+
+	}
+
 	/** Un tiers sans SIREN ne contredit aucun SIREN sûr : il se pose aussi sur un justificatif qui en porte un. */
 	public function testAThirdPartyWithoutSirenSpreadsToASiren(): void {
 
@@ -528,6 +681,183 @@ class ThirdPartyTest extends ProofFixtureTest {
 
 		$this->assertTrue($eThirdParty->notEmpty(), 'contrôle du décor : le tiers créé est posé');
 		$this->assertTrue($this->reload($eProofSame)['thirdParty']->is($eThirdParty), 'l\'autre justificatif au même nom le reçoit');
+
+	}
+
+	/**
+	 * Le cas du 20/12 : une facture lue « Essem'bio » se rattachait à « Bio63 » plutôt qu'à « Essembio »,
+	 * l'apostrophe coupant le nom lu en deux mots dont un seul était le nom entier d'un autre tiers.
+	 */
+	public function testAThirdPartyWithTheSameLettersWinsOverOneWord(): void {
+
+		$eThirdPartyWord = $this->createThirdPartyByName('Vrillotte 63');
+		$eThirdPartySame = $this->createThirdPartyByName('Ardoizvrillotte');
+
+		$this->assertTrue($this->readAsMatched('Vrillotte', NULL)->is($eThirdPartyWord), 'contrôle du décor : le mot seul désigne le tiers qui le porte');
+		$this->assertTrue($this->readAsMatched('Ardoiz\'vrillotte', NULL)->is($eThirdPartySame), 'les mêmes lettres dans le même ordre désignent le tiers écrit d\'un seul mot');
+		$this->assertTrue($this->readAsMatched('ARDOIZ-VRILLOTTE', NULL)->is($eThirdPartySame), 'quels que soient la casse et le séparateur');
+		$this->assertFalse($this->readAsMatched('Vrillotte Ardoiz', NULL)->is($eThirdPartySame), 'mais pas dans un autre ordre');
+
+	}
+
+	/** Les chiffres distinguent deux tiers que leurs lettres confondent. */
+	public function testDigitsTellTwoThirdPartiesApart(): void {
+
+		$eThirdPartyDigits = $this->createThirdPartyByName('Vrillotte63');
+		$eThirdParty = $this->createThirdPartyByName('Vrillotte');
+
+		$this->assertTrue($this->readAsMatched('VRILLOTTE 63', NULL)->is($eThirdPartyDigits), 'les chiffres lus désignent le tiers qui les porte');
+		$this->assertTrue($this->readAsMatched('Vrillotte', NULL)->is($eThirdParty), 'sans chiffre lu, le tiers qui n\'en a pas');
+
+	}
+
+	/** Les mots courts et les formes juridiques, que le score ignore, comptent dans l'égalité des noms. */
+	public function testEveryWordTellsTwoThirdPartiesApart(): void {
+
+		$eThirdPartyShort = $this->createThirdPartyByName('Vrillotte du Brumail');
+		$eThirdParty = $this->createThirdPartyByName('Vrillotte Brumail');
+		$eThirdPartyForm = $this->createThirdPartyByName('Vrillotte Brumail SAS');
+
+		$this->assertTrue($this->readAsMatched('Vrillotte du Brumail', NULL)->is($eThirdPartyShort), 'un mot de deux lettres compte');
+		$this->assertTrue($this->readAsMatched('Vrillotte-Brumail', NULL)->is($eThirdParty), 'et son absence aussi');
+		$this->assertTrue($this->readAsMatched('VRILLOTTE BRUMAIL S.A.S', NULL)->is($eThirdPartyForm), 'une forme juridique compte');
+
+	}
+
+	/** Les deux tiers ont les mêmes lettres sans leurs mots courts : seul le premier rang, accents retirés, les départage. */
+	public function testAccentsDoNotTellThirdPartiesApart(): void {
+
+		$eThirdParty = $this->createThirdPartyByName('Ardoiz du Vrillotte');
+		$this->createThirdPartyByName('Ardoiz Vrillotte');
+
+		$this->assertTrue($this->readAsMatched('ÀRDOÏZ DU VRILLOTTÉ', NULL)->is($eThirdParty), 'les accents lus ne séparent pas du tiers');
+
+	}
+
+	/** Deux noms sans lettre ni chiffre sont aussi vides l'un que l'autre, sans désigner le même tiers. */
+	public function testANameWithoutLetterNorDigitMatchesNobody(): void {
+
+		$this->createThirdPartyByName('***');
+
+		$this->assertTrue($this->readAsMatched('---', NULL)->empty(), 'aucun tiers');
+
+	}
+
+	public function testTwoThirdPartiesWithTheSameNameMatchNobody(): void {
+
+		$this->createThirdPartyByName('Ardoizvrillotte');
+		$this->createThirdPartyByName('Ardoiz-Vrillotte');
+		$eThirdPartyWord = $this->createThirdPartyByName('Vrillotte');
+
+		$this->assertTrue($this->readAsMatched('Brumail Vrillotte', NULL)->is($eThirdPartyWord), 'contrôle du décor : le score retient le troisième tiers sur ce mot');
+		$this->assertTrue($this->readAsMatched('Ardoiz\'vrillotte', NULL)->empty(), 'ni l\'un ni l\'autre, ni un troisième que le score choisirait');
+
+	}
+
+	/**
+	 * Le cas du 20/12 : un tiers dont le nom colle des chiffres à un mot, « Vrillotte63 », recevait toute facture
+	 * dont le vendeur porte ce mot dans son nom, le score ne lisant que les lettres.
+	 */
+	public function testAWordGluedToDigitsIsReadWhole(): void {
+
+		$eThirdParty = $this->createThirdPartyByName('Vrillotte63');
+
+		$this->assertTrue($this->readAsMatched('Zolmique Vrillotte du Brumail', NULL)->empty(), 'ses seules lettres ne désignent pas le tiers');
+		$this->assertTrue($this->readAsMatched('Zolmique Vrillotte64 du Brumail', NULL)->empty(), 'ni d\'autres chiffres');
+		$this->assertTrue($this->readAsMatched('Zolmique VRILLOTTE63 du Brumail', NULL)->is($eThirdParty), 'le mot entier le désigne');
+		$this->assertTrue($this->readAsMatched('Vrillotte SAS', NULL)->empty(), 'ni ses seules lettres sans forme juridique');
+
+	}
+
+	/** Dans l'autre sens, un nom lu collé à des chiffres ne désigne pas le tiers qui porte ses seules lettres. */
+	public function testAWordGluedToDigitsInTheReadNameIsRequired(): void {
+
+		$eThirdParty = $this->createThirdPartyByName('Vrillotte');
+
+		$this->assertTrue($this->readAsMatched('Vrillotte 63', NULL)->is($eThirdParty), 'contrôle du décor : un nombre séparé lu désigne le tiers');
+		$this->assertTrue($this->readAsMatched('Vrillotte63', NULL)->empty(), 'le mot collé lu n\'est pas celui du tiers');
+		$this->assertTrue($this->readAsMatched('Vrillotte63 SAS', NULL)->empty(), 'ni avec une forme juridique en plus');
+
+	}
+
+	/** Le tiers « Vrillotte 63 » reçoit le nom lu « Vrillotte63 SARL » : le mot collé lu se retrouve en deux mots du tiers. */
+	public function testAWordGluedToDigitsInTheReadNameIsFoundInConsecutiveWords(): void {
+
+		$eThirdParty = $this->createThirdPartyByName('Vrillotte 63');
+
+		$this->assertTrue($this->readAsMatched('Vrillotte63 SARL', NULL)->is($eThirdParty), 'le mot collé lu désigne le tiers en deux mots');
+
+	}
+
+	/** Dans l'autre sens, le tiers « Vrillotte63 » reçoit le nom lu « Vrillotte 63 SARL ». */
+	public function testAWordGluedToDigitsInTheThirdPartyIsFoundInConsecutiveWords(): void {
+
+		$eThirdParty = $this->createThirdPartyByName('Vrillotte63');
+
+		$this->assertTrue($this->readAsMatched('Vrillotte 63 SARL', NULL)->is($eThirdParty), 'les deux mots lus désignent le tiers collé');
+
+	}
+
+	public function testASeparateNumberIsNotRequired(): void {
+
+		$eThirdPartyTwoWords = $this->createThirdPartyByName('Zolmique Brumail 56');
+		$eThirdPartyOneWord = $this->createThirdPartyByName('VRILLOTTE 44');
+
+		$this->assertTrue($this->readAsMatched('ZOLMIQUE BRUMAIL', NULL)->is($eThirdPartyTwoWords), 'deux mots lus sans le nombre');
+		$this->assertTrue($this->readAsMatched('Vrillotte', NULL)->is($eThirdPartyOneWord), 'un seul mot lu sans le nombre');
+
+	}
+
+	/** Une forme juridique lue en plus du nom ne sépare pas du tiers, faute de tiers qui la porte. */
+	public function testALegalFormReadInAdditionKeepsTheThirdParty(): void {
+
+		$eThirdParty = $this->createThirdPartyByName('Ardoizvrillotte');
+
+		$this->assertTrue($this->readAsMatched('Ardoiz\'vrillotte SAS', NULL)->is($eThirdParty), 'le nom sans sa forme juridique désigne le tiers');
+
+		$eThirdPartyForm = $this->createThirdPartyByName('Ardoizvrillotte SAS');
+
+		$this->assertTrue($this->readAsMatched('Ardoiz\'vrillotte SAS', NULL)->is($eThirdPartyForm), 'le tiers qui porte aussi la forme juridique l\'emporte');
+
+	}
+
+	/** Deux tiers aux mêmes mots une fois la forme juridique retirée n'en désignent aucun, même au score. */
+	public function testTwoThirdPartiesWithoutTheLegalFormMatchNobody(): void {
+
+		$this->createThirdPartyByName('Ardoizvrillotte');
+		$this->createThirdPartyByName('Ardoiz vrillotte');
+
+		$this->assertTrue($this->readAsMatched('Ardoiz\'vrillotte SAS', NULL)->empty(), 'aucun tiers');
+
+	}
+
+	public function testACreatedThirdPartyMatchesAProofReadInTwoWords(): void {
+		$this->assertCreatedThirdPartyMatches('Zuacoop', 'Zua Coop');
+	}
+
+	public function testACreatedThirdPartyMatchesAProofReadWithDots(): void {
+		$this->assertCreatedThirdPartyMatches('ZQV', 'Z.Q.V.');
+	}
+
+	public function testACreatedThirdPartyMatchesAProofReadWithADigit(): void {
+		$this->assertCreatedThirdPartyMatches('4Z', '4Z');
+	}
+
+	public function testACreatedThirdPartyMatchesAProofReadWithAnApostrophe(): void {
+		$this->assertCreatedThirdPartyMatches('Ardoizvrillotte', 'Ardoiz\'vrillotte');
+	}
+
+	/** Le justificatif lu avant que son tiers existe le reçoit à la création du tiers, comme la lecture le lui aurait rendu. */
+	private function assertCreatedThirdPartyMatches(string $name, string $nameRead): void {
+
+		$eProof = $this->readAs($nameRead);
+
+		$this->assertTrue($this->reload($eProof)['thirdParty']->empty(), 'contrôle du décor : le justificatif n\'a pas de tiers');
+		$this->assertEquals(0.0, (float)\thirdParty\ThirdPartyLib::scoreNameMatch($name, $nameRead, ProofSetting::THIRD_PARTY_RATIO), 'contrôle du décor : le score ne rapproche pas les deux noms');
+
+		$eThirdParty = $this->createThirdPartyByName($name);
+
+		$this->assertTrue($this->reload($eProof)['thirdParty']->is($eThirdParty), '« '.$name.' » créé reçoit le justificatif lu « '.$nameRead.' »');
 
 	}
 

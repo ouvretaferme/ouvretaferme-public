@@ -143,9 +143,8 @@ class HomeFavoriteTest extends \dev\TransactionTest {
 	/** À partir de quatre structures, seules les favorites sont en grand. */
 	public function testFromFourStructuresOnlyFavoritesArePresented(): void {
 
-		// Le décor fait le compte membre de F2 et de G3 : trois structures s'y ajoutent.
+		// Le décor fait le compte membre de F2, de G3 et de G4 : deux structures s'y ajoutent.
 		$this->join('decor.f2.admin@example.org', \structure\FixtureLib::F3, 'admin');
-		$this->join('decor.f2.admin@example.org', \structure\FixtureLib::G4, 'member');
 		$this->join('decor.f2.admin@example.org', \structure\FixtureLib::G5, 'member');
 
 		$data = $this->getHome('decor.f2.admin@example.org', [\structure\FixtureLib::G3]);

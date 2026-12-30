@@ -15,6 +15,25 @@ new AdaptativeView('/aide', function($data, BaseTemplate $t) {
 
 });
 
+/**
+ * Une section de l'aide à sa propre adresse, module par module.
+ */
+new AdaptativeView('section', function($data, BaseTemplate $t) {
+
+	$ui = new \learning\HelpUi();
+
+	$eCourse = $data->cCourse->first();
+
+	$t->template .= ' presentation';
+	$t->title = s("Aide · {value}", $eCourse['ePhase']['name']);
+	$t->header = '';
+	$t->mainContainer = FALSE;
+
+	echo $ui->getHeroSection($eCourse['ePhase'], $data->section);
+	echo $ui->getSection($eCourse, $data->faqsByChapter);
+
+});
+
 new AdaptativeView('/aide/formations-comptabilite', function($data, BaseTemplate $t) {
 
 	$ui = new \learning\HelpUi();
@@ -74,7 +93,7 @@ new JsonView('query', function($data, AjaxTemplate $t) {
 	$t->push('results', $results);
 
 	if($results === []) {
-		$t->push('said', s("Aucune leçon de l'aide ne parle de ces mots."));
+		$t->push('said', ($data->section === NULL) ? s("Aucune leçon de l'aide ne parle de ces mots.") : s("Aucune leçon de cette section ne parle de ces mots."));
 	}
 
 });
@@ -86,7 +105,7 @@ $queryCourse = function($data, AjaxTemplate $t) {
 	$t->push('results', $results);
 
 	if($results === []) {
-		$t->push('said', s("Aucune leçon de cette formation ne parle de ces mots."));
+		$t->push('said', s("Aucun résultat pour ces mots."));
 	}
 
 };

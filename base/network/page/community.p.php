@@ -3,8 +3,8 @@
  * L'annuaire d'un réseau, hors de la liste des personnes que sert `structure` (`/groupe/{id}/membres`) : la liste de
  * ses fermes, et la page de chaque fiche, de personne et de ferme.
  *
- * L'équipe du réseau seule y entre : ce sont ses fiches, qu'aucun membre producteur ne lit. Chaque fiche est relue
- * dans le réseau de l'adresse.
+ * L'équipe du réseau seule y entre, sauf sur la fiche d'une ferme, plus bas. Chaque fiche est relue dans le réseau de
+ * l'adresse.
  */
 new Page(function($data) {
 
@@ -59,19 +59,40 @@ new Page(function($data) {
 
 		throw new CommunityAction($data);
 
+	});
+
+/**
+ * La fiche d'une ferme du réseau. L'équipe y lit toutes les fermes et leurs personnes, un autre membre les seules fermes
+ * dont le profil lui est ouvert (`network\Producer::canReadProfile()`).
+ */
+new Page(function($data) {
+
+		\user\ConnectionLib::checkLogged();
+
+		$data->eStructure = \structure\StructureLib::getById(INPUT('id'))->validate('canRead');
+
+		if($data->eStructure->isNetwork() === FALSE) {
+			throw new NotExpectedAction('Not a network');
+		}
+
 	})
-	/**
-	 * La fiche d'une ferme du réseau, avec ses personnes.
-	 */
 	->get('/groupe/{id}/ferme/{producer}', function($data) {
 
 		$data->eProducer = \network\ProducerLib::getByIdForCommunity($data->eStructure, GET('producer', 'int'));
 
-		if($data->eProducer->empty()) {
+		// La même réponse dans les deux cas : un refus dirait à un membre que le réseau suit cette ferme.
+		if(
+			$data->eProducer->empty() or
+			$data->eProducer->canReadProfile() === FALSE
+		) {
 			throw new NotExistsAction('Producer');
 		}
 
-		\network\ProducerLib::fillPersons($data->eStructure, new Collection([$data->eProducer['id'] => $data->eProducer]));
+		\network\ProducerLib::fillSystem($data->eStructure, $data->eProducer);
+
+		if($data->eProducer->canRead()) {
+			\network\ProducerLib::fillPersons($data->eStructure, new Collection([$data->eProducer['id'] => $data->eProducer]));
+		}
 
 		throw new CommunityAction($data);
 

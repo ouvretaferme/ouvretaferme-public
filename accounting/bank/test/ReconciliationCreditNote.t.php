@@ -22,6 +22,8 @@ namespace bank;
  */
 class ReconciliationCreditNoteTest extends ReconciliationFixtureTest {
 
+	const STRUCTURE = \structure\FixtureLib::F8;
+
 	private function isProposed(\invoicing\Invoicing $eInvoicing, string $type): bool {
 
 		return ReconciliationLib::getCollectionForReconciliation(new \selling\Customer(), $this->getThirdParty(), $this->buildReconciliation($type))
@@ -593,6 +595,156 @@ class ReconciliationCreditNoteTest extends ReconciliationFixtureTest {
 		\selling\Invoice::model()->update($eInvoiceCreditNote, ['paymentAmount' => -self::AMOUNT]);
 
 		$this->assertFalse($this->isElementProposed($eInvoiceCreditNote, Cashflow::DEBIT), 'il ne l\'est plus une fois remboursé en entier');
+
+	}
+
+	/**
+	 * Un avoir de 100 remboursé de 60 par un règlement saisi doit encore 40 : l'opération de 40 crée le sien, et ne prend
+	 * pas celui de 60. Une fois l'avoir remboursé en entier, le règlement seul est repris, comme sur une facture.
+	 */
+	public function testAPartialRefundIsNotTakenForAnotherAmount(): void {
+
+		if($this->requirePartner() === FALSE) {
+			return;
+		}
+
+		foreach([
+			'avoir émis, totaux positifs' => [381, 100.00, -100.00],
+			'avoir émis, totaux négatifs' => [381, -100.00, -100.00],
+			'facture' => [380, 100.00, 100.00],
+		] as $name => [$type, $price, $net]) {
+
+			$eInvoicing = $this->createInvoicingWithNet($type, $price, $net);
+			$ePayment = $this->createPayment($eInvoicing);
+
+			foreach([[0.6, FALSE], [1.0, TRUE]] as [$part, $isTaken]) {
+
+				\payment\Payment::model()->update($ePayment, ['amountIncludingVat' => $part * $net]);
+				\invoicing\Invoicing::model()->update($eInvoicing, ['paymentAmount' => $part * $net]);
+
+				$this->assertEquals(
+					$isTaken,
+					ReconciliationLib::getPaymentNotReconciliated(\invoicing\InvoicingLib::getById($eInvoicing['id']), 0.4 * $net)->notEmpty(),
+					$name.' : réglé à '.$part.', son règlement '.($isTaken ? 'est' : 'n\'est pas').' repris par une opération de 40'
+				);
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Le sens est celui du dû. Un remboursement saisi en positif n'a rien remboursé d'un avoir de -100 : une opération d'un
+	 * autre montant ne le reprend pas, même s'il atteint 100. Sur une facture que ses acomptes ont soldée, il ne reste rien à
+	 * payer : le règlement seul est repris, et un remboursement ne l'est pas.
+	 */
+	public function testAPaymentIsReadInTheDirectionOfWhatIsDue(): void {
+
+		if($this->requirePartner() === FALSE) {
+			return;
+		}
+
+		foreach([
+			'avoir de -100, règlement de +60, opération de 40' => [381, 100.00, -100.00, 60.00, 40.00, FALSE],
+			'avoir de -100, règlement de +100, opération de 40' => [381, 100.00, -100.00, 100.00, 40.00, FALSE],
+			'avoir de -100, règlement de +100, opération de 99,50' => [381, 100.00, -100.00, 100.00, 99.50, FALSE],
+			'avoir de -100, règlement de +60, opération de 60' => [381, 100.00, -100.00, 60.00, 60.00, TRUE],
+			'facture de 100, règlement de -100, opération de 40' => [380, 100.00, 100.00, -100.00, 40.00, FALSE],
+			'facture au net nul, règlement de +60, opération de 40' => [380, 100.00, 0.00, 60.00, 40.00, TRUE],
+			'facture au net nul, règlement de -60, opération de 40' => [380, 100.00, 0.00, -60.00, 40.00, FALSE],
+		] as $label => [$type, $price, $net, $paid, $amount, $isTaken]) {
+
+			$eInvoicing = $this->createInvoicingWithNet($type, $price, $net);
+			$this->createPaymentOf($eInvoicing, $paid);
+
+			$eInvoicing = \invoicing\InvoicingLib::getById($eInvoicing['id']);
+
+			$this->assertEquals([$net, $paid], [$eInvoicing->getRequiredAmount(), $eInvoicing['paymentAmount']], $label.' : le décor porte ce dû et ce règlement');
+			$this->assertEquals($isTaken, ReconciliationLib::getPaymentNotReconciliated($eInvoicing, $amount)->notEmpty(), $label.' : le règlement '.($isTaken ? 'est' : 'n\'est pas').' repris');
+
+		}
+
+	}
+
+	/**
+	 * Le geste entier : une pièce de 100 réglée de 60 par un règlement saisi, puis les deux opérations de la banque, celle
+	 * de 40 d'abord. Celle de 40 crée son règlement, celle de 60 reprend le règlement saisi, et la pièce est réglée de 100.
+	 */
+	public function testAPartialRefundIsReconciliatedByItsOwnOperation(): void {
+
+		if($this->requirePartner() === FALSE) {
+			return;
+		}
+
+		foreach([
+			'avoir' => [381, -100.00, Cashflow::DEBIT],
+			'facture' => [380, 100.00, Cashflow::CREDIT],
+		] as $label => [$type, $net, $direction]) {
+
+			$sign = ($net < 0.0) ? -1 : 1;
+
+			$eInvoicing = $this->createInvoicingWithNet($type, 100.00, $net);
+			$ePayment = $this->createPaymentOf($eInvoicing, $sign * 60.00);
+
+			$eCashflow40 = $this->createBankCashflow($direction, $sign * 40.00, 'VIREMENT DE 40');
+			$eCashflow60 = $this->createBankCashflow($direction, $sign * 60.00, 'VIREMENT DE 60');
+
+			$this->assertTrue($this->reconcile(Reconciliation::INVOICING, $eInvoicing, $eCashflow40, 40.00)->ok(), $label.' : l\'opération de 40 est acceptée');
+
+			$this->assertEquals([$sign * 40.00], $this->getPaymentAmounts($eCashflow40), $label.' : l\'opération de 40 a son propre règlement');
+			$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->empty(), $label.' : le règlement de 60 reste libre');
+
+			$this->assertTrue($this->reconcile(Reconciliation::INVOICING, $eInvoicing, $eCashflow60, 60.00)->ok(), $label.' : l\'opération de 60 est acceptée');
+
+			$this->assertEquals([$sign * 60.00], $this->getPaymentAmounts($eCashflow60), $label.' : l\'opération de 60 a un règlement de 60');
+			$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->is($eCashflow60), $label.' : c\'est le règlement saisi');
+
+			$this->assertEquals(
+				[$sign * 60.00, $sign * 40.00],
+				\payment\Payment::model()
+					->select(['id', 'amountIncludingVat'])
+					->whereInvoicing($eInvoicing)
+					->sort(['id' => SORT_ASC])
+					->getCollection()
+					->getColumn('amountIncludingVat'),
+				$label.' : deux règlements en tout, 60 et 40'
+			);
+
+			$eInvoicing = \invoicing\InvoicingLib::getById($eInvoicing['id']);
+
+			$this->assertEquals([$net, \invoicing\Invoicing::PAID], [$eInvoicing['paymentAmount'], $eInvoicing['paymentStatus']], $label.' : la pièce est réglée de 100');
+
+			foreach(['40' => $eCashflow40, '60' => $eCashflow60] as $amount => $eCashflow) {
+				$this->assertEquals([$sign * (float)$amount], $this->getReconciliationAmounts($eCashflow), $label.' : l\'opération de '.$amount.' porte un rapprochement de son montant');
+				$this->assertEquals(Cashflow::TOTAL, CashflowLib::getById($eCashflow['id'])['reconciliationStatus'], $label.' : l\'opération de '.$amount.' est rapprochée en entier');
+			}
+
+		}
+
+	}
+
+	/** Une pièce émise dont le net n'est pas le total : sans build(), la synchronisation l'écrit, aucun formulaire ne le saisit. */
+	private function createInvoicingWithNet(int $type, float $price, float $net): \invoicing\Invoicing {
+
+		$eInvoicing = $this->createInvoicing(\invoicing\Invoicing::OUT, $type, $price);
+		$eInvoicing['netPriceIncludingVat'] = $net;
+
+		\invoicing\Invoicing::model()->update($eInvoicing, ['netPriceIncludingVat' => $net]);
+
+		return $eInvoicing;
+
+	}
+
+	/** Un règlement saisi du montant donné, et la pièce recalculée comme après une saisie. */
+	private function createPaymentOf(\invoicing\Invoicing $eInvoicing, float $amount): \payment\Payment {
+
+		$ePayment = $this->createPayment($eInvoicing);
+
+		\payment\Payment::model()->update($ePayment, ['amountIncludingVat' => $amount]);
+		\payment\PaymentTransactionLib::recalculate(\invoicing\InvoicingLib::getById($eInvoicing['id']));
+
+		return $ePayment;
 
 	}
 

@@ -315,6 +315,8 @@ class DistributionPageTest extends DistributionFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->connect(self::USER);
 
 		$eStructure = $this->getStructure($this->amap);
@@ -551,13 +553,13 @@ class DistributionPageTest extends DistributionFixtureTest {
 
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction('ferme/'.$eStructure['id'].'/distributions', [], 'GET'));
 
-		$this->assertEquals([count($dates), max($dates)], [$data->summary['upcomingAll'], $data->summary['lastUpcoming']], 'la tête ne compte pas les dates à venir jusqu\'à la dernière');
+		$this->assertEquals([count($dates), max($dates)], [$data->summary['upcoming'], $data->summary['last']], 'la tête ne compte pas les dates à venir jusqu\'à la dernière');
 
 		$months = array_values(array_unique(array_map(fn(string $date) => substr($date, 0, 7), $dates)));
 		sort($months);
 
 		// La tête rendue avec les mois que la page prépare, ce que `screen()` ne passe pas.
-		$head = new DistributionUi()->getTitle($data->eStructure, $data->summary, $data->seasonMissing, $data->hasDistribution, $data->hasUpcoming, $data->seasonCreate, $data->select, $data->months);
+		$head = new DistributionUi()->getTitle($data->eStructure, $data->seasonMissing, $data->hasDistribution, $data->hasUpcoming, $data->seasonCreate, $data->select, $data->months);
 
 		preg_match_all('/\/amap\/csv:exportDeliveries\?id='.$eStructure['id'].'&month=([0-9]{4}-[0-9]{2})"/', $head, $matches);
 
@@ -566,7 +568,7 @@ class DistributionPageTest extends DistributionFixtureTest {
 		// Qui n'administre pas l'AMAP : la route d'export le refuse, la roue ne lui offre donc pas le lien.
 		$this->connect($this->userProducer);
 
-		$headForeign = new DistributionUi()->getTitle($this->getStructure($eStructure['id']), $data->summary, $data->seasonMissing, $data->hasDistribution, $data->hasUpcoming, $data->seasonCreate, $data->select, $data->months);
+		$headForeign = new DistributionUi()->getTitle($this->getStructure($eStructure['id']), $data->seasonMissing, $data->hasDistribution, $data->hasUpcoming, $data->seasonCreate, $data->select, $data->months);
 
 		$this->connect(self::USER);
 
@@ -791,7 +793,7 @@ class DistributionPageTest extends DistributionFixtureTest {
 			}
 		}
 
-		$this->assertEquals($data->cDistributionUpcoming->count(), $data->upcoming, 'le titre du calendrier ne compte pas les dates qu\'il montre');
+		$this->assertEquals([$data->cDistributionUpcoming->count() - 1, 1], [$data->summary['upcoming'], $data->summary['canceledUpcoming']], 'la date annulée compte parmi les distributions à venir');
 		$this->assertEquals($eDistributionCanceled['shopDate']['deliveryDate'], $days[$eDistributionCanceled['id']], 'la date annulée n\'est pas sur son jour du calendrier');
 		$this->assertEquals($data->cDistributionUpcoming->getIds(), array_keys($days), 'le calendrier ne porte pas chaque date à venir, une fois');
 
@@ -942,8 +944,8 @@ class DistributionPageTest extends DistributionFixtureTest {
 
 		$this->assertEquals(['Distribution::canceledCollection', ['count' => 1, 'sent' => 0]], $this->success($this->executePageAction('amap/distribution:doCancelCollection', ['ids' => [$first]])), 'une seule date annulée ne se compte pas');
 		$this->assertEquals(['Distribution::canceledCollection', ['count' => 2, 'sent' => 0]], $this->success($this->executePageAction('amap/distribution:doCancelCollection', ['ids' => [$second, $third]])), 'deux dates annulées ne se comptent pas');
-		$this->assertEquals(['Distribution::restoredCollection', ['count' => 1]], $this->success($this->executePageAction('amap/distribution:doRestoreCollection', ['ids' => [$first]])), 'une seule date rétablie ne se compte pas');
-		$this->assertEquals(['Distribution::restoredCollection', ['count' => 2]], $this->success($this->executePageAction('amap/distribution:doRestoreCollection', ['ids' => [$second, $third]])), 'deux dates rétablies ne se comptent pas');
+		$this->assertEquals(['Distribution::restoredCollection', ['count' => 1, 'orders' => 0, 'sent' => 0]], $this->success($this->executePageAction('amap/distribution:doRestoreCollection', ['ids' => [$first]])), 'une seule date rétablie ne se compte pas');
+		$this->assertEquals(['Distribution::restoredCollection', ['count' => 2, 'orders' => 0, 'sent' => 0]], $this->success($this->executePageAction('amap/distribution:doRestoreCollection', ['ids' => [$second, $third]])), 'deux dates rétablies ne se comptent pas');
 
 	}
 
@@ -963,16 +965,16 @@ class DistributionPageTest extends DistributionFixtureTest {
 		$this->configure($eStructure);
 		[$first, $second] = array_slice($this->season($eStructure)->getIds(), 0, 2);
 
-		$restore = 'data-ajax="/amap/distribution:doRestoreCollection" post-ids="'.$first.'"';
+		$restore = 'href="'.encode(DistributionUi::urlRestoreCollection([$first])).'"';
 
-		$this->assertFalse(str_contains($this->renderDistributionPanel('update', $first)->body, 'doRestoreCollection'), 'témoin : le panneau d\'une date active offre de la rétablir');
+		$this->assertFalse(str_contains($this->renderDistributionPanel('update', $first)->body, 'distribution:restoreCollection'), 'témoin : le panneau d\'une date active offre de la rétablir');
 
 		$this->executePage('amap/distribution:doCancelCollection', ['ids' => [$first]]);
 
 		$body = $this->renderDistributionPanel('update', $first)->body;
 
 		$this->assertTrue(str_contains($body, $restore), 'le panneau d\'une date annulée n\'offre pas de la rétablir');
-		$this->assertFalse(str_contains($this->renderDistributionPanel('update', $second)->body, 'doRestoreCollection'), 'une autre date active offre de se rétablir');
+		$this->assertFalse(str_contains($this->renderDistributionPanel('update', $second)->body, 'distribution:restoreCollection'), 'une autre date active offre de se rétablir');
 
 	}
 
@@ -991,7 +993,7 @@ class DistributionPageTest extends DistributionFixtureTest {
 
 		$eStructure = $this->getStructure($this->amap);
 		$this->configure($eStructure);
-		$this->season($eStructure);
+		$this->hold($this->season($eStructure));
 
 		// La date dépliée de la liste, la seule qui y porte la roue.
 		$list = $this->renderView('ferme/'.$eStructure['id'].'/distributions', 'amap/distribution', '/ferme/{id}/distributions');
@@ -1012,12 +1014,12 @@ class DistributionPageTest extends DistributionFixtureTest {
 		$sheet = $this->renderView($path, 'amap/sheet', 'get');
 
 		$this->assertFalse(str_contains($sheet, 'doCancelCollection'), 'la roue d\'une date annulée offre encore de l\'annuler');
-		$this->assertTrue(str_contains($sheet, 'data-ajax="/amap/distribution:doRestoreCollection" post-ids="'.$id.'"'), 'la feuille d\'une date annulée ne la rétablit pas');
+		$this->assertTrue(str_contains($sheet, 'href="'.encode(DistributionUi::urlRestoreCollection([(int)$id])).'"'), 'la feuille d\'une date annulée ne la rétablit pas');
 
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/distribution:doRestoreCollection', ['ids' => [$id]]), 'le rétablissement ne recharge pas la feuille');
 		$this->assertEquals(Distribution::ACTIVE, Distribution::model()->select(['status'])->whereId($id)->get()['status'], 'la date n\'est pas rétablie');
 
-		$this->assertFalse(str_contains($this->renderView($path, 'amap/sheet', 'get'), 'doRestoreCollection'), 'la feuille d\'une date rétablie offre encore de la rétablir');
+		$this->assertFalse(str_contains($this->renderView($path, 'amap/sheet', 'get'), 'distribution:restoreCollection'), 'la feuille d\'une date rétablie offre encore de la rétablir');
 
 	}
 
@@ -1054,7 +1056,9 @@ class DistributionPageTest extends DistributionFixtureTest {
 
 		$eStructure = $this->getStructure($this->amap);
 		$this->configure($eStructure);
-		$id = $this->season($eStructure)->first()['id'];
+		$cDistribution = $this->season($eStructure);
+		$this->hold($cDistribution);
+		$id = $cDistribution->first()['id'];
 
 		$action = $this->executePageAction('amap/distribution:update', ['id' => $id], 'GET');
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
@@ -1075,6 +1079,24 @@ class DistributionPageTest extends DistributionFixtureTest {
 		$this->executePage('amap/distribution:doCancelCollection', ['ids' => [$id]]);
 
 		$this->assertEquals(NULL, $this->renderDistributionPanel('update', $id)->footer, 'le panneau d\'une date annulée offre encore de l\'annuler');
+
+	}
+
+	/** Un producteur livre ces dates : sans lui, elles se supprimeraient au lieu de s'annuler (`DistributionDeleteTest`). */
+	private function hold(\Collection $cDistribution): void {
+
+		$eStructureAmap = $this->getStructure($this->amap);
+		$eStructureProducer = $this->getStructure($this->structureFirst);
+
+		$this->joinAmap($eStructureAmap, $eStructureProducer);
+
+		$eProducer = Producer::model()
+			->select(Producer::getSelection())
+			->whereAmap($eStructureAmap)
+			->whereProducer($eStructureProducer)
+			->get();
+
+		DistributionHolderLib::synchronizeByProducer($eProducer, $cDistribution, $cDistribution);
 
 	}
 

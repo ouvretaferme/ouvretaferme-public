@@ -2,9 +2,10 @@
 namespace pass;
 
 /**
- * L'avoir des livraisons d'un abonnement désigne ce qu'il retire (CGI, art. 289, I, 5) : chaque produit avec sa quantité, son
- * prix unitaire et son montant hors taxes, et les livraisons annulées par leur date prévue
- * (`PassLib::getCreditNoteContent()`, rendu par `InvoiceUi` dans `\selling\PdfUi`). Ce qui est éprouvé :
+ * L'avoir des livraisons d'un abonnement désigne ce qu'il retire (CGI, art. 289, I, 5 ; repris au 1er janvier 2027 par
+ * CIBS, art. L216-25) : chaque produit avec sa quantité, son prix unitaire et son montant hors taxes, et les livraisons
+ * annulées par leur date prévue (`PassLib::getCreditNoteContent()`, rendu par `InvoiceUi` dans `\selling\PdfUi`). Ce qui
+ * est éprouvé :
  * - le partage du hors taxes d'un avoir entre les produits (`PassLib::getCreditNoteAmounts()`), sur des valeurs posées
  *   à la main, puis par les gestes qui annulent une livraison ou résilient un abonnement ;
  * - un avoir rend toujours les mêmes montants, quels que soient les avoirs et les livraisons qui le suivent ;
@@ -602,7 +603,8 @@ class CreditNoteContentTest extends InvoiceContentFixtureTest {
 			'annuler' => $eInvoice->acceptStatusCanceled(),
 			'refaire' => $eInvoice->acceptRegenerate(),
 			'corriger' => $eInvoice->acceptCreditNote(),
-			'effacer' => (clone $eInvoice)->merge(['status' => \selling\Invoice::DRAFT])->acceptDelete(),
+			// Au brouillon et sans numéro : un brouillon numéroté ne s'efface pas non plus (`Invoice::acceptDelete()`)
+			'effacer' => (clone $eInvoice)->merge(['status' => \selling\Invoice::DRAFT, 'document' => NULL])->acceptDelete(),
 		];
 
 		$eInvoiceWitness = (clone $eInvoice)->merge(['passSubscription' => FALSE]);

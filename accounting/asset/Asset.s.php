@@ -17,6 +17,9 @@ class AssetSetting extends \Settings {
 	// Les classes du PCG en clair : AccountSetting::IN_CONSTRUCTION_ASSETS_CLASS porte aussi 213, sous un autre libellé.
 	const SALE_WITHOUT_DEFAULT_VAT_CLASSES = ['211', '212', '213', '214'];
 
+	// Les avances et acomptes versés sur une immobilisation incorporelle ou corporelle, dans les comptes 23 du PCG sans être un bien
+	const ADVANCE_CLASSES = ['237', '238'];
+
 	// Les motifs qu'une immobilisation financière n'a pas : des titres ne s'apportent pas par le panneau Céder, qui
 	// n'écrit un apport que contre les titres reçus, et ne se détruisent ni ne se volent.
 	const FINANCIAL_DISPOSAL_REASONS_EXCLUDED = [Asset::CONTRIBUTION, Asset::LOSS];

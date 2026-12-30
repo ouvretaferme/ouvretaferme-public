@@ -6,7 +6,7 @@ new AdaptativeView('start', function($data, StructureTemplate $t) {
 	$t->title = s("Plan de {value}", $data->eStructure['name']);
 	$t->canonical = \map\OnboardingUi::url($data->eStructure);
 
-	$t->nav = 'cultivation';
+	$t->nav = 'farm';
 	$t->subNav = 'map';
 
 	$t->mainTitle = $uiOnboarding->getTitle();

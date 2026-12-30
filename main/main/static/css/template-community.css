@@ -86,7 +86,7 @@
    sombre continue sur 1,5 rem de vide sous les onglets.
 
    ⚠️ `tabs-item-sticked` est censée annuler cette marge, et elle le fait — mais **seulement sous
-   992 px** : `component.css:18631` la déclare dans le bloc `not all and (min-width: 992px)`,
+   992 px** : la règle `div.tabs-item.tabs-item-sticked` de `component.css` la déclare dans le bloc `not all and (min-width: 992px)`,
    et le bloc `min-width: 992px` repose `margin-bottom: 1.5rem` sur `:not(div.tabs-v) div.tabs-item` sans
    son pendant. Les sept écrans qui emploient la classe portent donc la marge sur grand écran.
    Le sélecteur du cadriciel pèse (0,2,2), d'où les trois classes ici, qui font (0,3,1). */

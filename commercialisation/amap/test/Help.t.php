@@ -10,8 +10,10 @@ namespace amap;
  * 2. une leçon attendue n'a pas de lien, et sa pastille ne laisse rien, ni bouton ni espace ;
  * 3. la même leçon ajoutée à la liste de l'aide allume la pastille de ses écrans, sans autre code ;
  * 4. le lien mène à la leçon, et à sa partie quand l'écran en nomme une ;
- * 5. sous le drapeau éteint, aucune AMAP n'a de pastille ;
- * 6. trois mois de date à date depuis la création de l'AMAP : la veille de l'échéance oui, le jour
+ * 5. la pastille du tableau de bord ouvre toute l'aide des AMAP ;
+ * 6. sous circuitscourts.fr, qui ne sert pas l'aide, chaque lien passe par www avec le compte ;
+ * 7. sous le drapeau éteint, aucune AMAP n'a de pastille ;
+ * 8. trois mois de date à date depuis la création de l'AMAP : la veille de l'échéance oui, le jour
  *    même non, et une AMAP née un 30 novembre s'arrête au 28 février.
  *
  * Tout se monte en mémoire : la règle ne lit que la date de création de l'AMAP et le drapeau. Rien
@@ -21,14 +23,22 @@ namespace amap;
 class HelpTest extends \Test {
 
 	private \Closure $enabledInitial;
+	private ?int $structureTutorialInitial;
 
 	public function setUp(): void {
+
 		$this->enabledInitial = AmapSetting::getEnabled();
 		AmapSetting::setEnabled(fn(\user\User $eUser): bool => TRUE);
+
+		// Sans réseau des tutoriels, chaque lien mène à l'aide de la production : l'installation en sert une
+		$this->structureTutorialInitial = \learning\LearningSetting::$structureTutorial;
+		\learning\LearningSetting::$structureTutorial = \structure\FixtureLib::G7;
+
 	}
 
 	public function tearDown(): void {
 		AmapSetting::setEnabled($this->enabledInitial);
+		\learning\LearningSetting::$structureTutorial = $this->structureTutorialInitial;
 	}
 
 	public function testScreensPointKnownLessons(): void {
@@ -57,7 +67,7 @@ class HelpTest extends \Test {
 		$lessons = \learning\HelpUi::LESSONS;
 		unset($lessons['amap-distributions']);
 
-		foreach(['distributions', 'sheet'] as $screen) {
+		foreach(['distributions', 'distribution-cancel'] as $screen) {
 			$this->assertEquals(NULL, HelpUi::getUrl($screen, $lessons), $screen.' mène à une leçon que l\'aide ne connait plus');
 		}
 
@@ -107,6 +117,48 @@ class HelpTest extends \Test {
 		// La cible du lien est le contrat de la pastille : c'est elle que le clic suit.
 		$this->assertTrue(str_contains(HelpUi::getButton('contract-publish', TRUE), 'href="'.HelpUi::getUrl('contract-publish').'"'), 'la pastille de « Publier » ne mène pas à sa partie');
 		$this->assertEquals('', HelpUi::getButton('contract-publish', FALSE), 'une AMAP sans aide porte la pastille');
+
+	}
+
+	public function testDashboardOpensTheWholeHelp(): void {
+
+		$this->assertEquals('/aide/amap', HelpUi::urlSection(), 'l\'adresse de l\'aide des AMAP');
+		$this->assertTrue(str_contains(HelpUi::getButton(HelpUi::DASHBOARD, TRUE), 'href="/aide/amap"'), 'la pastille du tableau de bord ouvre une leçon');
+		$this->assertFalse(array_key_exists(HelpUi::DASHBOARD, HelpUi::SCREENS), 'le tableau de bord garde aussi une leçon');
+
+	}
+
+	/** L'hôte ne sert ni `/aide` ni `/formation/lecon` : une adresse relative y répond 404. */
+	public function testHostGoesThroughThePassage(): void {
+
+		$host = \Lime::getSessionHosts()[0] ?? NULL;
+
+		if($this->assertTrue($host !== NULL, 'aucun hôte déclaré pour ce mode') === FALSE) {
+			return;
+		}
+
+		$serverName = $_SERVER['SERVER_NAME'] ?? NULL;
+		$urls = [];
+
+		foreach(array_keys(HelpUi::SCREENS) as $screen) {
+			$urls[$screen] = HelpUi::getUrl($screen);
+		}
+
+		$_SERVER['SERVER_NAME'] = $host;
+
+		try {
+
+			foreach($urls as $screen => $url) {
+				$this->assertEquals('/user/passage?target='.urlencode($url), HelpUi::getUrl($screen), $screen.' ne passe pas par www');
+			}
+
+			$button = HelpUi::getButton(HelpUi::DASHBOARD, TRUE);
+
+		} finally {
+			$_SERVER['SERVER_NAME'] = $serverName;
+		}
+
+		$this->assertTrue(str_contains($button, 'href="/user/passage?target='.urlencode('/aide/amap').'" data-ajax-navigation="never"'), 'la pastille du tableau de bord ne passe pas par www : '.$button);
 
 	}
 

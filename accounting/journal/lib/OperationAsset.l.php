@@ -29,6 +29,39 @@ class OperationAssetLib extends OperationAssetCrud {
 	}
 
 	/**
+	 * Les fiches que la ligne d'une écriture garde quand son compte change, sans les mouvements que le produit a calculés.
+	 *
+	 * `$assetId` est le choix en cours, vide quand le champ a été vidé, NULL quand l'écran n'avait pas de champ : la base
+	 * dit alors la fiche. Une subvention ne passe pas à un compte de bien ni l'inverse, l'autocomplétion ne l'y propose pas.
+	 */
+	public static function getSelectedByOperation(Operation $eOperation, ?string $assetId = NULL): \Collection {
+
+		$cOperationAsset = OperationAsset::model()
+			->select(OperationAsset::getSelection())
+			->whereOperation($eOperation)
+			->whereMode('IN', OperationAsset::SELECTION)
+			->getCollection();
+
+		if($cOperationAsset->count() > 1) {
+			return $cOperationAsset;
+		}
+
+		if($assetId !== NULL) {
+
+			$eAsset = \asset\Asset::model()
+				->select(OperationAsset::getSelection()['asset'])
+				->whereId((int)$assetId)
+				->get();
+
+			$cOperationAsset = $eAsset->empty() ? new \Collection() : new \Collection([new OperationAsset(['asset' => $eAsset])]);
+
+		}
+
+		return $cOperationAsset->find(fn($e) => \asset\AssetLib::isGrant($e['asset']['accountLabel']) === \asset\AssetLib::isGrant($eOperation['accountLabel']));
+
+	}
+
+	/**
 	 * Les rattachements des écritures d'un formulaire de modification, rangés sous le rang de leur
 	 * écriture.
 	 *
@@ -127,10 +160,21 @@ class OperationAssetLib extends OperationAssetCrud {
 			return;
 		}
 
-		if($eOperation->isAssetDisposalProduct()) {
+		$isDisposal = $eOperation->isAssetDisposalProduct();
 
-			// Une fiche n'a qu'un produit de cession : un second ferait vendre deux fois le même bien
-			if(\asset\AssetLib::getDisposalProducts($eAsset)->notEmpty()) {
+		if($isDisposal) {
+
+			// Une fiche n'a qu'un produit de cession : un second ferait vendre deux fois le même bien. Deux rattachements
+			// lancés ensemble, ou celui-ci pendant une vente depuis la fiche (`AssetLib::sell()`), se rangent derrière le
+			// verrou de la fiche, gardé jusqu'au COMMIT de l'appelant s'il a ouvert une transaction, et la lecture des
+			// produits se fait en `for-update`, qui rend la dernière version validée et non l'instantané. La vente écrite
+			// depuis la fiche se juge sur la fiche relue sous ce verrou : une sortie validée entre-temps compte
+			OperationAsset::model()->beginTransaction();
+
+			$eAssetLocked = \asset\AssetLib::lock($eAsset);
+
+			if(\asset\AssetLib::getDisposalProducts($eAsset, lock: TRUE)->notEmpty()) {
+				OperationAsset::model()->commit();
 				Operation::fail('asset.alreadySold');
 				return;
 			}
@@ -139,7 +183,8 @@ class OperationAssetLib extends OperationAssetCrud {
 				->find(fn($e) => $e['asset']->is($eAsset) and $e['mode'] === OperationAsset::DISPOSAL)
 				->notEmpty();
 
-			if($isReplaced === FALSE and \asset\AssetLib::isSaleWrittenFromSheet($eAsset)) {
+			if($isReplaced === FALSE and \asset\AssetLib::isSaleWrittenFromSheet($eAssetLocked)) {
+				OperationAsset::model()->commit();
 				Operation::fail('asset.saleOnDelivery');
 				return;
 			}
@@ -148,6 +193,7 @@ class OperationAssetLib extends OperationAssetCrud {
 
 			// Une date refusée l'est sous son champ, comme les refus ci-dessus : le 757 ne se rattache pas
 			if($eAsset->acceptIndemnity() and \asset\AssetLib::buildIndemnity($eAsset, $eOperation, $input, $index) === FALSE) {
+				OperationAsset::model()->commit();
 				return;
 			}
 
@@ -175,6 +221,10 @@ class OperationAssetLib extends OperationAssetCrud {
 		}
 
 		$eOperation['cOperationAsset']->append($eOperationAsset);
+
+		if($isDisposal) {
+			OperationAsset::model()->commit();
+		}
 
 	}
 
@@ -207,6 +257,37 @@ class OperationAssetLib extends OperationAssetCrud {
 	}
 
 	/**
+	 * Une écriture passée à un compte de produit de cession vend la fiche dont elle justifiait l'achat, et son lien change
+	 * de mode. Laissé en MATCH, il tairait la vente à la clôture, qui lit les liens DISPOSAL, et l'écriture, déjà rattachée
+	 * en entier, ne pourrait plus être rattachée.
+	 *
+	 * Reliée à plusieurs fiches, elle garde ses liens : une fiche lit son prix sur le montant entier de son produit de
+	 * cession, et chacune y lirait la somme de toutes. Une subvention n'est pas un bien vendu.
+	 */
+	public static function synchronizeDisposalProduct(Operation $eOperation): void {
+
+		if($eOperation->isAssetDisposalProduct() === FALSE) {
+			return;
+		}
+
+		$cOperationAssetMatched = $eOperation['cOperationAsset']->find(fn($e) => $e['mode'] === OperationAsset::MATCH);
+
+		if($cOperationAssetMatched->count() !== 1) {
+			return;
+		}
+
+		$eAsset = $cOperationAssetMatched->first()['asset'];
+
+		if(\asset\AssetLib::isGrant($eAsset['accountLabel'])) {
+			return;
+		}
+
+		$cOperationAssetReplaced = self::deleteFormDriven($eOperation);
+		self::createFromSelection($eOperation, (string)$eAsset['id'], $cOperationAssetReplaced);
+
+	}
+
+	/**
 	 * Les liens qu'une écriture réécrite doit reperdre : ceux que le champ du formulaire pilote.
 	 *
 	 * MATCH, DISPOSAL et SETTLEMENT sont les modes que createFromSelection() pose, et les seuls que le
@@ -229,7 +310,7 @@ class OperationAssetLib extends OperationAssetCrud {
 
 		foreach($cOperationAsset as $eOperationAsset) {
 
-			if(in_array($eOperationAsset['mode'], [OperationAsset::MATCH, OperationAsset::DISPOSAL, OperationAsset::SETTLEMENT]) === FALSE) {
+			if(in_array($eOperationAsset['mode'], OperationAsset::SELECTION) === FALSE) {
 				$cOperationAssetKept->append($eOperationAsset);
 				continue;
 			}

@@ -927,6 +927,29 @@ class VegetableDashboardTest extends VegetableDashboardFixtureTest {
 	}
 
 	/**
+	 * Un réseau dont les structures ont déclaré leur atelier sans rien placer ouvre son écran.
+	 *
+	 * Les chiffres viennent de `VegetableDashboardLib::get()`, sur une saison sans aucun plan de culture : c'est lui qui
+	 * rend une part sous abri absente, qu'un tableau de bord rempli puis abaissé à la main ne porte jamais.
+	 */
+	public function testDeclaredWorkshopsWithoutPlacedAreaOpenTheScreen(): void {
+
+		if($this->requireFixtures() === FALSE) {
+			return;
+		}
+
+		$dashboard = VegetableDashboardLib::get($this->community(), $this->structures(), 2001);
+
+		$this->assertEquals(0, $dashboard['plan']['placedFarms'], 'le témoin : aucune structure n\'a placé de culture cette saison');
+		$this->assertTrue(VegetableDashboardLib::hasAboveFloor($dashboard), 'le témoin : le déclaré seul ouvre l\'écran');
+
+		$html = new VegetableDashboardUi()->get(new \structure\Structure(['id' => $this->community()['id'], 'type' => \structure\Structure::COMMUNITY, 'communityType' => \structure\Structure::NETWORK]), $dashboard, FALSE, FALSE);
+
+		$this->assertTrue(str_contains($html, new \ReflectionMethod(VegetableDashboardUi::class, 'getNetworkTotalArea')->invoke(new VegetableDashboardUi(), $dashboard)), 'la surface déclarée ne s\'affiche pas');
+
+	}
+
+	/**
 	 * Un groupe qui ne passe le plancher que par la SAU voit sa carte (L13).
 	 *
 	 * ⚠️ Parti d'un tableau de bord réel dont on baisse les populations : `get()` lit le plan, les
@@ -1143,8 +1166,8 @@ class VegetableDashboardTest extends VegetableDashboardFixtureTest {
 	/**
 	 * Sur le décor, les planches se relisent sans le Lib, la parcelle bornée par la saison comme la planche.
 	 *
-	 * ⚠️ Le témoin prouve que la borne de la parcelle compte : sans elle, la moyenne diffère. Mesuré
-	 * le 19/09/2026 : 64 planches actives, 7 761 m² sur 5 fermes, sous une parcelle hors saison.
+	 * ⚠️ Les témoins sont deux planches posées ici, l'une sans fin de saison sous une parcelle close, l'autre finie sous une
+	 * parcelle ouverte : la même lecture sans l'une des deux saisons en compte une, et l'écran ne doit compter ni l'une ni l'autre.
 	 */
 	public function testBedAreaReadsSeasonalPlots(): void {
 
@@ -1156,7 +1179,7 @@ class VegetableDashboardTest extends VegetableDashboardFixtureTest {
 
 		$cStructure = $this->structures();
 
-		$read = function(bool $plotSeason) use($cStructure, $season): array {
+		$read = function(bool $plotSeason, bool $bedSeason) use($cStructure, $season): array {
 
 			// Structure par structure : le plan de chacune vit dans sa base
 			$areas = \structure\StructureLib::runByStructures($cStructure, fn(\structure\Structure $eStructure) => \map\Bed::model()
@@ -1165,7 +1188,7 @@ class VegetableDashboardTest extends VegetableDashboardFixtureTest {
 				->where('m1.status', \map\Bed::ACTIVE)
 				->where('m1.plotFill', FALSE)
 				->where('m1.zoneFill', FALSE)
-				->where('(m1.seasonFirst IS NULL OR m1.seasonFirst <= '.$season.') AND (m1.seasonLast IS NULL OR m1.seasonLast >= '.$season.')')
+				->where('(m1.seasonFirst IS NULL OR m1.seasonFirst <= '.$season.') AND (m1.seasonLast IS NULL OR m1.seasonLast >= '.$season.')', if: $bedSeason)
 				->where('(m2.seasonFirst IS NULL OR m2.seasonFirst <= '.$season.') AND (m2.seasonLast IS NULL OR m2.seasonLast >= '.$season.')', if: $plotSeason)
 				->getValue(new \Sql('SUM(m1.area)', 'float')) ?? 0.0);
 
@@ -1175,8 +1198,17 @@ class VegetableDashboardTest extends VegetableDashboardFixtureTest {
 
 		};
 
-		$areas = $read(TRUE);
-		$areasWithoutPlotSeason = $read(FALSE);
+		$eStructureWitness = $this->structures[array_key_first(self::FARMS)];
+
+		$areasWithoutPlotSeasonBefore = $read(plotSeason: FALSE, bedSeason: TRUE);
+		$areasWithoutBedSeasonBefore = $read(plotSeason: TRUE, bedSeason: FALSE);
+
+		$this->createPlotWithBed($eStructureWitness, plotSeasonLast: $season - 1, bedSeasonLast: NULL);
+		$this->createPlotWithBed($eStructureWitness, plotSeasonLast: NULL, bedSeasonLast: $season - 1);
+
+		$areas = $read(plotSeason: TRUE, bedSeason: TRUE);
+		$areasWithoutPlotSeason = $read(plotSeason: FALSE, bedSeason: TRUE);
+		$areasWithoutBedSeason = $read(plotSeason: TRUE, bedSeason: FALSE);
 
 		// La moyenne se calcule sur une population non vide : le cas se nomme avant, et le contrôle s'arrête là.
 		if(count($areas) < VegetableDashboardLib::FLOOR) {
@@ -1186,15 +1218,65 @@ class VegetableDashboardTest extends VegetableDashboardFixtureTest {
 
 		$farms = count($areas);
 		$mean = array_sum($areas) / $farms;
-		$meanWithoutPlotSeason = array_sum($areasWithoutPlotSeason) / count($areasWithoutPlotSeason);
 
 		$bins = VegetableDashboardLib::get($this->community(), $cStructure, $season)['bins'][VegetableDashboardLib::BED_AREA];
 
-		echo "  Décor, ".$season." : ".$farms." fermes à plus de ".VegetableDashboardLib::BED_AREA_MINIMUM." m² de planches, moyenne ".round($mean)." m² (".round($meanWithoutPlotSeason)." sans la saison de la parcelle)\n";
+		echo "  Décor, ".$season." : ".$farms." fermes à plus de ".VegetableDashboardLib::BED_AREA_MINIMUM." m² de planches, moyenne ".round($mean)." m²\n";
 
-		$this->assertTrue(round($mean) !== round($meanWithoutPlotSeason), 'le témoin : la saison de la parcelle change la moyenne, sinon le contrôle ne distingue rien. S\'il n\'y a plus en base aucune planche active sous une parcelle close, le témoin est à monter dans le test (une parcelle close et sa planche, dans la transaction)');
+		$this->assertEquals(500.0, $areasWithoutPlotSeason[$eStructureWitness['id']] - $areasWithoutPlotSeasonBefore[$eStructureWitness['id']], 'le témoin : sans la saison de la parcelle, la planche posée sous la parcelle close compte pour 500 m²');
+		$this->assertEquals(500.0, $areasWithoutBedSeason[$eStructureWitness['id']] - $areasWithoutBedSeasonBefore[$eStructureWitness['id']], 'le témoin : sans la saison de la planche, la planche finie sous la parcelle ouverte compte pour 500 m²');
 		$this->assertEquals($farms, $bins['farms'], 'la population des planches');
-		$this->assertEquals(round($mean, 2), round($bins['mean'], 2), 'la moyenne, parcelle bornée par la saison');
+		$this->assertEquals(round($mean, 2), round($bins['mean'], 2), 'la moyenne, parcelle et planche bornées par la saison');
+
+	}
+
+	/** Une parcelle et sa planche de 500 m², chacune avec sa fin de saison, vide pour une parcelle ou une planche encore ouverte. */
+	private function createPlotWithBed(\structure\Structure $eStructure, ?int $plotSeasonLast, ?int $bedSeasonLast): void {
+
+		\structure\StructureLib::runInStructure($eStructure, migrate: FALSE, closure: function() use($eStructure, $plotSeasonLast, $bedSeasonLast): void {
+
+			// La parcelle et la planche portent leur auteur (SPECIAL(user)), qu'aucune session ne pose en ligne de commande
+			\user\ConnectionLib::setOnline(\user\UserLib::getById(self::USER, \user\User::getSelection()));
+
+			$ePlot = new \map\Plot([
+				'name' => 'Parcelle témoin '.uniqid(),
+				'zone' => \map\Zone::model()
+					->select(\map\Zone::getSelection())
+					->whereStructure($eStructure)
+					->whereName(self::NAME_ZONE)
+					->get(),
+				'mode' => \map\Plot::OPEN_FIELD,
+				'length' => NULL,
+				'width' => NULL,
+				'area' => 1000,
+				'coordinates' => NULL,
+				'position' => NULL,
+				'seasonFirst' => NULL,
+				'seasonLast' => $plotSeasonLast,
+			]);
+
+			// Sans build(), qui vérifierait le contour et la place posés dans un formulaire : le cas ne lit que la saison
+			\map\PlotLib::create($ePlot);
+
+			$eBed = new \map\Bed([
+				'name' => 'Témoin',
+				'plot' => $ePlot,
+				'plotFill' => FALSE,
+				'length' => 100,
+				'width' => 500,
+				'alleyWidth' => NULL,
+				'seasonFirst' => NULL,
+				'seasonLast' => $bedSeasonLast,
+			]);
+
+			// Sans build(), qui vérifierait les dimensions saisies : elles donnent les 500 m² que le témoin attend
+			\map\BedLib::create($eBed);
+
+			// Sans build() ni BedLib, qui donne à une planche sans fin celle de sa parcelle (SeasonLib::bound()) : bornée, elle
+			// serait écartée par sa propre saison, et celle de la parcelle ne se verrait pas
+			\map\Bed::model()->update($eBed, ['seasonLast' => $bedSeasonLast]);
+
+		});
 
 	}
 

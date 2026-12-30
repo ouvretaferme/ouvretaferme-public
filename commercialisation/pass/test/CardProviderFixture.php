@@ -8,7 +8,8 @@ namespace pass;
  * temps et le dernier, sous un autre verrou, comme une session concurrente. `WAITING` laisse le débit en cours, que
  * la reprise tranche ensuite par l'issue du moment.
  *
- * Il se pose dans le registre par `install()`, et `uninstall()` rend celui d'avant.
+ * Il se pose dans le registre par `install()`, et `uninstall()` rend celui d'avant. Une installation sans écran de
+ * prestataire reçoit en même temps `CardProviderUiFixture`, sans quoi la page de la carte n'a pas de formulaire.
  */
 class CardProviderFixture extends PassCardProviderLib {
 
@@ -24,9 +25,22 @@ class CardProviderFixture extends PassCardProviderLib {
 	public static array $amounts = [];
 	public static array $forgets = [];
 
+	// Un geste joué une fois quand une fiche lit le prestataire, ses échéances déjà lues (`PassLib::fillCard()`)
+	public static ?\Closure $reading = NULL;
+
 	private static ?array $registry = NULL;
+	private static ?array $registryUi = NULL;
 
 	public static function install(): void {
+
+		if(PassCardUi::getProvider() === NULL) {
+
+			$propertyUi = new \ReflectionProperty(PassCardUi::class, 'passCard');
+
+			self::$registryUi = $propertyUi->getValue();
+			$propertyUi->setValue(NULL, [CardProviderUiFixture::class]);
+
+		}
 
 		$property = new \ReflectionProperty(PassCardLib::class, 'passCard');
 
@@ -42,15 +56,32 @@ class CardProviderFixture extends PassCardProviderLib {
 		self::$between = NULL;
 		self::$amounts = [];
 		self::$forgets = [];
+		self::$reading = NULL;
 
 	}
 
 	public static function uninstall(): void {
+
 		new \ReflectionProperty(PassCardLib::class, 'passCard')->setValue(NULL, self::$registry);
+
+		if(self::$registryUi !== NULL) {
+			new \ReflectionProperty(PassCardUi::class, 'passCard')->setValue(NULL, self::$registryUi);
+			self::$registryUi = NULL;
+		}
+
 	}
 
 	public static function isUnlinked(\structure\Structure $eStructure): bool {
+
+		$reading = self::$reading;
+		self::$reading = NULL;
+
+		if($reading !== NULL) {
+			$reading();
+		}
+
 		return self::$unlinked;
+
 	}
 
 	public static function getName(): string {
@@ -107,23 +138,7 @@ class CardProviderFixture extends PassCardProviderLib {
 				$outcome = self::$outcome;
 
 				if($outcome === PassCardLib::PAID) {
-
-					$eSale = \selling\SaleLib::getById($ePaymentLocked['pass']['sale']['id']);
-					$externalId = 'pi_carte'.$ePaymentLocked['id'];
-
-					$ePaymentSale = new \payment\Payment([
-						'method' => \payment\MethodLib::getByFqn($eSale['structure'], \payment\MethodLib::ONLINE_CARD),
-						'status' => \payment\Payment::NOT_PAID,
-						'externalId' => $externalId
-					]);
-
-					\payment\PaymentTransactionLib::createForTransaction($eSale, $ePaymentSale);
-
-					$ePaymentLocked['cardPayment'] = $ePaymentSale;
-					PaymentLib::update($ePaymentLocked, ['cardPayment']);
-
-					\payment\PaymentOnlineLib::payByPaymentIntentId($eSale, $externalId, $amount);
-
+					self::pay($ePaymentLocked, $amount);
 				}
 
 			}
@@ -141,26 +156,63 @@ class CardProviderFixture extends PassCardProviderLib {
 
 	}
 
+	// Le règlement que le débit abouti écrit sur la vente
+	private static function pay(Payment $ePaymentLocked, float $amount): void {
+
+		$eSale = \selling\SaleLib::getById($ePaymentLocked['pass']['sale']['id']);
+		$externalId = 'pi_carte'.$ePaymentLocked['id'];
+
+		$ePaymentSale = new \payment\Payment([
+			'method' => \payment\MethodLib::getByFqn($eSale['structure'], \payment\MethodLib::ONLINE_CARD),
+			'status' => \payment\Payment::NOT_PAID,
+			'externalId' => $externalId
+		]);
+
+		\payment\PaymentTransactionLib::createForTransaction($eSale, $ePaymentSale);
+
+		$ePaymentLocked['cardPayment'] = $ePaymentSale;
+		PaymentLib::update($ePaymentLocked, ['cardPayment']);
+
+		\payment\PaymentOnlineLib::payByPaymentIntentId($eSale, $externalId, $amount);
+
+	}
+
 	public static function resume(Payment $ePayment): string {
 
 		$card = Payment::model()
 			->whereId($ePayment)
 			->getValue('card');
 
-		// Illisible, la reprise de nuit tranche par l'issue du moment : refusé, ou encore illisible
+		// Illisible, la reprise de nuit tranche par l'issue du moment, ou le laisse illisible. `$between` joue une passe qui la
+		// croise : l'issue se rend à la seule passe qui l'écrit
 		if($card === Payment::UNKNOWN) {
 
-			if(self::$outcome !== PassCardLib::UNKNOWN) {
-
-				Pass::model()->beginTransaction();
-				PaymentLib::concludeCard(PaymentLib::lockCard($ePayment), PassCardLib::FAILED, Payment::UNREACHABLE);
-				Pass::model()->commit();
-
-				return PassCardLib::FAILED;
-
+			if(self::$between !== NULL) {
+				(self::$between)($ePayment);
 			}
 
-			return PassCardLib::UNKNOWN;
+			if(self::$outcome === PassCardLib::UNKNOWN) {
+				return PassCardLib::UNKNOWN;
+			}
+
+			Pass::model()->beginTransaction();
+
+			$ePaymentLocked = PaymentLib::lockCard($ePayment);
+
+			if($ePaymentLocked['card'] !== Payment::UNKNOWN) {
+				Pass::model()->commit();
+				return PassCardLib::SKIPPED;
+			}
+
+			if(self::$outcome === PassCardLib::PAID) {
+				self::pay($ePaymentLocked, $ePaymentLocked['amount']);
+			}
+
+			PaymentLib::concludeCard($ePaymentLocked, self::$outcome, Payment::UNREACHABLE);
+
+			Pass::model()->commit();
+
+			return self::$outcome;
 
 		}
 
@@ -183,6 +235,35 @@ class CardProviderFixture extends PassCardProviderLib {
 	}
 
 	public static function forgetOrphans(): void {
+	}
+
+}
+
+/**
+ * L'écran de ce prestataire : un formulaire qui porte les adresses et le message que les tests lisent.
+ */
+class CardProviderUiFixture extends PassCardProviderUi {
+
+	public static function getName(): string {
+		return CardProviderFixture::getName();
+	}
+
+	public static function getForm(array $form, string $content): string {
+
+		$h = '<form data-payment-stripe-intent';
+			$h .= ' data-setup-url="'.$form['setupUrl'].'"';
+			$h .= ' data-charge-url="'.$form['saveUrl'].'"';
+			$h .= ' data-charge-failed="'.encode($form['saveFailed']).'"';
+		$h .= '>';
+			$h .= $content;
+		$h .= '</form>';
+
+		return $h;
+
+	}
+
+	public static function getUnlinked(\structure\Structure $eStructure): string {
+		return '<p>Reliez le prestataire des tests.</p>';
 	}
 
 }

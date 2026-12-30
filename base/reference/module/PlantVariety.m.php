@@ -52,12 +52,13 @@ class PlantVarietyModel extends \ModuleModel {
 			'fqn' => ['fqn', 'cast' => 'string'],
 			'plant' => ['element32', 'reference\Plant', 'cast' => 'element'],
 			'tags' => ['json', 'cast' => 'array'],
+			'oepp' => ['int32', 'min' => 10000, 'max' => 99999, 'null' => TRUE, 'cast' => 'int'],
 			'structures' => ['int32', 'min' => 0, 'max' => NULL, 'cast' => 'int'],
 			'createdAt' => ['date', 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'name', 'fqn', 'plant', 'tags', 'structures', 'createdAt'
+			'id', 'name', 'fqn', 'plant', 'tags', 'oepp', 'structures', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -148,6 +149,10 @@ class PlantVarietyModel extends \ModuleModel {
 
 	public function whereTags(...$data): PlantVarietyModel {
 		return $this->where('tags', ...$data);
+	}
+
+	public function whereOepp(...$data): PlantVarietyModel {
+		return $this->where('oepp', ...$data);
 	}
 
 	public function whereStructures(...$data): PlantVarietyModel {

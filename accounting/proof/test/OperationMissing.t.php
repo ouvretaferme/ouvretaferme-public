@@ -8,7 +8,7 @@ namespace proof;
  * - seul se marque un groupe qui pourrait recevoir un justificatif, n'en a aucun, n'est pas déjà
  *   marqué et qu'aucune facture électronique reçue ne justifie (R-61, R-101, R-102, R-106) ;
  * - un justificatif rattaché retire la marque (R-61) ;
- * - la trace du cumul ne se pose que sur un groupe qui ne déduit aucune TVA (R-103) ;
+ * - la trace du cumul ne se pose que sur la charge, que le groupe déduise de la TVA ou non ;
  * - la marque suit le groupe recréé et part avec le groupe supprimé (CL-71, CL-72) ;
  * - rattaché à une opération bancaire, le groupe lui passe sa marque, sauf si l'opération en porte
  *   déjà une ou porte un justificatif (CL-73) ;
@@ -107,7 +107,7 @@ class OperationMissingTest extends ProofFixtureTest {
 		$hash = $this->createPurchaseGroup(25.0);
 
 		$this->mark($hash, OperationMissing::NOT_RECEIVED);
-		$this->assertTrue($this->hasTrace($hash), 'le groupe sans TVA porte la trace');
+		$this->assertTrue($this->hasTrace($hash), 'le groupe porte la trace');
 
 		$this->assertTrue($this->attachOperation($this->depositOk(), $hash)->ok(), 'le justificatif arrive');
 
@@ -116,63 +116,36 @@ class OperationMissingTest extends ProofFixtureTest {
 
 	}
 
-	public function testTraceOnlyWithoutDeductibleVat(): void {
+	public function testTraceOnlyOnTheCharge(): void {
 
-		$hash = $this->createPurchaseGroup(26.0);
+		foreach([
+			'sans TVA' => [],
+			'avec TVA' => [[self::ACCOUNT_VAT_DEDUCTIBLE, \journal\Operation::DEBIT]],
+		] as $label => $linesVat) {
 
-		$eOperationMissing = $this->mark($hash, OperationMissing::LOST);
+			$hash = $this->createOperationGroup(26.0, 'Achat '.$label, lines: [
+				[self::ACCOUNT_PURCHASE, \journal\Operation::DEBIT],
+				...$linesVat,
+				[\account\AccountSetting::BANK_ACCOUNT_CLASS, \journal\Operation::CREDIT],
+			]);
 
-		$cOperation = \journal\Operation::model()
-			->select(['accountLabel', 'isWithoutProof'])
-			->whereHash($hash)
-			->getCollection();
+			$this->mark($hash, OperationMissing::LOST);
 
-		foreach($cOperation as $eOperation) {
-			$isCharge = \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], self::ACCOUNT_PURCHASE);
-			$this->assertEquals($isCharge, $eOperation['isWithoutProof'], 'sans TVA, la trace sur la seule charge, écriture '.$eOperation['accountLabel']);
+			$cOperation = \journal\Operation::model()
+				->select(['accountLabel', 'isWithoutProof'])
+				->whereHash($hash)
+				->getCollection();
+
+			foreach($cOperation as $eOperation) {
+				$isCharge = \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], self::ACCOUNT_PURCHASE);
+				$this->assertEquals($isCharge, $eOperation['isWithoutProof'], $label.', la trace sur la seule charge, écriture '.$eOperation['accountLabel']);
+			}
+
+			OperationMissingLib::delete(OperationMissingLib::getByHash($hash));
+
+			$this->assertFalse($this->hasTrace($hash), $label.', la marque retirée emporte la trace');
+
 		}
-
-		$eOperationMissing = OperationMissingLib::getByHash($hash);
-		OperationMissingLib::delete($eOperationMissing);
-
-		$this->assertFalse($this->hasTrace($hash), 'la marque retirée emporte la trace');
-
-		$hashVat = $this->createOperationGroup(27.0, 'Achat avec TVA', lines: [
-			[self::ACCOUNT_PURCHASE, \journal\Operation::DEBIT],
-			[self::ACCOUNT_VAT_DEDUCTIBLE, \journal\Operation::DEBIT],
-			[\account\AccountSetting::BANK_ACCOUNT_CLASS, \journal\Operation::CREDIT],
-		]);
-
-		$this->mark($hashVat, OperationMissing::LOST);
-
-		$this->assertTrue(OperationMissingLib::getByHash($hashVat)->notEmpty(), 'un groupe qui déduit de la TVA se marque');
-		$this->assertFalse($this->hasTrace($hashVat), 'mais n\'entre pas dans le cumul (R-103)');
-
-	}
-
-	public function testTheDeductibleVatNamesTheOperationThatCarriesIt(): void {
-
-		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -54.0, 'Deux achats');
-
-		$hashPlain = $this->createPurchaseGroup(27.0);
-		$hashVat = $this->createOperationGroup(27.0, 'Achat avec TVA', lines: [
-			[self::ACCOUNT_PURCHASE, \journal\Operation::DEBIT],
-			[self::ACCOUNT_VAT_DEDUCTIBLE, \journal\Operation::DEBIT],
-			[\account\AccountSetting::BANK_ACCOUNT_CLASS, \journal\Operation::CREDIT],
-		]);
-
-		$this->linkCashflow($eCashflow, $hashPlain);
-		$this->linkCashflow($eCashflow, $hashVat);
-
-		$cOperation = WithoutProofLib::getOperationsByElement($eCashflow);
-		$eOperationVat = WithoutProofLib::getDeductibleVatOperation($cOperation);
-
-		$this->assertEquals(27.0, WithoutProofLib::getDeductibleVat($cOperation), 'la TVA du second groupe');
-		$this->assertEquals($hashVat, $eOperationVat['hash'], 'le bouton ouvre le groupe qui porte la TVA (Q2)');
-		$this->assertTrue(\account\AccountLabelLib::isFromClass($eOperationVat['accountLabel'], self::ACCOUNT_VAT_DEDUCTIBLE), 'par sa ligne de TVA');
-		$this->assertTrue($eOperationVat->offsetExists('cOperationHash'), 'avec ce que demande assertUpdateFromRead()');
-
-		$this->assertTrue(WithoutProofLib::getDeductibleVatOperation(\journal\OperationLib::getByHash($hashPlain))->empty(), 'un groupe sans TVA n\'en désigne aucune');
 
 	}
 
@@ -272,8 +245,8 @@ class OperationMissingTest extends ProofFixtureTest {
 
 	/**
 	 * La correction d'un groupe marqué, jouée comme `journal/operation:doUpdate` : `prepareOperations()`
-	 * sans identifiant posté supprime le groupe et le recrée, la marque suit (CL-71) ; une TVA ajoutée
-	 * fait tomber la trace et garde la marque (R-103).
+	 * sans identifiant posté supprime le groupe et le recrée, la marque suit (CL-71), et une TVA ajoutée
+	 * garde la marque et la trace.
 	 */
 	public function testRebuiltGroupKeepsItsMark(): void {
 
@@ -290,7 +263,7 @@ class OperationMissingTest extends ProofFixtureTest {
 		$hashVat = $this->rewrite($hashRebuilt, 39.0, 20.0);
 
 		$this->assertTrue(OperationMissingLib::getByHash($hashVat)->notEmpty(), 'une TVA ajoutée garde la marque');
-		$this->assertFalse($this->hasTrace($hashVat), 'et fait tomber la trace');
+		$this->assertTrue($this->hasTrace($hashVat), 'et la trace');
 
 	}
 

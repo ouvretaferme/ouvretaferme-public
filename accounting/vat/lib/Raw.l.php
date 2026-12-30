@@ -90,8 +90,9 @@ class RawLib {
 	 * Base HT des opérations autoliquidées, ventilée entre biens et prestations de services.
 	 *
 	 * Les deux ne se déclarent pas sur la même ligne : acquisition intracommunautaire de biens
-	 * (CGI, art. 256 bis) contre achat de prestations auprès d'un assujetti non établi en France
-	 * (art. 283-2). La nature se déduit du compte de charge, selon le plan comptable.
+	 * (CGI, art. 256 bis ; repris au 1er janvier 2027 par CIBS, art. L211-5) contre achat de prestations auprès d'un
+	 * assujetti non établi en France (CGI, art. 283, 2 ; repris par CIBS, art. L215-5). La nature se déduit du compte de
+	 * charge, selon le plan comptable.
 	 *
 	 * Les immobilisations (classe 2) sont incluses : une immobilisation acquise dans l'Union est
 	 * une acquisition intracommunautaire au même titre qu'un achat stocké. Les contreparties de TVA
@@ -124,11 +125,11 @@ class RawLib {
 			$nature = \account\AccountLabelLib::isService($eOperation['accountLabel'], $plan) ? 'services' : 'goods';
 			$vatRate = (string)VatLib::getClosestVatRate($eStructure, $eOperation['vatRate']);
 
-			$split[$nature][$vatRate] = round(($split[$nature][$vatRate] ?? 0) + $eOperation['amount'], $precision);
+			$split[$nature][$vatRate] = ($split[$nature][$vatRate] ?? 0.0) + $eOperation['amount'];
 
 		}
 
-		return $split;
+		return array_map(fn(array $byRate) => self::roundByRate($byRate, $precision), $split);
 
 	}
 
@@ -143,7 +144,7 @@ class RawLib {
 	 *
 	 * @return array{goods: array<string, float>, services: array<string, float>}
 	 */
-	public static function dueTaxIntracomByNature(\Search $search, \structure\Structure $eStructure, string $plan, int $precision): array {
+	public static function dueTaxIntracomByNature(\Search $search, \structure\Structure $eStructure, string $plan): array {
 
 		$cOperation = \journal\OperationLib::applySearch($search)
 			->select([
@@ -169,12 +170,34 @@ class RawLib {
 
 			$amount = ($eOperation['type'] === \journal\Operation::CREDIT ? 1 : -1) * $eOperation['amount'];
 
-			$split[$nature][$vatRate] = round(($split[$nature][$vatRate] ?? 0) + $amount, $precision);
+			$split[$nature][$vatRate] = ($split[$nature][$vatRate] ?? 0.0) + $amount;
 
 		}
 
-		return $split;
+		return array_map(fn(array $byRate) => self::roundByRate($byRate), $split);
 
+	}
+
+	/**
+	 * Arrondit les totaux par taux une fois toutes les écritures additionnées : arrondies une à une à l'euro, dix taxes
+	 * de 0,40 € feraient 0 €.
+	 *
+	 * Une taxe reste au centime et ne s'arrondit que dans sa case, qui réunit parfois plusieurs natures d'opérations. La
+	 * notice du 3517-AGR (n° 5406) le dit : « la TVA due au titre de chaque taux ou de chaque reversement est arrondie à
+	 * l'unité la plus proche ».
+	 *
+	 * Une base s'arrondit à la précision du formulaire par nature et par taux, avant de s'ajouter à une autre. Aucun texte
+	 * ne dit comment arrondir une ligne qui réunit plusieurs natures : c'est une règle choisie, pour que la ligne A1 de la
+	 * CA3, qui est une différence de bases, ne vaille pas -1 avec les seuls achats autoliquidés et ne fasse pas refuser
+	 * l'envoi.
+	 *
+	 * Le centime d'abord : l'addition des flottants laisse un total de 2,50 € juste sous la moitié d'un euro.
+	 *
+	 * @param array<string, float> $byRate
+	 * @return array<string, float>
+	 */
+	private static function roundByRate(array $byRate, int $precision = 2): array {
+		return array_map(fn(float $amount) => round(round($amount, 2), $precision), $byRate);
 	}
 
 	/**
@@ -191,7 +214,7 @@ class RawLib {
 	public static function otherNonTaxable(\Search $search, int $precision): float {
 
 		return round(
-			\journal\OperationLib::applySearch($search)
+			(\journal\OperationLib::applySearch($search)
 				->select([
 				'amount' => new \Sql('SUM(IF(type = "credit", amount, -1 * amount))', 'float'),
 				])
@@ -199,9 +222,22 @@ class RawLib {
 				->whereVatRule(\journal\Operation::VAT_0)
 				// Le produit d'une pièce de régularisation corrige une vente déjà déclarée
 				->where('NOT '.VatLib::getRegularizationPieceSql())
-				->get()['amount'] ?? 0.0,
+				->get()['amount'] ?? 0.0)
+			// Le chiffre d'affaires d'une finale qui ne porte plus un taux de son acompte est déjà déclaré en partie, à ce
+			// taux et aux taux taxés de la finale
+			+ VatLib::getDepositDroppedNonTaxable($search),
 			$precision
 		);
+
+	}
+
+	/**
+	 * La reprise d'un acompte taxé que l'import d'avant écrivait en produit au taux 0 sous la règle collectée, hors de la
+	 * ligne 02 de la CA12A (VatLib::getDepositLegacyTakeover()).
+	 */
+	public static function depositLegacyTakeover(\Search $search, int $precision): float {
+
+		return round(VatLib::getDepositLegacyTakeover($search), $precision);
 
 	}
 
@@ -212,34 +248,35 @@ class RawLib {
 	 * notamment les primes et aides diverses ».
 	 *
 	 * Une subvention n'entre dans la base taxable que liée au prix d'une opération (article 266 du
-	 * CGI, 1, a : « y compris les subventions directement liées au prix de ces opérations ») : en
-	 * règle taxée, elle se déclare avec cette opération et reste dehors. Sans ce lien elle est hors
+	 * CGI, 1, a : « y compris les subventions directement liées au prix de ces opérations ») : à un
+	 * taux positif, elle se déclare avec cette opération et reste dehors. Sans ce lien elle est hors
 	 * champ, qu'elle porte la règle exonérée, hors champ ou aucune règle, la saisie ne la posant pas
-	 * toujours sur une subvention.
+	 * toujours sur une subvention. Au taux 0 d'une règle taxée, elle entre dans les deux cas : prime ou
+	 * aide diverse sans ce lien, contrepartie d'une opération exonérée de cette ligne avec lui.
 	 *
 	 * Deux exclusions sont déduites, sans texte lu qui les fonde : la règle hors chiffre d'affaires,
 	 * et le 747, qui étale une subvention d'investissement plutôt qu'il ne constate une aide de l'exercice.
 	 */
-	public static function nonTaxableSubsidies(\Search $search, int $precision): float {
+	public static function nonTaxableSubsidies(\Search $search, \structure\Structure $eStructure, int $precision): float {
 
-		return self::subsidies($search, $precision)
+		return self::subsidies($search, $eStructure, $precision)
 			->whereAccountLabel('NOT LIKE', \account\AccountSetting::INVESTMENT_GRANT_TO_RESULT_CLASS.'%')
 			->get()['amount'] ?? 0.0;
 
 	}
 
 	/**
-	 * Les subventions hors champ que le formulaire écarte de la case 0033 sans qu'un texte lu fonde
+	 * Les subventions hors champ ou au taux 0 que le formulaire écarte de la case 0033 sans qu'un texte lu fonde
 	 * l'exclusion : la déclaration les montre, compte et montant, pour que la structure tranche.
 	 * Le 747 sur le 3517-AGR, tout le 74 sur la CA3, dont la ligne E2 ne dit pas si une subvention
 	 * hors champ en est. Le 3517-S n'en a pas : sa notice ferme la liste de la ligne 03.
 	 *
 	 * @return array<string, float> Montant écarté par compte, nul exclu
 	 */
-	public static function getUnverifiedSubsidies(?string $cerfa, \Search $search, int $precision): array {
+	public static function getUnverifiedSubsidies(?string $cerfa, \Search $search, \structure\Structure $eStructure, int $precision): array {
 
 		$investmentGrant = round(
-			self::subsidies($search, $precision)
+			self::subsidies($search, $eStructure, $precision)
 				->whereAccountLabel('LIKE', \account\AccountSetting::INVESTMENT_GRANT_TO_RESULT_CLASS.'%')
 				->get()['amount'] ?? 0.0,
 			$precision
@@ -247,7 +284,7 @@ class RawLib {
 
 		$amounts = match($cerfa) {
 			Declaration::CA12A => [\account\AccountSetting::INVESTMENT_GRANT_TO_RESULT_CLASS => $investmentGrant],
-			Declaration::CA3 => [(string)\account\AccountSetting::PRODUCT_SUBVENTION_ACCOUNT_CLASS => round(self::nonTaxableSubsidies($search, $precision) + $investmentGrant, $precision)],
+			Declaration::CA3 => [(string)\account\AccountSetting::PRODUCT_SUBVENTION_ACCOUNT_CLASS => round(self::nonTaxableSubsidies($search, $eStructure, $precision) + $investmentGrant, $precision)],
 			Declaration::CA12, NULL => [],
 		};
 
@@ -273,7 +310,7 @@ class RawLib {
 	 * propose seul n'est pas reconnu. Une pièce qui porte à la fois l'aide, sa créance et sa banque est
 	 * montrée comme non versée.
 	 */
-	public static function getSubsidiesToReceive(\Search $search, int $precision): \Collection {
+	public static function getSubsidiesToReceive(\Search $search, \structure\Structure $eStructure, int $precision): \Collection {
 
 		$accounts = [
 			\account\AccountSetting::THIRD_ACCOUNT_GRANT_TO_GET_CLASS,
@@ -281,7 +318,7 @@ class RawLib {
 			\account\AccountSetting::OTHER_DEBTOR_CLASS,
 		];
 
-		return self::subsidyOperations($search)
+		return self::subsidyOperations($search, $eStructure)
 			->select([
 				'id', 'date', 'accountLabel',
 				'amount' => new \Sql('ROUND(IF(type = "credit", amount, -1 * amount), '.$precision.')', 'float'),
@@ -430,27 +467,50 @@ class RawLib {
 
 	}
 
-	/**
-	 * Les écritures de subvention sans lien avec le prix d'une opération, donc hors champ, que la
-	 * saisie les ait posées en règle exonérée, hors champ ou sans règle.
-	 */
-	private static function subsidies(\Search $search, int $precision): \journal\OperationModel {
+	/** Le solde des écritures de subsidyOperations(). */
+	private static function subsidies(\Search $search, \structure\Structure $eStructure, int $precision): \journal\OperationModel {
 
-		return self::subsidyOperations($search)
+		return self::subsidyOperations($search, $eStructure)
 			->select([
 				'amount' => new \Sql('ROUND(SUM(IF(type = "credit", amount, -1 * amount)), '.$precision.')', 'float'),
 			]);
 
 	}
 
-	private static function subsidyOperations(\Search $search): \journal\OperationModel {
+	/**
+	 * Les écritures de subvention qu'aucune ligne de taux ne reçoit : hors champ, que la saisie les ait posées en règle
+	 * exonérée, hors champ ou sans règle, et celles d'une règle taxée dont le taux est ramené à 0
+	 * (VatLib::getClosestVatRate()). À un taux positif, la subvention est liée au prix d'une opération et suit son taux
+	 * (article 266 du CGI, 1, a).
+	 */
+	private static function subsidyOperations(\Search $search, \structure\Structure $eStructure): \journal\OperationModel {
+
+		$taxedRules = [\journal\Operation::VAT_STD, \journal\Operation::VAT_STD_COLLECTED];
+
+		$cOperationTaxed = \journal\OperationLib::applySearch($search)
+			->select(['vatRate'])
+			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_SUBVENTION_ACCOUNT_CLASS.'%')
+			->whereVatRule('IN', $taxedRules)
+			->group('vatRate')
+			->getCollection();
+
+		$zeroRates = array_filter(
+			$cOperationTaxed->getColumn('vatRate'),
+			fn(float $vatRate) => (float)VatLib::getClosestVatRate($eStructure, $vatRate) === 0.0
+		);
+
+		$conditions = [
+			fn() => $this->whereVatRule('IN', [\journal\Operation::VAT_0, \journal\Operation::VAT_HC]),
+			fn() => $this->whereVatRule(NULL),
+		];
+
+		if($zeroRates !== []) {
+			$conditions[] = fn() => $this->whereVatRule('IN', $taxedRules)->whereVatRate('IN', $zeroRates);
+		}
 
 		return \journal\OperationLib::applySearch($search)
 			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_SUBVENTION_ACCOUNT_CLASS.'%')
-			->or(
-				fn() => $this->whereVatRule('IN', [\journal\Operation::VAT_0, \journal\Operation::VAT_HC]),
-				fn() => $this->whereVatRule(NULL),
-			);
+			->or(...$conditions);
 
 	}
 
@@ -458,8 +518,9 @@ class RawLib {
 	 * Case 0037 — « Achats en franchise » (F6 sur la CA3, ligne 01 sur le 3517-S, 00 sur le 3517-AGR).
 	 *
 	 * ⚠️ Le périmètre est plus large que celui du CERFA. L'achat en franchise y désigne l'achat en
-	 * suspension de taxe, sur attestation (CGI, art. 275), alors qu'on ramène ici tous les achats de
-	 * classe 60 passés en règle VAT_0 — un achat exonéré ordinaire y entre donc aussi.
+	 * suspension de taxe, sur attestation (CGI, art. 275 ; repris au 1er janvier 2027 par CIBS, art. L213-17 ;
+	 * CIBS, art. L213-20), alors qu'on ramène ici tous les achats de classe 60 passés en règle VAT_0 — un achat exonéré
+	 * ordinaire y entre donc aussi.
 	 *
 	 * Laissé en l'état volontairement : restreindre demande soit une règle de TVA dédiée à la
 	 * suspension, soit de passer la case en saisie, et le choix est doctrinal. En attendant, la case
@@ -491,16 +552,16 @@ class RawLib {
 	 */
 	public static function assetDisposal(\Search $search, \structure\Structure $eStructure, int $precision): array {
 
-		$byRate = self::getAssetProductByRate($search, $eStructure, $precision, FALSE);
+		$byRate = self::getAssetProductByRate($search, $eStructure, 2, FALSE);
 
 		// La cession dont la TVA attendait revient par sa bascule, dont la pièce de règlement ne porte
 		// pas le produit : sa base se déduit de la taxe, par la formule qui l'ajoute à la ligne du taux
 		// (`VatLib::getForCheck()`), pour que les formulaires l'en retranchent exactement.
 		foreach(self::assetSettlementTaxByRate($search, $eStructure) as $vatRate => $tax) {
-			$byRate[$vatRate] = round(($byRate[$vatRate] ?? 0) + round($tax / (float)$vatRate * 100, 2), $precision);
+			$byRate[$vatRate] = ($byRate[$vatRate] ?? 0.0) + round($tax / (float)$vatRate * 100, 2);
 		}
 
-		return $byRate;
+		return self::roundByRate($byRate, $precision);
 
 	}
 
@@ -548,11 +609,11 @@ class RawLib {
 
 			$vatRate = (string)VatLib::getClosestVatRate($eStructure, $eOperation['vatRate']);
 
-			$byRate[$vatRate] = round(($byRate[$vatRate] ?? 0) + $eOperation['amount'], $precision);
+			$byRate[$vatRate] = ($byRate[$vatRate] ?? 0.0) + $eOperation['amount'];
 
 		}
 
-		return $byRate;
+		return self::roundByRate($byRate, $precision);
 
 	}
 
@@ -606,12 +667,15 @@ class RawLib {
 			$reason = $eAsset['disposalReason'];
 			$vatRate = (string)VatLib::getClosestVatRate($eStructure, $eAsset['vatRate']);
 
-			$byReason[$reason]['base'][$vatRate] = round(($byReason[$reason]['base'][$vatRate] ?? 0) + $eAsset['amountSold'], $precision);
-			$byReason[$reason]['tax'][$vatRate] = round(($byReason[$reason]['tax'][$vatRate] ?? 0) + round($eAsset['amountSold'] * $eAsset['vatRate'] / 100, 2), $precision);
+			$byReason[$reason]['base'][$vatRate] = ($byReason[$reason]['base'][$vatRate] ?? 0.0) + $eAsset['amountSold'];
+			$byReason[$reason]['tax'][$vatRate] = ($byReason[$reason]['tax'][$vatRate] ?? 0.0) + round($eAsset['amountSold'] * $eAsset['vatRate'] / 100, 2);
 
 		}
 
-		return $byReason;
+		return array_map(fn(array $amounts) => [
+			'base' => self::roundByRate($amounts['base'], $precision),
+			'tax' => self::roundByRate($amounts['tax']),
+		], $byReason);
 
 	}
 
@@ -646,8 +710,8 @@ class RawLib {
 	/**
 	 * TVA antérieurement déduite à reverser : les crédits du 44552, qu'ils viennent de la sortie d'une
 	 * immobilisation (`AssetLib::writeVatReversal()`), du groupe de la TVA rendue sur l'autoconsommation
-	 * (`\financialYear\SelfConsumptionReversalLib::write()`) ou d'une saisie à la main, comme une déduction
-	 * opérée à tort (notice 3310-CA3-SD 2026, ligne 15). La liquidation les solde au débit du même compte
+	 * (`\financialYear\SelfConsumptionReversalLib::write()`), du rejet d'un règlement ou d'un avoir reçu (`SettlementLib::writeFlip()`)
+	 * ou d'une saisie à la main, comme une déduction opérée à tort (notice 3310-CA3-SD 2026, ligne 15). La liquidation les solde au débit du même compte
 	 * (article 1214-44 du règlement ANC n° 2014-03).
 	 *
 	 * Les crédits seuls : le débit de la liquidation est rattaché à la déclaration, que la recherche relit,
@@ -667,8 +731,8 @@ class RawLib {
 	}
 
 	/**
-	 * Les crédits du 44552 saisis à la main, sans sortie d'immobilisation ni autoconsommation. Pour une déduction
-	 * opérée à tort, la notice de la CA3 demande au cadre de la correspondance la nature de l'erreur, la
+	 * Les crédits du 44552 saisis à la main, sans sortie d'immobilisation, autoconsommation, règlement rejeté ni avoir.
+	 * Pour une déduction opérée à tort, la notice de la CA3 demande au cadre de la correspondance la nature de l'erreur, la
 	 * déclaration qu'elle entache et le calcul de la correction (notice 3310-CA3-SD 2026, ligne 15) ; celles des
 	 * déclarations annuelles ne demandent que la nature de l'erreur, dans une note annexe (notices 3517-S-SD 2025,
 	 * ligne 18, et 3517-AGR-SD 2025, ligne 14).
@@ -679,8 +743,37 @@ class RawLib {
 			->select(['id', 'date', 'accountNumber', 'accountLabel', 'description', 'amount'])
 			->where('NOT '.self::getVatReversalDisposalSql())
 			->where('NOT '.self::getVatReversalSelfConsumptionSql())
+			->where('NOT '.self::getVatReversalFlipSql())
 			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
+
+	}
+
+	/**
+	 * L'écriture désignée par `m1` est-elle la reprise d'un règlement rejeté ou d'un avoir (`SettlementLib::writeFlip()`) ?
+	 * Elle porte un taux, et rend le même montant au compte où la TVA attend.
+	 */
+	private static function getVatReversalFlipSql(): \Sql {
+
+		return new \journal\OperationModel()
+			->where('s1.hash = m1.hash AND s1.type != m1.type AND s1.amount = m1.amount AND m1.vatRate > 0')
+			->where('(s1.accountLabel LIKE "'.implode('%" OR s1.accountLabel LIKE "', PendingLib::WAITING_CLASSES).'%")')
+			->existsSql();
+
+	}
+
+	/** La reprise désignée par `m1` est-elle dans la pièce d'un avoir : le fournisseur au débit, sans paiement ? */
+	private static function getVatReversalCreditNoteSql(): \Sql {
+
+		$getLineSql = fn(array $classes, string $condition = 'TRUE') => new \journal\OperationModel()
+			->where('s1.hash = m1.hash AND '.$condition)
+			->where('(s1.accountLabel LIKE "'.implode('%" OR s1.accountLabel LIKE "', $classes).'%")')
+			->existsSql();
+
+		return new \Sql('('.
+			$getLineSql(\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASSES, 's1.type = "'.\journal\Operation::DEBIT.'"').
+			' AND NOT '.$getLineSql([...SettlementLib::PAYMENT_CLASSES, \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS]).
+		')');
 
 	}
 
@@ -738,9 +831,11 @@ class RawLib {
 	 *   (`vatReversalFromSheet()`) ;
 	 * - `selfConsumption` : le groupe de la TVA rendue sur l'autoconsommation, et au livre des recettes sa ligne
 	 *   (`vatReversalFromSelfConsumption()`) ;
+	 * - `rejection` : la TVA reprise au rejet d'un règlement (`SettlementLib::writeFlip()`) ;
+	 * - `creditNote` : la TVA qu'un avoir reçu après le paiement reprend, au 44552 aussi ;
 	 * - `entered` : les autres crédits du 44552 (`getVatReversalEntered()`).
 	 *
-	 * @return array{credit: list<array>, disposal: list<array>, selfConsumption: list<array>, entered: list<array>}
+	 * @return array{credit: list<array>, disposal: list<array>, selfConsumption: list<array>, rejection: list<array>, creditNote: list<array>, entered: list<array>}
 	 */
 	public static function getVatReversalDetail(\Search $search): array {
 
@@ -763,6 +858,15 @@ class RawLib {
 			->select($properties)
 			->where('NOT '.self::getVatReversalDisposalSql())
 			->where(self::getVatReversalSelfConsumptionSql())
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		$getFlips = fn(string $condition) => self::getVatReversalCredits($search)
+			->select($properties)
+			->where('NOT '.self::getVatReversalDisposalSql())
+			->where('NOT '.self::getVatReversalSelfConsumptionSql())
+			->where(self::getVatReversalFlipSql())
+			->where($condition.self::getVatReversalCreditNoteSql())
 			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
 
@@ -796,6 +900,8 @@ class RawLib {
 					'amount' => (float)$eSelfConsumptionReversal['amount'],
 				]),
 			),
+			'rejection' => $operationRows($getFlips('NOT ')),
+			'creditNote' => $operationRows($getFlips('')),
 			'entered' => $operationRows(self::getVatReversalEntered($search)),
 		];
 
@@ -831,7 +937,7 @@ class RawLib {
 		}
 
 		return [
-			'vatReversal' => self::getVatReversalTotal(['disposal' => $detail['disposal'], 'selfConsumption' => $detail['selfConsumption'], 'entered' => $detail['entered']]),
+			'vatReversal' => self::getVatReversalTotal(['disposal' => $detail['disposal'], 'selfConsumption' => $detail['selfConsumption'], 'rejection' => $detail['rejection'], 'creditNote' => $detail['creditNote'], 'entered' => $detail['entered']]),
 			'deductibleTaxCredits' => $credits,
 		];
 
@@ -898,11 +1004,11 @@ class RawLib {
 
 			$vatRate = (string)VatLib::getClosestVatRate($eStructure, $eOperation['vatRate']);
 
-			$byRate[$vatRate] = round(($byRate[$vatRate] ?? 0) + $eOperation['amount'], $precision);
+			$byRate[$vatRate] = ($byRate[$vatRate] ?? 0.0) + $eOperation['amount'];
 
 		}
 
-		return $byRate;
+		return self::roundByRate($byRate, $precision);
 
 	}
 
@@ -911,7 +1017,7 @@ class RawLib {
 	 *
 	 * @return array<string, float>
 	 */
-	public static function selfConsumptionTaxByRate(\Search $search, \structure\Structure $eStructure, int $precision): array {
+	public static function selfConsumptionTaxByRate(\Search $search, \structure\Structure $eStructure): array {
 
 		$cOperation = \journal\OperationLib::applySearch($search)
 			->select([
@@ -930,11 +1036,11 @@ class RawLib {
 			$vatRate = (string)VatLib::getClosestVatRate($eStructure, $eOperation['operation']['vatRate']);
 			$amount = ($eOperation['type'] === \journal\Operation::CREDIT ? 1 : -1) * $eOperation['amount'];
 
-			$byRate[$vatRate] = round(($byRate[$vatRate] ?? 0) + $amount, $precision);
+			$byRate[$vatRate] = ($byRate[$vatRate] ?? 0.0) + $amount;
 
 		}
 
-		return $byRate;
+		return self::roundByRate($byRate);
 
 	}
 
@@ -960,15 +1066,15 @@ class RawLib {
 	 *
 	 * @return array<string, float>
 	 */
-	public static function assetDisposalTaxByRate(\Search $search, \structure\Structure $eStructure, int $precision): array {
+	public static function assetDisposalTaxByRate(\Search $search, \structure\Structure $eStructure): array {
 
-		$byRate = self::getAssetTaxByRate($search, $eStructure, $precision, FALSE);
+		$byRate = self::getAssetTaxByRate($search, $eStructure, FALSE);
 
 		foreach(self::assetSettlementTaxByRate($search, $eStructure) as $vatRate => $tax) {
-			$byRate[$vatRate] = round(($byRate[$vatRate] ?? 0) + $tax, $precision);
+			$byRate[$vatRate] = ($byRate[$vatRate] ?? 0.0) + $tax;
 		}
 
-		return $byRate;
+		return self::roundByRate($byRate);
 
 	}
 
@@ -977,9 +1083,9 @@ class RawLib {
 	 *
 	 * @return array<string, float>
 	 */
-	public static function assetWithdrawalTaxByRate(\Search $search, \structure\Structure $eStructure, int $precision): array {
+	public static function assetWithdrawalTaxByRate(\Search $search, \structure\Structure $eStructure): array {
 
-		return self::getAssetTaxByRate($search, $eStructure, $precision, TRUE);
+		return self::getAssetTaxByRate($search, $eStructure, TRUE);
 
 	}
 
@@ -988,7 +1094,7 @@ class RawLib {
 	 *
 	 * @return array<string, float>
 	 */
-	private static function getAssetTaxByRate(\Search $search, \structure\Structure $eStructure, int $precision, bool $withdrawal): array {
+	private static function getAssetTaxByRate(\Search $search, \structure\Structure $eStructure, bool $withdrawal): array {
 
 		$cOperation = \journal\OperationLib::applySearch($search)
 			->select([
@@ -1016,11 +1122,11 @@ class RawLib {
 			$vatRate = (string)VatLib::getClosestVatRate($eStructure, $eOperation['operation']['vatRate']);
 			$amount = ($eOperation['type'] === \journal\Operation::CREDIT ? 1 : -1) * $eOperation['amount'];
 
-			$byRate[$vatRate] = round(($byRate[$vatRate] ?? 0) + $amount, $precision);
+			$byRate[$vatRate] = ($byRate[$vatRate] ?? 0.0) + $amount;
 
 		}
 
-		return $byRate;
+		return self::roundByRate($byRate);
 
 	}
 

@@ -3,7 +3,7 @@ namespace learning;
 
 /**
  * Les prochaines dates d'un réseau, toutes formations confondues, en page sœur de sa liste de
- * formations. L'équipe y lit chaque date avec ses comptes, son prix et ce qui lui reste à faire ; le
+ * formations. L'équipe y lit chaque date avec ses places et ce qui lui reste à faire, et l'ouvre sur ses inscrits ; le
  * membre qui n'est pas de l'équipe n'y lit que les dates des formations que le réseau lui ouvre,
  * avec le geste de la fiche, et jamais les comptes des autres inscrits.
  *
@@ -63,19 +63,18 @@ class DateUpcomingUi {
 
 	/**
 	 * La tuile du tableau de bord de l'équipe : les prochaines dates du réseau en un graphique, puis
-	 * les premières en liste, chacune avec ses inscrits, et les demandes qui attendent une
-	 * confirmation, que la liste des inscriptions montre (`DateEnrollmentLastUi::url()`). `$cDate` ne
-	 * porte que les premières dates, `$cDateChart` toutes, avec l'échelle de
-	 * `NetworkHomeLib::getChart()`. Sans date à venir, pas de tuile : une demande ne vise qu'une date
-	 * à venir. Planche « formations-compta-tableau-de-bord-reseau-piste-1 »
-	 * (« Plus visuel », piste B, retenue le 2026-12-02).
+	 * les premières en liste, chacune avec ses inscrits. Les demandes à confirmer n'y sont pas, « À
+	 * faire » les compte. `$cDate` ne porte que les premières dates, `$cDateChart` toutes, avec
+	 * l'échelle de `NetworkHomeLib::getChart()`. Sans date à venir, pas de tuile. Planche
+	 * « formations-compta-tableau-de-bord-reseau-piste-1 » (« Plus visuel », piste B, retenue le
+	 * 2026-12-02).
 	 *
 	 * `$wide` pose la tuile seule sur la largeur, sur l'accueil d'un encadrant : le chiffre et le
 	 * graphique à gauche, la liste à droite, l'un sous l'autre sous 768 px (`util-split`). Le graphique
 	 * n'y paraît qu'à partir de trois dates : en deçà, ses barres ne disent rien que la liste ne dise,
 	 * et la tuile garde la forme des autres, le chiffre en tête et la liste dessous (décidé le 2026-12-06).
 	 */
-	public function getDashboard(\structure\Structure $eStructure, \Collection $cDate, int $dates, int $requested, \Collection $cDateChart, array $chart, bool $wide = FALSE): string {
+	public function getDashboard(\structure\Structure $eStructure, \Collection $cDate, int $dates, \Collection $cDateChart, array $chart, bool $wide = FALSE): string {
 
 		if($dates === 0) {
 			return '';
@@ -103,10 +102,6 @@ class DateUpcomingUi {
 		}
 
 		$rows = '';
-
-		if($requested > 0) {
-			$rows .= \main\DesignUi::getRow('div', '<a href="'.DateEnrollmentLastUi::url($eStructure).'"><b>'.p("{value} demande d'inscription à confirmer", "{value} demandes d'inscription à confirmer", $requested).'</b></a>');
-		}
 
 		foreach($cDate as $eDate) {
 
@@ -143,23 +138,17 @@ class DateUpcomingUi {
 
 		$day = substr($eDate['startAt'], 0, 10);
 
-		$banner = match($day) {
-			\Clock::date() => s("Aujourd'hui"),
-			date('Y-m-d', strtotime(\Clock::date().' + 1 DAY')) => s("Demain"),
-			default => DateUi::getDayName($day)
-		};
-
 		$place = $eDate->getPlace();
 
 		// La feuille dit déjà le jour d'une date qui tient en un : seules ses heures la suivent.
 		$when = ($day === substr($eDate['endAt'], 0, 10)) ? self::getHours($eDate) : self::getWhenLine($eDate);
 
 		$h = '<h3 class="util-tile-title"><span class="util-icon util-icon-sm util-icon-round util-icon-muted">'.\Asset::icon(CourseUi::getType($eDate['course']['type'])[0][0]).'</span><a href="'.DateEnrollmentUi::urlList($eDate).'">'.encode($eDate['course']['name']).'</a></h3>';
-		$h .= '<p class="mb-1">'.$when.'</p>';
+		$h .= '<p class="util-tile-calendar-time mb-1">'.$when.'</p>';
 		$h .= '<p class="util-annotation mb-1">'.implode(' · ', array_filter([($place === NULL) ? '' : encode($place), self::getTaken($eDate), ...self::getMarks($eDate)])).'</p>';
 		$h .= '<a href="'.DateEnrollmentUi::urlList($eDate).'" class="btn btn-primary">'.\Asset::icon('people').' '.s("Voir les inscrits").'</a>';
 
-		return \main\DesignUi::getTileCalendar($banner, $day, $h);
+		return \main\DesignUi::getTileCalendar(DateUi::getDayBanner($day), $day, $h);
 
 	}
 
@@ -250,7 +239,7 @@ class DateUpcomingUi {
 		];
 
 		if($over) {
-			$parts[] = [$eDate['taken'] - $eDate['seats'], 'warning', ['data-dates-tip' => p("{value} inscrit au-delà des {seats} places", "{value} inscrits au-delà des {seats} places", $eDate['over'], ['seats' => $eDate['seats']])]];
+			$parts[] = [$eDate['taken'] - $eDate['seats'], 'warning', ['data-dates-tip' => p("{value} inscrit au-delà de {places}", "{value} inscrits au-delà de {places}", $eDate['over'], ['places' => p("{value} place", "{value} places", $eDate['seats'])])]];
 		}
 
 		return \main\DesignUi::getProgress($parts, max($eDate['seats'], $eDate['taken']), $over ? $eDate['seats'] : NULL, TRUE);
@@ -290,22 +279,25 @@ class DateUpcomingUi {
 	 * largeurs (décidé le 2026-12-03, le téléphone aligné sur le bureau le 2026-12-06). La formule des
 	 * inscrits suit la barre de la tuile (`getGauge()`), et la barre seule les dit dans les dernières
 	 * inscriptions (décidé le 2026-12-05). Une date sans plafond n'a pas de barre : sa formule reste
-	 * sur la ligne du jour. `$course`, la formation, ouvre la ligne, le jour à sa suite.
+	 * sur la ligne du jour, sauf au téléphone dans les dernières inscriptions, où les places ne se lisent
+	 * pas. `$start`, la formation ou la structure, ouvre la ligne, le jour à sa suite, et `$end`, l'état
+	 * d'une inscription, la ferme.
 	 */
-	public static function getDay(Date $eDate, string $course = ''): string {
+	public static function getDay(Date $eDate, string $start = '', string $end = ''): string {
 
 		$marks = self::getMarks($eDate);
 
 		$day = '<span class="util-annotation">'.\util\DateUi::textual($eDate['startAt'], \util\DateUi::DAY_MONTH).'</span>';
 
 		$h = '<div class="learning-dates-day">';
-			$h .= ($course === '') ? $day : '<span>'.$course.' '.$day.'</span>';
+			$h .= ($start === '') ? $day : '<span>'.$start.' '.$day.'</span>';
 			if($eDate['seats'] === NULL) {
-				$h .= '<span class="util-annotation">'.self::getTaken($eDate).'</span>';
+				$h .= '<span class="util-annotation util-table-stack-table-only">'.self::getTaken($eDate).'</span>';
 			}
 			if($marks !== []) {
 				$h .= '<span class="util-annotation">'.implode(' · ', $marks).'</span>';
 			}
+			$h .= $end;
 		$h .= '</div>';
 
 		return $h;
@@ -322,7 +314,7 @@ class DateUpcomingUi {
 			return p("{value} inscrit", "{value} inscrits", $eDate['taken']);
 		}
 
-		return p("{value} inscrit sur {seats} places", "{value} inscrits sur {seats} places", $eDate['taken'], ['seats' => $eDate['seats']]);
+		return p("{value} inscrit sur {places}", "{value} inscrits sur {places}", $eDate['taken'], ['places' => p("{value} place", "{value} places", $eDate['seats'])]);
 
 	}
 
@@ -339,7 +331,7 @@ class DateUpcomingUi {
 	 * Les formations mises en avant au Bureau, une carte par formation et une ligne par date, chacune
 	 * menant à la fiche, où l'inscription se fait.
 	 *
-	 * @param array $courses [id => ['name' => string, 'dates' => [['startAt' => string, 'endAt' => string]]]]
+	 * @param array $courses Les formations de `CourseLib::getForStructures()`
 	 */
 	public function getHighlightCards(array $courses): string {
 
@@ -352,16 +344,15 @@ class DateUpcomingUi {
 				$h .= '<div class="util-card learning-highlight-course">';
 					$h .= '<h4>'.encode($course['name']).'</h4>';
 
-					foreach($course['dates'] as $date) {
+					foreach($course['dates'] as $sequences) {
 
-						$day = substr($date['startAt'], 0, 10);
+						$eDate = new Date([
+							'cDateSequence' => new \Collection(array_map(fn(array $sequence) => new DateSequence($sequence), $sequences))
+						]);
 
 						$h .= '<div class="learning-highlight-date">';
-							$h .= \util\DateUi::calendar($day);
-							$h .= '<span>'.s("{day}, {hours}", [
-								'day' => DateUi::getDayName($day),
-								'hours' => \main\TrainingUi::getHours(substr($date['startAt'], 11, 5), substr($date['endAt'], 11, 5)),
-							]).'</span>';
+							$h .= \util\DateUi::calendar($eDate->getDays()[0]);
+							$h .= '<span>'.\main\TrainingUi::getDateSchedule($eDate).'</span>';
 							$h .= '<a href="'.$url.'" class="btn btn-sm btn-outline-primary">'.s("S'inscrire").'</a>';
 						$h .= '</div>';
 
@@ -388,13 +379,15 @@ class DateUpcomingUi {
 	 *
 	 * `$for` dit la page qui la pose. Sur l'accueil, le visuel se pose à côté du titre, comme en tête de
 	 * la page publique d'une date ; au catalogue, bord à bord au-dessus. Sur la page d'un réseau, il est
-	 * bord à bord à partir de 768 px et à côté du titre en dessous, comme sur l'accueil ; l'un et l'autre
-	 * portent la marque du type, seul endroit de la carte qui dit visio ou présentiel. Ce que VIVEA
-	 * prend en charge se lit sous le titre
+	 * bord à bord à partir de 768 px et à côté du titre en dessous, comme sur l'accueil. La marque du type, seul
+	 * endroit de la carte qui dit visio ou présentiel, se pose sur le visuel, et sous le titre quand il n'est plus
+	 * qu'une vignette (`learning.css`). Ce que VIVEA prend en charge se lit sous le titre
 	 * (`viveaFree`, `viveaFunded`, `CourseLib::getDatedByCommunity()`), sauf sans `$withVivea`, quand
 	 * le prix de `$summary` le dit déjà (`DatePublicUi::isListPricesVivea()`).
 	 *
-	 * `$dateAction` rend le geste d'une date, à droite de son jour ; à défaut, le lien d'inscription de
+	 * Les dates s'écrivent en rangs (`DateUi::getRows()`). Sur la page d'un réseau, seule à montrer une
+	 * date qui n'inscrit plus et à lire la ligne de la personne, le jour mène à la date tant qu'elle y a
+	 * un geste. `$dateAction` rend le geste d'une date ; à défaut, le lien d'inscription de
 	 * l'accueil (`\main\TrainingUi::getEnroll()`). `$summary` se pose sous le titre, avant les
 	 * objectifs : le prix et la réservation de la page d'un réseau (`DatePublicUi::getListSummary()`).
 	 *
@@ -420,7 +413,7 @@ class DateUpcomingUi {
 			$h .= match($for) {
 				self::FOR_HOME => '<div class="learning-fiche-head">'.CourseUi::getCover($eCourse, 'learning-cover-lg').'<div>'.$title.'</div></div>',
 				self::FOR_CATALOG => '<div class="util-card-bleed">'.CourseUi::getCover($eCourse, 'learning-cover-lg').'</div>'.$title,
-				self::FOR_NETWORK => '<div class="learning-highlight-head">'.CourseUi::getCover($eCourse, 'learning-cover-lg', CourseUi::getCardBadges($eCourse, withAuthor: FALSE)).'<div>'.$title.($withVivea ? self::getHighlightVivea($eCourse) : '').'</div></div>'
+				self::FOR_NETWORK => '<div class="learning-highlight-head">'.CourseUi::getCover($eCourse, 'learning-cover-lg').'<div>'.$title.self::getHighlightMark($eCourse).($withVivea ? self::getHighlightVivea($eCourse) : '').'</div></div>'
 			};
 
 			$h .= $summary;
@@ -431,20 +424,18 @@ class DateUpcomingUi {
 
 				$h .= '<div class="learning-highlight-dates">';
 
-					foreach($eCourse['cDate'] as $eDate) {
+					[$common, $rows] = DateUi::getRows(
+						$eCourse['cDate'],
+						$dateAction ?? fn(Date $eDate): string => \main\TrainingUi::getEnroll($eCommunity, $eDate, 'btn btn-sm btn-outline-terracota'),
+						fn(Date $eDate): array => (
+							$for === self::FOR_NETWORK and
+							$eDate['course']->isExternal() === FALSE and
+							$eDate->isClosedToUser() === FALSE
+						) ? ['href' => $dateUrl($eDate)] : [],
+						withEnrollment: ($for === self::FOR_NETWORK)
+					);
 
-						$date = substr($eDate['startAt'], 0, 10);
-
-						$h .= '<div class="learning-highlight-date">';
-							$h .= \util\DateUi::calendar($date);
-							$h .= '<span class="learning-highlight-schedule">';
-								$h .= '<span>'.self::getHighlightDays($eDate).'</span>';
-								$h .= '<span>'.\main\TrainingUi::getHours(substr($eDate['startAt'], 11, 5), substr($eDate['endAt'], 11, 5)).'</span>';
-							$h .= '</span>';
-							$h .= ($dateAction === NULL) ? \main\TrainingUi::getEnroll($eCommunity, $eDate, 'btn btn-sm btn-outline-terracota') : $dateAction($eDate);
-						$h .= '</div>';
-
-					}
+					$h .= $common.implode('', $rows);
 
 				$h .= '</div>';
 
@@ -462,22 +453,12 @@ class DateUpcomingUi {
 
 	}
 
-	/**
-	 * « Lundi », « Lundi et mardi » ou « Du lundi au jeudi » : les jours d'une date sur sa carte, à
-	 * côté du calendrier qui ne montre que le premier, comme `DateUi::getCommitmentLine()` les écrit.
-	 */
-	private static function getHighlightDays(Date $eDate): string {
+	/** La marque du type, dans le flux de la carte (`wrap`) : c'est la feuille de style qui la pose sur le visuel. */
+	private static function getHighlightMark(Course $eCourse): string {
 
-		$days = $eDate->getDays();
+		$badges = CourseUi::getCardBadges($eCourse, withAuthor: FALSE, wrap: TRUE);
 
-		$from = DateUi::getDayName($days[0]);
-		$to = mb_strtolower(DateUi::getDayName($days[count($days) - 1]));
-
-		return match(count($days)) {
-			1 => $from,
-			2 => s("{from} et {to}", ['from' => $from, 'to' => $to]),
-			default => s("Du {from} au {to}", ['from' => mb_strtolower($from), 'to' => $to]),
-		};
+		return ($badges === '') ? '' : '<div class="learning-highlight-mark">'.$badges.'</div>';
 
 	}
 
@@ -500,17 +481,15 @@ class DateUpcomingUi {
 	}
 
 	/**
-	 * Le tableau de l'équipe : une colonne par compte, que les inscriptions sur le site de l'organisme
-	 * laissent en tiret, n'en sachant rien. Il se replie par palier : sous 1200 px la date passe sous
-	 * le nom.
+	 * Les dates de l'équipe : le jour, la formation avec ses horaires et son lieu, ce qui attend une réponse, puis les
+	 * places prises, une demande à confirmer en occupant une (`Date::isFull()`). Chaque date est un rang qui mène à ses
+	 * inscrits, à toutes les largeurs (décidé le 2026-12-25, à la place de la date dans l'éditeur, retenue le
+	 * 2026-11-08) : c'est là que l'équipe répond aux demandes. Le prix se lit et se règle dans l'éditeur. Une inscription
+	 * sur le site de l'organisme n'a pas de compte, l'équipe n'en sachant rien.
 	 *
-	 * Sous 768 px, chaque date est un rang qui ouvre la date dans l'édition de sa formation, comme le
-	 * nom au bureau. La date en est le titre, avec ses places prises sur ses places, une demande à
-	 * confirmer occupant une place (`Date::isFull()`) ; dessous, la formation, le prix et le seul état
-	 * qui fait agir. En tête, les chiffres des états (`DateLib::countByState()`, `$states`), dont
-	 * `$state` dit celui qui réduit la liste, et `$datesByMonth` ce qu'il en garde chaque mois. Le
-	 * bureau ne montre pas les chiffres : l'état n'y réduit rien, et une date ou un mois qu'il écarte
-	 * ne quitte que le téléphone.
+	 * Au téléphone, les chiffres des états en tête (`DateLib::countByState()`, `$states`) réduisent la liste à l'un
+	 * d'eux, `$state`, et `$datesByMonth` dit ce qu'il en garde chaque mois. Le bureau ne montre pas les chiffres :
+	 * l'état n'y réduit rien, et une date ou un mois qu'il écarte ne quitte que le téléphone.
 	 */
 	public function getTeamList(\structure\Structure $eStructure, \Collection $ccDate, array $datesByMonth, array $states, ?string $state): string {
 
@@ -523,73 +502,17 @@ class DateUpcomingUi {
 		], $state, fn(?string $option) => $urlList.($option === NULL ? '' : '?state='.$option));
 
 		if($ccDate->empty()) {
-			return $h.self::getEmpty(s("Les dates se posent sur une formation en présentiel ou en visio."));
+			return $h.self::getEmpty(s("Ajoutez une date à une formation en présentiel ou en visio."));
 		}
 
-		$none = \util\TextUi::none();
-
-		$h .= '<div class="util-table util-table-even util-table-hover util-table-stack util-table-stack-compact util-list-cards learning-table-dates">';
-
-			$h .= '<div class="util-table-head util-table-groups hide-xs-down">';
-				$h .= '<div class="hide-lg-down"></div>';
-				$h .= '<div></div>';
-				$h .= '<div class="hide-sm-down"></div>';
-				$h .= '<div class="learning-table-dates-enrollments util-table-veil">'.s("Inscriptions").'</div>';
-				$h .= '<div></div>';
-			$h .= '</div>';
-
-			$h .= '<div class="util-table-head">';
-				$h .= '<div class="hide-lg-down">'.s("Date").'</div>';
-				$h .= '<div>'.s("Formation").'</div>';
-				$h .= '<div class="text-end hide-sm-down">'.s("Places").'</div>';
-				$h .= '<div class="text-end util-table-veil hide-xs-down">'.s("Confirmées").'</div>';
-				$h .= '<div class="text-end util-table-veil hide-xs-down">'.s("À confirmer").'</div>';
-				$h .= '<div class="text-end util-table-veil hide-sm-down">'.s("En attente").'</div>';
-				$h .= '<div class="text-end hide-xs-down">'.s("Prix (€)").'</div>';
-			$h .= '</div>';
+		$h .= '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-list-cards learning-table-dates">';
 
 			foreach($ccDate as $month => $cDate) {
 
-				$h .= self::getMonth($month, $datesByMonth[$month]);
+				$h .= self::getMonth($month, $datesByMonth[$month], filtered: $state !== NULL);
 
 				foreach($cDate as $eDate) {
-
-					$eCourse = $eDate['course'];
-					$external = $eCourse->isExternal();
-					$url = CourseUi::urlEdition($eCourse).'?tab=dates&origin=dates#learning-date-deck-'.$eDate['id'];
-					$hidden = ($state !== NULL and $eDate->isInState($state) === FALSE);
-
-					$h .= '<div class="util-table-row util-table-row-open'.($hidden ? ' hide-sm-down' : '').'">';
-
-						$h .= '<div class="learning-dates-when">'.self::getWhen($eDate, numeric: TRUE, inline: TRUE).'</div>';
-
-						$h .= '<div class="learning-dates-course">';
-							$marks = '<span class="learning-dates-course-type">'.CourseUi::getDraftBadge($eCourse).self::getTypePicto($eDate).'</span>';
-							$h .= '<a href="'.$url.'" class="learning-dates-course-name">'.CourseUi::getNameWithMarks($eCourse, $marks).'</a>';
-							$place = self::getPlace($eDate);
-							if($place !== '') {
-								$h .= '<div class="learning-dates-course-place">'.$place.'</div>';
-							}
-							// La date sous le nom de 768 à 1199 px, jumelle de sa colonne : la grille du bureau ne
-							// fait pas passer une cellule sous sa voisine, et le rang du téléphone la reprend en titre.
-							$h .= '<div class="util-annotation hide-xl-up hide-sm-down">'.self::getWhenLine($eDate, numeric: TRUE).'</div>';
-						$h .= '</div>';
-
-						$h .= '<div class="text-end hide-sm-down">'.$eDate['seats'].'</div>';
-						$h .= '<div class="text-end util-table-veil hide-sm-down">'.($external ? $none : $eDate['confirmed']).'</div>';
-						$h .= '<div class="text-end util-table-veil hide-sm-down">'.($external ? $none : $eDate['requested']).'</div>';
-						$h .= '<div class="text-end util-table-veil hide-sm-down">'.($external ? $none : $eDate['waiting']).'</div>';
-						// L'état et le chevron, que le bureau masque, passent avant le prix : la dernière cellule
-						// visible du rang reçoit seule le retrait de bord de reboot.css (:last-child).
-						$h .= self::getTeamState($eDate, $external);
-						// Les places prises sur les places et le chevron du rang, sans jumeau : au bureau, les
-						// comptes ont leurs colonnes et le nom ouvre la même date, et le CSS ne compose pas une
-						// fraction de deux cellules ni ne tire d'un lien de cellule celui qui couvre le rang.
-						$h .= '<div class="util-table-stack-action hide-md-up"><a href="'.$url.'">'.self::getTeamFill($eDate, $external).\Asset::icon('chevron-right').'</a></div>';
-						$h .= '<div class="text-end learning-dates-price">'.self::getPrice($eDate).'</div>';
-
-					$h .= '</div>';
-
+					$h .= self::getTeamRow($eDate, $state !== NULL and $eDate->isInState($state) === FALSE);
 				}
 
 			}
@@ -597,6 +520,54 @@ class DateUpcomingUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	private static function getTeamRow(Date $eDate, bool $hidden): string {
+
+		$eCourse = $eDate['course'];
+
+		$h = '<a href="'.DateEnrollmentUi::urlList($eDate).'" class="util-table-row util-table-stack-lead learning-dates-row'.($hidden ? ' hide-sm-down' : '').'">';
+
+			$h .= '<div class="util-table-stack-lead-cell">'.\util\DateUi::calendarWeekday(substr($eDate['startAt'], 0, 10)).'</div>';
+
+			$h .= '<div>';
+				$h .= '<b>'.encode($eCourse['name']).'</b> '.CourseUi::getDraftBadge($eCourse);
+				$h .= '<div class="util-annotation">'.implode(' · ', self::getTeamFacts($eDate)).'</div>';
+			$h .= '</div>';
+
+			$h .= '<div class="learning-dates-state">'.self::getTeamState($eDate).'</div>';
+			$h .= '<div class="learning-dates-places">'.self::getTeamPlaces($eDate).'</div>';
+
+		$h .= '</a>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les horaires et le lieu d'une date d'un jour, ou le dernier jour et le lieu d'une date de plusieurs. Le premier
+	 * jour ouvre le rang, sous le titre de son mois : le dernier ne dit le sien que s'il en change.
+	 */
+	private static function getTeamFacts(Date $eDate): array {
+
+		$start = substr($eDate['startAt'], 0, 10);
+		$end = substr($eDate['endAt'], 0, 10);
+
+		if($start === $end) {
+			return DateUi::getLines($eDate);
+		}
+
+		$day = (substr($start, 0, 7) === substr($end, 0, 7)) ? (int)substr($end, 8, 2) : \util\DateUi::textual($end, \util\DateUi::DAY_MONTH);
+		$facts = [s("Jusqu'au {value}", mb_strtolower(DateUi::getDayName($end)).' '.$day)];
+
+		$where = DateUi::getWhere($eDate);
+
+		if($where !== NULL) {
+			$facts[] = $where;
+		}
+
+		return $facts;
 
 	}
 
@@ -612,15 +583,15 @@ class DateUpcomingUi {
 		if($joinableUnverified) {
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<p>'.s("Vérifiez votre adresse e-mail {email} pour rejoindre les encadrants de {network}.", ['email' => '<b>'.encode($eUser['email']).'</b>', 'network' => encode($eStructure['name'])]).'</p>';
-				$h .= '<a data-ajax="/user/verify:doSend" class="btn btn-outline-primary">'.s("Recevoir le mail de confirmation").'</a>';
+				$h .= '<p>'.s("Vérifiez votre adresse e-mail {email} pour rejoindre les encadrants du réseau {network}.", ['email' => '<b>'.encode($eUser['email']).'</b>', 'network' => encode($eStructure['name'])]).'</p>';
+				$h .= '<a data-ajax="/user/verify:doSend" class="btn btn-outline-primary">'.s("Recevoir l'e-mail de confirmation").'</a>';
 			$h .= '</div>';
 
 		} else if($joinable) {
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<p>'.s("Votre adresse e-mail est vérifiée.").'</p>';
-				$h .= '<a data-ajax="/learning/supervisor:doJoin" post-structure="'.$eStructure['id'].'" class="btn btn-primary" data-waiter>'.s("Rejoindre les encadrants de {value}", encode($eStructure['name'])).'</a>';
+				$h .= '<p>'.s("Votre adresse e-mail est vérifiée, et le réseau l'a ajoutée à ses encadrants.").'</p>';
+				$h .= '<a data-ajax="/learning/supervisor:doJoin" post-structure="'.$eStructure['id'].'" class="btn btn-primary" data-waiter>'.s("Rejoindre les encadrants du réseau {value}", encode($eStructure['name'])).'</a>';
 			$h .= '</div>';
 
 		}
@@ -669,7 +640,7 @@ class DateUpcomingUi {
 	public function getRunList(\Collection $ccDate): string {
 
 		if($ccDate->empty()) {
-			return self::getEmpty(s("Les formations du réseau n'ont pas de date à venir."));
+			return self::getEmpty('');
 		}
 
 		$mixed = FALSE;
@@ -746,7 +717,7 @@ class DateUpcomingUi {
 	public function getClosingTitle(\structure\Structure $eStructure, int $dates): string {
 
 		return \main\DesignUi::getPageHeader(
-			s("Formations qui attendent leurs certificats VIVEA").self::getCounter($dates),
+			s("Dates dont les certificats VIVEA restent à envoyer").self::getCounter($dates),
 			back: self::url($eStructure),
 			backLabel: s("Dates")
 		);
@@ -763,7 +734,7 @@ class DateUpcomingUi {
 	public function getClosingList(\Collection $cDateReady, \Collection $ccDateMonth): string {
 
 		if($cDateReady->empty() and $ccDateMonth->empty()) {
-			return \main\DesignUi::getBlockEmpty(s("Aucune formation n'attend ses certificats VIVEA"));
+			return \main\DesignUi::getBlockEmpty(s("Aucun certificat VIVEA à envoyer"));
 		}
 
 		$h = '<div class="util-table util-table-even util-table-hover learning-table-dates-member learning-table-dates-closing">';
@@ -877,7 +848,7 @@ class DateUpcomingUi {
 						$h .= '<div class="hide-xs-down">'.self::getWhen($eDate).'</div>';
 
 						$h .= '<div>';
-							$h .= '<a href="'.($readable ? CourseUi::url($eCourse) : DatePublicUi::urlDate($eCommunity, $eDate)).'"><b>'.encode($eCourse['name']).'</b></a>';
+							$h .= '<a href="'.(($readable or $eCourse['supervised']) ? CourseUi::url($eCourse) : DatePublicUi::urlDate($eCommunity, $eDate)).'"><b>'.encode($eCourse['name']).'</b></a>';
 							$h .= '<div>';
 								$h .= self::getTypePicto($eDate).' ';
 								$h .= self::getPlace($eDate);
@@ -901,16 +872,21 @@ class DateUpcomingUi {
 
 	/**
 	 * Le geste de la fiche (`DateEnrollmentUi::getFicheAction()`) quand le membre a déjà sa ligne,
-	 * dont l'état prime sur une pause posée depuis. Une date close ou en pause le dit à la place du
-	 * geste : la fiche le dit par ses chiffres (`DateUi::getPublicFigures()`), une ligne de cette page n'en a
-	 * pas. Puis le geste de la fiche quand le membre la lit ou que l'inscription se fait chez
-	 * l'organisme. Sinon, comme la carte de sa page Formations, la page publique de la date, où il
-	 * s'inscrit : la fiche d'une formation datée ne se lit qu'une fois confirmé (`Course::canRead()`).
+	 * dont l'état prime sur une pause posée depuis. « Vous encadrez » sur une formation que le compte
+	 * encadre sans le rôle d'encadrement du réseau, qui a sa propre liste (`supervised`,
+	 * `StaffLib::fillSupervised()`). Une date close ou en pause le dit à la place du geste. Puis le
+	 * geste de la fiche quand le membre la lit ou que l'inscription se fait chez l'organisme. Sinon,
+	 * comme la carte de sa page Formations, la page publique de la date, où il s'inscrit : la fiche d'une
+	 * formation datée ne se lit qu'une fois confirmé (`Course::canRead()`).
 	 */
 	private static function getMemberAction(DateEnrollmentUi $ui, \structure\Community $eCommunity, Date $eDate, bool $readable): string {
 
 		if($eDate['eDateEnrollment']->isOpen()) {
-			return $ui->getFicheAction($eDate);
+			return $ui->getFicheAction($eDate).DateEnrollmentUi::getFicheNotes($eDate['eDateEnrollment']);
+		}
+
+		if($eDate['course']['supervised']) {
+			return '<span class="color-muted">'.s("Vous encadrez").'</span>';
 		}
 
 		if($eDate->isEnrollmentEnded()) {
@@ -925,20 +901,14 @@ class DateUpcomingUi {
 			$eDate['course']->isExternal() or
 			$readable
 		) {
-			return $ui->getFicheAction($eDate);
+			return $ui->getFicheAction($eDate, 'btn-outline-primary');
 		}
 
 		if($eDate->isComplete()) {
 			return '';
 		}
 
-		$url = DatePublicUi::urlDate($eCommunity, $eDate);
-
-		if($eDate->isWaitingForNew()) {
-			return '<a href="'.$url.'" class="btn btn-outline-primary">'.\Asset::icon('hourglass-split').' '.s("Liste d'attente").'</a>';
-		}
-
-		return '<a href="'.$url.'" class="btn btn-outline-primary">'.\Asset::icon('person-plus').' '.s("S'inscrire").'</a>';
+		return DateEnrollmentUi::getEnrollButton($eDate, DatePublicUi::urlDate($eCommunity, $eDate), 'btn-outline-primary');
 
 	}
 
@@ -947,16 +917,15 @@ class DateUpcomingUi {
 	}
 
 	/**
-	 * L'intitulé du mois, et chez l'équipe, au téléphone, le nombre de ses dates : le tableau du
-	 * bureau les montre d'un coup d'œil. Un mois dont l'état choisi n'en garde aucune quitte le téléphone.
+	 * L'intitulé du mois, et chez l'équipe le nombre de ses dates. L'état choisi (`$filtered`) ne réduit que le
+	 * téléphone : le nombre de dates qu'il garde n'y est juste que là, et un mois dont il n'en garde aucune le quitte.
 	 */
-	private static function getMonth(string $month, ?int $count = NULL): string {
+	private static function getMonth(string $month, ?int $count = NULL, bool $filtered = FALSE): string {
 
 		$h = '<div class="util-table-title'.($count === 0 ? ' hide-sm-down' : '').'">';
 			$h .= ucfirst(\util\DateUi::textual($month.'-01', \util\DateUi::MONTH_YEAR));
 			if($count !== NULL) {
-				// Sans jumeau : au bureau, les rangs du mois se comptent d'un coup d'œil, et le CSS ne compte pas.
-				$h .= ' '.\main\DesignUi::getCounter($count, class: 'hide-md-up');
+				$h .= ' '.\main\DesignUi::getCounter($count, class: $filtered ? 'hide-md-up' : '');
 			}
 		$h .= '</div>';
 
@@ -965,98 +934,61 @@ class DateUpcomingUi {
 	}
 
 	/**
-	 * L'état qui fait agir sur une date de l'équipe, au téléphone, où ses colonnes sont parties : les
-	 * demandes à confirmer, puis la liste d'attente, en badge quand rien n'est à confirmer, écrite à
-	 * côté sinon.
+	 * Ce qui attend une réponse sur une date de l'équipe : les demandes à confirmer, puis la liste d'attente. La pause
+	 * s'y ajoute, une pause oubliée faisant perdre des inscrits ; aucun autre état ne se dit, il ne demande rien.
 	 */
-	private static function getTeamState(Date $eDate, bool $external): string {
+	private static function getTeamState(Date $eDate): string {
 
-		if($external or ($eDate['requested'] === 0 and $eDate['waiting'] === 0)) {
-			return '';
-		}
+		$h = '';
 
-		$waiting = s("{value} en liste d'attente", $eDate['waiting']);
-
-		// Sans jumeau : au bureau, les colonnes portent ces comptes, et le CSS n'en compose pas une phrase.
-		$h = '<div class="learning-dates-state hide-md-up">';
+		if($eDate['course']->isExternal() === FALSE) {
 
 			if($eDate['requested'] > 0) {
-				$h .= '<span class="badge badge-info">'.s("{value} à confirmer", $eDate['requested']).'</span>';
-				if($eDate['waiting'] > 0) {
-					$h .= ' · '.$waiting;
-				}
-			} else {
-				$h .= '<span class="badge badge-info badge-outline">'.$waiting.'</span>';
+				$h .= '<span class="badge badge-warning badge-dot">'.s("{value} à confirmer", $eDate['requested']).'</span>';
 			}
 
-		$h .= '</div>';
+			if($eDate['waiting'] > 0) {
+				$h .= '<span class="badge badge-neutral badge-dot">'.s("{value} en attente", $eDate['waiting']).'</span>';
+			}
+
+		}
+
+		if($eDate->getEnrollmentState() === 'paused') {
+			$h .= DateEnrollmentUi::getDateState($eDate);
+		}
 
 		return $h;
 
 	}
 
 	/**
-	 * Les places prises sur les places d'une date de l'équipe, au bout de son rang au téléphone, ou
-	 * le nombre d'inscrits d'une date sans limite qui en a.
+	 * Les places prises d'une date de l'équipe, sur leur barre au bureau (`getFill()`), ou le nombre d'inscrits d'une
+	 * date sans plafond.
 	 */
-	private static function getTeamFill(Date $eDate, bool $external): string {
+	private static function getTeamPlaces(Date $eDate): string {
 
-		if($external) {
+		if($eDate['course']->isExternal()) {
 			return '';
 		}
 
-		if($eDate['seats'] !== NULL) {
-			return '<strong>'.p("{taken}/{value} place", "{taken}/{value} places", $eDate['seats'], ['taken' => $eDate['taken']]).'</strong> ';
+		if($eDate['seats'] === NULL) {
+			return self::getTaken($eDate);
 		}
 
-		if($eDate['taken'] > 0) {
-			return '<strong>'.p("{value} inscrit", "{value} inscrits", $eDate['taken']).'</strong> ';
-		}
-
-		return '';
+		return s("{value} sur {seats}", ['value' => $eDate['taken'], 'seats' => $eDate['seats']]).'<div class="hide-sm-down">'.self::getFill($eDate).'</div>';
 
 	}
 
 	/**
 	 * Le jour, et dessous les horaires de l'unique séance, ou le nombre de séances quand elles
-	 * n'ont pas toutes les mêmes heures : la fiche les détaille. `$inline` les fait suivre le jour
-	 * sur sa ligne au téléphone.
+	 * n'ont pas toutes les mêmes heures : la fiche les détaille.
 	 */
-	private static function getWhen(Date $eDate, bool $numeric = FALSE, bool $inline = FALSE): string {
-		return self::getDays($eDate, $numeric).'<div class="util-annotation'.($inline ? ' util-annotation-inline-sm-down' : '').' learning-dates-hours">'.self::getHours($eDate).'</div>';
+	private static function getWhen(Date $eDate): string {
+		return DateUi::getDays($eDate, withYear: FALSE).'<div class="util-annotation">'.self::getHours($eDate).'</div>';
 	}
 
-	private static function getWhenLine(Date $eDate, bool $numeric = FALSE): string {
-		return self::getDays($eDate, $numeric).' · '.self::getHours($eDate);
-	}
-
-	/**
-	 * Le tableau de l'équipe écrit le jour en chiffres (« mardi 17/11 », décidé le 2026-11-05) sous
-	 * l'intitulé du mois, qui le dit déjà en toutes lettres. L'année ne paraît que pour une date à
-	 * cheval sur deux années.
-	 */
-	private static function getDays(Date $eDate, bool $numeric): string {
-
-		if($numeric === FALSE) {
-			return DateUi::getDays($eDate, withYear: FALSE);
-		}
-
-		$start = substr($eDate['startAt'], 0, 10);
-		$end = substr($eDate['endAt'], 0, 10);
-
-		$format = (substr($start, 0, 4) === substr($end, 0, 4)) ? \util\DateUi::DAY_MONTH : \util\DateUi::DATE;
-
-		$from = mb_strtolower(DateUi::getDayName($start)).' '.\util\DateUi::numeric($start, $format);
-
-		if($start === $end) {
-			return $from;
-		}
-
-		return s("Du {from} au {to}", [
-			'from' => $from,
-			'to' => mb_strtolower(DateUi::getDayName($end)).' '.\util\DateUi::numeric($end, $format)
-		]);
-
+	private static function getWhenLine(Date $eDate): string {
+		return DateUi::getDays($eDate, withYear: FALSE).' · '.self::getHours($eDate);
 	}
 
 	private static function getHours(Date $eDate): string {
@@ -1087,57 +1019,6 @@ class DateUpcomingUi {
 		$place = $eDate->getPlace();
 
 		return ($place === NULL) ? '' : '<span class="util-annotation">'.encode($place).'</span>';
-
-	}
-
-	/**
-	 * Le prix pour les autres publics, et dessous celui du public financé quand la date ou sa
-	 * formation en porte un. L'unité est dans le titre de la colonne, et suit le montant au téléphone (learning.css).
-	 * Une formation soumise à abonnement le dit sur la même ligne, gratuite ou non. Sous 576 px,
-	 * la mention part, la page de la date la disant, et le point qui la sépare du prix financé part avec elle.
-	 */
-	private static function getPrice(Date $eDate): string {
-
-		$funded = NULL;
-
-		if($eDate->isFree()) {
-
-			$h = CourseUi::getFreeLabel($eDate);
-
-		} else {
-
-			$price = $eDate->getPrice();
-			$priceFunded = $eDate->getPriceFunded();
-
-			$h = ($price === NULL) ? \util\TextUi::none() : self::getAmount($price);
-
-			if($priceFunded !== NULL) {
-				$funded = s("{value} si financé", self::getAmount($priceFunded));
-			}
-
-		}
-
-		$reserved = $eDate['course']->hasSubscriptionCheck();
-
-		if($funded !== NULL and $reserved) {
-			$h .= '<div class="util-annotation util-annotation-inline-sm-down">'.$funded.'<span class="hide-xs-down"> · '.\util\TextUi::nonBreaking(CourseUi::getReservedLabel($eDate['course'])).'</span></div>';
-		} else if($funded !== NULL) {
-			$h .= '<div class="util-annotation util-annotation-inline-sm-down">'.$funded.'</div>';
-		} else if($reserved) {
-			$h .= '<div class="util-annotation util-annotation-inline-sm-down hide-xs-down">'.CourseUi::getReservedLabel($eDate['course']).'</div>';
-		}
-
-		return $h;
-
-	}
-
-	private static function getAmount(float $amount): string {
-
-		if($amount === 0.0) {
-			return s("Gratuit");
-		}
-
-		return '<span class="learning-dates-amount">'.\util\TextUi::number($amount).'</span>';
 
 	}
 

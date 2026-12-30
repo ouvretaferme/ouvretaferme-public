@@ -290,11 +290,13 @@ class HarvestPlantLib {
 	}
 
 	/**
-	 * Un temps s'écrit sur une récolte : le jour qu'une saisie laisse sans quantité (`$dayAfter`) refuse le sien.
+	 * Un temps s'écrit sur une récolte : le jour qu'une saisie laisse sans quantité (`$dayAfter`) refuse le sien. Le
+	 * jour se lit à la précision du partage du temps (`TaskLib::fillHarvestDates()`) : jugé plus finement, un jour
+	 * passerait ici, s'écrirait, puis ferait refuser le temps une fois la récolte en base.
 	 */
 	public static function checkTime(\Collection $cTimesheet, float $dayAfter): void {
 
-		if($cTimesheet->notEmpty() and round($dayAfter, 2) <= 0.0) {
+		if($cTimesheet->notEmpty() and round($dayAfter, \series\TaskLib::HARVEST_PRECISION) <= 0.0) {
 			\series\Timesheet::fail('time.harvestless');
 		}
 
@@ -565,8 +567,8 @@ class HarvestPlantLib {
 	 * séries qui reçoivent (`getSharesAfterMore()`), dans l'unité du pavé quelle que soit la leur, ou part hors série
 	 * quand l'espèce n'en a pas. Les caisses se convertissent en kilos avant le partage (retour 23), et le stock de la
 	 * saisie détaillée (retour 27) reçoit la quantité. Le temps de la case Mon temps de travail, ou celui de chaque
-	 * personne, s'écrit ensuite sur les récoltes du jour qu'elle laisse (`writeTime()`), et ses méthodes s'y ajoutent
-	 * (`writeMethods()`).
+	 * personne, s'écrit ensuite sur les récoltes du jour qu'elle laisse, et ses méthodes s'y ajoutent
+	 * (`writeWithTime()`).
 	 *
 	 * Les Récoltes (`harvestWeek:doHarvestSpecies`) et « + Récolté » (`doHarvestCreate` de la Semaine, du Jour et de
 	 * l'Année) écrivent par là.
@@ -604,18 +606,22 @@ class HarvestPlantLib {
 
 			$fw->validate();
 
-			// Les caisses partent telles quelles : `writeOutside()` les convertit lui-même
-			if($more !== 0.0 or $cTimesheet->empty()) {
-
-				HarvestWeekLib::writeOutside($eStructure, $ePlant, $days, [
-					'date' => $date,
-					'harvestMore' => $input['harvestMore'] ?? NULL,
-					'harvestUnit' => $unit,
-				] + $inputMore);
-
-			}
-
 			$cultivations = NULL;
+
+			// Les caisses partent telles quelles : `writeOutside()` les convertit lui-même
+			$write = function() use($eStructure, $ePlant, $days, $date, $unit, $input, $inputMore, $more, $cTimesheet) {
+
+				if($more !== 0.0 or $cTimesheet->empty()) {
+
+					HarvestWeekLib::writeOutside($eStructure, $ePlant, $days, [
+						'date' => $date,
+						'harvestMore' => $input['harvestMore'] ?? NULL,
+						'harvestUnit' => $unit,
+					] + $inputMore);
+
+				}
+
+			};
 
 		} else {
 
@@ -628,22 +634,44 @@ class HarvestPlantLib {
 				$fw->validate();
 			}
 
-			self::checkTime($cTimesheet, $row['total'] + $more);
+			// Le temps va aux seules séries que la saisie garde (`writeTime()`) : la récolte des autres ne le reçoit pas
+			self::checkTime($cTimesheet, array_sum(array_intersect_key($shares, array_flip($cultivations))));
 
 			$fw->validate();
 
-			HarvestWeekLib::writeEntries($eStructure, $ePlant, $unit, $days, $date, $row['cCultivation'], $shares, $row['total'], $inputMore, $ePlantCrate, $more);
-
-			$fw->validate();
+			$write = fn() => HarvestWeekLib::writeEntries($eStructure, $ePlant, $unit, $days, $date, $row['cCultivation'], $shares, $row['total'], $inputMore, $ePlantCrate, $more);
 
 		}
 
-		self::writeTime($eStructure, $ePlant, $unit, $date, $cultivations, $cTimesheet);
-		self::writeMethods($eStructure, $ePlant, $unit, $date, $cultivations, $methods);
-
-		$fw->validate();
+		self::writeWithTime($eStructure, $ePlant, $unit, $date, $cultivations, $cTimesheet, $methods, $write);
 
 		return [$ePlant, $unit, $date, $days, $rowsBefore, $cultivations];
+
+	}
+
+	/**
+	 * Les récoltes d'une saisie par espèce (`$write`), puis le temps et les méthodes qu'elle pose sur elles, d'un seul
+	 * tenant : une journée remplie depuis la vérification refuse le temps, et les récoltes partent avec. Sans seconde
+	 * tentative sur un interblocage, qui rejouerait des éléments que la première a modifiés.
+	 */
+	public static function writeWithTime(\structure\Structure $eStructure, \plant\Plant $ePlant, string $unit, string $date, ?array $cultivations, \Collection $cTimesheet, array $methods, \Closure $write): void {
+
+		\series\Task::model()->playTransaction(function() use($eStructure, $ePlant, $unit, $date, $cultivations, $cTimesheet, $methods, $write) {
+
+			\series\TaskLib::lockHarvests($eStructure);
+
+			$fw = new \FailWatch();
+
+			$write();
+
+			$fw->validate();
+
+			self::writeTime($eStructure, $ePlant, $unit, $date, $cultivations, $cTimesheet);
+			self::writeMethods($eStructure, $ePlant, $unit, $date, $cultivations, $methods);
+
+			$fw->validate();
+
+		}, replays: 0);
 
 	}
 

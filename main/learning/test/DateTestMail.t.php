@@ -112,13 +112,13 @@ class DateTestMailTest extends LearningDateFixtureTest {
 		DateEnrollmentLib::cancel($eDateEnrollment, DateEnrollment::COMMUNITY);
 
 		$this->assertEquals([], DateEnrollmentLib::getCancelPreviewMail($eDateCanceled), 'une place déjà annulée : aucun e-mail montré');
-		$this->assertEquals(0, DateEnrollmentLib::cancelByDate($eDateCanceled), 'et personne de prévenu');
+		$this->assertEquals(0, DateEnrollmentLib::cancelByDate($eDateCanceled)->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::CANCELED)->count(), 'et personne de prévenu');
 
 		$eDateOpen = $this->createDate($eCourse, 12);
 		$this->enrollPublicConfirmed($eDateOpen, 'zztest.g131-ouverte@example.org');
 
 		$this->assertTrue(DateEnrollmentLib::getCancelPreviewMail($eDateOpen) !== [], 'une place confirmée : son e-mail montré');
-		$this->assertEquals(1, DateEnrollmentLib::cancelByDate($eDateOpen), 'et elle prévenue');
+		$this->assertEquals(1, DateEnrollmentLib::cancelByDate($eDateOpen)->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::CANCELED)->count(), 'et elle prévenue');
 
 	}
 

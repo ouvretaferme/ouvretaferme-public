@@ -173,7 +173,9 @@ class LineTest extends ImportFixtureTest {
 
 		$cLine = LineLib::getByDocument($eDocument);
 
-		$this->assertEquals([0.86, 0.24, 0.23], $cLine->getColumn('vatAmount'), 'la TVA imprimée répartie sur les trois lignes lues');
+		// 1,33 × 20 / 31,10 = 0,86 et 1,33 × 5,55 / 31,10 = 0,24 deux fois, soit 1,34 : le centime de trop se
+		// retire de la plus forte
+		$this->assertEquals([0.85, 0.24, 0.24], $cLine->getColumn('vatAmount'), 'la TVA imprimée répartie sur les trois lignes lues');
 		$this->assertEquals([TRUE, TRUE, TRUE], $cLine->getColumn('vatDeduced'));
 
 		LineLib::delete($cLine->last());
@@ -699,7 +701,7 @@ class LineTest extends ImportFixtureTest {
 
 		$eLine = new Line(['document' => DocumentLib::getById($eDocument['id'])]);
 
-		LineLib::fillRemainder($eLine);
+		LineLib::fillRemainder($this->eStructure, $eLine);
 
 		$this->assertEquals(1.0, $eLine['quantity']);
 		$this->assertEquals($eLineMissing['amountIncludingVat'], $eLine['amountIncludingVat'], 'l\'écart au total');
@@ -721,6 +723,37 @@ class LineTest extends ImportFixtureTest {
 
 		$this->assertTrue($this->getLine($eDocument, 'Divers')['free'], 'sans produit');
 		$this->assertEquals(0.0, DocumentLib::getControl($eDocument, LineLib::getByDocument($eDocument), \structure\StructureLib::getById($this->eStructure['id']))['amountGap'], 'le document tombe juste');
+
+	}
+
+	/**
+	 * Un ticket qui n'imprime sa TVA qu'au total compte celle de chaque article au taux de son produit. 70,00 € et
+	 * 30,00 € à 5,5 % en portent 3,65 € et 1,56 € : sur 6,26 €, il manque 1,05 € pour les 20,00 € à ajouter.
+	 */
+	public function testCreateRemainderWhenLinesPrintNoVat(): void {
+
+		$this->setClock(self::NOW);
+
+		$eDocument = $this->readDocument(['total' => 120.00, 'tva' => 6.26], [
+			$this->getArticle('Carotte', 70.00, NULL),
+			$this->getArticle('Poireau', 30.00, NULL),
+			$this->getArticle('Article mal lu', 20.00, NULL),
+		]);
+
+		LineLib::delete($this->getLine($eDocument, 'Article mal lu'));
+
+		$this->associate($eDocument, ['Carotte' => $this->createProduct('Carotte '.uniqid()), 'Poireau' => $this->createProduct('Poireau '.uniqid())]);
+
+		$eDocument = DocumentLib::getById($eDocument['id']);
+		$control = DocumentLib::getControl($eDocument, LineLib::getByDocument($eDocument), $this->eStructure);
+
+		$this->assertEquals([20.0, 1.05], [$control['amountGap'], $control['vatGap']], 'l\'écart que la fiche annonce');
+
+		$eLine = new Line(['document' => $eDocument]);
+
+		LineLib::fillRemainder($this->eStructure, $eLine);
+
+		$this->assertEquals([20.0, 1.05], [$eLine['amountIncludingVat'], $eLine['vatAmount']], 'le panneau propose cet écart');
 
 	}
 

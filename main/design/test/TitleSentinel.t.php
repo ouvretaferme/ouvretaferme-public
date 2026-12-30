@@ -44,10 +44,8 @@ class TitleSentinelTest extends ComponentHandWrittenSentinelTest {
 	const MESSAGE = 'titre de section écrit à la main : passer par \\main\\DesignUi::getTitle(), ou déclarer dans HAND_WRITTEN, avec sa raison, une forme qu\'elle ne rend pas';
 
 	const HAND_WRITTEN = [
-		// La rangée du titre de la grille de prix, un h1 que PageHeaderSentinel déclare
-		'commercialisation/quotation/ui/Response.u.php' => 1,
 		// La tête d'une rubrique du moteur de formulaire : framework/util n'importe rien de main/, et form.js lit sa
-		// structure ([data-form-fold] > .util-title > .util-fold-head)
+		// structure ([data-form-fold] > .util-title > h3 > .util-fold-head)
 		'framework/util/ui/Form.u.php' => 1,
 		// La classe citée comme sélecteur du jeton --heading-justify, dans le tableau des jetons du thème
 		'main/design/ui/ThemeToken.u.php' => 1,
@@ -83,8 +81,10 @@ class TitleSentinelTest extends ComponentHandWrittenSentinelTest {
 		'commercialisation/catalog/ui/Catalog.u.php' => 1,
 		'commercialisation/local/ui/Search.u.php' => 1,
 		'commercialisation/local/view/LocalAmap.php' => 1,
-		'commercialisation/pass/ui/Offer.u.php' => 3,
+		'commercialisation/pass/ui/Offer.u.php' => 1,
 		'commercialisation/quotation/ui/Collect.u.php' => 3,
+		// Le titre d'une fiche d'analyse, que rend getVignette() : son image, son nom et la classe panel-title
+		'commercialisation/selling/ui/Analyze.u.php' => 2,
 		'commercialisation/selling/ui/Composition.u.php' => 1,
 		'commercialisation/selling/ui/Configuration.u.php' => 2,
 		'commercialisation/selling/ui/Dashboard.u.php' => 1,
@@ -100,6 +100,7 @@ class TitleSentinelTest extends ComponentHandWrittenSentinelTest {
 		'connector/pdp/view/index.v.php' => 1,
 		'main/design/ui/Design.u.php' => 4,
 		'main/learning/ui/Catalog.u.php' => 1,
+		'main/learning/ui/DateEnrollment.u.php' => 1,
 		'main/main/ui/Home.u.php' => 1,
 		'main/website/ui/Webpage.u.php' => 1,
 		'production/planning/ui/Reminder.u.php' => 1,

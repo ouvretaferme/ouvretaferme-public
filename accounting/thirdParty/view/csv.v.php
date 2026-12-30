@@ -29,7 +29,7 @@ new AdaptativeView('importThirdPartyFile', function($data, StructureTemplate $t)
 	$t->mainTitle = \main\DesignUi::getPageHeader(
 		p("Votre fichier CSV contient {value} tiers", "Votre fichier CSV contient {value} tiers", count($data->data['import'])),
 		back: \structure\StructureUi::urlDataImport($data->eStructure),
-		tools: '<a href="'.\structure\StructureUi::urlConnected('/thirdParty/csv:importThirdParties', $data->eStructure).'&reset" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
+		tools: '<a data-ajax="'.\structure\StructureUi::urlConnected('/thirdParty/csv:doResetThirdParties', $data->eStructure).'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
 	);
 
 	echo new \thirdParty\CsvUi()->getThirdParties($data->eStructure, $data->data);

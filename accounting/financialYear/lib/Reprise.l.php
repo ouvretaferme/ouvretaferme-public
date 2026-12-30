@@ -33,7 +33,7 @@ namespace financialYear;
  */
 class RepriseLib {
 
-	const STEPS = ['enable', 'years', 'type', 'vat', 'journals', 'import', 'open', 'unopen', 'cancel', 'reopen', 'tiers', 'bank', 'duplicate', 'replay', 'withdraw', 'delete', 'unvalidate', 'status'];
+	const STEPS = ['enable', 'years', 'type', 'vat', 'journals', 'import', 'open', 'unopen', 'cancel', 'reopen', 'tiers', 'tiersBalance', 'bank', 'duplicate', 'replay', 'withdraw', 'delete', 'unvalidate', 'vatRules', 'status'];
 
 	public static function run(string $step, \structure\Structure $eStructure, array $arguments, bool $write, \Closure $out): void {
 
@@ -47,17 +47,56 @@ class RepriseLib {
 			throw new \Exception('Comptabilité non activée sur la structure '.$eStructure['id'].' : step=enable d\'abord');
 		}
 
-		self::$step($eStructure, $arguments, $write, $out);
+		match($step) {
+			'enable' => self::enable($eStructure, $arguments, $write, $out),
+			'years' => self::years($eStructure, $arguments, $write, $out),
+			'type' => self::type($eStructure, $arguments, $write, $out),
+			'vat' => self::vat($eStructure, $arguments, $write, $out),
+			'journals' => self::journals($eStructure, $arguments, $write, $out),
+			'import' => self::import($eStructure, $arguments, $write, $out),
+			'open' => self::open($eStructure, $arguments, $write, $out),
+			'unopen' => self::unopen($eStructure, $arguments, $write, $out),
+			'cancel' => self::cancel($eStructure, $arguments, $write, $out),
+			'reopen' => self::reopen($eStructure, $arguments, $write, $out),
+			'tiers' => self::tiers($eStructure, $arguments, $write, $out),
+			'tiersBalance' => self::tiersBalance($eStructure, $arguments, $write, $out),
+			'bank' => self::bank($eStructure, $arguments, $write, $out),
+			'duplicate' => self::duplicate($eStructure, $arguments, $write, $out),
+			'replay' => self::replay($eStructure, $arguments, $write, $out),
+			'withdraw' => self::withdraw($eStructure, $arguments, $write, $out),
+			'delete' => self::delete($eStructure, $arguments, $write, $out),
+			'unvalidate' => self::unvalidate($eStructure, $arguments, $write, $out),
+			'vatRules' => self::vatRules($eStructure, $arguments, $write, $out),
+			'status' => self::status($eStructure, $arguments, $write, $out),
+		};
+
+	}
+
+	/**
+	 * Le retard d'une base qu'on ouvre sans la migrer, à dire avant de la connecter : la connexion lit
+	 * déjà les exercices, et une colonne qu'un doNN non joué ajoute l'arrête sur une erreur SQL.
+	 */
+	public static function getLateWarning(\structure\Structure $eStructure): ?string {
+
+		if($eStructure['version'] >= \data\MigrateLib::VERSION * 10) {
+			return NULL;
+		}
+
+		return 'Base à la version '.$eStructure['version'].', sous '.(\data\MigrateLib::VERSION * 10).' : la lecture ne la migre pas, et une colonne qu\'elle n\'a pas encore l\'arrête sur une erreur SQL. La première étape lancée avec write=1 la migre.';
 
 	}
 
 	/**
 	 * Connecte la base de la structure et pose ses exercices sur l'élément, du plus récent au plus
 	 * ancien, comme l'écran les pose sur la structure connectée.
+	 *
+	 * Une lecture ou une simulation passe `migrate: FALSE` : elle ne change pas la base, schéma compris,
+	 * et l'empreinte de l'existant se prend sur le schéma que la production porte. Une base en retard
+	 * se dit, et la première étape qui écrit la migre en la connectant.
 	 */
-	public static function connect(\structure\Structure $eStructure): void {
+	public static function connect(\structure\Structure $eStructure, bool $migrate = TRUE): void {
 
-		\structure\StructureLib::connectDatabase($eStructure);
+		\structure\StructureLib::connectDatabase($eStructure, migrate: $migrate);
 
 		if($eStructure->hasAccounting()) {
 			$eStructure['eFinancialYear'] = FinancialYear::model()
@@ -610,7 +649,7 @@ class RepriseLib {
 			// partout ailleurs : le laisser nul est donc sans effet sur les autres formes, alors que
 			// son absence refusait la création de tout exercice d'un GAEC.
 			'gaecFormat' => $arguments['gaecFormat'] ?? NULL,
-			'associates' => (int)($arguments['associates'] ?? 1),
+			'associates' => isset($arguments['associates']) ? (int)$arguments['associates'] : NULL,
 		];
 
 		$out(str_repeat('=', 78));
@@ -975,6 +1014,82 @@ class RepriseLib {
 
 	}
 
+	/**
+	 * Pourquoi un fichier est refusé devant l'ouverture en place (ImportLib::getOpeningGaps()), et ce qui reste possible.
+	 */
+	private static function printOpeningRefusal(array $gaps, \Closure $out): void {
+
+		if($gaps['refusal'] === 'repeated') {
+			$out('  ces écritures dépassent le solde du compte 12, le résultat à affecter, à leur date, et on y retrouve un montant déjà affecté :');
+			self::printOpeningEntries($gaps['repeated'], $out);
+			$out('  demander un FEC '.($gaps['keptBy'] === NULL ? 'avec ses à-nouveaux, ou ' : '').'sans cette affectation du résultat.');
+			$out('  si la première affectation a été annulée, déposer d\'abord le fichier qui contient cette annulation.');
+
+			if($gaps['isShareRepeated']) {
+				$out('  si c\'est la part d\'un autre associé, demander un FEC qui contient les deux parts, et retirer la première de l\'exercice avant de le déposer.');
+			}
+
+			self::printOpeningOwner($gaps['owner'], 'il doit aussi être absent du nouveau FEC', $out);
+			return;
+		}
+
+		if($gaps['refusal'] === 'closing') {
+			$out('  les à-nouveaux du fichier s\'écartent de la clôture de l\'exercice précédent :');
+			self::printOpeningGaps($gaps['closing'], $out);
+			$out('  demander un FEC dont les à-nouveaux sont ceux de cette clôture, ou sans à-nouveaux ni les virements et extournes de l\'ouverture.');
+			return;
+		}
+
+		if($gaps['refusal'] === 'remaining') {
+			$out('  l\'exercice a des à-nouveaux que OTF n\'a pas calculés, et qu\'un remplacement laisserait :');
+			self::printOpeningEntries($gaps['remaining'], $out);
+			$out('  '.match($gaps['keptBy']) {
+				'validated' => 'une partie est validée : demander un FEC sans à-nouveaux ni les virements et extournes de l\'ouverture.',
+				'imported' => 'ils viennent d\'un FEC : retirer d\'abord cet import.',
+				'written' => 'ils ont été saisis : supprimer d\'abord ces écritures.',
+			});
+			return;
+		}
+
+		$out('  les à-nouveaux du fichier s\'écartent de l\'ouverture en place, que OTF ne peut pas retirer :');
+		self::printOpeningGaps($gaps['kept'], $out);
+		$out('  '.match($gaps['keptBy']) {
+			'validated' => 'ses écritures sont validées : demander un FEC sans à-nouveaux ni les virements et extournes de l\'ouverture.',
+			'imported' => 'elle vient d\'un FEC : retirer d\'abord cet import.',
+			'written' => 'elle a été saisie : supprimer d\'abord ces écritures.',
+			'file' => 'un autre fichier en attente la remplace : ses à-nouveaux et ceux-ci doivent être les mêmes.',
+		});
+
+	}
+
+	private static function printOpeningOwner(array $lines, string $action, \Closure $out): void {
+
+		if($lines === []) {
+			return;
+		}
+
+		$out('  virements du 108 où se retrouve le montant que OTF a déjà viré :');
+		self::printOpeningEntries($lines, $out);
+		$out('  normal si le virement est nouveau ou si des mouvements restent à importer ou à saisir. Si c\'est le même virement, '.$action.'.');
+
+	}
+
+	private static function printOpeningGaps(array $gaps, \Closure $out): void {
+
+		foreach($gaps as $account => $gap) {
+			$out('    '.$account.' : '.self::money($gap['opening']).' en place, '.self::money($gap['file']).' dans le fichier, écart '.self::money($gap['gap']));
+		}
+
+	}
+
+	private static function printOpeningEntries(array $lines, \Closure $out): void {
+
+		foreach($lines as $line) {
+			$out('    '.(isset($line['date']) ? $line['date'].' ' : '').($line['number'] === '' ? '' : 'écriture '.$line['number'].' : ').$line['account'].' '.self::money($line['amount']).(isset($line['balance']) ? ', solde '.self::money($line['balance']) : ''));
+		}
+
+	}
+
 	public static function import(\structure\Structure $eStructure, array $arguments, bool $write, \Closure $out): void {
 
 
@@ -1036,7 +1151,13 @@ class RepriseLib {
 		if($problems !== []) {
 
 			foreach($problems as $code => $problem) {
+
 				$out('  refusé : '.$code.' ('.$problem['count'].')');
+
+				if($code === 'content.opening') {
+					self::printOpeningRefusal($problem['items'][0][1], $out);
+				}
+
 			}
 
 			return;
@@ -1058,7 +1179,8 @@ class RepriseLib {
 		// n'écarte ou ne remplace ceux du fichier que si openingAction le dit. Le choix se pose
 		// par la même règle que l'écran (ImportLib::isOpeningReplaceable(), que getLotContext()
 		// lit pour hasOpeningQuestion) : seule une ouverture calculée par OTF et encore
-		// supprimable se remplace. Ailleurs,
+		// supprimable se remplace, et read() a refusé un fichier dont aucun choix ne tient
+		// (ImportLib::getOpeningGaps()). Ailleurs,
 		// deleteOpening() n'aurait rien à retirer et « remplacer » ajouterait les à-nouveaux du
 		// fichier à ceux en place : l'écran écarte alors ceux du fichier sans demander, la reprise
 		// aussi.
@@ -1076,7 +1198,26 @@ class RepriseLib {
 
 				$eImport->build(['openingAction'], ['openingAction' => $opening]);
 
-				$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('opening= attend skip ou replace.'));
+				$fw->validate(onKo: function(\FailWatch $fw) use($eImport, $opening, $out) {
+
+					if($fw->has('Import::openingAction.gap') === FALSE) {
+						throw new \Exception('opening= attend skip ou replace.');
+					}
+
+					$isSkip = ($opening === \financialYear\Import::SKIP);
+
+					if($isSkip === FALSE and $eImport['openingGaps']['remaining'] !== []) {
+						self::printOpeningEntries($eImport['openingGaps']['remaining'], $out);
+						throw new \Exception('L\'exercice garderait ces à-nouveaux, que OTF n\'a pas calculés, avec ceux du fichier : seul opening=skip est possible.');
+					}
+
+					self::printOpeningGaps($eImport['openingGaps'][$isSkip ? 'kept' : 'closing'], $out);
+
+					throw new \Exception($isSkip ?
+						'opening=skip laisserait ces écarts entre l\'ouverture en place et les à-nouveaux du fichier : seul opening=replace est possible.' :
+						'Les à-nouveaux du fichier s\'écartent de la clôture de l\'exercice précédent hors des capitaux propres : seul opening=skip est possible.');
+
+				});
 
 			} else {
 
@@ -1090,9 +1231,35 @@ class RepriseLib {
 
 			$out('  à-nouveaux du fichier : '.($eImport['openingAction'] === \financialYear\Import::SKIP ? 'écartés, ceux de OTF restent' : 'remplacent ceux de OTF'));
 
+			if($eImport['openingAction'] === \financialYear\Import::REPLACE and $eImport['openingGaps']['closing'] !== []) {
+				$out('  écarts avec la clôture de l\'exercice précédent, dans les capitaux propres :');
+				self::printOpeningGaps($eImport['openingGaps']['closing'], $out);
+			}
+
 		}
 
-		\financialYear\ImportLib::create($eImport);
+		if($eImport['openingGaps'] !== NULL) {
+			self::printOpeningOwner($eImport['openingGaps']['owner'], 'retirer l\'import', $out);
+		}
+
+		if($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['moved'] !== []) {
+			$out('  virements qui dépassent le solde du compte à leur date : à vérifier');
+			self::printOpeningEntries($eImport['openingGaps']['moved'], $out);
+		}
+
+		if($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['shared'] !== []) {
+			$out('  affectations du résultat du montant et du compte d\'une affectation déjà passée : à vérifier');
+			self::printOpeningEntries($eImport['openingGaps']['shared'], $out);
+		}
+
+		if($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['reversed'] !== []) {
+			$out('  écritures du premier jour identiques à une extourne de l\'ouverture : à vérifier');
+			self::printOpeningEntries($eImport['openingGaps']['reversed'], $out);
+		}
+
+		if(\financialYear\ImportLib::deposit($eStructure, $eImport) !== []) {
+			throw new \Exception('Ce fichier vient d\'être déposé par un autre envoi : rien n\'est créé.');
+		}
 
 		$out('Import #'.$eImport['id'].' créé · '.$eImport['filename'].' · '.$eImport['startDate'].' → '.$eImport['endDate']);
 
@@ -1106,6 +1273,10 @@ class RepriseLib {
 			\financialYear\ImportLib::confirmWarningResume($eImport, TRUE);
 			$out('  écart de reprise d\'amortissement : confirmé');
 		}
+
+		$eImport = \financialYear\ImportLib::getById($eImport['id']);
+
+		self::createSubAccounts($eStructure, $eImport, $eFinancialYear, $eUser, $out);
 
 		$eImport = \financialYear\ImportLib::getById($eImport['id']);
 
@@ -1283,6 +1454,22 @@ class RepriseLib {
 		}
 
 		return;
+
+	}
+
+	/**
+	 * Les comptes du cabinet qui entrent au plan (ImportLib::createSubAccounts()), dits dans le compte rendu.
+	 * treatImport() les fait entrer de toute façon : l'appel d'ici, juste après read(), sert à les nommer.
+	 */
+	private static function createSubAccounts(\structure\Structure $eStructure, \financialYear\Import $eImport, \financialYear\FinancialYear $eFinancialYear, \user\User $eUser, \Closure $out): void {
+
+		$moved = \financialYear\ImportLib::createSubAccounts($eStructure, $eImport, $eFinancialYear, $eUser);
+
+		foreach($moved as $fecAccount => [$parent, $class]) {
+			$out('  sous-compte '.$fecAccount.' → '.$class.' (au lieu de '.$parent.')');
+		}
+
+		$out('  '.count($moved).' compte(s) du cabinet sur leur propre compte');
 
 	}
 
@@ -1673,7 +1860,8 @@ class RepriseLib {
 	 *     "exclure":   ["<libellé qui n'est pas un tiers>"],
 	 *     "alias":     {"<libellé>": "<nom du tiers>"},
 	 *     "tiers":     ["<libellé gardé tel quel comme nom>"],
-	 *     "distincts": {"<nom>": ["<tiers de la structure à garder séparé>"]}
+	 *     "distincts": {"<nom>": ["<tiers de la structure à garder séparé>"]},
+	 *     "acomptes":  ["<nom dont le règlement sans facture est un acompte>"]
 	 *   }
 	 *
 	 * Avec comptes=1, un FEC qui donne à chaque tiers son sous-compte de 401 ou de 411 (Isacompta) se
@@ -1684,11 +1872,25 @@ class RepriseLib {
 	 * de l'exercice suivant en a tirées et les à-nouveaux de 401, de 404 et de 411 qu'elle a reportés
 	 * ligne à ligne et qui sont restés sans tiers. Les à-nouveaux cumulés restent sans tiers : une
 	 * ligne par compte n'en porte pas un seul. Une écriture qui porte déjà un tiers le garde, l'étape
-	 * se relance donc sans effet.
+	 * se relance donc sans effet. Un tiers qui n'a que des règlements peut ensuite perdre son nom sur un compte,
+	 * ou arrêter l'étape tant que le classement n'a pas tranché (stripSettlementThirdParties()).
+	 *
+	 * Une écriture validée d'un exercice ouvert ne reçoit que le nom écrit tel quel dans la sienne au fichier : c'est
+	 * rendre à l'enregistrement ce qu'il précisait (PCG art. 1032-1). Celui d'un alias, ou d'un tiers existant qui
+	 * s'écrit autrement, est une interprétation, et une ligne écrite par l'ouverture n'est pas au fichier : elles restent
+	 * sans tiers. Un exercice clos dans OTF n'en reçoit aucun : son bilan, arrêté, se juge tiers par tiers. Un exercice
+	 * clos par son import les reçoit tous, ceux d'un alias compris, mais un nom proche d'un tiers existant s'y tranche.
+	 *
+	 * Sur un compte 401, 404 ou 411, que le bilan juge tiers par tiers, un tiers a son nom sur toutes les écritures, ou sur
+	 * aucune : quand l'une d'elles est figée sans lui, les autres restent sans tiers, dans tous les exercices, à-nouveaux
+	 * et extournes compris. Nommé une année et pas la suivante, il ferait diverger le bilan d'ouverture du bilan de
+	 * clôture (PCG art. 112-2), et sa facture ne se compenserait plus avec son règlement. Sur un autre compte, seule
+	 * l'écriture figée reste sans tiers. Un nom déjà en base ne bouge pas.
+	 *
+	 * Le journal des événements garde chaque nom posé sur une écriture validée ou dans un exercice clos par son import,
+	 * avec le libellé du fichier et d'où vient le nom, de ce libellé ou du classement.
 	 */
 	public static function tiers(\structure\Structure $eStructure, array $arguments, bool $write, \Closure $out): void {
-
-
 
 		$cFinancialYear = \financialYear\FinancialYear::model()
 			->select(\financialYear\FinancialYear::getSelection())
@@ -1709,6 +1911,7 @@ class RepriseLib {
 		$aliases = $rules['alias'];
 		$names = array_fill_keys($rules['tiers'], TRUE);
 		$distinct = $rules['distincts'] ?? [];
+		$advances = $rules['acomptes'] ?? [];
 
 		$overlap = array_intersect_key($exclude, $aliases) + array_intersect_key($exclude, $names) + array_intersect_key($aliases, $names);
 
@@ -1726,13 +1929,14 @@ class RepriseLib {
 		$amountKey = fn(float $amount) => number_format($amount, 2, '.', '');
 		$opposite = fn(string $type) => $type === \journal\Operation::DEBIT ? \journal\Operation::CREDIT : \journal\Operation::DEBIT;
 
-		// Par exercice : [clé de la ligne => [nom du tiers ou NULL, …]] dans l'ordre du fichier, et de
-		// même pour les extournes qu'elle a pu produire, dont la date et la pièce ne sont plus les siennes.
+		// Par exercice : [clé de la ligne => [['name' => nom du tiers ou NULL, 'label' => libellé du fichier qui le donne,
+		// 'isVerbatim' => ce libellé est le nom, 'import' => l'import], …]] dans l'ordre du fichier
 		$fecByYear = [];
-		$fecReversedByYear = [];
 
 		// [libellé non classé => [lignes, comptes touchés, un libellé d'écriture]]
 		$unclassified = [];
+
+		$financialYearsClosedByImport = self::getFinancialYearsClosedByImport();
 
 		$byAccount = (($arguments['comptes'] ?? NULL) === '1');
 		$prefixes = array_values(\thirdParty\ThirdParty::ACCOUNT_NUMBER_PREFIXES);
@@ -1748,7 +1952,7 @@ class RepriseLib {
 
 			$rows = [];
 
-			// [journal|numéro d'écriture => [nom du tiers => TRUE]], pour comptes=1
+			// [écriture (ImportLib::getEntryKey()) => [nom du tiers => le libellé du fichier qui le donne]], pour comptes=1
 			$namesByEntry = [];
 
 			foreach($lines as $line) {
@@ -1785,11 +1989,13 @@ class RepriseLib {
 				// l'engagement (ImportLib::extractThirdParties()) : en trésorerie, son libellé se classe ici.
 				$hasAuxiliaryThirdParty = (trim($auxiliaryNumber) !== '' and $eFinancialYear['accountingType'] === \financialYear\FinancialYear::ACCRUAL);
 
+				$isVerbatim = isset($names[$label]);
+
 				if($label === '' or $hasAuxiliaryThirdParty or isset($exclude[$label])) {
 					$name = NULL;
 				} else if(isset($aliases[$label])) {
 					$name = $aliases[$label];
-				} else if(isset($names[$label])) {
+				} else if($isVerbatim) {
 					$name = $label;
 				} else {
 					$unclassified[$label]['lines'] = ($unclassified[$label]['lines'] ?? 0) + 1;
@@ -1798,17 +2004,17 @@ class RepriseLib {
 					$name = NULL;
 				}
 
-				$entry = $key(trim($journalCode), trim($entryNumber));
+				$entry = \financialYear\ImportLib::getEntryKey(trim($journalCode), trim($entryNumber), $date);
 
-				if($name !== NULL) {
-					$namesByEntry[$entry][$name] = TRUE;
+				if($name !== NULL and ($isVerbatim or isset($namesByEntry[$entry][$name]) === FALSE)) {
+					$namesByEntry[$entry][$name] = $label;
 				}
 
-				$rows[] = [$entry, $hasAuxiliaryThirdParty, $name, $date, $accountLabel, trim($document), trim($description), $type, $amountKey(abs($amount))];
+				$rows[] = [$entry, $hasAuxiliaryThirdParty, $name, $label, $date, $accountLabel, trim($document), trim($description), $type, $amountKey(abs($amount))];
 
 			}
 
-			foreach($rows as [$entry, $hasAuxiliaryThirdParty, $name, $date, $accountLabel, $document, $description, $type, $amount]) {
+			foreach($rows as [$entry, $hasAuxiliaryThirdParty, $name, $label, $date, $accountLabel, $document, $description, $type, $amount]) {
 
 				// Seule la ligne du sous-compte nomme le tiers : les autres lignes de son écriture le
 				// reçoivent aussi, comme chez un cabinet qui écrit CompAuxLib sur chaque ligne. Une écriture
@@ -1820,10 +2026,10 @@ class RepriseLib {
 					count($namesByEntry[$entry] ?? []) === 1
 				) {
 					$name = array_key_first($namesByEntry[$entry]);
+					$label = $namesByEntry[$entry][$name];
 				}
 
-				$fecByYear[$eFinancialYear['id']][$key($date, $accountLabel, $document, $description, $type, $amount)][] = $name;
-				$fecReversedByYear[$eFinancialYear['id']][$key($accountLabel, $description, $opposite($type), $amount)][] = $name;
+				$fecByYear[$eFinancialYear['id']][$key($date, $accountLabel, $document, $description, $type, $amount)][] = ['name' => $name, 'label' => $label, 'isVerbatim' => isset($names[$label]), 'import' => $eImport];
 
 			}
 
@@ -1847,14 +2053,18 @@ class RepriseLib {
 
 		}
 
-		$select = ['id', 'date', 'accountLabel', 'document', 'documentDate', 'description', 'type', 'amount', 'thirdParty', 'letteredAt'];
+		$select = ['id', 'financialYear', 'hash', 'date', 'accountLabel', 'document', 'documentDate', 'description', 'type', 'amount', 'thirdParty', 'letteredAt', 'number', 'import'];
 
 		// Ce que l'ouverture recopie d'une ligne ouverte sur son à-nouveau (OpeningLib::applyThirdPartyDetail())
 		$openingKey = fn(\journal\Operation $eOperation) => $key($eOperation['accountLabel'], trim($eOperation['document'] ?? ''), $eOperation['documentDate'] ?? $eOperation['date'], trim($eOperation['description']), $eOperation['type'], $amountKey($eOperation['amount']));
 
-		// [id de l'écriture => nom du tiers ou NULL]
-		$assignments = [];
+		// [id de l'écriture => ce que sa ligne du fichier dit du tiers, comme dans $fecByYear]. Une extourne et un
+		// à-nouveau prennent ce que dit la ligne dont l'ouverture les a tirés.
+		$sources = [];
 		$cOperationAll = new \Collection();
+
+		// [exercice => ['count', 'reversed' => nombre d'extournes, 'openings' => ids des à-nouveaux, 'eFinancialYearNext']]
+		$matches = [];
 
 		foreach($fecByYear as $financialYearId => $fecByKey) {
 
@@ -1878,7 +2088,12 @@ class RepriseLib {
 					continue;
 				}
 
-				$assignments[$eOperation['id']] = array_shift($fecByKey[$operationKey]);
+				// Deux fichiers importés dans le même exercice peuvent avoir la même ligne sous deux noms : l'écriture prend
+				// celle de son import, inconnu d'une écriture importée avant que journal\Operation.import ne le dise
+				$position = array_find_key($fecByKey[$operationKey], fn(array $row) => $eOperation['import']->is($row['import'])) ?? array_key_first($fecByKey[$operationKey]);
+
+				$sources[$eOperation['id']] = $fecByKey[$operationKey][$position];
+				unset($fecByKey[$operationKey][$position]);
 
 			}
 
@@ -1892,13 +2107,16 @@ class RepriseLib {
 			$eFinancialYearNext = $cFinancialYear->find(fn($e) => $e['startDate'] === $nextStartDate, limit: 1, default: new \financialYear\FinancialYear());
 
 			$reversed = 0;
-			$opened = 0;
+			$openings = [];
 
 			if($eFinancialYearNext->notEmpty()) {
 
-				// OpeningLib::getReversableData() reprend le libellé de la ligne extournée, suivi de celui de l'ouverture.
-				$suffix = ' - '.new \financialYear\FinancialYearUi()->getOpeningDescription($eFinancialYear);
-				$fecReversedByKey = $fecReversedByYear[$financialYearId];
+				// [clé de l'extourne qu'une ligne a pu produire, dont la date et la pièce ne sont plus les siennes => [id de la ligne, …]]
+				$operationsByReversedKey = [];
+
+				foreach($cOperation as $eOperation) {
+					$operationsByReversedKey[$key($eOperation['accountLabel'], trim(\financialYear\OpeningReversalLib::getDescription($eOperation['description'], $eFinancialYear)), $opposite($eOperation['type']), $amountKey($eOperation['amount']))][] = $eOperation['id'];
+				}
 
 				$cOperationReversed = \journal\Operation::model()
 					->select($select)
@@ -1906,20 +2124,19 @@ class RepriseLib {
 					->whereDate($eFinancialYearNext['startDate'])
 					->whereIsOpening(FALSE)
 					->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_RETAINED)
-					->whereDescription('LIKE', '%'.$suffix)
+					->whereDescription('LIKE', '%'.\financialYear\OpeningReversalLib::getDescriptionSuffix($eFinancialYear))
 					->sort(['id' => SORT_ASC])
 					->getCollection();
 
 				foreach($cOperationReversed as $eOperation) {
 
-					$description = mb_substr($eOperation['description'], 0, mb_strlen($eOperation['description']) - mb_strlen($suffix));
-					$operationKey = $key($eOperation['accountLabel'], trim($description), $eOperation['type'], $amountKey($eOperation['amount']));
+					$operationKey = $key($eOperation['accountLabel'], trim($eOperation['description']), $eOperation['type'], $amountKey($eOperation['amount']));
 
-					if(($fecReversedByKey[$operationKey] ?? []) === []) {
+					if(($operationsByReversedKey[$operationKey] ?? []) === []) {
 						throw new \Exception('Extourne #'.$eOperation['id'].' de l\'exercice '.$eFinancialYearNext->getLabel().' sans ligne d\'origine au FEC, rien n\'est écrit : '.$operationKey);
 					}
 
-					$assignments[$eOperation['id']] = array_shift($fecReversedByKey[$operationKey]);
+					$sources[$eOperation['id']] = $sources[array_shift($operationsByReversedKey[$operationKey])];
 					$reversed++;
 
 				}
@@ -1930,18 +2147,17 @@ class RepriseLib {
 				// tiers compris (OpeningLib::getRetainedEarningsToWrite()), le règlement retrouve cet à-nouveau par
 				// son compte, son tiers et sa pièce (LetteringLib::getOpeningKey()). L'ouverture passe avant cette
 				// étape : l'à-nouveau d'une ligne du FEC a été écrit sans tiers et reçoit ici celui de sa ligne, sans
-				// quoi il ne lui répond plus. Deux lignes du FEC que rien de ce qui est recopié ne distingue se
-				// valent, l'ordre dans lequel leurs tiers sont rendus est donc indifférent.
+				// quoi il ne lui répond plus.
 				// Un à-nouveau groupé, une ligne par compte, ne recopie aucune ligne et ne répond à aucune clé.
 
-				// [clé de la ligne ouverte => [nom du tiers ou NULL, …]]
-				$namesByOpeningKey = [];
+				// [clé de la ligne ouverte => [la ligne, …]]
+				$operationsByOpeningKey = [];
 
 				foreach($cOperation as $eOperation) {
 
 					// Une ligne lettrée est soldée : l'ouverture ne la reporte pas (OperationLib::getThirdPartyForOpening()).
 					if($eOperation['letteredAt'] === NULL) {
-						$namesByOpeningKey[$openingKey($eOperation)][] = $assignments[$eOperation['id']];
+						$operationsByOpeningKey[$openingKey($eOperation)][] = $eOperation;
 					}
 
 				}
@@ -1956,27 +2172,31 @@ class RepriseLib {
 					->sort(['id' => SORT_ASC])
 					->getCollection();
 
-				foreach($cOperationOpening as $eOperation) {
+				// Deux lignes jumelles du FEC, que rien de ce qui est recopié ne distingue, peuvent avoir deux noms, dont un
+				// que l'étape ne pose pas. L'à-nouveau qui a déjà son tiers, reçu à l'ouverture ou d'un passage précédent,
+				// prend donc d'abord la ligne qui a le même : l'à-nouveau de sa jumelle recevrait sinon ce nom à la relance.
+				foreach($cOperationOpening->find(fn($eOperation) => $eOperation['thirdParty']->notEmpty()) as $eOperation) {
 
-					// L'à-nouveau qui porte un tiers l'a reçu de sa ligne à l'ouverture ou d'un passage précédent de
-					// l'étape : il n'attend rien, et prendrait sinon le nom destiné à l'à-nouveau d'une ligne jumelle du FEC.
-					if($eOperation['thirdParty']->notEmpty()) {
-						continue;
+					$operationKey = $openingKey($eOperation);
+					$position = array_find_key($operationsByOpeningKey[$operationKey] ?? [], fn(\journal\Operation $eOperationSource) => $eOperationSource['thirdParty']->is($eOperation['thirdParty']));
+
+					if($position !== NULL) {
+						unset($operationsByOpeningKey[$operationKey][$position]);
 					}
+
+				}
+
+				foreach($cOperationOpening->find(fn($eOperation) => $eOperation['thirdParty']->empty()) as $eOperation) {
 
 					$operationKey = $openingKey($eOperation);
 
 					// Aucune ligne du FEC ne lui répond.
-					if(($namesByOpeningKey[$operationKey] ?? []) === []) {
+					if(($operationsByOpeningKey[$operationKey] ?? []) === []) {
 						continue;
 					}
 
-					$name = array_shift($namesByOpeningKey[$operationKey]);
-					$assignments[$eOperation['id']] = $name;
-
-					if($name !== NULL) {
-						$opened++;
-					}
+					$sources[$eOperation['id']] = $sources[array_shift($operationsByOpeningKey[$operationKey])['id']];
+					$openings[] = $eOperation['id'];
 
 				}
 
@@ -1984,23 +2204,56 @@ class RepriseLib {
 
 			}
 
-			$out('Exercice '.$eFinancialYear->getLabel().' : '.$cOperation->count().' écriture(s) appariée(s)'.($reversed > 0 ? ', '.$reversed.' extourne(s) en '.$eFinancialYearNext->getLabel() : '').($opened > 0 ? ', '.$opened.' à-nouveau(x) de tiers en '.$eFinancialYearNext->getLabel().($eFinancialYearNext->isClosed() ? ', exercice clos' : ', exercice ouvert') : ''));
+			$matches[$financialYearId] = ['count' => $cOperation->count(), 'reversed' => $reversed, 'openings' => $openings, 'eFinancialYearNext' => $eFinancialYearNext];
 
 		}
+
+		$isImport = fn(\journal\Operation $eOperation) => str_ends_with($eOperation['hash'], \journal\JournalSetting::HASH_LETTER_FEC_IMPORT);
+		$isOpen = fn(\journal\Operation $eOperation) => $cFinancialYear[$eOperation['financialYear']['id']]['status'] === \financialYear\FinancialYear::OPEN;
+
+		// Une écriture qui ne se modifie plus à l'écran : le nom qu'elle reçoit est gardé au journal des événements
+		$isLocked = fn(\journal\Operation $eOperation) => ($eOperation['number'] !== NULL or $isOpen($eOperation) === FALSE);
+
+		// Une écriture validée d'un exercice ouvert, que sa ligne du fichier nomme telle quelle : son nom lui est rendu
+		$isRestored = fn(\journal\Operation $eOperation) => (
+			$eOperation['number'] !== NULL and
+			$isOpen($eOperation) and
+			$isImport($eOperation) and
+			$sources[$eOperation['id']]['isVerbatim']
+		);
+
+		$cOperationSourced = $cOperationAll->find(fn($eOperation) => ($sources[$eOperation['id']]['name'] ?? NULL) !== NULL);
+		$cOperationUnnamed = $cOperationSourced->find(fn($eOperation) => $eOperation['thirdParty']->empty());
+		$cOperationAttached = $cOperationSourced->find(fn($eOperation) => $eOperation['thirdParty']->notEmpty());
+
+		$cOperationFrozen = $cOperationUnnamed->find(fn($eOperation) => (
+			self::isFrozen($eOperation, $cFinancialYear[$eOperation['financialYear']['id']], in_array($eOperation['financialYear']['id'], $financialYearsClosedByImport)) and
+			$isRestored($eOperation) === FALSE
+		));
+		$operationsFrozen = array_fill_keys($cOperationFrozen->getIds(), TRUE);
 
 		// Un tiers saisi à la main ne porte pas le libellé du cabinet (« Crédit Agricole Centre »
 		// contre « CREDIT AGRICOLE ») : la recherche par nom exact de getOrCreateByName() le doublerait.
 		// Chaque nom est donc comparé, mot à mot après normalizeName(), aux tiers présents avant
-		// l'étape. Mêmes mots : le tiers existant est repris. Les mots de l'un contenus dans l'autre :
-		// l'étape s'arrête tant que le classement n'a pas tranché, par un alias vers le tiers existant
-		// ou une entrée "distincts" qui les garde séparés.
-		$counts = array_count_values(array_filter($assignments, fn($name) => $name !== NULL));
-		ksort($counts);
+		// l'étape. Mêmes mots : le tiers existant est repris, sauf pour un nom que reçoit une écriture qui ne se
+		// modifie plus, où ce rapprochement est une décision. Les mots de l'un contenus dans l'autre : de même,
+		// l'étape s'arrête tant que le classement n'a pas tranché, par un alias vers le tiers existant ou une
+		// entrée "distincts" qui les garde séparés. Un nom que toutes ses écritures ont déjà ne se cherche plus : la
+		// structure a pu renommer son tiers. Un nom que seules des écritures figées portent, hors d'un compte de
+		// tiers, ne sera posé nulle part et ne retient aucune autre écriture : il ne se tranche pas.
+		$namesSourced = array_unique($cOperationUnnamed
+			->find(fn($eOperation) => isset($operationsFrozen[$eOperation['id']]) === FALSE or self::isThirdPartyDebtAccount($eOperation['accountLabel']))
+			->makeArray(fn($eOperation) => $sources[$eOperation['id']]['name']));
+		sort($namesSourced);
+
+		$namesLocked = array_fill_keys($cOperationUnnamed
+			->find(fn($eOperation) => isset($operationsFrozen[$eOperation['id']]) === FALSE and $isLocked($eOperation))
+			->makeArray(fn($eOperation) => $sources[$eOperation['id']]['name']), TRUE);
 
 		$cThirdPartyExisting = \thirdParty\ThirdParty::model()
 			->select(['id', 'name'])
 			->sort(['name' => SORT_ASC])
-			->getCollection();
+			->getCollection(index: 'id');
 
 		$words = function(string $name): array {
 			$list = array_unique(\thirdParty\ThirdPartyLib::normalizeName($name));
@@ -2010,8 +2263,10 @@ class RepriseLib {
 
 		$existingWords = [];
 		$existingKeys = [];
+		$existingCharacters = [];
 
 		foreach($cThirdPartyExisting as $eThirdPartyExisting) {
+			$existingCharacters[$eThirdPartyExisting['id']] = self::getNameCharacters($eThirdPartyExisting['name']);
 			$existingWords[$eThirdPartyExisting['id']] = $words($eThirdPartyExisting['name']);
 			$existingKeys[$eThirdPartyExisting['id']] = \thirdParty\ThirdPartyLib::getNameKey($eThirdPartyExisting['name']);
 		}
@@ -2020,26 +2275,53 @@ class RepriseLib {
 		$resolved = [];
 		$conflicts = [];
 
-		foreach($counts as $name => $count) {
+		foreach($namesSourced as $name) {
 
 			$nameWords = $words($name);
 			$nameLetters = \thirdParty\ThirdPartyLib::getNameKey($name);
+			$nameCharacters = self::getNameCharacters($name);
 
-			foreach($cThirdPartyExisting as $eThirdPartyExisting) {
+			// Le même nom d'abord : « Coop 2 » existe peut-être à côté de « Coop 1 », qui a la même clé. Écrit de
+			// plusieurs façons parmi les tiers existants, il est à trancher, sauf si l'une est la sienne à la casse près.
+			$cThirdPartySame = $cThirdPartyExisting->find(fn($eThirdPartyExisting) => (
+				$existingCharacters[$eThirdPartyExisting['id']] === $nameCharacters and
+				in_array($eThirdPartyExisting['name'], $distinct[$name] ?? [], TRUE) === FALSE
+			));
 
-				// Même nom à la casse près, ou même clé ThirdPartyLib::getNameKey() (mêmes mots, ou mêmes lettres une
-				// fois les mots collés, un chiffre valant une espace) : le tiers existant est repris d'office.
-				// L'étape Tiers de l'import part de la même clé, y ajoute les nombres du nom
-				// (ImportLib::getThirdPartyNameKey()) et ne rattache d'avance que le même nom : elle se juge à
-				// l'écran, la reprise par son classement.
-				if(
-					mb_strtolower($eThirdPartyExisting['name']) === mb_strtolower($name) or
-					($nameLetters !== '' and $existingKeys[$eThirdPartyExisting['id']] === $nameLetters)
-				) {
-					$resolved[$name] = $eThirdPartyExisting;
-					continue 2;
+			if($cThirdPartySame->count() > 1) {
+
+				$cThirdPartyCase = $cThirdPartySame->find(fn($eThirdPartyExisting) => mb_strtolower($eThirdPartyExisting['name']) === mb_strtolower($name));
+
+				if($cThirdPartyCase->count() !== 1) {
+
+					foreach($cThirdPartySame as $eThirdPartyExisting) {
+						$conflicts[] = $name.' ≈ '.$eThirdPartyExisting['name'].' (#'.$eThirdPartyExisting['id'].')';
+					}
+
+					continue;
+
 				}
 
+				$cThirdPartySame = $cThirdPartyCase;
+
+			}
+
+			$eThirdPartyResolved = $cThirdPartySame->empty() ? new \thirdParty\ThirdParty() : $cThirdPartySame->first();
+
+			// Même clé ThirdPartyLib::getNameKey() (mêmes mots, ou mêmes lettres une fois les mots collés, un chiffre
+			// valant une espace) : le tiers existant est repris d'office. L'étape Tiers de l'import part de la même clé, y
+			// ajoute les nombres du nom (ImportLib::getThirdPartyNameKey()) et ne rattache d'avance que le même nom : elle
+			// se juge à l'écran, la reprise par son classement.
+			if($eThirdPartyResolved->empty() and $nameLetters !== '' and isset($namesLocked[$name]) === FALSE) {
+				$eThirdPartyResolved = $cThirdPartyExisting->find(fn($eThirdPartyExisting) => (
+					$existingKeys[$eThirdPartyExisting['id']] === $nameLetters and
+					in_array($eThirdPartyExisting['name'], $distinct[$name] ?? [], TRUE) === FALSE
+				), limit: 1, default: new \thirdParty\ThirdParty());
+			}
+
+			if($eThirdPartyResolved->notEmpty()) {
+				$resolved[$name] = $eThirdPartyResolved;
+				continue;
 			}
 
 			if($nameWords === []) {
@@ -2075,12 +2357,93 @@ class RepriseLib {
 
 		}
 
-		if($conflicts !== []) {
-			throw new \Exception(count($conflicts).' nom(s) proche(s) d\'un tiers de la structure, à trancher dans '.$path.' ("alias" ou "distincts"), rien n\'est écrit :'."\n  ".implode("\n  ", $conflicts));
+		// Deux noms du fichier désignent le même tiers quand ils mènent à la même fiche, ou à deux fiches à créer qui ne
+		// diffèrent que par l'écriture du nom.
+		$thirdPartyKey = function(\journal\Operation $eOperation) use($key, $sources, $resolved): string {
+			$name = $sources[$eOperation['id']]['name'];
+			return $key($eOperation['accountLabel'], isset($resolved[$name]) ? '#'.$resolved[$name]['id'] : self::getNameCharacters($name));
+		};
+
+		// [« compte|tiers » => TRUE] des tiers qu'une écriture figée du compte ne peut pas recevoir, sur les seuls comptes
+		// que le bilan juge tiers par tiers
+		$thirdPartiesFrozen = array_fill_keys($cOperationFrozen
+			->find(fn($eOperation) => self::isThirdPartyDebtAccount($eOperation['accountLabel']))
+			->makeArray($thirdPartyKey), TRUE);
+
+		$cOperationNamed = $cOperationUnnamed->find(fn($eOperation) => (
+			isset($operationsFrozen[$eOperation['id']]) === FALSE and
+			isset($thirdPartiesFrozen[$thirdPartyKey($eOperation)]) === FALSE
+		));
+		$operationsNamed = array_fill_keys($cOperationNamed->getIds(), TRUE);
+		$namesNamed = array_fill_keys($cOperationNamed->makeArray(fn($eOperation) => $sources[$eOperation['id']]['name']), TRUE);
+
+		// Un nom déjà en base ne bouge pas, même quand une écriture figée du même tiers reste sans lui sur le compte
+		$cOperationApart = $cOperationAll->find(fn($eOperation) => (
+			$eOperation['thirdParty']->notEmpty() and
+			isset($thirdPartiesFrozen[$key($eOperation['accountLabel'], '#'.$eOperation['thirdParty']['id'])])
+		));
+
+		foreach($matches as $financialYearId => ['count' => $count, 'reversed' => $reversed, 'openings' => $openings, 'eFinancialYearNext' => $eFinancialYearNext]) {
+
+			$opened = count(array_intersect_key(array_fill_keys($openings, TRUE), $operationsNamed));
+
+			$out('Exercice '.$cFinancialYear[$financialYearId]->getLabel().' : '.$count.' écriture(s) appariée(s)'.($reversed > 0 ? ', '.$reversed.' extourne(s) en '.$eFinancialYearNext->getLabel() : '').($opened > 0 ? ', '.$opened.' à-nouveau(x) de tiers en '.$eFinancialYearNext->getLabel().($eFinancialYearNext->isClosed() ? ', exercice clos' : ', exercice ouvert') : ''));
+
 		}
 
-		if($write) {
-			\journal\Operation::model()->beginTransaction();
+		$namesUnnamed = array_map(fn(array $source) => $source['name'], $sources);
+
+		foreach($cFinancialYear as $eFinancialYear) {
+
+			$ids = $cOperationUnnamed
+				->find(fn($eOperation) => $eOperation['financialYear']->is($eFinancialYear) and isset($operationsNamed[$eOperation['id']]) === FALSE)
+				->getIds();
+
+			$idsFrozen = array_filter($ids, fn(int $id) => isset($operationsFrozen[$id]));
+			$idsHeld = array_diff($ids, $idsFrozen);
+
+			if($idsFrozen !== []) {
+				$out('Exercice '.$eFinancialYear->getLabel().' : '.count($idsFrozen).' écriture(s) figée(s), laissée(s) sans tiers : #'.implode(', #', $idsFrozen));
+				self::describeUnnamedBalances($cOperationUnnamed->find(fn($eOperation) => in_array($eOperation['id'], $idsFrozen)), $namesUnnamed, $out);
+			}
+
+			if($idsHeld !== []) {
+				$out('Exercice '.$eFinancialYear->getLabel().' : '.count($idsHeld).' écriture(s) laissée(s) sans tiers, une écriture du même tiers étant figée sur leur compte : #'.implode(', #', $idsHeld));
+				self::describeUnnamedBalances($cOperationUnnamed->find(fn($eOperation) => in_array($eOperation['id'], $idsHeld)), $namesUnnamed, $out);
+			}
+
+			$idsApart = $cOperationApart->find(fn($eOperation) => $eOperation['financialYear']->is($eFinancialYear))->getIds();
+
+			if($idsApart !== []) {
+				$out('Exercice '.$eFinancialYear->getLabel().' : '.count($idsApart).' écriture(s) qui gardent leur nom déjà en base, une écriture figée du même tiers restant sans le sien sur leur compte : #'.implode(', #', $idsApart));
+			}
+
+		}
+
+		$counts = array_count_values([
+			...$cOperationNamed->makeArray(fn($eOperation) => $sources[$eOperation['id']]['name']),
+			...$cOperationAttached->makeArray(fn($eOperation) => $sources[$eOperation['id']]['name']),
+		]);
+		ksort($counts);
+
+		if($conflicts !== []) {
+			throw new \Exception(count($conflicts).' nom(s) proche(s) d\'un tiers de la structure, à trancher dans '.$path.' : "distincts" crée un tiers de plus, au nom du fichier, pour les écritures qui peuvent le recevoir ; "alias" prend le tiers existant et laisse sans tiers les écritures d\'un compte 401, 404 ou 411 où l\'une des siennes est validée dans un exercice ouvert. Rien n\'est écrit :'."\n  ".implode("\n  ", $conflicts));
+		}
+
+		// À blanc, l'étape écrit de même puis annule : le bilan juge les noms une fois posés, et le compte
+		// rendu est celui de l'écriture.
+		\journal\Operation::model()->beginTransaction();
+
+		self::lockUnnamedOperations($cFinancialYear, $cOperationNamed, new \Collection(array_intersect_key($resolved, $namesNamed)));
+
+		// Le bilan d'avant l'étape : une fois les noms posés, stripSettlementThirdParties() ne le retrouve plus
+		$opposedInitial = self::getOpposedAmounts($cFinancialYear);
+
+		// [nom => le tiers qu'une de ses écritures a déjà]
+		$thirdPartiesAttached = [];
+
+		foreach($cOperationAttached as $eOperation) {
+			$thirdPartiesAttached[$sources[$eOperation['id']]['name']] = $cThirdPartyExisting[$eOperation['thirdParty']['id']];
 		}
 
 		$cThirdParty = [];
@@ -2088,11 +2451,15 @@ class RepriseLib {
 
 		foreach($counts as $name => $count) {
 
-			if(isset($resolved[$name])) {
+			// Seul un nom que l'étape pose peut créer un tiers
+			if(isset($namesNamed[$name]) === FALSE) {
+				$cThirdParty[$name] = $thirdPartiesAttached[$name];
+				$status = 'existant « '.$cThirdParty[$name]['name'].' » #'.$cThirdParty[$name]['id'];
+			} else if(isset($resolved[$name])) {
 				$cThirdParty[$name] = $resolved[$name];
 				$status = 'existant « '.$resolved[$name]['name'].' » #'.$resolved[$name]['id'];
 			} else {
-				$cThirdParty[$name] = $write ? \thirdParty\ThirdPartyLib::getOrCreateByName($name) : new \thirdParty\ThirdParty();
+				$cThirdParty[$name] = \thirdParty\ThirdPartyLib::getOrCreateByName($name);
 				$created++;
 				$status = $write ? 'créé #'.$cThirdParty[$name]['id'] : 'à créer';
 			}
@@ -2101,40 +2468,58 @@ class RepriseLib {
 
 		}
 
-		$updated = 0;
-		$kept = 0;
-
-		foreach($cOperationAll as $eOperation) {
-
-			$name = $assignments[$eOperation['id']] ?? NULL;
-
-			if($name === NULL) {
-				continue;
-			}
-
-			if($eOperation['thirdParty']->notEmpty()) {
-				$kept++;
-				continue;
-			}
-
-			$updated++;
-
-			if($write === FALSE) {
-				continue;
-			}
+		foreach($cOperationNamed as $eOperation) {
 
 			// Écriture née d'un import FEC ou de l'ouverture : acceptWrite() la ferme à l'écran, pour ses
 			// montants, ses comptes et sa date. Le tiers n'en change aucun, et c'est ce que l'import aurait
 			// posé si le cabinet avait exporté un CompAuxNum. build() n'aurait vérifié que l'existence du
 			// tiers, qui vient d'être lu ou créé ci-dessus.
-			$eOperation['thirdParty'] = $cThirdParty[$name];
+			$eOperation['thirdParty'] = $cThirdParty[$sources[$eOperation['id']]['name']];
 			\journal\OperationLib::update($eOperation, ['thirdParty']);
 
 		}
 
-		$out('Tiers : '.count($counts).' dont '.$created.($write ? ' créé(s)' : ' à créer').' · écritures '.($write ? 'rattachées' : 'à rattacher').' : '.$updated.' · déjà rattachées, laissées : '.$kept);
+		$thirdPartyIds = array_map(fn(\thirdParty\ThirdParty $eThirdParty) => $eThirdParty['id'], $cThirdParty);
+
+		$unresolved = [];
+
+		foreach(self::stripSettlementThirdParties($cFinancialYear, $out, array_values(array_intersect_key($thirdPartyIds, array_fill_keys($advances, TRUE))), $cOperationNamed->getIds(), $opposedInitial) as [$accountLabel, $thirdPartyId, $amount]) {
+			$unresolved[] = 'compte '.$accountLabel.', '.(array_search($thirdPartyId, $thirdPartyIds, TRUE) ?: '#'.$thirdPartyId).', '.number_format($amount, 2, ',', ' ');
+		}
+
+		// stripSettlementThirdParties() a pu retirer à des écritures le nom que l'étape vient de leur donner
+		$countNamed = \journal\Operation::model()
+			->whereId('IN', $cOperationNamed->getIds())
+			->whereThirdParty('!=', NULL)
+			->count();
+
+		$out('Tiers : '.count($counts).' dont '.$created.($write ? ' créé(s)' : ' à créer').' · écritures '.($write ? 'rattachées' : 'à rattacher').' : '.$countNamed.' · déjà rattachées, laissées : '.$cOperationAttached->count());
+
+		$operationsLogged = $cOperationNamed->find($isLocked)->getIds();
+
+		if($operationsLogged !== []) {
+			$out('Écritures validées ou d\'un exercice clos qui reçoivent un nom, gardées au journal des événements : '.self::logRestoredThirdParties($cFinancialYear, $operationsLogged, $sources));
+		}
+
+		if($unresolved !== []) {
+
+			$message = count($unresolved).' règlement(s) sans facture dans le dernier exercice repris, à trancher dans '.$path.' ("acomptes" si c\'en est un, "alias" vers le nom de la facture, "exclure" sinon, qui retire le nom de tous les comptes, factures comprises)';
+
+			if($write) {
+				\journal\Operation::model()->rollBack();
+				throw new \Exception($message.', rien n\'est écrit :'."\n  ".implode("\n  ", $unresolved));
+			}
+
+			$out($message.' :');
+
+			foreach($unresolved as $line) {
+				$out('  '.$line);
+			}
+
+		}
 
 		if($write === FALSE) {
+			\journal\Operation::model()->rollBack();
 			$out('DRY-RUN : relancer avec write=1 pour écrire.');
 			return;
 		}
@@ -2146,6 +2531,962 @@ class RepriseLib {
 		$out('Tiers écrits.');
 
 		return;
+
+	}
+
+	/**
+	 * Un compte collectif de tiers (401, 404, 411), que le bilan juge tiers par tiers
+	 * (BalanceSheetLib::getThirdPartyBalances()).
+	 */
+	public static function isThirdPartyDebtAccount(string $accountLabel): bool {
+
+		return array_any(\account\AccountSetting::THIRD_ACCOUNT_DEBT_CLASSES, fn($class) => str_starts_with($accountLabel, (string)$class));
+
+	}
+
+	/**
+	 * Retire le tiers que step=tiers a donné à des règlements sans facture, sur un compte collectif où des tiers
+	 * de sens contraire restent au bilan. Rattrape les reprises faites avant que step=tiers ne le fasse lui-même.
+	 */
+	public static function tiersBalance(\structure\Structure $eStructure, array $arguments, bool $write, \Closure $out): void {
+
+		$cFinancialYear = \financialYear\FinancialYear::model()
+			->select(\financialYear\FinancialYear::getSelection())
+			->sort(['startDate' => SORT_ASC])
+			->getCollection(index: 'id');
+
+		\journal\Operation::model()->beginTransaction();
+
+		foreach(self::stripSettlementThirdParties($cFinancialYear, $out) as [$accountLabel, $thirdPartyId, $amount]) {
+			$out('Compte '.$accountLabel.', tiers #'.$thirdPartyId.' : '.number_format($amount, 2, ',', ' ').' de règlement sans facture dans le dernier exercice repris, laissé tel quel');
+		}
+
+		if($write === FALSE) {
+			\journal\Operation::model()->rollBack();
+			$out('DRY-RUN : relancer avec write=1 pour écrire.');
+			return;
+		}
+
+		\thirdParty\ThirdPartyLib::rebuildRoles();
+
+		\journal\Operation::model()->commit();
+
+		$out('Tiers retirés.');
+
+	}
+
+	/**
+	 * Un cabinet qui écrit CompAuxLib sans CompAuxNum ne tient pas de compte par tiers : la facture d'un
+	 * collectif y porte un nom, et ses règlements ceux des adhérents. Le bilan, qui juge les tiers un par un
+	 * (PCG art. 112-2), porterait la facture d'un côté et les règlements de l'autre. Sur un compte où des tiers
+	 * de sens contraire restent au bilan d'un exercice repris, un tiers qui n'a que des règlements et n'y est pas
+	 * soldé perd donc son nom, dans tous les exercices : une seule année le ferait reparaître à la suivante. Le
+	 * bilan compense ensuite la part devenue sans tiers (BalanceSheetLib::getThirdPartyBalances()).
+	 *
+	 * Un tiers qui a une facture ou un avoir à son nom, dans l'un quelconque des exercices, garde le sien quel que
+	 * soit le sens de son solde : deux tiers de sens contraire sont le cas normal d'un compte collectif, et retirer
+	 * leurs noms les compenserait (C. com., art. L123-19). Un compte dont le bilan ne changerait pas garde aussi ses
+	 * noms. Aucun texte ne pose ce critère, le choix est du 2026-12-23 ; il suit le fonctionnement du compte 401
+	 * (PCG art. 1214-40), crédité par la facture et débité par le règlement.
+	 *
+	 * Un à-nouveau du FEC dans le sens d'une facture vaut une facture : le cabinet a pu changer de libellé d'une
+	 * année à l'autre, et cette ligne en est alors la seule trace au nom du tiers. Quand le tiers a des écritures sur le
+	 * compte l'année d'avant, ses à-nouveaux se jugent ensemble et ne comptent que pour ce qu'ils ajoutent, dans ce sens,
+	 * au solde de même sens de la clôture : ils détaillent des pièces, et celles d'avant se jugent où elles sont écrites.
+	 *
+	 * Gardent aussi leur nom partout le tiers dont une écriture du compte ne peut pas changer
+	 * (isRepriseOperation()), celui que le cabinet tenait en compte auxiliaire, et celui que nomme un à-nouveau du
+	 * FEC quand l'exercice d'avant n'est pas repris : sa facture est antérieure au premier FEC.
+	 *
+	 * Un règlement du dernier exercice repris peut être un acompte, dont la facture n'est pas arrivée : rien ne
+	 * change, et l'appelant le reçoit pour le faire trancher. $advances porte les tiers déjà tranchés comme tels.
+	 *
+	 * $operationsAssigned porte les écritures que l'appelant vient de nommer dans sa transaction : leur retirer ce
+	 * nom revient à ne pas le poser, une écriture validée comprise. $opposedInitial porte alors getOpposedAmounts()
+	 * d'avant ces noms : c'est à lui que le compte rendu compare le bilan. Ces noms se jugent encore, une fois les
+	 * règlements retirés, sur l'égalité de la clôture et de l'ouverture (stripUncarriedThirdParties()).
+	 *
+	 * S'exécute dans la transaction de l'appelant. Ni montant, ni compte, ni date ne bougent, et le journal des
+	 * événements garde, par exercice, le tiers que chaque écriture portait.
+	 *
+	 * @param int[] $advances
+	 * @param int[] $operationsAssigned
+	 * @param ?array<int, array<string, float>> $opposedInitial
+	 * @return array<array{string, int, float}> Compte, tiers et montant de chaque règlement à trancher
+	 */
+	public static function stripSettlementThirdParties(\Collection $cFinancialYear, \Closure $out, array $advances = [], array $operationsAssigned = [], ?array $opposedInitial = NULL): array {
+
+		$cFinancialYearImported = self::getFinancialYearsImported($cFinancialYear);
+
+		if($cFinancialYearImported->empty()) {
+			$out('Comptes : 0 · écritures : 0 · à l\'actif et au passif du bilan : 0,00 · après l\'étape : 0,00');
+			return [];
+		}
+
+		$opposedBefore = self::getOpposedAmounts($cFinancialYear);
+
+		[$cOperation, $unresolved] = self::getSettlementOperations($cFinancialYear, $cFinancialYearImported->getIds(), self::getOverpaidThirdParties($cFinancialYearImported, $opposedBefore), $advances, $operationsAssigned);
+
+		$thirdParties = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$thirdParties[$eOperation['id']] = $eOperation['thirdParty'];
+
+			// Écriture née d'un import FEC ou de l'ouverture : acceptWrite() la ferme à l'écran. Le tiers
+			// ne change ni montant, ni compte, ni date, et c'est l'état de l'écriture avant step=tiers.
+			// build() ne vérifierait que l'existence du tiers, et il n'y en a plus.
+			$eOperation['thirdParty'] = new \thirdParty\ThirdParty();
+			\journal\OperationLib::update($eOperation, ['thirdParty']);
+
+		}
+
+		$opposedAfter = ($cOperation->empty() ? $opposedBefore : self::getOpposedAmounts($cFinancialYearImported));
+
+		$accounts = [];
+
+		foreach($cFinancialYearImported as $eFinancialYear) {
+
+			foreach($opposedBefore[$eFinancialYear['id']] as $accountLabel => $amount) {
+
+				if($amount !== ($opposedAfter[$eFinancialYear['id']][$accountLabel] ?? 0.0)) {
+					$accounts[$accountLabel] = TRUE;
+				}
+
+			}
+
+		}
+
+		// La part déjà sans tiers du compte absorbait ces règlements : le bilan est le même sans leur nom, qui revient
+		$cOperationIdle = $cOperation->find(fn($eOperation) => isset($accounts[$eOperation['accountLabel']]) === FALSE);
+
+		foreach($cOperationIdle as $eOperation) {
+			$eOperation['thirdParty'] = $thirdParties[$eOperation['id']];
+			\journal\OperationLib::update($eOperation, ['thirdParty']);
+		}
+
+		// La trace ne porte que les noms déjà en place avant l'appelant, ceux que l'écriture perd vraiment
+		$isAssigned = array_fill_keys($operationsAssigned, TRUE);
+		$operationsByYear = [];
+		$operationsUnnamed = [];
+		$namesUnnamed = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if(isset($accounts[$eOperation['accountLabel']]) === FALSE) {
+				continue;
+			}
+
+			if(isset($isAssigned[$eOperation['id']])) {
+				$operationsUnnamed[] = $eOperation['id'];
+				$namesUnnamed[$eOperation['id']] = $thirdParties[$eOperation['id']]['name'];
+			} else {
+				$operationsByYear[$eOperation['financialYear']['id']][] = ['id' => $eOperation['id'], 'thirdParty' => $thirdParties[$eOperation['id']]['id']];
+			}
+
+		}
+
+		foreach($operationsByYear as $financialYearId => $operations) {
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY, [
+				'financialYear' => $cFinancialYear[$financialYearId],
+				'operations' => $operations,
+			]);
+		}
+
+		if($operationsUnnamed !== []) {
+			$out('Règlement(s) sans facture à leur nom, laissé(s) sans tiers : '.count($operationsUnnamed).' écriture(s) : #'.implode(', #', $operationsUnnamed));
+
+			// Exercice par exercice : un règlement reporté a une écriture dans chacun, et leur somme n'est le solde d'aucun
+			foreach($cFinancialYear as $eFinancialYear) {
+				$cOperationUnnamed = $cOperation->find(fn($eOperation) => (isset($namesUnnamed[$eOperation['id']]) and $eOperation['financialYear']->is($eFinancialYear)));
+				self::describeUnnamedBalances($cOperationUnnamed, $namesUnnamed, $out, ' de l\'exercice '.$eFinancialYear->getLabel());
+			}
+
+		}
+
+		$accountsUncarried = self::stripUncarriedThirdParties($cFinancialYear, $out, $operationsAssigned);
+
+		// Un règlement qui vient de perdre son nom n'a plus rien à trancher
+		if($accountsUncarried !== []) {
+			$unresolved = array_values(array_filter($unresolved, fn(array $settlement) => \journal\Operation::model()
+				->whereFinancialYear($cFinancialYearImported->last())
+				->whereAccountLabel($settlement[0])
+				->whereThirdParty($settlement[1])
+				->exists()));
+		}
+
+		$opposedInitial ??= $opposedBefore;
+		$opposedFinal = self::getOpposedAmounts($cFinancialYear);
+
+		$format = fn(float $amount) => number_format($amount, 2, ',', ' ');
+		$amountsBefore = 0.0;
+		$amountsAfter = 0.0;
+
+		foreach($cFinancialYear as $eFinancialYear) {
+
+			$isImported = $cFinancialYearImported->offsetExists($eFinancialYear['id']);
+			$amountsInitial = $opposedInitial[$eFinancialYear['id']];
+			$amountsFinal = $opposedFinal[$eFinancialYear['id']];
+
+			foreach(array_keys($amountsInitial + $amountsFinal) as $accountLabel) {
+
+				$amountBefore = $amountsInitial[$accountLabel] ?? 0.0;
+				$amountAfter = $amountsFinal[$accountLabel] ?? 0.0;
+
+				// Un exercice qu'aucun FEC n'a rempli reprend à son ouverture les tiers de la clôture d'avant : son bilan peut changer
+				if($isImported) {
+					$amountsBefore += $amountBefore;
+					$amountsAfter += $amountAfter;
+				} else if($amountAfter === $amountBefore) {
+					continue;
+				}
+
+				$hasClosedChange = ($eFinancialYear['status'] === \financialYear\FinancialYear::CLOSE and $amountAfter !== $amountBefore);
+
+				$out('Exercice '.$eFinancialYear->getLabel().($hasClosedChange ? ', clos, dont le bilan change' : '').' : compte '.$accountLabel.', '.$format($amountBefore).' à l\'actif et au passif du bilan, '.$format($amountAfter).' après l\'étape');
+
+			}
+
+		}
+
+		$out('Comptes : '.count($accounts + array_fill_keys($accountsUncarried, TRUE)).' · écritures : '.($cOperation->count() - $cOperationIdle->count() + count($accountsUncarried)).' · à l\'actif et au passif du bilan : '.$format($amountsBefore).' · après l\'étape : '.$format($amountsAfter));
+
+		return $unresolved;
+
+	}
+
+	/**
+	 * Le bilan d'ouverture correspond au bilan de clôture de l'exercice précédent (PCG art. 112-2). Quand un compte n'a pas
+	 * le même actif et le même passif des deux côtés, les tiers dont le solde diffère perdent sur lui, dans tous les
+	 * exercices, le nom que l'étape vient de leur donner ($operationsAssigned) : le bilan d'ouverture ne rend pas leur solde
+	 * de clôture. Un tiers écrit d'une autre façon l'année suivante, pour le même montant, ne change
+	 * ni l'actif ni le passif, et garde ses deux noms.
+	 *
+	 * Un compte dont le solde lui-même change d'un bilan à l'autre garde ses noms : l'écart vient du fichier (un collectif
+	 * renuméroté, un à-nouveau corrigé), les retirer ne rendrait pas l'égalité, et le compte rendu le nomme.
+	 *
+	 * Un nom retiré grossit la part sans tiers du compte, que le bilan compense (BalanceSheetLib::offsetImported()) : un
+	 * passage jugé égal peut ne plus l'être, d'où les tours. Chaque tour juge tous les passages avant de retirer un nom, sans
+	 * quoi le résultat dépendrait de l'ordre des comptes.
+	 *
+	 * Un à-nouveau sans tiers fait rouvrir au bilan chaque tiers de la clôture sur son solde : ces tiers gardent leur nom,
+	 * même absents des à-nouveaux du fichier, où la ligne sans tiers peut les comprendre. Un tiers que seule l'ouverture
+	 * nomme n'a pas de solde de clôture, et peut perdre son nom. Le compte rendu donne ces à-nouveaux.
+	 *
+	 * Un nom déjà en base ne bouge pas : le compte rendu nomme celui qui laisse les deux bilans différents. Seul se juge
+	 * le passage d'un exercice clos par son import : la clôture faite dans OTF fige les noms de l'exercice.
+	 *
+	 * @param int[] $operationsAssigned
+	 * @return array<int, string> Le compte de chaque écriture qui perd son nom, par id
+	 */
+	private static function stripUncarriedThirdParties(\Collection $cFinancialYear, \Closure $out, array $operationsAssigned): array {
+
+		$financialYearsClosedByImport = self::getFinancialYearsClosedByImport();
+		$financialYearsOpened = \journal\Operation::model()
+			->select('financialYear')
+			->whereIsOpening(TRUE)
+			->group('financialYear')
+			->getColumn('financialYear')
+			->getIds();
+
+		// [[exercice clos par son import, exercice suivant qui porte des à-nouveaux]]
+		$passages = [];
+		$eFinancialYearPrevious = new \financialYear\FinancialYear();
+
+		foreach($cFinancialYear as $eFinancialYear) {
+
+			if(self::isNextFinancialYear($eFinancialYearPrevious, $eFinancialYear) and in_array($eFinancialYearPrevious['id'], $financialYearsClosedByImport) and in_array($eFinancialYear['id'], $financialYearsOpened)) {
+				$passages[] = [$eFinancialYearPrevious, $eFinancialYear];
+			}
+
+			$eFinancialYearPrevious = $eFinancialYear;
+
+		}
+
+		if($passages === []) {
+			return [];
+		}
+
+		$details = [];
+		$accountsUnnamed = [];
+
+		do {
+
+			[$uncarried, $uneven] = self::getUncarriedThirdParties($passages, $cFinancialYear->last());
+
+			// [compte => [id du tiers => TRUE]]
+			$thirdParties = [];
+
+			foreach($uncarried as ['accountLabel' => $accountLabel, 'thirdParty' => $thirdPartyId]) {
+				$thirdParties[$accountLabel][$thirdPartyId] = TRUE;
+			}
+
+			$cOperation = \journal\Operation::model()
+				->select(['id', 'accountLabel', 'thirdParty'])
+				->whereId('IN', $operationsAssigned)
+				->whereAccountLabel('IN', array_map(strval(...), array_keys($thirdParties)))
+				->whereThirdParty('!=', NULL)
+				->sort(['id' => SORT_ASC])
+				->getCollection()
+				->find(fn($eOperation) => isset($thirdParties[$eOperation['accountLabel']][$eOperation['thirdParty']['id']]));
+
+			$hasLost = [];
+
+			foreach($cOperation as $eOperation) {
+
+				$hasLost[$eOperation['accountLabel']][$eOperation['thirdParty']['id']] = TRUE;
+				$accountsUnnamed[$eOperation['id']] = $eOperation['accountLabel'];
+
+				// build() ne vérifierait que l'existence du tiers, et il n'y en a plus
+				$eOperation['thirdParty'] = new \thirdParty\ThirdParty();
+				\journal\OperationLib::update($eOperation, ['thirdParty']);
+
+			}
+
+			$details = [
+				...$details,
+				...array_filter($uncarried, fn(array $detail) => isset($hasLost[$detail['accountLabel']][$detail['thirdParty']])),
+			];
+
+		} while($cOperation->notEmpty());
+
+		$cThirdParty = \thirdParty\ThirdParty::model()
+			->select(['id', 'name'])
+			->whereId('IN', array_column([...$details, ...$uncarried], 'thirdParty'))
+			->getCollection(index: 'id');
+
+		$format = fn(float $amount) => number_format($amount, 2, ',', ' ');
+		$describe = fn(array $detail, string $reference = '') => '  '.$cThirdParty[$detail['thirdParty']]['name'].$reference.', compte '.$detail['accountLabel'].', '.$format($detail['closing']).' à la clôture de l\'exercice '.$detail['label'].' et '.$format($detail['opening']).' à l\'ouverture suivante';
+
+		if($accountsUnnamed !== []) {
+
+			ksort($accountsUnnamed);
+			$out('Écriture(s) laissée(s) sans tiers, la clôture et l\'ouverture suivante de leur compte différant avec leur nom : '.count($accountsUnnamed).' écriture(s) : #'.implode(', #', array_keys($accountsUnnamed)));
+
+			foreach($details as $detail) {
+				$out($describe($detail));
+			}
+
+		}
+
+		if($uncarried !== []) {
+
+			$out('Tiers déjà en base dont le nom laisse la clôture et l\'ouverture suivante de leur compte différentes : '.count($uncarried));
+
+			foreach($uncarried as $detail) {
+				$out($describe($detail, ' (#'.$detail['thirdParty'].')'));
+			}
+
+		}
+
+		if($uneven !== []) {
+
+			$out('Compte(s) dont l\'actif ou le passif diffère entre une clôture et l\'ouverture suivante, à regarder dans les fichiers : '.count($uneven));
+
+			foreach($uneven as ['accountLabel' => $accountLabel, 'label' => $label, 'closing' => $closing, 'opening' => $opening]) {
+				$out('  compte '.$accountLabel.', '.$format($closing['debit']).' à l\'actif et '.$format($closing['credit']).' au passif à la clôture de l\'exercice '.$label.', '.$format($opening['debit']).' et '.$format($opening['credit']).' à l\'ouverture suivante');
+			}
+
+		}
+
+		self::describeUnnamedOpenings($passages, $cFinancialYear->last(), $out);
+
+		return $accountsUnnamed;
+
+	}
+
+	/**
+	 * Les à-nouveaux restés sans tiers, au fichier ou après l'étape, sur les comptes dont la clôture précédente nomme des
+	 * tiers.
+	 *
+	 * @param array<array{\financialYear\FinancialYear, \financialYear\FinancialYear}> $passages
+	 */
+	private static function describeUnnamedOpenings(array $passages, \financialYear\FinancialYear $eFinancialYearLast, \Closure $out): void {
+
+		$cOperationThirdParty = \overview\BalanceSheetLib::getThirdPartyOperations($eFinancialYearLast);
+		$lines = [];
+
+		foreach($passages as [$eFinancialYear, $eFinancialYearNext]) {
+
+			$closing = \overview\BalanceSheetLib::getThirdPartySides($eFinancialYear, FALSE, $cOperationThirdParty);
+
+			$cOperation = \journal\Operation::model()
+				->select([
+					'accountLabel',
+					'balance' => new \Sql('ROUND(SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount)), 2)', 'float'),
+				])
+				->whereFinancialYear($eFinancialYearNext)
+				->whereIsOpening(TRUE)
+				->whereThirdParty(NULL)
+				->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_FEC_IMPORT)
+				->group('accountLabel')
+				->having('balance != 0')
+				->sort(['accountLabel' => SORT_ASC])
+				->getCollection();
+
+			foreach($cOperation as $eOperation) {
+
+				if(($closing[$eOperation['accountLabel']]['thirdParties'] ?? []) !== []) {
+					$lines[] = '  compte '.$eOperation['accountLabel'].', '.number_format($eOperation['balance'], 2, ',', ' ').' sans tiers à l\'ouverture de l\'exercice '.$eFinancialYearNext->getLabel();
+				}
+
+			}
+
+		}
+
+		if($lines !== []) {
+
+			$out('À-nouveau(x) resté(s) sans tiers, sur un compte dont la clôture nomme des tiers : '.count($lines));
+
+			foreach($lines as $line) {
+				$out($line);
+			}
+
+		}
+
+	}
+
+	private static function isNextFinancialYear(\financialYear\FinancialYear $eFinancialYearPrevious, \financialYear\FinancialYear $eFinancialYear): bool {
+
+		return ($eFinancialYearPrevious->notEmpty() and $eFinancialYear['startDate'] === date('Y-m-d', strtotime($eFinancialYearPrevious['endDate'].' +1 day')));
+
+	}
+
+	/**
+	 * Ce que chaque tiers porterait sur son compte de 401, de 404 ou de 411 par ces écritures laissées sans lui.
+	 *
+	 * @param array<int, ?string> $names Nom du tiers de chaque écriture, par id
+	 */
+	private static function describeUnnamedBalances(\Collection $cOperation, array $names, \Closure $out, string $suffix = ''): void {
+
+		$balances = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if(self::isThirdPartyDebtAccount($eOperation['accountLabel']) === FALSE) {
+				continue;
+			}
+
+			$name = $names[$eOperation['id']];
+			$amount = $eOperation['type'] === \journal\Operation::DEBIT ? $eOperation['amount'] : -$eOperation['amount'];
+
+			$balances[$eOperation['accountLabel']][$name] = round(($balances[$eOperation['accountLabel']][$name] ?? 0.0) + $amount, 2);
+
+		}
+
+		ksort($balances, SORT_STRING);
+
+		foreach($balances as $accountLabel => $balancesByName) {
+
+			ksort($balancesByName, SORT_STRING);
+
+			foreach($balancesByName as $name => $balance) {
+				$out('  '.$name.', compte '.$accountLabel.', '.number_format($balance, 2, ',', ' ').' sur ces écritures'.$suffix);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Les tiers dont le solde de clôture et l'à-nouveau diffèrent, sur chaque compte de 401, de 404 et de 411 qui n'a pas
+	 * le même actif et le même passif des deux côtés d'un passage, puis les comptes dont l'écart ne vient d'aucun tiers :
+	 * leur solde lui-même diffère, ou seule la part sans tiers s'y compense autrement.
+	 *
+	 * @param array<array{\financialYear\FinancialYear, \financialYear\FinancialYear}> $passages
+	 * @return array{array<array{accountLabel: string, thirdParty: int, label: string, closing: float, opening: float}>, array<array{accountLabel: string, label: string, closing: array, opening: array}>}
+	 */
+	private static function getUncarriedThirdParties(array $passages, \financialYear\FinancialYear $eFinancialYearLast): array {
+
+		$cOperationThirdParty = \overview\BalanceSheetLib::getThirdPartyOperations($eFinancialYearLast);
+		$uncarried = [];
+		$uneven = [];
+
+		foreach($passages as [$eFinancialYear, $eFinancialYearNext]) {
+
+			$closing = \overview\BalanceSheetLib::getThirdPartySides($eFinancialYear, FALSE, $cOperationThirdParty);
+			$opening = \overview\BalanceSheetLib::getThirdPartySides($eFinancialYearNext, TRUE, $cOperationThirdParty);
+			$absent = ['debit' => 0.0, 'credit' => 0.0, 'thirdParties' => []];
+
+			foreach(array_keys($closing + $opening) as $accountLabel) {
+
+				$sidesClosing = $closing[$accountLabel] ?? $absent;
+				$sidesOpening = $opening[$accountLabel] ?? $absent;
+
+				if($sidesClosing['debit'] === $sidesOpening['debit'] and $sidesClosing['credit'] === $sidesOpening['credit']) {
+					continue;
+				}
+
+				if(round($sidesClosing['debit'] - $sidesClosing['credit'], 2) !== round($sidesOpening['debit'] - $sidesOpening['credit'], 2)) {
+					$uneven[] = ['accountLabel' => (string)$accountLabel, 'label' => $eFinancialYear->getLabel(), 'closing' => $sidesClosing, 'opening' => $sidesOpening];
+					continue;
+				}
+
+				$hasUncarried = FALSE;
+
+				foreach(array_keys($sidesClosing['thirdParties'] + $sidesOpening['thirdParties']) as $thirdPartyId) {
+
+					$amountClosing = $sidesClosing['thirdParties'][$thirdPartyId] ?? 0.0;
+					$amountOpening = $sidesOpening['thirdParties'][$thirdPartyId] ?? 0.0;
+
+					if($amountClosing !== $amountOpening) {
+						$hasUncarried = TRUE;
+						$uncarried[] = [
+							'accountLabel' => (string)$accountLabel,
+							'thirdParty' => $thirdPartyId,
+							'label' => $eFinancialYear->getLabel(),
+							'closing' => $amountClosing,
+							'opening' => $amountOpening,
+						];
+					}
+
+				}
+
+				// La part sans tiers se compense d'un seul côté quand un seul des deux fichiers a un compte auxiliaire
+				if($hasUncarried === FALSE) {
+					$uneven[] = ['accountLabel' => (string)$accountLabel, 'label' => $eFinancialYear->getLabel(), 'closing' => $sidesClosing, 'opening' => $sidesOpening];
+				}
+
+			}
+
+		}
+
+		return [$uncarried, $uneven];
+
+	}
+
+	/** Seuls les exercices remplis par un import FEC portent ce que la reprise a écrit. */
+	private static function getFinancialYearsImported(\Collection $cFinancialYear): \Collection {
+
+		$financialYears = \financialYear\Import::model()
+			->select('financialYear')
+			->whereStatus(\financialYear\Import::DONE)
+			->getColumn('financialYear')
+			->getIds();
+
+		return $cFinancialYear->find(fn($eFinancialYear) => in_array($eFinancialYear['id'], $financialYears));
+
+	}
+
+	/**
+	 * Garde au journal des événements les noms que step=tiers a posés, une trace par exercice et par origine du nom.
+	 * S'appelle après stripSettlementThirdParties() : un nom posé puis retiré par la même étape n'a jamais été en base.
+	 *
+	 * @param int[] $operations
+	 * @param array<int, array{label: string, isVerbatim: bool}> $sources Ce que le fichier dit du tiers de chaque écriture
+	 * @return int Le nombre d'écritures gardées
+	 */
+	private static function logRestoredThirdParties(\Collection $cFinancialYear, array $operations, array $sources): int {
+
+		$cOperation = \journal\Operation::model()
+			->select(['id', 'financialYear', 'thirdParty' => ['name']])
+			->whereId('IN', $operations)
+			->whereThirdParty('!=', NULL)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		// [exercice => [écrit tel quel au fichier => [« libellé|tiers » => ['label', 'thirdParty', 'operations' => ids]]]]
+		$names = [];
+
+		foreach($cOperation as $eOperation) {
+
+			['label' => $label, 'isVerbatim' => $isVerbatim] = $sources[$eOperation['id']];
+
+			$financialYearId = $eOperation['financialYear']['id'];
+			$key = $label.'|'.$eOperation['thirdParty']['id'];
+
+			$names[$financialYearId][(int)$isVerbatim][$key] ??= ['label' => $label, 'thirdParty' => $eOperation['thirdParty'], 'operations' => []];
+			$names[$financialYearId][(int)$isVerbatim][$key]['operations'][] = $eOperation['id'];
+
+		}
+
+		foreach($names as $financialYearId => $namesByOrigin) {
+
+			foreach($namesByOrigin as $isVerbatim => $namesByKey) {
+				\securing\LogLib::createByValues(\securing\LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY_RESTORE, [
+					'financialYear' => $cFinancialYear[$financialYearId],
+					'isVerbatim' => (bool)$isVerbatim,
+					'names' => array_values($namesByKey),
+				]);
+			}
+
+		}
+
+		return $cOperation->count();
+
+	}
+
+	/**
+	 * Ce que les tiers de sens contraire d'un même compte portent à la fois à l'actif et au passif du bilan de
+	 * clôture : [exercice => [compte => montant]]. Les soldes sont ceux du bilan, reportés d'un exercice à l'autre.
+	 */
+	private static function getOpposedAmounts(\Collection $cFinancialYear): array {
+
+		$opposed = [];
+
+		foreach($cFinancialYear as $eFinancialYear) {
+
+			$debits = [];
+			$credits = [];
+
+			foreach(\overview\BalanceSheetLib::getSupplierCustomerBalances($eFinancialYear) as $eOperation) {
+
+				$accountLabel = $eOperation['accountLabel'];
+
+				if(self::isThirdPartyDebtAccount($accountLabel) === FALSE) {
+					continue;
+				}
+
+				$debits[$accountLabel] = ($debits[$accountLabel] ?? 0.0) + max(0.0, $eOperation['amount']);
+				$credits[$accountLabel] = ($credits[$accountLabel] ?? 0.0) + max(0.0, -$eOperation['amount']);
+
+			}
+
+			$opposed[$eFinancialYear['id']] = [];
+
+			foreach($debits as $accountLabel => $amountDebit) {
+
+				$amount = round(min($amountDebit, $credits[$accountLabel]), 2);
+
+				if($amount > 0.0) {
+					$opposed[$eFinancialYear['id']][$accountLabel] = $amount;
+				}
+
+			}
+
+		}
+
+		return $opposed;
+
+	}
+
+	/**
+	 * Les tiers réglés au-delà de leurs factures sur un compte où des tiers de sens contraire restent au bilan
+	 * ($opposed, getOpposedAmounts()) : [compte => [id du tiers => id du tiers]]. Un fournisseur y est débiteur,
+	 * un client créditeur. Un tiers soldé n'y figure pas, son nom ne porte rien au bilan.
+	 */
+	private static function getOverpaidThirdParties(\Collection $cFinancialYear, array $opposed): array {
+
+		$thirdParties = [];
+
+		foreach($cFinancialYear as $eFinancialYear) {
+
+			if($opposed[$eFinancialYear['id']] === []) {
+				continue;
+			}
+
+			foreach(\overview\BalanceSheetLib::getSupplierCustomerBalances($eFinancialYear, isNamed: TRUE) as $eOperation) {
+
+				$accountLabel = $eOperation['accountLabel'];
+				$isCustomer = str_starts_with($accountLabel, (string)\account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS);
+
+				if(
+					isset($opposed[$eFinancialYear['id']][$accountLabel]) and
+					$eOperation['thirdParty']->notEmpty() and
+					($isCustomer ? $eOperation['amount'] < 0.0 : $eOperation['amount'] > 0.0)
+				) {
+					$thirdParties[$accountLabel][$eOperation['thirdParty']['id']] = $eOperation['thirdParty']['id'];
+				}
+
+			}
+
+		}
+
+		return $thirdParties;
+
+	}
+
+	/**
+	 * Les écritures dont le tiers se retire, parmi celles des tiers donnés ([compte => [id du tiers => id]]) : celles
+	 * des tiers qui n'ont que des règlements sur le compte (stripSettlementThirdParties()). Rend aussi les
+	 * règlements à trancher.
+	 *
+	 * @return array{\Collection, array<array{string, int, float}>}
+	 */
+	private static function getSettlementOperations(\Collection $cFinancialYear, array $financialYearsImported, array $thirdParties, array $advances, array $operationsAssigned): array {
+
+		if($thirdParties === []) {
+			return [new \Collection(), []];
+		}
+
+		$cOperation = \journal\Operation::model()
+			->select(['id', 'accountLabel', 'thirdParty' => ['name', 'supplierAccountNumber', 'customerAccountNumber'], 'type', 'amount', 'hash', 'isOpening', 'number', 'financialYear'])
+			->whereAccountLabel('IN', array_map(strval(...), array_keys($thirdParties)))
+			->whereThirdParty('IN', array_unique(array_merge(...array_values($thirdParties))))
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->find(fn($eOperation) => isset($thirdParties[$eOperation['accountLabel']][$eOperation['thirdParty']['id']]));
+
+		// [hash => TRUE] des écritures qui passent par la trésorerie, et de celles qui portent un compte étranger à un
+		// règlement. Un règlement constate aussi la TVA, exigible à l'encaissement (article 298 bis du CGI), et
+		// l'exploitant ou un associé peut en payer une part.
+		$hashes = array_unique($cOperation->getColumn('hash'));
+		$getHashes = fn(string $condition) => array_fill_keys(\journal\Operation::model()
+			->select('hash')
+			->whereHash('IN', $hashes)
+			->where(new \Sql($condition))
+			->getColumn('hash'), TRUE);
+
+		$settlements = $getHashes(\journal\ThirdPartyBalanceLib::getClassesCondition([\account\AccountSetting::FINANCIAL_GENERAL_CLASS]));
+		$others = $getHashes('NOT '.\journal\ThirdPartyBalanceLib::getClassesCondition([
+			\account\AccountSetting::FINANCIAL_GENERAL_CLASS,
+			\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS,
+			\account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS,
+			\account\AccountSetting::VAT_CLASS,
+			\account\AccountSetting::OWNER_S_ACCOUNT_CLASS,
+			\account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS,
+		]));
+
+		$financialYearsWithoutCode = \financialYear\ImportLib::getFinancialYearsWithoutThirdPartyCode($cFinancialYear);
+		$financialYearLast = array_last(array_intersect($cFinancialYear->getIds(), $financialYearsImported));
+
+		// [exercice => id de l'exercice d'avant, NULL s'il n'est pas repris]
+		$financialYearsPrevious = [];
+		$eFinancialYearPrevious = new \financialYear\FinancialYear();
+
+		foreach($cFinancialYear as $eFinancialYear) {
+			$hasPrevious = (self::isNextFinancialYear($eFinancialYearPrevious, $eFinancialYear) and in_array($eFinancialYearPrevious['id'], $financialYearsImported));
+			$financialYearsPrevious[$eFinancialYear['id']] = $hasPrevious ? $eFinancialYearPrevious['id'] : NULL;
+			$eFinancialYearPrevious = $eFinancialYear;
+		}
+
+		$isImport = fn(\journal\Operation $eOperation) => str_ends_with($eOperation['hash'], \journal\JournalSetting::HASH_LETTER_FEC_IMPORT);
+		$getSign = fn(\journal\Operation $eOperation) => $eOperation['type'] === \journal\Operation::DEBIT ? 1 : -1;
+		$isInvoiceSide = fn(\journal\Operation $eOperation) => ($eOperation['type'] === \journal\Operation::DEBIT) === str_starts_with($eOperation['accountLabel'], \account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS);
+
+		// [exercice => [« compte|tiers » => solde de clôture]] des exercices dont le suivant porte un à-nouveau à juger
+		$balances = [];
+
+		// [exercice => [« compte|tiers » => TRUE]] où le tiers a une écriture
+		$present = [];
+
+		// [exercice => [« compte|tiers » => somme de ses à-nouveaux du FEC]] : le cabinet peut reporter un solde en
+		// plusieurs lignes
+		$openings = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$key = $eOperation['accountLabel'].'|'.$eOperation['thirdParty']['id'];
+			$present[$eOperation['financialYear']['id']][$key] = TRUE;
+
+			if($eOperation['isOpening'] and $isImport($eOperation)) {
+				$openings[$eOperation['financialYear']['id']][$key] = ($openings[$eOperation['financialYear']['id']][$key] ?? 0.0) + $eOperation['amount'] * $getSign($eOperation);
+			}
+
+			$financialYearPrevious = $financialYearsPrevious[$eOperation['financialYear']['id']];
+
+			if($financialYearPrevious === NULL or isset($balances[$financialYearPrevious]) or $eOperation['isOpening'] === FALSE or $isImport($eOperation) === FALSE or $isInvoiceSide($eOperation) === FALSE) {
+				continue;
+			}
+
+			$balances[$financialYearPrevious] = [];
+
+			foreach(\overview\BalanceSheetLib::getThirdPartySides($cFinancialYear[$financialYearPrevious], FALSE) as $accountLabel => ['thirdParties' => $amounts]) {
+
+				foreach($amounts as $thirdPartyId => $amount) {
+					$balances[$financialYearPrevious][$accountLabel.'|'.$thirdPartyId] = $amount;
+				}
+
+			}
+
+		}
+
+		$isAssigned = array_fill_keys($operationsAssigned, TRUE);
+		$financialYearsClosedByImport = self::getFinancialYearsClosedByImport();
+
+		// Les à-nouveaux du tiers n'ajoutent rien, dans le sens de la ligne, au solde de même sens de la clôture d'avant. Un
+		// tiers que le compte ne connaît pas l'année d'avant n'a rien à reconduire : chacune de ses lignes compte.
+		$isCarried = function(\journal\Operation $eOperation, int $financialYearPrevious) use($openings, $balances, $present, $getSign): bool {
+
+			$key = $eOperation['accountLabel'].'|'.$eOperation['thirdParty']['id'];
+			$balance = $balances[$financialYearPrevious][$key] ?? 0.0;
+
+			if(isset($present[$financialYearPrevious][$key]) === FALSE and $balance === 0.0) {
+				return FALSE;
+			}
+
+			return round($openings[$eOperation['financialYear']['id']][$key] * $getSign($eOperation) - max(0.0, $balance * $getSign($eOperation)), 2) <= 0.0;
+
+		};
+
+		// Clés « compte|tiers »
+		$kept = [];
+		$settled = [];
+		$latest = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$key = $eOperation['accountLabel'].'|'.$eOperation['thirdParty']['id'];
+			$financialYearId = $eOperation['financialYear']['id'];
+
+			if(
+				in_array($eOperation['thirdParty']['id'], $advances, TRUE) or
+				$eOperation['thirdParty']['supplierAccountNumber'] !== NULL or
+				$eOperation['thirdParty']['customerAccountNumber'] !== NULL or
+				(isset($isAssigned[$eOperation['id']]) === FALSE and self::isRepriseOperation($eOperation, $cFinancialYear[$financialYearId], in_array($financialYearId, $financialYearsClosedByImport)) === FALSE) or
+				($isImport($eOperation) and in_array($financialYearId, $financialYearsWithoutCode) === FALSE)
+			) {
+				$kept[$key] = TRUE;
+				continue;
+			}
+
+			if($eOperation['isOpening']) {
+
+				$financialYearPrevious = $financialYearsPrevious[$financialYearId];
+
+				if($isImport($eOperation) and (
+					$financialYearPrevious === NULL or
+					($isInvoiceSide($eOperation) and $isCarried($eOperation, $financialYearPrevious) === FALSE)
+				)) {
+					$kept[$key] = TRUE;
+				}
+
+				continue;
+
+			}
+
+			if(isset($others[$eOperation['hash']]) or isset($settlements[$eOperation['hash']]) === FALSE) {
+				$kept[$key] = TRUE;
+				continue;
+			}
+
+			$settled[$key] = TRUE;
+
+			if($financialYearId === $financialYearLast) {
+				$latest[$key] = ($latest[$key] ?? 0.0) + $eOperation['amount'] * $getSign($eOperation);
+			}
+
+		}
+
+		$unresolved = [];
+
+		foreach(array_diff_key($latest, $kept) as $key => $amount) {
+			[$accountLabel, $thirdPartyId] = explode('|', $key);
+			$unresolved[] = [$accountLabel, (int)$thirdPartyId, abs(round($amount, 2))];
+		}
+
+		$settled = array_diff_key($settled, $kept, $latest);
+
+		return [$cOperation->find(fn($eOperation) => isset($settled[$eOperation['accountLabel'].'|'.$eOperation['thirdParty']['id']])), $unresolved];
+
+	}
+
+	/**
+	 * L'écriture vient de la reprise et peut encore changer de tiers : une ligne d'un FEC, ou l'à-nouveau que
+	 * l'ouverture en a tiré.
+	 */
+	private static function isRepriseOperation(\journal\Operation $eOperation, \financialYear\FinancialYear $eFinancialYear, bool $isClosedByImport): bool {
+
+		if(
+			str_ends_with($eOperation['hash'], \journal\JournalSetting::HASH_LETTER_FEC_IMPORT) === FALSE and
+			($eOperation['isOpening'] and str_ends_with($eOperation['hash'], \journal\JournalSetting::HASH_LETTER_RETAINED)) === FALSE
+		) {
+			return FALSE;
+		}
+
+		return self::isFrozen($eOperation, $eFinancialYear, $isClosedByImport) === FALSE;
+
+	}
+
+	/**
+	 * L'écriture ne se modifie plus : validée dans un exercice ouvert (PCG art. 1031-3), ou figée par la clôture faite
+	 * dans OTF (PCG art. 1031-4), que l'exercice ait été importé ou non.
+	 */
+	private static function isFrozen(\journal\Operation $eOperation, \financialYear\FinancialYear $eFinancialYear, bool $isClosedByImport): bool {
+
+		return ($eFinancialYear['status'] === \financialYear\FinancialYear::OPEN) ? $eOperation['number'] !== NULL : $isClosedByImport === FALSE;
+
+	}
+
+	/**
+	 * Les exercices que l'import de leur fichier a clos lui-même. Un exercice rouvert puis clos dans OTF après cet
+	 * import n'en est plus : sa clôture est celle de la structure. Une clôture dont la trace ne nomme pas l'exercice
+	 * peut être celle de n'importe lequel : aucun de ceux importés avant elle ne compte alors comme clos par son import.
+	 *
+	 * @return int[]
+	 */
+	private static function getFinancialYearsClosedByImport(): array {
+
+		$importedAt = [];
+
+		foreach(\financialYear\Import::model()
+			->select(['id', 'financialYear', 'createdAt'])
+			->whereStatus(\financialYear\Import::DONE)
+			->whereFinancialYearStatus(\financialYear\Import::CLOSED)
+			->sort(['id' => SORT_ASC])
+			->getCollection() as $eImport) {
+			$importedAt[$eImport['financialYear']['id']] = $eImport['createdAt'];
+		}
+
+		foreach(\securing\Log::model()
+			->select(['id', 'data', 'doneAt'])
+			->whereEvent('IN', [\securing\LogSetting::EVENT_FINANCIAL_YEAR_CLOSE, \securing\LogSetting::EVENT_FINANCIAL_YEAR_RECLOSE])
+			->getCollection() as $eLog) {
+
+			$financialYearId = $eLog['data']['financialYear']['id'] ?? NULL;
+
+			$importedAt = array_filter(
+				$importedAt,
+				fn(string $createdAt, int $id) => ($financialYearId !== NULL and $financialYearId !== $id) or $eLog['doneAt'] <= $createdAt,
+				ARRAY_FILTER_USE_BOTH
+			);
+
+		}
+
+		return array_keys($importedAt);
+
+	}
+
+	/**
+	 * Tient les écritures que step=tiers va nommer, leurs exercices, et les tiers existants qu'elles vont recevoir : ce
+	 * qu'elles peuvent recevoir a été jugé sur l'état lu avant la transaction, que la structure a pu changer depuis.
+	 */
+	private static function lockUnnamedOperations(\Collection $cFinancialYear, \Collection $cOperation, \Collection $cThirdParty): void {
+
+		$cFinancialYearLocked = \financialYear\FinancialYear::model()
+			->select(['id', 'status'])
+			->whereId('IN', $cFinancialYear->getIds())
+			->option('for-update')
+			->getCollection(index: 'id');
+
+		$cOperationLocked = \journal\Operation::model()
+			->select(['id', 'number', 'thirdParty'])
+			->whereId('IN', $cOperation->getIds())
+			->option('for-update')
+			->getCollection(index: 'id');
+
+		$cThirdPartyLocked = \thirdParty\ThirdParty::model()
+			->select(['id', 'name'])
+			->whereId('IN', $cThirdParty->getIds())
+			->option('for-update')
+			->getCollection(index: 'id');
+
+		$hasChanged = (
+			$cThirdParty->contains(fn($eThirdParty) => $cThirdPartyLocked->offsetExists($eThirdParty['id']) === FALSE or $cThirdPartyLocked[$eThirdParty['id']]['name'] !== $eThirdParty['name']) or
+			$cFinancialYear->contains(fn($eFinancialYear) => $cFinancialYearLocked->offsetExists($eFinancialYear['id']) === FALSE or $cFinancialYearLocked[$eFinancialYear['id']]['status'] !== $eFinancialYear['status']) or
+			$cOperation->contains(fn($eOperation) => (
+				$cOperationLocked->offsetExists($eOperation['id']) === FALSE or
+				$cOperationLocked[$eOperation['id']]['number'] !== $eOperation['number'] or
+				$cOperationLocked[$eOperation['id']]['thirdParty']->notEmpty()
+			))
+		);
+
+		if($hasChanged) {
+			\journal\Operation::model()->rollBack();
+			throw new \Exception('Une écriture, un exercice ou un tiers a changé pendant l\'étape, à relancer : rien n\'est écrit.');
+		}
+
+	}
+
+	/**
+	 * Un nom sans sa casse, ses accents, sa ponctuation ni ses espaces : deux noms égaux ici sont le même, écrit
+	 * autrement. ThirdPartyLib::getNameKey() rapproche davantage, sans les nombres ni les mots courts.
+	 */
+	private static function getNameCharacters(string $name): string {
+
+		$characters = preg_replace('/[^a-z0-9]+/', '', iconv('UTF-8', 'ASCII//TRANSLIT', mb_strtolower($name, 'UTF-8')));
+
+		return ($characters === '') ? mb_strtolower($name, 'UTF-8') : $characters;
 
 	}
 
@@ -2688,10 +4029,8 @@ class RepriseLib {
 			'archived' => \financialYear\Archive::model()
 				->whereFinancialYear($eFinancialYear)
 				->count(),
-			'vatDeclaration' => \vat\Declaration::model()
-				->whereFinancialYear($eFinancialYear)
-				->whereStatus('!=', \vat\Declaration::DRAFT)
-				->count(),
+			// La règle que FinancialYearLib::delete() relit sous verrou, jugée avant que deleteOperations() efface les écritures
+			'vatDeclaration' => (int)$eFinancialYear->hasVatDeclarationFiled(FALSE),
 			'taxReturn' => \taxReturn\Deposit::model()
 				->whereFinancialYear($eFinancialYear)
 				->count(),
@@ -2902,6 +4241,25 @@ class RepriseLib {
 
 	}
 
+	/** La règle de TVA des écritures importées avant que l'import la pose (RepriseVatRuleLib). */
+	public static function vatRules(\structure\Structure $eStructure, array $arguments, bool $write, \Closure $out): void {
+
+		$year = (string)($arguments['year'] ?? '');
+
+		if($year === '') {
+			throw new \Exception('Paramètre requis : year=<AAAA>');
+		}
+
+		$eFinancialYear = self::getByClosingYear($year);
+
+		if($eFinancialYear->empty()) {
+			throw new \Exception('Aucun exercice ne couvre '.$year);
+		}
+
+		RepriseVatRuleLib::run($eStructure, $eFinancialYear, $write, $out);
+
+	}
+
 	/**
 	 * Ce qui ferme unvalidate(), chaque raison avec son nombre. `$ids` sont les lignes à rendre à la saisie.
 	 */
@@ -2963,7 +4321,8 @@ class RepriseLib {
 	/**
 	 * La copie du fichier importé, écrite avant que son import s'efface avec l'exercice, puis relue : un fichier qui ne
 	 * rend pas son empreinte arrête tout avant le premier effacement. Le répertoire est créé en 0700, ou refusé s'il
-	 * est un lien.
+	 * est un lien. Son nom se devine et il a pu être créé par un autre compte du serveur : le fichier se crée donc en 0600,
+	 * et ne s'écrit ni sur un fichier ni sur un lien déjà là. Celui d'un passage interrompu se garde s'il rend l'empreinte.
 	 */
 	private static function writeImportCopy(string $dir, string $path, string $content, string $sha256): void {
 
@@ -2975,7 +4334,31 @@ class RepriseLib {
 			throw new \Exception($dir.' ne se crée pas : rien n\'est supprimé.');
 		}
 
-		if(file_put_contents($path, $content) === FALSE or hash_file('sha256', $path) !== $sha256) {
+		if(is_link($path)) {
+			throw new \Exception($path.' est un lien : rien n\'est supprimé.');
+		}
+
+		if(is_file($path) === FALSE) {
+
+			$umask = umask(0077);
+
+			try {
+				// Le mode x échoue sur un fichier ou un lien posé depuis les contrôles
+				$file = fopen($path, 'x');
+			} finally {
+				umask($umask);
+			}
+
+			if($file === FALSE) {
+				throw new \Exception($path.' ne se crée pas : rien n\'est supprimé.');
+			}
+
+			fwrite($file, $content);
+			fclose($file);
+
+		}
+
+		if(hash_file('sha256', $path) !== $sha256) {
 			throw new \Exception($path.' ne rend pas l\'empreinte du fichier importé : rien n\'est supprimé.');
 		}
 

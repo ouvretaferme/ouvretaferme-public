@@ -27,6 +27,27 @@ class Action_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/**
+	 * Le calcul de productivité et le travail du sol se jugent d'après la catégorie, que l'écran poste toujours avec eux.
+	 * Hors de la catégorie Culture, l'API les refuse (`pace.unavailable`, `soil.unavailable`).
+	 * Une intervention protégée ne change ni de catégorie ni de travail du sol (`ActionLib::getPropertiesUpdate()`), et son
+	 * calcul de productivité se change seul.
+	 */
+	public function getStandalonePropertiesUpdate(\ApiData $data): array {
+
+		// La référence de l'API lit la règle sans intervention, et publie le groupe
+		if(isset($data->e) and $data->e->isProtected()) {
+			return parent::getStandalonePropertiesUpdate($data);
+		}
+
+		return [
+			'group' => [
+				['categories', 'pace', 'soil']
+			]
+		] + parent::getStandalonePropertiesUpdate($data);
+
+	}
+
 	public function getNewModel(\ApiData $data): ActionModel {
 
 		return new ActionModel()

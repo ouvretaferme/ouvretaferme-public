@@ -140,15 +140,17 @@ class PresenceUi {
 
 		$attributes = ['class' => 'form-columns form-columns-33 form-columns-xs'];
 
-		// Un jour de départ avancé avant la fin d'une absence la raccourcit ou l'efface (`PresenceLib::update()`) :
-		// Enregistrer le demande alors avant d'écrire.
+		// Un jour de départ avancé avant la fin d'une absence, ou un jour d'arrivée reculé après son début, la raccourcit
+		// ou l'efface (`PresenceLib::update()`) : Enregistrer le demande alors avant d'écrire.
 		if($ePresence['absenceUntil'] !== NULL) {
 
 			\Asset::js('hr', 'presence.js');
 
-			$attributes['onrender'] = 'HrPresence.watchDeparture(this)';
+			$attributes['onrender'] = 'HrPresence.watchDates(this)';
 			$attributes['data-absence-until'] = $ePresence['absenceUntil'];
-			$attributes['data-absence-confirm'] = s("Les absences perdront les jours après le nouveau jour de départ, sauf ceux qu'une autre période couvre, et celles auxquelles il n'en reste aucun seront effacées. Enregistrer ?");
+			$attributes['data-absence-from'] = $ePresence['absenceFrom'];
+			$attributes['data-absence-confirm'] = s("Les jours d'absence après le nouveau jour de départ seront retirés, sauf ceux d'une autre période de présence, et une absence qui n'a plus aucun jour sera effacée. Enregistrer ?");
+			$attributes['data-absence-confirm-arrival'] = s("Les jours d'absence avant le nouveau jour d'arrivée seront retirés, sauf ceux d'une autre période de présence, et une absence qui n'a plus aucun jour sera effacée. Enregistrer ?");
 
 		}
 
@@ -177,7 +179,7 @@ class PresenceUi {
 				if($isLast) {
 					$confirm = s("Supprimer la seule période de présence de cette personne ? Elle ne sera plus au planning, et ses absences seront effacées.");
 				} else if($ePresence['absences'] > 0) {
-					$confirm = p("Supprimer cette période de présence ? L'absence qui la touche perdra les jours de cette période, et sera effacée s'il ne lui en reste aucun.", "Supprimer cette période de présence ? Les {value} absences qui la touchent perdront les jours de cette période, et celles auxquelles il n'en reste aucun seront effacées.", $ePresence['absences']);
+					$confirm = s("Supprimer cette période de présence ? Les jours d'absence de cette période seront retirés, et une absence qui n'a plus aucun jour sera effacée.");
 				} else {
 					$confirm = s("Supprimer cette période de présence ?");
 				}

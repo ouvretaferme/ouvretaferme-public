@@ -97,8 +97,8 @@ class TaskWeekTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * La coche dans une semaine à venir : l'intervention passe en fait sans temps, aucun jour n'étant
-	 * encore passé, et la bulle refuse d'en poser un.
+	 * La coche dans une semaine à venir : rien ne se fait dans le futur, l'intervention est faite aujourd'hui
+	 * (`TaskLib::getDoneSql()`), et un temps posé dans la semaine à venir reste refusé.
 	 */
 	public function testFutureWeekWritesNoTime(): void {
 
@@ -110,16 +110,23 @@ class TaskWeekTest extends HarvestFixtureTest {
 
 		$eTask = $this->createTaskExpected(1.5, $week);
 
-		[$data, $instructions, $action] = $this->callTask('doDone', $eTask, ['week' => $week]);
+		[, , $action] = $this->callTask('doDone', $eTask, ['week' => $week]);
 
 		$this->assertTrue($action instanceof \ViewAction, 'la coche d\'une semaine à venir est refusée : '.implode(', ', $this->getFails($action)));
-		$this->assertEquals(0, $this->getTimes($eTask)->count(), 'la coche d\'une semaine à venir écrit un temps');
-		$this->assertFalse(str_contains(json_encode($instructions), 'planning-task-bubble-'.$eTask['id']), 'la coche d\'une semaine à venir ouvre une bulle dont tout temps serait refusé');
+
+		$eTaskDone = \series\Task::model()
+			->select('status', 'doneWeek', 'doneDate')
+			->whereId($eTask['id'])
+			->get();
+
+		$this->assertEquals([\series\Task::DONE, \Clock::week(), \Clock::date()], [$eTaskDone['status'], $eTaskDone['doneWeek'], $eTaskDone['doneDate']], 'cochée depuis une semaine à venir, l\'intervention est faite dans le futur');
+
+		$times = $this->getTimes($eTask)->count();
 
 		[, , $action] = $this->callTask('doTime', $eTask, ['week' => $week, 'time' => $this->getTimeInput('1')]);
 
 		$this->assertTrue(in_array('Timesheet::date.future', $this->getFails($action), TRUE), 'un temps dans une semaine à venir n\'est pas refusé par son code : '.implode(', ', $this->getFails($action)));
-		$this->assertEquals(0, $this->getTimes($eTask)->count(), 'le temps refusé est écrit');
+		$this->assertEquals($times, $this->getTimes($eTask)->count(), 'le temps refusé est écrit');
 
 	}
 

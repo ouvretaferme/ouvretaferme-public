@@ -207,7 +207,7 @@ class ReviewLib extends ReviewCrud {
 		'G-INV-2' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_CLOSING, 'checks' => ['assetOnRegister'], 'accounts' => ['21', '22', '24']],
 		'G-CES-1' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_CLOSING, 'checks' => ['disposalProduct'], 'accounts' => [\account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS, \account\AccountSetting::CHARGE_ASSET_NET_VALUE_CLASS, \account\AccountSetting::PRODUCT_FINANCIAL_ASSET_VALUE_CLASS, \account\AccountSetting::CHARGE_FINANCIAL_ASSET_NET_VALUE_CLASS, \account\AccountSetting::RECEIVABLES_ON_ASSET_DISPOSAL_CLASS], 'isAbsenceClear' => TRUE, 'complement' => 'disposalVat'],
 		'G-CES-2' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_MANUAL, 'checks' => [], 'accounts' => [\account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS, \account\AccountSetting::CHARGE_ASSET_NET_VALUE_CLASS, \account\AccountSetting::PRODUCT_FINANCIAL_ASSET_VALUE_CLASS, \account\AccountSetting::CHARGE_FINANCIAL_ASSET_NET_VALUE_CLASS]],
-		'G-ORI-1' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_CLOSING, 'checks' => ['assetBrut', 'assetAmortization', 'grantBrut', 'assetStarted', 'assetResumed', 'manualAmortization', 'manualDepreciation', 'excessOrphan', 'excessMissing'], 'accounts' => ['20', '21', '22', '23', '24', '26', '27', '28', '29', '13', '145']],
+		'G-ORI-1' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_CLOSING, 'checks' => ['assetBrut', 'assetAmortization', 'grantBrut', 'assetStarted', 'assetResumed', 'assetAddedLater', 'manualAmortization', 'manualDepreciation', 'excessOrphan', 'excessMissing'], 'accounts' => ['20', '21', '22', '23', '24', '26', '27', '28', '29', '13', '145']],
 		'G-ORI-2' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_MANUAL, 'checks' => [], 'accounts' => ['28']],
 		'G-ORI-3' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_MANUAL, 'checks' => [], 'accounts' => ['2182']],
 		'G-FIL-1' => ['cycle' => self::CYCLE_ASSET, 'scope' => self::SCOPE_MANUAL, 'checks' => [], 'accounts' => ['26', '27'], 'accountsExcluded' => ['275']],
@@ -260,7 +260,7 @@ class ReviewLib extends ReviewCrud {
 
 	/**
 	 * Les questions qui se posent à l'exercice : celles d'une société ne se posent pas à une
-	 * entreprise individuelle, qui n'a pas d'associé, ni celles de la TVA à qui n'en est pas redevable,
+	 * entreprise individuelle ni à une association, qui n'ont pas d'associé (`FinancialYear::isCompany()`), ni celles de la TVA à qui n'en est pas redevable,
 	 * ni celles des salariés à qui n'emploie personne, ni celles d'un régime à l'exercice d'un autre,
 	 * ni celles de l'impôt sur les sociétés à qui a choisi l'impôt sur le revenu, ni celles des
 	 * opérations intracommunautaires à l'exercice qui n'en porte aucune. Celles de l'exploitant ne se
@@ -285,7 +285,7 @@ class ReviewLib extends ReviewCrud {
 		$isEmployer = self::isEmployer($eFinancialYear);
 		$isReal = ($eFinancialYear->isMicro() === FALSE);
 		$isAccrualEnabled = $eFinancialYear->isAccrualEnabled();
-		$isCorporateTax = ($isCompany and $isReal and ($eFinancialYear['incomeTax'] ?? $eFinancialYear->getIncomeTaxProposed()) !== FinancialYear::IR);
+		$isCorporateTax = ($isIndividual === FALSE and $isReal and ($eFinancialYear->getIncomeTax() ?? $eFinancialYear->getIncomeTaxProposed()) !== FinancialYear::IR);
 		$hasIntracom = \journal\OperationLib::hasIntracom($eFinancialYear);
 		$isAccrualAccounting = ($eFinancialYear->isCashAccounting() === FALSE);
 		$hasExceptionalClosed = $eFinancialYear->hasExceptionalClassesClosed();

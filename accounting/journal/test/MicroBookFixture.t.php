@@ -250,5 +250,15 @@ abstract class MicroBookFixtureTest extends \account\AccountingTest {
 
 	}
 
+	/** Une ligne du cahier importée en comptabilité : son écriture porte l'empreinte que la ligne garde. */
+	protected function createReceipt(\cash\Register $eRegister, string $source, string $class, string $type, float $amount, string $date = '2025-06-01'): void {
+
+		$hash = OperationLib::generateHash(JournalSetting::HASH_LETTER_IMPORT_SELLING);
+
+		$this->createCash($eRegister, $date, ($type === Operation::CREDIT) ? \cash\Cash::CREDIT : \cash\Cash::DEBIT, $source, $amount, accountingHash: $hash, accountNumber: $class);
+		$this->createOperation($this->financialYearByYear(substr($date, 0, 4)), $class, $type, $amount, $date, hash: $hash);
+
+	}
+
 }
 ?>

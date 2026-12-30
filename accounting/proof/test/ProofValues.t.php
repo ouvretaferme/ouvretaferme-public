@@ -50,18 +50,18 @@ class ProofValuesTest extends ProofFixtureTest {
 
 		$this->connectAs(\structure\Role::FULL);
 
-		foreach([Proof::READING => 'isReading', Proof::UNREADABLE => 'isUnreadable'] as $reading => $method) {
+		foreach([Proof::READING => fn(Proof $eProof) => $eProof->isReading(), Proof::UNREADABLE => fn(Proof $eProof) => $eProof->isUnreadable()] as $reading => $hasState) {
 
 			$eProof = $this->depositOk();
 			$eProof['reading'] = $reading;
 			ProofLib::update($eProof, ['reading']); // L'état que la file pose, sans la file : la lecture n'est pas l'objet de ce cas
 			$eProof = $this->reload($eProof);
 
-			$this->assertTrue($eProof->$method(), $reading.' : la mention s\'affiche sans valeurs');
+			$this->assertTrue($hasState($eProof), $reading.' : la mention s\'affiche sans valeurs');
 
 			$eProof = $this->correct($eProof, ['date', 'amount', 'currency'], ['date' => '2026-03-15', 'amount' => '180', 'currency' => 'EUR']);
 
-			$this->assertEquals([$reading, FALSE], [$eProof['reading'], $eProof->$method()], $reading.' : elle tombe avec le montant saisi');
+			$this->assertEquals([$reading, FALSE], [$eProof['reading'], $hasState($eProof)], $reading.' : elle tombe avec le montant saisi');
 
 		}
 

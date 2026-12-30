@@ -107,10 +107,26 @@ $prepareCollectManage = function($data): void {
 	// Les cases d'exclusion, que l'envoi du relevé ferme : elles se posent après lui.
 	$data->eCollect['excludeTargets'] = \quotation\CommunityLib::fillExcludeTargets($data->eCollect, $data->cMember, $data->cResponse, $data->cInvitationPending);
 
-	// Les raccourcis cochent toute rangée qui a une case, pour un message comme pour une exclusion.
-	$data->eCollect['selectAnswers'] = \quotation\CommunityLib::fillSelectAnswers($data->cMember, $data->cResponse, $data->cInvitationPending);
+	// L'écran et le tableur lisent les mêmes groupes, dans le même ordre.
+	$data->eCollect['respondents'] = \quotation\CommunityLib::getRespondentGroups($data->cMember, $data->cResponse, $data->cInvitationPending);
 
 	\quotation\CollectLib::fillPublished($data->eCollect);
+
+	if($data->eCollect->isOpen()) {
+		\quotation\ResponseLib::fillMissing($data->eStructure, $data->eCollect);
+	}
+
+};
+
+/**
+ * Le panneau d'un envoi ne s'ouvre pas sur une collecte qui n'a aucun prix à demander, et l'envoi le
+ * relit sous son verrou (`ResponseLib::checkAsk()`).
+ */
+$validateAsk = function($data): void {
+
+	\quotation\ResponseLib::fillMissing($data->eStructure, $data->eCollect);
+
+	$data->eCollect->validate('acceptAsk', onFail: fn() => throw new FailAction('quotation\Collect::missing', ['eCollect' => $data->eCollect]));
 
 };
 
@@ -177,6 +193,118 @@ $prepareCollectReading = function($data, string $reading) use($prepareCollect, $
 
 };
 
+/**
+ * La réponse d'un membre à une collecte ouverte, sur la page de la collecte : ce que la page publique de saisie prépare
+ * (`response.p.php`), pour le compte connecté.
+ */
+$prepareAnswer = function($data): void {
+
+	$data->eStructure['community'] = $data->eCommunity;
+
+	\quotation\ResponseLib::fillMissing($data->eStructure, $data->eCollect);
+
+	[
+		'cStructureResponse' => $data->cStructureResponse,
+		'cStructureMember' => $data->cStructureMember,
+		'cStructureOutside' => $data->cStructureOutside,
+		'eStructureProducer' => $data->eStructureProducer,
+		'isStructureClosed' => $data->isStructureClosed,
+		'cQuotation' => $data->cQuotation,
+		'prices' => $data->prices,
+		'pricesRequired' => $data->pricesRequired,
+		'pending' => $data->pending,
+		'missing' => $data->missing,
+		'cProductionOpening' => $data->cProductionOpening,
+	] = \quotation\ResponseLib::getScreen(
+		$data->eStructure,
+		\user\ConnectionLib::getOnline(),
+		$data->eCollect,
+		$data->eCollect,
+		new \quotation\Response(),
+		post_exists('structure') ? POST('structure', '?int') : GET('structure', '?int')
+	);
+
+	\quotation\CollectResponseLib::fillAnsweredByEmail($data->eStructure, \user\ConnectionLib::getOnline(), new Collection([$data->eCollect]));
+
+};
+
+/**
+ * L'adresse d'une collecte nomme une ferme dans les e-mails qui lui demandent ses prix (`CommunityLib::getMessages()`), et
+ * c'est qui gère cette ferme qui l'ouvre. Un associé qui n'est pas membre du réseau ne peut pas lire cette page, et
+ * l'administrateur du réseau y trouve la gestion : tous deux répondent sur la page publique. Personne d'autre n'y est
+ * conduit, l'adresse publique d'une collecte ne se donnant qu'aux fermes du réseau.
+ */
+$redirectAnswer = function($data): void {
+
+	$canRead = $data->eStructure->canRead();
+
+	if(
+		get_exists('structure') === FALSE or
+		$data->quotationEnabled === FALSE or
+		($canRead and $data->eStructure->canManage() === FALSE)
+	) {
+		return;
+	}
+
+	$eCollect = \quotation\CollectLib::getByIdForCommunity($data->eStructure, GET('collect', 'int'));
+
+	if(
+		$eCollect->empty() or
+		($canRead and $eCollect->isOpen() === FALSE)
+	) {
+		return;
+	}
+
+	$cCollect = new \Collection([$eCollect['id'] => $eCollect]);
+	$cStructure = \quotation\CollectLib::getStructuresUser($data->eStructure, \user\ConnectionLib::getOnline());
+
+	\quotation\CollectLib::fillAnswersUser($cCollect, $cStructure);
+
+	$eStructureProducer = $cStructure[GET('structure', 'int')] ?? new \structure\Structure();
+
+	if(
+		$eStructureProducer->notEmpty() and
+		$eStructureProducer['manageable'] and
+		\quotation\CollectLib::getVisibles($cCollect, FALSE)->notEmpty()
+	) {
+		throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', '', 'prices', $eCollect, $eStructureProducer));
+	}
+
+};
+
+/**
+ * L'envoi d'une étape de cette réponse. Une collecte terminée depuis l'affichage se dit avant tout le reste : la ferme de
+ * l'écran ne s'y résout plus.
+ */
+$prepareAnswerWrite = function($data) use($prepareAnswer): void {
+
+	if($data->quotationEnabled === FALSE) {
+		throw new NotExpectedAction('Les relevés de prix de ce groupe sont désactivés');
+	}
+
+	$data->eCollect = \quotation\CollectLib::getByIdForCommunity($data->eStructure, POST('collect', 'int'));
+
+	if($data->eCollect->empty()) {
+		throw new NotExpectedAction('Collect not in community');
+	}
+
+	$fw = new \FailWatch();
+
+	\quotation\CollectLib::checkResponse($data->eCollect);
+
+	$fw->validate();
+
+	$prepareAnswer($data);
+
+	\quotation\ResponseLib::checkStructurePosted($data->eStructureProducer, $_POST);
+
+	// Le formulaire d'une réponse sans ferme était à l'écran avant que l'une des siennes entre dans le réseau
+	if($data->isStructureClosed) {
+		throw new FailAction('quotation\Response::structureChanged');
+	}
+
+};
+
 new \structure\StructurePage(function($data) {
 
 		\user\ConnectionLib::checkLogged();
@@ -215,6 +343,7 @@ new \structure\StructurePage(function($data) {
 
 			$data->cCollectOpen = \quotation\CollectLib::getOpens($data->cCollect);
 			$data->cCollectClosed = \quotation\CollectLib::getCloseds($data->cCollect);
+			$data->hasSector = \quotation\SectorLib::getByCommunity($data->eStructure)->notEmpty();
 
 			throw new CommunityAction($data);
 
@@ -232,10 +361,15 @@ new \structure\StructurePage(function($data) {
 		$data->cCollectOpen = \quotation\CollectLib::getOpens($cCollect);
 		$data->cCollectClosed = \quotation\CollectLib::getCloseds($cCollect);
 
+		$data->cStructureTransmitting = \quotation\CollectLib::getStructuresTransmitting($data->eStructure, \user\ConnectionLib::getOnline());
+
 		throw new CommunityAction($data);
 
 	})
-	->read('/groupe/{id}/releves-de-prix/collecte/{collect}', function($data) use($prepareCollect, $prepareContributor, $prepareCollectManage) {
+	->read('/groupe/{id}/releves-de-prix/collecte/{collect}', function($data) use($prepareCollect, $prepareContributor, $prepareCollectManage, $prepareAnswer, $redirectAnswer) {
+
+		// Avant le droit de lire la page, que n'a pas un associé hors du réseau
+		$redirectAnswer($data);
 
 		$data->eStructure->validate('canRead');
 
@@ -247,17 +381,56 @@ new \structure\StructurePage(function($data) {
 
 			$data->manage = FALSE;
 
-			\quotation\CollectLib::fillAnswersUser($cCollect, \quotation\CollectLib::getStructuresUser($data->eStructure, \user\ConnectionLib::getOnline(), $cCollect));
+			$eUserOnline = \user\ConnectionLib::getOnline();
+
+			\quotation\CollectLib::fillAnswersUser($cCollect, \quotation\CollectLib::getStructuresUser($data->eStructure, $eUserOnline, $cCollect));
 
 			if(\quotation\CollectLib::getVisibles($cCollect, FALSE)->empty()) {
 				throw new NotExistsAction('Collect not visible');
 			}
 
-			$prepareContributor($data);
+			$data->cStructureTransmitting = \quotation\CollectLib::getStructuresTransmitting($data->eStructure, $eUserOnline);
 
 			if($data->eCollect->isOpen()) {
+
+				$prepareAnswer($data);
+
+				// L'écran porte les prix d'une seule ferme : le geste qui arrête de transmettre ne vise qu'elle
+				if($data->eStructureProducer->notEmpty()) {
+					$data->cStructureTransmitting = $data->cStructureTransmitting->find(fn(\structure\Structure $eStructure) => $eStructure->is($data->eStructureProducer));
+				}
+
+				$data->step = GET('step', '?string');
+				$data->eStructureForm = \quotation\ContributeLib::getStructure([]);
+				$data->eResponseForm = new \quotation\Response(['email' => $eUserOnline['email']]);
+
+				// Ce que l'envoi a fait ne se dit qu'à la ferme dont la réponse est enregistrée, ou qui a vidé sa grille :
+				// l'adresse se recharge et se recopie
+				$isSent = (
+					$data->eStructureProducer->notEmpty() and (
+						$data->eStructureProducer['answered'] or
+						($data->eStructureProducer['confirmed'] and $data->prices === [])
+					)
+				);
+
+				$data->sent = $isSent ? GET('sent', [
+					\quotation\ResponseLib::SENT_NEW,
+					\quotation\ResponseLib::SENT_SHARED,
+					\quotation\ResponseLib::SENT_CORRECTED,
+				]) : NULL;
+
+				if($data->sent !== NULL) {
+					$data->contributor = \quotation\SubmissionLib::isContributor($data->eStructureProducer);
+					$data->eCollectNext = \quotation\CollectLib::getNextToFill($data->eStructure, $eUserOnline, $data->eCollect);
+				}
+
 				throw new CommunityAction($data);
+
 			}
+
+			$prepareContributor($data);
+
+			$data->eCollect['cStructurePriced'] = \quotation\ResultLib::getPricedByCollect($data->eCollect);
 
 			$data->eCollect['aggregated'] = \quotation\Reference::model()->exists();
 
@@ -267,7 +440,7 @@ new \structure\StructurePage(function($data) {
 
 			$data->eCollect['circuits'] = \quotation\PdfLib::getCollectCircuits($cQuotation);
 
-			$types = $data->eCollect['circuits'][\quotation\PdfLib::COMMUNITY] ?? [];
+			$types = $data->eCollect['circuits'];
 			$data->eCollect['type'] = in_array(GET('type'), $types, TRUE) ? GET('type') : ($types[0] ?? \quotation\Reference::PRIVATE);
 
 			$data->eCollect['cQuotationPublished'] = \quotation\PdfLib::getPublished($cQuotation, $data->eCollect['type']);
@@ -308,6 +481,7 @@ new \structure\StructurePage(function($data) {
 		$cQuotation = \quotation\CollectPriceLib::getByCollect($data->eCollect, TRUE);
 
 		$data->eCollect['settings'] = \quotation\CollectLib::getSettings($data->eCollect, $data->eCommunity);
+		$data->eCollect['contributors'] = \quotation\CollectLib::countContributors($data->eCollect);
 
 		// Un tableau vide se dit autrement selon qu'une agrégation a déjà produit des prix
 		// quelque part ou qu'elle n'a jamais tourné : dans le second cas, annoncer un calcul
@@ -317,7 +491,7 @@ new \structure\StructurePage(function($data) {
 
 		$data->eCollect['circuits'] = \quotation\PdfLib::getCollectCircuits($cQuotation);
 
-		$types = $data->eCollect['circuits'][\quotation\PdfLib::COMMUNITY] ?? [];
+		$types = $data->eCollect['circuits'];
 		$data->eCollect['type'] = in_array(GET('type'), $types, TRUE) ? GET('type') : ($types[0] ?? \quotation\Reference::PRIVATE);
 
 		$data->eCollect['cQuotationPublished'] = \quotation\PdfLib::getPublished($cQuotation, $data->eCollect['type']);
@@ -327,7 +501,7 @@ new \structure\StructurePage(function($data) {
 
 		throw new CommunityAction($data);
 
-	})
+	}, validate: ['acceptRead'])
 	->read('/groupe/{id}/releves-de-prix/collecte/{collect}/participants', function($data) use($prepareCollect, $prepareCollectManage) {
 
 		$prepareCollect($data);
@@ -357,7 +531,7 @@ new \structure\StructurePage(function($data) {
 
 		$ui = new \quotation\CollectUi();
 
-		throw new XlsxAction($ui->getXlsx($data->eStructure, $sheets), \quotation\PdfLib::getCommunityFilename($data->eCommunity, $data->eCollect->getValuationDate(), \quotation\PdfLib::COMMUNITY, 'xlsx'));
+		throw new XlsxAction($ui->getXlsx($data->eStructure, $sheets), \quotation\PdfLib::getCommunityFilename($data->eCommunity, $data->eCollect->getValuationDate(), 'xlsx'));
 
 	})
 	->read('/groupe/{id}/releves-de-prix/collecte/{collect}/fermes/tableur', function($data) use($prepareCollect, $prepareCollectManage) {
@@ -372,7 +546,7 @@ new \structure\StructurePage(function($data) {
 
 		$ui = new \quotation\CommunityUi();
 
-		throw new XlsxAction($ui->getRespondentsXlsx($data->eCollect, $data->cMember, $data->cResponse, $data->cInvitationPending), \quotation\PdfLib::getFilename($data->eCollect->getValuationDate(), $data->eCommunity['fqn'].'-fermes', 'xlsx'));
+		throw new XlsxAction($ui->getRespondentsXlsx($data->eCollect), \quotation\PdfLib::getFilename($data->eCollect->getValuationDate(), $data->eCommunity['fqn'].'-fermes', 'xlsx'));
 
 	})
 	->read('/groupe/{id}/releves-de-prix/collecte/{collect}/regions', function($data) use($prepareCollectReading) {
@@ -461,7 +635,7 @@ new \structure\StructurePage(function($data) {
 
 		$prepareManage($data, 'sectors');
 
-		// L'onglet montre aussi les filières que le groupe a désactivées, barrées : sans elles,
+		// L'onglet montre aussi les filières que le groupe a désactivées, éteintes : sans elles,
 		// plus rien ne se réactive.
 		$data->cSector = \quotation\SectorLib::getByCommunity($data->eStructure, withDisabled: TRUE);
 		$data->sectorQuotations = \quotation\SectorLib::countQuotations($data->eStructure, $data->cSector);
@@ -538,7 +712,6 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Les relevés de prix de ce groupe sont désactivés');
 		}
 
-		$scope = GET('scope');
 		$type = \quotation\PdfLib::getRequestedType(get_exists('both'), GET('type'));
 
 		// Le relevé d'une collecte se date de sa valorisation et porte les prix de son périmètre ;
@@ -558,17 +731,10 @@ new \structure\StructurePage(function($data) {
 
 		$date = $eCollect->notEmpty() ? $eCollect->getValuationDate() : \quotation\ReferenceLib::getLastDate();
 
-		if(
-			in_array($scope, [\quotation\PdfLib::COMMUNITY, \quotation\PdfLib::REGION], TRUE) === FALSE or
-			($scope === \quotation\PdfLib::REGION and $data->eCommunity['quotationRegion'] === NULL)
-		) {
-			throw new NotExpectedAction('Scope not available');
-		}
-
-		$areas = \quotation\PdfLib::getRequestedAreas($eCollect, GET('areas', 'array', []), $type, $scope);
+		$areas = \quotation\PdfLib::getRequestedAreas($eCollect, GET('areas', 'array', []), $type);
 		$range = \quotation\PdfLib::getRequestedRange(get_exists('range'), $areas);
 
-		$content = \quotation\PdfLib::buildCommunity($data->eStructure, $date, $scope, $type, $eCollect, $areas, $range);
+		$content = \quotation\PdfLib::buildCommunity($data->eStructure, $date, $type, $eCollect, $areas, $range);
 
 		if($content === NULL) {
 
@@ -585,7 +751,7 @@ new \structure\StructurePage(function($data) {
 
 		}
 
-		throw new PdfAction($content, \quotation\PdfLib::getCommunityFilename($data->eCommunity, $date, $scope, areas: $areas));
+		throw new PdfAction($content, \quotation\PdfLib::getCommunityFilename($data->eCommunity, $date, areas: $areas));
 
 	})
 	->read('downloadCollect', function($data) {
@@ -604,7 +770,7 @@ new \structure\StructurePage(function($data) {
 
 		$data->eCollect->validate('acceptPrices');
 
-		$data->circuits = \quotation\PdfLib::getCollectCircuits(\quotation\CollectPriceLib::getByCollect($data->eCollect))[\quotation\PdfLib::COMMUNITY] ?? [];
+		$data->circuits = \quotation\PdfLib::getCollectCircuits(\quotation\CollectPriceLib::getByCollect($data->eCollect));
 
 		// Le lien du panneau n'existe pas sans circuit : une page restée ouverte pendant une
 		// reconstruction qui a vidé les prix peut encore y mener.
@@ -633,13 +799,12 @@ new \structure\StructurePage(function($data) {
 
 		$data->eCollect->validate('acceptPrices');
 
-		// Ni la portée ni la date ne se lisent dans l'adresse : l'aperçu montre ce que téléchargera
-		// le panneau, et rien d'autre.
-		$data->scope = \quotation\PdfLib::COMMUNITY;
+		// La date ne se lit pas dans l'adresse : l'aperçu montre ce que téléchargera le panneau, et
+		// rien d'autre.
 		$data->date = $data->eCollect->getValuationDate();
 		$data->type = \quotation\PdfLib::getRequestedType(get_exists('both'), GET('type'));
 
-		$areas = \quotation\PdfLib::getRequestedAreas($data->eCollect, GET('areas', 'array', []), $data->type, $data->scope);
+		$areas = \quotation\PdfLib::getRequestedAreas($data->eCollect, GET('areas', 'array', []), $data->type);
 		$data->range = \quotation\PdfLib::getRequestedRange(get_exists('range'), $areas);
 
 		$data->cSector = \quotation\SectorLib::getByCommunity($data->eStructure);
@@ -755,6 +920,10 @@ new \structure\StructurePage(function($data) {
 
 		\quotation\CollectLib::fillPublished($data->eCollect);
 
+		if($data->eCollect->isReported()) {
+			throw new FailAction('quotation\Collect::wordSent');
+		}
+
 		$data->eCollect->validate('acceptWord');
 
 		throw new \ViewAction($data);
@@ -776,6 +945,10 @@ new \structure\StructurePage(function($data) {
 
 		\quotation\CollectLib::fillPublished($eCollect);
 
+		if($eCollect->isReported()) {
+			throw new FailAction('quotation\Collect::wordSent');
+		}
+
 		$eCollect->validate('acceptWord');
 
 		\quotation\CollectLib::updateWord($eCollect, $_POST);
@@ -783,7 +956,7 @@ new \structure\StructurePage(function($data) {
 		throw new ReloadAction('quotation', 'Collect::wordUpdated');
 
 	})
-	->read('requestCollect', function($data) {
+	->read('requestCollect', function($data) use($validateAsk) {
 
 		$data->eStructure->validate('canManage');
 
@@ -797,7 +970,13 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$data->eCollect->validate('acceptRequest');
+		if($data->eCollect->isRequested()) {
+			throw new FailAction('quotation\Collect::requested');
+		}
+
+		$data->eCollect->validate('acceptRequest', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
+
+		$validateAsk($data);
 
 		// Le chiffre de la modale est celui du bouton qui l'ouvre, et c'est le nombre de messages
 		// qui partiront : ni la population du réseau, ni celle du périmètre, dont une ferme sans
@@ -824,7 +1003,7 @@ new \structure\StructurePage(function($data) {
 		throw new \ViewAction($data);
 
 	})
-	->read('remindCollect', function($data) {
+	->read('remindCollect', function($data) use($validateAsk) {
 
 		$data->eStructure->validate('canManage');
 
@@ -838,7 +1017,13 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
+		if($data->eCollect->isOpen() === FALSE) {
+			throw new FailAction('quotation\Collect::remindClosed');
+		}
+
 		$data->eCollect->validate('acceptRemind');
+
+		$validateAsk($data);
 
 		// Le chiffre de la modale est celui du bouton qui l'ouvre : les fermes du périmètre qui
 		// n'ont pas répondu et qu'aucun message n'a touchées depuis le délai de relance.
@@ -852,7 +1037,7 @@ new \structure\StructurePage(function($data) {
 		throw new \ViewAction($data);
 
 	})
-	->read('inviteCollect', function($data) {
+	->read('inviteCollect', function($data) use($validateAsk) {
 
 		$data->eStructure->validate('canManage');
 
@@ -866,7 +1051,9 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$data->eCollect->validate('acceptInvite');
+		$data->eCollect->validate('acceptInvite', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
+
+		$validateAsk($data);
 
 		// L'e-mail que le panneau montre sous ses boutons, rendu sur la collecte même.
 		$data->eCollect['eStructureCommunity'] = $data->eStructure;
@@ -918,20 +1105,26 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$data->eCollect->validate('acceptClose');
+		$data->eCollect->validate('acceptClose', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
 
-		// Le décompte que la modale annonce est celui de la collecte, borné par son périmètre,
-		// et non le nombre de fermes du réseau : c'est sur lui que la clôture va se figer.
-		[$cMember, $cResponse, $cInvitationPending] = \quotation\CollectLib::applyScope(
-			$data->eCollect,
-			\quotation\CommunityLib::getMembers($data->eStructure),
-			\quotation\ResponseLib::getByCommunity($data->eStructure),
-			new \Collection()
-		);
+		// Le décompte que la modale annonce est celui de la page, adresses invitées comprises, borné par le périmètre de la
+		// collecte et non par le nombre de fermes du réseau.
+		[$cMemberCommunity, $cResponseCommunity, $cInvitationCommunity] = \quotation\CollectLib::getPopulations($data->eStructure, $data->eCollect);
+
+		[$cMember, $cResponse, $cInvitationPending] = \quotation\CollectLib::applyScope($data->eCollect, $cMemberCommunity, $cResponseCommunity, $cInvitationCommunity);
 
 		\quotation\CollectLib::addAnswers($data->eCollect, $cMember, $cResponse);
 
 		$data->answers = \quotation\CommunityLib::getRespondentCounts($data->eStructure, $data->eCollect, $cMember, $cResponse, $cInvitationPending);
+		$data->answers['reused'] = \quotation\CommunityLib::countReused($cMember, $cResponse);
+
+		// Une fin sans aucun prix à publier se dit avant, avec les fermes qu'il reste à relancer.
+		$data->covered = \quotation\ReferenceLib::countBestCovered($data->eCollect, $data->eCommunity, $cMemberCommunity, $cMember, $cResponse);
+		$data->minimum = $data->eCollect->getMinimum($data->eCommunity);
+
+		\quotation\ResponseLib::fillMissing($data->eStructure, $data->eCollect);
+
+		$data->remindable = \quotation\CommunityLib::countRemindable($data->eStructure, new \Collection([$data->eCollect['id'] => $data->eCollect]))[$data->eCollect['id']] ?? 0;
 
 		throw new \ViewAction($data);
 
@@ -1003,7 +1196,7 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Les relevés de prix de ce groupe sont désactivés');
 		}
 
-		\quotation\CommunityLib::updateSettings($data->eStructure, $_POST);
+		\quotation\CommunityLib::updateSettings($data->eStructure, $_POST, $data->regions);
 
 		throw new ReloadAction('quotation', 'Community::updated');
 
@@ -1016,9 +1209,10 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Les relevés de prix de ce groupe sont désactivés');
 		}
 
-		\quotation\CommunityLib::createQuotation($data->eStructure, $_POST);
+		$eQuotation = \quotation\CommunityLib::createQuotation($data->eStructure, $_POST);
 
-		throw new ReloadAction('quotation', 'Community::quotationCreated');
+		// La filière se choisit dans le panneau : l'onglet s'ouvre sur elle, où la cotation se lit
+		throw new RedirectAction(\quotation\CommunityUi::urlTab($data->eStructure, 'quotations').'?sector='.$eQuotation['sector']['id'].'&success=quotation\\Community::quotationCreated');
 
 	})
 	->write('doDeleteQuotation', function($data) {
@@ -1075,7 +1269,7 @@ new \structure\StructurePage(function($data) {
 		throw new ReloadAction('quotation', 'Sector::deleted');
 
 	})
-	->write('doDisableSector', function($data) {
+	->write('doUpdateSectorExclusion', function($data) {
 
 		$data->eStructure->validate('canManage');
 
@@ -1087,30 +1281,19 @@ new \structure\StructurePage(function($data) {
 
 		if($eSector->empty()) {
 			throw new NotExpectedAction('Filière introuvable');
+		}
+
+		if(POST('active', 'bool')) {
+
+			\quotation\SectorLib::enable($data->eStructure, $eSector);
+
+			throw new ReloadAction('quotation', 'Sector::enabled');
+
 		}
 
 		\quotation\SectorLib::disable($data->eStructure, $eSector);
 
 		throw new ReloadAction('quotation', 'Sector::disabled');
-
-	})
-	->write('doEnableSector', function($data) {
-
-		$data->eStructure->validate('canManage');
-
-		if($data->quotationEnabled === FALSE) {
-			throw new NotExpectedAction('Les relevés de prix de ce groupe sont désactivés');
-		}
-
-		$eSector = \quotation\SectorLib::getById(POST('sector', 'int'));
-
-		if($eSector->empty()) {
-			throw new NotExpectedAction('Filière introuvable');
-		}
-
-		\quotation\SectorLib::enable($data->eStructure, $eSector);
-
-		throw new ReloadAction('quotation', 'Sector::enabled');
 
 	})
 	->write('doRemind', function($data) {
@@ -1125,6 +1308,10 @@ new \structure\StructurePage(function($data) {
 
 		if($eCollect->empty()) {
 			throw new NotExpectedAction('Collect not in community');
+		}
+
+		if($eCollect->isOpen() === FALSE) {
+			throw new FailAction('quotation\Collect::remindClosed');
 		}
 
 		$eCollect->validate('acceptRemind');
@@ -1148,7 +1335,7 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$eCollect->validate('acceptInvite');
+		$eCollect->validate('acceptInvite', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
 
 		$cInvitation = \quotation\InvitationLib::inviteCommunity($data->eStructure, POST('emails', 'string', ''), $eCollect);
 
@@ -1349,6 +1536,23 @@ new \structure\StructurePage(function($data) {
 		throw new \ViewAction($data);
 
 	})
+	// Une sélection mêle les cotations actives et les autres, et chaque geste de la barre ne poste que celles qu'il change
+	->write('doUpdateExclusionCollection', function($data) {
+
+		$data->eStructure->validate('canManage');
+
+		if($data->quotationEnabled === FALSE) {
+			throw new NotExpectedAction('Les relevés de prix de ce groupe sont désactivés');
+		}
+
+		$cQuotation = \quotation\CommunityLib::getCatalogSelection($data->eStructure, POST('ids', 'array'));
+		$active = POST('active', 'bool');
+
+		\quotation\CommunityLib::updateExclusionCollection($data->eStructure, $cQuotation, $active);
+
+		throw new ReloadAction('quotation', $active ? 'Community::quotationActivatedCollection' : 'Community::quotationDeactivatedCollection', ['count' => $cQuotation->count()]);
+
+	})
 	// Le panneau « Modifier la cotation » d'une cotation de la mercuriale générale : le réseau n'y règle que
 	// sa saison, enregistrée pour lui seul (`CommunityLib::updateSeason()`). Celui d'une cotation du réseau
 	// est `quotation:update`, qui écrit la cotation elle-même.
@@ -1445,6 +1649,10 @@ new \structure\StructurePage(function($data) {
 		$data->departments = \quotation\CollectLib::getScopeDepartments($data->eCommunity, $data->eCollectFrom);
 		$data->cSector = \quotation\SectorLib::getByCommunity($data->eStructure);
 
+		if($data->cSector->empty()) {
+			throw new FailAction('quotation\Collect::sectorsDisabled');
+		}
+
 		$data->restricted = ($data->eCollectFrom->notEmpty() and ($data->eCollectFrom['cSection']->notEmpty() or $data->eCollectFrom['departments'] !== []));
 
 		throw new \ViewAction($data);
@@ -1464,7 +1672,7 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$data->eCollect->validate('acceptUpdate');
+		$data->eCollect->validate('acceptUpdate', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
 
 		throw new \ViewAction($data);
 
@@ -1483,7 +1691,7 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$eCollect->validate('acceptUpdate');
+		$eCollect->validate('acceptUpdate', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
 
 		$fw = new FailWatch();
 
@@ -1510,7 +1718,7 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$eCollect->validate('acceptClose');
+		$eCollect->validate('acceptClose', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
 
 		\quotation\CollectLib::close($eCollect);
 
@@ -1584,11 +1792,96 @@ new \structure\StructurePage(function($data) {
 			throw new NotExpectedAction('Collect not in community');
 		}
 
-		$eCollect->validate('acceptRequest');
+		if($eCollect->isRequested()) {
+			throw new FailAction('quotation\Collect::requested');
+		}
+
+		$eCollect->validate('acceptRequest', onFail: fn() => throw new FailAction('quotation\Collect::closedAlready'));
 
 		\quotation\CollectLib::request($data->eStructure, $eCollect);
 
 		throw new ReloadAction('quotation', 'Collect::requested');
 
-	});
+	})
+	/**
+	 * Les prix qu'un membre envoie depuis la page de la collecte : écrits sur sa ferme, ou en attente de ce qu'il lui reste
+	 * à dire, comme sur la page publique (`response.p.php`, `doPrices`).
+	 */
+	->write('doAnswerCollect', function($data) use($prepareAnswerWrite) {
+
+		$prepareAnswerWrite($data);
+
+		if($data->eStructureProducer->notEmpty()) {
+
+			$sent = \quotation\ResponseLib::getSent($data->eStructureProducer);
+
+			$prices = \quotation\ResponseLib::answerGrid($data->eStructure, \user\ConnectionLib::getOnline(), $data->eCollect, $data->eStructureProducer, $data->cQuotation, $_POST);
+
+			throw new RedirectAction(($prices === NULL) ?
+				\quotation\AnswerUi::urlMemberStep($data->eStructure, $data->eCollect, $data->eStructureProducer, 'structure') :
+				\quotation\AnswerUi::urlMemberSent($data->eStructure, $data->eCollect, $data->eStructureProducer, $sent)
+			);
+
+		}
+
+		$fw = new FailWatch();
+
+		\quotation\ResponseLib::checkAnsweredByEmail($data->eCollect);
+
+		$fw->validate();
+
+		\quotation\ResponseLib::checkPrices($data->eCommunity, $data->cQuotation, FALSE, $_POST);
+
+		$fw->validate();
+
+		\quotation\ResponseLib::setPending($data->eStructure, $data->cQuotation, $_POST);
+
+		throw new RedirectAction(\quotation\AnswerUi::urlMemberStep($data->eStructure, $data->eCollect, $data->eStructureProducer, 'structure'));
+
+	}, validate: ['canParticipate'])
+	/**
+	 * L'étape « Votre ferme » : ce qui manque à la ferme, ou l'identité de celle qu'un membre sans ferme décrit, avec les
+	 * prix qui attendent en session.
+	 */
+	->write('doAnswerStructure', function($data) use($prepareAnswerWrite) {
+
+		$prepareAnswerWrite($data);
+
+		$url = \quotation\AnswerUi::urlMemberStep($data->eStructure, $data->eCollect, $data->eStructureProducer, 'prices');
+
+		// Un retour arrière après l'envoi n'a plus rien à rattacher
+		if($data->pending === 0) {
+			throw new RedirectAction($url);
+		}
+
+		if($data->eStructureProducer->notEmpty()) {
+
+			if($data->eStructureProducer['missing'] === []) {
+				throw new RedirectAction($url);
+			}
+
+			$sent = \quotation\ResponseLib::getSent($data->eStructureProducer);
+
+			$prices = \quotation\ResponseLib::answerMissing($data->eStructure, \user\ConnectionLib::getOnline(), $data->eCollect, $data->eStructureProducer, $data->cQuotation, $_POST);
+
+			throw new RedirectAction(($prices === NULL) ? $url : \quotation\AnswerUi::urlMemberSent($data->eStructure, $data->eCollect, $data->eStructureProducer, $sent));
+
+		}
+
+		$fw = new FailWatch();
+
+		\quotation\ResponseLib::checkAnsweredByEmail($data->eCollect);
+
+		$fw->validate();
+
+		$eResponse = new \quotation\Response(['community' => $data->eStructure]);
+
+		if(\quotation\ResponseLib::answerPending($data->eStructure, $eResponse, $data->eCollect, $data->cQuotation, $_POST) === FALSE) {
+			throw new RedirectAction($url);
+		}
+
+		// La réponse n'est à aucune ferme du compte : elle se retrouve par son lien, sur la page publique qui le porte
+		throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', $eResponse['token'], 'done', $data->eCollect).'&sent='.\quotation\ResponseLib::SENT_NEW);
+
+	}, validate: ['canParticipate']);
 ?>

@@ -9,6 +9,7 @@ namespace proof;
  *   opération, lettré avec elle, tout à la date du prélèvement, dans son exercice ;
  * - le panneau de l'opération ne préremplit pas de charge directe et mène à la fiche, pour cette seule
  *   opération ;
+ * - une échéance dont le règlement est déjà au journal avec sa ligne de banque attend que cette écriture soit supprimée ;
  * - une échéance qui ne peut pas être réglée bloque les suivantes, une échéance passée dans un exercice clos
  *   ne bloque rien ;
  * - une opération qui ne règle aucune échéance, un échéancier sans fournisseur, une ligne de caisse
@@ -49,6 +50,7 @@ class PaymentScheduleWritingTest extends PaymentScheduleFixtureTest {
 				if($accountingType === \financialYear\FinancialYear::ACCRUAL) {
 					$this->checkAccrual($regime);
 					$this->checkAccrualOpenInvoice($regime);
+					$this->checkAccrualWrittenByHand($regime);
 					$this->checkAccrualRefused($regime);
 					$this->checkAccrualBlocked($regime);
 					$this->checkAccrualChanged($regime);
@@ -135,6 +137,40 @@ class PaymentScheduleWritingTest extends PaymentScheduleFixtureTest {
 		$this->assertEquals([\preaccounting\BankLib::REASON_PROOF_SCHEDULE, TRUE, []], [$allocate['refusal'], $allocate['isWritable'], $allocate['lines']], $regime.' : sous une facture ouverte d\'un autre fournisseur au même montant, le panneau de la seconde échéance mène à la fiche, sans charge directe');
 		$this->assertEquals([], $this->createJournal($eProof, $eThirdParty, '2026-09-05', $amount), $regime.' : la seconde échéance et son règlement sont écrits');
 		$this->checkWritten($regime.', seconde échéance sous une facture ouverte', $eThirdParty, $eCashflowSecond, '2026-09-05', $amount, 2);
+
+	}
+
+	/** Le règlement de l'échéance saisi à la main : la fiche demande de le supprimer, puis écrit l'échéance et son règlement une seule fois. */
+	private function checkAccrualWrittenByHand(string $regime): void {
+
+		$amount = $this->getAmount();
+
+		[$eProof, $eThirdParty] = $this->createSchedule([
+			['date' => '2026-09-05', 'amount' => $amount],
+		]);
+
+		$eCashflow = $this->createInstallmentCashflow($eProof, $eThirdParty, '2026-09-05', $amount);
+
+		$hash = $this->createOperationGroup($amount, 'Échéance réglée, saisie à la main', '2026-09-05', [
+			[self::SUPPLIER, \journal\Operation::DEBIT],
+			[\account\AccountSetting::BANK_ACCOUNT_CLASS, \journal\Operation::CREDIT],
+		]);
+
+		$action = $this->runPageRolledBack('doCreate', 'POST', $this->getJournalInput($eProof, $eThirdParty, '2026-09-05', $amount, WritingLib::CASHFLOW));
+
+		if($this->assertTrue($action instanceof \ViewAction, $regime.' : l\'échéance déjà réglée au journal fait douter, '.get_class($action).' '.json_encode($this->getFails($action)))) {
+			$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+			$this->assertEquals([\bank\WritingAlertLib::PIECE_INSTALLMENT], array_column($data->writingAlerts, 'piece'), $regime.' : l\'écriture est à supprimer avant l\'échéance');
+		}
+
+		$eOperation = \journal\Operation::model()->select('id')->whereHash($hash)->get();
+		$action = $this->runPage('doDelete', 'POST', ['id' => (string)$eOperation['id']]);
+
+		$this->assertTrue($action instanceof \ReloadAction, $regime.' : l\'écriture se supprime depuis sa fiche, '.get_class($action).' '.json_encode($this->getFails($action)));
+		$this->assertFalse(\journal\Operation::model()->whereHash($hash)->exists(), $regime.' : le groupe entier est supprimé');
+
+		$this->assertEquals([], $this->createJournal($eProof, $eThirdParty, '2026-09-05', $amount), $regime.' : l\'échéance et son règlement sont écrits');
+		$this->checkWritten($regime.', échéance d\'abord saisie à la main', $eThirdParty, $eCashflow, '2026-09-05', $amount, 1);
 
 	}
 
@@ -466,10 +502,7 @@ class PaymentScheduleWritingTest extends PaymentScheduleFixtureTest {
 
 	}
 
-	/**
-	 * Les refus de la saisie, par checkJournal(), qui la juge avant d'écrire. Pas par l'action : son refus annule
-	 * la transaction entière (`Module::rollBack()`, sans savepoint), celle du test comprise.
-	 */
+	/** Les refus de la saisie, par checkJournal(), qui la juge avant d'écrire. */
 	private function checkJournal(Proof $eProof, \thirdParty\ThirdParty $eThirdParty, string $date, float $amount, string $paidBy = WritingLib::CASHFLOW): array {
 
 		$eStructure = $this->getStructureFull();
@@ -477,7 +510,10 @@ class PaymentScheduleWritingTest extends PaymentScheduleFixtureTest {
 
 		$fw = new \FailWatch();
 
-		WritingLib::checkJournal($eStructure, $eProof['id'], $paidBy, $this->getJournalInput($eProof, $eThirdParty, $date, $amount, $paidBy));
+		// La transaction de doCreate, où checkJournal() pose ses verrous
+		\journal\Operation::model()->beginTransaction();
+		WritingLib::checkJournal($eStructure, $eProof['id'], $paidBy, $this->getJournalInput($eProof, $eThirdParty, $date, $amount, $paidBy), forUpdate: TRUE);
+		\journal\Operation::model()->commit();
 
 		return $this->getFailNames($fw);
 

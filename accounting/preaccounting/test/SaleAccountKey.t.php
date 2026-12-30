@@ -189,12 +189,6 @@ class SaleAccountKeyTest extends \Test {
 	}
 
 	/**
-	 * Un rang de chaque nature, portant son couple et sa facture, tous d'identifiant self::ID.
-	 *
-	 * Les deux collections sont posées sur chaque rang, y compris vides : les deux lectures y accèdent
-	 * sans garde, et un rang qui n'en porterait qu'une déplacerait le défaut dans l'appelant.
-	 */
-	/**
 	 * La correction reprend les cibles du choix précédent depuis le POST : les clés de produit
 	 * `<produit>|<colonne>` n'y valent que pour une colonne que getTargetsByCouples() sait produire,
 	 * sans quoi un POST forgé écrirait n'importe quelle colonne du produit.
@@ -216,6 +210,12 @@ class SaleAccountKeyTest extends \Test {
 
 	}
 
+	/**
+	 * Un rang de chaque nature, portant son couple et sa facture, tous d'identifiant self::ID.
+	 *
+	 * Les deux collections sont posées sur chaque rang, y compris vides : les deux lectures y accèdent
+	 * sans garde, et un rang qui n'en porterait qu'une déplacerait le défaut dans l'appelant.
+	 */
 	private function buildRows(bool $bare = FALSE): \Collection {
 
 		$eLine = new \invoicing\Line(['id' => self::ID, 'name' => 'electronique']);

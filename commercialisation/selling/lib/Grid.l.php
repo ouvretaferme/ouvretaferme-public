@@ -169,7 +169,9 @@ class GridLib extends GridCrud {
 		// que la quantité ferait gagner (arbitrage, 2026-09-09).
 		if(
 			$eProduct->empty() or
-			$eItem['sale']->isComposition()
+			$eItem['sale']->isComposition() or
+			// Les paliers valent pour l'unité de la fiche, qui a pu changer depuis que la ligne a la sienne
+			($eItem['unit']->notEmpty() and $eItem['unit']->is($eProduct['unit']) === FALSE)
 		) {
 			$eItem['priceSteps'] = [];
 		} else {

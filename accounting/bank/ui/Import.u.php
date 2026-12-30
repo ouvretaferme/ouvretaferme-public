@@ -42,13 +42,13 @@ class ImportUi {
 			return \main\DesignUi::getStartPoster(
 				title: s("Connectez votre compte bancaire"),
 				word: s("compte bancaire"),
-				content: '<p>'.s("Les opérations de votre compte arrivent chaque matin sur {siteName}, sans relevé à importer. Vous voyez qui a payé vos factures, et vous créez vos écritures en un clic.").'</p>',
+				content: '<p>'.s("Les opérations de votre compte arrivent chaque matin sur {siteName}, sans relevé à importer. Vous voyez qui a payé vos factures, et vous créez vos écritures depuis ces opérations.").'</p>',
 				buttons: $buttons
 			);
 
 		}
 
-		$content = '<p>'.s("Importez un relevé de ce compte pour voir qui a payé vos factures, et créez vos écritures en un clic depuis ses opérations si vous tenez votre livre des recettes ou votre comptabilité sur {siteName}.").'</p>';
+		$content = '<p>'.s("Importez un relevé de ce compte pour voir qui a payé vos factures, et créez vos écritures depuis ses opérations si vous tenez votre livre des recettes ou votre comptabilité sur {siteName}.").'</p>';
 
 		return \main\DesignUi::getStartPoster(
 			title: s("Importez votre premier relevé bancaire"),
@@ -216,7 +216,7 @@ class ImportUi {
 				$detail = p("Aucun import ne couvre ce jour.", "Aucun import ne couvre ces jours.", $period['days']);
 
 				if($period['declarable']) {
-					$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/bank/emptyPeriod:doCreate', $eStructure).'" post-account="'.$eBankAccount['id'].'" post-start-date="'.$period['from'].'" post-end-date="'.$period['to'].'" post-origin="imports" class="dropdown-item" data-confirm="'.s("Cette période ne vous sera plus signalée. Vous pourrez annuler cette déclaration depuis le mois concerné, sur cette page. Continuer ?").'">'.s("Pas d'opération").'</a>';
+					$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/bank/emptyPeriod:doCreate', $eStructure).'" post-account="'.$eBankAccount['id'].'" post-start-date="'.$period['from'].'" post-end-date="'.$period['to'].'" post-origin="imports" class="dropdown-item" data-confirm="'.s("Déclarer qu'il n'y a pas d'opération sur cette période ? Elle ne vous sera plus signalée, et vous pourrez retirer cette déclaration.").'">'.s("Pas d'opération").'</a>';
 				}
 
 			} else {
@@ -402,7 +402,7 @@ class ImportUi {
 			}
 
 			if($period['declarable']) {
-				$buttons .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/bank/emptyPeriod:doCreate', $eStructure).'" post-account="'.$eBankAccount['id'].'" post-start-date="'.$period['from'].'" post-end-date="'.$period['to'].'" post-origin="imports" class="btn btn-sm btn-outline-primary" data-confirm="'.s("Cette période ne vous sera plus signalée. Vous pourrez annuler cette déclaration depuis le mois concerné, sur cette page. Continuer ?").'">'.s("Pas d'opération").'</a>';
+				$buttons .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/bank/emptyPeriod:doCreate', $eStructure).'" post-account="'.$eBankAccount['id'].'" post-start-date="'.$period['from'].'" post-end-date="'.$period['to'].'" post-origin="imports" class="btn btn-sm btn-outline-primary" data-confirm="'.s("Déclarer qu'il n'y a pas d'opération sur cette période ? Elle ne vous sera plus signalée, et vous pourrez retirer cette déclaration.").'">'.s("Pas d'opération").'</a>';
 			}
 
 		} else {
@@ -451,7 +451,8 @@ class ImportUi {
 			$title = p("mouvement à vérifier", "mouvements à vérifier", $value);
 		}
 
-		if($this->getDeleteRefusal($eImport, $eStructure['eFinancialYear']->isCashReceipts()) === '') {
+		// Un OFX ne se supprime pas (R-22)
+		if($eImport->acceptDeleteStatement() and $this->getDeleteRefusal($eImport, $eStructure['eFinancialYear']->isCashReceipts()) === '') {
 			$buttons .= $this->getDeleteButton($eStructure, $eImport, 'btn btn-sm btn-outline-primary');
 		}
 
@@ -678,9 +679,13 @@ class ImportUi {
 			$notes[] = p("{value} mouvement écarté à la main", "{value} mouvements écartés à la main", $ignored);
 		}
 
-		// Les imports antérieurs au comptage des lignes non datées et des mouvements sans référence ne portent pas les clés
+		// Les imports antérieurs au comptage des lignes non datées, des lignes sans montant et des mouvements sans référence ne portent pas les clés
 		if(empty($eImport['result']['undated']) === FALSE) {
 			$notes[] = p("{value} ligne sans date lisible", "{value} lignes sans date lisible", count($eImport['result']['undated']));
+		}
+
+		if(empty($eImport['result']['unpriced']) === FALSE) {
+			$notes[] = p("{value} ligne sans montant lisible", "{value} lignes sans montant lisible", count($eImport['result']['unpriced']));
 		}
 
 		if(empty($eImport['result']['unidentified']) === FALSE) {
@@ -1082,7 +1087,7 @@ class ImportUi {
 					Import::TOTALS => s("Les mouvements lus ne correspondent pas aux totaux des débits et des crédits imprimés sur le relevé."),
 					Import::PERIOD => s("La période du relevé ou la date d'un mouvement n'a pas pu être lue."),
 					Import::ACCOUNT => s("Ce relevé est celui d'un autre compte."),
-					Import::SEVERAL_ACCOUNTS => s("Ce fichier porte les opérations de plusieurs comptes, déposez un relevé par compte."),
+					Import::SEVERAL_ACCOUNTS => s("Ce fichier contient les opérations de plusieurs comptes, déposez un relevé par compte."),
 					Import::CURRENCY => s("Ce relevé n'est pas tenu en euros."),
 					Import::UNREADABLE => s("Un mouvement du relevé n'a pas pu être lu comme un débit ou un crédit."),
 					Import::INTERRUPTED => s("La lecture de ce relevé a été interrompue."),

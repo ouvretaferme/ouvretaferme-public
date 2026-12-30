@@ -1,4 +1,8 @@
 <?php
+// L'annuaire des entreprises limite l'adresse du serveur, partagée par tout le site : les recherches d'un visiteur sans
+// compte se comptent, et celle de trop répond comme un numéro introuvable, que le formulaire laisse saisir à la main
+$acceptCompany = fn(): bool => (\user\ConnectionLib::isLogged() or \user\ThrottleLib::acceptPlace());
+
 new Page()
 	->post('citiesByName', function($data) {
 
@@ -50,9 +54,9 @@ new Page()
 		]);
 
 	})
-	->get('siret', function($data) {
+	->get('siret', function($data) use($acceptCompany) {
 
-		$siret = \structure\StructureLib::getSiretApi(GET('siret'));
+		$siret = $acceptCompany() ? \structure\StructureLib::getSiretApi(GET('siret')) : NULL;
 
 		if($siret !== NULL) {
 			// Le SIRET rendu est celui demandé, que readCompanyApi() compare à l'établissement trouvé : ses neuf premiers chiffres font le SIREN sans dépendre d'un autre champ de l'annuaire
@@ -62,9 +66,9 @@ new Page()
 		throw new JsonAction(['result' => $siret]);
 
 	})
-	->get('siren', function($data) {
+	->get('siren', function($data) use($acceptCompany) {
 
-		$siret = \structure\StructureLib::getSirenApi(GET('siren'));
+		$siret = $acceptCompany() ? \structure\StructureLib::getSirenApi(GET('siren')) : NULL;
 
 		throw new JsonAction(['result' => $siret]);
 

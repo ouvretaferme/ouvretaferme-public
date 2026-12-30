@@ -91,7 +91,7 @@ class LiquidationBalanceTest extends \account\AccountingTest {
 			'financialYear' => $this->financialYear()['id'],
 			'date' => self::DATE,
 			'description' => 'Achat dont la TVA a été omise',
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 			'vatRule' => \journal\Operation::VAT_STD,
 		];
 
@@ -126,7 +126,7 @@ class LiquidationBalanceTest extends \account\AccountingTest {
 	/** Un reversement saisi à la main, comme une déduction opérée à tort (notice 3310-CA3-SD 2026, ligne 15). */
 	private function writeManualReversal(float $amount): void {
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		foreach([['6352', \journal\Operation::DEBIT], [\account\AccountSetting::VAT_DEDUCTED_TO_REVERSE_CLASS, \journal\Operation::CREDIT]] as [$class, $type]) {
 			\journal\OperationLib::createFromValues([
@@ -150,7 +150,7 @@ class LiquidationBalanceTest extends \account\AccountingTest {
 			'financialYear' => $this->financialYear()['id'],
 			'date' => self::DATE,
 			'description' => 'Vente à 20 %',
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 			'vatRule' => \journal\Operation::VAT_STD,
 		];
 
@@ -191,7 +191,7 @@ class LiquidationBalanceTest extends \account\AccountingTest {
 			'financialYear' => $this->financialYear()['id'],
 			'date' => self::DATE,
 			'description' => 'Vente à 20 % facturée',
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 			'vatRule' => \journal\Operation::VAT_STD,
 		];
 
@@ -221,7 +221,7 @@ class LiquidationBalanceTest extends \account\AccountingTest {
 		]);
 
 		$values['description'] = 'Règlement de la vente à 20 %';
-		$values['hash'] = \journal\OperationLib::generateHash();
+		$values['hash'] = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$values['vatRule'] = \journal\Operation::VAT_STD;
 
 		foreach([['512', \journal\Operation::DEBIT], [\account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS, \journal\Operation::CREDIT]] as [$class, $type]) {
@@ -375,8 +375,9 @@ class LiquidationBalanceTest extends \account\AccountingTest {
 
 	/**
 	 * 3517-AGR : la ligne du taux se déclare en base × taux. Un 4457 qui porte 30 € de plus est une taxe facturée,
-	 * due du seul fait de sa facturation (CGI, art. 283, 3) : la liquidation refuse tant que la ligne ne la déclare
-	 * pas, puis solde le 4457 tel qu'il est passé, sans 758.
+	 * due du seul fait de sa facturation (CGI, art. 283, 3 ; repris au 1er janvier 2027 par CIBS, art. L212-9 ;
+	 * CIBS, art. L215-11) : la liquidation refuse tant que la ligne ne la déclare pas, puis solde le 4457 tel qu'il est
+	 * passé, sans 758.
 	 */
 	public function testAnExcessOfCollectedTaxMustBeDeclared(): void {
 

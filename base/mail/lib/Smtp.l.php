@@ -15,7 +15,8 @@ namespace mail;
  * avant l'encodage, qui replie lui-même un sujet long par un retour à la ligne.
  *
  * Seul le refus d'un destinataire lève sous le code 400, que `SendLib::doSend()` tait : il se reproduit à chaque
- * envoi vers la même adresse. Toute autre réponse est une panne ou un réglage faux, qui demande une alerte.
+ * envoi vers la même adresse. Une réponse temporaire (4xx) et un serveur injoignable lèvent sous le code 503, que
+ * `SendLib::doSend()` reprend plus tard. Toute autre réponse est un réglage faux, qui demande une alerte.
  * Aucun message d'exception ne reprend une commande envoyée ni le texte d'une réponse du serveur.
  *
  * Test : `mail/test/Smtp.t.php`.
@@ -226,6 +227,12 @@ class SmtpLib {
 			throw new \Exception('The instance is cut off, no mail is sent to the SMTP server');
 		}
 
+		// Le réseau est fermé par dev/test avant chaque méthode, ou par un test ou un import à blanc qui pose le verrou. Seule
+		// une requête de CurlLib le lit d'elle-même.
+		if(\util\CurlLib::isLocked()) {
+			throw new \Exception('HTTP requests are locked, '.$settings['host'].' cannot be reached');
+		}
+
 		$ssl = [
 			'peer_name' => $settings['host'],
 			'verify_peer' => TRUE,
@@ -246,7 +253,7 @@ class SmtpLib {
 		$socket = @stream_socket_client($scheme.'://'.$settings['host'].':'.$settings['port'], $errorCode, $errorMessage, self::TIMEOUT, STREAM_CLIENT_CONNECT, stream_context_create(['ssl' => $ssl]));
 
 		if($socket === FALSE) {
-			throw new \Exception('SMTP connection to '.$settings['host'].':'.$settings['port'].' failed ('.$errorCode.')');
+			throw new \Exception('SMTP connection to '.$settings['host'].':'.$settings['port'].' failed ('.$errorCode.')', 503);
 		}
 
 		stream_set_timeout($socket, self::TIMEOUT);
@@ -276,7 +283,7 @@ class SmtpLib {
 
 	/**
 	 * Envoie une commande et rend le code de la réponse. Une réponse permanente (5xx) lève sous `$refused` quand
-	 * il est donné, toute autre réponse inattendue sous le code 0.
+	 * il est donné, une réponse temporaire (4xx) sous 503, toute autre réponse inattendue sous le code 0.
 	 */
 	private static function command($socket, string $command, int|array $expected, string $step, ?int $refused = NULL): int {
 
@@ -291,7 +298,15 @@ class SmtpLib {
 		[$code] = self::read($socket);
 
 		if(in_array($code, (array)$expected, TRUE) === FALSE) {
-			throw new \Exception('SMTP '.$step.' refused ('.$code.')', ($refused !== NULL and $code >= 500) ? $refused : 0);
+
+			$exceptionCode = match(intdiv($code, 100)) {
+				4 => 503,
+				5 => $refused ?? 0,
+				default => 0
+			};
+
+			throw new \Exception('SMTP '.$step.' refused ('.$code.')', $exceptionCode);
+
 		}
 
 		return $code;

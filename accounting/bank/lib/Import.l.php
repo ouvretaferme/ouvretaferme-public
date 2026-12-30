@@ -548,6 +548,16 @@ class ImportLib extends ImportCrud {
 
 	}
 
+	private static function isStatementImported(BankAccount $eBankAccount, string $fileHash): bool {
+
+		return Import::model()
+			->whereAccount($eBankAccount)
+			->whereFileHash($fileHash)
+			->whereStatus('NOT IN', [Import::REFUSED, Import::ERROR])
+			->exists();
+
+	}
+
 	public static function countReading(BankAccount $eBankAccount): int {
 
 		return Import::model()
@@ -564,7 +574,7 @@ class ImportLib extends ImportCrud {
 			->select(['id', 'result'])
 			->whereAccount($eBankAccount)
 			->whereId('!=', $eImportExcluded, if: $eImportExcluded->notEmpty())
-			->whereSource(Import::PDF)
+			->whereSource('IN', [Import::PDF, Import::OFX])
 			->whereStatus(Import::PARTIAL)
 			->whereStartDate('<=', $to.' 23:59:59')
 			->whereEndDate('>=', $from.' 00:00:00')
@@ -578,27 +588,12 @@ class ImportLib extends ImportCrud {
 		$cImport = Import::model()
 			->select(['id', 'result'])
 			->whereAccount($eBankAccount)
-			->whereSource(Import::PDF)
+			->whereSource('IN', [Import::PDF, Import::OFX])
 			->whereStatus(Import::PARTIAL)
 			->getCollection();
 
 		return array_sum($cImport->makeArray(fn(Import $eImport) => count($eImport->getPending())));
 
-	}
-
-	public static function getLonely(\financialYear\FinancialYear $eFinancialYear): \Collection {
-
-		if($eFinancialYear->notEmpty()) {
-			Import::model()
-				->whereStartDate('<=', $eFinancialYear['endDate'].' 00:00:00')
-				->whereEndDate('>=', $eFinancialYear['startDate'].' 23:59:59');
-		}
-		return Import::model()
-			->select(Import::getSelection())
-			->whereAccount(NULL)
-			->whereStatus('!=', Import::NONE)
-			->sort(['startDate' => SORT_ASC])
-			->getCollection();
 	}
 
 	public static function importBankStatement(\structure\Structure $eStructure, BankAccount $eBankAccount, string $field = 'ofx', int $batch = 1): Import {
@@ -637,6 +632,8 @@ class ImportLib extends ImportCrud {
 			return new Import();
 		}
 
+		$isNested = Cashflow::model()->inCallerTransaction();
+
 		Cashflow::model()->beginTransaction();
 
 		// Relu sous verrou : le compte a pu être désactivé depuis le contrôle de la page (R-42)
@@ -645,7 +642,7 @@ class ImportLib extends ImportCrud {
 			->whereId($eBankAccount)
 			->getForUpdate();
 
-		// Rien n'est encore écrit : un rollBack() annulerait aussi la transaction de l'appelant
+		// Rien n'est encore écrit, ici comme aux refus du fichier plus bas : un rollBack() annulerait aussi la transaction de l'appelant
 		if($eBankAccountLocked->acceptImport() === FALSE) {
 
 			\Fail::log('Import::account.active', wrapper: $field);
@@ -657,7 +654,7 @@ class ImportLib extends ImportCrud {
 		if(\bank\OfxParserLib::isOfx($filepath) === FALSE) {
 
 			\Fail::log('Import::ofxFormat', wrapper: $field);
-			Cashflow::model()->rollBack();
+			Cashflow::model()->commit();
 			return new Import();
 
 		}
@@ -668,7 +665,7 @@ class ImportLib extends ImportCrud {
 
 			$bankAccountInfo = OfxParserLib::extractAccount($ofx, $field);
 			if(empty($bankAccountInfo)) {
-				Cashflow::model()->rollBack();
+				Cashflow::model()->commit();
 				return new Import();
 			}
 
@@ -684,21 +681,8 @@ class ImportLib extends ImportCrud {
 
 			$import = \bank\OfxParserLib::extractImport($ofx, $field);
 			if(empty($import)) {
-				Cashflow::model()->rollBack();
+				Cashflow::model()->commit();
 				return new Import();
-			}
-
-			$content = trim(file_get_contents($filepath));
-
-			// L'en-tête OFX déclare explicitement le charset (ex: CHARSET:1252)
-			// mb_detect_encoding est non fiable (retourne UTF-8 en mode non-strict)
-			if(!mb_check_encoding($content, 'UTF-8')) {
-				preg_match('/^CHARSET:(\S+)/m', $content, $m);
-				$charset = match($m[1] ?? '') {
-					'8859-1', 'ISO-8859-1' => 'ISO-8859-1',
-					default                => 'Windows-1252',
-				};
-				$content = mb_convert_encoding($content, 'UTF-8', $charset);
 			}
 
 			$eImport = new Import([
@@ -710,15 +694,31 @@ class ImportLib extends ImportCrud {
 				'status' => ImportElement::PROCESSING,
 				'bankId' => $bankId,
 				'accountId' => $accountId,
-				'ofx' => $content,
+				'ofx' => trim(OfxParserLib::getUtf8(file_get_contents($filepath))),
 			]);
 
 			Import::model()->insert($eImport);
 
-			[$cCashflow, $fitidUndated, $fitidCovered] = \bank\OfxParserLib::extractOperations($ofx, $eBankAccount, $eImport);
-			$result = \bank\CashflowLib::insertMultiple($cCashflow) + ['undated' => $fitidUndated, 'covered' => $fitidCovered];
+			[$cCashflow, $fitidUndated, $fitidUnpriced, $entriesStatement, $entriesSynchronized] = \bank\OfxParserLib::extractOperations($ofx, $eBankAccount, $eImport);
+			[$fitidCovered, $pending, $paired] = StatementReadLib::matchCovered($eBankAccount, $eImport, $entriesStatement, $entriesSynchronized, $cCashflow->getColumn('fitid'));
 
-			if(count($result['imported']) === 0) {
+			$fitids = array_merge($cCashflow->getColumn('fitid'), array_column($entriesStatement + $entriesSynchronized, 'fitid'));
+			$recognized = StatementReadLib::getRecognized($eBankAccount, $eImport, $cCashflow, $fitids, $paired);
+			$cCashflow = $cCashflow->find(fn(Cashflow $eCashflow) => isset($recognized[$eCashflow['fitid']]) === FALSE);
+
+			$result = \bank\CashflowLib::insertMultiple($cCashflow) + [
+				'undated' => $fitidUndated,
+				'unpriced' => $fitidUnpriced,
+				'covered' => $fitidCovered,
+				'pending' => $pending,
+				'paired' => $paired,
+				'recognized' => $recognized,
+			];
+			$result['alreadyImported'] = array_merge($result['alreadyImported'], array_map(strval(...), array_keys($recognized)));
+
+			$status = StatementReadLib::getStatus($result);
+
+			if($status === ImportElement::NONE) {
 
 				if($ofx->getElementsByTagName('stmttrn')->length === 0) {
 					\Fail::log('Import::ofxEmpty', wrapper: $field);
@@ -726,12 +726,6 @@ class ImportLib extends ImportCrud {
 					\Fail::log('Import::nothingImported', wrapper: $field);
 				}
 
-				$status = ImportElement::NONE;
-
-			} else if(count($result['alreadyImported']) > 0 or count($result['undated']) > 0 or count($result['covered']) > 0) {
-				$status = ImportElement::PARTIAL;
-			} else {
-				$status = ImportElement::FULL;
 			}
 
 			// Le fichier est celui du compte, même quand ses mouvements y sont déjà : il lui donne son IBAN. Le fichier
@@ -740,33 +734,36 @@ class ImportLib extends ImportCrud {
 				BankAccountLib::updateIbanRead($eBankAccount, OfxParserLib::extractIban($ofx));
 			}
 
-		} catch (\Exception $e) {
-
-			trigger_error('OFX import failed: '.$e->getMessage().' @ '.$e->getFile().':'.$e->getLine());
-
-			\Fail::log('Import::ofxError', wrapper: $field);
-			$status = ImportElement::ERROR;
-			$result = [];
-
-		}
-
-		if(isset($eImport)) {
-
 			$eImport['result'] = $result;
 			$eImport['status'] = $status;
 			$eImport['processedAt'] = new \Sql('NOW()');
 
 			Import::model()->update($eImport, $eImport->extracts(['result', 'status', 'processedAt']));
 
+			Cashflow::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			// Rien ne reste d'un import interrompu : ses opérations entreraient dans la liste sous un import en erreur, que
+			// l'écran des imports ne montre pas et qui ne pourrait donc pas être supprimé
+			Cashflow::model()->rollBack();
+
+			// L'annulation a emporté la transaction de l'appelant, qui ne doit pas continuer comme si elle tenait
+			if($isNested) {
+				throw $exception;
+			}
+
+			trigger_error('OFX import failed: '.$exception->getMessage().' @ '.$exception->getFile().':'.$exception->getLine());
+
+			\Fail::log('Import::ofxError', wrapper: $field);
+
+			return new Import();
+
 		}
 
-		Cashflow::model()->commit();
+		self::afterImport($eStructure, $eImport['account'], $cCashflow, $result['imported']);
 
-		if(isset($cCashflow)) {
-			self::afterImport($eStructure, $eImport['account'], $cCashflow, $result['imported'] ?? []);
-		}
-
-		return $eImport ?? new Import();
+		return $eImport;
 
 	}
 
@@ -824,13 +821,7 @@ class ImportLib extends ImportCrud {
 		// et un compte se réactiver.
 		$fileHash = sha1($content);
 
-		$isImported = Import::model()
-			->whereAccount($eBankAccount)
-			->whereFileHash($fileHash)
-			->whereStatus('NOT IN', [Import::REFUSED, Import::ERROR])
-			->exists();
-
-		if($isImported) {
+		if(self::isStatementImported($eBankAccount, $fileHash)) {
 			\Fail::log('Import::pdfImported', [$filename], $field);
 			return new Import();
 		}
@@ -860,6 +851,27 @@ class ImportLib extends ImportCrud {
 
 		Import::model()->beginTransaction();
 
+		try {
+
+			// Le même relevé posté deux fois ensemble passerait deux fois les gardes du dépôt et du plafond, lues plus haut
+			// sans verrou : le compte se verrouille, comme pour l'écriture d'un relevé (`StatementReadLib::write()`), et
+			// elles se rejouent sous ce verrou, dont l'instantané voit le dépôt que l'autre envoi vient de valider
+			if(BankAccount::model()->reloadForUpdate($eBankAccount, ['status']) === FALSE) {
+				throw new \NotExpectedAction('Bank account #'.$eBankAccount['id'].' no longer exists');
+			}
+
+			if(self::isStatementImported($eBankAccount, $fileHash)) {
+				Import::model()->commit();
+				\Fail::log('Import::pdfImported', [$filename], $field);
+				return new Import();
+			}
+
+			if(self::countReading($eBankAccount) >= BankSetting::IMPORT_PDF_FILES_MAX) {
+				Import::model()->commit();
+				\Fail::log('Import::pdfFiles', [$filename], $field);
+				return new Import();
+			}
+
 			new \media\BankStatementLib()->send(new Import(), $hash, $content, 'pdf');
 
 			$eImport = new Import([
@@ -885,7 +897,20 @@ class ImportLib extends ImportCrud {
 				\queue\QueueLib::push($eStructure['id'], StatementReadLib::TREAT, $eImport['id']);
 			}
 
-		Import::model()->commit();
+			Import::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			Import::model()->rollBack();
+
+			// L'annulation retire la ligne `media`, pas le fichier que send() a déjà écrit sur le disque
+			if($hash !== NULL) {
+				new \media\BankStatementLib()->deleteUnsaved($hash);
+			}
+
+			throw $exception;
+
+		}
 
 		return $eImport;
 
@@ -893,14 +918,8 @@ class ImportLib extends ImportCrud {
 
 	public static function countPages(string $filepath): ?int {
 
-		// Le chemin entre dans une chaîne PostScript, où une parenthèse ou une barre oblique inverse le ferait sortir de la chaîne.
-		if(preg_match('/^\/[A-Za-z0-9\/._-]+$/', $filepath) !== 1) {
-			return NULL;
-		}
-
-		// `runpdfbegin` lit le fichier lui-même : `-dSAFER` le lui interdit sans `--permit-file-read`.
 		// Un fichier que Ghostscript n'ouvre pas rend 0 page, avec un code de sortie nul.
-		$output = \media\GhostscriptLib::run(['-q', '-dNODISPLAY', '-dSAFER', '--permit-file-read='.$filepath, '-c', '('.$filepath.') (r) file runpdfbegin pdfpagecount = quit'], BankSetting::IMPORT_PDF_PAGES_TIMEOUT, 32);
+		$output = \media\GhostscriptLib::getPageCount((string)file_get_contents($filepath), BankSetting::IMPORT_PDF_PAGES_TIMEOUT, 32);
 
 		$pages = ($output === NULL) ? '' : trim($output['output']);
 
@@ -971,6 +990,39 @@ class ImportLib extends ImportCrud {
 	public static function getSynchronizationCovered(BankAccount $eBankAccount): array {
 
 		return self::getPeriods($eBankAccount, new Import(), Import::ENABLE_BANKING);
+
+	}
+
+	public static function getFileCovered(BankAccount $eBankAccount, Import $eImportExcluded): array {
+
+		return self::getPeriods($eBankAccount, $eImportExcluded, Import::OFX);
+
+	}
+
+	/**
+	 * Les identifiants qu'un import de ces jours a reconnus (`StatementReadLib::getRecognized()`), avec l'opération déjà
+	 * importée, même supprimée depuis : l'opération que la structure a supprimée ne revient pas sous un autre identifiant.
+	 *
+	 * @return array<string, int>
+	 */
+	public static function getRecognizedBetween(BankAccount $eBankAccount, Import $eImportExcluded, string $from, string $to): array {
+
+		$cImport = Import::model()
+			->select(['id', 'result'])
+			->whereAccount($eBankAccount)
+			->whereId('!=', $eImportExcluded)
+			->whereStatus('IN', [Import::FULL, Import::PARTIAL, Import::NONE])
+			->whereStartDate('<=', $to.' 23:59:59')
+			->whereEndDate('>=', $from.' 00:00:00')
+			->getCollection();
+
+		$recognized = [];
+
+		foreach($cImport as $eImport) {
+			$recognized += $eImport['result']['recognized'] ?? [];
+		}
+
+		return $recognized;
 
 	}
 
@@ -1069,10 +1121,11 @@ class ImportLib extends ImportCrud {
 
 			// Choisir le compte revient à importer dans ce compte : ce qu'il couvre déjà s'écarte comme à l'import
 			// (OfxParserLib::extractOperations(), CashflowLib::insertMultiple()), dans le même ordre. Les jours
-			// synchronisés sans rien compter, les jours d'un relevé en les comptant (R-16c), puis les FITID que le
-			// compte porte déjà, le compte et le FITID étant uniques ensemble.
+			// d'un relevé (R-16c), les jours synchronisés, dont un mouvement sans équivalent attend qu'on le tranche,
+			// puis les FITID que le compte porte déjà, le compte et le FITID étant uniques ensemble, puis les opérations
+			// d'un autre fichier que celui-ci rend sous un autre FITID (StatementReadLib::getRecognized()).
 			$cCashflow = Cashflow::model()
-				->select(['id', 'fitid', 'date'])
+				->select(['id', 'fitid', 'date', 'bookingDate', 'type', 'amount', 'name', 'memo', 'apiOrder'])
 				->whereImport($e)
 				->whereStatus(Cashflow::WAITING)
 				->getCollection();
@@ -1086,21 +1139,47 @@ class ImportLib extends ImportCrud {
 			$periodsStatement = self::getStatementCovered($e['account']);
 
 			$cCashflowDiscarded = new \Collection();
-			$fitidsCovered = [];
 			$fitidsAlreadyImported = [];
+			$entriesStatement = [];
+			$entriesSynchronized = [];
 
 			foreach($cCashflow as $eCashflow) {
 
-				if(self::getCovering($eCashflow['date'], $periodsSynchronization) !== NULL) {
+				$importStatement = self::getCovering($eCashflow['date'], $periodsStatement);
+				$importSynchronization = self::getCovering($eCashflow['date'], $periodsSynchronization);
+
+				if($importStatement !== NULL or $importSynchronization !== NULL) {
+
+					$entry = [
+						'amount' => (int)round($eCashflow['amount'] * 100),
+						'import' => $importStatement ?? $importSynchronization,
+					] + $eCashflow->extracts(['fitid', 'date', 'bookingDate', 'type', 'name', 'memo', 'apiOrder']);
+
+					if($importStatement !== NULL) {
+						$entriesStatement[$eCashflow['fitid']] = $entry;
+					} else {
+						$entriesSynchronized[$eCashflow['fitid']] = $entry;
+					}
+
 					$cCashflowDiscarded->append($eCashflow);
-				} else if(self::getCovering($eCashflow['date'], $periodsStatement) !== NULL) {
-					$fitidsCovered[] = $eCashflow['fitid'];
-					$cCashflowDiscarded->append($eCashflow);
+
 				} else if(in_array($eCashflow['fitid'], $fitidsPresent, TRUE)) {
 					$fitidsAlreadyImported[] = $eCashflow['fitid'];
 					$cCashflowDiscarded->append($eCashflow);
 				}
 
+			}
+
+			[$fitidsCovered, $pending, $paired] = StatementReadLib::matchCovered($e['account'], $e, $entriesStatement, $entriesSynchronized, $cCashflow->getColumn('fitid'));
+
+			$cCashflowKept = $cCashflow->find(fn(Cashflow $eCashflow) => $cCashflowDiscarded->contains(fn(Cashflow $eCashflowDiscarded) => $eCashflowDiscarded->is($eCashflow)) === FALSE);
+			$recognized = StatementReadLib::getRecognized($e['account'], $e, $cCashflowKept, $cCashflow->getColumn('fitid'), $paired);
+
+			foreach($cCashflowKept as $eCashflow) {
+				if(isset($recognized[$eCashflow['fitid']])) {
+					$fitidsAlreadyImported[] = $eCashflow['fitid'];
+					$cCashflowDiscarded->append($eCashflow);
+				}
 			}
 
 			if($cCashflowDiscarded->notEmpty()) {
@@ -1118,15 +1197,13 @@ class ImportLib extends ImportCrud {
 				$result = $e['result'];
 				$result['imported'] = array_values(array_diff($result['imported'], $cCashflowDiscarded->getColumn('fitid')));
 				$result['covered'] = array_merge($result['covered'] ?? [], $fitidsCovered);
+				$result['pending'] = $pending;
+				$result['paired'] = $paired;
+				$result['recognized'] = $recognized;
 				$result['alreadyImported'] = array_merge($result['alreadyImported'], $fitidsAlreadyImported);
 
 				$e['result'] = $result;
-
-				if($result['imported'] === []) {
-					$e['status'] = Import::NONE;
-				} else if($result['alreadyImported'] !== [] or ($result['undated'] ?? []) !== [] or $result['covered'] !== []) {
-					$e['status'] = Import::PARTIAL;
-				}
+				$e['status'] = StatementReadLib::getStatus($result);
 
 			}
 
@@ -1310,9 +1387,7 @@ class ImportLib extends ImportCrud {
 			// contrôle et la suppression s'appuierait sur un import disparu (CL-91). Un OFX dont le compte
 			// n'a pas été lu n'en a pas, et aucun relevé ne peut s'appuyer sur lui.
 			if($e['account']->notEmpty()) {
-				BankAccount::model()
-					->whereId($e['account'])
-					->getForUpdate();
+				BankAccount::model()->lockForUpdate($e['account']);
 			}
 
 			$eImportLocked = Import::model()
@@ -1322,6 +1397,16 @@ class ImportLib extends ImportCrud {
 
 			$e['source'] = $eImportLocked['source'];
 			$e['status'] = $eImportLocked['status'];
+
+			// Les opérations de l'import aussi, avant toute lecture simple : un rattachement les verrouille
+			// (`CashflowLib::lockWaiting()`), et l'instantané des comptages qui suivent, pris après ce verrou, voit celui
+			// qu'il vient de valider. Sans lui, le rattachement validé pendant la suppression perdrait son opération. Le
+			// compte borne le parcours par son index, que l'import seul n'a pas.
+			Cashflow::model()
+				->whereAccount($e['account'], if: $e['account']->notEmpty())
+				->whereImport($e)
+				->option('for-update')
+				->count();
 
 			$e['nPaymentClosed'] = self::countPaymentClosed($e);
 			$e['nCashflowLinked'] = self::countCashflowLinked($e);

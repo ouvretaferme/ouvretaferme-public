@@ -196,6 +196,34 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
+	 * Un réseau fermé ne garde aucune page publique de ses formations : ni la liste, ni la fiche d'une
+	 * date, ni l'envoi d'une inscription, ni son diagnostic. Aucun membre ne lirait la ligne.
+	 */
+	public function testNetworkClosed(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedDate(NULL);
+		$email = 'zztest.reseau-ferme@example.org';
+
+		$this->actAs(new \user\User());
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->call('GET', $this->getPath().'/formations'), 'le réseau actif montre sa liste');
+
+		// Le statut que `StructureLib::close()` pose, sans ses observateurs, que le test ne juge pas.
+		\structure\Structure::model()->update($this->eStructureNetwork, ['status' => \structure\Structure::CLOSED]);
+
+		$this->assertEquals([\ViewAction::class, '/error:404'], $this->call('GET', $this->getPath().'/formations'), 'la liste du réseau fermé rend la 404');
+		$this->assertEquals([\ViewAction::class, '/error:404'], $this->call('GET', $this->getPath().'/formations/'.$eDate['id']), 'la fiche d\'une date aussi');
+		$this->assertEquals([\ViewAction::class, '/error:404'], $this->call('POST', $this->getPath().'/formations/'.$eDate['id'].'/:doCreate', $this->getInput($email)), 'l\'envoi aussi');
+		$this->assertTrue($this->getLineByEmail($eDate, $email)->empty(), 'aucune ligne écrite');
+		$this->assertEquals([\ViewAction::class, '/error:404'], $this->call('GET', $this->getPath().'/diagnostic'), 'le diagnostic aussi');
+
+	}
+
+	/**
 	 * La fiche d'une date prépare toutes les autres dates à venir de sa formation, sans elle : l'écran
 	 * n'en montre d'abord que `DatePublicUi::OTHERS_VISIBLE` et déplie les suivantes sans requête. Le
 	 * formulaire n'en a pas. Le bloc de droite rechargé par `:side` prépare les mêmes, sous les mêmes
@@ -327,6 +355,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 		$this->actAs(new \user\User());
 
 		$this->assertEquals([\ViewAction::class, NULL], $this->call('GET', $this->getPath()), 'un réseau qui propose une date montre sa liste à sa racine');
+		$this->assertTrue(\structure\CommunityLib::hasPublicPage($this->eStructureNetwork), 'et ses réglages y mènent');
 
 		$eStructureNothing = $this->getNetworkWithout(FALSE);
 		$eStructureQuotation = $this->getNetworkWithout(TRUE, $eStructureNothing);
@@ -336,6 +365,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 
 		$this->assertEquals(\TemporaryRedirectAction::class, $this->call('GET', $pathQuotation)[0], 'sans date, la racine d\'un réseau qui relève des prix mène aux relevés');
 		$this->assertEquals([\ViewAction::class, '/error:404'], $this->call('GET', $pathNothing), 'sans date ni relevés, la racine est une 404');
+		$this->assertEquals([TRUE, FALSE], [\structure\CommunityLib::hasPublicPage($eStructureQuotation), \structure\CommunityLib::hasPublicPage($eStructureNothing)], 'et les réglages mènent à la première seulement');
 
 		$data = $this->executeView($pathNothing.'/formations', []);
 
@@ -349,6 +379,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 		$this->actAs(new \user\User());
 
 		$this->assertEquals([\ViewAction::class, NULL], $this->call('GET', $pathNothing), 'sans date, une formation en ligne publiée suffit à la racine');
+		$this->assertTrue(\structure\CommunityLib::hasPublicPage($eStructureNothing), 'et au lien des réglages');
 		$this->assertEquals(0, $this->viewData->cCourseDated->count(), 'aucune date');
 		$this->assertEquals([$eCourse['id']], $this->viewData->cCourse->getIds(), 'et sa formation en ligne');
 
@@ -387,6 +418,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 		$this->assertEquals(DateEnrollment::REQUESTED, $eDateEnrollment['status'], 'le réseau confirme : demande');
 
 		DateEnrollmentLib::fillLessons(new \Collection([$eDateEnrollment]));
+		DateEnrollmentLib::prepareLevels($eDateEnrollment);
 
 		$sent = $this->getUi()->getSent($eDateEnrollment);
 
@@ -412,7 +444,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 			return;
 		}
 
-		$card = 'se suivent avec un compte';
+		$card = 'Suivez les leçons avec un compte';
 
 		$eDate = $this->seedDate(NULL);
 
@@ -507,7 +539,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 
 		$this->assertEquals(DateEnrollment::CANCELED, $eDateEnrollmentCanceled['status'], 'la ligne est annulée');
 		$this->assertEquals(DateEnrollment::USER, $eDateEnrollmentCanceled['canceledBy'], 'à la demande de la personne');
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->call('POST', $pathCancel), 'une ligne annulée ne s\'annule pas deux fois');
+		$this->assertEquals([\FailAction::class, 'learning\DateEnrollment::changed'], $this->executePage($pathCancel, []), 'une ligne annulée ne s\'annule pas deux fois');
 
 		$this->call('POST', $this->getPath().'/formations/'.$eDate['id'].'/:doCreate', $this->getInput($email));
 
@@ -998,6 +1030,41 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
+	 * Qui se connecte depuis le formulaire y revient, où son compte remplit ce qu'il allait écrire. Depuis
+	 * la fiche de la date, il revient à la fiche.
+	 */
+	public function testLoginBack(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedDate(NULL);
+		$path = $this->getPath().'/formations/'.$eDate['id'];
+		$urlDate = DatePublicUi::urlDate(\structure\CommunityLib::getByStructure($this->eStructureNetwork), $eDate);
+
+		$this->actAs(new \user\User());
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->call('GET', $path, ['step' => 2]), 'le formulaire se sert');
+		$this->assertEquals([$urlDate.'?step=2'], $this->getLoginBacks(), 'la connexion proposée en tête du formulaire');
+
+		$this->actAs($this->eUserAdmin);
+
+		$fw = new \FailWatch();
+		CommunityLib::updateEnrollment($this->eStructureNetwork, ['learningAccount' => '1', 'learningConfirm' => '1', 'learningOnlineConfirm' => \structure\Community::FUNDING, 'learningConditions' => '', 'learningMailContact' => '1']);
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('réglage refusé : '.json_encode($this->getFails($fw))));
+
+		$this->actAs(new \user\User());
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->call('GET', $path, ['step' => 2]), 'le réseau demande un compte');
+		$this->assertEquals([$urlDate.'?step=2'], $this->getLoginBacks(), 'la connexion et la création de compte');
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->call('GET', $path), 'la fiche de la date');
+		$this->assertEquals([$urlDate], $this->getLoginBacks(), 'ses liens de connexion');
+
+	}
+
+	/**
 	 * Un compte s'inscrit par la page publique au nom d'une de ses structures, avec le champ du
 	 * panneau du membre : le formulaire la présélectionne, l'envoi l'écrit sur la ligne, une structure qui
 	 * n'est pas la sienne est refusée, et « à titre personnel » reste possible. Le visiteur garde le
@@ -1419,6 +1486,102 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
+	 * La place que l'équipe a ajoutée à l'adresse d'un compte attend encore ses engagements. L'adresse
+	 * de la date les propose au compte comme le lien de son e-mail, avec les conditions du réseau.
+	 */
+	public function testAccountLineCommit(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedDate(NULL);
+
+		$fw = new \FailWatch();
+		CommunityLib::updateEnrollment($this->eStructureNetwork, ['learningConfirm' => '0', 'learningOnlineConfirm' => \structure\Community::FUNDING, 'learningConditions' => '<p>zzTest conditions</p>', 'learningMailContact' => '1']);
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('conditions refusées : '.json_encode($this->getFails($fw))));
+
+		$eDateEnrollment = $this->addByCommunity($eDate, 'zztest.ajoutee-engagements@example.org');
+
+		$this->assertEquals([DateEnrollment::CONFIRMED, NULL], [$eDateEnrollment['status'], $eDateEnrollment['committedAt']], 'confirmée sans engagements');
+
+		foreach($this->getEnrollmentViews($eDate, $eDateEnrollment) as $case => $view) {
+			$this->assertTrue(str_contains($view, 'data-ajax-form="'.$this->getEnrollmentUrl($eDateEnrollment).'/:doCommit"'), $case.', les engagements s\'envoient : '.substr(strip_tags($view), 0, 200));
+			$this->assertTrue(str_contains($view, 'zzTest conditions'), $case.', les conditions du réseau se lisent');
+			$this->assertFalse(str_contains($view, '/:doPay"'), $case.', rien à payer');
+		}
+
+	}
+
+	/**
+	 * La même place avec un prix se paie d'abord, depuis les deux adresses et au même montant.
+	 */
+	public function testAccountLineDue(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedDate(NULL);
+		$eDateEnrollment = $this->addByCommunity($eDate, 'zztest.ajoutee-prix@example.org');
+
+		// Hors de `build()` et de `updatePrice()` : un prix demande un réseau relié à Stripe, que le décor n'a pas.
+		DateEnrollment::model()->update($eDateEnrollment, ['price' => 30.0]);
+
+		$amount = \util\TextUi::money(CommunityLib::getAmountDue(\structure\StructureLib::getById($this->eStructureNetwork['id']), 30.0));
+
+		foreach($this->getEnrollmentViews($eDate, $eDateEnrollment) as $case => $view) {
+			$this->assertTrue(str_contains($view, 'data-ajax="'.$this->getEnrollmentUrl($eDateEnrollment).'/:doPay"'), $case.', la place se paie : '.substr(strip_tags($view), 0, 200));
+			$this->assertTrue(str_contains($view, s("Payer {value}", $amount)), $case.', au montant de la place');
+			$this->assertFalse(str_contains($view, '/:doCommit"'), $case.', les engagements attendent le paiement');
+		}
+
+	}
+
+	/**
+	 * Le jour venu, la demi-journée à signer se propose aux deux adresses, à une personne qui n'a pas
+	 * encore pris ses engagements.
+	 */
+	public function testAccountLineSigning(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$structuresSigningInitial = LearningSetting::$structuresSigning;
+		LearningSetting::$structuresSigning = [$this->eStructureNetwork['id']];
+
+		try {
+
+			$eDate = $this->seedDate(NULL);
+			$eDateEnrollment = $this->addByCommunity($eDate, 'zztest.ajoutee-signature@example.org');
+
+			$this->actAs($this->eUserAdmin);
+
+			$fw = new \FailWatch();
+			DateLib::switchSigning(DateLib::getById($eDate['id']), Date::ELECTRONIC);
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('passage en électronique refusé : '.json_encode($this->getFails($fw))));
+
+			$url = DateSignatureUi::urlSign(\structure\CommunityLib::getByStructure($this->eStructureNetwork), DateEnrollmentLib::getById($eDateEnrollment['id'])['signingToken']).'?slot=';
+
+			foreach($this->getEnrollmentViews($eDate, $eDateEnrollment) as $case => $view) {
+				$this->assertFalse(str_contains($view, $url), $case.', rien à signer avant le jour');
+			}
+
+			$this->setClock($this->day(10).' 10:00:00');
+
+			foreach($this->getEnrollmentViews($eDate, $eDateEnrollment) as $case => $view) {
+				$this->assertTrue(str_contains($view, 'href="'.$url), $case.', la demi-journée commencée se signe : '.substr(strip_tags($view), 0, 200));
+				$this->assertTrue(str_contains($view, '/:doCommit"'), $case.', et les engagements se prennent encore');
+			}
+
+		} finally {
+			LearningSetting::$structuresSigning = $structuresSigningInitial;
+		}
+
+	}
+
+	/**
 	 * La personne connectée annule sa propre ligne sans jeton, par les règles de l'annulation par le
 	 * jeton (point 7 de la contre-recette) : `DateEnrollmentLib::cancel()` et `acceptCancel()`, le
 	 * droit étant celui du compte (`canCancel()`) et non d'un jeton. Personne d'autre ne l'atteint :
@@ -1466,7 +1629,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 
 		$this->actAs($eUser);
 
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->call('POST', $path), 'une ligne annulée ne s\'annule pas deux fois');
+		$this->assertEquals([\FailAction::class, 'learning\DateEnrollment::changed'], $this->executePage($path, []), 'une ligne annulée ne s\'annule pas deux fois');
 
 	}
 
@@ -1592,7 +1755,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 			return;
 		}
 
-		Course::model()->rollBack();
+		Course::model()->closeTestTransaction();
 
 		$eCourse = new Course();
 
@@ -1608,24 +1771,11 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 				.'$e = \\learning\\DateEnrollmentLib::getPublicCreateElement(\\learning\\DateLib::getById('.$eDate['id'].'), $eStructure, new \\user\\User());'
 				.'$e["firstName"] = "Zztest"; $e["lastName"] = "Verrou"; $e["email"] = "%s"; $e["trainee"] = \\learning\\DateEnrollment::FARMER; $e["committedAt"] = \\Clock::datetime();';
 
-			$processA = $this->spawn(sprintf($load, 'zztest.verrou-a@example.org')
-				.'\\learning\\DateEnrollment::model()->beginTransaction();'
-				.'\\learning\\DateEnrollmentLib::createPublic($e);'
-				.'sleep(3);'
-				.'\\learning\\DateEnrollment::model()->commit();');
+			$write = '\\learning\\DateEnrollmentLib::createPublic($e);';
 
-			sleep(1);
+			$wait = $this->playRace(sprintf($load, 'zztest.verrou-a@example.org'), $write, sprintf($load, 'zztest.verrou-b@example.org'), $write);
 
-			$processB = $this->spawn(sprintf($load, 'zztest.verrou-b@example.org')
-				.'$t = microtime(TRUE);'
-				.'\\learning\\DateEnrollmentLib::createPublic($e);'
-				.'echo "WAIT:", microtime(TRUE) - $t;');
-
-			$outputB = $this->finish($processB);
-			$this->finish($processA);
-
-			$this->assertTrue(preg_match('/WAIT:([0-9.]+)/', $outputB, $match) === 1, 'le second processus a rendu son attente : '.$outputB);
-			$this->assertTrue((float)($match[1] ?? 0) > 1.0, 'B a attendu le COMMIT de A ('.round((float)($match[1] ?? 0), 2).' s)');
+			$this->assertTrue($wait > 1.0, 'B a attendu le COMMIT de A ('.round($wait, 2).' s)');
 
 			$this->assertEquals(DateEnrollment::REQUESTED, $this->getLineByEmail($eDate, 'zztest.verrou-a@example.org')['status'], 'A a pris la place');
 			$this->assertEquals(DateEnrollment::WAITING, $this->getLineByEmail($eDate, 'zztest.verrou-b@example.org')['status'], 'B, qui a attendu le verrou, voit A et part en attente');
@@ -1636,7 +1786,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 				CourseLib::delete(CourseLib::getById($eCourse['id']));
 			}
 
-			Course::model()->beginTransaction();
+			Course::model()->openTestTransaction();
 
 		}
 
@@ -1760,7 +1910,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 
 		$this->assertEquals(2, $this->getCourseDated($eDate)->first()['cDate']->count(), 'la carte porte les deux dates');
 		$this->assertTrue($prices !== [], 'elle dit leur prix');
-		$this->assertEquals($this->getSummaryPrices($this->getDateDated($this->getCourseDated($eDate), $eDateNext)), $prices, 'avec les lignes de la fiche de chacune');
+		$this->assertEquals(DatePublicUi::getSummaryPrices($this->getDateDated($this->getCourseDated($eDate), $eDateNext)), $prices, 'avec les lignes de la fiche de chacune');
 
 	}
 
@@ -1788,7 +1938,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 		$prices = $this->getListPrices($eDate);
 		$cCourse = $this->getCourseDated($eDate);
 
-		$this->assertTrue($this->getSummaryPrices($this->getDateDated($cCourse, $eDate)) !== $this->getSummaryPrices($this->getDateDated($cCourse, $eDateNext)), 'décor : les deux fiches disent des prix différents');
+		$this->assertTrue(DatePublicUi::getSummaryPrices($this->getDateDated($cCourse, $eDate)) !== DatePublicUi::getSummaryPrices($this->getDateDated($cCourse, $eDateNext)), 'décor : les deux fiches disent des prix différents');
 		$this->assertEquals([], $prices, 'la carte n\'en dit aucun');
 
 	}
@@ -1796,7 +1946,7 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 	/**
 	 * Les lignes du prix de la carte nomment VIVEA, et `isListPricesVivea()` le dit, d'où la carte retire
 	 * la mention de son titre (lot G199j). Une formation que VIVEA finance sans prix financé ne dit
-	 * que son prix, et le prédicat le dit aussi. Le libellé se lit pour que le prédicat, qui suit les
+	 * que son prix, et le prédicat le dit aussi. La ligne se lit pour que le prédicat, qui suit les
 	 * branches de `getSummaryPrices()`, ne s'en écarte pas sans rougir.
 	 */
 	public function testListPricesVivea(): void {
@@ -1808,13 +1958,13 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 		$eDate = $this->seedDate(NULL);
 		$this->createDate($eDate['course'], NULL);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', ['id' => (string)$eDate['course']['id'], 'paid' => '1', 'priceFunded' => '30', 'price' => '90', 'funding' => [Course::VIVEA], 'fundingNote' => '']), 'décor : 30 € avec VIVEA, 90 € sans');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters(['id' => (string)$eDate['course']['id'], 'paid' => '1', 'priceFunded' => '30', 'price' => '90', 'funding' => [Course::VIVEA], 'fundingNote' => '']), 'décor : 30 € avec VIVEA, 90 € sans');
 
 		$this->assertTrue($this->isListPricesNamingVivea($eDate), 'les lignes du prix de la carte nomment VIVEA');
 		$this->assertTrue($this->isListPricesVivea($eDate), 'le prédicat le dit, la mention se retire');
 
 		$this->actAs($this->eUserAdmin);
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', ['id' => (string)$eDate['course']['id'], 'paid' => '1', 'priceFunded' => '', 'price' => '90', 'funding' => [Course::VIVEA], 'fundingNote' => '']), 'décor : 90 €, VIVEA sans prix financé');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters(['id' => (string)$eDate['course']['id'], 'paid' => '1', 'priceFunded' => '', 'price' => '90', 'funding' => [Course::VIVEA], 'fundingNote' => '']), 'décor : 90 €, VIVEA sans prix financé');
 
 		$this->assertTrue($this->getListPrices($eDate) !== [], 'décor : la carte dit encore un prix');
 		$this->assertFalse($this->isListPricesNamingVivea($eDate), 'qui ne nomme pas VIVEA');
@@ -1823,13 +1973,14 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
-	 * Un libellé des lignes du prix de la carte nomme VIVEA, sous le nom que lui donne le describer.
+	 * Une ligne du prix de la carte nomme VIVEA, dans son libellé ou dans sa réserve, sous le nom que lui
+	 * donne le describer.
 	 */
 	private function isListPricesNamingVivea(Date $eDate): bool {
 
 		$vivea = CourseUi::getFundingLabels(new \Set(Course::VIVEA))[0];
 
-		return array_find(array_keys($this->getListPrices($eDate)), fn(string $label) => str_contains($label, $vivea)) !== NULL;
+		return array_any($this->getListPrices($eDate), fn(string|array $value, string $label) => str_contains($label.' '.implode(' ', (array)$value), $vivea));
 
 	}
 
@@ -1851,14 +2002,10 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
-	 * La formation à 90 €, posée par la route du panneau du prix comme l'équipe la pose.
+	 * La formation à 90 €, posée par « Modifier les paramètres » comme l'équipe la pose.
 	 */
 	private function setCoursePrice(Course $eCourse): void {
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', ['id' => (string)$eCourse['id'], 'paid' => '1', 'priceFunded' => '', 'price' => '90', 'fundingNote' => '']), 'décor : la formation à 90 €');
-	}
-
-	private function getSummaryPrices(Date $eDate): array {
-		return new \ReflectionMethod(DatePublicUi::class, 'getSummaryPrices')->invoke(NULL, $eDate);
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters(['id' => (string)$eCourse['id'], 'paid' => '1', 'priceFunded' => '', 'price' => '90', 'fundingNote' => '']), 'décor : la formation à 90 €');
 	}
 
 	/**
@@ -1957,14 +2104,74 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 
 	/**
 	 * La page du jeton telle que la route la rend : `course.lessons` posé, qui dit si la place délivre
-	 * une attestation de présence (lot L8f).
+	 * une attestation de présence (lot L8f), et `paidSale`, qui dit si elle s'annule.
 	 */
 	private function getEnrollmentHtml(DateEnrollment $eDateEnrollment): string {
 
 		DateEnrollmentLib::fillLessons(new \Collection([$eDateEnrollment]));
+		CommunityLib::fillPaidSale(new \Collection([$eDateEnrollment]));
+		DateSignatureLib::fillTodo($eDateEnrollment);
+		DateEnrollmentLib::fillAttendedByDate(new \Collection([$eDateEnrollment['date']]));
+		$eDateEnrollment['eReview'] = ReviewLib::getForDateEnrollment($eDateEnrollment);
 
 		return $this->getUi()->getEnrollment($eDateEnrollment);
 
+	}
+
+	/**
+	 * La place que l'équipe ajoute à l'adresse d'un compte, par la route de son panneau, puis que la
+	 * connexion de ce compte lui rattache.
+	 */
+	private function addByCommunity(Date $eDate, string $email): DateEnrollment {
+
+		$eUser = $this->createUser($email);
+
+		\user\ThrottleLib::clear('learning-community-mail', $this->eStructureNetwork['id']);
+
+		$this->actAs($this->eUserAdmin);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/dateEnrollment:doCreateByCommunity', ['date' => (string)$eDate['id']] + $this->getInput($email)), 'décor : l\'équipe ajoute '.$email);
+
+		\learning\UserObserverLib::logIn($eUser);
+
+		$this->actAs($eUser);
+
+		$eDateEnrollment = DateEnrollmentLib::getByDateAndUser($eDate, $eUser);
+
+		$this->assertTrue($eDateEnrollment->notEmpty() and $eDateEnrollment['token'] !== NULL, 'décor : le compte tient la place, avec son jeton');
+
+		return $eDateEnrollment;
+
+	}
+
+	/**
+	 * La page d'une inscription, rendue pour le compte qui la tient aux deux adresses qui la servent.
+	 */
+	private function getEnrollmentViews(Date $eDate, DateEnrollment $eDateEnrollment): array {
+
+		$views = [];
+		$eUser = $this->getUser($eDateEnrollment['user']['id']);
+
+		foreach([
+			'par la date' => '/formations/'.$eDate['id'],
+			'par le jeton' => '/inscription/'.$eDateEnrollment['token'],
+		] as $case => $path) {
+
+			$this->actAs($eUser);
+			$this->call('GET', $this->getPath().$path);
+
+			$this->assertTrue($this->viewData->eDateEnrollment->is($eDateEnrollment), $case.', la page lit la ligne');
+
+			$views[$case] = $this->renderView();
+
+		}
+
+		return $views;
+
+	}
+
+	private function getEnrollmentUrl(DateEnrollment $eDateEnrollment): string {
+		return DatePublicUi::urlEnrollment(\structure\CommunityLib::getByStructure($this->eStructureNetwork), $eDateEnrollment['token']);
 	}
 
 	/**
@@ -1986,29 +2193,25 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
-	 * La dernière vue levée, rendue par le cadriciel comme il la servirait, ou le message qui l'en
-	 * empêche.
+	 * La dernière vue levée, rendue par `renderAction()`, qui la trouve même quand un autre test du
+	 * processus a déjà lu son fichier, ou le message qui l'en empêche.
 	 */
 	private function renderView(): string {
 
-		// `ViewAction::run()` ouvre son propre tampon et ne le referme pas.
-		$level = ob_get_level();
-		ob_start();
-
 		try {
-			$this->viewAction->run();
-			$error = NULL;
+			return $this->renderAction($this->viewAction);
 		} catch(\Exception $e) {
-			$error = $e->getMessage();
+			return $e->getMessage();
 		}
 
-		$rendered = '';
+	}
 
-		while(ob_get_level() > $level) {
-			$rendered = ob_get_clean().$rendered;
-		}
+	/** Les adresses où les liens de connexion et de création de compte du dernier écran joué ramènent. */
+	private function getLoginBacks(): array {
 
-		return $error ?? $rendered;
+		preg_match_all('#/(?:user/log:form|inscription)\?redirect=([^"]+)"#', $this->getStepsHtml(), $matches);
+
+		return array_values(array_unique(array_map(urldecode(...), $matches[1])));
 
 	}
 
@@ -2273,8 +2476,8 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 				return ['aucune route', NULL];
 			}
 
-			// Ce que le démarrage de l'application pose avant toute page (`main\PageLib::common()`), que
-			// `Page::execute()` ne rejoue pas et dont le gabarit a besoin pour rendre une vue. `isLogged`
+			// `main\PageLib::common()` s'arrête à la ligne de commande avant d'avoir posé ce que le gabarit
+			// lit sur toute page : la vue rendue ici le reçoit par ses propres expressions. `isLogged`
 			// reste à faux même pour un compte connecté : la navigation du compte lirait le reste de
 			// `common()`, et aucun de ces tests ne porte sur elle. `ccStructureUser` est donc la collection
 			// vide que `common()` pose hors connexion, que le pied de page passe à `getFooterUsageLinks`.
@@ -2305,38 +2508,6 @@ class DatePublicTest extends LearningNetworkFixtureTest {
 			$requestMethod->setValue(NULL, $requestMethodInitial);
 			$this->actAs(\user\ConnectionLib::getOnline());
 		}
-
-	}
-
-	/**
-	 * Le code du processus voyage par l'environnement, comme dans `DateEnrollment.t.php` : la commande
-	 * ne se compose que de littéraux (`ShellCommandSentinel`).
-	 */
-	private function spawn(string $code): array {
-
-		$process = proc_open(
-			['php', 'framework/lime.php', '-e', 'dev', '-r', 'eval(getenv(\'DATE_PUBLIC_RACE\'));'],
-			[1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-			$pipes,
-			LIME_DIRECTORY,
-			['DATE_PUBLIC_RACE' => $code] + getenv()
-		);
-
-		return [$process, $pipes];
-
-	}
-
-	private function finish(array $spawned): string {
-
-		[$process, $pipes] = $spawned;
-
-		$output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		return $output;
 
 	}
 

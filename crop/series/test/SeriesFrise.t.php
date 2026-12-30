@@ -4,19 +4,20 @@ namespace series;
  * Le matériel des étapes d'implantation de la frise du formulaire de série (retour 141) : `actionsTools` n'est pas une
  * colonne, le build le contrôle (Cultivation.e.php), puis CultivationLib::createTasks() et writeTasks() l'écrivent dans
  * les interventions. Les autres interventions de la série n'ont pas de tuile (décidé le 2026-12-04) : la frise ne les
- * crée ni ne les supprime, et elles suivent l'implantation déplacée (CultivationLib::shiftTasks()).
+ * crée ni ne les supprime, et elles suivent l'implantation déplacée (CultivationLib::shiftTasks()), sans sortir de la
+ * saison de la série (décidé le 2026-12-26).
  *
  * Lancement : dev/test package=series file=SeriesFrise
  */
 class SeriesFriseTest extends SeriesFixtureTest {
 
 	/** Une action de culture de la structure, qui sert aux séries ou non. */
-	private function createActionCulture(bool $series = TRUE): \work\Action {
+	private function createActionCulture(bool $series = TRUE, ?string $name = NULL): \work\Action {
 
 		$this->stopOnClosedTransaction('avant createActionCulture()');
 
 		$eAction = new \work\Action([
-			'name' => 'Action de la frise '.uniqid(),
+			'name' => $name ?? 'Action de la frise '.uniqid(),
 			'structure' => $this->eStructure,
 			'categories' => [$this->getCategoryCulture()['id']],
 			'series' => $series,
@@ -45,6 +46,9 @@ class SeriesFriseTest extends SeriesFixtureTest {
 		]);
 
 		\work\ToolLib::create($eTool);
+
+		// `ToolLib::deferred()` est mémoïsé pour le processus : un test d'avant a pu le remplir sans ce matériel
+		new \ReflectionProperty(\work\ToolCrud::class, 'cache')->setValue(NULL, []);
 
 		return $eTool;
 
@@ -366,6 +370,115 @@ class SeriesFriseTest extends SeriesFixtureTest {
 	}
 
 	/**
+	 * La tuile d'implantation propose le matériel posé et dit à part ce que l'intervention retire. Ce retrait, même rattaché
+	 * à une autre action, reste sur elle quand la tuile poste son matériel, à la création depuis un itinéraire puis à la
+	 * modification.
+	 */
+	public function testToolsRemovedStayOnTheTask(): void {
+
+		if($this->requireAction(ACTION_PLANTATION) === FALSE or $this->requireAction(ACTION_FERTILISATION) === FALSE) {
+			return;
+		}
+
+		$laid = $this->createTool()['id'];
+		$posted = $this->createTool()['id'];
+		$removed = $this->createTool($this->createActionCulture())['id'];
+
+		$eSequence = $this->createSequence(1);
+		$eCrop = $this->getCrops($eSequence)->first();
+
+		// En direct : le décor pose ce que l'intervention porte déjà quand la tuile s'ouvre
+		\sequence\Flow::model()->update($this->createFlow($eSequence, $eCrop, ACTION_PLANTATION, 15), [
+			'tools' => [$laid, $removed],
+			'toolsQuantity' => [$laid => 40, $removed => 25],
+			'toolsRemoved' => [$removed],
+		]);
+
+		$cCultivation = CultivationLib::getForSequenceForm(
+			\sequence\SequenceLib::getById($eSequence['id']),
+			$this->eStructure,
+			$this->getSeason(),
+			\sequence\FlowLib::getBySequence($eSequence, NULL, ['plant' => ['name']])
+		);
+
+		$this->assertEquals([ACTION_PLANTATION => [$laid]], $cCultivation->first()['actionsTools'], 'la tuile de l\'itinéraire propose le matériel posé');
+		$this->assertEquals([ACTION_PLANTATION => [$removed => ['quantity' => 25, 'left' => NULL]]], $cCultivation->first()['actionsToolsTaken'], 'et dit ce que l\'étape retire');
+
+		$size = ['use' => Series::BED, 'bedWidth' => '80', 'alleyWidth' => '40', 'lengthTarget' => '20', 'areaTarget' => ''];
+
+		[$fw, $eSeries] = $this->create($this->getCreateInput([
+			$this->getProduction($eCrop['plant'], [
+				'crop' => (string)$eCrop['id'],
+				'actionsTools' => [ACTION_PLANTATION => [(string)$posted]],
+			]),
+		], ['sequence' => (string)$eSequence['id']] + $size));
+
+		if($this->assertTrue($fw->ok(), 'la série se crée depuis l\'itinéraire : '.$fw) === FALSE) {
+			return;
+		}
+
+		$getUses = fn(): array => \work\ToolLib::getUses(Task::model()
+			->select(['tools', 'toolsQuantity', 'toolsRemoved'])
+			->whereSeries($eSeries)
+			->whereAction($this->getAction(ACTION_PLANTATION))
+			->get());
+
+		$this->assertEquals([
+			$posted => ['quantity' => NULL, 'removed' => FALSE],
+			$removed => ['quantity' => 25, 'removed' => TRUE],
+		], $getUses(), 'le matériel de la tuile remplace celui qui était posé, le retrait reste');
+
+		$getIds = function(\Collection $cTool): array {
+			$ids = $cTool->getIds();
+			sort($ids);
+			return $ids;
+		};
+
+		// 40 posés avant la plantation, par une intervention qui n'a pas de tuile
+		$eTaskLaid = $this->createTaskOf(CultivationLib::getBySeries($eSeries)->first(), $this->getAction(ACTION_FERTILISATION), $this->getSeason().'-W10');
+		Task::model()->update($eTaskLaid, ['tools' => [$removed], 'toolsQuantity' => [$removed => 40]]);
+
+		$eSeriesShown = $this->getSeriesForUpdate($eSeries);
+		SeriesLib::fillUpdate($eSeriesShown);
+		$eCultivation = $eSeriesShown['cCultivation']->first();
+
+		$this->assertEquals([ACTION_PLANTATION => [$posted]], $eCultivation['actionsTools'], 'la tuile de la série propose le matériel posé');
+		$this->assertEquals([ACTION_PLANTATION => [$removed => ['quantity' => 25, 'left' => 15]]], $eCultivation['actionsToolsTaken'], 'et dit ce que l\'intervention retire des 40 posés plus tôt');
+		$this->assertEquals([$posted, $removed], $getIds($eCultivation['cToolFrise']), 'chaque matériel de la tuile a son nom');
+
+		$postTile = function(int $tool) use($eSeries, $eCultivation, $size): void {
+
+			$eSeriesUpdate = $this->getSeriesForUpdate($eSeries);
+
+			$fw = $this->update($eSeriesUpdate, $size + $this->getUpdateInput($eSeriesUpdate, [
+				[$eCultivation, ['actionsTools' => [ACTION_PLANTATION => [(string)$tool]]]],
+			]));
+
+			$this->assertTrue($fw->ok(), 'la modification s\'enregistre : '.$fw);
+
+		};
+
+		$expected = [
+			$laid => ['quantity' => NULL, 'removed' => FALSE],
+			$removed => ['quantity' => 25, 'removed' => TRUE],
+		];
+
+		$postTile($laid);
+		$this->assertEquals($expected, $getUses(), 'le retrait reste, et les 40 que posait l\'étape de l\'itinéraire n\'ont pas suivi');
+
+		// Sans build() : le décor pose le nombre qu'on aurait saisi depuis sur l'intervention
+		Task::model()
+			->whereSeries($eSeries)
+			->whereAction($this->getAction(ACTION_PLANTATION))
+			->update(['toolsQuantity' => [$laid => 40, $removed => 25]]);
+
+		$postTile($posted);
+		$postTile($laid);
+		$this->assertEquals($expected, $getUses(), 'ôté puis remis par la tuile, le matériel est posé, sans nombre');
+
+	}
+
+	/**
 	 * Une autre intervention de la production n'a pas de tuile, mais elle suit l'implantation déplacée du même nombre de
 	 * semaines, son matériel gardé, jusque dans la saison suivante. Une intervention faite ou sans semaine ne bouge pas, et
 	 * `tasks` posté ne déplace ni ne crée rien.
@@ -419,7 +532,7 @@ class SeriesFriseTest extends SeriesFixtureTest {
 		$this->assertEquals(4, $cTask->count(), 'aucune intervention créée à côté');
 		$this->assertEquals([$this->getSeason().'-W22', [$eTool['id']]], [$cTask[$eTask['id']]['plannedWeek'], $cTask[$eTask['id']]['tools']], 'l\'intervention à faire suit la plantation de deux semaines, matériel gardé, sans tenir compte de `tasks`');
 		// La semaine 52 décalée de deux tombe sur la semaine 1 ou 2 de l'année suivante, selon que l'année compte 52 ou 53 semaines
-		$this->assertEquals((string)($this->getSeason() + 1), substr($cTask[$eTaskLate['id']]['plannedWeek'], 0, 4), 'la saison ne borne pas le décalage');
+		$this->assertEquals((string)($this->getSeason() + 1), substr($cTask[$eTaskLate['id']]['plannedWeek'], 0, 4), 'l\'année qui suit la saison est admise');
 		$this->assertEquals([$this->getSeason().'-W18', $this->getSeason().'-W18'], [$cTask[$eTaskDone['id']]['plannedWeek'], $cTask[$eTaskDone['id']]['doneWeek']], 'l\'intervention faite ne bouge pas');
 		$this->assertEquals(NULL, $cTask[$eTaskUnplanned['id']]['plannedWeek'], 'l\'intervention sans semaine reste sans semaine');
 
@@ -427,6 +540,214 @@ class SeriesFriseTest extends SeriesFixtureTest {
 
 		$this->assertEquals($this->getSeason().'-W17', $eTaskPlantationAfter['plannedWeek'], 'la plantation se déplace');
 		$this->assertEquals([$eToolPlantation['id'], $eToolKept['id']], $eTaskPlantationAfter['tools'], 'la plantation à faire prend son matériel et garde l\'outil déjà posé d\'une autre action');
+
+	}
+
+	/** Une semaine d'une année comptée depuis la saison. */
+	private function week(int $year, int $week): string {
+		return ($this->getSeason() + $year).'-W'.sprintf('%02d', $week);
+	}
+
+	private function shift(string $week, int $weeks): string {
+		return toWeek($week.' '.sprintf('%+d', $weeks).' WEEK');
+	}
+
+	/** La saisie d'une production qui pose son implantation à la semaine `$week`. */
+	private function getImplantation(string $fqn, string $week): array {
+
+		return [
+			'seedling' => ($fqn === ACTION_SEMIS_DIRECT) ? Cultivation::SOWING : Cultivation::YOUNG_PLANT_BOUGHT,
+			'seedlingSeeds' => ($fqn === ACTION_SEMIS_DIRECT) ? '1' : '',
+			'actions' => [$fqn => $week],
+		];
+
+	}
+
+	/** Un refus par étape, sous sa tuile, qui nomme l'intervention et la semaine où elle irait. */
+	private function assertRefusedSeason(array $expected, Series $eSeries, array $input, string $label): void {
+
+		$fails = [];
+
+		try {
+			$fails = $this->update($eSeries, $input)->format();
+		} catch(\FailAction $action) {
+			$fails = $action->getFailWatch()->format();
+		}
+
+		$this->assertEquals(array_map(fn(array $refusal) => [
+			'Cultivation::actions.season',
+			'Avec cette semaine, l\'intervention « '.$refusal[0].' » aurait lieu en semaine '.week_number($refusal[1]).' de '.week_year($refusal[1]).'. Elle doit avoir lieu en '.($this->getSeason() - 1).', '.$this->getSeason().' ou '.($this->getSeason() + 1).', choisissez une autre semaine.',
+			$refusal[2]
+		], $expected), $fails, $label);
+
+	}
+
+	/**
+	 * Une semaine de semis direct ou de plantation qui entrainerait une intervention hors de la saison est refusée. Le refus
+	 * nomme celle qui irait le plus loin, et rien de la fiche ne s'enregistre, pas même le nom de la série.
+	 */
+	public function testUpdateRefusesAShiftAfterTheSeason(): void {
+		$this->checkShiftRefused(ACTION_PLANTATION, 1, $this->week(1, 44), $this->week(1, 48));
+	}
+
+	public function testUpdateRefusesAShiftBeforeTheSeason(): void {
+		$this->checkShiftRefused(ACTION_SEMIS_DIRECT, -1, $this->week(-1, 9), $this->week(-1, 5));
+	}
+
+	/** Le décor se pose avant le refus, qui annule la transaction de la fiche. */
+	private function checkShiftRefused(string $fqn, int $direction, string $weekNear, string $weekFar): void {
+
+		if($this->requireAction($fqn) === FALSE) {
+			return;
+		}
+
+		$week = $this->week(0, 25);
+
+		$eCultivation = $this->createCultivation($this->createSeries('Carottes'));
+		$eActionFar = $this->createActionCulture(name: '<b>Binage</b>');
+
+		$tasks = [
+			'implantation' => $this->createTask($eCultivation, $fqn, Task::TODO, $week),
+			// La plus lointaine se pose en premier : le refus ne suit pas l'ordre de saisie
+			'far' => $this->createTaskOf($eCultivation, $eActionFar, $weekFar),
+			'near' => $this->createTaskOf($eCultivation, $this->createActionCulture(name: 'Paillage'), $weekNear),
+			// Une intervention faite ne suit pas l'implantation : sa semaine ne se juge pas
+			'done' => $this->createTaskOf($eCultivation, $eActionFar, $this->week($direction, ($direction > 0) ? 52 : 1), Task::DONE),
+		];
+
+		$eSeries = $this->getSeriesForUpdate($eCultivation['series']);
+		$weeks = $this->getWeeks($eSeries, $tasks);
+
+		$getInput = fn(int $move) => ['name' => 'Navets'] + $this->getUpdateInput($eSeries, [[$eCultivation, $this->getImplantation($fqn, $this->shift($week, $move))]]);
+
+		$this->assertRefusedSeason([
+			['&lt;b&gt;Binage&lt;/b&gt;', $this->shift($weekFar, 15 * $direction), 'actions[0]['.$fqn.']']
+		], $eSeries, $getInput(15 * $direction), 'trop loin');
+
+		$this->assertEquals($weeks, $this->getWeeks($eSeries, $tasks), 'aucune intervention ne bouge');
+		$this->assertEquals('Carottes', SeriesLib::getById($eSeries['id'])['name'], 'la série garde son nom');
+
+		$fw = $this->update($this->getSeriesForUpdate($eCultivation['series']), $getInput(3 * $direction));
+
+		$this->assertTrue($fw->ok(), 'moins loin : '.$fw);
+		$this->assertEquals([
+			'implantation' => $this->shift($week, 3 * $direction),
+			'far' => $this->shift($weekFar, 3 * $direction),
+			'near' => $this->shift($weekNear, 3 * $direction),
+			'done' => $weeks['done'],
+		], $this->getWeeks($eSeries, $tasks), 'les interventions suivent');
+		$this->assertEquals('Navets', SeriesLib::getById($eSeries['id'])['name'], 'la série change de nom');
+
+	}
+
+	/** Une intervention déjà hors de la saison y revient avec l'implantation, et ne s'en éloigne pas. */
+	public function testUpdateBringsBackATaskAfterTheSeason(): void {
+		$this->checkShiftTowardsSeason($this->week(2, 30), 1);
+	}
+
+	public function testUpdateBringsBackATaskBeforeTheSeason(): void {
+		$this->checkShiftTowardsSeason($this->week(-2, 20), -1);
+	}
+
+	private function checkShiftTowardsSeason(string $weekOut, int $away): void {
+
+		if($this->requireAction(ACTION_PLANTATION) === FALSE) {
+			return;
+		}
+
+		$week = $this->week(0, 25);
+
+		$eCultivation = $this->createCultivation($this->createSeries('Carottes'));
+
+		$tasks = [
+			$this->createTask($eCultivation, ACTION_PLANTATION, Task::TODO, $week),
+			$this->createTaskOf($eCultivation, $this->createActionCulture(name: 'Binage'), $weekOut)
+		];
+
+		$eSeries = $this->getSeriesForUpdate($eCultivation['series']);
+		$getInput = fn(int $move) => $this->getUpdateInput($eSeries, [[$eCultivation, $this->getImplantation(ACTION_PLANTATION, $this->shift($week, $move))]]);
+
+		$this->assertRefusedSeason([['Binage', $this->shift($weekOut, $away), 'actions[0][plantation]']], $eSeries, $getInput($away), 'plus loin de la saison');
+
+		$fw = $this->update($this->getSeriesForUpdate($eCultivation['series']), $getInput(-2 * $away));
+
+		$this->assertTrue($fw->ok(), 'vers la saison : '.$fw);
+		$this->assertEquals([$this->shift($week, -2 * $away), $this->shift($weekOut, -2 * $away)], $this->getWeeks($eSeries, $tasks), 'l\'intervention se rapproche de la saison');
+
+	}
+
+	/** La saison choisie dans le même enregistrement est celle qui juge les interventions. */
+	public function testUpdateJudgesTheShiftOnTheNewSeason(): void {
+
+		if($this->requireAction(ACTION_PLANTATION) === FALSE) {
+			return;
+		}
+
+		$this->openSeason($this->getSeason() + 1);
+
+		$eCultivation = $this->getCultivation();
+		$this->createTask($eCultivation, ACTION_PLANTATION, Task::TODO, $this->week(0, 25));
+		$eTask = $this->createTaskOf($eCultivation, $this->createActionCulture(name: 'Binage'), $this->week(1, 48));
+
+		$input = fn(Series $eSeries) => $this->getUpdateInput($eSeries, [[$eCultivation, $this->getImplantation(ACTION_PLANTATION, $this->week(0, 40))]]);
+
+		$eSeries = $this->getSeriesForUpdate($eCultivation['series']);
+		$this->assertRefusedSeason([['Binage', $this->shift($this->week(1, 48), 15), 'actions[0][plantation]']], $eSeries, $input($eSeries), 'la saison de la série');
+
+		$eSeries = $this->getSeriesForUpdate($eCultivation['series']);
+		$fw = $this->update($eSeries, ['season' => (string)($this->getSeason() + 1)] + $input($eSeries));
+
+		$this->assertTrue($fw->ok(), 'la saison suivante : '.$fw);
+		$this->assertEquals([$this->shift($this->week(1, 48), 15)], $this->getWeeks($eSeries, [$eTask]), 'l\'intervention suit');
+
+	}
+
+	/**
+	 * Chaque production refusée porte sa phrase sous sa tuile, et une seule refusée retient l'autre. L'intervention posée sur
+	 * la série, la plus tardive, suit la première production et ne se juge qu'avec elle.
+	 */
+	public function testUpdateRefusesEachProduction(): void {
+
+		if($this->requireAction(ACTION_PLANTATION) === FALSE) {
+			return;
+		}
+
+		$eSeries = $this->createSeries('Carottes et navets');
+		$eAction = $this->createActionCulture(name: 'Binage');
+
+		$cultivations = [$this->createCultivation($eSeries, $this->createPlant()), $this->createCultivation($eSeries, $this->createPlant())];
+
+		$tasks = [
+			$this->createTask($cultivations[0], ACTION_PLANTATION, Task::TODO, $this->week(0, 25)),
+			$this->createTask($cultivations[1], ACTION_PLANTATION, Task::TODO, $this->week(0, 25)),
+			$this->createTaskOf($cultivations[0], $eAction, $this->week(1, 44)),
+			$this->createTaskOf($cultivations[1], $eAction, $this->week(1, 46)),
+			$this->createTaskOf(new Cultivation(['series' => $eSeries, 'plant' => new \plant\Plant()]), $eAction, $this->week(1, 48)),
+		];
+
+		$weeks = $this->getWeeks($eSeries, $tasks);
+
+		foreach([
+			[[15, 15], [0 => 48, 1 => 46]],
+			[[1, 15], [1 => 46]],
+			[[15, 1], [0 => 48]],
+		] as [$moves, $refused]) {
+
+			$eSeriesUpdate = $this->getSeriesForUpdate($eSeries);
+			$expected = [];
+
+			foreach($refused as $index => $week) {
+				$expected[] = ['Binage', $this->shift($this->week(1, $week), 15), 'actions['.$index.'][plantation]'];
+			}
+
+			$this->assertRefusedSeason($expected, $eSeriesUpdate, $this->getUpdateInput($eSeriesUpdate, [
+				[$cultivations[0], $this->getImplantation(ACTION_PLANTATION, $this->shift($this->week(0, 25), $moves[0]))],
+				[$cultivations[1], $this->getImplantation(ACTION_PLANTATION, $this->shift($this->week(0, 25), $moves[1]))],
+			]), 'déplacées de '.implode(' et ', $moves).' semaines');
+
+			$this->assertEquals($weeks, $this->getWeeks($eSeries, $tasks), 'aucune production ne bouge');
+
+		}
 
 	}
 

@@ -24,6 +24,9 @@ class CsvImportAcquiredTest extends \account\AccountingTest {
 
 		parent::setUp();
 
+		// Un bien mis en service quarante jours après le début de l'exercice ne doit pas être à venir (`requireDecor()`)
+		$this->setClock('2026-12-20 10:00:00');
+
 		$this->eFinancialYear = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
 
 		// Asset::build() lit le régime de l'exercice sélectionné sur la structure connectée, et
@@ -258,7 +261,7 @@ class CsvImportAcquiredTest extends \account\AccountingTest {
 		$errors = $data['import'][0]['errors'];
 
 		$this->assertEquals($this->eFinancialYear['startDate'], $data['import'][0]['resumeDate'], 'la ligne est reprise par son plan fiscal');
-		$this->assertEquals(['economicAmortizationUnstarted'], array_values($errors), 'le cumul économique est refusé, et seul : '.implode(', ', $errors));
+		$this->assertEquals(['asset\\Asset::economicAmortization.unstarted'], array_values($errors), 'le cumul économique est refusé, et seul : '.implode(', ', $errors));
 		$this->assertEquals(1, $data['errorsCount'], 'une erreur est comptée');
 
 		// Sans plan économique, le cumul a déjà son refus (economicAmortization.notAllowed) : celui du
@@ -272,7 +275,7 @@ class CsvImportAcquiredTest extends \account\AccountingTest {
 
 		$this->assertEquals($this->eFinancialYear['startDate'], $data['import'][0]['resumeDate'], 'sans plan économique, la ligne est reprise par son plan fiscal');
 		$this->assertTrue(in_array('asset\\Asset::economicAmortization.notAllowed', $errors), 'le cumul est refusé parce que le plan économique n\'existe pas : '.implode(', ', $errors));
-		$this->assertTrue(in_array('economicAmortizationUnstarted', $errors) === FALSE, 'sans le refus du plan qui n\'a pas commencé : '.implode(', ', $errors));
+		$this->assertTrue(in_array('asset\\Asset::economicAmortization.unstarted', $errors) === FALSE, 'sans le refus du plan qui n\'a pas commencé : '.implode(', ', $errors));
 
 		// Aux dates dans l'ordre, la ligne n'a pas de reprise : build() s'arrête au premier refus du
 		// cumul, celui du plan absent, et celui de la reprise manquante ne s'y ajoute pas.

@@ -137,6 +137,81 @@ class ChapterTest extends LearningFixtureTest {
 	}
 
 	/**
+	 * Le programme de l'éditeur montre chaque numéro dans son `data-sort-number`, un par module et un par
+	 * leçon : `MainSort.renumber()` compte chaque sorte dans l'ordre du document après un déplacement, donc un
+	 * numéro rendu deux fois ou hors de sa place décalerait tous les suivants. Une leçon déplacée, puis un
+	 * module, se relisent numérotés à leur nouvelle place.
+	 */
+	public function testMovedLessonAndChapterRenumber(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse = $this->createCourse(new \structure\Structure(), Course::DRAFT, Course::ACCEPTED);
+
+		$eChapterFirst = $this->createChapter($eCourse, 'zzTest premier module');
+		$eChapterSecond = $this->createChapter($eCourse, 'zzTest second module');
+
+		$eLessonA = $this->createLesson($eChapterFirst, 'zzTest leçon A', 10);
+		$eLessonB = $this->createLesson($eChapterFirst, 'zzTest leçon B', 10);
+		$eLessonC = $this->createLesson($eChapterSecond, 'zzTest leçon C', 10);
+
+		$this->assertEquals([
+			['chapter', 1, 'zzTest premier module'],
+			['lesson', 1, 'zzTest leçon A'],
+			['lesson', 2, 'zzTest leçon B'],
+			['chapter', 2, 'zzTest second module'],
+			['lesson', 3, 'zzTest leçon C'],
+		], $this->getNumbers($eCourse), 'dans l\'ordre de création, les leçons se comptent d\'un module à l\'autre');
+
+		$this->assertEquals([\VoidAction::class, NULL], $this->executePage('learning/lesson:doUpdatePositions', ['chapter' => (string)$eChapterFirst['id'], 'positions' => json_encode([$eLessonB['id'], $eLessonA['id']])]), 'la leçon B passe devant la A');
+		$this->assertEquals([\VoidAction::class, NULL], $this->executePage('learning/course:doUpdatePositions', ['id' => (string)$eCourse['id'], 'positions' => json_encode([$eChapterSecond['id'], $eChapterFirst['id']])]), 'le second module passe devant le premier');
+
+		$this->assertEquals([
+			['chapter', 1, 'zzTest second module'],
+			['lesson', 1, 'zzTest leçon C'],
+			['chapter', 2, 'zzTest premier module'],
+			['lesson', 2, 'zzTest leçon B'],
+			['lesson', 3, 'zzTest leçon A'],
+		], $this->getNumbers($eCourse), 'chaque numéro suit la nouvelle place');
+
+	}
+
+	/**
+	 * Les numéros du programme dans l'ordre du document, chacun avec sa sorte et le nom qu'il numérote.
+	 *
+	 * @return list<array{0: string, 1: int, 2: string}>
+	 */
+	private function getNumbers(Course $eCourse): array {
+
+		$data = $this->executeView('formation/'.$eCourse['id'].'/edition', ['tab' => 'lessons']);
+
+		$this->assertTrue($data instanceof \stdClass, 'l\'éditeur s\'ouvre : '.(is_string($data) ? $data : 'vue'));
+
+		$document = new \DOMDocument();
+		$errors = libxml_use_internal_errors(TRUE);
+		$document->loadHTML('<?xml encoding="utf-8"?><body>'.new CourseUi()->getEdition($data->eCourse, $data->cChapter, tab: 'lessons').'</body>');
+		libxml_clear_errors();
+		libxml_use_internal_errors($errors);
+
+		$numbers = [];
+
+		foreach(new \DOMXPath($document)->query('//*[@data-sort-numbering]//*[@data-sort-number]') as $node) {
+
+			preg_match('/zzTest (premier module|second module|leçon [ABC])/u', new \DOMXPath($document)->query('ancestor::tr[1]', $node)->item(0)->textContent, $match);
+
+			$numbers[] = [$node->getAttribute('data-sort-number'), (int)$node->textContent, $match[0] ?? ''];
+
+		}
+
+		return $numbers;
+
+	}
+
+	/**
 	 * Le numéro que la route pose sur le module pour le préfixe du champ « Nom du module », après
 	 * avoir rendu le panneau qu'elle ouvre. Rend la classe de l'action levée quand la route ne va
 	 * pas jusqu'à la vue, pour que l'échec la nomme.

@@ -87,6 +87,8 @@ new Page(function($data) {
 		$data->eMailCode = \user\DropLib::getCloseCode($data->eUserOnline);
 
 		$data->eUserOnline['cStructureOpen'] = \hr\PresenceLib::getStructuresOpenByUser($data->eUserOnline);
+		$data->eUserOnline['hasApiAccess'] = \api\AccessTokenLib::existsByUser($data->eUserOnline);
+		$data->eUserOnline['cClientActive'] = \api\ClientRequestLib::getClientsByUser($data->eUserOnline);
 
 		throw new ViewAction($data);
 

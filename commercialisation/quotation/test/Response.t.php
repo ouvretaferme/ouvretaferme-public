@@ -151,6 +151,9 @@ class ResponseTest extends \Test {
 
 	public function setUp(): void {
 
+		// Le plafond par adresse compte les réponses de tous les tests du poste dans l'heure
+		\user\ThrottleLib::clear(ResponseLib::THROTTLE_SCOPE, getIp());
+
 		Reference::model()->beginTransaction();
 
 		$eCommunity = new \structure\Community([
@@ -191,6 +194,9 @@ class ResponseTest extends \Test {
 	 * `CollectLib::request()`, qui écrirait la demande aux adresses du décor.
 	 */
 	private function seedCollectRequested(): Collect {
+
+		// Une collecte sans cotation de saison n'attend aucun prix, et la relance se refuse
+		$this->getQuotationBaseInSeason((int)\Clock::format('n'));
 
 		$eCollect = new Collect([
 			'community' => $this->getStructureCommunity(),
@@ -292,6 +298,9 @@ class ResponseTest extends \Test {
 			$this->assertFail('semis de la ferme cotée refusé : '.$this->seedFailure);
 			return;
 		}
+
+		// Semée sans consentement au partage de données, que l'arrêté exige : il se pose dans la transaction
+		\structure\StructureLib::update(new \structure\Structure(['id' => $this->eStructureSeeded['id'], 'consentData' => TRUE]), ['consentData']);
 
 		SuggestionLib::create(new Suggestion([
 			'structure' => $this->eStructureSeeded,
@@ -609,7 +618,7 @@ class ResponseTest extends \Test {
 		]);
 
 		$fw = new \FailWatch();
-		ResponseLib::checkPrices(new \structure\Community(), $cQuotation, new Response(), ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => '99999']]);
+		ResponseLib::checkPrices(new \structure\Community(), $cQuotation, FALSE, ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => '99999']]);
 
 		$fails = $fw->format();
 
@@ -639,11 +648,11 @@ class ResponseTest extends \Test {
 		try {
 
 			$fwString = new \FailWatch();
-			ResponseLib::checkPrices(new \structure\Community(), $cQuotation, new Response(), ['price' => 'abc']);
+			ResponseLib::checkPrices(new \structure\Community(), $cQuotation, FALSE, ['price' => 'abc']);
 			$this->assertTrue($fwString->has('Response::prices.minimum'), '`price` en chaîne : grille vide');
 
 			$fwArray = new \FailWatch();
-			ResponseLib::checkPrices(new \structure\Community(), $cQuotation, new Response(), ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => ['3']]]);
+			ResponseLib::checkPrices(new \structure\Community(), $cQuotation, FALSE, ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => ['3']]]);
 			$this->assertTrue($fwArray->has('Response::prices.minimum'), 'une valeur en tableau : grille vide');
 
 		} finally {
@@ -916,6 +925,38 @@ class ResponseTest extends \Test {
 	}
 
 	/**
+	 * (f quinquies bis) Un prix donné dans une filière que le réseau désactive ensuite reste
+	 * enregistré tel quel, même après un nouvel envoi de la grille, qui ne le demande plus.
+	 */
+	public function testPriceOfADisabledSectorIsKept(): void {
+
+		[$eResponse, $cQuotation, $key] = $this->seedDeclaredPrice('88888888888803', '2099-12-31', '2026-01-01 10:00:00');
+
+		[$quotationId] = explode('_', $key);
+
+		$eSector = SectorLib::getByCommunity($this->getStructureCommunity())[$cQuotation[$quotationId]['sector']['id']];
+
+		$eQuotationOther = $this->createQuotationBase('zzTest autre filière', range(1, 12), ($eSector['sector'] === Sector::FRUIT) ? Sector::VEGETABLE : Sector::FRUIT);
+
+		SectorLib::disable($this->getStructureCommunity(), $eSector);
+
+		$cQuotationAgain = ResponseLib::getQuotations($this->getStructureCommunity(), $eResponse);
+
+		$this->assertEquals([FALSE, TRUE], [$cQuotationAgain->offsetExists($quotationId), $cQuotationAgain->offsetExists($eQuotationOther['id'])], 'la grille ne demande plus la filière désactivée, et demande l\'autre');
+
+		$this->assertEquals(1, ResponseLib::updatePrices($eResponse, $this->seedCollectOpen(), $cQuotationAgain, ['price' => [$eQuotationOther['id'].'_'.Suggestion::PRIVATE => '3']]), 'un nouvel envoi enregistre le prix de l\'autre');
+
+		$eSuggestion = Suggestion::model()
+			->select(['price', 'startsAt', 'endsAt'])
+			->whereResponse($eResponse)
+			->whereQuotation($quotationId)
+			->get();
+
+		$this->assertEquals([4.2, '2026-01-01', '2099-12-31'], [$eSuggestion['price'], $eSuggestion['startsAt'], $eSuggestion['endsAt']], 'et le prix de la filière désactivée n\'a pas bougé');
+
+	}
+
+	/**
 	 * (f sexies) Un prix vidé ne se recrée pas au « Confirmer » suivant, qui poste la grille
 	 * telle qu'elle est rendue.
 	 */
@@ -1021,12 +1062,12 @@ class ResponseTest extends \Test {
 		]);
 
 		$fwEmpty = new \FailWatch();
-		ResponseLib::checkPrices(new \structure\Community(), $cQuotation, new Response(), ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => '']]);
+		ResponseLib::checkPrices(new \structure\Community(), $cQuotation, FALSE, ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => '']]);
 		$this->assertTrue($fwEmpty->has('Response::prices.minimum'), 'une grille vide est refusée');
 		$this->assertEquals(s("Renseignez au moins un prix pour continuer."), $this->getMessage($fwEmpty), 'au singulier');
 
 		$fwOne = new \FailWatch();
-		ResponseLib::checkPrices(new \structure\Community(), $cQuotation, new Response(), ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => '10.50']]);
+		ResponseLib::checkPrices(new \structure\Community(), $cQuotation, FALSE, ['price' => [self::QUOTATION.'_'.Suggestion::PRIVATE => '10.50']]);
 		$this->assertTrue($fwOne->ok(), 'un seul prix suffit');
 
 	}
@@ -1052,22 +1093,22 @@ class ResponseTest extends \Test {
 		$eCommunity = new \structure\Community(['id' => 1, 'quotationResponseMinimum' => 3]);
 
 		$fwTwo = new \FailWatch();
-		ResponseLib::checkPrices($eCommunity, $cQuotation, new Response(), $prices(2));
+		ResponseLib::checkPrices($eCommunity, $cQuotation, FALSE, $prices(2));
 		$this->assertTrue($fwTwo->has('Response::prices.minimum'), 'deux prix pour un minimum de trois : refusé');
 		$this->assertEquals(s("Renseignez au moins {value} prix pour continuer.", 3), $this->getMessage($fwTwo), 'et le refus cite le nombre');
 
 		$fwThree = new \FailWatch();
-		ResponseLib::checkPrices($eCommunity, $cQuotation, new Response(), $prices(3));
+		ResponseLib::checkPrices($eCommunity, $cQuotation, FALSE, $prices(3));
 		$this->assertTrue($fwThree->ok(), 'trois prix passent');
 
 		$eCommunity['quotationResponseMinimum'] = 50;
 
 		$fwAll = new \FailWatch();
-		ResponseLib::checkPrices($eCommunity, $cQuotation, new Response(), $prices(4));
+		ResponseLib::checkPrices($eCommunity, $cQuotation, FALSE, $prices(4));
 		$this->assertTrue($fwAll->ok(), 'un minimum de cinquante sur une grille de quatre cases : les quatre suffisent');
 
 		$fwThreeOfFour = new \FailWatch();
-		ResponseLib::checkPrices($eCommunity, $cQuotation, new Response(), $prices(3));
+		ResponseLib::checkPrices($eCommunity, $cQuotation, FALSE, $prices(3));
 		$this->assertEquals(s("Renseignez au moins {value} prix pour continuer.", 4), $this->getMessage($fwThreeOfFour), 'et trois sont refusés, le refus citant le plafond');
 
 	}
@@ -1081,7 +1122,7 @@ class ResponseTest extends \Test {
 	public function testPricesMinimumHasAFloor(): void {
 
 		$fw = new \FailWatch();
-		ResponseLib::checkPrices(new \structure\Community(['id' => 1, 'quotationResponseMinimum' => 3]), new \Collection(), new Response(), ['price' => []]);
+		ResponseLib::checkPrices(new \structure\Community(['id' => 1, 'quotationResponseMinimum' => 3]), new \Collection(), FALSE, ['price' => []]);
 
 		$this->assertTrue($fw->has('Response::prices.minimum'), 'une grille sans cotation refuse zéro prix');
 		$this->assertEquals(s("Renseignez au moins un prix pour continuer."), $this->getMessage($fw), 'et demande un prix');
@@ -1103,7 +1144,7 @@ class ResponseTest extends \Test {
 		$eResponse = new Response(['id' => 1]);
 
 		$fwTwo = new \FailWatch();
-		ResponseLib::checkPrices($eCommunity, $cQuotation, $eResponse, ['price' => [
+		ResponseLib::checkPrices($eCommunity, $cQuotation, TRUE, ['price' => [
 			self::QUOTATION.'_'.Suggestion::PRIVATE => '10.50',
 			self::QUOTATION.'_'.Suggestion::PRO => '8.00',
 		]]);
@@ -1111,13 +1152,13 @@ class ResponseTest extends \Test {
 		$this->assertEquals(s("Renseignez au moins {value} prix, ou videz toute la grille pour retirer vos prix des relevés.", 3), $this->getMessage($fwTwo), 'et le refus dit les deux issues d\'une réponse connue, sans étape suivante à promettre');
 
 		$fwNone = new \FailWatch();
-		ResponseLib::checkPrices($eCommunity, $cQuotation, $eResponse, ['price' => [
+		ResponseLib::checkPrices($eCommunity, $cQuotation, TRUE, ['price' => [
 			self::QUOTATION.'_'.Suggestion::PRIVATE => '',
 		]]);
 		$this->assertTrue($fwNone->ok(), 'zéro prix sur une réponse connue : le retrait passe');
 
 		$fwNew = new \FailWatch();
-		ResponseLib::checkPrices($eCommunity, $cQuotation, new Response(), ['price' => [
+		ResponseLib::checkPrices($eCommunity, $cQuotation, FALSE, ['price' => [
 			self::QUOTATION.'_'.Suggestion::PRIVATE => '',
 		]]);
 		$this->assertTrue($fwNew->has('Response::prices.minimum'), 'et zéro prix sur une réponse neuve reste refusé, avec le message de l\'étape à franchir');
@@ -1196,6 +1237,52 @@ class ResponseTest extends \Test {
 			array_values(Response::model()->select(['email', 'legalPostcode'])->whereId($eResponse['id'])->get()->getArrayCopy()),
 			'l\'adresse et le code postal sont enregistrés'
 		);
+
+	}
+
+	/**
+	 * Chaque réponse envoie un e-mail à l'adresse saisie : au plafond du poste, la suivante est refusée et rien ne
+	 * s'écrit. Une identité refusée pour une autre raison ne compte pas.
+	 */
+	public function testResponsesAreLimitedByIp(): void {
+
+		$input = [
+			'name' => 'zzTest plafond',
+			'legalCountry' => \user\UserSetting::FR,
+			'legalPostcode' => '69003',
+			'organic' => \structure\Structure::NO,
+			'consent' => 1,
+			'email' => 'zztest.plafond@example.org',
+		];
+
+		$create = function(array $input): array {
+
+			$fw = new \FailWatch();
+
+			try {
+				ResponseLib::createIdentity(new Response(['community' => $this->getStructureCommunity()]), $input);
+			} catch(\FailAction) {
+			}
+
+			return [$fw->has('Response::throttled'), Response::model()->whereEmail('zztest.plafond@example.org')->count()];
+
+		};
+
+		\user\ThrottleLib::clear(ResponseLib::THROTTLE_SCOPE, getIp());
+
+		try {
+
+			$create(['email' => 'pas une adresse'] + $input);
+			$this->assertEquals(0, \user\ThrottleLib::count(ResponseLib::THROTTLE_SCOPE, getIp()), 'une identité refusée ne compte pas');
+
+			\user\ThrottleLib::increment(ResponseLib::THROTTLE_SCOPE, getIp(), ResponseLib::THROTTLE_WINDOW, ResponseLib::THROTTLE_LIMIT_IP - 1);
+
+			$this->assertEquals([FALSE, 1], $create($input), 'la dernière réponse sous le plafond est enregistrée');
+			$this->assertEquals([TRUE, 1], $create($input), 'la suivante est refusée, et rien ne s\'écrit');
+
+		} finally {
+			\user\ThrottleLib::clear(ResponseLib::THROTTLE_SCOPE, getIp());
+		}
 
 	}
 
@@ -1350,8 +1437,8 @@ class ResponseTest extends \Test {
 
 		[, , $html] = new MailUi()->getResponseMail($eStructureCommunity, $eCollect, 0, $url, TRUE);
 
-		$this->assertTrue(str_contains($html, s("Vos prix sont retirés des relevés de {community}", ['community' => 'zzTest réseau'])), 'à zéro, le message dit le retrait');
-		$this->assertTrue(str_contains($html, s("Vos prix ne compteront pas dans le prochain relevé de prix de {community}.", ['community' => 'zzTest réseau'])), 'et son corps nomme ce qui ne comptera pas');
+		$this->assertTrue(str_contains($html, s("Vos prix sont retirés des relevés du réseau {community}", ['community' => 'zzTest réseau'])), 'à zéro, le message dit le retrait');
+		$this->assertTrue(str_contains($html, s("Vos prix ne compteront pas dans le prochain relevé de prix du réseau {community}.", ['community' => 'zzTest réseau'])), 'et son corps nomme ce qui ne comptera pas');
 
 	}
 
@@ -1542,32 +1629,6 @@ class ResponseTest extends \Test {
 		$h = new ResponseUi($eStructureCommunity, '', new Response(), $eCommunity, eCollect: $this->getCollectScreen(), eCollectLink: $this->getCollectScreen())->getPrices(new \Collection(), [], []);
 
 		$this->assertTrue(str_contains($h, 'zzTest mode d\'emploi'), 'une réponse neuve lit le mode d\'emploi');
-
-	}
-
-	/**
-	 * (h ter) L'écran « Envoyé » propose l'inscription à qui n'a pas de compte, et à lui seul ;
-	 * son fil d'étapes n'existe qu'au bout du tunnel, et n'y rouvre que les prix.
-	 */
-	public function testSentOffersSignUp(): void {
-
-		$eStructureCommunity = new \structure\Structure(['id' => self::COMMUNITY, 'name' => 'zzTest réseau']);
-		$eResponse = new Response(['id' => 1, 'name' => 'zzTest ferme', 'token' => 'zztesttoken']);
-
-		$eUser = \user\UserLib::getNew();
-		$eUser['roleProducer'] = TRUE;
-
-		$h = new ResponseUi($eStructureCommunity, '', $eResponse, $this->getCommunity(), eCollect: $this->getCollectScreen(), eCollectLink: $this->getCollectScreen())->getSent(2, TRUE, $eUser, new \structure\Invite());
-
-		$this->assertTrue(str_contains($h, 'id="user-signup"'), 'sans compte, le formulaire d\'inscription est servi');
-		$this->assertTrue(str_contains($h, 'href="'.ResponseUi::urlStep($this->getCommunity(), '', 'zztesttoken', 'prices', $this->getCollectScreen()).'"'), 'au bout du tunnel, le fil d\'étapes rouvre « Vos prix »');
-		$this->assertFalse(str_contains($h, 'href="'.ResponseUi::urlStep($this->getCommunity(), '', 'zztesttoken', 'structure', $this->getCollectScreen()).'"'), 'et seulement elle, l\'identité ne se redemandant pas');
-
-		$h = new ResponseUi($eStructureCommunity, '', $eResponse, $this->getCommunity(), eCollect: $this->getCollectScreen(), eCollectLink: $this->getCollectScreen())->getSent(2, FALSE, new \user\User(), new \structure\Invite());
-
-		$this->assertFalse(str_contains($h, 'id="user-signup"'), 'connecté, il ne l\'est pas');
-		$this->assertFalse(str_contains($h, 'href="'.ResponseUi::urlStep($this->getCommunity(), '', 'zztesttoken', 'prices', $this->getCollectScreen()).'"'), 'confirmée par son lien, la réponse n\'a pas de fil d\'étapes');
-		$this->assertFalse(str_contains($h, ResponseUi::urlResponse($this->getCommunity(), 'zztesttoken')), 'et l\'écran ne donne pas le lien de retour : le réseau communique les liens, et celui de modification part dans l\'e-mail de confirmation');
 
 	}
 
@@ -1848,7 +1909,7 @@ class ResponseTest extends \Test {
 		$this->assertEquals(1, $cInvitationPending->count(), 'et l\'invitation reste en attente');
 
 		$cStructure = new \Collection([
-			21 => new \structure\Structure(['id' => 21, 'contributes' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'Zztest.double@example.org']),
+			21 => new \structure\Structure(['id' => 21, 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'Zztest.double@example.org']),
 		]);
 
 		CollectLib::addAnswers(new Collect(), $cStructure, $cResponse);
@@ -1877,7 +1938,7 @@ class ResponseTest extends \Test {
 			1 => new Invitation(['id' => 1, 'email' => 'zztest.fermeinvitee@example.org', 'token' => 'zztokenfermeinvitee', 'createdAt' => '2026-09-01 10:00:00']),
 		]);
 
-		$eStructureProducer = new \structure\Structure(['id' => 21, 'fqn' => 'zztest-ferme-invitee', 'contributes' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.fermeinvitee@example.org']);
+		$eStructureProducer = new \structure\Structure(['id' => 21, 'fqn' => 'zztest-ferme-invitee', 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.fermeinvitee@example.org']);
 
 		$cStructure = new \Collection([
 			21 => $eStructureProducer,
@@ -1913,7 +1974,7 @@ class ResponseTest extends \Test {
 		]);
 
 		$cStructure = new \Collection([
-			21 => new \structure\Structure(['id' => 21, 'name' => 'zzTest ferme', 'fqn' => 'zztest-ferme', 'contributes' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.ferme@example.org']),
+			21 => new \structure\Structure(['id' => 21, 'name' => 'zzTest ferme', 'fqn' => 'zztest-ferme', 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.ferme@example.org']),
 		]);
 
 		CollectLib::addAnswers(new Collect(), $cStructure, $cResponse);
@@ -1944,7 +2005,7 @@ class ResponseTest extends \Test {
 		]);
 
 		$cStructure = new \Collection([
-			24 => new \structure\Structure(['id' => 24, 'name' => 'zzTest interrompue', 'fqn' => 'zztest-interrompue', 'contributes' => FALSE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.interrompue@example.org']),
+			24 => new \structure\Structure(['id' => 24, 'name' => 'zzTest interrompue', 'fqn' => 'zztest-interrompue', 'contributes' => FALSE, 'contributesQuotation' => FALSE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.interrompue@example.org']),
 		]);
 
 		CollectLib::addAnswers(new Collect(), $cStructure, new \Collection());
@@ -1982,7 +2043,7 @@ class ResponseTest extends \Test {
 
 		// Une ferme rattachée avec prix et une réponse sans prix, même précaution.
 		$cStructure = new \Collection([
-			21 => new \structure\Structure(['id' => 21, 'name' => 'zzTest ferme répondu', 'contributes' => TRUE, 'confirmedAt' => '2026-09-10 10:00:00', 'prices' => 3, 'pricesNetwork' => 3, 'legalEmail' => 'ZZTest.FermeRepondu@example.org']),
+			21 => new \structure\Structure(['id' => 21, 'name' => 'zzTest ferme répondu', 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'confirmedAt' => '2026-09-10 10:00:00', 'prices' => 3, 'pricesNetwork' => 3, 'legalEmail' => 'ZZTest.FermeRepondu@example.org']),
 		]);
 
 		$cResponse = new \Collection([
@@ -2040,7 +2101,7 @@ class ResponseTest extends \Test {
 		]);
 
 		$cStructure = new \Collection([
-			21 => new \structure\Structure(['id' => 21, 'contributes' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.casse@example.org']),
+			21 => new \structure\Structure(['id' => 21, 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'confirmedAt' => NULL, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.casse@example.org']),
 		]);
 
 		CollectLib::addAnswers(new Collect(), $cStructure, $cResponse);
@@ -2069,11 +2130,11 @@ class ResponseTest extends \Test {
 		]);
 
 		$cStructure = new \Collection([
-			21 => new \structure\Structure(['id' => 21, 'name' => 'zzTest ferme', 'department' => '26', 'confirmedAt' => '2026-06-01 10:00:00', 'contributes' => TRUE, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.ferme@example.org']),
-			22 => new \structure\Structure(['id' => 22, 'name' => 'zzTest ferme sans adresse', 'department' => NULL, 'confirmedAt' => NULL, 'contributes' => TRUE, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => NULL]),
-			23 => new \structure\Structure(['id' => 23, 'name' => 'zzTest ferme répondu', 'department' => '26', 'confirmedAt' => '2026-09-01 10:00:00', 'contributes' => TRUE, 'prices' => 4, 'pricesNetwork' => 4, 'legalEmail' => 'zztest.fermerepondu@example.org']),
-			24 => new \structure\Structure(['id' => 24, 'name' => 'zzTest interrompue', 'department' => '26', 'confirmedAt' => '2026-09-05 10:00:00', 'contributes' => FALSE, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.interrompue@example.org']),
-			25 => new \structure\Structure(['id' => 25, 'name' => 'zzTest interrompue prix', 'department' => '26', 'confirmedAt' => NULL, 'contributes' => FALSE, 'prices' => 3, 'pricesNetwork' => 3, 'legalEmail' => 'zztest.interrompueprix@example.org']),
+			21 => new \structure\Structure(['id' => 21, 'name' => 'zzTest ferme', 'department' => '26', 'confirmedAt' => '2026-06-01 10:00:00', 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.ferme@example.org']),
+			22 => new \structure\Structure(['id' => 22, 'name' => 'zzTest ferme sans adresse', 'department' => NULL, 'confirmedAt' => NULL, 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => NULL]),
+			23 => new \structure\Structure(['id' => 23, 'name' => 'zzTest ferme répondu', 'department' => '26', 'confirmedAt' => '2026-09-01 10:00:00', 'contributes' => TRUE, 'contributesQuotation' => TRUE, 'prices' => 4, 'pricesNetwork' => 4, 'legalEmail' => 'zztest.fermerepondu@example.org']),
+			24 => new \structure\Structure(['id' => 24, 'name' => 'zzTest interrompue', 'department' => '26', 'confirmedAt' => '2026-09-05 10:00:00', 'contributes' => FALSE, 'contributesQuotation' => FALSE, 'prices' => 0, 'pricesNetwork' => 0, 'legalEmail' => 'zztest.interrompue@example.org']),
+			25 => new \structure\Structure(['id' => 25, 'name' => 'zzTest interrompue prix', 'department' => '26', 'confirmedAt' => NULL, 'contributes' => FALSE, 'contributesQuotation' => FALSE, 'prices' => 3, 'pricesNetwork' => 3, 'legalEmail' => 'zztest.interrompueprix@example.org']),
 		]);
 
 		return [$cStructure, $cResponse, $cInvitationPending];

@@ -41,8 +41,9 @@ class QuizUi {
 	 * Une leçon déclarée suivie avant de passer au quiz garde cet acquis (C3) : le quiz
 	 * s'y lit sans formulaire, et `ResponseLib::answer()` refuserait de toute façon une tentative
 	 * sur une progression déjà close. Il se lit aussi sans formulaire pour qui n'est pas inscrit,
-	 * qu'il puisse commencer la formation ou non (`ProgressUi::hasFollowAction()`) : seul
-	 * l'inscrit a un bouton qui envoie des réponses.
+	 * qu'il puisse commencer la formation ou non (`ProgressUi::hasFollowAction()`) : seuls l'inscrit
+	 * et la personne que l'envoi inscrit (`Lesson::isEnrolledByQuiz()`) ont un bouton qui envoie des
+	 * réponses.
 	 *
 	 * Arrivé par le lien d'un module, l'envoi et la nouvelle tentative portent son jeton, pour que la
 	 * colonne redessinée reste celle du module (`response.p.php`).
@@ -83,8 +84,11 @@ class QuizUi {
 				}
 
 			} else if(
-				$eEnrollment->empty() or
-				ProgressUi::hasFollowAction($eLesson, $eEnrollment, $isLogged) === FALSE
+				ProgressUi::hasFollowAction($eLesson, $eEnrollment, $isLogged) === FALSE or
+				(
+					$eEnrollment->empty() and
+					$eLesson->isEnrolledByQuiz() === FALSE
+				)
 			) {
 
 				$h .= $this->getReadings($eLesson);
@@ -158,7 +162,9 @@ class QuizUi {
 		} else {
 
 			$title = s("Le quiz est réservé aux personnes inscrites à une date");
-			$h .= '<p>'.s("Il s'ouvre pour chaque date à partir de son premier jour.").'</p>';
+			$h .= '<p>'.s("{community} l'ouvre pour chaque date à partir de son premier jour.", [
+				'community' => encode($eLesson['course']['community']['name'])
+			]).'</p>';
 			$h .= '<a href="'.CourseUi::url($eLesson['course']).'" class="btn btn-outline-primary">'.s("Voir les dates").'</a>';
 
 		}

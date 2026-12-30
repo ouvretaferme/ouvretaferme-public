@@ -115,7 +115,7 @@ class SheetTest extends LearningDateFixtureTest {
 		$this->enrollRequested($eDate, $eUser);
 
 		$this->actAs($this->eUserAdmin);
-		$this->assertEquals(\NotAllowedAction::class, $this->executeView('formation/date/'.$eDate['id'].'/emargement', []), 'une demande à confirmer, pas de feuille');
+		$this->assertEquals(\FailAction::class, $this->executeView('formation/date/'.$eDate['id'].'/emargement', []), 'une demande à confirmer, pas de feuille');
 
 		$this->actAs($eUser);
 		$this->assertEquals(\NotAllowedAction::class, $this->executeView('formation/date/'.$eDate['id'].'/emargement', []), 'la personne inscrite n\'édite pas la feuille');
@@ -236,7 +236,7 @@ class SheetTest extends LearningDateFixtureTest {
 			]);
 		}
 
-		return new Date(['course' => $eCourse, 'startAt' => $startAt, 'endAt' => $endAt, 'cDateSequence' => $cDateSequence]);
+		return new Date(['course' => $eCourse, 'startAt' => $startAt, 'endAt' => $endAt, 'signing' => Date::PAPER, 'cDateSequence' => $cDateSequence]);
 
 	}
 

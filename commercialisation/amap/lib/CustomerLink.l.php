@@ -5,8 +5,9 @@ namespace amap;
  * Les adhérents que le bureau d'une AMAP ajoute depuis les clients d'une structure productrice qu'il
  * administre aussi et qui livre l'AMAP, et le lien de chacun à sa fiche d'origine chez cette structure.
  *
- * Le lien sert la souscription : un adhérent sans compte ni adresse e-mail retrouve sa fiche chez le
- * producteur au lieu d'en recevoir une seconde (`SubscriptionLib::getCustomerProducer()`). Il n'est
+ * Le lien sert la souscription : un adhérent sans compte retrouve sa fiche chez le producteur au
+ * lieu d'en recevoir une seconde (`SubscriptionLib::getCustomerProducer()`). C'est sa seule voie
+ * vers une fiche que le producteur connait déjà, l'adresse e-mail ne rapprochant jamais deux fiches. Il n'est
  * posé que par l'ajout, entre la fiche créée dans l'AMAP et la fiche cochée chez le producteur :
  * deux fiches qui ne partagent qu'un prénom et un nom ne sont jamais reliées, un homonyme se
  * verrait sinon porter la cagnotte de l'autre.

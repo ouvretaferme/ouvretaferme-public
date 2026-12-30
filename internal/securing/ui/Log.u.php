@@ -8,7 +8,7 @@ class LogUi {
 		return \main\DesignUi::getPageHeader(
 			s("Historique"),
 			back: \structure\StructureUi::urlStructureGeneral($eStructure),
-			backLabel: $eStructure->isAmap() ? \structure\StructureUi::getSettingsGeneralName($eStructure) : ''
+			backLabel: \structure\StructureUi::getSettingsGeneralName($eStructure)
 		);
 
 	}
@@ -16,10 +16,10 @@ class LogUi {
 	public function getList(\Collection $cLog, int $page, int $nLog): string {
 
 		if($cLog->empty()) {
-			return '<div class="util-empty"><h4>'.s("Il n'y a rien pour le moment !").'</h4>'.s("Vous retrouverez ici toutes les actions enregistrées sur votre structure dès qu'elles auront été réalisées.").'</div>';
+			return '<div class="util-block util-block-empty"><p class="mb-0">'.s("Cet historique ne contient encore aucune action.").'</p></div>';
 		}
 
-		$h = '<table class="tr-hover tr-even">';
+		$h = '<table class="tr-hover util-table-stack util-list-cards">';
 
 			$h .= '<thead>';
 
@@ -41,10 +41,16 @@ class LogUi {
 			$h .= '</thead>';
 			$h .= '<tbody>';
 
+				$modulePrevious = NULL;
+				$doneByPrevious = NULL;
+
 				foreach($cLog as $eLog) {
 
+					$doneBy = $this->getDoneBy($eLog);
+
+					// Au téléphone, le module et l'auteur ne se lisent qu'au rang où ils changent : un journal les répète presque à chaque rang.
 					$h .= '<tr>';
-						$h .= '<td class="td-min-content text-center">';
+						$h .= '<td class="td-min-content text-center'.($eLog['module'] === $modulePrevious ? ' util-table-stack-table-only' : '').'">';
 
 							$h .= '<span class="badge badge-'.match($eLog['module']) {
 								Log::PRODUCTION => 'production',
@@ -60,16 +66,20 @@ class LogUi {
 							};
 							$h .= '</span>';
 						$h .= '</td>';
-						$h .= '<td class="text-center">';
+						$h .= '<td class="text-center util-table-stack-action">';
 							$h .= \util\DateUi::numeric($eLog['doneAt']);
 						$h .= '</td>';
-						$h .= '<td>';
-							$h .= $this->getDoneBy($eLog);
+						$h .= '<td'.($doneBy === $doneByPrevious ? ' class="util-table-stack-table-only"' : '').'>';
+							$h .= $doneBy;
 						$h .= '</td>';
-						$h .= '<td>';
+						$h .= '<td class="util-list-subject">';
 							$h .= $this->getAction($eLog);
 						$h .= '</td>';
 					$h .= '</tr>';
+
+					$modulePrevious = $eLog['module'];
+					$doneByPrevious = $doneBy;
+
 				}
 
 			$h .= '</tbody>';
@@ -106,9 +116,13 @@ class LogUi {
 
 	}
 
+	/**
+	 * Un ancien commentaire est du HTML enregistré, dont seule la balise <b> s'affiche. strip_tags() garde les
+	 * attributs d'une balise qu'il laisse passer : la balise se repose donc nue.
+	 */
 	private static function getLegacyComment(?string $comment): string {
 
-		return strip_tags((string)$comment, '<b>');
+		return preg_replace('#<b[\s/][^>]*>#i', '<b>', strip_tags((string)$comment, '<b>'));
 
 	}
 
@@ -196,14 +210,12 @@ class LogUi {
 			LogSetting::EVENT_FINANCIAL_YEAR_DELETE => s("Suppression de l'exercice {value}", $this->name($data['financialYear'])),
 			LogSetting::EVENT_FINANCIAL_YEAR_FEC_GENERATION => s("Génération du fichier FEC de l'exercice {value}", $this->name($data['financialYear'])),
 
-			LogSetting::EVENT_FINANCIAL_YEAR_UPDATE => s("Modification de l'exercice {financialYear} ({details})", [
-				'financialYear' => $this->name($data['financialYear']),
-				'details' => join(', ', array_map(
-					fn($values, $field) => \financialYear\FinancialYearUi::p($field).' : '.encode((string)$values['old']).' → '.encode((string)$values['new']),
-					$data['changes'],
-					array_keys($data['changes'])
-				)),
-			]),
+			LogSetting::EVENT_FINANCIAL_YEAR_UPDATE => ($data['changes'] === []) ?
+				s("Modification de l'exercice {value}", $this->name($data['financialYear'])) :
+				s("Modification de l'exercice {financialYear} ({details})", [
+					'financialYear' => $this->name($data['financialYear']),
+					'details' => join(', ', array_map($this->financialYearChange(...), array_keys($data['changes']), $data['changes'])),
+				]),
 
 			LogSetting::EVENT_FINANCIAL_YEAR_LOCK => s("Verrouillage des écritures comptables de l'exercice {financialYear} jusqu'au {date}", [
 				'financialYear' => $this->name($data['financialYear']),
@@ -223,6 +235,15 @@ class LogUi {
 				'from' => $data['numberMin'],
 				'to' => $data['numberMax'],
 			]),
+			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_VAT_RULE => s("Reprise de la TVA sur {operations} de l'exercice {financialYear}", [
+				'operations' => p("{value} écriture importée", "{value} écritures importées", $data['nPiece']),
+				'financialYear' => $this->name($data['financialYear']),
+			]),
+			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY => s("Retrait du tiers sur {operations} de l'exercice {financialYear}, faute de facture à son nom", [
+				'operations' => p("{value} écriture importée", "{value} écritures importées", count($data['operations'])),
+				'financialYear' => $this->name($data['financialYear']),
+			]),
+			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY_RESTORE => $this->importThirdPartyRestore($data['names'], $data['financialYear'], $data['isVerbatim']),
 			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_RULES => $data['complete'] ?
 				s("Validation des correspondances de reprise du fichier FEC {value}", $this->name($data['import'])) :
 				s("Correspondances de reprise du fichier FEC {value} enregistrées, certaines restent à renseigner", $this->name($data['import'])),
@@ -389,11 +410,11 @@ class LogUi {
 				'properties' => $this->properties(array_keys($data['properties']), fn(string $property) => \proof\ProofUi::getPropertyLabel($property, new \proof\Proof(['id' => $data['proof']['id']]))),
 			]),
 
-			LogSetting::EVENT_INVOICING_EVENT_SENT => s("Envoi d'un événement (statut {status}) pour la facture électronique {number} sur la plateforme agréée", [
+			LogSetting::EVENT_INVOICING_EVENT_SENT => s("Envoi du statut {status} de la facture électronique {number} à la plateforme agréée", [
 				'number' => '<b>'.encode($data['invoicing']['number']).'</b>',
 				'status' => new \invoicing\EventUi()->getShortStatusText($data['status']),
 			]),
-			LogSetting::EVENT_INVOICING_EVENT_WAITING => s("Demande d'envoi d'un événement (statut {status}) pour la facture électronique {number}, en attente de la plateforme agréée", [
+			LogSetting::EVENT_INVOICING_EVENT_WAITING => s("Demande d'envoi du statut {status} de la facture électronique {number}, en attente de la plateforme agréée", [
 				'number' => '<b>'.encode($data['invoicing']['number']).'</b>',
 				'status' => new \invoicing\EventUi()->getShortStatusText($data['status']),
 			]),
@@ -441,15 +462,19 @@ class LogUi {
 			LogSetting::EVENT_PREACCOUNTING_IGNORE => $this->preaccountingIgnore(
 				$data['type'], $data['label'], $data['amount'], $data['date']
 			),
-			LogSetting::EVENT_PREACCOUNTING_IGNORE_ALL => s("Mise à l'écart de la comptabilité du {from} au {to} : {payments}, {sales}", $this->period($data['from'], $data['to']) + [
+			LogSetting::EVENT_PREACCOUNTING_IGNORE_ALL => s("{payments} et {sales} du {from} au {to} écartés de la comptabilité", $this->period($data['from'], $data['to']) + [
 				'payments' => p("{value} règlement", "{value} règlements", $data['nPayment'], ['value' => \util\TextUi::number($data['nPayment'])]),
 				'sales' => p("{value} vente", "{value} ventes", $data['nSale'], ['value' => \util\TextUi::number($data['nSale'])]),
 			]),
 			LogSetting::EVENT_PREACCOUNTING_SUGGESTION_IGNORE => s("Suggestion de rapprochement écartée pour l'opération bancaire {value}", $this->cashflow($data['cashflow'])),
-			LogSetting::EVENT_PREACCOUNTING_SUGGESTION_METHOD => s("Mode de règlement d'une suggestion de rapprochement modifié pour l'opération bancaire {cashflow} : {method}", [
-				'cashflow' => $this->cashflow($data['cashflow']),
-				'method' => $data['method'] === NULL ? s("aucun") : $this->name($data['method']),
-			]),
+			LogSetting::EVENT_PREACCOUNTING_SUGGESTION_METHOD => ($data['method'] === NULL)
+				? s("Mode de règlement retiré de la suggestion de rapprochement de l'opération bancaire {cashflow}", [
+					'cashflow' => $this->cashflow($data['cashflow']),
+				])
+				: s("Mode de règlement « {method} » choisi pour la suggestion de rapprochement de l'opération bancaire {cashflow}", [
+					'cashflow' => $this->cashflow($data['cashflow']),
+					'method' => $this->name($data['method']),
+				]),
 
 			LogSetting::EVENT_PDP_GET_ACCESS_TOKEN => s("Récupération d'un jeton d'accès pour la plateforme agréée"),
 			LogSetting::EVENT_PDP_GET_REFRESH_TOKEN => s("Rafraîchissement du jeton d'accès pour la plateforme agréée"),
@@ -480,6 +505,9 @@ class LogUi {
 				s("Enregistrement du règlement prévu de la facture reçue {value}, d'après le moyen de paiement que porte la facture", $this->name($data['invoicing'])),
 
 			LogSetting::EVENT_OPERATION_DELETE => s("Suppression d'un groupe d'écritures comptables"),
+			LogSetting::EVENT_OPERATION_MERGE => (($data['date'] ?? NULL) === NULL) ?
+				s("Regroupement de deux groupes d'écritures comptables") :
+				s("Regroupement de deux groupes d'écritures comptables, dont l'un passe du {from} au {to}", ['from' => \util\DateUi::numeric($data['date']['from']), 'to' => \util\DateUi::numeric($data['date']['to'])]),
 			LogSetting::EVENT_OPERATION_LETTER => p(
 				"Lettrage de {value} écriture comptable sous la lettre {lettering}",
 				"Lettrage de {value} écritures comptables sous la lettre {lettering}",
@@ -558,13 +586,13 @@ class LogUi {
 			LogSetting::EVENT_CASHFLOW_UNDELETE => s("Annulation de la suppression de l'opération bancaire {value}", $this->cashflow($data['cashflow'])),
 
 			LogSetting::EVENT_VAT_CERFA_SAVE => s("Enregistrement de la déclaration de TVA (période du {from} au {to})", $this->period($data['from'], $data['to'])),
-			LogSetting::EVENT_VAT_CERFA_STATUS => s("Mise à jour de la déclaration de TVA (période du {from} au {to}), nouveau statut : {status}", $this->period($data['from'], $data['to']) + [
+			LogSetting::EVENT_VAT_CERFA_STATUS => s("Déclaration de TVA (période du {from} au {to}) passée au statut « {status} »", $this->period($data['from'], $data['to']) + [
 				'status' => \vat\DeclarationUi::p('status')->values[$data['status']],
 			]),
 			LogSetting::EVENT_VAT_CERFA_OPERATIONS => s("Comptabilisation automatique de la déclaration de TVA (période du {from} au {to})", $this->period($data['from'], $data['to'])),
 			LogSetting::EVENT_VAT_CERFA_RESET => s("Remise à zéro de la déclaration de TVA (période du {from} au {to})", $this->period($data['from'], $data['to'])),
 			LogSetting::EVENT_VAT_CERFA_CLOSING => s("Mise à jour de la TVA des écritures de clôture par la déclaration de TVA (période du {from} au {to})", $this->period($data['from'], $data['to'])),
-			LogSetting::EVENT_VAT_REFUND_REQUEST => s("Demande de remboursement de TVA de {amount} (période du {from} au {to}) : {method}", $this->period($data['from'], $data['to']) + [
+			LogSetting::EVENT_VAT_REFUND_REQUEST => s("Demande de remboursement de TVA de {amount} (période du {from} au {to}) par « {method} »", $this->period($data['from'], $data['to']) + [
 				'amount' => \util\TextUi::money($data['amount']),
 				'method' => \vat\DeclarationUi::p('refundMethod')->values[$data['method']],
 			]),
@@ -646,7 +674,7 @@ class LogUi {
 			// à montrer. Elle s'en passe quand la charge ne les porte pas, plutôt que d'en inventer.
 			LogSetting::EVENT_CASH_INITIAL => ($data['cash']['date'] ?? NULL) === NULL ?
 				s("Solde initial du cahier de caisse {value}", $this->registerLabel($data['cash']['register'] ?? NULL)) :
-				s("Solde initial du cahier de caisse {register} : {amount} au {date}", [
+				s("Solde initial de {amount} au {date} du cahier de caisse {register}", [
 					'register' => $this->registerLabel($data['cash']['register'] ?? NULL),
 					'amount' => \util\TextUi::money($data['cash']['amount']),
 					'date' => \util\DateUi::numeric($data['cash']['date'], \util\DateUi::DATE),
@@ -655,7 +683,7 @@ class LogUi {
 				'register' => $this->registerLabel($data['cash']['register'] ?? NULL),
 				'cash' => $this->cash($data['cash']),
 			]),
-			LogSetting::EVENT_CASH_BALANCE => s("Régularisation du solde du cahier de caisse {register} : {value}", [
+			LogSetting::EVENT_CASH_BALANCE => s("Régularisation du solde du cahier de caisse {register} par l'opération {value}", [
 				'register' => $this->registerLabel($data['cash']['register'] ?? NULL),
 				'value' => $this->cash($data['cash']),
 			]),
@@ -703,12 +731,11 @@ class LogUi {
 				]
 			),
 			LogSetting::EVENT_CASH_IMPORT_RECONCILIATE => p(
-				"{value} rapprochement fait dans le cahier de caisse {register} à la synchronisation {partner}",
-				"{value} rapprochements faits dans le cahier de caisse {register} à la synchronisation {partner}",
+				"{value} rapprochement fait dans le cahier de caisse {register}",
+				"{value} rapprochements faits dans le cahier de caisse {register}",
 				$data['nReconciled'],
 				[
 					'value' => \util\TextUi::number($data['nReconciled']),
-					'partner' => \cash\TransactionUi::getPartnerName($data['partner']),
 					'register' => $this->registerLabel($data['register']),
 				]
 			),
@@ -961,14 +988,25 @@ class LogUi {
 		return match($type) {
 
 			'opening' => $confirmed ?
-				s("Reprise du fichier FEC {value} confirmée malgré les écritures d'à-nouveau qu'il porte", $import) :
-				s("Reprise du fichier FEC {value} abandonnée devant les écritures d'à-nouveau qu'il porte", $import),
+				s("Reprise du fichier FEC {value} confirmée malgré les écritures d'à-nouveau qu'il contient", $import) :
+				s("Reprise du fichier FEC {value} abandonnée à cause des écritures d'à-nouveau qu'il contient", $import),
 
 			'resume' => $confirmed ?
 				s("Reprise du fichier FEC {value} confirmée malgré l'écart sur les amortissements repris", $import) :
-				s("Reprise du fichier FEC {value} abandonnée devant l'écart sur les amortissements repris", $import),
+				s("Reprise du fichier FEC {value} abandonnée à cause de l'écart sur les amortissements repris", $import),
 
 		};
+
+	}
+
+	private function importThirdPartyRestore(array $names, ?array $financialYear, bool $isVerbatim): string {
+
+		$operations = p("{value} écriture", "{value} écritures", array_sum(array_map(fn(array $name) => count($name['operations']), $names)));
+		$financialYearName = $this->name($financialYear);
+
+		return $isVerbatim ?
+			s("Ajout d'un tiers à {operations} de l'exercice {financialYear}, d'après le fichier FEC", ['operations' => $operations, 'financialYear' => $financialYearName]) :
+			s("Ajout d'un tiers à {operations} de l'exercice {financialYear}, sous un autre nom que celui du fichier FEC", ['operations' => $operations, 'financialYear' => $financialYearName]);
 
 	}
 
@@ -1024,6 +1062,50 @@ class LogUi {
 	private function properties(array $properties, \Closure $getLabel): string {
 
 		return join(', ', array_map($getLabel, $properties));
+
+	}
+
+	/** Un réglage de l'exercice et sa nouvelle valeur, après l'ancienne quand il en avait une. */
+	private function financialYearChange(string $property, array $values): string {
+
+		// L'écran de l'exercice écrit ces trois choix avec leur explication, la demande d'aide les nomme en deux mots
+		$d = match($property) {
+			'taxSystem', 'accountingMode', 'accountingType' => \help\YearUi::p($property),
+			default => \financialYear\FinancialYearUi::p($property),
+		};
+
+		$label = match($property) {
+			'allocationDate' => s("Date du procès-verbal"),
+			'taxSystemConfirmedAt' => s("Confirmation du régime fiscal"),
+			default => $d->label,
+		};
+
+		$new = $this->financialYearValue($d, $values['new']);
+
+		return $label.' : '.(($values['old'] === NULL) ? $new : $this->financialYearValue($d, $values['old']).' → '.$new);
+
+	}
+
+	/** La valeur d'un réglage de l'exercice, comme son écran l'écrit. */
+	private function financialYearValue(\PropertyDescriber $d, mixed $value): string {
+
+		if($value === NULL) {
+			return s("vide");
+		}
+
+		if(in_array($d->type, ['date', 'datetime'], TRUE)) {
+			return \util\DateUi::numeric($value, \util\DateUi::DATE);
+		}
+
+		$labels = match($d->property) {
+			'incomeTax' => [
+				\financialYear\FinancialYear::IR => s("Impôt sur le revenu"),
+				\financialYear\FinancialYear::IS => s("Impôt sur les sociétés"),
+			],
+			default => is_array($d->values) ? $d->values : [],
+		};
+
+		return $labels[is_bool($value) ? (int)$value : (string)$value] ?? encode((string)$value);
 
 	}
 
@@ -1216,7 +1298,7 @@ class LogUi {
 	private function vatPayment(?string $method, ?array $bankAccount): string {
 
 		if($method === NULL) {
-			return s("Paiement des déclarations de TVA retiré");
+			return s("Réglage du paiement des déclarations de TVA retiré");
 		} else if($bankAccount === NULL) {
 			return s("Paiement des déclarations de TVA par la structure dans son espace professionnel");
 		} else {
@@ -1281,7 +1363,7 @@ class LogUi {
 
 			case 'channel' :
 				$d->values = [
-					Log::WEB => s("Application"),
+					Log::WEB => s("Site"),
 					Log::API => s("API"),
 					Log::CRON => s("Tâche planifiée"),
 				];

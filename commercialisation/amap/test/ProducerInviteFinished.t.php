@@ -16,7 +16,9 @@ namespace amap;
  * 6. une invitation de producteur envoyée depuis la page des producteurs mène à cette vue, et les deux
  *    autres origines restent où elles menaient, chacune avec son message de succès ;
  * 7. le compteur de l'option ne compte que les invitations qui attendent encore quelqu'un, comme le
- *    tableau de bord et la mise en route : un lien sans limite qui a servi n'est compté nulle part.
+ *    tableau de bord et la mise en route : un lien sans limite qui a servi n'est compté nulle part ;
+ * 8. une invitation sans adresse n'envoie rien : son message de succès dit de transmettre le lien, et non
+ *    seulement que l'invitation est créée.
  *
  * Isolation : une transaction par méthode, annulée en tearDown() (`DistributionFixtureTest`).
  * Lancement : dev/test package=amap file=ProducerInviteFinished
@@ -200,6 +202,47 @@ class ProducerInviteFinishedTest extends DistributionFixtureTest {
 			$this->assertEquals('structure\\Invite::created', $query['success'] ?? NULL, 'l\'invitation envoyée depuis « '.$origin.' » perd son message de succès');
 
 		}
+
+	}
+
+	public function testAnInviteWithoutAddressSaysToPassItsLinkOn(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eStructureAmap = $this->getStructure($this->amap);
+
+		$success = [];
+
+		foreach(['zztest.pif.lien@example.org', ''] as $email) {
+
+			$redirection = $this->redirection('structure/invite:doCreateMember', [
+				'structure' => (string)$eStructureAmap['id'],
+				'memberRole' => (string)\structure\RoleLib::getOne($eStructureAmap, 'producer')['id'],
+				'memberSection' => '',
+				'member' => '',
+				'email' => $email,
+				'limit' => '',
+				'expiresAt' => '',
+				'origin' => 'producer'
+			]);
+
+			if(is_string($redirection) === FALSE) {
+				$this->assertFail('l\'invitation à « '.$email.' » n\'est pas créée : '.json_encode($redirection));
+				return;
+			}
+
+			parse_str((string)parse_url($redirection, PHP_URL_QUERY), $query);
+
+			$success[] = $query['success'] ?? NULL;
+
+		}
+
+		$this->assertEquals(['structure\\Invite::created', 'structure\\Invite::createdLink'], $success, 'l\'invitation sans adresse a le message de celle qui part par e-mail');
+		$this->assertTrue(\structure\AlertUi::getSuccess('Invite::createdLink') !== NULL, 'le message de l\'invitation sans adresse n\'existe pas');
 
 	}
 

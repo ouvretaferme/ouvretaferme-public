@@ -7,13 +7,13 @@ abstract class ConfigurationElement extends \Element {
 
 	private static ?ConfigurationModel $model = NULL;
 
-	const MONDAY = 'monday';
-	const TUESDAY = 'tuesday';
-	const WEDNESDAY = 'wednesday';
-	const THURSDAY = 'thursday';
-	const FRIDAY = 'friday';
-	const SATURDAY = 'saturday';
-	const SUNDAY = 'sunday';
+	const MONDAY = 1;
+	const TUESDAY = 2;
+	const WEDNESDAY = 4;
+	const THURSDAY = 8;
+	const FRIDAY = 16;
+	const SATURDAY = 32;
+	const SUNDAY = 64;
 
 	const ANNIVERSARY = 'anniversary';
 	const FIXED_DATE = 'fixed-date';
@@ -69,7 +69,7 @@ class ConfigurationModel extends \ModuleModel {
 		$this->properties = array_merge($this->properties, [
 			'id' => ['serial32', 'cast' => 'int'],
 			'amap' => ['element32', 'structure\Structure', 'unique' => TRUE, 'cast' => 'element'],
-			'day' => ['enum', [\amap\Configuration::MONDAY, \amap\Configuration::TUESDAY, \amap\Configuration::WEDNESDAY, \amap\Configuration::THURSDAY, \amap\Configuration::FRIDAY, \amap\Configuration::SATURDAY, \amap\Configuration::SUNDAY], 'null' => TRUE, 'cast' => 'enum'],
+			'days' => ['set', [\amap\Configuration::MONDAY, \amap\Configuration::TUESDAY, \amap\Configuration::WEDNESDAY, \amap\Configuration::THURSDAY, \amap\Configuration::FRIDAY, \amap\Configuration::SATURDAY, \amap\Configuration::SUNDAY], 'null' => TRUE, 'cast' => 'set'],
 			'pointDefault' => ['element32', 'shop\Point', 'null' => TRUE, 'cast' => 'element'],
 			'orderStartDays' => ['int8', 'min' => 0, 'max' => NULL, 'null' => TRUE, 'cast' => 'int'],
 			'orderStartTime' => ['time', 'null' => TRUE, 'cast' => 'string'],
@@ -109,7 +109,7 @@ class ConfigurationModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'amap', 'day', 'pointDefault', 'orderStartDays', 'orderStartTime', 'orderEndDays', 'orderEndTime', 'membershipRenewAt', 'membershipRenewDate', 'membershipPer', 'membershipPaidOn', 'membershipMethods', 'membershipCheckOrder', 'membershipIban', 'membershipTransferLabel', 'membershipProduct', 'formFields', 'charter', 'charterFile', 'formPayment', 'formValidation', 'formCapacity', 'formConfirmDays', 'formWelcome', 'dutyMode', 'dutySignupDays', 'dutyRemindDays', 'dutyAlertDays', 'duties', 'dutiesRequired', 'emailMembership', 'emailMembershipDays', 'emailForm', 'remindDistributionDays', 'remindPaymentDays', 'features', 'featuresDefaultAt', 'startPostponed'
+			'id', 'amap', 'days', 'pointDefault', 'orderStartDays', 'orderStartTime', 'orderEndDays', 'orderEndTime', 'membershipRenewAt', 'membershipRenewDate', 'membershipPer', 'membershipPaidOn', 'membershipMethods', 'membershipCheckOrder', 'membershipIban', 'membershipTransferLabel', 'membershipProduct', 'formFields', 'charter', 'charterFile', 'formPayment', 'formValidation', 'formCapacity', 'formConfirmDays', 'formWelcome', 'dutyMode', 'dutySignupDays', 'dutyRemindDays', 'dutyAlertDays', 'duties', 'dutiesRequired', 'emailMembership', 'emailMembershipDays', 'emailForm', 'remindDistributionDays', 'remindPaymentDays', 'features', 'featuresDefaultAt', 'startPostponed'
 		]);
 
 		$this->propertiesToModule += [
@@ -183,9 +183,6 @@ class ConfigurationModel extends \ModuleModel {
 	public function encode(string $property, $value) {
 
 		switch($property) {
-
-			case 'day' :
-				return ($value === NULL) ? NULL : (string)$value;
 
 			case 'membershipRenewAt' :
 				return ($value === NULL) ? NULL : (string)$value;
@@ -263,8 +260,8 @@ class ConfigurationModel extends \ModuleModel {
 		return $this->where('amap', ...$data);
 	}
 
-	public function whereDay(...$data): ConfigurationModel {
-		return $this->where('day', ...$data);
+	public function whereDays(...$data): ConfigurationModel {
+		return $this->where('days', ...$data);
 	}
 
 	public function wherePointDefault(...$data): ConfigurationModel {

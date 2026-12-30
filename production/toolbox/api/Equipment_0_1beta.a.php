@@ -18,8 +18,8 @@ namespace toolbox;
  * Pas de route de suppression, comme pour un pluviomètre (`Gauge_0_1betaApi`) : « Ne plus suivre »
  * garde les relevés et l'historique, et s'écrit `PUT equipment/{id}` avec
  * `{"properties": ["status"], "status": "inactive"}`. Un matériel inactif ne se modifie plus
- * (`acceptUpdate()`, 412) : il revient par `POST equipment`. Un corps sans `properties` doit porter
- * `meter` et `status`, dont la seule valeur acceptée est `inactive`.
+ * (`acceptUpdate()`, 412) : il revient par `POST equipment`. Un corps sans `properties` porte
+ * tout ce que la route écrit, `status` compris, dont `active` relu laisse le suivi en place.
  */
 class Equipment_0_1betaApi extends \ModuleApi {
 

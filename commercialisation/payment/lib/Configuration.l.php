@@ -144,12 +144,24 @@ class ConfigurationLib extends ConfigurationCrud {
 	 */
 	public static function disableCardOnLeave(\structure\Structure $eStructure, string $partner, bool $removed): void {
 
-		// Lue hors du mémo, comme toute ligne qu'on modifie avant de l'écrire (structure\ConfLib)
-		$eConfiguration = self::readByStructure($eStructure);
-		$cardPartner = $eConfiguration['cardPartner'];
-
 		// Coupée sans que le choix revienne à NULL, la carte laisserait les boutiques bloquées sur un choix devenu impossible
 		Configuration::model()->beginTransaction();
+
+		try {
+
+			// Lue hors du mémo, comme toute ligne qu'on modifie avant de l'écrire (structure\ConfLib), et sous verrou en
+			// première lecture de la transaction : un choix enregistré pendant le départ décide de la coupure et n'est pas
+			// effacé sans avoir été lu. Une structure sans ligne n'a rien choisi, et lit les défauts
+			$eConfiguration = Configuration::model()
+				->select(Configuration::getSelection())
+				->whereStructure($eStructure)
+				->getForUpdate();
+
+			if($eConfiguration->empty()) {
+				$eConfiguration = self::readByStructure($eStructure);
+			}
+
+			$cardPartner = $eConfiguration['cardPartner'];
 
 			// Personne n'encaissait déjà avec NONE, et la carte a été coupée quand le choix s'est posé
 			if($cardPartner !== Configuration::NONE) {
@@ -180,6 +192,15 @@ class ConfigurationLib extends ConfigurationCrud {
 				$eConfiguration['updatedAt'] = new \Sql('NOW()');
 				parent::update($eConfiguration, ['cardPartner', 'updatedAt']);
 			}
+
+		}
+		catch(\Throwable $exception) {
+
+			// Un appelant qui attrape l'exception et continue écrirait la suite dans la transaction restée ouverte
+			Configuration::model()->rollBack();
+			throw $exception;
+
+		}
 
 		Configuration::model()->commit();
 

@@ -147,11 +147,13 @@ class MemberApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $update['status']);
 		$this->assertEquals('ghost_not_writable', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT member/{id}']['precondition']['ghost_not_writable'], $update['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'member/{id}', get: ['id' => $eMember['id']]);
 
 		$this->assertEquals(412, $delete['status']);
 		$this->assertEquals('ghost_not_writable', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE member/{id}']['precondition']['ghost_not_writable'], $delete['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -319,11 +321,13 @@ class MemberApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $update['status']);
 		$this->assertEquals('admin_not_writable', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT member/{id}']['precondition']['admin_not_writable'], $update['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'member/{id}', get: ['id' => $eMember['id']]);
 
 		$this->assertEquals(412, $delete['status']);
 		$this->assertEquals('admin_not_writable', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE member/{id}']['precondition']['admin_not_writable'], $delete['body'][0]['message'] ?? NULL);
 
 	}
 

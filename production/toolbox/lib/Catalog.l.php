@@ -41,7 +41,7 @@ class CatalogLib {
 
 		$fqn = $input['plant'] ?? NULL;
 
-		$ePlant = is_string($fqn) ?
+		$ePlant = (is_string($fqn) and \Filter::check('fqn', $fqn)) ?
 			\reference\Plant::model()
 				->select('id', 'fqn', 'name')
 				->whereFqn($fqn)
@@ -51,7 +51,7 @@ class CatalogLib {
 
 		$amm = $input['product'] ?? NULL;
 
-		$ePhyto = is_string($amm) ?
+		$ePhyto = (is_string($amm) and mb_check_encoding($amm, 'ASCII')) ?
 			\reference\Phyto::model()
 				->select(\reference\Phyto::getSelection())
 				->whereAmm($amm)
@@ -95,7 +95,8 @@ class CatalogLib {
 	 * doses par unité, son délai avant récolte et sa zone non traitée aquatique, chacun en plus bas et
 	 * plus haut ; dans `cropsOther`, les noms des autres, avec leurs doses, leurs délais et leurs zones
 	 * non traitées réunis. `zntWaterShared` porte la zone non traitée aquatique quand tous les usages
-	 * retenus du produit fixent la même, NULL sinon. Quand une cible est posée, les
+	 * retenus du produit fixent la même, NULL sinon : un produit à un seul rang dit alors celle de ce rang
+	 * sous son nom (`CatalogUi::getProductRows()`). Quand une cible est posée, les
 	 * cibles d'une culture sont les autres que la sienne. Et l'id du produit de la structure qui porte
 	 * son AMM (`tool`, NULL sinon).
 	 *
@@ -167,7 +168,7 @@ class CatalogLib {
 					$entry['zntWaters'][] = $ePhytoUsage['zntWater'];
 				}
 
-				// Un usage sans zone non traitée compte aussi : il empêche de la dire pour tout le produit.
+				// Un usage sans zone non traitée compte aussi : elle n'est alors plus la même pour tous (`zntWaterShared`).
 				$zntWaters[$product][$ePhytoUsage['zntWater'] ?? ''] = TRUE;
 
 			}

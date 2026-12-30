@@ -24,12 +24,6 @@ class Zone_0_1betaApi extends \ModuleApi {
 			'map\Zone',
 			fn() => [
 				'id', 'name', 'area', 'coordinates', 'seasonFirst', 'seasonLast'
-			],
-			[
-				'coordinates' => fn(\ApiData $data, mixed $value, string $direction) => match($direction) {
-					'out' => $value['coordinates'],
-					'in' => is_array($value) ? json_encode($value) : $value
-				}
 			]
 		);
 
@@ -63,11 +57,13 @@ class Zone_0_1betaApi extends \ModuleApi {
 	/**
 	 * Un contour posté donne sa surface : modifier l'un sans l'autre écrirait une surface qui ne lui correspond plus. Sur une
 	 * parcelle tracée, `coordinates: null` efface le contour, il ne se poste avec une surface que pour une parcelle non tracée.
+	 * Les saisons vont ensemble : leur cohérence n'est jugée que sur `seasonLast` (Zone::properties(), étape `consistency`).
 	 */
 	public function getStandalonePropertiesUpdate(\ApiData $data): array {
 
 		return [
 			'group' => [
+				['seasonFirst', 'seasonLast'],
 				['area', 'coordinates'],
 			]
 		] + parent::getStandalonePropertiesUpdate($data);

@@ -23,6 +23,15 @@ namespace design;
  * chaîne de JavaScript lui échappe, comme une classe que plus de 59 caractères de classes précèdent dans sa valeur :
  * elles restent à la relecture.
  *
+ * Une seconde règle garde l'écart entre l'image d'une vignette et son nom : un appel `*Ui::getVignette()` (produit,
+ * espèce, utilisateur, catégorie, outil, profil), que suivent sur la même ligne des espaces, des espaces insécables
+ * ou `&nbsp;`, refait à la main l'écart que `\main\DesignUi::getVignette()` pose par le gap de sa grille. Le nom passe
+ * dans le contenu de la fonction, ou prend `ml-1` quand il ne peut pas l'être. Le relevé lit les fichiers `.u.php` et
+ * `.v.php` ligne par ligne, et se déclare par fichier, en nombre d'appels, comme `HAND_WRITTEN` (`DECLARED_SPACE`) :
+ * 7 appels dans 4 fichiers, comptés par le motif lui-même. Il ne voit pas un appel écrit sur plusieurs lignes, ni une
+ * vignette suivie de son nom par une variable (`$h .= $vignette.' '`), ni un fichier qui n'est ni `.u.php` ni `.v.php` :
+ * ils restent à la relecture.
+ *
  * Lancement : dev/test package=design file=VignetteSentinel
  */
 class VignetteSentinelTest extends ComponentHandWrittenSentinelTest {
@@ -45,6 +54,31 @@ class VignetteSentinelTest extends ComponentHandWrittenSentinelTest {
 		'main/design/ui/Design.u.php' => 2,
 	];
 
+	const RULE_SPACE = 'vignetteSpace';
+
+	/**
+	 * Un appel `*Ui::getVignette(…)` aux parenthèses équilibrées, que suit une chaîne qui commence par des espaces, des
+	 * U+00A0 ou `&nbsp;`. `\main\DesignUi::getVignette()` est la fonction qui pose le gap : elle ne se relève pas.
+	 */
+	const PATTERN_SPACE = '/(?<!Design)Ui::getVignette(\((?:[^()]|(?1))*\))\.\'(?:&nbsp;|[\x{a0} ])+/u';
+
+	const MESSAGE_SPACE = 'vignette suivie d\'une espace (le nom passe dans le contenu de \\main\\DesignUi::getVignette(), dont le gap pose l\'écart ; ml-1 ne reste que là où le nom ne peut pas en être le contenu ; une forme que la fonction ne rend pas se déclare dans DECLARED_SPACE, avec sa raison)';
+
+	/**
+	 * L'existant, par fichier et en nombre d'appels, ne peut que baisser.
+	 */
+	const DECLARED_SPACE = [
+		// Une vignette d'utilisateur, un fichier de comptabilité : un texte de droit s'y relit, d'où un lot à part
+		'accounting/bank/ui/Annotation.u.php' => 1,
+		// Un badge à image dans une pastille (btn-badge) : une forme du design system à trancher, dans le fichier de la communauté
+		'community/forum/ui/Tag.u.php' => 1,
+		// Les outils d'une intervention se suivent en ligne, à la suite de son complément (getTaskTools) : la vignette suit un
+		// texte sur la même ligne
+		'crop/series/ui/Task.u.php' => 1,
+		// La page du design system montre ces écritures dans ses aperçus
+		'main/design/ui/Design.u.php' => 4,
+	];
+
 	/**
 	 * Le motif entre par la valeur de class : la classe qu'il relève commence après `\K`, et c'est là que le mot que le
 	 * relevé cherche dans les fichiers doit commencer, comme le socle le veut d'une garde arrière.
@@ -55,6 +89,68 @@ class VignetteSentinelTest extends ComponentHandWrittenSentinelTest {
 
 		$this->assertTrue($class !== FALSE and str_starts_with(substr($class, 2), static::WORD), 'accorder WORD ('.static::WORD.') au début de la classe que PATTERN relève après \K ('.static::PATTERN.'), sans quoi le relevé écarte les fichiers qui l\'écrivent');
 
+	}
+
+	public function init() {
+
+		parent::init();
+
+		foreach(\dev\SentinelLib::getFiles('.php') as $file => $path) {
+
+			if(self::isPresentation($file) === FALSE) {
+				continue;
+			}
+
+			$this->addFound(self::RULE_SPACE, $file, self::findSpace(explode("\n", file_get_contents($path))));
+
+		}
+
+	}
+
+	/**
+	 * Une ligne est relevée autant de fois que le motif y trouve d'appels fautifs.
+	 *
+	 * @param string[] $lines
+	 * @return int[]
+	 */
+	private static function findSpace(array $lines): array {
+
+		$found = [];
+
+		foreach($lines as $position => $line) {
+
+			$count = preg_match_all(self::PATTERN_SPACE, $line);
+
+			for($i = 0; $i < $count; $i++) {
+				$found[] = $position + 1;
+			}
+
+		}
+
+		return $found;
+
+	}
+
+	public function testSpaceDetector(): void {
+
+		$lines = [
+			'$h .= \plant\PlantUi::getVignette($ePlant, \'2rem\').\' \'.encode($name);',
+			'$h .= \product\ProductUi::getVignette($eProduct, \'2rem\', public: TRUE).\'  \';',
+			'$h .= PlantUi::getVignette(new \plant\Plant([\'fqn\' => \'carotte\']), \'2rem\').\'&nbsp;&nbsp;\';',
+			'$h .= \user\UserUi::getVignette($eUser, \'1.5rem\').\'' . "\u{a0}" . '\';',
+			'$h .= \plant\PlantUi::getVignette($ePlant, \'2rem\').\'<span class="ml-1">\'.$name.\'</span>\';',
+			'$h .= \main\DesignUi::getVignette(\'span\', $image, $content).\' \';',
+			'$h .= \main\DesignUi::getVignette(\'span\', \plant\PlantUi::getVignette($ePlant, \'2rem\'), \'<span>\'.$name.\'</span>\');',
+			'$image = \plant\PlantUi::getVignette($ePlant, \'2rem\'); $h .= $image.\' \';',
+			'$h .= \plant\PlantUi::getVignette($ePlant, \'2rem\').\' \'.\product\ProductUi::getVignette($eProduct, \'2rem\').\' \';',
+		];
+
+		$this->assertEquals([1, 2, 3, 4, 9, 9], self::findSpace($lines));
+
+	}
+
+	public function testSpace(): void {
+		$this->assertRatchet(self::RULE_SPACE, self::DECLARED_SPACE, self::MESSAGE_SPACE);
 	}
 
 	public function testDetector(): void {

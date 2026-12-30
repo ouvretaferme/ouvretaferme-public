@@ -2,14 +2,14 @@
 namespace amap;
 
 /**
- * L'arrêt que l'adhérent titulaire demande lui-même sur sa souscription signée, par la roue de sa
+ * L'arrêt que l'adhérent titulaire demande lui-même sur sa souscription signée, depuis sa
  * fiche, et la réponse du producteur (arbitrage sur G10-11, piste B).
  *
  * Ce qui s'y prouve :
- * 1. la roue du titulaire offre l'arrêt, le panneau propose les distributions à venir, la première
+ * 1. la fiche du titulaire offre l'arrêt, le panneau propose les distributions à venir, la première
  *    choisie, et compte ce que la date choisie retire à la saison, depuis le montant que la fiche
  *    affiche ;
- * 2. la demande part de la date choisie, la fiche porte son retrait, la roue ne l'offre plus, l'état
+ * 2. la demande part de la date choisie, la fiche porte son retrait et ne l'offre plus, l'état
  *    lit l'arrêt en attente, et le titulaire la retire ;
  * 3. une date passée ou d'une autre souscription est refusée par `build()`, sans rien écrire ;
  * 4. ni le bureau, ni le producteur, ni le second adhérent ne demandent ni ne retirent l'arrêt ;
@@ -22,7 +22,7 @@ namespace amap;
  * 7. refuser laisse la souscription courir, écrit à l'adhérent avec le mot du producteur, ne laisse
  *    rien à décider au bureau, et le titulaire peut redemander : l'état ne lit plus l'arrêt en
  *    attente et sa fiche ne porte plus la demande ;
- * 8. une commande par date s'arrête par la même roue, qui ne lui offre aucun changement de formule,
+ * 8. une commande par date s'arrête par le même geste, et sa fiche ne lui offre aucun changement de formule,
  *    et son panneau dit la saison d'avant et d'après comme sa fiche la compte ;
  * 9. un contrat archivé ne laisse plus demander l'arrêt, et le producteur que le bureau a retiré de
  *    l'AMAP accepte encore celui qui l'attendait ;
@@ -83,7 +83,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 
 		$header = $this->memberPageHeader($eSubscription);
 
-		$this->assertTrue(str_contains($header, SubscriptionRequestUi::urlStop($eSubscription)), 'la roue du titulaire n\'offre pas l\'arrêt');
+		$this->assertTrue($this->offersStop($header, $eSubscription), 'la fiche du titulaire n\'offre pas l\'arrêt');
 		$this->assertFalse(str_contains($header, 'doLeaveShare'), 'le titulaire quitte un partage qu\'il tient');
 
 		$eSubscriptionRequest = $this->panelRequest($eSubscription);
@@ -151,7 +151,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 		$this->assertEquals(Subscription::SIGNED, $this->read($eSubscription)['status'], 'la souscription est résiliée sans la réponse du producteur');
 
 		$this->assertTrue(str_contains($this->memberRequest($eSubscription), 'subscriptionRequest:doWithdraw'), 'le titulaire ne retire pas sa demande d\'arrêt');
-		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), SubscriptionRequestUi::urlStop($eSubscription)), 'la roue offre un second arrêt');
+		$this->assertFalse($this->offersStop($this->memberPageHeader($eSubscription), $eSubscription), 'la fiche offre un second arrêt');
 
 		$this->assertEquals(SubscriptionRequest::STOP, $this->waiting($eSubscription), 'l\'état ne lit pas l\'arrêt demandé');
 
@@ -160,7 +160,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionRequest:doWithdraw', ['id' => $eSubscriptionRequest['id']]), 'le titulaire ne retire pas son arrêt');
 
 		$this->assertEquals(SubscriptionRequest::WITHDRAWN, SubscriptionRequestLib::getById($eSubscriptionRequest['id'])['status'], 'l\'arrêt retiré attend encore');
-		$this->assertTrue(str_contains($this->memberPageHeader($eSubscription), SubscriptionRequestUi::urlStop($eSubscription)), 'la roue n\'offre plus l\'arrêt après le retrait');
+		$this->assertTrue($this->offersStop($this->memberPageHeader($eSubscription), $eSubscription), 'la fiche n\'offre plus l\'arrêt après le retrait');
 		$this->assertEquals(NULL, $this->waiting($eSubscription), 'l\'état lit encore un arrêt retiré');
 
 	}
@@ -217,8 +217,8 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 
 		$header = $this->memberPageHeader($eSubscription);
 
-		$this->assertFalse(str_contains($header, SubscriptionRequestUi::urlStop($eSubscription)), 'la roue du second adhérent offre l\'arrêt');
-		$this->assertTrue(str_contains($header, 'doLeaveShare'), 'la roue du second adhérent ne lui offre pas de quitter le partage');
+		$this->assertFalse($this->offersStop($header, $eSubscription), 'la fiche du second adhérent offre l\'arrêt');
+		$this->assertTrue(str_contains($header, 'doLeaveShare'), 'la fiche du second adhérent ne lui offre pas de quitter le partage');
 
 		$this->connect($this->userEmployee);
 		$this->executePage('amap/subscriptionRequest:doCreate', $input);
@@ -277,6 +277,73 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 		$this->connect(self::USER);
 
 		$this->assertFalse(str_contains(new SubscriptionRequestUi()->getProducer(SubscriptionRequestLib::getWaitingByProducer($this->producer($eContract))), 'subscriptionRequest:doAccept'), 'le bureau lit les gestes du producteur');
+
+	}
+
+	public function testTheRecordOfTheProducerAnswersTheStop(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->stopScene();
+
+		$eSubscriptionRequest = $this->requested($eSubscription, 4);
+
+		$this->assertEquals([TRUE, TRUE], $this->recordAnswers($eContract, $eSubscriptionRequest), 'la fiche du producteur dit l\'arrêt demandé sans y répondre');
+
+		$this->connect(self::USER);
+		$this->assertTrue($this->viewData(substr(SubscriptionUi::urlCollective($eSubscription), 1))->cSubscriptionRequest->empty(), 'la fiche du bureau montre l\'arrêt, que l\'état de la souscription dit déjà');
+
+		// Sans distribution à retirer, l'arrêt n'attend plus personne.
+		$this->setClock($this->getDeliveryDate($this->nth($cDistribution, $cDistribution->count() - 1)).' 23:00:00');
+		$this->assertEquals([FALSE, FALSE], $this->recordAnswers($eContract, $eSubscriptionRequest), 'la fiche du producteur propose de répondre à un arrêt sans effet');
+
+	}
+
+	public function testThePaidSaleIsNamedBeforeTheAnswer(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription] = $this->stopScene();
+
+		$eSubscriptionRequest = $this->requested($eSubscription, 4);
+		$eDistribution = DistributionLib::getById($eSubscriptionRequest['distribution']['id']);
+
+		$this->connect($this->userProducer);
+
+		SaleLib::createByDistribution($this->producer($eContract), $eDistribution);
+
+		$cSale = SaleLib::getBySubscriptionAndDistributions($eSubscription, new \Collection([$eDistribution]));
+
+		$this->assertEquals(1, $cSale->count(), 'témoin : la date choisie n\'a pas de vente');
+		$this->assertEquals([TRUE, TRUE], $this->recordAnswers($eContract, $eSubscriptionRequest), 'une vente qui change encore retient l\'accord');
+
+		// Écrit en direct, comme `SaleCancelTest::pay()` : ce test n'éprouve que l'état réglé.
+		\selling\Sale::model()->update($cSale->first(), ['paymentStatus' => \selling\Sale::PAID]);
+
+		$sentence = SubscriptionRequestUi::getSalesToRegularize(SaleLib::getBySubscriptionAndDistributions($eSubscription, new \Collection([$eDistribution])));
+
+		$this->assertEquals([FALSE, TRUE], $this->recordAnswers($eContract, $eSubscriptionRequest), 'la carte propose un accord que la vente réglée refuserait, ou ne laisse plus refuser');
+		$this->assertTrue(str_contains(new SubscriptionRequestUi()->getProducer(SubscriptionRequestLib::getWaitingByProducer($this->producer($eContract))), $sentence), 'la carte tait la vente réglée : '.$sentence);
+
+		// Qui lit la carte sans pouvoir y répondre lit un état.
+		$this->connect(self::USER);
+		$html = new SubscriptionRequestUi()->getProducer(SubscriptionRequestLib::getWaitingByProducer($this->producer($eContract)));
+		$this->assertEquals([TRUE, FALSE], [str_contains($html, 'La demande ne peut pas être acceptée.'), str_contains($html, 'Régularisez')], 'la carte demande de régulariser une vente à qui ne la gère pas');
+
+		$this->connect($this->userProducer);
+
+		$action = $this->executePageAction('amap/subscriptionRequest:doAccept', ['id' => $eSubscriptionRequest['id']]);
+
+		$this->assertEquals(\FailAction::class, get_class($action), 'la vente réglée ne refuse pas l\'accord');
+		$this->assertEquals([['SubscriptionRequest::accept.sales', $sentence]], array_map(
+			fn(array $fail) => array_slice($fail, 0, 2),
+			new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action)->format()
+		), 'le refus de l\'accord parle d\'une date que personne ne choisit');
+		$this->assertEquals(Subscription::SIGNED, $this->read($eSubscription)['status'], 'la souscription est résiliée malgré la vente réglée');
 
 	}
 
@@ -438,7 +505,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 		// qui retire l'ancien en prenant sa place.
 		$this->connect($this->userEmployee);
 
-		$this->assertTrue(str_contains($this->memberPageHeader($eSubscription), SubscriptionRequestUi::urlStop($eSubscription)), 'la roue n\'offre plus l\'arrêt quand le précédent est sans effet');
+		$this->assertTrue($this->offersStop($this->memberPageHeader($eSubscription), $eSubscription), 'la fiche n\'offre plus l\'arrêt quand le précédent est sans effet');
 
 		$eDistributionEarlier = $this->nth($this->panelRequest($eSubscription)['cDistributionOpen'], 2);
 
@@ -477,7 +544,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userEmployee);
 
-		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), SubscriptionRequestUi::urlStop($eSubscription)), 'la roue offre un arrêt qui n\'aurait rien à retirer');
+		$this->assertFalse($this->offersStop($this->memberPageHeader($eSubscription), $eSubscription), 'la fiche offre un arrêt qui n\'aurait rien à retirer');
 
 		// La liste des contrats du producteur compte la souscription parmi celles à reconduire.
 		$this->connect($this->userProducer);
@@ -538,7 +605,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 
 		}
 
-		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), SubscriptionRequestUi::urlStop($eSubscription)), 'la roue offre d\'arrêter une souscription résiliée');
+		$this->assertFalse($this->offersStop($this->memberPageHeader($eSubscription), $eSubscription), 'la fiche offre d\'arrêter une souscription résiliée');
 
 	}
 
@@ -559,7 +626,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 		$this->assertTrue($this->panelRequest($eSubscription)['cDistributionOpen']->notEmpty(), 'témoin : le contrat archivé n\'a plus de distribution ouverte');
 		$this->assertEquals([\NotExpectedAction::class, 'acceptCreate'], $this->executePage('amap/subscriptionRequest:doCreate', $input), 'l\'arrêt se demande sur un contrat archivé');
 		$this->assertTrue(SubscriptionRequestLib::getWaitingBySubscription($eSubscription)->empty(), 'un arrêt refusé s\'est écrit');
-		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), SubscriptionRequestUi::urlStop($eSubscription)), 'la roue offre l\'arrêt sur un contrat archivé');
+		$this->assertFalse($this->offersStop($this->memberPageHeader($eSubscription), $eSubscription), 'la fiche offre l\'arrêt sur un contrat archivé');
 
 	}
 
@@ -651,7 +718,7 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userEmployee);
 
-		$this->assertTrue(str_contains($this->memberPageHeader($eSubscription), SubscriptionRequestUi::urlStop($eSubscription)), 'la roue n\'offre plus l\'arrêt après un refus');
+		$this->assertTrue($this->offersStop($this->memberPageHeader($eSubscription), $eSubscription), 'la fiche n\'offre plus l\'arrêt après un refus');
 		$this->assertEquals(NULL, $this->waiting($eSubscription), 'l\'état lit encore un arrêt refusé');
 
 		// La fiche du titulaire, en-tête et corps, ne dit plus rien de la demande : le refus lui est
@@ -692,8 +759,8 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 
 		$header = $this->memberPageHeader($eSubscription);
 
-		$this->assertTrue(str_contains($header, SubscriptionRequestUi::urlStop($eSubscription)), 'la roue d\'une commande par date n\'offre pas l\'arrêt');
-		$this->assertFalse(str_contains($header, SubscriptionRequestUi::urlCreate($eSubscription).'"'), 'la roue d\'une commande par date offre un changement de formule');
+		$this->assertTrue($this->offersStop($header, $eSubscription), 'la fiche d\'une commande par date n\'offre pas l\'arrêt');
+		$this->assertFalse(str_contains($header, SubscriptionRequestUi::urlCreate($eSubscription).'"'), 'la fiche d\'une commande par date offre un changement de formule');
 
 		// Le panneau dit la saison que la fiche affiche, puis ce qu'il en reste : une commande par date
 		// n'a pas de prix de formule d'où la compter.
@@ -1241,6 +1308,20 @@ class SubscriptionStopTest extends SubscriptionFixtureTest {
 		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('amap/subscriptionRequest:doCreate', $this->input($eSubscription, $eDistribution)), 'témoin : l\'arrêt du titulaire est refusé');
 
 		return SubscriptionRequestLib::getById(SubscriptionRequestLib::getWaitingBySubscription($eSubscription)['id'], SubscriptionRequest::getSelection());
+
+	}
+
+	/** Si la fiche de la souscription, chez le producteur, offre d'accepter puis de refuser la demande. */
+	private function recordAnswers(Contract $eContract, SubscriptionRequest $eSubscriptionRequest): array {
+
+		$this->connect($this->userProducer);
+
+		$html = new SubscriptionRequestUi()->getProducer($this->viewData(substr(SubscriptionUi::url($this->getStructure($this->structureFirst), $this->read($eSubscriptionRequest['subscription'])), 1))->cSubscriptionRequest);
+
+		return [
+			str_contains($html, 'subscriptionRequest:doAccept'),
+			str_contains($html, SubscriptionRequestUi::urlRefuse($eSubscriptionRequest, 'subscription'))
+		];
 
 	}
 

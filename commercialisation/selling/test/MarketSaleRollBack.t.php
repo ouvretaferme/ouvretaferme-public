@@ -7,15 +7,13 @@ namespace selling;
  * marché a été clôturé entre l'affichage et l'insertion. Le vendeur lit alors un refus. La clôture de nuit, elle,
  * passe au marché suivant quand l'un d'eux lève.
  *
- * Ces trois sorties passent par `rollBack()`, qui remet la pile du cadriciel à zéro quel que soit l'étage : la
- * transaction de `setUp()` est annulée avec le reste, décor compris (`CLOSED_BY_TEST`). Chaque cas prend donc
- * ses comptes sur la structure avant de créer son décor, et ne fait plus que lire après le refus.
+ * Ces trois sorties passent par `rollBack()`, qui laisse le décor du test (`openTestTransaction()`,
+ * `framework/core/Module.php`) : chaque cas prend ses comptes sur la structure juste avant la vente refusée, et les
+ * retrouve après le refus.
  *
  * Lancement : dev/test package=selling file=MarketSaleRollBack
  */
 class MarketSaleRollBackTest extends \catalog\CatalogFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	private \payment\Method $eMethodDefault;
 
@@ -97,9 +95,9 @@ class MarketSaleRollBackTest extends \catalog\CatalogFixtureTest {
 
 	public function testOnlineSaleNotInsertedIsRefused(): void {
 
-		$written = $this->countWritten();
-
 		$eSaleMarket = $this->openMarketWithDocumentTaken();
+
+		$written = $this->countWritten();
 
 		$fw = new \FailWatch();
 
@@ -115,9 +113,9 @@ class MarketSaleRollBackTest extends \catalog\CatalogFixtureTest {
 
 	public function testOnlineSaleNotInsertedAnswers409(): void {
 
-		$written = $this->countWritten();
-
 		$eSaleMarket = $this->openMarketWithDocumentTaken();
+
+		$written = $this->countWritten();
 
 		$response = $this->callApi('POST', 'marketSale', body: ['market' => $eSaleMarket['id']]);
 
@@ -130,8 +128,6 @@ class MarketSaleRollBackTest extends \catalog\CatalogFixtureTest {
 	/** Le marché que la page a chargé vend encore, celui de la base est clos : seule la lecture verrouillante le dit. */
 	public function testOnlineSaleOnAMarketClosedMeanwhileIsRefused(): void {
 
-		$written = $this->countWritten();
-
 		$eSaleMarket = $this->createMarket(['preparationStatus' => Sale::SELLING]);
 
 		// Sans le Lib : `MarketLib::close()` clôt le marché en entier, quand le cas ne veut que la ligne que la
@@ -139,6 +135,8 @@ class MarketSaleRollBackTest extends \catalog\CatalogFixtureTest {
 		Sale::model()->update(new Sale(['id' => $eSaleMarket['id']]), ['preparationStatus' => Sale::DELIVERED]);
 
 		$this->assertTrue($eSaleMarket->isMarketSelling(), 'l\'élément de la page croit le marché ouvert');
+
+		$written = $this->countWritten();
 
 		$fw = new \FailWatch();
 
@@ -179,7 +177,7 @@ class MarketSaleRollBackTest extends \catalog\CatalogFixtureTest {
 		$this->assertTrue(str_contains($traces[0], '#'.$eSaleMarket['id'].' '), $traces[0]);
 		$this->assertEquals(1, preg_match('/sur une erreur [A-Za-z\\\\]+ en \\/.+\\.php:[0-9]+ : /', $traces[0]), 'la trace dit la classe de l\'exception, son fichier et sa ligne : '.$traces[0]);
 		$this->assertTrue(str_contains($traces[1], '#'.($eSaleMarket['id'] + 1).' '), $traces[1]);
-		$this->assertFalse(Sale::model()->inTransaction(), 'plus rien n\'est ouvert pour le marché suivant');
+		$this->assertFalse(Sale::model()->inCallerTransaction(), 'plus rien n\'est ouvert pour le marché suivant');
 
 	}
 

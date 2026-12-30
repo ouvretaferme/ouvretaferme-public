@@ -19,3 +19,9 @@ Coriandre montée en fleur, les feuilles larges encore présentes au pied. Calé
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#3f9a3a` les feuilles du pied et les tiges · `#62b548` les jeunes feuilles · `#f6f4e8` les ombelles.
+
+## Reprise du 2026-12-21
+- Lu avant par les juges : ammi, ombellifère. Cause : les ombelles blanches larges et plates faisaient un ammi.
+- Trait qui lève la confusion : la masse est la botte de feuilles en éventail lobé ; trois ombelles menues et ajourées.
+- Hauteur et emprise du module inchangées ; triangles 117 avant, maximum 175.
+- Source : port de l'espèce tel que les fiches botaniques le décrivent, sans photo mesurée.

@@ -23,16 +23,16 @@ class OperatorDebitLib {
 	 * Au plan agricole, 6616 porte les dettes rattachées à des participations et 6617 les crédits
 	 * fournisseurs, qui ne sont pas des prêts.
 	 * Au plan général, 6612 porte la fiducie et 6617 les obligations cautionnées, un crédit de paiement
-	 * de l'impôt ; 6615 (comptes courants) n'est, chez une entreprise individuelle sans associé, qu'un
-	 * découvert ou un dépôt reçu, et 6616 mêle aux agios l'escompte, que le § 10 écarte mais qu'aucun
-	 * compte ne permet d'en séparer : la ligne le dit et reste surchargeable. Les sous-comptes 66117
-	 * (participations) et 66181 (dettes commerciales) sortent pour la même raison que 6616 et 6617 au
-	 * plan agricole.
+	 * de l'impôt, et 6616 mêle aux agios l'escompte, que le § 10 écarte mais qu'aucun compte ne permet
+	 * d'en séparer : la ligne le dit et reste surchargeable. Les sous-comptes 66117 (participations) et
+	 * 66181 (dettes commerciales) sortent pour la même raison que 6616 et 6617 au plan agricole.
+	 * Dans les deux plans, 6615 (comptes courants) n'est, chez une entreprise individuelle sans associé,
+	 * qu'un découvert ou un dépôt reçu.
 	 * Dans les deux plans, une charge d'intérêts passée au 661 sans subdivision, ou à un 6610 que la
 	 * structure a ouvert, est une charge d'intérêts au sens du § 10. La racine 6610 couvre les deux,
 	 * le numéro écrit du 661 nu étant 66100000.
 	 */
-	const CHARGE_CLASSES_AGRICULTURAL_PLAN = ['6610', '6611', '6612', '6613', '6614', '6618'];
+	const CHARGE_CLASSES_AGRICULTURAL_PLAN = ['6610', '6611', '6612', '6613', '6614', '6615', '6618'];
 	const CHARGE_CLASSES_GENERAL_PLAN = ['6610', '6611', '6615', '6616', '6618'];
 	const CHARGE_EXCLUDED_GENERAL_PLAN = ['66117', '66181'];
 	const CHARGE_DISCOUNT_GENERAL_PLAN = '6616';
@@ -186,7 +186,7 @@ class OperatorDebitLib {
 			self::LOAN_CLASSES
 		), self::LOAN_EXCLUDED);
 
-		$amount = new \Sql('SUM(IF(m1.type = '.\journal\Operation::model()->format(\journal\Operation::CREDIT).', m1.amount, -m1.amount))', 'float');
+		$amount = self::getAmountSql();
 
 		$opening = \journal\OperationLib::applyOpening(
 			\journal\Operation::model()
@@ -256,36 +256,108 @@ class OperatorDebitLib {
 	 */
 	private static function getOpeningWithdrawals(\financialYear\FinancialYear $eFinancialYear, array $movements): array {
 
-		$openingDebit = max(0.0, -$movements['opening']['operator']);
+		$openings = [$movements['opening']['operator']];
+		$financialYears = [$eFinancialYear];
 
-		$eFinancialYearPrevious = \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
+		// Un exercice sans débit d'ouverture n'a aucune part à reprendre, connue ou non : ceux d'avant n'y changent rien
+		if($openings[0] < 0.0) {
 
-		if($eFinancialYearPrevious->empty()) {
-			return [
-				'value' => 0.0,
-				'isOpeningUnknown' => ($openingDebit > 0),
-				'eFinancialYearUnknown' => ($openingDebit > 0) ? $eFinancialYear : new \financialYear\FinancialYear(),
-			];
+			foreach(\financialYear\FinancialYearLib::getPreviousContiguous($eFinancialYear, fn() => TRUE) as $eFinancialYearPrevious) {
+
+				$opening = self::getOperatorOpening($eFinancialYearPrevious);
+
+				$openings[] = $opening;
+				$financialYears[] = $eFinancialYearPrevious;
+
+				if($opening >= 0.0) {
+					break;
+				}
+
+			}
+
 		}
 
-		$movementsPrevious = self::getMovements($eFinancialYearPrevious);
-		$withdrawalsPrevious = -array_sum(array_column($movementsPrevious['days'], 'operator'));
-		$openingWithdrawalsPrevious = self::getOpeningWithdrawals($eFinancialYearPrevious, $movementsPrevious);
-		$known = max(0.0, $openingWithdrawalsPrevious['value'] + $withdrawalsPrevious);
+		$totals = self::getOperatorTotals(new \Collection(array_slice($financialYears, 1)));
 
-		// La part comptée à 0 ne fait que relever ce qui est connu : elle ne change plus rien dès
-		// que ce qui est connu couvre le débit d'ouverture
-		$isOpeningUnknown = (
-			$openingWithdrawalsPrevious['isOpeningUnknown'] and
-			round($openingDebit - $known, 2) > 0.0
-		);
+		$value = 0.0;
+		$eFinancialYearUnknown = new \financialYear\FinancialYear();
+
+		foreach(array_reverse($financialYears, TRUE) as $position => $eFinancialYearCurrent) {
+
+			$openingDebit = max(0.0, -$openings[$position]);
+
+			// Le plus ancien exercice lu : le premier tenu, ou un exercice sans débit d'ouverture
+			if($position === array_key_last($financialYears)) {
+
+				if($openingDebit > 0.0) {
+					$eFinancialYearUnknown = $eFinancialYearCurrent;
+				}
+
+				continue;
+
+			}
+
+			$withdrawalsPrevious = $openings[$position + 1] - ($totals[$financialYears[$position + 1]['id']] ?? 0.0);
+			$known = max(0.0, $value + $withdrawalsPrevious);
+
+			// La part comptée à 0 ne fait que relever ce qui est connu : elle ne change plus rien dès
+			// que ce qui est connu couvre le débit d'ouverture
+			if(round($openingDebit - $known, 2) <= 0.0) {
+				$eFinancialYearUnknown = new \financialYear\FinancialYear();
+			}
+
+			$value = round(min($openingDebit, $known), 2);
+
+		}
 
 		return [
-			'value' => round(min($openingDebit, $known), 2),
-			'isOpeningUnknown' => $isOpeningUnknown,
-			'eFinancialYearUnknown' => $isOpeningUnknown ? $openingWithdrawalsPrevious['eFinancialYearUnknown'] : new \financialYear\FinancialYear(),
+			'value' => $value,
+			'isOpeningUnknown' => $eFinancialYearUnknown->notEmpty(),
+			'eFinancialYearUnknown' => $eFinancialYearUnknown,
 		];
 
+	}
+
+	/**
+	 * Le solde d'ouverture du compte de l'exploitant, crédit positif, au sens de getMovements().
+	 */
+	private static function getOperatorOpening(\financialYear\FinancialYear $eFinancialYear): float {
+
+		return \journal\OperationLib::applyOpening(
+			\journal\Operation::model()
+				->whereFinancialYear($eFinancialYear)
+				->where(self::getOperatorSql()),
+			$eFinancialYear
+		)
+			->getValue(self::getAmountSql()) ?? 0.0;
+
+	}
+
+	/**
+	 * La somme des écritures du compte de l'exploitant, ouverture comprise, crédit positif, par exercice.
+	 */
+	private static function getOperatorTotals(\Collection $cFinancialYear): array {
+
+		if($cFinancialYear->empty()) {
+			return [];
+		}
+
+		return \journal\Operation::model()
+			->select(['financialYear', 'amount' => self::getAmountSql()])
+			->whereFinancialYear('IN', $cFinancialYear)
+			->where(self::getOperatorSql())
+			->group('financialYear')
+			->getCollection()
+			->getColumn('amount', 'financialYear');
+
+	}
+
+	private static function getOperatorSql(): string {
+		return self::getAccountsSql([(string)\account\AccountSetting::CAPITAL_CLASS, (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS], []);
+	}
+
+	private static function getAmountSql(): \Sql {
+		return new \Sql('SUM(IF(m1.type = '.\journal\Operation::model()->format(\journal\Operation::CREDIT).', m1.amount, -m1.amount))', 'float');
 	}
 
 	/**

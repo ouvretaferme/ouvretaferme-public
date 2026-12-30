@@ -29,6 +29,15 @@ class UnbalancedAttachTest extends \bank\BankFixtureTest {
 	/** Un mot de la ligne de capital des à-nouveaux de F5, indexé : le décor l'a écrit hors de toute transaction. */
 	private const SEARCH_RETAINED = 'Capital';
 
+	/** Les à-nouveaux que la recherche lit sont dans l'exercice 2026 de F5. */
+	public function setUp(): void {
+
+		parent::setUp();
+
+		$this->setClock('2026-12-20 10:00:00');
+
+	}
+
 	private function requireAttachDecor(): bool {
 
 		return (
@@ -68,7 +77,10 @@ class UnbalancedAttachTest extends \bank\BankFixtureTest {
 				$this->assertRefused($label.', groupe équilibré', 'attach.unbalanced', [-21.37], $cOperationBalanced);
 			}
 
-			$this->assertAttached($label.', charge rattachée à son montant', [-100.0], $this->createCharge(100.0));
+			$cOperationCharge = $this->createCharge(100.0);
+
+			$this->assertEquals($hasVat ? 20.0 : 0.0, $cOperationCharge->first()['vatRate'], $label.', la charge postée à 20 % ne garde son taux que chez une assujettie');
+			$this->assertAttached($label.', charge rattachée à son montant', [-100.0], $cOperationCharge);
 			$this->assertAttached($label.', charge rattachée à un premier prélèvement, l\'écart se réduit', [-60.0], $this->createCharge(100.0));
 			$this->assertAttached($label.', charge rattachée à deux prélèvements d\'un geste', [-120.0, -80.0], $this->createCharge(200.0));
 
@@ -399,6 +411,7 @@ class UnbalancedAttachTest extends \bank\BankFixtureTest {
 				'description' => 'Groupe posé avant le rattachement (test)',
 				'type' => $type,
 				'amount' => $amount,
+				'vatRate' => ($class === self::ACCOUNT_CHARGE) ? 20.0 : 0.0,
 			]);
 
 		}
@@ -425,23 +438,7 @@ class UnbalancedAttachTest extends \bank\BankFixtureTest {
 
 	private function setRegime(\financialYear\FinancialYear $eFinancialYear, string $accountingMode, bool $hasVat): void {
 
-		// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		// Sans build() : le cas pose le régime d'un exercice qui a déjà des écritures, ce que l'écran refuserait
-		\financialYear\FinancialYear::model()
-			->whereId($eFinancialYear['id'])
-			->update([
-				'accountingMode' => $accountingMode,
-				'accountingType' => \financialYear\FinancialYear::CASH,
-			]);
-
-		$eFinancialYear['accountingMode'] = $accountingMode;
-		$eFinancialYear['accountingType'] = \financialYear\FinancialYear::CASH;
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+		$this->applyRegime($eFinancialYear, $accountingMode, $hasVat, \financialYear\FinancialYear::CASH);
 		\account\AccountLib::emptyCache($this->eStructure, $eFinancialYear);
 
 	}

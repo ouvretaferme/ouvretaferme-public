@@ -776,15 +776,15 @@ class CompositionSpeciesAddTest extends \dev\TransactionTest {
 		$this->assertEquals([2.5, TRUE], [$eCompositionSpeciesBareAfter['price'], $eCompositionSpeciesBareAfter['unit']->empty()], 'l\'espèce nue garde son prix et son unité');
 		$this->assertEquals([$plantsBefore, $speciesBefore + 1], [$countPlants(), $countSpecies()], 'une espèce du plan de plus, et aucune espèce de la structure');
 
-		// Le « + » du rang ajoute une variante à une espèce nue, jamais une variante à une variante.
+		// Le rang propose une variante à une espèce nue, au bureau, dans son menu et au glissé, jamais à une variante.
 		$this->runAsManager($eStructure, function() use($eStructure, $eCompositionSpeciesBare, $eCompositionSpeciesVariant) {
 
 			$html = new CompositionUi()->getSpecies(CompositionPlanLib::getForScreen($eStructure, NULL, tab: CompositionPlan::TAB_SPECIES));
 
 			$this->assertEquals(
-				[1, 0],
+				[3, 0],
 				[substr_count($html, 'species='.$eCompositionSpeciesBare['id'].'"'), substr_count($html, 'species='.$eCompositionSpeciesVariant['id'].'"')],
-				'l\'onglet porte le « + » sur le rang de l\'espèce, pas sur celui de sa variante'
+				'l\'onglet propose une variante sur le rang de l\'espèce, pas sur celui de sa variante'
 			);
 
 			// Un lien « + » qui ne désigne plus une espèce nue en activité (une variante, une espèce

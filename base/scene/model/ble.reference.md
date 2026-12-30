@@ -28,7 +28,7 @@ Blé tendre (*Triticum aestivum*, Poacées), semé dense en plein champ. Le mod�
 ## Couleurs (quatre au plus)
 - Clair : `#e3cc85`, paille, les chaumes.
 - Moyen : `#dba63a`, doré, le haut des épis.
-- Sombre : `#b57f24`, ambre, le bas des épis : c'est sur l'épi que porte le plus fort contraste, saturé contre la paille pâle.
+- Sombre : `#c48d2c`, ambre, le bas des épis : c'est sur l'épi que porte le plus fort contraste, saturé contre la paille pâle.
 - Accent : `#b9a468`, paille terne, les feuilles sèches.
 
 ## Contraintes du chantier
@@ -39,3 +39,10 @@ Blé tendre (*Triticum aestivum*, Poacées), semé dense en plein champ. Le mod�
 ## Jugement à l'aveugle (lot 55, t5)
 
 3/3. Blé pour les trois juges, hésitants entre blé et orge : épi doré dressé sans barbes. Épis trapus, paille qui se fond dans le sol clair sur le rang.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les épis portent des barbes et sont courts et renflés : deux juges sur trois ont lu orge.
+- Trait retenu : cinq épis dressés, longs, à section carrée, faits d'épillets imbriqués sur quatre rangs, sans aucune barbe.
+- Couleurs : le sombre de l'épi `#b57f24` devient `#c48d2c`, moins brun au rang.
+- Triangles 115 avant, 113 après, maximum 172.
+- Source : cette fiche, aucune photo mesurée.

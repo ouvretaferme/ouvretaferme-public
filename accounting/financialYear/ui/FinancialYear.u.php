@@ -41,9 +41,13 @@ class FinancialYearUi {
 
 			'unbalancedOperations' => $isOk
 				? ($check['countFecImport'] > 0
-					? p("{value} écriture déséquilibrée reprise de votre FEC ne bloque pas la clôture", "Les {value} écritures déséquilibrées reprises de votre FEC ne bloquent pas la clôture", $check['countFecImport'])
+					? ($eFinancialYear->acceptReClose()
+						? p("{value} écriture déséquilibrée reprise de votre FEC ne bloque pas la refermeture", "Les {value} écritures déséquilibrées reprises de votre FEC ne bloquent pas la refermeture", $check['countFecImport'])
+						: p("{value} écriture déséquilibrée reprise de votre FEC ne bloque pas la clôture", "Les {value} écritures déséquilibrées reprises de votre FEC ne bloquent pas la clôture", $check['countFecImport']))
 					: s("Tous vos groupes d'écritures sont équilibrés"))
-				: p("Corriger {value} groupe d'écritures déséquilibré", "Corriger {value} groupes d'écritures déséquilibrés", $check['count']),
+				: ($check['status'] === \financialYear\ClosingLib::STATUS_WATCH
+					? p("Vérifier {value} groupe d'écritures déséquilibré que vous ne pouvez plus modifier", "Vérifier {value} groupes d'écritures déséquilibrés que vous ne pouvez plus modifier", $check['count'])
+					: p("Corriger {value} groupe d'écritures déséquilibré", "Corriger {value} groupes d'écritures déséquilibrés", $check['count'])),
 
 			'vatRate' => $isOk
 				? s("Tous les taux de TVA sont dans les limites de la grille")
@@ -63,9 +67,19 @@ class FinancialYearUi {
 
 			'cashInactive' => p("Un cahier de caisse désactivé contient des opérations validées qui ne sont pas reprises en comptabilité", "{value} cahiers de caisse désactivés contiennent des opérations validées qui ne sont pas reprises en comptabilité", $check['cCashInactive']->count()),
 
+			'takeoverImport' => self::getTakeoverImportTitle($check),
+
+			'takeoverPayment' => p("Supprimer puis réimporter le règlement d'une facture", "Supprimer puis réimporter les règlements de {value} factures", $check['count']),
+
+			'accrualTakeover' => p("Reprendre la créance d'une facture", "Reprendre les créances de {value} factures", $check['count']),
+
+			'takeoverFrozen' => p("Vérifier le montant des ventes d'une facture", "Vérifier le montant des ventes de {value} factures", $check['count']),
+
 			'accrualImport' => $isOk
 				? s("Toutes les factures et les ventes de l'exercice sont importées")
 				: self::getAccrualImportTitle($check),
+
+			'paymentEntered' => p("Vérifier {value} règlement d'une opération déjà en comptabilité", "Vérifier {value} règlements d'opérations déjà en comptabilité", $check['count']),
 
 			'cashHigh' => $isOk
 				? s("Votre solde de caisse reste sous {amount} ou sous {rate} % de vos ventes", ['amount' => \util\TextUi::money(\financialYear\ClosingLib::CASH_HIGH_AMOUNT, precision: 0), 'rate' => \financialYear\ClosingLib::CASH_HIGH_RATE * 100])
@@ -131,6 +145,8 @@ class FinancialYearUi {
 			// différents sur le même compte, d'où deux libellés sous la même clé.
 			'membersAccount' => self::getMembersAccountCheckTitle($check, $isOk),
 
+			'endowmentAccount' => s("Vérifier le solde du compte {value}", \account\AccountSetting::OWNER_S_ACCOUNT_CLASS),
+
 			'abnormalBalance' => $isOk
 				? s("Vos comptes fournisseurs et clients sont dans le bon sens")
 				: self::getAbnormalBalanceCheckTitle($check),
@@ -147,11 +163,22 @@ class FinancialYearUi {
 
 			'overdueThirdParty' => p("Examiner un tiers dont une somme reste due depuis plus de {days} jours", "Examiner {value} tiers dont une somme reste due depuis plus de {days} jours", count($check['overdueThirdParties']), ['days' => $check['overdueDays']]),
 
+			'previousThirdParty' => p("Examiner une somme encore due depuis un exercice précédent", "Examiner {value} sommes encore dues depuis un exercice précédent", count($check['previousThirdParties'])),
+
+			'saleEntered' => p("Vérifier une vente peut-être en double", "Vérifier {value} ventes peut-être en double", count($check['salesEntered'])),
+
 			'missingAsset' => p("Rattacher {value} écriture à une fiche d'immobilisation", "Rattacher {value} écritures à une fiche d'immobilisation", $check['cOperation']->count()),
 
-			'manualAmortization' => p("{value} dotation aux amortissements saisie manuellement, à supprimer", "{value} dotations aux amortissements saisies manuellement, à supprimer", $check['cOperation']->count()),
+			// Une refermeture n'écrit aucune dotation (`ClosingLib::reclose()`) : celle qui est saisie peut être la seule
+			'manualAmortization' => $eFinancialYear->acceptReClose()
+				? p("Vérifier {value} dotation aux amortissements saisie manuellement", "Vérifier {value} dotations aux amortissements saisies manuellement", $check['cOperation']->count())
+				: p("{value} dotation aux amortissements saisie manuellement, à annuler", "{value} dotations aux amortissements saisies manuellement, à annuler", $check['cOperation']->count()),
 
-			'manualDepreciation' => p("{value} dépréciation saisie manuellement, à supprimer", "{value} dépréciations saisies manuellement, à supprimer", $check['cOperation']->count()),
+			'manualDepreciation' => ($check['isDuplicate'] and $eFinancialYear->acceptReClose() === FALSE)
+				? p("{value} dépréciation saisie manuellement, à annuler", "{value} dépréciations saisies manuellement, à annuler", $check['cOperation']->count())
+				: ($check['isImported']
+					? p("Vérifier {value} dépréciation enregistrée sans fiche d'immobilisation", "Vérifier {value} dépréciations enregistrées sans fiche d'immobilisation", $check['cOperation']->count())
+					: p("Vérifier {value} dépréciation saisie sans fiche d'immobilisation", "Vérifier {value} dépréciations saisies sans fiche d'immobilisation", $check['cOperation']->count())),
 
 			'assetBrut' => $isOk
 				? s("Le registre des immobilisations concorde avec la comptabilité")
@@ -188,6 +215,8 @@ class FinancialYearUi {
 			'excessMissing' => p("Constater {amount} d'amortissement dérogatoire sur {value} immobilisation", "Constater {amount} d'amortissement dérogatoire sur {value} immobilisations", $check['cAssetExcessMissing']->count(), ['amount' => \util\TextUi::money($check['amount'])]),
 
 			'assetStarted' => p("{value} fiche entrée sans son historique d'amortissement", "{value} fiches entrées sans leur historique d'amortissement", $check['cAssetStarted']->count()),
+
+			'assetAddedLater' => p("Dissocier {value} écriture rattachée trop tôt à sa fiche", "Dissocier {value} écritures rattachées trop tôt à leur fiche", $check['cOperationAssetLater']->count()),
 
 			'deposit' => s("Comparer vos dépôts de garantie à vos justificatifs"),
 
@@ -269,6 +298,17 @@ class FinancialYearUi {
 		return $isOk
 			? s("Compte de l'exploitant {value} soldé", \account\AccountSetting::OWNER_S_ACCOUNT_CLASS)
 			: s("Solder le compte de l'exploitant {value}", \account\AccountSetting::OWNER_S_ACCOUNT_CLASS);
+
+	}
+
+	// L'import ne prend pas une facture que la plateforme n'a pas rendue : elle n'est comptée que quand il ne reste qu'à attendre
+	private static function getTakeoverImportTitle(array $check): string {
+
+		$countImport = $check['cDocumentTakeover']->find(fn($eDocument) => $eDocument['takeover']['isAwaited'] === FALSE)->count();
+
+		return ($countImport > 0)
+			? p("Importer la reprise des acomptes d'une facture", "Importer la reprise des acomptes de {value} factures", $countImport)
+			: p("Attendre le retour d'une facture envoyée à la plateforme agréée", "Attendre le retour de {value} factures envoyées à la plateforme agréée", $check['count']);
 
 	}
 
@@ -378,7 +418,7 @@ class FinancialYearUi {
 			return self::getCashReceiptsCheckDetail($check, $eFinancialYear);
 		}
 
-		// Les deux phrases du point hiddenAsset restent entières pour la traduction et partagent leurs arguments.
+		// Les deux explications du point hiddenAsset restent entières pour la traduction et partagent leurs arguments.
 		$argumentsHiddenAsset = [
 			'link' => '<a href="'.\learning\HelpArticleUi::urlArticle('asset/vocabulaire-des-immobilisations', 'asset-wording-asset-or-charge').'" target="_blank">',
 			'value' => \util\TextUi::money(\account\AccountSetting::ASSET_THRESHOLD, precision: 0),
@@ -393,14 +433,14 @@ class FinancialYearUi {
 				? s("Une écriture sans pièce comptable ni justificatif ne bloque pas la clôture. Pour les prochaines, activez « Pièce comptable automatique » sur vos <link>journaux</link>. Un numéro de pièce est alors proposé à chaque saisie.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/journal/journalCode').'">'])
 				: s("Une écriture sans numéro de pièce ne bloque pas la clôture. Pour les prochaines, activez « Pièce comptable automatique » sur vos <link>journaux</link>. Un numéro de pièce est alors proposé à chaque saisie.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/journal/journalCode').'">'])),
 
-			'unbalancedOperations' => self::getUnbalancedOperationsDetail($check, $isOk),
+			'unbalancedOperations' => self::getUnbalancedOperationsDetail($check, $eFinancialYear),
 
-			'vatRate' => $isOk ? NULL : s("Une vente se fait à l'un des taux en vigueur, {rates}, ou sans TVA quand elle en est exonérée. Une vente à un autre taux ouvre sa propre ligne dans la déclaration de TVA. Un achat dont la TVA n'est déduite qu'en partie peut porter un taux plus bas que celui de sa facture, jamais plus haut que {max}.", [
+			'vatRate' => $isOk ? NULL : s("Une vente est soumise à l'un des taux en vigueur, {rates}, sauf si elle est exonérée de TVA. Une vente à un autre taux figure sur une ligne à part dans la déclaration de TVA. Un achat dont la TVA n'est déduite qu'en partie peut avoir un taux plus bas que celui de sa facture, jamais plus haut que {max}.", [
 				'rates' => self::getVatRateList($check['vatRates']),
 				'max' => s("{value} %", \util\TextUi::number($check['vatRateMax'], NULL)),
 			]),
 
-			'vatFuel' => s("La TVA du gazole et de l'essence ne se déduit qu'à 80 % pour un véhicule conçu pour transporter des personnes ou à usage mixte, comme une voiture ou un pick-up à double cabine. Celle du carburant d'un tracteur, d'un engin ou d'un utilitaire à une seule rangée de sièges se déduit en entier (<link>en savoir plus</link>).", [
+			'vatFuel' => s("La TVA du gazole et de l'essence n'est déductible qu'à 80 % pour un véhicule conçu pour transporter des personnes ou à usage mixte, comme une voiture ou un pick-up à double cabine. Celle du carburant d'un tracteur, d'un engin ou d'un utilitaire à une seule rangée de sièges est déductible en entier (<link>en savoir plus</link>).", [
 				'link' => '<a href="'.\learning\HelpArticleUi::urlArticle('how-to/comment-comptabiliser-la-tva-pour-le-carburant-des-vehicules-et-des-machines', 'vat-cars-which').'" target="_blank">',
 			]),
 
@@ -412,18 +452,35 @@ class FinancialYearUi {
 
 			\financialYear\ClosingSelfConsumptionLib::CHECK => ClosingSelfConsumptionUi::getIntro($eFinancialYear, $check['selfConsumption']),
 
-			\financialYear\ReconciliationLib::CHECK_PRIVATE_SHARE => s("Certaines charges servent à la fois l'exploitation et la vie privée, comme le carburant, l'électricité, le téléphone ou une assurance. La part privée n'est pas une charge de l'exploitation, et sa TVA ne se déduit pas.").($isOk ? '' : ' '.s("Si vous sortez déjà la part privée à chaque saisie, ne saisissez rien ici et cliquez sur « J'ai vérifié ».")),
+			\financialYear\ReconciliationLib::CHECK_PRIVATE_SHARE => s("Certaines charges servent à la fois l'exploitation et la vie privée, comme le carburant, l'électricité, le téléphone ou une assurance. La part privée n'est pas une charge de l'exploitation, et sa TVA n'est pas déductible.").($isOk ? '' : ' '.s("Si vous sortez déjà la part privée à chaque saisie, ne saisissez rien ici et cliquez sur « J'ai vérifié ».")),
 
-			'loanDebit' => $isOk ? NULL : s("Sur un compte d'emprunt, les remboursements ne peuvent pas dépasser la somme empruntée. Sinon, le bilan affiche une dette en dessous de zéro. L'onglet <link>« Comparer à vos documents »</link> de la clôture explique quoi corriger.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/financialYear/:close').'&id='.$eFinancialYear['id'].'&tab='.self::getPhaseTab(ClosingLib::PHASE_RECONCILIATION).'">']),
+			'loanDebit' => $isOk ? NULL : s("Sur un compte d'emprunt, les remboursements ne peuvent pas dépasser la somme empruntée. Sinon, le bilan affiche une dette en dessous de zéro. Pour savoir quoi corriger, ouvrez l'onglet <link>« Comparer à vos documents »</link> de la clôture.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/financialYear/:close').'&id='.$eFinancialYear['id'].'&tab='.self::getPhaseTab(ClosingLib::PHASE_RECONCILIATION).'">']),
 
 			// Le comptage a maintenant son propre bloc, sous le tableau, avec le montant à retrouver :
 			// le répéter ici en une phrase abstraite ne servait que la ligne qui ne l'avait pas.
 			'cash' => $isOk ? NULL : s("Sans cela, ces opérations n'auront jamais d'écriture et l'exercice clos ne pourra plus les recevoir."),
 
+			'takeoverImport' => $eFinancialYear->acceptReClose()
+				? p("Après la refermeture, vous ne pourrez plus importer la reprise des acomptes de cette facture.", "Après la refermeture, vous ne pourrez plus importer la reprise des acomptes de ces factures.", $check['count'])
+				: p("Après la clôture, vous ne pourrez plus importer la reprise des acomptes de cette facture.", "Après la clôture, vous ne pourrez plus importer la reprise des acomptes de ces factures.", $check['count']),
+
+			// Sur un exercice rouvert, « la clôture » dirait aussi le geste déjà fait : la phrase nomme l'exercice du règlement
+			'takeoverPayment' => $eFinancialYear->acceptReClose()
+				? p("Vous avez importé les acomptes de cette facture avec un règlement de l'exercice suivant. Ils doivent l'être à la date de la facture.", "Vous avez importé les acomptes de ces factures avec des règlements de l'exercice suivant. Ils doivent l'être à la date de chaque facture.", $check['count'])
+				: p("Vous avez importé les acomptes de cette facture à la date d'un règlement qui suit la clôture. Ils doivent l'être à la date de la facture.", "Vous avez importé les acomptes de ces factures à la date de règlements qui suivent la clôture. Ils doivent l'être à la date de chaque facture.", $check['count']),
+
+			// D'autres points peuvent bloquer : la phrase ne parle que de celui-ci
+			'takeoverFrozen' => p("Vous ne pouvez plus supprimer les écritures de cette facture, validées ou déclarées en TVA.", "Vous ne pouvez plus supprimer les écritures de ces factures, validées ou déclarées en TVA.", $check['count']).' '.($eFinancialYear->acceptReClose()
+				? s("Ce point n'empêche pas de refermer l'exercice.")
+				: s("Ce point n'empêche pas de clôturer l'exercice.")),
+
 			'accrualImport' => $isOk ? NULL : implode(' ', array_filter([
 				$check['countDocument'] > 0 ? p("Si l'exercice est clôturé sans elle, cette facture ou cette vente n'entrera jamais en comptabilité.", "Si l'exercice est clôturé sans elles, ces factures et ces ventes n'entreront jamais en comptabilité.", $check['countDocument']).' '.p("Si vous l'avez déjà saisie à la main, ne l'importez pas et cliquez sur « J'ai vérifié ».", "Si vous les avez déjà saisies à la main, ne les importez pas et cliquez sur « J'ai vérifié ».", $check['countDocument']) : NULL,
 				$check['countPassWallet'] > 0 ? s("Après la clôture, vous ne pourrez plus importer les règlements par la cagnotte de cet exercice.") : NULL,
 			])),
+
+			// La liste dit ce qui se vérifie sur chaque règlement
+			'paymentEntered' => NULL,
 
 			// Le geste qui écarte une opération reste dans le menu de sa ligne, et la phrase ne le nomme
 			// pas : proposé ici, il deviendrait la façon la plus courte de lever le blocage.
@@ -459,37 +516,42 @@ class FinancialYearUi {
 			// Sans cette phrase, l'utilisateur ouvre l'écriture et n'y trouve rien.
 			// Le seuil se compare au montant de la ligne de charge, que la TVA y soit ou non : la phrase dit
 			// ce que la liste compte, hors taxes chez un redevable, TVA comprise chez les autres.
-			'hiddenAsset' => $isOk ? NULL : ($check['hasVat']
-				? s("Un bien que vous utiliserez plusieurs années, comme un outil, une machine ou un aménagement, est une immobilisation, sauf s'il coûte peu (<link>en savoir plus</link>). Voici vos achats d'au moins {value} hors taxes en petit équipement (n°{equipment}), en fournitures administratives (n°{office}) et en entretien et réparations (n°{repair}). Si l'un d'eux est une immobilisation, ouvrez son écriture, passez-la sur un compte d'immobilisation, puis créez sa fiche depuis l'écriture.", $argumentsHiddenAsset)
-				: s("Un bien que vous utiliserez plusieurs années, comme un outil, une machine ou un aménagement, est une immobilisation, sauf s'il coûte peu (<link>en savoir plus</link>). Voici vos achats d'au moins {value} TVA comprise en petit équipement (n°{equipment}), en fournitures administratives (n°{office}) et en entretien et réparations (n°{repair}). Si l'un d'eux est une immobilisation, ouvrez son écriture, passez-la sur un compte d'immobilisation, puis créez sa fiche depuis l'écriture.", $argumentsHiddenAsset)),
+			'hiddenAsset' => $isOk ? NULL : (($check['hasVat']
+				? s("Un bien que vous utiliserez plusieurs années, comme un outil, une machine ou un aménagement, est une immobilisation, sauf s'il coûte peu (<link>en savoir plus</link>). Voici vos achats d'au moins {value} hors taxes en petit équipement (n°{equipment}), en fournitures administratives (n°{office}) et en entretien et réparations (n°{repair}).", $argumentsHiddenAsset)
+				: s("Un bien que vous utiliserez plusieurs années, comme un outil, une machine ou un aménagement, est une immobilisation, sauf s'il coûte peu (<link>en savoir plus</link>). Voici vos achats d'au moins {value} TVA comprise en petit équipement (n°{equipment}), en fournitures administratives (n°{office}) et en entretien et réparations (n°{repair}).", $argumentsHiddenAsset)).self::getHiddenAssetGesture($eFinancialYear, $check)),
 
-			'vat' => s("Après chaque déclaration, la TVA déductible {deductible} et la TVA collectée {collected} se virent en TVA à décaisser {debit} ou en crédit à reporter {credit}. Un solde qui reste sur {deductible} ou {collected} au dernier jour de l'exercice signale une période déclarée mais pas encore comptabilisée.", [
+			'vat' => s("Après chaque déclaration, la TVA déductible {deductible} et la TVA collectée {collected} sont virées en TVA à décaisser {debit} ou en crédit à reporter {credit}.", [
 				'deductible' => \account\AccountSetting::VAT_BUY_CLASS_PREFIX,
 				'collected' => \account\AccountSetting::VAT_SELL_CLASS_PREFIX,
 				'debit' => \account\AccountSetting::VAT_DEBIT_CLASS,
 				'credit' => \account\AccountSetting::VAT_CREDIT_CLASS,
-			]),
+			]).($check['isLiquidatedAfter'] ? '' : ' '.s("Un solde qui reste sur {deductible} ou {collected} au dernier jour de l'exercice signale une période déclarée mais pas encore comptabilisée.", [
+				'deductible' => \account\AccountSetting::VAT_BUY_CLASS_PREFIX,
+				'collected' => \account\AccountSetting::VAT_SELL_CLASS_PREFIX,
+			])),
 
 			'accrual' => $eFinancialYear->isCashAccounting()
-				? s("En trésorerie, une vente ou un achat de {year} n'entre dans vos comptes qu'à son règlement. Ce qui restait dû au {date} se constate ici pour figurer à votre bilan.", ['year' => self::getYear($eFinancialYear), 'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)])
+				? s("En trésorerie, une vente ou un achat de {year} n'entre dans vos comptes qu'à son règlement. Constatez ce qui restait dû au {date} pour qu'il figure à votre bilan.", ['year' => self::getYear($eFinancialYear), 'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)])
 				: s("Les FNP sont des charges dont la facture n'est pas encore arrivée, les FAE des produits que vous n'avez pas encore facturés."),
 
 			'vatUnpaidDeducted' => $isOk ? NULL : self::getVatUnpaidDeductedDetail($check, $eFinancialYear),
 
 			'deferral' => $eFinancialYear->isCashAccounting()
-				? s("En trésorerie, un abonnement entre dans vos comptes à mesure que ses règlements sont importés. La part de leur produit qui dépasse celui des livraisons faites au {date}, jusqu'à la valeur des livraisons qui restent à faire, revient à l'exercice suivant. Elle sort du résultat de {year} et entre dans celui de l'exercice suivant, à son ouverture.", ['year' => self::getYear($eFinancialYear), 'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)])
+				? s("En trésorerie, un abonnement entre dans vos comptes à mesure que ses règlements sont importés. La part réglée pour des livraisons qui restent à faire après le {date} revient à l'exercice suivant. Elle sort du résultat de {year} et entre dans celui de l'exercice suivant, à son ouverture.", ['year' => self::getYear($eFinancialYear), 'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)])
 				: s("Une charge constatée d'avance est la part d'une facture de l'exercice qui couvre l'exercice suivant. Un produit constaté d'avance est la part d'une vente de l'exercice qui revient à l'exercice suivant, parce que la livraison n'a pas encore eu lieu ou que la période vendue, un abonnement par exemple, continue après le {date}. Les deux sortent du résultat de {year} et entrent dans celui de l'exercice suivant, à son ouverture.", ['year' => self::getYear($eFinancialYear), 'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
 
 			'membersAccount' => ($check['isReclose'] ?? FALSE)
 				? ($isOk ? NULL : s("La refermeture ne crée aucune écriture : ce solde doit être traité à la main."))
-				: s("Votre structure n'étant pas une entreprise individuelle, la clôture ne virera pas ce solde au capital {capital} : la répartition sur les comptes courants d'associés {associate} est à enregistrer vous-même.", [
+				: s("Votre structure n'étant pas une entreprise individuelle, ce solde ne sera pas viré au capital {capital}. Enregistrez vous-même sa répartition sur les comptes courants d'associés {associate}.", [
 				'capital' => \account\AccountSetting::CAPITAL_CLASS,
 				'associate' => \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS,
 			]),
 
+			'endowmentAccount' => self::getEndowmentAccountDetail($check, $eFinancialYear),
+
 			'abnormalBalance' => $isOk ? NULL : (
 				$check['hasEditable']
-					? s("D'habitude, vous devez de l'argent à vos fournisseurs et vos clients vous en doivent. Sur ces comptes, c'est l'inverse. Un acompte ou un avoir peut l'expliquer. Sinon, une facture ou un paiement a souvent été enregistré deux fois, ou sur le mauvais compte. Ouvrez chaque compte pour retrouver l'écriture en cause.")
+					? s("D'habitude, vous devez de l'argent à vos fournisseurs et vos clients vous en doivent. Sur ces comptes, c'est l'inverse. Un acompte ou un avoir peut l'expliquer. Sinon, une facture ou un paiement peut avoir été enregistré deux fois, sans son tiers, ou sur le mauvais compte. Ouvrez chaque solde pour retrouver l'écriture en cause.")
 					: s("Pour vos prochaines saisies, passez chaque facture et son règlement sur le même tiers. Un acompte ou un avoir peut aussi expliquer ces soldes.")
 			),
 
@@ -511,25 +573,39 @@ class FinancialYearUi {
 				$check['hasOverdueSupplier'] ? s("Une dette ancienne a souvent été réglée sans que le règlement soit lettré.") : NULL,
 			])),
 
+			'previousThirdParty' => implode(' ', array_filter([
+				p(
+					"Si cette somme a déjà été payée et enregistrée comme une nouvelle vente ou un nouvel achat, elle est comptée deux fois.",
+					"Si une de ces sommes a déjà été payée et enregistrée comme une nouvelle vente ou un nouvel achat, elle est comptée deux fois.",
+					count($check['previousThirdParties'])
+				),
+				($eFinancialYear->acceptCheck() and self::isVerified($check) === FALSE) ? p("Si elle est encore due, cliquez sur « J'ai vérifié ».", "Si elles sont toutes encore dues, cliquez sur « J'ai vérifié ».", count($check['previousThirdParties'])) : NULL,
+			])).'</p><p>'.implode(' ', array_filter([
+				$check['hasPreviousCustomer'] ? s("Une vente qui ne sera jamais payée reste dans cette liste tant que sa perte n'est pas enregistrée.") : NULL,
+				$check['hasPreviousSupplier'] ? s("Un achat que vous n'aurez jamais à payer reste dans cette liste tant que la dette n'est pas annulée.") : NULL,
+			])),
+
 			'missingAsset' => p(
 				"La clôture n'est pas bloquée, mais les amortissements de cette immobilisation ne seront pas comptabilisés.",
 				"La clôture n'est pas bloquée, mais les amortissements de ces immobilisations ne seront pas comptabilisés.",
 				$check['cOperation']->count()
 			),
 
-			'manualAmortization' => s("Ces écritures manuelles viennent en doublon des écritures automatiques de clôture que vous pouvez consulter dans la section <i>Ce que la clôture écrira pour vous</i>. Une fois la clôture confirmée, vos comptes d'amortissement porteront deux fois la même annuité. <br /><br /><u>Comment résoudre ce problème</u> ? Supprimez les écritures en doublon avant de clôturer, puis vérifiez que chaque immobilisation a bien sa fiche, avec sa date de reprise et son montant déjà amorti si elle a commencé à s'amortir avant la reprise sur {siteName}."),
+			'manualAmortization' => $eFinancialYear->acceptReClose()
+				? implode('</p><p>', self::getRecloseManualAmortizationParagraphs($check))
+				: s("Ces écritures manuelles viennent en doublon des écritures automatiques de clôture que vous pouvez consulter dans la section <i>Ce que la clôture écrira pour vous</i>. Une fois la clôture confirmée, vos comptes d'amortissement porteront deux fois la même annuité. <br /><br /><u>Comment résoudre ce problème</u> ? Supprimez les écritures en doublon avant de clôturer, puis vérifiez que chaque immobilisation a bien sa fiche, avec sa date de reprise et son montant déjà amorti si elle a commencé à s'amortir avant la reprise sur {siteName}.").'</p><p>'.self::getManualReversal(),
 
-			'manualDepreciation' => s("Ces écritures manuelles viennent en doublon des écritures automatiques de clôture que vous pouvez consulter dans la section <i>Ce que la clôture écrira pour vous</i>. Une fois la clôture confirmée, vos comptes de dépréciation porteront deux fois le même montant. <br /><br /><u>Comment résoudre ce problème</u> ? Supprimez les écritures en doublon avant de clôturer, puis constatez la dépréciation depuis la fiche de l'immobilisation concernée, avec son motif : c'est lui qui la rend déductible, et c'est la fiche qui répercute la perte de valeur sur le plan d'amortissement."),
+			'manualDepreciation' => implode('</p><p>', $eFinancialYear->acceptReClose() ? self::getRecloseManualDepreciationParagraphs($check) : self::getManualDepreciationParagraphs($check)),
 
 			'assetInProgress' => $isOk ? NULL : s("Un bien que vous construisez ou plantez reste en cours tant qu'il n'est pas mis en service, et n'est donc pas amorti. Si l'un des biens de cette liste vous sert déjà, ouvrez sa fiche et choisissez « Mettre en service »."),
 
-			'assetBrut' => $isOk ? NULL : s("Un écart n'est pas forcément une erreur : une cession de l'exercice en creuse un jusqu'à l'export des dotations."),
-
 			'disposalProduct' => $isOk
-				? s("Chacune porte son produit au journal et sa sortie du bilan.")
-				: s("Une vente d'immobilisation s'écrit des deux côtés : le produit au journal, et la sortie du bien du bilan, qui comprend sa dotation complémentaire jusqu'au jour de la vente, le solde de ses amortissements et sa valeur nette comptable. Celles-ci n'ont qu'un seul côté, et tant que les deux ne se rejoignent pas le résultat de cession est faux."),
+				? s("Le produit de vente et la sortie du bilan sont enregistrés pour chaque bien vendu.")
+				: s("Une vente d'immobilisation demande deux écritures : le produit de la vente, et la sortie du bien du bilan avec ses amortissements et sa valeur nette comptable. Ces ventes n'en ont qu'une, et leur résultat de cession reste faux tant que l'autre manque."),
 
-			'assetAmortization' => $isOk ? NULL : s("Le total amorti sur vos fiches d'immobilisation ne correspond pas au solde de vos comptes {account}. Vos valeurs d'acquisition peuvent concorder et vos amortissements diverger : c'est alors la valeur nette de votre bilan qui est fausse, et les dotations des prochains exercices avec elle. <br /><br /><u>Comment résoudre ce problème</u> ? La cause la plus fréquente est une reprise faite avec les cumuls de l'exercice précédent : ouvrez les fiches concernées et portez le montant déjà amorti à sa valeur au dernier jour de l'exercice qui précède la reprise. <br /><br />Un écart n'est pas forcément une erreur : un bien sorti pendant l'exercice a quitté ces comptes avec ses amortissements, et la dotation de l'exercice en cours n'y sera écrite qu'à la clôture.", ['account' => \account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS.'x']),
+			'assetAmortization' => $isOk ? NULL : s("Le total amorti sur vos fiches d'immobilisation ne correspond pas au solde de vos comptes {account}. Vos valeurs d'acquisition peuvent concorder et vos amortissements diverger : c'est alors la valeur nette de votre bilan qui est fausse, et les dotations des prochains exercices avec elle. <br /><br /><u>Comment résoudre ce problème</u> ? La cause la plus fréquente est une reprise faite avec les cumuls de l'exercice précédent : ouvrez les fiches concernées et portez le montant déjà amorti à sa valeur au dernier jour de l'exercice qui précède la reprise.", ['account' => \account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS.'x']).($eFinancialYear->acceptReClose()
+				? self::getRecloseAmortizationGap($check)
+				: '<br /><br />'.s("Un écart n'est pas forcément une erreur : un bien sorti pendant l'exercice a quitté ces comptes avec ses amortissements, et la dotation de l'exercice en cours n'y sera écrite qu'à la clôture.")),
 
 			'grantBrut' => $isOk ? NULL : s("Une subvention d'investissement sans fiche reste au passif indéfiniment : c'est la fiche qui produit chaque année la quote-part reprise au résultat, du compte {grant} vers le compte {product}. <br /><br /><u>Comment résoudre ce problème</u> ? Pour une subvention encaissée sans fiche, créez-la depuis les immobilisations et rattachez-lui les biens qu'elle a financés. Pour une fiche sans écriture, passez l'encaissement en comptabilité.", [
 				'grant' => \account\AccountSetting::INVESTMENT_GRANT_AMORTIZATION_CLASS,
@@ -538,11 +614,16 @@ class FinancialYearUi {
 
 			'assetStarted' => s("Ces fiches ont été créées avec leur date d'origine, antérieure à votre premier exercice sur {siteName}, mais sans date de reprise ni montant déjà amorti. Leur plan repart donc de zéro et amortira une seconde fois ce qui l'a déjà été chez votre précédent comptable. Pour une subvention, c'est sa quote-part des exercices antérieurs qui n'aura jamais été portée au résultat. <br /><br /><u>Comment résoudre ce problème</u> ? Ouvrez chaque fiche, ouvrez « L'amortissement de cette immobilisation a déjà commencé » et indiquez l'exercice de reprise : le montant déjà amorti sera calculé pour vous."),
 
-			'assetResumed' => s("Pour ces immobilisations, le montant déjà amorti saisi à la reprise s'écarte de ce que leur propre plan aurait produit à cette date. Un montant trop faible fera amortir une seconde fois ce qui l'a déjà été chez votre précédent comptable ; un montant trop fort amputera les dotations qui restent, voire les annulera. Lorsque le plan était déjà achevé à la date de reprise, le reliquat ne s'amortira jamais et restera au bilan jusqu'à la sortie du bien. <br /><br /><u>Comment résoudre ce problème</u> ? Ouvrez chaque fiche : le montant attendu y est rappelé sous le champ. Portez-y le cumul figurant sur votre tableau d'amortissement au dernier jour de l'exercice précédant la reprise. Si ce cumul est le bon, c'est alors la durée ou la date de mise en service qui est à corriger. <br /><br />Un écart n'est pas forcément une erreur : votre précédent comptable a pu retenir une autre méthode. La tolérance est de 2 %."),
+			'assetAddedLater' => implode('</p><p>', [
+				p("Cette écriture d'un exercice suivant change déjà la valeur de la fiche. Si vous clôturez maintenant, elle comptera dès {year}.", "Ces écritures d'un exercice suivant changent déjà la valeur des fiches. Si vous clôturez maintenant, elles compteront dès {year}.", $check['cOperationAssetLater']->count(), ['year' => self::getYear($eFinancialYear)]),
+				p("<u>Comment résoudre ce problème</u> ? Ouvrez l'écriture et dissociez-la de la fiche.", "<u>Comment résoudre ce problème</u> ? Ouvrez chaque écriture et dissociez-la de la fiche.", $check['cOperationAssetLater']->count()),
+			]),
 
-			'excessOrphan' => s("Votre compte {account} a un solde d'amortissements dérogatoires, mais aucune de vos fiches d'immobilisation n'est en dérogatoire ni n'a de solde repris : {siteName} n'écrira donc jamais la reprise de ce montant, qui resterait au passif indéfiniment alors qu'une provision réglementée doit finir reprise au résultat. Ce cas se produit typiquement après l'import d'une comptabilité dont le dérogatoire n'a pas été réparti sur les fiches. <br /><br /><u>Comment résoudre ce problème</u> ? Ouvrez chaque fiche concernée, dépliez « L'amortissement de cette immobilisation a déjà commencé » et renseignez le solde des amortissements dérogatoires à la reprise : les prochaines clôtures écriront alors les reprises. À défaut, soldez le compte par une opération diverse du compte {account} vers le compte {product}, au rythme du plan d'origine, saisie dans votre journal. Si le compte {product} n'est pas dans votre plan comptable, ajoutez-le d'abord depuis la page « Le plan comptable », avec le bouton « Créer un numéro de compte ».", ['account' => \account\AccountSetting::EXCESS_AMORTIZATION_CLASS, 'product' => \account\AccountSetting::EXCESS_AMORTIZATION_RECOVERY_CLASS]),
+			'assetResumed' => s("Le montant déjà amorti saisi à la reprise de ces immobilisations s'écarte de ce que leur plan aurait produit à cette date. Trop faible, il fait amortir une seconde fois ce qui l'a déjà été chez votre précédent comptable ; trop fort, il réduit ou annule les dotations qui restent. <br /><br /><u>Comment résoudre ce problème</u> ? Ouvrez chaque fiche et portez au montant déjà amorti le cumul de votre tableau d'amortissement au dernier jour de l'exercice précédant la reprise. Si ce cumul est le bon, corrigez la durée ou la date de mise en service. <br /><br />Un écart n'est pas forcément une erreur : votre précédent comptable a pu retenir une autre méthode."),
 
-			'excessMissing' => p(
+			'excessOrphan' => s("Votre compte {account} a un solde d'amortissements dérogatoires qui n'est réparti sur aucune fiche d'immobilisation, et sa reprise au résultat ne sera jamais enregistrée. <br /><br /><u>Comment résoudre ce problème</u> ? Ouvrez chaque fiche concernée, dépliez « L'amortissement de cette immobilisation a déjà commencé » et indiquez le solde des amortissements dérogatoires à la reprise. Les reprises seront alors enregistrées aux prochaines clôtures. À défaut, soldez le compte {account} vers le compte {product} par une opération diverse, au rythme du plan d'origine, après avoir créé le compte {product} s'il manque à votre plan comptable.", ['account' => \account\AccountSetting::EXCESS_AMORTIZATION_CLASS, 'product' => \account\AccountSetting::EXCESS_AMORTIZATION_RECOVERY_CLASS]),
+
+			'excessMissing' => $eFinancialYear->acceptReClose() ? self::getRecloseExcessMissing($check) : p(
 				"Cette immobilisation a une valeur résiduelle, qui n'est pas amortie en comptabilité. Au réel, l'amortissement fiscal est calculé sur le prix de revient entier, et l'écart avec l'amortissement comptable est déductible à condition d'être enregistré en amortissement dérogatoire à la clôture. La fiche n'est pas en dérogatoire : si vous clôturez sans la modifier, la part de cet exercice n'est pas déduite, et elle ne pourra plus l'être sur les exercices suivants. Pour la constater, ouvrez la fiche avec « Modifier » et enregistrez-la : elle passe en dérogatoire, et la clôture écrira le montant indiqué. Si vous ne souhaitez pas constater cet amortissement dérogatoire, cliquez sur « J'ai vérifié ».",
 				"Ces immobilisations ont une valeur résiduelle, qui n'est pas amortie en comptabilité. Au réel, l'amortissement fiscal est calculé sur le prix de revient entier, et l'écart avec l'amortissement comptable est déductible à condition d'être enregistré en amortissement dérogatoire à la clôture. Ces fiches ne sont pas en dérogatoire : si vous clôturez sans les modifier, la part de cet exercice n'est pas déduite, et elle ne pourra plus l'être sur les exercices suivants. Pour la constater, ouvrez chaque fiche avec « Modifier » et enregistrez-la : elle passe en dérogatoire, et la clôture écrira le montant indiqué. Si vous ne souhaitez pas constater cet amortissement dérogatoire, cliquez sur « J'ai vérifié ».",
 				$check['cAssetExcessMissing']->count()
@@ -552,31 +633,37 @@ class FinancialYearUi {
 
 			'payroll' => s("D'une année à l'autre, les charges sociales de vos salariés suivent en général leurs salaires. Un écart important peut venir d'un changement dans vos embauches, comme davantage de saisonniers, ou d'une réduction de cotisations. Il peut aussi venir d'une cotisation enregistrée sur la mauvaise année ou sur le mauvais compte. Comparez ces deux montants à votre récapitulatif annuel de paie, ou au cumul de décembre de vos bulletins."),
 
-			'associateAccount' => s("Comparez le solde de chaque compte courant au montant que l'associé reconnaît sur un relevé qu'il a signé."),
+			'associateAccount' => s("Comparez le solde de chaque compte courant au montant que l'associé reconnait sur un relevé qu'il a signé."),
 
-			'exceptionalResult' => s("Depuis les exercices ouverts en 2025, ces comptes n'existent plus (règlement ANC 2022-06). Changez le compte de leurs écritures. Une cession va aux comptes n°657 et n°757, une quote-part de subvention d'investissement au compte n°747, et les autres charges et produits de gestion aux comptes n°658 et n°758. Seul un événement majeur et inhabituel reste exceptionnel, aux comptes n°678 et n°778."),
+			'exceptionalResult' => s("Depuis les exercices ouverts en 2025, ces comptes n'existent plus (règlement ANC 2022-06).").' '.($eFinancialYear->acceptReClose()
+				? self::getAccountGesture($eFinancialYear)
+				: s("Changez le compte de leurs écritures.")).' '.s("Une cession va aux comptes n°657 et n°757, une quote-part de subvention d'investissement au compte n°747, et les autres charges et produits de gestion aux comptes n°658 et n°758. Seul un événement majeur et inhabituel reste exceptionnel, aux comptes n°678 et n°778.").($eFinancialYear->acceptReClose()
+				? ''
+				: '</p><p>'.self::getAccountGesture($eFinancialYear)).self::getAccountNotProposed($check).self::getAccountKept($eFinancialYear),
 
 			'fees' => self::getCheckFeesDetail($check),
 
 			'assetOnRegister' => s("Une immobilisation reste à votre bilan tant que vous ne l'avez pas sortie, même amortie en totalité. Si un bien de cette liste a été vendu, donné, volé ou jeté, ouvrez sa fiche et choisissez « Céder l'immobilisation »."),
 
-			'provisionRisks' => s("Un litige, une garantie donnée ou une amende nés avant la date de clôture, qui coûteront probablement de l'argent à la structure, se provisionnent au compte n°151 pour leur montant estimé. Une provision devenue sans objet se reprend au résultat."),
+			'provisionRisks' => s("Provisionnez au compte n°151, pour leur montant estimé, un litige, une garantie donnée ou une amende nés avant la date de clôture et qui coûteront probablement de l'argent à la structure. Reprenez au résultat une provision devenue sans objet."),
 
-			'otherResult' => s("Ces comptes reçoivent ce qui n'est ni un achat, ni une vente de vos produits, comme un don reçu, une indemnité d'assurance, une pénalité, la vente d'une machine ou d'un animal reproducteur inscrit à votre bilan, ou un écart d'arrondi. Les charges et produits exceptionnels (n°{charge} et n°{product}) sont réservés à un événement important qui ne se produit presque jamais dans votre structure. Un achat ou une vente enregistré ici par erreur fausse le calcul de vos marges. Relisez-les et changez le compte de ceux qui n'y ont pas leur place.", [
+			'otherResult' => s("Ces comptes reçoivent ce qui n'est ni un achat, ni une vente de vos produits, comme un don reçu, une indemnité d'assurance, une pénalité, la vente d'une machine ou d'un animal reproducteur inscrit à votre bilan, ou un écart d'arrondi. Les charges et produits exceptionnels (n°{charge} et n°{product}) sont réservés à un événement important qui ne se produit presque jamais dans votre structure. Un achat ou une vente enregistré ici par erreur fausse le calcul de vos marges.", [
 				'charge' => \account\AccountSetting::CHARGE_EXCEPTIONAL_ACCOUNT_CLASS,
 				'product' => \account\AccountSetting::PRODUCT_EXCEPTIONAL_ACCOUNT_CLASS,
-			]),
+			]).' '.($eFinancialYear->acceptReClose()
+				? s("Relisez-les pour trouver ceux qui n'y ont pas leur place.").' '
+				: s("Relisez-les et changez le compte de ceux qui n'y ont pas leur place.").'</p><p>').self::getAccountGesture($eFinancialYear).self::getAccountKept($eFinancialYear),
 
 			'periodicCharge' => s("Ces charges reviennent presque tous les mois, comme une prime d'assurance, un abonnement ou le carburant. Un mois sans écriture peut cacher une facture oubliée. Si une facture couvre deux mois, ou si le contrat s'est arrêté, il n'y a rien à corriger."),
 
 			'previousVariation' => s("Ces charges ont varié d'au moins {amount} et d'au moins la moitié par rapport à l'exercice précédent. Une facture enregistrée deux fois, sur le mauvais compte ou sur le mauvais exercice peut l'expliquer. Si l'écart a une raison, comme une grosse réparation ou un nouveau contrat, il n'y a rien à corriger.", ['amount' => \util\TextUi::money(ClosingLib::PREVIOUS_VARIATION_AMOUNT, precision: 0)]),
 
 			'assetSupplier' => $check['hasEditable']
-				? s("Ces achats sont des immobilisations, mais leur fournisseur est enregistré sur un compte de fournisseurs courants (n°{supplier}). Au bilan, ce que vous devez pour une immobilisation se range à part, au compte n°{assetSupplier}. Ouvrez chaque écriture qui se modifie encore et passez la ligne du fournisseur sur un compte n°{assetSupplier}.", [
+				? s("Ces achats sont des immobilisations, mais leur fournisseur est enregistré sur un compte de fournisseurs courants (n°{supplier}). Au bilan, ce que vous devez pour une immobilisation figure à part, au compte n°{assetSupplier}. Ouvrez chaque écriture encore modifiable et passez la ligne du fournisseur sur un compte n°{assetSupplier}.", [
 					'supplier' => \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASS,
 					'assetSupplier' => \account\AccountSetting::THIRD_ACCOUNT_ASSET_SUPPLIER_DEBT_CLASS,
 				])
-				: s("Pour vos prochains achats d'immobilisations, enregistrez la dette du fournisseur sur un compte n°{assetSupplier}, que le bilan range à part des fournisseurs courants (n°{supplier}).", [
+				: s("Pour vos prochains achats d'immobilisations, enregistrez la dette du fournisseur sur un compte n°{assetSupplier}, présenté au bilan à part des fournisseurs courants (n°{supplier}).", [
 					'supplier' => \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASS,
 					'assetSupplier' => \account\AccountSetting::THIRD_ACCOUNT_ASSET_SUPPLIER_DEBT_CLASS,
 				]),
@@ -587,7 +674,7 @@ class FinancialYearUi {
 			// règle du rapprochement au-dessus n'apprendrait rien et brouillerait ce qui est demandé.
 			'social' => ($check['hasCharge'] ?? TRUE) === FALSE
 				? NULL
-				: s("Le solde du compte {charge} doit correspondre au total de vos cotisations personnelles de l'année. L'écart se régularise entre {charge} et {msa}, dont le solde représente ce qui reste dû à la caisse, un solde débiteur signalant au contraire un trop-versé.", [
+				: s("Le solde du compte {charge} doit correspondre au total de vos cotisations personnelles de l'année, inscrit sur votre avis MSA. Corrigez un écart avec l'avis par une écriture entre {charge} et {msa}. Le solde de {msa} est ce qui reste dû à la caisse, ou un trop-versé s'il est débiteur.", [
 				'charge' => \account\AccountSetting::PERSONAL_SOCIAL_CHARGE_CLASS,
 				'msa' => \account\AccountSetting::MSA_CLASS,
 			]),
@@ -601,7 +688,7 @@ class FinancialYearUi {
 			'cashInactive' => self::getCashInactiveCheckDetail($check),
 			'previousFinancialYear' => $isOk
 				? NULL
-				: s("Le bilan d'ouverture de cet exercice reprend le bilan de clôture du précédent : tant qu'un exercice antérieur reste ouvert, ce report peut encore changer. Un exercice sans aucune écriture se clôture aussi, à vide."),
+				: s("Le bilan d'ouverture de cet exercice reprend le bilan de clôture du précédent : tant qu'un exercice antérieur reste ouvert, ce report peut encore changer. Vous pouvez aussi clôturer un exercice sans écriture."),
 
 			default => NULL,
 
@@ -622,7 +709,7 @@ class FinancialYearUi {
 
 		return match($check['key']) {
 
-			'previousFinancialYear' => s("Les années se clôturent dans l'ordre. Clôturez l'année {year} avant celle-ci.", ['year' => self::getYear($check['cFinancialYear']->first())]),
+			'previousFinancialYear' => s("Clôturez d'abord l'année {year}.", ['year' => self::getYear($check['cFinancialYear']->first())]),
 			\financialYear\ClosingSelfConsumptionLib::CHECK => ClosingSelfConsumptionUi::getCashReceiptsDetail($check['selfConsumption']),
 			'document' => $isReclose
 				? s("Après la refermeture, ces lignes ne pourront plus être modifiées.")
@@ -651,20 +738,30 @@ class FinancialYearUi {
 	 * actif (`Operation::properties()`, étapes `register` et `registerOpening`). Le texte ne cite donc que les gestes
 	 * ouverts, au conditionnel, et dit que d'autres causes existent : ramener le solde initial d'un cahier juste au grand
 	 * livre effacerait des espèces réelles.
+	 *
+	 * Sur un exercice rouvert, l'écran de clôture montre aussi ce point : une écriture passée avant la clôture y est
+	 * définitive (PCG, art. 1031-3), et seule une écriture importée depuis la réouverture peut être supprimée.
 	 */
 	private static function getCashLedgerCheckDetail(array $check, FinancialYear $eFinancialYear): string {
 
 		$h = s("Au {date}, vous devez retrouver le solde de chaque compte de caisse dans les cahiers qui le tiennent.", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]);
 
+		$isReclose = $eFinancialYear->acceptReClose();
+
 		// Ce qui borne la suppression suivie d'un nouvel import : l'opération d'un cahier désactivé n'est plus importée
 		// (`CashLib::whereForAccounting()`), et la contrepartie d'un virement entre cahiers revient au compte noté sur l'opération
-		$importAgain = s("Une écriture validée ou rattachée à une déclaration de TVA ne peut plus être supprimée. Gardez celle d'un cahier désactivé, car son opération ne peut plus être importée. Après un virement entre deux cahiers, vérifiez aussi le compte de l'autre cahier.");
+		$importAgain = ($isReclose
+			? s("Une écriture passée avant la clôture ou rattachée à une déclaration de TVA ne peut plus être supprimée.")
+			: s("Une écriture validée ou rattachée à une déclaration de TVA ne peut plus être supprimée."));
+		$importAgain .= ' '.s("Gardez celle d'un cahier désactivé, car son opération ne peut plus être importée. Après un virement entre deux cahiers, vérifiez aussi le compte de l'autre cahier.");
 
 		$h .= ' '.($check['isOpeningFromClosing']
-			? s("Les à-nouveaux de cet exercice reprennent le bilan de clôture de l'exercice précédent et restent tels quels. Si le solde initial de votre cahier est faux, corrigez-le depuis le cahier. Si vous avez modifié une écriture importée, supprimez-la, puis importez de nouveau l'opération.").' '.$importAgain.' '.s("D'autres causes sont possibles, par exemple un solde resté sur un autre compte de caisse. Le solde initial d'un cahier juste doit rester tel quel.")
+			? s("Les à-nouveaux de cet exercice reprennent le bilan de clôture de l'exercice précédent et restent tels quels. Si le solde initial de votre cahier est faux, corrigez-le depuis le cahier.").' '.($isReclose
+				? s("Si vous avez importé une écriture depuis la réouverture, puis l'avez modifiée, supprimez-la et importez de nouveau l'opération.")
+				: s("Si vous avez modifié une écriture importée, supprimez-la, puis importez de nouveau l'opération.")).' '.$importAgain.' '.s("D'autres causes sont possibles, par exemple un solde resté sur un autre compte de caisse. Le solde initial d'un cahier juste doit rester tel quel.")
 			: s("Le solde initial d'un cahier n'est pas importé en comptabilité. Au premier exercice tenu en comptabilité, vous reportez dans les à-nouveaux du compte ce que la caisse contenait le premier jour. Un solde initial daté en cours d'exercice n'entre pas dans les à-nouveaux, et son écriture dépend de l'origine des espèces."));
 
-		$h .= ' '.s("Le bouton « Corriger » de la page du cahier dit d'où vient chaque écart.");
+		$h .= ' '.s("Sur la page du cahier, ouvrez « Corriger » pour voir d'où vient chaque écart.");
 
 		return $h;
 
@@ -720,7 +817,7 @@ class FinancialYearUi {
 			return NULL;
 		}
 
-		return s("Votre bilan affiche encore le stock de l'an dernier. C'est à vous de le mettre à jour une fois par an, à la clôture. <br /><br /><u>Comment gérer vos stocks</u> ? Comptez au {date} ce que vous avez en réserve (semences, engrais, aliments du bétail, emballages, mais aussi vos produits finis invendus), puis chiffrez-le : au prix payé pour ce que vous avez acheté, au coût de production pour ce que vous avez produit. L'enregistrement de votre inventaire passe les écritures pour vous.", [
+		return s("Votre bilan affiche encore le stock de l'an dernier. C'est à vous de le mettre à jour une fois par an, à la clôture. <br /><br /><u>Comment gérer vos stocks</u> ? Comptez au {date} ce que vous avez en réserve (semences, engrais, aliments du bétail, emballages, mais aussi vos produits finis invendus), puis chiffrez-le : au prix payé pour ce que vous avez acheté, au coût de production pour ce que vous avez produit. Les écritures sont passées automatiquement à l'enregistrement de votre inventaire.", [
 			'date' => $date,
 		]).$later;
 
@@ -745,7 +842,7 @@ class FinancialYearUi {
 		// faire depuis cet écran.
 		if(($check['canRecord'] ?? TRUE) === FALSE) {
 
-			return s("Le résultat de l'exercice précédent n'a jamais été affecté, et le bilan de clôture de cet exercice a déjà été réalisé : l'affectation ne peut plus s'y enregistrer.");
+			return s("Le résultat de l'exercice précédent n'a jamais été affecté, et le bilan de clôture de cet exercice est déjà réalisé. Vous ne pouvez plus y enregistrer l'affectation.");
 
 		}
 
@@ -778,23 +875,365 @@ class FinancialYearUi {
 	}
 
 	/**
-	 * Les écritures reprises d'un FEC ne bloquent pas la clôture. Quand elles sont seules déséquilibrées,
-	 * le détail dit que la clôture ne juge que la balance ; quand d'autres bloquent, il dit combien de
-	 * celles qu'ouvre le lien ne sont pas à corriger.
+	 * Ce que la structure peut faire des opérations bancaires sans écriture d'un exercice rouvert, selon qu'elles sont
+	 * rapprochées ou non d'une vente ou d'une facture : une opération rapprochée n'accepte ni saisie ni suppression.
 	 */
-	private static function getUnbalancedOperationsDetail(array $check, bool $isOk): ?string {
+	public static function getBankCashflowRecloseDetail(FinancialYear $eFinancialYear, array $check): string {
+
+		if(
+			$check['status'] === \financialYear\ClosingLib::STATUS_OK or
+			$eFinancialYear->isCashReceipts() or
+			$eFinancialYear->acceptReClose() === FALSE
+		) {
+			return '';
+		}
+
+		$link = [
+			'link' => '<a href="'.\structure\StructureUi::urlConnected('/financialYear/fec:finish').'&id='.$eFinancialYear['id'].'">',
+		];
+		$hasFecImport = $eFinancialYear['cImport']->contains(fn(Import $eImport) => $eImport['status'] === Import::DONE);
+
+		$h = '';
+
+		if($check['hasUnreconciled']) {
+			$h .= self::getRecloseCaseList(self::getUnreconciledRecloseGestures($hasFecImport, $link));
+		}
+
+		if($check['hasReconciled']) {
+			$h .= self::getReconciledRecloseDetail($eFinancialYear, $hasFecImport, $check['hasReconciledCancellable'], $link);
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * À quoi sert le 108 d'une association, puis comment en changer. Une dotation s'y enregistre au crédit : un solde
+	 * débiteur n'en est pas une, même dans une fondation.
+	 */
+	private static function getEndowmentAccountDetail(array $check, FinancialYear $eFinancialYear): string {
+
+		$h = s("Le compte {account} a un solde de {amount}. Dans le plan comptable des associations, il ne sert qu'aux dotations des fondations et des fonds de dotation.", [
+			'account' => \account\AccountSetting::OWNER_S_ACCOUNT_CLASS,
+			'amount' => \util\TextUi::money(abs($check['amount'])),
+		]);
+
+		if($check['amount'] < 0) {
+			$h .= ' '.s("Si votre structure est une fondation ou un fonds de dotation et que ce montant est une dotation, vous n'avez rien à changer.");
+		}
+
+		$h .= '</p><p>';
+
+		if($eFinancialYear->acceptReClose() === FALSE) {
+			$h .= s("Tant qu'une écriture de l'exercice n'est pas validée, le plus simple est d'en changer le compte. Un solde repris de l'exercice précédent ne peut pas être modifié.").' ';
+		}
+
+		return $h.self::getAccountGesture($eFinancialYear);
+
+	}
+
+	/**
+	 * Le bon compte de ce qu'une association a passé au 108. Au crédit, la dette envers le bénévole qui a avancé des frais,
+	 * soldée par un produit quand il y renonce, ou les fonds propres pour un apport (ANC 2018-06, art. 131-2). Au débit, le
+	 * remboursement de cette dette, ou une somme à recevoir.
+	 */
+	private static function getEndowmentAccountCases(FinancialYear $eFinancialYear, array $check): string {
+
+		if($check['amount'] > 0) {
+			return self::getEndowmentAccountDebitCases($eFinancialYear, $check);
+		}
+
+		[$final, $conditional] = \cash\CashSetting::ASSOCIATION_PRIVATE_CLASSES;
+
+		return self::getRecloseCaseList([
+			[s("Des frais payés par un bénévole, à lui rembourser"), s("Le bon compte est le {value}.", \account\AccountSetting::VOLUNTEER_EXPENSES_CLASS)],
+			[s("Des frais payés par un bénévole, qui a renoncé à leur remboursement"), s("Le bon compte est le {volunteer}. Enregistrez ensuite le même montant au débit du {volunteer} et au crédit du {waiver}.", [
+				'volunteer' => \account\AccountSetting::VOLUNTEER_EXPENSES_CLASS,
+				'waiver' => \account\AccountSetting::PRODUCT_VOLUNTEER_WAIVER_CLASS,
+			])],
+			[s("Un apport définitif aux fonds propres"), s("Le bon compte est le {value}.", $final)],
+			[s("Un apport à rendre si une condition n'est plus remplie"), s("Le bon compte est le {value}.", $conditional)],
+		]);
+
+	}
+
+	/**
+	 * Sans dépense enregistrée, il n'y a pas de dette à rembourser et le 4681 resterait débiteur. La dépense prend alors la
+	 * place du 4681, sauf quand sa TVA peut être déduite : une écriture entre deux comptes la perdrait, et la saisie par le
+	 * justificatif enregistre la dépense, sa TVA et la dette.
+	 */
+	private static function getEndowmentAccountDebitCases(FinancialYear $eFinancialYear, array $check): string {
+
+		$h = '<ul class="financial-year-check-list">';
+			$h .= '<li>';
+				$h .= s("Si ces {amount} ont remboursé un bénévole, utilisez le compte {account}, Frais des bénévoles.", [
+					'amount' => \util\TextUi::money($check['amount']),
+					'account' => \account\AccountSetting::VOLUNTEER_EXPENSES_CLASS,
+				]).' ';
+				$h .= $eFinancialYear['hasVat']
+					? s("Si sa dépense n'a jamais été enregistrée, saisissez-la aussi à partir de son justificatif, au crédit du compte {value}, pour que sa TVA puisse être déduite.", \account\AccountSetting::VOLUNTEER_EXPENSES_CLASS)
+					: s("Si sa dépense n'a jamais été enregistrée, utilisez plutôt le compte de cette dépense.");
+			$h .= '</li>';
+			$h .= '<li>'.s("Si un membre doit rendre cette somme, utilisez le compte {value}, Débiteurs divers.", \account\AccountSetting::MISCELLANEOUS_DEBTORS_CLASS).'</li>';
+		$h .= '</ul>';
+
+		return $h;
+
+	}
+
+	/** Un cas par ligne : ce que la personne constate, puis ce qu'elle a à faire. */
+	private static function getRecloseCaseList(array $cases): string {
+
+		$h = '<ul class="financial-year-check-list">';
+			foreach($cases as [$case, $gesture]) {
+				$h .= '<li><b>'.$case.'</b><br/>'.$gesture.'</li>';
+			}
+		$h .= '</ul>';
+
+		return $h;
+
+	}
+
+	/**
+	 * L'ordre est celui qui ne fausse rien : sur un exercice repris d'un FEC, l'écriture existe déjà le plus souvent, et en
+	 * créer une autre compterait deux fois le mouvement. La suppression vient en dernier, et ne touche que la ligne du
+	 * relevé importé : une écriture passée avant la clôture ne se supprime pas (PCG, art. 1031-3), et un mouvement jamais
+	 * enregistré se perdrait avec elle (PCG, art. 1031-2). Elle ne vaut donc que pour une écriture qui a sa ligne de banque,
+	 * le règlement d'une facture enregistrée sans lui reste à passer, et elle détache le justificatif de l'opération
+	 * (`CashflowLib::deleteCasfhlow()`). « Finir la reprise » et le rattachement ne se remplacent pas : la première apparie
+	 * d'un coup les dates proches, même sur un compte de banque qu'aucune banque active ne porte, le second prend une à une
+	 * les écritures plus éloignées (`FecAttachLib::match()`, `OperationLib::getFreeBankLines()`).
+	 */
+	private static function getUnreconciledRecloseGestures(bool $hasFecImport, array $link): array {
+
+		return [
+			...($hasFecImport ? [
+				[s("L'écriture vient de votre FEC"), s("Rapprochez l'opération de cette écriture depuis la page <link>Finir la reprise</link>.", $link)],
+				[s("L'écriture n'est pas proposée dans « Finir la reprise »"), s("Rattachez-la à l'opération bancaire.")],
+			] : [
+				[s("L'écriture existe déjà"), s("Rattachez-la à l'opération bancaire.")],
+			]),
+			[s("Aucune écriture n'existe"), s("Enregistrez-en une.")],
+			[s("Le rattachement n'est pas proposé"), s("Si l'écriture a déjà sa ligne de banque, au même montant et sur le compte de la banque de l'opération, c'est la ligne de votre relevé qui est en double. Vous pouvez supprimer l'opération bancaire. Aucune écriture ne sera supprimée. Rapprochez ensuite de l'écriture le justificatif de l'opération, si elle en avait un.")],
+		];
+
+	}
+
+	/**
+	 * L'import écrit la vente ou la facture avec sa banque : une écriture déjà passée ferait double emploi.
+	 *
+	 * Passée avant la clôture, elle est définitive (PCG, art. 1031-3 ; BOI-BIC-DECLA-30-10-20-40, § 140) : c'est celle de
+	 * l'import qui est annulée, en une seule écriture de l'effet net, parce qu'une vente importée à l'engagement a deux
+	 * pièces, et que leur recopie ligne à ligne retirerait deux fois sa base de la déclaration de TVA. Sans ligne de banque
+	 * dans l'écriture déjà passée, annuler celle de l'import perdrait l'encaissement : l'écran ne donne ce geste qu'avec elle.
+	 *
+	 * Ajoutée depuis la réouverture, elle peut encore être supprimée tant qu'elle n'est pas rattachée à une déclaration de
+	 * TVA, ce qui garde le rapprochement et le règlement. Sa suppression détache le justificatif, que l'import ne reprend
+	 * pas et qu'une écriture née d'une opération bancaire ne reçoit que par cette opération
+	 * (`\proof\OperationLib::applyAttachable()`).
+	 *
+	 * Venue d'un FEC, en trésorerie, elle est rapprochée de l'opération, le rapprochement annulé d'abord, sinon le règlement
+	 * reste à importer et la vente serait comptée deux fois ; l'annulation supprime le règlement que le rapprochement a créé
+	 * (`ReconciliationLib::releasePayment()`), et sans lui la pièce serait proposée en créance. À l'engagement, la facture
+	 * resterait à importer et serait comptée deux fois : l'écriture du FEC y suit le cas d'une écriture d'avant la clôture.
+	 */
+	private static function getReconciledRecloseDetail(FinancialYear $eFinancialYear, bool $hasFecImport, bool $hasCancellable, array $link): string {
+
+		$isFecAttachable = (
+			$hasFecImport and
+			$hasCancellable and
+			$eFinancialYear->isAccrualEnabled() === FALSE
+		);
+
+		return '<p>'.s("Importez en comptabilité chaque opération rapprochée d'une vente ou d'une facture. Si son écriture existe déjà, corrigez selon le cas pour que le mouvement ne soit pas compté deux fois.").'</p>'.self::getRecloseCaseList([
+			...($isFecAttachable ? [
+				[s("L'écriture vient de votre FEC"), s("N'importez pas l'opération. Annulez son rapprochement, puis rapprochez l'opération de l'écriture depuis la page <link>Finir la reprise</link>. Notez de nouveau le règlement s'il a disparu.", $link)],
+			] : []),
+			[
+				$isFecAttachable ? s("L'écriture a été saisie avant la clôture") : s("L'écriture a été passée avant la clôture"),
+				s("Elle ne peut plus être supprimée. Si elle a déjà sa ligne de banque, importez l'opération, puis passez une seule écriture qui annule celle que vous venez d'importer, avec sa vente ou son achat, sa TVA et sa ligne de banque."),
+			],
+			[s("L'écriture a été ajoutée depuis la réouverture"), s("Supprimez-la avant d'importer l'opération. Si un justificatif était joint à l'écriture, rapprochez-le ensuite de l'opération bancaire. Une écriture rattachée à une déclaration de TVA ne peut plus être supprimée. Suivez alors le cas précédent.")],
+		]);
+
+	}
+
+	/**
+	 * Comment corriger le compte d'une écriture qui ne peut plus être modifiée, à la clôture comme sur un exercice
+	 * rouvert. Sa taxe et sa base restent où elles sont : un taux compterait la base deux fois, et la règle du compte, à
+	 * taux nul, mettrait un produit passé au 70 parmi les opérations non imposables (`Ca3_2025Lib::collect()`). Sans TVA,
+	 * la saisie n'a ni taux ni règle (`OperationWriteUi::getFieldsCreateGrid()`). `$hasEditable` à FALSE : aucune écriture
+	 * visée de l'exercice rouvert n'est modifiable, et l'écran ne propose pas de le faire.
+	 */
+	private static function getAccountGesture(FinancialYear $eFinancialYear, bool $hasEditable = TRUE): string {
+
+		return (($eFinancialYear->acceptReClose() and $hasEditable) ? s("Vous pouvez modifier une écriture ajoutée depuis la réouverture.").' ' : '').self::getLockedEntry($eFinancialYear).' '.($eFinancialYear['hasVat']
+			? s("Vous pouvez enregistrer à la place une nouvelle écriture, sans taux de TVA et avec la règle « Hors champ d'application de la TVA », qui passe le montant du mauvais compte au bon.")
+			: s("Vous pouvez enregistrer à la place une nouvelle écriture, qui passe le montant du mauvais compte au bon."));
+
+	}
+
+	/**
+	 * L'écriture que `Operation::getWriteRefusal()` refuse de modifier : validée, ou rattachée à une déclaration de TVA.
+	 * La clôture valide toutes celles de l'exercice, qui restent définitives après la réouverture (PCG, art. 1031-3 ;
+	 * BOI-BIC-DECLA-30-10-20-40, § 140).
+	 */
+	private static function getLockedEntry(FinancialYear $eFinancialYear): string {
+
+		if($eFinancialYear->acceptReClose()) {
+			return $eFinancialYear['hasVat']
+				? s("Une écriture passée avant la clôture ou rattachée à une déclaration de TVA ne peut plus être modifiée.")
+				: s("Une écriture passée avant la clôture ne peut plus être modifiée.");
+		}
+
+		return $eFinancialYear['hasVat']
+			? s("Une écriture validée ou rattachée à une déclaration de TVA ne peut plus être modifiée.")
+			: s("Une écriture validée ne peut plus être modifiée.");
+
+	}
+
+	/**
+	 * Les écritures d'un compte corrigé par une nouvelle écriture se compensent sans disparaître : la liste montre encore
+	 * ce compte, à 0,00 € (`OperationLib::getTotalsByAccount()`).
+	 */
+	private static function getAccountKept(FinancialYear $eFinancialYear): string {
+
+		return '</p><p>'.s("Un compte corrigé par une nouvelle écriture reste dans cette liste.").self::getVerifiedGesture($eFinancialYear);
+
+	}
+
+	/**
+	 * Le dernier geste d'un point qui reste à l'écran après sa correction, dit seulement quand la carte a son bouton
+	 * (`closeCheckVerify()`) : la clôture d'un exercice qui n'est pas terminé est une simulation, où rien ne se coche.
+	 */
+	private static function getVerifiedGesture(FinancialYear $eFinancialYear): string {
+
+		if($eFinancialYear->acceptCheck() === FALSE) {
+			return '';
+		}
+
+		return ' '.s("Cliquez sur « J'ai vérifié » une fois la correction enregistrée.");
+
+	}
+
+	/**
+	 * Un point coché dont les chiffres n'ont pas bougé sort du flux : c'est tout l'objet de la coche. Un point coché dont
+	 * la situation a changé y reste, au contraire : il faut le revoir.
+	 */
+	private static function isVerified(array $check): bool {
+		return (($check['checked'] ?? NULL) !== NULL and ($check['checkedChanged'] ?? FALSE) === FALSE);
+	}
+
+	/** Écrire à un compte retiré du plan, que le champ Compte ne propose plus. */
+	private static function getAccountNotProposed(array $check): string {
+
+		if($check['hasAccountNotProposed'] === FALSE) {
+			return '';
+		}
+
+		return '</p><p>'.s("Un compte supprimé en 2025 n'est plus proposé à la saisie. Choisissez le compte n°{expense} ou n°{income}, puis remplacez son numéro par celui de cette liste.", [
+			'expense' => \account\AccountSetting::CHARGE_EXCEPTIONAL_ACCOUNT_CLASS,
+			'income' => \account\AccountSetting::PRODUCT_EXCEPTIONAL_ACCOUNT_CLASS,
+		]);
+
+	}
+
+	/**
+	 * Un achat en charge à passer en immobilisation. La fiche naît de la ligne au débit d'un compte 2, que la nouvelle
+	 * écriture a aussi (`Operation::acceptCreateAsset()`). La clôture enregistre sa dotation, d'après les dates de la
+	 * fiche, que le formulaire remplit avec celle de l'écriture ; la refermeture n'en enregistre aucune
+	 * (`ClosingLib::reclose()`). L'achat d'origine, lui, reste au débit de sa charge et sans fiche : le point le montre
+	 * encore (`OperationLib::getPotentialAssets()`).
+	 */
+	private static function getHiddenAssetGesture(FinancialYear $eFinancialYear, array $check): string {
+
+		if($eFinancialYear->acceptReClose()) {
+
+			$hasEditable = $check['cOperation']->contains(fn(\journal\Operation $eOperation) => $eOperation->acceptUpdate());
+
+			$h = '</p><p>'.s("Si l'un d'eux est une immobilisation, son montant doit être sur un compte d'immobilisation.").' '.self::getAccountGesture($eFinancialYear, $hasEditable).
+				'</p><p>'.s("Créez ensuite la fiche du bien depuis l'écriture au compte d'immobilisation. Aucune dotation aux amortissements ne sera enregistrée à la refermeture.");
+
+		} else {
+
+			$h = ' '.s("Si l'un d'eux est une immobilisation, ouvrez son écriture, passez-la sur un compte d'immobilisation, puis créez sa fiche depuis l'écriture.").
+				'</p><p>'.self::getAccountGesture($eFinancialYear).' '.s("Créez ensuite la fiche du bien depuis cette nouvelle écriture, à la date de l'achat.");
+
+		}
+
+		return $h.'</p><p>'.s("Un achat corrigé par une nouvelle écriture reste dans cette liste.").self::getVerifiedGesture($eFinancialYear);
+
+	}
+
+	/**
+	 * Ce que la structure a à faire de ses groupes déséquilibrés : corriger ceux qu'elle peut encore modifier, retrouver
+	 * ce qui compense les autres. Les écritures reprises d'un FEC ne bloquent pas la clôture. Quand elles sont seules
+	 * déséquilibrées, le détail dit que la clôture ne juge que la balance ; quand d'autres bloquent, il dit
+	 * combien de celles qu'ouvre le lien ne sont pas à corriger.
+	 */
+	private static function getUnbalancedOperationsDetail(array $check, FinancialYear $eFinancialYear): ?string {
+
+		$isOk = ($check['status'] === \financialYear\ClosingLib::STATUS_OK);
+		$isReclose = $eFinancialYear->acceptReClose();
 
 		$definition = s("Dans un groupe déséquilibré, le total des débits ne correspond pas au total des crédits.");
 
-		if($check['countFecImport'] === 0) {
-			return $isOk ? NULL : $definition;
-		}
-
 		if($isOk) {
-			return $definition.' '.s("Pour les écritures reprises de votre FEC, la clôture ne demande que l'équilibre de la balance de l'exercice.");
+
+			if($check['countFecImport'] === 0) {
+				return NULL;
+			}
+
+			return $definition.' '.s("Les écritures reprises de votre FEC peuvent rester déséquilibrées si la balance de l'exercice est équilibrée.");
+
 		}
 
-		return $definition.' '.p("{value} écriture déséquilibrée reprise de votre FEC ne bloque pas la clôture.", "Les {value} écritures déséquilibrées reprises de votre FEC ne bloquent pas la clôture.", $check['countFecImport']);
+		$h = $definition.' ';
+
+		if($check['status'] === \financialYear\ClosingLib::STATUS_WATCH) {
+
+			$h .= p("Vous ne pouvez plus modifier ce groupe, parce que certaines de ses écritures sont validées ou figurent dans une déclaration de TVA.", "Vous ne pouvez plus modifier ces groupes, parce que certaines de leurs écritures sont validées ou figurent dans une déclaration de TVA.", $check['count']).' ';
+
+			if($check['isBalanced']) {
+
+				$h .= ($isReclose
+					? p("La balance de l'exercice est équilibrée, une autre écriture compense donc l'écart. Retrouvez-la, puis cliquez sur « J'ai vérifié ». Ce groupe n'empêche pas de refermer l'exercice.", "La balance de l'exercice est équilibrée, les écarts sont donc compensés. Retrouvez les écritures qui les compensent, puis cliquez sur « J'ai vérifié ». Ces groupes n'empêchent pas de refermer l'exercice.", $check['count'])
+					: p("La balance de l'exercice est équilibrée, une autre écriture compense donc l'écart. Retrouvez-la, puis cliquez sur « J'ai vérifié ». Ce groupe n'empêche pas de clôturer l'exercice.", "La balance de l'exercice est équilibrée, les écarts sont donc compensés. Retrouvez les écritures qui les compensent, puis cliquez sur « J'ai vérifié ». Ces groupes n'empêchent pas de clôturer l'exercice.", $check['count']));
+
+			} else {
+
+				$h .= ($isReclose
+					? p("Aucune écriture ne compense tout l'écart. Vous ne pourrez pas refermer l'exercice tant que sa balance n'est pas équilibrée.", "Les écarts ne sont pas tous compensés. Vous ne pourrez pas refermer l'exercice tant que sa balance n'est pas équilibrée.", $check['count'] + $check['countFecImport'])
+					: p("Aucune écriture ne compense tout l'écart. Vous ne pourrez pas clôturer l'exercice tant que sa balance n'est pas équilibrée.", "Les écarts ne sont pas tous compensés. Vous ne pourrez pas clôturer l'exercice tant que sa balance n'est pas équilibrée.", $check['count'] + $check['countFecImport']));
+
+				// Le rattachement reste ouvert sur un groupe figé, hors engagement (`OperationLib::fillForAttach()`)
+				if($eFinancialYear->isAccrualEnabled() === FALSE) {
+					$h .= ' '.s("Si un règlement manque, rattachez l'opération bancaire à son écriture.");
+				}
+
+			}
+
+		} else {
+
+			$h .= s("Ouvrez chaque groupe et ajoutez l'écriture qui manque, ou corrigez le montant erroné.");
+
+			$nLocked = count($check['hashesLocked']);
+
+			if($nLocked > 0) {
+				$h .= ' '.($isReclose
+					? p("Vous ne pouvez plus modifier {value} autre groupe déséquilibré, mais il n'empêche pas de refermer l'exercice si la balance est équilibrée.", "Vous ne pouvez plus modifier {value} autres groupes déséquilibrés, mais ils n'empêchent pas de refermer l'exercice si la balance est équilibrée.", $nLocked)
+					: p("Vous ne pouvez plus modifier {value} autre groupe déséquilibré, mais il n'empêche pas de clôturer l'exercice si la balance est équilibrée.", "Vous ne pouvez plus modifier {value} autres groupes déséquilibrés, mais ils n'empêchent pas de clôturer l'exercice si la balance est équilibrée.", $nLocked));
+			}
+
+		}
+
+		if($check['countFecImport'] === 0) {
+			return $h;
+		}
+
+		return $h.' '.($isReclose
+			? p("{value} écriture déséquilibrée reprise de votre FEC ne bloque pas la refermeture.", "Les {value} écritures déséquilibrées reprises de votre FEC ne bloquent pas la refermeture.", $check['countFecImport'])
+			: p("{value} écriture déséquilibrée reprise de votre FEC ne bloque pas la clôture.", "Les {value} écritures déséquilibrées reprises de votre FEC ne bloquent pas la clôture.", $check['countFecImport']));
 
 	}
 
@@ -828,6 +1267,185 @@ class FinancialYearUi {
 
 	}
 
+	/**
+	 * Une dotation ou une dépréciation saisie à la main, que sa validation empêche de supprimer (`Operation::acceptDelete()`).
+	 * Les deux écritures sortent ensuite de la liste (`ClosingLib::removeReversed()`).
+	 */
+	private static function getManualReversal(): string {
+		return s("Une écriture validée ne peut plus être supprimée. Passez à la place une écriture inverse, avec les mêmes comptes et les mêmes montants.");
+	}
+
+	/** Le texte d'une dépréciation saisie sans fiche, un élément par paragraphe. */
+	private static function getManualDepreciationParagraphs(array $check): array {
+
+		if($check['isDuplicate']) {
+			return [
+				s("Ces écritures manuelles viennent en doublon des écritures automatiques de clôture que vous pouvez consulter dans la section <i>Ce que la clôture écrira pour vous</i>. Une fois la clôture confirmée, vos comptes de dépréciation porteront deux fois le même montant."),
+				s("<u>Comment résoudre ce problème</u> ? Supprimez les écritures en doublon avant de clôturer, puis constatez la dépréciation depuis la fiche de l'immobilisation concernée, avec son motif : c'est lui qui la rend déductible, et c'est la fiche qui répercute la perte de valeur sur le plan d'amortissement."),
+				self::getManualReversal(),
+			];
+		}
+
+		$paragraphs = [
+			p(
+				"Cette dépréciation n'empêche pas de clôturer l'exercice. Elle n'est rattachée à aucune fiche d'immobilisation, et le plan d'amortissement du bien n'en tient donc pas compte.",
+				"Ces dépréciations n'empêchent pas de clôturer l'exercice. Elles ne sont rattachées à aucune fiche d'immobilisation, et le plan d'amortissement des biens n'en tient donc pas compte.",
+				$check['cOperation']->count()
+			),
+		];
+
+		if($check['isKept'] === FALSE) {
+			$paragraphs[] = p(
+				"Pour qu'il en tienne compte, constatez la dépréciation depuis la fiche du bien, avec son motif, puis supprimez l'écriture saisie manuellement. Une nouvelle écriture sera passée à la clôture.",
+				"Pour qu'il en tienne compte, constatez chaque dépréciation depuis la fiche du bien, avec son motif, puis supprimez les écritures saisies manuellement. De nouvelles écritures seront passées à la clôture.",
+				$check['cOperation']->count()
+			);
+			$paragraphs[] = self::getManualReversal();
+		} else if($check['nDotation'] > 0) {
+			$paragraphs[] = p(
+				"Une dépréciation sera aussi enregistrée à la clôture. Vous pouvez la consulter dans la section <i>Ce que la clôture écrira pour vous</i>. Vérifiez que ce n'est pas la même.",
+				"{value} dépréciations seront aussi enregistrées à la clôture. Vous pouvez les consulter dans la section <i>Ce que la clôture écrira pour vous</i>. Vérifiez que ce ne sont pas les mêmes.",
+				$check['nDotation']
+			);
+		}
+
+		return $paragraphs;
+
+	}
+
+	/**
+	 * Le texte d'une dotation saisie sans fiche, sur un exercice rouvert. La clôture a doté les fiches qui existaient, et
+	 * la refermeture ne dote rien : la dotation saisie est à garder pour un bien que la clôture n'a pas doté, à retirer
+	 * sinon. Le même compte et le même montant qu'une dotation de fiche ne prouvent pas le même bien : deux tunnels du
+	 * même prix ont la même dotation. L'écran le signale, la personne vérifie.
+	 */
+	private static function getRecloseManualAmortizationParagraphs(array $check): array {
+
+		$paragraphs = [];
+
+		if($check['cOperationDuplicate']->notEmpty()) {
+			$paragraphs[] = p(
+				"Vous avez saisi une dotation au même compte et pour le même montant qu'une dotation déjà enregistrée depuis une fiche d'immobilisation. Vérifiez si elle concerne le même bien.",
+				"Vous avez saisi {value} dotations aux mêmes comptes et pour les mêmes montants que des dotations déjà enregistrées depuis des fiches d'immobilisation. Vérifiez si elles concernent les mêmes biens.",
+				$check['cOperationDuplicate']->count()
+			);
+		}
+
+		return [
+			...$paragraphs,
+			s("Si une dotation du même bien a déjà été enregistrée à la clôture, supprimez celle que vous avez saisie. Si elle est validée, vous ne pouvez plus la supprimer. Passez une écriture inverse, avec les mêmes comptes et les mêmes montants."),
+			p(
+				"Aucune dotation aux amortissements ne sera enregistrée à la refermeture. Gardez celle que vous avez saisie si le bien n'en a pas d'autre sur l'exercice, et créez la fiche de ce bien si elle n'existe pas. La dotation n'est rattachée à aucune fiche d'immobilisation, et le plan d'amortissement du bien n'en tient donc pas compte.",
+				"Aucune dotation aux amortissements ne sera enregistrée à la refermeture. Gardez celles que vous avez saisies si les biens n'en ont pas d'autre sur l'exercice, et créez les fiches de ces biens si elles n'existent pas. Les dotations ne sont rattachées à aucune fiche d'immobilisation, et le plan d'amortissement des biens n'en tient donc pas compte.",
+				$check['cOperation']->count()
+			),
+		];
+
+	}
+
+	/**
+	 * D'où vient l'écart entre les fiches et les comptes d'amortissement, sur un exercice rouvert. Un écart égal aux
+	 * dotations saisies en regard de celles des fiches en vient : écriture en double, ou bien que sa fiche ne compte pas.
+	 * Égal à toutes les dotations saisies, il en vient aussi, que le bien ait une fiche ou non.
+	 */
+	private static function getRecloseAmortizationGap(array $check): string {
+
+		$counts = array_map(fn(array $discrepancy) => $discrepancy['nDuplicate'] ?? 0, $check['brutDiscrepancies']);
+		$paragraphs = [];
+
+		if(array_sum($counts) > 0) {
+			$paragraphs[] = p(
+				"Vous avez saisi à la main une dotation du montant de l'écart. Si la même dotation a déjà été enregistrée pour ce bien à la clôture, supprimez celle que vous avez saisie, ou passez une écriture inverse si elle est validée. Si elle concerne un autre bien, gardez-la et créez la fiche de ce bien si elle n'existe pas.",
+				"Vous avez saisi à la main {value} dotations du montant de l'écart. Si les mêmes dotations ont déjà été enregistrées pour ces biens à la clôture, supprimez celles que vous avez saisies, ou passez des écritures inverses si elles sont validées. Si elles concernent d'autres biens, gardez-les et créez les fiches de ces biens si elles n'existent pas.",
+				array_sum($counts)
+			);
+		}
+
+		$discrepanciesOther = array_filter($check['brutDiscrepancies'], fn(array $discrepancy) => ($discrepancy['nDuplicate'] ?? 0) === 0);
+		$countManual = array_sum(array_map(fn(array $discrepancy) => $discrepancy['nManual'] ?? 0, $discrepanciesOther));
+
+		if($countManual > 0) {
+			$paragraphs[] = p(
+				"L'écart vient de la dotation que vous avez saisie à la main. Elle n'est rattachée à aucune fiche. Créez la fiche de ce bien si elle n'existe pas.",
+				"L'écart vient des {value} dotations que vous avez saisies à la main. Elles ne sont rattachées à aucune fiche. Créez les fiches de ces biens si elles n'existent pas.",
+				$countManual
+			);
+		}
+
+		if(array_any($discrepanciesOther, fn(array $discrepancy) => ($discrepancy['nManual'] ?? 0) === 0)) {
+			$paragraphs[] = s("L'écart peut venir d'un bien sorti pendant l'exercice, qui a quitté ces comptes avec ses amortissements.");
+		}
+
+		$paragraphs[] = s("Aucune dotation ne sera enregistrée à la refermeture.");
+
+		// Le point ouvre un paragraphe autour du texte entier : chacun de ceux-ci ferme le précédent
+		return '</p><p class="mt-1">'.implode('</p><p class="mt-1">', $paragraphs);
+
+	}
+
+	/**
+	 * Le point ne retient ici qu'une fiche ajoutée depuis la clôture, celle qu'elle a dotée n'a plus d'écart à constater.
+	 * Une refermeture n'écrit rien pour elle (`ClosingLib::reclose()`), même entrée en dérogatoire entre-temps.
+	 */
+	private static function getRecloseExcessMissing(array $check): string {
+
+		$h = p(
+			"Cette immobilisation a une valeur résiduelle, qui n'est pas amortie en comptabilité. Au réel, l'amortissement fiscal est calculé sur le prix de revient entier, et l'écart avec l'amortissement comptable est déductible à condition d'être enregistré en amortissement dérogatoire à la clôture.",
+			"Ces immobilisations ont une valeur résiduelle, qui n'est pas amortie en comptabilité. Au réel, l'amortissement fiscal est calculé sur le prix de revient entier, et l'écart avec l'amortissement comptable est déductible à condition d'être enregistré en amortissement dérogatoire à la clôture.",
+			$check['cAssetExcessMissing']->count()
+		).'</p><p>'.p(
+			"Aucune dotation ne sera enregistrée à la refermeture pour cette immobilisation, même si vous modifiez sa fiche. Avant de refermer, passez l'écriture de son amortissement comptable. Pour constater aussi l'amortissement dérogatoire, passez une écriture du montant indiqué, au débit du compte {charge} et au crédit du compte {account}, après avoir créé le compte {charge} s'il manque à votre plan comptable. Sans cette écriture, la part de cet exercice n'est pas déduite, et elle ne pourra plus l'être sur les exercices suivants.",
+			"Aucune dotation ne sera enregistrée à la refermeture pour ces immobilisations, même si vous modifiez leurs fiches. Avant de refermer, passez l'écriture de l'amortissement comptable de chacune. Pour constater aussi l'amortissement dérogatoire, passez une écriture du montant indiqué, au débit du compte {charge} et au crédit du compte {account}, après avoir créé le compte {charge} s'il manque à votre plan comptable. Sans cette écriture, la part de cet exercice n'est pas déduite, et elle ne pourra plus l'être sur les exercices suivants.",
+			$check['cAssetExcessMissing']->count(),
+			[
+				'charge' => \account\AccountSetting::EXCESS_AMORTIZATION_CHARGE_CLASS,
+				'account' => \account\AccountSetting::EXCESS_AMORTIZATION_CLASS,
+			]
+		).'</p><p>'.s("Cliquez sur « J'ai vérifié » une fois l'écriture passée, ou si vous ne souhaitez pas constater cet amortissement dérogatoire.").'</p><p>'.p(
+			"L'écriture de l'amortissement dérogatoire ne sera rattachée à aucune fiche. Quand vous vendrez ou sortirez cette immobilisation, passez l'écriture inverse, au débit du compte {account} et au crédit du compte {recovery}, après avoir créé le compte {recovery} s'il manque à votre plan comptable.",
+			"Les écritures de l'amortissement dérogatoire ne seront rattachées à aucune fiche. Quand vous vendrez ou sortirez l'une de ces immobilisations, passez l'écriture inverse de son amortissement dérogatoire, au débit du compte {account} et au crédit du compte {recovery}, après avoir créé le compte {recovery} s'il manque à votre plan comptable.",
+			$check['cAssetExcessMissing']->count(),
+			[
+				'account' => \account\AccountSetting::EXCESS_AMORTIZATION_CLASS,
+				'recovery' => \account\AccountSetting::EXCESS_AMORTIZATION_RECOVERY_CLASS,
+			]
+		);
+
+		// Seule une fiche avec une date de reprise peut recevoir un solde de dérogatoire, que sa sortie reprend alors d'elle-même
+		if($check['cAssetExcessMissing']->contains(fn($eAsset) => $eAsset['resumeDate'] !== NULL)) {
+			$h .= ' '.p(
+				"Ne la passez pas si vous avez indiqué son montant sur la fiche, dans « {field} » : elle sera enregistrée à la vente ou à la sortie.",
+				"Ne la passez pas si vous avez indiqué son montant sur la fiche de cette immobilisation, dans « {field} » : elle sera enregistrée à la vente ou à la sortie.",
+				$check['cAssetExcessMissing']->count(),
+				['field' => \asset\AssetUi::p('excessAmortization')->label]
+			);
+		}
+
+		return $h;
+
+	}
+
+	/** Le même cas pour une dépréciation, que la clôture a pu enregistrer aussi depuis une fiche. */
+	private static function getRecloseManualDepreciationParagraphs(array $check): array {
+
+		$paragraphs = [
+			p(
+				"Cette dépréciation n'empêche pas de refermer l'exercice. Elle n'est rattachée à aucune fiche d'immobilisation, et le plan d'amortissement du bien n'en tient donc pas compte.",
+				"Ces dépréciations n'empêchent pas de refermer l'exercice. Elles ne sont rattachées à aucune fiche d'immobilisation, et le plan d'amortissement des biens n'en tient donc pas compte.",
+				$check['cOperation']->count()
+			),
+		];
+
+		if($check['nDotation'] > 0) {
+			$paragraphs[] = $check['isKept']
+				? s("Aucune dépréciation ne sera enregistrée à la refermeture. Vérifiez que celle du même bien n'a pas déjà été enregistrée à la clôture.")
+				: s("Aucune dépréciation ne sera enregistrée à la refermeture. Si celle du même bien a déjà été enregistrée à la clôture, supprimez celle que vous avez saisie. Si elle est validée, vous ne pouvez plus la supprimer. Passez une écriture inverse, avec les mêmes comptes et les mêmes montants.");
+		}
+
+		return $paragraphs;
+
+	}
+
 	/** « 2,1 %, 5,5 %, 10 % ou 20 % » */
 	private static function getVatRateList(array $vatRates): string {
 
@@ -855,16 +1473,18 @@ class FinancialYearUi {
 			'loanDebit', 'thirdPartyOther', 'cashCredit' => s("Voir le grand livre"),
 			// La clôture renvoie au grand livre du compte, la refermeture à sa balance.
 			'membersAccount' => ($check['isReclose'] ?? FALSE) ? s("Voir la balance") : s("Voir le grand livre"),
+			'endowmentAccount' => s("Voir le grand livre"),
 			'cash' => $check['cCashToImport']->notEmpty()
 				? ($eFinancialYear->isCashReceipts() ? s("Importer dans le livre") : s("Importer en comptabilité"))
 				: s("Voir les cahiers de caisse"),
 			'cashHigh' => s("Voir le grand livre"),
 			'accrualImport' => s("Importer en comptabilité"),
+			'accrualTakeover' => s("Reprendre les écritures"),
 			\financialYear\ClosingSelfConsumptionLib::CHECK => $check['selfConsumption']['isValueComplete'] ? s("Indiquer la TVA à rendre") : s("Saisir la valeur"),
 			'balance' => s("Voir la balance"),
 			'ownerAccount' => s("Voir les écritures"),
 			'debtBeyondOneYear', 'equityHalfCapital' => s("Voir le bilan"),
-			'assetBrut', 'grantBrut', 'assetAmortization', 'assetStarted', 'assetInProgress', 'assetOnRegister' => s("Voir les immobilisations"),
+			'assetBrut', 'grantBrut', 'assetAmortization', 'assetStarted', 'assetAddedLater', 'assetInProgress', 'assetOnRegister' => s("Voir les immobilisations"),
 			'disposalProduct' => s("Voir les immobilisations"),
 			'stock' => $check['status'] === \financialYear\ClosingLib::STATUS_OK ? s("Revoir l'inventaire") : s("Saisir l'inventaire"),
 			// « Voir » et non « Revoir » : une affectation passée ne se remodifie plus depuis son écran,
@@ -888,10 +1508,19 @@ class FinancialYearUi {
 
 	public function getCloseTitle(\structure\Structure $eStructure, FinancialYear $eFinancialYear, bool $isReviewOpen = FALSE, ?string $question = NULL): string {
 
+		// Un exercice clos se relit ici sans plus se clôturer : le titre nomme son dossier de clôture, sans le geste
+		if($eFinancialYear->isCashReceipts()) {
+			$title = s("Clôturer l'année {year}", ['year' => self::getYear($eFinancialYear)]);
+		} else if($eFinancialYear->isClosed()) {
+			$title = s("Clôture de l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]);
+		} else if($eFinancialYear->acceptReClose()) {
+			$title = s("Refermer l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]);
+		} else {
+			$title = s("Clôturer l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]);
+		}
+
 		return \main\DesignUi::getPageHeader(
-			$eFinancialYear->isCashReceipts() ?
-				s("Clôturer l'année {year}", ['year' => self::getYear($eFinancialYear)]) :
-				s("Clôturer l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]),
+			$title,
 			back: ($question === NULL) ? \structure\StructureUi::urlOverview($eStructure, eFinancialYear: $eFinancialYear) : ReviewUi::urlBack($eStructure, $eFinancialYear, $question),
 			// Venu d'une question de la revue, le retour y mène déjà : le bouton ferait doublon.
 			tools: ($isReviewOpen and $question === NULL) ? ReviewUi::getEntry($eStructure, $eFinancialYear) : ''
@@ -929,7 +1558,7 @@ class FinancialYearUi {
 				s("Avant de démarrer, votre structure a besoin d'un premier exercice comptable. Vous pouvez le créer dès maintenant."));
 		}
 
-		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doCreate'), ['id' => 'account-financialYear-create', 'autocomplete' => 'off']);
+		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doCreate'), ['id' => 'account-financialYear-create', 'autocomplete' => 'off', 'onrender' => 'FinancialYear.changePlan(this); FinancialYear.changeMicroEntreprise(this)']);
 
 			$h .= $form->asteriskInfo();
 
@@ -940,10 +1569,12 @@ class FinancialYearUi {
 				'startDate*', 'endDate*', 'taxSystem*', 'plan*', 'accountingMode', 'accountingType', 'legalCategory*', 'gaecFormat*', 'associates', 'incomeTax*'
 			], [
 				'taxSystem*' => function($d) use($eFinancialYear) {
-					$d->values = self::getTaxSystemRadios($eFinancialYear);
+					$d->values = $this->getTaxSystemProposalRadios($eFinancialYear, self::getTaxSystemRadios($eFinancialYear));
 					// `enum` liste les choix, `values` n'en porte que les libellés : un régime retiré des libellés le serait sans lui
 					$d->enum = array_keys($d->values);
 					$d->labelAfter = $this->getTaxSystemProposal($eFinancialYear);
+					$d->attributes['callbackRadioAttributes'] = fn($option, $key) => self::getPlanRefusedAttributes($eFinancialYear, 'taxSystem', $key) + self::getLegalCategoryAttributes($eFinancialYear, $key);
+					$d->after = self::getMicroEntrepriseCondition($eFinancialYear);
 				},
 				'accountingMode' => function($d) use($eFinancialYear) {
 					$d->after = $this->getAccountingModeAfterCashReceipts($eFinancialYear);
@@ -987,10 +1618,79 @@ class FinancialYearUi {
 	}
 
 	/**
+	 * Le micro-BA et l'impôt sur le revenu n'existent pas au plan des associations
+	 * (`FinancialYear::acceptTaxSystemForPlan()`, `acceptIncomeTaxForPlan()`) : leur bouton porte le plan qui le
+	 * refuse, et `FinancialYear.changePlan()` le masque quand ce plan est coché, au rendu comme au changement, le plan
+	 * restant modifiable dans le même formulaire. L'exercice enregistré au plan des associations avec ce choix le garde
+	 * (`FinancialYear::isAssociationChoiceKept()`) : l'élément affiché est celui qui est enregistré.
+	 */
+	private static function getPlanRefusedAttributes(FinancialYear $eFinancialYear, string $property, ?string $value): array {
+
+		$refused = match($property) {
+			'taxSystem' => FinancialYear::MICRO_BA,
+			'incomeTax' => FinancialYear::IR,
+		};
+
+		if(
+			$value !== $refused or
+			($eFinancialYear->exists() and $eFinancialYear['plan'] === FinancialYear::ASSOCIATION and $eFinancialYear[$property] === $value)
+		) {
+			return [];
+		}
+
+		return ['data-plan-refused' => FinancialYear::ASSOCIATION];
+
+	}
+
+	/**
+	 * La micro-entreprise ne vaut que pour les formes de `FinancialYear::MICRO_ENTREPRISE_LEGAL_CATEGORIES`
+	 * (`FinancialYear::acceptTaxSystemForLegalCategory()`) : son bouton porte ces formes, et
+	 * `FinancialYear.changeMicroEntreprise()` le masque pour une autre forme, au rendu comme au changement de forme.
+	 * L'exercice enregistré en micro-entreprise garde ce régime sous sa forme, qui s'ajoute à la liste.
+	 */
+	private static function getLegalCategoryAttributes(FinancialYear $eFinancialYear, ?string $value): array {
+
+		if($value !== FinancialYear::MICRO_ENTREPRISE) {
+			return [];
+		}
+
+		$legalCategories = FinancialYear::MICRO_ENTREPRISE_LEGAL_CATEGORIES;
+
+		if($eFinancialYear->exists() and $eFinancialYear['taxSystem'] === FinancialYear::MICRO_ENTREPRISE) {
+			$legalCategories[] = $eFinancialYear['legalCategory'];
+		}
+
+		return ['data-legal-categories' => json_encode($legalCategories)];
+
+	}
+
+	/**
+	 * La condition que la catégorie de la SARL ne dit pas (`FinancialYear::MICRO_ENTREPRISE_LEGAL_CATEGORIES`), sous les
+	 * régimes : `FinancialYear.changeMicroEntreprise()` la montre quand la forme choisie est la SARL.
+	 */
+	private static function getMicroEntrepriseCondition(FinancialYear $eFinancialYear): string {
+
+		$isSarl = (($eFinancialYear['legalCategory'] ?? NULL) === \structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL);
+
+		return '<div class="financial-year-micro-entreprise-condition'.($isSarl ? '' : ' hide').'">'.\util\FormUi::info(s("Une SARL n'a droit à la micro-entreprise que si elle est une EURL dont l'associé unique, une personne physique, la dirige, et qui n'a pas opté pour l'impôt sur les sociétés.")).'</div>';
+
+	}
+
+	/**
+	 * La règle que les boutons masqués ne disent pas, sous le plan : seule à la création, sous l'information du plan à la
+	 * modification. `FinancialYear.changePlan()` la montre au plan des associations, au rendu comme au changement.
+	 */
+	private static function getPlanAssociationRule(): string {
+		return s("Une association ne relève ni du micro-BA ni de l'impôt sur le revenu.");
+	}
+
+	/**
 	 * La phrase qui dit, sous le libellé du régime, ce que la moyenne des encaissements donne
 	 * (`FinancialYearLib::proposeTaxSystem()`) : aucun régime n'est alors coché, le choix reste à faire.
-	 * Elle conseille sans affirmer : la moyenne ignore ce que Ouvretaferme ne connaît pas, l'abattement de
-	 * certains élevages comme les autres exploitations d'un entrepreneur individuel (décidé le 2026-11-08).
+	 * Au-dessus de la limite, elle conseille sans affirmer : la moyenne ignore ce que Ouvretaferme ne connaît pas,
+	 * l'abattement de certains élevages comme les autres exploitations d'un entrepreneur individuel (décidé le
+	 * 2026-11-08). En dessous, elle dit ce fait seul, et ce qu'il faut faire se lit sous le régime coché
+	 * (`getTaxSystemProposalRadios()`).
 	 * À une EARL, elle dit en plus la condition de l'associé unique (CGI, art. 69 D), que le produit ne connaît pas
 	 * (décidé le 2026-11-13).
 	 */
@@ -1002,22 +1702,154 @@ class FinancialYearUi {
 			return '';
 		}
 
+		if($proposal['taxSystem'] === NULL) {
+			return $this->getTaxSystemUnpaid($proposal);
+		}
+
 		$values = ['year' => $proposal['threshold']['year']];
 
 		$text = match($proposal['taxSystem']) {
 			FinancialYear::BA_REEL_SIMPLIFIE => $proposal['isProvisional'] ?
 				s("D'après vos recettes à ce jour, votre structure devrait passer au réel simplifié en {year}.", $values) :
 				s("D'après vos recettes, votre structure devrait passer au réel simplifié en {year}.", $values),
-			FinancialYear::MICRO_BA => $proposal['isProvisional'] ?
-				s("D'après vos recettes à ce jour, votre structure pourrait revenir au micro-BA en {year}, sauf si vous avez opté auprès des impôts pour rester au réel.", $values) :
-				s("D'après vos recettes, votre structure pourrait revenir au micro-BA en {year}, sauf si vous avez opté auprès des impôts pour rester au réel.", $values),
+			FinancialYear::MICRO_BA => s("Vos recettes sont sous la limite du micro-BA."),
 		};
+
+		$estimated = \overview\ThresholdUi::getEstimated($proposal['threshold'], isCreation: TRUE);
+
+		if($estimated !== '') {
+			$text .= ' '.$estimated;
+		}
 
 		if($proposal['taxSystem'] === FinancialYear::MICRO_BA and $eFinancialYear->isEarl()) {
 			$text .= ' '.s("Une EARL n'a droit au micro-BA que si son associé unique est une personne physique qui la dirige.");
 		}
 
 		return \util\FormUi::info($text);
+
+	}
+
+	/**
+	 * Les années sans vente payée, qui empêchent de calculer la moyenne, et ce qui la donnerait : la saisie d'une année finie,
+	 * les paiements de l'année en cours, ou les deux en une seule phrase quand il manque de l'une et de l'autre.
+	 *
+	 * Cette phrase promet le régime suggéré, et ne se montre que s'il peut venir : la limite de l'année est connue, avec le
+	 * nombre d'associés d'un GAEC, et aucune année ne manque pour une autre raison, sans exercice par exemple. Les paiements
+	 * d'une année à venir, que couvre un exercice de deux ans, ne sont pas encore reçus. Sinon, il ne reste que les constats.
+	 */
+	private function getTaxSystemUnpaid(array $proposal): string {
+
+		$threshold = $proposal['threshold'];
+		$h = '';
+
+		$years = array_values(array_intersect($proposal['yearsUnpaid'], $threshold['writable']));
+		$yearsInProgress = array_values(array_diff($proposal['yearsUnpaid'], $years));
+
+		$isProposable = (
+			$threshold['isKnown'] and
+			$threshold['associatesMissing'] === FALSE and
+			array_diff($threshold['missing'], $proposal['yearsUnpaid']) === [] and
+			in_array($yearsInProgress, [[], [\Clock::year()]], TRUE)
+		);
+
+		$links = array_map(fn(int $year) => '<a href="'.IncomeUi::url($year, isFromCreation: TRUE).'">'.$year.'</a>', $years);
+
+		if($years !== []) {
+
+			$values = [
+				'year' => $years[0],
+				'years' => \overview\ThresholdUi::getYears($links),
+				'proposed' => $threshold['year'],
+				'link' => '<a href="'.IncomeUi::url($years[0], isFromCreation: TRUE).'">',
+			];
+
+			$text = \overview\ThresholdUi::hasOtherSales($threshold, $years) ?
+				s("Aucune vente agricole de {years} n'est enregistrée comme payée.", ['years' => \overview\ThresholdUi::getYears($years)]) :
+				s("Aucune vente payée en {years} n'est enregistrée.", ['years' => \overview\ThresholdUi::getYearsIn($years)]);
+
+			if($isProposable and $yearsInProgress === []) {
+				$text .= ' '.((count($years) === 1) ?
+					s("<link>Saisissez vos recettes de {year}</link> pour connaître le régime suggéré pour {proposed}.", $values) :
+					s("Saisissez vos recettes de chaque année, {years}, pour connaître le régime suggéré pour {proposed}.", $values));
+			}
+
+			$h .= \util\FormUi::info($text);
+
+		}
+
+		foreach($yearsInProgress as $year) {
+
+			$text = \overview\ThresholdUi::hasOtherSales($threshold, [$year]) ?
+				s("Aucune vente agricole de {year} n'est enregistrée comme payée.", ['year' => $year]) :
+				s("Aucune vente payée en {year} n'est encore enregistrée.", ['year' => $year]);
+
+			if($isProposable and $years === []) {
+				$text .= ' '.s("Enregistrez les paiements reçus en {year} pour connaître le régime suggéré pour {proposed}.", ['year' => $year, 'proposed' => $threshold['year']]);
+			}
+
+			$h .= \util\FormUi::info($text);
+
+		}
+
+		if($isProposable and $years !== [] and $yearsInProgress !== []) {
+
+			$values['current'] = $yearsInProgress[0];
+
+			$h .= \util\FormUi::info((count($years) === 1) ?
+				s("<link>Saisissez vos recettes de {year}</link> et enregistrez les paiements reçus en {current} pour connaître le régime suggéré pour {proposed}.", $values) :
+				s("Saisissez vos recettes de chaque année, {years}, et enregistrez les paiements reçus en {current} pour connaître le régime suggéré pour {proposed}.", $values));
+
+		}
+
+		$estimated = \overview\ThresholdUi::getEstimated($threshold, isCreation: TRUE);
+
+		if($estimated !== '') {
+			$h .= \util\FormUi::info($estimated);
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Quand le retour au micro-BA est proposé, chaque régime agricole porte ce que la structure a à demander aux impôts si
+	 * elle le choisit. Le micro-BA s'applique de plein droit sous la limite (BOI-BA-REG-10-10 § 15), sauf option pour le réel
+	 * encore valable, et le réel demande une option (CGI, art. 69, IV). La feuille ne montre que la phrase du choix coché.
+	 */
+	private function getTaxSystemProposalRadios(FinancialYear $eFinancialYear, array $values): array {
+
+		$proposal = $eFinancialYear['taxSystemProposal'];
+
+		if($proposal === NULL or $proposal['taxSystem'] !== FinancialYear::MICRO_BA) {
+			return $values;
+		}
+
+		foreach([FinancialYear::MICRO_BA, FinancialYear::BA_REEL_SIMPLIFIE, FinancialYear::BA_REEL_NORMAL] as $taxSystem) {
+			$values[$taxSystem] = \util\FormUi::radioOption($values[$taxSystem], self::getTaxSystemReason($taxSystem, $proposal), 'financial-year-tax-system-reason');
+		}
+
+		return $values;
+
+	}
+
+	/**
+	 * L'option pour le réel normal court par périodes, et la renonciation ne se fait qu'à la fin de l'une d'elles
+	 * (BOI-BA-REG-30 § 310) : après un exercice au réel normal, aucune date ne se dit, ni à partir du jour où elle tombe.
+	 */
+	private static function getTaxSystemReason(string $taxSystem, array $proposal): string {
+
+		$isRealNormalBefore = ($proposal['taxSystemPrevious'] === FinancialYear::BA_REEL_NORMAL);
+		$year = $proposal['threshold']['year'];
+
+		return match($taxSystem) {
+			FinancialYear::MICRO_BA => ($isRealNormalBefore or $proposal['withdrawalDate'] === NULL) ?
+				s("Si vous aviez demandé le réel aux impôts, demandez-leur si vous pouvez y renoncer pour {year}, avant de créer cet exercice. Sinon, vous n'avez rien à leur demander.", ['year' => $year]) :
+				s("Si vous aviez demandé le réel aux impôts, écrivez-leur que vous y renoncez, avant le {date}. Sinon, vous n'avez rien à leur demander.", ['date' => \util\DateUi::textual($proposal['withdrawalDate'], \util\DateUi::DATE)]),
+			FinancialYear::BA_REEL_SIMPLIFIE => $isRealNormalBefore ?
+				s("Si vous aviez demandé le réel normal aux impôts, demandez-leur si vous pouvez passer au réel simplifié pour {year}, avant de créer cet exercice.", ['year' => $year]) :
+				s("Demandez le réel simplifié par écrit aux impôts, au plus tard avec votre déclaration sur {year}, sauf si votre demande précédente est encore valable.", ['year' => $year - 1]),
+			FinancialYear::BA_REEL_NORMAL => s("Demandez le réel normal par écrit aux impôts, au plus tard avec votre déclaration sur {year}, sauf si votre demande précédente est encore valable.", ['year' => $year - 1]),
+		};
 
 	}
 
@@ -1039,39 +1871,103 @@ class FinancialYearUi {
 		$form = new \util\FormUi();
 		$isBlocked = ($summary['blocking'] > 0);
 
-		$submit = $form->submit(s("Refermer l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]), [
+		$submit = $this->recloseSubmit($eFinancialYear, $isBlocked, $form);
+
+		$h = $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doReclose'), ['id' => 'account-financialYear-reclose', 'autocomplete' => 'off', 'onkeydown' => 'FinancialYear.keydown(event)']);
+
+			$h .= $form->hidden('structure', $eStructure['id']);
+			$h .= $form->hidden('id', $eFinancialYear['id']);
+			$h .= $form->hidden('confirmed', 1);
+
+			$h .= $this->getRecloseTaxReturn($eFinancialYear);
+			$h .= $this->closeVerdict($eFinancialYear, $summary, $submit);
+
+			$h .= $this->closeChecks($eStructure, $eFinancialYear, $checks, $summary, withPhases: FALSE);
+
+			$h .= $this->recloseWeigh($eFinancialYear, $submit);
+
+		$h .= $form->close();
+
+		return $h;
+
+	}
+
+	/** Les ventes de `ClosingLib::getTakeoverFrozen()`, avec le montant qui manque à l'exercice ou qui y est compté deux fois. */
+	private function closeCheckTakeoverFrozen(FinancialYear $eFinancialYear, array $frozen): string {
+
+		$h = '<ul class="mt-1">';
+
+			foreach($frozen as ['eDocument' => $eDocument, 'sold' => $sold, 'isTwice' => $isTwice]) {
+
+				$arguments = ['amount' => \util\TextUi::money($sold), 'year' => self::getYear($eFinancialYear)];
+
+				$h .= '<li>';
+					$h .= s("Facture <b>{number}</b> du {date}", [
+						'number' => encode($eDocument['number']),
+						'date' => \util\DateUi::numeric($eDocument['date'], \util\DateUi::DATE),
+					]);
+					$h .= '<br/>';
+					if($isTwice) {
+						$h .= s("Vous avez constaté sa créance avant d'importer ses acomptes. L'exercice {year} compte deux fois <b>{amount}</b> de ventes.", $arguments);
+					} else if($eFinancialYear->isCashReceipts()) {
+						$h .= s("Vous avez importé ses acomptes avec un règlement de l'exercice suivant. Il manque <b>{amount}</b> de recettes à l'exercice {year}, comptés dans le suivant.", $arguments);
+					} else {
+						$h .= s("Vous avez importé ses acomptes avec un règlement de l'exercice suivant. Il manque <b>{amount}</b> de ventes à l'exercice {year}, comptés dans le suivant.", $arguments);
+					}
+				$h .= '</li>';
+
+			}
+
+		$h .= '</ul>';
+
+		return $h;
+
+	}
+
+	/** Le bouton de refermeture, le même sur la page de refermeture et sur l'écran de clôture d'un exercice rouvert. */
+	private function recloseSubmit(FinancialYear $eFinancialYear, bool $isBlocked, \util\FormUi $form): string {
+
+		return $form->submit(s("Refermer l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]), [
 			'class' => 'btn btn-lg btn-primary'.($isBlocked ? ' disabled' : ''),
 			'data-waiter' => s("Refermeture en cours..."),
 			...($isBlocked ? ['disabled' => 'disabled'] : [])
 		]);
 
-		$h = $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doReclose'), ['id' => 'account-financialYear-reclose', 'autocomplete' => 'off']);
+	}
 
-			$h .= $form->hidden('structure', $eStructure['id']);
-			$h .= $form->hidden('id', $eFinancialYear['id']);
+	/**
+	 * Ce qu'une écriture ajoutée à un exercice déjà déclaré change à sa liasse (BOI-BIC-DECLA-30-10-20-40, § 610), dit une
+	 * fois pour tous les points. Le micro n'a pas de liasse.
+	 */
+	private function getRecloseTaxReturn(FinancialYear $eFinancialYear): string {
 
-			$h .= $this->closeVerdict($eFinancialYear, $summary, $submit);
+		if($eFinancialYear->acceptReClose() === FALSE or $eFinancialYear->isMicro()) {
+			return '';
+		}
 
-			$h .= $this->closeChecks($eStructure, $eFinancialYear, $checks, $summary, withPhases: FALSE);
+		return \main\DesignUi::getCallout('info', s("Si votre liasse est déjà déposée, une nouvelle écriture la rend différente de vos comptes. Si votre résultat change, déposez une déclaration rectificative."), 'mb-1');
 
-			$h .= '<div class="mt-2">';
-				$h .= \main\DesignUi::getWeigh(
-					'info',
-					'lock',
-					s("Refermer l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]),
-					NULL,
-					[
-						['icon' => 'lock', 'text' => s("<b>L'exercice {year}</b> sera de nouveau fermé à la saisie.", ['year' => self::getYear($eFinancialYear)])],
-						['icon' => 'pencil', 'text' => s("<b>La refermeture</b> n'enregistrera aucune écriture, contrairement à la clôture. Les écritures nécessaires à la bonne clôture de l'exercice {year} resteront à votre charge.", ['year' => self::getYear($eFinancialYear)])]
-					],
-					[],
-					TRUE
-				);
+	}
 
-				$h .= $submit;
-			$h .= '</div>';
+	private function recloseWeigh(FinancialYear $eFinancialYear, string $submit): string {
 
-		$h .= $form->close();
+		$h = '<div class="mt-2">';
+			$h .= \main\DesignUi::getWeigh(
+				'info',
+				'lock',
+				s("Refermer l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]),
+				NULL,
+				[
+					['icon' => 'lock', 'text' => s("<b>L'exercice {year}</b> sera de nouveau fermé à la saisie.", ['year' => self::getYear($eFinancialYear)])],
+					['icon' => 'pencil', 'text' => s("<b>La refermeture</b> n'enregistrera aucune écriture, contrairement à la clôture. Les écritures nécessaires à la bonne clôture de l'exercice {year} resteront à votre charge.", ['year' => self::getYear($eFinancialYear)])],
+					['icon' => 'archive', 'text' => s("<b>Une archive de clôture</b> de l'exercice {year} sera produite.", ['year' => self::getYear($eFinancialYear)])],
+				],
+				[],
+				TRUE
+			);
+
+			$h .= $submit;
+		$h .= '</div>';
 
 		return $h;
 
@@ -1106,7 +2002,7 @@ class FinancialYearUi {
 		$form = new \util\FormUi();
 		$year = self::getYear($eFinancialYear);
 
-		$h = $form->openAjax(\structure\StructureUi::urlConnected($isReclose ? '/financialYear/:doReclose' : '/financialYear/:doClose'), ['id' => 'account-financialYear-close', 'autocomplete' => 'off']);
+		$h = $form->openAjax(\structure\StructureUi::urlConnected($isReclose ? '/financialYear/:doReclose' : '/financialYear/:doClose'), ['id' => 'account-financialYear-close', 'autocomplete' => 'off', 'onkeydown' => 'FinancialYear.keydown(event)']);
 
 			$h .= $form->hidden('structure', $eStructure);
 			$h .= $form->hidden('id', $eFinancialYear);
@@ -1195,8 +2091,8 @@ class FinancialYearUi {
 			\structure\Structure::FEATURE_CLOSING,
 			$closeLock,
 			fn(?string $offer, bool $trial = FALSE) => $trial ?
-				s("Elle n'est pas comprise dans votre essai et s'ouvre avec la souscription à l'offre {offer}.", ['offer' => $offer]) :
-				s("Elle s'ouvre avec la souscription à l'offre {offer}.", ['offer' => $offer])
+				s("Elle n'est pas comprise dans votre essai, souscrivez à l'offre {offer} pour y accéder.", ['offer' => $offer]) :
+				s("Souscrivez à l'offre {offer} pour y accéder.", ['offer' => $offer])
 		));
 
 	}
@@ -1264,7 +2160,7 @@ class FinancialYearUi {
 			$h .= '</div>';
 		}
 
-		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doUpdate'), ['id' => 'account-financialYear-update', 'autocomplete' => 'off']);
+		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doUpdate'), ['id' => 'account-financialYear-update', 'autocomplete' => 'off', 'onrender' => 'FinancialYear.changePlan(this); FinancialYear.changeMicroEntreprise(this)']);
 
 			$h .= $form->asteriskInfo();
 
@@ -1294,6 +2190,7 @@ class FinancialYearUi {
 					$d->values = self::getTaxSystemRadios($eFinancialYear);
 					// `enum` liste les choix, `values` n'en porte que les libellés : un régime retiré des libellés le serait sans lui
 					$d->enum = array_keys($d->values);
+					$d->attributes['callbackRadioAttributes'] = fn($option, $key) => self::getPlanRefusedAttributes($eFinancialYear, 'taxSystem', $key) + self::getLegalCategoryAttributes($eFinancialYear, $key);
 					if($eFinancialYear->isClosed()) {
 						$d->attributes['disabled'] = 'disabled';
 					} else if($eFinancialYear->acceptUpdateTaxSystem() === FALSE) {
@@ -1303,7 +2200,7 @@ class FinancialYearUi {
 						$real = [FinancialYear::BA_REEL_SIMPLIFIE, FinancialYear::BA_REEL_NORMAL, ...FinancialYear::REAL_GENERAL];
 
 						if(in_array($eFinancialYear['taxSystem'], $real, TRUE)) {
-							$d->attributes['callbackRadioAttributes'] = fn($option, $key) => in_array($key, $real, TRUE) ? [] : ['disabled' => 'disabled'];
+							$d->attributes['callbackRadioAttributes'] = fn($option, $key) => in_array($key, $real, TRUE) ? [] : ['disabled' => 'disabled'] + self::getPlanRefusedAttributes($eFinancialYear, 'taxSystem', $key) + self::getLegalCategoryAttributes($eFinancialYear, $key);
 						} else {
 							$d->attributes['disabled'] = 'disabled';
 						}
@@ -1324,13 +2221,14 @@ class FinancialYearUi {
 					) {
 						$d->after = \util\FormUi::info(s("Corriger le régime ne change pas les déclarations de TVA déjà déposées pour cet exercice."));
 					}
+					$d->after = self::getMicroEntrepriseCondition($eFinancialYear).($d->after ?? '');
 				},
 				'plan' => function($d) use($form, $eFinancialYear) {
 					if($eFinancialYear->isClosed() or $eFinancialYear['nOperation'] > 0) {
 						$d->attributes['disabled'] = 'disabled';
-						$d->after = \util\FormUi::info(s("Le plan comptable ne peut plus être modifié une fois des écritures enregistrées."));
+						$d->after = \util\FormUi::info(s("Le plan comptable ne peut plus être modifié une fois des écritures enregistrées.").'<div class="financial-year-plan-association hide">'.self::getPlanAssociationRule().'</div>');
 					} else {
-						$d->after = \util\FormUi::info(s("Changer de plan remplace les comptes du plan. Les comptes que vous avez créés sont conservés."));
+						$d->after = \util\FormUi::info(s("Changer de plan remplace les comptes du plan. Les comptes que vous avez créés sont conservés.").'<div class="financial-year-plan-association hide">'.self::getPlanAssociationRule().'</div>');
 					}
 				},
 				// Une année clôturée n'a que le bandeau du haut : la raison vaut pour l'année encore en cours.
@@ -1549,7 +2447,7 @@ class FinancialYearUi {
 
 			return match($vatSystem) {
 				FinancialYear::SIMPLIFIE_AGRICOLE => s("Réservé aux activités agricoles."),
-				FinancialYear::REEL_NORMAL => s("Pour la TVA, une activité agricole relève du simplifié agricole, quel que soit son régime fiscal. Vos CA3 s'obtiennent en choisissant une fréquence mensuelle ou trimestrielle."),
+				FinancialYear::REEL_NORMAL => s("Pour la TVA, une activité agricole relève du simplifié agricole, quel que soit son régime fiscal. Pour déclarer sur CA3, choisissez une fréquence mensuelle ou trimestrielle."),
 				FinancialYear::REEL_SIMPLIFIE => s("Pour la TVA, une activité agricole relève du simplifié agricole, quel que soit son régime fiscal."),
 			};
 
@@ -1624,7 +2522,7 @@ class FinancialYearUi {
 		}
 
 		if($vatOptionFinancialYear and $eFinancialYear->isVatOptionFinancialYearPossibleAfterPrevious() === FALSE) {
-			return s("L'exercice {value} est trimestriel, et celui-ci s'ouvre en cours de trimestre", self::getUnbreakableLabel($eFinancialYear['eFinancialYearPrevious']));
+			return s("Cet exercice commence en cours de trimestre, alors que la TVA de l'exercice {value} est déclarée chaque trimestre", self::getUnbreakableLabel($eFinancialYear['eFinancialYearPrevious']));
 		}
 
 		return NULL;
@@ -1644,7 +2542,15 @@ class FinancialYearUi {
 		}
 
 		if($eFinancialYear->isVatOptionFinancialYearPossibleAfterPrevious() === FALSE) {
-			return \util\FormUi::info(s("Si vous avez opté pour la déclaration selon l'exercice comptable, <link>contactez l'équipe sur Discord</link> : le trimestre coupé se traite au cas par cas.", ['link' => '<a href="'.\main\MainSetting::URL_DISCORD_INVITE.'" target="_blank">']));
+
+			$url = \main\ForumUi::url('home');
+
+			if($url === NULL) {
+				return \util\FormUi::info(s("Si vous avez opté pour la déclaration selon l'exercice comptable, écrivez à l'équipe : elle traite le trimestre coupé au cas par cas."));
+			}
+
+			return \util\FormUi::info(s("Si vous avez opté pour la déclaration selon l'exercice comptable, <link>écrivez à l'équipe dans la communauté</link> : elle traite le trimestre coupé au cas par cas.", ['link' => '<a href="'.$url.'">']));
+
 		}
 
 		return \util\FormUi::info(s("Choisissez l'exercice comptable seulement si vous avez notifié cette option à votre service des impôts."));
@@ -1675,13 +2581,15 @@ class FinancialYearUi {
 	/**
 	 * Le tableau d'écritures des sections d'ouverture. Les deux colonnes qui changent d'une section
 	 * à l'autre arrivent en closure : le libellé du compte et celui de l'écriture. Le tiers et la
-	 * pièce ne s'affichent que pour un report qui en porte, ligne par ligne.
+	 * pièce ne s'affichent que pour un report qui en porte, ligne par ligne. La date, le premier jour de
+	 * l'exercice sur toutes les lignes, ne revient pas dans les cartes du téléphone : la page la donne
+	 * au-dessus du bouton qui les enregistre.
 	 */
 	private function openingTable(\Collection $cOperation, FinancialYear $eFinancialYear, \Closure $accountLabel, \Closure $entryLabel, bool $withThirdParties = FALSE): string {
 
 		$h = '<div class="util-overflow">';
 
-			$h .= '<table class="financialYear-item-table tr-even tr-hover">';
+			$h .= '<table class="financialYear-item-table tr-hover util-table-stack util-table-stack-inset">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
@@ -1702,40 +2610,52 @@ class FinancialYearUi {
 
 					foreach($cOperation as $eOperation) {
 
+						$name = $accountLabel($eOperation);
+						$entry = $entryLabel($eOperation);
+						// Le report d'un compte entier a pour libellé son nom et sa pièce, que la carte du téléphone donne déjà
+						$isEntryRepeated = ($withThirdParties and in_array($entry, [$eOperation['document'], $name.' - '.$eOperation['document']], TRUE));
+
 						$h .= '<tr>';
 
-							$h .= '<td>'.\util\DateUi::numeric($eFinancialYear['startDate'], \util\DateUi::DATE).'</td>';
+							$h .= '<td class="util-table-stack-table-only">'.\util\DateUi::numeric($eFinancialYear['startDate'], \util\DateUi::DATE).'</td>';
 							$h .= '<td><span class="badge badge-reference">'.encode($eOperation['accountLabel']).'</span></td>';
-							$h .= '<td>'.encode($accountLabel($eOperation)).'</td>';
+							$h .= '<td class="util-list-subject">'.encode($name).'</td>';
 
 							if($withThirdParties) {
 
-								$h .= '<td>';
+								$h .= '<td class="financial-year-after-number">';
 									if($eOperation['thirdParty']->notEmpty()) {
 										$h .= encode($eOperation['thirdParty']['name']);
 									}
 								$h .= '</td>';
 
-								$h .= '<td class="td-min-content">';
-									$h .= encode($eOperation['document']);
-									$h .= '<div class="util-annotation">'.\util\DateUi::numeric($eOperation['documentDate'], \util\DateUi::DATE).'</div>';
+								$h .= '<td class="util-table-stack-block">';
+									if($eOperation['document'] !== NULL or $eOperation['documentDate'] !== NULL) {
+										$h .= encode($eOperation['document']);
+										$h .= '<div class="util-annotation util-annotation-inline-sm-down">';
+											if($eOperation['document'] !== NULL and $eOperation['documentDate'] !== NULL) {
+												$h .= '<span class="util-table-stack-card-only">· </span>';
+											}
+											$h .= \util\DateUi::numeric($eOperation['documentDate'], \util\DateUi::DATE);
+										$h .= '</div>';
+									}
 								$h .= '</td>';
 
 							}
 
-							$h .= '<td class="text-end t-highlight">';
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" '.attr('data-label', s("Débit")).'>';
 								if($eOperation['type'] === \journal\Operation::DEBIT) {
 									$h .= \util\TextUi::money($eOperation['amount']);
 								}
 							$h .= '</td>';
 
-							$h .= '<td class="text-end t-highlight">';
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" '.attr('data-label', s("Crédit")).'>';
 								if($eOperation['type'] === \journal\Operation::CREDIT) {
 									$h .= \util\TextUi::money($eOperation['amount']);
 								}
 							$h .= '</td>';
 
-							$h .= '<td class="td-min-content">'.encode($entryLabel($eOperation)).'</td>';
+							$h .= '<td class="'.($isEntryRepeated ? 'util-table-stack-table-only' : 'util-table-stack-block').'">'.encode($entry).'</td>';
 
 						$h .= '</tr>';
 
@@ -1761,13 +2681,13 @@ class FinancialYearUi {
 
 		}
 
-		$body = '<p>'.s("Le solde de chaque compte de bilan de l'exercice {year} est repris à l'ouverture. Les comptes de charges et de produits ne le sont pas : ils se soldent dans le résultat.", ['year' => self::getYear($eFinancialYearPrevious)]).'</p>';
+		$body = '<p>'.s("Le solde de chaque compte de bilan de l'exercice {year} est repris à l'ouverture. Les comptes de charges et de produits ne le sont pas : ils sont soldés dans le résultat.", ['year' => self::getYear($eFinancialYearPrevious)]).'</p>';
 
 		$info = p("{value} compte de bilan", "{value} comptes de bilan", $summary['retained']['accounts']);
 
 		if($eFinancialYear->isAccrualEnabled()) {
 
-			$body .= '<p>'.s("Les comptes de tiers sont repris écriture par écriture, avec le tiers et la pièce : c'est ce que les règlements de l'exercice {year} viendront solder.", ['year' => self::getYear($eFinancialYear)]).'</p>';
+			$body .= '<p>'.s("Sur les comptes de tiers, chaque écriture qui n'est pas encore soldée est reprise séparément, avec le tiers et la pièce.").'</p>';
 
 			$body .= $this->openingTable(
 				$cOperation,
@@ -1826,8 +2746,8 @@ class FinancialYearUi {
 			: s("Perte de {value}", \util\TextUi::money(abs($result)));
 
 		$body = $isIndividual
-			? '<p>'.s("Le résultat est enregistré puis affecté, ce qui explique que le report des soldes ci-dessus ne s'équilibre pas à lui seul.").'</p>'
-			: '<p>'.s("Le résultat est porté à votre compte de résultat, ce qui explique que le report des soldes ci-dessus ne s'équilibre pas à lui seul. Vous pourrez affecter le résultat de l'exercice une fois la décision prise lors de votre assemblée générale.").'</p>';
+			? '<p>'.s("Le résultat est enregistré puis affecté. Sans lui, le report des soldes n'est pas équilibré.").'</p>'
+			: '<p>'.s("Le résultat est porté à votre compte de résultat. Sans lui, le report des soldes n'est pas équilibré. Vous pourrez affecter le résultat de l'exercice une fois la décision prise lors de votre assemblée générale.").'</p>';
 
 		$body .= $this->openingTable(
 			$cOperationResult,
@@ -1852,6 +2772,8 @@ class FinancialYearUi {
 	 */
 	public function cashReceipts(FinancialYear $eFinancialYear, array $summary, bool $hasVat): string {
 
+		\Asset::css('overview', 'analysis.css');
+
 		$h = '<h3 class="mt-2">'.s("Résultats").'</h3>';
 
 		// La différence garde son signe et son libellé : au livre, elle ne se lit pas comme un
@@ -1860,7 +2782,7 @@ class FinancialYearUi {
 			\main\DesignUi::getFigure(\util\TextUi::money($summary['receipts'], precision: 0), $hasVat ? s("Recettes HT") : s("Recettes")),
 			\main\DesignUi::getFigure(\util\TextUi::money($summary['expenses'], precision: 0), $hasVat ? s("Dépenses HT") : s("Dépenses"), annotation: \journal\CashReceiptsBookUi::getAssetsAnnotation($summary, precision: 0) ?? ''),
 			\main\DesignUi::getFigure(\util\TextUi::money($summary['result'], precision: 0), s("Recettes moins dépenses")),
-		], 'mb-2', '3');
+		], 'mb-2 analysis-figures', '3');
 
 		return $h;
 
@@ -1894,9 +2816,9 @@ class FinancialYearUi {
 					} else if($hasBalanceVerdict === FALSE) {
 						$title = s("Prêt à ouvrir l'exercice comptable {year}", ['year' => self::getYear($eFinancialYear)]);
 					} else if($summary['isBalanced']) {
-						$title = s("Le bilan d'ouverture s'équilibre à {value}", \util\TextUi::money($summary['debit']));
+						$title = s("Le bilan d'ouverture est équilibré à {value}", \util\TextUi::money($summary['debit']));
 					} else {
-						$title = s("Le bilan d'ouverture ne s'équilibre pas");
+						$title = s("Le bilan d'ouverture n'est pas équilibré");
 					}
 
 					$h .= '<div class="financial-year-verdict-title">'.$title.'</div>';
@@ -1973,7 +2895,7 @@ class FinancialYearUi {
 
 	}
 
-	private function reversal(\util\FormUi $form, \Collection $cJournalCode, \Collection $ccOperation, FinancialYear $eFinancialYear, FinancialYear $eFinancialYearPrevious, bool $isEntryBalance = FALSE): string {
+	private function reversal(\util\FormUi $form, \Collection $cJournalCode, \Collection $ccOperation, FinancialYear $eFinancialYear, FinancialYear $eFinancialYearPrevious, array $entriesToAnswer, bool $isEntryBalance = FALSE): string {
 
 		$h = '<h2 class="mt-2">'.s("Extournes de l'exercice {year}", ['year' => self::getYear($eFinancialYearPrevious)]).'</h2>';
 
@@ -2027,9 +2949,12 @@ class FinancialYearUi {
 
 			}
 
-			$h .= '<div class="stick-sm util-overflow-sm">';
+			// Une écriture à cheval sur deux journaux n'a qu'une question, au journal de sa première taxe
+			$h .= new OpeningReversalUi()->getQuestion($form, $eJournalCode, array_filter($entriesToAnswer, fn(array $entry) => $entry['eOperation']['journalCode']->is($eJournalCode)), $eFinancialYearPrevious, $eFinancialYear);
 
-				$h .= '<table class="financialYear-item-table tr-even tr-hover">';
+			$h .= '<div class="stick-sm" data-reversal-journal="'.$eJournalCode['id'].'">';
+
+				$h .= '<table class="financialYear-item-table tr-hover util-table-stack util-list-cards">';
 
 					$h .= '<thead>';
 
@@ -2053,13 +2978,13 @@ class FinancialYearUi {
 
 						foreach($cOperation as $eOperation) {
 
-							$h .= '<tr>';
+							$h .= '<tr data-reversal-entry="'.$eOperation['eOperationReversed']['hash'].'" data-reversal-'.$eOperation['type'].'="'.$eOperation['amount'].'">';
 
-								$h .= '<td>'.\util\DateUi::numeric($eFinancialYear['startDate'], \util\DateUi::DATE).'</td>';
+								$h .= '<td class="util-table-stack-table-only">'.\util\DateUi::numeric($eFinancialYear['startDate'], \util\DateUi::DATE).'</td>';
 								$h .= '<td><span class="badge badge-reference">'.encode($eOperation['accountLabel']).'</span></td>';
-								$h .= '<td>'.encode(\account\Account::askByClass($eOperation['accountNumber'])['description']).'</td>';
+								$h .= '<td class="util-list-subject">'.encode(\account\Account::askByClass($eOperation['accountNumber'])['description']).'</td>';
 
-								$h .= '<td class="text-end t-highlight">';
+								$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" '.attr('data-label', s("Débit")).'>';
 									if($eOperation['type'] === \journal\Operation::DEBIT) {
 										$h .= \util\TextUi::money($eOperation['amount']);
 										$totalDebit += $eOperation['amount'];
@@ -2068,7 +2993,7 @@ class FinancialYearUi {
 									}
 								$h .= '</td>';
 
-								$h .= '<td class="text-end t-highlight">';
+								$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" '.attr('data-label', s("Crédit")).'>';
 									if($eOperation['type'] === \journal\Operation::CREDIT) {
 										$h .= \util\TextUi::money($eOperation['amount']);
 										$totalCredit += $eOperation['amount'];
@@ -2090,11 +3015,11 @@ class FinancialYearUi {
 
 							$h .= '<td>'.s("Totaux").'</td>';
 
-							$h .= '<td class="text-end t-highlight">';
+							$h .= '<td class="text-end t-highlight" '.attr('data-label', s("Débit")).' data-reversal-total="debit">';
 								$h .= \util\TextUi::money($totalDebit);
 							$h .= '</td>';
 
-							$h .= '<td class="text-end t-highlight">';
+							$h .= '<td class="text-end t-highlight" '.attr('data-label', s("Crédit")).' data-reversal-total="credit">';
 								$h .= \util\TextUi::money($totalCredit);
 							$h .= '</td>';
 
@@ -2150,11 +3075,12 @@ class FinancialYearUi {
 		array $entryMissingRules = [],
 		bool $isFirstReal = FALSE,
 		array $entryOverdrafts = [],
+		array $entriesToAnswer = [],
 	): string {
 
 		$form = new \util\FormUi();
 
-		$h  = $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doOpen'), ['id' => 'financial-year-open']);
+		$h  = $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doOpen'), ['id' => 'financial-year-open', 'onkeydown' => 'FinancialYear.keydown(event)']);
 
 			$h .= $form->hidden('id', $eFinancialYear['id']);
 
@@ -2173,7 +3099,7 @@ class FinancialYearUi {
 			// Un livre n'a aucun journal extournable : ses pièces dues sont contre-passées avec le bilan d'entrée.
 			if($eFinancialYear->isAccounting() and $eFinancialYearPrevious->isCashReceipts() === FALSE) {
 
-				$h .= $this->reversal($form, $cJournalCode, $ccOperationReversed, $eFinancialYear, $eFinancialYearPrevious, isEntryBalance: ($entryGroups !== NULL));
+				$h .= $this->reversal($form, $cJournalCode, $ccOperationReversed, $eFinancialYear, $eFinancialYearPrevious, $entriesToAnswer, isEntryBalance: ($entryGroups !== NULL));
 				$h .= $this->reversalCarried($eFinancialYear, $eFinancialYearPrevious, $accrualCarried);
 
 			}
@@ -2378,6 +3304,7 @@ class FinancialYearUi {
 	public function closeCampaign(FinancialYear $eFinancialYear, array $summary, bool $isSimulation, bool $isBlocked, ?string $tabRequested = NULL, bool $closingTrial = FALSE): string {
 
 		$selected = self::getSelectedTab($summary, $tabRequested);
+		$isReclose = $eFinancialYear->acceptReClose();
 		$steps = [];
 
 		$rank = 0;
@@ -2429,7 +3356,7 @@ class FinancialYearUi {
 					ClosingLib::PHASE_ENTRY => \structure\Structure::getConnected()->acceptProof()
 						? s("Chaque écriture a sa pièce comptable ou son justificatif, les opérations de caisse sont importées, les comptes d'attente et de virement interne sont soldés.")
 						: s("Chaque écriture a sa pièce, les opérations de caisse sont importées, les comptes d'attente et de virement interne sont soldés."),
-					ClosingLib::PHASE_INVENTORY => s("Stocks et immobilisations. Votre bilan les portera tels qu'ils sont au dernier jour."),
+					ClosingLib::PHASE_INVENTORY => s("Stocks et immobilisations. Ils figureront à votre bilan tels qu'ils sont au dernier jour."),
 					ClosingLib::PHASE_RECONCILIATION => s("Relevés de banque et de placement, déclarations de TVA, avis MSA, tableaux d'amortissement, récapitulatif de paie, relevés des associés et justificatifs de dépôt. Seuls vos documents peuvent confirmer ces soldes."),
 				},
 				'counts' => $counts,
@@ -2438,19 +3365,31 @@ class FinancialYearUi {
 
 		}
 
-		$rank++;
+		// Une refermeture n'écrit rien : l'étape n'a rien à faire relire
+		if($isReclose === FALSE) {
 
-		$steps[] = [
-			'date' => s("Automatique"),
-			'marker' => $rank,
-			'label' => s("Relisez ce qui sera écrit"),
-			'description' => s("Les dotations aux amortissements et aux dépréciations, ainsi que les étalements de subvention, sont calculés depuis vos fiches."),
-			'counts' => NULL,
-			'state' => 'todo',
-			'tab' => self::TAB_WRITINGS,
-		];
+			$rank++;
 
-		if($isSimulation) {
+			$steps[] = [
+				'date' => s("Automatique"),
+				'marker' => $rank,
+				'label' => s("Relisez ce qui sera écrit"),
+				'description' => s("Les dotations aux amortissements et aux dépréciations, ainsi que les étalements de subvention, sont calculés depuis vos fiches."),
+				'counts' => NULL,
+				'state' => 'todo',
+				'tab' => self::TAB_WRITINGS,
+			];
+
+		}
+
+		// Un exercice clos ne propose plus la clôture : l'étape dit qu'elle est faite, et quand
+		if($eFinancialYear->isClosed()) {
+			$closeDescription = '';
+		} else if($isReclose and $isBlocked) {
+			$closeDescription = s("Traitez d'abord les points bloquants. Les écritures ajoutées depuis la réouverture recevront leurs numéros définitifs.");
+		} else if($isReclose) {
+			$closeDescription = s("Les écritures ajoutées depuis la réouverture recevront leurs numéros définitifs.");
+		} else if($isSimulation) {
 			// Le bandeau de simulation, juste au-dessus, dit déjà que rien ne sera écrit : cette
 			// étape dit ce que la clôture fera le jour venu, pas ce qu'elle ne fait pas aujourd'hui.
 			$closeDescription = s("Une fois l'exercice terminé et les points bloquants levés, la clôture attribuera leurs numéros aux écritures et archivera le fichier FEC.");
@@ -2461,7 +3400,9 @@ class FinancialYearUi {
 		}
 
 		// Une simulation garde sa date d'ouverture, qui reste vraie pendant l'essai : le cachet seul dit l'offre.
-		if($isSimulation) {
+		if($eFinancialYear->isClosed()) {
+			$closeDate = s("Le {value}", \util\DateUi::numeric($eFinancialYear['closeDate'], \util\DateUi::DATE));
+		} else if($isSimulation) {
 			$closeDate = s("À partir du {value}", \util\DateUi::numeric(date('Y-m-d', strtotime($eFinancialYear['endDate'].' +1 day')), \util\DateUi::DATE));
 		} else if($closingTrial) {
 			$closeDate = s("Après souscription");
@@ -2475,7 +3416,7 @@ class FinancialYearUi {
 			'date' => $closeDate,
 			// Le cadenas dit ce qu'un rang ne dit pas : l'étape existe, elle n'est pas encore ouverte.
 			'marker' => ($isSimulation or $closingTrial) ? \Asset::icon('lock-fill') : $rank + 1,
-			'label' => s("Clôturez l'exercice").($closingTrial ? ' '.implode('', \structure\StructureUi::getObserverEntries('getFeatureStampEntries', \structure\Structure::FEATURE_CLOSING, TRUE)) : ''),
+			'label' => $eFinancialYear->isClosed() ? s("Exercice clôturé") : ($isReclose ? s("Refermez l'exercice") : s("Clôturez l'exercice")).($closingTrial ? ' '.implode('', \structure\StructureUi::getObserverEntries('getFeatureStampEntries', \structure\Structure::FEATURE_CLOSING, TRUE)) : ''),
 			'description' => $closeDescription,
 			'counts' => NULL,
 			'state' => ($isSimulation or $isBlocked) ? 'todo' : 'done',
@@ -2562,10 +3503,10 @@ class FinancialYearUi {
 	}
 
 	/**
-	 * Le bandeau de verdict de la refermeture : combien de travail attend l'utilisateur, et sur quoi
-	 * il va y passer le plus de temps.
+	 * Le bandeau de verdict de la refermeture, et de la clôture au livre des recettes : combien de points
+	 * attendent l'utilisateur, puis combien il peut encore en vérifier.
 	 *
-	 * La clôture, elle, ouvre sur la frise `closeCampaign()`. La refermeture garde ce bandeau parce
+	 * La clôture au réel, elle, ouvre sur la frise `closeCampaign()`. La refermeture garde ce bandeau parce
 	 * qu'elle n'a pas de temps à décrire : elle ne crée aucune écriture, et son registre n'est pas
 	 * découpé en phases.
 	 */
@@ -2577,33 +3518,21 @@ class FinancialYearUi {
 
 				$h .= '<div class="financial-year-verdict-main">';
 
+					// Un point coché a été accepté à la main, pas trouvé conforme
+					$hasVerified = (array_sum(array_column($summary['phases'], 'verified')) > 0);
+
 					if($summary['blocking'] > 0) {
 						$title = p("Il reste 1 point à traiter", "Il reste {value} points à traiter", $summary['blocking']);
-					} else if($summary['watch'] !== []) {
-						$title = s("Tout est prêt pour la clôture");
+					} else if($summary['watch'] !== [] or $hasVerified) {
+						$title = self::getVerdictReady($eFinancialYear);
 					} else {
 						$title = s("Tout est conforme");
 					}
 
 					$h .= '<div class="financial-year-verdict-title">'.$title.'</div>';
 
-					$sentences = [];
-
-					if($summary['heaviest'] !== NULL) {
-						$sentences[] = s("Le plus lourd : <b>{value}</b>.", ['value' => encode(self::getCheckTitle($summary['heaviest'], $eFinancialYear))]);
-					}
-
 					if($summary['watch'] !== []) {
-						$sentences[] = p(
-							"À vérifier, mais vous pouvez toujours clôturer : <b>{titles}</b>.",
-							"À vérifier, mais vous pouvez toujours clôturer : <b>{titles}</b>.",
-							count($summary['watch']),
-							['titles' => join('</b>, <b>', array_map(fn($check) => encode(self::getCheckTitle($check, $eFinancialYear)), $summary['watch']))]
-						);
-					}
-
-					foreach($sentences as $sentence) {
-						$h .= '<p class="financial-year-verdict-info">'.$sentence.'</p>';
+						$h .= '<p class="financial-year-verdict-info">'.p("1 point reste à vérifier.", "{value} points restent à vérifier.", count($summary['watch'])).'</p>';
 					}
 
 				$h .= '</div>';
@@ -2617,6 +3546,19 @@ class FinancialYearUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/** Rien ne bloque plus : le titre nomme le geste de la page, dans les mots de son en-tête. */
+	private static function getVerdictReady(FinancialYear $eFinancialYear): string {
+
+		if($eFinancialYear->acceptReClose() === FALSE) {
+			return s("Tout est prêt pour la clôture");
+		}
+
+		return $eFinancialYear->isCashReceipts()
+			? s("Tout est prêt pour refermer l'année")
+			: s("Tout est prêt pour refermer l'exercice");
 
 	}
 
@@ -2667,12 +3609,8 @@ class FinancialYearUi {
 
 		$h = '';
 
-		// Un point coché dont les chiffres n'ont pas bougé sort du flux : c'est tout l'objet de la
-		// coche. Un point coché dont la situation a changé y reste, au contraire — il faut le revoir.
-		$isVerified = fn(array $check) => (($check['checked'] ?? NULL) !== NULL and ($check['checkedChanged'] ?? FALSE) === FALSE);
-
-		$cVerified = array_values(array_filter($checks, $isVerified));
-		$checks = array_values(array_filter($checks, fn($check) => $isVerified($check) === FALSE));
+		$cVerified = array_values(array_filter($checks, self::isVerified(...)));
+		$checks = array_values(array_filter($checks, fn($check) => self::isVerified($check) === FALSE));
 
 		foreach([ClosingLib::STATUS_BLOCKING, ClosingLib::STATUS_WATCH] as $status) {
 			foreach($checks as $check) {
@@ -2830,7 +3768,7 @@ class FinancialYearUi {
 		// Aucun compte de cotisations mouvementé : il n'y a rien à confronter, mais quelque chose à
 		// dire. La table n'aurait aucune ligne, et une table vide ne pose pas la question.
 		if(($check['hasCharge'] ?? TRUE) === FALSE) {
-			return $this->getSocialEmpty($eStructure, $check).$this->getSocialOther($eStructure, $eFinancialYear, $check);
+			return $this->getSocialEmpty($eStructure, $eFinancialYear, $check).$this->getSocialOther($eStructure, $eFinancialYear, $check);
 		}
 
 		$fields = [];
@@ -2838,10 +3776,11 @@ class FinancialYearUi {
 		foreach($check['balances'] as $accountLabel => $balance) {
 
 			$fields[$accountLabel] = [
-				'label' => 'n°'.$accountLabel,
+				'number' => encode($accountLabel),
 				'name' => encode($balance['accountLabel']),
-				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.$accountLabel,
+				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.urlencode((string)$accountLabel),
 				'notes' => [],
+				'isThirdPartyNamed' => self::isThirdPartyNamed($balance),
 				'thirdParty' => $this->getReconciliationThirdParty($eStructure, $balance),
 				'extracted' => ($balance['extracted'] ?? FALSE),
 				'stated' => $balance['stated'],
@@ -2861,11 +3800,12 @@ class FinancialYearUi {
 			'thirdParty' => ((int)($check['associates'] ?? 0) > 1) ? s("Tiers") : NULL,
 			'accounting' => s("Montant en comptabilité"),
 			'stated' => s("Cotisations appelées au titre de {year}", ['year' => $year]),
+			'field' => s("Cotisations au titre de {year}", ['year' => $year]),
 		];
 
 		$h = $eFinancialYear->acceptCheck()
 			? $this->getReconciliationTable($eStructure, $eFinancialYear, $check, $fields, $headers)
-			: $this->getReconciliationReadOnly($fields);
+			: $this->getReconciliationReadOnly($eStructure, $eFinancialYear, $check, $fields);
 
 		// La dette et le réglé ne se ventilent pas par personne : le compte de la caisse est unique.
 		// Ils vivent donc sous la table et non dans une ligne, où ils se seraient répétés à l'identique.
@@ -2878,11 +3818,25 @@ class FinancialYearUi {
 		// une affirmation sur un compte dont elle ne se sert pas.
 		if(round($check['debt'], 2) !== 0.0 or round($check['paid'], 2) !== 0.0) {
 
-			$h .= '<p class="color-muted">'.s("Au {date}, il restait {debt} à régler à la MSA, et {paid} lui avaient été versés dans l'exercice.", [
-				'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE),
-				'debt' => '<b>'.\util\TextUi::money($check['debt']).'</b>',
-				'paid' => '<b>'.\util\TextUi::money($check['paid']).'</b>',
-			]).'</p>';
+			$date = \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE);
+			$debt = '<b>'.\util\TextUi::money(abs($check['debt'])).'</b>';
+
+			if(round($check['debt'], 2) < 0.0) {
+
+				// Le solde additionne tous les comptes de la caisse. Il ne dit pas si elle a trop reçu ou si une cotisation manque
+				$sentence = s("Au {date}, vos règlements à la MSA dépassaient de {debt} les cotisations enregistrées au compte n°{account}.", ['date' => $date, 'debt' => $debt, 'account' => \account\AccountSetting::MSA_CLASS]);
+
+			} else if(round($check['paid'], 2) === 0.0) {
+
+				// Un prélèvement passé directement en charge n'est pas au compte de la caisse, et un compte soldé n'est pas dans
+				// la balance : la phrase ne parle que du compte qu'elle nomme
+				$sentence = s("Au {date}, il restait {debt} à régler à la MSA. Aucun règlement n'est enregistré au compte n°{account} dans l'exercice.", ['date' => $date, 'debt' => $debt, 'account' => encode($check['debtAccountLabel'])]);
+
+			} else {
+				$sentence = s("Au {date}, il restait {debt} à régler à la MSA, et {paid} lui avaient été versés dans l'exercice.", ['date' => $date, 'debt' => $debt, 'paid' => '<b>'.\util\TextUi::money($check['paid']).'</b>']);
+			}
+
+			$h .= '<p class="color-muted">'.$sentence.'</p>';
 
 		}
 
@@ -2901,16 +3855,16 @@ class FinancialYearUi {
 			// dirait pas lequel des trois ne concorde pas.
 			$h .= $this->getReconciliationVerdict($eStructure, $eFinancialYear, $check, $balance['gap'], [
 				'conform' => '',
-				'missing' => s("{account} : il manque {value} de cotisations sur l'exercice", [
-					'account' => 'n°'.$accountLabel,
+				'missing' => s("Il manque {value} de cotisations au compte {account} pour cet exercice", [
+					'account' => 'n°'.encode($accountLabel),
 					'value' => '<b>'.\util\TextUi::money(abs((float)$balance['gap'])).'</b>',
 				]),
-				'excess' => s("{account} : il y a {value} de cotisations en trop sur l'exercice", [
-					'account' => 'n°'.$accountLabel,
+				'excess' => s("Il y a {value} de cotisations en trop au compte {account} pour cet exercice", [
+					'account' => 'n°'.encode($accountLabel),
 					'value' => '<b>'.\util\TextUi::money(abs((float)$balance['gap'])).'</b>',
 				]),
-				'missingDetail' => s("La MSA a appelé plus que ce qui est enregistré. La différence se constate en charge de l'exercice et augmente ce qui reste dû à la caisse."),
-				'excessDetail' => s("La comptabilité porte plus que ce que la MSA a appelé. La différence se reprend en diminution de la charge et de ce qui reste dû."),
+				'missingDetail' => s("La MSA a appelé plus que ce qui est enregistré. La différence est constatée en charge de l'exercice et augmente ce qui reste dû à la caisse."),
+				'excessDetail' => s("Le montant enregistré dépasse ce que la MSA a appelé. La différence est reprise en diminution de la charge et de ce qui reste dû."),
 			], $balance['entry'], $balance['eReconciliation'], (string)$accountLabel);
 
 		}
@@ -3024,7 +3978,7 @@ class FinancialYearUi {
 
 					$h .= '<tr>';
 						$h .= '<td class="util-list-subject">'.implode('<br/>', $registers).'</td>';
-						$h .= '<td data-label="'.s("Compte n°").'"><a href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.$account['accountLabel'].'</a></td>';
+						$h .= '<td data-label="'.s("Compte n°").'"><a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.encode($account['accountLabel']).'</a></td>';
 						$h .= '<td data-label="'.s("Au").'">'.\util\DateUi::numeric($account['date'], \util\DateUi::DATE).'</td>';
 						$h .= '<td class="text-end util-table-stack-block" data-label="'.$labelRegister.'">'.\util\TextUi::money($account['register']).'</td>';
 						$h .= '<td class="text-end util-table-stack-block" data-label="'.s("Solde au grand livre").'">'.\util\TextUi::money($account['journal']).'</td>';
@@ -3088,6 +4042,8 @@ class FinancialYearUi {
 
 				$h .= '<h4>'.s("Comptez votre caisse").'</h4>';
 
+				$isReclose = $eFinancialYear->acceptReClose();
+
 				foreach($cRegisterToCount as $eRegister) {
 
 					// Le cahier est le sujet de la phrase : son nom porte un badge de couleur, qui se
@@ -3101,9 +4057,13 @@ class FinancialYearUi {
 					// Le montant compte le brouillard, que le solde du cahier ignore tant qu'il n'est pas
 					// validé : sans le dire, l'utilisateur qui compare les deux croirait à une erreur.
 					if($eRegister['closingDraft'] !== 0.0) {
-						$h .= '<p>'.s("Votre {register} doit contenir {amount} au {date}, une fois que vous aurez validé les opérations en attente. Comptez-le avant de clôturer : après, l'écart ne pourra plus être écrit dans cet exercice.", $arguments).'</p>';
+						$h .= '<p>'.($isReclose
+							? s("La caisse du {register} doit contenir {amount} au {date}, une fois que vous aurez validé les opérations en attente. Comptez-la avant de refermer : après, l'écart ne pourra plus être écrit dans cet exercice.", $arguments)
+							: s("La caisse du {register} doit contenir {amount} au {date}, une fois que vous aurez validé les opérations en attente. Comptez-la avant de clôturer : après, l'écart ne pourra plus être écrit dans cet exercice.", $arguments)).'</p>';
 					} else {
-						$h .= '<p>'.s("Votre {register} doit contenir {amount} au {date}. Comptez-le avant de clôturer : après, l'écart ne pourra plus être écrit dans cet exercice.", $arguments).'</p>';
+						$h .= '<p>'.($isReclose
+							? s("La caisse du {register} doit contenir {amount} au {date}. Comptez-la avant de refermer : après, l'écart ne pourra plus être écrit dans cet exercice.", $arguments)
+							: s("La caisse du {register} doit contenir {amount} au {date}. Comptez-la avant de clôturer : après, l'écart ne pourra plus être écrit dans cet exercice.", $arguments)).'</p>';
 					}
 
 					$h .= '<a href="'.\structure\StructureUi::urlConnected('/cash/cash:updateBalance', $eStructure).'&id='.$eRegister['id'].'" class="btn btn-outline-primary">';
@@ -3128,7 +4088,7 @@ class FinancialYearUi {
 	 * répondre. C'est la seule posture tenable, mais se taire n'en était pas une : le point
 	 * disparaissait exactement dans le cas où il servait le plus.
 	 */
-	private function getSocialEmpty(\structure\Structure $eStructure, array $check): string {
+	private function getSocialEmpty(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
 
 		$h = '<div class="util-block-info">';
 
@@ -3139,10 +4099,18 @@ class FinancialYearUi {
 			]).'</p>';
 
 			if($check['hasEmployeeCharge']) {
-				$h .= '<p>'.s("Le compte n°{employee} reçoit les cotisations de vos salariés. Si vous y avez passé vos propres cotisations, reclassez-les en n°{charge}.", [
+
+				$accounts = [
 					'employee' => \account\AccountSetting::EMPLOYEE_SOCIAL_CHARGE_CLASS,
 					'charge' => \account\AccountSetting::PERSONAL_SOCIAL_CHARGE_CLASS,
-				]).'</p>';
+				];
+
+				$h .= '<p>'.($eFinancialYear->acceptReClose()
+					? s("Le compte n°{employee} reçoit les cotisations de vos salariés. Si vous y avez passé vos propres cotisations, leur montant doit être sur le compte n°{charge}.", $accounts)
+					: s("Le compte n°{employee} reçoit les cotisations de vos salariés. Si vous y avez passé vos propres cotisations, reclassez-les en n°{charge}.", $accounts)
+				).'</p>';
+				$h .= '<p>'.self::getAccountGesture($eFinancialYear).'</p>';
+
 			}
 
 			// La saisie, et non le grand livre : il serait vide, c'est précisément ce que le point
@@ -3171,7 +4139,7 @@ class FinancialYearUi {
 			$arguments = [
 				'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE),
 				'value' => '<b>'.\util\TextUi::money(abs($account['total'])).'</b>',
-				'number' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.$account['accountLabel'].'</a>',
+				'number' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.encode($account['accountLabel']).'</a>',
 			];
 
 			$h .= '<p class="color-muted">'.($account['total'] > 0
@@ -3224,13 +4192,14 @@ class FinancialYearUi {
 			$line = $check['lines'][$balance['side']] ?? NULL;
 
 			$fields[$accountLabel] = [
-				'label' => (($line === NULL) ? '' : '<span class="financial-year-reconciliation-line">'.$line.'</span> ').match($balance['side']) {
+				'number' => encode($accountLabel),
+				'name' => (($line === NULL) ? '' : '<span class="financial-year-reconciliation-line">'.$line.'</span> ').match($balance['side']) {
 					'debit' => s("TVA à décaisser"),
 					'refund' => s("Remboursement de TVA demandé"),
 					'credit' => s("Crédit de TVA à reporter"),
 				},
-				'name' => '<span class="color-muted">n°'.$accountLabel.'</span>',
-				'url' => $urlJournal.'/grand-livre?accountLabel='.$accountLabel,
+				'isNameFirst' => TRUE,
+				'url' => $urlJournal.'/grand-livre?accountLabel='.urlencode((string)$accountLabel),
 				'notes' => [],
 				'stated' => $balance['stated'],
 				'accounting' => $balance['accounting'],
@@ -3242,15 +4211,24 @@ class FinancialYearUi {
 
 		}
 
+		// Le montant de la ligne compte l'écriture proposée : tant qu'elle n'est pas passée, il n'est pas en comptabilité.
+		// Il ne compte pas les centimes d'un arrondi, que l'écriture passe aussi.
+		$labelProposed = NULL;
+
+		if($check['isWritten'] === FALSE and self::hasVatEntryEffect($check['accounts'])) {
+			$labelProposed = ($check['rounding'] === []) ? s("Après les écritures proposées") : s("Après les écritures, avant arrondi");
+		}
+
 		$headers = [
 			'subject' => s("Au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
-			'accounting' => s("En comptabilité"),
+			'accounting' => $labelProposed ?? s("En comptabilité"),
+			'accountingCard' => $labelProposed,
 			'stated' => s("Sur votre déclaration"),
 		];
 
 		$h = $eFinancialYear->acceptCheck()
 			? $this->getReconciliationTable($eStructure, $eFinancialYear, $check, $fields, $headers)
-			: $this->getReconciliationReadOnly($fields);
+			: $this->getReconciliationReadOnly($eStructure, $eFinancialYear, $check, $fields);
 
 		$h .= $this->getVatAccounts($urlJournal, $check);
 		$h .= $this->getVatVerdict($eStructure, $eFinancialYear, $check);
@@ -3271,7 +4249,7 @@ class FinancialYearUi {
 
 		// La colonne d'après n'a de sens que si un solde change : sans écriture proposée ni écriture
 		// passée, elle répéterait la première à l'identique sur chaque ligne.
-		$hasEntry = ($check['accounts'] !== [] and array_filter($check['accounts'], fn($account) => round($account['before'] - $account['after'], 2) !== 0.0) !== []);
+		$hasEntry = self::hasVatEntryEffect($check['accounts']);
 
 		$h = \main\DesignUi::getTitle('h4', s("Soldes des comptes de TVA"), class: 'mt-2');
 
@@ -3284,12 +4262,13 @@ class FinancialYearUi {
 				$h .= '<thead><tr>';
 					$h .= '<th>'.s("Compte").'</th>';
 					// Une fois l'écriture passée, la première colonne n'est plus le solde d'aujourd'hui mais
-					// celui d'avant, et la seconde devient l'actuel : les deux en-têtes basculent ensemble,
-					// sinon la table annoncerait comme courant un solde qui ne l'est plus.
-					$h .= '<th class="text-end'.($hasEntry ? ' hide-xs-down' : '').'">'.($check['isWritten'] ? s("Avant les écritures") : s("Solde actuel")).'</th>';
+					// celui d'avant, et la seconde devient l'actuel, sauf quand une autre écriture est proposée à
+					// sa place : la table annoncerait comme courant un solde qui ne l'est pas. Seule, la première
+					// colonne est l'actuel, les écritures passées s'annulant entre elles.
+					$h .= '<th class="text-end'.($hasEntry ? ' hide-xs-down' : '').'">'.(($check['isWritten'] and $hasEntry) ? s("Avant les écritures") : s("Solde actuel")).'</th>';
 
 					if($hasEntry) {
-						$h .= '<th class="text-end">'.($check['isWritten'] ? s("Solde actuel") : s("Après les écritures proposées")).'</th>';
+						$h .= '<th class="text-end">'.(($check['isWritten'] and $check['entry'] === []) ? s("Solde actuel") : s("Après les écritures proposées")).'</th>';
 					}
 
 				$h .= '</tr></thead>';
@@ -3298,7 +4277,7 @@ class FinancialYearUi {
 
 					foreach($check['accounts'] as $account) {
 
-						$url = $urlJournal.'/grand-livre?accountLabel='.trim(encode($account['accountDetail']), '0');
+						$url = $urlJournal.'/grand-livre?accountLabel='.urlencode(trim($account['accountDetail'], '0'));
 
 						$h .= '<tr>';
 
@@ -3331,6 +4310,11 @@ class FinancialYearUi {
 
 	}
 
+	/** Si l'écriture de virement, proposée ou passée, change le solde d'un compte de TVA. */
+	private static function hasVatEntryEffect(array $accounts): bool {
+		return array_any($accounts, fn($account) => round($account['before'] - $account['after'], 2) !== 0.0);
+	}
+
 	/**
 	 * Ce qu'un solde de TVA a d'anormal, quand il a quelque chose d'anormal.
 	 *
@@ -3346,7 +4330,7 @@ class FinancialYearUi {
 		// Mesuré le 2026-08-24 : quatre bases de développement sur vingt et une en portent un.
 		if($account['isRoot'] ?? FALSE) {
 
-			return '<div class="color-warning">'.\Asset::icon('exclamation-triangle').' '.s("Ce compte en regroupe d'autres : on n'écrit pas dessus. Ventilez ce solde sur le sous-compte qui convient, ou soldez-le. Sinon, l'à-nouveau le recopiera sur chaque exercice.").'</div>';
+			return '<div class="color-warning">'.\Asset::icon('exclamation-triangle').' '.s("Ce compte en regroupe d'autres et ne doit pas recevoir d'écriture. Ventilez ce solde sur le sous-compte qui convient, ou soldez-le, sinon il sera reporté sur chaque exercice.").'</div>';
 
 		}
 
@@ -3357,7 +4341,7 @@ class FinancialYearUi {
 		// coup d'œil : des lignes en journal de vente ne sont pas une déclaration.
 		if($account['wasAlreadyMoved'] ?? FALSE) {
 
-			return '<div class="color-warning">'.\Asset::icon('exclamation-triangle').' '.s("Ce compte portait déjà un solde avant l'écriture de clôture. Ou bien votre dernière déclaration est comptabilisée mais pas encore payée, et c'est normal. Ou bien de la TVA est partie sur ce compte au lieu du sien, et il faut la corriger : <link>vérifiez les écritures</link>.", ['link' => '<a href="'.$url.'">']).'</div>';
+			return '<div class="color-warning">'.\Asset::icon('exclamation-triangle').' '.s("Ce compte avait déjà un solde avant l'écriture de clôture. Si votre dernière déclaration est comptabilisée mais pas encore payée, c'est normal. Sinon, de la TVA a été enregistrée sur ce compte au lieu du bon, et il faut la corriger : <link>vérifiez les écritures</link>.", ['link' => '<a href="'.$url.'">']).'</div>';
 
 		}
 
@@ -3485,7 +4469,25 @@ class FinancialYearUi {
 		$h = '<div class="util-block-warning mt-1">';
 			$h .= '<div>';
 				$h .= '<h4>'.s("{value} d'écart entre votre comptabilité et votre déclaration", ['value' => \util\TextUi::money(abs(array_sum($gaps)))]).'</h4>';
-				$h .= '<p>'.s("Aucune écriture de clôture ne corrige cet écart. Ou bien une facture a été saisie avec sa TVA après l'envoi de la déclaration, et il faudra la rectifier auprès des impôts. Ou bien une TVA a été récupérée à tort, et c'est la saisie qu'il faut corriger.").'</p>';
+				$h .= '<p>'.s("Aucune écriture de clôture ne corrige cet écart. Si une facture a été saisie avec sa TVA après l'envoi de la déclaration, régularisez cette TVA sur une déclaration suivante quand c'est permis, sinon par une déclaration rectificative.").'</p>';
+				// Une déduction opérée à tort est à rendre ligne du reversement (notice 3310-CA3-SD 2026, ligne 15).
+				// La liquidation de cette déclaration solde le 44552. Encore ouvert à la clôture, il passe aux à-nouveaux, et la
+				// première déclaration de l'exercice suivant compterait la même taxe (`\vat\RawLib::getVatReversalCredits()`).
+				// Un achat déjà corrigé a sa taxe en charge ou au prix du bien : le débiter encore la compterait deux fois.
+				$h .= '<p>'.($eFinancialYear->acceptReClose()
+					? s("Une TVA récupérée à tort est à rendre sur la prochaine déclaration.")
+					: s("Si une TVA a été récupérée à tort, corrigez la saisie.").' '.self::getLockedEntry($eFinancialYear).' '.s("La TVA récupérée à tort est alors à rendre sur la prochaine déclaration.")
+				).' '.s("Enregistrez une écriture au crédit du compte n°{account}, sans taux de TVA. Au débit, mettez le compte de l'achat si cet achat est encore enregistré avec sa TVA. Si vous l'avez déjà corrigé, mettez au débit son compte de TVA, n°{accountBuy}, ou n°{accountAsset} pour une immobilisation. Datez l'écriture d'un jour de la période de cette déclaration.", [
+					'account' => \account\AccountSetting::VAT_DEDUCTED_TO_REVERSE_CLASS,
+					'accountBuy' => \account\AccountSetting::VAT_BUY_CLASS_ACCOUNT,
+					'accountAsset' => \account\AccountSetting::VAT_ASSET_CLASS,
+				]).($eFinancialYear->acceptReClose()
+					? ''
+					: ' '.s("Si cette période est dans l'exercice que vous clôturez, déposez ensuite cette déclaration et enregistrez ses écritures avant de clôturer.")
+				).'</p>';
+				// L'écart se calcule sur les comptes que la déclaration solde, et le 44552 n'en est pas un (`ClosingLib::isVatToClear()`) :
+				// il ne change que si un compte de TVA est au débit et que l'écriture est datée de l'exercice
+				$h .= '<p>'.s("Cet écart peut rester affiché après cette écriture.").self::getVerifiedGesture($eFinancialYear).'</p>';
 				$h .= '<a href="'.$urlAccounts.'" class="btn btn-outline-primary btn-sm">'.s("Voir le grand livre des comptes de TVA").'</a>';
 			$h .= '</div>';
 		$h .= '</div>';
@@ -3522,7 +4524,7 @@ class FinancialYearUi {
 				$h .= '<div class="util-card-buttons mt-1">';
 					// Filtré sur le groupe : la date seule ramènerait toutes les écritures du 31 décembre,
 					// et l'utilisateur devrait retrouver les siennes au milieu.
-					$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.encode($check['writtenHash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre journal").'</a>';
+					$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.encode($check['writtenHash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre-journal").'</a>';
 				$h .= '</div>';
 
 			$h .= '</div>';
@@ -3531,17 +4533,16 @@ class FinancialYearUi {
 
 		}
 
-		// L'arrondi se propose aussi sur un virement déjà passé, quand il n'y a plus rien à virer
-		if(round($check['net'], 2) === 0.0 and $check['rounding'] === []) {
-			return '';
-		}
-
 		if($check['entry'] === []) {
+
+			if(round($check['net'], 2) === 0.0) {
+				return '';
+			}
 
 			$h = '<div class="util-block-info mt-1">';
 				$h .= '<div>';
 					$h .= '<h4>'.s("Vos comptes de TVA ne sont pas soldés").'</h4>';
-					$h .= '<p>'.s("Après votre dernière déclaration, ils se virent en TVA à décaisser (n°{debit}) ou en crédit de TVA à reporter (n°{credit}). Ces deux comptes ont disparu de votre plan comptable : recréez celui qui vous concerne pour que la clôture puisse proposer l'écriture.", [
+					$h .= '<p>'.s("Après votre dernière déclaration, vous virez leur solde en TVA à décaisser (n°{debit}) ou en crédit de TVA à reporter (n°{credit}). Un des comptes de cette écriture n'est plus dans votre plan comptable. Recréez-le pour que la clôture propose l'écriture.", [
 						'debit' => \financialYear\ReconciliationLib::VAT_DEBIT,
 						'credit' => \financialYear\ReconciliationLib::VAT_CREDIT,
 					]).'</p>';
@@ -3557,7 +4558,7 @@ class FinancialYearUi {
 
 		$h = '<div class="financial-year-reconciliation-entry mt-1">';
 
-			$h .= \main\DesignUi::getTitle('h4', $isWritten ? s("Écritures passées") : s("Écritures proposées"));
+			$h .= \main\DesignUi::getTitle('h4', s("Écritures proposées"));
 
 			$h .= $this->getReconciliationEntryTable($check['entry'], self::getReconciliationDescription($check['key'], $eFinancialYear));
 
@@ -3607,7 +4608,7 @@ class FinancialYearUi {
 			$h .= '<div class="util-block-info mt-1">';
 				$h .= '<div>';
 					$h .= '<h4>'.s("Que faites-vous de ce crédit de TVA ?").'</h4>';
-					$h .= '<p>'.s("Reporté, il s'imputera sur la TVA de l'exercice suivant. Remboursé, il devient une créance sur l'État que vous encaisserez. Les deux ne vont pas sur le même compte, et votre déclaration dit lequel vous avez choisi.").'</p>';
+					$h .= '<p>'.s("Reporté, il sera imputé sur la TVA de l'exercice suivant. Remboursé, il devient une créance sur l'État que vous encaisserez. Les deux ne vont pas sur le même compte, et votre déclaration dit lequel vous avez choisi.").'</p>';
 
 					$h .= '<div class="util-card-buttons">';
 
@@ -3649,9 +4650,9 @@ class FinancialYearUi {
 		foreach($check['balances'] as $accountLabel => $balance) {
 
 			$fields[$accountLabel] = [
-				'label' => 'n°'.($balance['accountDetail'] ?: $accountLabel),
+				'number' => encode($balance['accountDetail'] ?: $accountLabel),
 				'name' => encode($balance['accountLabel']),
-				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.$accountLabel,
+				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.urlencode((string)$accountLabel),
 				// Ce qui a été remboursé de capital dans l'exercice : le débit du compte, hors la part
 				// débitrice de l'à-nouveau, qui n'est pas un flux de l'année. Ce n'est pas ce qui se
 				// confronte au tableau, mais c'est ce qui rend un écart intelligible, puisque c'est le
@@ -3671,11 +4672,12 @@ class FinancialYearUi {
 			'subject' => s("Emprunt"),
 			'accounting' => s("Montant en comptabilité"),
 			'stated' => s("Capital restant dû sur le tableau d'amortissement au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
+			'field' => s("Capital restant dû au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
 		];
 
 		$h = $eFinancialYear->acceptCheck()
 			? $this->getReconciliationTable($eStructure, $eFinancialYear, $check, $fields, $headers)
-			: $this->getReconciliationReadOnly($fields);
+			: $this->getReconciliationReadOnly($eStructure, $eFinancialYear, $check, $fields);
 
 		$h .= $this->getReconciliationAmbiguity($eStructure, $eFinancialYear, $check);
 
@@ -3706,12 +4708,12 @@ class FinancialYearUi {
 			// neuf tableaux ne concorde pas, et c'est précisément ce qu'il faut savoir.
 			$h .= $this->getReconciliationVerdict($eStructure, $eFinancialYear, $check, $balance['gap'], [
 				'conform' => '',
-				'missing' => s("Emprunt {account} : il manque {value} de capital en comptabilité", [
-					'account' => 'n°'.($balance['accountDetail'] ?: $accountLabel),
+				'missing' => s("En comptabilité, le capital restant dû de l'emprunt {account} est inférieur de {value} à celui du tableau", [
+					'account' => 'n°'.encode($balance['accountDetail'] ?: $accountLabel),
 					'value' => '<b>'.\util\TextUi::money(abs((float)$balance['gap'])).'</b>',
 				]),
-				'excess' => s("Emprunt {account} : la comptabilité porte {value} de capital de plus que le tableau", [
-					'account' => 'n°'.($balance['accountDetail'] ?: $accountLabel),
+				'excess' => s("En comptabilité, le capital restant dû de l'emprunt {account} est supérieur de {value} à celui du tableau", [
+					'account' => 'n°'.encode($balance['accountDetail'] ?: $accountLabel),
 					'value' => '<b>'.\util\TextUi::money(abs((float)$balance['gap'])).'</b>',
 				]),
 				'missingDetail' => s("C'est le défaut le plus courant : une échéance passée en totalité en remboursement de capital, alors qu'elle contenait aussi des intérêts et, le plus souvent, l'assurance emprunteur. L'écriture rétablit la ventilation."),
@@ -3739,9 +4741,9 @@ class FinancialYearUi {
 		foreach($check['balances'] as $accountLabel => $balance) {
 
 			$fields[$accountLabel] = [
-				'label' => 'n°'.($balance['accountDetail'] ?: $accountLabel),
+				'number' => encode($balance['accountDetail'] ?: $accountLabel),
 				'name' => encode($balance['accountLabel']),
-				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.$accountLabel,
+				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.urlencode((string)$accountLabel),
 				'stated' => $balance['stated'],
 				'accounting' => NULL,
 				'gap' => NULL,
@@ -3758,14 +4760,22 @@ class FinancialYearUi {
 			'subject' => s("Emprunt"),
 			'accounting' => s("Montant en comptabilité"),
 			'stated' => s("Intérêts de l'exercice sur le tableau d'amortissement"),
+			'field' => s("Intérêts sur le tableau"),
 			'file' => s("Tableau d'amortissement"),
 		];
 
 		$foot = '<tfoot>';
 			$foot .= '<tr class="tr-bold">';
-				$foot .= '<td>'.s("Total").'</td>';
-				$foot .= '<td class="text-end financial-year-reconciliation-accounting">'.\util\TextUi::money($check['total']).'</td>';
-				$foot .= '<td class="text-end">'.($check['stated'] === NULL ? \util\TextUi::none() : \util\TextUi::money($check['stated'])).'</td>';
+				$foot .= '<td class="util-list-subject">'.s("Total").'</td>';
+				$foot .= '<td class="text-end util-table-stack-action util-table-stack-action-text financial-year-reconciliation-accounting">'.\util\TextUi::money($check['total']).'</td>';
+				if($check['stated'] === NULL) {
+					$foot .= '<td class="text-end util-table-stack-table-only">'.\util\TextUi::none().'</td>';
+				} else {
+					$foot .= '<td class="text-end util-table-stack-field">';
+						$foot .= '<div class="form-control-label text-end financial-year-reconciliation-label util-table-stack-card-only">'.p("Intérêts sur le tableau", "Intérêts sur les tableaux", count($check['balances'])).'</div>';
+						$foot .= '<div class="text-end">'.\util\TextUi::money($check['stated']).'</div>';
+					$foot .= '</td>';
+				}
 				$foot .= '<td class="financial-year-reconciliation-state">'.self::getReconciliationState($check['gap']).'</td>';
 				$foot .= '<td></td>';
 			$foot .= '</tr>';
@@ -3785,7 +4795,7 @@ class FinancialYearUi {
 				$h .= '<dd><b>'.\util\TextUi::money($check['total']).'</b></dd>';
 			$h .= '</dl>';
 
-			$h .= $this->getReconciliationReadOnly($fields);
+			$h .= $this->getReconciliationReadOnly($eStructure, $eFinancialYear, $check, $fields);
 
 		}
 
@@ -3807,7 +4817,7 @@ class FinancialYearUi {
 			'missingDetail' => s("Une part des intérêts est peut-être restée dans le remboursement du capital, et le point des emprunts montre alors son propre écart. Elle a pu également être enregistrée en agios ou en frais bancaires."),
 			'excessDetail' => self::withAccrualDetail(
 				$eFinancialYear,
-				s("Les intérêts d'un découvert ou d'un crédit de trésorerie ont peut-être été enregistrés avec ceux de vos emprunts, ou l'assurance de l'emprunt, ou une échéance l'a été deux fois."),
+				s("Les intérêts d'un découvert ou d'un crédit de trésorerie, ou l'assurance de l'emprunt, ont peut-être été enregistrés avec vos intérêts d'emprunt. Une échéance a peut-être aussi été enregistrée deux fois."),
 				s("Les intérêts courus à la clôture comptent aussi en comptabilité sans figurer sur les échéances de l'exercice.")
 			),
 		]);
@@ -3835,6 +4845,7 @@ class FinancialYearUi {
 			'subject' => s("Placement"),
 			'accounting' => s("Montant en comptabilité"),
 			'stated' => s("Montant placé sur le relevé au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
+			'field' => s("Sur le relevé au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
 		], s("Déposer le relevé"), [
 			'missing' => fn(string $account, string $value) => s("Le solde du compte {account} est inférieur de {value} à votre relevé", ['account' => $account, 'value' => $value]),
 			'excess' => fn(string $account, string $value) => s("Le solde du compte {account} dépasse de {value} votre relevé", ['account' => $account, 'value' => $value]),
@@ -3858,6 +4869,7 @@ class FinancialYearUi {
 			'subject' => s("Compte"),
 			'accounting' => s("Montant en comptabilité"),
 			'stated' => s("Montant sur le justificatif"),
+			'field' => s("Sur le justificatif"),
 		], s("Déposer le justificatif"), [
 			'missing' => fn(string $account, string $value) => s("Le solde du compte {account} est inférieur de {value} à votre justificatif", ['account' => $account, 'value' => $value]),
 			'excess' => fn(string $account, string $value) => s("Le solde du compte {account} dépasse de {value} votre justificatif", ['account' => $account, 'value' => $value]),
@@ -3882,9 +4894,9 @@ class FinancialYearUi {
 		foreach($check['balances'] as $accountLabel => $balance) {
 
 			$fields[$accountLabel] = [
-				'label' => 'n°'.($balance['accountDetail'] ?: $accountLabel),
+				'number' => encode($balance['accountDetail'] ?: $accountLabel),
 				'name' => encode($balance['accountLabel']),
-				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.$accountLabel,
+				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.urlencode((string)$accountLabel),
 				'stated' => $balance['stated'],
 				'accounting' => $balance['amount'],
 				'gap' => $balance['gap'],
@@ -3897,7 +4909,7 @@ class FinancialYearUi {
 
 		$h = $eFinancialYear->acceptCheck()
 			? $this->getReconciliationTable($eStructure, $eFinancialYear, $check, $fields, $headers)
-			: $this->getReconciliationReadOnly($fields);
+			: $this->getReconciliationReadOnly($eStructure, $eFinancialYear, $check, $fields);
 
 		$h .= $this->getReconciliationAmbiguity($eStructure, $eFinancialYear, $check);
 		$h .= $this->getBalanceVerdicts($eStructure, $eFinancialYear, $check, $words);
@@ -3916,7 +4928,7 @@ class FinancialYearUi {
 				continue;
 			}
 
-			$account = 'n°'.($balance['accountDetail'] ?: $accountLabel);
+			$account = 'n°'.encode($balance['accountDetail'] ?: $accountLabel);
 			$value = '<b>'.\util\TextUi::money(abs((float)$balance['gap'])).'</b>';
 
 			$h .= $this->getReconciliationVerdict($eStructure, $eFinancialYear, $check, $balance['gap'], [
@@ -3973,18 +4985,19 @@ class FinancialYearUi {
 			'subject' => s("Compte bancaire"),
 			'accounting' => s("Montant en comptabilité"),
 			'stated' => s("Solde du relevé au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
+			'field' => s("Sur le relevé au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]),
 		];
 
 		$h = $eFinancialYear->acceptCheck()
 			? $this->getReconciliationTable($eStructure, $eFinancialYear, $check, $fields, $headers)
-			: $this->getReconciliationReadOnly($fields);
+			: $this->getReconciliationReadOnly($eStructure, $eFinancialYear, $check, $fields);
 
 		foreach($check['balances'] as $accountLabel => $balance) {
 
 			// Un écart par compte, nommé : un total ne dirait pas lequel des relevés ne concorde pas. Le
 			// sens ne change pas la phrase, la cause étant la même des deux côtés.
 			$title = s("Le compte {account} a un écart de {value} avec votre relevé", [
-				'account' => 'n°'.($balance['accountDetail'] ?: $accountLabel),
+				'account' => 'n°'.encode($balance['accountDetail'] ?: $accountLabel),
 				'value' => \util\TextUi::money(abs((float)$balance['gap'])),
 			]);
 
@@ -4045,9 +5058,9 @@ class FinancialYearUi {
 			}
 
 			$fields[$accountLabel] = [
-				'label' => 'n°'.($balance['accountDetail'] ?: $accountLabel),
+				'number' => encode($balance['accountDetail'] ?: $accountLabel),
 				'name' => encode($balance['name']),
-				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.$accountLabel,
+				'url' => \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.urlencode((string)$accountLabel),
 				'notes' => $notes,
 				'stated' => $balance['stated'],
 				'accounting' => $balance['balance'],
@@ -4129,7 +5142,7 @@ class FinancialYearUi {
 								if($eCashflow['account']->empty()) {
 									$h .= '<span class="color-muted">'.s("Sans compte bancaire").'</span>';
 								} else {
-									$h .= ($eCashflow['accountLabel'] === NULL ? '' : '<b>n°'.$eCashflow['accountLabel'].'</b> ');
+									$h .= ($eCashflow['accountLabel'] === NULL ? '' : '<b>n°'.encode($eCashflow['accountLabel']).'</b> ');
 									$h .= encode($eCashflow['account']['description']);
 								}
 							$h .= '</td>';
@@ -4269,7 +5282,7 @@ class FinancialYearUi {
 		$start = \util\DateUi::numeric($eFinancialYear['startDate'], \util\DateUi::DATE);
 		$previousStart = \util\DateUi::numeric($eFinancialYearPrevious['startDate'], \util\DateUi::DATE);
 
-		$url = \structure\StructureUi::urlConnected('/journal/operation:create', $eStructure).'&financialYear='.$eFinancialYear['id'].'&type='.\journal\Operation::CREDIT.'&accountLabel='.$accountLabel;
+		$url = \structure\StructureUi::urlConnected('/journal/operation:create', $eStructure).'&financialYear='.$eFinancialYear['id'].'&type='.\journal\Operation::CREDIT.'&accountLabel='.urlencode((string)$accountLabel);
 
 		if($balance['entryAccounts']['loan']['eAccount']->notEmpty()) {
 			// La saisie retrouve le compte par AccountLib::ask(), dans un plan indexé par numéro de compte.
@@ -4288,7 +5301,7 @@ class FinancialYearUi {
 			? s("<link>bilan de départ de {previous}</link>", ['previous' => $previous, 'link' => '<a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYearPrevious, $eStructure).'/etats-financiers/bilan?balanceType=opening">'])
 			: s("bilan de départ de {previous}", ['previous' => $previous]);
 
-		$correction = s("Comparez le {opening} dans {siteName} à votre bilan au {before}, et cherchez la somme qui diffère. La correction s'enregistre dans l'exercice {current} avec le bouton ci-dessous. Sur la seconde ligne du formulaire, mettez le compte de cette somme et l'écart, au débit. Ce n'est pas une dépense, votre résultat ne change pas.", ['opening' => $previousOpening, 'current' => $current, 'before' => \util\DateUi::numeric($check['eFinancialYearBeforePrevious']['endDate'], \util\DateUi::DATE)]);
+		$correction = s("Comparez le {opening} dans {siteName} à votre bilan au {before}, et cherchez la somme qui diffère. Enregistrez la correction dans l'exercice {current}. Sur la seconde ligne du formulaire, indiquez le compte de cette somme, avec l'écart au débit. Ce n'est pas une dépense, votre résultat ne change pas.", ['opening' => $previousOpening, 'current' => $current, 'before' => \util\DateUi::numeric($check['eFinancialYearBeforePrevious']['endDate'], \util\DateUi::DATE)]);
 		$correctionButton = '<a href="'.$url.'" class="btn btn-outline-primary btn-sm">'.s("Enregistrer la correction").'</a>';
 
 		[$paragraphs, $button] = match($balance['debitCause']) {
@@ -4298,14 +5311,14 @@ class FinancialYearUi {
 				? [
 					[
 						s("Votre bilan de départ du {date} ne contient pas la somme due sur cet emprunt. Pour compenser, une autre somme de ce bilan est forcément fausse du même montant.", ['date' => $start]),
-						s("Comparez <link>votre bilan de départ dans {siteName}</link> à votre bilan au {end}, et cherchez la somme qui diffère. Sur la seconde ligne du formulaire, mettez le compte de cette somme et l'écart, au débit.", ['end' => $end, 'link' => '<a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/etats-financiers/bilan?balanceType=opening">']),
+						s("Comparez <link>votre bilan de départ dans {siteName}</link> à votre bilan au {end}, et cherchez la somme qui diffère. Sur la seconde ligne du formulaire, indiquez le compte de cette somme, avec l'écart au débit.", ['end' => $end, 'link' => '<a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/etats-financiers/bilan?balanceType=opening">']),
 					],
 					'<a href="'.$url.'&date='.$eFinancialYear['startDate'].'" class="btn btn-outline-primary btn-sm"><span class="hide-xs-down">'.s("Enregistrer la somme restant à rembourser au {date}", ['date' => $start]).'</span><span class="hide-sm-up">'.s("Enregistrer la somme due au {date}", ['date' => $start]).'</span></a>',
 				]
 				: [
 					[
-						s("{siteName} connaît vos remboursements de cet emprunt, mais rien de ce que vous possédiez et deviez le {date}, premier jour de votre comptabilité dans {siteName}. Ni cet emprunt, ni votre banque, ni votre matériel n'y sont.", ['date' => $start]),
-						s("Recopiez ligne par ligne, avec le bouton ci-dessous, votre bilan au {end}. Côté actif, recopiez la colonne Brut au débit et la colonne Amortissements au crédit. Côté passif, chaque somme va au crédit, sauf une somme précédée d'un moins, comme une perte, qui va au débit. « Ajouter une autre écriture » ajoute une ligne. La somme due sur cet emprunt figure sur ce bilan, la même que sur le tableau de remboursement de votre banque.", ['end' => $end]),
+						s("Vos remboursements de cet emprunt sont enregistrés dans {siteName}, mais pas ce que vous possédiez et deviez le {date}, premier jour de votre comptabilité dans {siteName}. Ni cet emprunt, ni votre banque, ni votre matériel n'y sont.", ['date' => $start]),
+						s("Recopiez ligne par ligne votre bilan au {end}. Côté actif, recopiez la colonne Brut au débit et la colonne Amortissements au crédit. Côté passif, chaque somme va au crédit, sauf une somme précédée d'un moins, comme une perte, qui va au débit. « Ajouter une autre écriture » ajoute une ligne. La somme due sur cet emprunt figure sur ce bilan, la même que sur le tableau de remboursement de votre banque.", ['end' => $end]),
 					],
 					'<a href="'.$url.'&date='.$eFinancialYear['startDate'].'" class="btn btn-outline-primary btn-sm">'.s("Recopier le bilan au {date}", ['date' => $end]).'</a>',
 				],
@@ -4320,7 +5333,7 @@ class FinancialYearUi {
 
 			\financialYear\ClosingLib::LOAN_DEBIT_NOT_REPORTED => [
 				[
-					s("À la fin de l'exercice {previous}, {siteName} ne connaissait aucune somme due sur cet emprunt. Le plus souvent, la somme due le {date} n'a jamais été enregistrée, et une autre somme du bilan de départ de {previous} est fausse du même montant pour compenser.", ['previous' => $previous, 'date' => $previousStart]),
+					s("À la fin de l'exercice {previous}, aucune somme due sur cet emprunt n'était enregistrée dans {siteName}. Le plus souvent, la somme due le {date} n'a jamais été enregistrée, et une autre somme du bilan de départ de {previous} est fausse du même montant pour compenser.", ['previous' => $previous, 'date' => $previousStart]),
 					$correction,
 				],
 				$correctionButton,
@@ -4343,7 +5356,7 @@ class FinancialYearUi {
 			],
 
 			\financialYear\ClosingLib::LOAN_DEBIT_SIBLING => [
-				$this->getLoanDebitSibling($balance['accountDetail'] ?: $accountLabel, $current, $balance['debitSiblings']),
+				$this->getLoanDebitSibling($eFinancialYear, encode($balance['accountDetail'] ?: $accountLabel), $current, array_map(encode(...), $balance['debitSiblings'])),
 				'',
 			],
 
@@ -4352,14 +5365,14 @@ class FinancialYearUi {
 		$h = '<div class="util-block-warning mt-1">';
 			$h .= '<div>';
 				$h .= '<h4>'.s("Sur le compte n°{account}, vous avez enregistré {value} de remboursements de plus que la somme empruntée", [
-					'account' => $balance['accountDetail'] ?: $accountLabel,
+					'account' => encode($balance['accountDetail'] ?: $accountLabel),
 					'value' => \util\TextUi::money(abs($balance['capital'])),
 				]).'</h4>';
 				foreach($paragraphs as $paragraph) {
 					$h .= '<p>'.$paragraph.'</p>';
 				}
 				$h .= $button.' ';
-				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.$accountLabel.'" class="btn btn-outline-primary btn-sm">'.s("Voir les écritures du compte").'</a>';
+				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.urlencode((string)$accountLabel).'" class="btn btn-outline-primary btn-sm">'.s("Voir les écritures du compte").'</a>';
 			$h .= '</div>';
 		$h .= '</div>';
 
@@ -4373,13 +5386,18 @@ class FinancialYearUi {
 	 * (complément du 10/10/2026, 3, à la planche du lot emprunt débiteur). Les deux comptes se
 	 * nomment, le bloc étant lu par quelqu'un qui ne sait pas lequel est « celui-ci ».
 	 */
-	private function getLoanDebitSibling(string $account, string $current, array $siblings): array {
+	private function getLoanDebitSibling(FinancialYear $eFinancialYear, string $account, string $current, array $siblings): array {
+
+		$isReclose = $eFinancialYear->acceptReClose();
 
 		if(count($siblings) === 1) {
 
 			return [
 				s("La somme qu'il vous restait à rembourser est sur le compte n°{sibling}, mais les remboursements de l'exercice {current} ont été enregistrés sur le compte n°{account}.", ['sibling' => $siblings[0], 'current' => $current, 'account' => $account]),
-				s("Si ces deux numéros désignent le même emprunt, modifiez chaque remboursement de l'exercice {current} pour le passer du compte n°{account} au compte n°{sibling}.", ['current' => $current, 'account' => $account, 'sibling' => $siblings[0]]),
+				$isReclose
+					? s("Si ces deux numéros désignent le même emprunt, chaque remboursement de l'exercice {current} doit passer du compte n°{account} au compte n°{sibling}.", ['current' => $current, 'account' => $account, 'sibling' => $siblings[0]])
+					: s("Si ces deux numéros désignent le même emprunt, modifiez chaque remboursement de l'exercice {current} pour le passer du compte n°{account} au compte n°{sibling}.", ['current' => $current, 'account' => $account, 'sibling' => $siblings[0]]),
+				self::getAccountGesture($eFinancialYear),
 			];
 
 		} else {
@@ -4388,7 +5406,10 @@ class FinancialYearUi {
 
 			return [
 				s("Les sommes qu'il vous restait à rembourser sont sur les comptes {list} et n°{last}, mais les remboursements de l'exercice {current} ont été enregistrés sur le compte n°{account}.", ['list' => 'n°'.implode(', n°', $siblings), 'last' => $last, 'current' => $current, 'account' => $account]),
-				s("Modifiez chaque remboursement de l'exercice {current} pour le passer sur le compte de l'emprunt qu'il rembourse.", ['current' => $current]),
+				$isReclose
+					? s("Chaque remboursement de l'exercice {current} doit être sur le compte de l'emprunt qu'il rembourse.", ['current' => $current])
+					: s("Modifiez chaque remboursement de l'exercice {current} pour le passer sur le compte de l'emprunt qu'il rembourse.", ['current' => $current]),
+				self::getAccountGesture($eFinancialYear),
 			];
 
 		}
@@ -4406,7 +5427,7 @@ class FinancialYearUi {
 	 */
 	private function getReconciliationOpen(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
 
-		$h = '<div class="financial-year-reconciliation-form"';
+		$h = '<div class="financial-year-reconciliation-form mb-1"';
 			$h .= ' data-url="'.\structure\StructureUi::urlConnected('/financialYear/:doReconcile', $eStructure).'"';
 			$h .= ' data-financial-year="'.$eFinancialYear['id'].'"';
 			$h .= ' data-check-key="'.$check['key'].'"';
@@ -4460,7 +5481,7 @@ class FinancialYearUi {
 
 		}
 
-		if($eAccount['thirdParty']->notEmpty()) {
+		if(self::isThirdPartyNamed($balance)) {
 
 			return '<a href="'.\structure\StructureUi::urlConnected('/thirdParty/:view', $eStructure).'&id='.$eAccount['thirdParty']['id'].'">'.encode($eAccount['thirdParty']['name']).'</a>';
 
@@ -4468,6 +5489,10 @@ class FinancialYearUi {
 
 		return '<a href="'.\structure\StructureUi::urlConnected('/account/:update', $eStructure).'&id='.$eAccount['id'].'" class="btn btn-outline-primary btn-xs">'.s("Associer un tiers").'</a>';
 
+	}
+
+	private static function isThirdPartyNamed(array $balance): bool {
+		return (($balance['hasOwnAccount'] ?? FALSE) and $balance['eAccount']['thirdParty']->notEmpty());
 	}
 
 	/**
@@ -4534,67 +5559,70 @@ class FinancialYearUi {
 	 * Les en-têtes viennent de l'appelant : ce qui se confronte n'est pas la même chose ici et là, et
 	 * c'est précisément ce que la colonne doit dire. L'en-tête des emprunts porte **capital restant
 	 * dû**, le solde du compte que le bilan montre, et non le capital remboursé de l'année.
+	 *
+	 * Sous 768 px, un compte se lit en deux rangées (util-table-stack) : son nom et le montant en
+	 * comptabilité, puis son numéro et le champ, sous son libellé ('field', à défaut l'en-tête). La table
+	 * est déjà dans la carte du point, d'où l'absence de util-list-cards.
 	 */
 	protected function getReconciliationTable(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check, array $fields, array $headers, string $foot = ''): string {
+
+		$hasThirdParty = (($headers['thirdParty'] ?? NULL) !== NULL);
 
 		$h = $this->getReconciliationOpen($eStructure, $eFinancialYear, $check);
 
 			$h .= '<div class="util-overflow">';
 
-				$h .= '<table class="tr-even financial-year-reconciliation-table">';
+				$h .= '<table class="util-table-stack util-table-stack-headed util-table-stack-inset financial-year-reconciliation-table">';
 
 					$h .= '<thead><tr>';
-						$h .= '<th>'.$headers['subject'].'</th>';
+						$h .= self::getHeadSubject($headers['subject']);
 
-						if(($headers['thirdParty'] ?? NULL) !== NULL) {
-							$h .= '<th>'.$headers['thirdParty'].'</th>';
+						if($hasThirdParty) {
+							$h .= '<th class="util-table-stack-table-only">'.$headers['thirdParty'].'</th>';
 						}
 
-						$h .= '<th class="text-end">'.$headers['accounting'].'</th>';
-						$h .= '<th class="text-end">'.$headers['stated'].'</th>';
+						$h .= self::getHeadAccounting($headers['accounting'], $headers['accountingCard'] ?? NULL);
+						$h .= '<th class="text-end util-table-stack-table-only">'.$headers['stated'].'</th>';
 						// Sans intitulé : la colonne ne porte qu'un signe, et le nommer prendrait plus de
 						// place que ce qu'elle contient.
-						$h .= '<th></th>';
-						$h .= '<th>'.($headers['file'] ?? s("Pièce justificative")).'</th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
+						$h .= '<th class="util-table-stack-table-only">'.($headers['file'] ?? s("Pièce justificative")).'</th>';
 					$h .= '</tr></thead>';
 
 					$h .= '<tbody>';
 
 						foreach($fields as $accountLabel => $field) {
 
-							$h .= '<tr data-wrapper="amount['.$accountLabel.']">';
+							$h .= '<tr data-wrapper="amount['.encode($accountLabel).']">';
 
-								$h .= '<td>';
+								// Le tiers, quand il est connu, est le nom de la ligne au téléphone : l'avis est à lui
+								$isThirdPartyNamed = ($hasThirdParty and $field['isThirdPartyNamed']);
 
-									// Le numéro mène aux écritures du compte. C'est souvent le seul moyen de savoir
-									// qui est qui : la MSA appelle par personne, mais une structure qui tient un
-									// sous-compte par exploitant ne les nomme pas forcément dans son plan, et l'écran
-									// répète alors le même intitulé générique sur chaque ligne. Vérifié sur la
-									// structure de référence, dont le plan ne connaît que le compte 646.
-									$h .= '<b>'.(($field['url'] ?? NULL) === NULL ? $field['label'] : '<a href="'.$field['url'].'">'.$field['label'].'</a>').'</b>';
-									$h .= (($field['name'] ?? '') === '' ? '' : ' '.$field['name']);
+								$h .= '<td class="util-table-stack-parts">';
+
+									$h .= self::getReconciliationSubject($field, $isThirdPartyNamed);
 
 									// Ce qui situe sans se confronter : le capital remboursé de l'année pour un
 									// emprunt, ce qui reste dû et ce qui a été réglé pour la MSA. C'est là que
 									// naissent les écarts, et c'est ce qui les rend intelligibles.
 									foreach($field['notes'] ?? [] as $note) {
-										$h .= '<div class="color-muted">'.$note.'</div>';
+										$h .= '<div class="color-muted util-table-stack-below"><div class="util-table-stack-muted">'.$note.'</div></div>';
 									}
 
 								$h .= '</td>';
 
-								if(($headers['thirdParty'] ?? NULL) !== NULL) {
-									$h .= '<td>'.($field['thirdParty'] ?? '').'</td>';
+								if($hasThirdParty) {
+									$h .= '<td class="'.($isThirdPartyNamed ? 'util-list-subject' : 'util-table-stack-below-inline').'">'.$field['thirdParty'].'</td>';
 								}
 
 								// Sans montant, un tiret et non un zéro : sur la TVA, la ligne que le sens du solde
 								// ne désigne pas ne porte rien, et un 0,00 € s'y lirait comme un solde nul constaté.
-								$h .= '<td class="text-end financial-year-reconciliation-accounting">'.(($field['accounting'] === NULL)
+								$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text financial-year-reconciliation-accounting">'.(($field['accounting'] === NULL)
 									? \util\TextUi::none()
 									: '<b>'.\util\TextUi::money($field['accounting']).'</b>'
 								).'</td>';
 
-								$h .= $this->getReconciliationCells($eStructure, $eFinancialYear, $check, $accountLabel, $field['reference'], $field, $field['fileLabel'], TRUE);
+								$h .= $this->getReconciliationCells($eStructure, $eFinancialYear, $check, $accountLabel, $field['reference'], $field, $headers['field'] ?? $headers['stated'], $field['fileLabel'], TRUE);
 
 							$h .= '</tr>';
 
@@ -4617,6 +5645,53 @@ class FinancialYearUi {
 	}
 
 	/**
+	 * Le numéro du compte et son nom, qui mène à ses écritures. C'est souvent le seul moyen de savoir qui
+	 * est qui : la MSA appelle par personne, mais une structure qui tient un sous-compte par exploitant ne
+	 * les nomme pas forcément dans son plan, et l'écran répète alors le même intitulé générique sur chaque
+	 * ligne. Sans intitulé, le numéro fait le nom.
+	 *
+	 * Le numéro mène au même endroit que cet intitulé : au téléphone, util-table-row-name en fait du texte. Quand le
+	 * tiers prend la place de l'intitulé, qui n'y est plus, le numéro garde son lien.
+	 */
+	private static function getReconciliationSubject(array $field, bool $isThirdPartyNamed): string {
+
+		$class = $isThirdPartyNamed ? 'util-table-stack-table-only' : 'util-list-subject';
+
+		if($field['name'] === '') {
+			return '<b class="'.$class.'"><a href="'.$field['url'].'">n°'.$field['number'].'</a></b>';
+		}
+
+		$name = '<a href="'.$field['url'].'">'.$field['name'].'</a>';
+		$number = '<span class="util-table-stack-table-only">n°</span>'.$field['number'];
+
+		if($field['isNameFirst'] ?? FALSE) {
+			return '<b class="'.$class.'">'.$name.'</b> <span class="color-muted util-table-stack-muted">'.$number.'</span>';
+		}
+
+		$h = '<b class="util-table-stack-muted">';
+			$h .= '<a href="'.$field['url'].'" class="financial-year-reconciliation-number'.($isThirdPartyNamed ? '' : ' util-table-row-name').'">'.$number.'</a>';
+		$h .= '</b> ';
+		$h .= '<span class="'.$class.'">'.$name.'</span>';
+
+		return $h;
+
+	}
+
+	/** L'en-tête des noms d'une table qui se remplit, que la carte du téléphone ne montre pas. */
+	private static function getHeadSubject(string $label): string {
+		return '<th class="util-table-stack-headed-subject"><span class="util-table-stack-table-only">'.$label.'</span></th>';
+	}
+
+	/**
+	 * L'en-tête des montants que le champ de chaque ligne attend de voir confirmés. Au téléphone, il est
+	 * seul au-dessus de la liste et dit la même chose sur tous les points de l'écran, sauf quand le montant
+	 * n'est pas encore en comptabilité.
+	 */
+	private static function getHeadAccounting(string $label, ?string $labelCard = NULL): string {
+		return '<th class="text-end"><span class="util-table-stack-table-only">'.$label.'</span><span class="util-table-stack-card-only">'.($labelCard ?? s("En comptabilité")).'</span></th>';
+	}
+
+	/**
 	 * Les trois cellules qui confrontent une ligne à sa pièce : le montant de la pièce, l'état, la pièce
 	 * elle-même. Une seule écriture pour toutes les cartes, qu'un rapprochement se lise et se saisisse
 	 * de la même façon d'un point à l'autre. En saisie quand l'appelant le dit, en lecture sinon : la
@@ -4624,26 +5699,28 @@ class FinancialYearUi {
 	 *
 	 * Sans libellé de dépôt, la ligne ne reçoit pas de pièce : elle montre au plus celle d'un autre
 	 * point, sans la remplacer ni la supprimer d'ici. Une ligne qui ne se compare pas dit pourquoi à la
-	 * place du montant, et garde sa pièce.
+	 * place du montant, et garde sa pièce ; au téléphone, son statut, sous le nom, le dit déjà.
+	 *
+	 * @param string $label Le libellé du montant de la pièce, au-dessus de lui dans la carte du téléphone
 	 */
-	private function getReconciliationCells(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check, string $accountLabel, string $reference, array $field, ?string $fileLabel, bool $acceptCheck, ?string $notComparable = NULL): string {
+	private function getReconciliationCells(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check, string $accountLabel, string $reference, array $field, string $label, ?string $fileLabel, bool $acceptCheck, ?string $notComparable = NULL): string {
 
 		if($notComparable !== NULL) {
-			$h = '<td class="text-end"><span class="color-muted">'.$notComparable.'</span></td>';
+			$h = '<td class="text-end util-table-stack-table-only"><span class="color-muted">'.$notComparable.'</span></td>';
 		} else if($acceptCheck) {
 
 			$form = new \util\FormUi();
+			$input = $form->number('amount['.$accountLabel.']', $field['stated'], ['class' => 'financial-year-reconciliation-stated', 'step' => 0.01] + ($check['key'] === \financialYear\ReconciliationLib::CHECK_BANK ? [] : ['min' => 0]));
 
-			$h = '<td class="text-end">';
+			$h = '<td class="text-end util-table-stack-field">';
+
+				$h .= '<label for="'.$form->getLastFieldId().'" class="form-control-label financial-year-reconciliation-label util-table-stack-card-only">'.$label.'</label>';
 
 				// Le champ est pré-rempli par ce qui a déjà été saisi, jamais par le solde comptable : un
 				// montant proposé égal au solde se valide sans être lu, et l'écart ne serait alors jamais
 				// trouvé. La colonne d'à côté montre le solde, celle-ci reste à remplir.
 				// Seul le relevé bancaire porte son signe : un compte peut finir à découvert.
-				$h .= '<div class="financial-year-reconciliation-input">'.$form->inputGroup(
-					$form->number('amount['.$accountLabel.']', $field['stated'], ['step' => 0.01] + ($check['key'] === \financialYear\ReconciliationLib::CHECK_BANK ? [] : ['min' => 0])).
-					$form->unit(s("€"))
-				).'</div>';
+				$h .= '<div class="financial-year-reconciliation-input">'.$form->inputGroup($input.$form->unit(s("€"))).'</div>';
 
 				// Un chiffre qu'on n'a pas écrit soi-même se vérifie avant de clôturer dessus. La note
 				// disparaît dès que l'utilisateur enregistre : la saisie reprend la main sur la lecture, et
@@ -4655,7 +5732,12 @@ class FinancialYearUi {
 			$h .= '</td>';
 
 		} else {
-			$h = '<td class="text-end">'.($field['stated'] === NULL ? '<span class="color-muted">'.s("non comparé").'</span>' : \util\TextUi::money($field['stated'])).'</td>';
+
+			$h = '<td class="text-end util-table-stack-field">';
+				$h .= '<div class="form-control-label text-end financial-year-reconciliation-label util-table-stack-card-only">'.$label.'</div>';
+				$h .= '<div class="text-end">'.($field['stated'] === NULL ? '<span class="color-muted">'.s("non comparé").'</span>' : \util\TextUi::money($field['stated'])).'</div>';
+			$h .= '</td>';
+
 		}
 
 		$h .= '<td class="financial-year-reconciliation-state">'.self::getReconciliationState($field['gap']).'</td>';
@@ -4665,12 +5747,12 @@ class FinancialYearUi {
 		if($fileLabel !== NULL and $acceptCheck) {
 			$file = $this->getReconciliationFile($eStructure, $eFinancialYear, $check, $reference, $field['eFile'], $fileLabel);
 		} else if($field['eFile']->empty() and ($field['fileEmpty'] ?? NULL) !== NULL) {
-			$file = '<span class="color-muted">'.$field['fileEmpty'].'</span>';
+			$file = '<span class="color-muted util-table-stack-muted">'.$field['fileEmpty'].'</span>';
 		} else {
 			$file = $this->getReconciliationFileDownload($eStructure, $eFinancialYear, $field['fileCheckKey'] ?? $check['key'], $reference, $field['eFile']);
 		}
 
-		$h .= '<td>'.$file.'</td>';
+		$h .= '<td class="util-table-stack-below">'.$file.'</td>';
 
 		return $h;
 
@@ -4680,15 +5762,22 @@ class FinancialYearUi {
 	 * Le même rapprochement sur un exercice qui ne se saisit plus.
 	 *
 	 * Un exercice clôturé, ou la simulation d'une clôture : le formulaire n'y aurait aucun effet, et
-	 * l'afficher quand même apprendrait à l'utilisateur que ses saisies se perdent parfois.
+	 * l'afficher quand même apprendrait à l'utilisateur que ses saisies se perdent parfois. La pièce
+	 * déposée reste téléchargeable : sur un exercice clos, c'est celle qui a accompagné sa clôture.
 	 */
-	protected function getReconciliationReadOnly(array $fields): string {
+	protected function getReconciliationReadOnly(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check, array $fields): string {
 
 		$h = '<dl class="util-presentation util-presentation-1">';
 
 			foreach($fields as $field) {
-				$h .= '<dt>'.$field['label'].(($field['name'] ?? '') === '' ? '' : ' '.$field['name']).'</dt>';
-				$h .= '<dd>'.(($field['stated'] === NULL) ? '<span class="color-muted">'.s("non comparé").'</span>' : \util\TextUi::money($field['stated'])).'</dd>';
+				$h .= '<dt>'.(($field['isNameFirst'] ?? FALSE)
+					? $field['name'].' <span class="color-muted">n°'.$field['number'].'</span>'
+					: rtrim('n°'.$field['number'].' '.$field['name'])
+				).'</dt>';
+				$h .= '<dd>';
+					$h .= ($field['stated'] === NULL) ? '<span class="color-muted">'.s("non comparé").'</span>' : \util\TextUi::money($field['stated']);
+					$h .= $this->getReconciliationFileDownload($eStructure, $eFinancialYear, $field['fileCheckKey'] ?? $check['key'], $field['reference'], $field['eFile']);
+				$h .= '</dd>';
 			}
 
 		$h .= '</dl>';
@@ -4777,7 +5866,7 @@ class FinancialYearUi {
 
 		$url = \structure\StructureUi::urlConnected('/financialYear/:downloadReconcileFile', $eStructure).'&id='.$eFinancialYear['id'].'&checkKey='.$checkKey.'&reference='.$reference;
 
-		return '<a href="'.$url.'" data-ajax-download data-waiter class="btn btn-outline-primary btn-xs">'.\Asset::icon('download').' '.encode($eFile['name']).'</a>';
+		return '<a href="'.$url.'" data-ajax-download data-waiter class="btn btn-outline-primary btn-xs btn-wrap">'.\Asset::icon('download').' '.encode($eFile['name']).'</a>';
 
 	}
 
@@ -5205,11 +6294,11 @@ class FinancialYearUi {
 				$url = $urlDispose;
 				$verb = s("Enregistrer la cession");
 			} else if($eFinancialYearDisposal->notEmpty()) {
-				$counterpart = s("Le produit est enregistré. Cet exercice a déjà été clôturé une fois, la sortie du bilan s'enregistre sur l'exercice {value}.", self::getYear($eFinancialYearDisposal));
+				$counterpart = s("Le produit est enregistré. Cet exercice a déjà été clôturé une fois, la sortie du bilan est enregistrée sur l'exercice {value}.", self::getYear($eFinancialYearDisposal));
 				$url = $urlDispose;
 				$verb = s("Enregistrer la cession sur {value}", self::getYear($eFinancialYearDisposal));
 			} else {
-				$counterpart = s("Le produit est enregistré. Cet exercice a déjà été clôturé une fois, la sortie du bilan s'enregistrera sur l'exercice suivant.");
+				$counterpart = s("Le produit est enregistré. Cet exercice a déjà été clôturé une fois, la sortie du bilan sera enregistrée sur l'exercice suivant.");
 				$url = \structure\StructureUi::urlConnected('/financialYear/:create', $eStructure);
 				$verb = s("Créer l'exercice suivant");
 			}
@@ -5286,7 +6375,7 @@ class FinancialYearUi {
 			return '';
 		}
 
-		$isChecked = (($check['checked'] ?? NULL) !== NULL and ($check['checkedChanged'] ?? FALSE) === FALSE);
+		$isChecked = self::isVerified($check);
 
 		return new \util\FormUi()->button(
 			$isChecked ? s("Je n'ai pas vérifié") : s("J'ai vérifié"),
@@ -5308,6 +6397,10 @@ class FinancialYearUi {
 	private function closeCheckDetail(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
 
 		$urlJournal = \structure\StructureUi::urlJournal($eStructure, $eFinancialYear);
+
+		if($check['key'] === 'endowmentAccount') {
+			return self::getEndowmentAccountCases($eFinancialYear, $check);
+		}
 
 		// Le point nomme un nombre de fiches sans dire lesquelles : le libellé annonçait « 5 fiches
 		// entrées sans leur historique » et la carte n'en montrait aucune, laissant l'utilisateur
@@ -5338,6 +6431,67 @@ class FinancialYearUi {
 
 		}
 
+		if($check['key'] === 'assetAddedLater') {
+
+			$isAssetToCreate = FALSE;
+
+			$h = '<ul class="financial-year-check-list">';
+				foreach($check['cOperationAssetLater'] as $eOperationAsset) {
+
+					$eOperation = $eOperationAsset['operation'];
+					$eAsset = $eOperationAsset['asset'];
+					$issue = $eOperationAsset->getPreviousOpenIssue($eOperationAsset['eFinancialYearOpen']);
+
+					$isAssetToCreate = ($isAssetToCreate or in_array($issue, [\journal\OperationAsset::ISSUE_CHARGE, \journal\OperationAsset::ISSUE_ASSET]));
+
+					$h .= '<li>';
+						$h .= s("<link>{date} · {description}</link>, {amount} sur la fiche <asset>{name}</asset>", [
+							'link' => '<a href="'.\journal\OperationUi::url($eOperation).'">',
+							'date' => \util\DateUi::numeric($eOperation['date']),
+							'description' => encode($eOperation['description']),
+							'amount' => '<b>'.\util\TextUi::money($eOperationAsset['amount']).'</b>',
+							'asset' => '<a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">',
+							'name' => encode($eAsset['description']),
+						]);
+						$gesture = match($issue) {
+							\journal\OperationAsset::ISSUE_CLOSE => s("Rattachez l'écriture de nouveau après la clôture de {value}.", self::getYear($eOperationAsset['eFinancialYearOpen'])),
+							\journal\OperationAsset::ISSUE_REOPEN => s("Après la clôture de {open}, rouvrez l'exercice {value} pour rattacher l'écriture de nouveau.", ['open' => self::getYear($eOperationAsset['eFinancialYearOpen']), 'value' => self::getYear($eOperation['financialYear'])]),
+							\journal\OperationAsset::ISSUE_LOCKED => s("Rouvrez l'exercice {value} pour corriger cette écriture.", self::getYear($eOperation['financialYear'])),
+							\journal\OperationAsset::ISSUE_REDUCTION => s("Si l'avoir est daté de {value}, supprimez cette écriture, saisissez-la à la date de l'avoir et rattachez-la à la fiche du bien.", self::getYear($eFinancialYear)),
+							\journal\OperationAsset::ISSUE_REDUCTION_KEPT => NULL,
+							\journal\OperationAsset::ISSUE_GRANT => s("Créez une fiche pour ce versement."),
+							\journal\OperationAsset::ISSUE_CHARGE => s("Passez cette dépense à un compte d'immobilisation, puis créez une fiche."),
+							\journal\OperationAsset::ISSUE_ASSET => s("Créez une fiche pour cette dépense."),
+						};
+
+						if($gesture !== NULL) {
+							$h .= '<br /><span class="color-muted">'.$gesture.'</span>';
+						}
+
+					$h .= '</li>';
+				}
+			$h .= '</ul>';
+
+			if($isAssetToCreate) {
+				$h .= '<p>'.s("Si l'achat ne sert qu'avec ce bien, indiquez dans la nouvelle fiche la durée d'amortissement qui reste au bien. S'il peut servir avec un autre matériel, ou s'il devra être remplacé avant la fin de cette durée, indiquez sa propre durée d'utilisation.").'</p>';
+			}
+
+			return $h;
+
+		}
+
+		if($check['key'] === 'paymentEntered') {
+
+			$h = '<ul class="financial-year-check-list">';
+				foreach($check['cPaymentEntered'] as $ePayment) {
+					$h .= '<li>'.\util\DateUi::numeric($ePayment['entryDate'], \util\DateUi::DATE).', '.\util\TextUi::money($ePayment['amountIncludingVat']).'<br/>'.\preaccounting\SaleUi::getEntryCheckText($ePayment, $eStructure).'</li>';
+				}
+			$h .= '</ul>';
+
+			return $h;
+
+		}
+
 		if($check['key'] === 'excessMissing') {
 
 			$h = '<ul class="financial-year-check-list">';
@@ -5346,10 +6500,12 @@ class FinancialYearUi {
 						$h .= '<a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">'.encode($eAsset['description']).'</a> ';
 						$h .= '<span class="color-muted">'.s("{value} de dérogatoire sur l'exercice", \util\TextUi::money($eAsset['excessMissing'])).'</span>';
 
-						// Une dotation enregistrée fige la fiche (Asset::acceptUpdateAll()) : aucun geste ne peut plus
-						// y poser le dérogatoire.
-						if($eAsset['isUpdatable'] === FALSE) {
-							$h .= '<br /><span class="color-muted">'.s("Une dotation est déjà enregistrée sur cette fiche, qui ne peut plus être modifiée.").'</span>';
+						// Une dotation enregistrée ou un bilan clos fige la fiche (Asset::acceptUpdateAll()) : aucun geste ne
+						// peut plus y poser le dérogatoire.
+						if($eFinancialYear->acceptReClose()) {
+							// La fiche modifiée sortirait du point sans que la refermeture enregistre rien.
+						} else if($eAsset['isUpdatable'] === FALSE) {
+							$h .= '<br /><span class="color-muted">'.s("Cette fiche a déjà servi à une clôture. Vous ne pouvez plus la modifier.").'</span>';
 						} else if($eAsset->assertUpdate()) {
 							$h .= ' <a href="'.\structure\StructureUi::urlConnected('/asset/:update', $eStructure).'&id='.$eAsset['id'].'" class="btn btn-sm btn-outline-primary">'.s("Modifier").'</a>';
 						}
@@ -5380,7 +6536,7 @@ class FinancialYearUi {
 			$h = '<ul class="financial-year-check-list">';
 				foreach($check['accounts'] as $account) {
 					$h .= '<li>'.s("Compte n°{accountNumber} : {value}, valeur inchangée depuis l'an dernier", [
-						'accountNumber' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.$account['accountLabel'].'</a>',
+						'accountNumber' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.encode($account['accountLabel']).'</a>',
 						'value' => '<b>'.\util\TextUi::money(abs($account['total'])).'</b>',
 					]).'</li>';
 				}
@@ -5399,7 +6555,7 @@ class FinancialYearUi {
 			$h = '<ul class="financial-year-check-list">';
 				foreach($check['accounts'] as $account) {
 					$h .= '<li>'.s("Compte n°{accountNumber} : solde <b>{type}</b> de {value}", [
-						'accountNumber' => '<a href="'.$urlAccount.$account['accountLabel'].'">'.$account['accountLabel'].'</a>',
+						'accountNumber' => '<a href="'.$urlAccount.urlencode($account['accountLabel']).'">'.encode($account['accountLabel']).'</a>',
 						'type' => $this->getBalanceLabel($account['total'] * -1),
 						'value' => \util\TextUi::money(abs($account['total'])),
 					]).'</li>';
@@ -5441,11 +6597,27 @@ class FinancialYearUi {
 		}
 
 		if($check['key'] === 'bankCashflow') {
-			return $this->closeCheckBankCashflow($eStructure, $eFinancialYear, $check);
+			return self::getBankCashflowRecloseDetail($eFinancialYear, $check).$this->closeCheckBankCashflow($eStructure, $eFinancialYear, $check);
 		}
 
 		if($check['key'] === 'cash') {
 			return $this->closeCheckCash($eStructure, $eFinancialYear, $check);
+		}
+
+		if($check['key'] === 'takeoverImport') {
+			return new \preaccounting\ImportUi()->getTakeovers($eStructure, $check['cDocumentTakeover']);
+		}
+
+		if($check['key'] === 'takeoverPayment') {
+			return new \preaccounting\ImportUi()->getTakeoverPayments($eStructure, $check['cDocumentTakeover']);
+		}
+
+		if($check['key'] === 'accrualTakeover') {
+			return new ClosingAccrualUi()->getAccruedNotice($check['cDocumentAccruedBefore']);
+		}
+
+		if($check['key'] === 'takeoverFrozen') {
+			return $this->closeCheckTakeoverFrozen($eFinancialYear, $check['frozen']);
 		}
 
 		if($check['key'] === 'cashLedger' and $check['accounts'] !== []) {
@@ -5485,6 +6657,14 @@ class FinancialYearUi {
 			return '<div class="util-overflow">'.new \journal\ThirdPartyBalanceUi()->listOverdueForClosing($eStructure, $eFinancialYear, $check).'</div>';
 		}
 
+		if($check['key'] === 'previousThirdParty') {
+			return new \journal\ThirdPartyBalanceUi()->listPreviousForClosing($check);
+		}
+
+		if($check['key'] === 'saleEntered') {
+			return new \preaccounting\SaleEnteredUi()->listForClosing($check['salesEntered'], $eFinancialYear->acceptCheck() and self::isVerified($check) === FALSE);
+		}
+
 		if($check['key'] === 'disposalProduct') {
 			return $this->closeCheckDisposalProduct($eStructure, $eFinancialYear, $check);
 		}
@@ -5500,7 +6680,7 @@ class FinancialYearUi {
 					$h .= '<li>';
 						$h .= '<a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">'.encode($eAsset['description']).'</a> ';
 						$h .= '<span class="color-muted">'.s("n°{account}, achat du {date}, {value}", [
-							'account' => $eAsset['accountLabel'],
+							'account' => encode($eAsset['accountLabel']),
 							'date' => \util\DateUi::numeric($eAsset['referenceDate'], \util\DateUi::DATE),
 							'value' => \util\TextUi::money($eAsset['value']),
 						]).'</span>';
@@ -5541,9 +6721,11 @@ class FinancialYearUi {
 
 			$isVatSplit = $check['isVatSplit'];
 
-			// Repères tirés de BOI-TVA-SECT-80-30-20-10, § 70, 100 et 130, et de l'article 261 du CGI.
+			// Repères tirés de BOI-TVA-SECT-80-30-20-10, § 70, 100 et 130, et de l'article 261 du CGI ; repris au 1er
+			// janvier 2027, pour une cession, par CIBS, art. L213-79 et CIBS, art. L213-80. Pour une indemnité ou une aide sans
+			// contrepartie : CGI, art. 256 ; repris au 1er janvier 2027 par CIBS, art. L211-9 et CIBS, art. L211-10.
 			$h = $isVatSplit
-				? '<p>'.s("Une écriture de ces comptes est soumise à la TVA quand elle paie une livraison ou une prestation, comme la vente d'une machine dont vous aviez déduit la TVA à l'achat ou une aide qui complète le prix de vos produits. Une indemnité qui répare seulement un dommage, comme une indemnité d'assurance ou de calamité agricole, une aide sans lien avec vos prix de vente et une subvention d'équipement ne le sont pas.").'</p>'
+				? '<p>'.s("Une somme enregistrée à ces comptes est soumise à la TVA quand elle est le prix d'une livraison ou d'une prestation, comme la vente d'une machine dont vous aviez déduit la TVA à l'achat, ou quand c'est une aide qui complète le prix de vos produits. Une indemnité qui répare seulement un dommage, comme une indemnité d'assurance ou de calamité agricole, une aide sans lien avec vos prix de vente et une subvention d'équipement ne le sont pas.").'</p>'
 				: '';
 
 			return $h.'<div class="util-overflow">'.$this->closeCheckOtherResult($eStructure, $eFinancialYear, $check['cOperationAccount'], $isVatSplit).'</div>';
@@ -5566,10 +6748,10 @@ class FinancialYearUi {
 		if($check['key'] === 'provisionRegulated') {
 
 			$h = '<ul>';
-				$h .= '<li>'.s("Un amortissement fiscal plus rapide que l'amortissement comptable, dégressif par exemple, s'enregistre pour la différence en amortissement dérogatoire au compte n°145. Il se reprend ensuite au résultat au fil de la durée de vie du bien.").'</li>';
+				$h .= '<li>'.s("La différence entre un amortissement fiscal plus rapide, dégressif par exemple, et l'amortissement comptable est enregistrée en amortissement dérogatoire au compte n°145. Elle est ensuite reprise au résultat au fil de la durée de vie du bien.").'</li>';
 				$h .= '<li>'.s("La provision pour hausse de valeur du stock de vaches laitières et allaitantes est plafonnée à 15 000 € par exercice (article 73 A du CGI). Ce plafond est multiplié par le nombre d'associés exploitants d'un GAEC ou d'une EARL, dans la limite de quatre. Sans contrat de vente pluriannuel, la provision et le plafond sont réduits de 10 % pour l'exercice clos en 2025, de 20 % pour l'exercice clos en 2026 et de 25 % ensuite.").'</li>';
 				$h .= '<li>'.s("La provision pour hausse des prix (n°143) est interdite aux exploitants agricoles (article 72 C du CGI).").'</li>';
-				$h .= '<li>'.s("La déduction pour épargne de précaution (article 73 du CGI) ne s'enregistre pas en comptabilité. Elle se déduit du résultat sur la liasse fiscale.").'</li>';
+				$h .= '<li>'.s("La déduction pour épargne de précaution (article 73 du CGI) n'est pas enregistrée en comptabilité. Elle est déduite du résultat sur la liasse fiscale.").'</li>';
 			$h .= '</ul>';
 
 			return $h.'<div class="util-overflow">'.$this->closeCheckProvisions($eStructure, $eFinancialYear, $check['accounts']).'</div>';
@@ -5584,7 +6766,7 @@ class FinancialYearUi {
 			return new \journal\JournalUi()->list($eStructure, NULL, $check['cOperation'], $eFinancialYear, readonly: TRUE, columnsSelected: ['assetReference']);
 		}
 
-		// Écritures à supprimer : la liste est là pour les retrouver dans le journal, pas pour les
+		// Écritures à annuler : la liste est là pour les retrouver dans le journal, pas pour les
 		// rattacher à une fiche, d'où l'absence de colonne d'immobilisation.
 		if(in_array($check['key'], ['manualAmortization', 'manualDepreciation']) and $check['cOperation']->notEmpty()) {
 			return new \journal\JournalUi()->list($eStructure, NULL, $check['cOperation'], $eFinancialYear, readonly: TRUE);
@@ -5595,8 +6777,8 @@ class FinancialYearUi {
 			$h = '';
 
 			foreach($check['accounts'] as $account) {
-				$h .= '<p>'.p("{value} écriture du compte {account} déduit toute sa TVA, pour {amount} hors taxe.", "{value} écritures du compte {account} déduisent toute leur TVA, pour {amount} hors taxe.", $account['count'], [
-					'account' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.$account['accountLabel'].'</a>',
+				$h .= '<p>'.p("Toute la TVA est déduite sur {value} écriture du compte {account}, pour {amount} hors taxe.", "Toute la TVA est déduite sur {value} écritures du compte {account}, pour {amount} hors taxe.", $account['count'], [
+					'account' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.encode($account['accountLabel']).'</a>',
 					'amount' => \util\TextUi::money($account['debit']),
 				]).'</p>';
 			}
@@ -5621,12 +6803,25 @@ class FinancialYearUi {
 					// que les deux montants disaient déjà, et contredisait à la lettre le point
 					// missingAsset qui annonce qu'aucune écriture n'attend d'être rattachée — les
 					// deux disaient vrai, mais on ne peut pas demander au lecteur de le démêler.
-					$origin = $discrepancy['gap'] > 0
-						? s("écriture à passer en comptabilité")
-						: s("fiche à créer au registre");
+					// Un écart égal aux dotations saisies en regard de celles des fiches a deux causes, que le montant ne
+					// départage pas.
+					if(($discrepancy['nDuplicate'] ?? 0) > 0) {
+						$origin = s("dotation en double, ou bien sans fiche");
+					} else if(($discrepancy['nManual'] ?? 0) > 0) {
+						$origin = s("dotation saisie à la main");
+					} else if(isset($discrepancy['groups'])) {
+						$origin = $this->getBrutOrigin($discrepancy['groups']);
+					} else if($discrepancy['gap'] > 0) {
+						$origin = s("écriture à passer en comptabilité");
+					} else {
+						$origin = s("fiche à créer au registre");
+					}
 
-					$h .= '<li>'.s("Compte n°{class} : {register} au registre, {journal} en comptabilité, soit {gap} d'écart ({origin})", [
-						'class' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$class.'">'.$class.'</a>',
+					// L'écart des amortissements est calculé par classe du bien : les écritures à lire sont au compte 28x
+					$classLedger = ($check['key'] === 'assetAmortization') ? \account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS.mb_substr((string)$class, 1) : (string)$class;
+
+					$h .= '<li>'.s("Le compte n°{class} a {gap} d'écart, avec {register} au registre et {journal} en comptabilité ({origin}).", [
+						'class' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($classLedger).'">'.encode($classLedger).'</a>',
 						'register' => \util\TextUi::money($discrepancy['register']),
 						'journal' => \util\TextUi::money($discrepancy['journal']),
 						'gap' => '<b>'.\util\TextUi::money(abs($discrepancy['gap'])).'</b>',
@@ -5669,7 +6864,7 @@ class FinancialYearUi {
 			foreach($check['accounts'] as $account) {
 
 				$h .= '<tr>';
-					$h .= '<td><a href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.encode($account['accountLabel']).'</a></td>';
+					$h .= '<td><a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.encode($account['accountLabel']).'</a></td>';
 					$h .= '<td>';
 						$h .= encode($account['description']);
 						if($account['operations'] === 0) {
@@ -5691,8 +6886,35 @@ class FinancialYearUi {
 	}
 
 	/**
+	 * Le geste que demande l'écart d'un compte d'immobilisation, ou chacun d'eux avec sa part
+	 *
+	 * @param array<string, float> $groups `AssetLib::groupBrutDiscrepancies()`
+	 */
+	private function getBrutOrigin(array $groups): string {
+
+		$origins = [];
+
+		foreach($groups as $group => $gap) {
+
+			$origin = match($group) {
+				'otherAccount' => s("fiche et écriture sur des comptes différents"),
+				'advance' => s("fiche à créer à la livraison du bien"),
+				'withoutOperation' => s("écriture à passer en comptabilité"),
+				'withoutAsset', 'withoutAssetInProgress' => s("fiche à créer au registre"),
+			};
+
+			$origins[] = (count($groups) === 1) ? $origin : s("{origin} pour {amount}", ['origin' => $origin, 'amount' => \util\TextUi::money(abs($gap))]);
+
+		}
+
+		return implode(', ', $origins);
+
+	}
+
+	/**
 	 * Les soldes fournisseurs et clients à l'envers, sur le modèle du point des tiers en retard : un
-	 * tiers mène à son solde, un compte sans tiers à son grand livre.
+	 * tiers mène à son solde, un compte sans tiers à son grand livre. Sous les tiers d'un compte, une ligne dit la part
+	 * compensée au bilan par des écritures importées sans tiers, une autre les écritures sans tiers du sens contraire.
 	 */
 	private function closeCheckAbnormalBalance(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
 
@@ -5708,8 +6930,8 @@ class FinancialYearUi {
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th>'.s("Tiers").'</th>';
-					$h .= '<th></th>';
-					$h .= '<th>'.s("Numéro de compte").'</th>';
+					$h .= '<th class="hide-sm-down"></th>';
+					$h .= '<th class="hide-sm-down">'.s("Numéro de compte").'</th>';
 					$h .= '<th class="text-end">'.s("Solde").'</th>';
 					$h .= '<th></th>';
 				$h .= '</tr>';
@@ -5717,23 +6939,63 @@ class FinancialYearUi {
 
 			$h .= '<tbody>';
 
-			foreach($check['balances'] as $balance) {
+			$getRow = function(array $balance, string $name, float $total, string $url, string $class = '') use($sides): string {
+
+				$account = encode($balance['accountLabel']);
+
+				$h = '<tr class="'.$class.'">';
+					// Au téléphone, le sens et le compte passent sous le nom : le CSS ne déplace pas un contenu d'une cellule à une autre
+					$h .= '<td>'.$name.'<div class="util-annotation hide-md-up">'.$sides[$balance['side']].' · '.$account.'</div></td>';
+					$h .= '<td class="hide-sm-down">'.$sides[$balance['side']].'</td>';
+					$h .= '<td class="hide-sm-down">'.$account.'</td>';
+					$h .= '<td class="text-end">'.\util\TextUi::money(abs($total)).' <small class="color-muted">'.$this->getBalanceLabel($total).'</small></td>';
+					$h .= '<td class="text-center td-min-content"><a class="btn btn-xs btn-outline-primary" href="'.$url.'">'.s("Voir").'</a></td>';
+				$h .= '</tr>';
+
+				return $h;
+
+			};
+
+			$offsets = array_column(array_filter($check['balances'], fn(array $balance) => $balance['offset'] !== 0.0), 'offset', 'accountLabel');
+			$withoutThirdParty = array_filter(array_column($check['balances'], 'withoutThirdParty', 'accountLabel'));
+
+			foreach($check['balances'] as $index => $balance) {
+
+				$urlAccount = $urlJournal.'/grand-livre?accountLabel='.urlencode($balance['accountLabel']);
+				$getEntriesUrl = fn(array $hashes) => $urlJournal.'/livre-journal?'.http_build_query(['accountLabel' => $balance['accountLabel'], 'hash' => implode(',', $hashes)]);
 
 				if($balance['eThirdParty']->empty()) {
 					$name = ($balance['description'] !== NULL) ? encode($balance['description']) : s("Aucun tiers");
-					$url = $urlJournal.'/grand-livre?accountLabel='.$balance['accountLabel'];
+					$url = $urlAccount;
+				} else if($eFinancialYear->acceptThirdPartyBalance() === FALSE) {
+					// La balance des tiers n'existe qu'à l'engagement
+					$name = encode($balance['eThirdParty']['name']);
+					$url = $urlAccount.'&thirdParty='.$balance['eThirdParty']['id'];
 				} else {
 					$name = encode($balance['eThirdParty']['name']);
 					$url = \journal\ThirdPartyBalanceUi::urlFiltered($eStructure, $balance['side'], \journal\ThirdPartyBalanceLib::VIEW_BALANCE, ['thirdParty' => $balance['thirdPartyKey']], $eFinancialYear);
 				}
 
-				$h .= '<tr>';
-					$h .= '<td>'.$name.'</td>';
-					$h .= '<td>'.$sides[$balance['side']].'</td>';
-					$h .= '<td>'.encode($balance['accountLabel']).'</td>';
-					$h .= '<td class="text-end">'.\util\TextUi::money(abs($balance['total'])).' <small class="color-muted">'.$this->getBalanceLabel($balance['total']).'</small></td>';
-					$h .= '<td class="text-center td-min-content"><a class="btn btn-xs btn-outline-primary" href="'.$url.'">'.s("Voir").'</a></td>';
-				$h .= '</tr>';
+				$h .= $getRow($balance, $name, $balance['total'], $url);
+
+				// Ces deux montants valent pour le compte entier : ils se lisent une fois, sous ses tiers
+				if(($check['balances'][$index + 1]['accountLabel'] ?? NULL) === $balance['accountLabel']) {
+					continue;
+				}
+
+				if(isset($withoutThirdParty[$balance['accountLabel']])) {
+					$h .= $getRow($balance, s("Écritures sans tiers"), $withoutThirdParty[$balance['accountLabel']]['total'], $getEntriesUrl($withoutThirdParty[$balance['accountLabel']]['hashes']));
+				}
+
+				if(isset($offsets[$balance['accountLabel']])) {
+					$h .= $getRow(
+						$balance,
+						s("Écritures importées sans tiers, déjà retirées du bilan"),
+						$offsets[$balance['accountLabel']],
+						$balance['hashesOffset'] === [] ? $urlAccount : $getEntriesUrl($balance['hashesOffset']),
+						'color-muted'
+					);
+				}
 
 			}
 
@@ -5759,13 +7021,15 @@ class FinancialYearUi {
 		$urlJournal = \structure\StructureUi::urlJournal($eStructure, $eFinancialYear);
 		$acceptCheck = $eFinancialYear->acceptCheck();
 
-		$years = [$payroll['current']];
-		$headers = [self::getYear($eFinancialYear)];
+		$current = $payroll['current'];
+		$year = self::getYear($eFinancialYear);
 
-		if($payroll['previous'] !== NULL) {
-			$years[] = $payroll['previous'];
-			$headers[] = self::getYear($payroll['eFinancialYearPrevious']);
-		}
+		$previous = $payroll['previous'];
+		$yearPrevious = ($previous === NULL) ? NULL : self::getYear($payroll['eFinancialYearPrevious']);
+		// Sous le montant, et non en libellé devant lui : l'année et le montant s'y liraient comme un seul nombre
+		$yearLabel = ($previous === NULL) ? '' : '<div class="util-table-stack-card-only">'.($payroll['eFinancialYearPrevious']->overlapsYears()
+			? s("dans l'exercice {value}", $yearPrevious)
+			: s("en {value}", $yearPrevious)).'</div>';
 
 		$lines = [
 			$check['salaryLabel'] => ['label' => s("Salaires bruts des salariés (n°{value})", \account\AccountSetting::EMPLOYEE_SALARY_CLASS), 'total' => 'salary'],
@@ -5775,17 +7039,18 @@ class FinancialYearUi {
 		$h = $acceptCheck ? $this->getReconciliationOpen($eStructure, $eFinancialYear, $check) : '';
 
 		$h .= '<div class="util-overflow">';
-			$h .= '<table class="tr-even financial-year-reconciliation-table">';
+			$h .= '<table class="util-table-stack util-table-stack-headed util-table-stack-inset financial-year-reconciliation-table">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
-						$h .= '<th></th>';
-						foreach($headers as $header) {
-							$h .= '<th class="text-end">'.$header.'</th>';
+						$h .= self::getHeadSubject('');
+						$h .= self::getHeadAccounting($year);
+						if($previous !== NULL) {
+							$h .= '<th class="text-end util-table-stack-table-only">'.$yearPrevious.'</th>';
 						}
-						$h .= '<th class="text-end">'.s("Montant du récapitulatif annuel de paie").'</th>';
-						$h .= '<th></th>';
-						$h .= '<th>'.s("Pièce justificative").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Montant du récapitulatif annuel de paie").'</th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Pièce justificative").'</th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
 
@@ -5795,21 +7060,28 @@ class FinancialYearUi {
 
 						$balance = $check['balances'][$accountLabel];
 
-						$h .= '<tr data-wrapper="amount['.$accountLabel.']">';
-							$h .= '<td>'.$line['label'].'</td>';
-							foreach($years as $year) {
-								$h .= '<td class="text-end">'.\util\TextUi::money($year[$line['total']]).'</td>';
+						$h .= '<tr data-wrapper="amount['.encode($accountLabel).']">';
+							// Sans lien : les salaires laissent de côté la rémunération des associés et des gérants, qu'un filtre du
+							// grand livre sur leur compte montrerait avec eux
+							$h .= '<td class="util-list-subject">'.$line['label'].'</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($current[$line['total']]).'</td>';
+							if($previous !== NULL) {
+								$h .= '<td class="text-end util-table-stack-muted">'.\util\TextUi::money($previous[$line['total']]).$yearLabel.'</td>';
+							} else {
+								// Tient la place de l'exercice précédent, pour que le champ s'ouvre au même endroit que dans les autres tableaux
+								$h .= '<td class="util-table-stack-muted util-table-stack-card-only">&nbsp;</td>';
 							}
 
-							$h .= $this->getReconciliationCells($eStructure, $eFinancialYear, $check, $accountLabel, $accountLabel, $balance, $balance['hasFile'] ? s("Déposer le récapitulatif") : NULL, $acceptCheck);
+							$h .= $this->getReconciliationCells($eStructure, $eFinancialYear, $check, $accountLabel, $accountLabel, $balance, s("Sur le récapitulatif de paie"), $balance['hasFile'] ? s("Déposer le récapitulatif") : NULL, $acceptCheck);
 						$h .= '</tr>';
 
 					}
 
 					$h .= '<tr>';
-						$h .= '<td><b>'.s("Charges sociales pour 100 € de salaire").'</b></td>';
-						foreach($years as $year) {
-							$h .= '<td class="text-end">'.($year['rate'] === NULL ? '' : '<b>'.\util\TextUi::money($year['rate'], precision: 0).'</b>').'</td>';
+						$h .= '<td class="util-list-subject"><b>'.s("Charges sociales pour 100 € de salaire").'</b></td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.($current['rate'] === NULL ? '' : '<b>'.\util\TextUi::money($current['rate'], precision: 0).'</b>').'</td>';
+						if($previous !== NULL) {
+							$h .= '<td class="text-end util-table-stack-muted">'.($previous['rate'] === NULL ? '' : '<b>'.\util\TextUi::money($previous['rate'], precision: 0).'</b>'.$yearLabel).'</td>';
 						}
 						$h .= '<td></td><td></td><td></td>';
 					$h .= '</tr>';
@@ -5859,7 +7131,7 @@ class FinancialYearUi {
 			$arguments = [
 				'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE),
 				'value' => '<b>'.\util\TextUi::money(abs($account['total'])).'</b>',
-				'number' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.$account['accountLabel'].'</a>',
+				'number' => '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.encode($account['accountLabel']).'</a>',
 			];
 
 			// Le sens du solde, et non le compte, dit ce qu'il en est : un compte de salaires débiteur
@@ -5912,7 +7184,7 @@ class FinancialYearUi {
 					$h .= '<td>'.encode($account['description']).'</td>';
 					$h .= '<td>'.self::getPeriodicBars($account).'</td>';
 					$h .= '<td><b>'.implode(', ', array_map(fn($month) => \util\DateUi::getMonthName((int)substr($month, 5, 2)), $account['missing'])).'</b></td>';
-					$h .= '<td class="text-center td-min-content"><a class="btn btn-xs btn-outline-primary" href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.s("Voir").'</a></td>';
+					$h .= '<td class="text-center td-min-content"><a class="btn btn-xs btn-outline-primary" href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.s("Voir").'</a></td>';
 				$h .= '</tr>';
 
 			}
@@ -5980,7 +7252,7 @@ class FinancialYearUi {
 					$h .= '<td class="text-end">'.\util\TextUi::money($account['total']).'</td>';
 					$h .= '<td class="text-end">'.\util\TextUi::money($account['previous']).'</td>';
 					$h .= '<td class="text-end"><b>'.($account['gap'] > 0 ? '+' : '').\util\TextUi::money($account['gap']).'</b></td>';
-					$h .= '<td class="text-center td-min-content"><a class="btn btn-xs btn-outline-primary" href="'.$urlJournal.'/grand-livre?accountLabel='.$account['accountLabel'].'">'.s("Voir").'</a></td>';
+					$h .= '<td class="text-center td-min-content"><a class="btn btn-xs btn-outline-primary" href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode($account['accountLabel']).'">'.s("Voir").'</a></td>';
 				$h .= '</tr>';
 
 			}
@@ -6418,9 +7690,15 @@ class FinancialYearUi {
 
 		$urlJournal = \structure\StructureUi::urlJournal($eStructure, $eFinancialYear);
 
-		$h = '<table class="tr-even tr-hover">';
+		$h = '<table class="tr-hover util-table-stack util-table-stack-equal util-table-stack-equal-head util-table-stack-inset">';
 
 			$h .= '<thead>';
+				// Au téléphone, les trois montants d'un compte se lisent sous cette seule tête
+				$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
+					$h .= '<th>'.s("Début").'</th>';
+					$h .= '<th>'.s("Mouvements").'</th>';
+					$h .= '<th>'.s("Fin").'</th>';
+				$h .= '</tr>';
 				$h .= '<tr>';
 					$h .= '<th>'.s("Numéro de compte").'</th>';
 					$h .= '<th>'.s("Intitulé").'</th>';
@@ -6434,12 +7712,14 @@ class FinancialYearUi {
 
 			foreach($provisions as $provision) {
 
+				$url = $urlJournal.'/grand-livre?accountLabel='.urlencode($provision['accountLabel']);
+
 				$h .= '<tr>';
-					$h .= '<td><a href="'.$urlJournal.'/grand-livre?accountLabel='.$provision['accountLabel'].'">'.encode($provision['accountLabel']).'</a></td>';
-					$h .= '<td>'.encode($provision['description']).'</td>';
-					$h .= '<td class="text-end">'.\util\TextUi::money($provision['opening']).'</td>';
-					$h .= '<td class="text-end">'.\util\TextUi::money($provision['movement']).'</td>';
-					$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($provision['total']).'</td>';
+					$h .= '<td class="util-table-stack-block util-table-stack-muted"><a href="'.$url.'" class="util-table-row-name">'.encode($provision['accountLabel']).'</a></td>';
+					$h .= '<td class="util-list-subject"><a href="'.$url.'">'.encode($provision['description']).'</a></td>';
+					$h .= '<td class="text-end" '.attr('data-label', s("Début")).'>'.\util\TextUi::money($provision['opening']).'</td>';
+					$h .= '<td class="text-end" '.attr('data-label', s("Mouvements")).'>'.\util\TextUi::money($provision['movement']).'</td>';
+					$h .= '<td class="text-end t-highlight" '.attr('data-label', s("Fin")).'>'.\util\TextUi::money($provision['total']).'</td>';
 				$h .= '</tr>';
 
 			}
@@ -6457,19 +7737,19 @@ class FinancialYearUi {
 
 		$urlJournal = \structure\StructureUi::urlJournal($eStructure, $eFinancialYear);
 
-		$h = '<table class="tr-even tr-hover">';
+		$h = '<table class="tr-hover util-table-stack util-table-stack-headed util-table-stack-inset">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Numéro de compte").'</th>';
-					$h .= '<th>'.s("Intitulé").'</th>';
-					$h .= '<th class="text-end">'.s("Écritures").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Numéro de compte").'</th>';
+					$h .= self::getHeadSubject(s("Intitulé"));
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Écritures").'</th>';
 					if($isVatSplit) {
-						$h .= '<th class="text-end">'.s("Avec TVA").'</th>';
-						$h .= '<th class="text-end">'.s("Sans TVA").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Avec TVA").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Sans TVA").'</th>';
 					}
 					$h .= '<th class="text-end">'.s("Solde").'</th>';
-					$h .= '<th></th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
 
@@ -6477,18 +7757,23 @@ class FinancialYearUi {
 
 			foreach($cOperation as $eOperation) {
 
+				$url = $urlJournal.'/grand-livre?accountLabel='.urlencode($eOperation['accountLabel']);
+
 				$h .= '<tr>';
-					$h .= '<td>'.encode($eOperation['accountLabel']).'</td>';
-					$h .= '<td>'.encode($eOperation['description']).'</td>';
-					$h .= '<td class="text-end">'.$eOperation['operations'].'</td>';
+					$h .= '<td class="util-table-stack-block util-table-stack-muted">';
+						$h .= encode($eOperation['accountLabel']);
+						$h .= '<span class="util-table-stack-card-only"> · '.p("{value} écriture", "{value} écritures", $eOperation['operations']).'</span>';
+					$h .= '</td>';
+					$h .= '<td class="util-list-subject"><a href="'.$url.'">'.encode($eOperation['description']).'</a></td>';
+					$h .= '<td class="text-end util-table-stack-table-only">'.$eOperation['operations'].'</td>';
 					// Une colonne reste vide quand le compte n'a aucune écriture de ce côté : un zéro se lirait
 					// comme des écritures qui se compensent.
 					if($isVatSplit) {
-						$h .= '<td class="text-end">'.($eOperation['operationsWithVat'] > 0 ? $this->getVatSplitAmount($eOperation['totalWithVat'], $eOperation['total']) : '').'</td>';
-						$h .= '<td class="text-end">'.($eOperation['operationsWithoutVat'] > 0 ? $this->getVatSplitAmount($eOperation['totalWithoutVat'], $eOperation['total']) : '').'</td>';
+						$h .= '<td class="text-end" '.attr('data-label', s("Avec TVA")).'>'.($eOperation['operationsWithVat'] > 0 ? $this->getVatSplitAmount($eOperation['totalWithVat'], $eOperation['total']) : '').'</td>';
+						$h .= '<td class="text-end" '.attr('data-label', s("Sans TVA")).'>'.($eOperation['operationsWithoutVat'] > 0 ? $this->getVatSplitAmount($eOperation['totalWithoutVat'], $eOperation['total']) : '').'</td>';
 					}
-					$h .= '<td class="text-end">'.\util\TextUi::money(abs($eOperation['total'])).' <small class="color-muted">'.$this->getBalanceLabel($eOperation['total']).'</small></td>';
-					$h .= '<td class="text-center td-min-content"><a class="btn btn-xs btn-outline-primary" href="'.$urlJournal.'/grand-livre?accountLabel='.$eOperation['accountLabel'].'">'.s("Voir").'</a></td>';
+					$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money(abs($eOperation['total'])).' <small class="color-muted financial-year-balance-side">'.$this->getBalanceLabel($eOperation['total']).'</small></td>';
+					$h .= '<td class="text-center td-min-content util-table-stack-table-only"><a class="btn btn-xs btn-outline-primary" href="'.$url.'">'.s("Voir").'</a></td>';
 				$h .= '</tr>';
 
 			}
@@ -6543,7 +7828,7 @@ class FinancialYearUi {
 
 		};
 
-		$h = '<div class="financial-year-cash-count mt-2" data-book="'.$check['amount'].'" oninput="FinancialYearCashCount.update(this)" onkeydown="FinancialYearCashCount.keydown(event)">';
+		$h = '<div class="financial-year-cash-count mt-2" data-book="'.$check['amount'].'" oninput="FinancialYearCashCount.update(this)">';
 
 			$h .= '<div class="util-board-columns">';
 				$h .= $column(s("Billets"), [500, 200, 100, 50, 20, 10, 5]);
@@ -6910,6 +8195,11 @@ class FinancialYearUi {
 			return ($check['status'] === \financialYear\ClosingLib::STATUS_OK) ? s("ventilés") : s("à ventiler");
 		}
 
+		// AssetLib::getOrphanExcessBalance() rend du crédit moins débit, getBalanceLabel() attend l'inverse
+		if($check['key'] === 'excessOrphan') {
+			return $this->getBalanceLabel($check['amount'] * -1);
+		}
+
 		return $this->getBalanceLabel($check['amount']);
 
 	}
@@ -6955,26 +8245,24 @@ class FinancialYearUi {
 
 		$warningDebitor = FALSE;
 		$associateMonths = $check['associateAccounts']->first()['associateBars']['months'];
+		$endDate = \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE);
 
 		$h = $acceptCheck ? $this->getReconciliationOpen($eStructure, $eFinancialYear, $check) : '';
 
 		$h .= '<div class="util-overflow">';
 
-		// Même montage que le livre journal, qui sert le point voisin des immobilisations : thead
-		// collant, tbody explicite, util-overflow-md. Sans le thead, l'en-tête comptait pour une ligne
-		// dans l'alternance de `tr-even` et le tableau ne se lisait pas comme son voisin.
-		$h .= '<div class="stick-sm util-overflow-md mt-1">';
-
-			$h .= '<table class="tr-even tr-hover">';
+			// Même montage que le livre journal, qui sert le point voisin des immobilisations : thead
+			// collant et tbody explicite
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-headed util-table-stack-inset">';
 
 				$h .= '<thead class="thead-sticky">';
 					$h .= '<tr>';
-						$h .= '<th>'.s("Tiers").'</th>';
-						$h .= '<th>'.s("Numéro de compte").'</th>';
+						$h .= self::getHeadSubject(s("Tiers"));
+						$h .= '<th class="util-table-stack-table-only">'.s("Numéro de compte").'</th>';
 						// Le numéro identifie déjà la ligne : c'est le libellé qui cède la place à la saisie sous xl.
 						$h .= '<th class="hide-xl-down">'.s("Libellé").'</th>';
-						$h .= '<th class="text-end">'.s("Solde").'</th>';
-						$h .= '<th>';
+						$h .= self::getHeadAccounting(s("Solde"));
+						$h .= '<th class="util-table-stack-table-only">';
 							$h .= '<div class="financial-year-periodic-bars">';
 								$h .= '<div>'.s("Solde le plus bas du mois").'</div>';
 								$h .= '<div class="util-bars-axis" style="--bars: '.count($associateMonths).'">';
@@ -6984,11 +8272,11 @@ class FinancialYearUi {
 								$h .= '</div>';
 							$h .= '</div>';
 						$h .= '</th>';
-						$h .= '<th>'.s("Statut").'</th>';
-						$h .= '<th class="text-end">'.s("Solde reconnu par l'associé au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]).'</th>';
-						$h .= '<th></th>';
-						$h .= '<th>'.s("Pièce justificative").'</th>';
-						$h .= '<th></th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Statut").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Solde reconnu par l'associé au {date}", ['date' => $endDate]).'</th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Pièce justificative").'</th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
 
@@ -6998,33 +8286,42 @@ class FinancialYearUi {
 
 					$accountLabel = $eOperationAccount['accountLabel'];
 					$balance = $check['balances'][$accountLabel] ?? NULL;
+					$isComparable = ($balance !== NULL and $balance['comparable']);
+					$url = \structure\StructureUi::urlJournal($eStructure).'/grand-livre?accountLabel='.urlencode((string)$accountLabel);
+					$hasThirdParty = $eOperationAccount['account']['thirdParty']->notEmpty();
 
-					$h .= '<tr'.($balance === NULL ? '' : ' data-wrapper="amount['.$accountLabel.']"').'>';
+					$h .= '<tr'.($balance === NULL ? '' : ' data-wrapper="amount['.encode($accountLabel).']"').'>';
 
 						// Le tiers et l'intitulé sont ceux du compte du plan, où chaque associé reçoit son compte et
 						// son tiers. Deux associés laissés sur le même compte du plan partagent donc ces deux
 						// colonnes, et seul le numéro à huit chiffres de la colonne suivante les distingue.
-						$h .= '<td>';
-							if($eOperationAccount['account']['thirdParty']->notEmpty()) {
+						// Sans tiers, la carte du téléphone, qui n'a pas la colonne de l'intitulé, le prend pour nom.
+						$h .= '<td class="util-list-subject">';
+							if($hasThirdParty) {
 								$h .= '<a href="'.\structure\StructureUi::urlConnected('/thirdParty/:view').'&id='.$eOperationAccount['account']['thirdParty']['id'].'">'.encode($eOperationAccount['account']['thirdParty']['name']).'</a>';
 							} else {
-								$h .= \util\TextUi::none();
+								$h .= '<span class="util-table-stack-table-only">'.\util\TextUi::none().'</span>';
+								$h .= '<a href="'.$url.'" class="util-table-stack-card-only">'.encode($eOperationAccount['account']['description']).'</a>';
 							}
 						$h .= '</td>';
 
-						$h .= '<td>';
-							$h .= '<a href="'.\structure\StructureUi::urlConnected('/account/').'&classPrefix='.encode($eOperationAccount['account']['class']).'">'.encode($accountLabel).'</a>';
+						$h .= '<td class="util-table-stack-muted">';
+							$h .= '<a href="'.\structure\StructureUi::urlConnected('/account/').'&classPrefix='.encode($eOperationAccount['account']['class']).'" class="'.($hasThirdParty ? 'util-table-stack-table-only' : 'util-table-row-name').'">'.encode($accountLabel).'</a>';
+							// Au téléphone, « Voir » n'est pas affiché et le nom mène à la fiche du tiers : le numéro mène aux écritures
+							if($hasThirdParty) {
+								$h .= '<a href="'.$url.'" class="financial-year-reconciliation-number util-table-stack-card-only">'.encode($accountLabel).'</a>';
+							}
 						$h .= '</td>';
 
 						$h .= '<td class="hide-xl-down">';
 							$h .= encode($eOperationAccount['account']['description']);
 						$h .= '</td>';
 
-						$h .= '<td class="text-end t-highlight">';
+						$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">';
 							$h .= \util\TextUi::money($eOperationAccount['amount'] * -1);
 						$h .= '</td>';
 
-						$h .= '<td>';
+						$h .= '<td class="util-table-stack-table-only">';
 							$h .= '<div class="financial-year-periodic-bars">';
 								$h .= '<div class="util-bars-max">'.\util\TextUi::money($eOperationAccount['associateBars']['max']).'</div>';
 								$h .= '<div class="util-bars-signed" style="--bars: '.count($eOperationAccount['associateBars']['bars']).'; color: var(--accounting)">';
@@ -7035,28 +8332,37 @@ class FinancialYearUi {
 							$h .= '</div>';
 						$h .= '</td>';
 
-						$h .= '<td>';
+						// Le statut juge l'exercice entier : un compte revenu au crédit à la fin a pu être
+						// débiteur un jour, et l'associé devait alors de l'argent à la structure
+						if($eOperationAccount['amount'] > 0) {
+							$status = s("Solde débiteur");
+						} else if($eOperationAccount['debitMax'] > 0) {
+							$status = s("Débiteur en cours d'année");
+						} else {
+							$status = NULL;
+						}
 
-							// Le statut juge l'exercice entier : un compte revenu au crédit à la fin a pu être
-							// débiteur un jour, et l'associé devait alors de l'argent à la structure
-							if($eOperationAccount['amount'] > 0) {
-								$h .= '<span class="color-danger">'.\Asset::icon('x-lg').' '.s("Solde débiteur").' <sup>'.\Asset::icon('asterisk').'</sup></span>';
-								$warningDebitor = TRUE;
-							} else if($eOperationAccount['debitMax'] > 0) {
-								$h .= '<span class="color-danger">'.\Asset::icon('x-lg').' '.s("Débiteur en cours d'année").' <sup>'.\Asset::icon('asterisk').'</sup></span>';
-								$warningDebitor = TRUE;
-							} else {
-								$h .= '<span class="color-success">'.\Asset::icon('check-lg').' '.s("Solde créditeur").'</span>';
-							}
+						if($status === NULL) {
+							$h .= '<td class="util-table-stack-table-only"><span class="color-success">'.\Asset::icon('check-lg').' '.s("Solde créditeur").'</span></td>';
+						} else {
 
-						$h .= '</td>';
+							// Dans la carte, le statut suit le numéro, sauf quand le champ prend sa place
+							$h .= '<td class="'.($isComparable ? 'util-table-stack-below' : 'util-table-stack-muted financial-year-after-number').'">';
+								$h .= '<span class="util-table-stack-muted">';
+									$h .= '<span class="color-danger">'.\Asset::icon('x-lg', ['class' => 'util-table-stack-table-only']).' '.$status.' <sup>'.\Asset::icon('asterisk').'</sup></span>';
+								$h .= '</span>';
+							$h .= '</td>';
+
+							$warningDebitor = TRUE;
+
+						}
 
 						$h .= ($balance === NULL)
 							? '<td></td><td></td><td></td>'
-							: $this->getReconciliationCells($eStructure, $eFinancialYear, $check, $accountLabel, $accountLabel, $balance, s("Déposer le relevé"), $acceptCheck, $balance['comparable'] ? NULL : s("Pas de comparaison sur un solde débiteur"));
+							: $this->getReconciliationCells($eStructure, $eFinancialYear, $check, $accountLabel, $accountLabel, $balance, s("Solde reconnu au {date}", ['date' => $endDate]), s("Déposer le relevé"), $acceptCheck, $isComparable ? NULL : s("Pas de comparaison sur un solde débiteur"));
 
-						$h .= '<td class="text-center td-min-content">';
-							$h .= '<a class="btn btn-xs btn-outline-primary" href="'.\structure\StructureUi::urlJournal($eStructure).'/grand-livre?accountLabel='.$accountLabel.'">';
+						$h .= '<td class="text-center td-min-content util-table-stack-table-only">';
+							$h .= '<a class="btn btn-xs btn-outline-primary" href="'.$url.'">';
 								$h .= s("Voir");
 							$h .= '</a>';
 						$h .= '</td>';
@@ -7067,8 +8373,6 @@ class FinancialYearUi {
 				$h .= '</tbody>';
 
 			$h .= '</table>';
-
-		$h .= '</div>';
 
 		$h .= '</div>';
 
@@ -7105,6 +8409,15 @@ class FinancialYearUi {
 
 		$form = new \util\FormUi();
 		$isBlocked = ($summary['blocking'] > 0);
+
+		// Un exercice rouvert se referme, par le même geste que la synthèse. Un point bloquant désactive le bouton, comme
+		// pour la clôture : le serveur ne les contrôle pas tous (`ClosingLib::checkReclose()`). Il en contrôle un que cet
+		// écran ne compte pas, le compte de l'exploitant à solder, et mène alors à la page de refermeture.
+		$isReclose = $eFinancialYear->acceptReClose();
+
+		if($isReclose and $tabRequested === self::TAB_WRITINGS) {
+			$tabRequested = self::TAB_CLOSE;
+		}
 
 		$h = '<div class="util-block stick-xs mt-1 mb-1">';
 
@@ -7161,10 +8474,16 @@ class FinancialYearUi {
 
 		}
 
-		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/:doClose'), ['id' => 'account-financialYear-close', 'autocomplete' => 'off']);
+		$h .= $this->getRecloseTaxReturn($eFinancialYear);
+
+		$h .= $form->openAjax(\structure\StructureUi::urlConnected($isReclose ? '/financialYear/:doReclose' : '/financialYear/:doClose'), ['id' => 'account-financialYear-close', 'autocomplete' => 'off', 'onkeydown' => 'FinancialYear.keydown(event)']);
 
 			$h .= $form->hidden('structure', $eStructure['id']);
 			$h .= $form->hidden('id', $eFinancialYear['id']);
+
+			if($isReclose) {
+				$h .= $form->hidden('confirmed', 1);
+			}
 
 			// `$closeLock` est vide quand l'offre ouvre la clôture, sinon il a la forme de StructureLib::getFeatureOffer() pour une fonctionnalité refusée.
 			$h .= $this->closeCampaign($eFinancialYear, $summary, $isSimulation, $isBlocked, $tabRequested, ($closeLock !== [] and $closeLock['trial']));
@@ -7203,7 +8522,9 @@ class FinancialYearUi {
 				$writings .= new \asset\RegisterUi()->listGrantsForClosing($eStructure, $eFinancialYear, $cAssetGrant);
 			}
 
-			$h .= self::tab(self::TAB_WRITINGS, $selected, $writings);
+			if($isReclose === FALSE) {
+				$h .= self::tab(self::TAB_WRITINGS, $selected, $writings);
+			}
 
 			if($isSimulation) {
 
@@ -7213,6 +8534,13 @@ class FinancialYearUi {
 					'date' => \util\DateUi::numeric(date('Y-m-d', strtotime($eFinancialYear['endDate'].' +1 day')), \util\DateUi::DATE),
 				]));
 
+			} else if($eFinancialYear->isClosed()) {
+
+				$close = \main\DesignUi::getCallout('info', s("L'exercice comptable {year} est clôturé depuis le {date}.", [
+					'year' => self::getYear($eFinancialYear),
+					'date' => \util\DateUi::numeric($eFinancialYear['closeDate'], \util\DateUi::DATE),
+				]), 'mt-2');
+
 			} else if($eFinancialYear->acceptClosingStructure() === FALSE) {
 
 				$close = \main\DesignUi::getCallout('info', s("Une structure de test ne clôture pas son exercice comptable."), 'mt-2');
@@ -7220,6 +8548,10 @@ class FinancialYearUi {
 			} else if($closeLock !== []) {
 
 				$close = '<div class="mt-2">'.$this->closeLocked($eStructure, $closeLock).'</div>';
+
+			} else if($isReclose) {
+
+				$close = $this->recloseWeigh($eFinancialYear, $this->recloseSubmit($eFinancialYear, $isBlocked, $form));
 
 			} else {
 
@@ -7546,20 +8878,160 @@ class FinancialYearUi {
 				'data-ajax' => \structure\StructureUi::urlConnected('/financialYear/:doReopen'),
 				'post-id' => $eFinancialYear['id'],
 				'data-confirm' => $eFinancialYear->isCashReceipts() ?
-					s("Voulez-vous réellement rouvrir cette année ? N'effectuez cette action que si vous maîtrisez ce que vous faites et pour une durée très limitée. Notez qu'aucune écriture ne sera enregistrée automatiquement à la refermeture.") :
-					s("Voulez-vous réellement rouvrir cet exercice ? N'effectuez cette action que si vous maîtrisez ce que vous faites et pour une durée très limitée. Notez qu'aucune écriture ne sera enregistrée automatiquement à la refermeture."),
+					s("Rouvrir cette année ? Ne le faites que si vous savez ce que vous faites, et pour une durée très limitée. Aucune écriture ne sera enregistrée automatiquement à la refermeture.") :
+					s("Rouvrir cet exercice ? Ne le faites que si vous savez ce que vous faites, et pour une durée très limitée. Aucune écriture ne sera enregistrée automatiquement à la refermeture."),
 			]);
 		}
 
 		if($canManage and $eFinancialYear->acceptDelete()) {
 			$h .= \main\DesignUi::getDiscLink($eFinancialYear->isCashReceipts() ? s("Supprimer l'année") : s("Supprimer l'exercice"), 'trash', [
-				'data-ajax' => \structure\StructureUi::urlConnected('/financialYear/:doDelete'),
-				'post-id' => $eFinancialYear['id'],
-				'data-confirm' => s("Cette opération est définitive, toutes les informations liées seront supprimées. Confirmez-vous cette suppression ?"),
+				'href' => \structure\StructureUi::urlConnected('/financialYear/:delete').'&id='.$eFinancialYear['id'],
 			]);
 		}
 
 		return '<div class="util-record-actions util-discs">'.$h.'</div>';
+
+	}
+
+	/**
+	 * Le panneau qui tient lieu de confirmation : ce que la suppression emporte, compté par
+	 * `FinancialYearLib::getDeletion()`, et ce qu'elle laisse.
+	 */
+	public function delete(FinancialYear $eFinancialYear, array $deletion): \Panel {
+
+		$isCashReceipts = $eFinancialYear->isCashReceipts();
+		$values = ['year' => self::getYear($eFinancialYear)];
+
+		$consequences = [];
+
+		foreach($deletion['deleted'] as $nature => $number) {
+
+			// Compris dans la ligne du plan comptable
+			if($nature === 'accountCustom') {
+				continue;
+			}
+
+			$consequences[] = $this->getDeletedLine($nature, $number, $deletion['deleted']['accountCustom'] ?? 0, $deletion['fileNames'], $isCashReceipts);
+
+		}
+
+		if($deletion['isLast']) {
+			$consequences[] = ['icon' => 'calendar-plus', 'text' => $isCashReceipts ?
+				s("<b>votre seule année</b>, et vous devrez en créer une autre pour tenir votre livre des recettes") :
+				s("<b>votre seul exercice</b>, et vous devrez en créer un autre pour tenir votre comptabilité")];
+		}
+
+		$rest = [
+			s("Vous conserverez vos ventes, vos factures et vos opérations bancaires.")
+		];
+
+		if($deletion['hasAsset']) {
+			$rest[] = s("Vous conserverez vos fiches d'immobilisations.");
+		}
+
+		if(($deletion['deleted']['vatDeclarationProof'] ?? 0) > 0) {
+			$rest[] = s("Vous conserverez les factures d'achat de vos demandes de remboursement de TVA.");
+		}
+
+		if($deletion['isLast'] === FALSE) {
+			$rest[] = $isCashReceipts ?
+				s("Vous conserverez vos autres années et leurs écritures.") :
+				s("Vous conserverez vos autres exercices et leurs écritures.");
+		}
+
+		$action = '<a '.attrs([
+			'data-ajax' => \structure\StructureUi::urlConnected('/financialYear/:doDelete'),
+			'post-id' => $eFinancialYear['id'],
+			'class' => 'btn btn-danger',
+			'data-waiter' => s("Suppression en cours..."),
+		]).'>'.($isCashReceipts ? s("Supprimer l'année") : s("Supprimer l'exercice")).'</a>';
+
+		return new \Panel(
+			id: 'panel-financial-year-delete',
+			title: $isCashReceipts ? s("Supprimer l'année {year}", $values) : s("Supprimer l'exercice {year}", $values),
+			body: \main\DesignUi::getWeigh(
+				'danger',
+				'trash',
+				$isCashReceipts ? s("En supprimant l'année {year}, vous supprimerez :", $values) : s("En supprimant l'exercice {year}, vous supprimerez :", $values),
+				NULL,
+				$consequences,
+				$rest,
+				FALSE,
+				$action
+			)
+		);
+
+	}
+
+	private function getDeletedLine(string $nature, int $number, int $accountCustom, array $fileNames, bool $isCashReceipts): array {
+
+		$values = ['value' => \util\TextUi::number($number)];
+
+		return match($nature) {
+			'account' => ['icon' => 'list-ol', 'text' => p("<b>son plan comptable</b> et son numéro de compte", "<b>son plan comptable</b> et ses {value} numéros de compte", $number, $values).(
+				($accountCustom > 0) ?
+					p(", dont {custom} personnalisé", ", dont {custom} personnalisés", $accountCustom, ['custom' => \util\TextUi::number($accountCustom)]) :
+					''
+			)],
+			'document' => ['icon' => 'file-pdf', 'text' => p("<b>son document PDF</b>", "<b>ses {value} documents PDF</b>", $number, $values)],
+			'file' => ['icon' => 'folder2-open', 'text' => ($isCashReceipts ?
+				p("<b>le fichier joint à cette année</b>", "<b>les {value} fichiers joints à cette année</b>", $number, $values) :
+				p("<b>le fichier joint à cet exercice</b>", "<b>les {value} fichiers joints à cet exercice</b>", $number, $values)
+			).(
+				($fileNames !== []) ? ' <span class="financial-year-delete-files">('.encode(implode(', ', $fileNames)).')</span>' : ''
+			)],
+			'check' => ['icon' => 'check2-square', 'text' => p("<b>le point de clôture marqué comme vérifié</b>", "<b>les {value} points de clôture marqués comme vérifiés</b>", $number, $values)],
+			'inventory' => ['icon' => 'box-seam', 'text' => p("<b>la valeur d'inventaire d'un compte de stock</b>", "<b>les valeurs d'inventaire de {value} comptes de stock</b>", $number, $values)],
+			'reconciliation' => ['icon' => 'files', 'text' => p("<b>le montant enregistré pour contrôler un compte à la clôture</b>", "<b>les {value} montants enregistrés pour contrôler vos comptes à la clôture</b>", $number, $values)],
+			'import' => ['icon' => 'journal-arrow-up', 'text' => p("<b>son import de fichier FEC</b>", "<b>ses {value} imports de fichiers FEC</b>", $number, $values)],
+			'importWaiting' => ['icon' => 'hourglass-split', 'text' => $isCashReceipts ?
+				p(
+					"<b>l'import de fichier FEC qui attend votre réponse</b>, pour une année pas encore créée",
+					"<b>les {value} imports de fichiers FEC qui attendent votre réponse</b>, pour des années pas encore créées",
+					$number,
+					$values
+				) :
+				p(
+					"<b>l'import de fichier FEC qui attend votre réponse</b>, pour un exercice pas encore créé",
+					"<b>les {value} imports de fichiers FEC qui attendent votre réponse</b>, pour des exercices pas encore créés",
+					$number,
+					$values
+				)],
+			'amortization' => ['icon' => 'graph-down', 'text' => p("<b>l'amortissement enregistré</b> sur cette période", "<b>les {value} amortissements enregistrés</b> sur cette période", $number, $values)],
+			'depreciation' => ['icon' => 'arrow-down-right-circle', 'text' => p("<b>la dépréciation d'une immobilisation</b>", "<b>les {value} dépréciations d'immobilisations</b>", $number, $values)],
+			'depreciationRecovery' => ['icon' => 'arrow-up-right-circle', 'text' => p("<b>la reprise de dépréciation d'une immobilisation</b>", "<b>les {value} reprises de dépréciation d'immobilisations</b>", $number, $values)],
+			'revision' => ['icon' => 'calendar-range', 'text' => p(
+				"<b>la révision du plan d'amortissement</b> due à une dépréciation",
+				"<b>les {value} révisions de plans d'amortissement</b> dues à des dépréciations",
+				$number,
+				$values
+			)],
+			'ancillary' => ['icon' => 'diagram-2', 'text' => p(
+				"<b>l'affectation d'une immobilisation à l'activité annexe</b>",
+				"<b>les {value} affectations d'immobilisations à l'activité annexe</b>",
+				$number,
+				$values
+			)],
+			'deferral' => ['icon' => 'calendar-week', 'text' => p(
+				"<b>le report d'une charge ou d'un produit constaté d'avance</b>",
+				"<b>les {value} reports de charges ou de produits constatés d'avance</b>",
+				$number,
+				$values
+			)],
+			'accrual' => ['icon' => 'receipt', 'text' => p(
+				"<b>la régularisation d'une facture non parvenue ou à établir</b>",
+				"<b>les {value} régularisations de factures non parvenues ou à établir</b>",
+				$number,
+				$values
+			)],
+			'vatDeclaration' => ['icon' => 'percent', 'text' => p("<b>le brouillon de déclaration de TVA</b>", "<b>les {value} brouillons de déclaration de TVA</b>", $number, $values)],
+			'vatDeclarationProof' => ['icon' => 'paperclip', 'text' => p(
+				"<b>la mention d'une facture d'achat</b> dans une demande de remboursement de TVA",
+				"<b>les {value} mentions de factures d'achat</b> dans une demande de remboursement de TVA",
+				$number,
+				$values
+			)],
+		};
 
 	}
 
@@ -7579,7 +9051,7 @@ class FinancialYearUi {
 			FinancialYear::REOPEN_LOCK_NEXT_OPENED => $eFinancialYear->isCashReceipts()
 				? s("L'exercice {year} est déjà ouvert, avec un bilan d'ouverture établi d'après cette année.", $values)
 				: s("L'exercice {year} est déjà ouvert, avec un bilan d'ouverture établi d'après cet exercice.", $values),
-			FinancialYear::REOPEN_LOCK_OPEN_COUNT => s("Vous avez déjà {value} exercices ouverts actuellement.", FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN),
+			FinancialYear::REOPEN_LOCK_OPEN_COUNT => s("Vous avez déjà {value} exercices ouverts, clôturez-en un d'abord.", FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN),
 		};
 
 	}
@@ -7700,7 +9172,7 @@ class FinancialYearUi {
 			'previous' => self::getYear($eFinancialYear['previous']),
 		];
 
-		return \main\DesignUi::getAccentCard('info', NULL, s("Le bilan d'ouverture de {year} arrive dans une prochaine version", $values), '<p>'.s("Le livre des recettes {previous} ne contient pas de bilan. Ouvretaferme vous proposera celui de {year}, et vous pourrez le corriger avant d'ouvrir l'exercice. Vous pouvez déjà enregistrer vos écritures.", $values).'</p>');
+		return \main\DesignUi::getAccentCard('info', NULL, s("Le bilan d'ouverture de {year} n'est pas encore disponible", $values), '<p>'.s("Le livre des recettes {previous} ne contient pas de bilan. Vous pouvez déjà enregistrer vos écritures.", $values).'</p>');
 
 	}
 
@@ -7713,7 +9185,7 @@ class FinancialYearUi {
 		$content = '';
 
 		if($eFinancialYear->isCashReceipts()) {
-			$content .= '<p>'.s("Votre année s'affichera ici dès votre première recette ou dépense.").'</p>';
+			$content .= '<p>'.s("Aucune recette ni dépense pour l'instant.").'</p>';
 		} else {
 			$content .= '<p>'.s("Le bilan et le compte de résultat seront disponibles dès que vous aurez enregistré vos premières écritures comptables.").'</p>';
 		}
@@ -7770,11 +9242,11 @@ class FinancialYearUi {
 	 */
 	private function getHistoryOfferParts(\structure\Structure $eStructure, \company\AccountingHelp $eAccountingHelp): array {
 
-		$url = \structure\StructureUi::urlBase($eStructure).'/company/accountingHelp?origin='.\company\OnboardingLib::ORIGIN_FINANCIAL_YEAR;
+		$url = \structure\StructureUi::urlBase($eStructure).'/company/accountingHelp?helpOrigin='.\company\OnboardingLib::ORIGIN_FINANCIAL_YEAR;
 
 		if($eAccountingHelp->empty()) {
 
-			$text = '<p>'.s("Avec vos fichiers FEC et vos tableaux d'amortissements, {siteName} peut importer votre historique de comptabilité pour vous.").'</p>';
+			$text = '<p>'.s("Avec vos fichiers FEC et vos tableaux d'amortissements, l'équipe de {siteName} peut importer votre historique de comptabilité pour vous.").'</p>';
 
 			// Pendant un essai, l'offre que nomme la phrase d'abonnement est déjà celle que la structure essaie (Subscription::TRIAL_CLOSED).
 			if($eStructure['accountingHelpTrial']) {
@@ -7784,7 +9256,7 @@ class FinancialYearUi {
 			}
 
 			return [
-				s("Le saviez-vous ? {siteName} peut importer votre historique de comptabilité."),
+				s("Reprise de votre historique de comptabilité"),
 				$text,
 				'<a href="'.$url.'" class="btn btn-outline-primary">'.s("Déposer mes documents").'</a>'
 			];
@@ -7793,7 +9265,7 @@ class FinancialYearUi {
 
 			return [
 				s("Vous avez une demande d'import d'historique de comptabilité"),
-				'<p>'.s("{siteName} va s'occuper de votre demande prochainement.").'</p>',
+				'<p>'.s("L'équipe de {siteName} va s'occuper de votre demande prochainement.").'</p>',
 				'<a href="'.$url.'" class="btn btn-outline-primary">'.s("Voir ma demande").'</a>'
 			];
 
@@ -7903,18 +9375,20 @@ class FinancialYearUi {
 			}
 
 			if($eFinancialYear['associates'] > 0) {
-				$legalCategory .= '<span class="financial-year-meta-secondary">'.p("{value} associé·e", "{value} associé·e·s", $eFinancialYear['associates']).'</span>';
+				$legalCategory .= '<span class="financial-year-meta-secondary">'.p("{value} associé", "{value} associés", $eFinancialYear['associates']).'</span>';
 			}
 
+			$isAssociatesMissing = ($eFinancialYear['associates'] === NULL or $eFinancialYear['associates'] < 1);
+
 			if($eFinancialYear['gaecFormat'] === NULL) {
-				if($eFinancialYear['associates'] === 0) {
-					$invitation = s("Renseigner le type de GAEC et le nombre d'associé·e·s");
+				if($isAssociatesMissing) {
+					$invitation = s("Renseigner le type de GAEC et le nombre d'associés");
 				} else {
 					$invitation = s("Renseigner le type de GAEC");
 				}
 			} else {
-				if($eFinancialYear['associates'] === 0) {
-					$invitation = s("Renseigner le nombre d'associé·e·s");
+				if($isAssociatesMissing) {
+					$invitation = s("Renseigner le nombre d'associés");
 				} else {
 					$invitation = NULL;
 				}
@@ -8007,7 +9481,7 @@ class FinancialYearUi {
 			'accountingMode' => s("Comment tenez-vous votre comptabilité ?"),
 			'legalCategory' => s("Forme juridique"),
 			'gaecFormat' => s("Type de GAEC"),
-			'associates' => s("Nombre d'associé·e·s exploitant·e·s"),
+			'associates' => s("Nombre d'associés exploitants"),
 			'plan' => s("Plan comptable"),
 			'vatSystem' => s("Régime de TVA"),
 			'vatFrequency' => s("Fréquence de déclaration"),
@@ -8025,7 +9499,7 @@ class FinancialYearUi {
 
 				$cash = '<h4>'.s("Comptabilité de trésorerie").'</h4>';
 				$cash .= '<ul>';
-					$cash .= '<li>'.s("Généralement lorsque votre structure est imposée au régime du micro-BA, micro-entreprise ou au réel simplifié").'</li>';
+					$cash .= '<li>'.s("Généralement pour une structure au micro-BA, en micro-entreprise ou au réel simplifié").'</li>';
 				$cash .= '</ul>';
 
 				$d->values = [
@@ -8058,7 +9532,7 @@ class FinancialYearUi {
 					$is = '<h4>'.s("Impôt sur les sociétés (IS)").'</h4>';
 					$is .= '<ul>';
 						$is .= '<li>'.s("Automatique pour une SA, une SAS ou une SARL à plusieurs associés, sur option pour les autres formes").'</li>';
-						$is .= '<li>'.($e['isTaxReturnOpen'] ? s("Déclaration de résultat 2065 au réel simplifié, avec ses tableaux 2033, que {siteName} prépare") : s("Déclaration de résultat 2065, avec une 2033 au réel simplifié.").' '.\Asset::icon('exclamation-triangle').' '.s("{siteName} ne la fournit pas encore")).'</li>';
+						$is .= '<li>'.($e['isTaxReturnOpen'] ? s("Déclaration de résultat 2065 au réel simplifié, avec ses tableaux 2033, préparée par {siteName}") : s("Déclaration de résultat 2065, avec une 2033 au réel simplifié.").' '.\Asset::icon('exclamation-triangle').' '.s("{siteName} ne la fournit pas encore")).'</li>';
 						$is .= '<li>'.s("Déclaration de résultat 2065, avec une 2050 au réel normal.").' '.\Asset::icon('exclamation-triangle').' '.s("{siteName} ne la fournit pas encore").'</li>';
 					$is .= '</ul>';
 
@@ -8073,6 +9547,7 @@ class FinancialYearUi {
 				$d->group = fn(FinancialYear $e) => [
 					'class' => ($e['taxSystem'] === NULL or $e->isMicro()) ? 'hide' : '',
 					'data-proposed' => json_encode(FinancialYear::INCOME_TAX_BY_LEGAL_CATEGORY),
+					'data-proposed-by-plan' => json_encode(FinancialYear::INCOME_TAX_BY_PLAN),
 					'data-chosen' => ($e['incomeTax'] !== NULL and $e['isIncomeTaxProposed'] === FALSE) ? '1' : '0',
 				];
 				// Un champ désactivé n'est pas posté : au micro, l'exercice ne garde pas d'impôt. Le disabled se pose
@@ -8080,7 +9555,7 @@ class FinancialYearUi {
 				// entoure, et un .form-control[disabled] n'y reçoit plus aucun clic (form.css)
 				$d->attributes = fn(\util\FormUi $form, FinancialYear $e) => [
 					'onchange' => 'FinancialYear.changeIncomeTax(this)',
-					'callbackRadioAttributes' => fn() => ($e['taxSystem'] === NULL or $e->isMicro()) ? ['disabled' => 'disabled'] : [],
+					'callbackRadioAttributes' => fn($option, $key) => (($e['taxSystem'] === NULL or $e->isMicro()) ? ['disabled' => 'disabled'] : []) + self::getPlanRefusedAttributes($e, 'incomeTax', $key),
 				];
 
 				break;
@@ -8092,15 +9567,8 @@ class FinancialYearUi {
 					FinancialYear::ASSOCIATION => s("Plan comptable des associations"),
 				];
 				$d->group = fn(FinancialYear $e) => (($e->exists() === FALSE or $e->isMicro() === FALSE) ? [] : ['class' => 'hide']);
-				$d->after = function(\util\FormUi $form, FinancialYear $e) {
-
-					if($e->exists()) {
-						return \util\FormUi::info(s("Votre dernier exercice était configuré sur le <b>{value}</b>. Si vous en changez, vos numéros de compte personnalisés ne seront pas reportés et vous devrez les recréer en cas de besoin.", FinancialYearUi::p('plan')->values[$e['plan']])).'</p>';
-					}
-
-					return NULL;
-
-				};
+				$d->attributes['onchange'] = 'FinancialYear.changePlan(this)';
+				$d->after = \util\FormUi::info(self::getPlanAssociationRule(), 'financial-year-plan-association hide');
 				break;
 
 			case 'accountingMode' :
@@ -8230,17 +9698,25 @@ class FinancialYearUi {
 			// ses seuls associés exploitants multiplient. financialYear.js montre l'aide de la forme choisie.
 			case 'associates':
 				$d->field = 'select';
-				// Requis pour toute forme, l'astérisque au GAEC seul : un select requis n'a pas d'option vide, et un exercice
-				// enregistré sans nombre ne transmet plus son impôt sur les bénéfices au suivant (getNeighbourOrigin()).
-				$d->required = TRUE;
-				$d->values = [];
-				for($i = 1; $i < 10; $i++) {
-					$d->values[$i] = $i;
-				}
+				// Jamais `required`, même pour le GAEC qui le doit : sans option vide, le menu s'ouvrirait sur 1 et
+				// l'enregistrerait. L'astérisque du GAEC vient de labelAfter, et son refus d'associates.gaec.
+				$d->placeholder = s("Non renseigné");
+				$d->values = function(FinancialYear $e): array {
+
+					$values = range(1, 9);
+
+					// Un nombre que l'API a écrit au-delà du menu y entre, sinon tout enregistrement l'effacerait
+					if(($e['associates'] ?? 0) > 9) {
+						$values[] = $e['associates'];
+					}
+
+					return array_combine($values, $values);
+
+				};
 				$d->group = fn(FinancialYear $e) => in_array($e['legalCategory'] ?? NULL, [\structure\StructureSetting::CATEGORIE_GAEC, 6598], TRUE) ? [] : ['class' => 'hide'];
 				$d->labelAfter = fn(FinancialYear $e) => self::getAssociatesVariant(\structure\StructureSetting::CATEGORIE_GAEC, $e['legalCategory'] ?? NULL, \util\FormUi::asterisk(), 'span');
-				$d->after = fn(\util\FormUi $form, FinancialYear $e) => self::getAssociatesVariant(\structure\StructureSetting::CATEGORIE_GAEC, $e['legalCategory'] ?? NULL, \util\FormUi::info(s("Nombre d'associé·e·s au 1<sup>er</sup> janvier de l'année, utilisé pour le calcul de la taxe sur le chiffre d'affaires des exploitations agricoles.")))
-					.self::getAssociatesVariant(6598, $e['legalCategory'] ?? NULL, \util\FormUi::info(s("Le plus grand nombre au cours de l'exercice, qui multiplie le plafond de la déduction pour épargne de précaution.")));
+				$d->after = fn(\util\FormUi $form, FinancialYear $e) => self::getAssociatesVariant(\structure\StructureSetting::CATEGORIE_GAEC, $e['legalCategory'] ?? NULL, \util\FormUi::info(s("Nombre d'associés au 1<sup>er</sup> janvier de l'année, utilisé pour le calcul de la taxe sur le chiffre d'affaires des exploitants agricoles. Ce nombre multiplie aussi le plafond de la déduction pour épargne de précaution et celui de la provision pour augmentation de la valeur des stocks de vaches. Si un associé est arrivé ou parti pendant l'exercice, indiquez ici le nombre du 1<sup>er</sup> janvier et calculez le plafond de l'épargne de précaution avec le plus grand nombre d'associés de l'exercice.")))
+					.self::getAssociatesVariant(6598, $e['legalCategory'] ?? NULL, \util\FormUi::info(s("Le plus grand nombre au cours de l'exercice, qui multiplie le plafond de la déduction pour épargne de précaution. Ce nombre multiplie aussi le plafond de la provision pour augmentation de la valeur des stocks de vaches.")));
 				break;
 
 			case 'status':
@@ -8273,7 +9749,7 @@ class FinancialYearUi {
 
 		// Un dossier déjà déposé reste accessible quoi qu'il arrive : le masquer parce que la
 		// couverture a changé le rendrait irrécupérable.
-		if($eFile->empty() and ImportLib::isFullyImported($eFinancialYear) === FALSE) {
+		if($eFile->empty() and $eFinancialYear['isFullyImported'] === FALSE) {
 			return '';
 		}
 
@@ -8289,7 +9765,7 @@ class FinancialYearUi {
 
 					if($eFile->notEmpty()) {
 
-						$url = \structure\StructureUi::urlConnected('/overview/index:downloadAccountingFile', $eStructure);
+						$url = \structure\StructureUi::urlConnected('/overview/index:downloadAccountingFile', $eStructure).'&financialYear='.$eFinancialYear['id'];
 
 						$h .= '<a href="'.$url.'" data-ajax-download data-waiter class="util-deck-row-name">'.encode($eFile['name']).'</a>';
 
@@ -8318,8 +9794,7 @@ class FinancialYearUi {
 							\Asset::icon('trash'),
 							[
 								'class' => 'btn btn-outline-primary btn-sm',
-								'data-ajax' => \structure\StructureUi::urlConnected('/overview/index:doDeleteAccountingFile', $eStructure),
-								'post-id' => $eFinancialYear['id'],
+								'data-ajax' => \structure\StructureUi::urlConnected('/overview/index:doDeleteAccountingFile', $eStructure).'&financialYear='.$eFinancialYear['id'],
 								'data-confirm' => s("Voulez-vous supprimer ce dossier comptable ?"),
 							]
 						);
@@ -8329,13 +9804,12 @@ class FinancialYearUi {
 					// Le formulaire de dépôt, réduit à ses champs cachés : le champ de fichier le désigne
 					// par son attribut form. Masqué dans la ligne, il n'est ni une case de la grille qui
 					// porte le bloc, ni un étage du bloc.
-					$h .= $form->openUrl(
-						\structure\StructureUi::urlConnected('/overview/index:doAccountingFile', $eStructure),
-						['id' => 'accounting-file', 'class' => 'hide', 'binary' => TRUE, 'method' => 'post']
+					$h .= $form->openAjax(
+						\structure\StructureUi::urlConnected('/overview/index:doAccountingFile', $eStructure).'&financialYear='.$eFinancialYear['id'],
+						['id' => 'accounting-file', 'class' => 'hide', 'binary' => TRUE]
 					);
 
 						$h .= $form->hidden('structure', $eStructure['id']);
-						$h .= $form->hidden('id', $eFinancialYear['id']);
 
 					$h .= $form->close();
 

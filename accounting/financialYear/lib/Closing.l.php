@@ -44,12 +44,17 @@ Class ClosingLib {
 		'notClosedInternalAccount',
 		'notClosedWaitingAccount',
 		'notClosedBalance',
+		'notClosedUnbalancedOperations',
 		'notClosedCashRegister',
 		'notClosedCashImport',
+		'notClosedTakeoverImport',
+		'notClosedTakeoverPayment',
+		'notClosedAccrualTakeover',
 		'notClosedResultAllocation',
 		'notClosedDebtBeyondOneYear',
 		'notClosedLoanDebit',
 		'notClosedBankCashflow',
+		'notClosedAssetAddedLater',
 	];
 
 	// Au livre des recettes, la clôture n'impose rien de ce que vérifie le réel : ces causes-là
@@ -59,6 +64,8 @@ Class ClosingLib {
 		'notClosedPreviousFinancialYear',
 		'notClosedCashDraft',
 		'notClosedCashImport',
+		'notClosedTakeoverImport',
+		'notClosedTakeoverPayment',
 	];
 
 	const CLOSE_WARNINGS_CASH_RECEIPTS = [
@@ -68,6 +75,7 @@ Class ClosingLib {
 		'notClosedWaitingAccount',
 		'notClosedInternalAccount',
 		'notClosedSelfConsumption',
+		'notClosedTakeoverFrozen',
 		'notClosedNextAccounting',
 	];
 
@@ -169,17 +177,31 @@ Class ClosingLib {
 
 			// Les écritures reprises d'un FEC sont comptées à part, sans bloquer, et le lien reste pour elles
 			// seules : le point les annonce, la liste qu'il ouvre doit pouvoir les montrer.
-			$nUnbalanced = $data['nOperationUnbalanced'];
+			// Un groupe que plus aucun geste ne corrige avertit : bloqué, il fermerait la clôture pour toujours.
+			$unbalanced = self::getUnbalancedGroups($data['cOperationUnbalanced']);
 			$nUnbalancedFecImport = $data['nOperationUnbalancedFecImport'];
+			$nUnbalancedToCheck = count($unbalanced['writable']) ?: count($unbalanced['locked']);
+
+			if($unbalanced['writable'] !== []) {
+				$statusUnbalanced = self::STATUS_BLOCKING;
+			} else if($unbalanced['locked'] !== []) {
+				$statusUnbalanced = self::STATUS_WATCH;
+			} else {
+				$statusUnbalanced = self::STATUS_OK;
+			}
+
 			$checks[] = [
 				'key' => 'unbalancedOperations',
 				'theme' => self::THEME_BALANCE,
 				'phase' => self::PHASE_ENTRY,
-				'status' => $nUnbalanced > 0 ? self::STATUS_BLOCKING : self::STATUS_OK,
-				'weight' => $nUnbalanced,
-				'count' => $nUnbalanced,
+				'status' => $statusUnbalanced,
+				'weight' => $nUnbalancedToCheck,
+				'count' => $nUnbalancedToCheck,
+				// Sous ce nom, getCheckSignature() retient les groupes pour la coche « j'ai vérifié ».
+				'hashesLocked' => $unbalanced['locked'],
 				'countFecImport' => $nUnbalancedFecImport,
-				'url' => ($nUnbalanced > 0 or $nUnbalancedFecImport > 0) ? $urlJournal.'/livre-journal?unbalanced=1' : NULL,
+				'isBalanced' => $data['isBalanced'],
+				'url' => ($nUnbalancedToCheck > 0 or $nUnbalancedFecImport > 0) ? $urlJournal.'/livre-journal?unbalanced=1' : NULL,
 			];
 
 		}
@@ -265,6 +287,18 @@ Class ClosingLib {
 
 		}
 
+		if($data['cDocumentToImport']->notEmpty()) {
+			$checks[] = self::getTakeoverImportCheck($data['cDocumentToImport']);
+		}
+
+		if($data['cDocumentCarriedAfter']->notEmpty()) {
+			$checks[] = self::getTakeoverPaymentCheck($data['cDocumentCarriedAfter']);
+		}
+
+		if($data['takeoverFrozen'] !== []) {
+			$checks[] = self::getTakeoverFrozenCheck($data['takeoverFrozen']);
+		}
+
 		// Un document laissé hors de l'exercice clos n'y entre plus. Le point avertit sans bloquer : une
 		// facture déjà saisie à la main ne doit pas être importée, et rien ne l'écarte de la comptabilité
 		// (ResumeLib::countAccrualDocumentsToImport()). Le débit de cagnotte qui porte la part d'un abonnement
@@ -288,6 +322,25 @@ Class ClosingLib {
 				'countDocument' => $data['nAccrualDocumentToImport'],
 				'countPassWallet' => $data['nPassWalletDebitToImport'],
 				'url' => $nAccrualDocumentToImport > 0 ? \structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/import/ventes:synthese' : NULL,
+			];
+
+		}
+
+		// L'import laisse de côté un règlement dont une écriture enregistre déjà l'argent. Quand cette écriture n'est pas
+		// clairement la vente, l'achat ou le règlement de la facture, ou que sa TVA attend encore, plus rien d'autre ne le dit.
+		// Le compte d'un client peut aussi attendre la facture que le prochain FEC apportera : le point avertit, sans bloquer.
+		if($data['cPaymentEntered']->notEmpty()) {
+
+			$checks[] = [
+				'key' => 'paymentEntered',
+				'theme' => self::THEME_COMPLETE,
+				'phase' => self::PHASE_ENTRY,
+				'status' => self::STATUS_WATCH,
+				'weight' => $data['cPaymentEntered']->count(),
+				'count' => $data['cPaymentEntered']->count(),
+				'amount' => round($data['cPaymentEntered']->sum(fn(\payment\Payment $ePayment) => abs($ePayment['amountIncludingVat'])), 2),
+				'cPaymentEntered' => $data['cPaymentEntered'],
+				'url' => NULL,
 			];
 
 		}
@@ -397,7 +450,7 @@ Class ClosingLib {
 		// d'où le blocage, exercice en cours compris. Le point n'existe
 		// pas sans opération bancaire dans l'exercice : il n'aurait rien à affirmer.
 		if($data['cCashflowBank']->notEmpty()) {
-			$checks[] = self::getBankCashflowCheck($eStructure, $eFinancialYear, $data['cCashflowBank'], $data['cImportWaiting']);
+			$checks[] = self::getBankCashflowCheck($eStructure, $eFinancialYear, $data['cCashflowBank'], $data['cImportWaiting'], $data['cReconciliationWaiting']);
 		}
 
 		// Le solde bancaire se confronte au relevé, comme les cotisations à l'avis MSA : le point compte
@@ -459,12 +512,23 @@ Class ClosingLib {
 		// la garde sur l'assujettissement, plus bas, l'écarte.
 		$vatBalances = $data['trialBalanceVat'];
 
-		// Deux conditions, et la garde sur l'assujettissement n'est pas redondante avec les soldes :
-		// une structure qui a cessé d'être redevable en cours d'année garde ses comptes mouvementés,
-		// et lui proposer une écriture de TVA de fin de période n'aurait pas de sens.
-		if($vatBalances !== [] and $data['hasVat']) {
+		// La garde sur l'assujettissement est vraie dès que la structure est redevable au premier ou au
+		// dernier jour de l'exercice (`FinancialYearLib::getHasVatByFinancialYear()`). Une structure qui a
+		// cessé de l'être en cours d'année voit donc le point : la TVA de la période où elle était redevable
+		// reste à solder. Un virement qui a soldé tous les comptes sans laisser ni dette ni crédit se montre encore, comme
+		// une déclaration déposée que des avoirs du même montant ont annulée.
+		if($data['hasVat'] and (
+			$vatBalances !== [] or
+			self::hasVatEntry($data['cReconciliationVat']) or
+			self::getVatDeclaredArrivals($data['vatDeclarationEffect']['declared'], []) !== []
+		)) {
 
-			$vatAmounts = self::getVatAmounts($vatBalances, $data['cAccountPlan']);
+			// Validées, les écritures d'un virement ne se remplacent plus : la différence s'écrit à côté d'elles
+			$vatWritten = self::getVatWrittenEntry($data['cReconciliationVat'], $data['cAccountPlan']);
+			$vatKept = array_values(array_filter($vatWritten, fn($line) => $line['isValidated']));
+			$vatReplaced = array_values(array_filter($vatWritten, fn($line) => $line['isValidated'] === FALSE));
+
+			$vatAmounts = self::getVatAmounts(self::getVatBalancesToTransfer($vatBalances, $data['vatDeclarationEffect']['liquidatedAfter'], $vatWritten), $data['cAccountPlan']);
 
 			// Le numéro complet et non la classe : `findByAccountNumber()` descend les préfixes en
 			// partant du numéro **amputé d'un caractère**, et ne teste donc jamais celui qu'on lui
@@ -483,28 +547,58 @@ Class ClosingLib {
 
 			// La destination reste sur le point : l'écran l'annonce, et la propose au choix quand rien
 			// ne l'a établie.
-			$vatWrittenForDestination = self::getVatWrittenEntry($data['cReconciliationVat'], $data['cAccountPlan']);
-			$vatDestination = self::getVatCreditDestination($data['eVatDeclaration'], $vatWrittenForDestination);
+			$vatDestination = self::getVatCreditDestination($data['eVatDeclaration'], $vatWritten);
 
-			$vatEntry = ReconciliationLib::getVatEntryLines($vatAmounts['toClear'], $vatAmounts['net'], $vatEntryAccounts, $vatDestination ?? ReconciliationLib::VAT_REPORT);
-			// Une fois l'écriture passée, la balance la contient : le net retombe à zéro et il n'y a
-			// plus rien à proposer. Ce sont alors ses propres lignes qui font la colonne « après ».
-			$vatWritten = $vatWrittenForDestination;
+			$vatDeclared = self::getVatDeclaredArrivals($data['vatDeclarationEffect']['declared'], $vatAmounts['toClear']);
 
-			$vatAccounts = self::withVatEntryEffect($vatBalances, $vatEntry, $data['cAccountPlan'], $vatWritten);
+			$vatTransfer = [
+				'toClear' => $vatAmounts['toClear'],
+				'net' => $vatAmounts['net'],
+				'declared' => $vatDeclared,
+				'restDestination' => self::getVatRestDestination($vatDeclared, $data['eVatDeclaration']),
+				'written' => $vatWritten,
+				'kept' => $vatKept,
+			];
 
-			$vatReconciliation = self::withVatReconciliation($vatAccounts, $vatAmounts['net'], $data['cReconciliationVat'], $data['cFileVat'], $data['cAccountPlan'], $vatDestination);
+			$vatRest = ($vatDeclared === []) ? 0.0 : round($vatAmounts['net'] - array_sum($vatDeclared), 2);
 
 			$vatRoundingAccounts = self::getVatRoundingAccounts($data['cAccountPlan']);
-			$vatRounding = self::getVatRounding($vatReconciliation, $vatBalances, $vatEntry, $vatWritten, $vatRoundingAccounts, $vatAmounts['net'], $data, $vatDestination);
-			$vatEntryRounded = self::getVatRoundedEntry($vatEntry, $vatWritten, $vatRounding, $vatRoundingAccounts);
+			$vatEntry = self::getVatTransferLines($vatTransfer, $vatEntryAccounts, $vatDestination ?? ReconciliationLib::VAT_REPORT);
+
+			// Plus rien à virer : le virement enregistré reste, et son inverse s'écrit à côté de lui
+			if($vatEntry === [] and $vatAmounts['toClear'] === [] and self::sumVatEffect($vatReplaced) !== []) {
+				$vatTransfer = ['kept' => $vatWritten] + $vatTransfer;
+				$vatReplaced = [];
+				$vatEntry = self::getVatTransferLines($vatTransfer, $vatEntryAccounts, ReconciliationLib::VAT_REPORT);
+			}
+
+			// Le virement passé est déjà celui qu'il faut : rien n'est à écrire. L'arrondi se juge à part, plus bas
+			if($vatWritten !== [] and self::sumVatEffect($vatEntry) == self::sumVatEffect(self::withoutVatRounding($vatReplaced, $vatRoundingAccounts))) {
+				$vatEntry = [];
+				$vatTransfer = ['toClear' => [], 'net' => 0.0, 'declared' => []] + $vatTransfer;
+			}
+
+			$isVatReversed = ($vatEntry !== [] and $vatAmounts['toClear'] === [] and $vatDeclared === []);
+
+			$vatAccounts = self::withVatEntryEffect($vatBalances, ($vatEntry === []) ? $vatWritten : array_merge($vatTransfer['kept'], $vatEntry), $data['cAccountPlan'], $vatWritten);
+
+			$vatReconciliation = self::withVatReconciliation(self::withVatLiquidatedAfter($vatAccounts, $data['vatDeclarationEffect']['liquidatedAfter']), $vatTransfer['net'], $data['cReconciliationVat'], $data['cFileVat'], $data['cAccountPlan'], $vatDestination);
+
+			$vatRounding = self::getVatRounding($vatReconciliation, $vatBalances, $vatEntry, $vatKept, $vatReplaced, $vatRoundingAccounts, $vatTransfer['net'], $vatRest, $data, $vatDestination);
+			$vatEntryRounded = self::getVatRoundedEntry($vatEntry, $vatReplaced, $vatRounding, $vatRoundingAccounts);
 
 			if($vatEntryRounded === []) {
 				$vatRounding = [];
 			} else {
 				// Le compte d'arrivée au montant déclaré : l'écriture réenregistrée remplace celle qui est passée
-				$vatAccounts = self::withVatEntryEffect($vatBalances, ($vatEntry === []) ? array_merge(self::reverseLines($vatWritten), $vatEntryRounded) : $vatEntryRounded, $data['cAccountPlan'], $vatWritten);
+				$vatAccounts = self::withVatEntryEffect($vatBalances, array_merge($vatKept, $vatEntryRounded), $data['cAccountPlan'], $vatWritten);
 				$vatEntry = $vatEntryRounded;
+			}
+
+			// L'inverse se lit contre les soldes d'aujourd'hui, le virement compris : sans lui, il n'y a rien à solder. Enregistré, il annule le
+			// virement, et les soldes d'avant sont ceux d'aujourd'hui
+			if($isVatReversed or ($vatEntry === [] and self::sumVatEffect($vatWritten) === [])) {
+				$vatAccounts = self::withVatWritten($vatAccounts, $vatWritten);
 			}
 
 			// Le tableau des comptes de TVA ne montre ni le 658 ni le 758, que l'écriture passée y ferait
@@ -523,7 +617,6 @@ Class ClosingLib {
 				// se déduit, et personne ne confronte un net sans pouvoir en vérifier le détail.
 				'accounts' => $vatAccounts,
 				'balances' => $vatReconciliation,
-				'net' => $vatAmounts['net'],
 				// L'écriture de virement, la même quel que soit l'écart : elle vire ce que la
 				// comptabilité contient. Vide quand tout est déjà soldé, ou quand le compte d'arrivée
 				// n'existe pas au plan.
@@ -532,6 +625,10 @@ Class ClosingLib {
 				// passée, le net retombe à zéro et il n'y aurait plus rien à afficher — pas même le
 				// fait que la clôture a écrit quelque chose.
 				'written' => $vatWritten,
+				// Celles que l'enregistrement remplace : une écriture validée n'en est pas
+				'replaced' => $vatReplaced,
+				// Celles à côté desquelles il écrit
+				'keptHashes' => array_values(array_unique(array_column($vatTransfer['kept'], 'hash'))),
 				// Son groupe, qui est le seul filtre du livre journal capable de le retrouver : la date
 				// seule y ramène toutes les écritures du 31 décembre, souvent des dizaines.
 				'writtenHash' => self::getVatEntryHash($data['cReconciliationVat']),
@@ -544,15 +641,15 @@ Class ClosingLib {
 				// établi : l'écran demande alors, plutôt que de supposer.
 				'creditDestination' => $vatDestination,
 				'hasDeclaration' => $data['eVatDeclaration']->notEmpty(),
+				'isLiquidatedAfter' => ($data['vatDeclarationEffect']['liquidatedAfter'] !== []),
 				'refundAccountLabel' => $vatRefundLabel,
 				// De quoi recalculer l'écriture avec une autre destination, au moment d'écrire.
-				'toClear' => $vatAmounts['toClear'],
 				'entryAccounts' => $vatEntryAccounts,
 				// Les deux lignes de l'arrondi de la déclaration, vides quand l'écart n'en est pas un : l'écran
 				// le dit, et l'écriture se recalcule avec elles au moment d'écrire.
 				'rounding' => $vatRounding,
 				'roundingAccounts' => $vatRoundingAccounts,
-			];
+			] + $vatTransfer;
 
 		}
 
@@ -565,15 +662,25 @@ Class ClosingLib {
 			// Le groupe passé est la seule mémoire du choix de l'utilisateur : les candidates s'y relisent
 			// cochées ou non, et ce qu'il a saisi à la main en revient.
 			$accrualCandidates = \financialYear\ClosingAccrualLib::applyWritten($data['accrualCandidates'], $data['cOperationAccrual']);
-			$accrualManualCandidates = \financialYear\ClosingAccrualLib::getCandidatesFromWritten($accrualCandidates, $data['cOperationAccrual'], $data['cAccountPlan']);
+			$accrualManualCandidates = \financialYear\ClosingAccrualLib::getCandidatesFromWritten($accrualCandidates, $data['cOperationAccrual'], $data['cAccountPlan'], $data['accrualExcluded']['settledDocuments']);
 
 			$accrualEntryData = \financialYear\ClosingAccrualLib::getEntryData($accrualCandidates, $accrualManualCandidates, $data['cOperationAccrual'], $data['cAccountPlan'], $eFinancialYear);
+
+			if($data['cDocumentAccruedBefore']->notEmpty()) {
+				$accrualStatus = self::STATUS_BLOCKING;
+			} else if($eFinancialYear->isCashAccounting() and $data['cDocumentToImport']->notEmpty()) {
+				// Une finale dont la reprise reste à importer s'y constatera ensuite, même sans autre pièce à constater
+				$accrualStatus = self::STATUS_WATCH;
+			} else {
+				$accrualStatus = self::getAccrualStatus($eFinancialYear, $accrualCandidates, $data['cOperationAccrual'], $accrualEntryData);
+			}
 
 			$checks[] = [
 				'key' => 'accrual',
 				'theme' => self::THEME_COMPLETE,
 				'phase' => self::PHASE_ENTRY,
-				'status' => self::getAccrualStatus($eFinancialYear, $accrualCandidates, $data['cOperationAccrual'], $accrualEntryData),
+				'status' => $accrualStatus,
+				'cDocumentAccruedBefore' => $data['cDocumentAccruedBefore'],
 				'weight' => 0,
 				'candidates' => $accrualCandidates,
 				// Ce que l'écran dit des pièces anciennes qu'il ne propose pas
@@ -742,6 +849,10 @@ Class ClosingLib {
 
 		}
 
+		if($data['endowmentAccount'] !== 0.0) {
+			$checks[] = self::getEndowmentAccountCheck($urlJournal, self::PHASE_INVENTORY, $data['endowmentAccount']);
+		}
+
 		$associateAccounts = $data['associateAccounts'];
 
 		if($associateAccounts->notEmpty()) {
@@ -881,6 +992,39 @@ Class ClosingLib {
 
 		}
 
+		// En trésorerie, une somme due d'un exercice précédent est peut-être comptée deux fois, par la créance et par son
+		// règlement importé comme une vente. Rien ne le prouve dans les écritures : la structure seule sait si elle a été payée.
+		$previousThirdParties = $data['previousThirdParties'];
+
+		if($previousThirdParties !== []) {
+
+			$checks[] = [
+				'key' => 'previousThirdParty',
+				'theme' => self::THEME_SETTLED,
+				'phase' => self::PHASE_INVENTORY,
+				'status' => self::STATUS_WATCH,
+				'weight' => 0,
+				'previousThirdParties' => $previousThirdParties,
+				'hasPreviousCustomer' => array_any($previousThirdParties, fn(array $line) => $line['side'] === \journal\ThirdPartyBalanceLib::CUSTOMER),
+				'hasPreviousSupplier' => array_any($previousThirdParties, fn(array $line) => $line['side'] === \journal\ThirdPartyBalanceLib::SUPPLIER),
+			];
+
+		}
+
+		// Rien ne prouve que les deux écritures sont celles de la même vente : le point les montre, et la structure décide
+		if($data['salesEntered'] !== []) {
+
+			$checks[] = [
+				'key' => 'saleEntered',
+				'theme' => self::THEME_COMPLETE,
+				'phase' => self::PHASE_INVENTORY,
+				'status' => self::STATUS_WATCH,
+				'weight' => 0,
+				'salesEntered' => $data['salesEntered'],
+			];
+
+		}
+
 		// Les trois points d'immobilisation se taisent au livre des recettes, qui ne tient pas de
 		// registre : la page leur passe des listes vides, et annoncer « toutes les écritures ont leur
 		// fiche » ferait croire à une vérification qui n'a pas eu lieu.
@@ -888,12 +1032,11 @@ Class ClosingLib {
 
 			// Ce point n'a pas d'état conforme, et c'est délibéré.
 			//
-			// getWithoutAsset() ne voit que les écritures encore rattachables à la main : il écarte
-			// les à-nouveaux, les imports FEC et tout ce qui est déjà numéroté. Il ne peut donc pas
-			// conclure qu'« aucune écriture n'attend de fiche » — il l'ignore pour tout ce qu'il ne
-			// regarde pas. Sur une structure dont les treize écritures 2xx sont toutes des
-			// à-nouveaux ou des imports FEC et dont le registre est vide, ce verdict contredisait
-			// frontalement le point assetBrut qui réclamait sept fiches.
+			// getWithoutAsset() ne voit pas tout : il écarte les à-nouveaux, les imports FEC et les
+			// écritures de la clôture, et ne peut donc pas conclure qu'« aucune écriture n'attend de
+			// fiche » — il l'ignore pour tout ce qu'il ne regarde pas. Sur une structure dont les treize
+			// écritures 2xx sont toutes des à-nouveaux ou des imports FEC et dont le registre est vide, ce
+			// verdict contredisait frontalement le point assetBrut qui réclamait sept fiches.
 			//
 			// C'est assetBrut qui porte la question globale : lui compare le registre entier au
 			// journal entier, et son état conforme, lui, vaut pour tout. Celui-ci ne sert qu'à
@@ -929,9 +1072,16 @@ Class ClosingLib {
 			// production), ou des fiches dont le plan ne commence qu'après cet exercice, reprises
 			// plus tard ou mises en service après (une structure et ses 102 fiches reprises au
 			// 01/01/2026, face à un exercice 2025).
-			$cOperationManualAmortization = $data['cOperationManualAmortization'];
+			//
+			// Sur un exercice rouvert, la clôture a déjà doté les fiches et n'a plus rien à écrire : ce sont les
+			// dotations qu'elle a enregistrées, relues au journal, qui disent si la saisie s'y ajoute.
+			//
+			// Une ligne dans l'autre sens n'est jamais une dotation en trop : l'annuler remettrait l'erreur d'un exercice
+			// d'avant qu'elle corrige (PCG, art. 122-6), ou l'amortissement d'un bien sorti.
+			$cOperationManualAmortization = $data['cOperationManualAmortization']->find(\asset\AmortizationLib::isDotation(...));
+			$manualAmortization = $data['manualAmortization'];
 
-			if($cOperationManualAmortization->notEmpty() and $data['hasAmortizationToWrite']) {
+			if($cOperationManualAmortization->notEmpty() and ($data['hasAmortizationToWrite'] or $manualAmortization['isAdded'])) {
 
 				$checks[] = [
 					'key' => 'manualAmortization',
@@ -940,16 +1090,24 @@ Class ClosingLib {
 					'status' => self::STATUS_WATCH,
 					'weight' => 0,
 					'cOperation' => $cOperationManualAmortization,
+					'cOperationDuplicate' => $manualAmortization['cOperationDuplicate'],
 				];
 
 			}
 
-			// Même motif pour les dépréciations : un 29x qu'aucune fiche ne porte, alors que la clôture
-			// s'apprête à en écrire un. Le compte 29 n'est pas couvert par la recherche ci-dessus, qui
-			// ne regarde que les 28x et les 139x.
-			$cOperationManualDepreciation = $data['cOperationManualDepreciation'];
+			// Un 29x qu'aucune fiche ne porte. Le compte 29 n'est pas couvert par la recherche ci-dessus, qui ne regarde que
+			// les 28x et les 139x, ni par les écritures sans fiche (`OperationLib::getWithoutAsset()`) : ce point est le
+			// seul à le montrer. Il ne fait doublon que si la clôture s'apprête à écrire une dépréciation : sinon il est la
+			// seule comptabilisation de la perte de valeur, et le texte ne parle pas de doublon. Une dépréciation reprise d'un
+			// FEC ou saisie au premier jour n'est à supprimer dans aucun cas : elle vient du cabinet ou date d'avant l'exercice,
+			// et la constater à nouveau déduirait deux fois la même perte. Une seule dans la liste suffit à ne pas le proposer.
+			// Une reprise au débit du 29 n'est pas une dépréciation : elle n'est ni montrée, ni lue pour en décider.
+			$cOperationManualDepreciation = $data['cOperationManualDepreciation']->find(\asset\AmortizationLib::isDotation(...));
 
-			if($cOperationManualDepreciation->notEmpty() and $data['hasDepreciationToWrite']) {
+			if($cOperationManualDepreciation->notEmpty()) {
+
+				$isImported = $cOperationManualDepreciation->contains(fn(\journal\Operation $eOperation) => $eOperation->isFecImported() or $eOperation['import']->notEmpty());
+				$isKept = ($isImported or $cOperationManualDepreciation->contains(fn(\journal\Operation $eOperation) => $eOperation['date'] <= $eFinancialYear['startDate']));
 
 				$checks[] = [
 					'key' => 'manualDepreciation',
@@ -958,6 +1116,10 @@ Class ClosingLib {
 					'status' => self::STATUS_WATCH,
 					'weight' => 0,
 					'cOperation' => $cOperationManualDepreciation,
+					'isImported' => $isImported,
+					'isKept' => $isKept,
+					'nDotation' => $data['nDepreciationDotation'],
+					'isDuplicate' => ($data['hasDepreciationToWrite'] and $isKept === FALSE),
 				];
 
 			}
@@ -1001,10 +1163,42 @@ Class ClosingLib {
 
 			}
 
+			// Chaque dépense d'un exercice suivant serait amortie dès celui-ci, et une dotation écrite ne se reprend pas. Un
+			// exercice déjà clos une fois, rouvert ou non, a les siennes, et ces dépenses ont pu s'y rattacher depuis
+			$cOperationAssetLater = $data['cOperationAssetLater'];
+
+			if($cOperationAssetLater->notEmpty() and $eFinancialYear->hasClosed() === FALSE) {
+
+				$checks[] = [
+					'key' => 'assetAddedLater',
+					'theme' => self::THEME_BALANCE,
+					'phase' => self::PHASE_INVENTORY,
+					'status' => self::STATUS_BLOCKING,
+					'weight' => $cOperationAssetLater->count(),
+					'cOperationAssetLater' => $cOperationAssetLater,
+					'url' => \structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/immobilisations?tab='.($cOperationAssetLater->find(fn($eOperationAsset) => $eOperationAsset['asset']['isGrant'] === FALSE)->empty() ? 'grant' : 'asset'),
+				];
+
+			}
+
 			// Le registre des fiches et les écritures peuvent diverger sans que rien ne le dise : une
 			// fiche saisie sans écriture, une écriture sans fiche, un à-nouveau oublié. Le bilan étant
 			// calculé sur les écritures, une fiche orpheline n'apparaît nulle part.
 			$brutDiscrepancies = $data['brutDiscrepancies'];
+
+			// Les mêmes gestes qu'au bilan, chacun avec sa part de l'écart : un bien dont la fiche et l'écriture sont sur deux
+			// comptes n'a ni fiche à créer ni écriture à passer
+			$groups = \asset\AssetLib::groupBrutDiscrepancies(\asset\AssetLib::excludeOtherAccount($brutDiscrepancies, $data['brutDiscrepanciesOther']));
+
+			foreach($groups as $group => $discrepancies) {
+				foreach($discrepancies as $class => $discrepancy) {
+					$brutDiscrepancies[$class]['groups'][$group] = $discrepancy['gap'];
+				}
+			}
+
+			foreach($data['brutDiscrepanciesOther'] as $class => $discrepancy) {
+				$brutDiscrepancies[$class]['groups']['otherAccount'] = round(($brutDiscrepancies[$class]['groups']['otherAccount'] ?? 0.0) + $discrepancy['gap'], 2);
+			}
 
 			$checks[] = [
 				'key' => 'assetBrut',
@@ -1054,7 +1248,7 @@ Class ClosingLib {
 			// contrôle qui manquait quand une structure a repris ses fiches avec les cumuls de
 			// l'exercice précédent — un quart du cumul d'écart, invisible parce que seul le brut
 			// était rapproché.
-			$amortizationDiscrepancies = $data['amortizationDiscrepancies'];
+			$amortizationDiscrepancies = \asset\AmortizationLib::explainDiscrepancies($data['amortizationDiscrepancies'], $manualAmortization);
 
 			$checks[] = [
 				'key' => 'assetAmortization',
@@ -1135,7 +1329,14 @@ Class ClosingLib {
 			// un 145 à zéro sans fiche dérogatoire est simplement l'absence du sujet.
 			$orphanExcessBalance = $data['orphanExcessBalance'];
 
-			if($orphanExcessBalance != 0.0) {
+			$cAssetExcessMissing = $data['cAssetExcessMissing'];
+			$excessMissing = round($cAssetExcessMissing->sum('excessMissing'), 2);
+
+			// Sur un exercice rouvert, excessMissing fait passer ce montant au 145 par une écriture sans fiche :
+			// ce solde est celui qui vient d'être demandé, et le conseil de ce point le contredirait.
+			$isOrphanExpected = ($orphanExcessBalance === $excessMissing and $eFinancialYear->acceptReClose());
+
+			if($orphanExcessBalance != 0.0 and $isOrphanExpected === FALSE) {
 
 				$checks[] = [
 					'key' => 'excessOrphan',
@@ -1153,8 +1354,6 @@ Class ClosingLib {
 			// constater l'écart, que l'article 39 B du CGI fait alors perdre pour de bon. La structure garde le
 			// choix, le point lui montre ce que coûte de ne rien faire. Absent sans fiche concernée, comme
 			// excessOrphan : AmortizationLib::getExcessMissing() ne retient rien au micro ni au livre des recettes.
-			$cAssetExcessMissing = $data['cAssetExcessMissing'];
-
 			if($cAssetExcessMissing->notEmpty()) {
 
 				$checks[] = [
@@ -1164,7 +1363,7 @@ Class ClosingLib {
 					'status' => self::STATUS_WATCH,
 					'weight' => 0,
 					// Sous ce nom, getCheckSignature() retient le montant pour la coche « j'ai vérifié ».
-					'amount' => round($cAssetExcessMissing->sum('excessMissing'), 2),
+					'amount' => $excessMissing,
 					'cAssetExcessMissing' => $cAssetExcessMissing,
 				];
 
@@ -1366,6 +1565,7 @@ Class ClosingLib {
 				'weight' => 0,
 				'cOperationAccount' => $cOperationExceptionalClosed,
 				'isVatSplit' => FALSE,
+				'hasAccountNotProposed' => self::hasExceptionalClosedNotProposed($cOperationExceptionalClosed, $data['cAccountPlan']),
 			];
 
 		}
@@ -1611,7 +1811,7 @@ Class ClosingLib {
 	 * Le point des opérations bancaires de l'exercice sans écriture, le même à la clôture au réel et au
 	 * livre des recettes.
 	 */
-	private static function getBankCashflowCheck(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cCashflowBank, \Collection $cImportWaiting): array {
+	private static function getBankCashflowCheck(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \Collection $cCashflowBank, \Collection $cImportWaiting, \Collection $cReconciliationWaiting): array {
 
 		$nCashflowWaiting = self::countCashflowWaiting($cCashflowBank);
 		$cCashflowWaiting = $cCashflowBank->find(fn($eCashflow) => $eCashflow['nWaiting'] > 0);
@@ -1638,6 +1838,11 @@ Class ClosingLib {
 			'count' => $nCashflowWaiting,
 			'cCashflow' => $cCashflowWaiting,
 			'cImportWaiting' => $cImportWaiting,
+			'hasReconciled' => $cReconciliationWaiting->notEmpty(),
+			// Une opération peut régler plusieurs factures : elle se compte une fois
+			'hasUnreconciled' => $nCashflowWaiting > count(array_unique($cReconciliationWaiting->getColumnCollection('cashflow')->getIds())),
+			// Une facture électronique en cours ne peut pas être détachée de son opération
+			'hasReconciledCancellable' => $cReconciliationWaiting->contains(fn(\bank\Reconciliation $eReconciliation) => $eReconciliation->acceptDelete()),
 			'url' => $hasUrl
 				? new \bank\CashflowOmniboxUi()->getUrl($eStructure, [], [
 					'status' => \bank\Cashflow::WAITING,
@@ -1684,6 +1889,25 @@ Class ClosingLib {
 	}
 
 	/**
+	 * Les finales dont la reprise des acomptes reste à importer, le même point à la clôture, à la refermeture et au livre
+	 * des recettes. Sans elle, les acomptes restent au compte d'avance et n'entrent pas dans le résultat.
+	 */
+	private static function getTakeoverImportCheck(\Collection $cDocumentTakeover): array {
+
+		return [
+			'key' => 'takeoverImport',
+			'theme' => self::THEME_COMPLETE,
+			'phase' => self::PHASE_ENTRY,
+			'status' => self::STATUS_BLOCKING,
+			'weight' => $cDocumentTakeover->count(),
+			'count' => $cDocumentTakeover->count(),
+			'cDocumentTakeover' => $cDocumentTakeover,
+			'url' => NULL,
+		];
+
+	}
+
+	/**
 	 * Les opérations validées d'un cahier désactivé ne sont plus réclamées (`CashLib::whereForAccounting()`) : le point
 	 * dit, sans bloquer, combien restent ainsi hors de la comptabilité de l'exercice, à la clôture comme à la
 	 * refermeture (décidé le 2026-11-24).
@@ -1703,6 +1927,26 @@ Class ClosingLib {
 	}
 
 	/**
+	 * Le solde du 108 au plan des associations, le même point à la clôture et à la refermeture. À vérifier sans bloquer : il
+	 * est juste pour une fondation ou un fonds de dotation, et l'exercice ne dit pas si la structure en est une. Rien ne
+	 * demande la part de dotation consommée dans l'exercice (1089 au débit, 7532 au crédit).
+	 */
+	private static function getEndowmentAccountCheck(string $urlJournal, string $phase, float $endowmentAccount): array {
+
+		return [
+			'key' => 'endowmentAccount',
+			'theme' => self::THEME_SETTLED,
+			'phase' => $phase,
+			'status' => self::STATUS_WATCH,
+			'weight' => 0,
+			// getEndowmentAccountValue() rend du crédit moins débit, getBalanceLabel() attend l'inverse
+			'amount' => $endowmentAccount * -1,
+			'url' => $urlJournal.'/grand-livre?accountLabel='.\account\AccountSetting::OWNER_S_ACCOUNT_CLASS,
+		];
+
+	}
+
+	/**
 	 * Les contrôles de la refermeture, dans la même forme que ceux de la clôture.
 	 *
 	 * La liste est plus courte : l'exercice a déjà été clôturé une fois, ses écritures de clôture
@@ -1714,19 +1958,41 @@ Class ClosingLib {
 		$checks = [];
 
 		$membersAccount = $data['membersAccountValue'];
-		$checks[] = [
-			'key' => 'membersAccount',
-			'theme' => self::THEME_SETTLED,
-			'phase' => self::PHASE_ENTRY,
-			'status' => $membersAccount !== 0.0 ? self::STATUS_BLOCKING : self::STATUS_OK,
-			'weight' => $membersAccount !== 0.0 ? 1 : 0,
-			// La refermeture pose la même question que la clôture sur d'autres comptes, mais pas sur
-			// celui-ci : là elle demande de répartir un solde, ici de le solder. Le libellé en dépend.
-			'isReclose' => TRUE,
-			// getMembersAccountValue() rend du crédit moins débit, getBalanceLabel() attend l'inverse
-			'amount' => $membersAccount !== 0.0 ? $membersAccount * -1 : NULL,
-			'url' => $membersAccount !== 0.0 ? $urlJournal.'/balance?accountLabel='.\account\AccountSetting::OWNER_S_ACCOUNT_CLASS : NULL,
-		];
+		// En société, la clôture accepte ce solde et demande de le répartir : la refermeture aussi
+		$isMembersAccountToSplit = ($membersAccount !== 0.0 and $eFinancialYear->isIndividual() === FALSE);
+		$isMembersAccountToSettle = ($membersAccount !== 0.0 and $isMembersAccountToSplit === FALSE);
+
+		if($isMembersAccountToSettle) {
+			$membersAccountStatus = self::STATUS_BLOCKING;
+		} else if($isMembersAccountToSplit) {
+			$membersAccountStatus = self::STATUS_WATCH;
+		} else {
+			$membersAccountStatus = self::STATUS_OK;
+		}
+
+		// Au plan des associations, le compte de l'exploitant n'existe pas : le dire soldé le nommerait
+		if($eFinancialYear->isAssociationPlan() === FALSE) {
+
+			$checks[] = [
+				'key' => 'membersAccount',
+				'theme' => self::THEME_SETTLED,
+				'phase' => self::PHASE_ENTRY,
+				'status' => $membersAccountStatus,
+				'weight' => $isMembersAccountToSettle ? 1 : 0,
+				// La refermeture pose la même question que la clôture sur d'autres comptes, mais pas sur
+				// celui d'une entreprise individuelle : là elle vire ce solde, ici elle demande de le solder.
+				// Le libellé en dépend.
+				'isReclose' => ($isMembersAccountToSplit === FALSE),
+				// getMembersAccountValue() rend du crédit moins débit, getBalanceLabel() attend l'inverse
+				'amount' => $membersAccount !== 0.0 ? $membersAccount * -1 : NULL,
+				'url' => $membersAccount !== 0.0 ? $urlJournal.($isMembersAccountToSplit ? '/grand-livre' : '/balance').'?accountLabel='.\account\AccountSetting::OWNER_S_ACCOUNT_CLASS : NULL,
+			];
+
+		}
+
+		if($data['endowmentAccountValue'] !== 0.0) {
+			$checks[] = self::getEndowmentAccountCheck($urlJournal, self::PHASE_ENTRY, $data['endowmentAccountValue']);
+		}
 
 		$waitingAccounts = $data['waitingAccounts'];
 		$checks[] = [
@@ -1764,6 +2030,31 @@ Class ClosingLib {
 
 		}
 
+		if($data['cDocumentToImport']->notEmpty()) {
+			$checks[] = self::getTakeoverImportCheck($data['cDocumentToImport']);
+		}
+
+		if($data['cDocumentCarriedAfter']->notEmpty()) {
+			$checks[] = self::getTakeoverPaymentCheck($data['cDocumentCarriedAfter']);
+		}
+
+		if($data['cDocumentAccruedBefore']->notEmpty()) {
+			$checks[] = [
+				'key' => 'accrualTakeover',
+				'theme' => self::THEME_COMPLETE,
+				'phase' => self::PHASE_ENTRY,
+				'status' => self::STATUS_BLOCKING,
+				'weight' => $data['cDocumentAccruedBefore']->count(),
+				'count' => $data['cDocumentAccruedBefore']->count(),
+				'cDocumentAccruedBefore' => $data['cDocumentAccruedBefore'],
+				'url' => \structure\StructureUi::urlConnected('/financialYear/:close', $eStructure).'&id='.$eFinancialYear['id'].'&check=accrual',
+			];
+		}
+
+		if($data['takeoverFrozen'] !== []) {
+			$checks[] = self::getTakeoverFrozenCheck($data['takeoverFrozen']);
+		}
+
 		// Comme à la clôture : rien à contrôler au livre des recettes. checkReclose() y déclare déjà
 		// la balance équilibrée pour ne pas bloquer ; afficher le point conforme reviendrait à
 		// annoncer une vérification qui n'a pas eu lieu.
@@ -1779,6 +2070,36 @@ Class ClosingLib {
 
 				'url' => $urlJournal.'/balance',
 			];
+
+			// Un groupe que plus aucun geste ne corrige avertit, comme à la clôture : la réouverture ne rend pas la main
+			// sur les écritures que la clôture a validées
+			$unbalanced = $data['unbalancedGroups'];
+			$nUnbalancedToCheck = count($unbalanced['writable']) ?: count($unbalanced['locked']);
+
+			if($unbalanced['writable'] !== []) {
+				$unbalancedStatus = self::STATUS_BLOCKING;
+			} else if($unbalanced['locked'] !== []) {
+				$unbalancedStatus = self::STATUS_WATCH;
+			} else {
+				$unbalancedStatus = self::STATUS_OK;
+			}
+
+			$checks[] = [
+				'key' => 'unbalancedOperations',
+				'theme' => self::THEME_BALANCE,
+				'phase' => self::PHASE_ENTRY,
+				'status' => $unbalancedStatus,
+				'weight' => $nUnbalancedToCheck,
+				'count' => $nUnbalancedToCheck,
+				'hashesLocked' => $unbalanced['locked'],
+				'countFecImport' => count($unbalanced['fecImport']),
+				'isBalanced' => $isBalanced,
+				'url' => ($nUnbalancedToCheck > 0 or $unbalanced['fecImport'] !== []) ? $urlJournal.'/livre-journal?unbalanced=1' : NULL,
+			];
+
+			if($data['cCashflowBank']->notEmpty()) {
+				$checks[] = self::getBankCashflowCheck($eStructure, $eFinancialYear, $data['cCashflowBank'], $data['cImportWaiting'], $data['cReconciliationWaiting']);
+			}
 
 		}
 
@@ -1873,13 +2194,17 @@ Class ClosingLib {
 				$cOperationMissingAsset = new \Collection();
 				$cOperationPotentialAsset = new \Collection();
 				$cOperationManualAmortization = new \Collection();
+				$manualAmortization = \asset\AmortizationLib::compareManual($eFinancialYear, $cOperationManualAmortization);
 				$cOperationManualDepreciation = new \Collection();
 				$cAssetResumed = new \Collection();
 				$cAssetStarted = new \Collection();
+				$cOperationAssetLater = new \Collection();
 				$cAssetDisposed = new \Collection();
 				$hasAmortizationToWrite = FALSE;
 				$hasDepreciationToWrite = FALSE;
+				$nDepreciationDotation = 0;
 				$brutDiscrepancies = [];
+				$brutDiscrepanciesOther = [];
 				$grantDiscrepancies = [];
 				$amortizationDiscrepancies = [];
 				$orphanExcessBalance = 0.0;
@@ -1926,11 +2251,14 @@ Class ClosingLib {
 
 				$cOperationMissingAsset = \journal\OperationLib::getWithoutAsset($eFinancialYear);
 				$cOperationPotentialAsset = \journal\OperationLib::getPotentialAssets($eFinancialYear);
-				$cOperationManualAmortization = \journal\OperationLib::getAmortizationWithoutAsset($eFinancialYear);
-				$cOperationManualDepreciation = \journal\OperationLib::getDepreciationWithoutAsset($eFinancialYear);
+				$cOperationManualAmortization = self::removeReversed(\journal\OperationLib::getAmortizationWithoutAsset($eFinancialYear));
+				$manualAmortization = \asset\AmortizationLib::compareManual($eFinancialYear, $cOperationManualAmortization);
+				$cOperationManualDepreciation = self::removeReversed(\journal\OperationLib::getDepreciationWithoutAsset($eFinancialYear));
 				$hasDepreciationToWrite = \asset\DepreciationLib::hasSomethingToWrite($eFinancialYear);
+				$nDepreciationDotation = \asset\DepreciationLib::countDotations($eFinancialYear);
 				$cAssetResumed = \asset\AssetLib::getResumedWithRemainder();
 				$cAssetStarted = \asset\AssetLib::getStartedBeforeFirstFinancialYear();
+				$cOperationAssetLater = \asset\AssetLib::getOperationsAddedAfter($eFinancialYear);
 				// Ce que la clôture écrira vraiment, et non le simple fait d'avoir des fiches : simulate()
 				// vient de poser sur chacune les écritures qu'elle produira, vides quand aucune période
 				// du plan ne tombe sur cet exercice — le cas d'une fiche reprise plus tard, ou mise en
@@ -1941,6 +2269,7 @@ Class ClosingLib {
 					or $cAssetGrant->find(fn($eAsset) => $eAsset['operations']->notEmpty())->notEmpty()
 				);
 				$brutDiscrepancies = \asset\AssetLib::getBrutDiscrepancies($eFinancialYear, $cAsset);
+				$brutDiscrepanciesOther = \asset\AssetLib::getOtherAccount($eFinancialYear, $brutDiscrepancies, $cAsset);
 				$grantDiscrepancies = \asset\AssetLib::getGrantBrutDiscrepancies($eFinancialYear);
 				$amortizationDiscrepancies = \asset\AssetLib::getAmortizationDiscrepancies($eFinancialYear);
 				$orphanExcessBalance = \asset\AssetLib::getOrphanExcessBalance($eFinancialYear);
@@ -1991,6 +2320,7 @@ Class ClosingLib {
 
 			$search = new \Search(['accountLabel' => \account\AccountSetting::VAT_CLASS, 'precision' => 8]);
 			$eFinancialYear['trialBalanceVat'] = \financialYear\ClosingLib::removeNullBalances(\journal\TrialBalanceLib::extractByAccounts($search, $eFinancialYear));
+			$eFinancialYear['vatDeclarationEffect'] = \financialYear\ClosingLib::getVatDeclarationEffect($eFinancialYear);
 
 			// La charge de l'année et la dette envers la caisse se lisent ensemble : c'est leur
 			// rapprochement que l'avis MSA permet de faire. La part salariale en est retirée.
@@ -2109,6 +2439,14 @@ Class ClosingLib {
 
 			// Les tiers anciens se lisent au dernier jour, comme la balance : la liste est vide porte close.
 			$overdueThirdParties = \journal\ThirdPartyBalanceLib::getOverdue($eFinancialYear, $eFinancialYear['endDate']);
+			$previousThirdParties = \journal\ThirdPartyBalanceLib::getDuePrevious($eFinancialYear, $cAccount);
+
+			$salesEntered = \preaccounting\SaleEnteredLib::getImported(
+				$eStructure,
+				$eFinancialYear,
+				array_map(fn(array $line) => $line['eOperation']['hash'], $previousThirdParties),
+				CheckLib::getByFinancialYear($eFinancialYear)['previousThirdParty']['checkedAt'] ?? NULL
+			);
 
 			// Les souscriptions d'abonnement, que les deux étapes lisent sous la même condition : une lecture pour les deux
 			// (`ClosingAccrualLib::getPassSales()`), aucune quand aucune ne les lit
@@ -2116,9 +2454,12 @@ Class ClosingLib {
 				? \financialYear\ClosingAccrualLib::getPassSales($eStructure, $eFinancialYear)
 				: NULL;
 
+			$cDocumentToImport = self::getTakeoversToImport($eFinancialYear);
+			$takeoverCarriedAfter = \preaccounting\FecTakeoverLib::getCarriedAfter($eFinancialYear);
+
 			// Les FNP et FAE que l'engagement sait proposer, aux comptes que l'import écrirait, ou en
 			// trésorerie les pièces encore dues au dernier jour : la liste est vide porte close.
-			['candidates' => $accrualCandidates, 'excluded' => $accrualExcluded] = \financialYear\ClosingAccrualLib::getCandidatesWithExcluded($eStructure, $eFinancialYear, $cAccount, $passSales);
+			['candidates' => $accrualCandidates, 'excluded' => $accrualExcluded] = \financialYear\ClosingAccrualLib::getCandidatesWithExcluded($eStructure, $eFinancialYear, $cAccount, $passSales, $cDocumentToImport);
 			['candidates' => $deferralCandidates, 'excluded' => $deferralExcluded] = \financialYear\ClosingDeferralLib::getCandidatesWithExcluded($eStructure, $eFinancialYear, $cAccount, $passSales);
 
 			// Le résultat de l'exercice précédent, tant qu'il n'a pas rejoint sa destination. Lu sur
@@ -2190,7 +2531,7 @@ Class ClosingLib {
 				? NULL
 				: self::getCreditBalances(self::filterBalances($trialBalance, \account\AccountSetting::CAPITAL_UNCALLED_CLASS, \account\AccountSetting::SHAREHOLDERS_UNCALLED_CAPITAL_CLASS));
 
-			$equityHalfCapital = self::getEquityHalfCapital($eFinancialYear, $balanceSheetModel, $trialBalance);
+			[$equityHalfCapital, $closingSheet] = self::getEquityHalfCapital($eFinancialYear, $balanceSheetModel, $trialBalance);
 
 			$cAssetInProgress = $eFinancialYear->isCashReceipts()
 				? new \Collection()
@@ -2269,7 +2610,7 @@ Class ClosingLib {
 				? new \Collection()
 				: \journal\OperationLib::getAssetPurchasesOnSupplier($eFinancialYear);
 
-			$ownerMovements = $eFinancialYear->isIndividual()
+			$ownerMovements = ($eFinancialYear->isIndividual() and $eFinancialYear->isAssociationPlan() === FALSE)
 				? self::getOwnerMovements(\journal\OperationLib::getOwnerMovements($eFinancialYear), \journal\OperationLib::countOwnerMovements($eFinancialYear), $accountLabels)
 				: [];
 
@@ -2292,7 +2633,6 @@ Class ClosingLib {
 			'allocationCanRecord' => $allocationCanRecord,
 			'nOperationWithoutDocument' => $nOperationWithoutDocument,
 			'cOperationWithoutDocument' => $cOperationWithoutDocument,
-			'nOperationUnbalanced' => $cOperationUnbalanced->count(),
 			'nOperationUnbalancedFecImport' => count($hashesFecImport),
 			'nOperationVatRate' => $eFinancialYear['hasVat'] ? \journal\OperationLib::countVatRateToCheck($eStructure, $eFinancialYear) : 0,
 			'fuelFullyDeducted' => $eFinancialYear['hasVat'] ? \journal\OperationLib::getFuelFullyDeducted($eStructure, $eFinancialYear) : NULL,
@@ -2304,18 +2644,30 @@ Class ClosingLib {
 			'hasCashRegister' => \cash\RegisterLib::getAll()->notEmpty(),
 			'nAccrualDocumentToImport' => $eFinancialYear->isAccrualEnabled() ? \preaccounting\ResumeLib::countAccrualDocumentsToImport($eStructure, $eFinancialYear) : 0,
 			'nPassWalletDebitToImport' => $eFinancialYear->isCashReceipts() ? 0 : \preaccounting\ResumeLib::countPassWalletDebitsToImport($eStructure, $eFinancialYear),
+			// Un règlement qu'une vente peut-être en double corrige n'est montré que par elle, tant qu'elle n'est pas vérifiée :
+			// si ce n'est pas un doublon, l'import écarte toujours le règlement et sa TVA attend
+			'cPaymentEntered' => \preaccounting\SaleEnteredLib::withoutCorrected(
+				\preaccounting\ResumeLib::getEnteredToClose($eStructure, $eFinancialYear),
+				CheckLib::getByFinancialYear($eFinancialYear)->offsetExists('saleEntered') ? [] : $salesEntered
+			),
 			'nOperation' => $eFinancialYear['nOperation'],
 			'cRegisterToClose' => $eFinancialYear['cRegisterToClose'],
 			'cCashToImport' => $eFinancialYear['cCashToImport'],
+			'cDocumentToImport' => $cDocumentToImport,
+			'cDocumentCarriedAfter' => $takeoverCarriedAfter['writable'],
+			'cDocumentAccruedBefore' => ClosingAccrualLib::getAccruedBeforeTakeover($eFinancialYear),
+			'takeoverFrozen' => self::getTakeoverFrozen($eFinancialYear, $takeoverCarriedAfter['frozen']),
 			'cCashInactive' => \cash\CashLib::countWaitingAccountingImport($eFinancialYear['startDate'], $eFinancialYear['endDate'], \cash\Register::INACTIVE),
 			'cRegister' => $eFinancialYear['cRegister'],
 			'cashClosingBalances' => $eFinancialYear['cashClosingBalances'],
 			'isBalanced' => $eFinancialYear['isBalanced'],
-			'debtTerm' => \overview\BalanceSheetModelLib::getDebtTermCheck($eFinancialYear),
+			'debtTerm' => \overview\BalanceSheetModelLib::getDebtTermCheck($eFinancialYear, $closingSheet),
 			'trialBalanceBank' => $eFinancialYear['trialBalanceBank'],
 			'trialBalanceBankTotal' => $eFinancialYear['trialBalanceBankTotal'],
 			'cCashflowBank' => $eFinancialYear['cCashflowBank'],
 			'cImportWaiting' => $eFinancialYear['cImportWaiting'],
+			// Seul le texte d'un exercice rouvert le lit
+			'cReconciliationWaiting' => $eFinancialYear->acceptReClose() ? \bank\CashflowLib::getWaitingReconciled($eFinancialYear) : new \Collection(),
 			'cBankAccount' => $eFinancialYear['cBankAccount'],
 			'cReconciliationBank' => $eFinancialYear['cReconciliationBank'],
 			'cFileBank' => $eFinancialYear['cFileBank'],
@@ -2325,6 +2677,7 @@ Class ClosingLib {
 			// ne vient pré-remplir la saisie : le chiffre des tableaux s'affiche à côté.
 			'loanSchedule' => \loan\LoanSetting::acceptLinks($eStructure) ? \loan\LoanLib::getClosingSchedule($eFinancialYear) : [],
 			'trialBalanceVat' => $eFinancialYear['trialBalanceVat'],
+			'vatDeclarationEffect' => $eFinancialYear['vatDeclarationEffect'],
 			'trialBalanceSocial' => $eFinancialYear['trialBalanceSocial'],
 			'trialBalanceEmployeeSocial' => $eFinancialYear['trialBalanceEmployeeSocial'],
 			'cAccountPlan' => $eFinancialYear['cAccountPlan'],
@@ -2351,6 +2704,7 @@ Class ClosingLib {
 			'cFileSocial' => $eFinancialYear['cFileSocial'],
 			'cFileLoan' => $eFinancialYear['cFileLoan'],
 			'brutDiscrepancies' => $brutDiscrepancies,
+			'brutDiscrepanciesOther' => $brutDiscrepanciesOther,
 			'grantDiscrepancies' => $grantDiscrepancies,
 			'amortizationDiscrepancies' => $amortizationDiscrepancies,
 			'orphanExcessBalance' => $orphanExcessBalance,
@@ -2359,6 +2713,8 @@ Class ClosingLib {
 			'associateAccounts' => $eFinancialYear['associateAccounts'],
 			'stockAccounts' => $stockAccounts,
 			'overdueThirdParties' => $overdueThirdParties,
+			'previousThirdParties' => $previousThirdParties,
+			'salesEntered' => $salesEntered,
 			'accrualCandidates' => $accrualCandidates,
 			'accrualExcluded' => $accrualExcluded,
 			'deferralCandidates' => $deferralCandidates,
@@ -2366,11 +2722,14 @@ Class ClosingLib {
 			'cOperationMissingAsset' => $cOperationMissingAsset,
 			'cOperationPotentialAsset' => $cOperationPotentialAsset,
 			'cOperationManualAmortization' => $cOperationManualAmortization,
+			'manualAmortization' => $manualAmortization,
 			'cOperationManualDepreciation' => $cOperationManualDepreciation,
 			'cAssetResumed' => $cAssetResumed,
 			'cAssetStarted' => $cAssetStarted,
+			'cOperationAssetLater' => $cOperationAssetLater,
 			'hasAmortizationToWrite' => $hasAmortizationToWrite,
 			'hasDepreciationToWrite' => $hasDepreciationToWrite,
+			'nDepreciationDotation' => $nDepreciationDotation,
 			'cashBalance' => $cashBalance,
 			'cashSales' => $cashSales,
 			'cashCountBalances' => $cashCountBalances,
@@ -2421,6 +2780,7 @@ Class ClosingLib {
 			'previousVariations' => $previousVariations,
 			'cOperationAssetSupplier' => $cOperationAssetSupplier,
 			'ownerMovements' => $ownerMovements,
+			'endowmentAccount' => \journal\OperationLib::getEndowmentAccountValue($eFinancialYear),
 			'otherSocialAccounts' => self::getCreditBalances(self::filterBalances($trialBalance, \account\AccountSetting::EMPLOYEE_OTHER_SOCIAL_CLASS)),
 
 			// Pour la vue seulement : ce que la clôture écrira, et les comptes à solder
@@ -2437,23 +2797,31 @@ Class ClosingLib {
 	 * hors société commerciale, au livre des recettes, sans modèle de bilan, ou sans capital au 101.
 	 * Le capital se prend au nominal, libéré ou non, donc le 101 entier, 1011 compris, sans retrancher
 	 * le 109, qui reste à l'actif.
+	 *
+	 * @return array{0: ?array, 1: ?array} Le point, puis le bilan de clôture qu'il a fallu calculer pour lui, que la part des
+	 * dettes à plus d'un an lit aussi. NULL l'un et l'autre quand il n'y a rien à comparer.
 	 */
-	private static function getEquityHalfCapital(FinancialYear $eFinancialYear, ?string $balanceSheetModel, array $trialBalance): ?array {
+	private static function getEquityHalfCapital(FinancialYear $eFinancialYear, ?string $balanceSheetModel, array $trialBalance): array {
 
 		if($eFinancialYear->isCashReceipts() or $eFinancialYear->isCommercialCompany() === FALSE or $balanceSheetModel === NULL) {
-			return NULL;
+			return [NULL, NULL];
 		}
 
 		$capital = round(array_sum(array_column(self::getCreditBalances(self::filterBalances($trialBalance, \account\AccountSetting::CAPITAL_CLASS)), 'total')), 2);
 
 		if($capital <= 0.0) {
-			return NULL;
+			return [NULL, NULL];
 		}
 
+		$closingSheet = \overview\BalanceSheetModelLib::getClosingSheet($eFinancialYear);
+
 		return [
-			'equity' => \overview\BalanceSheetModelLib::getEquity($eFinancialYear),
-			'capital' => $capital,
-			'halfCapital' => round($capital / 2, 2),
+			[
+				'equity' => \overview\BalanceSheetModelLib::getEquity($closingSheet),
+				'capital' => $capital,
+				'halfCapital' => round($capital / 2, 2),
+			],
+			$closingSheet,
 		];
 
 	}
@@ -2860,6 +3228,13 @@ Class ClosingLib {
 	 * structure n'a plus de pièce récente pour le comprendre, et il ne change pas le résultat. Un solde
 	 * sans tiers reste, il n'a pas de dernier mouvement qui lui soit propre. Les soldes figés écartés
 	 * se comptent par côté : la revue ne tient pas pour justifiés des soldes qu'elle n'a pas regardés.
+	 *
+	 * Un tiers compensé en partie au bilan par des écritures reprises sans tiers garde ici son nom et son
+	 * solde, avec la part sans tiers compensée sur le compte (`offset`, débit moins crédit) : le bilan ne
+	 * dit plus lequel reste à vérifier. `hashesOffset` : les écritures reprises de cette part.
+	 *
+	 * `withoutThirdParty` : sur un compte collectif, les écritures sans tiers du sens contraire (`total` et `hashes`). La
+	 * facture d'un tiers réglé, ou le règlement de sa facture, y est souvent restée sans son nom.
 	 */
 	private static function getAbnormalBalances(FinancialYear $eFinancialYear, FinancialYear $eFinancialYearPrevious, string $model, array $accountLabels): array {
 
@@ -2867,7 +3242,8 @@ Class ClosingLib {
 
 		// Un solde de tiers a toujours un dernier mouvement, son écriture ou son à-nouveau : un exercice
 		// précédent absent ne peut donc pas l'égaler par is(), qui tient deux éléments vides pour égaux
-		$cOperationAbnormal = \overview\BalanceSheetLib::getSupplierCustomerBalances($eFinancialYear)
+		$cOperationBalance = \overview\BalanceSheetLib::getSupplierCustomerBalances($eFinancialYear, isNamed: TRUE);
+		$cOperationAbnormal = $cOperationBalance
 			->find(fn(\journal\Operation $eOperation) => self::isAbnormalBalance($model, $eOperation['accountLabel'], round($eOperation['amount'], 2), $isIndividual));
 
 		$isRecent = fn(\journal\Operation $eOperation) => (
@@ -2904,9 +3280,9 @@ Class ClosingLib {
 
 		$editables = [];
 
-		$accountLabels = array_unique($cOperation->getColumn('accountLabel'));
-		$accountLabelsCollective = array_values(array_filter($accountLabels, $isCollective));
-		$accountLabelsOther = array_values(array_filter($accountLabels, fn(string $accountLabel) => $isCollective($accountLabel) === FALSE));
+		$accountLabelsAbnormal = array_unique($cOperation->getColumn('accountLabel'));
+		$accountLabelsCollective = array_values(array_filter($accountLabelsAbnormal, $isCollective));
+		$accountLabelsOther = array_values(array_filter($accountLabelsAbnormal, fn(string $accountLabel) => $isCollective($accountLabel) === FALSE));
 
 		foreach([$accountLabelsCollective, $accountLabelsOther] as $accountLabelsRead) {
 
@@ -2944,11 +3320,33 @@ Class ClosingLib {
 
 		}
 
+		$amountsUnnamed = [];
+
+		foreach($cOperationBalance as $eOperation) {
+			if($eOperation['thirdParty']->empty() and $isCollective($eOperation['accountLabel'])) {
+				$amountsUnnamed[$eOperation['accountLabel']] = round($eOperation['amount'], 2);
+			}
+		}
+
+		$offsets = array_filter($cOperation->makeArray(fn(\journal\Operation $eOperation) => $eOperation['amountOffset'] !== 0.0 ? $eOperation['accountLabel'] : NULL));
+
+		$hashesOffset = \overview\BalanceSheetLib::getHashesUnnamed(
+			$eFinancialYear, FALSE, array_values(array_unique($offsets)),
+			fn(string $accountLabel, bool $isImported) => $isImported
+		);
+		$hashesUnnamed = \overview\BalanceSheetLib::getHashesUnnamed(
+			$eFinancialYear, FALSE, array_values(array_filter($accountLabelsCollective, fn(string $accountLabel) => isset($amountsUnnamed[$accountLabel]))),
+			fn(string $accountLabel, bool $isImported) => ($isImported and in_array($accountLabel, $offsets)) === FALSE
+		);
+
 		$balances = [];
 
 		foreach($cOperation as $eOperation) {
 
 			$eThirdParty = $eOperation['thirdParty']->empty() ? new \thirdParty\ThirdParty() : $cThirdParty[$eOperation['thirdParty']['id']];
+			$amountUnnamed = $amountsUnnamed[$eOperation['accountLabel']] ?? 0.0;
+			// Le montant compensé explique le solde sans tiers qu'il réduit, ou les tiers de sens contraire
+			$offset = ($eThirdParty->empty() or $eOperation['amountOffset'] * $eOperation['amount'] < 0.0) ? $eOperation['amountOffset'] : 0.0;
 
 			$balances[] = [
 				'side' => str_starts_with($eOperation['accountLabel'], \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS)
@@ -2959,6 +3357,11 @@ Class ClosingLib {
 				'thirdPartyKey' => \journal\ThirdPartyBalanceLib::getKey($eOperation, $eThirdParty),
 				'description' => \account\AccountLib::findLabel($accountLabels, $eOperation['accountLabel']),
 				'total' => round($eOperation['amount'], 2),
+				'offset' => $offset,
+				'hashesOffset' => $offset !== 0.0 ? $hashesOffset[$eOperation['accountLabel']] ?? [] : [],
+				'withoutThirdParty' => ($eThirdParty->notEmpty() and $amountUnnamed * $eOperation['amount'] < 0.0 and isset($hashesUnnamed[$eOperation['accountLabel']])) ?
+					['total' => $amountUnnamed, 'hashes' => $hashesUnnamed[$eOperation['accountLabel']]] :
+					NULL,
 				'hasEditable' => isset($editables[$getKey($eOperation)]),
 			];
 
@@ -3361,7 +3764,7 @@ Class ClosingLib {
 			$total = (int)round($check['amount']);
 		}
 
-		foreach(['balances', 'accounts', 'brutDiscrepancies', 'overdueThirdParties', 'candidates', 'privateShares'] as $property) {
+		foreach(['balances', 'accounts', 'brutDiscrepancies', 'overdueThirdParties', 'previousThirdParties', 'salesEntered', 'candidates', 'privateShares'] as $property) {
 
 			if(($check[$property] ?? []) === []) {
 				continue;
@@ -3428,7 +3831,8 @@ Class ClosingLib {
 			$lines = $check['count'];
 		}
 
-		foreach(['cOperation', 'associateAccounts', 'cRegisterToClose', 'cAssetInProgress', 'cAssetOnRegister'] as $property) {
+		// Les doublons comptent à part : une dotation vérifiée avant la clôture, puis doublée par elle, est à revoir
+		foreach(['cOperation', 'cOperationDuplicate', 'associateAccounts', 'cRegisterToClose', 'cAssetInProgress', 'cAssetOnRegister'] as $property) {
 
 			if(($check[$property] ?? NULL) === NULL) {
 				continue;
@@ -3530,6 +3934,26 @@ Class ClosingLib {
 
 		if($feesSignature !== NULL) {
 			$signature += $feesSignature;
+		}
+
+		// Autant de groupes, mais pas les mêmes : le nombre seul garderait la coche sur des groupes jamais vérifiés
+		$hashes = $check['hashesLocked'] ?? array_map(
+			fn(array $sale) => $sale['eOperationEntered']['hash'].$sale['eOperationImported']['hash'],
+			$check['salesEntered'] ?? []
+		);
+
+		if($hashes !== []) {
+
+			sort($hashes);
+
+			$signature['groups'] = md5(join(' ', $hashes));
+
+		}
+
+		// Une facture remplace une ligne du cahier de caisse : autant de pièces, et un montant écrit qui n'a pas bougé. La clé
+		// ne paraît que quand il y en a, pour qu'une signature figée avant elle reste comparable
+		if(($check['excluded']['settledDocuments'] ?? []) !== []) {
+			$signature['settled'] = count($check['excluded']['settledDocuments']);
 		}
 
 		return $signature;
@@ -3809,6 +4233,69 @@ Class ClosingLib {
 	}
 
 	/**
+	 * Les dotations et les dépréciations saisies à la main, sans celles qu'une écriture inverse annule, ni cette inverse.
+	 * L'écran la demande pour une écriture validée, qui ne se supprime plus (`FinancialYearUi::getManualReversal()`).
+	 *
+	 * L'inverse se reconnaît à l'écriture entière, aux mêmes comptes et aux mêmes montants, chaque ligne dans l'autre sens.
+	 * La ligne au 28 ou au 29 ne suffit pas : la sortie d'un bien et la reprise d'une dépréciation au 7816 la passent aussi
+	 * dans l'autre sens, sans annuler aucune saisie. Une inverse n'annule qu'une écriture, la plus ancienne de ses semblables.
+	 */
+	private static function removeReversed(\Collection $cOperation): \Collection {
+
+		$types = [];
+
+		foreach($cOperation as $eOperation) {
+			$types[$eOperation['accountLabel']][$eOperation['type']] = TRUE;
+		}
+
+		if(array_any($types, fn(array $typesAccount) => count($typesAccount) > 1) === FALSE) {
+			return $cOperation;
+		}
+
+		$hashes = array_unique($cOperation->getColumn('hash'));
+
+		$cOperationByHash = \journal\Operation::model()
+			->select(['id', 'hash', 'accountLabel', 'type', 'amount'])
+			->whereHash('IN', $hashes)
+			->getCollection(index: ['hash', 'id']);
+
+		$getKey = function(\Collection $cOperationEntry, bool $isReversed): string {
+
+			$lines = $cOperationEntry->makeArray(function(\journal\Operation $eOperation) use($isReversed) {
+
+				$isDebit = ($eOperation['type'] === \journal\Operation::DEBIT);
+
+				return $eOperation['accountLabel'].' '.(($isDebit !== $isReversed) ? '+' : '-').number_format($eOperation['amount'], 2, '.', '');
+
+			});
+
+			sort($lines);
+
+			return implode(' ', $lines);
+
+		};
+
+		$hashesWaiting = [];
+		$hashesReversed = [];
+
+		foreach($hashes as $hash) {
+
+			$keyReversed = $getKey($cOperationByHash[$hash], TRUE);
+
+			if(($hashesWaiting[$keyReversed] ?? []) !== []) {
+				$hashesReversed[] = array_shift($hashesWaiting[$keyReversed]);
+				$hashesReversed[] = $hash;
+			} else {
+				$hashesWaiting[$getKey($cOperationByHash[$hash], FALSE)][] = $hash;
+			}
+
+		}
+
+		return $cOperation->find(fn(\journal\Operation $eOperation) => in_array($eOperation['hash'], $hashesReversed, TRUE) === FALSE);
+
+	}
+
+	/**
 	 * Les soldes à confronter à l'avis annuel de la MSA : la charge personnelle de l'exploitant d'un
 	 * côté, ce qui reste dû à la caisse de l'autre.
 	 *
@@ -3978,8 +4465,8 @@ Class ClosingLib {
 	 * Le virement de TVA a-t-il déjà été écrit ?
 	 *
 	 * Une seule écriture pour tout le point, contrairement aux deux autres, où chaque compte porte la
-	 * sienne : c'est un virement de fin de période, pas la régularisation d'un écart. Le hash vit donc
-	 * sur l'une des deux lignes, celle du compte d'arrivée du moment, et il suffit d'en trouver une.
+	 * sienne : c'est un virement de fin de période, pas la régularisation d'un écart. Une seconde ne s'y
+	 * ajoute que si la première est validée. Il suffit donc de trouver une ligne qui porte un hash.
 	 */
 	public static function hasVatEntry(\Collection $cReconciliation): bool {
 
@@ -4006,17 +4493,99 @@ Class ClosingLib {
 	 */
 	public static function getVatEntryLines(array $check, string $creditDestination): array {
 
-		$entry = ReconciliationLib::getVatEntryLines(
-			$check['toClear'],
-			$check['net'],
-			$check['entryAccounts'],
-			$creditDestination
-		);
+		if($check['entry'] === []) {
+			return [];
+		}
+
+		$entry = self::getVatTransferLines($check, $check['entryAccounts'], $creditDestination);
 
 		// L'arrondi porte sur le compte d'arrivée confronté : une autre destination l'écarte.
-		$entryRounded = self::getVatRoundedEntry($entry, $check['written'], $check['rounding'], $check['roundingAccounts']);
+		$entryRounded = self::getVatRoundedEntry($entry, $check['replaced'], $check['rounding'], $check['roundingAccounts']);
 
 		return ($entryRounded === []) ? $entry : $entryRounded;
+
+	}
+
+	/**
+	 * L'écriture entière du virement, moins ce que les écritures qui restent ont déjà passé : leur inverse quand il n'y a
+	 * plus rien à virer.
+	 *
+	 * @param array $transfer Le point de TVA, ou ses clés `toClear`, `net`, `declared`, `restDestination`, `written` et `kept`
+	 */
+	private static function getVatTransferLines(array $transfer, array $accounts, string $creditDestination): array {
+
+		// Des comptes qui se compensent exactement ne donnent ni dette ni crédit, il n'y a rien à virer
+		if($transfer['declared'] === [] and $transfer['net'] === 0.0 and $transfer['written'] === []) {
+			return [];
+		}
+
+		$lines = ReconciliationLib::getVatEntryLines($transfer['toClear'], $transfer['net'], $accounts, $transfer['restDestination'] ?? $creditDestination, $transfer['declared']);
+
+		if($transfer['kept'] === []) {
+			return $lines;
+		}
+
+		$accountsLine = array_column(array_merge($transfer['kept'], $lines), NULL, 'accountLabel');
+		$linesLeft = [];
+
+		foreach(self::sumVatEffect(array_merge($lines, self::reverseLines($transfer['kept']))) as $accountLabel => $amount) {
+			$linesLeft[] = ReconciliationLib::line($accountsLine[$accountLabel], ($amount > 0) ? \journal\Operation::DEBIT : \journal\Operation::CREDIT, abs($amount));
+		}
+
+		return $linesLeft;
+
+	}
+
+	/**
+	 * Où va ce que les déclarations déposées doivent ou rendent, par compte d'arrivée, débit positif.
+	 *
+	 * Ce qui est déclaré garde le montant de sa déclaration : une écriture saisie après elle va à part, une créance et une
+	 * dette ne se compensant pas (PCG, art. 112-2). Le crédit d'une période s'impute sur la suivante, comme la déclaration
+	 * le reporte.
+	 *
+	 * @param list<array{net: float, isRefund: bool}> $declared Dans l'ordre des périodes
+	 */
+	private static function getVatDeclaredArrivals(array $declared, array $toClear): array {
+
+		if($declared === []) {
+			return [];
+		}
+
+		// L'acompte versé n'est rattaché à aucune déclaration : la dernière de l'exercice l'impute
+		foreach($toClear as $accountLabel => $account) {
+			if(str_starts_with((string)$accountLabel, \account\AccountSetting::VAT_DEPOSIT_CLASS)) {
+				$declared[array_key_last($declared)]['net'] += $account['amount'];
+			}
+		}
+
+		$arrivals = ['debit' => 0.0, ReconciliationLib::VAT_REFUND => 0.0];
+		$credit = 0.0;
+
+		foreach($declared as ['net' => $net, 'isRefund' => $isRefund]) {
+
+			$credit = round($credit + $net, 2);
+
+			if($credit < 0 or $isRefund) {
+				$destination = ($credit < 0) ? 'debit' : ReconciliationLib::VAT_REFUND;
+				$arrivals[$destination] = round($arrivals[$destination] + $credit, 2);
+				$credit = 0.0;
+			}
+
+		}
+
+		return array_filter([ReconciliationLib::VAT_REPORT => $credit] + $arrivals, fn($amount) => $amount !== 0.0);
+
+	}
+
+	/**
+	 * Où va, s'il est en faveur de la structure, ce qui n'est dans aucune déclaration : au report quand une déclaration en a
+	 * arrêté le reste, NULL quand le virement entier suit la destination du crédit.
+	 */
+	private static function getVatRestDestination(array $declared, \vat\Declaration $eDeclaration): ?string {
+
+		$isLiquidated = ($eDeclaration->notEmpty() and $eDeclaration['accountedWithOperations'] === TRUE);
+
+		return ($declared !== [] or $isLiquidated) ? ReconciliationLib::VAT_REPORT : NULL;
 
 	}
 
@@ -4051,24 +4620,48 @@ Class ClosingLib {
 	 * pas contre le premier arrondi. Une confrontation sans écart n'a rien à arrondir, même quand
 	 * l'écriture passée en porte un.
 	 */
-	private static function getVatRounding(array $reconciliation, array $balances, array $entry, array $written, array $accountsRounding, float $net, array $data, ?string $destination): array {
+	private static function getVatRounding(array $reconciliation, array $balances, array $entry, array $kept, array $replaced, array $accountsRounding, float $net, float $rest, array $data, ?string $destination): array {
 
+		$reconciliation = self::withoutVatRest($reconciliation, $rest);
 		$gaps = array_filter($reconciliation, fn($balance) => ($balance['gap'] !== NULL and round($balance['gap'], 2) !== 0.0));
 
 		if($gaps === []) {
 			return [];
 		}
 
-		$writtenTransfer = self::withoutVatRounding($written, $accountsRounding);
+		$replacedTransfer = self::withoutVatRounding($replaced, $accountsRounding);
 
-		if($entry !== [] or $writtenTransfer === $written) {
+		if($entry !== [] or $replacedTransfer === $replaced) {
 			return ReconciliationLib::getVatRoundingLines($reconciliation, $accountsRounding);
 		}
 
-		$accountsTransfer = self::withVatEntryEffect($balances, array_merge(self::reverseLines($written), $writtenTransfer), $data['cAccountPlan'], $written);
-		$reconciliationTransfer = self::withVatReconciliation($accountsTransfer, $net, $data['cReconciliationVat'], $data['cFileVat'], $data['cAccountPlan'], $destination);
+		$accountsTransfer = self::withVatEntryEffect($balances, array_merge($kept, $replacedTransfer), $data['cAccountPlan'], array_merge($kept, $replaced));
+		$reconciliationTransfer = self::withVatReconciliation(self::withVatLiquidatedAfter($accountsTransfer, $data['vatDeclarationEffect']['liquidatedAfter']), $net, $data['cReconciliationVat'], $data['cFileVat'], $data['cAccountPlan'], $destination);
 
-		return ReconciliationLib::getVatRoundingLines($reconciliationTransfer, $accountsRounding);
+		return ReconciliationLib::getVatRoundingLines(self::withoutVatRest($reconciliationTransfer, $rest), $accountsRounding);
+
+	}
+
+	/**
+	 * La confrontation sans ce qui n'est dans aucune déclaration, quand le montant déclaré ne le comprend pas : l'arrondi
+	 * d'une déclaration se mesure sur ce qu'elle a compté.
+	 */
+	private static function withoutVatRest(array $reconciliation, float $rest): array {
+
+		foreach($reconciliation as $accountLabel => $balance) {
+
+			$amount = ($balance['side'] === 'debit') ? max(0.0, -$rest) : (($balance['side'] === 'credit') ? max(0.0, $rest) : 0.0);
+
+			if($amount === 0.0 or $balance['accounting'] === NULL or $balance['gap'] === NULL or abs($balance['gap']) < ReconciliationLib::VAT_ROUNDING_LIMIT) {
+				continue;
+			}
+
+			$accounting = round($balance['accounting'] - $amount, 2);
+			$reconciliation[$accountLabel] = ['accounting' => $accounting, 'gap' => ReconciliationLib::getGap($accounting, $balance['stated'])] + $balance;
+
+		}
+
+		return $reconciliation;
 
 	}
 
@@ -4081,17 +4674,20 @@ Class ClosingLib {
 		$labelsRounding = [(string)$accountsRounding['charge']['accountLabel'], (string)$accountsRounding['product']['accountLabel']];
 		$arrivalLabels = array_map(fn($class) => \account\AccountLabelLib::pad($class), [ReconciliationLib::VAT_DEBIT, ReconciliationLib::VAT_CREDIT, ReconciliationLib::VAT_REIMBURSE]);
 
-		$linesArrival = array_values(array_filter($written, fn($line) => in_array((string)$line['accountLabel'], $arrivalLabels, TRUE)));
+		// L'arrondi va au dernier compte d'arrivée de l'écriture (`ReconciliationLib::withVatRounding()`)
+		$linesArrival = [];
 
-		if($linesArrival === []) {
-			return $written;
+		foreach($written as $line) {
+			if(in_array((string)$line['accountLabel'], $arrivalLabels, TRUE)) {
+				$linesArrival[$line['hash']] = $line;
+			}
 		}
 
 		return array_map(function($line) use($labelsRounding, $linesArrival) {
 
-			if(in_array((string)$line['accountLabel'], $labelsRounding, TRUE)) {
-				$line['accountLabel'] = $linesArrival[0]['accountLabel'];
-				$line['eAccount'] = $linesArrival[0]['eAccount'];
+			if(in_array((string)$line['accountLabel'], $labelsRounding, TRUE) and isset($linesArrival[$line['hash']])) {
+				$line['accountLabel'] = $linesArrival[$line['hash']]['accountLabel'];
+				$line['eAccount'] = $linesArrival[$line['hash']]['eAccount'];
 			}
 
 			return $line;
@@ -4269,6 +4865,333 @@ Class ClosingLib {
 	}
 
 	/**
+	 * Ce que les déclarations ont fait de la TVA de l'exercice : ce que leurs liquidations ont passé après lui, et ce que
+	 * celles qui ne sont pas liquidées ont déclaré.
+	 *
+	 * Une liquidation est datée du jour de sa comptabilisation (`\vat\VatLib::createOperations()`) : celle de décembre
+	 * est au journal de l'exercice suivant dès qu'elle est comptabilisée en janvier. Les écritures qu'une déclaration
+	 * compte lui sont rattachées avec leur date, comme celles de sa liquidation : la somme de celles qui suivent
+	 * l'exercice laisse ce que la liquidation a pris à l'exercice et aux précédents, quel que soit l'exercice où la
+	 * déclaration est rangée.
+	 *
+	 * Un dépôt rattache toute pièce encore libre, dont les virements de TVA et les à-nouveaux. Un virement ne déclare
+	 * rien, et l'à-nouveau qui suit l'exercice répète ses soldes. L'à-nouveau de l'exercice, lui, contient ce que la
+	 * liquidation d'une période antérieure solde ensuite, dans l'exercice ou après lui : les deux se lisent ensemble.
+	 *
+	 * La taxe sur le chiffre d'affaires des exploitants agricoles arrive au même compte à payer sans être de la TVA : elle
+	 * en est retirée, pour que ce compte se confronte à la seule TVA due de la déclaration.
+	 *
+	 * @return array{liquidatedAfter: array<string, float>, declared: list<array{net: float, isRefund: bool}>}
+	 */
+	public static function getVatDeclarationEffect(FinancialYear $eFinancialYear): array {
+
+		$effect = ['liquidatedAfter' => [], 'declared' => []];
+
+		$cDeclaration = \vat\Declaration::model()
+			->select(['id', 'from', 'to', 'data', 'accountedWithOperations', 'liquidatedByClosing'])
+			->whereStatus('!=', \vat\Declaration::DRAFT)
+			->sort(['from' => SORT_ASC])
+			->getCollection();
+
+		if($cDeclaration->empty()) {
+			return $effect;
+		}
+
+		$hashesTransfer = Reconciliation::model()
+			->whereCheckKey(ReconciliationLib::CHECK_VAT)
+			->whereHash('!=', NULL)
+			->getColumn('hash');
+
+		$isOpening = self::getVatOpeningSql();
+		$mOperation = \journal\Operation::model();
+
+		if($hashesTransfer !== []) {
+			$mOperation->or(
+				fn() => $this->whereHash(NULL),
+				fn() => $this->whereHash('NOT IN', $hashesTransfer),
+			);
+		}
+
+		// Une vente déclarée par une rectificative est rattachée sans être comptée
+		$cOperation = $mOperation
+			->select([
+				'vatDeclaration', 'accountLabel',
+				'period' => new \Sql('IF(date > '.$mOperation->format($eFinancialYear['endDate']).', "after", IF(financialYear = '.$mOperation->format($eFinancialYear).', "within", "before"))'),
+				'balance' => new \Sql('SUM(IF(type = "debit", amount, -amount))', 'float'),
+				'hasOpening' => new \Sql('MAX('.$isOpening.')', 'bool'),
+			])
+			->whereVatDeclaration('IN', $cDeclaration)
+			->whereVatRectifiedAt(NULL)
+			->or(
+				fn() => $this->whereDate('<=', $eFinancialYear['endDate']),
+				fn() => $this->where('NOT '.$isOpening),
+			)
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::CHARGE_TURNOVER_UNRECUPERABLE_ACCOUNT_CLASS.'%'),
+			)
+			->group(['vatDeclaration', 'accountLabel', 'period'])
+			->getCollection();
+
+		$balances = [];
+		$withOpening = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$balances[$eOperation['vatDeclaration']['id']][$eOperation['period']][(string)$eOperation['accountLabel']] = round($eOperation['balance'], 2);
+
+			if($eOperation['hasOpening'] and $eOperation['period'] === 'within') {
+				$withOpening[$eOperation['vatDeclaration']['id']] = TRUE;
+			}
+
+		}
+
+		$cDeclarationPending = new \Collection();
+		$liquidatedBefore = 0.0;
+
+		foreach($cDeclaration as $eDeclaration) {
+
+			$balancesDeclaration = $balances[$eDeclaration['id']] ?? [];
+			$isLiquidated = ($eDeclaration['accountedWithOperations'] === TRUE and $eDeclaration['liquidatedByClosing'] !== TRUE);
+
+			if($isLiquidated) {
+
+				if(isset($balancesDeclaration['within']) or isset($balancesDeclaration['before'])) {
+					self::addVatLiquidatedAfter($effect['liquidatedAfter'], $balancesDeclaration['after'] ?? [], isEnded: ($eDeclaration['to'] <= $eFinancialYear['endDate']));
+				}
+
+				// Ses propres écritures s'y compensent, sauf une taxe qu'elle n'a pas soldée : il reste ce qu'elle solde d'avant l'exercice
+				$liquidatedBefore += self::sumVatDeclared($balancesDeclaration['within'] ?? []) + self::sumVatDeclared($balancesDeclaration['after'] ?? []);
+
+			// Une période qui commence après l'exercice n'y a pris que des écritures tardives
+			} else if(isset($balancesDeclaration['within']) and $eDeclaration['from'] <= $eFinancialYear['endDate']) {
+
+				$net = self::sumVatDeclared($balancesDeclaration['within']);
+
+				if(isset($withOpening[$eDeclaration['id']])) {
+					$net += $liquidatedBefore;
+				}
+
+				$effect['declared'][] = ['net' => round($net, 2), 'isRefund' => ((float)($eDeclaration['data']['8002'] ?? 0) > 0)];
+				$cDeclarationPending[] = $eDeclaration;
+
+			}
+
+		}
+
+		if($effect['declared'] !== [] and self::hasVatLiquidatedByHand($eFinancialYear, $cDeclarationPending)) {
+			$effect['declared'] = [];
+		}
+
+		return $effect;
+
+	}
+
+	/**
+	 * Un à-nouveau saisi ou repris est, comme pour `\journal\OperationLib::applyOpening()`, au premier jour dans un journal de
+	 * bilan, sans `isOpening`. L'extourne que l'ouverture y passe est un mouvement de l'exercice, que sa déclaration compte.
+	 */
+	private static function getVatOpeningSql(): string {
+
+		$cJournalCode = \journal\JournalCodeLib::getForBilan();
+
+		if($cJournalCode->empty()) {
+			return '(m1.isOpening = 1)';
+		}
+
+		$isFirstDay = new FinancialYearModel()
+			->whereId(new \Sql('m1.financialYear'))
+			->whereStartDate(new \Sql('m1.date'))
+			->existsSql();
+
+		return '(m1.isOpening = 1 OR ('.
+			'm1.journalCode IS NOT NULL AND m1.journalCode IN ('.implode(', ', $cJournalCode->getIds()).')'.
+			' AND (m1.hash IS NULL OR m1.hash NOT LIKE "%'.\journal\JournalSetting::HASH_LETTER_RETAINED.'")'.
+			' AND '.$isFirstDay.
+		'))';
+
+	}
+
+	/** Le net des comptes que la déclaration solde, sans l'acompte, qu'aucune déclaration ne compte dans ses écritures. */
+	private static function sumVatDeclared(array $balances): float {
+
+		return array_sum(array_filter($balances, fn($accountLabel) => (
+			self::isVatToClear((string)$accountLabel) and
+			str_starts_with((string)$accountLabel, \account\AccountSetting::VAT_DEPOSIT_CLASS) === FALSE
+		), ARRAY_FILTER_USE_KEY));
+
+	}
+
+	/** @param bool $isEnded Au-delà de l'exercice, le compte d'arrivée comprend aussi la taxe de l'exercice suivant : il ne se confronte pas */
+	private static function addVatLiquidatedAfter(array &$liquidated, array $balances, bool $isEnded): void {
+
+		foreach($balances as $accountLabel => $balance) {
+
+			$accountLabel = (string)$accountLabel;
+
+			if(str_starts_with($accountLabel, (string)\account\AccountSetting::CHARGE_TURNOVER_UNRECUPERABLE_ACCOUNT_CLASS)) {
+				$accountLabel = \account\AccountLabelLib::pad(ReconciliationLib::VAT_DEBIT);
+			}
+
+			if($isEnded or self::isVatToClear($accountLabel)) {
+				$liquidated[$accountLabel] = round(($liquidated[$accountLabel] ?? 0.0) + $balance, 2);
+			}
+
+		}
+
+	}
+
+	/**
+	 * La structure a-t-elle soldé elle-même de la TVA, en la liquidant, en la payant ou en encaissant un crédit ? Rien ne dit
+	 * de quelle déclaration : ce qui reste à virer ne se partage alors plus entre le déclaré et le reste.
+	 *
+	 * Le compte d'en face change d'une comptabilité à l'autre (44551, 4455, banque, compte de l'exploitant) : la pièce se
+	 * reconnaît à ce qu'elle n'a ni achat, ni vente, ni tiers. Une pièce prise à tort ne change que le partage, une pièce
+	 * manquée fait virer la TVA deux fois.
+	 */
+	private static function hasVatLiquidatedByHand(FinancialYear $eFinancialYear, \Collection $cDeclaration): bool {
+
+		// Un arrondi et la taxe sur le chiffre d'affaires vont avec une liquidation, sans en être ni un achat ni une vente
+		$classesAdmitted = [
+			\account\AccountSetting::CHARGE_TAX_ACCOUNT_CLASS,
+			\account\AccountSetting::CHARGES_OTHER_CLASS,
+			\account\AccountSetting::PRODUCT_OTHER_CLASS,
+		];
+
+		$mOperationCounterpart = self::getOperationsOfSameHash()
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_CREDIT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('NOT LIKE', \account\AccountSetting::VAT_BUY_CLASS_PREFIX.'%'),
+			);
+
+		foreach([
+			\account\AccountSetting::VAT_SELL_CLASS_PREFIX,
+			\account\AccountSetting::VAT_TO_PAY_INTRACOM_CLASS,
+			\account\AccountSetting::VAT_BUY_UNPAID_DEDUCTED_CLASS,
+			\account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS,
+			\account\AccountSetting::VAT_CHARGES_TO_COLLECT_CLASS,
+			\account\AccountSetting::VAT_SELL_PENDING_CLASS,
+			\account\AccountSetting::VAT_BUY_PENDING_CLASS,
+			...$classesAdmitted,
+		] as $class) {
+			$mOperationCounterpart->whereAccountLabel('NOT LIKE', $class.'%');
+		}
+
+		$mOperationTrade = self::getOperationsOfSameHash()
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::ASSET_GENERAL_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::STOCK_GENERAL_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::CHARGE_ACCOUNT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_ACCOUNT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS.'%'),
+			);
+
+		foreach($classesAdmitted as $class) {
+			$mOperationTrade->whereAccountLabel('NOT LIKE', $class.'%');
+		}
+
+		$mOperationArrival = self::getOperationsOfSameHash()
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', ReconciliationLib::VAT_DEBIT.'%'),
+				fn() => $this->whereAccountLabel('LIKE', ReconciliationLib::VAT_CREDIT.'%'),
+				fn() => $this->whereAccountLabel('LIKE', ReconciliationLib::VAT_REIMBURSE.'%'),
+			);
+
+		$hasNoArrival = 'NOT '.$mOperationArrival->existsSql();
+
+		// Le dépôt rattache à la période la pièce qui y paie la précédente. L'écriture du logiciel, elle, est datée après la sienne
+		$isAttachedByDate = new \vat\DeclarationModel()
+			->whereId(new \Sql('m1.vatDeclaration'))
+			->whereTo('>=', new \Sql('m1.date'))
+			->existsSql();
+
+		return \journal\Operation::model()
+			->whereFinancialYear($eFinancialYear)
+			->whereIsOpening(FALSE)
+			->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_RECONCILIATION)
+			->whereAmount('!=', 0.0)
+			->or(
+				fn() => $this
+					->or(
+						fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_SELL_CLASS_PREFIX.'%'),
+						fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_TO_PAY_INTRACOM_CLASS.'%'),
+					)
+					->whereType(\journal\Operation::DEBIT),
+				fn() => $this
+					->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_CLASS_PREFIX.'%')
+					->whereAccountLabel('NOT LIKE', \account\AccountSetting::VAT_CREDIT_CLASS.'%')
+					->whereType(\journal\Operation::CREDIT),
+			)
+			->or(
+				fn() => $this->whereVatDeclaration(NULL),
+				fn() => $this->where($isAttachedByDate),
+			)
+			// Passée au compte d'arrivée avant la première déclaration en attente, la pièce a liquidé une autre période en entier.
+			// Un paiement, lui, laisse un solde sur les comptes de TVA quelle que soit sa date
+			->or(
+				fn() => $this->whereDate('>=', $cDeclaration->first()['from']),
+				fn() => $this->where($hasNoArrival),
+			)
+			->where($mOperationCounterpart->existsSql())
+			->where('NOT '.$mOperationTrade->existsSql())
+			->exists();
+
+	}
+
+	/** Pour existsSql() : les lignes de la même pièce, sans celles à zéro qu'un import de FEC crée. */
+	private static function getOperationsOfSameHash(): \journal\OperationModel {
+
+		return new \journal\OperationModel()
+			->where('s1.hash', new \Sql('m1.hash'))
+			->whereAmount('!=', 0.0);
+
+	}
+
+	/**
+	 * Les soldes à virer : ceux de l'exercice sans le virement enregistré, moins ce qu'une liquidation a passé après lui.
+	 *
+	 * Le virement se retire pour que l'écriture proposée soit entière, l'enregistrement la mettant à la place de la sienne.
+	 */
+	private static function getVatBalancesToTransfer(array $balances, array $liquidatedAfter, array $written): array {
+
+		foreach([$liquidatedAfter, self::sumVatEffect(self::reverseLines($written))] as $effect) {
+
+			foreach($effect as $accountLabel => $amount) {
+
+				$accountLabel = (string)$accountLabel;
+
+				$balance = $balances[$accountLabel] ?? ['accountLabel' => $accountLabel, 'debit' => 0.0, 'credit' => 0.0];
+				$remaining = round($balance['debit'] - $balance['credit'] + $amount, 2);
+
+				$balances[$accountLabel] = ['debit' => max(0.0, $remaining), 'credit' => max(0.0, -$remaining)] + $balance;
+
+			}
+
+		}
+
+		return $balances;
+
+	}
+
+	/** Les comptes d'arrivée avec ce qu'une liquidation y a passé après l'exercice, compris dans le montant déclaré. */
+	private static function withVatLiquidatedAfter(array $accounts, array $liquidated): array {
+
+		foreach([ReconciliationLib::VAT_DEBIT, ReconciliationLib::VAT_CREDIT, ReconciliationLib::VAT_REIMBURSE] as $class) {
+
+			$accountLabel = \account\AccountLabelLib::pad($class);
+
+			if(isset($liquidated[$accountLabel])) {
+				$accounts[$accountLabel]['after'] = round(($accounts[$accountLabel]['after'] ?? 0.0) + $liquidated[$accountLabel], 2);
+			}
+
+		}
+
+		return $accounts;
+
+	}
+
+	/**
 	 * Un compte que la déclaration solde : TVA déductible, collectée, et acomptes versés.
 	 *
 	 * L'acompte a sa place ici même s'il n'est ni de la déductible ni de la collectée : c'est de la
@@ -4315,24 +5238,24 @@ Class ClosingLib {
 	 */
 	public static function getVatWrittenEntry(\Collection $cReconciliation, \Collection $cAccount = new \Collection()): array {
 
-		$hash = self::getVatEntryHash($cReconciliation);
-
-		if($hash === NULL) {
-			return [];
-		}
-
 		$lines = [];
 
-		foreach(\journal\OperationLib::getByHash($hash) as $eOperation) {
+		foreach(array_filter($cReconciliation->getColumn('hash')) as $hash) {
 
-			// Le compte du plan et non un élément vide : une fois l'écriture passée, les comptes qu'elle
-			// a soldés sortent de la balance, et c'est d'ici que le tableau tire leur intitulé.
-			$lines[] = [
-				'accountLabel' => (string)$eOperation['accountLabel'],
-				'type' => $eOperation['type'],
-				'amount' => (float)$eOperation['amount'],
-				'eAccount' => \account\AccountLib::findByAccountNumber($cAccount, (string)$eOperation['accountLabel']),
-			];
+			foreach(\journal\OperationLib::getByHash($hash) as $eOperation) {
+
+				// Le compte du plan et non un élément vide : une fois l'écriture passée, les comptes qu'elle
+				// a soldés sortent de la balance, et c'est d'ici que le tableau tire leur intitulé.
+				$lines[] = [
+					'accountLabel' => (string)$eOperation['accountLabel'],
+					'type' => $eOperation['type'],
+					'amount' => (float)$eOperation['amount'],
+					'eAccount' => \account\AccountLib::findByAccountNumber($cAccount, (string)$eOperation['accountLabel']),
+					'hash' => $hash,
+					'isValidated' => ($eOperation['number'] !== NULL),
+				];
+
+			}
 
 		}
 
@@ -4357,7 +5280,8 @@ Class ClosingLib {
 		// d'aujourd'hui. L'écriture déjà passée est **dedans** : elle se retranche pour retrouver le
 		// solde d'avant la clôture, sans quoi le compte d'arrivée paraîtrait porter un solde antérieur
 		// et l'avertissement qui signale une TVA mal ventilée se déclencherait sur notre propre
-		// écriture. Et l'écriture proposée n'y est pas encore : elle s'ajoute pour donner l'après.
+		// écriture. Et l'écriture qui fait l'après s'ajoute à ce solde d'avant : celle qui est
+		// proposée, entière, ou celle qui est passée quand il n'y a rien à changer.
 		//
 		// Un compte que l'écriture a soldé sort de la balance — `removeNullBalances()` retire tout
 		// solde nul —, d'où le passage par l'union des trois listes plutôt que par la seule balance.
@@ -4392,7 +5316,7 @@ Class ClosingLib {
 		foreach($labels as $accountLabel => $label) {
 
 			$before = round(($current[$accountLabel] ?? 0.0) - ($writtenEffect[$accountLabel] ?? 0.0), 2);
-			$after = round($before + ($writtenEffect[$accountLabel] ?? 0.0) + ($entryEffect[$accountLabel] ?? 0.0), 2);
+			$after = round($before + ($entryEffect[$accountLabel] ?? 0.0), 2);
 
 			$accounts[$accountLabel] = [
 				'accountLabel' => $accountLabel,
@@ -4402,8 +5326,9 @@ Class ClosingLib {
 				'after' => $after,
 				// Jamais mouvementé, ce qui n'est pas « soldé » : un compte qu'on a vidé et un compte
 				// dont on ne s'est jamais servi ont le même solde et ne disent pas la même chose. Le
-				// second n'existe ici que parce que l'écriture le fera exister.
-				'moved' => (round($before, 2) !== 0.0),
+				// second n'existe ici que parce que l'écriture le fera exister : un compte d'arrivée, jamais
+				// un compte à virer, qu'une écriture ne prend que s'il a servi.
+				'moved' => (round($before, 2) !== 0.0 or self::isVatToClear($accountLabel)),
 				// Un compte qui en regroupe d'autres n'est pas un compte sur lequel on écrit. Le
 				// critère est le plan lui-même et non une longueur de numéro : le plan agricole tient
 				// des feuilles à cinq chiffres (44551) comme à six (445662), et une règle de longueur
@@ -4431,6 +5356,24 @@ Class ClosingLib {
 
 	}
 
+	/** Les soldes d'avant avec le virement enregistré, que `withVatEntryEffect()` en retire. */
+	private static function withVatWritten(array $accounts, array $written): array {
+
+		$effect = self::sumVatEffect($written);
+
+		foreach(array_unique(array_column($written, 'accountLabel')) as $accountLabel) {
+
+			if(isset($accounts[$accountLabel])) {
+				// Le virement l'a mouvementé, même quand il l'a remis à zéro ou que son inverse l'annule
+				$accounts[$accountLabel] = ['before' => round($accounts[$accountLabel]['before'] + ($effect[$accountLabel] ?? 0.0), 2), 'moved' => TRUE] + $accounts[$accountLabel];
+			}
+
+		}
+
+		return $accounts;
+
+	}
+
 	/** L'effet d'une écriture sur chaque compte, en solde signé. */
 	private static function sumVatEffect(array $lines): array {
 
@@ -4445,7 +5388,7 @@ Class ClosingLib {
 
 		}
 
-		return $effect;
+		return array_filter($effect, fn($amount) => $amount !== 0.0);
 
 	}
 
@@ -5055,6 +5998,27 @@ Class ClosingLib {
 	}
 
 	/**
+	 * Vrai quand la saisie ne propose plus l'un de ces comptes retirés par le règlement ANC 2022-06 : au plan de
+	 * l'exercice, ni lui ni l'un de ses sous-comptes n'est actif et visible, ce que demande le champ Compte
+	 * (`account/index:query`). Il reste à choisir le 67 ou le 77 et à écrire le numéro détaillé.
+	 */
+	public static function hasExceptionalClosedNotProposed(\Collection $cOperation, \Collection $cAccountPlan): bool {
+
+		$classes = array_merge(\account\AccountSetting::EXCEPTIONAL_CLASSES_CLOSED, \account\AccountSetting::EXCEPTIONAL_PRODUCT_CLASSES_CLOSED);
+
+		$cAccountProposed = $cAccountPlan->find(fn(\account\Account $eAccount) => (
+			$eAccount['status'] === \account\Account::ACTIVE and
+			$eAccount['visible'] and
+			\account\AccountLabelLib::isFromClasses($eAccount['class'], $classes)
+		));
+
+		return $cOperation->contains(fn(\journal\Operation $eOperation) => (
+			$cAccountProposed->contains(fn(\account\Account $eAccount) => \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], $eAccount['class'])) === FALSE
+		));
+
+	}
+
+	/**
 	 * Les comptes d'emprunt débiteurs, dans la forme des comptes d'attente (`accountLabel`, et `total`
 	 * en crédit moins débit) pour que la refermeture les liste comme eux. Un emprunt n'est jamais
 	 * débiteur : son capital restant dû manque, ou les remboursements saisis le dépassent, et le bilan
@@ -5093,7 +6057,7 @@ Class ClosingLib {
 	}
 
 	/**
-	 * Le décompte par phase et par statut, plus le point bloquant le plus lourd.
+	 * Le décompte par phase et par statut, avec les points à vérifier.
 	 */
 	public static function summarizeChecks(array $checks): array {
 
@@ -5109,7 +6073,6 @@ Class ClosingLib {
 
 		$blocking = 0;
 		$watch = [];
-		$heaviest = NULL;
 		// Les écarts constatés entre un solde et la pièce qui lui fait face. Ils ne rendent pas le
 		// point bloquant — c'est l'utilisateur qui juge —, mais rien d'autre ne les annoncerait de
 		// l'extérieur : un point de comparaison ne bloque que pour un emprunt débiteur, quel que soit
@@ -5122,7 +6085,9 @@ Class ClosingLib {
 
 			// Un point coché dont les chiffres n'ont pas bougé est traité, et c'est le seul aboutissement
 			// qu'un point informatif connaisse : il n'a pas de conforme à atteindre.
-			if(($check['checked'] ?? NULL) !== NULL and ($check['checkedChanged'] ?? FALSE) === FALSE) {
+			$isVerified = (($check['checked'] ?? NULL) !== NULL and ($check['checkedChanged'] ?? FALSE) === FALSE);
+
+			if($isVerified) {
 				$phases[$check['phase']]['verified']++;
 			}
 
@@ -5138,17 +6103,18 @@ Class ClosingLib {
 				continue;
 			}
 
-			$phases[$check['phase']][$check['status']]++;
 			$phases[$check['phase']]['total']++;
 
+			// Un point coché n'est plus à vérifier, et son étape peut être faite. La comparaison garde le sien dans
+			// son compte : elle se juge par `verified`.
+			if($isVerified and $check['status'] === self::STATUS_WATCH and $check['phase'] !== self::PHASE_RECONCILIATION) {
+				continue;
+			}
+
+			$phases[$check['phase']][$check['status']]++;
+
 			if($check['status'] === self::STATUS_BLOCKING) {
-
 				$blocking++;
-
-				if($heaviest === NULL or $check['weight'] > $heaviest['weight']) {
-					$heaviest = $check;
-				}
-
 			} else if($check['status'] === self::STATUS_WATCH) {
 				// Le point entier, pas son libellé : celui-ci se rédige dans l'UI, qui le résout depuis
 				// la clé au moment de l'afficher.
@@ -5157,7 +6123,7 @@ Class ClosingLib {
 
 		}
 
-		return ['phases' => $phases, 'blocking' => $blocking, 'watch' => $watch, 'heaviest' => $heaviest, 'gaps' => $gaps];
+		return ['phases' => $phases, 'blocking' => $blocking, 'watch' => $watch, 'gaps' => $gaps];
 
 	}
 
@@ -5278,6 +6244,101 @@ Class ClosingLib {
 
 	}
 
+	/** Les finales dont la reprise des acomptes est entrée dans l'exercice suivant, avec un règlement qui peut encore être supprimé. */
+	private static function getTakeoverPaymentCheck(\Collection $cDocumentTakeover): array {
+
+		return [
+			'key' => 'takeoverPayment',
+			'theme' => self::THEME_COMPLETE,
+			'phase' => self::PHASE_ENTRY,
+			'status' => self::STATUS_BLOCKING,
+			'weight' => $cDocumentTakeover->count(),
+			'count' => $cDocumentTakeover->count(),
+			'cDocumentTakeover' => $cDocumentTakeover,
+			'url' => NULL,
+		];
+
+	}
+
+	/**
+	 * Les finales dont la vente est mal répartie entre deux exercices, ou comptée deux fois, par des écritures que la structure
+	 * ne peut plus supprimer. Rien n'empêche alors de clôturer, et le point donne le montant de chacune.
+	 *
+	 * @param ?\Collection $cDocumentCarriedAfter `frozen` de \preaccounting\FecTakeoverLib::getCarriedAfter(), quand l'appelant l'a déjà lu
+	 * @return list<array{eDocument: \selling\Invoice|\invoicing\Invoicing, sold: float, isTwice: bool}>
+	 */
+	public static function getTakeoverFrozen(FinancialYear $eFinancialYear, ?\Collection $cDocumentCarriedAfter = NULL): array {
+
+		$cDocumentCarriedAfter ??= \preaccounting\FecTakeoverLib::getCarriedAfter($eFinancialYear)['frozen'];
+
+		$frozen = [];
+
+		foreach([
+			[ClosingAccrualLib::getSoldNextYear($eFinancialYear, $cDocumentCarriedAfter), FALSE],
+			[ClosingAccrualLib::getAccruedBeforeTakeover($eFinancialYear, isFrozen: TRUE), TRUE],
+		] as [$cDocument, $isTwice]) {
+			foreach($cDocument as $eDocument) {
+				$frozen[] = ['eDocument' => $eDocument, 'sold' => \preaccounting\FecTakeoverLib::getSold($eDocument), 'isTwice' => $isTwice];
+			}
+		}
+
+		return $frozen;
+
+	}
+
+	public static function getTakeoverFrozenCheck(array $frozen): array {
+
+		return [
+			'key' => 'takeoverFrozen',
+			'theme' => self::THEME_COMPLETE,
+			'phase' => self::PHASE_ENTRY,
+			'status' => self::STATUS_WATCH,
+			'weight' => count($frozen),
+			'count' => count($frozen),
+			'frozen' => $frozen,
+			'url' => NULL,
+			// getChecks() et getRecloseChecks() ajoutent ces clés à leurs points, et la page de refermeture lit celui-ci sans eux
+			'groups' => [],
+			'weigh' => [],
+			'isWritten' => FALSE,
+		];
+
+	}
+
+	/**
+	 * Les finales de l'exercice dont l'import écrira la reprise des acomptes
+	 * (`\preaccounting\FecTakeoverLib::getForImport()`), et, hors du livre des recettes, celles dont il l'écrira quand la
+	 * plateforme les aura rendues (`\preaccounting\FecTakeoverLib::getAwaited()`). Une finale que l'import écarte ne bloque pas
+	 * la clôture, et avant son retour, celle qui n'a rien à reprendre non plus. Un exercice clos ne reçoit plus d'import et n'en
+	 * a aucune.
+	 */
+	public static function getTakeoversToImport(FinancialYear $eFinancialYear): \Collection {
+
+		if($eFinancialYear->acceptAdd() === FALSE) {
+			return new \Collection();
+		}
+
+		$cDocument = \preaccounting\FecTakeoverLib::getForImport(\structure\Structure::getConnected(), $eFinancialYear['startDate'], $eFinancialYear['endDate']);
+
+		foreach($cDocument as $eDocument) {
+			$eDocument['takeover'] += [
+				'isIncomplete' => (\preaccounting\ImportLib::getIgnoredReason($eDocument) !== NULL),
+				'source' => \preaccounting\FecTakeoverLib::getImportSource($eDocument),
+				'eFinancialYear' => $eFinancialYear,
+				'isAwaited' => FALSE,
+			];
+		}
+
+		// La saisie du livre ne prend ni le 4191 ni le 44587 : si la plateforme ne rendait jamais la finale, la structure ne
+		// pourrait pas écrire la reprise elle-même, et l'exercice ne se clôturerait pas
+		if($eFinancialYear->isCashReceipts() === FALSE) {
+			$cDocument->mergeCollection(\preaccounting\FecTakeoverLib::getAwaited($eFinancialYear['startDate'], $eFinancialYear['endDate']));
+		}
+
+		return $cDocument;
+
+	}
+
 	/**
 	 * Les points de la clôture au livre, ce qui refuse et ce qui avertit, une entrée par cause : l'écran,
 	 * la clôture et la refermeture lisent tous trois cette liste, et ne peuvent donc pas diverger.
@@ -5298,6 +6359,7 @@ Class ClosingLib {
 			'notClosedWaitingAccount' => \journal\OperationLib::getWaitingAccountValues($eFinancialYear),
 			'notClosedInternalAccount' => \journal\OperationLib::getInternalTransferAccountValues($eFinancialYear),
 			'notClosedSelfConsumption' => ClosingSelfConsumptionLib::getData($eStructure, $eFinancialYear),
+			'notClosedTakeoverFrozen' => self::getTakeoverFrozen($eFinancialYear, $checks['takeoverCarriedAfter']['frozen']),
 			'notClosedNextAccounting' => self::getNextAccounting($eFinancialYear),
 		];
 
@@ -5309,15 +6371,21 @@ Class ClosingLib {
 	 * pour les montrer.
 	 *
 	 * La liste entière des cahiers à clôturer accompagne les causes (cRegisterToClose) : la carte de la
-	 * caisse les montre tous, brouillard compris, et n'a pas à la relire.
+	 * caisse les montre tous, brouillard compris, et n'a pas à la relire. Les finales reprises après l'exercice aussi
+	 * (takeoverCarriedAfter), dont les figées sont un avertissement.
 	 */
 	public static function getCashReceiptsRefusalChecks(FinancialYear $eFinancialYear): array {
 
+		$takeoverCarriedAfter = \preaccounting\FecTakeoverLib::getCarriedAfter($eFinancialYear);
+
 		return [
 			'cRegisterToClose' => self::getRegistersToClose($eFinancialYear),
+			'takeoverCarriedAfter' => $takeoverCarriedAfter,
 			'notClosedPreviousFinancialYear' => FinancialYearLib::getPreviousNotClosed($eFinancialYear),
 			'notClosedCashDraft' => \cash\CashLib::countDraft($eFinancialYear['startDate'], $eFinancialYear['endDate']),
 			'notClosedCashImport' => self::getCashToImport($eFinancialYear),
+			'notClosedTakeoverImport' => self::getTakeoversToImport($eFinancialYear),
+			'notClosedTakeoverPayment' => $takeoverCarriedAfter['writable'],
 		];
 
 	}
@@ -5326,10 +6394,10 @@ Class ClosingLib {
 	public static function getCashReceiptsFailing(array $checks, array $causes): array {
 
 		return array_values(array_filter($causes, fn(string $cause) => match($cause) {
-			'notClosedPreviousFinancialYear', 'notClosedCashDraft', 'notClosedCashImport', 'notClosedCashRegister', 'notClosedNextAccounting' => $checks[$cause]->notEmpty(),
+			'notClosedPreviousFinancialYear', 'notClosedCashDraft', 'notClosedCashImport', 'notClosedTakeoverImport', 'notClosedTakeoverPayment', 'notClosedCashRegister', 'notClosedNextAccounting' => $checks[$cause]->notEmpty(),
 			'notClosedDocument' => $checks[$cause] > 0,
 			'notClosedBankCashflow' => self::countCashflowWaiting($checks[$cause]) > 0,
-			'notClosedWaitingAccount', 'notClosedInternalAccount' => count($checks[$cause]) > 0,
+			'notClosedWaitingAccount', 'notClosedInternalAccount', 'notClosedTakeoverFrozen' => count($checks[$cause]) > 0,
 			'notClosedSelfConsumption' => ($checks[$cause] !== NULL and $checks[$cause]['isComplete'] === FALSE),
 		}));
 
@@ -5401,9 +6469,21 @@ Class ClosingLib {
 
 		}
 
+		if(in_array('notClosedTakeoverImport', $failing)) {
+			$closeChecks[] = self::getTakeoverImportCheck($checks['notClosedTakeoverImport']);
+		}
+
+		if(in_array('notClosedTakeoverPayment', $failing)) {
+			$closeChecks[] = self::getTakeoverPaymentCheck($checks['notClosedTakeoverPayment']);
+		}
+
+		if(in_array('notClosedTakeoverFrozen', $failing)) {
+			$closeChecks[] = self::getTakeoverFrozenCheck($checks['notClosedTakeoverFrozen']);
+		}
+
 		if(in_array('notClosedBankCashflow', $failing)) {
 
-			$check = self::getBankCashflowCheck($eStructure, $eFinancialYear, $checks['notClosedBankCashflow'], \bank\ImportLib::getWaitingImports());
+			$check = self::getBankCashflowCheck($eStructure, $eFinancialYear, $checks['notClosedBankCashflow'], \bank\ImportLib::getWaitingImports(), new \Collection());
 			$check['status'] = $status('notClosedBankCashflow');
 
 			$closeChecks[] = $check;
@@ -5482,12 +6562,53 @@ Class ClosingLib {
 
 	}
 
-	/** Une refermeture garde la date de la première clôture, et l'identité qu'un exercice a déjà figée. */
+	/**
+	 * Une refermeture garde la date de la première clôture, et l'identité qu'un exercice a déjà figée. L'état clos se pose
+	 * sur l'élément, comme dans `updateClosed()` : l'archive y lit s'il faut le bilan de clôture.
+	 */
 	private static function updateReclosed(FinancialYear $eFinancialYear): void {
+
+		$eFinancialYear['status'] = FinancialYear::CLOSE;
 
 		$propertiesIdentity = FinancialYearLib::prepareIdentity(\structure\Structure::getConnected(), $eFinancialYear);
 
-		FinancialYear::model()->update($eFinancialYear, ['status' => FinancialYear::CLOSE] + $eFinancialYear->extracts($propertiesIdentity));
+		FinancialYear::model()->update($eFinancialYear, $eFinancialYear->extracts(array_merge(['status'], $propertiesIdentity)));
+
+	}
+
+	/**
+	 * Le hash des groupes déséquilibrés d'un exercice, un par groupe et non par écriture, selon ce que la clôture en
+	 * fait : `writable` la bloque, `locked` avertit, `fecImport` ne demande rien (règle du 2026-11-22, une seule ligne
+	 * importée suffit). Leur nombre à tous est celui du livre-journal, `\journal\OperationLib::countUnbalanced()`.
+	 *
+	 * Un mouvement s'enregistre en partie double (PCG, art. 1031-1), mais une écriture validée ne se modifie plus
+	 * (art. 1031-3). Un groupe dont une seule ligne est figée suit la règle du groupe figé : sa modification
+	 * et sa suppression demandent que toutes ses lignes les acceptent (`OperationLib::prepareOperations()` et
+	 * `OperationLib::deleteByHash()`).
+	 */
+	public static function getUnbalancedGroups(\Collection $cOperation): array {
+
+		$states = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$hash = $eOperation['hash'];
+
+			if(str_ends_with($hash, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT) or $eOperation['import']->notEmpty()) {
+				$states[$hash] = 'fecImport';
+			} else if($eOperation->getWriteRefusal() !== NULL and ($states[$hash] ?? NULL) !== 'fecImport') {
+				$states[$hash] = 'locked';
+			} else {
+				$states[$hash] ??= 'writable';
+			}
+
+		}
+
+		return [
+			'writable' => array_keys($states, 'writable', TRUE),
+			'locked' => array_keys($states, 'locked', TRUE),
+			'fecImport' => array_keys($states, 'fecImport', TRUE),
+		];
 
 	}
 
@@ -5495,6 +6616,20 @@ Class ClosingLib {
 
 		if($eFinancialYear->isCashReceipts()) {
 			return self::closeCashReceipts($eStructure, $eFinancialYear);
+		}
+
+		FinancialYear::model()->beginTransaction();
+
+		// L'exercice se verrouille avant les contrôles, pour qu'ils voient ce qu'un autre geste a enregistré pendant
+		// l'attente, et donc avant la première écriture de la clôture, comme la numérotation et le dépôt d'une
+		// déclaration le prennent avant les lignes qu'ils lisent sous verrou : des dotations insérées avant lui
+		// s'interbloqueraient avec un dépôt qui tient l'exercice.
+		if(self::lockForClose($eStructure, $eFinancialYear) === FALSE) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			FinancialYear::model()->commit();
+			return FALSE;
+
 		}
 
 		// Les causes de refus sont journalisées séparément, et toutes sont évaluées : un booléen
@@ -5515,8 +6650,12 @@ Class ClosingLib {
 				'notClosedInternalAccount' => count(\journal\OperationLib::getInternalTransferAccountValues($eFinancialYear)) > 0,
 				'notClosedWaitingAccount' => count(\journal\OperationLib::getWaitingAccountValues($eFinancialYear)) > 0,
 				'notClosedBalance' => \journal\TrialBalanceLib::isBalanced($eFinancialYear) === FALSE,
+				'notClosedUnbalancedOperations' => self::getUnbalancedGroups(\journal\OperationLib::getUnbalanced(new \Search(['financialYear' => $eFinancialYear]))[0])['writable'] !== [],
 				'notClosedCashRegister' => self::getRegistersToClose($eFinancialYear)->notEmpty(),
 				'notClosedCashImport' => self::getCashToImport($eFinancialYear)->notEmpty(),
+				'notClosedTakeoverImport' => self::getTakeoversToImport($eFinancialYear)->notEmpty(),
+				'notClosedTakeoverPayment' => \preaccounting\FecTakeoverLib::getCarriedAfter($eFinancialYear)['writable']->notEmpty(),
+				'notClosedAccrualTakeover' => ClosingAccrualLib::getAccruedBeforeTakeover($eFinancialYear)->notEmpty(),
 				// Miroir exact du point bloquant resultAllocation, échéance comprise : avant les six
 				// mois l'écran ne fait qu'avertir, et refuser ici rendrait ce silence trompeur. Sur
 				// un exercice de douze mois l'échéance est de toute façon dépassée quand la clôture
@@ -5528,6 +6667,7 @@ Class ClosingLib {
 				'notClosedDebtBeyondOneYear' => \overview\BalanceSheetModelLib::isDebtTermOver(\overview\BalanceSheetModelLib::getDebtTermCheck($eFinancialYear)),
 				'notClosedLoanDebit' => self::getLoanDebitAccounts(self::getLoanBalances($eFinancialYear)) !== [],
 				'notClosedBankCashflow' => self::countCashflowWaiting(\bank\CashflowLib::getWaitingByAccount($eFinancialYear)) > 0,
+				'notClosedAssetAddedLater' => \asset\AssetLib::getOperationsAddedAfter($eFinancialYear)->notEmpty(),
 			};
 
 			if($isFailing) {
@@ -5538,28 +6678,8 @@ Class ClosingLib {
 		}
 
 		if($isRefused) {
-			return FALSE;
-		}
-
-		FinancialYear::model()->beginTransaction();
-
-		// L'exercice se verrouille avant la première écriture de la clôture, comme la numérotation et le dépôt d'une
-		// déclaration le prennent avant les lignes qu'ils lisent sous verrou : des dotations insérées avant lui
-		// s'interbloqueraient avec un dépôt qui tient l'exercice. Son statut se relit dans ce verrou, une clôture
-		// concurrente ayant pu passer les mêmes refus et valider l'exercice pendant l'attente.
-		$eFinancialYearLocked = FinancialYear::model()
-			->select('status')
-			->whereId($eFinancialYear)
-			->getForUpdate();
-
-		if($eFinancialYearLocked['status'] === FinancialYear::CLOSE) {
-
-			\Fail::log('FinancialYear::notClosed');
-
-			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
 			FinancialYear::model()->commit();
 			return FALSE;
-
 		}
 
 		// 0- Annuler tous les imports FEC en attente
@@ -5571,7 +6691,7 @@ Class ClosingLib {
 		// 3- Solder le compte de l'exploitant si nécessaire
 		// Réservé à l'entreprise individuelle : en société, le solde du compte de l'exploitant se
 		// répartit sur les comptes courants d'associés, que le virement vers le capital écraserait.
-		$balanceMemberAccount = \journal\OperationLib::getMembersAccountValue($eFinancialYear);
+		$balanceMemberAccount = \journal\OperationLib::getMembersAccountValue($eFinancialYear, lock: TRUE);
 		if($balanceMemberAccount !== 0.0 and $eFinancialYear->isIndividual()) {
 			$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_INVENTORY);
 			$cOperation = ClosingLib::getMembersAccountCloseOperation($eFinancialYear, $hash, $balanceMemberAccount);
@@ -5592,18 +6712,47 @@ Class ClosingLib {
 		// Met à jour tous les fichiers de l'exercice
 		DocumentLib::regenerateAll($eStructure, $eFinancialYear);
 
-		// Génère les archives
-		$eArchive = new Archive([
-			'reason' => Archive::CLOSING,
-			'financialYear' => $eFinancialYear,
-			'from' => $eFinancialYear['startDate'],
-			'to' => $eFinancialYear['endDate'],
-		]);
-		ArchiveLib::create($eArchive);
+		self::createClosingArchive($eFinancialYear);
 
 		self::createCashAndSellingArchives($eStructure, $eFinancialYear);
 
 		DocumentLib::cleanBilanCache($eFinancialYear);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Relit sous le verrou de l'exercice ce qu'acceptClose() a jugé sur la lecture de la page : une clôture concurrente a
+	 * pu passer les mêmes refus et valider l'exercice pendant l'attente, puis l'exercice être rouvert. Le clôturer de
+	 * nouveau passerait ses écritures une seconde fois et produirait une seconde archive. Rend FALSE sur un refus.
+	 *
+	 * Le verrou est la première lecture de la transaction, pour que les contrôles qui suivent lisent ce que l'autre geste
+	 * a validé. Ce qu'ils prennent dans la mémoire de la requête se relit donc ici : la part des dettes à plus d'un an,
+	 * et la liste des exercices, où un exercice antérieur a pu être rouvert. Les dates et la tenue de l'exercice disent
+	 * quelle période clore et par quels contrôles : changées depuis, ou l'exercice supprimé, la page est à recharger.
+	 */
+	private static function lockForClose(\structure\Structure $eStructure, FinancialYear $eFinancialYear): bool {
+
+		$period = $eFinancialYear->extracts(['startDate', 'endDate', 'accountingMode']);
+
+		$isFound = FinancialYear::model()->reloadForUpdate($eFinancialYear, ['status', 'closeDate', 'debtBeyondOneYear', ...array_keys($period)]);
+		FinancialYearLib::deleteCache($eStructure);
+
+		if($eFinancialYear['status'] === FinancialYear::CLOSE) {
+			\Fail::log('FinancialYear::closedConcurrent');
+			return FALSE;
+		}
+
+		if($eFinancialYear['closeDate'] !== NULL) {
+			\Fail::log('FinancialYear::closeReopened');
+			return FALSE;
+		}
+
+		if($isFound === FALSE or $eFinancialYear->extracts(array_keys($period)) !== $period) {
+			\Fail::log('FinancialYear::notClosedChanged');
+			return FALSE;
+		}
 
 		return TRUE;
 
@@ -5616,8 +6765,18 @@ Class ClosingLib {
 	 */
 	private static function closeCashReceipts(\structure\Structure $eStructure, FinancialYear $eFinancialYear): bool {
 
-		$checks = self::getCashReceiptsChecks($eStructure, $eFinancialYear);
-		$refusals = self::getCashReceiptsFailing($checks, self::CLOSE_REFUSALS_CASH_RECEIPTS);
+		FinancialYear::model()->beginTransaction();
+
+		if(self::lockForClose($eStructure, $eFinancialYear) === FALSE) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			FinancialYear::model()->commit();
+			return FALSE;
+
+		}
+
+		// Les seuls refus : les avertissements, que la page a montrés, feraient tenir l'exercice plus longtemps pour rien
+		$refusals = self::getCashReceiptsFailing(self::getCashReceiptsRefusalChecks($eFinancialYear), self::CLOSE_REFUSALS_CASH_RECEIPTS);
 
 		if($refusals !== []) {
 
@@ -5625,11 +6784,10 @@ Class ClosingLib {
 				\Fail::log('FinancialYear::'.$failName);
 			}
 
+			FinancialYear::model()->commit();
 			return FALSE;
 
 		}
-
-		FinancialYear::model()->beginTransaction();
 
 		\journal\OperationLib::setNumbers($eFinancialYear);
 
@@ -5645,14 +6803,7 @@ Class ClosingLib {
 
 		$books = self::getBooksMadeFinal($eFinancialYear);
 
-		$eArchive = new Archive([
-			'reason' => Archive::CLOSING,
-			'financialYear' => $eFinancialYear,
-			'from' => $eFinancialYear['startDate'],
-			'to' => $eFinancialYear['endDate'],
-			'documents' => array_merge(ArchiveSetting::CASH_RECEIPTS_TYPES, $books),
-		]);
-		ArchiveLib::create($eArchive);
+		self::createClosingArchive($eFinancialYear, array_merge(ArchiveSetting::CASH_RECEIPTS_TYPES, $books));
 
 		self::regenerateBooks($eStructure, $books);
 
@@ -5759,24 +6910,46 @@ Class ClosingLib {
 		// n'aurait plus d'exercice ouvert pour la recevoir.
 		$cRegisterToClose = self::getRegistersToClose($eFinancialYear);
 		$cCashToImport = self::getCashToImport($eFinancialYear);
+		// Le même encore pour une opération bancaire sans écriture et un groupe déséquilibré qui se corrige : la
+		// refermeture rendrait l'exercice clos avec un mouvement absent du journal, ou enregistré à moitié (PCG,
+		// art. 1031-1 et 1031-2).
+		$cCashflowBank = \bank\CashflowLib::getWaitingByAccount($eFinancialYear);
+		$unbalancedGroups = self::getUnbalancedGroups(\journal\OperationLib::getUnbalanced(new \Search(['financialYear' => $eFinancialYear]))[0]);
+		// Et pour les acomptes d'une facture, que l'exercice refermé ne recevrait plus, ou garderait comptés deux fois
+		$cDocumentToImport = self::getTakeoversToImport($eFinancialYear);
+		$takeoverCarriedAfter = \preaccounting\FecTakeoverLib::getCarriedAfter($eFinancialYear);
+		$cDocumentAccruedBefore = ClosingAccrualLib::getAccruedBeforeTakeover($eFinancialYear);
 
 		if(
-			$membersAccountValue === 0.0 and
+			// La clôture accepte ce solde en société, et le vire elle-même en entreprise individuelle : la refermeture, qui
+			// n'écrit rien, laisserait alors un compte non soldé
+			($membersAccountValue === 0.0 or $eFinancialYear->isIndividual() === FALSE) and
 			count($waitingAccounts) === 0 and
 			count($internalAccount) === 0 and
 			$isBalanced === TRUE and
 			\overview\BalanceSheetModelLib::isDebtTermOver($debtTerm) === FALSE and
 			$loanDebitAccounts === [] and
 			$cRegisterToClose->empty() and
-			$cCashToImport->empty()
+			$cCashToImport->empty() and
+			self::countCashflowWaiting($cCashflowBank) === 0 and
+			$unbalancedGroups['writable'] === [] and
+			$cDocumentToImport->empty() and
+			$takeoverCarriedAfter['writable']->empty() and
+			$cDocumentAccruedBefore->empty()
 		) {
 			return NULL;
 		}
 
 		$cRegister = \cash\RegisterLib::getAll();
 
+		// Lu par l'écran, comme à la clôture : le point de la banque mène à la page qui rapproche les opérations d'un FEC
+		$eFinancialYear['cImport'] = ImportLib::getByFinancialYear($eFinancialYear);
+		// Lu par l'écran aussi : corriger le compte d'une écriture ne se dit pas de même à une structure redevable de la TVA
+		$eFinancialYear['hasVat'] = FinancialYearLib::getHasVatByFinancialYear(\structure\Structure::getConnected(), $eFinancialYear);
+
 		return [
 			'membersAccountValue' => $membersAccountValue,
+			'endowmentAccountValue' => \journal\OperationLib::getEndowmentAccountValue($eFinancialYear),
 			'waitingAccounts' => $waitingAccounts,
 			'internalAccount' => $internalAccount,
 			'isBalanced' => $isBalanced,
@@ -5785,9 +6958,17 @@ Class ClosingLib {
 			'hasCashRegister' => $cRegister->notEmpty(),
 			'cRegisterToClose' => $cRegisterToClose,
 			'cCashToImport' => $cCashToImport,
+			'cDocumentToImport' => $cDocumentToImport,
+			'cDocumentCarriedAfter' => $takeoverCarriedAfter['writable'],
+			'cDocumentAccruedBefore' => $cDocumentAccruedBefore,
+			'takeoverFrozen' => self::getTakeoverFrozen($eFinancialYear, $takeoverCarriedAfter['frozen']),
 			'cCashInactive' => \cash\CashLib::countWaitingAccountingImport($eFinancialYear['startDate'], $eFinancialYear['endDate'], \cash\Register::INACTIVE),
 			'cRegister' => $cRegister,
 			'cashClosingBalances' => self::getCashClosingBalances($cRegister, $eFinancialYear['endDate']),
+			'cCashflowBank' => $cCashflowBank,
+			'cImportWaiting' => $cCashflowBank->notEmpty() ? \bank\ImportLib::getWaitingImports() : new \Collection(),
+			'cReconciliationWaiting' => \bank\CashflowLib::getWaitingReconciled($eFinancialYear),
+			'unbalancedGroups' => $unbalancedGroups,
 		];
 
 	}
@@ -5799,9 +6980,14 @@ Class ClosingLib {
 			return;
 		}
 
+		FinancialYear::model()->beginTransaction();
+
+		self::lockForReclose($eFinancialYear);
+
 		// On revérifie les équilibres
 		if(self::checkReclose($eFinancialYear) !== NULL) {
-			throw new \FailAction('FinancialYear::reclose.check');
+			FinancialYear::model()->commit();
+			throw new \FailAction('financialYear\FinancialYear::reclose.check');
 		}
 
 		// On attribue des numéros aux nouvelles écritures
@@ -5809,9 +6995,14 @@ Class ClosingLib {
 
 		self::updateReclosed($eFinancialYear);
 
+		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_FINANCIAL_YEAR_RECLOSE, $eFinancialYear);
+
+		FinancialYear::model()->commit();
+
 		FinancialYearLib::deleteCache(\structure\Structure::getConnected());
 
-		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_FINANCIAL_YEAR_RECLOSE, $eFinancialYear);
+		// L'heure de cette archive fige les fiches saisies pendant la réouverture (`AssetLib::joinClosedBalance()`)
+		self::createClosingArchive($eFinancialYear);
 
 		self::createCashAndSellingArchives(\structure\Structure::getConnected(), $eFinancialYear);
 
@@ -5826,6 +7017,10 @@ Class ClosingLib {
 
 		$eStructure = \structure\Structure::getConnected();
 
+		FinancialYear::model()->beginTransaction();
+
+		self::lockForReclose($eFinancialYear);
+
 		$refusals = self::getCashReceiptsFailing(self::getCashReceiptsChecks($eStructure, $eFinancialYear), self::CLOSE_REFUSALS_CASH_RECEIPTS);
 
 		if($refusals !== []) {
@@ -5834,6 +7029,7 @@ Class ClosingLib {
 				\Fail::log('FinancialYear::'.$failName);
 			}
 
+			FinancialYear::model()->commit();
 			return;
 
 		}
@@ -5842,28 +7038,60 @@ Class ClosingLib {
 
 		self::updateReclosed($eFinancialYear);
 
-		FinancialYearLib::deleteCache($eStructure);
-
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_FINANCIAL_YEAR_RECLOSE, $eFinancialYear);
+
+		FinancialYear::model()->commit();
+
+		FinancialYearLib::deleteCache($eStructure);
 
 		$books = self::getBooksMadeFinal($eFinancialYear);
 
 		if($books !== []) {
 
-			$eArchive = new Archive([
-				'reason' => Archive::CLOSING,
-				'financialYear' => $eFinancialYear,
-				'from' => $eFinancialYear['startDate'],
-				'to' => $eFinancialYear['endDate'],
-				'documents' => $books,
-			]);
-			ArchiveLib::create($eArchive);
+			self::createClosingArchive($eFinancialYear, $books);
 
 			self::regenerateBooks($eStructure, $books);
 
 		}
 
 		self::createCashAndSellingArchives($eStructure, $eFinancialYear);
+
+	}
+
+	/**
+	 * Relit sous le verrou de l'exercice ce qu'acceptReClose() a jugé sur la lecture de la page : une seconde
+	 * refermeture lancée en même temps l'a passé elle aussi, et journaliserait une seconde refermeture avec sa
+	 * paire d'archives. Le verrou est la première lecture de la transaction, comme à la clôture, pour que les
+	 * contrôles qui suivent lisent ce que la refermeture concurrente a validé.
+	 */
+	private static function lockForReclose(FinancialYear $eFinancialYear): void {
+
+		FinancialYear::model()->reloadForUpdate($eFinancialYear, ['status', 'closeDate']);
+
+		if($eFinancialYear->acceptReClose() === FALSE) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			FinancialYear::model()->commit();
+
+			throw new \FailAction('financialYear\FinancialYear::reclosedConcurrent');
+
+		}
+
+		// La page a déjà lu la liste des exercices, où un exercice antérieur a pu être rouvert pendant l'attente
+		FinancialYearLib::deleteCache(\structure\Structure::getConnected());
+
+	}
+
+	/** L'archive de l'exercice entier, qui garde les documents tels que la clôture ou la refermeture les a arrêtés. */
+	private static function createClosingArchive(FinancialYear $eFinancialYear, ?array $documents = NULL): void {
+
+		ArchiveLib::create(new Archive([
+			'reason' => Archive::CLOSING,
+			'financialYear' => $eFinancialYear,
+			'from' => $eFinancialYear['startDate'],
+			'to' => $eFinancialYear['endDate'],
+			'documents' => $documents,
+		]));
 
 	}
 
@@ -5905,7 +7133,7 @@ Class ClosingLib {
 			return new \Collection();
 		}
 
-		$cAccount = \account\AccountLib::askByClasses([\account\AccountSetting::OWNER_S_ACCOUNT_CLASS, \account\AccountSetting::CAPITAL_CLASS]);
+		$cAccount = \account\AccountLib::askByClasses([\account\AccountSetting::OWNER_S_ACCOUNT_CLASS, \account\AccountSetting::CAPITAL_CLASS], $eFinancialYearPrevious);
 
 		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_OD);
 

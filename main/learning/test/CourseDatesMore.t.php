@@ -83,7 +83,7 @@ class CourseDatesMoreTest extends LearningDateFixtureTest {
 
 		$this->assertEquals(3, $this->getUpcoming($eCourse)['datesMore'], 'ouverte, la formation annonce ses trois dates de plus');
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateExternal', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'externalOnly' => '1',
 			'externalUrl' => 'https://formations.example.org/zztest-formation',

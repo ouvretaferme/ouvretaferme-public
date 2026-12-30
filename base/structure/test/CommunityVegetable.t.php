@@ -327,7 +327,7 @@ class CommunityVegetableTest extends CommunityRouteTest {
 
 		$this->setVegetable(FALSE);
 
-		$this->assertEquals('NotAllowedAction', $this->run('maraichage', $this->user), 'l\'écran refuse l\'équipe d\'un groupe qui n\'a pas allumé le maraîchage');
+		$this->assertEquals('FailAction', $this->run('maraichage', $this->user), 'l\'écran refuse l\'équipe d\'un groupe qui n\'a pas allumé le maraîchage');
 
 		$data = $this->run('fermes', $this->user);
 
@@ -376,29 +376,40 @@ class CommunityVegetableTest extends CommunityRouteTest {
 	/**
 	 * Ce que `getStructures()` rend pour ce que la route `/fermes` a préparé, avec un marqueur à la
 	 * place de la carte.
+	 *
+	 * Rendu sous le lecteur de la route, que `run()` déconnecte en sortant : la carte dépend de son
+	 * rôle dans le groupe (la comparaison, les pastilles des fermes qu'il ne lit pas).
 	 */
 	private function renderFarms(\stdClass $data, \Collection $cStructureProject): string {
 
 		$class = StructureUi::getClass($data->eStructure);
 
-		return new $class()->getStructures(
-			$data->eStructure,
-			$data->eCommunity,
-			$data->cStructureMine,
+		\user\ConnectionLib::setOnline($data->eUserOnline);
+
+		try {
+
+			return new $class()->getStructures(
+				$data->eStructure,
+				$data->eCommunity,
+				$data->cStructureMine,
 			$cStructureProject,
-			$data->cStructureMember,
-			TRUE,
-			$data->hasShareable,
-			$data->hasProducer,
-			$data->hasDuplicate,
-			membersHead: '<div id="members-head"></div>'
-		);
+				$data->cStructureMember,
+				TRUE,
+				$data->hasShareable,
+				$data->hasProducer,
+				membersHead: '<div id="members-head"></div>'
+			);
+
+		} finally {
+			\user\ConnectionLib::setOnline(new \user\User());
+		}
 
 	}
 
 	/**
 	 * La rangée de la liste des fermes rouvre le panneau mémorisé. La ferme projet est P1, que le
-	 * décor rattache au groupe partageant.
+	 * décor rattache au groupe partageant. Un groupe de formation, parce que l'équipe d'un réseau lit ses
+	 * fermes projet sans onglet (`FarmsBatch`).
 	 */
 	public function testFarmsTabRow(): void {
 
@@ -406,7 +417,7 @@ class CommunityVegetableTest extends CommunityRouteTest {
 			return;
 		}
 
-		$this->setVegetable(TRUE);
+		$this->placeEducation();
 
 		$data = $this->run('fermes', $this->user);
 

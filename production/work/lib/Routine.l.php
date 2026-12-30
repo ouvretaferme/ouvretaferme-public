@@ -7,6 +7,9 @@ class RoutineLib extends ToolCrud {
 	// du catalogue (L/hL, g/m²…) se convertissent à la saisie.
 	const PHYTO_UNITS = ['kg/ha', 'L/ha'];
 
+	// Ce que checkPhyto() relit au catalogue par l'AMM, sans lire ce qui est posté
+	const PHYTO_CATALOG = ['functions', 'formulation', 'organic', 'readyToUse'];
+
 	public static function list(): array {
 
 		return [
@@ -91,6 +94,40 @@ class RoutineLib extends ToolCrud {
 	}
 
 	/**
+	 * Les apports reçus par l'API, sans les clés que checkFertilizer() a perdues (`Property::refuseReplaced()`).
+	 * `$fertilizer` est ce qui s'écrira, NULL hors d'une fertilisation. Un nombre de 0 à moins de 0,1 vaut un apport
+	 * absent : l'écran l'écarte aussi, et un client qui remplit les quatre clés envoie 0 pour « aucun ».
+	 */
+	public static function filterFertilizer(array $values, ?array $fertilizer): array {
+
+		return array_filter($values, fn(mixed $value, int|string $key): bool => (
+			$value === '' or
+			isset($fertilizer[$key]) or
+			($fertilizer !== NULL and array_key_exists($key, $fertilizer) and is_numeric($value) and $value >= 0 and $value < 0.1)
+		), ARRAY_FILTER_USE_BOTH);
+
+	}
+
+	/**
+	 * Le réglage d'un matériel reçu par l'API, sans les clés que le contrôle de sa routine a perdues
+	 * (`Property::refuseReplaced()`). `$routineValue` est ce qui s'écrira, NULL sans routine. Ce que le catalogue dit d'un
+	 * produit de traitement a pu changer depuis que le client l'a lu : il n'est pas comparé.
+	 */
+	public static function filterPosted(?string $routineName, array $values, ?array $routineValue): array {
+
+		if($routineName === 'fertilizer') {
+			return self::filterFertilizer($values, $routineValue);
+		}
+
+		return array_filter($values, fn(mixed $value, int|string $key): bool => (
+			$value === '' or
+			isset($routineValue[$key]) or
+			($routineName === 'phyto' and in_array($key, self::PHYTO_CATALOG, TRUE))
+		), ARRAY_FILTER_USE_BOTH);
+
+	}
+
+	/**
 	 * Ce que le catalogue dit du produit (fonctions, formulation, mention AB) se relit depuis l'AMM
 	 * et ne se poste pas. Un produit sans AMM est une préparation absente du catalogue, saisie à la
 	 * main. La dose est par hectare, en kg ou en L selon la formulation. Pas de bouillie pour un
@@ -98,8 +135,15 @@ class RoutineLib extends ToolCrud {
 	 */
 	public static function checkPhyto(array $values): array {
 
-		$amm = trim($values['amm'] ?? '');
-		$ePhyto = ($amm === '') ? new \reference\Phyto() : \reference\PhytoLib::getByAmm($amm);
+		$amm = $values['amm'] ?? '';
+
+		// L'API peut envoyer une liste
+		if(is_string($amm) or is_numeric($amm)) {
+			$amm = trim($amm);
+			$ePhyto = \reference\PhytoLib::getByAmm($amm);
+		} else {
+			$ePhyto = new \reference\Phyto();
+		}
 
 		if($amm !== '' and $ePhyto->empty()) {
 			\Fail::log('work\Tool::routineValue.phytoAmm');

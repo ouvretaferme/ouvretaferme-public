@@ -39,8 +39,8 @@ class HarvestCrateTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * « 2,5 » caisses de « 6,5 » kg écrivent 16,3 kg, au dixième de kilo de toute récolte (`buildHarvests()`
-	 * répartit au dixième), et le poids posé est 6,5 ; en kilos, « 6,5 » vaut
+	 * « 2,5 » caisses de « 6,5 » kg écrivent 16,3 kg, au dixième de kilo d'une saisie en caisses
+	 * (`HarvestWeekLib::getCrateQuantity()`), et le poids posé est 6,5 ; en kilos, « 6,5 » vaut
 	 * 6,5 kg. Sans la lecture de la virgule, la première saisie écrirait 12 kg (2 × 6) et la seconde 6 kg.
 	 */
 	public function testComma(): void {

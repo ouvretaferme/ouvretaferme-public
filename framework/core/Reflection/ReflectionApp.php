@@ -73,8 +73,11 @@ class ReflectionApp {
 
 			$packageName = basename($path);
 
+			// Un dossier sans aucun fichier n'est pas un package : git ne le suit pas, et le déclarer dans package.c.php
+			// le ferait revenir à chaque régénération sur le seul poste qui l'a gardé.
 			if(
-				is_dir($path) and (
+				is_dir($path) and
+				self::hasFile($path) and (
 					$this->appName !== 'lime' or
 					($packageName !== 'core' and $packageName !== 'doc')
 				)
@@ -85,6 +88,20 @@ class ReflectionApp {
 		}
 
 		return $packages;
+
+	}
+
+	private static function hasFile(string $path): bool {
+
+		$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS));
+
+		foreach($iterator as $file) {
+			if($file->isFile()) {
+				return TRUE;
+			}
+		}
+
+		return FALSE;
 
 	}
 

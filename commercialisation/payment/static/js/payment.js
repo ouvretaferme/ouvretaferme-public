@@ -123,7 +123,7 @@ class Payment {
 		let total = 0.0;
 
 		// Une carte par Stripe que le client n'a pas payée ne compte pas tant qu'elle garde ce mode : l'enregistrement
-		// efface son montant. Elle se reconnaît règlement par règlement, sans :has(), que Firefox 115 ESR refuse
+		// ne retient pas une saisie. Elle se reconnaît règlement par règlement, sans :has(), que Firefox 115 ESR refuse
 		qsa('#payment-update-list .payment-update', (payment) => {
 
 			if(
@@ -144,6 +144,8 @@ class Payment {
 			});
 
 		});
+
+		total = Math.round(total * 100) / 100;
 
 		wrapperTotal.dataset.value = total;
 		qs('#payment-update-amount').innerHTML = formatNumber(total);

@@ -71,7 +71,7 @@ class DepreciationBookingTest extends AssetFixtureTest {
 			'reason' => 'Sinistre, expertise du 12/06',
 		]);
 
-		DepreciationLib::create($eDepreciation);
+		self::depreciateBeforeClosing($eDepreciation);
 
 		return $eDepreciation;
 
@@ -88,7 +88,7 @@ class DepreciationBookingTest extends AssetFixtureTest {
 			'reason' => 'La valeur est remontée',
 		]);
 
-		DepreciationLib::create($eRecovery);
+		self::depreciateBeforeClosing($eRecovery);
 
 		return $eRecovery;
 
@@ -270,7 +270,7 @@ class DepreciationBookingTest extends AssetFixtureTest {
 			'reason' => 'La valeur est remontée',
 		]);
 
-		DepreciationLib::create($eRecovery);
+		self::depreciateBeforeClosing($eRecovery);
 
 		$eAsset = AssetLib::getById($eAsset['id']);
 

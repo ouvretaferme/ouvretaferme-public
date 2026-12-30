@@ -48,10 +48,7 @@ class DashboardPilotage {
 
 			node.dataset.loaded = '0';
 
-			// Le verrou d'`Ajax.Query` se nomme d'après l'instant où il se pose (`getLockId()`) : les deux
-			// emplacements, demandés dans la même milliseconde, se le disputeraient sans leur nom.
 			new Ajax.Query(node)
-				.lockAs('pilotage-'+ node.id)
 				.method('GET')
 				.url(node.dataset.url)
 				.fetch()

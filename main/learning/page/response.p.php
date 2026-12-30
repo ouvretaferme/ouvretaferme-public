@@ -9,7 +9,8 @@
  *
  * La section dit le geste qui reste par `ProgressUi::getFollow()`, d'où la même préparation que la
  * lecture de la leçon (`lesson.p.php`), bornée à ce que le lecteur inscrit voit : les deux routes demandent
- * une inscription, `cStructure` ne sert qu'au bouton qui la propose.
+ * une inscription, que le premier envoi fait naître pour une personne confirmée à une date
+ * (`EnrollmentLib::prepareByQuiz()`), et `cStructure` ne sert qu'au bouton qui la propose.
  *
  * Les deux valident `canAnswer` : le quiz d'une formation datée est fermé côté serveur, et non
  * seulement à l'écran, avant son ouverture et à qui n'est pas confirmé à une date.
@@ -76,12 +77,28 @@ new Page(function($data) {
 	/**
 	 * Un quiz sans question ne se tente pas : sous une formation publiée, `Lesson::validation.questioned`
 	 * et `QuestionLib::delete()` empêchent d'y arriver, et le formulaire n'a alors rien à envoyer.
+	 *
+	 * Le quiz retiré ou changé par l'équipe pendant que la personne y répond se dit par une phrase. Le retrait se
+	 * juge avant l'inscription que l'envoi ferait naître : sans quiz, `EnrollmentLib::prepareByQuiz()` n'en rend
+	 * aucune, et la personne serait refusée par son droit.
 	 */
 	->post('doAnswer', function($data) use($getModule, $load) {
 
-		$data->eLesson = \learning\LessonLib::getById(POST('lesson'))->validate('assertRead', 'canAnswer', 'acceptAnswer');
+		$data->eLesson = \learning\LessonLib::getById(POST('lesson'))->validate('assertRead', 'canAnswer');
 
-		$data->eEnrollment = \learning\EnrollmentLib::getByUserAndCourse(\user\ConnectionLib::getOnline(), $data->eLesson['course']);
+		if($data->eLesson->acceptAnswer() === FALSE) {
+			throw new FailAction('learning\Response::lesson.enrollment');
+		}
+
+		$eUser = \user\ConnectionLib::getOnline();
+
+		$data->eEnrollment = \learning\EnrollmentLib::getByUserAndCourse($eUser, $data->eLesson['course']);
+
+		$isFirst = $data->eEnrollment->empty();
+
+		if($isFirst) {
+			$data->eEnrollment = \learning\EnrollmentLib::prepareByQuiz($eUser, $data->eLesson);
+		}
 
 		if($data->eLesson['course']->canFollow($data->eEnrollment) === FALSE) {
 			throw new NotAllowedAction();
@@ -95,24 +112,37 @@ new Page(function($data) {
 			throw new NotExpectedAction('Quiz without question');
 		}
 
+		$fw = new FailWatch();
+
 		$answers = \learning\ResponseLib::buildAnswers($cQuestion, POST('answer', 'array', []));
 
-		$fw = new FailWatch();
+		$fw->validate();
 
 		\learning\ResponseLib::answer($data->eEnrollment, $data->eLesson, $cQuestion, $answers);
 
 		$fw->validate();
+
+		if($isFirst) {
+			$data->eEnrollment = \learning\EnrollmentLib::getByUserAndCourse($eUser, $data->eLesson['course']);
+		}
 
 		$load($data, retry: FALSE);
 
 		$data->passed = $data->cProgress->offsetExists($data->eLesson['id']);
 
 		// Réussie, la leçon redessine aussi la colonne, qui la coche et compte une leçon suivie de plus,
-		// et pose la fin de la formation si c'était la dernière à suivre (`view/response.v.php`) : elle
-		// se prépare comme à l'ouverture de la leçon.
-		if($data->passed) {
+		// et pose la fin de la formation si c'était la dernière à suivre (`view/response.v.php`). L'envoi
+		// qui inscrit la redessine aussi, qui n'avait encore ni progression ni leçon à cocher. Elle se
+		// prépare comme à l'ouverture de la leçon.
+		$data->withSide = (
+			$isFirst or
+			$data->passed
+		);
+
+		if($data->withSide) {
 			\learning\LessonLib::fillWritten($data->eCourse, $data->cChapter, $data->cProgress, $data->eLesson);
-			\learning\LessonLib::fillEnd($data->eCourse, $data->eEnrollment, $data->eChapterModule, \user\ConnectionLib::getOnline());
+			\learning\LessonLib::fillEnd($data->eCourse, $data->eEnrollment, $data->eChapterModule, $eUser);
+			\learning\ProgressLib::fillStarted($eUser, new Collection([$data->eCourse]));
 			$data->eCourse['canFollow'] = $data->eCourse->canFollow($data->eEnrollment);
 		}
 

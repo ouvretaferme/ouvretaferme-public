@@ -15,14 +15,14 @@ class DevObserverUi {
 				'plural' => s('notes'),
 				'singular' => s('note'),
 				'gender' => 'f',
-				'description' => s("Une note de votre structure, avec son titre, son texte, son carnet et les personnes qui la lisent. Ses rattachements se remplacent tous ensemble par une route à part, comme son épingle, qui ne change pas sa date de modification.")
+				'description' => s("Une note de votre structure, avec son titre, son texte, son carnet et les personnes qui la lisent. Ses rattachements et son épingle ont chacun leur route.")
 			],
 			'note\Notebook' => [
 				'title' => s('Carnets'),
 				'plural' => s('carnets'),
 				'singular' => s('carnet'),
 				'gender' => 'm',
-				'description' => s("Les carnets qui rangent les notes de votre structure. Un carnet se crée en dernier. Supprimer un carnet range ses notes dans les notes non classées.")
+				'description' => s("Les carnets où sont rangées les notes de votre structure. Un nouveau carnet est placé après les autres. Supprimer un carnet range ses notes dans les notes non classées.")
 			]
 		];
 
@@ -31,8 +31,19 @@ class DevObserverUi {
 	public static function apiRoutes(): array {
 
 		return [
+			'POST note' => [
+				'precondition' => [
+					'accept_create' => s("Une ferme école ne peut pas créer de note."),
+				],
+			],
+			'POST notebook' => [
+				'precondition' => [
+					'accept_create' => s("Une ferme école ne peut pas créer de carnet."),
+				],
+			],
 			'PUT note/{id}/targets' => [
 				'label' => s("Remplacer les rattachements d'une note"),
+				'precondition' => [],
 				'body' => [
 					'type' => 'object',
 					'required' => ['targets'],
@@ -48,6 +59,7 @@ class DevObserverUi {
 			],
 			'PUT note/{id}/pinned' => [
 				'label' => s("Épingler une note ou la désépingler"),
+				'precondition' => [],
 				'body' => [
 					'type' => 'object',
 					'required' => ['pinned'],

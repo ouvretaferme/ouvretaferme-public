@@ -35,4 +35,11 @@ Le pick-up de la ferme, garé dans le décor (lot 47, demandé le 2026-10-12). C
 
 ## Modèle
 
-`pick-up.js`, 300 triangles, 4 couleurs. Emprise de 5,48 m, 1,78 m de haut. Généré par Blender depuis `pick-up.blend` (skill 3d). Rigide, sans pièce nommée, sans os ni ancre, l'avant vers +X. Les roues et les dessous sont fermés comme ceux des autres véhicules : les flancs intérieurs des quatre roues, 32 triangles, et les dessous de la caisse et des passages de roue, 14 triangles, portent le compte de 254 à 300. Le dessus des passages de roue arrière est à y 0,84, le niveau du fond de la benne, pour ne pas y dépasser.
+`pick-up.js`, 438 triangles, 4 couleurs. Emprise de 5,48 m, 1,78 m de haut. Généré par Blender depuis `pick-up.blend` (skill 3d). Rigide, sans pièce nommée, sans os ni ancre, l'avant vers +X. Les roues et les dessous sont fermés comme ceux des autres véhicules : les flancs intérieurs des quatre roues, les dessous de la caisse et des passages de roue. Le dessus des passages de roue arrière est à y 0,84, le niveau du fond de la benne, pour ne pas y dépasser.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une carrosserie en coin sans portière, une benne au fond noir uni.
+- Trait retenu : une benne ouverte aux parois ombrées et au plancher nervuré, fermée par un hayon à panneau et poignée ; un jour entre la cabine et la benne ; une cabine en trapèze à deux vitres par flanc ; des passages de roue creux et sombres.
+- Couleurs inchangées. `#d9d5c7` colore aussi les feux arrière, sur un fond noir ; `#2a2c2e` le bas de caisse, les passages de roue, les rétroviseurs et le jour des portières.
+- Triangles 300 avant, 438 après.
+- Source : cette fiche, aucune photo mesurée.

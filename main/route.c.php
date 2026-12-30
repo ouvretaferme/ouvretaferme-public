@@ -353,6 +353,11 @@ Route::register([
 			'priority' => 5,
 			'route' => ['@', 'mes-justificatifs'],
 		],
+		'/@/preaccounting/suggestion:allocate' => [
+			'request' => 'preaccounting/suggestion',
+			'priority' => 5,
+			'route' => ['@', 'preaccounting', 'suggestion:allocate'],
+		],
 		'/@/preaccounting/suggestion:reconciliate' => [
 			'request' => 'preaccounting/suggestion',
 			'priority' => 5,
@@ -390,8 +395,13 @@ Route::register([
 		],
 		'/aide/formations-comptabilite' => [
 			'request' => 'learning/help',
-			'priority' => 5,
+			'priority' => 1,
 			'route' => ['aide', 'formations-comptabilite'],
+		],
+		'/aide/{section}' => [
+			'request' => 'learning/help',
+			'priority' => 5,
+			'route' => ['aide', '{section}'],
 		],
 		'/amap/{id@int}' => [
 			'request' => 'amap/home',
@@ -543,6 +553,11 @@ Route::register([
 			'priority' => 5,
 			'route' => ['banque', 'imports:reading'],
 		],
+		'/bloc/image/{hash}' => [
+			'request' => 'block/image',
+			'priority' => 5,
+			'route' => ['bloc', 'image', '{hash}'],
+		],
 		'/cagnotte/{id}' => [
 			'request' => 'payment/wallet',
 			'priority' => 5,
@@ -693,6 +708,11 @@ Route::register([
 			'priority' => 5,
 			'route' => ['design', 'abonnements'],
 		],
+		'/design/famille' => [
+			'request' => 'design/index',
+			'priority' => 5,
+			'route' => ['design', 'famille'],
+		],
 		'/design/web-mobile' => [
 			'request' => 'design/index',
 			'priority' => 5,
@@ -702,11 +722,6 @@ Route::register([
 			'request' => 'main/developer',
 			'priority' => 5,
 			'route' => ['developer', 'postman-collection.json'],
-		],
-		'/discord' => [
-			'request' => 'communication/discord',
-			'priority' => 5,
-			'route' => ['discord'],
 		],
 		'/doc/' => [
 			'request' => 'main/doc',
@@ -1073,6 +1088,16 @@ Route::register([
 			'priority' => 5,
 			'route' => ['ferme', '{id}', 'abonnements'],
 		],
+		'/ferme/{id}/abonnements/livraisons/{date}' => [
+			'request' => 'pass/delivery',
+			'priority' => 5,
+			'route' => ['ferme', '{id}', 'abonnements', 'livraisons', '{date}'],
+		],
+		'/ferme/{id}/abonnements/offre/{offer}' => [
+			'request' => 'pass/index',
+			'priority' => 5,
+			'route' => ['ferme', '{id}', 'abonnements', 'offre', '{offer}'],
+		],
 		'/ferme/{id}/accueil' => [
 			'request' => 'dashboard/dashboard',
 			'priority' => 5,
@@ -1368,6 +1393,11 @@ Route::register([
 			'priority' => 5,
 			'route' => ['ferme', '{id}', 'catalogues'],
 		],
+		'/ferme/{id}/chercher' => [
+			'request' => 'search/search',
+			'priority' => 5,
+			'route' => ['ferme', '{id}', 'chercher'],
+		],
 		'/ferme/{id}/clients' => [
 			'request' => 'selling/index',
 			'priority' => 5,
@@ -1462,6 +1492,16 @@ Route::register([
 			'request' => 'amap/sheet',
 			'priority' => 5,
 			'route' => ['ferme', '{id}', 'distributions', '{distribution@int}', 'feuille'],
+		],
+		'/ferme/{id}/elevage/especes' => [
+			'request' => 'animal/species',
+			'priority' => 5,
+			'route' => ['ferme', '{id}', 'elevage', 'especes'],
+		],
+		'/ferme/{id}/elevage/especes/{status}' => [
+			'request' => 'animal/species',
+			'priority' => 5,
+			'route' => ['ferme', '{id}', 'elevage', 'especes', '{status}'],
 		],
 		'/ferme/{id}/equipe' => [
 			'request' => 'structure/member',
@@ -2073,6 +2113,11 @@ Route::register([
 			'priority' => 5,
 			'route' => ['ferme', '{structure}', '3d', '{token}', 'modele', '{id}'],
 		],
+		'/ferme/{structure}/3d/{token}/paysage' => [
+			'request' => 'map/public',
+			'priority' => 5,
+			'route' => ['ferme', '{structure}', '3d', '{token}', 'paysage'],
+		],
 		'/ferme/{structure}/espece/{id@int}' => [
 			'request' => 'plant/plant',
 			'priority' => 5,
@@ -2092,6 +2137,11 @@ Route::register([
 			'request' => 'work/tool',
 			'priority' => 5,
 			'route' => ['ferme', '{structure}', 'outil', '{id@int}'],
+		],
+		'/ferme/{structure}/outils/traitement/produits' => [
+			'request' => 'work/tool',
+			'priority' => 5,
+			'route' => ['ferme', '{structure}', 'outils', 'traitement', 'produits'],
 		],
 		'/ferme/{structure}/serie/{id@int}' => [
 			'request' => 'series/series',
@@ -2132,6 +2182,11 @@ Route::register([
 			'request' => 'learning/dateEnrollment',
 			'priority' => 5,
 			'route' => ['formation', 'date', '{id}', 'inscrits'],
+		],
+		'/formation/date/{id}/journal' => [
+			'request' => 'learning/dateEnrollment',
+			'priority' => 5,
+			'route' => ['formation', 'date', '{id}', 'journal'],
 		],
 		'/formation/fichier/{id}' => [
 			'request' => 'learning/attachment',
@@ -2248,6 +2303,21 @@ Route::register([
 			'priority' => 5,
 			'route' => ['groupe', '{id}'],
 		],
+		'/groupe/{id}/bibliotheque' => [
+			'request' => 'plant/community',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'bibliotheque'],
+		],
+		'/groupe/{id}/bibliotheque/variete/{reference@int}' => [
+			'request' => 'plant/community',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'bibliotheque', 'variete', '{reference@int}'],
+		],
+		'/groupe/{id}/bibliotheque/{plant}' => [
+			'request' => 'plant/community',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'bibliotheque', '{plant}'],
+		],
 		'/groupe/{id}/comparer' => [
 			'request' => 'structure/community',
 			'priority' => 5,
@@ -2257,6 +2327,61 @@ Route::register([
 			'request' => 'structure/community',
 			'priority' => 5,
 			'route' => ['groupe', '{id}', 'comparer', '{section@int}'],
+		],
+		'/groupe/{id}/essais' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais'],
+		],
+		'/groupe/{id}/essais/{trial@int}' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}'],
+		],
+		'/groupe/{id}/essais/{trial@int}/criteres' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'criteres'],
+		],
+		'/groupe/{id}/essais/{trial@int}/par-critere' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'par-critere'],
+		],
+		'/groupe/{id}/essais/{trial@int}/par-participant' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'par-participant'],
+		],
+		'/groupe/{id}/essais/{trial@int}/participants' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'participants'],
+		],
+		'/groupe/{id}/essais/{trial@int}/participants/{participant@int}' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'participants', '{participant@int}'],
+		],
+		'/groupe/{id}/essais/{trial@int}/reglages' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'reglages'],
+		],
+		'/groupe/{id}/essais/{trial@int}/saisie' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'saisie'],
+		],
+		'/groupe/{id}/essais/{trial@int}/tableau' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'tableau'],
+		],
+		'/groupe/{id}/essais/{trial@int}/varietes' => [
+			'request' => 'trial/trial',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'essais', '{trial@int}', 'varietes'],
 		],
 		'/groupe/{id}/ferme/{producer}' => [
 			'request' => 'network/community',
@@ -2297,6 +2422,11 @@ Route::register([
 			'request' => 'learning/community',
 			'priority' => 5,
 			'route' => ['groupe', '{id}', 'formations', 'dates'],
+		],
+		'/groupe/{id}/formations/diagnostics' => [
+			'request' => 'learning/community',
+			'priority' => 5,
+			'route' => ['groupe', '{id}', 'formations', 'diagnostics'],
 		],
 		'/groupe/{id}/formations/encadrants' => [
 			'request' => 'learning/community',
@@ -2553,6 +2683,16 @@ Route::register([
 			'priority' => 5,
 			'route' => ['paiement'],
 		],
+		'/paiement/facturation' => [
+			'request' => 'payment/billing',
+			'priority' => 5,
+			'route' => ['paiement', 'facturation'],
+		],
+		'/paiement:status' => [
+			'request' => 'payment/public',
+			'priority' => 5,
+			'route' => ['paiement:status'],
+		],
 		'/pdf/{id}' => [
 			'request' => 'selling/pdf',
 			'priority' => 5,
@@ -2673,6 +2813,16 @@ Route::register([
 			'priority' => 5,
 			'route' => ['reseau', '{fqn}', 'diagnostic', 'resultat'],
 		],
+		'/reseau/{fqn}/emargement/{token}' => [
+			'request' => 'learning/public',
+			'priority' => 5,
+			'route' => ['reseau', '{fqn}', 'emargement', '{token}'],
+		],
+		'/reseau/{fqn}/essais/{trial@int}' => [
+			'request' => 'trial/public',
+			'priority' => 5,
+			'route' => ['reseau', '{fqn}', 'essais', '{trial@int}'],
+		],
 		'/reseau/{fqn}/faq' => [
 			'request' => 'learning/public',
 			'priority' => 5,
@@ -2692,6 +2842,11 @@ Route::register([
 			'request' => 'learning/public',
 			'priority' => 5,
 			'route' => ['reseau', '{fqn}', 'formations', '{date}', ':side'],
+		],
+		'/reseau/{fqn}/formations/{date}/emargement' => [
+			'request' => 'learning/public',
+			'priority' => 5,
+			'route' => ['reseau', '{fqn}', 'formations', '{date}', 'emargement'],
 		],
 		'/reseau/{fqn}/inscription/{token}' => [
 			'request' => 'learning/public',
@@ -2737,6 +2892,26 @@ Route::register([
 			'request' => 'main/seo',
 			'priority' => 5,
 			'route' => ['robots.txt'],
+		],
+		'/s-abonner/{key}' => [
+			'request' => 'pass/link',
+			'priority' => 5,
+			'route' => ['s-abonner', '{key}'],
+		],
+		'/s-abonner/{key}/confirmation' => [
+			'request' => 'pass/link',
+			'priority' => 5,
+			'route' => ['s-abonner', '{key}', 'confirmation'],
+		],
+		'/s-abonner/{key}/embed.js' => [
+			'request' => 'pass/link',
+			'priority' => 5,
+			'route' => ['s-abonner', '{key}', 'embed.js'],
+		],
+		'/s-abonner/{key}/paiement' => [
+			'request' => 'pass/link',
+			'priority' => 5,
+			'route' => ['s-abonner', '{key}', 'paiement'],
 		],
 		'/shop/public/' => [
 			'request' => 'shop/public',
@@ -2822,6 +2997,11 @@ Route::register([
 			'request' => 'main/sitemap',
 			'priority' => 5,
 			'route' => ['sitemap.xml'],
+		],
+		'/trial/photo/{hash}' => [
+			'request' => 'trial/photo',
+			'priority' => 5,
+			'route' => ['trial', 'photo', '{hash}'],
 		],
 		'/tutoriels' => [
 			'request' => 'learning/tutorial',
@@ -3607,6 +3787,11 @@ Route::register([
 			'priority' => 5,
 			'route' => ['inscription', 'producteur'],
 		],
+		'/paiement/facturation:doBill' => [
+			'request' => 'payment/billing',
+			'priority' => 5,
+			'route' => ['paiement', 'facturation:doBill'],
+		],
 		'/public/{domain}/:doContact' => [
 			'request' => 'website/public',
 			'priority' => 5,
@@ -3632,6 +3817,11 @@ Route::register([
 			'priority' => 5,
 			'route' => ['reseau', '{fqn}', 'diagnostic', 'echange', ':doCall'],
 		],
+		'/reseau/{fqn}/emargement/{token}/:doSign' => [
+			'request' => 'learning/public',
+			'priority' => 5,
+			'route' => ['reseau', '{fqn}', 'emargement', '{token}', ':doSign'],
+		],
 		'/reseau/{fqn}/formations/{date}/:doCancel' => [
 			'request' => 'learning/public',
 			'priority' => 5,
@@ -3641,6 +3831,16 @@ Route::register([
 			'request' => 'learning/public',
 			'priority' => 5,
 			'route' => ['reseau', '{fqn}', 'formations', '{date}', ':doCreate'],
+		],
+		'/reseau/{fqn}/formations/{date}/:doLevel' => [
+			'request' => 'learning/public',
+			'priority' => 5,
+			'route' => ['reseau', '{fqn}', 'formations', '{date}', ':doLevel'],
+		],
+		'/reseau/{fqn}/formations/{date}/emargement/:doIdentify' => [
+			'request' => 'learning/public',
+			'priority' => 5,
+			'route' => ['reseau', '{fqn}', 'formations', '{date}', 'emargement', ':doIdentify'],
 		],
 		'/reseau/{fqn}/inscription/{token}/:doCancel' => [
 			'request' => 'learning/public',
@@ -3691,6 +3891,11 @@ Route::register([
 			'request' => 'quotation/response',
 			'priority' => 5,
 			'route' => ['reseau', '{fqn}', 'releves-de-prix:doStructure'],
+		],
+		'/s-abonner/{key}:doCreate' => [
+			'request' => 'pass/link',
+			'priority' => 5,
+			'route' => ['s-abonner', '{key}:doCreate'],
 		],
 		'/shop/public/customize' => [
 			'request' => 'shop/public',
@@ -3771,6 +3976,11 @@ Route::register([
 			'request' => 'vat/vat',
 			'priority' => 5,
 			'route' => ['vat', 'computeCerfa'],
+		],
+		'/vat/doKeepAmounts' => [
+			'request' => 'vat/vat',
+			'priority' => 5,
+			'route' => ['vat', 'doKeepAmounts'],
 		],
 		'/vat/doMarkRectified' => [
 			'request' => 'vat/vat',

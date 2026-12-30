@@ -4,7 +4,7 @@ namespace selling;
 class MarketDeviceLib extends MarketDeviceCrud {
 
 	/** Ce qu'un appareil envoie avec sa clé, sur lui-même et sur sa vente : aucun n'a de sens sans elle. */
-	const SEND_PROPERTIES = ['pending', 'marketSequence', 'marketChainHash', 'marketSeal', 'soldAt', 'customer', 'canceled', 'items', 'payments'];
+	const SEND_PROPERTIES = ['pending', 'marketSequence', 'marketChainHash', 'marketSeal', 'soldAt', 'customer', 'canceled', 'corrects', 'creditNote', 'items', 'payments', 'ticketSeal'];
 
 	/** Ce que la session de l'appareil reçoit de son service, jamais le secret, que seul l'appareil garde. */
 	const SESSION_PROPERTIES = ['id', 'status', 'sequence', 'chainHash', 'pending'];
@@ -39,9 +39,19 @@ class MarketDeviceLib extends MarketDeviceCrud {
 	/**
 	 * Le délai, en secondes, au-delà duquel l'appareil n'attend plus le serveur et fait sans lui : il imprime son propre
 	 * ticket quand doCloseTicket n'a pas répondu à temps. Le jeton d'original de la session n'est honoré que dans ce
-	 * délai (market:printTicket), sans quoi la vente sortirait un second original en ligne.
+	 * délai (market:printTicket), sans quoi la vente sortirait un second original en ligne. Tout ce que l'écran de la
+	 * caisse en ligne envoie s'abandonne au même délai (SellingMarketNetwork.adopt()), celui où le navigateur rend un
+	 * bouton resté sans réponse (Ajax.Query.LOCK_MAX). Ses panneaux attendent leur réponse : clôturer un marché peut
+	 * prendre plus longtemps.
 	 */
-	const SEND_TIMEOUT = 15;
+	const SEND_TIMEOUT = 10;
+
+	/**
+	 * Le délai, en secondes, au-delà duquel la caisse n'attend plus la réponse à un montant envoyé au TPE. Le serveur s'y
+	 * prend à deux fois quand le réseau n'a pas laissé partir la première, cinq secondes chacune et trois de pause :
+	 * rendre la main plus tôt proposerait un autre moyen de payer pendant que le montant arrive encore sur le TPE.
+	 */
+	const CHARGE_TIMEOUT = 15;
 
 	/**
 	 * L'intervalle, en secondes, entre deux pointages demandés par les postes de caisse d'un même marché : chaque
@@ -107,14 +117,14 @@ class MarketDeviceLib extends MarketDeviceCrud {
 	 * réglée (`$acceptCanceled`), et une annulation ne porte pas de carte, une carte payée au TPE ne s'annulant pas.
 	 *
 	 * L'avoir qu'un poste de caisse envoie pour corriger une vente du marché, la sienne ou celle d'un autre poste,
-	 * porte `corrects`, le numéro et le sceau de celle-ci, sur le même modèle. Seule la session de l'appareil corrige (`$acceptCorrects`), et un avoir n'est ni
-	 * une annulation ni une carte, la correction d'une carte étant refusée.
+	 * porte `corrects`, le numéro et le sceau de celle-ci, sur le même modèle. Un avoir n'est ni une annulation ni une carte, la
+	 * correction d'une carte étant refusée.
 	 *
 	 * La vente qui remplace la vente corrigée porte `creditNote`, le numéro et le sceau de l'avoir que son poste vient
 	 * d'envoyer, pour n'entrer dans le marché qu'avec lui (MarketLib::hasMarketDeviceCreditNote()). Elle n'est ni une
 	 * annulation ni un avoir, et se paie par carte comme une autre vente.
 	 */
-	public static function buildContent(MarketDevice $eMarketDevice, Sale $eSale, array $input, bool $acceptCheckout = FALSE, bool $acceptCanceled = FALSE, bool $acceptCorrects = FALSE): array {
+	public static function buildContent(MarketDevice $eMarketDevice, Sale $eSale, array $input, bool $acceptCheckout = FALSE, bool $acceptCanceled = FALSE): array {
 
 		$eMarketDevice->expects(['key']);
 		$eSale->expects(['marketParent', 'marketSequence', 'marketChainHash', 'marketSoldAt']);
@@ -152,7 +162,6 @@ class MarketDeviceLib extends MarketDeviceCrud {
 		$acceptCorrectsInput = (
 			$hasCorrects === FALSE or
 			(
-				$acceptCorrects and
 				$hasCanceled === FALSE and
 				self::isCorrects($input['corrects']) and
 				(
@@ -164,7 +173,6 @@ class MarketDeviceLib extends MarketDeviceCrud {
 		$acceptCreditNoteInput = (
 			$hasCreditNote === FALSE or
 			(
-				$acceptCorrects and
 				$hasCanceled === FALSE and
 				$hasCorrects === FALSE and
 				self::isCorrects($input['creditNote'])
@@ -351,7 +359,8 @@ class MarketDeviceLib extends MarketDeviceCrud {
 	 * commencée (`createdAt`, facultative, jugée par Sale::properties() comme celle d'une vente encaissée). Lignes et
 	 * remise passent les mêmes contrôles que la vente scellée. Le différé n'encaisse rien et ne tire aucun numéro : un
 	 * corps qui porte un règlement, un sceau, un numéro, un maillon, une heure de vente ou une file a été écrit pour la
-	 * file, et se refuse. Le client absent n'est pas un défaut de forme : MarketLib::createNotPaidFromMarketDevice() le
+	 * file, et se refuse. Un avoir ou la vente qui en suit un s'encaisse, et se refuse aussi : le différé ne garderait pas
+	 * leur lien. Le client absent n'est pas un défaut de forme : MarketLib::createNotPaidFromMarketDevice() le
 	 * refuse comme tout client qu'il ne reconnait pas. Un refus est posé en fail et rend un tableau vide.
 	 */
 	public static function buildNotPaidContent(MarketDevice $eMarketDevice, array $input): array {
@@ -359,6 +368,7 @@ class MarketDeviceLib extends MarketDeviceCrud {
 		$eMarketDevice->expects(['key']);
 
 		$acceptForm = (array_intersect(['payments', 'marketSeal', 'marketSequence', 'marketChainHash', 'soldAt', 'pending'], array_keys($input)) === []);
+		$acceptCorrects = (self::isCorrection($input) === FALSE and self::isReplacement($input) === FALSE);
 		$acceptTotal = (
 			is_int($input['total'] ?? NULL) and
 			$input['total'] >= 0
@@ -372,6 +382,10 @@ class MarketDeviceLib extends MarketDeviceCrud {
 
 		if($acceptForm === FALSE) {
 			Sale::fail('market.notPaidForm');
+		}
+
+		if($acceptCorrects === FALSE) {
+			Sale::fail('market.corrects');
 		}
 
 		if($acceptTotal === FALSE) {
@@ -390,7 +404,7 @@ class MarketDeviceLib extends MarketDeviceCrud {
 			Sale::fail('market.customer');
 		}
 
-		if(($acceptForm and $acceptTotal and $acceptItems and $acceptDiscount and $acceptCustomer) === FALSE) {
+		if(($acceptForm and $acceptCorrects and $acceptTotal and $acceptItems and $acceptDiscount and $acceptCustomer) === FALSE) {
 			return [];
 		}
 
@@ -412,7 +426,8 @@ class MarketDeviceLib extends MarketDeviceCrud {
 	 * forme scellée et telle qu'il l'envoie, rien n'étant recalculé : sa clé à la place de celle du poste, ni numéro ni
 	 * maillon, l'heure de vente que build() a validée, puis le total que le vendeur a vu, en centimes. Lignes, remise et
 	 * client passent les contrôles de la vente scellée. Un règlement n'y est pas obligatoire et une carte passée au
-	 * TPE n'y entre pas, qu'aucun poste ne peut désigner. Un refus est posé en fail et rend un tableau vide.
+	 * TPE n'y entre pas, qu'aucun poste ne peut désigner. Une correction non plus : elle désigne une vente par son sceau, et
+	 * la déclaration perdrait ce lien. Un refus est posé en fail et rend un tableau vide.
 	 */
 	public static function buildDeclaredContent(Sale $eSale, string $key, array $input): array {
 
@@ -431,6 +446,7 @@ class MarketDeviceLib extends MarketDeviceCrud {
 				self::acceptContentCheckout($payments, FALSE)
 			)
 		);
+		$acceptCorrects = (self::isCorrection($input) === FALSE and self::isReplacement($input) === FALSE);
 		$acceptTotal = is_int($input['total'] ?? NULL);
 		$acceptDiscount = self::acceptContentDiscount($input);
 		$acceptCustomer = (
@@ -446,6 +462,10 @@ class MarketDeviceLib extends MarketDeviceCrud {
 			MarketDeviceSetAside::fail('payments');
 		}
 
+		if($acceptCorrects === FALSE) {
+			Sale::fail('market.corrects');
+		}
+
 		if($acceptTotal === FALSE) {
 			MarketDeviceSetAside::fail('total');
 		}
@@ -458,7 +478,7 @@ class MarketDeviceLib extends MarketDeviceCrud {
 			Sale::fail('market.customer');
 		}
 
-		if(($acceptItems and $acceptPayments and $acceptTotal and $acceptDiscount and $acceptCustomer) === FALSE) {
+		if(($acceptItems and $acceptPayments and $acceptCorrects and $acceptTotal and $acceptDiscount and $acceptCustomer) === FALSE) {
 			return [];
 		}
 
@@ -1161,7 +1181,7 @@ class MarketDeviceLib extends MarketDeviceCrud {
 
 			if($cMarketDevice->find(fn(MarketDevice $eMarketDevice) => $eMarketDevice->isOpen())->count() >= SellingSetting::MARKET_DEVICE_OPEN) {
 				MarketDevice::model()->commit();
-				MarketDevice::fail('limitOpen');
+				MarketDevice::fail('limitOpen', ['market' => $e['market']]);
 				return;
 			}
 
@@ -1173,6 +1193,8 @@ class MarketDeviceLib extends MarketDeviceCrud {
 			parent::create($e);
 
 			\securing\SignatureLib::sign($e['structure'], \securing\Signature::MARKET_DEVICE, $e['id'], self::getSignatureData($e));
+
+			self::emitChanged($e);
 
 			MarketDevice::model()->commit();
 
@@ -1276,7 +1298,7 @@ class MarketDeviceLib extends MarketDeviceCrud {
 	 */
 	public static function returnServiceSealed(MarketDevice $e, array $input, string $seal, \user\User $eUser): void {
 
-		$e->expects(['id', 'key', 'structure']);
+		$e->expects(['id', 'key', 'structure', 'market']);
 
 		$eMarketDeviceDeclared = new MarketDevice();
 
@@ -1290,7 +1312,7 @@ class MarketDeviceLib extends MarketDeviceCrud {
 			$secret === NULL or
 			hash_equals(self::sealReturn($secret, $e, $eMarketDeviceDeclared['sequence']), $seal) === FALSE
 		) {
-			MarketDevice::fail('returnSeal');
+			MarketDevice::fail('returnSeal', ['market' => $e['market']]);
 			return;
 		}
 
@@ -1382,6 +1404,8 @@ class MarketDeviceLib extends MarketDeviceCrud {
 
 			\securing\SignatureLib::sign($e['structure'], \securing\Signature::MARKET_DEVICE, $e['id'], self::getSignatureData($eMarketDeviceLocked));
 
+			self::emitChanged($eMarketDeviceLocked);
+
 			MarketDevice::model()->commit();
 
 		} catch(\Throwable $exception) {
@@ -1401,6 +1425,18 @@ class MarketDeviceLib extends MarketDeviceCrud {
 	}
 
 	/**
+	 * Un poste pris, rendu ou déclaré perdu change la liste des postes que la caisse montre, et les destinataires
+	 * qu'elle propose au transfert.
+	 */
+	private static function emitChanged(MarketDevice $e): void {
+
+		$e->expects(['structure', 'market']);
+
+		\api\LiveLib::emit($e['structure']['id'], ApiObserverLib::LIVE_MARKET_DEVICES, 'market', $e['market']['id']);
+
+	}
+
+	/**
 	 * Porte sur l'élément de l'appelant la ligne relue sous verrou, sauf le marché et la structure : un service ne
 	 * change jamais ni de l'un ni de l'autre, et l'appelant les a chargés pour ce qu'il rend après le geste.
 	 */
@@ -1410,29 +1446,17 @@ class MarketDeviceLib extends MarketDeviceCrud {
 
 	/**
 	 * Une écriture signée peut s'interbloquer avec une autre, surtout à la première signature d'une source : MySQL
-	 * défait alors l'une des deux, et l'appelant renvoie la sienne après une attente. L'interblocage sort en
-	 * \DeadLockException d'une écriture, ou en \PDOException de code 1213 d'une lecture verrouillante. Rien n'est
-	 * rejoué ici : un renvoi immédiat entretiendrait l'interblocage. MySQL a défait la transaction, et rollBack()
-	 * remet la pile du cadriciel d'accord avec lui, sans effet quand sign() l'a déjà vidée. Le refus `retry` dit à
-	 * l'appelant de renvoyer : l'API le traduit en 409, la session de l'appareil le reçoit comme tout autre refus.
+	 * défait alors l'une des deux, et l'appelant renvoie la sienne après une attente. Rien n'est rejoué ici : un
+	 * renvoi immédiat entretiendrait l'interblocage. MySQL a défait la transaction, et rollBack() remet la pile du
+	 * cadriciel d'accord avec lui, sans effet quand sign() l'a déjà vidée. Le refus `retry` dit à l'appelant de
+	 * renvoyer : l'API le traduit en 409, la session de l'appareil le reçoit comme tout autre refus.
 	 */
 	public static function writeOrFail(\Closure $write): void {
 
 		try {
 			$write();
-		} catch(\DeadLockException $exception) {
+		} catch(\DeadLockException) {
 			self::failRetry();
-		} catch(\PDOException $exception) {
-
-			if(
-				$exception->errorInfo === NULL or
-				$exception->errorInfo[1] !== 1213
-			) {
-				throw $exception;
-			}
-
-			self::failRetry();
-
 		}
 
 	}
@@ -1900,18 +1924,12 @@ class MarketDeviceLib extends MarketDeviceCrud {
 	 * Les postes du marché fermés ou déclarés perdus depuis `SellingSetting::MARKET_DEVICE_ENDED_DAYS` jours, le plus
 	 * récent d'abord. Un poste perdu puis fermé finit à sa fermeture : il ne porte plus que celle-ci.
 	 */
-	public static function getEndedByMarket(Sale $eSaleMarket, ?int $limit = NULL): \Collection {
+	public static function getEndedByMarket(Sale $eSaleMarket): \Collection {
 
 		return self::whereEnded(MarketDevice::model(), $eSaleMarket)
 			->select(self::getSelectionScreen())
 			->sort(new \Sql('COALESCE(m1.returnedAt, m1.lostAt) DESC, m1.id DESC'))
-			->getCollection(0, $limit, index: 'id');
-
-	}
-
-	public static function countEndedByMarket(Sale $eSaleMarket): int {
-
-		return self::whereEnded(MarketDevice::model(), $eSaleMarket)->count();
+			->getCollection(index: 'id');
 
 	}
 
@@ -2007,6 +2025,8 @@ class MarketDeviceLib extends MarketDeviceCrud {
 			MarketDeviceDraftLib::deleteByMarketDevice($e);
 
 			\securing\SignatureLib::sign($e['structure'], \securing\Signature::MARKET_DEVICE, $e['id'], self::getSignatureData($eMarketDeviceLocked));
+
+			self::emitChanged($eMarketDeviceLocked);
 
 			MarketDevice::model()->commit();
 
@@ -2329,25 +2349,39 @@ class MarketDeviceLib extends MarketDeviceCrud {
 
 		$eSale->expects(['structure', 'marketParent', 'marketDevice']);
 
-		$raised = MarketDeviceAlert::model()
-			->whereMarketDevice($eSale['marketDevice'])
-			->whereSequenceReceived($sequence)
-			->whereReason(MarketDeviceAlert::TICKET_CANCELED)
-			->exists();
+		MarketDeviceAlert::model()->beginTransaction();
 
-		if($raised) {
-			return;
-		}
+			// La vente se verrouille avant de chercher l'alerte, que rien ne rend unique : deux actes renvoyés ensemble la
+			// liraient tous deux absente et la lèveraient deux fois. La vente et non le poste, que la réception d'une vente
+			// verrouille avant le marché : l'acte ne tient aucun autre verrou, et la reprise d'une mise de côté appelle
+			// ici avec la vente qu'elle vient de créer, sous le verrou de la mise de côté, qui ne se reprend qu'une fois
+			Sale::model()
+				->select('id')
+				->whereId($eSale)
+				->getForUpdate();
 
-		MarketDeviceAlertLib::create(new MarketDeviceAlert([
-			'structure' => $eSale['structure'],
-			'market' => $eSale['marketParent'],
-			'marketDevice' => $eSale['marketDevice'],
-			'reason' => MarketDeviceAlert::TICKET_CANCELED,
-			'sequenceExpected' => $sequence,
-			'sequenceReceived' => $sequence,
-			'chainHashExpected' => NULL,
-		]));
+			$raised = MarketDeviceAlert::model()
+				->whereMarketDevice($eSale['marketDevice'])
+				->whereSequenceReceived($sequence)
+				->whereReason(MarketDeviceAlert::TICKET_CANCELED)
+				->option('for-update')
+				->exists();
+
+			if($raised === FALSE) {
+
+				MarketDeviceAlertLib::create(new MarketDeviceAlert([
+					'structure' => $eSale['structure'],
+					'market' => $eSale['marketParent'],
+					'marketDevice' => $eSale['marketDevice'],
+					'reason' => MarketDeviceAlert::TICKET_CANCELED,
+					'sequenceExpected' => $sequence,
+					'sequenceReceived' => $sequence,
+					'chainHashExpected' => NULL,
+				]));
+
+			}
+
+		MarketDeviceAlert::model()->commit();
 
 	}
 

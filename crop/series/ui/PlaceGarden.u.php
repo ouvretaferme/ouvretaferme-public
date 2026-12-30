@@ -229,7 +229,9 @@ class PlaceGardenUi extends PlaceUi {
 				$h .= '<div class="garden-canvas">';
 			}
 
-			$h .= '<div id="zone-content-garden" data-start="'.$startTs.'" data-stop="'.$stopTs.'"'.$this->getGardenAxis($eStructure, $season).$this->getSoilPreview().($continuous ? $this->getGardenCanvas($eStructure) : '').' style="--garden-months: '.count($months).$this->getGardenTime($startTs, $stopTs).'">';
+			// Le plan rendu seul par un geste du panneau d'une intervention rend ses bandeaux de parcelle à neuf : ils reprennent la
+			// hauteur des onglets sous lesquels ils collent
+			$h .= '<div id="zone-content-garden" data-start="'.$startTs.'" data-stop="'.$stopTs.'"'.$this->getGardenAxis($eStructure, $season).$this->getSoilPreview().($continuous ? $this->getGardenCanvas($eStructure) : ' onrender="MapZone.measureSoilViews()"').' style="--garden-months: '.count($months).$this->getGardenTime($startTs, $stopTs).'">';
 
 				// Avant le premier jardin, pour que le navigateur ne peigne aucun jardin hors du sens et de la fenêtre gardés
 				if($continuous) {
@@ -537,7 +539,7 @@ class PlaceGardenUi extends PlaceUi {
 			}
 
 			if($outside > 0) {
-				$h .= '<a onclick="SeriesPlace.toggleOutside(this)" class="btn btn-sm btn-transparent place-zone-bar-outside">'.p("Afficher le hors jardin", "Afficher les hors jardin", $outside).'</a>';
+				$h .= '<a onclick="SeriesPlace.toggleOutside(this)" class="btn btn-sm btn-transparent place-zone-bar-outside">'.p("Afficher les planches hors jardin", "Afficher les planches hors jardin", $outside).'</a>';
 			}
 
 		$h .= '</div>';
@@ -925,7 +927,7 @@ class PlaceGardenUi extends PlaceUi {
 		$remaining = (int)round($eBed['areaRemaining']);
 
 		$h = '<div>'.p("{value} m² restant", "{value} m² restants", $remaining, ['value' => $remaining]).'</div>';
-		$h .= '<div class="util-annotation">'.p("{value} m² engagé", "{value} m² engagés", $posed, ['value' => $posed]).'</div>';
+		$h .= '<div class="util-annotation">'.p("{value} m² assolé", "{value} m² assolés", $posed, ['value' => $posed]).'</div>';
 
 		return $h;
 
@@ -1103,11 +1105,11 @@ class PlaceGardenUi extends PlaceUi {
 	}
 
 	/**
-	 * « + Ajouter », dont le mot se masque à l'œil en Dense, trop étroit pour lui (placeGarden.css) : le cadre n'y montre
-	 * que le +, et le lecteur d'écran lit toujours « Ajouter ». D'où le + hors de la traduction, que la Liste, qui garde
-	 * toujours le mot, n'a pas besoin de séparer (BedUi, s("+ Ajouter")).
+	 * « + Ajouter », dont le mot se masque à l'œil sur un cadre trop étroit pour lui, en Dense au Plan (placeGarden.css) et
+	 * sur la semaine d'une intervention dans la Liste (place.css, BedUi::getBedPoseParts()) : le cadre n'y montre que le +,
+	 * et le lecteur d'écran lit toujours « Ajouter ». D'où le + hors de la traduction.
 	 */
-	protected static function getPoseLabel(): string {
+	public static function getPoseLabel(): string {
 		return '<span class="place-pose-label">+ <span class="place-pose-name">'.s("Ajouter").'</span></span>';
 	}
 
@@ -1934,7 +1936,7 @@ class PlaceGardenUi extends PlaceUi {
 
 		$isCurrent = PlaceUi::isPlaceOf($ePlace, $this->ePlaced);
 
-		$h = '<div class="place-garden-block place-garden-block-task'.($isCurrent ? ' place-current' : '').'" style="--from: '.$top.'%; --size: '.$height.'%;" data-task="'.$eTask['id'].'" data-url="'.\planning\TaskDetailUi::url($eTask).'" data-span="1" data-bed="'.$eBed['id'].'">';
+		$h = '<div class="place-garden-block place-garden-block-task'.($isCurrent ? ' place-current' : '').'" style="--from: '.$top.'%; --size: '.$height.'%;" data-task="'.$eTask['id'].'" data-url="'.\planning\TaskDetailUi::url($eTask).'" data-span="1" data-bed="'.$eBed['id'].'" data-week="'.week_number($week).'">';
 			// Sur le papier, le repère reste sans nom (décidé le 2026-12-05)
 			if($this->printing === FALSE) {
 				// Le texte dans son élément, au corps du bloc : le nom garde un corps réduit pour sa marque de coupure
@@ -1964,10 +1966,8 @@ class PlaceGardenUi extends PlaceUi {
 		$eSeries = $ePlace['series'];
 		$cCultivation = $eSeries['cCultivation'] ?? new \Collection();
 
-		$minWeek = NULL;
-		$maxWeek = NULL;
-		$minTs = $this->positionToWeek($eSeries, $ePlace['positionStart'], $season, 0, $minWeek);
-		$maxTs = $this->positionToWeek($eSeries, $ePlace['positionStop'], $season, 6, $maxWeek);
+		$minTs = $this->positionToWeek($eSeries, $ePlace['positionStart'], $season, 0);
+		$maxTs = $this->positionToWeek($eSeries, $ePlace['positionStop'], $season, 6);
 
 		$top = max(0.0, ($minTs - $startTs) / ($stopTs - $startTs) * 100);
 		$bottom = min(100.0, ($maxTs - $startTs) / ($stopTs - $startTs) * 100);
@@ -2091,7 +2091,7 @@ class PlaceGardenUi extends PlaceUi {
 
 			// Les traits des semaines des interventions disent la récolte à la place de la bande plus foncée
 			if($eStructure->getView('viewSoilTaskWeeks')) {
-				$h .= self::getSoilActionsBars(self::getSoilActions($eStructure, $eSeries, $cCultivation, $minWeek, $maxWeek), $shownStartTs, $shownStopTs);
+				$h .= self::getSoilActionsBars(self::getSoilActions($eStructure, $eSeries, $cCultivation), $shownStartTs, $shownStopTs);
 			} else {
 				$h .= self::getGardenHarvest($cCultivation, $shownStartTs, $shownStopTs);
 			}

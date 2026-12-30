@@ -35,12 +35,10 @@ table.balance-table .balance-td-brut {
 	padding: 0.25rem 0.25rem;
 }
 table.balance-table .balance-td-net {
-	border-left: 1px solid var(--muted-light);
 	border-right: 1px solid var(--muted);
 }
 table.balance-table .balance-td-brut {
 	border-left: 1px solid var(--muted);
-	border-right: 1px solid var(--muted-light);
 }
 
 tr.overview_group-total {
@@ -52,9 +50,6 @@ tr.overview_group-total > * {
 	vertical-align: baseline;
 }
 
-.overview_cell-links a {
-	color: var(--muted);
-}
 .overview_cell-summary {
 	font-weight: bold;
 }
@@ -63,12 +58,10 @@ tr.overview_group-total > * {
 	color: var(--muted);
 }
 
-table.overview-sheet th.text-end,
-table.overview-sheet td.text-end {
+table.overview-sheet th.text-end {
 	width: 7.5rem;
-	white-space: nowrap;
 }
-table.overview-sheet th.text-center {
+table.overview-sheet :is(.text-end, th.text-center) {
 	white-space: nowrap;
 }
 table.overview-sheet .overview-sheet-label {
@@ -92,15 +85,29 @@ table.overview-sheet .btn-outline-number {
 	min-width: 4.5rem;
 	text-align: left;
 }
-table.overview-sheet tr.overview-sheet-total > * {
-	border-top: 1px solid var(--muted);
+table.overview-sheet tr.overview-sheet-total {
+	--table-row-rule-light: 1px solid var(--muted);
 }
-table.overview-sheet tr.overview-sheet-total-general > * {
-	border-top: 3px double var(--muted);
+table.overview-sheet tr.overview-sheet-total-general {
+	--table-row-rule-light: 3px double var(--muted);
+}
+table.overview-sheet:not(.util-table-compare) tr:is(.overview-sheet-total, .overview-sheet-total-general) > * {
+	border-top: var(--table-row-rule-light);
 }
 @media (max-width: 575px) {
-	table.overview-sheet th.text-end,
-	table.overview-sheet td.text-end {
+	table.overview-sheet th.text-end {
 		width: 6rem;
 	}
+}
+
+/* L'achat ou la fiche en cause, et ses gestes : ils passent sous le libellé quand ils ne tiennent pas à côté. */
+.balance-discrepancy {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-xs) var(--space-md);
+}
+
+.balance-discrepancy-name {
+	flex: 1 1 15rem;
 }

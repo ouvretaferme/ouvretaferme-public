@@ -88,25 +88,47 @@ class ZoneApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Une première saison postée seule passerait après la dernière, que seule `seasonLast` compare. */
+	public function testStandaloneSeasonFirstIsRejected(): void {
+
+		$create = $this->callApi('POST', 'zone', body: [
+			'name' => 'Parcelle datée',
+			'area' => 5000,
+			'coordinates' => NULL,
+			'seasonFirst' => NULL
+		]);
+
+		$response = $this->callApi('PUT', 'zone/{id}', body: [
+			'properties' => ['seasonFirst'],
+			'seasonFirst' => \Clock::year()
+		], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(400, $response['status']);
+		$this->assertEquals('property_together', $response['body'][0]['code'] ?? NULL);
+
+	}
+
 	/**
-	 * Une parcelle bornée à une saison future ne doit pas ressortir sur une saison antérieure.
+	 * Une parcelle bornée à la dernière saison ouverte ne doit pas ressortir sur la précédente.
 	 * Le filtre ids borne la liste à la donnée créée ici, sans dépendre de ce qui est déjà en base.
 	 */
 	public function testSeasonFilters(): void {
 
+		$season = $this->eStructure->conf(Configuration::class)['seasonLast'];
+
 		$create = $this->callApi('POST', 'zone', body: [
-			'name' => 'Parcelle 2030',
+			'name' => 'Parcelle à venir',
 			'area' => 5000,
 			'coordinates' => NULL,
-			'seasonFirst' => 2030
+			'seasonFirst' => $season
 		]);
 
 		$this->assertEquals(201, $create['status']);
 
 		$id = $create['body']['id'];
 
-		$before = $this->callApi('GET', 'zoneList', get: ['season' => 2025, 'ids' => [$id]]);
-		$after = $this->callApi('GET', 'zoneList', get: ['season' => 2030, 'ids' => [$id]]);
+		$before = $this->callApi('GET', 'zoneList', get: ['season' => $season - 1, 'ids' => [$id]]);
+		$after = $this->callApi('GET', 'zoneList', get: ['season' => $season, 'ids' => [$id]]);
 
 		$this->assertEquals(0, $before['body']['count']);
 		$this->assertEquals(1, $after['body']['count']);
@@ -174,10 +196,88 @@ class ZoneApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Un contour illisible est refusé et laisse celui de la parcelle, qu'il effaçait derrière un 200. */
+	public function testUnreadableContourKeepsTheSavedOne(): void {
+
+		$create = $this->callApi('POST', 'zone', body: [
+			'name' => 'Parcelle au contour gardé',
+			'area' => NULL,
+			'coordinates' => [[3.128768, 45.664010], [3.128903, 45.663964], [3.129082, 45.663926]],
+			'seasonFirst' => NULL
+		]);
+
+		$this->assertEquals(201, $create['status']);
+
+		$get = ['id' => $create['body']['id']];
+		$read = $this->callApi('GET', 'zone/{id}', get: $get)['body'];
+
+		$this->assertEquals(4, count($read['coordinates'] ?? []), 'la parcelle est tracée');
+
+		foreach(['Parcelle', '[[3.128768,45.664010]', 12, TRUE, FALSE] as $unreadable) {
+
+			$response = $this->callApi('PUT', 'zone/{id}', body: [
+				'properties' => ['area', 'coordinates'],
+				'area' => $read['area'],
+				'coordinates' => $unreadable
+			], get: $get);
+
+			$this->assertEquals(400, $response['status'], var_export($unreadable, TRUE));
+			$this->assertEquals(['Zone::coordinates.check'], array_column($response['body'], 'code'), var_export($unreadable, TRUE));
+
+		}
+
+		$this->assertEquals($read, $this->callApi('GET', 'zone/{id}', get: $get)['body'], 'le contour et sa surface restent');
+
+	}
+
+	/** Le contour lu vaut condition : `expected` laisse écrire tant qu'il n'a pas changé, et rend l'actuel sinon. */
+	public function testExpectedReadsTheContour(): void {
+
+		$create = $this->callApi('POST', 'zone', body: [
+			'name' => 'Parcelle attendue',
+			'area' => NULL,
+			'coordinates' => [[3.128768, 45.664010], [3.128903, 45.663964], [3.129082, 45.663926]],
+			'seasonFirst' => NULL
+		]);
+
+		$get = ['id' => $create['body']['id']];
+		$coordinates = $this->callApi('GET', 'zone/{id}', get: $get)['body']['coordinates'];
+
+		$rename = fn(string $name, ?array $expected): array => $this->callApi('PUT', 'zone/{id}', body: [
+			'properties' => ['name'],
+			'name' => $name,
+			'expected' => ['coordinates' => $expected]
+		], get: $get);
+
+		$same = $rename('Parcelle renommée', $coordinates);
+
+		$this->assertEquals(200, $same['status'], json_encode($same['body']));
+
+		// Sous la quatrième décimale, celle où `ModuleApi::isSameValue()` arrondit une valeur envoyée
+		$moved = $coordinates;
+		$moved[1][1] += 0.00003;
+
+		foreach([
+			'un contour réduit' => array_slice($coordinates, 1),
+			'un sommet déplacé de trois mètres' => $moved,
+			'aucun contour' => NULL,
+		] as $case => $expected) {
+
+			$changed = $rename('Pas écrit', $expected);
+
+			$this->assertEquals([409, 'expected_mismatch'], [$changed['status'], $changed['body'][0]['code'] ?? NULL], $case);
+			$this->assertEquals(['current' => ['coordinates' => $coordinates]], $changed['body'][0]['data'] ?? NULL, $case);
+
+		}
+
+		$this->assertEquals('Parcelle renommée', $this->callApi('GET', 'zone/{id}', get: $get)['body']['name'], 'rien d\'écrit par le refus');
+
+	}
+
 	/**
 	 * Un contour posté donne sa surface, quel que soit l'ordre dans lequel une mise à jour partielle les liste (Zone::properties(),
 	 * étape `drawn`). Le client envoie null, la surface du contour ou celle qui est enregistrée : une autre est refusée (étape
-	 * `contour`), au lieu d'être remplacée derrière un 200.
+	 * `unavailable`), au lieu d'être remplacée derrière un 200.
 	 */
 	public function testDrawnAreaComesFromTheContour(): void {
 
@@ -201,7 +301,7 @@ class ZoneApiTest extends \dev\ApiTest {
 		], get: ['id' => $create['body']['id']]);
 
 		$this->assertEquals(400, $refused['status'], 'une surface qui n\'est ni celle du contour ni celle qui est enregistrée');
-		$this->assertEquals(['Zone::area.contour'], array_column($refused['body'], 'code'));
+		$this->assertEquals(['Zone::area.unavailable'], array_column($refused['body'], 'code'));
 
 		$french = $this->callApi('PUT', 'zone/{id}', body: [
 			'properties' => ['area', 'coordinates'],
@@ -209,7 +309,7 @@ class ZoneApiTest extends \dev\ApiTest {
 			'coordinates' => $square
 		], get: ['id' => $create['body']['id']]);
 
-		$this->assertEquals(['Zone::area.contour'], array_column($french['body'], 'code'), 'une surface écrite à la française, que build() lit en nombre');
+		$this->assertEquals(['Zone::area.unavailable'], array_column($french['body'], 'code'), 'une surface écrite à la française, que build() lit en nombre');
 		$this->assertEquals(MapLib::getArea($triangle), $this->callApi('GET', 'zone/{id}', get: ['id' => $create['body']['id']])['body']['area'] ?? NULL, 'le refus n\'a rien écrit');
 
 		$update = $this->callApi('PUT', 'zone/{id}', body: [
@@ -271,6 +371,41 @@ class ZoneApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('resource_error', $response['body'][0]['type'] ?? NULL);
+
+	}
+
+	/** La surface d'une parcelle mesurée autrement qu'aujourd'hui reste la sienne tant que son contour ne change pas. */
+	public function testTheReadZoneKeepsItsArea(): void {
+
+		$triangle = [[3.128768, 45.664010], [3.128903, 45.663964], [3.129082, 45.663926]];
+		$square = [[3.0990, 45.5990], [3.1010, 45.5990], [3.1010, 45.6010], [3.0990, 45.6010]];
+
+		$create = $this->callApi('POST', 'zone', body: ['name' => 'Parcelle relue', 'area' => NULL, 'coordinates' => $triangle, 'seasonFirst' => NULL]);
+		$get = ['id' => $create['body']['id']];
+		$area = MapLib::getArea($triangle) + 20;
+
+		// Par le modèle : aucune route n'écrit une autre surface que celle du contour
+		Zone::model()->update(new Zone($get), ['area' => $area]);
+
+		$read = $this->callApi('GET', 'zone/{id}', get: $get)['body'];
+
+		$response = $this->callApi('PUT', 'zone/{id}', body: ['name' => 'Parcelle renommée'] + $read, get: $get);
+		$this->assertEquals([200, 'Parcelle renommée', $area], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['area'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'zone/{id}', body: ['area' => $area + 1] + $read, get: $get);
+		$this->assertEquals([400, ['Zone::area.unavailable']], [$response['status'], array_column($response['body'], 'code')], 'une autre surface se refuse encore');
+
+		$response = $this->callApi('PUT', 'zone/{id}', body: ['coordinates' => $square] + $read, get: $get);
+		$this->assertEquals([200, MapLib::getArea($square)], [$response['status'], $response['body']['area'] ?? NULL], 'un autre contour donne sa surface');
+
+		// L'écran du tracé mesure toujours ce qu'il reçoit
+		$eZone = ZoneLib::getById($get['id']);
+		$eZone['area'] = $area;
+
+		$fw = new \FailWatch();
+		$eZone->build(['coordinates', 'area'], ['coordinates' => json_encode($triangle), 'area' => $area], new \PropertyList('shape'));
+
+		$this->assertEquals([TRUE, MapLib::getArea($triangle)], [$fw->ok(), $eZone['area']], json_encode($fw->get()));
 
 	}
 

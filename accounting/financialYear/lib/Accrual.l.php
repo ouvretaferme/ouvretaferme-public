@@ -179,7 +179,7 @@ class AccrualLib extends AccrualCrud {
 	}
 
 	/** Les traces de l'exercice le plus récent parmi celles données, lu par sa date de fin. */
-	private static function keepLatest(\Collection $cAccrual): \Collection {
+	public static function keepLatest(\Collection $cAccrual): \Collection {
 
 		$endDates = FinancialYearLib::getAll()->getColumn('endDate', 'id');
 
@@ -196,6 +196,22 @@ class AccrualLib extends AccrualCrud {
 		}
 
 		return $cAccrual->find(fn(Accrual $eAccrual) => $endDates[$eAccrual['financialYear']['id']] === $latest);
+
+	}
+
+	/**
+	 * La vente constatée par une facture électronique rejetée depuis passe à celle qui la remplace, dont le règlement solde
+	 * la constatation (`\invoicing\InvoicingLib::afterCreate()`).
+	 */
+	public static function associateInvoicing(\invoicing\Invoicing $eInvoicingBefore, \invoicing\Invoicing $eInvoicing): void {
+
+		if($eInvoicingBefore->empty()) {
+			return;
+		}
+
+		Accrual::model()
+			->whereInvoicing($eInvoicingBefore)
+			->update(['invoicing' => $eInvoicing]);
 
 	}
 

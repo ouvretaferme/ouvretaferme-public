@@ -34,4 +34,10 @@ Source : aucune photo. Le bouleau verruqueux des lisières et des friches.
 
 ## Modèle
 
-`bouleau.js`, 242 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `bouleau.blend` (skill 3d). Les touffes font la pièce `feuillage`. Sans ancre.
+`bouleau.js`, 299 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `bouleau.blend` (skill 3d). Les touffes font la pièce `feuillage`. Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des cailloux clairs sur un piquet, des marques trop petites, nu une fourchette.
+- Trait retenu : des mèches qui pendent, un pied noir crevassé, des marques larges, des rameaux noirs qui retombent.
+- Triangles 242 avant, 299 après, maximum 363.
+- Source : cette fiche, aucune photo mesurée.

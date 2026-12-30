@@ -82,6 +82,7 @@ document.delegateEventListener('change', '#panel-webhook-create select[name="tok
 	form.qsa('[name="types[]"]:checked', field => parameters.append('types[]', field.value));
 
 	new Ajax.Query(this)
+		.latest('webhook-types')
 		.url('/structure/apiKey:webhookTypes?'+ parameters.toString())
 		.method('get')
 		.fetch();

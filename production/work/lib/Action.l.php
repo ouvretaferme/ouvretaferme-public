@@ -255,27 +255,69 @@ class ActionLib extends ActionCrud {
 			return;
 		}
 
-		// Une action ne vaut que dans sa structure : un même numéro désigne une autre action ailleurs
-		if(\series\Task::model()
+		Action::model()->beginTransaction();
+
+			$cRepeat = \series\Repeat::model()
+				->select(['id', 'completed'])
 				->whereStructure($e['structure'])
 				->whereAction($e)
-				->exists() or \sequence\Flow::model()
+				->option('for-update')
+				->getCollection();
+
+			// Une action ne vaut que dans sa structure : un même numéro désigne une autre action ailleurs. L'usage se lit en
+			// lecture verrouillante dans la transaction qui supprime, comme celui d'une catégorie (CategoryLib::delete())
+			if(
+				\series\Task::model()
+					->whereStructure($e['structure'])
+					->whereAction($e)
+					->option('for-update')
+					->exists() or
+				\series\RepeatLib::areUsed($cRepeat)
+			) {
+				Action::model()->commit();
+				Action::fail('deleteUsed');
+				return;
+			}
+
+			// Après les interventions, dont le refus passe avant celui-ci : un seul refus part par suppression
+			if(
+				\sequence\Flow::model()
+					->whereStructure($e['structure'])
+					->whereAction($e)
+					->option('for-update')
+					->exists()
+			) {
+				Action::model()->commit();
+				Action::fail('deleteUsedSequence');
+				return;
+			}
+
+			// Terminée et sans intervention, une répétition cite encore son action
+			foreach($cRepeat as $eRepeat) {
+				\series\RepeatLib::delete($eRepeat);
+			}
+
+			Tool::model()
 				->whereStructure($e['structure'])
 				->whereAction($e)
-				->exists()) {
-			Action::fail('deleteUsed');
-			return;
-		}
+				->update([
+					'action' => new Action()
+				]);
 
+			// Une méthode n'existe que pour son action. Laissée sans elle, elle arrête l'archive des données de la structure
+			$cMethod = Method::model()
+				->select(['id', 'structure', 'action'])
+				->whereStructure($e['structure'])
+				->whereAction($e)
+				->getCollection();
 
-		Tool::model()
-			->whereStructure($e['structure'])
-			->whereAction($e)
-			->update([
-				'action' => new Action()
-			]);
+			foreach($cMethod as $eMethod) {
+				MethodLib::delete($eMethod);
+			}
 
-		parent::delete($e);
+			parent::delete($e);
+
+		Action::model()->commit();
 
 	}
 

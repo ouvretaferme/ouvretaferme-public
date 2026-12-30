@@ -91,24 +91,11 @@ class CashUi {
 
 		}
 
-		// Seule la saisie manuelle est plafonnée : l'import des transactions alimente le brouillard sans passer par ici
-		if($eCash->acceptCreate() === FALSE) {
-
-			$h .= '<div class="util-block-info">';
-				$h .= '<h3>'.s("Vous ne pouvez plus saisir de nouvelle opération").'</h3>';
-				$h .= '<p>'.s("Vous ne pouvez pas avoir plus de {value} opérations non validées simultanément.<br/>Veuillez valider certaines opérations afin de pouvoir saisir une nouvelle opération de caisse.", CashSetting::DRAFT_LIMIT).'</p>';
-			$h .= '</div>';
-
-			return $h;
-
-		}
-
 		if($eRegister['operations'] === 1) {
 			
 			$start = '<p>'.s("Ce cahier vous permet de répondre à une <mark>obligation légale de traçabilité</mark> des mouvements financiers.", ['mark' => '<b class="util-mark">']).'</p>';
 			$start .= '<p>'.s("Il est par conséquent soumis à des contraintes réglementaires d’inaltérabilité, de sécurisation, de conservation et d’archivage des données.").'</p>';
-			$start .= '<p>'.s("Nous vous conseillons d'être rigoureux dans la saisie de vos données pour qu'elles reflètent précisément la situation de votre structure.").'</p>';
-			$start .= '<p>'.s("La saisie d'une opération dans votre cahier de caisse se fait en <b>deux temps</b> :").'</p>';
+			$start .= '<p>'.s("Vous saisissez une opération dans votre cahier de caisse en <b>deux temps</b> :").'</p>';
 			$start .= '<ol>';
 				$start .= '<li>'.s("Vous ajoutez ou importez d'abord vos opérations, qui restent modifiables tant que vous ne les avez pas validées").'</li>';
 				if($eRegister['isCashReceipts']) {
@@ -153,7 +140,8 @@ class CashUi {
 	 * Le cahier se valide-t-il d'ici ? La tuile « À valider » (`getClosingState()`) et le panneau qu'elle ouvre
 	 * posent la même question. Une recherche ne montre qu'une partie du brouillard : aucune validation ne s'y propose.
 	 * Une validation qui n'emporterait rien et que rien n'attend (`closingEmpty`, `CashLib::isClosingEmpty()`) ne se
-	 * propose pas non plus : elle n'avancerait que la date validée.
+	 * propose pas non plus : elle n'avancerait que la date validée. La fin d'un mois fini qui porte des opérations se
+	 * propose toujours, même toutes validées : sans elle, la frise ne coche pas le mois.
 	 */
 	public static function assertClosing(Register $eRegister, \Search $search): bool {
 
@@ -290,7 +278,7 @@ class CashUi {
 	 */
 	protected static function getManualEntryGap(array $regularization, bool $isCashReceipts): string {
 
-		$h = \main\DesignUi::getCallout('info', s("{siteName} ne trouve aucune opération pour expliquer l'écart avec le solde de votre compte {icon} Stripe. Saisissez l'opération manquante pour resynchroniser les soldes de votre cahier de caisse et de votre compte {icon} Stripe pour permettre la validation.", ['icon' => \Asset::icon('stripe')]));
+		$h = \main\DesignUi::getCallout('info', s("Aucune opération n'explique l'écart avec le solde de votre compte {icon} Stripe. Saisissez l'opération manquante pour pouvoir valider.", ['icon' => \Asset::icon('stripe')]));
 
 		$h .= '<dl class="util-presentation util-presentation-1 mb-1">';
 
@@ -377,7 +365,8 @@ class CashUi {
 	}
 
 	/**
-	 * Les suggestions de toutes les origines dans une seule liste, du plus ancien au plus récent.
+	 * Les suggestions de toutes les origines dans une seule liste, du plus ancien au plus récent. Dans un même jour,
+	 * elles gardent l'ordre des origines, puis celui des règlements ou des mouvements (`SuggestionLib::getAllForRegister()`).
 	 * `isAfter` sépare ce qui suit la clôture de ce qui la précède : les secondes auraient dû être
 	 * importées avant, et n'ont plus le même caractère.
 	 */
@@ -389,10 +378,7 @@ class CashUi {
 			$cSuggestion->mergeCollection($cSource->find(fn($eSuggestion) => $eSuggestion['isAfter'] === $isAfter));
 		}
 
-		return $cSuggestion->sort([
-			'date' => SORT_ASC,
-			'id' => SORT_ASC
-		]);
+		return $cSuggestion->sort(['date' => SORT_ASC]);
 
 	}
 
@@ -417,16 +403,20 @@ class CashUi {
 
 		if($eRegister->acceptSuggestionsMass($cSuggestion->count())) {
 
-			$importable = $cSuggestion->find(fn($eSuggestion) => ($eSuggestion['cCashMatch'] ?? new \Collection())->empty())->count();
+			$importable = $cSuggestion->find(fn($eSuggestion) => (
+				($eSuggestion['cCashMatch'] ?? new \Collection())->empty() and
+				($eSuggestion['hasVatMissing'] ?? FALSE) === FALSE and
+				($eSuggestion['eDepositAwaited'] ?? new \selling\Invoice())->empty()
+			))->count();
 
 			// Borné, le panneau borne ses gestes de masse à ce qu'il montre (`importUntil`, `index.p.php`)
 			$range = ($eRegister['importUntil'] === NULL) ? '' : ' post-until="'.$eRegister['importUntil'].'"';
 
 			if($eRegister->acceptCash() and $importable > 0) {
-				$buttons .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doImportByMethod').'" data-ajax-origin="panel" post-filter="'.$type.'" post-id="'.$eRegister['id'].'"'.$range.' class="btn btn-outline-primary" data-confirm="'.s("Vous allez importer {value} opérations dans le cahier de caisse. Continuer ?", $importable).'" data-waiter="'.s("Import en cours...").'">'.s("Tout importer dans le cahier").'</a>';
+				$buttons .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doImportByMethod').'" data-ajax-origin="panel" post-filter="'.$type.'" post-id="'.$eRegister['id'].'"'.$range.' class="btn btn-outline-primary" data-confirm="'.p("Vous allez importer {value} opération dans le cahier de caisse. Continuer ?", "Vous allez importer {value} opérations dans le cahier de caisse. Continuer ?", $importable).'" data-waiter="'.s("Import en cours...").'">'.s("Tout importer dans le cahier").'</a>';
 			}
 
-			$buttons .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doIgnoreByMethod').'" data-ajax-origin="panel" post-filter="'.$type.'" post-id="'.$eRegister['id'].'"'.$range.' class="btn btn-outline-primary" data-confirm="'.s("Ces opérations ne vous seront plus jamais proposées à l\'importation dans vos cahiers de caisse. Continuer ?").'">'.s("Tout ignorer").'</a>';
+			$buttons .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doIgnoreByMethod').'" data-ajax-origin="panel" post-filter="'.$type.'" post-id="'.$eRegister['id'].'"'.$range.' class="btn btn-outline-primary" data-confirm="'.s("Ces opérations ne vous seront plus jamais proposées à l'importation dans vos cahiers de caisse. Continuer ?").'">'.s("Tout ignorer").'</a>';
 
 		}
 
@@ -506,7 +496,18 @@ class CashUi {
 
 							$h .= '<div class="cash-suggestion-match">';
 								$h .= \Asset::icon('exclamation-triangle-fill').'  ';
-								$h .= p("Cette opération est déjà saisie dans le cahier ({cash}) : rapprochez-la au lieu de l'importer, sinon elle y figurera deux fois.", "Cette opération est déjà saisie dans le cahier ({cash}) : rapprochez-la à l'une d'elles au lieu de l'importer, sinon elle y figurera deux fois.", $cCashMatch->count(), ['cash' => implode(', ', $names)]);
+								$h .= p("Cette opération est déjà saisie dans le cahier ({cash}) : rapprochez-la au lieu de l'importer, sinon elle y figurera deux fois.", "Des opérations semblables sont déjà saisies dans le cahier ({cash}). Rapprochez cette opération de l'une d'elles au lieu de l'importer, sinon elle figurera deux fois dans le cahier.", $cCashMatch->count(), ['cash' => implode(', ', $names)]);
+							$h .= '</div>';
+
+						}
+
+						$eInvoiceDeposit = $eSuggestion['eDepositAwaited'] ?? new \selling\Invoice();
+
+						if($eInvoiceDeposit->notEmpty()) {
+
+							$h .= '<div class="cash-suggestion-match">';
+								$h .= \Asset::icon('exclamation-triangle-fill').'  ';
+								$h .= \preaccounting\SaleUi::getDepositUnpaidText($eInvoiceDeposit);
 							$h .= '</div>';
 
 						}
@@ -555,7 +556,7 @@ class CashUi {
 
 									$h .= '<a href="'.\structure\StructureUi::urlConnected('/bank/cashflow:cash').'&id='.$eSuggestion['reference'].'" class="btn btn-outline-primary">'.s("Rapprocher").'</a> ';
 
-								} else if($eRegister->acceptCash()) {
+								} else if($eRegister->acceptCash() and $eInvoiceDeposit->empty()) {
 
 									$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doImport').'" data-ajax-origin="panel" post-filter="'.$filter.'" post-id="'.$eRegister['id'].'" post-source="'.$eSuggestion['source'].'" post-reference="'.$eSuggestion['reference'].'" class="btn btn-outline-primary">'.s("Importer dans le cahier").'</a> ';
 								}
@@ -906,6 +907,8 @@ class CashUi {
 			return NULL;
 		}
 
+		$default = [s("Supprimer l'opération"), s("Vous allez supprimer cette opération. Continuer ?")];
+
 		[$label, $confirm] = match($eCash['source']) {
 			Cash::SELL_INVOICE => [
 				s("Retirer la facture du cahier de caisse"),
@@ -918,7 +921,13 @@ class CashUi {
 				s("Retirer la vente du cahier de caisse"),
 				s("Les opérations de la {value} sortent du cahier de caisse. La vente n'est pas modifiée et vous pourrez l'ajouter de nouveau au cahier ultérieurement.", lcfirst(\selling\SaleUi::getName($eCash['sale']))),
 			],
-			default => [s("Supprimer l'opération"), s("Vous allez supprimer cette opération. Continuer ?")],
+			Cash::INVOICING => $eCash['payment']->empty() ? $default : [
+				s("Retirer le règlement du cahier de caisse"),
+				$eCash['invoicing']->isCreditNote() ?
+					s("Les opérations de ce règlement sortent du cahier de caisse. L'avoir n'est pas modifié et vous pourrez ajouter de nouveau le règlement au cahier ultérieurement.") :
+					s("Les opérations de ce règlement sortent du cahier de caisse. La facture n'est pas modifiée et vous pourrez ajouter de nouveau le règlement au cahier ultérieurement."),
+			],
+			default => $default,
 		};
 
 		return ['label' => $label, 'confirm' => $confirm];
@@ -1203,6 +1212,11 @@ class CashUi {
 		return ($date !== NULL and new Cash(['date' => $date])->isOnAssociationPlan());
 	}
 
+	/** Qui apporte ou retire les espèces à cette date (`Cash::getPrivateHolder()`) : l'exploitant sans date. */
+	public static function getPrivateHolder(?string $date): string {
+		return ($date === NULL) ? CashSetting::PRIVATE_OWNER : new Cash(['date' => $date])->getPrivateHolder();
+	}
+
 	public static function getTypeLabel(string $type, bool $isCashReceipts): string {
 
 		return match($type) {
@@ -1215,7 +1229,8 @@ class CashUi {
 	/**
 	 * `$date` est celle de l'opération : un apport au plan des associations vient d'un membre, et une sortie vers un
 	 * membre n'est pas un prélèvement, puisque le patrimoine de l'association n'appartient pas à ses membres (ANC 2018-06,
-	 * art. 131-2). Sans date, l'apport est celui de l'exploitant.
+	 * art. 131-2). En société, l'opération passe au compte courant d'un associé (PCG, art. 1214-45). Sans date, l'apport
+	 * est celui de l'exploitant.
 	 */
 	public static function getText(string $source, ?string $type = NULL, bool $isCashReceipts = FALSE, ?string $date = NULL): string {
 
@@ -1225,15 +1240,20 @@ class CashUi {
 			Cash::INITIAL_CORRECTION => s("Correction du solde initial"),
 			Cash::BALANCE => s("Écart de caisse"),
 
-			Cash::PRIVATE => self::isMemberDate($date)
-				? match($type) {
+			Cash::PRIVATE => match(self::getPrivateHolder($date)) {
+				CashSetting::PRIVATE_MEMBER => match($type) {
 					Cash::CREDIT => s("Apport d'un membre à la caisse"),
 					Cash::DEBIT => s("Sortie de la caisse vers un membre"),
-				}
-				: match($type) {
+				},
+				CashSetting::PRIVATE_ASSOCIATE => match($type) {
+					Cash::CREDIT => s("Apport d'un associé à la caisse"),
+					Cash::DEBIT => s("Retrait par un associé dans la caisse"),
+				},
+				CashSetting::PRIVATE_OWNER => match($type) {
 					Cash::CREDIT => s("Apport de l'exploitant à la caisse"),
 					Cash::DEBIT => s("Prélèvement par l'exploitant dans la caisse"),
 				},
+			},
 
 			Cash::BANK_MANUAL, Cash::BANK_CASHFLOW => match($type) {
 				Cash::CREDIT => s("Retrait depuis la banque"),
@@ -1301,12 +1321,14 @@ class CashUi {
 		$gapped = ($gap !== NULL and abs($gap['gap']) >= CashSetting::STRIPE_GAP_TOLERANCE);
 
 		$waiting = CashLib::isClosingBlocked($eRegister, $closeDate);
+		$eDepositAwaited = $eRegister['eDepositAwaited'] ?? new \selling\Invoice();
 
 		$blocked = match(TRUE) {
 			$negative and $eRegister->isStripeLinked() => RegisterUi::getCashAccountNegative($eRegister),
 			$eCashNegative->notEmpty() => s("La caisse passe en négatif le {date} (solde théorique : {value}). Une caisse ne peut pas passer en négatif, corrigez ou complétez vos saisies avant de valider.", ['date' => \util\DateUi::textual($eCashNegative['date']), 'value' => \util\TextUi::money($eCashNegative['balance'])]),
 			$negative => s("Cette période ne peut pas être validée tant que le cahier présente un solde négatif. Corrigez vos saisies avant de valider."),
 			$waiting => self::getClosingWaitingText($eRegister['todoUntilClose'], $closeDate),
+			$eDepositAwaited->notEmpty() => self::getClosingDepositText($eDepositAwaited),
 			$gapped => self::getClosingGapText($gap),
 			default => NULL,
 		};
@@ -1410,15 +1432,11 @@ class CashUi {
 
 		$consequences[] = ['icon' => 'lock', 'text' => s("<b>Les opérations jusqu'au {date}</b> ne pourront plus être ajoutées, modifiées ni supprimées.", ['date' => \util\DateUi::textual($closeDate)])];
 		// Même règle que le message de succès (`Cash::acceptCreate()` lu après la validation) : un cahier
-		// alimenté par son compte n'accepte aucune saisie, et la validation ne retire du brouillard que
-		// ce qui est daté jusqu'à la date, les brouillons d'après pouvant le laisser plein
-		$entryOpen = (
-			$eRegister->isFedByPartner() === FALSE and
-			$eRegister['pending?']('draft') - $cCashDraft->count() < CashSetting::DRAFT_LIMIT
-		);
+		// alimenté par son compte n'accepte aucune saisie
+		$entryOpen = ($eRegister->isFedByPartner() === FALSE);
 
 		if($entryOpen) {
-			$consequences[] = ['icon' => 'arrow-right-circle', 'text' => s("<b>Le cahier</b> reste ouvert, vous y saisissez la suite à partir du {date}.", ['date' => \util\DateUi::textual(date('Y-m-d', strtotime($closeDate.' + 1 day')))])];
+			$consequences[] = ['icon' => 'arrow-right-circle', 'text' => s("<b>Le cahier</b> reste ouvert, vous y saisissez la suite à partir du {date}.", ['date' => \util\DateUi::textual($eRegister->getFirstDateNotClosed(date('Y-m-d', strtotime($closeDate.' + 1 day'))))])];
 		}
 		$consequences[] = ['icon' => 'cash-stack', 'text' => s("<b>Le solde du cahier</b> sera arrêté à {value}.", \util\TextUi::money($balance))];
 
@@ -1493,9 +1511,9 @@ class CashUi {
 		$h .= '<div class="util-with-icon mb-1">'.\Asset::icon('cash-stack').'<span>'.$draft.'</span></div>';
 		$h .= '<div class="util-with-icon mb-2 '.$color.'">'.\Asset::icon('exclamation-triangle-fill').'<span>'.$blocked.'</span></div>';
 
-		// Les lignes qui retiennent la validation sont dans le panneau de la file
+		// Les lignes qui retiennent la validation sont celles du panneau de la file, borné à sa date (`HeaderUi::urlPanel()`)
 		if($waiting) {
-			$h .= '<a href="'.\util\HttpUi::setArgument(\util\HttpUi::setArgument(\util\HttpUi::removeArgument(LIME_REQUEST, 'todo'), 'until', $closeDate), 'panel', 'todo').'" class="btn btn-outline-primary mb-2">'.s("Voir ces lignes").'</a>';
+			$h .= '<a '.attr('href', \util\HttpUi::setArgument(\util\HttpUi::setArgument(LIME_REQUEST, 'bound', ''), 'panel', 'todo')).' class="btn btn-outline-primary mb-2">'.s("Voir ces lignes").'</a>';
 		}
 
 		return $h;
@@ -1541,11 +1559,11 @@ class CashUi {
 			'icon' => 'calendar-x',
 			'text' => match($eRegister['isCashReceipts']) {
 				TRUE => ($eFinancialYear['endDate'] === $closeDate)
-					? s("<b>L'année {year}</b> se termine le {end}, dernier jour de cette validation, et n'est pas encore clôturée. Après la validation du cahier, un écart de caisse ne pourra plus être écrit dans l'année {year}.", $arguments)
-					: s("<b>L'année {year}</b> se termine le {end}, avant la fin de cette validation, et n'est pas encore clôturée. Après la validation du cahier, un écart de caisse ne pourra plus être écrit dans l'année {year}.", $arguments),
+					? s("<b>L'année {year}</b> se termine le {end} et n'est pas encore clôturée. Après cette validation, vous ne pourrez plus saisir d'écart de caisse dans l'année {year}.", $arguments)
+					: s("<b>L'année {year}</b> se termine le {end} et n'est pas encore clôturée. Après cette validation, vous ne pourrez plus saisir d'écart de caisse dans l'année {year}.", $arguments),
 				FALSE => ($eFinancialYear['endDate'] === $closeDate)
-					? s("<b>L'exercice {year}</b> se termine le {end}, dernier jour de cette validation, et n'est pas encore clôturé. Après la validation du cahier, un écart de caisse ne pourra plus être écrit dans l'exercice {year}.", $arguments)
-					: s("<b>L'exercice {year}</b> se termine le {end}, avant la fin de cette validation, et n'est pas encore clôturé. Après la validation du cahier, un écart de caisse ne pourra plus être écrit dans l'exercice {year}.", $arguments),
+					? s("<b>L'exercice {year}</b> se termine le {end} et n'est pas encore clôturé. Après cette validation, vous ne pourrez plus saisir d'écart de caisse dans l'exercice {year}.", $arguments)
+					: s("<b>L'exercice {year}</b> se termine le {end} et n'est pas encore clôturé. Après cette validation, vous ne pourrez plus saisir d'écart de caisse dans l'exercice {year}.", $arguments),
 			}
 		];
 
@@ -1609,7 +1627,7 @@ class CashUi {
 		// Les opérations à importer sont dans le panneau de la tuile « À importer », comme les lignes qui retiennent
 		// une validation dans celui de la file (`getClosingBlocked()`)
 		if($suggestions > 0 and $importable) {
-			$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'panel', 'import').'" class="btn btn-outline-primary mb-2">'.p("Voir cette opération", "Voir ces opérations", $suggestions).'</a>';
+			$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'panel', 'import')).' class="btn btn-outline-primary mb-2">'.p("Voir cette opération", "Voir ces opérations", $suggestions).'</a>';
 		}
 
 		return $h;
@@ -1664,6 +1682,16 @@ class CashUi {
 
 	}
 
+	/** Le refus de valider un cahier relié dont une transaction, rapprochée d'une facture, attend le règlement de l'acompte. */
+	public static function getClosingDepositText(\selling\Invoice $eInvoiceDeposit): string {
+
+		return s("Enregistrez <link>le règlement complet de l'acompte du {date}</link> avant de valider.", [
+			'date' => \util\DateUi::numeric($eInvoiceDeposit['date'], \util\DateUi::DATE),
+			'link' => '<a href="'.\invoicing\InvoicingUi::url($eInvoiceDeposit['invoicing']).'">',
+		]);
+
+	}
+
 	/**
 	 * Le motif du refus opposé à un cahier Stripe en écart, à côté du bouton de clôture désactivé, avec les deux soldes que
 	 * l'écart compare (`RegisterLib::getPartnerGap()`) : celui du cahier, opérations et transactions en attente
@@ -1671,7 +1699,7 @@ class CashUi {
 	 */
 	protected static function getClosingGapText(array $gap): string {
 
-		return s("Le solde de votre cahier, opérations à valider et transactions en attente comprises ({register}), ne correspond pas à celui de votre compte {icon} {partner} ({account}).", [
+		return s("Le solde de votre cahier, opérations à valider et transactions en attente comprises ({register}), ne correspond pas à celui de votre compte {icon} {partner} ({account}). Synchronisez votre compte et rattachez ce qui manque avant de valider.", [
 			'register' => \util\TextUi::money($gap['journal'] + $gap['waiting']),
 			'icon' => \Asset::icon('stripe'),
 			'partner' => PartnerUi::getName(Import::STRIPE),
@@ -1683,12 +1711,10 @@ class CashUi {
 	/**
 	 * Les opérations du cahier en un seul tableau, sous `$title` : celles à valider puis celles validées, chacune avec
 	 * son état dans la colonne « État » (planche validée le 2026-12-07). La validation, la file « À traiter » et l'import
-	 * vivent dans les panneaux que le titre du mois et les tuiles ouvrent (`HeaderUi::getPanel()`).
-	 *
-	 * Chaque date porte le total de ses opérations dans les colonnes des montants, en petit, hors recherche, où la liste
-	 * ne montre qu'une partie d'un jour. Au téléphone, ni total du jour ni solde (cash.css).
+	 * vivent dans les panneaux que le titre du mois et les tuiles ouvrent (`HeaderUi::getPanel()`). Au téléphone, pas de
+	 * solde (cash.css).
 	 */
-	public function getFlowList(Register $eRegister, \Collection $ccCash, \Collection $ccCashDay, \Search $search, ?int $page = NULL, string $title = '') {
+	public function getFlowList(Register $eRegister, \Collection $ccCash, \Search $search, ?int $page = NULL, string $title = '') {
 
 		if($ccCash->empty()) {
 			return $title.'<div class="util-empty">'.s("Il n'y a aucune opération à afficher.").'</div>';
@@ -1698,7 +1724,6 @@ class CashUi {
 		$canProof = $eStructure->canProof();
 
 		$hasVat = $ccCash->contains(fn($cCash) => $cCash->contains(fn($eCash) => $eCash['vat'] !== NULL));
-		$hasDayTotal = $search->empty();
 
 		// Un seul état garde le libellé du solde de cet état ; mêlés, les soldes théoriques restent en italique
 		if($ccCash->count() === 1 and $ccCash->offsetExists(Cash::DRAFT)) {
@@ -1743,16 +1768,13 @@ class CashUi {
 
 					if($currentSubtitle !== $previousSubtitle) {
 
-						$eCashDay = $hasDayTotal ? $ccCashDay[$status][$currentSubtitle] : new Cash(['debit' => 0.0, 'credit' => 0.0]);
-
-						// Le petit gris du total se pose sur le montant et non sur la cellule : `.util-annotation:empty`
-						// masquerait la cellule vide, qui perdrait le voile de sa colonne
+						// Les cellules vides des montants gardent le voile de leur colonne sous la date
 						$h .= '<div class="util-table-row cash-flow-list-day">';
 							$h .= '<div class="cash-flow-list-day-label">';
 								$h .= '<span>'.\util\DateUi::textual($currentSubtitle).'</span>';
 							$h .= '</div>';
-							$h .= '<div class="cash-flow-list-debit util-table-veil text-end hide-sm-down">'.($eCashDay['debit'] > 0 ? '<span class="util-annotation">'.\util\TextUi::money($eCashDay['debit']).'</span>' : '').'</div>';
-							$h .= '<div class="cash-flow-list-credit util-table-veil text-end hide-sm-down">'.($eCashDay['credit'] > 0 ? '<span class="util-annotation">'.\util\TextUi::money($eCashDay['credit']).'</span>' : '').'</div>';
+							$h .= '<div class="cash-flow-list-debit util-table-veil hide-sm-down"></div>';
+							$h .= '<div class="cash-flow-list-credit util-table-veil hide-sm-down"></div>';
 						$h .= '</div>';
 
 						$previousSubtitle = $currentSubtitle;
@@ -1818,7 +1840,7 @@ class CashUi {
 									[$icon, $text] = CashUi::getCashOperationParts($eCash, $eRegister['isCashReceipts'], self::isDocumentReadable($eCash));
 								}
 
-								$h .= ($icon === NULL ? '' : \Asset::icon($icon)).'<span>'.$text.$badges.'</span>';
+								$h .= ($icon === NULL ? '' : \Asset::icon($icon)).'<span><span class="cash-flow-list-label">'.$text.'</span>'.$badges.'</span>';
 
 							$h .= '</div>';
 
@@ -1911,7 +1933,7 @@ class CashUi {
 						// La ligne entière ouvre la page de l'opération, qui porte ses gestes, son historique et le
 						// mouvement bancaire d'où l'écriture tient sa contrepartie
 						$h .= '<div class="cash-flow-list-gear text-end">';
-							$h .= '<a href="'.self::getOperationUrl($eCash).'" class="util-link-cover">'.\Asset::icon('chevron-right').'</a>';
+							$h .= '<a href="'.self::getOperationUrl($eCash).'" class="util-link-cover">'.\Asset::icon('chevron-right', ['class' => 'cash-flow-list-chevron']).'</a>';
 						$h .= '</div>';
 
 					$h .= '</div>';
@@ -1956,7 +1978,7 @@ class CashUi {
 	 * Les opérations du mois choisi dans la frise, sous un titre qui porte le mois et, à sa droite, son geste
 	 * (`getMonthAction()`).
 	 */
-	public function getMonthlyList(Register $eRegister, \Collection $ccCash, \Collection $ccCashDay, string $selectedMonth, ?array $closing): string {
+	public function getMonthlyList(Register $eRegister, \Collection $ccCash, string $selectedMonth, ?array $closing): string {
 
 		$title = \main\DesignUi::getTitle(
 			NULL,
@@ -1969,12 +1991,12 @@ class CashUi {
 			return $title.'<div class="util-empty">'.s("Il n'y a aucune opération dans votre cahier de caisse pour le mois {month}.", ['month' => self::getMonthOf($selectedMonth)]).'</div>';
 		}
 
-		return $this->getFlowList($eRegister, $ccCash, $ccCashDay, new \Search(), title: $title);
+		return $this->getFlowList($eRegister, $ccCash, new \Search(), title: $title);
 
 	}
 
 	// « de novembre 2026 », « d'octobre 2026 » : avril, août et octobre s'élident
-	private static function getMonthOf(string $month): string {
+	public static function getMonthOf(string $month): string {
 
 		$label = \util\DateUi::textual($month.'-01', \util\DateUi::MONTH_YEAR);
 
@@ -1988,9 +2010,10 @@ class CashUi {
 	/**
 	 * Le geste du mois, à droite de son titre, avec dessous ce qu'il emporte ou ce qui l'attend. Le bouton nomme
 	 * la date de validation (`CashLib::getClosingDate()`), le dernier jour du mois, comme le panneau qu'il ouvre.
-	 * - des lignes de la file jusqu'à la date du mois : leurs gestes (`TodoUi::getGestures()`), qui ouvrent la file
+	 * - des lignes de la file jusqu'à la date du mois : leur nombre (`TodoUi::getMonthLabel()`), qui ouvre la file
 	 *   bornée ; quand une transaction retient la validation, ce bouton est seul, « Valider » mènerait à un refus ;
 	 * - un solde négatif, un écart avec le compte : pas de bouton, la tuile « À régulariser » le dit ;
+	 * - un acompte à régler : pas de bouton, l'annotation mène à son règlement ;
 	 * - des opérations à importer : « Importer et valider jusqu'au … » quand un seul geste peut les importer puis valider,
 	 *   « Importer N opérations » sinon, ou « après l'import de N opérations » à qui ne peut pas importer ;
 	 * - rien qui retienne : « Valider jusqu'au … » ;
@@ -2012,11 +2035,17 @@ class CashUi {
 
 			$primary = ($closingCase === NULL or $closingCase === HeaderUi::CLOSING_WAITING or $closingCase === HeaderUi::CLOSING_CASHFLOWS);
 
-			// Trois gestes nommés passent la largeur d'un téléphone : le libellé revient à la ligne
-			$buttons .= '<a href="'.HeaderUi::urlPanel($eRegister, 'todo', $selectedMonth, TRUE).'" class="btn btn-wrap '.($primary ? 'btn-primary' : 'btn-outline-primary').'">'.TodoUi::getGestures($eRegister['todoGestures']).'</a>';
+			$buttons .= '<a href="'.HeaderUi::urlPanel($eRegister, 'todo', $selectedMonth, TRUE).'" class="btn '.($primary ? 'btn-primary' : 'btn-outline-primary').'">'.TodoUi::getMonthLabel($eRegister).'</a>';
 
 			if($closingCase === HeaderUi::CLOSING_WAITING or $closingCase === HeaderUi::CLOSING_CASHFLOWS) {
-				$retained = s("avant de valider {month}", ['month' => \util\DateUi::getMonthName((int)substr($closeDate, 5, 2))]);
+
+				$closeMonth = \util\DateUi::getMonthName((int)substr($closeDate, 5, 2));
+
+				// Des ventes à corriger ne retiennent rien : sous leur nombre, ce qui retient le mois est nommé à part
+				$retained = ($eRegister['todoGestures'][TodoLib::HANDLE] > 0 and $eRegister['todoHolding'][TodoLib::HANDLE] === 0) ?
+					p("{value} opération en attente avant de valider {month}", "{value} opérations en attente avant de valider {month}", $eRegister['todoHolding'][TodoLib::WAIT], ['month' => $closeMonth]) :
+					s("avant de valider {month}", ['month' => $closeMonth]);
+
 			}
 
 		}
@@ -2057,6 +2086,8 @@ class CashUi {
 			$buttons .= '<a href="'.HeaderUi::urlPanel($eRegister, 'validate', $selectedMonth).'" class="btn btn-primary">'.\Asset::icon('lock').' '.s("Valider jusqu'au {date}", ['date' => \util\DateUi::textual($closeDate, \util\DateUi::DAY_MONTH)]).'</a>';
 			$retained = $this->getScopeText($eRegister['closingScope']);
 
+		} else if($closingCase === HeaderUi::CLOSING_BLOCKED and ($eRegister['eDepositAwaited'] ?? new \selling\Invoice())->notEmpty()) {
+			$retained = $closing['blocked'];
 		}
 
 		if($buttons === '' and $retained === '') {
@@ -2336,7 +2367,16 @@ class CashUi {
 
 	}
 
-	public function create(Cash $eCash): \Panel {
+	/** La saisie d'une transaction sans document, dont elle reprend le sens, le montant et la date. */
+	public static function urlCreateTransaction(Transaction $eTransaction): string {
+		return \structure\StructureUi::urlConnected('/cash/cash:create').'&register='.$eTransaction['register']['id'].'&transaction='.$eTransaction['id'];
+	}
+
+	/**
+	 * `$cCashflowTransfer`, les virements que la saisie d'un versement solde ; `$eTransactionReconciliable`, la transaction
+	 * saisie quand une vente ou une facture peut encore lui être rapprochée.
+	 */
+	public function create(Cash $eCash, \Collection $cCashflowTransfer = new \Collection(), Transaction $eTransactionReconciliable = new Transaction()): \Panel {
 
 		$eCash->expects(['source', 'register']);
 
@@ -2353,12 +2393,17 @@ class CashUi {
 			$content = '';
 
 			if($eTransaction->isPaidByAccount()) {
-				$content .= '<p class="mb-0">'.s("{partner} a payé ce remboursement depuis votre Compte pro, et non sur le solde de la caisse. Cette opération rend son montant au cahier, à la date du remboursement.", ['partner' => TransactionUi::getPartnerLabel($eTransaction['partner'])]).'</p>';
+				$content .= '<p class="mb-0">'.s("{partner} a payé ce remboursement depuis votre Compte pro, et non sur le solde de la caisse. Avec cette opération, vous rajoutez donc au cahier le montant remboursé, à la date du remboursement.", ['partner' => TransactionUi::getPartnerLabel($eTransaction['partner'])]).'</p>';
 			} else {
 				$content .= '<p class="mb-0">'.s("Cette opération solde une transaction {partner} qui n'a pu être rapprochée. Sa date et son montant sont ceux du mouvement enregistré sur votre compte.", ['partner' => TransactionUi::getPartnerLabel($eTransaction['partner'])]).'</p>';
 			}
 
 			$h .= \main\DesignUi::getCallout('info', $content);
+			$h .= TransactionUi::getCashflowsTransfer($eTransaction, $cCashflowTransfer);
+
+			if($eTransactionReconciliable->notEmpty()) {
+				$h .= '<div class="mb-2">'.TransactionUi::getReconciliateDocument($eTransactionReconciliable).'</div>';
+			}
 
 		}
 
@@ -2393,18 +2438,20 @@ class CashUi {
 				$dates .= '<fieldset class="mt-1">';
 					$dates .= '<legend>'.s("Utiliser un raccourci").'</legend>';
 
+					$firstEntryDate = $eRegister->getFirstEntryDate();
+
 					for($day = 0; $day < 7; $day++) {
 
 						$time = \Clock::timestamp() - $day * 86400;
 						$date = date('Y-m-d', $time);
 
-						if($eRegister->isClosedByDate($date)) {
+						if($firstEntryDate !== NULL and $date < $firstEntryDate) {
 							continue;
 						}
 
 						$dayName = \util\DateUi::getDayName(date('N', strtotime($date)));
 
-						$dates .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'date', $date).'" class="btn btn-sm btn-outline-primary">';
+						$dates .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'date', $date)).' class="btn btn-sm btn-outline-primary">';
 
 							$dates .= match($day) {
 								0 => s("Aujourd'hui"),
@@ -2438,6 +2485,8 @@ class CashUi {
 
 		if($eTransaction->notEmpty() and $eTransaction->isPaidByAccount()) {
 			$title = s("Saisir un remboursement payé par le Compte pro {value}", RegisterUi::getBadge($eRegister));
+		} else if($eTransaction->notEmpty()) {
+			$title = s("Saisir dans le cahier {value}", RegisterUi::getBadge($eRegister));
 		} else {
 			$title = match($eCash['type']) {
 				Cash::CREDIT => $eRegister['isCashReceipts'] ? s("Entrée dans la caisse {value}", RegisterUi::getBadge($eRegister)) : s("Créditer le cahier de caisse {value}", RegisterUi::getBadge($eRegister)),
@@ -2458,7 +2507,7 @@ class CashUi {
 		$h = '';
 
 		$h .= $form->dynamicGroup($eCash, 'date', $this->getLocked($eCash));
-		$h .= $form->dynamicGroup($eCash, 'description');
+		$h .= $form->dynamicGroup($eCash, 'description'.($eCash->requireDescription() ? '*' : ''));
 
 		if($eCash->acceptThirdParty()) {
 			$h .= $form->dynamicGroup($eCash, 'thirdParty');
@@ -2726,7 +2775,7 @@ class CashUi {
 
 			if($eCash['withoutProof'] !== NULL) {
 
-				$h .= new \proof\ProofUi()->getWithoutProofTreatmentField($form, $eCash, $eCash['withoutProof'], $eCash['missingTreatment'], 'isWithoutProof');
+				$h .= new \proof\ProofUi()->getWithoutProofTreatmentField($form, $eCash, $eCash['withoutProof'], $eCash['withoutProof']['hasVat'], $eCash['missingTreatment'], 'isWithoutProof');
 
 			}
 
@@ -2827,7 +2876,7 @@ class CashUi {
 
 			$h .= $form->group(
 				s("Date de l'opération"),
-				$form->date('date', ($eRegister['closedAt'] !== null) ? date('Y-m-d', strtotime($eRegister['closedAt'].' + 1 DAY')) : '', ['oninput' => 'Cash.updateBalance(this, '.\structure\Structure::getConnected()['id'].', '.$eRegister['id'].');'])
+				$form->date('date', $eRegister->getFirstEntryDate() ?? '', ['oninput' => 'Cash.updateBalance(this, '.\structure\Structure::getConnected()['id'].', '.$eRegister['id'].');'])
 			);
 
 			$h .= $form->group(
@@ -2960,8 +3009,8 @@ class CashUi {
 			];
 
 			$text = match($kept['type']) {
-				'opening' => s("<b>Le compte {account}</b> gardera en comptabilité {amount} au lieu de {expected} dans les à-nouveaux de l'exercice {year}.", $values),
-				'closed' => s("<b>Le compte {account}</b> gardera {amount} au lieu de {expected} dans l'exercice {year}, clos.", $values),
+				'opening' => s("<b>Le compte {account}</b> restera à {amount} au lieu de {expected} en comptabilité, dans les à-nouveaux de l'exercice {year}.", $values),
+				'closed' => s("<b>Le compte {account}</b> restera à {amount} au lieu de {expected} dans l'exercice {year}, clos.", $values),
 			};
 
 			// Le compte d'un cahier ne reçoit de la saisie qu'un report à nouveau, que le Lib ne propose qu'avec un journal de
@@ -2986,8 +3035,8 @@ class CashUi {
 		}
 
 		$consequences[] = match($eRegister['initialCorrections']) {
-			0 => ['icon' => '1-circle', 'text' => s("<b>Ce cahier</b> n'acceptera plus qu'une correction après celle-ci.")],
-			1 => ['icon' => '2-circle', 'text' => s("<b>Ce cahier</b> n'acceptera plus aucune correction après celle-ci.")],
+			0 => ['icon' => '1-circle', 'text' => s("Après cette correction, vous pourrez encore corriger <b>le solde initial</b> une seule fois.")],
+			1 => ['icon' => '2-circle', 'text' => s("Après cette correction, vous ne pourrez plus corriger <b>le solde initial</b>.")],
 		};
 
 		$rest = ($eRegister['initialOthers'] > 0) ?
@@ -3075,13 +3124,18 @@ class CashUi {
 			case 'date' :
 				$d->labelAfter = function(Cash $eCash) {
 
-					$firstOpenDate = $eCash['register']->getFirstOpenDate();
-
-					if($firstOpenDate === NULL) {
+					// La date d'un mouvement du compte ne se choisit pas
+					if(($eCash['transaction'] ?? new Transaction())->notEmpty()) {
 						return '';
 					}
 
-					return \util\FormUi::info(s("La date de l'opération doit être comprise entre le {value} et aujourd'hui.", \util\DateUi::numeric($firstOpenDate)));
+					$firstEntryDate = $eCash['register']->getFirstEntryDate();
+
+					if($firstEntryDate === NULL) {
+						return '';
+					}
+
+					return \util\FormUi::info(s("La date de l'opération doit être comprise entre le {value} et aujourd'hui.", \util\DateUi::numeric($firstEntryDate)));
 
 				};
 				break;

@@ -10,6 +10,7 @@ class AlertUi {
 			'Note::closed' => s("Votre structure n'a pas accès aux notes, ou son offre ne les comprend pas."),
 			'Note::title.check' => s("Donnez un titre à la note, de 100 caractères au plus"),
 			'Note::content.check' => s("Ce contenu n'a pas pu être enregistré, merci de le reprendre."),
+			'Note::content.figure' => s("Une photo de cette note est incomplète ou n'est pas une image. Retirez-la ou reprenez-la."),
 			'Note::readers.check' => s("Choisissez qui peut lire la note"),
 			'Note::cTarget.cast' => s("Choisissez les rattachements dans la liste"),
 			'Note::cTarget.max' => s("Rattachez la note à {value} objets au plus", NoteSetting::TARGETS_MAX),

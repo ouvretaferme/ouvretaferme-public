@@ -186,14 +186,6 @@
 
 }
 
-/* Le pied de la marche est caché tant qu'aucun rang n'est coché, et la première case cochée
-   (`AmapContract.checkLine()`) ou la première ligne ajoutée (`$viewTunnelLine`) le montre. Son
-   enveloppe porte l'identifiant que la réponse vise, et s'efface de la mise en page : le pied reste
-   un enfant de la colonne de la marche, que son `margin-top: auto` pousse en bas. */
-#amap-contract-tunnel-footer {
-	display: contents;
-}
-
 /* Le bouton qui publie garde sa pastille d'aide sur sa ligne : le pied de la marche passe en colonne
    sur un téléphone, où la pastille, enfant direct, s'étirerait en ovale sur toute la largeur. */
 .amap-contract-publish {
@@ -223,6 +215,17 @@
 	opacity: 0.25;
 }
 
+/* Ce que vaut une quantité laissée vide (`getTunnelEmpty()`) se lit sous le champ d'un produit coché, et
+   part dès que le champ est rempli. */
+.amap-contract-tunnel-empty {
+	margin-top: 0.25rem;
+}
+
+.amap-contract-tunnel-lines :is(.input-group:has(> .form-number-short:not(:placeholder-shown)), .form-number-short:not(:placeholder-shown)) + .amap-contract-tunnel-empty,
+.amap-contract-tunnel-pick > .amap-contract-line:has(> .util-checkbox input:not(:checked)) .amap-contract-tunnel-empty {
+	display: none;
+}
+
 @media not all and (min-width: 768px) {
 
 	.amap-contract-tunnel-pick > .amap-contract-line:has(> .util-checkbox input:not(:checked)) > .amap-contract-line-quantity {
@@ -242,6 +245,12 @@
 		flex: 0 1 calc(50% - var(--space-sm) / 2);
 		min-width: 0;
 		align-self: flex-start;
+	}
+
+	/* La quantité d'une formule est seule sur sa rangée : son refus prend la largeur de la carte, au lieu de
+	   se couper dans sa moitié. Les deux bornes d'une commande par date gardent chacune la leur. */
+	.amap-contract-tunnel-pick:not(.amap-contract-tunnel-lines-order) > .amap-contract-line > .amap-contract-line-quantity:has(.form-error-message) {
+		flex-basis: 100%;
 	}
 
 }
@@ -281,20 +290,96 @@ form:not(:has([name="profile"][value="composition"]:checked, [name="profile"][va
 	align-items: baseline;
 }
 
-/* Un champ numérique a une largeur propre dans le cadriciel ; ici il prend sa colonne, qu'il porte
-   une unité ou non. */
-.amap-contract-ingredient input[type="number"] {
-	width: 100%;
-}
-
 .amap-contract-composition:not(:empty) {
 	margin-bottom: var(--space-xs);
 }
 
 @media (min-width: 768px) {
 
+	.amap-contract-record-side {
+		margin-bottom: var(--space-xl);
+	}
+
+}
+
+/* La fiche d'un contrat dans une liste, en un rang au téléphone : le nom, puis ce qu'il compte et sa prochaine
+   distribution sur une même rangée. Le lien du nom couvre le rang ; une rangée qui attend un geste passe au-dessus
+   de lui pour garder son bouton. */
+@media not all and (min-width: 768px) {
+
+	.amap-contract-record {
+		position: relative;
+		padding-block: var(--space-sm);
+		border-bottom: 1px solid var(--border);
+	}
+
+	.amap-contract-record-head {
+		margin-bottom: 0;
+	}
+
+	.amap-contract-record-link {
+		font-size: 1.125rem;
+	}
+
+	.amap-contract-record-link::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+
+	.amap-contract-record-side > .amap-contract-record-card {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: var(--space-md);
+		padding: 0;
+		border: 0;
+		background: none;
+		box-shadow: none;
+		overflow: visible;
+	}
+
+	.amap-contract-record-card > .amap-contract-record-list {
+		display: contents;
+	}
+
+	/* Positionnée par la fiche, la rangée passerait au-dessus du lien qui couvre le rang, et la toucher n'ouvrirait
+	   rien. */
+	.amap-contract-record-list > .amap-contract-record-next {
+		position: static;
+		display: grid;
+		grid-template-columns: max-content max-content;
+		gap: var(--space-xs);
+		padding: 0;
+	}
+
+	.amap-contract-record-list > .amap-contract-record-next.amap-contract-record-next::before,
+	.amap-contract-record-list > .amap-contract-record-next.amap-contract-record-next::after {
+		display: none;
+	}
+
+	.amap-contract-record-list > .amap-contract-record-todo {
+		position: relative;
+		order: 1;
+		flex-basis: 100%;
+		margin-block: var(--space-xs);
+		margin-left: var(--space-xs);
+	}
+
+	.amap-contract-record-card > .amap-contract-record-foot {
+		order: -1;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: none;
+	}
+
+}
+
+@media (min-width: 768px) {
+
 	.amap-contract-waitings {
-		grid-template-columns: max-content minmax(0, 2fr) minmax(0, 1fr) max-content;
+		grid-template-columns: minmax(0, 2fr) max-content minmax(0, 1fr) max-content;
 	}
 
 }

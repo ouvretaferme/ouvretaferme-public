@@ -97,6 +97,8 @@ new AdaptativeView('create', function($data, PanelTemplate $t) {
 new JsonView('doCreate', function($data, AjaxTemplate $t) use($showList) {
 
 	$t->qs('#proof-deposit [data-proof-deposit="'.$data->row.'"]')->innerHtml(new \proof\ProofUi()->getDepositCells($data->e, $data->name, $data->e['givenBack'], $data->converted));
+	// La ligne porte le justificatif qu'elle a créé : le retrait d'une page la retrouve par lui (doDeleteFile)
+	$t->qs('#proof-deposit [data-proof-deposit="'.$data->row.'"]')->setAttribute('data-proof-row', $data->e['id']);
 
 	if($data->page > 0) {
 
@@ -209,15 +211,24 @@ new JsonView('doDeleteFile', function($data, AjaxTemplate $t) use($showList) {
 
 		$t->qs('#proof-read-preview .proof-pages')->outerHtml(new \proof\ProofUi()->getPreview($data->eProof, 'read'));
 		$t->qs('#proof-read-file')->outerHtml(new \proof\ProofUi()->getReadFile($data->eProof));
-		$t->js()->success('proof', 'File::deleted');
+
+		if($data->fw->ko()) {
+			$t->js()->errors($data->fw);
+		} else {
+			$t->js()->success('proof', 'File::deleted');
+		}
 
 		return;
 
 	}
 
-	$t->qs('#proof-deposit [data-proof-file="'.$data->e['id'].'"]')->remove();
+	if($data->fw->ko()) {
+		$t->js()->errors($data->fw);
+	}
 
-	$row = '#proof-deposit .proof-deposit-row:has([data-proof="'.$data->e['proof']['id'].'"])';
+	$t->qsa(\proof\ProofUi::getDepositGoneSelector($data->eProof))->remove();
+
+	$row = '#proof-deposit .proof-deposit-row[data-proof-row="'.$data->e['proof']['id'].'"]';
 
 	$showList($data->list, $t);
 
@@ -272,7 +283,7 @@ new JsonView('doAttach', function($data, AjaxTemplate $t) use($showLinks, $refre
 
 	$showLinks($data->e, $data->cCashflow, $data->cCash, $data->cOperation, $t);
 
-	$t->js()->success('proof', 'Proof::attached', ['count' => 1]);
+	$t->js()->success('proof', $data->allocated ? 'Proof::attachedAllocated' : 'Proof::attached', ['count' => 1]);
 
 });
 
@@ -323,7 +334,7 @@ new JsonView('querySiren', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('preview', function($data, PanelTemplate $t) {
 
-	return new \proof\ProofUi()->getPreviewPanel($data->e);
+	return new \proof\ProofUi()->getPreviewPanel($data->e, $data->read);
 
 });
 
@@ -386,19 +397,19 @@ new JsonView('candidates', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('attachCashflow', function($data, PanelTemplate $t) {
 
-	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, $data->cSuggestion, $data->cSuggestionChecked, $data->operationAmount, $data->cProof);
+	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, $data->cSuggestion, $data->cSuggestionChecked, $data->operationAmount, $data->cProof, $data->tosFeature);
 
 });
 
 new AdaptativeView('attachCash', function($data, PanelTemplate $t) {
 
-	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, $data->cSuggestion, $data->cSuggestionChecked, $data->operationAmount);
+	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, $data->cSuggestion, $data->cSuggestionChecked, $data->operationAmount, tosFeature: $data->tosFeature);
 
 });
 
 new AdaptativeView('attachOperation', function($data, PanelTemplate $t) {
 
-	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, new Collection(), new Collection());
+	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, new Collection(), new Collection(), tosFeature: $data->tosFeature);
 
 });
 
@@ -428,7 +439,7 @@ new JsonView('searchOperation', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('attachAsset', function($data, PanelTemplate $t) {
 
-	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, new Collection(), new Collection());
+	return new \proof\ProofUi()->attach($data->e, $data->cLink, $data->cLinkDetachable, new Collection(), new Collection(), tosFeature: $data->tosFeature);
 
 });
 

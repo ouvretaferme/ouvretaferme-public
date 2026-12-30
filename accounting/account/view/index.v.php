@@ -31,12 +31,36 @@ new AdaptativeView('start', function($data, StructureTemplate $t) {
 
 });
 
-new JsonView('doQuick', function($data, AjaxTemplate $t) {
+// Au téléphone, une valeur absente n'a pas sa place dans le rang : celle qui parait ou disparait la prend ou la rend
+$repaintDetails = function(AjaxTemplate $t, \account\Account $eAccount): void {
+
+	foreach(new \account\AccountUi()->getDetailCells($eAccount) as $cell) {
+
+		$selector = '#'.$cell['id'];
+
+		$t->qsa($selector)->setAttribute('class', $cell['class']);
+
+		if(isset($cell['data-label'])) {
+			$t->qsa($selector)->setAttribute('data-label', $cell['data-label']);
+		} else {
+			$t->qsa($selector)->removeAttribute('data-label');
+		}
+
+	}
+
+};
+
+new JsonView('doQuick', function($data, AjaxTemplate $t) use($repaintDetails) {
 
 	$selector = '#'.\account\AccountUi::getCellId($data->e, $data->property);
 
 	// Le contenu de la cellule, et non la cellule : un <td> analysé hors d'un tableau est retiré par le navigateur
 	$t->qs($selector)->innerHtml(new \account\AccountUi()->getCell($data->eStructure, $data->e, $data->property));
+
+	if($data->property === 'vatRate') {
+		$repaintDetails($t, $data->e);
+	}
+
 	$t->js()->highlight([$selector]);
 
 });
@@ -148,6 +172,11 @@ new JsonView('query', function($data, AjaxTemplate $t) {
 		$results[] = \account\AccountUi::getAutocomplete($data->eStructure, $eAccount, $data->search, $data->natures[$eAccount['class']]);
 	}
 
+	// Après les comptes trouvés : la flèche puis Entrée choisit un compte existant avant la création d'un compte
+	if($data->accountCreatable !== NULL) {
+		$results[] = \account\AccountUi::getAutocompleteCreatable($data->accountCreatable);
+	}
+
 	if(isset($data->eStructure['eFinancialYear']) and $data->eStructure['eFinancialYear']->notEmpty() and $data->eStructure['eFinancialYear']->isCashReceipts() === FALSE) {
 		$results[] = \account\AccountUi::getAutocompleteCreate($data->eStructure);
 	}
@@ -178,7 +207,7 @@ new AdaptativeView('update', function($data, PanelTemplate $t) {
 
 });
 
-new AdaptativeView('doUpdate', function($data, AjaxTemplate $t) {
+new AdaptativeView('doUpdate', function($data, AjaxTemplate $t) use($repaintDetails) {
 
 	$t->qs('#panel-account-create')->replacePanel(new \account\AccountUi()->update($data->eStructure, $data->e));
 
@@ -189,6 +218,10 @@ new AdaptativeView('doUpdate', function($data, AjaxTemplate $t) {
 		$selector = '#'.\account\AccountUi::getCellId($data->e, $property);
 		$t->qs($selector)->innerHtml(new \account\AccountUi()->getCell($data->eStructure, $data->e, $property));
 		$selectors[] = $selector;
+	}
+
+	if(array_intersect(['vatClass', 'vatRate'], $data->propertiesChanged) !== []) {
+		$repaintDetails($t, $data->e);
 	}
 
 	if(in_array('status', $data->propertiesChanged)) {

@@ -150,7 +150,7 @@ class SheetTest extends \Test {
 			['Par compte de contrepartie', TRUE, ['21540000', 'Matériel', -900]],
 			['Immobilisations inscrites, hors taxes', FALSE, [NULL, 'Matériel', 1000.3], [NULL, 'Logiciels', 450.4]],
 		], $sheets['investments']['sections'], 'puis les immobilisations, une ligne par compte du plan, sans numéro, deux fiches du même compte additionnées');
-		$this->assertEquals('Les investissements nommés le sont au mois de leur inscription en comptabilité, pas de leur règlement.', $sheets['investments']['note']);
+		$this->assertEquals('Les investissements listés sont datés du mois de leur inscription en comptabilité, pas de leur règlement.', $sheets['investments']['note']);
 		$this->assertEquals([['Par compte de contrepartie', TRUE, ['21540000', 'Matériel', -900]]], $sheets['unread']['sections'], 'sans les fiches dans la charge, ni leur section');
 		$this->assertEquals(NULL, $sheets['unread']['note'], 'ni leur note');
 
@@ -257,13 +257,13 @@ class SheetTest extends \Test {
 		$addsUp($sheets['openAmounts'][2], 'compte courant, exercice ouvert');
 		$this->assertEquals(['Ce qui leur est dû, au compte 455', 800, -1200.4, 950, 549.6], $sheets['associatesAmounts'][2], 'le compte courant au centime, le dernier jour à part, frais avancés et rémunérations');
 		$this->assertEquals([
-			'Le capital, au compte 101', ['Au 1er janvier', '1 000 €', FALSE], ['Apporté par la trésorerie dans l\'exercice', '+500 €', FALSE], ['Sans mouvement d\'argent, février', '+200 €', FALSE], ['Au 31 mars', '1 700 €', FALSE]
+			'Le capital, au compte 101', ['Au 1er janvier', '1 000 €', FALSE], ['Versé en trésorerie dans l\'exercice', '+500 €', FALSE], ['Sans mouvement d\'argent, février', '+200 €', FALSE], ['Au 31 mars', '1 700 €', FALSE]
 		], $sheets['associates']['blocks'][3], 'le capital apporté par la trésorerie, puis passé sans argent, au mois où il s\'écrit');
 		$this->assertEquals([
 			['Ce qui en vient', ['Apports, en janvier', '5 000 €', FALSE]],
 			['Ce qui y part', ['Remboursements, en mars', '6 200 €', FALSE]],
 		], array_slice($sheets['associates']['blocks'], 0, 2), 'les apports et les remboursements nommés par leur période, sans le capital, qui a son bloc');
-		$this->assertEquals(['Capital apporté par la trésorerie', ['Apports, en février', '500 €', FALSE]], $sheets['associates']['blocks'][4], 'le capital apporté par la trésorerie, par sa période');
+		$this->assertEquals(['Capital versé en trésorerie', ['Apports, en février', '500 €', FALSE]], $sheets['associates']['blocks'][4], 'le capital apporté par la trésorerie, par sa période');
 		$this->assertEquals(['Ce qui y part', ['Remboursements, de janvier à mars', '6 500 €', FALSE]], $sheets['refunded']['blocks'][1], 'le capital que la trésorerie rend compte avec les remboursements, à son mois');
 		$this->assertEquals('Le 31 mars, 800 € de rémunérations s\'ajoutent à ce qui leur est dû, sans mouvement d\'argent.', $sheets['associates']['note'], 'les rémunérations du dernier jour ont leur note');
 		$this->assertEquals(['Rémunérations inscrites le 31 mars', FALSE, ['45500000', 'Compte courant', 800]], end($sheets['associates']['sections']), 'et leur section, le seul compte courant crédité, qui refait la note ; les cotisations ne sont pas aux associés');
@@ -318,16 +318,16 @@ class SheetTest extends \Test {
 		$this->assertEquals('Un remboursement passé par un compte de liaison (478) baisse la dette sans que la trésorerie bouge.', $sheets['bank']['note']);
 
 		$this->assertEquals(['Dû aux salariés, au compte 421', ['Au 1er janvier', '0 €', FALSE], ['Salaires payés dans l\'exercice', '-300 €', TRUE], ['Salaires passés dans l\'exercice', '+300 €', FALSE], ['Au 31 mars', '0 €', FALSE]], $sheets['staff']['blocks'][2], 'ce qui est dû aux salariés, payé puis passé');
-		$this->assertEquals('L\'exercice compte 1 400 € de salaires et cotisations. 800 € sont des rémunérations inscrites le 31 mars aux comptes courants des associés, sans règlement. Elles pèsent sur le résultat et s\'ajoutent à ce qui leur est dû. 300 € sont passés le 31 mars, sans règlement. Un salaire passé sans être payé reste dû aux salariés, jusqu\'à ce que le 421 bouge la banque.', $sheets['staff']['note'], 'la note dit ce que l\'exercice compte de salaires, les rémunérations créditées aux associés, puis le reste du dernier jour, cotisations de la même pièce comprises');
+		$this->assertEquals('L\'exercice compte 1 400 € de salaires et cotisations. 800 € sont des rémunérations inscrites le 31 mars aux comptes courants des associés, sans règlement. Elles pèsent sur le résultat et s\'ajoutent à ce qui leur est dû. 300 € sont passés le 31 mars, sans règlement. Un salaire comptabilisé sans être payé reste dû aux salariés jusqu\'à son règlement.', $sheets['staff']['note'], 'la note dit ce que l\'exercice compte de salaires, les rémunérations créditées aux associés, puis le reste du dernier jour, cotisations de la même pièce comprises');
 		$this->assertEquals(['Par compte de contrepartie'], array_column($sheets['staff']['sections'], 0), 'la note remplace la section des charges de l\'exercice');
 
 		$this->assertEquals([
-			['Ce que le montant compte', ['Achats et services, hors taxes', '180 €', FALSE], ['TVA sur ces achats', '40 €', FALSE], ['Autres comptes réglés aux fournisseurs', '10 €', FALSE], ['Réglé aux fournisseurs, TVA comprise', '230 €', FALSE]],
-			['Ce qu\'il ne compte pas', ['Salaires et cotisations réglés', '300 €', FALSE], ['Charges de l\'exercice, hors taxes', '680 €', FALSE]],
+			['Compris dans le montant', ['Achats et services, hors taxes', '180 €', FALSE], ['TVA sur ces achats', '40 €', FALSE], ['Autres comptes réglés aux fournisseurs', '10 €', FALSE], ['Réglé aux fournisseurs, TVA comprise', '230 €', FALSE]],
+			['Hors du montant', ['Salaires et cotisations réglés', '300 €', FALSE], ['Charges de l\'exercice, hors taxes', '680 €', FALSE]],
 		], $sheets['suppliers']['blocks'], 'ce que le montant des charges compte, et ce qu\'il ne compte pas');
 
 		$this->assertEquals(['Ce qui s\'use', ['Dotations aux amortissements, le 31 mars', '-400 €', TRUE]], end($sheets['investments']['blocks']), 'les investissements disent ce qui s\'use');
-		$this->assertEquals('Les investissements nommés le sont au mois de leur inscription en comptabilité, pas de leur règlement. L\'usure du matériel et des bâtiments, 400 €, part au résultat sans passer par la trésorerie.', $sheets['investments']['note']);
+		$this->assertEquals('Les investissements listés sont datés du mois de leur inscription en comptabilité, pas de leur règlement. L\'usure du matériel et des bâtiments, 400 €, part au résultat sans passer par la trésorerie.', $sheets['investments']['note']);
 
 		$this->assertEquals(['L\'usure de l\'exercice', [['Dans le résultat', ['Dotations (68), le 31 mars', '-400 €', TRUE]]]], [$sheets['wear']['title'], $sheets['wear']['blocks']], 'l\'usure a sa fiche, au dernier jour d\'un exercice clos');
 		$this->assertEquals([['Dans le résultat', ['Dotations (68), mars', '-400 €', TRUE]]], $sheets['openWear']['blocks'], 'au mois, dans un exercice ouvert');
@@ -347,7 +347,7 @@ class SheetTest extends \Test {
 			['Ce qui y part', ['Taxes réglées, de janvier à mars', '120 €', FALSE], ['TVA versée', 'aucune en 2026', FALSE]],
 			['La subvention d\'investissement, aux comptes 13', ['Au 1er janvier', '0 €', FALSE], ['Encaissé dans l\'exercice', '+1 000 €', FALSE], ['Au 31 mars', '1 000 €', FALSE]],
 		], $sheets['state']['blocks'], 'l\'État nomme ses mouvements, les taxes par leur période, et la TVA qu\'on ne lui a pas versée');
-		$this->assertEquals('La structure est en crédit de TVA. Elle n\'en verse pas, on lui en rembourse.', $sheets['state']['subtitle'], 'remboursée sans être versée, la TVA est en crédit');
+		$this->assertEquals('Votre structure est en crédit de TVA. Elle n\'a pas versé de TVA, et l\'État lui en a remboursé.', $sheets['state']['subtitle'], 'remboursée sans être versée, la TVA est en crédit');
 		$this->assertEquals([NULL, ['Ce qui y part', ['Taxes réglées, de janvier à mars', '120 €', FALSE], ['TVA versée', '200 €', FALSE]]], [$sheets['paid']['subtitle'], $sheets['paid']['blocks'][1]], 'versée, elle a son montant, et la structure n\'est plus en crédit');
 		$this->assertEquals(['L\'État', NULL, [['Ce qui en vient', ['Subventions encaissées', '0 €', FALSE]], ['Ce qui y part', ['TVA versée', 'aucune en 2026', FALSE]]], [['Par compte de contrepartie', TRUE]]], [$sheets['empty']['title'], $sheets['empty']['subtitle'], $sheets['empty']['blocks'], $sheets['empty']['sections']], 'un État sans mouvement a sa fiche à zéro, comme à la maquette');
 
@@ -430,7 +430,7 @@ class SheetTest extends \Test {
 		$this->assertEquals([
 			['Par espèce, hors taxes, sur l\'exercice', ['Tomate', '410 €', FALSE], ['Radis', '0 €', FALSE], ['Menthe', '0 €', FALSE], ['Les 2 autres espèces', '15 €', FALSE], ['Total livré', '426 €', FALSE]],
 		], $sheets['stall']['blocks'], 'chaque ligne, les autres ensemble et le total');
-		$this->assertEquals('Ces ventes sont datées de leur livraison. Le lieu « Les ventes » suit les règlements reçus.', $sheets['stall']['note']);
+		$this->assertEquals('Une vente est comptée ici à sa date de livraison, et dans « Les ventes » à sa date de règlement.', $sheets['stall']['note']);
 		$this->assertEquals([
 			['Par produit, hors taxes, sur l\'exercice', ['Panier', '-20 €', TRUE], ['Sans produit', '5 €', FALSE], ['Total livré', '-15 €', TRUE]],
 		], $sheets['products']['blocks'], 'ce qui n\'a pas de produit à part, et un total sous zéro en rouge');

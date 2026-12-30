@@ -314,6 +314,69 @@ class SelfConsumptionTest extends SelfConsumptionFixtureTest {
 
 	}
 
+	/** La saisie tient l'exercice qu'elle a lu ouvert : une clôture demandée pendant elle attend son commit. */
+	public function testCreateHoldsTheFinancialYear(): void {
+
+		$eCustomer = $this->createCustomer('Clôture en cours', NULL);
+
+		$fw = NULL;
+
+		$queries = \Database::capture(function() use($eCustomer, &$fw): void {
+			[, $fw] = $this->createSelfConsumption($eCustomer, 100.0);
+		});
+
+		$this->assertTrue($fw->ok(), 'la valeur est saisie');
+		$this->assertTrue($this->findLock($queries, $this->eFinancialYear) !== NULL, 'la saisie tient l\'exercice');
+
+	}
+
+	/** La correction de même. */
+	public function testUpdateHoldsTheFinancialYear(): void {
+
+		$e = new SelfConsumption([
+			'financialYear' => $this->eFinancialYear,
+			'customer' => $this->createCustomer('Correction', NULL),
+			'vatRate' => 5.5,
+			'periodEnd' => '2026-12-31',
+			'value' => 100.0,
+			'hash' => NULL,
+		]);
+		SelfConsumption::model()->insert($e);
+
+		$e['value'] = 200.0;
+		$queries = \Database::capture(fn() => SelfConsumptionLib::update($e, ['value']));
+
+		$this->assertEquals(200.0, SelfConsumptionLib::getById($e['id'], ['value'])['value'], 'la valeur est corrigée');
+		$this->assertTrue($this->findLock($queries, $this->eFinancialYear) !== NULL, 'la correction tient l\'exercice');
+
+	}
+
+	/**
+	 * L'exercice est verrouillé avant la ligne par chaque geste, comme par la saisie, qui n'a pas encore de ligne : dans
+	 * l'ordre inverse, une suppression et une saisie simultanées de la même valeur s'attendraient l'une l'autre.
+	 */
+	public function testEveryGestureLocksTheFinancialYearFirst(): void {
+
+		[$e, ] = $this->createSelfConsumption($this->createCustomer('Ordre des verrous', NULL), 100.0);
+
+		foreach([
+			'correction' => fn() => SelfConsumptionLib::update($e, ['value']),
+			'écriture' => fn() => SelfConsumptionLib::write($e),
+			'suppression' => fn() => SelfConsumptionLib::delete($e),
+		] as $label => $gesture) {
+
+			$queries = \Database::capture($gesture);
+
+			$financialYear = $this->findLock($queries, $this->eFinancialYear);
+			$row = $this->findLock($queries, $e);
+
+			$this->assertTrue($financialYear !== NULL and $row !== NULL, $label.' : l\'exercice et la ligne sont verrouillés');
+			$this->assertTrue($financialYear < $row, $label.' : l\'exercice d\'abord');
+
+		}
+
+	}
+
 	/** Un 44571 désactivé refuse une valeur taxée, sans rien écrire. */
 	public function testInactiveVatAccountIsRefused(): void {
 

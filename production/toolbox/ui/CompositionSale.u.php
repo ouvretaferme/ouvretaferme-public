@@ -195,7 +195,7 @@ class CompositionSaleUi {
 				$h .= '<div class="util-table util-table-bordered toolbox-composition-pick mt-1 mb-1">';
 
 					$h .= '<div class="util-table-head">';
-						$h .= '<div>'.s("Légume").'</div>';
+						$h .= '<div>'.s("Espèce").'</div>';
 						$h .= '<div class="text-end">'.s("Par panier").'</div>';
 						$h .= '<div>'.s("Produit vendu").'</div>';
 					$h .= '</div>';
@@ -392,12 +392,13 @@ class CompositionSaleUi {
 
 	/**
 	 * « 4,50 € / kg », et « sans prix » pour un produit qui ne se vend pas sur ce canal à un prix fixé.
+	 * Non encodé, ce que le nom d'une unité rendu par `UnitUi::getBy()` est déjà.
 	 */
 	public static function getCandidatePrice(\product\Product $eProduct): string {
 
 		return ($eProduct['price'] === NULL) ?
 			s("sans prix") :
-			\util\TextUi::money($eProduct['price']).\product\UnitUi::getBy($eProduct['unit']);
+			\util\TextUi::money($eProduct['price']).decode(\product\UnitUi::getBy($eProduct['unit']));
 
 	}
 

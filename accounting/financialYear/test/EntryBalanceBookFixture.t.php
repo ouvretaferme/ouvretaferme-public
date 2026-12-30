@@ -85,18 +85,32 @@ abstract class EntryBalanceBookFixtureTest extends \preaccounting\FecFixtureTest
 
 	}
 
-	/** La réponse à la porte de l'assujettissement (`financialYear/page/hasVat.p.php`), pour l'année du livre. */
-	protected function setHasVat(FinancialYear $eFinancialYearPrevious): void {
+	/**
+	 * La réponse à la porte de l'assujettissement (`financialYear/page/hasVat.p.php`), pour l'année de l'exercice. Une réponse
+	 * s'arrête avec son année : sans la sienne, l'année d'après se lit « pas de réponse », et non « non assujettie ».
+	 *
+	 * Sur une copie, comme RepriseLib : la configuration que le produit garde en mémoire est celle du jour.
+	 */
+	protected function setHasVat(FinancialYear $eFinancialYear, bool $hasVat = TRUE): void {
 
-		$eConfiguration = $this->eStructure->conf();
+		$eConfiguration = clone $this->eStructure->conf();
 
 		$fw = new \FailWatch();
 
-		$eConfiguration->build(['hasVat'], ['hasVat' => '1']);
+		$eConfiguration->build(['hasVat'], ['hasVat' => $hasVat ? '1' : '0']);
 
 		$fw->validate();
 
-		\structure\ConfigurationLib::updateHasVatForPeriod($eConfiguration, $eFinancialYearPrevious['startDate'], $eFinancialYearPrevious['endDate']);
+		\structure\ConfigurationLib::updateHasVatForPeriod($eConfiguration, $eFinancialYear['startDate'], $eFinancialYear['endDate']);
+
+	}
+
+	/** L'assujettissement lu au premier jour de chaque exercice, où une réponse absente n'est pas une non assujettie. */
+	protected function assertHasVat(bool $hasVat, array $financialYears, string $label): void {
+
+		foreach($financialYears as $eFinancialYear) {
+			$this->assertEquals($hasVat, \structure\ConfigurationLib::getConfigurationForDate($this->eStructure, 'hasVat', $eFinancialYear['startDate']), $label.' : l\'assujettissement lu au '.$eFinancialYear['startDate']);
+		}
 
 	}
 

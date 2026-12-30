@@ -159,8 +159,8 @@ class DateEnrollmentExternalTest extends LearningDateFixtureTest {
 		$this->assertTrue(str_contains($html, 'href="'.self::DATE_URL.'"') and str_contains($html, 'target="_blank"'), 'intégrée, la fiche porte le lien sortant dans un nouvel onglet : '.$html);
 		$this->assertFalse(str_contains($html, 'step=2'), 'intégrée, le formulaire n\'est pas proposé');
 
-		// L'envoi refuse, et rien ne s'écrit.
-		$this->assertEquals([\NotExpectedAction::class, NULL, NULL], $this->call('POST', $path.'/:doCreate', $this->getPublicInput('zztest.fermee@example.org')), 'fermée, l\'envoi refuse');
+		// L'envoi d'un formulaire resté ouvert le dit, et rien ne s'écrit.
+		$this->assertEquals([\FailAction::class, 'learning\DateEnrollment::closed', NULL], $this->call('POST', $path.'/:doCreate', $this->getPublicInput('zztest.fermee@example.org')), 'fermée, l\'envoi refuse');
 
 		$this->assertTrue($this->getLineByEmail($eDate, 'zztest.fermee@example.org')->empty(), 'fermée, aucune ligne écrite');
 
@@ -269,7 +269,7 @@ class DateEnrollmentExternalTest extends LearningDateFixtureTest {
 	 */
 	private function close(Course $eCourse): void {
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateExternal', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'externalOnly' => '1',
 			'externalUrl' => self::COURSE_URL,

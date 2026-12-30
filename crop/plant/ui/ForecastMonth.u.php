@@ -74,12 +74,12 @@ class ForecastMonthUi {
 
 			if($plannedTotal === 0.0) {
 
-				$h .= '<p>'.s("Nous ne pouvons pas encore estimer ce que votre plan de culture vous rapportera cette saison. Il faut pour cela des séries, et un prix de vente pour leurs espèces.").'</p>';
+				$h .= '<p>'.s("Pour estimer ce que votre plan de culture vous rapportera cette saison, ajoutez des séries et un prix de vente pour leurs espèces.").'</p>';
 
 			} else if($withoutMonth) {
 
 				// Ni barre ni axe à dessiner : les semaines de récolte sont saisies au plan de culture, comme les rendements
-				$h .= '<p>'.s("Aucune de vos cultures n'a à la fois une semaine de récolte prévue et un prix de vente. Sans les deux, nous ne pouvons pas répartir mois par mois ce que votre plan de culture vous rapportera.").'</p>';
+				$h .= '<p>'.s("Aucune de vos cultures n'a à la fois une semaine de récolte prévue et un prix de vente. Indiquez les deux pour voir mois par mois ce que votre plan de culture vous rapportera.").'</p>';
 				$h .= '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure, \structure\Member::AREA, $season).'" class="btn">'.s("Voir le plan de culture").'</a>';
 
 			} else {

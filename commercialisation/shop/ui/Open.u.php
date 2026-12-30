@@ -288,7 +288,7 @@ Les commandes sont ouvertes sur notre boutique @shop.
 
 		// La colonne rend « 08:00:00 », que Firefox affiche avec ses secondes.
 		return $form->inputGroup(
-			$form->select('emailOpenWeekday', $days, $eShop['emailOpenWeekday'], ['mandatory' => TRUE]).
+			$form->select('emailOpenWeekday', $days, $eShop['emailOpenWeekday'], ['required' => TRUE]).
 			$form->addon(s("à")).
 			$form->time('emailOpenTime', ($eShop['emailOpenTime'] === NULL) ? NULL : substr($eShop['emailOpenTime'], 0, 5))
 		);
@@ -311,7 +311,7 @@ Les commandes sont ouvertes sur notre boutique @shop.
 				s("Ouverture des ventes"),
 				'<div>'.
 					'<a href="/mail/customize:create?structure='.$eShop['structure']['id'].'&type='.Shop::CUSTOMIZE_OPEN.'&shop='.$eShop['id'].'" class="btn btn-outline-primary">'.s("Personnaliser l'e-mail").'</a>'.
-					($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir sur le titre et le contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
+					($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir au titre et au contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
 				'</div>'
 			);
 

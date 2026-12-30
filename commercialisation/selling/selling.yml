@@ -293,6 +293,7 @@ Invoice:
   mentionAutoliquidation: bool = FALSE
   mentionArticle293: bool = FALSE
   mentionArticle262: bool = FALSE
+  mentionArticle262Ter: bool = FALSE
   mentionArticle259: bool = FALSE
   mentionCashChargeability: bool = FALSE
   mentionDebitsOption: bool = FALSE
@@ -627,7 +628,8 @@ Sale:
     ["duplicateOf"],
     ["accountingHash"],
     ["marketParent"],
-    ["structure", "createdAt"]
+    ["structure", "createdAt"],
+    ["structure", "preparationStatus", "deliveredAt", "profile", "pass", "priceExcludingVat", "marketSales"]
   ]
   UNIQUE: [
     ["compositionOf", "deliveredAt"],

@@ -59,6 +59,9 @@ class DrawConsoleTest extends \dev\ApiTest {
 
 		parent::tearDown();
 
+		// Le rollback du cas ne défait pas la mémoire de `conf()`
+		ConfigurationLib::forget($this->eStructure);
+
 	}
 
 	private static function getMemberCache(): \ReflectionProperty {
@@ -1566,7 +1569,7 @@ class DrawConsoleTest extends \dev\ApiTest {
 				'corner' => array_combine($cBed->getIds(), [json_encode($corner), json_encode([3.0995, 45.5995])])
 			];
 
-			$this->assertEquals('Draw::corner.bounded', $this->executeGesture($ePlot, $cBed->getIds(), self::SEASON, $data, more: $more), 'un coin posté à '.json_encode($corner).' n\'a pas de place sur la carte');
+			$this->assertEquals('Draw::corner.check', $this->executeGesture($ePlot, $cBed->getIds(), self::SEASON, $data, more: $more), 'un coin posté à '.json_encode($corner).' n\'a pas de place sur la carte');
 
 		}
 
@@ -1698,6 +1701,9 @@ class DrawConsoleTest extends \dev\ApiTest {
 
 		$this->assertEquals(\ViewAction::class, $this->executeGesture($ePlot, $ids, self::SEASON, $data, 'doUpdateSizeCollection', ['origin' => PlanUi::VIEW_MAP, 'length' => '15', 'width' => '80', 'alleyWidth' => '50', 'changed' => ['length' => '1', 'width' => '1', 'alleyWidth' => '1']]), 'un administrateur change les dimensions de deux planches depuis la Carte');
 		$this->assertEquals(['P2', 'P3'], array_values($data->ePlot['cBedSelected']->getColumn('name')), 'qui restent cochées');
+
+		// Sans build(), qui n'ouvre qu'une saison à la fois : la saison postée est ouverte, quelles que soient celles du décor
+		ConfigurationLib::updateProperties($this->eStructure, ['seasonFirst' => self::SEASON - 1, 'seasonLast' => self::SEASON]);
 
 		$this->assertEquals(\ViewAction::class, $this->executeGesture($ePlot, $ids, self::SEASON, $data, 'doUpdateSeasonCollection', ['origin' => PlanUi::VIEW_MAP, 'seasonFirst' => (string)(self::SEASON - 1), 'seasonLast' => '']), 'puis leurs saisons');
 		$this->assertEquals(['P2', 'P3'], array_values($data->ePlot['cBedSelected']->getColumn('name')), 'qui restent cochées aussi');

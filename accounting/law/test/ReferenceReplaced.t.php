@@ -65,6 +65,42 @@ class ReferenceReplacedTest extends \Test {
 
 	}
 
+	public function testAFileNamingAReplacementIsUpToDate(): void {
+
+		$this->setClock('2028-07-01 08:00:00');
+
+		$citations = [
+			'CGI 293 B' => ['commercialisation/selling/ui/Pdf.u.php', 'base/structure/ui/Configuration.u.php'],
+			'CIBS L233-21' => ['commercialisation/selling/ui/Pdf.u.php'],
+			'CIBS L216-40' => ['base/structure/ui/Configuration.u.php'],
+		];
+
+		$replaced = ReferenceLib::getReplaced($citations, \Clock::date(), self::REFERENCES);
+
+		$this->assertEquals(['base/structure/ui/Configuration.u.php'], $replaced['CGI 293 B']['files'] ?? NULL, 'un seul des remplaçants suffit, dans le même fichier ; le remplaçant d\'un autre texte ne compte pas');
+
+	}
+
+	public function testAMigrationScriptKeepsTheTextOfItsDay(): void {
+
+		$this->setClock('2027-06-01 12:00:00');
+
+		$citations = ['CGI 286' => [
+			'accounting/company/migration/2026-12-31-comptes.php',
+			'migration/2026-12-12-comptes.php',
+			'accounting/company/migration/2027-01-01-comptes.php',
+			'accounting/company/lib/2026-12-12-comptes.php',
+		]];
+
+		$replaced = ReferenceLib::getReplaced($citations, \Clock::date(), self::REFERENCES);
+
+		$this->assertEquals([
+			'accounting/company/migration/2027-01-01-comptes.php',
+			'accounting/company/lib/2026-12-12-comptes.php',
+		], $replaced['CGI 286']['files'] ?? NULL, 'un script daté d\'avant le remplacement garde son texte, dans tout dossier migration/ ; un script du jour même et un fichier rangé ailleurs sont à reprendre');
+
+	}
+
 	public function testOnlyOldFormsLeft(): void {
 
 		$this->setClock('2027-06-01 12:00:00');

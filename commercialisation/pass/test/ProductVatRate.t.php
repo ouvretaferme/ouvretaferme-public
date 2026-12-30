@@ -444,12 +444,12 @@ class ProductVatRateTest extends InvoiceContentFixtureTest {
 
 	}
 
-	// La souscription réglée en entier, qui reçoit sa finale
+	// La souscription réglée en entier, puis sa finale
 	private function settle(Pass $ePass): \selling\Sale {
 
 		$eMethod = \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer())->first();
 
-		\payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($ePass['sale']['id']), new \Collection([new \payment\Payment([
+		self::runDepositsWithoutPdf($this->eStructure, fn() => \payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($ePass['sale']['id']), new \Collection([new \payment\Payment([
 			'structure' => $this->eStructure,
 			'method' => $eMethod,
 			'methodName' => $eMethod['name'],
@@ -457,7 +457,7 @@ class ProductVatRateTest extends InvoiceContentFixtureTest {
 			'status' => \payment\Payment::PAID,
 			'updatable' => FALSE,
 			'paidAt' => \Clock::date(),
-		])]));
+		])])));
 
 		return \selling\SaleLib::getById($ePass['sale']['id']);
 

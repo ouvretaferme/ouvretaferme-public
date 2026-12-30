@@ -40,7 +40,7 @@ class CommunityUi {
 
 		$h = \main\DesignUi::getBlockEmpty(
 			s("{this} ne tient pas de relevés de prix", ['this' => mb_ucfirst(\structure\StructureUi::getText($eStructureCommunity, 'this'))]),
-			s("Ses administrateurs ne les ont pas activés."),
+			($buttons === '') ? s("Ses administrateurs ne les ont pas activés.") : '',
 			$buttons,
 			cta: ($buttons !== '')
 		);
@@ -53,8 +53,8 @@ class CommunityUi {
 	 * La tête des relevés d'un groupe, dans la bande de l'écran : leur nom, et le geste de l'onglet
 	 * ouvert, qui porte sur toute la liste que l'onglet montre.
 	 */
-	public function getTitle(\structure\Structure $eStructureCommunity, string $create = ''): string {
-		return \main\DesignUi::getPageHeader(self::getSectionName($eStructureCommunity), create: $create);
+	public function getTitle(\structure\Structure $eStructureCommunity, string $create = '', string $context = ''): string {
+		return \main\DesignUi::getPageHeader(self::getSectionName($eStructureCommunity), context: $context, create: $create);
 	}
 
 	/**
@@ -131,8 +131,11 @@ class CommunityUi {
 	 * ⚠️ L'interrupteur n'est pas ici : il vit dans le paramétrage du groupe, parce que l'éteindre
 	 * fait disparaître cet écran. Ne restent que les deux réglages qui disent comment la
 	 * mercuriale se comporte une fois allumée.
+	 *
+	 * La région de comparaison ne règle que l'onglet Régions d'une collecte : elle ne se montre qu'au
+	 * lecteur qui a l'onglet (`$regions`), et `CommunityLib::updateSettings()` ne l'écrit que pour lui.
 	 */
-	public function getSettingsForm(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity): string {
+	public function getSettingsForm(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, bool $regions): string {
 
 		$form = new \util\FormUi();
 
@@ -143,13 +146,19 @@ class CommunityUi {
 			// quotationTrimHigh et quotationRatioLow ne sont pas de la liste : leurs jumelles
 			// rendent les deux champs d'un seul groupe, une part écartée n'ayant pas de sens
 			// sans celle d'en face.
-			$h .= $form->dynamicGroups($eCommunity, ['quotationHelp', 'quotationResponseMinimum', 'quotationMinimum', 'quotationRegion', 'quotationTrimLow', 'quotationRatioHigh', 'quotationOutside'], [
-				'quotationRegion' => function(\PropertyDescriber $d) use($eStructureCommunity) {
+			$properties = array_merge(
+				['quotationHelp', 'quotationResponseMinimum', 'quotationMinimum'],
+				$regions ? ['quotationRegion'] : [],
+				['quotationTrimLow', 'quotationRatioHigh', 'quotationOutside']
+			);
+
+			$h .= $form->dynamicGroups($eCommunity, $properties, [
+				'quotationRegion' => function(\PropertyDescriber $d) {
 					$d->values = QuotationSetting::getRegions();
-					$d->after = \util\FormUi::info(s("Si vous choisissez une région, vous pourrez aussi télécharger le relevé {of} complété des autres fermes de cette région, et comparer les prix {of} à ceux des régions.", ['of' => \structure\StructureUi::getText($eStructureCommunity, 'of')]));
+					$d->after = \util\FormUi::info(s("Dans l'onglet Régions d'une collecte, la comparaison part de cette région. Sans région, elle part de la France."));
 				},
 				'quotationTrimLow' => function(\PropertyDescriber $d) {
-					$d->after = \util\FormUi::info(s("Aux deux extrêmes de chaque cotation, avant la moyenne et la fourchette. Réglage de Ouvretaferme : {value} % de chaque côté.", QuotationSetting::TRIM_SHARE_LOW));
+					$d->after = \util\FormUi::info(s("Les prix les plus bas et les plus hauts de chaque cotation. Sur la mercuriale générale, {value} % sont écartés de chaque côté.", QuotationSetting::TRIM_SHARE_LOW));
 				},
 				'quotationRatioHigh' => function(\PropertyDescriber $d) {
 
@@ -160,7 +169,7 @@ class CommunityUi {
 
 					$d->field = fn(\util\FormUi $form, \structure\Community $e) => CommunityUi::getRatioField($form, 'quotationRatioHigh', $e['quotationRatioHigh'], $rangeHigh, 'quotationRatioLow', $e['quotationRatioLow'], $rangeLow);
 
-					$d->after = \util\FormUi::info(s("Ce filtre passe avant l'écrêtage. Il n'attrape que les fautes de saisie ; un prix simplement haut reste. Décochée, la case retire les deux champs."));
+					$d->after = \util\FormUi::info(s("Pour écarter les fautes de saisie. Un prix simplement haut reste dans le calcul."));
 				},
 			]);
 
@@ -232,7 +241,7 @@ class CommunityUi {
 				// La portée, et pas une explication de l'écran : le calcul s'applique aux quatre
 				// couples circuit × mode, la carte n'en montre qu'un, et sans cette ligne un réseau
 				// prend soixante lignes pour la totalité de ce qu'il déplace.
-				$h .= '<p class="color-muted">'.s("Sur la vente directe, tous modes de production confondus. Le réglage s'applique aussi aux prix professionnels et au détail par mode, qui ne sont pas listés ici.").'</p>';
+				$h .= '<p class="color-muted">'.s("Sur la vente directe, tous modes de production confondus. Le réglage s'applique aussi à la vente en magasin et au détail par mode de production, qui ne sont pas listés ici.").'</p>';
 
 				// Une colonne vide sur toute sa hauteur n'est pas une information : le ratio écarte
 				// des fermes, les déciles déplacent le prix sans en écarter aucune, et le cas
@@ -246,17 +255,17 @@ class CommunityUi {
 
 				$shown = array_slice($preview, 0, self::PREVIEW_ROWS);
 
-				$h .= '<div class="util-table util-table-even util-table-stack util-table-stack-compact quotation-preview'.($dropped ? '' : ' quotation-preview-without-dropped').'">';
+				$h .= '<div class="util-table util-table-even util-table-stack util-table-stack-compact util-table-stack-headed quotation-preview'.($dropped ? '' : ' quotation-preview-without-dropped').'">';
 
-					$h .= '<div class="util-table-head hide-sm-down">';
-						$h .= '<div>'.s("Cotation").'</div>';
-						$h .= '<div class="text-end">'.s("Fermes").'</div>';
+					$h .= '<div class="util-table-head">';
+						$h .= '<div class="util-table-stack-headed-subject">'.s("Cotation").\main\DesignUi::getHeadBelow(s("Fermes, moyenne")).'</div>';
+						$h .= '<div class="util-table-stack-table-only text-end">'.s("Fermes").'</div>';
 						if($dropped) {
-							$h .= '<div class="text-end">'.s("Fermes écartées").'</div>';
+							$h .= '<div class="util-table-stack-table-only text-end">'.s("Fermes écartées").'</div>';
 						}
-						$h .= '<div class="text-end">'.s("Moyenne").'</div>';
-						$h .= '<div class="text-end">'.s("Avant").'</div>';
-						$h .= '<div class="text-end">'.s("Après").'</div>';
+						$h .= '<div class="util-table-stack-table-only text-end">'.s("Moyenne").'</div>';
+						$h .= '<div class="util-table-stack-table-only text-end">'.s("Avant").'</div>';
+						$h .= '<div class="text-end">'.s("Après").\main\DesignUi::getHeadBelow(s("Avant")).'</div>';
 					$h .= '</div>';
 
 					foreach($shown as $row) {
@@ -305,7 +314,7 @@ class CommunityUi {
 			$widest = max($widest, abs($row['after'] - $row['before']));
 		}
 
-		return '<div class="util-table-full color-muted">'.s("Et {count} autres cotations, la plus forte à {value} d'écart.", ['count' => count($rest), 'value' => \util\TextUi::money($widest, precision: 2)]).'</div>';
+		return '<div class="util-table-full color-muted">'.p("Et {value} autre cotation, à {gap} d'écart.", "Et {value} autres cotations, jusqu'à {gap} d'écart.", count($rest), ['gap' => \util\TextUi::money($widest, precision: 2)]).'</div>';
 
 	}
 
@@ -321,24 +330,26 @@ class CommunityUi {
 
 			$h .= '<div>'.encode($eQuotation['name']).' <span class="color-muted">'.s("par {value}", encode($unit)).'</span></div>';
 
-			$h .= '<div class="text-end" data-label="'.s("Fermes").'">'.$row['structures'].'</div>';
+			$h .= '<div class="util-table-stack-muted text-end">'.CollectUi::getStructuresUnit($row['structures']).'</div>';
 
 			if($dropped) {
 
 				// Un compte et non les prix eux-mêmes : l'administrateur du groupe voit la liste
 				// des fermes qui contribuent, et un prix écarté sur un petit groupe se rattache
 				// trop facilement à l'une d'elles.
-				$h .= '<div class="text-end" data-label="'.s("Fermes écartées").'">';
-					$h .= ($row['dropped'] === 0) ? \util\TextUi::none() : $row['dropped'];
-				$h .= '</div>';
+				if($row['dropped'] === 0) {
+					$h .= '<div class="util-table-stack-table-only text-end">'.\util\TextUi::none().'</div>';
+				} else {
+					$h .= '<div class="util-table-stack-muted util-table-unit text-end" data-unit="'.p("écartée", "écartées", $row['dropped']).'">'.$row['dropped'].'</div>';
+				}
 
 			}
 
-			$h .= '<div class="text-end" data-label="'.s("Moyenne").'">'.\util\TextUi::money($row['mean'], precision: 2).'</div>';
+			$h .= '<div class="util-table-stack-muted text-end">'.\util\TextUi::money($row['mean'], precision: 2).'</div>';
 
-			$h .= '<div class="text-end" data-label="'.s("Avant").'">'.\util\TextUi::money($row['before'], precision: 2).'</div>';
+			$h .= '<div class="util-table-stack-action util-table-stack-action-below util-table-stack-muted text-end">'.\util\TextUi::money($row['before'], precision: 2).'</div>';
 
-			$h .= '<div class="text-end" data-label="'.s("Après").'">';
+			$h .= '<div class="util-table-stack-action text-end">';
 				$h .= '<b>'.\util\TextUi::money($row['after'], precision: 2).'</b> ';
 				$h .= ChartUi::getGapChip($gap, (($gap > 0) ? '+' : '-').\util\TextUi::money(abs($gap), precision: 2));
 			$h .= '</div>';
@@ -433,27 +444,33 @@ class CommunityUi {
 	}
 
 	/**
-	 * Toute cotation de l'onglet accepte une saison, hors d'une filière désactivée, et seule une cotation du
-	 * réseau se supprime, comme dans le menu de sa ligne : chaque geste de la barre ne poste que les cases qui
-	 * portent son test.
+	 * Les gestes de la barre qu'une cotation accepte, chacun ne postant que les cases qui portent son test : la
+	 * saison et l'état hors d'une filière désactivée, la suppression pour une cotation du réseau.
 	 */
-	private function getQuotationSelect(Quotation $eQuotation): string {
+	public function getQuotationBatch(Quotation $eQuotation): string {
 
 		$tests = [];
 
 		if($eQuotation['locked'] === FALSE) {
 			$tests[] = 'accept-season';
+			$tests[] = $eQuotation['excluded'] ? 'accept-activate' : 'accept-deactivate';
 		}
 
 		if($eQuotation['community']->notEmpty()) {
 			$tests[] = 'accept-delete';
 		}
 
+		return implode(' ', $tests);
+
+	}
+
+	private function getQuotationSelect(Quotation $eQuotation): string {
+
 		$h = '<div class="flex-align-center">';
 			$h .= \main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox('batch[]', $eQuotation['id'], [
 				'class' => 'util-checkbox-select',
 				'oninput' => 'QuotationCatalog.changeSelection()',
-				'data-batch' => implode(' ', $tests),
+				'data-batch' => $this->getQuotationBatch($eQuotation),
 			]));
 		$h .= '</div>';
 
@@ -462,30 +479,46 @@ class CommunityUi {
 	}
 
 	/**
-	 * « Supprimer » ne se montre que si la sélection compte une cotation du réseau, avec le nombre de celles qui
-	 * partiront quand elle en mêle d'autres.
+	 * Un geste ne se montre que si une cotation cochée l'accepte, avec le nombre de celles qu'il touchera quand la
+	 * sélection en mêle d'autres.
 	 */
 	private function getQuotationsBatch(\structure\Structure $eStructureCommunity): string {
 
-		$menu = '<a data-ajax="/quotation/community:updateSeasonCollection?id='.$eStructureCommunity['id'].'" data-ajax-method="get" data-batch-test="accept-season" data-batch-contains="get" data-batch-not-contains="hide" class="batch-item">';
+		$getCount = fn(string $test) => \main\DesignUi::getCounter('', class: 'batch-item-count', attributes: ['data-batch-test' => $test, 'data-batch-contains' => 'count', 'data-batch-only' => 'hide']);
+
+		$menu = '<a data-ajax="/quotation/community:doUpdateExclusionCollection" post-id="'.$eStructureCommunity['id'].'" post-active="1" data-batch-test="accept-activate" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
+			$menu .= \Asset::icon('toggle-on');
+			$menu .= '<span>'.s("Activer").' '.$getCount('accept-activate').'</span>';
+		$menu .= '</a>';
+
+		$menu .= '<a data-ajax="/quotation/community:doUpdateExclusionCollection" post-id="'.$eStructureCommunity['id'].'" post-active="0" data-batch-test="accept-deactivate" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
+			$menu .= \Asset::icon('toggle-off');
+			$menu .= '<span>'.s("Désactiver").' '.$getCount('accept-deactivate').'</span>';
+		$menu .= '</a>';
+
+		$menu .= '<a data-ajax="/quotation/community:updateSeasonCollection?id='.$eStructureCommunity['id'].'" data-ajax-method="get" data-batch-test="accept-season" data-batch-contains="get" data-batch-not-contains="hide" class="batch-item">';
 			$menu .= \Asset::icon('calendar3');
 			$menu .= '<span>'.s("Modifier la saison").'</span>';
 		$menu .= '</a>';
 
-		$confirm = s("Les cotations {of} parmi la sélection ne seront plus proposées aux fermes {of}. Leurs prix déjà déclarés sont conservés. Confirmez-vous ?", ['of' => \structure\StructureUi::getText($eStructureCommunity, 'of')]);
+		$confirm = s("Supprimer les cotations {of} parmi la sélection ? Elles ne seront plus proposées aux fermes {of}, et les prix déjà déclarés sont conservés.", ['of' => \structure\StructureUi::getText($eStructureCommunity, 'of')]);
 
 		$danger = '<a data-ajax="/quotation/community:doDeleteQuotationCollection" post-id="'.$eStructureCommunity['id'].'" data-batch-test="accept-delete" data-batch-contains="post" data-batch-not-contains="hide" data-confirm="'.encode($confirm).'" class="batch-item">';
 			$danger .= \Asset::icon('trash');
-			$danger .= '<span>'.s("Supprimer").' '.\main\DesignUi::getCounter('', class: 'batch-item-count', attributes: ['data-batch-test' => 'accept-delete', 'data-batch-contains' => 'count', 'data-batch-only' => 'hide']).'</span>';
+			$danger .= '<span>'.s("Supprimer").' '.$getCount('accept-delete').'</span>';
 		$danger .= '</a>';
 
 		return \util\BatchUi::group('batch-quotation-community', $menu, $danger, title: s("Pour les cotations sélectionnées"), hide: 'QuotationCatalog.hideSelection()');
 
 	}
 
+	/**
+	 * Le rang ouvre la modification de la cotation, où celle du réseau se supprime aussi. Une cotation de base ne se
+	 * règle que pour le réseau, et seulement sa saison, hors d'une filière qu'il a désactivée, comme son interrupteur.
+	 */
 	private function getQuotationRow(\structure\Structure $eStructureCommunity, Quotation $eQuotation): string {
 
-		$h = '<div class="util-table-row" id="quotation-exclusion-'.$eQuotation['id'].'">';
+		$h = '<div class="util-table-row'.($eQuotation['locked'] ? '' : ' util-table-row-open').'" id="quotation-exclusion-'.$eQuotation['id'].'">';
 
 			$h .= $this->getQuotationSelect($eQuotation);
 
@@ -499,26 +532,19 @@ class CommunityUi {
 
 			$h .= TableUi::getVignette($eQuotation, $name);
 
-			$h .= '<div data-label="'.QuotationUi::p('seasonMonths')->label.'">';
+			$h .= '<div>';
 				$h .= $this->getSeason($eQuotation);
 				if($eQuotation['seasonOwn']) {
 					$h .= ' <span class="badge">'.s("Réseau").'</span>';
 				}
 			$h .= '</div>';
 
-			$h .= '<div class="text-center" data-label="'.s("Active").'">'.$this->getQuotationSwitch($eStructureCommunity, $eQuotation).'</div>';
+			$h .= '<div class="text-center util-table-stack-action util-table-stack-answer util-table-stack-answer-end">'.$this->getQuotationSwitch($eStructureCommunity, $eQuotation).'</div>';
 
-			// Une cotation de base ne se règle que pour le réseau, et seulement sa saison, hors d'une filière
-			// qu'il a désactivée, comme son interrupteur.
 			$h .= '<div class="util-table-stack-action text-end">';
-				if($eQuotation['community']->notEmpty()) {
-					$items = '<a href="/quotation/quotation:update?id='.$eQuotation['id'].'" class="dropdown-item">'.s("Modifier la cotation").'</a>';
-					$items .= '<div class="dropdown-divider"></div>';
-					$items .= '<a data-ajax="/quotation/community:doDeleteQuotation" post-id="'.$eStructureCommunity['id'].'" post-quotation="'.$eQuotation['id'].'" class="dropdown-item" data-confirm="'.encode(s("Cette cotation ne sera plus proposée aux fermes {of}. Leurs prix déjà déclarés sont conservés. Confirmez-vous ?", ['of' => \structure\StructureUi::getText($eStructureCommunity, 'of')])).'">'.s("Supprimer la cotation").'</a>';
-					$h .= \main\DesignUi::getGear($items, $this->getQuotationLabel($eQuotation));
-				} else if($eQuotation['locked'] === FALSE) {
-					$items = '<a href="/quotation/community:updateSeason?id='.$eStructureCommunity['id'].'&quotation='.$eQuotation['id'].'" class="dropdown-item">'.s("Modifier la cotation").'</a>';
-					$h .= \main\DesignUi::getGear($items, $this->getQuotationLabel($eQuotation));
+				if($eQuotation['locked'] === FALSE) {
+					$url = $eQuotation['community']->notEmpty() ? '/quotation/quotation:update?id='.$eQuotation['id'] : '/quotation/community:updateSeason?id='.$eStructureCommunity['id'].'&quotation='.$eQuotation['id'];
+					$h .= '<a href="'.$url.'">'.\Asset::icon('pencil').'</a>';
 				}
 			$h .= '</div>';
 
@@ -538,6 +564,7 @@ class CommunityUi {
 			'post-id' => $eStructureCommunity['id'],
 			'post-quotation' => $eQuotation['id'],
 			'post-active' => $eQuotation['excluded'] ? 1 : 0,
+			'title' => s("Active"),
 		];
 
 		if($eQuotation['locked']) {
@@ -549,8 +576,7 @@ class CommunityUi {
 	}
 
 	/**
-	 * Le nom de la cotation et son unité en texte seul, pour le titre de la roue et le sous-titre du
-	 * panneau : le gris de `quotation-table-unit` ne se lit pas sur le fond sombre du menu.
+	 * Le nom de la cotation et son unité en texte seul, pour le sous-titre du panneau.
 	 */
 	private function getQuotationLabel(Quotation $eQuotation): string {
 		return encode($eQuotation['name']).' '.s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]);
@@ -639,11 +665,19 @@ class CommunityUi {
 
 			$h .= $form->dynamicGroups($eQuotation, ['name', 'plant', 'seasonMonths']);
 
-			$h .= $form->group(content: $form->submit(s("Enregistrer")));
+			$h .= $form->group(content: \main\DesignUi::getActionBar($form->submit(s("Enregistrer")), $this->getQuotationDelete($eQuotation)));
 
 		$h .= $form->close();
 
-		return $this->getQuotationPanel($eQuotation, $h);
+		return $this->getQuotationPanel($eQuotation, s("Modifier la cotation"), $h);
+
+	}
+
+	private function getQuotationDelete(Quotation $eQuotation): string {
+
+		$confirm = s("Supprimer cette cotation ? Elle ne sera plus proposée aux fermes {of}, et les prix déjà déclarés sont conservés.", ['of' => \structure\StructureUi::getText($eQuotation['community'], 'of')]);
+
+		return '<a data-ajax="/quotation/community:doDeleteQuotation" post-id="'.$eQuotation['community']['id'].'" post-quotation="'.$eQuotation['id'].'" class="btn btn-outline-primary" data-confirm="'.encode($confirm).'">'.s("Supprimer").'</a>';
 
 	}
 
@@ -673,7 +707,7 @@ class CommunityUi {
 
 		$h .= $form->close();
 
-		return $this->getQuotationPanel($eQuotation, $h);
+		return $this->getQuotationPanel($eQuotation, s("Modifier la saison"), $h);
 
 	}
 
@@ -708,11 +742,11 @@ class CommunityUi {
 
 	}
 
-	private function getQuotationPanel(Quotation $eQuotation, string $body): \Panel {
+	private function getQuotationPanel(Quotation $eQuotation, string $title, string $body): \Panel {
 
 		return new \Panel(
 			id: 'panel-quotation-community-quotation-update',
-			title: s("Modifier la cotation"),
+			title: $title,
 			subTitle: $this->getQuotationLabel($eQuotation),
 			body: $body
 		);
@@ -723,7 +757,7 @@ class CommunityUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Aucune filière n'est active"),
-			s("Une cotation se range dans une filière. Réactivez une filière ou créez-en une pour ajouter des cotations."),
+			s("Chaque cotation appartient à une filière. Activez une filière ou créez-en une pour ajouter des cotations."),
 			'<a href="'.self::urlTab($eStructureCommunity, 'sectors').'" class="btn btn-primary">'.s("Voir les filières").'</a>'
 		);
 
@@ -733,13 +767,27 @@ class CommunityUi {
 	 * Le geste de l'onglet des collectes, dans la bande. Sans collecte en cours, l'état vide du
 	 * panneau porte déjà l'ouverture, et elle ne se dit pas deux fois.
 	 */
-	public function getMembersCreate(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen): string {
+	public function getMembersCreate(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, bool $hasSector): string {
 
 		if($cCollectOpen->empty()) {
 			return '';
 		}
 
-		return new CollectUi()->getOpenButton($eStructureCommunity, 'btn-secondary');
+		return new CollectUi()->getOpenButton($eStructureCommunity, 'btn-secondary', $hasSector);
+
+	}
+
+	/**
+	 * Ce qui manque pour ouvrir une collecte, à côté de son bouton : dans la bande quand une collecte est
+	 * en cours, sinon dans l'état vide du panneau, qui porte alors l'ouverture.
+	 */
+	public function getMembersContext(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, bool $hasSector): string {
+
+		if($cCollectOpen->empty() or $hasSector) {
+			return '';
+		}
+
+		return CollectUi::getSectorsDisabledLink($eStructureCommunity);
 
 	}
 
@@ -748,26 +796,28 @@ class CommunityUi {
 	 * rien ne se saisit ni ne s'invite hors d'une collecte (décidé le 13/10/2026). Un réseau qui n'en
 	 * a encore ouvert aucune n'a donc ici que le bloc qui l'y invite.
 	 */
-	public function getMembers(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, \Collection $cCollectClosed): string {
+	public function getMembers(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, \Collection $cCollectClosed, bool $hasSector): string {
 
 		if($cCollectOpen->empty() and $cCollectClosed->empty()) {
-			return $this->getCollectEmpty($eStructureCommunity);
+			return $this->getCollectEmpty($eStructureCommunity, $hasSector);
 		}
 
-		return new CollectUi()->getOpen($eStructureCommunity, $cCollectOpen, TRUE, withButton: FALSE).
-			new CollectUi()->getClosed($eStructureCommunity, $cCollectClosed, TRUE);
+		return new CollectUi()->getOpen($eStructureCommunity, $cCollectOpen, withButton: FALSE, hasSector: $hasSector).
+			new CollectUi()->getClosed($eStructureCommunity, $cCollectClosed);
 
 	}
 
 	/**
 	 * Un réseau qui n'a encore jamais ouvert de collecte.
 	 */
-	private function getCollectEmpty(\structure\Structure $eStructureCommunity): string {
+	private function getCollectEmpty(\structure\Structure $eStructureCommunity, bool $hasSector): string {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Aucune collecte pour le moment"),
-			s("Ouvrez une collecte pour demander leurs prix aux fermes {of} jusqu'à la date de votre choix. Vous verrez ici qui a répondu.", ['of' => \structure\StructureUi::getText($eStructureCommunity, 'of')]),
-			new CollectUi()->getOpenButton($eStructureCommunity, 'btn-primary'),
+			$hasSector ?
+				s("Ouvrez une collecte pour demander leurs prix aux fermes {of} jusqu'à la date de votre choix.", ['of' => \structure\StructureUi::getText($eStructureCommunity, 'of')]) :
+				CollectUi::getSectorsDisabledLink($eStructureCommunity),
+			new CollectUi()->getOpenButton($eStructureCommunity, 'btn-primary', $hasSector),
 			attributes: ['class' => 'mb-2']
 		);
 
@@ -777,16 +827,16 @@ class CommunityUi {
 	 * Qui alimente les relevés du réseau, et qui reste à relancer, dans le périmètre de la collecte
 	 * que le titre nomme.
 	 *
-	 * Deux populations dans un seul tableau, et c'est le sujet de l'écran : les fermes rattachées,
-	 * qui saisissent depuis leur compte, et les réponses sans compte arrivées par les liens du
-	 * réseau. Les distinguer en deux listes obligerait l'administrateur à faire la somme de tête à
-	 * chaque coup d'oeil.
+	 * Les fermes se rangent par ce que le réseau attend d'elles (`CommunityLib::getRespondentGroups()`), les fermes
+	 * rattachées, qui saisissent depuis leur compte, avec les réponses sans compte arrivées par les liens du réseau : les
+	 * distinguer en deux listes obligerait l'administrateur à faire la somme de tête à chaque coup d'oeil.
 	 *
 	 * La marque ne se pose que sur l'exception : une ferme rattachée est le cas ordinaire et n'en
 	 * porte pas, une réponse sans compte en porte une.
 	 */
-	public function getRespondents(\structure\Structure $eStructureCommunity, \Collection $cMember, \Collection $cResponse, \Collection $cInvitationPending, Collect $eCollect, int $respondentsTotal, int $respondentsScoped): string {
+	public function getRespondents(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
 
+		$groups = $eCollect['respondents'];
 		$invite = $eCollect->isOpen();
 
 		// Les cases n'existent que s'il y a une rangée à cocher : « tout cocher » au-dessus de rangées qui
@@ -795,12 +845,8 @@ class CommunityUi {
 
 		$actions = '';
 
-		if($select) {
-			$actions .= $this->getRespondentsSelectAnswer($eCollect['selectAnswers']);
-		}
-
 		// Le tableur porte les rangées du tableau : sans rangée, il n'a rien à donner.
-		if($respondentsScoped > 0) {
+		if($eCollect['respondentsScoped'] > 0) {
 			$actions .= '<a href="'.self::urlRespondentsSpreadsheet($eStructureCommunity, $eCollect).'" data-ajax-download class="btn btn-outline-primary">'.\Asset::icon('file-spreadsheet').' '.s("Télécharger").'</a>';
 		}
 
@@ -808,106 +854,73 @@ class CommunityUi {
 			$actions .= new CollectUi()->getRespondentsActions($eStructureCommunity, $eCollect);
 		}
 
-		$h = \main\DesignUi::getTitle('h3', s("Fermes").' '.\main\DesignUi::getCounter($respondentsScoped), $actions !== '' ? '<div class="flex-buttons">'.$actions.'</div>' : '', 'mt-2');
+		$h = \main\DesignUi::getTitle('h3', s("Fermes").' '.\main\DesignUi::getCounter($eCollect['respondentsScoped']), $actions !== '' ? '<div class="flex-buttons">'.$actions.'</div>' : '', 'mt-2');
 
-		if($respondentsTotal === 0) {
+		if($eCollect['respondentsTotal'] === 0) {
 
 			// L'invitation est dans le titre de la section, l'adresse dans la fiche de la collecte : le bloc les
 			// explique sans les répéter.
 			$h .= \main\DesignUi::getBlockEmpty(
 				s("Aucune ferme n'a encore répondu"),
-				$invite ? s("Envoyez l'adresse de la collecte aux fermes. Elles saisissent leurs prix sans avoir à créer de compte, et s'affichent ici dès qu'elles ont répondu.") : ''
+				($invite and $eCollect->acceptAsk()) ? s("Envoyez l'adresse de la collecte aux fermes. Elles saisissent leurs prix sans avoir à créer de compte.") : ''
 			);
 
 			return $h;
 
 		}
 
-		if($cMember->empty() and $cResponse->empty() and $cInvitationPending->empty() and $eCollect->hasExclusions()) {
+		if($eCollect['respondentsScoped'] === 0 and $eCollect->hasExclusions()) {
 
 			$h .= \main\DesignUi::getBlockEmpty(
-				s("Toutes les fermes ont été exclues de cette collecte"),
-				$invite ? s("Une ferme qui répond par l'adresse de la collecte apparait ici.") : ''
+				s("Vous avez exclu toutes les fermes de cette collecte"),
+				$invite ? s("D'autres fermes peuvent encore répondre par l'adresse de la collecte.") : ''
 			);
 
 			return $h;
 
 		}
 
-		if($cMember->empty() and $cResponse->empty() and $cInvitationPending->empty()) {
+		if($eCollect['respondentsScoped'] === 0) {
 
 			$h .= \main\DesignUi::getBlockEmpty(
 				s("Aucune ferme du réseau dans cette collecte"),
-				s("Aucune ferme du réseau ne se trouve dans les sous-groupes ou les départements choisis. Les fermes qui répondent par l'adresse de la collecte s'afficheront ici.")
+				s("Aucune ferme du réseau ne se trouve dans les sous-groupes ou les départements choisis.")
 			);
 
 			return $h;
 
 		}
 
-		$h .= '<div class="util-table util-table-even util-table-stack util-table-stack-compact util-list-cards quotation-respondents'.($select ? ' quotation-respondents-batch util-table-middle" data-batch="#batch-quotation-respondent' : '').'">';
+		$h .= '<div class="util-table util-table-even util-table-plain util-table-stack util-table-stack-compact util-list-cards quotation-respondents'.($select ? ' quotation-respondents-batch util-table-middle" data-batch="#batch-quotation-respondent' : '').'">';
 
-			// La tête ne se cache au téléphone que sans cases. Avec des cases, elle reste, réduite à la case qui
-			// coche tout (`util-table-stack-compact`), comme la liste des adhérents d'une AMAP.
-			$h .= '<div class="util-table-head'.($select ? '' : ' hide-sm-down').'">';
-				if($select) {
-					$h .= $this->getSelectAll('quotation-respondents-batch-all', 'QuotationRespondent.toggleSelection(this)');
-				}
-				$h .= '<div>'.s("Ferme").'</div>';
-				$h .= '<div>'.s("Département").'</div>';
-				$h .= '<div>'.s("Réponse").'</div>';
-				$h .= '<div></div>';
-			$h .= '</div>';
-
-			foreach($cInvitationPending as $eInvitation) {
-
-				$h .= $this->getRespondentRow(
-					'<span class="badge">'.s("Invitée le {value}", self::getInvitationLabel($eInvitation['createdAt'])).'</span>',
-					$eInvitation['email'],
-					NULL,
-					$this->getRespondentAnswer($eCollect, $eInvitation),
-					select: $select ? $this->getRespondentSelect($eInvitation) : ''
-				);
-
+			// Chaque valeur se lit sans intitulé de colonne : la tête n'est que la case qui coche tout, au bureau comme au téléphone.
+			if($select) {
+				$h .= '<div class="util-table-head">'.$this->getSelectAll('quotation-respondents-batch-all', 'QuotationRespondent.toggleSelection(this)', 'quotation-respondents-all').'</div>';
 			}
 
-			foreach($cMember as $eStructureProducer) {
+			$titles = [
+				CommunityLib::RESPONDENTS_UNANSWERED => s("Sans réponse"),
+				CommunityLib::RESPONDENTS_INVITED => s("Invitées, sans réponse"),
+				CommunityLib::RESPONDENTS_ANSWERED => s("Réponse envoyée"),
+				CommunityLib::RESPONDENTS_OUT => s("Hors de la collecte"),
+			];
 
-				$name = encode($eStructureProducer['name']);
+			foreach($titles as $group => $title) {
 
-				if($eStructureProducer['contributes'] === FALSE) {
-					$name .= ' <span class="badge">'.($eStructureProducer['quotable'] ? s("Interrompue") : s("Aucune production à relever")).'</span>';
+				if($groups[$group] === []) {
+					continue;
 				}
 
-				$h .= $this->getRespondentRow(
-					$name,
-					$eStructureProducer['legalEmail'],
-					$eStructureProducer['department'],
-					$this->getRespondentAnswer($eCollect, $eStructureProducer),
-					select: $select ? $this->getRespondentSelect($eStructureProducer) : ''
+				$h .= $this->getRespondentsGroup(
+					$title,
+					$groups[$group],
+					($group === CommunityLib::RESPONDENTS_UNANSWERED) ? $this->getReusedNote($groups[$group]) : '',
+					$select
 				);
 
-			}
-
-			foreach($cResponse as $eResponse) {
-
-				$name = encode($eResponse['name']).' <span class="badge">'.($eResponse['invitation']->notEmpty() ? s("Lien personnel") : s("Sans compte")).'</span>';
-
-				// Le texte dit ce qui se passe et non « supprimer » : la ligne quitte
-				// l'écran, les prix partent pour de bon, et les arrêtés déjà publiés ne
-				// bougent pas. Trois promesses, trois vraies.
-				$items = '<a data-ajax="/quotation/community:doDeleteResponse" post-id="'.$eStructureCommunity['id'].'" post-response="'.$eResponse['id'].'" class="dropdown-item" data-confirm="'.encode(s("Cette réponse ne comptera plus dans vos prochains relevés, et les prix qu'elle a saisis sont effacés. Les relevés déjà publiés ne changent pas. Confirmez-vous ?")).'">'.s("Supprimer la réponse").'</a>';
-
-				$actions = \main\DesignUi::getGear($items, encode($eResponse['name']));
-
-				$h .= $this->getRespondentRow(
-					$name,
-					$eResponse['email'],
-					$eResponse['department'],
-					$this->getRespondentAnswer($eCollect, $eResponse),
-					$actions,
-					$select ? $this->getRespondentSelect($eResponse) : ''
-				);
+				foreach($groups[$group] as $e) {
+					$h .= $this->getRespondentRow($eStructureCommunity, $e, $select);
+				}
 
 			}
 
@@ -925,17 +938,17 @@ class CommunityUi {
 	 * La tête de la colonne des cases, dans la section Fermes d'une collecte comme dans l'onglet Cotations : la
 	 * case qui coche tout, seule, pour que la piste garde la largeur d'une case.
 	 */
-	private function getSelectAll(string $id, string $toggle): string {
+	private function getSelectAll(string $id, string $toggle, string $class = ''): string {
 
-		$h = '<div class="flex-align-center">';
+		$h = '<div class="flex-align-center'.($class === '' ? '' : ' '.$class).'">';
 			$h .= \main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox(NULL, '1', [
 				'id' => $id,
 				'class' => 'util-checkbox-select batch-all',
 				'oninput' => $toggle
 			]));
-			// Au bureau, la case se lit en tête de la colonne des cases ; au téléphone, la tête ne garde
-			// qu'elle, seule au-dessus des cartes, et le libellé dit ce qu'elle fait.
-			$h .= '<label for="'.$id.'" class="hide-md-up">'.s("Tout sélectionner").'</label>';
+			// Au bureau, la case se lit en tête de la colonne des cases ; au téléphone, et partout où la tête n'a qu'elle
+			// (`$class`), le libellé dit ce qu'elle fait.
+			$h .= '<label for="'.$id.'"'.($class === '' ? ' class="hide-md-up"' : '').'>'.s("Tout sélectionner").'</label>';
 		$h .= '</div>';
 
 		return $h;
@@ -943,25 +956,49 @@ class CommunityUi {
 	}
 
 	/**
-	 * Le menu qui coche les rangées d'une même réponse (`CommunityLib::fillSelectAnswers()`), comme
-	 * celui de la tête des séries d'une intervention. Il se pose dans le titre de la section, devant le
-	 * tableur, et non dans la tête du tableau, où il élargissait la piste des cases au détriment des
-	 * colonnes (décidé le 2026-11-24). Un raccourci sans rangée se grise.
+	 * La tête d'un groupe de fermes, qui se replie, avec la case qui coche les siennes. Sans rangée à cocher, le groupe n'a pas
+	 * de case et garde sa place dans la grille : une adresse invitée n'est pas encore une ferme, et rien ne lui est écrit d'ici.
 	 */
-	private function getRespondentsSelectAnswer(array $targets): string {
+	private function getRespondentsGroup(string $title, array $rows, string $note, bool $select): string {
 
-		$h = '<a class="btn btn-outline-primary dropdown-toggle" data-dropdown="bottom-start">'.\Asset::icon('check2-square').'</a>';
-		$h .= '<div class="dropdown-list">';
-			$h .= '<div class="dropdown-title">'.s("Cocher les fermes").'</div>';
-			foreach([
-				CommunityMail::MESSAGE_UNANSWERED => s("Sans réponse"),
-				CommunityMail::MESSAGE_ANSWERED => s("Ayant répondu"),
-			] as $answer => $label) {
-				$h .= '<a '.attr('onclick', 'QuotationRespondent.selectAnswer("'.$answer.'")').' class="dropdown-item'.(($targets[$answer] === 0) ? ' disabled' : '').'">'.$label.' '.\main\DesignUi::getCounter($targets[$answer]).'</a>';
+		\Asset::js('main', 'tableGroup.js');
+
+		$hasBox = array_any($rows, fn(\Element $e) => $e['messageKey'] !== NULL or $e['excludeKey'] !== NULL);
+
+		$h = '<div class="util-table-title util-table-group util-table-group-fold util-table-group-open quotation-respondents-group" data-open="1">';
+
+			if($select) {
+				$h .= $hasBox ?
+					\main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox(NULL, '1', ['class' => 'batch-all batch-all-group util-checkbox-select', 'oninput' => 'QuotationRespondent.toggleGroupSelection(this)']), 'quotation-respondents-group-check') :
+					'<span class="quotation-respondents-group-check"></span>';
 			}
+
+			$h .= '<a class="util-table-group-toggle">'.$title.' '.\main\DesignUi::getCounter(count($rows)).\main\DesignUi::getFoldChevron().'</a>';
+
+			if($note !== '') {
+				$h .= '<div class="quotation-respondents-group-note util-annotation">'.$note.'</div>';
+			}
+
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/** Combien des fermes sans réponse entrent quand même dans le relevé (`CommunityLib::countReused()`). */
+	private function getReusedNote(array $rows): string {
+
+		$reused = count(array_filter($rows, fn(\Element $e) => $e['pricesCollect'] > 0));
+
+		if($reused === 0) {
+			return '';
+		}
+
+		if($reused > 1 and $reused === count($rows)) {
+			return s("Toutes comptent quand même, par des prix donnés avant la collecte.");
+		}
+
+		return p("Une ferme compte quand même, par des prix donnés avant la collecte.", "{value} fermes comptent quand même, par des prix donnés avant la collecte.", $reused);
 
 	}
 
@@ -995,10 +1032,6 @@ class CommunityUi {
 					'data-batch' => implode(' ', $tests),
 				];
 
-				if($e['selectAnswer'] !== NULL) {
-					$attributes['data-answer'] = $e['selectAnswer'];
-				}
-
 				$h .= \main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox('batch[]', $key, $attributes));
 
 			}
@@ -1021,8 +1054,8 @@ class CommunityUi {
 		if($eCollect['excludeTargets'] > 0) {
 
 			$confirm = $eCollect->isFrozen() ?
-				s("Les fermes sélectionnées ne seront plus comptées dans cette collecte, et ses prix seront recalculés sans les leurs. Leurs prix restent enregistrés chez elles. L'exclusion ne pourra pas être annulée. Confirmez-vous ?") :
-				s("Les fermes sélectionnées ne seront plus attendues ni comptées dans cette collecte, et leurs prix n'entreront pas dans ses résultats. Leurs prix restent enregistrés chez elles. L'exclusion ne pourra pas être annulée. Confirmez-vous ?");
+				s("Exclure les fermes sélectionnées des relevés de cette collecte ? Elles ne seront plus comptées, et les prix de la collecte seront recalculés sans les leurs. Leurs prix restent enregistrés chez elles. L'exclusion ne pourra pas être annulée.") :
+				s("Exclure les fermes sélectionnées des relevés de cette collecte ? Elles ne seront plus attendues ni comptées, et leurs prix n'entreront pas dans ses résultats. Leurs prix restent enregistrés chez elles. L'exclusion ne pourra pas être annulée.");
 
 			$danger = '<a data-ajax="/quotation/community:doExcludeCollect" post-id="'.$eStructureCommunity['id'].'" post-collect="'.$eCollect['id'].'" data-batch-test="accept-exclude" data-batch-contains="post" data-confirm="'.encode($confirm).'" class="batch-item">';
 				$danger .= \Asset::icon('person-x');
@@ -1048,84 +1081,107 @@ class CommunityUi {
 
 	}
 
-	private function getRespondentRow(string $name, ?string $email, ?string $department, string $answer, string $actions = '', string $select = ''): string {
+	private function getRespondentRow(\structure\Structure $eStructureCommunity, \Element $e, bool $select): string {
 
-		$h = '<div class="util-table-row">';
-			$h .= $select;
+		$isResponse = ($e instanceof Response);
+		$email = ($e instanceof \structure\Structure) ? $e['legalEmail'] : $e['email'];
+		$department = ($e instanceof Invitation) ? NULL : $e['department'];
+
+		$mark = NULL;
+		$actions = '';
+
+		if($isResponse) {
+
+			$mark = $e['invitation']->notEmpty() ? s("Lien personnel") : s("Sans compte");
+
+			// Le geste emporte la ferme et ses prix, et les arrêtés déjà publiés ne bougent pas : la confirmation le dit.
+			$items = '<a data-ajax="/quotation/community:doDeleteResponse" post-id="'.$eStructureCommunity['id'].'" post-response="'.$e['id'].'" class="dropdown-item" data-confirm="'.encode(s("Supprimer cette ferme et ses prix ? Ils seront effacés et ne compteront plus dans vos prochains relevés. Les relevés déjà publiés ne changent pas.")).'">'.s("Supprimer la ferme et ses prix").'</a>';
+
+			$actions = \main\DesignUi::getGear($items, encode($e['name']), rowMenu: TRUE);
+
+		}
+
+		$h = '<div class="util-table-row util-table-group-sub'.($actions === '' ? '' : ' util-table-row-open').'">';
+
+			if($select) {
+				$h .= $this->getRespondentSelect($e);
+			}
+
 			$h .= '<div class="quotation-respondents-name">';
-				$h .= $name;
-				if($email !== NULL) {
-					$h .= '<div class="quotation-respondents-email util-annotation">'.str_replace('@', '@<wbr>', encode($email)).'</div>';
+
+				if($e instanceof Invitation) {
+					$h .= self::getEmail($email);
+				} else {
+
+					$h .= encode($e['name']);
+
+					if($mark !== NULL) {
+						$h .= ' <span class="badge hide-sm-down">'.$mark.'</span>';
+					}
+
+					if($email !== NULL) {
+						$h .= '<div class="quotation-respondents-email util-annotation">'.self::getEmail($email).'</div>';
+					}
+
 				}
+
 			$h .= '</div>';
-			$h .= '<div class="quotation-respondents-department" data-label="'.s("Département").'">'.(($department === NULL) ? '' : encode($department)).'</div>';
-			$h .= $answer;
+
+			$h .= '<div class="quotation-respondents-department">'.(($department === NULL) ? '' : encode(\structure\CommunityUi::getDepartment($department))).'</div>';
+
+			// Au téléphone, l'étiquette passerait à la ligne sous un nom long : elle se lit en toutes lettres avec le département
+			if($mark !== NULL) {
+				$h .= '<div class="util-table-stack-card-only color-muted">'.$mark.'</div>';
+			}
+
+			$h .= $this->getRespondentAnswer($e);
 			$h .= '<div class="quotation-respondents-actions util-table-stack-action text-end">'.$actions.'</div>';
+
 		$h .= '</div>';
 
 		return $h;
 
 	}
 
+	private static function getEmail(string $email): string {
+		return str_replace('@', '@<wbr>', encode($email));
+	}
+
 	/**
-	 * Où en est cette ferme, en une colonne.
+	 * Ce que le groupe de la ferme ne dit pas : le jour de sa réponse et ses prix, celui de son invitation, ou ce qui la
+	 * sort de la collecte.
 	 *
-	 * Le mot est celui que la ferme a lu de son côté : le formulaire de saisie ne lui parle que
-	 * d'envoi (`Response.u.php`, « Envoyer mes prix », « Vos prix sont envoyés »), et le réseau
-	 * nomme le même fait du même mot. Il ne change pas avec l'état de la collecte : la clôture
-	 * ferme la saisie, elle ne rend pas envoyé ce qui ne l'était pas.
+	 * Une ferme sans réponse n'a que le nombre de prix que le relevé en reprend, qu'elle soit membre ou sans compte : ses
+	 * prix ouverts y entrent sans qu'elle les confirme (`ReferenceLib::getDaily()`), ce que dit la tête du groupe. Les dire
+	 * non envoyés ferait croire qu'ils n'y entrent pas (décidé le 2026-11-11).
 	 *
-	 * `unanswered` passe avant la date, et non l'inverse : une réponse dont les prix ont tous
-	 * expiré ou ont été retirés garde la date de son dernier envoi, et l'indicateur du haut la
-	 * compte parmi celles qu'on attend. La colonne dit donc ce que l'indicateur dit, sinon la
-	 * page se contredit d'un bloc à l'autre.
-	 *
-	 * Une ferme sans réponse le dit d'abord, puisque c'est ce que compte l'indicateur du haut, puis,
-	 * si elle a des prix, combien le relevé en reprend, qu'elle soit membre ou sans compte : ses
-	 * prix ouverts y entrent sans qu'elle les confirme (`ReferenceLib::getDaily()`). Les dire non
-	 * envoyés ferait croire qu'ils n'y entrent pas (décidé le 2026-11-11), et « à confirmer » ne
-	 * disait pas qui confirme (décidé le 2026-11-12). Une réponse sans compte n'écrit ses prix
-	 * qu'en les envoyant, dans une autre collecte ou avant celle-ci.
-	 *
-	 * Une ferme qui ne contribue pas n'a pas de réponse à donner : elle n'est ni répondante ni
-	 * attendue, la cellule est sans objet (`TextUi::none()`), et c'est la marque posée sur son nom
-	 * qui porte son état. Hors « même adresse que », c'est le seul cas où `unanswered` est faux
-	 * sans qu'une réponse ait été envoyée.
+	 * La date d'une réponse automatique est presque toujours celle de la nuit dernière, et ne dit rien. L'année d'une
+	 * réponse est dans la période que la fiche de la collecte porte.
 	 */
-	public function getRespondentAnswer(Collect $eCollect, \Element $e): string {
+	private function getRespondentAnswer(\Element $e): string {
 
-		$h = '<div class="quotation-respondents-answer">';
+		$prices = ($e['pricesCollect'] > 0) ? p("{value} prix", "{value} prix", $e['pricesCollect']) : '';
 
-			if($e['sameEmailAs'] !== NULL) {
+		if($e instanceof Invitation) {
+			$answer = '<span class="color-muted">'.s("Le {value}", self::getInvitationLabel($e['createdAt'])).'</span>';
+		} else if($e instanceof \structure\Structure and $e['counted'] === FALSE) {
+			$answer = '<span class="color-muted">'.self::getOutLabel($e).'</span>';
+		} else if($e['sameEmailAs'] !== NULL) {
+			$answer = '<span class="color-muted">'.s("Même adresse que {value}", encode($e['sameEmailAs'])).'</span>';
+		} else if($e['unanswered']) {
+			$answer = '<span class="color-muted">'.$prices.'</span>';
+		} else {
+			$answer = $e['answeredAutomatic'] ? s("Automatiquement") : s("Le {value}", \util\DateUi::numeric($e['answeredAt'], \util\DateUi::DAY_MONTH));
+			$answer .= ($prices === '') ? '' : ' <span class="util-annotation">· '.$prices.'</span>';
+		}
 
-				$h .= '<span class="color-muted">'.s("même adresse que {value}", encode($e['sameEmailAs'])).'</span>';
+		return '<div class="quotation-respondents-answer">'.$answer.'</div>';
 
-			} else if($e['unanswered']) {
+	}
 
-				$h .= '<span class="color-muted">'.(($e['pricesCollect'] > 0) ? p("sans réponse, {value} prix repris", "sans réponse, {value} prix repris", $e['pricesCollect']) : s("sans réponse")).'</span>';
-
-			} else if($e['answeredAt'] !== NULL) {
-
-				// La date d'une réponse automatique est presque toujours celle de la nuit dernière, et
-				// ne dit rien.
-				$h .= $e['answeredAutomatic'] ?
-					s("Envoyée automatiquement") :
-					s("Envoyée le {value}", CollectUi::getDateLabel($eCollect, $e['answeredAt']));
-
-				if($e['pricesCollect'] > 0) {
-					$h .= '<div class="util-helper">'.p("{value} prix", "{value} prix", $e['pricesCollect']).'</div>';
-				}
-
-			} else {
-
-				$h .= \util\TextUi::none();
-
-			}
-
-		$h .= '</div>';
-
-		return $h;
-
+	/** Pourquoi une ferme du réseau n'entre pas dans la collecte (`CommunityLib::isCounted()`). */
+	private static function getOutLabel(\structure\Structure $eStructureProducer): string {
+		return $eStructureProducer['quotable'] ? s("Ne partage pas ses prix") : s("Aucune production à relever");
 	}
 
 	public static function urlRespondentsSpreadsheet(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
@@ -1137,10 +1193,9 @@ class CommunityUi {
 	 * du logiciel pour leur écrire : les rangées de `getRespondents()`, dans son ordre, et aucun prix,
 	 * seulement combien chaque rangée en a.
 	 *
-	 * Une invitation n'a pas de nom, seulement une adresse : sa cellule Ferme reste vide. Une invitation
-	 * portée par une autre rangée est déjà absente de `$cInvitationPending`, comme du tableau.
+	 * Une invitation n'a pas de nom, seulement une adresse : sa cellule Ferme reste vide.
 	 */
-	public function getRespondentsXlsx(Collect $eCollect, \Collection $cMember, \Collection $cResponse, \Collection $cInvitationPending): array {
+	public function getRespondentsXlsx(Collect $eCollect): array {
 
 		$rows = [[
 			s("Ferme"),
@@ -1151,16 +1206,10 @@ class CommunityUi {
 			s("Nombre de prix"),
 		]];
 
-		foreach($cInvitationPending as $eInvitation) {
-			$rows[] = [NULL, $eInvitation['email'], NULL, s("Invitée le {value}", self::getInvitationLabel($eInvitation['createdAt'])), NULL, 0];
-		}
-
-		foreach($cMember as $eStructureProducer) {
-			$rows[] = $this->getRespondentXlsxRow($eCollect, $eStructureProducer['name'], $eStructureProducer['legalEmail'], $eStructureProducer['department'], $eStructureProducer);
-		}
-
-		foreach($cResponse as $eResponse) {
-			$rows[] = $this->getRespondentXlsxRow($eCollect, $eResponse['name'], $eResponse['email'], $eResponse['department'], $eResponse);
+		foreach($eCollect['respondents'] as $group) {
+			foreach($group as $e) {
+				$rows[] = $this->getRespondentXlsxRow($eCollect, $e);
+			}
 		}
 
 		return [
@@ -1170,33 +1219,37 @@ class CommunityUi {
 	}
 
 	/**
-	 * La colonne Réponse de `getRespondentAnswer()`, sur ses branches, dans leur ordre et avec ses mots :
-	 * un tableur se filtre sur une colonne, et une rangée « même adresse que » se distingue ainsi d'une
-	 * rangée sans réponse, que la date vide ne sépare pas. La date n'est posée que sur une rangée qui a
-	 * envoyé elle-même. Une réponse automatique garde la sienne, celle de la dernière nuit, que l'écran
-	 * tait : vide, la colonne la lirait comme une rangée sans envoi et ne se trierait plus. Le nombre de
-	 * prix reste vide là où l'écran dit la cellule sans objet, une ferme qui ne contribue pas.
+	 * Une rangée du tableur. Un tableur n'a pas de groupes et se filtre sur une colonne : la sienne, Réponse, dit en toutes
+	 * lettres le groupe de la rangée et ce que l'écran y ajoute. La date n'est posée que sur une rangée qui a envoyé
+	 * elle-même. Une réponse automatique garde la sienne, celle de la dernière nuit, que l'écran tait : vide, la colonne la
+	 * lirait comme une rangée sans envoi et ne se trierait plus. Le nombre de prix reste vide sur une ferme hors de la
+	 * collecte.
 	 */
-	private function getRespondentXlsxRow(Collect $eCollect, string $name, ?string $email, ?string $department, \Element $e): array {
+	private function getRespondentXlsxRow(Collect $eCollect, \Element $e): array {
 
-		$answer = NULL;
+		if($e instanceof Invitation) {
+			return [NULL, $e['email'], NULL, s("Invitée le {value}", self::getInvitationLabel($e['createdAt'])), NULL, 0];
+		}
+
+		$email = ($e instanceof Response) ? $e['email'] : $e['legalEmail'];
 		$answeredAt = NULL;
 		$prices = $e['pricesCollect'];
 
-		if($e['sameEmailAs'] !== NULL) {
-			$answer = s("même adresse que {value}", $e['sameEmailAs']);
+		if($e instanceof \structure\Structure and $e['counted'] === FALSE) {
+			$answer = self::getOutLabel($e);
+			$prices = NULL;
+		} else if($e['sameEmailAs'] !== NULL) {
+			$answer = s("Même adresse que {value}", $e['sameEmailAs']);
 		} else if($e['unanswered']) {
-			$answer = s("sans réponse");
-		} else if($e['answeredAt'] !== NULL) {
+			$answer = s("Sans réponse");
+		} else {
 			$answer = $e['answeredAutomatic'] ?
 				s("Envoyée automatiquement") :
 				s("Envoyée le {value}", CollectUi::getDateLabel($eCollect, $e['answeredAt']));
 			$answeredAt = substr($e['answeredAt'], 0, 10);
-		} else {
-			$prices = NULL;
 		}
 
-		return [$name, $email, $department, $answer, $answeredAt, $prices];
+		return [$e['name'], $email, $e['department'], $answer, $answeredAt, $prices];
 
 	}
 

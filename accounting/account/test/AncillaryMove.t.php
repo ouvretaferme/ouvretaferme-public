@@ -10,6 +10,8 @@ namespace account;
  *   dépend du régime ni de la TVA, et c'est ce que la boucle prouve plutôt que de le supposer ;
  * - les quatre refus d'une écriture (validée, de clôture, liée à une immobilisation, lettrée), qui restent sur le
  *   compte parent même quand un POST les nomme ;
+ * - l'écriture rattachée à une déclaration de TVA sans être numérotée, au livre des recettes ou dans l'attente du compte
+ *   rendu d'un envoi par EDI, qui ne part pas et ne revient pas, dans les quatre régimes ;
  * - la ligne de cahier non importée, qui suit son seul numéro ; la ligne importée et ses écritures, qui partent et
  *   reviennent ensemble ou restent ensemble (remarque 5 de l'architecte) ;
  * - le produit que la ventilation des ventes refuse, au déplacement comme à l'annulation, qui reste sans rien empêcher ;
@@ -97,6 +99,9 @@ class AncillaryMoveTest extends \cash\RegisterFixtureTest {
 			$eOperationRefund = $this->createOperation($parent, 20.0, \journal\Operation::DEBIT);
 			$eCash = $this->createCash($parent, 30.0);
 			$eProduct = $this->createProduct(pro: $parent, private: $parent);
+
+			$vatRate = \journal\Operation::model()->whereId($eOperationFree['id'])->getValue('vatRate');
+			$this->assertEquals($hasVat ? 20.0 : 0.0, $vatRate, $label.' : l\'écriture postée à 20 % ne garde son taux que chez une assujettie');
 
 			$movable = AncillaryMoveLib::getMovable($eAccount);
 
@@ -248,6 +253,67 @@ class AncillaryMoveTest extends \cash\RegisterFixtureTest {
 		}
 
 		$this->assertEquals([$eOperationFree['id']], $this->readMove($eAncillaryMove)['operations'], 'la trace ne garde que ce qui est parti');
+
+	}
+
+	/**
+	 * Une déclaration de TVA fige les écritures qu'elle prend. Au réel, le dépôt les numérote ensuite
+	 * (`OperationLib::lockByVatDeclaration()`), mais au livre des recettes elles restent sans numéro, et au réel elles
+	 * le restent aussi tant que le compte rendu d'un envoi par EDI n'est pas revenu : c'est l'état que pose le décor,
+	 * dans les quatre régimes. L'écriture reste sur le compte parent même nommée par le POST, et une écriture partie
+	 * puis prise par une déclaration reste sur le sous-compte à l'annulation.
+	 */
+	public function testADeclaredOperationKeepsItsAccountInEveryRegime(): void {
+
+		$this->setClock('2026-08-07 12:00:00');
+
+		$passage = 0;
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) use(&$passage) {
+
+			$passage++;
+			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
+
+			$this->setRegime($accountingMode, $hasVat);
+
+			[$eAccountParent, $eAccount] = $this->createAccounts('705'.$passage);
+			$parent = $eAccountParent['class'];
+			$class = $eAccount['class'];
+
+			// Décor : un rattachement à une déclaration, sans la déclaration, dont le déplacement ne lit que l'existence
+			$eDeclaration = new \vat\Declaration(['id' => PHP_INT_MAX >> 33]);
+
+			$eOperationFree = $this->createOperation($parent, 10.0, \journal\Operation::CREDIT);
+			$eOperationDeclared = $this->createOperation($parent, 12.0, \journal\Operation::CREDIT);
+			$this->decorOperation($eOperationDeclared, ['vatDeclaration' => $eDeclaration]);
+
+			$movable = AncillaryMoveLib::getMovable($eAccount);
+
+			$this->assertEquals('vatDeclaration', $movable['cOperation'][$eOperationDeclared['id']]['refusal'], $label.' : l\'écriture déclarée porte sa raison de rester');
+			$this->assertEquals('vatDeclaration', $movable['refusal'], $label.' : seule retenue, sa raison se dit une fois');
+			$this->assertEquals([$eOperationFree['id']], $movable['cOperationMovable']->getIds(), $label.' : seule l\'écriture libre peut partir');
+
+			$eAncillaryMove = AncillaryMoveLib::move($eAccount, [$eOperationFree['id'], $eOperationDeclared['id']], [], []);
+
+			$this->assertEquals($class, $this->readOperation($eOperationFree)['accountNumber'], $label.' : l\'écriture libre part');
+			$this->assertEquals($parent, $this->readOperation($eOperationDeclared)['accountNumber'], $label.' : l\'écriture déclarée reste sur le parent, même nommée par le POST');
+			$this->assertEquals([$eOperationFree['id']], $this->readMove($eAncillaryMove)['operations'], $label.' : la trace ne garde que ce qui est parti');
+
+			// Décor : la déclaration prend l'écriture partie, entre le déplacement et son annulation
+			$this->decorOperation($eOperationFree, ['vatDeclaration' => $eDeclaration]);
+
+			$cancellable = AncillaryMoveLib::getCancellable($this->readMove($eAncillaryMove));
+
+			$this->assertTrue($cancellable['cOperation']->empty(), $label.' : l\'annulation ne remet pas l\'écriture déclarée depuis');
+			$this->assertEquals([AncillaryMoveLib::GAP_LOCKED, 'vatDeclaration'], [$cancellable['gap'], $cancellable['refusal']], $label.' : et dit pourquoi');
+
+			AncillaryMoveLib::cancel($this->readMove($eAncillaryMove));
+
+			$this->assertEquals($class, $this->readOperation($eOperationFree)['accountNumber'], $label.' : l\'écriture déclarée reste sur le sous-compte');
+
+		});
+
+		$this->assertEquals(4, $passage, 'les quatre régimes ont été joués');
 
 	}
 
@@ -641,15 +707,7 @@ class AncillaryMoveTest extends \cash\RegisterFixtureTest {
 	}
 
 	private function setRegime(string $accountingMode, bool $hasVat): void {
-
-		\financialYear\FinancialYear::model()->update($this->financialYearByYear('2026'), ['accountingMode' => $accountingMode]);
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
-
+		$this->applyRegime($this->financialYearByYear('2026'), $accountingMode, $hasVat);
 	}
 
 	/** Un compte parent créé par la structure, et son sous-compte rangé en activité annexe. */
@@ -707,11 +765,12 @@ class AncillaryMoveTest extends \cash\RegisterFixtureTest {
 			'description' => 'Écriture de test',
 			'type' => $type,
 			'amount' => $amount,
+			'vatRate' => 20.0,
 		]);
 
 	}
 
-	/** Décor : une écriture validée, lettrée ou changée de compte, par un geste que le test n'éprouve pas. */
+	/** Décor : une écriture validée, lettrée, déclarée ou changée de compte, par un geste que le test n'éprouve pas. */
 	private function decorOperation(\journal\Operation $eOperation, array $values): void {
 
 		\journal\Operation::model()->update($eOperation, $values);

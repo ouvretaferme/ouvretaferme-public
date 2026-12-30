@@ -82,8 +82,8 @@ class SaleCreateItemsRefusalTest extends \Test {
 	}
 
 	/**
-	 * Une vente qui n'existe qu'en mémoire : les quatre refus ne lisent que ces quatre propriétés, et
-	 * aucune n'a besoin d'une ligne en base.
+	 * Une vente qui n'existe qu'en mémoire : les quatre refus ne lisent que ces quatre propriétés, la garde le
+	 * type de la structure en plus, et aucune n'a besoin d'une ligne en base.
 	 *
 	 * `deliveredAt` est une date de livraison dont seule la composition se sert, pour dire si son délai
 	 * d'écriture est passé.
@@ -91,6 +91,8 @@ class SaleCreateItemsRefusalTest extends \Test {
 	protected function sale(string $profile, string $preparationStatus, Invoice $eInvoice = new Invoice(), string $deliveredAt = '2026-01-01'): Sale {
 
 		return new Sale([
+			// Une ferme : la vente d'une place d'un groupe ne reçoit jamais de ligne, hors des quatre motifs (`acceptCreateItems()`)
+			'structure' => new \structure\Structure(['type' => \structure\Structure::PRODUCER]),
 			'profile' => $profile,
 			'preparationStatus' => $preparationStatus,
 			'invoice' => $eInvoice,

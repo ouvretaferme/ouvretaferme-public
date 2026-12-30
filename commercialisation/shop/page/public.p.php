@@ -57,13 +57,7 @@ new Page(function($data) {
 		// On vérifie les redirections
 		if(get_exists('fqn')) {
 
-			try {
-				$eShopRedirect = \shop\ShopPublicLib::getRedirect(GET('fqn'));
-			}
-			// Impossible de gérer les problèmes utf8 avec CONVERT() pour une raison inconnue
-			catch(Exception) {
-				$eShopRedirect = new \shop\Shop();
-			}
+			$eShopRedirect = \shop\ShopPublicLib::getRedirect(GET('fqn'));
 
 			if($eShopRedirect->notEmpty()) {
 				\shop\ShopLib::validateHost($eShopRedirect);
@@ -72,21 +66,9 @@ new Page(function($data) {
 
 		}
 
-		try {
-
-			if(get_exists('fqn')) {
-				$data->eShop = \shop\ShopPublicLib::getByAddress(GET('fqn'), NULL);
-			} else if(get_exists('id')) {
-				$data->eShop = \shop\ShopPublicLib::getByAddress(NULL, GET('id', 'int'));
-			} else {
-				throw new NotExpectedAction('Missing parameter');
-			}
-
-		}
-		// Impossible de gérer les problèmes utf8 avec CONVERT() pour une raison inconnue
-		catch(Exception) {
-			$data->eShop = new \shop\Shop();
-		}
+		$data->eShop = get_exists('fqn') ?
+			\shop\ShopPublicLib::getByAddress(GET('fqn'), NULL) :
+			\shop\ShopPublicLib::getByAddress(NULL, GET('id', '?int'));
 
 		\shop\ShopLib::validateHost($data->eShop);
 
@@ -131,27 +113,13 @@ new Page(function($data) {
 
 		$content = new \shop\WidgetUi()->getShop($data->eShop, $eDate);
 		$content = str_replace("\n", "", $content);
-		$content = addcslashes($content, '\'\\');
-
-		$css = Lime::getUrl().(string)Asset::getCssPath('website', 'widget.css');
-		$key = random_int(0, 1000000);
 		$target = GET('target', default: 'otf-limited');
 
 		if(toFqn($target) !== $target) {
 			throw new NotExpectedAction();
 		}
 
-		echo <<<END
-
-		let otfCss$key  = document.createElement('link');
-		otfCss$key.rel  = 'stylesheet';
-		otfCss$key.type = 'text/css';
-		otfCss$key.href = '$css';
-		
-		document.getElementsByTagName("head")[0].appendChild(otfCss$key);
-		
-		document.getElementById("$target").innerHTML = '$content';
-END;
+		throw \website\WidgetLib::getScriptAction($target, $content);
 
 	})
 	->get([[
@@ -334,7 +302,8 @@ END;
 			get_exists('customize')
 		);
 
-		$data->saleReference = \shop\SaleLib::getSaleReference();
+		// Le lien d'un ancien e-mail ouvre la boutique, sans la commande qu'il visait
+		$data->saleReference = \shop\SaleLib::acceptReference() ? \shop\SaleLib::getSaleReference() : NULL;
 
 		$data->eCustomer = \selling\CustomerLib::getByUserAndStructure($data->eUserShop, $data->eShop['structure']);
 
@@ -382,7 +351,7 @@ END;
 		$data->eDateSelected = \shop\DateLib::getSelected($data->cDate, GET('date', '?int'));
 
 		// Une commande qu'on modifie ne propose rien d'autre
-		$data->publicOffers = ($data->saleReference === NULL and $data->eShop['shared'] === FALSE) ? \shop\ShopLib::getPublicOffers($data->eShop) : [];
+		$data->publicOffers = ($data->saleReference === NULL and $data->eShop['shared'] === FALSE) ? \shop\ShopLib::getPublicOffers($data->eShop, $data->eCustomer, $data->eUserShop) : [];
 
 		$data->cDateVisible = \shop\DateLib::findVisible($data->eShop, $data->cDate, $data->eDateSelected);
 		$data->cDateDelivery = \shop\DateLib::findDelivery($data->cDate);
@@ -451,16 +420,68 @@ END;
 
 	});
 
-new Page(function($data) {
+/*
+ * La boutique d'une page de commande, par son adresse. L'e-mail d'une commande garde l'adresse d'alors : une boutique
+ * renommée rouvre la même page à la nouvelle. Un geste posté perdrait son corps, son adresse reste introuvable.
+ */
+$getShop = function(): \shop\Shop {
+
+	$eShop = \shop\ShopPublicLib::getByAddress(GET('fqn'), NULL);
+
+	if(
+		$eShop->empty() and
+		Route::getRequestMethod() === 'GET'
+	) {
+
+		$eShopRedirect = \shop\ShopPublicLib::getRedirect(GET('fqn'));
+
+		if($eShopRedirect->notEmpty()) {
+
+			\shop\ShopLib::validateHost($eShopRedirect);
+
+			$page = preg_match('#/[0-9]+/[a-z]+(\?.*)?$#', SERVER('REQUEST_URI'), $matches) ? $matches[0] : '';
+
+			throw new PermanentRedirectAction(\shop\ShopUi::url($eShopRedirect).$page);
+
+		}
+
+	}
+
+	// L'hôte d'abord : sous un nom qui n'est pas le sien, une boutique fermée est introuvable comme les autres
+	\shop\ShopLib::validateHost($eShop);
+
+	return $eShop->validate();
+
+};
+
+/*
+ * La livraison d'une page de commande. Le lien d'une livraison supprimée depuis ramène à la boutique, qui montre les autres.
+ */
+$getDate = function(\shop\Shop $eShop): \shop\Date {
+
+	$eDate = \shop\DateLib::getById(GET('date'));
+
+	if(
+		$eDate->empty() and
+		Route::getRequestMethod() === 'GET'
+	) {
+		throw new RedirectAction(\shop\ShopUi::url($eShop), httpStatus: 'HTTP/1.1 302 Found');
+	}
+
+	return $eDate->validateProperty('shop', $eShop);
+
+};
+
+new Page(function($data) use($getShop, $getDate) {
 
 		$data->step = NULL;
 
-		$data->eShop = \shop\ShopPublicLib::getByAddress(GET('fqn'), NULL);
+		$data->eShop = $getShop();
 
-		// L'hôte d'abord : sous un nom qui n'est pas le sien, une boutique fermée est introuvable comme les autres
-		\shop\ShopLib::validateHost($data->eShop);
-
-		$data->eShop->validate('isOpen');
+		// La page de la boutique dit qu'elle est fermée. Redirection temporaire, la boutique pouvant rouvrir
+		if($data->eShop->isOpen() === FALSE) {
+			throw new RedirectAction(\shop\ShopUi::url($data->eShop), httpStatus: 'HTTP/1.1 302 Found');
+		}
 
 		$data->eShop['structure'] = \structure\StructureLib::getById($data->eShop['structure']);
 
@@ -470,7 +491,7 @@ new Page(function($data) {
 		\shop\ShopPublicLib::applyCustomize($data->eShop);
 		\shop\ShopPublicLib::applyDesign($data->eShop);
 
-		$data->eDate = \shop\DateLib::getById(GET('date'))->validateProperty('shop', $data->eShop);
+		$data->eDate = $getDate($data->eShop);
 
 		$data->eCustomer = \selling\CustomerLib::getByUserAndStructure($data->eUserShop, $data->eShop['structure']);
 
@@ -502,6 +523,12 @@ new Page(function($data) {
 				$data->eShop['structure']['id'] => $data->eCustomer
 			]);
 
+		}
+
+		// Une référence illisible ramène à la boutique : lue comme absente, elle ferait passer une seconde commande au client
+		// qui croit modifier la sienne
+		if(\shop\SaleLib::acceptReference() === FALSE) {
+			throw new RedirectAction(\shop\ShopUi::dateUrl($data->eShop, $data->eDate), httpStatus: 'HTTP/1.1 302 Found');
 		}
 
 		$data->saleReference = \shop\SaleLib::getSaleReference();
@@ -583,7 +610,7 @@ new Page(function($data) {
 		// payée chez SumUp sans que la notification soit encore arrivée
 		if(
 			$data->eSaleWriteReference['preparationStatus'] !== \selling\Sale::BASKET or
-			\payment\PartnerLib::settleWaiting($data->eSaleWriteReference)
+			\shop\SaleLib::settleWaiting($data->eSaleWriteReference)
 		) {
 			throw new RedirectAction(\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
 		}
@@ -598,7 +625,13 @@ new Page(function($data) {
 			// La carte offerte à la validation du panier ne l'est plus : le client lit pourquoi sa commande est confirmée sans paiement
 			if(\shop\SharedPaymentLib::isCardPayable($data->eShop, $data->cSaleWrite) === FALSE) {
 				// Une tentative débitée ou en attente de la banque n'est pas fermée : la page de la commande dit où elle en est
-				$direct = \shop\SharedPaymentLib::confirmDirect($data->eShop, $data->eDate, $data->eSaleWriteReference, $data->cItemWrite);
+				try {
+					$direct = \shop\SharedPaymentLib::confirmDirect($data->eShop, $data->eDate, $data->eSaleWriteReference, $data->cItemWrite);
+				} catch(\payment\PartnerException $e) {
+					\dev\ErrorPhpLib::handle($e);
+					throw new FailAction('shop\Shop::payment.unverified', ['partner' => \payment\Link::STRIPE]);
+				}
+
 				throw new RedirectAction(\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference).($direct ? '&success=shop\\Shop::sharedCardWithdrawn' : ''));
 			}
 
@@ -647,7 +680,7 @@ new Page(function($data) {
 		if(
 			$data->eSaleWriteReference['preparationStatus'] !== \selling\Sale::BASKET or
 			$data->eSaleWriteReference['paymentStatus'] === \selling\Sale::PAID or
-			\payment\PartnerLib::settleWaiting($data->eSaleWriteReference)
+			\shop\SaleLib::settleWaiting($data->eSaleWriteReference)
 		) {
 			throw new RedirectAction(\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
 		}
@@ -657,7 +690,14 @@ new Page(function($data) {
 
 			\shop\ShopPublicLib::validateSharedOrder($data);
 
-			\shop\SharedPaymentLib::confirmDirect($data->eShop, $data->eDate, $data->eSaleWriteReference, $data->cItemWrite);
+			// Les parts ouvertes n'ont pas pu être libérées : la commande reste au panier, et le client recommence quand le
+			// prestataire répond
+			try {
+				\shop\SharedPaymentLib::confirmDirect($data->eShop, $data->eDate, $data->eSaleWriteReference, $data->cItemWrite);
+			} catch(\payment\PartnerException $e) {
+				\dev\ErrorPhpLib::handle($e);
+				throw new FailAction('shop\Shop::payment.unverified', ['partner' => \payment\Link::STRIPE]);
+			}
 
 			throw new RedirectAction(\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
 
@@ -695,7 +735,7 @@ new Page(function($data) {
 
 			// La page de la tentative précédente a pu être payée : un nouveau paiement risquerait un second débit
 			if($e instanceof \payment\PartnerCheckoutUnknownException) {
-				throw new FailAction('shop\Shop::payment.unverified');
+				throw new FailAction('shop\Shop::payment.unverified', ['partner' => $e->getPartner()]);
 			}
 
 			throw new FailAction($data->eDate->canWrite() ? 'shop\Shop::payment.createOwner' : 'shop\Shop::payment.create', ['message' => $e->getMessage()]);
@@ -757,8 +797,16 @@ new Page(function($data) {
 		try {
 			$clientSecret = \shop\SharedCardLib::createSetup($data->eSaleWriteReference, $data->cSaleWrite);
 		} catch(Exception $e) {
+
 			\dev\ErrorPhpLib::handle($e);
+
+			// Une tentative ouverte par un envoi précédent a pu être débitée, celui-ci n'ayant créé aucune part
+			if(\shop\SharedPaymentLib::isDebitPossible($data->eSaleWriteReference, [])) {
+				throw new RedirectAction(\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
+			}
+
 			throw new FailAction('shop\Shop::payment.create');
+
 		}
 
 		throw new JsonAction([
@@ -771,7 +819,13 @@ new Page(function($data) {
 		\shop\ShopPublicLib::validateLogged($data);
 		\shop\ShopPublicLib::validateSaleWrite($data);
 
-		if($data->eSaleWriteReference->isShared() === FALSE) {
+		// Avant `charge()`, qui ouvre la base de chaque producteur : un second envoi sur une commande payée mène à la page de
+		// la commande, même quand l'une d'elles ne s'ouvre pas
+		if(
+			$data->eSaleWriteReference->isShared() === FALSE or
+			$data->eSaleWriteReference['preparationStatus'] !== \selling\Sale::BASKET or
+			$data->eSaleWriteReference['paymentStatus'] === \selling\Sale::PAID
+		) {
 			throw new RedirectAction(\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
 		}
 
@@ -780,34 +834,33 @@ new Page(function($data) {
 		}
 
 		// Une tentative en cours après la fermeture n'est pas prélevée : ses réservations sont libérées quand la commande expire
-		if($data->eSaleWriteReference['preparationStatus'] === \selling\Sale::BASKET) {
+		\shop\ShopPublicLib::validateSharedOrder($data);
 
-			\shop\ShopPublicLib::validateSharedOrder($data);
-
-			// Sans prestataire de la carte, la page de la carte est fermée (`SharedPaymentLib::isCardPayable()`). Avec lui,
-			// `charge()` libère les parts d'une commande que la carte ne paie plus avant de mener au règlement
-			if(\shop\SharedCardLib::getProvider() === NULL) {
-				throw new RedirectAction(\shop\ShopUi::paymentUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
-			}
-
+		// Sans prestataire de la carte, la page de la carte est fermée (`SharedPaymentLib::isCardPayable()`). Avec lui,
+		// `charge()` libère les parts d'une commande que la carte ne paie plus avant de mener au règlement
+		if(\shop\SharedCardLib::getProvider() === NULL) {
+			throw new RedirectAction(\shop\ShopUi::paymentUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
 		}
 
 		$fw = new FailWatch();
+		$partsCreated = [];
 
 		try {
-			$result = \shop\SharedCardLib::charge($data->eShop, $data->eDate, $data->eSaleWriteReference, POST('setupIntent'));
-		} catch(\payment\PartnerException $e) {
+			$result = \shop\SharedCardLib::charge($data->eShop, $data->eDate, $data->eSaleWriteReference, POST('setupIntent'), $partsCreated);
+		} catch(Exception $e) {
 
 			// Une erreur du prestataire se journalise ; un prestataire retiré pendant la saisie de la carte n'en est pas une
-			if($e->getPrevious() !== NULL) {
-				\dev\ErrorPhpLib::handle($e);
+			if($e instanceof \payment\PartnerException === FALSE or $e->getPrevious() !== NULL) {
+				\dev\ErrorPhpLib::handle(($e instanceof \shop\SharedCardConnectionException) ? $e->getPrevious() : $e);
+			}
+
+			// L'erreur a pu suivre le débit : la page de la commande dit où il en est, au lieu de proposer un autre règlement
+			if(\shop\SharedPaymentLib::isDebitPossible($data->eSaleWriteReference, $partsCreated)) {
+				throw new RedirectAction(\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
 			}
 
 			throw new FailAction('shop\Shop::payment.create');
 
-		} catch(Exception $e) {
-			\dev\ErrorPhpLib::handle($e);
-			throw new FailAction('shop\Shop::payment.create');
 		}
 
 		$fw->validate();
@@ -830,17 +883,22 @@ new Page(function($data) {
 			throw new RedirectAction(\shop\ShopUi::url($data->eShop));
 		}
 
-		$basket = \shop\BasketLib::checkAvailableProducts(POST('products', 'array', []), $data->eDate['cOffer'], $data->cItemWrite, $data->eDate);
+		$products = POST('products', 'array', []);
+
+		$basket = \shop\BasketLib::checkAvailableProducts($products, $data->eDate['cOffer'], $data->cItemWrite, $data->eDate);
+
+		$data->basketWithdrawn = \shop\BasketLib::countWithdrawn($products, $data->eDate['cOffer']);
 
 		$data->cItemDue = \shop\BasketLib::getItemsDue($data->cItemWrite);
 		$data->cItemReplaced = \shop\BasketLib::getItemsReplaced($data->cItemWrite);
 		$data->priceDue = round($data->cItemDue->sum('price'), 2);
 
+		// La page de cette livraison dit au client qu'un produit a quitté son panier, et l'accueil de la boutique peut en montrer une autre
 		if(
 			$basket === [] and
 			$data->cItemDue->empty()
 		) {
-			throw new RedirectAction(\shop\ShopUi::url($data->eShop));
+			throw new RedirectAction(\shop\ShopUi::dateModifyUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
 		}
 
 		[$data->basketByStructure, $data->price, $data->approximate, $data->priceInitial] = \shop\BasketLib::reorganizeByStructure($data->eShop, $basket, $data->discounts);
@@ -860,6 +918,16 @@ new Page(function($data) {
 
 		if($data->cSaleWrite->notEmpty()) {
 			throw new RedirectAction(\shop\ShopUi::paymentUrl($data->eShop, $data->eDate, $data->eSaleWriteReference));
+		}
+
+		$basketKey = POST('basketKey', '?string');
+
+		// Avant tout contrôle du panier : son premier envoi a pu prendre les derniers produits, ou précéder la fermeture des commandes
+		$eSaleSent = \shop\SaleLib::getSent($data->eShop, $data->eDate, $basketKey);
+
+		if($eSaleSent->notEmpty()) {
+			$data->url = \shop\ShopUi::paymentUrl($data->eShop, $data->eDate, $eSaleSent);
+			throw new ViewAction($data);
 		}
 
 		// Le panier se ferme à l'écran quand la date porte déjà une commande du client, un POST arrive encore après
@@ -900,7 +968,18 @@ new Page(function($data) {
 		$fw->validate();
 
 		if($data->eUserShop->exists() === FALSE) {
+
 			\shop\ShopLib::createUser($data->eUserShop, $eSaleCreate);
+
+			// Une commande sans compte fait partir une confirmation à l'adresse saisie : elle se plafonne comme un formulaire public.
+			// Celle qui crée un compte a déjà le plafond des inscriptions.
+			if(
+				$data->eUserShop->exists() === FALSE and
+				\user\ThrottleLib::acceptAnonymousSale() === FALSE
+			) {
+				throw new FailAction('shop\Shop::anonymousSaleThrottled');
+			}
+
 		}
 
 		if($data->eUserShop['phone'] === NULL) {
@@ -917,7 +996,7 @@ new Page(function($data) {
 
 		$fw->validate(onKo: fn() => \shop\Shop::fail('basket'));
 
-		$data->url = \shop\SaleLib::createForShop($eSaleCreate, $data->eUserShop, $data->discounts);
+		$data->url = \shop\SaleLib::createForShop($eSaleCreate, $data->eUserShop, $data->discounts, $basketKey);
 
 		// Le même refus, rendu cette fois par la disponibilité relue sous verrou à l'enregistrement
 		if($fw->has('Sale::productsBasket.check')) {
@@ -934,16 +1013,11 @@ new Page(function($data) {
 		\user\ConnectionLib::checkLogged();
 		\shop\ShopPublicLib::validateSaleWrite($data);
 
-		if($data->eSaleWriteReference->acceptUpdatePaymentByCustomer()) {
-
-			\shop\SaleLib::changePaymentForShop($data->eSaleWriteReference);
-
-			$link = \shop\ShopUi::paymentUrl($data->eShop, $data->eDate, $data->eSaleWriteReference);
-		} else {
-			$link = \shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference);
-		}
-
-		throw new RedirectAction($link);
+		throw new RedirectAction(
+			\shop\SaleLib::changePaymentByCustomer($data->eSaleWriteReference) ?
+				\shop\ShopUi::paymentUrl($data->eShop, $data->eDate, $data->eSaleWriteReference) :
+				\shop\ShopUi::confirmationUrl($data->eShop, $data->eDate, $data->eSaleWriteReference)
+		);
 
 	})
 	->post('/shop/public/{fqn}/{date}/:doUpdateSale', function($data) {
@@ -994,7 +1068,14 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		$data->url = \shop\SaleLib::updateForShop($data->eSaleWriteReference, $data->cSaleWrite, $data->eUserShop, $data->discounts);
+		try {
+			$data->url = \shop\SaleLib::updateForShop($data->eSaleWriteReference, $data->cSaleWrite, $data->eUserShop, $data->discounts);
+		} catch(\shop\SharedCardConnectionException $e) {
+			// La commande ne change pas, et la tentative de carte reste ouverte : le même refus que celle qui ne se ferme pas.
+			// Seule la fiche du client chez un producteur qui rejoint la commande a pu naître, et un nouvel envoi la reprend
+			\dev\ErrorPhpLib::handle($e->getPrevious());
+			throw new FailAction('selling\Sale::updateByCustomer.cardCheckout');
+		}
 
 		// Le même refus, rendu cette fois par la disponibilité relue sous verrou à l'enregistrement
 		if($fw->has('Sale::productsBasket.check')) {
@@ -1012,7 +1093,13 @@ new Page(function($data) {
 
 		$fw = new FailWatch();
 
-		\shop\SaleLib::cancelForShop($data->eShop, $data->eDate, $data->eSaleWriteReference, $data->cSaleWrite);
+		try {
+			\shop\SaleLib::cancelForShop($data->eShop, $data->eDate, $data->eSaleWriteReference, $data->cSaleWrite);
+		} catch(\shop\SharedCardConnectionException $e) {
+			// Comme dans `:doUpdateSale`
+			\dev\ErrorPhpLib::handle($e->getPrevious());
+			throw new FailAction('selling\Sale::cancelByCustomer.cardCheckout');
+		}
 
 		$fw->validate();
 
@@ -1021,16 +1108,11 @@ new Page(function($data) {
 	});
 
 new Page()
-	->get('/shop/public/{fqn}/{date}/confirmation', function($data) {
+	->get('/shop/public/{fqn}/{date}/confirmation', function($data) use($getShop, $getDate) {
 
 		$data->step = \shop\BasketUi::STEP_CONFIRMATION;
 
-		$data->eShop = \shop\ShopPublicLib::getByAddress(GET('fqn'), NULL);
-
-		// L'hôte d'abord : sous un nom qui n'est pas le sien, une boutique fermée est introuvable comme les autres
-		\shop\ShopLib::validateHost($data->eShop);
-
-		$data->eShop->validate('isOpen');
+		$data->eShop = $getShop();
 
 		$data->eShop['structure'] = \structure\StructureLib::getById($data->eShop['structure']);
 
@@ -1040,7 +1122,7 @@ new Page()
 		\shop\ShopPublicLib::applyCustomize($data->eShop);
 		\shop\ShopPublicLib::applyDesign($data->eShop);
 
-		$data->eDate = \shop\DateLib::getById(GET('date'))->validateProperty('shop', $data->eShop);
+		$data->eDate = $getDate($data->eShop);
 
 		$data->eCustomer = \selling\CustomerLib::getByUserAndStructure($data->eUserShop, $data->eShop['structure']);
 
@@ -1048,6 +1130,12 @@ new Page()
 		if($data->eShop->canCustomerRead($data->eCustomer) === FALSE) {
 			$data->amapShop = $data->eShop->acceptAmapShop();
 			throw new ViewAction($data, path: ':denied');
+		}
+
+		// Un client qui rouvre le lien d'un ancien e-mail lit qu'aucune commande n'est retrouvée, comme celui qui n'en a pas
+		if(\shop\SaleLib::acceptReference() === FALSE) {
+			\shop\ShopPublicLib::validateOrderRead($data->eShop, new \selling\Sale());
+			throw new ViewAction($data, ':confirmationEmpty');
 		}
 
 		$data->saleReference = \shop\SaleLib::getSaleReference();
@@ -1064,6 +1152,8 @@ new Page()
 			if($data->eSaleCanceled->notEmpty()) {
 				throw new ViewAction($data, ':confirmationCanceled');
 			}
+
+			\shop\ShopPublicLib::validateOrderRead($data->eShop, $data->eSaleWriteReference);
 
 			throw new ViewAction($data, ':confirmationEmpty');
 
@@ -1113,9 +1203,11 @@ new Page()
 			$data->eSaleWriteReference['sharedAttempt'] = NULL;
 		}
 
-		// Le client revient de Stripe avant l'avis du paiement : sa page se relit pour ne pas lui dire qu'il a échoué
+		// Le client revient de Stripe avant l'avis du paiement : sa page se relit pour ne pas lui dire qu'il a échoué. Une
+		// commande facturée ne se paie plus là, et la confirmation ne lirait pas la réponse
 		if(
 			$data->eShop->isPersonal() and
+			$data->eSaleWriteReference['invoice']->empty() and
 			in_array($data->eSaleWriteReference['paymentStatus'], [\selling\Sale::NOT_PAID, \selling\Sale::FAILED], TRUE)
 		) {
 			$data->eSaleWriteReference['checkoutWaiting'] = \payment\PaymentOnlineLib::getWaitingCheckoutStatus($data->eSaleWriteReference);
@@ -1125,6 +1217,8 @@ new Page()
 		} else {
 			$data->eSaleWriteReference['checkoutWaiting'] = NULL;
 		}
+
+		\shop\ShopPublicLib::validateOrderRead($data->eShop, $data->eSaleWriteReference);
 
 		throw new ViewAction($data);
 
@@ -1144,5 +1238,5 @@ new \user\UserPage(function() {
 	})
 	->getElement(fn() => \user\ConnectionLib::getOnline())
 	->doUpdateProperties('/shop/public/{fqn}/{date}/:doUpdatePhone', ['phone'], fn($data) => throw new ViewAction($data))
-	->doUpdateProperties('/shop/public/{fqn}/{date}/:doUpdateAddress', ['deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity', 'deliveryAddressMandatory'], fn($data) => throw new ViewAction($data));
+	->doUpdateProperties('/shop/public/{fqn}/{date}/:doUpdateAddress', ['deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity', 'deliveryCountry', 'deliveryAddressMandatory'], fn($data) => throw new ViewAction($data));
 ?>

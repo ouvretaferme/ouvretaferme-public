@@ -72,23 +72,23 @@ class InvoiceHistoryTest extends FecFixtureTest {
 
 	}
 
-	public function testEachRegimeTheCashRegisterWritesItsLines(): void {
+	public function testEachAccountingModeTheCashRegisterWritesItsLines(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
 		}
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->setRegime($accountingMode);
 
-			$eSale = $this->createSaleWithItems($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, withPayment: FALSE);
+			$eSale = $this->createSaleWithVat(withPayment: FALSE);
 			$eInvoice = $this->createInvoice($eSale);
 			$ePayment = $this->createPayment($eInvoice, 120.00, $this->getMethod());
 
-			$eCash = $this->createCashDraft(\selling\InvoiceLib::getById($eInvoice['id']), $ePayment, $hasVat ? 20.0 : 0.0);
+			$eCash = $this->createCashDraft(\selling\InvoiceLib::getById($eInvoice['id']), $ePayment, 20.0);
 
 			$this->assertEquals(['invoice-cash-reconciled' => 1], $this->getEvents($eInvoice), $label.' : le rattachement au cahier écrit sa ligne');
 			$this->assertEquals([$ePayment['id']], $this->getPayments($eInvoice, 'invoice-cash-reconciled'), $label.' : sous le règlement rattaché');
@@ -211,19 +211,20 @@ class InvoiceHistoryTest extends FecFixtureTest {
 	 * mais sa création reste celle de sa ligne `invoice-created`. Le rapprochement fait sur elle garde sa ligne, la
 	 * reprise ne l'attend pas une seconde fois, la réparation ne la retire pas.
 	 */
-	public function testEachRegimeARegeneratedInvoiceKeepsItsLines(): void {
+	public function testEachAccountingModeARegeneratedInvoiceKeepsItsLines(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
 		}
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->setRegime($accountingMode);
 
-			[$eInvoice] = $this->createInvoiceReconciled($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, 120.00);
+			$eInvoice = $this->createInvoice($this->createSaleWithVat(withPayment: FALSE));
+			$this->addPaymentReconciled($eInvoice, 120.00);
 
 			// La date que chaque génération pose, deux jours après le rapprochement. En direct : la génération
 			// produit aussi le document, dont le test n'a pas besoin
@@ -245,19 +246,19 @@ class InvoiceHistoryTest extends FecFixtureTest {
 	 * défait : le règlement est supprimé avec lui, et son retrait ne s'écrit pas sur la facture, qui n'en porte pas la
 	 * pose.
 	 */
-	public function testEachRegimeAnUndoneSaleReconciliationStaysOffItsInvoice(): void {
+	public function testEachAccountingModeAnUndoneSaleReconciliationStaysOffItsInvoice(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
 		}
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->setRegime($accountingMode);
 
-			$eSale = $this->createSaleWithItems($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, withPayment: FALSE);
+			$eSale = $this->createSaleWithVat(withPayment: FALSE);
 			$ePayment = $this->reconcileSalePayment($eSale, 120.00);
 
 			// Comme un rapprochement fait depuis l'écran des opérations, qui crée le règlement de la vente
@@ -286,21 +287,20 @@ class InvoiceHistoryTest extends FecFixtureTest {
 	 * s'écrit, signé du second, qui porte la pose ; et la réparation ne retient pas le retrait que le lot du
 	 * 2026-11-28 signait du premier.
 	 */
-	public function testEachRegimeAMassUndoIsSignedByThePosedPayment(): void {
+	public function testEachAccountingModeAMassUndoIsSignedByThePosedPayment(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
 		}
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
-			$items = $hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT;
-			$vatRate = $hasVat ? 20.0 : 0.0;
+			$label = $accountingMode;
+			$vatRate = 20.0;
 
 			$this->setRegime($accountingMode);
 
-			$eSale = $this->createSaleWithItems($items, withPayment: FALSE);
+			$eSale = $this->createSaleWithVat(withPayment: FALSE);
 			$ePaymentSale = $this->createPayment($eSale, 70.00);
 			$this->createCashSelling($eSale, $ePaymentSale, 70.00, $vatRate);
 
@@ -409,23 +409,22 @@ class InvoiceHistoryTest extends FecFixtureTest {
 	 * Deux règlements d'une facture rattachés à une même ligne de caisse après sa création : la reprise n'attend
 	 * qu'une ligne pour eux deux, comme le rattachement n'en écrit qu'une (`selling\HistoryLib::createByPayments()`).
 	 */
-	public function testEachRegimeTheRepriseTakesOneLineForPaymentsSharingACash(): void {
+	public function testEachAccountingModeTheRepriseTakesOneLineForPaymentsSharingACash(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
 		}
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
-			$items = $hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT;
+			$label = $accountingMode;
 
 			$this->setRegime($accountingMode);
 
-			$eInvoice = $this->createInvoice($this->createSaleWithItems($items, withPayment: FALSE));
+			$eInvoice = $this->createInvoice($this->createSaleWithVat(withPayment: FALSE));
 			$ePaymentFirst = $this->createPayment($eInvoice, 70.00);
 			$ePaymentSecond = $this->createPayment($eInvoice, 50.00);
-			$eCash = $this->createCashSelling($eInvoice, $ePaymentFirst, 120.00, $hasVat ? 20.0 : 0.0);
+			$eCash = $this->createCashSelling($eInvoice, $ePaymentFirst, 120.00, 20.0);
 
 			// Le second règlement rejoint la ligne de caisse du premier comme `SuggestionLib::importCreate()` y pose
 			// le sien : aucun build() ne porte ce lien, que seul le rattachement au cahier écrit
@@ -453,7 +452,12 @@ class InvoiceHistoryTest extends FecFixtureTest {
 			$lines = $this->getMissing($eInvoice);
 
 			$this->assertEquals([InvoiceHistoryLib::CASH => 1], $this->countByEvent($lines), $label.' : une seule ligne pour la ligne de caisse des deux règlements');
-			$this->assertEquals([$ePaymentFirst['id'], $ePaymentSecond['id']], $lines[0]['payments'] ?? [], $label.' : qui nomme les deux règlements');
+
+			// La reprise nomme ses règlements sans ordre, et n'écrit que le plus petit d'entre eux
+			$paymentIds = $lines[0]['payments'] ?? [];
+			sort($paymentIds);
+
+			$this->assertEquals([$ePaymentFirst['id'], $ePaymentSecond['id']], $paymentIds, $label.' : qui nomme les deux règlements');
 
 		});
 
@@ -464,24 +468,23 @@ class InvoiceHistoryTest extends FecFixtureTest {
 	 * (`InvoiceHistoryLib::getAnterior()`) : la ligne de la reprise, datée du geste, et celle de la facturation, pour un
 	 * geste en place ou défait depuis avec son retrait. Les lignes d'un geste fait sur une facture restent.
 	 */
-	public function testEachRegimeTheRepairRemovesTheLinesOfSaleGesturesOnly(): void {
+	public function testEachAccountingModeTheRepairRemovesTheLinesOfSaleGesturesOnly(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
 		}
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
-			$items = $hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT;
+			$label = $accountingMode;
 
 			$this->setRegime($accountingMode);
 
-			$eSaleCash = $this->createSaleWithItems($items);
+			$eSaleCash = $this->createSaleWithVat();
 			$ePaymentCash = \payment\PaymentTransactionLib::getAll($eSaleCash)->first();
-			$eCash = $this->createCashSelling($eSaleCash, $ePaymentCash, 120.00, $hasVat ? 20.0 : 0.0);
+			$eCash = $this->createCashSelling($eSaleCash, $ePaymentCash, 120.00, 20.0);
 
-			$eSaleBank = $this->createSaleWithItems($items, withPayment: FALSE);
+			$eSaleBank = $this->createSaleWithVat(withPayment: FALSE);
 			$ePaymentBank = $this->reconcileSalePayment($eSaleBank, 120.00);
 
 			$this->ageSaleGestures([$eSaleCash, $eSaleBank]);
@@ -489,7 +492,8 @@ class InvoiceHistoryTest extends FecFixtureTest {
 			$eInvoiceCash = $this->createInvoice($eSaleCash);
 			$eInvoiceBank = $this->createInvoice($eSaleBank);
 
-			[$eInvoiceKept, $ePaymentKept] = $this->createInvoiceReconciled($items, 120.00);
+			$eInvoiceKept = $this->createInvoice($this->createSaleWithVat(withPayment: FALSE));
+			$ePaymentKept = $this->addPaymentReconciled($eInvoiceKept, 120.00);
 
 			if($this->assertDecorPresent(
 				$this->getEvents($eInvoiceCash) === [] and
@@ -518,7 +522,7 @@ class InvoiceHistoryTest extends FecFixtureTest {
 			}
 
 			// Un rapprochement de vente encore en place, et sa ligne écrite à la facturation
-			$eSaleOrigin = $this->createSaleWithItems($items, withPayment: FALSE);
+			$eSaleOrigin = $this->createSaleWithVat(withPayment: FALSE);
 			$ePaymentOrigin = $this->reconcileSalePayment($eSaleOrigin, 120.00);
 			$this->ageSaleGestures([$eSaleOrigin]);
 			$eInvoiceOrigin = $this->createInvoice($eSaleOrigin);
@@ -653,34 +657,35 @@ class InvoiceHistoryTest extends FecFixtureTest {
 
 	/**
 	 * La ligne d'un rapprochement en caisse mène à sa ligne même quand le cahier s'ouvre sur un autre mois : la page
-	 * choisit le mois de la ligne que l'adresse désigne par `id` (`CashLib::getMonthById()`). La ligne est posée
-	 * deux mois plus tôt et validée, le cahier n'a plus de brouillon et s'ouvre donc sur le mois du jour.
+	 * choisit le mois de la ligne que l'adresse désigne par `id` (`CashLib::getMonthById()`). La ligne est posée et
+	 * validée deux mois avant le jour où l'utilisateur ouvre son cahier, qui n'a plus de brouillon et s'ouvre donc sur
+	 * le mois de ce jour.
 	 */
-	public function testEachRegimeTheCashLinkOpensTheMonthOfItsLine(): void {
+	public function testEachAccountingModeTheCashLinkOpensTheMonthOfItsLine(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
 		}
 
+		$dateOpening = \Clock::date();
 		$datePast = date('Y-m-d', \Clock::shift('-2 months'));
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) use($datePast) {
+		$this->eachAccountingMode(function(string $accountingMode) use($dateOpening, $datePast) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
-			$items = $hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT;
+			$label = $accountingMode;
 
 			$this->setClock($datePast);
 			$this->setRegime($accountingMode);
 
-			$eInvoice = $this->createInvoice($this->createSaleWithItems($items, withPayment: FALSE));
+			$eInvoice = $this->createInvoice($this->createSaleWithVat(withPayment: FALSE));
 			$ePayment = $this->createPayment($eInvoice, 120.00, $this->getMethod());
-			$eCash = $this->createCashDraft(\selling\InvoiceLib::getById($eInvoice['id']), $ePayment, $hasVat ? 20.0 : 0.0);
+			$eCash = $this->createCashDraft(\selling\InvoiceLib::getById($eInvoice['id']), $ePayment, 20.0);
 
 			$eRegister = \cash\RegisterLib::getById($this->getRegister()['id']);
 
 			\cash\CashLib::validateUntilDate($eRegister, $datePast);
 
-			\Clock::reset();
+			$this->setClock($dateOpening);
 
 			$eRegister = \cash\RegisterLib::getById($eRegister['id']);
 			$monthLine = mb_substr($datePast, 0, 7);
@@ -917,6 +922,14 @@ class InvoiceHistoryTest extends FecFixtureTest {
 	}
 
 	/**
+	 * Une vente à 20 % qui porte la TVA quel que soit le réglage de la structure. Sans `hasVat`, `createSale()` lirait ce
+	 * réglage, qu'aucun cas joué par `eachAccountingMode()` ne pose.
+	 */
+	private function createSaleWithVat(bool $withPayment = TRUE): \selling\Sale {
+		return $this->createSaleWithItems(self::ITEMS_VAT, ['hasVat' => TRUE], $withPayment);
+	}
+
+	/**
 	 * Le règlement d'une vente, par virement, rapproché d'un mouvement du jour depuis la vente, comme l'écran des
 	 * opérations bancaires le fait d'une vente non facturée.
 	 */
@@ -1111,6 +1124,7 @@ class InvoiceHistoryTest extends FecFixtureTest {
 			->whereStructure($this->eStructure)
 			->whereInvoice($eInvoice)
 			->whereEvent(\selling\Event::model()->select(['id'])->whereFqn($fqn)->get())
+			->sort(['id' => SORT_ASC])
 			->getColumn('payment')
 			->getIds();
 

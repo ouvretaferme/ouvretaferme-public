@@ -23,10 +23,10 @@ Radis d'hiver japonais à longue racine blanche (type aokubi, « cou vert », le
 - **Poireau** : fût blanc dressé lui aussi, mais coiffé d'un éventail de rubans plats bleu-vert. Le daikon a des feuilles découpées en rosette et un fût plus court et plus gros.
 
 ## Couleurs (quatre au plus)
-- Clair : `#f5f3ea`, le fût de la racine (blanc).
-- Moyen : `#5f9a3e`, les feuilles (vert moyen).
-- Pâle : `#c9dc9a`, le collet et le haut de la racine (vert pâle, proche du blanc pour ne pas lui disputer le contraste).
-- Sombre : aucun ; le plus fort contraste est entre le blanc du fût et le vert des feuilles, et le sol sombre autour.
+- Clair : `#f8f6ee`, le fût de la racine (blanc).
+- Moyen : `#6cab45`, les feuilles (vert moyen).
+- Pâle : `#c3da8c`, le collet et le haut de la racine (vert pâle, proche du blanc pour ne pas lui disputer le contraste).
+- Sombre : `#43803a`, le second vert des feuilles ; le plus fort contraste est entre le blanc du fût et le vert des feuilles, et le sol sombre autour.
 
 ## Sources
 - Deep Green Permaculture, [Daikon growing guide](https://deepgreenpermaculture.com/2025/08/16/daikon-growing-guide/) : racine de 20 à 60 cm sur 5 à 10 cm, rosette de grandes feuilles profondément lobées de 30 à 60 cm, un tiers de la racine hors de terre, jusqu'aux deux tiers.
@@ -39,3 +39,14 @@ Radis d'hiver japonais à longue racine blanche (type aokubi, « cou vert », le
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une dizaine de pixels.
+
+## Ce qui change (2026-12-21)
+- Lu avant par les juges : betterave sucrière ×3.
+- Trait qui lève la confusion : Daikon : longue colonne blanche qui sort de terre de 15 à 20 cm, collet vert, rosette de feuilles lyrées à lobes par paires ; la betterave est ronde, colorée, à feuilles entières.
+- Ce qui le porte dans le modèle : Racine 8 pans blanche à collet vert ; feuilles pleines, cinq paires de lobes du pied au bout, en rosette arquée.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : des folioles fines en arête de poisson, lues palmier ou céleri.
+- Trait retenu : une longue racine blanche et droite sortie de terre, épaule verte, sous un bouquet dressé de feuilles lyrées à grand lobe au bout.
+- Triangles 228, maximum 252 ; hauteur et emprise de l'ancien module inchangées.
+- Source : les sources de cette fiche.

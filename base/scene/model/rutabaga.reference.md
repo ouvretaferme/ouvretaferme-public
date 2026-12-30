@@ -18,4 +18,11 @@ Pied à la récolte, en automne. La scène enfonce la racine d'un tiers (`sink` 
 - Chou-rave : boule portée au-dessus du sol, feuilles plantées sur la boule.
 
 ## Couleurs (celles du module, reprises de l'ancien module)
-- `#e1b437` le bas de la racine · `#6e3f72` le haut · `#6a9a92` les feuilles.
+- `#e1b437` le bas de la racine · `#6e3f72` le haut · `#5f938c` les feuilles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un feuillage en entonnoir d'un seul bleu, où aucune feuille ne se détache.
+- Trait retenu : une toupie violette sur jaune surmontée d'un cou, et huit feuilles de chou glauques, ondulées, à gros pétiole pâle.
+- Couleurs : `#6a9a92` devient `#5f938c` (les limbes), `#b4cdb4` en plus (les pétioles et la côte). `#e1b437` et `#6e3f72` inchangés. Quatre couleurs.
+- Triangles 265 avant, 212 après, maximum 397.
+- Source : cette fiche, aucune photo mesurée.

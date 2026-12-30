@@ -8,8 +8,9 @@ require_once __DIR__.'/CardProviderFixture.php';
  * /commande/{id}), lu par le client : les échéances que la page a déjà préparées (`PassLib::fillCard()`), réglée, à
  * régler, en retard, ou que sa carte débitera (`Payment::isCardDebitPlanned()`), et ce qui lui reste à régler. Les
  * gestes de la structure, « Noter le règlement » et les relances, restent sur la fiche de l'abonnement. Un autre client
- * n'ouvre pas la commande, et un abonnement réglé en une fois n'a pas d'échéancier. La commande porte le nom de l'offre,
- * et celle d'un abonnement résilié à une livraison à venir lit sa dernière livraison.
+ * n'ouvre pas la commande, et un abonnement réglé en une fois n'a qu'une échéance. La commande porte le nom de l'offre,
+ * et celle d'un abonnement résilié à une livraison à venir lit sa dernière livraison. Le client n'y résilie pas, et elle ne
+ * le renvoie pas vers la structure.
  *
  * Le rendu de la vraie vue n'est lu que pour ce que l'œil ne voit pas : l'adresse des gestes, absente chez le client et
  * présente chez la structure sur la même échéance. L'état de chaque rang, ses teintes, le gras et la phrase du reste
@@ -90,6 +91,23 @@ class OrderPaymentsTest extends PassFixtureTest {
 
 		$this->assertFalse(str_contains($html, 'pass/payment:doRemind'), 'le client ne relance rien');
 		$this->assertFalse(str_contains($html, ':updatePayment'), 'et ne note aucun règlement');
+
+	}
+
+	// Le client et la structure se parlent sans passer par la commande, qui ne propose ni de lui écrire ni de résilier
+	// (décidé le 2026-12-24)
+	public function testNoCancellationNorContact(): void {
+
+		$ePass = $this->subscribe($this->createOffer(), ['payments' => 3] + $this->getPaid(\Clock::date()));
+
+		[, $html] = $this->renderOrder($ePass);
+
+		$this->assertTrue(str_contains($html, s("Il vous reste {value} à régler.", \util\TextUi::money(20.0))), 'témoin : la commande d\'un abonnement en cours, lue par son client');
+		$this->assertFalse(str_contains($html, 'doCancel'), 'elle n\'ouvre aucune résiliation');
+
+		foreach(['Pour résilier votre abonnement', 'Écrire à', 'mailto:'] as $contact) {
+			$this->assertFalse(str_contains($html, $contact), 'elle ne renvoie pas vers la structure : « '.$contact.' »');
+		}
 
 	}
 
@@ -185,7 +203,7 @@ class OrderPaymentsTest extends PassFixtureTest {
 
 		[$ePassOrder] = $this->renderOrder($ePass);
 
-		$this->assertTrue($ePassOrder['cPayment']->empty(), 'un abonnement réglé en une fois n\'a pas d\'échéancier');
+		$this->assertEquals([TRUE], array_values($ePassOrder['cPayment']->getColumn('paid')), 'un abonnement réglé en une fois a une seule échéance, réglée');
 
 	}
 

@@ -54,7 +54,7 @@ new Page()
 			$closed($data);
 		}
 
-		$data->bake = \scene\BakeLib::getCatalogAndVersions();
+		$data->bake = \map\SceneLib::getBake();
 		$data->weeks = getWeeksInYear($data->season);
 		$data->week = \map\SceneLib::getWeekOpen($data->season);
 		$data->day = \map\SceneLib::getDayOpen($data->season);
@@ -85,6 +85,14 @@ new Page()
 		header('X-Content-Type-Options: nosniff');
 
 		throw new DataAction(file_get_contents($path), \media\MediaUi::getMimeType($eDecorUpload['hash']));
+
+	})
+	// Le paysage autour du plan, servi par le jeton de la page comme `scene:landscape` le sert aux membres
+	->get('/ferme/{structure}/3d/{token}/paysage', function($data) use($getConfiguration) {
+
+		$eConfiguration = $getConfiguration($data);
+
+		throw new JsonAction(['landscape' => \map\LandscapeLib::getForScene($eConfiguration['structure'])]);
 
 	});
 ?>

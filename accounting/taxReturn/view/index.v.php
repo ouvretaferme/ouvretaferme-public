@@ -4,7 +4,7 @@ new AdaptativeView('/@/liasse-fiscale', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	Asset::css('vat', 'vat.css');
@@ -15,9 +15,9 @@ new AdaptativeView('/@/liasse-fiscale', function($data, StructureTemplate $t) {
 
 	$isEmpty = $data->taxReturnData['isEmpty'];
 
-	$t->mainTitle = $uiTaxReturn->getTitle($data->eStructure, $data->eFinancialYear, $uiDeposit->getState($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit),
+	$t->mainTitle = $uiTaxReturn->getTitle($data->eStructure, $data->eFinancialYear, $uiDeposit->getState($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit, $data->isPlanClosed === FALSE),
 		tools: $isEmpty ? '' : new \taxReturn\PdfUi()->getPdf($data->eStructure, $data->eFinancialYear, $data->eDepositShown),
-		create: $isEmpty ? '' : $uiDeposit->getCreate($data->eStructure, $data->eFinancialYear, $data->eDepositShown)
+		create: ($isEmpty or $data->isPlanClosed) ? '' : $uiDeposit->getCreate($data->eStructure, $data->eFinancialYear, $data->eDepositShown)
 	);
 
 	if($isEmpty) {
@@ -35,7 +35,7 @@ new AdaptativeView('/@/liasse-fiscale', function($data, StructureTemplate $t) {
 			echo new \taxReturn\ControlUi()->get($data->eStructure, $data->eFinancialYear, $data->taxReturnData['controls'], $data->taxReturnData['isToFillOpen'], $data->descriptions, $data->isWritable);
 		} else {
 			echo $uiDeposit->getWithdrawn($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit);
-			echo $uiDeposit->getChanges($data->eFinancialYear, $data->eDepositShown);
+			echo $uiDeposit->getChanges($data->eFinancialYear, $data->eDepositShown, $data->isPlanClosed === FALSE);
 		}
 		echo $uiTaxReturn->getSheets($data->eStructure, $data->eFinancialYear, $data->taxReturnData, $data->associates, $data->descriptions, $data->isWritable);
 		echo $uiTaxReturn->getUnclassified($data->eStructure, $data->eFinancialYear, $data->taxReturnData['taxReturn']['unclassified'], $data->descriptions);
@@ -263,7 +263,7 @@ new AdaptativeView('form2033', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	Asset::css('vat', 'vat.css');
@@ -274,9 +274,9 @@ new AdaptativeView('form2033', function($data, StructureTemplate $t) {
 
 	$isEmpty = $data->taxReturnData['isEmpty'];
 
-	$t->mainTitle = $uiForm->getTitle($data->eStructure, $data->eFinancialYear, $uiDeposit->getState($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit),
+	$t->mainTitle = $uiForm->getTitle($data->eStructure, $data->eFinancialYear, $uiDeposit->getState($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit, $data->isPlanClosed === FALSE),
 		tools: $isEmpty ? '' : new \taxReturn\PdfUi()->getPdf($data->eStructure, $data->eFinancialYear, $data->eDepositShown),
-		create: $isEmpty ? '' : $uiDeposit->getCreate($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->eDepositSend)
+		create: $isEmpty ? '' : $uiDeposit->getCreate($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->eDepositSend, $data->isPlanClosed === FALSE)
 	);
 
 	if($isEmpty) {
@@ -294,7 +294,7 @@ new AdaptativeView('form2033', function($data, StructureTemplate $t) {
 			echo new \taxReturn\Form2033ControlUi()->get($data->eStructure, $data->eFinancialYear, $data->taxReturnData['controls'], $data->taxReturnData['isToFillOpen'], $data->descriptions, $data->isWritable);
 		} else {
 			echo $uiDeposit->getWithdrawn($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit);
-			echo $uiDeposit->getChanges($data->eFinancialYear, $data->eDepositShown);
+			echo $uiDeposit->getChanges($data->eFinancialYear, $data->eDepositShown, $data->isPlanClosed === FALSE);
 		}
 
 		echo $uiForm->getTaxReturn($data->eStructure, $data->eFinancialYear, $data->taxReturnData, $data->associates, $data->descriptions, $data->isWritable);
@@ -321,6 +321,10 @@ new JsonView('caseForm2033', function($data, AjaxTemplate $t) {
 		$t->qs('#tax-return-corporate-tax')->outerHtml($uiForm->getCorporateTax($data->eStructure, $data->eFinancialYear, $data->taxReturnData, TRUE));
 	}
 
+	if($data->isValueAddedChanged) {
+		$t->qs('#tax-return-value-added')->outerHtml($uiForm->getValueAdded($data->eStructure, $data->eFinancialYear, $data->taxReturnData, TRUE));
+	}
+
 	// Toute case saisie ou vidée change les cases à renseigner, donc les contrôles
 	$t->qs('#tax-return-controls')->outerHtml(new \taxReturn\Form2033ControlUi()->get($data->eStructure, $data->eFinancialYear, $data->taxReturnData['controls'], $data->taxReturnData['isToFillOpen'], $data->descriptions, TRUE));
 
@@ -331,7 +335,7 @@ new AdaptativeView('form2143', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	Asset::css('vat', 'vat.css');
@@ -342,9 +346,9 @@ new AdaptativeView('form2143', function($data, StructureTemplate $t) {
 
 	$isEmpty = $data->taxReturnData['isEmpty'];
 
-	$t->mainTitle = $uiForm->getTitle($data->eStructure, $data->eFinancialYear, $uiDeposit->getState($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit),
+	$t->mainTitle = $uiForm->getTitle($data->eStructure, $data->eFinancialYear, $uiDeposit->getState($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit, $data->isPlanClosed === FALSE),
 		tools: $isEmpty ? '' : new \taxReturn\PdfUi()->getPdf($data->eStructure, $data->eFinancialYear, $data->eDepositShown),
-		create: $isEmpty ? '' : $uiDeposit->getCreate($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->eDepositSend)
+		create: $isEmpty ? '' : $uiDeposit->getCreate($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->eDepositSend, $data->isPlanClosed === FALSE)
 	);
 
 	if($isEmpty) {
@@ -362,7 +366,7 @@ new AdaptativeView('form2143', function($data, StructureTemplate $t) {
 			echo new \taxReturn\Form2143ControlUi()->get($data->eStructure, $data->eFinancialYear, $data->taxReturnData['controls'], $data->taxReturnData['isToFillOpen'], $data->descriptions, $data->isWritable);
 		} else {
 			echo $uiDeposit->getWithdrawn($data->eStructure, $data->eFinancialYear, $data->eDepositShown, $data->cDeposit);
-			echo $uiDeposit->getChanges($data->eFinancialYear, $data->eDepositShown);
+			echo $uiDeposit->getChanges($data->eFinancialYear, $data->eDepositShown, $data->isPlanClosed === FALSE);
 		}
 
 		echo $uiForm->getSheets($data->eStructure, $data->eFinancialYear, $data->taxReturnData, $data->associates, $data->descriptions, $data->isWritable);
@@ -521,7 +525,7 @@ new AdaptativeView('microCorporate', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	$uiTaxReturn = new \taxReturn\TaxReturnUi();
@@ -537,7 +541,7 @@ new AdaptativeView('gate', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	$uiTaxReturn = new \taxReturn\TaxReturnUi();
@@ -553,7 +557,7 @@ new AdaptativeView('ancillaryCorporate', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	$uiTaxReturn = new \taxReturn\TaxReturnUi();
@@ -569,7 +573,7 @@ new AdaptativeView('ancillaryIncomplete', function($data, StructureTemplate $t) 
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	$uiTaxReturn = new \taxReturn\TaxReturnUi();
@@ -591,7 +595,7 @@ new AdaptativeView('notProduced', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	$uiTaxReturn = new \taxReturn\TaxReturnUi();
@@ -607,7 +611,7 @@ new AdaptativeView('noReturn', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	$uiTaxReturn = new \taxReturn\TaxReturnUi();
@@ -623,7 +627,7 @@ new AdaptativeView('plan', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("La liasse fiscale {year} de {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
 
 	$uiTaxReturn = new \taxReturn\TaxReturnUi();
@@ -631,6 +635,22 @@ new AdaptativeView('plan', function($data, StructureTemplate $t) {
 	$t->mainTitle = $uiTaxReturn->getTitle($data->eStructure, $data->eFinancialYear, new \taxReturn\DepositUi()->getState($data->eStructure, $data->eFinancialYear, new \taxReturn\Deposit(), new Collection()));
 
 	echo $uiTaxReturn->getPlan($data->eFinancialYear);
+
+});
+
+new AdaptativeView('legalForm', function($data, StructureTemplate $t) {
+
+	$t->nav = 'accounting';
+	$t->subNav = 'analyze';
+
+	$t->title = s("Liasse fiscale {year} · {structure}", ['year' => $data->eFinancialYear->getLabel(), 'structure' => $data->eStructure['name']]);
+	$t->canonical = \taxReturn\TaxReturnUi::url($data->eStructure, $data->eFinancialYear);
+
+	$uiTaxReturn = new \taxReturn\TaxReturnUi();
+
+	$t->mainTitle = $uiTaxReturn->getTitle($data->eStructure, $data->eFinancialYear, new \taxReturn\DepositUi()->getState($data->eStructure, $data->eFinancialYear, new \taxReturn\Deposit(), new Collection()));
+
+	echo $uiTaxReturn->getLegalForm($data->eStructure, $data->eFinancialYear, $data->canUpdate);
 
 });
 
@@ -673,13 +693,13 @@ new AdaptativeView('detailLoss', function($data, PanelTemplate $t) {
 
 new AdaptativeView('detailOperatorDebit', function($data, PanelTemplate $t) {
 
-	return new \taxReturn\LineUi()->getOperatorDebitDetail($data->eStructure, $data->eFinancialYear, $data->operatorDebit, $data->descriptions, $data->isForm2143);
+	return new \taxReturn\LineUi()->getOperatorDebitDetail($data->eStructure, $data->eFinancialYear, $data->operatorDebit, $data->descriptions, $data->isForm2143, $data->isWritable);
 
 });
 
 new AdaptativeView('detailEntryReceivables', function($data, PanelTemplate $t) {
 
-	return new \taxReturn\LineUi()->getEntryReceivablesDetail($data->eStructure, $data->eFinancialYear, $data->receivables, $data->descriptions, $data->isForm2143);
+	return new \taxReturn\LineUi()->getEntryReceivablesDetail($data->eStructure, $data->eFinancialYear, $data->receivables, $data->descriptions, $data->isForm2143, $data->isWritable);
 
 });
 
@@ -691,7 +711,7 @@ new AdaptativeView('detailMicroGrants', function($data, PanelTemplate $t) {
 
 new AdaptativeView('detailGrantsLeft', function($data, PanelTemplate $t) {
 
-	return new \taxReturn\LineUi()->getGrantsLeftDetail($data->eStructure, $data->eFinancialYear, $data->grantsLeft, $data->grantsLeftGap, $data->isForm2143);
+	return new \taxReturn\LineUi()->getGrantsLeftDetail($data->eStructure, $data->eFinancialYear, $data->grantsLeft, $data->grantsLeftGap, $data->isForm2143, $data->isWritable);
 
 });
 

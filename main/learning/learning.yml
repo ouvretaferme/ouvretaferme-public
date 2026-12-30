@@ -68,7 +68,7 @@ Course:
   theme: ?learning\Theme
   subtheme: ?learning\Subtheme # Facultative, toujours une sous-thématique de `theme` (`Course::subtheme.consistency`)
   level: ?learning\Level
-  diagnostic: ?enum(LEVEL_1, LEVEL_2) # Le niveau que le diagnostic de positionnement du réseau recommande par cette formation (`DiagnosticLib`). Posé à la main en base, comme `structure\Community::hasSellingDuplicate` : un réseau a le diagnostic quand l'une de ses formations publiées porte chaque niveau
+  diagnostic: ?enum(LEVEL_1, LEVEL_2) # Le niveau que le diagnostic de positionnement du réseau recommande par cette formation (`DiagnosticLib`). Posé à la main en base : un réseau a le diagnostic quand l'une de ses formations publiées porte chaque niveau
   vignette: ?textFixed(30, 30) @charset(ascii)
   status: enum(DRAFT, PUBLISHED) = DRAFT
   catalog: enum(PRIVATE, PROPOSED, ACCEPTED, REFUSED) = PRIVATE
@@ -132,9 +132,13 @@ Date:
   fundingNote: ?text8(1, 250)
   priceCustom: bool = FALSE # Oui, la date porte ses propres prix et financements, vides compris, et ne suit plus sa formation
   quizOpenedAt: ?datetime # Posé une fois, quand l'équipe ouvre le quiz de la formation aux personnes confirmées de cette date, jamais remis à vide
-  surveyMailedAt: ?datetime # Posé une fois, quand le questionnaire de satisfaction part aux personnes confirmées, jamais remis à vide ; il ferme `Date::SURVEY_DAYS` jours plus tard, et la date ne se supprime plus
+  surveyMailedAt: ?datetime # Posé une fois, quand le questionnaire de satisfaction part à ses destinataires (`Date::isSurveyToAttended()`), jamais remis à vide ; il ferme `Date::SURVEY_DAYS` jours plus tard, et la date ne se supprime plus
   surveyIntro: ?editor16 # Le texte d'introduction du réseau, copié à l'envoi : le questionnaire reste celui du jour de l'envoi
   minutes: ?int16(30, null) # La durée de formation, pauses exclues, saisie par l'équipe ; NULL, celle des horaires (Date::getMinutes())
+  signing: enum(PAPER, ELECTRONIC) = PAPER # L'émargement des demi-journées en présentiel : la feuille à imprimer, ou la signature de chaque stagiaire sur son téléphone (`DateSignature`). Ne change plus dès la première signature, ni ne passe à ELECTRONIC tant qu'une feuille signée est déposée ou qu'une personne est pointée
+  signingClosedAt: ?datetime # Quand l'encadrement a contresigné et clos l'émargement électronique : plus aucune signature ne s'écrit ensuite
+  signingClosedBy: ?user\User
+  signingHash: ?textFixed(64, 64) @charset(ascii) # L'empreinte SHA-256 de la feuille signée, calculée à la clôture sur ses signatures (`DateSignatureLib::getSealHash()`) et imprimée en pied
   createdAt: datetime = SPECIAL(now)
   INDEX: [
     ["course", "startAt"],
@@ -174,6 +178,8 @@ DateEnrollment:
   deliveryPostcode: ?text8(1, null)
   deliveryCity: ?text8(1, null)
   token: ?textFixed(30, 30) @charset(ascii) # Page publique : l'adresse de la ligne, pour la relire et l'annuler depuis l'e-mail
+  signingToken: ?textFixed(30, 30) @charset(ascii) # L'adresse où la personne signe chaque demi-journée de sa date en émargement électronique, posée au premier envoi ; distincte de `token`, qui annule la ligne
+  signingCode: ?textFixed(4, 4) @charset(ascii) # Le code à quatre chiffres que la personne donne avec son nom après le QR code de la salle, posé avec `signingToken`
   trainee: ?enum(FARMER, SOLIDARITY, EMPLOYEE, PROJECT) # NULL quand une personne que VIVEA ne finance pas ne l'a pas donné ou n'en a aucun
   diagnostic: ?learning\Diagnostic # Le dernier diagnostic de positionnement du compte pour le réseau, attaché à l'inscription par la page publique quand la formation de la date porte `Course::diagnostic` ; NULL sans compte ou sans diagnostic
   vivea: ?enum(FARMER, PUBLIC) # Agriculteur·trice finançable par VIVEA, ou public non finançable ; NULL quand VIVEA n'est pas parmi les financeurs de la date
@@ -201,20 +207,23 @@ DateEnrollment:
   reviewMailedAt: ?datetime # L'invitation à donner son avis, partie le lendemain de la date
   surveyMailedAt: ?datetime # Le questionnaire de satisfaction parti à cette personne ; seule une ligne qui l'a reçu y répond
   surveyAnswered: bool = FALSE # La personne a répondu. Sans heure : une heure rangée ici, rapprochée de l'ordre des réponses (`SurveyResponse`), dirait qui a répondu quoi
-  attendedAt: ?datetime # La présence pointée par l'équipe après la date ; NULL, pas pointée
+  attendedAt: ?datetime # La présence, pointée par l'encadrement de la date une fois l'appel ouvert (`Date::acceptAttend()`), ou posée par une signature électronique ; NULL, pas pointée
   attendedBy: ?user\User # Qui a pointé, écrit par le Lib seul
   attendedMinutes: ?int16(30, null) # Les heures de la personne quand elles diffèrent de la date ; NULL, la durée de la date
   attestationMailedAt: ?datetime # Quand l'équipe a envoyé l'attestation de présence, posé une fois et jamais remis à vide, même si la présence est retirée
   closingMailedAt: ?datetime # Le dernier mail de clôture parti à la place, avec son certificat VIVEA ou avec le replay seul ; jamais remis à vide
+  anonymizedAt: ?datetime # Posé une fois, quand l'identité de la personne, son compte, son diagnostic et ses réponses ont quitté la ligne (`DateEnrollmentLib::anonymize()`), jamais remis à vide
   createdAt: datetime = SPECIAL(now)
   INDEX: [
     ["date", "status", "requestedAt"],
-    ["structure"]
+    ["structure"],
+    ["diagnostic"]
   ]
   UNIQUE: [
     ["user", "date"],
     ["email", "date"],
-    ["token"]
+    ["token"],
+    ["signingToken"]
   ]
 
 DateSequence:
@@ -239,6 +248,45 @@ DateSheet:
   INDEX: [
     ["date"],
     ["course"]
+  ]
+
+DateSignature:
+  id: serial32
+  date: learning\Date
+  dateEnrollment: ?learning\DateEnrollment # NULL : la contresignature de l'encadrement, une par date, posée à la clôture
+  day: ?date # La demi-journée signée, une case de la feuille (`DateSignatureLib::getSlots()`) ; NULL sur la contresignature
+  half: ?enum(MORNING, AFTERNOON)
+  name: text8(1, 200) # Le nom du signataire, copié à la signature : la feuille signée ne change pas si la personne change le sien
+  strokes: ?text16 @charset(ascii) # Les traits du doigt, en coordonnées relatives à la zone de signature ; NULL quand la personne n'a pas tracé, son nom tapé tenant lieu de signature
+  via: enum(LINK, CODE, DEVICE, SUPERVISOR) # Le lien personnel, le QR code suivi du nom et du code, l'appareil de l'encadrement, ou la contresignature
+  late: bool = FALSE # Un rattrapage : signée après la fin de sa demi-journée, à son heure réelle
+  reason: ?text8(1, 250) # Pourquoi la personne signe sur l'appareil de l'encadrement, donné par qui le tient
+  signedBy: ?user\User # Le compte connecté qui tenait l'appareil, sur une signature de l'encadrement ou une contresignature
+  ip: ?text8(1, 45) @charset(ascii)
+  device: ?text8(1, 250) # Le navigateur de l'appareil, tronqué
+  hash: textFixed(64, 64) @charset(ascii) # L'empreinte SHA-256 de la signature, sur ce qui la compose (`DateSignatureLib::getHash()`)
+  signedAt: datetime
+  INDEX: [
+    ["dateEnrollment"]
+  ]
+  UNIQUE: [
+    ["date", "day", "half", "dateEnrollment"]
+  ]
+
+DateSigningLog:
+  id: serial32
+  date: learning\Date
+  event: enum(MODE, MAIL, IDENTIFY, IDENTIFY_FAILED, SIGN, CLOSE, EXPORT) # Le changement de mode, un envoi des liens, une identification par nom et code réussie ou refusée, une signature, la clôture contresignée, un téléchargement de la feuille signée
+  dateEnrollment: ?learning\DateEnrollment # La personne que l'événement concerne
+  user: ?user\User # Le compte connecté qui fait le geste ; NULL pour un stagiaire venu par son lien ou son code
+  actor: text8(1, 200) # Qui fait le geste, en clair, copié à l'écriture
+  details: ?text8(1, 250) # Ce que l'événement précise : la demi-journée, le nombre d'envois, la raison d'une signature sur l'appareil de l'encadrement, l'empreinte scellée
+  ip: ?text8(1, 45) @charset(ascii)
+  device: ?text8(1, 250)
+  hash: textFixed(64, 64) @charset(ascii) # SHA-256 de l'empreinte de la ligne précédente de la date et de cette ligne : une ligne retirée ou modifiée rompt la chaîne (`DateSigningLogLib::verify()`)
+  createdAt: datetime
+  INDEX: [
+    ["date"]
   ]
 
 Diagnostic:

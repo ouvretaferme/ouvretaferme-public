@@ -47,8 +47,10 @@ class InvoiceCreditNoteTest extends \catalog\CatalogFixtureTest {
 
 	private function getInvoice(string $status, Sale ...$sales): Invoice {
 
+		// En mémoire, sans build() : la fiche lit son état et ses ventes, que le test choisit ; la facture n'est pas écrite
 		$eInvoice = new Invoice([
 			'structure' => $this->eStructure,
+			'profile' => Invoice::FINAL,
 			'status' => $status,
 			'passSubscription' => FALSE,
 			'passDeposit' => FALSE,
@@ -141,6 +143,7 @@ class InvoiceCreditNoteTest extends \catalog\CatalogFixtureTest {
 
 	public function testCanceledInvoiceOffersNoCreditNote(): void {
 
+		// En mémoire, sans build() : `acceptCreditNote()` ne lit que ces trois valeurs
 		$this->assertTrue(new Invoice(['status' => Invoice::GENERATED, 'passSubscription' => FALSE, 'passDeposit' => FALSE])->acceptCreditNote(), 'une facture générée propose un avoir');
 		$this->assertTrue(new Invoice(['status' => Invoice::CONFIRMED, 'passSubscription' => FALSE, 'passDeposit' => FALSE])->acceptCreditNote(), 'une facture confirmée aussi');
 		$this->assertFalse(new Invoice(['status' => Invoice::DRAFT, 'passSubscription' => FALSE, 'passDeposit' => FALSE])->acceptCreditNote(), 'un proforma n\'en propose pas, il n\'a pas de valeur légale');
@@ -156,23 +159,24 @@ class InvoiceCreditNoteTest extends \catalog\CatalogFixtureTest {
 
 		[, $eSaleFirst, $eSaleSecond] = $this->createInvoice();
 
-		$eRole = \structure\Role::model()
-			->select(['id'])
-			->whereStructure($this->eStructure)
-			->whereAdmin(FALSE)
-			->whereSelling(FALSE)
-			->whereAccounting(\structure\Role::FULL)
-			->get();
+		$this->assertEquals([$eSaleFirst['id'] => NULL, $eSaleSecond['id'] => NULL], $this->getCreditNoteRefusals($this->getInvoice(Invoice::GENERATED, $eSaleFirst, $eSaleSecond)), 'l\'administrateur crée un avoir sur les deux ventes de cette facture');
 
-		$this->assertTrue($eRole->notEmpty(), 'la structure '.static::STRUCTURE.' a un rôle comptabilité sans vente');
+		$eRole = new \structure\Role([
+			'structure' => $this->eStructure,
+			// Vingt caractères au plus (`structure.yml`), uniques dans la structure
+			'name' => 'Compta '.substr(uniqid(), -8),
+			'fqn' => NULL,
+			'admin' => FALSE,
+			'selling' => FALSE,
+			'accounting' => \structure\Role::FULL,
+		]);
 
-		$eUser = \user\User::model()
-			->join(\structure\Member::model(), 'm1.id = m2.user AND m2.structure = '.\structure\Member::model()->format($this->eStructure), 'LEFT')
-			->select(['id'])
-			->where('m2.id IS NULL')
-			->sort(['m1.id' => SORT_ASC])
-			->get();
+		// Sans build() : il jugerait le nom et les droits que saisit le gérant ; le test pose le seul droit qu'il éprouve
+		\structure\RoleLib::create($eRole);
 
+		$eUser = $this->getUser();
+
+		// Sans build() : un membre vient d'une invitation acceptée, dont le test n'éprouve rien
 		\structure\MemberLib::create(new \structure\Member([
 			'user' => $eUser,
 			'structure' => $this->eStructure,
@@ -193,6 +197,7 @@ class InvoiceCreditNoteTest extends \catalog\CatalogFixtureTest {
 
 	public function testSendEmailAfterPlatform(): void {
 
+		// En mémoire, sans build() : `acceptSendEmail()` ne lit que ces valeurs, que l'envoi et la plateforme posent d'ordinaire
 		$eInvoice = new Invoice([
 			'status' => Invoice::GENERATED,
 			'emailedAt' => NULL,

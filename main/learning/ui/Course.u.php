@@ -19,13 +19,6 @@ class CourseUi {
 	const EDITION_TABS = ['dates', 'organisation', 'lessons', 'details', 'staff', 'diffusion'];
 
 	/**
-	 * Les listes d'où l'on arrive dans l'éditeur d'une formation de groupe et où sa flèche ramène
-	 * (`urlList()`), autres que Toutes, qui l'est sans origine. L'origine voyage par l'adresse,
-	 * d'un onglet de l'éditeur à l'autre et jusqu'aux inscrits d'une date.
-	 */
-	const ORIGINS = ['dates'];
-
-	/**
 	 * L'origine d'un panneau ouvert depuis « Avant de publier » (`publish()`), qui y ramène une fois
 	 * la correction enregistrée (`getOriginClose()`).
 	 */
@@ -61,21 +54,10 @@ class CourseUi {
 	}
 
 	/**
-	 * La liste où ramène la flèche de l'éditeur. Une origine inconnue ramène à Toutes, comme un lien
-	 * sans origine : le `match` borne les adresses à des listes du groupe, et une origine forgée ne
-	 * mène pas hors de lui.
+	 * La liste où ramène la flèche de l'éditeur, celle du groupe ou celle de l'équipe.
 	 */
-	public static function urlList(Course $eCourse, string $origin = ''): string {
-
-		if($eCourse->isTeam()) {
-			return '/learning/admin/course';
-		}
-
-		return match($origin) {
-			'dates' => DateUpcomingUi::url($eCourse['community']),
-			default => '/groupe/'.$eCourse['community']['id'].'/formations'
-		};
-
+	public static function urlList(Course $eCourse): string {
+		return $eCourse->isTeam() ? '/learning/admin/course' : '/groupe/'.$eCourse['community']['id'].'/formations';
 	}
 
 	/**
@@ -200,14 +182,15 @@ class CourseUi {
 
 	}
 
-	public static function getStatus(Course $eCourse): string {
+	/** `$class` écrit l'état en texte au téléphone, dans une liste (`badge-text-sm-down`). */
+	public static function getStatus(Course $eCourse, string $class = ''): string {
 
 		$statusClass = match($eCourse['status']) {
 			Course::PUBLISHED => 'badge-success',
 			Course::DRAFT => 'badge-draft',
 		};
 
-		return '<span class="badge '.$statusClass.'">'.self::p('status')->values[$eCourse['status']].'</span>';
+		return '<span class="badge '.$statusClass.($class === '' ? '' : ' '.$class).'">'.self::p('status')->values[$eCourse['status']].'</span>';
 
 	}
 
@@ -239,7 +222,8 @@ class CourseUi {
 	 * Ce que la formation fait lire : ses leçons, écrites ou non, et leur durée quand elle est
 	 * estimée. Rien sans leçon. À des dates, les leçons sont les points abordés le jour même
 	 * (`getProgram()`), et la séance est déjà le nom d'un créneau d'une date (`DateSequence`) : le
-	 * compte dit donc des points au programme.
+	 * compte dit donc des points au programme, sans durée, celle de la formation étant celle de ses
+	 * journées.
 	 */
 	public static function getVolume(Course $eCourse): ?string {
 
@@ -254,7 +238,10 @@ class CourseUi {
 			Course::REMOTE, Course::ONSITE, Course::MIXED => p("{value} point au programme", "{value} points au programme", $eCourse['lessons'])
 		};
 
-		if($eCourse['minutes'] !== NULL) {
+		if(
+			$eCourse['minutes'] !== NULL and
+			$eCourse['type'] === Course::ONLINE
+		) {
 			$volume .= ' · '.self::getDuration($eCourse['minutes']);
 		}
 
@@ -277,7 +264,7 @@ class CourseUi {
 			Course::ONSITE => [['geo-alt-fill'], 'badge-greenhouse', s("Elle se tient à des dates, dans une salle.")],
 			Course::REMOTE => [['camera-video-fill'], 'badge-harvest', s("Elle se tient à des dates, à distance, par un lien de visio.")],
 			Course::MIXED => [['geo-alt-fill', 'camera-video-fill'], 'badge-info', s("Elle se tient à des dates, dans une salle et par un lien de visio.")],
-			Course::ONLINE => [['globe-europe-africa-fill'], 'badge-selling', s("Elle se lit à son rythme, leçon par leçon, sans date.")],
+			Course::ONLINE => [['globe-europe-africa-fill'], 'badge-selling', s("Chacun la suit à son rythme, leçon par leçon, sans date.")],
 		};
 
 	}
@@ -446,8 +433,11 @@ class CourseUi {
 	 * La place du compte à une date d'une formation datée (`$eDateEnrollment`, posée par
 	 * `ShareLib::fillProposed()`) se dit par son état et le jour de sa date, à la place de « Demande
 	 * envoyée », et à la place de la progression d'une formation sans leçon, qui ne dirait rien.
+	 *
+	 * Une formation que le compte encadre sans y avoir de place (`$supervised`, posé par
+	 * `ShareLib::fillProposed()`) le dit à la place de la progression, et mène à la fiche.
 	 */
-	public function getCard(Course $eCourse, bool $isLogged, bool $withGoals, string $annotation = '', Share $eShare = new Share(), int $position = 0, string $host = '', bool $blank = FALSE, bool $withAuthor = TRUE, bool $proposed = FALSE, bool $linked = TRUE, DateEnrollment $eDateEnrollment = new DateEnrollment()): string {
+	public function getCard(Course $eCourse, bool $isLogged, bool $withGoals, string $annotation = '', Share $eShare = new Share(), int $position = 0, string $host = '', bool $blank = FALSE, bool $withAuthor = TRUE, bool $proposed = FALSE, bool $linked = TRUE, DateEnrollment $eDateEnrollment = new DateEnrollment(), bool $supervised = FALSE): string {
 
 		$isAnnounced = (
 			$eShare->notEmpty() and
@@ -518,6 +508,8 @@ class CourseUi {
 				$h .= '<div class="util-deck-band util-deck-band-state">'.s("Retirée pour le moment").'</div>';
 			} else if($proposed) {
 				$h .= self::getProposedBand($eCourse, $eDateEnrollment);
+			} else if($supervised) {
+				$h .= '<div class="util-deck-band"><span>'.s("Vous encadrez").'</span></div>';
 			} else if(
 				$eDateEnrollment->notEmpty() and
 				$eCourse['lessons'] === 0
@@ -554,7 +546,7 @@ class CourseUi {
 		}
 
 		if($eCourse->isEnrollmentPauseShown()) {
-			return '<div class="util-deck-band util-deck-band-state">'.s("Fermé pour le moment").'</div>';
+			return '<div class="util-deck-band util-deck-band-state">'.s("Inscriptions fermées pour le moment").'</div>';
 		}
 
 		$label = (self::getEnrollCondition($eCourse) === NULL) ? s("S'inscrire") : s("Voir la formation");
@@ -572,7 +564,7 @@ class CourseUi {
 
 		[$label, $class] = DateEnrollmentUi::getMineTexts($eDateEnrollment['status']);
 
-		return '<div class="util-deck-band"><span><span class="badge '.$class.' badge-dot">'.$label.'</span> '.s("le {value}", \util\DateUi::textual($eDateEnrollment['date']['startAt'], \util\DateUi::DAY_MONTH)).'</span></div>';
+		return '<div class="util-deck-band"><span><span class="badge '.$class.' badge-dot">'.$label.'</span> '.s("pour le {value}", \util\DateUi::textual($eDateEnrollment['date']['startAt'], \util\DateUi::DAY_MONTH)).'</span></div>';
 
 	}
 
@@ -695,7 +687,8 @@ class CourseUi {
 		if($free) {
 			$figures .= \main\DesignUi::getDeckFigure(s("Prix"), self::getFreeLabel($e));
 		} else if($e->getPriceFunded() !== NULL) {
-			$figures .= \main\DesignUi::getDeckFigure(s("Public financé"), self::getAmount($e->getPriceFunded()));
+			[$amount, $reserve] = self::getFundedAmount($e);
+			$figures .= \main\DesignUi::getDeckFigure(s("Public financé"), $amount, ($reserve === '') ? [] : [$reserve]);
 		}
 
 		if(
@@ -718,15 +711,15 @@ class CourseUi {
 	}
 
 	/**
-	 * La ligne d'accès dans la tête de la fiche : la pile d'une date telle quelle
-	 * (`getPriceFigures()`), financeurs compris, et le paiement en dernier chiffre. Une formation
-	 * datée ne dit un prix que si toutes ses dates à venir disent ces mêmes chiffres, comme sur la
-	 * carte (décidé le 2026-11-20) : sinon chaque carte de date dit le sien.
+	 * La ligne d'accès dans la tête de la fiche : le prix sous chaque public, comment il se règle, puis
+	 * les conditions de financement. Une formation datée ne dit un prix que si toutes ses dates à venir
+	 * disent la même chose, comme sur la carte (décidé le 2026-11-20) : sinon chaque date dit le sien
+	 * (`isAccessUniform()`).
 	 *
-	 * Inscriptions en pause, le dernier chiffre le dit à la place du paiement, sur toute formation qui
+	 * Inscriptions en pause, un dernier chiffre le dit à la place du paiement, sur toute formation qui
 	 * s'y prête, tarifée ou non : la fiche n'a plus de geste pour s'inscrire, ni sur ses dates. Comme
 	 * sur une date, la pause ne se dit pas à qui a déjà sa ligne (`hasEnrollmentLine`, posé par la
-	 * page). Les dates ne se comparent alors que sur les chiffres du prix, les seuls que la tête montre.
+	 * page). Les dates ne se comparent alors que sur les prix, les seuls que la tête montre.
 	 *
 	 * Une formation soumise à abonnement le dit sous les chiffres, à tout lecteur : un prix ne dit pas
 	 * à qui il s'adresse. Elle le dit aussi sans chiffres, quand une formation
@@ -743,20 +736,56 @@ class CourseUi {
 		);
 
 		$say = $paused
-			? self::getPriceFigures(...)
-			: fn(Course|Date $e) => self::getPriceFigures($e).self::getPaymentFigure($eCourse, $e);
+			? fn(Course|Date $e): array => [self::getPriceFigures($e), self::getFundingConditions($e)]
+			: self::getAccessSaid($eCourse);
 
 		$e = self::getAccessSource($eCourse, $say);
 
-		$figures = ($e->empty() ? '' : $say($e)).($paused ? self::getPausedFigure() : '');
+		[$figures, $conditions] = $e->empty() ? ['', ''] : $say($e);
 
-		$h = ($figures === '') ? '' : '<div class="util-deck-figures">'.$figures.'</div>';
+		if($paused) {
+			$figures .= self::getPausedFigure();
+		}
+
+		$h = ($figures === '') ? '' : '<div class="util-deck-figures learning-fiche-prices">'.$figures.'</div>';
 
 		if($eCourse->hasSubscriptionCheck()) {
 			$h .= '<p class="util-annotation">'.self::getReservedText($eCourse).'</p>';
 		}
 
+		$h .= $conditions;
+
 		return $h;
+
+	}
+
+	/**
+	 * La tête de la fiche dit le prix, le paiement et les conditions de toutes les dates à venir, que
+	 * chacune n'a alors pas à redire.
+	 */
+	public static function isAccessUniform(Course $eCourse): bool {
+		return self::getAccessSource($eCourse, self::getAccessSaid($eCourse))->notEmpty();
+	}
+
+	/** Les chiffres et les conditions que la tête de la fiche dit d'une formation en ligne ou d'une date. */
+	private static function getAccessSaid(Course $eCourse): \Closure {
+		return fn(Course|Date $e): array => [self::getAccessFigures($eCourse, $e), self::getFundingConditions($e)];
+	}
+
+	/**
+	 * Les conditions de financement d'une date, celles de la date ou à défaut de sa formation. Une
+	 * formation en ligne les dit dans son détail (`getDetails()`).
+	 */
+	public static function getFundingConditions(Course|Date $e): string {
+
+		if(
+			$e instanceof Course or
+			$e->getFundingNote() === NULL
+		) {
+			return '';
+		}
+
+		return '<p class="util-annotation">'.encode($e->getFundingNote()).'</p>';
 
 	}
 
@@ -768,7 +797,7 @@ class CourseUi {
 	public static function getReservedText(Course $eCourse): string {
 
 		return match($eCourse->getSubscriptionCheck()) {
-			Course::HAS_SUBSCRIPTION_MANAGEMENT => s("Réservée aux structures qui ont un abonnement."),
+			Course::HAS_SUBSCRIPTION_MANAGEMENT => s("Réservée aux structures qui ont un abonnement Gestion ou Pilotage."),
 			Course::HAS_SUBSCRIPTION => s("Réservée aux structures qui ont un abonnement Pilotage.")
 		};
 
@@ -796,19 +825,10 @@ class CourseUi {
 	}
 
 	/**
-	 * La pause des inscriptions en chiffre, dans la tête de la fiche et sur une date
-	 * (`DateUi::getPublicFigures()`).
+	 * La pause des inscriptions en chiffre, dans la tête de la fiche.
 	 */
 	public static function getPausedFigure(): string {
-		return \main\DesignUi::getDeckFigure(s("Inscription"), s("Fermé pour le moment"));
-	}
-
-	/**
-	 * La clôture des inscriptions d'une date en chiffre, à la place de la pause
-	 * (`DateUi::getPublicFigures()`).
-	 */
-	public static function getEndedFigure(): string {
-		return \main\DesignUi::getDeckFigure(s("Inscriptions"), s("Closes"));
+		return \main\DesignUi::getDeckFigure(s("Inscription"), s("Fermée pour le moment"));
 	}
 
 	/**
@@ -827,8 +847,9 @@ class CourseUi {
 
 	/**
 	 * L'instant où la prochaine date ferme ses inscriptions sous un délai
-	 * (`Date::getEnrollmentLastInstant()`), au passé quand ce délai la ferme déjà
-	 * (`Date::isEnrollmentEnded()`). Une date à venir n'est pas finie, donc l'instant d'une date qui
+	 * (`Date::getEnrollmentLastInstant()`), au passé quand ce délai la ferme déjà. Le jour se compare ici
+	 * et non par `Date::isEnrollmentEnded()`, sans effet quand l'organisme tient les inscriptions : le
+	 * formulaire dit aussi ce que donnerait le retour sur Ouvretaferme. Une date à venir n'est pas finie, donc l'instant d'une date qui
 	 * ferme à sa fin n'est jamais dépassé. L'instant est en gras : c'est la valeur que l'aide du champ
 	 * donne avant sa règle.
 	 */
@@ -845,7 +866,7 @@ class CourseUi {
 			]).'</b>'
 		];
 
-		if($eDate->isEnrollmentEnded($days)) {
+		if(\Clock::date() > $eDate->getEnrollmentLastDay($days)) {
 			return s("Pour la date du {date}, les inscriptions ont fermé le {instant}.", $values);
 		} else {
 			return s("Pour la date du {date}, les inscriptions ferment le {instant}.", $values);
@@ -854,15 +875,41 @@ class CourseUi {
 	}
 
 	/**
-	 * Les montants et les financeurs en chiffres, sous leurs intitulés : la pile d'une date
-	 * (`DateUi::getPublicFigures()`) et la tête de la fiche.
+	 * Les montants en chiffres, sous l'intitulé de leur public, chacun avec sa condition : ses
+	 * financeurs sous le prix du public financé, et sous l'autre prix la façon de le régler (`$payment`).
+	 * Un montant seul n'a pas d'autre public, il s'intitule « Prix ». Seules les valeurs saisies
+	 * s'affichent, et le prix d'une formation que personne ne paie seul (`getFreeLabel()`).
 	 */
-	public static function getPriceFigures(Course|Date $e): string {
+	public static function getPriceFigures(Course|Date $e, ?string $payment = NULL): string {
+
+		if($e->isFree()) {
+			return \main\DesignUi::getDeckFigure(s("Prix"), self::getFreeLabel($e));
+		}
+
+		$priceFunded = $e->getPriceFunded();
+		$price = $e->getPrice();
+		$funding = ($e->getFunding() === NULL) ? [] : self::getFundingLabels($e->getFunding());
+		$payments = ($payment === NULL) ? [] : [$payment];
 
 		$h = '';
 
-		foreach(self::getPriceRows($e) as $label => $value) {
-			$h .= \main\DesignUi::getDeckFigure($label, $value);
+		if($priceFunded !== NULL) {
+
+			$annotations = ($funding === []) ? [] : [s("Par {value}, sous réserve d'éligibilité", implode(s(" ou "), $funding))];
+
+			$h .= \main\DesignUi::getDeckFigure(s("Public financé"), self::getFundedAmount($e)[0], ($price === NULL) ? array_merge($annotations, $payments) : $annotations);
+
+		}
+
+		if($price !== NULL) {
+			$h .= \main\DesignUi::getDeckFigure(($priceFunded === NULL) ? s("Prix") : s("Autre public"), self::getAmount($price), $payments);
+		}
+
+		if(
+			$priceFunded === NULL and
+			$funding !== []
+		) {
+			$h .= \main\DesignUi::getDeckFigure(s("Finançable par"), implode(', ', $funding));
 		}
 
 		return $h;
@@ -870,25 +917,75 @@ class CourseUi {
 	}
 
 	/**
-	 * Comment le stagiaire paie, en chiffre, sur la carte, dans la tête de la fiche et sur chaque date
-	 * de la fiche (`DateUi::getPublicFigures()`) : en ligne, en direct avec l'organisme, ou sur le site
-	 * de l'organisme quand l'inscription s'y fait. Rien hors catalogue public, ni quand chaque montant
-	 * affiché est gratuit : « Gratuit » suivi d'un mode de paiement se contredirait. Le paiement en
-	 * ligne n'encaisse que « Autre public » (`learning.yml`), le public financé réglant toujours avec
-	 * l'organisme : avec deux montants, le chiffre le dit.
+	 * Le prix et comment il se règle, dans la tête de la fiche et sur chaque date quand elles n'ont pas
+	 * toutes le même. Sans montant à annoter, ou quand l'inscription se fait sur le site de l'organisme,
+	 * le paiement garde son chiffre.
 	 */
-	public static function getPaymentFigure(Course $eCourse, Course|Date $e): string {
+	public static function getAccessFigures(Course $eCourse, Course|Date $e): string {
+
+		if(
+			$eCourse->isExternal() or
+			(
+				$e->getPriceFunded() === NULL and
+				$e->getPrice() === NULL
+			)
+		) {
+			return self::getPriceFigures($e).self::getPaymentFigure($eCourse, $e);
+		}
+
+		return self::getPriceFigures($e, self::getPaymentNote($eCourse, $e));
+
+	}
+
+	/**
+	 * Un paiement se dit : rien hors catalogue public, ni quand chaque montant affiché est gratuit,
+	 * « Gratuit » suivi d'un mode de paiement se contredirait.
+	 */
+	private static function hasPayment(Course|Date $e): bool {
 
 		if($e['offer'] === $e::NONE) {
-			return '';
+			return FALSE;
 		}
 
 		$amounts = array_filter([$e->getPriceFunded(), $e->getPrice()], fn(?float $amount) => $amount !== NULL);
 
+		return (
+			$amounts === [] or
+			array_filter($amounts, fn(float $amount) => $amount !== 0.0) !== []
+		);
+
+	}
+
+	/**
+	 * Comment se règle le prix sans financement, à lire sous ce prix, en ligne ou avec l'organisme :
+	 * le paiement en ligne n'encaisse que lui (`learning.yml`). `NULL` quand rien n'est à régler
+	 * (`hasPayment()`), ou que l'inscription se fait sur le site de l'organisme.
+	 */
+	public static function getPaymentNote(Course $eCourse, Course|Date $e): ?string {
+
 		if(
-			$amounts !== [] and
-			array_filter($amounts, fn(float $amount) => $amount !== 0.0) === []
+			self::hasPayment($e) === FALSE or
+			$eCourse->isExternal()
 		) {
+			return NULL;
+		}
+
+		return self::isPaidOnline($eCourse, $e)
+			? s("Réglé en ligne à l'inscription")
+			: s("Réglé directement à l'organisme {value}", encode(\structure\Community::getLearningOrganization($eCourse['community'])));
+
+	}
+
+	/**
+	 * Comment le stagiaire paie, en chiffre, sur la carte du catalogue, et dans la tête de la fiche là où
+	 * aucun montant ne porte la réponse (`getAccessFigures()`) : en ligne, en direct avec l'organisme, ou
+	 * sur le site de l'organisme quand l'inscription s'y fait. Le paiement en ligne n'encaisse que
+	 * « Autre public » (`learning.yml`), le public financé réglant toujours avec l'organisme : avec deux
+	 * montants, le chiffre le dit.
+	 */
+	public static function getPaymentFigure(Course $eCourse, Course|Date $e): string {
+
+		if(self::hasPayment($e) === FALSE) {
 			return '';
 		}
 
@@ -923,7 +1020,7 @@ class CourseUi {
 	}
 
 	/**
-	 * « 42,00 € pour le public financé · 210,00 € pour les autres publics », dans les e-mails. Un
+	 * « 42,00 € pour le public financé · 210,00 € pour les autres publics », les prix en une ligne. Un
 	 * montant seul garde son libellé, et 0 s'écrit « Gratuit », ou « Inclus dans l'abonnement » sur
 	 * une formation soumise à abonnement (`getFreeLabel()`).
 	 */
@@ -948,9 +1045,8 @@ class CourseUi {
 	}
 
 	/**
-	 * Les lignes du prix, sous leur libellé, sur une pile de date comme dans le détail d'une
-	 * formation en ligne. Seules les valeurs saisies s'affichent, et le prix d'une formation que
-	 * personne ne paie seul (`getFreeLabel()`).
+	 * Les lignes du prix, sous leur libellé, dans le détail d'une formation en ligne. Seules les valeurs
+	 * saisies s'affichent, et le prix d'une formation que personne ne paie seul (`getFreeLabel()`).
 	 *
 	 * @return array<string, string>
 	 */
@@ -963,7 +1059,8 @@ class CourseUi {
 		$rows = [];
 
 		if($e->getPriceFunded() !== NULL) {
-			$rows[s("Public financé")] = self::getAmount($e->getPriceFunded());
+			[$amount, $reserve] = self::getFundedAmount($e);
+			$rows[s("Public financé")] = $amount.(($reserve === '') ? '' : ' <span class="util-annotation">'.$reserve.'</span>');
 		}
 
 		if($e->getPrice() !== NULL) {
@@ -978,16 +1075,57 @@ class CourseUi {
 
 	}
 
+	/**
+	 * Le prix du public financé. À 0 € avec un financeur nommé, « Gratuit » se lirait comme gratuit pour
+	 * tous, alors que la prise en charge dépend de l'éligibilité de la personne : le montant se dit
+	 * « Financé », et sa réserve suit en annotation (décidé le 2026-12-13).
+	 *
+	 * @return array{string, string} le montant et sa réserve, vide sans réserve
+	 */
+	public static function getFundedAmount(Course|Date $e): array {
+
+		if(
+			$e->getPriceFunded() === 0.0 and
+			$e->getFunding() !== NULL
+		) {
+			return [s("Financé"), s("Sous réserve d'éligibilité")];
+		}
+
+		return [self::getAmount($e->getPriceFunded()), ''];
+
+	}
+
 	public static function getAmount(float $value): string {
 		return ($value === 0.0) ? s("Gratuit") : \util\TextUi::money($value);
 	}
 
 	/**
-	 * Le prix choisi par une inscription (`DateEnrollment::getPriceChosen()`), à 0 sous le libellé
-	 * d'une date que personne ne paie (`getFreeLabel()`).
+	 * Le prix choisi par une inscription (`DateEnrollment::getPriceChosen()`) et sa réserve. Celui du
+	 * public financé se dit comme sur la date (`getFundedAmount()`) : la réponse de la personne ne
+	 * prouve pas son éligibilité. À 0 pour tous, il prend le libellé d'une date que personne ne paie
+	 * (`getFreeLabel()`).
+	 *
+	 * @return array{string, string} le montant et sa réserve, vide sans réserve
 	 */
-	public static function getChosenAmount(Date $eDate, float $value): string {
-		return ($value === 0.0) ? self::getFreeLabel($eDate) : \util\TextUi::money($value);
+	public static function getChosenAmount(DateEnrollment $eDateEnrollment, float $value): array {
+
+		$eDate = $eDateEnrollment['date'];
+
+		if($value !== 0.0) {
+			return [\util\TextUi::money($value), ''];
+		}
+
+		if(
+			$eDateEnrollment['vivea'] === DateEnrollment::FARMER and
+			$eDateEnrollment['priceCustom'] === FALSE and
+			$eDate->getPriceFunded() === 0.0 and
+			$eDate->isFree() === FALSE
+		) {
+			return self::getFundedAmount($eDate);
+		}
+
+		return [self::getFreeLabel($eDate), ''];
+
 	}
 
 	/**
@@ -1032,7 +1170,7 @@ class CourseUi {
 
 		return [
 			Course::HAS_ACCOUNTING => s("Comptabilité activée"),
-			Course::ACCOUNTANT => s("Rôle administrateur ou Comptable de la personne qui s'inscrit"),
+			Course::ACCOUNTANT => s("Rôle administrateur ou comptable de la personne qui s'inscrit"),
 			Course::HAS_FINANCIAL_YEAR => s("Un exercice ouvert"),
 			Course::NO_OPERATION => s("Aucune écriture sur l'exercice"),
 			Course::HAS_CASHFLOW => s("Des opérations bancaires importées"),
@@ -1069,7 +1207,7 @@ class CourseUi {
 	 * structures (décidé le 2026-11-01).
 	 */
 	public static function getChecksRefusal(Course $eCourse): string {
-		return s("Vous ne pouvez pas vous inscrire car vous ne remplissez pas les critères d'éligibilité à cette formation. Pour pouvoir y participer, il faut avoir rempli ces critères : {value}.", self::getChecksConditions($eCourse['checks']));
+		return s("Vous ne remplissez pas les critères de cette formation. Pour vous inscrire, il faut {value}.", self::getChecksConditions($eCourse['checks']));
 	}
 
 	/**
@@ -1077,7 +1215,7 @@ class CourseUi {
 	 * restant proposées sous « Au nom de ».
 	 */
 	public static function getChecksRefusalPartial(Course $eCourse): string {
-		return s("Certaines de vos structures ne s'affichent pas car elles ne remplissent pas tous les critères d'éligibilité à cette formation : {value}.", self::getChecksConditions($eCourse['checks']));
+		return s("Certaines de vos structures ne sont pas proposées, car elles ne remplissent pas tous les critères de cette formation : {value}.", self::getChecksConditions($eCourse['checks']));
 	}
 
 	/**
@@ -1128,7 +1266,7 @@ class CourseUi {
 			Course::HAS_REGISTER => s("avoir ouvert un cahier de caisse"),
 			Course::HAS_VAT => s("être redevable de la TVA"),
 			Course::FULL_ACCOUNTING => s("tenir une comptabilité complète"),
-			Course::CLOSING_DUE => s("avoir passé la fin de son exercice ou l'avoir dans les deux mois"),
+			Course::CLOSING_DUE => s("avoir un exercice fini ou qui finit dans les deux mois"),
 		};
 
 	}
@@ -1231,10 +1369,10 @@ class CourseUi {
 		} else if($eCourseOrDate instanceof Date) {
 			// Sur non, le champ du prix est masqué : la raison dit de personnaliser la date
 			// (`LearningDate.changePriceCustom()` bascule la phrase avec le oui / non).
-			$priced = '<span data-price-custom="0" class="'.($eCourseOrDate['priceCustom'] ? 'hide' : '').'">'.s("Personnalisez la date pour fixer un prix supérieur à 0 au stagiaire qui paie lui-même.").'</span>';
-			$priced .= '<span data-price-custom="1" class="'.($eCourseOrDate['priceCustom'] ? '' : 'hide').'">'.s("Indiquez un prix supérieur à 0 pour le stagiaire qui paie lui-même.").'</span>';
+			$priced = '<span data-price-custom="0" class="'.($eCourseOrDate['priceCustom'] ? 'hide' : '').'">'.s("Personnalisez la date pour fixer un prix « Autre public » supérieur à 0.").'</span>';
+			$priced .= '<span data-price-custom="1" class="'.($eCourseOrDate['priceCustom'] ? '' : 'hide').'">'.s("Indiquez un prix « Autre public » supérieur à 0.").'</span>';
 		} else {
-			$priced = s("Il manque le prix « Autre public ». <link>Le renseigner</link>", ['link' => '<a href="/learning/course:updatePrice?id='.$eCourseOrDate['id'].'">']);
+			$priced = s("Il manque le « Prix pour un autre public ». <link>Le renseigner</link>", ['link' => '<a href="'.self::urlUpdateParameters($eCourseOrDate).'">']);
 		}
 
 		// Tous les manques s'affichent ensemble, chacun se réparant ailleurs. Seul celui du prix ferme
@@ -1320,7 +1458,7 @@ class CourseUi {
 	/**
 	 * Le menu de gauche de la fiche : le catalogue, puis le programme de la formation, les leçons
 	 * suivies cochées, les leçons vides « À venir », liées selon la règle du programme
-	 * (`Lesson::isLinked()`). Chaque module s'y nomme comme sur la fiche (`getChapterName()`).
+	 * (`getLessonUrl()`). Chaque module s'y nomme comme sur la fiche (`getChapterName()`).
 	 *
 	 * Le catalogue public ne s'ouvre qu'avec l'ouverture à tous, alors que la fiche d'une structure
 	 * listée se lit sans elle : `$hasCatalog` vient de la page, et son lien ne paraît qu'avec lui. La
@@ -1371,8 +1509,10 @@ class CourseUi {
 					$label .= ' '.LessonUi::getSoon();
 				}
 
-				if($eLesson->isLinked($eCourse)) {
-					$options .= \main\DesignUi::getFilterOption($label, ['href' => LessonUi::url($eLesson)]);
+				$url = self::getLessonUrl($eCourse, $eLesson, $isLogged);
+
+				if($url !== NULL) {
+					$options .= \main\DesignUi::getFilterOption($label, ['href' => $url]);
 				} else {
 					$options .= \main\DesignUi::getFilterOption($label, disabled: TRUE);
 				}
@@ -1411,7 +1551,7 @@ class CourseUi {
 				$h .= \Asset::icon('info-circle', ['class' => 'util-block-icon']);
 				$h .= '<div class="util-block-info-text">';
 					$h .= '<div class="util-block-info-title">'.s("Cette formation est un brouillon").'</div>';
-					$h .= '<div class="util-block-info-help">'.s("Seuls ses auteurs la voient, jusqu'à ce qu'elle soit publiée.").'</div>';
+					$h .= '<div class="util-block-info-help">'.s("Seuls ses auteurs et ses inscrits la voient tant que vous ne la publiez pas.").'</div>';
 				$h .= '</div>';
 			$h .= '</div>';
 
@@ -1464,7 +1604,7 @@ class CourseUi {
 
 		$h .= self::getFicheBand($eCourse, $eEnrollment);
 
-		$h .= new DateUi()->getFicheSection($cDate, $cDate->notEmpty() and $eCourse['canRunDates']);
+		$h .= $eCourse['withoutDate'] ? self::getFicheWithoutDate($eCourse) : new DateUi()->getFicheSection($cDate, $cDate->notEmpty() and $eCourse['canRunDates']);
 
 		// Un programme qui reste à écrire ne dit rien à qui lit la fiche, seulement à qui l'écrit.
 		if(
@@ -1472,9 +1612,15 @@ class CourseUi {
 			$eCourse->assertUpdate()
 		) {
 
-			$h .= \main\DesignUi::getTitle('h2', s("Programme"), class: 'mt-2');
+			$start = self::getProgramStart($eCourse, $isLogged);
 
-			$h .= $this->getProgram($eCourse, $cChapter, $cProgress, $eCourse['withEnroll'] === FALSE);
+			$h .= \main\DesignUi::getTitle('h2', s("Programme"), $start, 'mt-2');
+
+			if($start !== '') {
+				$h .= self::getVisitorAccess($eCourse);
+			}
+
+			$h .= $this->getProgram($eCourse, $cChapter, $cProgress, $eCourse['withEnroll'] === FALSE, $isLogged);
 
 		}
 
@@ -1524,26 +1670,78 @@ class CourseUi {
 	}
 
 	/**
-	 * Au visiteur, sous la ligne d'accès, la condition que pose le bouton de tête « Lire la première
-	 * leçon » (lot L4e) : sur une formation qui demande un compte, il mène à la connexion. La mention
-	 * suit ce bouton et non `open` seul, qu'une formation datée sans leçon, où le visiteur s'inscrit
-	 * sans compte, porte aussi.
+	 * Une formation à dates sans aucune date à venir : la fiche le dit et mène aux autres formations du
+	 * réseau, quand il a une page publique.
 	 */
-	protected static function getFicheAccount(Course $eCourse, bool $isLogged): string {
+	protected static function getFicheWithoutDate(Course $eCourse): string {
 
-		if(
-			self::hasVisitorStart($eCourse, $isLogged) === FALSE or
-			$eCourse['open']
-		) {
-			return '';
-		}
+		$h = \main\DesignUi::getTitle('h2', s("Dates"), class: 'mt-2');
 
-		return '<p class="util-annotation">'.self::getAccess($eCourse).'</p>';
+		$h .= '<div class="util-block">';
+
+			$h .= '<p>'.s("Aucune date n'est prévue.").'</p>';
+
+			if($eCourse['eCommunity']->notEmpty()) {
+				$h .= '<a href="'.DatePublicUi::urlList($eCourse['eCommunity']).'" class="btn btn-outline-primary">'.s("Voir les formations du réseau").'</a>';
+			}
+
+		$h .= '</div>';
+
+		return $h;
 
 	}
 
 	/**
-	 * Le visiteur a pour bouton de tête « Lire la première leçon » (`getStart()`).
+	 * Au visiteur d'une formation en ligne, sous la ligne d'accès, la condition que pose le bouton de
+	 * tête (`getStart()`). Celle d'une formation à dates suit le même geste, dans son programme.
+	 */
+	protected static function getFicheAccount(Course $eCourse, bool $isLogged): string {
+
+		if(
+			$eCourse->isDated() or
+			self::hasVisitorStart($eCourse, $isLogged) === FALSE
+		) {
+			return '';
+		}
+
+		return self::getVisitorAccess($eCourse);
+
+	}
+
+	/**
+	 * Ce que demande « Lire la première leçon » (lot L4e) : sur une formation qui demande un compte, il
+	 * mène à la connexion. La mention suit ce bouton et non `open` seul, qu'une formation datée sans
+	 * leçon, où le visiteur s'inscrit sans compte, porte aussi.
+	 */
+	private static function getVisitorAccess(Course $eCourse): string {
+		return $eCourse['open'] ? '' : '<p class="util-annotation">'.self::getAccess($eCourse).'</p>';
+	}
+
+	/**
+	 * Le geste du visiteur sur les leçons d'une formation à dates, à la suite du titre du programme :
+	 * celui de la fiche est l'inscription à une date.
+	 */
+	protected static function getProgramStart(Course $eCourse, bool $isLogged): string {
+
+		if(
+			$eCourse->isDated() === FALSE or
+			self::hasVisitorStart($eCourse, $isLogged) === FALSE or
+			self::hasVisitorLesson($eCourse) === FALSE
+		) {
+			return '';
+		}
+
+		return self::getVisitorStart($eCourse, 'btn btn-outline-primary');
+
+	}
+
+	private static function getVisitorStart(Course $eCourse, string $class): string {
+		return '<a href="'.self::getVisitorLessonUrl($eCourse, $eCourse['eLessonFirst'], FALSE).'" class="'.$class.'">'.s("Lire la première leçon").'</a>';
+	}
+
+	/**
+	 * Le visiteur peut lire la première leçon : le bouton de tête d'une formation en ligne
+	 * (`getStart()`), le geste du programme d'une formation à dates (`getProgramStart()`).
 	 */
 	protected static function hasVisitorStart(Course $eCourse, bool $isLogged): bool {
 
@@ -1551,6 +1749,57 @@ class CourseUi {
 			$isLogged === FALSE and
 			$eCourse['eLessonFirst']->notEmpty()
 		);
+
+	}
+
+	/**
+	 * Une leçon mène quelque part au visiteur, depuis le bouton de tête comme depuis le programme :
+	 * en lecture libre, ou tant qu'aucune pause ne ferme l'inscription que sa lecture demande.
+	 */
+	private static function hasVisitorLesson(Course $eCourse): bool {
+
+		return (
+			$eCourse['open'] or
+			$eCourse->isEnrollmentPauseShown() === FALSE
+		);
+
+	}
+
+	/**
+	 * L'adresse d'une leçon pour un visiteur. Sans lecture libre, elle demande un compte : le panneau
+	 * le crée sur place, quand la page qui crée le compte est ouverte. `$withOrigin` y ramène à cette
+	 * leçon, que le programme nomme, plutôt qu'au début de la formation.
+	 */
+	private static function getVisitorLessonUrl(Course $eCourse, Lesson $eLesson, bool $withOrigin): string {
+
+		if(
+			$eCourse['open'] or
+			$eCourse->acceptTutorial() or
+			$eCourse['withAccountCreate'] === FALSE
+		) {
+			return LessonUi::url($eLesson);
+		}
+
+		return '/learning/account:create?course='.$eCourse['id'].($withOrigin ? '&origin='.$eLesson['id'] : '');
+
+	}
+
+	/**
+	 * L'adresse d'une leçon dans le programme et le menu de la fiche, `NULL` quand elle ne mène nulle
+	 * part : vide pour qui ne peut pas la cocher (`Lesson::isLinked()`), ou fermée au visiteur. Au
+	 * visiteur, une leçon qui demande un compte ouvre celui qui le crée, comme le bouton de tête.
+	 */
+	private static function getLessonUrl(Course $eCourse, Lesson $eLesson, bool $isLogged): ?string {
+
+		if($eLesson->isLinked($eCourse) === FALSE) {
+			return NULL;
+		}
+
+		if($isLogged) {
+			return LessonUi::url($eLesson);
+		}
+
+		return self::hasVisitorLesson($eCourse) ? self::getVisitorLessonUrl($eCourse, $eLesson, TRUE) : NULL;
 
 	}
 
@@ -1723,6 +1972,10 @@ class CourseUi {
 				$eCourse['withEnroll'] === FALSE
 			) or
 			(
+				$isLogged === FALSE and
+				$eCourse->isDated()
+			) or
+			(
 				$isLogged and
 				(
 					(
@@ -1772,20 +2025,12 @@ class CourseUi {
 
 			} else if(self::hasVisitorStart($eCourse, $isLogged)) {
 
-				$h .= $external;
-
 				// Une pause montrée laisse sans geste une formation sans lecture libre : sa première leçon
 				// demande une inscription que la pause refuse, et la tête de la fiche dit la pause
 				// (`getFicheAccess()`). Une pause qui ne se montre pas ne coupe rien.
-				if($eCourse['open'] or $eCourse->isEnrollmentPauseShown() === FALSE) {
+				if(self::hasVisitorLesson($eCourse)) {
 
-					// Sans lecture libre, la première leçon demande un compte : le panneau le crée sur place,
-					// quand la page qui crée le compte est ouverte.
-					$url = ($eCourse['open'] or $eCourse['withAccountCreate'] === FALSE)
-						? LessonUi::url($eCourse['eLessonFirst'])
-						: '/learning/account:create?course='.$eCourse['id'];
-
-					$h .= '<a href="'.$url.'" class="btn '.($external === '' ? 'btn-primary' : 'btn-outline-primary').' btn-lg">'.s("Lire la première leçon").'</a>';
+					$h .= self::getVisitorStart($eCourse, 'btn btn-primary btn-lg');
 
 				}
 
@@ -1893,12 +2138,12 @@ class CourseUi {
 	 *
 	 * Les leçons ne s'ouvrent qu'à qui les lit : sans `$withLinks`, le programme les montre sans y
 	 * mener, pour que la fiche d'une formation où l'on s'inscrit d'abord n'envoie pas à un refus. Une
-	 * leçon vide ne mène nulle part, sauf pour qui peut la cocher (`Lesson::isLinked()`), et se lit
-	 * « À venir » en ligne seulement (`LessonUi::hasSoon()`).
+	 * leçon vide se lit « À venir » en ligne seulement (`LessonUi::hasSoon()`), et l'adresse de chaque
+	 * leçon suit `getLessonUrl()`.
 	 *
 	 * Chaque module porte l'ancre `module-{id}`, où mène le module lié d'une question de la FAQ.
 	 */
-	public function getProgram(Course $eCourse, \Collection $cChapter, \Collection $cProgress, bool $withLinks = TRUE): string {
+	public function getProgram(Course $eCourse, \Collection $cChapter, \Collection $cProgress, bool $withLinks = TRUE, bool $isLogged = TRUE): string {
 
 		$eCourse->expects(['quiz']);
 
@@ -1925,10 +2170,10 @@ class CourseUi {
 
 							[$class, $index, $prefix] = self::getLessonRowNumber($eCourse, $eLesson);
 
-							$linked = ($withLinks and $eLesson->isLinked($eCourse));
+							$url = $withLinks ? self::getLessonUrl($eCourse, $eLesson, $isLogged) : NULL;
 
-							$h .= $linked
-								? '<a href="'.LessonUi::url($eLesson).'" class="'.$class.'">'
+							$h .= ($url !== NULL)
+								? '<a href="'.$url.'" class="'.$class.'">'
 								: '<div class="'.$class.'">';
 								$h .= $index;
 								$h .= '<span class="util-deck-row-name">';
@@ -1943,12 +2188,12 @@ class CourseUi {
 								$h .= '</span>';
 								$h .= self::getLessonState($eCourse, $eLesson, $cProgress);
 								// Une leçon sans lien garde la place du chevron, pour que l'état de chaque ligne s'aligne sur le même bord droit
-								if($linked) {
+								if($url !== NULL) {
 									$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
 								} else if($withLinks) {
 									$h .= '<span class="util-deck-arrow not-visible">'.\Asset::icon('chevron-right').'</span>';
 								}
-							$h .= $linked ? '</a>' : '</div>';
+							$h .= ($url !== NULL) ? '</a>' : '</div>';
 
 						}
 
@@ -2259,16 +2504,9 @@ class CourseUi {
 	 */
 	public function getTeamList(\Collection $cThemeCourse, \Collection $cCourseUnclassified): string {
 
-		$h = \main\DesignUi::getActionBar(
-			'<h1>'.s("Formations").'</h1>',
-			'<div><a href="/learning/course:create" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Nouvelle formation").'</a></div>'
-		);
-
-		$h .= self::getAdminTabs('courses');
-
 		if($cThemeCourse->empty() and $cCourseUnclassified->empty()) {
 
-			return $h.\main\DesignUi::getBlockEmpty(
+			return \main\DesignUi::getBlockEmpty(
 				s("Aucune formation pour le moment"),
 				s("Une formation créée ici reste un brouillon jusqu'à ce que vous la publiiez au catalogue."),
 				'<a href="/learning/course:create" class="btn btn-primary">'.s("Créer une formation").'</a>'
@@ -2286,15 +2524,15 @@ class CourseUi {
 			$groups[] = [encode($eTheme['name']), $eTheme['cCourse']];
 		}
 
-		$h .= '<div class="util-table util-table-hover learning-table-courses">';
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up learning-table-courses admin-list">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div></div>';
-				$h .= '<div>'.s("Formation").'</div>';
-				$h .= '<div class="text-end hide-xs-down">'.s("Modules").'</div>';
-				$h .= '<div class="text-end hide-xs-down">'.s("Leçons").'</div>';
-				$h .= '<div class="text-end hide-xs-down">'.s("Durée").'</div>';
-				$h .= '<div class="text-end hide-xs-down">'.s("Lecteurs").'</div>';
+				$h .= '<div class="util-table-stack-table-only"></div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Formation").'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Modules").'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Leçons").'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Durée").'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Lecteurs").'</div>';
 				$h .= '<div>'.s("État").'</div>';
 				$h .= '<div></div>';
 			$h .= '</div>';
@@ -2305,20 +2543,29 @@ class CourseUi {
 
 				foreach($cCourseGroup as $eCourse) {
 
-					$h .= '<div class="util-table-row">';
-						$h .= '<div>'.self::getCoverPlay($eCourse).'</div>';
+					$h .= '<div class="util-table-row util-table-row-open">';
+						$h .= '<div class="util-table-stack-lead-cell">'.self::getCoverPlay($eCourse).'</div>';
 						$h .= '<div>';
-							$h .= '<a href="'.self::urlEdition($eCourse).'"><b>'.encode($eCourse['name']).'</b></a>';
+							$h .= '<div class="util-list-subject"><a href="'.self::urlEdition($eCourse).'" class="util-table-row-name">'.encode($eCourse['name']).'</a></div>';
 							if($eCourse['level']->notEmpty()) {
 								$h .= '<div class="util-annotation">'.encode($eCourse['level']['name']).'</div>';
 							}
 						$h .= '</div>';
-						$h .= '<div class="text-end hide-xs-down">'.$eCourse['chapters'].'</div>';
-						$h .= '<div class="text-end hide-xs-down">'.$eCourse['lessons'].'</div>';
-						$h .= '<div class="text-end hide-xs-down">'.self::getDuration($eCourse['minutes']).'</div>';
-						$h .= '<div class="text-end hide-xs-down">'.$eCourse['readers'].'</div>';
-						$h .= '<div>'.self::getStatus($eCourse).'</div>';
-						$h .= '<div>'.$this->getActions($eCourse).'</div>';
+						$h .= '<div class="text-end util-table-stack-table-only">'.$eCourse['chapters'].'</div>';
+						$h .= '<div class="text-end util-table-stack-table-only">'.$eCourse['lessons'].'</div>';
+						$h .= '<div class="text-end util-table-stack-table-only">'.self::getDuration($eCourse['minutes']).'</div>';
+						$h .= '<div class="text-end util-table-stack-table-only">'.$eCourse['readers'].'</div>';
+						$h .= '<div class="util-table-stack-action">'.self::getStatus($eCourse, 'badge-text-sm-down').'</div>';
+						$h .= \main\DesignUi::getListSwipe(
+							\main\DesignUi::getListSwipeAction('eye', s("Fiche"), 'secondary', 'href="'.self::url($eCourse).'"').
+							\main\DesignUi::getListSwipeAction('copy', s("Dupliquer"), 'success', 'href="'.self::urlDuplicate($eCourse).'"'),
+							'div'
+						);
+						// Au téléphone, le rang ouvre l'éditeur, dont le titre porte la même roue
+						$h .= '<div class="util-table-stack-action">';
+							$h .= '<div class="util-table-stack-table-only">'.$this->getActions($eCourse).'</div>';
+							$h .= '<a href="'.self::urlEdition($eCourse).'" class="util-table-stack-card-only">'.\Asset::icon('chevron-right').'</a>';
+						$h .= '</div>';
 					$h .= '</div>';
 
 				}
@@ -2327,40 +2574,34 @@ class CourseUi {
 
 		$h .= '</div>';
 
-		return $h;
+		return \main\AdminUi::getBlock($h);
 
 	}
 
+	/**
+	 * Les pages de l'entrée « Formations », en seconde rangée du bandeau de l'administration.
+	 */
 	public static function getAdminTabs(string $selected): string {
 
-		$tabs = [
+		return \main\AdminUi::getPages([
 			'courses' => ['/learning/admin/course', s("Formations de l'équipe")],
 			'themes' => ['/learning/admin/theme', s("Thématiques et niveaux")],
 			'supervisors' => [SupervisorUi::urlAdmin(), s("Encadrants")],
 			'catalog' => [CatalogUi::urlAdmin(), s("Catalogue public")],
 			'reviews' => [ReviewUi::urlAdmin(), s("Avis")],
-		];
-
-		$h = '<div class="tabs">';
-			$h .= '<div class="tabs-item">';
-				foreach($tabs as $key => [$url, $label]) {
-					$h .= '<a href="'.$url.'" class="tab-item'.($key === $selected ? ' selected' : '').'">'.$label.'</a>';
-				}
-			$h .= '</div>';
-		$h .= '</div>';
-
-		return $h;
+		], $selected);
 
 	}
 
 	/**
 	 * La roue d'une formation, la seule : les tableaux de l'équipe, d'un réseau et d'un groupe, et
 	 * l'éditeur, l'appellent tous, pour qu'une même formation montre partout le même menu (retour
-	 * du 29/09 sur trois menus qui divergeaient). « Voir la fiche » d'abord. Les panneaux qui
-	 * modifient la formation n'y sont plus (décidé le 2026-12-10) : sa présentation et sa fiche
-	 * technique s'ouvrent par le « Modifier » de leur bloc, dans l'onglet Fiche technique, et ses
-	 * paramètres section par section, dans l'onglet Organisation ou sous la fiche technique d'une
-	 * formation en ligne. L'éditeur s'ouvre par le nom, dans les listes comme au retour du titre. Les gestes qui portent sur la formation la
+	 * du 29/09 sur trois menus qui divergeaient). « Voir la fiche » d'abord, puis « Modifier les
+	 * paramètres » d'une formation de réseau (`updateParameters()`, décidé le 2026-12-28), où se
+	 * règlent l'inscription, le prix, la formation en ligne et le choix des questions du réseau, que
+	 * l'éditeur montre en lecture. La présentation et la fiche technique n'ont pas d'entrée : elles
+	 * s'ouvrent par le « Modifier » de leur bloc, dans l'onglet Fiche technique. L'éditeur s'ouvre par le
+	 * nom, dans les listes comme au retour du titre. Les gestes qui portent sur la formation la
 	 * nomment, comme les roues du dépôt. La dépublication ne paraît que sur une formation publiée.
 	 * Le suivi des stagiaires n'y est plus (décidé le 2026-12-11) : c'est l'onglet Stagiaires de
 	 * l'éditeur (`getEditionTrackTab()`). Dupliquer, qui crée une autre formation au lieu de régler celle-ci, a sa propre section
@@ -2374,6 +2615,9 @@ class CourseUi {
 		$eCourse->expects(['sheets', 'enrollmentsConfirmed', 'enrollmentsRequested', 'enrollmentsWaiting']);
 
 		$items = '<a href="'.self::url($eCourse).'" class="dropdown-item">'.s("Voir la fiche").'</a>';
+		if($eCourse->acceptUpdateParameters()) {
+			$items .= '<a href="'.self::urlUpdateParameters($eCourse).'" class="dropdown-item">'.s("Modifier les paramètres").'</a>';
+		}
 		if($eCourse['status'] === Course::PUBLISHED) {
 			$items .= '<a href="/learning/course:unpublish?id='.$eCourse['id'].'" class="dropdown-item">'.s("Dépublier la formation").'</a>';
 		}
@@ -2385,15 +2629,23 @@ class CourseUi {
 		// garde la formation : le geste se montre fermé, avec ce qui le ferme. Les comptes sont posés
 		// par la page (`DateSheetLib::fillCountByCourse()`, `DateEnrollmentLib::fillCountByCourse()`).
 		if($eCourse['sheets'] > 0) {
-			$items .= self::getDeleteClosed(p("{value} feuille signée sur ses dates. Dépubliez-la plutôt.", "{value} feuilles signées sur ses dates. Dépubliez-la plutôt.", $eCourse['sheets']));
+			$items .= self::getDeleteClosed($eCourse['status'] === Course::PUBLISHED ?
+				p("{value} feuille signée sur ses dates. Dépubliez-la plutôt.", "{value} feuilles signées sur ses dates. Dépubliez-la plutôt.", $eCourse['sheets']) :
+				p("{value} feuille signée sur ses dates.", "{value} feuilles signées sur ses dates.", $eCourse['sheets']));
 		} else if($eCourse->assertDelete()) {
 			$items .= '<a href="/learning/course:delete?id='.$eCourse['id'].'" class="dropdown-item">'.s("Supprimer la formation").'</a>';
 		} else if($eCourse['enrollmentsConfirmed'] > 0) {
-			$items .= self::getDeleteClosed(p("{value} inscription confirmée sur ses dates. Dépubliez-la plutôt.", "{value} inscriptions confirmées sur ses dates. Dépubliez-la plutôt.", $eCourse['enrollmentsConfirmed']));
+			$items .= self::getDeleteClosed($eCourse['status'] === Course::PUBLISHED ?
+				p("{value} inscription confirmée sur ses dates. Dépubliez-la plutôt.", "{value} inscriptions confirmées sur ses dates. Dépubliez-la plutôt.", $eCourse['enrollmentsConfirmed']) :
+				p("{value} inscription confirmée sur ses dates.", "{value} inscriptions confirmées sur ses dates.", $eCourse['enrollmentsConfirmed']));
 		}
 
 		return \main\DesignUi::getGear($items, encode($eCourse['name']));
 
+	}
+
+	public static function urlUpdateParameters(Course $eCourse): string {
+		return '/learning/course:updateParameters?id='.$eCourse['id'];
 	}
 
 	private static function getDeleteClosed(string $reason): string {
@@ -2463,7 +2715,7 @@ class CourseUi {
 			s("Supprimer la formation"),
 			encode($eCourse['name']),
 			$goes,
-			[s("Les autres formations du réseau ne changent pas.")],
+			[s("Les autres formations ne changent pas.")],
 			$note,
 			'',
 			fields: $fields
@@ -2633,8 +2885,9 @@ class CourseUi {
 					$h .= '<div>';
 						$marks = '<span class="learning-table-network-type">'.self::getDraftBadge($eCourse).self::getTypePicto($eCourse['type']).'</span>';
 						$h .= '<a href="'.self::urlEdition($eCourse).'" class="learning-table-network-name"><b>'.self::getNameWithMarks($eCourse, $marks).'</b></a>';
+						// Au téléphone, le rang ne garde de la diffusion que ce qui attend une réponse au catalogue.
 						if($eCourse['status'] === Course::PUBLISHED) {
-							$h .= '<div class="util-annotation hide-lg-up">'.$diffusion.'</div>';
+							$h .= '<div class="util-annotation hide-lg-up'.(CatalogUi::getBadge($eCourse) === '' ? ' util-table-stack-table-only' : '').'">'.$diffusion.'</div>';
 						}
 					$h .= '</div>';
 
@@ -2653,17 +2906,22 @@ class CourseUi {
 					}
 
 					if($withRequested) {
-						$h .= '<div class="text-end'.($eCourse['requested'] === 0 ? ' hide-sm-down' : '').'" data-label="'.s("À confirmer").'">';
+						$h .= '<div class="text-end'.($eCourse['requested'] === 0 ? ' hide-sm-down' : '').'">';
 							if($eCourse->isDated() or $eCourse['requested'] === 0) {
 								$h .= $eCourse['requested'];
 							} else {
 								$h .= self::getRequestedTrack($eCourse, (string)$eCourse['requested']);
 							}
+							$h .= '<span class="util-table-stack-card-only"> '.s("à confirmer").'</span>';
 						$h .= '</div>';
 					}
 					if($withOnline) {
 						$h .= '<div class="text-end hide-lg-down">'.($eCourse->isDated() ? '' : $eCourse['lessons']).'</div>';
-						$h .= '<div class="text-end'.(($eCourse->isDated() or $eCourse['readers'] === 0) ? ' hide-sm-down' : '').'" data-label="'.s("Lecteurs").'">'.($eCourse->isDated() ? '' : $eCourse['readers']).'</div>';
+						$h .= '<div class="text-end'.(($eCourse->isDated() or $eCourse['readers'] === 0) ? ' hide-sm-down' : '').'">';
+							if($eCourse->isDated() === FALSE) {
+								$h .= $eCourse['readers'].'<span class="util-table-stack-card-only"> '.p("lecteur", "lecteurs", $eCourse['readers']).'</span>';
+							}
+						$h .= '</div>';
 					}
 					// Le chevron du rang, sans jumeau : au bureau, le nom ouvre la même édition, et le CSS ne tire
 					// pas d'un lien de cellule celui qui couvre le rang (`util-table-row-open`).
@@ -2737,7 +2995,7 @@ class CourseUi {
 			$publics[] = s("Catalogue");
 		}
 
-		return '<a href="'.CatalogUi::urlCourse($eCourse).'">'.implode(' · ', $publics).'</a> '.CatalogUi::getBadge($eCourse);
+		return '<a href="'.CatalogUi::urlCourse($eCourse).'" class="util-table-stack-table-only">'.implode(' · ', $publics).'</a> '.CatalogUi::getBadge($eCourse);
 
 	}
 
@@ -2799,12 +3057,13 @@ class CourseUi {
 
 	/**
 	 * Les onglets de la bande des formations d'un réseau, chez l'équipe : toutes ses formations, ses
-	 * prochaines dates avec leur nombre, et les dernières inscriptions reçues. Chaque onglet est une
+	 * prochaines dates avec leur nombre, les dernières inscriptions reçues, et les diagnostics de
+	 * positionnement pour un réseau qui le propose (`$withDiagnostics`). Chaque onglet est une
 	 * page, que l'adresse retient. Toutes n'a pas de compteur : le filtre des types, juste dessous,
 	 * porte celui de chaque type. Un groupe qui n'est pas un réseau ne date pas ses formations, et
 	 * n'a pas d'onglets.
 	 */
-	public static function getCommunityTabs(\structure\Structure $eStructure, string $tab, int $datesUpcoming): string {
+	public static function getCommunityTabs(\structure\Structure $eStructure, string $tab, int $datesUpcoming, bool $withDiagnostics = FALSE): string {
 
 		if($eStructure->isNetwork() === FALSE) {
 			return '';
@@ -2815,6 +3074,10 @@ class CourseUi {
 		$h = $item('all', '/groupe/'.$eStructure['id'].'/formations', s("Toutes"));
 		$h .= $item('dates', DateUpcomingUi::url($eStructure), s("Dates").($datesUpcoming > 0 ? ' '.\main\DesignUi::getCounter($datesUpcoming) : ''));
 		$h .= $item('last', DateEnrollmentLastUi::url($eStructure), s("Dernières inscriptions"));
+
+		if($withDiagnostics) {
+			$h .= $item('diagnostics', DiagnosticUi::urlCommunity($eStructure), s("Diagnostics"));
+		}
 
 		return $h;
 
@@ -2947,20 +3210,20 @@ class CourseUi {
 	/**
 	 * La tête de l'éditeur, la même sous les deux gabarits : l'en-tête d'écran du socle, avec le
 	 * visuel de la formation en logo, ou l'aplat de sa thématique, comme dans les listes. Le
-	 * disque de retour précède le titre et ramène à la liste d'où la formation s'édite, celle du groupe
+	 * disque de retour précède le titre et ramène à la liste des formations, celle du groupe
 	 * ou celle de l'équipe (retour du 01/10, remarque 24). L'état ne passe pas par `state`
 	 * mais ouvre la ligne de contexte (avis ui du 30/09), qu'il partage avec la seule marque du type
 	 * (`getEditionContext()`) : les deux pastilles tiennent sur un rang quelle que soit la longueur du
 	 * titre, là où `state` les aurait séparées sur deux rangs. Le Bilan y pose sa période, à côté du
 	 * titre (`$season`), parce qu'elle gouverne tout l'écran (décision du 23/10).
 	 */
-	public function getEditionHead(Course $eCourse, string $season = '', string $origin = ''): string {
+	public function getEditionHead(Course $eCourse, string $season = ''): string {
 
 		return \main\DesignUi::getPageHeader(
 			encode($eCourse['name']),
 			context: $this->getEditionContext($eCourse),
 			logo: self::getCover($eCourse, 'learning-cover-md'),
-			back: self::urlList($eCourse, $origin),
+			back: self::urlList($eCourse),
 			create: $this->getEditionCreate($eCourse),
 			settings: $this->getActions($eCourse),
 			season: $season,
@@ -3257,7 +3520,7 @@ class CourseUi {
 	 * `getEditionLessons()`, `getEditionPresentation()`, `StaffUi::getEditionSection()` et
 	 * `CatalogUi::getCourse()`.
 	 */
-	public function getEditionTabs(Course $eCourse, \Collection $cChapter, \Collection $cDate = new \Collection(), \Collection $cStaff = new \Collection(), string $tab = '', bool $withDiffusion = FALSE, string $origin = ''): array {
+	public function getEditionTabs(Course $eCourse, \Collection $cChapter, \Collection $cDate = new \Collection(), \Collection $cStaff = new \Collection(), string $tab = '', bool $withDiffusion = FALSE): array {
 
 		$names = self::getEditionNames($eCourse, $withDiffusion);
 
@@ -3266,7 +3529,7 @@ class CourseUi {
 		}
 
 		$panel = match($tab) {
-			'dates' => new DateUi()->getEditionSection($eCourse, $cDate, $origin),
+			'dates' => new DateUi()->getEditionSection($eCourse, $cDate),
 			'organisation' => $this->getEditionExternal($eCourse).$this->getEditionPrice($eCourse).$this->getEditionCourseOnline($eCourse).($withDiffusion ? $this->getEditionDiffusion($eCourse) : '').$this->getEditionQuestions($eCourse),
 			'lessons' => $this->getEditionLessons($eCourse, $cChapter),
 			'details' => $this->getEditionPresentation($eCourse).$this->getEditionDetails($eCourse).$this->getEditionChecks($eCourse).($tab === self::getEditionEnrollmentTab($eCourse) ? $this->getEditionPrice($eCourse).$this->getEditionQuestions($eCourse) : ''),
@@ -3275,7 +3538,7 @@ class CourseUi {
 		};
 
 		return [
-			'items' => $this->getEditionItems($eCourse, $withDiffusion, $tab, $origin),
+			'items' => $this->getEditionItems($eCourse, $withDiffusion, $tab),
 			'panel' => '<div class="tab-panel selected">'.$panel.'</div>'
 		];
 
@@ -3293,15 +3556,14 @@ class CourseUi {
 	/**
 	 * La rangée des onglets, chacun un lien vers sa page, que la navigation pousse dans l'historique :
 	 * `Lime.Tab` ne touche pas à une rangée sans `data-tab`. `$selected` est l'onglet de la page,
-	 * `track` pour le suivi, `usage` pour le Bilan. Chaque onglet garde l'origine de l'éditeur (`ORIGINS`), qui ne paraît
-	 * pas sur le Bilan : une formation venue de Dates est à dates, et n'en a pas.
+	 * `track` pour le suivi, `usage` pour le Bilan.
 	 */
-	protected function getEditionItems(Course $eCourse, bool $withDiffusion, string $selected, string $origin = ''): string {
+	protected function getEditionItems(Course $eCourse, bool $withDiffusion, string $selected): string {
 
 		$items = '';
 
 		foreach($this->getEditionLabels($eCourse, $withDiffusion) as $name => $label) {
-			$items .= '<a href="'.self::urlEdition($eCourse).'?tab='.$name.($origin === '' ? '' : '&origin='.$origin).'" class="tab-item'.($name === $selected ? ' selected' : '').'">'.$label.'</a>';
+			$items .= '<a href="'.self::urlEdition($eCourse).'?tab='.$name.'" class="tab-item'.($name === $selected ? ' selected' : '').'">'.$label.'</a>';
 		}
 
 		$items .= $this->getEditionTrackTab($eCourse, $selected === 'track');
@@ -3477,7 +3739,7 @@ class CourseUi {
 	 */
 	protected function getEditionCourseOnline(Course $eCourse): string {
 
-		$h = \main\DesignUi::getTitle('h3', s("Formation en ligne"), '<div><a href="/learning/course:updateCourseOnline?id='.$eCourse['id'].'" class="btn btn-outline-primary">'.\Asset::icon('pencil').' '.s("Modifier").'</a></div>', 'mt-2');
+		$h = \main\DesignUi::getTitle('h3', s("Formation en ligne"), class: 'mt-2');
 
 		$eCourse->expects(['courseOnline']);
 
@@ -3493,7 +3755,7 @@ class CourseUi {
 			if($eCourse['courseOnline']['type'] === Course::ONLINE) {
 				$value = encode($eCourse['courseOnline']['name']).' '.self::getStatus($eCourse['courseOnline']);
 			} else {
-				$value = s("{value} n'est plus une formation en ligne et ne s'affiche plus.", encode($eCourse['courseOnline']['name']));
+				$value = s("{value} n'est plus une formation en ligne et n'est plus proposée aux stagiaires.", encode($eCourse['courseOnline']['name']));
 			}
 
 		}
@@ -3523,8 +3785,8 @@ class CourseUi {
 	/**
 	 * Où se font les nouvelles inscriptions (lot annuaire), en tête de l'onglet Organisation : sur
 	 * Ouvretaferme, ou sur le site de l'organisme suivi de la page de la formation (retour du 30/09,
-	 * point 1). Même forme que le détail, une table et « Modifier » à droite du titre. Le lien
-	 * ne suit que s'il y a une page : une formation fermée peut n'en avoir aucune, quand chacune de ses
+	 * point 1). La section se lit ici et se règle dans « Modifier les paramètres »,
+	 * comme les suivantes. Le lien ne suit que s'il y a une page : une formation fermée peut n'en avoir aucune, quand chacune de ses
 	 * dates à venir porte la sienne (`externalUrl.uncovered`). Sur Ouvretaferme, une seconde ligne dit
 	 * quand les inscriptions d'une date ferment ; le site de l'organisme tient ses propres délais
 	 * (`Date::isEnrollmentEnded()`).
@@ -3534,7 +3796,7 @@ class CourseUi {
 		$eCourse->expects(['externalOnly', 'externalUrl', 'enrollmentEndDays', 'eDateNext']);
 
 		// Elle ouvre l'onglet Organisation, sans marge haute (`getEditionTabs()`).
-		$h = \main\DesignUi::getTitle('h3', s("Inscription"), '<div><a href="/learning/course:updateExternal?id='.$eCourse['id'].'" class="btn btn-outline-primary">'.\Asset::icon('pencil').' '.s("Modifier").'</a></div>');
+		$h = \main\DesignUi::getTitle('h3', s("Inscription"));
 
 		$value = self::p('externalOnly')->values[$eCourse['externalOnly']];
 
@@ -3569,12 +3831,10 @@ class CourseUi {
 
 	/**
 	 * Le prix et le financement d'une formation de réseau, sous l'inscription dans l'onglet
-	 * Organisation d'une formation datée, après la fiche technique d'une formation en ligne : même
-	 * forme que ces deux sections, une table et « Modifier » à droite du titre. Comme la fiche
-	 * technique, l'éditeur dit ce qui reste à écrire. Les conditions ne s'y lisent que saisies : elles
+	 * Organisation d'une formation datée, après la fiche technique d'une formation en ligne. Comme la
+	 * fiche technique, l'éditeur dit ce qui reste à écrire. Les conditions ne s'y lisent que saisies : elles
 	 * précisent les financeurs, qui disent déjà « Non renseigné ». L'éditeur ne s'ouvre qu'à qui
-	 * écrit la formation, comme ses autres sections : seul le réseau se vérifie ici, la page de
-	 * `updatePrice` vérifiant le reste de `acceptUpdatePrice()`.
+	 * écrit la formation, comme ses autres sections : seul le réseau se vérifie ici.
 	 */
 	protected function getEditionPrice(Course $eCourse): string {
 
@@ -3582,9 +3842,9 @@ class CourseUi {
 			return '';
 		}
 
-		$eCourse->expects(['priceFunded', 'price', 'funding', 'fundingNote', 'checks']);
+		$eCourse->expects(['priceFunded', 'price', 'priceSubscribed', 'funding', 'fundingNote', 'checks']);
 
-		$h = \main\DesignUi::getTitle('h3', s("Prix et financement"), '<div><a href="/learning/course:updatePrice?id='.$eCourse['id'].'" class="btn btn-outline-primary">'.\Asset::icon('pencil').' '.s("Modifier").'</a></div>', 'mt-2');
+		$h = \main\DesignUi::getTitle('h3', s("Prix et financement"), class: 'mt-2');
 
 		$empty = '<span class="util-empty">'.s("Non renseigné").'</span>';
 
@@ -3594,8 +3854,7 @@ class CourseUi {
 			$rows[self::p('reserved')->label] = self::getReservedLabel($eCourse);
 		}
 
-		// Une formation que personne ne paie se dit gratuite d'une ligne, et le financement ne s'y
-		// demande pas : le panneau ne propose les financeurs que sur une formation payante. Soumise à
+		// Une formation que personne ne paie se dit gratuite d'une ligne. Soumise à
 		// abonnement, elle n'est pas gratuite pour qui n'en a pas : la ligne reprend la réponse du
 		// panneau.
 		if($eCourse->isSubscriptionIncluded()) {
@@ -3605,10 +3864,25 @@ class CourseUi {
 		} else {
 			$rows[self::p('priceFunded')->label] = ($eCourse['priceFunded'] === NULL) ? $empty : self::getAmount($eCourse['priceFunded']);
 			$rows[self::p('price')->label] = ($eCourse['price'] === NULL) ? $empty : self::getAmount($eCourse['price']);
+
+			if($eCourse['priceSubscribed'] !== NULL) {
+				$rows[s("Avec un abonnement")] = self::getAmount($eCourse['priceSubscribed']);
+			}
+
+		}
+
+		// Le formulaire masque le financement d'une formation que personne ne paie, et garde ce qui y
+		// était : la section le tait de même.
+		$isUnpaid = ($eCourse->isPaid() === FALSE);
+
+		if($isUnpaid === FALSE) {
 			$rows[s("Finançable par")] = ($eCourse['funding'] === NULL) ? $empty : implode(', ', self::getFundingLabels($eCourse['funding']));
 		}
 
-		if($eCourse['fundingNote'] !== NULL) {
+		if(
+			$isUnpaid === FALSE and
+			$eCourse['fundingNote'] !== NULL
+		) {
 			$rows[self::p('fundingNote')->label] = [encode($eCourse['fundingNote']), 'util-record-item-wide'];
 		}
 
@@ -3640,20 +3914,54 @@ class CourseUi {
 	}
 
 	/**
-	 * « Formation payante » oui / non en tête (choix 3 A du lot glacons-parcours) : les quatre champs
-	 * ne paraissent que sur oui, par `field-toggle` du socle, et sur non `Course::paid` les écrit
-	 * gratuits quoi qu'ils postent. Sous le paiement en ligne par le stagiaire, la question ne se pose
-	 * pas : « Autre public » est ce que le paiement encaisse, et il est exigé (`price.trainee`).
+	 * « Modifier les paramètres », ouvert par la roue de la formation : un bloc par section de l'éditeur,
+	 * dans la forme de « Modifier la date » (`DateUi::getPanel()`), et un seul « Enregistrer ». Chaque bloc
+	 * paraît sous la garde que `CourseLib::getPropertiesParameters()` tient à l'écriture, et les questions
+	 * seulement quand le réseau en a.
 	 *
-	 * L'inscription soumise à abonnement vient avant tout, en liste seule : un oui / non à non
-	 * masquerait par `field-toggle` les champs d'une formation payante. Sur oui, elle masque le prix
-	 * abonné (learning.css), que `Course::priceSubscribed` écrit alors vide.
+	 * La bascule d'un oui / non se lit sur son conteneur (`field-toggle-wrapper`, `component.css`) : chacun
+	 * a le sien, sans quoi un non fermerait les champs de l'autre bloc. Passer l'inscription sur le site de
+	 * l'organisme masque les questions (learning.css, `learning-course-questions`), qu'une telle formation
+	 * ne pose pas ; leurs cases s'envoient quand même et restent enregistrées.
+	 *
+	 * `novalidate` : le navigateur refuserait sans un mot une adresse mal formée ou un montant hors bornes
+	 * resté dans un champ masqué. `Course::build()` tient les mêmes bornes et dit son refus sous le champ.
 	 */
-	public function updatePrice(Course $eCourse, string $origin = ''): \Panel {
+	public function updateParameters(Course $eCourse, string $origin = ''): \Panel {
 
 		$form = new \util\FormUi();
+		$uiEnrollmentQuestion = new EnrollmentQuestionUi();
 
-		$h = $form->openAjax('/learning/course:doUpdatePrice', self::hasPriceToggle($eCourse) ? ['class' => 'field-toggle-wrapper'] : []);
+		// Le titre, les champs, si un oui / non en montre ou en masque, et la classe du bloc.
+		$blocks = [];
+
+		if($eCourse->acceptUpdateExternal()) {
+			$blocks[] = [s("Inscription"), $this->getExternalFields($form, $eCourse), TRUE, ''];
+		}
+
+		$blocks[] = [s("Prix et financement"), $this->getPriceFields($form, $eCourse), self::hasPriceToggle($eCourse), ''];
+
+		if($eCourse->acceptUpdateCourseOnline()) {
+			$blocks[] = [s("Formation en ligne"), $form->dynamicGroup($eCourse, 'courseOnline', function(\PropertyDescriber $d) {
+				$d->label = s("Prolongée par");
+			}), FALSE, ''];
+		}
+
+		if(
+			$eCourse->acceptUpdateEnrollmentQuestions() and
+			$eCourse['cEnrollmentQuestionCommunity']->notEmpty()
+		) {
+			$blocks[] = [s("Questions à l'inscription"), $uiEnrollmentQuestion->getCourseFields($form, $eCourse), FALSE, 'learning-course-questions'];
+		}
+
+		if(
+			$eCourse->acceptUpdateSurveyQuestions() and
+			$eCourse['cEnrollmentQuestionSurveyCommunity']->notEmpty()
+		) {
+			$blocks[] = [s("Questionnaire de satisfaction"), $uiEnrollmentQuestion->getCourseSurveyFields($form, $eCourse), FALSE, 'learning-course-questions'];
+		}
+
+		$h = $form->openAjax('/learning/course:doUpdateParameters', ['novalidate']);
 
 			$h .= $form->hidden('id', $eCourse);
 
@@ -3661,15 +3969,24 @@ class CourseUi {
 				$h .= $form->hidden('origin', $origin);
 			}
 
-			$h .= $this->getPriceFields($form, $eCourse);
+			foreach($blocks as $position => [$title, $fields, $toggle, $class]) {
+
+				// L'écart avec le bloc précédent se masque avec le bloc.
+				$h .= '<div'.($class === '' ? '' : ' class="'.$class.'"').'>';
+					$h .= ($position === 0) ? '' : '<br/>';
+					$h .= '<h3>'.$title.'</h3>';
+					$h .= '<div class="util-block'.($toggle ? ' field-toggle-wrapper' : '').'">'.$fields.'</div>';
+				$h .= '</div>';
+
+			}
 
 			$h .= $form->group(content: $form->submit(s("Enregistrer")));
 
 		$h .= $form->close();
 
 		return new \Panel(
-			id: 'panel-learning-course-price',
-			title: s("Prix et financement"),
+			id: 'panel-learning-course-update',
+			title: s("Modifier les paramètres"),
 			subTitle: self::getTypeBadge($eCourse, picto: TRUE).encode($eCourse['name']),
 			body: $h,
 			close: self::getOriginClose($origin)
@@ -3690,19 +4007,38 @@ class CourseUi {
 	}
 
 	/**
-	 * Les champs du prix, dans le formulaire du panneau, qui porte `field-toggle-wrapper` quand
-	 * `hasPriceToggle()` le demande : la bascule du socle se lit sur le premier oui / non de son
-	 * conteneur (`component.css`).
+	 * Les champs du prix, dans un bloc qui porte `field-toggle-wrapper` quand `hasPriceToggle()` le
+	 * demande : « Formation payante » oui / non en tête (choix 3 A du lot glacons-parcours), et les
+	 * quatre champs ne paraissent que sur oui, par `field-toggle` du socle ; passée à non, `Course::paid` les
+	 * écrit gratuits quoi qu'ils postent. Sous le paiement en ligne par le stagiaire, la question ne se
+	 * pose pas : « Prix pour un autre public » est ce que le paiement encaisse, et il est exigé (`price.trainee`).
+	 *
+	 * L'inscription soumise à abonnement vient avant tout, en liste seule : un oui / non à non
+	 * masquerait par `field-toggle` les champs d'une formation payante. Sur oui, elle masque le prix
+	 * abonné (learning.css), que `Course::priceSubscribed` écrit alors vide.
+	 *
+	 * Les deux montants se lisent « Prix pour… » dans ce formulaire seulement : ailleurs, le titre ou la
+	 * colonne qui les porte dit déjà que c'est un prix.
 	 */
 	protected function getPriceFields(\util\FormUi $form, Course $eCourse): string {
 
 		$eCourse->expects(['offer', 'paid', 'acceptPriceSubscribed', 'acceptSubscriptionCheck']);
 
+		$labels = [
+			'priceFunded' => function(\PropertyDescriber $d) {
+				$d->label = s("Prix pour le public financé");
+			},
+			'price' => function(\PropertyDescriber $d) {
+				$d->label = s("Prix pour un autre public");
+			},
+		];
+
 		$h = $eCourse['acceptSubscriptionCheck'] ? $form->dynamicGroup($eCourse, 'reserved') : '';
 
 		if(self::hasPriceToggle($eCourse) === FALSE) {
 
-			$h .= $form->dynamicGroups($eCourse, ['priceFunded', 'price*']);
+			$h .= $form->dynamicGroup($eCourse, 'priceFunded', $labels['priceFunded']);
+			$h .= $form->dynamicGroup($eCourse, 'price*', $labels['price']);
 
 			if($eCourse['acceptPriceSubscribed']) {
 				$h .= $form->dynamicGroup($eCourse, 'priceSubscribed');
@@ -3712,17 +4048,20 @@ class CourseUi {
 
 		} else {
 
-			$toggle = function(\PropertyDescriber $d) {
-				$d->group = ['class' => 'field-toggle'];
-			};
-
 			$h .= $form->dynamicGroup($eCourse, 'paid');
 
 			// Le prix abonné suit « Autre public », le prix qu'il remplace, et se masque avec lui sur une
 			// formation gratuite.
 			$properties = $eCourse['acceptPriceSubscribed'] ? ['priceFunded', 'price', 'priceSubscribed', 'funding', 'fundingNote'] : ['priceFunded', 'price', 'funding', 'fundingNote'];
 
-			$h .= $form->dynamicGroups($eCourse, $properties, array_fill_keys($properties, $toggle));
+			foreach($properties as $property) {
+				$h .= $form->dynamicGroup($eCourse, $property, function(\PropertyDescriber $d) use($labels, $property) {
+					$d->group = ['class' => 'field-toggle'];
+					if(array_key_exists($property, $labels)) {
+						$labels[$property]($d);
+					}
+				});
+			}
 
 		}
 
@@ -3732,10 +4071,9 @@ class CourseUi {
 
 	/**
 	 * Qui peut s'inscrire à une formation datée d'un réseau, sous la fiche technique : ce que
-	 * Ouvretaferme vérifie sur la structure. Même forme que les sections voisines, une table et
-	 * « Modifier » à droite du titre. Une section vide ne se montre qu'avec ce geste, qui la remplit
-	 * (décidé le 2026-11-06) : hors de `Course::acceptChecks()`, elle reste cachée. Les cases que la
-	 * personne coche elle-même sont des questions d'inscription, dans leur section.
+	 * Ouvretaferme vérifie sur la structure, avec « Modifier » à droite du titre. Une section vide
+	 * ne se montre qu'avec ce geste, qui la remplit (décidé le 2026-11-06) : hors de
+	 * `Course::acceptChecks()`, elle reste cachée. Les cases que la personne coche elle-même sont des questions d'inscription, dans leur section.
 	 */
 	protected function getEditionChecks(Course $eCourse): string {
 
@@ -3781,51 +4119,26 @@ class CourseUi {
 	}
 
 	/**
-	 * Le réglage de l'inscription, en une ligne oui / non à l'infinitif, « Envoyer les nouvelles
-	 * inscriptions sur le site de l'organisme » (retours du 01/10). La page de la
-	 * formation ne paraît que sur oui, par `field-toggle` du socle (`component.css`), sans script.
-	 * Masquée, elle est postée quand même : `externalUrl.unlinked` la met à NULL avant le contrôle du
-	 * schéma, et c'est ce NULL qui s'écrit. L'effacement que porte `CourseLib::update()` tient un
+	 * Les champs de l'inscription, dans un bloc `field-toggle-wrapper`. Où elle se fait est un oui / non
+	 * dont les deux réponses se nomment, le oui étant le site de l'organisme.
+	 *
+	 * La page de la formation ne paraît que sur oui, par `field-toggle` du socle (`component.css`), sans
+	 * script. Masquée, elle est postée quand même : `externalUrl.unlinked` la met à NULL avant le contrôle
+	 * du schéma, et c'est ce NULL qui s'écrit. L'effacement que porte `CourseLib::update()` tient un
 	 * autre chemin, le passage en ligne (`doUpdateStartType`), qui rouvre l'inscription sans
-	 * construire l'adresse. `novalidate` pour la même raison que `unlinked` : le navigateur
-	 * refuserait l'envoi sur une adresse mal formée restée dans le champ masqué, sans pouvoir montrer
-	 * où (`shop/ui/Start.u.php`). Le schéma juge l'adresse à sa place. La clôture des inscriptions
-	 * suit, une liste sans option vide : sur le site de l'organisme, elle reste en base sans effet,
-	 * pour un retour sur Ouvretaferme.
-	 */
-	public function updateExternal(Course $eCourse): \Panel {
-
-		$form = new \util\FormUi();
-
-		$h = $form->openAjax('/learning/course:doUpdateExternal', ['class' => 'field-toggle-wrapper', 'novalidate']);
-
-			$h .= $form->hidden('id', $eCourse);
-
-			$h .= $this->getExternalFields($form, $eCourse);
-
-			$h .= $form->group(content: $form->submit(s("Enregistrer")));
-
-		$h .= $form->close();
-
-		return new \Panel(
-			id: 'panel-learning-course-external',
-			title: s("Modifier l'inscription"),
-			body: $h
-		);
-
-	}
-
-	/**
-	 * Les champs de l'inscription, dans le formulaire `field-toggle-wrapper` et `novalidate` de
-	 * `updateExternal()`, pour les raisons qu'il donne.
+	 * construire l'adresse. La clôture des inscriptions suit, une liste sans option vide : sur le site
+	 * de l'organisme, elle reste en base sans effet, pour un retour sur Ouvretaferme.
 	 */
 	protected function getExternalFields(\util\FormUi $form, Course $eCourse): string {
 
 		$eCourse->expects(['externalOnly', 'externalUrl', 'externalUrlRequired', 'enrollmentEndDays']);
 
-		$h = $form->dynamicGroup($eCourse, 'externalOnly');
+		$h = $form->dynamicGroup($eCourse, 'externalOnly', function(\PropertyDescriber $d) {
+			$d->attributes = ['yes' => $d->values[TRUE], 'no' => $d->values[FALSE]];
+		});
 
 		$h .= $form->dynamicGroup($eCourse, $eCourse['externalUrlRequired'] ? 'externalUrl*' : 'externalUrl', function(\PropertyDescriber $d) {
+			$d->label = s("Page de la formation sur le site de l'organisme");
 			$d->group = ['class' => 'field-toggle'];
 		});
 
@@ -3835,26 +4148,6 @@ class CourseUi {
 		});
 
 		return $h;
-
-	}
-
-	public function updateCourseOnline(Course $eCourse): \Panel {
-
-		$form = new \util\FormUi();
-
-		$h = $form->openAjax('/learning/course:doUpdateCourseOnline');
-
-			$h .= $form->hidden('id', $eCourse);
-			$h .= $form->dynamicGroup($eCourse, 'courseOnline');
-			$h .= $form->group(content: $form->submit(s("Enregistrer")));
-
-		$h .= $form->close();
-
-		return new \Panel(
-			id: 'panel-learning-course-online',
-			title: s("Modifier la formation en ligne"),
-			body: $h
-		);
 
 	}
 
@@ -4079,7 +4372,7 @@ class CourseUi {
 	 * `CourseLib::getMissingForPublication()`. Avec `$linked`, chaque ligne mène où on le répare : le
 	 * classement dans le panneau de la formation, la première question d'un quiz dans l'écran de la
 	 * leçon, où la section du quiz l'appelle, la première leçon d'une formation en ligne dans le
-	 * panneau qui la crée, le prix dans le sien. Chaque panneau ramène à la liste (`ORIGIN_PUBLISH`) ;
+	 * panneau qui la crée, le prix dans « Modifier les paramètres ». Chaque panneau ramène à la liste (`ORIGIN_PUBLISH`) ;
 	 * l'écran de la leçon, une page entière où les questions s'ajoutent une à une, ne la quitte pas
 	 * sur un enregistrement et n'y ramène pas. Le panneau « Avant de publier » pose les liens, le
 	 * conseil du parcours de création reprend les mêmes phrases sans eux (`CourseStartUi::getTip()`),
@@ -4126,7 +4419,7 @@ class CourseUi {
 		}
 
 		if(in_array('price', $propertiesMissing)) {
-			$items[] = $item(s("Indiquer le prix, ou que la formation est gratuite"), fn() => '/learning/course:updatePrice?id='.$eCourse['id'].'&origin='.self::ORIGIN_PUBLISH);
+			$items[] = $item(s("Indiquer le prix, ou que la formation est gratuite"), fn() => self::urlUpdateParameters($eCourse).'&origin='.self::ORIGIN_PUBLISH);
 		}
 
 		return $items;
@@ -4190,12 +4483,18 @@ class CourseUi {
 		if($eCourse->isTeam()) {
 			$text = s("Une nouvelle formation en brouillon est créée, avec les modules, les leçons et les fichiers de celle-ci.");
 		} else {
-			$text = s("Une nouvelle formation en brouillon est créée dans le groupe, avec les modules, les leçons et les fichiers de celle-ci.");
+			$text = s("Une nouvelle formation en brouillon est créée dans {the}, avec les modules, les leçons et les fichiers de celle-ci.", ['the' => \structure\StructureUi::getText($eCourse['community'], 'the')]);
 		}
 
 		$text .= ' '.($eCourse->isNetwork()
 			? s("Elle ne suit pas les changements de l'original, et les membres la verront quand vous la publierez.")
 			: s("Elle ne suit pas les changements de l'original, et elle n'est partagée avec personne."));
+
+		if($eCourse->isNetwork()) {
+			$text .= ' '.($eCourse->isDated()
+				? s("Les dates, les prix et les financements ne sont pas copiés.")
+				: s("Le prix et les financements ne sont pas copiés."));
+		}
 
 		$h = '<p>'.$text.'</p>';
 
@@ -4214,7 +4513,8 @@ class CourseUi {
 		return new \Panel(
 			id: 'panel-learning-course-duplicate',
 			title: s("Dupliquer la formation ?"),
-			subTitle: self::getPublicationSubTitle($eCourse, $cChapter),
+			// Ce que la copie emporte : les dates d'une formation datée n'en sont pas.
+			subTitle: $eCourse->isDated() ? p("{value} leçon", "{value} leçons", $eCourse['lessons']) : self::getPublicationSubTitle($eCourse, $cChapter),
 			dialogOpen: $form->openAjax('/learning/course:doDuplicate', ['class' => 'panel-dialog']),
 			dialogClose: $form->close(),
 			body: $h
@@ -4237,7 +4537,7 @@ class CourseUi {
 	protected static function getPublishText(Course $eCourse): string {
 
 		if($eCourse->isTeam()) {
-			return s("La formation paraît au catalogue. Vous pourrez la dépublier à tout moment.");
+			return s("La formation parait au catalogue. Vous pourrez la dépublier à tout moment.");
 		}
 
 		$eCourse->expects(['shares']);
@@ -4252,22 +4552,22 @@ class CourseUi {
 			) {
 
 				if($eCourse['members'] === 0) {
-					return s("La formation a besoin d'une date à venir pour que chacun puisse s'inscrire depuis la page publique du réseau. Vous pourrez la dépublier à tout moment.");
+					return s("Ajoutez ensuite une date à venir pour que chacun puisse s'inscrire depuis la page publique du réseau. Vous pourrez dépublier la formation à tout moment.");
 				}
 
-				return s("La formation a besoin d'une date à venir pour que chacun puisse s'inscrire depuis la page publique du réseau. Les membres du réseau la verront sur leur accueil et dans Mes formations dès qu'une date sera à venir.");
+				return s("Ajoutez ensuite une date à venir pour que chacun puisse s'inscrire depuis la page publique du réseau. Les membres du réseau verront la formation dès qu'elle aura une date à venir.");
 
 			}
 
 			if($eCourse['members'] === 0) {
-				return s("Chacun pourra s'inscrire depuis la page publique du réseau. Vous pourrez la dépublier à tout moment.");
+				return s("Chacun pourra s'inscrire depuis la page publique du réseau. Vous pourrez dépublier la formation à tout moment.");
 			}
 
 			if($eCourse['shares'] > 0) {
-				return s("Les membres du réseau la verront de nouveau sur leur accueil et dans Mes formations, sans nouvel e-mail.");
+				return s("Les membres du réseau la verront de nouveau, sans nouvel e-mail.");
 			}
 
-			return s("Chacun pourra s'inscrire depuis la page publique du réseau. Les membres du réseau la verront sur leur accueil et dans Mes formations.");
+			return s("Chacun pourra s'inscrire depuis la page publique du réseau, et les membres du réseau verront la formation.");
 
 		}
 
@@ -4278,7 +4578,7 @@ class CourseUi {
 		$eCourse->expects(['sections']);
 
 		if($eCourse['sections'] === 0) {
-			return s("Le groupe n'a pas encore de promotion. La formation pourra être partagée dès que vous en aurez créé une, et dépubliée à tout moment.");
+			return s("Le groupe n'a pas encore de promotion. Vous pourrez partager la formation dès que vous en aurez créé une, et la dépublier à tout moment.");
 		}
 
 		return s("Les stagiaires la trouveront dès que vous l'aurez partagée avec leur promotion. Vous pourrez la dépublier à tout moment.");
@@ -4318,7 +4618,7 @@ class CourseUi {
 		if($eCourse->isTeam()) {
 			$text = s("La formation sort du catalogue. Les inscriptions et la progression déjà enregistrées sont conservées, et vous pouvez la republier à tout moment.");
 		} else {
-			$text = s("La formation sort de la vue des lecteurs du groupe. Les inscriptions et la progression déjà enregistrées sont conservées, et vous pouvez la republier à tout moment.");
+			$text = s("Les lecteurs du groupe ne la voient plus. Les inscriptions et la progression déjà enregistrées sont conservées, et vous pouvez la republier à tout moment.");
 		}
 
 		if($eCourse['readers'] > 0) {
@@ -4341,6 +4641,9 @@ class CourseUi {
 	 * « Ajouter un module » (`getEditionLessons()`). Le crayon d'un module ouvre son panneau, le
 	 * chevron d'une leçon son écran : leur suppression est au pied de leur panneau. Sur une formation
 	 * en ligne, chaque module porte aussi le panneau de son lien de partage (`ChapterUi::link()`).
+	 *
+	 * Un déplacement réécrit chaque `data-sort-number` dans l'ordre du document (`MainSort.renumber()`) :
+	 * un rang n'en porte qu'un, et il ne contient que son numéro.
 	 */
 	protected function getEditionProgram(Course $eCourse, \Collection $cChapter): string {
 
@@ -4348,7 +4651,7 @@ class CourseUi {
 
 			return \main\DesignUi::getBlockEmpty(
 				s("Aucun module pour le moment"),
-				s("Une formation se découpe en modules, et chaque module en leçons."),
+				s("Découpez la formation en modules, puis chaque module en leçons."),
 				'<a href="/learning/chapter:create?course='.$eCourse['id'].'" class="btn btn-primary">'.s("Ajouter un module").'</a>'
 			);
 
@@ -4360,7 +4663,6 @@ class CourseUi {
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th class="td-min-content"></th>';
-					$h .= '<th class="td-min-content"></th>';
 					$h .= '<th>'.s("Leçon").'</th>';
 					$h .= '<th class="hide-xs-down">'.s("Forme").'</th>';
 					$h .= '<th class="text-end td-min-content">'.s("Durée").'</th>';
@@ -4370,16 +4672,21 @@ class CourseUi {
 
 			foreach($cChapter as $eChapter) {
 
+				$details = array_filter([
+					s("Module {value}", '<span data-sort-number="chapter">'.$eChapter['number'].'</span>'),
+					$eChapter['minutes'] === NULL ? NULL : self::getDuration($eChapter['minutes']),
+					encode($eChapter['summary'])
+				]);
+
 				$h .= '<tbody data-sort-id="'.$eChapter['id'].'" '.\main\SortUi::getAttributes('/learning/lesson:doUpdatePositions').' data-sort-handle="tr[data-sort-id] .util-drag-handle" post-chapter="'.$eChapter['id'].'">';
 
 					$h .= '<tr class="tr-title">';
 						$h .= '<td class="td-min-content">'.\main\DesignUi::getDragHandle().'</td>';
-						$h .= '<td class="td-min-content text-end learning-program-number"><span class="hide-xxs-down">'.s("Module").' </span><span data-sort-number="chapter">'.$eChapter['number'].'</span></td>';
 						$h .= '<td colspan="4">';
 							$h .= '<div class="flex-justify-space-between flex-align-center learning-program-chapter-line">';
 								$h .= '<div>';
 									$h .= encode($eChapter['name']);
-									$h .= '<div class="util-annotation">'.implode(' · ', array_filter([encode($eChapter['summary']), $eChapter['minutes'] === NULL ? NULL : self::getDuration($eChapter['minutes'])])).'</div>';
+									$h .= '<div class="util-annotation">'.implode(' · ', $details).'</div>';
 								$h .= '</div>';
 								$h .= '<div class="learning-row-actions">';
 									$h .= '<a href="/learning/lesson:create?chapter='.$eChapter['id'].'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter une leçon").'</a>';
@@ -4397,11 +4704,10 @@ class CourseUi {
 						// L'ancre où « Enregistrer » ramène depuis l'écran de la leçon.
 						$h .= '<tr id="lesson-'.$eLesson['id'].'" data-sort-id="'.$eLesson['id'].'">';
 							$h .= '<td class="td-min-content">'.\main\DesignUi::getDragHandle().'</td>';
-							$h .= '<td class="td-min-content text-end learning-program-number" data-sort-number="lesson">'.$eLesson['number'].'</td>';
 							// L'état et la taille de la leçon sous son nom, comme le résumé sous celui du module : la
 							// colonne de la forme se masque sur téléphone, pas eux.
 							$h .= '<td>';
-								$h .= '<a href="'.LessonUi::urlEdition($eLesson).'">'.encode($eLesson['name']).'</a>';
+								$h .= '<a href="'.LessonUi::urlEdition($eLesson).'"><span data-sort-number="lesson">'.$eLesson['number'].'</span>. '.encode($eLesson['name']).'</a>';
 								if($eLesson['format'] === Lesson::EMPTY) {
 									$h .= '<div class="util-annotation">'.LessonUi::p('format')->values[Lesson::EMPTY].'</div>';
 								} else if($eLesson['steps'] > 0) {
@@ -4454,9 +4760,9 @@ class CourseUi {
 			'price' => s("Autre public"),
 			'priceSubscribed' => s("Prix avec un abonnement Gestion ou Pilotage"),
 			'funding' => s("Financements possibles"),
-			'checks' => s("Vérifié en direct par Ouvretaferme"),
-			'fundingNote' => s("Conditions"),
-			'externalOnly' => s("Envoyer les nouvelles inscriptions sur le site de l'organisme"),
+			'checks' => s("Critères vérifiés en direct par Ouvretaferme"),
+			'fundingNote' => s("Conditions de financement"),
+			'externalOnly' => s("Nouvelles inscriptions"),
 			'externalUrl' => s("Page de la formation"),
 			'enrollmentEndDays' => s("Clôture des inscriptions"),
 			'courseOnline' => s("Formation en ligne"),
@@ -4537,7 +4843,7 @@ class CourseUi {
 			case 'open' :
 				$d->field = 'radio';
 				$d->values = [
-					TRUE => s("Oui, la formation se lit sans être connecté"),
+					TRUE => s("Oui, même sans compte"),
 					FALSE => s("Non, réservé aux utilisateurs connectés"),
 				];
 				$d->required = TRUE;
@@ -4564,13 +4870,8 @@ class CourseUi {
 
 					$e->expects(['eDateNext']);
 
-					// Sans date à venir, aucun instant à dire. Chez l'organisme, le champ se masque sur oui
-					// (`getExternalFields()`), et l'instant dirait « ferment » même passé : une date d'une
-					// formation tenue par l'organisme n'est jamais close (`Date::isEnrollmentEnded()`).
-					if(
-						$e['eDateNext']->empty() or
-						$e->isExternal()
-					) {
+					// Sans date à venir, aucun instant à dire.
+					if($e['eDateNext']->empty()) {
 						return '';
 					}
 
@@ -4604,13 +4905,13 @@ class CourseUi {
 					return $values;
 
 				};
-				$d->placeholder = s("Aucune");
-				$d->after = \util\FormUi::info(s("Elle se lit sur la fiche, sur la page publique des dates et dans les e-mails d'inscription, une fois publiée."));
+				$d->placeholder = s("Ne pas lier de formation en ligne");
+				$d->after = \util\FormUi::info(s("Une formation en ligne en brouillon n'est pas montrée aux stagiaires."));
 				break;
 
 			case 'catalogReason' :
 				$d->field = 'textarea';
-				$d->after = \util\FormUi::info(s("Le réseau le lit dans l'onglet Diffusion de sa formation."));
+				$d->after = \util\FormUi::info(s("Le réseau lit ce motif."));
 				break;
 
 			case 'offer' :
@@ -4638,7 +4939,7 @@ class CourseUi {
 
 			case 'price' :
 				$d->unit = s("€");
-				$d->labelAfter = \util\FormUi::info(s("Ce que le paiement en ligne encaisse."));
+				$d->labelAfter = fn(Course $e) => self::isPaidOnline($e, $e) ? \util\FormUi::info(s("Ce que le paiement en ligne encaisse.")) : '';
 				break;
 
 			case 'funding' :
@@ -4652,7 +4953,7 @@ class CourseUi {
 
 			case 'priceSubscribed' :
 				$d->unit = s("€");
-				$d->labelAfter = \util\FormUi::info(s("Vide, une structure abonnée paie le prix «&nbsp;Autre public&nbsp;»."));
+				$d->labelAfter = \util\FormUi::info(s("Vide, une structure abonnée paie le «&nbsp;Prix pour un autre public&nbsp;»."));
 				break;
 
 			case 'checks' :

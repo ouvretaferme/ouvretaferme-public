@@ -287,6 +287,22 @@ class FileLib extends FileCrud {
 	}
 
 	/**
+	 * Retire du disque les fichiers d'un dépôt que la transaction n'a pas gardé, une fois celle-ci annulée : l'annulation
+	 * retire leur ligne `media` sans toucher au disque. Un fichier sans hash n'était pas encore envoyé.
+	 */
+	public static function deleteUnsaved(\Collection $cFile): void {
+
+		foreach($cFile as $eFile) {
+
+			if($eFile->offsetExists('hash')) {
+				new \media\ExternalFileLib()->deleteUnsaved($eFile['hash']);
+			}
+
+		}
+
+	}
+
+	/**
 	 * Passe en DELETED les médias `external-file` de plus de `ExternalSetting::CLEAN_DELAY` que plus
 	 * aucune ligne `externalFile` ne cite, et retire leur fichier du disque (M-5, M-6) : ceux des lignes
 	 * que `DocumentLib::cleanStructure()` vient d'effacer, ceux qu'un ménage interrompu a laissés (CL-95)

@@ -37,6 +37,17 @@ class TerminalLib {
 	 */
 	const CARD_VERDICTS = ['foreign', 'unpaid', 'taken', 'unreadable', 'waiting', 'successful'];
 
+	/**
+	 * Ce que les envois au TPE d'une vente disent d'un encaissement, du plus prudent au moins prudent : le prestataire
+	 * ne répond pas, il répond sans trancher, il a encaissé et le règlement est écrit, plus rien n'est à attendre du TPE.
+	 */
+	const VERDICT_UNREACHABLE = 'unreachable';
+	const VERDICT_UNCERTAIN = 'uncertain';
+	const VERDICT_PAID = 'paid';
+	const VERDICT_NOT_PAID = 'notPaid';
+
+	const VERDICTS = [self::VERDICT_UNREACHABLE, self::VERDICT_UNCERTAIN, self::VERDICT_PAID, self::VERDICT_NOT_PAID];
+
 	private static ?array $terminal = NULL;
 
 	/**
@@ -44,35 +55,7 @@ class TerminalLib {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$terminal ??= self::check(self::notify('getTerminal'));
-
-		return (self::$terminal === []) ? NULL : self::$terminal[0];
-
-	}
-
-	/**
-	 * Refuse deux prestataires et une classe qui n'implémente pas le contrat. Pure, pour être éprouvée
-	 * sur des déclarations construites par un test sans toucher au registre chargé.
-	 *
-	 * @return array<class-string<TerminalProviderLib>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one terminal provider can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, TerminalProviderLib::class) === FALSE) {
-			throw new \Exception('Terminal provider \''.$class.'\' does not extend TerminalProviderLib');
-		}
-
-		return [$class];
+		return array_first(self::$terminal ??= self::notifyProvider('getTerminal', TerminalProviderLib::class));
 
 	}
 
@@ -281,6 +264,41 @@ class TerminalLib {
 		if($provider !== NULL) {
 			$provider::synchronizeBySale($eSale);
 		}
+
+	}
+
+	/**
+	 * Parmi ces ventes d'une même structure, celles dont un envoi au TPE, le leur ou celui de leur facture, est encore à
+	 * juger : il attend, ou il est créé depuis `$since` sans qu'un règlement en réponde. Aucun appel au prestataire.
+	 *
+	 * @return int[]
+	 */
+	public static function getSalesToJudge(\Collection $cSale, string $since): array {
+
+		$provider = self::getProvider();
+
+		return ($provider === NULL) ? [] : $provider::getSalesToJudge($cSale, $since);
+
+	}
+
+	/**
+	 * Relit auprès du prestataire les envois à juger de la vente (`getSalesToJudge()`), écrit le règlement d'une carte
+	 * qu'il rend encaissée, et rend le plus prudent des `VERDICTS`. S'appelle hors transaction : chaque envoi peut
+	 * attendre le prestataire.
+	 *
+	 * `VERDICT_NOT_PAID` veut dire que plus rien n'est à attendre du TPE, et non que la vente est à payer : une vente
+	 * déjà réglée le rend aussi. L'appelant relit donc sous verrou ce qui reste dû avant de débiter.
+	 */
+	public static function getVerdictBySale(\selling\Sale $eSale, string $since): string {
+
+		$provider = self::getProviderReachable();
+
+		if($provider !== NULL) {
+			return $provider::getVerdictBySale($eSale, $since);
+		}
+
+		// Sur hier, la base porte les envois de la production, que rien ne peut relire
+		return (self::getSalesToJudge(new \Collection([$eSale]), $since) === []) ? self::VERDICT_NOT_PAID : self::VERDICT_UNREACHABLE;
 
 	}
 
@@ -738,6 +756,18 @@ class TerminalLib {
 		}
 
 		return $provider::createByCustomer($eCustomer, $amount, $description);
+
+	}
+
+	/**
+	 * Le prestataire qui a encaissé au TPE une recharge de la cagnotte de ce client, une valeur de `Link.partner` ; NULL
+	 * sans recharge, ou sans prestataire.
+	 */
+	public static function getWalletPartner(\selling\Customer $eCustomer): ?string {
+
+		$provider = self::getProvider();
+
+		return ($provider === NULL) ? NULL : $provider::getWalletPartner($eCustomer);
 
 	}
 

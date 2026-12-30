@@ -70,18 +70,36 @@ class AssociateLib extends AssociateCrud {
 
 	public static function create(Associate $e): void {
 
+		$e->expects(['financialYear']);
+
 		self::prepareLegal($e);
 
-		parent::create($e);
+		Associate::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::create($e);
+
+		Associate::model()->commit();
 
 	}
 
 	public static function update(Associate $e, array $properties): void {
 
+		$e->expects(['financialYear']);
+
 		$e['updatedAt'] = new \Sql('NOW()');
 		$e['updatedBy'] = \user\ConnectionLib::getOnline();
 
-		parent::update($e, array_merge($properties, self::prepareLegal($e), ['updatedAt', 'updatedBy']));
+		$properties = array_merge($properties, self::prepareLegal($e), ['updatedAt', 'updatedBy']);
+
+		Associate::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::update($e, $properties);
+
+		Associate::model()->commit();
 
 	}
 
@@ -110,7 +128,11 @@ class AssociateLib extends AssociateCrud {
 
 	public static function delete(Associate $e): void {
 
+		$e->expects(['financialYear']);
+
 		Associate::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
 
 			EntryLib::deleteByAssociate($e);
 
@@ -168,13 +190,12 @@ class AssociateLib extends AssociateCrud {
 		Associate::model()->beginTransaction();
 
 			// Deux ouvertures simultanées de la liasse repriraient deux fois : le verrou sur l'exercice les
-			// met en file, et la seconde trouve la marque posée par la première
-			\financialYear\FinancialYear::model()
-				->select(['id'])
-				->whereId($eFinancialYear)
-				->getForUpdate();
-
-			if(self::getCopied($eFinancialYear)->empty()) {
+			// met en file, et la seconde trouve la marque posée par la première. Une liasse déposée pendant
+			// l'attente ne reprend rien et ne pose pas la marque : revenue au brouillon, elle reprendra
+			if(
+				DepositLib::isDraftForUpdate($eFinancialYear) and
+				self::getCopied($eFinancialYear)->empty()
+			) {
 
 				$form = self::getTargetForm($eFinancialYear);
 				$copied = self::getCopiedCases($form);
@@ -246,7 +267,7 @@ class AssociateLib extends AssociateCrud {
 	private static function getTargetForm(\financialYear\FinancialYear $eFinancialYear): ?string {
 
 		$eFinancialYearTarget = \financialYear\FinancialYear::model()
-			->select(['taxSystem', 'accountingMode', 'incomeTax'])
+			->select(['taxSystem', 'accountingMode', 'incomeTax', 'plan', 'legalCategory'])
 			->whereId($eFinancialYear)
 			->get();
 

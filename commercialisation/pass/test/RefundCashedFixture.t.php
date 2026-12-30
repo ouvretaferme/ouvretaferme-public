@@ -15,8 +15,8 @@ abstract class RefundCashedFixtureTest extends PassFixtureTest {
 
 	protected array $sent = [];
 
-	// Le nombre d'encaissements enregistrés au-delà duquel la connexion expire, NULL pour une connexion qui tient
-	protected ?int $expireAfter = NULL;
+	// La connexion à la plateforme a expiré
+	protected bool $isExpired = FALSE;
 
 	// Ce que la base portait de remboursements sur les factures électroniques au premier envoi
 	protected ?int $refundsAtFirstSend = NULL;
@@ -26,11 +26,11 @@ abstract class RefundCashedFixtureTest extends PassFixtureTest {
 		parent::setUp();
 
 		$this->sent = [];
-		$this->expireAfter = NULL;
+		$this->isExpired = FALSE;
 		$this->refundsAtFirstSend = NULL;
 
 		$operations = array_fill_keys(\invoicing\PlatformLib::OPERATIONS, fn() => NULL);
-		$operations['getValidPartner'] = fn(): ?int => ($this->expireAfter === NULL or $this->countCashed() < $this->expireAfter) ? 1 : NULL;
+		$operations['getValidPartner'] = fn(): ?int => $this->isExpired ? NULL : 1;
 		$operations['isConnectedPartner'] = fn(int $partner): bool => TRUE;
 		$operations['sendEvent'] = function(int $partnerId, string $status, array $options): array {
 			$this->refundsAtFirstSend ??= \payment\Payment::model()->whereSource(\payment\Payment::INVOICING)->whereAmountIncludingVat('<', 0)->count();
@@ -97,9 +97,9 @@ abstract class RefundCashedFixtureTest extends PassFixtureTest {
 			'partner' => 1,
 			'direction' => \invoicing\Invoicing::OUT,
 			'processingRule' => \invoicing\InvoicingSetting::PROCESSING_RULE_B2B,
-			'profile' => \invoicing\Invoicing::FINAL,
+			'profile' => $eInvoice['profile'],
 			'number' => $eInvoice['number'],
-			'type' => 381,
+			'type' => (int)\invoicing\UblBuilderLib::getDocumentTypeCode($eInvoice->isCreditNote(), $eInvoice->isDeposit()),
 			'date' => $eInvoice['date'],
 			'status' => \invoicing\Invoicing::SYNCHRONIZED,
 			'seller' => new \thirdParty\ThirdParty(),
@@ -219,11 +219,6 @@ abstract class RefundCashedFixtureTest extends PassFixtureTest {
 
 		return [$ePass, \selling\InvoiceLib::getById($eInvoice['id']), $overpaid];
 
-	}
-
-	// Les encaissements enregistrés pour la plateforme, envoyés ou en attente
-	protected function countCashed(): int {
-		return \invoicing\OutgoingEvent::model()->whereStatusCode(\invoicing\InvoicingSetting::STATUS_CASHED)->count();
 	}
 
 	/**

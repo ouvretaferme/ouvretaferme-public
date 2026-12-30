@@ -218,21 +218,20 @@ class LoanUi {
 
 		return \main\DesignUi::getPageHeader(
 			$title,
-			back: self::urlList(),
-			settings: $this->getGear($eLoan)
+			back: self::urlList()
 		);
 
 	}
 
-	protected function getGear(Loan $eLoan): string {
+	/** Les gestes de la fiche, le courant en disque et les autres sous « Plus d'actions ». */
+	protected function getActions(Loan $eLoan): string {
 
-		if($eLoan->assertUpdate() === FALSE and $eLoan->assertDelete() === FALSE) {
-			return '';
-		}
-
+		$discs = '';
 		$items = '';
+		$danger = '';
+
 		if($eLoan->assertUpdate()) {
-			$items .= '<a href="'.\structure\StructureUi::urlConnected('/loan/:update').'&id='.$eLoan['id'].'" class="dropdown-item">'.s("Modifier").'</a>';
+			$discs .= \main\DesignUi::getDiscLink(s("Modifier"), 'pencil', ['href' => \structure\StructureUi::urlConnected('/loan/:update').'&id='.$eLoan['id']]);
 		}
 		if($eLoan->assertRealign()) {
 			$items .= '<a href="'.RealignmentUi::urlCreate($eLoan).'" class="dropdown-item">'.s("Recaler").'</a>';
@@ -242,19 +241,21 @@ class LoanUi {
 			$items .= '<a href="'.\structure\StructureUi::urlConnected('/loan/:settle').'&id='.$eLoan['id'].'" class="dropdown-item">'.s("Solder").'</a>';
 		}
 		if($eLoan->assertDelete()) {
-			$items .= '<div class="dropdown-divider"></div>';
-			$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/loan/:doDelete').'" post-id="'.$eLoan['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cet emprunt et son tableau d'amortissement ?").'">'.s("Supprimer").'</a>';
+			$danger = '<div class="dropdown-subtitle">'.s("Zone de danger").'</div>';
+			$danger .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/loan/:doDelete').'" post-id="'.$eLoan['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cet emprunt et son tableau d'amortissement ?").'">'.s("Supprimer").'</a>';
 		}
 
-		return \main\DesignUi::getGear($items, s("Emprunt"));
+		$discs .= \main\DesignUi::getDiscMore($items, $danger);
+
+		return $discs === '' ? '' : '<div class="util-record-actions util-discs">'.$discs.'</div>';
 
 	}
 
-	/** La fiche d'un emprunt : sa présentation, puis son tableau d'amortissement par année. */
+	/** La fiche d'un emprunt et ses gestes, puis son tableau d'amortissement par année. */
 	public function getRead(Loan $eLoan, bool $acceptAccount): string {
 
 		$h = '<div id="loan">';
-			$h .= $this->getPresentation($eLoan, $acceptAccount);
+			$h .= \main\DesignUi::getLayoutAside($this->getRecord($eLoan, $acceptAccount), $this->getActions($eLoan), 'md', optional: TRUE, attributes: ['class' => 'mb-2']);
 
 			if($eLoan->assertSign()) {
 				$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/loan/:doSign').'" post-id="'.$eLoan['id'].'" class="btn btn-primary btn-lg" data-confirm="'.s("Passer cet emprunt en signé ? Il comptera dans ce que vous devez.").'">'.s("Le contrat est signé").'</a>';
@@ -338,129 +339,120 @@ class LoanUi {
 
 	}
 
-	/** Le socle met la valeur en gras : seule la valeur principale le reste, son complément passe en util-presentation-detail. */
-	protected function getPresentation(Loan $eLoan, bool $acceptAccount): string {
+	protected function getRecord(Loan $eLoan, bool $acceptAccount): string {
 
-		$detail = fn(string $text) => '<span class="util-presentation-detail">'.$text.'</span>';
-		// Le différé détaille le nombre d'échéances au-dessus de lui : une ligne qui le précise, d'où sa taille réduite
-		$below = fn(string $text) => '<div class="util-presentation-detail font-sm">'.$text.'</div>';
+		$h = '';
 
-		$h = '<div class="util-block stick-xs">';
-			$h .= '<dl class="util-presentation util-presentation-2">';
+		if($acceptAccount) {
+			$h .= \main\DesignUi::getRecordItem(
+				s("Compte"),
+				($eLoan['accountLabel'] === NULL)
+					? '<span class="util-empty">'.s("Aucun").'</span>'
+					// Dans une seule boite, le nom passe à la ligne sans quitter son numéro
+					: '<span><span class="badge badge-reference">'.encode($eLoan['accountLabel']).'</span>'.($eLoan['eAccount']->notEmpty() ? ' '.encode($eLoan['eAccount']['description']) : '').'</span>'
+			);
+		}
 
-				if($acceptAccount) {
-					$h .= '<dt>'.s("Compte").'</dt>';
-					if($eLoan['accountLabel'] === NULL) {
-						$h .= '<dd><span class="util-empty">'.s("Aucun").'</span></dd>';
-					} else {
-						$h .= '<dd>'.encode($eLoan['accountLabel']).($eLoan['eAccount']->notEmpty() ? $detail(' · '.encode($eLoan['eAccount']['description'])) : '').'</dd>';
-					}
+		$h .= \main\DesignUi::getRecordItem(
+			s("Capital emprunté"),
+			\util\TextUi::money($eLoan['capital']).$this->getRecordAnnotation(s("débloqué le {value}", \util\DateUi::numeric($eLoan['releasedAt'], \util\DateUi::DATE)))
+		);
+
+		$h .= \main\DesignUi::getRecordItem(
+			s("Taux"),
+			$this->getRate($eLoan['currentRate']).'&nbsp;%'.$this->getRecordAnnotation(
+				mb_strtolower(self::p('method')->values[$eLoan['method']]),
+				($eLoan['currentRate'] !== $eLoan['rate']) ? s("{value}&nbsp;% au contrat", $this->getRate($eLoan['rate'])) : ''
+			)
+		);
+
+		$deferral = '';
+
+		if($eLoan['deferral'] > 0) {
+			$deferral = match($eLoan['deferralType']) {
+				Loan::PARTIAL => p("dont {value} de différé partiel", "dont {value} de différé partiel", $eLoan['deferral']),
+				Loan::TOTAL => p("dont {value} de différé total", "dont {value} de différé total", $eLoan['deferral']),
+			};
+		}
+
+		if($eLoan['scheduledDues'] === 0) {
+			$dues = '<span class="util-empty">'.s("Aucune").'</span>'.$this->getRecordAnnotation($deferral);
+		} else {
+			$dues = $eLoan['scheduledDues'].$this->getRecordAnnotation($this->getDuesDetail($eLoan), $deferral);
+		}
+
+		$h .= \main\DesignUi::getRecordItem(s("Échéances"), $dues);
+
+		if($acceptAccount) {
+
+			// Un envisagé n'a pas encore de prélèvements : son compte se choisit une fois le contrat signé
+			if($eLoan->isPlanned() === FALSE) {
+
+				if($eLoan['bankAccount']->empty()) {
+					$bankAccount = $this->getRecordChoice($eLoan, s("Choisir le compte bancaire"), s("Aucun"));
+				} else {
+					$bankAccount = encode(new \bank\BankAccountUi()->getName($eLoan['bankAccount']));
+					$bankAccount .= $this->getRecordAnnotation($eLoan['bankAccount']['iban'] === NULL ? '' : \bank\BankAccountUi::getIbanMasked($eLoan['bankAccount']['iban']));
 				}
 
-				$h .= '<dt>'.s("Capital emprunté").'</dt>';
-				$h .= '<dd>'.\util\TextUi::money($eLoan['capital']).$detail(s(", débloqué le {value}", \util\DateUi::numeric($eLoan['releasedAt'], \util\DateUi::DATE))).'</dd>';
+				$h .= \main\DesignUi::getRecordItem(s("Prélèvements"), $bankAccount);
 
-				$h .= '<dt>'.s("Taux").'</dt>';
-				$h .= '<dd>';
-					$h .= $this->getRate($eLoan['currentRate']).'&nbsp;%'.$detail(', '.mb_strtolower(self::p('method')->values[$eLoan['method']]));
-					if($eLoan['currentRate'] !== $eLoan['rate']) {
-						$h .= $below(s("{value}&nbsp;% au contrat", $this->getRate($eLoan['rate'])));
-					}
-				$h .= '</dd>';
+			}
 
-				$h .= '<dt>'.s("Échéances").'</dt>';
-				$h .= '<dd>';
-					if($eLoan['scheduledDues'] === 0) {
-						$h .= '<span class="util-empty">'.s("Aucune").'</span>';
-					} else {
-						$h .= $eLoan['scheduledDues'].$detail(' '.$this->getDuesDetail($eLoan));
-					}
-					if($eLoan['deferral'] > 0) {
-						$h .= $below(match($eLoan['deferralType']) {
-							Loan::PARTIAL => p("dont {value} de différé partiel", "dont {value} de différé partiel", $eLoan['deferral']),
-							Loan::TOTAL => p("dont {value} de différé total", "dont {value} de différé total", $eLoan['deferral']),
-						});
-					}
-				$h .= '</dd>';
+			$h .= \main\DesignUi::getRecordItem(
+				s("Banque"),
+				$eLoan['thirdParty']->empty() ? $this->getRecordChoice($eLoan, s("Choisir la banque"), s("Aucune")) : encode($eLoan['thirdParty']['name'])
+			);
 
-				if($acceptAccount) {
+		}
 
-					// Un envisagé n'a pas encore de prélèvements : son compte se choisit une fois le contrat signé
-					$hasBankAccount = ($eLoan->isPlanned() === FALSE);
+		if($eLoan['insurance'] !== NULL) {
+			$h .= \main\DesignUi::getRecordItem(s("Assurance"), \util\TextUi::money($eLoan['insurance']).$this->getRecordAnnotation(s("par échéance")));
+		}
 
-					/*
-					 * Un dd.util-presentation-fill couvre la fin de la rangée de son dt, qui doit donc l'ouvrir : les
-					 * prélèvements et la banque viennent après le compte, le capital, le taux et les échéances, un nombre
-					 * pair de paires, et passent ensemble en rangées pleines dès que l'un porte un bouton, pour que la
-					 * banque reste sous le compte qu'elle prélève
-					 */
-					$isFill = ($eLoan->assertUpdate() and (($hasBankAccount and $eLoan['bankAccount']->empty()) or $eLoan['thirdParty']->empty()));
-					$dd = fn(string $value) => '<dd'.($isFill ? ' class="util-presentation-fill"' : '').'>'.$value.'</dd>';
+		if($eLoan['fees'] !== NULL) {
+			$h .= \main\DesignUi::getRecordItem(s("Frais de dossier"), \util\TextUi::money($eLoan['fees']));
+		}
 
-					if($hasBankAccount) {
-						$h .= '<dt>'.s("Prélèvements").'</dt>';
-						if($eLoan['bankAccount']->notEmpty()) {
-							$h .= $dd(encode(new \bank\BankAccountUi()->getName($eLoan['bankAccount'])).(($eLoan['bankAccount']['iban'] !== NULL) ? $detail(' · '.\bank\BankAccountUi::getIbanMasked($eLoan['bankAccount']['iban'])) : ''));
-						} else {
-							$h .= $dd($this->getPresentationChoice($eLoan, s("Choisir le compte bancaire"), s("Aucun")));
-						}
-					}
+		$getDue = fn(float $total, string $date) => \util\TextUi::money($total).$this->getRecordAnnotation(s("le {value}", \util\DateUi::numeric($date, \util\DateUi::DATE)));
 
-					$h .= '<dt>'.s("Banque").'</dt>';
-					if($eLoan['thirdParty']->notEmpty()) {
-						$h .= $dd(encode($eLoan['thirdParty']['name']));
-					} else {
-						$h .= $dd($this->getPresentationChoice($eLoan, s("Choisir la banque"), s("Aucune")));
-					}
+		switch($eLoan['state']) {
 
-				}
+			case LoanSetting::STATE_PLANNED :
+			case LoanSetting::STATE_UPCOMING :
+				$h .= \main\DesignUi::getRecordItem(s("Première échéance"), $getDue($eLoan['table'][0]['total'], $eLoan['scheduledFirstAt']));
+				break;
 
-				if($eLoan['insurance'] !== NULL) {
-					$h .= '<dt>'.s("Assurance").'</dt>';
-					$h .= '<dd>'.\util\TextUi::money($eLoan['insurance']).$detail(' '.s("par échéance")).'</dd>';
-				}
+			case LoanSetting::STATE_RUNNING :
+				$h .= \main\DesignUi::getRecordItem(s("Capital restant dû"), \util\TextUi::money($eLoan['remaining']).$this->getRecordAnnotation(s("aujourd'hui")));
+				$h .= \main\DesignUi::getRecordItem(s("Prochaine échéance"), $getDue($eLoan['next']['total'], $eLoan['next']['date']));
+				break;
 
-				if($eLoan['fees'] !== NULL) {
-					$h .= '<dt>'.s("Frais de dossier").'</dt>';
-					$h .= '<dd>'.\util\TextUi::money($eLoan['fees']).'</dd>';
-				}
+			case LoanSetting::STATE_REPAID :
+				$h .= \main\DesignUi::getRecordItem(s("Remboursé"), \util\DateUi::numeric($eLoan['lastDueAt'], \util\DateUi::DATE));
+				break;
 
-				switch($eLoan['state']) {
+		}
 
-					case LoanSetting::STATE_PLANNED :
-					case LoanSetting::STATE_UPCOMING :
-						$h .= '<dt>'.s("Première échéance").'</dt>';
-						$h .= '<dd>'.\util\TextUi::money($eLoan['table'][0]['total']).$detail(' '.s("le {value}", \util\DateUi::numeric($eLoan['scheduledFirstAt'], \util\DateUi::DATE))).'</dd>';
-						break;
+		if($eLoan['eReading']->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(s("Justificatif"), '<a href="'.ReadingUi::urlDocument($eLoan['eReading']).'" target="_blank">'.\Asset::icon('file-pdf').' '.encode(ReadingUi::getDocumentName($eLoan['eReading'])).'</a>');
+		}
 
-					case LoanSetting::STATE_RUNNING :
-						$h .= '<dt>'.s("Capital restant dû").'</dt>';
-						$h .= '<dd>'.\util\TextUi::money($eLoan['remaining']).$detail(' '.s("aujourd'hui")).'</dd>';
-						$h .= '<dt>'.s("Prochaine échéance").'</dt>';
-						$h .= '<dd>'.\util\TextUi::money($eLoan['next']['total']).$detail(' '.s("le {value}", \util\DateUi::numeric($eLoan['next']['date'], \util\DateUi::DATE))).'</dd>';
-						break;
+		return \main\DesignUi::getRecord('<ul class="util-record-list">'.$h.'</ul>', fit: 'wide');
 
-					case LoanSetting::STATE_REPAID :
-						$h .= '<dt>'.s("Remboursé").'</dt>';
-						$h .= '<dd>'.\util\DateUi::numeric($eLoan['lastDueAt'], \util\DateUi::DATE).'</dd>';
-						break;
+	}
 
-				}
+	/** Les précisions d'une valeur de la fiche, à côté d'elle ou dessous quand la place manque. */
+	protected function getRecordAnnotation(string ...$details): string {
 
-				if($eLoan['eReading']->notEmpty()) {
-					$h .= '<dt>'.s("Justificatif").'</dt>';
-					$h .= '<dd><a href="'.ReadingUi::urlDocument($eLoan['eReading']).'" target="_blank">'.\Asset::icon('file-pdf').' '.encode(ReadingUi::getDocumentName($eLoan['eReading'])).'</a></dd>';
-				}
+		$details = array_filter($details, fn(string $detail) => $detail !== '');
 
-			$h .= '</dl>';
-		$h .= '</div>';
-
-		return $h;
+		return ($details === []) ? '' : '<div class="util-annotation">'.implode(' · ', $details).'</div>';
 
 	}
 
 	/** Une valeur absente se choisit depuis la fiche, par le formulaire de l'emprunt, pour qui peut le modifier. */
-	protected function getPresentationChoice(Loan $eLoan, string $label, string $empty): string {
+	protected function getRecordChoice(Loan $eLoan, string $label, string $empty): string {
 
 		if($eLoan->assertUpdate() === FALSE) {
 			return '<span class="util-empty">'.$empty.'</span>';
@@ -489,15 +481,16 @@ class LoanUi {
 	/** Une tête par année, l'année en cours ouverte, comme la projection des amortissements ; les échéances à venir en italique. */
 	protected function getTable(Loan $eLoan): string {
 
+		// Au bureau, le filet entre deux échéances garde la teinte de celui qui ferme une année
 		$h = '<div class="stick-sm">';
-			$h .= '<table class="tbody-even tr-hover">';
+			$h .= '<table class="tbody-even tr-hover util-table-stack util-table-stack-headed util-list-cards" style="--table-stack-value-width: 7.5rem; --table-row-rule-light: var(--table-row-rule)">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
-						$h .= '<th class="text-center">'.s("N°").'</th>';
-						$h .= '<th>'.s("Date").'</th>';
-						$h .= '<th class="text-end hide-xs-down">'.s("Intérêts").'</th>';
-						$h .= '<th class="text-end hide-xs-down">'.s("Capital").'</th>';
+						$h .= '<th class="text-center util-table-stack-table-only">'.s("N°").'</th>';
+						$h .= '<th class="util-table-stack-headed-subject">'.s("Date").\main\DesignUi::getHeadBelow(implode(' · ', [s("N°"), s("Intérêts"), s("Capital")])).'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Intérêts").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Capital").'</th>';
 						$h .= '<th class="text-end">'.s("Échéance").'</th>';
 						$h .= '<th class="text-end">'.s("Capital restant dû").'</th>';
 					$h .= '</tr>';
@@ -505,18 +498,18 @@ class LoanUi {
 
 				foreach($eLoan['years'] as $year => $values) {
 
-					$h .= '<tbody class="tbody-group tbody-group-head tbody-group-fold'.(in_array($year, $eLoan['openYears'], TRUE) ? ' tbody-group-open' : '').'">';
-						$h .= '<tr class="tr-title">';
-							$h .= '<td colspan="2">';
+					$h .= '<tbody class="tbody-group tbody-group-fold'.(in_array($year, $eLoan['openYears'], TRUE) ? ' tbody-group-open' : '').'">';
+						$h .= '<tr class="tr-title-md-up">';
+							$h .= '<td colspan="2" class="util-list-subject">';
 								$h .= '<a class="tbody-group-toggle" '.attr('onclick', 'this.closest("tbody").classList.toggle("tbody-group-open")').'>';
 									$h .= $year.' '.\main\DesignUi::getCounter(count($values['rows']));
 									$h .= \main\DesignUi::getFoldChevron();
 								$h .= '</a>';
 							$h .= '</td>';
-							$h .= '<td class="text-end hide-xs-down">'.\util\TextUi::money($values['interest']).'</td>';
-							$h .= '<td class="text-end hide-xs-down">'.\util\TextUi::money($values['principal']).'</td>';
-							$h .= '<td class="text-end">'.\util\TextUi::money($values['total']).'</td>';
-							$h .= '<td class="text-end">'.\util\TextUi::money($values['remaining']).'</td>';
+							$h .= '<td class="text-end util-table-stack-dot">'.\util\TextUi::money($values['interest']).'</td>';
+							$h .= '<td class="text-end">'.\util\TextUi::money($values['principal']).'</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($values['total']).'</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($values['remaining']).'</td>';
 						$h .= '</tr>';
 					$h .= '</tbody>';
 
@@ -537,12 +530,12 @@ class LoanUi {
 							}
 
 							$h .= '<tr class="tr-sub'.($row['isFuture'] ? ' tr-future' : '').'">';
-								$h .= '<td class="text-center td-min-content">'.($row['settlement'] ? '' : $row['position']).'</td>';
-								$h .= '<td>'.\util\DateUi::numeric($row['date'], \util\DateUi::DATE).'</td>';
-								$h .= '<td class="text-end hide-xs-down">'.\util\TextUi::money($row['interest']).'</td>';
-								$h .= '<td class="text-end hide-xs-down">'.\util\TextUi::money($row['principal']).'</td>';
-								$h .= '<td class="text-end">'.$this->getCashflows($row['cCashflow']).'<b>'.\util\TextUi::money($row['total']).'</b></td>';
-								$h .= '<td class="text-end">'.\util\TextUi::money($row['remaining']).'</td>';
+								$h .= '<td class="text-center td-min-content util-table-stack-muted util-table-stack-dot">'.($row['settlement'] ? '' : $row['position']).'</td>';
+								$h .= '<td class="util-list-subject">'.\util\DateUi::numeric($row['date'], \util\DateUi::DATE).'</td>';
+								$h .= '<td class="text-end util-table-stack-dot">'.\util\TextUi::money($row['interest']).'</td>';
+								$h .= '<td class="text-end">'.\util\TextUi::money($row['principal']).'</td>';
+								$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$this->getCashflows($row['cCashflow']).'<b>'.\util\TextUi::money($row['total']).'</b></td>';
+								$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($row['remaining']).'</td>';
 							$h .= '</tr>';
 
 						}
@@ -620,7 +613,7 @@ class LoanUi {
 
 	/**
 	 * Ce que la ventilation proposée sur une opération bancaire reprend de l'emprunt, rendu sous le choix de la
-	 * trame (`\loan\DueLib::getByCashflow()`), et que ce choix retire par son identifiant. Statique : le panneau
+	 * trame (`\loan\DueLib::getByCashflow()`), en aide du champ, que ce choix retire. Statique : le panneau
 	 * de la banque n'a besoin ni du style ni du script des emprunts.
 	 */
 	public static function getDueSuggestion(Loan $eLoan, array $due, string $part): string {
@@ -638,7 +631,7 @@ class LoanUi {
 			DueLib::INTEREST_INSURANCE => s("Part intérêts et assurance de l'échéance du {date} de l'emprunt {loan}", $values),
 		};
 
-		return '<span id="loan-due">'.$text.'</span>';
+		return $text;
 
 	}
 

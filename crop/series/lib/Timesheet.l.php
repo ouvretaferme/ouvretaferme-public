@@ -151,7 +151,7 @@ class TimesheetLib extends TimesheetCrud {
 	 * `$timeAdd` partagé entre les interventions selon la clé, et ajouté au temps que la personne a déjà sur chacune ce
 	 * jour-là, sans juger les 24 heures : l'appelant a jugé la borne avant (`writeByTasks()`, ou
 	 * `\planning\TaskBatchLib::writeTimes()`, qui la juge une fois sur l'écart net de tout son geste). Une ligne qui
-	 * passerait sous zéro est refusée (`time.negative`), et ce refus annule toute la pile de transactions.
+	 * passerait sous zéro est refusée (`time.negative`), et ce refus annule toute la pile de transactions puis lève.
 	 */
 	public static function shareByTasks(\Collection $cTask, Timesheet $eTimesheetBase, float $timeAdd, string $distribution): void {
 
@@ -191,6 +191,10 @@ class TimesheetLib extends TimesheetCrud {
 			return;
 		}
 
+		// Le refus d'une ligne lève : `rollBack()` vide toute la pile de transactions (`Module::rollBack()`), et rendre
+		// la main laisserait l'appelant écrire hors de la sienne, comme une récolte son stock et ses caisses.
+		$fw = new \FailWatch();
+
 		Timesheet::model()->beginTransaction();
 
 		foreach($cTimesheet as $eTimesheetNew) {
@@ -214,36 +218,60 @@ class TimesheetLib extends TimesheetCrud {
 				->whereDate($eTimesheetNew['date'])
 				->get();
 
+			if(
+				$eTimesheetCurrent->notEmpty() and
+				$eTimesheetNew['time'] === 0.0
+			) {
+				continue;
+			}
+
+			// L'écart s'ajoute en SQL, sur la ligne que l'écriture tient : relu avant, le temps laisserait deux
+			// saisies simultanées écrire chacune sa somme, et l'une effacerait l'autre (décidé le 2026-12-18). La
+			// colonne refuse une valeur négative, d'où la condition dans l'écriture, et un écart à moins de 0,0001 h
+			// de zéro s'y arrondit à zéro. Écrite par un tableau : la valeur se calcule sur la ligne, pas sur l'élément.
 			if($eTimesheetCurrent->notEmpty()) {
 
-				if($eTimesheetNew['time'] === 0.0) {
-					continue;
+				$timeSql = 'time + '.Timesheet::model()->format($time);
+
+				$affected = Timesheet::model()
+					->whereId($eTimesheetCurrent['id'])
+					->where($timeSql.' > -0.0001')
+					->update([
+						'time' => new \Sql('IF('.$timeSql.' < 0.0001, 0, '.$timeSql.')')
+					]);
+
+				// Rien d'écrit : l'écart passerait la ligne sous zéro, ou la ligne a été retirée entre la lecture et
+				// l'écriture, et elle se recrée.
+				if($affected === 0) {
+
+					$eTimesheetLocked = Timesheet::model()
+						->select('time')
+						->whereId($eTimesheetCurrent['id'])
+						->getForUpdate();
+
+					if($eTimesheetLocked->notEmpty()) {
+
+						if(round($eTimesheetLocked['time'] + $time, 4) < 0.0) {
+							Timesheet::model()->rollBack();
+							Timesheet::fail('time.negative');
+							$fw->validate();
+						}
+
+						$affected = 1;
+
+					}
+
 				}
+
+			} else {
+				$affected = 0;
+			}
+
+			if($affected > 0) {
 
 				$eTimesheetNew['id'] = $eTimesheetCurrent['id'];
-				$eTimesheetNew['time'] += $eTimesheetCurrent['time'];
 
-				// Workaround sur les arrondis
-				if($eTimesheetNew['time'] < 0.0001 and $eTimesheetNew['time'] > -0.0001) {
-					$eTimesheetNew['time'] = 0;
-				}
-
-				if($eTimesheetNew['time'] >= 0) {
-
-					Timesheet::model()
-						->select('time')
-						->update($eTimesheetNew);
-
-					HistoryLib::createForTimesheet($eTimesheetNew, $time);
-
-				} else {
-
-					Timesheet::model()->rollBack();
-					Timesheet::fail('time.negative');
-
-					return;
-
-				}
+				HistoryLib::createForTimesheet($eTimesheetNew, $time);
 
 			} else {
 
@@ -252,7 +280,7 @@ class TimesheetLib extends TimesheetCrud {
 					Timesheet::model()->rollBack();
 					Timesheet::fail('time.negative');
 
-					return;
+					$fw->validate();
 
 				}
 
@@ -278,32 +306,6 @@ class TimesheetLib extends TimesheetCrud {
 			->whereUser($eUser)
 			->whereDate($date)
 			->get()['total'];
-
-	}
-
-	/**
-	 * Le temps d'une personne sur une intervention, par jour, sur les jours donnés : 0 un jour sans temps.
-	 */
-	public static function getTimeByTaskUser(Task $eTask, \user\User $eUser, array $dates): array {
-
-		$times = array_fill_keys($dates, 0.0);
-
-		$cTimesheet = Timesheet::model()
-			->select([
-				'date',
-				'total' => new \Sql('SUM(time)', 'float')
-			])
-			->whereTask($eTask)
-			->whereUser($eUser)
-			->whereDate('IN', $dates)
-			->group(['date'])
-			->getCollection();
-
-		foreach($cTimesheet as $eTimesheet) {
-			$times[$eTimesheet['date']] = $eTimesheet['total'];
-		}
-
-		return $times;
 
 	}
 
@@ -516,12 +518,34 @@ class TimesheetLib extends TimesheetCrud {
 				return;
 			}
 
-			$time = self::getDayChange($eTask, $eTimesheet);
+			// L'écart au temps du jour se calcule sous le verrou de l'intervention, sur les lignes du jour tenues :
+			// calculé avant, deux remplacements simultanés ajouteraient chacun le même écart (décidé le 2026-12-18).
+			// Les lignes se tiennent par leur identifiant : une lecture verrouillante sur (intervention, personne,
+			// jour) tiendrait aussi le trou de l'index quand le jour n'a pas de ligne, et deux saisies du même jour
+			// sur deux interventions s'y attendraient l'une l'autre à l'insertion.
+			Timesheet::model()->beginTransaction();
 
-			// Sans transaction autour : sur un refus, `writeByTasks()` annule toute la pile de transactions.
+			Task::model()->lockForUpdate($eTask);
+
+			$ids = Timesheet::model()
+				->whereTask($eTask)
+				->whereUser($eTimesheet['user'])
+				->whereDate($eTimesheet['date'])
+				->getColumn('id');
+
+			$timeBefore = ($ids === []) ? 0.0 : Timesheet::model()
+				->select(['total' => new \Sql('IFNULL(SUM(time), 0)', 'float')])
+				->whereId('IN', $ids)
+				->option('for-update')
+				->get()['total'];
+
+			$time = round($eTimesheet['time'] - $timeBefore, 2);
+
 			if($time !== 0.0) {
 				self::writeByTasks(new \Collection([$eTask]), $eTimesheet, $time, 'fair');
 			}
+
+			Timesheet::model()->commit();
 
 		} else {
 

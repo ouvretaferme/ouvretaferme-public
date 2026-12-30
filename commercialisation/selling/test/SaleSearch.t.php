@@ -2,8 +2,8 @@
 namespace selling;
 
 /**
- * Un client ou un produit se trouve depuis le champ vide, sans verbe, alors que la vente ne se devine pas : le
- * choisir pose le verbe (HN-B114). Un nom mal tapé s'y propose parmi les noms proches, sans se choisir seul.
+ * Un client se trouve depuis le champ vide, sans verbe, alors que la vente ne se devine pas, et mène à son
+ * formulaire de vente (HN-B114). Un nom mal tapé s'y propose parmi les noms proches, sans se choisir seul.
  */
 class SaleSearchTest extends \catalog\CatalogFixtureTest {
 
@@ -65,49 +65,24 @@ class SaleSearchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * Sans verbe, le début du nom d'un client le propose en vente, comme celui d'un produit, qui attend son client.
+	 * Sans verbe, le début du nom d'un client le propose en vente, avec le lien de son formulaire.
 	 */
 	public function testFoundWithoutVerb(): void {
 
 		$letters = $this->getLetters();
 
 		$eCustomer = $this->createCustomer('Zk'.$letters.' marché');
-		$eProduct = $this->createProduct('Zk'.$letters.' botte');
 
 		[$reading, $search, $family] = $this->search('zk'.$letters);
 
 		$this->assertEquals(NULL, $reading['intention'], 'la vente ne se devine pas');
 		$this->assertFalse($search['close']);
-		$this->assertTrue($family !== NULL, 'la vente trouve quelque chose');
-		$this->assertTrue($family['cElement']->offsetExists($eCustomer['id']), 'le client');
-		$this->assertTrue($family['cElementSearched']->offsetExists($eProduct['id']), 'le produit');
+		$this->assertTrue($family !== NULL and $family['cElement']->offsetExists($eCustomer['id']), 'la vente trouve le client');
 
-		$values = array_column(\entry\EntryUi::getResults($this->eStructure, $reading, new \Collection(), [], search: $search), 'value');
+		$resultsCustomer = $this->findResults(\entry\EntryUi::getResults($this->eStructure, $reading, new \Collection(), [], search: $search), 'search:sale:object:'.$eCustomer['id']);
 
-		$this->assertTrue(in_array('search:sale:object:'.$eCustomer['id'], $values, TRUE), 'le client se choisit en vente');
-		$this->assertTrue(in_array('search:sale:held:'.$eProduct['id'], $values, TRUE), 'le produit attend son client');
-
-	}
-
-	/**
-	 * Le produit choisi avant son client devient la ligne de la vente une fois le client choisi : la phrase relue
-	 * porte le client, puis le produit par son jeton (`EntryField.releaseHeld()`).
-	 */
-	public function testHeldProductBecomesLine(): void {
-
-		$letters = $this->getLetters();
-
-		$eCustomer = $this->createCustomer('Zk'.$letters);
-		$eProduct = $this->createProduct('Zq'.$letters);
-
-		[, $search, $family] = $this->search('zq'.$letters);
-
-		$eProductName = $family['cElementSearched'][$eProduct['id']];
-
-		$reading = \entry\EntryLib::read($this->eStructure, 'vente '.$eCustomer['name'].' '.$eProductName['name'], ['lines' => [$eProduct['id']]]);
-
-		$this->assertEquals($eCustomer['id'], $reading['object']['id']);
-		$this->assertEquals($eProduct['id'], $reading['lines'][0]['eProduct']['id'], 'le produit est la ligne de la vente');
+		$this->assertEquals(1, count($resultsCustomer), 'le client se choisit en vente');
+		$this->assertEquals('/selling/sale:createCollection?structure='.$this->eStructure['id'].'&customer='.$eCustomer['id'], $resultsCustomer[0]['url'] ?? NULL, 'il mène à son formulaire');
 
 	}
 

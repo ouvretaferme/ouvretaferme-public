@@ -26,13 +26,13 @@ Les proportions tiennent ensemble : des charpentières qui s'écartent à 1,15 m
 - **Noyer** : couronne très large et basse sur un tronc gris clair. Le cerisier a le tronc brun rouge à bandes et un houppier plus haut que large.
 
 ## Couleurs (quatre au plus)
-- Sombre : `#8a3f2e`, l'écorce du tronc et des charpentières, brun rouge.
-- Clair : `#e0c2a4`, les bandes de lenticelles.
-- Moyen : `#4f9a35`, les masses hautes et les feuilles pendantes, vert franc.
+- Sombre : `#6b3a2c`, l'écorce du tronc et des charpentières, brun rouge.
+- Clair : `#c08f72`, les bagues de lenticelles.
+- Moyen : `#539b36`, les masses hautes et les feuilles pendantes, vert franc.
 - Ombre : `#2f6e2c`, les masses basses.
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **344 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m).
 
 ## Sources
@@ -49,3 +49,11 @@ Les proportions tiennent ensemble : des charpentières qui s'écartent à 1,15 m
 ## Jugement à l'aveugle (lot 55, t3 au banc, pédoncule à trois pans)
 
 3/3, cerisier sûr pour les trois juges. Seul le pédoncule posé par le socle change (18 triangles au lieu de 50).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le houppier est fait de sept rochers lisses, sans feuille, et le tronc n'a pas ses bagues claires.
+- Trait retenu : un tronc haut brun rouge à deux bagues claires, cinq charpentières en candélabre, un dôme large en deux étages bordé de longues feuilles pointues qui pendent.
+- Écart à la fiche : la fiche demandait trois bagues et quatre charpentières, le modèle porte deux bagues et cinq charpentières.
+- Couleurs : `#3f8430` et `#4f9a35` retirées, `#539b36` pour le dessus du dôme ; les bagues sont en `#c08f72`, l'écorce reste `#6b3a2c`.
+- Triangles 300 avant, 344 après, maximum 450.
+- Source : cette fiche, aucune photo mesurée.

@@ -3,6 +3,7 @@ Package::setList([
 	'account' => 'accounting',
 	'aggregate' => 'internal',
 	'amap' => 'commercialisation',
+	'animal' => 'livestock',
 	'api' => 'framework',
 	'asset' => 'accounting',
 	'bank' => 'accounting',
@@ -53,6 +54,7 @@ Package::setList([
 	'quotation' => 'commercialisation',
 	'reference' => 'base',
 	'scene' => 'base',
+	'search' => 'base',
 	'securing' => 'internal',
 	'security' => 'internal',
 	'selling' => 'commercialisation',
@@ -66,6 +68,7 @@ Package::setList([
 	'thirdParty' => 'accounting',
 	'toolbox' => 'production',
 	'town' => 'accounting',
+	'trial' => 'production',
 	'user' => 'base',
 	'util' => 'framework',
 	'vat' => 'accounting',
@@ -83,6 +86,8 @@ Package::setObservers([
 			'getScriptElsewhere' => ['data'],
 			'getScriptIrreversible' => ['data'],
 			'checkScript' => ['data'],
+			'countBasesLate' => ['data'],
+			'getScriptsLeft' => ['data'],
 		],
 		'dev' => [
 			'integrity' => ['account', 'api', 'bank', 'invoicing', 'queue', 'selling', 'structure', 'vat'],
@@ -105,7 +110,7 @@ Package::setObservers([
 		],
 		'portability' => [
 			'getExportProperties' => ['account', 'asset', 'bank', 'cash', 'catalog', 'external', 'fees', 'financialYear', 'journal', 'loan', 'pass', 'payment', 'proof', 'selling', 'shop', 'taxReturn', 'thirdParty', 'vat'],
-			'getExportModulesOut' => ['amap', 'cash', 'company', 'financialYear', 'help', 'invoicing', 'mail', 'payment', 'quotation', 'selling', 'shop', 'taxReturn', 'vat'],
+			'getExportModulesOut' => ['amap', 'cash', 'company', 'financialYear', 'help', 'invoicing', 'mail', 'payment', 'quotation', 'selling', 'shop', 'taxReturn', 'trial', 'vat'],
 			'getExportModulesFollow' => ['cash', 'payment'],
 			'getExportModulesCommon' => ['catalog', 'company', 'pass', 'payment', 'selling', 'shop'],
 			'getExportModulesReference' => ['company', 'selling', 'shop'],
@@ -116,11 +121,10 @@ Package::setObservers([
 			'createStructure' => ['amap', 'payment', 'quotation', 'selling'],
 			'closeStructure' => ['amap', 'payment', 'shop', 'website'],
 			'getDemoPropertiesExclude' => ['bank', 'cash', 'financialYear', 'journal', 'payment', 'proof', 'selling', 'vat'],
-			'getSchoolModulesExclude' => ['catalog'],
-			'getDemoModulesExclude' => ['company', 'payment', 'selling', 'shop'],
+			'getSchoolModulesExclude' => ['catalog', 'trial'],
+			'getDemoModulesExclude' => ['company', 'payment', 'selling', 'shop', 'trial'],
 			'getDemoModulesWhole' => ['company', 'selling'],
 			'getDemoPropertiesShow' => ['payment', 'selling'],
-			'getDuplicateCounts' => ['selling'],
 		],
 		'mail' => [
 			'getCustomizeTypes' => ['amap', 'mail', 'quotation', 'shop'],
@@ -131,7 +135,7 @@ Package::setObservers([
 			'hasNewsletterForm' => ['mail'],
 		],
 		'media' => [
-			'getTypes' => ['amap', 'selling', 'shop'],
+			'getTypes' => ['amap', 'selling', 'shop', 'trial'],
 		],
 		'payment' => [
 			'walletCreated' => ['amap', 'bank', 'pass'],
@@ -157,15 +161,19 @@ Package::setObservers([
 		],
 		'queue' => [
 			'getConsumers' => ['api', 'bank', 'company', 'external', 'financialYear', 'invoicing', 'loan', 'notification', 'portability', 'preaccounting', 'proof'],
+			'taskStarted' => ['structure'],
 		],
 		'selling' => [
 			'invoiceCreated' => ['bank'],
-			'invoiceCanceled' => ['bank'],
+			'invoiceCanceled' => ['bank', 'preaccounting'],
 			'saleCanceled' => ['bank'],
-			'creditNoteCreated' => ['cash'],
+			'creditNoteCreated' => ['cash', 'payment'],
 			'saleCustomerUpdated' => ['cash'],
-			'customerMerged' => ['financialYear'],
+			'customerMerged' => ['cash', 'financialYear'],
 			'invoiceDeleted' => ['preaccounting'],
+		],
+		'bank' => [
+			'cashflowImported' => ['cash', 'proof'],
 		],
 		'user' => [
 			'logIn' => ['learning', 'network', 'quotation', 'session'],
@@ -187,7 +195,7 @@ Package::setObservers([
 		],
 		'shop' => [
 			'salePaid' => ['pass', 'shop'],
-			'saleFailed' => ['pass', 'shop'],
+			'saleFailed' => ['pass'],
 			'deleted' => ['pass'],
 			'getPublicOffers' => ['pass'],
 			'saleConfirmed' => ['shop'],
@@ -196,15 +204,13 @@ Package::setObservers([
 			'sharedCardUnwound' => ['shop'],
 			'sharedCardPaidLate' => ['shop'],
 		],
-		'bank' => [
-			'cashflowImported' => ['proof'],
-		],
 		'api' => [
 			'keyCreate' => ['securing'],
 			'keyRevoke' => ['securing'],
 			'applicationAuthorize' => ['securing'],
 			'applicationRevoke' => ['securing'],
 			'officialRevoke' => ['securing'],
+			'getLiveTypes' => ['selling'],
 			'getWebhookTypes' => ['series', 'shop'],
 		],
 		'entry' => [
@@ -222,8 +228,8 @@ Package::setObservers([
 	'ui' => [
 		'dev' => [
 			'apiLabels' => ['account', 'api', 'asset', 'bank', 'cash', 'catalog', 'financialYear', 'hr', 'invoicing', 'journal', 'learning', 'map', 'note', 'payment', 'planning', 'plant', 'product', 'proof', 'selling', 'sequence', 'series', 'shop', 'structure', 'thirdParty', 'toolbox', 'user', 'vat', 'work'],
-			'apiFields' => ['account', 'api', 'asset', 'bank', 'cash', 'financialYear', 'invoicing', 'journal', 'learning', 'map', 'note', 'planning', 'plant', 'product', 'proof', 'selling', 'sequence', 'series', 'shop', 'structure', 'toolbox', 'user', 'vat', 'work'],
-			'apiRoutes' => ['api', 'financialYear', 'learning', 'note', 'planning', 'plant', 'product', 'proof', 'selling', 'series', 'shop', 'structure', 'work'],
+			'apiFields' => ['account', 'api', 'asset', 'bank', 'cash', 'catalog', 'financialYear', 'hr', 'invoicing', 'journal', 'learning', 'map', 'note', 'payment', 'planning', 'plant', 'product', 'proof', 'selling', 'sequence', 'series', 'shop', 'structure', 'thirdParty', 'toolbox', 'user', 'vat', 'work'],
+			'apiRoutes' => ['account', 'api', 'asset', 'cash', 'catalog', 'financialYear', 'hr', 'journal', 'learning', 'map', 'note', 'payment', 'planning', 'plant', 'product', 'proof', 'selling', 'series', 'shop', 'structure', 'thirdParty', 'toolbox', 'work'],
 			'apiScopes' => ['learning', 'proof'],
 		],
 		'structure' => [
@@ -231,9 +237,9 @@ Package::setObservers([
 			'getVatForms' => ['product'],
 		],
 		'main' => [
-			'getAdminLinks' => ['amap', 'payment'],
 			'getDataLists' => ['amap', 'asset', 'preaccounting', 'product', 'selling', 'series', 'thirdParty'],
 			'getNewsletter' => ['mail'],
+			'getAdminLinks' => ['payment'],
 		],
 		'learning' => [
 			'getCustomizeUrl' => ['mail'],

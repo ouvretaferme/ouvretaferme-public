@@ -33,65 +33,54 @@ class CommunityUi {
 		// ⚠️ Le système, le territoire et les ateliers n'y sont plus : depuis le 10/09/2026 ils
 		// sont le socle, partagés dès le rattachement et sans case. Ce droit ne porte plus que ce
 		// que la ferme **fait cette saison**.
-		// ⚠️ **La description dit ce que le droit ouvre, jamais ce que son nom dit déjà.** Elle est
-		// écrite depuis le code et non depuis la maquette : `shareProduction` ouvre `canRead()` sur
-		// la ferme, donc `/ferme/{id}/series`, `/assolement` et `/rotation`, qui portent les
-		// espèces, les variétés, les surfaces, les dates de semis, de plantation et de récolte, et
-		// les planches occupées. Il n'ouvre ni le planning, ni le prévisionnel financier, ni les
-		// semences et plants, ni les analyses, qui ont chacun leur propre porte.
+		// ⚠️ **Les données de production n'ont pas de phrase mais une liste**, celle de
+		// `$contents` plus bas : le nom reste générique pour accueillir d'autres productions que le
+		// maraîchage, et c'est la liste qui dit ce que le droit ouvre aujourd'hui.
 		$texts = [
 			'shareProduction' => [
-				self::POINT_COMMUNITY => s("Les espèces et variétés cultivées, leurs surfaces, leurs dates et les planches qu'elles occupent, saison par saison."),
-				self::POINT_PRODUCER => s("Vos espèces et variétés, leurs surfaces, leurs dates et les planches qu'elles occupent, saison par saison."),
+				self::POINT_COMMUNITY => '',
+				self::POINT_PRODUCER => '',
 			],
 			'shareProductionExport' => [
 				self::POINT_COMMUNITY => s("Copier les séries d'une ferme dans une autre, ou les télécharger au format CSV."),
 				self::POINT_PRODUCER => s("Copier vos séries dans une autre ferme, ou les télécharger au format CSV."),
 			],
-			'shareProductionDuplicate' => [
-				self::POINT_COMMUNITY => s("Dupliquer la production d'une ferme, toutes saisons comprises, sans le nom des personnes."),
-				self::POINT_PRODUCER => s("Dupliquer la production de votre ferme, toutes saisons comprises, sans le nom des personnes."),
-			],
-			'shareSellingDuplicate' => [
-				self::POINT_COMMUNITY => s("Dupliquer les produits, les rapports et les ventes regroupées par semaine d'une ferme, sans ses clients."),
-				self::POINT_PRODUCER => s("Dupliquer vos produits, vos rapports et vos ventes regroupées par semaine, sans vos clients."),
-			],
-			'contributesQuotation' => [
-				self::POINT_COMMUNITY => s("Les prix des fermes alimentent les médianes du groupe. Personne n'y voit le prix d'une ferme en particulier."),
-				self::POINT_PRODUCER => s("Vos prix alimentent les médianes du groupe. Personne n'y voit le prix d'une ferme en particulier."),
-			],
 		];
 
-		// ⚠️ Le possessif suit le point de vue comme la phrase : « Mon plan de culture » est juste
-		// sur l'écran de la ferme **parce que** l'écran est le sien, et désignerait un plan que le
-		// groupe n'a pas sur celui du groupe.
+		// ⚠️ Le possessif suit le point de vue comme la phrase : « Mes données de production » est
+		// juste sur l'écran de la ferme **parce que** l'écran est le sien, et désignerait des données
+		// que le groupe n'a pas sur celui du groupe.
 		$names = [
 			'shareProduction' => [
-				self::POINT_COMMUNITY => s("Plan de culture"),
-				self::POINT_PRODUCER => s("Mon plan de culture"),
+				self::POINT_COMMUNITY => s("Données de production"),
+				self::POINT_PRODUCER => s("Mes données de production"),
 			],
 			'shareProductionExport' => [
 				self::POINT_COMMUNITY => s("Copie du plan de culture"),
 				self::POINT_PRODUCER => s("Copie de mon plan de culture"),
 			],
-			'shareProductionDuplicate' => [
-				self::POINT_COMMUNITY => s("Duplication de la production"),
-				self::POINT_PRODUCER => s("Duplication de ma production"),
-			],
-			'shareSellingDuplicate' => [
-				self::POINT_COMMUNITY => s("Duplication de la commercialisation"),
-				self::POINT_PRODUCER => s("Duplication de ma commercialisation"),
-			],
-			'contributesQuotation' => [
-				self::POINT_COMMUNITY => s("Relevés de prix"),
-				self::POINT_PRODUCER => s("Mes relevés de prix"),
+		];
+
+		// ⚠️ **La liste dit ce que le droit ouvre, écrite depuis le code et non depuis la maquette.**
+		// `shareProduction` ouvre `canRead()` et `canObserveProduction()` sur la ferme
+		// (`Structure::sharesWithMemberCommunity()`), donc les entrées de Cultures que
+		// `MenuLib::getCategories()` garde à qui n'analyse pas la production : le plan de culture
+		// (`/ferme/{id}/series`), l'assolement et les rotations (`/assolement`, `/rotation`), les
+		// itinéraires techniques et le plan de la ferme. Le planning, le prévisionnel financier, les
+		// semences et plants et les analyses ont chacun leur propre porte et n'y figurent pas.
+		$contents = [
+			'shareProduction' => [
+				s("Le plan de culture, avec les espèces, les variétés, les surfaces et les dates"),
+				s("L'assolement et les rotations, planche par planche"),
+				s("Les itinéraires techniques"),
+				s("Le plan des parcelles"),
 			],
 		];
 
 		$labels = [];
 
 		foreach($names as $right => $name) {
-			$labels[$right] = [$name[$point], $texts[$right][$point]];
+			$labels[$right] = [$name[$point], $texts[$right][$point], $contents[$right] ?? []];
 		}
 
 		return $labels;
@@ -105,7 +94,7 @@ class CommunityUi {
 	 * dit « les formateurs » et « les autres étudiants » là où un réseau dit autre chose.
 	 *
 	 * ⚠️ **Une colonne qu'on coche nomme le geste, pas le public.** Au-dessus d'une case, « l'équipe
-	 * du réseau » ne dit pas ce que cocher fait ; « Permettre l'accès à l'équipe du réseau » le dit.
+	 * du réseau » ne dit pas ce que cocher fait ; « Demander l'accès pour l'équipe du réseau » le dit.
 	 * La carte, elle, ne permet rien : elle rend un état, et garde le nom du public seul.
 	 */
 	public static function getAudienceLabels(Structure $eStructure, bool $allow = FALSE, string $point = self::POINT_COMMUNITY): array {
@@ -187,9 +176,16 @@ class CommunityUi {
 
 	}
 
-	// Un département avec son numéro, comme on le cherche : « Meuse (55) ».
+	// Un département avec son numéro, comme on le cherche : « Meuse (55) ». Un code postal corse commence par « 20 » dans les
+	// deux départements de l'ile, sans dire lequel.
 	public static function getDepartment(string $department): string {
+
+		if($department === '20') {
+			return s("Corse (20)");
+		}
+
 		return SchoolLib::DEPARTMENTS[$department][0].' ('.$department.')';
+
 	}
 
 	public static function p(string $property): \PropertyDescriber {
@@ -208,19 +204,16 @@ class CommunityUi {
 			'quotationHelp' => s("Mode d'emploi affiché en tête de votre page de saisie"),
 			'quotationResponseMinimum' => s("Nombre minimal de prix demandés sur votre page de saisie"),
 			'quotationRegion' => s("Région de comparaison"),
-			'visibility' => s("Qui peut voir ce groupe"),
 			'shareProduction' => $names['shareProduction'][0],
 			'shareProductionExport' => $names['shareProductionExport'][0],
-			'shareProductionDuplicate' => $names['shareProductionDuplicate'][0],
-			'shareSellingDuplicate' => $names['shareSellingDuplicate'][0],
-			'contributesQuotation' => $names['contributesQuotation'][0],
-			'rules' => s("Les règles de votre groupe que les producteurs doivent accepter à l'entrée"),
+			'rules' => s("Les règles que les producteurs doivent accepter à l'entrée"),
 			'learningOnlineConfirm' => s("Inscription à une formation en ligne"),
 			'learningConditions' => s("Conditions de participation"),
 			'learningSurveyIntro' => s("Texte en tête du questionnaire de satisfaction"),
 			'learningVat' => s("TVA d'une place payée en ligne"),
-			'learningAdvanceWaiting' => s("Donner les places libérées automatiquement"),
-			'learningMailContact' => s("Ajouter l'adresse de contact du réseau dans les e-mails aux inscrits"),
+			'learningAdvanceWaiting' => s("Places libérées données automatiquement à la liste d'attente"),
+			'learningMailContact' => s("Adresse de contact du réseau dans les e-mails aux inscrits"),
+			'learningMailPaid' => s("Recevoir un e-mail quand une place est payée en ligne"),
 			'departments' => s("Périmètre d'intervention"),
 		]);
 
@@ -234,7 +227,7 @@ class CommunityUi {
 				break;
 
 			case 'quotationMinimum' :
-				$d->after = \util\FormUi::info(s("En dessous de ce nombre, la cotation n'est pas publiée. Le plancher est de cinq : plus bas, un adhérent retrouve le prix de ses voisins à partir du sien et de la médiane."));
+				$d->after = \util\FormUi::info(s("En dessous de ce nombre, la cotation n'est pas publiée. Le plancher est de cinq : plus bas, une ferme retrouve le prix des autres à partir du sien et de la moyenne."));
 				break;
 
 			// Les deux bornes dans un seul groupe, et le groupe nommé pour les deux : un refus
@@ -267,12 +260,12 @@ class CommunityUi {
 
 			case 'quotationRegion' :
 				$d->field = 'select';
-				$d->placeholder = s("Aucune");
+				$d->placeholder = s("Pas de comparaison régionale");
 				break;
 
 			case 'quotationOutside' :
 				$d->field = 'yesNo';
-				$d->labelAfter = \util\FormUi::info(s("Les fermes qui ne sont pas membres et partagent leurs prix avec la mercuriale générale, dans les départements de la collecte. Chaque collecte part de ce réglage, et se règle ensuite à part."));
+				$d->labelAfter = \util\FormUi::info(s("Les fermes non membres qui partagent leurs prix avec la mercuriale générale, dans les départements de la collecte. Ce réglage vaut par défaut pour chaque nouvelle collecte, que vous pouvez ensuite régler à part."));
 				break;
 
 			// ⚠️ **Ni `field` ni `attributes` sur les trois droits de partage** : ils ne se rendent
@@ -290,8 +283,8 @@ class CommunityUi {
 
 				$d->values = [
 					Community::IMMEDIATE => \util\FormUi::radioOption(s("Acquise tout de suite"), s("La personne est inscrite dès l'envoi du formulaire et peut commencer.")),
-					Community::ALWAYS => \util\FormUi::radioOption(s("Demande à confirmer"), s("Chaque inscription attend d'être confirmée depuis le suivi de la formation.")),
-					Community::FUNDING => \util\FormUi::radioOption(s("Demande à confirmer en cas de financement"), s("La personne qui dit demander une prise en charge attend d'être confirmée. Les autres sont inscrites dès l'envoi.")),
+					Community::ALWAYS => \util\FormUi::radioOption(s("Demande à confirmer"), s("Vous confirmez chaque inscription vous-même.")),
+					Community::FUNDING => \util\FormUi::radioOption(s("Demande à confirmer en cas de financement"), s("Vous confirmez l'inscription des personnes qui demandent une prise en charge. Les autres sont inscrites dès l'envoi.")),
 				];
 
 				break;
@@ -299,7 +292,7 @@ class CommunityUi {
 			// Les taux suivent le pays du réseau, que la ligne ne porte pas : l'écran les pose (`$d->values`).
 			case 'learningVat' :
 				$d->field = 'select';
-				$d->placeholder = s("Exonérée, formation professionnelle continue");
+				$d->placeholder = s("Exonérée, pour un organisme public ou reconnu par l'administration");
 				break;
 
 			// Après la clôture d'une date, une place libérée se donne à la main (`\learning\DateEnrollmentUi::hasWaitingAdvance()`).
@@ -312,22 +305,10 @@ class CommunityUi {
 				$d->field = 'yesNo';
 				break;
 
-			case 'visibility' :
-				
-				$d->field = 'radio';
-				$d->required = TRUE;
-
-				$private = '<h4>'.s("Personne, sauf sur invitation").'</h4>';
-				$private .= '<p>'.s("Le groupe n'apparaît nulle part. On y entre par un lien ou un code d'invitation.").'</p>';
-
-				$public = '<h4>'.s("Tous les utilisateurs de {siteName}").'</h4>';
-				$public .= '<p>'.s("Le groupe est visible, mais on y entre toujours sur invitation.").'</p>';
-
-				$d->values = [
-					Community::PRIVATE => $private,
-					Community::PUBLIC => $public
-				];
-				
+			// Les e-mails que ce réglage ne retient pas (`\payment\LinkLib::isStructureMailed()`)
+			case 'learningMailPaid' :
+				$d->field = 'yesNo';
+				$d->labelAfter = \util\FormUi::info(s("Vous recevez toujours un e-mail quand un paiement ou une place payée est à vérifier."));
 				break;
 
 			case 'fqn' :
@@ -350,7 +331,7 @@ class CommunityUi {
 						'query' => $query,
 						'results' => $results,
 					] = $form->autocomplete('departments[]', '/structure/community:queryDepartments', ['id' => $e['structure']['id']], NULL, CommunityUi::getDepartmentsAutocomplete($e['departments']), FALSE, FALSE, [
-						'placeholder' => s("Ajouter un département"),
+						'placeholder' => s("Nom ou numéro du département"),
 						'data-autocomplete-width' => 'group',
 						'data-structure-departments' => 'true',
 					]);

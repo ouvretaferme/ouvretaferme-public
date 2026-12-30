@@ -165,21 +165,14 @@
 
 @media not all and (min-width: 768px) {
 
-	/* Dans la carte dépliée, les deux prix d'un produit côte à côte, chacun sous son libellé, comme les deux colonnes
-	   du bureau. Le nom, tête du rang (`util-fold-row`), garde toute la largeur. */
+	/* Un produit ne se replie pas : son nom n'est pas un geste, et le script du rang (`MainFoldEntry`, fold.js) ne replie
+	   que si le chevron s'affiche. */
 	.quotation-contribute-grid {
-		--table-stack-columns: minmax(0, 1fr) minmax(0, 1fr);
+		--util-fold-row-chevron: none;
 	}
 
-	.quotation-contribute-grid > .quotation-contribute-row > .quotation-price {
-		grid-column: auto;
-	}
-
-	/* Seule la tête ouvre le rang : elle prend la cible tactile et s'étend sur le remplissage du rang, pour qu'un
-	   toucher au bord du rang l'atteigne aussi. */
 	.quotation-contribute-grid > .quotation-contribute-row > .quotation-entry-name {
-		min-height: var(--touch-target);
-		margin-block: calc(-1 * var(--space-xs));
+		cursor: auto;
 	}
 
 }
@@ -212,6 +205,11 @@
 	display: block;
 	width: 100%;
 	overflow: visible;
+}
+
+/* Le dessin du téléphone, qui suit la largeur, dépasserait sinon la hauteur d'un écran couché. */
+.quotation-chart-phone {
+	max-height: 18rem;
 }
 
 .quotation-chart-grid {
@@ -865,13 +863,36 @@ a.quotation-region:hover {
 }
 
 .quotation-table-fold {
-	grid-column: 1 / -1;
-	padding: 0.625rem 0.75rem;
 	border-top: 1px solid var(--border-light);
 }
 
-.quotation-table-label {
-	display: none;
+/* Au bureau, le tableau des prix du moment pose ses rangs sur les pistes de la grille : thead et tbody s'effacent
+   devant eux, et le filet de util-table-stack, que ces rangs calés sur la ligne de base couperaient d'une cellule à
+   l'autre, ne se pose pas. */
+@media (min-width: 992px) {
+
+	table.quotation-table > :is(thead, tbody) {
+		--table-row-rule-light: 0;
+		display: contents;
+		grid-template-columns: inherit;
+	}
+
+	.quotation-table .util-table-row > .quotation-table-fold {
+		padding: 0.625rem 0.75rem;
+	}
+
+	.quotation-table .util-table-row:has(> .quotation-table-fold) {
+		--background-odd: transparent;
+	}
+
+	/* Le rang d'un seul tenant. tr-hover teinte ses cellules, et celle de la jauge, qui ne remplit pas la hauteur du
+	   rang, y laisserait un trou : elles laissent voir ici la teinte du rang. Les classes du tableau donnent à la règle le
+	   poids de passer la bande d'une util-table-stack. */
+	table.quotation-table.util-table-stack .quotation-table-row:hover {
+		--background-odd: transparent;
+		background-color: var(--background-hover);
+	}
+
 }
 
 .quotation-table-row.is-empty {
@@ -880,7 +901,6 @@ a.quotation-region:hover {
 }
 
 .quotation-table-row.is-stale {
-	background-color: var(--background-light);
 	color: var(--color-neutral);
 }
 
@@ -905,7 +925,7 @@ a.quotation-region:hover {
 	transform: rotate(90deg);
 }
 
-.quotation-table.is-folded > .quotation-table-row.is-stale {
+.quotation-table.is-folded > tbody > .quotation-table-row.is-stale {
 	display: none;
 }
 
@@ -936,7 +956,7 @@ a.quotation-region:hover {
 	white-space: nowrap;
 }
 
-.quotation-table-price > div {
+.quotation-table-price > div:not(.util-table-stack-card-only) {
 	margin-top: 0.125rem;
 }
 
@@ -1089,16 +1109,8 @@ a.quotation-region:hover {
 
 @media not all and (min-width: 992px) {
 
-	.quotation-table,
-	.quotation-table.is-evolution {
-		/* Le plancher loge « Producteurs » en capitales et son icône de tri, que le
-		   cadriciel garde insécables : sous 500 px, 22 % les faisait déborder. */
-		--quotation-columns: minmax(0, 1fr) 25% minmax(9rem, 22%);
-	}
-
 	.quotation-table .util-table-head > .quotation-table-position,
-	.quotation-table .util-table-head > .quotation-table-deviation,
-	.quotation-table .util-table-head > .quotation-table-evolution {
+	.quotation-table .util-table-head > .quotation-table-deviation {
 		display: none;
 	}
 
@@ -1114,11 +1126,6 @@ a.quotation-region:hover {
 		grid-row: 1;
 	}
 
-	.quotation-table-reason {
-		grid-column: 2 / -1;
-		grid-row: 1;
-	}
-
 	.quotation-table-price {
 		grid-column: 2;
 		grid-row: 1;
@@ -1127,54 +1134,6 @@ a.quotation-region:hover {
 	.quotation-table-structures {
 		grid-column: 3;
 		grid-row: 1;
-	}
-
-	.quotation-table.is-region {
-		/* Le nom court de la région tient en 24 % ; le plancher est pour « Producteurs »,
-		   que les lignes posent sous lui en capitales insécables. */
-		--quotation-columns: minmax(0, 1fr) 24% minmax(7.5rem, 24%);
-	}
-
-	.quotation-table.is-region .quotation-table-plant {
-		grid-column: 1;
-		grid-row: 1;
-	}
-
-	.quotation-table.is-region .quotation-table-price {
-		grid-column: 2;
-		grid-row: 1;
-	}
-
-	.quotation-table.is-region .quotation-table-region {
-		grid-column: 3;
-		grid-row: 1;
-	}
-
-	.quotation-table.is-region .quotation-table-position {
-		grid-column: 1;
-		grid-row: 2;
-	}
-
-	.quotation-table.is-region .quotation-table-deviation {
-		grid-column: 2;
-		grid-row: 2;
-	}
-
-	.quotation-table.is-region .quotation-table-row .quotation-table-structures {
-		grid-column: 3;
-		grid-row: 2;
-	}
-
-	.quotation-table.is-region .util-table-head > .quotation-table-structures {
-		display: none;
-	}
-
-	.quotation-table.is-region .quotation-table-region > .quotation-table-label {
-		display: none;
-	}
-
-	.quotation-table.is-region .quotation-table-structures > .quotation-table-label {
-		display: block;
 	}
 
 	.quotation-table-position {
@@ -1187,29 +1146,6 @@ a.quotation-region:hover {
 		grid-row: 2;
 	}
 
-	.quotation-table-evolution {
-		grid-column: 2;
-		grid-row: 3;
-	}
-
-	.quotation-table-reason {
-		grid-column: 1 / -1;
-		grid-row: 2;
-	}
-
-	.quotation-table-label {
-		display: block;
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: 0.5px;
-		color: var(--text-intermediate);
-	}
-
-	.quotation-table-price .quotation-table-label,
-	.quotation-table-structures .quotation-table-label {
-		display: none;
-	}
-
 	.quotation-position {
 		width: 100%;
 		margin-left: 0;
@@ -1220,71 +1156,10 @@ a.quotation-region:hover {
 		font-size: 1rem;
 	}
 
-	.quotation-table.is-own,
-	.quotation-table.is-own.is-region {
-		--quotation-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
-	}
-
-	.quotation-table.is-own .quotation-table-plant {
-		grid-column: 1 / -1;
-		grid-row: 1;
-	}
-
-	.quotation-table.is-own .quotation-table-price {
-		grid-column: 1;
-		grid-row: 2;
-	}
-
-	.quotation-table.is-own .quotation-table-own {
-		grid-column: 2;
-		grid-row: 2;
-	}
-
-	.quotation-table.is-own.is-region .quotation-table-region {
-		grid-column: 2;
-		grid-row: 2;
-	}
-
-	.quotation-table.is-own.is-region .quotation-table-own {
-		grid-column: 3;
-		grid-row: 2;
-	}
-
-	.quotation-table.is-own .quotation-table-position {
-		grid-column: 1;
-		grid-row: 3;
-	}
-
-	.quotation-table.is-own .quotation-table-deviation {
-		grid-column: 2;
-		grid-row: 3;
-	}
-
-	.quotation-table.is-own .quotation-table-row .quotation-table-structures {
-		grid-column: 3;
-		grid-row: 3;
-	}
-
-	.quotation-table.is-own .quotation-table-own .quotation-table-label,
-	.quotation-table.is-own .quotation-table-price .quotation-table-label,
-	.quotation-table.is-own .quotation-table-region .quotation-table-label,
-	.quotation-table.is-own .quotation-table-structures .quotation-table-label {
-		display: block;
-	}
-
-	.quotation-table.is-own .quotation-table-reason {
-		grid-column: 1 / -1;
-		grid-row: 2;
-	}
-
 }
 
 .quotation-entry-grid {
 	grid-template-columns: minmax(9rem, 22%) 14rem 14rem minmax(20rem, 1fr);
-}
-
-.quotation-entry-grid .quotation-price-field {
-	max-width: 12rem;
 }
 
 .quotation-entry-row.is-paused {
@@ -1317,16 +1192,12 @@ a.quotation-region:hover {
 	min-width: 0;
 }
 
-.quotation-entry-header small,
-.quotation-contribute-grid .util-table-head small {
+/* L'assiette d'un prix, à côté du nom de sa vente dans une tête. */
+.quotation-head-taxes {
 	margin-left: 0.5rem;
 	font-weight: normal;
 	text-transform: none;
 	letter-spacing: 0;
-}
-
-.quotation-price-label {
-	display: none;
 }
 
 /* La place d'une vignette pour une cotation sans espèce (`TableUi::getVignetteBlank()`) : son nom part du même bord
@@ -1523,7 +1394,7 @@ a.quotation-region:hover {
 	--field-border-color: var(--todo);
 }
 
-.quotation-price.is-expired .quotation-price-state {
+.quotation-price-expired {
 	color: var(--todo-on-light);
 	font-weight: bold;
 }
@@ -1817,56 +1688,18 @@ a.quotation-region:hover {
 
 }
 
-@media (min-width: 768px) and (max-width: 991px) {
+@media not all and (min-width: 992px) {
 
 	.quotation-entry-grid {
 		grid-template-columns: minmax(6rem, 14%) minmax(9rem, 0.9fr) minmax(9rem, 0.9fr) minmax(16rem, 1.6fr);
 	}
 
-	.quotation-entry-grid .quotation-price-field {
-		max-width: none;
-	}
-
 }
 
-@media (max-width: 767px) {
+@media (min-width: 992px) {
 
-	.quotation-entry-grid {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-
-	.quotation-entry-header {
-		display: none;
-	}
-
-	.quotation-entry-row {
-		align-items: start;
-		row-gap: 0.5rem;
-		padding-top: 0.5rem;
-		padding-bottom: 0.75rem;
-	}
-
-	.quotation-entry-name,
-	.quotation-source,
-	.quotation-pause {
-		grid-column: 1 / -1;
-	}
-
-	.quotation-source-tracking {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
-	.quotation-source-tracking-head {
-		flex: none;
-		margin-bottom: 0;
-	}
-
-	.quotation-price-label {
-		display: block;
-		margin-bottom: 0.25rem;
-		color: var(--text-intermediate);
+	.quotation-entry-grid .quotation-price-field {
+		max-width: 12rem;
 	}
 
 }
@@ -1874,10 +1707,6 @@ a.quotation-region:hover {
 
 .quotation-contribute {
 	padding: 4rem 0 6rem;
-}
-
-.quotation-contribute .util-steps {
-	margin-bottom: 3rem;
 }
 
 .quotation-contribute-header {
@@ -1925,6 +1754,32 @@ label.quotation-contribute-sector:hover {
 .quotation-contribute-grid .quotation-price-field input {
 	padding-top: 0.5rem;
 	padding-bottom: 0.5rem;
+}
+
+/* Un prix hors de la fourchette n'empêche pas l'envoi : il prend l'encre d'un avertissement, l'erreur garde le rouge. */
+.quotation-contribute-grid .quotation-guard {
+	color: var(--warning-on-light);
+}
+
+/* Les prix d'une ferme, sans champ, sur trois colonnes à toutes les largeurs. */
+.quotation-contribute-read {
+	grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.quotation-contribute-read .quotation-head-taxes {
+	margin-left: var(--space-xxs);
+}
+
+@media not all and (min-width: 768px) {
+
+	.quotation-contribute-read > .util-table-head {
+		align-items: end;
+	}
+
+	.quotation-contribute-read > .util-table-head > :not(:first-child) {
+		width: 5.5rem;
+	}
+
 }
 
 .quotation-contribute-signup {
@@ -2129,26 +1984,9 @@ label.quotation-contribute-sector:hover {
 	grid-template-columns: minmax(min-content, 1fr) auto auto auto;
 }
 
-/* Le pied des réglages d'une collecte prend la teinte de la tête du réseau, au-dessus : le gris du
-   pied par défaut se lisait mal à côté de la bande lavande. Un groupe garde le pied du composant,
-   sa tête n'ayant pas de teinte propre à reprendre. */
-.quotation-collect-settings-network {
-	--record-foot-background: var(--network-background);
-}
-
-/* Le mot est un texte libre et la fiche coupe ce qui dépasse : une adresse sans point de coupure y
-   perdrait sa fin. */
+/* Le mot est un texte libre : une adresse sans point de coupure sortirait de son bloc. */
 .quotation-collect-word {
 	overflow-wrap: anywhere;
-}
-
-/* Le pied grandit avec le mot : la liste qui le côtoie part du haut de la carte, sans se centrer sur lui. */
-@media (min-width: 992px) {
-
-	.util-record-branches:has(.quotation-collect-word) > .util-record-list {
-		align-self: start;
-	}
-
 }
 
 .quotation-community-quotations {
@@ -2192,6 +2030,53 @@ label.quotation-contribute-sector:hover {
 	overflow-wrap: anywhere;
 }
 
+/* La tête n'a que la case qui coche tout et son libellé, d'un bout à l'autre de la liste. */
+.quotation-respondents-all {
+	grid-column: 1 / -1;
+	column-gap: var(--space-xs);
+}
+
+/* La tête d'un groupe de fermes : sa case dans la piste des cases, son titre et son compte, puis la phrase du groupe à la
+   suite. Un groupe sans rangée à cocher garde la place de la case, pour que les titres s'alignent. */
+.quotation-respondents-batch > .quotation-respondents-group {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: var(--space-xs);
+	contain: inline-size;
+	font-weight: bold;
+}
+
+.quotation-respondents-group-check {
+	flex: none;
+}
+
+.quotation-respondents-group-check:empty {
+	width: calc(var(--space-md) + var(--space-xs));
+}
+
+.quotation-respondents-group-note {
+	font-weight: normal;
+}
+
+/* Au téléphone, la case d'une tête se pose sous celles des rangs, dont la cellule touche le bord, et la phrase passe dessous. */
+@media not all and (min-width: 768px) {
+
+	.quotation-respondents-group-check {
+		width: var(--touch-target);
+		margin-left: calc(-1 * var(--space-md));
+	}
+
+	.quotation-respondents-group-check:empty {
+		display: none;
+	}
+
+	.quotation-respondents-group-note {
+		flex-basis: 100%;
+	}
+
+}
+
 .quotation-collects {
 	grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.4fr) auto auto auto;
 }
@@ -2207,6 +2092,12 @@ label.quotation-contribute-sector:hover {
 	.quotation-collects > .util-table-row > .quotation-collects-scope {
 		order: 5;
 		flex-basis: 100%;
+	}
+
+	/* La liste d'un membre tient en deux rangées : ses filières, plus courtes qu'un périmètre, suivent la période. */
+	.quotation-collects-member > .util-table-row > .quotation-collects-scope {
+		flex: 1 1 0;
+		text-align: right;
 	}
 
 }
@@ -2239,20 +2130,21 @@ label.quotation-contribute-sector:hover {
 		--quotation-columns: var(--table-stack-columns);
 	}
 
-	/* La fourchette du gestionnaire passe seule sur sa rangée, au-dessus des prix sans écrêtage, à qui elle
-	   ne se compare qu'une fois les deux alignées. */
-	.quotation-table.is-collect-untrimmed > .util-table-row > .quotation-table-range:not(.quotation-table-untrimmed) {
-		flex-basis: 100%;
+	/* La jauge prend la place que lui laisse la rangée, et l'écart garde sa largeur, pour des jauges alignées. Son
+	   minimum laisse la place d'une fourchette à trois chiffres. */
+	.quotation-table.is-collect-own .quotation-table-position {
+		flex: 1 0 1.5rem;
 	}
 
-	/* La jauge se lit à côté de son libellé, à la mesure de celle du bureau, au lieu de prendre une rangée
-	   entière. */
 	.quotation-table.is-collect-own .quotation-position {
-		display: inline-block;
-		width: 6rem;
-		margin-left: var(--space-xxs);
+		width: min(5rem, 100%);
+		margin-left: auto;
 		padding-top: 0;
-		vertical-align: middle;
+	}
+
+	.quotation-table.is-collect-own .quotation-table-deviation {
+		min-width: 4.25rem;
+		text-align: right;
 	}
 
 	.quotation-collect-taxes::after,
@@ -2292,10 +2184,10 @@ label.quotation-contribute-sector:hover {
 		}
 
 		/* La famille cache l'en-tête de la position et de l'écart à ce palier et les pose sous la
-		   rangée : leur `data-label`, que le rang du téléphone imprime aussi, est alors seul à les
+		   rangée : leur `data-head`, que le rang du téléphone n'imprime pas, est alors seul à les
 		   nommer, dans la voix des étiquettes posées au-dessus de leur valeur (util-table-dates). */
 		.quotation-table.is-collect-own > .util-table-row > :is(.quotation-table-position, .quotation-table-deviation)::before {
-			content: attr(data-label);
+			content: attr(data-head);
 			display: block;
 			font-size: 0.9rem;
 			color: var(--muted);

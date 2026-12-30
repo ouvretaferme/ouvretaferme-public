@@ -87,7 +87,8 @@ class CabinetImportLib {
 
 	/**
 	 * Crée une fiche par ligne du tableau relevé, chacune construite par CabinetLib::buildAsset(),
-	 * donc par build(). Sans $write, les lignes ne sont que construites.
+	 * donc par build(). Sans $write, les lignes ne sont que construites. Une fiche refusée n'arrête pas les
+	 * suivantes, sauf sous la transaction d'un appelant, que rollBack() viderait avec elle : l'exception lui revient.
 	 *
 	 * @return array{created: int, refused: int, divergent: int, unresolved: int}
 	 */
@@ -101,6 +102,8 @@ class CabinetImportLib {
 			'divergent' => 0,
 			'unresolved' => 0,
 		];
+
+		$isolated = (Asset::model()->inTransaction() === FALSE);
 
 		foreach($assets as $index => $asset) {
 
@@ -128,61 +131,89 @@ class CabinetImportLib {
 
 			if($write) {
 
+				// Une transaction par fiche, refermée dans tous les cas : AssetLib::createFrom() ouvre la sienne,
+				// qu'une exception laisse ouverte sur la pile du cadriciel, et les fiches suivantes s'y imbriquaient
+				// sans plus jamais rien valider. Elle couvre aussi le dérogatoire du tableau, posé après la fiche :
+				// une fiche dont le dérogatoire est refusé ne reste pas en base, et la ligne comptée refusée l'est.
+				Asset::model()->beginTransaction();
+
 				try {
 
 					$eAsset['createdBy'] = $eUser;
 					AssetLib::create($eAsset);
-					$counts['created']++;
 
-					// resume() retrouve aussi le dérogatoire, sur le plan fiscal théorique de OTF, que
-					// le cabinet ne suit pas toujours : une structure portait 594,84 € de dérogatoire recalculé
-					// contre 162,18 € au 145. Le solde du tableau se pose donc ensuite comme à l'écran,
-					// par le champ de reprise, qui remet la reprise déjà constatée à zéro.
-					$excessGap = NULL;
+					$eAssetCreated = AssetLib::getById($eAsset['id']);
 
-					if(isset($asset['excessEnd']) and $eAsset['isExcess']) {
+					// Les montants du tableau se posent après la fiche, comme à l'écran. create() prend un cumul nul pour un
+					// cumul à calculer (AmortizationLib::resume()) : un 0 écrit au tableau se repose, seule une colonne
+					// absente garde le plan. Le solde du 145 est celui du tableau, par le champ de reprise, qui remet la
+					// reprise déjà constatée à zéro : le cabinet ne suit pas toujours le plan fiscal théorique de OTF, une
+					// structure portait 594,84 € d'après le plan contre 162,18 € au 145.
+					$amounts = [];
 
-						// resume() écrit par Asset::model()->update($eAsset, …), qui laisse l'élément
-						// tel quel : le dérogatoire recalculé ne se lit qu'en base.
-						$eAssetResumed = Asset::model()
-							->select(['excessAmortization', 'excessRecovery'])
-							->whereId($eAsset['id'])
-							->get();
+					if(isset($asset['economicEnd'])) {
+						$amounts['economicAmortization'] = (float)$asset['economicEnd'];
+					}
 
-						$excessComputed = round($eAssetResumed['excessAmortization'] - $eAssetResumed['excessRecovery'], 2);
+					if($eAssetCreated['isExcess'] and (isset($asset['economicEnd']) or isset($asset['excessEnd']))) {
+						$amounts['excessAmortization'] = $asset['excessEnd'] ?? 0.0;
+					}
+
+					if($amounts !== []) {
 
 						$fw = new \FailWatch();
 
-						$eAsset->build(['excessAmortization'], ['excessAmortization' => $asset['excessEnd']]);
+						$eAssetCreated->build(array_keys($amounts), $amounts);
 
 						$fw->validate();
 
-						AssetLib::update($eAsset, ['excessAmortization']);
-
-						$excessGap = round((float)$eAsset['excessAmortization'] - $excessComputed, 2);
+						AssetLib::update($eAssetCreated, array_keys($amounts));
 
 					}
 
-					// Sur une fiche reprise, AmortizationLib::resume() REJOUE le plan et écrase
-					// economicAmortization par son propre calcul : la valeur du tableau n'est pas
-					// posée, elle est retrouvée. Rien ne garantit qu'elle le soit (le cabinet peut
-					// proratiser autrement), donc l'écart se mesure au lieu d'être supposé.
-					$expected = round((float)($asset['economicEnd'] ?? 0), 2);
-					$computed = round((float)$eAsset['economicAmortization'], 2);
-					$gap = round($computed - $expected, 2);
+					// Rien ne garantit que le plan retrouve le cumul du tableau (le cabinet peut proratiser autrement, une
+					// date ou une durée peut être mal lue), donc l'écart se mesure au lieu d'être supposé.
+					$line = $label.'  créée #'.$eAssetCreated['id'];
+					$isResumed = ($eAssetCreated['resumeDate'] !== NULL and $eAssetCreated['economicMode'] !== Asset::WITHOUT);
 
-					if(abs($gap) >= 0.01) {
-						$counts['divergent']++;
-						$out($label.'  créée #'.$eAsset['id'].'  cumul recalculé '.self::money($computed).' contre '.self::money($expected).' au tableau, écart '.self::money($gap));
-					} else {
-						$out($label.'  créée #'.$eAsset['id']);
+					if($isResumed) {
+
+						$resumed = AmortizationLib::computeResumed($eAssetCreated);
+						$expected = round((float)$eAssetCreated['economicAmortization'], 2);
+						$computed = round($resumed['economicAmortization'], 2);
+						$gap = round($computed - $expected, 2);
+
+						if(isset($asset['economicEnd']) === FALSE) {
+							$line .= '  cumul '.self::money($expected).' d\'après le plan, absent du tableau';
+						} else if(abs($gap) >= 0.01) {
+							$counts['divergent']++;
+							$line .= '  cumul '.self::money($computed).' d\'après le plan contre '.self::money($expected).' au tableau, écart '.self::money($gap);
+						}
+
 					}
 
-					if($excessGap !== NULL) {
-						$out('        dérogatoire repris '.self::money($eAsset['excessAmortization']).', OTF recalculait '.self::money($excessComputed).($excessGap !== 0.0 ? ', écart '.self::money($excessGap) : ''));
+					$out($line);
+
+					if($isResumed and $eAssetCreated['isExcess'] and (isset($asset['excessEnd']) or $eAssetCreated->isExcessDotationPossible())) {
+
+						$excess = round($eAssetCreated['excessAmortization'] - $eAssetCreated['excessRecovery'], 2);
+						$excessComputed = round($resumed['excessAmortization'] - $resumed['excessRecovery'], 2);
+						$excessGap = round($excess - $excessComputed, 2);
+
+						$out('        dérogatoire repris '.self::money($excess).(isset($asset['excessEnd']) ? '' : ', absent du tableau').', OTF recalculait '.self::money($excessComputed).($excessGap !== 0.0 ? ', écart '.self::money($excessGap) : ''));
+
 					}
 
-				} catch(\Exception $e) {
+					Asset::model()->commit();
+					$counts['created']++;
+
+				} catch(\Throwable $e) {
+
+					if($isolated === FALSE) {
+						throw $e;
+					}
+
+					Asset::model()->rollBack();
 					$counts['refused']++;
 					$out($label.'  ÉCHEC : '.$e->getMessage());
 				}

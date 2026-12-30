@@ -220,6 +220,48 @@ class BankAccountNumberLinkedTest extends BankFixtureTest {
 	}
 
 	/**
+	 * Le cadenas d'une écriture est son numéro ou sa déclaration de TVA, pas sa seule date de validation : la ligne
+	 * d'un FEC importé numérotée sans ValidDate, et la ligne qu'une déclaration a prise sans la numéroter, gardent la
+	 * banque sur son numéro. Elles changeaient de compte en silence.
+	 */
+	public function testLockedOperationsKeepTheAccountNumber(): void {
+
+		$eBankAccount = $this->getBankAccount();
+		$eFinancialYear = $this->getFinancialYear();
+		$class = $this->getOtherBankClass();
+
+		$locks = [
+			'numérotée sans date de validation, comme une ligne de FEC importé' => ['number' => 999001],
+			'prise par une déclaration de TVA sans être numérotée' => ['vatDeclaration' => new \vat\Declaration(['id' => 999001])],
+		];
+
+		foreach($locks as $label => $lock) {
+
+			// Sans build() : une ligne figée sur le numéro de la banque, comme l'import ou la déclaration la laissent
+			$eOperation = new \journal\Operation($lock + [
+				'financialYear' => $eFinancialYear, 'date' => $eFinancialYear['startDate'], 'occurredAt' => $eFinancialYear['startDate'],
+				'accountNumber' => $eBankAccount['accountNumber'], 'accountLabel' => \account\AccountLabelLib::pad($eBankAccount['accountNumber']),
+				'journalCode' => $this->getJournalCode(6.0), 'description' => 'Ligne figée du décor', 'type' => \journal\Operation::DEBIT, 'amount' => 6.0,
+			]);
+			\journal\Operation::model()->insert($eOperation);
+
+			try {
+
+				$this->assertFalse($eBankAccount->acceptUpdateAccountNumber(), 'une ligne '.$label.' garde la banque sur son numéro');
+
+				\journal\OperationLib::updateAccountNumber(new \Collection([$eOperation['id'] => $eOperation]), $class);
+
+				$this->assertEquals($eBankAccount['accountNumber'], \journal\Operation::model()->whereId($eOperation['id'])->getValue('accountNumber'), 'une ligne '.$label.' ne change pas de compte');
+
+			} finally {
+				\journal\Operation::model()->delete($eOperation);
+			}
+
+		}
+
+	}
+
+	/**
 	 * Un cahier de caisse qui remet ses espèces sur le numéro de la banque le suit quand la banque est seule
 	 * dessus, et le garde quand une autre banque le partage.
 	 */

@@ -53,7 +53,7 @@ class TaskWeekGridUi {
 			if($ccTask->empty()) {
 
 				$h .= \main\DesignUi::getBlockEmpty(
-					$cTask->empty() ? s("Aucune intervention cette semaine") : s("Rien ne reste à montrer avec ces filtres"),
+					$cTask->empty() ? s("Aucune intervention cette semaine") : s("Les interventions faites sont masquées"),
 					buttons: ($empty and $canCreate) ? TaskCreateUi::getEmptyButton($eStructure, 'taskWeek', $week, $canCreateByStatus, \structure\Member::GRID) : ''
 				);
 
@@ -153,7 +153,7 @@ class TaskWeekGridUi {
 		$h = '<div id="planning-grid-locked">';
 
 			if($locked) {
-				$h .= \util\FormUi::info(s("Une intervention commencée garde son jour."));
+				$h .= \util\FormUi::info(s("Vous ne pouvez plus déplacer une intervention commencée."));
 			}
 
 		$h .= '</div>';

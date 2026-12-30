@@ -1,6 +1,9 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+require_once __DIR__.'/../../../main/main/test/ListPressFixture.php';
+
 /**
  * La règle qui dit qu'une facture attend son règlement, écrite deux fois par nécessité : en SQL par
  * `InvoiceLib::applyAwaitingPayment()`, qui sert aux filtres et aux tuiles de la liste des factures et au
@@ -9,11 +12,15 @@ namespace selling;
  * en brouillon, annulée, à zéro et en avoir, et vérifie que les deux écritures rendent la même réponse et
  * que c'est la bonne. Il tient aussi le retard (`Invoice::getLateDays()`), les filtres neufs de la liste
  * (`overdue`, `toSend`, `amount`, `amountMin`, `amountMax`) et la lecture de la recherche
- * (`InvoiceUi::readOmniboxQuery()`), qui écarte ce qui ne se lit pas.
+ * (`InvoiceUi::readOmniboxQuery()`), qui écarte ce qui ne se lit pas, et le rang d'une facture sans geste de lot, que la
+ * liste n'offre pas à cocher.
  *
  * Lancement : dev/test package=selling file=InvoiceLate
  */
 class InvoiceLateTest extends \dev\TransactionTest {
+
+	use \main\ListPressFixture;
+	use \structure\PageReplayFixture;
 
 	const STRUCTURE = \structure\FixtureLib::F1;
 
@@ -49,6 +56,7 @@ class InvoiceLateTest extends \dev\TransactionTest {
 		$this->eCustomer = new Customer([
 			'structure' => $this->eStructure,
 			'type' => Customer::PRIVATE,
+			'destination' => Customer::INDIVIDUAL,
 			'name' => 'Ai retard '.uniqid(),
 			'firstName' => 'Ai',
 			'lastName' => 'Retard',
@@ -93,6 +101,8 @@ class InvoiceLateTest extends \dev\TransactionTest {
 		]);
 
 		Invoice::model()->insert($eInvoice);
+
+		$eInvoice['passSubscription'] = FALSE;
 
 		return $eInvoice;
 
@@ -245,6 +255,24 @@ class InvoiceLateTest extends \dev\TransactionTest {
 
 	}
 
+	/** Une facture annulée n'a plus de geste de lot, donc pas de case : la feuille du socle atténue son rang tant qu'on en coche d'autres. */
+	public function testAnInvoiceWithoutGestureSaysIt(): void {
+
+		$eInvoice = $this->createInvoice(100.00, '2026-06-30', Invoice::NOT_PAID);
+		$eInvoiceCanceled = $this->createInvoice(80.00, '2026-06-30', Invoice::NOT_PAID, Invoice::CANCELED);
+
+		$data = new \stdClass();
+		$thrown = $this->replayPage('/ferme/'.$this->eStructure['id'].'/factures', NULL, 'GET', \user\UserLib::getByEmail(\structure\FixtureLib::AUTHOR), ['ids' => $eInvoice['id'].','.$eInvoiceCanceled['id']], data: $data);
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'la liste des factures s\'affiche : '.$this->describeThrown($thrown));
+
+		$html = new InvoiceUi()->getList($data->cInvoice, $data->cPaymentMethod);
+
+		$this->assertIdleRows(1, 1, $html, 'la facture annulée, contre celle qui attend son règlement');
+		$this->assertGroupHeads(1, $html, 'l\'intertitre de la date coche ses factures');
+
+	}
+
 	public function testReadOmniboxQuery(): void {
 
 		$this->assertEquals(
@@ -286,6 +314,10 @@ class InvoiceLateTest extends \dev\TransactionTest {
 			\selling\InvoiceUi::readOmniboxQuery(['date' => '2026-11']),
 			'un mois se lit'
 		);
+
+		$this->assertEquals(['paidAt' => '2026-11'], \selling\InvoiceUi::readOmniboxQuery(['paidAt' => '2026-11']), 'le mois d\'un règlement se lit');
+		$this->assertEquals([], \selling\InvoiceUi::readOmniboxQuery(['paidAt' => '2026-13']), 'un mois de règlement qui n\'existe pas est écarté');
+		$this->assertEquals([], \selling\InvoiceUi::readOmniboxQuery(['paidAt' => '2026']), 'une année de règlement aussi, aucun libellé ne la nomme');
 
 		$this->assertEquals(['date' => '2026'], \selling\InvoiceUi::readOmniboxQuery(['date' => '2026']), 'une année se cherche toujours par morceau');
 

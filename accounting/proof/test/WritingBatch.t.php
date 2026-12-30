@@ -5,6 +5,9 @@ namespace proof;
  * « Créer les écritures » sur plusieurs justificatifs à la fois (chantier pieces-justificatives, lot
  * ecritures-par-lot), dans les quatre régimes :
  * - la vérification range chaque pièce en traitée ou ignorée, avec sa raison, sans rien écrire ;
+ * - une pièce au numéro repris d'une année sur l'autre s'écrit, une seule fois dans son exercice ;
+ * - une facture de janvier dont l'opération bancaire de décembre porte déjà l'achat ne s'écrit pas une seconde fois, et
+ *   une charge de janvier réellement due au même numéro s'écrit au livre-journal puis se rapproche ;
  * - une pièce écrite par lot porte les mêmes écritures qu'une pièce jumelle saisie depuis sa fiche, par la
  *   page de la saisie (`operation:doCreate`) et la grille que son formulaire poste ;
  * - la trame qui autoliquide bascule la pièce comme depuis la fiche ;
@@ -68,6 +71,258 @@ class WritingBatchTest extends ProofFixtureTest {
 			} else {
 				$this->assertEquals([], $checked['ignored'], $regime.' : sans TVA lue, la trame s\'applique');
 			}
+
+		});
+
+	}
+
+	/**
+	 * Un fournisseur reprend ses numéros chaque année : l'achat du même numéro écrit dans l'exercice précédent
+	 * n'écarte pas la pièce, qui s'écrit. Écrite puis détachée de son écriture, elle est écartée comme déjà écrite.
+	 */
+	public function testANumberReusedFromThePreviousYearIsWritten(): void {
+
+		$eFinancialYearBefore = \financialYear\FinancialYearLib::getAll()
+			->find(fn(\financialYear\FinancialYear $e) => $e['endDate'] < $this->getFinancialYear()['startDate'])
+			->sort(['startDate' => SORT_DESC])
+			->first() ?? new \financialYear\FinancialYear();
+
+		if($this->assertDecorPresent($eFinancialYearBefore->notEmpty(), 'un exercice avant l\'exercice ouvert de la structure '.static::STRUCTURE) === FALSE) {
+			return;
+		}
+
+		$this->eachBatchRegime(function(string $regime, bool $hasVat, \financialYear\FinancialYear $eFinancialYear, \thirdParty\ThirdParty $eThirdPartySupplier, \thirdParty\ThirdParty $eThirdPartyEmployee) use($eFinancialYearBefore) {
+
+			$eProof = $this->createProof(120.0, [['rate' => 20, 'base' => 100.0, 'amount' => 20.0]], $eThirdPartySupplier);
+			$ePattern = $this->createPattern([$this->getLineFull($hasVat ? 100 : NULL)]);
+
+			$hashBefore = $this->createOperationGroup(120.0, 'Achat de l\'exercice précédent', $eFinancialYearBefore['startDate'], eThirdParty: $eThirdPartySupplier);
+
+			// Sans OperationLib, qui demande le formulaire entier : le cas ne lit que la pièce et l'exercice
+			\journal\Operation::model()
+				->whereHash($hashBefore)
+				->update(['document' => $eProof['number'], 'financialYear' => $eFinancialYearBefore]);
+
+			$write = fn() => WritingBatchLib::write($this->getStructureBatch(), [$eProof['id']], $ePattern, WritingLib::EMPLOYEE_CLASS, $eThirdPartyEmployee);
+
+			$this->assertEquals([$eProof['id']], $write()['written'], $regime.' : la pièce s\'écrit');
+
+			$this->assertTrue(array_diff($this->getHashes($eProof), [$hashBefore]) !== [], $regime.', contrôle du décor : sous son numéro');
+
+			// Sans OperationLib::delete(), qui retirerait aussi le numéro de l'écriture (`WritingLib::deleteCopiedDocument()`)
+			Operation::model()->whereProof($eProof)->delete();
+
+			$written = $write();
+
+			$this->assertEquals([], $written['written'], $regime.' : elle ne s\'écrit pas deux fois');
+			$this->assertEquals(WritingBatchLib::WRITTEN, $written['ignored'][$eProof['id']]['reason'], $regime.' : déjà écrite dans son exercice');
+
+		});
+
+	}
+
+	/**
+	 * La facture de janvier payée en décembre : l'attribution de l'opération bancaire a enregistré l'achat sous son numéro,
+	 * par le chemin de la saisie. Le lot ignore la pièce, et l'achat reste enregistré une fois, en trésorerie comme à
+	 * l'engagement.
+	 */
+	public function testAPurchasePaidBeforeItsInvoiceIsNotWrittenTwice(): void {
+
+		$date = date('Y-m-d', strtotime($this->getFinancialYear()['endDate'].' + 5 days'));
+		$datePaid = date('Y-m-d', strtotime($this->getFinancialYear()['endDate'].' - 16 days'));
+
+		$eFinancialYearNext = \financialYear\FinancialYearLib::getByDate($date);
+
+		if($this->assertDecorPresent($eFinancialYearNext->notEmpty() and $eFinancialYearNext['status'] === \financialYear\FinancialYear::OPEN, 'un exercice ouvert après l\'exercice de la structure '.static::STRUCTURE) === FALSE) {
+			return;
+		}
+
+		$this->eachBatchRegime(function(string $regime, bool $hasVat, \financialYear\FinancialYear $eFinancialYear, \thirdParty\ThirdParty $eThirdPartySupplier, \thirdParty\ThirdParty $eThirdPartyEmployee) use($eFinancialYearNext, $date, $datePaid) {
+
+			foreach([\financialYear\FinancialYear::ACCRUAL, \financialYear\FinancialYear::CASH] as $accountingType) {
+
+				$case = $regime.', '.$accountingType;
+
+				$this->setAccountingType($accountingType);
+
+				// Sans FinancialYearLib : le cas ne lit que la tenue de l'exercice où la pièce s'écrirait
+				\financialYear\FinancialYear::model()->update($eFinancialYearNext, [
+					'accountingMode' => \financialYear\FinancialYear::ACCOUNTING,
+					'accountingType' => $accountingType,
+				]);
+				\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+
+				$this->eFinancialYearBatch = \financialYear\FinancialYearLib::getById($eFinancialYear['id']);
+
+				$ePattern = $this->createPattern([$this->getLineFull($hasVat ? 100 : NULL)]);
+				$write = fn(Proof $eProof) => WritingBatchLib::write($this->getStructureBatch(), [$eProof['id']], $ePattern, WritingLib::EMPLOYEE_CLASS, $eThirdPartyEmployee);
+
+				$eProof = $this->createProof(120.0, [['rate' => 20, 'base' => 100.0, 'amount' => 20.0]], $eThirdPartySupplier);
+				$eProof['date'] = $date;
+				ProofLib::update($eProof, ['date']);
+
+				$this->allocatePurchase($eProof, $datePaid, $hasVat);
+
+				$hashes = $this->getHashes($eProof);
+				$this->assertEquals(1, count($hashes), $case.', contrôle du décor : l\'achat est enregistré au paiement');
+
+				$written = $write($eProof);
+
+				$this->assertEquals([], $written['written'], $case.' : la pièce ne s\'écrit pas');
+				$this->assertEquals(WritingBatchLib::WRITTEN, $written['ignored'][$eProof['id']]['reason'], $case.' : déjà écrite');
+				$this->assertEquals($hashes, $this->getHashes($eProof), $case.' : l\'achat reste enregistré une fois');
+
+				// Le même décor sous un autre numéro : la pièce s'écrit
+				$eProofOther = $this->createProof(120.0, [['rate' => 20, 'base' => 100.0, 'amount' => 20.0]], $eThirdPartySupplier);
+				$eProofOther['date'] = $date;
+				ProofLib::update($eProofOther, ['date']);
+
+				$this->assertEquals([$eProofOther['id']], $write($eProofOther)['written'], $case.', contrôle du décor : une autre facture de janvier s\'écrit');
+
+			}
+
+		});
+
+	}
+
+	/**
+	 * La charge de janvier réellement due, au numéro que l'achat de décembre portait déjà : la pièce ne se saisit plus
+	 * depuis sa fiche ni par lot, elle s'écrit au livre-journal sans justificatif, puis « Rapprochement manuel » la lui
+	 * rattache. Les deux charges restent, et la pièce n'est rapprochée que de la sienne.
+	 */
+	public function testAPurchaseDueUnderAReusedNumberIsWrittenByHandThenAttached(): void {
+
+		$date = date('Y-m-d', strtotime($this->getFinancialYear()['endDate'].' + 5 days'));
+		$datePaid = date('Y-m-d', strtotime($this->getFinancialYear()['endDate'].' - 16 days'));
+
+		$eFinancialYearNext = \financialYear\FinancialYearLib::getByDate($date);
+
+		if($this->assertDecorPresent($eFinancialYearNext->notEmpty() and $eFinancialYearNext['status'] === \financialYear\FinancialYear::OPEN, 'un exercice ouvert après l\'exercice de la structure '.static::STRUCTURE) === FALSE) {
+			return;
+		}
+
+		$this->eachBatchRegime(function(string $regime, bool $hasVat, \financialYear\FinancialYear $eFinancialYear, \thirdParty\ThirdParty $eThirdPartySupplier, \thirdParty\ThirdParty $eThirdPartyEmployee) use($eFinancialYearNext, $date, $datePaid) {
+
+			// Sans FinancialYearLib : le cas ne lit que la tenue de l'exercice où la pièce s'écrit
+			\financialYear\FinancialYear::model()->update($eFinancialYearNext, ['accountingMode' => \financialYear\FinancialYear::ACCOUNTING]);
+			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+
+			$ePattern = $this->createPattern([$this->getLineFull($hasVat ? 100 : NULL)]);
+
+			$eProof = $this->createProof(120.0, [['rate' => 20, 'base' => 100.0, 'amount' => 20.0]], $eThirdPartySupplier);
+			$eProof['date'] = $date;
+			ProofLib::update($eProof, ['date']);
+
+			$this->allocatePurchase($eProof, $datePaid, $hasVat);
+
+			$hashesBefore = $this->getHashes($eProof);
+
+			$written = WritingBatchLib::write($this->getStructureBatch(), [$eProof['id']], $ePattern, WritingLib::EMPLOYEE_CLASS, $eThirdPartyEmployee);
+			$this->assertEquals(WritingBatchLib::WRITTEN, $written['ignored'][$eProof['id']]['reason'] ?? NULL, $regime.', contrôle du décor : la pièce est dite déjà écrite');
+
+			// « Enregistrer une écriture » au livre-journal : la même grille, sans le justificatif ni son payeur
+			$input = array_diff_key($this->getUnitInput($eProof, $ePattern, $eThirdPartyEmployee, $hasVat), array_flip(['proof', 'paidBy', 'pattern']));
+			$input['financialYear'] = (string)$eFinancialYearNext['id'];
+			$input['date'] = array_fill(0, count($input['date']), $date);
+
+			$action = $this->runPage('doCreate', 'POST', $input);
+
+			$this->assertTrue($action instanceof \RedirectAction, $regime.' : l\'écriture s\'enregistre au livre-journal');
+
+			$hashes = array_values(array_diff($this->getHashes($eProof), $hashesBefore));
+			$this->assertEquals(1, count($hashes), $regime.' : sous le numéro de la pièce, à côté de l\'achat de décembre');
+
+			$eProofRead = $this->reload($eProof);
+			$this->assertFalse($eProofRead['attached'], $regime.', contrôle du décor : elle ne se rattache pas d\'elle-même');
+
+			$candidates = OperationLib::getCandidates($eProofRead, ProofLib::getSearch(''), [])->getColumn('hash');
+			$this->assertTrue(in_array($hashes[0], $candidates, TRUE), $regime.' : « Rapprochement manuel » la propose');
+
+			$action = $this->runPage('doAttach', 'POST', ['id' => (string)$eProof['id'], 'hash' => $hashes], 'proof/proof');
+
+			$this->assertTrue($action instanceof \ViewAction, $regime.' : « Rapprocher » aboutit');
+
+			$eProofRead = $this->reload($eProof);
+			$this->assertTrue($eProofRead['attached'], $regime.' : la pièce est rapprochée');
+			$this->assertEquals($hashes, array_values($eProofRead['cProofOperation']->getColumn('hash')), $regime.' : de la charge de janvier seule');
+			$this->assertEquals($this->sorted([...$hashesBefore, ...$hashes]), $this->getHashes($eProof), $regime.' : les deux charges restent enregistrées');
+
+		});
+
+	}
+
+	/** L'attribution d'une opération bancaire à l'achat d'un justificatif, comme la page `bank/cashflow:doAllocate` l'écrit. */
+	private function allocatePurchase(Proof $eProof, string $date, bool $hasVat): void {
+
+		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -120.0, 'Achat payé avant sa facture', $date);
+		$eMethod = $this->getMethod();
+
+		$_POST = ['journalCode' => $this->getJournalCode(-120.0)['id'], 'paymentMethod' => $eMethod['id']];
+
+		$input = [
+			'financialYear' => $this->getFinancialYear()['id'],
+			'cashflow' => $eCashflow['id'],
+			'paymentMethod' => $eMethod['id'],
+			'paymentDate' => $date,
+			'date' => [$date],
+			'accountNumber' => [self::ACCOUNT_CHARGE],
+			'accountLabel' => [\account\AccountLabelLib::pad(self::ACCOUNT_CHARGE)],
+			'description' => ['Achat payé avant sa facture'],
+			'document' => [$eProof['number']],
+			'thirdParty' => [(string)$eProof['thirdParty']['id']],
+			'type' => [\journal\Operation::DEBIT],
+			'amount' => [$hasVat ? 100 : 120],
+			'vatRate' => [$hasVat ? '20' : '0'],
+			'vatValue' => [$hasVat ? '20' : '0'],
+		] + ($hasVat ? ['vatRule' => [\journal\Operation::VAT_STD_DEDUCTIBLE]] : []);
+
+		$cOperation = new \Collection();
+		$fw = new \FailWatch();
+
+		// Un refus de la saisie sort par une FailAction, qui n'a pas de message : la liste dit lequel
+		try {
+			$cOperation = \bank\CashflowLib::allocate(\structure\Structure::getConnected(), $eCashflow, $this->getFinancialYear(), $input, FALSE, $input);
+		} catch(\FailAction) {
+		}
+
+		$_POST = [];
+
+		$this->assertEquals([[], $hasVat ? 3 : 2], [array_column($fw->get(), 1), $cOperation->count()], 'l\'opération bancaire du décor est attribuée');
+
+	}
+
+	/**
+	 * Le panneau « Créer les écritures » s'ouvre et se rouvre en GET, hors de toute transaction : sa vérification ne
+	 * verrouille pas la pièce, ce que `getForUpdate()` refuse hors transaction. La transaction du test ne se quitte
+	 * pas, et le verrou s'y prendrait sans lever : le cas lit donc la trace des requêtes du panneau, où la saisie
+	 * qui suit montre le verrou de la pièce.
+	 */
+	public function testPanelDoesNotLockTheProof(): void {
+
+		$this->eachBatchRegime(function(string $regime, bool $hasVat, \financialYear\FinancialYear $eFinancialYear, \thirdParty\ThirdParty $eThirdPartySupplier, \thirdParty\ThirdParty $eThirdPartyEmployee) {
+
+			$eProof = $this->createProof(120.0, [['rate' => 20, 'base' => 100.0, 'amount' => 20.0]], $eThirdPartySupplier);
+			$ePattern = $this->createPattern([$this->getLineFull(100)]);
+
+			$input = [
+				'ids' => [$eProof['id']],
+				'pattern' => (string)$ePattern['id'],
+				'paidBy' => WritingLib::EMPLOYEE_CLASS,
+				'payerThirdParty' => (string)$eThirdPartyEmployee['id'],
+			];
+
+			$action = NULL;
+			$tables = \pass\LockOrderTest::getLockedTables(function() use($input, &$action) {
+				$action = $this->runPage('writing', 'GET', $input, 'proof/batch');
+			});
+
+			$this->assertTrue($action instanceof \ViewAction, $regime.' : le panneau s\'ouvre');
+			$this->assertEquals([$eProof['id']], array_keys(new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->checked['treated']), $regime.' : la pièce est vérifiée jusqu\'au payeur');
+			$this->assertFalse(in_array(Proof::model()->getTable(), $tables, TRUE), $regime.' : le panneau ne verrouille pas la pièce, trace '.implode(', ', $tables));
+
+			$tables = \pass\LockOrderTest::getLockedTables(fn() => WritingBatchLib::write($this->getStructureBatch(), [$eProof['id']], $ePattern, WritingLib::EMPLOYEE_CLASS, $eThirdPartyEmployee));
+
+			$this->assertEquals(Proof::model()->getTable(), $tables[0] ?? NULL, $regime.' : le contrôle du contrôle, la saisie verrouille la pièce en premier, trace '.implode(', ', $tables));
 
 		});
 

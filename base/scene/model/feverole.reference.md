@@ -46,3 +46,9 @@ Limite des sources : la hauteur et la couleur des gousses à maturité sont sour
 ## Jugement à l aveugle (lot 56, t3)
 
 3 juges sur 3 : « fève en fleurs », « fève ou pois », « fève ou féverole ». La tache noire sur la fleur blanche a tranché. Deuxième hypothèse : lupin blanc.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des feuilles à plat en escalier, et aucune gousse alors que la fiche en demande.
+- Trait retenu : une chandelle étroite de dix étages, les fleurs sur la moitié haute, les petites gousses noires dressées contre la tige en dessous, comme la fiche le demande.
+- Triangles 116 avant, 128 après, maximum 174.
+- Source : cette fiche, aucune photo mesurée.

@@ -14,6 +14,11 @@ class ClientRepositoryLib implements ClientRepositoryInterface {
 
 		$eClient = $this->getByClientId($clientIdentifier);
 
+		// Relais vers AuthCodeRepositoryLib::isAuthCodeRevoked(), que league appelle pour le même échange sans lui
+		// transmettre le client. league résout le client ici au début de chaque échange, et refuse le secret faux d'un
+		// client confidentiel avant le contrôle du code : posé à chaque fois, vide compris, la statique survivant à l'échange.
+		AuthCodeRepositoryLib::setPendingClient($eClient);
+
 		if($eClient->empty()) {
 			return NULL;
 		}

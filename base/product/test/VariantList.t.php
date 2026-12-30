@@ -73,6 +73,25 @@ class VariantListTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** Le produit à dupliquer a disparu depuis l'ouverture du formulaire : c'est lui qui est refusé, sans erreur. */
+	public function testDuplicateOfAMissingProductIsRefused(): void {
+
+		$missing = (int)Product::model()->getValue(new \Sql('MAX(id)', 'int')) + 1000000;
+
+		$eProduct = $this->getCreateElement();
+		$fw = new \FailWatch();
+
+		$eProduct->build(ProductLib::getPropertiesCreate()($eProduct), $this->getCreateInput([
+			'duplicateOf' => $missing,
+			'variantList' => [$missing + 1 => 1]
+		]), new \PropertyList('create'));
+
+		$this->assertTrue($fw->has('Product::duplicateOf.check'), 'le produit disparu est refusé : '.json_encode($fw->get()));
+		$this->assertTrue(AlertUi::getError('Product::duplicateOf.check', []) !== NULL, 'le refus a son message');
+		$this->assertFalse($fw->has('Product::variantList.check'), 'ses variantes ne sont pas jugées à part');
+
+	}
+
 	private function update(Product $eProduct, array $input, array $properties): \FailWatch {
 
 		$fw = new \FailWatch();

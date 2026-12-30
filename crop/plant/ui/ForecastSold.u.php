@@ -46,7 +46,7 @@ class ForecastSoldUi {
 				'<a href="/selling/sale:createCollection?structure='.$eStructure['id'].'" class="btn btn-primary">'.s("Saisir une vente").'</a>' :
 				'';
 
-			return \main\DesignUi::getBlockEmpty(s("Rien à comparer sur cette saison"), s("Le réalisé compare les ventes livrées de chaque espèce aux objectifs de vente et au plan de culture."), $button);
+			return \main\DesignUi::getBlockEmpty(s("Rien à comparer sur cette saison"), s("Aucune vente livrée, aucun objectif de vente et aucun plan de culture sur cette saison."), $button);
 
 		}
 
@@ -154,11 +154,17 @@ class ForecastSoldUi {
 		// Les deux prévus gardent l'icône qu'ils portent dans la Saisie : à la taille du texte dans la tête des cartes du
 		// téléphone ; dans le tableau, à la taille des en-têtes de groupe de la Saisie et dans le rang de la bande des
 		// prix, au-dessus de leur colonne, pour que le rang des intitulés ne porte que des intitulés
-		$goal = ForecastUi::getGoalIcon('forecast-icon-title').' '.s("Objectif de vente");
+		$goal = ForecastUi::getGoalIcon('forecast-icon-title').' '.s("Objectif");
 		$cultivated = ForecastUi::getCultivatedIcon('forecast-icon-title').' '.s("Plan de culture");
 		// Chez une structure redevable de la TVA, le prix aux particuliers est toutes taxes comprises, celui aux
 		// professionnels hors taxes, comme dans la Saisie et dans les mots des prix d'un produit
 		$taxes = fn(string $for) => $hasVat ? ' <span class="util-annotation">'.\product\ProductUi::getTaxes($for).'</span>' : '';
+
+		// Sans aucun objectif ni plan de culture, les cartes n'ont que des prix à ranger sous les ventes
+		$hasGoal = isset($groups[ForecastSoldLib::GOAL]);
+
+		// Sans aucune vente dans la saison, elles n'ont que ces deux prévus
+		$hasSale = array_any($groups, fn(array $group) => array_any($group['plants'], fn(array $row) => $row['sold'] !== NULL));
 
 		$goalBand = '<div class="forecast-icon-above">'.ForecastUi::getGoalIcon('forecast-icon-head').'</div>';
 		$cultivatedBand = '<div class="forecast-icon-above">'.ForecastUi::getCultivatedIcon('forecast-icon-head').'</div>';
@@ -168,9 +174,14 @@ class ForecastSoldUi {
 			$h .= '<thead class="thead-sticky">';
 				// Au téléphone, les noms des valeurs de chaque carte, une fois au-dessus de toutes (util-table-stack-equal-head)
 				$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
-					$h .= '<th>'.$goal.'</th>';
-					$h .= '<th>'.$cultivated.'</th>';
-					$h .= '<th>'.s("Ventes").'</th>';
+					if($hasGoal) {
+						$h .= '<th>'.$goal.'</th>';
+						$h .= '<th>'.$cultivated.'</th>';
+					}
+					if($hasSale) {
+						$h .= '<th>'.s("Prix particulier").$taxes('private').'</th>';
+						$h .= '<th>'.s("Prix pro").$taxes('pro').'</th>';
+					}
 				$h .= '</tr>';
 				// Les prix prennent l'en-tête de groupe de la Saisie ; les deux prévus, une colonne chacun, gardent leur icône
 				$h .= '<tr class="util-table-groups">';
@@ -211,7 +222,7 @@ class ForecastSoldUi {
 
 				$h .= '<tbody class="tbody-group-sub">';
 					foreach($plants as $plantId => $row) {
-						$h .= $this->getPlant($cPlant[$plantId], $row, $hasVat);
+						$h .= $this->getPlant($cPlant[$plantId], $row, $hasGoal, $hasSale);
 					}
 				$h .= '</tbody>';
 
@@ -232,17 +243,21 @@ class ForecastSoldUi {
 
 	}
 
-	protected function getPlant(Plant $ePlant, array $row, bool $hasVat): string {
+	/**
+	 * Une valeur que la carte ne montre pas, un prévu sans aucun objectif ou un prix sans aucune vente, reste au bureau et
+	 * perd le nom que la tête de la carte lui donnerait.
+	 */
+	protected function getPlant(Plant $ePlant, array $row, bool $hasGoal, bool $hasSale): string {
 
-		$taxes = fn(string $for) => $hasVat ? ' '.\product\ProductUi::getTaxes($for) : '';
+		$getCell = fn(string $name, bool $isInCard, string $value, string $class = '') => '<td class="text-end td-vertical-align-middle'.$class.($isInCard ? '' : ' util-table-stack-table-only').'"'.($isInCard ? ' data-label="'.$name.'"' : '').'>'.$value.'</td>';
 
 		$h = '<tr class="tr-sub util-table-stack-lead">';
 			$h .= '<td class="td-min-content td-vertical-align-middle">'.PlantUi::getVignette($ePlant, '2rem').'</td>';
 			$h .= '<td class="util-list-subject td-vertical-align-middle"><b>'.encode($ePlant['name']).'</b></td>';
-			$h .= '<td class="text-end td-vertical-align-middle util-table-stack-table-only">'.$this->getCurve($row).'</td>';
-			$h .= '<td class="text-end td-vertical-align-middle" data-label="'.s("Objectif de vente").'">'.$this->getAmount($row['forecast']).'</td>';
-			$h .= '<td class="text-end td-vertical-align-middle" data-label="'.s("Plan de culture").'">'.$this->getAmount($row['planned']).'</td>';
-			$h .= '<td class="text-end td-vertical-align-middle" data-label="'.s("Ventes").'">';
+			$h .= '<td class="text-end td-vertical-align-middle util-table-stack-action util-table-stack-action-text forecast-sold-curve">'.$this->getCurve($row).'</td>';
+			$h .= $getCell(s("Objectif"), $hasGoal, $this->getAmount($row['forecast']));
+			$h .= $getCell(s("Plan de culture"), $hasGoal, $this->getAmount($row['planned']));
+			$h .= '<td class="text-end td-vertical-align-middle util-table-stack-action util-table-stack-action-text forecast-sold-sales">';
 				// Le tiret dit une espèce sans vente ; un réalisé nul ou négatif, quand les avoirs égalent ou dépassent les ventes,
 				// s'écrit comme tel
 				// L'écart au plan de culture à date, celui des mois jusqu'au mois en cours, dans une piste de largeur fixe
@@ -266,20 +281,8 @@ class ForecastSoldUi {
 					}
 				$h .= '</div>';
 			$h .= '</td>';
-			$h .= '<td class="td-vertical-align-middle util-table-group-rule util-table-stack-table-only color-private">'.$this->getPrices($row['prices'][\selling\Sale::PRIVATE]).'</td>';
-			$h .= '<td class="td-vertical-align-middle util-table-stack-table-only color-pro">'.$this->getPrices($row['prices'][\selling\Sale::PRO]).'</td>';
-			// Second rendu des prix, pour la carte du téléphone : les deux canaux y vont côte à côte sur une rangée, ce que
-			// le CSS ne peut pas tirer de deux colonnes du tableau. Sans data-label, qui en ferait une quatrième colonne à parts
-			// égales : chaque moitié porte son nom, celui de la carte de la Saisie. Sans aucun prix, la carte n'a pas cette
-			// rangée
-			if($row['prices'][\selling\Sale::PRIVATE] !== [] or $row['prices'][\selling\Sale::PRO] !== []) {
-				$h .= '<td class="util-table-stack-card-only util-table-stack-block">';
-					$h .= '<div class="forecast-parts">';
-						$h .= '<div class="color-private"><div class="util-annotation">'.s("Prix particulier").$taxes('private').'</div>'.$this->getPrices($row['prices'][\selling\Sale::PRIVATE]).'</div>';
-						$h .= '<div class="color-pro"><div class="util-annotation">'.s("Prix pro").$taxes('pro').'</div>'.$this->getPrices($row['prices'][\selling\Sale::PRO]).'</div>';
-					$h .= '</div>';
-				$h .= '</td>';
-			}
+			$h .= $getCell(s("Prix particulier"), $hasSale, $this->getPrices($row['prices'][\selling\Sale::PRIVATE]), ' util-table-group-rule color-private');
+			$h .= $getCell(s("Prix pro"), $hasSale, $this->getPrices($row['prices'][\selling\Sale::PRO]), ' color-pro');
 		$h .= '</tr>';
 
 		return $h;
@@ -321,7 +324,7 @@ class ForecastSoldUi {
 	protected function getPrices(array $prices): string {
 
 		if($prices === []) {
-			return '<div class="text-end">'.ForecastUi::getNone().'</div>';
+			return ForecastUi::getNone();
 		}
 
 		$h = '';
@@ -329,9 +332,9 @@ class ForecastSoldUi {
 		foreach($prices as ['unit' => $eUnit, 'price' => $price, 'forecast' => $forecast]) {
 
 			$unit = $eUnit->notEmpty() ? '<span class="util-annotation">'.\product\UnitUi::getBy($eUnit, short: TRUE).'</span>' : '';
-			$value = '<span class="util-unit"><b class="font-lg">'.\util\TextUi::money(round($price, 2)).'</b>'.$unit.'</span>';
+			$value = '<span class="util-unit"><b class="forecast-sold-figure">'.\util\TextUi::money(round($price, 2)).'</b>'.$unit.'</span>';
 
-			$h .= '<div class="text-end">';
+			$h .= '<div>';
 
 				if($forecast === NULL or $forecast <= 0) {
 					$h .= $value;
@@ -386,7 +389,7 @@ class ForecastSoldUi {
 	}
 
 	protected function getAmount(?float $value): string {
-		return ($value === NULL) ? ForecastUi::getNone() : '<span class="forecast-figure font-lg">'.\util\TextUi::money($value, precision: 0).'</span>';
+		return ($value === NULL) ? ForecastUi::getNone() : '<span class="forecast-figure forecast-sold-figure">'.\util\TextUi::money($value, precision: 0).'</span>';
 	}
 
 }

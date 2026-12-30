@@ -207,7 +207,7 @@ class CommunityMailLib extends CommunityMailCrud {
 
 			if($eCollectReport->notEmpty()) {
 				$eCollect = self::getCustomizeExample($eStructureCommunity, $eCollect['eCommunity'], $eCollectReport);
-				$pdf = PdfLib::buildCommunity($eStructureCommunity, $eCollect->getValuationDate(), PdfLib::COMMUNITY, NULL, $eCollect);
+				$pdf = PdfLib::buildCommunity($eStructureCommunity, $eCollect->getValuationDate(), NULL, $eCollect);
 			}
 
 		}
@@ -225,7 +225,7 @@ class CommunityMailLib extends CommunityMailCrud {
 				->setReplyTo($eStructureCommunity['legalEmail']);
 
 			if($pdf !== NULL) {
-				$libSend->addAttachment($pdf, PdfLib::getCommunityFilename($eCollect['eCommunity'], $eCollect->getValuationDate(), PdfLib::COMMUNITY), 'application/pdf');
+				$libSend->addAttachment($pdf, PdfLib::getCommunityFilename($eCollect['eCommunity'], $eCollect->getValuationDate()), 'application/pdf');
 			}
 
 		}
@@ -323,7 +323,7 @@ class CommunityMailLib extends CommunityMailCrud {
 				->setFromName($eStructureCommunity['name'])
 				->setReplyTo($eStructureCommunity['legalEmail'])
 				->setContent(...$content)
-				->addAttachment($pdf, PdfLib::getCommunityFilename($eCommunity, $date, PdfLib::COMMUNITY), 'application/pdf')
+				->addAttachment($pdf, PdfLib::getCommunityFilename($eCommunity, $date), 'application/pdf')
 				->send();
 
 			self::create(new CommunityMail([

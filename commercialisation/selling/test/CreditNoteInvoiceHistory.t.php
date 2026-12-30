@@ -155,6 +155,30 @@ class CreditNoteInvoiceHistoryTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
+	 * Un avoir qui corrige deux factures les cite dans l'ordre des octets de leurs numéros, celui des documents
+	 * électroniques déjà transmis. Le dictionnaire mettrait FACTURE_421 devant.
+	 */
+	public function testCorrectedInvoicesKeepTheByteOrder(): void {
+
+		$saleIds = [];
+
+		foreach(['FACTURE_421', 'FACTURE420'] as $number) {
+
+			$eSale = $this->createSaleWithItem();
+			$eInvoice = $this->createInvoice($eSale);
+
+			// Sans le Lib : le numéro vient d'`InvoiceLib::generate()`, que ce décor n'appelle pas (`createInvoice()`)
+			Invoice::model()->update($eInvoice, ['number' => $number]);
+
+			$saleIds[] = $this->createCreditNote(SaleLib::getById($eSale['id']), 1.0)['id'];
+
+		}
+
+		$this->assertEquals(['FACTURE420', 'FACTURE_421'], array_values(InvoiceLib::getCorrectedBySales($saleIds)->getColumn('number')), 'l\'ordre des factures corrigées a changé');
+
+	}
+
+	/**
 	 * L'échéance d'une facture d'avoir est facultative, et celle que la création reçoit est gardée (étape `dueDate.credit`
 	 * de `Invoice::properties()`, décidé le 2026-11-30).
 	 */
@@ -206,7 +230,7 @@ class CreditNoteInvoiceHistoryTest extends \catalog\CatalogFixtureTest {
 			$eInvoice->build(['sales', 'date', 'dueDate'], [
 				'sales' => [$eSale['id']],
 				'date' => \Clock::date(),
-				'dueDate' => '2026-12-30',
+				'dueDate' => $this->getDueDate(),
 			], new \PropertyList('create'));
 
 			unset($_POST['dueDateEntered']);
@@ -218,8 +242,8 @@ class CreditNoteInvoiceHistoryTest extends \catalog\CatalogFixtureTest {
 		};
 
 		$this->assertEquals(NULL, $build($eSaleCreditNote, '0'), 'un avoir ne garde pas l\'échéance pré-remplie par la configuration');
-		$this->assertEquals('2026-12-30', $build($eSaleCreditNote, '1'), 'un avoir garde l\'échéance saisie');
-		$this->assertEquals('2026-12-30', $build($eSaleOrdinary, '0'), 'une facture ordinaire garde l\'échéance pré-remplie');
+		$this->assertEquals($this->getDueDate(), $build($eSaleCreditNote, '1'), 'un avoir garde l\'échéance saisie');
+		$this->assertEquals($this->getDueDate(), $build($eSaleOrdinary, '0'), 'une facture ordinaire garde l\'échéance pré-remplie');
 
 	}
 
@@ -296,7 +320,7 @@ class CreditNoteInvoiceHistoryTest extends \catalog\CatalogFixtureTest {
 
 			$eInvoiceBase->build(['date', 'dueDate', 'paymentCondition', 'status'], [
 				'date' => \Clock::date(),
-				'dueDate' => '2026-12-30',
+				'dueDate' => $this->getDueDate(),
 				'paymentCondition' => '<p>Texte du décor</p>',
 				'status' => Invoice::CONFIRMED,
 			]);
@@ -319,7 +343,7 @@ class CreditNoteInvoiceHistoryTest extends \catalog\CatalogFixtureTest {
 			$this->assertEquals(NULL, $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['cSale']->first()['id'] === $eSaleCreditNote['id'])->first()['dueDate'], 'un avoir du mois part sans échéance (dueDateEntered '.var_export($entered, TRUE).')');
 			$this->assertEquals(NULL, $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['cSale']->first()->is($eSaleCreditNote))->first()['paymentCondition'], 'et sans conditions de paiement');
 			$this->assertEquals('Texte du décor', strip_tags($cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['cSale']->first()->is($eSaleOrdinary))->first()['paymentCondition']), 'la facture ordinaire garde les siennes');
-			$this->assertEquals('2026-12-30', $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['cSale']->first()['id'] === $eSaleOrdinary['id'])->first()['dueDate'], 'la facture ordinaire du même envoi garde l\'échéance (dueDateEntered '.var_export($entered, TRUE).')');
+			$this->assertEquals($this->getDueDate(), $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['cSale']->first()['id'] === $eSaleOrdinary['id'])->first()['dueDate'], 'la facture ordinaire du même envoi garde l\'échéance (dueDateEntered '.var_export($entered, TRUE).')');
 
 		}
 
@@ -334,13 +358,13 @@ class CreditNoteInvoiceHistoryTest extends \catalog\CatalogFixtureTest {
 		$eInvoice->build(['sales', 'date', 'dueDate'], [
 			'sales' => [$eSaleCreditNote['id']],
 			'date' => \Clock::date(),
-			'dueDate' => '2026-12-30',
+			'dueDate' => $this->getDueDate(),
 		], new \PropertyList('create'));
 
 		unset($_POST['dueDateEntered']);
 
 		$this->assertTrue($fw->ok(), 'l\'avoir se construit : '.json_encode($fw->get()));
-		$this->assertEquals('2026-12-30', $eInvoice['dueDate'], 'un avoir hors facturation mensuelle garde l\'échéance saisie');
+		$this->assertEquals($this->getDueDate(), $eInvoice['dueDate'], 'un avoir hors facturation mensuelle garde l\'échéance saisie');
 
 	}
 
@@ -513,6 +537,13 @@ class CreditNoteInvoiceHistoryTest extends \catalog\CatalogFixtureTest {
 		SaleLib::delete($eSaleCreditNote);
 
 		$this->assertEquals(0, $this->getCreditNoteRows($eInvoice)->count(), 'l\'avoir supprimé emporte sa ligne dans l\'historique de la facture');
+
+	}
+
+	/** Une échéance qui suit la date de facture, celle du jour. */
+	private function getDueDate(): string {
+
+		return date('Y-m-d', \Clock::shift('+10 days'));
 
 	}
 

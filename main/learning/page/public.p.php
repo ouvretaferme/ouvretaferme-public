@@ -23,6 +23,9 @@
 // constructeur, que les constructeurs globaux précèdent (`Page::doRun()`).
 \dev\ErrorPhpLib::hideParameter('survey', 'surveyOther');
 
+// Le code personnel d'un inscrit signe sa présence : le journal des erreurs ne le garde pas
+\dev\ErrorPhpLib::hideParameter('code');
+
 /**
  * Un lien mort mène à une vraie page 404 : celui qui clique a un lien périmé dans un message ou sur
  * le site du réseau, il ne force pas une adresse. Forme de `responseAiNotFound()`.
@@ -50,8 +53,30 @@ function learningPublicCurrent($data, string $url): void {
 }
 
 /**
- * Les autres dates à venir de la formation d'une date, sans elle, dans l'ordre du calendrier, que
- * la fiche propose sous l'encart : le jour est ce qui les distingue, et le visiteur à qui celui-ci ne
+ * Tout ce que lit la page d'une inscription (`DatePublicUi::getEnrollment()`), que la ligne se trouve
+ * par son jeton, par le compte connecté sur l'adresse de la date, ou qu'il vienne de l'annuler.
+ */
+function learningPublicEnrollment(\learning\DateEnrollment $e, \structure\Structure $eStructureCommunity): void {
+
+	$cDateEnrollment = new Collection([$e]);
+
+	$e['losesLessons'] = \learning\DateEnrollmentLib::losesLessons($e);
+	$e['eStructureCommunity'] = $eStructureCommunity;
+
+	\learning\DateEnrollmentLib::fillLessons($cDateEnrollment);
+	\learning\DateEnrollmentLib::fillLevels($e);
+	\learning\DateEnrollmentLib::fillPay($cDateEnrollment);
+	\learning\VisioLib::fillZoomMeetingByEnrollments($cDateEnrollment);
+	\learning\DateSignatureLib::fillTodo($e);
+
+	// Pose aussi les présences de la date, que la carte d'une date passée lit
+	$e['eReview'] = \learning\ReviewLib::getForDateEnrollment($e);
+
+}
+
+/**
+ * Les autres dates à venir de la formation d'une date, sans elle, celles où l'on peut s'inscrire
+ * d'abord (`\learning\DateLib::sortByOffer()`), que la fiche propose sous l'encart : le jour est ce qui les distingue, et le visiteur à qui celui-ci ne
  * convient pas choisit sans revenir à la liste. Toutes, l'écran ne montrant que les premières et
  * dépliant les suivantes sur place.
  *
@@ -63,14 +88,24 @@ function learningPublicOthers(\learning\Date $eDate): Collection {
 
 	$cDate = \learning\DateLib::getPublicByCourse($eDate['course']);
 
+	\learning\DateEnrollmentLib::fillForCourse($cDate, \user\ConnectionLib::getOnline());
+	\learning\DateLib::sortByOffer($cDate);
+
 	$rank = array_search($eDate['id'], $cDate->getIds(), TRUE);
 	$eDate['publicRank'] = ($rank === FALSE) ? NULL : $rank;
 
-	$cDateOther = $cDate->find(fn(\learning\Date $eDateOther) => $eDateOther->is($eDate) === FALSE);
+	return $cDate->find(fn(\learning\Date $eDateOther) => $eDateOther->is($eDate) === FALSE);
 
-	\learning\DateEnrollmentLib::fillForCourse($cDateOther, \user\ConnectionLib::getOnline());
+}
 
-	return $cDateOther;
+/**
+ * Ce qui ferme la formation d'une date au compte connecté (`userRefusal`,
+ * `\learning\DateEnrollmentLib::getUserRefusal()`), que la fiche et le formulaire disent à la place de
+ * leur geste. Rien sur une formation externe, dont l'inscription se juge chez l'organisme.
+ */
+function learningPublicRefusal(\learning\Date $eDate, \user\User $eUser): void {
+
+	$eDate['userRefusal'] = $eDate['course']->isExternal() ? NULL : \learning\DateEnrollmentLib::getUserRefusal($eDate['course'], $eUser);
 
 }
 
@@ -100,9 +135,12 @@ $start = function($data) {
 	$data->eCommunity = \structure\CommunityLib::getByAddress(GET('fqn'));
 	$data->eStructureCommunity = \structure\StructureLib::getById($data->eCommunity->empty() ? NULL : $data->eCommunity['structure']['id']);
 
+	// Un réseau fermé a supprimé ses données : aucune page publique de ses formations ne reste, ni
+	// l'inscription, qu'aucun membre ne lirait, ni les pages qu'un stagiaire ouvre par son jeton.
 	if(
 		$data->eStructureCommunity->empty() or
-		$data->eStructureCommunity->isNetwork() === FALSE
+		$data->eStructureCommunity->isNetwork() === FALSE or
+		$data->eStructureCommunity->active() === FALSE
 	) {
 		throw learningPublicNotFound($data);
 	}
@@ -171,21 +209,25 @@ new Page($start)
 
 	});
 
-// Une page ouverte avant la clôture ou la pause poste encore : le refus porte alors son message, là où
-// la validation d'`acceptPublicCreate()` n'en a pas. Celui de la pause invite à revenir, celui de la
-// clôture non. Une date que la page publique ne montre plus, ou qui ne prend plus d'inscription parce
-// qu'elle est annulée ou passée, est refusée avant, sans promettre de retour : elle ne rouvrira pas.
+// Une page ouverte avant l'annulation de la date, la clôture ou la pause poste encore, comme celle d'un
+// compte qui s'est inscrit depuis dans un autre onglet : le refus porte alors son message, là où la
+// validation d'`acceptPublicCreate()` n'en a pas. Celui de la pause invite à revenir, les autres non. Une
+// date annulée ou passée le dit d'abord, même en pause : elle ne rouvrira pas.
 $acceptEnrollment = function(\learning\DateEnrollment $e): bool {
 
-	if($e['date']->acceptPublicEnroll($e['eStructureCommunity']) === FALSE) {
-		return FALSE;
+	if(
+		$e->isOpen() or
+		$e['date']['course']->isExternal() or
+		$e['date']->acceptPublicEnroll($e['eStructureCommunity']) === FALSE
+	) {
+		throw new FailAction('learning\DateEnrollment::closed');
 	}
 
 	if($e->acceptEnd() === FALSE) {
 		throw new FailAction('learning\DateEnrollment::ended');
 	}
 
-	// Un formulaire ouvert sans compte sur un réseau qui en demande un dit comment s'inscrire.
+	// Un formulaire ouvert sans compte dit comment s'inscrire quand le réseau ou la formation en demande un.
 	if($e->acceptAccount() === FALSE) {
 		throw new FailAction('learning\DateEnrollment::accountRequired');
 	}
@@ -198,16 +240,27 @@ $acceptEnrollment = function(\learning\DateEnrollment $e): bool {
 
 };
 
+// La date seule, et non `DateEnrollment::acceptPublicRead()` : l'inscription du compte connecté vient de
+// s'ouvrir, et c'est elle qui attend son niveau.
+$acceptLevel = fn(\learning\DateEnrollment $e): bool => $e['date']->acceptPublicRead($e['eStructureCommunity']);
+
 new \learning\DateEnrollmentPage($start)
 	->getCreateElement(function($data) {
 
 		$eDate = \learning\DateLib::getById(GET('date', '?int'));
 
+		// Un envoi parti d'une page ouverte avant la dépublication le dit, la saisie restant à l'écran. Une date
+		// absente ou d'un autre réseau reçoit la même phrase : un identifiant forgé n'apprend pas qu'une
+		// formation en brouillon existe.
+		$getNotFound = fn() => (\Route::getRequestMethod() === 'POST')
+			? new FailAction('learning\Course::unpublished')
+			: learningPublicNotFound($data);
+
 		if(
 			$eDate->empty() or
 			$eDate['course']['community']['id'] !== $data->eStructureCommunity['id']
 		) {
-			throw learningPublicNotFound($data);
+			throw $getNotFound();
 		}
 
 		$eUser = \user\ConnectionLib::getOnline();
@@ -224,8 +277,7 @@ new \learning\DateEnrollmentPage($start)
 			// d'erreur. Elle se lit avant `Date::acceptPublicRead()`, car une inscription survit à la
 			// dépublication de sa formation (décidé le 2026-11-06), que la page publique ne montre plus
 			// aux autres, et avant la date fermée, qui ne dirait pas au compte où en est sa place.
-			// Seulement en GET : un envoi sur une ligne déjà ouverte reste refusé par
-			// `acceptPublicCreate()`.
+			// Seulement en GET : un envoi sur une ligne déjà ouverte reste refusé (`$acceptEnrollment`).
 			$eDateEnrollmentOnline = \learning\DateEnrollmentLib::getByDateAndUser($eDate, $eUser);
 
 			if(
@@ -236,13 +288,8 @@ new \learning\DateEnrollmentPage($start)
 				learningPublicCurrent($data, \learning\DatePublicUi::urlDate($data->eCommunity, $eDate));
 
 				$data->eDateEnrollment = $eDateEnrollmentOnline;
-				$data->eDateEnrollment['losesLessons'] = \learning\DateEnrollmentLib::losesLessons($data->eDateEnrollment);
 
-				\learning\DateEnrollmentLib::fillLessons(new Collection([$data->eDateEnrollment]));
-				\learning\DateEnrollmentLib::fillLevels($data->eDateEnrollment);
-				\learning\CommunityLib::fillRefunded(new Collection([$data->eDateEnrollment]));
-				\learning\CommunityLib::fillPaidSale(new Collection([$data->eDateEnrollment]));
-				\learning\VisioLib::fillZoomMeetingByEnrollments(new Collection([$data->eDateEnrollment]));
+				learningPublicEnrollment($data->eDateEnrollment, $data->eStructureCommunity);
 
 				throw new ViewAction($data, ':/reseau/{fqn}/inscription/{token}');
 			}
@@ -250,7 +297,7 @@ new \learning\DateEnrollmentPage($start)
 		}
 
 		if($eDate->acceptPublicRead($data->eStructureCommunity) === FALSE) {
-			throw learningPublicNotFound($data);
+			throw $getNotFound();
 		}
 
 		// La ligne du diagnostic dans le résumé de la date, et le diagnostic qui partira avec l'inscription.
@@ -341,6 +388,8 @@ new \learning\DateEnrollmentPage($start)
 
 		$data->online = $data->e['user']->notEmpty();
 
+		learningPublicRefusal($eDate, $data->e['user']);
+
 		// Le geste de la fiche se juge sur les critères de la formation (`DatePublicUi::getSummaryButton()`).
 		if(
 			$data->step === 1 and
@@ -364,6 +413,8 @@ new \learning\DateEnrollmentPage($start)
 
 		}
 
+		\learning\CommunityLib::fillVatExcluded($eDate['course']);
+
 		$data->status = \learning\DateEnrollmentLib::getStatusForNew($eDate, $data->eCommunity['learningConfirm']);
 
 		if($data->step === 2) {
@@ -384,9 +435,12 @@ new \learning\DateEnrollmentPage($start)
 		learningPublicCurrent($data, \learning\DatePublicUi::urlDate($data->eCommunity, $data->e['date']));
 
 		\learning\DateEnrollmentLib::fillCounts(new Collection([$data->e['date']]));
+		\learning\CommunityLib::fillVatExcluded($data->e['date']['course']);
 
 		$data->cDateOther = learningPublicOthers($data->e['date']);
 		$data->online = $data->e['user']->notEmpty();
+
+		learningPublicRefusal($data->e['date'], $data->e['user']);
 
 		if(
 			$data->online and
@@ -407,6 +461,10 @@ new \learning\DateEnrollmentPage($start)
 	 */
 	->create(function($data) {
 
+		// Avant de savoir si cet envoi écrira : sur un ordinateur partagé, le niveau de départ de la personne
+		// suivante ne part pas sur la ligne de la précédente.
+		$eDateEnrollmentWritten = \learning\DateEnrollmentLib::takeWritten();
+
 		$fw = new FailWatch();
 
 		$origin = $data->e['user']->empty() ? 'public' : 'publicOnline';
@@ -415,9 +473,11 @@ new \learning\DateEnrollmentPage($start)
 
 		$fw->validate();
 
-		\learning\DateEnrollmentLib::createPublic($data->e);
+		\learning\DateEnrollmentLib::createPublic($data->e, $eDateEnrollmentWritten);
 
 		$fw->validate();
+
+		\learning\DateEnrollmentLib::keepWritten($data->e);
 
 		// Une place due se paie avant d'exister : le clic d'envoi mène au paiement, et le retour se
 		// fait sur la page du reçu.
@@ -431,7 +491,48 @@ new \learning\DateEnrollmentPage($start)
 
 		throw new ViewAction($data);
 
-	}, method: 'post', page: '/reseau/{fqn}/formations/{date}/:doCreate', validate: ['acceptPublicRead', $acceptEnrollment, 'acceptPublicCreate']);
+	}, method: 'post', page: '/reseau/{fqn}/formations/{date}/:doCreate', validate: [$acceptEnrollment, 'acceptPublicCreate'])
+	/**
+	 * Le niveau de départ, demandé par l'écran qui suit l'envoi, ou par celui du retour du paiement. Il
+	 * ne s'écrit que sur la ligne que ce navigateur vient d'écrire (`DateEnrollmentLib::getWritten()`), et
+	 * une fois. Une adresse déjà inscrite n'en a laissé aucune : rien ne s'écrit, et la réponse est la
+	 * même, refus compris, sans quoi elle dirait qui est inscrit.
+	 */
+	->create(function($data) {
+
+		// Jugé avant `build()` : une date commencée depuis l'envoi n'a plus d'objectif à lire, et la saisie
+		// passerait pour un envoi sans aucun niveau.
+		if($data->e['cObjective']->empty()) {
+			throw new FailAction('learning\DateEnrollment::levels.closed');
+		}
+
+		$fw = new FailWatch();
+
+		$data->e->build(['levels'], $_POST);
+
+		if($data->e['cObjectiveAnswer']->empty()) {
+			\learning\DateEnrollment::fail('levels.empty');
+		}
+
+		$fw->validate();
+
+		$eDateEnrollment = \learning\DateEnrollmentLib::getWritten($data->e['date']);
+
+		if($eDateEnrollment->notEmpty()) {
+
+			$eDateEnrollment['cObjective'] = $data->e['cObjective'];
+
+			\learning\ObjectiveAnswerLib::updateBefore($eDateEnrollment, $data->e['cObjectiveAnswer']);
+
+			$fw->validate();
+
+			\learning\DateEnrollmentLib::forgetWritten();
+
+		}
+
+		throw new ViewAction($data);
+
+	}, method: 'post', page: '/reseau/{fqn}/formations/{date}/:doLevel', validate: [$acceptLevel]);
 
 /**
  * La ligne d'un jeton, seulement sur l'adresse de son réseau : un jeton inconnu ou venu d'un autre
@@ -480,14 +581,8 @@ new Page($start)
 	->get('/reseau/{fqn}/inscription/{token}', function($data) use($getByToken) {
 
 		$data->eDateEnrollment = $getByToken($data);
-		$data->eDateEnrollment['losesLessons'] = \learning\DateEnrollmentLib::losesLessons($data->eDateEnrollment);
-		$data->eDateEnrollment['eStructureCommunity'] = $data->eStructureCommunity;
 
-		\learning\DateEnrollmentLib::fillLessons(new Collection([$data->eDateEnrollment]));
-		\learning\DateEnrollmentLib::fillLevels($data->eDateEnrollment);
-		\learning\CommunityLib::fillRefunded(new Collection([$data->eDateEnrollment]));
-		\learning\CommunityLib::fillPaidSale(new Collection([$data->eDateEnrollment]));
-		\learning\VisioLib::fillZoomMeetingByEnrollments(new Collection([$data->eDateEnrollment]));
+		learningPublicEnrollment($data->eDateEnrollment, $data->eStructureCommunity);
 
 		learningPublicCurrent($data, \learning\DatePublicUi::urlEnrollment($data->eCommunity, $data->eDateEnrollment['token']));
 
@@ -505,7 +600,7 @@ new Page($start)
 
 		\learning\DateEnrollmentLib::fillLessons(new Collection([$eDateEnrollment]));
 
-		$eDateEnrollment->validate('acceptPresenceAttestation');
+		$eDateEnrollment->validate('acceptPresenceAttestation', onFail: fn() => throw new FailAction('learning\DateEnrollment::attestationUnavailable'));
 
 		$content = \main\PdfLib::build('/learning/pdf:presence?id='.$eDateEnrollment['id'], footer: \main\PdfUi::getPagingFooter());
 
@@ -519,13 +614,15 @@ new Page($start)
 
 /**
  * La ligne de la page de l'inscription, avec les objectifs de la formation et le niveau de départ
- * déjà donné (`DateEnrollmentLib::fillLevels()`), que lisent la confirmation de venue et le niveau.
+ * déjà donné (`DateEnrollmentLib::fillLevels()`), que lisent la confirmation de venue et le niveau,
+ * et ce que ses ventes ont reçu (`CommunityLib::fillPaidSale()`), que lit l'annulation.
  */
 $getByTokenLevels = function($data) use($getByToken): \learning\DateEnrollment {
 
 	$eDateEnrollment = $getByToken($data);
 
 	\learning\DateEnrollmentLib::fillLevels($eDateEnrollment);
+	\learning\CommunityLib::fillPaidSale(new Collection([$eDateEnrollment]));
 
 	return $eDateEnrollment;
 
@@ -535,6 +632,10 @@ new \learning\DateEnrollmentPage($start)
 	->getElement($getByTokenLevels)
 	->write('/reseau/{fqn}/inscription/{token}/:doCancel', function($data) {
 
+		// La ligne annulée ou notée présente pendant que la page était ouverte se dit, au lieu de l'erreur que
+		// rendrait `validate:`.
+		$data->e->validate('acceptCancelMine', onFail: fn() => throw new FailAction('learning\DateEnrollment::changed'));
+
 		$fw = new FailWatch();
 
 		\learning\DateEnrollmentLib::cancel($data->e, \learning\DateEnrollment::USER);
@@ -543,7 +644,7 @@ new \learning\DateEnrollmentPage($start)
 
 		throw new RedirectAction(\learning\DatePublicUi::urlQuery(\learning\DatePublicUi::urlEnrollment($data->eCommunity, $data->e['token']), [], $data->embed));
 
-	}, validate: ['acceptCancelMine'])
+	}, validate: [])
 	/**
 	 * La personne ajoutée par l'équipe à une place gratuite coche, sur la page de son inscription, ce
 	 * que le tunnel lui aurait fait cocher (`acceptCommit()`), et donne, si elle le veut, son niveau
@@ -551,6 +652,10 @@ new \learning\DateEnrollmentPage($start)
 	 * celui qu'elle aurait déjà donné.
 	 */
 	->write('/reseau/{fqn}/inscription/{token}/:doCommit', function($data) {
+
+		// La place annulée, ou la venue déjà confirmée ailleurs, se dit, au lieu de l'erreur que rendrait
+		// `validate:`.
+		$data->e->validate('acceptCommit', onFail: fn() => throw new FailAction('learning\DateEnrollment::changed'));
 
 		$data->e['eStructureCommunity'] = $data->eStructureCommunity;
 
@@ -579,12 +684,16 @@ new \learning\DateEnrollmentPage($start)
 
 		throw new RedirectAction(\learning\DatePublicUi::urlQuery(\learning\DatePublicUi::urlEnrollment($data->eCommunity, $data->e['token']), ['success' => 'learning\DateEnrollment::committed'], $data->embed));
 
-	}, validate: ['acceptCommit'])
+	}, validate: [])
 	/**
 	 * Le niveau de départ par la page de l'inscription, jusqu'au début de la date (`acceptLevel()`) :
 	 * il remplace celui déjà donné. Un envoi sans aucun cran n'écrit rien et le dit.
 	 */
 	->write('/reseau/{fqn}/inscription/{token}/:doLevel', function($data) {
+
+		// Jugé avant `build()` : une date commencée ou une ligne annulée depuis l'ouverture de la page n'a
+		// plus d'objectif à lire, et la saisie passerait pour un envoi sans aucun niveau.
+		$data->e->validate('acceptLevel', onFail: fn() => throw new FailAction('learning\DateEnrollment::levels.closed'));
 
 		$fw = new FailWatch();
 
@@ -602,7 +711,7 @@ new \learning\DateEnrollmentPage($start)
 
 		throw new RedirectAction(\learning\DatePublicUi::urlQuery(\learning\DatePublicUi::urlEnrollment($data->eCommunity, $data->e['token']), ['success' => 'learning\DateEnrollment::levels'], $data->embed));
 
-	}, validate: ['acceptLevel']);
+	}, validate: []);
 
 /**
  * Le paiement d'une place ajoutée par l'équipe, qui a déjà sa place et doit encore son prix
@@ -637,44 +746,32 @@ new \learning\DateEnrollmentPage($start)
 /**
  * L'avis par le lien d'une inscription (lot L15c) : le jeton tient lieu de droit, comme pour
  * l'annulation : le droit se pèse sur le compte de la place (`canCreateByLink`), et l'état sur la
- * ligne et l'avis (`acceptCreate`, `acceptUpdate`, `acceptDelete`). L'avis est
- * celui de la personne, par son compte ou par son adresse (`ReviewLib::getByPerson()`), et à défaut
- * celui à écrire sur cette ligne. Des routes de `Page` et non de `ReviewPage` : l'élément se lit
- * par la personne et non par un identifiant, et la même route écrit un avis neuf ou modifie
- * l'existant, chacun sous son `accept*`.
+ * ligne et l'avis (`acceptCreate`, `acceptDelete`, et `acceptUpdate` dans `ReviewLib::update()`, qui dit
+ * l'avis masqué pendant l'écriture). L'avis est celui de la personne, par son compte ou par son adresse,
+ * et à défaut celui à écrire sur cette ligne (`ReviewLib::getForDateEnrollment()`). Des routes de `Page` et
+ * non de `ReviewPage` : l'élément se lit par la personne et non par un identifiant, et la même route écrit
+ * un avis neuf ou modifie l'existant, chacun sous son `accept*`.
  */
-$getReview = function(\learning\DateEnrollment $eDateEnrollment): \learning\Review {
-
-	$eReview = \learning\ReviewLib::getByPerson($eDateEnrollment);
-
-	return $eReview->empty()
-		? \learning\ReviewLib::getCreateElementByDateEnrollment($eDateEnrollment)
-		: $eReview;
-
-};
-
 new Page($start)
-	->get('/reseau/{fqn}/inscription/{token}/avis', function($data) use($getByToken, $getReview) {
+	->get('/reseau/{fqn}/inscription/{token}/avis', function($data) use($getByToken) {
 
 		$data->eDateEnrollment = $getByToken($data);
 
 		learningPublicCurrent($data, \learning\ReviewUi::urlPublic($data->eCommunity, $data->eDateEnrollment['token']));
 
-		$data->eReview = $getReview($data->eDateEnrollment);
+		$data->eReview = \learning\ReviewLib::getForDateEnrollment($data->eDateEnrollment);
 
 		throw new ViewAction($data);
 
 	})
-	->post('/reseau/{fqn}/inscription/{token}/avis/:doReview', function($data) use($getByToken, $getReview) {
+	->post('/reseau/{fqn}/inscription/{token}/avis/:doReview', function($data) use($getByToken) {
 
 		$data->eDateEnrollment = $getByToken($data);
-		$data->eReview = $getReview($data->eDateEnrollment);
+		$data->eReview = \learning\ReviewLib::getForDateEnrollment($data->eDateEnrollment);
 
 		$fw = new FailWatch();
 
 		if($data->eReview->exists()) {
-
-			$data->eReview->validate('acceptUpdate');
 
 			$properties = \learning\ReviewLib::getPropertiesUpdate();
 			$data->eReview->build($properties, $_POST);
@@ -695,15 +792,17 @@ new Page($start)
 
 		}
 
+		$fw->validate();
+
 		$data->deleted = FALSE;
 
 		throw new ViewAction($data);
 
 	})
-	->post('/reseau/{fqn}/inscription/{token}/avis/:doDelete', function($data) use($getByToken, $getReview) {
+	->post('/reseau/{fqn}/inscription/{token}/avis/:doDelete', function($data) use($getByToken) {
 
 		$data->eDateEnrollment = $getByToken($data);
-		$data->eReview = $getReview($data->eDateEnrollment);
+		$data->eReview = \learning\ReviewLib::getForDateEnrollment($data->eDateEnrollment);
 
 		if($data->eReview->exists() === FALSE) {
 			throw new NotExpectedAction('No review to delete');
@@ -793,10 +892,16 @@ new \learning\DateEnrollmentPage($start)
 			throw learningPublicNotFound($data);
 		}
 
+		\learning\CommunityLib::fillPaidSale(new Collection([$eDateEnrollment]));
+
 		return $eDateEnrollment;
 
 	})
 	->write('/reseau/{fqn}/formations/{date}/:doCancel', function($data) {
+
+		// La ligne annulée ou notée présente pendant que la page était ouverte se dit, au lieu de l'erreur que
+		// rendrait `validate:`.
+		$data->e->validate('acceptCancelMine', onFail: fn() => throw new FailAction('learning\DateEnrollment::changed'));
 
 		$fw = new FailWatch();
 
@@ -806,15 +911,141 @@ new \learning\DateEnrollmentPage($start)
 
 		$data->e = \learning\DateEnrollmentLib::getById($data->e['id'], \learning\DateEnrollment::getSelection());
 
-		\learning\DateEnrollmentLib::fillLessons(new Collection([$data->e]));
-		\learning\DateEnrollmentLib::fillLevels($data->e);
-		\learning\CommunityLib::fillRefunded(new Collection([$data->e]));
-		\learning\CommunityLib::fillPaidSale(new Collection([$data->e]));
-		\learning\VisioLib::fillZoomMeetingByEnrollments(new Collection([$data->e]));
+		learningPublicEnrollment($data->e, $data->eStructureCommunity);
 
 		throw new ViewAction($data);
 
-	}, validate: ['canCancel', 'acceptCancelMine']);
+	}, validate: ['canCancel']);
+
+/**
+ * L'émargement électronique du stagiaire (planche du 18/12), sans compte : la page où il signe au doigt
+ * chaque demi-journée de sa date, par le lien personnel reçu par e-mail, et celle où il se nomme après le
+ * QR code de la salle, avec le code du même e-mail. Le jeton tient lieu de droit, comme sur la page de
+ * l'inscription : il ne s'ouvre que sur l'adresse de son réseau, et ne montre que la personne qu'il
+ * désigne. Une signature ne s'écrit que dans une demi-journée commencée, en rattrapage après sa fin, tant
+ * que l'émargement n'est pas clos (`DateSignatureLib::sign()`). Un lien déjà reçu reste bon à suivre quand
+ * plus rien ne se signe, et la page en donne la raison (`getSigningRefusal()`), que l'envoi d'une page
+ * restée ouverte redit. Les échecs du nom et du code se comptent par poste
+ * (`DateSignatureLib::identify()`). La voie notée sur la signature vient de ce que le serveur sait : le
+ * code quand la personne s'est identifiée ainsi dans cette session, sinon le lien.
+ */
+$getSigning = function($data): \learning\DateEnrollment {
+
+	$eDateEnrollment = \learning\DateEnrollmentLib::getBySigningToken(GET('token'));
+
+	if(
+		$eDateEnrollment->empty() or
+		$eDateEnrollment['date']['course']['community']['id'] !== $data->eStructureCommunity['id'] or
+		$eDateEnrollment['date']->hasSigning() === FALSE
+	) {
+		throw learningPublicNotFound($data);
+	}
+
+	\learning\DateSignatureLib::fillByDate($eDateEnrollment['date'], new Collection([$eDateEnrollment]));
+
+	return $eDateEnrollment;
+
+};
+
+$getSigningVia = fn(\learning\DateEnrollment $eDateEnrollment): string => (
+	\session\SessionLib::exists('learningSigningIdentified') and
+	\session\SessionLib::get('learningSigningIdentified') === $eDateEnrollment['id']
+) ? \learning\DateSignature::CODE : \learning\DateSignature::LINK;
+
+new Page($start)
+	->get('/reseau/{fqn}/emargement/{token}', function($data) use($getSigning) {
+
+		$data->eDateEnrollment = $getSigning($data);
+		$data->todo = \learning\DateSignatureLib::getTodo($data->eDateEnrollment);
+		$data->slotKey = \learning\DateSignatureLib::getTodoKey($data->todo, GET('slot'));
+
+		throw new ViewAction($data);
+
+	})
+	->post('/reseau/{fqn}/emargement/{token}/:doSign', function($data) use($getSigning, $getSigningVia) {
+
+		$data->eDateEnrollment = $getSigning($data);
+
+		$refusal = $data->eDateEnrollment->getSigningRefusal();
+		$slots = $data->eDateEnrollment['date']['slots'];
+		$slotKey = POST('slot');
+
+		$fw = new FailWatch();
+
+		if($refusal !== NULL) {
+			\learning\DateSignatureLib::failSigner($refusal);
+		} else if(isset($slots[$slotKey]) === FALSE) {
+			\learning\DateSignature::fail('notOpen');
+		}
+
+		$fw->validate();
+
+		$eDateSignature = new \learning\DateSignature();
+		$eDateSignature->build(\learning\DateSignatureLib::getPropertiesCreate(), $_POST);
+
+		$fw->validate();
+
+		\learning\DateSignatureLib::sign($data->eDateEnrollment, $eDateSignature, $slots[$slotKey]['day'], $slots[$slotKey]['half'], $getSigningVia($data->eDateEnrollment));
+
+		$fw->validate();
+
+		$data->eDateSignature = $eDateSignature;
+
+		\learning\DateSignatureLib::fillByDate($data->eDateEnrollment['date'], new Collection([$data->eDateEnrollment]));
+		$data->todo = \learning\DateSignatureLib::getTodo($data->eDateEnrollment);
+
+		throw new ViewAction($data);
+
+	});
+
+/**
+ * L'adresse du QR code ne porte que le numéro de la date : une date sur papier ne s'y dit que si elle est
+ * passée un jour à la signature électronique, seul moment où le code a pu s'afficher. Une autre reste
+ * introuvable, sans quoi un numéro essayé au hasard donnerait le nom de sa formation.
+ */
+$getSigningDate = function($data): \learning\Date {
+
+	$eDate = \learning\DateLib::getById(GET('date', '?int'));
+
+	if(
+		$eDate->empty() or
+		$eDate['course']['community']['id'] !== $data->eStructureCommunity['id'] or
+		$eDate->hasSigning() === FALSE or
+		(
+			$eDate->isSigningElectronic() === FALSE and
+			\learning\DateSigningLogLib::existsByDate($eDate) === FALSE
+		)
+	) {
+		throw learningPublicNotFound($data);
+	}
+
+	return $eDate;
+
+};
+
+new Page($start)
+	->get('/reseau/{fqn}/formations/{date}/emargement', function($data) use($getSigningDate) {
+
+		$data->eDate = $getSigningDate($data);
+
+		throw new ViewAction($data);
+
+	})
+	->post('/reseau/{fqn}/formations/{date}/emargement/:doIdentify', function($data) use($getSigningDate) {
+
+		$eDate = $getSigningDate($data);
+
+		$fw = new FailWatch();
+
+		$eDateEnrollment = \learning\DateSignatureLib::identify($eDate, POST('name'), POST('code'));
+
+		$fw->validate();
+
+		\session\SessionLib::set('learningSigningIdentified', $eDateEnrollment['id']);
+
+		throw new RedirectAction(\learning\DateSignatureUi::urlSign($data->eCommunity, $eDateEnrollment['signingToken']));
+
+	});
 
 /**
  * Le script que le réseau colle sur son site : il pose l'iframe de la liste dans le bloc `target`,

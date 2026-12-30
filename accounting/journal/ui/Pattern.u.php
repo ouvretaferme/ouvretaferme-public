@@ -85,22 +85,22 @@ class PatternUi {
 		$h = '<div class="util-empty">';
 
 			$h .= match($refusal) {
-				PatternDraftLib::OPENING => s("Les écritures de bilan d'ouverture et d'affectation du résultat ne se rejouent pas : elles n'appartiennent qu'à leur exercice."),
-				PatternDraftLib::ASSET => s("Cette écriture est rattachée à une immobilisation. Une trame ne recrée que des écritures, jamais la fiche d'immobilisation qui va avec."),
-				PatternDraftLib::AUTO_LIQUIDATION => s("Cette écriture porte de la TVA autoliquidée. Sa TVA s'ajoute au montant au lieu de s'en extraire, et une trame ne sait pas encore la reconstituer."),
-				PatternDraftLib::NO_COUNTERPART => s("Le montant que cette trame ventilerait ne se devine pas : aucune écriture du groupe ne se distingue comme la contrepartie du règlement."),
-				PatternDraftLib::SEVERAL_TREASURY => s("Ce groupe est réglé par plusieurs comptes de trésorerie. Le partage d'un règlement se refait à chaque saisie, une trame ne le fige pas."),
-				PatternDraftLib::NO_LINE => s("Ce groupe n'a rien à ventiler autour de son écriture : c'est la saisie elle-même, il n'y a pas de modèle à en tirer."),
-				PatternDraftLib::UNBALANCED => s("Les écritures de ce groupe ne s'équilibrent pas : les parts d'une trame en seraient fausses."),
-				PatternDraftLib::VAT_PARTIAL => s("Une écriture de ce groupe ne déduit qu'une partie de sa TVA, et aucune autre ne porte le reste. Une trame exige les deux."),
-				PatternDraftLib::ACCOUNT_UNKNOWN => s("Une écriture de ce groupe emploie un compte que votre plan comptable ne porte plus. Une trame ne peut écrire que sur les comptes du plan en cours."),
-				PatternDraftLib::ACCOUNT_INCONSISTENT => s("Une écriture de ce groupe porte un compte détaillé qui ne descend pas de son compte. Corrigez l'écriture avant d'en tirer un modèle."),
+				PatternDraftLib::OPENING => s("Une écriture de bilan d'ouverture ou d'affectation du résultat ne vaut que pour son exercice."),
+				PatternDraftLib::ASSET => s("Cette écriture est rattachée à une immobilisation. Avec une trame, vous recréez des écritures, jamais la fiche d'immobilisation qui va avec."),
+				PatternDraftLib::AUTO_LIQUIDATION => s("La TVA autoliquidée de cette écriture ne peut pas encore être reprise dans une trame."),
+				PatternDraftLib::NO_COUNTERPART => s("Aucune écriture de ce groupe ne peut être identifiée comme la contrepartie du règlement, qui donnerait le montant à ventiler."),
+				PatternDraftLib::SEVERAL_TREASURY => s("Ce groupe est réglé par plusieurs comptes de trésorerie. Vous ne pouvez pas enregistrer ce partage dans une trame, saisissez-le à chaque règlement."),
+				PatternDraftLib::NO_LINE => s("En dehors du règlement, ce groupe n'a aucune écriture à ventiler."),
+				PatternDraftLib::UNBALANCED => s("Les écritures de ce groupe ne sont pas équilibrées. Équilibrez-les avant d'en tirer une trame."),
+				PatternDraftLib::VAT_PARTIAL => s("La TVA d'une écriture de ce groupe n'est déduite qu'en partie, et aucune autre écriture n'en a le reste. Il faut les deux pour une trame."),
+				PatternDraftLib::ACCOUNT_UNKNOWN => s("Un compte d'une écriture de ce groupe n'est plus dans votre plan comptable. Seuls les comptes du plan en cours entrent dans une trame."),
+				PatternDraftLib::ACCOUNT_INCONSISTENT => s("Le numéro de compte d'une écriture de ce groupe ne commence pas par les chiffres de son compte. Corrigez l'écriture avant d'en tirer une trame."),
 			};
 
 		$h .= '</div>';
 
 		$back = match($origin) {
-			'book' => s("Revenir au livre journal"),
+			'book' => s("Revenir au livre-journal"),
 			'operation' => s("Revenir à l'écriture"),
 			default => s("Voir mes trames"),
 		};
@@ -479,7 +479,7 @@ class PatternUi {
 			$h .= '<td class="td-min-content">';
 
 				if($ePattern['used'] === 1) {
-					$confirm = s("Voulez-vous vraiment supprimer cette trame ? L'écriture déjà enregistrée ne sera pas modifiée.");
+					$confirm = s("Supprimer cette trame ? Les écritures déjà saisies avec elle ne changent pas.");
 				} else if($ePattern['used'] > 1) {
 					$confirm = s("Voulez-vous vraiment supprimer cette trame ? Les écritures déjà enregistrées ne seront pas modifiées.");
 				} else {
@@ -542,11 +542,8 @@ class PatternUi {
 		\bank\Cashflow $eCashflow = new \bank\Cashflow(),
 	): string {
 
-		// Une opération bancaire propose aussi les opérations similaires déjà affectées
-		// (bank\CashflowLib::getSimilar()), d'où un libellé qui ne parle pas que de trames
 		['query' => $query, 'results' => $results] = self::getChoiceAutocomplete(
 			$form, $eStructure, $url, $ePatternSelected, $eThirdPartyContext, $eCashflow,
-			$eCashflow->notEmpty() ? s("Chercher une opération similaire ou une trame...") : s("Chercher une trame..."),
 			$attributes,
 		);
 
@@ -562,7 +559,8 @@ class PatternUi {
 			if($ePatternSuggested->notEmpty()) {
 				$content .= '<div id="pattern-suggestion">'.\util\FormUi::info(self::getSuggestion($ePatternSuggested, $suggestionReason)).'</div>';
 			} else if($help !== NULL) {
-				$content .= \util\FormUi::info($help);
+				// L'identifiant sert à la banque, où le choix d'une trame retire l'aide avec la grille qu'elle accompagnait
+				$content .= \util\FormUi::info($help, id: 'pattern-help');
 			}
 
 			$content .= $results;
@@ -606,7 +604,6 @@ class PatternUi {
 
 		['query' => $query, 'results' => $results] = self::getChoiceAutocomplete(
 			$form, $eStructure, $url, new Pattern(), $eThirdPartyContext, new \bank\Cashflow(),
-			s("Chercher une trame..."),
 			['data-pattern-proof' => ''],
 		);
 
@@ -633,14 +630,14 @@ class PatternUi {
 	 */
 	public static function getVatGap(array $gap): string {
 
-		return \main\DesignUi::getCallout('todo', s("Avec cette trame, la TVA est de {vat} au lieu des {read} du justificatif. Corrigez la TVA d'une colonne avant d'enregistrer.", [
+		return \main\DesignUi::getCallout('todo', s("Avec cette trame, la TVA est de {vat} au lieu des {read} du justificatif. Corrigez la TVA d'une écriture avant d'enregistrer.", [
 			'vat' => \util\TextUi::money($gap['vat']),
 			'read' => \util\TextUi::money($gap['read']),
 		]), 'pattern-vat-gap mt-1 mb-0');
 
 	}
 
-	private static function getChoiceAutocomplete(\util\FormUi $form, \structure\Structure $eStructure, string $url, Pattern $ePatternSelected, \thirdParty\ThirdParty $eThirdPartyContext, \bank\Cashflow $eCashflow, string $placeholder, array $attributes): array {
+	private static function getChoiceAutocomplete(\util\FormUi $form, \structure\Structure $eStructure, string $url, Pattern $ePatternSelected, \thirdParty\ThirdParty $eThirdPartyContext, \bank\Cashflow $eCashflow, array $attributes): array {
 
 		return $form->autocomplete(
 			'patternChoice',
@@ -655,7 +652,7 @@ class PatternUi {
 			FALSE,
 			[
 				'id' => 'pattern-choice',
-				'placeholder' => $placeholder,
+				'placeholder' => $eCashflow->notEmpty() ? s("Trame ou mot du libellé…") : s("Nom d'une trame…"),
 				'data-pattern-url' => $url,
 				'data-pattern-applied' => $ePatternSelected->notEmpty() ? $ePatternSelected['name'] : NULL,
 				'data-pattern-applied-id' => $ePatternSelected->notEmpty() ? $ePatternSelected['id'] : NULL,
@@ -685,16 +682,16 @@ class PatternUi {
 		$lien = '<a data-pattern-suggestion="'.$ePattern['id'].'">'.encode($ePattern['name']).'</a>';
 
 		if($reason === NULL) {
-			return s("Suggestion : {value}", ['value' => $lien]);
+			return s("Trame {value} suggérée", ['value' => $lien]);
 		}
 
-		return s("Suggestion : {value} ({reason})", ['value' => $lien, 'reason' => encode($reason)]);
+		return s("Trame {value} suggérée ({reason})", ['value' => $lien, 'reason' => encode($reason)]);
 
 	}
 
 	public static function getOverflow(array $overflow): string {
 
-		return s("Cette trame ne peut pas être utilisée ici, car le total qu'elle attribue ({fixed}) dépasse le montant à ventiler ({amount}).", [
+		return s("Les montants précis de cette trame ({fixed}) couvrent déjà tout le montant à ventiler ({amount}). Choisissez une autre trame.", [
 			'fixed' => \util\TextUi::money($overflow['fixed']),
 			'amount' => \util\TextUi::money($overflow['amount']),
 		]);
@@ -749,7 +746,7 @@ class PatternUi {
 		$details[] = p("{value} écriture", "{value} écritures", $ePattern['cPatternLine']->count());
 
 		if($ePattern['used'] > 0) {
-			$details[] = p("{value} usage", "{value} usages", $ePattern['used']);
+			$details[] = p("{value} utilisation", "{value} utilisations", $ePattern['used']);
 		}
 
 		$overflow = $ePattern['overflow'] ?? NULL;
@@ -858,7 +855,7 @@ class PatternUi {
 			case 'thirdParty' :
 				// La liste se construit sous `thirdPartiesList`, qui nomme ses refus et que l'API écrit sous ce nom
 				$d->wrapper = 'thirdParty thirdPartiesList';
-				$d->after = \util\FormUi::info(s("Facultatif. La trame remonte en tête de liste quand l'un de ces tiers est saisi. Un tiers seul se pré-remplit à l'application ; à plusieurs, ils remontent dans la liste des tiers."));
+				$d->after = \util\FormUi::info(s("Facultatif. La trame est proposée en tête de liste quand l'un de ces tiers est saisi. Avec un seul tiers, il est pré-rempli quand vous appliquez la trame ; avec plusieurs, ils sont proposés en tête de la liste des tiers."));
 				$d->autocompleteDefault = fn(Pattern $e) => $e['cPatternThirdParty']->getColumnCollection('thirdParty');
 				new \thirdParty\ThirdPartyUi()->query($d, \structure\Structure::getConnected(), multiple: TRUE);
 				break;
@@ -879,7 +876,7 @@ class PatternUi {
 
 			case 'privateShare' :
 				$d->unit = '%';
-				$d->after = \util\FormUi::info(s("Facultatif. La part privée se retire du montant TTC avant tout autre calcul, et part sur le compte indiqué ci-dessous."));
+				$d->after = \util\FormUi::info(s("Facultatif. La part privée est retirée du montant TTC avant tout autre calcul, et enregistrée sur le compte de la part privée."));
 				break;
 
 		}

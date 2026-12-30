@@ -23,6 +23,14 @@ new Page(function($data) {
 
 		$depositId = GET('deposit', 'int', 0);
 
+		// Hors du plan agricole, seul un dépôt s'imprime (TaxReturnLib::acceptPlan())
+		if(
+			$depositId === 0 and
+			\taxReturn\TaxReturnLib::acceptPlan($data->eStructure, $data->eFinancialYear) === FALSE
+		) {
+			throw new NotExistsAction();
+		}
+
 		if($depositId === 0) {
 			$data->eDeposit = \taxReturn\PdfLib::getDraft($data->eStructure, $data->eFinancialYear, $data->form);
 			$data->state = \taxReturn\PdfLib::DRAFT;

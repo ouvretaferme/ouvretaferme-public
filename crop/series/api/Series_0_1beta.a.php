@@ -47,7 +47,7 @@ class Series_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPost('series', [], function(\ApiData $data) {
 
-			$this->validateCreateReadOnly($data);
+			$this->validateCreateBody($data);
 			$this->validateSequenceScope($data);
 
 			$fw = new \FailWatch();
@@ -64,15 +64,31 @@ class Series_0_1betaApi extends \ModuleApi {
 
 			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
+			// Les cultures composées depuis un itinéraire ne sont pas celles de l'appelant : seules les siennes se jugent
+			$isComposed = (array_key_exists('cultivations', $data->body) === FALSE and ($data->body['sequence'] ?? NULL) !== NULL);
+
 			// La structure est passée plutôt que relue du corps : prepareCreate() la valide sur
 			// canManage(), que l'utilisateur technique de l'API ne satisfait jamais.
-			$prepare = SeriesLib::prepareCreate($input, $data->eStructure);
+			$prepare = SeriesLib::prepareCreate($input, $data->eStructure, cultivationsOrigin: $isComposed ? NULL : 'api');
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
 			}
 
 			[$eSeries, $cCultivation] = $prepare;
+
+			// Les largeurs du corps, et non celles que la route compose depuis l'itinéraire : prepareCreate() ne les juge pas
+			if($eSeries['use'] === Series::BLOCK) {
+
+				foreach(['bedWidth', 'alleyWidth'] as $property) {
+					if(($data->body[$property] ?? NULL) !== NULL) {
+						Series::fail($property.'.unavailable');
+					}
+				}
+
+				$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
+			}
 
 			$season = ($eSeries['cycle'] === Series::PERENNIAL) ? 1 : NULL;
 
@@ -119,7 +135,7 @@ class Series_0_1betaApi extends \ModuleApi {
 			$data->pushObject(NULL, $this->getById($data));
 
 		}, validate: ['canCreate']);
-		$this->read('series/{id}');
+		$this->read('series/{id}', ['?withCultivations' => new \FilterValidator('bool')]);
 		$this->update('series/{id}', validate: ['canPlan']);
 		$this->delete('series/{id}');
 
@@ -348,22 +364,29 @@ class Series_0_1betaApi extends \ModuleApi {
 	 * Chaque culture porte tous les champs que prepareCreate() construit, comme un corps porte toutes
 	 * ses propriétés (convertProperties()) : un champ absent est refusé sous son nom, et non par le
 	 * message de l'écran, qui suppose une page à recharger. `actions` reste facultatif, une culture
-	 * sans implantation datée n'en ayant pas. Dans une série créée depuis un itinéraire, une culture
-	 * n'a pas de récolte attendue à donner, et désigne son espèce de l'itinéraire : un itinéraire qui
-	 * n'est pas une référence est refusé par la construction de la série, et ne demande pas `crop`.
+	 * sans implantation datée n'en ayant pas. `unitWeight` et `bunchWeight` le sont aussi. Dans une
+	 * série créée depuis un itinéraire, une culture n'a pas de récolte attendue à donner, et désigne
+	 * son espèce de l'itinéraire : un itinéraire qui n'est pas une référence est refusé par la
+	 * construction de la série, et ne demande pas `crop`.
 	 *
 	 * Une liste de cultures qui n'en est pas une, ou une culture qui n'est pas un objet, est refusée
-	 * sous `cultivations`, au lieu de l'être champ par champ ou faute d'espèce. Le début de l'itinéraire
-	 * n'est lu qu'avec un itinéraire, mais une valeur qui n'est pas une semaine ou une année de la liste
-	 * est refusée sans lui.
+	 * sous `cultivations`, au lieu de l'être champ par champ ou faute d'espèce. Une clé que la culture ne
+	 * connait pas est refusée elle aussi, comme une étape d'`actions` : mal écrite, elle laissait la culture
+	 * sans ses interventions d'implantation. `actionsTools`, le matériel de la frise de l'écran, n'est pas une
+	 * clé de l'API : celui d'une intervention s'écrit par sa propre route. Une colonne que la culture rend
+	 * sans que la création l'écrive reste ignorée, pour qu'une culture relue se renvoie telle quelle. Une
+	 * colonne qu'elle ne rend pas (`startWeek`, `stagger`) est refusée comme une clé inconnue.
+	 *
+	 * Le début de l'itinéraire n'est lu qu'avec un itinéraire, mais une valeur qui n'est pas une semaine ou
+	 * une année de la liste est refusée sans lui, null compris : sans début, l'appelant n'envoie pas la clé.
 	 */
 	protected function checkCultivations(array $body): void {
 
-		if(($body['startWeek'] ?? NULL) !== NULL and (is_int($body['startWeek']) === FALSE or $body['startWeek'] < 1 or $body['startWeek'] > 52)) {
+		if(array_key_exists('startWeek', $body) and (is_int($body['startWeek']) === FALSE or $body['startWeek'] < 1 or $body['startWeek'] > 52)) {
 			Series::fail('startWeek.check');
 		}
 
-		if(in_array($body['startYear'] ?? NULL, [NULL, -1, 0], TRUE) === FALSE) {
+		if(array_key_exists('startYear', $body) and in_array($body['startYear'], [-1, 0], TRUE) === FALSE) {
 			Series::fail('startYear.check');
 		}
 
@@ -390,7 +413,21 @@ class Series_0_1betaApi extends \ModuleApi {
 			$properties = array_merge($properties, ['harvestPeriodExpected', 'harvestMonthsExpected', 'harvestWeeksExpected']);
 		}
 
-		foreach($body['cultivations'] as $cultivation) {
+		$propertiesKnown = [...(self::getElement('series\Cultivation', new Cultivation())['properties'])(), 'crop', 'actions'];
+
+		foreach($body['cultivations'] as $position => $cultivation) {
+
+			self::validateKeys(array_keys($cultivation), $propertiesKnown, 'cultivations['.$position.']');
+
+			// Une valeur qui n'est pas un objet est refusée par la construction de la culture (`Cultivation::actions.check`)
+			if(is_array($cultivation['actions'] ?? NULL)) {
+				\sequence\Crop_0_1betaApi::validateActions($cultivation['actions'], $cultivation, 'cultivations['.$position.'].actions');
+			}
+
+			// Une chaine vide vaut null, pour l'itinéraire comme pour son espèce
+			if(in_array($sequence, [NULL, ''], TRUE) and in_array($cultivation['crop'] ?? NULL, [NULL, ''], TRUE) === FALSE) {
+				Cultivation::fail('crop.unavailable', ['cultivations['.$position.'].crop']);
+			}
 
 			foreach(array_diff($properties, array_keys($cultivation)) as $property) {
 				Cultivation::fail($property.'.missing');
@@ -423,11 +460,10 @@ class Series_0_1betaApi extends \ModuleApi {
 
 			$cultivation = (array)$cultivation;
 
-			// `actionsTools` est la frise du formulaire, pas un champ de l'API : le matériel d'une intervention s'écrit par sa propre route
-			foreach(array_diff(array_keys($cultivation), $propertiesSeries, ['actionsTools']) as $property) {
+			foreach(array_diff(array_keys($cultivation), $propertiesSeries) as $property) {
 
 				$input[$property][$index] = ($property === 'varieties')
-					? Cultivation_0_1betaApi::getVarietiesInput($cultivation['varieties'], $cultivation)
+					? Cultivation_0_1betaApi::getVarietiesInput($cultivation['varieties'], $cultivation, 'cultivations['.$index.'].varieties')
 					: $cultivation[$property];
 
 			}
@@ -472,14 +508,36 @@ class Series_0_1betaApi extends \ModuleApi {
 	 * La modification (`PUT series/{id}`, corps entier ou `properties`) demande de lire les itinéraires dès que le
 	 * corps en nomme un, comme la création : relier la série à un itinéraire relit ses espèces (SeriesLib::update()),
 	 * et la réponse dirait si l'identifiant est un itinéraire de la structure. ModuleApi::update() lit cette liste
-	 * avant de construire la série, donc avant toute lecture de l'itinéraire : la garde se pose ici.
+	 * avant de construire la série, donc avant toute lecture de l'itinéraire : la garde se pose ici. Celle des
+	 * cultures aussi, que le corps soit entier ou non.
 	 */
 	#[\Override]
 	public function getPropertiesUpdate(\ApiData $data): \Closure {
 
 		$this->validateSequenceScope($data);
+		$this->validateCultivationsUnchanged($data);
 
 		return parent::getPropertiesUpdate($data);
+
+	}
+
+	/**
+	 * Une série relue avec ses cultures (`withCultivations`) se renvoie telle quelle. La modification ne lit
+	 * pas ces cultures et ne les rend pas : ModuleApi::validateBodyProperties(), qui refuse une valeur changée quand la
+	 * réponse rend la propriété, ignorerait donc une culture changée. Le refus est le sien.
+	 */
+	protected function validateCultivationsUnchanged(\ApiData $data): void {
+
+		if(array_key_exists('cultivations', $data->body) === FALSE) {
+			return;
+		}
+
+		// Dans l'ordre de seriesList
+		$cCultivation = CultivationLib::getBySeries($data->e)->sort('id');
+
+		if(self::isSameValue($data->body['cultivations'], $data->exportCollection($cCultivation)) === FALSE) {
+			throw new \ApiException('Property \'cultivations\' is not written', 'property_not_written', 400, ['property' => 'cultivations', 'isRead' => TRUE, 'isPartial' => FALSE]);
+		}
 
 	}
 
@@ -510,19 +568,20 @@ class Series_0_1betaApi extends \ModuleApi {
 	public function getList(\ApiData $data): SeriesModel {
 
 		return $this->getNewModel($data)
+			->whereSeason(fn() => $data->get('season'), if: $data->exists('season'));
+
+	}
+
+	/** Avec `withCultivations`, les cultures que rend `element()`, dans la liste comme dans la lecture d'une série. */
+	public function getNewModel(\ApiData $data): SeriesModel {
+
+		return new \series\SeriesModel()
 			->select([
 				'cCultivation' => Cultivation::model()
 					->select(Cultivation::getSelection())
 					->sort('id')
 					->delegateCollection('series')
 			], if: $data->get('?withCultivations', FALSE))
-			->whereSeason(fn() => $data->get('season'), if: $data->exists('season'));
-
-	}
-
-	public function getNewModel(\ApiData $data): SeriesModel {
-
-		return new \series\SeriesModel()
 			->whereStructure($data->eStructure);
 
 	}

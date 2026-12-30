@@ -50,6 +50,11 @@ class DiagnosticLib extends DiagnosticCrud {
 	];
 
 
+	// Les demandes d'échange d'un compte à un réseau par jour : chacune envoie un e-mail à l'adresse du réseau, qui
+	// ne peut ni les refuser ni en couper la source.
+	const CALL_MAX = 3;
+	const CALL_WINDOW = 86400;
+
 	// « Je n'utilise pas d'outil particulier » décoche les autres outils.
 	const Q4_NONE = 0;
 	const Q5_MAX = 2;
@@ -110,6 +115,70 @@ class DiagnosticLib extends DiagnosticCrud {
 			->whereUser($eUser)
 			->sort(['id' => SORT_DESC])
 			->get();
+
+	}
+
+	/**
+	 * Les diagnostics du réseau qu'aucune inscription ne garde, pour l'onglet de son équipe : ceux qui
+	 * demandent un échange en tête, puis les autres, chaque groupe du plus récent au plus ancien. Une
+	 * personne inscrite se lit dans les dernières inscriptions et dans la liste des inscrits de sa date.
+	 */
+	public static function getUnattachedByCommunity(\structure\Structure $eStructureCommunity): \Collection {
+
+		return Diagnostic::model()
+			->select(Diagnostic::getSelection() + [
+				'user' => ['firstName', 'lastName', 'email']
+			])
+			->whereCommunity($eStructureCommunity)
+			->where('NOT '.new DateEnrollmentModel()
+				->whereDiagnostic(new \Sql('m1.id'))
+				->existsSql())
+			->sort(new \Sql('m1.callAt IS NULL, m1.createdAt DESC, m1.id DESC'))
+			->getCollection();
+
+	}
+
+	/**
+	 * Les autres diagnostics de la personne pour le même réseau, du plus récent au plus ancien : ceux
+	 * qu'elle a refaits, et ceux qu'elle avait faits avant.
+	 */
+	public static function getOthers(Diagnostic $eDiagnostic): \Collection {
+
+		$eDiagnostic->expects(['community', 'user']);
+
+		return Diagnostic::model()
+			->select(['id', 'result', 'createdAt'])
+			->whereCommunity($eDiagnostic['community'])
+			->whereUser($eDiagnostic['user'])
+			->whereId('!=', $eDiagnostic['id'])
+			->sort(['createdAt' => SORT_DESC, 'id' => SORT_DESC])
+			->getCollection();
+
+	}
+
+	/**
+	 * Les diagnostics du compte de l'inscription pour le réseau de la formation, du plus récent au plus
+	 * ancien, que la fiche montre en onglets et dont l'équipe rattache l'un à l'inscription
+	 * (`DateEnrollment::diagnostic.attach`). Vide sur une ligne sans compte ou anonymisée, et quand la
+	 * formation ne propose pas le diagnostic.
+	 */
+	public static function getByEnrollment(DateEnrollment $eDateEnrollment): \Collection {
+
+		$eDateEnrollment->expects(['user', 'date' => ['course' => ['community', 'diagnostic']]]);
+
+		if(
+			$eDateEnrollment['user']->empty() or
+			$eDateEnrollment['date']['course']['diagnostic'] === NULL
+		) {
+			return new \Collection();
+		}
+
+		return Diagnostic::model()
+			->select(Diagnostic::getSelection())
+			->whereCommunity($eDateEnrollment['date']['course']['community'])
+			->whereUser($eDateEnrollment['user'])
+			->sort(['createdAt' => SORT_DESC, 'id' => SORT_DESC])
+			->getCollection();
 
 	}
 
@@ -749,9 +818,77 @@ class DiagnosticLib extends DiagnosticCrud {
 	}
 
 	/**
+	 * Les diagnostics du compte pour le réseau faits avant `$createdBefore` qu'aucune inscription ne garde
+	 * plus, à l'anonymisation d'une de ses inscriptions (`DateEnrollmentLib::anonymize()`). Un diagnostic
+	 * qu'une inscription garde encore reste : le réseau le lit sur sa fiche. Un diagnostic plus récent
+	 * reste aussi : la personne l'emporte à sa prochaine inscription.
+	 */
+	public static function deleteExpiredByUser(\structure\Structure $eStructureCommunity, \user\User $eUser, string $createdBefore): void {
+
+		$cDiagnostic = Diagnostic::model()
+			->select('id')
+			->whereCommunity($eStructureCommunity)
+			->whereUser($eUser)
+			->whereCreatedAt('<', $createdBefore)
+			->where('NOT '.new DateEnrollmentModel()
+				->whereDiagnostic(new \Sql('m1.id'))
+				->existsSql())
+			->getCollection();
+
+		foreach($cDiagnostic as $eDiagnostic) {
+			self::delete($eDiagnostic);
+		}
+
+	}
+
+	/**
+	 * Les diagnostics des réseaux de `LearningSetting::$structuresAnonymized` faits depuis plus de
+	 * `LearningSetting::ANONYMIZE_YEARS` ans qu'aucune inscription ne garde, dans la passe de nuit qui
+	 * anonymise leurs inscriptions : ceux des personnes qui ne se sont jamais inscrites y partent aussi.
+	 * Rend le nombre de diagnostics effacés.
+	 */
+	public static function purgeAnonymized(): int {
+
+		if(LearningSetting::$structuresAnonymized === []) {
+			return 0;
+		}
+
+		$cDiagnostic = Diagnostic::model()
+			->select('id')
+			->whereCommunity('IN', LearningSetting::$structuresAnonymized)
+			->whereCreatedAt('<', DateEnrollmentLib::getAnonymizedBefore())
+			->where('NOT '.new DateEnrollmentModel()
+				->whereDiagnostic(new \Sql('m1.id'))
+				->existsSql())
+			->getCollection();
+
+		$purged = 0;
+
+		foreach($cDiagnostic as $eDiagnostic) {
+
+			if(\structure\StructureLib::runIsolated('Purge du diagnostic #'.$eDiagnostic['id'], fn() => self::delete($eDiagnostic))) {
+				$purged++;
+			}
+
+		}
+
+		return $purged;
+
+	}
+
+	/**
 	 * La demande d'échange, une fois, puis l'e-mail au réseau.
 	 */
 	public static function call(Diagnostic $e): void {
+
+		$e->expects(['community', 'user']);
+
+		$subject = $e['community']['id'].'-'.$e['user']['id'];
+
+		if(\user\ThrottleLib::isExceeded('learning-diagnostic-call', $subject, self::CALL_MAX)) {
+			Diagnostic::fail('throttled');
+			return;
+		}
 
 		$e['callAt'] = new \Sql('NOW()');
 
@@ -763,6 +900,8 @@ class DiagnosticLib extends DiagnosticCrud {
 		if($affected === 0) {
 			return;
 		}
+
+		\user\ThrottleLib::hit('learning-diagnostic-call', $subject, self::CALL_WINDOW);
 
 		$e['callAt'] = \Clock::datetime();
 

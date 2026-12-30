@@ -401,6 +401,7 @@ div#market-content {
 }
 
 div.market-main {
+	--mainSticky: calc(-1 * var(--space-md)); /* Ce cadre défile seul, sous la barre de la caisse : ce qui s'y colle part de son haut, retrait compris */
 	background: var(--background-body);
 	overflow-y: scroll;
 	height: calc(100vh - var(--market-nav-main));
@@ -1761,4 +1762,76 @@ a.market-sales-item-draft[data-stale="1"]:not(.selected) .market-sales-sign > sp
 [data-touch="yes"] #market-content.market-content-device .merchant input {
 	-webkit-user-select: text;
 	user-select: text;
+}
+
+/* La carte de la caisse sans réseau, sous la liste des caisses (MarketUi::getOfflineOffer()) : l'ami, l'offre et son prix,
+   puis les gestes, qui passent sous le texte quand la carte est étroite. */
+.market-offline {
+	container-type: inline-size;
+}
+
+.market-offline-row {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--space-lg);
+}
+
+.market-offline-friend {
+	display: grid;
+	place-items: center;
+	width: 5.5rem;
+	height: 5.5rem;
+	border-radius: 50%;
+	background-color: color-mix(in srgb, var(--primary) 12%, var(--background-surface));
+}
+
+.market-offline-friend-image {
+	width: 3.75rem;
+	height: 3.75rem;
+	object-fit: contain;
+}
+
+.market-offline-title {
+	margin: 0 0 var(--space-xxs);
+}
+
+.market-offline-offer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: var(--space-sm);
+}
+
+.market-offline-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-sm);
+}
+
+@container not (min-width: 44rem) {
+
+	.market-offline-row {
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: var(--space-md);
+	}
+
+	.market-offline-friend {
+		width: 4rem;
+		height: 4rem;
+	}
+
+	.market-offline-friend-image {
+		width: 2.75rem;
+		height: 2.75rem;
+	}
+
+	.market-offline-actions {
+		grid-column: 1 / -1;
+	}
+
+	.market-offline-action {
+		flex-grow: 1;
+	}
+
 }

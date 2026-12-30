@@ -48,20 +48,35 @@ $prepareHeader = function($data) {
 		$data->cPoint->mergeCollection($cPointType);
 	}
 
+	\amap\DistributionLib::fillWeekdaysHeld($data->eStructure, $data->eConfiguration, $data->cPoint);
+
 	$data->producers = \amap\ProducerLib::getCountsByAmap($data->eStructure)[\amap\Producer::ACTIVE];
 
 };
 
 new \amap\MembershipRequestPage($start)
-	->getCreateElement(fn($data) => \amap\MembershipRequestLib::getNew($data->eStructure, $data->eConfiguration, $data->eUserOnline))
+	->getCreateElement(function($data) {
+
+		$e = \amap\MembershipRequestLib::getNew($data->eStructure, $data->eConfiguration, $data->eUserOnline);
+		$e['eMembershipRequestWaiting'] = POST('waiting', 'amap\MembershipRequest');
+
+		return $e;
+
+	})
 	->get('/amap/{id@int}/adherer', function($data) use ($prepareHeader) {
 
 		$prepareHeader($data);
 
-		$data->e = \amap\MembershipRequestLib::getNew($data->eStructure, $data->eConfiguration);
-		$data->e['membershipEndAt'] = \amap\MembershipLib::getDefaultEndAt($data->eConfiguration, \Clock::date());
+		$data->e = \amap\MembershipRequestLib::getNew($data->eStructure, $data->eConfiguration, $data->eUserOnline);
+		$data->e['customer'] = \amap\MembershipRequestLib::getCustomerByUser($data->eStructure, $data->eUserOnline);
 
-		if($data->eUserOnline->notEmpty()) {
+		\amap\MembershipRequestLib::fillPeriod($data->eConfiguration, new Collection([$data->e]));
+
+		$eMembershipRequestWaiting = \amap\MembershipRequestLib::getWaitingByUser($data->eStructure, $data->eConfiguration, $data->eUserOnline);
+
+		if($eMembershipRequestWaiting->notEmpty()) {
+			\amap\MembershipRequestLib::fillWaiting($data->e, $eMembershipRequestWaiting);
+		} else if($data->eUserOnline->notEmpty()) {
 			\amap\MembershipRequestLib::fillIdentity($data->e, $data->eUserOnline);
 		}
 
@@ -108,26 +123,20 @@ new Page($start)
 	})
 	// Le renvoi ne lit rien de la requête : la demande est celle que cette session a envoyée. Sans
 	// demande à renvoyer, la réponse est celle d'un renvoi parti, pour que la page ne dise jamais
-	// d'une adresse qu'elle est connue ou confirmée. La minute qui suit le formulaire se refuse avant
+	// d'une adresse qu'elle est connue ou confirmée. La minute et le plafond de l'heure se refusent avant
 	// toute lecture, pour la même raison.
 	->post('/amap/{id@int}/adherer/:doResend', function($data) {
 
 		$fw = new FailWatch();
 
-		\amap\MembershipRequestLib::checkResendAfterSubmit($data->eStructure);
+		\amap\MembershipRequestLib::checkResend($data->eStructure);
 
 		$fw->validate();
 
 		$e = \amap\MembershipRequestLib::getBySession($data->eStructure, $data->eConfiguration);
 
 		if($e->notEmpty() and $e->acceptResend()) {
-
-			$fw = new FailWatch();
-
 			\amap\MembershipRequestLib::resend($e);
-
-			$fw->validate();
-
 		}
 
 		throw new ViewAction($data);
@@ -190,6 +199,8 @@ new Page(function($data) {
 		) {
 			$data->eMembershipRequestWaiting = new \amap\MembershipRequest();
 		}
+
+		$data->eMembershipRequestRefused = \amap\MembershipRequestLib::getRefusedByEmail($data->eStructure, $eUser['email']);
 
 		$data->formOpen = \amap\MembershipRequestLib::isOpen($data->eStructure, $data->eConfiguration);
 
@@ -408,7 +419,7 @@ new \amap\MembershipRequestPage(function($data) {
 		$data->counts = \amap\MembershipRequestLib::getCounts($data->e['amap']);
 		$data->households = \selling\CustomerLib::getCountsByStructure($data->e['amap'])[\selling\Customer::ACTIVE];
 		$data->cContractFull = \amap\ContractWaitingLib::getFullByMembershipRequest($data->e);
-		\amap\MembershipRequestLib::fillMembershipCovered($data->e['amap'], new Collection([$data->e]));
+		\amap\MembershipRequestLib::prepareCollection(new Collection([$data->e]), $data->e['eConfiguration']);
 
 		throw new ViewAction($data);
 
@@ -440,7 +451,7 @@ new \amap\MembershipRequestPage(function($data) {
 
 		$fw->validate();
 
-		\amap\MembershipRequestLib::accept($data->e);
+		\amap\MembershipRequestLib::accept($data->e, POST('amount', '?float'), POST('period', '?string'));
 
 		// Sans origine postée, le panneau se recharge sur l'écran qu'il recouvre. La page entière en poste
 		// une : recharger son adresse rouvrirait la demande tranchée.
@@ -476,7 +487,7 @@ new \amap\MembershipRequestPage(function($data) {
 			throw new NotExpectedAction('Membership request without price');
 		}
 
-		$accepted = \amap\MembershipRequestLib::acceptCollection($data->c);
+		$accepted = \amap\MembershipRequestLib::acceptCollection($data->c, POST('amounts', 'float[]', []), POST('periods', 'string[]', []));
 
 		throw new ReloadAction('amap', 'MembershipRequest::acceptedCollection', ['count' => $accepted]);
 

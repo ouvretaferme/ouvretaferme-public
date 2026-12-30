@@ -1,8 +1,9 @@
 <?php
 /**
  * La souscription en ligne d'une offre d'abonnement, sur la boutique qui la vend (`Offer.shops`) : connexion,
- * première livraison et point, puis paiement par carte, dont l'avis fait naître l'abonnement
- * (`ShopObserverLib::salePaid()`). Ni le client ni la vente ne viennent de la requête : le client est celui de
+ * première livraison et point, puis choix du règlement. L'avis d'un paiement par carte fait naitre l'abonnement
+ * (`ShopObserverLib::salePaid()`), comme la confirmation d'un virement ou d'un règlement avec le producteur
+ * (`PassLib::confirmBasket()`). Ni le client ni la vente ne viennent de la requête : le client est celui de
  * l'utilisateur connecté, la vente son panier pour cette offre (`PassLib::getBasket()`).
  */
 new Page(function($data) {
@@ -23,7 +24,7 @@ new Page(function($data) {
 
 		$data->eShop['structure'] = \structure\StructureLib::getById($data->eShop['structure']);
 
-		if(\pass\PassSetting::isActive($data->eShop['structure']) === FALSE) {
+		if(\pass\PassSetting::isProducerActive($data->eShop['structure']) === FALSE) {
 			throw new NotExistsAction();
 		}
 
@@ -80,18 +81,22 @@ new Page(function($data) {
 
 		}
 
-		// Seul un particulier s'abonne (`Pass::customer.shopPrivate`) : la fiche que l'envoi prendra, ou à défaut celle
-		// qui naitra du compte (`CustomerLib::createFromUser()`), se juge avant que le formulaire s'ouvre. La fiche du
-		// compte passe avant celle de son adresse, comme dans `CustomerLib::getByUserOrEmailAndStructure()`.
-		$eCustomer = $data->eCustomer->notEmpty() ? $data->eCustomer : \selling\CustomerLib::getByUserOrEmailAndStructure($data->eUserShop, $data->eShop['structure']);
+		// Jugé comme à l'envoi, avant que le formulaire s'ouvre
+		[$eCustomer, $data->customerRefusal] = \pass\PassLib::getShopCustomer($data->eCustomer, $data->eUserShop, $data->eShop['structure']);
 
-		$data->private = $eCustomer->notEmpty() ? $eCustomer->isPrivate() : ($data->eUserShop['type'] === \user\User::PRIVATE);
+		// Un client n'a qu'un abonnement en cours par offre (`Pass::isRunning()`), comme quand le producteur l'abonne : le
+		// refus se dit avant le formulaire, et non après le paiement, que rien ne refuse plus (`PassLib::subscribeFromSale()`).
+		// Il se déduit de l'abonnement affiché : lus l'un après l'autre, une livraison faite entre les deux les séparerait
+		[$data->ePassRunning, $data->refusal] = \pass\PassLib::fillPublicByCustomer($data->eOffer, $eCustomer, $data->eSale->empty() ? NULL : $data->eSale['deliveredAt'], $data->customerRefusal);
 
 		$data->cPoint = $data->eShop['hasPoint'] ? \shop\PointLib::getUpcomingByShop($data->eShop) : new Collection();
 
 		// Et son point, tant que la boutique le propose encore
 		$ePointBasket = $data->eSale->empty() ? new \shop\Point() : $data->eSale['shopPoint'];
 		$data->ePointSelected = ($ePointBasket->notEmpty() and $data->cPoint->offsetExists($ePointBasket['id'])) ? $data->cPoint[$ePointBasket['id']] : new \shop\Point();
+
+		// Rangés par type, comme les attend le choix du point de la boutique (`\shop\PointUi::getField()`)
+		$data->ccPoint = $data->cPoint->reindex('type');
 
 		throw new ViewAction($data);
 
@@ -113,10 +118,24 @@ new Page(function($data) {
 			throw new FailAction('shop\Sale::terms');
 		}
 
+		// Avant la fiche client : un compte refusé n'en laisse pas une dans la structure
+		[, $customerRefusal] = \pass\PassLib::getShopCustomer($data->eCustomer, $data->eUserShop, $data->eShop['structure']);
+
+		if($customerRefusal !== NULL) {
+			throw new FailAction($customerRefusal, ['structure' => $data->eShop['structure'], 'shop' => $data->eShop]);
+		}
+
 		$eCustomer = \shop\ShopLib::getOrAutocreateCustomer($data->eUserShop, $data->eShop['structure']);
 
-		if($eCustomer->isPrivate() === FALSE) {
-			throw new FailAction('pass\Pass::customer.shopPrivate');
+		[, $refusal] = \pass\PassLib::fillPublicByCustomer($data->eOffer, $eCustomer, NULL);
+
+		// Une page ouverte avant que la dernière date se ferme : celle de l'offre dit au client qu'aucune ne suit la sienne
+		if($refusal === 'last') {
+			throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $data->eOffer));
+		}
+
+		if($refusal !== NULL) {
+			throw new FailAction('pass\Pass::'.\pass\Pass::getShopRefusal($refusal));
 		}
 
 		$ePass = new \pass\Pass([
@@ -127,7 +146,7 @@ new Page(function($data) {
 
 		$fw = new FailWatch();
 
-		$ePass->build(['startAt'], $_POST, new \PropertyList('create'));
+		$ePass->build(['startAt'], $_POST, new \PropertyList('create', 'shop'));
 
 		// Le point, quand la page en propose (`getUpcomingByShop()`), se construit sur une vente de la boutique sans date,
 		// que l'étape `shopPoint.available` borne à ces mêmes points. Sans point posté, le refus est celui de la
@@ -152,9 +171,29 @@ new Page(function($data) {
 
 		}
 
+		// Ce que la boutique demande pour une commande, et qui s'enregistre comme elle sur le compte : un téléphone, et une
+		// adresse pour une livraison à domicile
+		$addressMissing = (
+			$eSalePoint['shopPoint']->notEmpty() and
+			$eSalePoint['shopPoint']['type'] === \shop\Point::HOME and
+			$data->eUserShop->hasDeliveryAddress() === FALSE
+		);
+
+		$propertiesUser = \pass\PassLib::buildUser($data->eUserShop, $addressMissing ? 'selling\Sale::address.check' : NULL, $_POST);
+
 		$fw->validate();
 
-		$eSale = \pass\PassLib::createBasket($ePass, $data->eShop, $eSalePoint['shopPoint'], $data->eUserShop);
+		if($propertiesUser !== []) {
+			\user\UserLib::update($data->eUserShop, $propertiesUser);
+		}
+
+		// Le panier précédent porte une page de carte dont Stripe ne dit pas si elle a été payée : aucun nouveau panier
+		try {
+			$eSale = \pass\PassLib::createBasket($ePass, $data->eShop, $eSalePoint['shopPoint'], $data->eUserShop);
+		} catch(\payment\PartnerCheckoutUnknownException $e) {
+			\dev\ErrorPhpLib::handle($e);
+			throw new FailAction('shop\Shop::payment.unverified', ['partner' => $e->getPartner()]);
+		}
 
 		throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $data->eOffer, $eSale->empty() ? '/confirmation' : '/paiement'));
 
@@ -176,6 +215,41 @@ new Page(function($data) {
 			throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $data->eOffer, '/confirmation'));
 		}
 
+		[, $customerRefusal] = \pass\PassLib::getShopCustomer($data->eCustomer, $data->eUserShop, $data->eShop['structure']);
+
+		[, $refusal] = \pass\PassLib::fillPublicByCustomer($data->eOffer, $data->eSale['customer'], $data->eSale['deliveredAt']);
+
+		// Désactivé ou plus un particulier depuis ce panier, ou abonné depuis, par le producteur ou sur une autre boutique : la
+		// page de l'offre porte le refus. Après le renvoi d'une page payée, dont le client attend la confirmation et non un refus
+		if(
+			$customerRefusal !== NULL or
+			$refusal !== NULL
+		) {
+			throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $data->eOffer));
+		}
+
+		// Fermée depuis le panier, ou passée minuit, la première livraison choisie n'est plus celle que l'offre propose
+		// (`OfferLib::fillPublicStart()`) : la page dirait les livraisons d'une autre
+		if(
+			$data->eOffer->isCount() === FALSE and
+			$data->eOffer['publicStart'] !== $data->eSale['deliveredAt']
+		) {
+			throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $data->eOffer).'?error=pass\\Pass::startAt.closed');
+		}
+
+		[$data->payments, $data->cardMinimum] = \pass\PassLib::getShopPayments($data->eShop, $data->eSale);
+
+		// L'échéancier que la confirmation écrira, en autant d'échéances que l'offre et la vente en permettent
+		$dates = $data->eOffer->isCount() ? [] : \pass\OfferLib::getDates($data->eOffer, $data->eSale['deliveredAt']);
+		$deliveries = $data->eOffer->isCount() ? $data->eOffer['deliveries'] : count($dates);
+
+		$data->cPayment = \pass\PaymentLib::build(new \pass\Pass([
+			'structure' => $data->eShop['structure'],
+			'offer' => $data->eOffer,
+			'price' => $data->eSale['priceIncludingVat'],
+			'deliveries' => $deliveries,
+		]), \pass\PaymentLib::getNumber($data->eOffer, $deliveries, $data->eSale['priceIncludingVat']), $dates);
+
 		throw new ViewAction($data);
 
 	})
@@ -183,22 +257,78 @@ new Page(function($data) {
 
 		\user\ConnectionLib::checkLogged();
 
-		// La carte se refuse sur une offre qui n'est plus en vente, ou sur une boutique qui ne la fait plus payer
-		if(
-			$data->eOffer->empty() or
-			$data->eSale->empty()
-		) {
+		if($data->eOffer->empty()) {
 			throw new FailAction('pass\Pass::offer.unavailable');
 		}
 
+		$url = \pass\SubscribeUi::url($data->eShop, $data->eOffer);
+
+		// Confirmée dans un autre onglet, ou par un premier envoi : la confirmation dit au client où elle en est
+		if($data->eSale->empty()) {
+			throw new RedirectAction($url.'/confirmation');
+		}
+
+		// Un envoi sans mode, d'une page ouverte avant que le client ait à choisir, ne vaut jamais un règlement avec le
+		// producteur
+		$payment = POST('payment', [\payment\MethodLib::ONLINE_CARD, \payment\MethodLib::TRANSFER, \pass\Offer::DIRECT]);
+
+		if($payment === NULL) {
+			throw new RedirectAction($url.'/paiement');
+		}
+
+		// Un autre onglet a remplacé le panier que le client lisait
+		if($data->eSale['id'] !== POST('sale', '?int')) {
+			throw new RedirectAction($url.'/paiement?error=pass\\Pass::offer.changed');
+		}
+
+		[$payments] = \pass\PassLib::getShopPayments($data->eShop, $data->eSale);
+
+		if(in_array($payment, $payments, TRUE) === FALSE) {
+			throw new RedirectAction($url.'/paiement?error=pass\\Pass::payment.removed');
+		}
+
+		// La page qui porte le refus : le choix du règlement quand lui seul a changé, l'offre sinon. L'abonnement que le
+		// client a déjà s'y dit avec son lien, sans message en plus
+		$onRefusal = function(FailWatch $fw) use($url): void {
+
+			if($fw->has('Pass::offer.unavailable')) {
+				return;
+			}
+
+			if($fw->has('Pass::payments.changed')) {
+				throw new RedirectAction($url.'/paiement?error=pass\\Pass::payments.changed');
+			}
+
+			foreach(['startAt.closed', 'offer.changed'] as $refusal) {
+				if($fw->has('Pass::'.$refusal)) {
+					throw new RedirectAction($url.'?error=pass\\Pass::'.$refusal);
+				}
+			}
+
+			throw new RedirectAction($url);
+
+		};
+
+		$fw = new FailWatch();
+
+		if($payment !== \payment\MethodLib::ONLINE_CARD) {
+
+			// Une page de carte ouverte plus tôt sur ce panier a pu être payée : la souscription attend la réponse de Stripe
+			try {
+				\pass\PassLib::confirmBasket($data->eSale, $data->eOffer, $payment, POST('payments', 'int'));
+			} catch(\payment\PartnerCheckoutUnknownException $e) {
+				\dev\ErrorPhpLib::handle($e);
+				throw new FailAction('shop\Shop::payment.unverified', ['partner' => $e->getPartner()]);
+			}
+
+			$fw->validate(onKo: $onRefusal);
+
+			throw new RedirectAction($url.'/confirmation');
+
+		}
+
 		try {
-
-			$url = \pass\PassLib::createCardPayment(
-				$data->eSale,
-				\pass\SubscribeUi::url($data->eShop, $data->eOffer, '/confirmation'),
-				\pass\SubscribeUi::url($data->eShop, $data->eOffer, '/paiement')
-			);
-
+			$urlCard = \pass\PassLib::createCardPayment($data->eSale, $data->eOffer, $url.'/confirmation', $url.'/paiement');
 		} catch(Exception $e) {
 
 			if($e instanceof Action) {
@@ -209,26 +339,44 @@ new Page(function($data) {
 
 			// La page de la tentative précédente a pu être payée : un nouveau paiement risquerait un second débit
 			if($e instanceof \payment\PartnerCheckoutUnknownException) {
-				throw new FailAction('shop\Shop::payment.unverified');
+				throw new FailAction('shop\Shop::payment.unverified', ['partner' => $e->getPartner()]);
 			}
 
-			// La souscription ne se paie que par carte : son refus ne propose pas d'autre mode de règlement
 			throw new FailAction('pass\Pass::payment.create');
 
 		}
 
-		throw new RedirectAction($url ?? \pass\SubscribeUi::url($data->eShop, $data->eOffer, '/confirmation'));
+		$fw->validate(onKo: $onRefusal);
+
+		throw new RedirectAction($urlCard ?? $url.'/confirmation');
 
 	})
 	->post('/shop/public/{fqn}/abonnement/{offer}:doCancel', function($data) {
 
 		\user\ConnectionLib::checkLogged();
 
+		// Confirmée dans un autre onglet, la souscription ne s'abandonne plus. Une offre qui n'est plus en vente n'en rend
+		// pas le panier, qui expire seul
 		if($data->eSale->empty()) {
-			throw new RedirectAction(\shop\ShopUi::url($data->eShop));
+
+			$eSale = \pass\PassLib::getLastFromShop(GET('offer', 'int'), $data->eShop, $data->eCustomer);
+
+			throw new RedirectAction(($eSale->notEmpty() and $eSale['pass']->notEmpty()) ?
+				\pass\SubscribeUi::url($data->eShop, new \pass\Offer(['id' => GET('offer', 'int')]), '/confirmation') :
+				\shop\ShopUi::url($data->eShop));
+
 		}
 
-		if(\pass\PassLib::cancelBasket($data->eSale) === FALSE) {
+		// Stripe ne dit pas si la page de carte a été payée : la souscription reste en attente, et le client recommence
+		// quand Stripe répond
+		try {
+			$canceled = \pass\PassLib::cancelBasket($data->eSale);
+		} catch(\payment\PartnerCheckoutUnknownException $e) {
+			\dev\ErrorPhpLib::handle($e);
+			throw new FailAction('pass\Pass::basketCancel.unverified', ['partner' => $e->getPartner()]);
+		}
+
+		if($canceled === FALSE) {
 			throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $data->eOffer, '/confirmation'));
 		}
 
@@ -273,14 +421,29 @@ new Page(function($data) {
 			$data->eSale['shopPoint'] = \shop\PointLib::getById($data->eSale['shopPoint']);
 			$data->checkoutWaiting = NULL;
 
-		} else if($data->eSale['preparationStatus'] === \selling\Sale::BASKET) {
+			// Ce qu'il reste à régler, et comment
+			\pass\PassLib::fillPaymentWay($data->ePass);
+			\pass\PaymentLib::fill($data->ePass);
+			\pass\PaymentLib::fillSettledByPasses(new Collection([$data->ePass['id'] => $data->ePass]));
 
+		} else if(in_array($data->eSale['preparationStatus'], [\selling\Sale::BASKET, \selling\Sale::EXPIRED], TRUE)) {
+
+			$data->ePass = new \pass\Pass();
 			$data->eSale['cPayment'] = \payment\PaymentTransactionLib::getAll($data->eSale);
 			$data->checkoutWaiting = \payment\PaymentOnlineLib::getWaitingCheckoutStatus($data->eSale);
 			$data->cDelivery = new Collection();
 
 			if($data->checkoutWaiting === NULL) {
-				throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, new \pass\Offer(['id' => GET('offer', 'int')]), '/paiement'));
+
+				$eOffer = new \pass\Offer(['id' => GET('offer', 'int')]);
+
+				if($data->eSale['preparationStatus'] === \selling\Sale::BASKET) {
+					throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $eOffer, '/paiement'));
+				}
+
+				// L'offre que la boutique ne vend plus le dit seule : la souscription n'est plus à recommencer
+				throw new RedirectAction(\pass\SubscribeUi::url($data->eShop, $eOffer).($data->eOffer->empty() ? '' : '?error=pass\\Pass::basket.expired'));
+
 			}
 
 		} else {

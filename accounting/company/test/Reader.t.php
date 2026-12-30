@@ -2,8 +2,8 @@
 namespace company;
 
 /**
- * La façade du classement (`ReaderLib`) : ce qu'un classement doit déclarer, et ce que deviennent ses
- * opérations et la file quand aucun ne l'est.
+ * La façade du classement (`ReaderLib`) : ce que deviennent ses opérations et la file quand aucun classement
+ * n'est déclaré.
  *
  * Lancement : dev/test package=company file=Reader
  */
@@ -19,33 +19,6 @@ class ReaderTest extends \account\AccountingTest {
 
 	private function getReader(): array {
 		return array_fill_keys(ReaderLib::OPERATIONS, fn() => NULL);
-	}
-
-	public function testCheckRefusesAnIncompleteDeclaration(): void {
-
-		$reader = $this->getReader();
-
-		$this->assertEquals($reader, ReaderLib::check([$reader]));
-		$this->assertEquals([], ReaderLib::check([]), 'aucun classement');
-
-		$declarations = [
-			'deux classements' => [$reader, $reader],
-			'une opération inconnue' => [['autre' => fn() => NULL] + $reader],
-			'une opération manquante' => [array_diff_key($reader, ['arbitrate' => TRUE])],
-			'une opération qui n\'est pas une closure' => [['classify' => TRUE] + $reader],
-		];
-
-		foreach($declarations as $case => $declaration) {
-
-			try {
-				ReaderLib::check($declaration);
-				$this->assertTrue(FALSE, $case);
-			} catch(\Exception) {
-				$this->assertTrue(TRUE, $case);
-			}
-
-		}
-
 	}
 
 	/**

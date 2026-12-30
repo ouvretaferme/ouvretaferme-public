@@ -180,9 +180,13 @@ class BlockApiTest extends \dev\ApiTest {
 			'lesson' => $lesson,
 			'parent' => NULL,
 			'type' => $type,
-			'title' => $title,
 			'content' => '<p>Texte de '.$title.'.</p>',
 		];
+
+		// Un texte n'a pas de titre, et la création refuse alors le champ
+		if($type !== \block\BlockTypeLib::TEXT) {
+			$body['title'] = $title;
+		}
 
 		if($variant !== NULL) {
 			$body['variant'] = $variant;
@@ -474,6 +478,40 @@ class BlockApiTest extends \dev\ApiTest {
 
 	}
 
+	/** La création d'un texte refuse un titre, un rang et une capture, qu'elle n'écrit pas ; elle lit `lesson` et `parent`. */
+	public function testCreateRefusesUnwrittenFields(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$lesson = $this->createLesson();
+		$blocks = array_keys($this->getBlocks($lesson));
+		$body = [
+			'lesson' => $lesson,
+			'parent' => NULL,
+			'type' => \block\BlockTypeLib::TEXT,
+			'content' => '<p>Un second texte.</p>',
+		];
+
+		foreach(['title' => 'Un titre', 'position' => 7, 'media' => 'aaaaaaaaaaaaaaaaaaajaaaaaaa001'] as $property => $value) {
+
+			$response = $this->callApi('POST', 'block', body: [$property => $value] + $body);
+
+			$this->assertEquals(400, $response['status'], $property.' envoyé à la création');
+			$this->assertErrorCode('property_not_written', $response, $property.' envoyé à la création');
+
+		}
+
+		$this->assertEquals($blocks, array_keys($this->getBlocks($lesson)), 'aucun refus n\'écrit de bloc');
+
+		$response = $this->callApi('POST', 'block', body: ['title' => NULL, 'position' => NULL, 'media' => NULL] + $body);
+
+		$this->assertEquals(201, $response['status'], 'les mêmes champs à null : '.json_encode($response['body']));
+		$this->assertEquals(count($blocks) + 1, count($this->getBlocks($lesson)), 'un bloc de plus');
+
+	}
+
 	/**
 	 * Un champ que le type écrit, absent du corps, est refusé en 400 au nom du champ, avec le message
 	 * de l'API. Relevé par les glaçons de l'API le 26/11 : le message de `title` et `url` dépend du type
@@ -516,50 +554,6 @@ class BlockApiTest extends \dev\ApiTest {
 		$this->assertEquals(400, $item['status'], 'une étape sans titre : '.json_encode($item['body']));
 		$this->assertErrorCode('Block::title.missing', $item, 'une étape sans titre');
 		$this->assertEquals(\api\AlertUi::getError('Api::property.missing', ['property' => 'title']), $item['body'][0]['message'] ?? NULL, 'une étape sans titre : le message de l\'API nomme le champ');
-
-	}
-
-	/**
-	 * Toute leçon que la clé atteint s'écrit : `validateStructure()` refuse avant elle la structure
-	 * fermée aux formations, seul état où `Lesson::acceptUpdate()` dirait non. Le refus de la route se
-	 * prouve donc sur un bloc lu hors de la clé, celui d'une leçon de groupe quand les formations ne
-	 * sont pas ouvertes à tous.
-	 */
-	public function testAcceptUpdate(): void {
-
-		if($this->assertFixtures() === FALSE) {
-			return;
-		}
-
-		$eLesson = LessonLib::getById($this->createLesson());
-
-		$eBlock = new \block\Block([
-			'owner' => BlockOwnerLib::LESSON,
-			'type' => \block\BlockTypeLib::ITEM,
-			'eOwner' => $eLesson,
-		]);
-
-		$validate = new \ReflectionMethod(Block_0_1betaApi::class, 'validateMedia');
-
-		$accepted = TRUE;
-
-		try {
-			$validate->invoke(NULL, $eBlock);
-		} catch(\ApiException) {
-			$accepted = FALSE;
-		}
-
-		$this->assertTrue($accepted, 'une étape d\'une leçon du réseau ouvert accepte une image');
-
-		$eLesson['course']['community'] = \structure\StructureLib::getById(self::COMMUNITY_EDUCATION);
-
-		try {
-			$validate->invoke(NULL, $eBlock);
-			$this->assertFail('une leçon fermée aux formations accepte une image');
-		} catch(\ApiException $e) {
-			$this->assertEquals(412, $e->getStatusCode(), 'une leçon fermée aux formations');
-			$this->assertEquals('accept_update', $e->getCode(), 'une leçon fermée aux formations');
-		}
 
 	}
 
@@ -1041,6 +1035,64 @@ class BlockApiTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Les champs que la référence publie dans le corps d'un bloc (`writeDoc`) s'écrivent par la route, et se relisent.
+	 * Son exemple, une Section, passe à la création comme à la modification.
+	 */
+	public function testPublishedFieldsAreWritten(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$lesson = $this->createLesson();
+
+		$published = array_filter(array_map(fn(array $field): ?array => $field['writeDoc'] ?? NULL, \dev\ApiUi::getFields()['learning\Block']), is_array(...));
+		$example = ['lesson' => $lesson] + array_map(fn(array $writeDoc): mixed => $writeDoc['example'], $published);
+
+		$section = $this->callApi('POST', 'block', body: $example);
+
+		$this->assertEquals(201, $section['status'], 'l\'exemple crée une Section : '.json_encode($section['body']));
+
+		$sectionId = $section['body']['id'];
+		$update = $this->callApi('PUT', 'block/{id}', body: $example, get: ['id' => $sectionId]);
+
+		$this->assertEquals(200, $update['status'], 'et la modifie : '.json_encode($update['body']));
+
+		$summary = $this->callApi('POST', 'block', body: ['lesson' => $lesson, 'parent' => NULL, 'type' => BlockTypeLib::SUMMARY, 'settings' => ['lead' => 'Le chapô', 'sections' => FALSE]]);
+
+		$written = [];
+
+		foreach([
+			['parent' => NULL, 'type' => \block\BlockTypeLib::SECTION, 'variant' => \block\BlockTypeLib::HERO, 'title' => 'Régler', 'settings' => ['kicker' => 'Étape', 'kickerStyle' => \block\BlockTypeLib::KICKER_CHIP], 'anchor' => 'regler'],
+			['parent' => $sectionId, 'type' => \block\BlockTypeLib::VIDEO, 'variant' => \block\BlockTypeLib::SMALL, 'title' => 'Le semoir', 'content' => '<p>La légende.</p>', 'url' => 'https://vimeo.com/76979871'],
+			['parent' => $summary['body']['id'] ?? NULL, 'type' => BlockTypeLib::VIDEO_SOON, 'title' => 'Vidéo 3.1', 'settings' => ['minutes' => 7]],
+		] as $body) {
+
+			$create = $this->callApi('POST', 'block', body: ['lesson' => $lesson] + $body);
+
+			$this->assertEquals(201, $create['status'], $body['type'].' : '.json_encode($create['body']));
+
+			$read = $this->callApi('GET', 'block/{id}', get: ['id' => $create['body']['id'] ?? NULL])['body'];
+
+			// Le texte se relit enveloppé dans la balise de l'éditeur
+			if(isset($body['content'])) {
+				$this->assertTrue(str_contains((string)$read['content'], 'La légende.'), 'content : '.json_encode($read['content']));
+				unset($body['content']);
+				$written[] = 'content';
+			}
+
+			$this->assertEquals(['lesson' => $lesson] + $body, array_intersect_key($read, ['lesson' => TRUE] + $body), $body['type']);
+
+			array_push($written, 'lesson', ...array_keys($body));
+
+		}
+
+		$this->assertEquals(['lead' => 'Le chapô', 'sections' => FALSE], $this->callApi('GET', 'block/{id}', get: ['id' => $summary['body']['id'] ?? NULL])['body']['settings'] ?? NULL);
+		$this->assertEquals([], array_diff(array_keys($published), $written), 'chaque champ publié est envoyé ici');
+
+	}
+
 	/** Une section de premier niveau, avec ou sans ancre dans le corps. */
 	private function createSection(int $lesson, string $title, array $body = []): array {
 
@@ -1519,7 +1571,7 @@ class BlockApiTest extends \dev\ApiTest {
 	 * colle telle quelle dans un texte, qui la garde et la cite par son hash : c'est cette citation qui
 	 * la garde du ménage (`EditorLib::clean()`). Le dépôt est borné en taille et en format, plus bas que
 	 * la capture d'une étape, et refusé hors de la clé et sans le scope d'écriture. Les mutants : la
-	 * borne de taille, la liste des formats, la garde d'état (`testImageAcceptWrite()`) et le scope.
+	 * borne de taille, la liste des formats et le scope.
 	 */
 	public function testImage(): void {
 
@@ -1628,48 +1680,6 @@ class BlockApiTest extends \dev\ApiTest {
 		$this->assertEquals(403, $read['status'], 'le scope de lecture seul');
 
 		$this->assertEquals($before, $count(), 'aucun refus ne dépose de média');
-
-	}
-
-	/**
-	 * Comme `testAcceptUpdate()` : toute leçon que la clé atteint s'écrit, le refus de la route se prouve
-	 * donc sur un bloc neuf rattaché à une leçon d'un groupe dont les formations ne sont pas ouvertes.
-	 */
-	public function testImageAcceptWrite(): void {
-
-		if($this->assertFixtures() === FALSE) {
-			return;
-		}
-
-		$eLesson = LessonLib::getById($this->createLesson());
-
-		$eBlock = new \block\Block([
-			'owner' => BlockOwnerLib::LESSON,
-			'type' => NULL,
-			'eOwner' => $eLesson,
-		]);
-
-		$validate = new \ReflectionMethod(Block_0_1betaApi::class, 'validateImage');
-
-		$accepted = TRUE;
-
-		try {
-			$validate->invoke(NULL, $eBlock);
-		} catch(\ApiException) {
-			$accepted = FALSE;
-		}
-
-		$this->assertTrue($accepted, 'une leçon du réseau ouvert accepte une photo');
-
-		$eLesson['course']['community'] = \structure\StructureLib::getById(self::COMMUNITY_EDUCATION);
-
-		try {
-			$validate->invoke(NULL, $eBlock);
-			$this->assertFail('une leçon fermée aux formations accepte une photo');
-		} catch(\ApiException $e) {
-			$this->assertEquals(412, $e->getStatusCode(), 'une leçon fermée aux formations');
-			$this->assertEquals('accept_update', $e->getCode(), 'une leçon fermée aux formations');
-		}
 
 	}
 

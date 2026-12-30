@@ -29,13 +29,10 @@ Class PdfLib {
 
 				try {
 
-					$file = tempnam('/tmp', 'pdf-').'.pdf';
-
 					$url = \Lime::signRemote('accounting', $url);
 
 					$arguments = [
 						'url' => $url,
-						'destination' => $file,
 					];
 
 					if($footer !== NULL) {
@@ -52,19 +49,7 @@ Class PdfLib {
 						$arguments['isolated'] = '1';
 					}
 
-					$code = \main\PdfLib::execute($arguments, $output);
-
-					// Sans fichier, file_get_contents() rend FALSE, que le type de retour convertit en chaîne vide :
-					// le document passerait pour généré.
-					if($code !== 0) {
-						throw new \Exception('PDF not generated, pdf.js exited with '.$code.': '.implode("\n", array_slice($output, 0, 5)));
-					}
-
-					$content = file_get_contents($file);
-
-					unlink($file);
-
-					return $content;
+					return \main\PdfLib::render($arguments);
 
 				} finally {
 					\Cache::redis()->delete($lock);
@@ -79,14 +64,25 @@ Class PdfLib {
 
 	public static function generate(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $type): \financialYear\Pdf {
 
-		\financialYear\Pdf::model()->beginTransaction();
+		// Le rendu peut échouer : rien ne s'écrit avant d'avoir le document en main, sinon l'ancien aurait disparu et le
+		// nouveau resterait en base sans fichier
+		$content = self::generateDocument($eStructure, $eFinancialYear, $type);
 
-			$ePdf = new \financialYear\Pdf([
-				'name' => new \financialYear\PdfUi()->getName($eFinancialYear, $type),
-				'type' => $type,
-				'financialYear' => $eFinancialYear,
-				'createdAt' => \financialYear\Pdf::model()->now()
-			]);
+		$ePdfContent = new \financialYear\PdfContent();
+		\financialYear\PdfContentLib::create($ePdfContent);
+
+		$hash = NULL;
+		new \media\FinancialYearPdfLib()->send($ePdfContent, $hash, $content, 'pdf');
+
+		$ePdf = new \financialYear\Pdf([
+			'name' => new \financialYear\PdfUi()->getName($eFinancialYear, $type),
+			'type' => $type,
+			'financialYear' => $eFinancialYear,
+			'content' => $ePdfContent,
+			'createdAt' => \financialYear\Pdf::model()->now()
+		]);
+
+		\financialYear\Pdf::model()->beginTransaction();
 
 			\financialYear\Pdf::model()
 				->whereFinancialYear($eFinancialYear)
@@ -96,21 +92,6 @@ Class PdfLib {
 			\financialYear\Pdf::model()->insert($ePdf);
 
 		\financialYear\Pdf::model()->commit();
-
-		// Le rendu peut échouer : le contenu ne se crée qu'une fois le document en main, sinon il reste en base sans fichier
-		$content = self::generateDocument($eStructure, $eFinancialYear, $type);
-
-		$ePdfContent = new \financialYear\PdfContent();
-		\financialYear\PdfContentLib::create($ePdfContent);
-
-		$hash = NULL;
-		new \media\FinancialYearPdfLib()->send($ePdfContent, $hash, $content, 'pdf');
-
-		\financialYear\Pdf::model()->update($ePdf, [
-			'content' => $ePdfContent
-		]);
-
-		$ePdf['content'] = $ePdfContent;
 
 		return $ePdf;
 

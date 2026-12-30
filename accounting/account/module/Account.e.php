@@ -122,6 +122,49 @@ class Account extends AccountElement {
 			$this['financialYear']->acceptAdd()
 		);
 	}
+	/**
+	 * Les débuts de numéro admis pour le compte de TVA d'un compte, ou [] quand sa classe n'en impose aucun.
+	 *
+	 * L'escompte suit l'opération qu'il réduit, à l'inverse de sa classe : le 665 reçoit les escomptes accordés
+	 * par l'entité à ses clients (PCG, art. 1221-66), qui réduisent une vente et portent de la TVA collectée ; le
+	 * 765 les escomptes obtenus de ses fournisseurs (PCG, art. 1222-76), qui réduisent un achat et portent de la
+	 * TVA déductible. Les écritures les rangent déjà ainsi (`AccountSetting::VAT_RULES_ACCOUNTS`).
+	 */
+	public static function getVatClassPrefixes(string $class): array {
+
+		if(AccountLabelLib::isFromClass($class, AccountSetting::CHARGE_ESCOMPTES_ACCOUNT_CLASS)) {
+			return [AccountSetting::VAT_SELL_CLASS_PREFIX];
+		}
+
+		if(AccountLabelLib::isFromClass($class, AccountSetting::PRODUCT_ESCOMPTES_ACCOUNT_CLASS)) {
+			return [AccountSetting::VAT_BUY_CLASS_PREFIX];
+		}
+
+		return match((int)mb_substr($class, 0, 1)) {
+			AccountSetting::ASSET_GENERAL_CLASS => [AccountSetting::VAT_ASSET_CLASS],
+			AccountSetting::CHARGE_ACCOUNT_CLASS => [AccountSetting::VAT_BUY_CLASS_PREFIX],
+			AccountSetting::PRODUCT_ACCOUNT_CLASS => [AccountSetting::VAT_SELL_CLASS_PREFIX],
+			default => [],
+		};
+
+	}
+
+	/**
+	 * La modification renvoie le compte de TVA que le compte porte déjà : rien n'est saisi, rien ne se juge.
+	 */
+	private function isVatClassKept(string $vatClass, \PropertyList $l): bool {
+		return ($l->for === 'update' and $vatClass === $this['vatClass']);
+	}
+
+	/**
+	 * La reprise d'un FEC crée un sous-compte avec le compte de TVA de son parent, lu en base et non saisi
+	 * (\financialYear\ImportLib::createSubAccounts()) : le sous-compte hérite du choix de la structure, et
+	 * seule la forme du numéro (`numeric`, `prefix`) se juge encore.
+	 */
+	private function isVatClassInherited(\PropertyList $l): bool {
+		return ($l->for === 'create' and $l->origin === 'fec');
+	}
+
 	public function isActive(): bool {
 		return $this->notEmpty() and $this['status'] === \account\Account::ACTIVE;
 	}
@@ -179,7 +222,7 @@ class Account extends AccountElement {
 		$l->property('class')
 			->addAfterCheck('size', function(string $class): bool {
 
-				return mb_strlen($class) > 3 and mb_strlen($class) <= 8;
+				return mb_strlen($class) >= AccountLabelLib::ACCOUNT_CLASS_SIZE_MIN and mb_strlen($class) <= AccountLabelLib::ACCOUNT_LABEL_SIZE;
 
 			})
 			// Des chiffres seuls : `is_numeric()` laissait passer « 401.1 » et « 1e10 », que le plan ne connaît pas
@@ -225,36 +268,48 @@ class Account extends AccountElement {
 
 			});
 
+		// Les étapes qui lisent l'exercice et le numéro du compte les trouvent construits à la création, où ils
+		// précèdent `vatClass` dans la liste, et chargés avec le compte à la modification, qui ne les construit pas.
+		// `numeric`, `unknown` et `consistency` ne jugent qu'une valeur saisie : celle que le compte porte déjà, posée
+		// avant ces contrôles, ne doit pas empêcher de modifier le reste du compte (isVatClassKept()).
 		$l->property('vatClass')
+			// Des chiffres seuls : le numéro s'affiche dans le plan comptable et se recopie dans les écritures
+			->addAfterCheck('numeric', function(?string $vatClass, \PropertyList $l): bool {
+
+				if($vatClass === NULL or $this->isVatClassKept($vatClass, $l)) {
+					return TRUE;
+				}
+
+				return ctype_digit($vatClass);
+
+			})
 			->addAfterCheck('prefix', function(?string $vatClass): bool {
 
 				return $vatClass === NULL or str_starts_with($vatClass, AccountSetting::VAT_CLASS);
 
 			})
-			->addAfterCheck('consistency', function(?string &$vatClass, \PropertyList $l): bool {
+			->addAfterCheck('unknown', function(?string $vatClass, \PropertyList $l): bool {
 
-				if($vatClass === NULL or $l->isBuilt('financialYear') === FALSE or $l->isBuilt('vatClass') === FALSE) {
+				if($vatClass === NULL or $this->isVatClassKept($vatClass, $l) or $this->isVatClassInherited($l)) {
 					return TRUE;
 				}
 
-				$eAccountVatDb = AccountLib::askByClass($vatClass, $this['financialYear']);
-				if($eAccountVatDb->empty()) {
-					return FALSE;
+				$l->skipIfInvalid('financialYear');
+
+				return AccountLib::askByClass($vatClass, $this['financialYear'])->notEmpty();
+
+			})
+			->addAfterCheck('consistency', function(?string $vatClass, \PropertyList $l): bool {
+
+				if($vatClass === NULL or $this->isVatClassKept($vatClass, $l) or $this->isVatClassInherited($l)) {
+					return TRUE;
 				}
 
-				// Cohérence avec la classe de départ
-				if(
-					(AccountLabelLib::isFromClass($this['class'], AccountSetting::PRODUCT_ACCOUNT_CLASS) and
-					AccountLabelLib::isFromClass($vatClass, AccountSetting::VAT_SELL_CLASS_PREFIX) === FALSE) or
-					(AccountLabelLib::isFromClass($this['class'], AccountSetting::CHARGE_ACCOUNT_CLASS) and
-					AccountLabelLib::isFromClass($vatClass, AccountSetting::VAT_BUY_CLASS_PREFIX) === FALSE) or
-					(AccountLabelLib::isFromClass($this['class'], AccountSetting::ASSET_GENERAL_CLASS) and
-					AccountLabelLib::isFromClass($vatClass, AccountSetting::VAT_ASSET_CLASS) === FALSE)
-				) {
-					return FALSE;
-				}
+				$l->skipIfInvalid('class');
 
-				return TRUE;
+				$prefixes = self::getVatClassPrefixes($this['class']);
+
+				return ($prefixes === [] or AccountLabelLib::isFromClasses($vatClass, $prefixes));
 
 			});
 

@@ -24,6 +24,18 @@ class Bed extends BedElement {
 
 	}
 
+	/**
+	 * La planche reste dans le jardin où elle est enregistrée. Lu en base : l'élément porte déjà le jardin posté.
+	 */
+	private function isPlotStored(): bool {
+
+		return Bed::model()
+			->whereId($this)
+			->wherePlot($this['plot'])
+			->exists();
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('name')
@@ -77,9 +89,10 @@ class Bed extends BedElement {
 
 						$this->expects(['structure']);
 
+						// Les saisons de la parcelle servent à celles de la planche (étape `structure` de `seasonFirst` et `seasonLast`)
 						if(
 							Plot::model()
-								->select(PlotElement::getSelection())
+								->select(PlotElement::getSelection() + ['zone' => ['seasonFirst', 'seasonLast']])
 								->whereStructure($this['structure'])
 								->get($ePlot) === FALSE
 						) {
@@ -114,29 +127,41 @@ class Bed extends BedElement {
 
 			});
 
-		$l->property('seasonFirst')
-			->addAfterCheck('plot', function(?int $season): bool {
-				$this->expects([
-					'plot' => ['seasonFirst', 'seasonLast']
-				]);
-				return ($season === NULL or $this['plot']['seasonFirst'] === NULL or $season >= $this['plot']['seasonFirst']);
-			});
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+			$l->property($property)
+				->addAfterCheck('plot', function(?int $season, \PropertyList $l) use($property): bool {
+
+					$this->expects([
+						'plot' => ['seasonFirst', 'seasonLast']
+					]);
+
+					// Une planche qui change de jardin suit les saisons du nouveau, même pour celle qu'elle porte déjà
+					return (
+						SeasonLib::acceptInParent($season, $this['plot']) or
+						(SeasonLib::isStored($this, $property, $season, $l) and $this->isPlotStored())
+					);
+
+				});
+		}
 
 		$l->property('seasonLast')
-			->addAfterCheck('plot', function(?int $season): bool {
-				$this->expects([
-					'plot' => ['seasonFirst', 'seasonLast']
-				]);
-				return ($season === NULL or $this['plot']['seasonLast'] === NULL or $season <= $this['plot']['seasonLast']);
-			})
-			->addAfterCheck('consistency', function(?int $season): bool {
+			->addAfterCheck('consistency', function(?int $season, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('seasonFirst');
 
 				return (
 					$this['seasonFirst'] === NULL or
 					$season === NULL or
-					$this['seasonFirst'] <= $season
+					$this['seasonFirst'] <= $season or
+					// Deux saisons à l'envers ne suivent pas la planche dans un autre jardin
+					(SeasonLib::isIntervalStored($this, $season, $l) and $this->isPlotStored())
 				);
 			});
+
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+			$l->property($property)
+				->addAfterCheck('structure', fn(?int $season, \PropertyList $l): bool => SeasonLib::acceptSeason($this, $property, $season, $l, $this['zone'], $this['plot']));
+		}
 
 	}
 

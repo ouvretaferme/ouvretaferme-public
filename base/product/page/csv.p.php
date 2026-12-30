@@ -18,10 +18,6 @@ new \structure\StructurePage()
 
 		$data->eStructure = $data->e;
 
-		if(get_exists('reset')) {
-			\product\CsvLib::resetProducts($data->eStructure);
-		}
-
 		$data->data = \product\CsvLib::getProducts($data->eStructure);
 
 		throw new ViewAction($data, $data->data ? ':importProductFile' : NULL);
@@ -39,6 +35,13 @@ new \structure\StructurePage()
 			throw new RedirectAction('/product/csv:importProducts?id='.$data->e['id'].'&error='.$fw->getLast());
 		}
 
+
+	}, addValidate: ['canManage', 'acceptImportExport'])
+	->write('doResetProducts', function($data) {
+
+		\product\CsvLib::resetProducts($data->e);
+
+		throw new RedirectAction('/product/csv:importProducts?id='.$data->e['id']);
 
 	}, addValidate: ['canManage', 'acceptImportExport'])
 	->write('doCreateProducts', function($data) {

@@ -24,8 +24,10 @@ namespace amap;
  *    et une commande par date dont un seul produit est sauté est marquée avec les autres ;
  * 10. la date d'une commande par date dont la vente est annulée ou supprimée reste fermée à la grille,
  *     sans s'y dire en préparation (`CLOSED_UNSERVED`) ;
+ * 11. une date rétablie après son jour a ses ventes aussitôt, livrées, et une fois : la passe des ventes ne lit
+ *     plus les dates passées, et le panier rentrait dans le montant du contrat sans rien à régler ni à facturer.
  *
- * La date rétablie par `DistributionLib::restoreCollection()` est éprouvée par
+ * La date rétablie avant son jour par `DistributionLib::restoreCollection()` est éprouvée par
  * `SaleDueTest::testACanceledDateIsSkippedThenServedOnceRestored()`, le rattrapage d'une date manquée
  * par `SaleDueTest::testADateIsServedFromItsDelayUntilItsDelivery()`.
  *
@@ -88,6 +90,64 @@ class SaleCreatedOnceTest extends SaleCreatedFixtureTest {
 			$cSale->makeArray(fn(\selling\Sale $eSaleRead) => [$eSaleRead['id'], $eSaleRead['preparationStatus']]),
 			'la vente annulée par le producteur est recréée à côté au passage suivant'
 		);
+
+	}
+
+	/** Point 11. */
+	public function testADateRestoredAfterItsDayHasItsSalesDelivered(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eProducer, $eDistribution, $cDistribution] = $this->served();
+
+		$number = $this->numberOn($eDistribution);
+
+		$this->connect(self::USER);
+		$this->cancel($eDistribution);
+
+		$this->setClock(date('Y-m-d', strtotime($this->getDeliveryDate($eDistribution).' + 2 days')).' 10:00:00');
+
+		$read = fn(): array => $this->sales($eProducer, $eDistribution)
+			->find(fn(\selling\Sale $eSale) => $eSale['preparationStatus'] !== \selling\Sale::CANCELED)
+			->makeArray(fn(\selling\Sale $eSale) => $eSale['preparationStatus']);
+
+		$this->assertEquals([], $read(), 'témoin : l\'annulation laisse une vente');
+
+		DistributionLib::restoreCollection(DistributionLib::getByIds([$eDistribution['id']]));
+
+		$this->assertEquals([\selling\Sale::DELIVERED], $read(), 'la date rétablie après son jour n\'a pas sa vente, livrée');
+		$this->assertEquals($number, $this->numberOn($eDistribution), 'la vente recréée n\'a pas le panier de la première');
+
+		$this->run($cDistribution);
+
+		$this->assertEquals([\selling\Sale::DELIVERED], $read(), 'le passage suivant crée la vente une seconde fois');
+
+	}
+
+	/** Le jour même, la passe des ventes de l'heure suivante sert encore la date : le geste ne crée rien. */
+	public function testADateRestoredOnItsDayWaitsForThePass(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eProducer, $eDistribution, $cDistribution] = $this->served();
+
+		$this->connect(self::USER);
+		$this->cancel($eDistribution);
+		$this->setClock($this->getDeliveryDate($eDistribution).' 10:00:00');
+
+		DistributionLib::restoreCollection(DistributionLib::getByIds([$eDistribution['id']]));
+
+		$count = fn(): int => $this->sales($eProducer, $eDistribution)->find(fn(\selling\Sale $eSale) => $eSale['preparationStatus'] !== \selling\Sale::CANCELED)->count();
+
+		$this->assertEquals(0, $count(), 'une date du jour rétablie passe livrée avant sa distribution');
+
+		$this->run($cDistribution);
+
+		$this->assertEquals(1, $count(), 'la passe des ventes ne sert pas la date rétablie le jour même');
 
 	}
 

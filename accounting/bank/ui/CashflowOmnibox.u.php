@@ -142,7 +142,7 @@ class CashflowOmniboxUi {
 			'status' => in_array($value, [Cashflow::WAITING, Cashflow::ALLOCATED, Cashflow::DELETED], TRUE) ? $value : NULL,
 			'reconciliationStatus' => in_array($value, [Cashflow::TOTAL, Cashflow::PARTIAL, 'none'], TRUE) ? $value : NULL,
 			'annotated' => in_array($value, ['yes', 'no'], TRUE) ? $value : NULL,
-			'proof' => in_array($value, ['todo', 'done'], TRUE) ? $value : NULL,
+			'proof' => in_array($value, ['todo', 'done', 'missing'], TRUE) ? $value : NULL,
 
 			'id', 'import' => ctype_digit($value) ? $value : NULL,
 
@@ -210,6 +210,7 @@ class CashflowOmniboxUi {
 			$choices['proof'] = [
 				'todo' => s("Opérations à justifier"),
 				'done' => s("Opérations justifiées"),
+				'missing' => s("Opérations sans justificatif"),
 			];
 		}
 
@@ -285,7 +286,7 @@ class CashflowOmniboxUi {
 			},
 			'proof' => match($value) {
 				'done' => 'badge-success',
-				'todo' => 'badge-warning',
+				'todo', 'missing' => 'badge-warning',
 			},
 			'reconciliationStatus' => match($value) {
 				Cashflow::TOTAL => 'badge-success',
@@ -342,7 +343,7 @@ class CashflowOmniboxUi {
 				'periodEnd' => s("Jusqu'au {value}", \util\DateUi::numeric($value, \util\DateUi::DATE)),
 				'memo' => s("Libellé : {value}", $value),
 				'annotation' => s("Annotation : {value}", $value),
-				'amount' => s("Montant : {value}", \util\TextUi::money((float)$value)),
+				'amount' => s("Montant : {value}", $this->getAmount((float)$value)),
 				'id' => s("Opération bancaire du {value}", \util\DateUi::numeric($eCashflow['date'], \util\DateUi::DATE)),
 				'ids' => match($idsReason) {
 					self::IDS_UNPROPOSED => s("Opérations non proposées"),
@@ -420,7 +421,7 @@ class CashflowOmniboxUi {
 		if($number !== NULL) {
 			// La tolérance de 1 € que le formulaire proposait, écrite par la suggestion et non lue dans
 			// l'adresse : la page lit 0 par défaut, et un `margin=0` explicite l'emporterait sinon.
-			$add('amount', (string)$number, \util\TextUi::money($number), ['margin' => '1']);
+			$add('amount', (string)$number, $this->getAmount($number), ['margin' => '1']);
 		}
 
 		// Les mois tiennent sur une rangée de pastilles de calendrier, comme dans la liste des ventes : les plus récents du
@@ -515,6 +516,11 @@ class CashflowOmniboxUi {
 
 		return $suggestions;
 
+	}
+
+	/** Un montant tapé sans centimes se relit sans centimes : la recherche le trouve à 1 € près, pas au centime. */
+	private function getAmount(float $amount): string {
+		return \util\TextUi::money($amount, precision: ($amount === floor($amount)) ? 0 : NULL);
 	}
 
 	private function readNumber(string $query): ?float {

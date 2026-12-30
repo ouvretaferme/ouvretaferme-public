@@ -28,10 +28,11 @@ class PlaceUi {
 			$d->attributes['data-siret-scope'] = 'row';
 		} else {
 			$d->after = self::getSiretResults($prefix, $class);
-			$d->labelAfter = \util\FormUi::info(s("Commencez par saisir le numéro de SIRET pour que {siteName} trouve automatiquement les autres informations.", $variables));
+			$d->labelAfter = \util\FormUi::info(s("Saisissez d'abord le numéro de SIRET pour retrouver les autres informations."));
 		}
 
 		$d->attributes['oninput'] = fn(\util\FormUi $form, \Element $e) => 'MainPlace.querySiret(this);';
+		$d->attributes['inputmode'] = 'numeric';
 
 	}
 
@@ -41,7 +42,7 @@ class PlaceUi {
 	public static function getSiretResults(string $prefix, string $class = 'btn btn-outline-primary'): string {
 
 		$h = '<div class="util-block siret-found hide mt-1">';
-			$h .= '<h4>'.s("Nous avons trouvé ce SIRET dans la base de données de l'administration :").'</h4>';
+			$h .= '<h4>'.s("Ce SIRET figure dans la base de l'administration").'</h4>';
 			$h .= '<dl class="util-presentation util-presentation-1">';
 				$h .= '<dt>'.s("Raison sociale").'</dt>';
 				$h .= '<dd class="siret-name"></dd>';
@@ -59,7 +60,7 @@ class PlaceUi {
 			$h .= '<a '.attr('onclick', 'MainPlace.fillCompany("siret", this)').' '.attr('data-place-company', $prefix).' class="'.$class.' btn-sm mt-1">'.s("Utiliser ces informations").'</a>';
 		$h .= '</div>';
 		$h .= '<div class="siret-unknown hide mt-1">';
-			$h .= \main\DesignUi::getCallout('warning', s("Nous n'avons pas trouvé ce SIRET dans la base de données de l'administration. Nous vous incitons à vérifier votre saisie mais vous pouvez toujours l'utiliser si vous pensez qu'il est correct."));
+			$h .= \main\DesignUi::getCallout('warning', s("Ce SIRET ne figure pas dans la base de l'administration. Vérifiez votre saisie, vous pouvez le garder s'il est correct."));
 		$h .= '</div>';
 
 		return $h;
@@ -77,7 +78,7 @@ class PlaceUi {
 		\Asset::js('main', 'place.js');
 
 		$d->attributes['data-siret-vat-number'] = '';
-		$d->after = '<div class="siret-vat-number hide">'.\util\FormUi::info(s("Nous le calculons depuis le SIRET, vérifiez-le.")).'</div>';
+		$d->after = '<div class="siret-vat-number hide">'.\util\FormUi::info(s("Calculé depuis le SIRET, vérifiez-le.")).'</div>';
 
 	}
 
@@ -88,7 +89,7 @@ class PlaceUi {
 		$d->placeholder = s("9 chiffres");
 
 		$h = '<div class="util-block siren-found hide mt-1">';
-			$h .= '<h4>'.s("Nous avons trouvé ce SIREN dans la base de données de l'administration :").'</h4>';
+			$h .= '<h4>'.s("Ce SIREN figure dans la base de l'administration").'</h4>';
 			$h .= '<dl class="util-presentation util-presentation-1">';
 				$h .= '<dt>'.s("Raison sociale").'</dt>';
 				$h .= '<dd class="siren-name"></dd>';
@@ -106,11 +107,11 @@ class PlaceUi {
 			$h .= '<a '.attr('onclick', 'MainPlace.fillCompany("siren", this)').' '.attr('data-place-company', $prefix).' class="btn btn-outline-primary btn-sm mt-1">'.s("Utiliser ces informations").'</a>';
 		$h .= '</div>';
 		$h .= '<div class="siren-unknown hide mt-1">';
-			$h .= \main\DesignUi::getCallout('warning', s("Nous n'avons pas trouvé ce SIREN dans la base de données de l'administration. Nous vous incitons à vérifier votre saisie mais vous pouvez toujours l'utiliser si vous pensez qu'il est correct."));
+			$h .= \main\DesignUi::getCallout('warning', s("Ce SIREN ne figure pas dans la base de l'administration. Vérifiez votre saisie, vous pouvez le garder s'il est correct."));
 		$h .= '</div>';
 
 		$d->after = $h;
-		$d->labelAfter = \util\FormUi::info(s("Commencez par saisir le numéro de SIREN pour que {siteName} trouve automatiquement les autres informations."));
+		$d->labelAfter = \util\FormUi::info(s("Saisissez d'abord le numéro de SIREN pour retrouver les autres informations."));
 		$d->attributes['oninput'] = fn(\util\FormUi $form, \Element $e) => 'MainPlace.querySiren(this);';
 
 	}

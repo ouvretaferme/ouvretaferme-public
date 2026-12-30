@@ -48,5 +48,16 @@ Class CheckLib extends CheckCrud {
 
 	}
 
+	/**
+	 * Les vérifications déclarées sur un exercice supprimé.
+	 */
+	public static function deleteByFinancialYear(FinancialYear $eFinancialYear): void {
+
+		Check::model()
+			->whereFinancialYear($eFinancialYear)
+			->delete();
+
+	}
+
 }
 ?>

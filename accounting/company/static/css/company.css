@@ -55,16 +55,16 @@ table.table-bordered {
 
 table.table-bordered thead.thead-sticky td[colspan],
 table.table-bordered thead.thead-sticky th[colspan] {
-	border-top: 1px solid var(--border);
-	border-right: 1px solid var(--border);
+	border-top: var(--table-bordered-width, 1px) solid var(--border);
+	border-right: var(--table-bordered-width, 1px) solid var(--border);
 }
 
 table.table-bordered thead.thead-sticky td:not([colspan]),
 table.table-bordered thead.thead-sticky th:not([colspan]) {
 	/* Apply both top and bottom borders to the <th> */
-	border-top: 1px solid var(--border);
-	border-bottom: 1px solid var(--border);
-	border-right: 1px solid var(--border);
+	border-top: var(--table-bordered-width, 1px) solid var(--border);
+	border-bottom: var(--table-bordered-width, 1px) solid var(--border);
+	border-right: var(--table-bordered-width, 1px) solid var(--border);
 }
 
 tr.border-top,
@@ -89,14 +89,14 @@ td.no-border-right {
 
 table.table-bordered tbody td {
 	/* For cells, apply the border to one of each side only (right but not left, bottom but not top) */
-	border-bottom: 1px solid var(--border);
-	border-right: 1px solid var(--border);
+	border-bottom: var(--table-bordered-width, 1px) solid var(--border);
+	border-right: var(--table-bordered-width, 1px) solid var(--border);
 }
 
 table.table-bordered th:first-child,
 table.table-bordered td:first-child {
 	/* Apply a left border on the first <td> or <th> in a row */
-	border-left: 1px solid var(--border);
+	border-left: var(--table-bordered-width, 1px) solid var(--border);
 }
 
 table.table-bordered th:first-child.no-border,
@@ -105,17 +105,29 @@ table.table-bordered td:first-child.no-border {
 	border-left: none;
 }
 
+/* Un tableau empilé n'a plus de colonnes à séparer : ses filets vont d'un rang à l'autre (component.css). */
+@media not all and (min-width: 768px) {
+
+	table.table-bordered.util-table-stack {
+		--table-bordered-width: 0px;
+	}
+
+}
+
+@media not all and (min-width: 992px) {
+
+	table.table-bordered.util-table-stack-md-down {
+		--table-bordered-width: 0px;
+	}
+
+}
+
 tr.tr-border-top {
 	border-top: 1px dotted var(--secondary);
 }
 
 tr.tr-border-bottom {
 	border-bottom: 1px dotted var(--secondary);
-}
-
-tr.account_not-visible {
-	color: var(--muted);
-	text-decoration-line: line-through;
 }
 
 .company_form_group-with-tip:not(:has(div.form-control-field)),
@@ -168,6 +180,30 @@ tr.account_not-visible {
 
 }
 
+/* Le fil d'une demande, dans l'administration. La réponse qui s'ouvre sous lui prend le retrait du bloc et le filet
+   qui sépare deux messages. */
+.accounting-help-thread {
+	background-color: var(--background-surface);
+}
+
+.accounting-help-reply {
+	padding: var(--util-block-padding);
+}
+
+.accounting-help-reply:not(:first-child) {
+	border-top: 1px solid var(--border-light);
+}
+
+/* Le bandeau d'envoi, au pied du fil, suit l'arrondi du bloc. Au téléphone, le bloc n'en a plus. */
+@media (min-width: 768px) {
+
+	.accounting-help-thread {
+		overflow: clip;
+		border-radius: 0 0 var(--radius) var(--radius);
+	}
+
+}
+
 #accounting-help-send .accounting-help-mail {
 	display: block;
 	width: 100%;
@@ -175,9 +211,34 @@ tr.account_not-visible {
 	border-radius: var(--radius);
 }
 
-table.company-proof-register tr.company-proof-register-deleted td {
-	text-decoration: line-through;
-	color: var(--muted);
+/* Les e-mails reçus sur les adresses de dépôt et les demandes d'aide, dans l'administration. */
+.company-proof-emails {
+	grid-template-columns: auto minmax(min-content, 2fr) minmax(0, 2fr) auto minmax(min-content, 1fr);
+}
+
+.accounting-help-requests {
+	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) repeat(4, auto);
+}
+
+@media (min-width: 992px) {
+
+	.company-proof-emails-date {
+		order: -1;
+	}
+
+}
+
+@media not all and (min-width: 992px) {
+
+	.company-proof-emails > .util-table-row > .company-proof-emails-date {
+		order: 5;
+	}
+
+	/* La césure d'une adresse, après son arobase, passe outre white-space: nowrap : l'expéditeur coupé garde sa ligne. */
+	.company-proof-emails > .util-table-row > .util-table-stack-truncate wbr {
+		display: none;
+	}
+
 }
 
 /* La liste des désaccords des réponses, sur la veille des natures, une case par fournisseur : leur nombre,
@@ -187,7 +248,7 @@ table.company-proof-register tr.company-proof-register-deleted td {
 .company-nature-disagreements {
 	--company-nature-pick-width: 10rem;
 	--company-nature-other-width: 14rem;
-	grid-template-columns: minmax(0, 1fr) var(--company-nature-pick-width) repeat(var(--company-nature-suppliers), var(--company-nature-pick-width)) var(--company-nature-other-width);
+	grid-template-columns: minmax(0, 1fr) repeat(var(--company-nature-suppliers), var(--company-nature-pick-width)) var(--company-nature-other-width);
 }
 
 /* Un nom de nature passe à la ligne et grandit au lieu de déborder */
@@ -208,14 +269,6 @@ table.company-proof-register tr.company-proof-register-deleted td {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-xs) var(--space-md);
-}
-
-@media not all and (min-width: 992px) {
-
-	.company-nature-disagreements {
-		grid-template-columns: minmax(0, 1fr) repeat(var(--company-nature-suppliers), var(--company-nature-pick-width)) var(--company-nature-other-width);
-	}
-
 }
 
 @media not all and (min-width: 768px) {

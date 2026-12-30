@@ -96,7 +96,8 @@ class DeclarationLib {
 	 * Le plafond annuel de la DEP, par année de clôture de l'exercice (CGI 73 I-4 : les montants réévalués
 	 * s'appliquent aux exercices clos à compter du 1er janvier de leur année). Les tranches b à e de 73 I-1, chacune
 	 * en [seuil, montant, taux de l'excédent du bénéfice sur le seuil] ; sous le premier seuil (a), le plafond est le
-	 * bénéfice. Les montants sont ceux du CGI. Une année absente ne se contrôle pas.
+	 * bénéfice. Les montants sont ceux du CGI. Une année absente ne se contrôle pas, et une alerte le dit
+	 * (getDepUncheckedGap()).
 	 *
 	 * 2025 : LEGIARTI000051765352. 2026 : LEGIARTI000055114361, décret n° 2026-1063 du 17 novembre 2026.
 	 */
@@ -307,7 +308,7 @@ class DeclarationLib {
 	/**
 	 * La page 1 d'un exercice.
 	 *
-	 * @param array $identity Ce que le cadre A lit de la structure et de l'exercice : `name`, `address`, `siret`, `startDate`, `endDate`
+	 * @param array $identity Ce que le cadre A lit de la structure et de l'exercice : `name`, `address`, `siret`, et les dates de PeriodLib::getIdentity()
 	 * @param array $result La section B (ResultLib::compute())
 	 * @param array $balances Le solde de chaque numéro de compte de l'exercice, débit moins crédit
 	 * @param array $disposalTotals Les totaux du cadre E du 2139-Bis (FixedAssetLib::getDisposalTotals())
@@ -324,8 +325,7 @@ class DeclarationLib {
 		$cases[self::NAME] = self::precomputed(self::NAME, $identity['name'], $entries);
 		$cases[self::ADDRESS] = self::precomputed(self::ADDRESS, $identity['address'], $entries);
 		$cases[self::SIRET] = self::precomputed(self::SIRET, $identity['siret'], $entries);
-		$cases[self::START] = self::precomputed(self::START, $identity['startDate'], $entries);
-		$cases[self::END] = self::precomputed(self::END, $identity['endDate'], $entries);
+		$cases += PeriodLib::getCases(TaxReturnLib::FORM_2139, $identity, $entries);
 
 		// R82
 		$cases[self::RESULT_PROFIT] = self::copied(self::RESULT_PROFIT, $result['cases']['FS']['value']);
@@ -607,9 +607,9 @@ class DeclarationLib {
 	/**
 	 * Le nombre d'associés exploitants qui multiplie le plafond annuel de la DEP : 1 hors GAEC et EARL, dont une
 	 * société d'une autre forme applique le barème sans tenir compte de ses associés (BOI-BA-BASE-30-45-20 § 30),
-	 * quatre au plus sinon. NULL pour un exercice sans nombre, comme celui que pose l'onboarding avant le premier
-	 * enregistrement du formulaire : un plafond compté pour un seul associé alerterait à tort une société qui en a
-	 * plusieurs.
+	 * quatre au plus sinon. NULL pour un GAEC ou une EARL dont l'exercice n'a pas ce nombre, que le formulaire
+	 * n'exige pas d'une EARL : un plafond compté pour un seul associé alerterait à tort une société qui en a plusieurs.
+	 * Le plafond de la provision de l'article 73 A lit le même nombre (ProvisionLib::getCowsCeiling()).
 	 */
 	public static function getDepAssociates(\financialYear\FinancialYear $eFinancialYear): ?int {
 
@@ -702,6 +702,43 @@ class DeclarationLib {
 			'ceiling' => $ceiling,
 			'associates' => in_array($eFinancialYear['legalCategory'], self::DEP_MULTIPLIED, TRUE) ? self::getDepAssociates($eFinancialYear) : NULL,
 			'months' => TaxReturnLib::getMonths($eFinancialYear),
+		];
+
+	}
+
+	/**
+	 * Une DEP dont le plafond annuel ne se calcule pas (getDepCeiling()), ou [] : sans cet écart, l'absence d'alerte
+	 * laisserait croire que la DEP est sous son plafond. Au-dessus du bénéfice, l'écart bloquant de getDepGap() parle
+	 * seul. Quand l'année et le nombre d'associés exploitants manquent tous les deux, l'année l'emporte : renseigner le
+	 * nombre ne donnerait pas de plafond. Quand seul le nombre manque, une DEP sous le plafond d'un associé respecte
+	 * celui de la société, que chaque associé de plus ne fait qu'augmenter.
+	 *
+	 * @param int $before Le bénéfice qui borne la DEP (getDepBefore())
+	 */
+	public static function getDepUncheckedGap(int $dep, int $before, \financialYear\FinancialYear $eFinancialYear): array {
+
+		if(
+			$dep <= 0 or
+			$dep > $before or
+			self::getDepCeiling($before, $eFinancialYear) !== NULL
+		) {
+			return [];
+		}
+
+		$year = (int)substr($eFinancialYear['endDate'], 0, 4);
+		$isYearMissing = (array_key_exists($year, self::DEP_CEILINGS) === FALSE);
+
+		if(
+			$isYearMissing === FALSE and
+			$dep <= self::computeDepCeiling($before, self::DEP_CEILINGS[$year], 1, TaxReturnLib::getMonths($eFinancialYear))
+		) {
+			return [];
+		}
+
+		return [
+			'dep' => $dep,
+			'year' => $year,
+			'isYearMissing' => $isYearMissing,
 		];
 
 	}
@@ -977,6 +1014,8 @@ class DeclarationLib {
 			self::LONG_GAIN, self::LONG_DEDUCTION => [self::LONG_NET],
 			self::INDIVIDUAL_GAIN, self::INDIVIDUAL_DEDUCTION => [self::INDIVIDUAL_NET],
 			self::SHORT_EXEMPT => self::getResultDependents(),
+			// La clôture déclarée est le terme des cinq ans d'activité que demande l'exonération de la ligne 7
+			self::END => [self::SHORT_EXEMPT, self::LONG_EXEMPT, self::LONG_GAIN, self::LONG_NET, ...self::getResultDependents()],
 			self::GIFTS, self::RECEPTIONS => array_keys(self::GENERAL_EXPENSES),
 			self::PERIOD => [self::CESSATION, self::CESSATION_DATE],
 			self::CESSATION => [self::CESSATION_DATE],

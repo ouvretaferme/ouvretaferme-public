@@ -25,16 +25,21 @@ class MaintenanceDoneUi {
 	}
 
 	// `$origin` est celle d'un geste fait au planning (`planning\DueUi::getOrigin()`), que le panneau réémet.
+	public static function urlCreate(Maintenance $eMaintenance, string $origin = ''): string {
+		return '/toolbox/maintenanceDone:create?structure='.$eMaintenance['structure']['id'].'&maintenance='.$eMaintenance['id'].($origin === '' ? '' : '&'.$origin);
+	}
+
 	public static function getCreate(Maintenance $eMaintenance, string $class, string $origin = ''): string {
-		return '<a href="/toolbox/maintenanceDone:create?structure='.$eMaintenance['structure']['id'].'&maintenance='.$eMaintenance['id'].($origin === '' ? '' : '&'.$origin).'" class="'.$class.'">'.\Asset::icon('check-lg').' '.s("Fait").'</a>';
+		return '<a href="'.self::urlCreate($eMaintenance, $origin).'" class="'.$class.'">'.\Asset::icon('check-lg').' '.s("Fait").'</a>';
 	}
 
 	/**
 	 * L'historique d'un matériel, toujours déroulé, sous la forme de celui d'une vente
 	 * (`selling\HistoryUi::getList()`, retour du 30/09) : la date d'abord, l'entretien ou
 	 * l'intervention et sa note, ou le relevé du compteur, le compteur sur un matériel qui en a un, le
-	 * coût, puis la roue, que l'observateur n'a pas. Au téléphone, la date passe au-dessus de
-	 * l'entretien et le compteur au-dessus du coût, sans intitulés : les unités les disent. Rien quand l'historique est vide
+	 * coût, puis la roue, que l'observateur n'a pas. Au téléphone, la date est le sujet du rang et le
+	 * compteur se lit au bout ; l'entretien, son coût et sa note suivent dessous en une phrase. Un relevé n'y garde que sa
+	 * date et sa valeur, et le rang entier ouvre le menu de sa roue. Rien quand l'historique est vide
 	 * (`EquipmentLib::fillHistory()`). Un entretien supprimé garde ses lignes, ce qui a été fait reste fait.
 	 * Au-delà d'une page, la pagination change le seul historique (`view/equipment.v.php`, `history`).
 	 */
@@ -50,9 +55,8 @@ class MaintenanceDoneUi {
 
 		$h .= '<h3>'.s("Historique de l'entretien").'</h3>';
 
-		// Les colonnes se déclarent dans `maintenance.css`, une grille par combinaison de compteur et
-		// de roue : c'est elle qui redistribue la ligne au téléphone.
-		$h .= '<div class="util-table util-table-bordered maintenance-history'.($meter ? ' maintenance-history-meter' : '').($write ? '' : ' maintenance-history-read').'">';
+		// Les colonnes du bureau se déclarent dans `maintenance.css`, une grille par combinaison de compteur et de roue
+		$h .= '<div class="util-table util-table-stack util-table-stack-compact util-list-cards maintenance-history'.($meter ? ' maintenance-history-meter' : '').($write ? '' : ' maintenance-history-read').'">';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div>'.s("Date").'</div>';
@@ -70,17 +74,20 @@ class MaintenanceDoneUi {
 
 				$reading = ($eHistory instanceof EquipmentReading);
 
-				$h .= '<div class="util-table-row">';
+				$h .= '<div class="util-table-row'.($write ? ' util-table-row-open' : '').'">';
 
-					$h .= '<div>'.\util\DateUi::numeric($eHistory['date'], \util\DateUi::DATE).'</div>';
+					$h .= '<div class="util-list-subject">'.\util\DateUi::numeric($eHistory['date'], \util\DateUi::DATE).'</div>';
 
-					$h .= '<div>';
+					$h .= '<div class="'.($reading ? 'util-table-stack-table-only' : 'util-table-stack-muted').'">';
 						if($reading) {
 							$h .= s("Relevé du compteur");
 						} else {
 							$h .= encode($eHistory->getName());
+							if($meter and $eHistory['cost'] !== NULL) {
+								$h .= '<span class="util-table-stack-card-only"> · '.self::getCost($eHistory['cost']).'</span>'; // au bureau, sa colonne : le CSS ne passe pas un contenu d'une cellule dans la phrase d'une autre
+							}
 							if($eHistory['comment'] !== NULL) {
-								$h .= '<div class="util-annotation color-muted">';
+								$h .= '<div class="util-annotation color-muted maintenance-history-comment">';
 									$h .= encode($eHistory['comment']);
 								$h .= '</div>';
 							}
@@ -95,19 +102,20 @@ class MaintenanceDoneUi {
 					$h .= '</div>';
 
 					if($meter) {
-						$h .= '<div class="text-end">';
+						$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">';
 							$h .= ($eHistory['value'] === NULL) ? '' : EquipmentUi::getValue($eEquipment, $eHistory['value']);
 						$h .= '</div>';
 					}
 
-					$h .= '<div class="text-end">';
+					// Sans compteur, le coût prend la place de sa valeur au bout de la première ligne
+					$h .= '<div class="text-end '.($meter ? 'util-table-stack-table-only' : 'util-table-stack-action util-table-stack-action-text').'">';
 						if($reading === FALSE and $eHistory['cost'] !== NULL) {
 							$h .= '<span class="util-unit">'.self::getCost($eHistory['cost']).'</span>';
 						}
 					$h .= '</div>';
 
 					if($write) {
-						$h .= '<div>';
+						$h .= '<div class="util-table-stack-action">';
 							$h .= $reading ? new EquipmentReadingUi()->getActions($eHistory) : $this->getActions($eHistory);
 						$h .= '</div>';
 					}
@@ -136,7 +144,7 @@ class MaintenanceDoneUi {
 		$items .= '<div class="dropdown-divider"></div>';
 		$items .= '<a data-ajax="/toolbox/maintenanceDone:doDelete" post-structure="'.$eMaintenanceDone['structure']['id'].'" post-id="'.$eMaintenanceDone['id'].'" class="dropdown-item" '.attr('data-confirm', s("Retirer cet entretien de l'historique ?")).'>'.s("Retirer de l'historique").'</a>';
 
-		return \main\DesignUi::getGear($items, encode($eMaintenanceDone->getName()), 'btn-sm');
+		return \main\DesignUi::getGear($items, encode($eMaintenanceDone->getName()), 'btn-sm', rowMenu: TRUE);
 
 	}
 
@@ -318,7 +326,7 @@ class MaintenanceDoneUi {
 		}
 
 		return $form->dynamicGroup($eMaintenanceDone['eMaintenanceConfiguration'], 'action*', function(\PropertyDescriber $d) {
-			$d->labelAfter = \util\FormUi::info(s("Pour toute la ferme, modifiable depuis le menu du carnet."));
+			$d->labelAfter = \util\FormUi::info(s("Ce choix vaut pour toute la ferme, et vous pourrez le modifier ensuite."));
 		});
 
 	}

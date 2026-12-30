@@ -8,7 +8,7 @@ namespace toolbox;
  * fait repartir son échéance, ou le clôt s'il se fait une seule fois (`MaintenanceDoneLib::follow()`),
  * ce qui se relit sur `maintenance/{id}`. L'entretien est un entretien encore actif du matériel
  * donné (`MaintenanceDone::maintenance.owned`). Son libellé est celui de l'entretien : `name` reste
- * `null`, et ce qu'un corps y porterait est oublié.
+ * `null`, et tout libellé qu'un corps y porte est refusé (`name.unavailable`).
  *
  * Avec `maintenance` à `null`, la ligne est une intervention : elle n'entre qu'à l'historique, sous
  * le libellé que `name` doit alors porter (`name.required`).
@@ -91,7 +91,8 @@ class MaintenanceDone_0_1betaApi extends \ModuleApi {
 	 *
 	 * La confirmation d'un compteur hors de l'ordre des relevés voyage comme sur un relevé
 	 * (`EquipmentReading_0_1betaApi::convertProperties()`) : seul `confirmed` à `true`, booléen, la
-	 * pose, et aucun des deux noms de l'écran ne passe depuis le corps.
+	 * pose, `null` vaut absent, toute autre valeur que `false` est refusée, et aucun des deux noms de
+	 * l'écran ne passe depuis le corps.
 	 */
 	public function convertProperties(\ApiData $data, array $properties, \PropertyList $l): array {
 
@@ -105,8 +106,15 @@ class MaintenanceDone_0_1betaApi extends \ModuleApi {
 			$input['meterUpdate'] = '1';
 		}
 
-		if(($data->body['confirmed'] ?? NULL) === TRUE) {
-			$input['meterConfirmed'] = '1';
+		// `confirmed` n'est pas une colonne, aucun cast ne juge sa valeur. À null, il vaut absent.
+		if(isset($data->body['confirmed'])) {
+
+			if(is_bool($data->body['confirmed']) === FALSE) {
+				MaintenanceDone::fail('confirmed.check');
+			} else if($data->body['confirmed']) {
+				$input['meterConfirmed'] = '1';
+			}
+
 		}
 
 		return $input;

@@ -38,7 +38,9 @@ class DistributionUi {
 	 * le 2026-09-20). Un `input` désactivé dirait qu'elle est saisissable ailleurs.
 	 *
 	 * `deliveryDate` n'est pas une propriété de la distribution mais de sa date de boutique : le champ
-	 * est donc posé à la main dans son groupe, et c'est le Lib qui le porte jusqu'à `shop\DateLib`.
+	 * est donc posé à la main dans son groupe, et c'est le Lib qui le porte jusqu'à `shop\DateLib`. Il se
+	 * lit seulement, avec les ventes qui le retiennent, quand l'une d'elles ne change plus
+	 * (`Distribution::acceptSales()`).
 	 */
 	public function update(Distribution $eDistribution): \Panel {
 
@@ -53,7 +55,7 @@ class DistributionUi {
 		$moves = $eDistribution->acceptUpdateDay();
 
 		if($moves) {
-			$eDistribution->expects(['cCustomerNotified', 'cCustomerUnreachable', 'cProducerNotified', 'cPointSeason']);
+			$eDistribution->expects(['cCustomerNotified', 'cCustomerUnreachable', 'cProducerNotified', 'cPointSeason', 'cSaleBlocking']);
 		}
 
 		$eShopDate = $eDistribution['shopDate'];
@@ -64,7 +66,9 @@ class DistributionUi {
 		// d'écrire (`BalanceLib::checkOpenByDistributions()`).
 		$h = ($eDistribution['status'] === Distribution::CANCELED) ? self::getCanceledBlock($eDistribution, $eDistribution->assertRestore()) : '';
 
-		$h .= $form->openAjax('/amap/distribution:doUpdate');
+		$notify = ($moves and $eDistribution->hasNotified());
+
+		$h .= $form->openAjax('/amap/distribution:doUpdate', $notify ? ['oninput' => 'AmapDistribution.changeMoved(this)'] : []);
 
 			$h .= $form->hidden('id', $eDistribution);
 
@@ -98,13 +102,14 @@ class DistributionUi {
 
 			});
 
-			// Sans adhérent servi, déplacer n'a personne à prévenir, et le jour n'a pas de bascule à porter.
-			$notify = ($moves and $eDistribution['cProducerNotified']->notEmpty());
-
 			if($moves) {
 				$h .= $form->group(
 					s("Jour"),
-					$form->date('deliveryDate', $eShopDate['deliveryDate'], $notify ? ['data-day' => $eShopDate['deliveryDate'], 'oninput' => 'AmapDistribution.changeDay(this)'] : []),
+					$eDistribution->acceptSales()
+						? $form->date('deliveryDate', $eShopDate['deliveryDate'])
+						: $form->hidden('deliveryDate', $eShopDate['deliveryDate']).
+							\util\DateUi::textual($eShopDate['deliveryDate'], \util\DateUi::DATE).
+							\util\FormUi::info(s("Le jour ne peut plus changer.").' '.AlertUi::getSalesByCustomer($eDistribution['cSaleBlocking'])),
 					['data-wrapper' => 'deliveryDate']
 				);
 			}
@@ -117,26 +122,18 @@ class DistributionUi {
 				);
 			}
 
-			// Le même groupe que le panneau qui annule, oui par défaut, tant que le jour saisi n'est
-			// pas celui de la date : enregistrer le seul créneau ne prévient personne.
+			// Caché tant que ni le jour, ni le lieu, ni le créneau n'a changé.
 			if($notify) {
-				$h .= $form->group(
-					self::getNotifyLabel($eDistribution['cCustomerNotified']->count(), $eDistribution['cProducerNotified']->count()),
-					$form->yesNo('notify', TRUE).self::getUnreachableInfo($eDistribution['cCustomerUnreachable']),
-					['class' => 'hide', 'data-moved' => '']
-				);
+				$h .= self::getNotifyGroup($form, $eDistribution['cCustomerNotified'], $eDistribution['cCustomerOrderNotified'], $eDistribution['cProducerNotified'], $eDistribution['cCustomerUnreachable'], $eDistribution['cCustomerOrderUnreachable'], attributes: ['class' => 'hide', 'data-moved' => '']);
 			}
 
 			$h .= $form->group(content: $form->submit(s("Enregistrer")));
 
 		$h .= $form->close();
 
-		// Le geste qui détruit va au pied du panneau, loin d'« Enregistrer ». Sans `acceptContractsOpen()` :
-		// ce panneau ne s'ouvre que sur une date à venir (`acceptWrite()`), que le verrou d'un contrat
-		// archivé ne prend jamais, et la page de l'annulation le rejoue de toute façon
-		// (`BalanceLib::checkOpenByDistributions()`).
-		$footer = $eDistribution->assertCancel()
-			? self::getCancelLink($eDistribution, s("Annuler la distribution"), 'btn btn-outline-primary')
+		// Le geste qui détruit va au pied du panneau, loin d'« Enregistrer ».
+		$footer = $eDistribution->assertRemove()
+			? self::getRemoveLink($eDistribution, 'btn btn-outline-primary')
 			: NULL;
 
 		return new \Panel(
@@ -169,22 +166,38 @@ class DistributionUi {
 
 	}
 
+	/** Le badge d'une date dont le producteur a reporté la livraison, avec le jour qui l'accueille quand il est connu. */
+	public static function getDeliveryPostponed(Distribution $eDistribution): string {
+
+		if($eDistribution['postponedTo']->empty()) {
+			return s("Livraison reportée");
+		}
+
+		$day = lcfirst(self::getDistributionTitle($eDistribution['postponedTo']));
+
+		return $eDistribution['advanced'] ? s("Livraison avancée au {value}", $day) : s("Livraison reportée au {value}", $day);
+
+	}
+
 	/**
 	 * En tête du panneau d'une date annulée, qui garde son créneau et ses lieux pour le jour où on la
 	 * rétablit, et de sa feuille : l'état d'abord, et le geste qui la rétablit quand l'appelant le
-	 * permet, par les gardes des disques de la date (`getRecordDiscs()`). Le geste recharge l'écran qui le
-	 * porte.
+	 * permet, par les gardes des disques de la date (`getRecordDiscs()`).
 	 */
 	public static function getCanceledBlock(Distribution $eDistribution, bool $restore): string {
 
 		$h = '<div class="util-block-info mb-2">';
 			$h .= \Asset::icon('x-circle', ['class' => 'util-block-icon']);
 			$h .= '<div class="util-block-info-text">';
-				$h .= '<div class="util-block-info-title">'.s("Cette distribution est annulée.").'</div>';
+				$h .= '<div class="util-block-info-title">';
+					$h .= ($eDistribution['canceledAt'] === NULL) ?
+						s("Cette distribution est annulée.") :
+						s("Cette distribution a été annulée le {value}.", \util\DateUi::textual($eDistribution['canceledAt'], \util\DateUi::DATE));
+				$h .= '</div>';
 			$h .= '</div>';
 			if($restore) {
 				$h .= '<div class="util-block-info-actions">';
-					$h .= '<a data-ajax="/amap/distribution:doRestoreCollection" post-ids="'.$eDistribution['id'].'" class="btn btn-outline-primary">'.s("Rétablir").'</a>';
+					$h .= '<a href="'.self::urlRestoreCollection([$eDistribution['id']]).'" class="btn btn-outline-primary">'.s("Rétablir").'</a>';
 				$h .= '</div>';
 			}
 		$h .= '</div>';
@@ -201,9 +214,23 @@ class DistributionUi {
 	 */
 	public function cancel(Distribution $eDistribution, \Collection $cSubscriptionDistributionDeducted, float $amountDeducted, \Collection $cSubscriptionDistributionFollowing, bool $help = FALSE): \Panel {
 
-		$eDistribution->expects(['withYear', 'shopDate' => ['deliveryDate'], 'contracts', 'customers', 'withContract', 'dutiesWithdrawn', 'cCustomerNotified', 'cCustomerUnreachable', 'cProducerNotified']);
+		$eDistribution->expects(['withYear', 'shopDate' => ['deliveryDate'], 'contracts', 'customers', 'withContract', 'dutiesWithdrawn', 'orders', 'cSaleBlocking', 'cCustomerNotified', 'cCustomerOrderNotified', 'cCustomerUnreachable', 'cCustomerOrderUnreachable', 'cProducerNotified']);
 
 		$day = lcfirst(self::getDistributionTitle($eDistribution));
+
+		$title = HelpUi::getTitle(s("Annuler la distribution du {value}", $day), 'distribution-cancel', $help);
+		$subTitle = self::getCancelSubtitle($eDistribution['contracts'], $eDistribution['customers']);
+
+		if($eDistribution['cSaleBlocking']->notEmpty()) {
+
+			return new \Panel(
+				id: 'panel-distribution-cancel',
+				title: $title,
+				subTitle: $subTitle,
+				body: '<p>'.s("Cette distribution ne peut pas être annulée.").' '.AlertUi::getSalesByCustomer($eDistribution['cSaleBlocking']).'</p>'
+			);
+
+		}
 
 		$form = self::getCancelFormUi($eDistribution['cProducerNotified']);
 
@@ -217,20 +244,19 @@ class DistributionUi {
 			$head .= '<p>'.s("Aucun adhérent n'est engagé sur cette date.").'</p>';
 		}
 
-		$notify = '';
+		$notify = self::getWithdrawnPresentation(
+			($eDistribution['orders'] > 0) ? self::getOrdersWithdrawn($eDistribution['orders']) : '',
+			($eDistribution['dutiesWithdrawn']['duties'] > 0) ? self::getDutiesWithdrawn($eDistribution['dutiesWithdrawn']) : ''
+		);
 
-		if($eDistribution['dutiesWithdrawn']['duties'] > 0) {
-			$notify .= self::getDutiesWithdrawnPresentation(self::getDutiesWithdrawn($eDistribution['dutiesWithdrawn']));
-		}
-
-		$notify .= self::getCancelNotify($form, $eDistribution['cCustomerNotified'], $eDistribution['cProducerNotified'], $eDistribution['cCustomerUnreachable']);
+		$notify .= self::getNotifyGroup($form, $eDistribution['cCustomerNotified'], $eDistribution['cCustomerOrderNotified'], $eDistribution['cProducerNotified'], $eDistribution['cCustomerUnreachable'], $eDistribution['cCustomerOrderUnreachable'], $eDistribution['cCustomerSecond']);
 
 		$h = $this->getCancelForm($form, '/amap/distribution:doCancelCollection', $head, $cSubscriptionDistributionDeducted, $amountDeducted, $cSubscriptionDistributionFollowing, new \Collection(), $notify, s("Annuler la distribution"), withContract: $eDistribution['withContract']);
 
 		return new \Panel(
 			id: 'panel-distribution-cancel',
-			title: HelpUi::getTitle(s("Annuler la distribution du {value}", $day), 'distribution-cancel', $help),
-			subTitle: self::getCancelSubtitle($eDistribution['contracts'], $eDistribution['customers']),
+			title: $title,
+			subTitle: $subTitle,
 			body: $h
 		);
 
@@ -242,7 +268,7 @@ class DistributionUi {
 	 * producteur quand plusieurs livrent ce jour-là, qui rouvre le panneau sur ses dates. Le report
 	 * prévient toujours, les adhérents et le producteur (décidé le 25/11).
 	 */
-	public function postpone(Distribution $eDistribution, \Collection $cProducer, DistributionHolder $eDistributionHolder, bool $help = FALSE): \Panel {
+	public function postpone(Distribution $eDistribution, \Collection $cProducer, DistributionHolder $eDistributionHolder, bool $datesCreate, bool $help = FALSE): \Panel {
 
 		$eProducer = $eDistributionHolder['producer'];
 		$url = '/amap/distribution:postpone?id='.$eDistribution['id'];
@@ -279,36 +305,74 @@ class DistributionUi {
 			id: 'panel-distribution-postpone',
 			title: HelpUi::getTitle(s("Reporter une livraison du {value}", lcfirst(self::getDistributionTitle($eDistribution))), 'distribution-postpone', $help),
 			subTitle: self::getCancelSubtitle($eDistributionHolder['contracts'], $eDistributionHolder['customers']),
-			body: DistributionHolderUi::getPostponeForm($form, '/amap/distribution:doPostpone', $head, $eDistributionHolder, s("Distributions de {value}", encode($eProducer['producer']['name'])), $url.'&producer='.$eProducer['id'], self::getPostponeNotified($eDistributionHolder), s("Reporter la livraison"))
+			body: DistributionHolderUi::getPostponeForm($form, '/amap/distribution:doPostpone', $head, $eDistributionHolder, s("Distributions de {value}", encode($eProducer['producer']['name'])), $url.'&producer='.$eProducer['id'], self::getPostponeNotified($eDistributionHolder), s("Reporter la livraison"), $datesCreate ? self::urlCreateCollection($eDistribution['amap']) : NULL)
 		);
 
 	}
 
 	/**
-	 * Qui reçoit l'e-mail du report du bureau : les adhérents prévenus et le producteur, puis ceux
-	 * qu'il n'atteint pas faute d'adresse, nommés pour que le bureau les prévienne autrement.
+	 * Qui reçoit l'e-mail du report du bureau : les adhérents prévenus, les clients dont la commande est
+	 * annulée et le producteur, puis ceux qu'il n'atteint pas faute d'adresse, nommés pour que le bureau
+	 * les prévienne autrement.
 	 */
 	protected static function getPostponeNotified(DistributionHolder $eDistributionHolder): string {
 
-		$producer = encode($eDistributionHolder['producer']['producer']['name']);
-		$unreachable = self::getUnreachable($eDistributionHolder['cCustomerUnreachable']);
-		$notified = $eDistributionHolder['cCustomerNotified']->count();
+		$unreachable = self::getUnreachable($eDistributionHolder['cCustomerUnreachable'], $eDistributionHolder['cCustomerOrderUnreachable']);
 
-		$h = match($notified) {
-			0 => s("{producer} reçoit un e-mail.", ['producer' => $producer]),
-			1 => s("{name} et {producer} reçoivent un e-mail.", ['name' => encode($eDistributionHolder['cCustomerNotified']->first()->getName()), 'producer' => $producer]),
-			default => p("{value} adhérent et {producer} reçoivent un e-mail.", "{value} adhérents et {producer} reçoivent un e-mail.", $notified, ['value' => \util\TextUi::number($notified, NULL), 'producer' => $producer])
-		};
+		$recipients = self::getRecipients($eDistributionHolder['cCustomerNotified'], $eDistributionHolder['cCustomerOrderNotified'], $eDistributionHolder['cCustomerSecond']);
+		$recipients[] = encode($eDistributionHolder['producer']['producer']['name']);
 
-		return $h.(($unreachable === '') ? '' : ' '.$unreachable);
+		return self::getNotified($recipients).(($unreachable === '') ? '' : ' '.$unreachable);
 
 	}
 
 	/**
+	 * Ceux que le geste prévient, les adhérents puis les clients de la boutique sans panier ce jour-là :
+	 * un seul se nomme, plusieurs se comptent, sauf les adhérents que rien d'autre ne nomme (`$named`).
+	 * Le compte dit les seconds adhérents d'un panier partagé (`$cCustomerSecond`), que le sous-titre du
+	 * panneau ne compte pas : deux nombres d'adhérents se liraient sinon l'un contre l'autre.
+	 *
+	 * @return string[]
+	 */
+	public static function getRecipients(\Collection $cCustomer, \Collection $cCustomerOrder, \Collection $cCustomerSecond, bool $named = FALSE): array {
+
+		$recipients = [];
+
+		if($named or $cCustomer->count() === 1) {
+			$recipients = array_values($cCustomer->makeArray(fn(\selling\Customer $eCustomer) => encode($eCustomer->getName())));
+		} else if($cCustomer->notEmpty()) {
+			$recipients[] = p("{value} adhérent", "{value} adhérents", $cCustomer->count(), ['value' => \util\TextUi::number($cCustomer->count(), NULL)]).self::getRecipientsSecond($cCustomer, $cCustomerSecond);
+		}
+
+		if($cCustomerOrder->count() === 1) {
+			$recipients[] = encode($cCustomerOrder->first()->getName());
+		} else if($cCustomerOrder->notEmpty()) {
+			$recipients[] = p("{value} client de la boutique", "{value} clients de la boutique", $cCustomerOrder->count(), ['value' => \util\TextUi::number($cCustomerOrder->count(), NULL)]);
+		}
+
+		return $recipients;
+
+	}
+
+	/** « (dont 2 seconds adhérents) », à la suite d'un compte d'adhérents prévenus, ou rien. */
+	private static function getRecipientsSecond(\Collection $cCustomer, \Collection $cCustomerSecond): string {
+
+		// Un second adhérent sans adresse est nommé à part (`getUnreachable()`).
+		$number = $cCustomer->find(fn(\selling\Customer $eCustomer) => $cCustomerSecond->offsetExists($eCustomer['id']))->count();
+
+		return ($number === 0) ? '' : ' '.p("(dont {value} second adhérent)", "(dont {value} seconds adhérents)", $number);
+
+	}
+
+	/** « Alice Roy, 2 clients de la boutique et le bureau de l'AMAP reçoivent un e-mail. » */
+	public static function getNotified(array $recipients): string {
+		return p("{list} reçoit un e-mail.", "{list} reçoivent un e-mail.", count($recipients), ['list' => SubscriptionPaymentUi::getList($recipients)]);
+	}
+
+	/**
 	 * Le sous-titre du panneau qui annule une date, au bureau comme chez le producteur : les contrats
-	 * des rangs du panneau, puis les adhérents des rangs du tableau des déductions. Il ne dit jamais
-	 * zéro (décidé le 2026-11-24) : un adhérent dont le seul panier suit à une autre date est nommé par
-	 * le tableau « Passe au », pas compté ici. Rien quand le panneau n'a aucun rang.
+	 * des rangs du panneau, puis leurs adhérents, ceux dont le panier passe à une autre date compris
+	 * (décidé le 2026-12-24). Rien quand le panneau n'a aucun rang.
 	 */
 	public static function getCancelSubtitle(array $contracts, int $customers): ?string {
 
@@ -330,18 +394,33 @@ class DistributionUi {
 	 * propre à celui qui annule, et le bouton. `$head` porte les champs cachés de la route et ce qui
 	 * précède les tableaux, `$notify` qui est prévenu et comment. Le panneau est la seule
 	 * confirmation : son bouton envoie sans en redemander (décidé le 2026-11-21).
+	 *
+	 * Les deux tableaux se replient sur leur total : une vingtaine de rangs éloignerait le choix de
+	 * prévenir et le bouton de deux écrans au téléphone.
 	 */
-	public function getCancelForm(\util\FormUi $form, string $page, string $head, \Collection $cSubscriptionDistributionDeducted, float $amountDeducted, \Collection $cSubscriptionDistributionFollowing, \Collection $cDistribution, string $notify, string $submit, bool $withContract = TRUE): string {
+	public function getCancelForm(\util\FormUi $form, string $page, string $head, \Collection $cSubscriptionDistributionDeducted, float $amountDeducted, \Collection $cSubscriptionDistributionFollowing, \Collection $cDistribution, string $notify, string $submit, bool $withContract = TRUE, string $side = Contract::AMAP): string {
 
 		$h = $form->openAjax($page);
 
 			$h .= $head;
 
 			if($cSubscriptionDistributionDeducted->notEmpty()) {
-				$h .= $this->getCancelDeducted($cSubscriptionDistributionDeducted, $amountDeducted, $cDistribution, $withContract);
+				$h .= self::getCancelFold(
+					s("Montants déduits"),
+					s("{value} au total", \util\TextUi::money($amountDeducted)),
+					$this->getCancelDeducted($cSubscriptionDistributionDeducted, $amountDeducted, $cDistribution, $withContract, $side),
+					$cSubscriptionDistributionDeducted->count()
+				);
 			}
 
-			$h .= $this->getCancelFollowing($cSubscriptionDistributionFollowing, $withContract);
+			if($cSubscriptionDistributionFollowing->notEmpty()) {
+				$h .= self::getCancelFold(
+					s("Paniers qui passent à une autre distribution"),
+					p("{value} panier", "{value} paniers", $cSubscriptionDistributionFollowing->count()),
+					$this->getCancelFollowing($cSubscriptionDistributionFollowing, $withContract, side: $side),
+					$cSubscriptionDistributionFollowing->count()
+				);
+			}
 
 			$h .= $notify;
 
@@ -353,9 +432,19 @@ class DistributionUi {
 
 	}
 
+	/** Un tableau du panneau, replié sur ce qu'il totalise. Un rang seul se lit sans l'ouvrir. */
+	private static function getCancelFold(string $label, string $summary, string $table, int $rows): string {
+
+		$head = \main\DesignUi::getFoldHead($label);
+		$head .= '<div class="util-fold-summary">'.$summary.'</div>';
+
+		return \main\DesignUi::getFold($head, $table, open: ($rows === 1), class: 'mb-2');
+
+	}
+
 	/**
 	 * Le formulaire du bureau qui annule. Son seul champ à libellé est le choix de prévenir
-	 * (`getCancelNotify()`) : sans lui, sur deux colonnes, le bouton tomberait au tiers de la largeur,
+	 * (`getNotifyGroup()`) : sans lui, sur deux colonnes, le bouton tomberait au tiers de la largeur,
 	 * derrière une cellule de libellé vide.
 	 */
 	protected static function getCancelFormUi(\Collection $cProducerNotified): \util\FormUi {
@@ -365,18 +454,20 @@ class DistributionUi {
 	}
 
 	/**
-	 * Le choix du bureau de prévenir adhérents et producteurs par e-mail, sous le corps de
-	 * l'annulation, quand un producteur a un panier à livrer.
+	 * Le choix du bureau de prévenir adhérents, clients de la boutique et producteurs par e-mail, oui par
+	 * défaut, à l'annulation comme au changement de jour, de lieu ou de créneau, quand un producteur a un
+	 * panier ou une commande à livrer, ou qu'un changement concerne une personne de permanence.
 	 */
-	protected static function getCancelNotify(\util\FormUi $form, \Collection $cCustomerNotified, \Collection $cProducerNotified, \Collection $cCustomerUnreachable): string {
+	protected static function getNotifyGroup(\util\FormUi $form, \Collection $cCustomerNotified, \Collection $cCustomerOrderNotified, \Collection $cProducerNotified, \Collection $cCustomerUnreachable, \Collection $cCustomerOrderUnreachable = new \Collection(), \Collection $cCustomerSecond = new \Collection(), array $attributes = [], bool $notify = TRUE): string {
 
-		if($cProducerNotified->empty()) {
+		if($cCustomerNotified->empty() and $cProducerNotified->empty()) {
 			return '';
 		}
 
 		return $form->group(
-			self::getNotifyLabel($cCustomerNotified->count(), $cProducerNotified->count()),
-			$form->yesNo('notify', TRUE).self::getUnreachableInfo($cCustomerUnreachable)
+			self::getNotifyLabel($cCustomerNotified->count(), $cCustomerOrderNotified->count(), $cProducerNotified->count(), self::getRecipientsSecond($cCustomerNotified, $cCustomerSecond)),
+			$form->yesNo('notify', $notify).self::getUnreachableInfo($cCustomerUnreachable, $cCustomerOrderUnreachable),
+			$attributes
 		);
 
 	}
@@ -398,7 +489,7 @@ class DistributionUi {
 	 * La ligne « Total » ferme le tableau sur `$amountDeducted`
 	 * (`SubscriptionDistributionLib::getAmountDeductedByCollection()`), la somme au centime des lignes.
 	 */
-	public function getCancelDeducted(\Collection $cSubscriptionDistribution, float $amountDeducted, \Collection $cDistribution = new \Collection(), bool $withContract = TRUE): string {
+	public function getCancelDeducted(\Collection $cSubscriptionDistribution, float $amountDeducted, \Collection $cDistribution = new \Collection(), bool $withContract = TRUE, string $side = Contract::AMAP): string {
 
 		$h = '<div class="util-table util-table-even amap-cancel-subscriptions mb-2">';
 
@@ -413,7 +504,7 @@ class DistributionUi {
 
 				$h .= '<div class="util-table-row">';
 					$h .= '<div>';
-						$h .= encode($eSubscription['customer']->getName());
+						$h .= encode($eSubscription->getCustomerNamed($side)->getName());
 
 						$annotations = [];
 
@@ -451,31 +542,36 @@ class DistributionUi {
 	/**
 	 * Les paniers reportés sur la date que l'annulation fait suivre à la distribution suivante de leur
 	 * contrat (G11-05), avec cette date : ils ne perdent rien, et le bureau lit d'où ils viennent et
-	 * où ils vont. Le contrat se tait comme dans `getCancelDeducted()`.
+	 * où ils vont. Le contrat se tait comme dans `getCancelDeducted()`. Une fois la date annulée
+	 * (`$canceled`), le même tableau dit où ils sont restés, ou qu'ils ont été déduits.
 	 */
-	public function getCancelFollowing(\Collection $cSubscriptionDistribution, bool $withContract = TRUE): string {
-
-		if($cSubscriptionDistribution->empty()) {
-			return '';
-		}
+	public function getCancelFollowing(\Collection $cSubscriptionDistribution, bool $withContract = TRUE, bool $canceled = FALSE, string $side = Contract::AMAP): string {
 
 		$h = '<div class="util-table util-table-even amap-cancel-subscriptions mb-2">';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div>'.s("Adhérent").'</div>';
-				$h .= '<div class="text-end">'.s("Passe au").'</div>';
+				$h .= '<div class="text-end">'.($canceled ? s("Panier") : s("Passe au")).'</div>';
 			$h .= '</div>';
 
 			foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
 
 				$eSubscription = $eSubscriptionDistribution['subscription'];
+				$eDistributionNext = $eSubscriptionDistribution['eDistributionNext'];
+
+				if($eDistributionNext->empty()) {
+					$next = s("déduit");
+				} else {
+					$next = lcfirst(self::getDistributionTitle($eDistributionNext));
+					$next = $canceled ? s("passé au {value}", $next) : $next;
+				}
 
 				$h .= '<div class="util-table-row">';
 					$h .= '<div>';
-						$h .= encode($eSubscription['customer']->getName());
+						$h .= encode($eSubscription->getCustomerNamed($side)->getName());
 						$h .= '<div class="util-annotation">'.self::getHostedOrigin($eSubscriptionDistribution).($withContract ? ' · '.encode($eSubscription['contract']['name']) : '').'</div>';
 					$h .= '</div>';
-					$h .= '<div class="text-end">'.lcfirst(self::getDistributionTitle($eSubscriptionDistribution['eDistributionNext'])).'</div>';
+					$h .= '<div class="text-end">'.$next.'</div>';
 				$h .= '</div>';
 
 			}
@@ -498,18 +594,42 @@ class DistributionUi {
 	}
 
 	/**
-	 * La ligne « Permanences retirées » des deux panneaux d'annulation du bureau, celui d'une date
-	 * (`cancel()`) et celui d'une sélection (`cancelCollection()`), qui y met une ligne par date.
+	 * Ce qu'une annulation emporte en plus des paniers : les commandes de la boutique, au bureau comme
+	 * chez le producteur, et les permanences, au bureau seul. Le panneau d'une sélection
+	 * (`cancelCollection()`) y met une ligne par date, et d'abord les distributions vides que le même geste supprime
+	 * (`$deleted`). Rien quand elle n'emporte rien de tout cela.
 	 */
-	protected static function getDutiesWithdrawnPresentation(string $value): string {
+	public static function getWithdrawnPresentation(string $orders, string $duties = '', string $deleted = ''): string {
+
+		if($orders === '' and $duties === '' and $deleted === '') {
+			return '';
+		}
 
 		$h = '<dl class="util-presentation util-presentation-1 util-presentation-max-content mb-2">';
-			$h .= '<dt>'.s("Permanences retirées").'</dt>';
-			$h .= '<dd>'.$value.'</dd>';
+
+			if($deleted !== '') {
+				$h .= '<dt>'.s("Distributions supprimées").'</dt>';
+				$h .= '<dd>'.$deleted.'</dd>';
+			}
+
+			if($orders !== '') {
+				$h .= '<dt>'.s("Boutique").'</dt>';
+				$h .= '<dd>'.$orders.'</dd>';
+			}
+
+			if($duties !== '') {
+				$h .= '<dt>'.s("Permanences retirées").'</dt>';
+				$h .= '<dd>'.$duties.'</dd>';
+			}
+
 		$h .= '</dl>';
 
 		return $h;
 
+	}
+
+	public static function getOrdersWithdrawn(int $orders): string {
+		return p("{value} commande annulée", "{value} commandes annulées", $orders);
 	}
 
 	/** « 2 postes, 3 places dont 1 prise, avec un e-mail à la personne inscrite ». */
@@ -532,16 +652,17 @@ class DistributionUi {
 	}
 
 	/**
-	 * Les adhérents engagés sur la date que l'e-mail n'atteint pas, faute d'adresse : nommés près du
-	 * choix de prévenir, pour que celui qui annule les prévienne autrement. Vide sans aucun.
+	 * Les adhérents engagés sur la date et les clients de ses commandes que l'e-mail n'atteint pas, faute
+	 * d'adresse : nommés près du choix de prévenir, pour que celui qui annule les prévienne autrement.
+	 * Vide sans aucun.
 	 */
-	public static function getUnreachable(\Collection $cCustomerUnreachable): string {
+	public static function getUnreachable(\Collection $cCustomerUnreachable, \Collection $cCustomerOrderUnreachable = new \Collection()): string {
 
-		if($cCustomerUnreachable->empty()) {
+		$names = self::getUnreachableNames($cCustomerUnreachable, $cCustomerOrderUnreachable);
+
+		if($names === []) {
 			return '';
 		}
-
-		$names = array_values($cCustomerUnreachable->makeArray(fn(\selling\Customer $eCustomer) => encode($eCustomer->getName())));
 
 		return p(
 			"{list} n'a pas d'adresse e-mail et ne reçoit pas ce message.",
@@ -552,28 +673,71 @@ class DistributionUi {
 
 	}
 
-	/** La phrase de `getUnreachable()` sous le choix de prévenir, rien sans adhérent sans adresse. */
-	protected static function getUnreachableInfo(\Collection $cCustomerUnreachable): string {
+	/** Une fiche qui a un panier et une commande ne se nomme qu'une fois. */
+	private static function getUnreachableNames(\Collection $cCustomerUnreachable, \Collection $cCustomerOrderUnreachable): array {
 
-		$unreachable = self::getUnreachable($cCustomerUnreachable);
+		$names = [];
+
+		foreach([$cCustomerUnreachable, $cCustomerOrderUnreachable] as $cCustomer) {
+
+			foreach($cCustomer as $eCustomer) {
+				$names[$eCustomer['id']] = encode($eCustomer->getName());
+			}
+
+		}
+
+		return array_values($names);
+
+	}
+
+	/** La phrase de `getUnreachable()` sous le choix de prévenir, rien quand chacun a une adresse. */
+	protected static function getUnreachableInfo(\Collection $cCustomerUnreachable, \Collection $cCustomerOrderUnreachable = new \Collection()): string {
+
+		$unreachable = self::getUnreachable($cCustomerUnreachable, $cCustomerOrderUnreachable);
 
 		return ($unreachable === '') ? '' : \util\FormUi::info($unreachable);
 
 	}
 
-	/** « Prévenir les 2 adhérents et le producteur par e-mail ». */
-	protected static function getNotifyLabel(int $customers, int $producers): string {
+	/**
+	 * Sous le créneau d'un point de retrait, les distributions que son changement déplace et la question
+	 * de prévenir ceux qu'elles attendent, cachées tant que le créneau reste celui de l'ouverture
+	 * (`AmapDistribution.changeMoved()`).
+	 */
+	public function getFollowingPoint(\util\FormUi $form, \shop\Point $ePoint): string {
 
-		$producersLabel = p("le producteur", "les {value} producteurs", $producers);
+		$ePoint->expects(['cDistributionFollowing', 'cCustomerNotified', 'cCustomerOrderNotified', 'cProducerNotified', 'cCustomerUnreachable']);
 
-		if($customers === 0) {
-			return s("Prévenir {producers} par e-mail", ['producers' => $producersLabel]);
+		$h = '<div class="hide" data-moved>';
+			$h .= $form->group(content: \util\FormUi::info(p("Une distribution à venir change de créneau.", "{value} distributions à venir changent de créneau.", $ePoint['cDistributionFollowing']->count())));
+			$h .= self::getNotifyGroup($form, $ePoint['cCustomerNotified'], $ePoint['cCustomerOrderNotified'], $ePoint['cProducerNotified'], $ePoint['cCustomerUnreachable']);
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * « Prévenir les 2 adhérents, le client de la boutique et le producteur par e-mail ». `$second` suit
+	 * le compte des adhérents (`getRecipientsSecond()`).
+	 */
+	protected static function getNotifyLabel(int $customers, int $clients, int $producers, string $second): string {
+
+		$recipients = [];
+
+		if($customers > 0) {
+			$recipients[] = p("l'adhérent", "les {value} adhérents", $customers).(($customers === 1) ? '' : $second);
 		}
 
-		return s("Prévenir {customers} et {producers} par e-mail", [
-			'customers' => p("l'adhérent", "les {value} adhérents", $customers),
-			'producers' => $producersLabel
-		]);
+		if($clients > 0) {
+			$recipients[] = p("le client de la boutique", "les {value} clients de la boutique", $clients);
+		}
+
+		if($producers > 0) {
+			$recipients[] = p("le producteur", "les {value} producteurs", $producers);
+		}
+
+		return s("Prévenir {value} par e-mail", SubscriptionPaymentUi::getList($recipients));
 
 	}
 
@@ -596,6 +760,13 @@ class DistributionUi {
 	public static function getDayInSentence(string $date, bool $withYear = FALSE): string {
 
 		return lcfirst(self::getDayTitle($date, $withYear));
+
+	}
+
+	/** « Jeu. 24 sept. », le même jour là où la place manque, un onglet ou un rang de colonne étroite. */
+	public static function getDayShort(string $date, bool $withYear = FALSE): string {
+
+		return \util\DateUi::getDayNameShort((int)date('N', strtotime($date))).' '.\util\DateUi::dayMonthShort($date).($withYear ? '&nbsp;'.substr($date, 0, 4) : '');
 
 	}
 
@@ -840,8 +1011,7 @@ class DistributionUi {
 	 * un calendrier qui part du mois en cours, et « Sélectionner » est à droite de son titre
 	 * (`getCalendarTitle()`).
 	 *
-	 * La ligne de contexte compte les dates à venir (`getUpcomingContext()`) sur le résumé de la page
-	 * (`DistributionLib::getSummary()`). `$seasonMissing` vient de `DistributionLib::getCollectionMissing()` :
+	 * La tête ne compte rien : le titre du calendrier porte le compte des dates à venir. `$seasonMissing` vient de `DistributionLib::getCollectionMissing()` :
 	 * la roue lit ce verdict pour la même raison que le corps de l'écran. `$hasDistribution` dit que
 	 * l'AMAP a déjà eu des dates, annulées et passées comprises, et `$hasUpcoming` qu'elle a une date à
 	 * venir, annulée comprise : la roue ne propose « Modifier les dates » qu'à elle.
@@ -849,38 +1019,14 @@ class DistributionUi {
 	 * `$months` sont les mois des dates que l'écran montre (`CsvLib::getMonths()`), que la roue exporte
 	 * en livraisons. La roue se retire le temps de la sélection.
 	 */
-	public function getTitle(\structure\Structure $eStructure, array $summary, ?string $seasonMissing, bool $hasDistribution, bool $hasUpcoming, bool $seasonCreate, bool $select, array $months = [], int $level = 1, bool $help = FALSE): string {
+	public function getTitle(\structure\Structure $eStructure, ?string $seasonMissing, bool $hasDistribution, bool $hasUpcoming, bool $seasonCreate, bool $select, array $months = [], int $level = 1, bool $help = FALSE): string {
 
 		return \main\DesignUi::getPageHeader(
 			s("Distributions"),
-			self::getUpcomingContext($summary),
 			tools: HelpUi::getButton('distributions', $help),
 			settings: $select ? '' : self::getGear($eStructure, $hasDistribution, $hasUpcoming, $seasonCreate, $seasonMissing, $months),
 			level: $level
 		);
-
-	}
-
-	/**
-	 * « 4 distributions à venir jusqu'au jeudi 17/12/2026, dont 1 annulée » : ce que le calendrier porte
-	 * d'ici à la dernière date posée, avec son année puisqu'aucune période ne la situe. Rien sans date à
-	 * venir, le bloc d'appel disant alors la dernière.
-	 */
-	public static function getUpcomingContext(array $summary): string {
-
-		if($summary['upcomingAll'] === 0) {
-			return '';
-		}
-
-		$h = p("{value} distribution à venir le {date}", "{value} distributions à venir jusqu'au {date}", $summary['upcomingAll'], [
-			'date' => lcfirst(\util\DateUi::getDayName((int)date('N', strtotime($summary['lastUpcoming'])))).' '.\util\DateUi::numeric($summary['lastUpcoming'], \util\DateUi::DATE)
-		]);
-
-		if($summary['canceledUpcoming'] > 0) {
-			$h .= p(", dont {value} annulée", ", dont {value} annulées", $summary['canceledUpcoming']);
-		}
-
-		return $h;
 
 	}
 
@@ -928,16 +1074,17 @@ class DistributionUi {
 	 * seule lecture : `$cDistributionShown` porte les dates que l'écran montre, du mois en cours à la
 	 * dernière ou toutes (`$past`), `$cDistributionFollowing` ce qui suit la distribution dépliée
 	 * (`DistributionLib::getFollowing()`), `$cDistributionComing` les deux premières d'entre elles,
-	 * en onglets après elle (`getComing()`), `$calendar` les dates montrées en pages de mois (`getCalendar()`), `$pointLegend`
-	 * la légende de leurs points de retrait (`DistributionLib::getPointLegend()`), `$upcoming`
-	 * le nombre des dates à venir et `$cDistributionCanceled` celles d'entre elles qui sont annulées
-	 * (`getCanceled()`). `$hasPast` dit qu'une date tombe avant le mois en cours. `$summary` vient de
-	 * `DistributionLib::getSummary()`, qui compte toutes les dates, et `$seasonMissing` de
+	 * en onglets après elle (`getComing()`), `$calendar` les dates montrées en pages de mois
+	 * (`getCalendar()`), `$pointLegend` la légende de leurs points de retrait
+	 * (`DistributionLib::getPointLegend()`) et `$cDistributionCanceled` les dates à venir qui sont
+	 * annulées (`getCanceled()`), `$cDistributionHolderOff` celles où un producteur a annulé ou reporté sa
+	 * livraison (`getHolderOff()`). `$hasPast` dit qu'une date tombe avant le mois en cours. `$summary`
+	 * vient de `DistributionLib::getSummary()`, qui compte toutes les dates, et `$seasonMissing` de
 	 * `DistributionLib::getCollectionMissing()`, qui pèse seul ce que la pose demande.
 	 * `$hasDistribution` choisit les mots du bloc d'appel quand un fait manque (`getCollectionMissingWording()`).
 	 * `$duties` dit si l'AMAP tient des permanences, que la fiche de chaque date à venir résume.
 	 */
-	public function getScreen(\structure\Structure $eStructure, \Collection $cDistributionShown, \Collection $cDistributionFollowing, \Collection $cDistributionComing, array $calendar, array $pointLegend, \Collection $cDistributionCanceled, int $upcoming, Distribution $eDistributionUnfolded, bool $duties, array $summary, ?string $seasonMissing, bool $hasDistribution, bool $seasonCreate, bool $select, bool $past, bool $hasPast): string {
+	public function getScreen(\structure\Structure $eStructure, \Collection $cDistributionShown, \Collection $cDistributionFollowing, \Collection $cDistributionComing, array $calendar, array $pointLegend, \Collection $cDistributionCanceled, \Collection $cDistributionHolderOff, Distribution $eDistributionUnfolded, bool $duties, array $summary, ?string $seasonMissing, bool $hasDistribution, bool $seasonCreate, bool $select, bool $past, bool $hasPast): string {
 
 		// Fermée, l'AMAP ne pose plus de dates (`Structure::acceptAmapDates()`) : aucun bloc d'appel n'y mène.
 		$closed = ($seasonCreate === FALSE);
@@ -1002,11 +1149,45 @@ class DistributionUi {
 
 		}
 
-		$h .= $this->getDecks($eStructure, $cDistributionShown, $cDistributionFollowing, $cDistributionComing, $calendar, $pointLegend, $cDistributionCanceled, $upcoming, $eDistributionUnfolded, $duties, $select, $past, $hasPast);
+		$h .= $this->getDecks($eStructure, $cDistributionShown, $cDistributionFollowing, $cDistributionComing, $calendar, $pointLegend, $cDistributionCanceled, $cDistributionHolderOff, $eDistributionUnfolded, $duties, $summary, $select, $past, $hasPast);
 
 		if($select) {
 			$h .= $this->getBatch();
 		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Les ventes que le rétablissement d'une distribution passée n'a pas pu créer, et leurs producteurs : la
+	 * tâche des ventes les reprend chaque heure, et le bloc s'en va avec la dernière.
+	 */
+	public function getSalesLeft(\Collection $cDistribution): string {
+
+		if($cDistribution->empty()) {
+			return '';
+		}
+
+		$h = '<div class="util-block-info mb-2">';
+			$h .= '<div class="util-block-info-text">';
+				$h .= '<div class="util-block-info-title">'.p("Des ventes manquent sur une distribution rétablie", "Des ventes manquent sur {value} distributions rétablies", $cDistribution->count()).'</div>';
+
+				$getNames = fn(\Collection $cProducer): string => AlertUi::getList(array_values($cProducer->makeArray(fn(Producer $eProducer) => encode($eProducer['producer']['name']))));
+
+				foreach($cDistribution as $eDistribution) {
+
+					$h .= '<div>'.self::getDistributionTitle($eDistribution).' · '.$getNames($eDistribution['cProducerLeft']).'</div>';
+
+					if($eDistribution['cProducerUntaxed']->notEmpty()) {
+						$h .= '<div>'.p("Le producteur {producers} a un taux de TVA à renseigner.", "Les producteurs {producers} ont un taux de TVA à renseigner.", $eDistribution['cProducerUntaxed']->count(), ['producers' => $getNames($eDistribution['cProducerUntaxed'])]).'</div>';
+					}
+
+				}
+
+				$h .= '<div class="util-block-info-help">'.s("Leur création est retentée toutes les heures.").'</div>';
+			$h .= '</div>';
+		$h .= '</div>';
 
 		return $h;
 
@@ -1053,7 +1234,7 @@ class DistributionUi {
 				},
 				'text' => s("Les adhérents n'ont aucun lieu où venir retirer leurs produits."),
 				'button' => s("Ajouter un point de retrait"),
-				'reason' => s("Il faut d'abord un point de retrait."),
+				'reason' => s("Ajoutez d'abord un point de retrait."),
 				'url' => self::urlCreatePoint($eStructure)
 			],
 
@@ -1064,7 +1245,7 @@ class DistributionUi {
 				},
 				'text' => s("Les adhérents ne savent pas quel jour venir retirer leurs produits."),
 				'button' => s("Choisir le jour"),
-				'reason' => s("Il faut d'abord choisir le jour de distribution."),
+				'reason' => s("Choisissez d'abord le jour de distribution."),
 				'url' => ConfigurationUi::urlUpdate($eStructure)
 			]
 
@@ -1151,18 +1332,17 @@ class DistributionUi {
 	/**
 	 * Le message qui accueille l'écran après « Poser les dates » ou « Modifier les dates », en tête du
 	 * corps de la page et non dans son titre, qui reste collé en haut au défilement : les dates posées
-	 * et rétablies, et les producteurs prévenus. Les nombres viennent de l'adresse, et seul un
-	 * changement réel se nomme. Aucun producteur ne tient d'office une date neuve, chacun choisit les
-	 * siennes ensuite. « Modifier les dates » envoyé sans rien changer (`$unchanged`) le dit, en
-	 * information.
+	 * et les producteurs prévenus. Les nombres viennent de l'adresse, et seul un changement réel se nomme.
+	 * Aucun producteur ne tient d'office une date neuve, chacun choisit les siennes ensuite. « Modifier les
+	 * dates » envoyé sans rien changer (`$unchanged`) le dit, en information.
 	 */
-	public function getCollectionUpdated(?int $added, ?int $restored, ?int $notified, bool $unchanged = FALSE): string {
+	public function getCollectionUpdated(?int $added, ?int $notified, bool $unchanged = FALSE): string {
 
 		if($unchanged) {
-			return '<div class="util-block-info mb-2">'.s("Aucune date n'a été modifiée.").'</div>';
+			return '<div class="util-block-info mb-2">'.s("Vous n'avez modifié aucune date.").'</div>';
 		}
 
-		$message = self::getCollectionMessage($added, $restored, $notified);
+		$message = self::getCollectionMessage($added, $notified);
 
 		if($message === '') {
 			return '';
@@ -1176,16 +1356,12 @@ class DistributionUi {
 	 * Le texte de ce message, que le tableau de bord reprend quand les dates y sont posées, depuis la
 	 * mise en route (`AlertUi::getSuccess()`, `Distribution::createdCollection`).
 	 */
-	public static function getCollectionMessage(?int $added, ?int $restored, ?int $notified): string {
+	public static function getCollectionMessage(?int $added, ?int $notified): string {
 
 		$messages = [];
 
 		if($added !== NULL and $added > 0) {
 			$messages[] = p("{value} distribution posée. Aucun producteur ne la livre encore.", "{value} distributions posées. Aucun producteur ne les livre encore.", $added);
-		}
-
-		if($restored !== NULL and $restored > 0) {
-			$messages[] = p("{value} distribution rétablie.", "{value} distributions rétablies.", $restored);
 		}
 
 		if($notified !== NULL and $notified > 0) {
@@ -1194,6 +1370,11 @@ class DistributionUi {
 
 		return implode(' ', $messages);
 
+	}
+
+	/** Les commandes qu'une distribution rétablie laisse annulées, dans la phrase qui dit qu'elle l'est. */
+	public static function getOrdersCanceled(int $orders): string {
+		return p("{value} commande de la boutique reste annulée", "{value} commandes de la boutique restent annulées", $orders);
 	}
 
 	public static function urlCreatePoint(\structure\Structure $eStructure): string {
@@ -1208,12 +1389,13 @@ class DistributionUi {
 	 *
 	 * Le calendrier marque une date annulée sans dire ce que deviennent ses paniers : un groupe fermé
 	 * le suit, qui porte les annulées à venir sur leur ligne, avec leur pastille et la suite de leurs
-	 * paniers. Sans annulée, il n'y a pas de groupe. Au téléphone, un jour du calendrier ne fait pas la
+	 * paniers. Un second porte les dates où un producteur a annulé ou reporté sa livraison, que le
+	 * calendrier ne distingue pas. Un groupe sans date ne parait pas. Au téléphone, un jour du calendrier ne fait pas la
 	 * largeur d'un doigt : les mêmes dates s'y lisent en liste, chacune vers sa feuille.
 	 *
 	 * En sélection, les dates à venir reviennent en liste à toutes les largeurs, une case par ligne.
 	 */
-	protected function getDecks(\structure\Structure $eStructure, \Collection $cDistributionShown, \Collection $cDistributionFollowing, \Collection $cDistributionComing, array $calendar, array $pointLegend, \Collection $cDistributionCanceled, int $upcoming, Distribution $eDistributionUnfolded, bool $duties, bool $select, bool $past, bool $hasPast): string {
+	protected function getDecks(\structure\Structure $eStructure, \Collection $cDistributionShown, \Collection $cDistributionFollowing, \Collection $cDistributionComing, array $calendar, array $pointLegend, \Collection $cDistributionCanceled, \Collection $cDistributionHolderOff, Distribution $eDistributionUnfolded, bool $duties, array $summary, bool $select, bool $past, bool $hasPast): string {
 
 		$h = '<div id="amap-distribution-decks"'.($select ? ' data-batch="#batch-distribution"' : '').'>';
 
@@ -1227,13 +1409,13 @@ class DistributionUi {
 					$panels .= self::getComingPanel($eDistribution, FALSE, $this->getRecordNext($eDistribution, $duties));
 				}
 
-				$h .= self::getComing($tabs, $panels, TRUE);
+				$h .= self::getComing($tabs, $panels);
 
 			}
 
 			if($cDistributionShown->notEmpty()) {
 
-				$h .= self::getCalendarTitle($eStructure, $upcoming, $select, $past, $hasPast);
+				$h .= self::getCalendarTitle($eStructure, $summary, $select, $past, $hasPast);
 
 				if($select) {
 
@@ -1253,6 +1435,18 @@ class DistributionUi {
 								p("{value} distribution", "{value} distributions", $cDistributionCanceled->count()),
 								$cDistributionCanceled->count(),
 								$this->getDeckRows($cDistributionCanceled, FALSE),
+								FALSE
+							);
+
+						}
+
+						if($cDistributionHolderOff->notEmpty()) {
+
+							$h .= self::getDeckGroup(
+								s("Livraisons annulées ou reportées à venir"),
+								p("{value} distribution", "{value} distributions", $cDistributionHolderOff->count()),
+								$cDistributionHolderOff->count(),
+								$this->getDeckRows($cDistributionHolderOff, FALSE),
 								FALSE
 							);
 
@@ -1280,32 +1474,37 @@ class DistributionUi {
 	}
 
 	/**
-	 * « Calendrier » et le compte des dates à venir, puis ses deux gestes à droite, comme la liste des
-	 * livraisons d'une boutique : « Mois passés » quand une date tombe avant le mois en cours, hors
-	 * sélection, « Sélectionner » pour les actions groupées. Sans date à venir, ni compte, un nombre
-	 * nul se taisant, ni geste : le calendrier montre déjà tout le passé, et aucune action groupée ne
-	 * prend une date passée. En sélection, « Terminé » reprend l'icône du geste qui l'a ouverte, pour
-	 * se lire comme le même bouton dans son autre état.
+	 * « Calendrier » et le compte des distributions à venir, sans les annulées, puis ses deux gestes à
+	 * droite, comme la liste des livraisons d'une boutique : « Mois passés » quand une date tombe avant le
+	 * mois en cours, hors sélection, « Sélectionner » pour les actions groupées. Un compte nul se tait.
+	 * Sans date à venir, annulée comprise, il n'y a pas de geste : le calendrier montre déjà tout le
+	 * passé, et aucune action groupée ne prend une date passée. En sélection, « Terminé » reprend
+	 * l'icône du geste qui l'a ouverte, pour se lire comme le même bouton dans son autre état.
 	 */
-	protected static function getCalendarTitle(\structure\Structure $eStructure, int $upcoming, bool $select, bool $past, bool $hasPast): string {
+	protected static function getCalendarTitle(\structure\Structure $eStructure, array $summary, bool $select, bool $past, bool $hasPast): string {
 
 		$tools = '';
 
-		if($upcoming > 0) {
+		if($summary['upcomingAll'] > 0) {
 
 			// En sélection, la liste ne porte que les dates à venir : les mois passés n'y changeraient rien.
 			if($hasPast and $select === FALSE) {
-				$tools .= '<a href="'.self::urlList($eStructure, $past === FALSE, $select).'#'.self::getCalendarId().'" class="btn btn-outline-primary">'.\Asset::icon('clock-history').' '.($past ? s("Masquer les mois passés") : s("Mois passés")).'</a> ';
+				$tools .= self::getPastButton(self::urlList($eStructure, $past === FALSE, $select).'#'.self::getCalendarId(), $past).' ';
 			}
 
 			$tools .= '<a href="'.self::urlList($eStructure, $past, $select === FALSE).'#'.self::getCalendarId().'" class="btn btn-outline-primary">'.\Asset::icon('check2-square').' '.($select ? s("Terminé") : s("Sélectionner")).'</a>';
 
 		}
 
-		$h = \main\DesignUi::getTitle('h3', s("Calendrier").($upcoming > 0 ? ' '.\main\DesignUi::getCounter($upcoming) : ''), $tools !== '' ? '<div>'.$tools.'</div>' : '', 'mt-2', ['id' => self::getCalendarId()]);
+		$h = \main\DesignUi::getTitle('h3', s("Calendrier").($summary['upcoming'] > 0 ? ' '.\main\DesignUi::getCounter($summary['upcoming']) : ''), $tools !== '' ? '<div>'.$tools.'</div>' : '', 'mt-2', ['id' => self::getCalendarId()]);
 
 		return $h;
 
+	}
+
+	/** Le geste qui remonte le calendrier à la première date, ou le ramène au mois en cours, chez le bureau et chez le producteur. */
+	protected static function getPastButton(string $url, bool $past): string {
+		return '<a href="'.$url.'" class="btn btn-outline-primary">'.\Asset::icon('clock-history').' '.($past ? s("Masquer les mois passés") : s("Mois passés")).'</a>';
 	}
 
 	/** Une liste de dates sans tête de groupe : le titre du calendrier la porte. */
@@ -1332,7 +1531,7 @@ class DistributionUi {
 	 * d'une date, dont la roue mène au panneau. Une date à venir est pleine, une date passée neutre et
 	 * une date annulée barrée, passée ou non : elle garde sa place, celle d'une date qui existe sans
 	 * être retenue. Une date à qui il reste à choisir des producteurs ouvre « Choisir des producteurs »
-	 * (`isHolderToChoose()`), comme sa ligne au téléphone.
+	 * (`Distribution::isHolderToChoose()`), comme sa ligne au téléphone.
 	 */
 	protected static function getCalendar(array $calendar): string {
 
@@ -1341,12 +1540,12 @@ class DistributionUi {
 	}
 
 	/**
-	 * Les dates à qui il reste à choisir des producteurs (`isHolderToChoose()`), dans l'ordre de la
+	 * Les dates à qui il reste à choisir des producteurs (`Distribution::isHolderToChoose()`), dans l'ordre de la
 	 * collection : celles que le calendrier marque d'un jour orange.
 	 */
 	protected static function getHolderToChoose(\Collection $cDistribution): \Collection {
 
-		return $cDistribution->find(fn(Distribution $eDistribution) => self::isHolderToChoose($eDistribution), clone: FALSE);
+		return $cDistribution->find(fn(Distribution $eDistribution) => $eDistribution->isHolderToChoose(), clone: FALSE);
 
 	}
 
@@ -1367,7 +1566,7 @@ class DistributionUi {
 
 		$h = '<div class="util-block-todo mb-2">';
 			$h .= '<div class="util-block-info-text">';
-				$h .= '<div class="util-block-info-title">'.p("Une distribution sans producteur", "{value} distributions sans producteur", $count).'</div>';
+				$h .= '<div class="util-block-info-title">'.p("Choisissez les producteurs d'une distribution", "Choisissez les producteurs de {value} distributions", $count).'</div>';
 				$h .= '<div class="util-block-info-help">'.p("Elle a lieu le {date}.", "La prochaine a lieu le {date}.", $count, ['date' => self::getDayInSentence($eDistributionFirst['shopDate']['deliveryDate'], $eDistributionFirst['withYear'])]).'</div>';
 			$h .= '</div>';
 			$h .= '<div class="util-block-info-actions">';
@@ -1421,16 +1620,16 @@ class DistributionUi {
 			$state = 'held';
 		}
 
-		// La teinte du badge « Aucun producteur », trop large pour la case, et son geste.
-		$warning = self::isHolderToChoose($eDistribution);
+		$toChoose = $eDistribution->isHolderToChoose();
 
 		return [
 			'state' => $state,
 			// Tenue ailleurs qu'au point par défaut, la date garde son état et prend la marque du lieu, que la
 			// légende nomme.
 			'elsewhere' => $eDistribution['ePointElsewhere']->notEmpty(),
-			'warning' => $warning,
-			'attributes' => ['href' => $warning ? self::urlUpdateHolders($eDistribution) : SheetUi::url($eDistribution)]
+			// La teinte du badge « Aucun producteur », trop large pour la case.
+			'warning' => ($toChoose or self::isHolderWithdrawn($eDistribution)),
+			'attributes' => ['href' => $toChoose ? self::urlUpdateHolders($eDistribution) : SheetUi::url($eDistribution)]
 		];
 
 	}
@@ -1465,7 +1664,7 @@ class DistributionUi {
 	 *
 	 * En lecture, la ligne d'une date de la saison mène à sa feuille, comme son jour du calendrier
 	 * qu'elle remplace au téléphone, passée comme à venir puisque la feuille sert aussi à rattraper un
-	 * émargement, sauf une date à qui il reste à choisir des producteurs (`isHolderToChoose()`), qui
+	 * émargement, sauf une date à qui il reste à choisir des producteurs (`Distribution::isHolderToChoose()`), qui
 	 * porte « Choisir des producteurs ». En sélection, la ligne cesse d'être un lien et porte sa case,
 	 * sauf si aucune action groupée ne l'accepte : une case éteinte demanderait d'expliquer pourquoi elle
 	 * refuse de se cocher.
@@ -1489,7 +1688,7 @@ class DistributionUi {
 
 		}
 
-		if(self::isHolderToChoose($eDistribution)) {
+		if($eDistribution->isHolderToChoose()) {
 
 			$h = '<div class="util-deck-row">';
 				$h .= $name;
@@ -1512,17 +1711,13 @@ class DistributionUi {
 	/**
 	 * Les dates à venir sous leur titre, un onglet chacune, chaque panneau avec la carte de sa date.
 	 * `$tabs` et `$panels` viennent de l'écran qui les montre (`getComingTab()`, `getComingPanel()`).
-	 * Sans `$tabsOnPhone`, le titre et la rangée d'onglets sont cachés au téléphone, où seul le panneau
-	 * ouvert paraît : l'onglet Distributions d'un contrat y garde sa liste des dates.
 	 */
-	public static function getComing(string $tabs, string $panels, bool $tabsOnPhone): string {
+	public static function getComing(string $tabs, string $panels): string {
 
-		$hide = $tabsOnPhone ? '' : ' hide-xs-down';
-
-		$h = \main\DesignUi::getTitle('h3', s("À venir"), class: $tabsOnPhone ? '' : 'hide-xs-down');
+		$h = \main\DesignUi::getTitle('h3', s("À venir"));
 
 		$h .= '<div class="tabs tabs-h mb-4">';
-			$h .= '<div class="tabs-item'.$hide.'">'.$tabs.'</div>';
+			$h .= '<div class="tabs-item">'.$tabs.'</div>';
 			$h .= $panels;
 		$h .= '</div>';
 
@@ -1537,8 +1732,7 @@ class DistributionUi {
 	 */
 	public static function getComingTab(Distribution $eDistribution, bool $selected, bool $struck): string {
 
-		$date = $eDistribution['shopDate']['deliveryDate'];
-		$label = \util\DateUi::getDayNameShort((int)date('N', strtotime($date))).' '.\util\DateUi::dayMonthShort($date);
+		$label = self::getDayShort($eDistribution['shopDate']['deliveryDate']);
 
 		if($struck) {
 			$label = '<span class="util-strikethrough">'.$label.'</span>';
@@ -1560,6 +1754,15 @@ class DistributionUi {
 
 	public static function urlUpdate(Distribution $eDistribution): string {
 		return '/amap/distribution:update?id='.$eDistribution['id'];
+	}
+
+	public static function urlCancelCollection(array $distributions): string {
+		return '/amap/distribution:cancelCollection?'.http_build_query(['ids' => $distributions]);
+	}
+
+	/** `$cancel` : les distributions dont le panneau d'annulation suit, quand « Modifier les dates » a changé les deux. */
+	public static function urlRestoreCollection(array $distributions, array $cancel = []): string {
+		return '/amap/distribution:restoreCollection?'.http_build_query(['ids' => $distributions, 'cancel' => $cancel]);
 	}
 
 	public static function urlUpdateHolders(Distribution $eDistribution): string {
@@ -1624,9 +1827,9 @@ class DistributionUi {
 			return '';
 		}
 
-		// L'espace qui précède est la seule coupure entre le jour et ses paniers quand l'annotation suit
-		// sur sa ligne : sans elle, une colonne de jour trop étroite coupe dans le jour.
-		return ' <div class="util-annotation util-annotation-inline-sm-down">'.p("{value}&nbsp;livraison", "{value}&nbsp;livraisons", $eDistribution['basketsServed']).'</div>';
+		// L'espace est la seule coupure entre le jour et ses paniers dans le texte copié : au téléphone, le retrait de
+		// l'annotation, qui les sépare à l'œil, ne se copie pas.
+		return ' <div class="util-annotation util-annotation-inline-sm-down">'.p("{value}&nbsp;panier", "{value}&nbsp;paniers", $eDistribution['basketsServed']).'</div>';
 
 	}
 
@@ -1637,7 +1840,7 @@ class DistributionUi {
 	 *
 	 * Une date à venir que personne ne tient le dit en orange, et rien d'autre : il reste à y choisir
 	 * des producteurs, ce que sa ligne, son jour du calendrier et sa fiche proposent
-	 * (`isHolderToChoose()`). Une date passée sans porteur n'appelle plus aucun geste et se tait. Sur
+	 * (`Distribution::isHolderToChoose()`). Une date passée sans porteur n'appelle plus aucun geste et se tait. Sur
 	 * une autre date, un producteur qui ne livre pas ou reporte se lit dans son badge
 	 * (`getHolderOff()`), comme celui qui ne tient pas une date de son rythme (`getHolderOffRhythm()`).
 	 * Quand tous ont annulé ou reporté, la date dit « Aucun producteur » et qui s'est retiré, sans les
@@ -1678,7 +1881,7 @@ class DistributionUi {
 
 		}
 
-		if(self::isHolderNone($eDistribution)) {
+		if($eDistribution->isHolderNone()) {
 			return self::getHolderNone();
 		}
 
@@ -1687,31 +1890,6 @@ class DistributionUi {
 		}
 
 		return self::getHolderOff($eDistribution['cDistributionHolderOff']).self::getHolderOffRhythm($eDistribution['cProducerOffRhythm']);
-
-	}
-
-	/**
-	 * Une date à qui il reste à choisir des producteurs et dont le bureau peut les choisir : son jour du
-	 * calendrier, sa ligne et sa fiche mènent à « Choisir des producteurs » (`updateHolders()`), seule
-	 * voie vers ce panneau pour une date que les onglets ne montrent pas.
-	 */
-	protected static function isHolderToChoose(Distribution $eDistribution): bool {
-		return (self::isHolderNone($eDistribution) and $eDistribution->assertUpdateHolders());
-	}
-
-	/**
-	 * Une date active à venir que personne ne livre, à qui il reste à choisir des producteurs. Celle dont
-	 * un producteur a annulé ou reporté sa livraison n'en est pas : ses badges (`getHolderOff()`) disent
-	 * qui, et c'est ce que le bureau doit lire avant tout autre geste.
-	 */
-	protected static function isHolderNone(Distribution $eDistribution): bool {
-
-		return (
-			$eDistribution['status'] === Distribution::ACTIVE and
-			$eDistribution['cDistributionHolder']->empty() and
-			$eDistribution['cDistributionHolderOff']->empty() and
-			$eDistribution['shopDate']->isPast() === FALSE
-		);
 
 	}
 
@@ -1731,7 +1909,7 @@ class DistributionUi {
 
 	}
 
-	protected static function getHolderNone(): string {
+	public static function getHolderNone(): string {
 		return ' <span class="badge badge-warning">'.s("Aucun producteur").'</span>';
 	}
 
@@ -1741,7 +1919,7 @@ class DistributionUi {
 	 * distribution. Une information et non une alerte : rien n'y attend de geste du bureau, l'orange
 	 * restant à ce qui en demande un (arbitrage du 2026-10-16).
 	 */
-	protected static function getHolderOff(\Collection $cDistributionHolderOff): string {
+	public static function getHolderOff(\Collection $cDistributionHolderOff): string {
 
 		$h = '';
 
@@ -1754,7 +1932,7 @@ class DistributionUi {
 				DistributionHolder::POSTPONED => self::getHolderPostponed($eDistributionHolder, $producer)
 			};
 
-			$h .= ' <span class="badge badge-info">'.$text.'</span>';
+			$h .= ' <span class="badge badge-info badge-long">'.$text.'</span>';
 
 		}
 
@@ -1870,7 +2048,7 @@ class DistributionUi {
 			$items .= \main\DesignUi::getRecordItem(s("Producteurs"), self::getRecordProducers($eDistribution));
 
 			if($eDistribution['basketsServed'] > 0) {
-				$items .= \main\DesignUi::getRecordItem(s("Livraisons"), p("{value}&nbsp;livraison", "{value}&nbsp;livraisons", $eDistribution['basketsServed']));
+				$items .= \main\DesignUi::getRecordItem(s("Paniers"), p("{value}&nbsp;panier", "{value}&nbsp;paniers", $eDistribution['basketsServed']));
 			}
 
 			if(
@@ -1903,7 +2081,7 @@ class DistributionUi {
 	 */
 	protected static function getRecordProducers(Distribution $eDistribution): string {
 
-		if(self::isHolderToChoose($eDistribution)) {
+		if($eDistribution->isHolderToChoose()) {
 			return self::getHolderNone().' '.self::getUpdateHoldersLink($eDistribution);
 		}
 
@@ -1946,7 +2124,7 @@ class DistributionUi {
 		}
 
 		if($eDistribution->assertRestore() and $eDistribution->acceptContractsOpen()) {
-			$h .= \main\DesignUi::getDiscLink(s("Rétablir"), 'arrow-counterclockwise', ['data-ajax' => '/amap/distribution:doRestoreCollection', 'post-ids' => $eDistribution['id']]);
+			$h .= \main\DesignUi::getDiscLink(s("Rétablir la distribution"), 'arrow-counterclockwise', ['href' => self::urlRestoreCollection([$eDistribution['id']])]);
 		}
 
 		// Reporter une livraison n'a de sens que pour une date à venir où un adhérent est engagé : le
@@ -1960,8 +2138,8 @@ class DistributionUi {
 			$h .= \main\DesignUi::getDiscLink(s("Reporter une livraison"), 'arrow-left-right', ['href' => '/amap/distribution:postpone?id='.$eDistribution['id']]);
 		}
 
-		if($eDistribution->assertCancel() and $eDistribution->acceptContractsOpen()) {
-			$h .= \main\DesignUi::getDiscLink(s("Annuler la distribution"), 'calendar-x', self::getCancelAttributes($eDistribution));
+		if($eDistribution->assertRemove()) {
+			$h .= \main\DesignUi::getDiscLink(self::getRemoveLabel($eDistribution), $eDistribution->acceptDelete() ? 'trash' : 'calendar-x', self::getRemoveAttributes($eDistribution));
 		}
 
 		if($h === '') {
@@ -1973,16 +2151,31 @@ class DistributionUi {
 	}
 
 	/**
-	 * Le geste qui annule une seule date, pour son disque, pour son panneau et pour la roue de sa feuille.
-	 * Sans souscription engagée, rien n'est déduit ni rendu, et la confirmation suffit ; sinon le panneau
-	 * d'annulation nomme les paniers, propose de les reporter et de prévenir (G11-05). L'un et l'autre
-	 * rechargent l'écran d'où le geste part.
+	 * Le geste qui retire une seule date, pour son disque, pour son panneau et pour la roue de sa feuille. Une
+	 * distribution vide se supprime (`Distribution::acceptDelete()`), et le geste mène à la liste, la feuille qui
+	 * l'ouvrait n'existant plus. Les autres s'annulent : sans souscription engagée, rien n'est déduit ni rendu,
+	 * et la confirmation suffit ; sinon le panneau d'annulation nomme les paniers, propose de les reporter et de
+	 * prévenir (G11-05). L'un et l'autre rechargent l'écran d'où le geste part.
 	 */
-	public static function getCancelLink(Distribution $eDistribution, string $label, string $class): string {
-		return '<a '.attrs(self::getCancelAttributes($eDistribution) + ['class' => $class]).'>'.$label.'</a>';
+	public static function getRemoveLink(Distribution $eDistribution, string $class): string {
+		return '<a '.attrs(self::getRemoveAttributes($eDistribution) + ['class' => $class]).'>'.self::getRemoveLabel($eDistribution).'</a>';
 	}
 
-	protected static function getCancelAttributes(Distribution $eDistribution): array {
+	protected static function getRemoveLabel(Distribution $eDistribution): string {
+		return $eDistribution->acceptDelete() ? s("Supprimer la distribution") : s("Annuler la distribution");
+	}
+
+	protected static function getRemoveAttributes(Distribution $eDistribution): array {
+
+		if($eDistribution->acceptDelete()) {
+			return [
+				'data-ajax' => '/amap/distribution:doCancelCollection',
+				'post-ids' => $eDistribution['id'],
+				'post-empty' => $eDistribution['id'],
+				'post-origin' => 'list',
+				'data-confirm' => self::getDeleteConfirm($eDistribution)
+			];
+		}
 
 		$eDistribution->expects(['subscriptionsEngaged']);
 
@@ -2011,6 +2204,7 @@ class DistributionUi {
 	/**
 	 * L'état de la distribution prend sa teinte propre, l'écart au réglage de la saison prend celle de
 	 * la section : l'orange et le rouge sont des alertes, et un créneau qui diffère n'en est pas une.
+	 * Un jour déplacé dit celui qu'il a quitté, un autre jour que celui de l'AMAP sans déplacement dit l'écart.
 	 * Une distribution annulée ne porte que son état, n'ayant plus ni commandes ni créneau à annoncer.
 	 */
 	protected static function getMarks(Distribution $eDistribution): string {
@@ -2024,12 +2218,14 @@ class DistributionUi {
 		$h = '';
 
 		if($eShopDate->isPast()) {
-			$h .= ' <span class="badge badge-delivered badge-dot">'.s("Distribuée").'</span>';
+			$h .= ' <span class="badge badge-delivered badge-dot badge-text-sm-down">'.s("Distribuée").'</span>';
 		} else if($eDistribution->isOrderOpen()) {
-			$h .= ' <span class="badge badge-confirmed badge-dot">'.self::getOrderOpenLabel($eDistribution).'</span>';
+			$h .= ' <span class="badge badge-confirmed badge-dot badge-text-sm-down">'.self::getOrderOpenLabel($eDistribution).'</span>';
 		}
 
-		if($eDistribution['isShifted']) {
+		if($eDistribution['movedFrom'] !== NULL) {
+			$h .= ' '.self::getMovedBadge($eDistribution);
+		} else if($eDistribution['isShifted']) {
 			$h .= ' <span class="badge badge-info badge-dot">'.s("Jour décalé").'</span>';
 		}
 
@@ -2045,14 +2241,16 @@ class DistributionUi {
 
 	/**
 	 * La fermeture que le badge annonce est la plus tardive des contrats en commande par date
-	 * (`Distribution::isOrderOpen()`) : jusque-là, au moins un producteur prend encore des commandes.
+	 * (`Distribution::isOrderOpen()`) : jusque-là, au moins un producteur prend encore des commandes. L'année
+	 * ne se redit pas quand le titre de la date la porte.
 	 */
 	protected static function getOrderOpenLabel(Distribution $eDistribution): string {
 
 		$ordersDeadline = $eDistribution['ordersDeadline'];
+		$sameYear = (substr($ordersDeadline, 0, 4) === substr($eDistribution['shopDate']['deliveryDate'], 0, 4));
 
-		return s("Commandes ouvertes jusqu'au {day} à {hour}", [
-			'day' => \util\DateUi::textual(substr($ordersDeadline, 0, 10), $eDistribution['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH),
+		return s("Commandes jusqu'au {day} à {hour}", [
+			'day' => \util\DateUi::textual(substr($ordersDeadline, 0, 10), ($eDistribution['withYear'] and $sameYear === FALSE) ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH),
 			'hour' => substr($ordersDeadline, 11, 5)
 		]);
 
@@ -2117,8 +2315,9 @@ class DistributionUi {
 			$batch[] = 'accept-slot';
 		}
 
-		if($eDistribution->assertCancel() and $eDistribution->acceptContractsOpen()) {
-			$batch[] = 'accept-cancel';
+		if($eDistribution->assertRemove()) {
+			$batch[] = 'accept-remove';
+			$batch[] = $eDistribution->acceptDelete() ? 'accept-delete' : 'accept-cancel';
 		}
 
 		if($eDistribution->assertRestore() and $eDistribution->acceptContractsOpen()) {
@@ -2139,22 +2338,74 @@ class DistributionUi {
 	}
 
 	/**
-	 * La confirmation d'une annulation sans panneau, faute de souscription engagée : elle dit qui reçoit
-	 * tout de même un e-mail, les inscrits des permanences retirées (`DutyLib::notifyCanceled()`).
+	 * La confirmation d'une annulation sans panneau, faute de souscription engagée : elle dit les
+	 * commandes de la boutique annulées avec la date, et qui reçoit un e-mail sans qu'on le choisisse,
+	 * leurs clients, leurs producteurs et les inscrits des permanences retirées
+	 * (`DutyLib::notifyCanceled()`). Le client sans adresse est nommé, le bureau étant seul à pouvoir le
+	 * prévenir. Les noms y sont bruts : `attrs()` les échappe.
 	 */
 	public static function getCancelConfirm(Distribution $eDistribution): string {
 
-		$eDistribution->expects(['dutiesWithdrawn']);
+		$eDistribution->expects(['dutiesWithdrawn', 'orders', 'ordersProducers', 'cCustomerOrder', 'cCustomerOrderUnreachable']);
 
 		$notified = $eDistribution['dutiesWithdrawn']['notified'];
 
 		$h = s("Annuler cette distribution ?");
+
+		if($eDistribution['orders'] > 0) {
+
+			$clients = $eDistribution['cCustomerOrder']->count();
+			$producers = $eDistribution['ordersProducers'];
+
+			$recipients = [];
+
+			if($clients > 0) {
+				$recipients[] = p("le client", "les {value} clients", $clients);
+			}
+
+			$recipients[] = p("le producteur", "les {value} producteurs", $producers);
+
+			$h .= ' '.p("{value} commande de la boutique sera annulée.", "{value} commandes de la boutique seront annulées.", $eDistribution['orders']);
+			$h .= ' '.mb_ucfirst(p("{list} sera prévenu par e-mail.", "{list} seront prévenus par e-mail.", $clients + $producers, ['list' => SubscriptionPaymentUi::getList($recipients)]));
+
+			if($eDistribution['cCustomerOrderUnreachable']->notEmpty()) {
+
+				$names = array_values($eDistribution['cCustomerOrderUnreachable']->makeArray(fn(\selling\Customer $eCustomer) => $eCustomer->getName()));
+
+				$h .= ' '.p("{list} n'a pas d'adresse e-mail et ne reçoit pas ce message.", "{list} n'ont pas d'adresse e-mail et ne reçoivent pas ce message.", count($names), ['list' => SubscriptionPaymentUi::getList($names)]);
+
+			}
+
+		}
 
 		if($notified > 0) {
 			$h .= ' '.p("La personne inscrite à ses permanences sera prévenue par e-mail.", "Les {value} personnes inscrites à ses permanences seront prévenues par e-mail.", $notified);
 		}
 
 		return $h;
+
+	}
+
+	/** La confirmation d'une distribution vide qui se supprime. Une distribution annulée a déjà prévenu ses inscrits. */
+	public static function getDeleteConfirm(Distribution $eDistribution): string {
+
+		$notified = self::getDeletedNotified($eDistribution);
+
+		$h = s("Supprimer cette distribution ?");
+
+		if($notified > 0) {
+			$h .= ' '.p("La personne inscrite à ses permanences sera prévenue par e-mail.", "Les {value} personnes inscrites à ses permanences seront prévenues par e-mail.", $notified);
+		}
+
+		return $h;
+
+	}
+
+	protected static function getDeletedNotified(Distribution $eDistribution): int {
+
+		$eDistribution->expects(['status', 'dutiesWithdrawn']);
+
+		return ($eDistribution['status'] === Distribution::ACTIVE) ? $eDistribution['dutiesWithdrawn']['notified'] : 0;
 
 	}
 
@@ -2167,14 +2418,17 @@ class DistributionUi {
 			$menu .= '<span>'.s("Modifier le créneau").$count('accept-slot').'</span>';
 		$menu .= '</a>';
 
-		$menu .= '<a data-ajax="/amap/distribution:doRestoreCollection" data-batch-test="accept-restore" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
+		$menu .= '<a data-ajax="/amap/distribution:restoreCollection" data-ajax-method="get" data-batch-test="accept-restore" data-batch-contains="get" data-batch-not-contains="hide" class="batch-item">';
 			$menu .= \Asset::icon('arrow-counterclockwise');
 			$menu .= '<span>'.s("Rétablir").$count('accept-restore').'</span>';
 		$menu .= '</a>';
 
-		$danger = '<a data-ajax="/amap/distribution:cancelCollection" data-ajax-method="get" data-batch-test="accept-cancel" data-batch-contains="get" data-batch-not-contains="hide" class="batch-item">';
+		$danger = '<a data-ajax="/amap/distribution:cancelCollection" data-ajax-method="get" data-batch-test="accept-remove" data-batch-contains="get" data-batch-not-contains="hide" class="batch-item">';
 			$danger .= \Asset::icon('x-circle');
-			$danger .= '<span>'.s("Annuler").$count('accept-cancel').'</span>';
+			$danger .= '<span>';
+				$danger .= '<span data-batch-test="accept-cancel" data-batch-not-contains="hide">'.s("Annuler").$count('accept-cancel').'</span> ';
+				$danger .= '<span data-batch-test="accept-delete" data-batch-not-contains="hide">'.s("Supprimer").$count('accept-delete').'</span>';
+			$danger .= '</span>';
 		$danger .= '</a>';
 
 		return \util\BatchUi::group('batch-distribution', $menu, $danger, title: s("Pour les distributions sélectionnées"), hide: 'AmapDistribution.hideSelection()');
@@ -2195,7 +2449,7 @@ class DistributionUi {
 	 * Les trois faits sont acquis quand on arrive ici : la route ne sert ce panneau que si
 	 * `DistributionLib::getCollectionMissing()` ne rend rien, et l'écran ne le propose pas avant.
 	 */
-	public function createCollection(\structure\Structure $eStructure, array $calendar, int $weekday, \shop\Point $ePointDefault, Configuration $eConfiguration, int $producers): \Panel {
+	public function createCollection(\structure\Structure $eStructure, array $calendar, array $weekdays, \shop\Point $ePointDefault, Configuration $eConfiguration, int $producers): \Panel {
 
 		$form = self::getCollectionFormUi();
 
@@ -2206,7 +2460,7 @@ class DistributionUi {
 			title: s("Poser les dates"),
 			dialogOpen: $form->openAjax('/amap/distribution:doCreateCollection', ['id' => 'amap-distribution-create', 'class' => 'panel-dialog']),
 			dialogClose: $form->close(),
-			body: self::getCollectionBody($form, $eStructure, $calendar, $weekday, $ePointDefault, $eConfiguration, $eConfiguration->acceptUpdateWindow(), $producers, pointLink: TRUE),
+			body: self::getCollectionBody($form, $eStructure, $calendar, $weekdays, $ePointDefault, $eConfiguration, $eConfiguration->acceptUpdateWindow(), $producers, pointLink: TRUE),
 			footer: self::getCollectionSubmit($form, $calendar)
 		);
 
@@ -2220,14 +2474,14 @@ class DistributionUi {
 	 * Le tableau de bord ne passe que des scalaires (`amap\StartLib::getByAmap()`) : le point et la
 	 * fenêtre de commande se rebâtissent ici des seules valeurs que les rangées lisent.
 	 */
-	public function getCollectionForm(\structure\Structure $eStructure, array $calendar, int $weekday, string $point, int $orderEndWeekday, int $orderEndDays, string $orderEndTime, bool $window, int $producers): string {
+	public function getCollectionForm(\structure\Structure $eStructure, array $calendar, array $weekdays, string $point, array $orderEndWeekdays, int $orderEndDays, string $orderEndTime, bool $window, int $producers): string {
 
 		$ePointDefault = new \shop\Point([
 			'name' => $point
 		]);
 
 		$eConfiguration = new Configuration([
-			'orderEndWeekday' => $orderEndWeekday,
+			'orderEndWeekdays' => $orderEndWeekdays,
 			'orderEndDays' => $orderEndDays,
 			'orderEndTime' => $orderEndTime
 		]);
@@ -2236,7 +2490,7 @@ class DistributionUi {
 
 		$h = $form->openAjax('/amap/distribution:doCreateCollection', ['id' => 'amap-distribution-create']);
 			$h .= $form->hidden('origin', 'dashboard');
-			$h .= self::getCollectionBody($form, $eStructure, $calendar, $weekday, $ePointDefault, $eConfiguration, $window, $producers, pointLink: FALSE);
+			$h .= self::getCollectionBody($form, $eStructure, $calendar, $weekdays, $ePointDefault, $eConfiguration, $window, $producers, pointLink: FALSE);
 			$h .= '<div class="flex-buttons">'.self::getCollectionSubmit($form, $calendar).'</div>';
 		$h .= $form->close();
 
@@ -2253,11 +2507,11 @@ class DistributionUi {
 
 	}
 
-	protected static function getCollectionBody(\util\FormUi $form, \structure\Structure $eStructure, array $calendar, int $weekday, \shop\Point $ePointDefault, Configuration $eConfiguration, bool $window, int $producers, bool $pointLink): string {
+	protected static function getCollectionBody(\util\FormUi $form, \structure\Structure $eStructure, array $calendar, array $weekdays, \shop\Point $ePointDefault, Configuration $eConfiguration, bool $window, int $producers, bool $pointLink): string {
 
 		$h = $form->hidden('amap', $eStructure);
 
-		$h .= self::getCollectionFacts($form, $eStructure, $weekday, $ePointDefault, $eConfiguration, $window, $pointLink);
+		$h .= self::getCollectionFacts($form, $eStructure, $weekdays, $ePointDefault, $eConfiguration, $window, $pointLink);
 
 		// Sous la période et avant la liste : le bouton est au pied, et la case, cochée d'avance, doit
 		// paraître avant qu'il parte (décidé le 2026-11-21).
@@ -2299,11 +2553,11 @@ class DistributionUi {
 	/**
 	 * « Modifier les dates » : le même calendrier, d'aujourd'hui à la dernière date posée, deux ans au plus,
 	 * où chaque distribution à venir est une case. Un jour libre se coche pour poser une date, une distribution
-	 * se décoche pour être annulée, une distribution annulée se coche pour être rétablie
+	 * se décoche pour être annulée, ou supprimée quand elle est vide, une distribution annulée se coche pour être rétablie
 	 * (`DistributionLib::getUpdateCalendar()`). L'annulation passe ensuite par son panneau, qui demande
 	 * quoi faire des paniers.
 	 */
-	public function updateDates(\structure\Structure $eStructure, array $calendar, int $weekday, \shop\Point $ePointDefault, Configuration $eConfiguration): \Panel {
+	public function updateDates(\structure\Structure $eStructure, array $calendar, array $weekdays, \shop\Point $ePointDefault, Configuration $eConfiguration): \Panel {
 
 		$form = new \util\FormUi([
 			'columnBreak' => 'md',
@@ -2312,10 +2566,10 @@ class DistributionUi {
 
 		$h = $form->hidden('amap', $eStructure);
 
-		$h .= self::getCollectionFacts($form, $eStructure, $weekday, $ePointDefault, $eConfiguration, $eConfiguration->acceptUpdateWindow());
+		$h .= self::getCollectionFacts($form, $eStructure, $weekdays, $ePointDefault, $eConfiguration, $eConfiguration->acceptUpdateWindow());
 		// Changer la période ou le jour redessine les cases sans toucher aux distributions posées : l'aide
 		// le dit sous la période (décidé le 2026-11-22).
-		$h .= self::getCollectionPeriod($form, $calendar, help: s("Changer la période ou le jour ne déplace aucune date posée."));
+		$h .= self::getCollectionPeriod($form, $calendar, help: (count($weekdays) > 1) ? s("Changer la période ou les jours ne déplace aucune date posée.") : s("Changer la période ou le jour ne déplace aucune date posée."));
 
 		// Au pied, comme « Poser les dates » : sur un an de dates, le bouton tombait à 1 248 px d'une
 		// fenêtre de 737 au téléphone (mesuré le 2026-11-21 sur une AMAP de 52 dates).
@@ -2331,13 +2585,13 @@ class DistributionUi {
 	}
 
 	/**
-	 * Le point, le jour et, sur une AMAP qui règle sa fenêtre de commande (`$window`,
+	 * Le point, les jours et, sur une AMAP qui règle sa fenêtre de commande (`$window`,
 	 * `Configuration::acceptUpdateWindow()`), la fermeture des commandes que reçoit chaque date neuve.
 	 */
-	protected static function getCollectionFacts(\util\FormUi $form, \structure\Structure $eStructure, int $weekday, \shop\Point $ePointDefault, Configuration $eConfiguration, bool $window, bool $pointLink = TRUE): string {
+	protected static function getCollectionFacts(\util\FormUi $form, \structure\Structure $eStructure, array $weekdays, \shop\Point $ePointDefault, Configuration $eConfiguration, bool $window, bool $pointLink = TRUE): string {
 
 		$h = $form->group(s("Point de retrait"), self::getCollectionPoint($eStructure, $ePointDefault, $pointLink));
-		$h .= $form->group(s("Jour"), self::getCollectionDay($eStructure, $weekday));
+		$h .= $form->group((count($weekdays) > 1) ? s("Jours") : s("Jour"), self::getCollectionDays($eStructure, $weekdays));
 
 		if($window) {
 			$h .= $form->group(ConfigurationUi::p('orderEndDays')->label, self::getCollectionOrderEnd($eStructure, $eConfiguration));
@@ -2373,7 +2627,7 @@ class DistributionUi {
 
 		$h .= $afterPeriod;
 
-		$dates = '<div id="amap-distribution-calendar" data-wrapper="dates">'.new \shop\DateUi()->getCollectionCalendar($calendar, $checkAll, amap: TRUE).'</div>';
+		$dates = '<div id="amap-distribution-calendar" data-wrapper="dates">'.self::getDatesCalendar($calendar, $checkAll).'</div>';
 
 		if($rhythm === NULL) {
 			$h .= $form->group(s("Distributions"), $dates);
@@ -2382,6 +2636,52 @@ class DistributionUi {
 		}
 
 		return $h;
+
+	}
+
+	/**
+	 * Le calendrier de « Poser les dates » et de « Modifier les dates », celui de la boutique, avec les liens qui
+	 * cochent les dates neuves d'un jour quand l'AMAP distribue plusieurs jours.
+	 */
+	public static function getDatesCalendar(array $calendar, bool $checkAll): string {
+
+		$weekdays = [];
+
+		if(count($calendar['days']) > 1) {
+
+			foreach($calendar['months'] as $dates) {
+
+				foreach($dates as ['weekday' => $weekday, 'isOccupied' => $isOccupied, 'isClosed' => $isClosed]) {
+
+					if($isOccupied === FALSE and $isClosed === FALSE) {
+						$weekdays[$weekday] = $weekday;
+					}
+
+				}
+
+			}
+
+		}
+
+		return self::getCheckWeekdays($weekdays).new \shop\DateUi()->getCollectionCalendar($calendar, $checkAll, amap: TRUE);
+
+	}
+
+	/**
+	 * « Cocher les mardis / les vendredis » : coche d'un geste les dates d'un jour de distribution
+	 * (`AmapDistribution.checkWeekday()`), à côté de celles qui le sont déjà. Rien sans jour à cocher.
+	 */
+	protected static function getCheckWeekdays(array $weekdays): string {
+
+		if($weekdays === []) {
+			return '';
+		}
+
+		sort($weekdays);
+
+		$links = array_map(fn(int $weekday) => '<a data-check-weekday="'.$weekday.'">'.s("les {value}", ContractUi::getWeekdayPlural($weekday)).'</a>', $weekdays);
+
+		return '<div class="mt-1 mb-1">'.s("Cocher {value}", implode(' / ', $links)).'</div>';
 
 	}
 
@@ -2432,13 +2732,13 @@ class DistributionUi {
 	}
 
 	/**
-	 * Le jour réglé, et le chemin vers le calendrier qui le change : une valeur figée est du texte, et le
+	 * Les jours réglés, et le chemin vers le calendrier qui les change : une valeur figée est du texte, et le
 	 * geste qui la reprend est une annotation, non un bouton.
 	 */
-	protected static function getCollectionDay(\structure\Structure $eStructure, int $weekday): string {
+	protected static function getCollectionDays(\structure\Structure $eStructure, array $weekdays): string {
 
-		$h = '<b>'.s("Le {value}", mb_strtolower(\util\DateUi::getDayName($weekday))).'</b> ';
-		$h .= '<span class="util-annotation"><a href="'.ConfigurationUi::urlUpdate($eStructure).'">'.s("Modifier dans le calendrier").'</a></span>';
+		$h = '<b>'.ucfirst(ConfigurationUi::getDays($weekdays)).'</b> ';
+		$h .= '<span class="util-annotation"><a href="'.ConfigurationUi::urlUpdate($eStructure).'">'.((count($weekdays) > 1) ? s("Modifier les jours") : s("Modifier le jour")).'</a></span>';
 
 		return $h;
 
@@ -2462,7 +2762,7 @@ class DistributionUi {
 	 */
 	protected static function getCollectionOrderEnd(\structure\Structure $eStructure, Configuration $eConfiguration): string {
 
-		$label = ConfigurationUi::getWindowLabel(lcfirst(\util\DateUi::getDayName($eConfiguration['orderEndWeekday'])), $eConfiguration['orderEndDays']);
+		$label = ConfigurationUi::getWindowLabel(ConfigurationUi::getDays($eConfiguration['orderEndWeekdays'], bold: TRUE), $eConfiguration['orderEndDays']);
 
 		$h = '<b>'.$label.' '.substr($eConfiguration['orderEndTime'], 0, 5).'</b> ';
 		$h .= '<span class="util-annotation"><a href="'.ConfigurationUi::urlWindow($eStructure).'">'.s("Modifier la prise des commandes").'</a></span>';
@@ -2474,17 +2774,21 @@ class DistributionUi {
 	/**
 	 * Le créneau d'une sélection : le même panneau que celui d'une distribution, sans son jour.
 	 * `$pointsSeveral` dit qu'une des dates choisies a plusieurs points de retrait.
+	 *
+	 * Le panneau s'ouvre sur le créneau que les dates partagent (`$slotShared`), vide quand elles diffèrent. La question
+	 * de prévenir se cache tant que rien n'est saisi, sauf quand une des dates a le sien (`$slotOwn`), que
+	 * l'enregistrement change ou retire.
 	 */
-	public function updateSlotCollection(\Collection $cDistribution, bool $pointsSeveral): \Panel {
+	public function updateSlotCollection(\Collection $cDistribution, bool $pointsSeveral, ?array $slotShared, bool $slotOwn, \Collection $cCustomerNotified, \Collection $cCustomerOrderNotified, \Collection $cProducerNotified, \Collection $cCustomerUnreachable): \Panel {
 
 		$form = new \util\FormUi();
 
 		$eDistribution = new Distribution([
-			'slotStart' => NULL,
-			'slotEnd' => NULL
+			'slotStart' => $slotShared[0] ?? NULL,
+			'slotEnd' => $slotShared[1] ?? NULL
 		]);
 
-		$h = $form->openAjax('/amap/distribution:doUpdateSlotCollection');
+		$h = $form->openAjax('/amap/distribution:doUpdateSlotCollection', $slotOwn ? [] : ['oninput' => 'AmapDistribution.changeMoved(this)']);
 
 			foreach($cDistribution as $eDistributionSelected) {
 				$h .= $form->hidden('ids[]', $eDistributionSelected);
@@ -2497,6 +2801,8 @@ class DistributionUi {
 				}
 
 			});
+
+			$h .= self::getNotifyGroup($form, $cCustomerNotified, $cCustomerOrderNotified, $cProducerNotified, $cCustomerUnreachable, attributes: $slotOwn ? [] : ['class' => 'hide', 'data-moved' => '']);
 
 			$h .= $form->group(content: $form->submit(s("Enregistrer")));
 
@@ -2513,13 +2819,17 @@ class DistributionUi {
 	/**
 	 * L'annulation d'une sélection de plusieurs dates (G11-05), une seule date ouvrant le sien : le
 	 * corps commun de l'annulation (`getCancelForm()`), dont chaque panier perdu dit la date qui le
-	 * retire, et le choix de prévenir adhérents et producteurs, comme au déplacement. Comme le panneau
-	 * d'une date, il dit qu'aucun adhérent n'est engagé quand aucun panier n'est perdu ni reporté, et
-	 * les permanences retirées, une ligne par date qui en a.
+	 * retire, et le choix de prévenir adhérents, clients et producteurs, comme au déplacement. Comme le
+	 * panneau d'une date, il dit qu'aucun adhérent n'est engagé quand aucun panier n'est perdu ni
+	 * reporté, puis les commandes annulées et les permanences retirées, une ligne par date qui en a.
+	 *
+	 * `$cDistributionEmpty` porte les distributions vides de la sélection, que le même geste supprime : le titre compte
+	 * les unes et les autres, et le corps nomme celles qui se suppriment. Seules, elles prennent tout le panneau.
 	 */
-	public function cancelCollection(\Collection $cDistribution, \Collection $cSubscriptionDistributionDeducted, float $amountDeducted, \Collection $cSubscriptionDistributionFollowing, \Collection $cCustomerNotified, \Collection $cProducerNotified, \Collection $cCustomerUnreachable, ?string $origin, bool $help = FALSE): \Panel {
+	public function cancelCollection(\Collection $cDistribution, \Collection $cSubscriptionDistributionDeducted, float $amountDeducted, \Collection $cSubscriptionDistributionFollowing, \Collection $cCustomerNotified, \Collection $cProducerNotified, \Collection $cCustomerUnreachable, ?string $origin, bool $help = FALSE, \Collection $cCustomerOrderNotified = new \Collection(), \Collection $cDistributionEmpty = new \Collection()): \Panel {
 
-		$cDistribution->expects(['withYear', 'shopDate' => ['deliveryDate'], 'dutiesWithdrawn']);
+		$cDistribution->expects(['withYear', 'shopDate' => ['deliveryDate'], 'dutiesWithdrawn', 'orders']);
+		$cDistributionEmpty->expects(['withYear', 'shopDate' => ['deliveryDate'], 'dutiesWithdrawn', 'status']);
 
 		$distributions = $cDistribution->count();
 
@@ -2531,19 +2841,31 @@ class DistributionUi {
 			$head .= $form->hidden('ids[]', $eDistribution);
 		}
 
+		foreach($cDistributionEmpty as $eDistribution) {
+			$head .= $form->hidden('ids[]', $eDistribution);
+			$head .= $form->hidden('empty[]', $eDistribution);
+		}
+
 		if($origin !== NULL) {
 			$head .= $form->hidden('origin', $origin);
 		}
 
-		if($cSubscriptionDistributionDeducted->empty() and $cSubscriptionDistributionFollowing->empty()) {
+		if($cDistribution->empty()) {
+			$head .= '<p>'.p("Cette distribution n'a ni producteur ni vente.", "Ces distributions n'ont ni producteur ni vente.", $cDistributionEmpty->count()).'</p>';
+		} else if($cSubscriptionDistributionDeducted->empty() and $cSubscriptionDistributionFollowing->empty()) {
 			$head .= '<p>'.s("Aucun adhérent n'est engagé sur ces dates.").'</p>';
 		}
 
 		// Une ligne par date plutôt qu'un total : une personne inscrite sur deux dates reçoit un e-mail
 		// pour chacune, et une somme la compterait deux fois parmi les personnes inscrites.
+		$orders = [];
 		$withdrawn = [];
 
 		foreach($cDistribution as $eDistribution) {
+
+			if($eDistribution['orders'] > 0) {
+				$orders[] = self::getDistributionTitle($eDistribution).'<span class="util-presentation-detail"> · '.self::getOrdersWithdrawn($eDistribution['orders']).'</span>';
+			}
 
 			if($eDistribution['dutiesWithdrawn']['duties'] > 0) {
 				$withdrawn[] = self::getDistributionTitle($eDistribution).'<span class="util-presentation-detail"> · '.self::getDutiesWithdrawn($eDistribution['dutiesWithdrawn']).'</span>';
@@ -2551,26 +2873,106 @@ class DistributionUi {
 
 		}
 
-		$notify = '';
+		$deleted = [];
 
-		if($withdrawn) {
-			$notify .= self::getDutiesWithdrawnPresentation(implode('<br/>', $withdrawn));
+		foreach($cDistributionEmpty as $eDistribution) {
+
+			$deleted[] = self::getDistributionTitle($eDistribution);
+
+			if($eDistribution['dutiesWithdrawn']['duties'] > 0) {
+				$withdrawn[] = self::getDistributionTitle($eDistribution).'<span class="util-presentation-detail"> · '.self::getDutiesWithdrawn(['notified' => self::getDeletedNotified($eDistribution)] + $eDistribution['dutiesWithdrawn']).'</span>';
+			}
+
 		}
 
-		$notify .= self::getCancelNotify($form, $cCustomerNotified, $cProducerNotified, $cCustomerUnreachable);
+		$notify = self::getWithdrawnPresentation(implode('<br/>', $orders), implode('<br/>', $withdrawn), $cDistribution->empty() ? '' : implode('<br/>', $deleted));
+		$notify .= self::getNotifyGroup($form, $cCustomerNotified, $cCustomerOrderNotified, $cProducerNotified, $cCustomerUnreachable);
 
-		$h = $this->getCancelForm($form, '/amap/distribution:doCancelCollection', $head, $cSubscriptionDistributionDeducted, $amountDeducted, $cSubscriptionDistributionFollowing, $cDistribution, $notify, p("Annuler la distribution", "Annuler les distributions", $distributions));
+		if($cDistributionEmpty->empty()) {
+			$button = p("Annuler la distribution", "Annuler les distributions", $distributions);
+			$title = p("Annuler {value} distribution", "Annuler {value} distributions", $distributions);
+		} else if($cDistribution->empty()) {
+			$button = p("Supprimer la distribution", "Supprimer les distributions", $cDistributionEmpty->count());
+			$title = p("Supprimer {value} distribution", "Supprimer {value} distributions", $cDistributionEmpty->count());
+		} else {
+			$button = s("Annuler et supprimer");
+			$title = p("Annuler {value} distribution", "Annuler {value} distributions", $distributions).' '.s("et en supprimer {value}", $cDistributionEmpty->count());
+		}
+
+		$h = $this->getCancelForm($form, '/amap/distribution:doCancelCollection', $head, $cSubscriptionDistributionDeducted, $amountDeducted, $cSubscriptionDistributionFollowing, $cDistribution, $notify, $button);
 
 		$days = [];
 
-		foreach($cDistribution as $eDistribution) {
+		foreach($cDistribution->empty() ? $cDistributionEmpty : $cDistribution as $eDistribution) {
 			$days[] = lcfirst(self::getDistributionTitle($eDistribution));
 		}
 
 		return new \Panel(
 			id: 'panel-distribution-cancel-collection',
-			title: HelpUi::getTitle(p("Annuler {value} distribution", "Annuler {value} distributions", $distributions), 'distribution-cancel', $help),
+			title: HelpUi::getTitle($title, 'distribution-cancel', $help),
 			subTitle: ucfirst(implode(', ', $days)),
+			body: $h
+		);
+
+	}
+
+	/**
+	 * Le panneau de « Rétablir », pour une distribution comme pour une sélection : qui prévenir, « oui »
+	 * d'avance quand l'annulation avait prévenu, et ce que le geste ne ramène pas, les paniers partis à une
+	 * autre date (`SubscriptionDistributionLib::getLeftByCancel()`) et les commandes de la boutique.
+	 */
+	public function restoreCollection(\Collection $cDistribution, \Collection $cSubscriptionDistributionLeft, \Collection $cCustomerNotified, \Collection $cProducerNotified, \Collection $cCustomerUnreachable, \Collection $cCustomerOrderNotified, bool $notify, ?string $origin, array $cancel = []): \Panel {
+
+		$cDistribution->expects(['withYear', 'shopDate' => ['deliveryDate'], 'orders', 'cCustomerSecond']);
+
+		$distributions = $cDistribution->count();
+		$form = self::getCancelFormUi($cProducerNotified);
+
+		$h = $form->openAjax('/amap/distribution:doRestoreCollection');
+
+			$days = [];
+			$orders = [];
+
+			foreach($cDistribution as $eDistribution) {
+
+				$h .= $form->hidden('ids[]', $eDistribution);
+
+				$day = self::getDistributionTitle($eDistribution);
+				$days[] = lcfirst($day);
+
+				if($eDistribution['orders'] > 0) {
+					$orders[] = (($distributions === 1) ? '' : $day.' · ').p("{value} commande reste annulée", "{value} commandes restent annulées", $eDistribution['orders']);
+				}
+
+			}
+
+			foreach($cancel as $distribution) {
+				$h .= $form->hidden('cancel[]', $distribution);
+			}
+
+			if($origin !== NULL) {
+				$h .= $form->hidden('origin', $origin);
+			}
+
+			if($cSubscriptionDistributionLeft->notEmpty()) {
+				$h .= self::getCancelFold(
+					p("Panier qui ne revient pas", "Paniers qui ne reviennent pas", $cSubscriptionDistributionLeft->count()),
+					p("{value} panier", "{value} paniers", $cSubscriptionDistributionLeft->count()),
+					$this->getCancelFollowing($cSubscriptionDistributionLeft, canceled: TRUE),
+					$cSubscriptionDistributionLeft->count()
+				);
+			}
+
+			$h .= self::getWithdrawnPresentation(implode('<br/>', $orders));
+			$h .= self::getNotifyGroup($form, $cCustomerNotified, $cCustomerOrderNotified, $cProducerNotified, $cCustomerUnreachable, cCustomerSecond: ($distributions === 1) ? $cDistribution->first()['cCustomerSecond'] : new \Collection(), notify: $notify);
+			$h .= $form->group(content: $form->submit(p("Rétablir la distribution", "Rétablir les distributions", $distributions)));
+
+		$h .= $form->close();
+
+		return new \Panel(
+			id: 'panel-distribution-restore',
+			title: ($distributions === 1) ? s("Rétablir la distribution du {value}", $days[0]) : p("Rétablir {value} distribution", "Rétablir {value} distributions", $distributions),
+			subTitle: ($distributions === 1) ? NULL : ucfirst(implode(', ', $days)),
 			body: $h
 		);
 
@@ -2597,9 +2999,12 @@ class DistributionUi {
 	 *
 	 * `$months` vient de `DistributionLib::getHeldMonths()`. `$cDistributionAdded` porte les dates que
 	 * l'AMAP a ajoutées après les siennes (`DistributionLib::getAdded()`), que le bloc
-	 * sous le calendrier propose de choisir.
+	 * au-dessus du calendrier propose de choisir : sous une année de jours, sa demande ne se verrait pas.
+	 *
+	 * Une livraison passée mène à sa feuille : celles du mois en cours, et toutes avec « Mois passés » (`$past`,
+	 * offert par `$hasPast`) ou quand il n'en a plus à venir, `$eDistributionLast` étant la dernière qu'il a faite.
 	 */
-	public function getHeld(Producer $eProducer, Distribution $eDistributionNext, \Collection $cDistributionCanceled, array $months, \Collection $cDistributionDesignable, \Collection $cDistributionAdded): string {
+	public function getHeld(Producer $eProducer, Distribution $eDistributionNext, \Collection $cDistributionCanceled, array $months, \Collection $cDistributionDesignable, \Collection $cDistributionAdded, Distribution $eDistributionLast, bool $past, bool $hasPast): string {
 
 		if($eDistributionNext->empty()) {
 
@@ -2609,7 +3014,14 @@ class DistributionUi {
 				$h .= self::getHeldDeckCanceled($eDistributionCanceled);
 			}
 
-			return $h.self::getHeldNoDate($eProducer, $cDistributionDesignable);
+			$h .= self::getHeldNoDate($eProducer, $cDistributionDesignable, $eDistributionLast);
+
+			if($eDistributionLast->notEmpty()) {
+				$h .= self::getHeldCalendarTitle();
+				$h .= self::getHeldCalendar($eProducer, $months, Contract::PRODUCER);
+			}
+
+			return $h;
 
 		}
 
@@ -2624,34 +3036,33 @@ class DistributionUi {
 			$h .= $this->getHeldDeck($eProducer, $eDistributionNext);
 		$h .= '</div>';
 
-		$h .= $this->getHeldMonths($eProducer, $months, Contract::PRODUCER);
-
 		if($eProducer->assertUpdateDates()) {
 			$h .= self::getHeldAdded($eProducer, $cDistributionAdded);
 		}
+
+		$button = $hasPast
+			? self::getPastButton(ListUi::urlAmap($eProducer['producer'], $eProducer).($past ? '' : '?past=1').'#'.self::getHeldCalendarId(), $past)
+			: '';
+
+		$h .= $this->getHeldMonths($eProducer, $months, Contract::PRODUCER, $button);
 
 		return $h;
 
 	}
 
 	/**
-	 * Le calendrier des dates que le producteur livre, en jetons au téléphone, le même des deux côtés :
+	 * Le calendrier des dates que le producteur livre, le même des deux côtés :
 	 * sur son écran (`getHeld()`) et sur sa fiche vue du collectif (`getHeldBlock()`). Ce qui change
 	 * d'un côté à l'autre tient au droit de qui le lit (`getHeldOpen()`) et au titre.
 	 *
 	 * Le producteur le lit sous la fiche d'une date, donc sous un titre qui compte ses dates tenues.
-	 * Ce titre vaut pour les deux formes, que l'annulée ne compte pas : un second titre au téléphone
-	 * recompterait les jetons, deux nombres voisins pour une même liste (décidé le 2026-10-28). Sur la
-	 * fiche, le titre du bloc porte déjà ce compte, et le calendrier vient sans le sien, pour la même
-	 * raison.
+	 * Ce titre ne compte ni une date annulée ni une date passée. Sur la fiche, le titre du bloc porte déjà ce compte, et le
+	 * calendrier vient sans le sien.
 	 *
 	 * Sous le titre, des deux côtés, une ligne dit qui a annulé quoi (`getHeldSkipped()`) : le jour
-	 * barré est le même dans les deux cas, et aux deux largeurs.
+	 * barré est le même dans les deux cas.
 	 */
-	protected function getHeldMonths(Producer $eProducer, array $months, string $side): string {
-
-		// Le jeton des dates est celui de la fiche de souscription, d'où sa feuille.
-		\Asset::css('amap', 'subscription.css');
+	protected function getHeldMonths(Producer $eProducer, array $months, string $side, string $button = ''): string {
 
 		$held = 0;
 		$cDistributionSkipped = new \Collection();
@@ -2660,13 +3071,13 @@ class DistributionUi {
 		foreach($months as $sheet) {
 			foreach($sheet['days'] as $eDistribution) {
 
-				if($eDistribution->empty()) {
+				if($eDistribution->empty() or $eDistribution['shopDate']['deliveryDate'] < \Clock::date()) {
 					continue;
 				}
 
-				if($eDistribution['status'] === Distribution::CANCELED) {
+				if($eDistribution['status'] === Distribution::CANCELED and $eDistribution['holderStatus'] !== DistributionHolder::POSTPONED) {
 					$cDistributionCanceled[] = $eDistribution;
-				} else if($eDistribution['skipped']) {
+				} else if($eDistribution['status'] === Distribution::CANCELED or $eDistribution['skipped']) {
 					$cDistributionSkipped[] = $eDistribution;
 				} else {
 					$held++;
@@ -2678,63 +3089,35 @@ class DistributionUi {
 		$h = '';
 
 		if($side === Contract::PRODUCER) {
-
-			$h .= '<h4 class="mt-2">'.s("Calendrier");
-
-			if($held > 0) {
-				$h .= ' '.\main\DesignUi::getCounter($held);
-			}
-
-			$h .= '</h4>';
-
+			$h .= self::getHeldCalendarTitle($held, $button);
 		}
 
 		$h .= self::getHeldSkipped($eProducer, $cDistributionSkipped, $cDistributionCanceled, $side);
+		$h .= self::getPointLegend($eProducer['pointLegend']);
 
-		$h .= '<div class="hide-xs-down">';
-			$h .= \main\DesignUi::getCalendarSheets($months, fn(int $day, Distribution $eDistribution) => self::getHeldCalendarDay($eProducer, $eDistribution, $side), spaced: TRUE);
-		$h .= '</div>';
-
-		// Au téléphone, un jour du calendrier ne fait pas la largeur d'un doigt : les dates s'y lisent en
-		// jetons rangés par mois, la prochaine comprise, pour qu'on y revienne après en avoir ouvert une
-		// autre.
-		$h .= '<div class="hide-sm-up">';
-			$h .= '<div class="util-dates amap-subscription-dates">';
-
-				foreach($months as $sheet) {
-
-					$tokens = '';
-
-					foreach($sheet['days'] as $eDistribution) {
-
-						if($eDistribution->notEmpty()) {
-							$tokens .= self::getHeldToken($eProducer, $eDistribution, $side);
-						}
-
-					}
-
-					// Un mois sans date garde sa page au calendrier, où il se lit comme un trou ; une liste
-					// n'a pas de trou à montrer.
-					if($tokens !== '') {
-						$h .= '<div class="util-dates-month">';
-							$h .= '<div class="util-label mb-1">'.mb_ucfirst(\util\DateUi::textual($sheet['month'].'-01', \util\DateUi::MONTH_YEAR)).'</div>';
-							$h .= '<div class="util-dates-grid">'.$tokens.'</div>';
-						$h .= '</div>';
-					}
-
-				}
-
-			$h .= '</div>';
-		$h .= '</div>';
+		$h .= self::getHeldCalendar($eProducer, $months, $side);
 
 		return $h;
 
 	}
 
+	protected static function getHeldCalendarTitle(int $held = 0, string $button = ''): string {
+		return \main\DesignUi::getTitle('h4', s("Calendrier").(($held > 0) ? ' '.\main\DesignUi::getCounter($held) : ''), $button, 'mt-2', ['id' => self::getHeldCalendarId()]);
+	}
+
+	protected static function getHeldCalendarId(): string {
+		return 'amap-distribution-held-calendar';
+	}
+
+	protected static function getHeldCalendar(Producer $eProducer, array $months, string $side): string {
+		return \main\DesignUi::getCalendarSheets($months, fn(int $day, Distribution $eDistribution) => self::getHeldCalendarDay($eProducer, $eDistribution, $side), spaced: TRUE);
+	}
+
 	/**
-	 * Sous le calendrier, les distributions que l'AMAP a ajoutées après les siennes, à choisir : le
+	 * Au-dessus du calendrier, les distributions que l'AMAP a ajoutées après les siennes, à choisir : le
 	 * panneau s'ouvre sur la première (`from`), et non sur la période de son rythme, qui ne les
-	 * montrerait pas (décidé le 2026-11-21, planche saisons-navigation). Rien quand l'AMAP n'en a
+	 * montrerait pas (décidé le 2026-11-21, planche saisons-navigation). Répondre qu'il n'en livre
+	 * aucune retire aussi le bloc, jusqu'à la dernière qu'il montre (`until`). Rien quand l'AMAP n'en a
 	 * ajouté aucune.
 	 */
 	protected static function getHeldAdded(Producer $eProducer, \Collection $cDistributionAdded): string {
@@ -2744,19 +3127,21 @@ class DistributionUi {
 		}
 
 		$first = $cDistributionAdded->first()['shopDate']['deliveryDate'];
+		$last = $cDistributionAdded->last()['shopDate']['deliveryDate'];
 
 		$text = p("Choisissez si vous livrez la distribution ajoutée par l'AMAP le {first}.", "Choisissez celles que vous livrez parmi les {value} distributions ajoutées par l'AMAP, du {first} au {last}.", $cDistributionAdded->count(), [
 			'first' => lcfirst(self::getDayTitle($first, TRUE)),
-			'last' => lcfirst(self::getDayTitle($cDistributionAdded->last()['shopDate']['deliveryDate'], TRUE))
+			'last' => lcfirst(self::getDayTitle($last, TRUE))
 		]);
 
-		$h = '<div class="util-block-todo mt-3">';
+		$h = '<div class="util-block-todo mt-2">';
 			$h .= '<div class="util-block-info-text">';
 				$h .= '<div class="util-block-info-title">'.p("Une nouvelle distribution à choisir", "De nouvelles distributions à choisir", $cDistributionAdded->count()).'</div>';
 				$h .= '<div class="util-block-info-help">'.$text.'</div>';
 			$h .= '</div>';
 			$h .= '<div class="util-block-info-actions">';
 				$h .= '<a href="'.self::urlUpdateHolder($eProducer).'&origin=producer&from='.$first.'" class="btn">'.\Asset::icon('calendar-check').' '.s("Choisir mes dates").'</a>';
+				$h .= '<a data-ajax="/amap/producer:doDeclineDates" post-id="'.$eProducer['id'].'" post-dates-answered-at="'.$last.'" class="btn btn-outline-primary">'.p("Je ne livre pas ce jour", "Je n'en livre aucune", $cDistributionAdded->count()).'</a>';
 			$h .= '</div>';
 		$h .= '</div>';
 
@@ -2765,14 +3150,23 @@ class DistributionUi {
 	}
 
 	/**
-	 * La ligne sous le titre du calendrier du producteur, qui dit les dates où il ne livre plus et
-	 * qui les a annulées : lui (`skipped`) ou l'AMAP. Le producteur la lit à la deuxième personne, le
+	 * La ligne sous le titre du calendrier du producteur, qui dit les dates où il ne livre plus : celles
+	 * qu'il a reportées, avec la date qui les sert, puis celles qui sont annulées, et par qui, lui
+	 * (`skipped`) ou l'AMAP. Le producteur la lit à la deuxième personne, le
 	 * bureau sous « Les distributions qu'il livre » avec le producteur pour sujet. Rien quand aucune
 	 * date à venir n'est annulée.
 	 */
 	protected static function getHeldSkipped(Producer $eProducer, \Collection $cDistributionSkipped, \Collection $cDistributionCanceled, string $side): string {
 
 		$sentences = [];
+
+		foreach($cDistributionSkipped as $eDistribution) {
+			if($eDistribution['holderStatus'] === DistributionHolder::POSTPONED) {
+				$sentences[] = self::getHeldPostponed($eDistribution);
+			}
+		}
+
+		$cDistributionSkipped = $cDistributionSkipped->find(fn(Distribution $eDistribution) => ($eDistribution['holderStatus'] === DistributionHolder::CANCELED));
 
 		if($cDistributionSkipped->notEmpty()) {
 
@@ -2811,6 +3205,26 @@ class DistributionUi {
 
 	}
 
+	/** Une livraison reportée, et la date qui la sert quand un adhérent y avait un panier. */
+	protected static function getHeldPostponed(Distribution $eDistribution): string {
+
+		$day = self::getDayInSentence($eDistribution['shopDate']['deliveryDate'], $eDistribution['withYear']);
+
+		if($eDistribution['postponedTo']->empty()) {
+			return s("La livraison du {day} est reportée.", ['day' => $day]);
+		}
+
+		$values = [
+			'day' => $day,
+			'to' => self::getDayInSentence($eDistribution['postponedTo']['shopDate']['deliveryDate'], $eDistribution['postponedTo']['withYear'])
+		];
+
+		return $eDistribution['advanced'] ?
+			s("La livraison du {day} est avancée au {to}.", $values) :
+			s("La livraison du {day} est reportée au {to}.", $values);
+
+	}
+
 	/**
 	 * Les jours d'une phrase de `getHeldSkipped()`, chacun précédé de son article (`$day`) : tous sauf
 	 * le dernier, puis le dernier, que la phrase joint aux autres par sa conjonction.
@@ -2838,7 +3252,9 @@ class DistributionUi {
 	 * Celle que le bureau a annulée et celle où il a annulé sa livraison sont barrées, comme une
 	 * distribution annulée au calendrier du bureau (`getCalendarDay()`), et ne s'ouvrent pas : il n'y
 	 * livre plus, et une livraison annulée ne se rétablit pas, comme l'annonce le panneau
-	 * d'annulation (`DistributionHolderUi`).
+	 * d'annulation (`DistributionHolderUi`). Celle dont il a reporté la livraison garde son contour, même
+	 * annulée ensuite par le bureau, comme au calendrier du contrat et de la souscription : ses paniers
+	 * sont servis à une autre date.
 	 */
 	protected static function getHeldCalendarDay(Producer $eProducer, Distribution $eDistribution, string $side): ?array {
 
@@ -2847,49 +3263,32 @@ class DistributionUi {
 		}
 
 		if($eDistribution['status'] === Distribution::CANCELED or $eDistribution['skipped']) {
-			return ['state' => 'skipped'];
+			return ['state' => ($eDistribution['holderStatus'] === DistributionHolder::POSTPONED) ? 'out' : 'skipped'];
 		}
 
+		$passed = ($eDistribution['shopDate']['deliveryDate'] < \Clock::date());
+
 		return [
-			'state' => 'held',
-			'attributes' => self::getHeldOpen($eProducer, $eDistribution, $side) ?? []
+			'state' => $passed ? 'muted' : 'held',
+			// La marque d'une livraison à venir tenue ailleurs qu'au point par défaut de l'AMAP, que la légende nomme.
+			'elsewhere' => ($passed === FALSE and $eDistribution['ePointElsewhere']->notEmpty()),
+			'attributes' => self::getHeldOpen($eProducer, $eDistribution, $side, $passed) ?? []
 		];
 
 	}
 
 	/**
-	 * Le jeton d'une date dans la liste du téléphone, sur le modèle du jour du calendrier
-	 * (`getHeldCalendarDay()`) : celle qu'il tient s'ouvre, celle que le bureau a annulée et celle où
-	 * il a annulé sa livraison sont barrées et n'ouvrent rien.
-	 */
-	protected static function getHeldToken(Producer $eProducer, Distribution $eDistribution, string $side): string {
-
-		$time = strtotime($eDistribution['shopDate']['deliveryDate']);
-		$label = \main\DesignUi::getDateLabel((int)date('N', $time), (int)date('j', $time));
-
-		if($eDistribution['status'] === Distribution::CANCELED or $eDistribution['skipped']) {
-			return '<span class="util-date util-date-skipped">'.$label.'</span>';
-		}
-
-		$open = self::getHeldOpen($eProducer, $eDistribution, $side);
-
-		if($open === NULL) {
-			return '<span class="util-date">'.$label.'</span>';
-		}
-
-		return '<a '.attrs($open).' class="util-date">'.$label.'</a>';
-
-	}
-
-	/**
 	 * Ce qu'ouvre une date tenue, selon qui lit le calendrier. Le producteur la charge dans la fiche
-	 * d'une date de son écran (`heldDeck`, une route de sa structure). Le collectif n'a pas cette
-	 * route : le bureau ouvre la feuille de la distribution (`getSheetOpen()`).
+	 * d'une date de son écran (`heldDeck`, une route de sa structure), qui ne tient que les dates à venir : une date
+	 * passée (`$passed`) ouvre sa feuille. Le collectif n'a pas cette route : le bureau ouvre la feuille de la
+	 * distribution (`getSheetOpen()`).
 	 */
-	protected static function getHeldOpen(Producer $eProducer, Distribution $eDistribution, string $side): ?array {
+	protected static function getHeldOpen(Producer $eProducer, Distribution $eDistribution, string $side, bool $passed): ?array {
 
 		return match($side) {
-			Contract::PRODUCER => ['data-ajax' => self::urlHeldDeck($eProducer, $eDistribution), 'data-ajax-method' => 'get'],
+			Contract::PRODUCER => $passed ?
+				['href' => SheetUi::url($eDistribution, $eProducer)] :
+				['data-ajax' => self::urlHeldDeck($eProducer, $eDistribution), 'data-ajax-method' => 'get'],
 			Contract::AMAP => self::getSheetOpen($eProducer, $eDistribution)
 		};
 
@@ -2909,11 +3308,25 @@ class DistributionUi {
 	 * siennes parmi les distributions actives à venir de l'AMAP (`$cDistributionDesignable`,
 	 * `DistributionLib::getUpcomingByAmap()`), et rien ne lui est proposé tant que le bureau n'en a pas
 	 * posé. Avant ses dates, aucun contrat ne s'ouvre : il porte sur elles (décidé le 2026-11-20).
+	 *
+	 * Celui qui a déjà livré lit quand (`$eDistributionLast`), et rouvre la feuille de ce jour-là : après une saison,
+	 * l'AMAP a posé des dates.
 	 */
-	public static function getHeldNoDate(Producer $eProducer, \Collection $cDistributionDesignable): string {
+	public static function getHeldNoDate(Producer $eProducer, \Collection $cDistributionDesignable, Distribution $eDistributionLast): string {
 
 		if($cDistributionDesignable->empty()) {
-			return \main\DesignUi::getBlockEmpty(s("Aucune distribution à venir"), ($eProducer->acceptUpdate() and $eProducer->canUpdateDates()) ? s("Vous choisirez les vôtres quand l'AMAP en aura posé.") : '');
+
+			if($eDistributionLast->notEmpty()) {
+				$text = s("Votre dernière livraison a eu lieu le <link>{date}</link>.", [
+					'date' => lcfirst(self::getDayTitle($eDistributionLast['shopDate']['deliveryDate'], $eDistributionLast['withYear'])),
+					'link' => '<a href="'.SheetUi::url($eDistributionLast, $eProducer).'">'
+				]);
+			} else {
+				$text = ($eProducer->acceptUpdate() and $eProducer->canUpdateDates()) ? s("Vous choisirez les vôtres quand l'AMAP en aura posé.") : '';
+			}
+
+			return \main\DesignUi::getBlockEmpty(s("Aucune distribution à venir"), $text);
+
 		}
 
 		$count = $cDistributionDesignable->count();
@@ -2948,9 +3361,10 @@ class DistributionUi {
 	 * moment (`getRecordNext()`) : la date en tête, une information par branche.
 	 *
 	 * Un seul geste plein, celui que l'état de la date appelle (`getHeldDeckNext()`), et la feuille en
-	 * contour quand ce n'est pas elle : le producteur lit d'abord ce qui se fait d'abord. Quand des
-	 * ventes attendent son geste (`isHeldDeckSalesDue()`), ce plein passe sur la rangée Ventes, qui le
-	 * porte au bout de sa ligne teintée : la tête garde ses gestes en contour, la fiche un seul plein.
+	 * contour quand ce n'est pas elle : le producteur lit d'abord ce qui se fait d'abord. Le contenu à
+	 * annoncer et les ventes à créer (`isHeldDeckSalesDue()`) portent ce plein au bout de leur rangée
+	 * teintée, le contenu en contour quand les deux attendent : la tête garde ses gestes en contour, la
+	 * fiche un seul plein.
 	 *
 	 * `$eContract` borne la fiche à un contrat, celle de l'onglet Distributions de ce contrat
 	 * (`DistributionHolderLib::getHeldDeck()`) : les gestes de la fiche le gardent, pour que le panneau
@@ -2977,7 +3391,7 @@ class DistributionUi {
 			$record .= '<div class="util-record-actions">';
 
 				$record .= match($next) {
-					'content' => self::getContentHeadLink($eProducer, $eDistribution, $eContract, $due ? 'btn-outline-primary' : 'btn-primary'),
+					'content' => '',
 					'sales' => $due ? '' : self::getCreateSalesLink($eProducer, $eDistribution, $eContract, 'btn-primary'),
 					'sheet' => self::getSheetLink($eProducer, $eDistribution, s("Feuille de distribution"), 'btn-primary')
 				};
@@ -3069,8 +3483,8 @@ class DistributionUi {
 	/**
 	 * Les branches de la fiche, dans l'ordre où la date se prépare : le créneau, le contenu, la fenêtre
 	 * de commande, les ventes, ce qu'il y a à préparer et qui d'autre livre. Un geste qui n'est pas
-	 * celui de la tête se pose en contour : « Écrire le contenu » se reprend une fois le contenu écrit,
-	 * au bout de sa branche, et la création des ventes s'offre aussi sous un contenu encore à annoncer.
+	 * celui de la date se pose en contour : le contenu des paniers s'écrit et se reprend au bout de sa
+	 * branche, et la création des ventes s'offre aussi sous un contenu encore à annoncer.
 	 * Les gestes des ventes et des non servis passent sous la phrase de leur rangée. Seules des ventes
 	 * à créer (`isHeldDeckSalesDue()`) mettent leur geste en plein, sur la rangée qui attend le
 	 * producteur.
@@ -3088,14 +3502,20 @@ class DistributionUi {
 
 		if($eDistribution['contentState'] !== NULL) {
 
-			// « Écrire le contenu » n'a rien à ouvrir sur une date sans formule simple, et ne se répète pas
-			// quand il est déjà en tête.
-			$contentLink = (
-				$eDistribution['contentWritable'] === FALSE or
-				($next === 'content' and self::getContentMissingComposition($eDistribution)->empty())
-			) ? '' : self::getContentLink($eProducer, $eDistribution, $eContract, 'btn-sm btn-outline-primary');
+			$texts = self::getContentTexts($eDistribution);
 
-			$h .= \main\DesignUi::getRecordItem(s("Contenu"), self::getContentState($eDistribution), $contentLink);
+			$class = [];
+
+			if($next === 'content') {
+				$class[] = 'util-record-item-todo';
+			}
+
+			// Au bout de sa ligne, le geste prendrait au téléphone la moitié de la largeur des textes.
+			if($next === 'content' or $texts !== '') {
+				$class[] = 'util-record-item-action-below';
+			}
+
+			$h .= \main\DesignUi::getRecordItem(s("Contenu"), self::getContentState($eDistribution).$texts, self::getContentLinks($eProducer, $eDistribution, $eContract), implode(' ', $class));
 
 		}
 
@@ -3154,7 +3574,20 @@ class DistributionUi {
 			);
 		}
 
-		$h .= \main\DesignUi::getRecordItem(s("À préparer"), self::getHeldDeckPreparation($eDistribution));
+		if($eDistribution['cProductUntaxed']->notEmpty()) {
+
+			$alone = ($sales === '' and $eDistribution['lockedCustomers'] === 0);
+
+			$h .= \main\DesignUi::getRecordItem(
+				s("Sans taux de TVA"),
+				self::getHeldDeckUntaxed($eDistribution),
+				$alone ? '<div class="flex-buttons">'.$see.'</div>' : '',
+				$alone ? 'util-record-item-todo util-record-item-action-below' : 'util-record-item-todo'
+			);
+
+		}
+
+		$h .= \main\DesignUi::getRecordItem(s("À préparer"), self::getHeldDeckPreparation($eProducer, $eDistribution, $eContract));
 
 		// La branche dit « Avec vous » et non « Livrée par » : lui-même en est retiré, ce qu'il a besoin
 		// de savoir avant de charger, c'est qui d'autre sera au point de retrait.
@@ -3168,6 +3601,22 @@ class DistributionUi {
 
 	}
 
+	/** « À annoncer », ou ce qui l'est déjà : un enregistrement sur trois paniers doit se voir. */
+	private static function getContentWritten(Distribution $eDistribution): string {
+
+		if($eDistribution['contentWritten'] === 0) {
+			return s("À annoncer");
+		}
+
+		$values = ['total' => $eDistribution['cContractProductContent']->count()];
+
+		// « Annoncé » se dit d'un contenu que les adhérents lisent.
+		return ($eDistribution['contentReadFrom'] === NULL)
+			? p("{value} panier sur {total} annoncé", "{value} paniers sur {total} annoncés", $eDistribution['contentWritten'], $values)
+			: p("{value} panier sur {total} écrit", "{value} paniers sur {total} écrits", $eDistribution['contentWritten'], $values);
+
+	}
+
 	/**
 	 * L'état du contenu des paniers, et le jour où les adhérents le lisent tant qu'il est à venir,
 	 * puisque c'est lui qui borne ce que le producteur a encore le temps d'écrire. L'état et le jour
@@ -3176,7 +3625,7 @@ class DistributionUi {
 	protected static function getContentState(Distribution $eDistribution): string {
 
 		$h = match($eDistribution['contentState']) {
-			DistributionContent::TO_ANNOUNCE => s("À annoncer"),
+			DistributionContent::TO_ANNOUNCE => self::getContentWritten($eDistribution),
 			DistributionContent::WRITTEN => s("Écrit"),
 			DistributionContent::ANNOUNCED => s("Annoncé")
 		};
@@ -3188,15 +3637,15 @@ class DistributionUi {
 			]);
 		}
 
-		$cContractProductWithoutComposition = $eDistribution['cContractProductWithoutComposition'];
+		$cProductWithoutComposition = $eDistribution['cProductWithoutComposition'];
 
-		if($cContractProductWithoutComposition->notEmpty()) {
+		if($cProductWithoutComposition->notEmpty()) {
 
 			$day = \util\DateUi::textual($eDistribution['shopDate']['deliveryDate'], $eDistribution['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH);
 
-			$h .= '<div class="util-annotation">'.($cContractProductWithoutComposition->count() === 1
-				? s("{product} n'a pas de composition au {day}", ['product' => encode($cContractProductWithoutComposition->first()['product']['name']), 'day' => $day])
-				: s("{value} produits n'ont pas de composition au {day}", ['value' => $cContractProductWithoutComposition->count(), 'day' => $day])
+			$h .= '<div class="util-annotation">'.($cProductWithoutComposition->count() === 1
+				? s("{product} n'a pas de composition au {day}", ['product' => encode($cProductWithoutComposition->first()['name']), 'day' => $day])
+				: s("{value} produits n'ont pas de composition au {day}", ['value' => $cProductWithoutComposition->count(), 'day' => $day])
 			).'</div>';
 
 		}
@@ -3268,21 +3717,24 @@ class DistributionUi {
 	}
 
 	/**
-	 * Ce que le producteur prépare de chaque produit sur la date, tous adhérents réunis.
+	 * Ce que le producteur prépare de chaque produit sur la date, tous adhérents réunis, puis le nombre
+	 * de commandes passées sur la boutique, dont les produits se lisent chez elle. La fiche bornée à un
+	 * contrat ne les compte pas : elles ne sont passées sur aucun contrat.
 	 */
-	protected static function getHeldDeckPreparation(Distribution $eDistribution): string {
+	protected static function getHeldDeckPreparation(Producer $eProducer, Distribution $eDistribution, Contract $eContract): string {
 
-		if($eDistribution['cProduct']->empty()) {
+		$preparation = $eDistribution['cProduct']->makeArray(fn(\product\Product $eProduct) => self::getProductNumber($eProduct));
+
+		if($eContract->empty() and $eDistribution['orders'] > 0) {
+			$url = \shop\ShopUi::adminDateUrl($eProducer['producer'], $eDistribution['shopDate'], \shop\Date::PANEL_SALES);
+			$preparation[] = '<a href="'.$url.'">'.p("{value} commande de la boutique", "{value} commandes de la boutique", $eDistribution['orders']).'</a>';
+		}
+
+		if($preparation === []) {
 			return '<span class="util-empty">'.s("Aucun adhérent sur cette date").'</span>';
 		}
 
-		$h = '';
-
-		foreach($eDistribution['cProduct'] as $eProduct) {
-			$h .= '<div>'.self::getProductNumber($eProduct).'</div>';
-		}
-
-		return $h;
+		return implode('<br/>', $preparation);
 
 	}
 
@@ -3292,36 +3744,90 @@ class DistributionUi {
 	 * colonne « Quantité » du tableau des ventes, une quantité pouvant porter deux décimales.
 	 */
 	protected static function getProductNumber(\product\Product $eProduct): string {
-		return self::getProductName($eProduct).' <span class="color-muted">· '.\util\TextUi::number($eProduct['numberDistribution'], NULL).'</span>';
+		return self::getProductName($eProduct, '<span class="color-muted">· '.ContractProductUi::getQuantity($eProduct, $eProduct['numberDistribution']).'</span>');
 	}
 
 	/**
 	 * Le nom d'un produit, précédé de sa vignette quand il a une image : sans image, `getVignette()`
-	 * rend un disque gris qui n'en dit rien.
+	 * rend un disque gris qui n'en dit rien. `$after` arrive rendu et suit le nom, dans le texte de la vignette.
 	 */
-	protected static function getProductName(\product\Product $eProduct): string {
+	protected static function getProductName(\product\Product $eProduct, string $after = ''): string {
 
-		$h = ($eProduct['vignette'] === NULL) ? '' : \product\ProductUi::getVignette($eProduct, '1.5rem', public: TRUE).' ';
-		$h .= encode($eProduct['name']);
+		$text = encode($eProduct['name']).($after === '' ? '' : ' '.$after);
 
-		return $h;
+		if($eProduct['vignette'] === NULL) {
+			return $text;
+		}
+
+		return \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eProduct, '1.5rem', public: TRUE), '<span>'.$text.'</span>');
 
 	}
 
 	/**
-	 * Le geste de tête d'une date au contenu à annoncer : « Ajouter la composition » quand il ne
-	 * manque que la composition d'un seul produit, qui mène à l'écran du produit ; « Écrire le
-	 * contenu » sinon, dont le panneau donne à chaque produit sans composition son propre lien.
+	 * Les gestes du contenu, au bout de sa branche. Tant qu'il est à annoncer, « Ajouter la composition »
+	 * quand il ne manque que celle d'un seul produit, qui l'ouvre à la date de la distribution
+	 * (`DistributionContentUi::urlComposition()`), « Écrire le contenu » sinon, dont le panneau donne à
+	 * chaque produit sans composition son propre lien. Un texte écrit se reprend par « Modifier », et
+	 * une date où tout vient des compositions n'a rien à reprendre.
 	 */
-	protected static function getContentHeadLink(Producer $eProducer, Distribution $eDistribution, Contract $eContract, string $class): string {
+	protected static function getContentLinks(Producer $eProducer, Distribution $eDistribution, Contract $eContract): string {
 
-		$cContractProductMissing = self::getContentMissingComposition($eDistribution);
+		$h = '';
 
-		if($cContractProductMissing->empty()) {
-			return self::getContentLink($eProducer, $eDistribution, $eContract, $class);
+		if($eDistribution['contentState'] === DistributionContent::TO_ANNOUNCE) {
+
+			$class = 'btn btn-sm '.(self::isHeldDeckSalesDue($eDistribution) ? 'btn-outline-primary' : 'btn-primary');
+			$eProductMissing = self::getContentMissingComposition($eDistribution);
+
+			if($eProductMissing->empty()) {
+				return '<div class="flex-buttons"><a href="'.DistributionContentUi::url($eProducer, $eDistribution, $eContract).'" class="'.$class.'">'.\Asset::icon('basket').' '.s("Écrire le contenu").'</a></div>';
+			}
+
+			$h .= '<a href="'.DistributionContentUi::urlComposition($eProducer, $eDistribution, $eProductMissing, $eContract).'" class="'.$class.'">'.\Asset::icon('plus-circle').' '.s("Ajouter la composition").'</a>';
+
 		}
 
-		return '<a href="'.\product\ProductUi::url($cContractProductMissing->first()['product']).'" class="btn '.$class.'">'.\Asset::icon('plus-circle').' '.s("Ajouter la composition").'</a>';
+		if($eDistribution['contentWritable']) {
+			$h .= '<a href="'.DistributionContentUi::url($eProducer, $eDistribution, $eContract).'" class="btn btn-sm btn-outline-primary">'.s("Modifier").'</a>';
+		}
+
+		return ($h === '') ? '' : '<div class="flex-buttons">'.$h.'</div>';
+
+	}
+
+	/**
+	 * Le texte de chaque formule que les adhérents lisent ou liront pour cette date, sous l'état du
+	 * contenu. Une formule composée n'en a un que tant que sa composition manque, son contenu étant
+	 * sinon cette composition (`DistributionContentUi::getComposition()`). La formule se nomme quand la
+	 * date en porte plusieurs, avec son contrat quand plusieurs contrats la servent, comme sur la
+	 * feuille (`SheetUi::getContentLine()`).
+	 */
+	protected static function getContentTexts(Distribution $eDistribution): string {
+
+		$h = '';
+
+		foreach($eDistribution['cContractProductContent'] as $contractProductId => $eContractProduct) {
+
+			if(
+				$eDistribution['cDistributionContent']->offsetExists($contractProductId) === FALSE or
+				($eContractProduct['contentWritable'] === FALSE and $eDistribution['cProductWithoutComposition']->offsetExists($eContractProduct['product']['id']) === FALSE)
+			) {
+				continue;
+			}
+
+			$h .= '<div class="util-annotation util-annotation-below">';
+
+				if($eDistribution['cContractProductContent']->count() > 1) {
+					$h .= '<b>'.encode($eContractProduct['product']['name']).($eDistribution['contentContracts'] > 1 ? ' · '.encode($eContractProduct['contract']['name']) : '').'</b> ';
+				}
+
+				$h .= \util\TextUi::multiline($eDistribution['cDistributionContent'][$contractProductId]['content']);
+
+			$h .= '</div>';
+
+		}
+
+		return $h;
 
 	}
 
@@ -3329,18 +3835,13 @@ class DistributionUi {
 	 * Le seul produit de la date qui attend sa composition, quand tout le reste du contenu est écrit,
 	 * vide sinon.
 	 */
-	protected static function getContentMissingComposition(Distribution $eDistribution): \Collection {
+	protected static function getContentMissingComposition(Distribution $eDistribution): \product\Product {
 
 		return (
 			$eDistribution['contentUnwritten'] === 0 and
-			$eDistribution['cContractProductWithoutComposition']->count() === 1
-		) ? $eDistribution['cContractProductWithoutComposition'] : new \Collection();
+			$eDistribution['cProductWithoutComposition']->count() === 1
+		) ? $eDistribution['cProductWithoutComposition']->first() : new \product\Product();
 
-	}
-
-	/** « Écrire le contenu » ouvre le panneau du contenu des paniers (`DistributionContentUi`). */
-	protected static function getContentLink(Producer $eProducer, Distribution $eDistribution, Contract $eContract, string $class): string {
-		return '<a href="'.DistributionContentUi::url($eProducer, $eDistribution, $eContract).'" class="btn '.$class.'">'.\Asset::icon('basket').' '.s("Écrire le contenu").'</a>';
 	}
 
 	/**
@@ -3398,11 +3899,17 @@ class DistributionUi {
 
 	/**
 	 * Les disques d'une date qu'il livre, à côté de sa fiche : « Reporter ma livraison » et « Annuler ma livraison »
-	 * (G9-21). Le panneau tient les gardes de l'écriture, comme la porte « Créer les ventes ».
+	 * (G9-21). Le panneau tient les gardes de l'écriture, comme la porte « Créer les ventes ». Le report
+	 * ne s'offre pas sur une date de commandes, qui n'en a jamais (`DistributionHolderLib::fillOrdered()`).
 	 */
 	protected static function getHeldDeckDiscs(Producer $eProducer, Distribution $eDistribution): string {
 
-		$h = \main\DesignUi::getDiscLink(s("Reporter ma livraison"), 'arrow-left-right', ['href' => DistributionHolderUi::urlPostpone($eProducer, $eDistribution)]);
+		$h = '';
+
+		if($eDistribution['ordered'] === FALSE) {
+			$h .= \main\DesignUi::getDiscLink(s("Reporter ma livraison"), 'arrow-left-right', ['href' => DistributionHolderUi::urlPostpone($eProducer, $eDistribution)]);
+		}
+
 		$h .= \main\DesignUi::getDiscLink(s("Annuler ma livraison"), 'calendar-x', ['href' => DistributionHolderUi::urlCancel($eProducer, $eDistribution)]);
 
 		return '<div class="util-record-actions util-discs">'.$h.'</div>';
@@ -3414,46 +3921,46 @@ class DistributionUi {
 	}
 
 	/**
-	 * Ce que la création des ventes a laissé de côté, faute de taux de TVA sur un produit
-	 * (`SaleLib::createByDistribution()`), à la place du succès : tout n'est pas fait. Le geste qui le
-	 * lève s'accorde au nombre de produits, pas de souscriptions.
+	 * Le refus de la création des ventes quand tous les produits à servir sont sans taux de TVA, au
+	 * retour du geste comme dans le panneau : chaque produit mène à sa fiche, où son taux se choisit.
 	 *
-	 * @param array<int, int> $skipped le nombre de souscriptions sautées, par identifiant de produit
+	 * @param \Collection $cProduct les produits sans taux (`SaleLib::extractUntaxed()`)
 	 */
-	public function getSalesSkipped(Distribution $eDistribution, array $skipped): string {
+	public static function getSalesVatRefusal(\Collection $cProduct): string {
 
-		if($skipped === []) {
-			return '';
-		}
+		$products = array_values($cProduct->makeArray(fn(\product\Product $eProduct) => self::getProductLink($eProduct)));
+		$last = array_pop($products);
 
-		$subscriptions = array_sum($skipped);
+		return p(
+			"Aucune vente n'est créée, car le produit {products} n'a pas de taux de TVA. Paramétrez sa TVA, puis créez de nouveau les ventes.",
+			"Aucune vente n'est créée, car les produits {products} n'ont pas de taux de TVA. Paramétrez leur TVA, puis créez de nouveau les ventes.",
+			$cProduct->count(),
+			['products' => ($products === []) ? $last : s("{list} et {last}", ['list' => implode(', ', $products), 'last' => $last])]
+		);
 
-		$h = '<div id="'.self::getSalesSkippedId($eDistribution).'" class="util-block-warning">';
-			$h .= p("Les ventes de cette distribution sont créées, sauf pour {value} souscription dont un produit n'a pas de taux de TVA.", "Les ventes de cette distribution sont créées, sauf pour {value} souscriptions dont un produit n'a pas de taux de TVA.", $subscriptions);
-			$h .= ' '.p("Paramétrez sa TVA, puis créez de nouveau les ventes.", "Paramétrez leur TVA, puis créez de nouveau les ventes.", count($skipped));
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	public static function getSalesSkippedId(Distribution $eDistribution): string {
-		return 'amap-distribution-skipped-'.$eDistribution['id'];
 	}
 
 	/**
-	 * Le refus de la création des ventes quand toutes les souscriptions à servir portent un produit sans
-	 * taux de TVA : rien n'est créé, donc la phrase de `getSalesSkipped()` ne vaut pas.
-	 *
-	 * @param array<int, int> $skipped le nombre de souscriptions sautées, par identifiant de produit
+	 * Les produits sans taux de TVA de la fiche, avec ceux qu'ils empêchent de servir : la rangée tient
+	 * tant que le taux manque, que les ventes soient à créer par le producteur ou d'elles-mêmes.
 	 */
-	public static function getSalesVatRefusal(array $skipped): string {
+	protected static function getHeldDeckUntaxed(Distribution $eDistribution): string {
 
-		$h = p("Aucune vente n'a été créée, car la souscription de cette distribution porte un produit qui n'a pas de taux de TVA.", "Aucune vente n'a été créée, car les {value} souscriptions de cette distribution portent un produit qui n'a pas de taux de TVA.", array_sum($skipped));
-		$h .= ' '.p("Paramétrez sa TVA, puis créez de nouveau les ventes.", "Paramétrez leur TVA, puis créez de nouveau les ventes.", count($skipped));
+		$h = '';
+
+		foreach($eDistribution['cProductUntaxed'] as $eProduct) {
+			$h .= '<div>';
+				$h .= self::getProductLink($eProduct);
+				$h .= '<div class="util-annotation">'.p("{value} adhérent non servi", "{value} adhérents non servis", $eProduct['cCustomer']->count()).'</div>';
+			$h .= '</div>';
+		}
 
 		return $h;
 
+	}
+
+	protected static function getProductLink(\product\Product $eProduct): string {
+		return '<a href="'.\product\ProductUi::url($eProduct).'">'.encode($eProduct['name']).'</a>';
 	}
 
 	/** L'adresse qui ouvre une date dans la fiche, depuis le calendrier de l'écran de l'AMAP. */
@@ -3493,14 +4000,16 @@ class DistributionUi {
 	 * (`isHeldDeckSalesLater()`) ne laisse rien à faire au producteur, et reste grise. Un adhérent
 	 * qu'une vente close empêche de servir est à faire, comme la rangée « Non servi » de la fiche,
 	 * même quand toutes les autres ventes sont créées, et passe avant la commande ouverte : attendre
-	 * la fin des commandes ne le servira pas. La fiche et la carte disent encore les commandes
+	 * la fin des commandes ne le servira pas. Un produit sans taux de TVA de même. La fiche et la carte disent encore les commandes
 	 * ouvertes (`isHeldDeckOrderShown()`).
 	 */
 	protected static function getHeldDeckState(Distribution $eDistribution): ?string {
 
-		if($eDistribution['salesCount'] > 0 and $eDistribution['pendingCustomers'] === 0 and $eDistribution['lockedCustomers'] === 0) {
+		$unserved = ($eDistribution['lockedCustomers'] > 0 or $eDistribution['cCustomerUntaxed']->notEmpty());
+
+		if($eDistribution['salesCount'] > 0 and $eDistribution['pendingCustomers'] === 0 and $unserved === FALSE) {
 			return 'success';
-		} else if($eDistribution['lockedCustomers'] > 0) {
+		} else if($unserved) {
 			return 'todo';
 		} else if($eDistribution->isOrderOpen()) {
 			return 'order';
@@ -3541,6 +4050,10 @@ class DistributionUi {
 
 		if($eDistribution['lockedCustomers'] > 0) {
 			$members[] = p("{value} adhérent non servi", "{value} adhérents non servis", $eDistribution['lockedCustomers']);
+		}
+
+		if($eDistribution['cCustomerUntaxed']->notEmpty()) {
+			$members[] = p("{value} adhérent non servi faute de taux de TVA", "{value} adhérents non servis faute de taux de TVA", $eDistribution['cCustomerUntaxed']->count());
 		}
 
 		if($members === []) {
@@ -3607,7 +4120,7 @@ class DistributionUi {
 		if(self::isHeldDeckSalesLater($eDistribution)) {
 
 			$sentence = p("{value} vente pour {amount}", "{value} ventes pour {amount}", $eDistribution['pendingCustomers'], ['amount' => $amount]);
-			$annotations[] = p("Créée automatiquement", "Créées automatiquement", $eDistribution['pendingCustomers']);
+			$annotations[] = p("Sera créée automatiquement", "Seront créées automatiquement", $eDistribution['pendingCustomers']);
 
 		} else {
 
@@ -3651,7 +4164,7 @@ class DistributionUi {
 		$adherents = self::getHeldDeckAdherents($eDistribution);
 
 		if(self::isHeldDeckSalesLater($eDistribution)) {
-			$adherents .= '<p class="util-helper">'.p("Créée automatiquement", "Créées automatiquement", $eDistribution['pendingCustomers']).'</p>';
+			$adherents .= '<p class="util-helper">'.p("Sera créée automatiquement", "Seront créées automatiquement", $eDistribution['pendingCustomers']).'</p>';
 		}
 
 		return new \Panel(
@@ -3679,8 +4192,7 @@ class DistributionUi {
 	 * panier n'est pas servi à cette date.
 	 *
 	 * La ligne « Total » ferme le tableau sur les chiffres de la page (`engagedNumber`,
-	 * `engagedAmount`), qui laissent dehors les absents, sans quantité ni montant à la date. Le montant
-	 * n'est pas la somme des rangs affichés, pour la raison écrite sur `getCreateSalesTable()`.
+	 * `engagedAmount`), qui laissent dehors les absents, sans quantité ni montant à la date.
 	 */
 	protected static function getHeldDeckAdherents(Distribution $eDistribution): string {
 
@@ -3720,7 +4232,7 @@ class DistributionUi {
 
 					$h .= '<div class="util-table-row">';
 						$h .= '<div>'.encode($eCustomer->getName()).($eCustomer['postponed'] ? ' <span class="color-muted">'.s("report reçu").'</span>' : '').self::getAdherentPoint($eDistribution, $eCustomer).'</div>';
-						$h .= '<div class="text-end">'.\util\TextUi::number($eCustomer['numberDistribution'], NULL).'</div>';
+						$h .= '<div class="text-end">'.ContractProductUi::getQuantity($eProduct, $eCustomer['numberDistribution']).'</div>';
 						$h .= '<div class="text-end">'.\util\TextUi::money($eCustomer['amount'], precision: 2, dynamic: 2).'</div>';
 						$h .= self::getAdherentSaleCell($eCustomer);
 					$h .= '</div>';
@@ -3742,7 +4254,7 @@ class DistributionUi {
 
 			// Une date où tous sont absents n'a rien à totaliser.
 			if($eDistribution['engagedCustomers'] > 0) {
-				$h .= self::getSalesTotal($eDistribution['engagedNumber'], $eDistribution['engagedAmount']);
+				$h .= self::getSalesTotal($eDistribution['cProduct'], $eDistribution['engagedNumber'], $eDistribution['engagedAmount']);
 			}
 
 		$h .= '</div>';
@@ -3753,13 +4265,16 @@ class DistributionUi {
 
 	/**
 	 * La ligne « Total » des deux tableaux de ventes, celui du panneau des ventes et celui du panneau
-	 * de création, qui ont les mêmes colonnes.
+	 * de création, qui ont les mêmes colonnes. Un produit que personne ne reçoit n'a pas de quantité à
+	 * totaliser, donc pas d'unité à comparer.
 	 */
-	protected static function getSalesTotal(float $number, float $amount): string {
+	protected static function getSalesTotal(\Collection $cProduct, float $number, float $amount): string {
+
+		$cProductServed = $cProduct->find(fn(\product\Product $eProduct) => $eProduct['numberDistribution'] > 0);
 
 		$h = '<div class="util-table-row">';
 			$h .= '<div><b>'.s("Total").'</b></div>';
-			$h .= '<div class="text-end"><b>'.\util\TextUi::number($number, NULL).'</b></div>';
+			$h .= '<div class="text-end"><b>'.ContractProductUi::getTotalQuantity($cProductServed, $number).'</b></div>';
 			$h .= '<div class="text-end"><b>'.\util\TextUi::money($amount).'</b></div>';
 			$h .= '<div></div>';
 		$h .= '</div>';
@@ -3825,7 +4340,7 @@ class DistributionUi {
 
 		$designatesSale = match($eCustomer['state']) {
 			SaleLib::SERVED => $eCustomer['eSale']->notEmpty(),
-			SaleLib::LOCKED, SaleLib::UNSERVED => FALSE,
+			SaleLib::LOCKED, SaleLib::UNSERVED, SaleLib::UNTAXED => FALSE,
 			SaleLib::PENDING => TRUE
 		};
 
@@ -3858,6 +4373,7 @@ class DistributionUi {
 			SaleLib::SERVED => $eCustomer['eSale']->notEmpty() ? \selling\SaleUi::link($eCustomer['eSale']) : '<span class="color-muted">'.s("servi").'</span>',
 			SaleLib::LOCKED => '<span class="color-muted">'.s("non servi, {value}", self::getSaleRefusal($eCustomer)).'</span>',
 			SaleLib::UNSERVED => '<span class="color-muted">'.s("non servi").'</span>',
+			SaleLib::UNTAXED => '<span class="color-muted">'.s("non servi, sans taux de TVA").'</span>',
 			// Un rang à servir porte le lien vers la vente que le geste compléterait, quand il en a une :
 			// `createByDistribution()` reprend la vente existante dès qu'elle accepte une ligne de plus, et
 			// c'est donc la même vente qui portera l'engagement après le geste. Une cellule vide devant une
@@ -3998,17 +4514,17 @@ class DistributionUi {
 				id: self::getCreateSalesPanelId(),
 				title: s("Créer les ventes du {value}", $day),
 				subTitle: \structure\StructureUi::getPanelHeader($eProducer['amap']),
-				body: '<div class="util-block-info"><p>'.s("Aucune vente n'est à créer sur cette distribution.").'</p></div>'
+				body: '<div class="util-block-info"><p>'.($eDistribution['cProductUntaxed']->empty() ? s("Aucune vente n'est à créer sur cette distribution.") : self::getSalesVatRefusal($eDistribution['cProductUntaxed'])).'</p></div>'
 			);
 
 		}
 
 		$intro = p(
-			"Vous servez <b>{value} adhérent</b> sur les {engaged} engagés le {day}.",
-			"Vous servez <b>{value} adhérents</b> sur les {engaged} engagés le {day}.",
-			$eDistribution['pendingCustomers'],
+			"<b>{value} adhérent</b> sur {engaged} n'a pas encore de vente pour ce qu'il retire le {day}.",
+			"<b>{value} adhérents</b> sur {engaged} n'ont pas encore de vente pour ce qu'ils retirent le {day}.",
+			$eDistribution['waitingCustomers'],
 			[
-				'engaged' => $eDistribution['engagedCustomers'],
+				'engaged' => p("{value} engagé", "{value} engagés", $eDistribution['engagedCustomers']),
 				'day' => $day
 			]
 		);
@@ -4061,6 +4577,10 @@ class DistributionUi {
 		];
 
 		$rest = [s("Les adhérents ne sont pas prévenus, aucun e-mail ne part.")];
+
+		if($eDistribution['pendingWallet']) {
+			$rest[] = s("Les cagnottes sont débitées quand les ventes passent en « Livré ».");
+		}
 
 		if($eDistribution['lockedCustomers'] > 0) {
 			$rest[] = self::getCreateSalesUntouched($eDistribution);
@@ -4133,8 +4653,8 @@ class DistributionUi {
 	 * Les rangs du panneau des ventes qu'il reste à servir, avec la même colonne `Vente` et la même
 	 * grille : celui dont la vente existe déjà la nomme, le geste la complétant au lieu d'en ouvrir une.
 	 *
-	 * Le total du montant est le chiffre que la bande annonce et non la somme des rangs affichés, chacun
-	 * arrondi pour lui-même : la raison est écrite sur `SaleLib::fillSales()`.
+	 * Le total du montant est le chiffre que la bande annonce, la somme des rangs, arrondis comme les
+	 * lignes de vente (`SaleLib::fillSales()`).
 	 */
 	protected static function getCreateSalesTable(Distribution $eDistribution): string {
 
@@ -4155,7 +4675,7 @@ class DistributionUi {
 
 					$h .= '<div class="util-table-row">';
 						$h .= '<div>'.encode($eCustomer->getName()).'</div>';
-						$h .= '<div class="text-end">'.\util\TextUi::number($eCustomer['numberDistribution'], NULL).'</div>';
+						$h .= '<div class="text-end">'.ContractProductUi::getQuantity($eProduct, $eCustomer['numberDistribution']).'</div>';
 						$h .= '<div class="text-end">'.\util\TextUi::money($eCustomer['amount'], precision: 2, dynamic: 2).'</div>';
 						// Tous les rangs de ce panneau sont à créer, donc la mention « à créer » du panneau des
 						// ventes n'y distinguerait rien : seule la vente que le geste complétera se nomme.
@@ -4166,7 +4686,24 @@ class DistributionUi {
 
 			}
 
-			$h .= self::getSalesTotal($eDistribution['pendingNumber'], $eDistribution['pendingAmount']);
+			foreach($eDistribution['cProductUntaxed'] as $eProduct) {
+
+				$h .= '<div class="util-table-title">'.self::getProductLink($eProduct).'</div>';
+
+				foreach($eProduct['cCustomer'] as $eCustomer) {
+
+					$h .= '<div class="util-table-row color-muted">';
+						$h .= '<div>'.encode($eCustomer->getName()).'</div>';
+						$h .= '<div></div>';
+						$h .= '<div></div>';
+						$h .= self::getAdherentSaleCell($eCustomer);
+					$h .= '</div>';
+
+				}
+
+			}
+
+			$h .= self::getSalesTotal($eDistribution['cProductPending'], $eDistribution['pendingNumber'], $eDistribution['pendingAmount']);
 
 		$h .= '</div>';
 
@@ -4191,7 +4728,7 @@ class DistributionUi {
 				$h .= ' post-contract="'.$eContract['id'].'"';
 			}
 			$h .= ' data-waiter class="btn '.$class.'">';
-			$h .= \Asset::icon('cart3').' '.p("Créer la vente", "Créer les {value} ventes", $eDistribution['pendingCustomers']);
+			$h .= \Asset::icon('cart3').' '.s("Créer les ventes");
 		$h .= '</a>';
 
 		return $h;
@@ -4208,6 +4745,7 @@ class DistributionUi {
 	 *
 	 * Une case que l'enregistrement ne changerait pas se grise (`isLocked`), comme une date verrouillée
 	 * du calendrier de ce panneau, et dit sous le nom du producteur ce qui la retient (`getHolderLock()`).
+	 * Les autres se disent dans un champ caché (`producersOpen`), comme les dates de ce calendrier.
 	 *
 	 * Sans producteur actif, il n'y a rien à cocher : le panneau mène à la liste où l'on invite.
 	 */
@@ -4217,7 +4755,7 @@ class DistributionUi {
 
 			$h = \main\DesignUi::getBlockEmpty(
 				s("Aucun producteur dans l'AMAP"),
-				s("Invitez d'abord un producteur depuis la liste des producteurs, puis choisissez-le pour cette date."),
+				s("Invitez d'abord un producteur, puis choisissez-le pour cette date."),
 				'<a href="'.\structure\StructureUi::urlAmapProducers($eDistribution['amap']).'" class="btn btn-primary">'.s("Voir les producteurs").'</a>'
 			);
 
@@ -4243,6 +4781,10 @@ class DistributionUi {
 
 					if($eProducer['isHeld']) {
 						$held[] = $eProducer['id'];
+					}
+
+					if($eProducer['isLocked'] === FALSE) {
+						$h .= $form->hidden('producersOpen[]', $eProducer);
 					}
 
 				}
@@ -4297,13 +4839,16 @@ class DistributionUi {
 
 	/**
 	 * Une date tenue que le retrait garderait (`DistributionHolderLib::getSubscribedSql()`) : un panier
-	 * à préparer (`basket`), puis une livraison reportée vers elle (`hosting`), puis une absence
-	 * (`absence`). Sans aucun des trois, la date ne garde que des paniers qui n'y sont plus servis.
+	 * à préparer (`basket`), puis une commande de la boutique (`ordered`), puis une livraison reportée
+	 * vers elle (`hosting`), puis une absence (`absence`). Sans rien de tout cela, la date ne garde que
+	 * des paniers qui n'y sont plus servis.
 	 */
 	protected static function getHolderLockServed(DistributionHolder $eDistributionHolder): string {
 
 		if($eDistributionHolder['basket']) {
 			return s("Des adhérents y ont un panier");
+		} else if($eDistributionHolder['ordered']) {
+			return s("Des clients y ont passé une commande");
 		} else if($eDistributionHolder['hosting']) {
 			return s("Accueille une livraison reportée");
 		} else if($eDistributionHolder['absence']) {
@@ -4395,11 +4940,15 @@ class DistributionUi {
 	 * Chaque case dit si elle est une date du rythme (`data-rhythm`) : le script en déduit les gestes du
 	 * bureau, une date du rythme décochée ou une date en plus, que le calendrier redemandé garde.
 	 *
-	 * Une date dont le producteur a annulé ou reporté la livraison reste cochée et ne se décoche pas :
-	 * ses paniers sont déjà déduits ou servis ailleurs. Une date où un adhérent a un panier non plus :
-	 * il lui est dû. La synchronisation les garde (`DistributionHolderLib::synchronizeByProducer()`),
-	 * et l'icône de la case dit la cause (`shop\DateUi::getDateIcon()`) : une livraison annulée comme
-	 * une date annulée de la boutique, un report et un panier comme une date qui ne se change pas.
+	 * Une date dont le producteur a annulé ou reporté la livraison est barrée, comme sur son calendrier,
+	 * et ne se compte pas : ses paniers sont déjà déduits ou servis ailleurs. Une date où un adhérent a
+	 * un panier, ou un client une commande, ne se décoche pas : ils leur sont dus, ce que la case dit
+	 * par son cadenas et la phrase sous le compte. La synchronisation garde les unes et les autres
+	 * (`DistributionHolderLib::synchronizeByProducer()`).
+	 *
+	 * Une date qui se décoche le dit aussi dans un champ caché (`distributionsOpen`) : décochée, elle
+	 * n'est pas postée, pas plus qu'une case figée, et l'enregistrement les distingue par lui quand un
+	 * panier ou une commande arrive entre-temps.
 	 *
 	 * Sans `postEmpty` : tout décocher ne poste rien, `POST('distributions', 'array')` rend un tableau
 	 * vide, et la synchronisation le lit comme « ce producteur ne tient plus rien dans la période ». Le
@@ -4439,6 +4988,31 @@ class DistributionUi {
 			'mt-2'
 		);
 
+		$weekdays = [];
+		$weekdaysOpen = [];
+
+		foreach($calendar['months'] as $distributions) {
+
+			foreach($distributions as ['weekdayRhythm' => $weekday, 'isLocked' => $isLocked]) {
+
+				$weekdays[$weekday] = $weekday;
+
+				if($isLocked === FALSE) {
+					$weekdaysOpen[$weekday] = $weekday;
+				}
+
+			}
+
+		}
+
+		if(count($weekdays) > 1) {
+			$h .= self::getCheckWeekdays($weekdaysOpen);
+		}
+
+		if($calendar['locked'] > 0) {
+			$h .= '<p class="util-helper">'.s("Vous ne pouvez plus retirer une date où un adhérent ou un client est engagé.").'</p>';
+		}
+
 		$h .= '<div class="util-dates">';
 
 			foreach($calendar['months'] as $month => $distributions) {
@@ -4447,20 +5021,27 @@ class DistributionUi {
 					$h .= '<div class="util-label mb-1">'.\util\DateUi::textual($month.'-01', \util\DateUi::MONTH_YEAR).'</div>';
 					$h .= '<div class="util-dates-grid">';
 
-						foreach($distributions as $distribution => ['weekday' => $weekday, 'day' => $day, 'isRhythm' => $isRhythm, 'isLocked' => $isLocked, 'lock' => $lock, 'isChecked' => $isChecked]) {
+						foreach($distributions as $distribution => ['weekday' => $weekday, 'weekdayRhythm' => $weekdayRhythm, 'day' => $day, 'isRhythm' => $isRhythm, 'isLocked' => $isLocked, 'isSkipped' => $isSkipped, 'isChecked' => $isChecked]) {
 
-							$icon = \shop\DateUi::getDateIcon(match($lock) {
-								DistributionHolder::CANCELED => \shop\DateUi::DATE_CANCELED,
-								DistributionHolder::POSTPONED, DistributionHolder::ACTIVE => \shop\DateUi::DATE_LOCKED,
-								NULL => NULL
-							});
+							// Barré comme sur son calendrier (`getHeldCalendarDay()`), et sans case : il ne livre plus ce
+							// jour, et le compte des cases cochées ne le prend pas.
+							if($isSkipped) {
+								$h .= '<span class="util-date util-date-skipped">'.\main\DesignUi::getDateLabel($weekday, $day).'</span>';
+								continue;
+							}
 
-							$label = \main\DesignUi::getDateLabel($weekday, $day, $icon);
+							$label = \main\DesignUi::getDateLabel($weekday, $day, \shop\DateUi::getDateIcon($isLocked ? \shop\DateUi::DATE_LOCKED : NULL));
+
+							if($isLocked === FALSE) {
+								$h .= $form->hidden('distributionsOpen[]', $distribution);
+							}
 
 							$h .= $form->checkbox('distributions[]', $distribution, [
 								'checked' => $isChecked,
 								'disabled' => $isLocked ? TRUE : NULL,
 								'data-rhythm' => $isRhythm ? '1' : NULL,
+								'data-date' => $month.'-'.sprintf('%02d', $day),
+								'data-weekday' => $weekdayRhythm,
 								'callbackFieldAttributes' => [
 									'class' => 'util-date'
 								],

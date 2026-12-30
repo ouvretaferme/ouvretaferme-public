@@ -6,7 +6,8 @@ namespace structure;
  * (`AffiliationLib::getMembersByAffiliate()`), et, dans l'autre sens, les couples (ferme, groupe)
  * qui valent encore pour un lot de fermes (`getValidByStructureProducers()`). Les deux empruntent
  * `applyStillValid()` : un rattachement dont l'auteur a quitté le groupe ou la ferme ne compte plus,
- * et ce fichier le prouve sur la table, dans les deux lectures.
+ * et ce fichier le prouve sur la table, dans les deux lectures. S'y prouve aussi ce qu'un second associé garde du
+ * rattachement du premier.
  *
  * Décor : le groupe partageant G4 et ses fermes (F6 et F7 rattachées par le lecteur principal, F11,
  * la ferme du second associé, rattachée par lui, F10, la ferme fermée). Isolation : une transaction
@@ -22,6 +23,62 @@ class AffiliationMemberTest extends CommunityFixtureTest {
 
 	public function tearDown(): void {
 		Affiliation::model()->rollBack();
+	}
+
+	/**
+	 * Un partage refusé nomme le collectif par son type : un réseau ne lit jamais « groupe ».
+	 */
+	public function testRefusalNamesTheCollective(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructureNetwork = $this->getGroup();
+		$eStructureEducation = $this->getStructure(FixtureLib::G2);
+		$eStructureFarm = $this->getStructure(self::STRUCTURE_SHARED);
+
+		$this->assertTrue($eStructureNetwork->isNetwork(), 'G4 est un réseau');
+		$this->assertFalse($eStructureEducation->isNetwork(), 'G2 est une formation');
+
+		$this->assertEquals(
+			['Affiliation::structureProducer.duplicate' => 'Vous partagez déjà cette ferme avec ce réseau.'],
+			$this->getRefusals($this->getUser(), $eStructureFarm, $eStructureNetwork),
+			'la ferme déjà partagée'
+		);
+
+		$this->assertEquals(
+			['Affiliation::structureCommunity.notMember' => 'Vous n\'êtes pas membre du groupe.'],
+			$this->getRefusals($this->getUser(), $eStructureFarm, $eStructureEducation),
+			'la formation dont la personne n\'est pas membre'
+		);
+
+		$this->leave($this->getUserOther(), $eStructureNetwork);
+
+		$this->assertEquals(
+			['Affiliation::structureCommunity.notMember' => 'Vous n\'êtes pas membre du réseau.'],
+			$this->getRefusals($this->getUserOther(), $this->getStructure($this->structureOtherAssociate), $eStructureNetwork),
+			'le réseau que la personne vient de quitter'
+		);
+
+	}
+
+	/**
+	 * @return string[] Le message que lit la personne, par nom de refus
+	 */
+	private function getRefusals(\user\User $eUser, Structure $eStructureProducer, Structure $eStructureCommunity): array {
+
+		$fw = new \FailWatch();
+
+		AffiliationLib::create(new Affiliation([
+			'user' => $eUser,
+			'structureProducer' => $eStructureProducer,
+			'structureCommunity' => $eStructureCommunity,
+			'contributesQuotation' => FALSE
+		]));
+
+		return array_column($fw->format(), 1, 0);
+
 	}
 
 	private function getGroup(): Structure {
@@ -185,6 +242,44 @@ class AffiliationMemberTest extends CommunityFixtureTest {
 	}
 
 	/**
+	 * Les réseaux que le réglage du profil nomme comme lecteurs d'une ferme (`countNetworks()`) : ni une formation, ni un
+	 * réseau que l'auteur du rattachement a quitté.
+	 */
+	public function testCountNetworks(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructureProducer = $this->getStructure($this->structureOtherAssociate);
+		$eStructureCommunity = $this->getStructure($this->communitySharing);
+
+		$this->assertEquals(1, AffiliationLib::countNetworks($eStructureProducer), 'la ferme n\'est rattachée qu\'à un réseau');
+		$this->assertEquals(0, AffiliationLib::countNetworks(new Structure(['id' => 0])), 'une ferme sans rattachement');
+
+		// Écriture directe d'une colonne du décor : `StructureLib::update()` refuse de changer le type d'un groupe.
+		$setType = fn(string $communityType) => Structure::model()
+			->whereId($eStructureCommunity['id'])
+			->update(['communityType' => $communityType]);
+
+		$setType(Structure::EDUCATION);
+		$this->assertEquals(0, AffiliationLib::countNetworks($eStructureProducer), 'une formation n\'est pas un réseau');
+
+		$setType(Structure::NETWORK);
+		$this->assertEquals(1, AffiliationLib::countNetworks($eStructureProducer), 'le témoin : redevenue réseau, elle compte');
+
+		$this->leave($this->getUserOther(), $eStructureCommunity);
+		$this->assertEquals(0, AffiliationLib::countNetworks($eStructureProducer), 'l\'auteur parti du réseau, son rattachement ne compte plus');
+
+		$names = fn(string $visibility, int $networks) => str_contains(StructureUi::getProfileAudience(new Structure(['profileVisibility' => $visibility]), $networks), 'quipe');
+
+		$this->assertTrue($names(Structure::NONE, 1), 'un profil fermé, dans un réseau : le réglage dit que son équipe en lit une part');
+		$this->assertFalse($names(Structure::NONE, 0), 'hors d\'un réseau, il ne le dit pas');
+		$this->assertFalse($names(Structure::PUBLIC, 1), 'ni pour un profil ouvert à tous');
+
+	}
+
+	/**
 	 * La liste qu'un administrateur lit dans le paramétrage de sa structure (`getCommunitiesAttached()`)
 	 * ne passe pas par `applyStillValid()` : un groupe par couple, quel que soit le nombre de membres
 	 * qui ont rattaché, et plus rien une fois le couple défait.
@@ -237,7 +332,6 @@ class AffiliationMemberTest extends CommunityFixtureTest {
 			'une seule carte porte les deux membres qui ont rattaché'
 		);
 		$this->assertTrue($eStructureListed['contributes'], 'la contribution aux relevés est lue');
-		$this->assertTrue($eStructureListed['community']->notEmpty(), 'la communauté du groupe est chargée, pour sa visibilité');
 
 		AffiliationLib::deleteByStructures($eStructureProducer, $eStructureCommunity);
 
@@ -245,6 +339,56 @@ class AffiliationMemberTest extends CommunityFixtureTest {
 			AffiliationLib::getCommunitiesAttached($eStructureProducer)->offsetExists($eStructureCommunity['id']),
 			'le couple défait, le groupe n\'est plus listé'
 		);
+
+	}
+
+	/**
+	 * La contribution aux relevés de prix est celle du couple (ferme, groupe) : un associé qui rattache à son tour la
+	 * ferme ne rouvre pas ce que l'autre a coupé, ni ne coupe ce que l'autre laisse ouvert.
+	 */
+	public function testASecondAuthorKeepsTheContribution(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructureProducer = $this->getStructure($this->structureOtherAssociate);
+		$eStructureCommunity = $this->getGroup();
+
+		foreach([FALSE, TRUE] as $contributes) {
+
+			AffiliationLib::deleteByStructures($eStructureProducer, $eStructureCommunity);
+
+			$this->affiliate($this->getUserOther(), $eStructureProducer, $eStructureCommunity, TRUE);
+			AffiliationLib::setContribution($eStructureProducer, $eStructureCommunity, $contributes);
+			$this->affiliate($this->getUser(), $eStructureProducer, $eStructureCommunity, $contributes === FALSE);
+
+			$contributions = Affiliation::model()
+				->select(['user', 'contributesQuotation'])
+				->whereStructureProducer($eStructureProducer)
+				->whereStructureCommunity($eStructureCommunity)
+				->sort(['id' => SORT_ASC])
+				->getCollection()
+				->makeArray(fn(Affiliation $eAffiliation) => [$eAffiliation['user']['id'], $eAffiliation['contributesQuotation']]);
+
+			$this->assertEquals([[$this->userOther, $contributes], [$this->user, $contributes]], array_values($contributions), 'la contribution '.($contributes ? 'ouverte' : 'coupée').' vaut pour les deux rattachements');
+
+		}
+
+	}
+
+	private function affiliate(\user\User $eUser, Structure $eStructureProducer, Structure $eStructureCommunity, bool $contributes): void {
+
+		$fw = new \FailWatch();
+
+		AffiliationLib::create(new Affiliation([
+			'user' => $eUser,
+			'structureProducer' => $eStructureProducer,
+			'structureCommunity' => $eStructureCommunity,
+			'contributesQuotation' => $contributes
+		]));
+
+		$this->assertTrue($fw->ok(), 'le compte '.$eUser['id'].' rattache la ferme, lu : '.json_encode($fw->get()));
 
 	}
 

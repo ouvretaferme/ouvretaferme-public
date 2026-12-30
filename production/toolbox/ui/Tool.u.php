@@ -53,6 +53,25 @@ class ToolUi {
 
 	}
 
+	/**
+	 * Les mots qui font trouver un outil dans « Chercher une page », à la manière de `structure\MenuSearchUi::getWords()`,
+	 * et sa phrase est sa description. Un outil sans mot l'écrit : au relevé du 2026-12-09, aucune structure n'avait
+	 * d'outil au menu, et aucun mot n'y a été lu.
+	 */
+	public static function getSearchTerms(): array {
+
+		return [
+			ToolboxSetting::TOOL_RAIN => [],
+			ToolboxSetting::TOOL_BASKET => [],
+			ToolboxSetting::TOOL_DENSITY => [],
+			ToolboxSetting::TOOL_MAINTENANCE => [],
+			ToolboxSetting::TOOL_WATER => [],
+			ToolboxSetting::TOOL_FERTILIZATION => [],
+			ToolboxSetting::TOOL_AID => [],
+		];
+
+	}
+
 	public static function getDescription(string $tool): string {
 
 		return match($tool) {
@@ -61,8 +80,8 @@ class ToolUi {
 			ToolboxSetting::TOOL_TREATMENT => s("Vos traitements rangés par produit, avec la quantité employée sur chaque culture"),
 			ToolboxSetting::TOOL_DENSITY => s("Le nombre de plants au m² et par planche en images et en chiffres"),
 			ToolboxSetting::TOOL_CATALOG => s("Les produits de traitement autorisés sur une espèce contre une maladie ou un ravageur"),
-			ToolboxSetting::TOOL_MAINTENANCE => s("L'entretien et les heures d'utilisation du matériel"),
-			ToolboxSetting::TOOL_WATER => s("Suivi la consommation d'eau sur la ferme, cumulée et comparée à l'année précédente"),
+			ToolboxSetting::TOOL_MAINTENANCE => s("L'entretien et les compteurs du matériel"),
+			ToolboxSetting::TOOL_WATER => s("La consommation d'eau relevée aux compteurs, cumulée et comparée à l'année précédente"),
 			ToolboxSetting::TOOL_FERTILIZATION => s("Les apports à prévoir pour une culture, depuis ses besoins"),
 			ToolboxSetting::TOOL_AID => s("Les subventions, prêts et exonérations pour votre structure, rangés par projet")
 		};
@@ -82,23 +101,6 @@ class ToolUi {
 			ToolboxSetting::TOOL_FERTILIZATION => 'calculator',
 			ToolboxSetting::TOOL_AID => 'piggy-bank'
 		};
-
-	}
-
-	/**
-	 * Les outils prévus, montrés sous « Bientôt » (arbitrage Q20 A de la planche pf-l8-v7), chacun
-	 * `[icône, nom, phrase]`. Ils ne sont pas des valeurs de `ToolboxSetting::TOOLS`, qui reste l'inventaire
-	 * des outils qui existent : un outil prévu n'a ni adresse, ni étoile, ni usage à lire. Il sort
-	 * d'ici le jour où il entre dans l'inventaire.
-	 *
-	 * Les paniers n'y sont pas : une structure qui n'a pas la production ne les voit nulle part
-	 * (`getList()`), et les ranger ici lui promettrait un outil qu'elle n'aura pas.
-	 */
-	protected static function getPlanned(): array {
-
-		// Les besoins en fertilisation en sont sortis le 03/10/2026, entrés dans l'inventaire : aucun outil
-		// n'est annoncé, et la section ne s'affiche pas.
-		return [];
 
 	}
 
@@ -141,8 +143,8 @@ class ToolUi {
 			// Quitter les paniers efface leur plan (`ToolLib::forget()`), quitter un autre outil ne
 			// perd rien : la confirmation le dit avant le geste.
 			$confirm = match($tool) {
-				ToolboxSetting::TOOL_BASKET => s("L'outil retournera parmi les outils à essayer. Vos paniers et tous leurs réglages seront supprimés, et vous repartirez de zéro en le reprenant."),
-				default => s("L'outil retournera parmi les outils à essayer. Ce que vous y avez saisi est conservé.")
+				ToolboxSetting::TOOL_BASKET => s("Ne plus utiliser cet outil ? Vos paniers et tous leurs réglages seront supprimés, et vous repartirez de zéro en le reprenant."),
+				default => s("Ne plus utiliser cet outil ? Ce que vous y avez saisi sera conservé.")
 			};
 
 			$items .= '<a data-ajax="/toolbox/tool:doForget" post-id="'.$eStructure['id'].'" post-tool="'.$tool.'" class="dropdown-item" '.attr('data-confirm', $confirm).'>'.\Asset::icon('x-circle').' '.s("Ne plus utiliser cet outil").'</a>';
@@ -157,14 +159,13 @@ class ToolUi {
 	 * Deux sections (arbitrage Q12 A) : les outils que la ferme utilise déjà, avec leurs chiffres et
 	 * leurs raccourcis, puis ceux à essayer, avec leur description. L'usage se lit dans
 	 * `Feature.hasToolbox`, que chaque outil remplit à son premier geste, jamais dans les favoris, qui
-	 * sont à la personne : l'étoile reste sur chaque carte. Les outils prévus suivent, sous « Bientôt »
+	 * sont à la personne : l'étoile reste sur chaque carte, au bureau. Les outils prévus suivent, sous « Bientôt »
 	 * (arbitrage Q20 A de la planche pf-l8-v7).
 	 *
-	 * `$treatments` est le résumé du carnet de traitement (`TreatmentLib::getSummary()`), `$maintenances`
-	 * celui du carnet du matériel (`EquipmentLib::getSummary()`), `$waters` celui de la consommation
+	 * `$maintenances` est le résumé du carnet du matériel (`EquipmentLib::getSummary()`), `$waters` celui de la consommation
 	 * d'eau (`WaterReadingLib::getSummary()`), qui n'est lu que pour une structure qui a posé un compteur.
 	 */
-	public function getList(\structure\Structure $eStructure, array $toolsFavorite, \Collection $cGauge, \Collection $cCompositionFormula, array $treatments, array $maintenances, array $waters = []): string {
+	public function getList(\structure\Structure $eStructure, array $toolsFavorite, \Collection $cGauge, \Collection $cCompositionFormula, array $maintenances, array $waters = []): string {
 
 		$tools = ToolboxSetting::TOOLS;
 
@@ -176,7 +177,9 @@ class ToolUi {
 		$toolsUsed = array_intersect($tools, $eStructure->conf(\structure\Feature::class)['hasToolbox']);
 		$toolsNew = array_diff($tools, $toolsUsed);
 
-		$h = '<div id="toolbox-list" class="util-start-wrapper">';
+		\Asset::js('toolbox', 'tool.js');
+
+		$h = '<div id="toolbox-list" class="util-start-wrapper" onrender="ToolboxTool.restoreEntries(this)">';
 
 			// La présentation de la Boîte (arbitrage Q17 B de la planche pf-l8-v6) ne sert qu'avant le
 			// premier outil : elle disparaît dès qu'un outil a servi (23/09).
@@ -184,8 +187,7 @@ class ToolUi {
 				$h .= \main\DesignUi::getStartPoster(
 					title: s("Votre boite à outils"),
 					word: s("boite à outils"),
-					content: '<p>'.s("Des outils simples et indépendants. Ouvrez celui qui vous parle, il vous dit ce qu'il fait et comment commencer.").'</p>',
-					friend: 'abeille',
+					friend: 'boite-outils',
 					friendAbove: TRUE
 				);
 			}
@@ -193,21 +195,16 @@ class ToolUi {
 			if($toolsUsed) {
 
 				$h .= '<h2>'.s("Vos outils").'</h2>';
-				$h .= $this->getCards($eStructure, $toolsUsed, $toolsFavorite, $cGauge, $cCompositionFormula, $treatments, $maintenances, $waters);
+				$h .= $this->getCards($eStructure, $toolsUsed, $toolsFavorite, $cGauge, $cCompositionFormula, $maintenances, $waters);
 
 				if($toolsNew) {
 					$h .= '<h2 class="mt-2">'.s("À essayer").'</h2>';
-					$h .= $this->getCards($eStructure, $toolsNew, $toolsFavorite, $cGauge, $cCompositionFormula, $treatments, $maintenances, $waters);
+					$h .= $this->getCards($eStructure, $toolsNew, $toolsFavorite, $cGauge, $cCompositionFormula, $maintenances, $waters);
 				}
 
 			} else {
 				$h .= '<h2 class="mt-2">'.s("Déjà disponible").'</h2>';
-				$h .= $this->getCards($eStructure, $toolsNew, $toolsFavorite, $cGauge, $cCompositionFormula, $treatments, $maintenances, $waters);
-			}
-
-			if(self::getPlanned() !== []) {
-				$h .= '<h2 class="mt-2">'.s("Bientôt").'</h2>';
-				$h .= $this->getPlannedCards();
+				$h .= $this->getCards($eStructure, $toolsNew, $toolsFavorite, $cGauge, $cCompositionFormula, $maintenances, $waters);
 			}
 
 		$h .= '</div>';
@@ -216,35 +213,14 @@ class ToolUi {
 
 	}
 
-	/**
-	 * Un outil prévu est une carte grisée qui ne mène nulle part : pas de lien, pas d'étoile.
-	 */
-	protected function getPlannedCards(): string {
-
-		$h = '<div class="util-cards util-cards-2">';
-
-			foreach(self::getPlanned() as [$icon, $name, $text]) {
-
-				$h .= '<div class="util-deck toolbox-planned">';
-					$h .= \main\DesignUi::getDeckHead($icon, 'muted', $name, $text);
-				$h .= '</div>';
-
-			}
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	protected function getCards(\structure\Structure $eStructure, array $tools, array $toolsFavorite, \Collection $cGauge, \Collection $cCompositionFormula, array $treatments, array $maintenances, array $waters): string {
+	protected function getCards(\structure\Structure $eStructure, array $tools, array $toolsFavorite, \Collection $cGauge, \Collection $cCompositionFormula, array $maintenances, array $waters): string {
 
 		$h = '<div class="util-cards util-cards-2">';
 
 			foreach($tools as $tool) {
 
 				$used = in_array($tool, $eStructure->conf(\structure\Feature::class)['hasToolbox']);
-				$figures = $used ? $this->getFigures($tool, $cGauge, $cCompositionFormula, $treatments, $maintenances, $waters) : '';
+				$figures = $used ? $this->getFigures($tool, $cGauge, $cCompositionFormula, $maintenances, $waters) : '';
 				$band = $used ? $this->getBand($tool, $maintenances) : '';
 
 				$h .= '<div class="util-deck'.($used ? ' util-deck-open' : '').($band !== '' ? ' util-deck-accent-warning' : '').'">';
@@ -252,6 +228,7 @@ class ToolUi {
 					// La tête mène à l'outil sans que rien ne le dise, l'étoile et les portes la faisant lire
 					// comme un bloc d'information (retour du 23/09) : le chevron du deck lien le
 					// montre, et mène au même endroit.
+					// Au téléphone, l'étoile laisse sa place au nom de l'outil : la roue de sa page la porte (`getHeaderMenu()`).
 					$h .= \main\DesignUi::getDeckHead(
 						self::getIcon($tool),
 						$used ? 'production' : 'muted',
@@ -261,11 +238,12 @@ class ToolUi {
 						$this->getStar($eStructure, $tool, in_array($tool, $toolsFavorite, TRUE)) ?: NULL,
 						more: $figures,
 						url: self::urlTool($eStructure, $tool),
-						arrowUrl: self::urlTool($eStructure, $tool)
+						arrowUrl: self::urlTool($eStructure, $tool),
+						asideAttributes: ['class' => 'hide-sm-down']
 					);
 					$h .= $band;
 					if($used) {
-						$h .= $this->getDetail($eStructure, $tool, $cGauge);
+						$h .= $this->getDetail($eStructure, $tool, $cGauge, $waters);
 						$h .= $this->getDoors($eStructure, $tool, $cGauge, $waters);
 					}
 				$h .= '</div>';
@@ -278,7 +256,7 @@ class ToolUi {
 
 	}
 
-	protected function getFigures(string $tool, \Collection $cGauge, \Collection $cCompositionFormula, array $treatments, array $maintenances, array $waters): string {
+	protected function getFigures(string $tool, \Collection $cGauge, \Collection $cCompositionFormula, array $maintenances, array $waters): string {
 
 		switch($tool) {
 
@@ -323,22 +301,7 @@ class ToolUi {
 
 				return $h;
 
-			case ToolboxSetting::TOOL_TREATMENT :
-
-				// Une année qui commence n'a pas encore de traitement à chiffrer : la carte garde sa
-				// description.
-				if($treatments['count'] === 0) {
-					return '';
-				}
-
-				$h = '<div class="util-deck-figures">';
-					$h .= \main\DesignUi::getDeckFigure(s("Traitements en {value}", $treatments['year']), $treatments['count']);
-					$h .= \main\DesignUi::getDeckFigure(s("Dernier"), TreatmentUi::getDone($treatments['eTaskLast']));
-				$h .= '</div>';
-
-				return $h;
-
-			// Les chiffres du carnet dans la même forme que ceux du registre et de la pluviométrie (retour de
+			// Les chiffres du carnet dans la même forme que ceux de la pluviométrie (retour de
 			// du 01/10). Ce qui est dû n'y entre pas : la carte n'en garde que le retard, en une ligne
 			// (`getBand()`, arbitrage Q4 A de la planche pf-t4-v2, « pour éviter d'agrandir le bloc à côté »).
 			// Le dernier entretien n'apparaît qu'une fois quelque chose fait.
@@ -360,7 +323,8 @@ class ToolUi {
 			// Les compteurs sont indépendants, leurs m³ s'additionnent : la carte dit l'année, tous compteurs
 			// réunis, sous les intitulés courts de la pluviométrie. Avec un seul compteur, le dernier
 			// relevé se lit comme dans sa liste, son jour puis ce qu'il a compté ; à plusieurs, ce chiffre
-			// ne serait que celui d'un compteur, et la carte ne garde que le jour.
+			// ne serait que celui d'un compteur, et la carte ne garde que le jour. Au téléphone, chaque
+			// compteur a sa ligne sous la tête, qui dit le sien (`getDetail()`).
 			case ToolboxSetting::TOOL_WATER :
 
 				if($waters['year'] === NULL) {
@@ -374,7 +338,7 @@ class ToolUi {
 					if($waters['cWaterMeter']->count() === 1) {
 						$h .= \main\DesignUi::getDeckFigure(WaterReadingUi::getDay($eWaterReadingLast['date']), WaterReadingUi::getM3($eWaterReadingLast['consumption']));
 					} else {
-						$h .= \main\DesignUi::getDeckFigure(s("Dernier relevé"), WaterReadingUi::getDay($eWaterReadingLast['date']));
+						$h .= '<div class="hide-sm-down">'.\main\DesignUi::getDeckFigure(s("Dernier relevé"), WaterReadingUi::getDay($eWaterReadingLast['date'])).'</div>';
 					}
 				$h .= '</div>';
 
@@ -382,7 +346,6 @@ class ToolUi {
 
 			case ToolboxSetting::TOOL_DENSITY :
 			case ToolboxSetting::TOOL_FERTILIZATION :
-			case ToolboxSetting::TOOL_CATALOG :
 			case ToolboxSetting::TOOL_AID :
 				return '';
 
@@ -409,19 +372,19 @@ class ToolUi {
 	 * pf-l8-v7) : il remplace les portes. Chaque ligne porte un geste, le +, donc c'est son nom qui
 	 * mène au pluviomètre, et la ligne ne réagit pas au survol (convention des util-deck-row du design
 	 * system). Le nom ouvre sa carte sur la page, le + ouvre « Nouveau relevé » sur lui.
+	 *
+	 * Au téléphone, la ligne entière déplie la saisie de son pluviomètre, et les compteurs d'eau ont le même
+	 * tableau quand la ferme en a plusieurs (décidé le 2026-12-25).
 	 */
-	protected function getDetail(\structure\Structure $eStructure, string $tool, \Collection $cGauge): string {
+	protected function getDetail(\structure\Structure $eStructure, string $tool, \Collection $cGauge, array $waters): string {
 
 		switch($tool) {
 
 			case ToolboxSetting::TOOL_BASKET :
-			case ToolboxSetting::TOOL_TREATMENT :
 			case ToolboxSetting::TOOL_DENSITY :
 			case ToolboxSetting::TOOL_FERTILIZATION :
-			case ToolboxSetting::TOOL_CATALOG :
 			case ToolboxSetting::TOOL_AID :
 			case ToolboxSetting::TOOL_MAINTENANCE :
-			case ToolboxSetting::TOOL_WATER :
 				return '';
 
 			case ToolboxSetting::TOOL_RAIN :
@@ -430,43 +393,136 @@ class ToolUi {
 					return '';
 				}
 
-				$h = '<div class="util-deck-fold">';
-					$h .= '<div class="toolbox-gauges">';
+				$year = $cGauge->first()['cumulativeYear'];
+				$rows = '';
 
-						$h .= '<div class="toolbox-gauges-head">';
-							$h .= '<div></div>';
-							$h .= '<div class="util-table-header text-end">'.$cGauge->first()['cumulativeYear'].'</div>';
-							$h .= '<div class="util-table-header text-end toolbox-gauges-recent">'.s("30 jours").'</div>';
-							$h .= '<div class="util-table-header">'.s("Dernier relevé").'</div>';
-							$h .= '<div></div>';
-						$h .= '</div>';
+				foreach($cGauge as $eGauge) {
 
-						foreach($cGauge as $eGauge) {
+					$url = RainUi::urlGauge($eStructure, $eGauge);
+					$recent = RainUi::getMm($eGauge['cumulativeRecent']);
 
-							$h .= '<div class="util-deck-row">';
-								$h .= '<a href="'.RainUi::urlGauge($eStructure, $eGauge).'" class="util-deck-row-name">'.GaugeUi::getName($eGauge).'</a>';
-								if($eGauge['lastDate'] === NULL) {
-									$h .= '<div class="toolbox-gauges-empty color-muted">'.s("pas encore de relevé").'</div>';
-								} else {
-									$h .= '<div class="text-end">'.RainUi::getMm($eGauge['cumulative']).'</div>';
-									$h .= '<div class="text-end toolbox-gauges-recent">'.RainUi::getMm($eGauge['cumulativeRecent']).'</div>';
-									$h .= '<div>'.\util\DateUi::textual($eGauge['lastDate'], \util\DateUi::DAY_MONTH).'</div>';
-								}
-								if($eGauge->assertUpdate()) {
-									$h .= '<a href="'.RainUi::urlCreate($eStructure, $eGauge).'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('plus-lg').'</a>';
-								} else {
-									$h .= '<div></div>';
-								}
-							$h .= '</div>';
+					$rows .= $this->getPlace(
+						$url,
+						GaugeUi::getName($eGauge),
+						values: ($eGauge['lastDate'] === NULL) ? NULL : [
+							'year' => RainUi::getMm($eGauge['cumulative']),
+							'recent' => $recent,
+							'last' => \util\DateUi::textual($eGauge['lastDate'], \util\DateUi::DAY_MONTH)
+						],
+						urlCreate: RainUi::urlCreate($eStructure, $eGauge),
+						entry: $eGauge->assertUpdate() ? new RainUi()->getQuick($eStructure, $eGauge) : '',
+						annotation: ($eGauge['lastDate'] === NULL) ? '' : s("{value} en 30 jours", $recent)
+					);
 
-						}
+				}
 
+				return '<div class="util-deck-fold">'.$this->getPlaces($year, $rows).'</div>';
+
+			case ToolboxSetting::TOOL_WATER :
+
+				if($waters['cWaterMeter']->count() < 2) {
+					return '';
+				}
+
+				$rows = '';
+
+				foreach($waters['cWaterMeter'] as $eWaterMeter) {
+
+					$eWaterReadingLast = $eWaterMeter['eWaterReadingLast'];
+
+					$rows .= $this->getPlace(
+						WaterReadingUi::urlMeter($eStructure, $eWaterMeter),
+						WaterMeterUi::getName($eWaterMeter),
+						values: $eWaterReadingLast->empty() ? NULL : [
+							'year' => ($eWaterMeter['year'] === NULL) ? '' : WaterReadingUi::getM3($eWaterMeter['year']),
+							'recent' => '',
+							'last' => WaterReadingUi::getDay($eWaterReadingLast['date'])
+						],
+						entry: $eWaterMeter->assertUpdate() ? new WaterReadingUi()->getQuick($eStructure, $eWaterMeter) : ''
+					);
+
+				}
+
+				// Au bureau, la carte ne dit que le total de l'année et le dernier relevé, tous compteurs réunis (décidé le 2026-12-25)
+				return '<div class="util-deck-fold hide-md-up">'.$this->getPlaces(\Clock::year(), $rows).'</div>';
+
+		}
+
+	}
+
+	/**
+	 * Le tableau des pluviomètres ou des compteurs d'eau de `getDetail()`, `$rows` étant ses lignes (`getPlace()`). Au
+	 * téléphone, sa tête nomme les deux rangées d'une ligne, la seconde à gauche et la valeur de la première au bout.
+	 */
+	protected function getPlaces(int $year, string $rows): string {
+
+		$h = '<div class="util-table util-table-stack util-table-stack-compact util-table-stack-headed mb-0 toolbox-gauges">';
+
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="util-table-stack-table-only"></div>';
+				$h .= '<div class="text-end">'.$year.'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("30 jours").'</div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Dernier relevé").'</div>';
+				$h .= '<div></div>';
+			$h .= '</div>';
+
+			$h .= $rows;
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La ligne d'un pluviomètre ou d'un compteur d'eau. `$values` porte la quantité de l'année, celle des 30 derniers jours,
+	 * qui n'a sa colonne qu'au bureau, et le jour du dernier relevé ; `NULL`, le lieu n'a pas encore de relevé.
+	 *
+	 * `$entry` est la saisie rapide que la ligne déplie au téléphone, suivie de `$annotation` et du lien vers les relevés.
+	 * Vide, la personne consulte sans saisir : au téléphone, la ligne ouvre les relevés. Le + du bureau mène à `$urlCreate`.
+	 */
+	protected function getPlace(string $url, string $name, ?array $values, string $entry, string $urlCreate = '', string $annotation = ''): string {
+
+		$h = '<div class="util-deck-row util-table-row util-table-row-open toolbox-gauges-row'.($entry === '' ? '' : ' util-fold').'">';
+
+			$h .= '<a href="'.$url.'" class="util-deck-row-name util-table-row-name toolbox-gauges-name">'.$name.'</a>';
+
+			if($values === NULL) {
+				$h .= '<div class="toolbox-gauges-last toolbox-gauges-empty color-muted">'.s("pas encore de relevé").'</div>';
+			} else {
+				$h .= '<div class="text-end toolbox-gauges-year">'.$values['year'].'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.$values['recent'].'</div>';
+				$h .= '<div class="toolbox-gauges-last util-table-stack-muted">'.$values['last'].'</div>';
+			}
+
+			if($entry === '') {
+
+				$h .= '<div></div>';
+				$h .= '<a href="'.$url.'" class="util-deck-arrow util-table-stack-card-only toolbox-gauges-end">'.\Asset::icon('chevron-right').'</a>';
+
+			} else {
+
+				$create = '<span class="util-icon-name">'.s("Nouveau relevé").'</span>';
+
+				if($urlCreate !== '') {
+					$h .= '<a href="'.$urlCreate.'" class="btn btn-only-icon btn-sm btn-outline-primary util-table-stack-table-only">'.\Asset::icon('plus-lg').$create.'</a>';
+				}
+
+				$h .= \main\DesignUi::getFoldHead('<span class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('plus-lg').$create.'</span>', 'ToolboxTool.toggleEntry(this.closest(".util-fold"))', class: 'util-table-stack-card-only toolbox-gauges-end');
+
+				$h .= '<div class="util-fold-content util-table-stack-card-only toolbox-gauges-entry">';
+					$h .= $entry;
+					$h .= '<div class="toolbox-gauges-foot">';
+						$h .= '<span class="color-muted">'.$annotation.'</span>';
+						$h .= '<a href="'.$url.'">'.s("Voir les relevés").'</a>';
 					$h .= '</div>';
 				$h .= '</div>';
 
-				return $h;
+			}
 
-		}
+		$h .= '</div>';
+
+		return $h;
 
 	}
 
@@ -495,15 +551,9 @@ class ToolUi {
 
 				return $h;
 
-			// Les produits s'ouvrent par la roue du carnet et par les paramètres de production, la carte
-			// n'a pas de pied (retour du 27/09).
-			case ToolboxSetting::TOOL_TREATMENT :
-				return '';
-
 			// Les calculateurs et les recherches n'enregistrent rien : ils n'ont ni chiffres, ni détail, ni porte.
 			case ToolboxSetting::TOOL_DENSITY :
 			case ToolboxSetting::TOOL_FERTILIZATION :
-			case ToolboxSetting::TOOL_CATALOG :
 			case ToolboxSetting::TOOL_AID :
 				return '';
 
@@ -512,7 +562,7 @@ class ToolUi {
 				return '';
 
 			// Un seul compteur se relève sur la carte, comme un seul pluviomètre. À plusieurs, la saisie
-			// est sur la page, dans le rang de chaque compteur.
+			// est au bureau sur la page, dans le rang de chaque compteur, et au téléphone dans le tableau de getDetail().
 			case ToolboxSetting::TOOL_WATER :
 
 				if($waters['cWaterMeter']->count() !== 1 or $waters['cWaterMeter']->first()->assertUpdate() === FALSE) {
@@ -543,8 +593,9 @@ class ToolUi {
 
 		$attributes = 'data-ajax="/toolbox/favorite:doToggle" post-structure="'.$eStructure['id'].'" post-tool="'.$tool.'"';
 
+		// L'en-tête dit son origine, pour que l'onglet Ferme renvoyé allume l'outil et non la Boîte.
 		if($menu) {
-			return '<a id="toolbox-header-star" '.$attributes.' class="dropdown-item">'.($favorite ? \Asset::icon('star-fill').' '.s("Retirer du menu") : \Asset::icon('star').' '.s("Ajouter au menu")).'</a>';
+			return '<a id="toolbox-header-star" '.$attributes.' post-origin="header" class="dropdown-item">'.($favorite ? \Asset::icon('star-fill').' '.s("Retirer du menu") : \Asset::icon('star').' '.s("Ajouter au menu")).'</a>';
 		}
 
 		if($favorite) {

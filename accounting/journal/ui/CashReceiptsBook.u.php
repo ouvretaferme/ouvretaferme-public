@@ -25,6 +25,7 @@ class CashReceiptsBookUi {
 			CashReceiptsBookLib::CONTRIBUTIONS => s("Apports et prélèvements"),
 			CashReceiptsBookLib::DEPOSITS => s("Dépôt-vente et sommes pour un tiers"),
 			CashReceiptsBookLib::LOANS => s("Emprunts, parts, prêts et cautions"),
+			CashReceiptsBookLib::VAT => s("TVA payée et remboursée"),
 		};
 
 	}
@@ -39,7 +40,7 @@ class CashReceiptsBookUi {
 			CashReceiptsBookLib::RECEIPTS => s("Recette"),
 			CashReceiptsBookLib::PURCHASES => s("Dépense"),
 			CashReceiptsBookLib::ASSETS => s("Investissement"),
-			CashReceiptsBookLib::CONTRIBUTIONS, CashReceiptsBookLib::DEPOSITS, CashReceiptsBookLib::LOANS => self::getOtherNatureName($nature),
+			CashReceiptsBookLib::CONTRIBUTIONS, CashReceiptsBookLib::DEPOSITS, CashReceiptsBookLib::LOANS, CashReceiptsBookLib::VAT => self::getOtherNatureName($nature),
 		};
 
 	}
@@ -51,7 +52,7 @@ class CashReceiptsBookUi {
 				CashReceiptsBookLib::RECEIPTS => s("Aucune recette ne correspond à la recherche"),
 				CashReceiptsBookLib::PURCHASES => s("Aucun achat ne correspond à la recherche"),
 				CashReceiptsBookLib::ASSETS => s("Aucun achat d'investissement ne correspond à la recherche"),
-				CashReceiptsBookLib::OTHERS => s("Aucun apport, prélèvement, dépôt-vente ni prêt ne correspond à la recherche"),
+				CashReceiptsBookLib::OTHERS => s("Aucune écriture hors recettes et dépenses ne correspond à la recherche"),
 			};
 		}
 
@@ -59,7 +60,7 @@ class CashReceiptsBookUi {
 			CashReceiptsBookLib::RECEIPTS => s("Aucune recette sur la période"),
 			CashReceiptsBookLib::PURCHASES => s("Aucun achat sur la période"),
 			CashReceiptsBookLib::ASSETS => s("Aucun achat d'investissement sur la période"),
-			CashReceiptsBookLib::OTHERS => s("Aucun apport, prélèvement, dépôt-vente ni prêt sur la période"),
+			CashReceiptsBookLib::OTHERS => s("Aucune écriture hors recettes et dépenses sur la période"),
 		};
 
 	}
@@ -78,10 +79,10 @@ class CashReceiptsBookUi {
 		$figures = [];
 
 		foreach(self::getSummaryFigures($summary, $hasVat) as [$value, $label, $annotation]) {
-			$figures[] = \main\DesignUi::getFigure($value, $label, annotation: $annotation ?? '');
+			$figures[] = \main\DesignUi::getFigure($value, $label, annotation: $annotation ?? '', labelTop: TRUE);
 		}
 
-		return \main\DesignUi::getFigures($figures, layout: '3');
+		return \main\DesignUi::getFigures($figures, layout: '3-2-sm-down');
 
 	}
 
@@ -801,9 +802,9 @@ class CashReceiptsBookUi {
 	}
 
 	/**
-	 * Les colonnes sont celles du gabarit de .journal-receipts (journal.css), où chaque cellule se place par sa
-	 * classe : une colonne qu'un écran n'affiche pas n'a pas de cellule, et sa piste tombe à zéro. Le taux et la
-	 * TVA d'une écriture sans TVA, où la notion ne s'applique pas, se rendent en tiret.
+	 * Un tableau au bureau, un rang par écriture au téléphone, qui y garde toutes les mentions du livre. La colonne du client
+	 * ou du fournisseur n'existe que si une ligne en porte un ; un numéro ou un règlement absent se dit, l'un et l'autre étant
+	 * des mentions du livre.
 	 */
 	public function getSection(\structure\Structure $eStructure, array $book, string $section, bool $hasVat, bool $searched): string {
 
@@ -817,54 +818,53 @@ class CashReceiptsBookUi {
 			return $this->getOthers($eStructure, $book[$section]['byNature']);
 		}
 
-		$h = '<div class="util-table util-table-even util-table-hover util-table-sticky util-table-labels-sm-down journal-receipts">';
+		$hasThirdParty = $cOperation->find(fn(Operation $eOperation) => $eOperation['thirdParty']->notEmpty())->notEmpty();
+		$columnsLabel = 4 + (int)$hasThirdParty;
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div class="journal-receipts-date">'.s("Date").'</div>';
-				$h .= '<div class="journal-receipts-document">'.s("N° de facture ou de ticket").'</div>';
-				$h .= '<div class="journal-receipts-label">'.s("Libellé").'</div>';
-				$h .= '<div class="journal-receipts-third">'.match($section) {
-					CashReceiptsBookLib::RECEIPTS => s("Client"),
-					CashReceiptsBookLib::PURCHASES, CashReceiptsBookLib::ASSETS => s("Fournisseur"),
-				}.'</div>';
-				if($hasVat) {
-					$h .= '<div class="journal-receipts-rate text-end hide-sm-down">'.s("Taux TVA").'</div>';
-					$h .= '<div class="journal-receipts-excluding text-end">'.s("HT (€)").'</div>';
-					$h .= '<div class="journal-receipts-vat text-end">'.s("TVA (€)").'</div>';
-					$h .= '<div class="journal-receipts-including text-end hide-sm-down">'.s("TTC (€)").'</div>';
-				} else {
-					$h .= '<div class="journal-receipts-including text-end">'.s("Montant (€)").'</div>';
-				}
-				$h .= '<div class="journal-receipts-gear"></div>';
-			$h .= '</div>';
+		$h = '<div class="stick-sm">';
 
-			$h .= '<div class="util-table-title">'.match($section) {
-				CashReceiptsBookLib::RECEIPTS => s("Recettes"),
-				CashReceiptsBookLib::PURCHASES, CashReceiptsBookLib::ASSETS => s("Dépenses"),
-			}.' '.\main\DesignUi::getCounter($cOperation->count()).'</div>';
+			$h .= '<table class="journal-receipts tr-hover util-table-stack util-table-stack-bands util-table-stack-md-down util-list-cards">';
 
-			foreach($cOperation as $eOperation) {
+				$h .= '<thead class="thead-sticky">';
+					$h .= '<tr>';
+						$h .= '<th>'.s("Date").'</th>';
+						$h .= '<th>'.s("N° de facture ou de ticket").'</th>';
+						$h .= '<th>'.s("Libellé").'</th>';
+						if($hasThirdParty) {
+							$h .= '<th>'.match($section) {
+								CashReceiptsBookLib::RECEIPTS => s("Client"),
+								CashReceiptsBookLib::PURCHASES, CashReceiptsBookLib::ASSETS => s("Fournisseur"),
+							}.'</th>';
+						}
+						$h .= '<th>'.s("Règlement").'</th>';
+						if($hasVat) {
+							$h .= '<th class="text-end">'.s("Taux TVA").'</th>';
+							$h .= '<th class="text-end">'.s("HT (€)").'</th>';
+							$h .= '<th class="text-end">'.s("TVA (€)").'</th>';
+							$h .= '<th class="text-end">'.s("TTC (€)").'</th>';
+						} else {
+							$h .= '<th class="text-end">'.s("Montant (€)").'</th>';
+						}
+						$h .= '<th class="td-min-content"></th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
 
-				$h .= '<div class="util-table-row">';
-					$h .= '<div class="journal-receipts-date">'.self::getDate($eOperation).'</div>';
-					$h .= '<div class="journal-receipts-document">'.IncomeBookUi::getDocument($eOperation).'</div>';
-					$h .= '<div class="journal-receipts-label">'.encode($eOperation['description']).'</div>';
-					$h .= '<div class="journal-receipts-third">'.($eOperation['thirdParty']->notEmpty() ? encode($eOperation['thirdParty']['name']) : \util\TextUi::none()).'</div>';
-					if($hasVat) {
-						$hasRate = ((float)$eOperation['vatRate'] !== 0.0);
-						$h .= '<div class="journal-receipts-rate text-end hide-sm-down">'.($hasRate ? \util\TextUi::pc((float)$eOperation['vatRate'], 1) : \util\TextUi::none()).'</div>';
-						$h .= '<div class="journal-receipts-excluding text-end" data-label="'.s("HT").'">'.self::getAmount($eOperation['amountExcludingVat']).'</div>';
-						$h .= '<div class="journal-receipts-vat text-end" data-label="'.s("TVA").'">'.($hasRate ? self::getAmount($eOperation['vatAmount']) : \util\TextUi::none()).'</div>';
-						$h .= '<div class="journal-receipts-including text-end hide-sm-down">'.self::getAmount($eOperation['amountIncludingVat']).'</div>';
-					} else {
-						$h .= '<div class="journal-receipts-including text-end">'.self::getAmount($eOperation['amountIncludingVat']).'</div>';
+				$h .= '<tbody>';
+
+					$h .= self::getTitleLine(match($section) {
+						CashReceiptsBookLib::RECEIPTS => s("Recettes"),
+						CashReceiptsBookLib::PURCHASES, CashReceiptsBookLib::ASSETS => s("Dépenses"),
+					}.' '.\main\DesignUi::getCounter($cOperation->count()), $columnsLabel + ($hasVat ? 5 : 2));
+
+					foreach($cOperation as $eOperation) {
+						$h .= $this->getLine($eStructure, $eOperation, $section, $hasVat, $hasThirdParty);
 					}
-					$h .= '<div class="journal-receipts-gear">'.self::getGear($eStructure, $eOperation, $section).'</div>';
-				$h .= '</div>';
 
-			}
+					$h .= $this->getTotals($book[$section], $hasVat, $columnsLabel);
 
-			$h .= $hasVat ? $this->getTotalsByRate($book[$section]) : $this->getTotal($book[$section]);
+				$h .= '</tbody>';
+
+			$h .= '</table>';
 
 		$h .= '</div>';
 
@@ -872,96 +872,191 @@ class CashReceiptsBookUi {
 
 	}
 
-	/** Le total par taux en pied, dans les colonnes du détail ; un seul taux n'a que le total, sans intertitre. */
-	private function getTotalsByRate(array $bookSection): string {
+	private static function getTitleLine(string $title, int $columns): string {
+		return '<tr class="tr-title"><td colspan="'.$columns.'">'.$title.'</td></tr>';
+	}
+
+	private function getLine(\structure\Structure $eStructure, Operation $eOperation, string $section, bool $hasVat, bool $hasThirdParty): string {
+
+		$rate = (float)$eOperation['vatRate'];
+
+		// Une TVA sans taux reste une TVA : sans elle, le HT et le TTC de la ligne différeraient sans raison visible
+		$isTaxed = ($hasVat and ($rate !== 0.0 or $eOperation['vatAmount'] !== 0.0));
+
+		$gear = self::getGear($eStructure, $eOperation, $section);
+
+		$h = '<tr'.($gear === '' ? '' : ' class="util-table-row-open"').'>';
+			$h .= '<td class="util-table-stack-dot">'.self::getDate($eOperation).'</td>';
+			$h .= '<td class="journal-list-document util-table-stack-dot util-table-stack-muted"'.($eOperation['document'] === NULL ? ' data-label="'.s("numéro").'"' : '').'>'.IncomeBookUi::getDocument($eOperation).'</td>';
+			$h .= '<td class="util-list-subject text-break">'.encode($eOperation['description']).'</td>';
+			if($hasThirdParty) {
+				$h .= '<td class="'.($eOperation['thirdParty']->empty() ? 'util-table-stack-table-only' : 'util-table-stack-dot util-table-stack-muted').'">'.IncomeBookUi::getThirdParty($eOperation, FALSE).'</td>';
+			}
+			$h .= '<td class="util-table-stack-muted'.($isTaxed ? ' util-table-stack-dot' : '').'"'.($eOperation['paymentMethod']->empty() ? ' data-label="'.s("règlement").'"' : '').'>'.IncomeBookUi::getPaymentMethod($eOperation).'</td>';
+			if($hasVat) {
+				$h .= '<td class="text-end util-table-stack-table-only">'.($rate === 0.0 ? \util\TextUi::none() : \util\TextUi::pc($rate, 1)).'</td>';
+				$h .= self::getVatCells($eOperation['amountExcludingVat'], $isTaxed ? $eOperation['vatAmount'] : NULL, $isTaxed, rate: $rate);
+			}
+			$h .= self::getAmountCell($eOperation['amountIncludingVat'], $isTaxed);
+			$h .= '<td class="td-min-content util-table-stack-action">'.($gear === '' ? self::getChevronPlaceholder() : $gear).'</td>';
+		$h .= '</tr>';
+
+		return $h;
+
+	}
+
+	/** Le total de la section, précédé de celui de chaque taux ; un seul taux n'a que le total, sans intertitre. */
+	private function getTotals(array $bookSection, bool $hasVat, int $columnsLabel): string {
+
+		if($hasVat === FALSE) {
+			return $this->getTotalLine(s("Total"), $bookSection['total'], FALSE, FALSE, $columnsLabel);
+		}
 
 		$h = '';
 
 		if($bookSection['hasSeveralRates']) {
 
-			$h .= '<div class="util-table-title">'.s("Par taux de TVA").'</div>';
+			$h .= self::getTitleLine(s("Par taux de TVA"), $columnsLabel + 5);
 
 			foreach($bookSection['byRate'] as $rate => $total) {
 
+				$isTaxed = ((float)$rate !== 0.0 or $total['vatAmount'] !== 0.0);
 				$label = ((float)$rate === 0.0) ? s("Total sans TVA") : s("Total à {value}", \util\TextUi::pc((float)$rate, 1));
 
-				$h .= '<div class="util-table-row journal-receipts-subtotal">';
-					$h .= '<div class="journal-receipts-label">'.$label.'</div>';
-					$h .= '<div class="journal-receipts-excluding text-end">'.self::getAmount($total['amountExcludingVat']).'</div>';
-					$h .= '<div class="journal-receipts-vat text-end">'.((float)$rate === 0.0 ? \util\TextUi::none() : self::getAmount($total['vatAmount'])).'</div>';
-					$h .= '<div class="journal-receipts-including text-end hide-sm-down">'.self::getAmount($total['amountIncludingVat']).'</div>';
-				$h .= '</div>';
+				$h .= $this->getTotalLine($label, $total, TRUE, $isTaxed, $columnsLabel, isSubtotal: TRUE);
 
 			}
 
 		}
 
-		$total = $bookSection['total'];
+		$isTaxed = ($bookSection['total']['vatAmount'] !== 0.0 or array_any(array_keys($bookSection['byRate']), fn(string|int $rate) => (float)$rate !== 0.0));
 
-		$h .= '<div class="util-table-row journal-receipts-total">';
-			$h .= '<div class="journal-receipts-label">'.s("Total").'</div>';
-			$h .= '<div class="journal-receipts-excluding text-end t-highlight">'.self::getAmount($total['amountExcludingVat']).'</div>';
-			$h .= '<div class="journal-receipts-vat text-end">'.self::getAmount($total['vatAmount']).'</div>';
-			$h .= '<div class="journal-receipts-including text-end hide-sm-down">'.self::getAmount($total['amountIncludingVat']).'</div>';
-		$h .= '</div>';
+		$h .= $this->getTotalLine(s("Total"), $bookSection['total'], TRUE, $isTaxed, $columnsLabel);
 
 		return $h;
 
 	}
 
-	private function getTotal(array $bookSection): string {
+	private function getTotalLine(string $label, array $total, bool $hasVat, bool $isTaxed, int $columnsLabel, bool $isSubtotal = FALSE): string {
 
-		$h = '<div class="util-table-row journal-receipts-total">';
-			$h .= '<div class="journal-receipts-label">'.s("Total").'</div>';
-			$h .= '<div class="journal-receipts-including text-end t-highlight">'.self::getAmount($bookSection['total']['amountIncludingVat']).'</div>';
-		$h .= '</div>';
+		$h = '<tr'.($isSubtotal ? '' : ' class="journal-receipts-total tr-bold util-table-stack-total"').'>';
+			$h .= '<td colspan="2"></td>';
+			$h .= '<td colspan="'.($columnsLabel - 2 + (int)$hasVat).'" class="util-list-subject">'.$label.'</td>';
+			if($hasVat) {
+				$h .= self::getVatCells($total['amountExcludingVat'], ($isSubtotal and $isTaxed === FALSE) ? NULL : $total['vatAmount'], $isTaxed, isHighlighted: ($isSubtotal === FALSE));
+			}
+			$h .= self::getAmountCell($total['amountIncludingVat'], $isTaxed, isHighlighted: ($isSubtotal === FALSE and $hasVat === FALSE));
+			$h .= '<td class="util-table-stack-action">'.self::getChevronPlaceholder().'</td>';
+		$h .= '</tr>';
 
 		return $h;
 
+	}
+
+	/**
+	 * Le HT et la TVA, que le téléphone ne montre pas sans TVA, où le HT répéterait le montant de la ligne. Il y lit le
+	 * taux derrière la TVA, dans sa cellule, pour que les deux passent ensemble à la ligne.
+	 */
+	private static function getVatCells(float $amountExcludingVat, ?float $vatAmount, bool $isTaxed, float $rate = 0.0, bool $isHighlighted = FALSE): string {
+
+		$h = '<td class="text-end util-table-stack-muted'.($isHighlighted ? ' t-highlight' : '').($isTaxed ? ' util-table-stack-dot' : ' util-table-stack-table-only').'" data-label="'.s("HT").'">'.self::getUnitAmount($amountExcludingVat).'</td>';
+		$h .= '<td class="text-end util-table-stack-muted'.($isTaxed ? '' : ' util-table-stack-table-only').'" data-label="'.s("TVA").'">';
+			$h .= ($vatAmount === NULL) ? \util\TextUi::none() : self::getUnitAmount($vatAmount);
+			if($rate !== 0.0) {
+				$h .= '<span class="util-table-stack-card-only"> '.s("à {value}", \util\TextUi::pc($rate, 1)).'</span>';
+			}
+		$h .= '</td>';
+
+		return $h;
+
+	}
+
+	/** Le montant du bout de la ligne, nommé quand un HT se lit aussi sur elle. */
+	private static function getAmountCell(float $amount, bool $isTaxed, bool $isHighlighted = FALSE): string {
+		return '<td class="text-end util-table-stack-action util-table-stack-action-text'.($isHighlighted ? ' t-highlight' : '').'"'.($isTaxed ? ' data-label="'.s("TTC").'"' : '').'>'.self::getUnitAmount($amount).'</td>';
+	}
+
+	/** L'unité est dans l'en-tête de la colonne en tableau, et derrière le montant en cartes, qui n'ont pas d'en-tête. */
+	private static function getUnitAmount(float $amount): string {
+		return self::getAmount($amount).'<span class="util-table-stack-card-only">&nbsp;€</span>';
+	}
+
+	/** La place du chevron sur un rang sans menu : au téléphone, son montant tombe sous ceux des autres rangs. */
+	private static function getChevronPlaceholder(): string {
+		return '<span class="util-table-stack-card-only not-visible">'.\Asset::icon('chevron-right').'</span>';
 	}
 
 	/** Un tableau, un groupe par nature, ce qui entre et ce qui sort chacun dans sa colonne, en positif. */
 	private function getOthers(\structure\Structure $eStructure, array $byNature): string {
 
-		$h = '<div class="util-table util-table-even util-table-hover util-table-sticky util-table-labels-sm-down journal-receipts journal-receipts-others">';
+		$h = '<div class="stick-sm">';
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div class="journal-receipts-date">'.s("Date").'</div>';
-				$h .= '<div class="journal-receipts-document">'.s("N° de facture ou de ticket").'</div>';
-				$h .= '<div class="journal-receipts-label">'.s("Libellé").'</div>';
-				$h .= '<div class="journal-receipts-entered text-end">'.s("Entrée (€)").'</div>';
-				$h .= '<div class="journal-receipts-exited text-end">'.s("Sortie (€)").'</div>';
-				$h .= '<div class="journal-receipts-gear"></div>';
-			$h .= '</div>';
+			$h .= '<table class="journal-receipts tr-hover util-table-stack util-table-stack-bands util-list-cards">';
 
-			foreach($byNature as $nature => $cOperationNature) {
+				$h .= '<thead class="thead-sticky">';
+					$h .= '<tr>';
+						$h .= '<th>'.s("Date").'</th>';
+						$h .= '<th>'.s("N° de facture ou de ticket").'</th>';
+						$h .= '<th>'.s("Libellé").'</th>';
+						$h .= '<th class="text-end">'.s("Entrée (€)").'</th>';
+						$h .= '<th class="text-end">'.s("Sortie (€)").'</th>';
+						$h .= '<th class="td-min-content"></th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
 
-				if($cOperationNature->empty()) {
-					continue;
-				}
+				$h .= '<tbody>';
 
-				$h .= '<div class="util-table-title">'.self::getOtherNatureName($nature).' '.\main\DesignUi::getCounter($cOperationNature->count()).'</div>';
+					foreach($byNature as $nature => $cOperationNature) {
 
-				foreach($cOperationNature as $eOperation) {
+						if($cOperationNature->empty()) {
+							continue;
+						}
 
-					$amount = $eOperation['amountIncludingVat'];
+						$h .= self::getTitleLine(self::getOtherNatureName($nature).' '.\main\DesignUi::getCounter($cOperationNature->count()), 6);
 
-					$h .= '<div class="util-table-row">';
-						$h .= '<div class="journal-receipts-date">'.self::getDate($eOperation).'</div>';
-						$h .= '<div class="journal-receipts-document">'.IncomeBookUi::getDocument($eOperation).'</div>';
-						$h .= '<div class="journal-receipts-label">'.encode($eOperation['description']).'</div>';
-						$h .= '<div class="journal-receipts-entered text-end" data-label="'.s("Entré").'">'.($amount > 0 ? self::getAmount($amount) : '').'</div>';
-						$h .= '<div class="journal-receipts-exited text-end" data-label="'.s("Sorti").'">'.($amount < 0 ? self::getAmount(-1 * $amount) : '').'</div>';
-						$h .= '<div class="journal-receipts-gear">'.self::getGear($eStructure, $eOperation, CashReceiptsBookLib::OTHERS).'</div>';
-					$h .= '</div>';
+						foreach($cOperationNature as $eOperation) {
 
-				}
+							$amount = $eOperation['amountIncludingVat'];
+							$gear = self::getGear($eStructure, $eOperation, CashReceiptsBookLib::OTHERS);
 
-			}
+							$h .= '<tr'.($gear === '' ? '' : ' class="util-table-row-open"').'>';
+								$h .= '<td class="util-table-stack-dot">'.self::getDate($eOperation).'</td>';
+								$h .= '<td class="journal-list-document util-table-stack-muted"'.($eOperation['document'] === NULL ? ' data-label="'.s("numéro").'"' : '').'>'.IncomeBookUi::getDocument($eOperation).'</td>';
+								$h .= '<td class="util-list-subject text-break">'.encode($eOperation['description']).'</td>';
+								$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text" data-label="'.s("Entrée").'">'.($amount > 0 ? self::getUnitAmount($amount) : '').'</td>';
+								$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text" data-label="'.s("Sortie").'">'.($amount < 0 ? self::getUnitAmount(-1 * $amount) : '').'</td>';
+								$h .= '<td class="td-min-content util-table-stack-action">'.($gear === '' ? self::getChevronPlaceholder() : $gear).'</td>';
+							$h .= '</tr>';
+
+						}
+
+					}
+
+				$h .= '</tbody>';
+
+			$h .= '</table>';
 
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Les entrées de la roue d'une écriture qui attend sa fiche : les gestes du journal filtré, sous la même condition,
+	 * y compris sur une écriture figée, la fiche et son rattachement ne modifiant pas l'écriture.
+	 */
+	private static function getAssetItems(\structure\Structure $eStructure, \journal\Operation $eOperation): string {
+
+		if(
+			$eOperation['needsAsset'] === FALSE or
+			$eOperation->assertAttachAsset() === FALSE or
+			$eOperation->acceptAttachAssetState() === FALSE
+		) {
+			return '';
+		}
+
+		return \asset\AssetUi::getOperationActions($eStructure, $eOperation, menu: TRUE);
 
 	}
 
@@ -993,7 +1088,7 @@ class CashReceiptsBookUi {
 			CashReceiptsBookLib::OTHERS => ($amount < 0) ? s("Sortie du {date} de {amount}", $values) : s("Entrée du {date} de {amount}", $values),
 		};
 
-		return new JournalUi()->displayActions($eStructure, $eOperation, new \Search(), FALSE, $title);
+		return new JournalUi()->displayActions($eStructure, $eOperation, new \Search(), FALSE, $title, self::getAssetItems($eStructure, $eOperation), isRowMenu: TRUE);
 
 	}
 

@@ -96,6 +96,17 @@ class RejeuLib {
 	const STATE_AMORTIZATIONS = [];
 
 	/**
+	 * Les écarts d'à-nouveaux d'une ouverture reprise d'un cabinet, par structure, l'id de l'exercice ouvert, les
+	 * comptes et l'écart attendu moins la base de chacun : le compte de l'exploitant que la clôture a viré au capital
+	 * la veille, le fichier repris le virant le lendemain, les capitaux propres restent égaux (avis du 21/12/2026).
+	 * Un état, constant d'une nuit à l'autre, déclaré seulement quand les écarts d'à-nouveaux de l'exercice sont
+	 * exactement ceux-là : un autre compte, un autre montant, un seul des comptes ou une autre structure restent
+	 * des régressions.
+	 */
+	#[\ClosedSource]
+	const STATE_OPENING_TRANSFERS = [];
+
+	/**
 	 * Les écarts voulus, une entrée par règle qui change un calcul. Une entrée couvre un écart de son
 	 * contrôle, sur une clé qui commence par l'un de ses préfixes (compte, case, document), quand la
 	 * donnée qui le porte est antérieure à la date du commit : cette donnée a été écrite par le code
@@ -104,54 +115,74 @@ class RejeuLib {
 	 *
 	 * Forme : ['commit' => '<sha>', 'date' => 'AAAA-MM-JJ[ HH:MM:SS]', 'decision' => '<date, texte qui fonde>',
 	 * 'check' => self::<contrôle>, 'keys' => ['<préfixe>', ...], 'legalCategory' => ?int,
-	 * 'accountingType' => ?string]. Une entrée qu'aucun écart d'un passage complet ne couvre est périmée.
+	 * 'accountingType' => ?string], et 'isSameLines' => TRUE quand l'entrée ne couvre qu'un document archivé qui a
+	 * gardé son nombre de lignes. 'bound' => '<fait>' borne l'entrée à ce que son commit peut produire : le contrôle
+	 * établit les faits d'un écart sur la donnée enregistrée, et l'entrée ne couvre que ceux qui portent le sien.
+	 * Une entrée qu'aucun écart d'un passage complet ne couvre est périmée.
 	 */
 	const INTENDED_RULES = [
 		// Avant, l'affectation partait sous le hash des à-nouveaux : sa ligne annulait celle du résultat au 120
 		// ou au 129, et les capitaux propres (108, 110, 119) s'ouvraient déjà affectés
-		['commit' => 'fddc5b06a775aaf8d804fca0f39fa159f57986d3', 'date' => '2026-08-20', 'decision' => '2026-08-20, l\'affectation du résultat prend son propre groupe (`rn`)', 'check' => self::OPENING, 'keys' => ['108', '110', '119', '120', '129'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		['commit' => 'fddc5b06a775aaf8d804fca0f39fa159f57986d3', 'date' => '2026-08-20', 'decision' => '2026-08-20, l\'affectation du résultat prend son propre groupe (`rn`)', 'check' => self::RESULT, 'keys' => ['120', '129'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		['commit' => 'fddc5b06a775aaf8d804fca0f39fa159f57986d3', 'date' => '2026-08-20', 'decision' => '2026-08-20, l\'affectation du résultat prend son propre groupe (`rn`)', 'check' => self::ALLOCATION, 'keys' => ['108', '120', '129'], 'legalCategory' => NULL, 'accountingType' => NULL],
+		['commit' => 'fddc5b06a775aaf8d804fca0f39fa159f57986d3', 'date' => '2026-08-20', 'decision' => '2026-08-20, l\'affectation du résultat prend son propre groupe (`rn`)', 'check' => self::OPENING, 'keys' => ['108', '110', '119'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'allocatedOnRecord'],
+		['commit' => 'fddc5b06a775aaf8d804fca0f39fa159f57986d3', 'date' => '2026-08-20', 'decision' => '2026-08-20, l\'affectation du résultat prend son propre groupe (`rn`)', 'check' => self::RESULT, 'keys' => ['120', '129'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'resultOnRecord'],
+		['commit' => 'fddc5b06a775aaf8d804fca0f39fa159f57986d3', 'date' => '2026-08-20', 'decision' => '2026-08-20, l\'affectation du résultat prend son propre groupe (`rn`)', 'check' => self::ALLOCATION, 'keys' => ['108', '120', '129'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'allocationOnRecord'],
 		// L'en-tête du FEC prend la casse de l'article A47 A-1 du LPF (`Montantdevise`, `Idevise`) : la première
 		// ligne du FEC d'une archive plus ancienne diffère
-		['commit' => '0c3db40bc5b2fa2d629ef946bfbf714a7b614dff', 'date' => '2026-09-30', 'decision' => '2026-09-30, en-tête du FEC au format de l\'article A47 A-1 du LPF', 'check' => self::ARCHIVE, 'keys' => ['fec.ligne1'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		// Le corps du FEC et le plan archivés changent de CompteLib et de PieceRef, pas d'écriture : les montants
-		// restent gardés par le contrôle du FEC contre le journal. L'entrée de 5726e8e757 porte aussi 81d9899309 et
-		// a26e1f3dc9, qui le précèdent de quelques jours : une entrée à part pour chacun ne couvrirait aucune archive de plus
-		['commit' => '06f35bb8082217826bb7b3cde296de81ac102444', 'date' => '2026-11-09 14:01:19', 'decision' => '2026-11-09, un numéro de tiers garde son numéro en CompteNum et prend le nom du tiers', 'check' => self::ARCHIVE, 'keys' => ['fec.ligne', 'accounting-plan.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		['commit' => '5726e8e75708aaf658fb0656ec1ca1f43d504c97', 'date' => '2026-11-18 22:58:13', 'decision' => '2026-11-12 et 2026-11-18, PieceRef prend le numéro de pièce (81d9899309), CompteLib est lu dans le plan de l\'exercice (a26e1f3dc9), puis dans ceux des autres exercices', 'check' => self::ARCHIVE, 'keys' => ['fec.ligne', 'accounting-plan.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL],
+		['commit' => '0c3db40bc5b2fa2d629ef946bfbf714a7b614dff', 'date' => '2026-09-30', 'decision' => '2026-09-30, en-tête du FEC au format de l\'article A47 A-1 du LPF', 'check' => self::ARCHIVE, 'keys' => ['fec.ligne1'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'headerCaseOnly'],
+		// Avant, l'archive avait son propre FEC : le numéro du plan et non celui de la ligne, le nom lu dans le plan du
+		// dernier exercice, un montant nul écrit « 0 » : les mêmes écritures, aux mêmes montants. L'entrée de 5726e8e757
+		// porte aussi a26e1f3dc9, qui le précède de quelques heures.
+		// Limite : la borne ne lit ni le nom du compte ni celui de l'auxiliaire, un nom faux sur un FEC d'avant passe
+		['commit' => '06f35bb8082217826bb7b3cde296de81ac102444', 'date' => '2026-11-09 14:01:19', 'decision' => '2026-11-09, un numéro de tiers garde son numéro en CompteNum et prend le nom du tiers', 'check' => self::ARCHIVE, 'keys' => ['fec.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'sameEntries'],
+		['commit' => '5726e8e75708aaf658fb0656ec1ca1f43d504c97', 'date' => '2026-11-18 22:58:13', 'decision' => '2026-11-12 et 2026-11-18, PieceRef prend le numéro de pièce (81d9899309), CompteLib est lu dans le plan de l\'exercice (a26e1f3dc9), puis dans ceux des autres exercices', 'check' => self::ARCHIVE, 'keys' => ['fec.ligne', 'accounting-plan.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'onlyAccountNames'],
+		// Avant, la balance archivée regroupait les comptes à deux chiffres : elle en porte aujourd'hui les lignes à trois.
+		// Limite : deux montants échangés entre des comptes d'un même groupe passent, l'archive n'en gardant que la somme
+		['commit' => '6d7f03d272ba056e833c22024c413c8612e9c05c', 'date' => '2026-08-24 15:46:18', 'decision' => '2026-08-24, la balance regroupe les comptes à trois chiffres au moins', 'check' => self::ARCHIVE, 'keys' => ['balance.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'onlyFinerGrouping'],
+		// Avant, le bilan compensait les comptes 445 entre eux, et son archive écrivait à zéro le net du total du passif.
+		// Limite : un 445 faux du même montant à l'actif et au passif passe, l'archive n'en gardant que le solde
+		['commit' => '213b0dd6fd5c1ec4ac4d814f196dafaa3ae6e6a1', 'date' => '2026-10-07 09:47:54', 'decision' => '2026-10-07, les soldes des classes 4 et 5 se portent par sens, sans compensation (PCG, art. 1011-5)', 'check' => self::ARCHIVE, 'keys' => ['balance-sheet.ligne', 'opening.ligne', 'closing.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'onlyUnnettedVat'],
 		// Avant, le journal archivé lisait le nom d'un compte dans le plan du dernier exercice ouvert, et la balance
 		// dans le dernier compte lu parmi les plans de tous les exercices : quand deux plans nomment autrement le même
-		// numéro, une archive plus ancienne porte le nom d'un autre plan. L'entrée couvre le document entier : aucun
-		// contrôle du rejeu ne garde à part les montants du journal et de la balance archivés
-		['commit' => '6a52f45b444102a81ad5629011a62b5f59edbe72', 'date' => '2026-11-24 08:59:39', 'decision' => '2026-11-24, le journal et la balance archivés lisent le nom de chaque compte dans le plan de l\'exercice', 'check' => self::ARCHIVE, 'keys' => ['journal.ligne', 'balance.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL],
+		// numéro, une archive plus ancienne porte le nom d'un autre plan
+		['commit' => '6a52f45b444102a81ad5629011a62b5f59edbe72', 'date' => '2026-11-24 08:59:39', 'decision' => '2026-11-24, le journal et la balance archivés lisent le nom de chaque compte dans le plan de l\'exercice', 'check' => self::ARCHIVE, 'keys' => ['journal.ligne', 'balance.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'onlyAccountNames'],
 		// Avant, le bilan archivé (bilan, bilan d'ouverture, bilan de clôture) lisait le nom d'un compte dans le plan du
-		// dernier exercice : une archive plus ancienne peut donc porter le nom d'un autre plan. L'entrée couvre le
-		// document entier : aucun contrôle du rejeu ne garde à part les montants du bilan archivé
-		['commit' => 'c8cf7cc2aecc871211b5d6805756576211f57d89', 'date' => '2026-11-24 11:19:54', 'decision' => '2026-11-24, le bilan archivé lit le nom de chaque compte dans le plan de l\'exercice', 'check' => self::ARCHIVE, 'keys' => ['balance-sheet.ligne', 'opening.ligne', 'closing.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL],
+		// dernier exercice, ou le libellé d'une écriture : seul le nouveau nom se vérifie, au plan de l'exercice
+		['commit' => 'c8cf7cc2aecc871211b5d6805756576211f57d89', 'date' => '2026-11-24 11:19:54', 'decision' => '2026-11-24, le bilan archivé lit le nom de chaque compte dans le plan de l\'exercice', 'check' => self::ARCHIVE, 'keys' => ['balance-sheet.ligne', 'opening.ligne', 'closing.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'namesFromYearPlan'],
 		// La clé d'un écart de TVA commence par sa case
-		['commit' => '2e2d5e619fbf13a4e48c33498a792500382e84bb', 'date' => '2026-10-02 18:22:44', 'decision' => '2026-10-02, les subventions sortent de la case 0033 de la CA3', 'check' => self::VAT, 'keys' => ['case.0033'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		['commit' => '189cbac81847c16ac9572f776fb0416b6b784e97', 'date' => '2026-10-17 17:01:00', 'decision' => '2026-10-17, les ventes à 0 % passent de A1 en E2 (cases 0033 et 0979, avec la formule de A1)', 'check' => self::VAT, 'keys' => ['case.0033', 'case.0979'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		// Avant, sur un compte collectif de tiers dont l'ouverture portait des à-nouveaux nommés et une ligne sans tiers,
-		// chaque tiers recevait son solde de clôture précédent en plus de son à-nouveau nommé : le total du compte restait
-		// juste, sa part débitrice (actif) et sa part créditrice (dettes) non, et les totaux de ces deux rubriques avec elles
-		['commit' => '0ce889bfbc71405d34f8b762e61ac5aafd3cbf54', 'date' => '2026-11-23 19:53:05', 'decision' => '2026-11-23, l\'ouverture d\'un compte collectif de tiers reprend la clôture précédente tiers par tiers (PCG art. 112-2)', 'check' => self::PHOTO, 'keys' => [
-			'bilan.0.currentAssets.401.currentBrut', 'bilan.0.currentAssets.401.currentNet', 'bilan.0.debts.401.currentBrut', 'bilan.0.debts.401.currentNet',
-			'bilan.0.currentAssets.404.currentBrut', 'bilan.0.currentAssets.404.currentNet', 'bilan.0.debts.404.currentBrut', 'bilan.0.debts.404.currentNet',
-			'bilan.0.currentAssets.411.currentBrut', 'bilan.0.currentAssets.411.currentNet', 'bilan.0.debts.411.currentBrut', 'bilan.0.debts.411.currentNet',
-			'bilan.1.currentAssets.currentBrut', 'bilan.1.currentAssets.currentNet', 'bilan.1.debts.currentBrut', 'bilan.1.debts.currentNet',
-		], 'legalCategory' => NULL, 'accountingType' => NULL],
+		['commit' => '2e2d5e619fbf13a4e48c33498a792500382e84bb', 'date' => self::VAT_SUBSIDY_OUT_AT, 'decision' => '2026-10-02, les subventions sortent de la case 0033 de la CA3', 'check' => self::VAT, 'keys' => ['case.0033'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'subsidiesLeft'],
+		// L'écart de la 0979 est voulu, et le montant recalculé n'est pas juste pour autant : à la 448, 7973 vient d'un
+		// remboursement à 5,5 % enregistré au taux 0, et la déclaration exacte porterait 7967. Le défaut est le taux de l'écriture
+		['commit' => '189cbac81847c16ac9572f776fb0416b6b784e97', 'date' => '2026-10-17 17:01:00', 'decision' => '2026-10-17, les ventes à 0 % passent de A1 en E2 (case 0033, avec la formule de A1)', 'check' => self::VAT, 'keys' => ['case.0033'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'zeroRatedSalesMoved'],
+		// Avant, A1 comptait la taxe des ventes. Une photo de cette époque qui porte aussi des ventes à 0 % a les deux
+		// causes : la borne les couvre ensemble, et l'entrée de 189cbac ne prend que les photos d'après
+		['commit' => 'd262a695130883fcd871dfdc2243b319b495b991', 'date' => self::VAT_SALES_TAX_OUT_AT, 'decision' => '2026-09-20, la taxe d\'une vente n\'entre plus dans le chiffre d\'affaires de la déclaration', 'check' => self::VAT, 'keys' => ['case.0979'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'salesFromRecordedBases'],
+		['commit' => '189cbac81847c16ac9572f776fb0416b6b784e97', 'date' => '2026-10-17 17:01:00', 'decision' => '2026-10-17, A1 est la somme des bases du cadre B, moins A2, B2 et A3 ; une ligne au taux 0 n\'y entre pas', 'check' => self::VAT, 'keys' => ['case.0979'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'salesFromRecordedBases'],
 		// Avant, le registre d'un exercice portait aussi les fiches sans reprise acquises après sa clôture : un registre
 		// archivé plus ancien liste des biens que la régénération n'y met plus
-		['commit' => '09c9ad0e595d8305fda0acfa27ce49c92404ec2f', 'date' => '2026-12-02 22:12:17', 'decision' => '2026-12-02, le registre d\'un exercice ne porte plus une immobilisation acquise après sa clôture', 'check' => self::ARCHIVE, 'keys' => ['assets.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		// Avant, la valeur nette comptable du registre retranchait la valeur résiduelle, et sa valeur nette fiscale partait de
-		// la base comptable sans ce que le fiscal avait déduit de l'excédent réintégré : un registre archivé plus ancien porte
-		// d'autres valeurs nettes pour une fiche à valeur résiduelle ou dont la durée fiscale dépasse la durée comptable
-		['commit' => '52b9e98275497c91b6c236a790018f9182163e54', 'date' => '2026-12-05 10:00:09', 'decision' => '2026-12-04, le registre dit la valeur nette comptable valeur résiduelle comprise, et la valeur nette fiscale sur le prix de revient', 'check' => self::ARCHIVE, 'keys' => ['assets.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL],
-		// Avant, le produit d'une pièce de régularisation de TVA entrait en E2 : la déclaration de TVA déposée plus
-		// tôt porte une case 0033 que la régénération n'y met plus
-		['commit' => '515f3751f6c8ee3fc00e4c35678b9ba4bf3a2cec', 'date' => '2026-12-15 11:01:26', 'decision' => '2026-12-15, le produit d\'une pièce de régularisation de TVA n\'entre plus en E2 (case 0033)', 'check' => self::VAT, 'keys' => ['case.0033'], 'legalCategory' => NULL, 'accountingType' => NULL],
+		['commit' => '09c9ad0e595d8305fda0acfa27ce49c92404ec2f', 'date' => self::ASSETS_AFTER_CLOSE_OUT_AT, 'decision' => '2026-12-02, le registre d\'un exercice ne porte plus une immobilisation acquise après sa clôture', 'check' => self::ARCHIVE, 'keys' => ['assets.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'onlyLostAfterClose'],
+		// Avant, la valeur nette fiscale du registre partait de la base amortissable, et se confondait avec la valeur nette
+		// comptable : un registre archivé plus ancien garde la valeur de cette formule.
+		// Limite : une valeur nette fiscale fausse mais comprise entre zéro et le prix de revient passe
+		['commit' => '52b9e98275497c91b6c236a790018f9182163e54', 'date' => '2026-12-05 10:00:09', 'decision' => '2026-12-05, la valeur nette fiscale du registre part du prix de revient entier', 'check' => self::ARCHIVE, 'keys' => ['assets.ligne'], 'legalCategory' => NULL, 'accountingType' => NULL, 'bound' => 'onlyFiscalNetValue'],
+		// Avant, l'en-tête du plan comptable archivé portait « Code journal ? ». Ses lignes n'ont pas changé : l'entrée ne
+		// vaut que pour l'en-tête d'un plan qui garde le même nombre de lignes
+		['commit' => '917ccada7b104edc931ba98ab8e7712404b63f6e', 'date' => '2026-12-21 21:19:37', 'decision' => '2026-12-21, la colonne du plan comptable s\'intitule « Code journal »', 'check' => self::ARCHIVE, 'keys' => ['accounting-plan.ligne1'], 'legalCategory' => NULL, 'accountingType' => NULL, 'isSameLines' => TRUE],
+		// Avant, l'en-tête du compte de résultat archivé disait « Charges » puis « Produits », alors que ses lignes écrivent
+		// les produits d'abord. L'entrée ne vaut que pour ces deux titres échangés, à nombre de lignes égal
+		['commit' => 'b3f52e572347d2d33a8d572c41ef194a03927db9', 'date' => '2026-12-23 20:41:00', 'decision' => '2026-12-23, l\'en-tête du compte de résultat archivé nomme ses colonnes dans l\'ordre de ses lignes', 'check' => self::ARCHIVE, 'keys' => ['income-statement.ligne1'], 'legalCategory' => NULL, 'accountingType' => NULL, 'isSameLines' => TRUE, 'bound' => 'headerTitlesSwapped'],
 	];
+
+	// Le commit qui sort du registre les immobilisations acquises après la clôture (09c9ad0e59)
+	const ASSETS_AFTER_CLOSE_OUT_AT = '2026-12-02 22:12:17';
+
+	// Le commit qui présente le bilan au modèle, sur douze colonnes (cc5bcb2da1)
+	const BALANCE_SHEET_POSTS_AT = '2026-10-08 06:46:55';
+
+	// Le commit qui sort les subventions de la case 0033 (2e2d5e619f)
+	const VAT_SUBSIDY_OUT_AT = '2026-10-02 18:22:44';
+
+	// Le commit qui sort la taxe des ventes de la case 0979 (d262a69513)
+	const VAT_SALES_TAX_OUT_AT = '2026-09-20 23:06:19';
 
 	/**
 	 * Deux changements de code que le rejeu défait sur une archive des SIG plus ancienne, plutôt que de déclarer
@@ -427,13 +458,17 @@ class RejeuLib {
 
 	/**
 	 * La photo de la veille contre celle du jour. Une empreinte de donnée égale et un chiffre différent est
-	 * une alerte ; une empreinte différente dit que la donnée a bougé, et la photo se remplace sans alerte.
+	 * une alerte ; une empreinte différente dit que la donnée a bougé, et la photo se remplace sans alerte. Une photo
+	 * prise avant l'empreinte des tiers (`thirdParties`) ne se compare que sur l'autre.
 	 *
 	 * @return array{moved: bool, gaps: list<array{key: string, expected: float, base: float}>}
 	 */
 	public static function comparePhoto(array $before, array $after): array {
 
-		if($before['fingerprint'] !== $after['fingerprint']) {
+		if(
+			$before['fingerprint'] !== $after['fingerprint'] or
+			(isset($before['thirdParties']) and $before['thirdParties'] !== $after['thirdParties'])
+		) {
 			return ['moved' => TRUE, 'gaps' => []];
 		}
 
@@ -446,7 +481,7 @@ class RejeuLib {
 	 * Le classement d'un écart : voulu quand une entrée le couvre sur une donnée antérieure à son commit,
 	 * sinon régression présumée. La donnée bougée est décidée avant, par le contrôle qui le sait.
 	 *
-	 * @param array{check: string, key: string, dataDate: string, legalCategory: ?int, accountingType: ?string} $gap
+	 * @param array{check: string, key: string, dataDate: string, legalCategory: ?int, accountingType: ?string, facts?: array<string, bool>} $gap
 	 * @return array{class: string, rule: ?int}
 	 */
 	public static function classify(array $gap, array $rules = self::INTENDED_RULES): array {
@@ -456,7 +491,9 @@ class RejeuLib {
 			if(
 				$rule['check'] !== $gap['check'] or
 				($rule['legalCategory'] !== NULL and $rule['legalCategory'] !== $gap['legalCategory']) or
-				($rule['accountingType'] !== NULL and $rule['accountingType'] !== $gap['accountingType'])
+				($rule['accountingType'] !== NULL and $rule['accountingType'] !== $gap['accountingType']) or
+				(($rule['isSameLines'] ?? FALSE) and $gap['expected'] !== $gap['base']) or
+				(isset($rule['bound']) and ($gap['facts'][$rule['bound']] ?? FALSE) === FALSE)
 			) {
 				continue;
 			}
@@ -495,6 +532,154 @@ class RejeuLib {
 		}
 
 		return $classified;
+
+	}
+
+	/**
+	 * Le résultat que l'affectation d'avant fddc5b06a7 a laissé en base : une ligne au débit et une au crédit, du même
+	 * montant, sur le 120 ou sur le 129. Positif pour un bénéfice (120), négatif pour une perte (129). NULL sans cette
+	 * paire, ou quand les deux comptes en portent : rien ne borne alors l'écart.
+	 */
+	public static function getRecordedResult(\Collection $cOperation): ?float {
+
+		$amounts = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$class = substr($eOperation['accountLabel'], 0, 3);
+
+			if(in_array($class, [\account\AccountSetting::PROFIT_RESULT_CLASS, \account\AccountSetting::LOSS_RESULT_CLASS], TRUE)) {
+				$amounts[$class][$eOperation['type']] = ($amounts[$class][$eOperation['type']] ?? 0) + $eOperation['amount'];
+			}
+
+		}
+
+		if(count($amounts) !== 1) {
+			return NULL;
+		}
+
+		$class = (string)array_key_first($amounts);
+		$credit = $amounts[$class][\journal\Operation::CREDIT] ?? 0;
+		$debit = $amounts[$class][\journal\Operation::DEBIT] ?? 0;
+
+		if($credit < 0.005 or abs($credit - $debit) >= 0.005) {
+			return NULL;
+		}
+
+		return ($class === \account\AccountSetting::PROFIT_RESULT_CLASS) ? $credit : -$credit;
+
+	}
+
+	/**
+	 * Les faits d'un écart que bornent les entrées de l'affectation, sur le résultat enregistré (getRecordedResult()),
+	 * les montants comptés au crédit.
+	 *
+	 * - allocatedOnRecord : le capital ou le report à nouveau (108, 110, 119) s'ouvre déjà affecté de ce résultat, et
+	 *   l'ensemble de ces comptes ne l'a reçu qu'une fois.
+	 * - resultOnRecord : la ligne de résultat attendue est ce résultat, que la base annule au même compte.
+	 * - allocationOnRecord : la ligne d'affectation attendue porte ce résultat, au 12 ou en contrepartie, et aucune
+	 *   n'est enregistrée à part.
+	 *
+	 * @param list<array{key: string, expected: float, base: float}> $gaps tous les écarts de la comparaison
+	 * @return array{allocatedOnRecord: bool, resultOnRecord: bool, allocationOnRecord: bool}
+	 */
+	public static function getOpeningFacts(string $key, float $expected, float $base, ?float $result, array $gaps): array {
+
+		$account = substr($key, 0, 3);
+		$isResultAccount = in_array($account, [\account\AccountSetting::PROFIT_RESULT_CLASS, \account\AccountSetting::LOSS_RESULT_CLASS], TRUE);
+		$isCounterpart = fn(string $key) => in_array(substr($key, 0, 3), ['108', '110', '119'], TRUE);
+		$isSame = fn(float $first, float $second) => abs($first - $second) < 0.005;
+
+		$transferred = array_sum(array_map(fn(array $gap) => $isCounterpart($gap['key']) ? $gap['base'] - $gap['expected'] : 0, $gaps));
+
+		return [
+			'allocatedOnRecord' => ($result !== NULL and $isCounterpart($key) and $isSame($base - $expected, $result) and $isSame($transferred, $result)),
+			'resultOnRecord' => ($result !== NULL and $isResultAccount and $isSame($base, 0) and $isSame($expected, $result)),
+			'allocationOnRecord' => ($result !== NULL and $isSame($base, 0) and $isSame($expected, $isResultAccount ? -$result : $result)),
+		];
+
+	}
+
+	/**
+	 * Les faits d'un en-tête : le nouvel en-tête du FEC n'en change que la casse (headerCaseOnly), celui d'un compte
+	 * de résultat échange ses deux titres (headerTitlesSwapped).
+	 *
+	 * @return array{headerCaseOnly: bool, headerTitlesSwapped: bool}
+	 */
+	public static function getHeaderFacts(string $expected, string $base): array {
+
+		$header = fn(string $csv) => mb_strtolower(rtrim(explode("\n", $csv)[0], "\r"));
+
+		// Les titres des deux côtés d'un compte de résultat sont ses deuxième et cinquième colonnes
+		$new = str_getcsv($header($expected), ';', '"', '');
+		$old = str_getcsv($header($base), ';', '"', '');
+		$swapped = $new;
+
+		if(count($new) === 6) {
+			[$swapped[1], $swapped[4]] = [$new[4], $new[1]];
+		}
+
+		return [
+			'headerCaseOnly' => ($header($expected) === $header($base)),
+			'headerTitlesSwapped' => ($swapped !== $new and $swapped === $old),
+		];
+
+	}
+
+	/**
+	 * Les faits d'une déclaration de TVA que bornent les entrées des cases 0033 (E2) et 0979 (A1). Ils partent des
+	 * montants enregistrés au dépôt : reprendre la formule du code sur les montants recalculés ne bornerait rien.
+	 *
+	 * Ce qu'A1 perd, moins la taxe des ventes pour une photo d'avant VAT_SALES_TAX_OUT_AT, se retrouve en E2 ou en F8
+	 * (0039, absente des photos anciennes, lue au recalcul). Une photo d'avant VAT_SUBSIDY_OUT_AT porte en E2 des
+	 * subventions qui n'y sont plus. La tolérance est de 0,50 € par montant arrondi en jeu, et d'un euro par taux quand
+	 * la taxe se retranche. La taxe d'une photo qui porte A2, B2 ou A3 mêle celle de ventes et celle d'opérations
+	 * qu'A1 ne comptait pas : elle ne se retranche pas, et l'écart reste à examiner.
+	 *
+	 * - salesFromRecordedBases : A1 recalculé égale les bases enregistrées du cadre B, moins A2, B2 et A3, et rien
+	 *   de ce qu'il perd ne disparaît.
+	 * - zeroRatedSalesMoved : de même, avec un montant passé d'A1 en E2 ou en F8.
+	 * - subsidiesLeft : E2 baisse du montant des subventions de la période.
+	 *
+	 * @param array $recorded les cases de la photo (collectedData)
+	 * @param array $recalculated les cases recalculées
+	 * @param list<string> $taxFields les cases de taxe du cadre B, dont les bases portent le suffixe -base
+	 * @return array{salesFromRecordedBases: bool, zeroRatedSalesMoved: bool, subsidiesLeft: bool}
+	 */
+	public static function getVatFacts(array $recorded, array $recalculated, array $taxFields, float $subsidies, string $savedAt): array {
+
+		$before = fn(string $field) => (float)($recorded[$field] ?? 0);
+		$after = fn(string $field) => (float)($recalculated[$field] ?? 0);
+		$getRounding = fn(array $amounts) => 0.5 * count(array_filter($amounts));
+
+		$bases = array_sum(array_map(fn(string $field) => $before($field.'-base'), $taxFields));
+		$outOfSales = [$before('0981'), $before('0031'), $before('0044')];
+		$hasSales = array_key_exists('0979', $recorded);
+
+		$subsidiesRecorded = (strcmp($savedAt, self::VAT_SUBSIDY_OUT_AT) < 0) ? $subsidies : 0.0;
+
+		$taxes = array_filter(array_map($before, $taxFields));
+		$salesTax = (strcmp($savedAt, self::VAT_SALES_TAX_OUT_AT) < 0 and array_filter($outOfSales) === []) ? array_sum($taxes) : 0.0;
+
+		// Ce qu'A1 perd sans que la taxe l'explique
+		$moved = $before('0979') - $after('0979') - $salesTax;
+
+		$otherSide = [$before('0033'), $subsidiesRecorded, $after('0033'), $after('0039')];
+		$tolerance = ($salesTax !== 0.0) ?
+			count($taxes) + $getRounding([$before('0033'), $after('0033'), $after('0039')]) :
+			$getRounding([...$otherSide, $before('0979'), $after('0979')]);
+
+		$isKept = ($hasSales and abs($moved + $before('0033') - $subsidiesRecorded - $after('0033') + $after('0039')) <= $tolerance + 0.001);
+
+		return [
+			'salesFromRecordedBases' => ($isKept and abs($after('0979') - round($bases - array_sum($outOfSales))) < 0.005),
+			'zeroRatedSalesMoved' => ($isKept and abs($moved) > (($salesTax !== 0.0) ? count($taxes) : 0.5)),
+			'subsidiesLeft' => (
+				abs($subsidies) >= 0.5 and
+				$before('0033') > $after('0033') and
+				abs($before('0033') - $after('0033') - $subsidies) <= $getRounding([$before('0033'), $after('0033'), $subsidies]) + 0.001
+			),
+		];
 
 	}
 
@@ -623,7 +808,7 @@ class RejeuLib {
 
 	}
 
-	private static function addGap(array &$result, string $check, FinancialYear $eFinancialYear, string $key, float $expected, float $base, string $dataDate, ?string $class = NULL): void {
+	private static function addGap(array &$result, string $check, FinancialYear $eFinancialYear, string $key, float $expected, float $base, string $dataDate, ?string $class = NULL, array $facts = []): void {
 
 		$gap = [
 			'check' => $check,
@@ -634,6 +819,7 @@ class RejeuLib {
 			'dataDate' => $dataDate,
 			'legalCategory' => $eFinancialYear['legalCategory'],
 			'accountingType' => $eFinancialYear['accountingType'],
+			'facts' => $facts,
 		];
 
 		$gap += self::classifyWith($gap, $class);
@@ -721,8 +907,15 @@ class RejeuLib {
 			$cOperationExpected->mergeCollection(OpeningLib::getResultOperation($eFinancialYear, $eFinancialYearNext, 'rejeu', 'rejeu-rn')->find(fn($eOperation) => $eOperation['hash'] === 'rejeu'));
 		}
 
-		foreach(self::compareAmounts(self::sumByAccount($cOperationExpected), self::sumByAccount($cOperationOpening)) as $gap) {
-			self::addGap($result, $check, $eFinancialYear, $gap['key'], $gap['expected'], $gap['base'], $dataDate, $class);
+		$isResultAccount = fn($eOperation) => in_array(substr($eOperation['accountLabel'], 0, 3), [\account\AccountSetting::PROFIT_RESULT_CLASS, \account\AccountSetting::LOSS_RESULT_CLASS], TRUE);
+
+		$recordedResult = ($isEntryBalance === FALSE and $isOpeningWritten) ? self::getRecordedResult($cOperationBase) : NULL;
+
+		$gaps = self::compareAmounts(self::sumByAccount($cOperationExpected), self::sumByAccount($cOperationOpening));
+		$isStateTransfer = self::isStateOpeningTransfer($eStructure['id'], $eFinancialYearNext['id'], $gaps);
+
+		foreach($gaps as $gap) {
+			self::addGap($result, $check, $eFinancialYear, $gap['key'], $gap['expected'], $gap['base'], $dataDate, $isStateTransfer ? self::STATE : $class, self::getOpeningFacts($gap['key'], $gap['expected'], $gap['base'], $recordedResult, $gaps));
 		}
 
 		if($isEntryBalance or $isOpeningWritten === FALSE) {
@@ -731,7 +924,6 @@ class RejeuLib {
 
 		$cOperationResult = OpeningLib::getResultOperation($eFinancialYear, $eFinancialYearNext, 'rejeu', 'rejeu-rn');
 
-		$isResultAccount = fn($eOperation) => in_array(substr($eOperation['accountLabel'], 0, 3), [\account\AccountSetting::PROFIT_RESULT_CLASS, \account\AccountSetting::LOSS_RESULT_CLASS], TRUE);
 		$isAllocation = fn($eOperation) => str_ends_with($eOperation['hash'], \journal\JournalSetting::HASH_LETTER_ALLOCATION.\journal\JournalSetting::HASH_LETTER_RETAINED);
 
 		$result['counts'][self::RESULT]++;
@@ -739,8 +931,10 @@ class RejeuLib {
 		$expected = self::sumByAccount($cOperationResult->find(fn($eOperation) => $eOperation['hash'] === 'rejeu' and $isResultAccount($eOperation)));
 		$base = self::sumByAccount($cOperationBase->find(fn($eOperation) => $eOperation['isOpening'] === FALSE and self::isBalanceTakeover(FALSE, $eOperation['hash']) and $isResultAccount($eOperation)));
 
-		foreach(self::compareAmounts($expected, $base) as $gap) {
-			self::addGap($result, self::RESULT, $eFinancialYear, $gap['key'], $gap['expected'], $gap['base'], $dataDate, $class);
+		$gaps = self::compareAmounts($expected, $base);
+
+		foreach($gaps as $gap) {
+			self::addGap($result, self::RESULT, $eFinancialYear, $gap['key'], $gap['expected'], $gap['base'], $dataDate, $class, self::getOpeningFacts($gap['key'], $gap['expected'], $gap['base'], $recordedResult, $gaps));
 		}
 
 		// En société, l'affectation se date du procès-verbal et se saisit à part (ResultAllocationLib)
@@ -753,8 +947,10 @@ class RejeuLib {
 		$expected = self::sumByAccount($cOperationResult->find(fn($eOperation) => $eOperation['hash'] === 'rejeu-rn'));
 		$base = self::sumByAccount($cOperationBase->find($isAllocation));
 
-		foreach(self::compareAmounts($expected, $base) as $gap) {
-			self::addGap($result, self::ALLOCATION, $eFinancialYear, $gap['key'], $gap['expected'], $gap['base'], $dataDate, $class);
+		$gaps = self::compareAmounts($expected, $base);
+
+		foreach($gaps as $gap) {
+			self::addGap($result, self::ALLOCATION, $eFinancialYear, $gap['key'], $gap['expected'], $gap['base'], $dataDate, $class, self::getOpeningFacts($gap['key'], $gap['expected'], $gap['base'], $recordedResult, $gaps));
 		}
 
 	}
@@ -1073,6 +1269,32 @@ class RejeuLib {
 	}
 
 	/**
+	 * Les écarts d'à-nouveaux d'un exercice ouvert que STATE_OPENING_TRANSFERS déclare : les mêmes comptes, ni plus
+	 * ni moins, chacun au centime de l'écart déclaré.
+	 *
+	 * @param list<array{key: string, expected: float, base: float}> $gaps
+	 */
+	public static function isStateOpeningTransfer(int $structureId, int $financialYearId, array $gaps, array $states = self::STATE_OPENING_TRANSFERS): bool {
+
+		$declared = $states[$structureId][$financialYearId] ?? [];
+
+		if($declared === [] or count($gaps) !== count($declared)) {
+			return FALSE;
+		}
+
+		foreach($gaps as $gap) {
+
+			if(isset($declared[$gap['key']]) === FALSE or abs(round($gap['expected'] - $gap['base'], 2) - (float)$declared[$gap['key']]) >= 0.005) {
+				return FALSE;
+			}
+
+		}
+
+		return TRUE;
+
+	}
+
+	/**
 	 * Un écart de dotations que STATE_AMORTIZATIONS déclare, sur le compte exact et l'exercice exact.
 	 */
 	public static function isStateAmortization(int $structureId, int $financialYearId, string $accountLabel, array $states = self::STATE_AMORTIZATIONS): bool {
@@ -1215,8 +1437,18 @@ class RejeuLib {
 
 			if(Document::getKind($eArchiveDocument['type']) === ArchiveSetting::SIG) {
 				$csv = self::generateSigAsArchived($eArchiveDocument['archive']['financialYear'], (string)$eArchiveDocument['archive']['createdAt']);
+			} else if(self::isAccountsBalanceSheet($eArchiveDocument['type'], $eArchiveDocument['csv'], (string)$eArchiveDocument['archive']['createdAt'])) {
+				$csv = self::generateBalanceSheetAsArchived($eArchiveDocument['archive']['financialYear'], Document::getKind($eArchiveDocument['type']));
 			} else {
 				$csv = ArchiveDocumentLib::generate($eArchiveDocument);
+			}
+
+			if(Document::getKind($eArchiveDocument['type']) === ArchiveSetting::INCOME_STATEMENT) {
+				$csv = self::getIncomeStatementAsArchived($csv, $eArchiveDocument['csv']);
+			}
+
+			if(Document::getKind($eArchiveDocument['type']) === ArchiveSetting::ASSETS) {
+				$csv = self::getRegisterAsArchived($csv, $eArchiveDocument['csv']);
 			}
 
 			if(hash('sha256', $csv) === $eArchiveDocument['sha256']) {
@@ -1233,17 +1465,576 @@ class RejeuLib {
 
 			$class = self::isDocumentMoved($eArchiveDocument['type'], $movedByArchive[$movedKey]) ? self::DATA_MOVED : NULL;
 
+			$plans ??= self::getPlanNames();
+			$facts = self::getArchiveFacts(Document::getKind($eArchiveDocument['type']), $csv, $eArchiveDocument['csv'], $eFinancialYear['id'], (string)$eFinancialYear['endDate'], $archivedAt, $plans);
+
 			// Clé du document : son type, puis la première ligne qui diffère ; les montants sont des nombres de lignes.
 			// L'en-tête se juge à part, pour qu'un en-tête changé ne cache pas un écart plus bas.
 			if($lines['first'] === 1) {
-				self::addGap($result, self::ARCHIVE, $eFinancialYear, $eArchiveDocument['type'].'.ligne1', (float)$lines['countExpected'], (float)$lines['countBase'], $archivedAt, $class);
+				self::addGap($result, self::ARCHIVE, $eFinancialYear, $eArchiveDocument['type'].'.ligne1', (float)$lines['countExpected'], (float)$lines['countBase'], $archivedAt, $class, $facts);
 			}
 
 			if($lines['firstBody'] !== NULL) {
-				self::addGap($result, self::ARCHIVE, $eFinancialYear, $eArchiveDocument['type'].'.ligne'.$lines['firstBody'], (float)$lines['countExpected'], (float)$lines['countBase'], $archivedAt, $class);
+				self::addGap($result, self::ARCHIVE, $eFinancialYear, $eArchiveDocument['type'].'.ligne'.$lines['firstBody'], (float)$lines['countExpected'], (float)$lines['countBase'], $archivedAt, $class, $facts);
 			}
 
 		}
+
+	}
+
+	/**
+	 * Un bilan archivé à dix colonnes avant la présentation au modèle, qui en a douze.
+	 */
+	public static function isAccountsBalanceSheet(string $type, string $archived, string $archivedAt): bool {
+
+		$isBalanceSheet = in_array(Document::getKind($type), [ArchiveSetting::BALANCE_SHEET, ArchiveSetting::OPENING, ArchiveSetting::CLOSING], TRUE);
+
+		return (
+			$isBalanceSheet and
+			strcmp($archivedAt, self::BALANCE_SHEET_POSTS_AT) < 0 and
+			count(self::parseCsv($archived)[0] ?? []) === 10
+		);
+
+	}
+
+	/**
+	 * Le bilan compte par compte comme son archive le lisait, à trois chiffres : la présentation au modèle lit
+	 * le détail des comptes, et ne se compare pas à une archive plus ancienne qu'elle.
+	 */
+	public static function generateBalanceSheetAsArchived(FinancialYear $eFinancialYear, string $kind): string {
+
+		$type = match($kind) {
+			ArchiveSetting::BALANCE_SHEET => DocumentLib::CLOSING_PROVISIONAL,
+			ArchiveSetting::OPENING => DocumentLib::OPENING,
+			ArchiveSetting::CLOSING => 'closing',
+		};
+
+		[$balanceSheetData, $totals] = \overview\BalanceSheetLib::getData($eFinancialYear, new FinancialYear(), FALSE, $type);
+
+		return trim(\util\CsvLib::toCsv(ArchiveDocumentLib::getBalanceSheetDocument($eFinancialYear, $balanceSheetData, $totals)));
+
+	}
+
+	/**
+	 * Les noms que les plans donnent à chaque numéro, et les exercices qui les leur donnent, 0 pour un compte commun.
+	 *
+	 * @return array<string, array<string, list<int>>>
+	 */
+	private static function getPlanNames(): array {
+
+		$names = [];
+
+		$cAccount = \account\Account::model()
+			->select(['class', 'description', 'financialYear'])
+			->getCollection(index: NULL);
+
+		foreach($cAccount as $eAccount) {
+			$names[$eAccount['class']][mb_strtolower($eAccount['description'])][] = $eAccount['financialYear']->empty() ? 0 : $eAccount['financialYear']['id'];
+		}
+
+		return $names;
+
+	}
+
+	/**
+	 * Les faits d'un document archivé, que bornent les entrées des archives. Chacun dit ce qu'un commit peut
+	 * changer, et ne tient que si le reste du document est le même.
+	 *
+	 * - headerCaseOnly : le nouvel en-tête du FEC n'en change que la casse.
+	 * - headerTitlesSwapped : le nouvel en-tête échange les deux titres d'un compte de résultat, et rien d'autre.
+	 * - sameEntries : chaque ligne du FEC archivé se retrouve, avec son numéro, ses dates, sa pièce, son libellé
+	 *   d'écriture et ses montants, sur un numéro de compte qui commence par celui de l'archive.
+	 * - onlyAccountNames : seuls des noms de compte changent, l'ancien est vide ou vient d'un plan de la structure, et
+	 *   le nouveau est celui du plan de l'exercice archivé.
+	 * - onlyLostAfterClose : le registre ne fait que perdre des immobilisations acquises après la clôture.
+	 * - onlyFiscalNetValue : ces lignes mises à part, seule la dernière colonne change, et l'archive l'égalait à la
+	 *   valeur nette comptable.
+	 * - namesFromYearPlan : sur un bilan, seuls des noms changent, et chaque nouveau nom est celui du plan de l'exercice.
+	 * - onlyFinerGrouping : sur la balance, des lignes se détaillent à trois chiffres, à débits et crédits égaux.
+	 * - onlyUnnettedVat : sur un bilan à dix colonnes, seule la TVA cesse de se compenser entre l'actif et le passif.
+	 *
+	 * @param array<string, array<string, list<int>>> $plans les noms des comptes, getPlanNames()
+	 * @return array<string, bool>
+	 */
+	public static function getArchiveFacts(string $kind, string $regenerated, string $archived, int $financialYearId, string $endDate, string $archivedAt, array $plans): array {
+
+		$new = self::parseCsv($regenerated);
+		$old = self::parseCsv($archived);
+
+		$facts = self::getHeaderFacts($regenerated, $archived) + [
+			'sameEntries' => FALSE, 'onlyAccountNames' => FALSE, 'namesFromYearPlan' => FALSE, 'onlyFinerGrouping' => FALSE,
+			'onlyUnnettedVat' => FALSE, 'onlyLostAfterClose' => FALSE, 'onlyFiscalNetValue' => FALSE,
+		];
+
+		if($kind === ArchiveSetting::FEC) {
+			$facts['sameEntries'] = self::hasSameEntries(array_slice($new, 1), array_slice($old, 1));
+		}
+
+		if($kind === ArchiveSetting::ASSETS) {
+			$facts = self::getRegisterFacts($new, $old, $endDate, $archivedAt) + $facts;
+		} else {
+
+			$facts['onlyAccountNames'] = self::hasOnlyAccountNames($kind, $new, $old, $financialYearId, $plans, isOldNameKnown: TRUE);
+
+			if(in_array($kind, [ArchiveSetting::BALANCE_SHEET, ArchiveSetting::OPENING, ArchiveSetting::CLOSING], TRUE)) {
+				$facts['namesFromYearPlan'] = self::hasOnlyAccountNames($kind, $new, $old, $financialYearId, $plans, isOldNameKnown: FALSE);
+				$facts['onlyUnnettedVat'] = self::hasOnlyUnnettedVat($new, $old, $financialYearId, $plans);
+			}
+
+			if($kind === ArchiveSetting::BALANCE) {
+				$facts['onlyFinerGrouping'] = self::hasOnlyFinerGrouping($new, $old, $financialYearId, $plans);
+			}
+
+		}
+
+		return $facts;
+
+	}
+
+	private static function parseCsv(string $csv): array {
+
+		$stream = fopen('php://temp', 'r+');
+		fwrite($stream, $csv);
+		rewind($stream);
+
+		$lines = [];
+
+		while(($line = fgetcsv($stream, separator: ';', escape: '')) !== FALSE) {
+			$lines[] = $line;
+		}
+
+		fclose($stream);
+
+		return $lines;
+
+	}
+
+	private static function getCsvAmount(string $amount): float {
+
+		\Filter::normalize('float', $amount);
+
+		return round((float)$amount, 2);
+
+	}
+
+	private static function hasSameEntries(array $new, array $old): bool {
+
+		if(count($new) !== count($old)) {
+			return FALSE;
+		}
+
+		// Numéro, date, compte auxiliaire, pièce, libellé d'écriture, lettrage et sa date, date de validation, devise,
+		// date et mode de règlement, débit, crédit, montant en devise sans son signe, nombre de colonnes et colonnes suivantes
+		$key = fn(array $line) => json_encode([
+			count($line), array_slice($line, 20),
+			$line[2] ?? '', $line[3] ?? '', $line[6] ?? '', $line[8] ?? '', $line[10] ?? '', $line[13] ?? '', $line[14] ?? '',
+			$line[15] ?? '', $line[17] ?? '', $line[18] ?? '', $line[19] ?? '',
+			self::getCsvAmount($line[11] ?? ''), self::getCsvAmount($line[12] ?? ''), abs(self::getCsvAmount($line[16] ?? '')),
+		]);
+
+		$left = [];
+
+		foreach($new as $line) {
+			$left[$key($line)][] = $line;
+		}
+
+		// Les numéros les plus longs d'abord, pour qu'un numéro court ne prenne pas la ligne d'un plus précis
+		usort($old, fn(array $line1, array $line2) => strlen($line2[4]) <=> strlen($line1[4]));
+
+		foreach($old as $line) {
+
+			// Le code et le libellé du journal et la date de la pièce se sont remplis : vides à l'archive, ou égaux
+			$found = array_find_key($left[$key($line)] ?? [], fn(array $candidate) => (
+				str_starts_with($candidate[4], $line[4]) and
+				array_all([0, 1, 9], fn(int $column) => ($line[$column] ?? '') === '' or $line[$column] === ($candidate[$column] ?? ''))
+			));
+
+			if($found === NULL) {
+				return FALSE;
+			}
+
+			unset($left[$key($line)][$found]);
+
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Le numéro d'un compte puis ses préfixes, du plus long au plus court, jusqu'à la classe à deux chiffres.
+	 *
+	 * @return list<string>
+	 */
+	private static function getClasses(string $account): array {
+		return array_map(fn(int $length) => substr($account, 0, $length), range(strlen($account), min(2, strlen($account))));
+	}
+
+	/**
+	 * Le nom est celui que le plan de l'exercice donne au compte, à la classe la plus précise qu'il porte.
+	 */
+	private static function isYearName(string $account, string $name, int $financialYearId, array $plans): bool {
+
+		foreach(self::getClasses($account) as $class) {
+
+			$names = array_filter($plans[$class] ?? [], fn(array $years) => in_array($financialYearId, $years, TRUE));
+
+			if($names !== []) {
+				return isset($names[mb_strtolower(ltrim($name, "'"))]);
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	private static function hasOnlyAccountNames(string $kind, array $new, array $old, int $financialYearId, array $plans, bool $isOldNameKnown): bool {
+
+		// Colonne d'un nom => colonne du numéro de son compte
+		$columns = match($kind) {
+			ArchiveSetting::FEC => [5 => 4, 7 => 6],
+			ArchiveSetting::JOURNAL => [4 => 3],
+			ArchiveSetting::BALANCE, ArchiveSetting::ACCOUNTING_PLAN => [1 => 0],
+			// Un bilan compte par compte a dix colonnes, un bilan au modèle douze
+			ArchiveSetting::BALANCE_SHEET, ArchiveSetting::OPENING, ArchiveSetting::CLOSING => count($old[0] ?? []) === 10 ? [1 => 0, 6 => 5] : [2 => 1, 8 => 7],
+			default => [],
+		};
+
+		if($columns === [] or count($new) !== count($old)) {
+			return FALSE;
+		}
+
+		foreach($old as $number => $line) {
+
+			if(count($line) !== count($new[$number])) {
+				return FALSE;
+			}
+
+			foreach($line as $column => $cell) {
+
+				if($cell === $new[$number][$column]) {
+					continue;
+				}
+
+				if($number === 0 or isset($columns[$column]) === FALSE) {
+					return FALSE;
+				}
+
+				$account = $line[$columns[$column]];
+				// Une archive laissait vide le nom d'un compte qu'elle ne trouvait pas
+				$isKnown = ($cell === '' or array_any(self::getClasses($account), fn(string $class) => isset($plans[$class][mb_strtolower(ltrim($cell, "'"))])));
+
+				if(
+					($isOldNameKnown and $isKnown === FALSE) or
+					self::isYearName($account, $new[$number][$column], $financialYearId, $plans) === FALSE
+				) {
+					return FALSE;
+				}
+
+			}
+
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * La balance archivée regroupait à deux chiffres des comptes qu'elle détaille aujourd'hui à trois : chaque ligne
+	 * archivée se retrouve telle quelle, ou en lignes plus précises dont les débits et les crédits font les siens.
+	 */
+	private static function hasOnlyFinerGrouping(array $new, array $old, int $financialYearId, array $plans): bool {
+
+		if(($new[0] ?? NULL) !== ($old[0] ?? NULL)) {
+			return FALSE;
+		}
+
+		$left = array_slice($new, 1);
+		$old = array_slice($old, 1);
+		$isSame = fn(float $first, float $second) => abs($first - $second) < 0.005;
+
+		// Les deux colonnes de solde découlent du débit et du crédit cumulés
+		$hasBalance = fn(array $line) => (
+			count($line) === 6 and
+			$isSame(self::getCsvAmount($line[4]), max(self::getCsvAmount($line[2]) - self::getCsvAmount($line[3]), 0)) and
+			$isSame(self::getCsvAmount($line[5]), max(self::getCsvAmount($line[3]) - self::getCsvAmount($line[2]), 0))
+		);
+
+		// La balance nomme une ligne à trois chiffres du nom de son compte, ou de celui d'un de ses sous-comptes
+		$isChildName = fn(array $child) => array_any(
+			$plans,
+			fn(array $names, int|string $class) => str_starts_with((string)$class, $child[0]) and in_array($financialYearId, $names[mb_strtolower(ltrim($child[1], "'"))] ?? [], TRUE)
+		);
+
+		$grouped = [];
+
+		foreach($old as $line) {
+
+			$found = array_search($line, $left, TRUE);
+
+			if($found === FALSE) {
+				$grouped[] = $line;
+			} else {
+				unset($left[$found]);
+			}
+
+		}
+
+		// Les classes les plus précises d'abord, pour que « 4 » ne prenne pas les comptes d'un « 41 »
+		usort($grouped, fn(array $line1, array $line2) => strlen($line2[0]) <=> strlen($line1[0]));
+
+		foreach($grouped as $line) {
+
+			$children = array_filter($left, fn(array $child) => strlen($child[0]) === 3 and strlen($line[0]) < 3 and str_starts_with($child[0], $line[0]));
+
+			if(
+				$children === [] or
+				$hasBalance($line) === FALSE or
+				array_all($children, fn(array $child) => $hasBalance($child) and $isChildName($child)) === FALSE or
+				$isSame(array_sum(array_map(fn(array $child) => self::getCsvAmount($child[2]), $children)), self::getCsvAmount($line[2])) === FALSE or
+				$isSame(array_sum(array_map(fn(array $child) => self::getCsvAmount($child[3]), $children)), self::getCsvAmount($line[3])) === FALSE
+			) {
+				return FALSE;
+			}
+
+			$left = array_diff_key($left, $children);
+
+		}
+
+		return ($grouped !== [] and $left === []);
+
+	}
+
+	/**
+	 * Le bilan à dix colonnes d'avant 213b0dd6fd : l'actif et le passif des 445 montent du même montant, les totaux
+	 * qui les portent le suivent, et le net du total du passif, écrit à zéro, se remplit. Tout le reste est identique.
+	 */
+	private static function hasOnlyUnnettedVat(array $new, array $old, int $financialYearId, array $plans): bool {
+
+		if(($new[0] ?? NULL) !== ($old[0] ?? NULL) or count($new[0] ?? []) !== 10) {
+			return FALSE;
+		}
+
+		// Un côté du bilan : ses lignes de compte, ses lignes 445 cumulées et ses totaux, en brut, amortissement et net
+		$read = function(array $lines, int $from): array {
+
+			$side = ['accounts' => [], 'names' => [], 'vat' => [0.0, 0.0, 0.0], 'totals' => []];
+
+			foreach(array_slice($lines, 1) as $line) {
+
+				$cells = array_slice($line, $from, 5);
+
+				if(implode('', $cells) === '') {
+					continue;
+				}
+
+				[$class, $label] = $cells;
+				$amounts = array_map(self::getCsvAmount(...), array_slice($cells, 2));
+
+				if($class === '') {
+					$side['totals'][] = [$label, $amounts];
+				} else if($class === (string)\account\AccountSetting::VAT_CLASS) {
+					$side['names'][] = $label;
+					$side['vat'] = array_map(fn(float $sum, float $amount) => $sum + $amount, $side['vat'], $amounts);
+				} else {
+					$side['accounts'][] = $cells;
+				}
+
+			}
+
+			return $side;
+
+		};
+
+		$isClose = fn(float $first, float $second) => abs($first - $second) <= 1;
+		$raised = [];
+		$isNetFilled = FALSE;
+
+		foreach(['assets' => 0, 'liabilities' => 5] as $name => $from) {
+
+			$sideNew = $read($new, $from);
+			$sideOld = $read($old, $from);
+
+			if(
+				$sideNew['accounts'] !== $sideOld['accounts'] or
+				array_all($sideNew['names'], fn(string $label) => self::isYearName((string)\account\AccountSetting::VAT_CLASS, $label, $financialYearId, $plans)) === FALSE or
+				array_column($sideNew['totals'], 0) !== array_column($sideOld['totals'], 0)
+			) {
+				return FALSE;
+			}
+
+			[$brut, $depreciation, $net] = array_map(fn(float $after, float $before) => $after - $before, $sideNew['vat'], $sideOld['vat']);
+
+			if($brut < 0 or $isClose($depreciation, 0) === FALSE or $isClose($net, $brut) === FALSE) {
+				return FALSE;
+			}
+
+			$raised[$name] = $brut;
+			$changed = 0;
+
+			foreach($sideNew['totals'] as $number => [, $after]) {
+
+				$before = $sideOld['totals'][$number][1];
+
+				// Le total du passif, dernière ligne de son côté, dont l'archive écrivait le net à zéro
+				$isLast = ($name === 'liabilities' and $number === count($sideNew['totals']) - 1);
+
+				if($isLast and $before[2] === 0.0 and $after[2] !== 0.0 and $isClose($after[2], $after[0] - $after[1])) {
+					$isNetFilled = TRUE;
+					$before[2] = $after[2] - ($after[0] - $before[0]);
+				}
+
+				$deltas = array_map(fn(float $second, float $first) => $second - $first, $after, $before);
+
+				if($deltas === [0.0, 0.0, 0.0]) {
+					continue;
+				}
+
+				if($isClose($deltas[0], $brut) === FALSE or $isClose($deltas[1], 0) === FALSE or $isClose($deltas[2], $brut) === FALSE) {
+					return FALSE;
+				}
+
+				$changed++;
+
+			}
+
+			// Le total de sa rubrique et le total de son côté
+			if($changed !== ($brut > 0 ? 2 : 0)) {
+				return FALSE;
+			}
+
+		}
+
+		return ($isClose($raised['assets'], $raised['liabilities']) and ($raised['assets'] > 0 or $isNetFilled));
+
+	}
+
+	/**
+	 * @return array{onlyLostAfterClose: bool, onlyFiscalNetValue: bool}
+	 */
+	private static function getRegisterFacts(array $new, array $old, string $endDate, string $archivedAt): array {
+
+		$facts = ['onlyLostAfterClose' => FALSE, 'onlyFiscalNetValue' => FALSE];
+
+		if(($new[0] ?? NULL) !== ($old[0] ?? NULL)) {
+			return $facts;
+		}
+
+		$new = array_slice($new, 1);
+		$old = array_slice($old, 1);
+
+		// La troisième colonne est la date d'acquisition, en jj/mm/aaaa
+		$isAfterClose = fn(array $line) => implode('-', array_reverse(explode('/', $line[2]))) > $endDate;
+
+		$left = array_map(json_encode(...), $old);
+
+		foreach($new as $line) {
+
+			$found = array_search(json_encode($line), $left, TRUE);
+
+			if($found === FALSE) {
+				$left = NULL;
+				break;
+			}
+
+			unset($left[$found]);
+
+		}
+
+		if($left !== NULL and $left !== []) {
+			$facts['onlyLostAfterClose'] = array_all($left, fn(string $line, int $number) => $isAfterClose($old[$number]));
+		}
+
+		if(strcmp($archivedAt, self::ASSETS_AFTER_CLOSE_OUT_AT) < 0) {
+			$old = array_values(array_filter($old, fn(array $line) => $isAfterClose($line) === FALSE));
+		}
+
+		if(count($old) !== count($new)) {
+			return $facts;
+		}
+
+		// Deux fiches du même compte acquises le même jour ne sortent pas toujours dans le même ordre : les lignes se
+		// comparent rangées sur les colonnes qui précèdent la valeur fiscale
+		$byBookColumns = fn(array $first, array $second) => json_encode(array_slice($first, 0, -1)) <=> json_encode(array_slice($second, 0, -1));
+		usort($old, $byBookColumns);
+		usort($new, $byBookColumns);
+
+		$changed = 0;
+
+		foreach($old as $number => $line) {
+
+			if($line === $new[$number]) {
+				continue;
+			}
+
+			$last = count($line) - 1;
+
+			// La douzième colonne est la valeur nette comptable
+			if(
+				count($new[$number]) !== count($line) or
+				array_slice($line, 0, $last) !== array_slice($new[$number], 0, $last) or
+				self::getCsvAmount($line[$last]) !== self::getCsvAmount($line[11]) or
+				// La septième colonne est le prix de revient, que la valeur fiscale ne dépasse pas, à un centime près
+				self::getCsvAmount($new[$number][$last]) < -0.01 or
+				self::getCsvAmount($new[$number][$last]) > self::getCsvAmount($line[6]) + 0.01
+			) {
+				return $facts;
+			}
+
+			$changed++;
+
+		}
+
+		$facts['onlyFiscalNetValue'] = ($changed > 0);
+
+		return $facts;
+
+	}
+
+	/**
+	 * Le compte de résultat tel que l'archive l'aurait gardé. Une archive ancienne donne au sous-total exceptionnel
+	 * les titres du sous-total financier : le défaut se lit dans l'archive elle-même, qui ne porte aucun titre
+	 * exceptionnel, et une date n'y ajouterait rien. Seuls ces deux titres changent, le reste du document est comparé.
+	 */
+	public static function getIncomeStatementAsArchived(string $csv, string $archived): string {
+
+		foreach(['incomes', 'expenses'] as $category) {
+
+			$title = new \overview\IncomeStatementUi()->getTitle($category, 'exceptional');
+
+			if(str_contains($archived, $title) === FALSE) {
+				$csv = str_replace($title, new \overview\IncomeStatementUi()->getTitle($category, 'financial'), $csv);
+			}
+
+		}
+
+		return $csv;
+
+	}
+
+	/**
+	 * Le registre des immobilisations tel que l'archive l'aurait gardé : une archive d'avant le renommage abrège le titre
+	 * de la diminution de valeur brute, et le défaut se lit dans l'archive elle-même, à cette colonne. Seul ce titre
+	 * change, une autre colonne renommée reste un écart.
+	 */
+	public static function getRegisterAsArchived(string $csv, string $archived): string {
+
+		$lines = explode("\n", $csv);
+
+		$titles = explode(';', $lines[0]);
+		$titlesArchived = explode(';', explode("\n", $archived)[0]);
+
+		$rank = array_search('"Diminution de valeur brute"', $titles, TRUE);
+
+		if($rank === FALSE or ($titlesArchived[$rank] ?? NULL) !== '"Dimin. de val. brut."') {
+			return $csv;
+		}
+
+		$titles[$rank] = $titlesArchived[$rank];
+		$lines[0] = implode(';', $titles);
+
+		return implode("\n", $lines);
 
 	}
 
@@ -1313,7 +2104,10 @@ class RejeuLib {
 	 * pour nommer une ligne venue des écritures, et un compte créé sans écriture, comme celui qu'une migration
 	 * ajoute à chaque plan, n'y change rien.
 	 *
-	 * @return array{operations: int, assets: int, accounts: int, accountsWritten: int}
+	 * `accountsElsewhere` prend ceux d'un autre exercice que ce plan n'a pas, lus par les seuls documents qui
+	 * cherchent un nom ailleurs.
+	 *
+	 * @return array{operations: int, assets: int, accounts: int, accountsWritten: int, accountsElsewhere: int}
 	 */
 	public static function countMovedSince(FinancialYear $eFinancialYear, string $archivedAt): array {
 
@@ -1352,7 +2146,25 @@ class RejeuLib {
 			->whereCreatedAt('>', $archivedAt)
 			->get();
 
-		return ['operations' => $operations, 'assets' => $assets, 'accounts' => $eAccount['accounts'], 'accountsWritten' => $eAccount['accountsWritten']];
+		// Les comptes ajoutés au plan d'un autre exercice que celui-ci n'a pas, et que ses écritures emploient. Les comptes
+		// de son plan, recopiés à une ouverture, n'en sont pas
+		$classes = \account\Account::model()
+			->select(['class'])
+			->or(
+				fn() => $this->whereFinancialYear($eFinancialYear),
+				fn() => $this->whereFinancialYear(NULL),
+			)
+			->getCollection()
+			->getColumn('class');
+
+		$elsewhere = \account\Account::model()
+			->whereCreatedAt('>', $archivedAt)
+			->whereFinancialYear('!=', $eFinancialYear)
+			->whereClass('NOT IN', $classes, if: $classes !== [])
+			->where(new \Sql($written))
+			->count();
+
+		return ['operations' => $operations, 'assets' => $assets, 'accounts' => $eAccount['accounts'], 'accountsWritten' => $eAccount['accountsWritten'], 'accountsElsewhere' => $elsewhere];
 
 	}
 
@@ -1369,6 +2181,8 @@ class RejeuLib {
 			ArchiveSetting::ASSETS => $moved['assets'] > 0,
 			ArchiveSetting::VAT_TABLE => FALSE,
 			ArchiveSetting::ACCOUNTING_PLAN => ($moved['operations'] + $moved['accounts']) > 0,
+			// Les bilans, le FEC, le journal et la balance lisent dans le plan d'un autre exercice le nom d'un compte que le leur n'a pas
+			ArchiveSetting::BALANCE_SHEET, ArchiveSetting::OPENING, ArchiveSetting::CLOSING, ArchiveSetting::FEC, ArchiveSetting::JOURNAL, ArchiveSetting::BALANCE => ($moved['operations'] + $moved['accountsWritten'] + $moved['accountsElsewhere']) > 0,
 			default => ($moved['operations'] + $moved['accountsWritten']) > 0,
 		};
 
@@ -1376,7 +2190,8 @@ class RejeuLib {
 
 	/**
 	 * Chaque déclaration déposée qui garde la photo de la comptabilité à son enregistrement : le calcul du
-	 * jour contre elle, case arrondie à l'euro, la lecture que fait l'envoi. Une écriture de
+	 * jour contre elle, case arrondie à l'euro, selon la règle de la base basculée qu'a suivie la photo
+	 * (\vat\VatLib::getSearchForPhoto()), quand l'envoi relit selon la règle du jour. Une écriture de
 	 * la période créée ou modifiée depuis l'enregistrement dit que la donnée a bougé. Le crédit reporté
 	 * (8001 en CA3, 0058 en CA12) vient des déclarations des périodes antérieures : il bouge aussi quand l'une d'elles est
 	 * déposée après celle qu'on contrôle.
@@ -1423,15 +2238,50 @@ class RejeuLib {
 			$previousLater = array_filter($declaredAts, fn($declared) => $declared[0] < $eDeclaration['from'] and $declared[1] > (string)$savedAt);
 			$previousCreditField = \vat\VatLib::resolveCerfaClass($eStructure, $eDeclaration['financialYear'], $search, $eDeclaration)::PREVIOUS_CREDIT_FIELD;
 
+			if(isset($changes['0033']) or isset($changes['0979'])) {
+				$facts = self::readVatFacts($eStructure, $eDeclaration, $search, (string)$savedAt);
+			} else {
+				$facts = [];
+			}
+
 			foreach($changes as $field => $change) {
 
 				$isMoved = ($moved > 0 or ((string)$field === $previousCreditField and $previousLater !== []));
 
-				self::addGap($result, self::VAT, $eDeclaration['financialYear'], 'case.'.$field.'.declaration'.$eDeclaration['id'], (float)$change['after'], (float)$change['before'], (string)$savedAt, $isMoved ? self::DATA_MOVED : NULL);
+				self::addGap($result, self::VAT, $eDeclaration['financialYear'], 'case.'.$field.'.declaration'.$eDeclaration['id'], (float)$change['after'], (float)$change['before'], (string)$savedAt, $isMoved ? self::DATA_MOVED : NULL, $facts);
 
 			}
 
 		}
+
+	}
+
+	/**
+	 * Les cases recalculées comme getAccountingChanges() les compare, la F8 comprise, et les subventions de la
+	 * période aux comptes que 2e2d5e619f a sortis de la case 0033, pour getVatFacts().
+	 */
+	private static function readVatFacts(\structure\Structure $eStructure, \vat\Declaration $eDeclaration, \Search $search, string $savedAt): array {
+
+		$searchPhoto = \vat\VatLib::getSearchForPhoto($search, $eDeclaration);
+		$class = $eDeclaration->getCerfaClass();
+		$recalculated = $class::getCollected(\vat\VatLib::getContext($eStructure, $eDeclaration['financialYear'], $searchPhoto, 0), 0);
+
+		$subsidies = \journal\OperationLib::applySearch($searchPhoto)
+			->select(['amount' => new \Sql('SUM(IF(type = "'.\journal\Operation::CREDIT.'", amount, -amount))', 'float')])
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_OPERATING_SUBVENTION_ACCOUNT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_PAC_DIRECT_ACCOUNT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::INCOME_GRANT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_OTHER_SUBVENTION_CLASS.'%'),
+			)
+			->get()['amount'] ?? 0.0;
+
+		$taxFields = array_unique(array_merge(
+			array_values($class::getTaxRates(NULL)),
+			array_values($class::getTaxRates(\product\ProductSetting::VAT_ZONE_DOM)),
+		));
+
+		return self::getVatFacts($eDeclaration['collectedData'], $recalculated, $taxFields, (float)$subsidies, $savedAt);
 
 	}
 
@@ -1471,7 +2321,31 @@ class RejeuLib {
 	}
 
 	/**
-	 * La photo de l'exercice : bilan, SIG et liasse aplatis, et l'empreinte de la donnée qui les fait.
+	 * L'empreinte des tiers portés par les écritures des comptes fournisseurs et clients, que le bilan et la liasse
+	 * soldent tiers par tiers (PCG, art. 112-2) : changer le seul tiers d'une écriture ne touche pas son `updatedAt`,
+	 * et getFingerprint() ne le voit pas. Elle se garde à part, pour qu'une photo prise avant elle reste comparable.
+	 * Tous les exercices jusqu'à celui-ci comptent, parce que le solde d'un tiers se reporte de l'un à l'autre.
+	 */
+	public static function getThirdPartyFingerprint(FinancialYear $eFinancialYear): string {
+
+		$eOperation = \journal\Operation::model()
+			->select([
+				'count' => new \Sql('COUNT(thirdParty)', 'int'),
+				'total' => new \Sql('SUM(CRC32(CONCAT(id, "-", thirdParty)))', 'int'),
+			])
+			->whereFinancialYear('IN', FinancialYearLib::getAllUntil($eFinancialYear))
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS.'%'),
+			)
+			->get();
+
+		return hash('sha256', json_encode($eOperation->getArrayCopy()));
+
+	}
+
+	/**
+	 * La photo de l'exercice : bilan, SIG et liasse aplatis, et les empreintes de la donnée qui les fait.
 	 */
 	private static function checkPhoto(array &$result, \structure\Structure $eStructure, FinancialYear $eFinancialYear, ?array $photo): void {
 
@@ -1489,7 +2363,7 @@ class RejeuLib {
 
 		}
 
-		$after = ['fingerprint' => self::getFingerprint($eFinancialYear), 'values' => $values];
+		$after = ['fingerprint' => self::getFingerprint($eFinancialYear), 'thirdParties' => self::getThirdPartyFingerprint($eFinancialYear), 'values' => $values];
 		$result['photo']['financialYears'][$eFinancialYear['id']] = $after;
 		$result['counts'][self::PHOTO]++;
 

@@ -46,6 +46,7 @@ class FeatureSentinelTest extends \Test {
 		'SubscriptionPayment' => [NULL, 'suit sa souscription'],
 		'SubscriptionRequest' => [NULL, 'suit sa souscription'],
 		'Volunteer' => ['duties', 'une inscription à un poste de permanence (Volunteer.duty)'],
+		'WalletRefund' => [NULL, 'suit la cagnotte de l\'adhérent, que rien n\'éteint'],
 	];
 
 	/**
@@ -151,8 +152,8 @@ class FeatureSentinelTest extends \Test {
 		$eConfiguration['cMembershipPrice'] = new \Collection();
 		$eConfiguration['membershipPriceFrom'] = NULL;
 		$eConfiguration['membershipPriceTo'] = NULL;
-		$eConfiguration['orderStartWeekday'] = NULL;
-		$eConfiguration['orderEndWeekday'] = NULL;
+		$eConfiguration['orderStartWeekdays'] = [];
+		$eConfiguration['orderEndWeekdays'] = [];
 		$eConfiguration['settings'] = StartLib::getSettings($eConfiguration);
 		$eConfiguration['cMethodAccepted'] = new \Collection();
 		$eConfiguration['eShop'] = new \shop\Shop();

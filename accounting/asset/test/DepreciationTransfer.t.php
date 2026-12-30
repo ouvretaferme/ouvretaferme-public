@@ -219,7 +219,7 @@ class DepreciationTransferTest extends AssetFixtureTest {
 			'economicAmortization' => 500.0,
 		]);
 
-		DepreciationLib::create(new Depreciation([
+		self::depreciateBeforeClosing(new Depreciation([
 			'asset' => AssetLib::getById($eAsset['id']),
 			'financialYear' => $this->findFinancialYearByYear('2025'),
 			'amount' => self::DEPRECIATION,

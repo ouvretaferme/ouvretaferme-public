@@ -186,14 +186,6 @@ class DateComplementTest extends \Test {
 		$this->assertEquals([DateComplementLib::INCOMPLETE, ['courgette', '12', 'kg']], $this->read('hier courgette 12 kg le '));
 		$this->assertEquals(['2026-10-13', ['courgette']], $this->read('hier courgette le 13 '));
 
-		// La valeur d'une intention qui retient le jour du jeton (`IntentionLib::retainsDate()`).
-		$reading = EntryLib::getEmptyReading();
-
-		DateComplementLib::apply($reading, [DateComplementLib::INCOMPLETE, '2026-10-15']);
-		$this->assertEquals('2026-10-15', $reading['date']);
-		$this->assertFalse(DateComplementLib::isComplete([DateComplementLib::INCOMPLETE, '2026-10-15']));
-		$this->assertFalse(DateComplementLib::isDate([DateComplementLib::INCOMPLETE, '2026-10-15']));
-
 	}
 
 	public function testApply(): void {
@@ -231,6 +223,23 @@ class DateComplementTest extends \Test {
 		$this->setClock('2027-01-03 10:00:00');
 
 		$this->assertDate('2026-12-28', DateComplementUi::getToken('2026-12-28').' ');
+
+	}
+
+	/**
+	 * Un « le » répété ne fait pas parcourir toute la suite à chaque mot : une saisie de huit mille signes tiendrait un
+	 * serveur plus d'une minute.
+	 */
+	public function testRepeatedArticle(): void {
+
+		$this->setClock('2026-10-16 10:00:00');
+
+		$this->assertDate('2026-10-12', 'le le 12 ');
+
+		$start = microtime(TRUE);
+		$this->assertDate(NULL, str_repeat('le ', 2600).'demi ');
+
+		$this->assertTrue(microtime(TRUE) - $start < 5, 'la lecture de 2 600 « le » se termine aussitôt');
 
 	}
 

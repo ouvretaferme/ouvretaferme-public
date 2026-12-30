@@ -43,3 +43,11 @@ Le modèle retient des fleurs d'environ 8 cm, en haut de la fourchette, pour qu'
 ## Jugement à l'aveugle (lot 49, t3)
 
 3 juges sur 3 nomment l'anémone (un sûr, deux hésitants avec la pensée ou le pavot en seconde lecture). Le cœur noir tranche. Reste faible : feuillage du pied en simples triangles, cœur noir qui se perd sur le rang, silhouette en parasol.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les pétales des deux fleurs violettes se fondent en une seule plaque, et la fleur blanche se voit à peine.
+- Trait retenu : six pétales ronds séparés, un gros coeur noir bombé, un anneau blanc autour du coeur des violettes, la collerette verte dessous, une rosette découpée.
+- Couleurs : inchangées. Le blanc (`#f3f0f4`) sert aussi à l'anneau des fleurs violettes.
+- Triangles 59 avant, 88 après, maximum 88.
+- À savoir : l'anneau blanc n'est pas dans cette fiche : il est repris de mémoire des anémones de Caen, aucune photo mesurée.
+- Source : cette fiche, aucune photo mesurée.

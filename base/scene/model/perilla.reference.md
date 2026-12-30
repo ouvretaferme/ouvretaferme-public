@@ -17,3 +17,10 @@ Périlla pourpre (shiso rouge) en été, avant la floraison. Calé sur l'ancien 
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#4f2149`, `#6c2f62` les feuilles et la tige · `#a5508e` la tête et les jeunes feuilles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un sapin de triangles déchirés, en étages plats.
+- Trait retenu : un pied à quatre rameaux, chacun coiffé d'une paire de larges feuilles dentées et de deux jeunes feuilles rose pourpre au centre.
+- Triangles 94 avant, 123 après, maximum 141.
+- Ce qui reste faible : à hauteur d'homme, le pied reste nu sous la première paire et la tête se détache un peu.
+- Source : cette fiche, aucune photo mesurée.

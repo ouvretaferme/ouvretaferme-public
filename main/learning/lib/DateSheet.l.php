@@ -128,13 +128,81 @@ class DateSheetLib extends DateSheetCrud {
 			}
 
 			$hash = NULL;
-			new \media\LearningDateSheetLib()->send(new DateSheet(), $hash, $content, $fileType);
 
-			$e['hash'] = $hash;
+			try {
 
-			self::create($e);
+				new \media\LearningDateSheetLib()->send(new DateSheet(), $hash, $content, $fileType);
 
-		DateSheet::model()->commit();
+				$e['hash'] = $hash;
+
+				self::create($e);
+
+				DateSheet::model()->commit();
+
+			} catch(\Throwable $exception) {
+
+				DateSheet::model()->rollBack();
+
+				// L'annulation retire la ligne `media`, pas le fichier que send() a déjà écrit sur le disque
+				if($hash !== NULL) {
+					new \media\LearningDateSheetLib()->deleteUnsaved($hash);
+				}
+
+				throw $exception;
+
+			}
+
+	}
+
+	/**
+	 * Les feuilles des dates d'un réseau de `LearningSetting::$structuresAnonymized` finies depuis plus de
+	 * `LearningSetting::ANONYMIZE_YEARS` ans, fichier et ligne, dans la passe qui anonymise leurs
+	 * inscriptions (`DateEnrollmentLib::anonymizeAll()`) : une feuille signée nomme chaque stagiaire. Le
+	 * fichier part ici et non au nettoyage de nuit, qui ne retire un média que plus tard. Rend le nombre
+	 * de feuilles effacées.
+	 */
+	public static function purgeAnonymized(): int {
+
+		if(LearningSetting::$structuresAnonymized === []) {
+			return 0;
+		}
+
+		$cDateSheet = DateSheet::model()
+			->select(['id', 'hash'])
+			->whereCourse('IN', new CourseModel()
+				->select('id')
+				->whereCommunity('IN', LearningSetting::$structuresAnonymized)
+				->getSql())
+			->whereDate('IN', new DateModel()
+				->select('id')
+				->whereEndAt('<', DateEnrollmentLib::getAnonymizedBefore())
+				->getSql())
+			->getCollection();
+
+		$libMedia = new \media\LearningDateSheetLib();
+
+		$purged = 0;
+
+		foreach($cDateSheet as $eDateSheet) {
+
+			\structure\StructureLib::runIsolated('Purge de la feuille d\'émargement #'.$eDateSheet['id'], function() use($eDateSheet, $libMedia, &$purged): void {
+
+				DateSheet::model()->beginTransaction();
+
+					$libMedia->deleteByHash($eDateSheet['hash']);
+					self::delete($eDateSheet);
+
+				DateSheet::model()->commit();
+
+				$purged++;
+
+				\media\MediaLib::deleteFiles();
+
+			});
+
+		}
+
+		return $purged;
 
 	}
 

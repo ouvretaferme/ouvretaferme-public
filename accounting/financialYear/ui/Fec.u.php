@@ -31,7 +31,7 @@ class FecUi {
 						$h .= '<h3 class="mt-4">'.s("Texte de référence").'</h3>';
 						$h .= '<p>'.s("Article A-47 A-1 du Livre des Procédures Fiscales, modifié par l'arrêté du 29 juillet 2013 sur le Contrôle Fiscal des Comptabilités Informatisées.").'</p>';
 
-						$h .= '<p class="mt-3">'.s("Par la présente, {legalName} atteste que la structure du Fichier des Ecritures Comptables (FEC) qui est géré par le site {siteName}.org est conforme aux spécifications techniques de l'Administration Fiscale en application du texte cité en référence.", ['legalName' => $attestation['legalName']]).'</p>';
+						$h .= '<p class="mt-3">'.s("Par la présente, {legalName} atteste que la structure du Fichier des Écritures Comptables (FEC) qui est géré par le site {siteName}.org est conforme aux spécifications techniques de l'Administration Fiscale en application du texte cité en référence.", ['legalName' => $attestation['legalName']]).'</p>';
 
 						$h .= '<p class="mt-3">'.s("La présente attestation est à produire auprès de l'Administration fiscale sur sa demande pour justifier de la conformité des logiciels utilisés pour l'entité :").'</p>';
 
@@ -64,12 +64,12 @@ class FecUi {
 
 		if($eFinancialYear->isClosed() === FALSE) {
 
-			$h .= \main\DesignUi::getCallout('info', s("L'exercice {value} n'étant pas encore clôturé, le FEC généré sera <b>provisoire</b> et ne peut être transmis à l'administration fiscale tel quel.", $eFinancialYear->getLabel()));
+			$h .= \main\DesignUi::getCallout('info', s("L'exercice {value} n'est pas encore clôturé. Son FEC est <b>provisoire</b>, il peut encore changer jusqu'à la clôture. L'administration fiscale peut tout de même vous le demander lors d'un contrôle, pour la TVA par exemple.", $eFinancialYear->getLabel()));
 
 
 		}
 
-		$h .= $this->nonComplianceCheck($eStructure, $eFinancialYear, $data);
+		$h .= $this->nonComplianceCheck($eStructure, $eFinancialYear, $data['hasSiren'], $data['noJournal'], $data['noDocument'], $data['journalBalance'], $data['cJournalCode']);
 
 
 		if($eFinancialYear->isClosed()) {
@@ -96,23 +96,22 @@ class FecUi {
 		);
 	}
 
-	private function hasNonCompliance(array $data): int {
+	/**
+	 * Les non-conformités qui tiennent à des écritures, celles que leur correction lève.
+	 */
+	private function countOperationNonCompliance(int $noJournal, int $noDocument, array $journalBalance): int {
 
 		$nonCompliance = 0;
 
-		if($data['hasSiren'] === FALSE) {
+		if($noJournal > 0) {
 			$nonCompliance ++;
 		}
 
-		if($data['noJournal'] > 0) {
+		if($noDocument > 0) {
 			$nonCompliance ++;
 		}
 
-		if($data['noDocument'] > 0) {
-			$nonCompliance ++;
-		}
-
-		foreach($data['journalBalance'] as $balance) {
+		foreach($journalBalance as $balance) {
 			if($balance[\journal\Operation::DEBIT] !== $balance[\journal\Operation::CREDIT]) {
 				$nonCompliance ++;
 			}
@@ -122,30 +121,35 @@ class FecUi {
 
 	}
 
-	private function nonComplianceCheck(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $data): string {
+	private function nonComplianceCheck(\structure\Structure $eStructure, FinancialYear $eFinancialYear, bool $hasSiren, int $noJournal, int $noDocument, array $journalBalance, \Collection $cJournalCode): string {
 
-		$nonCompliances = $this->hasNonCompliance($data);
+		$operationNonCompliances = $this->countOperationNonCompliance($noJournal, $noDocument, $journalBalance);
+		$nonCompliances = $operationNonCompliances + ($hasSiren ? 0 : 1);
 		$h = '';
 
 		if($nonCompliances === 0) {
 
-			$h .= '<div class="util-block-success">'.s("Félicitations ! Aucune non-conformité à la génération d'un FEC n'a été détecté pour cet exercice").'</div>';
+			$h .= '<div class="util-block-success">'.s("Aucune non-conformité n'a été détectée dans le FEC de cet exercice.").'</div>';
 
 		} else {
 
-			if($eFinancialYear->isClosed()) {
+			$message = p("{value} non-conformité a été détectée dans le FEC de cet exercice.", "{value} non-conformités ont été détectées dans le FEC de cet exercice.", $nonCompliances);
 
-				$h .= \main\DesignUi::getCallout('warning', p("Attention, {value} non-conformité a été détectée.", "Attention, {value} non-conformités ont été détectées.", $nonCompliances).' '.s("Votre exercice comptable étant clôturé, vous ne pouvez cependant plus effectuer de correction et les erreurs se retrouveront dans le fichier téléchargé."));
+			if($operationNonCompliances > 0) {
 
-			} else {
-
-				$h .= \main\DesignUi::getCallout('warning', p("Attention, {value} non-conformité a été détectée. Corrigez-la dès que possible si l'écriture concernée permet une modification.", "Attention, {value} non-conformités ont été détectées. Corrigez-les dès que possible si les écritures concernées permettent une modification !", $nonCompliances));
+				if($eFinancialYear->isClosed()) {
+					$message .= ' '.s("Vous ne pouvez plus modifier les écritures d'un exercice clôturé.");
+				} else if($eStructure->canManageAccounting()) {
+					$message .= ' '.s("Corrigez les écritures concernées si elles sont encore modifiables.");
+				}
 
 			}
 
+			$h .= \main\DesignUi::getCallout('warning', $message);
+
 		}
 
-		$h .= '<h3>'.("Points de vérification").'</h3>';
+		$h .= '<h3>'.s("Points de vérification").'</h3>';
 
 		$h .= '<table class="tr-hover tr-even">';
 			$h .= '<thead>';
@@ -160,19 +164,20 @@ class FecUi {
 
 					$h .= '<td>'.s("Présence du numéro SIREN").'</td>';
 					$h .= '<td class="text-center td-min-content">';
-					if($data['hasSiren']) {
+					if($hasSiren) {
 						$h .= $this->getYes();
 					} else {
 						$h .= $this->getNo();
 					}
 					$h .= '</td>';
 					$h .= '<td>';
-						if($data['hasSiren'] === FALSE) {
-							$h .= s("Non trouvé");
-							$h .= '<br />';
-							$h .= '<div class="util-annotation">'.s("Vous pouvez le configurer <link>sur cette page</link>", ['link' => '<a href="/structure/structure:update?id='.$eStructure['id'].'">']).'</div>';
+						if($hasSiren === FALSE) {
+							$h .= s("Non renseigné");
+							if($eStructure->canManage()) {
+								$h .= '<div class="util-annotation">'.s("<link>Renseignez le SIRET de votre structure</link>", ['link' => '<a href="/structure/structure:update?id='.$eStructure['id'].'">']).'</div>';
+							}
 						} else {
-							$h .= s("Siren : {value}", encode(mb_substr($eStructure['siret'], 0, 9)));
+							$h .= s("SIREN {value}", encode(mb_substr($eStructure['siret'], 0, 9)));
 						}
 					$h .= '</td>';
 				$h .= '</tr>';
@@ -180,47 +185,47 @@ class FecUi {
 				$h .= '<tr>';
 					$h .= '<td>'.s("Journaux").'</td>';
 					$h .= '<td class="text-center td-min-content">';
-					if(($data['noJournal'] ?? 0) === 0) {
+					if($noJournal === 0) {
 						$h .= $this->getYes();
 					} else {
 						$h .= $this->getNo();
 					}
 					$h .= '</td>';
 					$h .= '<td>';
-						if(($data['noJournal'] ?? 0) > 0) {
-						 $h .= p("{value} écriture n'a pas de journal", "{value} écritures n'ont pas de journal", $data['noJournal']);
+						if($noJournal > 0) {
+						 $h .= p("{value} écriture n'a pas de journal", "{value} écritures n'ont pas de journal", $noJournal);
 							$h .= '<div class="util-annotation">'.s("<link>Voir les écritures concernées</link>", ['link' => '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?journalCode=-1">']).'</div>';
 						}
 					$h .= '</td>';
 				$h .= '</tr>';
 
 				$h .= '<tr>';
-					$h .= '<td>'.s("Documents comptables").'</td>';
+					$h .= '<td>'.s("Pièces comptables").'</td>';
 					$h .= '<td class="text-center td-min-content">';
-					if($data['noDocument'] === 0) {
+					if($noDocument === 0) {
 						$h .= $this->getYes();
 					} else {
 						$h .= $this->getNo();
 					}
 					$h .= '</td>';
 					$h .= '<td>';
-						if($data['noDocument'] > 0) {
+						if($noDocument > 0) {
 							$h .= $eStructure->acceptProof()
-								? p("{value} écriture n'a ni pièce comptable ni justificatif", "{value} écritures n'ont ni pièce comptable ni justificatif", $data['noDocument'])
-								: p("{value} écriture n'a pas de document comptable", "{value} écritures n'ont pas de document comptable", $data['noDocument']);
+								? p("{value} écriture n'a ni pièce comptable ni justificatif", "{value} écritures n'ont ni pièce comptable ni justificatif", $noDocument)
+								: p("{value} écriture n'a pas de pièce comptable", "{value} écritures n'ont pas de pièce comptable", $noDocument);
 							$h .= '<div class="util-annotation">'.s("<link>Voir les écritures concernées</link>", ['link' => '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?hasDocument=0">']).'</div>';
 						} else {
 							$h .= $eStructure->acceptProof()
 								? s("Toutes les écritures non validées ont une pièce comptable ou un justificatif.")
-								: s("Toutes les écritures comptables ont une pièce comptable.");
+								: s("Toutes les écritures non validées ont une pièce comptable.");
 						}
 					$h .= '</td>';
 				$h .= '</tr>';
 
-				foreach($data['journalBalance'] as $journal) {
+				foreach($journalBalance as $journal) {
 
 					if($journal['journalCode']->notEmpty()) {
-						$eJournalCode = $data['cJournalCode'][$journal['journalCode']['id']];
+						$eJournalCode = $cJournalCode[$journal['journalCode']['id']];
 					} else {
 						$eJournalCode = new \journal\JournalCode();
 					}
@@ -230,7 +235,7 @@ class FecUi {
 							if($eJournalCode->empty()) {
 								$h .= s("Équilibre des écritures sans journal");
 							} else {
-								$h .= s("Équilibre du journal \"{value}\"", encode($eJournalCode['name']));
+								$h .= s("Équilibre du journal « {value} »", encode($eJournalCode['name']));
 							}
 						$h .= '</td>';
 						$h .= '<td class="text-center td-min-content">';

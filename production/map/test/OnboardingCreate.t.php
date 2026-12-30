@@ -82,7 +82,7 @@ class OnboardingCreateTest extends \dev\ApiTest {
 
 	}
 
-	/** La construction de `create()` telle quelle : son échec annule toutes les transactions ouvertes, celle du test comprise. */
+	/** La construction de `create()` telle quelle : le cas juge le refus, non l'écriture. */
 	public function testBrokenContourIsRefused(): void {
 
 		$fw = new \FailWatch();

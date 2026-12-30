@@ -23,7 +23,24 @@ document.delegateEventListener('autocompleteSelect', '#panel-cash-create [data-w
 
 });
 
+// À la modification, le taux de la ligne reste. Les montants suivent quand un compte de TVA entre ou sort
+document.delegateEventListener('autocompleteSelect', '#panel-cash-update [data-wrapper="accountNumber"] [data-autocomplete-field="accountNumber"]', function() {
+
+	const form = this.firstParent('form');
+	const vat = form.qs('[name="vat"]');
+
+	if(vat && (Cash.isTax(form) || !(parseFloat(vat.value) > 0))) {
+		Cash.recalculateAmount(form.qs('[name="vatRate"]'));
+	}
+
+});
+
 class Cash {
+
+	/** Sur un compte de TVA, le montant est déjà une taxe et non une base : aucune TVA ne s'en extrait. */
+	static isTax(form) {
+		return (form.qs('[name="accountNumber"]')?.value ?? '').startsWith('445');
+	}
 
 	/** Le pli « Plus d'options » ne cache jamais une case cochée : il ne se replie qu'une fois la case décochée. */
 	static toggleOptions(head) {
@@ -68,7 +85,7 @@ class Cash {
 				amountExcludingVatField.value = amountIncludingVat;
 				vatField.value = Math.round(amountIncludingVat * vatRate) / 100;
 
-			} else if(vatRate > 0) {
+			} else if(vatRate > 0 && Cash.isTax(form) === false) {
 
 				amountExcludingVatField.value = calculateExcludingFromIncluding(amountIncludingVat, vatRate);
 				vatField.value = calculateVatFromIncluding(amountIncludingVat, vatRate);
@@ -132,6 +149,9 @@ class Cash {
 			form.qs('[name="'+ name +'"]', field => values[name] = field.value);
 		});
 
+		// Le traitement décide des champs qui le suivent, que seul le serveur sait dessiner
+		form.qs('[name="isWithoutProof"]:checked', radio => values.missingTreatment = radio.value);
+
 		return values;
 
 	}
@@ -156,6 +176,8 @@ class Cash {
 					return;
 				}
 
+				Cash.keepTyped(form, formReloaded);
+
 				const valuesLast = Cash.getDateValues(form);
 
 				if(Object.keys(values).some(name => values[name] !== valuesLast[name])) {
@@ -178,54 +200,120 @@ class Cash {
 
 	}
 
-	static initialRunning = false;
+	/**
+	 * Ce qu'on a choisi ou tapé et que le serveur n'a pas reçu passe dans le panneau redessiné. Un champ laissé tel quel suit
+	 * la nouvelle date, et un choix que l'exercice de cette date n'a pas laisse celui du serveur.
+	 */
+	static keepTyped(form, formReloaded) {
 
-	// Une seule requête à la fois : deux requêtes reviendraient dans le désordre, et la dernière arrivée, pas la
-	// dernière tapée, resterait affichée. Au retour, la valeur tapée entre-temps repart.
-	static updateInitial(target, structure, register) {
+		form.qsa('[name="accountNumber"][type="radio"]:checked, [name="cashReceiptsNature"]:checked', (checked) => {
 
-		if(Cash.initialRunning) {
+			formReloaded.qs('[type="radio"][name="'+ checked.name +'"][value="'+ checked.value +'"]', (radio) => {
+
+				if(checked.name === 'accountNumber') {
+					form.qs('.proof-associate', (group) => formReloaded.qs('.proof-associate')?.replaceWith(group));
+				}
+
+				if(radio.checked === false) {
+					radio.checked = true;
+					radio.dispatchEvent(new CustomEvent('change', {bubbles: true}));
+				}
+
+			});
+
+		});
+
+		Cash.keepAccount(form.qs('[data-autocomplete-field="accountNumber"]'), formReloaded.qs('[data-autocomplete-field="accountNumber"]'));
+
+		Cash.keepVat(form, formReloaded);
+
+	}
+
+	/** La TVA tapée, que le choix sans justificatif d'une ligne marquée redessine aussi (`ProofWithoutProof.changeCash()`). */
+	static keepVat(node, nodeReloaded) {
+
+		['vatRate', 'vat', 'amountExcludingVat'].forEach((name) => {
+
+			const field = node.qs('[name="'+ name +'"]');
+
+			if(field !== null && field.value !== field.defaultValue) {
+				nodeReloaded.qs('[name="'+ name +'"]', fieldReloaded => fieldReloaded.value = field.value);
+			}
+
+		});
+
+		const box = node.qs('[name="vatAutoLiquidation"]');
+
+		if(box !== null && box.checked !== box.defaultChecked) {
+
+			nodeReloaded.qs('[name="vatAutoLiquidation"]', (boxReloaded) => {
+				boxReloaded.checked = box.checked;
+				boxReloaded.closest('.util-fold').classList.toggle('util-fold-open', box.checked);
+			});
+
+		}
+
+	}
+
+	/**
+	 * Un texte tapé sans choisir de compte n'en est pas un : le champ se vide, et l'envoi le réclame. L'ancien compte reste
+	 * caché dessous jusqu'à ce que la recherche parte (`AutocompleteField.query()`), d'où la comparaison au dernier choix.
+	 */
+	static keepAccount(field, fieldReloaded) {
+
+		if(field === null || fieldReloaded === null || field.value === field.defaultValue) {
 			return;
 		}
 
-		Cash.initialRunning = true;
+		const item = (AutocompleteField.chosen[field.id] === field.value) ? field.firstParent('form').qs('#'+ field.dataset.autocompleteItems +' input') : null;
 
-		const expected = target.value;
+		fieldReloaded.value = (item === null) ? '' : field.value;
+		AutocompleteField.chosen[fieldReloaded.id] = fieldReloaded.value;
 
-		const done = () => {
+		fieldReloaded.firstParent('form').qs('#'+ fieldReloaded.dataset.autocompleteItems, (items) => {
+			items.replaceChildren(...(item === null ? [] : [item]));
+		});
 
-			Cash.initialRunning = false;
+		if(item !== null) {
+			AutocompleteField.dispatch(fieldReloaded, 'autocompleteSelect', {value: item.value, itemText: field.value});
+		}
 
-			if(target.isConnected && target.value !== expected) {
-				Cash.updateInitial(target, structure, register);
-			}
+	}
 
-		};
+	static updateInitial(target, structure, register) {
 
 		new Ajax.Query()
+			.trigger(target)
+			.latest('cash-initial', 300)
 			.method('get')
-			.url('/cash/cash:computeInitial?structure=' + structure + '&id=' + register + '&expected=' + encodeURIComponent(expected))
-			.fetch()
-			.then(done, done);
+			.url('/cash/cash:computeInitial?structure=' + structure + '&id=' + register + '&expected=' + encodeURIComponent(target.value))
+			.fetch();
 
 	}
 
 	static updateBalance(target, structure, register) {
 
-		const date = target.value;
-
 		new Ajax.Query()
+			.trigger(target)
+			.latest('cash-balance', 300)
 			.method('get')
-			.url('/cash/cash:computeBalance?structure=' + structure + '&id=' + register + '&date='+ date)
+			.url('/cash/cash:computeBalance?structure=' + structure + '&id=' + register + '&date='+ target.value)
 			.fetch();
 
 	}
 
 }
 
+// Masqué, le champ de l'associé ne part plus avec le formulaire : l'opération irait sinon au compte de l'associé qui y
+// reste, et non au compte choisi dans la liste (`CashLib::create()`)
 document.delegateEventListener('change', '[data-wrapper="accountNumber"] input[type="radio"][name="accountNumber"]', function() {
 
-	this.firstParent('form').qs('.proof-associate')?.classList.toggle('hide', this.value !== '');
+	const hidden = (this.value !== '');
+
+	this.firstParent('form').qs('.proof-associate', (group) => {
+		group.classList.toggle('hide', hidden);
+		group.qsa('input', (input) => input.disabled = hidden);
+	});
 
 });
 
@@ -269,10 +357,17 @@ document.delegateEventListener('change', '[data-register-existing-form] [name="p
 
 });
 
-// Un compte choisi dans la liste est déjà au plan : la ligne qui annonce sa création ne vaut plus
-document.delegateEventListener('autocompleteSelect', '[data-accounts-proposed] [data-autocomplete-field="accountNumber"]', function() {
+// La ligne qui annonce la création du compte ne vaut que pour un compte absent du plan, proposé ou choisi par « Créer le
+// compte » (`AccountUi::getAutocompleteCreatable()`), et plus dès que la saisie efface le choix
+document.delegateEventListener('autocompleteSelect', '[data-wrapper~="accountNumber"] [data-autocomplete-field="accountNumber"]', function(e) {
 
-	this.firstParent('form').qs('.cash-register-account-created')?.classList.add('hide');
+	CashRegister.applyCreated(this.firstParent('form'), e.detail.created ? e.detail.value : null);
+
+});
+
+document.delegateEventListener('autocompleteUpdate', '[data-wrapper~="accountNumber"] [data-autocomplete-field="accountNumber"]', function() {
+
+	CashRegister.applyCreated(this.firstParent('form'), null);
 
 });
 
@@ -455,9 +550,20 @@ class CashRegister {
 			itemText: ''
 		});
 
+		this.applyCreated(form, (account !== null && account.created) ? account.value : null);
+
+	}
+
+	static applyCreated(form, accountNumber) {
+
 		form.qs('.cash-register-account-created', node => {
-			node.classList.toggle('hide', account === null || account.created === false);
-			node.qs('.cash-register-account-class').textContent = account?.value ?? '';
+
+			node.classList.toggle('hide', accountNumber === null);
+			node.qs('.cash-register-account-class').textContent = accountNumber ?? '';
+
+			// Le bloc d'aide qui ne porte plus rien de visible se cache avec la ligne, sans quoi sa bordure resterait sous le champ
+			node.parentElement.classList.toggle('hide', Array.from(node.parentElement.children).every(child => child.classList.contains('hide')));
+
 		});
 
 	}

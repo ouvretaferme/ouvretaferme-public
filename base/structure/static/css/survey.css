@@ -67,10 +67,30 @@
 	visibility: hidden;
 }
 
-@media (max-width: 575px) {
+/* Au téléphone, « Monter » et « Retirer » se réduisent à leur icône, et le champ prend la place de leur nom. La cible de
+   chacun a la hauteur d'un doigt, que la ligne prend aussi pour que deux cibles ne se recouvrent pas, et un écart les
+   sépare de côté, « Retirer » n'ayant pas de confirmation. */
+@media not all and (min-width: 768px) {
 
 	#structure-survey-missing {
 		grid-template-columns: auto minmax(0, 1fr) auto;
+	}
+
+	#structure-survey-missing .structure-survey-missing-actions {
+		align-items: center;
+		gap: var(--space-md);
+		min-height: var(--touch-target);
+	}
+
+	#structure-survey-missing .structure-survey-missing-gesture {
+		position: relative;
+	}
+
+	#structure-survey-missing .structure-survey-missing-gesture::before {
+		content: '';
+		position: absolute;
+		inset-block: calc((var(--touch-target) - 100%) / -2);
+		inset-inline: 0;
 	}
 
 }

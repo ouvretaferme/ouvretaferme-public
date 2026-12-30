@@ -38,6 +38,9 @@ new Page(function($data) {
 		// Le sélecteur de comparaison ne s'affiche que sur les onglets qui savent s'en servir
 		$data->acceptComparison = FALSE;
 
+		// Le compte choisi sur l'onglet Trésorerie, que gardent les adresses des autres exercices
+		$data->treasuryAccount = NULL;
+
 		if($data->hasOperation === FALSE) {
 			throw new ViewAction($data, ':'.$data->view);
 		}
@@ -61,7 +64,7 @@ new Page(function($data) {
 						array_keys($data->expenses), array_keys($data->incomes),
 						array_keys($data->expensesComparison), array_keys($data->incomesComparison)
 					))
-				));
+				), $data->eFinancialYear);
 
 				$data->acceptComparison = TRUE;
 
@@ -69,19 +72,15 @@ new Page(function($data) {
 
 			case \overview\AnalysisLib::TAB_TREASURY:
 
-				$data->treasury = \overview\AnalysisLib::getMonthlyTreasury($data->eFinancialYear);
-				$data->treasuryComparison = $hasComparison ? \overview\AnalysisLib::getMonthlyTreasury($data->eFinancialYearComparison) : [];
+				$data->treasuryAccounts = \overview\AnalysisLib::getTreasuryAccounts($data->eFinancialYear);
+				$data->treasuryAccount = \overview\AnalysisLib::getTreasuryAccount($data->treasuryAccounts, GET('account', '?string'));
 
-				$data->treasuryAccounts = \overview\AnalysisLib::getTreasuryByAccount($data->eFinancialYear);
+				// L'empilement par compte ne sait pas comparer deux exercices ; la courbe d'un
+				// seul compte, si
+				$data->acceptComparison = ($data->treasuryAccount !== NULL or count($data->treasuryAccounts) < 2);
 
-				$data->cAccount = \account\AccountLib::askByClasses(array_map(
-					fn($account) => (int)$account,
-					array_keys($data->treasuryAccounts)
-				));
-
-				// L'empilement par compte ne sait pas comparer deux exercices ; la courbe du
-				// compte unique, si
-				$data->acceptComparison = (count($data->treasuryAccounts) < 2);
+				$data->treasury = \overview\AnalysisLib::getMonthlyTreasury($data->eFinancialYear, $data->treasuryAccount);
+				$data->treasuryComparison = ($hasComparison and $data->acceptComparison) ? \overview\AnalysisLib::getMonthlyTreasury($data->eFinancialYearComparison, $data->treasuryAccount) : [];
 
 				break;
 
@@ -100,7 +99,7 @@ new Page(function($data) {
 				$data->cAccount = \account\AccountLib::askByClasses(array_map(
 					fn($account) => (int)$account,
 					array_keys($data->assets)
-				));
+				), $data->eFinancialYear);
 
 				break;
 

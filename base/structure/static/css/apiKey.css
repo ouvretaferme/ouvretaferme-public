@@ -148,8 +148,13 @@ a.apiKey-log-line {
 	cursor: pointer;
 }
 
-a.apiKey-log-line:hover .apiKey-log-url {
-	text-decoration: underline;
+/* Au téléphone, le lien couvre toute la carte (util-link-cover) : un rang qui s'ouvre entier ne souligne pas son lien. */
+@media (min-width: 768px) {
+
+	a.apiKey-log-line:hover .apiKey-log-url {
+		text-decoration: underline;
+	}
+
 }
 
 .apiKey-log-chevron {
@@ -182,16 +187,45 @@ a.apiKey-log-line:hover .apiKey-log-url {
 	white-space: nowrap;
 }
 
-.apiKey-log-meta {
-	margin-top: 0.25rem;
-	font-size: 0.9rem;
-	color: var(--muted);
-}
-
 @media (max-width: 767px) {
 
-	.apiKey-log-date {
+	/* L'état et ce qu'il qualifie se lisent au fil de la ligne, dans la police du sujet. */
+	.apiKey-log-line {
+		display: block;
+	}
+
+	.apiKey-log-method,
+	.apiKey-log-url {
+		font: inherit;
+		color: inherit;
+	}
+
+	/* L'adresse d'un appel se coupe où il le faut, à la suite de sa méthode : sans cela, elle passerait entière dessous. */
+	.apiKey-log-line:has(> .apiKey-log-url) {
+		white-space: nowrap;
+	}
+
+	.apiKey-log-url {
 		white-space: normal;
+	}
+
+	/* Le chevron suit la fin de l'adresse sans jamais passer seul à la ligne : sa marge le sort de la largeur de la ligne,
+	   qui lui garde sa place à droite. Elle rend plus d'un em, une icône ayant un pixel de plus (reboot.css). */
+	.apiKey-log-line:has(> .apiKey-log-chevron) {
+		padding-right: var(--space-md);
+	}
+
+	.apiKey-log-chevron {
+		margin-left: var(--space-xxs);
+		margin-right: calc(-1em - 2px - var(--space-xxs));
+	}
+
+	/* La réponse passe au-dessus du lien qui couvre le rang : son texte se sélectionne et défile sans la replier. */
+	.apiKey-log-response {
+		position: relative;
+		z-index: var(--link-cover-gesture-layer);
+		-webkit-user-select: text;
+		user-select: text;
 	}
 
 }

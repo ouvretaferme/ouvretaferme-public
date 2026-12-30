@@ -6,6 +6,11 @@ Class ImportLib extends ImportCrud {
 	// Écart maximal, en points, entre le rapport TVA / HT d'une écriture importée et un taux de TVA légal
 	const VAT_RATE_TOLERANCE = 0.5;
 
+	// Les comptes qui peuvent recevoir une TVA déductible, ou une TVA collectée, quand l'écriture n'a qu'une ligne en face
+	// d'elle (findVatByAmount())
+	private const VAT_ORIGIN_CLASSES_BUY = [\account\AccountSetting::ASSET_GENERAL_CLASS, \account\AccountSetting::CHARGE_ACCOUNT_CLASS, \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEPOSIT_CLASS];
+	private const VAT_ORIGIN_CLASSES_SELL = [\account\AccountSetting::PRODUCT_ACCOUNT_CLASS, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS];
+
 	// Longueur en deçà de laquelle on ne cherche plus de parent à un compte du FEC dans le plan : à 3
 	// chiffres on est encore sur un compte du PCG (531, 401, 601), à 2 on ne parle plus que d'une classe.
 	// Rattacher d'office un compte à sa classe serait trop grossier pour être décidé sans l'utilisateur,
@@ -39,6 +44,9 @@ Class ImportLib extends ImportCrud {
 	// Un import ouvert cache le formulaire de dépôt : sans geste de l'utilisateur pendant ce délai, il est annulé
 	const ABANDON_DAYS = 10;
 
+	/** La colonne CompAuxNum d'un FEC. */
+	const COLUMN_ANCILLARY = 6;
+
 	const DONE_DAYS = 7;
 
 	/**
@@ -49,6 +57,15 @@ Class ImportLib extends ImportCrud {
 	const LEFT_OUT = ['lettres', 'auxiliaires', 'devises', 'reglements'];
 
 	const PROBLEMS_LIMIT = 10;
+
+	/** Les capitaux propres que la clôture et l'ouverture de OTF virent de l'un à l'autre. */
+	const OPENING_EQUITY_CLASSES = [\account\AccountSetting::CAPITAL_CLASS, \account\AccountSetting::OWNER_S_ACCOUNT_CLASS, \account\AccountSetting::RESULT_CLASS];
+
+	/** L'ordre des virements d'un même jour : ceux que l'exercice a déjà, puis ceux des fichiers en attente, par dépôt. */
+	const STEP_WRITTEN = 0;
+	const STEP_BEFORE = 1;
+	const STEP_FILE = 2;
+	const STEP_AFTER = 3;
 
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 
@@ -78,9 +95,7 @@ Class ImportLib extends ImportCrud {
 			$eFinancialYear = Import::model()->select('financialYear')->whereId($e['id'])->get()['financialYear'];
 
 			if($eFinancialYear->notEmpty()) {
-				FinancialYear::model()
-					->whereId($eFinancialYear)
-					->getForUpdate();
+				FinancialYear::model()->lockForUpdate($eFinancialYear);
 			}
 
 		}
@@ -314,7 +329,7 @@ Class ImportLib extends ImportCrud {
 
 	/**
 	 * Les couples que le rapprochement écrirait (match(), comme la tâche), ceux qu'il laisse à égalité, et les
-	 * opérations bancaires de la période qui n'ont pas d'écriture dans le fichier. Tant qu'une tâche ATTACH
+	 * opérations bancaires de la période auxquelles il ne propose aucune écriture. Tant qu'une tâche ATTACH
 	 * attend ou tourne, le rapprochement est en cours et le geste ne se repropose pas.
 	 */
 	private static function getFinishBank(\structure\Structure $eStructure, FinancialYear $eFinancialYear, int $attached): array {
@@ -417,7 +432,7 @@ Class ImportLib extends ImportCrud {
 
 	/**
 	 * Les écritures possibles d'une opération dans l'ordre où l'écran les lit, par date puis par pièce : match() les
-	 * rend l'écart le plus faible d'abord, et à écart égal dans un ordre qu'aucune donnée ne fixe.
+	 * rend le rang le plus faible d'abord, et à rang égal dans un ordre qu'aucune donnée ne fixe.
 	 *
 	 * @param list<\journal\Operation> $choices
 	 * @return list<\journal\Operation>
@@ -767,7 +782,9 @@ Class ImportLib extends ImportCrud {
 	 *   commencée avant le retrait le fait attendre sa validation, puis le ferme, et une archive commencée après attend
 	 *   la fin du retrait, puis ne lit plus les lignes retirées ;
 	 * - accounted : une vente, une facture, un règlement, un portefeuille, une ligne de caisse, un rapprochement ou
-	 *   une facture électronique désigne un groupe de l'import.
+	 *   une facture électronique désigne un groupe de l'import ;
+	 * - vatSettlement : la seule TVA d'un règlement a été importée, sa banque étant dans une écriture de l'import. Le
+	 *   règlement ne porte que l'empreinte de sa TVA, et passerait pour importé sans sa banque.
 	 *
 	 * @param \Collection $cOperation lignes de l'import, avec leur hash
 	 * @param \Collection $cCashflow opérations bancaires rapprochées de ces lignes (getWithdrawCashflows())
@@ -803,6 +820,7 @@ Class ImportLib extends ImportCrud {
 
 		$mLog = $lock ? \securing\Log::model()->option('for-update') : \securing\Log::model();
 		$mArchive = $lock ? Archive::model()->option('for-update') : Archive::model();
+		$vatSettlement = \preaccounting\CashflowEntryLib::getVatSettlement($cOperation, $lock);
 
 		$refusals = [
 			'nextOpening' => $eFinancialYearNext->notEmpty() ? (int)(FinancialYearLib::hasOpeningOperations($eFinancialYearNext) or \journal\OperationLib::countOpeningCalculated($eFinancialYearNext) > 0) : 0,
@@ -860,6 +878,8 @@ Class ImportLib extends ImportCrud {
 				\selling\Invoice::model()->whereStructure($eStructure)->whereAccountingHash('IN', $hashes)->count() +
 				\selling\Sale::model()->whereStructure($eStructure)->whereAccountingHash('IN', $hashes)->count()
 			),
+			'vatSettlement' => (int)($vatSettlement === \preaccounting\CashflowEntryLib::VAT_SETTLEMENT_WRITTEN),
+			'vatSettlementFrozen' => (int)($vatSettlement === \preaccounting\CashflowEntryLib::VAT_SETTLEMENT_FROZEN),
 		];
 
 		return array_filter($refusals, fn(int $count) => $count > 0);
@@ -1098,6 +1118,7 @@ Class ImportLib extends ImportCrud {
 				}
 
 				$eImport['rules'][$input['type']][$input['key']]['account'] = $input['value'];
+				$eImport['rules'][$input['type']][$input['key']]['found'] = FALSE;
 				break;
 
 			case 'journaux':
@@ -1262,6 +1283,13 @@ Class ImportLib extends ImportCrud {
 			return $problems;
 		}
 
+		$e['openingGaps'] = self::getOpeningGapsOnRead($e, $eFinancialYear);
+
+		if($e['openingGaps'] !== NULL and $e['openingGaps']['refusal'] !== NULL) {
+			self::addProblem($problems, 'content.opening', [$eFinancialYear, $e['openingGaps']]);
+			return $problems;
+		}
+
 		// Contrôle de cohérence de la reprise des amortissements (contrôle B) : si le FEC porte des
 		// à-nouveau sur les comptes 28x ou 139, on vérifie qu'ils concordent, PAR COMPTE, avec le cumul
 		// déclaré sur les fiches d'immo (Σ economicAmortization). Un écart s'affiche à l'étape « Importer »
@@ -1276,6 +1304,7 @@ Class ImportLib extends ImportCrud {
 		$e['rules'] = self::extractRules($eStructure, $e, $eFinancialYearPlan);
 		$e['rules']['controles'] = self::formatControls($balance['unbalanced'], $balance['entries']);
 		$e['rules']['banque'] = ['lignes' => self::countBankLines($e['content'], $e['delimiter'], $eFinancialYear['startDate'])];
+		$e['rules']['lignes'] = self::countLines($e['content']);
 		$e['status'] = Import::FEEDBACK_REQUESTED;
 		$e['financialYearStatus'] = NULL;
 
@@ -1305,6 +1334,32 @@ Class ImportLib extends ImportCrud {
 
 	}
 
+	/**
+	 * Crée l'import d'un fichier lu par read(), sauf si un envoi simultané du même fichier vient de créer le sien : read()
+	 * a cherché le doublon hors verrou. Le verrou se prend sur la structure, l'exercice visé pouvant ne pas exister.
+	 *
+	 * @return array les problèmes, dans la forme de read()
+	 */
+	public static function deposit(\structure\Structure $eStructure, Import $e): array {
+
+		$problems = [];
+
+		Import::model()->beginTransaction();
+
+			\structure\Structure::model()->lockForUpdate($eStructure);
+
+			if(self::isDuplicate($e['financialYear'], $e['content'])) {
+				self::addProblem($problems, 'content.duplicate');
+			} else {
+				self::create($e);
+			}
+
+		Import::model()->commit();
+
+		return $problems;
+
+	}
+
 	public static function create(Import $e): void {
 
 		Import::model()->beginTransaction();
@@ -1321,6 +1376,1282 @@ Class ImportLib extends ImportCrud {
 			\journal\OperationLib::countOpeningCalculated($eFinancialYear) > 0 and
 			\journal\OperationLib::isOpeningDeletable($eFinancialYear)
 		);
+
+	}
+
+	/**
+	 * Ce que devient l'ouverture d'un exercice qui a déjà la sienne quand un FEC y arrive. Les autres lignes du
+	 * fichier s'écrivent dans tous les cas : tout ce qui sépare l'ouverture gardée de ses à-nouveaux reste donc dans
+	 * les comptes. Le cabinet vire le 108 et le 12 au 101 le premier jour (PCG, art. 1211-12), ce que la clôture et
+	 * l'ouverture de OTF ont déjà fait : écarter ses à-nouveaux les vire deux fois. Les écritures du cabinet se
+	 * gardent ensemble, et l'ouverture de OTF se retire avec son affectation du résultat.
+	 *
+	 * - `kept` : l'ouverture en place contre les à-nouveaux du fichier. Non vide, SKIP fausserait les comptes ;
+	 * - `closing` : le bilan de clôture de l'exercice précédent, résultat compris et avant affectation (PCG, art.
+	 *   112-2), contre les à-nouveaux du fichier. REPLACE reste permis tant que l'écart tient dans les capitaux propres
+	 *   (code de commerce, art. L123-19). Vide aussi quand il n'y a pas de clôture à comparer ;
+	 * - `remaining` : les à-nouveaux saisis ou importés à côté de l'ouverture calculée. deleteOpening() ne les retire pas,
+	 *   et REPLACE les laisserait s'ajouter à ceux du fichier ;
+	 * - `repeated`, `owner` et `moved`, d'un fichier sans à-nouveaux : ses virements du 12 et du 108 du montant déjà viré, puis
+	 *   les autres qui dépassent le solde du compte à leur date (getOpeningTransfersExceeding()). Ceux du 12 refusent le
+	 *   fichier, ceux du 108 et les autres se signalent ;
+	 * - `isShareRepeated` : `repeated` a la part d'un associé, que rien ne distingue de celle d'un autre sans auxiliaire ;
+	 * - `shared`, d'un fichier sans à-nouveaux : ses affectations du 12 vers le 457 ou le 455 du montant d'une ligne déjà
+	 *   passée, que le solde du 12 couvre. Signalées, une seconde distribution du même montant est possible ;
+	 * - `reversed`, d'un fichier sans à-nouveaux : ses écritures du premier jour identiques à une extourne de l'ouverture.
+	 *   Signalées sans refus, une dette du même montant peut être réelle ;
+	 * - `actions` : ce qui reste possible des à-nouveaux du fichier, le choix proposé en tête ;
+	 * - `refusal` : pourquoi le fichier est refusé, `kept`, `closing`, `remaining` ou `repeated`, NULL sinon ;
+	 * - `keptBy` : ce qui empêche de retirer l'ouverture en place, ou sa part dans `remaining`, NULL si elle se retire.
+	 *
+	 * L'écran, la reprise en ligne de commande et l'écriture lisent tous cette méthode.
+	 *
+	 * @param ?string $contentReplacing le fichier du même exercice dont les à-nouveaux remplacent l'ouverture en place
+	 * @param Import $eImport l'import du fichier, vide avant son dépôt : les autres fichiers en attente comptent avec lui
+	 */
+	public static function getOpeningGaps(FinancialYear $eFinancialYear, string $content, ?string $contentReplacing = NULL, Import $eImport = new Import()): array {
+
+		$gaps = [
+			'kept' => [],
+			'closing' => [],
+			'remaining' => [],
+			'repeated' => [],
+			'isShareRepeated' => FALSE,
+			'owner' => [],
+			'moved' => [],
+			'shared' => [],
+			'reversed' => [],
+			'actions' => [],
+			'refusal' => NULL,
+			'keptBy' => NULL,
+		];
+
+		$file = self::extractOpening($content, $eFinancialYear['startDate']);
+		$isReplaceable = ($contentReplacing === NULL and self::isOpeningReplaceable($eFinancialYear));
+
+		if($contentReplacing !== NULL) {
+			$gaps['keptBy'] = 'file';
+		} else {
+			$gaps['remaining'] = $isReplaceable ? self::getOpeningRemaining($eFinancialYear) : [];
+			$gaps['keptBy'] = ($isReplaceable and $gaps['remaining'] === []) ? NULL : self::getOpeningKeptBy($eFinancialYear);
+		}
+
+		if($file['balances'] === []) {
+
+			[$gaps['repeated'], $gaps['owner'], $gaps['moved'], $gaps['shared']] = self::getOpeningTransfersExceeding($eFinancialYear, $eImport, $file['entries'], $contentReplacing);
+			$gaps['reversed'] = ($contentReplacing === NULL) ? self::getOpeningReversed($eFinancialYear, $file['entries']) : [];
+			$gaps['refusal'] = ($gaps['repeated'] === []) ? NULL : 'repeated';
+			$gaps['isShareRepeated'] = array_any($gaps['repeated'], fn(array $line) => self::isOpeningShare($line['account']));
+
+			return $gaps;
+
+		}
+
+		if($contentReplacing !== NULL) {
+			$gaps['kept'] = self::compareOpening(self::extractOpening($contentReplacing, $eFinancialYear['startDate'])['balances'], $file['balances']);
+		} else {
+			$gaps['kept'] = self::getOpeningKept($eFinancialYear, $file);
+		}
+
+		$isClosingEqual = TRUE;
+		$closing = $isReplaceable ? self::getOpeningClosing($eFinancialYear) : NULL;
+
+		if($closing !== NULL) {
+			$gaps['closing'] = self::compareOpening($closing, $file['balances']);
+			$isClosingEqual = (FecVerifyLib::compare(self::getOpeningPosts($eFinancialYear, $closing), self::getOpeningPosts($eFinancialYear, $file['balances'])) === []);
+		}
+
+		if($isReplaceable and $isClosingEqual and $gaps['remaining'] === []) {
+			$gaps['actions'][] = Import::REPLACE;
+		}
+
+		if($gaps['kept'] === []) {
+			$gaps['actions'][] = Import::SKIP;
+		}
+
+		if($gaps['actions'] === []) {
+
+			if($isReplaceable === FALSE) {
+				$gaps['refusal'] = 'kept';
+			} else if($isClosingEqual === FALSE) {
+				$gaps['refusal'] = 'closing';
+			} else {
+				$gaps['refusal'] = 'remaining';
+			}
+
+		}
+
+		return $gaps;
+
+	}
+
+	/**
+	 * Au dépôt, les écarts d'un fichier dont l'exercice a déjà une ouverture, NULL sinon. Un fichier du lot qui attend
+	 * sa réponse avec ses à-nouveaux est celui qui remplace l'ouverture (prepareLotOpening()).
+	 */
+	private static function getOpeningGapsOnRead(Import $e, FinancialYear $eFinancialYear): ?array {
+
+		if($eFinancialYear->exists() === FALSE or FinancialYearLib::hasOpeningOperations($eFinancialYear) === FALSE) {
+			return NULL;
+		}
+
+		$eImportReplacing = self::isOpeningReplaceable($eFinancialYear) ?
+			Import::model()
+				->select('content')
+				->whereFinancialYear($eFinancialYear)
+				->whereStatus(Import::FEEDBACK_REQUESTED)
+				->whereWarningOpening(TRUE)
+				->sort(['startDate' => SORT_ASC, 'id' => SORT_ASC])
+				->get() :
+			new Import();
+
+		return self::getOpeningGaps($eFinancialYear, $e['content'], $eImportReplacing->empty() ? NULL : $eImportReplacing['content'], $e);
+
+	}
+
+	/**
+	 * Les à-nouveaux du fichier par compte, débit moins crédit, et ses autres écritures quand elles sont du premier jour ou
+	 * passent sur le compte de l'exploitant ou le résultat. `movesResult` dit que l'une d'elles passe sur le 12 : le fichier affecte
+	 * lui-même le résultat.
+	 *
+	 * @return array{balances: array<string, float>, entries: list<array{number: string, date: string, balances: array<string, float>}>, movesResult: bool}
+	 */
+	private static function extractOpening(string $content, string $firstDay): array {
+
+		$balances = [];
+		$entries = [];
+		$movesResult = FALSE;
+
+		foreach(self::extractLines($content, self::extractDelimiter($content)) as $cols) {
+
+			$account = trim($cols[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL]);
+			$amount = self::getNet($cols);
+
+			if(self::isANouveau($cols, $firstDay)) {
+				$balances[$account] = round(($balances[$account] ?? 0) + $amount, 2);
+				continue;
+			}
+
+			if(\account\AccountLabelLib::isFromClass($account, \account\AccountSetting::RESULT_CLASS)) {
+				$movesResult = TRUE;
+			}
+
+			$date = $cols[\preaccounting\FecLib::FEC_COLUMN_DATE];
+			$number = $cols[\preaccounting\FecLib::FEC_COLUMN_NUMBER];
+			$key = self::getEntryKey($cols[\preaccounting\FecLib::FEC_COLUMN_JOURNAL_CODE], $number, $date);
+
+			$entries[$key] ??= ['number' => $number, 'date' => date('Y-m-d', strtotime($date)), 'balances' => [], 'shares' => []];
+			$entries[$key]['balances'][$account] = round(($entries[$key]['balances'][$account] ?? 0) + $amount, 2);
+
+			if(self::isOpeningShare($account)) {
+				$entries[$key]['shares'][] = ['account' => \account\AccountLabelLib::pad($account), 'ancillary' => $cols[self::COLUMN_ANCILLARY], 'amount' => $amount];
+			}
+
+		}
+
+		$entries = array_filter($entries, fn(array $entry) => (
+			$entry['date'] === $firstDay or
+			array_any(array_keys($entry['balances']), fn(int|string $account) => \account\AccountLabelLib::isFromClasses((string)$account, [\account\AccountSetting::OWNER_S_ACCOUNT_CLASS, \account\AccountSetting::RESULT_CLASS]))
+		));
+
+		return [
+			'balances' => $balances,
+			'entries' => array_values($entries),
+			'movesResult' => $movesResult,
+		];
+
+	}
+
+	/**
+	 * L'ouverture en place contre les à-nouveaux du fichier. L'affectation du résultat écrite par OTF, à l'ouverture
+	 * pour un exploitant ou à la date de l'assemblée en société, compte dans l'écart, sauf quand le fichier ne passe
+	 * rien sur le 12 : il n'affecte alors pas le résultat, et celle de OTF est la seule.
+	 *
+	 * @param array $file les à-nouveaux du fichier (extractOpening())
+	 */
+	private static function getOpeningKept(FinancialYear $eFinancialYear, array $file): array {
+
+		$cOperation = \journal\OperationLib::applyOpening(\journal\Operation::model(), $eFinancialYear)
+			->select(['accountLabel', 'type', 'amount', 'hash'])
+			->whereFinancialYear($eFinancialYear)
+			->getCollection();
+
+		$cOperationAllocation = \journal\Operation::model()
+			->select(['accountLabel', 'type', 'amount', 'hash'])
+			->whereFinancialYear($eFinancialYear)
+			->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ALLOCATION.\journal\JournalSetting::HASH_LETTER_RETAINED)
+			->whereDate('!=', $eFinancialYear['startDate'])
+			->getCollection();
+
+		$cOperation->mergeCollection($cOperationAllocation);
+
+		$kept = self::compareOpening(self::sumOpening($cOperation), $file['balances']);
+
+		if($kept === [] or $file['movesResult']) {
+			return $kept;
+		}
+
+		$cOperationRetained = $cOperation->find(fn($eOperation) => \journal\OperationLib::isResultAllocationHash($eOperation['hash']) === FALSE);
+
+		return (self::compareOpening(self::sumOpening($cOperationRetained), $file['balances']) === []) ? [] : $kept;
+
+	}
+
+	/**
+	 * Le bilan de clôture que les à-nouveaux reprennent, NULL quand il n'y en a pas de définitif : exercice précédent
+	 * absent, ouvert ou au livre des recettes. Le bilan d'entrée du premier exercice au réel corrige des soldes de la
+	 * clôture (EntryBalanceLib), il ne s'y compare pas non plus.
+	 */
+	private static function getOpeningClosing(FinancialYear $eFinancialYear): ?array {
+
+		$eFinancialYearPrevious = FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
+
+		if(
+			$eFinancialYearPrevious->empty() or
+			$eFinancialYearPrevious->isClosed() === FALSE or
+			$eFinancialYearPrevious->isCashReceipts() or
+			EntryBalanceLib::isEntryBalance($eFinancialYearPrevious, $eFinancialYear)
+		) {
+			return NULL;
+		}
+
+		$closing = [];
+
+		foreach(\journal\OperationLib::getForOpening($eFinancialYearPrevious) as $eOperation) {
+			$closing[$eOperation['accountLabel']] = round(($closing[$eOperation['accountLabel']] ?? 0) - $eOperation['total'], 2);
+		}
+
+		$result = \overview\IncomeStatementLib::computeResult($eFinancialYearPrevious);
+		$account = \account\AccountLabelLib::pad(($result >= 0) ? \account\AccountSetting::PROFIT_RESULT_CLASS : \account\AccountSetting::LOSS_RESULT_CLASS);
+
+		$closing[$account] = round(($closing[$account] ?? 0) - $result, 2);
+
+		return $closing;
+
+	}
+
+	/**
+	 * Ce qui empêche de retirer l'ouverture en place, ou ce que deleteOpening() en laisse : une écriture que plus
+	 * personne ne peut supprimer, validée ou prise par une déclaration de TVA, puis un FEC importé, puis une saisie.
+	 */
+	private static function getOpeningKeptBy(FinancialYear $eFinancialYear): string {
+
+		$cOperation = \journal\OperationLib::applyOpening(\journal\Operation::model(), $eFinancialYear)
+			->select(['hash', 'number', 'vatDeclaration'])
+			->whereFinancialYear($eFinancialYear)
+			->getCollection();
+
+		// Une ligne importée est numérotée d'office, et part avec son import
+		$isKept = fn(\journal\Operation $eOperation) => (
+			$eOperation->isFecImported() === FALSE and
+			($eOperation['number'] !== NULL or $eOperation['vatDeclaration']->notEmpty())
+		);
+
+		if($cOperation->contains($isKept)) {
+			return 'validated';
+		}
+
+		return $cOperation->contains(fn($eOperation) => $eOperation->isFecImported()) ? 'imported' : 'written';
+
+	}
+
+	/**
+	 * Les à-nouveaux que deleteOpening() laisse : ceux qu'un utilisateur a saisis dans un journal de bilan, ou qu'un FEC
+	 * a apportés, à côté de l'ouverture calculée. Vide aussi quand ils se compensent compte par compte.
+	 *
+	 * @return list<array{account: string, amount: float, number: string}>
+	 */
+	private static function getOpeningRemaining(FinancialYear $eFinancialYear): array {
+
+		$cOperation = \journal\OperationLib::applyOpening(\journal\Operation::model(), $eFinancialYear)
+			->select(['accountLabel', 'type', 'amount'])
+			->whereFinancialYear($eFinancialYear)
+			->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_RETAINED)
+			->getCollection();
+
+		$remaining = [];
+
+		foreach(self::sumOpening($cOperation) as $account => $amount) {
+			if($amount !== 0.0) {
+				$remaining[] = ['account' => (string)$account, 'amount' => $amount, 'number' => ''];
+			}
+		}
+
+		return $remaining;
+
+	}
+
+	/**
+	 * Les virements du 12 et du 108 d'un fichier sans à-nouveaux qui dépassent le solde du compte à leur date. Un
+	 * virement solde le compte (PCG, art. 1211-10 et 1211-12) : celui qui le dépasse a pu être passé déjà par la clôture ou
+	 * l'ouverture de OTF, ou être daté avant les mouvements qu'il solde. Le montant seul ne le dit pas : le 108 de
+	 * l'exercice peut être viré pour le même qu'un an plus tôt.
+	 *
+	 * Le 108 n'est le compte de l'exploitant que d'une entreprise individuelle, une association y tient ses dotations
+	 * consomptibles.
+	 *
+	 * Le solde se lit sur tout l'exercice : ce que OTF y a déjà, par un import, une saisie ou la banque, et les autres
+	 * fichiers en attente. Un cabinet peut livrer les prélèvements dans un fichier et leur virement dans un autre.
+	 *
+	 * Au 12, le solde vient de la clôture précédente et OTF le connaît : une affectation répétée, en entier ou pour la seule
+	 * part d'un associé, compte sa dette deux fois. Le fichier est refusé. Au 108, le solde dépend de mouvements que
+	 * l'exercice n'a peut-être pas encore : le virement se signale.
+	 *
+	 * @param array $entries les écritures du fichier (extractOpening())
+	 * @param ?string $contentReplacing le fichier dont les à-nouveaux remplaceront l'ouverture en place
+	 * @return array{list<array{account: string, amount: float, number: string, date: string, balance: float}>, list<array{account: string, amount: float, number: string, date: string, balance: float}>} les virements du 12 puis du 108 où se retrouve le montant déjà viré, les autres, puis les affectations répétées que le 12 couvre
+	 */
+	private static function getOpeningTransfersExceeding(FinancialYear $eFinancialYear, Import $eImport, array $entries, ?string $contentReplacing): array {
+
+		$classes = $eFinancialYear->isIndividual() ?
+			[\account\AccountSetting::RESULT_CLASS, \account\AccountSetting::OWNER_S_ACCOUNT_CLASS] :
+			[\account\AccountSetting::RESULT_CLASS];
+
+		$entries = array_map(fn(array $entry) => $entry + ['step' => self::STEP_FILE], $entries);
+		$classes = array_filter($classes, fn(int $class) => (
+			array_any(self::getOpeningDays($entries, $class), fn(array $day) => $day['lines'] !== []) or
+			($class === \account\AccountSetting::OWNER_S_ACCOUNT_CLASS and array_any($entries, fn(array $entry) => self::getOwnerTransferElsewhere($entry['balances']) !== 0.0))
+		));
+
+		// La plupart des fichiers ne virent rien : les autres écritures de l'exercice ne se lisent pas pour eux
+		if($classes === []) {
+			return [[], [], [], []];
+		}
+
+		$opening = self::getOpeningBalances($eFinancialYear, $contentReplacing);
+		$entriesWritten = self::getOpeningEntriesWritten($eFinancialYear, $contentReplacing !== NULL);
+		$entriesWaiting = self::getOpeningEntriesWaiting($eFinancialYear, $eImport);
+
+		$repeated = array_fill_keys([\account\AccountSetting::RESULT_CLASS, \account\AccountSetting::OWNER_S_ACCOUNT_CLASS], []);
+		$moved = [];
+		$shared = [];
+
+		foreach($classes as $class) {
+
+			$balance = $opening[$class] ?? 0.0;
+			$isResult = ($class === \account\AccountSetting::RESULT_CLASS);
+
+			// L'affectation à l'exploitant est déjà dans l'ouverture du 108. Au 12, celle de l'exercice compte dès le premier
+			// jour, quelle que soit sa date : le fichier qui l'écrit à une autre la passe aussi deux fois
+			$entriesClass = $isResult ?
+				array_map(fn(array $entry) => array_replace($entry, ['date' => self::isResultEntryClosing($entry['balances']) ? $entry['date'] : $eFinancialYear['startDate']]), $entriesWritten) :
+				array_filter($entriesWritten, fn(array $entry) => $entry['isAllocation'] === FALSE);
+
+			if($contentReplacing !== NULL) {
+				$transferred = -$balance;
+			} else if($isResult) {
+				$transferred = self::sumOpeningTransfers([...$entriesClass, ...$entriesWaiting], $class);
+			} else {
+				$transferred = self::getOpeningClosingTransfer($eFinancialYear);
+			}
+
+			$entriesClass = [...$entriesClass, ...$entriesWaiting, ...$entries];
+			usort($entriesClass, fn(array $a, array $b) => $a['date'] <=> $b['date'] ?: self::isResultEntryClosing($b['balances']) <=> self::isResultEntryClosing($a['balances']) ?: $a['step'] <=> $b['step']);
+
+			[$repeated[$class], $movedClass] = self::extractOpeningExceeding(self::getOpeningDays($entriesClass, $class), $class, $balance, $transferred);
+
+			if($isResult) {
+
+				[$linesShared, $shared, $isOtherAssociate] = self::extractOpeningShares($entriesClass, $balance);
+
+				// Le même total, mais pour un autre associé : rien n'est répété
+				if($linesShared === [] and $isOtherAssociate) {
+					$movedClass = [...$repeated[$class], ...$movedClass];
+					$repeated[$class] = [];
+				}
+
+				array_push($repeated[$class], ...self::diffOpeningLines($linesShared, $repeated[$class]));
+
+			} else {
+				array_push($repeated[$class], ...self::diffOpeningLines(self::extractOwnerElsewhere($entriesClass, $balance, $transferred), $repeated[$class]));
+			}
+
+			array_push($moved, ...self::diffOpeningLines($movedClass, $repeated[$class]));
+
+		}
+
+		return [...array_values($repeated), $moved, $shared];
+
+	}
+
+	/**
+	 * L'ouverture du 12 et du 108, débit moins crédit, avant l'affectation du résultat pour le 12 : celle que OTF a
+	 * écrite, ou celle du fichier qui la remplacera.
+	 *
+	 * @return array<int|string, float>
+	 */
+	private static function getOpeningBalances(FinancialYear $eFinancialYear, ?string $contentReplacing): array {
+
+		if($contentReplacing !== NULL) {
+			return self::groupOpeningEquity(self::extractOpening($contentReplacing, $eFinancialYear['startDate'])['balances']);
+		}
+
+		$cOperation = \journal\OperationLib::applyOpening(\journal\Operation::model(), $eFinancialYear)
+			->select(['accountLabel', 'type', 'amount', 'hash'])
+			->whereFinancialYear($eFinancialYear)
+			->getCollection()
+			->find(fn(\journal\Operation $eOperation) => (
+				\journal\OperationLib::isResultAllocationHash($eOperation['hash']) === FALSE or
+				\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::OWNER_S_ACCOUNT_CLASS)
+			));
+
+		return self::groupOpeningEquity(self::sumOpening($cOperation));
+
+	}
+
+	/**
+	 * Les écritures de l'exercice déjà dans OTF qui passent sur le 12 ou le 108, hors ouverture, sous la forme de celles du
+	 * fichier (extractOpening()).
+	 *
+	 * @param bool $isReplaced l'ouverture en place sera retirée, et l'affectation du résultat avec elle
+	 */
+	private static function getOpeningEntriesWritten(FinancialYear $eFinancialYear, bool $isReplaced): array {
+
+		$openingIds = \journal\OperationLib::applyOpening(\journal\Operation::model(), $eFinancialYear)
+			->select(['id', 'hash'])
+			->whereFinancialYear($eFinancialYear)
+			->getCollection()
+			->find(fn(\journal\Operation $eOperation) => \journal\OperationLib::isResultAllocationHash($eOperation['hash']) === FALSE)
+			->getIds();
+
+		$hashes = \journal\Operation::model()
+			->select('hash')
+			->whereFinancialYear($eFinancialYear)
+			->whereId('NOT IN', $openingIds, if: $openingIds !== [])
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::RESULT_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::OWNER_S_ACCOUNT_CLASS.'%'),
+			)
+			->getCollection()
+			->getColumn('hash');
+
+		$hashes = array_values(array_unique(array_filter($hashes, fn(?string $hash) => $hash !== NULL)));
+
+		if($hashes === []) {
+			return [];
+		}
+
+		$cOperation = \journal\Operation::model()
+			->select(['id', 'hash', 'date', 'accountLabel', 'type', 'amount'])
+			->whereFinancialYear($eFinancialYear)
+			->whereHash('IN', $hashes)
+			->whereId('NOT IN', $openingIds, if: $openingIds !== [])
+			->getCollection();
+
+		$ccOperation = [];
+
+		foreach($cOperation as $eOperation) {
+			$ccOperation[$eOperation['hash'].'|'.$eOperation['date']][] = $eOperation;
+		}
+
+		$entries = [];
+
+		foreach($ccOperation as $operations) {
+
+			$eOperation = $operations[0];
+			$isAllocation = \journal\OperationLib::isResultAllocationHash($eOperation['hash']);
+
+			if($isAllocation and $isReplaced) {
+				continue;
+			}
+
+			$shares = [];
+
+			foreach($operations as $eOperationEntry) {
+
+				if(self::isOpeningShare($eOperationEntry['accountLabel'])) {
+					$shares[] = [
+						'account' => \account\AccountLabelLib::pad($eOperationEntry['accountLabel']),
+						// Une écriture importée ne garde pas l'auxiliaire de son fichier
+						'ancillary' => '',
+						'amount' => ($eOperationEntry['type'] === \journal\Operation::DEBIT) ? $eOperationEntry['amount'] : -$eOperationEntry['amount'],
+					];
+				}
+
+			}
+
+			$entries[] = [
+				'number' => '',
+				'date' => $eOperation['date'],
+				'balances' => self::sumOpening(new \Collection($operations)),
+				'shares' => $shares,
+				'isAllocation' => $isAllocation,
+				'step' => self::STEP_WRITTEN,
+			];
+
+		}
+
+		return $entries;
+
+	}
+
+	/**
+	 * Les écritures des autres fichiers de l'exercice qui attendent d'être importés, sans leurs à-nouveaux. Quand deux
+	 * fichiers virent le même jour, celui déposé en premier passe avant : un seul des deux est en trop.
+	 */
+	private static function getOpeningEntriesWaiting(FinancialYear $eFinancialYear, Import $eImport): array {
+
+		$id = $eImport->offsetExists('id') ? $eImport['id'] : NULL;
+
+		$cImport = Import::model()
+			->select(['id', 'content'])
+			->whereFinancialYear($eFinancialYear)
+			->whereId('!=', $id, if: $id !== NULL)
+			->whereStatus('IN', [Import::CREATED, Import::WAITING, Import::IN_PROGRESS, Import::FEEDBACK_REQUESTED, Import::FEEDBACK_TO_TREAT])
+			->getCollection();
+
+		$entries = [];
+
+		foreach($cImport as $eImportOther) {
+
+			$step = ($id === NULL or $eImportOther['id'] < $id) ? self::STEP_BEFORE : self::STEP_AFTER;
+
+			foreach(self::extractOpening($eImportOther['content'], $eFinancialYear['startDate'])['entries'] as $entry) {
+				$entries[] = $entry + ['step' => $step];
+			}
+
+		}
+
+		return $entries;
+
+	}
+
+	/**
+	 * Le total que des écritures virent d'un compte, débit moins crédit.
+	 */
+	private static function sumOpeningTransfers(array $entries, int $class): float {
+
+		$total = 0.0;
+
+		foreach(self::getOpeningDays($entries, $class) as $day) {
+			foreach($day['transfers'] as $transfers) {
+				$total += array_sum($transfers);
+			}
+		}
+
+		return round($total, 2);
+
+	}
+
+	/**
+	 * Ce que des écritures passent sur le 12, sans les acomptes sur dividendes qu'elles versent : ils se déduisent du
+	 * résultat de l'exercice en cours, et non de celui que l'ouverture reprend. Leur solde part avec l'affectation.
+	 */
+	private static function filterOpeningResult(array $balances): array {
+
+		return array_filter($balances, fn(float $amount, int|string $account) => (
+			\account\AccountLabelLib::isFromClass((string)$account, \account\AccountSetting::RESULT_CLASS) and
+			($amount <= 0.0 or \account\AccountLabelLib::isFromClass((string)$account, \account\AccountSetting::INTERIM_DIVIDEND_CLASS) === FALSE)
+		), ARRAY_FILTER_USE_BOTH);
+
+	}
+
+	/**
+	 * Les mouvements et les virements d'un compte par jour et par numéro de compte. Le jour est la plus petite mesure :
+	 * l'ordre des écritures d'une même date ne prouve rien dans un FEC.
+	 *
+	 * @param array $entries les écritures par date, chacune avec son étape dans le jour (STEP_*)
+	 * @return array<string, array{movements: array<string, float>, transfers: array<int, array<string, float>>, lines: list<array{account: string, amount: float, number: string, date: string}>}>
+	 */
+	private static function getOpeningDays(array $entries, int $class): array {
+
+		$days = [];
+
+		foreach($entries as ['number' => $number, 'date' => $date, 'balances' => $balances, 'step' => $step]) {
+
+			if($class === \account\AccountSetting::RESULT_CLASS) {
+				$movements = self::filterOpeningResult($balances);
+				$transfers = self::isResultEntryClosing($balances) ? [] : $movements;
+			} else {
+				$movements = array_filter($balances, fn(int|string $account) => \account\AccountLabelLib::isFromClass((string)$account, $class), ARRAY_FILTER_USE_KEY);
+				$transfers = self::getOwnerTransfers($balances, $movements);
+			}
+
+			if($movements === []) {
+				continue;
+			}
+
+			$days[$date] ??= ['movements' => [], 'transfers' => [], 'lines' => []];
+
+			foreach($movements as $account => $amount) {
+
+				$label = \account\AccountLabelLib::pad((string)$account);
+				$transfer = $transfers[$account] ?? 0.0;
+
+				$days[$date]['movements'][$label] = round(($days[$date]['movements'][$label] ?? 0) + $amount - $transfer, 2);
+				$days[$date]['transfers'][$step][$label] = round(($days[$date]['transfers'][$step][$label] ?? 0) + $transfer, 2);
+
+				if($step === self::STEP_FILE and $transfer !== 0.0) {
+					$days[$date]['lines'][] = ['account' => $label, 'amount' => $transfer, 'number' => $number, 'date' => $date];
+				}
+
+			}
+
+		}
+
+		return $days;
+
+	}
+
+	/**
+	 * Une écriture de clôture, qui solde les charges et les produits par le 12. Toute autre écriture sur le 12 vire le
+	 * résultat, quel que soit le compte qui le reçoit : 101, 106, 11, 457 ou un compte courant.
+	 */
+	private static function isResultEntryClosing(array $balances): bool {
+
+		$amount = round(array_sum(self::filterOpeningResult($balances)), 2);
+		$classes = [\account\AccountSetting::CHARGE_ACCOUNT_CLASS, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS];
+		$income = round(array_sum(array_filter($balances, fn(int|string $account) => \account\AccountLabelLib::isFromClasses((string)$account, $classes), ARRAY_FILTER_USE_KEY)), 2);
+
+		// Des frais bancaires dans une écriture d'affectation n'en font pas une clôture
+		return ($income * $amount < 0 and abs($income) >= abs($amount));
+
+	}
+
+	/**
+	 * Ce qu'une écriture vire du 108 vers les autres capitaux propres, par numéro de compte. Un apport, un retrait et
+	 * l'affectation du résultat au 108 n'en virent rien. Le 12 ne compte qu'à côté du 10 ou du 11, quand il en solde une
+	 * partie.
+	 *
+	 * @param array $owner les montants de l'écriture sur le 108
+	 * @return array<string, float>
+	 */
+	private static function getOwnerTransfers(array $balances, array $owner): array {
+
+		$equity = 0.0;
+		$result = 0.0;
+
+		foreach(array_diff_key($balances, $owner) as $account => $amount) {
+
+			if(\account\AccountLabelLib::isFromClasses((string)$account, [\account\AccountSetting::CAPITAL_AND_RESERVES_CLASS, \account\AccountSetting::RETAINED_EARNINGS_CLASS])) {
+				$equity = round($equity + $amount, 2);
+			} else if(\account\AccountLabelLib::isFromClass((string)$account, \account\AccountSetting::RESULT_CLASS)) {
+				$result = round($result + $amount, 2);
+			}
+
+		}
+
+		$total = round(array_sum($owner), 2);
+
+		if($total * $equity >= 0) {
+			return [];
+		}
+
+		$received = abs($equity) + (($result * $equity > 0) ? abs($result) : 0.0);
+
+		if(round($received, 2) >= abs($total)) {
+			return $owner;
+		}
+
+		// Un retrait dans la même écriture : le virement se prend sur les comptes du même sens
+		$remaining = round($received, 2);
+		$transfers = [];
+
+		foreach($owner as $account => $amount) {
+
+			if($amount * $total > 0 and $remaining > 0.0) {
+				$transfers[$account] = ($amount <=> 0) * min(abs($amount), $remaining);
+				$remaining = round($remaining - abs($transfers[$account]), 2);
+			}
+
+		}
+
+		return $transfers;
+
+	}
+
+	/**
+	 * Les virements du fichier qui dépassent le solde du compte à leur date, jour après jour. Un virement qui dépasse solde
+	 * le compte, et le reste est en trop.
+	 *
+	 * Le solde comprend l'ouverture, qui affecte le résultat au 108 quand un cabinet le vire au 101. Au 108, les seuls
+	 * mouvements de l'exercice suffisent donc aussi, ceux du numéro viré ou de tout le compte : les apports du 1082 peuvent
+	 * être virés en juin quand les prélèvements du 1081 ne le sont qu'en décembre, et ceux du 1081 l'être par le 10800000.
+	 *
+	 * @param array $days les mouvements et les virements du compte (getOpeningDays())
+	 * @return array{list<array>, list<array>} les virements où se retrouve le montant déjà viré, puis les autres
+	 */
+	private static function extractOpeningExceeding(array $days, int $class, float $balance, float $transferred): array {
+
+		$isOwner = ($class === \account\AccountSetting::OWNER_S_ACCOUNT_CLASS);
+		$isCovered = fn(float $balance, float $transfer) => ($balance * $transfer < 0 and abs($transfer) <= abs($balance));
+
+		// Le solde qui reste à virer, celui que la structure lirait dans ses comptes, et les mouvements sans l'ouverture
+		$balanceAccount = $balance;
+		$balancesMovements = [];
+
+		$lines = [];
+		$justified = [];
+		$linesExceeding = [];
+		$linesRepeated = [];
+		$total = 0.0;
+		$totalExceeding = 0.0;
+
+		foreach($days as $day) {
+
+			$movement = array_sum($day['movements']);
+			$balance = round($balance + $movement, 2);
+			$balanceAccount = round($balanceAccount + $movement, 2);
+
+			foreach($day['movements'] as $label => $amount) {
+				$balancesMovements[$label] = round(($balancesMovements[$label] ?? 0) + $amount, 2);
+			}
+
+			ksort($day['transfers']);
+
+			foreach($day['transfers'] as $step => $transfers) {
+
+				$transfers = array_filter($transfers, fn(float $transfer) => $transfer !== 0.0);
+				$transfer = round(array_sum($transfers), 2);
+
+				// Des virements du même jour qui s'annulent n'ont rien viré
+				if($transfer === 0.0) {
+					continue;
+				}
+
+				$balanceBefore = $balance;
+				$balanceMovements = round(array_sum($balancesMovements), 2);
+
+				$isJustified = (
+					$isCovered($balance, $transfer) or
+					($isOwner and (
+						$isCovered($balanceMovements, $transfer) or
+						array_all($transfers, fn(float $transfer, int|string $label) => $isCovered($balancesMovements[$label], $transfer))
+					))
+				);
+
+				$excess = self::settleOpeningTransfer($balance, $transfer)[1];
+
+				$balancesMovements = self::settleOpeningTransfers($balancesMovements, $transfers);
+
+				if($isJustified) {
+					$balance = round($balance + $transfer, 2);
+				} else {
+					$balance = ($balance * $transfer < 0) ? 0.0 : $balance;
+				}
+
+				$linesDay = array_map(fn(array $line) => $line + ['balance' => $balanceAccount], $day['lines']);
+				$balanceAccount = round($balanceAccount + $transfer, 2);
+
+				if($step !== self::STEP_FILE) {
+
+					// Une écriture déjà dans l'exercice ne dépasse que parce que le fichier vire avant elle la même somme
+					$transferJustified = round(array_sum(array_column($justified, 'transfer')), 2);
+
+					if(
+						$step === self::STEP_WRITTEN and
+						$isJustified === FALSE and
+						$transferJustified !== 0.0 and
+						($isCovered(round($balanceBefore - $transferJustified, 2), $transfer) or ($isOwner and $isCovered(round($balanceMovements - $transferJustified, 2), $transfer)))
+					) {
+
+						['transfer' => $transferLast, 'lines' => $linesLast] = array_pop($justified);
+
+						array_push($linesExceeding, ...$linesLast);
+						$totalExceeding = round($totalExceeding + $transferLast, 2);
+
+						if($linesRepeated === [] and $transferred !== 0.0 and in_array($transferred, [$transferLast, $totalExceeding], TRUE)) {
+							$linesRepeated = $linesExceeding;
+						}
+
+					}
+
+					continue;
+
+				}
+
+				array_push($lines, ...$linesDay);
+				$total = round($total + $transfer, 2);
+
+				if($isJustified) {
+					$justified[] = ['transfer' => $transfer, 'lines' => $linesDay];
+					continue;
+				}
+
+				array_push($linesExceeding, ...$linesDay);
+				$totalExceeding = round($totalExceeding + $transfer, 2);
+
+				if($linesRepeated === [] and $transferred !== 0.0) {
+
+					if(in_array($transferred, [$totalExceeding, $excess, $transfer], TRUE)) {
+						$linesRepeated = $linesExceeding;
+					} else if($total === $transferred) {
+						$linesRepeated = $lines;
+					}
+
+				}
+
+			}
+
+		}
+
+		// Un virement en trop annulé à une autre date n'a rien viré non plus
+		if($totalExceeding === 0.0) {
+			return [[], []];
+		}
+
+		// Annulé par un virement que le solde couvre, il laisse les comptes justes en fin de fichier
+		if($linesRepeated !== [] and $total !== 0.0) {
+			return [$linesRepeated, self::diffOpeningLines($linesExceeding, $linesRepeated)];
+		}
+
+		return [[], $linesExceeding];
+
+	}
+
+	/**
+	 * Les virements du 108 vers un autre compte que le 101 du montant déjà viré, que le solde les couvre ou non : la
+	 * clôture ne vire le 108 qu'au 101.
+	 *
+	 * @param array $entries les écritures par date, chacune avec son étape dans le jour (STEP_*)
+	 * @return list<array{account: string, amount: float, number: string, date: string, balance: float}>
+	 */
+	private static function extractOwnerElsewhere(array $entries, float $balance, float $transferred): array {
+
+		$lines = [];
+		$linesRepeated = [];
+		$total = 0.0;
+
+		foreach($entries as ['number' => $number, 'date' => $date, 'balances' => $balances, 'step' => $step]) {
+
+			$owner = array_filter($balances, fn(int|string $account) => \account\AccountLabelLib::isFromClass((string)$account, \account\AccountSetting::OWNER_S_ACCOUNT_CLASS), ARRAY_FILTER_USE_KEY);
+			$amount = round(array_sum($owner), 2);
+			$transfer = self::getOwnerTransferElsewhere($balances);
+
+			if($step === self::STEP_FILE and $transfer !== 0.0) {
+
+				$linesEntry = [];
+
+				foreach($owner as $account => $amountAccount) {
+					$linesEntry[] = ['account' => \account\AccountLabelLib::pad((string)$account), 'amount' => $amountAccount, 'number' => $number, 'date' => $date, 'balance' => $balance];
+				}
+
+				array_push($lines, ...$linesEntry);
+				$total = round($total + $transfer, 2);
+
+				if($transferred !== 0.0 and $total === $transferred) {
+					$linesRepeated = $lines;
+				} else if($transferred !== 0.0 and in_array($transferred, [$transfer, $amount], TRUE)) {
+					array_push($linesRepeated, ...$linesEntry);
+				}
+
+			}
+
+			$balance = round($balance + $amount, 2);
+
+		}
+
+		// Des virements qui s'annulent n'ont rien viré
+		return ($total === 0.0) ? [] : $linesRepeated;
+
+	}
+
+	/**
+	 * Ce qu'une écriture vire du 108 vers un compte de capitaux ou de tiers autre que le 101. Le 12 n'en est pas un,
+	 * l'affectation du résultat au 108 ne vire rien.
+	 */
+	private static function getOwnerTransferElsewhere(array $balances): float {
+
+		$owner = 0.0;
+		$elsewhere = 0.0;
+
+		foreach($balances as $account => $amount) {
+
+			if(\account\AccountLabelLib::isFromClass((string)$account, \account\AccountSetting::OWNER_S_ACCOUNT_CLASS)) {
+				$owner = round($owner + $amount, 2);
+			} else if(
+				\account\AccountLabelLib::isFromClasses((string)$account, [\account\AccountSetting::CAPITAL_GENERAL_CLASS, \account\AccountSetting::THIRD_PARTY_GENERAL_CLASS]) and
+				\account\AccountLabelLib::isFromClasses((string)$account, [\account\AccountSetting::CAPITAL_CLASS, \account\AccountSetting::RESULT_CLASS]) === FALSE
+			) {
+				$elsewhere = round($elsewhere + $amount, 2);
+			}
+
+		}
+
+		return ($owner * $elsewhere < 0) ? -$elsewhere : 0.0;
+
+	}
+
+	/**
+	 * Les affectations du fichier dont une ligne vers le 457 ou le 455 a le compte, le sens et le montant d'une ligne déjà
+	 * passée hors de ce fichier : par OTF, une saisie ou un autre fichier. Le solde du 12 se lit avant l'écriture et la
+	 * couvre en entier ou pas.
+	 *
+	 * Deux parts égales dans le même fichier n'en répètent aucune, ce sont celles de deux associés ou de deux dates. Un
+	 * auxiliaire absent d'un côté ne distingue rien : seuls deux auxiliaires différents sont deux associés.
+	 *
+	 * @param array $entries les écritures par date, chacune avec son étape dans le jour (STEP_*)
+	 * @return array{list<array>, list<array>, bool} les affectations que le solde du 12 ne couvre pas, les autres, puis si
+	 *   une part du fichier ne diffère d'une part déjà passée que par son auxiliaire
+	 */
+	private static function extractOpeningShares(array $entries, float $balance): array {
+
+		$passed = [];
+		$found = [];
+		$isOtherAssociate = FALSE;
+		$isSame = fn(array $line, array $share, float $amount) => (
+			$line['account'] === $share['account'] and
+			$line['amount'] === $amount and
+			($line['ancillary'] === '' or $share['ancillary'] === '' or $line['ancillary'] === $share['ancillary'])
+		);
+
+		foreach($entries as $position => ['number' => $number, 'date' => $date, 'balances' => $balances, 'shares' => $shares, 'step' => $step]) {
+
+			$result = self::filterOpeningResult($balances);
+			$amount = round(array_sum($result), 2);
+			$isCovered = ($balance * $amount < 0 and abs($amount) <= abs($balance));
+
+			if($amount !== 0.0 and self::isResultEntryClosing($balances) === FALSE) {
+
+				$passedEntry = [];
+
+				foreach($shares as $share) {
+
+					// Une ligne de sens contraire annule la dernière de ce montant, et la répétition avec elle
+					$cancelled = array_find_key(array_reverse($passed, TRUE), fn(array $line) => $isSame($line, $share, -$share['amount']));
+
+					if($cancelled !== NULL) {
+						unset($found[$passed[$cancelled]['position']], $passed[$cancelled]);
+						continue;
+					}
+
+					if($step === self::STEP_FILE and array_any($passed, fn(array $line) => ($line['isFile'] === FALSE and $isSame($line, $share, $share['amount'])))) {
+
+						$found[$position] ??= ['isCovered' => $isCovered, 'lines' => array_map(
+							fn(int|string $label) => ['account' => \account\AccountLabelLib::pad((string)$label), 'amount' => $result[$label], 'number' => $number, 'date' => $date, 'balance' => $balance],
+							array_keys($result),
+						)];
+						$found[$position]['lines'][] = ['account' => $share['account'], 'amount' => $share['amount'], 'number' => $number, 'date' => $date];
+
+					}
+
+					if($step === self::STEP_FILE and array_any($passed, fn(array $line) => (
+						$line['isFile'] === FALSE and
+						$line['account'] === $share['account'] and
+						$line['amount'] === $share['amount'] and
+						$isSame($line, $share, $share['amount']) === FALSE
+					))) {
+						$isOtherAssociate = TRUE;
+					}
+
+					$passedEntry[] = $share + ['position' => $position, 'isFile' => ($step === self::STEP_FILE)];
+
+				}
+
+				array_push($passed, ...$passedEntry);
+
+			}
+
+			$balance = round($balance + $amount, 2);
+
+		}
+
+		$getLines = fn(bool $isCovered) => array_merge(...array_column(array_filter($found, fn(array $entry) => $entry['isCovered'] === $isCovered), 'lines'));
+
+		return [$getLines(FALSE), $getLines(TRUE), $isOtherAssociate];
+
+	}
+
+	/** Un compte qui reçoit la part d'un associé dans l'affectation du résultat. */
+	private static function isOpeningShare(string $account): bool {
+		return \account\AccountLabelLib::isFromClasses($account, [\account\AccountSetting::DIVIDEND_CLASS, \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS]);
+	}
+
+	/** Les lignes qui ne sont pas déjà dans une autre liste, quel que soit le solde qu'elles montrent. */
+	private static function diffOpeningLines(array $lines, array $linesOther): array {
+
+		$getKey = fn(array $line) => array_diff_key($line, ['balance' => NULL]);
+		$keys = array_map($getKey, $linesOther);
+
+		return array_values(array_filter($lines, fn(array $line) => in_array($getKey($line), $keys, TRUE) === FALSE));
+
+	}
+
+	/**
+	 * Les mouvements de l'exercice qui restent à virer après des virements. Une même somme ne justifie qu'un
+	 * virement : ce qui dépasse les mouvements du numéro viré se retire de ceux des autres numéros du compte.
+	 *
+	 * @param array<string, float> $balances les mouvements par numéro
+	 * @param array<string, float> $transfers les virements par numéro
+	 * @return array<string, float>
+	 */
+	private static function settleOpeningTransfers(array $balances, array $transfers): array {
+
+		$remaining = [];
+
+		foreach($transfers as $label => $transfer) {
+			[$balances[$label], $remaining[$label]] = self::settleOpeningTransfer($balances[$label], $transfer);
+		}
+
+		foreach($remaining as $transfer) {
+			foreach($balances as $label => $balance) {
+				[$balances[$label], $transfer] = self::settleOpeningTransfer($balance, $transfer);
+			}
+		}
+
+		return $balances;
+
+	}
+
+	/**
+	 * @return array{float, float} ce qui reste du solde, puis du virement
+	 */
+	private static function settleOpeningTransfer(float $balance, float $transfer): array {
+
+		if($balance * $transfer >= 0) {
+			return [$balance, $transfer];
+		}
+
+		$rest = round($balance + $transfer, 2);
+
+		return (abs($transfer) > abs($balance)) ? [0.0, $rest] : [$rest, 0.0];
+
+	}
+
+	/**
+	 * Les écritures du premier jour d'un fichier sans à-nouveaux qui ont les comptes, le sens et les montants d'une
+	 * extourne que l'ouverture a passée. Une extourne se reconnaît à son compte de charge ou de produit, qu'aucun
+	 * à-nouveau ne reprend.
+	 *
+	 * @param array $entries les écritures du fichier (extractOpening())
+	 * @return list<array{account: string, amount: float, number: string, date: string}>
+	 */
+	private static function getOpeningReversed(FinancialYear $eFinancialYear, array $entries): array {
+
+		$cOperation = \journal\Operation::model()
+			->select(['accountLabel', 'type', 'amount'])
+			->whereFinancialYear($eFinancialYear)
+			->whereDate($eFinancialYear['startDate'])
+			->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_RETAINED)
+			->getCollection();
+
+		$written = [];
+
+		foreach($cOperation as $eOperation) {
+			foreach(self::normalizeOpening(self::sumOpening(new \Collection([$eOperation]))) as $account => $amount) {
+				$written[$account][] = $amount;
+			}
+		}
+
+		$classes = [\account\AccountSetting::CHARGE_ACCOUNT_CLASS, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS];
+		$reversed = [];
+
+		foreach($entries as ['number' => $number, 'date' => $date, 'balances' => $balances]) {
+
+			$balances = array_filter($balances, fn(float $amount) => $amount !== 0.0);
+
+			if(
+				$date === $eFinancialYear['startDate'] and
+				array_any(array_keys($balances), fn(int|string $account) => \account\AccountLabelLib::isFromClasses((string)$account, $classes)) and
+				array_all(self::normalizeOpening($balances), fn(float $amount, int|string $account) => in_array($amount, $written[$account] ?? [], TRUE))
+			) {
+				foreach($balances as $account => $amount) {
+					$reversed[] = ['account' => \account\AccountLabelLib::pad((string)$account), 'amount' => $amount, 'number' => $number, 'date' => $date];
+				}
+			}
+
+		}
+
+		return $reversed;
+
+	}
+
+	/**
+	 * Ce que la clôture de l'exercice précédent a viré du 108 au 101 (ClosingLib::getMembersAccountCloseOperation()) :
+	 * une écriture d'inventaire du dernier jour qui ne passe que sur ces deux comptes, débit moins crédit.
+	 */
+	private static function getOpeningClosingTransfer(FinancialYear $eFinancialYear): float {
+
+		$eFinancialYearPrevious = FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
+
+		if($eFinancialYearPrevious->empty() or $eFinancialYearPrevious->isClosed() === FALSE) {
+			return 0.0;
+		}
+
+		$ccOperation = \journal\Operation::model()
+			->select(['id', 'hash', 'accountLabel', 'type', 'amount'])
+			->whereFinancialYear($eFinancialYearPrevious)
+			->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_INVENTORY)
+			->whereDate($eFinancialYearPrevious['endDate'])
+			->getCollection(NULL, NULL, ['hash', 'id']);
+
+		$classes = [\account\AccountSetting::CAPITAL_CLASS, \account\AccountSetting::OWNER_S_ACCOUNT_CLASS];
+		$transfer = 0.0;
+
+		foreach($ccOperation as $cOperation) {
+
+			$balances = self::groupOpeningEquity(self::sumOpening($cOperation));
+
+			if(array_diff(array_keys($balances), $classes) === []) {
+				$transfer += $balances[\account\AccountSetting::OWNER_S_ACCOUNT_CLASS] ?? 0.0;
+			}
+
+		}
+
+		return round($transfer, 2);
+
+	}
+
+	/**
+	 * @return array<string, float> débit moins crédit par compte
+	 */
+	private static function sumOpening(\Collection $cOperation): array {
+
+		$balances = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$sign = match($eOperation['type']) {
+				\journal\Operation::DEBIT => 1,
+				\journal\Operation::CREDIT => -1,
+			};
+
+			$balances[$eOperation['accountLabel']] = round(($balances[$eOperation['accountLabel']] ?? 0) + $sign * $eOperation['amount'], 2);
+
+		}
+
+		return $balances;
+
+	}
+
+	/**
+	 * Le capital et le compte de l'exploitant à trois chiffres, le résultat à deux, les autres comptes tels quels : le
+	 * cabinet tient le 108 sur plusieurs sous-comptes que la clôture de OTF solde par un seul, et peut passer une perte
+	 * au 120 quand OTF la passe au 129.
+	 */
+	private static function groupOpeningEquity(array $balances): array {
+
+		$grouped = [];
+
+		foreach($balances as $account => $amount) {
+
+			$key = array_find(self::OPENING_EQUITY_CLASSES, fn(int $class) => \account\AccountLabelLib::isFromClass((string)$account, $class)) ?? $account;
+
+			$grouped[$key] = round(($grouped[$key] ?? 0) + $amount, 2);
+
+		}
+
+		return $grouped;
+
+	}
+
+	/**
+	 * Les soldes sous un numéro que les deux côtés partagent : regroupés par groupOpeningEquity(), sans les zéros de
+	 * droite, qui ne marquent qu'un regroupement (PCG, art. 1131-2), puis complétés à la longueur d'un compte. Les fournisseurs et les clients se
+	 * réunissent à trois chiffres : l'un des côtés peut les tenir par tiers et l'autre non.
+	 */
+	private static function normalizeOpening(array $balances): array {
+
+		$classes = [\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS, \account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS];
+		$normalized = [];
+
+		foreach(self::groupOpeningEquity($balances) as $account => $amount) {
+
+			$account = (string)$account;
+			$account = \account\AccountLabelLib::isFromClasses($account, $classes) ? mb_substr($account, 0, 3) : rtrim($account, '0');
+
+			$key = \account\AccountLabelLib::pad($account);
+
+			$normalized[$key] = round(($normalized[$key] ?? 0) + $amount, 2);
+
+		}
+
+		return $normalized;
+
+	}
+
+	/**
+	 * Les comptes dont le solde diffère, dans l'ordre du plan. Les comptes de banque qui ont les mêmes soldes sous
+	 * d'autres numéros ne diffèrent pas : l'étape Banque, caisse renumérote ceux de OTF sur ceux du fichier.
+	 *
+	 * @param array $opening l'ouverture en place, ou le bilan de clôture qu'elle reprend
+	 * @return array<string, array{opening: float, file: float, gap: float}>
+	 */
+	private static function compareOpening(array $opening, array $file): array {
+
+		$opening = self::normalizeOpening($opening);
+		$file = self::normalizeOpening($file);
+
+		$isBank = fn(int|string $account) => str_starts_with((string)$account, \account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+		$banks = array_filter($opening, fn(float $amount, int|string $account) => ($isBank($account) and $amount !== 0.0), ARRAY_FILTER_USE_BOTH);
+		$banksFile = array_filter($file, fn(float $amount, int|string $account) => ($isBank($account) and $amount !== 0.0), ARRAY_FILTER_USE_BOTH);
+
+		sort($banks);
+		sort($banksFile);
+
+		$gaps = [];
+
+		foreach(FecVerifyLib::compare($opening, $file) as $account => [$amount, $amountFile]) {
+
+			if($banks === $banksFile and $isBank($account)) {
+				continue;
+			}
+
+			$gaps[$account] = ['opening' => $amount, 'file' => $amountFile, 'gap' => round($amountFile - $amount, 2)];
+
+		}
+
+		ksort($gaps, SORT_STRING);
+
+		return $gaps;
+
+	}
+
+	/**
+	 * Le bilan réduit à ce que « Remplacer » ne doit pas changer : un seul montant pour les capitaux propres, un montant
+	 * par poste pour le reste, d'après le modèle de bilan de l'exercice. Un amortissement ou une dépréciation rejoint le
+	 * poste de son compte d'origine. Le plan des associations n'a pas de modèle : les comptes 10 à 14 y sont les
+	 * capitaux propres, et les autres se comparent à deux chiffres.
+	 */
+	private static function getOpeningPosts(FinancialYear $eFinancialYear, array $balances): array {
+
+		$model = \overview\BalanceSheetModelLib::getModel($eFinancialYear);
+		$isIndividual = $eFinancialYear->isIndividual();
+
+		$equity = [];
+
+		if($model !== NULL) {
+			foreach(\overview\BalanceSheetModelLib::ROWS[$model][\overview\BalanceSheetModelLib::LIABILITIES] as $row) {
+				if($row[0] === 'post' and $row[2] === 'equity') {
+					$equity[] = $row[1];
+				}
+			}
+		}
+
+		$posts = [];
+
+		foreach(self::normalizeOpening($balances) as $account => $amount) {
+
+			$account = (string)$account;
+
+			$isAmortization = \account\AccountLabelLib::isAmortizationOrDepreciationClass($account);
+			$class = $isAmortization ? \account\AccountLabelLib::getClassFromAmortizationOrDepreciationClass($account) : $account;
+
+			if($model === NULL) {
+
+				$root = mb_substr($class, 0, 2);
+				$post = in_array($root, ['10', '11', '12', '13', '14'], TRUE) ? 'equity' : $root;
+
+			} else {
+
+				$side = match(mb_substr($class, 0, 1)) {
+					'1' => \overview\BalanceSheetModelLib::LIABILITIES,
+					'2', '3' => \overview\BalanceSheetModelLib::ASSETS,
+					default => ($isAmortization or $amount >= 0) ? \overview\BalanceSheetModelLib::ASSETS : \overview\BalanceSheetModelLib::LIABILITIES,
+				};
+
+				[$sidePost, $postKey] = \overview\BalanceSheetModelLib::getPostByAccount($model, $class, $side, $isIndividual, ($side === \overview\BalanceSheetModelLib::LIABILITIES) ? -$amount : $amount);
+
+				$post = ($sidePost === \overview\BalanceSheetModelLib::LIABILITIES and in_array($postKey, $equity, TRUE)) ? 'equity' : $sidePost.'-'.$postKey;
+
+			}
+
+			$posts[$post] = round(($posts[$post] ?? 0) + $amount, 2);
+
+		}
+
+		return $posts;
 
 	}
 
@@ -1344,8 +2675,6 @@ Class ImportLib extends ImportCrud {
 		foreach(self::getLotFinancialYears($cImport) as $financialYear) {
 			$starts[] = $financialYear['dates']['startDate'];
 		}
-
-		$openingQuestions = [];
 
 		foreach($cImport as $eImport) {
 
@@ -1398,20 +2727,6 @@ Class ImportLib extends ImportCrud {
 				$eImport['isCreated'] or
 				($eFinancialYearTarget->exists() and array_key_exists($eFinancialYearTarget['id'], $operations) === FALSE)
 			);
-			$eImport['hasOpeningQuestion'] = (
-				$eImport['warningOpening'] and
-				$eFinancialYearTarget->exists() and
-				in_array($eFinancialYearTarget['startDate'], $openingQuestions) === FALSE and
-				self::isOpeningReplaceable($eFinancialYearTarget)
-			);
-
-			if($eImport['hasOpeningQuestion']) {
-				$openingQuestions[] = $eFinancialYearTarget['startDate'];
-			}
-
-			if($eImport['warningOpening'] and $eImport['hasOpeningQuestion'] === FALSE) {
-				$eImport['openingAction'] = Import::SKIP;
-			}
 
 			$eImport['resumeDiscrepancies'] = ($eImport['warningResume'] and $eFinancialYearTarget->notEmpty()) ?
 				\asset\AssetLib::getResumeDiscrepancies(self::extractANouveauAmortizationByClass($eImport['content'], $eFinancialYearTarget['startDate'])) :
@@ -1451,7 +2766,69 @@ Class ImportLib extends ImportCrud {
 			$eImport['isFinancialYearShared'] = ($eImport['eFinancialYearTarget']->notEmpty() and $targets[$eImport['eFinancialYearTarget']['startDate']] > 1);
 		}
 
+		self::prepareLotOpening($cImport);
+
 		return $cImport;
+
+	}
+
+	/**
+	 * Ce que chaque fichier du lot fait de l'ouverture en place, relu à chaque affichage : elle a pu être écrite ou
+	 * retirée depuis le dépôt. Dans un exercice dont l'ouverture se retire, la question ne se pose que pour le premier
+	 * fichier à à-nouveaux, et les autres se comparent aux siens.
+	 */
+	private static function prepareLotOpening(\Collection $cImport): void {
+
+		$replacing = [];
+
+		foreach($cImport as $eImport) {
+
+			$eFinancialYear = $eImport['eFinancialYearTarget'];
+
+			$eImport['hasOpening'] = (
+				$eFinancialYear->notEmpty() and
+				$eFinancialYear->exists() and
+				FinancialYearLib::hasOpeningOperations($eFinancialYear)
+			);
+
+			$eImport['warningOpening'] = ($eImport['hasOpening'] and $eImport['opening'] > 0);
+
+			$eImport['hasOpeningQuestion'] = (
+				$eImport['warningOpening'] and
+				array_key_exists($eFinancialYear['startDate'], $replacing) === FALSE and
+				self::isOpeningReplaceable($eFinancialYear)
+			);
+
+			if($eImport['hasOpeningQuestion']) {
+				$replacing[$eFinancialYear['startDate']] = $eImport['content'];
+			}
+
+		}
+
+		foreach($cImport as $eImport) {
+
+			$eImport['openingGaps'] = NULL;
+
+			if($eImport['hasOpening']) {
+
+				$eImport['openingGaps'] = self::getOpeningGaps(
+					$eImport['eFinancialYearTarget'],
+					$eImport['content'],
+					$eImport['hasOpeningQuestion'] ? NULL : ($replacing[$eImport['eFinancialYearTarget']['startDate']] ?? NULL),
+					$eImport
+				);
+
+				if($eImport['openingGaps']['refusal'] !== NULL) {
+					$eImport['hasOpeningQuestion'] = FALSE;
+				}
+
+			}
+
+			if($eImport['hasOpeningQuestion'] === FALSE) {
+				$eImport['openingAction'] = $eImport['warningOpening'] ? Import::SKIP : NULL;
+			}
+
+		}
 
 	}
 
@@ -1510,6 +2887,7 @@ Class ImportLib extends ImportCrud {
 			'bankAccountsChanged' => self::getLotBankAccountsChanged($bankAccounts, $input),
 			'bankClasses' => self::getLotBankClasses($cImport),
 			'created' => self::getLotCreated($cImport),
+			'subAccounts' => self::getLotSubAccounts($cImport),
 			'hasVat' => $hasVat,
 			'gaec' => $gaec,
 			'isHasVatWritable' => $isHasVatWritable,
@@ -1551,6 +2929,7 @@ Class ImportLib extends ImportCrud {
 			$cImport->find(fn($eImport) => (
 				$eImport['hasStatusQuestion'] or
 				$eImport['hasOpeningQuestion'] or
+				($eImport['openingGaps'] !== NULL and ($eImport['openingGaps']['refusal'] !== NULL or $eImport['openingGaps']['owner'] !== [] or $eImport['openingGaps']['moved'] !== [] or $eImport['openingGaps']['shared'] !== [] or $eImport['openingGaps']['reversed'] !== [])) or
 				$eImport['resumeDiscrepancies'] !== []
 			))->notEmpty()
 		) {
@@ -1637,6 +3016,44 @@ Class ImportLib extends ImportCrud {
 			array_map(fn($dates) => ['dates' => $dates, 'eFinancialYearNeighbour' => $eFinancialYearLast], array_values($forward)),
 			array_map(fn($dates) => ['dates' => $dates, 'eFinancialYearNeighbour' => $eFinancialYearFirst], array_values($backward))
 		);
+
+	}
+
+	/**
+	 * Les comptes du fichier que createSubAccounts() créera au plan, sous leur numéro du fichier, pour que le
+	 * récapitulatif les nomme avant l'import comme l'utilisateur les lit dans son FEC (46710010, que le plan range
+	 * en 4671001). Un
+	 * exercice que l'import crée prend à sa création le plan de l'exercice voisin (AccountLib::duplicateForFinancialYear()),
+	 * celui que getTarget() rend et que la correspondance lit déjà : ses sous-comptes se calculent sur ce plan.
+	 *
+	 * @return string[]
+	 */
+	public static function getLotSubAccounts(\Collection $cImport): array {
+
+		$accounts = [];
+
+		foreach($cImport as $eImport) {
+
+			// Un exercice que l'import crée n'existe qu'en dates (getTarget()) : il n'est pas vide, mais n'a pas d'id
+			$eFinancialYearPlan = $eImport['eFinancialYearTarget']->exists() ? $eImport['eFinancialYearTarget'] : $eImport['eFinancialYearPlan'];
+
+			if($eFinancialYearPlan->exists() === FALSE) {
+				continue;
+			}
+
+			foreach(self::getSubAccounts($eImport, $eFinancialYearPlan) as $fecAccount => [, $class]) {
+
+				if(\account\AccountLib::askByClass($class, $eFinancialYearPlan)->empty()) {
+					$accounts[$fecAccount] = (string)$fecAccount;
+				}
+
+			}
+
+		}
+
+		sort($accounts);
+
+		return array_values($accounts);
 
 	}
 
@@ -2086,6 +3503,7 @@ Class ImportLib extends ImportCrud {
 			$bank[$startDate]['waiting'] = new \bank\CashflowModel()
 				->join(\journal\OperationCashflow::model(), 'm1.id = m2.cashflow', 'LEFT')
 				->where('m2.cashflow IS NULL')
+				->where('m1.account IS NOT NULL')
 				->where('m1.status', \bank\Cashflow::WAITING)
 				->where('m1.date', '>=', $eFinancialYear['startDate'])
 				->where('m1.date', '<=', $eFinancialYear['endDate'])
@@ -2142,7 +3560,7 @@ Class ImportLib extends ImportCrud {
 	 * d'eux n'est porté par aucune banque : l'import le propose à la banque dont le numéro n'est pas dans les FEC,
 	 * sans quoi son solde et celui des FEC resteraient sur deux comptes (PCG, art. 1215-51). Un compte des FEC
 	 * libre face à une seule banque sans le sien est recommandé ; plusieurs se choisissent. Une banque dont une
-	 * écriture est validée garde son numéro (BankAccount::acceptUpdateAccountNumber()), les autres emportent
+	 * écriture est validée ou déclarée à la TVA garde son numéro (BankAccount::acceptUpdateAccountNumber()), les autres emportent
 	 * leurs écritures sur le nouveau (BankAccountLib::getOperationsMoved()). Rien à proposer, rien n'est rendu.
 	 *
 	 * @return list<array{eBankAccount: \bank\BankAccount, fec: ?string, choices: list<string>, recommended: ?string, accept: bool, reason: ?string, moved: int, movedBalance: float}>
@@ -2542,7 +3960,7 @@ Class ImportLib extends ImportCrud {
 			$startDate = $eImport['eFinancialYearTarget']['startDate'];
 			$action = self::getAnswer($input, 'openingAction', $startDate);
 
-			$answers['openingAction'][$startDate] = in_array($action, [Import::REPLACE, Import::SKIP], TRUE) ? $action : Import::REPLACE;
+			$answers['openingAction'][$startDate] = in_array($action, $eImport['openingGaps']['actions'], TRUE) ? $action : first($eImport['openingGaps']['actions']);
 			$eImport['openingAction'] = $answers['openingAction'][$startDate];
 
 		}
@@ -2705,7 +4123,10 @@ Class ImportLib extends ImportCrud {
 					continue;
 				}
 
-				$eImport['rules']['comptes'][$number]['account'] = $accountChoices[$key];
+				if($accountChoices[$key] !== $rule['account']) {
+					$eImport['rules']['comptes'][$number]['account'] = $accountChoices[$key];
+					$eImport['rules']['comptes'][$number]['found'] = FALSE;
+				}
 
 			}
 
@@ -2780,6 +4201,10 @@ Class ImportLib extends ImportCrud {
 
 			if($eImport['hasOpeningQuestion']) {
 				$eImport->buildIndex(['openingAction'], $input, $eImport['eFinancialYearTarget']['startDate']);
+			}
+
+			if($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['refusal'] !== NULL) {
+				\Fail::log('Import::opening.refused', [$eImport['filename']]);
 			}
 
 		}
@@ -3130,7 +4555,7 @@ Class ImportLib extends ImportCrud {
 				$eImport['updatedAt'] = new \Sql('NOW()');
 
 				Import::model()
-					->select(['rules', 'financialYear', 'financialYearStatus', 'openingAction', 'warningResumeAction', 'status', 'updatedAt'])
+					->select(['rules', 'financialYear', 'financialYearStatus', 'warningOpening', 'openingAction', 'warningResumeAction', 'status', 'updatedAt'])
 					->update($eImport);
 
 			}
@@ -3177,8 +4602,15 @@ Class ImportLib extends ImportCrud {
 
 		$encoding = mb_detect_encoding($content, ['UTF-8', 'UTF-16', 'ISO-8859-1']);
 
-		if(in_array($encoding, ['UTF-16', 'ISO-8859-1'])) {
-			$content = iconv($encoding, 'UTF-8', $content);
+		// Un fichier sur un octet se lit en Windows-1252, que les logiciels comptables sous Windows écrivent
+		// sous le nom d'ISO-8859-1 : les deux s'accordent hors de 0x80 à 0x9F, où Windows-1252 place
+		// l'apostrophe typographique, l'euro et les guillemets, et ISO-8859-1 des caractères de contrôle
+		// invisibles. mb_convert_encoding() rend tel quel un octet que Windows-1252 ne définit pas
+		// (0x81, 0x8D, 0x8F, 0x90, 0x9D), là où iconv() refuserait le fichier entier.
+		if($encoding === 'UTF-16') {
+			$content = iconv('UTF-16', 'UTF-8', $content);
+		} else if($encoding === 'ISO-8859-1') {
+			$content = mb_convert_encoding($content, 'UTF-8', 'Windows-1252');
 		}
 
 		// Un fichier peut être globalement en UTF-8 et porter quelques octets orphelins : un logiciel
@@ -3318,6 +4750,7 @@ Class ImportLib extends ImportCrud {
 			\preaccounting\FecLib::FEC_COLUMN_NUMBER,
 			\preaccounting\FecLib::FEC_COLUMN_DATE,
 			\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL,
+			self::COLUMN_ANCILLARY,
 			\preaccounting\FecLib::FEC_COLUMN_DESCRIPTION,
 			\preaccounting\FecLib::FEC_COLUMN_DEBIT,
 			\preaccounting\FecLib::FEC_COLUMN_CREDIT,
@@ -3354,7 +4787,8 @@ Class ImportLib extends ImportCrud {
 				\preaccounting\FecLib::FEC_COLUMN_JOURNAL_TEXT => $read(\preaccounting\FecLib::FEC_COLUMN_JOURNAL_TEXT),
 				\preaccounting\FecLib::FEC_COLUMN_NUMBER => $read(\preaccounting\FecLib::FEC_COLUMN_NUMBER),
 				\preaccounting\FecLib::FEC_COLUMN_DATE => $read(\preaccounting\FecLib::FEC_COLUMN_DATE),
-				\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL => $read(\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL),
+				\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL => self::normalizeAccount($read(\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL)),
+				self::COLUMN_ANCILLARY => $read(self::COLUMN_ANCILLARY),
 				\preaccounting\FecLib::FEC_COLUMN_DESCRIPTION => $read(\preaccounting\FecLib::FEC_COLUMN_DESCRIPTION),
 				\preaccounting\FecLib::FEC_COLUMN_DEBIT => $debit,
 				\preaccounting\FecLib::FEC_COLUMN_CREDIT => $credit,
@@ -3863,6 +5297,15 @@ Class ImportLib extends ImportCrud {
 		return array_slice($columns, 0, count(FecLib::getHeader(FALSE)));
 	}
 
+	/**
+	 * Le numéro de compte sans les caractères qui ouvriraient une balise ou un attribut (<, >, "), ni caractère de
+	 * contrôle. Le reste se garde, espace, point, minuscule et esperluette compris : des cabinets composent ainsi leurs
+	 * comptes de tiers. Mesuré le 2026-12-22 sur 192 fichiers de la dev : aucun numéro ne porte un des caractères retirés.
+	 */
+	public static function normalizeAccount(string $value): string {
+		return trim(preg_replace('/[<>"\x00-\x1F\x7F]/', '', $value));
+	}
+
 	public static function normalizeAmount(string $value): string {
 
 		$value = trim($value);
@@ -3958,7 +5401,7 @@ Class ImportLib extends ImportCrud {
 
 		// Un import du lot écrit entre les deux lectures reste : il est DONE, comme ses voisins déjà écrits.
 		$cImport = Import::model()
-			->select(array_filter(Import::getSelection(), fn($property) => $property !== 'content'))
+			->select(self::getSelectionWithoutContent())
 			->whereId('IN', array_unique($ids))
 			->whereStatus('IN', array_merge(self::PROGRESS, [Import::DONE]))
 			->sort(['startDate' => SORT_ASC, 'id' => SORT_ASC])
@@ -3980,14 +5423,14 @@ Class ImportLib extends ImportCrud {
 				$eImport['warningResumeAction'] === NULL
 			);
 
-			$lancement = $eImport['rules']['lancement'] ?? NULL;
+			$lines = self::getLinesKept($eImport);
 
 			$content = (
 				$hasResumeDiscrepancies or
-				$lancement === NULL
-			) ? Import::model()->select('content')->whereId($eImport['id'])->get()['content'] : NULL;
+				$lines === NULL
+			) ? self::getContent($eImport) : NULL;
 
-			$eImport['lines'] = ($lancement === NULL) ? self::countLines($content) : $lancement['lignes'];
+			$eImport['lines'] = $lines ?? self::countLines($content);
 
 			// Les écarts de reprise d'amortissement, que l'utilisateur voit tant qu'il n'a pas dit quoi en
 			// faire. Ils se lisent au premier jour de l'exercice que le dépôt a visé (read()), qui n'existe
@@ -4194,7 +5637,7 @@ Class ImportLib extends ImportCrud {
 				$lineElements[$headerIndex - 1] = $debit;
 				$lineElements[$headerIndex] = $credit;
 			} else if(mb_strtolower($header[$headerIndex]) === FecLib::HEADER_COL_COMPTE_NUM) {
-				$lineElements[] = \account\AccountLabelLib::pad(trim($read($headerIndex), '0'));
+				$lineElements[] = \account\AccountLabelLib::pad(trim(self::normalizeAccount($read($headerIndex)), '0'));
 			} else if(in_array($header[$headerIndex], FecLib::HEADER_AMOUNTS, TRUE)) {
 				$lineElements[] = self::normalizeAmount($read($headerIndex));
 			} else {
@@ -4352,7 +5795,13 @@ Class ImportLib extends ImportCrud {
 
 			if($compteNum and $compteLib) {
 				$accountNumber = self::findAccount($cAccount, (string)$compteNum, $compteLib, $cImport);
-				$comptes[$compteNum] = ['account' => $accountNumber, 'label' => $compteLib];
+				// found dit que le compte vient de la remontée du plan, et non d'un choix fait sur l'écran d'un import
+				// précédent : createSubAccounts() ne remplace que ce compte-là
+				$comptes[$compteNum] = [
+					'account' => $accountNumber,
+					'label' => $compteLib,
+					'found' => ($accountNumber !== NULL and $accountNumber === self::findAccount($cAccount, (string)$compteNum, $compteLib, new \Collection())),
+				];
 			}
 
 			if($modeRglt) {
@@ -4369,9 +5818,69 @@ Class ImportLib extends ImportCrud {
 	}
 
 	/**
+	 * Les exercices dont aucun FEC importé ne donne de compte auxiliaire sur un compte collectif de tiers (401,
+	 * 404, 411) : la colonne CompAuxNum y est à blanc, ce qui dit qu'ils ne sont pas utilisés (LPF art. A47 A-1).
+	 * Un exercice sans import terminé n'y figure pas. Lu dans le fichier, l'import ne gardant ses codes de tiers
+	 * qu'à l'engagement.
+	 *
+	 * @return int[]
+	 */
+	public static function getFinancialYearsWithoutThirdPartyCode(\Collection $cFinancialYear): array {
+
+		$cImport = Import::model()
+			->select(['financialYear', 'content'])
+			->whereFinancialYear('IN', $cFinancialYear)
+			->whereStatus(Import::DONE)
+			->getCollection();
+
+		$isWithout = [];
+
+		foreach($cImport as $eImport) {
+			$isWithout[$eImport['financialYear']['id']] = (($isWithout[$eImport['financialYear']['id']] ?? TRUE) and self::hasThirdPartyCode($eImport['content']) === FALSE);
+		}
+
+		return array_keys(array_filter($isWithout));
+
+	}
+
+	/** Un fichier dont le séparateur ou une colonne ne se lit pas passe pour en porter un : le bilan ne compense alors rien. */
+	private static function hasThirdPartyCode(string $content): bool {
+
+		$lines = self::getContentLines($content);
+		$delimiter = self::extractDelimiter($content);
+
+		if($delimiter === NULL) {
+			return TRUE;
+		}
+
+		$headerCols = explode($delimiter, array_shift($lines));
+		$headerModel = self::extractModel($headerCols);
+		$columns = ($headerModel === FecLib::HEADER_MODEL_DEBIT_CREDIT) ? FecLib::getHeader() : FecLib::getOtherHeader();
+
+		$colAccount = self::findCol(array_search('CompteNum', $columns, TRUE), $headerCols, $headerModel);
+		$colCode = self::findCol(array_search('CompAuxNum', $columns, TRUE), $headerCols, $headerModel);
+
+		if($colAccount === NULL or $colCode === NULL) {
+			return TRUE;
+		}
+
+		return array_any($lines, function(string $line) use($delimiter, $colAccount, $colCode) {
+
+			$elements = explode($delimiter, $line);
+
+			return (
+				trim($elements[$colCode] ?? '') !== '' and
+				RepriseLib::isThirdPartyDebtAccount(self::normalizeAccount($elements[$colAccount] ?? ''))
+			);
+
+		});
+
+	}
+
+	/**
 	 * Le compte de chaque tiers d'un FEC, par compte collectif puis par code auxiliaire. Le numéro prend
-	 * une forme que `ThirdParty::supplierAccountNumber.format` accepte, le collectif et cinq caractères
-	 * (ABCONS → 401ABCON), et un code déjà repris garde le sien d'un exercice à l'autre.
+	 * une forme que `ThirdParty::supplierAccountNumber.format` accepte, le collectif et cinq à sept caractères
+	 * (ABCONS → 401ABCONS), et un code déjà repris garde le sien d'un exercice à l'autre.
 	 *
 	 * Un tiers ne porte qu'un numéro par collectif, et un cabinet peut en donner deux codes : 0AMA00 et
 	 * 0GROUP pour GROUPAMA dans un même FEC d'une structure, 0AJP00 puis AJPIMM pour AJP IMMOBILIER d'un
@@ -4487,8 +5996,11 @@ Class ImportLib extends ImportCrud {
 	/**
 	 * Un numéro porté par un tiers ou par un compte du plan, y compris un compte plus court que le journal
 	 * complète par des 0, serait refusé par `ThirdParty::supplierAccountNumber.taken`, et un numéro qui en
-	 * commence ou en prolonge un autre par `extends` : deux codes qui se rejoignent à cinq caractères se
-	 * départagent par un chiffre final (0FERM0 → 4010FERM, 0FERMA → 4010FER1).
+	 * commence ou en prolonge un autre par `extends`, les numéros du même fichier compris : le second prend
+	 * quatre caractères de son code et un chiffre (DUPON → 401DUPON, DUPONT → 401DUPO1).
+	 *
+	 * Un code plus long que ce que la fiche accepte perd d'abord ses zéros de tête : 04000012 et 04000013 ne se
+	 * distinguent que par leur fin, qu'une coupe à droite retirerait.
 	 *
 	 * Un cabinet peut écrire ses codes avec leur collectif devant (411CANON) : le collectif ne se répète pas, et
 	 * le numéro reste celui du cabinet (411CANON, et non 411411CA).
@@ -4501,19 +6013,28 @@ Class ImportLib extends ImportCrud {
 			$code = mb_substr($code, mb_strlen($prefix));
 		}
 
-		$code = str_pad(mb_substr($code, 0, 5), 5, '0');
+		[$min, $max] = array_map(
+			fn(int $size) => $size - mb_strlen($prefix),
+			\thirdParty\ThirdParty::model()->getPropertyRange('supplierAccountNumber')
+		);
+
+		while(mb_strlen($code) > $max and str_starts_with($code, '0')) {
+			$code = mb_substr($code, 1);
+		}
+
+		$code = str_pad(mb_substr($code, 0, $max), $min, '0');
 
 		$isTaken = fn(string $accountNumber) => (
-			isset($taken[$accountNumber]) or
+			array_any(array_keys($taken), fn(string $accountNumberTaken) => str_starts_with($accountNumberTaken, $accountNumber) or str_starts_with($accountNumber, $accountNumberTaken)) or
 			\thirdParty\ThirdPartyLib::isAccountNumberTaken($accountNumber) or
 			\thirdParty\ThirdPartyLib::isAccountNumberOverlapping($accountNumber) or
-			\account\Account::model()->whereClass('IN', \thirdParty\ThirdParty::getClassesCompletedTo($accountNumber))->exists()
+			\account\Account::model()->whereClass('IN', \thirdParty\ThirdParty::getClassesCompletedTo(mb_substr($accountNumber, 0, \account\AccountLabelLib::ACCOUNT_LABEL_SIZE)))->exists()
 		);
 
 		$candidates = [$prefix.$code];
 
 		for($suffix = 1; $suffix <= 999; $suffix++) {
-			$candidates[] = $prefix.mb_substr($code, 0, 5 - mb_strlen((string)$suffix)).$suffix;
+			$candidates[] = $prefix.mb_substr($code, 0, $min - mb_strlen((string)$suffix)).$suffix;
 		}
 
 		foreach($candidates as $accountNumber) {
@@ -4820,6 +6341,156 @@ Class ImportLib extends ImportCrud {
 
 	}
 
+	/**
+	 * Le compte du cabinet entre au plan de l'exercice quand le plan n'en porte qu'un parent. read() range sinon ses
+	 * lignes sur ce parent (ImportLib::findAccount()), et deux sous-comptes du cabinet s'y confondent, comme les comptes
+	 * courants de deux associés sur 4551 : la reprise perd alors l'imputation que le cabinet a passée (PCG, art.
+	 * 1032-1). Le compte entre comme subdivision de son parent (PCG, art. 1131-1), sous le numéro du fichier sans ses
+	 * zéros de droite, qui ne marquent qu'un regroupement (PCG, art. 1131-2) : 45511000 devient 45511.
+	 * Le sous-compte reprend du parent ce qui décide de la règle de TVA de ses lignes (AccountUi::getVatRuleByAccount())
+	 * et sa catégorie de revenu : ses lignes s'écrivent comme elles l'auraient été sur le parent. Un taux du parent que
+	 * la grille de la structure ne porte pas ne se recopie pas, build() le refuserait : il ne sert que de taux proposé à
+	 * la saisie, et la règle de TVA des lignes ne se lit que sur vatClass.
+	 *
+	 * Restent sur leur parent les comptes de tiers (40, 41), que step=tiers et extractThirdParties() reprennent, la
+	 * banque (512), que step=bank numérote, la caisse (53), dont le cahier écrit sur son propre compte, un numéro que le plan refuserait (moins de quatre chiffres, lettres,
+	 * numéro réservé ou numéro d'un tiers), et un compte que le règlement ANC 2022-06 retire du plan à compter de
+	 * 2025 : AccountLib::create() le recopierait dans le plan des exercices suivants, où il n'a plus cours.
+	 *
+	 * Le parent est le compte que read() a trouvé en remontant le plan (`found`), ou, quand il n'en a trouvé aucun, le
+	 * plus long début du numéro que le plan porte, celui que la reprise lui donne ensuite : un même compte du cabinet
+	 * entre ainsi au plan quel que soit l'exercice qui le montre le premier. Un compte choisi sur l'écran de
+	 * correspondance ou par le mapping de la reprise ne se remplace pas, et le sous-compte commence toujours par le
+	 * numéro de son parent (PCG, art. 1131-1). treatImport() l'appelle avant d'écrire les lignes, pour l'écran comme pour
+	 * la reprise, qui l'appelle aussi plus tôt pour le dire dans son compte rendu : le second passage ne crée rien.
+	 *
+	 * @return array<string, array{string, string}> le parent et le compte de chaque compte du cabinet qui change de compte
+	 */
+	public static function getSubAccounts(Import $eImport, FinancialYear $eFinancialYear): array {
+
+		$prefixesKept = [
+			\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS,
+			\account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS,
+			\account\AccountSetting::BANK_ACCOUNT_CLASS,
+			\account\AccountSetting::CASH_ACCOUNT_CLASS,
+			...\account\AccountSetting::EXCEPTIONAL_CLASSES_CLOSED,
+			...\account\AccountSetting::CHARGE_TRANSFER_CLASSES_CLOSED,
+			...\account\AccountSetting::EXCEPTIONAL_PRODUCT_CLASSES_CLOSED,
+		];
+
+		$moved = [];
+
+		foreach($eImport['rules']['comptes'] as $fecAccount => $rule) {
+
+			$fecAccount = (string)$fecAccount;
+
+			if(
+				ctype_digit($fecAccount) === FALSE or
+				array_find($prefixesKept, fn(string $prefix) => str_starts_with($fecAccount, $prefix)) !== NULL
+			) {
+				continue;
+			}
+
+			// Un compte choisi, sur l'écran de correspondance ou par la reprise, reste celui qu'on a choisi : la
+			// subdivision n'est qu'une faculté (PCG, art. 1131-1). Une règle d'avant ce choix ne porte pas found.
+			if($rule['account'] !== NULL and ($rule['found'] ?? FALSE) === FALSE) {
+				continue;
+			}
+
+			$class = rtrim(\account\AccountLabelLib::pad($fecAccount), '0');
+			$parent = $rule['account'];
+
+			if($parent === NULL) {
+				$eAccountPrefix = \account\AccountLib::getLongestPrefix(mb_substr($class, 0, -1), $eFinancialYear);
+				$parent = $eAccountPrefix->empty() ? NULL : $eAccountPrefix['class'];
+			}
+
+			if(
+				$parent === NULL or
+				str_starts_with($class, $parent) === FALSE or
+				mb_strlen($class) <= mb_strlen($parent) or
+				mb_strlen($class) < 4 or
+				\account\AccountLabelLib::isValid($class) === FALSE or
+				\thirdParty\ThirdPartyLib::isAccountNumberTaken(\account\AccountLabelLib::pad($class)) or
+				\thirdParty\ThirdPartyLib::isAccountNumberOverlapping(\account\AccountLabelLib::pad($class))
+			) {
+				continue;
+			}
+
+			$moved[$fecAccount] = [$parent, $class];
+
+		}
+
+		return $moved;
+
+	}
+
+	/**
+	 * Crée au plan de l'exercice les sous-comptes que getSubAccounts() rend, et y range les lignes du compte du cabinet.
+	 *
+	 * @return array<string, array{string, string}> le parent et le compte de chaque compte du cabinet qui change de compte
+	 */
+	public static function createSubAccounts(\structure\Structure $eStructure, Import $eImport, FinancialYear $eFinancialYear, \user\User $eUser): array {
+
+		// Le formulaire d'un compte poste la place du taux dans la grille, et c'est elle que build() relit
+		$vatRates = array_map(fn(int|float|null $vatRate) => ($vatRate === NULL) ? NULL : (float)$vatRate, \product\ProductSetting::getVatRates($eStructure));
+
+		$moved = self::getSubAccounts($eImport, $eFinancialYear);
+
+		foreach($moved as $fecAccount => [$parent, $class]) {
+
+			$fecAccount = (string)$fecAccount;
+			$rule = $eImport['rules']['comptes'][$fecAccount];
+
+			$eAccount = \account\AccountLib::askByClass($class, $eFinancialYear);
+
+			if($eAccount->empty()) {
+
+				$eAccountParent = \account\AccountLib::askByClass($parent, $eFinancialYear);
+
+				$vatRateKey = ($eAccountParent['vatRate'] === NULL) ? FALSE : array_search((float)$eAccountParent['vatRate'], $vatRates, TRUE);
+
+				$input = [
+					'financialYear' => $eFinancialYear['id'],
+					'class' => $class,
+					'description' => FecLib::acceptLabel($rule['label']) ? $rule['label'] : $eAccountParent['description'],
+					'vatClass' => $eAccountParent['vatClass'],
+					'vatRate' => ($vatRateKey === FALSE) ? NULL : $vatRateKey,
+				];
+				$properties = ['financialYear', 'class', 'description', 'vatClass', 'vatRate'];
+
+				if(\account\Account::isAncillaryWritable() and $eAccountParent['incomeCategory'] !== NULL) {
+					$input['incomeCategory'] = $eAccountParent['incomeCategory'];
+					$properties[] = 'incomeCategory';
+				}
+
+				$eAccount = new \account\Account();
+
+				$fw = new \FailWatch();
+				// L'origin `fec` dit au compte que sa TVA vient du parent et non d'une saisie (Account::isVatClassInherited())
+				$eAccount->build($properties, $input, new \PropertyList('create', 'fec'));
+				$fw->validate();
+
+				// Un compte du plan porte son auteur : celui de l'import, la file n'ayant personne en ligne
+				$eUserOnline = \user\ConnectionLib::getOnline();
+				\user\ConnectionLib::setOnline($eUser);
+				\account\AccountLib::create($eAccount);
+				\user\ConnectionLib::setOnline($eUserOnline);
+
+			}
+
+			self::updateRuleValue($eImport, [
+				'type' => 'comptes',
+				'key' => $fecAccount,
+				'value' => $class,
+			]);
+
+		}
+
+		return $moved;
+
+	}
+
 	public static function treatImport(\structure\Structure $eStructure, Import $eImport): bool {
 
 		// La file peut servir une tâche longtemps après son geste : un import déjà écrit y serait
@@ -4856,6 +6527,11 @@ Class ImportLib extends ImportCrud {
 		$eImport['updatedAt'] = new \Sql('NOW()');
 		$properties = ['updatedAt'];
 
+		// Le plan de l'exercice, gardé en mémoire par la file pour un fichier précédent, ne porte pas le compte que
+		// l'utilisateur a créé depuis pour celui-ci : l'extraction des règles et l'écriture le tiendraient pour perdu, et
+		// le fichier lui serait rendu avec la même question.
+		\account\AccountLib::emptyCache($eStructure, $eImport['financialYear']);
+
 		if(empty($eImport['rules'])) {
 
 			// Des règles vides sur un import déjà avancé n'ont rien à revérifier : il n'y a qu'à les
@@ -4888,6 +6564,11 @@ Class ImportLib extends ImportCrud {
 		$eFinancialYear = $eImport['financialYear'];
 		$cOperation = new \Collection();
 
+		// Un exercice clos refuse tout compte neuf : ses lignes restent alors sur le parent, comme avant
+		if($eFinancialYear->isClosed() === FALSE) {
+			self::createSubAccounts($eStructure, $eImport, $eFinancialYear, $eImport['createdBy']);
+		}
+
 		$contentArray = self::getContentLines($eImport['content']);
 		// On récupère les colonnes
 		$header = array_shift($contentArray); // Supprime la 1ère ligne
@@ -4909,6 +6590,9 @@ Class ImportLib extends ImportCrud {
 		// Ce que le fichier porte et qu'aucune écriture ne garde, ligne par ligne, pour le résultat de l'import (getLastDone())
 		$leftOut = array_fill_keys(self::LEFT_OUT, 0);
 		$isLettered = $eFinancialYear->isAccrualEnabled();
+
+		// La règle d'AccountLib::getVatRule(), sans relire l'historique de configuration à chaque ligne
+		$cConfigurationHistory = \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
 
 		foreach($lines as $line) {
 
@@ -5009,6 +6693,8 @@ Class ImportLib extends ImportCrud {
 			}
 			$hash = $numberHash[$numberKey];
 
+			$hasVat = \structure\ConfigurationLib::getHasVatByHistory($eStructure, $cConfigurationHistory, [$ecritureDate])[$ecritureDate];
+
 			$eOperation = new \journal\Operation([
 				'hash' => $hash,
 				'number' => $number !== '' ? $number :  NULL,
@@ -5023,7 +6709,7 @@ Class ImportLib extends ImportCrud {
 				'amount' => abs($amount),
 				'type' => $amount >= 0 ? \journal\Operation::DEBIT : \journal\Operation::CREDIT,
 				'isOpening' => $isOpening,
-				'vatRule' => \account\AccountLib::getVatRule($eStructure, $eAccount, $eFinancialYear, $ecritureDate),
+				'vatRule' => ($hasVat === FALSE) ? \journal\Operation::VAT_0 : \account\AccountLib::getVatRuleByClass($eAccount, $eFinancialYear),
 				'paymentDate' => $dateRglt ? \preaccounting\FecLib::toDate($dateRglt) : NULL,
 				'paymentMethod' => $eMethod,
 				'validatedAt' => empty($validDate) ? NULL : \preaccounting\FecLib::toDate($validDate),
@@ -5092,6 +6778,35 @@ Class ImportLib extends ImportCrud {
 	}
 
 	/**
+	 * Ce que l'import fait des à-nouveaux tient-il encore devant l'ouverture en place ? Un second fichier de l'exercice
+	 * peut passer avant celui dont les à-nouveaux la remplacent, la file ne garantissant pas leur ordre : il se compare
+	 * alors à ceux-là.
+	 */
+	private static function isOpeningAccepted(Import $eImport, FinancialYear $eFinancialYear): bool {
+
+		$hasFileOpening = (self::countOpening($eImport['content'], self::extractDelimiter($eImport['content']), $eFinancialYear['startDate']) > 0);
+
+		$eImportReplacing = ($eImport['openingAction'] === Import::REPLACE) ?
+			new Import() :
+			Import::model()
+				->select('content')
+				->whereFinancialYear($eFinancialYear)
+				->whereId('!=', $eImport['id'])
+				->whereOpeningAction(Import::REPLACE)
+				->whereStatus('IN', [Import::WAITING, Import::IN_PROGRESS])
+				->get();
+
+		if($eImportReplacing->empty() and FinancialYearLib::hasOpeningOperations($eFinancialYear) === FALSE) {
+			return ($hasFileOpening === FALSE or $eImport['openingAction'] !== Import::SKIP);
+		}
+
+		$gaps = self::getOpeningGaps($eFinancialYear, $eImport['content'], $eImportReplacing->empty() ? NULL : $eImportReplacing['content'], $eImport);
+
+		return $hasFileOpening ? in_array($eImport['openingAction'], $gaps['actions'], TRUE) : ($gaps['refusal'] === NULL);
+
+	}
+
+	/**
 	 * La transaction de treatImport(), qui écrit l'import d'un seul bloc. Rend FALSE quand l'import n'est
 	 * plus en attente sous verrou, sans rien avoir écrit.
 	 */
@@ -5117,6 +6832,14 @@ Class ImportLib extends ImportCrud {
 				->get();
 
 			if($eImportLocked['status'] !== Import::WAITING) {
+				Import::model()->commit();
+				return FALSE;
+			}
+
+			// L'ouverture a pu changer depuis la réponse, et un import d'avant la question n'en a pas : l'import
+			// redemande alors sa réponse dans le parcours, où le lot dit ce qui reste possible (prepareLotOpening())
+			if(self::isOpeningAccepted($eImport, $eFinancialYear) === FALSE) {
+				Import::model()->update($eImport, ['status' => Import::FEEDBACK_REQUESTED, 'openingAction' => NULL, 'warningOpeningAction' => NULL, 'updatedAt' => new \Sql('NOW()')]);
 				Import::model()->commit();
 				return FALSE;
 			}
@@ -5625,17 +7348,39 @@ Class ImportLib extends ImportCrud {
 						continue;
 					}
 
-					// On cherche la copine
-					$cOperationOrigin = $cOperation->find(fn($e) => (
-						\account\AccountLib::getVatClassForClass((string)$e['accountNumber'], $vatClasses) !== NULL and
+					$isBuy = \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX);
+
+					$cOperationFree = $cOperation->find(fn($e) => (
 						isset($matched[$e['id']]) === FALSE and
 						$e['type'] === $eOperation['type'] and
 						\account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::VAT_CLASS) === FALSE
 					));
 
+					// On cherche la copine. La taxe facturée d'une vente est due sur tout compte : la remontée ne s'arrête que
+					// pour un achat
+					$cOperationOrigin = $cOperationFree->find(fn($e) => (
+						$isBuy ?
+							\account\AccountLib::getCounterpartVatClass((string)$e['accountNumber'], $vatClasses) :
+							\account\AccountLib::getVatClassForClass((string)$e['accountNumber'], $vatClasses)
+					) !== NULL);
+
+					// Une charge écartée peut être celle de la taxe : seul un taux légal départage alors, le rapport brut donnerait
+					// à un loyer de 100 la taxe de 3 d'une assurance de 15
+					$isDoubtful = (
+						$isBuy and
+						$cOperationFree->contains(fn($e) => (
+							\account\AccountLib::getCounterpartVatClass((string)$e['accountNumber'], $vatClasses) === NULL and
+							\account\AccountLib::isPurchaseClass((string)$e['accountNumber'])
+						))
+					);
+
 					[$eOperationOrigin, $vatRate] = self::findVatOrigin($eStructure, $cOperationOrigin, $eOperation, $vatRates);
 
-					if($eOperationOrigin === NULL or $eOperationOrigin->empty()) {
+					if(
+						$eOperationOrigin === NULL or
+						$eOperationOrigin->empty() or
+						($isDoubtful and in_array($vatRate, array_map(floatval(...), $vatRates), TRUE) === FALSE)
+					) {
 						continue;
 					}
 
@@ -5646,28 +7391,87 @@ Class ImportLib extends ImportCrud {
 					$matched[$eOperationOrigin['id']] = TRUE;
 					$linked[$eOperation['id']] = TRUE;
 
-					\journal\Operation::model()->update($eOperation, ['operation' => $eOperationOrigin]);
-
-					$properties = ['vatAccountNumber', 'vatRate'];
-
-					$eOperationOrigin['vatAccountNumber'] = $eOperation['accountNumber'];
-					$eOperationOrigin['vatRate'] = $vatRate;
-
-					// La ligne de TVA ne tranche que si elle porte une règle : certains imports ne la
-					// posent pas, et elle effacerait alors celle que le compte de la ligne HT a permis
-					// de déduire.
-					if($eOperation['vatRule'] !== NULL) {
-						$eOperationOrigin['vatRule'] = $eOperation['vatRule'];
-						$properties[] = 'vatRule';
-					}
-
-					\journal\Operation::model()->update($eOperationOrigin, $eOperationOrigin->extracts($properties));
+					self::linkVat($eOperation, $eOperationOrigin, $vatRate);
 
 				}
 
 			}
 
+			[$eOperation, $eOperationOrigin, $vatRate] = self::findVatByAmount($cOperation, $vatRates);
+
+			if($eOperation->notEmpty() and isset($linked[$eOperation['id']]) === FALSE) {
+				self::linkVat($eOperation, $eOperationOrigin, $vatRate);
+			}
+
 		}
+
+	}
+
+	private static function linkVat(\journal\Operation $eOperation, \journal\Operation $eOperationOrigin, float $vatRate): void {
+
+		\journal\Operation::model()->update($eOperation, ['operation' => $eOperationOrigin]);
+
+		$properties = ['vatAccountNumber', 'vatRate'];
+
+		$eOperationOrigin['vatAccountNumber'] = $eOperation['accountNumber'];
+		$eOperationOrigin['vatRate'] = $vatRate;
+
+		// La ligne de TVA ne tranche que si elle porte une règle : certains imports ne la
+		// posent pas, et elle effacerait alors celle que le compte de la ligne HT a permis
+		// de déduire.
+		if($eOperation['vatRule'] !== NULL) {
+			$eOperationOrigin['vatRule'] = $eOperation['vatRule'];
+			$properties[] = 'vatRule';
+		}
+
+		\journal\Operation::model()->update($eOperationOrigin, $eOperationOrigin->extracts($properties));
+
+	}
+
+	/**
+	 * Couple d'une écriture qui n'a qu'une ligne de TVA et qu'une ligne de charge, d'immobilisation, de produit ou
+	 * d'acompte, sans lire le compte de TVA du plan : un cabinet qui tient ses achats au 61 les laisse sur un compte qui
+	 * n'en désigne aucun.
+	 *
+	 * Seul un taux de la grille au centime le prouve. Une pièce qui liquide la TVA a plusieurs lignes au 445, elle n'est donc
+	 * jamais retenue.
+	 *
+	 * Un achat sur un compte exonéré ou hors champ reste à part : un salaire ou un impôt ne paie ni bien ni service. Une
+	 * vente non, la taxe facturée étant due quel que soit le compte (CGI, art. 283, 3 ; repris au 1er
+	 * janvier 2027 par CIBS, art. L212-9, et CIBS, art. L215-11).
+	 *
+	 * @return array{0: \journal\Operation, 1: \journal\Operation, 2: float}
+	 */
+	private static function findVatByAmount(\Collection $cOperation, array $vatRates): array {
+
+		$none = [new \journal\Operation(), new \journal\Operation(), 0.0];
+
+		$cOperationVat = $cOperation->find(fn($e) => \account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::VAT_CLASS));
+		$cOperationOrigin = $cOperation->find(fn($e) => \account\AccountLabelLib::isFromClasses($e['accountLabel'], [...self::VAT_ORIGIN_CLASSES_BUY, ...self::VAT_ORIGIN_CLASSES_SELL]));
+
+		if($cOperationVat->count() !== 1 or $cOperationOrigin->count() !== 1) {
+			return $none;
+		}
+
+		$eOperation = $cOperationVat->first();
+		$eOperationOrigin = $cOperationOrigin->first();
+
+		if(self::isVatOperationToMatch($eOperation['accountLabel']) === FALSE or $eOperation['type'] !== $eOperationOrigin['type']) {
+			return $none;
+		}
+
+		$isBuy = \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX);
+
+		if(
+			\account\AccountLabelLib::isFromClasses($eOperationOrigin['accountLabel'], $isBuy ? self::VAT_ORIGIN_CLASSES_BUY : self::VAT_ORIGIN_CLASSES_SELL) === FALSE or
+			($isBuy and \account\AccountLib::acceptPurchaseVat($eOperationOrigin['accountLabel']) === FALSE)
+		) {
+			return $none;
+		}
+
+		[$eOperationFound, $vatRate] = self::findVatOriginByRate($cOperationOrigin, $eOperation, $vatRates);
+
+		return ($eOperationFound === NULL) ? $none : [$eOperation, $eOperationFound, $vatRate];
 
 	}
 
@@ -5782,16 +7586,79 @@ Class ImportLib extends ImportCrud {
 	public static function getImports(): \Collection {
 
 		$cImport = Import::model()
-			->select(Import::getSelection())
+			->select(self::getSelectionWithoutContent())
 			->sort(['createdAt' => SORT_DESC])
 			->getCollection();
 
+		$cImportUncounted = $cImport->find(fn(Import $eImport) => self::getLinesKept($eImport) === NULL);
+		$lines = self::countLinesStored($cImportUncounted);
+
 		foreach($cImport as $eImport) {
-			$eImport['lines'] = self::countLines($eImport['content']);
+			$eImport['lines'] = self::getLinesKept($eImport) ?? $lines[$eImport['id']];
 		}
 
 		return $cImport;
 
+	}
+
+	/**
+	 * Le compte de countLines() pour plusieurs imports, fait par MySQL : leurs fichiers ne sont pas chargés.
+	 *
+	 * Les blancs que trim() retire partent d'abord, une ligne blanche devenant vide. Chaque fin de ligne prend ensuite deux
+	 * marques, et retirer « seconde, première » réduit une suite de fins de ligne à une seule. Les octets 254 et 255 ne se
+	 * trouvent dans aucun texte UTF-8. Restent autant de marques que de lignes remplies après l'en-tête.
+	 *
+	 * @return array<int, int> le nombre de lignes par import
+	 */
+	private static function countLinesStored(\Collection $cImport): array {
+
+		if($cImport->empty()) {
+			return [];
+		}
+
+		$content = 'CAST(content AS BINARY)';
+
+		foreach([' ', "\t", "\x0B", "\0"] as $blank) {
+			$content = 'REPLACE('.$content.', CHAR('.ord($blank).'), "")';
+		}
+
+		$content = 'REPLACE('.$content.', CHAR(13), CHAR(10))';
+		$content = 'REPLACE(REPLACE('.$content.', CHAR(10), CHAR(254, 255)), CHAR(255, 254), "")';
+		$content = 'TRIM(TRAILING CHAR(254, 255) FROM '.$content.')';
+
+		return Import::model()
+			->select([
+				'id',
+				'lines' => new \Sql('LENGTH('.$content.') - LENGTH(REPLACE('.$content.', CHAR(254), ""))', 'int'),
+			])
+			->whereId('IN', $cImport->getIds())
+			->getCollection()
+			->getColumn('lines', 'id');
+
+	}
+
+	/**
+	 * Un import sans son fichier, qui peut peser plusieurs mégaoctets : une liste ne le charge pas.
+	 */
+	private static function getSelectionWithoutContent(): array {
+		return array_filter(Import::getSelection(), fn($property) => $property !== 'content');
+	}
+
+	private static function getContent(Import $eImport): string {
+
+		return Import::model()
+			->select('content')
+			->whereId($eImport['id'])
+			->get()['content'];
+
+	}
+
+	/**
+	 * Le nombre de lignes posé au lancement (importLot()) ou au dépôt (read()), NULL pour un import d'avant, dont le
+	 * fichier se compte.
+	 */
+	private static function getLinesKept(Import $eImport): ?int {
+		return $eImport['rules']['lancement']['lignes'] ?? $eImport['rules']['lignes'] ?? NULL;
 	}
 
 	public static function confirmWarningOpening(Import $eImport, bool $value): void {

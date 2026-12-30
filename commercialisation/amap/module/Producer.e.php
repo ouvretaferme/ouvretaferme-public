@@ -175,8 +175,8 @@ class Producer extends ProducerElement {
 	}
 
 	/**
-	 * « Créditer » une cagnotte d'un chèque reçu est le même geste à deux portes, comme le retrait :
-	 * le bureau reçoit les chèques à la distribution, le producteur chez lui, et tous deux créditent
+	 * « Créditer » une cagnotte d'un règlement reçu est le même geste à deux portes, comme le retrait :
+	 * le bureau reçoit les règlements à la distribution, le producteur chez lui, et tous deux créditent
 	 * la même cagnotte (architecture CAG, 2.3). Le droit est celui de gérer, et non de vendre :
 	 * créditer écrit un règlement.
 	 */
@@ -188,26 +188,63 @@ class Producer extends ProducerElement {
 	}
 
 	/**
-	 * Le crédit est un chèque reçu (`WalletLib::credit()`) : il demande un producteur qui accepte encore
-	 * les chèques, et le geste ne se montre pas ailleurs. Le statut du rattachement n'y entre pas : un
+	 * Le crédit est un règlement noté à la main (`WalletLib::credit()`) : il demande un producteur qui en accepte
+	 * un moyen, et le geste ne se montre pas ailleurs. Le statut du rattachement n'y entre pas : un
 	 * producteur retiré livre encore les paniers qu'il doit, que la cagnotte règle
 	 * (`ProducerLib::getOwingSql()`), et ce que ses adhérents lui doivent se crédite après.
 	 */
 	public function acceptCredit(): bool {
 
 		$this->expects(['producer']);
-
-		$eMethodCheck = \payment\MethodLib::getByFqn($this['producer'], \payment\MethodLib::CHECK);
-
-		return (
-			$eMethodCheck->notEmpty() and
-			SubscriptionPaymentLib::getMethods($this['producer'])->offsetExists($eMethodCheck['id'])
-		);
+		return SubscriptionPaymentLib::getMethods($this['producer'])->notEmpty();
 
 	}
 
 	public function assertCredit(): bool {
 		return ($this->assertAll() and $this->acceptCredit() and $this->canCredit());
+	}
+
+	/** « Rendre » sort de l'argent de la caisse du producteur : lui seul le note, jamais le bureau. */
+	public function canRefund(): bool {
+
+		$this->expects(['producer']);
+		return $this['producer']->canWriteSelling();
+
+	}
+
+	/** L'argent se rend par un moyen qui se note à la main (`WalletLib::refund()`). */
+	public function acceptRefund(): bool {
+
+		$this->expects(['producer']);
+		return SubscriptionPaymentLib::getMethods($this['producer'])->notEmpty();
+
+	}
+
+	public function assertRefund(): bool {
+		return ($this->assertAll() and $this->acceptRefund() and $this->canRefund());
+	}
+
+	/**
+	 * « Encaisser » les ventes livrées d'un adhérent depuis l'onglet Règlements (`SaleLib::payByPayer()`) :
+	 * elles sont au producteur, sous le droit qu'exige `\selling\Sale::canWrite()`. Le bureau, qui encaisse sur
+	 * la feuille de distribution, n'a pas cet onglet.
+	 */
+	public function canPaySales(): bool {
+
+		$this->expects(['producer']);
+		return $this['producer']->canWriteSelling();
+
+	}
+
+	public function acceptPaySales(): bool {
+
+		$this->expects(['producer']);
+		return $this['producer']->acceptWrite();
+
+	}
+
+	public function assertPaySales(): bool {
+		return ($this->assertAll() and $this->acceptPaySales() and $this->canPaySales());
 	}
 
 	/**
@@ -432,6 +469,17 @@ class Producer extends ProducerElement {
 	}
 
 	/**
+	 * Le producteur seul répond aux dates que l'AMAP a ajoutées : celles que le bureau enregistre sans les
+	 * cocher lui restent demandées (`DistributionLib::getAdded()`).
+	 */
+	public function canAnswerDates(): bool {
+
+		$this->expects(['producer']);
+		return $this['producer']->canManage();
+
+	}
+
+	/**
 	 * Les dates se choisissent parmi les distributions actives à venir de l'AMAP : sans aucune, il n'y
 	 * a rien à choisir. Le compte est posé par la page (`DistributionLib::fillDistributionsDesignableByProducers()`,
 	 * ou le compte de `getUpcomingByAmap()` déjà lue), qui le lit sur le même `CURRENT_DATE` que les
@@ -524,6 +572,17 @@ class Producer extends ProducerElement {
 			->addAfterCheck('period', $period('periodEnd.check'))
 			->addAfterCheck('order', $period('periodEnd.order'))
 			->addAfterCheck('long', $period('periodEnd.long'));
+
+		// « Je ne livre pas ce jour » répond aux dates que l'écran montrait : une date ajoutée ou retirée
+		// entre-temps par l'AMAP demande de les relire.
+		$l->property('datesAnsweredAt')
+			->addAfterCheck('added', function(?string $datesAnsweredAt): bool {
+
+				$this->expects(['cDistributionAdded']);
+
+				return $this['cDistributionAdded']->contains(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] === $datesAnsweredAt);
+
+			});
 
 	}
 

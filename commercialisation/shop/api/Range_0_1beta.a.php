@@ -43,9 +43,9 @@ class Range_0_1betaApi extends \ModuleApi {
 
 	/**
 	 * La boutique, la structure et les deux collections que build() interroge sont posées avant lui.
-	 * ModuleApi::load() appelle getNewElement() sans connaître le corps, et les callbacks de Range
-	 * vérifient le catalogue contre ceux que la structure peut proposer, et les créneaux contre ceux
-	 * qui restent à venir : sans ces collections, la construction lèverait sur une propriété absente.
+	 * Les callbacks de Range vérifient le catalogue contre ceux que la structure peut proposer, et les
+	 * créneaux contre ceux qui restent à venir : sans ces collections, la construction lèverait sur une
+	 * propriété absente.
 	 *
 	 * Une boutique où la structure du jeton ne vend pas se refuse ici comme inconnue, ce que dit
 	 * ShareLib::match(). `ModuleApi` juge ensuite Range::canCreate() sur la boutique posée : gérer la structure

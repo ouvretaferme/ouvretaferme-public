@@ -48,14 +48,16 @@ class CommunicationNote {
 	 */
 	static send(button) {
 
-		const enable = startWaiter(button);
-
-		new Ajax.Query(button)
+		const promise = new Ajax.Query(button)
 			.method('post')
 			.url('/communication/admin/note:doCreate')
 			.body(qs('#communication-note-create').form())
-			.fetch()
-			.then(() => enable(), () => enable());
+			.fetch();
+
+		// Posée avant l'envoi, l'attente d'un clic que le verrou refuse ne serait retirée par aucune réponse
+		const enable = startWaiter(button);
+
+		promise.then(() => enable(), () => enable());
 
 	}
 

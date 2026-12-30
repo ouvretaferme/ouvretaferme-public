@@ -6,7 +6,7 @@ namespace amap;
  *
  * Le cadre, le titre, l'icône de l'univers et le geste de pied sont au socle
  * (`base/dashboard/ui/Dashboard.u.php`). Tout ce qui suit se compose des `util-rows`,
- * `util-figure*`, `util-carousel` et `util-deck` du système de design. La mise en route se rend par `StartUi`, sur la
+ * `util-figure*`, `util-calendar-sheets` et `util-deck` du système de design. La mise en route se rend par `StartUi`, sur la
  * pastille à icône de `util-procedure-icon`.
  */
 class DashboardUi {
@@ -22,7 +22,7 @@ class DashboardUi {
 			'amap-memberships' => s("Cotisations"),
 			'amap-changes' => s("Changements de produit"),
 			'amap-invites' => s("Invitations en attente"),
-			'amap-start' => s("Mise en route de l'AMAP"),
+			'amap-start' => s("Mise en route"),
 			'amap-without-dates' => s("Producteurs sans date"),
 			'amap-legal' => s("Informations légales à compléter")
 		};
@@ -67,33 +67,14 @@ class DashboardUi {
 	}
 
 	/**
-	 * La tête du tableau de bord d'une AMAP qui a des distributions à venir : la bande d'accueil, à la
-	 * teinte de l'AMAP (`amap-dashboard-hero`, `dashboard.css`), qui dit ce qui est souscrit
-	 * (`DashboardLib::getFigures()`). La bande est celle des pages publiques (`DesignUi::getPageHero()`),
-	 * et cet écran l'exception que la règle nomme : ces chiffres sont ce que le bureau vient suivre ici,
-	 * et la tête ordinaire d'un écran de structure n'a pas de place pour eux.
-	 *
-	 * Un chiffre nul se tait, et la carte avec eux quand aucun ne reste.
-	 *
-	 * La droite de la bande est aux chiffres, et la pastille d'aide, qu'une tête ordinaire range à
-	 * droite avec les gestes de l'écran, se colle au titre, comme dans un panneau.
+	 * Les chiffres de la tête (`DashboardLib::getFigures()`), en carte. Un chiffre nul se tait, et la carte avec
+	 * eux quand aucun ne reste.
 	 */
-	public function getHero(array $figures, bool $help = FALSE): string {
-
-		$h = '<div class="amap-dashboard-hero util-brand-scope">';
-			$h .= \main\DesignUi::getPageHero(
-				HelpUi::getTitle(s("Tableau de bord"), 'dashboard', $help),
-				icon: 'calendar-week',
-				aside: $this->getFigures($figures)
-			);
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/** Les chiffres de la tête en carte, ou la chaîne vide quand aucun ne reste. */
 	public function getFigures(array $figures): string {
+
+		if($figures === []) {
+			return '';
+		}
 
 		$items = [];
 
@@ -249,7 +230,7 @@ class DashboardUi {
 			if($contract['listed'] > 0) {
 				$details[] = p("{value} personne en liste d'attente.", "{value} personnes en liste d'attente.", $contract['listed']);
 			} else if($contract['placesLeft'] > 0) {
-				$details[] = p("{value} place libre, personne d'autre n'attend.", "{value} places libres, personne d'autre n'attend.", $contract['placesLeft']);
+				$details[] = p("{value} place libre, sans liste d'attente.", "{value} places libres, sans liste d'attente.", $contract['placesLeft']);
 			}
 
 			foreach($contract['offers'] as $offer) {
@@ -284,11 +265,9 @@ class DashboardUi {
 	}
 
 	/**
-	 * Une date par diapositive, la plus proche montrée d'abord, entre deux chevrons qui la nomment
-	 * comme la météo du menu (`structure\DashboardUi`). Chaque date dit son créneau, puis tous les
-	 * producteurs qui la livrent, en une seule liste : le bloc prend la hauteur de la date la plus
-	 * chargée, et ne dépend plus du nombre de dates. La permanence se lit dans le bloc voisin
-	 * (`getDuties()`), date par date.
+	 * Le mois de la prochaine distribution, puis celle-ci avec son créneau et tous les producteurs qui la
+	 * livrent, puis une ligne par date suivante que personne ne livre (décidé le 2026-11-24, forme arrêtée
+	 * le 2026-12-25). La permanence se lit dans le bloc voisin (`getDuties()`), date par date.
 	 *
 	 * Sans date à venir, le rappel de l'écran des distributions, dans les mêmes mots
 	 * (`DistributionUi::getLastSentence()`), et « Poser les dates » dans la forme des gestes des autres
@@ -310,34 +289,115 @@ class DashboardUi {
 
 		}
 
-		$slides = [];
+		$distributionNext = $values['distributions'][0];
 
-		foreach($values['distributions'] as $position => $distribution) {
+		$h = '<div class="amap-dashboard-month">'.self::getCalendar($eStructure, $values).'</div>';
 
-			$slides[] = [
-				'content' => self::getSlotLine($distribution).(($distribution['producers'] === []) ?
-					'<div class="color-muted">'.s("Aucun producteur").'</div>' :
-					ProducerUi::getVignettes(self::getProducers($distribution['producers']))),
-				'label' => mb_ucfirst(\dashboard\DashboardUi::getDate($distribution['date'], $values['today'], $values['tomorrow'], $distribution['withYear'])),
-				'current' => ($position === 0)
-			];
+		$rows = '';
+
+		foreach($values['distributions'] as $distribution) {
+
+			if($distribution !== $distributionNext and $distribution['producers'] !== []) {
+				continue;
+			}
+
+			$date = self::getDate($distribution, $values);
+
+			$cells = '<div>'.(($distribution === $distributionNext) ? '<b>'.$date.'</b>'.self::getSlotLine($distribution) : $date).'</div>';
+			$cells .= '<div>'.(($distribution['producers'] === []) ? DistributionUi::getHolderNone().' ' : '').\Asset::icon('chevron-right').'</div>';
+
+			$rows .= \main\DesignUi::getRow('a', $cells, attributes: ['href' => self::urlDistribution($eStructure, $distribution)]);
+
+			// Les producteurs de la prochaine date se lisent sous sa ligne, avant les dates qui n'en ont pas.
+			if($distribution['producers'] !== []) {
+				$h .= \main\DesignUi::getRows($rows);
+				$h .= '<div class="mt-1 mb-1">'.ProducerUi::getVignettes(self::getProducers($distribution['producers'])).'</div>';
+				$rows = '';
+			}
 
 		}
 
-		return \main\DesignUi::getCarousel($slides, nav: TRUE);
+		if($rows !== '') {
+			$h .= \main\DesignUi::getRows($rows);
+		}
+
+		return $h;
 
 	}
 
-	/** Le créneau sous la date, centré comme elle entre les chevrons. */
+	/**
+	 * Le mois de la prochaine distribution, qui y est cernée. Chaque jour a l'état et la destination qu'il a sur
+	 * la page des distributions (`DistributionUi::getCalendarDay()`). Une date à venir que personne ne livre se
+	 * marque dans tous les cas, sa ligne sous le mois disant « Aucun producteur ».
+	 */
+	private static function getCalendar(\structure\Structure $eStructure, array $values): string {
+
+		$dateNext = $values['distributions'][0]['date'];
+
+		return \main\DesignUi::getCalendarSheets($values['calendar'], function(int $day, ?array $distribution) use($eStructure, $values, $dateNext) {
+
+			if($distribution === NULL) {
+				return NULL;
+			}
+
+			if($distribution['canceled']) {
+				$state = 'skipped';
+			} else if($distribution['date'] < $values['today']) {
+				$state = 'muted';
+			} else {
+				$state = 'held';
+			}
+
+			return [
+				'state' => $state,
+				'selected' => ($distribution['date'] === $dateNext),
+				'warning' => $distribution['missing'],
+				'attributes' => ['href' => self::urlDistribution($eStructure, $distribution)]
+			];
+
+		});
+
+	}
+
+	/** « Choisir des producteurs » pour une date à qui il en reste à choisir, sinon sa feuille, comme sur la page des distributions. */
+	private static function urlDistribution(\structure\Structure $eStructure, array $distribution): string {
+
+		$eDistribution = new Distribution(['id' => $distribution['id'], 'amap' => $eStructure]);
+
+		return $distribution['choose'] ? DistributionUi::urlUpdateHolders($eDistribution) : SheetUi::url($eDistribution);
+
+	}
+
+	/**
+	 * Une date telle que les blocs des distributions et des permanences l'écrivent tous deux, en tête de sa ligne. Le
+	 * jour s'abrège : écrit en entier, il tenait sur trois lignes à côté de sa pastille dans une colonne étroite.
+	 */
+	private static function getDate(array $date, array $values): string {
+
+		if(in_array($date['date'], [$values['today'], $values['tomorrow']], TRUE)) {
+			return mb_ucfirst(\dashboard\DashboardUi::getDate($date['date'], $values['today'], $values['tomorrow'], $date['withYear']));
+		}
+
+		return DistributionUi::getDayShort($date['date'], $date['withYear']);
+
+	}
+
+	/** Le créneau sous la date, derrière le lieu quand il n'est pas l'habituel. */
 	private static function getSlotLine(array $distribution): string {
 
 		$slot = DistributionUi::getSlotLine($distribution['slotStart'], $distribution['slotEnd']);
 
-		if($slot === NULL) {
+		$items = ($distribution['points'] === []) ? [] : [encode(implode(', ', $distribution['points']))];
+
+		if($slot !== NULL) {
+			$items[] = ($items === []) ? mb_ucfirst($slot) : $slot;
+		}
+
+		if($items === []) {
 			return '';
 		}
 
-		return '<div class="util-annotation text-center mb-1">'.mb_ucfirst($slot).'</div>';
+		return '<div class="util-annotation">'.implode(' · ', $items).'</div>';
 
 	}
 
@@ -361,7 +421,7 @@ class DashboardUi {
 	 * à l'adresse légale du collectif.
 	 *
 	 * La ligne entière mène là où l'on inscrit quelqu'un, chevron au bout : le panneau du poste quand la
-	 * date n'en a qu'un à pourvoir, la page Permanences sinon, le panneau ne recevant qu'un poste. Sans
+	 * date n'en a qu'un à pourvoir, sa date sur la page Permanences sinon, le panneau ne recevant qu'un poste. Sans
 	 * le droit du panneau, elle se lit sans mener nulle part, comme la case d'un poste sur la page
 	 * (`DutyUi::getDutyCell()`). Le panneau ouvert d'ici poste une origine que la page ne connait pas
 	 * (`dashboard`), et retombe donc sur le rechargement de l'accueil (`page/volunteer.p.php`).
@@ -376,7 +436,7 @@ class DashboardUi {
 
 		foreach($values['dates'] as $date) {
 
-			$day = '<div>'.\dashboard\DashboardUi::getDate($date['date'], $values['today'], $values['tomorrow'], $date['withYear']).'</div>';
+			$day = '<div>'.self::getDate($date, $values).'</div>';
 			$badge = DutyUi::getFilledBadge($date['staffing'], $date['places'], $date['filled']);
 
 			// La pastille et le chevron se tiennent dans la dernière cellule, la seule que `util-row`
@@ -387,7 +447,7 @@ class DashboardUi {
 			}
 
 			$url = ($date['dutyToStaff'] === NULL) ?
-				DutyUi::urlList($eStructure) :
+				DutyUi::urlList($eStructure).'#'.DutyUi::getDateId($date['id']) :
 				VolunteerUi::urlCreate(new Duty(['id' => $date['dutyToStaff']]), 'dashboard');
 
 			$rows .= \main\DesignUi::getRow('a', $day.'<div>'.$badge.' '.\Asset::icon('chevron-right').'</div>', attributes: ['href' => $url]);
@@ -397,7 +457,7 @@ class DashboardUi {
 		$h .= \main\DesignUi::getRows($rows);
 
 		if($values['alertedAt'] !== NULL) {
-			$h .= '<p class="util-annotation">'.s("L'alerte au bureau est partie le {date}.", ['date' => \util\DateUi::textual($values['alertedAt'], \util\DateUi::DAY_MONTH)]).'</p>';
+			$h .= '<p class="util-annotation">'.s("Alerte envoyée au bureau par e-mail le {date}.", ['date' => \util\DateUi::textual($values['alertedAt'], \util\DateUi::DAY_MONTH)]).'</p>';
 		}
 
 		return $h;
@@ -489,15 +549,19 @@ class DashboardUi {
 	 */
 	private static function getChangeProduct(array $product, ?float $number): string {
 
-		$eProduct = new \product\Product($product);
+		$eProduct = new \product\Product(['unit' => new \product\Unit($product['unit'] ?? [])] + $product);
 
-		$h = ($eProduct['vignette'] === NULL) ? '' : \product\ProductUi::getVignette($eProduct, '1.5rem', public: TRUE).' ';
-		$h .= ContractProductUi::getName(new ContractProduct([
+		$name = ContractProductUi::getName(new ContractProduct([
 			'product' => $eProduct,
 			'number' => $number
 		]));
 
-		return $h;
+		if($eProduct['vignette'] === NULL) {
+			return $name;
+		}
+
+		// Le nom est un fragment de la phrase « avant → après » qu'une grille de vignette couperait : il reste hors de getVignette()
+		return \product\ProductUi::getVignette($eProduct, '1.5rem', public: TRUE).'<span class="ml-1">'.$name.'</span>';
 
 	}
 
@@ -543,7 +607,7 @@ class DashboardUi {
 
 		$day = lcfirst(\util\DateUi::getDayName((int)date('N', strtotime($values['dueAt'])))).' '.\util\DateUi::textual($values['dueAt'], \util\DateUi::DAY_MONTH);
 
-		$what = p("vente d'AMAP attend {missing} de votre structure", "ventes d'AMAP attendent {missing} de votre structure", $values['sales'], ['missing' => \structure\StructureUi::getLegalMissingList($values['missing'])]);
+		$what = p("vente d'AMAP bloquée faute de {missing} de votre structure", "ventes d'AMAP bloquées faute de {missing} de votre structure", $values['sales'], ['missing' => \structure\StructureUi::getLegalMissingList($values['missing'])]);
 
 		if($values['waitingDays'] === NULL) {
 			$why = p("Sans vos informations légales, elle restera non livrée et non facturée après la distribution du {day}", "Sans vos informations légales, elles resteront non livrées et non facturées après la distribution du {day}", $values['sales'], ['day' => $day]);

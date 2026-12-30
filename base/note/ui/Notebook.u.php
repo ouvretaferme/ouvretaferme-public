@@ -60,11 +60,13 @@ class NotebookUi {
 		$eNotebookBefore = new Notebook();
 		$eNotebookAfter = new Notebook();
 
+		// Le libellé nomme le carnet avec qui `PositionLib::swapPosition()` échange. C'est le plus proche, qui
+		// n'a pas toujours le rang d'à côté, parce que la base laisse deux carnets partager un rang.
 		foreach($cNotebook as $eNotebookRow) {
 
-			if($eNotebookRow['position'] === $eNotebook['position'] - 1) {
+			if($eNotebookRow['position'] < $eNotebook['position']) {
 				$eNotebookBefore = $eNotebookRow;
-			} else if($eNotebookRow['position'] === $eNotebook['position'] + 1) {
+			} else if($eNotebookRow['position'] > $eNotebook['position'] and $eNotebookAfter->empty()) {
 				$eNotebookAfter = $eNotebookRow;
 			}
 

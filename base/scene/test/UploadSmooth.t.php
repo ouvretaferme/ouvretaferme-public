@@ -5,7 +5,7 @@ namespace scene;
  * Les normales d'un modèle téléversé (`sceneUploadSmooth()`, `upload/upload.mjs`), calculées de ses seules positions
  * quantifiées : une surface courbe s'arrondit, un angle droit s'arrondit, un pli qui écarte les normales de plus de 120° reste vif, une pièce mince repliée garde ses faces,
  * deux os qui se touchent ne se soudent pas, et un second passage ne change aucun octet. Puis le modèle d'exemple du
- * skill, la composition par défaut de l'éditeur, s'ombre comme l'éditeur l'ombre.
+ * skill, la composition par défaut de l'éditeur, et la même en jupe allégée s'ombrent comme l'éditeur les ombre.
  *
  * La sonde n'imprime que des nombres. Aucune écriture en base ni sur le disque.
  *
@@ -25,6 +25,8 @@ class UploadSmoothTest extends \Test {
 		const THREE = await import('three');
 		const { sceneCreateAvatar } = await import(SCENE + 'static/js/avatar.js');
 		const { sceneUploadSmooth, sceneUploadBake } = await import(SCENE + 'upload/upload.mjs');
+		const { sceneUploadPack, sceneUploadWriteGlb } = await import(SCENE + 'upload/glb.mjs');
+		const { sceneUploadBoneParts } = await import(SCENE + 'upload/avatar/composer.mjs');
 
 		// L'angle que les règles de l'avatar donnent au lissage, sous lequel ces cas sont écrits
 		const angle = JSON.parse(readFileSync(new URL('upload/avatar.json', SCENE), 'utf8')).smoothAngle;
@@ -106,79 +108,97 @@ class UploadSmoothTest extends \Test {
 		// Deux triangles dos à dos : leurs faces s'annulent au même coin
 		const fin = [['torse', [[0, 0, 0], [1, 0, 0], [0, 1, 0]]], ['torse', [[0, 0, 0], [0, 1, 0], [1, 0, 0]]]];
 
-		// Le modèle d'exemple, cuit, contre la composition par défaut que l'éditeur monte (`defaultFiche()`, upload/samples.mjs).
-		// Un coin se rapproche des coins de l'éditeur à la même position quantifiée sur le même os, puis de celui dont la face
-		// regarde le plus du même côté : à une arête, plusieurs faces de l'éditeur partagent la position
 		const rules = JSON.parse(readFileSync(new URL('upload/avatar.json', SCENE), 'utf8'));
 		const catalog = JSON.parse(readFileSync(new URL('static/avatar/catalog.json', SCENE), 'utf8'));
-		const baked = sceneUploadBake(rules, readFileSync(new URL('upload/avatar/exemples/conforme.glb', SCENE)));
-		const model = baked.index.models.avatar, box = model.box, vertices = baked.index.vertices;
-		const buffer = Buffer.from(baked.buffer, 'base64');
-		const positions = new Int16Array(buffer.buffer, buffer.byteOffset, vertices * 3);
-		const normals = new Int8Array(buffer.buffer, buffer.byteOffset + vertices * 6, vertices * 3);
 
-		const quantize = point => point.map((value, axis) => Math.max(-32767, Math.min(32767, Math.round((value - box[0][axis]) / (box[1][axis] - box[0][axis]) * 65534) - 32767))).join(',');
-		const point = i => [0, 1, 2].map(axis => box[0][axis] + (positions[i * 3 + axis] + 32767) / 65534 * (box[1][axis] - box[0][axis]));
+		// La composition par défaut de l'éditeur (`defaultFiche()`, upload/samples.mjs), avec les entrées de `changes` à la place des siennes
+		function compose(changes = {}) {
 
-		const elements = catalog.families
-			.filter(family => catalog.defaults.entries[family.key] !== null)
-			.map(family => ({ catalogue: catalog.defaults.entries[family.key], reglages: family.palette !== null ? { couleur: catalog.defaults.tints[family.key] } : {} }));
-		const editor = sceneCreateAvatar(THREE).build({ corps: { peau: catalog.defaults.skin }, elements });
+			const entries = { ...catalog.defaults.entries, ...changes };
+			const elements = catalog.families
+				.filter(family => entries[family.key] !== null)
+				.map(family => ({ catalogue: entries[family.key], reglages: family.palette !== null ? { couleur: catalog.defaults.tints[family.key] } : {} }));
 
-		const boneOf = name => {
-			for(let bone = name; bone !== undefined; bone = editor.parents[bone]) {
-				if(rules.bones.includes(bone)) {
-					return bone;
-				}
-			}
-		};
-
-		const candidates = new Map();
-
-		for(const part of editor.parts) {
-
-			const geometry = part.geometry.index !== null ? part.geometry.toNonIndexed() : part.geometry;
-			const editorPositions = geometry.attributes.position.array, editorNormals = geometry.attributes.normal.array;
-
-			for(let corner = 0; corner < editorPositions.length / 3; corner++) {
-				const triangle = corner - corner % 3;
-				const face = unit(cross(...[0, 1, 2].map(k => Array.from(editorPositions.slice((triangle + k) * 3, (triangle + k) * 3 + 3)))));
-				const key = boneOf(part.name) + '|' + quantize(Array.from(editorPositions.slice(corner * 3, corner * 3 + 3)));
-				(candidates.get(key) ?? candidates.set(key, []).get(key)).push({ face, normal: unit(Array.from(editorNormals.slice(corner * 3, corner * 3 + 3))) });
-			}
+			return sceneCreateAvatar(THREE).build({ corps: { peau: catalog.defaults.skin }, elements });
 
 		}
 
-		let close = 0, unmatched = 0;
+		// Un modèle téléversé, cuit, contre la composition que l'éditeur monte. Un coin se rapproche des coins de l'éditeur à la même
+		// position quantifiée sur le même os, puis de celui dont la face regarde le plus du même côté : à une arête, plusieurs faces de
+		// l'éditeur partagent la position
+		function compare(file, editor) {
 
-		for(const { name, offset, count } of model.parts) {
-			for(let t = offset; t < offset + count; t += 3) {
+			const baked = sceneUploadBake(rules, file);
+			const model = baked.index.models.avatar, box = model.box, vertices = baked.index.vertices;
+			const buffer = Buffer.from(baked.buffer, 'base64');
+			const positions = new Int16Array(buffer.buffer, buffer.byteOffset, vertices * 3);
+			const normals = new Int8Array(buffer.buffer, buffer.byteOffset + vertices * 6, vertices * 3);
 
-				const face = unit(cross(point(t), point(t + 1), point(t + 2)));
+			const quantize = point => point.map((value, axis) => Math.max(-32767, Math.min(32767, Math.round((value - box[0][axis]) / (box[1][axis] - box[0][axis]) * 65534) - 32767))).join(',');
+			const point = i => [0, 1, 2].map(axis => box[0][axis] + (positions[i * 3 + axis] + 32767) / 65534 * (box[1][axis] - box[0][axis]));
 
-				for(let corner = t; corner < t + 3; corner++) {
-
-					const list = candidates.get(name + '|' + positions.slice(corner * 3, corner * 3 + 3).join(','));
-
-					if(list === undefined) {
-						unmatched++;
-						continue;
+			const boneOf = name => {
+				for(let bone = name; bone !== undefined; bone = editor.parents[bone]) {
+					if(rules.bones.includes(bone)) {
+						return bone;
 					}
+				}
+			};
 
-					const nearest = list.reduce((best, candidate) => dot(candidate.face, face) > dot(best.face, face) ? candidate : best);
-					const normal = unit([0, 1, 2].map(axis => normals[corner * 3 + axis] / 127));
+			const candidates = new Map();
 
-					if(dot(normal, nearest.normal) >= Math.cos(15 * Math.PI / 180)) {
-						close++;
-					}
+			for(const part of editor.parts) {
 
+				const geometry = part.geometry.index !== null ? part.geometry.toNonIndexed() : part.geometry;
+				const editorPositions = geometry.attributes.position.array, editorNormals = geometry.attributes.normal.array;
+
+				for(let corner = 0; corner < editorPositions.length / 3; corner++) {
+					const triangle = corner - corner % 3;
+					const face = unit(cross(...[0, 1, 2].map(k => Array.from(editorPositions.slice((triangle + k) * 3, (triangle + k) * 3 + 3)))));
+					const key = boneOf(part.name) + '|' + quantize(Array.from(editorPositions.slice(corner * 3, corner * 3 + 3)));
+					(candidates.get(key) ?? candidates.set(key, []).get(key)).push({ face, normal: unit(Array.from(editorNormals.slice(corner * 3, corner * 3 + 3))) });
 				}
 
 			}
+
+			let close = 0, unmatched = 0;
+
+			for(const { name, offset, count } of model.parts) {
+				for(let t = offset; t < offset + count; t += 3) {
+
+					const face = unit(cross(point(t), point(t + 1), point(t + 2)));
+
+					for(let corner = t; corner < t + 3; corner++) {
+
+						const list = candidates.get(name + '|' + positions.slice(corner * 3, corner * 3 + 3).join(','));
+
+						if(list === undefined) {
+							unmatched++;
+							continue;
+						}
+
+						const nearest = list.reduce((best, candidate) => dot(candidate.face, face) > dot(best.face, face) ? candidate : best);
+						const normal = unit([0, 1, 2].map(axis => normals[corner * 3 + axis] / 127));
+
+						if(dot(normal, nearest.normal) >= Math.cos(15 * Math.PI / 180)) {
+							close++;
+						}
+
+					}
+
+				}
+			}
+
+			const resmoothed = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+			sceneUploadSmooth(resmoothed, { box, parts: model.parts }, vertices, rules.smoothAngle);
+
+			return { vertices, close, unmatched, rebaked: Buffer.from(resmoothed).equals(buffer) };
+
 		}
 
-		const resmoothed = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-		sceneUploadSmooth(resmoothed, { box, parts: model.parts }, vertices, rules.smoothAngle);
+		// Montée deux fois : la mise à plat des os transforme les géométries de la première
+		const skirt = { bas: 'jupe-allegee' };
+		const skirtFile = sceneUploadPack(sceneUploadWriteGlb(sceneUploadBoneParts(compose(skirt), rules)));
 
 		process.stdout.write(JSON.stringify({
 			cylinder: radial,
@@ -187,7 +207,8 @@ class UploadSmoothTest extends \Test {
 			roofSharp: faceAgreement(roof(150, 'torse', 'torse')),
 			roofBones: faceAgreement(roof(30, 'torse', 'tete')),
 			fin: faceAgreement(fin),
-			sample: { vertices, close, unmatched, rebaked: Buffer.from(resmoothed).equals(buffer) },
+			sample: compare(readFileSync(new URL('upload/avatar/exemples/conforme.glb', SCENE)), compose()),
+			skirt: compare(skirtFile, compose(skirt)),
 		}));
 		JS;
 
@@ -229,6 +250,16 @@ class UploadSmoothTest extends \Test {
 		$this->assertEquals(0, $sample['unmatched'], 'des coins du modèle d\'exemple n\'ont aucun coin de l\'éditeur à leur place');
 		$this->assertTrue($sample['close'] >= $sample['vertices'] * .97, 'le modèle d\'exemple s\'ombre autrement que l\'éditeur : '.$sample['close'].' coins sur '.$sample['vertices'].' à moins de 15°');
 		$this->assertTrue($sample['rebaked'], 'un nouveau lissage du modèle d\'exemple cuit change ses octets');
+
+	}
+
+	// La jupe allégée porte son envers contre elle : deux faces dos à dos au même endroit mêleraient leurs normales
+	public function testSkirtAsEditor(): void {
+
+		$skirt = $this->result['skirt'];
+
+		$this->assertEquals(0, $skirt['unmatched'], 'des coins de l\'avatar en jupe allégée n\'ont aucun coin de l\'éditeur à leur place');
+		$this->assertTrue($skirt['close'] >= $skirt['vertices'] * .97, 'l\'avatar en jupe allégée s\'ombre autrement que l\'éditeur : '.$skirt['close'].' coins sur '.$skirt['vertices'].' à moins de 15°');
 
 	}
 

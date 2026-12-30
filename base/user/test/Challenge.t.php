@@ -221,7 +221,48 @@ class ChallengeTest extends \Test {
 		$this->assertTrue(ChallengeLib::getFromSession()->empty(), 'la session oublie le défi fermé');
 		$this->assertFalse(isset($_COOKIE[ChallengeLib::COOKIE]));
 
-		$this->assertEquals(0, ThrottleLib::count('challenge-code', (string)$e['id']), 'le compteur ne survit pas au défi');
+		$this->assertEquals(ChallengeLib::MAX_FAILURES, ThrottleLib::count('challenge-code', (string)$e['id']), 'le compteur reste jusqu\'à sa fin de vie, pour les essais partis en même temps');
+
+	}
+
+	/**
+	 * Des essais partis en même temps ont tous lu le défi ouvert : chacun prend son rang au compteur avant de comparer,
+	 * et celui qui arrive après le cinquième ne compare plus, même avec le bon code.
+	 */
+	public function testAttemptBeyondTheLimitDoesNotCompare(): void {
+
+		if($this->assertDecorPresent(\Cache::isDisabled() === FALSE, 'le cache actif sur ce poste, qui compte les essais') === FALSE) {
+			return;
+		}
+
+		$e = ChallengeLib::open($this->eUser);
+		$eChallengeRead = ChallengeLib::getPending();
+
+		ThrottleLib::increment('challenge-code', (string)$e['id'], ChallengeLib::LIFETIME, ChallengeLib::MAX_FAILURES);
+
+		$fw = new \FailWatch();
+
+		$this->assertFalse(ChallengeLib::verifyCode($eChallengeRead, $e['clearCode']), 'le bon code arrivé sixième ne connecte pas');
+		$this->assertTrue($fw->has('Challenge::exceeded'));
+		$this->assertEquals(NULL, $this->reload($e)['closedBy'], 'aucun code n\'a fermé le défi');
+
+	}
+
+	/** Sans compteur, rien ne borne les essais : le code ne se compare pas. */
+	public function testNoCounterRefusesTheCode(): void {
+
+		$e = ChallengeLib::open($this->eUser);
+		$eChallengeRead = ChallengeLib::getPending();
+
+		\Cache::disable();
+
+		try {
+			$this->assertFalse(ChallengeLib::verifyCode($eChallengeRead, $e['clearCode']), 'le bon code ne connecte pas sans compteur');
+		} finally {
+			\Cache::enable();
+		}
+
+		$this->assertEquals(NULL, $this->reload($e)['closedBy']);
 
 	}
 
@@ -473,13 +514,9 @@ class ChallengeTest extends \Test {
 
 		$fw = new \FailWatch();
 
-		set_error_handler(fn() => TRUE);
+		$this->expectWarning('Challenge SMS not sent: Brevo SMS answered 500');
 
-		try {
-			$eChallengeNew = ChallengeLib::resend(ChallengeLib::getFromSession());
-		} finally {
-			restore_error_handler();
-		}
+		$eChallengeNew = ChallengeLib::resend(ChallengeLib::getFromSession());
 
 		$this->assertTrue($eChallengeNew->empty());
 		$this->assertTrue($fw->has('Challenge::smsFailed'));

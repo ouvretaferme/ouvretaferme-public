@@ -45,3 +45,11 @@ Témoin à 1 sur 3 deux lots de suite : deux juges sur trois la lisent rudbeckia
 
 ## Jugement à l'aveugle (reprise r4, contre la t5)
 Lot 39, trois juges, les deux versions côte à côte sans le savoir. r4 : souci 3 sur 3, hésitants (gerbera, zinnia ou gazania en seconde). t5 : 1 sur 3 (tithonia, zinnia ou tagète, souci). r4 bat la t5 à triangles égaux (60). Défaut nommé : disques pleins sans ligules visibles, feuilles en pavés.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un seul rang de ligules, donc une marguerite orange.
+- Trait retenu : cinq capitules pleins à deux rangs de ligules, orange vif dehors, abricot dedans, un coeur brûlé ; un coussin de feuilles entières et oblongues.
+- Couleurs : `#f99a1c` arrive : le rang intérieur. Quatre couleurs au lieu de trois.
+- Triangles 110 avant, 137 après, maximum 165.
+- À savoir : cinq capitules quand la fiche en dessine quatre ; les feuilles sont plus pointues que spatulées.
+- Source : cette fiche, aucune photo mesurée.

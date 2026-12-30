@@ -129,7 +129,7 @@ new Page()
 
 		$fw = new FailWatch();
 
-		\learning\AttachmentLib::updatePositions($eLesson, array_map(intval(...), $positions));
+		\learning\AttachmentLib::updatePositions($eLesson, $positions);
 
 		$fw->validate();
 

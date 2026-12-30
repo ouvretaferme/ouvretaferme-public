@@ -120,12 +120,11 @@ document.delegateEventListener('autocompleteSelect', '[data-account-number="asse
 		return;
 	}
 
-	// Le numéro de compte se déduit du compte choisi : on lance sa recherche, filtrée par le compte
-	// (autocompleteBeforeQuery ci-dessus), et le résultat s'applique tout seul s'il est unique.
+	// Le numéro de compte se déduit du compte choisi, filtré par lui (autocompleteBeforeQuery ci-dessus)
 	const input = qs('[data-wrapper="accountLabel"] input');
 
 	if(input !== null && input.value.length === 0) {
-		AutocompleteField.query(input);
+		AccountLabel.fill(input);
 	}
 
 });
@@ -171,19 +170,13 @@ class Asset {
 	static durations = null;
 	static tolerance = 0;
 
-	amountTimeout = null;
-
 	static amountChange() {
 
-		if(this.amountTimeout !== null) {
-			clearTimeout(this.amountTimeout);
-			this.amountTimeout = null;
-		}
+		// Un montant tapé pendant un calcul l'écarte : attendre la fin de la frappe rouvrirait « Enregistrer » sur le taux
+		// proposé pour la date ou le motif d'avant
+		const isCalculating = Asset.disposeForm().qs('#submit-dispose-asset').disabled;
 
-		this.amountTimeout = setTimeout(() => {
-			this.amountTimeout = null;
-			Asset.recalculate();
-		}, 1000);
+		Asset.recalculate(isCalculating ? 0 : 1000);
 
 	}
 
@@ -272,15 +265,7 @@ class Asset {
 
 	}
 
-	static recalculateRunning = false;
-	static recalculatePending = false;
-
-	/**
-	 * `Ajax.Query` verrouille le formulaire pendant le calcul et lève `LOCK_FAILED` sur le suivant : un
-	 * calcul demandé en vol est donc gardé, et repart dès le retour avec les valeurs du moment, faute de
-	 * quoi le panneau garderait ce que le serveur a posé pour le motif précédent.
-	 */
-	static recalculate() {
+	static recalculate(delay = 0) {
 
 		const form = Asset.disposeForm();
 
@@ -292,28 +277,12 @@ class Asset {
 		const endedDate = form.qs('[name="endedDate"]');
 
 		if(!disposalReason?.value || !endedDate?.value) {
+			Ajax.Query.cancel('asset-dispose');
 			return;
 		}
-
-		if(Asset.recalculateRunning) {
-			Asset.recalculatePending = true;
-			return;
-		}
-
-		Asset.recalculateRunning = true;
-
-		const done = () => {
-
-			Asset.recalculateRunning = false;
-
-			if(Asset.recalculatePending) {
-				Asset.recalculatePending = false;
-				Asset.recalculate();
-			}
-
-		};
 
 		new Ajax.Query(form)
+			.latest('asset-dispose', delay)
 			.body({
 				id: form.qs('[name="id"]').value,
 				disposalReason: disposalReason.value,
@@ -335,35 +304,16 @@ class Asset {
 				titlesAccount: form.qs('[name="titlesAccount"]')?.value ?? '',
 			})
 			.url(disposalReason.form.dataset.urlCalculate)
-			.fetch()
-			.then(done, done);
+			.fetch();
 
 	}
-
-	static saleTimeout = null;
 
 	static saleChange() {
 
-		if(this.saleTimeout !== null) {
-			clearTimeout(this.saleTimeout);
-		}
-
-		this.saleTimeout = setTimeout(() => {
-			this.saleTimeout = null;
-			Asset.recalculateSale();
-		}, 500);
-
-	}
-
-	static recalculateSale() {
-
 		const id = qs('#panel-asset-sale [name="id"]');
 
-		if(id === null) {
-			return;
-		}
-
 		new Ajax.Query(id.form)
+			.latest('asset-sale', 500)
 			.body({
 				id: id.value,
 				vatRate: id.form.qs('[name="vatRate"]')?.value ?? '',
@@ -449,31 +399,40 @@ class Asset {
 
 	}
 
-	// Au livre, la question de la TVA déduite ne se pose que si la structure est assujettie à la date d'acquisition,
-	// lue dans les tranches de l'historique posées par la page (`ConfigurationLib::getHasVatTimeline()`), la
-	// dernière dont le début précède la date. Sans date, la fiche prend l'assujettissement de l'exercice, comme
-	// au serveur (`AssetLib::getHasVatAtAcquisition()`)
+	// La page pose ce que montre la question de la TVA déduite sans date, à la date enregistrée et par tranches de dates
+	// (`Asset::getAcquisitionVatStates()`), la bonne étant la dernière dont le début précède la date. Le champ de chaque état
+	// garde ce qui y est coché
 	static toggleAcquisitionVat(date) {
 
-		const wrapper = qs('#asset-asset-create [data-has-vat-timeline]');
+		const wrapper = qs('#asset-asset-create [data-acquisition-vat-states]');
 
 		if(wrapper === null) {
 			return;
 		}
 
-		let hasVat;
+		const { withoutDate, stored, periods } = JSON.parse(wrapper.dataset.acquisitionVatStates);
+
+		let state;
 
 		if(date === '') {
-			hasVat = JSON.parse(wrapper.dataset.hasVatFinancialYear);
+			state = withoutDate;
+		} else if(stored !== null && stored.date === date) {
+			state = stored.state;
 		} else {
-			const periods = JSON.parse(wrapper.dataset.hasVatTimeline);
-			hasVat = periods.findLast(period => period.from === null || period.from <= date).hasVat;
+			state = periods.findLast(period => period.from === null || period.from <= date).state;
 		}
 
-		if(hasVat === false) {
-			wrapper.hide();
-		} else {
-			wrapper.removeHide();
+		wrapper.classList.toggle('hide', state === 'hidden');
+
+		const field = wrapper.qs('[data-acquisition-vat]');
+
+		if(state !== 'hidden' && state !== field.dataset.acquisitionVat) {
+
+			const template = Array.from(wrapper.querySelectorAll('template')).find(template => template.content.firstElementChild.dataset.acquisitionVat === state);
+
+			field.replaceWith(template.content.firstElementChild);
+			template.content.append(field);
+
 		}
 
 		Asset.toggleValueLabel();
@@ -483,7 +442,7 @@ class Asset {
 	// Le libellé de la valeur suit la réponse cochée, et dit toutes taxes comprises quand la question ne se pose pas
 	static toggleValueLabel() {
 
-		const wrapper = qs('#asset-asset-create [data-has-vat-timeline]');
+		const wrapper = qs('#asset-asset-create [data-acquisition-vat-states]');
 
 		if(wrapper === null) {
 			return;
@@ -494,7 +453,7 @@ class Asset {
 		if(wrapper.classList.contains('hide')) {
 			selected = '0';
 		} else {
-			const checked = wrapper.qs('[name="acquisitionVat"]:checked');
+			const checked = wrapper.qs('[name="acquisitionVat"]:checked, [name="acquisitionVat"][type="hidden"]');
 			selected = (checked === null) ? '' : checked.value;
 		}
 

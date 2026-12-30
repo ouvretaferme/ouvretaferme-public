@@ -129,7 +129,7 @@ class DateEnrollmentRemindTest extends LearningDateFixtureTest {
 		}
 
 		$remindable = DateEnrollmentLib::getRemindable()->getIds();
-		$this->assertEquals([], array_intersect(array_column($reopened, 'id'), $remindable), 'confirmées à l\'instant : pas encore de rappel');
+		$this->assertEquals([], array_intersect(array_map(fn(DateEnrollment $e) => $e['id'], $reopened), $remindable), 'confirmées à l\'instant : pas encore de rappel');
 
 		foreach($reopened as $case => $eDateEnrollment) {
 			$this->age($eDateEnrollment);

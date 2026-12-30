@@ -132,7 +132,7 @@ class ReviewUi {
 			'I-IS-1' => s("Les conditions du taux réduit d'impôt sur les sociétés sont remplies"),
 			'I-TVA-COL-3' => s("Les opérations intracommunautaires et autoliquidées sont déclarées"),
 			'J-EI-1' => s("Les apports et prélèvements de l'exploitant sont justifiés"),
-			'J-EI-2' => s("Le compte de l'exploitant rejoint le capital"),
+			'J-EI-2' => s("Le compte de l'exploitant est viré au capital"),
 			'J-EI-3' => s("Les frais financiers sont réintégrés quand le compte de l'exploitant est débiteur"),
 			'J-SOC-1' => s("Le capital souscrit et sa libération sont bien enregistrés"),
 			'J-SOC-2' => s("L'affectation du résultat correspond au procès-verbal"),
@@ -385,11 +385,11 @@ class ReviewUi {
 
 		$h = '';
 
-		if($question['scope'] === ReviewLib::SCOPE_SOFTWARE) {
+		// Le titre de A-ANALYSE-1 dit déjà que l'écran de clôture analyse le dossier
+		if($question['scope'] === ReviewLib::SCOPE_SOFTWARE and $questionKey !== 'A-ANALYSE-1') {
 			$h .= '<p>'.match($questionKey) {
-				'A-ANALYSE-1' => s("L'écran de clôture analyse l'exercice chaque fois qu'il s'ouvre."),
-				'J-EI-2' => s("La clôture vire le compte de l'exploitant au capital, et l'ouverture y porte le résultat."),
-				'J-EI-3' => s("La liasse calcule la réintégration des frais financiers à la ligne FP de la 2139."),
+				'J-EI-2' => s("Le compte de l'exploitant est viré au capital à la clôture, et le résultat y est reporté à l'ouverture."),
+				'J-EI-3' => s("La réintégration des frais financiers est calculée à la ligne FP de la 2139."),
 			}.'</p>';
 		}
 
@@ -485,11 +485,11 @@ class ReviewUi {
 				'assetSupplier' => s("Aucun achat d'immobilisation chez un fournisseur courant en {value}", $year),
 				'overdueThirdParty' => self::getOverdueTitle($question, $state, $year),
 				'placement' => s("Aucun placement en {value}", $year),
-				'periodicCharge' => s("Aucune charge régulière des comptes {accounts} n'a de mois sans écriture en {year}", ['accounts' => self::getAccountsList($question['accounts']), 'year' => $year]),
+				'periodicCharge' => s("Aucun mois manquant dans les charges régulières des comptes {accounts} en {year}", ['accounts' => self::getAccountsList($question['accounts']), 'year' => $year]),
 				'vatFuel' => s("Aucun carburant n'a sa TVA déduite en entier en {value}", $year),
 				'fees' => s("Aucun bénéficiaire d'honoraires, de commissions ou de frais d'actes au-delà de {threshold} en {year}", ['threshold' => \util\TextUi::money(\fees\FeesSetting::THRESHOLD, precision: 0), 'year' => $year]),
 				'previousVariation' => s("Aucune charge des comptes {accounts} n'a beaucoup changé depuis {year}", ['accounts' => self::getAccountsList($question['accounts']), 'year' => FinancialYearUi::getYear($state['eFinancialYearPrevious'])]),
-				'disposalProduct' => s("Aucun produit de cession aux comptes {accounts} ni fiche vendue en {year}", ['accounts' => self::getAccountsList([\account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS, \account\AccountSetting::PRODUCT_FINANCIAL_ASSET_VALUE_CLASS]), 'year' => $year]),
+				'disposalProduct' => s("Aucun produit de cession aux comptes {accounts} ni immobilisation vendue en {year}", ['accounts' => self::getAccountsList([\account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS, \account\AccountSetting::PRODUCT_FINANCIAL_ASSET_VALUE_CLASS]), 'year' => $year]),
 				'deposit' => s("Aucun dépôt de garantie en {value}", $year),
 				'grantBrut' => s("Aucune subvention d'investissement en {value}", $year),
 				'otherResult' => s("Aucune autre charge ni autre produit à relire en {value}", $year),
@@ -501,7 +501,7 @@ class ReviewUi {
 		}
 
 		if($state['checks'] === []) {
-			return self::getRowEmpty(s("L'écran de clôture ne présente pas ce point en {value}.", $year));
+			return self::getRowEmpty(s("Aucun point de clôture pour cette question en {value}.", $year));
 		}
 
 		$h = '';

@@ -63,9 +63,9 @@ class DecorUi {
 	private function getLeadAgents(): string {
 
 		return s("Un test cite une structure par sa constante, {constant}, jamais par son identifiant. Le décor se lit, et ne s'écrit que dans la transaction du test, où il pose ce qu'il lit. Ce qui manque se déclare dans {decor} avec son fichier de migration, selon {readme}.", [
-			'constant' => '<code>FixtureLib::F1</code>',
-			'decor' => '<code>DECOR</code>',
-			'readme' => '<code>base/structure/CLAUDE.md</code>',
+			'constant' => DesignUi::getCode('FixtureLib::F1'),
+			'decor' => DesignUi::getCode('DECOR'),
+			'readme' => DesignUi::getCode('base/structure/CLAUDE.md'),
 		]);
 
 	}
@@ -180,7 +180,7 @@ class DecorUi {
 
 	/**
 	 * Les comptes, chacun avec ses rôles dans le décor. Les pistes sont celles des tableaux de l'onglet
-	 * Dev (`design-dev-2`), qui se replient en une colonne sous 768 px.
+	 * Dev (`design-dev-2`), que `util-table-stack` empile sous 768 px.
 	 */
 	private function getUsers(array $users): string {
 
@@ -190,7 +190,7 @@ class DecorUi {
 
 			$h .= '<h2>'.s("Comptes").'</h2>';
 
-			$h .= '<div class="util-table util-table-even design-dev-2">';
+			$h .= '<div class="util-table util-table-stack util-list-cards design-dev-2">';
 
 				$h .= '<div class="util-table-head">';
 					$h .= '<div>'.s("Courriel").'</div>';

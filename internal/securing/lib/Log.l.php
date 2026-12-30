@@ -81,12 +81,13 @@ class LogLib extends LogCrud {
 
 	}
 
-	/** Le justificatif porte-t-il déjà une trace de cet événement ? */
-	public static function existsByProof(\proof\Proof $eProof, string $event): bool {
+	/** Le justificatif porte-t-il déjà une trace de cet événement, laissée par `$eUser` s'il est donné ? */
+	public static function existsByProof(\proof\Proof $eProof, string $event, \user\User $eUser = new \user\User()): bool {
 
 		return Log::model()
 			->whereProof($eProof)
 			->whereEvent($event)
+			->whereDoneBy($eUser, if: $eUser->notEmpty())
 			->exists();
 
 	}
@@ -393,6 +394,30 @@ class LogLib extends LogCrud {
 				'validatedTo' => $args['validatedTo'],
 			],
 
+			// Les écritures dont `RepriseVatRuleLib` a posé la règle de TVA : chaque ligne de TVA qui a changé de contrepartie,
+			// et le taux et le compte de TVA d'avant de chaque ligne qui en a changé
+			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_VAT_RULE => [
+				'financialYear' => self::refFinancialYear($args['financialYear']),
+				'nPiece' => $args['nPiece'],
+				'nOperation' => $args['nOperation'],
+				'links' => $args['links'],
+				'rates' => $args['rates'],
+			],
+
+			// Le tiers que chaque écriture portait avant `RepriseLib::stripSettlementThirdParties()`
+			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY => [
+				'financialYear' => self::refFinancialYear($args['financialYear']),
+				'operations' => $args['operations'],
+			],
+
+			// Les tiers que `RepriseLib::tiers()` a posés : le libellé du fichier, qui est le nom du tiers ou que le
+			// classement lui rattache, et les écritures
+			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY_RESTORE => [
+				'financialYear' => self::refFinancialYear($args['financialYear']),
+				'isVerbatim' => $args['isVerbatim'],
+				'names' => array_map(fn(array $name) => ['label' => $name['label'], 'thirdParty' => self::refThirdParty($name['thirdParty']), 'operations' => $name['operations']], $args['names']),
+			],
+
 			LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_WARNING => [
 				'import' => self::refImport($args['import']),
 				'type' => $args['type'],
@@ -694,6 +719,12 @@ class LogLib extends LogCrud {
 
 			LogSetting::EVENT_OPERATION_DELETE => [
 				'operation' => self::refOperation($args),
+			],
+
+			LogSetting::EVENT_OPERATION_MERGE => [
+				'hash' => $args['hash'],
+				'operations' => $args['operations'],
+				'date' => $args['date'],
 			],
 
 			LogSetting::EVENT_OPERATION_LETTER,

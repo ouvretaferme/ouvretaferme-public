@@ -27,6 +27,11 @@ class PhytoLib extends PhytoCrud {
 
 	public static function getByAmm(string $amm): Phyto {
 
+		// La colonne `amm` est en ascii : MySQL refuse d'y comparer une saisie accentuée.
+		if(Phyto::model()->check('amm', $amm) === FALSE) {
+			return new Phyto();
+		}
+
 		return Phyto::model()
 			->select(Phyto::getSelection())
 			->whereAmm($amm)

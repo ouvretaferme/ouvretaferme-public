@@ -132,6 +132,18 @@ class CheckboxesEmptyTest extends \Test {
 		// reçoit d'office la réponse vide (`ResponseLib::buildAnswers()`).
 		'main/learning/ui/Quiz.u.php' => ['answer[<question>][]', FALSE],
 
+		// Les personnes à inviter dans un essai : une liste d'invitation, pas une propriété, rien n'est
+		// gardé par case. « Rien de coché » est refusé (`Participant::user.empty`).
+		'production/trial/ui/Participant.u.php' => ['users[]', FALSE],
+
+		// Les participants d'une relance d'essai : une liste d'envoi, pas une propriété, rien n'est
+		// gardé par case. « Rien de coché » est refusé (`Trial::reminderParticipants.check`).
+		'production/trial/ui/Trial.u.php' => ['reminderParticipants[]', FALSE],
+
+		// Les choix d'une case de saisie : un groupe décoché arrive absent, et la case perd ses choix
+		// enregistrés par `ValueChoiceLib::saveForValue()`, qui retire tout choix non posté.
+		'production/trial/ui/Value.u.php' => ['choices[<index>][]', FALSE],
+
 		// Les engagements d'une inscription à une date : rien n'est enregistré par case, la liste
 		// postée ne pose que l'heure de l'engagement, et « rien de coché » est refusé
 		// (`DateEnrollment::committedAt.commitment`). Il n'y a donc rien à vider.
@@ -163,7 +175,8 @@ class CheckboxesEmptyTest extends \Test {
 		'commercialisation/amap/ui/Contract.u.php' => ['paymentMethods[]', FALSE],
 
 		// `membershipMethods`, même colonne `json` non nulle et même mécanisme : tout décocher rend `[]`,
-		// et le champ caché poserait `['']`, que l'étape `available` refuserait.
+		// et le champ caché poserait `['']`, que l'étape `available` refuserait. `days[]`, un `?set` : tout décocher ne
+		// poste rien, et se refuse (`Configuration::days.required`), il n'y a donc rien à vider.
 		'commercialisation/amap/ui/Configuration.u.php' => ['membershipMethods[]', FALSE],
 
 		// `training[]` et `funding[]`, deux `set` nullables : une propriété absente de l'entrée traverse
@@ -182,6 +195,10 @@ class CheckboxesEmptyTest extends \Test {
 		// chaque inscription écrit ses réponses neuves, et une réponse facultative laissée vide ne
 		// s'écrit pas (`EnrollmentAnswerLib::buildByQuestions()`).
 		'main/learning/ui/EnrollmentAnswer.u.php' => [NULL, FALSE],
+
+		// Les questions à choix multiples du diagnostic, une par étape : une étape sans case cochée
+		// n'est pas répondue (`DiagnosticLib::isAnswered()`) et ne laisse pas passer à la suivante.
+		'main/learning/ui/Diagnostic.u.php' => ['answers[<question>][]', FALSE],
 
 		// Trois groupes dans ce fichier, aucun ne porte postEmpty.
 		// - `productions[]`, colonne `json` non nulle : pour la même raison que `paymentMethods`, tout
@@ -233,6 +250,7 @@ class CheckboxesEmptyTest extends \Test {
 	 */
 	const GROUPES = [
 		'base/structure/ui/ProducerSurvey.u.php' => [2, 0],
+		'commercialisation/amap/ui/Configuration.u.php' => [2, 0],
 		'commercialisation/amap/ui/Contract.u.php' => [2, 0],
 		'commercialisation/pass/ui/Offer.u.php' => [2, 1],
 		'commercialisation/quotation/ui/Collect.u.php' => [3, 0],

@@ -110,7 +110,9 @@ div.slice-items:not(:has(> .slice-item:nth-child(2))) .slice-item-remove {
 	display: none;
 }
 
-
-
-
-
+/* En %, la part d'une variété seule se lit sur sa ligne : ni total ni répartition égale.
+   En mL, m², plants ou plateaux, les deux restent : le total porte la limite que la ligne ne dit pas. */
+div.slice-wrapper:not(:has(> .slice-items > .slice-item:nth-child(2))):has(.slice-item-limit[data-unit="percent"]:not(.hide)) .slice-item-total,
+div.slice-wrapper:not(:has(> .slice-items > .slice-item:nth-child(2))):has(.slice-item-limit[data-unit="percent"]:not(.hide)) .slice-item-fair {
+	display: none;
+}

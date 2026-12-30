@@ -69,6 +69,40 @@ class QueryRecordTest extends TransactionTest {
 
 	}
 
+	/** `LIME_REQUEST` est une constante du processus : l'octet hors UTF-8 entre par l'hôte, écrit devant elle. */
+	public function testAnInvalidByteDoesNotLoseTheQuery(): void {
+
+		$hostBefore = $_SERVER['HTTP_HOST'] ?? NULL;
+		$eQueryBefore = $this->getLastQuery();
+
+		$_SERVER['HTTP_HOST'] = "zz\xFFé.example/?token\xFF=zzSecret&";
+
+		\Database::setServerTiming(TRUE);
+
+		try {
+			\Database::journal();
+		} finally {
+
+			\Database::setServerTiming(FALSE);
+
+			if($hostBefore === NULL) {
+				unset($_SERVER['HTTP_HOST']);
+			} else {
+				$_SERVER['HTTP_HOST'] = $hostBefore;
+			}
+
+		}
+
+		$eQuery = $this->getLastQuery();
+
+		if($this->assertDecorPresent($this->isNew($eQuery, $eQueryBefore), 'une ligne écrite') === FALSE) {
+			return;
+		}
+
+		$this->assertTrue(str_starts_with($eQuery['request'], 'zz?é.example/?token?=(hidden)&'), 'l\'adresse se lit, secret masqué, '.$eQuery['request']);
+
+	}
+
 	public function testNothingWhenOff(): void {
 
 		$pdo = Query::model()->pdo();

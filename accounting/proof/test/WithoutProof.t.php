@@ -1,6 +1,8 @@
 <?php
 namespace proof;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Les deux traitements d'une dépense sans justificatif (lot 6, L6b du chantier pieces-justificatives,
  * R-63, R-64, R-88, R-93) :
@@ -8,15 +10,18 @@ namespace proof;
  *   entreprise individuelle, un compte d'associé en société, les deux quand elle ne tranche pas ;
  * - le cumul passe en orange à la moitié du seuil, en rouge aux trois quarts, et un seuil à zéro est
  *   toujours rouge ;
- * - la ligne de caisse refuse un traitement inconnu, un compte qui ne va pas avec le traitement, et
- *   une TVA déduite sur une charge sans justificatif ;
+ * - la ligne de caisse refuse un traitement inconnu et un compte qui ne va pas avec le traitement, et
+ *   laisse la structure déduire la TVA d'une charge (`WithoutProofVat`) ;
  * - une ligne marquée sur un compte 4 autre que le 455 se modifie sans traitement et garde son motif,
  *   et le choix se rouvre dès que le compte posté est une charge (R-100b) ;
- * - la marque d'un groupe d'écritures ne pose la trace que sur la charge sans TVA, et le cumul la lit.
+ * - le traitement choisi et pas encore enregistré reste au panneau qu'une autre date redessine ;
+ * - la marque d'un groupe d'écritures ne pose la trace que sur la charge, et le cumul la lit.
  *
  * Lancement : dev/test package=proof file=WithoutProof
  */
 class WithoutProofTest extends ProofFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	const ACCOUNT_SUPPLIER = '401';
 
@@ -103,15 +108,15 @@ class WithoutProofTest extends ProofFixtureTest {
 		$this->assertTrue($this->buildWithoutProof($eCash, 'autre', '607', 0.0)->has('Cash::isWithoutProof.cast'), 'un traitement inconnu est refusé');
 		$this->assertTrue($this->buildWithoutProof($eCash, WithoutProofLib::CHARGE, '108', 0.0)->has('Cash::isWithoutProof.account'), 'une charge au 108 est refusée');
 		$this->assertTrue($this->buildWithoutProof($eCash, WithoutProofLib::NOT_CHARGE, '607', 0.0)->has('Cash::isWithoutProof.account'), 'une dépense hors charges en classe 6 est refusée');
-		$this->assertTrue($this->buildWithoutProof($eCash, WithoutProofLib::CHARGE, '607', 20.0)->has('Cash::vatRate.withoutProof'), 'une charge sans justificatif avec TVA déduite est refusée');
 
-		$fw = $this->buildWithoutProof($eCash, WithoutProofLib::CHARGE, '607', 0.0);
-		$this->assertTrue($fw->has('Cash::isWithoutProof.account') === FALSE and $fw->has('Cash::vatRate.withoutProof') === FALSE, 'une charge à 0 % passe : '.json_encode($fw->get()));
+		foreach([0.0, 20.0] as $vatRate) {
+			$this->assertEquals([], $this->buildWithoutProof($eCash, WithoutProofLib::CHARGE, '607', $vatRate)->get(), 'une charge passe à '.$vatRate.' %');
+		}
 
 		$fw = $this->buildWithoutProof($eCash, WithoutProofLib::NOT_CHARGE, '108', NULL);
 		$this->assertTrue($fw->has('Cash::isWithoutProof.account') === FALSE, 'le 108 passe hors des charges : '.json_encode($fw->get()));
 
-		foreach(['Cash::isWithoutProof.cast', 'Cash::isWithoutProof.account', 'Cash::vatRate.withoutProof'] as $fail) {
+		foreach(['Cash::isWithoutProof.cast', 'Cash::isWithoutProof.account'] as $fail) {
 			$this->assertTrue(\cash\AlertUi::getError($fail) !== NULL, $fail.' a son message');
 		}
 
@@ -183,16 +188,11 @@ class WithoutProofTest extends ProofFixtureTest {
 		$fw = $this->buildUpdate(\cash\CashLib::getById($eCash['id']), $input);
 		$this->assertTrue($fw->has('Cash::isWithoutProof.cast'), 'du '.self::ACCOUNT_SUPPLIER.' au '.self::ACCOUNT_PURCHASE.', le traitement devient obligatoire : '.json_encode($fw->get()));
 
-		$fw = $this->buildUpdate(\cash\CashLib::getById($eCash['id']), $input + ['isWithoutProof' => WithoutProofLib::CHARGE]);
-		$this->assertTrue($fw->has('Cash::vatRate.withoutProof'), 'passée en charge, elle ne déduit pas la TVA');
-
-		$input = ['isWithoutProof' => WithoutProofLib::CHARGE, 'amountExcludingVat' => '15', 'vatRate' => '0', 'vat' => '0'] + $input;
-
 		$eCash = \cash\CashLib::getById($eCash['id']);
 		$properties = \cash\CashLib::getPropertiesUpdate()($eCash);
 
-		$fw = $this->buildUpdate($eCash, $input);
-		$this->assertTrue($fw->ok(), 'en charge sans TVA, elle s\'enregistre : '.json_encode($fw->get()));
+		$fw = $this->buildUpdate($eCash, $input + ['isWithoutProof' => WithoutProofLib::CHARGE]);
+		$this->assertTrue($fw->ok(), 'en charge, elle s\'enregistre : '.json_encode($fw->get()));
 
 		\cash\CashLib::update($eCash, $properties);
 
@@ -229,7 +229,6 @@ class WithoutProofTest extends ProofFixtureTest {
 		}
 
 		$this->assertEquals(round($cumulInitial + 32.0, 2), WithoutProofLib::getCumul($eFinancialYear), 'la charge marquée entre dans le cumul');
-		$this->assertEquals($cumulInitial, WithoutProofLib::getCumul($eFinancialYear, $hash), 'le groupe en cours de modification s\'en retire');
 
 	}
 
@@ -311,6 +310,35 @@ class WithoutProofTest extends ProofFixtureTest {
 		\cash\CashLib::fillWithoutProof($eCashMissing, NULL);
 
 		$this->assertTrue(str_contains(new \cash\CashUi()->getFields(new \util\FormUi(), $eCashMissing), 'withoutProofTreatment'), 'une ligne enregistrée la porte');
+
+	}
+
+	public function testTheChosenTreatmentStaysWhenTheDateChanges(): void {
+
+		$this->connectAs(\structure\Role::FULL);
+
+		// La ligne du décor date de l'ouverture du cahier, une année sans exercice, où aucun traitement ne s'offre
+		$date = '2026-03-15';
+
+		if($this->assertDecorPresent(\financialYear\FinancialYearLib::getByDate($date)->notEmpty(), 'un exercice en 2026') === FALSE) {
+			return;
+		}
+
+		$eCash = $this->createMissingCash(12.0);
+
+		$getTreatment = function(array $input) use($eCash, $date): ?string {
+
+			$thrown = $this->replayPage('cash/cash', 'update', 'POST', \user\ConnectionLib::getOnline(), $input + ['structure' => (string)$this->eStructure['id'], 'id' => (string)$eCash['id'], 'date' => $date]);
+
+			$this->assertTrue($thrown instanceof \ViewAction, 'le panneau est redessiné : '.$thrown->getMessage());
+
+			return $this->getElementReplayed()['missingTreatment'];
+
+		};
+
+		$this->assertEquals(NULL, $getTreatment([]), 'sans choix, aucun traitement n\'est coché');
+		$this->assertEquals(WithoutProofLib::NOT_CHARGE, $getTreatment(['missingTreatment' => WithoutProofLib::NOT_CHARGE]), 'hors des charges, choisi avant la date');
+		$this->assertEquals(WithoutProofLib::CHARGE, $getTreatment(['missingTreatment' => WithoutProofLib::CHARGE]), 'en charge, choisi avant la date');
 
 	}
 

@@ -283,6 +283,7 @@ class TaskLateLib {
 		}
 
 		TaskSearchLib::fill($eStructure, NULL, $cTask);
+		\series\TaskLib::fillToolsRemoved($eStructure, $cTask);
 
 		return $cTask->empty() ? new \series\Task() : $cTask->first();
 

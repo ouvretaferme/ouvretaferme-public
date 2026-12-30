@@ -3,8 +3,9 @@ namespace pass;
 
 /**
  * « Résilier » un abonnement réglé par la cagnotte (`PassLib::cancel()`) : les livraisons à venir sont annulées, les
- * parts déjà débitées restent acquises, et rien n'est rendu, ni avoir, ni facture, ni trop-perçu. « Annuler une
- * livraison » à venir : `WalletDeliveryCancel`.
+ * parts déjà débitées restent acquises, et rien n'est rendu, ni avoir, ni facture, ni trop-perçu. Marqué « Ne sera pas
+ * payé », l'abonnement n'est plus débité, et le panneau ne dit rien de la cagnotte. « Annuler une livraison » à venir :
+ * `WalletDeliveryCancel`. La route et l'API qui refusent cette marque : `WalletOwed`.
  *
  * Lancement : dev/test package=pass file=WalletCancel
  */
@@ -30,9 +31,9 @@ class WalletCancelTest extends WalletFixtureTest {
 		$effects = $ePassPanel['cCancelEnd']->first()['effects'];
 
 		$this->assertEquals(
-			['credit' => 0.0, 'overpaid' => 0.0, 'paymentsRemoved' => 0.0, 'refunded' => 0.0, 'walletDue' => 0.0],
-			['credit' => $effects['credit'], 'overpaid' => $effects['overpaid'], 'paymentsRemoved' => $effects['paymentsRemoved'], 'refunded' => (float)$ePassPanel['refunded'], 'walletDue' => $effects['walletDue']],
-			'ni avoir, ni trop-perçu, ni échéance, ni acompte à rendre, ni part due'
+			['final' => 0.0, 'credit' => 0.0, 'overpaid' => 0.0, 'paymentsRemoved' => 0.0, 'refunded' => 0.0, 'walletDue' => 0.0],
+			['final' => $effects['final'], 'credit' => $effects['credit'], 'overpaid' => $effects['overpaid'], 'paymentsRemoved' => $effects['paymentsRemoved'], 'refunded' => (float)$ePassPanel['refunded'], 'walletDue' => $effects['walletDue']],
+			'ni facture, ni avoir, ni trop-perçu, ni échéance, ni acompte à rendre, ni part due'
 		);
 
 		$this->assertTrue($this->runOpen(fn() => PassLib::cancel($this->getReason($ePass))), 'résilié');
@@ -84,6 +85,50 @@ class WalletCancelTest extends WalletFixtureTest {
 		$this->assertEquals(\selling\Sale::CANCELED, $this->getSale($ePass)['preparationStatus'], 'la vente de l\'abonnement est annulée');
 		$this->assertEquals(0, \selling\Sale::model()->whereDuplicateOf($ePass['sale'])->count(), 'aucun avoir');
 		$this->assertEquals(25.0, $this->balance(), 'le solde ne change pas');
+
+	}
+
+	/**
+	 * Une livraison faite que la cagnotte n'a pas réglée, puis « Ne sera pas payé » : le panneau annonçait qu'elle serait
+	 * débitée au prochain crédit, il ne dit plus rien de la cagnotte, et le crédit ne débite rien.
+	 */
+	public function testNeverPaidSaysNothingOfTheWallet(): void {
+
+		$this->setClock(self::TODAY);
+
+		$ePass = $this->subscribeWallet($this->createWalletOffer());
+		$this->assertTrue($this->done($ePass, 1), 'décor : livraison faite');
+
+		// La cagnotte et le montant qu'elle réglerait, sans la phrase entière : seule la marque doit les retirer
+		$readWallet = function() use($ePass): array {
+			$announced = $this->getAnnounced($ePass);
+			return [str_contains($announced, 'cagnotte'), str_contains($announced, '<b>'.\util\TextUi::money(5.0).'</b>')];
+		};
+
+		$this->assertEquals([TRUE, TRUE], $readWallet(), 'témoin : avant la marque, le prochain crédit règle les 5 € de la livraison faite');
+
+		// Par le Lib : la route et l'API refusent la marque à un tel abonnement
+		$this->runOpen(fn() => \payment\PaymentTransactionLib::updateNeverPaid($this->getSale($ePass)));
+
+		$this->assertEquals([FALSE, FALSE], $readWallet(), 'marqué, le panneau ne dit rien de la cagnotte');
+
+		$this->assertTrue($this->runOpen(fn() => PassLib::cancel($this->getReason($ePass))), 'résilié');
+
+		$this->credit(20.0);
+		$this->assertEquals([0.0, 20.0], [$this->paid($ePass), $this->balance()], 'le crédit ne débite rien');
+
+	}
+
+	// Ce que le panneau annonce pour la « Dernière livraison prise » choisie d'avance
+	private function getAnnounced(Pass $ePass): string {
+
+		$html = $this->renderPanel('pass/pass', 'cancel', ['id' => (string)$ePass['id']]);
+		$cancelEnd = $this->getReason($ePass)['cancelEnd'];
+		$announced = array_find(explode('<div data-end="', $html), fn(string $block) => str_starts_with($block, $cancelEnd.'"'));
+
+		$this->assertTrue($announced !== NULL, 'le panneau propose cette dernière livraison prise');
+
+		return $announced ?? '';
 
 	}
 

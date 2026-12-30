@@ -181,7 +181,7 @@ class PdfUi {
 							$h .= implode('', $signs);
 							$h .= '<div>';
 								if($certified and $eStructure->conf()['organicCertifier']) {
-									$h .= '<div>'.$eStructure->conf()['organicCertifier'].'</div>';
+									$h .= '<div>'.encode($eStructure->conf()['organicCertifier']).'</div>';
 								}
 								$h .= '<div>'.s("Agriculture France").'</div>';
 							$h .= '</div>';
@@ -391,9 +391,9 @@ class PdfUi {
 								// Le règlement négatif d'un avoir d'acompte ne dit pas si de l'argent a été rendu, d'où « Réglé »
 								// et non « Remboursé »
 								if($ePayment['amountIncludingVat'] < 0.0) {
-									$h .= s("Réglé {method} de {amount} le {date}", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
+									$h .= s("Réglé {amount} le {date} ({method})", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
 								} else {
-									$h .= s("Reçu {method} de {amount} le {date}", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
+									$h .= s("Reçu {amount} le {date} ({method})", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
 								}
 							$h .= '</div>';
 						}
@@ -465,7 +465,7 @@ class PdfUi {
 
 			$h .= $this->getDocumentTop(Pdf::INVOICE, $eInvoice, $eStructure, $eInvoice['number'], $dateDocument, $eInvoice['header']);
 
-			$h .= $this->getCallback($eInvoice, $eSale['ccPdf']->notEmpty() ? $this->getReferences($eSale) : '');
+			$h .= $this->getCallback($eInvoice, ($eSale['ccPdf']->notEmpty() or $this->isDeliveryDated($eSale)) ? $this->getReferences($eSale) : '');
 
 			$h .= '<div class="pdf-document-body">';
 
@@ -562,7 +562,7 @@ class PdfUi {
 
 								$h .= '<tr class="pdf-document-item pdf-document-item-subtotal">';
 									$h .= '<td class="pdf-document-product" colspan="4">';
-										$h .= s("Total de la livraison avant remise");
+										$h .= $eSale['nature'] === Sale::SERVICE ? s("Total de la prestation avant remise") : s("Total de la livraison avant remise");
 									$h .= '</td>';
 									$h .= '<td class="pdf-document-price">';
 										$h .= \util\TextUi::money($eSale['priceInitial']);
@@ -622,7 +622,7 @@ class PdfUi {
 
 							$h .= '<tr class="pdf-document-item pdf-document-item-subtotal">';
 								$h .= '<td class="pdf-document-product" colspan="4">';
-									$h .= s("Total de la livraison");
+									$h .= $eSale['nature'] === Sale::SERVICE ? s("Total de la prestation") : s("Total de la livraison");
 								$h .= '</td>';
 								$h .= '<td class="pdf-document-price">';
 									$h .= \util\TextUi::money($eSale['price']);
@@ -687,10 +687,12 @@ class PdfUi {
 	}
 
 	protected function getDeliveryDate(Sale $eSale): string {
+		$date = \util\DateUi::numeric($eSale['deliveryNoteDate'] ?? $eSale['deliveredAt']);
+
 		if($eSale['nature'] === Sale::SERVICE) {
-			return '';
+			return s("Prestation du {value}", $date);
 		} else {
-			return s("Livraison du {value}", \util\DateUi::numeric($eSale['deliveryNoteDate'] ?? $eSale['deliveredAt']));
+			return s("Livraison du {value}", $date);
 		}
 	}
 
@@ -733,15 +735,25 @@ class PdfUi {
 		return s("Avoir de la facture d'acompte {number} du {date}", ['number' => encode($eInvoice['creditNoteOf']['number']), 'date' => \util\DateUi::numeric($eInvoice['creditNoteOf']['date'])]);
 	}
 
+	/**
+	 * La date de la livraison ou de la prestation est due sur une facture émise un autre jour (CGI, annexe II,
+	 * art. 242 nonies A, I, 10°). La souscription d'un abonnement est Livré du jour où elle est créée, sans aucun panier
+	 * remis ce jour-là.
+	 */
+	protected function isDeliveryDated(Sale $eSale): bool {
+
+		return (
+			$eSale['preparationStatus'] === Sale::DELIVERED and
+			$eSale->isPassSubscription() === FALSE
+		);
+
+	}
+
 	protected function getReferences(Sale $eSale): string {
 
 		$references = [];
 
-		// La souscription d'un abonnement est Livré du jour où elle est créée, sans aucun panier remis ce jour-là
-		if(
-			$eSale['preparationStatus'] === Sale::DELIVERED and
-			$eSale->isPassSubscription() === FALSE
-		) {
+		if($this->isDeliveryDated($eSale)) {
 			$references[] = $this->getDeliveryDate($eSale);
 		}
 
@@ -811,7 +823,7 @@ class PdfUi {
 
 			if($eSale['hasVat']) {
 				$h .= '<td class="pdf-document-vat">';
-					$h .= s('{value} %', $eItem['vatRate']);
+					$h .= \util\TextUi::pc($eItem['vatRate'], 2);
 				$h .= '</td>';
 			}
 		$h .= '</tr>';
@@ -909,7 +921,7 @@ class PdfUi {
 
 			foreach($cPayment as $ePayment) {
 				$h .= '<div class="pdf-document-deposit">';
-					$h .= s("Reçu {method} de {amount} le {date}", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
+					$h .= s("Reçu {amount} le {date} ({method})", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
 				$h .= '</div>';
 			}
 
@@ -1021,7 +1033,13 @@ class PdfUi {
 		if($e['conversion']) {
 
 			$h .= '<div class="pdf-document-quality">';
-				$h .= '<div>'.s("Produits en conversion vers l’agriculture biologique certifiés par {value}", '<span style="white-space: nowrap">'.$eStructure->conf()['organicCertifier'].'</span>').'</div>';
+				$h .= '<div>';
+					if($eStructure->conf()['organicCertifier'] !== NULL) {
+						$h .= s("Produits en conversion vers l’agriculture biologique certifiés par {value}", '<span style="white-space: nowrap">'.encode($eStructure->conf()['organicCertifier']).'</span>');
+					} else {
+						$h .= s("Produits en conversion vers l’agriculture biologique");
+					}
+				$h .= '</div>';
 			$h .= '</div>';
 
 		}
@@ -1029,7 +1047,13 @@ class PdfUi {
 		if($e['organic']) {
 
 			$h .= '<div class="pdf-document-quality">';
-				$h .= '<div>'.s("Produits issus de l’agriculture biologique certifiés par {value}", '<span style="white-space: nowrap">'.$eStructure->conf()['organicCertifier'].'</span>').'</div>';
+				$h .= '<div>';
+					if($eStructure->conf()['organicCertifier'] !== NULL) {
+						$h .= s("Produits issus de l’agriculture biologique certifiés par {value}", '<span style="white-space: nowrap">'.encode($eStructure->conf()['organicCertifier']).'</span>');
+					} else {
+						$h .= s("Produits issus de l’agriculture biologique");
+					}
+				$h .= '</div>';
 				$h .= \Asset::image('structure', 'organic.png', ['style' => 'width: 1.5cm; margin-top: 0.1cm']);
 			$h .= '</div>';
 
@@ -1220,7 +1244,7 @@ class PdfUi {
 					} else {
 
 						$address = match($type) {
-							Pdf::DELIVERY_NOTE => $eCustomer->getDeliveryAddress(),
+							Pdf::DELIVERY_NOTE => $e->getDeliveryAddress() ?? $eCustomer->getDeliveryAddress(),
 							Pdf::ORDER_FORM, Pdf::INVOICE => $eCustomer->getBestInvoiceAddress()
 						};
 
@@ -1306,8 +1330,13 @@ class PdfUi {
 				$mentions .= s("Exonération de TVA, art. 262 I du CGI.").'<br/>';
 			}
 
+			// CGI, art. 259, 1° ; repris au 1er janvier 2027 par CIBS, art. L211-92
 			if($e['mentionArticle259']) {
 				$mentions .= s("TVA non applicable, art. 259-1 du CGI.").'<br/>';
+			}
+
+			if($e['mentionArticle262Ter']) {
+				$mentions .= s("Exonération de TVA, art. 262 ter, I du CGI.").'<br/>';
 			}
 
 			if($e['mentionAutoliquidation']) {
@@ -1474,7 +1503,7 @@ class PdfUi {
 			$h .= '</td>';
 			if($e['hasVat'] and $type !== Pdf::DELIVERY_NOTE) {
 				$h .= '<td class="pdf-document-vat">';
-					$h .= s('{value} %', $eItem['vatRate']);
+					$h .= \util\TextUi::pc($eItem['vatRate'], 2);
 				$h .= '</td>';
 			}
 		$h .= '</tr>';
@@ -1589,12 +1618,12 @@ class PdfUi {
 
 	public function getInvoiceMail(\structure\Structure $eStructure, Invoice $eInvoice, \Collection $cSale, string $type, ?string $template): array {
 
-		$template ??= \mail\CustomizeUi::getDefaultTemplate($type);
+		$template ??= \mail\CustomizeUi::getDefaultTemplate($type, eInvoice: $eInvoice);
 		$variables = \mail\CustomizeUi::getSaleVariables($type, $eStructure, $eInvoice, $cSale);
 
 		$eCustomer = $eInvoice['customer'];
 
-		$title = s("Facture {value}", $eInvoice['number'].' - '.($eCustomer->getLegalName()));
+		$title = self::getName(Pdf::INVOICE, $eInvoice).' '.$eInvoice['number'].' - '.$eCustomer->getLegalName();
 		$blocks = \mail\CustomizeUi::getSaleBlocks($type, $eStructure, $eInvoice, $cSale);
 
 		return \main\MailStructureUi::formatTemplate($eStructure, $title, $template, $variables, $blocks);
@@ -1603,7 +1632,7 @@ class PdfUi {
 
 	public function getReminderMail(\structure\Structure $eStructure, Invoice $eInvoice, \Collection $cSale, string $type, ?string $template): array {
 
-		$template ??= \mail\CustomizeUi::getDefaultTemplate($type);
+		$template ??= \mail\CustomizeUi::getDefaultTemplate($type, eInvoice: $eInvoice);
 		$variables = \mail\CustomizeUi::getSaleVariables($type, $eStructure, $eInvoice, $cSale);
 
 		$eCustomer = $eInvoice['customer'];
@@ -2001,8 +2030,7 @@ class PdfUi {
 						$quantity = $eItemIngredient['number'] * ($eItemIngredient['packaging'] ?? 1);
 
 						$h .= '<li>';
-								$h .= \product\ProductUi::getVignette($eItemIngredient['product'], '1.5rem').' '.encode($eItemIngredient['name']);
-								$h .= '  <small><b>'.\product\UnitUi::getValue($quantity, $eItemIngredient['unit'], TRUE).'</b></small>';
+							$h .= \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eItemIngredient['product'], '1.5rem'), '<span>'.encode($eItemIngredient['name']).' <small><b>'.\product\UnitUi::getValue($quantity, $eItemIngredient['unit'], TRUE).'</b></small></span>');
 						$h .= '</li>';
 
 					}
@@ -2265,8 +2293,9 @@ class PdfUi {
 							$entry .= '<div class="pdf-sales-label-detail-title">'.s("Paiement").'</div>';
 							$entry .= '<div class="pdf-sales-label-detail-value">';
 								$entry .= \payment\PaymentTransactionUi::getPaymentMethodName($eSale);
-								if($eSale->isPaymentOnline()) {
-									$entry .= '  '.\selling\SaleUi::getPaymentStatusForCustomer($eSale, withColors: TRUE);
+								$paymentStatus = $eSale->isPaymentOnline() ? SaleUi::getPaymentStatusForCustomer($eSale, withColors: TRUE) : '';
+								if($paymentStatus !== '') {
+									$entry .= '  '.$paymentStatus;
 								}
 							$entry .= '</div>';
 						$entry .= '</div>';
@@ -2519,7 +2548,8 @@ class PdfUi {
 
 	/**
 	 * Les mentions légales du vendeur, leurs valeurs indexées par mention, que chaque appelant libelle :
-	 * le bandeau des documents sous un libellé court, le récapitulatif du marché dans une phrase.
+	 * le bandeau des documents sous un libellé court, le récapitulatif du marché dans une phrase. Le numéro de TVA est celui
+	 * de `PdfLib::fillVatNumber()`.
 	 */
 	protected function getVendorRegistrations(\structure\Structure $eStructure, Invoice|Sale $e): array {
 
@@ -2529,9 +2559,8 @@ class PdfUi {
 			$registrations['siret'] = $eStructure['siret'];
 		}
 
-		// Le numéro du vendeur assujetti s'imprime aussi sur un document sans TVA : une facture en autoliquidation le doit (CGI, ann. II, art. 242 nonies A, I-4°).
-		if($eStructure->conf()['hasVat'] and $eStructure->conf()['vatNumber']) {
-			$registrations['vatNumber'] = $eStructure->conf()['vatNumber'];
+		if($e['structureVatNumber'] !== NULL) {
+			$registrations['vatNumber'] = $e['structureVatNumber'];
 		}
 
 		$electronicAddress = ($e instanceof Invoice) ? $e->getDocumentStructureElectronicAddress() : NULL;

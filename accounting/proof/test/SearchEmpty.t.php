@@ -6,12 +6,22 @@ namespace proof;
  * confondus, corbeille comprise (chantier ds-compta, lot 13). Sans aucun justificatif, l'omnibox de
  * l'en-tête disparaît ; une recherche posée qui ne trouve rien la garde.
  *
- * La route est exécutée pour de vrai (\Page::execute), sur F1, qui ne porte aucun justificatif. Le
+ * La route est exécutée pour de vrai (\Page::execute), sur F1, vidée de ses justificatifs. Le
  * modèle de `executePage()` est `accounting/account/test/AncillaryRoute.t.php`.
  *
  * Lancement : dev/test package=proof file=SearchEmpty
  */
 class SearchEmptyTest extends ProofFixtureTest {
+
+	public function setUp(): void {
+
+		parent::setUp();
+
+		// La base de dev porte parfois des justificatifs sur F1 : ils s'écartent dans la transaction de la méthode, qui les
+		// rend.
+		Proof::model()->all()->delete();
+
+	}
 
 	public function testStructureWithoutProofHasNoSearch(): void {
 

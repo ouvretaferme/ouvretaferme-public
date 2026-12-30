@@ -41,7 +41,14 @@ class WorkMoveToolTest extends SeriesFixtureTest {
 		$eFlowTreatment = $this->createFlowWith($eSequence, ACTION_TRAITEMENT, tools: [$eTool['id']]);
 		$eFlowPlantation = $this->createFlowWith($eSequence, ACTION_PLANTATION, tools: [$eTool['id']]);
 
+		// La fusion rend à l'appelant le produit qui reste : l'ancien matériel ne se compte que sous l'identifiant d'avant
+		$eToolMerged = new \work\Tool(['id' => $eTool['id']]);
+
+		$this->assertEquals(5, $this->countCiting($eToolMerged), 'témoin : les cinq interventions citent le matériel');
+
 		$this->changeRoutine($eTool, self::PHYTO, $amm);
+
+		$this->assertTrue($eTool->is($eToolProduct), 'l\'appelant tient le produit qui reste');
 
 		$this->assertEquals([[], [$eToolProduct['id']]], $this->read(Task::model(), $eTaskTreatment), 'le traitement reçoit le produit');
 		$this->assertEquals([[$eToolProduct['id']], []], $this->read(Task::model(), $eTaskPlantation), 'la plantation le garde en matériel');
@@ -49,7 +56,7 @@ class WorkMoveToolTest extends SeriesFixtureTest {
 		$this->assertEquals([[], [$eToolProduct['id']]], $this->read(\sequence\Flow::model(), $eFlowTreatment), 'l\'itinéraire de traitement reçoit le produit');
 		$this->assertEquals([[$eToolProduct['id']], []], $this->read(\sequence\Flow::model(), $eFlowPlantation), 'l\'itinéraire de plantation le garde en matériel');
 
-		$this->assertEquals(0, $this->countCiting($eTool), 'l\'ancien matériel n\'est plus cité');
+		$this->assertEquals(0, $this->countCiting($eToolMerged), 'l\'ancien matériel n\'est plus cité');
 
 	}
 
@@ -95,8 +102,8 @@ class WorkMoveToolTest extends SeriesFixtureTest {
 
 		$this->assertFalse($eTool->isProductFor($this->getAction(ACTION_PLANTATION)), 'un matériel ordinaire n\'est le produit d\'aucune action');
 
-		// Le geste qui range : enregistrer le matériel en gardant sa routine, qui n'en est pas une.
-		\work\ToolLib::update($eTool, ['routineName', 'routineValue']);
+		// Le rangement lui-même : `ToolLib::update()` ne range que si la routine change.
+		TaskLib::synchronizeProduct($eTool);
 
 		$this->assertEquals([[$eTool['id']], []], $this->read(Task::model(), $eTask));
 
@@ -129,6 +136,186 @@ class WorkMoveToolTest extends SeriesFixtureTest {
 		$this->changeRoutine($eTool, self::FERTILIZER);
 
 		$this->assertEquals([[$eTool['id']], []], $this->read(Task::model(), $eTask), 'un intrant n\'est pas le produit d\'un traitement');
+
+	}
+
+	/**
+	 * Le nombre et le retrait suivent le matériel rangé ailleurs, sur l'intervention, la répétition et l'itinéraire. Le
+	 * traitement, où il devient un produit, les perd.
+	 */
+	public function testMergeKeepsQuantity(): void {
+
+		if($this->requireActions([ACTION_TRAITEMENT, ACTION_PLANTATION]) === FALSE) {
+			return;
+		}
+
+		$amm = 'FM'.uniqid();
+
+		$eToolProduct = $this->createTool(self::PHYTO, $amm);
+		$eTool = $this->createTool(NULL);
+
+		$product = $eToolProduct['id'];
+		$tool = $eTool['id'];
+
+		$eTaskLaid = $this->createTaskWith(ACTION_PLANTATION, tools: [$tool]);
+		$eTaskRemoved = $this->createTaskWith(ACTION_PLANTATION, tools: [$tool]);
+		$eTaskTreatment = $this->createTaskWith(ACTION_TRAITEMENT, tools: [$tool]);
+		$eRepeat = $this->createRepeatWith(ACTION_PLANTATION, tools: [$tool]);
+		$eFlow = $this->createFlowWith($this->getSequence(), ACTION_PLANTATION, tools: [$tool]);
+
+		foreach([[Task::model(), $eTaskLaid], [Task::model(), $eTaskTreatment], [Repeat::model(), $eRepeat], [\sequence\Flow::model(), $eFlow]] as [$mElement, $e]) {
+			$this->setUses($mElement, $e, [$tool => 40], NULL);
+		}
+
+		$this->setUses(Task::model(), $eTaskRemoved, [$tool => 25], [$tool]);
+
+		$this->changeRoutine($eTool, self::PHYTO, $amm);
+
+		$this->assertEquals([[$product], [$product => 40], NULL], $this->readUses(Task::model(), $eTaskLaid), 'l\'intervention');
+		$this->assertEquals([[$product], [$product => 40], NULL], $this->readUses(Repeat::model(), $eRepeat), 'la répétition');
+		$this->assertEquals([[$product], [$product => 40], NULL], $this->readUses(\sequence\Flow::model(), $eFlow), 'l\'itinéraire');
+		$this->assertEquals([[$product], [$product => 25], [$product]], $this->readUses(Task::model(), $eTaskRemoved), 'le retrait');
+		$this->assertEquals([[], NULL, NULL], $this->readUses(Task::model(), $eTaskTreatment), 'un produit n\'a ni nombre ni retrait');
+
+	}
+
+	/**
+	 * Deux matériels d'une même intervention réunis en un : les nombres s'additionnent dans la limite du stock, un retrait
+	 * l'emporte sur une pose, et un retrait sans nombre retire tout.
+	 */
+	public function testMergeTwoQuantities(): void {
+
+		if($this->requireActions([ACTION_PLANTATION]) === FALSE) {
+			return;
+		}
+
+		$cases = [
+			'deux poses' => [[40, 10], [], 50, FALSE],
+			'au-delà du stock' => [[65000, 1000], [], 65535, FALSE],
+			'une pose sans nombre n\'ajoute rien' => [[NULL, 10], [], 10, FALSE],
+			'deux retraits' => [[25, 5], ['from', 'to'], 30, TRUE],
+			'deux retraits, dont un sans nombre' => [[NULL, 5], ['from', 'to'], NULL, TRUE],
+			'un retrait et une pose' => [[25, 10], ['from'], 25, TRUE],
+			'une pose et un retrait' => [[25, 10], ['to'], 10, TRUE],
+		];
+
+		foreach($cases as $label => [[$quantityFrom, $quantityTo], $removed, $quantity, $isRemoved]) {
+
+			$amm = 'FM'.uniqid();
+
+			$eToolProduct = $this->createTool(self::PHYTO, $amm);
+			$eTool = $this->createTool(NULL);
+
+			$ids = ['from' => $eTool['id'], 'to' => $eToolProduct['id']];
+
+			$eTask = $this->createTaskWith(ACTION_PLANTATION, tools: array_values($ids));
+
+			$quantities = array_filter([$ids['from'] => $quantityFrom, $ids['to'] => $quantityTo], fn(?int $quantity) => $quantity !== NULL);
+			$toolsRemoved = array_map(fn(string $side): int => $ids[$side], $removed);
+
+			$this->setUses(Task::model(), $eTask, $quantities, ($toolsRemoved === []) ? NULL : $toolsRemoved);
+
+			$this->changeRoutine($eTool, self::PHYTO, $amm);
+
+			$this->assertEquals([
+				[$ids['to']],
+				($quantity === NULL) ? NULL : [$ids['to'] => $quantity],
+				$isRemoved ? [$ids['to']] : NULL
+			], $this->readUses(Task::model(), $eTask), $label);
+
+		}
+
+	}
+
+	/**
+	 * Un matériel rangé à sa propre place, comme quand la dose d'un produit change : son nombre ne s'ajoute pas à lui-même.
+	 */
+	public function testMoveToItselfKeepsQuantity(): void {
+
+		if($this->requireActions([ACTION_PLANTATION]) === FALSE) {
+			return;
+		}
+
+		$eTool = $this->createTool(NULL);
+		$tool = $eTool['id'];
+
+		$eTaskLaid = $this->createTaskWith(ACTION_PLANTATION, tools: [$tool]);
+		$this->setUses(Task::model(), $eTaskLaid, [$tool => 40], NULL);
+
+		$eTaskRemoved = $this->createTaskWith(ACTION_PLANTATION, tools: [$tool]);
+		$this->setUses(Task::model(), $eTaskRemoved, [$tool => 25], [$tool]);
+
+		TaskLib::synchronizeProduct($eTool);
+
+		$this->assertEquals([[$tool], [$tool => 40], NULL], $this->readUses(Task::model(), $eTaskLaid));
+		$this->assertEquals([[$tool], [$tool => 25], [$tool]], $this->readUses(Task::model(), $eTaskRemoved));
+
+	}
+
+	/**
+	 * Un produit de traitement enregistré sans changer ni sa dose ni sa bouillie, par l'API ou par son panneau, laisse sans dose
+	 * les traitements qui n'en portent pas, même quand son nom change. Une dose ou une bouillie changée leur arrive.
+	 */
+	public function testUnchangedProductGivesNoDose(): void {
+
+		if($this->requireActions([ACTION_TRAITEMENT]) === FALSE) {
+			return;
+		}
+
+		$eTool = $this->createTool(self::PHYTO);
+		$eTask = $this->createTaskWith(ACTION_TRAITEMENT, products: [$eTool['id']]);
+		$get = ['id' => $eTool['id']];
+
+		// Par le modèle : une intervention tirée d'un itinéraire n'a pas de dose, et `TaskLib` donnerait celle du produit
+		$empty = fn() => Task::model()->update($eTask, ['treatment' => NULL, 'updatedAt' => NULL]);
+		$read = fn(): array => array_values(Task::model()->select(['treatment', 'updatedAt'])->whereId($eTask)->get()->extracts(['treatment', 'updatedAt']));
+
+		$empty();
+
+		$body = $this->callApi('GET', 'tool/{id}', get: $get)['body'];
+
+		foreach(['tel quel' => [], 'sous un autre nom' => ['name' => 'Produit renommé '.uniqid()]] as $label => $changes) {
+
+			$response = $this->callApi('PUT', 'tool/{id}', body: $changes + $body, get: $get);
+
+			$this->assertEquals(200, $response['status'], json_encode($response['body']));
+			$this->assertEquals([NULL, NULL], $read(), 'renvoyé '.$label.' par l\'API, le produit a touché au traitement');
+
+		}
+
+		$this->saveProduct($eTool, ['name' => 'Produit du panneau '.uniqid()]);
+
+		$this->assertEquals([NULL, NULL], $read(), 'enregistré par son panneau, le produit a touché au traitement');
+
+		$this->callApi('PUT', 'tool/{id}', body: ['routineValue' => ['dose' => 2.5] + $body['routineValue']] + $body, get: $get);
+
+		$this->assertEquals([2.5, NULL], [$read()[0]['dose'] ?? NULL, $read()[0]['water'] ?? NULL], 'la dose changée arrive au traitement');
+
+		$empty();
+		$this->saveProduct($eTool, ['routineValue' => ['dose' => '2.5', 'unit' => 'kg/ha', 'water' => '300']]);
+
+		$this->assertEquals([2.5, 300], [$read()[0]['dose'] ?? NULL, $read()[0]['water'] ?? NULL], 'la bouillie changée arrive au traitement');
+
+		$empty();
+		$this->saveProduct($eTool, ['routineValue' => ['dose' => '2.5', 'unit' => 'L/ha', 'water' => '300']]);
+
+		$this->assertEquals('L/ha', $read()[0]['unit'] ?? NULL, 'l\'unité changée arrive au traitement');
+
+	}
+
+	/** Ce que fait `tool:doUpdate` : le produit relu, puis la liste de son panneau sur ce qu'il a posté. */
+	private function saveProduct(\work\Tool $eTool, array $input): void {
+
+		$eToolUpdate = \work\ToolLib::getById($eTool['id']);
+		$properties = \work\ToolLib::getPropertiesUpdate()($eToolUpdate);
+
+		$fw = new \FailWatch();
+
+		$eToolUpdate->build($properties, $input + $eToolUpdate->extracts(['name', 'stock', 'comment', 'routineName', 'routineValue']), new \PropertyList('update'));
+
+		$this->assertTrue($fw->ok(), json_encode($fw->get()));
+
+		\work\ToolLib::update($eToolUpdate, $properties);
 
 	}
 
@@ -366,6 +553,28 @@ class WorkMoveToolTest extends SeriesFixtureTest {
 
 	}
 
+	private function setUses(\ModuleModel $mElement, \Element $e, array $toolsQuantity, ?array $toolsRemoved): void {
+
+		// En direct : le décor pose le nombre et le retrait que la fusion trouve en base, sur les trois modules
+		$mElement->update($e, [
+			'toolsQuantity' => $toolsQuantity,
+			'toolsRemoved' => $toolsRemoved,
+		]);
+
+	}
+
+	private function readUses(\ModuleModel $mElement, \Element $e): array {
+
+		return array_values(
+			$mElement
+				->select(['tools', 'toolsQuantity', 'toolsRemoved'])
+				->whereId($e)
+				->get()
+				->extracts(['tools', 'toolsQuantity', 'toolsRemoved'])
+		);
+
+	}
+
 	private function countCiting(\work\Tool $eTool): int {
 
 		$where = 'JSON_CONTAINS(tools, \''.$eTool['id'].'\') OR JSON_CONTAINS(products, \''.$eTool['id'].'\')';
@@ -457,6 +666,8 @@ class WorkMoveToolTest extends SeriesFixtureTest {
 
 		if($id !== NULL) {
 			$post['id'] = $id;
+		} else if($key === 'eFlow') {
+			$post['sequence'] = $this->getSequence()['id'];
 		}
 
 		$action = $this->runPage($page, $post);
@@ -465,7 +676,12 @@ class WorkMoveToolTest extends SeriesFixtureTest {
 			return [];
 		}
 
-		$e = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->$key;
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		$e = match($key) {
+			'eTask' => $data->eTask,
+			'eFlow' => $data->eFlow,
+		};
 
 		return [$e['cTool?']()->getIds(), $e['cProduct?']()->getIds()];
 

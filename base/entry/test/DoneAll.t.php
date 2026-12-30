@@ -6,8 +6,7 @@ namespace entry;
  * coche d'un geste ; rien de prévu, une intervention faite se crée sur chaque série en phase. L'annulation
  * défait celles qui sont restées telles quelles, et la pastille les compte.
  *
- * Aucun refus éprouvé ici ne passe par un `rollBack()`, que la transaction du test emporterait
- * (`EntryAtomicity.t.php`).
+ * Aucun refus éprouvé ici ne passe par un `rollBack()` (`EntryAtomicity.t.php`).
  */
 class DoneAllTest extends EntryFixtureTest {
 

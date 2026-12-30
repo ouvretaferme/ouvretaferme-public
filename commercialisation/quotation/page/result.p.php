@@ -31,6 +31,8 @@ new \structure\StructurePage()
 		$data->podiums = ['expensive' => new \Collection(), 'cheap' => new \Collection()];
 		$data->positions = NULL;
 		$data->baseRespondents = 0;
+		$data->regionsPublished = [];
+		$data->regionUnpublished = NULL;
 
 		// Les deux zones de la ferme : son pays porte la colonne de prix principale, sa
 		// région la seconde. Elles ne se choisissent plus — un prix de Bretagne ne dit
@@ -116,10 +118,15 @@ new \structure\StructurePage()
 			// du pays, jamais à sa place.
 			\quotation\ResultLib::addRegionPrices($data->cQuotation, $data->filters['region'], $data->date, $data->filters);
 
+			$data->regionsPublished = \quotation\ResultLib::getPublishedRegions($data->cQuotation, $data->date, $data->filters);
+
+			// Une région qui ne publie rien n'a pas de prix à quoi se comparer : la liste se
+			// lit sur le pays, et retient la région demandée pour le dire.
 			if(
 				$data->filters['level'] === \structure\Member::REGION and
-				\quotation\ResultLib::hasPublishedRegion($data->cQuotation, ($data->filters['type'] === \quotation\Reference::PRO) ? 'Pro' : 'Private') === FALSE
+				in_array($data->filters['region'], $data->regionsPublished, TRUE) === FALSE
 			) {
+				$data->regionUnpublished = $data->filters['region'];
 				$data->filters['level'] = \structure\Member::COUNTRY;
 			}
 
@@ -167,6 +174,9 @@ new \structure\StructurePage()
 			}
 
 			// Toujours cherché : les replis s'ouvrent dans le navigateur, sans revenir ici.
+			// Après le bilan et avant le tri : l'écart d'une ligne hors saison se mesure au
+			// relevé de son dernier prix, il n'entre pas dans le bilan du relevé du jour, et
+			// le tri range ce que la ligne montre.
 			\quotation\ResultLib::addLastPublished($data->cQuotation, $data->filters, $data->date);
 
 			$data->filters['contributor'] = $data->contributor;

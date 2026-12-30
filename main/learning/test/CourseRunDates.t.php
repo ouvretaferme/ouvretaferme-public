@@ -121,6 +121,132 @@ class CourseRunDatesTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Le téléphone et l'adresse d'une personne se lisent sur la page de la date par l'équipe seule, et ne
+	 * reviennent pas à l'encadrant par la réponse de son pointage. La fiche, qui les porte aussi, lui est
+	 * fermée ; son niveau de départ reste sur sa ligne, sans autre endroit où le lire.
+	 */
+	public function testContact(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eDate] = $this->seedRun();
+
+		$email = 'zztest.joindre@example.org';
+		$phone = '06 00 00 00 42';
+
+		$eDateEnrollment = $this->enrollPublicConfirmed($eDate, $email);
+		// Écrit sans `build()`, qui jugerait la forme du numéro : il est écrit ici, et la page ne fait que le rendre.
+		$eDateEnrollment['phone'] = $phone;
+		DateEnrollment::model()->select('phone')->update($eDateEnrollment);
+
+		$this->moveDate($eDate, -2);
+		$this->setClock(\Clock::date().' 14:30:00');
+
+		$id = 'learning-date-enrollment-'.$eDateEnrollment['id'];
+		$path = 'learning/dateEnrollment:';
+		$input = ['id' => (string)$eDateEnrollment['id']];
+
+		foreach(['équipe' => [$this->eUserAdmin, TRUE], 'encadrant' => [$this->eUserRunner, FALSE]] as $who => [$eUser, $expected]) {
+
+			$this->actAs($eUser);
+
+			$row = $this->getNode($this->renderDate($eDate), $id);
+			$this->assertEquals([$expected, $expected], [str_contains($row, $phone), str_contains($row, $email)], $who.' : le téléphone et l\'adresse sur la page');
+
+			$response = $this->executeView($path.'doAttend', $input, 'POST');
+			$this->assertTrue($response instanceof \stdClass, $who.' : pointe');
+
+			$drawn = $this->getDrawn($response);
+			$this->assertEquals([$expected, $expected], [str_contains($drawn[$id], $phone), str_contains($drawn[$id], $email)], $who.' : et sur la ligne redessinée');
+			$this->assertTrue(str_contains($drawn[$id], 'dateEnrollment:doUnattend'), $who.' : la ligne redessinée est bien celle de la personne pointée');
+
+			$this->assertEquals([\ViewAction::class, NULL], $this->executePage($path.'doUnattend', $input), $who.' : dépointe');
+
+			$response = $this->executeView($path.'doAttendAll', ['id' => (string)$eDate['id']], 'POST');
+			$this->assertTrue($response instanceof \stdClass, $who.' : « Tous présents »');
+
+			$drawn = implode('', $this->getDrawn($response, name: 'attendanceAll'));
+			$this->assertEquals([$expected, $expected], [str_contains($drawn, $phone), str_contains($drawn, $email)], $who.' : et sur la liste redessinée');
+			$this->assertTrue(str_contains($drawn, 'id="'.$id.'"'), $who.' : la liste redessinée est bien celle de la personne');
+
+			$this->assertEquals([\ViewAction::class, NULL], $this->executePage($path.'doUnattend', $input), $who.' : dépointe encore');
+
+			$this->assertEquals($expected ? \ViewAction::class : \NotAllowedAction::class, $this->executePage($path.'get', $input, 'GET')[0], $who.' : la fiche');
+
+		}
+
+	}
+
+	/**
+	 * Le journal de l'émargement électronique porte l'adresse IP et l'appareil de chaque inscrit : il reste
+	 * à qui écrit la formation, comme l'export (décidé le 2026-12-23). L'encadrant garde la feuille signée,
+	 * et la liste ne lui montre que ce qu'il peut ouvrir.
+	 */
+	public function testSigningJournal(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->seedRun();
+
+		$eCourse = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONSITE);
+		$this->assertEquals([], $this->shareNetwork($eCourse), 'formation en présentiel ouverte aux membres du réseau');
+		$this->addStaff($eCourse, $this->eSupervisorRunner);
+
+		$structuresSigning = LearningSetting::$structuresSigning;
+		LearningSetting::$structuresSigning = [$this->eStructureNetwork['id']];
+
+		// Le PDF passe par un navigateur qui ne voit pas la transaction du test : seul compte ici que la route le demande.
+		\main\PdfLib::setBlank(TRUE);
+
+		$eDate = $this->createDate($this->getCourse($eCourse['id']), 1);
+		$this->enrollConfirmed($eDate, $this->createPerson());
+
+		$fw = new \FailWatch();
+
+		DateLib::switchSigning($eDate, Date::ELECTRONIC);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('passage en électronique refusé : '.json_encode($this->getFails($fw))));
+
+		// Hors de `build()` et du Lib : clore demande une date commencée et une contresignature, que `DateSignature.t.php` éprouve.
+		Date::model()->update(DateLib::getById($eDate['id']), ['signingClosedAt' => \Clock::datetime(), 'signingClosedBy' => $this->eUserAdmin]);
+
+		$path = 'formation/date/'.$eDate['id'];
+		$countLogs = fn(): int => DateSigningLog::model()->whereDate($eDate)->count();
+
+		foreach([
+			'conseiller' => [$this->eUserAdmin, TRUE, TRUE],
+			'rôle au droit entier' => [$this->eUserFull, TRUE, TRUE],
+			'encadrant de la formation' => [$this->eUserRunner, TRUE, FALSE],
+			'encadrant d\'une autre formation' => [$this->eUserOther, FALSE, FALSE],
+			'membre' => [$this->eUserMember, FALSE, FALSE],
+		] as $who => [$eUser, $run, $write]) {
+
+			$this->actAs($eUser);
+
+			$logs = $countLogs();
+
+			$this->assertEquals($write ? \DataAction::class : \NotAllowedAction::class, $this->executePage($path.'/journal', ['id' => (string)$eDate['id']], 'GET')[0], $who.' : le journal');
+			$this->assertEquals($logs + ($write ? 1 : 0), $countLogs(), $who.' : seul un téléchargement rendu entre au journal');
+			$this->assertEquals($run ? \PdfAction::class : \NotAllowedAction::class, $this->executePage($path.'/emargement', ['id' => (string)$eDate['id']], 'GET')[0], $who.' : la feuille signée');
+
+			// La page entière lit le nom du compte, que l'élément du décor ne porte pas
+			$this->actAs($this->getUser($eUser['id']));
+			$html = $this->renderRoute($path, ['id' => (string)$eDate['id']]);
+
+			$this->assertEquals([$run, $write], [str_contains($html, 'href="'.DateEnrollmentUi::urlSheet($eDate).'"'), str_contains($html, 'href="'.DateEnrollmentUi::urlSigningJournal($eDate).'"')], $who.' : les liens de la feuille et du journal');
+
+		}
+
+		\main\PdfLib::setBlank(FALSE);
+		LearningSetting::$structuresSigning = $structuresSigning;
+
+	}
+
+	/**
 	 * L'encadrant de la formation, sans l'écrire, envoie le questionnaire de chaque date et n'en lit
 	 * les réponses que lorsqu'il anime la date (`Date::canSupervise()`), que chaque page charge avec
 	 * la date. Il pointe et s'envoie l'e-mail de test du questionnaire.
@@ -424,6 +550,44 @@ class CourseRunDatesTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * « Tous présents » est à qui pointe une personne : l'équipe et l'encadrant de la formation. L'encadrant
+	 * d'une autre formation, le membre et le visiteur sans compte n'écrivent rien.
+	 */
+	public function testAttendAll(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eDate] = $this->seedRun();
+
+		$eDateEnrollment = $this->enrollConfirmed($eDate, $this->createPerson());
+
+		$this->moveDate($eDate, 0, '14:00:00');
+		$this->setClock(\Clock::date().' 14:30:00');
+
+		foreach([
+			'encadrant d\'une autre formation' => [$this->eUserOther, \NotAllowedAction::class],
+			'membre' => [$this->eUserMember, \NotAllowedAction::class],
+			'sans compte' => [new \user\User(), \RedirectAction::class],
+			'encadrant de la formation' => [$this->eUserRunner, \ViewAction::class],
+			'conseiller' => [$this->eUserAdmin, \ViewAction::class],
+			'rôle au droit entier' => [$this->eUserFull, \ViewAction::class],
+		] as $who => [$eUser, $expected]) {
+
+			$this->actAs($eUser);
+
+			$this->assertEquals($expected, $this->executePage('learning/dateEnrollment:doAttendAll', ['id' => (string)$eDate['id']])[0], $who.' : « Tous présents »');
+			$this->assertEquals($expected === \ViewAction::class, $this->getLine($eDateEnrollment['id'])->isAttended(), $who.' : ce qui est écrit');
+
+			$this->actAs($this->eUserAdmin);
+			DateEnrollmentLib::unattend($this->getLine($eDateEnrollment['id']));
+
+		}
+
+	}
+
+	/**
 	 * L'e-mail de test du lien de la visio part du panneau d'envoi de l'encadrant ; les autres e-mails
 	 * aux inscrits accompagnent des gestes qui écrivent la date, et lui restent fermés.
 	 */
@@ -685,6 +849,131 @@ class CourseRunDatesTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Une formation que le compte encadre ne se propose pas à lui : sa carte mène à la fiche, et ses
+	 * dates, que la liste de l'encadrement porte déjà, ne reviennent dans celle des membres que
+	 * lorsqu'il y a une place. Une formation qu'il n'encadre pas, ou plus, reste proposée.
+	 */
+	public function testSupervisedNotProposed(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse, $eDate] = $this->seedRun();
+
+		[$eCourseOther] = $this->seedCourse(quiz: FALSE, first: FALSE);
+		$eDateOther = $this->createDate($eCourseOther, 6);
+		$eDateTaken = $this->createDate($eCourse, 7);
+
+		// Une formation encore en brouillon qu'il encadre : sa date n'est que dans la première liste.
+		$eCourseDraft = $this->createCourse($this->eStructureNetwork, Course::DRAFT, Course::PRIVATE, type: Course::ONSITE);
+		$this->addStaff($eCourseDraft, $this->eSupervisorRunner);
+		$eDateDraft = $this->createDate($eCourseDraft, 8);
+
+		$input = ['id' => (string)$this->eStructureNetwork['id']];
+
+		// Pour chaque formation du décor : encadrée, proposée, puis sa carte qui mène à la fiche, qui mène à
+		// la page publique du réseau, et qui dit « Vous encadrez », comme son rang de l'accueil. Chacune se
+		// rend seule, l'adresse publique étant la même pour toutes.
+		$cards = function(\user\User $eUser) use($input, $eCourse, $eCourseOther): array {
+
+			$this->actAs($eUser);
+
+			$data = $this->executeView('groupe/'.$this->eStructureNetwork['id'].'/formations', $input);
+
+			if($data instanceof \stdClass === FALSE) {
+				return [$data];
+			}
+
+			$cards = [];
+
+			foreach([$eCourse, $eCourseOther] as $e) {
+
+				$eCourseShown = $data->cCourseShown[$e['id']];
+				$html = new CatalogUi()->getCommunityMember($data->eStructure, new \Collection([$eCourseShown]), $data->types, $data->type);
+
+				$cards[] = [
+					$eCourseShown['supervised'],
+					$eCourseShown['proposed'],
+					str_contains($html, 'href="'.CourseUi::url($eCourseShown).'"'),
+					str_contains($html, 'href="'.CourseUi::urlProposed($eCourseShown).'"'),
+					str_contains($html, 'Vous encadrez'),
+					str_contains(new ShareUi()->getDashboard($data->eStructure, new \Collection([$eCourseShown]), 1), 'Vous encadrez')
+				];
+
+			}
+
+			return $cards;
+
+		};
+
+		$dates = function(\user\User $eUser) use($input): \stdClass|string {
+			$this->actAs($eUser);
+			return $this->executeView('groupe/'.$this->eStructureNetwork['id'].'/formations/dates', $input);
+		};
+
+		$offered = [FALSE, TRUE, FALSE, TRUE, FALSE, FALSE];
+		$supervised = [TRUE, FALSE, TRUE, FALSE, TRUE, TRUE];
+
+		$this->assertEquals([$supervised, $offered], $cards($this->eUserRunner), 'l\'encadrant : la formation qu\'il encadre mène à sa fiche, l\'autre se propose');
+		$this->assertEquals([$offered, $offered], $cards($this->eUserOther), 'l\'autre encadrant : les deux se proposent');
+
+		$data = $dates($this->eUserRunner);
+
+		if($data instanceof \stdClass === FALSE) {
+			$this->assertTrue(FALSE, 'les dates de l\'encadrant s\'ouvrent ('.$data.')');
+			return;
+		}
+
+		$this->assertTrue($this->findDate($data->ccDateRun, $eDate)->notEmpty(), 'la date qu\'il encadre est dans sa première liste');
+		$this->assertTrue($this->findDate($data->ccDate, $eDate)->empty(), 'et pas dans celle des membres');
+		$this->assertTrue($this->findDate($data->ccDate, $eDateOther)->notEmpty(), 'la date d\'une autre formation y reste');
+		$this->assertTrue($this->findDate($data->ccDateRun, $eDateDraft)->notEmpty() and $this->findDate($data->ccDate, $eDateDraft)->empty(), 'celle du brouillon n\'est que dans la première');
+		$this->assertEquals($data->ccDateRun->countByDepth(2), $data->datesUpcoming, 'la tête compte les dates de la première liste');
+
+		$data = $dates($this->eUserOther);
+		$this->assertTrue($data instanceof \stdClass and $this->findDate($data->ccDate, $eDate)->notEmpty(), 'l\'autre encadrant la lit parmi les dates des membres');
+
+		$this->enrollConfirmed($eDateTaken, $this->eUserRunner);
+
+		$data = $dates($this->eUserRunner);
+		$this->assertTrue($data instanceof \stdClass and $this->findDate($data->ccDate, $eDateTaken)->notEmpty(), 'la date où il a sa place revient parmi celles des membres');
+		$this->assertTrue($data instanceof \stdClass and $this->findDate($data->ccDate, $eDate)->empty(), 'l\'autre date de la même formation, non');
+		$this->assertEquals([FALSE, FALSE, TRUE, FALSE, FALSE, FALSE], $cards($this->eUserRunner)[0] ?? NULL, 'avec une place, la carte dit sa place et non qu\'il encadre');
+
+		// Un membre sans le rôle d'encadrement n'a que la liste des membres : la date y reste, sans
+		// proposer de s'inscrire.
+		$this->actAs($this->eUserAdmin);
+		$eSupervisorMember = $this->createSupervisor('zzTest Membre', 'zztest.encadrant-membre-l4@example.org');
+		$this->addStaff($eCourse, $eSupervisorMember);
+
+		$data = $dates($this->eUserMember);
+
+		if($data instanceof \stdClass === FALSE) {
+			$this->assertTrue(FALSE, 'les dates du membre s\'ouvrent ('.$data.')');
+			return;
+		}
+
+		$this->assertFalse($data->isRun, 'le membre n\'a pas la liste de l\'encadrement');
+		$this->assertTrue($this->findDate($data->ccDate, $eDate)->notEmpty(), 'la date qu\'il encadre reste dans sa seule liste');
+
+		$html = new DateUpcomingUi()->getMemberList($data->eCommunity, $data->ccDate);
+
+		$this->assertTrue(str_contains($html, 'href="'.DatePublicUi::urlDate($data->eCommunity, $eDateOther).'"'), 'la date de l\'autre formation mène à sa page publique');
+		$this->assertFalse(str_contains($html, 'href="'.DatePublicUi::urlDate($data->eCommunity, $eDate).'"'), 'celle qu\'il encadre n\'y mène pas');
+
+		$this->actAs($this->eUserAdmin);
+
+		$eSupervisorMember['status'] = Supervisor::INACTIVE;
+		SupervisorLib::update($eSupervisorMember, ['status']);
+
+		$this->assertEquals([$offered, $offered], $cards($this->eUserMember), 'sa fiche désactivée, la formation se propose de nouveau');
+
+		$this->actAs($this->eUserAdmin);
+
+	}
+
+	/**
 	 * Les dates passées de l'encadrant, où il retrouve les inscrits des dates qu'il a encadrées : celles
 	 * des formations dont il lit les inscrits, sans les dates annulées ni celles des autres encadrants.
 	 */
@@ -753,6 +1042,22 @@ class CourseRunDatesTest extends LearningDateFixtureTest {
 		$this->assertTrue($data->supervision['eDateNext']->is($eDate), 'la date qu\'il anime vient en premier');
 		$this->assertTrue($data->cEnrollmentLast->find(fn(DateEnrollment|Enrollment $e) => (($e instanceof Enrollment) ? $e['course'] : $e['date']['course'])->is($eCourse) === FALSE)->empty(), 'ses dernières inscriptions viennent de ses formations');
 
+		// Une demande sur sa date : il la lit, et seule l'équipe, qui écrit la formation, a le geste qui la confirme.
+		$eDateEnrollmentRequested = $this->enrollRequested($eDate, $this->createPerson());
+		$confirm = 'data-ajax="/learning/dateEnrollment:doConfirm" post-id="'.$eDateEnrollmentRequested['id'].'"';
+
+		foreach([[$this->eUserRunner, FALSE, 'l\'encadrant n\'a pas le geste'], [$this->eUserAdmin, TRUE, 'l\'équipe a le geste']] as [$eUser, $expected, $message]) {
+
+			$data = $this->executeHome($eUser);
+
+			if($this->assertDecorPresent($data instanceof \stdClass and $data->cEnrollmentLast->find(fn(DateEnrollment|Enrollment $e) => $e instanceof DateEnrollment and $e->is($eDateEnrollmentRequested))->count() === 1, 'la demande, parmi les dernières inscriptions de l\'accueil') === FALSE) {
+				return;
+			}
+
+			$this->assertEquals($expected, str_contains(new DateEnrollmentLastUi()->getDashboard($this->eStructureNetwork, $data->cEnrollmentLast), $confirm), $message);
+
+		}
+
 		// Une formation en ligne qu'il encadre aussi, avec une demande d'inscription : seule l'équipe lit les
 		// inscriptions en ligne, tant que leur ouverture à l'encadrant n'est pas décidée.
 		$this->actAs($this->eUserAdmin);
@@ -786,6 +1091,7 @@ class CourseRunDatesTest extends LearningDateFixtureTest {
 		$data = $this->executeHome($this->eUserAdmin);
 
 		$this->assertTrue($data instanceof \stdClass and $data->cEnrollmentLast->find($isOnline)->count() === 1, 'l\'équipe lit l\'inscription en ligne');
+		$this->assertTrue($data instanceof \stdClass and str_contains(new DateEnrollmentLastUi()->getDashboard($this->eStructureNetwork, $data->cEnrollmentLast), 'data-ajax="/learning/enrollment:doConfirm" post-id="'.$eEnrollment['id'].'"'), 'et la confirme de là');
 		$this->assertTrue($data instanceof \stdClass and $data->todo !== NULL and $data->todo['requested'] !== NULL and $data->todo['requested']['cCourse']->offsetExists($eCourseOnline['id']), 'et compte sa demande dans « À faire »');
 
 		$data = $this->executeHome($this->eUserOther);
@@ -865,7 +1171,7 @@ class CourseRunDatesTest extends LearningDateFixtureTest {
 
 		$this->assertTrue($data->supervision !== NULL, 'en accueil d\'encadrement');
 		$this->assertTrue($data->supervision['eDateNext']->is($eDate), 'la date qu\'il anime vient en premier');
-		$this->assertFalse($data->courseCreate, 'sans la création de formation de l\'équipe');
+		$this->assertEquals([], $data->creations, 'sans les créations de l\'équipe');
 
 	}
 

@@ -50,27 +50,42 @@ class ListCardsSentinelTest extends \dev\SentinelTest {
 
 	const DECLARED = [
 		'base/structure/ui/Role.u.php:getRightsFold' => self::DEBT,
+		'accounting/financialYear/ui/Archive.u.php:getList' => 'les documents d\'une archive, posés dans la carte de l\'archive, et une carte ne contient jamais de cartes : les documents gardent leurs rangs',
 		'accounting/financialYear/ui/ClosingAccrual.u.php:listByGroup' => 'posée en saisie dans la carte util-card du point des dettes et créances de l\'écran de clôture, et une carte ne contient jamais de cartes : les pièces gardent leurs rangs',
 		'accounting/financialYear/ui/ClosingAccrual.u.php:listForClosing' => 'posée en saisie dans la carte util-card du point des factures non parvenues de l\'écran de clôture, et une carte ne contient jamais de cartes : les pièces gardent leurs rangs',
 		'accounting/financialYear/ui/ClosingDeferral.u.php:listForClosing' => 'posée en saisie dans la carte util-card du point des reports de l\'écran de clôture, et une carte ne contient jamais de cartes : les reports gardent leurs rangs',
 		'accounting/financialYear/ui/ClosingSelection.u.php:getEntryTable' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : l\'écriture garde ses rangs',
+		'accounting/financialYear/ui/FinancialYear.u.php:closeCheckAssociateAccount' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : les comptes d\'associés gardent leurs rangs',
 		'accounting/financialYear/ui/FinancialYear.u.php:closeCheckCashLedger' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : les cahiers en écart gardent leurs rangs',
+		'accounting/financialYear/ui/FinancialYear.u.php:closeCheckOtherResult' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : les comptes gardent leurs rangs',
+		'accounting/financialYear/ui/FinancialYear.u.php:closeCheckPayroll' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : les salaires et les charges gardent leurs rangs',
+		'accounting/financialYear/ui/FinancialYear.u.php:closeCheckProvisions' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : les provisions gardent leurs rangs',
 		'accounting/financialYear/ui/FinancialYear.u.php:getReconciliationEntryTable' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : l\'écriture de régularisation garde ses rangs',
+		'accounting/financialYear/ui/FinancialYear.u.php:getReconciliationTable' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : les comptes à comparer gardent leurs rangs',
+		'accounting/financialYear/ui/FinancialYear.u.php:openingTable' => 'posée dans la carte util-deck des soldes repris ou du résultat de l\'écran d\'ouverture, et une carte ne contient jamais de cartes : les écritures gardent leurs rangs',
 		'accounting/financialYear/ui/FinancialYear.u.php:showGainLossOnDisposalAsset' => 'posée dans la carte util-deck des sorties d\'immobilisation de l\'écran de clôture, et une carte ne contient jamais de cartes : les sorties gardent leurs rangs',
+		'accounting/financialYear/ui/Import.u.php:getOpeningGaps' => 'posée dans la carte util-card de l\'import, ou dans celle de son refus, et une carte ne contient jamais de cartes : les comptes en écart gardent leurs rangs',
+		'accounting/financialYear/ui/OpeningReversal.u.php:getTable' => 'posée dans la carte util-card de l\'écran d\'ouverture, et une carte ne contient jamais de cartes : les écritures gardent leurs rangs',
+		'accounting/journal/ui/ThirdPartyBalance.u.php:listPreviousForClosing' => 'posée dans la carte util-card du point des sommes encore dues de l\'écran de clôture, et une carte ne contient jamais de cartes : les sommes gardent leurs rangs',
+		'accounting/preaccounting/ui/SaleEntered.u.php:getReversal' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : l\'écriture à enregistrer garde ses rangs',
+		'accounting/preaccounting/ui/SaleEntered.u.php:getTable' => 'posée dans la carte util-card d\'un point de l\'écran de clôture, et une carte ne contient jamais de cartes : les ventes à comparer gardent leurs rangs',
 		'commercialisation/amap/ui/Balance.u.php:getOpenTable' => 'dette relevée le 2026-11-29 : posée dans le panneau « Archiver ce contrat », elle peut prendre la classe, qui la lit dans un panneau en blocs séparés par des traits pleins depuis le 2026-11-29 ; elle se redresse avec le lot qui reprend ce panneau',
 		'commercialisation/amap/ui/Contract.u.php:getRenewForm' => 'dette relevée le 2026-11-10 : les deux listes du panneau d\'invitation, les adhérents à inviter et les écartés, peuvent prendre la classe, qui les lit dans un panneau en blocs séparés par des traits pleins depuis le 2026-11-29 ; elles se redressent avec le lot qui reprend ce panneau',
 		'commercialisation/amap/ui/ContractProduct.u.php:getTunnelLines' => 'posée dans la carte util-card de la marche du tunnel (Contract.u.php, onboarding-panel), et une carte ne contient jamais de cartes : la liste garde ses rangs',
 		'commercialisation/quotation/ui/Collect.u.php:getPreview' => 'posée dans la carte util-card de l\'aperçu des réglages d\'une collecte, et une carte ne contient jamais de cartes : la liste garde ses rangs',
 		'commercialisation/quotation/ui/Community.u.php:getPreview' => 'posée dans la carte util-card de l\'aperçu des réglages du groupe, et une carte ne contient jamais de cartes : la liste garde ses rangs',
 		'commercialisation/selling/ui/Campaign.u.php:getList' => self::DEBT,
-		'framework/api/ui/ClientRequest.u.php:getTable' => self::DEBT,
+		'crop/series/ui/Series.u.php:getPlace' => 'posée dans la carte crop-item de la fiche d\'une série, et une carte ne contient jamais de cartes : les emplacements gardent leurs rangs, dans la fiche comme dans le panneau d\'une intervention',
+		'framework/api/ui/ClientRequest.u.php:getScopes' => 'posée dans la carte util-card des droits demandés, et une carte ne contient jamais de cartes : les droits gardent leurs rangs',
+		'production/map/ui/Plan.u.php:getBedsByTable' => 'posée dans la carte util-card d\'un jardin, et une carte ne contient jamais de cartes : les planches gardent leurs rangs',
+		'production/toolbox/ui/Tool.u.php:getPlaces' => 'posée dans la carte util-deck d\'un outil, sur l\'accueil des outils, et une carte ne contient jamais de cartes : les pluviomètres et les compteurs gardent leurs rangs',
 	];
 
 	public function init() {
 
 		foreach($this->getPhpTokens(['util-table-stack']) as $file => $tokens) {
 
-			if(in_array($file, self::EXCLUDED, TRUE) or str_ends_with($file, '.t.php')) {
+			if(in_array($file, self::EXCLUDED, TRUE) or str_contains($file, '/test/')) {
 				continue;
 			}
 

@@ -19,3 +19,10 @@ Pied en fleur, en parterre de fleurs à couper. Calé sur l'ancien module. Propo
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#4d7a5c` les tiges et les feuilles sombres · `#6f9a78` les feuilles claires · `#6a4fc0` l'étoile des sépales · `#ece6f8` la corolle.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les sépales ne se rejoignent pas autour de la coupe, les éperons manquent, et les feuilles sont de grandes étoiles pointues.
+- Trait retenu : une étoile de cinq sépales, une coupe pâle au milieu, des éperons derrière, sur cinq hampes ; trois feuilles à trois folioles rondes à deux tons.
+- Triangles 80 avant, 100 après, maximum 120.
+- À savoir : trois éperons par fleur au lieu de cinq, une coupe à quatre pans, trois feuilles au lieu de quatre.
+- Source : cette fiche, aucune photo mesurée.

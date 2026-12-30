@@ -157,11 +157,11 @@ class DistributionMovedTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(1, preg_match('/<input(?=[^>]*name="notify")(?=[^>]*value="1")(?=[^>]*checked="checked")[^>]*>/', $body), 'prévenir n\'est pas le choix par défaut');
 		$this->assertTrue(str_contains($body, 'data-moved=""'), 'le groupe ne porte pas la marque que le script montre au changement de jour');
-		$this->assertEquals(1, preg_match('/<input(?=[^>]*name="deliveryDate")(?=[^>]*data-day="2026-07-23")(?=[^>]*oninput="AmapDistribution.changeDay\(this\)")[^>]*>/', $body), 'le jour ne porte pas la bascule du groupe');
+		$this->assertEquals(1, preg_match('/<input(?=[^>]*name="deliveryDate")(?=[^>]*value="2026-07-23")[^>]*>/', $body), 'le champ du jour ne part pas du jour de la date');
 
 		$body = $this->panel($this->nth($cDistribution, 5));
 
-		$this->assertFalse(str_contains($body, 'name="notify"') or str_contains($body, 'data-day='), 'une date sans panier engagé propose de prévenir');
+		$this->assertFalse(str_contains($body, 'name="notify"') or str_contains($body, 'data-moved='), 'une date sans panier engagé propose de prévenir');
 
 	}
 
@@ -225,7 +225,7 @@ class DistributionMovedTest extends SubscriptionFixtureTest {
 
 		$action = $post($this->nth($cDistribution, 5), '2026-08-06', ['notify' => '1']);
 
-		$this->assertEquals('Distribution::updated', new \ReflectionProperty(\ReloadAction::class, 'fqn')->getValue($action), 'le seul créneau enregistré annonce des e-mails');
+		$this->assertEquals('Distribution::updatedNotified', new \ReflectionProperty(\ReloadAction::class, 'fqn')->getValue($action), 'le seul créneau changé s\'annonce comme un déplacement, ou ne s\'annonce pas');
 
 	}
 
@@ -1396,6 +1396,7 @@ class DistributionMovedTest extends SubscriptionFixtureTest {
 		$eSubscriptionRecord = $this->record($eSubscription);
 
 		$this->assertEquals([1, 1], [$eSubscriptionRecord['distributionsCanceled'], $eSubscriptionRecord['distributionsDeducted']], 'témoin : la carte de l\'accueil ne compte pas une date annulée et une livraison déduite');
+		$this->assertTrue(str_ends_with($this->flatten(SubscriptionUi::getSignedAmount($eSubscriptionRecord)), '3 distributions, 1 date annulée et 1 livraison déduite'), 'le montant de la fiche du producteur n\'énumère pas ses dates en une phrase');
 		$this->assertEquals([62.5, 37.5], [$eSubscriptionRecord['amountBefore'], $eSubscriptionRecord['amountShown']], 'le montant ne retire pas les deux paniers');
 
 		$this->assertEquals(
@@ -1572,6 +1573,72 @@ class DistributionMovedTest extends SubscriptionFixtureTest {
 		);
 
 		$this->assertEquals($slots, $eDistributionRead->extracts(['slotStart', 'slotEnd']), 'le refus a écrit le créneau posté avec le jour');
+
+	}
+
+	/**
+	 * Le jour visé porte une distribution : tenue, elle y a lieu, annulée, elle n'y a pas lieu et se rétablit. Le
+	 * refus dit laquelle des deux, à la saisie puis à l'écriture, quand une autre date y arrive entre les deux.
+	 */
+	public function testADayTakenByACanceledDistributionSaysSo(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, , $cDistribution] = $this->movedScene('Ulrich');
+
+		$eConfiguration = ConfigurationLib::readByStructure($this->sceneAmap);
+		$eDistributionOther = $this->nth($cDistribution, 5);
+		$dayOther = $eDistributionOther['shopDate']['deliveryDate'];
+
+		$move = function(string $day) use ($cDistribution, $eConfiguration): array {
+
+			$fw = new \FailWatch();
+
+			DistributionLib::updateDay(DistributionLib::getById($this->nth($cDistribution, 3)['id']), $eConfiguration, $day);
+
+			return array_column($fw->get(), 1);
+
+		};
+
+		$this->assertEquals(['Distribution::deliveryDate.free'], $move($dayOther), 'le jour d\'une distribution tenue est refusé comme tel');
+
+		$this->cancel($eDistributionOther);
+
+		$this->assertEquals(['Distribution::deliveryDate.freeCanceled'], $move($dayOther), 'le jour d\'une distribution annulée est dit pris par une distribution qui a lieu');
+		$this->assertEquals('La distribution de ce jour-là est annulée. Rétablissez-la, ou choisissez un autre jour.', AlertUi::getError('Distribution::deliveryDate.freeCanceled'), 'et le refus dit les deux gestes possibles');
+
+		// Le jour est libre quand le premier geste le lit, et l'autre date y arrive avant son écriture.
+		$eDistributionStale = DistributionLib::getById($this->nth($cDistribution, 3)['id']);
+
+		$fw = new \FailWatch();
+
+		DistributionLib::updateDay($eDistributionStale, $eConfiguration, '2026-07-25');
+
+		$this->assertEquals([], $fw->get(), 'témoin : le jour est libre à la lecture');
+
+		// Sans le Lib, qui ne déplace pas une date annulée : elle y est arrivée tenue, puis le bureau l'a annulée.
+		\shop\Date::model()->update($eDistributionOther['shopDate'], ['deliveryDate' => '2026-07-25']);
+
+		$write = function() use ($eDistributionStale): ?string {
+
+			try {
+				DistributionLib::updateShopDate($eDistributionStale);
+			} catch(\FailAction $e) {
+				return new \ReflectionProperty(\FailAction::class, 'fail')->getValue($e);
+			}
+
+			return NULL;
+
+		};
+
+		$this->assertEquals('amap\\Distribution::deliveryDate.freeCanceled', $write(), 'à l\'écriture, le refus ne dit pas que la distribution du jour est annulée');
+
+		// Écrit en direct : le rétablissement par le Lib relirait un jour que le décor a posé à la main.
+		Distribution::model()->update($eDistributionOther, ['status' => Distribution::ACTIVE]);
+
+		$this->assertEquals('amap\\Distribution::deliveryDate.free', $write(), 'à l\'écriture, le jour d\'une distribution tenue n\'est plus refusé comme tel');
 
 	}
 

@@ -27,6 +27,11 @@ class HarvestMonthTest extends SeriesFixtureTest {
 	const WEEK_BEFORE = '2024-W30';
 	const WEEK_AFTER = '2024-W32';
 
+	/** L'année de ces semaines, sans quoi la récolte serait refusée. */
+	protected function getSeason(): int {
+		return 2024;
+	}
+
 	/** Le mois que porte le jeudi d'une semaine, c'est-à-dire celui qui en porte le plus de jours. */
 	private function getMonthOfThursday(string $week): string {
 
@@ -158,7 +163,7 @@ class HarvestMonthTest extends SeriesFixtureTest {
 		);
 
 		// En mémoire : une seconde culture de la même espèce sur la même série est refusée par
-		// l'index unique (series, plant), et create() annule alors la transaction du test
+		// l'index unique (series, plant)
 		$eCultivationBuilt = new Cultivation([
 			'series' => $eCultivation['series'],
 			'harvestPeriodExpected' => Cultivation::WEEK,

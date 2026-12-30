@@ -18,7 +18,7 @@ namespace amap;
  *
  * La clé pointe le **rattachement** et non la structure productrice, et c'est ce qui règle le retrait
  * de l'AMAP : un producteur passé en `ARCHIVED` (R-06) ne tient plus que les dates où il a encore un
- * panier à livrer (`getDeliveringSql()`), sans second nettoyage. Rien n'est effacé pour autant, et
+ * panier ou une commande à livrer (`getDeliveringSql()`), sans second nettoyage. Rien n'est effacé pour autant, et
  * une réactivation retrouve ses désignations telles quelles, même régime que la désignation d'un
  * référent (`ProducerLib::archive()`).
  */
@@ -26,12 +26,25 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 	/**
 	 * La condition qui fait tenir une date à un rattachement, sur la jointure qui le lit sous l'alias
-	 * `$producer` : actif, ou retiré qui sert encore une souscription ce jour-là (`getServedSql()`),
-	 * un panier reporté ne comptant que si la feuille le sert.
+	 * `$producer` : actif, ou retiré qui livre encore quelqu'un ce jour-là (`getOwedSql()`).
 	 */
 	public static function getDeliveringSql(string $producer, string $distribution): string {
 
-		return '('.$producer.'.status = '.Producer::model()->format(Producer::ACTIVE).' OR '.self::getServedSql($producer.'.id', $distribution, inContract: TRUE).')';
+		return '('.$producer.'.status = '.Producer::model()->format(Producer::ACTIVE).' OR '.self::getOwedSql($producer.'.id', $distribution).')';
+
+	}
+
+	/**
+	 * Vrai quand le rattachement `$producer` a quelqu'un à livrer le jour `$distribution` : une souscription
+	 * (`getServedSql()`), un panier reporté ne comptant que si la feuille le sert, ou une commande de la
+	 * boutique (`getOrderedSql()`), due comme un panier (`ProducerLib::selectOrdersDue()`).
+	 */
+	private static function getOwedSql(string $producer, string $distribution): \Sql {
+
+		return new \Sql('('.implode(' OR ', [
+			self::getServedSql($producer, $distribution, inContract: TRUE),
+			self::getOrderedSql($producer, $distribution)
+		]).')');
 
 	}
 
@@ -75,9 +88,9 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 	/**
 	 * Vrai quand le rattachement `$producer` ne peut plus se voir retirer le jour `$distribution` :
-	 * un adhérent y a un panier (`getServedSql()`), ou une livraison du producteur y est reportée
-	 * (`getPostponedToSql()`). La règle de `DistributionHolder::acceptDelete()`, que le panneau montre
-	 * et que le retrait applique.
+	 * un adhérent y a un panier (`getServedSql()`), un client y a commandé dans la boutique
+	 * (`getOrderedSql()`), ou une livraison du producteur y est reportée (`getPostponedToSql()`). La
+	 * règle de `DistributionHolder::acceptDelete()`, que le panneau montre et que le retrait applique.
 	 *
 	 * Une ligne absente ou déduite garde aussi sa date : elle est la trace de l'absence ou de la
 	 * déduction de ce jour, que le retrait de la désignation effacerait (décidé le 2026-11-12).
@@ -88,7 +101,35 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 */
 	public static function getSubscribedSql(string $producer, string $distribution): \Sql {
 
-		return new \Sql('('.self::getServedSql($producer, $distribution, inContract: FALSE).' OR '.self::getPostponedToSql($producer, $distribution).')');
+		return new \Sql('('.implode(' OR ', [
+			self::getServedSql($producer, $distribution, inContract: FALSE),
+			self::getOrderedSql($producer, $distribution),
+			self::getPostponedToSql($producer, $distribution)
+		]).')');
+
+	}
+
+	/**
+	 * Vrai quand un client a commandé au producteur sur la date de boutique de cette distribution, une
+	 * commande étant ce que `SaleLib::getOrdersByShopDates()` rend : retirer le producteur la laisserait
+	 * à préparer pour une date où il ne vient plus. Il annule ou reporte sa livraison, ce qui annule la
+	 * commande et prévient le client (décidé le 2026-12-22).
+	 */
+	private static function getOrderedSql(string $producer, string $distribution): \Sql {
+
+		return new \selling\SaleModel()
+			->join(new \selling\ItemModel(), 's2.sale = s1.id AND s2.subscription IS NULL')
+			->where('s1.shopDate', new DistributionModel()
+				->select('shopDate')
+				->whereId(new \Sql($distribution))
+				->getSql('t'))
+			->where('s1.structure', new ProducerModel()
+				->select('producer')
+				->whereId(new \Sql($producer))
+				->getSql('u'))
+			->where('s1.profile', '!=', \selling\Sale::SHARED)
+			->where('s1.preparationStatus', 'IN', [\selling\Sale::CONFIRMED, \selling\Sale::PREPARED])
+			->existsSql();
 
 	}
 
@@ -473,15 +514,16 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * Les distributions actives de son AMAP que ce producteur tient au contrat
 	 * (`DistributionHolder::getStatusesInContract()`), passées comprises, triées par jour : celles d'un
 	 * contrat et de sa copie, que `ContractLib::getDatesMoved()` lit pour caler les échéances de l'une
-	 * sur l'autre. Même bornes que `getUpcomingByProducer()`, sans celle du jour.
+	 * sur l'autre. Même bornes que `getUpcomingByProducer()`, sans celle du jour. Chacune porte l'état
+	 * de sa livraison (`holderStatus`), que `Distribution::isServedByHolder()` lit.
 	 */
 	public static function getInContractByProducer(Producer $eProducer): \Collection {
 
 		$eProducer->expects(['id', 'amap']);
 
-		return DistributionHolder::model()
+		$cDistributionHolder = DistributionHolder::model()
 			->select([
-				'id',
+				'id', 'status',
 				'distribution' => Distribution::getSelection()
 			])
 			->where('m1.status', 'IN', DistributionHolder::getStatusesInContract())
@@ -490,16 +532,21 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			->join(Producer::model(), 'm1.producer = m4.id AND '.self::getDeliveringSql('m4', 'm1.distribution'))
 			->where('m1.producer', $eProducer)
 			->sort(new \Sql('m3.deliveryDate ASC, m2.id ASC'))
-			->getCollection()
-			->getColumnCollection('distribution');
+			->getCollection();
+
+		foreach($cDistributionHolder as $eDistributionHolder) {
+			$eDistributionHolder['distribution']['holderStatus'] = $eDistributionHolder['status'];
+		}
+
+		return $cDistributionHolder->getColumnCollection('distribution');
 
 	}
 
 	/**
 	 * Les dates qu'un producteur tient et que le bureau ne peut pas lui retirer, chacune avec ce qui
 	 * la retient : il a annulé ou reporté sa livraison, ou un adhérent y a un panier, signé ou reporté
-	 * vers elle, ou une de ses livraisons y est reportée (`getSubscribedSql()`), la règle de
-	 * `DistributionHolder::acceptDelete()`. Même borne que
+	 * vers elle, ou un client y a commandé dans la boutique, ou une de ses livraisons y est reportée
+	 * (`getSubscribedSql()`), la règle de `DistributionHolder::acceptDelete()`. Même borne que
 	 * `getDistributionIdsByProducer()`.
 	 *
 	 * @return array<int, string> l'identifiant de la distribution, et `DistributionHolder::CANCELED`,
@@ -535,18 +582,19 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * `$startAt`, du 26 novembre au 26 décembre exclu, puis du 26 décembre au 26 janvier exclu, et prend
 	 * la première distribution de chacun : un mois sépare donc deux dates du rythme, à la semaine près.
 	 * Elle est prise annulée ou non, et une première annulée laisse son mois sans date du rythme plutôt
-	 * que de céder sa place à la suivante.
+	 * que de céder sa place à la suivante. Avec plusieurs jours de distribution (`$weekdays`), chacun a sa
+	 * première du mois (`Configuration::getWeekdayOf()`).
 	 *
 	 * ⚠️ Ce n'est pas le `M1` de la boutique, qui garde d'un mois à l'autre le rang du jour dans le mois
 	 * (`shop\DateLib::getCalendarByShop()`) : une boutique choisit ses jours, une AMAP distribue à jour
 	 * fixe, et « une fois par mois » s'y dit de la première distribution de chaque mois de la période.
 	 */
-	public static function getRhythmDates(string $frequency, string $startAt, string $endAt, array $dates): array {
+	public static function getRhythmDates(string $frequency, string $startAt, string $endAt, array $dates, array $weekdays): array {
 
 		$monday = self::getWeekStart($startAt);
 
 		$rhythm = [];
-		$monthPrevious = NULL;
+		$monthsPrevious = [];
 
 		foreach($dates as $date) {
 
@@ -557,12 +605,13 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			if($frequency === Producer::M1) {
 
 				$month = self::getRhythmMonth($startAt, $date);
+				$weekday = Configuration::getWeekdayOf($date, $weekdays) ?? 0;
 
-				if($month !== $monthPrevious) {
+				if($month !== ($monthsPrevious[$weekday] ?? NULL)) {
 					$rhythm[] = $date;
 				}
 
-				$monthPrevious = $month;
+				$monthsPrevious[$weekday] = $month;
 
 				continue;
 
@@ -628,6 +677,9 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * Aucune date à partir de `$from` n'a encore été choisie : celles du rythme s'ouvrent cochées, sans
 	 * être des exceptions. Avant `$from`, une date du rythme qu'il ne tient pas s'ouvre décochée, même
 	 * gagnée hors de l'ancienne période : il l'a laissée, et elle devient une exception de sa fiche.
+	 * Une date à partir de `$from` s'ouvre aussi décochée quand elle tombe un jour de distribution où il
+	 * ne tient aucune date, alors qu'il en tient un autre jour : un producteur du mardi le reste quand
+	 * l'AMAP ajoute des vendredis.
 	 */
 	public static function getHolderCalendarByProducer(Producer $eProducer, \Collection $cDistributionDesignable, ?string $from = NULL): array {
 
@@ -680,17 +732,24 @@ class DistributionHolderLib extends DistributionHolderCrud {
 		$dates = DistributionLib::getDeliveryDatesByAmap($eProducer['amap']);
 		$held = self::getDistributionIdsByProducer($eProducer, DistributionHolder::getStatusesDesignated());
 
-		$rhythm = ($eProducer['datesFrequency'] === NULL) ? [] : self::getRhythmDates($eProducer['datesFrequency'], $periodStart, $periodEnd, $dates);
+		$weekdays = ConfigurationLib::getWeekdaysByStructure($eProducer['amap']);
+		$weekdaysHeld = ($from === NULL) ? [] : self::getWeekdaysHeld($eProducer, $weekdays);
+
+		$rhythm = ($eProducer['datesFrequency'] === NULL) ? [] : self::getRhythmDates($eProducer['datesFrequency'], $periodStart, $periodEnd, $dates, $weekdays);
 
 		$distributionsUnchecked = [];
 		$distributionsExtra = [];
 
 		foreach($cDistributionDesignable as $eDistribution) {
 
-			$isRhythm = in_array($eDistribution['shopDate']['deliveryDate'], $rhythm, TRUE);
-			$isHeld = in_array($eDistribution['id'], $held, TRUE);
+			$deliveryDate = $eDistribution['shopDate']['deliveryDate'];
 
-			if($isRhythm and $isHeld === FALSE and ($from === NULL or $eDistribution['shopDate']['deliveryDate'] < $from)) {
+			$isRhythm = in_array($deliveryDate, $rhythm, TRUE);
+			$isHeld = in_array($eDistribution['id'], $held, TRUE);
+			$isAdded = ($from !== NULL and $deliveryDate >= $from);
+			$isOtherDay = ($weekdaysHeld !== [] and in_array(Configuration::getWeekdayOf($deliveryDate, $weekdays), $weekdaysHeld, TRUE) === FALSE);
+
+			if($isRhythm and $isHeld === FALSE and ($isAdded === FALSE or $isOtherDay)) {
 				$distributionsUnchecked[] = $eDistribution['id'];
 			} else if($isRhythm === FALSE and $isHeld) {
 				$distributionsExtra[] = $eDistribution['id'];
@@ -698,7 +757,21 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		}
 
-		return self::calculateHolderCalendar($cDistributionDesignable, $dates, self::getLockedByProducer($eProducer), $eProducer['datesFrequency'], $periodStart, $periodEnd, $distributionsUnchecked, $distributionsExtra);
+		return self::calculateHolderCalendar($cDistributionDesignable, $dates, $weekdays, self::getLockedByProducer($eProducer), $eProducer['datesFrequency'], $periodStart, $periodEnd, $distributionsUnchecked, $distributionsExtra);
+
+	}
+
+	/** Ceux des jours de distribution `$weekdays` où ce producteur tient ou a tenu une date. */
+	private static function getWeekdaysHeld(Producer $eProducer, array $weekdays): array {
+
+		$weekdaysHeld = DistributionHolder::model()
+			->select(['distribution' => ['shopDate' => ['deliveryDate']]])
+			->whereProducer($eProducer)
+			->whereStatus('IN', DistributionHolder::getStatusesDesignated())
+			->getCollection()
+			->makeArray(fn(DistributionHolder $eDistributionHolder): ?int => Configuration::getWeekdayOf($eDistributionHolder['distribution']['shopDate']['deliveryDate'], $weekdays));
+
+		return array_values(array_unique($weekdaysHeld));
 
 	}
 
@@ -766,27 +839,31 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		$eProducer->expects(['amap']);
 
-		return self::calculateHolderCalendar($cDistributionDesignable, DistributionLib::getDeliveryDatesByAmap($eProducer['amap']), self::getLockedByProducer($eProducer), $frequency, $periodStart, $periodEnd, $distributionsUnchecked, $distributionsExtra);
+		return self::calculateHolderCalendar($cDistributionDesignable, DistributionLib::getDeliveryDatesByAmap($eProducer['amap']), ConfigurationLib::getWeekdaysByStructure($eProducer['amap']), self::getLockedByProducer($eProducer), $frequency, $periodStart, $periodEnd, $distributionsUnchecked, $distributionsExtra);
 
 	}
 
 	/**
 	 * Les dates désignables de la période, rangées par mois, chacune cochée ou non :
-	 * - une date que le bureau ne peut pas retirer (`$locked`), parce que le producteur en a annulé ou
-	 *   reporté la livraison ou qu'un adhérent y a un panier, reste cochée et verrouillée, la
-	 *   synchronisation la garde (`synchronizeByProducer()`), et porte sa cause dans `lock`
-	 *   (`DistributionHolder::CANCELED`, `POSTPONED` ou `ACTIVE`, NULL pour une date libre) ;
+	 * - une date dont le producteur a annulé ou reporté la livraison (`$locked`) n'est pas cochée
+	 *   (`isSkipped`) : il ne la livre plus, et son calendrier ne la compte pas non plus ;
+	 * - une date où un adhérent ou un client est engagé reste cochée et verrouillée. La synchronisation
+	 *   garde les unes et les autres (`synchronizeByProducer()`) ;
 	 * - une date du rythme est cochée, sauf décochée à la main ;
 	 * - une autre date n'est cochée qu'en plus.
 	 *
-	 * `open` compte les dates que le bureau peut cocher ou décocher, celles que « Tout cocher » touche.
+	 * `weekdayRhythm` est le jour de distribution auquel la date se rattache (`Configuration::getWeekdayOf()`), que
+	 * « Cocher les mardis » prend.
+	 *
+	 * `open` compte les dates que le bureau peut cocher ou décocher, celles que « Tout cocher » touche,
+	 * et `locked` celles que quelqu'un attend encore.
 	 *
 	 * La marche « La période » d'un contrat rend ses dates tenues dans la même forme
 	 * (`ContractLib::getHeldCalendar()`).
 	 *
 	 * Les identifiants postés se comparent sans type : ils arrivent en chaînes de l'adresse.
 	 */
-	public static function calculateHolderCalendar(\Collection $cDistributionDesignable, array $dates, array $locked, ?string $frequency, string $periodStart, string $periodEnd, array $distributionsUnchecked, array $distributionsExtra): array {
+	public static function calculateHolderCalendar(\Collection $cDistributionDesignable, array $dates, array $weekdays, array $locked, ?string $frequency, string $periodStart, string $periodEnd, array $distributionsUnchecked, array $distributionsExtra): array {
 
 		$calendar = [
 			'frequency' => $frequency,
@@ -796,10 +873,11 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			'months' => [],
 			'total' => 0,
 			'checked' => 0,
-			'open' => 0
+			'open' => 0,
+			'locked' => 0
 		];
 
-		$rhythm = ($frequency === NULL) ? [] : self::getRhythmDates($frequency, $periodStart, $periodEnd, $dates);
+		$rhythm = ($frequency === NULL) ? [] : self::getRhythmDates($frequency, $periodStart, $periodEnd, $dates, $weekdays);
 
 		foreach($cDistributionDesignable as $eDistribution) {
 
@@ -811,21 +889,23 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 			$isRhythm = in_array($date, $rhythm, TRUE);
 			$isLocked = array_key_exists($eDistribution['id'], $locked);
+			$isSkipped = ($isLocked and $locked[$eDistribution['id']] !== DistributionHolder::ACTIVE);
 
-			$isChecked = (
+			$isChecked = ($isSkipped === FALSE and (
 				$isLocked or
 				($isRhythm and in_array($eDistribution['id'], $distributionsUnchecked) === FALSE) or
 				($isRhythm === FALSE and in_array($eDistribution['id'], $distributionsExtra))
-			);
+			));
 
 			$day = new \DateTimeImmutable($date);
 
 			$calendar['months'][$day->format('Y-m')][$eDistribution['id']] = [
 				'weekday' => (int)$day->format('N'),
+				'weekdayRhythm' => Configuration::getWeekdayOf($date, $weekdays),
 				'day' => (int)$day->format('j'),
 				'isRhythm' => $isRhythm,
 				'isLocked' => $isLocked,
-				'lock' => $locked[$eDistribution['id']] ?? NULL,
+				'isSkipped' => $isSkipped,
 				'isChecked' => $isChecked
 			];
 
@@ -837,6 +917,8 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 			if($isLocked === FALSE) {
 				$calendar['open']++;
+			} else if($isSkipped === FALSE) {
+				$calendar['locked']++;
 			}
 
 		}
@@ -855,7 +937,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * Lit les porteurs que `fillDistributions()` a posés, et le calendrier de toute l'AMAP dans
 	 * `$cDistribution`, où « chaque mois » trouve sa première date (`getRhythmDates()`). Aucune requête.
 	 */
-	public static function fillOffRhythm(\Collection $cProducer, \Collection $cDistribution): void {
+	public static function fillOffRhythm(\Collection $cProducer, \Collection $cDistribution, array $weekdays): void {
 
 		$dates = [];
 
@@ -871,7 +953,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 		foreach($cProducer as $eProducer) {
 
 			if($eProducer['datesFrequency'] !== NULL) {
-				$rhythms[] = [$eProducer, self::getRhythmDates($eProducer['datesFrequency'], $eProducer['datesStartAt'], $eProducer['datesEndAt'], $dates)];
+				$rhythms[] = [$eProducer, self::getRhythmDates($eProducer['datesFrequency'], $eProducer['datesStartAt'], $eProducer['datesEndAt'], $dates, $weekdays)];
 			}
 
 		}
@@ -948,11 +1030,28 @@ class DistributionHolderLib extends DistributionHolderCrud {
 				continue;
 			}
 
-			$cDistribution[$eDistributionHolder['distribution']['id']] = $eDistributionHolder['distribution'];
+			// La date telle que le panneau l'a lue : celle que rend `build()` n'a que son `id`, et la
+			// synchronisation lit aussi sa date de boutique.
+			$distributionId = $eDistributionHolder['distribution']['id'];
+			$cDistribution[$distributionId] = $cDistributionDesignable[$distributionId];
 
 		}
 
 		return $cDistribution;
+
+	}
+
+	/** Une distribution supprimée emporte les livraisons refusées ou annulées, seules qu'elle porte encore (`DistributionLib::fillEmpty()`). */
+	public static function deleteByDistributions(\Collection $cDistribution): void {
+
+		$cDistributionHolder = DistributionHolder::model()
+			->select(['id'])
+			->whereDistribution('IN', $cDistribution)
+			->getCollection();
+
+		foreach($cDistributionHolder as $eDistributionHolder) {
+			self::delete($eDistributionHolder);
+		}
 
 	}
 
@@ -966,11 +1065,11 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 *
 	 * ⚠️ Une date ne se retire que si `DistributionHolder::acceptDelete()` l'admet. Une livraison que
 	 * le producteur a annulée ou reportée garde la trace de ce qui est arrivé à ses paniers, une date
-	 * où un adhérent a un panier, signé ou reporté vers elle, lui est due : seul le producteur peut
-	 * l'annuler ou la reporter, et une date vers laquelle une livraison est reportée, par le producteur
-	 * ou par le bureau, a été annoncée aux adhérents, brouillons compris (`getSubscribedSql()`). Le panneau les montre
-	 * cochées sans les laisser décocher (`DistributionUi::getHolderCalendar()`), et une ligne qui
-	 * manquerait au POST est gardée.
+	 * où un adhérent a un panier, signé ou reporté vers elle, ou un client une commande, leur est due :
+	 * seul le producteur peut l'annuler ou la reporter, et une date vers laquelle une livraison est
+	 * reportée, par le producteur ou par le bureau, a été annoncée aux adhérents, brouillons compris
+	 * (`getSubscribedSql()`). Le panneau les montre cochées sans les laisser décocher
+	 * (`DistributionUi::getHolderCalendar()`), et une ligne qui manquerait au POST est gardée.
 	 *
 	 * Un brouillon ne retient pas la date : il en perd la ligne et la grille
 	 * (`SubscriptionDistributionLib::deleteDraftByDistributions()`), et devient ce qu'il serait s'il
@@ -978,8 +1077,10 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * signer tel quel, parce que ce minimum juge le choix de l'adhérent et non le retrait du
 	 * producteur, comme pour une souscription signée qui perd une date annulée (décidé le 2026-11-12).
 	 *
-	 * Les verrous se prennent dans l'ordre de tout le paquet (`DistributionLib::lockAmap()`), contrats
-	 * puis souscriptions puis lignes :
+	 * Les verrous se prennent dans l'ordre de tout le paquet (`DistributionLib::lockAmap()`), AMAP puis
+	 * contrats puis souscriptions puis lignes :
+	 * 0. l'AMAP, que l'annulation du bureau prend avant de lire les dates d'accueil des paniers
+	 *    qu'elle reporte (`DistributionLib::deductCollection()`) ;
 	 * 1. les contrats du producteur (`SubscriptionLib::lockContractsByProducer()`), ce qui sérialise
 	 *    une signature ou une souscription concurrente, qui rendent une date souscrite par sa ligne ;
 	 * 2. ses désignations, relues sous verrou avec `subscribed` (`getSubscribedSql()`). Un `FOR UPDATE` ne
@@ -988,29 +1089,45 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 *    contrats ;
 	 * 3. les brouillons et leurs lignes, retirés des dates qui partent ;
 	 * 4. les désignations retirées puis créées, les dates neuves écartées des contrats qui portent une
-	 *    sélection (`ContractExclusionLib::excludeHeldLater()`), et les montants recalculés après
+	 *    sélection ou ne livrent pas ce jour (`ContractExclusionLib::excludeHeldLater()`), et les montants recalculés après
 	 *    toutes ces écritures, ceux des brouillons par leurs souscriptions,
-	 *    `recalculateByDistributions()` ne retrouvant plus une souscription dont la ligne est partie.
+	 *    `recalculateByDistributions()` ne retrouvant plus une souscription dont la ligne est partie ;
+	 * 5. les dates de boutique (`updateShopCatalogs()`), dernières dans l'ordre des verrous avec leurs
+	 *    commandes, relues sur les dates retirées (`checkWithdrawnOrders()`).
+	 *
+	 * `$cDistributionOpen` porte les dates que le panneau laissait décocher à son ouverture. L'une d'elles,
+	 * décochée et retenue depuis, refuse tout l'enregistrement avant la première écriture : gardée sans un
+	 * mot, elle ferait croire au retrait (décidé le 2026-12-22). Une date déjà figée à l'ouverture n'y est
+	 * pas : sa case grisée n'est pas postée, et son absence ne dit rien. `$property` est ce que le panneau
+	 * coche, une date (`distribution`) ou un producteur (`producer`), et donc la phrase du refus.
 	 *
 	 * Une absence qui reporte un panier vers la date pendant le retrait ne prend que le verrou de sa
 	 * souscription, mais `SubscriptionDistribution::acceptHost()` exige que la souscription garde déjà
 	 * la date, qui est alors souscrite. Le report d'une livraison par le producteur
 	 * (`cancelDelivery()`) prend, après celui de l'AMAP et dans le même ordre, le verrou des contrats,
 	 * et relit sa date d'accueil dessous : il part après un retrait qui l'a précédé, et se refuse si sa date est partie, ou
-	 * passe avant, et le retrait lit alors la date d'accueil qu'il a écrite. ⚠️ Le report par le
-	 * bureau (`DistributionLib::cancelCollection()`) lit sa date d'accueil avant sa transaction et ne
-	 * prend pas le verrou des contrats : un retrait de cette date au même instant n'est pas exclu, et
-	 * le fermer demanderait le verrou des contrats de chaque producteur reporté.
+	 * passe avant, et le retrait lit alors la date d'accueil qu'il a écrite. Le report par le bureau
+	 * (`DistributionLib::cancelCollection()`) se sérialise de même par le verrou de l'AMAP : parti
+	 * après un retrait, il choisit sa date d'accueil parmi celles qui restent ; parti avant, le
+	 * retrait lit la date souscrite par les paniers qu'il y a reportés, et la garde.
+	 *
+	 * Rend les dates qui viennent d'être ajoutées, dont le geste dit qui n'y a pas de panier
+	 * (`SubscriptionLib::countUnserved()`).
 	 */
-	public static function synchronizeByProducer(Producer $eProducer, \Collection $cDistributionDesignable, \Collection $cDistribution): void {
+	public static function synchronizeByProducer(Producer $eProducer, \Collection $cDistributionDesignable, \Collection $cDistribution, \Collection $cDistributionOpen = new \Collection(), string $property = 'distribution'): \Collection {
+
+		$eProducer->expects(['amap', 'producer']);
 
 		DistributionHolder::model()->beginTransaction();
 
+			DistributionLib::lockAmap($eProducer['amap']);
 			SubscriptionLib::lockContractsByProducer($eProducer);
 
 			$cDistributionHolder = DistributionHolder::model()
 				->select(DistributionHolder::getSelection() + [
-					'subscribed' => new \Sql(self::getSubscribedSql('m1.producer', 'm1.distribution'), 'bool')
+					'subscribed' => new \Sql(self::getSubscribedSql('m1.producer', 'm1.distribution'), 'bool'),
+					'ordered' => new \Sql(self::getOrderedSql('m1.producer', 'm1.distribution'), 'bool'),
+					'hosting' => new \Sql(self::getPostponedToSql('m1.producer', 'm1.distribution'), 'bool')
 				])
 				->whereProducer($eProducer)
 				->where('m1.distribution', 'IN', $cDistributionDesignable)
@@ -1021,19 +1138,35 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			$cDistributionHolderWithdrawn = new \Collection();
 			$cDistributionChanged = new \Collection();
 
+			$fw = new \FailWatch();
+
 			foreach($cDistributionHolder as $eDistributionHolder) {
 
-				$distributions[] = $eDistributionHolder['distribution']['id'];
+				$distributionId = $eDistributionHolder['distribution']['id'];
+				$distributions[] = $distributionId;
 
 				if(
-					$eDistributionHolder['status'] === DistributionHolder::ACTIVE and
-					$cDistribution->offsetExists($eDistributionHolder['distribution']['id']) === FALSE and
-					$eDistributionHolder->acceptDelete()
+					$eDistributionHolder['status'] !== DistributionHolder::ACTIVE or
+					$cDistribution->offsetExists($distributionId)
 				) {
+					continue;
+				}
+
+				if($eDistributionHolder->acceptDelete()) {
 					$cDistributionHolderWithdrawn[] = $eDistributionHolder;
+				} else if($eDistributionHolder['subscribed'] and $cDistributionOpen->offsetExists($distributionId)) {
+
+					self::failTaken($property, $eDistributionHolder->getTakenReason(), $eProducer, $cDistributionDesignable[$distributionId]['shopDate']);
+
+					// Un engagement retient d'un coup toutes les dates d'un contrat : une seule suffit à refuser,
+					// et la page rechargée montre les autres figées.
+					break;
+
 				}
 
 			}
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => DistributionHolder::model()->rollBack());
 
 			$cDistributionWithdrawn = $cDistributionHolderWithdrawn->getColumnCollection('distribution');
 
@@ -1046,7 +1179,8 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 			$cDistributionCreated = new \Collection();
 
-			foreach($cDistribution as $eDistribution) {
+			// Une date vide a pu être supprimée depuis l'affichage du panneau : elle ne reçoit plus personne.
+			foreach(DistributionLib::selectExisting($cDistribution) as $eDistribution) {
 
 				if(in_array($eDistribution['id'], $distributions, TRUE) === FALSE) {
 
@@ -1069,7 +1203,124 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			SubscriptionPaymentLib::recalculateByDistributions($cDistributionChanged);
 			SubscriptionPaymentLib::recalculateBySubscriptions($cSubscriptionDraft);
 
+			self::checkWithdrawnOrders($eProducer, $cDistributionWithdrawn, $property);
+
+			self::updateShopCatalogs($eProducer, $cDistributionWithdrawn, FALSE);
+			self::updateShopCatalogs($eProducer, $cDistributionCreated, TRUE);
+
 		DistributionHolder::model()->commit();
+
+		return $cDistributionCreated;
+
+	}
+
+	/**
+	 * Les ventes d'une livraison qui s'annule ou se reporte, relues une fois leur date de boutique
+	 * verrouillée : une commande ou un règlement arrivés depuis la première lecture comptent, et le
+	 * client de cette commande est prévenu avec les autres.
+	 */
+	private static function reloadSales(DistributionHolder $e): \Collection {
+
+		$cSale = SaleLib::getByHolder($e, lock: TRUE);
+
+		DistributionLib::fillHolderOrders($e, lock: TRUE);
+
+		return $cSale;
+
+	}
+
+	/**
+	 * Refuse le retrait d'une date où un client vient de commander. La boutique écrit une commande sous
+	 * le verrou de sa date (`\shop\SaleLib::createForShop()`), le dernier rang de l'ordre de
+	 * `DistributionLib::lockAmap()` : `subscribed`, lu bien avant, peut l'avoir manquée, et tout
+	 * l'enregistrement se défait.
+	 */
+	private static function checkWithdrawnOrders(Producer $eProducer, \Collection $cDistributionWithdrawn, string $property): void {
+
+		if($cDistributionWithdrawn->empty()) {
+			return;
+		}
+
+		DistributionLib::lockShopDates($cDistributionWithdrawn);
+
+		$cDate = $cDistributionWithdrawn->getColumnCollection('shopDate');
+		$ccSaleOrder = SaleLib::getOrdersByShopDates($cDate, $eProducer, lock: TRUE);
+
+		$fw = new \FailWatch();
+
+		foreach($cDate as $eDate) {
+
+			if($ccSaleOrder->offsetExists($eDate['id'])) {
+				self::failTaken($property, 'ordered', $eProducer, $eDate);
+			}
+
+		}
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => DistributionHolder::model()->rollBack());
+
+	}
+
+	/**
+	 * Le refus d'une date retenue depuis l'ouverture du panneau, sous la case qui l'a décochée : le
+	 * producteur décoche des dates, le bureau des producteurs. `$reason` est celle que rend
+	 * `DistributionHolder::getTakenReason()`.
+	 */
+	private static function failTaken(string $property, string $reason, Producer $eProducer, \shop\Date $eDate): void {
+
+		match($property) {
+			'distribution' => DistributionHolder::fail('distribution.'.$reason, ['date' => $eDate['deliveryDate']], wrapper: 'distributions'),
+			'producer' => DistributionHolder::fail('producer.'.$reason, ['name' => $eProducer['producer']['name']], wrapper: 'producers')
+		};
+
+	}
+
+	/**
+	 * La boutique de l'AMAP vend ce que le producteur livre : ses catalogues quittent les dates qu'il ne
+	 * livre plus (`$status` à FALSE) et reviennent sur celles qu'il livre. La boutique ne lit que
+	 * `shop\Date.catalogs`, elle ne sait rien des désignations.
+	 *
+	 * Ce qui part se reconnait à la structure du catalogue et non à son rayon : une date peut garder un
+	 * catalogue dont le rayon a été retiré (`\shop\RangeLib::dissociate()`). Ce qui revient se borne aux
+	 * rayons `AUTO` : un rayon `MANUAL` s'ouvre date par date, et rien ne garde celles où il l'était.
+	 *
+	 * ⚠️ Une date sans désignation n'est jamais vidée : une AMAP peut se servir de sa boutique sans dire
+	 * qui livre.
+	 */
+	private static function updateShopCatalogs(Producer $eProducer, \Collection $cDistribution, bool $status): void {
+
+		$eProducer->expects(['producer']);
+
+		if($cDistribution->empty()) {
+			return;
+		}
+
+		$cDate = DistributionLib::lockShopDates($cDistribution);
+
+		if($status) {
+
+			$cCatalog = \shop\Range::model()
+				->whereShop('IN', $cDate->getColumnCollection('shop'))
+				->whereStructure($eProducer['producer'])
+				->whereStatus(\shop\Range::AUTO)
+				->getColumn('catalog');
+
+		} else {
+
+			$cCatalog = \catalog\Catalog::model()
+				->select('id')
+				->whereId('IN', array_merge(...$cDate->getColumn('catalogs')))
+				->whereStructure($eProducer['producer'])
+				->getCollection();
+
+		}
+
+		foreach($cDate as $eDate) {
+
+			foreach($cCatalog as $eCatalog) {
+				\shop\DateLib::updateCatalog($eDate, $eCatalog, $status);
+			}
+
+		}
 
 	}
 
@@ -1099,12 +1350,13 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			return $cProducer;
 		}
 
-		// Les deux termes de `getSubscribedSql()` lus à part : la ligne figée dit lequel la retient.
+		// Les termes de `getSubscribedSql()` lus à part : la ligne figée dit lequel la retient.
 		$cDistributionHolder = DistributionHolder::model()
 			->select([
 				'producer', 'status',
 				'distribution' => ['shopDate' => ['deliveryDate']],
 				'served' => new \Sql(self::getServedSql('m1.producer', 'm1.distribution', inContract: FALSE), 'bool'),
+				'ordered' => new \Sql(self::getOrderedSql('m1.producer', 'm1.distribution'), 'bool'),
 				'hosting' => new \Sql(self::getPostponedToSql('m1.producer', 'm1.distribution'), 'bool')
 			])
 			->whereDistribution($eDistribution)
@@ -1120,7 +1372,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 			$eProducer['eDistributionHolder'] = $eDistributionHolder;
 			$eProducer['isHeld'] = ($eDistributionHolder->notEmpty() and in_array($eDistributionHolder['status'], DistributionHolder::getStatusesDesignated(), TRUE));
-			$eProducer['isLocked'] = ($eDistributionHolder->notEmpty() and ($eDistributionHolder['status'] !== DistributionHolder::ACTIVE or $eDistributionHolder['served'] or $eDistributionHolder['hosting']));
+			$eProducer['isLocked'] = ($eDistributionHolder->notEmpty() and ($eDistributionHolder['status'] !== DistributionHolder::ACTIVE or $eDistributionHolder['served'] or $eDistributionHolder['ordered'] or $eDistributionHolder['hosting']));
 
 		}
 
@@ -1134,8 +1386,9 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * (`SubscriptionDistributionLib::getSheetByProducersAndDistribution()`), qui écarte une date
 	 * qu'aucune vente ne sert plus (`SubscriptionDistribution::getUnservedSql()`), et `absence` quand
 	 * un adhérent y a posé une absence (`getAbsentByProducerAndDistribution()`), lue seulement là où
-	 * ni un panier ni une livraison reportée (`hosting`) ne la retiennent déjà, l'ordre où la ligne
-	 * les dit. Une date tenue sans aucun des trois ne garde que des paniers qui n'y sont plus servis.
+	 * ni un panier, ni une commande (`ordered`), ni une livraison reportée (`hosting`) ne la retiennent
+	 * déjà, l'ordre où la ligne les dit. Une date tenue sans rien de tout cela ne garde que des paniers
+	 * qui n'y sont plus servis.
 	 */
 	private static function fillLockServed(Distribution $eDistribution, \Collection $cDistributionHolder): void {
 
@@ -1158,6 +1411,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			$eDistributionHolder['basket'] = isset($producers[$eDistributionHolder['producer']['id']]);
 			$eDistributionHolder['absence'] = (
 				$eDistributionHolder['basket'] === FALSE and
+				$eDistributionHolder['ordered'] === FALSE and
 				$eDistributionHolder['hosting'] === FALSE and
 				$cDistributionHolderServed->offsetExists($eDistributionHolder['producer']['id']) and
 				SubscriptionDistributionLib::getAbsentByProducerAndDistribution($eDistributionHolder['producer'], $eDistribution, ['status'])->notEmpty()
@@ -1207,6 +1461,16 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	}
 
 	/**
+	 * Les dates ou les producteurs que le panneau laissait décocher à son ouverture, relus dans ses
+	 * champs cachés (`distributionsOpen`, `producersOpen`). Sans `build()` ni refus, parce que cette
+	 * liste n'écrit rien et n'ouvre aucun droit : elle ne sert qu'à refuser un retrait devenu
+	 * impossible, et un identifiant forgé n'y retrouve rien.
+	 */
+	public static function prepareOpen(\Collection $cElement, array $ids): \Collection {
+		return $cElement->find(fn(\Element $e) => in_array((string)$e['id'], $ids, TRUE), clone: FALSE);
+	}
+
+	/**
 	 * « Choisir des producteurs » d'une date : chaque producteur dont la case change voit la date
 	 * cochée ou décochée comme dans le panneau des dates de sa fiche (`synchronizeByProducer()`),
 	 * borné à cette seule date. Ni son rythme ni sa période ne changent : le calendrier de sa fiche
@@ -1223,10 +1487,38 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * (`DistributionLib::lockAmap()`), qu'une transaction commune romprait en prenant les contrats d'un
 	 * producteur après les désignations du précédent. Le bureau qui coche trois producteurs fait ce
 	 * qu'il ferait en enregistrant le panneau de chacun.
+	 *
+	 * `$cProducerOpen` porte les producteurs que le panneau laissait décocher à son ouverture, comme les
+	 * dates de `synchronizeByProducer()`. Le refus passe avant la première transaction, pour qu'aucun
+	 * producteur ne parte quand un autre est retenu. Ce qui arrive ensuite, avant le verrou, est refusé par
+	 * la transaction de son producteur, et ceux d'avant lui sont enregistrés.
+	 *
+	 * Rend les producteurs ajoutés à la date.
 	 */
-	public static function synchronizeByDistribution(Distribution $eDistribution, \Collection $cProducer, \Collection $cProducerChecked): void {
+	public static function synchronizeByDistribution(Distribution $eDistribution, \Collection $cProducer, \Collection $cProducerChecked, \Collection $cProducerOpen = new \Collection()): \Collection {
 
 		$cDistribution = new \Collection([$eDistribution['id'] => $eDistribution]);
+
+		$fw = new \FailWatch();
+
+		foreach($cProducer as $eProducer) {
+
+			$eDistributionHolder = $eProducer['eDistributionHolder'];
+
+			if(
+				$eProducer['isLocked'] and
+				$eDistributionHolder['status'] === DistributionHolder::ACTIVE and
+				$cProducerOpen->offsetExists($eProducer['id']) and
+				$cProducerChecked->offsetExists($eProducer['id']) === FALSE
+			) {
+				self::failTaken('producer', $eDistributionHolder->getTakenReason(), $eProducer, $eDistributionHolder['distribution']['shopDate']);
+			}
+
+		}
+
+		$fw->validate();
+
+		$cProducerAdded = new \Collection();
 
 		foreach($cProducer as $eProducer) {
 
@@ -1236,9 +1528,15 @@ class DistributionHolderLib extends DistributionHolderCrud {
 				continue;
 			}
 
-			self::synchronizeByProducer($eProducer, $cDistribution, $checked ? $cDistribution : new \Collection());
+			$cDistributionCreated = self::synchronizeByProducer($eProducer, $cDistribution, $checked ? $cDistribution : new \Collection(), $cDistribution, 'producer');
+
+			if($cDistributionCreated->notEmpty()) {
+				$cProducerAdded[] = $eProducer;
+			}
 
 		}
+
+		return $cProducerAdded;
 
 	}
 
@@ -1246,8 +1544,8 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * Pose sur chaque producteur le nombre de dates **à venir** qu'il tient (`holds`), en une lecture
 	 * pour toute la liste.
 	 *
-	 * À venir et non depuis toujours : la colonne s'intitule « Livre », le panneau de retrait annonce
-	 * ce que le producteur ne tiendra plus, et ni l'un ni l'autre ne parle des dates déjà distribuées.
+	 * À venir et non depuis toujours : l'agenda du bureau relève les producteurs qui n'ont plus rien à
+	 * livrer, et une date déjà distribuée ne dit rien de ce qu'il reste à tenir.
 	 */
 	public static function fillProducers(\structure\Structure $eStructureAmap, \Collection $cProducer): void {
 
@@ -1299,7 +1597,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 	/**
 	 * Combien de dates à venir ce producteur ne tiendra plus une fois retiré de l'AMAP : celles où il
-	 * ne sert aucune souscription, les autres restant les siennes (`getDeliveringSql()`).
+	 * n'a personne à livrer, les autres restant les siennes (`getDeliveringSql()`).
 	 */
 	public static function countUpcomingUnservedByProducer(Producer $eProducer): int {
 		return self::whereUpcomingUnserved($eProducer)->count();
@@ -1321,7 +1619,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			->join(Distribution::model(), 'm1.distribution = m2.id AND m2.amap = '.$eProducer['amap']['id'].' AND m2.status = '.Distribution::model()->format(Distribution::ACTIVE))
 			->join(\shop\Date::model(), 'm2.shopDate = m3.id AND m3.deliveryDate >= '.\shop\Date::model()->format(\Clock::date()))
 			->whereProducer($eProducer)
-			->where('NOT '.self::getServedSql('m1.producer', 'm1.distribution', inContract: TRUE));
+			->where('NOT '.self::getOwedSql('m1.producer', 'm1.distribution'));
 
 	}
 
@@ -1408,41 +1706,73 @@ class DistributionHolderLib extends DistributionHolderCrud {
 		self::fillDistributions($eProducer['amap'], $cDistributionDeck);
 		DistributionContentLib::fillByProducer($eProducer, $cDistributionDeck);
 		SaleLib::fillSalesRowsByDistributions($eProducer, $cDistributionDeck, $eContract);
+		DistributionLib::fillOrders($cDistributionDeck, $eProducer);
 		DistributionLib::fillPoints($cDistributionDeck);
+		self::fillOrdered($eProducer, $cDistributionDeck);
 
 		return $cDistributionDeck;
 
 	}
 
 	/**
+	 * `ordered` sur chaque date que le producteur tient : s'il y sert une commande par date, qui ne se
+	 * reporte pas (`fillPostpone()`). Une seule lecture pour toutes les dates.
+	 */
+	public static function fillOrdered(Producer $eProducer, \Collection $cDistribution): void {
+
+		$cDistributionHolder = new \Collection();
+
+		foreach($cDistribution as $eDistribution) {
+			$cDistributionHolder[$eDistribution['id']] = new DistributionHolder([
+				'distribution' => $eDistribution,
+				'producer' => $eProducer
+			]);
+		}
+
+		$ccSubscriptionDistribution = SubscriptionDistributionLib::getServedByHolders($cDistributionHolder);
+
+		foreach($cDistribution as $eDistribution) {
+			$eDistribution['ordered'] = self::isOrdered($ccSubscriptionDistribution[$eDistribution['id']]);
+		}
+
+	}
+
+	/**
 	 * Les dates à venir que le bureau a annulées et que ce producteur devait livrer (G11-05) : il les
 	 * lit à leur place parmi ses dates, au lieu qu'elles disparaissent. La livraison reste `ACTIVE`
-	 * quand l'annulation déduit les paniers (`DistributionLib::cancelCollection()`), et une livraison
-	 * `POSTPONED` vient d'un report d'avant son retrait ; celle que le producteur a lui-même annulée
-	 * n'en fait pas partie, la distribution restant active (`getSkippedUpcomingByProducer()`).
+	 * quand l'annulation déduit les paniers (`DistributionLib::cancelCollection()`) ; celle que le
+	 * producteur avait déjà annulée ou reportée garde son état, que la date porte en `holderStatus` avec
+	 * celle qui sert les paniers reportés. Tant que la distribution reste active, elle est à
+	 * `getSkippedUpcomingByProducer()`. Un producteur retiré ne lit que les dates où il devait encore
+	 * un panier (`getDeliveringSql()`).
 	 */
 	public static function getCanceledUpcomingByProducer(Producer $eProducer): \Collection {
 
 		$eProducer->expects(['id', 'amap']);
 
-		return DistributionHolder::model()
+		$cDistributionHolder = DistributionHolder::model()
 			->select([
+				'status',
 				'distribution' => Distribution::getSelection()
 			])
-			->where('m1.status', 'IN', [DistributionHolder::ACTIVE, DistributionHolder::POSTPONED])
+			->where('m1.status', 'IN', [DistributionHolder::ACTIVE, DistributionHolder::POSTPONED, DistributionHolder::CANCELED])
 			->join(Distribution::model(), 'm1.distribution = m2.id AND m2.amap = '.$eProducer['amap']['id'].' AND m2.status = '.Distribution::model()->format(Distribution::CANCELED))
 			->join(\shop\Date::model(), 'm2.shopDate = m3.id AND m3.deliveryDate >= '.\shop\Date::model()->format(\Clock::date()))
+			->join(Producer::model(), 'm1.producer = m4.id AND '.self::getDeliveringSql('m4', 'm1.distribution'))
 			->where('m1.producer', $eProducer)
 			->sort(new \Sql('m3.deliveryDate ASC, m2.id ASC'))
-			->getCollection()
-			->getColumnCollection('distribution');
+			->getCollection();
+
+		return self::getDistributionsWithHolder($eProducer, $cDistributionHolder);
 
 	}
 
 	/**
-	 * Les dates à venir où ce producteur a annulé sa livraison (« Annuler ma livraison »), alors que
-	 * l'AMAP distribue : la livraison passe à `CANCELED`, la distribution reste active, et la date
-	 * reste à son calendrier au lieu de le quitter. Une livraison annulée ne se rétablit pas, comme
+	 * Les dates à venir où ce producteur a annulé ou reporté sa livraison (« Annuler ma livraison »,
+	 * « Reporter ma livraison »), alors que l'AMAP distribue : la livraison passe à `CANCELED` ou à
+	 * `POSTPONED`, que la date porte en `holderStatus` avec celle qui sert les paniers reportés
+	 * (`fillPostponedToByProducer()`). La distribution reste active, et la date reste à son calendrier au
+	 * lieu de le quitter. Une livraison annulée ne se rétablit pas, comme
 	 * l'annonce au producteur le panneau d'annulation (`DistributionHolderUi`).
 	 *
 	 * Elle lit le même producteur que les dates qu'il tient (`getUpcomingByProducer()`) : retiré, il
@@ -1453,18 +1783,101 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		$eProducer->expects(['id', 'amap']);
 
-		return DistributionHolder::model()
+		$cDistributionHolder = DistributionHolder::model()
 			->select([
+				'status',
 				'distribution' => Distribution::getSelection()
 			])
-			->where('m1.status', DistributionHolder::CANCELED)
+			->where('m1.status', 'IN', [DistributionHolder::CANCELED, DistributionHolder::POSTPONED])
 			->join(Distribution::model(), 'm1.distribution = m2.id AND m2.amap = '.$eProducer['amap']['id'].' AND m2.status = '.Distribution::model()->format(Distribution::ACTIVE))
 			->join(\shop\Date::model(), 'm2.shopDate = m3.id AND m3.deliveryDate >= '.\shop\Date::model()->format(\Clock::date()))
 			->join(Producer::model(), 'm1.producer = m4.id AND '.self::getDeliveringSql('m4', 'm1.distribution'))
 			->where('m1.producer', $eProducer)
 			->sort(new \Sql('m3.deliveryDate ASC, m2.id ASC'))
-			->getCollection()
-			->getColumnCollection('distribution');
+			->getCollection();
+
+		return self::getDistributionsWithHolder($eProducer, $cDistributionHolder);
+
+	}
+
+	/** Les dates de ces livraisons d'un producteur, chacune avec l'état de la sienne et la date qui sert ses paniers reportés. */
+	private static function getDistributionsWithHolder(Producer $eProducer, \Collection $cDistributionHolder): \Collection {
+
+		foreach($cDistributionHolder as $eDistributionHolder) {
+			$eDistributionHolder['distribution']['holderStatus'] = $eDistributionHolder['status'];
+		}
+
+		$cDistribution = $cDistributionHolder->getColumnCollection('distribution');
+		self::fillPostponedToByProducer($eProducer, $cDistribution);
+
+		return $cDistribution;
+
+	}
+
+	/**
+	 * Les dates passées que ce producteur devait livrer et qui n'ont pas eu lieu pour lui : l'AMAP a annulé la
+	 * distribution, ou il a annulé sa livraison. Son calendrier les garde barrées une fois leur jour passé, comme il les
+	 * montrait avant (`getCanceledUpcomingByProducer()`, `getSkippedUpcomingByProducer()`). Une livraison reportée n'en
+	 * est que si l'AMAP a annulé la distribution ensuite, et garde son contour : sinon elle reste au contrat
+	 * (`getInContractByProducer()`). Chacune porte l'état de sa livraison (`holderStatus`).
+	 */
+	public static function getCanceledPassedByProducer(Producer $eProducer): \Collection {
+
+		$eProducer->expects(['id', 'amap']);
+
+		$cDistributionHolder = DistributionHolder::model()
+			->select([
+				'status',
+				'distribution' => Distribution::getSelection()
+			])
+			->join(Distribution::model(), 'm1.distribution = m2.id AND m2.amap = '.$eProducer['amap']['id'])
+			->join(\shop\Date::model(), 'm2.shopDate = m3.id AND m3.deliveryDate < '.\shop\Date::model()->format(\Clock::date()))
+			->join(Producer::model(), 'm1.producer = m4.id AND '.self::getDeliveringSql('m4', 'm1.distribution'))
+			->where('m1.producer', $eProducer)
+			->or(
+				fn() => $this->where('m2.status', Distribution::CANCELED)->where('m1.status', 'IN', [DistributionHolder::ACTIVE, DistributionHolder::POSTPONED, DistributionHolder::CANCELED]),
+				fn() => $this->where('m2.status', Distribution::ACTIVE)->where('m1.status', DistributionHolder::CANCELED)
+			)
+			->getCollection();
+
+		foreach($cDistributionHolder as $eDistributionHolder) {
+			$eDistributionHolder['distribution']['holderStatus'] = $eDistributionHolder['status'];
+		}
+
+		return $cDistributionHolder->getColumnCollection('distribution');
+
+	}
+
+	/**
+	 * Pose sur chaque date d'un producteur, `holderStatus` lu, la date qui sert les paniers qu'il y a
+	 * reportés : `postponedTo` et `advanced`, comme `fillPostponedTo()` sur ses désignations. Vide sur une
+	 * date qu'il n'a pas reportée.
+	 */
+	public static function fillPostponedToByProducer(Producer $eProducer, \Collection $cDistribution): void {
+
+		$cDistributionHolder = new \Collection();
+
+		foreach($cDistribution as $eDistribution) {
+
+			$eDistribution->expects(['holderStatus']);
+			$eDistribution['postponedTo'] = new Distribution();
+			$eDistribution['advanced'] = FALSE;
+
+			if($eDistribution['holderStatus'] === DistributionHolder::POSTPONED) {
+				$cDistributionHolder[] = new DistributionHolder([
+					'distribution' => $eDistribution,
+					'producer' => $eProducer
+				]);
+			}
+
+		}
+
+		self::fillPostponedTo($cDistributionHolder);
+
+		foreach($cDistributionHolder as $eDistributionHolder) {
+			$eDistributionHolder['distribution']['postponedTo'] = $eDistributionHolder['postponedTo'];
+			$eDistributionHolder['distribution']['advanced'] = $eDistributionHolder['advanced'];
+		}
 
 	}
 
@@ -1598,8 +2011,9 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * bureau (`cCustomerNotified`, `DistributionLib::fillNotified()`), et ceux qu'aucun e-mail n'atteint faute d'adresse (`cCustomerUnreachable`), ce que la déduction retirerait à chaque souscription
 	 * (`cSubscriptionDistributionDeducted`), leur total (`amountDeducted`), le sous-titre et les rangs
 	 * comme au bureau (`contracts`, `customers` et `withContract`, `DistributionLib::fillCancelContracts()`),
-	 * si les prévenus sont ceux de ce tableau (`notifiedAreDeducted`, `isNotifiedAsDeducted()`) et les
-	 * livraisons reportées sur la date qu'elle ferait suivre (`cSubscriptionDistributionFollowing`).
+	 * si les prévenus sont ceux de ce tableau (`notifiedAreDeducted`, `isNotifiedAsDeducted()`), les
+	 * livraisons reportées sur la date qu'elle ferait suivre (`cSubscriptionDistributionFollowing`) et les
+	 * ventes qui la refusent (`cSaleBlocking`).
 	 */
 	public static function fillCancel(DistributionHolder $e): void {
 
@@ -1610,113 +2024,15 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		DistributionLib::fillNotified($e, new \Collection([$eDistribution['id'] => $eDistribution]));
 
+		$e['cSaleBlocking'] = SaleLib::getBlocking(SaleLib::getByHolder($e));
 		$e['cSubscriptionDistributionFollowing'] = SubscriptionDistributionLib::getHostedFollowing(new \Collection([$eDistribution['id'] => $eDistribution]), $eProducer);
 		$e['cSubscriptionDistributionDeducted'] = SubscriptionDistributionLib::prepareDeductedByDistributions(new \Collection([$eDistribution['id'] => $eDistribution]), $eProducer, $e['cSubscriptionDistributionFollowing']);
 		$e['amountDeducted'] = SubscriptionDistributionLib::getAmountDeductedByCollection($e['cSubscriptionDistributionDeducted']);
-		$e['notifiedAreDeducted'] = self::isNotifiedAsDeducted($e['cSubscriptionDistributionDeducted'], $e['cCustomerNotified'], $e['cCustomerUnreachable']);
+		self::fillNotifiedAreDeducted($e, $e['cSubscriptionDistributionDeducted']);
 
 		DistributionLib::fillCancelContracts($e, $e['cSubscriptionDistributionDeducted'], $e['cSubscriptionDistributionFollowing']);
 
 		DistributionLib::fillWithYear(new \Collection([$eDistribution['id'] => $eDistribution]));
-
-	}
-
-	/**
-	 * La dernière date, passée ou à venir, où l'un de ces producteurs d'une même AMAP a une ligne, quel
-	 * qu'en soit l'état. Une date annulée ou reportée compte comme une date tenue : ce n'est pas une
-	 * date ajoutée qu'il aurait encore à choisir. NULL quand aucun n'a jamais tenu de date.
-	 */
-	public static function getLastDateByProducers(\Collection $cProducer): ?string {
-
-		$cProducer->expects(['id', 'amap']);
-
-		return DistributionHolder::model()
-			->select(['deliveryDate' => new \Sql('MAX(m3.deliveryDate)')])
-			->join(Distribution::model(), 'm1.distribution = m2.id AND m2.amap = '.$cProducer->first()['amap']['id'])
-			->join(\shop\Date::model(), 'm2.shopDate = m3.id')
-			->where('m1.producer', 'IN', $cProducer)
-			->get()['deliveryDate'];
-
-	}
-
-	/**
-	 * Le producteur annule sa livraison (G9-21, planche glacon-9 thème 7). Le geste ne touche que sa
-	 * ligne de désignation : la distribution du collectif et les autres producteurs restent.
-	 *
-	 * La déduction est celle de l'annulation du collectif, bornée à ses souscriptions
-	 * (`DistributionLib::deductCollection()`) : les ventes de la date sont annulées, la désignation
-	 * passe `CANCELED` avec le mot aux adhérents, qui passe par `build()`, et les montants se
-	 * recalculent. Les paniers que d'autres dates avaient reportés sur celle-ci restent dus (G11-05).
-	 * Une vente qui ne change plus refuse le geste en se nommant.
-	 *
-	 * La désignation se verrouille en première lecture de la transaction, et son état se relit sous
-	 * le verrou : de deux gestes simultanés, le second attend le premier, trouve la livraison déjà
-	 * annulée, et se refuse sans rien écrire, là où il déduirait une seconde fois les mêmes paniers
-	 * (H8). Les e-mails partent après la validation de la transaction.
-	 *
-	 * Rend le nombre d'e-mails remis à `SendLib`.
-	 */
-	public static function cancelDelivery(DistributionHolder $e, array $input): int {
-
-		$e->expects(['id', 'cSubscriptionDistributionEngaged', 'distribution' => ['amap', 'shopDate'], 'producer' => ['producer']]);
-
-		$fw = new \FailWatch();
-
-		$e->build(['message'], $input);
-
-		$fw->validate();
-
-		$cSale = SaleLib::getByHolder($e);
-
-		$cSaleBlocking = SaleLib::getBlocking($cSale);
-
-		if($cSaleBlocking->notEmpty()) {
-			DistributionHolder::fail('cancel.sales', ['cSale' => $cSaleBlocking]);
-		}
-
-		$fw->validate();
-
-		$e['status'] = DistributionHolder::CANCELED;
-		$e['canceledAt'] = \Clock::datetime();
-
-		DistributionHolder::model()->beginTransaction();
-
-			$eDistributionHolderLocked = self::lockForCancel($e);
-
-			if($eDistributionHolderLocked->acceptCancel() === FALSE) {
-
-				DistributionHolder::model()->commit();
-				DistributionHolder::fail($eDistributionHolderLocked->getCancelRefusal('status.changed'));
-
-				$fw->validate();
-
-			}
-
-			$cSubscriptionDistributionMoved = DistributionLib::deductCollection(
-				new \Collection([$e['distribution']['id'] => $e['distribution']]),
-				$e['producer'],
-				$e,
-				function() use($e, $cSale): bool {
-
-					if(\selling\SaleLib::updatePreparationStatusCollection($cSale, \selling\Sale::CANCELED) === FALSE) {
-						return FALSE;
-					}
-
-					self::update($e, ['status', 'canceledAt', 'message']);
-
-					return TRUE;
-
-				}
-			);
-
-			if($cSubscriptionDistributionMoved === NULL) {
-				DistributionHolder::model()->commit();
-				$fw->validate();
-			}
-
-		DistributionHolder::model()->commit();
-
-		return self::notifyCancel($e, $cSubscriptionDistributionMoved);
 
 	}
 
@@ -1746,6 +2062,120 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	}
 
 	/**
+	 * La dernière date, passée ou à venir, où ce producteur a une ligne, quel qu'en soit l'état. Une
+	 * date annulée ou reportée compte comme une date tenue : ce n'est pas une date ajoutée qu'il aurait
+	 * encore à choisir. NULL quand il n'a jamais tenu de date.
+	 */
+	public static function getLastDateByProducer(Producer $eProducer): ?string {
+
+		$eProducer->expects(['id', 'amap']);
+
+		return DistributionHolder::model()
+			->select(['deliveryDate' => new \Sql('MAX(m3.deliveryDate)')])
+			->join(Distribution::model(), 'm1.distribution = m2.id AND m2.amap = '.$eProducer['amap']['id'])
+			->join(\shop\Date::model(), 'm2.shopDate = m3.id')
+			->where('m1.producer', $eProducer)
+			->get()['deliveryDate'];
+
+	}
+
+	/**
+	 * Le producteur annule sa livraison (G9-21, planche glacon-9 thème 7). Le geste ne touche que sa
+	 * ligne de désignation : la distribution du collectif et les autres producteurs restent.
+	 *
+	 * La déduction est celle de l'annulation du collectif, bornée à ses souscriptions
+	 * (`DistributionLib::deductCollection()`) : les ventes de la date sont annulées, la désignation
+	 * passe `CANCELED` avec le mot aux adhérents, qui passe par `build()`, et les montants se
+	 * recalculent. Les paniers que d'autres dates avaient reportés sur celle-ci restent dus (G11-05).
+	 * Une vente qui ne change plus refuse le geste en se nommant.
+	 *
+	 * La désignation se verrouille en première lecture de la transaction, et son état se relit sous
+	 * le verrou : de deux gestes simultanés, le second attend le premier, trouve la livraison déjà
+	 * annulée, et se refuse sans rien écrire, là où il déduirait une seconde fois les mêmes paniers
+	 * (H8). Les e-mails partent après la validation de la transaction.
+	 *
+	 * Rend le nombre d'e-mails remis à `SendLib`.
+	 */
+	public static function cancelDelivery(DistributionHolder $e, array $input): int {
+
+		$e->expects(['id', 'cSaleBlocking', 'cSubscriptionDistributionEngaged', 'distribution' => ['amap', 'shopDate'], 'producer' => ['producer']]);
+
+		$fw = new \FailWatch();
+
+		$e->build(['message'], $input);
+
+		$fw->validate();
+
+		if($e['cSaleBlocking']->notEmpty()) {
+			DistributionHolder::fail('cancel.sales', ['cSale' => $e['cSaleBlocking']]);
+		}
+
+		$fw->validate();
+
+		$e['status'] = DistributionHolder::CANCELED;
+		$e['canceledAt'] = \Clock::datetime();
+
+		$cDistributionCanceled = new \Collection([$e['distribution']['id'] => $e['distribution']]);
+		$cDistributionNext = SubscriptionDistributionLib::getDistributionsNext(SubscriptionDistributionLib::getHostedNext($cDistributionCanceled, $e['producer']));
+
+		DistributionHolder::model()->beginTransaction();
+
+			$eDistributionHolderLocked = self::lockForCancel($e, $cDistributionNext);
+
+			if($eDistributionHolderLocked->acceptCancel() === FALSE) {
+
+				DistributionHolder::model()->commit();
+				DistributionHolder::fail($eDistributionHolderLocked->getCancelRefusal('status.changed'));
+
+				$fw->validate();
+
+			}
+
+			DistributionLib::lockShopDates($cDistributionCanceled);
+
+			$cSale = self::reloadSales($e);
+			$cSaleBlocking = SaleLib::getBlocking($cSale);
+
+			if($cSaleBlocking->notEmpty()) {
+
+				DistributionHolder::model()->commit();
+				DistributionHolder::fail('cancel.sales', ['cSale' => $cSaleBlocking]);
+
+				$fw->validate();
+
+			}
+
+			$cSubscriptionDistributionMoved = DistributionLib::deductCollection(
+				$cDistributionCanceled,
+				$e['producer'],
+				$e,
+				$cDistributionNext,
+				function() use($e, $cSale, $cDistributionCanceled): bool {
+
+					if(\selling\SaleLib::updatePreparationStatusCollection($cSale, \selling\Sale::CANCELED) === FALSE) {
+						return FALSE;
+					}
+
+					self::update($e, ['status', 'canceledAt', 'message']);
+					self::updateShopCatalogs($e['producer'], $cDistributionCanceled, FALSE);
+
+					return TRUE;
+
+				}
+			);
+
+			if($cSubscriptionDistributionMoved === NULL) {
+				DistributionHolder::model()->commit();
+				$fw->validate();
+			}
+
+		DistributionHolder::model()->commit();
+
+		return self::notifyCancel($e, $cSubscriptionDistributionMoved);
+
+	}
+
+	/**
 	 * La livraison relue sous verrou, avec ce que `acceptCancel()` juge : deux
 	 * gestes partis de la même lecture s'attendent ici, et le second lit l'état que le premier a
 	 * écrit. Appelée dans la transaction du geste, qui tient le verrou jusqu'à sa fin.
@@ -1755,11 +2185,20 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * souscriptions, ou annuler la date vers laquelle celle-ci fait passer des paniers reportés, et
 	 * chacune doit lire ce que l'autre a écrit. La distribution ensuite, la
 	 * livraison enfin : c'est l'ordre de `DistributionLib::lockForCancelCollection()`, et de
-	 * `restoreCollection()` qui ne verrouille que la distribution. Le geste du producteur et celui du
+	 * `restoreCollection()` qui ne verrouille aucune livraison. Le geste du producteur et celui du
 	 * bureau s'attendent ainsi sur la même ligne, et le second lit la distribution que le premier a
 	 * annulée, au lieu de déduire une seconde fois les mêmes paniers.
+	 *
+	 * Les dates qui reçoivent des paniers du geste se verrouillent avec elle (`$cDistributionHost`) :
+	 * la date d'accueil d'un report, les dates où partent les paniers reportés d'une annulation. Dans
+	 * l'ordre des identifiants, c'est le verrou sous lequel `SaleLib::createByDistribution()` crée les
+	 * ventes d'une date. Pris avant la première lecture qui n'est pas verrouillante, il fige
+	 * l'instantané du geste après l'attente, et les ventes d'accueil que le geste relit sont celles que
+	 * la création a validées. Sans lui, un panier qui arrive pendant la création ne trouverait pas la
+	 * vente née sur la date et resterait sans marque, alors que la passe des ventes écarte toute
+	 * souscription qui a déjà une ligne de vente sur la date.
 	 */
-	public static function lockForCancel(DistributionHolder $e): DistributionHolder {
+	public static function lockForCancel(DistributionHolder $e, \Collection $cDistributionHost = new \Collection()): DistributionHolder {
 
 		$e->expects(['id', 'distribution' => ['amap']]);
 
@@ -1767,8 +2206,11 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		Distribution::model()
 			->select('id')
-			->whereId($e['distribution'])
-			->getForUpdate();
+			->whereId('IN', array_merge([$e['distribution']['id']], $cDistributionHost->getIds()))
+			->whereAmap($e['distribution']['amap'])
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
 
 		return DistributionHolder::model()
 			->select(['status', 'distribution' => ['status', 'shopDate' => ['deliveryDate']], 'producer' => ['status']])
@@ -1809,30 +2251,69 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 	/**
 	 * Ce que le panneau du report montre et que le geste relit : les adhérents prévenus, par la règle
-	 * d'une date déplacée (`DistributionLib::fillNotified()`, paniers servis et adhérents actifs), si
+	 * d'une date déplacée (`DistributionLib::fillNotified()`, paniers servis et second adhérent, dont le
+	 * tour se lit aussi à la date choisie), si
 	 * la livraison sert une commande par date (`ordered`), les dates qui peuvent l'accueillir
 	 * (`cDistributionHost`), celle qui est choisie (`eDistributionHost`), les ventes déjà créées
-	 * (`sales`) et, pour la date choisie, ce que chaque adhérent y reçoit (`received`).
+	 * (`sales`), celles qui refusent le report (`cSaleBlocking`) et, pour la date choisie, ce que chaque
+	 * adhérent y reçoit (`received`) et les ventes qui ne peuvent plus l'accueillir (`cSaleHostBlocking`).
 	 *
 	 * Une commande par date ne se reporte pas : ses produits sont ceux du jour, et la désignation est
 	 * celle du producteur, pas d'un contrat. C'est la règle des paniers qui suivent une date annulée
 	 * (`SubscriptionDistributionLib::getHostedNext()`).
 	 */
-	public static function fillPostpone(DistributionHolder $e, ?int $postponedTo): void {
+	public static function fillPostpone(DistributionHolder $e, ?int $postponedTo, string $side): void {
 
 		$e->expects(['distribution' => ['amap', 'shopDate' => ['deliveryDate']], 'producer' => ['status']]);
 
-		DistributionLib::fillNotified($e);
-
-		$e['notifiedAreDeducted'] = self::isNotifiedAsDeducted($e['cSubscriptionDistributionEngaged'], $e['cCustomerNotified'], $e['cCustomerUnreachable']);
-		$e['ordered'] = self::isOrdered(SubscriptionDistributionLib::getServedByHolder($e));
 		$e['cDistributionHost'] = self::getPostponeHosts($e);
-		$e['eDistributionHost'] = ($postponedTo !== NULL and $e['cDistributionHost']->offsetExists($postponedTo)) ? $e['cDistributionHost'][$postponedTo] : new Distribution();
-		$e['sales'] = SaleLib::getByHolder($e)->find(fn(\selling\Sale $eSale) => $eSale['preparationStatus'] !== \selling\Sale::CANCELED)->count();
-		$e['received'] = $e['eDistributionHost']->empty() ? [] : self::getReceived($e, $e['eDistributionHost']);
+
+		self::fillPostponeHost($e, ($postponedTo !== NULL and $e['cDistributionHost']->offsetExists($postponedTo)) ? $e['cDistributionHost'][$postponedTo] : new Distribution(), $side);
+
+		$e['ordered'] = self::isOrdered(SubscriptionDistributionLib::getServedByHolder($e));
+		$e['sales'] = SaleLib::countBasketsByHolder($e);
+		$e['cSaleBlocking'] = SaleLib::getBlocking(SaleLib::getByHolder($e));
+
+		self::nameSalesBySide($e['cSaleBlocking'], $e, $side);
 
 		DistributionLib::fillCancelContracts($e, $e['cSubscriptionDistributionEngaged'], new \Collection());
 		DistributionLib::fillWithYear(new \Collection([$e['distribution']['id'] => $e['distribution']]));
+
+	}
+
+	/** Les clients de ces ventes, sous le nom que connait le côté qui reporte. Une vente porte la fiche du producteur. */
+	private static function nameSalesBySide(\Collection $cSale, DistributionHolder $e, string $side): void {
+
+		if($side !== Contract::PRODUCER) {
+			SubscriptionLib::nameSalesByAmap($cSale, $e['distribution']['amap']);
+		}
+
+	}
+
+	/** Ce qui dépend de la date choisie : ceux que le report prévient et ce que chacun y reçoit. */
+	private static function fillPostponeHost(DistributionHolder $e, Distribution $eDistributionHost, string $side): void {
+
+		$e['eDistributionHost'] = $eDistributionHost;
+
+		DistributionLib::fillNotified($e, eDistributionHost: $eDistributionHost);
+
+		self::fillNotifiedAreDeducted($e, $e['cSubscriptionDistributionEngaged']);
+		$e['received'] = $eDistributionHost->empty() ? [] : self::getReceived($e, $eDistributionHost, $side);
+		$e['cSaleHostBlocking'] = $eDistributionHost->empty() ? new \Collection() : SaleLib::getBlockingByDistribution($e['cSubscriptionDistributionEngaged'], $eDistributionHost);
+
+		self::nameSalesBySide($e['cSaleHostBlocking'], $e, $side);
+
+	}
+
+	/**
+	 * Si le tableau des paniers nomme déjà les prévenus (`notifiedAreDeducted`), le second adhérent mis à
+	 * part : le panier qu'il devait retirer y est, sous le nom du titulaire.
+	 */
+	private static function fillNotifiedAreDeducted(DistributionHolder $e, \Collection $cSubscriptionDistribution): void {
+
+		$getHolders = fn(\Collection $cCustomer): \Collection => $cCustomer->find(fn(\selling\Customer $eCustomer) => $e['cCustomerSecond']->offsetExists($eCustomer['id']) === FALSE);
+
+		$e['notifiedAreDeducted'] = self::isNotifiedAsDeducted($cSubscriptionDistribution, $getHolders($e['cCustomerNotified']), $getHolders($e['cCustomerUnreachable']));
 
 	}
 
@@ -1907,7 +2388,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 *
 	 * @return array<int, array{subscription: Subscription, number: float}>
 	 */
-	private static function getReceived(DistributionHolder $e, Distribution $eDistributionHost): array {
+	private static function getReceived(DistributionHolder $e, Distribution $eDistributionHost, string $side): array {
 
 		$received = [];
 
@@ -1919,7 +2400,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 			$eSubscription = $eSubscriptionDistribution['subscription'];
 
-			$received[$eSubscription['id']] ??= ['subscription' => $eSubscription, 'number' => 0.0];
+			$received[$eSubscription['id']] ??= ['subscription' => $eSubscription, 'number' => 0.0, 'hosted' => FALSE];
 			$received[$eSubscription['id']]['number'] += $eSubscriptionDistribution['number'] ?? $eSubscription['number'];
 
 		}
@@ -1930,14 +2411,48 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 			if(array_key_exists($eSubscription['id'], $received) and $eSubscriptionDistribution['engaged']) {
 				$received[$eSubscription['id']]['number'] += $eSubscriptionDistribution['number'] ?? $eSubscription['number'];
+				$received[$eSubscription['id']]['hosted'] = TRUE;
 			}
 
 		}
 
-		// Dans l'ordre des adhérents prévenus (`DistributionLib::fillNotified()`).
-		uasort($received, fn(array $first, array $second) => strnatcasecmp($first['subscription']['customer']->getName(), $second['subscription']['customer']->getName()));
+		// Dans l'ordre des adhérents prévenus (`DistributionLib::fillNotified()`, `fillNamed()`).
+		uasort($received, fn(array $first, array $second) => strnatcasecmp($first['subscription']->getCustomerNamed($side)->getName(), $second['subscription']->getCustomerNamed($side)->getName()));
 
 		return $received;
+
+	}
+
+	/**
+	 * Ceux que le geste prévient et ceux qu'il n'atteint pas, sous le nom de leur fiche client
+	 * (`Subscription::getCustomerNamed()`), pour le panneau du producteur. La fiche reste celle de l'AMAP, qui
+	 * porte l'adresse des e-mails : seul son nom change, sur une copie.
+	 */
+	public static function fillNamed(DistributionHolder $e): void {
+
+		$e->expects(['cSubscriptionDistributionEngaged', 'cCustomerNotified', 'cCustomerUnreachable']);
+
+		foreach(['cCustomerNotified', 'cCustomerUnreachable'] as $property) {
+
+			$cCustomer = new \Collection();
+
+			foreach($e[$property] as $eCustomer) {
+
+				$eSubscriptionDistribution = $e['cSubscriptionDistributionEngaged']->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['subscription']['customer']->is($eCustomer), limit: 1, default: new SubscriptionDistribution());
+
+				$eCustomerNamed = clone $eCustomer;
+
+				if($eSubscriptionDistribution->notEmpty()) {
+					$eCustomerNamed['name'] = $eSubscriptionDistribution['subscription']->getCustomerNamed(Contract::PRODUCER)->getName();
+				}
+
+				$cCustomer[$eCustomer['id']] = $eCustomerNamed;
+
+			}
+
+			$e[$property] = $cCustomer->sort('name', natural: TRUE);
+
+		}
 
 	}
 
@@ -1965,7 +2480,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 */
 	public static function postponeDelivery(DistributionHolder $e, array $input, string $by): int {
 
-		$e->expects(['id', 'cDistributionHost', 'ordered', 'cCustomerNotified', 'distribution' => ['amap', 'shopDate' => ['deliveryDate']], 'producer' => ['producer', 'status']]);
+		$e->expects(['id', 'cDistributionHost', 'ordered', 'distribution' => ['amap', 'shopDate' => ['deliveryDate']], 'producer' => ['producer', 'status']]);
 
 		$fw = new \FailWatch();
 
@@ -1985,11 +2500,14 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		$eDistributionHost = $e['cDistributionHost'][$postponedTo];
 
+		self::fillPostponeHost($e, $eDistributionHost, $by);
+
 		$cSale = SaleLib::getByHolder($e);
 		$cSaleBlocking = SaleLib::getBlocking($cSale);
 
 		if($cSaleBlocking->notEmpty()) {
-			DistributionHolder::fail('postpone.sales', ['cSale' => $cSaleBlocking]);
+			self::nameSalesBySide($cSaleBlocking, $e, $by);
+			DistributionHolder::fail('postpone.sales', ['cSale' => $cSaleBlocking, 'regularize' => ($by === 'producer')]);
 		}
 
 		$fw->validate();
@@ -2002,7 +2520,7 @@ class DistributionHolderLib extends DistributionHolderCrud {
 			DistributionLib::lockAmap($e['distribution']['amap']);
 			SubscriptionLib::lockContractsByProducer($e['producer']);
 
-			$eDistributionHolderLocked = self::lockForCancel($e);
+			$eDistributionHolderLocked = self::lockForCancel($e, new \Collection([$eDistributionHost['id'] => $eDistributionHost]));
 
 			if($eDistributionHolderLocked->acceptCancel() === FALSE) {
 
@@ -2029,12 +2547,19 @@ class DistributionHolderLib extends DistributionHolderCrud {
 				$fw->validate();
 			}
 
+			$cDistributionLeft = new \Collection([$e['distribution']['id'] => $e['distribution']]);
+			$cDistributionHost = new \Collection([$eDistributionHost['id'] => $eDistributionHost]);
+
+			DistributionLib::lockShopDates(new \Collection()->mergeCollection($cDistributionLeft)->mergeCollection($cDistributionHost));
+
+			$cSale = self::reloadSales($e);
 			$cSaleHost = SaleLib::prepareHosted($cSubscriptionDistribution, $eDistributionHost);
-			$cSaleBlocking = SaleLib::getBlocking($cSaleHost);
+			$cSaleBlocking = SaleLib::getBlocking(new \Collection()->mergeCollection($cSale)->mergeCollection($cSaleHost));
 
 			if($cSaleBlocking->notEmpty()) {
 				DistributionHolder::model()->commit();
-				DistributionHolder::fail('postpone.sales', ['cSale' => $cSaleBlocking]);
+				self::nameSalesBySide($cSaleBlocking, $e, $by);
+				DistributionHolder::fail('postpone.sales', ['cSale' => $cSaleBlocking, 'regularize' => ($by === 'producer')]);
 				$fw->validate();
 			}
 
@@ -2070,11 +2595,14 @@ class DistributionHolderLib extends DistributionHolderCrud {
 				// La date d'accueil devient tenue : elle entre écartée dans les contrats qui portent une
 				// sélection, comme une date cochée par le producteur. Les paniers reportés y viennent
 				// quand même, leur ligne gardant sa date d'origine au contrat.
-				ContractExclusionLib::excludeHeldLater($e['producer'], new \Collection([$eDistributionHost]));
+				ContractExclusionLib::excludeHeldLater($e['producer'], $cDistributionHost, isHost: TRUE);
+
+				self::updateShopCatalogs($e['producer'], $cDistributionHost, TRUE);
 
 			}
 
 			self::update($e, ['status', 'canceledAt', 'message']);
+			self::updateShopCatalogs($e['producer'], $cDistributionLeft, FALSE);
 
 			SubscriptionDistributionLib::postponeByHolder($cSubscriptionDistribution, $eDistributionHost);
 
@@ -2130,10 +2658,15 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * le producteur reporte, le producteur quand le bureau reporte. Un report change le jour où l'on
 	 * vient chercher son panier : il prévient toujours (décidé le 25/11).
 	 *
-	 * Ce qui est remis à `SendLib` reste sur la livraison, sous `mailsNotified`, pour la raison écrite
-	 * sur `DistributionLib::notifyCancel()`.
+	 * Une commande de la boutique ne suit pas le panier : elle est annulée avec les ventes du jour
+	 * quitté. L'adhérent qui en a une le lit dans le même e-mail, et le client sans panier reçoit celui
+	 * de l'annulation, signé de celui qui reporte.
+	 *
+	 * Ce qui est remis à `SendLib` reste sur la livraison, sous `mailsNotified`, comme sur `notifyCancel()`.
 	 */
 	private static function notifyPostpone(DistributionHolder $e, Distribution $eDistributionHost, string $by): int {
+
+		$e->expects(['cCustomerNotified', 'cCustomerOrderNotified', 'orders', 'ordersNotified', 'received', 'distribution' => ['amap'], 'producer' => ['producer']]);
 
 		$eStructureAmap = \structure\StructureLib::getById($e['distribution']['amap']);
 		$eStructureProducer = \structure\StructureLib::getById($e['producer']['producer']);
@@ -2142,9 +2675,29 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		$mails = [];
 
+		$contents = [];
+
 		foreach($e['cCustomerNotified'] as $eCustomer) {
 
-			$content = MailUi::getDeliveryPostponedMail($eStructureAmap, $eStructureProducer, $e, $eDistributionHost, $by, $eCustomer);
+			$contents[$eCustomer['id']] = MailUi::getDeliveryPostponedMail(
+				$eStructureAmap, $eStructureProducer, $e, $eDistributionHost, $by, $eCustomer, $e['ordersNotified'][$eCustomer['id']] ?? 0,
+				cSubscriptionDistribution: $e['cSubscriptionDistributionEngaged']->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['subscription']['customer']->is($eCustomer)),
+				cSubscriptionDistributionShared: DistributionLib::getSharedByCustomer($e, $eCustomer)
+			);
+
+		}
+
+		foreach($e['cCustomerOrderNotified'] as $eCustomer) {
+			$contents[$eCustomer['id']] = MailUi::getDeliveryCanceledMail($eStructureAmap, $eStructureProducer, $e, FALSE, new \Collection(), $eCustomer, $e['ordersNotified'][$eCustomer['id']], $by);
+		}
+
+		$cCustomer = new \Collection()
+			->mergeCollection($e['cCustomerNotified'], reindex: FALSE)
+			->mergeCollection($e['cCustomerOrderNotified'], reindex: FALSE);
+
+		foreach($cCustomer as $eCustomer) {
+
+			$content = $contents[$eCustomer['id']];
 
 			new \mail\SendLib()
 				->setStructure($eStructureAmap)
@@ -2155,27 +2708,29 @@ class DistributionHolderLib extends DistributionHolderCrud {
 				->setContent(...$content)
 				->send();
 
-			$mails[] = [$eCustomer['email'], $content];
+			$mails[] = [$eCustomer['email'], $content, $eStructureAmap['legalEmail']];
 
 		}
 
 		if($by === 'producer') {
-			$content = MailUi::getDeliveryPostponedMail($eStructureAmap, $eStructureProducer, $e, $eDistributionHost, $by);
+			$content = MailUi::getDeliveryPostponedMail($eStructureAmap, $eStructureProducer, $e, $eDistributionHost, $by, orders: $e['orders']);
 			$to = $eStructureAmap['legalEmail'];
+			$replyTo = $eStructureProducer['legalEmail'];
 		} else {
 			$content = MailUi::getDeliveryPostponedProducerMail($eStructureAmap, $e, $eDistributionHost);
 			$to = $eStructureProducer['legalEmail'];
+			$replyTo = $eStructureAmap['legalEmail'];
 		}
 
 		new \mail\SendLib()
 			->setStructure($eStructureAmap)
 			->setFromName($eStructureAmap['name'])
 			->setTo($to)
-			->setReplyTo($eStructureAmap['legalEmail'])
+			->setReplyTo($replyTo)
 			->setContent(...$content)
 			->send();
 
-		$mails[] = [$to, $content];
+		$mails[] = [$to, $content, $replyTo];
 
 		$e['mailsNotified'] = $mails;
 
@@ -2192,12 +2747,15 @@ class DistributionHolderLib extends DistributionHolderCrud {
 	 * leur adhérent avec leur nouvelle date, et au bureau à part de ceux qui sont déduits.
 	 * L'adhérent dont ce sont les seuls paniers du jour ne lit pas de déduction.
 	 *
-	 * Ce qui est remis à `SendLib` reste sur la livraison, sous `mailsNotified`, une paire adresse et
-	 * contenu par e-mail, pour la raison écrite sur `DistributionLib::notifyCancel()`.
+	 * Les commandes de la boutique chez ce producteur sont annulées avec la livraison : leurs clients
+	 * reçoivent le même e-mail, qui le dit, et le bureau lit leur nombre (`DistributionLib::fillOrders()`).
+	 *
+	 * Ce qui est remis à `SendLib` reste sur la livraison, sous `mailsNotified` : l'adresse, le contenu
+	 * et l'adresse de réponse de chaque e-mail, pour la raison écrite sur `DistributionLib::notifyCancel()`.
 	 */
 	private static function notifyCancel(DistributionHolder $e, \Collection $cSubscriptionDistributionMoved): int {
 
-		$e->expects(['cCustomerNotified', 'cSubscriptionDistributionEngaged', 'distribution' => ['amap'], 'producer' => ['producer']]);
+		$e->expects(['cCustomerNotified', 'cCustomerOrderNotified', 'cSubscriptionDistributionEngaged', 'orders', 'ordersNotified', 'distribution' => ['amap'], 'producer' => ['producer']]);
 
 		$eStructureAmap = \structure\StructureLib::getById($e['distribution']['amap']);
 		$eStructureProducer = \structure\StructureLib::getById($e['producer']['producer']);
@@ -2223,11 +2781,15 @@ class DistributionHolderLib extends DistributionHolderCrud {
 
 		$mails = [];
 
-		foreach($e['cCustomerNotified'] as $eCustomer) {
+		$cCustomer = new \Collection()
+			->mergeCollection($e['cCustomerNotified'], reindex: FALSE)
+			->mergeCollection($e['cCustomerOrderNotified'], reindex: FALSE);
+
+		foreach($cCustomer as $eCustomer) {
 
 			$cSubscriptionDistributionCustomer = $cSubscriptionDistributionMoved->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['subscription']['customer']->is($eCustomer));
 
-			$content = MailUi::getDeliveryCanceledMail($eStructureAmap, $eStructureProducer, $e, in_array($eCustomer['id'], $customersDeducted, TRUE), $cSubscriptionDistributionCustomer, $eCustomer);
+			$content = MailUi::getDeliveryCanceledMail($eStructureAmap, $eStructureProducer, $e, in_array($eCustomer['id'], $customersDeducted, TRUE), $cSubscriptionDistributionCustomer, $eCustomer, $e['ordersNotified'][$eCustomer['id']] ?? 0, cSubscriptionDistributionShared: DistributionLib::getSharedByCustomer($e, $eCustomer, $cSubscriptionDistributionMoved));
 
 			new \mail\SendLib()
 				->setStructure($eStructureAmap)
@@ -2238,21 +2800,21 @@ class DistributionHolderLib extends DistributionHolderCrud {
 				->setContent(...$content)
 				->send();
 
-			$mails[] = [$eCustomer['email'], $content];
+			$mails[] = [$eCustomer['email'], $content, $eStructureAmap['legalEmail']];
 
 		}
 
-		$content = MailUi::getDeliveryCanceledMail($eStructureAmap, $eStructureProducer, $e, $cSubscriptionDistributionDeducted->notEmpty(), $cSubscriptionDistributionMoved);
+		$content = MailUi::getDeliveryCanceledMail($eStructureAmap, $eStructureProducer, $e, $cSubscriptionDistributionDeducted->notEmpty(), $cSubscriptionDistributionMoved, orders: $e['orders']);
 
 		new \mail\SendLib()
 			->setStructure($eStructureAmap)
 			->setFromName($eStructureAmap['name'])
 			->setTo($eStructureAmap['legalEmail'])
-			->setReplyTo($eStructureAmap['legalEmail'])
+			->setReplyTo($eStructureProducer['legalEmail'])
 			->setContent(...$content)
 			->send();
 
-		$mails[] = [$eStructureAmap['legalEmail'], $content];
+		$mails[] = [$eStructureAmap['legalEmail'], $content, $eStructureProducer['legalEmail']];
 
 		$e['mailsNotified'] = $mails;
 

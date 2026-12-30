@@ -4,7 +4,7 @@
 
 ## Palissage
 - Une rame droite par pied : bambou ou noisetier de 2 m hors sol, piqué au pied, plants à 15 cm sur le rang. Les rames d'un rang forment une palissade de tiges claires parallèles, sans croisement en tête (le haricot croise ses perches en A) et sans filet tendu entre deux montants (le pois potager).
-- Variante courante : un treillage ou un filet de 2 m tendu entre piquets. Le modèle retient les rames, plus lisibles en jeu et qui le séparent du filet du pois potager.
+- Variante courante : un treillage ou un filet de 2 m tendu entre piquets. Le modèle retient les rames, trois par plant en trépied, plus lisibles en jeu et qui le séparent du filet du pois potager.
 - Le pied est attaché à sa rame et grimpe par ses vrilles ; la tête arrive au sommet de la rame, que dépassent seulement les grappes.
 
 ## Proportions
@@ -43,7 +43,13 @@ Pédoncule de 15 à 30 cm pour des feuilles de 6 à 12 cm hors tout : les grappe
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
-- `aligned: true` : la rame est au centre du plant, le feuillage suit l'axe x du rang. Aucun fruit posé par le socle.
+- `aligned: false` : le trépied tourne librement dans son rang. Aucun fruit posé par le socle.
 
 ## Jugement à l'aveugle (lot 42, t5)
 Nommé par les trois juges, chaque fois avec hésitation. Défauts relevés : des fleurs en pentagones plats, sans étendard ni ailes, l'absence de vrilles, et la rame nue au pied qui rappelle une tige de rosier.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les fleurs sont petites et se perdent dans le feuillage, il n'y a pas de vrille lisible.
+- Trait retenu : seize fleurs papillon, un étendard en écusson dressé et deux ailes de l'autre couleur, portées hors du feuillage ; quatorze vrilles ; trépied de rames gardé.
+- Triangles 138 avant, 174 après, maximum 207.
+- Source : cette fiche, aucune photo mesurée.

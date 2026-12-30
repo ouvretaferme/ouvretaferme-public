@@ -126,6 +126,20 @@ class ContractProductLib extends ContractProductCrud {
 	}
 
 	/**
+	 * Vrai pour un contrat dont tous les produits sont désactivés : il n'y a rien à souscrire tant qu'aucun
+	 * n'est réactivé (`SubscriptionLib::getRefusal()`). Lu avec le contrat, dont les listes ne chargent pas
+	 * les lignes.
+	 */
+	public static function delegateDisabled(): ContractProductModel {
+
+		return ContractProduct::model()
+			->join(\product\Product::model(), 'm1.product = m2.id')
+			->group('m1.contract')
+			->delegateProperty('contract', new \Sql('MIN(m2.status = '.\product\Product::model()->format(\product\Product::INACTIVE).')', 'bool'), fn($value) => ($value ?? FALSE));
+
+	}
+
+	/**
 	 * Les lignes de chaque contrat, prix courant compris, posées en `cContractProduct` : ce que la
 	 * carte d'un contrat ouvert montre à l'adhérent avant qu'il souscrive (K1).
 	 *
@@ -133,8 +147,8 @@ class ContractProductLib extends ContractProductCrud {
 	 * La vignette et l'unité descendent avec le produit, la carte les dessine. La quantité de la ligne
 	 * descend aussi : la carte annonce le prix d'une part, que `applyPrices()` en tire.
 	 *
-	 * Comme le formulaire de souscription, la carte ne montre que les formules dont le produit a un
-	 * taux de TVA (`SubscriptionLib::getProductsOffered()`).
+	 * Comme le formulaire de souscription, la carte ne montre que les formules qu'on peut prendre
+	 * (`SubscriptionLib::getProductsOffered()`).
 	 */
 	public static function fillContracts(\Collection $cContract): void {
 
@@ -146,7 +160,7 @@ class ContractProductLib extends ContractProductCrud {
 		$cContractProduct = ContractProduct::model()
 			->select([
 				'id', 'contract',
-				'product' => ['name', 'vignette', 'profile', 'vat', 'structure', 'unit' => \product\Unit::getSelection(), 'privatePrice', 'privatePriceSteps'],
+				'product' => ['name', 'vignette', 'profile', 'vat', 'structure', 'status', 'unit' => \product\Unit::getSelection(), 'privatePrice', 'privatePriceSteps'],
 				'catalog', 'number'
 			])
 			->whereContract('IN', $cContract)
@@ -307,10 +321,19 @@ class ContractProductLib extends ContractProductCrud {
 				$eContractProduct['priceFromProduct'] = TRUE;
 			}
 
-			$eContractProduct['pricePart'] = ($eContractProduct['price'] === NULL) ? NULL : SubscriptionLib::getAmountDistribution($eContractProduct['price'], self::getPartNumber($eContractProduct));
-			$eContractProduct['pricePartShown'] = SubscriptionPaymentLib::getAmountPlanned($eContractProduct['pricePart']);
+			self::fillPricePart($eContractProduct);
 
 		}
+
+	}
+
+	/** Le prix d'une part de la formule, à partir du prix et de la quantité que porte la ligne. */
+	public static function fillPricePart(ContractProduct $eContractProduct): void {
+
+		$eContractProduct->expects(['price', 'number']);
+
+		$eContractProduct['pricePart'] = ($eContractProduct['price'] === NULL) ? NULL : SubscriptionLib::getAmountDistribution($eContractProduct['price'], self::getPartNumber($eContractProduct));
+		$eContractProduct['pricePartShown'] = SubscriptionPaymentLib::getAmountPlanned($eContractProduct['pricePart']);
 
 	}
 
@@ -350,10 +373,12 @@ class ContractProductLib extends ContractProductCrud {
 
 		$eContract->expects(['profile', 'paymentMode', 'absencesMin', 'absencesMax', 'cDistribution', 'cContractProduct']);
 
+		$cDistributionOffered = SubscriptionLib::findDistributionsOffered($eContract['cDistribution']);
+
 		// Côté contrat, aucune distribution n'est passée avant une entrée. Le plancher d'une date de
 		// `getDistributionsKeptMax()` ne vaut pas sans distribution.
 		$distributions = match($eContract['profile']) {
-			Contract::SEASON_BASKET => $eContract['cDistribution']->empty() ? 0 : SubscriptionLib::getDistributionsKeptMax($eContract, $eContract['cDistribution'], 0),
+			Contract::SEASON_BASKET => $cDistributionOffered->empty() ? 0 : SubscriptionLib::getDistributionsKeptMax($eContract, $cDistributionOffered, 0),
 			Contract::ORDER_BY_DATE => 0
 		};
 
@@ -547,7 +572,8 @@ class ContractProductLib extends ContractProductCrud {
 
 	/**
 	 * Les offres ouvertes de la structure productrice, rangées par catalogue puis par produit :
-	 * c'est le couple que l'étape `attached` vérifie, et c'est lui qui résout un prix.
+	 * c'est le couple que l'étape `attached` vérifie, et c'est lui qui résout un prix. Un catalogue
+	 * supprimé garde ses offres ouvertes (`\catalog\CatalogLib::delete()`) et n'en propose plus.
 	 *
 	 * Le bureau ou le référent qui compose (`Contract::canCompose()`) ne voit que les grilles aux
 	 * particuliers : les prix que la ferme fait aux professionnels ne regardent pas l'AMAP.
@@ -562,10 +588,11 @@ class ContractProductLib extends ContractProductCrud {
 
 		return \catalog\Offer::model()
 			->select(['id', 'catalog' => ['name'], 'product', 'price', 'priceSteps'])
-			->whereStructure($eContract['producer']['producer'])
-			->whereCatalog('!=', NULL)
-			->whereType(\catalog\Offer::PRIVATE, if: $eContract->canWrite() === FALSE)
-			->whereStatus(\catalog\Offer::ACTIVE)
+			->join(\catalog\Catalog::model(), 'm1.catalog = m2.id')
+			->where('m1.structure', $eContract['producer']['producer'])
+			->where('m1.type', \catalog\Offer::PRIVATE, if: $eContract->canWrite() === FALSE)
+			->where('m1.status', \catalog\Offer::ACTIVE)
+			->where('m2.status', \catalog\Catalog::ACTIVE)
 			->getCollection(index: ['catalog', 'product']);
 
 	}
@@ -706,13 +733,6 @@ class ContractProductLib extends ContractProductCrud {
 		$eProduct = self::getNewProduct($eContract);
 		$eProduct->build(array_merge(['name', 'profile', 'unit', 'privatePrice'], $eProduct['structure']->hasVat() ? ['vat'] : []), $input);
 
-		// L'unicité `contract, product` du schéma ne tient que le produit existant : un produit neuf
-		// naît à chaque envoi, et le même formulaire envoyé deux fois en ferait deux lignes. Le nom ne
-		// se compare qu'une fois le produit construit sans refus.
-		if($fw->ok() and self::hasProductNamed($eContract, $eProduct['name'])) {
-			ContractProduct::fail('product.homonym', wrapper: 'name');
-		}
-
 		// Le catalogue accepte un prix négatif, celui d'une consigne ou d'une remise, qu'un contrat
 		// reprend d'un produit existant (`createFromInput()`), et le total d'une souscription se juge
 		// sur elle (`Subscription::properties()`, `product.negative`). Le prix saisi ici est le prix de
@@ -756,6 +776,18 @@ class ContractProductLib extends ContractProductCrud {
 		}
 
 		ContractProduct::model()->beginTransaction();
+
+			// L'unicité `contract, product` du schéma ne tient que le produit existant : un produit neuf
+			// naît à chaque envoi, et le même formulaire envoyé depuis deux onglets en ferait deux
+			// lignes. Le nom se compare donc derrière le verrou du contrat, qui fait attendre le second
+			// envoi jusqu'à ce que le premier ait écrit son produit.
+			self::lockContract($eContract);
+
+			if(self::hasProductNamed($eContract, $eProduct['name'])) {
+				ContractProduct::fail('product.homonym', wrapper: 'name');
+			}
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => ContractProduct::model()->commit());
 
 			\product\ProductLib::create($eProduct);
 
@@ -919,6 +951,21 @@ class ContractProductLib extends ContractProductCrud {
 
 	}
 
+	/**
+	 * Le verrou de la ligne du contrat, celui que la signature prend aussi
+	 * (`SubscriptionLib::lockContracts()`) : ce qui se juge ensuite sur les lignes du contrat et sur
+	 * ses engagements ne change plus avant le commit. Première lecture de la transaction, sans quoi
+	 * les lectures qui suivent rendraient l'instantané d'avant l'attente (`ModuleModel::getForUpdate()`).
+	 */
+	private static function lockContract(Contract $eContract): void {
+
+		if(Contract::model()->reloadForUpdate($eContract, ['status']) === FALSE) {
+			ContractProduct::model()->commit();
+			throw new \NotExistsAction('amap\Contract #'.$eContract['id']);
+		}
+
+	}
+
 	/** Vrai quand une ligne du contrat porte déjà un produit de ce nom. */
 	private static function hasProductNamed(Contract $eContract, string $name): bool {
 
@@ -990,25 +1037,30 @@ class ContractProductLib extends ContractProductCrud {
 	 * Le `validate()` arrête avant l'écriture : `ModulePage::doDelete()` n'en relit le `FailWatch`
 	 * qu'après l'appel, quand la ligne serait déjà partie.
 	 *
-	 * L'appelant pose `fillEngaged()` sur le contrat de la ligne : la lecture sert à d'autres que
-	 * cette méthode, le panneau de la ligne pour la roue, toutes les lignes d'un même contrat pour
-	 * `ContractLib::delete()`, et la refaire ici la doublerait.
+	 * Les engagements et le compte des lignes se lisent derrière le verrou du contrat, même quand
+	 * l'appelant a posé `fillEngaged()` : lus avant, ils laisseraient retirer la formule
+	 * d'une souscription signée entre la lecture et l'écriture, ou deux retraits simultanés vider un
+	 * contrat ouvert.
 	 */
 	public static function delete(ContractProduct $e): void {
 
-		$e->expects(['contract' => ['status', 'productsEngaged'], 'product' => ['name']]);
+		$e->expects(['contract' => ['status'], 'product' => ['name']]);
 
 		$fw = new \FailWatch();
 
-		self::checkEngaged($e['contract'], [$e['product']['id'] => $e]);
-
-		if($e['contract']->acceptProductsLeft(ContractProduct::model()->whereContract($e['contract'])->count() - 1) === FALSE) {
-			ContractProduct::fail('empty');
-		}
-
-		$fw->validate();
-
 		ContractProduct::model()->beginTransaction();
+
+			self::lockContract($e['contract']);
+
+			self::fillEngaged($e['contract']);
+
+			self::checkEngaged($e['contract'], [$e['product']['id'] => $e]);
+
+			if($e['contract']->acceptProductsLeft(ContractProduct::model()->whereContract($e['contract'])->count() - 1) === FALSE) {
+				ContractProduct::fail('empty');
+			}
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => ContractProduct::model()->commit());
 
 			DistributionContentLib::deleteByContractProduct($e);
 
@@ -1029,7 +1081,8 @@ class ContractProductLib extends ContractProductCrud {
 	 * n'a pas rempli : `build()` la refuserait sur `product`, alors qu'elle ne demande rien.
 	 *
 	 * ⚠️ Un refus laisse la liste incomplète, et c'est le `FailWatch` qui arrête avant toute
-	 * écriture : une liste vide est un choix légitime, une liste amputée par un refus ne l'est pas.
+	 * écriture : une liste vide est un choix légitime sur un brouillon, sauf sous `$required`, une liste
+	 * amputée par un refus ne l'est pas.
 	 *
 	 * ⚠️ Un seul refus échappe à cette règle et ne peut pas y rentrer : la course de deux onglets,
 	 * que `create()` n'apprend que de l'unique, au milieu de la transaction. Le `validate()` posé
@@ -1039,7 +1092,7 @@ class ContractProductLib extends ContractProductCrud {
 	 * retraits du même geste sont valides, et les jeter pour une ligne née chez le
 	 * voisin coûterait plus que de la signaler.
 	 */
-	public static function synchronize(Contract $eContract, array $input): void {
+	public static function synchronize(Contract $eContract, array $input, bool $required = FALSE): void {
 
 		$eContract->expects(['id', 'status', 'profile', 'producer' => ['producer']]);
 
@@ -1094,7 +1147,9 @@ class ContractProductLib extends ContractProductCrud {
 			ContractProduct::fail('tooMany', ['limit' => ContractProduct::LIMIT]);
 		}
 
-		if($eContract->acceptProductsLeft(count($productsPosted)) === FALSE) {
+		if($required and $productsPosted === []) {
+			ContractProduct::fail('chosen.empty');
+		} else if($eContract->acceptProductsLeft(count($productsPosted)) === FALSE) {
 			ContractProduct::fail('empty');
 		}
 
@@ -1132,19 +1187,21 @@ class ContractProductLib extends ContractProductCrud {
 			$productsKept[] = $eContractProduct['product']['id'];
 		}
 
-		// Le refus est **avant** la transaction : un `FailAction` levé sous une transaction ouverte
-		// laisse le compteur à 1, et le COMMIT ne part jamais.
 		$contractProductsRemoved = array_diff_key($contractProductsExisting, array_flip($productsKept));
-
-		self::fillEngaged($eContract);
-
-		self::checkEngaged($eContract, $contractProductsRemoved);
-
-		$fw->validate();
 
 		$properties = self::getPropertiesUpdateByContract($eContract);
 
 		ContractProduct::model()->beginTransaction();
+
+			// Les engagements se lisent derrière le verrou du contrat : lus avant, ils laisseraient
+			// retirer la formule d'une souscription signée entre la lecture et l'écriture.
+			self::lockContract($eContract);
+
+			self::fillEngaged($eContract);
+
+			self::checkEngaged($eContract, $contractProductsRemoved);
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => ContractProduct::model()->commit());
 
 			foreach($cContractProductPosted as $eContractProduct) {
 
@@ -1166,8 +1223,8 @@ class ContractProductLib extends ContractProductCrud {
 			}
 
 			// `parent::delete()` et non `self::delete()` : le refus des formules engagées vient d'être
-			// jugé sur la liste entière, et le rejouer ligne par ligne relirait les engagements sous la
-			// transaction, là où un refus ne doit plus pouvoir tomber.
+			// jugé sur la liste entière, et le rejouer ligne par ligne le ferait tomber après des
+			// écritures, sur une liste à moitié alignée.
 			foreach($contractProductsRemoved as $eContractProductRemoved) {
 				DistributionContentLib::deleteByContractProduct($eContractProductRemoved);
 				parent::delete($eContractProductRemoved);

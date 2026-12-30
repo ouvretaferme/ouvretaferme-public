@@ -60,6 +60,25 @@ class ConfigurationTest extends AccountingTest {
 
 	}
 
+	/** L'écart maximum vidé dans le paramétrage se refuse sous le champ au lieu de lever. */
+	public function testDifferenceAmountMaxRefusesEmpty(): void {
+
+		$eConfiguration = $this->eStructure->conf(Configuration::class);
+
+		foreach([
+			['2', TRUE, 'un écart de 2 €'],
+			['', FALSE, 'le champ vidé'],
+		] as [$value, $accepted, $label]) {
+
+			$fw = new \FailWatch();
+			$eConfiguration->build(['reconciliationDifferenceAmountMax'], ['reconciliationDifferenceAmountMax' => $value]);
+
+			$this->assertEquals($accepted, $fw->ok(), $label);
+
+		}
+
+	}
+
 	/** Sans ligne, l'accesseur rend les défauts du schéma, et la ligne naît au premier enregistrement. */
 	public function testDefaultsUntilTheFirstSave(): void {
 

@@ -53,3 +53,11 @@ Bulbe fait de deux icosphères, 5 tiges, 50 brins d'un triangle chacun, 120 tria
 - **a. Le bulbe d'abord.** Environ 50 triangles vont au bulbe : trois ou quatre gaines emboîtées, aplaties, qui se resserrent en col. Il est exagéré ×1,6 et ses couches restent lisibles. Pétioles et plumet sont réduits à une gerbe de 6 éventails plats de 8-10 triangles, sans tige distincte. On sacrifie le col : le plumet sort presque directement du bulbe.
 - **b. Le vase ajouré.** Environ 80 triangles vont au feuillage : 9 à 10 pétioles nus de longueurs et d'ouvertures inégales, et le long de chacun des fils posés en arêtes de poisson sur les deux tiers hauts, pas en étoile au bout. Le bulbe est un seul volume aplati de 20 à 25 triangles, en blanc franc. On sacrifie les couches du bulbe : c'est la silhouette en vase, étroite en bas et effilochée en haut, qui porte l'espèce.
 - **c. Le contraste en trois étages.** Le budget est réparti par bandes horizontales nettes : un bulbe blanc large et bas (35 triangles), un col étroit de pétioles serrés et parallèles (20 triangles), puis une couronne de plumet nettement plus large que le bulbe (65 triangles), en nuage de fils dont la densité baisse vers le bord. On sacrifie le détail de chaque feuille : l'œil doit lire de loin « blanc, tige, nuage vert clair ».
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un galet lisse sous des fanes clairsemées, tournées d'un seul côté.
+- Trait retenu : un bulbe plus large que haut, aux gaines marquées par deux tons, sept pétioles nus et pâles, chacun divisé en trois plumets de fils.
+- Couleurs : inchangées ; `#d5e2b0` passe des pétioles aux gaines du bulbe, `#a7cf6b` des plumets aux pétioles.
+- Triangles 132 avant, 181 après, maximum 198.
+- Ce qui reste faible : le plumet couvre un peu plus le bulbe au rang que dans le précédent ; ses fils finissent en pointes raides.
+- Source : cette fiche, aucune photo mesurée.

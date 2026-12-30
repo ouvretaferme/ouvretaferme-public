@@ -50,3 +50,10 @@ et donne le sarrasin en seconde hypothèse. Ce qui a tranché : les tiges rouges
 selon eux : la feuille en cœur, qui ne se lit qu'en gros plan. Versions précédentes à 60 triangles : lue coton (t3), puis pomme de
 terre en fleur (r3). Les paragraphes « Proportions » et « Traits » ci-dessus datent du parti pris précédent (nappe verte à grandes
 feuilles) : le modèle posé montre les tiges à découvert.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une grosse tige rouge dissymétrique, des vides dans la nappe.
+- Trait retenu : cinq tiges rouges et fines qui partent du pied, quinze bouquets à cinq pétales tournés au dehors, dix feuilles en fer de lance.
+- Triangles 120 avant, 120 après, maximum 180.
+- À savoir : la fiche demande un voile de petits bouquets et de grandes feuilles en coeur : les bouquets sont plus grands, les feuilles plus étroites.
+- Source : cette fiche, aucune photo mesurée.

@@ -24,8 +24,8 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 	}
 
 	echo '<div class="util-block-info">';
-		echo '<p>'.s("Vous pouvez importer sur {siteName} un fichier CSV avec toutes vos immobilisations. Le fichier doit répondre à un format que vous pourrez trouver dans la documentation").'</p>';
-		echo \learning\HelpUi::getButton(\learning\HelpUi::url('immo-importer'));
+		echo '<p>'.s("Préparez un fichier CSV avec une immobilisation par ligne, d'après l'exemple à télécharger dans l'aide.").'</p>';
+		echo \learning\HelpUi::getButtonLabel(\learning\HelpUi::url('immo-importer'), s("Lire l'aide sur le format"));
 	echo '</div>';
 
 	echo new \main\CsvUi()->getImportButton($data->eStructure, \structure\StructureUi::urlConnected('/asset/csv:doImportAssets', $data->eStructure));
@@ -44,9 +44,9 @@ new AdaptativeView('importFile', function($data, StructureTemplate $t) {
 			? s("Aucune immobilisation n'a été trouvée")
 			: p("Votre fichier CSV contient {value} immobilisation", "Votre fichier CSV contient {value} immobilisations", count($data->data['import'])),
 		back: \structure\StructureUi::urlAssets($data->eStructure),
-		tools: '<a href="'.\structure\StructureUi::urlConnected('/asset/csv', $data->eStructure).'&reset" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
+		tools: '<a data-ajax="'.\structure\StructureUi::urlConnected('/asset/csv:doResetAssets', $data->eStructure).'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
 	);
 
-	echo new \asset\CsvUi()->getImportFile($data->eStructure, $data->data);
+	echo new \asset\CsvUi()->getImportFile($data->eStructure, $data->data, isRefused: get_exists('refused'));
 
 });

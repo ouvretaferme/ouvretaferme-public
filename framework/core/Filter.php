@@ -153,6 +153,17 @@ class Filter {
 	const MAX_STRING_SIZE = 255;
 
 	/**
+	 * Max length for EMAIL fields
+	 */
+	const MAX_EMAIL_SIZE = 100;
+
+	/**
+	 * Les bornes d'une colonne SRID 4326, au-delà desquelles MySQL refuse l'écriture
+	 */
+	const MAX_LONGITUDE = 180;
+	const MAX_LATITUDE = 90;
+
+	/**
 	 * Un nombre décimal écrit en chiffres : « .5 », qu'un champ `number` poste tel quel, et « 6. »,
 	 * qu'un client de l'API peut envoyer, en sont ; ni la notation scientifique ni une espace n'en sont.
 	 */
@@ -196,7 +207,7 @@ class Filter {
 
 			if($start === NULL or $stop === NULL) {
 
-				$bits = (int)substr($type, -1);
+				$bits = self::getBits($type);
 
 				switch($bits) {
 
@@ -205,17 +216,22 @@ class Filter {
 						$stop ??= ($start < 0 ? (int)self::MAX_INT8 : (int)self::MAX_INT8_UNSIGNED);
 						break;
 
-					case /*1*/6 :
+					case 16 :
 						$start ??= (int)self::MIN_INT16;
 						$stop ??= ($start < 0 ? (int)self::MAX_INT16 : (int)self::MAX_INT16_UNSIGNED);
 						break;
 
-					case /*6*/4 :
+					case 24 :
+						$start ??= (int)self::MIN_INT24;
+						$stop ??= ($start < 0 ? (int)self::MAX_INT24 : (int)self::MAX_INT24_UNSIGNED);
+						break;
+
+					case 64 :
 						$start ??= (int)self::MIN_INT64;
 						$stop ??= ($start < 0 ? (int)self::MAX_INT64 : (int)self::MAX_INT64_UNSIGNED);
 						break;
 
-					case /*3*/2 :
+					case 32 :
 					default :
 						$start ??= (int)self::MIN_INT32;
 						$stop ??= ($start < 0 ? (int)self::MAX_INT32 : (int)self::MAX_INT32_UNSIGNED);
@@ -239,7 +255,7 @@ class Filter {
 
 			if($start === NULL or $stop === NULL) {
 
-				$bits = (int)substr($type, -1);
+				$bits = self::getBits($type);
 
 				switch($bits) {
 
@@ -248,17 +264,22 @@ class Filter {
 						$stop ??= (int)self::MAX_INT8_UNSIGNED;
 						break;
 
-					case /*1*/6 :
+					case 16 :
 						$start ??= 0;
 						$stop ??= (int)self::MAX_INT16_UNSIGNED;
 						break;
 
-					case /*6*/4 :
+					case 24 :
+						$start ??= 0;
+						$stop ??= (int)self::MAX_INT24_UNSIGNED;
+						break;
+
+					case 64 :
 						$start ??= 0;
 						$stop ??= (int)self::MAX_INT64; // PHP does not support unsigned 64bits numbers
 						break;
 
-					case /*3*/2 :
+					case 32 :
 					default :
 						$start ??= 0;
 						$stop ??= (int)self::MAX_INT32_UNSIGNED;
@@ -445,13 +466,7 @@ class Filter {
 						return FALSE;
 					}
 				} else if(str_starts_with($type, 'float') or $type === 'decimal') {
-					// PHP écrit un float en notation scientifique sous 1e-4 ((string)0.00003 vaut "3.0E-5") :
-					// un float se juge sur sa valeur, seule une chaîne passe par l'expression
-					if(is_float($scalar)) {
-						if(is_finite($scalar) === FALSE) {
-							return FALSE;
-						}
-					} else if(preg_match(self::DECIMAL_PATTERN, $value) !== 1) {
+					if(self::isDecimal($scalar) === FALSE) {
 						return FALSE;
 					}
 					// Un masque écrit en chaîne ('decimal') ne dit pas son échelle : seul celui d'une colonne la porte
@@ -598,18 +613,21 @@ class Filter {
 
 				if(
 					(is_int($coordinate) or is_float($coordinate) or is_string($coordinate)) === FALSE or
-					preg_match("/^\-?\d+(\.\d+)?\z/", (string)$coordinate) !== 1
+					self::isDecimal($coordinate) === FALSE
 				) {
 					return FALSE;
 				}
 
 			}
 
-			return TRUE;
+			[$longitude, $latitude] = $value;
+
+			return (abs((float)$longitude) <= self::MAX_LONGITUDE and abs((float)$latitude) <= self::MAX_LATITUDE);
 
 		} else if($type === 'polygon') {
 
-			if(is_array($value) === FALSE) {
+			// L'écriture lit le premier et le dernier point par leur rang (`encodePolygon()`) : il en faut un au moins, dans une liste
+			if(is_array($value) === FALSE or $value === [] or array_is_list($value) === FALSE) {
 				return FALSE;
 			}
 
@@ -656,7 +674,7 @@ class Filter {
 					break;
 				case 'email' :
 					$domains = '[a-z]{2,20}';
-					$pcre = '#^\w[-\+.\w]*@[-a-z0-9]+(?:\.[-a-z0-9]+)*\.(?:'.$domains.')\z#si';
+					$pcre = '#^(?=.{1,'.self::MAX_EMAIL_SIZE.'}\z)\w[-\+.\w]*@[-a-z0-9]+(?:\.[-a-z0-9]+)*\.(?:'.$domains.')\z#si';
 					break;
 				case 'url' :
 					$pcre = ':^(https?|ftps?)\\://[0-9a-z\\-\\.]{1,'.self::MAX_TEXT16_SIZE.'}(/|\z):si';
@@ -752,6 +770,21 @@ class Filter {
 	}
 
 	/**
+	 * Le nombre écrit au bout d'un type : 24 pour `int24` et `text24`, 0 pour un type qui n'en porte pas (`int`, `decimal`).
+	 */
+	private static function getBits(string $type): int {
+		return (int)ltrim($type, 'a..zA..Z');
+	}
+
+	/**
+	 * PHP écrit un float en notation scientifique sous 1e-4 ((string)0.00003 vaut "3.0E-5") : un float se
+	 * juge sur sa valeur, seule une chaîne passe par l'expression.
+	 */
+	private static function isDecimal(int|float|string $number): bool {
+		return is_float($number) ? is_finite($number) : (preg_match(self::DECIMAL_PATTERN, (string)$number) === 1);
+	}
+
+	/**
 	 * Une décimale de plus que la colonne n'en garde : MySQL l'arrondirait à l'écriture sans rien dire,
 	 * et l'utilisateur relirait un chiffre qu'il n'a pas écrit (« 6.25 » sur une colonne à une
 	 * décimale). Un zéro final n'en est pas une.
@@ -790,6 +823,9 @@ class Filter {
 	 *
 	 * La virgule vaut un point quelle que soit la langue de qui écrit : « 1,500 » posté par un client
 	 * anglophone de l'API se lit 1,5 et non 1 500.
+	 *
+	 * Un retour à la ligne part d'un formulaire en « \r\n » et compte pour un caractère au compteur du champ
+	 * (form.js) : sur un texte, il devient « \n », pour que le contrôle mesure la longueur que l'écran annonce.
 	 */
 	public static function normalize(string|array $mask, mixed &$value): void {
 
@@ -798,6 +834,11 @@ class Filter {
 		}
 
 		$type = ltrim(is_string($mask) ? $mask : $mask[0], '?');
+
+		if(str_starts_with($type, 'text')) {
+			$value = str_replace("\r\n", "\n", $value);
+			return;
+		}
 
 		$isDecimal = (str_starts_with($type, 'float') or $type === 'decimal');
 		$isInteger = str_starts_with($type, 'int');
@@ -889,6 +930,27 @@ class Filter {
 		} else {
 			throw new UnsupportedException();
 		}
+
+	}
+
+	/**
+	 * Lit une valeur reçue hors d'une colonne comme build() lit celle d'une colonne : normalisée, contrôlée, puis
+	 * convertie. Un cast seul lirait « zz » 0 et « 12,5 » 12 sans rien dire. FALSE, et la valeur n'est pas
+	 * convertie, quand elle n'a pas la forme du masque. La chaîne vide et NULL se traitent avant l'appel : seul
+	 * l'appelant sait ce que vaut une absence.
+	 * Pour un nombre ou un texte : `json`, `set`, `element` et `point` ne se lisent pas ainsi.
+	 */
+	public static function convert(string|array $mask, mixed &$value): bool {
+
+		self::normalize($mask, $value);
+
+		if(self::check($mask, $value) === FALSE) {
+			return FALSE;
+		}
+
+		self::cast($mask, $value);
+
+		return TRUE;
 
 	}
 
@@ -1009,14 +1071,21 @@ class FilterValidator extends Validator {
 
 		Filter::cast($this->mask, $value);
 
-		$type = ltrim(is_array($this->mask) ? $this->mask[0] : $this->mask, '?');
-
-		if($value === '' and $type !== 'enum') {
+		if($value === '' and $this->getType() !== 'enum') {
 			return NULL;
 		}
 
 		return $value;
 
+	}
+
+	#[\Override]
+	public function isBool(): bool {
+		return ($this->getType() === 'bool');
+	}
+
+	private function getType(): string {
+		return ltrim(is_array($this->mask) ? $this->mask[0] : $this->mask, '?');
 	}
 
 }

@@ -95,13 +95,13 @@ class HeaderUi {
 		$h .= '<div class="dropdown-list">';
 
 			$h .= '<a href="/structure/invite:createMember?structure='.$eStructure['id'].'" class="dropdown-item">';
-				$h .= '<div class="util-item-label">'.s("Envoyer une invitation par e-mail à rejoindre votre équipe").'</div>';
-				$h .= '<div class="util-item-more">'.s("La personne crée son compte sur Ouvretaferme puis rejoint votre équipe.").'</div>';
+				$h .= '<div class="util-item-label">'.s("Inviter une personne à rejoindre votre équipe").'</div>';
+				$h .= '<div class="util-item-more">'.s("La personne se connecte ou crée son compte sur Ouvretaferme, puis rejoint votre équipe.").'</div>';
 			$h .= '</a>';
 
 			$h .= '<a href="/hr/teammate:create?structure='.$eStructure['id'].'" class="dropdown-item">';
 				$h .= '<div class="util-item-label">'.s("Ajouter une personne sans compte").'</div>';
-				$h .= '<div class="util-item-more">'.s("La personne n'a pas de compte sur Ouvretaferme, vous la gérez à sa place sur le planning.").'</div>';
+				$h .= '<div class="util-item-more">'.s("Vous la gérez à sa place sur le planning.").'</div>';
 			$h .= '</a>';
 
 		$h .= '</div>';

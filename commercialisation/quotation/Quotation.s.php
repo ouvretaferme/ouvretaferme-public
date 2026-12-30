@@ -299,6 +299,16 @@ class QuotationSetting {
 	const INVITATION_COMMUNITY = 50;
 
 	/**
+	 * Les invitations qu'un réseau fait partir par jour : n'importe quelle adresse peut être saisie, et
+	 * l'e-mail part sous celle du site. La borne des e-mails d'une formation
+	 * (`\learning\DateEnrollmentLib::COMMUNITY_MAIL_MAX`), trois fois les 31 fermes du plus grand réseau
+	 * mesurées en dev le 2026-12-24. Jugée avant l'envoi, qui part entier : le compte peut la dépasser
+	 * d'un envoi. Compté par `user\ThrottleLib`, qui ne compte rien sans Redis.
+	 */
+	const INVITATION_DAY_MAX = 100;
+	const INVITATION_DAY_WINDOW = 86400;
+
+	/**
 	 * Le nombre de jours pendant lesquels une adresse relancée par un réseau ne l'est pas de nouveau.
 	 */
 	const REMINDER_DELAY = 7;

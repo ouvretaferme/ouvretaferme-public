@@ -3,6 +3,11 @@ new Page(function($data) {
 
 		\structure\StructureLib::load($data, parameterName: 'id');
 
+		// Un groupe qui observe la production lit la structure sans ouvrir ses itinéraires
+		new \sequence\Sequence(['structure' => $data->eStructure])->validate('canRead');
+
+		$data->eStructure->validate('acceptSequence');
+
 		// La recherche de la liste, lue à l'identique par la page (GET) et par sa route de suggestions (POST), qui en
 		// reçoit les critères et l'onglet dans son corps. Un id d'une autre structure y retombe vide.
 		$data->search = new Search([

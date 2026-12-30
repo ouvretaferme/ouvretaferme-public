@@ -60,6 +60,31 @@ class Offer extends OfferElement {
 	}
 
 	/**
+	 * L'offre est-elle en vente en boutique : elle est active, et son produit n'est pas désactivé. Le producteur qui
+	 * désactive un produit le retire ainsi de toutes ses boutiques sans toucher à ses offres, qui reviennent telles quelles
+	 * quand il le réactive.
+	 */
+	public function isOnSale(): bool {
+
+		$this->expects(['status', 'product']);
+
+		return (
+			$this['status'] === Offer::ACTIVE and
+			$this->isProductDisabled() === FALSE
+		);
+
+	}
+
+	public function isProductDisabled(): bool {
+
+		return (
+			$this['product']->notEmpty() and
+			$this['product']['status'] === \product\Product::INACTIVE
+		);
+
+	}
+
+	/**
 	 * Ce que la boutique dit du stock de l'offre sur sa date : rupture, stock faible, quantité
 	 * disponible, ou rien. Qui le lit sans panier, la page en décide (`shop\Date::stockWithoutBasket`).
 	 * Une offre en rupture n'arrive ici que si la boutique la montre (`OfferLib::findAvailable()`,
@@ -440,6 +465,15 @@ class Offer extends OfferElement {
 
 	}
 
+	private function isCatalogActive(Catalog $eCatalog): bool {
+
+		return new CatalogModel()
+			->whereId($eCatalog)
+			->whereStatus(Catalog::ACTIVE)
+			->exists();
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('catalog')
@@ -458,7 +492,9 @@ class Offer extends OfferElement {
 
 			})
 			// Seule l'API écrit le catalogue et le produit d'une offre, qui n'a pas de sens sans eux
-			->addAfterCheck('empty', fn(Catalog $eCatalog): bool => $eCatalog->notEmpty());
+			->addAfterCheck('empty', fn(Catalog $eCatalog): bool => $eCatalog->notEmpty())
+			// Un catalogue supprimé reste servi par les dates qui le citaient : une offre écrite dans lui y serait vendue
+			->addAfterCheck('deleted', fn(Catalog $eCatalog): bool => $this->isCatalogActive($eCatalog));
 
 		$l->property('product')
 			->replaceCheck(function(\product\Product $eProduct): bool {
@@ -507,7 +543,19 @@ class Offer extends OfferElement {
 
 				return $this['catalog']->notEmpty();
 
-			});
+			})
+			->addAfterCheck('deleted', function(string $status): bool {
+
+				$this->expects(['catalog']);
+
+				return (
+					$status !== Offer::ACTIVE or
+					$this->isCatalogActive($this['catalog'])
+				);
+
+			})
+			// L'étape `catalog` refuse toujours : une offre de date n'a pas de statut à elle
+			->acceptStored(['deleted'], []);
 
 		$l->property('variantsList')
 			// Propriété virtuelle. Aucune case cochée arrive en NULL et vaut « plus
@@ -531,11 +579,13 @@ class Offer extends OfferElement {
 			});
 
 		$l->property('limitCustomers')
-			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, TRUE));
+			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, TRUE, $this['limitCustomers'] ?? []));
 
 		$l->property('excludeCustomers')
-			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, TRUE))
-			->addAfterCheck('consistency', function($customers): bool {
+			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, TRUE, $this['excludeCustomers'] ?? []))
+			->addAfterCheck('consistency', function($customers, \PropertyList $l): bool {
+
+				$l->skipIfInvalid(['limitCustomers', 'limitGroups', 'excludeGroups']);
 
 				if(
 					($this['limitCustomers'] === [] and $this['limitGroups'] === [] and $this['excludeGroups'] === [] and $customers === []) or
@@ -549,10 +599,10 @@ class Offer extends OfferElement {
 			});
 
 		$l->property('limitGroups')
-			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, TRUE));
+			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, TRUE, $this['limitGroups'] ?? []));
 
 		$l->property('excludeGroups')
-			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, TRUE));
+			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, TRUE, $this['excludeGroups'] ?? []));
 
 		$l->property('priceSteps')
 			->addAfterCast('format', fn(mixed &$steps) => \product\ProductLib::checkPriceSteps($steps))
@@ -617,12 +667,13 @@ class Offer extends OfferElement {
 
 				if(
 					$this['limitStartAt'] === NULL or
-					$this['limitEndAt'] === NULL
+					$limitEndAt === NULL
 				) {
 					return TRUE;
 				}
 
-				return $limitEndAt > $this['limitStartAt'];
+				// Les deux bornes sont comprises (`OfferLib`, offres en vente à une date) : une offre d'un seul jour les fait égales
+				return $limitEndAt >= $this['limitStartAt'];
 
 			});
 
@@ -665,7 +716,8 @@ class Offer extends OfferElement {
 
 				$this->setQuick((($l->input['property'] ?? NULL) === 'priceDiscount'));
 
-				if(empty($priceDiscount)) {
+				// « 0 » est un prix remisé valide (produit offert), seul le champ vidé retire la remise
+				if($priceDiscount === NULL or $priceDiscount === '') {
 
 					$priceDiscount = NULL;
 
@@ -774,7 +826,8 @@ class Offer extends OfferElement {
 					return TRUE;
 				}
 
-			});
+			})
+			->refuseReplaced();
 
 	}
 

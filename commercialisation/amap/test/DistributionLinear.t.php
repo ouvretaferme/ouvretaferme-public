@@ -22,7 +22,10 @@ namespace amap;
  * 7. le bilan et son export proposent l'année civile en cours, et du 1er janvier au 31 mars l'année
  *    précédente, que l'AMAP ait des distributions ou non ;
  * 8. « Mois passés », « Masquer les mois passés », « Sélectionner » et « Terminé » rouvrent l'écran sur
- *    son calendrier, dont leur adresse porte l'ancre.
+ *    son calendrier, dont leur adresse porte l'ancre ;
+ * 9. une date déplacée dit le jour qu'elle a quitté, dans la liste des dates et sur la feuille du bureau, et non
+ *    « Jour décalé », que garde un autre jour que celui de l'AMAP sans déplacement ; la fermeture des commandes
+ *    ne redit l'année que si elle tombe avant celle de la date.
  *
  * Décor : celui de `DistributionFixtureTest`. L'heure est figée au 1er septembre 2026 pour poser huit
  * jeudis du 1er octobre au 19 novembre, puis avancée au 10 novembre : six dates passées, dont celle
@@ -95,7 +98,7 @@ class DistributionLinearTest extends DistributionFixtureTest {
 
 	}
 
-	public function testHeadCountsTheUpcomingDates(): void {
+	public function testTheCalendarCountsTheUpcomingDates(): void {
 
 		$eStructure = $this->scene();
 
@@ -110,15 +113,102 @@ class DistributionLinearTest extends DistributionFixtureTest {
 		$data = $this->screenData($eStructure);
 
 		$this->assertEquals(
-			[2, 1, '2026-11-19'],
-			[$data->summary['upcomingAll'], $data->summary['canceledUpcoming'], $data->summary['lastUpcoming']],
-			'la tête et le calendrier ne comptent pas les dates à venir jusqu\'à la dernière, annulée dite à part'
+			[1, 1, '2026-11-12', 2],
+			[$data->summary['upcoming'], $data->summary['canceledUpcoming'], $data->summary['last'], $data->summary['upcomingAll']],
+			'le calendrier compte l\'annulée avec les dates à venir, ou ne la dit pas à part'
 		);
 
 		$html = $this->screen($eStructure);
 
+		$title = strstr(strstr($html, 'id="'.DistributionUi::getCalendarId().'"'), '</h3>', TRUE);
+
+		$this->assertTrue(str_contains($title, \main\DesignUi::getCounter(1)), 'le calendrier ne compte pas la seule date active');
 		$this->assertTrue(str_contains($html, '<a href="'.DistributionUi::urlList($eStructure, select: TRUE).'#'.DistributionUi::getCalendarId().'"'), '« Sélectionner » ne ramène pas au calendrier');
 		$this->assertFalse(str_contains($html, '?season='), 'l\'écran choisit encore une saison');
+
+	}
+
+	/** Le bug : une AMAP dont toutes les dates à venir sont annulées lisait « 2 distributions à venir ». */
+	public function testTheCalendarOfAnAmapWhoseUpcomingDatesAreAllCanceled(): void {
+
+		$eStructure = $this->scene();
+
+		if($eStructure->empty()) {
+			return;
+		}
+
+		$byDate = $this->byDate(DistributionLib::getByAmap($eStructure));
+
+		$this->cancelAll(new \Collection([
+			$byDate['2026-11-12']['id'] => $byDate['2026-11-12'],
+			$byDate['2026-11-19']['id'] => $byDate['2026-11-19']
+		]));
+
+		$data = $this->screenData($eStructure);
+
+		$this->assertEquals([0, 2, TRUE], [$data->summary['upcoming'], $data->summary['canceledUpcoming'], $data->hasUpcoming], 'témoin : il reste une date active à venir, ou les annulées ne se rétablissent plus');
+
+		$html = $this->screen($eStructure);
+
+		$title = strstr(strstr($html, 'id="'.DistributionUi::getCalendarId().'"'), '</h3>', TRUE);
+
+		$this->assertFalse(str_contains($title, 'util-counter'), 'le calendrier compte des dates annulées parmi les distributions à venir');
+
+	}
+
+	public function testAMovedDateSaysTheDayItLeft(): void {
+
+		$eStructure = $this->scene();
+
+		if($eStructure->empty()) {
+			return;
+		}
+
+		$eDistribution = $this->byDate(DistributionLib::getByAmap($eStructure))['2026-11-19'];
+
+		$this->assertFalse(str_contains($this->screen($eStructure), 'Déplacée du'), 'témoin : une date se dit déplacée avant de l\'être');
+
+		// Le samedi, sans mémoire d'un jour annoncé : l'écart à celui de l'AMAP, et rien d'autre.
+		$this->shiftTo($eDistribution, '2026-11-21', NULL);
+
+		$html = $this->screen($eStructure);
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($html, 'Jour décalé'), str_contains($html, 'Déplacée du')], 'un autre jour que celui de l\'AMAP ne se dit plus, ou se dit déplacé');
+
+		$this->shiftTo($eDistribution, '2026-11-21', '2026-11-19');
+
+		$html = $this->screen($eStructure);
+
+		$this->assertEquals([FALSE, TRUE], [str_contains($html, 'Jour décalé'), str_contains($html, 'Déplacée du 19 novembre')], 'la liste ne dit pas le jour que la date a quitté');
+
+		$sheet = $this->renderRoute('ferme/'.$eStructure['id'].'/distributions/'.$eDistribution['id'].'/feuille');
+
+		$this->assertTrue(str_contains($sheet, 'Déplacée du 19 novembre'), 'la feuille ne dit pas le jour que la date a quitté');
+
+	}
+
+	public function testTheOrderDeadlineKeepsTheYearItDoesNotShare(): void {
+
+		$deadline = fn(string $deliveryDate, string $deadline) => new \ReflectionMethod(DistributionUi::class, 'getOrderOpenLabel')->invoke(NULL, new Distribution([
+			'withYear' => TRUE,
+			'ordersDeadline' => $deadline,
+			'shopDate' => new \shop\Date(['deliveryDate' => $deliveryDate])
+		]));
+
+		$this->assertEquals('Commandes jusqu\'au 5 janvier à 23:59', html_entity_decode($deadline('2027-01-07', '2027-01-05 23:59:00'), ENT_QUOTES), 'la fermeture redit l\'année de sa date');
+		$this->assertEquals('Commandes jusqu\'au 30 décembre 2026 à 23:59', html_entity_decode($deadline('2027-01-07', '2026-12-30 23:59:00'), ENT_QUOTES), 'une fermeture de l\'année d\'avant tait son année');
+
+	}
+
+	/** Pose le jour d'une distribution et celui qu'elle a quitté, sans passer par le panneau. */
+	private function shiftTo(Distribution $eDistribution, string $deliveryDate, ?string $movedFrom): void {
+
+		\shop\Date::model()
+			->whereId($eDistribution['shopDate'])
+			->update(['deliveryDate' => $deliveryDate]);
+
+		$eDistribution['movedFrom'] = $movedFrom;
+		DistributionLib::update($eDistribution, ['movedFrom']);
 
 	}
 
@@ -191,7 +281,7 @@ class DistributionLinearTest extends DistributionFixtureTest {
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
 		// Un producteur actif suffit à la case : le nombre vient de la page, qui le compte.
-		$panel = new DistributionUi()->createCollection($data->eStructure, $data->calendar, $data->weekday, $data->ePointDefault, $data->eConfiguration, 1);
+		$panel = new DistributionUi()->createCollection($data->eStructure, $data->calendar, $data->weekdays, $data->ePointDefault, $data->eConfiguration, 1);
 
 		$this->assertTrue(str_contains((string)$panel->footer, 'type="submit"'), 'le bouton de « Poser les dates » n\'est pas au pied');
 		$this->assertFalse(str_contains($panel->body, 'type="submit"'), 'le bouton de « Poser les dates » reste dans le corps');
@@ -200,7 +290,7 @@ class DistributionLinearTest extends DistributionFixtureTest {
 		$action = $this->executePageAction('amap/distribution:updateDates', ['amap' => $eStructure['id']], 'GET');
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
-		$panel = new DistributionUi()->updateDates($data->eStructure, $data->calendar, $data->weekday, $data->ePointDefault, $data->eConfiguration);
+		$panel = new DistributionUi()->updateDates($data->eStructure, $data->calendar, $data->weekdays, $data->ePointDefault, $data->eConfiguration);
 
 		$this->assertTrue(str_contains((string)$panel->footer, 'type="submit"'), 'le bouton de « Modifier les dates » n\'est pas au pied');
 		$this->assertTrue(str_contains((string)$panel->dialogOpen, 'id="amap-distribution-update"'), 'le formulaire ne garde pas l\'identifiant que le script lit');

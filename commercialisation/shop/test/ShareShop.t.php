@@ -2,6 +2,7 @@
 namespace shop;
 
 require_once __DIR__.'/ShareFixture.php';
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
 
 /**
  * La bascule d'une boutique personnelle en boutique collective (lot 9 du chantier commercialisation,
@@ -22,6 +23,7 @@ require_once __DIR__.'/ShareFixture.php';
 class ShareShopTest extends \catalog\CatalogFixtureTest {
 
 	use ShareFixture;
+	use \structure\PageReplayFixture;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new DateModel();
@@ -290,6 +292,35 @@ class ShareShopTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/**
+	 * Le panneau « Revenir à une boutique personnelle » ouvert seul dans un onglet se recharge après son geste : il mène à la
+	 * boutique, avec le message de succès, au lieu d'une page introuvable. Une boutique encore collective l'ouvre.
+	 */
+	public function testUnsharePanelReopenedLeadsToTheShop(): void {
+
+		$eShop = $this->createShop('Boutique à rendre personnelle '.uniqid());
+		$this->createDate($eShop, 3, [$this->createCatalog()['id']]);
+
+		ShopLib::share($eShop);
+
+		$input = ['id' => (string)$eShop['id']];
+
+		$thrown = $this->replayPage('shop/index', 'unshare', 'GET', $this->getAdmin(), $input);
+		$this->assertTrue($thrown instanceof \ViewAction, 'témoin : le panneau s\'ouvre sur une boutique collective : '.$this->describeThrown($thrown));
+
+		ShopLib::unshare(ShopLib::getById($eShop['id']));
+
+		$thrown = $this->replayPage('shop/index', 'unshare', 'GET', $this->getAdmin(), $input + ['success' => 'shop\Shop::notShared']);
+
+		if($thrown instanceof \RedirectAction === FALSE) {
+			$this->assertFail('le panneau rouvert ne mène pas à la boutique : '.$this->describeThrown($thrown));
+			return;
+		}
+
+		$this->assertEquals(ShopUi::adminUrl($this->eStructure, $eShop, 'shop\Shop::notShared'), new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($thrown), 'il mène à la boutique, avec son message');
+
+	}
+
 	public function testUnshareRemovesSharesAndRanges(): void {
 
 		$this->requireStructureForeign();
@@ -368,7 +399,7 @@ class ShareShopTest extends \catalog\CatalogFixtureTest {
 	// ---- Décor
 
 	/**
-	 * Le paiement que pose `SaleLib::createCardPayment()` quand le client part chez Stripe, sans
+	 * Le paiement que pose `SaleLib::createCheckoutPayment()` quand le client part chez Stripe, sans
 	 * l'appel à Stripe : c'est l'identifiant de session qui le distingue d'un paiement en attente.
 	 */
 	private function createCardPayment(\selling\Sale $eSale): string {

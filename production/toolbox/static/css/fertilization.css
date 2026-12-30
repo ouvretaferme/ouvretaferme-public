@@ -57,10 +57,51 @@
 /* Les deux tableaux du référentiel, sous les onglets du calculateur. Dans celui des cultures, l'espèce
  * tient sur une ligne et la conduite prend la place qui reste ; le rendement, chaque groupe de
  * chiffres et les sources la largeur de leurs valeurs. La conduite ne descend pas sous la largeur de
- * son texte : sous 767px, le tableau défile dans `util-overflow-sm`, qui ne laisse rien au `1fr`, et
- * un plancher à 0 la réduisait à rien, « Plein champ » tombant mot par mot. */
+ * son texte : un plancher à 0 la réduisait à rien, « Plein champ » tombant mot par mot. */
 .npk-reference-crops {
 	grid-template-columns: auto minmax(max-content, 1fr) auto repeat(3, auto) auto repeat(3, auto) auto auto;
+}
+
+/* Les douze colonnes demandent 79 rem, que la page n'offre pas à côté du menu de la communauté, et `main` coupe ce qui
+ * le dépasse. En dessous, les sources quittent leur colonne pour une ligne à elles sous les valeurs du rang, et les
+ * onze autres colonnes gardent leur largeur. La largeur se lit sur la page et non sur l'écran : le menu et la taille de
+ * la racine changent d'un palier à l'autre. */
+.npk-reference-wrapper {
+	container-type: inline-size;
+}
+
+@media (min-width: 992px) {
+
+	@container (width < 79rem) {
+
+		.npk-reference-crops {
+			grid-template-columns: auto minmax(max-content, 1fr) auto repeat(3, auto) auto repeat(3, auto) auto;
+		}
+
+		.npk-reference-head > .npk-reference-head-sources {
+			display: none;
+		}
+
+		.npk-reference-crops > .npk-reference-row > .npk-reference-sources {
+			display: flex;
+			flex-wrap: wrap;
+			column-gap: var(--space-md);
+			grid-column: 2 / -1;
+			grid-row: 2;
+			padding-top: 0;
+		}
+
+	}
+
+}
+
+/* Au bureau, le filet de chaque espèce sépare seul les cultures : util-table-stack y ajouterait ses bandes. */
+@media (min-width: 768px) {
+
+	.npk-reference-crops {
+		--background-even: var(--background-odd);
+	}
+
 }
 
 /* Ce qui rend un exporté peu fiable se coupe dans la largeur de la conduite au lieu de la donner :
@@ -81,8 +122,8 @@
 }
 
 /* Une ligne par document : sans nowrap, la colonne se couperait dans la largeur que lui laissent les
- * chiffres au lieu de s'élargir, le tableau défilant déjà sous 767px. */
-.npk-reference-sources {
+ * chiffres au lieu de s'élargir. */
+.npk-reference-source {
 	white-space: nowrap;
 }
 
@@ -93,15 +134,13 @@
 }
 
 .npk-reference-plant {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
 	font-weight: bold;
 	white-space: nowrap;
+	/* La hauteur de l'image : le composant la cale en haut de sa ligne, le nom se centre alors sur elle */
+	line-height: 1.25rem;
 }
 
-/* Le nom d'une matière tient sur une ligne, comme la conduite du tableau des cultures : sous 575px
- * le tableau défile, et un plancher à 0 le coupait sur trois ou quatre lignes. */
+/* Le nom d'une matière tient sur une ligne, comme la conduite du tableau des cultures. */
 .npk-reference-materials {
 	grid-template-columns: minmax(max-content, 1fr) repeat(5, auto) auto;
 }
@@ -133,6 +172,167 @@
 
 .npk-reference-group-2 {
 	grid-column: span 2;
+}
+
+/* Une culture se lit en rang jusqu'à 991 px, où ses douze colonnes ne tiennent pas. Les six valeurs et leurs deux
+ * marques gardent leurs pistes d'un rang à l'autre, sous la tête du tableau, qui les reprend ; au-dessus d'elles,
+ * l'espèce, sa conduite et son rendement. Le rang entier déplie ce qui rend l'exporté peu fiable et les documents, par
+ * son chevron : le pli d'un rang de tableau (util-table-row-fold) ne vise que les `<table>`. Deux conduites d'une même
+ * espèce ne sont pas séparées, le nom n'étant écrit que sur la première. */
+@media not all and (min-width: 992px) {
+
+	.npk-reference-crops {
+		--npk-mark-width: 1.5rem;
+		--table-stack-columns: repeat(3, minmax(0, 1fr)) var(--npk-mark-width) repeat(3, minmax(0, 1fr)) calc(var(--npk-mark-width) + var(--space-xs));
+	}
+
+	/* Ni la tête ni le rang n'ont de retrait : pris sur leurs pistes de bord, il ferait passer la dernière marque sous
+	   la valeur qu'elle qualifie. */
+	.npk-reference-crops.util-table-stack-headed > .npk-reference-head {
+		display: grid;
+		column-gap: 0;
+		padding-inline: 0;
+	}
+
+	.npk-reference-crops > .npk-reference-crop-next {
+		--border-width: 0px;
+	}
+
+	.npk-reference-crops > .npk-reference-row > .npk-reference-name {
+		grid-column: 1 / 4;
+		grid-row: 1;
+		padding: 0 0 0 var(--space-md);
+	}
+
+	.npk-reference-crops > .npk-reference-row > .npk-reference-conduct {
+		display: contents;
+	}
+
+	.npk-reference-crops .npk-reference-label {
+		grid-column: 4 / 7;
+		grid-row: 1;
+	}
+
+	.npk-reference-crops > .npk-reference-row > .npk-reference-yield {
+		grid-column: 6 / -1;
+		grid-row: 1;
+		padding: 0 calc(var(--space-md) + var(--npk-mark-width)) 0 0;
+		text-align: right;
+		color: var(--muted);
+	}
+
+	.npk-reference-crops > .npk-reference-row > :is(.npk-reference-value, .npk-reference-mark) {
+		grid-column: auto;
+		grid-row: 2;
+		padding: 0;
+		text-align: right;
+	}
+
+	.npk-reference-crops > .npk-reference-row > .npk-reference-mark {
+		justify-self: start;
+		padding-left: var(--space-xxs);
+	}
+
+	/* Le socle élève un bouton de rang au-dessus de ce que le rang déplie, et une cellule de grille garde ce z-index sans
+	   être positionnée : celui-ci le perd, sa couverture restant sous la réponse. */
+	.npk-reference-crops > .npk-reference-row > .npk-reference-toggle {
+		position: static;
+		z-index: auto;
+		grid-column: -2 / -1;
+		grid-row: 1;
+		justify-self: end;
+		margin: 0 var(--space-md) 0 0;
+		padding: 0;
+		color: var(--muted);
+	}
+
+	.npk-reference-toggle::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: var(--table-row-open-layer);
+	}
+
+	.npk-reference-toggle:focus-visible {
+		outline: none;
+	}
+
+	.npk-reference-toggle:focus-visible::after {
+		border-radius: var(--radius);
+		outline: 3px solid var(--surface-focus-ink, var(--focus-ink));
+		outline-offset: -3px;
+	}
+
+	/* Ce que le rang déplie passe au-dessus de la couverture du chevron : un document s'ouvre, le texte se sélectionne,
+	   et le toucher ne referme pas le rang. */
+	.npk-reference-crops > .npk-reference-row :is(.npk-reference-exceeded, .npk-reference-sources) {
+		position: relative;
+		z-index: var(--table-row-answer-layer);
+	}
+
+	.npk-reference-crops .npk-reference-exceeded {
+		grid-column: 1 / -1;
+		grid-row: 3;
+		padding-inline: var(--space-md);
+	}
+
+	.npk-reference-crops > .npk-reference-row > .npk-reference-sources {
+		grid-column: 1 / -1;
+		grid-row: 4;
+		padding: 0 var(--space-md);
+	}
+
+	/* Une page imprimée se met en page à cette largeur, où aucun geste n'ouvre un rang : le pli ne ferme qu'à l'écran. */
+	@media screen {
+
+		.npk-reference-row:not(.util-fold-open) :is(.npk-reference-exceeded, .npk-reference-sources) {
+			display: none;
+		}
+
+	}
+
+}
+
+/* Une matière n'a que cinq valeurs, et son tableau tient dès 768 px : elle ne se lit en rang qu'au téléphone, son nom et
+ * son document au-dessus d'elles. */
+@media not all and (min-width: 768px) {
+
+	.npk-reference-materials {
+		--table-stack-columns: repeat(5, minmax(0, 1fr));
+	}
+
+	.npk-reference-materials.util-table-stack-headed > .npk-reference-head {
+		display: grid;
+		column-gap: 0;
+	}
+
+	.npk-reference-materials > .npk-reference-row {
+		padding-inline: var(--space-md);
+	}
+
+	.npk-reference-materials > .npk-reference-row > .npk-reference-name {
+		grid-column: 1 / 4;
+		grid-row: 1;
+		padding: 0;
+	}
+
+	.npk-reference-materials > .npk-reference-row > .npk-reference-value {
+		grid-column: auto;
+		grid-row: 2;
+		padding: 0;
+		text-align: right;
+	}
+
+	.npk-reference-materials > .npk-reference-row > .npk-reference-document {
+		display: flex;
+		flex-direction: row-reverse;
+		align-items: center;
+		gap: var(--space-xs);
+		grid-column: 4 / -1;
+		grid-row: 1;
+		padding: 0;
+	}
+
 }
 
 /* Chaque élément a sa teinte, que lisent son badge et son nom en tête de colonne (planche

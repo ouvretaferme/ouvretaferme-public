@@ -4,16 +4,96 @@ namespace invoicing;
 class EventLib extends EventCrud {
 
 	/**
-	 * Construit le bloc `reported_data` (MDG-43, MAPTTC/MNATTC) pour un événement fr:206
-	 * à partir des lignes cochées comme approuvées, réparties par taux de TVA
-	 * (la norme n'impose pas cette répartition pour fr:206, contrairement à fr:212,
-	 * mais l'API SuperPDP exige un value_percent sur chaque entrée du bloc).
+	 * Construit le bloc `reported_data` (MDG-43) d'un événement fr:206, une entrée par sens (MAPTTC, MNATTC) et par taux :
+	 * un montant (MDT-215) demande son taux de TVA (MDT-224, règles de gestion 3.1, P1.18).
 	 */
-	public static function buildPartialApprovalReportedData(\Collection $cLine, array $approvedLineIds): array {
+	public static function buildPartialApprovalReportedData(Invoicing $eInvoicing, array $approvedLineIds): array {
 
-		$byKey = [];
+		$reportedData = [];
 
-		foreach($cLine as $eLine) {
+		foreach(self::getPartialApprovalByRate($eInvoicing, $approvedLineIds) as $rate => $amountsByCode) {
+
+			foreach($amountsByCode as $typeCode => $amounts) {
+				$reportedData[] = [
+					'currency_code' => 'EUR',
+					'amount' => $amounts['total'],
+					'type_code' => $typeCode,
+					'value_percent' => (float)$rate,
+				];
+			}
+
+		}
+
+		return $reportedData;
+
+	}
+
+	/**
+	 * Les montants que le panneau montre avant l'envoi : ce qui est approuvé et refusé, tous taux réunis, à côté de ce que
+	 * la facture déclare. Celle-ci se lit sur ses totaux et non sur la somme des deux autres, qui s'en écarte quand la
+	 * ventilation ne fait pas le TTC.
+	 *
+	 * `hasApproved` dit si un montant approuvé part à un taux au moins : le total peut être nul quand les taux se compensent.
+	 *
+	 * @return array{approved: array, refused: array, invoice: array, hasApproved: bool} Les trois premiers en `items`,
+	 * `adjustment`, `vat` et `total`.
+	 */
+	public static function getPartialApprovalAmounts(Invoicing $eInvoicing, array $approvedLineIds): array {
+
+		$amountsByRate = self::getPartialApprovalByRate($eInvoicing, $approvedLineIds);
+
+		$getSum = function(string $typeCode) use($amountsByRate): array {
+
+			$amounts = array_column($amountsByRate, $typeCode);
+
+			$items = round(array_sum(array_column($amounts, 'items')), 2);
+			$adjustment = round(array_sum(array_column($amounts, 'adjustment')), 2);
+			$total = round(array_sum(array_column($amounts, 'total')), 2);
+
+			return [
+				'items' => $items,
+				'adjustment' => $adjustment,
+				'vat' => round($total - $items - $adjustment, 2),
+				'total' => $total,
+			];
+
+		};
+
+		return [
+			'approved' => $getSum(InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT),
+			'refused' => $getSum(InvoicingSetting::AMOUNT_NOT_APPROVED_INCLUDING_VAT),
+			'invoice' => [
+				'items' => $eInvoicing->getLinesAmount(),
+				'adjustment' => round($eInvoicing->getChargesAmount() - $eInvoicing->getAllowancesAmount(), 2),
+				'vat' => (float)$eInvoicing['vat'],
+				'total' => (float)$eInvoicing['priceIncludingVat'],
+			],
+			'hasApproved' => array_any(
+				$amountsByRate,
+				fn(array $amounts) => ($amounts[InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT]['total'] ?? 0.0) !== 0.0
+			),
+		];
+
+	}
+
+	/**
+	 * Ce qu'une approbation partielle approuve et refuse à chaque taux : le HT des articles, la part des remises et des
+	 * frais de l'en-tête (BG-20, BG-21), négative pour une remise, et le TTC.
+	 *
+	 * Approuvé et refusé font ensemble le TTC que la facture déclare à ce taux, et les remises et les frais se partagent
+	 * selon le HT de chaque côté. La norme ne dit rien de l'un ni de l'autre, ce sont des choix du produit (décidés les
+	 * 2026-12-22 et 2026-12-26). Les montants se calculent sur les seules lignes quand la facture ne ventile pas leur
+	 * taux, ou quand elle n'a ni remise ni frais et que la base d'un taux partagé s'écarte des lignes de plus qu'un
+	 * arrondi : une ligne manque alors, et il n'y a rien à partager.
+	 *
+	 * @return array<string, array<string, array{items: float, adjustment: float, total: float}>> Par taux, puis par sens.
+	 */
+	private static function getPartialApprovalByRate(Invoicing $eInvoicing, array $approvedLineIds): array {
+
+		$itemsByRate = [];
+		$itemsByCode = [];
+
+		foreach($eInvoicing['cLine'] as $eLine) {
 
 			if($eLine->isAccountable() === FALSE) {
 				continue;
@@ -23,29 +103,142 @@ class EventLib extends EventCrud {
 				InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT :
 				InvoicingSetting::AMOUNT_NOT_APPROVED_INCLUDING_VAT;
 
-			$vatRate = $eLine['vatRate'] ?? 0.0;
-			$key = $typeCode.'|'.$vatRate;
-
-			$netIncludingVat = round($eLine['netPriceExcludingVat'] * (1 + $vatRate / 100), 2);
-
-			$byKey[$key] ??= ['type_code' => $typeCode, 'vat_rate' => $vatRate, 'net_amount' => 0.0];
-			$byKey[$key]['net_amount'] += $netIncludingVat;
+			$itemsByRate[(string)($eLine['vatRate'] ?? 0.0)][$typeCode][] = (float)$eLine['netPriceExcludingVat'];
+			$itemsByCode[$typeCode][] = (float)$eLine['netPriceExcludingVat'];
 
 		}
 
-		$reportedData = [];
+		$declaredByRate = self::getDeclaredAmounts($eInvoicing);
 
-		foreach($byKey as $entry) {
-			$reportedData[] = [
-				'currency_code' => 'EUR',
-				'amount' => $entry['net_amount'],
-				'type_code' => $entry['type_code'],
-				'value_percent' => $entry['vat_rate'],
-			];
+		// Le taux d'une remise ou de frais n'est pas gardé : leur montant à un taux est l'écart entre sa base et ses lignes
+		// (BR-S-8)
+		$isAdjusted = ($eInvoicing->getAllowances() !== [] or $eInvoicing->getCharges() !== []);
+
+		// Des frais peuvent être seuls à leur taux, sans aucune ligne
+		$itemsByRate += array_fill_keys(array_keys($declaredByRate), []);
+
+		$amountsByRate = [];
+
+		foreach($itemsByRate as $rate => $items) {
+
+			$amountsByRate[$rate] = array_map(function(array $prices) use($rate): array {
+
+				$amount = round(array_sum($prices), 2);
+
+				return ['items' => $amount, 'adjustment' => 0.0, 'total' => \util\AmountUi::fromExcluding($amount, (float)$rate)];
+
+			}, $items);
+
+			if(isset($declaredByRate[$rate]) === FALSE) {
+				continue;
+			}
+
+			$weights = self::getPartialApprovalWeights($items);
+
+			if($weights === [] and $isAdjusted) {
+				$weights = self::getPartialApprovalWeights($itemsByCode);
+			}
+
+			if(
+				count($weights) === 1 or (
+					count($weights) === 2 and
+					($isAdjusted or self::isSumOfLines($declaredByRate[$rate]['amountExcludingVat'], array_merge(...array_values($items))))
+				)
+			) {
+				$amountsByRate[$rate] = self::shareDeclaredAmount($amountsByRate[$rate], $declaredByRate[$rate], $weights, (float)$rate, $isAdjusted);
+			}
+
 		}
 
-		return $reportedData;
+		return $amountsByRate;
 
+	}
+
+	/**
+	 * Ce que pèse chaque côté dans le partage d'un taux : son HT, en valeur absolue pour que des lignes de signes opposés
+	 * n'amplifient pas une remise. Un côté sans montant n'y a pas de part, une ligne à 0 € refusée laisse tout à
+	 * l'approuvé, sauf s'il a toutes les lignes : il prend alors tout, même quand elles s'annulent.
+	 *
+	 * @param array<string, float[]> $items Le HT des lignes de chaque sens.
+	 * @return array<string, float> Vide quand rien ne dit comment partager.
+	 */
+	private static function getPartialApprovalWeights(array $items): array {
+
+		if(count($items) === 1) {
+			return array_fill_keys(array_keys($items), 1.0);
+		}
+
+		return array_filter(array_map(fn(array $prices) => abs(round(array_sum($prices), 2)), $items));
+
+	}
+
+	/**
+	 * Partage ce que la facture déclare à un taux : l'approuvé se calcule et le refusé est ce qui reste, ou le seul côté qui
+	 * pèse prend tout. Sans remise ni frais, l'écart entre la base et les lignes est un arrondi du vendeur, qui reste dans
+	 * les articles.
+	 */
+	private static function shareDeclaredAmount(array $amounts, array $declared, array $weights, float $vatRate, bool $isAdjusted): array {
+
+		$codeApproved = InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT;
+		$codeRefused = InvoicingSetting::AMOUNT_NOT_APPROVED_INCLUDING_VAT;
+
+		$gap = round($declared['amountExcludingVat'] - array_sum(array_column($amounts, 'items')), 2);
+		$total = $declared['amountIncludingVat'];
+
+		// Un taux sans ligne n'a encore aucun côté
+		foreach(array_keys($weights) as $typeCode) {
+			$amounts[$typeCode] ??= ['items' => 0.0, 'adjustment' => 0.0, 'total' => 0.0];
+		}
+
+		if(count($weights) === 2) {
+
+			$share = $isAdjusted ? round($gap * $weights[$codeApproved] / array_sum($weights), 2) : 0.0;
+
+			$amounts[$codeApproved]['adjustment'] = $share;
+			$amounts[$codeApproved]['total'] = \util\AmountUi::fromExcluding($amounts[$codeApproved]['items'] + $share, $vatRate);
+
+			$gap = round($gap - $share, 2);
+			$total = round($total - $amounts[$codeApproved]['total'], 2);
+
+		}
+
+		$codeRest = isset($weights[$codeRefused]) ? $codeRefused : $codeApproved;
+		$property = $isAdjusted ? 'adjustment' : 'items';
+
+		$amounts[$codeRest][$property] = round($amounts[$codeRest][$property] + $gap, 2);
+		$amounts[$codeRest]['total'] = $total;
+
+		return $amounts;
+
+	}
+
+	/**
+	 * La base et le TTC que la ventilation de la facture déclare à chaque taux (BT-116, et BT-116 + BT-117). Un même taux
+	 * peut y figurer plusieurs fois.
+	 *
+	 * @return array<string, array{amountExcludingVat: float, amountIncludingVat: float}>
+	 */
+	private static function getDeclaredAmounts(Invoicing $eInvoicing): array {
+
+		$declaredByRate = [];
+
+		foreach($eInvoicing['vatByRate'] ?? [] as ['vatRate' => $vatRate, 'amount' => $amount, 'vat' => $vat]) {
+
+			$rate = (string)(float)$vatRate;
+
+			$declaredByRate[$rate] ??= ['amountExcludingVat' => 0.0, 'amountIncludingVat' => 0.0];
+			$declaredByRate[$rate]['amountExcludingVat'] = round($declaredByRate[$rate]['amountExcludingVat'] + $amount, 2);
+			$declaredByRate[$rate]['amountIncludingVat'] = round($declaredByRate[$rate]['amountIncludingVat'] + $amount + $vat, 2);
+
+		}
+
+		return $declaredByRate;
+
+	}
+
+	/** Un vendeur qui arrondit ses lignes une à une s'écarte de sa base d'un demi-centime par ligne au plus. */
+	private static function isSumOfLines(float $amountExcludingVat, array $prices): bool {
+		return round(abs($amountExcludingVat - array_sum($prices)), 2) <= round(0.005 * count($prices), 3);
 	}
 
 	/**
@@ -138,37 +331,21 @@ class EventLib extends EventCrud {
 
 	}
 
-	public static function create(Event $e): void {
-
-		Event::model()->beginTransaction();
-
-			parent::create($e);
-
-			$eInvoicing = InvoicingLib::getById($e['invoicing']['id']);
-
-			switch($e['statusCode']) {
-
-				case InvoicingSetting::STATUS_CASHED:
-					if($eInvoicing->notEmpty()) {
-						\selling\InvoiceLib::close($eInvoicing['invoice']);
-					}
-					\payment\PaymentTransactionLib::closeAll($eInvoicing);
-					break;
-
-			}
-
-		Event::model()->commit();
-
-	}
-
+	/**
+	 * Le dernier statut de la facture (`Event::getLast()`).
+	 */
 	public static function getLastByInvoicing(Invoicing $eInvoicing): Event {
 
-		return Event::model()
+		$eInvoicing->expects(['processingRule', 'direction', 'number', 'date']);
+
+		$cEvent = Event::model()
 			->select(Event::getSelection())
 			->whereInvoicing($eInvoicing)
 			->whereStatusCode('IN', InvoicingSetting::ALL_STATUSES)
-			->sort(['partnerId' => SORT_DESC])
-			->get();
+			->sort(['createdAt' => SORT_DESC, 'partnerId' => SORT_DESC])
+			->getCollection();
+
+		return Event::getLast($cEvent, $eInvoicing->hasRecipient(), InvoicingLib::isNumberFirst($eInvoicing));
 
 	}
 
@@ -187,12 +364,19 @@ class EventLib extends EventCrud {
 		return Event::model()
 			->select(Event::getSelection())
 			->whereStatusCode('IN', InvoicingSetting::ALL_STATUSES)
-			->sort(['partnerId' => SORT_DESC])
+			->sort(['createdAt' => SORT_DESC, 'partnerId' => SORT_DESC])
 			->delegateCollection('invoicing', 'id');
 
 	}
 
-	public static function uncashPayments(Invoicing $eInvoicing, \Collection $cPayment): void {
+	/**
+	 * L'annulation retire de la plateforme un encaissement déjà déclaré, au jour de cet encaissement : c'est un choix,
+	 * aucun texte lu ne dit le jour d'une annulation. Un encaissement encore en file ne s'annule pas, il ne part plus
+	 * (`OutgoingEventLib::dispatch()`).
+	 *
+	 * @param bool $afterCommit Les annulations ne partent qu'au commit de l'appelant (`InvoicingLib::addEvent()`).
+	 */
+	public static function uncashPayments(Invoicing $eInvoicing, \Collection $cPayment, bool $afterCommit = FALSE): void {
 
 		// Une facture refusée ou rejetée par la plateforme n'accepte plus d'événement d'encaissement :
 		// l'annulation serait refusée, et l'exception empêcherait la suppression du règlement
@@ -208,19 +392,15 @@ class EventLib extends EventCrud {
 
 			$cashedAt = self::getCashedDateByPayment($eInvoicing, $ePayment);
 
-			$ratiosByVat = new \preaccounting\RatioTransactionLib(e: $eInvoicing, cPayment: new \Collection([$ePayment]))
-				->filter($ePayment, new \payment\Method())
-				->getByVat();
+			$amounts = self::getAmountsByVat($ePayment, $eInvoicing);
 
 			$reportedData = [];
 
-			foreach($ratiosByVat as $vatRate => $ratioByVat) {
-
-				$paymentRatio = $ratioByVat['splitByPayments'][$ePayment['id']];
+			foreach($amounts as $vatRate => $amount) {
 
 				$reportedData[] = [
 					'currency_code' => 'EUR',
-					'amount' => $paymentRatio['amountIncludingVat'] * -1,
+					'amount' => 0.0 - $amount,
 					'type_code' => InvoicingSetting::AMOUNT_CASHED,
 					'value_percent' => $vatRate,
 					'date' => $cashedAt,
@@ -228,7 +408,7 @@ class EventLib extends EventCrud {
 
 			}
 
-			\invoicing\InvoicingLib::addEvent($eInvoicing, \invoicing\InvoicingSetting::STATUS_CASHED, ['reported_data' => $reportedData]);
+			\invoicing\InvoicingLib::addEvent($eInvoicing, \invoicing\InvoicingSetting::STATUS_CASHED, ['reported_data' => $reportedData], afterCommit: $afterCommit);
 
 			// Note : pas de recalcul ni d'update de partnerId car le paiement sera ensuite supprimé par l'appelant
 		}
@@ -248,12 +428,16 @@ class EventLib extends EventCrud {
 
 		$ePayment->expects(['paidAt', 'partnerId']);
 
+		// Une déclaration encore en file partira au jour qu'elle porte déjà
 		$eOutgoingEvent = OutgoingEvent::model()
 			->select(['options'])
 			->whereInvoicing($eInvoicing)
-			->whereSuperpdpEventId($ePayment['partnerId'])
+			->whereSuperpdpEventId($ePayment['partnerId'], if: $ePayment['partnerId'] !== NULL)
+			->wherePayment($ePayment, if: $ePayment['partnerId'] === NULL)
 			->whereStatusCode(InvoicingSetting::STATUS_CASHED)
-			->whereStatus(OutgoingEvent::SENT)
+			->whereStatus(OutgoingEvent::SENT, if: $ePayment['partnerId'] !== NULL)
+			->sort(['id' => SORT_DESC])
+			->limit(1)
 			->get();
 
 		if($eOutgoingEvent->notEmpty()) {
@@ -271,10 +455,12 @@ class EventLib extends EventCrud {
 	}
 
 	/**
+	 * Le remboursement d'une facture d'acompte se déclare sur elle, et non sur l'avoir qui le porte
+	 * (`addCashEventByDepositRefund()`).
+	 *
 	 * @param bool $afterCommit L'encaissement ne part qu'au commit de l'appelant (`InvoicingLib::addEvent()`).
-	 * @param bool $waitConnection Sans connexion valide, l'encaissement attend en file (`InvoicingLib::addEvent()`).
 	 */
-	public static function addCashEventByPayment(\payment\Payment $ePayment, \selling\Invoice|Invoicing $e, bool $afterCommit = FALSE, bool $waitConnection = FALSE): void {
+	public static function addCashEventByPayment(\payment\Payment $ePayment, \selling\Invoice|Invoicing $e, bool $afterCommit = FALSE): void {
 
 		// Ce paiement a déjà été enregistré sur la PA
 		if($ePayment['partnerId'] !== NULL) {
@@ -287,12 +473,7 @@ class EventLib extends EventCrud {
 
 		} else {
 
-			$cItems = new \Collection();
-			$e['cSale'] = \selling\SaleLib::getByIds($e['sales']);
-			foreach($e['cSale']->getColumnCollection('cItem') as $itemCollection) {
-				$cItems->mergeCollection($itemCollection);
-			}
-			$e['cItem'] = $cItems;
+			self::fillItems($e);
 
 			$eInvoicing = $e['invoicing'];
 
@@ -300,20 +481,108 @@ class EventLib extends EventCrud {
 
 		$eInvoicing = InvoicingLib::getById($eInvoicing);
 
-		$reportedData = self::buildCashedReportedDataByPayment($ePayment, $e);
+		$eInvoiceDeposit = \selling\InvoiceLib::getDepositByRefund($ePayment);
 
-		\invoicing\InvoicingLib::addEvent($eInvoicing, \invoicing\InvoicingSetting::STATUS_CASHED, ['reported_data' => $reportedData], ePayment: $ePayment, afterCommit: $afterCommit, waitConnection: $waitConnection);
+		if($eInvoiceDeposit->notEmpty()) {
+
+			self::addCashEventByDepositRefund($ePayment, $eInvoicing, $eInvoiceDeposit, $afterCommit);
+
+		} else {
+
+			$reportedData = self::buildCashedReportedDataByPayment($ePayment, $e);
+
+			\invoicing\InvoicingLib::addEvent($eInvoicing, \invoicing\InvoicingSetting::STATUS_CASHED, ['reported_data' => $reportedData], ePayment: $ePayment, afterCommit: $afterCommit);
+
+			if($eInvoicing['profile'] === Invoicing::DEPOSIT and $eInvoicing['invoice']->notEmpty()) {
+				self::addCashEventByDeposit($eInvoicing, $afterCommit);
+			}
+
+		}
 
 		\payment\PaymentTransactionLib::recalculate($eInvoicing);
 
 	}
 
+	/** Les articles des ventes de la facture, que la répartition d'un règlement par taux de TVA attend. */
+	private static function fillItems(\selling\Invoice $eInvoice): void {
+
+		$cItems = new \Collection();
+		$eInvoice['cSale'] = \selling\SaleLib::getByIds($eInvoice['sales']);
+		foreach($eInvoice['cSale']->getColumnCollection('cItem') as $itemCollection) {
+			$cItems->mergeCollection($itemCollection);
+		}
+		$eInvoice['cItem'] = $cItems;
+
+	}
+
 	/**
-	 * L'encaissement d'un règlement qu'un tiers dit payé, webhook d'un prestataire de paiement ou cahier de caisse, où
-	 * personne n'est là pour se reconnecter. Le paiement reçu s'enregistre toujours. Sans connexion valide à la
-	 * plateforme, expirée ou injoignable, sa déclaration attend en file que la connexion revienne : un encaissement est
-	 * une donnée à déclarer, qui ne se perd pas (CGI, ann. II, art. 242 nonies P, I). La déclaration ne part qu'au commit
-	 * de l'appelant, qui peut encore défaire le règlement.
+	 * Le remboursement d'une facture d'acompte, noté sur son avoir : un encaissement négatif sur la facture d'acompte
+	 * elle-même, qui suit son encaissement et ne part jamais sans lui. Rien ne part, sur aucune des deux
+	 * factures, quand l'acompte n'est pas transmis, n'accepte plus d'encaissement ou n'a jamais déclaré le sien, ni quand
+	 * l'avoir a déjà déclaré le remboursement, comme avant le 2026-12-21. L'encaissement en file, refusé ou abandonné
+	 * retient le remboursement jusqu'à son envoi (`OutgoingEventLib::dispatch()`).
+	 *
+	 * Le montant suit les taux de l'avoir. Un acompte rendu à la résiliation se date du remboursement (CGI, ann. II,
+	 * art. 242 nonies P, I, 3°) ; un règlement annulé, sans argent rendu, du jour déclaré à l'origine, comme toute
+	 * annulation (`uncashPayments()`).
+	 */
+	private static function addCashEventByDepositRefund(\payment\Payment $ePayment, Invoicing $eInvoicingCredit, \selling\Invoice $eInvoiceDeposit, bool $afterCommit): void {
+
+		if(
+			$eInvoiceDeposit['invoicing']->empty() or
+			OutgoingEventLib::isCashRequested($eInvoicingCredit, $ePayment)
+		) {
+			return;
+		}
+
+		$eInvoicingDeposit = InvoicingLib::getById($eInvoiceDeposit['invoicing']);
+		$ePaymentDeposit = $eInvoiceDeposit['depositPayment'];
+
+		if(
+			$eInvoicingDeposit->acceptCashed() === FALSE or
+			OutgoingEventLib::isCashRequested($eInvoicingDeposit, $ePaymentDeposit) === FALSE
+		) {
+			return;
+		}
+
+		$date = \pass\PassLib::isPaymentCanceled($eInvoiceDeposit, $ePayment) ?
+			self::getCashedDateByPayment($eInvoicingDeposit, $ePaymentDeposit) :
+			NULL;
+
+		// La facture et non sa facture électronique, que la plateforme rend en positif
+		$eInvoiceCredit = \selling\InvoiceLib::getById($ePayment['invoice']);
+		self::fillItems($eInvoiceCredit);
+
+		$reportedData = self::buildCashedReportedDataByPayment($ePayment, $eInvoiceCredit, $date);
+
+		InvoicingLib::addEvent($eInvoicingDeposit, InvoicingSetting::STATUS_CASHED, ['reported_data' => $reportedData], ePayment: $ePayment, afterCommit: $afterCommit);
+
+	}
+
+	/**
+	 * Un acompte dont l'encaissement part après l'envoi de ses avoirs, qui n'avaient alors rien à rembourser : les
+	 * remboursements suivent.
+	 */
+	private static function addCashEventByDeposit(Invoicing $eInvoicingDeposit, bool $afterCommit): void {
+
+		foreach(\selling\InvoiceLib::getCreditNotesByDeposit($eInvoicingDeposit['invoice']) as $eInvoiceCredit) {
+
+			if(
+				$eInvoiceCredit['invoicing']->notEmpty() and
+				$eInvoiceCredit['depositPayment']->acceptSendToPartner()
+			) {
+				self::addCashEventByPayment($eInvoiceCredit['depositPayment'], InvoicingLib::getById($eInvoiceCredit['invoicing']), $afterCommit);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Le paiement reçu s'enregistre toujours : une facture électronique qui n'accepte pas sa déclaration n'arrête pas le
+	 * geste. La déclaration ne part qu'au commit de l'appelant, qui peut encore défaire le règlement, et attend en file une
+	 * connexion expirée ou injoignable (`InvoicingLib::addEvent()`) : un encaissement est une donnée à déclarer, qui ne se
+	 * perd pas (CGI, ann. II, art. 242 nonies P, I).
 	 */
 	public static function addCashEventByPaymentWithoutFail(\payment\Payment $ePayment, Invoicing $eInvoicing): void {
 
@@ -321,7 +590,7 @@ class EventLib extends EventCrud {
 			return;
 		}
 
-		self::addCashEventByPayment($ePayment, $eInvoicing, afterCommit: TRUE, waitConnection: TRUE);
+		self::addCashEventByPayment($ePayment, $eInvoicing, afterCommit: TRUE);
 
 	}
 
@@ -333,30 +602,45 @@ class EventLib extends EventCrud {
 	 * Chaque montant porte le jour où le règlement a été reçu (MDT-219), donnée obligatoire de
 	 * l'encaissement (CGI, ann. II, art. 242 nonies P, I, 3°) : sans elle, la plateforme le date du
 	 * jour où l'événement lui parvient, qui peut venir bien après.
+	 *
+	 * @param ?string $date Le jour à déclarer quand ce n'est pas celui du règlement.
 	 */
-	public static function buildCashedReportedDataByPayment(\payment\Payment $ePayment, \selling\Invoice|Invoicing $e): array {
+	public static function buildCashedReportedDataByPayment(\payment\Payment $ePayment, \selling\Invoice|Invoicing $e, ?string $date = NULL): array {
 
 		$ePayment->expects(['paidAt']);
 
-		$ratiosByVat = new \preaccounting\RatioTransactionLib(e: $e, cPayment: new \Collection([$ePayment]))->filter($ePayment, new \payment\Method())->getByVat();
-
 		$reportedData = [];
 
-		foreach($ratiosByVat as $vatRate => $ratioByVat) {
-
-			$paymentRatio = $ratioByVat['splitByPayments'][$ePayment['id']];
+		foreach(self::getAmountsByVat($ePayment, $e) as $vatRate => $amount) {
 
 			$reportedData[] = [
 				'currency_code' => 'EUR',
-				'amount' => $paymentRatio['amountIncludingVat'],
+				'amount' => $amount,
 				'type_code' => InvoicingSetting::AMOUNT_CASHED,
 				'value_percent' => $vatRate,
-				'date' => $ePayment['paidAt'],
+				'date' => $date ?? $ePayment['paidAt'],
 			];
 
 		}
 
 		return $reportedData;
+
+	}
+
+	/**
+	 * Le montant d'un règlement à chaque taux du document, au signe du règlement : le remboursement d'un avoir émis se
+	 * déclare en négatif, alors que ses totaux sont positifs. Il y part en entier, même au-delà de l'avoir, pour que son
+	 * annulation retire tout ce qui a été déclaré.
+	 *
+	 * Un taux qui ne reçoit rien part à 0 : multiplié par -1, il s'écrirait -0 dans le message.
+	 *
+	 * @return array<string, float>
+	 */
+	private static function getAmountsByVat(\payment\Payment $ePayment, \selling\Invoice|Invoicing $e): array {
+
+		$ratios = new \preaccounting\RatioTransactionLib(e: $e, cPayment: new \Collection([$ePayment]), isRefundWhole: TRUE)->filter($ePayment, new \payment\Method());
+
+		return array_map(fn(array $ratioByVat) => $ratios->getPaymentSign($ePayment) * $ratioByVat['splitByPayments'][$ePayment['id']]['amountIncludingVat'] + 0.0, $ratios->getByVat());
 
 	}
 
@@ -369,17 +653,13 @@ class EventLib extends EventCrud {
 	 */
 	public static function buildPaymentSentReportedData(\payment\Payment $ePayment, Invoicing $eInvoicing): array {
 
-		$ratiosByVat = new \preaccounting\RatioTransactionLib(e: $eInvoicing, cPayment: new \Collection([$ePayment]))->filter($ePayment, new \payment\Method())->getByVat();
-
 		$reportedData = [];
 
-		foreach($ratiosByVat as $vatRate => $ratioByVat) {
-
-			$paymentRatio = $ratioByVat['splitByPayments'][$ePayment['id']];
+		foreach(self::getAmountsByVat($ePayment, $eInvoicing) as $vatRate => $amount) {
 
 			$reportedData[] = [
 				'currency_code' => 'EUR',
-				'amount' => $paymentRatio['amountIncludingVat'],
+				'amount' => $amount,
 				'type_code' => InvoicingSetting::AMOUNT_PAID,
 				'value_percent' => $vatRate,
 			];
@@ -393,8 +673,10 @@ class EventLib extends EventCrud {
 	/**
 	 * Le règlement n'est pas rattaché à l'événement : OutgoingEventLib lui poserait le partnerId de
 	 * l'envoi, et Payment::acceptUncashInvoicing() le prendrait alors pour un encaissement à annuler.
+	 *
+	 * @param bool $afterCommit Le paiement transmis ne part qu'au commit de l'appelant (`InvoicingLib::addEvent()`).
 	 */
-	public static function addPaymentSentEventByPayment(\payment\Payment $ePayment, Invoicing $eInvoicing): void {
+	public static function addPaymentSentEventByPayment(\payment\Payment $ePayment, Invoicing $eInvoicing, bool $afterCommit = FALSE): void {
 
 		if($eInvoicing->acceptPaymentSent() === FALSE) {
 			return;
@@ -402,7 +684,7 @@ class EventLib extends EventCrud {
 
 		$reportedData = self::buildPaymentSentReportedData($ePayment, $eInvoicing);
 
-		InvoicingLib::addEvent($eInvoicing, InvoicingSetting::STATUS_PAYMENT_SENT, ['reported_data' => $reportedData]);
+		InvoicingLib::addEvent($eInvoicing, InvoicingSetting::STATUS_PAYMENT_SENT, ['reported_data' => $reportedData], afterCommit: $afterCommit);
 
 	}
 

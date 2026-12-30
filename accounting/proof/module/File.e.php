@@ -133,6 +133,18 @@ class File extends FileElement {
 			->addAfterCheck('truncated', function(?string $value): bool {
 				return (FileLib::isTruncated($value) === FALSE);
 			})
+			// Imagick ne lirait jamais cette photo, et le PDF de son justificatif ne pourrait pas être assemblé
+			->addAfterCheck('dimensions', function(?string $value, \PropertyList $l, string $wrapper): bool {
+
+				$size = FileLib::getTooLargeSize($value);
+
+				if($size !== NULL) {
+					throw new \FailException('proof\File::content.dimensions', $size, $wrapper);
+				}
+
+				return TRUE;
+
+			})
 			->addAfterCheck('locked', function(?string $value): bool {
 				return (FileLib::isLocked($value) === FALSE);
 			})

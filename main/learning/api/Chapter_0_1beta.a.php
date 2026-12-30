@@ -34,7 +34,7 @@ class Chapter_0_1betaApi extends \ModuleApi {
 		$this->requestPut('chapter/{id}/lessonsOrder', [
 			'ids' => new \ArrayValidator(new \FilterValidator('serial'))
 		], function(\ApiData $data) {
-			Course_0_1betaApi::updateOrder($data, $data->e, fn(array $ids) => LessonLib::updatePositions($data->e, $ids));
+			Course_0_1betaApi::updateOrder($data, fn(array $ids) => LessonLib::updatePositions($data->e, $ids));
 		});
 
 		// `position` se lit et ne s'écrit pas en propriété : l'ordre du programme se change par la liste

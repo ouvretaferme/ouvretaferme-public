@@ -1,0 +1,359 @@
+/* L'administration la nuit, quand l'appareil est réglé sur le sombre. Tout se borne au mot `night` du gabarit
+   (AdminTemplate), que les éditeurs d'une formation et d'une leçon retirent : les feuilles s'accumulent en navigation ajax,
+   et une page de structure ouverte depuis l'administration reste de jour. Le papier le reste aussi.
+
+   Un composant lit ses couleurs dans des jetons, posés ici sur le body, et une règle ne reste que pour ce qu'aucun jeton ne
+   porte. Elle s'écrit `body[…] :where(…)` : elle passe devant une règle simple, même chargée après elle, et reste derrière
+   un champ refusé. Celle qui pèse plus dit ce qu'elle doit battre. */
+@media screen and (prefers-color-scheme: dark) {
+
+	/* Ce que dessine le navigateur, la barre de défilement de la page comprise. */
+	html:has(> body[data-template~="night"]) {
+		color-scheme: dark;
+	}
+
+	body[data-template~="night"] {
+		color-scheme: dark;
+
+		/* Les fonds : la page, le bloc, le survol et la sélection, puis le corps d'un panneau, un cran au-dessus de la page
+		   qu'il recouvre. */
+		--admin-page: #14101F;
+		--background-surface: #201A30;
+		--admin-tint: #30274A;
+		--admin-panel: var(--background-surface);
+		--background: #2A2240;
+		--background-dark: #362D50;
+		--background-paper: var(--admin-page);
+		--background-even: color-mix(in srgb, var(--primary) 5%, var(--background-surface));
+		--background-odd: var(--background-surface);
+		--background-band: var(--background-even);
+		--input-group-addon-background: var(--background);
+		--backdrop: rgba(5, 3, 12, 0.66);
+		/* L'option retenue d'un choix se lève au-dessus de sa piste, comme le blanc le jour. La piste prend le fond du bloc. */
+		--secondary-track-mix: 0%;
+		--track-selected-background: var(--secondary-selected);
+		--track-hover-background: var(--secondary-hover);
+		/* La part sans teinte d'une répartition. */
+		--admin-rest: #6A5F88;
+		/* Le papier sous ce qui ne s'inverse pas : un logo, la vignette d'un modèle. */
+		--admin-paper: #C9C2DB;
+
+		/* Les encres. Une teinte sert d'encre comme d'aplat : éclaircie, son aplat porte une encre foncée. */
+		--text: #E9E5F4;
+		--text-intermediate: #C3BBD8;
+		--muted: #ABA2C4;
+		--muted-light: #5A5074;
+		--color-neutral: var(--text-intermediate);
+		--dark: var(--text);
+		--other: var(--text);
+		--unread-annotation: var(--text-intermediate);
+		--primary: #B7A4FF;
+		--primary-ink: #1A1133;
+		--community-ink: var(--primary-ink);
+		--solid-ink: var(--primary-ink);
+		--ink-contrast: var(--text);
+
+		/* Les traits et les ombres. */
+		--admin-border: #42385D;
+		--border-light: #2F2745;
+		--border-strong: color-mix(in srgb, var(--border), var(--text) 20%);
+		--table-row-rule: var(--border-width, 1px) solid var(--border);
+		--table-row-rule-light: var(--border-width, 1px) solid var(--background-dark);
+		--tab-bar-color: rgba(255, 255, 255, 0.08);
+		--shadow-v2: 0 4px 20px 0 rgba(0, 0, 0, 0.3);
+		--shadow-v2-selected: 0 4px 20px 0 rgba(0, 0, 0, 0.45);
+		--shadow-v2-raised: 0 0 0 1px var(--border), 0 10px 28px rgba(0, 0, 0, 0.55);
+
+		/* Un champ se creuse sous le bloc. */
+		--field-background: var(--admin-page);
+		--field-border-color: #766A99;
+		--field-focus-border-color: var(--primary);
+		--field-focus-shadow: 0 0 0 0.1875rem color-mix(in srgb, var(--primary) 28%, transparent);
+		--admin-placeholder: #8F86AB;
+
+		/* Les états et les univers. */
+		--success: #5DCB93;
+		--warning: #F0A15A;
+		--danger: #FF8E97;
+		--careful: #E3C341;
+		--todo: #A7B4CB;
+		--done: #5CC7C2;
+		--order: #E592CB;
+		--selling: #CF9AE4;
+		--harvest: #86B6F2;
+		--basket: #DDAF68;
+		--shop: #55C2BB;
+		--pro: #86B6F2;
+		--private: #A9C95C;
+		--production-light: #5ACBA2;
+		--commercialisation-light: #A2AEFA;
+		--accounting-light: #67BFDB;
+		--settings-light: #C99AEB;
+		--amap-light: #EF8DAD;
+		--proof-light: #D7A0CA;
+		--open-field: #6FCB8C;
+		--greenhouse: #E9A55F;
+		--help: #FFD43B;
+		--animal: #CFC893;
+		--food: #DDAF68;
+		--service: #B4C65A;
+		--soil: #C9A894;
+		--color-terracota: #FF8A7F;
+		--color-reference: #59A1A6;
+
+		/* Calculés sur :root, les jetons qui suivent y gardent la teinte du jour : ils se recalculent ici. */
+		--success-on-light: color-mix(in srgb, var(--success) 72%, var(--text));
+		--warning-on-light: color-mix(in srgb, var(--warning) 72%, var(--text));
+		--danger-on-light: color-mix(in srgb, var(--danger) 72%, var(--text));
+		--todo-on-light: color-mix(in srgb, var(--todo) 72%, var(--text));
+		--draft: var(--todo);
+		--confirmed: var(--order);
+		--prepared: var(--done);
+		--delivered: var(--success);
+		--plant: var(--success);
+		--product: var(--prepared);
+		--composition: var(--order);
+		--product-basket: var(--commercialisation);
+		--ach: var(--todo);
+		--ven: var(--order);
+		--ban: var(--done);
+		--ks: var(--success);
+		--od: var(--harvest);
+		--nitrogen: var(--production);
+		--phosphate: var(--order);
+		--potash: var(--harvest);
+		--util-rating-on: var(--careful);
+		--criterion-work: var(--soil);
+		--criterion-resistance: var(--color-reference);
+		--production: var(--production-light);
+		--production-dark: color-mix(in srgb, var(--production-light), var(--text) 45%);
+		--production-neutral: color-mix(in srgb, var(--production-light) 26%, var(--background-surface));
+		--commercialisation: var(--commercialisation-light);
+		--commercialisation-dark: color-mix(in srgb, var(--commercialisation-light), var(--text) 45%);
+		--commercialisation-neutral: color-mix(in srgb, var(--commercialisation-light) 26%, var(--background-surface));
+		--accounting: var(--accounting-light);
+		--accounting-dark: color-mix(in srgb, var(--accounting-light), var(--text) 45%);
+		--accounting-neutral: color-mix(in srgb, var(--accounting-light) 26%, var(--background-surface));
+		--settings: var(--settings-light);
+		--settings-dark: color-mix(in srgb, var(--settings-light), var(--text) 45%);
+		--settings-neutral: color-mix(in srgb, var(--settings-light) 26%, var(--background-surface));
+		--amap: var(--amap-light);
+		--amap-dark: color-mix(in srgb, var(--amap-light), var(--text) 45%);
+		--amap-neutral: color-mix(in srgb, var(--amap-light) 26%, var(--background-surface));
+		--amap-background: color-mix(in srgb, var(--amap) 9%, var(--background-surface));
+		--proof: var(--proof-light);
+		--proof-dark: color-mix(in srgb, var(--proof-light), var(--text) 45%);
+		--proof-neutral: color-mix(in srgb, var(--proof-light) 26%, var(--background-surface));
+		--open-field-dark: color-mix(in srgb, var(--open-field), var(--text) 40%);
+		--open-field-background: color-mix(in srgb, var(--open-field) 26%, var(--background-surface));
+		--greenhouse-light: var(--greenhouse);
+		--greenhouse-background: color-mix(in srgb, var(--greenhouse) 26%, var(--background-surface));
+		--system: linear-gradient(to right, var(--commercialisation) 0, var(--production) 50%, var(--accounting) 100%);
+		--community: var(--primary);
+		--forum: var(--selling);
+		--forum-map: var(--commercialisation);
+		--hue-accounting: var(--accounting);
+		--hue-exploration: var(--forum-map);
+		--hue-discussion: var(--forum);
+		--soil-ground: color-mix(in srgb, var(--soil) 6%, var(--background-surface));
+		--soil-rule: color-mix(in srgb, var(--soil) 9%, transparent);
+		--soil-edge: color-mix(in srgb, var(--soil) 12%, var(--background-surface));
+		--soil-label: var(--background-surface);
+		--absent-hatch: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--muted) 30%, var(--background-surface)) 0 0.25rem, transparent 0.25rem 0.5rem);
+		--day-accent: var(--production);
+		--day-worked: color-mix(in srgb, var(--todo) 50%, var(--background-surface));
+		--day-future: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--muted) 15%, var(--background-surface)) 0 0.25rem, var(--background-surface) 0.25rem 0.5rem);
+		--day-absent: var(--absent-hatch), var(--background-surface);
+
+		/* La teinte de l'administration, celle des fonds pâles du jour, qui se mêlent au bloc et non plus au blanc. */
+		--icon-background: color-mix(in srgb, var(--primary) 17%, var(--background-surface));
+		--secondary-light: var(--commercialisation-light);
+		--secondary-neutral: color-mix(in srgb, var(--primary) 26%, var(--background-surface));
+		--secondary-highlight: color-mix(in srgb, var(--primary) 6%, transparent);
+		--row-hover-veil: rgba(255, 255, 255, 0.05);
+		--info: color-mix(in srgb, var(--primary) 14%, var(--background-surface));
+		--help-tint: color-mix(in srgb, var(--help) 18%, var(--background-surface));
+		--help-line: color-mix(in srgb, var(--help) 62%, var(--background-surface));
+		--help-ink: var(--help);
+		--color-bg-vert-amande: color-mix(in srgb, var(--success) 16%, var(--background-surface));
+		--color-bg-vert-bleu: var(--background-surface);
+
+		/* Les graphiques. Le tracé lit ces jetons tels qu'ils sont écrits : chacun aboutit à six chiffres hexadécimaux, jamais à
+		   un mélange. */
+		--chart-bar: #67BFDB;
+		--chart-bar-pale: #3E5563;
+		--chart-1: #59A1A6;
+		--chart-2: #6BDDA6;
+		--chart-3: #E28A5C;
+		--chart-4: var(--accounting-light);
+		--chart-5: #9486F7;
+		--chart-6: #F55F6E;
+		--chart-7: #AFA3C3;
+		--chart-8: #98AE45;
+		--chart-ink: var(--muted);
+		--chart-grid: var(--border);
+		--statistic-production-dark: #2E9A78;
+		--statistic-commercialisation-dark: #7482DC;
+		--statistic-accounting-dark: #2F84A3;
+	}
+
+	/* Les champs. Un trait écrit en noir translucide prend celui des autres champs, et un groupe de choix se creuse comme
+	   eux. */
+	body[data-template~="night"] :where(.field-radio-group, .form-dropdown-list) {
+		border-color: var(--field-border-color);
+	}
+
+	body[data-template~="night"] :where(.field-radio-group) {
+		background-color: var(--field-background);
+	}
+
+	/* Assez de poids pour la case accolée au repos, pas pour celle d'un champ refusé, qui garde son rouge. */
+	body[data-template~="night"] div.input-group > :where(.input-group-addon, .field-checkbox) {
+		border-color: var(--field-border-color);
+	}
+
+	body[data-template~="night"] :where(.form-control, .util-omnibox-input)::placeholder {
+		color: var(--admin-placeholder);
+	}
+
+	/* Le texte d'un champ inactif, noir le jour. */
+	body[data-template~="night"] :is(.form-control:is(.disabled, [disabled], :disabled), .field-radio-group-item:has(> input:disabled)):not(select) {
+		color: var(--muted);
+	}
+
+	/* Le chevron d'une liste est une image, où aucun jeton n'entre. */
+	body[data-template~="night"] select.form-control {
+		background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23ABA2C4' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M2 5l6 6 6-6'/%3e%3c/svg%3e");
+	}
+
+	/* Un interrupteur éteint s'efface devant l'allumé, qui garde le vert : sur ce fond foncé, son mot et son rond restent
+	   blancs. */
+	body[data-template~="night"] :where(.field-switch-off) {
+		--solid-ink: white;
+		background-color: var(--muted-light);
+	}
+
+	/* L'aplat d'un geste, éclairci lui aussi, sous un rang qu'on glisse au doigt. */
+	body[data-template~="night"] .util-list-swipe > :where(.util-list-swipe-action) {
+		color: var(--solid-ink);
+	}
+
+	/* Un bouton blanc posé sur une image garde un fond clair, à l'encre foncée, survol compris. */
+	body[data-template~="night"] .btn-white {
+		border-color: var(--admin-paper);
+		background-color: var(--admin-paper);
+		color: var(--solid-ink);
+	}
+
+	/* Une teinte saisie porte en ligne une encre assombrie pour un fond blanc (`ColorUi::getBadgeStyle()`), qui se perdrait
+	   ici : la marque se compose de sa seule teinte. Elle passe devant `.badge:not(.badge-outline)`. */
+	body[data-template~="night"] .badge:where([style*="--badge-ink"]) {
+		background-color: color-mix(in srgb, var(--badge-tint) 30%, var(--background-surface));
+		color: color-mix(in srgb, var(--badge-tint) 25%, var(--text));
+	}
+
+	/* La liste d'une recherche se lève au-dessus de la page, comme un menu, et montre la ligne qu'Entrée prendra. */
+	body[data-template~="night"] :where(.util-omnibox-list) {
+		--background: var(--admin-tint);
+		border: 1px solid var(--border);
+	}
+
+	/* Un message qui passe au-dessus de la page garde l'aplat du jour et son encre blanche, écrite en clair dans le composant.
+	   Son bouton est blanc, à l'encre de cet aplat. */
+	body[data-template~="night"] .util-block-sticked:where(.util-block-success) {
+		--tone-solid: #1A7F50;
+		--tone-ink: var(--tone-solid);
+	}
+
+	body[data-template~="night"] .util-block-sticked:where(.util-block-danger) {
+		--tone-solid: #C22F3F;
+		--tone-ink: var(--tone-solid);
+	}
+
+	body[data-template~="night"] :where(.util-toast) {
+		background-color: #5B2EE0;
+	}
+
+	/* Une matrice : à la teinte claire de l'univers, ses cases pleines ne porteraient l'encre d'aucune des autres. */
+	body[data-template~="night"] :where(.util-heat) {
+		background-color: color-mix(in srgb, #1B7255 calc(var(--heat, 0) * 100%), transparent);
+	}
+
+	body[data-template~="night"] :where(.util-heat-strong) {
+		color: var(--text);
+	}
+
+	/* La part sans teinte d'une barre, qu'une légende nomme. */
+	body[data-template~="night"] :where(.util-progress) {
+		background-color: var(--admin-rest);
+	}
+
+	/* Une part en cours porte le bleu pâle des informations, qui ne se verrait plus : elle prend celui des encres. */
+	body[data-template~="night"] :where(.util-progress-part, .util-legend-mark) {
+		--info: var(--harvest);
+	}
+
+	/* Dans une répartition, le rang dit la part par son nombre : la piste s'efface derrière elle, comme le jour. */
+	body[data-template~="night"] .util-share-row > :where(.util-progress) {
+		background-color: var(--border);
+	}
+
+	body[data-template~="night"] :where(.util-legend-mark.util-progress-strong) {
+		background-color: var(--admin-rest);
+	}
+
+	/* Le filet des départements d'une carte par région, blanc translucide le jour. */
+	body[data-template~="night"] :where(.util-map-region use) {
+		stroke: color-mix(in srgb, var(--background-surface) 69%, transparent);
+	}
+
+	/* Un logo dessiné en noir sur du transparent, celui d'un service ou d'une structure, et la vignette d'un modèle gardent
+	   un fond clair. */
+	body[data-template~="night"] :where(img.asset-icon, .structure-admin-vignette img, .structure-logo-view:not(.structure-logo-default), .util-preview:not(.util-preview-erased)) {
+		background-color: var(--admin-paper);
+	}
+
+	body[data-template~="night"] :where(img.asset-icon, .structure-logo-view:not(.structure-logo-default)) {
+		border-radius: calc(var(--radius) / 2);
+	}
+
+	/* Un panneau se lève au-dessus de la page, ses blocs et ses tuiles d'un cran encore. Sa tête prend son fond, comme le jour. */
+	body[data-template~="night"] :where(.panel) {
+		--panel-background: var(--admin-panel);
+		--background-surface: var(--background-even);
+		--figure-background: var(--background-surface);
+	}
+
+	body[data-template~="night"] :where(.panel-dialog) {
+		--secondary-tint: var(--panel-background);
+	}
+
+	body[data-template~="night"] :where(code) {
+		background-color: rgba(255, 255, 255, 0.08);
+	}
+
+	body[data-template~="night"] ::selection {
+		background-color: #4B3A86;
+		color: var(--text);
+	}
+
+	/* Le détail d'une erreur, que la dev affiche aussi au-dessus d'une page. */
+	body[data-template~="night"] #dev-error {
+		background-color: var(--background-surface);
+	}
+
+	body[data-template~="night"] :where(.dev-error-php, .dev-block) {
+		border-color: var(--border);
+		color: var(--text);
+	}
+
+	body[data-template~="night"] :where(.dev-error-php, .dev-error-trace) a {
+		color: var(--text-intermediate);
+	}
+
+	/* L'éditeur de texte, dont la feuille arrive après celle-ci. */
+	body[data-template~="night"] div.editor-intro {
+		color: var(--muted);
+	}
+
+}

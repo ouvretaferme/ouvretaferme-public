@@ -13,11 +13,12 @@ class Batch {
 	/**
 	 * `batch-open` sur le body dit qu'une barre de sélection est affichée, pour que la mise en page lui
 	 * cède le bas de l'écran. Il se déduit des barres plutôt que de suivre la dernière touchée : un écran
-	 * peut en porter plusieurs, et la navigation ajax remplace le contenu sans repasser par ici.
+	 * peut en porter plusieurs, et la navigation ajax remplace le contenu sans repasser par ici. Celle d'un
+	 * panneau qui se ferme ne compte plus, bien qu'encore dans la page le temps de sa sortie.
 	 */
 	static updateBody() {
 
-		document.body.classList.toggle('batch-open', qs('.batch-group-wrapper:not(.hide, .batch-group-preview)') !== null);
+		document.body.classList.toggle('batch-open', qs('.batch-group-wrapper:not(.hide, .batch-group-preview, .panel.closing .batch-group-wrapper)') !== null);
 
 	}
 
@@ -161,7 +162,7 @@ class Batch {
 		}
 
 		let newIds = '';
-		selection.forEach((field) => newIds += '<input type="checkbox" name="ids[]" value="'+ field.value +'" checked/>');
+		selection.forEach((field) => newIds += '<input type="checkbox" name="ids[]" value="'+ field.value.encode() +'" checked/>');
 
 		qsa(id +' .batch-ids', node => node.innerHTML = newIds);
 
@@ -188,3 +189,6 @@ document.addEventListener('navigation.wakeup', () => Batch.updateBody());
 // navigation.wakeup, réservé à un contexte neuf (ajax.js). La barre qu'il retire doit emporter batch-open,
 // qui cache au téléphone la barre de structure et l'en-tête.
 document.addEventListener('ajaxAfterFetch', () => Batch.updateBody());
+
+// panelClose ne remonte pas : il s'écoute en capture
+document.addEventListener('panelClose', () => Batch.updateBody(), true);

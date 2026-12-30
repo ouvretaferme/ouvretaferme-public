@@ -12,10 +12,6 @@ namespace dev;
  *
  * Réservé aux sentinelles, qui ne font que lire : deux tests qui écrivent dans la même base au même
  * moment verraient chacun les lignes de l'autre.
- *
- * `\Parallel` (framework/core/Parallel.php) ne convient pas : ses processus rendent leur résultat par
- * une file de messages, qu'un processus mort d'une erreur fatale n'alimente jamais et qu'on attend
- * alors sans fin, et leurs sorties se mêlent sur celle du parent.
  */
 class TestJobLib {
 
@@ -73,6 +69,11 @@ class TestJobLib {
 				$job = self::start($package, $file, $arguments);
 				$running[get_resource_id($job['output'])] = $job;
 
+			}
+
+			// Jouée dans un test, la passe suivie est celle de ce test
+			if(TestLib::$running === NULL) {
+				TestLockLib::follow(TestLib::getProgress(implode(', ', array_column($running, 'path'))));
 			}
 
 			$read = array_column($running, 'output', 'id');

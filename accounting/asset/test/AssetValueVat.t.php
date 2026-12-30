@@ -29,12 +29,12 @@ class AssetValueVatTest extends AssetFixtureTest {
 
 				$label = $this->describe($accountingMode, $hasVat).', fiche '.var_export($acquisitionVat, TRUE);
 
-				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => '2025-03-01', 'acquisitionVat' => $acquisitionVat]);
+				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => '2025-03-01', 'acquisitionVat' => $acquisitionVat, 'assetInProgress' => new Asset()]);
 				AssetLib::prepareValueVat($this->eStructure, $eAsset);
 
 				$this->assertEquals($hasVat ? $acquisitionVat : FALSE, $eAsset['isValueExcludingVat'], $label.' : à une date connue de l\'historique');
 
-				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => '2020-03-01', 'acquisitionVat' => $acquisitionVat]);
+				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => '2020-03-01', 'acquisitionVat' => $acquisitionVat, 'assetInProgress' => new Asset()]);
 				AssetLib::prepareValueVat($this->eStructure, $eAsset);
 
 				$this->assertEquals($acquisitionVat, $eAsset['isValueExcludingVat'], $label.' : avant l\'historique, la fiche décide');
@@ -57,7 +57,7 @@ class AssetValueVatTest extends AssetFixtureTest {
 
 				$label = $this->describe($accountingMode, $hasVat).', fiche '.var_export($acquisitionVat, TRUE);
 
-				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => NULL, 'acquisitionVat' => $acquisitionVat]);
+				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => NULL, 'acquisitionVat' => $acquisitionVat, 'assetInProgress' => new Asset()]);
 				AssetLib::prepareValueVat($this->eStructure, $eAsset);
 
 				$this->assertEquals($hasVat ? $acquisitionVat : FALSE, $eAsset['isValueExcludingVat'], $label.' : sans date, l\'exercice décide');
@@ -65,7 +65,7 @@ class AssetValueVatTest extends AssetFixtureTest {
 				$eStructureUnknown = clone $this->eStructure;
 				$eStructureUnknown['eFinancialYear'] = new \financialYear\FinancialYear(['startDate' => '2020-01-01', 'endDate' => '2020-12-31']);
 
-				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => NULL, 'acquisitionVat' => $acquisitionVat]);
+				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => NULL, 'acquisitionVat' => $acquisitionVat, 'assetInProgress' => new Asset()]);
 				AssetLib::prepareValueVat($eStructureUnknown, $eAsset);
 
 				$this->assertEquals($acquisitionVat, $eAsset['isValueExcludingVat'], $label.' : sans date, un exercice d\'assujettissement inconnu laisse la fiche décider');
@@ -73,7 +73,7 @@ class AssetValueVatTest extends AssetFixtureTest {
 				$eStructureStraddling = clone $this->eStructure;
 				$eStructureStraddling['eFinancialYear'] = new \financialYear\FinancialYear(['startDate' => '2023-07-01', 'endDate' => '2024-06-30']);
 
-				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => NULL, 'acquisitionVat' => $acquisitionVat]);
+				$eAsset = new Asset(['id' => 1, 'acquisitionDate' => NULL, 'acquisitionVat' => $acquisitionVat, 'assetInProgress' => new Asset()]);
 				AssetLib::prepareValueVat($eStructureStraddling, $eAsset);
 
 				$this->assertEquals($hasVat ? $acquisitionVat : FALSE, $eAsset['isValueExcludingVat'], $label.' : sans date, un exercice qui commence avant l\'historique prend la réponse de sa fin');

@@ -15,9 +15,9 @@ class PublicUi {
 
 	/**
 	 * `$friend` choisit la mascotte de l'en-tête, pour une page qui en a déjà une à elle ; sans lui,
-	 * l'abeille ou l'oiseau sont tirés au sort.
+	 * l'abeille ou l'oiseau sont tirés au sort. `$illustration` pose sous le titre une image de `main`.
 	 */
-	public function getHeader(string $title, ?string $friend = NULL, string $back = ''): string {
+	public function getHeader(string $title, ?string $friend = NULL, string $back = '', ?string $illustration = NULL): string {
 
 		$h = '<div class="container-fluid part-wrapper">';
 
@@ -35,6 +35,10 @@ class PublicUi {
 
 					$h .= $back;
 					$h .= '<h1>'.$title.'</h1>';
+
+					if($illustration !== NULL) {
+						$h .= '<div class="feature-header-illustration">'.\Asset::image('main', $illustration, ['alt' => '']).'</div>';
+					}
 
 				$h .= '</div>';
 

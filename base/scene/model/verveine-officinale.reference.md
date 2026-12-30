@@ -18,4 +18,12 @@ Pied en fleur, en été. Calé sur l'ancien module. Proportions tenues de mémoi
 - Verveine citronnelle : arbuste à longues feuilles lancéolées, une autre plante.
 
 ## Couleurs (celles du module, reprises de l'ancien module)
-- `#6fa63a` les tiges et deux feuilles · `#94c94a` les feuilles claires · `#c9b2e0` le bas des épis · `#f1ebf6` leur pointe.
+- `#6fa63a` les tiges et deux feuilles · `#94c94a` les feuilles claires · `#bd9fe0` le bas des épis · `#f1ebf6` leur pointe.
+
+## Version 5.6, 2026-12-22
+- Trait 1, changé : une seule tige raide, et quatre étages de rameaux opposés, chaque étage tourné d'un quart de tour. Un rameau s'écarte, puis se redresse. La largeur des rameaux se voit de profil, là où leur courbe se lit.
+- Trait 2, changé : neuf épis grêles. Un épi est un fil lilas et vert, avec cinq ou six fleurs d'une face étagées autour, plus petites vers la pointe, lilas et pâles. Il part du rameau sans jour.
+- Feuilles : trois paires découpées en lobes, dans le bas seulement.
+- Couleurs : `#c9b2e0` devient `#bd9fe0`, pour que le lilas se voie sur le vert du sol. Les trois autres sont inchangées.
+- Triangles 112 avant, 142 après, maximum 168.
+- Source : cette fiche, aucune photo mesurée.

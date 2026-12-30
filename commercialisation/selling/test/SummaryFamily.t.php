@@ -70,6 +70,10 @@ class SummaryFamilyTest extends \catalog\CatalogFixtureTest {
 
 	public function testSummaryGroupsFamilyVariants(): void {
 
+		// Avant les familles, qui verrouillent la fin de l'index des articles, où les autres tests insèrent après ces lignes :
+		// dans l'ordre inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		$eProductVariantFirst = $this->createProduct('Famille Ai C');
 		$eProductPrincipal = \product\VariantLib::enable($eProductVariantFirst);
 		$this->assertTrue($eProductPrincipal->notEmpty(), 'activation des variantes refusée');

@@ -1479,8 +1479,9 @@ class DisposalTest extends AssetFixtureTest {
 
 	/**
 	 * 3 000 € mis en service deux ans avant l'exercice, 60 mois en comptabilité et 36 au fiscal, repris au premier
-	 * jour de l'exercice par la saisie de la fiche (`build()`) : 1 200 € d'amortissement économique cumulé, et au 145
-	 * l'avance du fiscal, 2 000 − 1 200 = 800 €. Le fiscal finit dans l'exercice : 1 000 contre 600 en comptabilité.
+	 * jour de l'exercice par la saisie de la fiche (`build()`), sans cumul déclaré. Le plan propose 1 200 € d'amortissement
+	 * économique cumulé, et au 145 l'avance du fiscal, 2 000 − 1 200 = 800 €. Le fiscal finit dans l'exercice : 1 000
+	 * contre 600 en comptabilité.
 	 */
 	private function createAssetExcessResumed(string $assetClass): Asset {
 
@@ -1496,8 +1497,6 @@ class DisposalTest extends AssetFixtureTest {
 			'acquisitionDate' => $startDate,
 			'startDate' => $startDate,
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 1200.0,
-			'excessAmortization' => 800.0,
 		]);
 
 	}

@@ -23,6 +23,5 @@ Conséquence pour tout code qui touche à un client, dans ce package comme aille
 - **Une fiche qui a servi une cagnotte n'est pas absorbable** (`merge.wallet`). C'est le seul refus
   qui tient à une table étrangère, les autres portent sur les deux fiches.
 
-Deux colonnes ne sont reprises que sous une vente, `payment\Payment.customer` et `cash\Cash.customer`
-(cascade de `SaleLib::updateCustomer()`). Celles qui pendent d'une facture gardent la fiche absorbée.
-C'est écrit dans `CUSTOMER_COLUMNS` avec la mesure.
+Les règlements suivent leur document, par `SaleLib::updateCustomer()` et `InvoiceLib::updateCustomer()`. Les
+opérations de caisse suivent leur vente, et toutes les autres suivent l'événement `customerMerged`.

@@ -3,14 +3,6 @@ namespace amap;
 
 class MainObserverUi {
 
-	public static function getAdminLinks(): array {
-
-		return [
-			'amap' => ['/amap/admin/', \Asset::icon('basket-fill').'<div class="base-nav-link-legend">'.s("AMAP").'</div>'],
-		];
-
-	}
-
 	public static function getDataLists(): array {
 
 		return [

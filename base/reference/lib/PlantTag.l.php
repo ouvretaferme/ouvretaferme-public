@@ -25,15 +25,20 @@ class PlantTagLib extends PlantTagCrud {
 	 * cases à cocher se lit d'autant mieux qu'elle suit cet ordre.
 	 *
 	 * Les tags acceptés vivent sur la ligne du référentiel, pas sur la copie que
-	 * possède chaque structure : on part donc du fqn, seul identifiant partagé de
-	 * l'espèce. Une espèce créée par une structure, qui n'a pas de fqn, n'a pas de
-	 * tags — elle n'est dans aucun référentiel.
+	 * possède chaque structure : on part donc de la référence de l'espèce. Une espèce
+	 * de structure sans référence n'a pas de tags.
 	 */
 	public static function getByPlant(\plant\Plant $ePlant): \Collection {
 
+		$ePlantReference = PlantVarietyNameLib::getPlantReference($ePlant);
+
+		if($ePlantReference->empty()) {
+			return new \Collection();
+		}
+
 		$ePlantReference = Plant::model()
 			->select(['id', 'tagsAccepted'])
-			->whereFqn($ePlant['fqn'])
+			->whereId($ePlantReference)
 			->get();
 
 		if(
@@ -47,6 +52,35 @@ class PlantTagLib extends PlantTagCrud {
 			->select(PlantTag::getSelection())
 			->whereId('IN', $ePlantReference['tagsAccepted'])
 			->getCollection();
+
+	}
+
+	/**
+	 * Le `fqn` de chaque tag, `[id => fqn]`, puis ceux des variétés de référence `$varietyIds`, `[id de variété => fqns]`, en une
+	 * requête. Une variété de référence sans tag n'est pas dans le second.
+	 */
+	public static function getFqns(array $varietyIds): array {
+
+		// Aucune variété ne porte l'identifiant 0 : sans variété à lire, le vocabulaire sort seul
+		$cPlantTag = PlantTag::model()
+			->select(['id', 'fqn', 'variety' => new \Sql('m2.id', 'int')])
+			->join(PlantVariety::model(), 'm2.id IN ('.implode(', ', $varietyIds ?: [0]).') AND JSON_CONTAINS(m2.tags, CAST(m1.id AS JSON))', 'LEFT')
+			->getCollection();
+
+		$fqns = [];
+		$fqnsByVariety = [];
+
+		foreach($cPlantTag as $ePlantTag) {
+
+			$fqns[$ePlantTag['id']] = $ePlantTag['fqn'];
+
+			if($ePlantTag['variety'] !== NULL) {
+				$fqnsByVariety[$ePlantTag['variety']][] = $ePlantTag['fqn'];
+			}
+
+		}
+
+		return [$fqns, $fqnsByVariety];
 
 	}
 

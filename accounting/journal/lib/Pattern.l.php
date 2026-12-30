@@ -1101,7 +1101,7 @@ class PatternLib extends PatternCrud {
 
 	private static function getVatAmount(float $amountIncludingVat, float $rate): float {
 
-		return round($amountIncludingVat / (1 + $rate / 100) * $rate / 100, 2);
+		return \util\AmountUi::vatFromIncluding($amountIncludingVat, $rate);
 
 	}
 
@@ -1238,6 +1238,48 @@ class PatternLib extends PatternCrud {
 	public static function hasVat(): bool {
 
 		return (bool)\structure\Structure::getConnected()->conf()['hasVat'];
+
+	}
+
+	/**
+	 * La trame de chacun de ces tiers, quand elle est la seule trame active et applicable à l'exercice qui le nomme :
+	 * comme le champ de la trame, qu'un tiers seul pré-remplit, plusieurs ne tranchent pas.
+	 *
+	 * @return array<int, Pattern> la trame, par id de tiers
+	 */
+	public static function getByThirdParties(array $thirdParties, \financialYear\FinancialYear $eFinancialYear): array {
+
+		if($thirdParties === []) {
+			return [];
+		}
+
+		$cPatternThirdParty = PatternThirdParty::model()
+			->select(['pattern', 'thirdParty'])
+			->whereThirdParty('IN', array_values(array_unique($thirdParties)))
+			->getCollection();
+
+		if($cPatternThirdParty->empty()) {
+			return [];
+		}
+
+		$cPattern = Pattern::model()
+			->select(Pattern::getSelection())
+			->whereId('IN', $cPatternThirdParty->getColumnCollection('pattern')->getIds())
+			->whereStatus(Pattern::ACTIVE)
+			->getCollection(index: 'id')
+			->find(fn(Pattern $ePattern) => self::isApplicable($ePattern, $eFinancialYear));
+
+		$patterns = [];
+
+		foreach($cPatternThirdParty as $ePatternThirdParty) {
+
+			if($cPattern->offsetExists($ePatternThirdParty['pattern']['id'])) {
+				$patterns[$ePatternThirdParty['thirdParty']['id']][] = $cPattern[$ePatternThirdParty['pattern']['id']];
+			}
+
+		}
+
+		return array_map(fn(array $patternsByThirdParty) => $patternsByThirdParty[0], array_filter($patterns, fn(array $patternsByThirdParty) => count($patternsByThirdParty) === 1));
 
 	}
 

@@ -111,7 +111,25 @@ class LetteringLib {
 	 */
 	public static function letter(\financialYear\FinancialYear $eFinancialYear, \Collection $cOperation, array $ids): ?string {
 
-		if($eFinancialYear->isAccrualEnabled() === FALSE or $eFinancialYear->acceptAccountingWrite() === FALSE) {
+		Operation::model()->beginTransaction();
+
+		try {
+			$lettering = self::letterLocked($eFinancialYear, $cOperation, $ids);
+		} catch(\Throwable $exception) {
+			Operation::model()->rollBack();
+			throw $exception;
+		}
+
+		// Un refus n'a rien écrit : une annulation emporterait la transaction de l'appelant.
+		Operation::model()->commit();
+
+		return $lettering;
+
+	}
+
+	private static function letterLocked(\financialYear\FinancialYear $eFinancialYear, \Collection $cOperation, array $ids): ?string {
+
+		if(self::acceptLettering($eFinancialYear) === FALSE) {
 			\Fail::log('Operation::FinancialYear.notUpdatable');
 			return NULL;
 		}
@@ -123,7 +141,7 @@ class LetteringLib {
 			return NULL;
 		}
 
-		if(count($ids) !== $cOperation->count()) {
+		if(count($ids) !== $cOperation->count() or self::lockOperations($eFinancialYear, $cOperation) === FALSE) {
 			Operation::fail('lettering.scope');
 			return NULL;
 		}
@@ -160,6 +178,65 @@ class LetteringLib {
 		]);
 
 		return $lettering;
+
+	}
+
+	/**
+	 * L'exercice se lettre-t-il encore ? Refusé tel que la page l'a lu, sinon relu sous son verrou, que la clôture prend
+	 * aussi : un exercice clos depuis l'affichage ne voit plus ses lettres changer.
+	 */
+	private static function acceptLettering(\financialYear\FinancialYear $eFinancialYear): bool {
+
+		if($eFinancialYear->isAccrualEnabled() === FALSE or $eFinancialYear->acceptAccountingWrite() === FALSE) {
+			return FALSE;
+		}
+
+		\financialYear\FinancialYear::model()->reloadForUpdate($eFinancialYear, ['status', 'closeDate']);
+
+		return $eFinancialYear->acceptAccountingWrite();
+
+	}
+
+	/**
+	 * Verrouille les lignes à lettrer, dans l'ordre de leur identifiant, et dit si elles sont restées telles que la page les
+	 * a lues. Pendant l'attente du verrou de l'exercice, un autre lettrage a pu les réunir ou couper le règlement, qui
+	 * serait coupé deux fois sur l'ancien montant, et une modification a pu changer leur tiers, leur compte ou leur date.
+	 * Une ligne passée dans un autre exercice manque à la relecture.
+	 */
+	private static function lockOperations(\financialYear\FinancialYear $eFinancialYear, \Collection $cOperation): bool {
+
+		$cOperationLocked = Operation::model()
+			->select(['id', 'accountLabel', 'thirdParty', 'date', 'amount', 'type', 'lettering'])
+			->whereFinancialYear($eFinancialYear)
+			->whereId('IN', $cOperation->getIds())
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection(index: 'id');
+
+		foreach($cOperation as $eOperation) {
+
+			if(self::isUnchanged($cOperationLocked[$eOperation['id']] ?? new Operation(), $eOperation) === FALSE) {
+				return FALSE;
+			}
+
+		}
+
+		return TRUE;
+
+	}
+
+	/** La ligne relue sous verrou est-elle celle que l'appelant a lue ? Vide, elle a disparu. */
+	private static function isUnchanged(Operation $eOperationLocked, Operation $eOperation): bool {
+
+		return (
+			$eOperationLocked->notEmpty() and
+			$eOperationLocked['lettering'] === $eOperation['lettering'] and
+			$eOperationLocked['accountLabel'] === $eOperation['accountLabel'] and
+			$eOperationLocked['thirdParty']->is($eOperation['thirdParty']) and
+			$eOperationLocked['date'] === $eOperation['date'] and
+			$eOperationLocked['type'] === $eOperation['type'] and
+			$eOperationLocked['amount'] === $eOperation['amount']
+		);
 
 	}
 
@@ -219,17 +296,25 @@ class LetteringLib {
 
 		}
 
-		// La lettre et sa date s'écrivent ensemble, ici et nulle part ailleurs : c'est ce qui tient
-		// la paire, aucune des deux colonnes n'étant construite par build(). En tableau, l'écriture
-		// étant de masse : un élément porteur d'un id la réduirait à une ligne.
+		self::write($cOperation, $lettering, $letteredAt);
+
+		return $lettering;
+
+	}
+
+	/**
+	 * La lettre et sa date s'écrivent ensemble, ici et nulle part ailleurs : c'est ce qui tient la paire, aucune des deux
+	 * colonnes n'étant construite par build(). En tableau, l'écriture étant de masse : un élément porteur d'un id la
+	 * réduirait à une ligne.
+	 */
+	private static function write(\Collection $cOperation, string $lettering, ?string $letteredAt): void {
+
 		Operation::model()
 			->whereId('IN', $cOperation->getIds())
 			->update([
 				'lettering' => $lettering,
 				'letteredAt' => $letteredAt,
 			]);
-
-		return $lettering;
 
 	}
 
@@ -301,12 +386,14 @@ class LetteringLib {
 				return $eOperation;
 			}
 
+			// Sous verrou : une numérotation ou un autre lettrage a pu passer depuis que l'appelant a lu la ligne
 			$eOperationFull = Operation::model()
 				->select(self::getSplitSelection())
 				->whereId($eOperation['id'])
+				->option('for-update')
 				->get();
 
-			if(self::acceptSplit($eOperationFull)) {
+			if(self::isUnchanged($eOperationFull, $eOperation) and self::acceptSplit($eOperationFull)) {
 				return $eOperationFull;
 			}
 
@@ -411,7 +498,25 @@ class LetteringLib {
 	 */
 	public static function unletter(\financialYear\FinancialYear $eFinancialYear, \Collection $cOperation, string $lettering): bool {
 
-		if($eFinancialYear->isAccrualEnabled() === FALSE or $eFinancialYear->acceptAccountingWrite() === FALSE) {
+		Operation::model()->beginTransaction();
+
+		try {
+			$isUnlettered = self::unletterLocked($eFinancialYear, $cOperation, $lettering);
+		} catch(\Throwable $exception) {
+			Operation::model()->rollBack();
+			throw $exception;
+		}
+
+		// Un refus n'a rien écrit : une annulation emporterait la transaction de l'appelant.
+		Operation::model()->commit();
+
+		return $isUnlettered;
+
+	}
+
+	private static function unletterLocked(\financialYear\FinancialYear $eFinancialYear, \Collection $cOperation, string $lettering): bool {
+
+		if(self::acceptLettering($eFinancialYear) === FALSE) {
 			\Fail::log('Operation::FinancialYear.notUpdatable');
 			return FALSE;
 		}
@@ -435,6 +540,74 @@ class LetteringLib {
 		]);
 
 		return TRUE;
+
+	}
+
+	/**
+	 * Le formulaire laisse-t-il à chaque ligne lettrée son compte, son tiers, son sens, son montant et son exercice ? Le
+	 * solde constaté tient alors, et la lettre reste. Une ligne retirée du formulaire ne tient plus rien.
+	 */
+	public static function isLetteredKept(\Collection $cOperation, array $input): bool {
+
+		$indexes = array_flip(array_map(intval(...), array_filter(var_filter($input['id'] ?? [], 'array'), is_scalar(...))));
+
+		foreach($cOperation as $eOperation) {
+
+			if($eOperation['lettering'] === NULL) {
+				continue;
+			}
+
+			$index = $indexes[$eOperation['id']] ?? NULL;
+
+			if($index === NULL) {
+				return FALSE;
+			}
+
+			$amount = $input['amount'][$index] ?? 0;
+			\Filter::normalize('float', $amount);
+
+			if(
+				(string)($input['accountLabel'][$index] ?? '') !== $eOperation['accountLabel'] or
+				(int)($input['thirdParty'][$index] ?? 0) !== ($eOperation['thirdParty']->empty() ? 0 : $eOperation['thirdParty']['id']) or
+				($input['type'][$index] ?? NULL) !== $eOperation['type'] or
+				round((float)$amount - $eOperation['amount'], 2) !== 0.0 or
+				\financialYear\FinancialYearLib::getFinancialYearForDate((string)($input['date'][$index] ?? ''), \financialYear\FinancialYearLib::getAll())->is($eOperation['financialYear']) === FALSE
+			) {
+				return FALSE;
+			}
+
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * La date d'une lettre soldée suit celle de sa dernière ligne, quand une ligne modifiée garde sa lettre et change de
+	 * date. Aucune date changée, celle qu'un cabinet a donnée à sa lettre reste la sienne.
+	 *
+	 * @param array $dates La date de chaque ligne du groupe avant sa modification, par identifiant
+	 */
+	public static function updateLetteredAt(string $hash, array $dates): void {
+
+		$cOperation = Operation::model()
+			->select(['id', 'date', 'financialYear', 'lettering'])
+			->whereHash($hash)
+			->whereLetteredAt('!=', NULL)
+			->getCollection()
+			->find(fn(Operation $eOperation) => $eOperation['date'] !== $dates[$eOperation['id']]);
+
+		foreach($cOperation as $eOperation) {
+
+			$cOperationLettered = Operation::model()
+				->select(['id', 'date'])
+				->whereFinancialYear($eOperation['financialYear'])
+				->whereLettering($eOperation['lettering'])
+				->getCollection();
+
+			self::write($cOperationLettered, $eOperation['lettering'], max($cOperationLettered->getColumn('date')));
+
+		}
 
 	}
 

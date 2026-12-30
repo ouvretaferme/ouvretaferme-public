@@ -1180,7 +1180,7 @@ class StallStepTest extends \Test {
 			Object.defineProperty(globalThis, "navigator", {value: {language}, configurable: true});
 
 			const field = make("number[1]", value, false);
-			const keypad = {contains: node => node === field, qs: () => field};
+			const keypad = {contains: node => node === field, qs: selector => selector === ".util-keypad-keys" ? null : field};
 
 			SellingStall.getOpenRow = () => ({});
 			SellingStall.getKeypad = () => keypad;
@@ -1220,7 +1220,7 @@ class StallStepTest extends \Test {
 			let validated = false;
 
 			const field = make("number[1]", "", false);
-			const keypad = {contains: node => node === field, qs: () => field};
+			const keypad = {contains: node => node === field, qs: selector => selector === ".util-keypad-keys" ? null : field};
 
 			globalThis.MainJuiciness = {refuse: () => refused = true};
 

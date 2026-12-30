@@ -426,15 +426,6 @@ trait ServerCache {
 	}
 
 	/**
-	 * Restore default server
-	 *
-	 */
-	public function restoreServer() {
-		$this->server = self::$servers['default'];
-		return $this;
-	}
-
-	/**
 	 * Return cache instance from a server
 	 *
 	 * @return type
@@ -508,6 +499,10 @@ class RedisCache extends Cache {
 		// The option is set at connection time, on clients shared by the whole process
 		self::closeClients();
 
+	}
+
+	public static function getPrefix(): string {
+		return self::$prefix;
 	}
 
 	public function connect($client, string $host, string $port, int $timeout) {
@@ -742,7 +737,7 @@ class DbCache extends Cache {
 
 		if(is_array($key)) {
 
-			$preparedKeys = array_map('md5', $key);
+			$preparedKeys = array_map(md5(...), $key);
 
 			$cCache = $this->mCache
 				->select('key', 'value')
@@ -1065,7 +1060,14 @@ class FileCache extends Cache {
 	#[\Override]
 	public function flush(): bool {
 
-		exec('rm -rf '.$this->path.'/*');
+		if(is_root_path($this->path)) {
+			throw new Exception('Cache path \''.$this->path.'\' can not be flushed');
+		}
+
+		foreach(glob($this->path.'/*') ?: [] as $path) {
+			remove_tree($path);
+		}
+
 		clearstatcache();
 		return TRUE;
 

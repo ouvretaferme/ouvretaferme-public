@@ -2,9 +2,9 @@
 namespace learning;
 
 /**
- * Le quiz d'une leçon selon le lecteur (lot L12a) : des cases seulement pour l'inscrit, qui a le
- * bouton qui les envoie. Le non-inscrit qui peut commencer la formation lit les questions sans
- * cases, comme le visiteur (2026-09-25).
+ * Le quiz d'une leçon selon le lecteur (lot L12a) : des cases seulement pour qui a le bouton qui les
+ * envoie, l'inscrit et la personne confirmée à une date, que l'envoi inscrit. Le non-inscrit qui peut
+ * commencer une formation en ligne lit les questions sans cases, comme le visiteur (2026-09-25).
  *
  * La leçon, ses questions et la formation sont construites en mémoire : aucune lecture ni écriture
  * en base.
@@ -12,23 +12,27 @@ namespace learning;
 class QuizReaderTest extends \Test {
 
 	/**
-	 * Un seul contrat, lu sur les cinq lecteurs d'un quiz jamais tenté : un champ à cocher n'existe
-	 * que dans le formulaire qui l'envoie, que seul l'inscrit a. Les autres lisent les questions,
-	 * hors de tout formulaire.
+	 * Un seul contrat, lu sur les lecteurs d'un quiz jamais tenté : un champ à cocher n'existe que dans
+	 * le formulaire qui l'envoie. Les autres lisent les questions, hors de tout formulaire. Seule la
+	 * formation à dates dispense de « Commencer », et pas à qui attend encore une réponse à sa demande.
 	 */
 	public function testNoFieldWithoutButton(): void {
 
 		$cases = [
-			'visiteur' => [FALSE, TRUE, FALSE, FALSE, 'read'],
-			'inscrit' => [TRUE, TRUE, TRUE, FALSE, 'answer'],
-			'non inscrit qui peut commencer' => [TRUE, TRUE, FALSE, TRUE, 'start'],
-			'non inscrit refusé (formation datée sans inscription confirmée, promotion close)' => [TRUE, TRUE, FALSE, FALSE, 'read'],
-			'inscrit dont l\'échéance est passée' => [TRUE, FALSE, TRUE, FALSE, 'read'],
+			'visiteur' => [FALSE, TRUE, FALSE, FALSE, Course::ONLINE, FALSE, 'read'],
+			'visiteur d\'une formation à dates' => [FALSE, TRUE, FALSE, FALSE, Course::ONSITE, FALSE, 'read'],
+			'inscrit' => [TRUE, TRUE, TRUE, FALSE, Course::ONLINE, FALSE, 'answer'],
+			'non inscrit qui peut commencer' => [TRUE, TRUE, FALSE, TRUE, Course::ONLINE, FALSE, 'start'],
+			'confirmé à une date, leçons pas commencées' => [TRUE, TRUE, FALSE, TRUE, Course::ONSITE, FALSE, 'answer'],
+			'confirmé à une date, demande d\'inscription en attente' => [TRUE, TRUE, FALSE, TRUE, Course::ONSITE, TRUE, 'read'],
+			'non inscrit refusé (formation datée sans inscription confirmée)' => [TRUE, TRUE, FALSE, FALSE, Course::ONSITE, FALSE, 'read'],
+			'non inscrit refusé (promotion close)' => [TRUE, TRUE, FALSE, FALSE, Course::ONLINE, FALSE, 'read'],
+			'inscrit dont l\'échéance est passée' => [TRUE, FALSE, TRUE, FALSE, Course::ONLINE, FALSE, 'read'],
 		];
 
-		foreach($cases as $case => [$isLogged, $canProgress, $enrolled, $acceptEnrollment, $expected]) {
+		foreach($cases as $case => [$isLogged, $canProgress, $enrolled, $acceptEnrollment, $type, $requested, $expected]) {
 
-			$eLesson = $this->getLesson(canProgress: $canProgress, acceptEnrollment: $acceptEnrollment);
+			$eLesson = $this->getLesson(canProgress: $canProgress, acceptEnrollment: $acceptEnrollment, type: $type, requested: $requested);
 			$eEnrollment = $enrolled ? new Enrollment(['id' => 1]) : new Enrollment();
 
 			$quiz = new QuizUi()->get($eLesson, $eEnrollment, new \Collection(), new \Collection(), $isLogged);
@@ -40,6 +44,7 @@ class QuizReaderTest extends \Test {
 
 				case 'answer' :
 					$this->assertTrue($fields > 0 and $form, $case.' : les cases et leur formulaire');
+					$this->assertFalse(str_contains($quiz, 'enrollment:doCreate'), $case.' : sans « Commencer la formation »');
 					break;
 
 				case 'start' :
@@ -85,14 +90,20 @@ class QuizReaderTest extends \Test {
 
 	}
 
-	private function getLesson(bool $canProgress, bool $acceptEnrollment): Lesson {
+	private function getLesson(bool $canProgress, bool $acceptEnrollment, string $type = Course::ONLINE, bool $requested = FALSE): Lesson {
 
 		$eCourse = new Course([
 			'id' => 1,
-			'community' => new \structure\Structure(),
+			'community' => new \structure\Structure([
+				'id' => 1,
+				'name' => 'zzTest réseau',
+				'type' => \structure\Structure::COMMUNITY,
+				'communityType' => \structure\Structure::NETWORK,
+			]),
+			'type' => $type,
 			'canProgress' => $canProgress,
 			'acceptEnrollment' => $acceptEnrollment,
-			'eEnrollmentRequest' => new Enrollment(),
+			'eEnrollmentRequest' => $requested ? new Enrollment(['id' => 2, 'status' => Enrollment::REQUESTED]) : new Enrollment(),
 			'onlineConfirm' => NULL,
 			'enrollmentPanel' => FALSE,
 			'eShare' => new Share(['dueAt' => '2026-09-30']),

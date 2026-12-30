@@ -34,7 +34,7 @@ class DateDeckPeriodTest extends \Test {
 			'to' => lcfirst(\util\DateUi::getDayName(1)).' '.\util\DateUi::textual('2026-12-07 23:59:00', \util\DateUi::DAY_MONTH | \util\DateUi::TIME_HOUR_MINUTE)
 		];
 
-		$open = '<div class="util-info">'.s("Prise de commandes ouvertes du {from} au {to}", $period).'</div>';
+		$open = '<div class="util-info">'.s("Prise de commandes ouverte du {from} au {to}", $period).'</div>';
 		$closed = '<div class="util-info">'.s("Prise de commandes du {from} au {to}", $period).'</div>';
 
 		$this->assertEquals($open, $this->invoke('getSalesPeriod', $this->getShop(Shop::OPEN), $eDate), 'témoin : une boutique ouverte ne dit plus ses commandes ouvertes');

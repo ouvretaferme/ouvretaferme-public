@@ -37,7 +37,7 @@ class ReliefCeilingTest extends \Test {
 
 	private function run(): array {
 
-		$script = '
+		return $this->evalNode('
 			const directory = '.json_encode(LIME_DIRECTORY).';
 			const emit = value => process.stdout.write(JSON.stringify(value));
 
@@ -91,29 +91,7 @@ class ReliefCeilingTest extends \Test {
 				axis: lay([[{ x: -5180, n: -5180 }, { x: 5180, n: 5180 }]]),
 				small: lay([[{ x: -20, n: -20 }, { x: 20, n: 10 }]])
 			});
-		';
-
-		$process = proc_open(['timeout', '60', 'node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, ['PATH' => getenv('PATH')]);
-
-		if($this->assertTrue(is_resource($process), "node ne se lance pas ici : ce test éprouve la scène sous node, l'installer sur la machine qui lance les tests") === FALSE) {
-			return [];
-		}
-
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		$result = json_decode($output, TRUE);
-
-		$this->assertTrue(is_array($result), 'node rend son résultat en moins de 60 s : '.$output.$errors);
-
-		return $result ?? [];
+		') ?? [];
 
 	}
 

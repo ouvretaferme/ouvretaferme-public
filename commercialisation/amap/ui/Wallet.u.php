@@ -49,13 +49,47 @@ class WalletUi {
 		return '/amap/wallet:credit?id='.$eProducer['id'].'&customer='.$eCustomer['id'];
 	}
 
-	/** « Créditer des cagnottes », les chèques reçus le même jour pour plusieurs cagnottes du rattachement. */
+	/** « Rendre » ce que l'onglet Règlements range à rendre à cet adhérent. */
+	public static function urlRefund(Producer $eProducer, \selling\Customer $eCustomer): string {
+		return '/amap/wallet:refund?id='.$eProducer['id'].'&customer='.$eCustomer['id'];
+	}
+
+	/** « Créditer des cagnottes », les règlements reçus le même jour pour plusieurs cagnottes du rattachement. */
 	public static function urlCreditCollection(Producer $eProducer): string {
 		return '/amap/wallet:creditCollection?id='.$eProducer['id'];
 	}
 
 	/**
-	 * Les tuiles du solde, de ce qu'il règle d'avance et, sur une commande par date, de ce qui est
+	 * Ce que l'échéancier réserve de la cagnotte (`balanceReserved`), à lire sous le solde libre : le solde
+	 * se dit partout en deux parts quand les deux existent, l'argent des échéances ne réglant aucune
+	 * distribution de la cagnotte (`WalletLib::fillCoverageByCustomers()`). Vide sans rien de réservé.
+	 */
+	public static function getReserved(\selling\Customer $eCustomer): string {
+
+		$eCustomer->expects(['balanceReserved']);
+
+		if($eCustomer['balanceReserved'] <= 0.0) {
+			return '';
+		}
+
+		return '<div class="util-annotation">'.s("et {value} réservés aux échéances", \util\TextUi::money($eCustomer['balanceReserved'])).'</div>';
+
+	}
+
+	/**
+	 * Le solde se dit à côté de ce qui manque quand il en reste, ou quand les échéances en réservent une part
+	 * (`getReserved()`). À zéro ou en dessous, le manque dit déjà tout.
+	 */
+	public static function hasBalance(\selling\Customer $eCustomer): bool {
+
+		$eCustomer->expects(['balanceFree', 'balanceReserved']);
+
+		return ($eCustomer['balanceFree'] > 0.0 or $eCustomer['balanceReserved'] > 0.0);
+
+	}
+
+	/**
+	 * Les tuiles du solde, libre et réservé, de ce qu'il règle d'avance et, sur une commande par date, de ce qui est
 	 * commandé : le prix d'une distribution n'y est pas, l'en-tête de la fiche le dit déjà. Sans
 	 * distribution à venir, seul le solde reste. Au retour d'une recharge dont le crédit est arrivé,
 	 * les tuiles s'éclairent ; quand il n'est pas encore arrivé, une phrase le dit
@@ -64,16 +98,23 @@ class WalletUi {
 	 */
 	public function getFigures(\selling\Customer $eCustomer, bool $orderByDate, bool $forMember, string $refillDue = ''): string {
 
-		$figures = [
-			\main\DesignUi::getFigure(\util\TextUi::money($eCustomer['balance']), $forMember ? s("dans ma cagnotte") : s("dans la cagnotte"))
-		];
+		if($eCustomer['balanceReserved'] > 0.0) {
+			$figures = [
+				\main\DesignUi::getFigure(\util\TextUi::money($eCustomer['balanceFree']), $forMember ? s("libres dans ma cagnotte") : s("libres dans la cagnotte")),
+				\main\DesignUi::getFigure(\util\TextUi::money($eCustomer['balanceReserved']), s("réservés aux échéances"))
+			];
+		} else {
+			$figures = [
+				\main\DesignUi::getFigure(\util\TextUi::money($eCustomer['balance']), $forMember ? s("dans ma cagnotte") : s("dans la cagnotte"))
+			];
+		}
 
 		if($eCustomer['upcomingAmount'] > 0.0) {
 
 			$figures[] = \main\DesignUi::getFigure((string)$eCustomer['coveredCount'], p("distribution réglée d'avance", "distributions réglées d'avance", $eCustomer['coveredCount']));
 
 			if($orderByDate) {
-				$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($eCustomer['upcomingAmount']), s("commandé à venir"));
+				$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($eCustomer['upcomingAmount']), s("de commandes à venir"));
 			}
 
 		}
@@ -108,15 +149,20 @@ class WalletUi {
 	 * réglées l'alimentent et ses livraisons la débitent, et ce qui y reste n'est qu'un reste
 	 * d'arrondi, qu'aucun geste n'attend (Q2 de la refonte, recette du 24/11). Il se lit
 	 * donc comme les moyens acceptés (`SubscriptionUi::getPaymentMethods()`), même à zéro, et
-	 * s'éclaire au retour d'une recharge créditée, comme les tuiles.
+	 * s'éclaire au retour d'une recharge créditée, comme les tuiles. Le solde se dit ici entier, et la
+	 * part des échéances dessous quand il en contient une autre.
 	 */
 	public static function getBalanceTerm(\selling\Customer $eCustomer, bool $forMember): string {
 
-		$eCustomer->expects(['balance', 'refillCredited']);
+		$eCustomer->expects(['balance', 'balanceReserved', 'balanceFree', 'refillCredited']);
+
+		$reserved = ($eCustomer['balanceReserved'] > 0.0 and $eCustomer['balanceFree'] > 0.0)
+			? '<div class="util-annotation">'.s("dont {value} réservés aux échéances", \util\TextUi::money($eCustomer['balanceReserved'])).'</div>'
+			: '';
 
 		$h = '<dt>'.($forMember ? s("Dans ma cagnotte") : s("Dans la cagnotte")).'</dt>';
 		// L'éclair porte le montant seul : la colonne des valeurs prend toute la largeur de la liste
-		$h .= '<dd>'.($eCustomer['refillCredited'] ? '<span class="util-flash">'.\util\TextUi::money($eCustomer['balance']).'</span>' : \util\TextUi::money($eCustomer['balance'])).'</dd>';
+		$h .= '<dd>'.($eCustomer['refillCredited'] ? '<span class="util-flash">'.\util\TextUi::money($eCustomer['balance']).'</span>' : \util\TextUi::money($eCustomer['balance'])).$reserved.'</dd>';
 
 		return $h;
 
@@ -237,9 +283,15 @@ class WalletUi {
 
 		if($eCustomer['missing'] > 0.0) {
 
-			$sentences[] = ($eCustomer['uncoveredAt'] !== NULL)
-				? s("Il manque {amount} pour la distribution du {day}.", ['amount' => \util\TextUi::money($eCustomer['missing']), 'day' => self::getDay($eCustomer['uncoveredAt'])])
-				: s("Il manque {value} pour régler les distributions déjà livrées.", \util\TextUi::money($eCustomer['missing']));
+			$missing = \util\TextUi::money($eCustomer['missing']);
+
+			if($eCustomer['uncoveredAt'] !== NULL) {
+				$sentences[] = s("Il manque {amount} pour la distribution du {day}.", ['amount' => $missing, 'day' => self::getDay($eCustomer['uncoveredAt'])]);
+			} else if(self::isMissingForDelivery($eCustomer)) {
+				$sentences[] = s("Il manque {value} pour régler les distributions déjà livrées.", $missing);
+			} else {
+				$sentences[] = s("Il manque {value} pour ramener le solde à zéro.", $missing);
+			}
 
 		}
 
@@ -259,15 +311,16 @@ class WalletUi {
 
 	/**
 	 * Le deck d'une cagnotte sur l'accueil. Celle qui ne règle pas la prochaine distribution réclame
-	 * un geste : elle prend l'accent des choses à faire et dit ce qui manque, avant quand. Une
-	 * cagnotte qui règle d'avance dit jusqu'où.
+	 * un geste : elle prend l'accent des choses à faire et dit ce qui manque, avant quand. Celle qui ne règle pas
+	 * ce qui est déjà livré est en retard, et prend la teinte du groupe « En retard » du producteur et du bureau
+	 * (`getModeTable()`). Une cagnotte qui règle d'avance dit jusqu'où.
 	 *
 	 * « Recharger » est une porte et non le bloc entier : son verbe dit un geste que rien d'autre sur
 	 * le deck ne dit, et sans recharge en ligne le deck ne mène nulle part.
 	 */
 	public function getHome(\selling\Customer $eCustomer, string $redirect): string {
 
-		$accent = $eCustomer['due'] ? ' util-deck-accent-todo' : '';
+		$accent = $eCustomer['due'] ? ($eCustomer['owed'] > 0.0 ? ' util-deck-accent-warning' : ' util-deck-accent-todo') : '';
 		$flash = $eCustomer['refillCredited'] ? ' util-flash' : '';
 
 		$h = '<div class="util-deck'.$accent.$flash.' mb-2">';
@@ -294,7 +347,11 @@ class WalletUi {
 
 	protected static function getHomeSummary(\selling\Customer $eCustomer): string {
 
-		$balance = '<b>'.\util\TextUi::money($eCustomer['balance']).'</b>';
+		$balance = '<b>'.\util\TextUi::money($eCustomer['balanceFree']).'</b>';
+
+		if($eCustomer['balanceReserved'] > 0.0) {
+			$balance = s("{balance} et {reserved} réservés aux échéances", ['balance' => $balance, 'reserved' => \util\TextUi::money($eCustomer['balanceReserved'])]);
+		}
 
 		if($eCustomer['upcomingAmount'] > 0.0 and $eCustomer['coversSeason']) {
 			return p("{balance} · réglé jusqu'à la fin du contrat", "{balance} · réglé jusqu'à la fin des contrats", self::countContractsUpcoming($eCustomer), ['balance' => $balance]);
@@ -312,9 +369,13 @@ class WalletUi {
 
 		$missing = \util\TextUi::money($eCustomer['missing']);
 
-		return ($eCustomer['uncoveredAt'] !== NULL)
-			? s("{amount} à recharger avant la distribution du {day}", ['amount' => $missing, 'day' => self::getDay($eCustomer['uncoveredAt'])])
-			: s("{value} à recharger pour les distributions déjà livrées", $missing);
+		if($eCustomer['uncoveredAt'] !== NULL) {
+			return s("{amount} à recharger avant la distribution du {day}", ['amount' => $missing, 'day' => self::getDay($eCustomer['uncoveredAt'])]);
+		}
+
+		return self::isMissingForDelivery($eCustomer)
+			? s("{value} à recharger pour les distributions déjà livrées", $missing)
+			: s("{value} à recharger pour ramener le solde à zéro", $missing);
 
 	}
 
@@ -324,8 +385,8 @@ class WalletUi {
 	 * l'adhérent, la cagnotte (`getGauge()`), ce qui lui manque ou ce qui reste à rendre, et les gestes.
 	 * Les contrats ont leur colonne quand les rangs d'un groupe n'ont pas tous les mêmes, et la tête du
 	 * groupe les dit sinon, comme dans les autres modes. « Créditer » s'offre à chaque cagnotte,
-	 * « Rendre » au solde d'un ancien adhérent, chez le producteur seulement, qui seul tient la caisse
-	 * de la cagnotte.
+	 * « Rendre » à ce qui est à rendre, chez le producteur seulement, qui seul tient la caisse de la
+	 * cagnotte.
 	 */
 	public function getModeTable(Producer $eProducer, array $groups, bool $forCollective): string {
 
@@ -349,41 +410,54 @@ class WalletUi {
 
 				$title = match($group['type']) {
 					'late' => s("En retard"),
-					'toCredit' => s("À créditer"),
+					'toCredit' => s("À recharger"),
 					'toReturn' => s("À rendre"),
+					'unused' => s("Sans contrat en cagnotte"),
 					'nothing' => s("Rien à régler")
 				};
 
 				$h .= SubscriptionPaymentUi::getGroupTitle($group, $title);
 
-				foreach($group['rows'] as ['eCustomer' => $eCustomer, 'amount' => $amount, 'gauge' => $gauge]) {
+				foreach($group['rows'] as ['eCustomer' => $eCustomer, 'cSubscription' => $cSubscription, 'amount' => $amount, 'gauge' => $gauge]) {
 
-					$h .= '<div class="util-table-row">';
+					$h .= '<div class="util-table-row util-table-row-open">';
 						$h .= $this->getMember($eProducer, $eCustomer, $forCollective);
 						if($withContract) {
-							$h .= '<div>'.($group['withContract'] ? implode(', ', array_unique($eCustomer['cSubscription']->makeArray(fn(Subscription $eSubscription) => encode($eSubscription['contract']['name'])))) : '').'</div>';
+							$h .= '<div>'.($group['withContract'] ? implode(', ', array_unique($cSubscription->makeArray(fn(Subscription $eSubscription) => encode($eSubscription['contract']['name'])))) : '').'</div>';
 						}
 						$h .= '<div class="util-table-stack-block" data-jauge>'.self::getGauge($eCustomer, $group['type'], $gauge).'</div>';
 						$h .= '<div class="text-end util-table-stack-action">';
 							if($amount !== NULL) {
 								$h .= '<b>'.\util\TextUi::money($amount).'</b>';
-								if(in_array($group['type'], ['late', 'toCredit'], TRUE)) {
-									$h .= '<div class="util-annotation amap-payment-wallet-due">'.self::getDueState($eCustomer).'</div>';
-								}
+								$h .= self::getDueState($eCustomer, $group['type']);
 							}
 						$h .= '</div>';
+						$gesture = NULL;
+
+						if(in_array($group['type'], ['toReturn', 'unused'], TRUE)) {
+							if($forCollective === FALSE and $eProducer->assertRefund()) {
+								$gesture = ['url' => self::urlRefund($eProducer, $eCustomer), 'icon' => 'dash-circle-fill', 'label' => s("Rendre")];
+							}
+						} else if($eProducer->assertCredit()) {
+							$gesture = ['url' => self::urlCredit($eProducer, $eCustomer), 'icon' => 'plus-circle', 'label' => s("Créditer")];
+						}
+
+						if($gesture !== NULL) {
+							$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction($gesture['icon'], $gesture['label'], 'primary', attr('href', $gesture['url'])), 'div');
+						}
+
 						$h .= '<div class="text-end util-table-stack-action">';
 
-							if($group['type'] === 'toReturn') {
-								if($forCollective === FALSE and $eCustomer->canWrite()) {
-									$h .= '<a href="/payment/wallet:create?customer='.$eCustomer['id'].'&source='.\payment\Wallet::OUT_MANUAL.'" class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getGestureLabel('dash-circle-fill', s("Rendre")).'</a> ';
-								}
-							} else if($eProducer->assertCredit()) {
-								$h .= '<a href="'.self::urlCredit($eProducer, $eCustomer).'" class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getGestureLabel('plus-circle', s("Créditer")).'</a> ';
+							$items = SubscriptionPaymentUi::getNameItem($this->getMemberUrl($eProducer, $eCustomer, $forCollective), $forCollective ? s("Voir la fiche") : s("Voir la souscription"));
+
+							if($gesture !== NULL) {
+								$h .= SubscriptionPaymentUi::getRowButton('<a href="'.$gesture['url'].'" class="btn btn-sm btn-outline-primary hide-sm-down">'.\Asset::icon($gesture['icon']).' '.$gesture['label'].'</a>');
+								$items .= SubscriptionPaymentUi::getNameItem($gesture['url'], $gesture['label']);
 							}
 
-							// La roue n'a pas de titre : le nom de l'adhérent, en tête du rang, le donne déjà.
-							$h .= \main\DesignUi::getGear(SubscriptionPaymentUi::getHistoryItem($eProducer, $eCustomer, $forCollective), class: 'btn-sm');
+							$items .= SubscriptionPaymentUi::getHistoryItem($eProducer, $eCustomer, $forCollective);
+
+							$h .= \main\DesignUi::getGear($items, encode($eCustomer->getName()), 'btn-sm', rowMenu: TRUE);
 
 						$h .= '</div>';
 					$h .= '</div>';
@@ -401,12 +475,17 @@ class WalletUi {
 	/**
 	 * La cellule Cagnotte d'un rang. Une cagnotte à qui il manque de quoi régler a sa jauge (`$gauge`), le
 	 * solde en part pleine et ce qui manque en part hachurée, et son solde dessous ; l'échéance du manque se
-	 * lit sous le montant (`getDueState()`). Une cagnotte sans rien à régler dit jusqu'où elle règle, et son
-	 * solde dessous. Le solde à rendre se dit seul.
+	 * lit sous le montant (`getDueState()`). Une cagnotte en retard, dont le montant s'arrête aux paniers déjà
+	 * livrés, dit aussi ce qui manque jusqu'à la prochaine distribution. Une cagnotte sans rien à régler dit jusqu'où elle règle, et son
+	 * solde dessous. Le solde à rendre, ou resté sans contrat en cagnotte, se dit seul. Le solde est le solde
+	 * libre, celui que la jauge remplit, suivi de ce que les échéances réservent (`getReserved()`), et ne se dit
+	 * que s'il en reste (`hasBalance()`).
 	 */
 	protected static function getGauge(\selling\Customer $eCustomer, string $type, ?array $gauge): string {
 
-		$balance = '<div class="util-annotation amap-payment-wallet-balance" data-solde>'.s("Solde {value}", \util\TextUi::money($eCustomer['balance'])).'</div>';
+		$balance = self::hasBalance($eCustomer)
+			? '<div class="util-annotation amap-payment-wallet-balance" data-solde>'.s("Solde {value}", \util\TextUi::money($eCustomer['balanceFree'])).'</div>'.self::getReserved($eCustomer)
+			: '';
 
 		if($type === 'nothing') {
 
@@ -424,16 +503,31 @@ class WalletUi {
 			$h .= \main\DesignUi::getProgress([[$gauge['done'], 'done'], [$gauge['missing'], 'missing']]);
 		}
 
-		return $h.$balance;
+		$h .= $balance;
+
+		if($type === 'late' and $eCustomer['uncoveredAt'] !== NULL) {
+			$h .= '<div class="util-annotation">'.self::getMissing($eCustomer).'</div>';
+		}
+
+		return $h;
 
 	}
 
-	/** Pour quand il manque de quoi régler : la date de la distribution, ou « déjà livré » pour des paniers livrés. */
-	protected static function getDueState(\selling\Customer $eCustomer): string {
+	/**
+	 * Sous le montant d'un rang, ce qu'il règle : des paniers déjà livrés, ou la prochaine distribution. La boutique
+	 * du producteur débite aussi la cagnotte, et un solde qu'elle seule a passé sous zéro ne règle aucun panier.
+	 */
+	protected static function getDueState(\selling\Customer $eCustomer, string $type): string {
 
-		return ($eCustomer['uncoveredAt'] === NULL)
-			? s("déjà livré")
-			: s("pour le {value}", self::getDay($eCustomer['uncoveredAt']));
+		if($type === 'toCredit') {
+			$state = s("pour le {value}", self::getDay($eCustomer['uncoveredAt']));
+		} else if($type === 'late' and $eCustomer['unpaid'] > 0.0) {
+			$state = s("déjà livré");
+		} else {
+			return '';
+		}
+
+		return '<div class="util-annotation amap-payment-wallet-due">'.$state.'</div>';
 
 	}
 
@@ -462,6 +556,7 @@ class WalletUi {
 			foreach($cCustomer as $eCustomer) {
 
 				$eProducer = $eCustomer['eProducer'];
+				$isMissing = ($eCustomer['due'] and self::isMissingForDelivery($eCustomer));
 
 				$h .= '<div class="util-table-row">';
 					$h .= '<div>';
@@ -469,14 +564,14 @@ class WalletUi {
 						$h .= '<div class="util-annotation">'.implode(', ', $eCustomer['cSubscription']->makeArray(fn(Subscription $eSubscription) => encode($eSubscription['contract']['name']))).'</div>';
 					$h .= '</div>';
 					$h .= '<div class="amap-payment-remise-contract">';
-						if($eCustomer['due']) {
-							$h .= self::getMissing($eCustomer);
-						} else {
-							$h .= self::getCovered($eCustomer);
-						}
+						$h .= $isMissing ? self::getMissing($eCustomer) : self::getCovered($eCustomer);
 						$h .= $this->getCredit($eProducer, $eCustomer, TRUE);
 					$h .= '</div>';
-					$h .= '<div class="text-end util-table-stack-action" data-label="'.s("Solde").'">'.\util\TextUi::money($eCustomer['balance']).'</div>';
+					if($isMissing and self::hasBalance($eCustomer) === FALSE) {
+						$h .= '<div></div>';
+					} else {
+						$h .= '<div class="text-end util-table-stack-action" data-label="'.s("Solde").'">'.\util\TextUi::money($eCustomer['balanceFree']).self::getReserved($eCustomer).'</div>';
+					}
 				$h .= '</div>';
 
 			}
@@ -517,6 +612,14 @@ class WalletUi {
 
 	}
 
+	/**
+	 * Une distribution, à venir ou déjà livrée, attend l'argent qui manque. La boutique du producteur débite
+	 * aussi la cagnotte, et un solde qu'elle a passé sous zéro ne manque à aucune distribution.
+	 */
+	private static function isMissingForDelivery(\selling\Customer $eCustomer): bool {
+		return ($eCustomer['uncoveredAt'] !== NULL or $eCustomer['unpaid'] > 0.0);
+	}
+
 	/** Ce qui manque à une cagnotte qui ne règle pas sa prochaine distribution, et pour quand. */
 	protected static function getMissing(\selling\Customer $eCustomer): string {
 
@@ -533,14 +636,25 @@ class WalletUi {
 	 * sa cagnotte règle, le bureau la fiche de l'adhérent, qui les montre toutes.
 	 */
 	protected function getMember(Producer $eProducer, \selling\Customer $eCustomer, bool $forCollective): string {
+		return '<div><a href="'.$this->getMemberUrl($eProducer, $eCustomer, $forCollective).'" class="util-list-subject util-table-row-name">'.encode($eCustomer->getName()).'</a>'.self::getRetired($eCustomer).'</div>';
+	}
+
+	private function getMemberUrl(Producer $eProducer, \selling\Customer $eCustomer, bool $forCollective): string {
 
 		$eSubscription = $eCustomer['cSubscription']->first();
 
-		$url = $forCollective
+		return $forCollective
 			? CustomerUi::url($eSubscription['customer'])
 			: SubscriptionUi::url($eProducer['producer'], $eSubscription);
 
-		return '<div><a href="'.$url.'" class="util-list-subject">'.encode($eCustomer->getName()).'</a></div>';
+	}
+
+	/** L'état de l'ancien adhérent auprès de son nom, vide pour un adhérent. */
+	protected static function getRetired(\selling\Customer $eCustomer): string {
+
+		return $eCustomer['retired']
+			? ' '.CustomerUi::getRetiredBadge()
+			: '';
 
 	}
 
@@ -575,9 +689,8 @@ class WalletUi {
 	}
 
 	/**
-	 * « Créditer » une cagnotte d'un chèque reçu : son solde et ce qu'il couvre, puis le montant, le
-	 * jour où le chèque a été reçu et la banque et les numéros du chèque. Le moyen ne se choisit pas,
-	 * c'est un chèque (`WalletLib::credit()`).
+	 * « Créditer » une cagnotte d'un règlement reçu : son solde et ce qu'il couvre, puis le montant, le moyen, le
+	 * jour où le règlement a été reçu et sa référence (`WalletLib::credit()`).
 	 *
 	 * Ouvert depuis la feuille de distribution, le panneau lui poste le rang qu'il redessine
 	 * (`$sheet`, `SheetUi::getRowInput()`).
@@ -603,9 +716,9 @@ class WalletUi {
 
 		}
 
-			$balance = '<b>'.\util\TextUi::money($eCustomer['balance']).'</b>';
+			$balance = '<b>'.\util\TextUi::money($eCustomer['balanceFree']).'</b>'.self::getReserved($eCustomer);
 
-			if($eCustomer['due']) {
+			if($eCustomer['due'] and self::isMissingForDelivery($eCustomer)) {
 				$balance .= '<div class="color-muted">'.self::getMissing($eCustomer).'</div>';
 			} else if($eCustomer['upcomingAmount'] > 0.0) {
 				$balance .= '<div class="color-muted">'.self::getCoveredSentence($eCustomer).'</div>';
@@ -618,14 +731,18 @@ class WalletUi {
 				$d->attributes = ['max' => \selling\Customer::model()->getPropertyRange('wallet')[1]];
 			});
 
+			$h .= $form->dynamicGroup($eWallet['payment'], 'method', function(\PropertyDescriber $d) {
+				$d->label = s("Moyen de règlement");
+			});
+
 			$h .= $form->dynamicGroup($eWallet['payment'], 'paidAt', function(\PropertyDescriber $d) {
 				$d->label = s("Date de réception");
 			});
 
 			// L'aide de `payment` parle du client et de son compte client, que l'adhérent d'une AMAP n'a pas.
-			$h .= $form->dynamicGroup($eWallet, 'description', function(\PropertyDescriber $d) {
-				$d->label = s("Banque et numéros");
-				$d->placeholder = s("La Banque Postale, chèque 1201");
+			$h .= $form->dynamicGroup($eWallet, 'description', function(\PropertyDescriber $d) use($eWallet) {
+				$d->label = s("Référence");
+				$d->placeholder = self::acceptsCheck($eWallet) ? s("La Banque Postale, chèque 1201") : NULL;
 				$d->labelAfter = NULL;
 			});
 
@@ -645,11 +762,58 @@ class WalletUi {
 	}
 
 	/**
-	 * « Créditer des cagnottes » : les chèques reçus le même jour, une ligne par cagnotte du
-	 * rattachement (`WalletLib::getForCreditCollection()`). La date de réception est dite une fois, puis
-	 * chaque rang porte le solde et ce qui reste à régler, le montant et la banque et les numéros du
-	 * chèque, et le solde après crédit. Le moyen ne se choisit pas, c'est un chèque
-	 * (`WalletLib::creditCollection()`).
+	 * « Rendre » à un adhérent ce que l'onglet Règlements range à rendre : le montant, proposé en entier et borné à ce
+	 * qui est à rendre, le moyen et le jour (`WalletLib::refund()`).
+	 */
+	public function refund(Producer $eProducer, \selling\Customer $eCustomer, \payment\Wallet $eWallet): \Panel {
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax('/amap/wallet:doRefund');
+
+			$h .= $form->hidden('id', $eProducer);
+			$h .= $form->hidden('customer', $eCustomer);
+
+			$h .= $form->group(s("Solde actuel"), '<b>'.\util\TextUi::money($eCustomer['balanceFree']).'</b>'.self::getReserved($eCustomer));
+
+			$h .= $form->dynamicGroup($eWallet, 'amount', function(\PropertyDescriber $d) use($eCustomer) {
+				$d->label = s("Montant à rendre");
+				$d->attributes = ['max' => $eCustomer['returnable']];
+			});
+
+			$h .= $form->dynamicGroup($eWallet['payment'], 'method', function(\PropertyDescriber $d) {
+				$d->label = s("Moyen de règlement");
+			});
+
+			$h .= $form->dynamicGroup($eWallet['payment'], 'paidAt', function(\PropertyDescriber $d) {
+				$d->label = s("Date");
+			});
+
+			$h .= $form->group(
+				content: $form->submit(s("Rendre"))
+			);
+
+		$h .= $form->close();
+
+		return new \Panel(
+			id: 'panel-amap-wallet-refund',
+			title: s("Rendre une somme à {value}", encode($eCustomer->getName())),
+			subTitle: encode($eProducer['producer']['name']),
+			body: $h
+		);
+
+	}
+
+	/** Ce que dit la ligne de cagnotte d'une somme rendue, que le producteur et l'adhérent lisent tous les deux. */
+	public static function getRefundDescription(): string {
+		return s("Somme rendue");
+	}
+
+	/**
+	 * « Créditer des cagnottes » : les règlements reçus le même jour par le même moyen, une ligne par cagnotte du
+	 * rattachement (`WalletLib::getForCreditCollection()`). Le moyen et la date de réception sont dits une fois,
+	 * puis chaque rang porte le solde et ce qui reste à régler, le montant et la référence du règlement, et le
+	 * solde après crédit (`WalletLib::creditCollection()`).
 	 *
 	 * Le rang poste sa fiche à son index (`customer[0]`, `amount[0]`) : les refus de `buildIndex()` se
 	 * posent sur le rang qu'ils visent. Le pied, collé au bas du panneau, compte les cagnottes et le
@@ -676,9 +840,12 @@ class WalletUi {
 
 		$h = $form->hidden('id', $eProducer);
 
+		$h .= $form->dynamicGroup($eWallet['payment'], 'method', function(\PropertyDescriber $d) {
+			$d->label = s("Moyen de règlement");
+		});
+
 		$h .= $form->dynamicGroup($eWallet['payment'], 'paidAt', function(\PropertyDescriber $d) {
 			$d->label = s("Date de réception");
-			$d->after = \util\FormUi::info(s("Banque et numéros, par exemple « La Banque Postale, chèque 1201 »."));
 		});
 
 		$h .= '<div class="util-table util-table-even util-table-stack util-list-cards amap-wallet-credit-collection">';
@@ -687,7 +854,7 @@ class WalletUi {
 				$h .= '<div>'.s("Adhérent").'</div>';
 				$h .= '<div class="text-end">'.s("Cagnotte (€)").'</div>';
 				$h .= '<div>'.s("À créditer").'</div>';
-				$h .= '<div>'.s("Banque et numéros").'</div>';
+				$h .= '<div>'.s("Référence").'</div>';
 				$h .= '<div class="text-end">'.s("Après crédit (€)").'</div>';
 			$h .= '</div>';
 
@@ -720,21 +887,29 @@ class WalletUi {
 
 	}
 
+	/** L'indication du champ « Référence » parle d'un chèque, qu'un producteur n'accepte pas toujours. */
+	protected static function acceptsCheck(\payment\Wallet $eWallet): bool {
+		return $eWallet['payment']['cMethod']->contains(fn(\payment\Method $eMethod) => $eMethod['fqn'] === \payment\MethodLib::CHECK);
+	}
+
 	/**
-	 * Un rang de « Créditer des cagnottes ».
+	 * Un rang de « Créditer des cagnottes ». Le solde, avant et après crédit, est le solde libre : un crédit
+	 * ne touche pas ce que les échéances réservent. Il règle d'abord les livraisons qui l'attendent (`unpaid`),
+	 * que le script retire du solde après crédit (`AmapWallet.getBalanceAfter()`).
 	 */
 	protected static function getCreditCollectionRow(\util\FormUi $form, \payment\Wallet $eWallet, \selling\Customer $eCustomer, int $index): string {
 
-		$h = '<div class="util-table-row" data-balance="'.$eCustomer['balance'].'">';
+		$h = '<div class="util-table-row" data-balance="'.$eCustomer['balanceFree'].'" data-unpaid="'.$eCustomer['unpaid'].'">';
 
 			$h .= '<div>';
 				$h .= $form->hidden('customer['.$index.']', $eCustomer);
-				$h .= '<span class="util-list-subject">'.encode($eCustomer->getName()).'</span>';
+				$h .= '<span class="util-list-subject">'.encode($eCustomer->getName()).'</span>'.self::getRetired($eCustomer);
 				$h .= '<div class="util-annotation">'.implode(', ', array_unique($eCustomer['cSubscription']->makeArray(fn(Subscription $eSubscription) => encode($eSubscription['contract']['name'])))).'</div>';
 			$h .= '</div>';
 
 			$h .= '<div class="text-end util-table-stack-action" data-label="'.s("Cagnotte (€)").'">';
-				$h .= \util\TextUi::number($eCustomer['balance'], 2);
+				$h .= \util\TextUi::number($eCustomer['balanceFree'], 2);
+				$h .= self::getReserved($eCustomer);
 				$h .= self::getCreditCollectionState($eCustomer);
 			$h .= '</div>';
 
@@ -749,10 +924,10 @@ class WalletUi {
 				});
 			$h .= '</div>';
 
-			$h .= '<div data-wrapper="description['.$index.']" data-label="'.s("Banque et numéros").'">';
-				$h .= $form->dynamicField($eWallet, 'description', function(\PropertyDescriber $d) use($index) {
+			$h .= '<div data-wrapper="description['.$index.']" data-label="'.s("Référence").'">';
+				$h .= $form->dynamicField($eWallet, 'description', function(\PropertyDescriber $d) use($index, $eWallet) {
 					$d->name = 'description['.$index.']';
-					$d->placeholder = NULL;
+					$d->placeholder = self::acceptsCheck($eWallet) ? s("Banque et numéro, pour un chèque") : NULL;
 				});
 			$h .= '</div>';
 
@@ -773,17 +948,22 @@ class WalletUi {
 	}
 
 	/**
-	 * Sous le solde d'un rang, ce qui reste à régler : le retard, comme l'onglet Règlements le dit, ce
-	 * qui manque pour la première distribution que le solde ne couvre pas, ou jusqu'où il couvre.
+	 * Sous le solde d'un rang, ce qui reste à régler, au montant que l'onglet Règlements et le panneau d'une seule
+	 * cagnotte disent : ce qui manque pour la première distribution que le solde ne couvre pas, livraisons impayées
+	 * comprises, le retard quand rien n'est plus à venir, ou jusqu'où le solde couvre.
 	 */
 	protected static function getCreditCollectionState(\selling\Customer $eCustomer): string {
 
-		if($eCustomer['owed'] > 0.0) {
-			return '<div class="util-text-state util-deck-accent-warning">'.s("{value} en retard", \util\TextUi::money($eCustomer['owed'])).'</div>';
+		if($eCustomer['missing'] > 0.0 and $eCustomer['uncoveredAt'] !== NULL) {
+
+			$class = ($eCustomer['owed'] > 0.0) ? 'util-text-state util-deck-accent-warning' : 'util-annotation';
+
+			return '<div class="'.$class.'">'.s("Il manque {amount} pour le {day}", ['amount' => \util\TextUi::money($eCustomer['missing']), 'day' => \util\DateUi::numeric($eCustomer['uncoveredAt'], \util\DateUi::DAY_MONTH)]).'</div>';
+
 		}
 
-		if($eCustomer['missing'] > 0.0 and $eCustomer['uncoveredAt'] !== NULL) {
-			return '<div class="util-annotation">'.s("{amount} le {day}", ['amount' => \util\TextUi::money($eCustomer['missing']), 'day' => \util\DateUi::numeric($eCustomer['uncoveredAt'], \util\DateUi::DAY_MONTH)]).'</div>';
+		if($eCustomer['owed'] > 0.0) {
+			return '<div class="util-text-state util-deck-accent-warning">'.s("{value} en retard", \util\TextUi::money($eCustomer['owed'])).'</div>';
 		}
 
 		if($eCustomer['upcomingAmount'] > 0.0) {

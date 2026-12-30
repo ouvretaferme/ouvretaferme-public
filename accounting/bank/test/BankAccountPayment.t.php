@@ -149,6 +149,47 @@ class BankAccountPaymentTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * Le prélèvement de la TVA ne part que d'un compte actif dont l'IBAN, le BIC et la case de R-21 sont posés : il
+	 * suffit qu'un seul manque pour que l'étape Autoriser se rouvre (`Configuration::acceptVatPayment()`).
+	 */
+	public function testVatPaymentNeedsEverything(): void {
+
+		$eBankAccount = $this->createConfirmed(self::IBAN);
+
+		if($eBankAccount->empty()) {
+			return;
+		}
+
+		$this->assertTrue($eBankAccount->acceptVatPayment(), 'un compte actif, avec IBAN, BIC et case cochée, peut être prélevé');
+
+		$missing = [
+			'status' => BankAccount::INACTIVE,
+			'iban' => NULL,
+			'bic' => NULL,
+			'paymentConfirmedAt' => NULL,
+		];
+
+		foreach($missing as $property => $value) {
+
+			$eBankAccountMissing = clone $eBankAccount;
+			$eBankAccountMissing[$property] = $value;
+
+			$this->assertFalse($eBankAccountMissing->acceptVatPayment(), 'sans '.$property.', le compte ne peut pas être prélevé');
+
+			$eConfiguration = new \account\Configuration([
+				'vatPaymentMethod' => \account\Configuration::BANK,
+				'vatPaymentBankAccount' => $eBankAccountMissing,
+			]);
+
+			$this->assertFalse($eConfiguration->acceptVatPayment(), 'et le paiement de la TVA par ce compte reste à régler sans '.$property);
+
+		}
+
+		$this->assertFalse(new BankAccount()->acceptVatPayment(), 'aucun compte, aucun prélèvement');
+
+	}
+
 	private function readConfirmation(BankAccount $eBankAccount): array {
 
 		$eBankAccountRead = BankAccount::model()

@@ -6,8 +6,7 @@ namespace entry;
  * la coche de la même phrase en seconde ligne ; avec le verbe, la coche écrit la durée sur l'intervention
  * qu'elle coche, ou qu'elle crée, et l'annulation défait les deux.
  *
- * Aucun refus éprouvé ici ne passe par un `rollBack()`, que la transaction du test emporterait
- * (`EntryAtomicity.t.php`).
+ * Aucun refus éprouvé ici ne passe par un `rollBack()` (`EntryAtomicity.t.php`).
  */
 class DoneTimeTest extends EntryFixtureTest {
 

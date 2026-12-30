@@ -28,6 +28,7 @@ class Routine {
 		const wrapper = target.firstParent('#tool-phyto');
 
 		new Ajax.Query(target)
+			.latest('tool-phyto')
 			.url('/work/tool:getPhytoField')
 			.body({
 				structure: wrapper.dataset.structure,
@@ -46,6 +47,7 @@ class Routine {
 		form.ref('routines', wrapper => {
 
 			new Ajax.Query(target)
+				.latest('tool-routines')
 				.url('/work/tool:getRoutinesField')
 				.body({
 					structure: wrapper.dataset.structure,

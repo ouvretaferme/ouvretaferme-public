@@ -316,7 +316,7 @@ class CsvLib {
 			'customer' => ['firstName', 'lastName'],
 			'customerProducer',
 			'contract' => ['name', 'paymentMode', 'invoicing', 'producer' => ['producer' => ['name']]],
-			'product' => ['name'],
+			'product' => ['name', 'unit' => ['short']],
 			'unitPrice', 'number', 'paymentMode', 'invoicing'
 		]);
 

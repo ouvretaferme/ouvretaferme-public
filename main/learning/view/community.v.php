@@ -25,7 +25,7 @@ new AdaptativeView('/groupe/{id}/formations', function($data, CommunityCommonTem
 	}
 
 	$t->mainTitle = \learning\CourseUi::getCommunityTitle($data->eStructure, $data->reviewsNew);
-	$t->mainTabs = \learning\CourseUi::getCommunityTabs($data->eStructure, 'all', $data->datesUpcoming);
+	$t->mainTabs = \learning\CourseUi::getCommunityTabs($data->eStructure, 'all', $data->datesUpcoming, $data->withDiagnostics);
 
 	echo new \learning\CourseUi()->getCommunityList($data->eStructure, $data->cCourse, $data->types, $data->type, $data->withRequested, $data->states, $data->state);
 
@@ -45,13 +45,13 @@ new AdaptativeView('/groupe/{id}/formations/dates', function($data, CommunityCom
 	} else if($data->isTeam) {
 
 		$t->mainTitle = \learning\CourseUi::getCommunityTitle($data->eStructure, $data->reviewsNew);
-		$t->mainTabs = \learning\CourseUi::getCommunityTabs($data->eStructure, 'dates', $data->cDate->count());
+		$t->mainTabs = \learning\CourseUi::getCommunityTabs($data->eStructure, 'dates', $data->cDate->count(), $data->withDiagnostics);
 
 		echo new \learning\DateUpcomingUi()->getTeamList($data->eStructure, $data->ccDate, $data->datesByMonth, $data->states, $data->state);
 
 	} else {
 
-		$t->mainTitle = new \learning\DateUpcomingUi()->getTitle($data->eStructure, $data->cDate->count(), $data->hasLearningShared);
+		$t->mainTitle = new \learning\DateUpcomingUi()->getTitle($data->eStructure, $data->datesUpcoming, $data->hasLearningShared);
 
 		if($data->isRun) {
 
@@ -64,7 +64,7 @@ new AdaptativeView('/groupe/{id}/formations/dates', function($data, CommunityCom
 			}
 
 			if($data->cDate->notEmpty()) {
-				echo '<h3>'.s("Vos inscriptions").'</h3>';
+				echo '<h3 class="mt-2">'.s("Dates ouvertes aux membres du réseau").'</h3>';
 				echo new \learning\DateUpcomingUi()->getMemberList($data->eCommunity, $data->ccDate);
 			}
 
@@ -81,9 +81,20 @@ new AdaptativeView('/groupe/{id}/formations/inscriptions', function($data, Commu
 	$t->tab = 'learning';
 	$t->title = s("Dernières inscriptions");
 	$t->mainTitle = \learning\CourseUi::getCommunityTitle($data->eStructure, $data->reviewsNew);
-	$t->mainTabs = \learning\CourseUi::getCommunityTabs($data->eStructure, 'last', $data->datesUpcoming);
+	$t->mainTabs = \learning\CourseUi::getCommunityTabs($data->eStructure, 'last', $data->datesUpcoming, $data->withDiagnostics);
 
 	echo new \learning\DateEnrollmentLastUi()->getTab($data->cEnrollmentLast);
+
+});
+
+new AdaptativeView('/groupe/{id}/formations/diagnostics', function($data, CommunityCommonTemplate $t) {
+
+	$t->tab = 'learning';
+	$t->title = s("Diagnostics");
+	$t->mainTitle = \learning\CourseUi::getCommunityTitle($data->eStructure, $data->reviewsNew);
+	$t->mainTabs = \learning\CourseUi::getCommunityTabs($data->eStructure, 'diagnostics', $data->datesUpcoming, TRUE);
+
+	echo \learning\DiagnosticUi::getCommunityList($data->cDiagnostic);
 
 });
 
@@ -143,7 +154,7 @@ new AdaptativeView('/groupe/{id}/formations/questionnaire/reponses', function($d
 	$ui = new \learning\SurveyResponseUi();
 
 	$t->tab = 'learning';
-	$t->title = s("Questionnaires de satisfaction");
+	$t->title = s("Réponses aux questionnaires");
 	$t->mainTitle = $ui->getCommunityTitle($data->eStructure);
 
 	echo $ui->getCommunity($data->summary);

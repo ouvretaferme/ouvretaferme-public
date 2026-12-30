@@ -113,7 +113,11 @@ class ThrottleTest extends \Test {
 			ThrottleLib::clear($scope, hash('sha256', $this->eUser['email']));
 		}
 
-		foreach(['login-ip', 'forgotten-ip', 'sign-up-ip', 'contact-ip', 'map-ip', 'chrome-ip', 'demo-session-ip', 'invite-ip'] as $scope) {
+		foreach(['verify-'.$this->eUser['id'], 'verify-'.($this->eUser['id'] + 1)] as $subject) {
+			ThrottleLib::clear('mail-resend', $subject);
+		}
+
+		foreach(['login-ip', 'forgotten-ip', 'sign-up-ip', 'contact-ip', 'anonymous-sale-ip', 'map-ip', 'chrome-ip', 'demo-session-ip', 'invite-ip'] as $scope) {
 			ThrottleLib::clear($scope, self::IP);
 		}
 
@@ -182,11 +186,35 @@ class ThrottleTest extends \Test {
 
 	}
 
+	/**
+	 * Des essais lancés ensemble se comptent chacun avant la vérification du mot de passe : le premier au-delà de la
+	 * limite est refusé, et une connexion réussie rend sa place au compteur du poste.
+	 */
+	public function testTriesAreCountedBeforeThePassword(): void {
+
+		for($i = 1; $i <= ThrottleLib::LIMIT_LOGIN; $i++) {
+			$this->assertTrue(ThrottleLib::checkLogin($this->eUser['email']), 'essai '.$i.' en cours : sous la limite');
+		}
+
+		$this->assertFalse(ThrottleLib::checkLogin($this->eUser['email']), 'l\'essai suivant est refusé sans attendre l\'issue des autres');
+		$this->assertEquals(ThrottleLib::LIMIT_LOGIN, ThrottleLib::count('login', hash('sha256', $this->eUser['email'])), 'l\'essai refusé ne se compte pas');
+
+		ThrottleLib::clear('login', hash('sha256', $this->eUser['email']));
+
+		$countIp = ThrottleLib::count('login-ip', self::IP);
+
+		$fw = $this->logIn(self::PASSWORD);
+
+		$this->assertTrue($fw->ok(), 'le bon mot de passe ouvre le compte : '.$fw);
+		$this->assertEquals($countIp, ThrottleLib::count('login-ip', self::IP), 'la connexion réussie ne reste pas comptée au poste');
+
+	}
+
 	/** La casse de l'identifiant ne rouvre pas un compteur. */
 	public function testTheLoginIsCountedWithoutCase(): void {
 
 		for($i = 0; $i < ThrottleLib::LIMIT_LOGIN; $i++) {
-			ThrottleLib::failLogin($this->eUser['email']);
+			ThrottleLib::checkLogin($this->eUser['email']);
 		}
 
 		$fw = new \FailWatch();
@@ -306,6 +334,63 @@ class ThrottleTest extends \Test {
 
 	}
 
+	/**
+	 * Une inscription refusée parce que l'adresse a déjà un compte se compte aussi, sans quoi la réponse trie des
+	 * adresses à volonté. La limite atteinte, l'inscription ne dit plus rien de l'adresse.
+	 */
+	public function testAnAddressAlreadyTakenIsCounted(): void {
+
+		for($i = 1; $i <= ThrottleLib::LIMIT_SIGN_UP_IP; $i++) {
+			$this->assertEquals(['User::email.duplicate'], $this->signUpDuplicate(), 'l\'adresse déjà prise se dit, essai '.$i);
+		}
+
+		$this->assertEquals(['User::signUpThrottled'], $this->signUpDuplicate(), 'puis l\'inscription ne répond plus que par sa limite');
+
+	}
+
+	/** Une autre faute de saisie ne compte pas : elle ne dit rien d'une adresse. */
+	public function testAnotherSignUpErrorIsNotCounted(): void {
+
+		$this->assertFalse(in_array('User::email.duplicate', $this->signUpDuplicate(['email' => 'pas une adresse'])), 'témoin : l\'adresse mal formée n\'est pas dite prise');
+		$this->assertEquals(0, ThrottleLib::count('sign-up-ip', getIp()), 'et l\'essai ne compte pas');
+
+	}
+
+	private function signUpDuplicate(array $input = []): array {
+
+		$fw = new \FailWatch();
+
+		try {
+			SignUpLib::createBasic(new User(), $input + [
+				'type' => User::PRIVATE,
+				'firstName' => 'zzTest',
+				'lastName' => 'Limitation',
+				'email' => $this->eUser['email'],
+				'deliveryCountry' => UserSetting::FR,
+				'password' => self::PASSWORD,
+				'tos' => '1'
+			]);
+		} catch(\FailAction) {
+		}
+
+		return array_values(array_unique(array_map(fn(array $fail) => preg_replace('/^user\\\\/', '', $fail[1]), $fw->get())));
+
+	}
+
+	/** Le lien d'un nouveau mot de passe refuse une adresse inconnue comme un lien faux : l'écart dirait quelles adresses ont un compte. */
+	public function testAnUnknownAddressIsNotRevealedByTheReset(): void {
+
+		foreach(['une adresse connue' => $this->eUser['email'], 'une adresse inconnue' => 'zztest.inconnu.'.uniqid().'@example.org'] as $label => $email) {
+
+			$fw = new \FailWatch();
+
+			$this->assertTrue(UserLib::getUserByHashAndEmail('jeton-faux', $email)->empty(), $label.' ne rend aucun compte');
+			$this->assertTrue($fw->has('User::invalidLinkForgot'), $label.' est refusée comme un lien faux : '.$fw);
+
+		}
+
+	}
+
 	public function testThePublicContactIsLimitedByIp(): void {
 
 		for($i = 1; $i <= ThrottleLib::LIMIT_CONTACT_IP; $i++) {
@@ -313,6 +398,34 @@ class ThrottleTest extends \Test {
 		}
 
 		$this->assertFalse(ThrottleLib::acceptContact(), 'le message de trop est refusé');
+
+	}
+
+	/**
+	 * Un e-mail qu'un compte fait repartir (confirmation de son adresse, invitation renvoyée) se compte par ce qu'il
+	 * désigne : le plafond d'un sujet ne retient pas celui d'un autre.
+	 */
+	public function testAMailResentIsLimitedBySubject(): void {
+
+		$subject = 'verify-'.$this->eUser['id'];
+
+		for($i = 1; $i <= ThrottleLib::LIMIT_FORGOTTEN; $i++) {
+			$this->assertTrue(ThrottleLib::acceptMailResend($subject), 'envoi '.$i.' accepté');
+		}
+
+		$this->assertFalse(ThrottleLib::acceptMailResend($subject), 'l\'envoi de trop est refusé');
+		$this->assertTrue(ThrottleLib::acceptMailResend('verify-'.($this->eUser['id'] + 1)), 'un autre sujet reste ouvert');
+
+	}
+
+	public function testAnAnonymousSaleIsLimitedByIp(): void {
+
+		for($i = 1; $i <= ThrottleLib::LIMIT_CONTACT_IP; $i++) {
+			$this->assertTrue(ThrottleLib::acceptAnonymousSale(), 'commande '.$i.' acceptée');
+		}
+
+		$this->assertFalse(ThrottleLib::acceptAnonymousSale(), 'la commande de trop est refusée');
+		$this->assertTrue(ThrottleLib::acceptContact(), 'le compteur des formulaires publics reste à part');
 
 	}
 
@@ -531,6 +644,28 @@ class ThrottleTest extends \Test {
 		$ttlSecond = $client->ttl(ThrottleLib::PREFIX.'login-ip-'.self::IP);
 
 		$this->assertTrue($ttlSecond <= 60, 'la seconde ne la prolonge pas');
+
+	}
+
+	/**
+	 * Un processus mort entre le compte et la pose de l'expiration laisse une clé sans fin : la tentative suivante la
+	 * pose, sans quoi le compteur ne retomberait jamais et le poste resterait refusé au plafond.
+	 */
+	public function testAKeyWithoutExpiryGetsOneAtTheNextAttempt(): void {
+
+		$client = \Cache::redis()->getClient();
+		$key = ThrottleLib::PREFIX.'login-ip-'.self::IP;
+
+		$client->incrBy($key, 3);
+
+		$this->assertEquals(-1, $client->ttl($key), 'le décor : un compteur resté sans expiration');
+
+		ThrottleLib::hit('login-ip', self::IP, 60);
+
+		$ttl = $client->ttl($key);
+
+		$this->assertEquals(4, ThrottleLib::count('login-ip', self::IP), 'la tentative compte');
+		$this->assertTrue($ttl > 0 and $ttl <= 60, 'et pose la fenêtre qui manquait');
 
 	}
 

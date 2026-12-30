@@ -13,7 +13,7 @@ Class ArchiveDocumentUi {
 				s("Libellé"),
 				s("Visible ?"),
 				s("Personnalisé ?"),
-				s("Code journal ?"),
+				s("Code journal"),
 				s("Numéro de compte de TVA"),
 				s("Taux de TVA"),
 			],
@@ -74,7 +74,7 @@ Class ArchiveDocumentUi {
 				s("Amortissements éco début exercice"),
 				s("Dotation éco exercice"),
 				s("Amortissements éco cumulés"),
-				s("Dimin. de val. brut."),
+				s("Diminution de valeur brute"),
 				s("VNC Fin"),
 				s("Amortissements dérogatoires début exercice"),
 				s("Dotation dérogatoire exercice"),
@@ -117,10 +117,10 @@ Class ArchiveDocumentUi {
 
 			ArchiveSetting::INCOME_STATEMENT => [
 				s("Compte"),
-				s("Charges"),
+				s("Produits"),
 				s("Exercice {value}", FinancialYearUi::getYear($options['financialYear'])),
 				s("Compte"),
-				s("Produits"),
+				s("Charges"),
 				s("Exercice {value}", FinancialYearUi::getYear($options['financialYear'])),
 			],
 		};
@@ -132,9 +132,9 @@ Class ArchiveDocumentUi {
 		return match(Document::getKind($type)) {
 			DocumentLib::INCOME_BOOK => s("Livre-journal des recettes {value}", Document::getYear($type)),
 			DocumentLib::PURCHASE_BOOK => s("Registre des achats {value}", Document::getYear($type)),
-			ArchiveSetting::ACCOUNTING_PLAN => s("Plan Comptable"),
+			ArchiveSetting::ACCOUNTING_PLAN => s("Plan comptable"),
 			ArchiveSetting::FEC => s("FEC"),
-			ArchiveSetting::JOURNAL => s("Livre journal"),
+			ArchiveSetting::JOURNAL => s("Livre-journal"),
 			ArchiveSetting::VAT_TABLE => s("Table de TVA"),
 			ArchiveSetting::BALANCE => s("Balance"),
 			ArchiveSetting::ASSETS => s("Immobilisations"),

@@ -15,9 +15,10 @@ class BankUi {
 		\Asset::css('preaccounting', 'invoicing.css');
 	}
 
-	public static function url(\structure\Structure $eStructure, string $month): string {
+	/** Sans `$eFinancialYear`, l'écran s'ouvre dans l'exercice consulté. */
+	public static function url(\structure\Structure $eStructure, string $month, \financialYear\FinancialYear $eFinancialYear = new \financialYear\FinancialYear()): string {
 
-		return \structure\StructureUi::urlBase($eStructure).'/import/banque?from='.$month.'-01';
+		return \structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/import/banque?from='.$month.'-01';
 
 	}
 
@@ -45,7 +46,7 @@ class BankUi {
 
 		$t->mainTitle = \main\DesignUi::getPageHeader(
 			PreaccountingUi::getImportTitle($eStructure),
-			back: \structure\StructureUi::urlBase($eStructure).'/import/ventes:synthese#'.new PreaccountingUi()->getMonthAnchor(mb_substr($from, 0, 7)),
+			back: PreaccountingUi::urlMonth($eStructure, mb_substr($from, 0, 7)),
 			create: $create
 		);
 
@@ -93,8 +94,7 @@ class BankUi {
 
 		$h = '<div class="util-block-todo">';
 			$h .= '<div class="util-block-info-text">';
-				$h .= '<div class="util-block-info-title">'.p("Une opération bancaire n'a pas pu être proposée", "{value} opérations bancaires n'ont pas pu être proposées", count($unproposedIds)).'</div>';
-				$h .= '<div class="util-block-info-help">'.s("Ouvretaferme n'est pas en mesure de faire des propositions d'écritures fiables à 100 % pour ces opérations.").'</div>';
+				$h .= '<div class="util-block-info-title">'.p("Enregistrez vous-même une opération bancaire en comptabilité", "Enregistrez vous-même {value} opérations bancaires en comptabilité", count($unproposedIds)).'</div>';
 			$h .= '</div>';
 			$h .= '<div class="util-block-info-actions">';
 				$h .= '<a href="'.self::urlUnproposed($eStructure, mb_substr($from, 0, 7), $unproposedIds).'" class="btn">'.s("Voir ces opérations bancaires").'</a>';
@@ -119,13 +119,13 @@ class BankUi {
 
 		if($eCashflow['proposal'] !== NULL and $eCashflow['proposal']['eOperationInvoice']->notEmpty()) {
 			$reference .= '<div class="util-annotation">'.$this->getInvoice($eCashflow['proposal']['eOperationInvoice']).'</div>';
-		} else if($eCashflow['proposal'] !== NULL) {
+		} else if($eCashflow['proposal'] !== NULL and $eCashflow['proposal']['count'] > 0) {
 			$reference .= '<div class="util-annotation">'.p("Compte utilisé une fois pour ce libellé", "Compte utilisé {value} fois pour ce libellé", $eCashflow['proposal']['count']).'</div>';
 		}
 
 		if($eCashflow['proposal'] !== NULL and $eCashflow['proposal']['eProof']->notEmpty()) {
 			$eProof = $eCashflow['proposal']['eProof'];
-			$reference .= '<div class="util-annotation"><a href="'.\proof\ProofUi::url($eProof).'">'.encode(\proof\ProofUi::getNatureNumber($eProof)).'</a></div>';
+			$reference .= '<div class="util-annotation"><a href="'.\proof\ProofUi::urlView($eProof).'">'.encode(\proof\ProofUi::getNatureNumber($eProof)).'</a></div>';
 		}
 
 		$eThirdParty = ($eCashflow['proposal'] === NULL) ? $eCashflow['suggestedThirdParty'] : $eCashflow['proposal']['eThirdParty'];

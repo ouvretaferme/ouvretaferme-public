@@ -5,11 +5,16 @@ namespace preaccounting;
  * Le bouton d'un mois de la synthèse : ce qu'il annonce, ce qu'il importe, et les mois que sa réponse
  * repeint.
  *
+ * Le décor date les documents du premier jour de l'exercice et leurs règlements du jour. Le jour est posé
+ * par `FecFixtureTest`, le 20/12/2026 : en janvier les deux mois se confondraient, et le règlement n'attendrait plus sa
+ * facture dans un autre mois.
+ *
  * Lancement : dev/test package=preaccounting file=ImportMonth
  */
 class ImportMonthTest extends FecFixtureTest {
 
 	private const ITEMS_VAT = [[120.00, 20.0]];
+	private const ACCOUNT_WALLET = '4197';
 
 	/** Le mois importe ce que son bouton annonce, et ce qui est entré se lit sur l'exercice entier. */
 	public function testImportsWhatIsReady(): void {
@@ -110,8 +115,7 @@ class ImportMonthTest extends FecFixtureTest {
 			return;
 		}
 
-		if(substr($this->getMonthDocument(), 0, 7) === substr($this->getMonthPayment(), 0, 7)) {
-			$this->assertTrue(TRUE, 'le premier mois de l\'exercice est celui du jour : rien à distinguer');
+		if($this->assertDecorPresent($this->getMonthDocument() < $this->getMonthPayment(), 'un exercice commencé avant le mois du jour, où la facture précède son règlement') === FALSE) {
 			return;
 		}
 
@@ -128,6 +132,58 @@ class ImportMonthTest extends FecFixtureTest {
 		$summaryAfter = $this->getSummary();
 
 		$this->assertEquals($readyPayment + 1, $summaryAfter['months'][$datePayment]['ready'], 'le règlement n\'attend plus sa facture');
+
+	}
+
+	/** La synthèse dit déjà qu'un règlement attend sa facture : la page du mois ne montre que ce qui sera importé. */
+	public function testAwaitedDocumentIsNotRepeated(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		if($this->assertDecorPresent($this->getMonthDocument() < $this->getMonthPayment(), 'un exercice commencé avant le mois du jour, où la facture précède son règlement') === FALSE) {
+			return;
+		}
+
+		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
+
+		$this->createInvoiceReconciled(self::ITEMS_VAT, 144.00);
+		ImportLib::doMonth($this->getStructureAccounting(), $this->getSummary()['months'][substr($this->getMonthDocument(), 0, 7)]);
+
+		$this->createInvoiceReconciled(self::ITEMS_VAT, 144.00);
+
+		$month = $this->getSummary()['months'][substr($this->getMonthPayment(), 0, 7)];
+		$source = array_find(ImportLib::getMonth($this->getStructureAccounting(), $month), fn($source) => $source['source']['type'] === 'invoice');
+
+		$this->assertEquals([1, 1], [$source['source']['ready'], $source['source']['payments']['waiting']], 'la synthèse annonce un règlement prêt et un autre qui attend');
+		$this->assertEquals([1, 0], [$source['count'], $source['notReady']], 'la page ne montre que le premier');
+
+	}
+
+	/**
+	 * Un mois compté prêt dont la génération écarte tout, ici la facture en cours de création : sa page dit que
+	 * l'opération n'est pas prête, et « Tout importer » que rien n'est entré.
+	 */
+	public function testExcludedSourceKeepsItsPage(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setRegime(\financialYear\FinancialYear::CASH_RECEIPTS);
+
+		$this->addPaymentReconciled($this->createInvoiceUnnumbered($this->createSaleWithItems(self::ITEMS_VAT, withPayment: FALSE)), 144.00);
+
+		$month = \Clock::month();
+		$data = new \stdClass();
+
+		$this->assertEquals(1, $this->getSummary()['months'][$month]['ready'], 'la synthèse compte le règlement prêt');
+		$this->assertEquals(\ViewAction::class, $this->executePageAction('@/import/importer', ['from' => $month.'-01'], 'GET', $data), 'la page s\'ouvre');
+		$this->assertEquals([0, [1]], [$data->count, array_column($data->sources, 'notReady')], 'sans rien à importer, et le dit');
+
+		$this->assertEquals(\RedirectAction::class, $this->executePageAction('preaccounting/sale:doImportAll', []), '« Tout importer » renvoie à la grille');
+		$this->assertTrue(str_ends_with((string)$this->urlRedirected, 'month='.$month.'&imported=0'), 'qui dit que rien n\'est entré, rendu : '.$this->urlRedirected);
 
 	}
 
@@ -186,17 +242,18 @@ class ImportMonthTest extends FecFixtureTest {
 			$this->setRegime($accountingMode);
 			$this->setHasVat($hasVat);
 			$label = $accountingMode.' '.($hasVat ? 'assujettie' : 'non assujettie');
+			$vatRate = $hasVat ? 20.0 : 0.0;
 
 			// Une opération par régime, comptée contre ce qui manquait déjà : celle d'un régime précédent
 			// reste à compléter tant que rien ne lui donne de compte
 			$incompleteBefore = $this->getCashSource($date)['incomplete']['operations'] ?? 0;
 
-			$eSale = $this->createSaleWithItems([[120.00, 20.0, $this->createProduct('Produit du décor sans compte', \product\Product::OTHER, withAccount: FALSE)]], withPayment: FALSE);
-			$eCash = $this->createCashSelling($eSale, $this->createPayment($eSale, 120.00), 120.00, 20.0);
+			$eSale = $this->createSaleWithItems([[120.00, $vatRate, $this->createProduct('Produit du décor sans compte', \product\Product::OTHER, withAccount: FALSE)]], withPayment: FALSE);
+			$eCash = $this->createCashSelling($eSale, $this->createPayment($eSale, 120.00), 120.00, $vatRate);
 
 			// Une opération complète à côté, pour que le cahier entre dans la page du mois
-			$eSaleReady = $this->createSaleWithItems([[60.00, 20.0]], withPayment: FALSE);
-			$eCashReady = $this->createCashSelling($eSaleReady, $this->createPayment($eSaleReady, 60.00), 60.00, 20.0);
+			$eSaleReady = $this->createSaleWithItems([[60.00, $vatRate]], withPayment: FALSE);
+			$eCashReady = $this->createCashSelling($eSaleReady, $this->createPayment($eSaleReady, 60.00), 60.00, $vatRate);
 
 			$source = $this->getCashSource($date);
 
@@ -212,20 +269,16 @@ class ImportMonthTest extends FecFixtureTest {
 			$this->assertTrue($cCashPage->offsetExists($eCashReady['id']), $label.' : la page du mois annonce l\'opération complète');
 			$this->assertEquals($isMissing, $cCashPage->offsetExists($eCash['id']) === FALSE, $label.' : la page du mois annonce ce que le bouton importera');
 
-			// La source est mixte : la page dit combien d'opérations restent, et l'écran du cahier les
-			// compte comme elle (`sale.p.php`, même lecture et même décompte)
+			// La source est mixte : l'écran du cahier compte ce qui reste (`sale.p.php`, même lecture que la page du mois)
 			$cCashScreen = ResumeLib::getCash($this->getStructureAccounting(), $this->getRegister(), $date.'-01', FALSE);
 			ImportLib::applyIgnoredReasons($cCashScreen);
 
 			$cashSource = array_find($sources, fn($source) => $source['source']['type'] === 'cash' and $source['source']['eRegister']['id'] === $this->getRegister()['id']);
-			$ignored = $cashSource['ignored'];
 
-			$this->assertEquals(ImportLib::countIgnored($cCashScreen), $ignored, $label.' : la page et l\'écran du cahier disent le même nombre');
-			$this->assertEquals($isMissing, $ignored > 0, $label.' : la page dit qu\'une opération ne peut pas être importée');
+			$this->assertEquals($isMissing, ImportLib::countIgnored($cCashScreen) > 0, $label.' : l\'écran du cahier dit qu\'une opération ne peut pas être importée');
 
-			// L'avertissement renvoie à une ligne visible sous la liste, celle de l'opération et de son motif
-			$this->assertEquals($ignored, $cashSource['cIgnored']->count(), $label.' : la page montre chaque opération qu\'elle laisse');
-			$this->assertEquals($isMissing, $cashSource['cIgnored']->contains(fn($eElement) => $eElement->is($eCash)), $label.' : la page montre l\'opération incomplète');
+			// La synthèse l'annonce déjà : la page ne montre que ce qui sera importé
+			$this->assertEquals(0, $cashSource['notReady'], $label.' : la page ne répète pas ce que la synthèse annonce');
 
 			ImportLib::doMonth($this->getStructureAccounting(), $this->getSummary()['months'][$date]);
 
@@ -266,6 +319,45 @@ class ImportMonthTest extends FecFixtureTest {
 		$this->assertEquals($incompleteBefore['operations'] + 1, $source['incomplete']['operations'], 'l\'opération est à compléter');
 		$this->assertEquals($incompleteBefore['payments'], $source['incomplete']['payments'], 'ce n\'est pas un règlement');
 		$this->assertEquals($source['todo'] - $source['incomplete']['operations'], $source['ready'], 'ce que le bouton annonce');
+
+	}
+
+	/** Un règlement par cagnotte s'écrit au compte des cagnottes : sans lui, il est à compléter et non prêt. */
+	public function testWalletPaymentWithoutAccountIsIncomplete(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
+
+		$date = substr(\Clock::date(), 0, 7);
+
+		$this->setWalletCustomerAccountNumber(self::ACCOUNT_WALLET);
+		$this->getStructureFull()->conf(\selling\Configuration::class)['walletCustomerAccountNumber'] = self::ACCOUNT_WALLET;
+
+		$eSale = $this->createSaleWithItems([[60.00, 20.0]], withPayment: FALSE);
+
+		// Le mode cagnotte n'accepte qu'un client dont la cagnotte est ouverte, ce que le règlement lit sur le client de sa vente
+		\payment\WalletLib::enable(\selling\CustomerLib::getById($eSale['customer']['id']), 200.00);
+		$eSale['customer'] = \selling\CustomerLib::getById($eSale['customer']['id']);
+
+		$sourceBefore = $this->getSource($date, 'wallet') ?? ['ready' => 0, 'incomplete' => ['payments' => 0]];
+
+		$this->createPayment($eSale, 60.00, $this->getMethodWallet());
+
+		$source = $this->getSource($date, 'wallet');
+
+		$this->assertEquals($sourceBefore['ready'] + 1, $source['ready'], 'avec le compte des cagnottes, le règlement est prêt');
+
+		\selling\Configuration::model()->whereStructure($this->eStructure)->update(['walletCustomerAccountNumber' => NULL]);
+		$this->getStructureFull()->conf(\selling\Configuration::class)['walletCustomerAccountNumber'] = NULL;
+
+		$source = $this->getSource($date, 'wallet');
+
+		$this->assertEquals(0, $source['ready'], 'sans lui, aucun règlement par cagnotte n\'est prêt');
+		$this->assertEquals($source['todo'], $source['incomplete']['operations'], 'tous sont à compléter');
+		$this->assertEquals($sourceBefore['incomplete']['payments'], $source['incomplete']['payments'], 'le compte manquant n\'est pas celui d\'un article');
 
 	}
 
@@ -316,18 +408,64 @@ class ImportMonthTest extends FecFixtureTest {
 
 		$summaryBefore = $this->getSummary();
 
-		$this->assertEquals(\RedirectAction::class, $this->executePageAction('preaccounting/sale:doImportMonth', ['month' => $month]), 'le bouton renvoie à la carte');
+		$this->assertEquals(\JsonAction::class, $this->executePageAction('preaccounting/sale:doImportMonth', ['month' => $month]), 'le bouton renvoie à la carte');
 		$this->assertEquals($count, $this->getSummary()['imported'] - $summaryBefore['imported'], 'le bouton importe ce que la page annonçait');
 
 		$data = $this->getDataOnline();
-		$this->executePageAction('@/import/ventes:synthese', ['imported' => $month, 'operations' => $count], 'GET', $data);
+		$this->executePageAction('@/import/ventes:synthese', ['month' => $month, 'imported' => 0], 'GET', $data);
 
-		$this->assertEquals([$month => $count], $data->imported, 'la carte du mois reçoit son compte rendu');
+		$this->assertEquals($month, $data->month, 'le mois importé reste ouvert');
+		$this->assertEquals(0, $data->imported, 'et dit quand rien n\'est entré');
 
 		$data = $this->getDataOnline();
-		$this->executePageAction('@/import/ventes:synthese', ['imported' => '1999-01', 'operations' => 3], 'GET', $data);
+		$this->executePageAction('@/import/ventes:synthese', ['month' => '1999-01', 'imported' => 0], 'GET', $data);
 
-		$this->assertEquals([], $data->imported, 'un mois hors de la synthèse ne reçoit rien');
+		$this->assertEquals(NULL, $data->imported, 'le compte rendu d\'un mois hors de la grille n\'est pas donné à un autre');
+
+	}
+
+	/**
+	 * Les sources se lisent dans l'ordre des colonnes de la grille, pas dans celui où l'import les prend. Une source qui
+	 * tient en quelques opérations est dépliée, une plus longue attend un clic, sauf seule.
+	 */
+	public function testMonthPageOrdersAndUnfoldsItsSources(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setRegime(\financialYear\FinancialYear::CASH_RECEIPTS);
+
+		$month = \Clock::month();
+		$getSources = fn() => ImportLib::getMonth($this->getStructureAccounting(), $this->getSummary()['months'][$month]);
+		$getOpened = fn(array $sources) => array_map(fn($source) => [$source['source']['type'], $source['count'], $source['isOpen']], $sources);
+
+		for($i = 0; $i < 5; $i++) {
+			$this->createCashWithVat(\cash\Cash::SELL_MANUAL, \cash\Cash::CREDIT, 12.00, 20.0, self::ACCOUNT_SALE);
+		}
+
+		$this->assertEquals([['cash', 5, TRUE]], $getOpened($getSources()), 'seul, le cahier n\'a rien à replier');
+
+		$this->createInvoiceReconciled(self::ITEMS_VAT, 144.00);
+		$this->createPaymentOnInvoicing($this->createInvoicingIn(120.00, 20.0), 120.00, $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, -120.00, 'Virement fournisseur'));
+
+		$sources = $getSources();
+
+		$this->assertEquals([['invoice', 1, TRUE], ['cash', 5, FALSE], [ResumeLib::SOURCE_PURCHASE, 1, TRUE]], $getOpened($sources), 'dans l\'ordre de l\'import, le cahier de cinq opérations replié');
+
+		$names = array_map(fn($source) => new PreaccountingUi()->getSourceName($source['source']), [$sources[0], $sources[2], $sources[1]]);
+
+		$content = new ImportUi()->getContent($this->getStructureAccounting(), $month, $sources, 7);
+
+		preg_match_all('/<div class="util-deck-slot( util-deck-open)?">/', $content, $matches);
+		$this->assertEquals([TRUE, TRUE, FALSE], array_map(fn($open) => $open !== '', $matches[1]), 'la page déplie les deux factures, pas le cahier');
+
+		$positions = array_map(fn($name) => strpos($content, $name), $names);
+		$this->assertFalse(in_array(FALSE, $positions, TRUE), 'la page nomme les trois sources');
+
+		$positionsSorted = $positions;
+		sort($positionsSorted);
+		$this->assertEquals($positionsSorted, $positions, 'dans l\'ordre factures émises, factures reçues, cahier');
 
 	}
 
@@ -382,6 +520,48 @@ class ImportMonthTest extends FecFixtureTest {
 		} finally {
 			\financialYear\FinancialYear::model()->update($eFinancialYear, ['endDate' => $eFinancialYear['endDate']]);
 		}
+
+	}
+
+	/**
+	 * Une opération écartée pour une autre raison qu'un compte manquant est signalée par la page du mois, même quand la
+	 * synthèse en annonce une de trop : la vente vidée après son règlement attend d'être corrigée, sans compte à choisir.
+	 */
+	public function testUnannouncedOperationIsNotHidden(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([FALSE, TRUE] as $isEmptied) {
+
+			$eSale = $this->createSaleWithItems([[15.83, 5.5]]);
+			$eCash = $this->createCashSelling($eSale, \payment\PaymentLib::getById($eSale['cPayment']->first()['id']), 15.83, 5.5);
+
+			if($isEmptied) {
+				foreach(\selling\Item::model()->select(\selling\Item::getSelection())->whereSale($eSale)->getCollection() as $eItem) {
+					\selling\ItemLib::delete($eItem);
+				}
+			}
+
+		}
+
+		$date = substr($eCash['date'], 0, 7);
+		$month = $this->getSummary()['months'][$date];
+		$getCash = fn(array $month) => array_find(ImportLib::getMonth($this->getStructureAccounting(), $month), fn($source) => $source['source']['type'] === 'cash');
+
+		$cash = $getCash($month);
+
+		$this->assertEquals(1, $cash['notReady'], 'la vente vidée est signalée');
+
+		// Une opération annoncée incomplète que la génération accepte
+		foreach($month['sources'] as $key => $source) {
+			if($source['type'] === 'cash') {
+				$month['sources'][$key]['incomplete']['operations']++;
+			}
+		}
+
+		$this->assertEquals(1, $getCash($month)['notReady'], 'une annonce de trop ne la cache pas');
 
 	}
 

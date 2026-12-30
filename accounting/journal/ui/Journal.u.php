@@ -16,7 +16,7 @@ class JournalUi {
 	public function getJournalTitle(\structure\Structure $eStructure, ?string $journalCode, bool $create, string $search, string $tools = '', \proof\Proof $eProofOrigin = new \proof\Proof()): string {
 
 		return \main\DesignUi::getPageHeader(
-			$eStructure['eFinancialYear']->isCashReceipts() ? s("Recettes et dépenses") : s("Le livre journal"),
+			$eStructure['eFinancialYear']->isCashReceipts() ? s("Recettes et dépenses") : s("Le livre-journal"),
 			context: \structure\StructureUi::getSelectedFinancialYear($eStructure),
 			back: $eProofOrigin->notEmpty() ? \proof\ProofUi::urlOrigin($eProofOrigin) : '',
 			tools: $tools,
@@ -50,7 +50,7 @@ class JournalUi {
 		if($journalCode !== NULL) {
 			return s("Il n'y a aucune écriture comptable dans ce journal");
 		} else if($eFinancialYear->isCashReceipts()) {
-			return s("Il n'y a encore aucune recette ni dépense cette année");
+			return s("Aucune recette ni dépense cette année");
 		} else {
 			return s("Il n'y a aucune écriture comptable sur cet exercice");
 		}
@@ -124,7 +124,7 @@ class JournalUi {
 			'period' => s("Période"),
 			'periodStart' => s("Début"),
 			'periodEnd' => s("Fin"),
-			'type' => s("Type"),
+			'type' => s("Sens"),
 			'paymentMethod' => s("Règlement"),
 			'cashflowFilter' => s("Opération bancaire"),
 			'needsAsset' => s("Immobilisation"),
@@ -278,7 +278,7 @@ class JournalUi {
 
 		$tokens = [];
 
-		foreach(self::getOmniboxLabels($filters, $eThirdParty, $eCashflow, $cPaymentMethod) as [$criterion, $label, $removed]) {
+		foreach(self::getOmniboxLabels($filters, $eThirdParty, $eCashflow, $cPaymentMethod, $eFinancialYear->isCashReceipts()) as [$criterion, $label, $removed]) {
 
 			$tokens[] = [
 				'group' => $groups[$criterion],
@@ -298,7 +298,10 @@ class JournalUi {
 			suggestionsBody: ['structure' => $eStructure['id'], 'financialYear' => $eFinancialYear['id']] + $filters + $context,
 			tokens: $tokens,
 			placeholder: in_array('accountLabel', $criteriaExcluded, TRUE) ? s("Tiers, libellé, montant...") : s("Compte, tiers, libellé, montant..."),
-			count: p("{value} écriture", "{value} écritures", $count),
+			// La recherche compte des lignes, et une écriture en partie double en a plusieurs
+			count: $eFinancialYear->isCashReceipts() ?
+				p("{value} écriture", "{value} écritures", $count) :
+				p("{value} ligne", "{value} lignes", $count),
 			clear: $filters === [] ? NULL : self::getOmniboxUrl($base, $context, [], []),
 			folded: TRUE,
 			chips: [
@@ -336,7 +339,7 @@ class JournalUi {
 
 		return [
 			'hasDocument' => \structure\Structure::getConnected()->acceptProof()
-				? [1 => s("Avec pièce, justificatif ou non requis"), 0 => s("Sans pièce comptable ni justificatif")]
+				? [1 => s("Pièce ou justificatif présent ou non requis"), 0 => s("Sans pièce comptable ni justificatif")]
 				: [1 => s("Avec un numéro de pièce"), 0 => s("Sans numéro de pièce")],
 			'withoutProof' => [1 => s("Sans justificatif")],
 			'cashflowFilter' => [1 => s("Avec une opération bancaire"), 0 => s("Sans opération bancaire")],
@@ -438,7 +441,7 @@ class JournalUi {
 	 * Les libellés sont du texte brut, saisi en partie par le membre : l'appelant les encode. Le PDF du livre
 	 * des recettes les lit aussi, pour imprimer la recherche.
 	 */
-	public static function getOmniboxLabels(array $filters, \thirdParty\ThirdParty $eThirdParty, \bank\Cashflow $eCashflow, \Collection $cPaymentMethod): array {
+	public static function getOmniboxLabels(array $filters, \thirdParty\ThirdParty $eThirdParty, \bank\Cashflow $eCashflow, \Collection $cPaymentMethod, bool $isCashReceipts = TRUE): array {
 
 		$labels = [];
 
@@ -481,7 +484,9 @@ class JournalUi {
 				'periodEnd' => s("Jusqu'au {value}", \util\DateUi::numeric($value, \util\DateUi::DATE)),
 				'paymentMethod' => $cPaymentMethod->offsetExists($value) ? $cPaymentMethod[$value]['name'] : s("Règlement"),
 				// Une saisie payée par un associé ou un lot de justificatifs en désignent plusieurs (`OperationLib::splitHashes()`)
-				'hash' => p("Un groupe d'écritures", "{value} groupes d'écritures", count(array_unique(explode(',', $value)))),
+				'hash' => $isCashReceipts ?
+					p("Un groupe d'écritures", "{value} groupes d'écritures", count(array_unique(explode(',', $value)))) :
+					p("Une écriture", "{value} écritures", count(array_unique(explode(',', $value)))),
 				'cashflow' => $eCashflow->notEmpty() ? s("Opération bancaire du {value}", \util\DateUi::numeric($eCashflow['date'], \util\DateUi::DATE)) : s("Opération bancaire"),
 				'hasDocument', 'withoutProof', 'cashflowFilter', 'needsAsset', 'unbalanced', 'vatRate', 'rate', 'type' => $choices[$criterion][$value] ?? $value,
 			};
@@ -928,7 +933,7 @@ class JournalUi {
 
 		$showLockColumn = ($readonly === FALSE and $cOperation->find(fn($e) => $e->isLocked())->notEmpty());
 		$showDocumentColumn = in_array('document', $columnsSelected);
-		$showJournalColumn = ($selectedJournalCode === NULL and $readonly === FALSE);
+		$showJournalColumn = (in_array('journalCode', $columnsSelected) or ($selectedJournalCode === NULL and $readonly === FALSE));
 		$showAssetColumn = ($eAssetReference->notEmpty() or in_array('assetReference', $columnsSelected));
 
 		$totalDebit = 0;
@@ -961,7 +966,7 @@ class JournalUi {
 				}
 
 				if($showJournalColumn) {
-					$h .= '<div class="journal-list-journal"></div>';
+					$h .= '<div class="journal-list-journal">'.($readonly ? s("Journal") : '').'</div>';
 				}
 
 				$h .= '<div class="journal-list-label">'.s("Libellé").'</div>';
@@ -969,8 +974,8 @@ class JournalUi {
 
 				$h .= '<div class="journal-list-amount text-end hide-md-up">'.s("Montant").'</div>';
 
-				$h .= '<div class="journal-list-debit util-table-veil text-end hide-sm-down">'.s("Débit (D)").'</div>';
-				$h .= '<div class="journal-list-credit util-table-veil text-end hide-sm-down">'.s("Crédit (C)").'</div>';
+				$h .= '<div class="journal-list-debit util-table-veil text-end hide-sm-down">'.s("Débit").'</div>';
+				$h .= '<div class="journal-list-credit util-table-veil text-end hide-sm-down">'.s("Crédit").'</div>';
 
 				if($showAssetColumn) {
 					$h .= '<div class="journal-list-asset text-end">'.s("Montant affecté").'</div>';
@@ -1022,7 +1027,7 @@ class JournalUi {
 							// porte sur le hash entier, cocher ligne à ligne laisserait croire le contraire.
 							if($eOperation['isHashFirst'] and $eOperation['acceptBatch']) {
 								$h .= '<label>';
-									$h .= '<input type="checkbox" name="batch[]" value="'.$eOperation['id'].'" oninput="Operation.changeBatchSelection(this)" />';
+									$h .= $this->getBatchCheckbox($eOperation);
 								$h .= '</label>';
 							}
 
@@ -1040,21 +1045,11 @@ class JournalUi {
 
 					$h .= '<div class="journal-list-account">';
 						if($eOperation['accountLabel'] !== NULL) {
-							$text = encode($eOperation['accountLabel']);
+							$text = $eOperation['accountLabel'];
 						} else {
-							$text = encode(str_pad($eOperation['accountNumber'], 8, 0));
+							$text = str_pad($eOperation['accountNumber'], 8, 0);
 						}
-						if(isset($eOperation['account?'])) {
-							$eAccount = $eOperation['account?']()->fetch($eStructure, $eOperation['financialYear']);
-							if($eAccount->notEmpty()) {
-								$subtitle = $eAccount['description'];
-							} else {
-								$subtitle = NULL;
-							}
-						} else {
-							$subtitle = NULL;
-						}
-						$h .= new \overview\CommonUi()->getDropdownClass($eStructure, $eFinancialYearSelected, $text, $subtitle);
+						$h .= new \overview\CommonUi()->getDropdownClass($eStructure, $eFinancialYearSelected, $text, $this->getAccountDescription($eStructure, $eOperation));
 					$h .= '</div>';
 
 					if($showDocumentColumn) {
@@ -1064,9 +1059,11 @@ class JournalUi {
 					if($showJournalColumn) {
 
 						$h .= '<div class="journal-list-journal">';
-							$h .= $eOperation['journalCode']->empty()
-								? ''
-								: new JournalCodeUi()->getColoredButton($eOperation['journalCode'], link: $this->getJournalLink($eStructure, $eFinancialYearSelected, $eOperation['journalCode']));
+							if($readonly) {
+								$h .= new JournalCodeUi()->getColoredButton($eOperation['journalCode'], display: 'name');
+							} else if($eOperation['journalCode']->notEmpty()) {
+								$h .= new JournalCodeUi()->getColoredButton($eOperation['journalCode'], link: $this->getJournalLink($eStructure, $eFinancialYearSelected, $eOperation['journalCode']));
+							}
 						$h .= '</div>';
 
 					}
@@ -1111,20 +1108,8 @@ class JournalUi {
 
 							$h .= $this->detailsLinks($eOperation, $readonly, $proofTags);
 
-							// Le journal filtré sur les immobilisations sans fiche est celui où mène la saisie : le geste qu'elle annonce
-							// est là. Le rattachement l'accompagne, parce qu'une fiche saisie à part attend parfois cette écriture, et
-							// la créer de nouveau en ferait un doublon. Un avoir n'a que le rattachement (acceptCreateAsset()).
-							if(
-								$readonly === FALSE and
-								$search->get('needsAsset') === 1 and
-								$eOperation->assertAttachAsset()
-							) {
-								$h .= '<div class="journal-list-asset-actions">';
-									if($eOperation->assertCreateAsset()) {
-										$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:create', $eStructure).'&operation='.$eOperation['id'].'" class="btn btn-xs btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Créer la fiche").'</a>';
-									}
-									$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:attach', $eStructure).'&id='.$eOperation['id'].'" class="btn btn-xs btn-outline-primary">'.\Asset::icon('link-45deg').' '.s("Rattacher à une fiche").'</a>';
-								$h .= '</div>';
+							if($readonly === FALSE) {
+								$h .= $this->getAssetActions($eStructure, $eOperation, $search);
 							}
 
 						$h .= '</div>';
@@ -1214,6 +1199,417 @@ class JournalUi {
 	}
 
 	/**
+	 * Le livre-journal en partie double : chaque écriture a sa tête, qui dit une fois ce que ses lignes ont en commun, puis
+	 * ses lignes, chacune avec son compte et son montant.
+	 *
+	 * @param array $entries OperationLib::getEntries()
+	 */
+	public function entries(
+		\structure\Structure $eStructure,
+		?string $selectedJournalCode,
+		array $entries,
+		\financialYear\FinancialYear $eFinancialYearSelected,
+		\Search $search = new \Search(),
+		bool $displayTotal = FALSE,
+		bool $proofTags = FALSE,
+		array $gaps = [], // L'écart de chaque écriture par hash, quand la liste ne montre que des écritures déséquilibrées
+		array $pairs = [], // Les écritures de `$gaps` qui s'équilibrent deux à deux (OperationLib::getUnbalancedPairs())
+	): string {
+
+		if($entries === []) {
+			return $this->getNoResult();
+		}
+
+		\Asset::css('util', 'form.css');
+		\Asset::js('util', 'form.js');
+		\Asset::css('util', 'batch.css');
+		\Asset::js('util', 'batch.js');
+
+		$totals = [Operation::DEBIT => 0.0, Operation::CREDIT => 0.0];
+		$hasThirdParty = FALSE;
+
+		foreach($entries as $entry) {
+
+			foreach($entry['cOperation'] as $eOperation) {
+
+				$totals[$eOperation['type']] += $eOperation['amount'];
+				$hasThirdParty = ($hasThirdParty or (in_array('thirdParty', $entry['divergent'], TRUE) and $eOperation['thirdParty']->notEmpty()));
+
+			}
+
+		}
+
+		$h = '';
+
+		// Une paire dit déjà ce qu'il en est de ses deux écritures : la règle ne s'écrit que pour une écriture seule
+		if(array_diff_key($gaps, $pairs) !== []) {
+			$h .= \main\DesignUi::getCallout('info', s("Chaque écriture doit être équilibrée, avec autant au débit qu'au crédit."));
+		}
+
+		// Une liste dont aucune écriture ne se coche, celle d'un exercice clos, n'a ni case d'en-tête ni appui long à refuser
+		$hasBatch = array_any($entries, fn(array $entry) => $entry['acceptBatch']);
+		$press = $hasBatch ? ' '.\main\DesignUi::getListPress() : '';
+
+		$h .= '<div class="util-table util-table-sticky journal-entries'.($hasThirdParty ? ' journal-entries-with-third' : '').'" data-batch="#batch-operation"'.$press.' onrender="Operation.bindGroupHover(this)">';
+
+			$h .= '<div class="util-table-head journal-entries-columns">';
+				if($hasBatch) {
+					$h .= '<div class="journal-entries-check">';
+						$h .= '<label>'.new \util\FormUi()->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'oninput' => 'Operation.selectAllBatch(this)']).'</label>';
+					$h .= '</div>';
+				}
+				$h .= '<div class="journal-entries-account">'.$search->linkSort('date', s("Date et compte"), SORT_DESC).'</div>';
+				$h .= '<div class="journal-entries-label">'.s("Libellé et intitulé").'</div>';
+				if($hasThirdParty) {
+					$h .= '<div class="journal-entries-third">'.s("Tiers").'</div>';
+				}
+				$h .= '<div class="journal-entries-amount journal-entries-debit util-table-veil text-end">'.s("Débit").'</div>';
+				$h .= '<div class="journal-entries-amount journal-entries-credit util-table-veil text-end">'.s("Crédit").'</div>';
+				$h .= '<div class="journal-entries-gear"></div>';
+			$h .= '</div>';
+
+			foreach($entries as $hash => $entry) {
+
+				$title = $this->getEntryTitle($entry);
+
+				// Une seule case par écriture, sur sa tête : la modification porte sur toutes ses lignes
+				$check = $entry['acceptBatch'] ? $this->getBatchCheckbox($entry['cOperation']->first()) : '';
+
+				$h .= $this->getEntryHead($eStructure, $eFinancialYearSelected, $hash, $entry, $check, $title, $search, $selectedJournalCode === NULL, $proofTags);
+
+				foreach($entry['cOperation'] as $eOperation) {
+					$h .= $this->getEntryLine($eStructure, $eFinancialYearSelected, $hash, $entry, $check, $eOperation, $title, $search, $selectedJournalCode === NULL);
+				}
+
+				$pair = $pairs[$hash] ?? NULL;
+
+				// Deux écritures qui s'équilibrent n'ont qu'un rang pour les deux, sous la seconde
+				if($pair === NULL) {
+					$h .= $this->getEntryGap($hash, $check, $entry['gap']);
+				} else if($pair['isLast']) {
+
+					$eOperation = $entry['cOperation']->first();
+
+					// Le geste ne se dit pas à qui consulte la comptabilité sans la tenir
+					$h .= $this->getPair(($pair['state'] === 'writable' and $eOperation->canWrite() === FALSE) ? NULL : $pair['state'], $eOperation['financialYear'], [$pair['hash'], $hash]);
+
+				}
+
+			}
+
+			// Des écarts se compensent parfois, et le total dirait soldées des écritures déséquilibrées
+			if($displayTotal and $gaps === []) {
+				$h .= $this->getEntriesTotal(round($totals[Operation::DEBIT], 2), round($totals[Operation::CREDIT], 2));
+			}
+
+		$h .= '</div>';
+
+		$h .= $this->getBatch($eStructure);
+
+		return $h;
+
+	}
+
+	/** Le nom d'une écriture, sans prêter à toutes ses lignes le libellé d'une seule. */
+	protected function getEntryTitle(array $entry): string {
+
+		if($entry['common']['description'] !== NULL) {
+			return $entry['common']['description'];
+		}
+
+		if($entry['isOpening']) {
+			return s("À-nouveaux de l'exercice {value}", \financialYear\FinancialYearUi::getYear($entry['cOperation']->first()['financialYear']));
+		}
+
+		if($entry['common']['document'] !== NULL) {
+			return s("Pièce {value}", $entry['common']['document']);
+		}
+
+		return s("Plusieurs libellés");
+
+	}
+
+	/** La tête d'une écriture. `$title` est du texte brut, saisi par le membre quand les lignes ont le même libellé. */
+	protected function getEntryHead(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYearSelected, string $hash, array $entry, string $check, string $title, \Search $search, bool $showJournal, bool $proofTags): string {
+
+		$cOperation = $entry['cOperation'];
+		$eOperationFirst = $cOperation->first();
+		$common = $entry['common'];
+
+		// Les marques et les gestes d'un justificatif sont sur une seule ligne de l'écriture (`\proof\OperationLib::fillOperations()`)
+		$eOperationBearer = $proofTags ? $cOperation->find(fn(Operation $eOperation) => $eOperation['isBearer'], limit: 1, default: $eOperationFirst) : $eOperationFirst;
+
+		$details = [];
+
+		// La pièce qui sert de titre ne se répète pas
+		if($common['document'] !== NULL and ($common['description'] !== NULL or $entry['isOpening'])) {
+			$details[] = encode($common['document']);
+		} else if(in_array('document', $entry['several'], TRUE)) {
+			$details[] = s("Plusieurs pièces");
+		}
+
+		if($common['thirdParty']->notEmpty()) {
+			$details[] = self::getThirdPartyLink($common['thirdParty']);
+		} else if(in_array('thirdParty', $entry['several'], TRUE)) {
+			$details[] = s("Plusieurs tiers");
+		}
+
+		if($cOperation->count() < $entry['total']) {
+			$details[] = p("{value} ligne sur {total}", "{value} lignes sur {total}", $cOperation->count(), ['total' => $entry['total']]);
+		}
+
+		$h = '<div class="util-table-row journal-entries-row journal-entries-head '.\main\DesignUi::getListPressIdle($check).'" data-hash="'.encode($hash).'" '.\main\DesignUi::getListPressGroup($hash).'>';
+
+			$h .= '<div class="journal-entries-check batch-checkbox">';
+				if($check !== '') {
+					$h .= '<label>'.$check.'</label>';
+				}
+			$h .= '</div>';
+
+			if($entry['isLocked']) {
+				$h .= '<div class="journal-entries-lock color-muted">'.\Asset::icon('lock-fill').'</div>';
+			}
+
+			$h .= '<div class="journal-entries-label"><a href="'.OperationUi::url($eOperationFirst).'" class="util-link-cover journal-entries-title">'.encode($title).'</a></div>';
+
+			if($showJournal and $common['journalCode']->notEmpty()) {
+				$h .= '<div class="journal-entries-journal">'.new JournalCodeUi()->getColoredButton($common['journalCode'], link: $this->getJournalLink($eStructure, $eFinancialYearSelected, $common['journalCode'])).'</div>';
+			}
+
+			$h .= '<div class="journal-entries-open color-muted">'.\Asset::icon('chevron-right').'</div>';
+
+			$h .= '<div class="journal-entries-meta">';
+
+				$h .= '<div class="journal-entries-date">';
+					$h .= ($common['date'] !== NULL) ? \util\DateUi::numeric($common['date']) : s("Plusieurs dates");
+					if($common['occurredAt'] !== NULL) {
+						$h .= '<div class="journal-entries-occurred util-annotation">'.self::getOccurred($common['occurredAt']).'</div>';
+					} else if(in_array('occurredAt', $entry['several'], TRUE)) {
+						$h .= '<div class="journal-entries-occurred util-annotation">'.s("Plusieurs dates de survenance").'</div>';
+					}
+				$h .= '</div>';
+
+				$tags = $proofTags ? new \proof\ProofUi()->getOperationTags($eOperationBearer, TRUE) : '';
+
+				if($details !== [] or $tags !== '') {
+					$h .= '<div class="journal-entries-aside">';
+						if($details !== []) {
+							$h .= '<div class="journal-entries-detail util-annotation">'.implode('&nbsp;· ', $details).'</div>';
+						}
+						if($tags !== '') {
+							$h .= '<div class="journal-entries-tags">'.$tags.'</div>';
+						}
+					$h .= '</div>';
+				}
+
+			$h .= '</div>';
+
+			$h .= '<div class="journal-entries-amount journal-entries-debit util-table-veil"></div>';
+			$h .= '<div class="journal-entries-amount journal-entries-credit util-table-veil"></div>';
+
+			$h .= '<div class="journal-entries-gear">';
+				$h .= $this->displayActions($eStructure, $eOperationBearer, $search, $proofTags, ($common['date'] !== NULL) ? s("Écriture du {value}", \util\DateUi::numeric($common['date'])) : s("Écriture à plusieurs dates"), entry: $entry);
+			$h .= '</div>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Une ligne dit son compte, son montant, et ce que la tête de l'écriture ne dit pas pour elle. */
+	protected function getEntryLine(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYearSelected, string $hash, array $entry, string $check, Operation $eOperation, string $title, \Search $search, bool $showJournal): string {
+
+		$isCredit = ($eOperation['type'] === Operation::CREDIT);
+		$accountDescription = $this->getAccountDescription($eStructure, $eOperation);
+
+		$h = '<div class="util-table-row journal-entries-row journal-entries-line'.($isCredit ? ' journal-entries-line-credit' : '').' '.\main\DesignUi::getListPressIdle($check).'" data-hash="'.encode($hash).'" '.\main\DesignUi::getListPressGroup($hash).'>';
+
+			$h .= '<div class="journal-entries-account">'.new \overview\CommonUi()->getDropdownClass($eStructure, $eFinancialYearSelected, $eOperation['accountLabel'], $accountDescription, isBadge: TRUE).'</div>';
+
+			if($showJournal and in_array('journalCode', $entry['divergent'], TRUE) and $eOperation['journalCode']->notEmpty()) {
+				$h .= '<div class="journal-entries-journal">'.new JournalCodeUi()->getColoredButton($eOperation['journalCode'], link: $this->getJournalLink($eStructure, $eFinancialYearSelected, $eOperation['journalCode'])).'</div>';
+			}
+
+			$h .= '<div class="journal-entries-label">';
+
+				foreach($eOperation['cOperationAsset'] as $eOperationAsset) {
+					$h .= \asset\AssetUi::getIcon($eOperationAsset['asset']).'&nbsp;';
+				}
+
+				// Un compte absent du plan n'a pas d'intitulé : le libellé de la ligne nomme alors le lien
+				$h .= '<a href="'.OperationUi::url($eOperation).'" class="util-link-cover">'.encode($accountDescription ?? $eOperation['description']).'</a>';
+				$h .= $this->detailsLinks($eOperation, FALSE, FALSE);
+
+				$details = [];
+
+				if(in_array('date', $entry['divergent'], TRUE)) {
+					$details[] = \util\DateUi::numeric($eOperation['date']);
+				}
+
+				if(in_array('occurredAt', $entry['divergent'], TRUE) and $eOperation['occurredAt'] !== $eOperation['date']) {
+					$details[] = self::getOccurred($eOperation['occurredAt']);
+				}
+
+				// Une ligne dont le libellé n'est que le numéro de sa pièce n'ajoute rien à la pièce, déjà dite
+				if(
+					in_array('description', $entry['divergent'], TRUE) and
+					in_array($eOperation['description'], [$title, $eOperation['document']], TRUE) === FALSE and
+					$accountDescription !== NULL
+				) {
+					$details[] = encode($eOperation['description']);
+				}
+
+				if(in_array('document', $entry['divergent'], TRUE) and $eOperation['document'] !== NULL) {
+					$details[] = s("Pièce {value}", encode($eOperation['document']));
+				}
+
+				if($search->get('vatRate') === TRUE) {
+					$details[] = s("TVA à {value}", \util\TextUi::pc($eOperation['vatRate'], 2));
+				}
+
+				if($details !== []) {
+					$h .= '<div class="util-annotation">'.implode('&nbsp;· ', $details).'</div>';
+				}
+
+				$h .= $this->getAssetActions($eStructure, $eOperation, $search);
+
+			$h .= '</div>';
+
+			if(in_array('thirdParty', $entry['divergent'], TRUE) and $eOperation['thirdParty']->notEmpty()) {
+				$h .= '<div class="journal-entries-third">'.self::getThirdPartyLink($eOperation['thirdParty']).'</div>';
+			}
+
+			$amount = \util\TextUi::money($eOperation['amount']);
+
+			$h .= '<div class="journal-entries-amount journal-entries-debit util-table-veil text-end" data-label="'.s("débit").'">'.($isCredit ? '' : $amount).'</div>';
+			$h .= '<div class="journal-entries-amount journal-entries-credit util-table-veil text-end" data-label="'.s("crédit").'">'.($isCredit ? $amount : '').'</div>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected function getEntryGap(string $hash, string $check, float $gap): string {
+
+		if($gap === 0.0) {
+			return '';
+		}
+
+		$h = '<div class="util-table-row journal-entries-row journal-entries-gap '.\main\DesignUi::getListPressIdle($check).'" data-hash="'.encode($hash).'" '.\main\DesignUi::getListPressGroup($hash).'>';
+			$h .= '<div class="journal-entries-wide text-end"><b class="util-text-state util-deck-accent-danger">'.s("{value} d'écart entre débit et crédit", \util\TextUi::money(abs($gap))).'</b></div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected function getEntriesTotal(float $totalDebit, float $totalCredit): string {
+
+		$balance = round($totalDebit - $totalCredit, 2);
+
+		$h = '<div class="util-table-row journal-entries-row journal-entries-total '.\main\DesignUi::getListPressIdle('').'">';
+			$h .= '<div class="journal-entries-total-label">';
+				$h .= s("Totaux").' <span class="util-annotation">'.match($balance <=> 0.0) {
+					1 => s("Solde débiteur de {value}", \util\TextUi::money($balance)),
+					-1 => s("Solde créditeur de {value}", \util\TextUi::money(abs($balance))),
+					0 => s("Soldé"),
+				}.'</span>';
+			$h .= '</div>';
+			$h .= '<div class="journal-entries-amount journal-entries-debit util-table-veil text-end" data-label="'.s("Débit").'">'.\util\TextUi::money($totalDebit).'</div>';
+			$h .= '<div class="journal-entries-amount journal-entries-credit util-table-veil text-end" data-label="'.s("Crédit").'">'.\util\TextUi::money($totalCredit).'</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** La case d'une écriture, qui porte le solde de toutes ses lignes : la barre de sélection en déduit ce qui s'équilibre. */
+	private function getBatchCheckbox(Operation $eOperation): string {
+		return '<input type="checkbox" name="batch[]" value="'.$eOperation['id'].'" data-batch-amount="'.$eOperation->hashBalance().'" oninput="Operation.changeBatchSelection(this)" />';
+	}
+
+	public static function getThirdPartyLink(\thirdParty\ThirdParty $eThirdParty): string {
+		return '<a href="'.\structure\StructureUi::urlConnected('/thirdParty/:view').'&id='.$eThirdParty['id'].'">'.encode($eThirdParty['name']).'</a>';
+	}
+
+	/** L'intitulé du compte au plan de l'exercice, NULL quand il n'y est pas. */
+	private function getAccountDescription(\structure\Structure $eStructure, Operation $eOperation): ?string {
+
+		if(isset($eOperation['account?']) === FALSE) {
+			return NULL;
+		}
+
+		$eAccount = $eOperation['account?']()->fetch($eStructure, $eOperation['financialYear']);
+
+		return $eAccount->notEmpty() ? $eAccount['description'] : NULL;
+
+	}
+
+	/**
+	 * Le journal filtré sur les immobilisations sans fiche est celui où mène la saisie : le geste qu'elle annonce
+	 * est là. Le rattachement l'accompagne, parce qu'une fiche saisie à part attend parfois cette écriture, et
+	 * la créer de nouveau en ferait un doublon. Un avoir n'a que le rattachement (acceptCreateAsset()).
+	 */
+	private function getAssetActions(\structure\Structure $eStructure, Operation $eOperation, \Search $search): string {
+
+		if($search->get('needsAsset') !== 1 or $eOperation->assertAttachAsset() === FALSE) {
+			return '';
+		}
+
+		$h = '<div class="journal-list-asset-actions">';
+			if($eOperation->assertCreateAsset()) {
+				$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:create', $eStructure).'&operation='.$eOperation['id'].'" class="btn btn-xs btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Créer la fiche").'</a>';
+			}
+			$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:attach', $eStructure).'&id='.$eOperation['id'].'" class="btn btn-xs btn-outline-primary">'.\Asset::icon('link-45deg').' '.s("Rattacher à une fiche").'</a>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Le rang qui ferme deux écritures déséquilibrées dont les écarts se compensent, et ce que la structure peut en faire. */
+	protected function getPair(?string $state, \financialYear\FinancialYear $eFinancialYear, array $hashes): string {
+
+		$text = match($state) {
+			'fecValidated' => s("Ces deux écritures viennent de votre FEC et sont validées, vous ne pouvez plus les modifier. Ensemble, elles sont équilibrées, vous n'avez rien à corriger."),
+			'fecImport' => s("Ces deux écritures sont séparées dans votre FEC. Ensemble, elles sont équilibrées. Vous n'avez rien à corriger."),
+			'locked' => $eFinancialYear->acceptAdd() ?
+				s("Ensemble, ces deux écritures sont équilibrées. Vous ne pouvez plus les modifier, et elles n'empêchent pas de clôturer l'exercice.") :
+				s("Ensemble, ces deux écritures sont équilibrées. Vous ne pouvez plus les modifier."),
+			'writable', NULL => s("Ensemble, ces deux écritures sont équilibrées."),
+		};
+
+		$content = '<p>'.$text.'</p>';
+
+		if($state === 'writable') {
+			$content .= '<a href="'.\structure\StructureUi::urlConnected('/journal/operations:merge').'&'.http_build_query(['hashes' => $hashes]).'" class="btn btn-outline-primary journal-entries-merge">'.s("Regrouper ces écritures").'</a>';
+		}
+
+		$h = '<div class="util-table-row journal-entries-row journal-entries-pair '.\main\DesignUi::getListPressIdle('').'">';
+			$h .= '<div class="journal-entries-wide">'.\main\DesignUi::getCallout('info', $content, 'mb-0').'</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les montants d'un rang qui n'est pas une écriture, dans les colonnes des écritures : une seule sous 768 px, à
+	 * l'écran comme sur une page imprimée, deux au-dessus.
+	 */
+	protected function getAmountCells(string $amount, string $debit, string $credit): string {
+
+		$h = '<div class="journal-list-amount text-end hide-md-up">'.$amount.'</div>';
+		$h .= '<div class="journal-list-debit util-table-veil text-end hide-sm-down">'.$debit.'</div>';
+		$h .= '<div class="journal-list-credit util-table-veil text-end hide-sm-down">'.$credit.'</div>';
+
+		return $h;
+
+	}
+
+	/**
 	 * Barre d'actions de la sélection de groupes d'écritures.
 	 *
 	 * Chaque entrée ouvre le même panneau, à la propriété près : l'utilisateur voit les écritures
@@ -1245,7 +1641,17 @@ class JournalUi {
 
 		}
 
-		return \util\BatchUi::group('batch-operation', $menu, title: $eStructure['eFinancialYear']->isCashReceipts() ? s("Pour les écritures sélectionnées") : s("Pour les groupes d'écritures sélectionnés"), hide: 'Operation.hideBatchSelection()');
+		if($eStructure['eFinancialYear']->isCashReceipts() === FALSE) {
+
+			// Paraît quand les groupes sélectionnés s'équilibrent ensemble (Operation.updateBatchMerge())
+			$menu .= '<a data-ajax-submit="'.\structure\StructureUi::urlConnected('/journal/operations:merge', $eStructure).'" data-ajax-method="get" class="batch-item hide" id="batch-operation-merge" data-groups-max="'.JournalSetting::MERGE_GROUPS_MAX.'">';
+				$menu .= \Asset::icon('union');
+				$menu .= '<span>'.s("Regrouper").'</span>';
+			$menu .= '</a>';
+
+		}
+
+		return \util\BatchUi::group('batch-operation', $menu, title: $eStructure['eFinancialYear']->isCashReceipts() ? s("Pour les écritures sélectionnées") : s("Écritures sélectionnées"), hide: 'Operation.hideBatchSelection()');
 
 	}
 
@@ -1259,32 +1665,35 @@ class JournalUi {
 			$text = s("Soldé");
 		}
 
-		$h = '<div class="util-table-row journal-list-total">';
+		$balance = round($totalDebit - $totalCredit, 2);
+
+		// Une seule colonne au téléphone : les totaux y répéteraient le solde de la rangée suivante
+		$h = '<div class="util-table-row journal-list-total hide-sm-down">';
 			$h .= '<div class="journal-list-total-label">'.s("Totaux").'</div>';
-			$h .= '<div class="journal-list-amount text-end hide-md-up">'.\util\TextUi::money($totalDebit - $totalCredit).'</div>';
-			$h .= '<div class="journal-list-debit util-table-veil text-end hide-sm-down">'.\util\TextUi::money($totalDebit).'</div>';
-			$h .= '<div class="journal-list-credit util-table-veil text-end hide-sm-down">'.\util\TextUi::money($totalCredit).'</div>';
+			$h .= $this->getAmountCells(
+				\util\TextUi::money($totalDebit - $totalCredit),
+				\util\TextUi::money($totalDebit),
+				\util\TextUi::money($totalCredit),
+			);
 		$h .= '</div>';
 
 		$h .= '<div class="util-table-row journal-list-total">';
 			$h .= '<div class="journal-list-total-label">'.$text.'</div>';
-			$h .= '<div class="journal-list-amount text-end hide-md-up">'.\util\TextUi::money(round($totalDebit - $totalCredit, 2)).'</div>';
-			$h .= '<div class="journal-list-debit util-table-veil text-end hide-sm-down">';
-				if($totalDebit > $totalCredit) {
-					$h .= \util\TextUi::money(round($totalDebit - $totalCredit, 2));
-				}
-			$h .= '</div>';
-			$h .= '<div class="journal-list-credit util-table-veil text-end hide-sm-down">';
-				if($totalDebit < $totalCredit) {
-					$h .= \util\TextUi::money(round($totalCredit - $totalDebit, 2));
-				}
-			$h .= '</div>';
+			$h .= $this->getAmountCells(
+				\util\TextUi::money($balance),
+				$balance > 0 ? \util\TextUi::money($balance) : '',
+				$balance < 0 ? \util\TextUi::money(abs($balance)) : '',
+			);
 		$h .= '</div>';
 
 		return $h;
 
 	}
 
+	/**
+	 * Les repères finissent le libellé : leur bulle s'ouvre vers la gauche (`util-tooltip-end`), sans quoi elle sort de la
+	 * colonne à 360 px et fait défiler en largeur le panneau qui liste les écritures.
+	 */
 	protected function detailsLinks(Operation $eOperation, bool $readonly, bool $proofTags): string {
 
 		$h = '';
@@ -1296,7 +1705,7 @@ class JournalUi {
 		) {
 
 			foreach($eOperation['cOperationCashflow'] as $eOperationCashflow) {
-				$h .= ' '.\bank\CashflowUi::getOperationLinkIcon($eOperationCashflow['cashflow']);
+				$h .= ' '.\bank\CashflowUi::getOperationLinkIcon($eOperationCashflow['cashflow'], 'util-tooltip-end');
 			}
 
 		// Écritures créées depuis un rapprochement
@@ -1306,12 +1715,12 @@ class JournalUi {
 			$eOperation['accountNumber'] === $eOperation['reconciliation']['cashflow']['account']['accountNumber']
 		) {
 
-			$h .= ' '.\bank\CashflowUi::getOperationLinkIcon($eOperation['reconciliation']['cashflow']);
+			$h .= ' '.\bank\CashflowUi::getOperationLinkIcon($eOperation['reconciliation']['cashflow'], 'util-tooltip-end');
 
 		}
 
 		if($readonly === FALSE and $eOperation['cash']->notEmpty()) {
-			$h .= ' '.\bank\CashflowUi::getLinkIcon(\cash\CashUi::getUrl($eOperation['cash']), \bank\CashflowUi::getReconciliationIcon(\bank\Reconciliation::CASH), \cash\CashUi::getName($eOperation['cash']));
+			$h .= ' '.\bank\CashflowUi::getLinkIcon(\cash\CashUi::getUrl($eOperation['cash']), \bank\CashflowUi::getReconciliationIcon(\bank\Reconciliation::CASH), \cash\CashUi::getName($eOperation['cash']), class: 'util-tooltip-end');
 		}
 
 		$tags = $proofTags ? new \proof\ProofUi()->getOperationTags($eOperation, $readonly === FALSE) : '';
@@ -1326,18 +1735,30 @@ class JournalUi {
 
 	/**
 	 * Les onglets du livre des recettes passent leur titre, qui dit la recette ou la dépense et son montant
-	 * TTC, et n'ont pas de groupe d'écritures à filtrer : une ligne y est toute la recette ou toute la dépense.
+	 * TTC, et n'ont pas de groupe d'écritures à filtrer : une ligne y est toute la recette ou toute la dépense. Leurs
+	 * entrées propres, celles de la fiche d'immobilisation, viennent en tête par `$bookItems`.
+	 *
+	 * La tête d'une écriture du livre-journal passe `$entry` (OperationLib::getEntries()) : la roue agit sur l'écriture entière,
+	 * et ses gestes se jugent sur toutes ses lignes.
+	 *
+	 * `$isRowMenu` rend le menu d'un rang en util-table-row-open, que le téléphone ouvre en touchant le rang.
 	 */
-	public function displayActions(\structure\Structure $eStructure, Operation $eOperation, \Search $search, bool $proofTags, ?string $title = NULL): string {
+	public function displayActions(\structure\Structure $eStructure, Operation $eOperation, \Search $search, bool $proofTags, ?string $title = NULL, string $bookItems = '', array $entry = [], bool $isRowMenu = FALSE): string {
 
-		$isBook = ($title !== NULL);
+		$isEntry = ($entry !== []);
+		$isBook = ($title !== NULL and $isEntry === FALSE);
 
-		$title = ($eOperation->isLocked() ? \Asset::icon('lock-fill').' ' : '').($title ?? new OperationUi()->getTitle($eOperation, $eStructure['eFinancialYear']));
+		$isLocked = $isEntry ? $entry['isLocked'] : $eOperation->isLocked();
+
+		$title = ($isLocked ? \Asset::icon('lock-fill').' ' : '').($title ?? new OperationUi()->getTitle($eOperation, $eStructure['eFinancialYear']));
+
+		// Chaque action s'ouvre sur son filet, qui ne sépare plus rien quand elle vient en tête ou en fin du menu
+		$divider = '<div class="dropdown-divider"></div>';
 
 		if($isBook) {
-			$items = '';
+			$items = ($bookItems === '') ? '' : $bookItems.$divider;
 		} else {
-			$items = '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?hash='.$eOperation['hash'].'" class="dropdown-item" data-view-operation="'.$eOperation['id'].'">'.s("Filtrer sur le groupe d'écritures").'</a>';
+			$items = '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?hash='.$eOperation['hash'].'" class="dropdown-item" data-view-operation="'.($isEntry ? implode(' ', $entry['cOperation']->getIds()) : $eOperation['id']).'">'.($isEntry ? s("Voir cette écriture seule dans le livre-journal") : s("Filtrer sur le groupe d'écritures")).'</a>';
 		}
 
 		if($proofTags) {
@@ -1351,7 +1772,7 @@ class JournalUi {
 			$items .= $proofActions;
 		}
 
-		if($eOperation->canWrite() and $eOperation->acceptWrite()) {
+		if($isEntry ? $entry['acceptBatch'] : ($eOperation->canWrite() and $eOperation->acceptWrite())) {
 
 			// L'écriture qui porte cOperationHash figure dans la collection
 			$isNotLinkedToAssetValueInGroup = $eOperation['cOperationHash']->find(fn($e) => $e->isLinkedToAssetValue())->empty();
@@ -1362,8 +1783,12 @@ class JournalUi {
 				$items .= '<a href="'.\structure\StructureUi::urlConnected('/journal/operation:update').'&id='.$eOperation['id'].'" class="dropdown-item">'.s("Modifier l'écriture").'</a>';
 
 				if($eOperation->acceptLockView() and $search->empty(['financialYear']) and $search->getSort() === 'date-') {
+
+					// La validation prend toute écriture qui a une ligne avant la date : la première date de celle-ci suffit, et ne
+					// valide pas les écritures passées entre ses deux dates
 					$items .= '<div class="dropdown-divider"></div>';
-					$items .= '<a href="'.\structure\StructureUi::urlConnected('/journal/operation:lock').'&id='.$eOperation['id'].'" class="dropdown-item">'.\Asset::icon('lock-fill').' '.s("Valider les écritures jusqu'à cette date").'</a>';
+					$items .= OperationWriteUi::getLockLink($isEntry ? $entry['eOperationFirst'] : $eOperation);
+
 				}
 
 			}
@@ -1372,29 +1797,22 @@ class JournalUi {
 			if($eOperation->assertAttachCashflow()) {
 
 				$items .= '<div class="dropdown-divider"></div>';
-				$items .= '<a href="'.\structure\StructureUi::urlConnected('/journal/operations:attach').'&ids[]='.$eOperation['id'].'" class="dropdown-item">'.s("Rattacher à une opération bancaire").'</a>';
+				$items .= OperationWriteUi::getAttachLink($eOperation);
 
 			}
 
 			// SUPPRIMER
 
-			// La suppression, sauf pour une écriture liée à une immobilisation ou à une subvention, à dissocier d'abord. Une
-			// écriture née d'une opération bancaire se supprime par le panneau de l'opération, qui dit ce que le geste détache
-			if($eOperation->isLinkedToAssetAcquisition() === FALSE and ($eOperation['cOperationCashflow']->empty() or $eOperation->acceptDeleteFromReconciliation())) {
-				$deleteUrl = \structure\StructureUi::urlConnected('/journal/operation:delete').'&id='.$eOperation['id'];
-			} else if($eOperation->isLinkedToAssetAcquisition() === FALSE and $eOperation->getCashflowToDelete()->notEmpty()) {
-				$deleteUrl = \structure\StructureUi::urlConnected('/bank/cashflow:deAllocate').'&id='.$eOperation->getCashflowToDelete()['id'].'&action=delete';
-			} else {
-				$deleteUrl = NULL;
-			}
+			$eOperationDelete = ($isEntry and $entry['eOperationCashflow']->notEmpty()) ? $entry['eOperationCashflow'] : $eOperation;
+			$deleteUrl = OperationWriteUi::getDeleteUrl($eOperationDelete, $isEntry ? $entry['isFoundingAsset'] : $eOperation->isLinkedToAssetAcquisition());
 
-			if($deleteUrl !== NULL) {
+			if($deleteUrl !== '') {
 
 				$items .= '<div class="dropdown-divider"></div>';
 				$items .= '<a href="'.$deleteUrl.'" class="dropdown-item">';
 					// Au livre des recettes, une saisie, TVA comprise, est une écriture : la roue le dit dans chaque onglet,
 					// comme le panneau que le lien ouvre (OperationWriteUi::getDelete())
-					if($eStructure['eFinancialYear']->isCashReceipts()) {
+					if($isEntry or $eStructure['eFinancialYear']->isCashReceipts()) {
 						$items .= s("Supprimer l'écriture");
 					} else {
 						$items .= p(
@@ -1411,27 +1829,37 @@ class JournalUi {
 			if($eOperation->canWrite() and $eOperation->isWrittenByClosing() and $eOperation['financialYear']->acceptAdd()) {
 
 				// Au livre des recettes, une saisie est une écriture, dans chaque onglet : la clôture corrige l'écriture, pas ses lignes
-				$closingText = $eStructure['eFinancialYear']->isCashReceipts() ?
+				$closingText = ($isEntry or $eStructure['eFinancialYear']->isCashReceipts()) ?
 					s("Modifier ou supprimer <div>(Passez par la clôture pour corriger cette écriture)</div>", ['div' => '<div class="operations-action-more">']) :
 					s("Modifier ou supprimer <div>(Passez par la clôture pour corriger ces écritures)</div>", ['div' => '<div class="operations-action-more">']);
 
 				$items .= '<div class="dropdown-divider"></div>';
 				$items .= '<a href="'.\financialYear\FinancialYearUi::urlCheckByHash($eOperation['financialYear'], $eOperation['hash']).'" class="dropdown-item">'.$closingText.'</a>';
 
-			} else if($eOperation->canWrite() and $eOperation->getWriteRefusal() === 'vatDeclaration') {
-
-				$items .= '<div class="dropdown-divider"></div>';
-				$items .= new OperationUi()->getVatDeclarationRefusal($eOperation);
-
 			}
+
+			// Une écriture validée, déclarée en TVA ou d'un exercice clos ne change plus, mais le lien ne la modifie pas
+			if($eOperation->canWrite() and $eOperation->acceptLinkWithoutEntry()) {
+				$items .= $divider;
+				$items .= OperationWriteUi::getAttachLink($eOperation);
+			}
+
+			// Une écriture figée par une déclaration de TVA n'offre ni « Modifier » ni « Supprimer », sans entrée grisée
+			// pour le dire : le menu ne montre que les gestes possibles, le cadenas du titre dit le verrou
 
 		}
 
-		// Chaque action s'ouvre sur son filet, qui ne sépare plus rien quand elle vient en tête du menu
-		$divider = '<div class="dropdown-divider"></div>';
+		// Une action absente laisse deux filets se suivre : ils n'en font plus qu'un
+		while(str_contains($items, $divider.$divider)) {
+			$items = str_replace($divider.$divider, $divider, $items);
+		}
 
 		if(str_starts_with($items, $divider)) {
 			$items = substr($items, strlen($divider));
+		}
+
+		if(str_ends_with($items, $divider)) {
+			$items = substr($items, 0, -strlen($divider));
 		}
 
 		// Au livre, une écriture qui ne se modifie plus n'a aucune action : une roue ne s'ouvrirait que sur son titre
@@ -1439,7 +1867,7 @@ class JournalUi {
 			return '';
 		}
 
-		return \main\DesignUi::getGear($items, $title, 'btn-xs');
+		return \main\DesignUi::getGear($items, $title, 'btn-xs', rowMenu: $isRowMenu);
 
 	}
 

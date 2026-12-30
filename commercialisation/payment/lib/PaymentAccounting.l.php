@@ -57,7 +57,13 @@ class PaymentAccountingLib extends PaymentCrud {
 			throw new \NotExpectedAction();
 		}
 
-		self::createHistory(Payment::model()->whereMethodWallet($eWallet), $hash);
+		// Une cagnotte ne règle que dans sa structure, dont l'index évite de parcourir les règlements de toutes les autres
+		self::createHistory(Payment::model()
+			->whereStructure('IN', new WalletModel()
+				->select('structure')
+				->whereId($eWallet)
+				->getSql())
+			->whereMethodWallet($eWallet), $hash);
 
 	}
 

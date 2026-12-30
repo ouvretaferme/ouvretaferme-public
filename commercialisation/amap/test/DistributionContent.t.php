@@ -12,7 +12,18 @@ namespace amap;
  * 6. l'adhérent lit le contenu de sa formule à partir du jour d'annonce, tout de suite sans délai ;
  * 7. la feuille le porte dans le bloc du producteur ;
  * 8. le retrait d'une formule emporte ses contenus ;
- * 9. le panneau et la feuille rangent les formules comme le contrat.
+ * 9. le panneau et la feuille rangent les formules comme le contrat ;
+ * 10. un contrat archivé avant sa fin demande encore le contenu des paniers qu'il sert, un panier reporté
+ *     compris, et rien pour une date ou une formule où personne n'attend de panier, ni pour un panier
+ *     dont la vente est annulée. Le contenu déjà écrit disparaissait de l'écran du producteur, quand
+ *     l'adhérent et la feuille le lisaient toujours ;
+ * 11. le contenu d'une formule sur deux, enregistré, se lisait encore « À annoncer », comme si rien n'était
+ *     écrit ;
+ * 12. le geste du contenu changeait de place une fois le texte écrit, sous le même nom, et le texte écrit ne se
+ *     lisait que dans son panneau ;
+ * 13. une date que le contrat écarte ne demande aucun contenu, ni au producteur ni sur la feuille, sauf celui
+ *     du panier reporté qu'elle sert ;
+ * 14. une date d'après la fin du contrat demande de même le contenu du seul panier reporté qu'elle sert.
  *
  * Décor : `SubscriptionFixtureTest`, dont la saison part à trente jours : toutes ses dates sont à venir.
  *
@@ -261,6 +272,256 @@ class DistributionContentTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testTheDeckCountsTheFormulasAlreadyWritten(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(3);
+
+		$eProducer = $this->producer($eContract);
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		$this->formula($eContract, 12.0);
+
+		$eContractProduct = $this->contractProduct($eContract, $eProduct);
+
+		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Noé'), $eProduct, $ePoint, $cDistribution);
+
+		$this->assertTrue(str_contains($this->flatten($this->unfold($eProducer, $eDistribution)), 'À annoncer'), 'témoin : sans aucun contenu, le pli ne dit pas qu\'il reste à annoncer');
+
+		$this->executePage('amap/index:doContent', $this->input($eProducer, $eDistribution, [
+			$eContractProduct['id'] => '1,5 kg de carottes'
+		]));
+
+		$html = $this->flatten($this->unfold($eProducer, $eDistribution));
+
+		$this->assertTrue(str_contains($html, '1 panier sur 2 annoncé'), 'le contenu d\'une formule sur deux ne se voit pas dans le pli');
+		$this->assertFalse(str_contains($html, 'À annoncer'), 'le pli dit encore que tout reste à annoncer');
+
+		// Avant le jour d'annonce, l'adhérent ne lit rien : le contenu est écrit, pas annoncé
+		$this->announceDays($eProducer, 2);
+
+		$this->assertTrue(str_contains($this->flatten($this->unfold($eProducer, $eDistribution)), '1 panier sur 2 écrit, visible par les adhérents à partir du'), 'le pli dit annoncé un contenu que l\'adhérent ne lit pas encore');
+
+	}
+
+	public function testTheDeckReadsTheTextAndKeepsOneContentGesture(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(3);
+
+		$eProducer = $this->producer($eContract);
+		$eContractProduct = $this->contractProduct($eContract, $eProduct);
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Noé'), $eProduct, $ePoint, $cDistribution);
+
+		$this->assertEquals(['Écrire le contenu'], $this->contentGestures($eProducer, $eDistribution), 'sans contenu, le pli n\'a pas le seul geste de l\'écrire');
+
+		$this->executePage('amap/index:doContent', $this->input($eProducer, $eDistribution, [
+			$eContractProduct['id'] => "1,5 kg de carottes\n1 botte de <i>poireaux</i>"
+		]));
+
+		$html = $this->unfold($eProducer, $eDistribution);
+
+		$this->assertEquals(['Modifier'], $this->contentGestures($eProducer, $eDistribution), 'une fois écrit, le contenu n\'a pas le seul geste de le modifier');
+		$this->assertTrue(str_contains($html, '1,5 kg de carottes') and str_contains($html, '1 botte de &lt;i&gt;poireaux&lt;/i&gt;'), 'le pli ne porte pas le texte écrit, ou le rend sans l\'échapper');
+		$this->assertFalse(str_contains($html, '<b>'.encode($eProduct['name']).'</b>'), 'la seule formule de la date se nomme');
+
+		$eProductSmall = $this->formula($eContract, 12.0);
+
+		$html = $this->unfold($eProducer, $eDistribution);
+
+		$this->assertTrue(str_contains($html, '<b>'.encode(\product\ProductLib::getById($eProduct['id'])['name']).'</b>'), 'le texte d\'une formule sur deux ne dit pas de laquelle il est');
+		$this->assertFalse(str_contains($html, '<b>'.encode(\product\ProductLib::getById($eProductSmall['id'])['name']).'</b>'), 'une formule sans texte se nomme parmi les textes');
+		$this->assertEquals(['Écrire le contenu'], $this->contentGestures($eProducer, $eDistribution), 'une formule sur deux écrite, le geste ne dit plus qu\'il reste à écrire');
+
+	}
+
+	public function testAnArchivedContractStillAsksForTheBasketsItServes(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
+
+		$eProducer = $this->producer($eContract);
+		$eContractProduct = $this->contractProduct($eContract, $eProduct);
+
+		// Une seconde formule, que personne n'a choisie
+		$eContractProductSmall = $this->contractProduct($eContract, $this->formula($eContract, 12.0));
+
+		$eDistributionWritten = $this->nth($cDistribution, 0);
+		$eDistributionUnwritten = $this->nth($cDistribution, 1);
+		$eDistributionFree = $this->nth($cDistribution, 2);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Noé'), $eProduct, $ePoint, $cDistribution, [
+			$eDistributionWritten['id'],
+			$eDistributionUnwritten['id']
+		]);
+
+		$this->executePage('amap/index:doContent', $this->input($eProducer, $eDistributionWritten, [
+			$eContractProduct['id'] => '1,5 kg de carottes'
+		]));
+
+		$this->assertEquals(
+			[DistributionContent::TO_ANNOUNCE, [$eContractProduct['id'], $eContractProductSmall['id']]],
+			$this->asked($eProducer, $eDistributionFree),
+			'témoin : un contrat publié ne demande pas le contenu de toutes ses formules, à toutes ses dates'
+		);
+
+		$this->executePageAction('amap/contract:doArchive', ['id' => $eContract['id']]);
+		$this->assertEquals(Contract::ARCHIVED, Contract::model()->whereId($eContract)->getValue('status'), 'décor : le contrat n\'est pas archivé');
+
+		$this->assertEquals(
+			[DistributionContent::ANNOUNCED, [$eContractProduct['id']]],
+			$this->asked($eProducer, $eDistributionWritten),
+			'le contenu écrit disparait de l\'écran du producteur avec l\'archivage, ou une formule que personne n\'attend est encore demandée'
+		);
+		$this->assertEquals(
+			[DistributionContent::TO_ANNOUNCE, [$eContractProduct['id']]],
+			$this->asked($eProducer, $eDistributionUnwritten),
+			'le contenu d\'un panier dû n\'est plus demandé'
+		);
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('amap/index:doContent', $this->input($eProducer, $eDistributionUnwritten, [
+			$eContractProduct['id'] => '1 botte de poireaux'
+		])), 'le contenu d\'un panier dû ne s\'écrit plus');
+		$this->assertEquals([$eContractProduct['id'] => '1 botte de poireaux'], $this->contents($eDistributionUnwritten), 'le contenu d\'un panier dû n\'est pas enregistré');
+
+		$this->assertEquals([NULL, []], $this->asked($eProducer, $eDistributionFree), 'une date où personne n\'attend de panier est encore à annoncer');
+		$this->assertTrue($this->executePageAction('amap/index:content', $this->input($eProducer, $eDistributionFree, []), 'GET') instanceof \NotExistsAction, 'le panneau s\'ouvre sur une date où personne n\'attend de panier');
+
+		// Le producteur reporte sa deuxième livraison à la troisième date, que Noé n'avait pas retenue
+		$this->executePageAction('amap/index:doPostponeDelivery', $this->input($eProducer, $eDistributionUnwritten, []) + ['postponedTo' => $eDistributionFree['id'], 'message' => '']);
+
+		$this->assertEquals(
+			$eDistributionFree['id'],
+			SubscriptionDistribution::model()
+				->whereSubscription($eSubscription)
+				->whereDistribution($eDistributionUnwritten)
+				->getValue('postponedTo')['id'] ?? NULL,
+			'décor : le panier n\'est pas reporté'
+		);
+
+		$this->assertEquals([DistributionContent::TO_ANNOUNCE, [$eContractProduct['id']]], $this->asked($eProducer, $eDistributionFree), 'le contenu ne suit pas un panier reporté');
+
+		// Sans `build()` : la vente du panier créée puis annulée, que `SaleCancelTest` éprouve, ne laisse que cette marque
+		SubscriptionDistribution::model()
+			->whereSubscription($eSubscription)
+			->whereDistribution('IN', [$eDistributionUnwritten['id'], $eDistributionWritten['id']])
+			->update(['saleCreatedAt' => \Clock::datetime()]);
+
+		$this->assertEquals([NULL, []], $this->asked($eProducer, $eDistributionFree), 'le contenu d\'un panier reporté dont la vente est annulée est encore demandé');
+		$this->assertEquals([NULL, []], $this->asked($eProducer, $eDistributionWritten), 'le contenu d\'un panier resté à sa date, dont la vente est annulée, est encore demandé');
+
+	}
+
+	/**
+	 * Le producteur de deux contrats, l'un chaque semaine et l'autre une sur deux, se voyait demander le contenu
+	 * d'un panier que personne ne recevait.
+	 */
+	public function testADateTheContractSkipsAsksForNothing(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
+
+		$eProducer = $this->producer($eContract);
+		$eContractProduct = $this->contractProduct($eContract, $eProduct);
+
+		// Une seconde formule, que personne n'a choisie
+		$eContractProductSmall = $this->contractProduct($eContract, $this->formula($eContract, 12.0));
+
+		$eDistributionLeft = $this->nth($cDistribution, 0);
+		$eDistributionSkipped = $this->nth($cDistribution, 1);
+
+		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Noé'), $eProduct, $ePoint, $cDistribution, [
+			$eDistributionLeft['id'],
+			$this->nth($cDistribution, 2)['id']
+		]);
+
+		$path = 'ferme/'.$eProducer['producer']['id'].'/amap/'.$eProducer['id'].'/distributions/'.$eDistributionSkipped['id'].'/feuille';
+
+		$this->executePage('amap/index:doContent', $this->input($eProducer, $eDistributionSkipped, [
+			$eContractProduct['id'] => '1,5 kg de carottes'
+		]));
+
+		$this->assertEquals('1,5 kg de carottes', $this->sheetContent($path, $eProducer, $eContractProduct), 'témoin : la feuille ne porte pas le contenu de la date avant que le contrat l\'écarte');
+
+		// État posé en direct (dispense des tests) : la marche « La période » l'écrit avant la publication,
+		// `ContractExclusionTest` l'éprouve
+		$eContractExclusion = new ContractExclusion(['contract' => $eContract, 'distribution' => $eDistributionSkipped]);
+		ContractExclusion::model()->insert($eContractExclusion);
+
+		$this->assertEquals([NULL, []], $this->asked($eProducer, $eDistributionSkipped), 'le contenu d\'une date que le contrat écarte est demandé au producteur');
+		$this->assertTrue($this->sheetData($path)->cProducer[$eProducer['id']]['cContractProductContent']->empty(), 'la feuille porte le contenu d\'une date que le contrat écarte');
+		$this->assertEquals(
+			[DistributionContent::TO_ANNOUNCE, [$eContractProduct['id'], $eContractProductSmall['id']]],
+			$this->asked($eProducer, $eDistributionLeft),
+			'une date que le contrat garde ne demande plus le contenu de toutes ses formules'
+		);
+
+		$this->executePageAction('amap/index:doPostponeDelivery', $this->input($eProducer, $eDistributionLeft, []) + ['postponedTo' => $eDistributionSkipped['id'], 'message' => '']);
+
+		$this->assertEquals([DistributionContent::ANNOUNCED, [$eContractProduct['id']]], $this->asked($eProducer, $eDistributionSkipped), 'le contenu ne suit pas le panier reporté à une date que le contrat écarte, ou une formule que personne n\'y attend est demandée');
+		$this->assertEquals('1,5 kg de carottes', $this->sheetContent($path, $eProducer, $eContractProduct), 'la feuille ne porte pas le contenu du panier reporté à une date que le contrat écarte');
+
+	}
+
+	/** La livraison du dernier jour du contrat, reportée après sa fin, n'avait aucun contenu à annoncer. */
+	public function testABasketPostponedAfterTheContractAsksForItsContent(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
+
+		$eProducer = $this->producer($eContract);
+		$eDistributionLeft = $this->nth($cDistribution, 2);
+		$eDistributionAfter = $this->nth($cDistribution, 3);
+
+		$eContract['endAt'] = $this->getDeliveryDate($eDistributionLeft);
+		ContractLib::update($eContract, ['endAt']);
+
+		$eContractProduct = $this->contractProduct($eContract, $eProduct);
+
+		// Une seconde formule, que personne n'a choisie
+		$this->contractProduct($eContract, $this->formula($eContract, 12.0));
+
+		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Noé'), $eProduct, $ePoint, $cDistribution, [$eDistributionLeft['id']]);
+
+		$this->assertEquals([NULL, []], $this->asked($eProducer, $eDistributionAfter), 'témoin : une date d\'après le contrat demande un contenu sans panier à servir');
+
+		$this->executePageAction('amap/index:doPostponeDelivery', $this->input($eProducer, $eDistributionLeft, []) + ['postponedTo' => $eDistributionAfter['id'], 'message' => '']);
+
+		$this->assertEquals([DistributionContent::TO_ANNOUNCE, [$eContractProduct['id']]], $this->asked($eProducer, $eDistributionAfter), 'le contenu du panier reporté après la fin du contrat n\'est pas demandé');
+
+		$this->executePage('amap/index:doContent', $this->input($eProducer, $eDistributionAfter, [$eContractProduct['id'] => '1,5 kg de carottes']));
+
+		$this->assertEquals('1,5 kg de carottes', $this->sheetContent('ferme/'.$eProducer['producer']['id'].'/amap/'.$eProducer['id'].'/distributions/'.$eDistributionAfter['id'].'/feuille', $eProducer, $eContractProduct), 'la feuille ne porte pas le contenu du panier reporté après la fin du contrat');
+
+	}
+
 	public function testTheMemberReadsTheContentFromTheAnnouncementDay(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -503,6 +764,29 @@ class DistributionContentTest extends SubscriptionFixtureTest {
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
 		return new DistributionUi()->getHeldDeck($data->eProducer, $data->eDistribution);
+
+	}
+
+	/** Le nom de chaque lien du pli vers le panneau du contenu. */
+	private function contentGestures(Producer $eProducer, Distribution $eDistribution): array {
+
+		preg_match_all('/<a href="'.preg_quote(DistributionContentUi::url($eProducer, $eDistribution), '/').'"[^>]*>(.*?)<\/a>/s', $this->unfold($eProducer, $eDistribution), $matches);
+
+		return array_map(fn(string $label) => trim(strip_tags($label)), $matches[1]);
+
+	}
+
+	/**
+	 * L'état du contenu de la date et les formules dont l'écran le demande.
+	 *
+	 * @return array{0: ?string, 1: list<int>}
+	 */
+	private function asked(Producer $eProducer, Distribution $eDistribution): array {
+
+		$action = $this->executePageAction('amap/index:heldDeck', $this->input($eProducer, $eDistribution, []), 'GET');
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		return [$data->eDistribution['contentState'], $data->eDistribution['cContractProductContent']->getKeys()];
 
 	}
 

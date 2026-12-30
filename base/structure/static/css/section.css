@@ -11,8 +11,9 @@
 	min-width: 0;
 }
 
+/* Pas `anywhere`, qui compte une lettre pour largeur minimale : le tableau serrait la colonne jusqu'à couper les mots. */
 .section-line-name {
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
 }
 
 .section-line-actions {
@@ -24,17 +25,27 @@
 
 .section-compose-member {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 0.25rem 1rem;
+	gap: 1rem;
 	overflow-wrap: anywhere;
 }
 
-.section-list tbody + tbody > tr:first-child > * {
-	border-top: 1px solid var(--border);
+/* Un nom de ferme long se replie sous la personne, le rôle reste au bout de la ligne. */
+.section-compose-member > .color-muted {
+	flex-shrink: 0;
 }
 
-.section-list tr.color-muted a {
+/* Sous 768 px, la liste passe en cartes, déjà séparées. */
+@media (min-width: 768px) {
+
+	.section-list tbody + tbody > tr:first-child > * {
+		border-top: 1px solid var(--border);
+	}
+
+}
+
+/* Les gestes du glissé gardent leur blanc : ils se lisent sur un aplat, pas sur la carte. */
+.section-list tr.color-muted a:not(.util-list-swipe-action) {
 	color: inherit;
 }

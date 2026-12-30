@@ -210,18 +210,18 @@ trait AttackBenchSecondFixture {
 
 		// Sans build() : il jugerait que le rôle est l'un de ceux de la structure (étape `known`), ce que le rôle de
 		// l'administrateur de A, relu sur son adhésion, est par construction
-		MemberLib::create(new Member([
+		$eMemberAttacker = new Member([
 			'user' => $this->eUserAttacker,
 			'structure' => $eStructureForeign,
 			'role' => $eMemberWitness['role'],
 			'status' => Member::IN,
-		]));
+		]);
 
+		MemberLib::create($eMemberAttacker);
 		MemberLib::clearCache();
 
-		// Une adhésion refusée annule toute la pile, transaction du test comprise (`MemberLib::create()`)
-		if($this->assertTransaction('adhésion de l\'administrateur de B à A') === FALSE) {
-			throw new \LogicException('l\'adhésion de l\'administrateur de B à A a perdu la transaction du test, le banc s\'arrête');
+		if($eMemberAttacker->exists() === FALSE) {
+			throw new \LogicException('l\'adhésion de l\'administrateur de B à A est refusée, le banc s\'arrête');
 		}
 
 		$eUserOnline = \user\ConnectionLib::getOnline();

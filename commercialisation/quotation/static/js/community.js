@@ -124,14 +124,55 @@ class QuotationRespondent {
 
 	static toggleSelection(target) {
 
-		CheckboxField.all(target.firstParent('.util-table'), target.checked, '[name="batch[]"]');
+		const table = target.firstParent('.util-table');
+
+		if(target.checked) {
+			table.qsa('.quotation-respondents-group', group => this.openGroup(group));
+		}
+
+		CheckboxField.all(table, target.checked, '[name="batch[]"]');
 
 		this.changeSelection();
 
 	}
 
+	/** La case d'un groupe coche ses fermes, et s'ajoute à ce qui est déjà coché ailleurs. */
+	static toggleGroupSelection(target) {
+
+		const group = target.closest('.quotation-respondents-group');
+
+		if(target.checked) {
+			this.openGroup(group);
+		}
+
+		MainTableGroup.getRows(group).forEach(row => CheckboxField.all(row, target.checked, '[name="batch[]"]'));
+
+		this.changeSelection();
+
+	}
+
+	// Un groupe replié s'ouvre avant d'être coché : un message ou une exclusion ne vise pas une ferme qu'on ne voit pas
+	static openGroup(group) {
+
+		if(group.classList.contains('util-table-group-open') === false) {
+			MainTableGroup.toggle(group.qs('.util-table-group-toggle'));
+		}
+
+	}
+
+	// La case d'un groupe est cochée quand toutes ses fermes le sont, quel que soit le geste qui les a cochées
 	static changeSelection() {
+
+		qsa('[data-batch="'+ this.GROUP +'"] .batch-all-group', field => {
+
+			const fields = MainTableGroup.getRows(field.closest('.quotation-respondents-group')).flatMap(row => Array.from(row.querySelectorAll('[name="batch[]"]')));
+
+			field.checked = fields.every(field => field.checked);
+
+		});
+
 		return Batch.changeSelection(this.GROUP);
+
 	}
 
 	static hideSelection() {
@@ -139,28 +180,10 @@ class QuotationRespondent {
 		this.changeSelection();
 	}
 
-	/**
-	 * Un raccourci remplace la sélection au lieu de s'y ajouter : il coche les rangées de sa réponse
-	 * et décoche les autres, sinon « Ayant répondu » après « Sans réponse » écrirait aux deux.
-	 *
-	 * La liste se cherche par la barre qu'elle alimente, pas depuis le raccourci : un menu ouvert est
-	 * déplacé à la fin du document (`Lime.Dropdown.open()`), hors du tableau.
-	 */
-	static selectAnswer(answer) {
-
-		const table = qs('[data-batch="'+ this.GROUP +'"]');
-
-		table.qsa('[name="batch[]"]', field => field.checked = (field.dataset.answer === answer));
-		table.qs('.batch-all').checked = false;
-
-		this.changeSelection();
-
-	}
-
 }
 
 /**
- * Les cotations cochées de l'onglet Cotations, dont la barre modifie la saison ou supprime celles du réseau.
+ * Les cotations cochées de l'onglet Cotations, dont la barre change l'état ou la saison, ou supprime celles du réseau.
  */
 class QuotationCatalog {
 

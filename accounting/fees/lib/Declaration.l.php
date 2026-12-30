@@ -516,7 +516,7 @@ class DeclarationLib extends DeclarationCrud {
 				'type' => $eThirdParty['type'],
 				'lastName' => self::cut($eThirdParty['lastName'], 'lastName'),
 				'firstNames' => self::cut($eThirdParty['firstNames'], 'firstNames'),
-				'legalName' => self::cut($eThirdParty['legalName'] ?? $eThirdParty['name'], 'legalName'),
+				'legalName' => self::cut($eThirdParty->getExactInvoiceName(), 'legalName'),
 				'siret' => $eThirdParty['siret'],
 				'profession' => $eThirdParty['profession'],
 				'street1' => self::cut($eThirdParty['legalStreet1'], 'street1'),

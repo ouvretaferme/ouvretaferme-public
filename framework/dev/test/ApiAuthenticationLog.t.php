@@ -21,6 +21,7 @@ namespace dev;
 class ApiAuthenticationLogTest extends ApiTest {
 
 	const ROUTE = 'devAuthenticationProbe';
+	const USER_AGENT = 'devAuthenticationProbe/1.0';
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new \api\LogModel();
@@ -37,6 +38,9 @@ class ApiAuthenticationLogTest extends ApiTest {
 	public function tearDown(): void {
 
 		$this->forgetProbeRoute();
+
+		// Le compte des refus d'un jeton révoqué vit dans Redis, que la transaction ne défait pas
+		\user\ThrottleLib::clear('api-dead-log', 'reference-'.$this->eStructure['id'].'-'.\Clock::date());
 
 		parent::tearDown();
 
@@ -74,8 +78,8 @@ class ApiAuthenticationLogTest extends ApiTest {
 	}
 
 	/**
-	 * Le journal ne porte pas le jeton qu'il refuse : createFromRoute() retire l'en-tête
-	 * Authorization, et une ligne de refus le rendrait lisible à tout administrateur de la structure.
+	 * Le journal ne porte pas le jeton qu'il refuse, qu'une ligne de refus rendrait lisible dans l'admin
+	 * du site. Le programme qui l'a envoyé y reste : sans lui, une ligne sans aucun en-tête passerait aussi.
 	 */
 	public function testLoggedHeadersDoNotCarryTheToken(): void {
 
@@ -91,6 +95,7 @@ class ApiAuthenticationLogTest extends ApiTest {
 			->get();
 
 		$this->assertEquals(TRUE, $eLog->notEmpty());
+		$this->assertEquals(self::USER_AGENT, $eLog['requestHeaders']['User-Agent'] ?? NULL);
 		$this->assertEquals(FALSE, str_contains(strtolower(json_encode($eLog['requestHeaders'])), 'bearer'));
 
 	}
@@ -253,8 +258,8 @@ class ApiAuthenticationLogTest extends ApiTest {
 	 *
 	 * L'en-tête voyage par $_SERVER parce que ServerRequestCreator::fromGlobals() lit les en-têtes par
 	 * getallheaders(), que GetAllHeadersPolyfill dérive de $_SERVER en CLI. $_SERVER se restaure en
-	 * entier, le paquet entier tournant dans un seul processus : une clé laissée ici serait ensuite
-	 * journalisée par createFromRoute() dans tous les fichiers de test qui suivent.
+	 * entier, le paquet entier tournant dans un seul processus : une clé laissée ici accompagnerait
+	 * ensuite les appels de tous les fichiers de test qui suivent.
 	 */
 	private function callWithAuthorization(?string $jwt, string $route = self::ROUTE, ?string $version = NULL): array {
 
@@ -265,6 +270,7 @@ class ApiAuthenticationLogTest extends ApiTest {
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		$_SERVER['HTTP_HOST'] = 'dev-ouvretaferme.org';
 		$_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
+		$_SERVER['HTTP_USER_AGENT'] = self::USER_AGENT;
 
 		if($jwt === NULL) {
 			unset($_SERVER['HTTP_AUTHORIZATION']);

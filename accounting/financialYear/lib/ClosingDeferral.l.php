@@ -185,12 +185,11 @@ class ClosingDeferralLib {
 	 */
 	private static function getSupplierInvoices(FinancialYear $eFinancialYear, \Collection $cAccount): array {
 
-		$cInvoicing = \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model())
+		$cInvoicing = \invoicing\InvoicingLib::whereNotApprovedPartially(\invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model()))
 			->select(\invoicing\Invoicing::getSelection())
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->where(\invoicing\InvoicingLib::getDirectionCondition(\invoicing\Invoicing::IN))
 			->wherePdpStatus('!=', NULL)
-			->wherePdpStatus('!=', \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY)
 			->whereDate('>=', $eFinancialYear['startDate'])
 			->whereDate('<=', $eFinancialYear['endDate'])
 			// Les lignes vivent dans la même base que la facture
@@ -1433,6 +1432,18 @@ class ClosingDeferralLib {
 
 		\journal\Deferral::model()->beginTransaction();
 
+		// Avant les reports qu'il retire : le groupe se relit sous verrou en première lecture (`ReconciliationLib::lockEntry()`)
+		$failName = ReconciliationLib::lockEntry($eFinancialYear, $eReconciliation);
+
+		if($failName !== NULL) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			\journal\Deferral::model()->commit();
+
+			throw new \FailAction($failName);
+
+		}
+
 		\journal\DeferralLib::deleteByFinancialYear($eFinancialYear);
 
 		$cOperationCreated = ReconciliationLib::writeEntry($eFinancialYear, $eReconciliation, $entry, $description);
@@ -1667,7 +1678,8 @@ class ClosingDeferralLib {
 	 * Les périodes d'une facture reçue qui finissent après l'exercice, dans l'ordre de leurs dates, chacune avec ses
 	 * jours, son hors taxes, sa part au prorata des jours et ses comptes ramenés à cette part. Une part sans période ne
 	 * se reporte pas, et une période finie à la clôture ou dont la part est nulle n'a rien à reporter : une facture sans
-	 * autre période n'est pas proposée.
+	 * autre période n'est pas proposée. Une période finie avant son début, que la plateforme envoie telle quelle, ne dit
+	 * pas ce qu'elle reporte et s'écarte de même.
 	 */
 	private static function getPeriodsDeferred(FinancialYear $eFinancialYear, array $periods): array {
 
@@ -1675,7 +1687,7 @@ class ClosingDeferralLib {
 
 		foreach($periods as $period) {
 
-			if($period['startDate'] === NULL or $period['endDate'] <= $eFinancialYear['endDate']) {
+			if($period['startDate'] === NULL or $period['endDate'] <= $eFinancialYear['endDate'] or $period['endDate'] < $period['startDate']) {
 				continue;
 			}
 

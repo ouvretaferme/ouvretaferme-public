@@ -4,11 +4,10 @@ namespace selling;
 /**
  * La saisie d'une vente à plusieurs clients se ferme comme la saisie d'une vente seule.
  *
- * `sale:create` et `sale:doCreate` passent par `SalePage`, qui demande `canCreate` puis `acceptCreate`
- * (`Sale::acceptCreate()` : une identité légale et une TVA renseignée). `sale:createCollection` et
- * `sale:doCreateCollection` sont des routes d'une `Page` simple, qui ne demandaient que `canCreate` :
- * une structure dont la TVA n'est pas renseignée y ouvrait le panneau et y écrivait des ventes par une
- * adresse saisie à la main, alors que tous les boutons qui y mènent se cachent derrière `assertCreate()`.
+ * Une structure qui n'a pas dit si elle est redevable de la TVA n'enregistre aucune vente (`Sale::acceptCreate()`), et le
+ * panneau de saisie lui pose la question à la place du formulaire (`Sale::acceptCreatePanel()`). `sale:createCollection` et
+ * `sale:doCreateCollection` sont des routes d'une `Page` simple, qui demandent elles-mêmes ce que `SalePage` demande pour une
+ * vente seule.
  *
  * La structure du test perd sa réponse sur la TVA dans la transaction, comme `structure/test/VatConfigured`
  * le fait pour F3.
@@ -21,6 +20,14 @@ class SaleCollectionAcceptTest extends \catalog\CatalogFixtureTest {
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new SaleModel();
+	}
+
+	public function setUp(): void {
+
+		parent::setUp();
+
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 	}
 
 	/**
@@ -54,7 +61,7 @@ class SaleCollectionAcceptTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** L'action que lève la route, ou `aucune action`. */
+	/** La vue que la route nomme, sinon l'action qu'elle lève, ou `aucune action`. */
 	private function executePage(string $path, array $input, string $method): string {
 
 		if(defined('LIME_URL') === FALSE) {
@@ -78,7 +85,8 @@ class SaleCollectionAcceptTest extends \catalog\CatalogFixtureTest {
 			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, $path), new \stdClass());
 			return 'aucune action';
 		} catch(\Action $action) {
-			return get_class($action);
+			$view = ($action instanceof \ViewAction) ? new \ReflectionProperty(\ViewAction::class, 'path')->getValue($action) : NULL;
+			return $view ?? get_class($action);
 		} finally {
 			while(ob_get_level() > $level) {
 				ob_end_clean();
@@ -99,7 +107,7 @@ class SaleCollectionAcceptTest extends \catalog\CatalogFixtureTest {
 
 		$count = Sale::model()->whereStructure($this->eStructure)->count();
 
-		$this->assertEquals(\NotExpectedAction::class, $this->executePage('selling/sale:createCollection', ['structure' => $this->eStructure['id'], 'customer' => $eCustomer['id']], 'GET'), 'le panneau de la vente à plusieurs clients est refusé');
+		$this->assertEquals(':createVat', $this->executePage('selling/sale:createCollection', ['structure' => $this->eStructure['id'], 'customer' => $eCustomer['id']], 'GET'), 'le panneau de la vente à plusieurs clients demande la TVA à la place du formulaire');
 		$this->assertEquals(\NotExpectedAction::class, $this->executePage('selling/sale:doCreateCollection', [
 			'structure' => $this->eStructure['id'],
 			'customers' => [$eCustomer['id']],

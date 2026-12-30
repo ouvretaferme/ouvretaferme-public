@@ -348,6 +348,22 @@ body[data-template~="shop-custom"] .sale-confirmation-container > table {
 	padding: 0.75rem 1rem;
 }
 
+/* La liste des articles, au téléphone, garde la largeur et le fond de son bloc, que les thèmes bordent et peignent :
+   ailleurs, elle va d'un bord à l'autre de l'écran sur un fond blanc (`util-list-cards`). */
+body[data-template~="shop"] .sale-confirmation-container > .order-items {
+	--list-cards-bleed: 0px;
+	--background-odd: transparent;
+}
+
+@media not all and (min-width: 768px) {
+
+	/* Ses rangs portent déjà leur retrait, et leurs filets vont d'un bord à l'autre du bloc. */
+	body[data-template~="shop-custom"] .sale-confirmation-container > .order-items {
+		padding: 0;
+	}
+
+}
+
 @media not all and (min-width: 576px) {
 
 	body[data-template~="shop-custom"] .sale-confirmation-container > dl.shop-summary {
@@ -375,7 +391,6 @@ body[data-template~="shop-custom"] .sale-confirmation-container > table {
 	   sur les thèmes qui bordent leurs blocs. Le bloc porte déjà ses bords : le
 	   tableau reprend simplement sa largeur. */
 
-	body[data-template~="shop"] .sale-confirmation-container > table,
 	body[data-template~="shop"] #shop-basket-summary-list > table {
 		display: block;
 		overflow-x: auto;

@@ -11,26 +11,25 @@ class AssetLib extends \asset\AssetCrud {
 			'startDate', // Doit venir après les modes (pour le check)
 			'description',
 			'economicDuration', 'fiscalDuration',
-			'isExcess',
 			'resumeDate', 'economicAmortization',
-			// Pas côté API : une valeur que build() efface ou refuse selon les exercices ne s'expose pas sans son formulaire
-			...($origin === 'api' ? [] : ['fiscalAmortizationBefore', 'reputedFrom']),
+			// Pas côté API : isExcess est calculé à chaque écriture, et une valeur que build() efface ou refuse selon les
+			// exercices ne s'expose pas sans son formulaire
+			...($origin === 'api' ? [] : ['isExcess', 'fiscalAmortizationBefore', 'reputedFrom']),
 		];
 	}
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return [
-			'acquisitionDate', 'acquisitionVat',
 			'accountNumber', 'accountLabel',
+			'acquisitionDate', 'acquisitionVat', // Doit venir après le compte (pour une immobilisation en cours)
 			'value', 'residualValue',
 			'economicMode', 'fiscalMode',
 			'startDate', // Doit venir après les modes (pour le check)
 			'description',
 			'economicDuration', 'fiscalDuration',
-			'isExcess',
 			'economicAmortization',
-			// Pas côté API : elle exige toute la liste dans le corps, l'ajouter romprait les clients
-			// existants — le champ y reste en lecture seule.
-			...($origin === 'api' ? [] : ['excessAmortization', 'fiscalAmortizationBefore', 'reputedFrom']),
+			// Pas côté API : isExcess est calculé à chaque écriture. L'API exige toute la liste dans le corps, y ajouter
+			// excessAmortization romprait les clients existants. Les deux champs y restent en lecture seule.
+			...($origin === 'api' ? [] : ['isExcess', 'excessAmortization', 'fiscalAmortizationBefore', 'reputedFrom']),
 		];
 	}
 
@@ -109,18 +108,35 @@ class AssetLib extends \asset\AssetCrud {
 	 *
 	 * Une structure qui n'est pas assujettie à la date d'acquisition n'a rien déduit, quoi que dise la fiche
 	 * (`acquisitionVat`). Assujettie, ou sans réponse connue à cette date, comme pour une acquisition antérieure
-	 * au premier historique de sa TVA, c'est la fiche qui dit si la TVA de l'achat a été déduite, et « Je ne
-	 * sais pas » laisse le libellé sans mention. Une fiche sans date d'acquisition prend l'assujettissement de
-	 * l'exercice, qui reste inconnu quand aucune de ses bornes n'a de réponse.
+	 * au premier historique de sa TVA ou pour un bien que sa date ne juge pas (`isAcquisitionVatDated()`), c'est
+	 * la fiche qui dit si la TVA de l'achat a été déduite, et « Je ne sais pas » laisse le libellé sans mention.
+	 * Une fiche sans date d'acquisition prend l'assujettissement de l'exercice, qui reste inconnu quand aucune de
+	 * ses bornes n'a de réponse.
 	 */
 	public static function prepareValueVat(\structure\Structure $eStructure, Asset $eAsset): void {
 
-		$eAsset->expects(['acquisitionDate', 'acquisitionVat']);
+		$eAsset->expects(['acquisitionDate', 'acquisitionVat', 'assetInProgress']);
 
-		$cConfigurationHistory = \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
+		if(self::isAcquisitionVatDated($eAsset['assetInProgress'])) {
+			$cConfigurationHistory = \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
+			$eAsset['hasVatAcquisition'] = self::getHasVatAtAcquisition($eStructure, $eAsset['acquisitionDate'], $cConfigurationHistory);
+		} else {
+			$eAsset['hasVatAcquisition'] = NULL;
+		}
 
-		$eAsset['hasVatAcquisition'] = self::getHasVatAtAcquisition($eStructure, $eAsset['acquisitionDate'], $cConfigurationHistory);
 		$eAsset['isValueExcludingVat'] = ($eAsset['hasVatAcquisition'] === FALSE) ? FALSE : $eAsset['acquisitionVat'];
+
+	}
+
+	/**
+	 * La date d'acquisition dit si la TVA d'un bien a pu être déduite, sauf quand le bien vient d'une immobilisation en
+	 * cours, `$eAssetInProgress` : sa date est celle de la mise en service, et la TVA a pu être déduite avant, lors des
+	 * achats. Après une réponse « Non », il ne reste que la TVA déductible à la mise en service (CGI, ann. II, art. 207,
+	 * IV, 2), que cette date juge.
+	 */
+	public static function isAcquisitionVatDated(Asset $eAssetInProgress): bool {
+
+		return ($eAssetInProgress->empty() or $eAssetInProgress['acquisitionVat'] === FALSE);
 
 	}
 
@@ -150,14 +166,78 @@ class AssetLib extends \asset\AssetCrud {
 	}
 
 	/**
+	 * Ce que l'origine d'une fiche neuve, une écriture ou une immobilisation en cours, dit de l'achat au formulaire. Un
+	 * virement entre comptes d'immobilisation ne dit pas si la TVA du bien a été déduite. Il ne dit pas non plus quand le
+	 * bien a été acheté, sauf une mise en service : la date d'un changement de compte (`isReclassified`) n'est donc pas
+	 * proposée, et ne décide pas de l'assujettissement. Un achat dont la TVA n'est pas dans l'écriture
+	 * (`isPurchaseWithoutVat`) ou n'y est pas rattachée au bien (`isPurchaseVatUnlinked`) est signalé sous la question, sauf
+	 * si la structure n'était pas assujettie.
+	 *
+	 * La réponse « Non » d'une immobilisation en cours est redemandée à une structure assujettie : la TVA d'un bien qui n'a
+	 * pas encore servi peut être déduite quand il sert à des opérations taxées (CGI, ann. II, art. 207, IV, 2).
+	 */
+	public static function prepareAcquisition(\structure\Structure $eStructure, Asset $eAsset, \journal\Operation $eOperation, Asset $eAssetInProgress): void {
+
+		$isTransfer = ($eOperation->notEmpty() and \journal\OperationLib::isAssetTransfer($eOperation['cOperationHash']));
+		$isCommissioning = ($isTransfer and \journal\OperationLib::isCommissioning($eOperation['cOperationHash']));
+		$isReclassified = ($isTransfer and $isCommissioning === FALSE);
+		$acquisitionDate = ($eOperation->notEmpty() and $isReclassified === FALSE) ? $eOperation['date'] : NULL;
+
+		if($eOperation->notEmpty()) {
+			$eAsset['acquisitionDate'] = $acquisitionDate;
+			$eAsset['startDate'] = $acquisitionDate;
+		}
+
+		self::prepareFiscalAmortizationBefore($eAsset, $eOperation);
+		self::prepareAcquisitionVatForm($eStructure, $eAsset, $acquisitionDate, $eAssetInProgress);
+
+		// Quand la réponse est connue, l'envoi l'enregistre quoi que la structure choisisse : le formulaire la donne et ne pose plus la question
+		if($eAssetInProgress->notEmpty()) {
+			$eAsset['acquisitionVat'] = $eAssetInProgress['acquisitionVat'];
+			$eAsset['isAcquisitionVatKnown'] = ($eAsset['acquisitionVat'] === TRUE or ($eAsset['acquisitionVat'] === FALSE and $eAsset['hasVatAcquisition'] === FALSE));
+			return;
+		}
+
+		if($eOperation->empty()) {
+			return;
+		}
+
+		$eAsset['acquisitionVat'] = self::getAcquisitionVatByOperation($eOperation, $eAsset['hasVatAcquisition']);
+		$eAsset['isAcquisitionVatKnown'] = ($eAsset['acquisitionVat'] !== NULL);
+
+		$eAsset['isCommissioning'] = $isCommissioning;
+		$eAsset['isReclassified'] = $isReclassified;
+
+		if($isTransfer === FALSE and $eAsset['isAcquisitionVatKnown'] === FALSE and $eAsset['hasVatAcquisition'] !== FALSE) {
+			$eAsset['isPurchaseWithoutVat'] = self::getDeductedVat($eOperation)->empty();
+			$eAsset['isPurchaseVatUnlinked'] = ($eAsset['isPurchaseWithoutVat'] === FALSE);
+		}
+
+	}
+
+	/**
 	 * Ce que la saisie lit pour poser ou non la question de la TVA déduite : l'assujettissement à la date
 	 * d'acquisition connue à l'ouverture du formulaire, et les tranches de l'historique, que le formulaire relit
-	 * à chaque nouvelle date (`Asset.toggleAcquisitionVat()`).
+	 * à chaque nouvelle date (`Asset.toggleAcquisitionVat()`). Il est inconnu à toute date quand aucune ne juge la réponse.
 	 */
-	public static function prepareAcquisitionVatForm(\structure\Structure $eStructure, Asset $eAsset, ?string $acquisitionDate): void {
+	public static function prepareAcquisitionVatForm(\structure\Structure $eStructure, Asset $eAsset, ?string $acquisitionDate, Asset $eAssetInProgress): void {
 
 		// Une fiche neuve ne porte pas encore de réponse, que le libellé de la valeur lit
 		$eAsset->add(['acquisitionVat' => NULL]);
+
+		// Ce que seule l'origine de la fiche établit (`prepareAcquisition()`)
+		$eAsset['isCommissioning'] = FALSE;
+		$eAsset['isReclassified'] = FALSE;
+		$eAsset['isAcquisitionVatKnown'] = FALSE;
+		$eAsset['isPurchaseWithoutVat'] = FALSE;
+		$eAsset['isPurchaseVatUnlinked'] = FALSE;
+
+		if(self::isAcquisitionVatDated($eAssetInProgress) === FALSE) {
+			$eAsset['hasVatAcquisition'] = NULL;
+			$eAsset['hasVatTimeline'] = [['from' => NULL, 'hasVat' => NULL]];
+			$eAsset['hasVatFinancialYear'] = NULL;
+			return;
+		}
 
 		$cConfigurationHistory = \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
 
@@ -175,6 +255,52 @@ class AssetLib extends \asset\AssetCrud {
 			->whereAsset($eAsset)
 			->whereType('IN', [Amortization::ECONOMIC, Amortization::EXCESS])
 			->count() > 0);
+
+	}
+
+	/**
+	 * Parmi ces fiches, celles au bilan d'un exercice clos, dotées ou non. Le bilan d'ouverture reprend celui de clôture
+	 * (C. com. art. L123-19 al. 3), et la fiche se fige quand elle a servi à l'arrêter : elle existait à l'heure de
+	 * l'archive de clôture. Une clôture d'avant le 08/05/2026 n'a pas d'archive, et sa date en tient lieu. L'import d'un
+	 * FEC déposé clos n'arrête pas son bilan sur les fiches et n'en fige aucune. Le livre des recettes n'arrête pas de
+	 * bilan, et une immobilisation en cours attend encore sa mise en service.
+	 *
+	 * Refermer un exercice l'archive aussi (`ClosingLib::reclose()`) : la fiche saisie pendant la réouverture se fige, et
+	 * celles d'un exercice importé, refermé ici.
+	 *
+	 * La part conservée d'une cession partielle se juge sur la fiche dont elle vient, qui portait sa valeur à ce bilan : ses
+	 * propres dates sont celles de la vente.
+	 *
+	 * Lu en base, et non sur l'élément : `updateAll()` juge la fiche relue par `lock()`, qui n'en charge pas les montants.
+	 */
+	public static function getClosedBalanceIds(array $ids): array {
+
+		$origins = self::getSplitOrigins($ids);
+		$frozen = self::joinClosedBalance(array_values(array_unique($origins)))->getColumn(new \Sql('DISTINCT m1.id', 'int'));
+
+		return array_keys(array_intersect($origins, $frozen));
+
+	}
+
+	/** Les exercices clos dont le bilan fige cette fiche, par la même règle. */
+	public static function getClosedBalanceFinancialYears(Asset $eAsset): \Collection {
+
+		$ids = self::joinClosedBalance(array_values(self::getSplitOrigins([$eAsset['id']])))->getColumn(new \Sql('DISTINCT m2.id', 'int'));
+
+		return \financialYear\FinancialYearLib::getAll()->find(fn(\financialYear\FinancialYear $e) => in_array($e['id'], $ids));
+
+	}
+
+	/** Une ligne par fiche (m1) et par exercice clos qui la fige (m2). */
+	private static function joinClosedBalance(array $ids): AssetModel {
+
+		return Asset::model()
+			->join(\financialYear\FinancialYear::model(), 'm2.status = "'.\financialYear\FinancialYear::CLOSE.'" AND m2.accountingMode = "'.\financialYear\FinancialYear::ACCOUNTING.'" AND m2.endDate >= COALESCE(m1.resumeDate, m1.acquisitionDate)')
+			->join(\financialYear\Archive::model(), 'm3.financialYear = m2.id AND m3.reason = "'.\financialYear\Archive::CLOSING.'"', 'LEFT')
+			->join(\financialYear\Import::model(), 'm4.financialYear = m2.id AND m4.status = "'.\financialYear\Import::DONE.'" AND m4.financialYearStatus = "'.\financialYear\Import::CLOSED.'"', 'LEFT')
+			->where('m1.id', 'IN', $ids)
+			->where('m1.status', '!=', Asset::WAITING)
+			->where('(m3.createdAt >= m1.createdAt OR (m4.id IS NULL AND m2.closeDate > DATE(m1.createdAt)))');
 
 	}
 
@@ -209,6 +335,10 @@ class AssetLib extends \asset\AssetCrud {
 			return TRUE;
 		}
 
+		if($e['isGrant'] === FALSE and $e->hasFiscalDuration() and RevisionLib::hasEconomicOnly($e)) {
+			return TRUE;
+		}
+
 		// L'excédent réintégré qu'une part conservée reçoit de son bien d'origine (`disposePartially()`) ne se déduit que
 		// par le volet fiscal de son plan, même quand ses deux plans s'alignent ensuite : sans lui, la retouche de la
 		// fiche perdait cette déduction.
@@ -226,11 +356,67 @@ class AssetLib extends \asset\AssetCrud {
 
 	}
 
+	/** La modification de la fiche entière, depuis son formulaire. */
+	public static function updateAll(Asset $e, array $properties): void {
+
+		self::updateLocked($e, $properties, fn(Asset $eAssetLocked) => $eAssetLocked->acceptUpdate() and $eAssetLocked->acceptUpdateAll());
+
+	}
+
+	/** La seule mise en service d'une fiche figée (`Asset::acceptUpdateStartDate()`), et la fin du plan qui la suit. */
+	public static function updateStartDate(Asset $e): void {
+
+		self::updateLocked($e, ['startDate'], fn(Asset $eAssetLocked) => $eAssetLocked->acceptUpdateStartDate() and $eAssetLocked->isAfterClosedBalance($e['startDate']) and $eAssetLocked->isAfterSplit($e['startDate']));
+
+	}
+
+	/** Ce que la sortie fiscale d'une fiche sortie demande encore (`Asset::acceptUpdateFiscal()`). */
+	public static function updateFiscal(Asset $e, array $properties): void {
+
+		self::updateLocked($e, $properties, fn(Asset $eAssetLocked) => $eAssetLocked->acceptUpdateFiscal() and $eAssetLocked->isOnClosedBalance($e['acquisitionDate']));
+
+	}
+
+	/**
+	 * La page a jugé la fiche avant la transaction : une clôture lancée en même temps a pu doter l'exercice sur
+	 * l'ancienne valeur. Elle tient son exercice jusqu'à sa validation (`ClosingLib::closeFinancialYear()`), et une
+	 * sortie tient la fiche (`lock()`) : les deux se prennent ici dans cet ordre, puis la fiche se rejuge.
+	 */
+	private static function updateLocked(Asset $e, array $properties, \Closure $accept): void {
+
+		Asset::model()->beginTransaction();
+
+			\financialYear\FinancialYearLib::lockAll();
+
+			$eAssetLocked = self::lock($e);
+
+			if($eAssetLocked->empty() or $accept($eAssetLocked) === FALSE) {
+				Asset::model()->commit();
+				throw new \FailAction('asset\Asset::update.frozen');
+			}
+
+			self::update($e, $properties);
+
+		Asset::model()->commit();
+
+	}
+
 	public static function update(Asset $e, array $properties): void {
 
 		$e['accountLabel'] = \account\AccountLabelLib::pad($e['accountLabel']);
 
-		$e['endDate'] = self::updateEndDate($e);
+		$eAssetStored = self::getById($e['id'], ['startDate', 'economicDuration', 'economicMode', 'endDate']);
+
+		// Une fin de plan enregistrée reste tant que rien de ce qui la donne ne change
+		if(
+			$eAssetStored['endDate'] === NULL or
+			array_any(['startDate', 'economicDuration', 'economicMode'], fn(string $property) => $e[$property] !== $eAssetStored[$property])
+		) {
+			$e['endDate'] = self::updateEndDate($e);
+		} else {
+			$e['endDate'] = $eAssetStored['endDate'];
+		}
+
 		$e['isGrant'] = \asset\AssetLib::isGrant($e['accountLabel']);
 
 		$e['isExcess'] = self::hasFiscalDivergence($e);
@@ -267,13 +453,93 @@ class AssetLib extends \asset\AssetCrud {
 	 * L'écriture d'origine et l'immobilisation en cours voyagent sur `$e`, posées par le formulaire de la page
 	 * (`page/index.p.php`) et jamais lues dans la requête : la même méthode sert l'API, où un corps envoyé en
 	 * formulaire garnirait `$_POST` sans passer par `build()`.
+	 *
+	 * Une clôture ne dote que les fiches qu'elle a lues, et `build()` a jugé les dates avant de l'attendre : elles se
+	 * rejugent sur les exercices qu'elle laisse. L'acquisition d'une mise en service se rejuge dans `createFrom()`.
 	 */
 	public static function create(Asset $e): void {
 
 		$e['eOperation'] ??= new \journal\Operation();
 		$e['eAssetInProgress'] ??= new Asset();
 
-		self::createFrom($e, $e['eOperation'], $e['eAssetInProgress']);
+		$startDate = $e['startDate'] ?? NULL;
+		$resumeDate = $e['resumeDate'] ?? NULL;
+
+		Asset::model()->beginTransaction();
+
+			$cFinancialYear = \financialYear\FinancialYearLib::lockAll();
+
+			if(
+				$startDate !== NULL and
+				$e->isMissedByClosing(\financialYear\FinancialYearLib::getFinancialYearForDate($startDate, $cFinancialYear), isResumed: $resumeDate !== NULL)
+			) {
+				Asset::model()->commit();
+				throw new \FailAction('asset\Asset::startDate.closed');
+			}
+
+			if($resumeDate !== NULL and Asset::isResumeOpen($resumeDate, $cFinancialYear) === FALSE) {
+				Asset::model()->commit();
+				throw new \FailAction('asset\Asset::resumeDate.notOpen');
+			}
+
+			self::createFrom($e, $e['eOperation'], $e['eAssetInProgress']);
+
+		Asset::model()->commit();
+
+	}
+
+	/**
+	 * La réponse à « TVA déduite lors de l'acquisition ? » que l'écriture d'origine établit, NULL quand celle de la structure
+	 * est gardée : la TVA a pu être déduite par une autre pièce, et un virement entre comptes d'immobilisation n'est pas un
+	 * achat. Une subvention n'a pas de TVA, et une structure qui n'est pas assujettie (`$hasVat` à FALSE) n'en a déduit
+	 * aucune, quoi que contienne la pièce : `Asset::acquisitionVat.notSubject` répond à la date d'acquisition, qu'une
+	 * immobilisation en cours n'a pas. L'achat de celle-ci est daté par son écriture.
+	 */
+	private static function getAcquisitionVatByOperation(\journal\Operation $eOperation, ?bool $hasVat): ?bool {
+
+		if(self::isGrant($eOperation['accountLabel'])) {
+			return FALSE;
+		}
+
+		if($hasVat === FALSE) {
+			return (self::isInProgress($eOperation['accountLabel']) and \journal\OperationLib::isAssetTransfer($eOperation['cOperationHash']) === FALSE) ? FALSE : NULL;
+		}
+
+		return self::isVatDeductedBy($eOperation) ? TRUE : NULL;
+
+	}
+
+	/**
+	 * L'écriture prouve que la TVA de ce bien a été déduite : une TVA déductible rattachée à sa ligne, ou sans rattachement,
+	 * comme après l'import d'un FEC, quand le bien est le seul achat de la pièce. Une vente est exonérée quand le bien n'a pas
+	 * ouvert droit à déduction lors de son achat (CGI, art. 261, 3, 1°, a).
+	 */
+	private static function isVatDeductedBy(\journal\Operation $eOperation): bool {
+
+		$cOperationVat = self::getDeductedVat($eOperation);
+
+		if($cOperationVat->contains(fn($eOperationVat) => $eOperationVat['operation']->is($eOperation))) {
+			return TRUE;
+		}
+
+		return (
+			$cOperationVat->contains(fn($eOperationVat) => $eOperationVat['operation']->empty()) and
+			$eOperation['cOperationHash']->contains(fn($eOperationHash) => (
+				$eOperationHash->is($eOperation) === FALSE and
+				$eOperationHash['type'] === \journal\Operation::DEBIT and
+				\account\AccountLabelLib::isFromClasses($eOperationHash['accountLabel'], [\account\AccountSetting::ASSET_GENERAL_CLASS, \account\AccountSetting::CHARGE_ACCOUNT_CLASS])
+			)) === FALSE
+		);
+
+	}
+
+	/** Les lignes de TVA déductible que l'écriture a au débit, quelle que soit la ligne qu'elles désignent. */
+	private static function getDeductedVat(\journal\Operation $eOperation): \Collection {
+
+		return $eOperation['cOperationHash']->find(fn($eOperationHash) => (
+			$eOperationHash['type'] === \journal\Operation::DEBIT and
+			\account\AccountLabelLib::isFromClass($eOperationHash['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX)
+		));
 
 	}
 
@@ -289,7 +555,13 @@ class AssetLib extends \asset\AssetCrud {
 
 		if($eOperation->notEmpty()) {
 			$eOperation->validate('acceptCreateAsset');
-			$e['acquisitionVat'] = $eOperation['cOperationHash']->find(fn($e) => \account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX))->notEmpty();
+
+			// Une immobilisation en cours n'a pas encore de date d'acquisition : son achat est daté par l'écriture
+			$eStructure = \structure\Structure::getConnected();
+			$hasVat = \structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $e['acquisitionDate'] ?? $eOperation['date']);
+
+			$e['acquisitionVat'] = self::getAcquisitionVatByOperation($eOperation, $hasVat) ?? $e['acquisitionVat'];
+
 		}
 
 		$e['accountLabel'] = \account\AccountLabelLib::pad($e['accountLabel']);
@@ -333,7 +605,9 @@ class AssetLib extends \asset\AssetCrud {
 		      throw new \FailAction('asset\Asset::acquisitionDate.closed');
 		  }
 
-			$e['acquisitionVat'] = $eAssetInProgress['acquisitionVat'];
+			if($eAssetInProgress['acquisitionVat']) {
+				$e['acquisitionVat'] = TRUE;
+			}
 			$e['assetInProgress'] = $eAssetInProgress;
 
 			if(round($e['value'] * 100) !== round($eAssetInProgress['value'] * 100)) { // Comparaison en centimes
@@ -511,7 +785,7 @@ class AssetLib extends \asset\AssetCrud {
 	 */
 	public static function getAcquisitions(\financialYear\FinancialYear $eFinancialYear, string $type): \Collection {
 
-		return Asset::model()
+		$cAsset = Asset::model()
 			->select(Asset::getSelection())
 			->whereAcquisitionDate('>=', $eFinancialYear['startDate'])
 			->whereAcquisitionDate('<=', $eFinancialYear['endDate'])
@@ -522,6 +796,24 @@ class AssetLib extends \asset\AssetCrud {
 			->whereSplitFrom(NULL)
 			->sort(['accountLabel' => SORT_ASC, 'startDate' => SORT_ASC])
 			->getCollection();
+
+		self::fillAccountInYear($cAsset, $eFinancialYear);
+
+		return $cAsset;
+
+	}
+
+	/**
+	 * Pose sur chaque fiche (`accountInYear`) son compte au plan de l'exercice affiché, sinon son parent dans
+	 * ce plan, que la fiche, l'écran et le document des acquisitions et le registre de la clôture lisent : chaque
+	 * exercice a son plan, et le numéro d'une fiche peut venir du plan d'un autre exercice. Sans compte ni
+	 * parent, l'élément reste vide et la fiche se lit par son seul numéro.
+	 */
+	public static function fillAccountInYear(\Collection $cAsset, \financialYear\FinancialYear $eFinancialYear): void {
+
+		foreach($cAsset as $eAsset) {
+			$eAsset['accountInYear'] = \account\AccountLib::askByClassOrParent($eAsset['accountNumber'], $eFinancialYear);
+		}
 
 	}
 
@@ -548,10 +840,14 @@ class AssetLib extends \asset\AssetCrud {
 
 	public static function getGrantsByFinancialYear(\financialYear\FinancialYear $eFinancialYear): \Collection {
 
-		return self::applyGrantConditions($eFinancialYear)
+		$cAsset = self::applyGrantConditions($eFinancialYear)
       ->select(Asset::getSelection())
       ->sort(['accountLabel' => SORT_ASC, 'startDate' => SORT_ASC])
       ->getCollection();
+
+		self::fillAccountInYear($cAsset, $eFinancialYear);
+
+		return $cAsset;
 	}
 
 	private static function applyAssetConditions(\financialYear\FinancialYear $eFinancialYear): AssetModel {
@@ -581,6 +877,17 @@ class AssetLib extends \asset\AssetCrud {
 	public static function countAssetsByFinancialYear(\financialYear\FinancialYear $eFinancialYear): int {
 
 		return self::applyAssetConditions($eFinancialYear)->count();
+
+	}
+
+	/** La fiche est au registre de l'exercice, parmi les immobilisations ou parmi les subventions. */
+	public static function isInFinancialYear(Asset $eAsset, \financialYear\FinancialYear $eFinancialYear): bool {
+
+		$mAsset = $eAsset['isGrant'] ? self::applyGrantConditions($eFinancialYear) : self::applyAssetConditions($eFinancialYear);
+
+		return $mAsset
+			->whereId($eAsset)
+			->exists();
 
 	}
 
@@ -668,6 +975,8 @@ class AssetLib extends \asset\AssetCrud {
 			self::projectPartialDisposal($eAsset, $eFinancialYear);
 		}
 
+		self::fillAccountInYear($cAsset, $eFinancialYear);
+
 		return $cAsset;
 
 	}
@@ -729,7 +1038,7 @@ class AssetLib extends \asset\AssetCrud {
 			->option('for-update')
 			->get();
 
-		if($eAsset->empty() or $eAsset->acceptUpdateAll() === FALSE) {
+		if($eAsset->empty() or $eAsset->acceptUpdateReopened() === FALSE) {
 			throw new \NotExpectedAction('Asset cannot be resumed at the entry balance');
 		}
 
@@ -1155,7 +1464,7 @@ class AssetLib extends \asset\AssetCrud {
 	/**
 	 * Réconciliation du BRUT des immobilisations (pendant de getResumeDiscrepancies, qui ne couvre
 	 * que l'amortissement). Compare, par classe à 3 chiffres, le registre des fiches (Σ value des
-	 * immos actives sur l'exercice) au solde du journal 2xx (hors 28x) sur les écritures de l'exercice
+	 * immos actives sur l'exercice) au solde du journal 2xx (hors 28x et 29x) sur les écritures de l'exercice
 	 * — la source dont le bilan tire désormais le brut. Tout écart > 1 € est remonté :
 	 *   - gap > 0 (registre > journal) : fiche(s) SANS écriture → immo au registre absente du bilan ;
 	 *   - gap < 0 (journal > registre) : écriture(s) SANS fiche → immo au bilan absente du registre.
@@ -1169,40 +1478,15 @@ class AssetLib extends \asset\AssetCrud {
 
 		// Registre : Σ value par classe 3 chiffres (mêmes fiches que le bilan)
 		$register = [];
-		foreach($cAsset as $eAsset) {
-			if($eAsset['acquisitionDate'] > $eFinancialYear['endDate']) {
-				continue;
+
+		foreach(self::getBrutAssets($eFinancialYear, $cAsset) as $class => $assets) {
+			foreach($assets as $eAsset) {
+				$register[$class] = round(($register[$class] ?? 0) + (float)$eAsset['value'], 2);
 			}
-			// Un bien sorti pendant l'exercice figure au registre pour ses mouvements, mais l'écriture de
-			// sortie a soldé son compte 2xx : il ne compte plus au brut de la clôture. Pour une cession
-			// partielle, projectPartialDisposal() a ramené la fiche d'origine à la part sortie, et la part
-			// gardée vit sur la fiche scindée. De même pour une immobilisation en cours mise en service :
-			// createFrom() date sa fin du jour où l'écriture la vire au 21x, où la fiche née prend le relais.
-			if(($eAsset->isDisposed() or $eAsset->isInProgress()) and $eAsset['endedDate'] !== NULL and $eAsset['endedDate'] <= $eFinancialYear['endDate']) {
-				continue;
-			}
-			$class = mb_substr($eAsset['accountLabel'], 0, 3);
-			$register[$class] = round(($register[$class] ?? 0) + (float)$eAsset['value'], 2);
 		}
 
-		// Les immobilisations en cours sont au bilan, un compte 23x étant à l'actif, mais
-		// applyAssetConditions() les écarte du registre, qui ne concerne que les biens amortissables.
-		// Le journal auquel on se compare, lui, les additionne : sans elles, toute structure qui en
-		// porte affiche un écart qu'aucune donnée ne justifie. Elles n'ont pas d'acquisitionDate,
-		// c'est leur mise en service qui les situe dans l'exercice.
-		$cAssetInProgress = Asset::model()
-			->select(['id', 'accountLabel', 'value'])
-			->whereStatus(Asset::WAITING)
-			->where('startDate IS NULL or startDate <= '.Asset::model()->format($eFinancialYear['endDate']))
-			->where('endedDate IS NULL or endedDate >= '.Asset::model()->format($eFinancialYear['startDate']))
-			->getCollection();
-
-		foreach($cAssetInProgress as $eAsset) {
-			$class = mb_substr($eAsset['accountLabel'], 0, 3);
-			$register[$class] = round(($register[$class] ?? 0) + (float)$eAsset['value'], 2);
-		}
-
-		// Journal : solde des comptes 2xx (hors 28x) par classe 3 chiffres, écritures de l'exercice
+		// Journal : solde des comptes 2xx par classe 3 chiffres, écritures de l'exercice. Ni un amortissement (28x)
+		// ni une dépréciation (29x) ne sont du brut, et la fiche du bien garde sa valeur entière au registre.
 		$journal = [];
 		$cOperation = \journal\Operation::model()
 			->select([
@@ -1211,6 +1495,7 @@ class AssetLib extends \asset\AssetCrud {
 			])
 			->whereAccountLabel('LIKE', \account\AccountSetting::ASSET_GENERAL_CLASS.'%')
 			->whereAccountLabel('NOT LIKE', \account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS.'%')
+			->whereAccountLabel('NOT LIKE', \account\AccountSetting::ASSET_DEPRECIATION_CLASS.'%')
 			->whereFinancialYear($eFinancialYear)
 			->group(['class'])
 			->having('amount != 0')
@@ -1234,6 +1519,581 @@ class AssetLib extends \asset\AssetCrud {
 		}
 
 		return $discrepancies;
+	}
+
+	/** Les fiches dont la valeur est au brut de la clôture, par classe à 3 chiffres puis par identifiant. */
+	private static function getBrutAssets(\financialYear\FinancialYear $eFinancialYear, \Collection $cAsset): array {
+
+		$assets = [];
+
+		foreach($cAsset as $eAsset) {
+			if($eAsset['acquisitionDate'] > $eFinancialYear['endDate']) {
+				continue;
+			}
+			// Un bien sorti pendant l'exercice figure au registre pour ses mouvements, mais l'écriture de
+			// sortie a soldé son compte 2xx : il ne compte plus au brut de la clôture. Pour une cession
+			// partielle, projectPartialDisposal() a ramené la fiche d'origine à la part sortie, et la part
+			// gardée vit sur la fiche scindée. De même pour une immobilisation en cours mise en service :
+			// createFrom() date sa fin du jour où l'écriture la vire au 21x, où la fiche née prend le relais.
+			if(($eAsset->isDisposed() or $eAsset->isInProgress()) and $eAsset['endedDate'] !== NULL and $eAsset['endedDate'] <= $eFinancialYear['endDate']) {
+				continue;
+			}
+			$assets[mb_substr($eAsset['accountLabel'], 0, 3)][$eAsset['id']] = $eAsset;
+		}
+
+		// Les immobilisations en cours sont au bilan, un compte 23x étant à l'actif, mais
+		// applyAssetConditions() les écarte du registre, qui ne concerne que les biens amortissables.
+		// Le journal auquel on se compare, lui, les additionne : sans elles, toute structure qui en
+		// porte affiche un écart qu'aucune donnée ne justifie. Elles n'ont pas d'acquisitionDate,
+		// c'est leur mise en service qui les situe dans l'exercice.
+		$cAssetInProgress = Asset::model()
+			->select(['id', 'accountLabel', 'value', 'status', 'description', 'acquisitionDate'])
+			->whereStatus(Asset::WAITING)
+			->where('startDate IS NULL or startDate <= '.Asset::model()->format($eFinancialYear['endDate']))
+			->where('endedDate IS NULL or endedDate >= '.Asset::model()->format($eFinancialYear['startDate']))
+			->getCollection();
+
+		foreach($cAssetInProgress as $eAsset) {
+			$assets[mb_substr($eAsset['accountLabel'], 0, 3)][$eAsset['id']] = $eAsset;
+		}
+
+		return $assets;
+
+	}
+
+	/**
+	 * Les biens dont la fiche est sur un compte en écart et l'écriture sur un autre : laissés chacun de leur côté, l'un ferait
+	 * enregistrer une écriture et l'autre créer une fiche, et le bien compterait deux fois.
+	 * groupBrutDiscrepancies() ne les voit pas dès qu'un second bien s'ajoute à l'écart de l'un des comptes. La preuve est le
+	 * rattachement de la fiche à une écriture de l'autre compte, sinon un achat du même montant, le jour où la fiche dit que
+	 * le bien est acquis.
+	 *
+	 * @return array Ces biens par compte, chacun avec sa part de l'écart (`gap`), `cAsset`, `cOperation`, `isUpdatable` et
+	 * `isFrozen`
+	 */
+	public static function getOtherAccount(\financialYear\FinancialYear $eFinancialYear, array $discrepancies, \Collection $cAsset): array {
+
+		$assetsByClass = array_filter(
+			self::getBrutAssets($eFinancialYear, $cAsset),
+			fn(int|string $class) => ($discrepancies[$class]['gap'] ?? 0.0) > 0,
+			ARRAY_FILTER_USE_KEY
+		);
+		$classesOperation = array_keys(array_filter($discrepancies, fn(array $discrepancy) => $discrepancy['gap'] < 0));
+
+		if($assetsByClass === [] or $classesOperation === []) {
+			return [];
+		}
+
+		$getClass = fn(\journal\Operation $eOperation) => mb_substr($eOperation['accountLabel'], 0, 3);
+
+		$cOperation = self::getOperationsByClasses([...array_keys($assetsByClass), ...$classesOperation], $eFinancialYear);
+		$cOperationDebit = $cOperation->find(fn($eOperation) => $eOperation['type'] === \journal\Operation::DEBIT);
+		$cOperationOther = $cOperation->find(fn($eOperation) => in_array($getClass($eOperation), $classesOperation));
+
+		$reversed = self::getReversedKeys($cOperationOther);
+		$cOperationPurchase = $cOperationOther->find(fn($eOperation) => (
+			self::isPurchase($eOperation) and
+			$eOperation['cOperationAsset']->empty() and
+			in_array(self::getPurchaseKey($eOperation), $reversed) === FALSE
+		));
+
+		$discrepanciesOther = [];
+
+		$extract = function(int|string $class, Asset $eAsset, \journal\Operation $eOperation, float $amount) use(&$discrepancies, &$discrepanciesOther, $getClass): void {
+
+			foreach([[$class, $amount], [$getClass($eOperation), -$amount]] as [$classExtracted, $gap]) {
+
+				$discrepanciesOther[$classExtracted] ??= ['gap' => 0.0, 'cAsset' => new \Collection(), 'cOperation' => new \Collection()] + $discrepancies[$classExtracted];
+				$discrepanciesOther[$classExtracted]['gap'] = round($discrepanciesOther[$classExtracted]['gap'] + $gap, 2);
+				$discrepancies[$classExtracted]['gap'] = round($discrepancies[$classExtracted]['gap'] - $gap, 2);
+
+			}
+
+			$discrepanciesOther[$class]['cAsset']->append($eAsset);
+			$discrepanciesOther[$getClass($eOperation)]['cOperation']->append($eOperation);
+
+		};
+
+		$assetsUnwritten = [];
+
+		foreach($assetsByClass as $class => $assets) {
+
+			$cOperationClass = $cOperationDebit->find(fn($eOperation) => $getClass($eOperation) === (string)$class);
+
+			foreach($assets as $eAsset) {
+
+				$getAttached = fn(\journal\Operation $eOperation) => $eOperation['cOperationAsset']
+					->find(fn($eOperationAsset) => $eOperationAsset['asset']->is($eAsset))
+					->sum(fn($eOperationAsset) => $eOperationAsset['amount']) ?? 0.0;
+
+				$cOperationLinked = $cOperationDebit->find(fn($eOperation) => (
+					in_array($getClass($eOperation), $classesOperation) and
+					$getAttached($eOperation) > 0
+				));
+
+				if($cOperationLinked->empty()) {
+
+					if(self::isWritten($eAsset, $cOperationClass) === FALSE) {
+						$assetsUnwritten[$eAsset['acquisitionDate'].' '.round($eAsset['value'], 2)][] = [$class, $eAsset];
+					}
+
+					continue;
+
+				}
+
+				$eOperationLinked = $cOperationLinked->first();
+				$amount = min(
+					round($eAsset['value'] - ($cOperationClass->sum($getAttached) ?? 0.0), 2),
+					$discrepancies[$class]['gap'],
+					abs($discrepancies[$getClass($eOperationLinked)]['gap'])
+				);
+
+				if($amount > 1) {
+					$extract($class, $eAsset, $eOperationLinked, $amount);
+				}
+
+			}
+
+		}
+
+		// Deux biens identiques achetés le même jour ont deux fiches et deux achats, et peu importe lequel est lequel
+		foreach($assetsUnwritten as $key => $assets) {
+
+			$operations = $cOperationPurchase
+				->find(fn($eOperation) => $eOperation['date'].' '.round($eOperation['amount'], 2) === $key)
+				->makeArray(fn($eOperation) => $eOperation);
+
+			if(count($operations) !== count($assets)) {
+				continue;
+			}
+
+			foreach(array_map(NULL, $assets, $operations) as [[$class, $eAsset], $eOperation]) {
+
+				$amount = round($eAsset['value'], 2);
+
+				if($amount <= $discrepancies[$class]['gap'] and $amount <= abs($discrepancies[$getClass($eOperation)]['gap'])) {
+					$extract($class, $eAsset, $eOperation, $amount);
+				}
+
+			}
+
+		}
+
+		foreach($discrepanciesOther as $class => $discrepancy) {
+
+			$assets = array_combine($discrepancy['cAsset']->getIds(), $discrepancy['cAsset']->makeArray(fn($eAsset) => $eAsset));
+			$frozen = self::getFrozenIds($assets);
+
+			$discrepanciesOther[$class]['isFrozen'] = ($frozen !== []);
+			$discrepanciesOther[$class]['isUpdatable'] = ($assets === [] or count($frozen) < count($assets));
+
+		}
+
+		return $discrepanciesOther;
+
+	}
+
+	/** Ce qui reste de chaque écart sans les biens de getOtherAccount(). */
+	public static function excludeOtherAccount(array $discrepancies, array $discrepanciesOther): array {
+
+		foreach($discrepanciesOther as $class => $discrepancyOther) {
+			$discrepancies[$class]['gap'] = round($discrepancies[$class]['gap'] - $discrepancyOther['gap'], 2);
+		}
+
+		return array_filter($discrepancies, fn(array $discrepancy) => abs($discrepancy['gap']) > 1);
+
+	}
+
+	/** Une fiche dont l'écriture est déjà sur son compte n'est pas absente du bilan, avec ou sans rattachement. */
+	private static function isWritten(Asset $eAsset, \Collection $cOperationClass): bool {
+
+		return $cOperationClass->contains(fn($eOperation) => (
+			round($eOperation['amount'], 2) === round($eAsset['value'], 2) or
+			$eOperation['cOperationAsset']->contains(fn($eOperationAsset) => $eOperationAsset['asset']->is($eAsset))
+		));
+
+	}
+
+	/**
+	 * Ce que les fiches acceptent encore, sur chaque compte où elles dépassent les écritures : `Asset::acceptDelete()`
+	 * refuse celle d'un bien amorti ou déprécié à une clôture, ou sorti, et celle d'une immobilisation en cours déjà mise en
+	 * service, même après l'exercice du bilan.
+	 *
+	 * @return array Les écarts, chacun avec `isUpdatable` (une fiche au moins l'accepte, ou aucune n'est en cause),
+	 * `isFrozen` (une fiche au moins le refuse), `cAsset`, les fiches absentes des écritures (`findMissing()`), sans celles
+	 * de `$discrepanciesOther`, que getOtherAccount() a reconnues, et `cOperation`, vide jusqu'à fillPurchases()
+	 */
+	public static function fillUpdatable(\financialYear\FinancialYear $eFinancialYear, array $discrepancies, \Collection $cAsset, array $discrepanciesOther = []): array {
+
+		if($discrepancies === []) {
+			return [];
+		}
+
+		$assetsByClass = array_filter(
+			self::getBrutAssets($eFinancialYear, $cAsset),
+			fn(int|string $class) => ($discrepancies[$class]['gap'] ?? 0.0) > 0,
+			ARRAY_FILTER_USE_KEY
+		);
+
+		$frozen = self::getFrozenIds(array_replace([], ...array_values($assetsByClass)));
+		$cOperation = self::getOperationsByClasses(array_keys($assetsByClass), $eFinancialYear)
+			->find(fn($eOperation) => $eOperation['type'] === \journal\Operation::DEBIT and $eOperation['financialYear']->is($eFinancialYear));
+
+		foreach($discrepancies as $class => $discrepancy) {
+
+			$assets = $assetsByClass[$class] ?? [];
+
+			if(isset($discrepanciesOther[$class])) {
+				$assets = array_diff_key($assets, array_flip($discrepanciesOther[$class]['cAsset']->getIds()));
+			}
+
+			$assetsFree = array_diff_key($assets, array_flip($frozen));
+			$cOperationClass = $cOperation->find(fn($eOperation) => str_starts_with($eOperation['accountLabel'], (string)$class));
+			$assetsUnwritten = array_filter($assets, fn(Asset $eAsset) => self::isWritten($eAsset, $cOperationClass) === FALSE);
+
+			$discrepancies[$class]['isFrozen'] = count($assetsFree) < count($assets);
+			$discrepancies[$class]['isUpdatable'] = ($assets === [] or $assetsFree !== []);
+			$discrepancies[$class]['cAsset'] = self::findMissing([new \Collection($assets), new \Collection($assetsUnwritten)], fn(Asset $eAsset) => $eAsset['value'], $discrepancy['gap']);
+			$discrepancies[$class]['cOperation'] = new \Collection();
+
+		}
+
+		return $discrepancies;
+
+	}
+
+	/**
+	 * Les identifiants des fiches que `Asset::acceptDelete()` refuse. Il lit la base à chaque fiche : les dotations, les
+	 * dépréciations et les bilans clos sont lus ici en une fois, et il ne juge que les fiches dépréciées ou sorties, une
+	 * poignée.
+	 *
+	 * @param array<int, Asset> $assets Les fiches, par identifiant
+	 */
+	private static function getFrozenIds(array $assets): array {
+
+		if($assets === []) {
+			return [];
+		}
+
+		$ids = array_keys($assets);
+
+		$amortized = Amortization::model()
+			->whereAsset('IN', $ids)
+			->whereType('IN', [Amortization::ECONOMIC, Amortization::EXCESS])
+			->getColumn('asset')
+			->getIds();
+
+		$closed = self::getClosedBalanceIds($ids);
+
+		$depreciated = array_merge(
+			Depreciation::model()
+				->whereAsset('IN', $ids)
+				->getColumn('asset')
+				->getIds(),
+			\journal\OperationAsset::model()
+				->join(\journal\Operation::model(), 'm1.operation = m2.id', 'INNER')
+				->where('m1.asset', 'IN', $ids)
+				->where('m2.accountLabel', 'LIKE', \account\AccountSetting::ASSET_DEPRECIATION_CLASS.'%')
+				->getColumn(new \Sql('m1.asset', 'int'))
+		);
+
+		return array_keys(array_filter($assets, fn(Asset $eAsset) => (
+			in_array($eAsset['id'], $amortized) or
+			in_array($eAsset['id'], $closed) or
+			(
+				(
+					in_array($eAsset['id'], $depreciated) or
+					$eAsset->isDisposed() or
+					($eAsset->isInProgress() and $eAsset['status'] !== Asset::WAITING)
+				) and
+				$eAsset->acceptDelete() === FALSE
+			)
+		)));
+
+	}
+
+	/**
+	 * Les écarts d'un exercice clos que l'exercice ouvert a encore. L'écriture qui en règle un est enregistrée dans
+	 * l'exercice ouvert, et le bilan clos ne change plus : y corriger ensuite la fiche la fausserait dans l'exercice ouvert.
+	 */
+	public static function excludeSettled(array $discrepancies, \financialYear\FinancialYear $eFinancialYearOpen): array {
+
+		// Sans à-nouveaux, les écritures de l'exercice ouvert ne disent rien des biens achetés avant lui
+		if($discrepancies === [] or $eFinancialYearOpen->empty() or $eFinancialYearOpen->hasOpeningBalance() === FALSE) {
+			return $discrepancies;
+		}
+
+		$discrepanciesOpen = self::getBrutDiscrepancies($eFinancialYearOpen, self::getAssetsByFinancialYear($eFinancialYearOpen));
+
+		return array_filter(
+			$discrepancies,
+			fn(array $discrepancy, int|string $class) => ($discrepanciesOpen[$class]['gap'] ?? 0.0) * $discrepancy['gap'] > 0,
+			ARRAY_FILTER_USE_BOTH
+		);
+
+	}
+
+	/**
+	 * Les écarts de getBrutDiscrepancies() selon le geste qui les lève, dans l'ordre des comptes. Une fiche et une
+	 * écriture de même montant sur deux comptes sont le même bien : enregistrer l'écriture de l'une et créer la fiche de
+	 * l'autre le compterait deux fois. Il peut aussi être réparti sur plusieurs comptes, et c'est alors le total qui
+	 * tombe juste. Une immobilisation en cours est à part, son bien étant encore à mettre en service, et une avance
+	 * aussi : le bien n'a de fiche qu'une fois livré, sur la facture dont l'avance se déduit (PCG, art. 1212-23).
+	 *
+	 * @param array $discrepanciesOther Les biens que getOtherAccount() a déjà reconnus sur deux comptes, à côté d'écarts
+	 * passés par fillUpdatable()
+	 * @return array<string, array> `otherAccount`, `withoutOperation`, `withoutAsset`, `withoutAssetInProgress` et `advance`
+	 */
+	public static function groupBrutDiscrepancies(array $discrepancies, array $discrepanciesOther = []): array {
+
+		ksort($discrepancies);
+
+		$groups = [
+			'otherAccount' => [],
+			'withoutOperation' => [],
+			'withoutAsset' => [],
+			'withoutAssetInProgress' => [],
+			'advance' => [],
+		];
+
+		if(count($discrepancies) > 1 and abs(round(array_sum(array_column($discrepancies, 'gap')), 2)) <= 1) {
+			$groups['otherAccount'] = $discrepancies;
+		}
+
+		foreach($discrepancies as $class => $discrepancy) {
+
+			if($discrepancy['gap'] < 0) {
+				continue;
+			}
+
+			$classOpposed = array_find_key(
+				$discrepancies,
+				fn(array $discrepancyOpposed, int|string $classOpposed) => (
+					isset($groups['otherAccount'][$classOpposed]) === FALSE and
+					abs(round($discrepancy['gap'] + $discrepancyOpposed['gap'], 2)) <= 1
+				)
+			);
+
+			if($classOpposed !== NULL) {
+				$groups['otherAccount'][$class] = $discrepancy;
+				$groups['otherAccount'][$classOpposed] = $discrepancies[$classOpposed];
+			}
+
+		}
+
+		$discrepanciesLeft = array_diff_key($discrepancies, $groups['otherAccount']);
+
+		foreach($discrepanciesOther as $class => $discrepancy) {
+
+			if(isset($groups['otherAccount'][$class])) {
+
+				$discrepancyGrouped = $groups['otherAccount'][$class];
+
+				$discrepancy['gap'] = round($discrepancy['gap'] + $discrepancyGrouped['gap'], 2);
+				$discrepancy['isUpdatable'] = ($discrepancy['isUpdatable'] or $discrepancyGrouped['isUpdatable']);
+				$discrepancy['isFrozen'] = ($discrepancy['isFrozen'] or $discrepancyGrouped['isFrozen']);
+				$discrepancy['cAsset'] = new \Collection()->mergeCollection($discrepancy['cAsset'])->mergeCollection($discrepancyGrouped['cAsset']);
+
+			}
+
+			$groups['otherAccount'][$class] = $discrepancy;
+
+		}
+
+		ksort($groups['otherAccount']);
+
+		foreach($discrepanciesLeft as $class => $discrepancy) {
+
+			if($discrepancy['gap'] > 0) {
+				$groups['withoutOperation'][$class] = $discrepancy;
+			} else if(in_array((string)$class, AssetSetting::ADVANCE_CLASSES, TRUE)) {
+				$groups['advance'][$class] = $discrepancy;
+			} else if(self::isInProgress((string)$class)) {
+				$groups['withoutAssetInProgress'][$class] = $discrepancy;
+			} else {
+				$groups['withoutAsset'][$class] = $discrepancy;
+			}
+
+		}
+
+		return $groups;
+
+	}
+
+	/**
+	 * `cOperation` : les achats dont la fiche manque au compte (`findMissing()`), sans ceux qu'une écriture inverse a annulés,
+	 * et les avoirs qu'aucune fiche ne déduit encore. Une fiche saisie sans écriture, ou reprise d'un autre logiciel, n'est
+	 * rattachée à aucun achat : nommer l'achat qu'elle représente en ferait créer une seconde. Les achats de
+	 * `$discrepanciesOther` ont déjà leur fiche, sur un autre compte (getOtherAccount()).
+	 *
+	 * `hashes` : les écritures à ouvrir, celles de ces achats, sinon toutes celles du compte qui attendent encore une fiche,
+	 * dans la limite de ce que le livre-journal sait filtrer.
+	 */
+	public static function fillPurchases(\financialYear\FinancialYear $eFinancialYear, array $discrepancies, array $discrepanciesOther = []): array {
+
+		if($discrepancies === []) {
+			return [];
+		}
+
+		$operationIdsOther = array_merge(...array_map(fn(array $discrepancy) => $discrepancy['cOperation']->getIds(), array_values($discrepanciesOther)));
+
+		$cOperation = self::getOperationsByClasses(array_keys($discrepancies), $eFinancialYear)
+			->find(fn($eOperation) => in_array($eOperation['id'], $operationIdsOther) === FALSE);
+
+		$cOperationPurchase = $cOperation->find(fn($eOperation) => self::isPurchase($eOperation));
+		$cOperationCredit = $cOperation->find(fn($eOperation) => $eOperation['type'] === \journal\Operation::CREDIT);
+
+		$reversed = self::getReversedKeys($cOperation);
+
+		foreach($discrepancies as $class => $discrepancy) {
+
+			$isListed = fn(\journal\Operation $eOperation) => (
+				str_starts_with($eOperation['accountLabel'], (string)$class) and
+				in_array(self::getPurchaseKey($eOperation), $reversed) === FALSE
+			);
+
+			$cOperationKept = $cOperationPurchase->find($isListed);
+
+			$cOperationWaiting = new \Collection()->mergeCollection($cOperationKept)->mergeCollection($cOperationCredit->find(fn($eOperation) => (
+				$isListed($eOperation) and
+				$eOperation->acceptAttachAsset() and
+				$eOperation->acceptAttachAssetState()
+			)));
+
+			$cOperationMissing = self::findMissing(
+				[
+					$cOperationPurchase->find(fn($eOperation) => str_starts_with($eOperation['accountLabel'], (string)$class)),
+					$cOperationKept,
+					$cOperationWaiting,
+				],
+				fn(\journal\Operation $eOperation) => $eOperation['type'] === \journal\Operation::CREDIT ? -$eOperation->amountLeftToAttachToAsset() : $eOperation->amountLeftToAttachToAsset(),
+				abs($discrepancy['gap'])
+			);
+
+			$hashes = ($cOperationMissing->empty() ? $cOperationWaiting : $cOperationMissing)->getColumn('hash');
+
+			$discrepancies[$class]['cOperation'] = $cOperationMissing;
+			$discrepancies[$class]['hashes'] = array_slice(array_values(array_unique($hashes)), 0, \journal\OperationLib::HASH_LIMIT);
+
+		}
+
+		return self::fillAttachable($discrepancies);
+
+	}
+
+	/**
+	 * `isAttachable` sur chaque achat : une fiche au moins de son compte peut le recevoir. L'écran du rattachement ne propose
+	 * que les fiches de ce compte exact, et serait vide sans elle.
+	 */
+	private static function fillAttachable(array $discrepancies): array {
+
+		$cOperation = new \Collection();
+
+		foreach($discrepancies as $discrepancy) {
+			$cOperation->mergeCollection($discrepancy['cOperation']);
+		}
+
+		if($cOperation->empty()) {
+			return $discrepancies;
+		}
+
+		$accountLabels = [];
+
+		$cAsset = Asset::model()
+			->select(Asset::getSelection())
+			->whereAccountLabel('IN', array_unique($cOperation->getColumn('accountLabel')))
+			->getCollection();
+
+		foreach($cAsset as $eAsset) {
+
+			if(isset($accountLabels[$eAsset['accountLabel']]) === FALSE and ($eAsset->amountLeftToAttach() > 0 or $eAsset->acceptAttach())) {
+				$accountLabels[$eAsset['accountLabel']] = TRUE;
+			}
+
+		}
+
+		foreach($cOperation as $eOperation) {
+			$eOperation['isAttachable'] = isset($accountLabels[$eOperation['accountLabel']]);
+		}
+
+		return $discrepancies;
+
+	}
+
+	/** Un achat à justifier par une fiche, qu'aucune clôture n'a écrit ni reporté. */
+	private static function isPurchase(\journal\Operation $eOperation): bool {
+
+		return (
+			$eOperation['type'] === \journal\Operation::DEBIT and
+			$eOperation->acceptCreateAsset() and
+			$eOperation->acceptAttachAssetState()
+		);
+
+	}
+
+	private static function getPurchaseKey(\journal\Operation $eOperation): string {
+		return $eOperation['accountLabel'].' '.$eOperation->amountLeftToAttachToAsset();
+	}
+
+	/**
+	 * Les achats qu'une écriture inverse a annulés, par compte et montant. Il ne reste rien d'un avoir déjà déduit d'une
+	 * fiche : il n'annule aucun achat.
+	 */
+	private static function getReversedKeys(\Collection $cOperation): array {
+
+		return array_intersect(
+			$cOperation->find(fn($eOperation) => self::isPurchase($eOperation))->makeArray(self::getPurchaseKey(...)),
+			$cOperation->find(fn($eOperation) => $eOperation['type'] === \journal\Operation::CREDIT)->makeArray(self::getPurchaseKey(...))
+		);
+
+	}
+
+	/**
+	 * Les écritures des comptes donnés, jusqu'à la fin de l'exercice, chacune avec ses fiches. Sans à-nouveaux, son bilan ne
+	 * compte pas celles des exercices d'avant.
+	 */
+	private static function getOperationsByClasses(array $classes, \financialYear\FinancialYear $eFinancialYear): \Collection {
+
+		if($classes === []) {
+			return new \Collection();
+		}
+
+		return \journal\Operation::model()
+			->select([
+				'id', 'date', 'description', 'accountLabel', 'type', 'amount', 'hash', 'isOpening',
+				'financialYear' => ['accountingMode'],
+				'cOperationAsset' => \journal\OperationAssetLib::delegateByOperation(),
+			])
+			->or(...array_map(
+				fn(int|string $class) => fn() => $this->whereAccountLabel('LIKE', $class.'%'),
+				$classes
+			))
+			->whereFinancialYear($eFinancialYear, if: $eFinancialYear->hasOpeningBalance() === FALSE)
+			->whereDate('<=', $eFinancialYear['endDate'])
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+	}
+
+	/**
+	 * Les fiches ou les achats qui font l'écart d'un compte, quand leur montant le prouve : la première liste dont le total est
+	 * l'écart au centime, sinon le seul élément de la première qui a ce montant. Autrement la collection est vide, rien ne
+	 * disant lesquels sont en cause.
+	 *
+	 * @param array<int, \Collection> $collections
+	 */
+	private static function findMissing(array $collections, \Closure $getAmount, float $missing): \Collection {
+
+		foreach($collections as $c) {
+			if(round($c->sum($getAmount), 2) === $missing) {
+				return $c;
+			}
+		}
+
+		$c = first($collections)->find(fn(\Element $e) => round($getAmount($e), 2) === $missing);
+
+		return $c->count() === 1 ? $c : new \Collection();
+
 	}
 
 	/**
@@ -1369,7 +2229,17 @@ class AssetLib extends \asset\AssetCrud {
 
 		$data = [];
 
-		$processYear = function(\financialYear\FinancialYear $eFY, string $prefix) use (&$data): void {
+		$lineEmpty = fn(string $assetClass): array => [
+			'class' => $assetClass,
+			'currentBrut' => 0.0,
+			'currentDepreciation' => 0.0,
+			'currentNet' => 0.0,
+			'comparisonBrut' => 0.0,
+			'comparisonDepreciation' => 0.0,
+			'comparisonNet' => 0.0,
+		];
+
+		$processYear = function(\financialYear\FinancialYear $eFY, string $prefix) use (&$data, $lineEmpty): void {
 
 			// Le bilan part TOUJOURS des écritures : brut = comptes 2xx, amortissement = comptes 28x,
 			// sur les écritures de l'exercice (à-nouveau du 1er jour + mouvements de l'année), comme le
@@ -1391,18 +2261,12 @@ class AssetLib extends \asset\AssetCrud {
 				->having('amount != 0')
 				->getCollection();
 
+			$classesBrut = [];
+
 			foreach($cBrutByClass as $line) {
 				$assetClass = $line['class'];
-				if(isset($data[$assetClass]) === FALSE) {
-					$data[$assetClass] = [
-						'class' => $assetClass,
-						'currentBrut' => 0.0,
-						'currentDepreciation' => 0.0,
-						'currentNet' => 0.0,
-						'comparisonBrut' => 0.0,
-						'comparisonDepreciation' => 0.0,
-						'comparisonNet' => 0.0];
-				}
+				$classesBrut[] = $assetClass;
+				$data[$assetClass] ??= $lineEmpty($assetClass);
 				$data[$assetClass][$prefix.'Brut'] = round((float)$line['amount'], 2);
 				$data[$assetClass][$prefix.'Net']  = round($data[$assetClass][$prefix.'Brut'] - $data[$assetClass][$prefix.'Depreciation'], 2);
 			}
@@ -1428,11 +2292,15 @@ class AssetLib extends \asset\AssetCrud {
 				->having('amount != 0')
 				->getCollection();
 
+			$amortizationByClass = [];
+
 			foreach($cAmortizationByClass as $line) {
 				$assetClass = mb_substr(\account\AccountLabelLib::getClassFromAmortizationOrDepreciationClass($line['class']), 0, 3);
-				if(isset($data[$assetClass]) === FALSE) {
-					continue;
-				}
+				$amortizationByClass[$assetClass] = round(($amortizationByClass[$assetClass] ?? 0.0) + (float)$line['amount'], 2);
+				// Un FEC peut amortir un bien sur la racine voisine de son brut (2812 pour un 215) : l'écriture reste
+				// au bilan sur une ligne sans brut. Écartée, elle manquerait à l'actif d'un exercice clos, qui ne
+				// s'équilibrerait plus, et au résultat affiché d'un exercice ouvert.
+				$data[$assetClass] ??= $lineEmpty($assetClass);
 				$data[$assetClass][$prefix.'Depreciation'] = round($data[$assetClass][$prefix.'Depreciation'] + (float)$line['amount'], 2);
 				$data[$assetClass][$prefix.'Net']          = round($data[$assetClass][$prefix.'Brut'] - $data[$assetClass][$prefix.'Depreciation'], 2);
 			}
@@ -1444,7 +2312,26 @@ class AssetLib extends \asset\AssetCrud {
 			// dotation non écriturée est réinjectée au résultat par getUnbookedAmortization → équilibre.
 			if($eFY->isClosed() === FALSE) {
 
-				foreach(self::getAssetsByFinancialYear($eFY) as $eAsset) {
+				$cAsset = self::getAssetsByFinancialYear($eFY);
+
+				// Une fiche sortie dans l'exercice, dernier jour compris : sa sortie a écrit sa dotation et soldé son
+				// amortissement au journal
+				$isResumed = fn(Asset $eAsset): bool => (
+					(float)$eAsset['economicAmortization'] > 0.0 and
+					$eAsset['acquisitionDate'] <= $eFY['endDate'] and
+					($eAsset['endedDate'] === NULL or $eAsset['endedDate'] > $eFY['endDate'])
+				);
+
+				$resumedByClass = [];
+
+				foreach($cAsset as $eAsset) {
+					if($isResumed($eAsset)) {
+						$assetClass = mb_substr($eAsset['accountLabel'], 0, 3);
+						$resumedByClass[$assetClass] = round(($resumedByClass[$assetClass] ?? 0.0) + (float)$eAsset['economicAmortization'], 2);
+					}
+				}
+
+				foreach($cAsset as $eAsset) {
 
 					if($eAsset['acquisitionDate'] > $eFY['endDate']) {
 						continue;
@@ -1456,8 +2343,14 @@ class AssetLib extends \asset\AssetCrud {
 
 					$assetClass = mb_substr($eAsset['accountLabel'], 0, 3);
 
-					// Immo absente du journal (fiche non écriturée) → hors bilan
-					if(isset($data[$assetClass]) === FALSE) {
+					// Immo absente du journal (fiche non écriturée) → hors bilan. Une fiche reprise avec son cumul est au
+					// journal par cet amortissement, même quand le FEC a mis son brut sur une autre racine : la clôture la
+					// dotera. Quand il ne couvre pas, à 1 € près, les cumuls de toutes ces fiches de la racine, rien ne dit
+					// lesquelles sont au journal, et aucune ne compte.
+					if(
+						in_array($assetClass, $classesBrut, TRUE) === FALSE and
+						($isResumed($eAsset) === FALSE or ($amortizationByClass[$assetClass] ?? 0.0) + 1 < $resumedByClass[$assetClass])
+					) {
 						continue;
 					}
 
@@ -1492,6 +2385,30 @@ class AssetLib extends \asset\AssetCrud {
 
 		ksort($data);
 		return $data;
+
+	}
+
+	/**
+	 * Supprime une fiche depuis l'écran, qui l'a jugée à la lecture : une clôture qui l'a dotée depuis retire le droit de
+	 * la supprimer, sans quoi la dotation resterait au journal sans sa fiche. Les exercices puis la fiche se verrouillent
+	 * dans l'ordre d'`updateAll()`.
+	 */
+	public static function deleteUnderLock(Asset $e): void {
+
+		Asset::model()->beginTransaction();
+
+			\financialYear\FinancialYearLib::lockAll();
+
+			$eAssetLocked = self::lock($e);
+
+			if($eAssetLocked->empty() or $eAssetLocked->acceptDelete() === FALSE) {
+				Asset::model()->commit();
+				throw new \FailAction('asset\Asset::update.frozen');
+			}
+
+			self::delete($e);
+
+		Asset::model()->commit();
 
 	}
 
@@ -1609,7 +2526,8 @@ class AssetLib extends \asset\AssetCrud {
 	 */
 	public static function getStartedBeforeFirstFinancialYear(): \Collection {
 
-		$eFinancialYearFirst = \financialYear\FinancialYearLib::getAll()
+		// Un clone : sort() trie en place la liste que FinancialYearLib garde en mémoire
+		$eFinancialYearFirst = (clone \financialYear\FinancialYearLib::getAll())
 			->sort(['startDate' => SORT_ASC])
 			->first();
 
@@ -1627,6 +2545,83 @@ class AssetLib extends \asset\AssetCrud {
 			->whereStatus('IN', [Asset::ONGOING, Asset::ENDED])
 			->sort(['startDate' => SORT_ASC])
 			->getCollection();
+
+	}
+
+	/**
+	 * Les écritures des exercices suivants qui changent déjà la valeur d'une fiche que cet exercice porte : sa clôture les
+	 * compterait dans son bilan et dans ses dotations.
+	 *
+	 * Seulement celles qui se dissocient, le geste que la clôture demande : sur un bien déjà amorti, la refuser serait sans
+	 * issue. Une fiche sortie n'y est pas non plus, sa sortie a compté son prix de revient.
+	 */
+	public static function getOperationsAddedAfter(\financialYear\FinancialYear $eFinancialYear): \Collection {
+
+		$cFinancialYearNext = \financialYear\FinancialYearLib::getNextFinancialYears($eFinancialYear);
+
+		if($cFinancialYearNext->empty()) {
+			return new \Collection();
+		}
+
+		$cAsset = Asset::model()
+			->select(Asset::getSelection())
+			->whereId('IN', new \journal\OperationAssetModel()
+				->select('asset')
+				->whereMode(\journal\OperationAsset::ADD)
+				->whereOperation('IN', new \journal\OperationModel()
+					->select('id')
+					->whereFinancialYear('IN', $cFinancialYearNext)
+					->getSql())
+				->getSql())
+			->whereStatus('NOT IN', [Asset::SOLD, Asset::SCRAPPED])
+			->sort(['acquisitionDate' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		$cOperationAsset = new \Collection();
+
+		foreach($cAsset as $eAsset) {
+
+			if($eAsset->isCarriedAt($eFinancialYear) === FALSE) {
+				continue;
+			}
+
+			foreach($eAsset->getAddedAfter($eFinancialYear) as $eOperationAsset) {
+
+				if($eOperationAsset->acceptUnattach()) {
+
+					// La fiche et l'exercice entiers, pour ce qui reste à faire de l'écriture une fois dissociée
+					$eOperationAsset['asset'] = $eAsset;
+					$eOperationAsset['operation']['financialYear'] = $cFinancialYearNext[$eOperationAsset['operation']['financialYear']['id']];
+					$eOperationAsset['eFinancialYearOpen'] = $eAsset->getPreviousOpen($eOperationAsset['operation']);
+					$cOperationAsset[] = $eOperationAsset;
+
+				}
+
+			}
+
+		}
+
+		if($cOperationAsset->empty()) {
+			return $cOperationAsset;
+		}
+
+		// Toutes les lignes de chaque écriture et sa ligne de cahier de caisse : ce qui peut empêcher de la supprimer
+		$cOperation = \journal\Operation::model()
+			->select([
+				'id', 'hash',
+				'cOperationHash' => \journal\Operation::getSelection()['cOperationHash'],
+				'cash' => \cash\Cash::model()
+					->select('id')
+					->delegateElement('accountingHash', propertyParent: 'hash'),
+			])
+			->whereId('IN', $cOperationAsset->getColumnCollection('operation'))
+			->getCollection(index: 'id');
+
+		foreach($cOperationAsset as $eOperationAsset) {
+			$eOperationAsset['operation']->merge($cOperation[$eOperationAsset['operation']['id']]->extracts(['cOperationHash', 'cash']));
+		}
+
+		return $cOperationAsset;
 
 	}
 
@@ -1843,9 +2838,14 @@ class AssetLib extends \asset\AssetCrud {
 
 	}
 
+	/** Un compte qui porte un bien : la classe 2, sans les amortissements (28x) ni les dépréciations (29x), qui corrigent la valeur d'une fiche. */
 	public static function isAsset(string $class): bool {
 
-		return str_starts_with($class, \account\AccountSetting::ASSET_GENERAL_CLASS) and str_starts_with($class, \account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS) === FALSE;
+		return (
+			str_starts_with($class, \account\AccountSetting::ASSET_GENERAL_CLASS) and
+			str_starts_with($class, \account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS) === FALSE and
+			str_starts_with($class, \account\AccountSetting::ASSET_DEPRECIATION_CLASS) === FALSE
+		);
 
 	}
 
@@ -1860,11 +2860,20 @@ class AssetLib extends \asset\AssetCrud {
 
 		\journal\Operation::model()->beginTransaction();
 
+			// La page a lu le lien avant la transaction : deux dissociations lancées ensemble l'y trouvent toutes les deux.
+			// Sous le verrou de la fiche, la seconde le trouve effacé et ne corrige pas la valeur une seconde fois
+			self::lock($eAsset);
+
 			$eOperationAsset = \journal\OperationAsset::model()
-				->select(\journal\OperationAsset::getSelection())
+				->select(['mode', 'amount'])
 				->whereOperation($eOperation)
 				->whereAsset($eAsset)
-				->get();
+				->getForUpdate();
+
+			if($eOperationAsset->empty()) {
+				\journal\Operation::model()->commit();
+				throw new \FailAction('asset\Asset::unattach.already');
+			}
 
 			if($eOperationAsset['mode'] === \journal\OperationAsset::ADD) {
 
@@ -2115,15 +3124,21 @@ class AssetLib extends \asset\AssetCrud {
 	 * DISPOSAL, sur le 28x, le 657 et le compte du bien. C'est la classe 7 qui départage le produit
 	 * de la sortie.
 	 */
-	public static function getDisposalProducts(Asset $eAsset): \Collection {
+	public static function getDisposalProducts(Asset $eAsset, bool $lock = FALSE): \Collection {
 
 		if($eAsset->empty()) {
 			return new \Collection();
 		}
 
+		$mOperationAsset = \journal\OperationAsset::model();
+
+		if($lock) {
+			$mOperationAsset->option('for-update');
+		}
+
 		// Sélection explicite : celle d'OperationAsset ne porte de l'écriture que son compte et son
 		// hash, alors que le panneau en attend le montant, la date et l'acquéreur, et la cession son taux.
-		return \journal\OperationAsset::model()
+		return $mOperationAsset
 			->select([
 				'operation' => ['id', 'accountLabel', 'amount', 'date', 'hash', 'vatRate', 'thirdParty' => ['id', 'name']],
 			])
@@ -2151,9 +3166,10 @@ class AssetLib extends \asset\AssetCrud {
 	 *
 	 * Un apport et un retrait n'encaissent aucun prix, et leur contrepartie suit le motif. L'apport reçoit des
 	 * titres, au compte `$titlesClass` (261, ou 271 sans lien durable) pour la valeur hors taxe, et la TVA, que
-	 * la société verse à l'apporteur qui en est redevable (article 283 du CGI), attend au 462 l'opération
-	 * bancaire de ce versement (décision 13). Le retrait débite le compte de l'exploitant (108) du montant
-	 * toutes taxes comprises : c'est lui qui prend le bien, et lui qui paie la taxe. Aucun règlement ne le suit.
+	 * la société verse à l'apporteur qui en est redevable (article 283 du CGI ; repris au 1er janvier 2027 par
+	 * CIBS, art. L215-2), attend au 462 l'opération bancaire de ce versement (décision 13). Le retrait débite le compte
+	 * de l'exploitant (108) du montant toutes taxes comprises : c'est lui qui prend le bien, et lui qui paie la taxe.
+	 * Aucun règlement ne le suit.
 	 *
 	 * Le produit va au compte `$productClass` : le 757, ou le 7671 pour des titres (`Asset::getDisposalProductClass()`).
 	 *
@@ -3389,9 +4405,9 @@ class AssetLib extends \asset\AssetCrud {
 	 */
 	public static function getAcquisitionTax(\structure\Structure $eStructure, Asset $eAsset): float {
 
-		$eAsset->expects(['value', 'acquisitionVat', 'splitFrom']);
+		$eAsset->expects(['value', 'acquisitionVat']);
 
-		$eAssetOrigin = self::getSplitOrigin($eAsset);
+		$eAssetOrigin = new Asset(['id' => self::getSplitOrigins([$eAsset['id']])[$eAsset['id']]]);
 
 		$cOperationAsset = \journal\OperationAsset::model()
 			->select(['amount', 'operation' => ['type', 'amount', 'hash']])
@@ -3458,21 +4474,31 @@ class AssetLib extends \asset\AssetCrud {
 
 	}
 
-	/** La fiche dont une part conservée descend, de cession partielle en cession partielle. */
-	private static function getSplitOrigin(Asset $eAsset): Asset {
+	/**
+	 * La fiche dont chaque part conservée descend, de cession partielle en cession partielle, par une requête à chaque rang.
+	 * Une fiche qui ne vient d'aucune cession est sa propre origine, comme une part dont la fiche d'origine n'existe plus.
+	 *
+	 * @return array<int, int> L'origine, par identifiant de fiche
+	 */
+	private static function getSplitOrigins(array $ids): array {
 
-		$eAssetOrigin = $eAsset;
+		$origins = array_combine($ids, $ids);
+		$idsToRead = $ids;
 
-		while($eAssetOrigin['splitFrom']->notEmpty()) {
+		while($idsToRead !== []) {
 
-			$eAssetOrigin = Asset::model()
+			$cAssetKept = Asset::model()
 				->select(['id', 'splitFrom'])
-				->whereId($eAssetOrigin['splitFrom']['id'])
-				->get();
+				->join(new AssetModel(), 'm1.splitFrom = m2.id')
+				->where('m1.id', 'IN', $idsToRead)
+				->getCollection(index: 'id');
+
+			$origins = array_map(fn(int $id) => $cAssetKept->offsetExists($id) ? $cAssetKept[$id]['splitFrom']['id'] : $id, $origins);
+			$idsToRead = $cAssetKept->getColumnCollection('splitFrom')->getIds();
 
 		}
 
-		return $eAssetOrigin;
+		return $origins;
 
 	}
 
@@ -4155,14 +5181,39 @@ class AssetLib extends \asset\AssetCrud {
 		Asset::model()->beginTransaction();
 
 		try {
+
+			// Deux ventes lancées ensemble se rangent derrière le verrou de la fiche, et la seconde trouve la pièce de
+			// la première : relue en `for-update`, la lecture rend la dernière version validée et non l'instantané
+			self::lock($eAsset);
+
+			if(self::getDisposalProducts($eAsset, lock: TRUE)->notEmpty()) {
+				throw new \FailAction('asset\Asset::sold.already');
+			}
+
 			self::update($eAsset, ['vatRate']);
 			self::writeSale($eAsset);
+
 		} catch(\Throwable $e) {
 			Asset::model()->rollBack();
 			throw $e;
 		}
 
 		Asset::model()->commit();
+
+	}
+
+	/**
+	 * La fiche relue sous verrou, dans la transaction de l'appelant, avec ce que `acceptDispose()`,
+	 * `isSaleWrittenFromSheet()` et `acceptUpdateStartDate()` lisent. La sortie, la vente depuis la fiche et le
+	 * rattachement d'un produit de cession (`AssetLib::attach()`, `OperationAssetLib::createFromSelection()`) la
+	 * prennent avant d'écrire.
+	 */
+	public static function lock(Asset $eAsset): Asset {
+
+		return Asset::model()
+			->select(['id', 'status', 'isGrant', 'accountLabel', 'disposalReason', 'startDate', 'endedDate', 'economicAmortization', 'excessAmortization', 'splitFrom', 'resumeDate', 'economicMode', 'fiscalMode'])
+			->whereId($eAsset)
+			->getForUpdate();
 
 	}
 
@@ -4178,6 +5229,16 @@ class AssetLib extends \asset\AssetCrud {
 		Asset::model()->beginTransaction();
 
 		try {
+
+			// Une clôture dote les biens qu'elle a lus à l'actif : la sortie l'attend, pour ne pas doter le même exercice une
+			// seconde fois (`amortizeBeforeDisposal()`) ni oublier cette dotation dans la valeur nette sortie
+			\financialYear\FinancialYearLib::lockAll();
+
+			// La page a jugé `acceptDispose()` avant la transaction : deux sorties lancées ensemble l'y passent toutes
+			// les deux. Relue sous le verrou de la fiche, la seconde attend la première et trouve le bien sorti
+			if(self::lock($eAsset)->acceptDispose() === FALSE) {
+				throw new \FailAction('asset\Asset::disposed.already');
+			}
 
 			AllocationLib::createFromInput($eAsset, $input);
 
@@ -4248,7 +5309,26 @@ class AssetLib extends \asset\AssetCrud {
 
 		\journal\OperationAsset::model()->beginTransaction();
 
-			\journal\OperationAssetLib::create($eOperationAsset);
+			// La garde `alreadySold` de `OperationAsset::properties()` est jugée avant la transaction : relue ici sous le
+			// verrou de la fiche, comme dans `sell()`
+			if($eOperationAsset['mode'] === \journal\OperationAsset::DISPOSAL) {
+
+				self::lock($eOperationAsset['asset']);
+
+				if(self::getDisposalProducts($eOperationAsset['asset'], lock: TRUE)->notEmpty()) {
+					\journal\OperationAsset::model()->commit();
+					throw new \FailAction('journal\OperationAsset::operation.alreadySold');
+				}
+
+			}
+
+			// Deux envois du même rattachement passent ensemble la garde `alreadyAttached` de `OperationAsset::properties()`
+			try {
+				\journal\OperationAssetLib::create($eOperationAsset);
+			} catch(\DuplicateException) {
+				\journal\OperationAsset::model()->commit();
+				throw new \FailAction('journal\OperationAsset::operation.alreadyAttached');
+			}
 
 			if($eOperationAsset['mode'] === \journal\OperationAsset::ADD) {
 
@@ -4510,6 +5590,8 @@ class AssetLib extends \asset\AssetCrud {
 	 *
 	 * La part se saisit en valeur d'acquisition, celle que la facture donne à ce qui est cédé, et non en
 	 * base amortissable, que l'utilisateur ne connaît pas : avec une valeur résiduelle, les deux diffèrent.
+	 *
+	 * Une part nulle ou négative, arrondie au centime, ne cède rien : elle est refusée sous son champ.
 	 */
 	public static function getDisposedValue(Asset $eAsset, array $input): ?float {
 
@@ -4517,6 +5599,10 @@ class AssetLib extends \asset\AssetCrud {
 
 		if($disposedValue === NULL) {
 			return NULL;
+		}
+
+		if($disposedValue <= 0.0) {
+			throw new \FailAction('asset\Asset::disposedValue.check');
 		}
 
 		return ($disposedValue >= (float)$eAsset['value']) ? NULL : $disposedValue;
@@ -4639,7 +5725,7 @@ class AssetLib extends \asset\AssetCrud {
 	 * alors que son bien d'origine les comptait en réputé, et la liasse ne les compterait plus nulle part. Elle garde
 	 * donc sa part du cumul déclaré et la même date. Un bien qui pouvait déclarer ces années sans l'avoir fait, et dont
 	 * le réputé courait déjà, lui laisse un cumul nul à sa mise en service. Ailleurs, aucune année d'avant le premier
-	 * exercice n'est réputée, et la part conservée reste une fiche reprise, modifiable par l'API comme avant.
+	 * exercice n'est réputée, et la part conservée reste une fiche reprise, modifiable tant que son origine ne la fige pas.
 	 */
 	private static function getFiscalAmortizationBeforeKept(Asset $eAsset, float $kept): array {
 

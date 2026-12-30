@@ -121,13 +121,13 @@ new AdaptativeView('doUpdateFeatures', function($data, AjaxTemplate $t) {
 	$t->qs('.community-tabs-row')->outerHtml(\structure\StructureCommunityUi::getTabsRow($tabs, 'settings'));
 	$t->qs('.structure-bar')->outerHtml(\structure\StructureCommunityUi::getBar($tokens));
 	$t->qs('#structure-nav')->outerHtml(\structure\StructureCommunityUi::getBarSheets($tokens));
-	$t->js()->success('amap', $data->fqn);
+	$t->js()->success('amap', $data->fqn, ['webpages' => $data->cWebpage->getColumn('title')]);
 
 });
 
 new AdaptativeView('/amap/{id@int}/charte', function($data, AmapTemplate $t) {
 
-	$t->title = s("La charte de {value}", $data->eStructure['name']);
+	$t->title = s("Charte · {value}", $data->eStructure['name']);
 	$t->canonical = \amap\ConfigurationUi::urlCharterAbsolute($data->eStructure);
 	$t->subNav = 'membership';
 
@@ -148,7 +148,7 @@ new AdaptativeView('/amap/{id@int}/charte', function($data, AmapTemplate $t) {
 
 new AdaptativeView('/ferme/{id}/configuration/formulaire', function($data, AmapTemplate $t) {
 
-	$t->title = s("Le formulaire d'adhésion de {value}", $data->e['name']);
+	$t->title = s("Formulaire d'adhésion · {value}", $data->e['name']);
 	$t->canonical = \amap\ConfigurationUi::urlForm($data->e);
 	$t->nav = 'settings';
 
@@ -162,7 +162,7 @@ new AdaptativeView('/ferme/{id}/configuration/formulaire', function($data, AmapT
 
 new AdaptativeView('/ferme/{id}/configuration/fonctionnalites', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les paramètres de {value}", $data->e['name']);
+	$t->title = s("Paramètres · {value}", $data->e['name']);
 	$t->canonical = \amap\ConfigurationUi::urlFeatures($data->e);
 	$t->nav = 'settings';
 
@@ -174,7 +174,7 @@ new AdaptativeView('/ferme/{id}/configuration/fonctionnalites', function($data, 
 
 new AdaptativeView('/ferme/{id}/configuration/charte', function($data, AmapTemplate $t) {
 
-	$t->title = s("La charte de {value}", $data->e['name']);
+	$t->title = s("Charte · {value}", $data->e['name']);
 	$t->canonical = \amap\ConfigurationUi::urlCharterSettings($data->e);
 	$t->nav = 'settings';
 
@@ -186,7 +186,7 @@ new AdaptativeView('/ferme/{id}/configuration/charte', function($data, AmapTempl
 
 new AdaptativeView('/ferme/{id}/configuration/cotisation', function($data, AmapTemplate $t) {
 
-	$t->title = s("La cotisation de {value}", $data->e['name']);
+	$t->title = s("Cotisation · {value}", $data->e['name']);
 	$t->canonical = \amap\ConfigurationUi::urlMembership($data->e);
 	$t->nav = 'settings';
 
@@ -202,7 +202,7 @@ new AdaptativeView('/ferme/{id}/configuration/cotisation', function($data, AmapT
 
 new AdaptativeView('/ferme/{id}/configuration/permanences', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les permanences de {value}", $data->e['name']);
+	$t->title = s("Permanences · {value}", $data->e['name']);
 	$t->canonical = \amap\ConfigurationUi::urlDuty($data->e);
 	$t->nav = 'settings';
 
@@ -214,7 +214,7 @@ new AdaptativeView('/ferme/{id}/configuration/permanences', function($data, Amap
 
 new AdaptativeView('/ferme/{id}/configuration/rappels', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les rappels aux adhérents de {value}", $data->e['name']);
+	$t->title = s("Rappels aux adhérents · {value}", $data->e['name']);
 	$t->canonical = \amap\ConfigurationUi::urlRemind($data->e);
 	$t->nav = 'settings';
 

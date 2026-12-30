@@ -29,6 +29,9 @@ class LogSetting extends \Settings {
 	const EVENT_FINANCIAL_YEAR_IMPORT_CANCEL = 'financial-year-import-cancel';
 	const EVENT_FINANCIAL_YEAR_IMPORT_WITHDRAW = 'financial-year-import-withdraw';
 	const EVENT_FINANCIAL_YEAR_IMPORT_UNVALIDATE = 'financial-year-import-unvalidate';
+	const EVENT_FINANCIAL_YEAR_IMPORT_VAT_RULE = 'financial-year-import-vat-rule';
+	const EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY = 'financial-year-import-third-party';
+	const EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY_RESTORE = 'financial-year-import-third-party-restore';
 	const EVENT_FINANCIAL_YEAR_IMPORT_RULES = 'financial-year-import-rules';
 	const EVENT_FINANCIAL_YEAR_IMPORT_WARNING = 'financial-year-import-warning';
 	const EVENT_FINANCIAL_YEAR_CLOSE = 'financial-year-close';
@@ -98,6 +101,7 @@ class LogSetting extends \Settings {
 	const EVENT_OPERATION_DELETE = 'operation-delete';
 	const EVENT_OPERATION_CREATE = 'operation-create';
 	const EVENT_OPERATION_UPDATE = 'operation-update';
+	const EVENT_OPERATION_MERGE = 'operation-merge';
 	const EVENT_OPERATION_LETTER = 'operation-letter';
 	const EVENT_OPERATION_UNLETTER = 'operation-unletter';
 	const EVENT_OPERATION_QUICK = 'operation-quick';
@@ -248,6 +252,9 @@ class LogSetting extends \Settings {
 		self::EVENT_FINANCIAL_YEAR_IMPORT_CANCEL => [Log::ACCOUNTING, Log::USER],
 		self::EVENT_FINANCIAL_YEAR_IMPORT_WITHDRAW => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
 		self::EVENT_FINANCIAL_YEAR_IMPORT_UNVALIDATE => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
+		self::EVENT_FINANCIAL_YEAR_IMPORT_VAT_RULE => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
+		self::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
+		self::EVENT_FINANCIAL_YEAR_IMPORT_THIRD_PARTY_RESTORE => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
 		self::EVENT_FINANCIAL_YEAR_IMPORT_RULES => [Log::ACCOUNTING, Log::USER],
 		self::EVENT_FINANCIAL_YEAR_IMPORT_WARNING => [Log::ACCOUNTING, Log::USER],
 		self::EVENT_FINANCIAL_YEAR_CLOSE => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
@@ -327,6 +334,8 @@ class LogSetting extends \Settings {
 		self::EVENT_OPERATION_CREATE => [Log::ACCOUNTING, Log::USER],
 		self::EVENT_OPERATION_UPDATE => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
 		self::EVENT_OPERATION_DELETE => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
+		// La seule trace des deux groupes d'avant : aucune table ne garde leur hash
+		self::EVENT_OPERATION_MERGE => [Log::ACCOUNTING, Log::USER, self::LOG_RETENTION_LEGAL],
 		self::EVENT_OPERATION_LETTER => [Log::ACCOUNTING, Log::USER],
 		self::EVENT_OPERATION_UNLETTER => [Log::ACCOUNTING, Log::USER],
 		self::EVENT_OPERATION_QUICK => [Log::ACCOUNTING, Log::USER],

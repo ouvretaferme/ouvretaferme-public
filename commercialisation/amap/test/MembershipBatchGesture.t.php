@@ -145,9 +145,9 @@ class MembershipBatchGestureTest extends MembershipDueFixtureTest {
 		$eMembershipDue = $eCustomer['cMembershipDue'][$eMembership['id']];
 
 		$this->assertEquals(
-			[TRUE, TRUE, FALSE, FALSE, TRUE],
+			[TRUE, TRUE, FALSE, TRUE, TRUE],
 			$this->describe($eCustomer, $eMembershipDue),
-			'sans moyen annoncé, l\'adhérent d\'une AMAP au chèque ne se coche pas pour « Changer le moyen de règlement » seulement'
+			'sans moyen annoncé, l\'adhérent d\'une AMAP au chèque ne se coche pas pour « Marquer réglées », qui demande le moyen, et pour « Changer le moyen de règlement »'
 		);
 
 	}

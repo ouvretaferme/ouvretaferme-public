@@ -18,7 +18,7 @@ namespace amap;
  *    cochée d'avance.
  *
  * Décor : `AmapFixtureTest`, les deux structures du producteur du décor, complètes par le semis et
- * rendues incomplètes dans la transaction de chaque méthode, sauf la troisième qui valide la sienne.
+ * rendues incomplètes dans la transaction de chaque méthode.
  *
  * Lancement : dev/test package=amap file=ProducerLegalEntry
  */
@@ -71,79 +71,44 @@ class ProducerLegalEntryTest extends AmapFixtureTest {
 
 	}
 
-	/**
-	 * Hors de la transaction de `setUp()` : le refus dans `InviteLib::accept()` annule toute la pile, et
-	 * c'est ce qu'elle a écrit avant qu'il faut voir défait.
-	 */
+	/** Ce que `InviteLib::accept()` a écrit avant de refuser est défait. */
 	public function testRefusedInvitationIsNotConsumed(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
 
-		$this->leaveTransaction();
+		$this->unlegalize($this->structureFirst, []);
+		$this->unlegalize($this->structureSecond, []);
 
-		$eInvite = new \structure\Invite();
+		$eStructureAmap = $this->getStructure($this->amap);
 
-		try {
+		$eInvite = new \structure\Invite([
+			'structure' => $eStructureAmap,
+			'type' => \structure\Invite::MEMBER,
+			'memberRole' => \structure\RoleLib::getOne($eStructureAmap, 'producer'),
+			'email' => NULL,
+			'notifyEmail' => FALSE
+		]);
 
-			$this->unlegalize($this->structureFirst, []);
-			$this->unlegalize($this->structureSecond, []);
+		\structure\InviteLib::create($eInvite);
 
-			$eStructureAmap = $this->getStructure($this->amap);
+		$eInvite = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
+		$eUser = $this->getUser($this->userProducer);
 
-			$eInvite = new \structure\Invite([
-				'structure' => $eStructureAmap,
-				'type' => \structure\Invite::MEMBER,
-				'memberRole' => \structure\RoleLib::getOne($eStructureAmap, 'producer'),
-				'email' => NULL,
-				'notifyEmail' => FALSE
-			]);
+		\user\ConnectionLib::setOnline($eUser);
 
-			\structure\InviteLib::create($eInvite);
+		\structure\InviteLib::prepareShare($eInvite);
 
-			$eInvite = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
-			$eUser = $this->getUser($this->userProducer);
+		$eInvite['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
 
-			\user\ConnectionLib::setOnline($eUser);
+		$fw = new \FailWatch();
 
-			\structure\InviteLib::prepareShare($eInvite);
-
-			$eInvite['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
-
-			$fw = new \FailWatch();
-
-			$this->assertFalse(\structure\InviteLib::accept($eInvite, $eUser, $eInvite['eProducer']['producer']), 'l\'acceptation est refusée');
-			$this->assertTrue($fw->has('Producer::legal'), json_encode($fw->get()));
-			$this->assertEquals(0, $this->countProducers($this->structureFirst), 'aucune ligne');
-			$this->assertEquals(0, \structure\Invite::model()->whereId($eInvite['id'])->getValue('used'), 'l\'invitation reste à accepter');
-			$this->assertEquals(0, \structure\Member::model()->whereUser($eUser)->whereStructure($this->amap)->count(), 'aucune adhésion à l\'AMAP');
-
-		} finally {
-
-			if($eInvite->exists()) {
-				\structure\Invite::model()
-					->whereId($eInvite['id'])
-					->delete();
-			}
-
-			// Ce qu'une acceptation passée à tort aurait validé, pour que le rouge reste dans cette méthode
-			Producer::model()
-				->whereAmap($this->amap)
-				->whereProducer('IN', [$this->structureFirst, $this->structureSecond])
-				->delete();
-
-			\structure\Member::model()
-				->whereUser($this->userProducer)
-				->whereStructure($this->amap)
-				->delete();
-
-			foreach([$this->structureFirst, $this->structureSecond] as $structure) {
-				\structure\FeatureLib::updateFeature($this->getStructure($structure), 'hasAmap', FALSE);
-				$this->seedLegal($this->getStructure($structure));
-			}
-
-		}
+		$this->assertFalse(\structure\InviteLib::accept($eInvite, $eUser, $eInvite['eProducer']['producer']), 'l\'acceptation est refusée');
+		$this->assertTrue($fw->has('Producer::legal'), json_encode($fw->get()));
+		$this->assertEquals(0, $this->countProducers($this->structureFirst), 'aucune ligne');
+		$this->assertEquals(0, \structure\Invite::model()->whereId($eInvite['id'])->getValue('used'), 'l\'invitation reste à accepter');
+		$this->assertEquals(0, \structure\Member::model()->whereUser($eUser)->whereStructure($this->amap)->count(), 'aucune adhésion à l\'AMAP');
 
 	}
 

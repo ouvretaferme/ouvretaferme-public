@@ -10,7 +10,8 @@ require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
  * saisie depuis la banque.
  *
  * Restent ouverts les reports saisis à la main et le lien sans contrepartie d'un import FEC (`FecAttachLib`), qui laisse
- * la lettre en place. L'engagement ferme tout rattachement, et le dit comme avant.
+ * la lettre en place. À l'engagement, où une écriture qui porte sa banque se rattache, l'ouverture est refusée par le
+ * même message.
  *
  * Les pages sont rejouées pour de vrai (`PageReplayFixture`), sur l'exercice choisi en mémoire : le passer dans
  * l'adresse l'enregistrerait dans Redis comme l'exercice affiché du compte du décor, que la transaction ne remet pas.
@@ -163,8 +164,8 @@ class OpeningAttachTest extends \bank\BankFixtureTest {
 
 	}
 
-	/** L'engagement refuse déjà tout rattachement : sa réponse ne change pas. */
-	public function testAccrualKeepsItsRefusal(): void {
+	/** À l'engagement, l'ouverture est refusée par son nom, avec ou sans ligne de banque. */
+	public function testAccrualRefusesAnOpeningByItsName(): void {
 
 		if($this->requireOpeningDecor() === FALSE) {
 			return;
@@ -180,21 +181,21 @@ class OpeningAttachTest extends \bank\BankFixtureTest {
 
 					$label = 'engagement, lettre '.$hashLetter.', '.$route.' : ';
 
-					$cOperation = $this->createOpening($hashLetter, TRUE, NULL, FALSE);
-					$before = $this->readState($cOperation);
+					foreach([FALSE, TRUE] as $withBank) {
 
-					[$thrown] = $this->attach($route, $cOperation);
+						$cOperation = $this->createOpening($hashLetter, TRUE, NULL, $withBank);
+						$before = $this->readState($cOperation);
 
-					$this->assertTrue($thrown instanceof \NotExpectedAction, $label.'refusé comme avant, '.$this->describeThrown($thrown));
-					$this->assertEquals($before, $this->readState($cOperation), $label.'aucune ligne ne change');
+						[$thrown] = $this->attach($route, $cOperation);
+
+						$this->assertEquals(['Operation::attach.opening'], $this->getFails($thrown), $label.($withBank ? 'avec' : 'sans').' banque, '.$this->describeThrown($thrown));
+						$this->assertEquals($before, $this->readState($cOperation), $label.'aucune ligne ne change');
+
+					}
 
 				}
 
 			}
-
-			[$thrown] = $this->attach('journal/operations', $this->createOpening(JournalSetting::HASH_LETTER_RETAINED, TRUE, NULL, TRUE));
-
-			$this->assertEquals(['Operation::attach.bankAccount'], $this->getFails($thrown), 'engagement, avec la banque : le même message qu\'avant, '.$this->describeThrown($thrown));
 
 		}
 
@@ -236,6 +237,11 @@ class OpeningAttachTest extends \bank\BankFixtureTest {
 
 				$this->assertTrue($thrown instanceof \ReloadAction, $label.'la saisie depuis la banque est enregistrée, '.$this->describeThrown($thrown));
 				$this->assertEquals(120.0, $this->getBalance('512', $eFinancialYear), $label.'la banque reçoit le règlement');
+
+				if($isSaleCounted) {
+					$this->assertEquals($hasVat ? Operation::VAT_STD_COLLECTED : Operation::VAT_0, $this->getSettledRule($eFinancialYear), $label.'la vente encaissée prend la règle de TVA de la structure');
+				}
+
 				$this->assertEquals($receivable, $this->getBalance('411', $eFinancialYear), $label.'le solde du client');
 				$this->assertEquals($isSaleCounted ? $excludingVat : 0.0, -1 * $this->getBalance('701', $eFinancialYearPrevious, $eFinancialYear) + 0.0, $label.'la vente comptée sur les deux exercices');
 
@@ -268,10 +274,9 @@ class OpeningAttachTest extends \bank\BankFixtureTest {
 	 */
 	private function openAfterAReceivable(int $year, bool $hasVat, float $excludingVat): array {
 
-		// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
+		// L'assujettissement est celui de la structure, pas d'un exercice : posé avec l'exercice du décor, il vaut pour les
+		// écritures des exercices créés ensuite
+		$this->setRegime($this->getFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, \financialYear\FinancialYear::CASH, $hasVat);
 
 		$financialYears = [];
 
@@ -357,6 +362,17 @@ class OpeningAttachTest extends \bank\BankFixtureTest {
 			'vatRate' => [$vat > 0.0 ? '20' : '0'],
 			'vatValue' => [(string)$vat],
 		]);
+
+	}
+
+	/** La règle de TVA de la vente que `allocate()` a saisie. */
+	private function getSettledRule(\financialYear\FinancialYear $eFinancialYear): ?string {
+
+		return Operation::model()
+			->whereFinancialYear($eFinancialYear)
+			->whereAccountLabel('LIKE', '7011%')
+			->whereDescription('Règlement du client')
+			->getValue('vatRule');
 
 	}
 
@@ -499,20 +515,7 @@ class OpeningAttachTest extends \bank\BankFixtureTest {
 
 	private function setRegime(\financialYear\FinancialYear $eFinancialYear, string $accountingMode, string $accountingType, bool $hasVat): void {
 
-		// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		// Sans build() : le cas pose le régime d'un exercice qui a déjà des écritures, ce que l'écran refuserait
-		\financialYear\FinancialYear::model()
-			->whereId($eFinancialYear['id'])
-			->update(['accountingMode' => $accountingMode, 'accountingType' => $accountingType]);
-
-		$eFinancialYear['accountingMode'] = $accountingMode;
-		$eFinancialYear['accountingType'] = $accountingType;
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+		$this->applyRegime($eFinancialYear, $accountingMode, $hasVat, $accountingType);
 		\account\AccountLib::emptyCache($this->eStructure, $eFinancialYear);
 
 	}

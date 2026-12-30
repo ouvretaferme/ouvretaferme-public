@@ -514,6 +514,280 @@ class BankAccrualTest extends BankSourceFixtureTest {
 	}
 
 	/**
+	 * Le panneau ne reprend pas le compte de l'historique quand la facture vient d'abord : une vente ou une immobilisation
+	 * naît de sa facture, et une charge d'un fournisseur déjà facturé ferait doublon. Il reste vide et dit pourquoi, que
+	 * l'opération soit décochée ou non.
+	 */
+	public function testEachRegimeTheHistoryAccountIsRefusedWhenItsInvoiceComesFirst(): void {
+
+		if(
+			$this->requireDecor() === FALSE or
+			$this->requireAccount(self::ACCOUNT_PRODUCT) === FALSE or
+			$this->requireAccount('2154') === FALSE or
+			$this->requireAccount('768') === FALSE
+		) {
+			return;
+		}
+
+		$this->eachAccrualRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $this->setAccrual($accountingMode, $hasVat);
+
+			$eThirdParty = $this->createSupplier();
+			$this->setLettered($this->createInvoice($eThirdParty, $this->getAmount()));
+
+			foreach([
+				'une charge' => [self::ACCOUNT_PURCHASE, FALSE, FALSE, NULL],
+				'un produit financier' => ['768', FALSE, FALSE, NULL],
+				'une vente' => [self::ACCOUNT_PRODUCT, FALSE, FALSE, BankLib::REASON_ACCRUAL_ACCOUNT],
+				'une immobilisation' => ['2154', FALSE, FALSE, BankLib::REASON_ACCRUAL_ACCOUNT],
+				'un fournisseur déjà facturé' => [self::ACCOUNT_PURCHASE, TRUE, FALSE, BankLib::REASON_THIRD_PARTY_INVOICE],
+				'un fournisseur déjà facturé, opération décochée' => [self::ACCOUNT_PURCHASE, TRUE, TRUE, BankLib::REASON_THIRD_PARTY_INVOICE],
+			] as $case => [$accountNumber, $isInvoiced, $declined, $refusal]) {
+
+				$eCashflow = $this->createCandidate($this->createMemoOf($accountNumber));
+
+				if($isInvoiced) {
+					$this->setSuggestedThirdParty($eCashflow, $eThirdParty);
+				}
+
+				if($declined) {
+					$eCashflow['declined'] = TRUE;
+					\bank\CashflowLib::update($eCashflow, ['declined']);
+				}
+
+				$this->assertAllocate($regime.', '.$case, $eCashflow, $accountNumber, $refusal);
+
+			}
+
+			$amount = $this->getAmount();
+			$eThirdPartyOpen = $this->createSupplier();
+			$this->createInvoice($eThirdPartyOpen, $amount);
+
+			$this->assertAllocate($regime.', une facture ouverte du même montant', $this->createPayment($eThirdPartyOpen, $amount), self::ACCOUNT_PURCHASE, BankLib::REASON_SETTLEMENT);
+
+		});
+
+	}
+
+	/**
+	 * Un produit déjà constaté avant son encaissement ne se passe pas une seconde fois au panneau : la cession, que la
+	 * banque règle au 462, et la subvention tant que le 441 la porte à la date de l'opération. Un autre produit passe.
+	 */
+	public function testEachRegimeAProductAlreadyRecordedIsNotWrittenAgain(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		foreach(['131', '441', '741', '757', '758', '768'] as $class) {
+			if($this->requireAccount($class) === FALSE) {
+				return;
+			}
+		}
+
+		$this->eachAccrualRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $this->setAccrual($accountingMode, $hasVat);
+
+			$check = function(string $case, string $accountNumber, ?string $refusal, string $type = \bank\Cashflow::CREDIT) use($regime): void {
+
+				$eCashflow = $this->createBankCashflow($type, self::AMOUNT, $this->createMemoOf($accountNumber).' '.mt_rand(10000, 99999));
+
+				$this->assertAllocate($regime.', '.$case, $eCashflow, $accountNumber, $refusal);
+
+			};
+
+			$eThirdParty = $this->createSupplier();
+
+			$check('une cession', '757', BankLib::REASON_ACCRUAL_DISPOSAL);
+			$check('un autre produit de gestion', '758', NULL);
+			$check('un produit financier', '768', NULL);
+
+			$this->assertEquals(0.0, \journal\ThirdPartyBalanceLib::getGrantReceivable(\Clock::date()), $regime.' : le décor n\'a aucune subvention à recevoir');
+			$check('une subvention que rien n\'annonce', '741', NULL);
+
+			$this->createInvoice($eThirdParty, 3000.0, '441', \journal\Operation::DEBIT, date: date('Y-m-d', strtotime(\Clock::date().' + 1 day')));
+			$check('une subvention constatée après l\'opération', '741', NULL);
+
+			$this->createInvoice($eThirdParty, 3000.0, '441', \journal\Operation::DEBIT);
+			$check('une subvention à recevoir', '741', BankLib::REASON_ACCRUAL_GRANT);
+			$check('une subvention rendue', '741', NULL, \bank\Cashflow::DEBIT);
+			$check('un autre produit, une subvention étant à recevoir', '768', NULL);
+
+			$this->createInvoice($eThirdParty, 3000.0, '441');
+			$check('une subvention déjà versée', '741', NULL);
+
+		});
+
+	}
+
+	/** La fenêtre des opérations bancaires n'accepte qu'une charge, et ne parle de facture que pour ce qui en a une. */
+	public function testEachRegimeTheWindowOnlyTakesACharge(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$accounts = [
+			self::ACCOUNT_PURCHASE => NULL,
+			self::ACCOUNT_PRODUCT => 'accrual',
+			'2154' => 'accrual',
+			'768' => 'check',
+			'741' => 'check',
+		];
+
+		foreach(array_keys($accounts) as $class) {
+			if($this->requireAccount((string)$class) === FALSE) {
+				return;
+			}
+		}
+
+		$this->eachAccrualRegime(function(string $accountingMode, bool $hasVat) use($accounts) {
+
+			$regime = $this->setAccrual($accountingMode, $hasVat);
+			[$from] = $this->getPeriod();
+
+			foreach($accounts as $accountNumber => $refusal) {
+
+				$eCashflow = $this->createCandidate($this->getMemo());
+
+				$this->assertEquals(($refusal === NULL) ? \ReloadLayerAction::class : \FailAction::class, $this->runSaveAccounts([$eCashflow], $from, [$eCashflow['id'] => (string)$accountNumber]), $regime.', '.$accountNumber);
+				$this->assertEquals(($refusal === NULL) ? NULL : 'preaccounting\Cashflow::importAccountNumber.'.$refusal.' importAccountNumber['.$eCashflow['id'].']', $this->refusal, $regime.', '.$accountNumber.' : la raison');
+				$this->assertEquals(($refusal === NULL) ? (string)$accountNumber : NULL, \bank\CashflowLib::getById($eCashflow['id'])['importAccountNumber'], $regime.', '.$accountNumber.' : ce qui est gardé');
+
+			}
+
+		});
+
+	}
+
+	/** Un libellé que ses opérations passées ont toujours mis à ce compte. */
+	private function createMemoOf(string $accountNumber, float $vatRate = 0.0): string {
+
+		$memo = $this->getMemo();
+
+		for($i = 0; $i < BankLib::HISTORY_MIN; $i++) {
+			$this->createHistory($memo, $accountNumber, $vatRate);
+		}
+
+		return $memo;
+
+	}
+
+	private function assertAllocate(string $case, \bank\Cashflow $eCashflow, string $accountNumber, ?string $refusal): void {
+
+		$data = $this->openAllocate($eCashflow);
+
+		$this->assertEquals($refusal, $data->chargeRefusal, $case.' : la raison');
+		$this->assertEquals(($refusal === NULL) ? [$accountNumber] : [], $data->cPatternOperation->getColumn('accountNumber'), $case.' : le compte');
+
+	}
+
+	/** L'à-nouveau du 441 compte une seule fois, que l'exercice qu'il reporte soit clos ou rouvert. */
+	public function testAGrantReceivableIsCountedOnceAcrossYears(): void {
+
+		if($this->requireDecor() === FALSE or $this->requirePrevious() === FALSE or $this->requireAccount('441') === FALSE) {
+			return;
+		}
+
+		$this->setAccrual(\financialYear\FinancialYear::ACCOUNTING, TRUE);
+
+		$this->createOpening($this->createSupplier(), 3000.0, \journal\Operation::DEBIT, \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_RETAINED), accountNumber: '441');
+
+		foreach([\financialYear\FinancialYear::CLOSE, \financialYear\FinancialYear::OPEN] as $status) {
+
+			// Par le modèle : aucun geste ne rouvre un exercice clos sans effacer l'ouverture du suivant
+			\financialYear\FinancialYear::model()->update($this->getFinancialYearPrevious(), ['status' => $status]);
+			new \ReflectionProperty(\financialYear\FinancialYearLib::class, 'cOpenFinancialYearByStructure')->setValue(NULL, []);
+
+			$this->assertEquals($status === \financialYear\FinancialYear::OPEN, \financialYear\FinancialYearLib::getOpenFinancialYears()->find(fn(\financialYear\FinancialYear $e) => $e->is($this->getFinancialYearPrevious()))->notEmpty(), 'l\'exercice précédent est '.$status);
+			$this->assertEquals(3000.0, \journal\ThirdPartyBalanceLib::getGrantReceivable(\Clock::date()), 'exercice précédent '.$status);
+
+		}
+
+	}
+
+	/**
+	 * Un ticket rattaché garde ses montants quand une opération passée du même libellé est allée en vente ou en
+	 * immobilisation : ce compte n'entre pas dans son écriture. Il l'arrête quand l'historique est assez long pour s'y poser,
+	 * et l'historique seul ne se préremplit pas à sa place.
+	 */
+	public function testEachRegimeAnAttachedReceiptIsNotRefusedByAnUncertainHistory(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireAccount(self::ACCOUNT_PRODUCT) === FALSE or $this->requireAccount('2154') === FALSE) {
+			return;
+		}
+
+		$this->eachAccrualRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $this->setAccrual($accountingMode, $hasVat);
+			$eStructure = \structure\Structure::getConnected();
+
+			foreach([self::ACCOUNT_PRODUCT, '2154'] as $class) {
+
+				$memo = $this->getMemo();
+				$vatRate = $hasVat ? self::VAT_RATE_HISTORY : 0.0;
+				$this->createHistory($memo, $class, $vatRate);
+
+				$eCashflow = $this->createCandidate($memo);
+				$this->attachProof($this->createProof(['nature' => \proof\Proof::RECEIPT]), $eCashflow);
+
+				$data = $this->openAllocate($eCashflow);
+
+				$this->assertTrue($data->proofWriting['used'], $regime.', '.$class.' : le ticket est repris');
+				$this->assertEquals(self::AMOUNT, round($data->cPatternOperation->sum('amountIncludingVAT'), 2), $regime.', '.$class.' : son montant');
+				$this->assertEquals([], BankLib::getAllocateOperations($eStructure, \bank\CashflowLib::getById($eCashflow['id']), self::AMOUNT, $this->getFinancialYear())->getColumn('accountNumber'), $regime.', '.$class.' : sans le ticket, le compte de l\'historique reste refusé');
+
+				for($count = 1; $count < BankLib::HISTORY_MIN; $count++) {
+					$this->createHistory($memo, $class, $vatRate);
+				}
+
+				$this->assertEquals(BankLib::REASON_ACCRUAL_ACCOUNT, $this->openAllocate($eCashflow)->proofWriting['refusal'] ?? NULL, $regime.', '.$class.' : un historique établi arrête le ticket');
+
+			}
+
+		});
+
+	}
+
+	/** Avec un justificatif, c'est son champ qui dit pourquoi le panneau reste vide. */
+	public function testAProofExplainsTheProductRefusal(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireAccount('757') === FALSE) {
+			return;
+		}
+
+		$this->setAccrual(\financialYear\FinancialYear::ACCOUNTING, TRUE);
+
+		$eCashflow = $this->createCandidate($this->createMemoOf('757', self::VAT_RATE_HISTORY));
+		$this->attachProof($this->createProof(['nature' => \proof\Proof::RECEIPT]), $eCashflow);
+
+		$data = $this->openAllocate($eCashflow);
+
+		$this->assertEquals(BankLib::REASON_ACCRUAL_DISPOSAL, $data->proofWriting['refusal'], 'la raison va au champ du justificatif');
+		$this->assertEquals([], $data->cPatternOperation->getColumn('accountNumber'), 'rien n\'est repris');
+
+		foreach([BankLib::REASON_ACCRUAL_DISPOSAL => '462', BankLib::REASON_ACCRUAL_GRANT => '441'] as $refusal => $accountNumber) {
+			$this->assertTrue(str_contains(new \proof\ProofUi()->getWritingWarning(['refusal' => $refusal] + $data->proofWriting), $accountNumber), $refusal.' mène au '.$accountNumber);
+		}
+
+	}
+
+	/** Chaque raison qui laisse le panneau vide a sa phrase, au débit comme au crédit. */
+	public function testEveryChargeRefusalIsExplained(): void {
+
+		$method = new \ReflectionMethod(\bank\CashflowUi::class, 'getChargeRefusal');
+
+		foreach([BankLib::REASON_SETTLEMENT, BankLib::REASON_ACCRUAL_DISPOSAL, BankLib::REASON_ACCRUAL_GRANT, ...BankLib::ACCRUAL] as $refusal) {
+			foreach([\bank\Cashflow::DEBIT, \bank\Cashflow::CREDIT] as $type) {
+				$this->assertTrue($method->invoke(new \bank\CashflowUi(), new \bank\Cashflow(['type' => $type]), $refusal) !== '', $refusal.', '.$type);
+			}
+		}
+
+	}
+
+	/**
 	 * À l'engagement, l'opération qui prélève une échéance d'un échéancier rattaché attend sa saisie depuis la
 	 * fiche, au 401 du fournisseur ; une opération qui ne règle aucune échéance reste une charge directe, jugée
 	 * comme avant le lot (décidé le 2026-11-27).
@@ -627,6 +901,102 @@ class BankAccrualTest extends BankSourceFixtureTest {
 
 	}
 
+	/**
+	 * Une écriture du journal porte déjà la ligne de banque de l'opération, sans que rien ne les relie. L'import n'a pas de
+	 * case à cocher : ni le règlement de la facture ni la charge de l'historique ne s'écrivent, et l'opération reste à
+	 * attribuer. Une opération décochée le reste, et l'opération redevient prête sans l'écriture.
+	 */
+	public function testEachRegimeABankLineAlreadyWrittenKeepsThePayment(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$this->eachAccrualRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $this->setAccrual($accountingMode, $hasVat);
+
+			[$from, $to] = $this->getPeriod();
+
+			$eThirdParty = $this->createSupplier();
+			$amount = $this->getAmount();
+
+			$eOperationInvoice = $this->createInvoice($eThirdParty, $amount);
+			$eCashflowSettlement = $this->createPayment($eThirdParty, $amount);
+
+			$memo = $this->getMemo();
+
+			for($i = 0; $i < BankLib::HISTORY_MIN; $i++) {
+				$this->createHistory($memo, self::ACCOUNT_PURCHASE);
+			}
+
+			$eCashflowCharge = $this->createCandidate($memo);
+			$this->setSuggestedThirdParty($eCashflowCharge, $this->createSupplier());
+
+			$countBefore = $this->getCount($from, $to);
+
+			$this->assertEquals([NULL, NULL], [$this->getCandidate($eCashflowSettlement)['reason'], $this->getCandidate($eCashflowCharge)['reason']], $regime.' : le règlement et la charge sont prêts');
+
+			$hashes = [$this->createWritten($amount), $this->createWritten(self::AMOUNT)];
+
+			$this->assertEquals([BankLib::REASON_BANK_LINE, BankLib::REASON_BANK_LINE], [$this->getCandidate($eCashflowSettlement)['reason'], $this->getCandidate($eCashflowCharge)['reason']], $regime.' : une écriture à leur montant les garde à attribuer');
+			$this->assertEquals($this->addCount($countBefore, ready: -2, unproposed: 2), $this->getCount($from, $to), $regime.' : le mois ne les compte plus prêtes');
+
+			$this->assertEquals(0, $this->importOnly($eCashflowSettlement, $from, $to), $regime.' : l\'import n\'écrit rien');
+			$this->assertEquals([[NULL, NULL], 0], [$this->getLettering($eOperationInvoice), $this->getWritten($eCashflowSettlement)->count()], $regime.' : la facture reste ouverte et l\'opération sans écriture');
+
+			$eCashflowCharge['declined'] = TRUE;
+			\bank\CashflowLib::update($eCashflowCharge, ['declined']);
+
+			$this->assertEquals(BankLib::REASON_DECLINED, $this->getCandidate($eCashflowCharge)['reason'], $regime.' : décochée, la charge reste décochée');
+
+			// Par le modèle, comme le groupe : supprimer une écriture par la page n'est pas l'objet du cas
+			\journal\Operation::model()->whereHash('IN', $hashes)->delete();
+
+			$this->assertEquals(NULL, $this->getCandidate($eCashflowSettlement)['reason'], $regime.' : sans l\'écriture, le règlement est de nouveau prêt');
+
+		});
+
+	}
+
+	/**
+	 * Une opération peut-être déjà au journal n'a pas de champ dans la fenêtre : un compte n'en ferait rien importer. Sans
+	 * l'écriture, elle est prête.
+	 */
+	public function testEachRegimeABankLineAlreadyWrittenHasNoField(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$this->eachAccrualRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $this->setAccrual($accountingMode, $hasVat);
+
+			[$from, $to] = $this->getPeriod();
+			$memo = $this->getMemo();
+
+			for($i = 0; $i < BankLib::HISTORY_MIN; $i++) {
+				$this->createHistory($memo, self::ACCOUNT_PURCHASE);
+			}
+
+			$eCashflow = $this->createCandidate($memo);
+			$this->setSuggestedThirdParty($eCashflow, $this->createSupplier());
+
+			$hash = $this->createWritten(self::AMOUNT);
+
+			$cCashflow = BankLib::getUnproposed(\structure\Structure::getConnected(), $from, $to);
+			$this->assertEquals([FALSE, NULL], [$cCashflow[$eCashflow['id']]['isAccountChoosable'], $cCashflow[$eCashflow['id']]['proposal']], $regime.' : l\'opération est dans la fenêtre, sans champ ni compte proposé');
+
+			// Par le modèle, comme le groupe : supprimer une écriture par la page n'est pas l'objet du cas
+			\journal\Operation::model()->whereHash($hash)->delete();
+
+			$this->assertFalse(BankLib::getUnproposed(\structure\Structure::getConnected(), $from, $to)->offsetExists($eCashflow['id']), $regime.' : sans l\'écriture, elle est prête et n\'y est plus');
+
+		});
+
+	}
+
 	private function requireDecor(): bool {
 
 		return (
@@ -726,7 +1096,7 @@ class BankAccrualTest extends BankSourceFixtureTest {
 	 *
 	 * @return \journal\Operation[] la ligne d'origine, puis l'à-nouveau
 	 */
-	private function createOpening(\thirdParty\ThirdParty $eThirdParty, float $amount, string $type, string $hashOpening, string $hashLetter = \journal\JournalSetting::HASH_LETTER_WRITE): array {
+	private function createOpening(\thirdParty\ThirdParty $eThirdParty, float $amount, string $type, string $hashOpening, string $hashLetter = \journal\JournalSetting::HASH_LETTER_WRITE, string $accountNumber = self::ACCOUNT_SUPPLIER): array {
 
 		$eFinancialYearPrevious = $this->getFinancialYearPrevious();
 		$eFinancialYear = $this->getFinancialYear();
@@ -735,8 +1105,8 @@ class BankAccrualTest extends BankSourceFixtureTest {
 		$documentDate = date('Y-m-d', strtotime($eFinancialYearPrevious['endDate'].' - 10 days'));
 
 		$values = [
-			'accountNumber' => self::ACCOUNT_SUPPLIER,
-			'accountLabel' => \account\AccountLabelLib::pad(self::ACCOUNT_SUPPLIER),
+			'accountNumber' => $accountNumber,
+			'accountLabel' => \account\AccountLabelLib::pad($accountNumber),
 			'thirdParty' => $eThirdParty,
 			'description' => 'Facture reportée du décor',
 			'document' => $document,
@@ -817,6 +1187,36 @@ class BankAccrualTest extends BankSourceFixtureTest {
 
 		// Par le modèle, pour la même raison que setPartial()
 		\journal\Operation::model()->update($eOperation, ['lettering' => 'ZZ', 'letteredAt' => \Clock::date()]);
+
+	}
+
+	/** Le règlement saisi au journal avec sa ligne de banque, que rien ne relie à une opération : son groupe. */
+	private function createWritten(float $amount): string {
+
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
+
+		foreach([[self::ACCOUNT_SUPPLIER, \journal\Operation::DEBIT], [\account\AccountSetting::BANK_ACCOUNT_CLASS, \journal\Operation::CREDIT]] as [$class, $type]) {
+
+			$eOperation = new \journal\Operation([
+				'financialYear' => $this->getFinancialYear(),
+				'journalCode' => $this->getJournalCode(-1 * $amount),
+				'hash' => $hash,
+				'accountNumber' => $class,
+				'accountLabel' => \account\AccountLabelLib::pad($class),
+				'thirdParty' => new \thirdParty\ThirdParty(),
+				'date' => \Clock::date(),
+				'occurredAt' => \Clock::date(),
+				'description' => 'Règlement saisi à la main',
+				'amount' => $amount,
+				'type' => $type,
+			]);
+
+			// Sans OperationLib : la saisie valide le compte contre le plan, qui n'est pas l'objet du cas
+			\journal\Operation::model()->insert($eOperation);
+
+		}
+
+		return $hash;
 
 	}
 

@@ -159,7 +159,7 @@ class ClosingBankTest extends \account\AccountingTest {
 		$this->assertTrue(str_contains($table, 'bankAccount=1'), 'la note mène au compte bancaire qui attend');
 		$this->assertEquals(600.0, $balances['51200000']['balance'], 'le montant en comptabilité reste le solde du 512');
 		$this->assertEquals('Courant', $balances['51200000']['name'], 'le 512 est nommé par son compte bancaire, et non par le libellé de son compte comptable');
-		$this->assertTrue(str_contains($table, 'grand-livre?accountLabel=51200000'), 'son numéro mène toujours au grand livre');
+		$this->assertEquals(1, substr_count($table, '/grand-livre?accountLabel=51200000">Courant</a>'), 'son nom mène au grand livre du 512');
 		$this->assertEquals(2, substr_count($table, 'name="amount['), 'un champ par 512');
 		$this->assertFalse(str_contains($table, 'min="0"'), 'le champ du relevé accepte un découvert');
 

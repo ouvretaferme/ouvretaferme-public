@@ -52,12 +52,13 @@ class ConfigurationHistoryModel extends \ModuleModel {
 			'value' => ['json', 'cast' => 'array'],
 			'effectiveAt' => ['date', 'cast' => 'string'],
 			'overwrittenBy' => ['date', 'null' => TRUE, 'cast' => 'string'],
+			'salesIgnoredAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 			'createdBy' => ['element32', 'user\User', 'null' => TRUE, 'cast' => 'element'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'structure', 'field', 'value', 'effectiveAt', 'overwrittenBy', 'createdAt', 'createdBy'
+			'structure', 'field', 'value', 'effectiveAt', 'overwrittenBy', 'salesIgnoredAt', 'createdAt', 'createdBy'
 		]);
 
 		$this->propertiesToModule += [
@@ -145,6 +146,10 @@ class ConfigurationHistoryModel extends \ModuleModel {
 
 	public function whereOverwrittenBy(...$data): ConfigurationHistoryModel {
 		return $this->where('overwrittenBy', ...$data);
+	}
+
+	public function whereSalesIgnoredAt(...$data): ConfigurationHistoryModel {
+		return $this->where('salesIgnoredAt', ...$data);
 	}
 
 	public function whereCreatedAt(...$data): ConfigurationHistoryModel {

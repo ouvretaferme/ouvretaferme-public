@@ -85,7 +85,7 @@ Class AssetUi {
 			$h .= $this->getSaleCard($eStructure, $eAsset);
 		}
 
-		$h .= $this->getSummary($eStructure, $eAsset);
+		$h .= $this->getRecord($eStructure, $eAsset);
 		$h .= $this->getFiscalDisposal($eStructure, $eAsset, $eAsset['disposalExemption']);
 		$h .= $this->getReintegratedNotDeducted($eAsset);
 
@@ -141,12 +141,12 @@ Class AssetUi {
 		if($eAsset->assertSale()) {
 
 			$content = '<p>'.$sold.' '.($eAsset['isSaleTaxable']
-				? s("L'écriture de vente enregistre le prix au compte {product}, la TVA collectée au {vat} et la créance sur l'acquéreur au {receivable}, à la date de la cession.", [
+				? s("À la date de la cession, le prix est enregistré au compte {product}, la TVA collectée au {vat} et la créance sur l'acquéreur au {receivable}.", [
 					'product' => $eAsset->getDisposalProductClass(),
 					'vat' => $eAsset['saleVatAccount'],
 					'receivable' => \account\AccountSetting::RECEIVABLES_ON_ASSET_DISPOSAL_CLASS,
 				])
-				: s("L'écriture de vente enregistre le prix au compte {product} et la créance sur l'acquéreur au {receivable}, à la date de la cession.", [
+				: s("À la date de la cession, le prix est enregistré au compte {product} et la créance sur l'acquéreur au {receivable}.", [
 					'product' => $eAsset->getDisposalProductClass(),
 					'receivable' => \account\AccountSetting::RECEIVABLES_ON_ASSET_DISPOSAL_CLASS,
 				])
@@ -157,7 +157,7 @@ Class AssetUi {
 
 		} else if($eAsset['eFinancialYearSale']->isClosed()) {
 
-			$content = '<p>'.$sold.' '.s("L'exercice {year} étant clos, l'écriture de vente ne peut plus être créée à la date de la cession, et {siteName} ne sait pas l'enregistrer sur l'exercice en cours.", [
+			$content = '<p>'.$sold.' '.s("L'exercice {year} étant clos, l'écriture de vente ne peut plus être créée, ni à la date de la cession ni sur l'exercice en cours.", [
 				'year' => \financialYear\FinancialYearUi::getYear($eAsset['eFinancialYearSale']),
 			]).'</p>';
 
@@ -200,139 +200,41 @@ Class AssetUi {
 
 		if($eAsset['economicMode'] !== Asset::WITHOUT) {
 
+			$columns = $this->getPlanColumns($eAsset);
+
 			// L'amortissement fiscal, le dérogatoire et les deux excédents ajoutent jusqu'à six colonnes, qui ne
 			// tiennent pas toujours dans la largeur du bureau : le plan défile donc à toute largeur
-			$h .= '<div class="stick-sm util-overflow util-overflow-sm">';
+			$h .= '<div class="stick-sm util-overflow">';
 
-				$h .= '<table class="tr-even tr-hover">';
+				$h .= '<table class="tr-hover util-table-stack util-list-cards util-table-stack-bands">';
 
 					$h .= '<thead>';
+
 						$h .= '<tr>';
 							$h .= '<th class="text-center">'.s("Exercice").'</th>';
-							$h .= '<th class="text-end">'.AssetUi::getValueLabel($eAsset, 'amortizableBase').'</th>';
-
-								if($eAsset['economicMode'] === Asset::DEGRESSIVE) {
-
-									$h .= '<th class="text-center">'.s("Taux linéaire").'</th>';
-									$h .= '<th class="text-center">'.s("Taux dégressif").'</th>';
-									$h .= '<th class="text-center">'.s("Taux retenu").'</th>';
-
-								} else {
-
-									$h .= '<th class="text-center">'.s("Taux").'</th>';
-								}
-
-							$h .= '<th class="text-end">'.s("Amortissement éco").'</th>';
-							$h .= '<th class="text-end">'.s("Cumul d'amortissement éco").'</th>';
-
-							if($eAsset['isExcess']) {
-
-								$h .= '<th class="text-end">'.s("Amortissement fiscal").'</th>';
-								$h .= '<th class="text-end">'.s("Cumul d'amortissement fiscal").'</th>';
-
+							foreach($columns as ['label' => $label, 'class' => $class]) {
+								$h .= '<th class="'.(str_starts_with($class, 'text-center') ? 'text-center' : 'text-end').'">'.$label.'</th>';
 							}
-
-							if($eAsset->isExcessDotationPossible()) {
-								$h .= '<th class="text-end">'.s("Amortissement dérogatoire").'</th>';
-								$h .= '<th class="text-end">'.s("Reprise dérogatoire").'</th>';
-							}
-
-							if($eAsset['hasReintegrated']) {
-								$h .= '<th class="text-end">'.s("Excédent non déductible").'</th>';
-							}
-
-							if($eAsset['hasReintegratedDeducted']) {
-								$h .= '<th class="text-end">'.s("Excédent déduit").'</th>';
-							}
-
-							$h .= '<th class="text-end">'.s("VNC fin").'</th>';
 						$h .= '</tr>';
+
 					$h .= '</thead>';
 
 					$h .= '<tbody>';
 
 						foreach($eAsset['table'] as $period) {
 
-							if($period['financialYear']['endDate'] < \Clock::date() or $eAsset['endedDate'] !== NULL) {
-								$class = '';
-							} else {
-								$class = 'asset-line-future';
-							}
-							$h .= '<tr class="'.$class.'">';
+							$isFuture = ($period['financialYear']['endDate'] >= \Clock::date() and $eAsset['endedDate'] === NULL);
 
-								$h .= '<td class="text-center">';
-									$h .= $period['financialYear']->getLabel();
-								$h .= '</td>';
-								$h .= '<td class="text-end t-highlight">';
-									$h .= \util\TextUi::money($period['base']);
-								$h .= '</td>';
+							$h .= '<tr'.($isFuture ? ' class="asset-line-future"' : '').'>';
 
-								if($eAsset['economicMode'] === Asset::DEGRESSIVE) {
+								$h .= '<td class="text-center util-list-subject">'.$period['financialYear']->getLabel().'</td>';
 
-									$h .= '<td class="text-center td-min-content">';
-										$h .= self::displayRate((float)$period['linearRate']);
-									$h .= '</td>';
-
-
-									$h .= '<td class="text-center td-min-content">';
-										$h .= self::displayRate((float)$period['degressiveRate']);
-									$h .= '</td>';
-
-
-									$h .= '<td class="text-center td-min-content">';
-										$h .= self::displayRate((float)$period['rate']);
-									$h .= '</td>';
-
-								} else {
-
-									$h .= '<td class="text-center td-min-content">';
-										$h .= self::displayRate((float)$period['rate']);
-									$h .= '</td>';
-
-								}
-								$h .= '<td class="text-end t-highlight">';
-									$h .= \util\TextUi::money($period['amortizationValue']);
-								$h .= '</td>';
-								$h .= '<td class="text-end t-highlight">';
-									$h .= \util\TextUi::money($period['amortizationValueCumulated']);
-								$h .= '</td>';
-
-								if($eAsset['isExcess']) {
-
-									$h .= '<td class="text-end t-highlight">';
-										$h .= \util\TextUi::money($period['fiscalAmortizationValue']);
-									$h .= '</td>';
-									$h .= '<td class="text-end t-highlight">';
-										$h .= \util\TextUi::money($period['fiscalAmortizationValueCumulated']);
-									$h .= '</td>';
-
+								foreach($columns as ['name' => $name, 'class' => $class, 'phone' => $phone, 'isEmpty' => $isEmpty, 'value' => $value]) {
+									$h .= '<td class="'.$class.' '.($isEmpty($period) ? 'util-table-stack-table-only' : $phone).'" '.attr('data-label', $name).'>'.$value($period).'</td>';
 								}
 
-								if($eAsset->isExcessDotationPossible()) {
-									$h .= '<td class="text-end t-highlight">';
-										$h .= \util\TextUi::money($period['excessDotation'] ?? 0);
-									$h .= '</td>';
-									$h .= '<td class="text-end t-highlight">';
-										$h .= \util\TextUi::money($period['excessRecovery'] ?? 0);
-									$h .= '</td>';
-								}
-
-								if($eAsset['hasReintegrated']) {
-									$h .= '<td class="text-end t-highlight">';
-										$h .= \util\TextUi::money($period['reintegrated']);
-									$h .= '</td>';
-								}
-
-								if($eAsset['hasReintegratedDeducted']) {
-									$h .= '<td class="text-end t-highlight">';
-										$h .= \util\TextUi::money($period['reintegratedDeducted']);
-									$h .= '</td>';
-								}
-
-								$h .= '<td class="text-end t-highlight">';
-									$h .= \util\TextUi::money($period['netValue']);
-								$h .= '</td>';
 							$h .= '</tr>';
+
 						}
 
 						// La reprise du 145 que la sortie écrit après la période (`AmortizationLib::getExcessRecoveredOnDisposal()`),
@@ -340,13 +242,14 @@ Class AssetUi {
 						if($eAsset->isExcessDotationPossible() and $eAsset['excessRecoveredOnDisposal'] > 0.0) {
 
 							$h .= '<tr>';
-								$h .= '<td class="text-center">'.s("Sortie du {date}", ['date' => \util\DateUi::numeric($eAsset['endedDate'], \util\DateUi::DATE)]).'</td>';
-								$h .= '<td colspan="'.(($eAsset['economicMode'] === Asset::DEGRESSIVE) ? 9 : 7).'"></td>';
-								$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($eAsset['excessRecoveredOnDisposal']).'</td>';
-								$h .= '<td colspan="'.(1 + (int)$eAsset['hasReintegrated'] + (int)$eAsset['hasReintegratedDeducted']).'"></td>';
+								$h .= '<td class="text-center util-list-subject">'.s("Sortie du {date}", ['date' => \util\DateUi::numeric($eAsset['endedDate'], \util\DateUi::DATE)]).'</td>';
+								$h .= '<td colspan="'.(($eAsset['economicMode'] === Asset::DEGRESSIVE) ? 9 : 7).'" class="util-table-stack-table-only"></td>';
+								$h .= '<td class="text-end t-highlight util-table-stack-pair" '.attr('data-label', s("Reprise dérogatoire")).'>'.\util\TextUi::money($eAsset['excessRecoveredOnDisposal']).'</td>';
+								$h .= '<td colspan="'.(1 + (int)$eAsset['hasReintegrated'] + (int)$eAsset['hasReintegratedDeducted']).'" class="util-table-stack-table-only"></td>';
 							$h .= '</tr>';
 
 						}
+
 					$h .= '</tbody>';
 
 				$h .= '</table>';
@@ -355,6 +258,68 @@ Class AssetUi {
 		}
 
 		return $h;
+
+	}
+
+	/**
+	 * Les colonnes du plan après l'exercice : leur nom, celui de la carte du téléphone, leur classe, leur place dans cette carte et leur valeur.
+	 * La carte lit la valeur nette au bout de l'exercice, la base et les taux dessous, puis un montant par rangée. Un
+	 * dérogatoire ou un excédent nul n'y a pas la sienne.
+	 */
+	private function getPlanColumns(Asset $eAsset): array {
+
+		$getAmount = fn(string $label, string $key, string $phone = 'util-table-stack-pair', bool $isOptional = FALSE, ?string $name = NULL) => [
+			'label' => $label,
+			'name' => $name ?? $label,
+			'class' => 'text-end t-highlight',
+			'phone' => $phone,
+			'isEmpty' => fn(array $period) => ($isOptional and round((float)($period[$key] ?? 0), 2) === 0.0),
+			'value' => fn(array $period) => \util\TextUi::money($period[$key] ?? 0),
+		];
+
+		$getRate = fn(string $label, string $key, bool $isLast = FALSE) => [
+			'label' => $label,
+			'name' => mb_strtolower($label),
+			'class' => 'text-center td-min-content',
+			'phone' => $isLast ? '' : 'util-table-stack-dot',
+			'isEmpty' => fn(array $period) => FALSE,
+			'value' => fn(array $period) => self::displayRate((float)$period[$key]),
+		];
+
+		$columns = [$getAmount(AssetUi::getValueLabel($eAsset, 'amortizableBase'), 'base', 'util-table-stack-dot', name: s("base"))];
+
+		if($eAsset['economicMode'] === Asset::DEGRESSIVE) {
+			$columns[] = $getRate(s("Taux linéaire"), 'linearRate');
+			$columns[] = $getRate(s("Taux dégressif"), 'degressiveRate');
+			$columns[] = $getRate(s("Taux retenu"), 'rate', TRUE);
+		} else {
+			$columns[] = $getRate(s("Taux"), 'rate', TRUE);
+		}
+
+		$columns[] = $getAmount(s("Amortissement éco"), 'amortizationValue');
+		$columns[] = $getAmount(s("Cumul d'amortissement éco"), 'amortizationValueCumulated');
+
+		if($eAsset['isExcess']) {
+			$columns[] = $getAmount(s("Amortissement fiscal"), 'fiscalAmortizationValue');
+			$columns[] = $getAmount(s("Cumul d'amortissement fiscal"), 'fiscalAmortizationValueCumulated');
+		}
+
+		if($eAsset->isExcessDotationPossible()) {
+			$columns[] = $getAmount(s("Amortissement dérogatoire"), 'excessDotation', isOptional: TRUE);
+			$columns[] = $getAmount(s("Reprise dérogatoire"), 'excessRecovery', isOptional: TRUE);
+		}
+
+		if($eAsset['hasReintegrated']) {
+			$columns[] = $getAmount(s("Excédent non déductible"), 'reintegrated', isOptional: TRUE);
+		}
+
+		if($eAsset['hasReintegratedDeducted']) {
+			$columns[] = $getAmount(s("Excédent déduit"), 'reintegratedDeducted', isOptional: TRUE);
+		}
+
+		$columns[] = $getAmount(s("VNC fin"), 'netValue', 'util-table-stack-action util-table-stack-action-text');
+
+		return $columns;
 
 	}
 
@@ -382,16 +347,16 @@ Class AssetUi {
 			$h .= '</dl>';
 
 			// Le plafond du III de l'article 38 sexdecies L de l'annexe III au CGI, que la fiche ne peut pas calculer
-			$h .= '<p>'.s("Si votre bien valait moins que cette valeur au passage au réel, la loi retient à sa place sa valeur de réalisation, que nous ne connaissons pas.").'</p>';
+			$h .= '<p>'.s("Si votre bien valait moins, au passage au réel, que sa valeur au bilan d'ouverture, la loi retient sa valeur de réalisation à la place. Ce plan n'en tient pas compte.").'</p>';
 
 			if($eAsset['isExcess']) {
 
 				$duration = p("{value} mois", "{value} mois", $eAsset['fiscalDuration']);
 
 				if($passage['isDegressive']) {
-					$h .= '<p>'.s("Ce plan fiscal suit la durée fiscale de la fiche, {duration}, et son taux dégressif. Au passage au réel, la durée restante que vous avez retenue fixe le taux dégressif. Si vous avez retenu une autre durée restante que celle de ce plan, nos calculs ne correspondent pas à votre plan.", ['duration' => $duration]).'</p>';
+					$h .= '<p>'.s("Ce plan fiscal est calculé sur la durée fiscale de la fiche, {duration}, avec le taux dégressif de cette durée. Si vous avez retenu au passage au réel une autre durée restante que celle de ce plan, votre taux dégressif et vos amortissements fiscaux sont différents.", ['duration' => $duration]).'</p>';
 				} else {
-					$h .= '<p>'.s("Ce plan fiscal suit la durée fiscale de la fiche, {duration}. Si vous avez retenu au passage au réel une autre durée restante que celle de ce plan, nos calculs ne correspondent pas à votre plan.", ['duration' => $duration]).'</p>';
+					$h .= '<p>'.s("Ce plan fiscal est calculé sur la durée fiscale de la fiche, {duration}. Si vous avez retenu au passage au réel une autre durée restante que celle de ce plan, vos amortissements fiscaux sont différents.", ['duration' => $duration]).'</p>';
 				}
 
 			} else {
@@ -401,7 +366,7 @@ Class AssetUi {
 				// Au réel, l'amortissement part de la valeur au bilan d'ouverture, répartie sur la durée restante (article
 				// 38 sexdecies M de l'annexe III au CGI), quand le plan dégressif de la fiche continue depuis sa valeur nette au passage
 				if($eAsset['economicMode'] === Asset::DEGRESSIVE) {
-					$h .= '<p>'.s("Au réel, vous amortissez cette valeur sur la durée restante, alors que nos calculs poursuivent votre plan dégressif depuis sa valeur nette au passage.").'</p>';
+					$h .= '<p>'.s("Au réel, vous amortissez cette valeur sur la durée restante, alors que ce plan est calculé en poursuivant votre plan dégressif depuis sa valeur nette au passage.").'</p>';
 				}
 
 			}
@@ -420,11 +385,12 @@ Class AssetUi {
 	 */
 	private function getHistory(Asset $eAsset): string {
 
-		$h = '<div class="stick-sm util-overflow-sm">';
+		$h = '<div class="stick-sm">';
 
-			$h .= '<table class="tr-even tr-hover">';
+			$h .= '<table class="tr-hover util-table-stack util-list-cards util-table-stack-bands util-table-compare">';
 
 				$h .= '<thead>';
+					$h .= \main\DesignUi::getCompareHead(s("Nature"), s("Nouvelle base"), s("Prise d'effet · durée"), s("Montant"));
 					$h .= '<tr>';
 						$h .= '<th>'.s("Prise d'effet").'</th>';
 						$h .= '<th>'.s("Nature").'</th>';
@@ -441,37 +407,38 @@ Class AssetUi {
 
 						$h .= '<tr>';
 
-							$h .= '<td>'.\util\DateUi::numeric($eRevision['date'], \util\DateUi::DATE).'</td>';
-							$h .= '<td>';
-								// Une dépréciation et sa reprise ouvrent le même type de segment : c'est le sens du
-								// mouvement, porté par la dépréciation, qui les distingue à la lecture. La scission
-								// d'une cession partielle en ouvre un aussi, sans avoir constaté de perte.
-								$eDepreciation = $eRevision['depreciation'];
+							// Une dépréciation et sa reprise ouvrent le même type de segment : c'est le sens du
+							// mouvement, porté par la dépréciation, qui les distingue à la lecture. La scission
+							// d'une cession partielle en ouvre un aussi, sans avoir constaté de perte.
+							$eDepreciation = $eRevision['depreciation'];
 
-								if($eRevision->isPartialDisposal()) {
-									$h .= s("Cession partielle");
-								} else if($eDepreciation->notEmpty()) {
-									$h .= DepreciationUi::p('way')->values[$eDepreciation['way']];
-								} else {
-									$h .= RevisionUi::p('type')->values[$eRevision['type']];
-								}
-							$h .= '</td>';
+							if($eRevision->isPartialDisposal()) {
+								$nature = s("Cession partielle");
+							} else if($eDepreciation->notEmpty()) {
+								$nature = DepreciationUi::p('way')->values[$eDepreciation['way']];
+							} else {
+								$nature = RevisionUi::p('type')->values[$eRevision['type']];
+							}
 
-							$h .= '<td class="text-center">';
-								// Seul un changement de durée en porte une : les autres types n'y touchent pas et
-								// laissent la colonne vide, plutôt que d'afficher « 36 → 36 mois » là où rien n'a bougé.
-								$h .= match($eRevision['type']) {
+							// Seul un changement de durée en porte une : les autres types n'y touchent pas et
+							// laissent la colonne vide, plutôt que d'afficher « 36 → 36 mois » là où rien n'a bougé.
+							$duration = match($eRevision['type']) {
 
-									Revision::DURATION => s("{old} → {new} mois", ['old' => $eRevision['durationOld'], 'new' => $eRevision['durationNew']]),
+								Revision::DURATION => s("{old} → {new} mois", ['old' => $eRevision['durationOld'], 'new' => $eRevision['durationNew']]),
 
-									Revision::VALUE,
-									Revision::RESIDUAL_VALUE,
-									Revision::DEPRECIATION => '',
+								Revision::VALUE,
+								Revision::RESIDUAL_VALUE,
+								Revision::DEPRECIATION => '',
 
-								};
-							$h .= '</td>';
+							};
 
-							$h .= '<td class="text-end">';
+							$date = \util\DateUi::numeric($eRevision['date'], \util\DateUi::DATE);
+
+							$h .= '<td class="util-table-stack-table-only">'.$date.'</td>';
+							$h .= '<td>'.\main\DesignUi::getCompareSubject($nature, $date.($duration === '' ? '' : ' · '.$duration)).'</td>';
+							$h .= '<td class="text-center util-table-stack-table-only">'.$duration.'</td>';
+
+							$h .= '<td class="text-end util-table-compare-before">';
 								// Ce que le bien a perdu, ou regagné : la nouvelle base seule ne dit pas de combien
 								// on est parti.
 								if($eDepreciation->notEmpty()) {
@@ -487,9 +454,9 @@ Class AssetUi {
 								}
 							$h .= '</td>';
 
-							$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($eRevision['amortizableBase']).'</td>';
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($eRevision['amortizableBase']).'</td>';
 
-							$h .= '<td>';
+							$h .= '<td class="util-table-row-detail">';
 								// La scission n'a pas de motif à saisir : c'est la cession qui la porte.
 								if($eRevision['reason'] !== NULL) {
 									$h .= encode($eRevision['reason']);
@@ -540,18 +507,23 @@ Class AssetUi {
 	/**
 	 * Les gestes d'une écriture qui attend sa fiche, au journal filtré et dans la synthèse des achats. Le rattachement
 	 * accompagne la création, parce qu'une fiche saisie à part attend parfois cette écriture, et la créer de nouveau en
-	 * ferait un doublon. Un avoir n'a que le rattachement (`Operation::acceptCreateAsset()`).
+	 * ferait un doublon. Un avoir n'a que le rattachement (`Operation::acceptCreateAsset()`). Au livre des recettes, les
+	 * mêmes gestes sont des entrées de la roue de la ligne (`$menu`), qui nomment la fiche en entier : hors de la
+	 * ligne qui attend sa fiche, « la fiche » ne dirait pas laquelle.
+	 *
+	 * @param bool $isAttachable FALSE quand aucune fiche ne peut recevoir l'écriture (`AssetLib::fillPurchases()`) : la liste
+	 * du rattachement serait vide
 	 */
-	public static function getOperationActions(\structure\Structure $eStructure, \journal\Operation $eOperation): string {
+	public static function getOperationActions(\structure\Structure $eStructure, \journal\Operation $eOperation, bool $menu = FALSE, bool $isAttachable = TRUE): string {
 
 		$h = '';
 
 		if($eOperation->assertCreateAsset()) {
-			$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:create', $eStructure).'&operation='.$eOperation['id'].'" class="btn btn-xs btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Créer la fiche").'</a>';
+			$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:create', $eStructure).'&operation='.$eOperation['id'].'" class="'.($menu ? 'dropdown-item' : 'btn btn-xs btn-outline-primary').'">'.($menu ? s("Créer la fiche d'immobilisation") : \Asset::icon('plus-circle').' '.s("Créer la fiche")).'</a>';
 		}
 
-		if($eOperation->assertAttachAsset()) {
-			$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:attach', $eStructure).'&id='.$eOperation['id'].'" class="btn btn-xs btn-outline-primary">'.\Asset::icon('link-45deg').' '.s("Rattacher à une fiche").'</a>';
+		if($isAttachable and $eOperation->assertAttachAsset()) {
+			$h .= '<a href="'.\structure\StructureUi::urlConnected('/asset/:attach', $eStructure).'&id='.$eOperation['id'].'" class="'.($menu ? 'dropdown-item' : 'btn btn-xs btn-outline-primary').'">'.($menu ? s("Rattacher à une fiche d'immobilisation") : \Asset::icon('link-45deg').' '.s("Rattacher à une fiche")).'</a>';
 		}
 
 		return $h;
@@ -570,51 +542,10 @@ Class AssetUi {
 
 	}
 
+	/** Le résumé que les panneaux d'une cession posent sous leur formulaire. */
 	public static function getSummary(\structure\Structure $eStructure, Asset $eAsset): string {
 
-		if($eAsset['cAmortization']->count() > 0) {
-
-			$eFinancialYearLast = $eAsset['cAmortization']->first()->notEmpty() ? $eAsset['cAmortization'][0]['financialYear'] : new \financialYear\FinancialYear();
-
-			foreach($eAsset['cAmortization'] as $eAmortization) {
-
-				if($eFinancialYearLast->empty() or ($eAmortization['financialYear']->notEmpty() and $eAmortization['financialYear']['endDate'] > $eFinancialYearLast['endDate'])) {
-					$eFinancialYearLast = $eAmortization['financialYear'];
-				}
-
-			}
-
-		} else { // Acquisition de l'année
-
-			$eFinancialYearLast = new \financialYear\FinancialYear();
-
-		}
-
-		$h = '';
-
-		// eAssetKept est posé sur la fiche d'origine et désigne la part restée au bilan : le message
-		// décrivait la fille alors qu'il s'affiche sur la mère.
-		if(($eAsset['eAssetKept'] ?? new Asset())->notEmpty()) {
-
-			$h .= '<div class="util-block-info">';
-			$h .= '<h4>'.s("Cession partielle").'</h4>';
-				$h .= s("Une part de cette immobilisation a été cédée. Le solde reste au bilan sur l'immobilisation {name}.", [
-					'name' => self::getAssetLink($eAsset['eAssetKept']),
-				]);
-			$h .= '</div>';
-
-		}
-
-		if(($eAsset['splitFrom'] ?? new Asset())->notEmpty()) {
-
-			$h .= '<div class="util-block-info">';
-			$h .= '<h4>'.s("Part conservée").'</h4>';
-				$h .= s("Cette immobilisation porte ce qui est resté au bilan après la cession partielle de l'immobilisation {name}.", [
-					'name' => self::getAssetLink($eAsset['splitFrom']),
-				]);
-			$h .= '</div>';
-
-		}
+		$h = self::getSplit($eAsset);
 
 		$h .= '<div class="util-block stick-xs">';
 			$h .= '<dl class="util-presentation util-presentation-2">';
@@ -702,52 +633,22 @@ Class AssetUi {
 				$h .= '<dd>';
 					$h .= \util\TextUi::money($eAsset['value']);
 
-					// La fiche garde la valeur du bien entier, celle qui vaut pour les exercices
-					// antérieurs à la cession. Sans ce rappel, elle contredirait le registre de
-					// l'exercice de sortie, qui ne compte plus que la part cédée.
-					if(($eAsset['disposedValue'] ?? NULL) !== NULL) {
-						$h .= '<div class="util-annotation">'.s("dont {value} cédés, le solde étant porté par la part conservée", \util\TextUi::money($eAsset['disposedValue'])).'</div>';
-					}
+					$h .= self::getDisposedValue($eAsset);
 
 				$h .= '</dd>';
 
 				if($eAsset->isInProgress() === FALSE) {
 
 					$h .= '<dt>'.AssetUi::p('startDate')->label.'</dt>';
-					$h .= '<dd>';
-						if($eAsset['startDate'] !== NULL) {
-							$h .= \util\DateUi::numeric($eAsset['startDate'], \util\DateUi::DATE);
-						} else {
-							$h .= s("n/a");
-						}
-					$h .= '</dd>';
+					$h .= '<dd>'.(self::getStartDate($eStructure, $eAsset) ?? s("n/a")).'</dd>';
 
 				}
-				// Une structure qui n'est pas assujettie à la date d'acquisition n'a rien déduit : au livre, où la
-				// fiche n'a pas d'autre usage de la question, elle ne se pose pas (`AssetLib::prepareValueVat()`)
 				$isCashReceipts = $eStructure['eFinancialYear']->isCashReceipts();
+				$acquisitionVat = self::getAcquisitionVat($eAsset);
 
-				if($isCashReceipts === FALSE or $eAsset['hasVatAcquisition'] !== FALSE) {
-
+				if($acquisitionVat !== NULL) {
 					$h .= '<dt>'.AssetUi::p('acquisitionVat')->label.'</dt>';
-					$h .= '<dd>';
-
-					$acquisitionVatLabel = AssetUi::p('acquisitionVat')->values[$eAsset['acquisitionVat'] ?? ''];
-
-					if($eAsset->acceptUpdateAcquisitionVat()) {
-
-						$eAsset->setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
-						$eAsset->setQuickAttribute('property', 'acquisitionVat');
-
-						$h .= $eAsset->quick('acquisitionVat', $acquisitionVatLabel);
-
-					} else {
-
-						$h .= AssetUi::p('acquisitionVat')->values[$eAsset['acquisitionVat'] ?? ''];
-
-					}
-					$h .= '</dd>';
-
+					$h .= '<dd>'.$acquisitionVat.'</dd>';
 				}
 
 				if($eAsset['economicMode'] !== Asset::WITHOUT) {
@@ -769,35 +670,15 @@ Class AssetUi {
 					$h .= '<dd>'.\util\TextUi::money($eAsset['residualValue']).'</dd>';
 
 				}
-				// Sans plan économique, la seule durée de la fiche est la durée fiscale, celle des amortissements
-				// réputés du livre des recettes (`Asset::fiscalMode.forced`)
-				$duration = $eAsset['economicDuration'] ? 'economicDuration' : 'fiscalDuration';
+				$duration = self::getDurationProperty($eAsset);
 
 				if($eAsset[$duration]) {
-
 					$h .= '<dt>'.AssetUi::p($duration)->label.'</dt>';
-					$h .= '<dd>';
-						$h .= p("{value} mois", "{value} mois", $eAsset[$duration]);
-
-						if($eAsset[$duration] > 12) {
-							$h .= ' ('.s("soit {value}", self::getDurationInYears($eAsset[$duration])).')';
-						}
-
-					$h .= '</dd>';
-
+					$h .= '<dd>'.self::getDuration($eAsset[$duration]).'</dd>';
 				}
 
 				$h .= '<dt>'.AssetUi::p('status')->label.'</dt>';
-				$h .= '<dd>';
-					// Le motif dit ce que le statut ne distingue pas : un apport et un retrait sont
-					// tous deux SOLD. Les fiches sorties avant le champ n'en ont pas, d'où le statut.
-					$h .= $eAsset['disposalReason'] !== NULL
-						? self::getDisposalReasonLabel($eAsset, $eAsset['disposalReason'])
-						: AssetUi::p('status')->values[$eAsset['status']];
-					if($eAsset['endedDate'] !== NULL) {
-						$h .= ' '.s("le {value}", \util\DateUi::numeric($eAsset['endedDate']));
-					}
-				$h .= '</dd>';
+				$h .= '<dd>'.self::getStatus($eAsset).'</dd>';
 
 				if(($eAsset['eAssetCounterpart'] ?? new Asset())->notEmpty() and $eAsset['disposalReason'] === Asset::CONTRIBUTION) {
 					$h .= '<dt>'.s("Titres reçus").'</dt>';
@@ -809,30 +690,14 @@ Class AssetUi {
 					$h .= '<dd>'.encode($eAsset['thirdParty']['name']).'</dd>';
 				}
 
-				// Le prix dont part le résultat de cession : celui d'une vente, d'un apport ou d'un retrait,
-				// et l'indemnité d'un sinistre, qu'un rebut ne porte pas.
-				if(
-					$eAsset['status'] === Asset::SOLD or
-					($eAsset['status'] === Asset::SCRAPPED and $eAsset['amountSold'] !== NULL)
-				) {
+				$amountSold = self::getAmountSold($eAsset);
 
-					// Le libellé du panneau Céder (décision 17), le mot « cession » restant aux plus et moins-values, où il vaut au sens fiscal pour les trois motifs
-					$amountSoldLabel = match($eAsset['disposalReason']) {
-						Asset::CONTRIBUTION, Asset::WITHDRAWAL => new RegisterUi()->getDisposalAmountLabel($eAsset, $eAsset['disposalReason']),
-						Asset::SALE, Asset::SCRAPPING, Asset::LOSS, NULL => self::getAmountSoldLabel($eAsset),
-					};
-
-					$h .= '<dt>'.$amountSoldLabel.'</dt>';
-					$h .= '<dd>';
-						if($eAsset['isPriceMissing']) {
-							$h .= \util\TextUi::money(0.0).' <span class="color-muted">'.s("prix non saisi").'</span>';
-						} else if($eAsset['amountSold']) {
-							$h .= \util\TextUi::money($eAsset['amountSold']);
-						}
-					$h .= '</dd>';
-
+				if($amountSold !== NULL) {
+					$h .= '<dt>'.self::getSummaryAmountSoldLabel($eAsset).'</dt>';
+					$h .= '<dd>'.$amountSold.'</dd>';
 				}
 
+				$netValueDate = self::getNetValueDate($eAsset);
 				$vncVal = '<dd>'.\util\TextUi::money($eAsset['netValue']).'</dd>';
 				if($eAsset['endedDate'] !== NULL) {
 					// Le livre des recettes n'amortit pas : la valeur nette d'un bien sorti y serait sa valeur
@@ -842,8 +707,8 @@ Class AssetUi {
 						$h .= '<dt>'.s("Valeur nette comptable au {value} (fin)", \util\DateUi::numeric($eAsset['endedDate'])).'</dt>';
 						$h .= $vncVal;
 					}
-				} elseif($eFinancialYearLast->notEmpty()) {
-					$h .= '<dt>'.s("Valeur nette comptable au {value}", \util\DateUi::numeric($eFinancialYearLast['endDate'])).'</dt>';
+				} elseif($netValueDate !== NULL) {
+					$h .= '<dt>'.s("Valeur nette comptable au {value}", \util\DateUi::numeric($netValueDate)).'</dt>';
 					$h .= $vncVal;
 				} else if($eAsset['resumeDate'] !== NULL) {
 					$h .= '<dt>'.s("Valeur nette comptable <br />au {value} (reprise)", \util\DateUi::numeric($eAsset['resumeDate'])).'</dt>';
@@ -861,16 +726,8 @@ Class AssetUi {
 
 				if($eAsset['hasAncillary'] ?? FALSE) {
 
-					$value = AncillaryUi::getValue($eAsset['eAncillary'], $eStructure['eFinancialYear']);
-
-					$h .= '<dt>'.s("Activité annexe sur l'exercice {value}", \financialYear\FinancialYearUi::getYear($eStructure['eFinancialYear'])).\account\AncillaryUi::getBetaStamp().'</dt>';
-					$h .= '<dd>';
-						if($eAsset['canUpdateAncillary']) {
-							$h .= '<a href="'.AncillaryUi::url($eStructure, $eAsset).'" class="util-quick">'.$value.'</a>';
-						} else {
-							$h .= $value;
-						}
-					$h .= '</dd>';
+					$h .= '<dt>'.self::getAncillaryLabel($eStructure).'</dt>';
+					$h .= '<dd>'.self::getAncillary($eStructure, $eAsset).'</dd>';
 
 				}
 
@@ -878,6 +735,432 @@ Class AssetUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/** La fiche, la ligne du bien au registre de l'exercice, et ses gestes à côté. */
+	private function getRecord(\structure\Structure $eStructure, Asset $eAsset): string {
+
+		$content = \main\DesignUi::getRecord('<ul class="util-record-list">'.$this->getRecordItems($eStructure, $eAsset).'</ul>', fit: 'wide');
+		$content .= $this->getRegister($eStructure['eFinancialYear'], $eAsset);
+
+		// asset-record donne aux deux cartes la même colonne : celle du libellé le plus long, « Date de la décision d'attribution »,
+		// et au téléphone une largeur qui ne pousse pas les valeurs sous leur libellé
+		return self::getSplit($eAsset).\main\DesignUi::getLayoutAside($content, $this->getUpdate($eAsset), 'md', optional: TRUE, attributes: ['class' => 'asset-record mb-2']);
+
+	}
+
+	private function getRecordItems(\structure\Structure $eStructure, Asset $eAsset): string {
+
+		$isInProgress = $eAsset->isInProgress();
+		$isCashReceipts = $eStructure['eFinancialYear']->isCashReceipts();
+
+		$h = \main\DesignUi::getRecordItem(
+			s("Compte"),
+			// Dans une seule boite, le nom passe à la ligne sans quitter son numéro
+			'<span><span class="badge badge-reference">'.encode($eAsset['accountLabel']).'</span>'.($eAsset['accountInYear']->empty() ? '' : ' '.encode($eAsset['accountInYear']['description'])).'</span>'
+		);
+
+		if(($eAsset['splitFrom'] ?? new Asset())->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(s("Issue de la cession partielle de"), self::getAssetLink($eAsset['splitFrom']));
+		}
+
+		if(($eAsset['eAssetKept'] ?? new Asset())->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(s("Part conservée"), self::getAssetLink($eAsset['eAssetKept']));
+		}
+
+		if($eAsset['assetInProgress']->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(s("Immobilisation en cours"), self::getAssetLink($eAsset['assetInProgress']).self::getRecordAnnotation(encode($eAsset['assetInProgress']['accountLabel'])));
+		} else if(($eAsset['asset'] ?? new Asset())->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(s("Immobilisation liée"), self::getAssetLink($eAsset['asset']).self::getRecordAnnotation(encode($eAsset['asset']['accountLabel'])));
+		}
+
+		if($isInProgress === FALSE) {
+
+			$startDate = self::getStartDate($eStructure, $eAsset);
+
+			$h .= \main\DesignUi::getRecordItem(
+				self::getAcquisitionDateLabel($eAsset),
+				\util\DateUi::numeric($eAsset['acquisitionDate'], \util\DateUi::DATE).self::getRecordAnnotation($startDate === NULL ? s("mise en service non renseignée") : s("mise en service le {value}", $startDate))
+			);
+
+			// Vue de ses titres, la contrepartie d'un apport est le bien apporté. Vue du bien, ce sont les titres, cités sous son statut.
+			if(($eAsset['eAssetCounterpart'] ?? new Asset())->notEmpty() and $eAsset['disposalReason'] !== Asset::CONTRIBUTION) {
+				$h .= \main\DesignUi::getRecordItem(s("Bien apporté"), self::getAssetLink($eAsset['eAssetCounterpart']));
+			}
+
+			if($eAsset['resumeDate'] !== NULL) {
+				$h .= \main\DesignUi::getRecordItem(
+					s("Date de reprise"),
+					\util\DateUi::numeric($eAsset['resumeDate'], \util\DateUi::DATE).self::getRecordAnnotation(self::getNetValueDate($eAsset) === NULL ? s("valeur nette comptable {value}", \util\TextUi::money($eAsset['netValue'])) : '')
+				);
+			}
+
+			if($eAsset['reintegratedAmortization'] > 0) {
+				$h .= \main\DesignUi::getRecordItem(self::p('reintegratedAmortization')->label, \util\TextUi::money($eAsset['reintegratedAmortization']));
+			}
+
+		}
+
+		$h .= \main\DesignUi::getRecordItem(self::p('value')->label, self::getValue($eAsset).self::getDisposedValue($eAsset));
+
+		$acquisitionVat = self::getAcquisitionVat($eAsset);
+
+		if($acquisitionVat !== NULL) {
+			$h .= \main\DesignUi::getRecordItem(s("TVA déduite"), $acquisitionVat);
+		}
+
+		$hasPlan = ($isInProgress === FALSE and $isCashReceipts === FALSE);
+		$residualValue = $hasPlan ? s("valeur résiduelle {value}", \util\TextUi::money($eAsset['residualValue'])) : '';
+
+		if($eAsset['economicMode'] !== Asset::WITHOUT) {
+			$h .= \main\DesignUi::getRecordItem(self::p('amortizableBase')->label, self::getValue($eAsset).self::getRecordAnnotation($residualValue));
+		} else if($hasPlan and round((float)$eAsset['residualValue'], 2) !== 0.0) {
+			$h .= \main\DesignUi::getRecordItem(self::p('residualValue')->label, \util\TextUi::money($eAsset['residualValue']));
+		}
+
+		// Au livre, le mode économique vaut toujours « Sans » (`Asset::economicMode.forced`)
+		if($hasPlan) {
+
+			$h .= \main\DesignUi::getRecordItem(
+				self::p('economicMode')->label,
+				self::p('economicMode')->values[$eAsset['economicMode']].self::getRecordAnnotation(
+					$eAsset['economicDuration'] ? self::getDuration($eAsset['economicDuration']) : '',
+					$eAsset->isExcessDotationPossible() ? s("avec amortissement dérogatoire") : ''
+				)
+			);
+
+			$h .= \main\DesignUi::getRecordItem(
+				self::p('fiscalMode')->label,
+				self::p('fiscalMode')->values[$eAsset['fiscalMode']].self::getRecordAnnotation(
+					($eAsset['fiscalDuration'] and $eAsset['fiscalDuration'] !== $eAsset['economicDuration']) ? self::getDuration($eAsset['fiscalDuration']) : ''
+				)
+			);
+
+		} else {
+
+			$duration = self::getDurationProperty($eAsset);
+
+			if($eAsset[$duration]) {
+				$h .= \main\DesignUi::getRecordItem(self::p($duration)->label, self::getDuration($eAsset[$duration]));
+			}
+
+		}
+
+		$h .= \main\DesignUi::getRecordItem(self::p('status')->label, self::getStatus($eAsset));
+
+		if(($eAsset['eAssetCounterpart'] ?? new Asset())->notEmpty() and $eAsset['disposalReason'] === Asset::CONTRIBUTION) {
+			$h .= \main\DesignUi::getRecordItem(s("Titres reçus"), self::getAssetLink($eAsset['eAssetCounterpart']));
+		}
+
+		if($eAsset['thirdParty']->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(self::p('thirdParty')->label, encode($eAsset['thirdParty']['name']));
+		}
+
+		$amountSold = self::getAmountSold($eAsset);
+
+		if($amountSold !== NULL) {
+			$h .= \main\DesignUi::getRecordItem(self::getSummaryAmountSoldLabel($eAsset), $amountSold === '' ? \util\TextUi::none() : $amountSold);
+		}
+
+		// Le livre des recettes n'amortit pas : la valeur nette d'un bien sorti y serait sa valeur entière, et le
+		// résultat de cession se compterait contre elle
+		if($eAsset['endedDate'] === NULL or $eAsset['isDisposedAtCashReceipts'] === FALSE) {
+
+			$netValueDate = self::getNetValueDate($eAsset);
+			$isRegisterDate = ($eAsset['register'] !== [] and $eAsset['endedDate'] === NULL and $netValueDate === $eStructure['eFinancialYear']['endDate']);
+
+			// À la date du registre, c'est lui qui la porte
+			if($netValueDate !== NULL and $isRegisterDate === FALSE) {
+				$h .= \main\DesignUi::getRecordItem(
+					s("Valeur nette comptable"),
+					\util\TextUi::money($eAsset['netValue']).self::getRecordAnnotation(s("au {value}", \util\DateUi::numeric($netValueDate)))
+				);
+			}
+
+			if($eAsset['disposalResult'] !== NULL) {
+				$h .= \main\DesignUi::getRecordItem(...self::getDisposalResult($eAsset['disposalResult']));
+			}
+
+		}
+
+		if($eAsset['expenseCost'] !== NULL) {
+
+			[$label, $total, $detail] = new ExpenseUi()->getCost($eAsset['expenseCost'], $eStructure['eFinancialYear']);
+
+			$h .= \main\DesignUi::getRecordItem($label, $total.$detail);
+
+		}
+
+		if($eAsset['hasAncillary'] ?? FALSE) {
+			$h .= \main\DesignUi::getRecordItem(self::getAncillaryLabel($eStructure), self::getAncillary($eStructure, $eAsset));
+		}
+
+		return $h;
+
+	}
+
+	/** Les précisions d'une valeur de la fiche, à côté d'elle ou dessous quand la place manque. */
+	private static function getRecordAnnotation(string ...$details): string {
+
+		$details = array_filter($details, fn(string $detail) => $detail !== '');
+
+		return ($details === []) ? '' : '<div class="util-annotation">'.implode(' · ', $details).'</div>';
+
+	}
+
+	/** La ligne du bien au registre de l'exercice (`AmortizationLib::getByAsset()`), un montant par rangée. */
+	private function getRegister(\financialYear\FinancialYear $eFinancialYear, Asset $eAsset): string {
+
+		$register = $eAsset['register'];
+
+		if($register === []) {
+			return '';
+		}
+
+		$isValueAtStart = AmortizationUi::isValueAtStart($register, $eFinancialYear);
+		$date = self::getRecordAnnotation(s("au {value}", \util\DateUi::numeric($eFinancialYear['endDate'])));
+
+		$items = '';
+
+		foreach(AmortizationUi::getAmounts($register, $isValueAtStart ? $register['acquisitionValue'] : 0.0, $isValueAtStart ? 0.0 : $register['acquisitionValue']) as $key => [$label, $amount]) {
+			$items .= \main\DesignUi::getRecordItem($label, \util\TextUi::money($amount).(in_array($key, ['net', 'fiscalNet']) ? $date : ''));
+		}
+
+		$h = '<div class="mt-2" style="order: var(--util-layout-aside-rank-content)">';
+
+			$h .= '<div class="util-label">'.s("Registre de l'exercice {value}", \financialYear\FinancialYearUi::getYear($eFinancialYear)).'</div>';
+
+			if($eFinancialYear['status'] !== \financialYear\FinancialYear::CLOSE) {
+				$h .= '<div class="util-annotation">'.s("Montants estimés à la date de clôture").'</div>';
+			}
+
+			$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', fit: 'wide', class: 'mt-1');
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Les deux parts d'une cession partielle, chacune menant à l'autre. */
+	private static function getSplit(Asset $eAsset): string {
+
+		$h = '';
+
+		// eAssetKept est posé sur la fiche d'origine et désigne la part restée au bilan : le message
+		// décrivait la fille alors qu'il s'affiche sur la mère.
+		if(($eAsset['eAssetKept'] ?? new Asset())->notEmpty()) {
+
+			$h .= '<div class="util-block-info">';
+			$h .= '<h4>'.s("Cession partielle").'</h4>';
+				$h .= s("Une part de cette immobilisation a été cédée. Le solde reste au bilan sur l'immobilisation {name}.", [
+					'name' => self::getAssetLink($eAsset['eAssetKept']),
+				]);
+			$h .= '</div>';
+
+		}
+
+		if(($eAsset['splitFrom'] ?? new Asset())->notEmpty()) {
+
+			$h .= '<div class="util-block-info">';
+			$h .= '<h4>'.s("Part conservée").'</h4>';
+				$h .= s("Cette immobilisation est la part restée au bilan après la cession partielle de l'immobilisation {name}.", [
+					'name' => self::getAssetLink($eAsset['splitFrom']),
+				]);
+			$h .= '</div>';
+
+		}
+
+		return $h;
+
+	}
+
+	/** La date de la valeur nette comptable de la fiche : sa sortie, ou la fin du dernier exercice doté, NULL sans aucun des deux. */
+	private static function getNetValueDate(Asset $eAsset): ?string {
+
+		if($eAsset['endedDate'] !== NULL) {
+			return $eAsset['endedDate'];
+		}
+
+		$date = NULL;
+
+		foreach($eAsset['cAmortization'] as $eAmortization) {
+
+			if($eAmortization['financialYear']->notEmpty()) {
+				$date = max($date, $eAmortization['financialYear']['endDate']);
+			}
+
+		}
+
+		return $date;
+
+	}
+
+	/** La date de mise en service, modifiable sur place tant que la fiche l'accepte, NULL sans date. */
+	private static function getStartDate(\structure\Structure $eStructure, Asset $eAsset): ?string {
+
+		if($eAsset['startDate'] === NULL) {
+			return NULL;
+		}
+
+		$date = \util\DateUi::numeric($eAsset['startDate'], \util\DateUi::DATE);
+
+		if($eAsset->acceptUpdateStartDate() === FALSE) {
+			return $date;
+		}
+
+		$eAsset->setQuickAttribute('structure', $eStructure['id']);
+		$eAsset->setQuickAttribute('property', 'startDate');
+
+		return $eAsset->quick('startDate', $date);
+
+	}
+
+	/** La valeur d'acquisition, qui dit à sa suite si elle comprend la TVA quand la page l'a préparé (`AssetLib::prepareValueVat()`). */
+	private static function getValue(Asset $eAsset): string {
+
+		$value = \util\TextUi::money($eAsset['value']);
+
+		return '<span class="util-unit">'.match($eAsset['isValueExcludingVat'] ?? NULL) {
+			TRUE => s("{value} HT", $value),
+			FALSE => s("{value} TTC", $value),
+			NULL => $value,
+		}.'</span>';
+
+	}
+
+	/**
+	 * La part cédée d'une cession partielle. La fiche garde la valeur du bien entier, celle qui vaut pour les exercices
+	 * antérieurs à la cession. Sans ce rappel, elle contredirait le registre de l'exercice de sortie, qui ne compte plus
+	 * que la part cédée.
+	 */
+	private static function getDisposedValue(Asset $eAsset): string {
+
+		if(($eAsset['disposedValue'] ?? NULL) === NULL) {
+			return '';
+		}
+
+		return '<div class="util-annotation">'.s("dont {value} cédés, le solde étant porté par la part conservée", \util\TextUi::money($eAsset['disposedValue'])).'</div>';
+
+	}
+
+	/**
+	 * Le champ « TVA déduite » dans un état de `Asset::getAcquisitionVatState()`, avec l'aide de cet état. `$reason` dit pourquoi la
+	 * réponse est connue, ou ce que l'origine de la fiche apprend sur elle quand la question est posée.
+	 */
+	public static function getAcquisitionVatField(\util\FormUi $form, Asset $eAsset, string $state, string $reason = ''): string {
+
+		$values = self::p('acquisitionVat')->values;
+
+		$getRadios = fn(array $values): string => $form->radios('acquisitionVat', $values, $eAsset['acquisitionVat'], ['required' => TRUE]);
+		$getAnswer = fn(bool $answer): string => $form->hidden('acquisitionVat', $answer ? '1' : '0').'<div class="form-info-ancestor"><b>'.$values[$answer].'</b></div>';
+
+		$resale = \util\FormUi::info(s("Lorsque la TVA a été déduite lors de l'acquisition, vous devrez la collecter si vous revendez l'immobilisation."));
+		$notSubject = \util\FormUi::info(s("À la date d'acquisition de l'immobilisation, votre structure n'était pas redevable de la TVA."));
+
+		return match($state) {
+			Asset::ACQUISITION_VAT_ASKED => $getRadios($values).$reason.$resale,
+			Asset::ACQUISITION_VAT_STORED => $getRadios(array_intersect_key($values, [FALSE => TRUE, $eAsset['acquisitionVat'] ?? '' => TRUE])).$notSubject,
+			Asset::ACQUISITION_VAT_NOT_SUBJECT => $getAnswer(FALSE).$notSubject,
+			Asset::ACQUISITION_VAT_KNOWN => $getAnswer($eAsset['acquisitionVat']).$reason.($eAsset['acquisitionVat'] ? $resale : ''),
+		};
+
+	}
+
+	/**
+	 * La réponse à « TVA déduite », modifiable sur place tant que la fiche l'accepte. NULL quand la fiche ne
+	 * la montre pas (`Asset::getAcquisitionVatState()`).
+	 */
+	private static function getAcquisitionVat(Asset $eAsset): ?string {
+
+		if($eAsset->getAcquisitionVatState() === Asset::ACQUISITION_VAT_HIDDEN) {
+			return NULL;
+		}
+
+		$value = self::p('acquisitionVat')->values[$eAsset['acquisitionVat'] ?? ''];
+
+		if($eAsset->acceptUpdateAcquisitionVat() === FALSE) {
+			return $value;
+		}
+
+		$eAsset->setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
+		$eAsset->setQuickAttribute('property', 'acquisitionVat');
+
+		return $eAsset->quick('acquisitionVat', $value);
+
+	}
+
+	/**
+	 * La durée qu'une fiche montre seule. Sans plan économique, c'est la durée fiscale, celle des amortissements réputés
+	 * du livre des recettes (`Asset::fiscalMode.forced`).
+	 */
+	private static function getDurationProperty(Asset $eAsset): string {
+		return $eAsset['economicDuration'] ? 'economicDuration' : 'fiscalDuration';
+	}
+
+	private static function getDuration(int $duration): string {
+		return p("{value} mois", "{value} mois", $duration).($duration > 12 ? ' ('.s("soit {value}", self::getDurationInYears($duration)).')' : '');
+	}
+
+	/**
+	 * Le motif dit ce que le statut ne distingue pas : un apport et un retrait sont tous deux SOLD. Les fiches sorties
+	 * avant le champ n'en ont pas, d'où le statut.
+	 */
+	public static function getStatus(Asset $eAsset): string {
+
+		$status = ($eAsset['disposalReason'] !== NULL)
+			? self::getDisposalReasonLabel($eAsset, $eAsset['disposalReason'])
+			: self::p('status')->values[$eAsset['status']];
+
+		if($eAsset['endedDate'] !== NULL) {
+			$status .= ' '.s("le {value}", \util\DateUi::numeric($eAsset['endedDate']));
+		}
+
+		return $status;
+
+	}
+
+	/**
+	 * Le prix dont part le résultat de cession : celui d'une vente, d'un apport ou d'un retrait, et l'indemnité d'un
+	 * sinistre. NULL pour un bien détenu et pour un rebut, qui n'en portent pas.
+	 */
+	private static function getAmountSold(Asset $eAsset): ?string {
+
+		if(
+			$eAsset['status'] !== Asset::SOLD and
+			($eAsset['status'] !== Asset::SCRAPPED or $eAsset['amountSold'] === NULL)
+		) {
+			return NULL;
+		}
+
+		if($eAsset['isPriceMissing']) {
+			return \util\TextUi::money(0.0).' <span class="color-muted">'.s("prix non saisi").'</span>';
+		}
+
+		return $eAsset['amountSold'] ? \util\TextUi::money($eAsset['amountSold']) : '';
+
+	}
+
+	/** Le libellé du panneau Céder (décision 17), le mot « cession » restant aux plus et moins-values, où il vaut au sens fiscal pour les trois motifs. */
+	private static function getSummaryAmountSoldLabel(Asset $eAsset): string {
+
+		return match($eAsset['disposalReason']) {
+			Asset::CONTRIBUTION, Asset::WITHDRAWAL => new RegisterUi()->getDisposalAmountLabel($eAsset, $eAsset['disposalReason']),
+			Asset::SALE, Asset::SCRAPPING, Asset::LOSS, NULL => self::getAmountSoldLabel($eAsset),
+		};
+
+	}
+
+	private static function getAncillaryLabel(\structure\Structure $eStructure): string {
+		return s("Activité annexe sur l'exercice {value}", \financialYear\FinancialYearUi::getYear($eStructure['eFinancialYear'])).\account\AncillaryUi::getBetaStamp();
+	}
+
+	private static function getAncillary(\structure\Structure $eStructure, Asset $eAsset): string {
+
+		$value = AncillaryUi::getValue($eAsset['eAncillary'], $eStructure['eFinancialYear']);
+
+		return $eAsset['canUpdateAncillary'] ? '<a href="'.AncillaryUi::url($eStructure, $eAsset).'" class="util-quick">'.$value.'</a>' : $value;
 
 	}
 
@@ -955,9 +1238,9 @@ Class AssetUi {
 			\taxReturn\ExemptionLib::ACTIVITY => s("Cette plus-value n'est pas exonérée. L'<link>article 151 septies du CGI</link> demande cinq ans d'activité, et la vôtre a commencé en {year}.", ['link' => $link, 'year' => $exemption['startedAt']]),
 			\taxReturn\ExemptionLib::RECEIPTS => s("Cette plus-value n'est pas exonérée. L'<link>article 151 septies du CGI</link> demande des recettes inférieures à {limit} en moyenne, et les vôtres sont de {amount} en moyenne en {years}.", ['link' => $link, 'limit' => \util\TextUi::money(\taxReturn\ExemptionLib::PARTIAL_LIMIT, precision: 0), 'amount' => $amount, 'years' => $years]),
 			\taxReturn\ExemptionLib::RECEIPTS_MISSING => $this->getFiscalExemptionReceiptsMissing($exemption, $link, $hasButtons),
-			\taxReturn\ExemptionLib::STARTED_AT_MISSING => s("L'exonération (<link>article 151 septies du CGI</link>) demande cinq ans d'activité, et l'année de création de votre structure n'est pas renseignée.", ['link' => $link]),
+			\taxReturn\ExemptionLib::STARTED_AT_MISSING => s("L'exonération prévue à l'<link>article 151 septies du CGI</link> suppose au moins cinq ans d'activité. Il manque l'année de création de votre structure pour en tenir compte.", ['link' => $link]),
 			\taxReturn\ExemptionLib::ACTIVITY_UNDECIDED => s("L'exonération (<link>article 151 septies du CGI</link>) demande cinq ans d'activité à la clôture de l'exercice, le {endDate}. Votre structure, créée en {year}, les atteint si son activité a commencé au plus tard le {limitDate}. Sinon, cette plus-value n'est pas exonérée.", ['link' => $link, 'endDate' => \util\DateUi::numeric($exemption['endDate'], \util\DateUi::DATE), 'year' => $exemption['startedAt'], 'limitDate' => \util\DateUi::numeric($exemption['limitDate'], \util\DateUi::DATE)]),
-			\taxReturn\ExemptionLib::ANCILLARY => s("L'exonération (<link>article 151 septies du CGI</link>) dépend de vos recettes de {years}. {siteName} ne sait pas les compter quand votre activité annexe ne se rattache pas au bénéfice agricole (article 75 du CGI), ou quand ce rattachement n'est pas mesuré pour ces années.", ['link' => $link, 'years' => $years]).$this->getFiscalExemptionTaxReturn($exemption),
+			\taxReturn\ExemptionLib::ANCILLARY => s("L'exonération (<link>article 151 septies du CGI</link>) dépend de vos recettes de {years}, qui ne sont pas calculées à cause de votre activité annexe (article 75 du CGI).", ['link' => $link, 'years' => $years]).$this->getFiscalExemptionTaxReturn($exemption),
 			\taxReturn\ExemptionLib::DEP => s("Cette plus-value n'est peut-être pas exonérée (<link>article 151 septies du CGI</link>). Une déduction pour épargne de précaution, pour investissement ou pour aléas a été réintégrée sur l'exercice d'acquisition de ce bien. Si c'est une déduction pour épargne de précaution, un matériel roulant cédé dans les deux ans est exclu de l'exonération (article 73 du CGI, II, 4), sauf départ à la retraite, transmission à titre gratuit, apport de l'exploitation ou d'une branche complète d'activité à une société, dissolution ou décès.", ['link' => $link]).$this->getFiscalExemptionTaxReturn($exemption),
 			\taxReturn\ExemptionLib::DEP_UNREAD => s("Cette plus-value n'est peut-être pas exonérée (<link>article 151 septies du CGI</link>). Ce bien a été acquis sur un exercice qui n'est pas dans {siteName}, et un matériel roulant cédé dans les deux ans de son acquisition est exclu de l'exonération si une déduction pour épargne de précaution a été réintégrée sur cet exercice (article 73 du CGI, II, 4), sauf départ à la retraite, transmission à titre gratuit, apport de l'exploitation ou d'une branche complète d'activité à une société, dissolution ou décès.", ['link' => $link]).$this->getFiscalExemptionTaxReturn($exemption),
 		};
@@ -968,14 +1251,16 @@ Class AssetUi {
 
 			if($hasButtons and $exemption['canWriteStartedAt']) {
 				$buttons .= '<a href="'.\structure\StructureUi::urlStructureGeneral($eStructure).'" class="btn btn-outline-primary btn-sm">'.s("Renseigner l'année de création").'</a>';
-			} else {
-				$text .= ' '.s("Elle se renseigne dans les paramètres de la structure.");
+			} else if($exemption['canWriteStartedAt']) {
+				$text .= ' '.s("Vous pourrez la renseigner depuis la fiche de l'immobilisation, une fois la cession enregistrée.");
+			} else if($exemption['isStructureManager'] === FALSE) {
+				$text .= ' '.s("Seule une personne qui gère la structure peut la renseigner.");
 			}
 
 		} else if($hasButtons and $exemption['reason'] === \taxReturn\ExemptionLib::RECEIPTS_MISSING) {
 
 			foreach($exemption['yearsWritable'] as $year) {
-				$buttons .= '<a href="'.\financialYear\IncomeUi::url($year).'" class="btn btn-outline-primary btn-sm">'.s("Saisir {year}", ['year' => $year]).'</a> ';
+				$buttons .= '<a href="'.\financialYear\IncomeUi::url($year).'" class="btn btn-outline-primary btn-sm">'.s("Saisir les recettes de {year}", ['year' => $year]).'</a> ';
 			}
 
 		}
@@ -1215,7 +1500,7 @@ Class AssetUi {
 		// sorti, qui ne se saisit qu'à sa cession.
 		if($disposal['isReputedDurationMissing']) {
 			$reason = s("durée fiscale absente");
-			$message = s("Ce bien a été détenu pendant un exercice au micro ou au livre des recettes. Ses amortissements y sont des amortissements linéaires sur sa durée fiscale. Sa plus-value ou sa moins-value ne se calcule pas sans elle.").' '.(
+			$message = s("Ce bien a été détenu pendant un exercice au micro ou au livre des recettes, où ses amortissements sont réputés linéaires sur sa durée fiscale. Sans cette durée, sa plus-value ou sa moins-value n'est pas calculable.").' '.(
 				// Au livre, le mode fiscal est linéaire d'office et ne se choisit pas (`Asset::fiscalMode.forced`)
 				$eStructure['eFinancialYear']->isCashReceipts() ?
 					s("Saisissez sa durée fiscale sur la fiche.") :
@@ -1224,11 +1509,11 @@ Class AssetUi {
 			$isUpdate = TRUE;
 		} else if($disposal['price'] === NULL) {
 			$reason = s("prix de cession absent");
-			$message = s("Aucun prix de cession n'est saisi pour ce bien, et sa plus-value ou sa moins-value ne se calcule pas sans lui.");
+			$message = s("Aucun prix de cession n'est saisi pour ce bien, et sa plus-value ou sa moins-value n'est pas calculable sans lui.");
 			$isUpdate = FALSE;
 		} else {
 			$reason = s("date d'entrée absente");
-			$message = s("Ni la date d'acquisition ni la date de mise en service de ce bien ne sont saisies sur sa fiche. Sa durée de détention, qui décide du court ou du long terme, ne se calcule pas sans elles.");
+			$message = s("Ni la date d'acquisition ni la date de mise en service de ce bien ne sont saisies sur sa fiche. Sa durée de détention, qui décide du court ou du long terme, n'est pas calculable sans elles.");
 			$isUpdate = TRUE;
 		}
 
@@ -1306,55 +1591,62 @@ Class AssetUi {
 
 	public function getHeader(Asset $eAsset): string {
 
+		$name = encode($eAsset['description']);
+
+		if($eAsset->assertUpdate()) {
+
+			$eAsset->setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
+			$eAsset->setQuickAttribute('property', 'description');
+			$name = '<a class="util-quick" '.$eAsset->getQuickAttributes('description').'>'.$name.'</a>';
+
+		}
+
 		return \main\DesignUi::getPageHeader(
-			$this->title($eAsset),
-			back: NULL,
-			settings: $this->getUpdate($eAsset)
+			'<b>'.$name.'</b>',
+			context: $this->title($eAsset, FALSE),
+			back: NULL
 		);
 
 	}
 
+	/** Les gestes de la fiche, les courants en disques et les autres sous « Plus d'actions ». */
 	public function getUpdate(Asset $eAsset): string {
 
 		$eStructure = \structure\Structure::getConnected();
-		$primaryList = [];
-		$secondaryList = [];
+		$discs = '';
+		$items = '';
+		$danger = '';
 
-		// Les deux questions de la route `update` : une fiche sortie s'y refuse (acceptUpdate()), une
-		// fiche terminée y reste, faute de dotation enregistrée ou de dépréciation arrêtée (acceptUpdateAll()). Ce dernier cas est
-		// celui d'une reprise dont le plan s'était achevé avant sa date de reprise, qui n'a jamais rien
-		// doté et qui est justement celle qu'il faut corriger.
-		if($eAsset->assertUpdate() and $eAsset->acceptUpdateAll()) {
+		// Les questions de la route `update` : une fiche sortie s'y refuse (acceptUpdate()), une fiche dotée ou dépréciée aussi
+		// (acceptUpdateReopened()). Une fiche que seul un bilan clos fige garde l'entrée, qui dit comment la corriger.
+		if($eAsset->assertUpdate() and $eAsset->acceptUpdateReopened()) {
 
-			$update = '<a href="'.\structure\StructureUi::urlConnected('/asset/:update', $eStructure).'&id='.$eAsset['id'].'" class="dropdown-item">';
-				if($eAsset->isInProgress()) {
-					$update .= s("Modifier l'immobilisation en cours");
-				} else {
-					$update .= s("Modifier l'immobilisation");
-				}
-			$update .= '</a>';
+			$cFinancialYearClosed = $eAsset->getClosedBalanceFinancialYears();
 
-			$primaryList[] = $update;
+			// La clé numérique pose l'attribut tel quel : son message est déjà du HTML
+			$attributes = $cFinancialYearClosed->notEmpty()
+				? ['data-alert="'.$this->getClosedBalance($eAsset, $cFinancialYearClosed).'"']
+				: ['href' => \structure\StructureUi::urlConnected('/asset/:update', $eStructure).'&id='.$eAsset['id']];
+
+			if($eAsset->isInProgress()) {
+				$items .= '<a '.attrs($attributes + ['class' => 'dropdown-item']).'>'.s("Modifier l'immobilisation en cours").'</a>';
+			} else {
+				$discs .= \main\DesignUi::getDiscLink(s("Modifier l'immobilisation"), 'pencil', $attributes);
+			}
 
 		}
 
 		if($eAsset['canExpense']) {
-			$primaryList[] = new ExpenseUi()->getCreateMenuEntry($eAsset);
+			$discs .= new ExpenseUi()->getCreateDisc($eAsset);
 		}
 
-		if($eAsset->acceptDispose()) {
-
-			$sell = '<a href="'.\structure\StructureUi::urlConnected('/asset/:dispose', $eStructure).'&id='.$eAsset['id'].'" class="dropdown-item">';
-				$sell .= s("Céder l'immobilisation");
-			$sell .= '</a>';
-
-			$primaryList[] = $sell;
-
+		if($eAsset->canWrite() and $eAsset->acceptDispose()) {
+			$discs .= \main\DesignUi::getDiscLink(s("Céder l'immobilisation"), 'box-arrow-right', ['href' => \structure\StructureUi::urlConnected('/asset/:dispose', $eStructure).'&id='.$eAsset['id']]);
 		}
 
 		// Un bien dont le plan est terminé reste au bilan pour sa valeur résiduelle : il se déprécie et
 		// se reprend encore, comme un bien en service (`Asset::acceptDepreciate()`).
-		$depreciationList = [];
+		$depreciations = '';
 
 		if($eAsset['canDepreciate']) {
 
@@ -1362,7 +1654,7 @@ Class AssetUi {
 				$depreciate .= s("Constater une dépréciation");
 			$depreciate .= '</a>';
 
-			$depreciationList[] = $depreciate;
+			$depreciations .= $depreciate;
 
 		}
 
@@ -1372,11 +1664,11 @@ Class AssetUi {
 				$recover .= s("Reprendre une dépréciation");
 			$recover .= '</a>';
 
-			$depreciationList[] = $recover;
+			$depreciations .= $recover;
 
 		}
 
-		$ancillary = NULL;
+		$ancillary = '';
 
 		if($eAsset['canUpdateAncillary'] ?? FALSE) {
 			$ancillary = '<a href="'.AncillaryUi::url($eStructure, $eAsset).'" class="dropdown-item">'.AncillaryUi::getMenuEntry($eAsset['eAncillary']).\account\AncillaryUi::getBetaStamp().'</a>';
@@ -1389,37 +1681,27 @@ Class AssetUi {
 				$transform = '<a href="'.\structure\StructureUi::urlConnected('/asset/:create', $eStructure).'&assetInProgress='.$eAsset['id'].'" class="dropdown-item">';
 					$transform .= s("Mettre en service");
 				$transform .= '</a>';
-				$primaryList[] = $transform;
+				$items .= $transform;
 
 			}
 
-			if($eAsset->acceptRevise()) {
+			if($eAsset['canRevise']) {
 
 				$revise = '<a href="'.\structure\StructureUi::urlConnected('/asset/revision:create', $eStructure).'&asset='.$eAsset['id'].'" class="dropdown-item">';
 					$revise .= s("Modifier la durée d'amortissement");
 				$revise .= '</a>';
 
-				$primaryList[] = $revise;
+				$items .= $revise;
 
 			}
 
-			if($ancillary !== NULL) {
-				$primaryList[] = $ancillary;
-			}
+			$items .= $ancillary;
 
 			if($eAsset['canAllocate']) {
-
-				$allocate = '<a href="'.\structure\StructureUi::urlConnected('/asset/allocation:create', $eStructure).'&grant='.$eAsset['id'].'" class="dropdown-item">';
-					$allocate .= s("Rattacher à une immobilisation");
-				$allocate .= '</a>';
-
-				$primaryList[] = $allocate;
-
+				$discs .= \main\DesignUi::getDiscLink(s("Rattacher à une immobilisation"), 'link-45deg', ['href' => \structure\StructureUi::urlConnected('/asset/allocation:create', $eStructure).'&grant='.$eAsset['id']]);
 			}
 
-			array_push($primaryList, ...$depreciationList);
-
-
+			$items .= $depreciations;
 
 			if($eAsset['canDelete']) {
 
@@ -1431,38 +1713,51 @@ Class AssetUi {
 					}
 				$delete .= '</a>';
 
-				$secondaryList[] = $delete;
+				$danger = '<div class="dropdown-subtitle">'.s("Zone de danger").'</div>'.$delete;
+
 			}
 
 		} else {
 
-			if($ancillary !== NULL) {
-				$primaryList[] = $ancillary;
-			}
+			$items .= $ancillary;
 
-			array_push($primaryList, ...$depreciationList);
+			$items .= $depreciations;
 
 		}
 
-		if(empty($primaryList) and empty($secondaryList)) {
-			return '';
+		$discs .= \main\DesignUi::getDiscMore($items, $danger);
+
+		return $discs === '' ? '' : '<div class="util-record-actions util-discs">'.$discs.'</div>';
+
+	}
+
+	/**
+	 * Pourquoi la fiche ne se modifie plus et le geste qui reste. Rouvrir ne libère la fiche que si un seul exercice clos
+	 * la fige : le plus ancien de deux ne se rouvre plus. L'erreur d'une part conservée est dans la vente, que
+	 * rouvrir ne corrige pas. Le rattachement n'est proposé qu'à un bien sans amortissement : la
+	 * base d'un bien amorti ne se dote plus, et il prend une subvention à contresens. La mise en service se corrige sur la
+	 * fiche, sans rouvrir l'exercice dont le bilan est juste (`Asset::acceptUpdateStartDate()`).
+	 */
+	private function getClosedBalance(Asset $eAsset, \Collection $cFinancialYearClosed): string {
+
+		$h = $eAsset['isGrant'] ?
+			s("Cette subvention figure au bilan d'un exercice clôturé.") :
+			s("Cette immobilisation figure au bilan d'un exercice clôturé.");
+		$h .= ' ';
+
+		if($eAsset->acceptUpdateStartDate()) {
+			$h .= s("Vous pouvez encore changer sa date de mise en service.").' ';
 		}
 
-		$items = '';
-		if(empty($primaryList) === FALSE) {
-			$items .= join('', $primaryList);
+		if($eAsset['splitFrom']->empty() and $cFinancialYearClosed->count() === 1 and $cFinancialYearClosed->first()->acceptReOpen()) {
+			return $h.s("Pour corriger la fiche, rouvrez l'exercice {year}.", ['year' => \financialYear\FinancialYearUi::getYear($cFinancialYearClosed->first())]);
 		}
 
-		if(empty($primaryList) === FALSE and empty($secondaryList) === FALSE ) {
-			$items .= '<div class="dropdown-divider"></div>';
+		if($eAsset['isGrant'] === FALSE and $eAsset['economicMode'] === Asset::WITHOUT) {
+			return $h.s("Enregistrez la correction dans l'exercice en cours et rattachez cette écriture à la fiche en dépense complémentaire.");
 		}
 
-		if(empty($secondaryList) === FALSE) {
-			$items .= '<div class="dropdown-subtitle">'.\Asset::icon('exclamation-circle').'  '.s("Zone de danger").'  '.\Asset::icon('exclamation-circle').'</div>';
-			$items .= join('', $secondaryList);
-		}
-
-		return \main\DesignUi::getGear($items, $this->title($eAsset, FALSE));
+		return $h.s("Enregistrez la correction dans l'exercice en cours. La fiche gardera ses montants.");
 
 	}
 
@@ -1504,7 +1799,7 @@ Class AssetUi {
 
 		\Asset::css('media', 'media.css');
 
-		$cumulatedAmortization = $eAsset['cAmortization']->sum('amount');
+		$cumulatedAmortization = $eAsset->sumAmortizations();
 		$itemHtml = '<div>';
 			$itemHtml .= encode($eAsset['accountLabel'].' ' .$eAsset['description']);
 			if(AssetLib::isInProgress($eAsset['accountLabel']) === FALSE) {
@@ -1605,17 +1900,22 @@ Class AssetUi {
 	/** Le résultat d'une cession, en plus-value, en moins-value, ou nul quand le prix égale la valeur nette comptable. */
 	public static function getDisposalResultPresentation(float $result): string {
 
+		[$label, $value] = self::getDisposalResult($result);
+
+		return '<dt>'.$label.'</dt><dd>'.$value.'</dd>';
+
+	}
+
+	private static function getDisposalResult(float $result): array {
+
 		if($result === 0.0) {
-			return '<dt>'.s("Résultat de cession").'</dt><dd>'.s("Nul").'</dd>';
+			return [s("Résultat de cession"), s("Nul")];
 		}
 
-		$h = ($result < 0)
-			? '<dt>'.s("Moins-value de cession").'</dt>'
-			: '<dt>'.s("Plus-value de cession").'</dt>';
-
-		$h .= '<dd>'.\util\TextUi::money(abs($result)).'</dd>';
-
-		return $h;
+		return [
+			($result < 0) ? s("Moins-value de cession") : s("Plus-value de cession"),
+			\util\TextUi::money(abs($result)),
+		];
 
 	}
 
@@ -1845,10 +2145,8 @@ Class AssetUi {
 					FALSE => s("Non"),
 					'' => s("Je ne sais pas"),
 				];
-				$d->field = 'radio';
-				$d->required = true;
+				$d->field = fn(\util\FormUi $form, Asset $e) => AssetUi::getAcquisitionVatField($form, $e, $e->getAcquisitionVatState());
 				$d->quickTitle = fn(Asset $e) => $e['description'];
-				$d->after = \util\FormUi::info(s("Lorsque la TVA a été déduite lors de son acquisition, vous devrez également la collecter si vous revendez l'immobilisation"));
 				break;
 
 		}

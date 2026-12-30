@@ -395,10 +395,15 @@ class BalanceProducerTest extends BalanceFixtureTest {
 		$this->assertTrue($panel['notify'], 'le panneau du collectif ne prévoit pas de prévenir le producteur');
 		$this->assertTrue(str_contains($panel['body'], 'name="notify"'), 'le panneau du collectif n\'offre pas la case de l\'envoi');
 
+		$this->connect($this->userProducer);
+
 		$panel = $this->archivePanel($eContract, 'producer');
 
+		$this->assertEquals(Contract::PRODUCER, $panel['side'], 'témoin : le producteur n\'archive pas de son côté');
 		$this->assertFalse($panel['notify'], 'le panneau du producteur prévoit de l\'écrire à lui-même');
 		$this->assertFalse(str_contains($panel['body'], 'name="notify"'), 'le panneau du producteur offre la case de l\'envoi');
+
+		$this->connect(self::USER);
 
 		// Un élément lu avant l'archivage, comme deux onglets qui postent ensemble : le second n'écrit
 		// rien et n'envoie rien.

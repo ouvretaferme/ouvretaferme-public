@@ -46,6 +46,9 @@ class DateEnrollmentContactSentinelTest extends \dev\SentinelTest {
 	const DECLARED = [
 		// Les quatre accesseurs, qui prennent le compte quand il existe et la saisie sinon.
 		'module/DateEnrollment.e.php' => 4,
+		// Le résumé du compte dans le formulaire d'inscription (`getKnown()`) : il dit sous quel compte la demande part,
+		// ne se rend qu'à une personne connectée, et la ligne n'existe pas encore.
+		'ui/DateEnrollment.u.php' => 2,
 	];
 
 	const PATTERN = '/(\$eDateEnrollment\w*|\$data->e\b|\$e\b|\$this)\[\'user\'\](?:\[\'(?:email|firstName|lastName)\'\]|->get(?:Name|FirstName|LastName|Email)\(\))/';

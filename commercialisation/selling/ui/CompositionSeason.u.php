@@ -26,7 +26,7 @@ class CompositionSeasonUi {
 
 		// Le seul message de la synthèse, quand il n'y a rien à montrer (retour du 2026-12-05)
 		if($summary['deliveries'] === 0) {
-			return \main\DesignUi::getBlockEmpty(s("Vous n'avez ni livré ni composé {product} en {year}.", ['product' => encode($eProduct['name']), 'year' => $year]));
+			return \main\DesignUi::getBlockEmpty(s("Aucune livraison ni composition de ce panier en {year}.", ['year' => $year]));
 		}
 
 		$h = $this->getFigures($summary);
@@ -298,8 +298,8 @@ class CompositionSeasonUi {
 	}
 
 	/**
-	 * Le nom d'un panier dans la légende du graphique, suivi de son complément sur la même ligne comme
-	 * `SaleIntentionLib` l'y colle entre homonymes, mais toujours, même sans homonyme (retour du 2026-12-06).
+	 * Le nom d'un panier dans la légende du graphique, suivi de son complément sur la même ligne, toujours, même
+	 * sans homonyme (retour du 2026-12-06).
 	 * Le complément se coupe à `LEGEND_ADDITIONAL` caractères : une légende plus longue que sa ligne
 	 * repousse le graphique.
 	 */

@@ -5,15 +5,10 @@ namespace design;
  * L'index par besoin en texte, pour un agent qui doit le lire en entier avant d'écrire un écran.
  * Il se calcule à chaque lecture depuis les « Lequel ? » des familles, les lignes de l'index de la page
  * et les fiches : un fichier généré se périmerait à chaque fiche retouchée, dans l'une des fenêtres qui
- * écrivent la page en même temps. La copie publiée avec le dépôt, COPY, est la seule exception :
- * l'agent d'un contributeur n'a ni la page ni la CLI, et FinderSentinel la garde égale au rendu.
+ * écrivent la page en même temps. L'agent d'un contributeur, qui n'a ni la page de l'équipe ni la CLI, lit
+ * le design system sur sa page publique, /communaute/construire/design.
  */
 class FinderLib {
-
-	/**
-	 * La copie de l'index à la racine du dépôt, écrite par `design/finder:copy`.
-	 */
-	const COPY = 'DESIGN-SYSTEM-IA.txt';
 
 	/**
 	 * Un agent lit l'index en entier : passé ce poids, il le survole ou le tronque, et l'index
@@ -37,6 +32,56 @@ class FinderLib {
 	 * Les fonctions nommées en tête d'une entrée, dans l'ordre où la fiche les cite.
 	 */
 	const FUNCTIONS = 3;
+
+	/**
+	 * Les mots qu'on tape pour trouver un composant sans connaître sa classe, par section : le champ « Trouver un
+	 * composant » de la page les lit avec le reste de l'entrée (`getSearch()`). Ils complètent l'index, ils ne le
+	 * remplacent pas : un besoin manquant s'écrit dans la fiche ou le « Lequel ? ».
+	 */
+	const KEYWORDS = [
+		'autocomplete' => ['autocomplétion', 'suggestion'],
+		'badges' => ['étiquette', 'pastille'],
+		'bars' => ['graphique', 'histogramme'],
+		'buttonsFull' => ['bouton', 'enregistrer', 'valider'],
+		'buttonsOutline' => ['bouton', 'annuler'],
+		'calendars' => ['calendrier', 'date'],
+		'cards' => ['carte', 'bloc'],
+		'carousel' => ['diaporama', 'défilement'],
+		'checkbox' => ['case à cocher'],
+		'collapsible' => ['replier', 'repliable', 'déplier', 'accordéon', 'collapse'],
+		'chips' => ['jeton', 'filtre'],
+		'colors' => ['couleur'],
+		'comments' => ['commentaire', 'discussion'],
+		'confirmPanel' => ['confirmation', 'supprimer'],
+		'copy' => ['copier', 'presse-papier'],
+		'count' => ['compteur', 'quantité', 'plus moins', 'incrémenter', 'stepper'],
+		'cta' => ['vide', 'état vide', 'liste vide', 'tableau vide', 'aucun résultat'],
+		'curve' => ['courbe', 'graphique'],
+		'drag' => ['glisser', 'déplacer', 'réordonner'],
+		'dropdowns' => ['menu déroulant', 'liste déroulante'],
+		'empty' => ['vide', 'aucun résultat'],
+		'fileButton' => ['fichier', 'téléverser', 'importer'],
+		'flash' => ['notification', 'message'],
+		'formats' => ['montant', 'prix', 'euro'],
+		'grids' => ['tableau', 'liste', 'trier', 'triable', 'sortable'],
+		'iconDiscs' => ['icône', 'logo'],
+		'maps' => ['carte géographique', 'plan'],
+		'messages' => ['alerte', 'avertissement'],
+		'pageHeader' => ['en-tête', 'entête'],
+		'pagination' => ['page suivante'],
+		'previews' => ['aperçu', 'image'],
+		'progress' => ['barre de progression', 'avancement'],
+		'searches' => ['recherche'],
+		'segments' => ['bascule', 'choix'],
+		'spaces' => ['espacement', 'marge'],
+		'switches' => ['interrupteur', 'oui non'],
+		'tabs' => ['onglet'],
+		'themeTokens' => ['mode nuit', 'aplat', 'couleur de graphique'],
+		'tips' => ['astuce', 'aide'],
+		'titles' => ['titre'],
+		'weekField' => ['semaine'],
+		'weigh' => ['suppression', 'irréversible'],
+	];
 
 	/**
 	 * Une entrée par section, dans l'ordre des familles. Une fiche que ni l'index ni un « Lequel ? » ne
@@ -100,6 +145,48 @@ class FinderLib {
 		}
 
 		return $entries;
+
+	}
+
+	/**
+	 * Le texte où le champ « Trouver un composant » cherche, par entrée : la classe, les fonctions, le besoin et les
+	 * variantes de l'entrée, le rôle et le quand de sa fiche, et ses mots clés, en minuscules et sans balise, précédés
+	 * de la famille qui rend la section. Une entrée est une section, ou un intertitre que sa section ancre : le champ
+	 * montre la section qui le porte, et pour une famille d'une autre page le lien du sommaire vers cette page. La
+	 * famille de l'entrée (`getEntries()`) est la première qui la cite, pas toujours celle qui la rend : elle ne
+	 * vaut que pour un intertitre, qu'aucune famille ne range.
+	 */
+	public static function getSearch(array $entries, array $fiches, array $families): array {
+
+		$familiesBySection = [];
+
+		foreach($families as $familyKey => $family) {
+			foreach($family['sections'] as $section) {
+				$familiesBySection[$section] = $familyKey;
+			}
+		}
+
+		$search = [];
+
+		foreach($entries as $section => $entry) {
+
+			$words = array_merge(
+				[$entry['component']],
+				$entry['functions'],
+				$entry['needs'],
+				$entry['names'],
+				[$fiches[$section]['role'] ?? '', $fiches[$section]['when'] ?? ''],
+				self::KEYWORDS[$section] ?? []
+			);
+
+			// Le nom que le sommaire donne à l'entrée trouvée : le titre de sa fiche, sinon son composant
+			$label = trim(strip_tags($fiches[$section]['title'] ?? $entry['component']));
+
+			$search[$section] = [$familiesBySection[$section] ?? $entry['family'], mb_strtolower(strip_tags(implode(' ', $words))), $label];
+
+		}
+
+		return $search;
 
 	}
 
@@ -196,7 +283,7 @@ class FinderLib {
 	 *
 	 * Le fichier se nomme par son package et son nom, `selling/Stall.u.php`, sans l'application ni le
 	 * dossier : un nom de package est unique, et le suffixe dit le dossier, ui/ pour .u.php, view/ pour
-	 * .v.php. Chaque octet de l'index compte sous LIMIT.
+	 * .v.php. `design/finder:screens` les rend à part de l'index, qui ne les compte pas sous LIMIT.
 	 */
 	public static function getScreens(array $entries): array {
 

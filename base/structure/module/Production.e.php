@@ -3,13 +3,8 @@ namespace structure;
 
 class Production extends ProductionElement {
 
-	const CROP = ['maraichage', 'legume', 'arboriculture', 'grande-culture', 'vigne', 'petit-fruit', 'fleur', 'semence', 'horticulture', 'ppam', 'champignon'];
-	const ANIMAL = ['bovin', 'caprin', 'equin', 'ovin', 'porcin', 'volaille', 'apiculture'];
-	const CRAFT = ['boulangerie', 'brasserie', 'conserverie', 'cosmetique', 'restauration', 'transformation'];
-	const OTHER = ['other'];
-
 	// Les domaines dans l'ordre où l'écran les range, « Autre production » à part.
-	const DOMAINS = [self::CROP, self::ANIMAL, self::CRAFT];
+	const DOMAINS = [\reference\Production::CROP, \reference\Production::ANIMAL, \reference\Production::CRAFT];
 
 	public function canRead(): bool {
 
@@ -38,8 +33,99 @@ class Production extends ProductionElement {
 
 	}
 
+	/**
+	 * Les métiers du référentiel (`reference\Production`), dans l'ordre de l'écran des ateliers.
+	 *
+	 * @return string[]
+	 */
 	public static function getAll(): array {
-		return array_merge(self::CROP, self::ANIMAL, self::CRAFT, self::OTHER);
+		return \reference\ProductionLib::getAll()->getKeys();
+	}
+
+	/**
+	 * Les ids des métiers du référentiel, dans l'ordre de l'écran des ateliers.
+	 *
+	 * @return int[]
+	 */
+	public static function getIds(): array {
+		return \reference\ProductionLib::getAll()->getIds();
+	}
+
+	/**
+	 * @param int[] $ids
+	 * @return string[] Les fqn de ces métiers, dans le même ordre
+	 */
+	public static function getFqnsByIds(array $ids): array {
+		return \reference\ProductionLib::getFqnsByIds($ids);
+	}
+
+	/**
+	 * L'atelier du référentiel que cite `production`, lu dans la liste en cache de `reference\ProductionLib::getAll()`
+	 * plutôt que par une requête, puisqu'un écran lit chaque atelier de chaque ferme qu'il montre. Vide quand la colonne
+	 * l'est.
+	 */
+	public function getReference(): \reference\Production {
+
+		$this->expects(['production']);
+
+		return \reference\ProductionLib::getAll()->findById($this['production'], default: new \reference\Production());
+
+	}
+
+	/**
+	 * @param string $domain Une valeur de `reference\Production::$domain`
+	 */
+	public function isDomain(string $domain): bool {
+
+		$eProductionReference = $this->getReference();
+
+		return (
+			$eProductionReference->notEmpty() and
+			$eProductionReference['domain'] === $domain
+		);
+
+	}
+
+	/**
+	 * Le nom de chaque métier, indexé par son fqn.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function getNames(): array {
+
+		$names = [];
+
+		foreach(\reference\ProductionLib::getAll() as $fqn => $eProduction) {
+			$names[$fqn] = $eProduction['name'];
+		}
+
+		return $names;
+
+	}
+
+	/**
+	 * Le nom de chaque métier, indexé par son id.
+	 *
+	 * @return array<int, string>
+	 */
+	public static function getNamesById(): array {
+		return \reference\ProductionLib::getAll()->getColumn('name', 'id');
+	}
+
+	/**
+	 * @param string $domain Une valeur de `reference\Production::$domain`
+	 * @return string[]
+	 */
+	public static function getByDomain(string $domain): array {
+		return \reference\ProductionLib::getAll()->find(fn(\reference\Production $eProduction) => $eProduction['domain'] === $domain)->getKeys();
+	}
+
+	/**
+	 * @param string $domain Une valeur de `reference\Production::$domain`
+	 * @return int[]
+	 */
+	public static function getIdsByDomain(string $domain): array {
+		return \reference\ProductionLib::getAll()->find(fn(\reference\Production $eProduction) => $eProduction['domain'] === $domain)->getIds();
 	}
 
 	/**
@@ -60,7 +146,7 @@ class Production extends ProductionElement {
 			'areaGreenhouse' => ['maraichage', 'legume', 'petit-fruit', 'fleur', 'semence', 'ppam'],
 			'mechanisation' => ['maraichage', 'fleur', 'semence', 'ppam'],
 
-			'systemFarming' => array_merge(self::CROP, self::ANIMAL)
+			'systemFarming' => array_merge(self::getByDomain(\reference\Production::CROP), self::getByDomain(\reference\Production::ANIMAL))
 
 		};
 
@@ -93,7 +179,8 @@ class Production extends ProductionElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('areaGreenhouse')
 			->addAfterCast('option', function(?int &$area, \PropertyList $l) {
@@ -106,7 +193,8 @@ class Production extends ProductionElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 	}
 

@@ -37,7 +37,7 @@ class TaskWeekUi {
 		\Asset::css('planning', 'planning.css');
 		\Asset::js('planning', 'planning.js');
 		\Asset::js('main', 'piles.js');
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 
 	}
 
@@ -153,7 +153,7 @@ class TaskWeekUi {
 					\structure\Member::CARDS => $uiTab->getTaskDisplay($eMember).new TaskBatchUi()->getSelectButton().$create
 				};
 
-				$h .= $uiTab->getTools(\main\DesignUi::getGesturesBar('', $uiTab->getSearch($eMember, cUser: $cUser), $gestures, start: $period, searchWithStart: TRUE));
+				$h .= $uiTab->getTools(\main\DesignUi::getGesturesBar('', $uiTab->getSearch($eMember, cUser: $cUser), $gestures, start: $period, searchWithStart: TRUE, wide: TRUE));
 
 				$h .= $uiTab->getSearchEmpty();
 
@@ -431,7 +431,7 @@ class TaskWeekUi {
 
 		if($ccTask->empty()) {
 
-			$emptyTitle = $cTask->empty() ? s("Aucune intervention cette semaine") : s("Rien ne reste à montrer avec ces filtres");
+			$emptyTitle = $cTask->empty() ? s("Aucune intervention cette semaine") : s("Les interventions faites sont masquées");
 			$emptyButtons = ($empty and $canCreate) ? TaskCreateUi::getEmptyButton($eStructure, 'taskWeek', $week, $canCreateByStatus, \structure\Member::CARDS) : '';
 
 			if($reminders === NULL) {

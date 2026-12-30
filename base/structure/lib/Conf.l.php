@@ -28,7 +28,16 @@ trait ConfLib {
 			return self::getModule()::model()->getNewElement();
 		}
 
-		return self::$cachedByStructure[$eStructure['id']] ??= static::readByStructure($eStructure);
+		return self::$cachedByStructure[$eStructure['id']] ?? self::memorize($eStructure, static::readByStructure($eStructure));
+
+	}
+
+	// Range les réglages d'une structure dans le mémo et confie son oubli à `ConfigurationLib::forgetEverywhere()`
+	private static function memorize(Structure $eStructure, \Element $e): \Element {
+
+		ConfigurationLib::addForget(self::class, self::forgetAll(...));
+
+		return self::$cachedByStructure[$eStructure['id']] = $e;
 
 	}
 
@@ -55,7 +64,7 @@ trait ConfLib {
 
 			$e = $c->offsetExists($eStructure['id']) ? $c[$eStructure['id']] : self::getDefaults();
 			$e[$property] = $eStructure;
-			self::$cachedByStructure[$eStructure['id']] = $e;
+			self::memorize($eStructure, $e);
 
 		}
 

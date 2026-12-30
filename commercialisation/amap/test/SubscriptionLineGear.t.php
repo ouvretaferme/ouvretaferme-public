@@ -12,10 +12,11 @@ namespace amap;
  *    après : la roue commence alors par le changement de règlement, comme celle de la fiche ;
  * 3. le compte des livrées que la page pose sur chaque rangée est celui de la fiche ;
  * 4. une résiliée ne propose plus aucun geste qui l'écrit ;
- * 5. le plateau garde trois gestes au plus, choisis par leur priorité et rendus dans l'ordre de la roue ;
- * 6. sur une signée livrée, la roue et le plateau commencent par le règlement et finissent par la
- *    résiliation, l'absence entre les deux là où elle est ouverte (au producteur du décor, pas à son
- *    bureau) ; avant la première livraison, le produit reste en tête.
+ * 5. le plateau garde deux gestes au plus, choisis par leur priorité et rendus dans l'ordre de la roue,
+ *    et jamais celui qui résilie ou supprime, que la roue et la fiche gardent ;
+ * 6. sur une signée livrée, la roue et le plateau commencent par le règlement, l'absence ensuite là où elle
+ *    est ouverte (au producteur du décor, pas à son bureau) ; avant la première livraison, le produit reste en
+ *    tête.
  *
  * Décor : `SubscriptionFixtureTest`, une saison de quatre semaines tenue par le producteur et le
  * contrat ouvert qui la couvre. Le bureau est `USER`, propriétaire de l'AMAP du décor, qui ne gère
@@ -178,32 +179,32 @@ class SubscriptionLineGearTest extends SubscriptionFixtureTest {
 
 		$gesture = ['', 'href="/zz"'];
 
-		// Producteur, brouillon : la signature et la suppression passent devant le règlement.
+		// Producteur, brouillon : la signature passe devant le règlement, et la suppression reste à la fiche.
 		$this->assertEquals(
-			['product', 'sign', 'delete'],
+			['product', 'sign'],
 			$this->swipe(['product' => $gesture, 'payment' => $gesture, 'second' => $gesture, 'sign' => $gesture, 'delete' => $gesture]),
-			'le plateau d\'un brouillon ne garde plus le produit, la signature et la suppression'
+			'le plateau d\'un brouillon ne garde plus le produit et la signature, ou le supprime d\'un glissé'
 		);
 
-		// Producteur, signée livrée : le règlement en tête, puis l'absence et la résiliation.
+		// Producteur, signée livrée : le règlement en tête, puis l'absence.
 		$this->assertEquals(
-			['payment', 'absence', 'cancel'],
+			['payment', 'absence'],
 			$this->swipe(['payment' => $gesture, 'second' => $gesture, 'absence' => $gesture, 'engagement' => $gesture, 'cancel' => $gesture]),
-			'le plateau d\'une signée livrée ne commence plus par le règlement, suivi de l\'absence et de la résiliation'
+			'le plateau d\'une signée livrée ne commence plus par le règlement, suivi de l\'absence, ou la résilie d\'un glissé'
 		);
 
-		// Bureau, signée livrée : sans absence, le règlement et la résiliation.
+		// Bureau, signée livrée : sans absence, le règlement seul.
 		$this->assertEquals(
-			['payment', 'cancel'],
+			['payment'],
 			$this->swipe(['payment' => $gesture, 'engagement' => $gesture, 'cancel' => $gesture]),
-			'le plateau d\'une signée livrée sans absence ne garde plus le règlement et la résiliation'
+			'le plateau d\'une signée livrée sans absence ne garde plus le seul règlement'
 		);
 
-		// Signée sans livraison : trois au plus, dans l'ordre de la roue.
+		// Signée sans livraison : deux au plus, dans l'ordre de la roue.
 		$this->assertEquals(
-			['product', 'absence', 'cancel'],
+			['product', 'absence'],
 			$this->swipe(['product' => $gesture, 'payment' => $gesture, 'second' => $gesture, 'absence' => $gesture, 'engagement' => $gesture, 'cancel' => $gesture]),
-			'le plateau dépasse trois gestes ou quitte l\'ordre de la roue'
+			'le plateau dépasse deux gestes ou quitte l\'ordre de la roue'
 		);
 
 	}
@@ -225,9 +226,9 @@ class SubscriptionLineGearTest extends SubscriptionFixtureTest {
 		$gestures = $this->gestures($eContract, $eSubscription, Subscription::PRODUCER);
 
 		$this->assertEquals(
-			[['product', 'payment', 'second', 'absence', 'engagement', 'cancel'], ['product', 'absence', 'cancel']],
+			[['product', 'payment', 'second', 'absence', 'engagement', 'cancel'], ['product', 'absence']],
 			[array_keys($gestures), $this->swipe($gestures)],
-			'avant la première livraison, le producteur ne lit plus le produit en tête, puis l\'absence et la résiliation'
+			'avant la première livraison, le producteur ne lit plus le produit en tête, puis l\'absence, ou résilie d\'un glissé'
 		);
 
 		$this->connect(self::USER);
@@ -235,9 +236,9 @@ class SubscriptionLineGearTest extends SubscriptionFixtureTest {
 		$gestures = $this->gestures($eContract, $eSubscription, Subscription::AMAP);
 
 		$this->assertEquals(
-			[['product', 'payment', 'engagement', 'cancel'], ['product', 'payment', 'cancel']],
+			[['product', 'payment', 'engagement', 'cancel'], ['product', 'payment']],
 			[array_keys($gestures), $this->swipe($gestures)],
-			'avant la première livraison, le bureau ne lit plus le produit en tête de la roue et du plateau'
+			'avant la première livraison, le bureau ne lit plus le produit en tête de la roue et du plateau, ou résilie d\'un glissé'
 		);
 
 		$this->backdate($this->nth($cDistribution, 0), 7);
@@ -247,9 +248,9 @@ class SubscriptionLineGearTest extends SubscriptionFixtureTest {
 		$gestures = $this->gestures($eContract, $eSubscription, Subscription::PRODUCER);
 
 		$this->assertEquals(
-			[['payment', 'second', 'absence', 'engagement', 'cancel'], ['payment', 'absence', 'cancel']],
+			[['payment', 'second', 'absence', 'engagement', 'cancel'], ['payment', 'absence']],
 			[array_keys($gestures), $this->swipe($gestures)],
-			'après la première livraison, le producteur ne lit plus le règlement en tête, puis l\'absence et la résiliation'
+			'après la première livraison, le producteur ne lit plus le règlement en tête, puis l\'absence'
 		);
 
 		$this->connect(self::USER);
@@ -257,9 +258,9 @@ class SubscriptionLineGearTest extends SubscriptionFixtureTest {
 		$gestures = $this->gestures($eContract, $eSubscription, Subscription::AMAP);
 
 		$this->assertEquals(
-			[['payment', 'engagement', 'cancel'], ['payment', 'cancel']],
+			[['payment', 'engagement', 'cancel'], ['payment']],
 			[array_keys($gestures), $this->swipe($gestures)],
-			'après la première livraison, le bureau ne lit plus le règlement en tête, puis la résiliation'
+			'après la première livraison, le bureau ne lit plus le seul règlement au plateau'
 		);
 
 	}

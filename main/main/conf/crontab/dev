@@ -8,7 +8,7 @@
 */10 * * * * php /var/www/otf/framework/lime.php -e dev security/cron/access:events
 0 8 * * * php /var/www/otf/framework/lime.php -e dev security/cron/access:summary
 5 * * * * php /var/www/otf/framework/lime.php -e dev security/cron/refusal:watch
-0 9 * * * php /var/www/otf/framework/lime.php -e dev security/cron/software
+17 * * * * php /var/www/otf/framework/lime.php -e dev security/cron/software
 */5 * * * * php /var/www/otf/framework/lime.php -e dev session/cron/sessionClean
 0 * * * * php /var/www/otf/framework/lime.php -e dev amap/cron/sale:create
 0 * * * * php /var/www/otf/framework/lime.php -e dev amap/cron/sale:deliver
@@ -18,13 +18,16 @@
 0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=financialYear.document,preaccounting.reconciliate
 0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=financialYear.fec-import
 0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=financialYear.fec-attach
-0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=external.read,proof.read,proof.match,proof.third-parties,bank.read,loan.read
+0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=external.read,bank.read,loan.read
+0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=proof.read
+20 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=proof.read
+40 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=proof.read
+0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=proof.match,proof.third-parties
 0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=proof.bank-statement
 0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=company.dictionary-item-classify
 0 * * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=api.webhook-delivery
 56 4 * * * php /var/www/otf/framework/lime.php -e dev queue/cron/run action=portability.archive
 0 * * * * php /var/www/otf/framework/lime.php -e dev mail/cron/send
-0 * * * * php /var/www/otf/framework/lime.php -e dev pass/cron/invoice
 0 * * * * php /var/www/otf/framework/lime.php -e dev selling/cron/invoice
 0 * * * * php /var/www/otf/framework/lime.php -e dev selling/cron/campaign
 0 * * * * php /var/www/otf/framework/lime.php -e dev shop/cron/delivery:finish
@@ -95,3 +98,5 @@
 5 0 * * * php /var/www/otf/framework/lime.php -e dev quotation/cron/collect
 7 */3 * * * php /var/www/otf/framework/lime.php -e dev structure/cron/weather:refresh
 45 3 * * * php /var/www/otf/framework/lime.php -e dev structure/cron/placeCodes
+*/5 * * * * php /var/www/otf/framework/lime.php -e dev trial/cron/invite
+45 7 * * * php /var/www/otf/framework/lime.php -e dev trial/cron/remind

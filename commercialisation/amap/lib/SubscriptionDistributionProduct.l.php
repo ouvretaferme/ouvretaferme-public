@@ -56,7 +56,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 		// Le minimum se pèse ensuite sur les dates que ce jugement laisse ouvertes (`SubscriptionLib::getOrderable()`).
 		$eSubscription['closed'] = $closed;
 
-		$cSubscriptionDistributionProduct = self::buildGrid($cDistributionRemaining, $closed, [], $eSubscription['cContractProduct'], $input, $refused);
+		$cSubscriptionDistributionProduct = self::buildGrid($cDistributionRemaining, $closed, [], [], $eSubscription['cContractProduct'], $input, $refused);
 
 		$eSubscription['cSubscriptionDistributionProduct'] = $cSubscriptionDistributionProduct;
 		$eSubscription['gridRefused'] = $refused;
@@ -184,6 +184,9 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 	 * la refuser bloquerait l'enregistrement des autres dates pour une case que l'adhérent n'a pas
 	 * touchée. `$order` porte les quantités écrites, par distribution puis par produit.
 	 *
+	 * `number.disabled` refuse la case d'un produit désactivé. `$orderSigned` porte ce qu'une
+	 * souscription signée en a déjà commandé, qui se garde ou se réduit sans jamais s'augmenter.
+	 *
 	 * Une fois les cases construites, `number.negative` refuse une date dont le total passerait sous
 	 * zéro par une ligne à prix négatif, consigne ou remise : la ligne seule est admise tant que le
 	 * total de la date reste positif ou nul. Quand aucune ligne commandable n'a de prix positif ou nul,
@@ -195,7 +198,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 	 * l'aperçu d'une saisie refusée n'ôte leur chiffre qu'à sa date et à son produit
 	 * (`fillGridFiguresUnknown()`). Une grille qui ne se lit pas les refuse toutes.
 	 */
-	private static function buildGrid(\Collection $cDistributionOpen, array $closed, array $order, \Collection $cContractProduct, array $input, ?array &$refused = NULL): \Collection {
+	private static function buildGrid(\Collection $cDistributionOpen, array $closed, array $order, array $orderSigned, \Collection $cContractProduct, array $input, ?array &$refused = NULL): \Collection {
 
 		$cSubscriptionDistributionProduct = new \Collection();
 		$refused = [];
@@ -285,7 +288,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 
 			// La case deviendrait une ligne de vente sans taux, que la génération des ventes saute
 			if($eContractProduct['product']->acceptVatRate() === FALSE) {
-				SubscriptionDistributionProduct::fail('number.vat', wrapper: 'number['.$index.']');
+				SubscriptionDistributionProduct::fail('number.vat', ['eStructureProducer' => $eContractProduct['product']['structure']], wrapper: 'number['.$index.']');
 				$refused[$distributionId][$productId] = TRUE;
 				continue;
 			}
@@ -306,7 +309,17 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 
 			$number = $eSubscriptionDistributionProduct['number'];
 			$numberWritten = $order[$distributionId][$productId] ?? NULL;
+			$numberSigned = $orderSigned[$distributionId][$productId] ?? NULL;
 			$bound = $eContractProduct->getOrderBoundExceeded($number);
+
+			if($eContractProduct->isProductDisabled() and ($numberSigned === NULL or $number > (float)$numberSigned)) {
+
+				SubscriptionDistributionProduct::fail(($numberSigned === NULL) ? 'number.disabled' : 'number.disabledMore', ['eProduct' => $eContractProduct['product']], wrapper: 'number['.$index.']');
+				$refused[$distributionId][$productId] = TRUE;
+
+				continue;
+
+			}
 
 			// Comme sur une date close, une case qui reprend la quantité écrite ne demande rien : des
 			// bornes posées après la commande ne bloquent pas l'enregistrement des autres dates.
@@ -316,7 +329,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 					'orderMin' => 'number.min',
 					'orderMax' => 'number.max'
 				}, [
-					'product' => $eContractProduct['product']['name'],
+					'product' => $eContractProduct['product'],
 					'bound' => $eContractProduct[$bound]
 				], wrapper: 'number['.$index.']');
 
@@ -339,7 +352,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 		// plus. Le refus se pose sous la première case négative, celle qui fait tomber le total.
 		// Sans aucune ligne à prix positif ou nul que l'adhérent puisse commander, ajouter un produit
 		// ne le lèverait pas : la phrase dit alors que le contrat ne se souscrit pas.
-		$fail = $cContractProduct->find(fn(ContractProduct $eContractProduct) => ($eContractProduct->isPriceZeroOrMore() and $eContractProduct['product']->acceptVatRate()), limit: 1)->empty()
+		$fail = SubscriptionLib::getProductsOffered($cContractProduct)->find(fn(ContractProduct $eContractProduct) => $eContractProduct->isPriceZeroOrMore(), limit: 1)->empty()
 			? 'number.unsubscribable'
 			: 'number.negative';
 
@@ -363,6 +376,15 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 
 	}
 
+	/** Ce que la souscription signée a commandé, par distribution puis par produit : un brouillon ne commande rien. */
+	private static function getOrderSigned(Subscription $eSubscription): array {
+
+		$eSubscription->expects(['status', 'order']);
+
+		return ($eSubscription['status'] === Subscription::DRAFT) ? [] : $eSubscription['order'];
+
+	}
+
 	/**
 	 * Ce que la grille rouverte lit et écrit, posé sur la souscription :
 	 * - `cDistributionOrder`, les dates de la grille, celles que la période de la souscription garde
@@ -372,6 +394,8 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 	 *   porte plus et qui gardent leur rang, avec `cSubscriptionDistributionWithdrawn`, leurs lignes
 	 *   indexées par distribution (G10-12) ;
 	 * - `cSubscriptionDistributionOrder`, ses lignes de date, indexées par distribution ;
+	 * - `cContractProductGrid`, ceux de `cContractProductOrder` que la grille montre : un produit
+	 *   désactivé n'y garde sa colonne que si une date en porte ;
 	 * - `cContractProductOrder`, les produits du contrat indexés par produit, au prix figé par la
 	 *   souscription quand elle en a déjà commandé, sinon au prix courant ;
 	 * - `order`, les quantités par distribution puis par produit ;
@@ -440,10 +464,15 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 		$cDistributionGrid->sort(fn(Distribution $eDistributionFirst, Distribution $eDistributionSecond) => $eDistributionFirst['shopDate']['deliveryDate'] <=> $eDistributionSecond['shopDate']['deliveryDate']);
 
 		$eSubscription['cDistributionGrid'] = $cDistributionGrid;
+		$eSubscription['cPointOther'] = SubscriptionDistributionLib::getPointsOther($eSubscription, $cDistributionGrid);
 		$eSubscription['cSubscriptionDistributionWithdrawn'] = $cSubscriptionDistributionWithdrawn;
 		$eSubscription['cSubscriptionDistributionOrder'] = $cSubscriptionDistributionOrder;
 		$eSubscription['cContractProductOrder'] = $cContractProduct;
 		$eSubscription['order'] = $order;
+		$eSubscription['cContractProductGrid'] = $cContractProduct->find(fn(ContractProduct $eContractProduct) => (
+			$eContractProduct->isProductDisabled() === FALSE or
+			array_key_exists($eContractProduct['product']['id'], $prices)
+		));
 		self::prepareClosed($eSubscription, $eSubscription['cDistributionOrder']);
 
 		// Les chiffres de la grille sur les dates que la souscription garde au contrat. Une date retirée
@@ -680,10 +709,9 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 	 * commandes fermées : la commande entière se change alors chez le producteur, quelle que soit la
 	 * fermeture de chaque date, et le refus le dit.
 	 *
-	 * Une souscription qui naît (`prepareBySubscription()`) n'a encore aucune ligne de vente, et sa
-	 * fiche chez le producteur se cherche d'après l'adhérent que `build()` construit, après ce
-	 * jugement : la date passée et les commandes fermées la jugent ici, et la vente de l'adhérent
-	 * qui n'accueille plus de ligne se juge à sa création (`SubscriptionLib::checkKeptPreparing()`).
+	 * Une souscription qui naît (`prepareBySubscription()`) n'a encore aucune ligne de vente. La vente de
+	 * l'adhérent qui n'accueille plus de ligne se lit dès qu'on le connait (`SubscriptionLib::prepareRefusing()`),
+	 * et se rejuge à sa création (`SubscriptionLib::checkKeptPreparing()`), où elle a pu se fermer depuis.
 	 */
 	public static function getClosed(Subscription $eSubscription, \Collection $cDistribution): array {
 
@@ -720,7 +748,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 		} else {
 			$shopDatesSold = [];
 			$distributionsUnserved = [];
-			$shopDatesRefusing = [];
+			$shopDatesRefusing = $eSubscription['shopDatesRefusing'];
 		}
 
 		$today = \Clock::date();
@@ -787,7 +815,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 
 		$cDistributionOpen = $eSubscription['cDistributionOrder']->find(fn(Distribution $eDistribution) => array_key_exists($eDistribution['id'], $closed) === FALSE);
 
-		$cSubscriptionDistributionProduct = self::buildGrid($cDistributionOpen, $closed, $eSubscription['order'], $eSubscription['cContractProductOrder'], $input, $refused);
+		$cSubscriptionDistributionProduct = self::buildGrid($cDistributionOpen, $closed, $eSubscription['order'], self::getOrderSigned($eSubscription), $eSubscription['cContractProductOrder'], $input, $refused);
 
 		$eSubscription['gridRefused'] = $refused;
 
@@ -838,11 +866,11 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 		SubscriptionDistribution::model()->beginTransaction();
 
 			// Deux grilles postées ensemble passent l'une après l'autre, et la seconde juge ce que la
-			// première a écrit. `SaleLib::createByDistribution()` ne prend pas ce verrou, la vente
-			// lisant ses cases avant sa propre transaction : la fenêtre qui reste entre les deux est un
-			// risque accepté.
-			Subscription::model()
-				->select(['id'])
+			// première a écrit. `SaleLib::createByDistribution()` lit les cases sous le verrou de la
+			// distribution, pas sous celui-ci : une grille validée pendant qu'elle sert la date n'entre
+			// pas dans la vente qu'elle construit, et cette fenêtre est un risque accepté.
+			$eSubscriptionLocked = Subscription::model()
+				->select(['id', 'secondFrom', 'secondDistributions'])
 				->whereId($eSubscription['id'])
 				->getForUpdate();
 
@@ -852,7 +880,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 
 			$cDistributionOpen = $eSubscription['cDistributionOrder']->find(fn(Distribution $eDistribution) => array_key_exists($eDistribution['id'], $closed) === FALSE);
 
-			$cSubscriptionDistributionProduct = self::buildGrid($cDistributionOpen, $closed, $eSubscription['order'], $eSubscription['cContractProductOrder'], $input);
+			$cSubscriptionDistributionProduct = self::buildGrid($cDistributionOpen, $closed, $eSubscription['order'], self::getOrderSigned($eSubscription), $eSubscription['cContractProductOrder'], $input);
 
 			$keptClosed = $eSubscription['cSubscriptionDistributionOrder']->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => (
 				$eSubscriptionDistribution['status'] === SubscriptionDistribution::KEPT and
@@ -869,6 +897,8 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 			// à 1 et le COMMIT ne partirait jamais. `commit()` et non `rollBack()` : rien n'est encore
 			// écrit, et `rollBack()` remet à zéro toute la pile de la connexion, appelant compris.
 			$fw->validate(onKo: fn() => SubscriptionDistribution::model()->commit());
+
+			$cDistributionAdded = new \Collection();
 
 			foreach($cDistributionOpen as $distributionId => $eDistribution) {
 
@@ -887,6 +917,7 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 				}
 
 				if($eSubscriptionDistribution->empty()) {
+					$cDistributionAdded[$distributionId] = $eDistribution;
 					$eSubscriptionDistribution = SubscriptionDistributionLib::createBySubscription($eSubscription, new \Collection([$distributionId => $eDistribution]))[$distributionId];
 				} else if(self::isSame($eSubscriptionDistribution['cSubscriptionDistributionProduct'], $cSubscriptionDistributionProductPosted)) {
 					continue;
@@ -900,6 +931,8 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 				}
 
 			}
+
+			SubscriptionLib::extendSecond($eSubscriptionLocked, $cDistributionAdded);
 
 			SubscriptionPaymentLib::recalculateBySubscriptions(new \Collection([$eSubscription]));
 
@@ -931,14 +964,15 @@ class SubscriptionDistributionProductLib extends SubscriptionDistributionProduct
 	/**
 	 * Les cases d'une ligne de date, en collection fille : ce que lisent la vente, la préparation, les
 	 * montants, la fiche et le document. Le produit descend avec ce que la ligne de vente et le
-	 * tableau de préparation en affichent, comme `Subscription::getSelection()` pour la formule.
+	 * tableau de préparation en affichent, comme `Subscription::getSelection()` pour la formule, et avec
+	 * sa remise admise, que lit la somme d'une vente à naître (`SaleLib::getPlannedBySubscriptions()`).
 	 */
 	public static function delegateBySubscriptionDistribution(): SubscriptionDistributionProductModel {
 
 		return SubscriptionDistributionProduct::model()
 			->select([
 				'id',
-				'product' => ['name', 'vignette', 'profile', 'vat', 'unit', 'variantOf'],
+				'product' => ['name', 'vignette', 'profile', 'vat', 'unit' => \product\Unit::getSelection(), 'variantOf', 'discountable'],
 				'unitPrice', 'number'
 			])
 			->sort('id')

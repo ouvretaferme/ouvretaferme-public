@@ -6,8 +6,8 @@ namespace main;
  *
  * Chaque rendu (un PDF, l'image d'un avatar) lance un Chrome, qui pèse plusieurs centaines de mégaoctets et un
  * cœur. Sur une instance où chacun est connecté d'office, n'importe qui en demande autant qu'il veut : sans
- * plafond, quelques dizaines de requêtes couchent le serveur. Ailleurs, rien n'est plafonné ni borné, et le
- * lanceur reçoit des durées nulles.
+ * plafond, quelques dizaines de requêtes couchent le serveur. Ailleurs, rien n'est plafonné, et seule la durée
+ * d'un rendu est bornée.
  *
  * Une place est une clé Redis dont la valeur porte un jeton et une échéance. L'échéance se lit dans la valeur et
  * non dans la seule expiration de la clé : `RedisCache::add()` pose la clé puis son expiration en deux commandes,
@@ -24,6 +24,9 @@ class ChromeLib {
 	// Les scripts qui pilotent Chrome, depuis la racine du dépôt. `run()` n'en lance aucun autre.
 	const PDF = 'main/main/nodejs/pdf.js';
 	const IMAGE = 'main/main/nodejs/image.js';
+
+	// Ce que `browser.js` écrit quand le système a refusé à Chrome son bac à sable.
+	const UNPROTECTED = 'Chrome launched without its sandbox';
 
 	const PREFIX = 'chrome-';
 
@@ -53,8 +56,8 @@ class ChromeLib {
 	 *
 	 * Sur une instance coupée, le script reçoit la durée qu'il s'accorde (`--timeout`) et `timeout` l'arrête s'il
 	 * ne s'est pas arrêté seul. Un visiteur qui ne trouve pas de place est refusé par une alerte. Une tâche
-	 * planifiée attend la sienne : un refus laisserait son document dans l'état « en cours ». Ailleurs, les deux
-	 * durées valent 0, qui ne borne rien, ni dans le script ni dans `timeout`.
+	 * planifiée attend la sienne : un refus laisserait son document dans l'état « en cours ». Ailleurs, le rendu
+	 * n'est borné que par sa durée, celle du verrou d'un PDF (`runOpen()`).
 	 */
 	public static function run(string $script, array $arguments, ?array &$output = NULL): int {
 
@@ -74,14 +77,22 @@ class ChromeLib {
 				$args .= ' '.escapeshellarg('--'.$name.'='.$value);
 			}
 
-			exec('timeout --kill-after='.self::KILL.' '.(int)$limit.' node '.escapeshellarg(LIME_DIRECTORY.'/'.$script).$args.' 2>&1', $output, $code);
+			$command = 'timeout --kill-after='.self::KILL.' '.(int)$limit.' node '.escapeshellarg(LIME_DIRECTORY.'/'.$script).$args.' 2>&1'.self::closeDescriptors();
+
+			// Par bash : le sh du système refuse de fermer un descripteur à deux chiffres
+			exec('bash -c '.escapeshellarg('exec '.$command), $output, $code);
+
+			// Le document est rendu : une alerte par jour suffit à dire que le serveur n'est plus protégé
+			if(in_array(self::UNPROTECTED, $output, TRUE) and \Cache::redis()->add(self::PREFIX.'unprotected', 1, 86400)) {
+				trigger_error(self::UNPROTECTED);
+			}
 
 			return $code;
 
 		};
 
 		if(MainSetting::isCutOff() === FALSE) {
-			return $launch(0, 0);
+			return self::runOpen($launch, MainSetting::PDF_LOCK_TIMEOUT);
 		}
 
 		if(\Route::getRequestedWith() === 'cli') {
@@ -89,6 +100,37 @@ class ChromeLib {
 		} else {
 			return self::runVisitor($launch, MainSetting::CHROME_MAX, MainSetting::CHROME_TIMEOUT);
 		}
+
+	}
+
+	/**
+	 * Les redirections qui ferment, pour la commande qu'elles suivent, chaque descripteur que PHP tient ouvert en dehors des
+	 * trois standard, et qui vident son entrée, une connexion quand un autre programme lance PHP. Chrome ouvre des pages qui
+	 * viennent de l'extérieur : il hériterait sinon des connexions de PHP à la base et à Redis, déjà authentifiées.
+	 */
+	private static function closeDescriptors(): string {
+
+		$descriptors = \util\ProcessLib::getDescriptorsOpen();
+
+		if($descriptors === NULL) {
+			throw new \Exception('Descriptors of the PHP process not readable in /proc/self/fd, Chrome not started');
+		}
+
+		return ' </dev/null'.implode('', array_map(fn(int $descriptor): string => ' '.$descriptor.'>&-', $descriptors));
+
+	}
+
+	/**
+	 * Le rendu hors instance coupée : ni place ni quota, mais une durée. Sans elle, une page qui ne finit pas de se
+	 * charger tient un processus PHP et un Chrome sans fin, et le verrou du PDF qui expire laisse un nouveau clic en
+	 * lancer un second. Le rendu s'arrête donc avant que `$lock`, la durée de ce verrou, n'expire : `getDuration()`
+	 * compte ce que `timeout` laisse au script puis au signal qui tue.
+	 */
+	public static function runOpen(\Closure $launch, int $lock): int {
+
+		$timeout = $lock - self::getDuration(0);
+
+		return $launch($timeout, $timeout + self::MARGIN);
 
 	}
 

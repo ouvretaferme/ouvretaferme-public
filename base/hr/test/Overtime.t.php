@@ -380,7 +380,8 @@ class OvertimeTest extends \dev\TransactionTest {
 		]);
 
 		// Hors build() : le domaine réservé et uniqid() assurent ce que build() vérifierait de l'adresse.
-		\user\UserLib::create($eUser);
+		// Le compte naît dans l'équipe, sans identifiants, avec la fiche que toute période suppose.
+		TeammateLib::create(new Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
 
 		return $eUser;
 

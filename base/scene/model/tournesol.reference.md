@@ -34,3 +34,10 @@ Plant adulte en fleur, au potager, de juillet à la fin de l'été : c'est l'ét
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une centaine de pixels de haut et le capitule une quinzaine.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une couronne plate, réduite à un trait quand la tête se voit par la tranche.
+- Trait retenu : deux couronnes de pétales pointus (18 et 14), la seconde relevée, autour d'un coeur bombé ; dix grandes feuilles pliées sur leur nervure.
+- Triangles 270 avant, 226 après, maximum 300.
+- À savoir : tête inclinée de 18° (la fiche en retient 16°) : 26° et 32° ont été essayés et retirés, la tête se voyait par la tranche.
+- Source : cette fiche, aucune photo mesurée.

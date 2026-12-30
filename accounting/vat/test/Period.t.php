@@ -50,6 +50,7 @@ class PeriodTest extends \Test {
 
 	public function tearDown(): void {
 		Declaration::model()->rollBack();
+		$this->eStructure = NULL;
 	}
 
 	/**
@@ -315,20 +316,20 @@ class PeriodTest extends \Test {
 	 */
 	public function testDefaultPeriodIsTheLastClosedOne(): void {
 
-		$lastYear = (int)date('Y') - 1;
-		$nextYear = (int)date('Y') + 1;
+		$lastYear = \Clock::year() - 1;
+		$nextYear = \Clock::year() + 1;
 
 		// Une période close l'an dernier, une close le mois dernier, une en cours, une à venir
 		$periods = $this->periodList([
 			[$lastYear.'-01-01', $lastYear.'-06-30'],
-			[$lastYear.'-07-01', date('Y-m-d', strtotime('first day of last month'))],
-			[date('Y-m-d', strtotime('first day of this month')), $nextYear.'-06-30'],
+			[$lastYear.'-07-01', date('Y-m-d', \Clock::shift('first day of last month'))],
+			[date('Y-m-d', \Clock::shift('first day of this month')), $nextYear.'-06-30'],
 			[$nextYear.'-07-01', $nextYear.'-12-31'],
 		]);
 
 		$period = VatLib::extractCurrentPeriod($periods, '');
 
-		$this->assertEquals(date('Y-m-d', strtotime('first day of last month')), $period['to'], 'la dernière période échue, et non celle en cours');
+		$this->assertEquals(date('Y-m-d', \Clock::shift('first day of last month')), $period['to'], 'la dernière période échue, et non celle en cours');
 
 	}
 
@@ -339,11 +340,11 @@ class PeriodTest extends \Test {
 	 */
 	public function testDefaultPeriodFallsOnThePreviousFinancialYear(): void {
 
-		$lastYear = (int)date('Y') - 1;
+		$lastYear = \Clock::year() - 1;
 
 		$periods = $this->periodList([
 			[$lastYear.'-05-01', $lastYear.'-12-31'], // exercice clos
-			[date('Y').'-01-01', date('Y').'-12-31'], // exercice en cours
+			[\Clock::year().'-01-01', \Clock::year().'-12-31'], // exercice en cours
 		]);
 
 		$period = VatLib::extractCurrentPeriod($periods, '');
@@ -358,7 +359,7 @@ class PeriodTest extends \Test {
 	 */
 	public function testRequestedPeriodWins(): void {
 
-		$lastYear = (int)date('Y') - 1;
+		$lastYear = \Clock::year() - 1;
 
 		$periods = $this->periodList([
 			[$lastYear.'-01-01', $lastYear.'-03-31'],
@@ -376,7 +377,7 @@ class PeriodTest extends \Test {
 	 */
 	public function testFallsBackOnTheFirstPeriodWhenNoneIsClosed(): void {
 
-		$nextYear = (int)date('Y') + 1;
+		$nextYear = \Clock::year() + 1;
 
 		$periods = $this->periodList([
 			[$nextYear.'-01-01', $nextYear.'-06-30'],
@@ -421,6 +422,58 @@ class PeriodTest extends \Test {
 				$this->periods(\financialYear\FinancialYear::ANNUALLY, '2027-01-01', '2027-12-31', $vatSystem)[0]['limit'],
 				$vatSystem.' - année 2027 : deuxième jour ouvré, avant le 5'
 			);
+
+		}
+
+	}
+
+	/**
+	 * Raison sociale, code postal et SIRET sont facultatifs : une structure qui ne les a pas saisis a sa date limite,
+	 * sans avertissement, le plus proche des jours qui restent possibles.
+	 */
+	public function testAStructureWithoutAddressHasADeadline(): void {
+
+		$individual = \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL;
+		$other = \structure\StructureSetting::CATEGORIE_JURIDIQUE_AUTRE;
+		$company = \structure\StructureSetting::CATEGORIE_JURIDIQUE_SOCIETE_ANONYME['from'];
+
+		$cases = [
+			'rien de saisi' => [$individual, NULL, NULL, NULL, '15'],
+			'sans code postal' => [$individual, 'Verger', NULL, '80000000000010', '17'],
+			'société sans code postal' => [$other, 'Verger', NULL, '70000000000010', '20'],
+			'société sans code postal ni SIRET' => [$other, 'Verger', NULL, NULL, '19'],
+			'société anonyme sans code postal ni SIRET' => [$company, 'Verger', NULL, NULL, '23'],
+			'hors région parisienne, sans raison sociale' => [$individual, NULL, '35000', NULL, '16'],
+			'initiale accentuée avant H' => [$individual, 'Élan', '35000', '80000000000010', '16'],
+			'initiale accentuée après H' => [$individual, 'Îlot', '35000', '80000000000010', '19'],
+			'initiale accentuée à Paris' => [$individual, 'Élan', '75011', '80000000000010', '15'],
+			'sans raison sociale' => [$individual, NULL, '75011', '80000000000010', '15'],
+			'société sans SIRET' => [$other, 'Verger', '75011', NULL, '19'],
+			'société anonyme sans SIRET' => [$company, 'Verger', '75011', NULL, '23'],
+			'tout est saisi' => [$other, 'Verger', '75011', '80000000000010', '21'],
+		];
+
+		foreach($cases as $case => [$legalCategory, $legalName, $legalPostcode, $siret, $day]) {
+
+			$this->structure()->merge(['legalName' => $legalName, 'legalPostcode' => $legalPostcode, 'siret' => $siret]);
+
+			$eFinancialYear = $this->financialYear('2026-01-01', '2026-12-31', \financialYear\FinancialYear::MONTHLY, \financialYear\FinancialYear::REEL_NORMAL);
+			$eFinancialYear['legalCategory'] = $legalCategory;
+
+			$warnings = [];
+			set_error_handler(function(int $errno, string $message) use(&$warnings): bool {
+				$warnings[] = $message;
+				return TRUE;
+			});
+
+			try {
+				$periods = array_values(VatLib::getAllPeriodForFinancialYear($this->structure(), $eFinancialYear, new \Collection([$eFinancialYear])));
+			} finally {
+				restore_error_handler();
+			}
+
+			$this->assertEquals('2026-02-'.$day, $periods[0]['limit'], $case.' : la date limite de janvier');
+			$this->assertEquals([], $warnings, $case.' : aucun avertissement');
 
 		}
 

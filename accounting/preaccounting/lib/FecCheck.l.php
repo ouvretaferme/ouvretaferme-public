@@ -246,17 +246,26 @@ class FecCheckLib {
 
 			$nbLignes++;
 
-			// Encodage : UTF-8 valide, sinon ISO 8859-15 supposé (admis), sinon caractères invalides
+			// Encodage : ASCII, ISO 8859-15 ou UTF-8 (A. 47 A-1, XII 1°). Une ligne qui n'est pas en UTF-8 et porte un
+			// octet de 0x80 à 0x9F sort de ces trois jeux : ISO 8859-15 n'y place aucun caractère. Elle vient le plus
+			// souvent de Windows-1252, où les logiciels sous Windows placent l'apostrophe typographique, l'euro, les
+			// guillemets et le tiret, et se lit donc en Windows-1252 pour que les contrôles suivants voient ses
+			// caractères. Une ligne UTF-8 coupée au milieu d'un caractère tombe aussi dans ce cas : le message
+			// nomme les octets constatés, et Windows-1252 comme le jeu probable. mb_convert_encoding() rend tel
+			// quel un octet que Windows-1252 ne définit pas (0x81, 0x8D, 0x8F, 0x90, 0x9D), qui reste un caractère
+			// de contrôle.
 			if(mb_check_encoding($ligne, 'UTF-8') === FALSE) {
-				if(mb_check_encoding($ligne, 'ISO-8859-15')) {
+				if(preg_match('/[\x80-\x9F]/', $ligne)) {
+					$encodageErreurs++;
+					$ligne = mb_convert_encoding($ligne, 'UTF-8', 'Windows-1252');
+				} else {
 					$encodageIso++;
 					$ligne = mb_convert_encoding($ligne, 'UTF-8', 'ISO-8859-15');
-				} else {
-					$encodageErreurs++;
 				}
 			}
 
-			if(preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', str_replace("\t", '', $ligne))) {
+			// La ligne est en UTF-8 à cet endroit, convertie sinon : le motif se lit en /u
+			if(preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x{80}-\x{9F}]/u', str_replace("\t", '', $ligne))) {
 				self::add($anomalies, 'error', 'structure.caractereControle', "Caractère de contrôle interdit dans la ligne", $exemples, $numLigne);
 			}
 
@@ -471,9 +480,9 @@ class FecCheckLib {
 		}
 
 		if($encodageErreurs > 0) {
-			self::add($anomalies, 'error', 'encodage.invalide', $encodageErreurs." ligne(s) contiennent des caractères ni UTF-8 ni ISO 8859-15", $exemples);
+			self::add($anomalies, 'error', 'encodage.invalide', $encodageErreurs." ligne(s) ni en UTF-8 ni en ISO 8859-15 (octets de 0x80 à 0x9F, Windows-1252 probable) : l'arrêté admet l'ASCII, l'ISO 8859-15 et l'UTF-8", $exemples);
 		} else if($encodageIso > 0) {
-			$ok[] = "Encodage ISO 8859-15 détecté (".$encodageIso." lignes accentuées) — admis par l'arrêté";
+			$ok[] = "Encodage ISO 8859-15 détecté (".$encodageIso." lignes accentuées), admis par l'arrêté";
 		} else {
 			$ok[] = "Encodage UTF-8/ASCII valide";
 		}

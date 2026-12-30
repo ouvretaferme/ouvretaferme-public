@@ -7,8 +7,9 @@ namespace amap;
  * Le calendrier d'un contrat reste calculé (`ContractLib::getDistributionsByContract()`), et ce Lib
  * n'en retient que les exceptions. Un contrat sans ligne livre toutes les dates tenues de sa période,
  * celles que le producteur tiendra plus tard comprises, ce qui garde intacts les contrats d'avant
- * ces lignes. Un contrat qui en a au moins une porte une sélection : une date tenue ensuite y entre
- * écartée (`excludeHeldLater()`).
+ * ces lignes, sauf un autre jour de distribution que les siens. Un contrat qui en a au moins une porte
+ * une sélection : une date tenue ensuite y entre écartée (`excludeHeldLater()`), sauf un jour de
+ * distribution que le contrat suit en entier (`getWeekdaysAccepted()`).
  *
  * ⚠️ Aucune ligne de souscription ne porte jamais une date écartée, et c'est ce qui laisse les
  * ventes, la feuille et le montant lire les lignes sans rien savoir d'ici. Le choix ne s'écrit que
@@ -250,7 +251,12 @@ class ContractExclusionLib extends ContractExclusionCrud {
 	 * Écarte les dates que le producteur vient de tenir de chaque contrat qui porte déjà une sélection,
 	 * dans la période du contrat, quel que soit son état : un brouillon qui a écarté une date a fait un
 	 * choix que la date neuve ne doit pas défaire, comme un contrat publié. Un contrat sans ligne suit
-	 * toutes les dates, et reçoit la date neuve.
+	 * toutes les dates, et reçoit la date neuve. Quand l'AMAP distribue plusieurs jours, un contrat ne reçoit
+	 * que les dates neuves des jours qu'il livre (`getWeekdaysAccepted()`) : le producteur du mardi qui prend
+	 * aussi les vendredis ne les met pas dans son contrat du mardi.
+	 *
+	 * `$isHost` pour la date qui accueille une livraison reportée : elle remplace une date du contrat, et y entre
+	 * quel que soit son jour, sauf dans un contrat qui porte une sélection.
 	 *
 	 * Appelée par les deux gestes qui font naitre une désignation, dans leur transaction et sous le
 	 * verrou des contrats du producteur (`SubscriptionLib::lockContractsByProducer()`) :
@@ -264,7 +270,7 @@ class ContractExclusionLib extends ContractExclusionCrud {
 	 * verrou du contrat est celui que prend `ContractLib::lockDraft()` : une sélection écrite par
 	 * `synchronizeByContract()` est donc validée avant cette lecture, ou attend la fin du geste.
 	 */
-	public static function excludeHeldLater(Producer $eProducer, \Collection $cDistributionCreated): void {
+	public static function excludeHeldLater(Producer $eProducer, \Collection $cDistributionCreated, bool $isHost = FALSE): void {
 
 		if($cDistributionCreated->empty()) {
 			return;
@@ -300,17 +306,39 @@ class ContractExclusionLib extends ContractExclusionCrud {
 			->getColumn('contract')
 			->getIds();
 
+		$weekdays = ConfigurationLib::getWeekdaysByStructure($eProducer['amap']);
+
+		if($contractsWithSelection === [] and ($isHost or count($weekdays) < 2)) {
+			return;
+		}
+
+		$cDistributionHolder = DistributionHolder::model()
+			->select(['status', 'distribution' => ['id', 'shopDate' => ['deliveryDate']]])
+			->whereProducer($eProducer)
+			->whereStatus('IN', DistributionHolder::getStatusesDesignated())
+			->where('distribution', 'NOT IN', $cDistributionCreated)
+			->option('for-update')
+			->getCollection();
+
 		foreach($cContract as $eContract) {
 
-			if(in_array($eContract['id'], $contractsWithSelection, TRUE) === FALSE) {
+			$hasSelection = in_array($eContract['id'], $contractsWithSelection, TRUE);
+
+			if($isHost and $hasSelection === FALSE) {
 				continue;
 			}
+
+			$weekdaysAccepted = self::getWeekdaysAccepted($eContract, $cDistributionHolder, $weekdays, $hasSelection);
 
 			foreach($cDistribution as $eDistribution) {
 
 				$deliveryDate = $eDistribution['shopDate']['deliveryDate'];
 
-				if($deliveryDate >= $eContract['startAt'] and $deliveryDate <= $eContract['endAt']) {
+				if(
+					$deliveryDate >= $eContract['startAt'] and
+					$deliveryDate <= $eContract['endAt'] and
+					in_array(Configuration::getWeekdayOf($deliveryDate, $weekdays), $weekdaysAccepted, TRUE) === FALSE
+				) {
 
 					self::create(new ContractExclusion([
 						'contract' => $eContract,
@@ -326,6 +354,70 @@ class ContractExclusionLib extends ContractExclusionCrud {
 	}
 
 	/**
+	 * Les jours de distribution dont un contrat reçoit les dates neuves.
+	 *
+	 * Sans sélection (`$hasSelection`), ce sont les jours qu'il livre, et tous tant qu'il n'a aucune date. Avec une
+	 * sélection, ce sont ces mêmes jours quand il en écarte d'autres en entier : c'est le contrat du vendredi d'un
+	 * producteur qui livre le mardi et le vendredi. Aucun dès qu'un jour a une date livrée et une date écartée, ou
+	 * qu'aucun jour n'est écarté en entier : la sélection s'est faite date par date.
+	 *
+	 * Un mardi reporté au vendredi ne fait pas du vendredi un jour du contrat. Rien ne garde la date d'accueil d'un
+	 * report que personne n'attendait : un jour qui n'a pas plus de dates que le contrat n'en a de reportées aux
+	 * autres jours ne compte donc pas parmi les siens.
+	 *
+	 * @return int[]
+	 */
+	private static function getWeekdaysAccepted(Contract $eContract, \Collection $cDistributionHolder, array $weekdays, bool $hasSelection): array {
+
+		$distributionsExcluded = $hasSelection ? self::getByContract($eContract) : [];
+
+		$served = [];
+		$excluded = [];
+		$postponed = [];
+
+		foreach($cDistributionHolder as $eDistributionHolder) {
+
+			$eDistribution = $eDistributionHolder['distribution'];
+			$deliveryDate = $eDistribution['shopDate']['deliveryDate'];
+
+			if($deliveryDate < $eContract['startAt'] or $deliveryDate > $eContract['endAt']) {
+				continue;
+			}
+
+			$weekday = Configuration::getWeekdayOf($deliveryDate, $weekdays);
+
+			if(in_array($eDistribution['id'], $distributionsExcluded, TRUE)) {
+				$excluded[$weekday] = $weekday;
+				continue;
+			}
+
+			$served[$weekday] = ($served[$weekday] ?? 0) + 1;
+
+			if($eDistributionHolder['status'] === DistributionHolder::POSTPONED) {
+				$postponed[$weekday] = ($postponed[$weekday] ?? 0) + 1;
+			}
+
+		}
+
+		if($hasSelection and ($excluded === [] or array_intersect_key($served, $excluded) !== [])) {
+			return [];
+		}
+
+		$weekdaysServed = array_keys(array_filter(
+			$served,
+			fn(int $count, int $weekday) => $count > array_sum($postponed) - ($postponed[$weekday] ?? 0),
+			ARRAY_FILTER_USE_BOTH
+		));
+
+		if($hasSelection === FALSE and $weekdaysServed === []) {
+			return $weekdays;
+		}
+
+		return $weekdaysServed;
+
+	}
+
+	/**
 	 * Un brouillon qui part emporte ses dates écartées, dans la transaction de `ContractLib::delete()` et
 	 * sous le verrou qu'elle prend d'abord sur le contrat (`ContractLib::lockDraft()`).
 	 */
@@ -334,6 +426,20 @@ class ContractExclusionLib extends ContractExclusionCrud {
 		$cContractExclusion = ContractExclusion::model()
 			->select(['id'])
 			->whereContract($eContract)
+			->getCollection();
+
+		foreach($cContractExclusion as $eContractExclusion) {
+			self::delete($eContractExclusion);
+		}
+
+	}
+
+	/** Une distribution supprimée sort des contrats qui l'écartaient (`DistributionLib::deleteEmptyCollection()`). */
+	public static function deleteByDistributions(\Collection $cDistribution): void {
+
+		$cContractExclusion = ContractExclusion::model()
+			->select(['id'])
+			->whereDistribution('IN', $cDistribution)
 			->getCollection();
 
 		foreach($cContractExclusion as $eContractExclusion) {

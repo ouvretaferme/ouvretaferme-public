@@ -3,16 +3,19 @@ namespace selling;
 
 class MarketLib {
 
-	// Codes MySQL d'une attente de verrou dépassée et d'un interblocage. Une écriture les reçoit traduits par
-	// `Database::handleFailure()`, en QueryDatabaseException et DeadLockException ; une lecture verrouillante, qui
-	// passe par `query()`, les reçoit en PDOException brute.
-	const LOCK_WAIT_TIMEOUT = 1205;
-	const DEADLOCK = 1213;
-
 	// Les deux chemins d'une demande de ticket par e-mail rejouable : doTicketEmail d'un poste de caisse, et la route
 	// marketSale/{id}/ticket de l'API
 	const TICKET_DEVICE = 'device';
 	const TICKET_API = 'api';
+
+	// Ce que vaut le ticket qui sort (closeTicket()) : l'original de la vente que la demande vient de fermer, un duplicata
+	// de celle qui l'était déjà
+	const TICKET_ORIGINAL = 'original';
+	const TICKET_DUPLICATE = 'duplicate';
+
+	// Pourquoi aucun ticket ne sort (closeTicketLocked()) : un avoir annule la vente, ou elle n'est plus une vente livrée
+	private const TICKET_CORRECTED = 'corrected';
+	private const TICKET_NONE = 'none';
 
 	public static function load(Sale $eSale): void {
 
@@ -61,6 +64,23 @@ class MarketLib {
 			->whereProfile(Sale::MARKET)
 			->wherePreparationStatus(Sale::DELIVERED)
 			->exists();
+
+	}
+
+	/**
+	 * L'offre qui ouvre la caisse sans réseau, pour la carte de la liste des caisses : vide quand la structure tient
+	 * cette offre ou une offre au-dessus, et tant qu'elle n'a clôturé aucun marché.
+	 */
+	public static function getOfflineOffer(\structure\Structure $eStructure): array {
+
+		if(
+			\structure\StructureLib::holdsFeatureOffer($eStructure, \structure\Structure::FEATURE_MARKET_OFFLINE) or
+			self::existsClosedByStructure($eStructure) === FALSE
+		) {
+			return [];
+		}
+
+		return \structure\StructureLib::getFeatureOffer($eStructure, \structure\Structure::FEATURE_MARKET_OFFLINE, TRUE);
 
 	}
 
@@ -606,35 +626,18 @@ class MarketLib {
 
 			Sale::model()->commit();
 
-		} catch(\DeadLockException | \QueryDatabaseException | \PDOException $exception) {
+		} catch(\Throwable $exception) {
 
 			// La transaction d'ici est la seule ouverte : rollBack() ne défait rien d'un appelant
 			Sale::model()->rollBack();
 
-			if(self::isLockFailure($exception) === FALSE) {
+			if(\ModuleModel::isLockFailure($exception) === FALSE) {
 				throw $exception;
 			}
 
 			trigger_error('Marché #'.$eSaleMarket['id'].' non recalculé après une vente, sur une erreur '.get_class($exception).' : '.$exception->getMessage());
 
 		}
-
-	}
-
-	private static function isLockFailure(\DeadLockException|\QueryDatabaseException|\PDOException $exception): bool {
-
-		if($exception instanceof \DeadLockException) {
-			return TRUE;
-		}
-
-		if($exception instanceof \QueryDatabaseException) {
-			return ($exception->getCode() === self::LOCK_WAIT_TIMEOUT);
-		}
-
-		return (
-			$exception->errorInfo !== NULL and
-			in_array($exception->errorInfo[1], [self::LOCK_WAIT_TIMEOUT, self::DEADLOCK], TRUE)
-		);
 
 	}
 
@@ -654,7 +657,7 @@ class MarketLib {
 			return new Sale();
 		}
 
-		$eSale = self::createFromMarket($eSaleMarket, $input, $eUser, acceptCheckout: TRUE, acceptCanceled: TRUE, acceptCorrects: TRUE, acceptWallet: TRUE, returning: $returning);
+		$eSale = self::createFromMarket($eSaleMarket, $input, $eUser, acceptCheckout: TRUE, acceptCanceled: TRUE, acceptWallet: TRUE, returning: $returning);
 
 		$eMarketDevice->merge(MarketDeviceLib::getByKey($eSaleMarket, $input['key'], $eUser));
 
@@ -685,7 +688,7 @@ class MarketLib {
 		if($e->empty()) {
 			$eSale = new Sale();
 		} else {
-			$eSale = self::checkFromMarketDevice($eSaleMarket, $e, $input, $eUser, TRUE, TRUE, TRUE, fn(MarketDevice $eMarketDeviceService, array $content) => self::setAsideRefusedFromMarket($eMarketDeviceService, $e, $content, $eUser));
+			$eSale = self::checkFromMarketDevice($eSaleMarket, $e, $input, $eUser, TRUE, TRUE, fn(MarketDevice $eMarketDeviceService, array $content) => self::setAsideRefusedFromMarket($eMarketDeviceService, $e, $content, $eUser));
 		}
 
 		$eMarketDevice->merge(MarketDeviceLib::getByKey($eSaleMarket, $input['key'], $eUser));
@@ -703,7 +706,7 @@ class MarketLib {
 	 *
 	 * Le sceau se vérifie sur le numéro de ce qui a été produit, celui du corps dont le sceau de vente vient d'être
 	 * vérifié, et sous la clé du service authentifié (`$eMarketDevice`, relu pour son preneur), jamais sur une valeur
-	 * postée à côté. Rien n'est posé en fail : le verdict de la vente est déjà rendu et l'acte ne doit pas le changer.
+	 * postée à côté. Le preneur du service signe la fermeture. Rien n'est posé en fail : le verdict de la vente est déjà rendu et l'acte ne doit pas le changer.
 	 * Un acte absent ou faux rend FALSE, et l'appareil le renverra par doTicket. Sur une vente que son avoir annule, il
 	 * rend FALSE aussi, `received` reste, et c'est doTicket qui répond `refused` à l'appareil.
 	 *
@@ -742,12 +745,12 @@ class MarketLib {
 
 			if($verdict === 'received') {
 
-				if(self::ticketFromMarket($eSale, $sequence) === FALSE) {
+				if(self::ticketFromMarket($eSale, $sequence, $eMarketDevice['user']) === FALSE) {
 					return FALSE;
 				}
 
 			} else {
-				self::ticketFromMarketDeviceSetAside($eSale['eMarketDeviceSetAside']);
+				self::ticketFromMarketDeviceSetAside($eSale['eMarketDeviceSetAside'], $eMarketDevice['user']);
 			}
 
 		} catch(\Throwable $exception) {
@@ -990,11 +993,11 @@ class MarketLib {
 
 		$isTaken = (
 			$eSale->empty() or
-			self::ticketFromMarket($eSale, $sequence)
+			self::ticketFromMarket($eSale, $sequence, $eUser)
 		);
 
 		foreach($cMarketDeviceSetAside as $eMarketDeviceSetAside) {
-			self::ticketFromMarketDeviceSetAside($eMarketDeviceSetAside);
+			self::ticketFromMarketDeviceSetAside($eMarketDeviceSetAside, $eUser);
 		}
 
 		if($isTaken === FALSE) {
@@ -1133,31 +1136,81 @@ class MarketLib {
 
 		if(
 			$eSale['marketCorrectShown'] === FALSE or
-			$eSale['marketCreditNote'] or
-			$eSale->acceptMarketCorrect() === FALSE
+			$eSale['marketCreditNote']
 		) {
 			return;
+		}
+
+		$correct = self::getMarketCorrect($eSale);
+
+		if($correct === NULL) {
+			return;
+		}
+
+		$eSale['marketCorrect'] = $correct + [
+			'poste' => $eSale['marketDevice']['id'],
+			'createdAt' => $eSale['createdAt'],
+			'customerName' => $eSale['customer']->empty() ? NULL : $eSale['customer']->getName(),
+		];
+
+	}
+
+	/**
+	 * Ce que porte une vente de poste de caisse qu'un avoir scellé peut annuler, sous les noms et dans les unités du
+	 * contenu scellé, ou NULL quand elle ne se corrige pas. L'écran qui le propose (applyCorrect()), l'API qui le dit et
+	 * la réception de l'avoir (acceptMarketDeviceCorrection()) lisent cette seule règle : un geste proposé puis refusé
+	 * laisserait le vendeur rendre l'argent d'une vente qui compte toujours.
+	 *
+	 * Un client que la réception retirerait de l'avoir (`Sale::prepareMarketDeviceCustomer()`) et une cagnotte désactivée
+	 * depuis la vente la ferment aussi. La cagnotte se lit ici sans verrou, et se rejuge sous celui de la fiche au moment
+	 * de l'écrire (payFromMarketDevice()).
+	 */
+	public static function getMarketCorrect(Sale $eSale): ?array {
+
+		if($eSale->acceptMarketCorrect() === FALSE) {
+			return NULL;
+		}
+
+		// Un échange de la caisse en ligne rend des articles sans être un avoir pour `hasCreditNote()` dès que son total
+		// n'est pas négatif
+		if(
+			SaleLib::hasCreditNote($eSale) or
+			SaleLib::hasCreditNoteItems($eSale)
+		) {
+			return NULL;
+		}
+
+		$eCustomer = $eSale['customer']->empty() ? new Customer() : Customer::model()
+			->select(['type', 'destination', 'status', 'wallet'])
+			->whereId($eSale['customer'])
+			->get();
+
+		if(
+			$eCustomer->notEmpty() and
+			($eCustomer['status'] !== Customer::ACTIVE or $eCustomer->acceptSaleMarket() === FALSE)
+		) {
+			return NULL;
 		}
 
 		$payments = [];
 
 		foreach(\payment\PaymentTransactionLib::getAll($eSale) as $ePayment) {
 
-			if($ePayment->acceptMarketCorrect() === FALSE) {
-				return;
+			if(
+				$ePayment->acceptMarketCorrect() === FALSE or
+				($ePayment['method']['fqn'] === \payment\MethodLib::WALLET and $eCustomer->acceptWallet() === FALSE)
+			) {
+				return NULL;
 			}
 
 			$payments[] = ['method' => $ePayment['method']['id'], 'amount' => (int)round($ePayment['amountIncludingVat'] * 100)];
 
 		}
 
-		$eSale['marketCorrect'] = [
-			'poste' => $eSale['marketDevice']['id'],
+		return [
 			'sequence' => $eSale['marketSequence'],
 			'seal' => $eSale['marketSeal'],
-			'createdAt' => $eSale['createdAt'],
 			'customer' => $eSale['customer']->empty() ? NULL : $eSale['customer']['id'],
-			'customerName' => $eSale['customer']->empty() ? NULL : $eSale['customer']->getName(),
 			'discountPercent' => (int)$eSale['discountPercent'],
 			'discountValue' => 0,
 			'round' => FALSE,
@@ -1199,11 +1252,25 @@ class MarketLib {
 
 	}
 
+	/**
+	 * L'avoir de poste qui annule chaque vente, en une requête pour toute une liste. Une vente n'en a qu'un, la réception
+	 * refusant le second (getMarketCorrect()). L'avoir se cherche en base et non dans la liste, qui peut n'en être qu'une
+	 * page, là où applyCorrectPair() reçoit toutes les ventes du marché.
+	 */
+	public static function delegateCorrectedBy(): SaleModel {
+
+		return new SaleModel()
+			->whereMarketDevice('!=', NULL)
+			->wherePreparationStatus('!=', Sale::CANCELED)
+			->delegateProperty('duplicateOf', 'id');
+
+	}
+
 	/** Les lignes d'une vente de poste de caisse, dans l'ordre de son contenu scellé, sans ses compositions. */
 	private static function getMarketCorrectItems(Sale $eSale): \Collection {
 
 		return Item::model()
-			->select(['parent', 'locked', 'number', 'unitPrice', 'unitPriceInitial', 'price', 'packaging'])
+			->select(['parent', 'locked', 'number', 'unitPrice', 'unitPriceInitial', 'price', 'packaging', 'accountNumber'])
 			->whereSale($eSale)
 			->whereIngredientOf(NULL)
 			->sort(['id' => SORT_ASC])
@@ -1411,16 +1478,18 @@ class MarketLib {
 	 * une vente ouverte. Une vente qui n'a plus de ticket, annulée en ligne entre-temps, reste telle quelle : l'acte
 	 * est reçu, et l'appareil ne le renvoie plus.
 	 *
-	 * La vente se relit ici : acceptSendTicket() se juge sur la vente telle qu'elle est au moment de l'acte, qui peut
-	 * avoir été annulée en ligne depuis que l'appelant l'a lue. L'acte sur une vente annulée d'un poste de caisse
-	 * lève une alerte sous le numéro `$sequence` de l'envoi (MarketDeviceLib::alertTicketCanceled()). Rend FALSE sur
-	 * une vente que son avoir annule, que l'acte ne ferme pas.
+	 * L'acte sur une vente annulée d'un poste de caisse lève une alerte sous le numéro `$sequence` de l'envoi
+	 * (MarketDeviceLib::alertTicketCanceled()). Rend FALSE sur une vente que son avoir annule, que l'acte ne ferme pas.
+	 * `$eUser`, le preneur du service, signe la fermeture : sous une clé d'API, la personne connectée est le compte d'API.
 	 */
-	private static function ticketFromMarket(Sale $eSale, int $sequence): bool {
+	private static function ticketFromMarket(Sale $eSale, int $sequence, \user\User $eUser): bool {
 
-		$eSaleTicket = SaleLib::getById($eSale['id']);
+		$ticket = self::closeTicketLocked($eSale, $eUser);
 
-		if($eSaleTicket->acceptSendTicket() === FALSE) {
+		if($ticket === self::TICKET_NONE) {
+
+			$eSaleTicket = SaleLib::getById($eSale['id']);
+			$eSaleTicket->expects(['preparationStatus', 'marketDevice']);
 
 			if(
 				$eSaleTicket['preparationStatus'] === Sale::CANCELED and
@@ -1429,32 +1498,82 @@ class MarketLib {
 				MarketDeviceLib::alertTicketCanceled($eSaleTicket, $sequence);
 			}
 
-			return TRUE;
-
 		}
 
-		return self::closeTicketUnlessCorrected($eSaleTicket);
+		return ($ticket !== self::TICKET_CORRECTED);
 
 	}
 
 	/**
 	 * La vente se ferme parce que son ticket sort, sauf si un avoir l'annule déjà : le ticket d'une vente annulée ne sort
-	 * plus. L'inverse passe, une vente fermée par son ticket se corrigeant encore (`Sale::acceptMarketCorrect()`). Un
-	 * refus est posé en fail et rend FALSE. `$eUser` signe la fermeture à la place du compte connecté, quand il n'est
-	 * pas vide.
+	 * plus. L'inverse passe, une vente fermée par son ticket se corrigeant encore (`Sale::acceptMarketCorrect()`). Une
+	 * vente annulée ou remise en cours depuis que l'appelant l'a lue n'a pas de ticket non plus.
+	 *
+	 * Rend TICKET_ORIGINAL quand cet appel a fermé la vente, TICKET_DUPLICATE quand elle l'était déjà : de deux demandes
+	 * simultanées, une seule a l'original. Un refus est posé en fail et rend NULL. `$eUser` signe la fermeture à la place
+	 * du compte connecté, quand il n'est pas vide.
 	 */
-	public static function closeTicket(Sale $eSale, \user\User $eUser = new \user\User()): bool {
+	public static function closeTicket(Sale $eSale, \user\User $eUser = new \user\User()): ?string {
 
-		if(self::closeTicketUnlessCorrected($eSale, $eUser) === FALSE) {
+		$ticket = self::closeTicketLocked($eSale, $eUser);
+
+		if($ticket === self::TICKET_CORRECTED) {
 			Sale::fail('marketCorrected');
-			return FALSE;
+			return NULL;
 		}
 
-		return TRUE;
+		if($ticket === self::TICKET_NONE) {
+			Sale::fail('marketTicket');
+			return NULL;
+		}
+
+		return $ticket;
 
 	}
 
-	private static function closeTicketUnlessCorrected(Sale $eSale, \user\User $eUser = new \user\User()): bool {
+	/**
+	 * Le ticket d'une vente qu'un appareil imprime sans l'avoir encaissée, donc sans acte à sceller : la vente se ferme
+	 * (closeTicket()) et l'appareil apprend s'il imprime l'original ou un duplicata. `$ticketKey`, tirée par l'appareil
+	 * pour cette impression (checkTicketKey()), rend le renvoi sûr : la demande dont la réponse s'est perdue retrouve son
+	 * original deux jours durant. Elle se compte par vente et par personne : la clé d'un autre ne rend pas l'original.
+	 *
+	 * La clé ne se pose qu'une fois la fermeture validée. Perdue, ou pas encore posée quand le renvoi croise la première
+	 * demande, elle laisse un duplicata, jamais un second original.
+	 */
+	public static function closeTicketOnce(Sale $eSale, string $ticketKey, \user\User $eUser): ?string {
+
+		$ticket = self::closeTicket($eSale, $eUser);
+
+		$originalKey = 'selling-market-ticket-original-'.$eSale['id'].'-'.$eUser['id'].'-'.$ticketKey;
+
+		if($ticket === self::TICKET_ORIGINAL) {
+			\Cache::redis()->set($originalKey, 1, 86400 * 2);
+		} else if(
+			$ticket === self::TICKET_DUPLICATE and
+			\Cache::redis()->exists($originalKey)
+		) {
+			return self::TICKET_ORIGINAL;
+		}
+
+		return $ticket;
+
+	}
+
+	/** La clé d'une impression (closeTicketOnce()) : 32 caractères hexadécimaux minuscules. */
+	public static function checkTicketKey(mixed $ticketKey): bool {
+
+		return (
+			is_string($ticketKey) and
+			preg_match('/^[0-9a-f]{32}$/D', $ticketKey) === 1
+		);
+
+	}
+
+	/**
+	 * L'état de la vente se juge sous son verrou, première lecture de la transaction : une annulation, un avoir ou une autre
+	 * fermeture validés pendant l'attente se voient. L'original se lit au nombre de lignes que SaleLib::close() a écrites.
+	 */
+	private static function closeTicketLocked(Sale $eSale, \user\User $eUser): string {
 
 		// SaleLib::close() ne défait pas sa transaction quand il lève, et une transaction laissée ouverte n'en laisserait
 		// valider aucune autre dans la requête
@@ -1462,20 +1581,20 @@ class MarketLib {
 
 		try {
 
-			Sale::model()
-				->select('id')
-				->whereId($eSale['id'])
-				->getForUpdate();
-
-			if(SaleLib::hasCreditNote($eSale)) {
-				Sale::model()->commit();
-				return FALSE;
-			}
+			Sale::model()->lockForUpdate($eSale);
 
 			$eSaleLocked = SaleLib::getById($eSale['id']);
 
-			if($eSaleLocked['closed'] === FALSE) {
-				SaleLib::close($eSaleLocked, $eUser);
+			// Une vente de la caisse en ligne a pu être supprimée pendant l'attente
+			if(
+				$eSaleLocked->empty() or
+				$eSaleLocked->acceptSendTicket() === FALSE
+			) {
+				$ticket = self::TICKET_NONE;
+			} else if(SaleLib::hasCreditNote($eSaleLocked)) {
+				$ticket = self::TICKET_CORRECTED;
+			} else {
+				$ticket = SaleLib::close($eSaleLocked, $eUser) ? self::TICKET_ORIGINAL : self::TICKET_DUPLICATE;
 			}
 
 			Sale::model()->commit();
@@ -1485,20 +1604,20 @@ class MarketLib {
 			throw $exception;
 		}
 
-		return TRUE;
+		return $ticket;
 
 	}
 
 	/**
 	 * Le ticket d'une vente mise de côté est sorti : la mise de côté le garde, et la vente que le gérant en reprendra
-	 * naitra fermée (resumeFromMarket()). Déjà reprise, c'est la vente reprise qui se ferme.
+	 * naitra fermée (resumeFromMarket()). Déjà reprise, c'est la vente reprise qui se ferme, au nom de `$eUser`.
 	 */
-	private static function ticketFromMarketDeviceSetAside(MarketDeviceSetAside $eMarketDeviceSetAside): void {
+	private static function ticketFromMarketDeviceSetAside(MarketDeviceSetAside $eMarketDeviceSetAside, \user\User $eUser): void {
 
 		$eSaleResumed = MarketDeviceSetAsideLib::ticket($eMarketDeviceSetAside);
 
 		if($eSaleResumed->notEmpty()) {
-			self::ticketFromMarket($eSaleResumed, $eMarketDeviceSetAside['sequence']);
+			self::ticketFromMarket($eSaleResumed, $eMarketDeviceSetAside['sequence'], $eUser);
 		}
 
 	}
@@ -1548,16 +1667,20 @@ class MarketLib {
 	 *
 	 * Seule la session de l'appareil passe une carte au TPE avant d'envoyer sa vente (`$acceptCheckout`) : l'API
 	 * n'a aucun envoi de poste à désigner, et une vente qu'elle enverrait avec une carte est refusée. De même, seule
-	 * la session annule une vente réglée sur le poste de caisse (`$acceptCanceled`) ou la corrige (`$acceptCorrects`) :
-	 * l'API n'envoie que des ventes encaissées. Seule la session débite une cagnotte (`$acceptWallet`), le vendeur y
-	 * ayant vu le solde : une vente de l'API réglée par la cagnotte se met de côté. `$returning` ne vaut que pour la
-	 * session de l'appareil, qui envoie sa file pour fermer le poste (sendFromMarketDevice()).
+	 * la session annule une vente réglée sur le poste de caisse (`$acceptCanceled`). `$returning` ne vaut que pour la session
+	 * de l'appareil, qui envoie sa file pour fermer le poste (sendFromMarketDevice()).
+	 *
+	 * Une vente payée se corrige par un avoir, que la session et l'API envoient sous la même forme (`corrects`,
+	 * `creditNote`). Seules la session et l'application de Ouvretaferme débitent et recréditent une cagnotte
+	 * (`$acceptWallet`) : le vendeur y montre le solde au client, ce que rien ne garantit d'une clé personnelle ni d'une
+	 * application tierce.
 	 *
 	 * Seule l'API reçoit `unsealedKey` (`$acceptDeclared`), la clé sous laquelle le téléphone avait déclaré la vente
 	 * faute de pouvoir la sceller (declareFromMarket()), jugée par le contrôle de la clé d'une déclaration : la vente
-	 * reçue reprend alors sa déclaration (getDeclaredFromMarket()).
+	 * reçue reprend alors sa déclaration (getDeclaredFromMarket()). Une correction n'en reprend aucune : la déclaration
+	 * ne porte pas de lien vers une autre vente (MarketDeviceLib::buildDeclaredContent()).
 	 */
-	public static function createFromMarket(Sale $eSaleMarket, array $input = [], \user\User $eUser = new \user\User(), bool $acceptCheckout = FALSE, bool $acceptCanceled = FALSE, bool $acceptCorrects = FALSE, bool $acceptWallet = FALSE, bool $returning = FALSE, bool $acceptDeviceEngaged = FALSE, bool $acceptDeclared = FALSE): Sale {
+	public static function createFromMarket(Sale $eSaleMarket, array $input = [], \user\User $eUser = new \user\User(), bool $acceptCheckout = FALSE, bool $acceptCanceled = FALSE, bool $acceptWallet = FALSE, bool $returning = FALSE, bool $acceptDeviceEngaged = FALSE, bool $acceptDeclared = FALSE): Sale {
 
 		$e = self::prepareFromMarket($eSaleMarket);
 
@@ -1660,6 +1783,14 @@ class MarketLib {
 
 		if($unsealedKey !== NULL) {
 
+			if(
+				MarketDeviceLib::isCorrection($input) or
+				MarketDeviceLib::isReplacement($input)
+			) {
+				Sale::fail('market.corrects');
+				return new Sale();
+			}
+
 			$eMarketDeviceSetAsideKey = new MarketDeviceSetAside();
 
 			$lKey = new \PropertyList('create');
@@ -1673,7 +1804,7 @@ class MarketLib {
 
 		}
 
-		return self::checkFromMarketDevice($eSaleMarket, $e, $input, $eUser, $acceptCheckout, $acceptCanceled, $acceptCorrects, fn(MarketDevice $eMarketDevice, array $content, ?int $draft) => self::createFromMarketDevice($eSaleMarket, $eMarketDevice, $e, $content, $draft, $eUser, $acceptWallet, $returning, $unsealedKey));
+		return self::checkFromMarketDevice($eSaleMarket, $e, $input, $eUser, $acceptCheckout, $acceptCanceled, fn(MarketDevice $eMarketDevice, array $content, ?int $draft) => self::createFromMarketDevice($eSaleMarket, $eMarketDevice, $e, $content, $draft, $eUser, $acceptWallet, $returning, $unsealedKey));
 
 	}
 
@@ -1894,7 +2025,7 @@ class MarketLib {
 	 * La suite `$next` reçoit le service, la forme scellée et la vente en cours d'où sort la vente (`draft`). Un refus
 	 * est posé en fail et rend une vente vide, un sceau faux rend la mise de côté SEAL_INVALID.
 	 */
-	private static function checkFromMarketDevice(Sale $eSaleMarket, Sale $e, array $input, \user\User $eUser, bool $acceptCheckout, bool $acceptCanceled, bool $acceptCorrects, \Closure $next): Sale {
+	private static function checkFromMarketDevice(Sale $eSaleMarket, Sale $e, array $input, \user\User $eUser, bool $acceptCheckout, bool $acceptCanceled, \Closure $next): Sale {
 
 		$eMarketDeviceSent = new MarketDevice([
 			'structure' => $eSaleMarket['structure'],
@@ -1928,7 +2059,7 @@ class MarketLib {
 			return new Sale();
 		}
 
-		$content = MarketDeviceLib::buildContent($eMarketDeviceSent, $e, $input, $acceptCheckout, $acceptCanceled, $acceptCorrects);
+		$content = MarketDeviceLib::buildContent($eMarketDeviceSent, $e, $input, $acceptCheckout, $acceptCanceled);
 
 		if($content === []) {
 			return new Sale();
@@ -2000,7 +2131,8 @@ class MarketLib {
 
 		}
 
-		// Avant toute autre mise de côté : une vente de l'API réglée par la cagnotte ne doit jamais devenir reprenable
+		// Avant toute autre mise de côté : la vente réglée par la cagnotte hors de la session et de l'application de
+		// Ouvretaferme, avoir compris, ne doit jamais devenir reprenable
 		if(
 			$acceptWallet === FALSE and
 			self::hasMarketDeviceWallet($content, self::getMethodsForMarketDevice($eSaleMarket, $content))
@@ -2168,10 +2300,18 @@ class MarketLib {
 			// transaction : commit() la referme sans défaire celle d'un appelant, ce que rollBack() ferait
 			if(
 				MarketDeviceLib::isCorrection($content) and
-				self::prepareMarketDeviceCorrection($e, $content, $saleOrigin) === FALSE
+				self::prepareMarketDeviceCorrection($e, $content, $cItem, $saleOrigin) === FALSE
 			) {
 
 				Sale::model()->commit();
+
+				// Le même avoir envoyé deux fois à la fois : celui qui attendait l'origine y trouve l'avoir du premier, et le rend
+				// comme au renvoi. Mis de côté, il dirait refusé un avoir qui est entré
+				$eSaleSent = self::getByMarketSequence($eMarketDevice, $e['marketSequence']);
+
+				if($eSaleSent->notEmpty()) {
+					return self::replayFromMarket($eMarketDevice, $eSaleSent, $e, $content, $eUser);
+				}
 
 				return self::setAsideFromMarket($eMarketDevice, $e, $content, $eUser, MarketDeviceSetAside::CORRECTION_REFUSED);
 
@@ -2472,14 +2612,13 @@ class MarketLib {
 					->select('id')
 					->whereStructure($eSaleMarket['structure'])
 					->getForUpdate();
-			} catch(\DeadLockException | \QueryDatabaseException | \PDOException $exception) {
+			} catch(\Throwable $exception) {
 
 				// Un interblocage a fait défaire la transaction par MySQL et remonte à writeOrRetry(), qui le rend en
 				// 409 ; une attente dépassée ne défait que l'instruction, et la transaction vide reste à valider
 				if(
-					self::isLockFailure($exception) === FALSE or
-					$exception instanceof \DeadLockException or
-					($exception instanceof \PDOException and $exception->errorInfo[1] === self::DEADLOCK)
+					\ModuleModel::isLockFailure($exception) === FALSE or
+					$exception instanceof \DeadLockException
 				) {
 					throw $exception;
 				}
@@ -3228,25 +3367,26 @@ class MarketLib {
 
 	/**
 	 * Les signes séparent les deux sortes de vente scellée sans rien lire d'autre que le contenu : un avoir rend ce que
-	 * la vente a pris, ses quantités et ses règlements sont négatifs pour un total négatif. Une autre vente n'a jamais de
-	 * quantité négative, et ses règlements prennent tous le signe de leur total : une consigne reprise seule fait une
+	 * la vente a pris, ses règlements sont négatifs pour un total négatif. Ses quantités prennent le signe opposé de
+	 * celles de la vente, positives pour un article repris, et se jugent au miroir de l'origine
+	 * (acceptMarketDeviceCorrection()). Une autre vente prend ses lignes comme le pavé les saisit, quantité négative
+	 * comprise, celle d'un article repris (décidé le 2026-12-18, comme en ligne), et ses règlements prennent tous le signe de leur total : une consigne reprise seule fait une
 	 * vente à total négatif, que l'appareil règle en rendant l'argent. Le prix unitaire n'y entre pas : il est négatif
 	 * sur un article qui rend de l'argent, et l'avoir le recopie tel quel. Le montant d'une ligne non plus, dont le
 	 * signe suit la quantité et le prix unitaire, chaque appelant recalculant la ligne (acceptMarketDeviceItems()). Le 0
 	 * n'est d'aucun côté : le poste admet une ligne offerte, et refuser son miroir laisserait l'origine comptée, argent
 	 * rendu. Publique pour MarketDeviceSetAside::isNegativeUnitPriceMismatch(), qui reconnait les ventes qu'une règle
-	 * plus ancienne mettait de côté et que celle-ci accepte.
+	 * plus ancienne mettait de côté.
 	 */
 	public static function acceptMarketDeviceSigns(array $content): bool {
 
-		$numbers = array_column($content['items'], 'number');
 		$amounts = array_column($content['payments'], 'amount');
 
 		if(MarketDeviceLib::isCorrection($content)) {
 
 			return (
 				array_sum($amounts) < 0 and
-				array_filter([...$numbers, ...$amounts], fn(int $value): bool => $value > 0) === []
+				array_filter($amounts, fn(int $value): bool => $value > 0) === []
 			);
 
 		}
@@ -3255,7 +3395,7 @@ class MarketLib {
 			$amounts = array_map(fn(int $value): int => -$value, $amounts);
 		}
 
-		return (array_filter([...$numbers, ...$amounts], fn(int $value): bool => $value < 0) === []);
+		return (array_filter($amounts, fn(int $value): bool => $value < 0) === []);
 
 	}
 
@@ -3263,7 +3403,7 @@ class MarketLib {
 	 * La seule vente scellée dont un règlement va contre le total hors d'un avoir (décidé le 2026-11-19) : ses cartes
 	 * payées au TPE ont réglé plus que le total, et les espèces rendent ce trop-payé, sans aller plus loin, comme en
 	 * ligne (`\payment\PaymentMarketLib::acceptChargedExcess()`). Les autres moyens n'y sont jamais négatifs, la
-	 * cagnotte n'y entre pas, et les quantités restent positives (acceptMarketDeviceSigns()). Le total est la somme des
+	 * cagnotte n'y entre pas, et les lignes sont celles d'une autre vente (acceptMarketDeviceSigns()). Le total est la somme des
 	 * règlements, que la vente écrite doit rendre (acceptMarketDeviceSale()). Les moyens sont ceux que le contenu
 	 * désigne, tous relus avant (getMethodsForMarketDevice()).
 	 */
@@ -3300,8 +3440,7 @@ class MarketLib {
 		return (
 			$charged > 0 and
 			$excess > 0 and
-			$cash >= -$excess and
-			array_filter(array_column($content['items'], 'number'), fn(int $value): bool => $value < 0) === []
+			$cash >= -$excess
 		);
 
 	}
@@ -3374,8 +3513,11 @@ class MarketLib {
 	 * rattache à elle s'il est accepté. C'est la première lecture de la transaction, avant que SaleLib::create() prenne
 	 * la configuration : la clôture verrouille les ventes du marché, l'origine comprise, avant d'écrire le marché
 	 * (lockDraftsForClosing()), et un avoir qui tiendrait le marché avant l'origine croiserait ses verrous.
+	 *
+	 * Les lignes `$cItem` de l'avoir, dans l'ordre de celles de l'origine une fois l'avoir accepté, en reprennent le
+	 * compte, qui a pu être posé sur la vente elle-même.
 	 */
-	private static function prepareMarketDeviceCorrection(Sale $e, array $content, ?int $saleOrigin): bool {
+	private static function prepareMarketDeviceCorrection(Sale $e, array $content, \Collection $cItem, ?int $saleOrigin): bool {
 
 		$eSaleOrigin = ($saleOrigin === NULL) ? new Sale() : Sale::model()
 			->select(Sale::getSelection())
@@ -3387,6 +3529,10 @@ class MarketLib {
 		}
 
 		$e['duplicateOf'] = $eSaleOrigin;
+
+		foreach(self::getMarketCorrectItems($eSaleOrigin) as $position => $eItemOrigin) {
+			$cItem[$position]['accountNumber'] = $eItemOrigin['accountNumber'] ?? $cItem[$position]['accountNumber'];
+		}
 
 		return TRUE;
 
@@ -3406,7 +3552,6 @@ class MarketLib {
 		if(
 			$eSaleOrigin->empty() or
 			$eSaleOrigin['marketSeal'] !== $content['corrects']['seal'] or
-			$eSaleOrigin->acceptMarketCorrect() === FALSE or
 			$content['soldAt'] < $eSaleOrigin['marketSoldAt'] or
 			$content['discountValue'] !== 0 or
 			$content['round'] or
@@ -3416,20 +3561,16 @@ class MarketLib {
 			return FALSE;
 		}
 
-		// Un échange de la caisse en ligne rend des articles sans être un avoir pour `hasCreditNote()` dès que son total
-		// n'est pas négatif
-		if(
-			SaleLib::hasCreditNote($eSaleOrigin) or
-			SaleLib::hasCreditNoteItems($eSaleOrigin)
-		) {
+		$correct = self::getMarketCorrect($eSaleOrigin);
+
+		if($correct === NULL) {
 			return FALSE;
 		}
 
 		$items = [];
 
-		foreach(self::getMarketCorrectItems($eSaleOrigin) as $eItem) {
+		foreach($correct['items'] as $item) {
 
-			$item = MarketDeviceLib::getContentItem($eItem);
 			$item['number'] *= -1;
 			$item['price'] *= -1;
 
@@ -3441,18 +3582,7 @@ class MarketLib {
 			return FALSE;
 		}
 
-		$payments = [];
-
-		foreach(\payment\PaymentTransactionLib::getAll($eSaleOrigin) as $ePayment) {
-
-			if($ePayment->acceptMarketCorrect() === FALSE) {
-				return FALSE;
-			}
-
-			$payments[] = [$ePayment['method']['id'], (int)round($ePayment['amountIncludingVat'] * -100)];
-
-		}
-
+		$payments = array_map(fn(array $payment): array => [$payment['method'], $payment['amount'] * -1], $correct['payments']);
 		$paymentsSent = array_map(fn(array $payment): array => [$payment['method'], $payment['amount']], $content['payments']);
 
 		sort($payments);
@@ -3956,7 +4086,7 @@ class MarketLib {
 			// Quel que soit son motif, un avoir repris se rejuge sous le verrou de son origine, comme à l'envoi
 			if(
 				MarketDeviceLib::isCorrection($content) and
-				self::prepareMarketDeviceCorrection($e, $content, $saleOrigin) === FALSE
+				self::prepareMarketDeviceCorrection($e, $content, $cItem, $saleOrigin) === FALSE
 			) {
 
 				Sale::model()->commit();
@@ -4655,9 +4785,16 @@ class MarketLib {
 			}
 
 			if($cMarketDeviceOpen->notEmpty()) {
+
 				Sale::model()->commit();
-				\Fail::log('selling\Market::deviceOpenCancel', [$cMarketDeviceOpen->count(), MarketDeviceLib::getSellersNamed($cMarketDeviceOpen)]);
+
+				// L'annulation est ouverte à tout vendeur, la fermeture d'un poste à son vendeur et au gérant
+				// (MarketDevice::canReturnBy()) : seul qui peut fermer tous ces postes est invité à le faire
+				$returnable = $cMarketDeviceOpen->find(fn(MarketDevice $eMarketDevice) => $eMarketDevice->canReturn() === FALSE)->empty();
+
+				\Fail::log('selling\Market::deviceOpenCancel', [$cMarketDeviceOpen->count(), MarketDeviceLib::getSellersNamed($cMarketDeviceOpen), $returnable]);
 				return FALSE;
+
 			}
 
 			if($cSaleMarketDraft->notEmpty()) {
@@ -5012,7 +5149,7 @@ class MarketLib {
 				// sous zéro
 				if($eSale['priceIncludingVat'] <= 0.0) {
 					\Fail::log('selling\Market::inconsistencyTotalMismatch');
-				} else if(self::getPaymentTotal($eSale) > $eSale['priceIncludingVat']) {
+				} else if($eSale->getPaymentTotal() > $eSale['priceIncludingVat']) {
 					\Fail::log('selling\Market::inconsistencyTotalExcess');
 				} else {
 					\Fail::log('selling\Market::inconsistencyTotal');
@@ -5166,16 +5303,13 @@ class MarketLib {
 	}
 
 	public static function hasPaymentConsistency(Sale $eSale): bool {
-		return (self::getPaymentTotal($eSale) === $eSale['priceIncludingVat']);
-	}
-
-	private static function getPaymentTotal(Sale $eSale): float {
-		return round($eSale['cPayment']->reduce(fn($e, $v) => $v + $e['amountIncludingVat'], 0), 2);
+		return $eSale->hasPaymentConsistency();
 	}
 
 
 	/**
 	 * Rend FALSE sans rien envoyer après avoir posé le refus : la structure n'est pas installée, ou la vente porte un avoir.
+	 * Là où l'e-mail est fermé, lève le refus de `\main\MailLib::checkOpen()` avant de fermer la vente.
 	 * `$eUser` signe la fermeture et l'envoi à la place du compte connecté, quand il n'est pas vide.
 	 */
 	public static function sendTicket(Sale $eSale, string $email, \user\User $eUser = new \user\User()): bool {
@@ -5185,6 +5319,10 @@ class MarketLib {
 		if(\structure\StructureLib::checkInstalled($eStructure) === FALSE) {
 			return FALSE;
 		}
+
+		// La fermeture et la trace de l'envoi passent avant l'e-mail (sendTicketContent()) : refusé après elles, le ticket
+		// se dirait envoyé
+		\main\MailLib::checkOpen();
 
 		// Le PDF se rend d'abord, sous l'état `closed` de la vente que l'envoi va fermer, et hors du verrou : sa génération
 		// relit la vente depuis une autre connexion
@@ -5196,13 +5334,14 @@ class MarketLib {
 
 	/**
 	 * L'envoi du ticket une fois son PDF `$content` rendu, NULL quand il ne s'est pas rendu : la vente se ferme, puis
-	 * l'e-mail part et se trace dans l'historique de la vente. Rend FALSE sans rien envoyer quand la vente porte un avoir.
+	 * l'e-mail part et se trace dans l'historique de la vente. Rend FALSE sans rien envoyer quand la vente n'a plus de ticket
+	 * (closeTicket()).
 	 */
 	public static function sendTicketContent(Sale $eSale, string $email, ?string $content, \user\User $eUser = new \user\User()): bool {
 
 		$eStructure = $eSale['structure'];
 
-		if(self::closeTicket($eSale, $eUser) === FALSE) {
+		if(self::closeTicket($eSale, $eUser) === NULL) {
 			return FALSE;
 		}
 

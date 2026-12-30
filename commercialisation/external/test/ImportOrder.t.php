@@ -429,6 +429,38 @@ class ImportOrderTest extends ImportFixtureTest {
 
 	}
 
+	/**
+	 * La quantité d'une ligne admet zéro à la correction, à la différence de la quantité saisie dans
+	 * « Vente » : le colisage du produit ne se compare plus à une quantité nulle.
+	 */
+	public function testShowsAnOrderLineCorrectedToZero(): void {
+
+		$eCustomer = $this->createCustomer(\selling\Customer::PRO, NULL);
+
+		$eDocument = $this->readOrder($eCustomer);
+		$this->associate($eDocument, $this->createProducts());
+
+		$eLine = $this->getLine($eDocument, 'Oignons jaunes');
+		$eLine['document'] = DocumentLib::getById($eLine['document']);
+
+		$fw = new \FailWatch();
+		$eLine->build(['quantity'], ['quantity' => '0'], new \PropertyList('update'));
+
+		$this->assertTrue($fw->ok(), 'la correction admet une quantité nulle : '.$fw);
+
+		LineLib::update($eLine, ['quantity']);
+
+		$eDocument = $this->getDocument($eDocument);
+		DocumentLib::fillState($eDocument, $this->eStructure, LineLib::getByDocument($eDocument));
+
+		$eSale = ImportLib::getSaleOrder($this->eStructure, $eCustomer, $eDocument['cLine'], $eDocument['control']['suggestions']);
+
+		$eItem = $eSale['cItem'][$eLine['id']];
+
+		$this->assertEquals([0.0, NULL], [$eItem['number'], $eItem['packaging']], 'les oignons commandés en colis de 500 g, corrigés à zéro');
+
+	}
+
 	public function testOpensTheLinePanelOnTicketsAndReadAmounts(): void {
 
 		$eLine = $this->getLine($this->readOrder(), 'Echalotes');

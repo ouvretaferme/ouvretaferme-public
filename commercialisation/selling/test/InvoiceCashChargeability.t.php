@@ -15,7 +15,9 @@ namespace selling;
  * - B7-2 : une facture mixte, légumes et bien de l'annexe, porte la mention ;
  * - B7-CL-01 à 04, 07 et 08, et la facture créée sans structure connectée (file de la SAS, formation), qui ne
  *   doit ni lever ni porter la mention ;
- * - B7-CL-05 : l'option pour les débits ne retire pas la mention.
+ * - B7-CL-05 : l'option pour les débits ne retire pas la mention, et la sienne s'y ajoute dès qu'un service figure ;
+ * - la facture d'une structure en franchise, dont la vente est enregistrée avec TVA sans aucun montant de TVA, n'a aucune
+ *   des deux mentions.
  *
  * Les deux chemins de création sont ceux du produit : la facture finale reçoit ses ventes de
  * `SaleLib::getAcceptedForInvoice()`, que la page et l'API appellent par le `build()` de `sales`, et l'acompte
@@ -24,9 +26,9 @@ namespace selling;
  *
  * Le décor est F1, dans la bêta de la porte en dev (`AccountSetting::ANCILLARY_STRUCTURE_BETA`). La porte
  * elle-même (`IS_ANCILLARY_ACTIVE`) est une constante, que le test ne peut pas fermer : B7-CL-06 s'éprouve par la
- * case de la structure décochée, que `Account::isAncillaryWritable()` lit juste après elle. La case, la lettre et
- * l'option pour les débits sont posées en mémoire, où `ConfigurationLib::getByStructure()` et `Structure::conf()` les
- * mémoïsent, et rendues par `tearDown()` : le rollback défait la base, pas la mémoire.
+ * case de la structure décochée, que `Account::isAncillaryWritable()` lit juste après elle. La case, la lettre,
+ * l'option pour les débits et la comptabilité fermée sont posées en mémoire, où `ConfigurationLib::getByStructure()` et
+ * `Structure::conf()` les mémoïsent, et rendues par `tearDown()` : le rollback défait la base, pas la mémoire.
  *
  * Nommé sans le suffixe `Ai` : les fichiers neufs du chantier n'en portent pas (charte, point 1).
  *
@@ -44,6 +46,7 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 
 	private array $accountingSaved = [];
 	private array $configurationSaved = [];
+	private array $featureSaved = [];
 
 	public function setUp(): void {
 
@@ -53,6 +56,7 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 
 		$this->accountingSaved = $eStructure->conf(\account\Configuration::class)->extracts(['hasAncillaryActivity', 'ancillaryTaxOfficeInformedAt']);
 		$this->configurationSaved = $eStructure->conf()->extracts(['vatDebitsOption']);
+		$this->featureSaved = $eStructure->conf(\structure\Feature::class)->extracts(['hasAccounting']);
 
 		$this->setAncillary(TRUE, '2026-01-15');
 		$eStructure->conf()['vatDebitsOption'] = FALSE;
@@ -79,7 +83,13 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 			$eStructure->conf()[$property] = $value;
 		}
 
+		foreach($this->featureSaved as $property => $value) {
+			$eStructure->conf(\structure\Feature::class)[$property] = $value;
+		}
+
 		parent::tearDown();
+
+		ConfigurationLib::forget($this->eStructure);
 
 	}
 
@@ -98,7 +108,7 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 		$eInvoice = $this->createFinal($this->createSaleWithItems([[12.0, 20.0, new \product\Product(), self::ACCOUNT_ANCILLARY]], withPayment: FALSE));
 
 		$this->assertTrue($eInvoice['mentionCashChargeability'], 'la facture porte la mention');
-		$this->assertFalse($eInvoice['mentionArticle293'] or $eInvoice['mentionArticle262'] or $eInvoice['mentionArticle259'] or $eInvoice['mentionAutoliquidation'], 'et aucune des mentions d\'une facture sans TVA');
+		$this->assertFalse($eInvoice['mentionArticle293'] or $eInvoice['mentionArticle262'] or $eInvoice['mentionArticle262Ter'] or $eInvoice['mentionArticle259'] or $eInvoice['mentionAutoliquidation'], 'et aucune des mentions d\'une facture sans TVA');
 
 	}
 
@@ -196,6 +206,40 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 
 	}
 
+	/**
+	 * Un bien de l'annexe et un service, option pour les débits cochée : la facture d'un redevable a les deux mentions
+	 * d'exigibilité. Celle d'une vente à 0 % d'une structure en franchise n'en a aucune, elle a celle de l'article 293 B. Celle
+	 * d'une vente taxée les garde, même quand la structure est passée en franchise depuis, et même si une vente à 0 % est
+	 * facturée avec elle.
+	 */
+	public function testAFranchiseCarriesNoMentionOfChargeability(): void {
+
+		$this->createAncillaryAccount(self::ACCOUNT_ANCILLARY, \account\Account::COMMERCIAL_SALES);
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$this->applyRegime($this->financialYearByYear('2026'), $accountingMode, $hasVat);
+
+			\structure\Structure::getConnected()->conf()['vatDebitsOption'] = TRUE;
+			ConfigurationLib::updateProperty($this->eStructure, 'invoiceVatArticle293', TRUE);
+
+			foreach([
+				'une vente à 0 %' => [[0.0], 0.0, $hasVat],
+				'une vente à 20 %' => [[20.0], 3.67, TRUE],
+				'une vente à 20 % et une vente à 0 %' => [[20.0, 0.0], 3.67, TRUE],
+			] as $case => [$vatRates, $vat, $isLiable]) {
+
+				$eInvoice = $this->createFinalCollection(new \Collection(array_map(fn(float $vatRate) => $this->createSaleGoodAndService($vatRate), $vatRates)));
+
+				$this->assertEquals([count($vatRates), TRUE, $vat], [count($eInvoice['sales']), $eInvoice['hasVat'], $eInvoice['vat']], 'prémisse : la facture est enregistrée avec TVA, '.$case);
+				$this->assertEquals([$isLiable, $isLiable, $isLiable === FALSE], [$eInvoice['mentionCashChargeability'], $eInvoice['mentionDebitsOption'], $eInvoice['mentionArticle293']], $case.', '.$accountingMode.', redevable : '.json_encode($hasVat));
+
+			}
+
+		});
+
+	}
+
 	/** B7-CL-04 : la lettre au service des impôts n'est pas posée. */
 	public function testWithoutTheLetterNoMention(): void {
 
@@ -209,9 +253,9 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
-	 * B7-CL-05 : l'option pour les débits est cochée, la mention reste. Cette option (article 269 du CGI, 2, c) ne
-	 * vise que les prestations de services, et la livraison d'un bien de l'annexe reste exigible à l'encaissement
-	 * (article 298 bis du CGI, I, 2°), sans option possible.
+	 * B7-CL-05 : l'option pour les débits est cochée, la mention reste. Cette option (article 269 du CGI, 2, c,
+	 * maintenu en 2027 ; voir aussi CIBS, art. L214-9) ne vise que les prestations de services, et la livraison
+	 * d'un bien de l'annexe reste exigible à l'encaissement (article 298 bis du CGI, I, 2°), sans option possible.
 	 */
 	public function testWithTheDebitsOptionMention(): void {
 
@@ -224,6 +268,27 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 
 	}
 
+	/**
+	 * Un bien de l'annexe et un service sur la même facture, option pour les débits cochée : chaque mention vaut pour sa
+	 * part, aucune n'écarte l'autre. Avec le bien seul, celle de l'option n'a pas de prise.
+	 */
+	public function testAServiceAndAnAncillaryGoodCarryBothMentions(): void {
+
+		$this->createAncillaryAccount(self::ACCOUNT_ANCILLARY, \account\Account::COMMERCIAL_SALES);
+		\structure\Structure::getConnected()->conf()['vatDebitsOption'] = TRUE;
+
+		$good = [12.0, 20.0, new \product\Product(), self::ACCOUNT_ANCILLARY];
+
+		$eInvoice = $this->createFinal($this->createSaleWithItems([$good], withPayment: FALSE));
+
+		$this->assertEquals([TRUE, FALSE], [$eInvoice['mentionCashChargeability'], $eInvoice['mentionDebitsOption']], 'le bien seul : la mention des encaissements');
+
+		$eInvoice = $this->createFinal($this->createSaleGoodAndService(20.0));
+
+		$this->assertEquals([TRUE, TRUE], [$eInvoice['mentionCashChargeability'], $eInvoice['mentionDebitsOption']], 'le bien et le service : les deux mentions');
+
+	}
+
 	/** B7-CL-06 : la structure n'a pas déclaré d'activité annexe. */
 	public function testWithoutTheAncillaryActivityNoMention(): void {
 
@@ -233,6 +298,18 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 		$eInvoice = $this->createFinal($this->createSaleWithItems([[12.0, 20.0, new \product\Product(), self::ACCOUNT_ANCILLARY]], withPayment: FALSE));
 
 		$this->assertFalse($eInvoice['mentionCashChargeability'], 'aucune mention');
+
+	}
+
+	/** Une structure qui ferme sa comptabilité garde sa case et sa lettre, mais plus la mention. */
+	public function testWithoutAccountingNoMention(): void {
+
+		$this->createAncillaryAccount(self::ACCOUNT_ANCILLARY, \account\Account::COMMERCIAL_SALES);
+		\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting'] = FALSE;
+
+		$eInvoice = $this->createFinal($this->createSaleWithItems([[12.0, 20.0, new \product\Product(), self::ACCOUNT_ANCILLARY]], withPayment: FALSE));
+
+		$this->assertFalse($eInvoice['mentionCashChargeability'], 'aucune mention sans comptabilité');
 
 	}
 
@@ -325,11 +402,7 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 
 			$eSale = $this->createPassSaleWithContent([[31.65, 5.5]], $content);
 
-			// Sans build() : la vente quitte son abonnement le temps du règlement, que `\pass\PassLib::invoiceOnPayment()`
-			// facturerait lui-même
-			Sale::model()->update($eSale, ['pass' => new \pass\Pass()]);
-			$ePayment = $this->createPayment(SaleLib::getById($eSale['id']), 10.0, $this->getMethodTransfer());
-			Sale::model()->update($eSale, ['pass' => $eSale['pass']]);
+			$ePayment = $this->createPayment($eSale, 10.0, $this->getMethodTransfer());
 
 			$this->assertEquals($mention, $this->createInvoiceDeposit($eSale, $ePayment)['mentionCashChargeability'], $case);
 
@@ -437,9 +510,34 @@ class InvoiceCashChargeabilityTest extends \preaccounting\FecFixtureTest {
 
 	}
 
-	private function createFinal(Sale $eSale, string $date = self::DATE): Invoice {
+	/** Un bien de l'annexe à 12 € et un service à 10 €, au même taux, dans une vente enregistrée avec TVA. */
+	private function createSaleGoodAndService(float $vatRate): Sale {
 
-		$eInvoice = $this->buildFinal(SaleLib::getAcceptedForInvoice($eSale['customer'], [$eSale['id']]), $date);
+		$eSale = $this->createSaleWithItems([
+			[12.0, $vatRate, new \product\Product(), self::ACCOUNT_ANCILLARY],
+			[10.0, $vatRate],
+		], ['hasVat' => TRUE], withPayment: FALSE);
+
+		$cItemService = ItemLib::getBySale($eSale)->find(fn(Item $eItem) => $eItem['accountNumber'] !== self::ACCOUNT_ANCILLARY);
+
+		$this->assertEquals(1, count($cItemService), 'une seule ligne devient un service, le bien de l\'annexe reste un bien');
+
+		// Sans build() : il ne vérifie que l'une des deux natures, sur un article sans produit
+		$eItem = $cItemService->first();
+		$eItem['nature'] = Item::SERVICE;
+		ItemLib::update($eItem, ['nature']);
+
+		return $eSale;
+
+	}
+
+	private function createFinal(Sale $eSale, string $date = self::DATE): Invoice {
+		return $this->createFinalCollection(new \Collection([$eSale]), $date);
+	}
+
+	private function createFinalCollection(\Collection $cSale, string $date = self::DATE): Invoice {
+
+		$eInvoice = $this->buildFinal(SaleLib::getAcceptedForInvoice($cSale->first()['customer'], $cSale->getIds()), $date);
 
 		InvoiceLib::create($eInvoice);
 

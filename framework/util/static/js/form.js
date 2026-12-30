@@ -31,10 +31,8 @@ function submitAjaxForm(form, submitter) {
 	const body = form.form();
 	let url = form.getAttribute('data-ajax-form');
 
-	const enable = startWaiter(submitter);
-
 	// Un recalcul posé sur le formulaire ne doit pas bloquer son envoi.
-	const object = new className(form).lockAs('submit');
+	const object = new className(form).lockAs('submit').showMissing();
 
 	if(submitter) {
 		object.trigger(submitter);
@@ -44,6 +42,8 @@ function submitAjaxForm(form, submitter) {
 		object.download(form.dataset.ajaxDownload);
 	}
 
+	// L'attente et le brouillon se retiennent une fois l'envoi parti : retenus avant, ceux d'un clic que le verrou refuse
+	// ne seraient rendus par aucune réponse
 	switch(method) {
 
 		case 'GET' :
@@ -61,23 +61,30 @@ function submitAjaxForm(form, submitter) {
 
 		case 'POST' :
 
-			EditorField.holdDraft(form);
-
 			object
 				.method(method)
 				.url(url)
 				.skipHistory()
 				.body(body)
+				.showFailure()
 				.fetch()
-				.then(() => {
-					// Uniquement sur succès : un POST refusé ou une coupure réseau
-					// doivent laisser le brouillon en place
-					EditorField.flushDraft(form);
+				.then(json => {
+
+					// Un refus résout aussi l'envoi : le texte n'est pas enregistré, son brouillon reste comme après une coupure
+					if(Ajax.Instruction.isRefused(json)) {
+						EditorField.releaseDraft(form);
+					} else {
+						EditorField.flushDraft(form);
+					}
+
 					enable();
+
 				}, () => {
 					EditorField.releaseDraft(form);
 					enable();
 				});
+
+			EditorField.holdDraft(form);
 
 			break;
 
@@ -85,6 +92,8 @@ function submitAjaxForm(form, submitter) {
 			throw 'Method should be GET or POST';
 
 	}
+
+	const enable = startWaiter(submitter);
 
 }
 
@@ -131,15 +140,26 @@ document.delegateEventListener('click', '[data-ajax-submit]', function(e) {
 		form.setAttribute('method', form.dataset.ajaxSubmitMethod);
 	}
 
-	if(this.dataset.ajaxNavigation === 'never') {
-		form.setAttribute('action', url);
-		form.submit();
-	} else {
-		form.setAttribute('action', 'javascript:;');
-		form.setAttribute('data-ajax-form', url);
-		form.dispatchEvent(new CustomEvent("submit"));
-	}
+	// Dans une barre de sélection, `data-ajax-body` nomme les seuls éléments qui acceptent le geste, quand `.batch-ids` les
+	// porte tous : ses cases sont désactivées le temps de l'envoi, qui lit le formulaire aussitôt, puis rendues
+	const ignored = (this.dataset.ajaxBody === undefined) ? [] : Array.from(form.querySelectorAll('.batch-ids input:enabled'));
 
+	ignored.forEach(node => node.disabled = true);
+
+	try {
+
+		if(this.dataset.ajaxNavigation === 'never') {
+			form.setAttribute('action', url);
+			form.submit();
+		} else {
+			form.setAttribute('action', 'javascript:;');
+			form.setAttribute('data-ajax-form', url);
+			form.dispatchEvent(new CustomEvent("submit"));
+		}
+
+	} finally {
+		ignored.forEach(node => node.disabled = false);
+	}
 
 });
 
@@ -1019,11 +1039,22 @@ class DateField {
 
 class CheckboxField {
 
+	/**
+	 * Une case qu'un filtre a masquée dans `target` ne se coche pas, sans quoi l'action groupée partirait sur une
+	 * ligne que l'utilisateur ne voit pas. Elle se décoche, pour qu'une sélection faite avant le filtre ne reste pas
+	 * active derrière lui.
+	 */
 	static all(target, checked, selector, callback = undefined) {
 
 		target.qsa(selector, field => {
 
 			if(field.disabled === true) {
+				return;
+			}
+
+			const hidden = field.closest('.hide');
+
+			if(checked && hidden !== null && target.contains(hidden)) {
 				return;
 			}
 
@@ -1306,13 +1337,14 @@ class AutocompleteField {
 
 	/*
 	 * Pose le curseur dans le champ sans ouvrir la liste, qui couvrirait les champs suivants.
+	 * Les options sont celles de HTMLElement.focus().
 	 */
-	static focus(input) {
+	static focus(input, options = {}) {
 
 		this.focusQuiet = input;
 
 		try {
-			input.focus();
+			input.focus(options);
 		} finally {
 			this.focusQuiet = null;
 		}
@@ -2098,7 +2130,8 @@ class AutocompleteField {
 
 			qs('#'+ input.id +'-wrapper', wrapper => wrapper.remove());
 
-			document.body.classList.remove('autocomplete-fullscreen-open');
+			// La liste suivante a pu s'ouvrir avant que celle-ci se retire
+			document.body.classList.toggle('autocomplete-fullscreen-open', this.opened !== null);
 
 			setTimeout(() => {
 				window.scrollTo(0, input.dataset.scroll);
@@ -2149,7 +2182,7 @@ class PasswordField {
  * sans quoi l'envoi s'arrêterait sans rien montrer. Les délégués sont posés sur `document` : ils valent pour un
  * formulaire ouvert en ajax, sans rien à initialiser au réveil.
  */
-document.delegateEventListener('click', '[data-form-fold] > .util-title > .util-fold-head', function(e) {
+document.delegateEventListener('click', '[data-form-fold] > .util-title > h3 > .util-fold-head', function(e) {
 
 	e.preventDefault();
 
@@ -2192,16 +2225,7 @@ document.addEventListener('input', e => {
 	const wrapper = e.target.closest?.('.form-error-wrapper');
 
 	if(wrapper) {
-
 		Lime.Alert.hideErrors(wrapper);
-
-		// Le liseré du bouton d'envoi (`.form-error [type="submit"]`, form.css) tombe avec le dernier champ en faute
-		const form = wrapper.closest('.form-error');
-
-		if(form !== null && form.querySelector('.form-error-wrapper') === null) {
-			form.classList.remove('form-error');
-		}
-
 	}
 
 });

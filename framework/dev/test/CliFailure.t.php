@@ -60,9 +60,7 @@ class CliFailureTest extends \Test {
 
 		[$code, $output] = $this->runProcess(['dev/module', 'flags=T', 'package=dev', 'module=Error'], ['TMPDIR' => $directory]);
 
-		array_map(unlink(...), glob($directory.'/otf-dev-test/*') ?: []);
-		rmdir($directory.'/otf-dev-test');
-		rmdir($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(1, $code, 'dev/module doit sortir en code 1 quand l\'un des modules a échoué');
 		$this->assertTrue(str_contains($output, 'Error: Processing error for \'Error\''), 'la sortie doit toujours nommer le module en échec : '.$output);
@@ -108,7 +106,7 @@ class CliFailureTest extends \Test {
 		[$code, $output] = $this->runProcess(['-r', '\dev\TestLockLib::wait(\dev\TestLockLib::TEST, 0);'], ['TMPDIR' => $directory]);
 		$journal = $this->readJournal($directory);
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(2, $code, 'une attente du verrou au-delà de son délai doit sortir en code 2');
 		$this->assertTrue(str_contains($output, 'Error: still waiting after 0 s for test'), 'la sortie doit toujours nommer ce qui est attendu : '.$output);
@@ -134,7 +132,7 @@ class CliFailureTest extends \Test {
 
 		[$code, $output] = $this->runProcess(['dev/test:schema', 'label='.self::MODULE, 'timeout=0'], ['TMPDIR' => $directory], 'echo '.self::MODULE.'Played');
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(2, $code, 'dev/test:schema au-delà de son délai doit sortir en code 2');
 		$this->assertFalse(str_contains($output, self::MODULE.'Played'), 'une attente abandonnée ne joue rien : '.$output);
@@ -153,7 +151,7 @@ class CliFailureTest extends \Test {
 		flock($mutex, LOCK_EX);
 
 		// Le tableau s'écrit en littéral pour que ShellCommandSentinel y lise la forme sans shell.
-		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, 'dev/test:schema', 'label='.self::MODULE], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, ['TMPDIR' => $directory] + getenv());
+		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, 'dev/test:schema', 'label='.self::MODULE], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, NULL, ['TMPDIR' => $directory] + getenv());
 
 		fwrite($pipes[0], 'echo '.self::MODULE.'Played');
 		fclose($pipes[0]);
@@ -167,14 +165,11 @@ class CliFailureTest extends \Test {
 		fclose($mutex);
 
 		$output = stream_get_contents($pipes[1]);
-		stream_get_contents($pipes[2]);
-
 		fclose($pipes[1]);
-		fclose($pipes[2]);
 
 		$code = proc_close($process);
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertTrue($running, 'dev/test:schema doit rester en attente tant qu\'un autre processus tient le verrou');
 		$this->assertEquals([], $tokens, 'aucun jeton actif ne doit être posé tant qu\'un autre processus tient le verrou');
@@ -194,7 +189,7 @@ class CliFailureTest extends \Test {
 
 		[$code, $output] = $this->runProcess(['-r', '\dev\TestLockLib::take(\dev\TestLockLib::TEST, "'.self::MODULE.'", 0);'], ['TMPDIR' => $directory]);
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(2, $code, 'une passe neuve doit attendre derrière un changement de schéma en attente : '.$output);
 		$this->assertTrue(str_contains($output, 'for schema en attente'), 'la sortie doit dire que le schéma attend : '.$output);
@@ -213,7 +208,7 @@ class CliFailureTest extends \Test {
 
 		[$code, $output] = $this->runProcess(['-r', '\dev\TestLockLib::take(\dev\TestLockLib::TEST, "'.self::MODULE.'", 0);'], ['TMPDIR' => $directory]);
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(0, $code, 'un processus d\'une passe déjà lancée ne doit pas attendre un changement de schéma en attente : '.$output);
 
@@ -270,7 +265,7 @@ class CliFailureTest extends \Test {
 
 		[$code, $output] = $this->runProcess(['dev/test:schema', 'label='.self::MODULE, 'timeout=0'], ['TMPDIR' => $directory], 'echo '.self::MODULE.'Played');
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(0, $code, 'un changement de schéma ne doit pas attendre une passe de sentinelles : '.$output);
 		$this->assertTrue(str_contains($output, self::MODULE.'Played'), 'les commandes doivent être jouées : '.$output);
@@ -284,7 +279,7 @@ class CliFailureTest extends \Test {
 
 		[$code, $output] = $this->runProcess(['-r', '\dev\TestLockLib::take(\dev\TestLockLib::SENTINEL, "'.self::MODULE.'", 0);'], ['TMPDIR' => $directory]);
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(0, $code, 'une passe de sentinelles ne doit pas attendre un changement de schéma : '.$output);
 
@@ -300,7 +295,7 @@ class CliFailureTest extends \Test {
 
 		[$code, $output] = $this->runProcess(['dev/test:lock'], ['TMPDIR' => $directory]);
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertEquals(0, $code, 'la liste des jetons doit sortir en code 0');
 		$this->assertEquals("Aucune passe ni changement de schéma en cours.\n", $output, 'un jeton disparu ne doit laisser aucun avertissement');
@@ -328,7 +323,7 @@ class CliFailureTest extends \Test {
 		[, $outputAfter] = $this->runProcess(['-r', 'echo '.$after.';'], ['TMPDIR' => $directory]);
 		[, $outputBefore] = $this->runProcess(['-r', 'echo \dev\TestLockLib::getCrossing(microtime(TRUE) - 60);'], ['TMPDIR' => $directory]);
 
-		$this->removeLockDirectory($directory);
+		remove_tree($directory);
 
 		$this->assertTrue(str_contains($output, self::MODULE), 'le changement de schéma se nomme : '.$output);
 		$this->assertTrue(str_contains($outputBefore, self::MODULE), 'un changement fini pendant la passe se nomme encore : '.$outputBefore);
@@ -385,23 +380,11 @@ class CliFailureTest extends \Test {
 
 	}
 
-	private function runProcess(array $options, array $environment = [], ?string $input = NULL): array {
+	private function runProcess(array $options, array $environment = [], string $input = ''): array {
 
-		// Le tableau s'écrit en littéral pour que ShellCommandSentinel y lise la forme sans shell.
-		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, ...$options], [0 => $input === NULL ? ['file', '/dev/null', 'r'] : ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, $environment + getenv());
+		$result = $this->runProgram([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, ...$options], $environment + getenv(), $input);
 
-		if($input !== NULL) {
-			fwrite($pipes[0], $input);
-			fclose($pipes[0]);
-		}
-
-		$output = stream_get_contents($pipes[1]);
-		stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-
-		return [proc_close($process), $output];
+		return [$result['code'], $result['output']];
 
 	}
 
@@ -444,14 +427,6 @@ class CliFailureTest extends \Test {
 			'start' => \Clock::datetime(),
 			'cwd' => getcwd()
 		]));
-
-	}
-
-	private function removeLockDirectory(string $directory): void {
-
-		array_map(unlink(...), glob($directory.'/otf-dev-test/*') ?: []);
-		rmdir($directory.'/otf-dev-test');
-		rmdir($directory);
 
 	}
 

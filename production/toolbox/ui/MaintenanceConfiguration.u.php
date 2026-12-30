@@ -48,7 +48,7 @@ class MaintenanceConfigurationUi {
 
 			case 'action' :
 				$d->values = fn(MaintenanceConfiguration $e) => $e['cAction'] ?? $e->expects(['cAction']);
-				$d->labelAfter = \util\FormUi::info(s("Celle que prend au planning un entretien noté fait."));
+				$d->labelAfter = \util\FormUi::info(s("Chaque entretien fait est ajouté au planning sous cette intervention."));
 				break;
 
 			case 'readingEveryMonths' :

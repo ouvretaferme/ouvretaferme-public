@@ -30,10 +30,24 @@ class ReviewPublicTest extends LearningReviewFixtureTest {
 		$path = $this->getPath().'/inscription/'.$eDateEnrollment['token'].'/avis';
 
 		$this->assertEquals(['ViewAction', NULL], $this->executePage($path, [], 'GET'), 'la page de l\'avis se lit avant la date');
-		$this->assertEquals('Vous pourrez donner votre avis une fois la formation passée.', ReviewUi::getRefusal($this->getLine($eDateEnrollment['id']), ReviewLib::getCreateElementByDateEnrollment($this->getLine($eDateEnrollment['id']))), 'avec la raison');
+		$eDateEnrollmentAhead = $this->getLine($eDateEnrollment['id']);
+		$this->assertEquals('Vous pourrez donner votre avis une fois la formation passée.', ReviewUi::getRefusal($eDateEnrollmentAhead, ReviewLib::getForDateEnrollment($eDateEnrollmentAhead)), 'avec la raison');
 		$this->assertEquals(['NotExpectedAction', NULL], $this->executePage($path.'/:doReview', ['rating' => '5']), 'mais n\'écrit rien');
 
+		$hasList = function() use($path): bool {
+
+			$data = $this->executeView($path, []);
+			$page = new DatePublicUi($data->eStructureCommunity, $data->eCommunity, $data->embed)->getReview($data->eDateEnrollment, $data->eReview);
+
+			return \Dom\HTMLDocument::createFromString($page, LIBXML_NOERROR)->querySelector('a:not(.h-back)[href="'.DatePublicUi::urlList($data->eCommunity).'"]') !== NULL;
+
+		};
+
+		$this->assertTrue($hasList(), 'la page sans formulaire mène aux formations du réseau');
+
 		$this->moveDate($eDate, -3);
+
+		$this->assertFalse($hasList(), 'celle qui le porte n\'en détourne pas');
 
 		$this->assertEquals(['FailAction', 'Review::rating.check'], $this->executePage($path.'/:doReview', ['rating' => '']), 'une note est exigée');
 		$this->assertEquals(['ViewAction', NULL], $this->executePage($path.'/:doReview', ['rating' => '5', 'text' => 'zzTest sans compte']), 'la date passée, l\'avis s\'écrit');
@@ -134,10 +148,11 @@ class ReviewPublicTest extends LearningReviewFixtureTest {
 		$pathStaff = $this->getPath().'/inscription/'.$eDateEnrollmentStaff['token'].'/avis';
 		$pathPublic = $this->getPath().'/inscription/'.$eDateEnrollmentPublic['token'].'/avis';
 
-		$eReviewStaff = ReviewLib::getCreateElementByDateEnrollment($this->getLine($eDateEnrollmentStaff['id']));
+		$eDateEnrollmentStaff = $this->getLine($eDateEnrollmentStaff['id']);
+		$eReviewStaff = ReviewLib::getForDateEnrollment($eDateEnrollmentStaff);
 
 		$this->assertEquals([TRUE, FALSE, FALSE], [$eReviewStaff->acceptCreate(), $eReviewStaff->canCreateByLink(), $eReviewStaff->assertCreateByLink()], 'la date suivie, mais le compte de la place écrit la formation');
-		$this->assertEquals('Les avis viennent des personnes qui suivent la formation, pas de celles qui l\'écrivent.', ReviewUi::getRefusal($this->getLine($eDateEnrollmentStaff['id']), $eReviewStaff), 'la raison à la place du formulaire');
+		$this->assertEquals('Les avis viennent des personnes qui suivent la formation, pas de celles qui l\'écrivent.', ReviewUi::getRefusal($eDateEnrollmentStaff, $eReviewStaff), 'la raison à la place du formulaire');
 		$data = $this->executeView($pathStaff, []);
 		$html = new DatePublicUi($data->eStructureCommunity, $data->eCommunity, FALSE)->getReview($data->eDateEnrollment, $data->eReview);
 
@@ -146,7 +161,7 @@ class ReviewPublicTest extends LearningReviewFixtureTest {
 		$this->assertEquals(['NotAllowedAction', NULL], $this->executePage($pathStaff.'/:doReview', ['rating' => '5']), 'l\'envoi forgé est refusé');
 		$this->assertTrue(ReviewLib::getByDateEnrollment($eDateEnrollmentStaff)->empty(), 'sans rien écrire');
 
-		$eReviewPublic = ReviewLib::getCreateElementByDateEnrollment($this->getLine($eDateEnrollmentPublic['id']));
+		$eReviewPublic = ReviewLib::getForDateEnrollment($this->getLine($eDateEnrollmentPublic['id']));
 
 		$this->assertTrue($eReviewPublic->assertCreateByLink(), 'la place sans compte de la même date note');
 
@@ -158,6 +173,81 @@ class ReviewPublicTest extends LearningReviewFixtureTest {
 		$this->assertEquals(4, ReviewLib::getByDateEnrollment($eDateEnrollmentPublic)['rating'], 'l\'avis est écrit');
 
 		$this->actAs($this->eUserAdmin);
+
+	}
+
+	/**
+	 * Une personne dont l'absence est notée à la date ne la note pas par son lien, et la page lui dit pourquoi : après
+	 * l'appel, ou l'émargement électronique clos. Tant qu'il est ouvert, elle peut encore signer, et donner son avis.
+	 */
+	public function testAbsent(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCatalog();
+
+		$refusal = fn(DateEnrollment $eDateEnrollment): string => 'Votre absence '.DateEnrollmentUi::getDayOn($this->getLine($eDateEnrollment['id'])).' a été notée. Vous ne pouvez donner un avis que sur une date que vous avez suivie.';
+
+		$read = function(DateEnrollment $eDateEnrollment): array {
+
+			$eDateEnrollment = $this->getLine($eDateEnrollment['id']);
+
+			return [ReviewUi::getRefusal($eDateEnrollment, ReviewLib::getForDateEnrollment($eDateEnrollment)), $eDateEnrollment->isAbsent()];
+
+		};
+
+		$write = function(DateEnrollment $eDateEnrollment): array {
+
+			$this->actAs(new \user\User());
+
+			try {
+				return $this->executePage($this->getPath().'/inscription/'.$eDateEnrollment['token'].'/avis/:doReview', ['rating' => '4']);
+			} finally {
+				$this->actAs($this->eUserAdmin);
+			}
+
+		};
+
+		$eDate = $this->createDate($eCourse, 10);
+		$eDateEnrollmentPresent = $this->enrollPublicConfirmed($eDate, 'zztest.avis-presente@example.org');
+		$eDateEnrollmentAbsent = $this->enrollPublicConfirmed($eDate, 'zztest.avis-absente@example.org');
+		$this->moveDate($eDate, -3);
+
+		$this->assertEquals([NULL, FALSE], $read($eDateEnrollmentAbsent), 'sans appel, personne n\'est absent');
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollmentPresent['id']]), 'décor : une autre personne pointée');
+
+		$this->assertEquals([$refusal($eDateEnrollmentAbsent), TRUE], $read($eDateEnrollmentAbsent), 'l\'appel fait, l\'absence est notée et dite');
+		$this->assertEquals(['NotExpectedAction', NULL], $write($eDateEnrollmentAbsent), 'l\'envoi forgé est refusé');
+		$this->assertTrue(ReviewLib::getByDateEnrollment($eDateEnrollmentAbsent)->empty(), 'sans rien écrire');
+		$this->assertEquals([[NULL, FALSE], ['ViewAction', NULL]], [$read($eDateEnrollmentPresent), $write($eDateEnrollmentPresent)], 'la personne pointée note');
+
+		$this->withSigning(function() use($eCourse, $read, $write, $refusal): void {
+
+			$eDate = $this->createDate($eCourse, 1);
+			$eDateEnrollmentSigned = $this->enrollPublicConfirmed($eDate, 'zztest.avis-signee@example.org');
+			$eDateEnrollmentMissed = $this->enrollPublicConfirmed($eDate, 'zztest.avis-manquee@example.org');
+
+			$this->switchElectronic($eDate);
+
+			[$day, $dayNext] = [$this->day(1), $this->day(2)];
+
+			$this->setClock($day.' 09:30:00');
+			$this->signHalf($eDateEnrollmentSigned, $day, DateSignature::MORNING);
+
+			$this->setClock($dayNext.' 10:00:00');
+
+			$this->assertEquals([NULL, FALSE], $read($eDateEnrollmentMissed), 'l\'émargement ouvert, elle peut encore signer');
+
+			$this->closeSigning($eDate);
+
+			$this->assertEquals([$refusal($eDateEnrollmentMissed), TRUE], $read($eDateEnrollmentMissed), 'clos, son absence est notée');
+			$this->assertEquals(['NotExpectedAction', NULL], $write($eDateEnrollmentMissed), 'et son avis refusé');
+			$this->assertEquals([NULL, FALSE], $read($eDateEnrollmentSigned), 'qui a signé note');
+
+		});
 
 	}
 

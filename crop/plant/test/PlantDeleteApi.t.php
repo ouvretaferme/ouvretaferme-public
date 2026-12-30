@@ -30,6 +30,7 @@ class PlantDeleteApiTest extends PlantFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE plant/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
 		$this->assertTrue(Plant::model()->whereId($ePlant['id'])->exists(), 'la copie du référentiel est toujours là');
 
 	}

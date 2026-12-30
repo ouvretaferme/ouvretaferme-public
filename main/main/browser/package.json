@@ -1,0 +1,13 @@
+{
+  "name": "otf-browser",
+  "private": true,
+  "scripts": {
+    "copy": "node copy.js"
+  },
+  "dependencies": {
+    "@turf/turf": "7.2.0",
+    "chart.js": "4.5.1",
+    "sortablejs": "1.15.7",
+    "three": "0.170.0"
+  }
+}

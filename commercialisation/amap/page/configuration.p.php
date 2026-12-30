@@ -1,6 +1,6 @@
 <?php
 /**
- * Les réglages du calendrier d'une AMAP : le jour de distribution et la fenêtre de commande par défaut
+ * Les réglages du calendrier d'une AMAP : les jours de distribution et la fenêtre de commande par défaut
  * (lot E1, planche `e1-reglages`).
  *
  * La ligne se retrouve par l'AMAP et non par son id : la mise en route ne connaît que la structure.
@@ -13,8 +13,8 @@
 // l'identique de la page.
 $prepareSettings = function(\amap\Configuration $eConfiguration): void {
 
-	$eConfiguration['orderStartWeekday'] = $eConfiguration->getOrderWeekday('orderStart');
-	$eConfiguration['orderEndWeekday'] = $eConfiguration->getOrderWeekday('orderEnd');
+	$eConfiguration['orderStartWeekdays'] = $eConfiguration->getOrderWeekdays('orderStart');
+	$eConfiguration['orderEndWeekdays'] = $eConfiguration->getOrderWeekdays('orderEnd');
 	$eConfiguration['settings'] = \amap\StartLib::getSettings($eConfiguration);
 	$eConfiguration['cMethodAccepted'] = $eConfiguration->hasFeature('membership') ? \amap\ConfigurationLib::getMembershipMethods($eConfiguration) : new \Collection();
 	$eConfiguration['eShop'] = $eConfiguration->hasFeature('shop') ? \shop\ShopLib::getByAmap($eConfiguration['amap']) : new \shop\Shop();
@@ -38,8 +38,11 @@ new \amap\ConfigurationPage()
 	})
 	->applyElement(function($data, \amap\Configuration $eConfiguration) {
 
-		$eConfiguration['orderStartWeekday'] = $eConfiguration->getOrderWeekday('orderStart');
-		$eConfiguration['orderEndWeekday'] = $eConfiguration->getOrderWeekday('orderEnd');
+		$eConfiguration['orderStartWeekdays'] = $eConfiguration->getOrderWeekdays('orderStart');
+		$eConfiguration['orderEndWeekdays'] = $eConfiguration->getOrderWeekdays('orderEnd');
+
+		// Avant l'écriture : `doUpdateFeatures` ne touche au site que si le formulaire change d'état.
+		$data->hadForm = $eConfiguration->hasFeature('form');
 
 		// Lu par la porte de la fenêtre (`acceptUpdateWindow()`), que `validate()` juge avant l'action,
 		// et par la carte du calendrier que l'interrupteur de la boutique renvoie.
@@ -230,8 +233,10 @@ new \amap\ConfigurationPage()
 	->doUpdateProperties('doUpdateFormConfirmDays', ['formConfirmDays'], fn($data) => throw new ViewAction($data), addValidate: ['acceptUpdateForm'])
 	->doUpdateProperties('doUpdateFormWelcome', ['formWelcome'], fn($data) => throw new ViewAction($data), addValidate: ['acceptUpdateForm'])
 	// La charte se rédige formulaire éteint : la signature d'une souscription la propose aussi
-	// (`Subscription.l.php`). Ses trois actions suivent la charte, sans `acceptUpdateForm`.
-	->doUpdateProperties('doUpdateCharter', ['charter'], fn($data) => throw new ViewAction($data), addValidate: ['acceptUpdateCharter'])
+	// (`Subscription.l.php`). Ses trois actions suivent la charte, sans `acceptUpdateForm`. Le texte
+	// vidé se juge sur l'interrupteur et le PDF relus sous verrou, pour la raison que donne
+	// `ConfigurationLib::deleteCharterFile()`.
+	->doUpdateProperties('doUpdateCharter', ['charter'], fn($data) => throw new ViewAction($data), addValidate: ['acceptUpdateCharter'], lock: ['formFields', 'charterFile'])
 	// Un fichier par requête, posté par `AmapConfiguration.uploadCharterFile()` dès qu'il est choisi :
 	// le texte de la charte garde son propre « Enregistrer », et un PDF choisi n'attend pas qu'on y
 	// pense.
@@ -299,7 +304,17 @@ new \amap\ConfigurationPage()
 		$data->charter = ($data->feature === 'duties');
 		$data->form = ($data->feature === 'charter' and $data->e->hasFeature('form'));
 		$data->calendar = ($data->feature === 'shop' and $data->e['ordersByDate']);
-		$data->fqn = $data->e->hasFeature($data->feature) ? 'Configuration::featureEnabled' : 'Configuration::featureDisabled';
+		$enabled = $data->e->hasFeature($data->feature);
+
+		// Le formulaire qui change d'état, et lui seul : le bureau peut avoir mis la page hors ligne, et ni une
+		// autre bascule ni la même envoyée d'un second onglet ne la rendent.
+		$data->cWebpage = ($data->e->hasFeature('form') !== $data->hadForm) ? \amap\WidgetLib::updateMembershipWebpages($data->e) : new Collection();
+
+		if($data->cWebpage->notEmpty()) {
+			$data->fqn = $enabled ? 'Configuration::formOnline' : 'Configuration::formOffline';
+		} else {
+			$data->fqn = $enabled ? 'Configuration::featureEnabled' : 'Configuration::featureDisabled';
+		}
 
 		throw new ViewAction($data, ':doUpdateFeatures');
 

@@ -39,6 +39,7 @@ new \thirdParty\ThirdPartyPage(function($data) {
 
 		$data->search = new Search([
 			'name' => GET('name'),
+			'role' => GET('role', ['customer', 'supplier']),
 		], GET('sort', 'string', 'name'));
 
 		$data->cThirdParty = \thirdParty\ThirdPartyLib::getAll($data->search);
@@ -66,6 +67,8 @@ new \thirdParty\ThirdPartyPage(function($data) {
 			$eThirdParty['accounts'] = $cAccountByThirdParty[$eThirdParty['id']]['count'] ?? 0;
 		}
 
+		$data->isAccountQuery = \thirdParty\ThirdPartyLib::isAccountQuery($data->search->get('name'));
+		\thirdParty\ThirdPartyLib::loadAccountsFound($data->cThirdParty, $data->search->get('name'));
 		$data->isThirdPartyEmpty = ($data->cThirdParty->empty() and $data->search->empty());
 		$data->canCreateThirdParty = new \thirdParty\ThirdParty()->canCreate();
 
@@ -79,7 +82,11 @@ new \thirdParty\ThirdPartyPage(function($data) {
 
 		$data->query = POST('query');
 		$data->sort = POST('sort', 'string', 'name');
-		$data->cThirdParty = ($data->query === '') ? new Collection() : \thirdParty\ThirdPartyLib::getAll(new Search(['name' => $data->query], 'name'));
+		$data->isAccountQuery = \thirdParty\ThirdPartyLib::isAccountQuery($data->query);
+		$data->name = POST('name');
+		$data->role = POST('role', ['customer', 'supplier']);
+		$data->cThirdParty = ($data->query === '') ? new Collection() : \thirdParty\ThirdPartyLib::getAll(new Search(['name' => $data->query, 'role' => $data->role], 'name'));
+		\thirdParty\ThirdPartyLib::loadAccountsFound($data->cThirdParty, $data->query);
 
 		throw new ViewAction($data);
 
@@ -123,6 +130,12 @@ new \thirdParty\ThirdPartyPage(function($data) {
 				$fw->validate();
 
 				\proof\ProofLib::update($data->eProof, $properties->getBuilt());
+
+				// Supprimé pendant l'envoi, rien n'a été écrit, et le journal n'en garde rien
+				if(\proof\Proof::model()->whereId($data->eProof)->exists() === FALSE) {
+					throw new FailAction('proof\File::proof.deleted');
+				}
+
 				\proof\ProofLib::propagateThirdParty($data->eProof);
 
 				$properties = \securing\LogLib::getChangedProperties($eProofOld, $data->eProof, ['thirdParty']);
@@ -206,7 +219,7 @@ new \thirdParty\ThirdPartyPage(function($data) {
 		$data->e['cCustomer'] = \thirdParty\ThirdPartyLib::getCustomersByThirdParty($data->e);
 
 		if($data->eStructure->conf(\structure\Feature::class)['hasAccounting']) {
-			$data->e['cAccount'] = \account\AccountLib::getByThirdParty($data->e);
+			$data->e['cAccount'] = \account\AccountLib::getByThirdParty($data->e, $data->eStructure['eFinancialYear']);
 		} else {
 			$data->e['cAccount'] = new Collection();
 		}
@@ -308,6 +321,7 @@ new Page(function($data) {
 	], GET('sort', default: 'name'));
 
 	$cThirdParty = \thirdParty\ThirdPartyLib::getAll($data->search);
+	\thirdParty\ThirdPartyLib::loadAccountsFound($cThirdParty, POST('query'));
 
 	$data->origin = POST('origin', ['proof', 'panel'], 'panel');
 	$data->eProof = post_exists('proof') ? \proof\ProofLib::getById(POST('proof', 'int'), ['id', 'thirdPartyName'])->validate('canRead') : new \proof\Proof();

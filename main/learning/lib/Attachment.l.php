@@ -12,12 +12,22 @@ namespace learning;
  */
 class AttachmentLib extends AttachmentCrud {
 
+	use \util\PositionLib;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['name'];
 	}
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name'];
+	}
+
+	protected static function getPositionModel(\Element $e): AttachmentModel {
+		return Attachment::model()->whereLesson($e['lesson']);
+	}
+
+	protected static function getPositionLock(\Element $e): Lesson {
+		return $e['lesson'];
 	}
 
 	public static function getByLesson(Lesson $eLesson): \Collection {
@@ -83,13 +93,6 @@ class AttachmentLib extends AttachmentCrud {
 			return;
 		}
 
-		// Compté sans verrou, que le cadriciel n'offre pas : deux dépôts simultanés à un fichier du
-		// plafond peuvent le passer d'un, ce qu'un auteur seul sur sa leçon ne fait pas.
-		if(Attachment::model()->whereLesson($e['lesson'])->count() >= Attachment::MAX_BY_LESSON) {
-			Attachment::fail('tooMany');
-			return;
-		}
-
 		if($fileType !== 'pdf') {
 
 			// La signature seule a désigné une image : un contenu tronqué ou abîmé ne se révèle qu'à
@@ -105,14 +108,48 @@ class AttachmentLib extends AttachmentCrud {
 
 		Attachment::model()->beginTransaction();
 
+			// La leçon verrouillée range les dépôts simultanés l'un après l'autre, et le compte se lit
+			// sous verrou : il voit le fichier qu'un autre dépôt vient de valider.
+			Lesson::model()
+				->select('id')
+				->whereId($e['lesson'])
+				->getForUpdate();
+
+			if(
+				Attachment::model()
+					->whereLesson($e['lesson'])
+					->option('for-update')
+					->count() >= Attachment::MAX_BY_LESSON
+			) {
+				Attachment::model()->commit();
+				Attachment::fail('tooMany');
+				return;
+			}
+
 			$hash = NULL;
-			new \media\LearningAttachmentLib()->send(new Attachment(), $hash, $content, $fileType);
 
-			$e['hash'] = $hash;
+			try {
 
-			self::create($e);
+				new \media\LearningAttachmentLib()->send(new Attachment(), $hash, $content, $fileType);
 
-		Attachment::model()->commit();
+				$e['hash'] = $hash;
+
+				self::create($e);
+
+				Attachment::model()->commit();
+
+			} catch(\Throwable $exception) {
+
+				Attachment::model()->rollBack();
+
+				// L'annulation retire la ligne `media`, pas le fichier que send() a déjà écrit sur le disque
+				if($hash !== NULL) {
+					new \media\LearningAttachmentLib()->deleteUnsaved($hash);
+				}
+
+				throw $exception;
+
+			}
 
 	}
 
@@ -178,37 +215,7 @@ class AttachmentLib extends AttachmentCrud {
 	}
 
 	public static function updatePositions(Lesson $eLesson, array $ids): void {
-
-		$cAttachment = Attachment::model()
-			->select('id')
-			->whereLesson($eLesson)
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cAttachment->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cAttachment->getIds()) !== []
-		) {
-			Attachment::fail('positionsIncomplete');
-			return;
-		}
-
-		Attachment::model()->beginTransaction();
-
-			foreach($cAttachment as $eAttachment) {
-
-				$eAttachment['position'] = $positions[$eAttachment['id']];
-
-				Attachment::model()
-					->select('position')
-					->update($eAttachment);
-
-			}
-
-		Attachment::model()->commit();
-
+		self::writePositions(new Attachment(['lesson' => $eLesson]), $ids);
 	}
 
 	/**

@@ -61,9 +61,10 @@ class ModuleAdministration {
 	 * Repart du modèle généré (.m.php) et non du .yml : le régénérer d'abord (dev/module flags=E). La
 	 * table est recopiée en entier, donc en production on écrit l'ALTER TABLE à la main.
 	 *
-	 * Seule une QueryDatabaseException remet la table d'origine : après toute autre interruption, les
-	 * lignes sont dans backup_<table>. Chaque valeur de $default est écrite en littéral SQL : une
-	 * colonne json prend la chaine '[]', jamais un tableau.
+	 * Tout ce qui est levé en créant la nouvelle table ou en y recopiant les lignes remet la table d'origine,
+	 * puis repart tel quel. Les lignes restent dans backup_<table> si le processus est tué ou si la base ne
+	 * répond plus. Chaque valeur de $default est écrite en littéral SQL : une colonne json prend la chaine
+	 * '[]', jamais un tableau.
 	 */
 	public function rebuild(array $default = []) {
 
@@ -112,11 +113,10 @@ class ModuleAdministration {
 
 		}
 
-		// Create new tables
-		$this->createTable($autoIncrements);
-
-		// Move data from old tables to new tables and delete old tables
+		// Create new tables and copy data from old ones
 		try {
+
+			$this->createTable($autoIncrements);
 
 			foreach($tables as $table) {
 
@@ -135,7 +135,7 @@ class ModuleAdministration {
 					$copyFields = array_diff($copyFields, $defaultFields);
 				}
 
-				$copyFields = array_map([$database->api, 'field'], $copyFields);
+				$copyFields = array_map($database->api->field(...), $copyFields);
 
 				$fromFields = $copyFields;
 				$toFields = $copyFields;
@@ -151,28 +151,26 @@ class ModuleAdministration {
 
 			}
 
-			// Drop backup tables
-			foreach($tables as $table) {
-				$database->manager->dropTable($base, 'backup_'.$table);
-			}
+		} catch(\Throwable $e) {
 
-			$error = NULL;
-
-		} catch(QueryDatabaseException $e) {
-
-			$error = $e->getMessage();
-
+			// MySQL commits each statement on its own: a split module may have only some of its new tables
 			foreach($tables as $table) {
 
-				$database->manager->dropTable($base, $table);
+				if($database->manager->hasTable($base, $table)) {
+					$database->manager->dropTable($base, $table);
+				}
+
 				$this->renameTable($database, $base, 'backup_'.$table, $table);
 
 			}
 
+			throw $e;
+
 		}
 
-		if($error !== NULL) {
-			throw new Exception($error);
+		// Outside the try: once a backup table is dropped, the new table holds the only copy of its rows
+		foreach($tables as $table) {
+			$database->manager->dropTable($base, 'backup_'.$table);
 		}
 
 		return $this;
@@ -341,7 +339,7 @@ class ModuleAdministration {
 					break;
 
 				case 'email' :
-					$structure = ['text8', 100, 'utf8', 'general'];
+					$structure = ['text8', Filter::MAX_EMAIL_SIZE, 'utf8', 'general'];
 					break;
 
 				case 'url' :
@@ -733,46 +731,6 @@ class ModuleAdministration {
 			}
 
 			return $table * (floor($max / $totalTable) + 1);
-
-		}
-
-	}
-
-	/**
-	 * Calculate the ending value for the ID field
-	 * of the table number $table among $totalTable tables.
-	 *
-	 * @param string $type Filter field type
-	 * @param int $table The number of the table we want to get the ending value for
-	 * @param int $totalTable The total amount of tables
-	 *
-	 * @return int The ending value
-	 */
-	public function getEndValue(string $type, int $table, int $totalTable): int {
-
-		if($totalTable !== 0) {
-
-			switch($type) {
-				case 'serial8' :
-					$max = Filter::MAX_INT8;
-					break;
-				case 'serial16' :
-					$max = Filter::MAX_INT16;
-					break;
-				case 'serial24' :
-					$max = Filter::MAX_INT24;
-					break;
-				case 'serial32' :
-					$max = Filter::MAX_INT32;
-					break;
-				case 'serial64' :
-					$max = Filter::MAX_INT64;
-					break;
-				default :
-					return 1;
-			}
-
-			return (($table + 1) * (floor($max / $totalTable) + 1)) - 1;
 
 		}
 

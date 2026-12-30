@@ -41,12 +41,19 @@ class Cash_0_1betaApi extends \ModuleApi {
 			fn(\ApiData $data) => [
 				'id',
 				'register', 'date', 'position',
-				'type', 'source', 'description', 'accountNumber',
+				'type', 'source', 'description', 'associate', 'accountNumber',
 				'amountIncludingVat', 'amountExcludingVat', 'hasVat', 'vat', 'vatRate', 'vatAutoLiquidation',
 				'balance', 'status',
 				...($data->eStructure->acceptProof() ? ['proofStatus'] : []),
 				'cashflow', 'transaction', 'sale', 'invoice', 'invoicing', 'payment', 'wallet',
 				'customer', 'thirdParty'
+			],
+			[
+				// Dans les deux sens : l'élément en sortie, la valeur du corps en entrée
+				'associate' => fn(\ApiData $data, mixed $value, string $direction) => match($direction) {
+					'out' => \ApiData::exportValue($value->getAssociate()),
+					'in' => $value
+				}
 			]
 		);
 

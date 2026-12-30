@@ -7,9 +7,13 @@ namespace preaccounting;
  *
  * `ResumeLib::filterPendingPayments()` et `filterPayments()` joignaient `payment` (base commune) à
  * `invoicing` (base de la structure) pour ne garder que les ventes, ou que les achats, et écarter
- * les factures approuvées partiellement. Une jointure entre les deux bases est interdite
+ * les achats approuvés partiellement. Une jointure entre les deux bases est interdite
  * (.claude/rules/code.md, Sécurité multi-tenant) : `InvoicingLib::getExcludedIds()` lit d'abord les factures à
  * écarter, et le règlement les écarte par liste.
+ *
+ * L'approbation partielle se lit dans l'événement que la plateforme a enregistré, et non dans le statut de la facture, qu'un
+ * paiement transmis remplace (`\invoicing\InvoicingLib::whereApprovedPartially()`) : le décor pose donc les deux. Elle
+ * n'écarte qu'un achat. Avant le 2026-12-28, elle écartait aussi la vente, dont le montant ne baisse que par un avoir.
  *
  * Chaque cas mesure un compteur avant et après avoir posé ses règlements : les données de la
  * structure de référence bougent, seule la différence est à nous.
@@ -52,6 +56,24 @@ class PaymentInvoicingScopeTest extends \bank\BankFixtureTest {
 		]);
 
 		\invoicing\InvoicingLib::create($eInvoicing);
+
+		return $eInvoicing;
+
+	}
+
+	/** Une facture approuvée partiellement, avec l'événement que la synchronisation enregistre : sans build(), rien ne le saisit. */
+	private function createInvoicingPartial(string $direction): \invoicing\Invoicing {
+
+		$eInvoicing = $this->createInvoicing($direction, \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY);
+
+		\invoicing\EventLib::create(new \invoicing\Event([
+			'partnerId' => $eInvoicing['partnerId'],
+			'partner' => $eInvoicing['partner'],
+			'invoicing' => $eInvoicing,
+			'statusCode' => \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY,
+			'statusText' => 'Approuvée partiellement',
+			'createdAt' => \Clock::datetime(),
+		]));
 
 		return $eInvoicing;
 
@@ -127,29 +149,33 @@ class PaymentInvoicingScopeTest extends \bank\BankFixtureTest {
 
 	}
 
-	/** Les listes à écarter, lues d'un côté seulement et bornées aux ids reçus : elles portent l'autre sens, et le statut partiel si demandé. */
+	/** Les listes à écarter, lues d'un côté seulement et bornées aux ids reçus : elles portent l'autre sens, et les achats approuvés en partie si demandé. */
 	public function testExcludedIds(): void {
 
 		$eInvoicingOut = $this->createInvoicing(\invoicing\Invoicing::OUT);
 		$eInvoicingIn = $this->createInvoicing(\invoicing\Invoicing::IN);
-		$eInvoicingPartial = $this->createInvoicing(\invoicing\Invoicing::OUT, \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY);
+		$eInvoicingPartial = $this->createInvoicingPartial(\invoicing\Invoicing::IN);
+		$eInvoicingOutPartial = $this->createInvoicingPartial(\invoicing\Invoicing::OUT);
 		$eInvoicingInElsewhere = $this->createInvoicing(\invoicing\Invoicing::IN);
 
-		$ids = [$eInvoicingOut['id'], $eInvoicingIn['id'], $eInvoicingPartial['id']];
+		$ids = [$eInvoicingOut['id'], $eInvoicingIn['id'], $eInvoicingPartial['id'], $eInvoicingOutPartial['id']];
 
 		$excludedFromSales = InvoicingLib::getExcludedIds($ids, \invoicing\Invoicing::OUT, FALSE);
 		$this->assertFalse(in_array($eInvoicingInElsewhere['id'], $excludedFromSales, TRUE), 'un achat hors de la liste reçue n\'est pas lu : la liste est bornée par les règlements, pas par l\'historique');
 		$this->assertTrue(in_array($eInvoicingIn['id'], $excludedFromSales, TRUE), 'un achat est écarté des ventes');
 		$this->assertFalse(in_array($eInvoicingOut['id'], $excludedFromSales, TRUE), 'une vente n\'en est pas écartée');
-		$this->assertFalse(in_array($eInvoicingPartial['id'], $excludedFromSales, TRUE), 'sans demande sur le statut, la vente partielle reste');
+		$this->assertFalse(in_array($eInvoicingOutPartial['id'], $excludedFromSales, TRUE), 'la vente approuvée en partie n\'en est pas écartée');
+		$this->assertFalse(in_array($eInvoicingOutPartial['id'], InvoicingLib::getExcludedIds($ids, \invoicing\Invoicing::OUT, TRUE), TRUE), 'même quand l\'approbation partielle est demandée : elle ne réduit pas la vente');
 
 		$excludedFromPurchases = InvoicingLib::getExcludedIds($ids, \invoicing\Invoicing::IN, TRUE);
 		$this->assertTrue(in_array($eInvoicingOut['id'], $excludedFromPurchases, TRUE), 'une vente est écartée des achats');
-		$this->assertTrue(in_array($eInvoicingPartial['id'], $excludedFromPurchases, TRUE), 'la partielle aussi');
+		$this->assertTrue(in_array($eInvoicingPartial['id'], $excludedFromPurchases, TRUE), 'l\'achat approuvé en partie aussi');
 		$this->assertFalse(in_array($eInvoicingIn['id'], $excludedFromPurchases, TRUE), 'un achat n\'en est pas écarté');
 
 		$excludedPartial = InvoicingLib::getExcludedIds($ids, NULL, TRUE);
-		$this->assertTrue(in_array($eInvoicingPartial['id'], $excludedPartial, TRUE), 'sans sens, seule la partielle est écartée');
+		$this->assertTrue(in_array($eInvoicingPartial['id'], $excludedPartial, TRUE), 'sans sens, seul l\'achat approuvé en partie est écarté');
+		$this->assertFalse(in_array($eInvoicingOutPartial['id'], $excludedPartial, TRUE), 'la vente approuvée en partie reste');
+		$this->assertFalse(in_array($eInvoicingPartial['id'], InvoicingLib::getExcludedIds($ids, \invoicing\Invoicing::IN, FALSE), TRUE), 'sans demande sur l\'approbation, l\'achat approuvé en partie reste');
 		$this->assertFalse(in_array($eInvoicingOut['id'], $excludedPartial, TRUE), 'la vente reste');
 		$this->assertFalse(in_array($eInvoicingIn['id'], $excludedPartial, TRUE), 'l\'achat reste');
 
@@ -174,16 +200,16 @@ class PaymentInvoicingScopeTest extends \bank\BankFixtureTest {
 
 	}
 
-	/** L'import des ventes : les achats et les approbations partielles sortent, la vente entre. */
+	/** L'import des ventes : les achats sortent, la vente entre, approuvée en partie ou non. */
 	public function testImportSalesKeepOutInvoicings(): void {
 
 		$before = $this->countNotImported('invoicing', \invoicing\Invoicing::OUT);
 
 		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::OUT), $this->createCashflowInMonth());
 		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::IN), $this->createCashflowInMonth());
-		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::OUT, \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY), $this->createCashflowInMonth());
+		$this->createPayment($this->createInvoicingPartial(\invoicing\Invoicing::OUT), $this->createCashflowInMonth());
 
-		$this->assertEquals($before + 1, $this->countNotImported('invoicing', \invoicing\Invoicing::OUT), 'seule la vente compte dans l\'import des ventes');
+		$this->assertEquals($before + 2, $this->countNotImported('invoicing', \invoicing\Invoicing::OUT), 'les deux ventes comptent dans l\'import des ventes, pas l\'achat');
 
 	}
 
@@ -194,23 +220,24 @@ class PaymentInvoicingScopeTest extends \bank\BankFixtureTest {
 
 		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::OUT), $this->createCashflowInMonth());
 		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::IN), $this->createCashflowInMonth());
-		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::IN, \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY), $this->createCashflowInMonth());
+		$this->createPayment($this->createInvoicingPartial(\invoicing\Invoicing::IN), $this->createCashflowInMonth());
 
 		$this->assertEquals($before + 1, $this->countNotImported('invoicing', \invoicing\Invoicing::IN), 'seul l\'achat compte dans l\'import des achats');
 
 	}
 
-	/** Le bandeau bancaire demande les deux sens : tout entre, sauf l'approbation partielle. */
+	/** Le bandeau bancaire demande les deux sens : tout entre, sauf l'achat approuvé en partie. */
 	public function testImportWithoutDirectionKeepsBoth(): void {
 
 		$before = $this->countNotImported('cashflow', NULL);
 
 		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::OUT), $this->createCashflowInMonth());
 		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::IN), $this->createCashflowInMonth());
-		$this->createPayment($this->createInvoicing(\invoicing\Invoicing::OUT, \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY), $this->createCashflowInMonth());
+		$this->createPayment($this->createInvoicingPartial(\invoicing\Invoicing::IN), $this->createCashflowInMonth());
+		$this->createPayment($this->createInvoicingPartial(\invoicing\Invoicing::OUT), $this->createCashflowInMonth());
 		$this->createPayment(new \invoicing\Invoicing(), $this->createCashflowInMonth());
 
-		$this->assertEquals($before + 3, $this->countNotImported('cashflow', NULL), 'la vente, l\'achat et le règlement sans facture comptent, pas la partielle');
+		$this->assertEquals($before + 4, $this->countNotImported('cashflow', NULL), 'les deux ventes, l\'achat et le règlement sans facture comptent, pas l\'achat approuvé en partie');
 
 	}
 

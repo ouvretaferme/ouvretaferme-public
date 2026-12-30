@@ -74,13 +74,21 @@ class ContractDescriptionTest extends SubscriptionFixtureTest {
 
 		$eContract = $this->draft();
 
-		$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id'], 'origin' => 'tunnel', 'description' => 'Confitures bio, 50 parfums au choix']);
+		// La marche ne passe pas sans produit (`ContractProduct::chosen.empty`) : chaque envoi en porte un.
+		$eProduct = $this->product();
+		$line = [
+			'product' => [$eProduct['id'] => (string)$eProduct['id']],
+			'catalog' => [$eProduct['id'] => ''],
+			'number' => [$eProduct['id'] => '1']
+		];
+
+		$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id'], 'origin' => 'tunnel', 'description' => 'Confitures bio, 50 parfums au choix'] + $line);
 
 		$this->assertEquals('Confitures bio, 50 parfums au choix', $this->read($eContract), 'la marche « Ce que vous proposez » n\'écrit pas la description');
 
 		$this->assertEquals(
 			[\FailAction::class, 'Contract::description.check'],
-			$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id'], 'origin' => 'tunnel', 'description' => str_repeat('a', 81)]),
+			$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id'], 'origin' => 'tunnel', 'description' => str_repeat('a', 81)] + $line),
 			'la marche accepte une description de 81 caractères'
 		);
 
@@ -91,7 +99,7 @@ class ContractDescriptionTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals('Confitures bio, 50 parfums au choix', $this->read($eContract), 'l\'onglet Produits, qui ne poste pas la description, l\'efface');
 
-		$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id'], 'origin' => 'tunnel', 'description' => '']);
+		$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id'], 'origin' => 'tunnel', 'description' => ''] + $line);
 
 		$this->assertEquals(NULL, $this->read($eContract), 'la marche ne vide pas une description effacée');
 

@@ -59,7 +59,8 @@ class ProofAddressUi {
 
 	/**
 	 * `doCopy()` lit le `textContent` du porteur, qui n'a donc pas besoin d'être rendu, comme le lien d'une
-	 * invitation (`structure\InviteUi::getActions()`).
+	 * invitation (`structure\InviteUi::getActions()`). Une enveloppe réunit le porteur et le bouton : l'acceptation des
+	 * CGU remplace le geste (`doAccept`), et un remplacement n'admet qu'un élément (`renderOuter()`, `lime.js`).
 	 */
 	public function getCopyButton(ProofAddress $eProofAddress): string {
 
@@ -71,8 +72,10 @@ class ProofAddressUi {
 			return '<a href="'.self::urlAccept().'" class="btn btn-outline-secondary" id="proof-address-button">'.s("Copier l'adresse de dépôt").'</a>';
 		}
 
-		$h = '<div class="hide" id="proof-address">'.encode($eProofAddress->getEmail()).'</div>';
-		$h .= \util\TextUi::copy('#proof-address', s("Adresse copiée"), s("Copier l'adresse de dépôt"), 'btn btn-outline-secondary', icon: FALSE);
+		$h = '<span id="proof-address-button">';
+			$h .= '<span class="hide" id="proof-address">'.encode($eProofAddress->getEmail()).'</span>';
+			$h .= \util\TextUi::copy('#proof-address', s("Adresse copiée"), s("Copier l'adresse de dépôt"), 'btn btn-outline-secondary', icon: FALSE);
+		$h .= '</span>';
 
 		return $h;
 

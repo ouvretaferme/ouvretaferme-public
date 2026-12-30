@@ -554,11 +554,7 @@ class ZoneUi {
 
 			$h .= $form->dynamicGroup($eZone, 'name');
 
-			$h .= $form->group(
-				s("Exploité"),
-				new SeasonUi()->getField($form, $eZone),
-				['data-wrapper' => 'seasonFirst seasonLast']
-			);
+			$h .= new SeasonUi()->getField($form, $eZone, s("Exploité"));
 
 			// Une parcelle dessinée a la surface de son contour (ZoneLib::getPropertiesUpdate()) : elle se lit sans se saisir
 			if($eZone['coordinates'] === NULL) {
@@ -578,52 +574,6 @@ class ZoneUi {
 			title: s("Modifier une parcelle"),
 			body: $h
 		);
-
-	}
-
-	public function getZonePlotWidget(\util\FormUi $form, \Collection $cZone, Plot $ePlot = new Plot(), ?string $placeholder = NULL): string {
-
-		$h = '<div>';
-
-			$select = [];
-
-			foreach($cZone as $eZoneSelect) {
-
-				$selectPlots = [];
-
-				foreach($eZoneSelect['cPlot'] as $ePlotSelect) {
-
-					if($ePlotSelect['zoneFill'] === FALSE) {
-
-						$selectPlots[] = [
-							'value' => $ePlotSelect['id'],
-							'label' => '> '.$ePlotSelect->getLabel(),
-							'attributes' => ['data-zone' => $eZoneSelect['id'], 'data-plot' => $ePlotSelect['id']]
-						];
-
-					} else {
-
-						$select[] = [
-							'value' => $ePlotSelect['id'],
-							'label' => s("Parcelle {value}", $eZoneSelect['name']),
-							'attributes' => ['style' => 'font-weight: bold; background-color: var(--background)', 'data-zone' => $eZoneSelect['id']]
-						];
-
-					}
-
-				}
-
-				$select = array_merge($select, $selectPlots);
-
-			}
-
-			$h .= $form->select('plot', $select, $ePlot, [
-				'placeholder' => $placeholder
-			]);
-
-		$h .= '</div>';
-
-		return $h;
 
 	}
 

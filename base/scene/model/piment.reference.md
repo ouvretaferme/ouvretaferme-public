@@ -42,3 +42,7 @@ Plant adulte en pleine saison (juillet à octobre), au potager, piment fort de t
 ## Jugement à l'aveugle
 
 Lot 20, au banc, avec les fruits du socle, contre l'aubergine, la courgette, le pâtisson, le melon, la courge et le poivron. Les 3 juges le nomment, dont un sûr. En deuxième hypothèse, ils citent le poivron. Remarque de l'Opus : les cornes paraissent posées à côté des feuilles, sans pédoncule, et plusieurs pointent vers le haut.
+
+## Version 5.6, 2026-12-22
+- Trait 2 : les feuilles sont en fer de lance, pendantes et sombres en bas, claires et dressées en tête. Le bas de la tige se voit, comme dans le modèle précédent.
+- Sources : aucune consultée, traits tirés de cette fiche et de mémoire.

@@ -8,11 +8,21 @@ namespace learning;
  * numérotent et disent leur état comme sur la fiche d'une formation (`CourseUi::getLessonNumber()`,
  * `getLessonState()`).
  *
+ * Sous 768 px, les modules se lisent en une liste d'un bord à l'autre, repliés sur leur nom
+ * (`util-deck-fold-sm-down`) ; `LearningTutorial` déplie celui que désigne l'ancre `#module-{id}`.
+ *
  * La recherche est l'omnibox du produit en mode navigation : ses suggestions sont les modules et les
  * leçons du sommaire, par leur nom ou par leur texte, que le serveur cherche, et en choisir une ouvre
  * la leçon.
  */
 class TutorialUi {
+
+	/**
+	 * Le titre de la page, que la formation des tutoriels porte aussi comme nom.
+	 */
+	public static function getTitle(): string {
+		return s("Prendre en main Ouvretaferme, pas à pas");
+	}
 
 	public function getHero(\Collection $cCourse, int $chapters, int $lessons, ?int $minutes): string {
 
@@ -150,8 +160,7 @@ class TutorialUi {
 
 		return \main\DesignUi::getBand(
 			\main\DesignUi::getBlockEmpty(
-				s("Aucun tutoriel publié pour le moment"),
-				s("Les tutoriels de Ouvretaferme paraîtront ici dès leur publication.")
+				s("Aucun tutoriel publié pour le moment")
 			)
 		);
 
@@ -159,7 +168,8 @@ class TutorialUi {
 
 	/**
 	 * Les formations du réseau, phase par phase. Une seule paraît d'habitude, et elle n'a pas de titre
-	 * à elle : la bande d'en-tête la nomme. Plusieurs formations s'annoncent chacune par son nom.
+	 * à elle : la bande d'en-tête la nomme. Plusieurs formations s'annoncent chacune par son nom, sauf
+	 * au téléphone celle qui redirait le titre de la page.
 	 */
 	public function getSummary(\Collection $cCourse, array $faqsByChapter): string {
 
@@ -172,7 +182,7 @@ class TutorialUi {
 				if($eCourse['summary'] !== NULL) {
 					$heading .= '<p>'.encode($eCourse['summary']).'</p>';
 				}
-				$h .= \main\DesignUi::getBand($heading);
+				$h .= \main\DesignUi::getBand($heading, ($eCourse['name'] === self::getTitle()) ? 'hide-sm-down' : '');
 			}
 
 			$h .= $this->getCourse($eCourse, $faqsByChapter);
@@ -228,14 +238,15 @@ class TutorialUi {
 	/**
 	 * Une phase en bande, à sa teinte : à gauche sa pastille, son nom, son résumé et ce
 	 * qu'elle contient, à droite ses modules. L'ancre de la phase est celle où mènent les anciennes
-	 * rubriques des articles (`/articles/index?category=…`).
+	 * rubriques des articles (`/articles/index?category=…`). Au téléphone, une phase qui n'a que son nom
+	 * à dire et le partage avec son seul module laisse le module le dire.
 	 */
 	protected function getPhase(Course $eCourse, Phase $ePhase, array $faqsByChapter, bool $alternate): string {
 
 		$ePhase->expects(['cChapter']);
 
 		$side = $this->getPhaseBadge($ePhase);
-		$side .= '<h2>'.encode($ePhase['name']).'</h2>';
+		$side .= '<h2>'.$this->getPhaseHeading($ePhase).'</h2>';
 		if($ePhase['summary'] !== NULL) {
 			$side .= '<p>'.encode($ePhase['summary']).'</p>';
 		}
@@ -243,12 +254,25 @@ class TutorialUi {
 		// Un nombre ne se sépare pas de son mot en fin de ligne.
 		$side .= '<p class="util-rule-caption">'.implode(' · ', array_map(\util\TextUi::nonBreaking(...), $this->getPhaseCaption($ePhase))).'</p>';
 
-		$h = \main\DesignUi::getLayoutAsideSide($side);
+		$repeated = (
+			$ePhase['summary'] === NULL and
+			$ePhase['cChapter']->count() === 1 and
+			$ePhase['cChapter']->first()['name'] === $ePhase['name']
+		);
+
+		$h = \main\DesignUi::getLayoutAsideSide($side, attributes: $repeated ? ['class' => 'hide-sm-down'] : []);
 
 		$h .= $this->getChapters($eCourse, $ePhase['cChapter'], $faqsByChapter);
 
 		return \main\DesignUi::getBand($h, ($alternate ? 'util-band-alt ' : '').$this->getPhaseTint($ePhase), container: \main\DesignUi::getLayoutAsideContainer('19rem'), attributes: ['id' => 'phase-'.$ePhase['id']]);
 
+	}
+
+	/**
+	 * Le nom de la phase en tête de sa bande.
+	 */
+	protected function getPhaseHeading(Phase $ePhase): string {
+		return encode($ePhase['name']);
 	}
 
 	/**
@@ -308,31 +332,61 @@ class TutorialUi {
 
 	/**
 	 * Les modules en étapes numérotées « 01 », « 02 »… La numérotation reprend celle du programme
-	 * d'une phase à l'autre, d'où le premier numéro posé sur la liste.
+	 * d'une phase à l'autre, d'où le premier numéro posé sur la liste. Les modules qui restent à écrire
+	 * s'annoncent une fois, avant le premier d'entre eux (`ChapterLib::fillSoon()`).
 	 */
 	protected function getChapters(Course $eCourse, \Collection $cChapter, array $faqsByChapter): string {
 
 		$stepItems = '';
 
 		foreach($cChapter as $eChapter) {
+			if($eChapter['soonFirst']) {
+				$stepItems .= '<li class="util-label">'.self::getSoon().'</li>';
+			}
 			$stepItems .= \main\DesignUi::getProcedureStep($this->getChapter($eCourse, $eChapter, $faqsByChapter));
 		}
 
-		$h = \main\DesignUi::getProcedure($stepItems, 'tint', start: $cChapter->first()['number']);
+		$h = \main\DesignUi::getProcedure($stepItems, 'tint', start: $cChapter->first()['number'], class: 'util-cards-rows-sm-down');
 
 		return $h;
 
 	}
 
 	/**
-	 * Un module : son nom et sa question, ce qu'il contient à droite, puis ses leçons. Il porte
-	 * l'ancre `#module-{id}` des liens de la FAQ.
+	 * L'annonce des modules qui restent à écrire.
 	 */
-	protected function getChapter(Course $eCourse, Chapter $eChapter, array $faqsByChapter): string {
+	protected static function getSoon(): string {
+		return s("Pas encore écrits");
+	}
 
-		$h = '<div class="util-deck util-deck-round util-deck-top util-deck-open presentation-tutorial-module" id="module-'.$eChapter['id'].'">';
+	/**
+	 * Un module : son nom et sa question, ce qu'il contient à droite, puis ses leçons. Il porte
+	 * l'ancre `#module-{id}` des liens de la FAQ, de la flèche d'un article et du retour d'une leçon qui
+	 * mène à ce sommaire (`LessonUi::getBack()`).
+	 *
+	 * Au téléphone, il se replie sur son numéro et son nom, et la tête entière le déplie. C'est le
+	 * chevron qui porte ce geste, et non la tête : le nom d'un article y est un lien au bureau
+	 * (`HelpArticleUi::getChapterHeading()`). `$open` le déplie d'avance.
+	 */
+	protected function getChapter(Course $eCourse, Chapter $eChapter, array $faqsByChapter, bool $open = FALSE): string {
 
-			$list = '<ul class="util-deck-aside-list">';
+		$eChapter->expects(['soon']);
+
+		\Asset::js('learning', 'tutorial.js');
+
+		$foldable = $eChapter['cLesson']->notEmpty();
+		$whole = $foldable ? $this->getChapterWhole($eChapter) : '';
+
+		$h = '<div class="util-deck util-deck-round util-deck-top'.($foldable ? ' util-deck-fold-sm-down'.($open ? ' util-deck-open' : '') : '').' presentation-tutorial-module" id="module-'.$eChapter['id'].'">';
+
+			// Au téléphone, la ligne du module entier porte déjà sa durée. Avec la liste partent aussi le nombre de leçons, qui
+			// se lit à leurs numéros, et le lien vers la FAQ, qu'une question rattachée à un article obligerait à y remettre
+			$list = '<ul class="util-deck-aside-list '.($whole === '' ? 'util-deck-detail' : 'hide-sm-down').'">';
+				if($foldable and $eChapter['soon']) {
+					// À la place de la durée, qu'un module sans leçon écrite n'a pas, et dans un module ouvert seulement : qui
+					// arrive de la FAQ a l'annonce de la liste derrière la barre du haut
+					$list .= '<li class="util-deck-aside-total presentation-tutorial-soon">'.\Asset::icon('clock').' '.s("Pas encore écrit").'</li>';
+				}
 				if($eChapter['minutes'] !== NULL) {
 					$list .= '<li class="util-deck-aside-total">'.\Asset::icon('clock').' '.CourseUi::getDuration($eChapter['minutes']).'</li>';
 				}
@@ -344,28 +398,36 @@ class TutorialUi {
 				}
 			$list .= '</ul>';
 
+			$heading = $this->getChapterHeading($eChapter);
+
 			$h .= \main\DesignUi::getDeckHeadVisual(
-				'',
-				$this->getChapterHeading($eChapter),
-				more: ($eChapter['summary'] === NULL) ? '' : '<p class="presentation-tutorial-question">'.encode($eChapter['summary']).'</p>',
-				after: $list,
+				// Le CSS ne tire pas ce numéro de la pastille de l'étape : l'aide n'en a pas, et ses leçons « 3.4 » s'y rattachent
+				'<span class="util-deck-row-index hide-md-up">'.sprintf('%02d', $eChapter['number']).'</span>',
+				$eChapter['soon'] ? '<span class="color-muted">'.$heading.'</span>' : $heading,
+				more: ($eChapter['summary'] === NULL) ? '' : '<p class="presentation-tutorial-question util-deck-detail">'.encode($eChapter['summary']).'</p>',
+				after: $list.($foldable ? \main\DesignUi::getDeckChevron(toggle: \main\DesignUi::getDeckToggle()) : ''),
 				heading: 'h3'
 			);
 
-			if($eChapter['cLesson']->notEmpty()) {
+			if($foldable) {
+
+				$h .= $whole;
 
 				$h .= '<div class="util-deck-fold">';
+
+					$class = 'util-deck-row util-deck-row-numbered'.($eChapter['soon'] ? ' util-deck-row-muted' : '');
 
 					foreach($eChapter['cLesson'] as $eLesson) {
 
 						$linked = $eLesson->isLinked($eCourse);
 
 						$h .= $linked
-							? '<a href="'.$this->urlSummaryLesson($eLesson).'" class="util-deck-row util-deck-row-numbered">'
-							: '<div class="util-deck-row util-deck-row-numbered">';
+							? '<a href="'.$this->urlSummaryLesson($eLesson).'" class="'.$class.'">'
+							: '<div class="'.$class.'">';
 							$h .= '<span class="util-deck-row-index">'.CourseUi::getLessonNumber($eCourse, $eLesson).'</span>';
 							$h .= '<span class="util-deck-row-name">'.encode($eLesson['name']).\structure\FeatureUi::getStatusStamp($eLesson['featureStatus']).'</span>';
-							$h .= CourseUi::getLessonState($eCourse, $eLesson, new \Collection());
+							// La liste a déjà dit que ces leçons restent à écrire
+							$h .= $eChapter['soon'] ? '' : CourseUi::getLessonState($eCourse, $eLesson, new \Collection());
 						$h .= $linked ? '</a>' : '</div>';
 
 					}
@@ -385,6 +447,13 @@ class TutorialUi {
 	 */
 	protected function getChapterHeading(Chapter $eChapter): string {
 		return encode($eChapter['name']);
+	}
+
+	/**
+	 * La ligne qui ouvre le module en entier, avant ses leçons, quand il se lit aussi d'une traite.
+	 */
+	protected function getChapterWhole(Chapter $eChapter): string {
+		return '';
 	}
 
 	/**

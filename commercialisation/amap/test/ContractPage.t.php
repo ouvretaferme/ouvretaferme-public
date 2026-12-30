@@ -23,6 +23,8 @@ namespace amap;
  * 9. la fourchette de la marche 3 suit les lignes qu'elle montre, retirées ou changées, sans rien
  *    écrire.
  * 10. un brouillon qui porte des produits se supprime, et ses lignes partent avec lui.
+ * 11. un produit dont la quantité est laissée à l'adhérent garde son prix unitaire à l'écran, sur la
+ *    relecture du brouillon comme sur la fiche publiée, des deux côtés.
  *
  * La base de développement ne porte aucun report ni aucune quantité ajustée : le test les monte.
  *
@@ -307,16 +309,51 @@ class ContractPageTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		// La page se rend sur une commande par date ; ce que la fiche y écrit se juge dans Chrome.
-		$this->renderView(
+		$html = $this->renderView(
 			'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'],
 			'amap/contract',
 			'/ferme/{id}/amap/{amap}/contrats/{contract@int}'
 		);
 
 		$eContractProduct = $this->readContract($eContract)['cContractProduct']->first();
+		$line = $this->getLinesByName($html, [encode($eContractProduct['product']['name'])])[0];
+
+		$this->assertTrue($line !== '', 'témoin : la fiche ne nomme pas le produit');
+		$this->assertTrue(str_contains($line, $this->choice()) === FALSE, 'la fiche d\'une commande par date parle de la quantité d\'une formule');
 
 		$this->assertEquals([3.5, NULL], [$eContractProduct['amountByDistribution'], $eContractProduct['amountByPeriod']], 'la fiche d\'une commande par date ne reçoit plus le prix du produit, ou reçoit un montant de saison');
+
+	}
+
+	/** Une commande par date n'a pas de quantité au contrat : son prix se lit à la relecture du brouillon, et pas sur la fiche publiée. */
+	public function testAPublishedOrderByDateDoesNotGiveItsPrice(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eProducer = $this->tunnelProducer();
+		$eContract = $this->tunnelDraft($eProducer, [[7.35, NULL]]);
+		$name = encode(ContractProductLib::getByContract($eContract)->first()['product']['name']);
+
+		$this->tune($eContract, ['profile' => Contract::ORDER_BY_DATE]);
+
+		$path = 'ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/contrats/'.$eContract['id'];
+
+		$this->connect($this->userProducer);
+
+		$draft = $this->getLinesByName($this->renderView($path.'/publier', 'amap/contract', '/ferme/{id}/amap/{amap}/contrats/{contract@int}/publier'), [$name])[0];
+
+		$this->assertTrue(str_contains($draft, \util\TextUi::money(7.35)), 'témoin : la relecture du brouillon tait le prix du produit');
+
+		$this->tune($eContract, ['status' => Contract::OPEN]);
+
+		$sheet = $this->getLinesByName($this->renderView($path, 'amap/contract', '/ferme/{id}/amap/{amap}/contrats/{contract@int}'), [$name])[0];
+
+		$this->assertTrue($sheet !== '', 'témoin : la fiche ne nomme pas le produit');
+		$this->assertEquals([FALSE, FALSE], [str_contains($sheet, \util\TextUi::money(7.35)), str_contains($sheet, $this->choice())], 'la fiche publiée donne un prix, ou parle de la quantité d\'une formule');
 
 	}
 
@@ -634,6 +671,57 @@ class ContractPageTest extends SubscriptionFixtureTest {
 		$this->connect($this->userProducer);
 
 		$this->assertEquals([3.5], array_values($this->readContract($eContract, 'publier')['cContractProduct']->getColumn('amountByDistribution')), 'la marche 5 ne reçoit pas le prix de la seule formule');
+
+	}
+
+	/**
+	 * Le défaut corrigé : un produit à quantité vide passait sans refus, puis se lisait « — », sans prix ni
+	 * montant. Le prix unitaire se cherche au centime, celui d'aucune autre ligne.
+	 */
+	public function testAQuantityLeftToTheMemberKeepsItsUnitPrice(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eProducer = $this->tunnelProducer();
+		$eContract = $this->tunnelDraft($eProducer, [[7.35, NULL], [12.5, 2]]);
+
+		$pathProducer = 'ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/contrats/'.$eContract['id'];
+		$pathAmap = 'ferme/'.$this->amap.'/producteurs/'.$eProducer['id'].'/contrats/'.$eContract['id'];
+
+		$names = [];
+
+		foreach(ContractProductLib::getByContract($eContract) as $eContractProduct) {
+			$names[$eContractProduct['number'] === NULL ? 'free' : 'fixed'] = encode($eContractProduct['product']['name']);
+		}
+
+		$assertScreen = function(string $path, string $route, string $screen) use($names): void {
+
+			$lines = $this->getLinesByName($this->renderView($path, 'amap/contract', $route), $names);
+
+			$this->assertTrue(str_contains($lines['free'], \util\TextUi::money(7.35)), $screen.' tait le prix unitaire du produit à quantité vide');
+			$this->assertTrue(str_contains($lines['free'], $this->choice()), $screen.' ne dit pas que la quantité est à l\'adhérent');
+			$this->assertTrue(str_contains($lines['free'], \util\TextUi::none()) === FALSE, $screen.' rend un tiret pour la quantité vide');
+			$this->assertTrue(str_contains($lines['fixed'], \util\TextUi::money(12.5)) or str_contains($lines['fixed'], \util\TextUi::money(25.0)), 'témoin : '.$screen.' tait le prix du produit à quantité fixée');
+			$this->assertTrue(str_contains($lines['fixed'], $this->choice()) === FALSE, $screen.' laisse à l\'adhérent une quantité que le contrat fixe');
+
+		};
+
+		$this->connect($this->userProducer);
+
+		$assertScreen($pathProducer.'/publier', '/ferme/{id}/amap/{amap}/contrats/{contract@int}/publier', 'la relecture du brouillon');
+
+		$this->tune($eContract, ['status' => Contract::OPEN]);
+
+		$assertScreen($pathProducer, '/ferme/{id}/amap/{amap}/contrats/{contract@int}', 'la fiche du producteur');
+		$assertScreen($pathProducer.'/produits', '/ferme/{id}/amap/{amap}/contrats/{contract@int}/produits', 'l\'onglet Produits');
+
+		$this->connect(self::USER);
+
+		$assertScreen($pathAmap, '/ferme/{id}/producteurs/{producer}/contrats/{contract@int}', 'la fiche que lit l\'AMAP');
 
 	}
 
@@ -1026,7 +1114,7 @@ class ContractPageTest extends SubscriptionFixtureTest {
 	private function getAmountMonth(Contract $eContractRead): float {
 
 		SubscriptionDistributionLib::fillPeriodMonth($eContractRead, NULL);
-		SubscriptionDistributionLib::fillSubscriptionsMonth($eContractRead);
+		SubscriptionDistributionLib::fillSubscriptionsMonth($eContractRead, Contract::PRODUCER);
 
 		$amount = 0.0;
 
@@ -1108,6 +1196,38 @@ class ContractPageTest extends SubscriptionFixtureTest {
 		}
 
 		return $eContract;
+
+	}
+
+	/** Les mots communs aux écrans qui nomment une quantité laissée vide. */
+	private function choice(): string {
+		return 'u choix de l\'adhérent';
+	}
+
+	/**
+	 * Ce que l'écran rend de chaque produit : de son nom jusqu'au nom qui suit, le dernier jusqu'à la fin.
+	 *
+	 * @return array<string, string>
+	 */
+	private function getLinesByName(string $html, array $names): array {
+
+		$lines = array_fill_keys(array_keys($names), '');
+
+		foreach($names as $key => $name) {
+
+			foreach(array_slice(explode($name, $html), 1) as $part) {
+
+				foreach($names as $nameOther) {
+					$part = explode($nameOther, $part)[0];
+				}
+
+				$lines[$key] .= $part;
+
+			}
+
+		}
+
+		return $lines;
 
 	}
 

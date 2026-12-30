@@ -103,7 +103,7 @@ class AccountingHelpUi {
 
 		return \main\DesignUi::getStartPoster(
 			title: s("Vous avez besoin d'aide pour initialiser votre comptabilité ?"),
-			content: '<p>'.s("Déposez les documents remis par votre comptable, nous nous chargeons de la reprise.").'</p>',
+			content: '<p>'.s("Déposez les documents remis par votre comptable, l'équipe de Ouvretaferme reprend votre comptabilité.").'</p>',
 			buttons: '<a href="'.$url.'" class="btn btn-primary">'.s("Déposer mes documents").'</a>'
 		);
 
@@ -123,7 +123,7 @@ class AccountingHelpUi {
 		return match($eAccountingHelp['status']) {
 			AccountingHelp::WAITING, AccountingHelp::PROCESSING => [
 				s("Votre demande d'aide est en cours"),
-				s("Elle est <b>{status}</b>. Nous revenons vers vous dès qu'elle avance.", [
+				s("Elle est <b>{status}</b>. L'équipe de Ouvretaferme vous tiendra au courant de la suite.", [
 					'status' => mb_strtolower(self::p('status')->values[$eAccountingHelp['status']]),
 				]),
 			],
@@ -136,7 +136,7 @@ class AccountingHelpUi {
 	}
 
 	private static function getIncompleteText(): string {
-		return s("Il nous manque des documents ou des informations pour reprendre votre comptabilité. Nous vous avons écrit, votre réponse nous permettra de continuer.");
+		return s("Il manque des documents ou des informations pour reprendre votre comptabilité. Répondez au message de l'équipe de Ouvretaferme pour qu'elle continue.");
 	}
 
 	public function getHeader(AccountingHelp $eAccountingHelp): string {
@@ -158,12 +158,16 @@ class AccountingHelpUi {
 			return '';
 		}
 
-		return ', '.s("cabinet sur {software}", [
-			'software' => match($eAccountingHelp['software']) {
-				AccountingHelp::ISTEA, AccountingHelp::ISAGRI, AccountingHelp::QUADRA, AccountingHelp::CEGID => self::p('software')->values[$eAccountingHelp['software']],
-				AccountingHelp::OTHER => encode($eAccountingHelp['softwareOther']),
-			},
-		]);
+		return ', '.s("cabinet sur {software}", ['software' => self::getSoftwareName($eAccountingHelp)]);
+
+	}
+
+	private static function getSoftwareName(AccountingHelp $eAccountingHelp): string {
+
+		return match($eAccountingHelp['software']) {
+			AccountingHelp::ISTEA, AccountingHelp::ISAGRI, AccountingHelp::QUADRA, AccountingHelp::CEGID => self::p('software')->values[$eAccountingHelp['software']],
+			AccountingHelp::OTHER => encode($eAccountingHelp['softwareOther']),
+		};
 
 	}
 
@@ -185,8 +189,8 @@ class AccountingHelpUi {
 	public function show(\structure\Structure $eStructure, AccountingHelp $eAccountingHelp, \Collection $cMessage, bool $reply): string {
 
 		$text = match($eAccountingHelp['status']) {
-			AccountingHelp::WAITING => s("Votre demande nous est bien parvenue. Nous la prendrons en charge et reviendrons vers vous ici et par e-mail."),
-			AccountingHelp::PROCESSING => s("Nous travaillons sur votre demande. Nous reviendrons vers vous ici et par e-mail."),
+			AccountingHelp::WAITING => s("Votre demande est envoyée. L'équipe de Ouvretaferme vous répondra ici et par e-mail."),
+			AccountingHelp::PROCESSING => s("L'équipe de Ouvretaferme travaille sur votre demande et vous répondra ici et par e-mail."),
 			AccountingHelp::INCOMPLETE => NULL,
 			AccountingHelp::DONE => s("Votre demande a été traitée le {date}. Votre comptabilité est reprise dans Ouvretaferme.", ['date' => \util\DateUi::numeric($eAccountingHelp['doneAt'], \util\DateUi::DATE)]),
 		};
@@ -202,11 +206,11 @@ class AccountingHelpUi {
 			$url = fn(\help\File $eFile): string => \structure\StructureUi::urlConnected('/company/accountingHelp:download', $eStructure).'&accountingHelp='.$eFile['accountingHelp']['id'].'&id='.$eFile['id'];
 
 			if($cMessage->notEmpty()) {
-				$h .= $this->getThread($cMessage, $url, \help\Message::STRUCTURE);
+				$h .= $this->getThread($cMessage, $url);
 			}
 
 			if($eAccountingHelp['status'] !== AccountingHelp::DONE) {
-				$h .= $this->getReply($this->getStructureMessageForm($eStructure), $reply);
+				$h .= $this->getReply($this->getStructureMessageForm($eStructure), $reply, 'util-block mt-1');
 			}
 
 			$h .= $this->getRequest($eAccountingHelp, $url);
@@ -236,7 +240,7 @@ class AccountingHelpUi {
 
 	}
 
-	private function getThread(\Collection $cMessage, \Closure $url, string $side): string {
+	private function getThread(\Collection $cMessage, \Closure $url): string {
 
 		$rows = '';
 
@@ -250,11 +254,7 @@ class AccountingHelpUi {
 
 				$rows .= '<div class="util-deck-row-name">';
 
-					if($side === \help\Message::TEAM) {
-						$rows .= '<b><a href="/user/admin/?id='.$eUserAuthor['id'].'">'.\user\UserUi::name($eUserAuthor).'</a></b>';
-					} else {
-						$rows .= '<b>'.\user\UserUi::name($eUserAuthor).'</b>';
-					}
+					$rows .= '<b>'.\user\UserUi::name($eUserAuthor).'</b>';
 
 					if($eMessage['side'] === \help\Message::TEAM) {
 						$rows .= ' <span class="badge badge-outline">'.s("Équipe Ouvretaferme").'</span>';
@@ -266,21 +266,7 @@ class AccountingHelpUi {
 
 					$rows .= '<p>'.\help\MessageUi::getContent($eMessage).'</p>';
 
-					if($side === \help\Message::TEAM) {
-						$rows .= $this->getMessageSignature($eMessage, $eUserAuthor);
-					}
-
-					if($eMessage['cFile']->notEmpty()) {
-
-						$rows .= '<div class="util-annotation">';
-
-							foreach($eMessage['cFile'] as $eFile) {
-								$rows .= $this->getFileLink($url, $eFile, 'paperclip').' ';
-							}
-
-						$rows .= '</div>';
-
-					}
+					$rows .= $this->getMessageFiles($eMessage, $url);
 
 				$rows .= '</div>';
 
@@ -289,10 +275,6 @@ class AccountingHelpUi {
 					$date = $eMessage->isDraft() ? $eMessage['createdAt'] : $eMessage['sentAt'];
 
 					$rows .= '<span class="util-annotation">'.\util\DateUi::numeric($date, \util\DateUi::DAY_MONTH).'</span>';
-
-					if($side === \help\Message::TEAM and $eMessage->acceptUpdate()) {
-						$rows .= $this->getMessageMenu($eMessage);
-					}
 
 				$rows .= '</div>';
 
@@ -303,6 +285,76 @@ class AccountingHelpUi {
 		$h = '<div class="util-cards util-cards-1 util-thread">';
 			$h .= \main\DesignUi::getDeckFold($rows);
 		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	private function getMessageFiles(\help\Message $eMessage, \Closure $url): string {
+
+		if($eMessage['cFile']->empty()) {
+			return '';
+		}
+
+		$h = '<div class="util-annotation">';
+
+			foreach($eMessage['cFile'] as $eFile) {
+				$h .= $this->getFileLink($url, $eFile, 'paperclip').' ';
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le fil lu par l'équipe, sans cadre à lui : il touche les bords du bloc d'administration qui le porte. Un brouillon
+	 * s'ouvre entier, sur le panneau qui le modifie et le supprime.
+	 */
+	private function getTeamThread(\Collection $cMessage, \Closure $url): string {
+
+		$h = '';
+
+		foreach($cMessage as $eMessage) {
+
+			$eUserAuthor = $eMessage['sentBy']->empty() ? $eMessage['user'] : $eMessage['sentBy'];
+
+			$h .= '<div class="util-deck-row util-deck-row-top'.($eMessage['unread'] ? ' util-deck-row-unread' : '').'">';
+
+				$h .= \user\UserUi::getVignette($eUserAuthor, '1.75rem');
+
+				$h .= '<div class="util-deck-row-name text-break">';
+
+					$h .= '<b><a href="/user/admin/?id='.$eUserAuthor['id'].'">'.\user\UserUi::name($eUserAuthor).'</a></b>';
+
+					if($eMessage['side'] === \help\Message::TEAM) {
+						$h .= ' <span class="util-annotation">'.s("Équipe Ouvretaferme").'</span>';
+					}
+
+					if($eMessage->isDraft()) {
+						$h .= ' <span class="badge badge-draft">'.s("Pas encore envoyé").'</span>';
+					}
+
+					$h .= '<p>'.\help\MessageUi::getContent($eMessage).'</p>';
+					$h .= $this->getMessageSignature($eMessage, $eUserAuthor);
+					$h .= $this->getMessageFiles($eMessage, $url);
+
+				$h .= '</div>';
+
+				$h .= '<div class="util-thread-side">';
+
+					$h .= '<span class="util-annotation">'.\util\DateUi::numeric($eMessage->isDraft() ? $eMessage['createdAt'] : $eMessage['sentAt'], \util\DateUi::DAY_MONTH).'</span>';
+
+					if($eMessage->acceptUpdate()) {
+						$h .= '<a href="/data/admin/accountingHelp:updateMessage?accountingHelp='.$eMessage['accountingHelp']['id'].'&id='.$eMessage['id'].'" class="btn btn-outline-primary btn-sm util-link-cover">'.s("Modifier").'</a>';
+					}
+
+				$h .= '</div>';
+
+			$h .= '</div>';
+
+		}
 
 		return $h;
 
@@ -324,15 +376,6 @@ class AccountingHelpUi {
 		}
 
 		return '<div class="util-annotation">'.$text.'</div>';
-
-	}
-
-	private function getMessageMenu(\help\Message $eMessage): string {
-
-		$items = '<a href="/data/admin/accountingHelp:updateMessage?accountingHelp='.$eMessage['accountingHelp']['id'].'&id='.$eMessage['id'].'" class="dropdown-item">'.s("Modifier").'</a>';
-		$items .= '<a data-ajax="/data/admin/accountingHelp:doDeleteMessage" post-accounting-help="'.$eMessage['accountingHelp']['id'].'" post-id="'.$eMessage['id'].'" data-confirm="'.s("Supprimer ce message ?").'" class="dropdown-item">'.s("Supprimer").'</a>';
-
-		return \main\DesignUi::getGear($items);
 
 	}
 
@@ -436,6 +479,111 @@ class AccountingHelpUi {
 
 	}
 
+	/**
+	 * La même demande pour l'équipe, à côté du fil : les exercices, dont les fichiers se déplient au téléphone, et les
+	 * documents qui ne tiennent à aucun exercice.
+	 */
+	private function getTeamRequest(AccountingHelp $eAccountingHelp, \Closure $url): string {
+
+		$h = '';
+
+		if($eAccountingHelp['cYear']->notEmpty()) {
+			$h .= \main\AdminUi::getBlock($this->getTeamYears($eAccountingHelp['cYear'], $url), s("Exercices à reprendre").' '.\main\DesignUi::getCounter($eAccountingHelp['cYear']->count()));
+		}
+
+		$cFileOther = $eAccountingHelp['cFile']->find(fn($e) => $e['year']->empty());
+
+		if($cFileOther->notEmpty()) {
+			$h .= \main\AdminUi::getBlock($this->getTeamDocuments($cFileOther, $url), s("Autres documents").' '.\main\DesignUi::getCounter($cFileOther->count()));
+		}
+
+		return $h;
+
+	}
+
+	private function getTeamYears(\Collection $cYear, \Closure $url): string {
+
+		$h = '<table class="util-table-stack util-list-cards util-list-cards-subject-md-up admin-list">';
+
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Exercice").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Fichiers").'</th>';
+					$h .= '<th class="util-table-stack-card-only"></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			$h .= '<tbody>';
+
+				foreach($cYear as $eYear) {
+
+					$details = [\util\DateUi::numeric($eYear['endDate']), $this->getYearRegime($eYear)];
+
+					if($eYear['associates'] !== NULL) {
+						$details[] = p("{value} associé", "{value} associés", $eYear['associates']);
+					}
+
+					$files = $this->getYearFiles($eYear, $url);
+
+					$h .= '<tr'.($files === '' ? '' : ' class="util-fold util-table-row-open util-table-row-fold"').'>';
+
+						$h .= '<td class="util-list-subject">';
+							$h .= mb_substr($eYear['endDate'], 0, 4);
+							$h .= '<div class="util-annotation">'.implode(' · ', $details).'</div>';
+						$h .= '</td>';
+
+						$h .= '<td class="util-table-row-detail text-break">'.$files.'</td>';
+
+						$h .= '<td class="util-table-stack-action util-table-stack-card-only">'.($files === '' ? '' : \main\DesignUi::getFoldHead('')).'</td>';
+
+					$h .= '</tr>';
+
+				}
+
+			$h .= '</tbody>';
+
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	private function getTeamDocuments(\Collection $cFile, \Closure $url): string {
+
+		$h = '<table class="util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list">';
+
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Document").'</th>';
+					$h .= '<th class="text-end">'.s("Déposé le").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			$h .= '<tbody>';
+
+				foreach($cFile as $eFile) {
+
+					$h .= '<tr>';
+
+						$h .= '<td class="util-list-subject text-break">';
+							$h .= self::getFileLabel($eFile['type']);
+							$h .= '<div class="util-annotation">'.$this->getFileLink($url, $eFile, 'download').'</div>';
+						$h .= '</td>';
+
+						$h .= '<td class="util-table-stack-action text-end">'.\util\DateUi::numeric($eFile['createdAt'], \util\DateUi::DATE).'</td>';
+
+					$h .= '</tr>';
+
+				}
+
+			$h .= '</tbody>';
+
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
 	private function getYearFiles(\help\Year $eYear, \Closure $url): string {
 
 		$h = '';
@@ -459,11 +607,11 @@ class AccountingHelpUi {
 	 * Le formulaire ouvert par « Répondre », « Écrire à l'équipe » ou « Écrire à la structure », sous
 	 * le dernier message du fil, qui se lit du plus ancien au plus récent.
 	 */
-	private function getReply(string $form, bool $reply): string {
+	private function getReply(string $form, bool $reply, string $class): string {
 
 		\Asset::js('company', 'accountingHelpReply.js');
 
-		$attributes = $reply ? 'class="util-block mt-1" onrender="CompanyAccountingHelpReply.focus(this)"' : 'class="util-block mt-1 hide"';
+		$attributes = $reply ? 'class="'.$class.'" onrender="CompanyAccountingHelpReply.focus(this)"' : 'class="'.$class.' hide"';
 
 		return '<div id="accounting-help-reply" '.$attributes.'>'.$form.'</div>';
 
@@ -524,32 +672,29 @@ class AccountingHelpUi {
 
 	public function getTeamHeader(\structure\Structure $eStructure, AccountingHelp $eAccountingHelp): string {
 
-		$context = '#'.$eStructure['id'].' · '.s("demande déposée le {date} par {user}", [
+		$context = s("<link>#{structure}</link> · Demande déposée le {date} par {user}", [
+			'link' => '<a href="/structure/admin/?id='.$eStructure['id'].'">',
+			'structure' => $eStructure['id'],
 			'date' => \util\DateUi::numeric($eAccountingHelp['createdAt'], \util\DateUi::DATE_HOUR_MINUTE),
 			'user' => \user\UserUi::name($eAccountingHelp['user']),
-		]).self::getSoftwareContext($eAccountingHelp).self::getStatusContext($eAccountingHelp);
+		]);
 
 		return \main\DesignUi::getPageHeader(\structure\StructureUi::getAdminName($eStructure), context: $context, state: $this->getStatusMenu($eAccountingHelp), back: '/data/admin/accountingHelp');
 
 	}
 
-	private static function getStatusContext(AccountingHelp $eAccountingHelp): string {
+	private static function getStatusSince(AccountingHelp $eAccountingHelp): string {
 
-		if($eAccountingHelp['statusAt'] === NULL) {
-			return '';
-		}
-
-		$since = s("{status} depuis le {date} à {time}", [
-			'status' => self::p('status')->values[$eAccountingHelp['status']],
+		$since = s("depuis le {date} à {time}", [
 			'date' => \util\DateUi::numeric($eAccountingHelp['statusAt'], \util\DateUi::DAY_MONTH),
 			'time' => \util\DateUi::numeric($eAccountingHelp['statusAt'], \util\DateUi::TIME_HOUR_MINUTE),
 		]);
 
 		if($eAccountingHelp['statusBy']->empty()) {
-			return '<br/>'.s("{since}, à la réponse de la structure", ['since' => $since]);
+			return s("{since}, à la réponse de la structure", ['since' => $since]);
 		}
 
-		return '<br/>'.s("{since}, par {user}", ['since' => $since, 'user' => \user\UserUi::name($eAccountingHelp['statusBy'])]);
+		return s("{since}, par {user}", ['since' => $since, 'user' => \user\UserUi::name($eAccountingHelp['statusBy'])]);
 
 	}
 
@@ -580,35 +725,49 @@ class AccountingHelpUi {
 
 		$url = fn(\help\File $eFile): string => '/data/admin/accountingHelp:download?accountingHelp='.$eFile['accountingHelp']['id'].'&id='.$eFile['id'];
 
-		$h = '<div id="accounting-help-request">';
+		$thread = '<div class="admin-list util-thread accounting-help-thread">';
 
-			$h .= '<div class="util-block mt-2">'.$this->getKnown($eStructure, $known).'</div>';
-
-			$h .= \main\DesignUi::getTitle('h3', s("Échanges").($cMessage->empty() ? '' : ' '.\main\DesignUi::getCounter($cMessage->count())), '<div><a onclick="CompanyAccountingHelpReply.toggle()" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Écrire à la structure").'</a></div>', 'mt-2');
-
-			if($cMessage->notEmpty()) {
-				$h .= $this->getThread($cMessage, $url, \help\Message::TEAM);
-			}
-
-			$h .= $this->getReply($this->getTeamMessageForm($eAccountingHelp), $reply);
+			$thread .= $this->getTeamThread($cMessage, $url);
+			$thread .= $this->getReply($this->getTeamMessageForm($eAccountingHelp), $reply, 'accounting-help-reply');
 
 			if($draftsCount > 0) {
-				$h .= '<div class="mt-1"><a href="/data/admin/accountingHelp:send?id='.$eAccountingHelp['id'].'" class="btn btn-primary">'.\Asset::icon('send').' '.p("Envoyer le message à la structure", "Envoyer les {value} messages à la structure", $draftsCount).'</a></div>';
+				$thread .= '<div class="util-deck-band">';
+					$thread .= '<span>'.p("{value} message pas encore envoyé", "{value} messages pas encore envoyés", $draftsCount).'</span>';
+					$thread .= '<a href="/data/admin/accountingHelp:send?id='.$eAccountingHelp['id'].'" class="btn btn-primary btn-sm">'.\Asset::icon('send').' '.s("Envoyer à la structure").'</a>';
+				$thread .= '</div>';
 			}
 
-			$h .= $this->getRequest($eAccountingHelp, $url);
+		$thread .= '</div>';
 
-		$h .= '</div>';
+		$content = \main\AdminUi::getBlock(
+			$thread,
+			s("Échanges").($cMessage->empty() ? '' : ' '.\main\DesignUi::getCounter($cMessage->count())),
+			'<div><a onclick="CompanyAccountingHelpReply.toggle()" class="btn btn-outline-primary btn-sm">'.\Asset::icon('plus-circle').' '.s("Écrire").'</a></div>'
+		);
 
-		return $h;
+		$side = \main\AdminUi::getBlock($this->getKnown($eAccountingHelp, $eStructure, $known), s("La structure"));
+		$side .= $this->getTeamRequest($eAccountingHelp, $url);
+
+		// Un exercice et le nom de ses fichiers tiennent côte à côte : il leur faut plus que la colonne de côté du socle
+		return \main\DesignUi::getLayoutAside($content, $side, NULL, attributes: ['style' => '--aside-width: 28rem']);
 
 	}
 
-	private function getKnown(\structure\Structure $eStructure, array $known): string {
+	private function getKnown(AccountingHelp $eAccountingHelp, \structure\Structure $eStructure, array $known): string {
 
 		$eFinancialYear = $known['eFinancialYear'];
 
-		$h = '<dl class="util-presentation util-presentation-2">';
+		$h = '<dl class="util-presentation util-presentation-1">';
+
+			if($eAccountingHelp['software'] !== NULL) {
+				$h .= '<dt>'.s("Logiciel du cabinet").'</dt>';
+				$h .= '<dd>'.self::getSoftwareName($eAccountingHelp).'</dd>';
+			}
+
+			if($eAccountingHelp['statusAt'] !== NULL) {
+				$h .= '<dt>'.self::p('status')->values[$eAccountingHelp['status']].'</dt>';
+				$h .= '<dd>'.self::getStatusSince($eAccountingHelp).'</dd>';
+			}
 
 			$h .= '<dt>'.s("Forme juridique").'</dt>';
 			$h .= '<dd>'.(($eStructure['legalCategory'] === NULL) ? s("Non renseignée") : \structure\StructureUi::getLegalCategories()[$eStructure['legalCategory']]).'</dd>';
@@ -662,7 +821,7 @@ class AccountingHelpUi {
 		}
 
 		if($eFinancialYear['associates'] !== NULL) {
-			$values[] = p("{value} associé·e", "{value} associé·e·s", $eFinancialYear['associates']);
+			$values[] = p("{value} associé", "{value} associés", $eFinancialYear['associates']);
 		}
 
 		return implode(', ', $values);
@@ -783,14 +942,17 @@ class AccountingHelpUi {
 			});
 
 			$h .= $form->group(
-				content: $form->submit(s("Enregistrer"))
+				content: \main\DesignUi::getActionBar(
+					$form->submit(s("Enregistrer")),
+					'<a data-ajax="/data/admin/accountingHelp:doDeleteMessage" post-accounting-help="'.$eMessage['accountingHelp']['id'].'" post-id="'.$eMessage['id'].'" data-confirm="'.s("Supprimer ce message ?").'" class="btn btn-outline-danger">'.s("Supprimer").'</a>'
+				)
 			);
 
 		$h .= $form->close();
 
 		return new \Panel(
 			id: 'panel-accounting-help-message',
-			title: s("Modifier le message"),
+			title: s("Message pas encore envoyé"),
 			subTitle: \structure\StructureUi::getAdminName($eStructure),
 			body: $h
 		);
@@ -849,7 +1011,7 @@ class AccountingHelpUi {
 		$h .= '<div class="onboarding" onrender="CompanyAccountingHelp.start(this)">';
 
 			$h .= '<div class="onboarding-header">';
-				$h .= '<p class="onboarding-header-text accounting-help-intro">'.s("Déposez ce que vous a remis votre cabinet, nous reprenons votre comptabilité dans {siteName}.").'</p>';
+				$h .= '<p class="onboarding-header-text accounting-help-intro">'.s("Déposez ce que vous a remis votre cabinet, l'équipe de {siteName} reprend votre comptabilité.").'</p>';
 			$h .= '</div>';
 
 			$h .= $form->openAjax(\structure\StructureUi::urlConnected('/company/accountingHelp:doCreate', $eStructure), [
@@ -914,7 +1076,7 @@ class AccountingHelpUi {
 
 		$h = '<section class="onboarding-step is-current" data-step="1">';
 
-			$h .= '<h2>'.s("Quels exercices reprenons-nous ?").'</h2>';
+			$h .= '<h2>'.s("Quels exercices reprendre ?").'</h2>';
 			$h .= '<p class="onboarding-help">'.$help.'</p>';
 
 			$h .= '<div class="onboarding-field" data-wrapper="software softwareOther">';
@@ -972,6 +1134,7 @@ class AccountingHelpUi {
 					$h .= '<div class="onboarding-field mt-1" data-wrapper="financialStatements['.$index.']">';
 						$h .= '<label class="onboarding-field-label" for="accounting-help-financialStatements-'.$index.'">'.self::getFileLabel(\help\File::FINANCIAL_STATEMENTS).'</label>';
 						$h .= $form->file('financialStatements['.$index.'][]', ['id' => 'accounting-help-financialStatements-'.$index, 'multiple' => 'multiple', 'accept' => '.pdf']);
+						$h .= '<div class="form-info">'.s("Ils servent à vérifier que la reprise correspond à votre historique, en comparant le bilan de l'exercice repris à celui de votre cabinet.").'</div>';
 					$h .= '</div>';
 				$h .= '</div>';
 				$h .= '<a class="btn btn-only-icon btn-sm btn-outline-danger" data-onboarding-remove-row>'.\Asset::icon('x-lg').'</a>';
@@ -1044,7 +1207,7 @@ class AccountingHelpUi {
 		$h = '<section class="onboarding-step" data-step="2">';
 
 			$h .= '<h2>'.s("Avez-vous d'autres documents ?").'</h2>';
-			$h .= '<p class="onboarding-help">'.s("Tout ce qui nous aide à reprendre vos immobilisations et vos subventions.").'</p>';
+			$h .= '<p class="onboarding-help">'.s("Tout ce qui aide à reprendre vos immobilisations et vos subventions.").'</p>';
 
 			foreach(\help\FileLib::TYPES_OTHER as $position => $type) {
 
@@ -1185,53 +1348,51 @@ class AccountingHelpUi {
 
 	}
 
+	/**
+	 * Un rang ouvre sa demande, et le numéro du tableau mène à la structure. En carte, le rang dit la structure et la date du
+	 * dépôt, le dernier échange et l'état ; la demande nomme la personne qui l'a déposée.
+	 */
 	public function displayForAdmin(\Collection $cAccountingHelp): string {
 
 		if($cAccountingHelp->empty()) {
 			return '<div class="util-empty">'.s("Aucune demande.").'</div>';
 		}
 
-		$h = '<div class="util-overflow-sm">';
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-md-down util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list accounting-help-requests">';
 
-			$h .= '<table class="tr-even tr-hover">';
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Structure").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.self::p('user')->label.'</div>';
+				$h .= '<div class="text-center">'.s("Déposée le").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Dernier échange").'</div>';
+				$h .= '<div class="text-center util-table-stack-table-only">'.self::p('status')->label.'</div>';
+				$h .= '<div></div>';
+			$h .= '</div>';
 
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Structure").'</th>';
-						$h .= '<th>'.self::p('user')->label.'</th>';
-						$h .= '<th class="text-center">'.s("Déposée le").'</th>';
-						$h .= '<th>'.s("Dernier échange").'</th>';
-						$h .= '<th class="text-center">'.self::p('status')->label.'</th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
+			foreach($cAccountingHelp as $eAccountingHelp) {
 
-				$h .= '<tbody>';
+				$done = ($eAccountingHelp['status'] === AccountingHelp::DONE);
 
-					foreach($cAccountingHelp as $eAccountingHelp) {
+				$h .= '<div class="util-table-row util-table-row-open'.($eAccountingHelp['unread'] ? ' util-table-row-unread' : '').'">';
 
-						$h .= '<tr>';
+					$h .= '<div class="util-list-subject">';
+						$h .= \structure\StructureUi::getAdminName($eAccountingHelp['structure']);
+						$h .= '<div class="util-annotation util-table-stack-table-only"><a href="/structure/admin/?id='.$eAccountingHelp['structure']['id'].'">'.s("#{value}", $eAccountingHelp['structure']['id']).'</a></div>';
+					$h .= '</div>';
 
-							$h .= '<td>';
-								$h .= '<a href="/data/admin/accountingHelp/'.$eAccountingHelp['id'].'"><b>'.\structure\StructureUi::getAdminName($eAccountingHelp['structure']).'</b></a>';
-								$h .= '<br /><span class="color-muted">#'.$eAccountingHelp['structure']['id'].'</span>';
-							$h .= '</td>';
+					$h .= '<div class="util-table-stack-table-only">'.$eAccountingHelp['user']->getName().'</div>';
+					$h .= '<div class="text-center util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($eAccountingHelp['createdAt'], \util\DateUi::DATE_HOUR_MINUTE).'</div>';
+					$h .= '<div class="util-table-stack-muted">'.self::getLastSent($eAccountingHelp).'</div>';
+					$h .= '<div class="text-center util-list-state'.($done ? ' hide-sm-down' : '').'"><span class="badge badge-'.self::getStatusTint($eAccountingHelp['status']).' badge-dot'.($done ? ' badge-text-md-down' : '').'">'.self::p('status')->values[$eAccountingHelp['status']].'</span></div>';
+					$h .= '<div class="util-table-stack-action"><a href="/data/admin/accountingHelp/'.$eAccountingHelp['id'].'">'.\Asset::icon('chevron-right').'</a></div>';
 
-							$h .= '<td>'.$eAccountingHelp['user']->getName().'</td>';
-							$h .= '<td class="text-center td-min-content">'.\util\DateUi::numeric($eAccountingHelp['createdAt'], \util\DateUi::DATE_HOUR_MINUTE).'</td>';
-							$h .= '<td class="td-min-content">'.self::getLastSent($eAccountingHelp).'</td>';
-							$h .= '<td class="text-center">'.self::getStatusBadge($eAccountingHelp['status']).'</td>';
+				$h .= '</div>';
 
-						$h .= '</tr>';
-
-					}
-
-				$h .= '</tbody>';
-
-			$h .= '</table>';
+			}
 
 		$h .= '</div>';
 
-		return $h;
+		return \main\AdminUi::getBlock($h);
 
 	}
 
@@ -1243,25 +1404,26 @@ class AccountingHelpUi {
 
 		$date = \util\DateUi::numeric($eAccountingHelp['lastSentAt'], \util\DateUi::DAY_MONTH);
 
-		$text = match($eAccountingHelp['lastSentSide']) {
+		return match($eAccountingHelp['lastSentSide']) {
 			\help\Message::STRUCTURE => s("Réponse de la structure, {date}", ['date' => $date]),
 			\help\Message::TEAM => s("Message de l'équipe, {date}", ['date' => $date]),
 		};
 
-		return $eAccountingHelp['unread'] ? '<b>'.$text.'</b>' : $text;
-
 	}
 
 	/**
-	 * Neutralise ce que Discord lirait comme du Markdown.
+	 * Neutralise ce que Discord lirait comme du Markdown ou comme une mention.
 	 *
 	 * Un crochet dans un nom couperait le lien en deux, un souligné mettrait la moitié du nom en
 	 * italique. Mesuré sur le parc : aucun nom de structure ne porte de crochet aujourd'hui, mais
 	 * douze portent un souligné.
+	 *
+	 * Un nom qui contient `@everyone` ou `@here` notifierait tout le salon : l'espace de largeur nulle posée après
+	 * l'arobase défait la mention sans changer ce qui se lit.
 	 */
 	public static function escapeMarkdown(string $value): string {
 
-		return str_replace(['\\', '[', ']', '*', '_', '`', '~'], ['\\\\', '\\[', '\\]', '\\*', '\\_', '\\`', '\\~'], $value);
+		return str_replace(['\\', '[', ']', '*', '_', '`', '~', '@'], ['\\\\', '\\[', '\\]', '\\*', '\\_', '\\`', '\\~', "@\u{200B}"], $value);
 
 	}
 
@@ -1396,7 +1558,7 @@ class AccountingHelpUi {
 		$email = $eUser['email'] ?? s("adresse inconnue");
 
 		$attachments = $tooHeavy
-			? s("Les pièces sont trop lourdes pour être jointes à ce message. Elles se téléchargent depuis l'écran de suivi des demandes.")
+			? s("Les pièces sont trop lourdes pour être jointes à ce message. Téléchargez-les depuis l'écran de suivi des demandes.")
 			: s("Les pièces sont jointes à ce message.");
 
 		$content = '<p>'.s("Une structure demande de l'aide pour initialiser sa comptabilité.").'</p>';
@@ -1443,7 +1605,7 @@ class AccountingHelpUi {
 			function(?string $offer, bool $trial = FALSE) {
 
 				if($trial) {
-					return s("Elle n'est pas comprise dans votre essai et s'ouvre avec la souscription à l'offre {offer}.", ['offer' => $offer]);
+					return s("Elle n'est pas comprise dans votre essai. Souscrivez à l'offre {offer} pour y accéder.", ['offer' => $offer]);
 				}
 
 				return s("Cette aide personnalisée est réservée aux abonnés.");

@@ -3,12 +3,26 @@ namespace product;
 
 class CategoryLib extends CategoryCrud {
 
+	use \util\PositionLib;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['name', 'icon'];
 	}
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name', 'icon'];
+	}
+
+	protected static function getPositionModel(\Element $e): CategoryModel {
+		return Category::model()->whereStructure($e['structure']);
+	}
+
+	protected static function getPositionLock(\Element $e): \structure\Structure {
+		return $e['structure'];
+	}
+
+	protected static function getPositionFirst(): int {
+		return 1;
 	}
 
 	public static function getByStructure(\structure\Structure $eStructure, mixed $id = NULL, ?string $index = NULL): \Collection|Category {
@@ -53,9 +67,7 @@ class CategoryLib extends CategoryCrud {
 
 		Category::model()->beginTransaction();
 
-		$e['position'] = Category::model()
-			->whereStructure($e['structure'])
-			->count() + 1;
+		$e['position'] = self::getPositionNext($e);
 
 		parent::create($e);
 
@@ -63,49 +75,8 @@ class CategoryLib extends CategoryCrud {
 
 	}
 
-	/**
-	 * Échange la catégorie avec l'élément voisin du dessus (`-1`) ou du dessous (`1`), le plus proche dans ce sens :
-	 * une position laissée vide par une suppression ne l'arrête pas. Sans voisin, la catégorie est déjà en tête
-	 * ou en dernier, et rien ne bouge. La page se recharge après chaque clic, et un clic répété sur une flèche
-	 * arrive quand le bord est déjà atteint.
-	 */
 	public static function incrementPosition(Category $e, int $increment): void {
-
-		$e->expects(['structure']);
-
-		if($increment !== -1 and $increment !== 1) {
-			return;
-		}
-
-		$eStructure = $e['structure'];
-
-		Category::model()->beginTransaction();
-
-		$position = Category::model()
-			->whereId($e)
-			->getValue('position');
-
-		$eCategoryNeighbour = Category::model()
-			->select(['id', 'position'])
-			->whereStructure($eStructure)
-			->wherePosition(($increment === -1) ? '<' : '>', $position)
-			->sort(['position' => ($increment === -1) ? SORT_DESC : SORT_ASC])
-			->get();
-
-		if($eCategoryNeighbour->notEmpty()) {
-
-			Category::model()->update($eCategoryNeighbour, [
-				'position' => $position
-			]);
-
-			Category::model()->update($e, [
-				'position' => $eCategoryNeighbour['position']
-			]);
-
-		}
-
-		Category::model()->commit();
-
+		self::swapPosition($e, $increment);
 	}
 
 	public static function delete(Category $e): void {
@@ -114,7 +85,11 @@ class CategoryLib extends CategoryCrud {
 
 		Category::model()->beginTransaction();
 
+		self::lockPositions($e);
+
+		// `category` n'a pas d'index : sans la structure, l'écriture verrouille les produits de toutes les structures
 		Product::model()
+			->whereStructure($e['structure'])
 			->whereCategory($e)
 			->update([
 				'category' => new Category()
@@ -129,19 +104,7 @@ class CategoryLib extends CategoryCrud {
 	}
 
 	public static function reorder(\structure\Structure $eStructure): void {
-
-		$cCategory = self::getByStructure($eStructure);
-
-		$position = 1;
-
-		foreach($cCategory as $eCategory) {
-
-			Category::model()->update($eCategory, [
-				'position' => $position++
-			]);
-
-		}
-
+		self::renumberPositions(new Category(['structure' => $eStructure]));
 	}
 
 }

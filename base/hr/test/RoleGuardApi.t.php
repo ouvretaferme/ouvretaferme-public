@@ -68,6 +68,11 @@ class RoleGuardApiTest extends \dev\ApiTest {
 			return;
 		}
 
+		// La fiche d'équipe que toute période suppose, et que `PresenceLib::create()` relit sous verrou.
+		if(TeammateLib::isTeammate($this->eStructure, $eUser) === FALSE) {
+			TeammateLib::create(new Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
+		}
+
 		// Hors build() : aucune période ne court depuis trois mois, celle-ci ne chevauche donc rien, et la transaction du cas l'annule
 		PresenceLib::create(new Presence([
 			'structure' => $this->eStructure,

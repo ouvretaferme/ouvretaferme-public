@@ -154,6 +154,35 @@ class DateEnrollmentMemberPickTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Le nom d'une structure, plus large que la colonne de l'inscription, se tronque à sa borne : le membre
+	 * s'ajoute sans que l'équipe ait à corriger un nom qu'elle n'a pas tapé.
+	 */
+	public function testAddLongStructureName(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, $eUserMember] = $this->seedMember();
+
+		[, $structureNameMax] = DateEnrollment::model()->getPropertyRange('structureName');
+
+		$name = 'zzTest '.str_repeat('é', $structureNameMax);
+
+		// Hors build() : le nom est celui d'une structure déjà en base, que le cas n'éprouve pas, dans la transaction du test.
+		\structure\Structure::model()->update($this->eStructureFarm, ['name' => $name]);
+
+		$member = $eUserMember['id'].'-'.$this->eStructureFarm['id'];
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->add($eDate, $member), 'le membre s\'ajoute');
+
+		$e = $this->getLineByEmail($eDate, self::EMAIL_MEMBER);
+
+		$this->assertEquals(mb_substr($name, 0, $structureNameMax), $e['structureName'], 'le nom de la structure se tronque à la borne de l\'inscription');
+
+	}
+
+	/**
 	 * Une place que le membre a prise par son compte ne porte pas d'adresse : il se lit inscrit et ne
 	 * s'ajoute pas une seconde fois. Annulée, elle ne compte plus.
 	 */
@@ -179,6 +208,68 @@ class DateEnrollmentMemberPickTest extends LearningDateFixtureTest {
 		DateEnrollment::model()->whereDate($eDate)->update(['status' => DateEnrollment::CANCELED]);
 
 		$this->assertEquals([$member => [$this->eStructureFarm['name'], FALSE]], array_map(fn(DateEnrollment $e) => [$e['structureName'], $e['enrolled']], $this->search($eDate, 'Choisi')), 'sa place annulée, le membre se choisit de nouveau');
+
+	}
+
+	/**
+	 * L'onglet qui s'ouvre au panneau : la recherche d'un membre tant que le réseau en a un à inscrire,
+	 * l'autre personne quand il n'a que son équipe et ses encadrants, ou que ses membres sont inscrits. L'onglet
+	 * fermé ne poste rien.
+	 */
+	public function testOpenTab(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		// Le réseau du décor a ses propres membres : seuls ceux de son équipe et de son encadrement restent. Hors
+		// de `build()`, qu'un départ n'emprunte pas.
+		$cRoleTeam = \structure\Role::model()
+			->select('id')
+			->whereStructure($this->eStructureNetwork)
+			->whereLearning('IN', [\structure\Role::LIMITED, \structure\Role::FULL])
+			->getCollection();
+
+		\structure\Member::model()
+			->whereStructure($this->eStructureNetwork)
+			->whereRole('NOT IN', $cRoleTeam)
+			->update(['status' => \structure\Member::OUT]);
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+		$eDate = $this->createDate($eCourse, 10);
+
+		$this->joinRole($this->createUser('zztest.membre-encadrant@example.org'), $this->createRole(\structure\Role::LIMITED));
+
+		$this->assertEquals(['member' => 'disabled', 'other' => 'enabled'], $this->getTabs($eDate), 'sans autre membre que l\'équipe et l\'encadrement, l\'autre personne');
+
+		$eUserMember = $this->createMember(self::EMAIL_MEMBER, 'Choisi');
+
+		$this->assertEquals(['member' => 'enabled', 'other' => 'disabled'], $this->getTabs($eDate), 'un membre à inscrire, sa recherche');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->add($eDate, $eUserMember['id'].'-0'), 'décor : le membre s\'inscrit');
+
+		$this->assertEquals(['member' => 'disabled', 'other' => 'enabled'], $this->getTabs($eDate), 'le seul membre inscrit, l\'autre personne');
+
+	}
+
+	/**
+	 * Les deux onglets du panneau et l'état de leurs champs : un seul des deux part avec le formulaire.
+	 *
+	 * @return array<string, string>
+	 */
+	private function getTabs(Date $eDate): array {
+
+		$data = $this->executeView('learning/dateEnrollment:createByCommunity', ['date' => (string)$eDate['id']]);
+
+		$document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.new DateEnrollmentUi()->createByCommunity($data->e, $data->mail)->body.'</body></html>', LIBXML_NOERROR);
+
+		$tabs = [];
+
+		foreach($document->querySelectorAll('.tab-panel[data-tab]') as $node) {
+			$tabs[$node->getAttribute('data-tab')] = $node->querySelector('fieldset')->hasAttribute('disabled') ? 'disabled' : 'enabled';
+		}
+
+		return $tabs;
 
 	}
 

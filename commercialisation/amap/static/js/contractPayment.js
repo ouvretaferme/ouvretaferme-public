@@ -56,6 +56,42 @@ class AmapContractPayment {
 	}
 
 	/**
+	 * Une échéance se pose dans la période, une par distribution au plus : sans distribution ni date déjà
+	 * posée, le champ n'aurait ni ligne ni bouton (`ContractUi::getPaymentDatesField()`).
+	 */
+	static acceptsDates(form) {
+
+		const button = form.qs('#amap-contract-payment-add');
+
+		return (button !== null && (parseInt(button.dataset.limit) > 0 || form.qsa('.amap-contract-payment-line').length > 0));
+
+	}
+
+	/**
+	 * Sous le calendrier de la marche « La période », le plafond et les dates de « Une échéance par
+	 * mois » suivent les distributions cochées, que rien n'a encore écrites. Les cases sont rangées par
+	 * date : la première à venir d'un mois est celle qui suit une case d'un autre mois.
+	 */
+	static refreshDates(form) {
+
+		const dates = Array.from(form.qsa('[name="distributions[]"]:checked')).map(input => input.dataset.date);
+		const button = form.qs('#amap-contract-payment-monthly');
+		const monthly = dates
+			.filter(date => date >= button.dataset.today)
+			.filter((date, position, upcoming) => position === 0 || date.slice(0, 7) !== upcoming[position - 1].slice(0, 7));
+
+		form.qs('#amap-contract-payment-add').dataset.limit = dates.length;
+
+		button.dataset.dates = monthly.join(',');
+		button.classList.toggle('hide', monthly.length === 0);
+
+		form.qs('[data-wrapper="paymentDates"]').classList.toggle('hide', this.acceptsDates(form) === false);
+
+		this.refresh();
+
+	}
+
+	/**
 	 * Le plafond des lignes est celui du serveur (étape `tooMany`), qui refuse de toute façon ce qui le
 	 * dépasse. Les nombres de règlements suivent les dates posées : un nombre qui les dépasse est caché
 	 * tant qu'il n'est pas coché, l'étape `range` le refuserait. Coché, il reste en vue, parce qu'une
@@ -133,7 +169,7 @@ class AmapContractPayment {
 	 * règlements et son minimum par échéance, la facture son rythme, la cagnotte sa recharge, la
 	 * cagnotte et l'échéancier l'ordre de leurs chèques, et sous « À chaque distribution », le virement
 	 * coché ouvre l'IBAN et le libellé, le chèque coché l'ordre. Un champ masqué garde sa valeur et
-	 * se reposte tel quel.
+	 * se reposte tel quel. L'argent qui resterait en cagnotte ne se dit que sous un autre mode qu'elle.
 	 */
 	static refreshMode(form) {
 
@@ -151,8 +187,9 @@ class AmapContractPayment {
 		const toggle = (wrapper, visible) => form.qsa('[data-wrapper="'+ wrapper +'"]', node => node.classList.toggle('hide', visible === false));
 
 		toggle('invoicing', invoice);
+		toggle('walletLeft', AmapContractPayment.leavesWallet(form, mode));
 
-		toggle('paymentDates', schedule);
+		toggle('paymentDates', schedule && AmapContractPayment.acceptsDates(form));
 		toggle('paymentCounts', schedule);
 		toggle('paymentMin', schedule);
 
@@ -168,6 +205,10 @@ class AmapContractPayment {
 				card.firstParent('label').classList.toggle('hide', (wallet || schedule) && form.dataset.walletOnline !== '1');
 			}
 		}
+
+		// Une carte cachée reste cochée, et ne recharge rien.
+		const refills = [...form.qsa('[name="paymentMethods[]"]:checked')].some(input => input.firstParent('label').classList.contains('hide') === false);
+		form.qsa('.amap-contract-payment-methods-none', node => node.classList.toggle('hide', wallet === false || refills));
 
 		AmapContractPayment.refreshMethodDefault(form, schedule);
 
@@ -221,10 +262,18 @@ class AmapContractPayment {
 	}
 
 	/**
+	 * Le mode choisi n'est pas la cagnotte. Une souscription qui suit son contrat (`''`) se règle comme
+	 * lui, et son formulaire porte ce mode (`SubscriptionUi::updatePayment()`).
+	 */
+	static leavesWallet(form, mode) {
+		return (mode !== null && (mode.value === '' ? form.dataset.contractMode : mode.value) !== 'wallet');
+	}
+
+	/**
 	 * Le nombre d'échéances d'une souscription signée (`SubscriptionUi::getCountChanges()`) : ses cartes
 	 * et son échéancier ne se montrent que sous l'échéancier, que le panneau n'ouvre qu'à un contrat qui
 	 * en a un, suivi tel quel ou par une dérogation au même mode. L'échéancier montré est celui de la
-	 * carte cochée, celui d'aujourd'hui tant qu'aucune ne l'est.
+	 * carte cochée, le nombre d'aujourd'hui l'étant à l'ouverture.
 	 */
 	static refreshCount(form) {
 

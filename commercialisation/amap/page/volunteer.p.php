@@ -28,7 +28,7 @@ $prepareCustomer = function($data) {
 	$data->eVolunteerNext = \amap\VolunteerLib::getNext($data->cVolunteer, $data->cVolunteerAfter);
 
 	if($data->period['over']) {
-		$data->eConfiguration['membershipRequestOpen'] = \amap\MembershipRequestLib::isOpen($data->eStructure, $data->eConfiguration);
+		\amap\MembershipRequestLib::fillAsk($data->eStructure, $data->eConfiguration, $data->eCustomer, $data->eUserOnline);
 	}
 
 	$cSubscription = \amap\SubscriptionLib::getRunningByAmapAndCustomer($data->eStructure, $data->eCustomer);

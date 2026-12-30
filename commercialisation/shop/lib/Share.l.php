@@ -229,6 +229,32 @@ class ShareLib extends ShareCrud {
 
 	}
 
+	/**
+	 * Rend sa place à une structure sortie de la boutique, le temps des ventes qu'elle y doit sur une date passée
+	 * (`\amap\ProducerLib::resumeShop()`). Sans `create()`, qui pèse le plafond des participants et retire la carte
+	 * bancaire de la boutique quand l'arrivant ne peut pas la recevoir : cette structure n'y prend aucune commande.
+	 * Celle qui a déjà sa place la garde.
+	 */
+	public static function resume(Shop $eShop, \structure\Structure $eStructure, \user\User $eUser): void {
+
+		try {
+
+			parent::create(new Share([
+				'shop' => $eShop,
+				'structure' => $eStructure,
+				'position' => Share::model()->whereShop($eShop)->count() + 1,
+				// La tâche n'a pas de membre connecté
+				'createdBy' => $eUser
+			]));
+
+		} catch(\DuplicateException) {
+			// La place y est déjà
+		}
+
+		self::clearCache($eShop);
+
+	}
+
 	public static function updatePositions(Shop $eShop, array $ids): void {
 
 		$cShare = self::getByShop($eShop);
@@ -304,7 +330,7 @@ class ShareLib extends ShareCrud {
 	/**
 	 * Retire une participation sans toucher aux catalogues qu'elle sert.
 	 *
-	 * `delete()` détache les catalogues du producteur de toutes les livraisons de la boutique : c'est
+	 * `delete()` détache les catalogues du producteur des livraisons à venir de la boutique : c'est
 	 * ce qu'un producteur qui s'en va demande. Le retour en boutique personnelle a besoin de l'autre
 	 * moitié — les participations disparaissent, mais c'est `ShopLib::unshare()` qui décide livraison
 	 * par livraison ce qui reste servi, en gardant les passées intactes.

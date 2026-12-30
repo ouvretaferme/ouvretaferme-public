@@ -42,3 +42,9 @@ Le modèle exagère, pour tenir à 20 px/m, la largeur des brins (2 cm au lieu d
 ## Jugement à l'aveugle (version t4)
 
 Au lot 26, la version t4 est nommée ciboulette par les 3 juges, tous sûrs, avec l'ail en fleur en deuxième hypothèse. Les pompons mauves ont tranché sur les trois vues. Elle compte 60 triangles : 12 brins pliés en V, 3 hampes et 3 pompons.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : quatre pompons ronds, d'environ un cinquième de l'emprise chacun, juste au-dessus des brins, chacun au bout d'une hampe qui monte jusqu'à lui.
+- Trait 2 : une brosse serrée de vingt-six brins fins et droits, plus claire au cœur.
+- Le mauve reste `#b98fd0`, dont dépend l'alias « Agapanthe ».
+- Sources : celles de cette fiche.

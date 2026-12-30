@@ -76,23 +76,24 @@ new Page(function($data) {
 		$data->cCashflow = $waiting['cCashflow'];
 		$data->cCash = $waiting['cCash'];
 
-		\preaccounting\ReconciliateLib::prepare($data->eStructure, $data->cCashflow, $data->cCash);
+		$data->allocatable = \preaccounting\ReconciliateLib::prepare($data->eStructure, $data->cCashflow, $data->cCash);
 
-		// Les factures dont le rapprochement prévient la plateforme agréée
+		// Les factures dont le rapprochement déclare le règlement à la plateforme agréée
 		$data->nInvoicing = 0;
 
 		if($data->eStructure->conf(\structure\Feature::class)['hasPdp']) {
 
 			foreach($data->cCashflow as $eCashflow) {
 
-				$data->nInvoicing += $eCashflow['cSuggestionPreaccounting']->find(fn($eSuggestion) => (
-					$eSuggestion['source'] === \preaccounting\Suggestion::INVOICING and
-					$eSuggestion['invoicing']->acceptCashed()
-				))->count();
+				$data->nInvoicing += $eCashflow['cSuggestionPreaccounting']->find(fn($eSuggestion) => $eSuggestion->acceptCashed())->count();
 
 			}
 
 		}
+
+		// Lu dans la file, comme le bandeau des factures de vente : demander son état à la plateforme ferait attendre la page.
+		// La date du jeton ne le dit pas, il se renouvelle au premier geste
+		$data->isConnectionExpired = ($data->nInvoicing > 0 and \invoicing\OutgoingEventLib::getWaitingConnection($data->eStructure) !== NULL);
 
 		$data->eImportLast = \bank\ImportLib::getLastImport();
 

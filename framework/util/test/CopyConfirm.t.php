@@ -379,6 +379,14 @@ class CopyConfirmTest extends \Test {
 					return this;
 				}
 
+				showFailure() {
+					return this;
+				}
+
+				showMissing() {
+					return this;
+				}
+
 				fetch() {
 					log.push("envoi "+ this.address);
 					return Promise.resolve();

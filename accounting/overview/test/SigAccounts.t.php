@@ -19,8 +19,7 @@ class SigAccountsTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			// Un rabais obtenu sur des achats de marchandises baisse leur coût, un rabais accordé baisse la production vendue
 			$this->assertMoves('6090', \journal\Operation::CREDIT, [SigLib::COUT_ACHAT_MARCHANDISES => -100.0, SigLib::RESULTAT_NET => 100.0], $label);
@@ -34,6 +33,10 @@ class SigAccountsTest extends \preaccounting\FecFixtureTest {
 			$this->assertMoves('747', \journal\Operation::CREDIT, [SigLib::SUBVENTIONS_EXPLOITATION => 0.0, SigLib::EBE => 0.0, SigLib::AUTRES_PRODUITS_EXPLOITATION => 100.0, SigLib::RESULTAT_EXPLOITATION => 100.0], $label);
 			$this->assertMoves('6000', \journal\Operation::DEBIT, [SigLib::MP_APPROVISIONNEMENTS_CONSOMMES => 100.0, SigLib::RESULTAT_NET => -100.0], $label);
 			$this->assertMoves('7000', \journal\Operation::CREDIT, [SigLib::PRODUCTION_VENDUE => 100.0, SigLib::RESULTAT_NET => 100.0], $label);
+
+			$vatRate = \journal\Operation::model()->whereAccountNumber('7000')->sort(['id' => SORT_DESC])->getValue('vatRate');
+			$this->assertEquals($hasVat ? 20.0 : 0.0, $vatRate, $label.' : l\'écriture postée à 20 % ne garde son taux que chez une assujettie');
+
 			$this->assertMoves('6036', \journal\Operation::DEBIT, [SigLib::COUT_ACHAT_MARCHANDISES => 100.0, SigLib::MP_APPROVISIONNEMENTS_CONSOMMES => 0.0, SigLib::RESULTAT_NET => -100.0], $label);
 			$this->assertMoves('6420', \journal\Operation::DEBIT, [SigLib::REMUNERATIONS => 100.0, SigLib::RESULTAT_NET => -100.0], $label);
 			$this->assertMoves('6400', \journal\Operation::DEBIT, [SigLib::REMUNERATIONS => 100.0, SigLib::RESULTAT_NET => -100.0], $label);
@@ -83,7 +86,8 @@ class SigAccountsTest extends \preaccounting\FecFixtureTest {
 			'document' => 'TEST-'.$class,
 			'amount' => 100.0,
 			'type' => $type,
-			'vatRate' => 0,
+			// Le même taux posté sur tous les comptes : seule l'assujettie le garde, et les soldes n'en dépendent pas
+			'vatRate' => 20.0,
 		]);
 
 		$after = $this->compute($eFinancialYear);
@@ -129,18 +133,6 @@ class SigAccountsTest extends \preaccounting\FecFixtureTest {
 		}
 
 		return array_map(floatval(...), $values);
-
-	}
-
-	/**
-	 * L'assujettissement écrit sans `build()` : le test pose l'état dont il a besoin, que le formulaire de la
-	 * configuration n'a pas à valider ici, et `AccountingTest::setUp()` a retiré l'historique qui primerait sur lui.
-	 */
-	private function setHasVat(bool $hasVat): void {
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
 
 	}
 

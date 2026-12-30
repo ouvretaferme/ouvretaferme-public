@@ -32,6 +32,11 @@ namespace structure;
  * `page/cron/` (ou `page/configure/`, qui n'est pas lu), ou dans une méthode déclarée dans
  * PARK_LOOPS avec le cron qui la lance. Partout ailleurs, une page web en tête, elle est refusée.
  *
+ * Une quatrième règle porte sur l'erreur d'un élément. `StructureLib::runInStructure()` laisse remonter ce que lève sa
+ * closure : dans une boucle, l'élément en échec prive les suivants de leur tour, et une passe qui relit sa liste dans le
+ * même ordre bute dessus à chaque passage. Une telle boucle passe par `runInStructurePass()`, attrape elle-même
+ * `\Throwable`, ou est déclarée dans LOOPS_NOT_ISOLATED avec sa raison.
+ *
  * Les scripts de `page/configure/` ne sont pas lus : ils se lancent à la main, par quelqu'un qui
  * choisit sa population. Les helpers de boucle restent exhaustifs, le tri se fait chez l'appelant :
  * un paiement, un ménage ou une migration doivent atteindre le décor comme le reste.
@@ -63,8 +68,6 @@ class StructureSweepSentinelTest extends \Test {
 		'structure/lib/Structure.l.php::getInstalledSql',
 		// Le compte des structures qui partagent leurs données.
 		'structure/lib/Structure.l.php::countConsentData',
-		// Le total de l'admin des structures.
-		'structure/lib/Admin.l.php::countStructures',
 		// Les abonnées par offre, dans les chiffres de l'admin des utilisateurs.
 		'structure/lib/Admin.l.php::countByOffer',
 		// La ferme au hasard de la communauté, tirée parmi les fiches publiques, et l'entrée du menu qui la propose.
@@ -107,6 +110,8 @@ class StructureSweepSentinelTest extends \Test {
 		'company/lib/DictionaryItem.l.php::synchronizeShared',
 		// Les fermes installées qui reçoivent une fournée d'espèces du référentiel.
 		'plant/lib/PlantReference.l.php::getStructures',
+		// Les structures dont les variétés se rattachent au référentiel.
+		'plant/lib/VarietyReference.l.php::getStructures',
 	];
 
 	/**
@@ -122,6 +127,9 @@ class StructureSweepSentinelTest extends \Test {
 		// Le constat de `data/upgrade:status` : une migration atteint le décor comme le reste, donc les
 		// bases du décor en retard ou verrouillées comptent aussi, et l'écarter ferait mentir le compte.
 		'data/lib/Upgrade.l.php::countStructures',
+		// Les bases que `data/schema` lit en dev, et en dev seulement : une colonne neuve se pose aussi dans celles du
+		// décor, que les tests lisent.
+		'data/lib/SchemaInstall.l.php::getBases',
 		// Les structures sans base, que structure/configure/createDatabases dote de la leur : le décor
 		// des tests a besoin de sa base comme les autres.
 		'structure/lib/Structure.l.php::getWithoutDatabase',
@@ -129,6 +137,11 @@ class StructureSweepSentinelTest extends \Test {
 		// n'y doivent plus rien : un ménage atteint le décor comme le reste, et il ne compte ni ne
 		// prévient personne.
 		'amap/lib/Close.l.php::archiveIdleAll',
+		// Les connexions à Stripe que des structures fermées gardent, et que la passe de nuit retire : un ménage
+		// atteint le décor comme le reste, et il ne compte ni ne prévient personne.
+		'stripe/lib/Stripe.l.php::deleteClosed',
+		// Les comptes SumUp que des structures fermées gardent, de même.
+		'sumup/lib/Sumup.l.php::deleteClosed',
 		// La structure des captures, lue par son SIRET fictif et en dev seulement : la lecture est
 		// celle des structures à écarter, elle ne parcourt pas le parc.
 		'company/lib/Company.l.php::getCaptureIds',
@@ -147,9 +160,6 @@ class StructureSweepSentinelTest extends \Test {
 		// corbeille des justificatifs. Le décor se nettoie comme le reste.
 		'notification/lib/Notification.l.php::clean',
 		'proof/page/cron/clean.p.php',
-		// Le changement d'année (`structure/cron/newSeason`) : la dernière saison avance dans la base
-		// de chaque structure, celles du décor comprises, qui ouvrent la même saison que les autres.
-		'structure/page/cron/newSeason.p.php',
 		'financialYear/page/cron/pdf.p.php',
 		// Le ménage des vignettes d'espèces et d'outils lit chaque base de structure, faute de
 		// savoir laquelle en porte une.
@@ -178,6 +188,10 @@ class StructureSweepSentinelTest extends \Test {
 		// recherche par nom ne lit `Structure` que pour borner le registre.
 		'company/lib/ProofRegister.l.php::compute',
 		'company/lib/ProofRegister.l.php::applySearch',
+		// Le journal des e-mails reçus sur les adresses de dépôt n'écarte pas le décor : l'équipe y lit pourquoi un e-mail
+		// n'est pas arrivé dans une structure, c'est un journal et non un compteur. La recherche par nom ne lit
+		// `Structure` que pour le borner.
+		'company/lib/ProofEmailHistory.l.php::applySearch',
 		// Le registre des documents de vente suit la même règle : le décor y a ses lignes, marquées
 		// `excluded`, que l'écran ne lit pas. La recherche par nom ne lit `Structure` que pour le borner.
 		'selling/lib/ExternalRegister.l.php::applySearch',
@@ -189,6 +203,9 @@ class StructureSweepSentinelTest extends \Test {
 		// et de formation. La recherche par nom ne lit `Structure` que pour borner le registre.
 		'ediRegister/lib/Transmission.l.php::compute',
 		'ediRegister/lib/Transmission.l.php::applyStructure',
+		// Le journal des échanges avec la plateforme de facturation : l'équipe doit y lire ceux du
+		// décor, c'est un journal et non un compteur. La recherche par nom ne lit `Structure` que pour le borner.
+		'admin/lib/Admin.l.php::loadInvoicingHistory',
 		// La projection du plan de culture s'écrit pour chaque structure, et ne se lit que par la
 		// liste de structures que l'appelant passe à VegetablePlanLib::getByStructures().
 		'aggregate/lib/VegetableProjection.l.php::rebuild',
@@ -224,14 +241,12 @@ class StructureSweepSentinelTest extends \Test {
 		// compte ni n'envoie rien. `Structure` n'y est lu que pour écarter les structures déclarées
 		// à l'étranger.
 		'structure/lib/System.l.php::getWithoutCodes',
-		// Le relief de la nuit (`map/cron/relief`) : il ne demande à l'IGN que les tuiles des zones
-		// qu'une structure a tracées, et ne compte ni n'envoie rien pour le produit. Une structure du
-		// décor reçoit ses tuiles comme une autre, sans qu'aucun chiffre change. `Structure` n'y est lu
-		// que pour écarter les structures fermées.
-		'map/lib/Relief.l.php::getStructures',
 		// Les bases que la sauvegarde de la nuit emporte (`main/cron/backup:database`, `company/cron/backup`) : une
 		// sauvegarde porte toutes les bases installées, celles du décor comprises, et ne compte ni n'envoie rien.
 		'main/lib/Backup.l.php::getStructureDatabases',
+		// La structure d'une installation chargée par `docker/install.sh --archive`, seule dans sa base :
+		// le balayage ne lit que la structure de l'archive, et refuse d'en trouver une autre.
+		'main/lib/LocalArchive.l.php::getStructure',
 	];
 
 	/**
@@ -263,17 +278,11 @@ class StructureSweepSentinelTest extends \Test {
 	 * Parcours qui partent d'un autre module et n'écartent pas le décor, avec leur raison.
 	 */
 	const CONSUMERS_WITHOUT_FILTER = [
-		// Le journal des échanges avec la plateforme de facturation : l'équipe doit y lire ceux du
-		// décor, c'est un journal et non un compteur.
-		'admin/lib/Admin.l.php::loadInvoicingHistory',
 		// Les statistiques d'inscrits et d'actifs comptent des comptes et ne lisent aucune
 		// structure : les comptes du décor y sont comptés une fois, le jour de leur création.
 		'admin/lib/Statistic.l.php::statisticUserCreated',
 		'admin/lib/Statistic.l.php::getRoles',
 		'admin/lib/StatisticActive.l.php::countByDay',
-		// Repose sur un état du décor, que son empreinte vérifie (lot 6.2b) : aucun compte du
-		// décor n'a d'accès Discord.
-		'subscription/lib/Subscription.l.php::synchronizeDiscord',
 	];
 
 	/**
@@ -283,8 +292,15 @@ class StructureSweepSentinelTest extends \Test {
 	const PARK_LOOPS = [
 		// Le ménage des vignettes d'espèces et d'outils, que media/cron/clean lance par CleanLib.
 		'media/lib/StructureVignette.l.php::clean' => 'media/page/cron/clean.p.php',
-		// Les structures dont le relief est à lire ou à retirer, que map/cron/relief parcourt chaque nuit.
-		'map/lib/Relief.l.php::getStructures' => 'map/page/cron/relief.p.php',
+	];
+
+	/**
+	 * Boucles qui ouvrent les structures une à une par `runInStructure()` et laissent remonter l'erreur.
+	 */
+	const LOOPS_NOT_ISOLATED = [
+		// Le geste d'une personne sur ses propres structures : l'erreur lui remonte, et la suppression de son compte
+		// s'arrête au lieu de se poursuivre à moitié.
+		'hr/lib/Teammate.l.php::leaveByUser',
 	];
 
 	// Une requête qui part de Structure ou de Feature. Sans espace de noms, elle ne vaut que dans le
@@ -647,6 +663,21 @@ class StructureSweepSentinelTest extends \Test {
 	}
 
 	/**
+	 * Les unités de `$units` qui appellent `runInStructure()` après l'ouverture d'une boucle, sans attraper ce qu'elle
+	 * lève. Un `catch(\Exception)` ne suffit pas : une erreur de PHP n'en est pas une.
+	 * @param array<string, string> $units
+	 * @return string[]
+	 */
+	private function getLoopsNotIsolated(array $units): array {
+
+		return array_keys(array_filter($units, fn(string $body) =>
+			preg_match('/\bforeach\s*\(.*\brunInStructure\(/s', $body) === 1 and
+			preg_match('/\bcatch\s*\(\s*\\\\Throwable\b/', $body) === 0
+		));
+
+	}
+
+	/**
 	 * @return array<string, string> le texte de chaque unité du dépôt
 	 */
 	private function getAllUnits(): array {
@@ -730,6 +761,39 @@ class StructureSweepSentinelTest extends \Test {
 
 		$this->assertEquals([], $stale, 'boucle déclarée dans PARK_LOOPS introuvable, ou dont la population est désormais bornée, à retirer de la déclaration : '.implode(', ', $stale));
 		$this->assertEquals([], $cronMissing, 'boucle de PARK_LOOPS dont le cron déclaré n\'est pas une page de page/cron/ du dépôt, à corriger dans la déclaration : '.implode(', ', $cronMissing));
+
+	}
+
+	public function testLoopsIsolateEachStructure(): void {
+
+		$found = $this->getLoopsNotIsolated($this->getAllUnits());
+
+		$undeclared = array_values(array_diff($found, self::LOOPS_NOT_ISOLATED));
+		$stale = array_values(array_diff(self::LOOPS_NOT_ISOLATED, $found));
+
+		$this->assertEquals([], $undeclared, 'boucle qui ouvre les structures par runInStructure() : l\'erreur de l\'une arrête les suivantes. Passer par runInStructurePass(), ou déclarer dans LOOPS_NOT_ISOLATED avec sa raison : '.implode(', ', $undeclared));
+		$this->assertEquals([], $stale, 'boucle déclarée dans LOOPS_NOT_ISOLATED introuvable ou désormais isolée, à retirer de la déclaration : '.implode(', ', $stale));
+
+	}
+
+	/**
+	 * Témoins de `getLoopsNotIsolated()` : la boucle nue et celle qui n'attrape que `\Exception` sont refusées, l'appel
+	 * hors d'une boucle, la boucle isolée et celle qui attrape `\Throwable` passent.
+	 */
+	public function testLoopNotIsolatedWitnesses(): void {
+
+		$call = '\\structure\\StructureLib::runInStructure($eDate[\'structure\'], migrate: FALSE, closure: fn() => self::endDate($eDate));';
+		$loop = 'foreach($cDate as $eDate) { '.$call.' }';
+
+		$units = [
+			'shop/lib/Date.l.php::end' => $loop,
+			'shop/lib/Date.l.php::finish' => 'foreach($cDate as $eDate) { try { '.$call.' } catch(\\Exception $e) { } }',
+			'shop/lib/Date.l.php::create' => $call,
+			'shop/lib/Date.l.php::send' => str_replace('runInStructure(', 'runInStructurePass(', $loop),
+			'selling/lib/Invoice.l.php::generateWaiting' => 'foreach($cDate as $eDate) { try { '.$call.' } catch(\\Throwable $e) { } }',
+		];
+
+		$this->assertEquals(['shop/lib/Date.l.php::end', 'shop/lib/Date.l.php::finish'], $this->getLoopsNotIsolated($units));
 
 	}
 

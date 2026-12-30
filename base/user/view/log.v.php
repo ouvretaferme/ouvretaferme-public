@@ -27,7 +27,8 @@ new AdaptativeView('code', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-code',
 		title: s("Un code vous attend"),
-		body: new \user\ChallengeUi()->code($data->eChallenge)
+		body: new \user\ChallengeUi()->code($data->eChallenge),
+		width: Panel::SHORT
 	);
 
 });
@@ -37,7 +38,8 @@ new AdaptativeView('codeExpired', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-code',
 		title: s("Un code vous attend"),
-		body: new \user\ChallengeUi()->codeExpired($data->eChallenge)
+		body: new \user\ChallengeUi()->codeExpired($data->eChallenge),
+		width: Panel::SHORT
 	);
 
 });
@@ -47,7 +49,8 @@ new AdaptativeView('link', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-link',
 		title: s("Me connecter"),
-		body: new \user\ChallengeUi()->link($data->eChallenge, $data->token)
+		body: new \user\ChallengeUi()->link($data->eChallenge, $data->token),
+		width: Panel::SHORT
 	);
 
 });
@@ -57,7 +60,8 @@ new AdaptativeView('linkElsewhere', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-link',
 		title: s("Me connecter"),
-		body: new \user\ChallengeUi()->linkElsewhere($data->eChallenge)
+		body: new \user\ChallengeUi()->linkElsewhere($data->eChallenge),
+		width: Panel::SHORT
 	);
 
 });
@@ -67,7 +71,8 @@ new AdaptativeView('linkExpired', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-link',
 		title: s("Me connecter"),
-		body: new \user\ChallengeUi()->linkExpired()
+		body: new \user\ChallengeUi()->linkExpired(),
+		width: Panel::SHORT
 	);
 
 });
@@ -77,7 +82,19 @@ new AdaptativeView('loginLink', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-link',
 		title: s("Me connecter"),
-		body: new \user\LoginLinkUi()->link($data->eLoginLink, $data->token)
+		body: new \user\LoginLinkUi()->link($data->eLoginLink, $data->token),
+		width: Panel::SHORT
+	);
+
+});
+
+new AdaptativeView('loginLinkExpired', function($data, PanelTemplate $t) {
+
+	return new Panel(
+		id: 'panel-user-link',
+		title: s("Me connecter"),
+		body: new \user\LoginLinkUi()->linkExpired(),
+		width: Panel::SHORT
 	);
 
 });

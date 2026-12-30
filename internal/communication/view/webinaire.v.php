@@ -13,7 +13,7 @@ new AdaptativeView('create', function($data, BaseTemplate $t) {
 
 			echo '<h2 class="mt-2">'.s("Contenu").'</h2>';
 			echo '<p>';
-				echo s("Les webinaires se découpent en trois parties : ");
+				echo s("Chaque webinaire a trois parties.");
 			echo '</p>';
 			echo '<ol>';
 				echo '<li>'.s("<b>Présentation de la réforme</b> : le calendrier, les impacts pour vous").'</li>';
@@ -28,7 +28,7 @@ new AdaptativeView('create', function($data, BaseTemplate $t) {
 			echo '</p>';
 
 			echo '<p>';
-				echo s("Chaque webinaire est limité à <b>{value} participant·e·s</b> et les inscriptions sont ouvertes jusqu'à la veille à 18h.", \communication\CommunicationSetting::WEBINAIRE_MAX_SUBSCRIPTIONS);
+				echo s("Chaque webinaire est limité à <b>{value} personnes</b>, et les inscriptions sont ouvertes jusqu'à la veille à 18h.", \communication\CommunicationSetting::WEBINAIRE_MAX_SUBSCRIPTIONS);
 			echo '</p>';
 
 			echo '<h2 class="mt-2">'.s("Quelles dates ?").'</h2>';
@@ -71,7 +71,7 @@ new AdaptativeView('create', function($data, BaseTemplate $t) {
 				}
 			echo '</ul>';
 
-			echo '<h2 class="mt-2">'.s("Je suis intéressé·e, je m'inscris !").'</h2>';
+			echo '<h2 class="mt-2">'.s("Inscription").'</h2>';
 
 			if($data->eWebinaireSubscription->notEmpty()) {
 
@@ -89,17 +89,17 @@ new AdaptativeView('create', function($data, BaseTemplate $t) {
 					$beforeDate = date('Y-m-d H:i:s', strtotime($date['date'].' 18:00:00'.' - 1 day'));
 					if(\Clock::datetime() >= $endDate) {
 
-						echo s("Nous espérons que la session du <b>{date}</b> a répondu à toutes vos attentes. Merci pour votre participation !", ['date' => \util\DateUi::numeric($date['date'])]);
+						echo s("Merci pour votre participation à la session du <b>{date}</b>.", ['date' => \util\DateUi::numeric($date['date'])]);
 
 					} else if(\Clock::datetime() >= $beforeDate) {
 
-						echo s("Vous êtes bien inscrit·e à la session du <b>{date}</b> ! Vous avez du recevoir le lien du webinaire par e-mail ou le recevrez très prochainement.", [
+						echo s("Votre inscription à la session du <b>{date}</b> est enregistrée. Le lien du webinaire vous est envoyé par e-mail.", [
 							'date' => s("{date} à {hour}", ['date' => \util\DateUi::numeric($date['date']), 'hour' => $date['hour']]),
 						]);
 
 					} else {
 
-						echo s("Vous êtes bien inscrit·e à la session du <b>{date}</b> !<br />Vous recevrez le lien du webinaire sur lequel vous connecter par e-mail le {dateEmail} après 18h.", [
+						echo s("Votre inscription à la session du <b>{date}</b> est enregistrée.<br />Vous recevrez le lien du webinaire par e-mail le {dateEmail} après 18h.", [
 							'date' => s("{date} à {hour}", ['date' => \util\DateUi::numeric($date['date']), 'hour' => $date['hour']]),
 							'dateEmail' => \util\DateUi::numeric(date('Y-m-d', strtotime($date['date'].' - 1 day'))),
 						]);
@@ -120,8 +120,8 @@ new AdaptativeView('create', function($data, BaseTemplate $t) {
 			} else {
 
 			echo '<ol>';
-				echo '<li>'.s("Réservez votre place en remplissant le formulaire ci-dessous").'</li>';
-				echo '<li>'.s("Attendez l'email avec le lien du webinaire que vous recevrez la veille du webinaire").'</li>';
+				echo '<li>'.s("Réservez votre place.").'</li>';
+				echo '<li>'.s("Vous recevrez le lien du webinaire par e-mail la veille, après 18h.").'</li>';
 				echo '<li>'.s("Le jour J, rendez-vous sur le lien reçu par email !").'</li>';
 			echo '</ol>';
 

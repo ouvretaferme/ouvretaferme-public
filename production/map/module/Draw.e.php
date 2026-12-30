@@ -11,9 +11,13 @@ class Draw extends DrawElement {
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('season')
-			->replaceCheck(function(int $season): bool {
+			// Une saison vide arrive NULL, que le cast laisse passer
+			->replaceCheck(function(?int $season): bool {
 				$this->expects(['structure']);
-				return $this['structure']->conf(Configuration::class)->checkSeason($season);
+				return (
+					$season !== NULL and
+					$this['structure']->conf(Configuration::class)->checkSeason($season)
+				);
 			})
 			// La console ne montre un jardin que dans ses saisons d'exploitation et celles de sa parcelle : un trait écrit hors d'elles n'aurait pas d'écran où se lire ni se reprendre
 			->addAfterCheck('exploited', function(int $season): bool {
@@ -36,9 +40,7 @@ class Draw extends DrawElement {
 
 		// Une planche se pose toujours à une place : seule la marque d'une saison effacée, sans planche, n'a ni coin ni angle
 		$l->property('corner')
-			->addAfterCheck('placed', fn(?array $corner): bool => ($corner !== NULL or $this['bed']->empty()))
-			// Le type point accepte deux nombres quelconques : un coin hors de la Terre n'aurait aucune place sur la carte
-			->addAfterCheck('bounded', fn(?array $corner): bool => ($corner === NULL or (abs($corner[0]) <= 180 and abs($corner[1]) <= 90)));
+			->addAfterCheck('placed', fn(?array $corner): bool => ($corner !== NULL or $this['bed']->empty()));
 
 		$l->property('angle')
 			->addAfterCheck('placed', fn(?float $angle): bool => ($angle !== NULL or $this['bed']->empty()));

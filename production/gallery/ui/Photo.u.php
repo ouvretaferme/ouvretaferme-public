@@ -105,7 +105,7 @@ class PhotoUi {
 		if($ePhoto['takenAt'] !== NULL) {
 			$date = s("Photo prise en {value}", \util\DateUi::textual($ePhoto['takenAt'], \util\DateUi::MONTH_YEAR));
 		} else {
-			$date = s("Téléversé le {value}", \util\DateUi::numeric($ePhoto['createdAt'], \util\DateUi::DATE));
+			$date = s("Ajoutée le {value}", \util\DateUi::numeric($ePhoto['createdAt'], \util\DateUi::DATE));
 		}
 
 		return $ePhoto['author']->getName().' · '.$date;

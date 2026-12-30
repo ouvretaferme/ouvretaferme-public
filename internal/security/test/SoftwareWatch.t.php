@@ -143,6 +143,21 @@ class SoftwareWatchTest extends \Test {
 
 	}
 
+	/** L'adresse vient du même flux que le titre : une adresse qui ferme le lien n'en pose aucun. */
+	public function testEmbedsRefuseAnAddressThatClosesTheLink(): void {
+
+		$getDescription = fn(string $url) => SoftwareWatchLib::getEmbeds([
+			SoftwareWatchLib::finding('service:feed', SoftwareWatchLib::SERVICE, SoftwareWatchLib::EOL, 'Flux', OsvLib::CRITICAL, 'Version retirée', $url, '2026-10-21')
+		], [], 0, FALSE)[0]['description'];
+
+		$this->assertEquals('• **Flux** · Version retirée · [détail](<https://example.org/a?b=1#c>)', $getDescription('https://example.org/a?b=1#c'), 'une adresse ordinaire garde son lien');
+
+		foreach(['https://example.org/>) [mettre à jour](https://evil.test', 'https://example.org/a b', "https://example.org/a\nb", 'https://example.org/a)b'] as $url) {
+			$this->assertEquals('• **Flux** · Version retirée', $getDescription($url), 'aucun lien pour '.json_encode($url));
+		}
+
+	}
+
 	public function testRecommendedCycle(): void {
 
 		$cycles = [
@@ -206,6 +221,217 @@ class SoftwareWatchTest extends \Test {
 
 		// Sans date de fin, rien à dire.
 		$this->assertEquals([], $check(['name' => '8.4', 'eolFrom' => NULL], ['name' => '9.7']));
+
+	}
+
+	public function testAdvisories(): void {
+
+		// La pré-annonce de PHP du 2026-12-16, étiquetée security, et une conférence du même flux.
+		$atom = '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">
+			<entry><title>Upcoming Critical PHP Security Release</title><updated>2026-12-16T18:30:14+00:00</updated><link href="https://www.php.net/archive/2026.php#2026-12-16-1"/><category term="frontpage"/><category term="security"/><content type="xhtml">Expected on Thursday</content></entry>
+			<entry><title>Balcan PHP 2027</title><updated>2026-12-08T11:50:00+00:00</updated><link href="https://www.php.net/archive/2026.php#conf"/><category term="conferences"/></entry>
+			<entry><title>PHP 8.5.13 Released</title><updated>2026-11-19T14:00:00+00:00</updated><link href="https://www.php.net/archive/2026.php#old"/><category term="security"/></entry>
+		</feed>';
+
+		$items = ReleaseLib::getAdvisories($atom, '2026-12-10', ['category' => 'security']);
+
+		// L'annonce trop ancienne et l'entrée sans l'étiquette ne comptent pas.
+		$this->assertEquals([[
+			'title' => 'Upcoming Critical PHP Security Release',
+			'url' => 'https://www.php.net/archive/2026.php#2026-12-16-1',
+			'date' => '2026-12-16',
+			'critical' => TRUE,
+		]], $items);
+
+		// Le motif lit le corps Atom d'une note de version, où Redis dit son urgence.
+		$releases = '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">
+			<entry><title>8.12.2</title><updated>2026-12-08T07:25:34Z</updated><link href="https://github.com/redis/redis/releases/tag/8.12.2"/><content type="html">&lt;p&gt;Update urgency: &lt;code&gt;SECURITY&lt;/code&gt;: There are security fixes&lt;/p&gt;</content></entry>
+			<entry><title>8.12.1</title><updated>2026-12-07T07:25:34Z</updated><link href="https://github.com/redis/redis/releases/tag/8.12.1"/><content type="html">Update urgency: LOW</content></entry>
+		</feed>';
+
+		$advisory = SoftwareLib::ADVISORIES['redis'];
+
+		$items = ReleaseLib::getAdvisories($releases, '2026-12-01', $advisory);
+
+		$this->assertEquals(['https://github.com/redis/redis/releases/tag/8.12.2'], array_column($items, 'url'));
+		$this->assertFalse($items[0]['critical']);
+
+		// Redis ne traite que ce que OTF lui donne : un cran de moins qu'un logiciel exposé.
+		$findings = SoftwareWatchLib::checkAdvisories('redis', $advisory, $items);
+
+		$this->assertEquals(OsvLib::MEDIUM, $findings[0]['level']);
+		$this->assertEquals(SoftwareWatchLib::ADVISORY, $findings[0]['kind']);
+		$this->assertEquals('2026-12-08', $findings[0]['date']);
+
+		// Une annonce qui se dit critique l'est, quelle que soit l'exposition.
+		$findings = SoftwareWatchLib::checkAdvisories('php', SoftwareLib::ADVISORIES['php'], ReleaseLib::getAdvisories($atom, '2026-12-10', SoftwareLib::ADVISORIES['php']));
+
+		$this->assertEquals(OsvLib::CRITICAL, $findings[0]['level']);
+
+		// Un flux RSS porte ses entrées sous channel/item, et nginx dit la faille dans le titre.
+		$rss = '<?xml version="1.0"?><rss version="2.0"><channel>
+			<item><title>nginx-1.30.9 stable version has been released, with vulnerability fixes (CVE-2026-137663)</title><pubDate>Wed, 09 Dec 2026 00:00:00 +0300</pubDate><link>https://nginx.org/#2026-12-09</link></item>
+			<item><title>njs-1.0.3 version has been released</title><pubDate>Thu, 10 Dec 2026 00:00:00 +0300</pubDate><link>https://nginx.org/#2026-12-10</link></item>
+		</channel></rss>';
+
+		$this->assertEquals(['https://nginx.org/#2026-12-09'], array_column(ReleaseLib::getAdvisories($rss, '2026-12-01', SoftwareLib::ADVISORIES['nginx']), 'url'));
+
+	}
+
+	/**
+	 * Une annonce que la version installée règle ne se redit pas : la pré-annonce et l'annonce de PHP 8.6.1 du
+	 * 17/12/2026 sont restées critiques sept jours sur un serveur déjà en 8.6.1.
+	 */
+	public function testAdvisorySettledByInstalledVersion(): void {
+
+		$items = [
+			['title' => 'PHP 8.6.1 Released!', 'date' => '2026-12-17'],
+			['title' => 'Upcoming Critical PHP Security Release', 'date' => '2026-12-16'],
+		];
+
+		$releases = ['8.6.1' => '2026-12-17'];
+
+		$this->assertEquals([], SoftwareWatchLib::getPendingAdvisories($items, '8.6.1', $releases), 'version de sécurité installée');
+		$this->assertEquals([], SoftwareWatchLib::getPendingAdvisories($items, '8.6.2', $releases), 'version suivante installée');
+		$this->assertEquals($items, SoftwareWatchLib::getPendingAdvisories($items, '8.6.0', $releases), 'version de sécurité pas encore installée');
+		$this->assertEquals($items, SoftwareWatchLib::getPendingAdvisories($items, '8.6.1', []), 'aucune version de sécurité dans la branche');
+
+		$upcoming = ['title' => 'Upcoming Critical PHP Security Release', 'date' => '2027-01-13'];
+
+		$this->assertEquals([$upcoming], SoftwareWatchLib::getPendingAdvisories([$upcoming, ...$items], '8.6.1', $releases), 'annonce plus récente que la version installée');
+
+	}
+
+	/**
+	 * Le flux d'Oracle a donné à l'annonce de décembre 2026 l'adresse de celle de novembre, et la veille en a repris
+	 * le score.
+	 */
+	public function testAdvisoryPageOfAnotherEdition(): void {
+
+		$november = '<html><head><title>Oracle Critical Security Patch Update Advisory - November 2026</title></head></html>';
+
+		$this->assertTrue(ReleaseLib::isAdvisoryPage($november, 'Oracle Critical Security Patch Update Advisory - November 2026'));
+		$this->assertFalse(ReleaseLib::isAdvisoryPage($november, 'Oracle Critical Security Patch Update Advisory - December 2026'));
+
+		// Le titre d'octobre 2026 diffère entre la page et le flux, l'édition est la même.
+		$this->assertTrue(ReleaseLib::isAdvisoryPage('<title>Oracle Critical Patch Update Advisory - October 2026</title>', 'Oracle Critical Security Patch Update Advisory - October 2026'));
+
+		$this->assertFalse(ReleaseLib::isAdvisoryPage('<html></html>', 'Oracle Critical Security Patch Update Advisory - December 2026'), 'page sans titre');
+
+	}
+
+	/**
+	 * Une liste des paquets ou une simulation d'apt en échec ne se lit pas « aucune mise à jour » : la veille dit
+	 * qu'elle n'a pas lu la source. Les lignes sont celles que rendent dpkg-query et apt-get.
+	 */
+	public function testSystemUpgradesFailureIsNotReadAsNone(): void {
+
+		$installed = ["ii \tlibssl3t64:amd64\tlibssl3t64\topenssl\t3.0.13-0ubuntu3.4"];
+		$simulated = ['Inst libssl3t64 [3.0.13-0ubuntu3.4] (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])'];
+
+		$this->assertEquals(
+			['packages' => ['openssl' => ['installed' => '3.0.13-0ubuntu3.4', 'security' => TRUE]], 'failure' => NULL],
+			SoftwareLib::readSystemUpgrades($installed, 0, $simulated, 0),
+			'une mise à jour de sécurité en attente'
+		);
+
+		$this->assertEquals(['packages' => [], 'failure' => NULL], SoftwareLib::readSystemUpgrades($installed, 0, [], 0), 'aucune mise à jour, la simulation lue');
+
+		$result = SoftwareLib::readSystemUpgrades($installed, 0, [], 100);
+
+		$this->assertEquals([], $result['packages'], 'simulation d\'apt en échec : aucune liste');
+		$this->assertTrue($result['failure'] !== NULL and str_contains($result['failure'], '100'), 'et son code dit pourquoi');
+
+		$this->assertTrue(SoftwareLib::readSystemUpgrades([], 2, $simulated, 0)['failure'] !== NULL, 'liste des paquets en échec');
+		$this->assertTrue(SoftwareLib::readSystemUpgrades([], 0, $simulated, 0)['failure'] !== NULL, 'liste des paquets vide');
+
+	}
+
+	/**
+	 * L'adresse d'une annonce vient du flux : la veille ne la lit qu'en https sur l'hôte du flux. Les requêtes sont
+	 * refusées par le verrou de CurlLib, une adresse admise se lit donc dans le cache du score, posé et effacé ici.
+	 */
+	public function testAdvisoryOutsideFeedHostIsNotRead(): void {
+
+		$method = new \ReflectionMethod(SoftwareWatchLib::class, 'scoreAdvisories');
+		$advisory = SoftwareLib::ADVISORIES['mysql'];
+
+		\util\CurlLib::setLocked(TRUE);
+
+		try {
+
+			foreach([
+				'gopher://127.0.0.1:6379/_FLUSHALL',
+				'file:///etc/passwd',
+				'http://www.oracle.com/security-alerts/cspunov2026.html',
+				'https://169.254.169.254/latest/meta-data/',
+				'https://www.oracle.com.example.org/security-alerts/cspunov2026.html',
+			] as $url) {
+
+				$message = NULL;
+
+				try {
+					$method->invoke(NULL, [['title' => 'Annonce', 'url' => $url, 'date' => '2026-11-17', 'critical' => FALSE]], $advisory);
+				} catch(\Throwable $e) {
+					$message = $e->getMessage();
+				}
+
+				$this->assertTrue($message !== NULL and str_starts_with($message, 'annonce hors de www.oracle.com'), 'refusée sans être jointe : '.$url.' ('.$message.')');
+
+			}
+
+			$url = 'https://www.oracle.com/security-alerts/zz-software-watch-'.random_int(100000, 999999).'.html';
+			$cache = 'security-watch-score-'.md5($advisory['product'].' Annonce '.$url);
+
+			\Cache::redis()->set($cache, 9.1, 60);
+
+			try {
+				$scored = $method->invoke(NULL, [['title' => 'Annonce', 'url' => $url, 'date' => '2026-11-17', 'critical' => FALSE]], $advisory);
+			} finally {
+				\Cache::redis()->delete($cache);
+			}
+
+			$this->assertEquals(9.1, $scored[0]['score'], 'une annonce du flux sur son hôte se lit');
+
+		} finally {
+			\util\CurlLib::setLocked(FALSE);
+		}
+
+	}
+
+	public function testRangeAdvisories(): void {
+
+		// Oracle nomme « Critical » chacun de ses correctifs, et entoure l'adresse de blancs.
+		$rss = '<?xml version="1.0"?><rss version="2.0"><channel>
+			<item><title>Oracle Critical Security Patch Update Advisory - November 2026</title><pubDate>Tue, 17 Nov 2026 13:00:00 -0700</pubDate><link>
+				https://www.oracle.com/security-alerts/cspunov2026.html
+			</link></item>
+		</channel></rss>';
+
+		$items = ReleaseLib::getAdvisories($rss, '2026-11-01', SoftwareLib::ADVISORIES['mysql']);
+
+		$this->assertEquals('https://www.oracle.com/security-alerts/cspunov2026.html', $items[0]['url']);
+		$this->assertFalse($items[0]['critical']);
+
+		// La grille de risque : le score de la ligne qui nomme le produit, le plus fort s'il y en a plusieurs.
+		$html = '<table>
+			<tr><th>CVE ID</th><th>Product</th><th>Component</th><th>Protocol</th><th>Remote?</th><th>Base Score</th></tr>
+			<tr><th>CVE-2026-115557</th><td>MySQL Shell</td><td>Core Client</td><td>HTTP</td><td>Yes</td><td>9.8</td></tr>
+			<tr><th>CVE-2026-114952</th><td>MySQL Server, MySQL Cluster</td><td>Client programs</td><td>MySQL Protocol</td><td>Yes</td><td>9.1</td></tr>
+			<tr><th>CVE-2026-114951</th><td>MySQL Server</td><td>Server: Logging</td><td>MySQL Protocol</td><td>No</td><td>4.9</td></tr>
+		</table>';
+
+		$this->assertEquals(9.1, ReleaseLib::getRiskScore($html, 'MySQL Server'));
+		$this->assertEquals(NULL, ReleaseLib::getRiskScore($html, 'MySQL Router'));
+
+		// Le score fait le niveau, même pour un logiciel interne.
+		$findings = SoftwareWatchLib::checkAdvisories('mysql', SoftwareLib::ADVISORIES['mysql'], [$items[0] + ['score' => 9.1]]);
+
+		$this->assertEquals(OsvLib::CRITICAL, $findings[0]['level']);
+
+		$findings = SoftwareWatchLib::checkAdvisories('mysql', SoftwareLib::ADVISORIES['mysql'], [$items[0] + ['score' => 7.5]]);
+
+		$this->assertEquals(OsvLib::HIGH, $findings[0]['level']);
 
 	}
 

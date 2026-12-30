@@ -23,10 +23,6 @@ class Presence_0_1betaApi extends \ModuleApi {
 		// planning est un geste de l'écran, et la route `teammate` n'expose pas de suppression.
 		$this->requestDelete('presence/{id}', [], function(\ApiData $data) {
 
-			if($data->e->acceptDelete() === FALSE) {
-				throw new \ApiException('Can not delete', 'accept_delete', 412, []);
-			}
-
 			$fw = new \FailWatch();
 
 			if(PresenceLib::deleteUnlessLast($data->e) === FALSE) {

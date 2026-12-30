@@ -96,19 +96,25 @@ class ImportOpeningOnlyTest extends \account\AccountingTest {
 		// Sans OperationLib : le test pose l'à-nouveau qu'un import précédent aurait écrit, que la structure ne
 		// peut pas saisir à la main et que build() refuserait donc. Son hash n'est pas celui d'une ouverture
 		// calculée par OTF (HASH_LETTER_RETAINED) : l'à-nouveau ne se remplace pas.
-		$eOperation = new \journal\Operation([
-			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
-			'financialYear' => $eFinancialYear,
-			'accountLabel' => '51200000',
-			'date' => $eFinancialYear['startDate'],
-			'description' => 'zzOpeningOnlyAi report en place',
-			'amount' => 300.0,
-			'type' => \journal\Operation::DEBIT,
-			'isOpening' => TRUE,
-		]);
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
-		$eOperation['occurredAt'] ??= $eOperation['date'];
-		\journal\Operation::model()->insert($eOperation);
+		foreach([['51200000', \journal\Operation::DEBIT], ['10100000', \journal\Operation::CREDIT]] as [$accountLabel, $type]) {
+
+			$eOperation = new \journal\Operation([
+				'hash' => $hash,
+				'financialYear' => $eFinancialYear,
+				'accountLabel' => $accountLabel,
+				'date' => $eFinancialYear['startDate'],
+				'description' => 'zzOpeningOnlyAi report en place',
+				'amount' => 300.0,
+				'type' => $type,
+				'isOpening' => TRUE,
+			]);
+
+			$eOperation['occurredAt'] ??= $eOperation['date'];
+			\journal\Operation::model()->insert($eOperation);
+
+		}
 
 		$this->assertTrue(FinancialYearLib::hasOpeningOperations($eFinancialYear), 'l\'exercice a ses à-nouveaux');
 		$this->assertFalse(ImportLib::isOpeningReplaceable($eFinancialYear), 'OTF ne peut pas les retirer');
@@ -124,8 +130,12 @@ class ImportOpeningOnlyTest extends \account\AccountingTest {
 		$eImport = new Import();
 		$problems = ImportLib::read($this->eStructure, $eImport, 'zzOpeningOnlyAi.txt', self::HEADER."\n".implode("\n", array_merge($opening, $lines)));
 
-		$this->assertEquals([], $problems, 'avec d\'autres écritures, le fichier est accepté et ses à-nouveaux s\'écartent : '.json_encode(array_keys($problems)));
-		$this->assertTrue($eImport['warningOpening'], 'l\'écart des à-nouveaux est signalé');
+		$this->assertEquals([], $problems, 'avec d\'autres écritures et les mêmes à-nouveaux, le fichier est accepté et ses à-nouveaux s\'écartent : '.json_encode(array_keys($problems)));
+		$this->assertTrue($eImport['warningOpening'], 'les à-nouveaux en double sont signalés');
+
+		$problems = ImportLib::read($this->eStructure, new Import(), 'zzOpeningOnlyAi.txt', self::HEADER."\n".implode("\n", array_merge(str_replace('300,00', '250,00', $opening), $lines)));
+
+		$this->assertEquals('written', $problems['content.opening']['items'][0][1]['keptBy'] ?? NULL, 'd\'autres à-nouveaux sont refusés, ceux en place ayant été saisis');
 
 	}
 

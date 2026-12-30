@@ -16,7 +16,7 @@ namespace dashboard;
 class PreferenceUi {
 
 	public function __construct() {
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 		\Asset::js('dashboard', 'preference.js');
 	}
 

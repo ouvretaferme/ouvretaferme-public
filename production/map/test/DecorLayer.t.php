@@ -405,6 +405,93 @@ class DecorLayerTest extends \dev\ApiTest {
 	}
 
 	/**
+	 * La carte telle que la page la rend, rangée par le `render()` du navigateur : le paysage d'abord, les calques ajoutés à la fin. Avec sa
+	 * roue, une ligne de la page offrirait de renommer et de supprimer ce qui n'est pas un calque. Aucune ne commande le décor, et sans
+	 * paysage lu à l'IGN la ligne « Paysage » n'y est pas.
+	 */
+	public function testTheLandscapeComesFirstAndTheAddedLayersLast(): void {
+
+		$eStructure = \structure\StructureLib::getById($this->eStructure['id']);
+
+		$this->assertTrue($eStructure->canManage(), 'le cas lit la carte de qui gère la structure');
+
+		$read = function(\DOMElement $node) use(&$read): array {
+
+			$attributes = [];
+			foreach($node->attributes as $attribute) {
+				$attributes[$attribute->name] = $attribute->value;
+			}
+
+			return [$attributes, array_map($read, array_values(array_filter(iterator_to_array($node->childNodes), fn($child) => $child instanceof \DOMElement))), $node->textContent];
+
+		};
+
+		$cards = [];
+
+		foreach(['with' => [TRUE, TRUE], 'without' => [FALSE, FALSE]] as $case => [$relief, $landscape]) {
+			$document = new \DOMDocument();
+			$document->loadHTML('<?xml encoding="utf-8"?>'.new DecorLayerUi()->getCard($eStructure, $this->getAdmin(), $relief, $landscape), LIBXML_NOERROR);
+			$cards[$case] = $read(new \DOMXPath($document)->query('//*[@data-scene-layers-card]')->item(0));
+		}
+
+		$rows = $this->evalNode('
+			const { readFileSync } = require("node:fs");
+			const vm = require("node:vm");
+
+			class Node {
+				constructor([attributes, children, text]) {
+					this.attributes = attributes; this.dataset = {}; this.lit = new Set(); this.textContent = text;
+					this.classList = { toggle: (name, on) => on ? this.lit.add(name) : this.lit.delete(name) };
+					this.children = children.map(child => new Node(child));
+				}
+				get content() { return { firstElementChild: this.children[0] }; }
+				cloneNode() { const copy = node => [node.attributes, node.children.map(copy), node.textContent]; return new Node(copy(this)); }
+				all() { return this.children.flatMap(child => [child, ...child.all()]); }
+				// Les sélecteurs de la carte : une classe, un attribut et sa valeur facultative, ou les deux
+				qsa(selector, then = () => {}) {
+					const [, list, name, value] = selector.match(/^(?:\\.([\\w-]+))? ?(?:\\[([\\w-]+)(?:="([^"]*)")?\\])?$/);
+					const from = (list === undefined) ? [this] : this.all().filter(node => (node.attributes.class ?? "").split(" ").includes(list));
+					const found = (name === undefined) ? from : from.flatMap(node => node.all()).filter(node => name in node.attributes && (value === undefined || node.attributes[name] === value));
+					found.forEach(then);
+					return found;
+				}
+				qs(selector, then = () => {}) { const node = this.qsa(selector)[0] ?? null; if(node !== null) { then(node); } return node; }
+				replaceChildren(...nodes) { this.children = nodes; }
+				addEventListener() {}
+			}
+
+			const MapSceneLayer = vm.runInNewContext(readFileSync('.json_encode(LIME_DIRECTORY.'/production/map/static/js/sceneLayer.js').', "utf8") + "\\n;MapSceneLayer", {
+				window: {}, document: { addEventListener: () => {} }, localStorage: { getItem: () => null },
+				MutationObserver: class { observe() {} }, ResizeObserver: class { observe() {} }
+			});
+			const cards = '.json_encode($cards).';
+			const irrigation = { id: 12, name: "Irrigation", type: "irrigation" };
+
+			const arrange = (source, layers) => {
+				const card = new Node(source), rest = new Node([{}, [], ""]);
+				const layer = new MapSceneLayer({ plan: { layers } });
+				layer.bind = () => {};
+				layer.attach({ container: { qs: selector => (selector === "[data-scene-layers-card]") ? card : rest }, changed: () => {}, removed: () => {} });
+				return card.qs("[data-scene-layers-rows]").children.map(row => [
+					row.qs(".plan-item-name").textContent,
+					row.lit.has("selected"),
+					row.qsa("[data-scene-layers-gear]").length,
+					"data-url" in row.attributes
+				]);
+			};
+
+			process.stdout.write(JSON.stringify([arrange(cards.with, [irrigation]), arrange(cards.with, []), arrange(cards.without, [])]));
+		');
+
+		$this->assertEquals([
+			[['Paysage', FALSE, 0, TRUE], ['Parcelles et jardins', FALSE, 0, FALSE], ['Relief', FALSE, 0, FALSE], ['Irrigation', FALSE, 1, FALSE]],
+			[['Paysage', FALSE, 0, TRUE], ['Parcelles et jardins', FALSE, 0, FALSE], ['Relief', FALSE, 0, FALSE]],
+			[['Parcelles et jardins', FALSE, 0, FALSE]],
+		], $rows, 'l\'ordre des lignes, aucune active tant que la pose est au décor, celle qui a une roue, et celle qui demande un paysage');
+
+	}
+
+	/**
 	 * Le drapeau de l'irrigation sur la liste de production, où la structure du cas n'est pas : ni calque
 	 * d'irrigation ni élément d'irrigation ne se crée, et ceux déjà posés ne sortent pas dans la scène.
 	 */

@@ -7,8 +7,7 @@
  *
  * --check lance Chrome et vérifie qu'il ouvre un contexte WebGL 2, celui de three.js, sans ouvrir de page du site.
  *
- * --cutOff dit le verrou de l'instance et --domain le domaine du site : sur une instance coupée, Chrome ne joint que lui
- * (cutoff.js).
+ * --cutOff dit le verrou de l'instance et --domain le domaine du site, le seul que Chrome joigne (cutoff.js).
  *
  * --timeout dit la durée que le rendu s'accorde, en secondes, 0 pour aucune : le lanceur la donne sur une instance coupée.
  *
@@ -19,6 +18,7 @@ const argv = require('minimist')(process.argv.slice(2));
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const cutoff = require('./cutoff.js');
+const { launch } = require('./browser.js');
 
 const PREFIX = 'data:image/png;base64,';
 const TIMEOUT = 30000;
@@ -50,10 +50,10 @@ if(timeout > 0) {
 	// son propre groupe de processus et que le signal n'atteint pas. Piloté par un tube, Chrome s'arrête quand le
 	// tube se ferme, donc à la mort de ce script.
 	// Chrome 157 refuse une page en http dont l'hôte ne répond pas en https (ERR_BLOCKED_BY_CLIENT), cas de la dev
-	const browser = await puppeteer.launch({
+	const browser = await launch(puppeteer, {
 		executablePath: '/usr/bin/google-chrome',
 		pipe: timeout > 0,
-		args: ['--no-sandbox', '--disable-features=HttpsFirstBalancedModeAutoEnable', '--js-flags=--max-old-space-size=256', ...cutoff.getLaunchArguments(domain)]
+		args: ['--disable-features=HttpsFirstBalancedModeAutoEnable', '--js-flags=--max-old-space-size=256', ...cutoff.getLaunchArguments(domain)]
 	});
 
 	try {

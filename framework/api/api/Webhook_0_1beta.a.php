@@ -37,7 +37,7 @@ class Webhook_0_1betaApi extends \ModuleApi {
 
 		$this->requestPost('webhook', [], function(\ApiData $data) {
 
-			$this->validateCreateReadOnly($data);
+			$this->validateCreateBody($data);
 
 			// `token` est la clé qui appelle, posée par-dessus le corps et jamais lue de lui : une clé de la structure
 			// qui en posterait une plus large y ferait porter son abonnement, ce que l'étape `token.check` admet

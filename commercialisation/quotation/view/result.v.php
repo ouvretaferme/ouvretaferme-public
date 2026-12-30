@@ -37,7 +37,7 @@ new AdaptativeView('/ferme/{id}/releves-de-prix/resultats', function($data, Stru
 
 	if($data->eQuotation->exists()) {
 		$t->mainTitle = $ui->getProductTitle($data->eStructure, $data->eQuotation, $data->filters);
-		echo $ui->getProduct($data->eStructure, $data->eQuotation, $data->filters, $data->date);
+		echo $ui->getProduct($data->eStructure, $data->eQuotation, $data->filters, $data->date, $data->areas['country']);
 		return;
 	}
 
@@ -98,7 +98,17 @@ new AdaptativeView('/ferme/{id}/releves-de-prix/resultats', function($data, Stru
 
 	}
 
-	echo new \quotation\TableUi()->getTable($data->eStructure, $data->cQuotation, $data->cSector, $data->filters, $data->search, $data->contributor, $data->norm);
+	echo new \quotation\TableUi()->getTable(
+		$data->eStructure,
+		$data->cQuotation,
+		$data->cSector,
+		$data->filters,
+		$data->search,
+		$data->contributor,
+		$data->norm,
+		$data->regionsPublished,
+		$data->regionUnpublished
+	);
 
 	echo \main\DesignUi::getCallout('info', \quotation\ResultUi::getDisclaimer(), 'mt-1');
 

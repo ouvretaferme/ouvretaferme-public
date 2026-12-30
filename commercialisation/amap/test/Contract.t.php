@@ -137,7 +137,7 @@ class ContractTest extends DistributionFixtureTest {
 		$this->open($eContract);
 
 		$eContract = ContractLib::getByProducerAndId($eProducer, $eContract['id']);
-		$this->assertEquals(Contract::STAGE_OPEN, $eContract->getStageShown(), 'une AMAP active : le contrat se montre ouvert aux souscriptions');
+		$this->assertEquals(Contract::STAGE_OPEN, $eContract->getStageShown(FALSE), 'une AMAP active : le contrat se montre ouvert aux souscriptions');
 
 		// En direct, comme `AmapCloseTest::setStatus()` : `StructureLib::close()` est le geste d'un écran
 		// qui ne se joue pas dans la transaction d'un test, et `build()` n'aurait rien à vérifier sur un
@@ -145,11 +145,11 @@ class ContractTest extends DistributionFixtureTest {
 		\structure\Structure::model()->update($this->getStructure($this->amap), ['status' => \structure\Structure::CLOSED]);
 
 		$eContract = ContractLib::getByProducerAndId($eProducer, $eContract['id']);
-		$this->assertEquals(Contract::STAGE_CLOSED, $eContract->getStageShown(), 'une AMAP fermée : le contrat se montre encore ouvert aux souscriptions');
+		$this->assertEquals(Contract::STAGE_CLOSED, $eContract->getStageShown(FALSE), 'une AMAP fermée : le contrat se montre encore ouvert aux souscriptions');
 		$this->assertEquals(Contract::STAGE_OPEN, $eContract->getStage(), 'l\'état des calculs a suivi l\'AMAP');
 
 		$this->movePeriod($eContract, $this->day(-30), $this->day(30));
-		$this->assertEquals(Contract::STAGE_RUNNING, $eContract->getStageShown(), 'un contrat en cours d\'une AMAP fermée ne se sert plus jusqu\'au bout de sa saison');
+		$this->assertEquals(Contract::STAGE_RUNNING, $eContract->getStageShown(FALSE), 'un contrat en cours d\'une AMAP fermée ne se sert plus jusqu\'au bout de sa saison');
 
 	}
 
@@ -1613,6 +1613,7 @@ class ContractTest extends DistributionFixtureTest {
 		$eContract['eCampaign'] = new \selling\Campaign();
 		$eContract['invoicePeriods'] = [];
 		$eContract['invoiceMixed'] = 0;
+		$eContract['placesLeft'] = NULL;
 
 		// La période se lit de la première à la dernière distribution tenue, pas aux bornes saisies.
 		$eContract['cDistribution'] = new \Collection([

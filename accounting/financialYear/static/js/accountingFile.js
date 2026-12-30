@@ -12,9 +12,11 @@ class FinancialYearAccountingFile {
 			return;
 		}
 
-		startWaiter(qs('#label-accounting-file'));
+		submitAjaxForm(qs('#' + input.getAttribute('form')), qs('#label-accounting-file'));
 
-		qs('#' + input.getAttribute('form')).submit();
+		// Le corps est déjà lu : vidé, le champ redéclenche change si l'on reprend le même fichier
+		// après un refus
+		input.value = '';
 
 	}
 

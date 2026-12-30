@@ -16,6 +16,13 @@ class AttackBenchTest extends \account\AccountingTest {
 	use \structure\AttackBenchFixture;
 	use \structure\StructureConnectionFixture;
 
+	/**
+	 * Le jour où le banc se joue, dans l'exercice 2026 de F1. Le rattachement écrit la contrepartie de banque dans
+	 * l'exercice de l'écriture, à la date de l'opération bancaire, qui est celle du jour : hors de cet exercice, le
+	 * témoin s'arrête avant d'écrire.
+	 */
+	const DAY = '2026-12-20 10:00:00';
+
 	const PAGES = ['accounting/journal/page'];
 
 	const MODULES = [
@@ -34,10 +41,12 @@ class AttackBenchTest extends \account\AccountingTest {
 	 * opérations bancaires par `cashflow[]` avec l'écriture et le tiers qu'on leur rattache, la ligne du solde des tiers
 	 * par sa clé, sur la vue d'un tiers comme sur le lettrage, les deux lignes à lettrer et la lettre à retirer
 	 * (`getInput()`), et la propriété que la modification groupée ouvre, le journal, ou écrit, la pièce comptable, sans
-	 * laquelle elle refuse.
+	 * laquelle elle refuse. Le regroupement lit ses deux groupes par une écriture de chacun, puis par leurs hash.
 	 */
 	const INPUTS = [
 		'journal/operation:doUpdate' => ['hash' => 'elementHash', 'id' => 'elementIds', 'financialYear' => 'elementFinancialYear'],
+		'journal/operations:merge' => ['ids' => 'mergeIds'],
+		'journal/operations:doMerge' => ['hashes' => 'mergeHashes'],
 		'journal/operations:doAttach' => ['cashflow' => 'elementIds', 'operations' => 'attachOperations', 'thirdParty' => 'attachThirdParty'],
 		'journal/thirdPartyBalance:/@/journal/comptes-de-tiers:doLetter' => ['thirdParty' => 'elementBalanceKey', 'ids' => 'letteringIds'],
 		'journal/thirdPartyBalance:/@/journal/comptes-de-tiers:doUnletter' => ['thirdParty' => 'elementBalanceKey', 'lettering' => 'lettering'],
@@ -75,6 +84,7 @@ class AttackBenchTest extends \account\AccountingTest {
 		// ne sait pas encore satisfaire
 		'journal/operation:doUpdate' => [Operation::class, 'id'],
 		'journal/operations:doAttach' => ['cashflowWaiting', 'id'],
+		'journal/operations:doMerge' => ['operationsMerge', 'id'],
 		'journal/thirdPartyBalance:/@/journal/comptes-de-tiers:doLetter' => ['operationsCustomer', 'id'],
 		'journal/thirdPartyBalance:/@/journal/comptes-de-tiers:doUnletter' => ['operationsLettered', 'id'],
 		'journal/balance:query' => [\financialYear\FinancialYear::class, 'financialYear'],
@@ -155,6 +165,7 @@ class AttackBenchTest extends \account\AccountingTest {
 			'journal/operations:/@/journal/livre-journal' => [\thirdParty\ThirdParty::class, 'thirdParty'],
 			'journal/operations:/journal/livre-journal' => [\thirdParty\ThirdParty::class, 'thirdParty'],
 			'journal/operations:attach' => ['operationForAttach', 'ids'],
+			'journal/operations:merge' => ['operationsMerge', 'id'],
 			'journal/thirdPartyBalance:/@/journal/comptes-de-tiers' => ['operationsCustomer', 'id'],
 			// Les pages de la structure postée, rejouées sur F1 elle-même (ATTACK_A_ONLY)
 			'journal/balance:/@/journal/balance' => [\structure\Structure::class, 'structure'],
@@ -168,7 +179,7 @@ class AttackBenchTest extends \account\AccountingTest {
 	/**
 	 * Le tiers se lit dans la base ouverte, celle de B en (b), où celui de A n'existe pas : le livre y retombe sur un
 	 * filtre vide. La ligne du solde des tiers se cherche parmi celles de la structure ouverte, et l'écran retombe sur la
-	 * liste quand elle n'y est pas. Le rattachement écrit l'astuce qu'il montre à B avant de chercher les écritures. Les
+	 * liste quand elle n'y est pas. Le rattachement cherche les écritures dans la base de B et refuse la liste vide. Les
 	 * lectures servies en POST lisent leur élément dans la base de B et rendent une vue sans lui. Seules (a) et (c)
 	 * éprouvent ces routes, par la garde du constructeur (`canAccounting`, `canManageAccounting`, `canObserveAccounting`).
 	 */
@@ -186,7 +197,7 @@ class AttackBenchTest extends \account\AccountingTest {
 			'journal/book:/@/journal/grand-livre' => 'tiers lu dans la base de B, où celui de A n\'existe pas : la page montre le grand livre de B sans filtre',
 			'journal/cashReceiptsBook:downloadXlsx' => 'tiers lu dans la base de B, où celui de A n\'existe pas : la route télécharge le livre de B sans filtre, ou refuse un exercice de B qui n\'est pas au livre des recettes',
 			'journal/cashReceiptsBook:downloadGeneralXlsx' => 'tiers lu dans la base de B, où celui de A n\'existe pas : la route télécharge les écritures de B sans filtre, ou refuse un exercice de B qui n\'est pas au livre des recettes',
-			'journal/operations:attach' => 'la route montre d\'abord une astuce à B, qu\'elle écrit sur son compte (TipLib::pickOne()), puis cherche les écritures dans la base de B, où celles de A n\'existent pas, et refuse la liste vide',
+			'journal/operations:attach' => 'écritures lues dans la base de B, où celles de A n\'existent pas : la route refuse la liste vide',
 			'journal/operations:/@/journal/livre-journal' => 'tiers lu dans la base de B, où celui de A n\'existe pas : la page montre le livre-journal de B sans filtre',
 			'journal/operations:/journal/livre-journal' => 'tiers lu dans la base de B, où celui de A n\'existe pas : la page montre le livre-journal de B sans filtre',
 			'journal/thirdPartyBalance:/@/journal/comptes-de-tiers' => 'la ligne se cherche parmi celles de B, où celle de A n\'est pas : la page montre la liste des tiers de B',
@@ -196,6 +207,8 @@ class AttackBenchTest extends \account\AccountingTest {
 	public function setUp(): void {
 
 		parent::setUp();
+
+		$this->setClock(self::DAY);
 
 		$this->setUpAttackers();
 
@@ -223,13 +236,17 @@ class AttackBenchTest extends \account\AccountingTest {
 
 	/**
 	 * `doAttach` ne lit les opérations bancaires postées que dans la base ouverte (`CashflowLib::getByIds()`) : celles
-	 * d'une autre structure n'y sont pas, et la liste vide se refuse par le même échec qu'une liste non postée.
+	 * d'une autre structure n'y sont pas, et la liste vide se refuse par le même échec qu'une liste non postée. Le
+	 * regroupement cherche de même les deux groupes dans la base ouverte, et refuse quand il ne les y trouve pas.
 	 */
 	protected function isRefusedResponse(\Throwable $thrown): bool {
 
 		return (
 			$thrown instanceof \FailAction and
-			$thrown->getFailWatch()->has('Operation::cashflowRequiredForAttach')
+			(
+				$thrown->getFailWatch()->has('Operation::cashflowRequiredForAttach') or
+				$thrown->getFailWatch()->has('Operation::merge.gone')
+			)
 		);
 
 	}
@@ -253,12 +270,6 @@ class AttackBenchTest extends \account\AccountingTest {
 	protected static function getStructureFields(): array {
 		return [
 			'journal/operation:doCreate' => 'structure',
-		];
-	}
-
-	protected static function getRolledBackInAimed(): array {
-		return [
-			'journal/operation:doCreate' => 'la page ouvre sa transaction avant de lire l\'exercice, et l\'annule quand OperationLib refuse celui que la base de B n\'a pas',
 		];
 	}
 
@@ -315,9 +326,9 @@ class AttackBenchTest extends \account\AccountingTest {
 
 		}
 
-		// L'horloge avancée pour l'exercice échu revient à l'heure du serveur avant l'élément suivant
+		// L'horloge avancée pour l'exercice échu revient au jour du banc avant l'élément suivant
 		if($this->clockMoved) {
-			\Clock::reset();
+			$this->setClock(self::DAY);
 			$this->clockMoved = FALSE;
 		}
 
@@ -328,6 +339,7 @@ class AttackBenchTest extends \account\AccountingTest {
 			'cashflowWaiting' => $this->createCashflowForAttach(),
 			'operationsCustomer' => $this->createOperationsCustomer(FALSE),
 			'operationsLettered' => $this->createOperationsCustomer(TRUE),
+			'operationsMerge' => $this->createOperationsMerge(),
 			\thirdParty\ThirdParty::class => $this->createThirdParty(),
 			'thirdPartyCashReceipts' => $this->createThirdPartyCashReceipts(),
 			'operationForAttach' => $this->createOperationForAttach(),
@@ -355,7 +367,7 @@ class AttackBenchTest extends \account\AccountingTest {
 			'elementFinancialYear' => $this->eElementLast['financialYear']['id'],
 			'elementBalanceKey' => $this->getBalanceKey($this->eElementLast),
 			'financialYearNext' => $this->findFinancialYearByYear('2027')['id'],
-			'attachOperations', 'attachThirdParty', 'letteringIds', 'lettering' => $this->inputs[$value],
+			'attachOperations', 'attachThirdParty', 'letteringIds', 'lettering', 'mergeIds', 'mergeHashes' => $this->inputs[$value],
 			default => $value,
 		};
 
@@ -499,6 +511,21 @@ class AttackBenchTest extends \account\AccountingTest {
 		}
 
 		return $eOperationDebit;
+
+	}
+
+	/** Une charge et son règlement du même jour, chacun dans son groupe : ce que le témoin regroupe. */
+	private function createOperationsMerge(): Operation {
+
+		$eOperationCharge = $this->createOperation();
+		$eOperationPayment = $this->createOperation(\account\AccountSetting::BANK_ACCOUNT_CLASS, type: Operation::CREDIT);
+
+		$this->inputs = [
+			'mergeIds' => [$eOperationCharge['id'], $eOperationPayment['id']],
+			'mergeHashes' => [$eOperationCharge['hash'], $eOperationPayment['hash']],
+		];
+
+		return $eOperationCharge;
 
 	}
 

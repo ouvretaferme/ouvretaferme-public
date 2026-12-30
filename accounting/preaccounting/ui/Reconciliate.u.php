@@ -22,20 +22,9 @@ Class ReconciliateUi {
 	 * Un seul balisage, une table par section : table dès 768 px, cartes du socle au téléphone, comme la liste
 	 * des factures. La page n'a qu'une feuille, que `Reconciliate.openSheet()` remplit depuis le `<template>` du rang touché.
 	 */
-	public function list(\structure\Structure $eStructure, \Collection $cCashflow, \Collection $cCash, int $nInvoicing): string {
+	public function list(\structure\Structure $eStructure, \Collection $cCashflow, \Collection $cCash, int $nInvoicing, bool $isConnectionExpired = FALSE, bool $allocatable = FALSE): string {
 
-		$h = '';
-
-		if($nInvoicing > 0) {
-			$h .= '<div class="util-block-info">';
-			$h .= \Asset::image('main', 'facturation-electronique-logo.png', ['class' => 'util-block-icon', 'style' => 'padding: 0.25rem;background-color: #fff1; border-radius: var(--radius);']);
-				$h .= p(
-					"{value} facture est reliée à une facture électronique. En la rapprochant, l'encaissement du montant indiqué sera automatiquement envoyé sur la plateforme agréée et votre client en sera informé.",
-					"{value} factures sont reliées à une facture électronique. En les rapprochant, les factures seront automatiquement enregistrées <b>Encaissées</b> sur la plateforme agréée et votre client en sera informé.",
-					$nInvoicing,
-				);
-			$h .= '</div>';
-		}
+		$h = ($nInvoicing > 0) ? $this->getInvoicingBlock($eStructure, $nInvoicing, $isConnectionExpired) : '';
 
 		// Une barre pour les deux sections : elle additionne les cases cochées de toute la page, et non de la seule table du rang
 		$h .= '<div class="reconciliate-list" data-batch="#batch-reconciliate">';
@@ -62,7 +51,43 @@ Class ReconciliateUi {
 			$h .= '<div class="util-sheet-panel" tabindex="-1"></div>';
 		$h .= '</div>';
 
-		$h .= $this->getBatch($eStructure);
+		$h .= $this->getBatch($eStructure, $allocatable);
+
+		return $h;
+
+	}
+
+	/**
+	 * Ce que le rapprochement déclare à la plateforme agréée. Une connexion expirée ne l'empêche pas : la déclaration attend
+	 * la reconnexion.
+	 */
+	private function getInvoicingBlock(\structure\Structure $eStructure, int $nInvoicing, bool $isConnectionExpired): string {
+
+		if($isConnectionExpired) {
+
+			$h = '<div class="util-block-warning">';
+				$h .= s("La connexion avec {value} a expiré. Vous pouvez rapprocher vos factures, les règlements des factures électroniques seront envoyés sur {value} lorsque la connexion sera rétablie.", \invoicing\PlatformUi::name());
+
+				// Seule une personne qui gère la structure peut se reconnecter
+				if($eStructure->canManage()) {
+					$h .= ' '.s("<link>Reconnectez-vous depuis vos paramètres de facturation électronique</link>.", ['link' => '<a href="'.\structure\StructureUi::urlSettingsInvoicing($eStructure).'">']);
+				}
+
+			$h .= '</div>';
+
+			return $h;
+
+		}
+
+		$h = '<div class="util-block-info">';
+			$h .= \Asset::image('main', 'facturation-electronique-logo.png', ['class' => 'util-block-icon', 'style' => 'padding: 0.25rem;background-color: #fff1; border-radius: var(--radius);']);
+			$h .= p(
+				"{value} facture de vente est électronique. Lorsque vous la rapprocherez, son règlement sera envoyé sur {pdp}. Si votre client est un professionnel en France, il en sera informé.",
+				"{value} factures de vente sont électroniques. Lorsque vous les rapprocherez, leurs règlements seront envoyés sur {pdp} et vos clients professionnels en France en seront informés.",
+				$nInvoicing,
+				['pdp' => \invoicing\PlatformUi::name()],
+			);
+		$h .= '</div>';
 
 		return $h;
 
@@ -213,7 +238,7 @@ Class ReconciliateUi {
 				$h .= '<td class="td-min-content td-vertical-align-top util-table-stack-table-only">'.$document['reasons'][$bit].'</td>';
 			}
 
-			$h .= \main\DesignUi::getListSwipe($this->getSwipe($document['gestures']));
+			$h .= \main\DesignUi::getListSwipe($this->getSwipe($document['swipe']));
 
 			$h .= '<td class="text-end util-table-stack-action util-table-stack-card-only">';
 				$h .= '<a href="#reconciliate-sheet" class="util-link-cover">'.\Asset::icon('chevron-right').'</a>';
@@ -385,7 +410,7 @@ Class ReconciliateUi {
 	 * Ce que la carte, la table et la feuille disent de la pièce proposée, facture ou justificatif, et de ses
 	 * gestes, rangés par clé (`accept`, `reject`, `correct`).
 	 *
-	 * @return array{isReading: bool, thirdParty: string, thirdPartyBadge: string, customerUrl: ?string, reference: string, referenceLink: string, url: string, icon: string, amount: ?float, amountDue: ?float, amountGap: bool, date: ?string, invoice: bool, confidence: ?int, reasons: array<int, string>, form: string, gestures: array}
+	 * @return array{isReading: bool, thirdParty: string, thirdPartyBadge: string, customerUrl: ?string, reference: string, referenceLink: string, url: string, icon: string, amount: ?float, amountDue: ?float, amountGap: bool, date: ?string, invoice: bool, confidence: ?int, reasons: array<int, string>, form: string, gestures: array, swipe: array, sheetForm: string, sheetGestures: array}
 	 */
 	protected function getDocument(\structure\Structure $eStructure, \bank\Cashflow|\cash\Cash $eElement): array {
 
@@ -399,6 +424,8 @@ Class ReconciliateUi {
 			foreach(\proof\ProofUi::SUGGESTION_REASONS as $bit) {
 				$reasons[$bit] = $this->reason($eSuggestion['reason'], $eSuggestion['amountGap'], $bit);
 			}
+
+			$gestures = $this->getPreaccountingGestures($eStructure, $eSuggestion);
 
 			return [
 				'isReading' => FALSE,
@@ -417,7 +444,10 @@ Class ReconciliateUi {
 				'confidence' => $eSuggestion['confidence'],
 				'reasons' => $reasons,
 				'form' => $this->getPaymentMethodForm($eStructure, $eSuggestion),
-				'gestures' => $this->getPreaccountingGestures($eStructure, $eSuggestion),
+				'gestures' => $gestures,
+				'swipe' => $gestures,
+				'sheetForm' => '',
+				'sheetGestures' => $gestures,
 			];
 
 		}
@@ -426,7 +456,9 @@ Class ReconciliateUi {
 		$eProof = $eSuggestionProof['proof'];
 		$proofUi = new \proof\ProofUi();
 
-		$thirdPartyBadge = '<a class="reconciliate-badge badge badge-accounting" href="'.\proof\ProofUi::url($eProof).'">'.\Asset::icon('paperclip').'</a> <div>';
+		$gestures = $proofUi->getSuggestionGestures($eSuggestionProof, 'reconciliate');
+
+		$thirdPartyBadge = '<a class="reconciliate-badge badge badge-accounting" href="'.\proof\ProofUi::urlView($eProof).'">'.\Asset::icon('paperclip').'</a> <div>';
 			$thirdPartyBadge .= '<span class="util-text-ellipsis">'.\proof\ProofUi::getThirdPartyLabel($eProof, withLink: TRUE).'</span>';
 			// Le SIREN lu sur la pièce, celui sur lequel le tiers se reconnaît, et « ? » quand la lecture en doute ;
 			// aucun sous un mouvement d'espèces, qui n'a pas de tiers (`Proof::isCashMovement()`)
@@ -446,8 +478,8 @@ Class ReconciliateUi {
 			'thirdPartyBadge' => $thirdPartyBadge,
 			'customerUrl' => NULL,
 			'reference' => encode(\proof\ProofUi::getName($eProof)),
-			'referenceLink' => '<a href="'.\proof\ProofUi::url($eProof).'"><span class="util-text-ellipsis">'.encode(\proof\ProofUi::getName($eProof)).'</span></a>',
-			'url' => \proof\ProofUi::url($eProof),
+			'referenceLink' => '<a href="'.\proof\ProofUi::urlView($eProof).'"><span class="util-text-ellipsis">'.encode(\proof\ProofUi::getName($eProof)).'</span></a>',
+			'url' => \proof\ProofUi::urlView($eProof),
 			'icon' => 'paperclip',
 			// Une proposition se fait aussi sur un justificatif dont la lecture n'a rendu ni date ni montant
 			'amount' => $eProof['reconciliateAmount'],
@@ -457,8 +489,12 @@ Class ReconciliateUi {
 			'invoice' => FALSE,
 			'confidence' => $eSuggestionProof['confidence'],
 			'reasons' => $reasons,
-			'form' => '',
-			'gestures' => $proofUi->getSuggestionGestures($eSuggestionProof, 'reconciliate'),
+			'form' => $proofUi->getSuggestionAllocate($eSuggestionProof, 'reconciliate'),
+			'gestures' => $gestures,
+			// Le glissé ne montre ni le compte ni la TVA qu'écrit « Rapprocher et enregistrer » : la feuille les montre
+			'swipe' => ($eSuggestionProof['allocate'] === NULL or $eSuggestionProof['allocate']['panel']) ? $gestures : array_diff_key($gestures, ['accept' => TRUE]),
+			'sheetForm' => $proofUi->getSuggestionAllocate($eSuggestionProof, 'reconciliate', 'sheet'),
+			'sheetGestures' => $proofUi->getSuggestionGestures($eSuggestionProof, 'reconciliate', 'sheet'),
 		];
 
 	}
@@ -485,10 +521,10 @@ Class ReconciliateUi {
 	}
 
 	/**
-	 * La feuille d'une proposition : son indice, le tiers et le montant de l'opération en titre, puis, chacune
-	 * vers sa page, la pièce, le client d'une facture et l'opération, chaque critère, le mode de règlement d'une
-	 * facture, et les gestes en cases au doigt. Une valeur que la feuille a déjà dite ne se répète pas sous son
-	 * critère.
+	 * La feuille d'une proposition : son indice, le tiers et le montant de l'opération en titre, puis la pièce,
+	 * un justificatif dans la fenêtre de son document et une facture sur sa page, le client d'une facture et
+	 * l'opération, chacun vers sa page, chaque critère, le mode de règlement d'une facture, et les gestes en
+	 * cases au doigt. Une valeur que la feuille a déjà dite ne se répète pas sous son critère.
 	 */
 	protected function getSheet(\structure\Structure $eStructure, \bank\Cashflow|\cash\Cash $eElement, array $document): string {
 
@@ -540,6 +576,15 @@ Class ReconciliateUi {
 				$h .= '<div class="util-deck-row"><div class="util-deck-row-name flex-align-center flex-wrap">'.implode('', $marks).'</div></div>';
 			}
 
+			if($document['sheetForm'] !== '') {
+				$h .= '<div class="util-deck-row">';
+					$h .= '<div class="util-deck-row-name util-stack">';
+						$h .= '<div>'.s("Compte").'</div>';
+						$h .= $document['sheetForm'];
+					$h .= '</div>';
+				$h .= '</div>';
+			}
+
 			if($document['invoice']) {
 
 				$eSuggestion = $eElement['cSuggestionPreaccounting']->first();
@@ -558,7 +603,7 @@ Class ReconciliateUi {
 
 		$tiles = '';
 
-		foreach($document['gestures'] as $gesture) {
+		foreach($document['sheetGestures'] as $gesture) {
 			$tiles .= \main\DesignUi::getTileLink('a', \Asset::icon($gesture['icon']).$gesture['label'], attributes: $gesture['attributes'], disabled: $gesture['disabled']);
 		}
 
@@ -594,8 +639,8 @@ Class ReconciliateUi {
 	/**
 	 * Ce que la feuille dit sous chaque critère, les deux côtés quand ils se comparent, un seul quand ils sont
 	 * égaux. Le tiers est dans le titre, la référence d'une facture sur la rangée de sa pièce. Ce que la lecture
-	 * d'un justificatif a trouvé, sa référence et son mode de règlement, se lit sur sa fiche, où mène la rangée de
-	 * la pièce : la feuille n'en garde que la marque.
+	 * d'un justificatif a trouvé, sa référence et son mode de règlement, se lit sur sa page, où mène la fenêtre
+	 * qu'ouvre la rangée de la pièce : la feuille n'en garde que la marque.
 	 */
 	protected function getSheetCriterionValue(int $bit, \bank\Cashflow|\cash\Cash $eElement, array $document): string {
 
@@ -662,10 +707,13 @@ Class ReconciliateUi {
 	/**
 	 * La case d'une opération, qui coche le document que la répartition lui donne. `data-batch-name` dit
 	 * sous quel nom la barre l'envoie : `ids[]` pour une facture, `proofs[]` pour un justificatif. Celui-ci
-	 * offre les deux gestes, comme les boutons « Rapprocher » et « Ignorer » de son rang, et la route
-	 * revalide `acceptAttach()` sur chaque justificatif coché.
+	 * offre les gestes de son rang : « Ignorer », et « Rapprocher » ou « Rapprocher et enregistrer », jamais
+	 * les deux (`\proof\ProofUi::getSuggestionGestures()`). Le second porte le formulaire de son rang, d'où la
+	 * barre reprend le compte affiché. La route revalide `acceptAttach()` sur chaque justificatif coché.
 	 */
 	protected function getCheckbox(\bank\Cashflow|\cash\Cash $eElement): string {
+
+		$form = NULL;
 
 		if($eElement['cSuggestionPreaccounting']->notEmpty()) {
 
@@ -683,13 +731,20 @@ Class ReconciliateUi {
 
 		} else {
 
-			$id = $eElement['cSuggestionProof']->first()['id'];
+			$eSuggestionProof = $eElement['cSuggestionProof']->first();
+			$id = $eSuggestionProof['id'];
 			$name = 'proofs[]';
-			$batch = ['accept-ignore', 'accept-reconciliate'];
+
+			if($eSuggestionProof['allocate'] !== NULL and $eSuggestionProof['allocate']['panel'] === FALSE) {
+				$batch = ['accept-ignore', 'accept-allocate'];
+				$form = \proof\ProofUi::getSuggestionAllocateId($eSuggestionProof, 'reconciliate', 'row');
+			} else {
+				$batch = ['accept-ignore', 'accept-reconciliate'];
+			}
 
 		}
 
-		return '<input type="checkbox" name="batch[]" value="'.$id.'" batch-type="reconciliate" oninput="Reconciliate.changeSelection(this)" data-batch-name="'.$name.'" data-batch-amount="'.$eElement['reconciliateAmount'].'" data-batch="'.implode(' ', $batch).'"/>';
+		return '<input type="checkbox" name="batch[]" value="'.$id.'" batch-type="reconciliate" oninput="Reconciliate.changeSelection(this)" data-batch-name="'.$name.'" data-batch-amount="'.$eElement['reconciliateAmount'].'" data-batch="'.implode(' ', $batch).'"'.(($form === NULL) ? '' : ' data-batch-form="'.$form.'"').'/>';
 
 	}
 
@@ -728,7 +783,7 @@ Class ReconciliateUi {
 	 *
 	 * @return array{customer: \selling\Customer|\thirdParty\ThirdParty, customerUrl: ?string, reference: string, name: string, url: string, date: ?string}
 	 */
-	protected function getPreaccountingParts(Suggestion $eSuggestion): array {
+	public function getPreaccountingParts(Suggestion $eSuggestion): array {
 
 		if($eSuggestion['invoice']->notEmpty()) { // Rapprochement avec des "restes" de facture
 
@@ -739,6 +794,7 @@ Class ReconciliateUi {
 				'name' => \selling\InvoiceUi::getName($eSuggestion['invoice']),
 				'url' => \selling\InvoiceUi::url($eSuggestion['invoice']),
 				'date' => $eSuggestion['invoice']['date'],
+				'isCreditNote' => $eSuggestion['invoice']->isCreditNote(),
 			];
 
 		} else if($eSuggestion['source'] === Suggestion::INVOICE) { // Rapprochement avec un paiement de facture
@@ -750,6 +806,7 @@ Class ReconciliateUi {
 				'name' => \selling\InvoiceUi::getName($eSuggestion['payment']['invoice']),
 				'url' => \selling\InvoiceUi::url($eSuggestion['payment']['invoice']),
 				'date' => $eSuggestion['payment']['invoice']['date'],
+				'isCreditNote' => $eSuggestion['payment']['invoice']->isCreditNote(),
 			];
 
 		} else if($eSuggestion['source'] === \payment\Payment::INVOICING) { // Rapprochement avec une facture électronique
@@ -767,7 +824,7 @@ Class ReconciliateUi {
 
 			// La marque de la facture électronique reste sur la ligne de son nom, que la cellule coupe
 			$reference = '<a href="'.\invoicing\InvoicingUi::url($eSuggestion['invoicing']).'"><span class="util-text-ellipsis">';
-				$reference .= \invoicing\InvoicingUi::getName($eSuggestion['invoicing']);
+				$reference .= \invoicing\InvoicingUi::getShortName($eSuggestion['invoicing']);
 				$reference .= \Asset::image('main', 'facturation-electronique-logo.png', ['style' => 'height: 1rem; margin-left: 0.5rem;']);
 			$reference .= '</span></a>';
 
@@ -778,6 +835,7 @@ Class ReconciliateUi {
 				'name' => \invoicing\InvoicingUi::getName($eSuggestion['invoicing']),
 				'url' => \invoicing\InvoicingUi::url($eSuggestion['invoicing']),
 				'date' => $eSuggestion['invoicing']['date'],
+				'isCreditNote' => $eSuggestion['invoicing']->isCreditNote(),
 			];
 
 		}
@@ -878,7 +936,7 @@ Class ReconciliateUi {
 			'reject' => ['label' => s("Ignorer"), 'icon' => 'hand-thumbs-down', 'disabled' => FALSE, 'attributes' => [
 				'data-ajax' => \structure\StructureUi::urlConnected('/preaccounting/suggestion:doIgnore', $eStructure),
 				'post-id' => $eSuggestion['id'],
-				'data-confirm' => s("Confirmez-vous ignorer ce rapprochement ? Il ne vous sera plus jamais proposé."),
+				'data-confirm' => s("Ignorer ce rapprochement ? Il ne vous sera plus proposé."),
 			]],
 		];
 
@@ -1076,7 +1134,7 @@ Class ReconciliateUi {
 
 	}
 
-	public function getBatch(\structure\Structure $eStructure): string {
+	public function getBatch(\structure\Structure $eStructure, bool $allocatable = FALSE): string {
 
 		$urlIgnore = \structure\StructureUi::urlConnected('/preaccounting/suggestion:doIgnoreCollection', $eStructure);
 		$title = s("Pour les suggestions sélectionnées");
@@ -1090,12 +1148,24 @@ Class ReconciliateUi {
 		$menu .= '</div>';
 
 
-		$menu .= '<a data-ajax="'.\structure\StructureUi::urlBase($eStructure).'/preaccounting/suggestion:reconciliate" data-ajax-method="get" data-batch-test="accept-reconciliate" data-batch-contains="get" data-batch-not-contains="hide" class="batch-item">';
+		// Une ligne offre « Rapprocher » ou « Rapprocher et enregistrer », jamais les deux, selon l'exercice de son opération,
+		// et une sélection qui mêle les deux gestes n'en offre aucun : chacun ne s'affiche que si toutes les lignes cochées
+		// l'offrent. Sans aucune ligne qui s'écrive d'un clic, le menu reste celui de « Rapprocher » seul
+		$menu .= '<a data-ajax="'.\structure\StructureUi::urlBase($eStructure).'/preaccounting/suggestion:reconciliate" data-ajax-method="get" data-batch-test="accept-reconciliate" data-batch-contains="get" data-batch-not-contains="hide"'.($allocatable ? ' data-batch-not-only="hide"' : '').' class="batch-item">';
 			$menu .= \Asset::icon('hand-thumbs-up');
 			$menu .= '<span>'.s("Rapprocher").' '.\main\DesignUi::getCounter('', class: 'batch-item-count', attributes: ['data-batch-test' => 'accept-reconciliate', 'data-batch-contains' => 'count', 'data-batch-only' => 'hide']).'</span>';
 		$menu .= '</a>';
 
-		$menu .= '<a data-ajax="'.$urlIgnore.'" data-batch-test="accept-ignore" data-batch-contains="post" data-batch-not-contains="hide" data-confirm="'.s("Confirmez-vous ignorer ces suggestions ? Elles ne vous seront plus jamais proposées.").'"  class="batch-ignore batch-item">';
+		if($allocatable) {
+
+			$menu .= '<a data-ajax="'.\structure\StructureUi::urlBase($eStructure).'/preaccounting/suggestion:allocate" data-ajax-method="get" data-batch-test="accept-allocate" data-batch-contains="get" data-batch-not-contains="hide" data-batch-not-only="hide" class="batch-item">';
+				$menu .= \Asset::icon('hand-thumbs-up');
+				$menu .= '<span>'.s("Rapprocher et enregistrer").'</span>';
+			$menu .= '</a>';
+
+		}
+
+		$menu .= '<a data-ajax="'.$urlIgnore.'" data-batch-test="accept-ignore" data-batch-contains="post" data-batch-not-contains="hide" data-confirm="'.s("Ignorer ces suggestions ? Elles ne vous seront plus proposées.").'"  class="batch-ignore batch-item">';
 			$menu .= \Asset::icon('hand-thumbs-down');
 			$menu .= '<span>'.s("Ignorer").' '.\main\DesignUi::getCounter('', class: 'batch-item-count', attributes: ['data-batch-test' => 'accept-ignore', 'data-batch-contains' => 'count', 'data-batch-only' => 'hide']).'</span>';
 		$menu .= '</a>';
@@ -1174,6 +1244,80 @@ Class ReconciliateUi {
 		return new \Panel(
 			id: 'panel-suggestion-reconciliate',
 			title: s("Valider les suggestions de rapprochement"),
+			body: $h
+		);
+
+	}
+
+	/**
+	 * La confirmation de « Rapprocher et enregistrer » sur les lignes cochées : chaque opération avec le compte et la
+	 * TVA que son écriture prend, ceux que sa ligne affichait. Le formulaire reposte le compte retenu, celui que la
+	 * personne voit ici.
+	 */
+	public function allocate(\structure\Structure $eStructure, \Collection $cSuggestionProof): \Panel {
+
+		$urlAllocate = \structure\StructureUi::urlConnected('/preaccounting/suggestion:doAllocateCollection', $eStructure);
+		$proofUi = new \proof\ProofUi();
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax($urlAllocate, ['id' => 'suggestion-allocate']);
+
+			$h .= '<p>'.p("Vous rapprochez le justificatif de son opération et enregistrez l'opération au livre avec ce compte.", "Vous rapprochez chaque justificatif de son opération et enregistrez chaque opération au livre avec son compte.", $cSuggestionProof->count()).'</p>';
+
+			// Au téléphone, chaque opération se lit en carte, comme les articles d'une facture reçue (`\invoicing\LineUi`) :
+			// l'opération et sa date sur la première rangée, le montant et le compte à parts égales sur la seconde
+			$h .= '<table class="util-table-stack util-table-stack-equal util-table-stack-equal-head util-table-stack-equal-head-plain util-list-cards util-list-cards-plain">';
+
+				$h .= '<thead>';
+					$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
+						$h .= '<th>'.s("Montant (€)").'</th>';
+						$h .= '<th>'.s("Compte").'</th>';
+					$h .= '</tr>';
+					$h .= '<tr>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Date").'</th>';
+						$h .= '<th>'.s("Opération").'</th>';
+						$h .= '<th class="text-end">'.s("Montant (€)").'</th>';
+						$h .= '<th>'.s("Compte").'</th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
+
+				$h .= '<tbody>';
+
+				foreach($cSuggestionProof as $eSuggestionProof) {
+
+					$eCashflow = $eSuggestionProof['cashflow'];
+					$eAccount = $eSuggestionProof['allocate']['eAccount'];
+
+					$h .= '<tr>';
+						$h .= '<td class="util-table-stack-table-only">'.\util\DateUi::numeric($eCashflow['date']).'</td>';
+						$h .= '<td class="util-list-subject">';
+							$h .= encode($eCashflow->getMemo());
+							$h .= '<div class="util-annotation util-table-stack-card-only">'.\util\DateUi::numeric($eCashflow['date']).'</div>';
+						$h .= '</td>';
+						$h .= '<td class="text-end" data-label="'.s("Montant (€)").'">'.\util\TextUi::number(abs($eCashflow['amount']), 2).'</td>';
+						$h .= '<td data-label="'.s("Compte").'">';
+							$h .= '<div>'.encode($eAccount['class'].' '.$eAccount['description']).'</div>';
+							$h .= '<div class="util-annotation">'.$proofUi->getSuggestionAllocateVat($eSuggestionProof['allocate']).'</div>';
+						$h .= '</td>';
+					$h .= '</tr>';
+
+					$h .= $form->hidden('proofs[]', $eSuggestionProof);
+					$h .= $form->hidden('account['.$eSuggestionProof['id'].']', $eAccount['class']);
+
+				}
+
+				$h .= '</tbody>';
+
+			$h .= '</table>';
+
+			$h .= $form->submit(\Asset::icon('hand-thumbs-up').' '.s("Rapprocher et enregistrer"), ['data-waiter' => s("Enregistrement en cours...")]);
+
+		$h .= $form->close();
+
+		return new \Panel(
+			id: 'panel-suggestion-allocate',
+			title: p("Rapprocher et enregistrer {value} opération", "Rapprocher et enregistrer {value} opérations", $cSuggestionProof->count()),
 			body: $h
 		);
 

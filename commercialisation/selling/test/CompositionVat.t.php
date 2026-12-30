@@ -76,7 +76,7 @@ class CompositionVatTest extends \dev\TransactionTest {
 
 		$panel = $this->panel($eProduct);
 		$this->assertFalse(str_contains($panel, 'compositionOf='), 'aucun lien vers le formulaire de composition');
-		$this->assertTrue(str_contains($panel, 'Informations requises par rapport à la TVA pour votre structure'), 'la question de la TVA à la place');
+		$this->assertTrue(str_contains($panel, 'Renseignez la TVA de votre structure pour créer une composition'), 'la question de la TVA à la place');
 
 	}
 
@@ -88,7 +88,7 @@ class CompositionVatTest extends \dev\TransactionTest {
 
 		$panel = $this->panel($eProduct);
 		$this->assertTrue(str_contains($panel, 'compositionOf=1'), 'le bouton mène à la composition');
-		$this->assertFalse(str_contains($panel, 'Informations requises par rapport à la TVA'), 'aucune question de TVA');
+		$this->assertFalse(str_contains($panel, 'Renseignez la TVA de votre structure pour créer une composition'), 'aucune question de TVA');
 
 	}
 

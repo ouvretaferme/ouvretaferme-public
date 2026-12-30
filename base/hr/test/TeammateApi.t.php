@@ -132,6 +132,28 @@ class TeammateApiTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Le planning n'existe que chez un producteur (`Teammate::acceptCreate()`). F1 devient une structure de type
+	 * boutique le temps de la méthode, dans la transaction du test.
+	 */
+	public function testNonProducerIsRejected(): void {
+
+		$eUser = $this->getUserMember();
+
+		// Par le modèle, sans `build()` : le type d'une structure ne se change par aucun formulaire, et c'est l'état
+		// d'une structure qui n'est pas un producteur que ce cas veut poser.
+		\structure\Structure::model()
+			->whereId($this->eStructure)
+			->update(['type' => \structure\Structure::SHOP]);
+
+		$response = $this->callApi('POST', 'teammate', body: ['user' => $eUser['id']]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_create', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST teammate']['precondition']['accept_create'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
 	public function testNotFound(): void {
 
 		$this->assertEquals(404, $this->callApi('GET', 'teammate/{id}', get: ['id' => 999999999])['status']);

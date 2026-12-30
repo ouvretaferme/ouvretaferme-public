@@ -38,6 +38,8 @@ new AdaptativeView('create', function($data, PanelTemplate $t) {
 new JsonView('doCreate', function($data, AjaxTemplate $t) {
 
 	$t->qs('#proof-deposit [data-proof-deposit="'.$data->row.'"]')->innerHtml(new \proof\ProofUi()->getDepositCells($data->e, $data->name, FALSE, $data->converted));
+	// La ligne porte le justificatif qu'elle a créé : le retrait d'une page la retrouve par lui (doDeleteFile)
+	$t->qs('#proof-deposit [data-proof-deposit="'.$data->row.'"]')->setAttribute('data-proof-row', $data->e['id']);
 
 	if($data->page > 0) {
 		$t->qs('#proof-deposit [data-proof-page="'.$data->page.'"]')->outerHtml(new \proof\ProofUi()->getPage($data->e['cFile']->first(), 'deposit'));
@@ -92,9 +94,13 @@ new JsonView('doCreateFile', function($data, AjaxTemplate $t) {
 
 new JsonView('doDeleteFile', function($data, AjaxTemplate $t) {
 
-	$t->qs('#proof-deposit [data-proof-file="'.$data->e['id'].'"]')->remove();
+	$t->qsa(\proof\ProofUi::getDepositGoneSelector($data->eProof))->remove();
 
-	$row = '#proof-deposit .proof-deposit-row:has([data-proof="'.$data->e['proof']['id'].'"])';
+	$row = '#proof-deposit .proof-deposit-row[data-proof-row="'.$data->e['proof']['id'].'"]';
+
+	if($data->fw->ko()) {
+		$t->js()->errors($data->fw);
+	}
 
 	if($data->eProof->empty()) {
 		$t->qs($row)->remove();

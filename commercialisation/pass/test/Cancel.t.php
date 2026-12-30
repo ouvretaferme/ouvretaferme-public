@@ -2,11 +2,15 @@
 namespace pass;
 
 /**
- * « Résilier » un abonnement (`PassLib::cancel()`), dans ses trois cas : rien de livré ni de facturé, la vente est
- * annulée ; rien de livré mais des acomptes encaissés, chacun reçoit son avoir d'acompte et son remboursement, le
- * même jour ; une livraison faite ou la finale émise, la finale corrigée par l'avoir des livraisons annulées. Puis
- * ce que l'abonnement résilié accepte encore : un règlement qui ramène au dû, jamais au-delà, un encaissement de
+ * « Résilier » un abonnement (`PassLib::cancel()`), dans ses trois cas : rien de livré ni de réglé, la vente est
+ * annulée ; rien de livré mais des acomptes encaissés, chacun reçoit son avoir d'acompte et son remboursement, puis
+ * la vente son avoir, le même jour ; une livraison faite ou la finale émise, la vente corrigée par l'avoir des livraisons
+ * annulées, facturé quand elle a sa finale, que l'acompte facturé fait émettre. Sans aucune facture :
+ * `CancelNotInvoiced`.
+ *
+ * Puis ce que l'abonnement résilié accepte encore : un règlement qui ramène au dû, jamais au-delà, un encaissement de
  * prestataire qui fait un trop-perçu sans facture d'acompte, et « Rembourser » ce trop-perçu (`refundOverpaid()`).
+ * Le panneau annonce les pièces que le geste émet, avec leur montant.
  *
  * L'offre : 30 € pour six livraisons à la demande, 5 € par livraison, faites le jour du geste.
  *
@@ -36,7 +40,8 @@ class CancelTest extends PassFixtureTest {
 
 	/**
 	 * Rien de livré, deux acomptes de 10 € : deux avoirs d'acompte, miroirs négatifs de leur acompte, qui le citent
-	 * (`creditNoteOf`) et portent chacun le remboursement noté au geste. Plus rien n'est dû.
+	 * (`creditNoteOf`) et portent chacun le remboursement noté au geste. L'avoir de la vente la solde, sans rien rendre de
+	 * plus. Plus rien n'est dû.
 	 */
 	public function testDeposits(): void {
 
@@ -93,13 +98,16 @@ class CancelTest extends PassFixtureTest {
 		$ePass = PassLib::getById($ePass['id']);
 		$eSale = \selling\SaleLib::getById($eSale['id']);
 
-		$this->assertEquals(\selling\Sale::CANCELED, $eSale['preparationStatus'], 'la vente est annulée');
+		$this->assertEquals(\selling\Sale::DELIVERED, $eSale['preparationStatus'], 'réglée, la vente reste');
 		$this->assertEquals(\selling\Sale::NOT_PAID, $eSale['paymentStatus'], 'les acomptes rendus, la vente n\'est plus payée en partie');
 
-		// Les acomptes rendus, aucune facture finale ne vient les reprendre : ni la passe des finales manquantes, ni un
-		// règlement qui arrive ensuite (`invoiceOnPayment()`)
-		PassLib::invoiceMissing();
-		$this->assertTrue(\selling\SaleLib::getById($eSale['id'])['invoice']->empty(), 'aucune finale ne reprend les avoirs d\'acompte');
+		$cSaleCredit = $this->getCreditNotes($eSale);
+
+		$this->assertEquals([-30.0], array_values($cSaleCredit->getColumn('priceIncludingVat')), 'un avoir de tout l\'abonnement la solde');
+		$this->assertEquals([TRUE, 0.0], [$cSaleCredit->first()['invoice']->empty(), $this->getPaidOn($cSaleCredit->first())], 'sans facture, et sans remboursement : les avoirs d\'acompte ont tout rendu');
+
+		// Les acomptes rendus, aucune facture finale ne vient les reprendre
+		$this->assertTrue($eSale['invoice']->empty(), 'aucune finale ne reprend les avoirs d\'acompte');
 		$this->assertEquals(0.0, PaymentLib::getDue($ePass, $eSale), 'plus rien n\'est dû');
 		$this->assertEquals(0.0, PaymentLib::getOverpaid($ePass, $eSale));
 		$this->assertTrue(PaymentLib::getByPass($ePass)->empty(), 'les échéances sont retirées');
@@ -107,9 +115,9 @@ class CancelTest extends PassFixtureTest {
 		$this->assertTrue($this->addPayment($eSale, 10.0), 'un règlement après le remboursement est refusé');
 
 		// La finale reprendrait toute facture d'acompte non annulée, avoirs compris (`InvoiceLib::handleDepositsBeforeCreate()`) :
-		// la vente annulée n'en reçoit plus, même au passage du règlement
-		PassLib::invoiceOnPayment(\selling\SaleLib::getById($eSale['id']));
-		$this->assertTrue(\selling\SaleLib::getById($eSale['id'])['invoice']->empty(), 'aucune finale ne reprend les avoirs d\'acompte');
+		// l'abonnement résilié ne se facture plus
+		$this->assertEquals([\FailAction::class, ['Invoice::sales.passCanceled']], $this->describeAction($this->postInvoice($eSale)), 'la facture est refusée, plus aucune livraison n\'étant à facturer');
+		$this->assertTrue(\selling\SaleLib::getById($eSale['id'])['invoice']->empty(), 'et rien ne s\'écrit');
 
 		// Un acompte n'a qu'un avoir
 		$this->assertTrue($this->throws(fn() => \selling\InvoiceLib::createDepositCreditNote(
@@ -120,6 +128,34 @@ class CancelTest extends PassFixtureTest {
 
 		$eInvoiceCorrected = \selling\InvoiceLib::getCorrectedByCreditNote(\selling\InvoiceLib::getById($cInvoiceCredit->first()['id'], \selling\Invoice::getSelection()));
 		$this->assertEquals([$cInvoiceCredit->first()['creditNoteOf']['id']], $eInvoiceCorrected->getIds(), 'l\'avoir cite son acompte (BT-25)');
+
+	}
+
+	/**
+	 * Réglée en entier, un seul acompte facturé, la souscription reçoit sa facture finale à la résiliation, qui reprend
+	 * l'acompte. Le client l'ayant réglée, elle porte la date de son émission, et non celle de la dernière échéance, encore à
+	 * venir.
+	 */
+	public function testFinalSettled(): void {
+
+		$ePass = $this->subscribe($this->createOffer(), ['payments' => 3] + $this->getPaid(\Clock::date()));
+
+		// Sans les factures du décor, qui solderaient l'abonnement avant sa résiliation
+		$this->assertFalse($this->fails(fn() => \payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($ePass['sale']['id']), new \Collection([$this->getPayment(20.0)]))), 'décor : soldé');
+
+		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+
+		$this->assertDecorPresent(
+			$eSale['paymentStatus'] === \selling\Sale::PAID and $eSale['invoice']->empty() and \selling\Invoice::model()->whereDepositSale($eSale)->count() === 1,
+			'la souscription réglée, son premier règlement seul facturé'
+		);
+
+		$this->assertTrue(PassLib::cancel($this->getReason($ePass, 1)), 'résilié après la première livraison');
+
+		$eInvoice = \selling\InvoiceLib::getById(\selling\SaleLib::getById($eSale['id'])['invoice']['id']);
+
+		$this->assertTrue(PaymentLib::getByPass($ePass)->last()['dueAt'] > \Clock::date(), 'témoin : la dernière échéance est à venir');
+		$this->assertEquals([\Clock::date(), \Clock::date()], [$eInvoice['date'], $eInvoice['dueDate']], 'la facture est à régler le jour de son émission');
 
 	}
 
@@ -189,7 +225,7 @@ class CancelTest extends PassFixtureTest {
 		$this->assertEquals([10.0], array_values(PaymentLib::getByPass($ePass)->getColumn('amount')), 'l\'échéance réglée reste entière, les autres sont retirées');
 
 		// Le trop-perçu, plus petit que l'avoir, y est rendu en partie : la fiche dit le compte soldé, sans rien à
-		// régler ni à rendre (`PassUi::getRecordCreditedAmount()`), et l'avoir ce qui en est remboursé
+		// régler ni à rendre (`PassUi::getRecordPayment()`), et l'avoir ce qui en est remboursé
 		$overpaid = round(10.0 - $delivered, 2);
 
 		$this->assertTrue(PassLib::refundOverpaid($ePass, $this->getRefund()));
@@ -198,6 +234,7 @@ class CancelTest extends PassFixtureTest {
 
 		$this->assertEquals(0.0, PaymentLib::getOverpaid($ePass, $eSale), 'rien à rendre');
 		$this->assertEquals(0.0, round(PaymentLib::getDue($ePass, $eSale) - PaymentLib::getPaid($eSale), 2), 'rien à régler');
+		$this->assertEquals([[10.0, TRUE]], $this->readPayments($ePass), 'l\'échéance réglée reste entière : l\'avoir porte le remboursement');
 
 		// La fiche lit les avoirs une fois et les passe : le réglé et le trop-perçu sont ceux qui les relisent
 		$cSaleCredit = PaymentLib::getCreditNotes($eSale);
@@ -294,12 +331,9 @@ class CancelTest extends PassFixtureTest {
 		$this->assertEquals([10.0, 10.0, 10.0], array_values($ePass['cPayment']->getColumn('amount')), 'les échéances restent');
 		$this->assertEquals([TRUE, TRUE, TRUE], array_values($ePass['cPayment']->getColumn('paid')), 'toutes réglées');
 
-		// La rangée Règlement de la fiche dit le reçu sur les échéances, comme l'échéancier, puis le remboursé, et la tête
-		// le réglé qui reste après lui
 		$ePassFiche = $this->getFiche($ePass);
 
-		$this->assertEquals([30.0, 30.0, 10.0], [$ePassFiche['paymentPaid'], $ePassFiche['paymentTotal'], $ePassFiche['creditNotesRefunded']], 'reçu sur échéances, puis remboursé');
-		$this->assertEquals(round($ePassFiche['paymentPaid'] - $ePassFiche['creditNotesRefunded'], 2), $ePassFiche['paid'], 'le réglé de la tête est le reçu moins le remboursé');
+		$this->assertEquals([30.0, 30.0, 20.0], [$ePassFiche['paymentPaid'], $ePassFiche['paymentTotal'], $ePassFiche['paid']], 'reçu sur échéances, et le réglé net des 10 € remboursés');
 
 	}
 
@@ -325,13 +359,7 @@ class CancelTest extends PassFixtureTest {
 		$this->doneDeliveries($ePassOverpaid, 2);
 		$this->assertTrue(PassLib::cancel($this->getReason($ePassOverpaid, 4)));
 
-		$data = $this->getConsoleData();
-
-		$cPass = new \Collection();
-
-		foreach($data->ccPass as $cPassOffer) {
-			$cPass->mergeCollection($cPassOffer, reindex: FALSE);
-		}
+		$cPass = $this->getConsoleData()->cPassFound;
 
 		$expected = [
 			// Ses avoirs couvrent la finale : la fiche le dit payé (`PaymentLib::isFinalCovered()`)
@@ -360,14 +388,15 @@ class CancelTest extends PassFixtureTest {
 
 		}
 
-		$this->assertFalse($cPass[$ePassCanceled['id']]->isPaid(), 'témoin : la vente du résilié reste « Payée partiellement »');
+		$this->assertEquals(\selling\Sale::PARTIAL_PAID, $cPass[$ePassCanceled['id']]['sale']['paymentStatus'], 'témoin : la vente du résilié reste « Payée partiellement »');
 		$this->assertEquals(NULL, $cPass[$ePassCanceled['id']]['paymentLate'], 'le résilié soldé n\'a pas d\'échéance en retard');
 
 	}
 
 	/**
-	 * Réglé d'une échéance sur trois, l'abonné est sur la feuille de distribution « À régler » de ce qui reste, 20 €, et
-	 * l'export écrit le même reste.
+	 * Réglé de la première échéance sur trois le jour de l'ajout, l'abonné ne doit rien encore : la feuille de
+	 * distribution le dit « À jour », comme la pastille de la console, et l'export n'écrit aucun reste. Les deux autres
+	 * échéances sont à venir (`PaymentLib::fillLate()`).
 	 */
 	public function testSheetRemaining(): void {
 
@@ -375,19 +404,21 @@ class CancelTest extends PassFixtureTest {
 		$date = $this->getDeliveries($ePass)->first()['date'];
 
 		$cDelivery = DeliveryLib::getByDate($this->eStructure, $date);
-		PaymentLib::fillSettledByPasses($cDelivery->getColumnCollection('pass'));
+		PaymentLib::fillLate(new \Collection([$cDelivery->getColumnCollection('pass')]));
+
+		$this->assertFalse($cDelivery->first()['pass']['isSettled'], 'témoin : il reste deux échéances à régler');
 
 		$ccDelivery = DeliveryLib::groupByCustomer($cDelivery);
 
-		$html = new DeliveryUi()->getPdf($this->eStructure, $date, $ccDelivery, $cDelivery->count(), 1, DeliveryLib::getSummary($cDelivery), new \Collection(), FALSE);
+		$html = new DeliveryUi()->getPdf($this->eStructure, $date, $ccDelivery, $cDelivery->count(), 0, DeliveryLib::getSummary($cDelivery), new \Collection(), FALSE);
 
 		// La feuille est un document imprimé remis aux livreurs : son texte est le contrat
-		$this->assertTrue(str_contains($html, 'À régler '.\util\TextUi::money(20.0)), 'la feuille dit le reste');
-		$this->assertFalse(str_contains($html, 'À régler '.\util\TextUi::money(30.0)), 'et non le prix');
+		$this->assertTrue(str_contains($html, 'À jour'), 'la feuille le dit à jour');
+		$this->assertFalse(str_contains($html, 'À régler'), 'et rien à régler');
 
 		$export = new DeliveryUi()->getExport($ccDelivery, $date);
 
-		$this->assertEquals([\util\TextUi::csvNumber(20.0)], array_values(array_filter(array_column(array_slice($export, 1), 11))), 'l\'export écrit le même reste');
+		$this->assertEquals([], array_values(array_filter(array_column(array_slice($export, 1), 11))), 'l\'export n\'écrit aucun reste');
 
 	}
 
@@ -465,6 +496,124 @@ class CancelTest extends PassFixtureTest {
 	}
 
 	/**
+	 * Deux livraisons faites sur six : la résiliation émet l'avoir des quatre livraisons annulées, 20 €, que le client ait
+	 * réglé ou non. Un acompte facturé la fait précéder de la finale de tout l'abonnement, 30 €, qui le reprend. Le panneau
+	 * annonce ces pièces et leur montant, puis ce que le client a réglé au-delà des deux livraisons faites, 20 €, ou ce qu'il
+	 * en doit encore, 10 €, comme la fiche une fois résilié.
+	 */
+	public function testCancelAnnouncesFinal(): void {
+
+		$cases = [
+			'rien réglé' => [[], TRUE, 0.0, 0.0, 10.0],
+			'réglé en entier, sans facture' => [$this->getPaid(\Clock::date()), FALSE, 0.0, 20.0, 0.0],
+			'un acompte facturé' => [['payments' => 3] + $this->getPaid(\Clock::date()), TRUE, 30.0, 0.0, 0.0],
+			'réglé en entier, la finale déjà émise' => [$this->getPaid(\Clock::date()), TRUE, 0.0, 20.0, 0.0],
+		];
+
+		foreach($cases as $case => [$input, $invoiced, $final, $overpaid, $remaining]) {
+
+			$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL] + $input, invoiced: $invoiced);
+			$this->doneDeliveries($ePass, 2);
+
+			$ePassReason = $this->getReason($ePass);
+			$eInvoiceBefore = \selling\SaleLib::getById($ePass['sale']['id'])['invoice'];
+
+			$effects = $this->getEffects($ePass, $ePassReason);
+			$announced = $this->getAnnounced($ePass, $ePassReason);
+
+			$this->assertTrue(PassLib::cancel($ePassReason), $case.' : résilié');
+
+			$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+			$emitted = $eSale['invoice']->is($eInvoiceBefore) ? 0.0 : \selling\InvoiceLib::getById($eSale['invoice']['id'])['priceIncludingVat'];
+
+			$this->assertEquals([$final, 20.0], [$emitted, -$this->getCreditNotes($eSale)->sum('priceIncludingVat')], $case.' : la finale et l\'avoir émis');
+			$this->assertEquals([$final, 20.0, $overpaid, $remaining], [$effects['final'], $effects['credit'], $effects['overpaid'], $effects['remaining']], $case.' : le panneau les annonce, avec le trop-perçu ou le reste dû');
+
+			$ePassFiche = $this->getFiche($ePass);
+			$this->assertEquals([$overpaid, $remaining], [$ePassFiche['overpaid'], $ePassFiche->getSettledRemaining()], $case.' : ce que la fiche dit une fois résilié');
+
+			$this->assertEquals($final > 0.0, str_contains($announced, s("<b>Une facture de {value}</b>, le prix de l'abonnement, est émise aujourd'hui.", \util\TextUi::money(30.0))), $case.' : la facture et son montant');
+			$this->assertTrue(str_contains($announced, p("<b>Un avoir de {amount}</b>, le prix de cette livraison, est créé.", "<b>Un avoir de {amount}</b>, le prix de ces livraisons, est créé.", 4, ['amount' => \util\TextUi::money(20.0)])), $case.' : l\'avoir et son montant');
+			$this->assertEquals($overpaid > 0.0, str_contains($announced, s("<b>{value} réglés en trop</b> sont à rembourser au client.", \util\TextUi::money(20.0))), $case.' : le trop-perçu et son montant');
+			$this->assertEquals($remaining > 0.0, str_contains($announced, s("Le client doit encore <b>{value}</b>.", \util\TextUi::money(10.0))), $case.' : ce qu\'il doit encore');
+
+		}
+
+	}
+
+	/**
+	 * Sans livraison prise, la résiliation émet un avoir par facture d'acompte, puis celui de l'abonnement, sans finale : le
+	 * panneau nomme chaque acompte corrigé, son montant, l'avoir de l'abonnement, et ce qui est rendu au client. La vente
+	 * reste.
+	 */
+	public function testCancelAnnouncesDeposits(): void {
+
+		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL, 'payments' => 3] + $this->getPaid(\Clock::date()));
+		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+
+		$this->assertFalse($this->addPayment($eSale, 10.0), 'décor : un second acompte');
+
+		$cInvoiceDeposit = \selling\Invoice::model()
+			->select(['id', 'number', 'priceIncludingVat'])
+			->whereDepositSale($eSale)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		$this->assertEquals([10.0, 10.0], $cInvoiceDeposit->getColumn('priceIncludingVat'), 'décor : deux acomptes de 10 €');
+
+		$ePassReason = $this->getReason($ePass);
+		$announced = $this->getAnnounced($ePass, $ePassReason);
+
+		$this->assertEquals(0.0, $this->getEffects($ePass, $ePassReason)['final'], 'aucune finale annoncée');
+
+		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
+			$this->assertTrue(str_contains($announced, s("<b>Un avoir de {amount}</b> corrige la facture d'acompte {number}.", ['amount' => \util\TextUi::money(10.0), 'number' => encode($eInvoiceDeposit['number'])])), 'l\'avoir de l\'acompte '.$eInvoiceDeposit['number']);
+		}
+
+		$this->assertTrue(str_contains($announced, p("<b>Un avoir de {amount}</b>, le prix de cette livraison, est créé.", "<b>Un avoir de {amount}</b>, le prix de ces livraisons, est créé.", 6, ['amount' => \util\TextUi::money(30.0)])), 'l\'avoir de l\'abonnement');
+		$this->assertTrue(str_contains($announced, s("<b>{value} reçus</b> sont à rendre au client, et leur remboursement est noté aujourd'hui.", \util\TextUi::money(20.0))), 'ce qui est à rendre');
+		$this->assertFalse(str_contains($announced, s("La vente de l'abonnement est annulée.")), 'la vente, réglée, n\'est pas dite annulée');
+
+		$this->assertTrue(PassLib::cancel($ePassReason, $this->getRefund()), 'résilié');
+
+		$cInvoiceCredit = \selling\Invoice::model()
+			->select(['id', 'creditNoteOf', 'priceIncludingVat'])
+			->whereDepositSale($eSale)
+			->whereCreditNoteOf('!=', NULL)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		$this->assertEquals($cInvoiceDeposit->getColumn('id'), $cInvoiceCredit->getColumnCollection('creditNoteOf')->getIds(), 'un avoir par acompte annoncé');
+		$this->assertEquals([-10.0, -10.0], $cInvoiceCredit->getColumn('priceIncludingVat'), 'au montant annoncé');
+
+		$eSale = \selling\SaleLib::getById($eSale['id']);
+		$this->assertEquals(\selling\Sale::DELIVERED, $eSale['preparationStatus'], 'la vente reste');
+		$this->assertTrue($eSale['invoice']->empty(), 'sans finale');
+		$this->assertEquals([-30.0], array_values($this->getCreditNotes($eSale)->getColumn('priceIncludingVat')), 'son avoir au montant annoncé');
+		$this->assertEquals(0.0, PaymentLib::getPaid($eSale), 'les 20 € reçus sont rendus');
+
+	}
+
+	/** Rien de réglé ni de livré : la vente est annulée sans avoir ni remboursement, et le panneau le dit. */
+	public function testCancelAnnouncesSaleCanceled(): void {
+
+		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL], invoiced: FALSE);
+
+		$ePassReason = $this->getReason($ePass);
+		$announced = $this->getAnnounced($ePass, $ePassReason);
+
+		$this->assertTrue(str_contains($announced, s("La vente de l'abonnement est annulée.")), 'le panneau dit la vente annulée');
+		$this->assertEquals([FALSE, FALSE], [str_contains($announced, '<b>Un avoir'), str_contains($announced, 'remboursement')], 'ni avoir ni remboursement');
+
+		$this->assertTrue(PassLib::cancel($ePassReason), 'résilié');
+
+		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+
+		$this->assertEquals([\selling\Sale::CANCELED, 0], [$eSale['preparationStatus'], $this->getCreditNotes($eSale)->count()], 'la vente est annulée, sans avoir');
+
+	}
+
+	/**
 	 * En deux fois, la première réglée, deux livraisons faites puis résilié : la résiliation retire la seconde échéance
 	 * et la vente reste « Payé partiellement ». La fiche garde les deux échéances de la souscription, et son état est
 	 * celui de l'abonnement, en trop-perçu, puis payé une fois le trop-perçu rendu.
@@ -497,8 +646,8 @@ class CancelTest extends PassFixtureTest {
 	}
 
 	/**
-	 * En cours et sans finale, le réglé au-delà des acomptes n'est pas un trop-perçu : une vente reprise en comptabilité
-	 * ne reçoit plus d'acompte (`invoiceOnPayment()`), et ce que règle le client reste dû sur la souscription.
+	 * En cours et sans finale, le réglé au-delà des acomptes n'est pas un trop-perçu : ses règlements n'ont pas de facture
+	 * d'acompte, et ce que règle le client reste dû sur la souscription.
 	 */
 	public function testNoOverpaidWithoutFinal(): void {
 
@@ -519,13 +668,14 @@ class CancelTest extends PassFixtureTest {
 		$this->assertEquals(0.0, PaymentLib::getOverpaid($ePass, $eSale), 'aucun trop-perçu sans finale');
 		$this->assertFalse(PassLib::refundOverpaid($ePass, $this->getRefund()), '« Noter le remboursement » refusé');
 		$this->assertEquals(20.0, PaymentLib::getPaid(\selling\SaleLib::getById($eSale['id'])), 'rien n\'est rendu');
+		$this->assertEquals([[10.0, TRUE], [10.0, TRUE], [10.0, FALSE]], $this->readPayments($ePass), 'l\'échéance à venir reste due');
 
 	}
 
 	/**
 	 * Le cas mixte : en trois fois de 10 €, deux réglées, trois livraisons faites, résilié sur la 3e. La finale reprend
-	 * les acomptes, le reste dû est le prix des trois livraisons moins les 20 € réglés : ce solde se règle, un centime de
-	 * plus se refuse.
+	 * les acomptes, et les 20 € réglés dépassent le prix des trois livraisons : la différence se rend, et le réglé ne
+	 * monte d'aucun centime, ni avant ni après.
 	 */
 	public function testMixedBalance(): void {
 
@@ -549,9 +699,13 @@ class CancelTest extends PassFixtureTest {
 
 		$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
 
-		$this->assertTrue($this->fails(fn() => \payment\PaymentTransactionLib::addCollection($eInvoice, new \Collection([$this->getPayment(round($balance + 0.01, 2))]))), 'un centime de plus que le solde est refusé');
+		$this->assertTrue($balance < 0.0, 'témoin : les règlements dépassent les livraisons');
+		$this->assertTrue($this->fails(fn() => \payment\PaymentTransactionLib::addCollection($eInvoice, new \Collection([$this->getPayment(0.01)]))), 'un centime de plus que le réglé est refusé');
 		$this->assertFalse($this->fails(fn() => \payment\PaymentTransactionLib::addCollection($eInvoice, new \Collection([$this->getPayment($balance)]))), 'le solde est admis');
 		$this->assertEquals([$delivered, 0.0], [PaymentLib::getPaid(\selling\SaleLib::getById($eSale['id'])), PaymentLib::getOverpaid($ePass, \selling\SaleLib::getById($eSale['id']))], 'soldé, sans trop-perçu');
+
+		$this->assertTrue($this->fails(fn() => \payment\PaymentTransactionLib::addCollection($eInvoice, new \Collection([$this->getPayment(0.01)]))), 'soldé, un centime de plus est refusé');
+		$this->assertEquals($delivered, PaymentLib::getPaid(\selling\SaleLib::getById($eSale['id'])), 'rien ne s\'ajoute');
 
 	}
 
@@ -577,9 +731,11 @@ class CancelTest extends PassFixtureTest {
 
 		$this->assertEquals($deposits, \selling\Invoice::model()->whereDepositSale($eSale)->count(), 'aucune facture d\'acompte');
 		$this->assertEquals(10.0, PaymentLib::getOverpaid($ePass, $eSale), 'un trop-perçu');
+		$this->assertEquals([], $this->readPayments($ePass), 'sans échéance');
 
 		$this->assertTrue(PassLib::refundOverpaid($ePass, $this->getRefund()));
 		$this->assertEquals(0.0, PaymentLib::getOverpaid($ePass, \selling\SaleLib::getById($eSale['id'])));
+		$this->assertEquals([], $this->readPayments($ePass), 'rendu, toujours sans échéance');
 
 	}
 
@@ -931,12 +1087,13 @@ class CancelTest extends PassFixtureTest {
 		$this->assertEquals($date, $eDeliveryWitness['dateClosed']);
 
 		// La console signale la livraison restée sur la date fermée, et la prochaine livraison passe à la suivante
-		$ccPassConsole = $this->getConsoleData()->ccPass;
+		$cPassConsole = $this->getConsoleData()->cPass;
 
-		$this->assertEquals([$date, NULL], [$ccPassConsole[$eOffer['id']][$ePass['id']]['nextClosed'], $ccPassConsole[$eOffer['id']][$ePassWitness['id']]['nextClosed']], 'la page de la console signale la 3e de l\'abonnement résilié, pas celle du témoin');
+		$this->assertEquals([$date, NULL], [$cPassConsole[$ePass['id']]['nextClosed'], $cPassConsole[$ePassWitness['id']]['nextClosed']], 'la page de la console signale la 3e de l\'abonnement résilié, pas celle du témoin');
 
 		$cOfferClosed = new \Collection([$eOffer['id'] => $this->loadOffer($eOffer)]);
 		$ccPass = PassLib::getByOffers($cOfferClosed);
+		PassLib::fillDeliveriesByPasses($ccPass[$eOffer['id']]);
 		PassLib::fillNextClosed($cOfferClosed, $ccPass);
 
 		$this->assertEquals([$date, $getFourth($ePass)['date']], [$ccPass[$eOffer['id']][$ePass['id']]['nextClosed'], $ccPass[$eOffer['id']][$ePass['id']]['next']], 'la date fermée n\'est plus la prochaine livraison');
@@ -944,12 +1101,12 @@ class CancelTest extends PassFixtureTest {
 
 		// La date fermée ne porte plus que la livraison à annuler, rien à faire : sa tuile reste et la compte à annuler,
 		// quand elle serait à faire sans l'offre
-		$nextDates = DeliveryLib::getNextDates($this->eStructure, $cOfferClosed, 100);
-		$nextDatesWitness = DeliveryLib::getNextDates($this->eStructure, new \Collection(), 100);
+		$nextDates = DeliveryLib::getNextDates($this->eStructure, $cOfferClosed);
+		$nextDatesWitness = DeliveryLib::getNextDates($this->eStructure, new \Collection());
 		$this->assertEquals(['open' => 0, 'done' => 0, 'closed' => 1], $nextDates[$date] ?? [], 'la date fermée garde sa tuile, pour la livraison à annuler');
 		$this->assertEquals(['open' => 1, 'done' => 0, 'closed' => 0], $nextDatesWitness[$date] ?? [], 'témoin : sans l\'offre, la livraison est à faire');
 
-		$this->assertEquals([$eOffer['id'] => [$eDeliveryWitness['date']]], DeliveryLib::getReopenDates($this->eStructure, $cOffer, $date), '« Rouvrir » ne compte que la livraison du témoin');
+		$this->assertEquals([$eOffer['id'] => [$date => [$eDeliveryWitness['date']]]], DeliveryLib::getReopenDates($this->eStructure, $cOffer, [$date]), '« Rouvrir » ne compte que la livraison du témoin');
 
 		$this->assertTrue(DeliveryLib::reopenDate($this->loadOffer($eOffer), $date));
 
@@ -1077,7 +1234,7 @@ class CancelTest extends PassFixtureTest {
 
 		$this->generateDeposits($eSale);
 
-		$action = $this->runOpen(fn() => $this->runPage('pass/pass', 'doCancel', 'POST', ['id' => $ePass['id'], 'end' => 0, 'canceledReason' => ''] + $this->getPaid(\Clock::date())));
+		$action = $this->runOpen(fn() => $this->runPage('pass/pass', 'doCancel', 'POST', ['id' => $ePass['id'], 'end' => 0, 'canceledReason' => ''] + $this->getRefundPosted(10.0)));
 		$this->assertTrue($action instanceof \ReloadAction, 'résilié, l\'acompte rendu : '.get_class($action));
 		$this->assertEquals(Pass::CANCELED, PassLib::getById($ePass['id'])['status']);
 
@@ -1087,9 +1244,9 @@ class CancelTest extends PassFixtureTest {
 		$this->assertTrue(PassLib::cancel($this->getReason($ePass)));
 
 		$ePass = PassLib::getById($ePass['id']);
-		$this->assertTrue(PaymentLib::getOverpaid($ePass, \selling\SaleLib::getById($ePass['sale']['id'])) > 0.0, 'témoin : un trop-perçu');
+		$this->assertEquals(20.0, PaymentLib::getOverpaid($ePass, \selling\SaleLib::getById($ePass['sale']['id'])), 'témoin : quatre livraisons sur six en trop-perçu');
 
-		$action = $this->runOpen(fn() => $this->runPage('pass/pass', 'doRefund', 'POST', ['id' => $ePass['id']] + $this->getPaid(\Clock::date())));
+		$action = $this->runOpen(fn() => $this->runPage('pass/pass', 'doRefund', 'POST', ['id' => $ePass['id']] + $this->getRefundPosted(20.0)));
 		$this->assertTrue($action instanceof \ReloadAction, 'remboursé : '.get_class($action));
 		$this->assertEquals(0.0, PaymentLib::getOverpaid($ePass, \selling\SaleLib::getById($ePass['sale']['id'])), 'plus de trop-perçu');
 
@@ -1125,11 +1282,6 @@ class CancelTest extends PassFixtureTest {
 		return $this->getViewData($this->runOpen(fn() => $this->runPage('pass/pass', '/abonnement/{id}', 'GET', ['id' => (string)$ePass['id']])));
 	}
 
-	// Ce que la page de la console des abonnements prépare pour sa vue
-	private function getConsoleData(): \stdClass {
-		return $this->getViewData($this->runOpen(fn() => $this->runPage('pass/index', '/ferme/{id}/abonnements', 'GET', ['id' => (string)$this->eStructure['id']])));
-	}
-
 	// Ce que le panneau « Résilier » annonce pour la « Dernière livraison prise » de `$ePassReason` (`getReason()`)
 	private function getEffects(Pass $ePass, Pass $ePassReason): array {
 
@@ -1138,6 +1290,18 @@ class CancelTest extends PassFixtureTest {
 		PassLib::fillCancel($ePassFill);
 
 		return $ePassFill['cCancelEnd'][$ePassReason['cancelEnd']]['effects'];
+
+	}
+
+	// Ce que le panneau « Résilier » affiche pour la « Dernière livraison prise » de `$ePassReason`, un bloc par livraison
+	private function getAnnounced(Pass $ePass, Pass $ePassReason): string {
+
+		$html = $this->renderPanel('pass/pass', 'cancel', ['id' => (string)$ePass['id']]);
+		$block = array_find(explode('<div data-end="', $html), fn(string $block) => str_starts_with($block, $ePassReason['cancelEnd'].'"'));
+
+		$this->assertTrue($block !== NULL, 'le panneau propose cette dernière livraison prise');
+
+		return $block ?? '';
 
 	}
 

@@ -47,7 +47,7 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
 - **Un même geste porte la même icône dans tout le produit** (tranché par V-Dashboard sous
   mandat le 2026-10-05). Un outil qui ouvre dans un autre onglet une page que voit le
   public porte `box-arrow-up-right`, comme
-  `framework/util/ui/Text.u.php:67` ; `link-45deg` reste au lien entre deux données (une valeur
+  `TextUi::tiny()` (`framework/util/ui/Text.u.php`) ; `link-45deg` reste au lien entre deux données (une valeur
   qui en suit une autre, l'ancre d'un titre de documentation). Un PDF porte `file-pdf`, et
   `file-earmark-*` reste aux tables qui donnent une icône à chaque type de fichier. Deux icônes
   pour un même geste font croire à deux gestes. Avant de donner une icône à un geste, compter
@@ -58,7 +58,7 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
   ce qu'un lien ouvre, page publique ou donnée voisine, se lit dans son sens et non dans sa forme.
 - **« Barre de boutons », dans une demande, désigne `util-gestures-bar`** (démonstration
   `#design-gesturesBar`), rendue par
-  `\main\DesignUi::getGesturesBar()` (`main/main/ui/Design.u.php:5013`) : la ligne de boutons en
+  `\main\DesignUi::getGesturesBar()` (`main/main/ui/Design.u.php`) : la ligne de boutons en
   tête d'écran, comme celle du Plan de culture (Assoler, recherche, Organiser l'espace, Affichage,
   PDF). Ce n'est ni un rail `util-segments`, ni une rangée `util-chips`. Un mot d'interface qu'une
   demande emploie se rapporte au composant que la page design system nomme ainsi, jamais à celui
@@ -88,7 +88,12 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
   pour ce qui est à venir, `badge badge-info`), jamais `warning`
   ni `danger`. Un message ou un bloc qui demande un geste, une valeur à compléter ou un réglage à
   faire prend `util-todo` ou `util-block-todo`, sauf une liste vide, qui prend `util-block-empty`,
-  et jamais `util-warning`, `util-danger` ni leurs blocs, qui disent un risque ou une faute. Le
+  et jamais `util-warning`, `util-danger` ni leurs blocs, qui disent un risque ou une faute. Une
+  mention qu'un document légal exige et qui manque est une faute, pas une valeur à compléter : elle
+  prend l'encre d'erreur, `<b class="util-text-state util-deck-accent-danger">`, sans fond, et se
+  nomme par son mot (modèle : `TreatmentUi::getMissing()`, dans
+  `production/toolbox/ui/Treatment.u.php`). Une valeur à compléter qu'aucune obligation n'exige
+  garde la teinte à faire. Le
   bouton qu'on y pose est un `btn` sans variante dans un
   `util-block-todo`, dont il prend la teinte, et `btn-outline-primary` dans un `util-todo` d'une
   ligne, où un `btn` nu se lirait comme du texte. `btn-todo` reste aux tâches de production. Un
@@ -110,11 +115,11 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
   cet alignement. Une valeur et son unité restent ensemble (`util-unit`).
 - **L'unité d'une colonne de montants s'écrit une fois, dans son en-tête, à droite comme ses
   valeurs** (démonstration `#convention-unite-en-tete`) : « Montant (€) » en `text-end`, et des
-  cellules sans symbole. Modèle : l'en-tête `Montant` de `accounting/overview/ui/Sig.u.php:57`.
+  cellules sans symbole. Modèle : l'en-tête `Montant` de `accounting/overview/ui/Sig.u.php:70`.
   Sous un en-tête de groupe qui ne coiffe que des montants, l'unité se pose une fois sur le groupe
   et pas sur chaque sous-colonne ; un groupe qui mêle montants et autres valeurs la laisse sur ses
   seules colonnes de montant. Modèle : « Amortissements économiques (€) » de
-  `accounting/asset/ui/Amortization.u.php:1065`.
+  `accounting/asset/ui/Amortization.u.php:1209`.
 - **Une valeur que le groupe rend identique sur tous ses rangs remonte en tête du groupe**
   (`util-table-group`), et la ligne ne la répète pas : le retard commun aux échéances d'une même
   date, le contrat et le producteur d'un groupe de contrat. Ce qui découle de ce qui fait le groupe vaut pour tous ses
@@ -130,8 +135,9 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
   découle du groupe est un sens, pas une forme.
 - **Pas de sélecteur de valeur dans une cellule de tableau** (démonstration `#convention-tableau-sans-selecteur`). Les actions sur **une
   sélection** vont sous le tableau, pas dans une cellule qu'elles agrandiraient. Le geste
-  d'**une ligne** (modifier, retirer) est une roue au bout de la ligne, `btn-color-primary` avec sa flèche `dropdown-toggle`, comme
-  `product/ui/Product.u.php:746` et `selling/ui/Customer.u.php:368`. Tout tableau porte un en-tête.
+  d'**une ligne** (modifier, retirer) est au bureau une roue au bout de la ligne, `btn-color-primary` avec sa flèche `dropdown-toggle`, comme
+  `product/ui/Product.u.php:746` et `selling/ui/Customer.u.php:368`. Sous 768 px, une ligne n'a pas de roue
+  (annexe `mobile.md`, règle 6). Tout tableau porte un en-tête.
   Seul cas admis dans une cellule : une note en étoiles posée d'un geste sur la ligne, sans autre
   champ, par `\main\DesignUi::getRatingField()` avec `small: TRUE` (`util-rating-input-sm`), qui ne
   hausse pas la ligne au bureau. Une note qui peut revenir à vide prend `clearable: TRUE`, la croix
@@ -176,7 +182,7 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
     passant.
 - **On ajoute à une liste par un bouton à droite de son titre, qui ouvre un panneau**, jamais par un
   formulaire posé sous la liste. La forme est celle de
-  `learning/ui/Theme.u.php:90` : `util-title`, compteur, `btn-outline-primary` avec `plus-circle`,
+  `learning/ui/Theme.u.php:111` : `util-title`, compteur, `btn-outline-primary` avec `plus-circle`,
   et un `create()` qui rend un `\Panel`, forme majoritaire du dépôt. Seule exception, qui n'est
   pas une liste : l'écran encore vide, qui invite à créer le premier élément
   (`shop/ui/ShopManage.u.php:279`, `series/ui/Series.u.php:1011`).
@@ -188,22 +194,23 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
 - **Les boutons d'un panneau vont dans son corps, sous le dernier champ** (démonstration `#convention-boutons-panneau`), en
   `$form->group(content: $form->submit(…))` comme `base/hr/ui/Absence.u.php`. Le pied
   (`footer:` de `\Panel`) ne sert qu'à un panneau qu'on sait long d'habitude, une liste à parcourir
-  avant d'envoyer, pour que le bouton reste à portée sans défiler (`selling/ui/Item.u.php:879`).
+  avant d'envoyer, pour que le bouton reste à portée sans défiler (`selling/ui/Item.u.php:880`).
   Un panneau court qui pose son bouton au pied l'éloigne du formulaire, qu'il sépare d'un vide
 .
   Les « Supprimer » au pied des panneaux courts du dépôt sont une exception tolérée, qu'on ne
   reproduit pas.
-- **Un titre ou un bouton ne se colle jamais au cadre qui le précède** (démonstration `#convention-titre-decolle`). Les titres du dépôt n'ont pas de marge haute : l'écart qui les détache
-  du bloc d'avant vient de leur conteneur (règle suivante), jamais d'une marge posée sur le titre. La sonde
+- **Un titre ou un bouton ne se colle jamais au cadre qui le précède** (démonstration `#convention-titre-decolle`). Un écran n'écrit aucune marge haute (`mt-*`) sur un titre : l'écart qui le détache
+  du bloc d'avant vient de son conteneur (règle suivante), et c'est la pile qui le porte, sur le titre lui-même quand il en est
+  l'enfant (`.util-stack` dans `main/main/static/css/component.css`, et son commentaire). La sonde
   `.claude/recette/spacing.js` le mesure à chaque largeur (protocole, « Contrôle visuel dans Chrome »).
 - **L'écart entre deux blocs voisins appartient à leur conteneur, jamais au bloc.** Hors d'un
   formulaire, les blocs se posent dans un `util-stack`, et `util-stack-xs` resserre
-  (`.util-stack` à `main/main/static/css/component.css:20873` ; modèle, le `util-stack util-stack-xs` de
-  `community/exploration/ui/Itinerary.u.php:652`).
+  (`.util-stack` dans `main/main/static/css/component.css` ; modèle, le `util-stack util-stack-xs` de
+  `community/exploration/ui/Itinerary.u.php:677`).
   Dans un formulaire, chaque bloc est un `$form->group()`, dont le `form-group` porte l'écart. Un groupe
   sans libellé, un bouton, une note ou l'envoi, reçoit de `FormUi::group()` la classe `form-group-plain`,
   qui le détache du groupe d'avant (`group()` à `framework/util/ui/Form.u.php:163`, la règle `div.form-group-plain` à
-  `framework/util/static/css/form.css:859`) ;
+  `framework/util/static/css/form.css:876`) ;
   elle ne se pose jamais à la main, et un groupe qui continue le champ du dessus prend `nested: TRUE`. Un bloc ne
   pose aucune marge verticale (`mt-*`, `mb-*`, `my-*`) sur ses bords : chaque session règle sinon l'écart
   du bloc qu'elle écrit sans voir celui du voisin, et les deux s'additionnent à celui du conteneur. Vaut
@@ -288,9 +295,19 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
   (`main/main/static/css/component.css`, `.util-annotation`). Démonstration : `util-annotation`.
   Contrôle : `dev/test package=design file=AnnotationSentinel`, qui ne lit que l'attribut
   `class` des `.u.php` et `.v.php` : un `<small class="color-muted">` lui échappe.
-- **Pas de thème sombre, `util-block-dark` est un bloc isolé sur un écran clair**. Son contenu ne porte que du blanc et la couleur de marque, jamais une
-  teinte d'univers : aucun jeton d'univers ne tient sur un fond sombre, et `util-domain` y passe au
-  blanc (`main/main/static/css/component.css`, `.util-block-dark .util-domain`). Contrôle :
+- **Seuls l'administration la nuit et le thème Futur des boutiques ont un fond sombre ; partout ailleurs,
+  `util-block-dark` est un bloc isolé sur un écran clair.** L'administration suit le réglage de l'appareil, sans bouton, par le mot `night` que pose
+  `AdminTemplate` et que les deux éditeurs de formation retirent, et par
+  `main/main/static/css/admin-night.css`. Un écran d'administration se regarde donc de jour et de nuit, à 1199
+  et à 360 px. Ses couleurs se lisent dans des jetons ; une règle de nuit n'entre que pour ce qu'aucun jeton ne
+  porte. Trois choses échappent aux jetons et se regardent en premier : une teinte saisie par quelqu'un
+  (`ColorUi::getBadgeStyle()`), un logo à fond transparent, un texte posé sur une carte. Un jeton que lit un
+  graphique s'écrit en hexadécimal, jamais en `color-mix()`. Contrôle :
+  `dev/test package=design file=NightSentinel`. Donner une nuit à une autre partie du produit se décide
+  d'abord avec l'utilisateur.
+  Le contenu d'`util-block-dark` ne porte que du blanc et la couleur de marque, jamais une teinte d'univers :
+  les teintes du jour ne tiennent pas sur un fond sombre, et `util-domain` y passe au blanc
+  (`main/main/static/css/component.css`, `.util-block-dark .util-domain`). Contrôle :
   `git grep -n "util-block-dark" origin/main -- '*.u.php'` rend les blocs sombres, dont aucun ne
   couvre un écran ni ne pose de classe d'univers dans son contenu. Démonstration :
   `util-block-dark`. Pas de sentinelle, « isolé » et « teinte d'univers » se jugeant sur l'écran
@@ -317,7 +334,7 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
     d'entrée, ni éteinte ni expliquée ; `dropdown-item disabled` est l'existant, retiré quand on
     reprend le menu. Démonstration : `#convention-geste-impossible`. Modèle de la place gardée :
     les flèches de rang, `rankArrows()` de `main/design/ui/Design.u.php`, présentées par la
-    fiche `rank` à `main/design/ui/Design.u.php:3092`.
+    fiche `rank` de `main/design/ui/Design.u.php`.
   - **Une porte de deck sort de cette règle** : dans
     `util-deck-band-doors`, le bouton est petit, `btn-sm`, en teinte claire, `btn-light`, ou
     `btn-<domaine>-light` quand la porte mène dans un domaine, jamais `btn-outline-primary`. Une
@@ -359,7 +376,7 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
     encore vu ». Le fond de `util-table-row-state` est posé à
     `main/main/static/css/component.css`, et la fiche `listStates` de
     `main/design/ui/Design.u.php` le présente. Modèle : le rang `$isTodo` de `getTableRow()`,
-    `accounting/bank/ui/Import.u.php:727`. Pas de sentinelle : qu'une ligne attende un geste est
+    `accounting/bank/ui/Import.u.php:732`. Pas de sentinelle : qu'une ligne attende un geste est
     un sens, pas une forme ;
   - un **retard prend l'encre d'alerte, en gras, sans fond ni badge**, dans tout le produit : `util-text-state` avec
     `util-deck-accent-warning`, ou `util-deck-accent-danger` pour un retard qui dure, posés sur le
@@ -401,8 +418,8 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
   `util-page-filter`, options et compteurs compris. La vue le remet au gabarit par `mainFilter`,
   jamais dans son flux, et le gabarit le place. Seule la tête d'un écran sous `StructureTemplate`
   garde le sien à droite de ses onglets, hors d'un groupe (`CommunityTemplate`, qui en hérite).
-  Modèle : `getMainFilter()`, `main/main/view/Masthead.php:71`,
-  que chaque gabarit règle par `hasMastheadFilter()`, `main/main/view/Masthead.php:63`. La règle est
+  Modèle : `getMainFilter()`, `main/main/view/Masthead.php:74`,
+  que chaque gabarit règle par `hasMastheadFilter()`, `main/main/view/Masthead.php:66`. La règle est
   tenue par `testCollectiveFilterLeavesMasthead()`, `base/structure/test/CommunityTemplateView.t.php:109`.
 - **Un écran ne s'empile pas** (démonstration `#convention-empilement`). Chaque lot pose sa donnée, son bouton ou
   son bloc à la suite de ce qui existe, juste pris seul et juste face à l'écran d'avant : c'est la
@@ -442,8 +459,9 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
 - **Le gras marque un seul niveau** (démonstration `#convention-gras`) : l'espèce et pas la variété, le prix promotionnel et pas la
   ligne.
 - **Aucun texte ne descend sous 0,9 rem**, gras ou non, démontré par `#convention-taille-minimale`. Le socle le contredit encore, et c'est une dette, pas une dispense :
-  `grep -oE 'font-size: *[0-9.]+rem' main/main/static/css/component.css` rend 139 tailles,
-  dont 38 sous le seuil, les 101 autres l'étalonnant. Un écran neuf tient la règle ; l'existant du
+  `grep -oE 'font-size: *[0-9.]+rem' main/main/static/css/component.css` rend les tailles
+  du socle, et l'entrée de `component.css` dans `SMALL_TEXT` (`framework/dev/test/CssSentinel.t.php`)
+  compte celles qui passent sous le seuil. Un écran neuf tient la règle ; l'existant du
   socle ne se redresse pas en passant, une taille de `component.css` étant portée par tous les
   écrans à la fois.
   - **Exception : le texte posé sur une carte**, c'est-à-dire les couches `symbol` de Mapbox. Les contrôles et les panneaux HTML de la carte y restent soumis. Les noms gardent 12 à 13 px et les numéros de planche 8 à 11 px (`LABEL_ZONE`, `LABEL_PLOT` et le `text-size` des planches, dans `production/map/static/js/cartography.js`) : un nom plus grand tient dans moins de formes, donc moins de formes sont nommées.
@@ -464,9 +482,9 @@ en recette (piste 3 des retours d'interface, retenue le 2026-09-30).
   montrer (non saisie, masquée sous un plancher), prend le tiret de `\util\TextUi::none()` (modèle :
   `crop/series/ui/VegetableDashboard.u.php:846`). Une valeur sans objet laisse sa cellule
   vide : un poste qu'une date n'a pas, le bénéfice d'un exercice en perte, l'écart du premier mois,
-  un mois à venir (modèle : la cellule vide de `getDutyCell`, `commercialisation/amap/ui/Duty.u.php:389`). Une saisie qui vaut zéro
+  un mois à venir (modèle : la cellule vide de `getDutyCell`, `commercialisation/amap/ui/Duty.u.php:419`). Une saisie qui vaut zéro
   s'écrit zéro. (démonstration `#convention-cellule-vide`) Le tiret est un
-  cadratin grisé (`none()`, `framework/util/ui/Text.u.php:354`) : l'interdit du « — » de CLAUDE.md vaut pour
+  cadratin grisé (`TextUi::none()`, `framework/util/ui/Text.u.php`) : l'interdit du « — » de CLAUDE.md vaut pour
   un texte rédigé, pas pour ce signe d'écran. Dans une saisie rapide, le même tiret prend l'encre du
   lien et un pointillé dès le repos, par `.util-quick > .util-none` (`reboot.css`) : l'appelant
   écrit `none()` dans les deux cas. Restent vides les cases d'un formulaire officiel

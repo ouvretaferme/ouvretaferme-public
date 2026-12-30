@@ -10,8 +10,7 @@ class IncomeStatementUi {
 	public function getEmpty(): string {
 
 		return \main\DesignUi::getBlockEmpty(
-			s("Il n'y a aucune écriture comptable sur cet exercice"),
-			s("Le compte de résultat s'affichera dès que vous aurez enregistré vos premières écritures comptables.")
+			s("Il n'y a aucune écriture comptable sur cet exercice")
 		);
 
 	}
@@ -236,7 +235,7 @@ class IncomeStatementUi {
 
 	}
 
-	public function getTable(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYearComparison, \financialYear\FinancialYear $eFinancialYear, array $resultData, \Collection $cAccount, bool $displaySummary): string {
+	public function getTable(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYearComparison, \financialYear\FinancialYear $eFinancialYear, array $resultData, \Collection $cAccount): string {
 
 		$hasComparison = $eFinancialYearComparison->notEmpty();
 
@@ -247,13 +246,13 @@ class IncomeStatementUi {
 		}
 
 		$columns = $hasComparison ? 4 : 3;
-		$title = s("{structure} - exercice {year}<br />Compte de résultat au {date}", ['structure' => encode($eStructure['legalName']), 'year' => $eFinancialYear->getLabel(), 'date' => \util\DateUi::numeric($date)]);
+		$title = s("{structure} - exercice {year}<br />Compte de résultat au {date}", ['structure' => encode($eStructure['legalName']), 'year' => \financialYear\FinancialYearUi::getUnbreakableLabel($eFinancialYear), 'date' => \util\DateUi::numeric($date)]);
 
 		$totals = $this->generateTotals($resultData);
 		$result = $this->generateResult($totals, $hasComparison);
 
-		// Les charges et les produits en regard demandent 731 px : en deçà, ils s'empilent.
-		$h = '<div class="util-overflow-frame stick-xs hide-sm-down">';
+		// Les charges et les produits en regard demandent 731 px, et bien plus avec un exercice comparé : en deçà, ils s'empilent.
+		$h = '<div class="util-overflow-frame stick-xs '.($hasComparison ? 'hide-md-down' : 'hide-sm-down').'">';
 
 			$h .= '<table class="income-statement-table tr-even overview tr-hover">';
 
@@ -301,7 +300,7 @@ class IncomeStatementUi {
 
 		$h .= '</div>';
 
-		$h .= '<div class="util-overflow-frame stick-xs hide-md-up">';
+		$h .= '<div class="util-overflow-frame stick-xs '.($hasComparison ? 'hide-lg-up' : 'hide-md-up').'">';
 			$h .= $this->getStackedTable($eStructure, $eFinancialYear, $eFinancialYearComparison, $resultData, $cAccount, $totals, $result, 'expenses', $title);
 			$h .= $this->getStackedTable($eStructure, $eFinancialYear, $eFinancialYearComparison, $resultData, $cAccount, $totals, $result, 'incomes', NULL);
 		$h .= '</div>';
@@ -319,9 +318,17 @@ class IncomeStatementUi {
 			'incomes' => ['Income', s("Produits")],
 		};
 
-		$h = '<table class="income-statement-table income-statement-table-stacked tr-even overview tr-hover'.($category === 'expenses' ? ' mb-2' : '').'">';
+		// Dans la carte du téléphone, un th se lirait comme un intitulé de colonne, calé au bas de son rang
+		$tagTotal = $hasComparison ? 'td' : 'th';
+
+		// Le numéro de compte et son menu tiennent la place d'une image devant le libellé
+		$h = '<table class="income-statement-table income-statement-table-stacked tr-even overview tr-hover'.($category === 'expenses' ? ' mb-2' : '').($hasComparison ? ' util-table-stack util-list-cards util-table-compare util-table-compare-years util-table-stack-bands" style="--util-table-stack-lead: 4rem' : '').'">';
 
 			$h .= '<thead class="thead-sticky">';
+
+				if($hasComparison) {
+					$h .= \main\DesignUi::getCompareHead($label, s("Exercice {value}", $eFinancialYear->getLabel()), before: $eFinancialYearComparison->getLabel());
+				}
 
 				if($title !== NULL) {
 					$h .= '<tr class="overview_row-title">';
@@ -340,25 +347,25 @@ class IncomeStatementUi {
 				foreach(['operating', 'financial', 'exceptional'] as $type) {
 
 					foreach($resultData[$category][$type] as $line) {
-						$h .= '<tr class="overview_line">';
-							$h .= $this->getLineCells($eStructure, $line, $cAccount, $hasComparison, FALSE);
+						$h .= '<tr class="overview_line'.($hasComparison ? ' util-table-stack-lead' : '').'">';
+							$h .= $this->getLineCells($eStructure, $line, $cAccount, $hasComparison, FALSE, $hasComparison);
 						$h .= '</tr>';
 					}
 
 					$h .= '<tr class="overview_group-total tr-bold">';
-						$h .= $this->getSideCells('th', $this->getTitle($category, $type), $totals[$type.$suffix]['current'], $totals[$type.$suffix]['comparison'], $hasComparison, FALSE);
+						$h .= $this->getSideCells($tagTotal, $this->getTitle($category, $type), $totals[$type.$suffix]['current'], $totals[$type.$suffix]['comparison'], $hasComparison, FALSE, $hasComparison);
 					$h .= '</tr>';
 
 				}
 
 				if($result['result'][$category] !== NULL) {
 					$h .= '<tr class="overview_group-total">';
-						$h .= $this->getResultCells('td', $result['result'][$category], $hasComparison, FALSE);
+						$h .= $this->getResultCells('td', $result['result'][$category], $hasComparison, FALSE, $hasComparison);
 					$h .= '</tr>';
 				}
 
 				$h .= '<tr class="overview_group-total tr-bold">';
-					$h .= $this->getSideCells('th', s("Total général"), $result['total'][$category]['current'], $result['total'][$category]['comparison'], $hasComparison, FALSE);
+					$h .= $this->getSideCells($tagTotal, s("Total général"), $result['total'][$category]['current'], $result['total'][$category]['comparison'], $hasComparison, FALSE, $hasComparison);
 				$h .= '</tr>';
 
 			$h .= '</tbody>';
@@ -369,9 +376,9 @@ class IncomeStatementUi {
 
 	}
 
-	private function getResultCells(string $tag, ?array $result, bool $hasComparison, bool $isSplit): string {
+	private function getResultCells(string $tag, ?array $result, bool $hasComparison, bool $isSplit, bool $isCompare = FALSE): string {
 
-		return $this->getSideCells($tag, $result['label'] ?? NULL, $result['current'] ?? NULL, $result['comparison'] ?? NULL, $hasComparison, $isSplit);
+		return $this->getSideCells($tag, $result['label'] ?? NULL, $result['current'] ?? NULL, $result['comparison'] ?? NULL, $hasComparison, $isSplit, $isCompare);
 
 	}
 
@@ -422,7 +429,11 @@ class IncomeStatementUi {
 
 	}
 
-	private function getLineCells(\structure\Structure $eStructure, ?array $line, \Collection $cAccount, bool $hasComparison, bool $isSplit): string {
+	/**
+	 * `$isCompare` donne aux cellules leur place dans un util-table-compare, la forme des charges et des produits empilés
+	 * au téléphone.
+	 */
+	private function getLineCells(\structure\Structure $eStructure, ?array $line, \Collection $cAccount, bool $hasComparison, bool $isSplit, bool $isCompare = FALSE): string {
 
 		if($line === NULL) {
 
@@ -448,22 +459,22 @@ class IncomeStatementUi {
 		$h = '<td class="text-end td-min-content'.($isSplit ? ' income-statement-td-split' : '').$bold.'">';
 			$h .= new CommonUi()->getDropdownClass($eStructure, $eStructure['eFinancialYear'], $line['class']);
 		$h .= '</td>';
-		$h .= '<td class="'.trim($bold).'">'.encode($eAccount['description']).'</td>';
-		$h .= '<td class="text-end income-statement-td-amount'.$bold.'">'.$this->money($line['current']).'</td>';
+		$h .= '<td class="'.trim($bold.($isCompare ? ' util-list-subject' : '')).'">'.encode($eAccount['description']).'</td>';
+		$h .= '<td class="text-end income-statement-td-amount'.$bold.($isCompare ? ' util-table-stack-action util-table-stack-action-text' : '').'">'.$this->money($line['current']).'</td>';
 		if($hasComparison) {
-			$h .= '<td class="text-end income-statement-td-amount'.$bold.'">'.$this->money($line['comparison']).'</td>';
+			$h .= '<td class="text-end income-statement-td-amount'.$bold.($isCompare ? ' util-table-compare-before' : '').'">'.$this->money($line['comparison']).'</td>';
 		}
 
 		return $h;
 
 	}
 
-	private function getSideCells(string $tag, ?string $label, ?float $current, ?float $comparison, bool $hasComparison, bool $isSplit): string {
+	private function getSideCells(string $tag, ?string $label, ?float $current, ?float $comparison, bool $hasComparison, bool $isSplit, bool $isCompare = FALSE): string {
 
-		$h = '<'.$tag.' colspan="2"'.($isSplit ? ' class="income-statement-td-split"' : '').'>'.($label ?? '').'</'.$tag.'>';
-		$h .= '<'.$tag.' class="text-end income-statement-td-amount">'.($current === NULL ? '' : $this->money($current)).'</'.$tag.'>';
+		$h = '<'.$tag.' colspan="2"'.($isSplit ? ' class="income-statement-td-split"' : '').($isCompare ? ' class="util-list-subject"' : '').'>'.($label ?? '').'</'.$tag.'>';
+		$h .= '<'.$tag.' class="text-end income-statement-td-amount'.($isCompare ? ' util-table-stack-action util-table-stack-action-text' : '').'">'.($current === NULL ? '' : $this->money($current)).'</'.$tag.'>';
 		if($hasComparison) {
-			$h .= '<'.$tag.' class="text-end income-statement-td-amount">'.($comparison === NULL ? '' : $this->money($comparison)).'</'.$tag.'>';
+			$h .= '<'.$tag.' class="text-end income-statement-td-amount'.($isCompare ? ' util-table-compare-before' : '').'">'.($comparison === NULL ? '' : $this->money($comparison)).'</'.$tag.'>';
 		}
 
 		return $h;

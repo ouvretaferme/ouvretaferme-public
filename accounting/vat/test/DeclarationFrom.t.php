@@ -8,7 +8,7 @@ namespace vat;
  * Quand la structure devient non redevable, une déclaration dont la période commence à partir de cette date ne peut
  * plus générer ses écritures (`doCreateOperations`, accounting/vat/page/declaration.p.php) : `blocked` la marque tant
  * qu'elle n'est pas passée en comptabilité. Au livre des recettes, aucune déclaration ne se comptabilise
- * (`Declaration::acceptAccount()`), et rien n'est donc perdu : les quatre régimes sont parcourus pour le vérifier.
+ * (`Declaration::acceptAccount()`), et rien n'est donc perdu : les deux tenues sont parcourues pour le vérifier.
  *
  * Les exercices et les déclarations sont posés en 2033, que la structure de référence n'occupe pas.
  *
@@ -30,9 +30,9 @@ class DeclarationFromTest extends \account\AccountingTest {
 
 	public function testTheDeclarationsEndingFromTheDateAreReturned(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->decor($accountingMode);
 

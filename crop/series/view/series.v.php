@@ -204,8 +204,20 @@ new AdaptativeView('getCultivation', function($data, PdfTemplate $t) {
 
 });
 
-new AdaptativeView('seedlingSeries', function($data, PanelTemplate $t) {
-	return new \series\CultivationUi()->getSeedlingSeriesPanel($data->ePlant, $data->eVariety, $data->line, $data->cActionMain);
+new JsonView('seedlingSeries', function($data, AjaxTemplate $t) {
+
+	$cultivationUi = new \series\CultivationUi();
+	$row = '#seedling-row-'.$data->row;
+
+	$t->qsa($row.' .forecast-second')->innerHtml($cultivationUi->getSeedlingSeries($data->e, $data->season, $data->search, $data->ePlant, $data->eVariety, $data->line['cultivations'], $data->undated ? '' : NULL, $data->row, $data->columns, $data->open));
+
+	// Un second clic parti avant la réponse du premier ne déplie pas les séries deux fois
+	$t->qs($row.'-series')->remove();
+
+	if($data->open) {
+		$t->qs($row)->insertAdjacentHtml('afterend', $cultivationUi->getSeedlingSeriesRow($data->row, $data->columns, $data->line, $data->cActionMain));
+	}
+
 });
 
 new AdaptativeView('getSeedling', function($data, PdfTemplate $t) {

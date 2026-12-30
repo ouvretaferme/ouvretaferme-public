@@ -4,7 +4,7 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("Revue manuelle de l'exercice {year} de {structure}", ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Revue manuelle de l'exercice {year} · {structure}", ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']]);
 
 	$t->mainTitle = new \financialYear\ReviewUi()->getTitle($data->eStructure, $data->e);
 
@@ -17,7 +17,7 @@ new AdaptativeView('hasVatGate', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("Revue manuelle de l'exercice {year} de {structure}", ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']]);
+	$t->title = s("Revue manuelle de l'exercice {year} · {structure}", ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']]);
 
 	$t->mainTitle = new \financialYear\ReviewUi()->getTitle($data->eStructure, $data->e);
 

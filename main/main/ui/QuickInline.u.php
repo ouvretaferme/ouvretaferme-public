@@ -28,8 +28,11 @@ class QuickInlineUi {
 	 * referme et lève quickInlineValidate, sur laquelle l'écran redessine la valeur. La sortie du champ valide de même
 	 * quand la valeur a changé. Échap referme sans valider, rend au champ la valeur qu'il avait à l'ouverture et lève
 	 * quickInlineReset. La boîte porte util-quick-inline-local.
+	 * @param string $method « get » quand l'action n'écrit rien et ouvre un écran avec la valeur saisie
+	 * @param bool $button FALSE quand le choix envoie le champ, dans une saisie à suggestions : le bouton enverrait un
+	 * texte tapé qui ne désigne encore aucun choix
 	 */
-	public static function get(string $id, string $view, string $url, array $hidden, string $field, bool $binary = FALSE, bool $submitOnBlur = FALSE, string $class = '', bool $local = FALSE): string {
+	public static function get(string $id, string $view, string $url, array $hidden, string $field, bool $binary = FALSE, bool $submitOnBlur = FALSE, string $class = '', bool $local = FALSE, string $method = 'post', bool $button = TRUE): string {
 
 		\Asset::js('main', 'quickInline.js');
 
@@ -51,12 +54,14 @@ class QuickInlineUi {
 
 		$h = '<div class="util-quick-inline'.($class === '' ? '' : ' '.$class).'" id="'.$id.'"'.($submitOnBlur ? ' data-quick-inline-submit-on-blur' : '').'>';
 			$h .= '<span>'.$view.'</span>';
-			$h .= $form->openAjax($url, ['class' => 'util-quick-inline-field'] + ($binary ? ['binary' => TRUE] : []));
+			$h .= $form->openAjax($url, ['class' => 'util-quick-inline-field', 'method' => $method] + ($binary ? ['binary' => TRUE] : []));
 				foreach($hidden as $name => $value) {
 					$h .= $form->hidden($name, $value);
 				}
 				$h .= $field;
-				$h .= $form->submit(\Asset::icon('check-lg'), ['class' => 'btn btn-only-icon btn-primary']);
+				if($button) {
+					$h .= $form->submit(\Asset::icon('check-lg'), ['class' => 'btn btn-only-icon btn-primary']);
+				}
 			$h .= $form->close();
 		$h .= '</div>';
 

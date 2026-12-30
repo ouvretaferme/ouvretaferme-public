@@ -144,8 +144,8 @@ class ShopAmapAccessTest extends \amap\SubscriptionFixtureTest {
 		[$eAction] = $this->call('GET', $this->shopPath($scene));
 		$this->assertEquals(':shop', $this->getPath($eAction), 'l\'adhérent actif ne lit pas la boutique');
 
-		[, $output] = $this->call('GET', 'shop/public/embed-limited.js', ['id' => $scene['eShop']['id']]);
-		$this->assertTrue($output !== '', 'le script de la boutique est vide pour l\'adhérent actif');
+		[$eAction] = $this->call('GET', 'shop/public/embed-limited.js', ['id' => $scene['eShop']['id']]);
+		$this->assertTrue($eAction instanceof \DataAction, 'le script de la boutique est vide pour l\'adhérent actif');
 
 		$this->setClock($scene['eDate']['orderStartAt']);
 
@@ -493,8 +493,7 @@ class ShopAmapAccessTest extends \amap\SubscriptionFixtureTest {
 		[$eAction] = $this->call('GET', $this->shopPath($scene).':dates');
 		$this->assertTrue($eAction instanceof \NotAllowedAction, $label.' lit les dates');
 
-		[, $output] = $this->call('GET', 'shop/public/embed-limited.js', ['id' => $scene['eShop']['id']]);
-		$this->assertEquals('', $output, $label.' reçoit le script de la boutique');
+		$this->assertEquals([NULL, ''], $this->call('GET', 'shop/public/embed-limited.js', ['id' => $scene['eShop']['id']]), $label.' reçoit le script de la boutique');
 
 	}
 

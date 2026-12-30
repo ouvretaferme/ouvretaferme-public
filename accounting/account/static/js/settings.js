@@ -19,10 +19,17 @@ class AccountSettings {
 
 	}
 
-	static scrollTo(accountId) {
+	static scrollTo(target) {
+
+		const row = qs('tr[name="account-'+ CSS.escape(target.dataset.account) +'"]');
+
+		// Une recherche a pu ôter le compte de TVA de la liste
+		if(row === null) {
+			return;
+		}
 
 		const { top: mainTop} = qs('main').getBoundingClientRect();
-		const { top: trTop} = qs('tr[name="account-'+ accountId +'"]').getBoundingClientRect();
+		const { top: trTop} = row.getBoundingClientRect();
 		const stickyHeight = qs('#account-list .thead-sticky').scrollHeight;
 		const frame = qs('#account-list').firstParent('.util-overflow-frame');
 
@@ -38,7 +45,7 @@ class AccountSettings {
 		}
 
 		qs('#account-list tr.row-highlight')?.classList.remove('row-highlight');
-		qs('tr[name="account-'+ accountId +'"]').classList.add('row-highlight');
+		row.classList.add('row-highlight');
 
 	}
 

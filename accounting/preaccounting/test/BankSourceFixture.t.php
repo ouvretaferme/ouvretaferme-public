@@ -37,6 +37,51 @@ abstract class BankSourceFixtureTest extends \bank\BankFixtureTest {
 	/** L'action de la case, jouée comme le navigateur sous l'auteur du décor ; `$data` reçoit ce que la page y pose. */
 	protected function runDecline(\bank\Cashflow $eCashflow, string $from, bool $declined, \stdClass $data): string {
 
+		return $this->runPage('preaccounting/bank', 'doDecline', 'POST', ['id' => (string)$eCashflow['id'], 'from' => $from, 'declined' => $declined ? '1' : '0'], $data);
+
+	}
+
+	/**
+	 * « Enregistrer » dans la fenêtre des opérations sans compte, qui montrait ces opérations. Un champ laissé vide n'est
+	 * pas envoyé par le navigateur.
+	 */
+	protected function runSaveAccounts(array $cCashflow, string $from, array $accountNumbers, array $suggestions = [], array $vatRates = [], array $accountQueries = []): string {
+
+		return $this->runPage('preaccounting/bank', 'doChooseAccounts', 'POST', [
+			'from' => $from,
+			'cashflows' => array_map(fn($eCashflow) => (string)$eCashflow['id'], $cCashflow),
+			'importAccountNumber' => $accountNumbers,
+			'accountQuery' => $accountQueries,
+			'importVatRate' => $vatRates,
+			'suggestion' => $suggestions,
+		], new \stdClass(), 'panel');
+
+	}
+
+	/** La fenêtre des opérations sans compte, ouverte par son adresse. */
+	protected function openUnproposed(string $from, \stdClass $data): string {
+
+		return $this->runPage('preaccounting/task', 'bank', 'GET', ['from' => $from], $data);
+
+	}
+
+	/** Le panneau de l'écriture, ouvert depuis la liste des opérations bancaires ; rend ce que la page y pose. */
+	protected function openAllocate(\bank\Cashflow $eCashflow): \stdClass {
+
+		$data = new \stdClass();
+
+		$this->assertEquals(\ViewAction::class, $this->runPage('bank/cashflow', 'allocate', 'GET', ['id' => (string)$eCashflow['id'], 'origin' => 'bank-history'], $data), 'le panneau s\'ouvre');
+
+		return $data;
+
+	}
+
+	/** Le refus de la dernière page, et le champ sous lequel il s'affiche. */
+	protected ?string $refusal = NULL;
+
+	/** Une page sous l'auteur du décor. */
+	protected function runPage(string $request, string $name, string $method, array $input, \stdClass $data, ?string $origin = NULL): string {
+
 		if(defined('LIME_URL') === FALSE) {
 			define('LIME_URL', \Lime::getUrl());
 		}
@@ -46,21 +91,37 @@ abstract class BankSourceFixtureTest extends \bank\BankFixtureTest {
 
 		$requestMethod = new \ReflectionProperty(\Route::class, 'requestMethod');
 		$requestMethodInitial = $requestMethod->getValue();
-		$requestMethod->setValue(NULL, 'POST');
+		$requestMethod->setValue(NULL, $method);
 
-		$input = ['id' => (string)$eCashflow['id'], 'from' => $from, 'declined' => $declined ? '1' : '0'];
+		$requestedOrigin = new \ReflectionProperty(\Route::class, 'requestedOrigin');
+		$requestedOriginInitial = $requestedOrigin->getValue();
+		$requestedOrigin->setValue(NULL, $origin);
 
 		[$getInitial, $postInitial, $requestInitial] = [$_GET, $_POST, $_REQUEST];
 		// L'exercice du décor, que le navigateur passe par la vue de l'utilisateur ; sans lui, la page lit le dernier
-		[$_GET, $_POST, $_REQUEST] = [['financialYear' => (string)$this->getFinancialYear()['id']], $input, $input + ['structure' => (string)static::STRUCTURE]];
+		$financialYear = ['financialYear' => (string)$this->getFinancialYear()['id']];
+		[$_GET, $_POST, $_REQUEST] = [
+			($method === 'GET') ? $input + $financialYear : $financialYear,
+			($method === 'POST') ? $input : [],
+			$input + ['structure' => (string)static::STRUCTURE],
+		];
+
+		$this->refusal = NULL;
 
 		try {
-			\Page::execute([['preaccounting/bank', 'doDecline', [], NULL]], $data);
+			\Page::execute([[$request, $name, [], NULL]], $data);
 			return 'aucune action';
 		} catch(\Action $action) {
+
+			if($action instanceof \FailAction) {
+				$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
+				$this->refusal = is_string($fail) ? $fail : trim($fail->getLast().' '.(array_last($fail->get())[3] ?? ''));
+			}
+
 			return get_class($action);
 		} finally {
 			[$_GET, $_POST, $_REQUEST] = [$getInitial, $postInitial, $requestInitial];
+			$requestedOrigin->setValue(NULL, $requestedOriginInitial);
 			$requestMethod->setValue(NULL, $requestMethodInitial);
 			\user\ConnectionLib::setOnline($eUserInitial);
 		}
@@ -84,10 +145,14 @@ abstract class BankSourceFixtureTest extends \bank\BankFixtureTest {
 	 * Une opération attribuée au panneau, sous le libellé suivi d'un numéro qui change à chaque fois, comme
 	 * un prélèvement d'un mois sur l'autre.
 	 */
-	protected function createHistory(string $memo, string $class, float $vatRate = 0.0): \bank\Cashflow {
+	protected function createHistory(string $memo, string $class, float $vatRate = 0.0, ?string $vatRule = \journal\Operation::VAT_STD_DEDUCTIBLE): \bank\Cashflow {
 
 		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -1 * self::AMOUNT, $memo.' '.mt_rand(10000, 99999));
-		$amountExcludingVat = round(self::AMOUNT / (1 + $vatRate / 100), 2);
+
+		// En autoliquidation, la somme payée est le hors taxes
+		$isAutoLiquidation = ($vatRule === \journal\Operation::VAT_AUTO_LIQUIDATION);
+		$amountExcludingVat = $isAutoLiquidation ? self::AMOUNT : round(self::AMOUNT / (1 + $vatRate / 100), 2);
+		$vatValue = $isAutoLiquidation ? round(self::AMOUNT * $vatRate / 100, 2) : round(self::AMOUNT - $amountExcludingVat, 2);
 
 		$fw = new \FailWatch();
 
@@ -105,8 +170,8 @@ abstract class BankSourceFixtureTest extends \bank\BankFixtureTest {
 			'type' => [0 => \journal\Operation::DEBIT],
 			'amount' => [0 => $amountExcludingVat],
 			'vatRate' => [0 => $vatRate],
-			'vatValue' => [0 => round(self::AMOUNT - $amountExcludingVat, 2)],
-			'vatRule' => [0 => ($vatRate > 0) ? \journal\Operation::VAT_STD_DEDUCTIBLE : NULL],
+			'vatValue' => [0 => $vatValue],
+			'vatRule' => [0 => ($vatRate > 0) ? $vatRule : NULL],
 		], 'create', $eCashflow);
 
 		$this->assertTrue($cOperation->notEmpty(), 'l\'attribution de l\'historique s\'écrit : '.$fw);
@@ -233,23 +298,25 @@ abstract class BankSourceFixtureTest extends \bank\BankFixtureTest {
 	/**
 	 * Ce que la source compte pour le mois. La structure hôte peut porter d'autres opérations ce mois-ci, que le
 	 * test n'a pas posées : les cas comparent donc le compte avant et après leur geste. Les identifiants des non
-	 * proposées en sont retirés, BankHistory les éprouve à part.
+	 * proposées en sont retirés, BankHistory les éprouve à part, et les comptes bancaires, que
+	 * testMonthLinksToItsBankAccount() éprouve.
 	 */
 	protected function getCount(string $from, string $to): array {
 
-		$count = BankLib::countByMonth($this->eStructure, $from, $to)[\Clock::month()] ?? ['ready' => 0, 'declined' => 0, 'unproposed' => 0, 'imported' => 0];
+		$count = BankLib::countByMonth($this->eStructure, $from, $to)[\Clock::month()] ?? ['ready' => 0, 'declined' => 0, 'unproposed' => 0, 'suggested' => 0, 'imported' => 0];
 		unset($count['unproposedIds']);
 
 		return $count;
 
 	}
 
-	protected function addCount(array $count, int $ready = 0, int $declined = 0, int $unproposed = 0, int $imported = 0): array {
+	protected function addCount(array $count, int $ready = 0, int $declined = 0, int $unproposed = 0, int $imported = 0, int $suggested = 0): array {
 
 		return [
 			'ready' => $count['ready'] + $ready,
 			'declined' => $count['declined'] + $declined,
 			'unproposed' => $count['unproposed'] + $unproposed,
+			'suggested' => $count['suggested'] + $suggested,
 			'imported' => $count['imported'] + $imported,
 		];
 

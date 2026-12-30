@@ -189,7 +189,7 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 		$this->assertEquals(1, $cSubscriptionDistributionDoor->count(), 'témoin : le jour n\'a pas une seule porte');
 		$this->assertTrue($cSubscriptionDistributionDoor->first()['subscription']->is($eSubscription), 'témoin : la seule porte du jour n\'est pas celle du premier contrat');
 		$this->assertTrue($eDistributionHome['severalContracts'], 'une porte seule un jour à deux contrats ne se dit pas à plusieurs contrats');
-		$this->assertFalse($cSubscriptionDistributionDoor->first()['absentDoorShared'], 'une porte seule de son contrat nomme son produit');
+		$this->assertFalse($cSubscriptionDistributionDoor->first()['doorShared'], 'une porte seule de son contrat nomme son produit');
 
 	}
 
@@ -221,7 +221,7 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(2, $cSubscriptionDistributionDoor->count(), 'témoin : les deux souscriptions n\'ont pas chacune leur porte');
 		$this->assertFalse($eDistributionHome['severalContracts'], 'deux souscriptions d\'un seul contrat se disent à plusieurs contrats');
-		$this->assertEquals([TRUE, TRUE], array_values($cSubscriptionDistributionDoor->getColumn('absentDoorShared')), 'deux portes d\'un seul contrat ne se disent pas partagées');
+		$this->assertEquals([TRUE, TRUE], array_values($cSubscriptionDistributionDoor->getColumn('doorShared')), 'deux portes d\'un seul contrat ne se disent pas partagées');
 
 	}
 
@@ -230,6 +230,7 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 		$door = fn(int $id, int $contract, bool $absentDoor) => new SubscriptionDistribution([
 			'id' => $id,
 			'absentDoor' => $absentDoor,
+			'keepDoor' => FALSE,
 			'subscription' => new Subscription(['id' => $id, 'contract' => new Contract(['id' => $contract])])
 		]);
 
@@ -246,7 +247,7 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			[1 => TRUE, 2 => TRUE, 3 => FALSE, 4 => FALSE],
-			$cSubscriptionDistribution->getColumn('absentDoorShared', 'id'),
+			$cSubscriptionDistribution->getColumn('doorShared', 'id'),
 			'deux portes du même contrat ne se distinguent pas par leur produit, ou une porte seule de son contrat le fait'
 		);
 
@@ -398,6 +399,92 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 		$this->assertEquals(Distribution::CANCELED, $cDistributionFollowing[$eDistributionCanceled['id']]['status'], 'la date annulée par l\'AMAP ne se dit pas annulée');
 
 		$this->assertTrue(SubscriptionDistributionLib::getHome($cSubscription, NULL, $eCustomer)['cDistributionFollowing']->empty(), 'l\'onglet Distributions lit des semaines suivantes qu\'il ne montre pas');
+
+	}
+
+	/**
+	 * Point 19, suite. L'absence reportée nomme son panier devant la date qui le reçoit, sans se dire aussi une
+	 * absence : la ligne lisait « Absence reporté au 21/01/2027 ». Une absence sans report ne nomme aucun panier
+	 * quand la date n'en porte qu'un.
+	 */
+	public function testAnAbsencePostponedNamesItsBasketAndItsDate(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(5);
+
+		$eCustomer = $this->customer($eStructureAmap, 'Honorine');
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
+
+		$eDistributionPostponed = $this->nth($cDistribution, 1);
+		$eDistributionAbsent = $this->nth($cDistribution, 2);
+		$eDistributionHost = $this->nth($cDistribution, 4);
+
+		$this->connect($this->userProducer);
+
+		SubscriptionDistributionLib::absent($this->subscriptionLine($eSubscription, $eDistributionPostponed), ['postponedTo' => (string)$eDistributionHost['id']]);
+
+		// Une absence sans report n'existe que sur un contrat qui déduit le panier.
+		$this->tune($eContract, ['absence' => Contract::DEDUCT]);
+
+		SubscriptionDistributionLib::absent($this->subscriptionLine($eSubscription, $eDistributionAbsent), ['postponedTo' => '']);
+
+		$cDistributionFollowing = SubscriptionDistributionLib::getHome(SubscriptionLib::getRunningByAmapAndCustomer($eStructureAmap, $eCustomer), NULL, $eCustomer, following: 3)['cDistributionFollowing'];
+
+		$line = fn(Distribution $eDistribution) => $cDistributionFollowing[$eDistribution['id']]['cSubscriptionDistribution'][$eSubscription['id']];
+		$content = fn(Distribution $eDistribution) => new \ReflectionMethod(HomeUi::class, 'getFollowingContent')->invoke(new HomeUi(), $cDistributionFollowing[$eDistribution['id']]);
+
+		$this->assertEquals(
+			[[SubscriptionDistribution::ABSENT, FALSE], [SubscriptionDistribution::ABSENT, TRUE]],
+			[[$line($eDistributionPostponed)['status'], $line($eDistributionPostponed)['postponedTo']->empty()], [$line($eDistributionAbsent)['status'], $line($eDistributionAbsent)['postponedTo']->empty()]],
+			'témoin : les deux dates ne sont pas une absence reportée et une absence sans report'
+		);
+
+		$name = encode($line($eDistributionPostponed)['subscription']['product']['name']);
+		$absence = HomeUi::getDistributionAbsence($line($eDistributionPostponed), named: TRUE);
+
+		$this->assertTrue(str_contains($absence, \util\DateUi::numeric($this->getDeliveryDate($eDistributionHost), \util\DateUi::DAY_MONTH)), 'l\'absence reportée ne dit pas le jour qui reçoit le panier');
+		$this->assertEquals($name.' · '.$absence, $content($eDistributionPostponed), 'l\'absence reportée ne dit pas seulement son panier et la date qui le reçoit');
+
+		$this->assertFalse($content($eDistributionAbsent) === '', 'l\'absence sans report ne se dit plus');
+		$this->assertFalse(str_contains($content($eDistributionAbsent), $name), 'l\'absence sans report nomme le seul panier de sa date');
+
+	}
+
+	/** Le panier déplacé reste au contrat quand l'AMAP annule la date qu'il a quittée : la liste des semaines suivantes ne disait plus cette date annulée. */
+	public function testACanceledDateIsSaidEvenWhenItsBasketMoved(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(5);
+
+		$eCustomer = $this->customer($eStructureAmap, 'Honorine');
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
+
+		$eDistributionLeft = $this->nth($cDistribution, 1);
+
+		$this->connect($this->userProducer);
+
+		SubscriptionDistributionLib::absent($this->subscriptionLine($eSubscription, $eDistributionLeft), ['postponedTo' => (string)$this->nth($cDistribution, 4)['id']]);
+
+		$status = fn(): array => SubscriptionDistributionLib::getHome(SubscriptionLib::getRunningByAmapAndCustomer($eStructureAmap, $eCustomer), NULL, $eCustomer, following: 3)['cDistributionFollowing']->makeArray(fn(Distribution $eDistribution) => $eDistribution['status']);
+
+		$this->assertEquals([Distribution::ACTIVE, Distribution::ACTIVE, Distribution::ACTIVE], array_values($status()), 'témoin : une date se dit annulée avant l\'annulation');
+
+		$this->connect(self::USER);
+
+		DistributionLib::cancelCollection(DistributionLib::getByIds([$eDistributionLeft['id']]));
+
+		$this->assertEquals([Distribution::CANCELED, Distribution::ACTIVE, Distribution::ACTIVE], array_values($status()), 'la date annulée dont le panier est déplacé ne se dit plus annulée');
 
 	}
 
@@ -1080,7 +1167,7 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 			// clé absente.
 			$senses[$sense] = [
 				$cSubscriptionDistributionHosted->first()['advanced'] ?? NULL,
-				$eSubscriptionDistributionHost['eSubscriptionDistributionHosted']['advanced'] ?? NULL
+				$eSubscriptionDistributionHost['cSubscriptionDistributionHosted']->first()['advanced'] ?? NULL
 			];
 
 			$sensesOrigin[$sense] = [
@@ -1152,6 +1239,19 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 		// servis, « distribution reportée » dirait faux à l'adhérente, et l'e-mail de la distribution porte
 		// le même libellé, hors de l'œil d'une recette d'écran.
 		$this->assertTrue(str_starts_with(HomeUi::getDistributionAbsence($eSubscriptionDistribution), 'panier reporté'), 'le report du producteur se dit report de la distribution, que les autres paniers servent encore');
+
+		// La ligne des semaines suivantes nomme le panier devant sa phrase, qui lisait « Petit panier panier reporté ».
+		$absence = HomeUi::getDistributionAbsence($eSubscriptionDistribution, named: TRUE);
+
+		$this->assertFalse(str_contains($absence, 'panier'), 'la phrase qui suit le nom du panier redit « panier »');
+		$this->assertTrue(str_contains($absence, \util\DateUi::numeric($this->getDeliveryDate($eDistributionHost), \util\DateUi::DAY_MONTH)), 'la phrase qui suit le nom du panier perd le jour du report');
+
+		$eDistributionHome = SubscriptionDistributionLib::getHome(SubscriptionLib::getRunningByAmapAndCustomer($eStructureAmap, $eCustomer), NULL, $eCustomer, following: 3);
+
+		$following = new HomeUi()->getFollowing($eStructureAmap, $eDistributionHome);
+
+		$this->assertTrue(str_contains($following, $absence), 'la ligne des semaines suivantes ne dit pas où part le panier');
+		$this->assertFalse(str_contains($following, HomeUi::getDistributionAbsence($eSubscriptionDistribution)), 'la ligne des semaines suivantes redit « panier » après son nom');
 
 	}
 
@@ -1427,23 +1527,25 @@ class HomeDistributionTest extends SubscriptionFixtureTest {
 		$eDistributionFirst = DistributionLib::getById($this->nth($cDistribution, 0)['id']);
 		$dateFirst = $this->getDeliveryDate($eDistributionFirst);
 
-		$this->assertTrue($this->home($eStructureAmap, $eCustomer, $dateFirst)['cSubscriptionDistribution']->first()['eSaleDue']->empty(), 'une somme est due avant que la vente existe');
+		$due = fn(): ?float => $this->home($eStructureAmap, $eCustomer, $dateFirst)['cSubscriptionDistribution']->first()['amountDue'];
+
+		$duePlanned = $due();
 
 		$this->connect($this->userProducer);
 
 		$eProducer = $this->producer($eContract);
 		$eSale = SaleLib::createByDistribution($eProducer, $eDistributionFirst)->first();
 
-		$eSaleDue = $this->home($eStructureAmap, $eCustomer, $dateFirst)['cSubscriptionDistribution']->first()['eSaleDue'];
-
 		$price = \selling\Sale::model()->select(['priceIncludingVat'])->whereId($eSale)->get()['priceIncludingVat'];
 
-		$this->assertEquals([$eSale['id'], $price], [$eSaleDue['id'], $eSaleDue['priceIncludingVat']], 'la ligne ne dit pas la somme du jour');
+		$this->assertTrue($price > 0.0, 'témoin : la vente du jour ne vaut rien');
+		$this->assertEquals($price, $duePlanned, 'avant la vente, la ligne ne dit pas la somme qu\'elle demandera');
+		$this->assertEquals($price, $due(), 'la ligne ne dit pas la somme du jour');
 
 		// Un contrat réglé autrement que par la vente du jour ne doit rien ce jour-là.
 		$this->tune($eContract, ['paymentMode' => Contract::WALLET]);
 
-		$this->assertTrue($this->home($eStructureAmap, $eCustomer, $dateFirst)['cSubscriptionDistribution']->first()['eSaleDue']->empty(), 'un contrat réglé par le porte-monnaie annonce une somme du jour');
+		$this->assertEquals(NULL, $due(), 'un contrat réglé par le porte-monnaie annonce une somme du jour');
 
 	}
 

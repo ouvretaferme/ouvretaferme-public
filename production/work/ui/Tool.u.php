@@ -25,7 +25,14 @@ class ToolUi {
 
 	}
 
+	/**
+	 * Les produits phytosanitaires sont un onglet du registre phytosanitaire, dont ils prennent l'adresse.
+	 */
 	public static function urlManage(\structure\Structure $eStructure, ?string $routineName = NULL): string {
+
+		if($routineName === 'phyto') {
+			return \toolbox\TreatmentUi::url($eStructure).'/produits';
+		}
 
 		return '/work/tool:manage?structure='.$eStructure['id'].''.($routineName ? '&routineName='.$routineName : '');
 
@@ -48,6 +55,60 @@ class ToolUi {
 		$d->attributes = [
 			'data-autocomplete-id' => 'tool'
 		];
+
+	}
+
+	/**
+	 * Le matériel d'une intervention, chacun précédé du champ de son nombre. Le refus d'un nombre (`toolsQuantity`) s'écrit
+	 * sur ce champ-ci, avec celui du matériel.
+	 */
+	public function queryUses(\PropertyDescriber $d): void {
+
+		\Asset::js('work', 'tool.js');
+
+		$this->query($d, TRUE);
+
+		$d->wrapper = 'tools toolsQuantity';
+
+		$d->autocompleteDefault = function(\series\Task|\sequence\Flow $e): \Collection {
+
+			$e->expects(['cTool?', 'toolsUses', 'toolsDepartures']);
+
+			$cTool = new \Collection();
+
+			// Des copies : ce matériel vient d'un cache commun à tous les écrans de la structure (`ToolLib::deferred()`)
+			foreach($e['cTool?']() as $eTool) {
+
+				['quantity' => $quantity, 'removed' => $removed] = $e['toolsUses'][$eTool['id']];
+
+				// Ce que l'intervention retire se coche plus bas (`getRemovableField()`)
+				if($removed) {
+					continue;
+				}
+
+				$eToolUsed = clone $eTool;
+				$eToolUsed['quantity'] = $quantity;
+				$eToolUsed['departures'] = $e['toolsDepartures'][$eTool['id']] ?? [];
+				$cTool[] = $eToolUsed;
+
+			}
+
+			return $cTool;
+
+		};
+
+		$d->autocompleteResults = fn(Tool $eTool) => self::getUseAutocomplete($eTool, $eTool['quantity'], departures: $eTool['departures']);
+
+	}
+
+	/**
+	 * « Matériel à retirer » d'une intervention, coché parmi ce qui est en place (`getRemovableField()`).
+	 */
+	public function queryRemovable(\PropertyDescriber $d): void {
+
+		$d->wrapper = 'toolsRemoved';
+		$d->label = fn(\series\Task|\sequence\Flow $e) => ToolUi::getTakenLabel($e);
+		$d->field = fn(\util\FormUi $form, \series\Task|\sequence\Flow $e) => ToolUi::getRemovableField($form, $e);
 
 	}
 
@@ -141,18 +202,61 @@ class ToolUi {
 
 	}
 
-	public static function getAutocomplete(Tool $eTool): array {
+	public static function getAutocomplete(Tool $eTool, string $more = ''): array {
 
 		\Asset::css('media', 'media.css');
 
 		$item = self::getVignette($eTool, '3.5rem', '2.5rem');
-		$item .= '<div>'.encode($eTool['name']).'</div>';
+		$item .= '<div>'.encode($eTool['name']).$more.'</div>';
 
 		return [
 			'value' => $eTool['id'],
 			'itemHtml' => $item,
 			'itemText' => $eTool['name']
 		];
+
+	}
+
+	/**
+	 * Un plateau n'a pas de nombre ici, la pépinière le compte depuis les plants (`Tool::isRemovable()`).
+	 *
+	 * @param bool $proposed Le matériel n'est encore que proposé : son champ reste désactivé jusqu'au choix (`tool.js`), car
+	 * la liste des résultats vit dans le formulaire et l'enverrait.
+	 * @param array $departures Ce qui le retire plus tard (`ToolLib::fillRemovals()`), à la semaine enregistrée : `tool.js`
+	 * l'ôte quand la semaine change.
+	 */
+	public static function getUseAutocomplete(Tool $eTool, mixed $quantity = NULL, bool $proposed = FALSE, array $departures = []): array {
+
+		$autocomplete = self::getAutocomplete($eTool, ($departures === []) ? '' : '<div class="util-annotation" data-work-tool-departures>'.self::getDepartures($departures).'</div>');
+
+		$item = '<div class="tool-use">';
+
+			if($eTool->isRemovable()) {
+
+				// Les bornes d'un nombre sont celles du stock (`ToolLib::isQuantities()`)
+				$item .= '<div class="tool-use-quantity">';
+					$item .= new \util\FormUi()->dynamicField(new Tool(['stock' => self::getQuantity($quantity)]), 'stock', function(\PropertyDescriber $d) use($eTool, $proposed) {
+
+						$d->name = 'toolsQuantity['.$eTool['id'].']';
+						$d->placeholder = s("Nombre");
+						$d->unit = NULL;
+						$d->attributes['class'] = 'form-number-fill';
+
+						if($proposed) {
+							$d->attributes['disabled'] = 'disabled';
+						}
+
+					});
+					$item .= '<span>×</span>';
+				$item .= '</div>';
+
+			}
+
+			$item .= $autocomplete['itemHtml'];
+
+		$item .= '</div>';
+
+		return ['itemHtml' => $item] + $autocomplete;
 
 	}
 
@@ -204,15 +308,311 @@ class ToolUi {
 
 	}
 
-	public function getList(\Collection $cTool): string {
+	/**
+	 * Le nombre d'un matériel, tel qu'il s'écrit dans un texte ou dans un champ. Tout écran le lit par ici : la colonne est
+	 * un json que l'import d'une copie de structure recopie sans le juger, et seule la conversion en exclut du balisage.
+	 */
+	public static function getQuantity(mixed $quantity): ?int {
+		return ($quantity === NULL) ? NULL : (int)$quantity;
+	}
+
+	/**
+	 * « 40 × Arceau », ou le nom seul quand le nombre n'est pas saisi.
+	 */
+	public static function getQuantityName(Tool $eTool, mixed $quantity): string {
+
+		$name = encode($eTool['name']);
+
+		if($quantity === NULL) {
+			return $name;
+		}
+
+		return s("{quantity}&nbsp;×&nbsp;{name}", [
+			'quantity' => '<b class="color-text">'.\util\TextUi::number(self::getQuantity($quantity)).'</b>',
+			'name' => $name
+		]);
+
+	}
+
+	/**
+	 * @param array $uses Le nombre de chaque matériel (`ToolLib::getUses()`), où un produit ne figure pas.
+	 * @param array $departures Ce qui retire plus tard chaque matériel (`ToolLib::fillRemovals()`), seulement pour qui l'est.
+	 */
+	public function getList(\Collection $cTool, array $uses = [], array $departures = []): string {
 
 		$h = '<div class="tool-list">';
 			foreach($cTool as $eTool) {
-				$h .= '<a href="'.\work\ToolUi::url($eTool).'" class="tool-list-item">';
-					$h .= \work\ToolUi::getVignette($eTool, '2.7rem', '1.8rem');
-					$h .= encode($eTool['name']);
-				$h .= '</a>';
+				$departure = self::getDepartures($departures[$eTool['id']] ?? []);
+				$h .= $this->getListItem($eTool, self::getQuantityName($eTool, $uses[$eTool['id']]['quantity'] ?? NULL).(($departure === '') ? '' : self::getNote($departure)));
 			}
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le matériel que retire une intervention, avec ce qui en reste en place quand elle n'en retire qu'une partie.
+	 *
+	 * @param \Collection $cTool Le matériel qu'elle retire (`getTaken()`).
+	 * @param array $taken Ce qu'elle en retire (`ToolLib::fillRemovals()`).
+	 * @param string $title « À retirer » (`getTakenTitle()`), vide quand un libellé le dit déjà.
+	 */
+	public function getTakenList(\Collection $cTool, array $taken, string $title = ''): string {
+
+		$h = '<div class="tool-list tool-list-taken">';
+
+			if($title !== '') {
+				$h .= '<span class="util-annotation tool-list-title">'.$title.'</span>';
+			}
+
+			foreach($cTool as $eTool) {
+				$h .= $this->getListItem($eTool, self::getTakenName($eTool, $taken[$eTool['id']]));
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** « 25 × Arceau 15 restent » : un matériel retiré, et ce qui en reste après un retrait partiel (`toolsTaken`). */
+	public static function getTakenName(Tool $eTool, array $use): string {
+		return self::getQuantityName($eTool, $use['quantity']).self::getLeft($use['left']);
+	}
+
+	private function getListItem(Tool $eTool, string $name): string {
+
+		$h = '<a href="'.self::url($eTool).'" class="tool-list-item">';
+			$h .= self::getVignette($eTool, '2.7rem', '1.8rem');
+			$h .= '<span>'.$name.'</span>';
+		$h .= '</a>';
+
+		return $h;
+
+	}
+
+	/** Le matériel de `$cTool` que retire l'intervention (`toolsTaken`, `ToolLib::fillRemovals()`). */
+	public static function getTaken(\Collection $cTool, array $taken): \Collection {
+		return $cTool->find(fn(Tool $eTool) => array_key_exists($eTool['id'], $taken));
+	}
+
+	/** Le matériel de `$cTool` que l'intervention pose. */
+	public static function getLaid(\Collection $cTool, array $taken): \Collection {
+		return $cTool->find(fn(Tool $eTool) => array_key_exists($eTool['id'], $taken) === FALSE);
+	}
+
+	/** Ce qui ouvre la ligne du matériel qu'une intervention retire. Une étape d'itinéraire n'est jamais faite. */
+	public static function getTakenTitle(\series\Task|\sequence\Flow $e): string {
+		return self::isDone($e) ? s("Retiré") : s("À retirer");
+	}
+
+	public static function getTakenLabel(\series\Task|\sequence\Flow $e): string {
+		return self::isDone($e) ? s("Matériel retiré") : s("Matériel à retirer");
+	}
+
+	private static function isDone(\series\Task|\sequence\Flow $e): bool {
+		return ($e instanceof \series\Task and $e->isDone());
+	}
+
+	private static function getNote(string $text): string {
+		return ' <span class="util-annotation util-unit-breakable">'.$text.'</span>';
+	}
+
+	/**
+	 * « 15 restent », après un retrait partiel. Rien quand tout est parti, ou quand le nombre en place ne se connait pas.
+	 */
+	public static function getLeft(?int $left): string {
+
+		if($left === NULL or $left === 0) {
+			return '';
+		}
+
+		return self::getNote(p("{value} reste", "{value} restent", $left, ['value' => \util\TextUi::number($left)]));
+
+	}
+
+	/**
+	 * « retrait en s19 », « retrait de 25 en s19, de 15 en s22 », ou « retrait partiel en s19 » quand une autre pose le
+	 * partage et que son nombre ne se dit plus pour celle-ci.
+	 *
+	 * @param array $departures Les retraits d'un seul matériel (`ToolLib::fillRemovals()`).
+	 */
+	public static function getDepartures(array $departures): string {
+
+		$departuresByWeek = [];
+
+		foreach($departures as $departure) {
+
+			// Deux interventions de la même semaine s'annoncent ensemble
+			if($departuresByWeek !== [] and array_last($departuresByWeek)['rank'] === $departure['rank']) {
+
+				$before = array_pop($departuresByWeek);
+
+				$departure['quantity'] = ($before['quantity'] === NULL or $departure['quantity'] === NULL) ? NULL : $before['quantity'] + $departure['quantity'];
+				$departure['shared'] = ($before['shared'] or $departure['shared']);
+
+			}
+
+			$departuresByWeek[] = $departure;
+
+		}
+
+		$texts = [];
+
+		foreach($departuresByWeek as $departure) {
+
+			['quantity' => $quantity, 'left' => $left, 'shared' => $shared] = $departure;
+
+			$values = [
+				'week' => self::getDepartureWeek($departure),
+				'quantity' => \util\TextUi::number(self::getQuantity($quantity)) ?? ''
+			];
+
+			$isFirst = ($texts === []);
+
+			if($shared and $left !== 0) {
+				$texts[] = $isFirst ? s("retrait partiel en&nbsp;{week}", $values) : s("partiel en&nbsp;{week}", $values);
+			} else if($shared === FALSE and $quantity !== NULL and ($left !== 0 or count($departuresByWeek) > 1)) {
+				$texts[] = $isFirst ? s("retrait de&nbsp;{quantity} en&nbsp;{week}", $values) : s("de&nbsp;{quantity} en&nbsp;{week}", $values);
+			} else {
+				$texts[] = $isFirst ? s("retrait en&nbsp;{week}", $values) : s("en&nbsp;{week}", $values);
+			}
+
+		}
+
+		return implode(', ', $texts);
+
+	}
+
+	/** « s19 », et l'année ou la saison quand ce n'est pas celle de l'intervention d'où l'on parle : « s2, 2027 », « s20, saison 2 ». */
+	private static function getDepartureWeek(array $departure): string {
+
+		['e' => $e, 'week' => $week, 'year' => $year, 'season' => $season] = $departure;
+
+		if($season !== NULL) {
+			return s("s{week}, saison {season}", ['week' => $week, 'season' => $season]);
+		}
+
+		if($year === NULL) {
+			return s("s{value}", $week);
+		}
+
+		if($e instanceof \sequence\Flow) {
+			$year = match($year) {
+				-1 => s("n-1"),
+				0 => s("n"),
+				1 => s("n+1")
+			};
+		}
+
+		return s("s{week}, {year}", ['week' => $week, 'year' => $year]);
+
+	}
+
+	/**
+	 * Le départ de tout le matériel que pose l'intervention, quand c'est le même : il se dit une fois, à côté de son nom.
+	 * Vide sinon, et chaque matériel dit le sien (`getList()`).
+	 */
+	public static function getDepartureNote(\series\Task|\sequence\Flow $e): string {
+
+		$e->expects(['cTool?', 'toolsTaken', 'toolsDepartures']);
+
+		$texts = [];
+
+		foreach(self::getLaid($e['cTool?'](), $e['toolsTaken']) as $eTool) {
+			$texts[] = self::getDepartures($e['toolsDepartures'][$eTool['id']] ?? []);
+		}
+
+		return (count(array_unique($texts)) === 1 and $texts[0] !== '') ? self::getNote($texts[0]) : '';
+
+	}
+
+	/**
+	 * La place du matériel à retirer dans un formulaire, vide tant que rien n'est en place. L'écran y redemande
+	 * `getRemovableGroup()` quand la série ou la semaine change (`WorkToolRemoval`, `tool.js`).
+	 */
+	public static function getRemovableWrapper(\util\FormUi $form, \series\Task|\sequence\Flow $e): string {
+
+		\Asset::js('work', 'tool.js');
+
+		return '<div data-ref="toolsRemoved">'.self::getRemovableGroup($form, $e).'</div>';
+
+	}
+
+	/**
+	 * Le matériel à retirer (`ToolLib::fillRemovable()`), replié derrière un lien tant que rien ne l'attend :
+	 * `WorkToolRemoval` montre l'un ou l'autre.
+	 */
+	public static function getRemovableGroup(\util\FormUi $form, \series\Task|\sequence\Flow $e): string {
+
+		$e->expects(['cToolRemovable']);
+
+		if($e['cToolRemovable']->empty()) {
+			return '';
+		}
+
+		$h = '<div data-work-tool-removal onrender="WorkToolRemoval.start(this)">';
+			$h .= $form->group(content: '<a class="btn btn-xs btn-outline-primary" data-work-tool-removal-open>'.s("Retirer du matériel en place").'</a>', attributes: ['data-work-tool-removal-link' => 'true']);
+			$h .= $form->dynamicGroup($e, 'toolsRemoved');
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Une ligne par matériel, cochée quand l'intervention le retire. Le nombre affiché est celui qui part vraiment, et le
+	 * champ caché celui qui est posté : l'enregistré, vide pour tout retirer, jusqu'à ce qu'on en saisisse un autre.
+	 */
+	public static function getRemovableField(\util\FormUi $form, \series\Task|\sequence\Flow $e): string {
+
+		$e->expects(['action', 'cToolRemovable']);
+
+		$h = '<div class="autocomplete-items autocomplete-items-multiple tool-removable">';
+
+			foreach($e['cToolRemovable'] as $eTool) {
+
+				$tool = $eTool['id'];
+				$inPlace = self::getQuantity($eTool['inPlace']);
+				$quantity = self::getQuantity($eTool['quantity']);
+				$disabled = $eTool['removed'] ? [] : ['disabled' => 'disabled'];
+
+				$h .= '<label class="autocomplete-item tool-use" data-work-tool-removable="'.$tool.'" data-in-place="'.$inPlace.'" data-repeated="'.self::getQuantity($eTool['repeated']).'"'.($eTool['action']->is($e['action']) ? ' data-expected' : '').'>';
+
+					$h .= $form->inputCheckbox('toolsRemoved[]', $tool, ['checked' => $eTool['removed']]);
+
+					$h .= '<div class="tool-use-quantity">';
+						$h .= $form->number(NULL, ($inPlace === NULL) ? $quantity : min($quantity ?? $inPlace, $inPlace), [
+							'min' => 1,
+							'max' => $inPlace ?? Tool::model()->getPropertyRange('stock')[1],
+							'placeholder' => $inPlace ?? s("Nombre"),
+							'class' => 'form-number-fill'
+						] + $disabled);
+						$h .= $form->hidden('toolsQuantity['.$tool.']', $quantity, $disabled);
+						$h .= '<span>×</span>';
+					$h .= '</div>';
+
+					$notes = '';
+
+					if($inPlace !== NULL) {
+						$notes .= '<div class="util-annotation hide" data-work-tool-left '.attr('data-text', json_encode([
+							p("{left} sur {total} reste en place", "{left} sur {total} restent en place", 1, ['left' => '{left}', 'total' => $inPlace]),
+							p("{left} sur {total} reste en place", "{left} sur {total} restent en place", 2, ['left' => '{left}', 'total' => $inPlace])
+						])).'></div>';
+					}
+
+					if($eTool['departure'] !== []) {
+						$week = self::getDepartureWeek($eTool['departure']);
+						$notes .= '<div class="util-annotation">'.($eTool['departure']['done'] ? s("retiré en&nbsp;{value}", $week) : s("retrait prévu en&nbsp;{value}", $week)).'</div>';
+					}
+
+					$h .= self::getAutocomplete($eTool, $notes)['itemHtml'];
+
+				$h .= '</label>';
+
+			}
+
 		$h .= '</div>';
 
 		return $h;
@@ -321,9 +721,15 @@ class ToolUi {
 
 	public function getManageTitle(\structure\Structure $eStructure, ?string $routineName, array $tools, \Collection $cTool, \Search $search): string {
 
-		$title = $routineName ? RoutineUi::getProperty($routineName, 'title') : s("Matériel");
-
-		$back = \structure\StructureUi::urlSettingsProduction($eStructure);
+		// Les produits de traitement sont un onglet du registre (`toolbox\TreatmentUi::getTabs()`), qui en porte le titre et
+		// tient lieu de retour.
+		if($routineName === 'phyto') {
+			$title = s("Registre phytosanitaire");
+			$back = '';
+		} else {
+			$title = $routineName ? RoutineUi::getProperty($routineName, 'title') : s("Matériel");
+			$back = \structure\StructureUi::urlSettingsProduction($eStructure);
+		}
 
 		if($this->isEmpty($tools, $cTool, $search)) {
 			return \main\DesignUi::getPageHeader($title, back: $back);
@@ -335,21 +741,33 @@ class ToolUi {
 			$searchTool = '<a '.attr('onclick', 'Lime.Search.toggle("#tool-search")').' class="btn btn-only-icon btn-outline-secondary">'.\Asset::icon('search').'</a>';
 		}
 
+		// Le bouton des produits de traitement est dans le titre de leur liste (getManage()), sous les onglets du registre.
 		return \main\DesignUi::getPageHeader(
 			$title,
 			back: $back,
 			tools: $searchTool,
-			create: \main\DesignUi::getCreateButton('/work/tool:create?structure='.$eStructure['id'].($routineName ? '&routineName='.$routineName : ''), $routineName ? RoutineUi::getProperty($routineName, 'createButton') : s("Nouveau matériel"))
+			create: ($routineName === 'phyto') ? '' : \main\DesignUi::getCreateButton('/work/tool:create?structure='.$eStructure['id'].($routineName ? '&routineName='.$routineName : ''), $routineName ? RoutineUi::getProperty($routineName, 'createButton') : s("Nouveau matériel"))
 		);
 
 	}
 
 	public function getManage(\structure\Structure $eStructure, ?string $routineName, array $tools, \Collection $cTool, Tool $eToolNew, \Collection $cActionUsed, \Search $search): string {
 
-		if($this->isEmpty($tools, $cTool, $search)) {
+		// Sans produit de traitement, la section garde son titre et le bloc vide ne porte que l'état et le geste d'ajout,
+		// qui ouvre le panneau de création comme « Nouveau produit » (demandes du 19/12/2026 et du 20/12/2026).
+		if($routineName === 'phyto' and $this->isEmpty($tools, $cTool, $search)) {
+
+			$h = \main\DesignUi::getTitle('h2', s("Mes produits phytosanitaires"));
+			$h .= \main\DesignUi::getBlockEmpty(
+				'',
+				RoutineUi::getProperty('phyto', 'nothing'),
+				'<a href="/work/tool:create?structure='.$eStructure['id'].'&routineName=phyto" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter un produit").'</a>'
+			);
+
+		} else if($this->isEmpty($tools, $cTool, $search)) {
 
 			$h = '<div class="util-block-info">';
-				$h .= ($routineName ? RoutineUi::getProperty($routineName, 'nothing') : s("Vous n'avez pas encore ajouté de matériel. Ajouter du matériel peut être très utile pour suivre les stocks et indiquer le matériel à utiliser pour les interventions !"));
+				$h .= ($routineName ? RoutineUi::getProperty($routineName, 'nothing') : s("Vous n'avez pas encore ajouté de matériel. Le matériel sert à suivre les stocks et à indiquer quoi utiliser pour chaque intervention."));
 			$h .= '</div>';
 
 			$h .= '<h4>'.($routineName ? RoutineUi::getProperty($routineName, 'createTitle') : s("Ajouter un matériel")).'</h4>';
@@ -360,10 +778,19 @@ class ToolUi {
 
 			$h = '';
 
+			if($routineName === 'phyto') {
+				$create = '<a href="/work/tool:create?structure='.$eStructure['id'].'&routineName=phyto" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.RoutineUi::getProperty('phyto', 'createButton').'</a>';
+				$h .= \main\DesignUi::getTitle('h2', s("Mes produits phytosanitaires"), $create, nowrap: TRUE);
+			}
+
 			if($tools[Tool::INACTIVE] > 0) {
 
-				$tabs = '<a href="'.self::urlManage($eStructure, $routineName).$search->toQuery(['status'], '&').'" class="tab-item '.($search->get('status') === Tool::ACTIVE ? 'selected' : '').'"><span>'.($routineName ? RoutineUi::getProperty($routineName, 'tabActive') : s("Matériel activé")).' '.\main\DesignUi::getCounter($tools[Tool::ACTIVE], 'solid').'</span></a>';
-				$tabs .= '<a href="'.self::urlManage($eStructure, $routineName).$search->toQuery(['status'], '&').'&status='.Tool::INACTIVE.'" class="tab-item '.($search->get('status') === Tool::INACTIVE ? 'selected' : '').'"><span>'.($routineName ? RoutineUi::getProperty($routineName, 'tabInactive') : s("Matériel désactivé")).' '.\main\DesignUi::getCounter($tools[Tool::INACTIVE], 'solid').'</span></a>';
+				$url = self::urlManage($eStructure, $routineName);
+				$separator = str_contains($url, '?') ? '&' : '?';
+				$query = $search->toQuery(['status']);
+
+				$tabs = '<a href="'.$url.($query === '' ? '' : $separator.$query).'" class="tab-item '.($search->get('status') === Tool::ACTIVE ? 'selected' : '').'"><span>'.($routineName ? RoutineUi::getProperty($routineName, 'tabActive') : s("Matériel activé")).' '.\main\DesignUi::getCounter($tools[Tool::ACTIVE], 'solid').'</span></a>';
+				$tabs .= '<a href="'.$url.$separator.($query === '' ? '' : $query.'&').'status='.Tool::INACTIVE.'" class="tab-item '.($search->get('status') === Tool::INACTIVE ? 'selected' : '').'"><span>'.($routineName ? RoutineUi::getProperty($routineName, 'tabInactive') : s("Matériel désactivé")).' '.\main\DesignUi::getCounter($tools[Tool::INACTIVE], 'solid').'</span></a>';
 
 				$h .= \main\DesignUi::getPageTabs($tabs);
 
@@ -375,7 +802,17 @@ class ToolUi {
 
 			if($cTool->empty()) {
 
-				$h .= \main\DesignUi::getCallout('info', ($routineName ? RoutineUi::getProperty($routineName, 'empty') : s("Vous n'avez pas encore ajouté de matériel.")));
+				if($routineName !== NULL) {
+					$empty = RoutineUi::getProperty($routineName, 'empty');
+				} else if($search->empty(['status']) === FALSE) {
+					$empty = s("Aucun matériel ne correspond à votre recherche.");
+				} else if($search->get('status') === Tool::ACTIVE) {
+					$empty = s("Vous n'utilisez plus aucun matériel.");
+				} else {
+					$empty = s("Aucun matériel n'est désactivé.");
+				}
+
+				$h .= \main\DesignUi::getCallout('info', $empty);
 
 			} else {
 
@@ -466,9 +903,19 @@ class ToolUi {
 
 	}
 
-	public function getDropdown(Tool $eTool, ?string $routineName): string {
+	/**
+	 * La roue d'un matériel ou d'un produit. `$rowMenu` à TRUE la remplace au téléphone par le menu que son rang ouvre
+	 * (`\main\DesignUi::getGear()`), dont la fiche de l'élément, que son nom ouvre au bureau, est alors la première entrée.
+	 */
+	public function getDropdown(Tool $eTool, ?string $routineName, bool $rowMenu = FALSE): string {
 
-		$items = '<a href="/work/tool:update?structure='.\structure\Structure::getConnected()['id'].'&id='.$eTool['id'].'" class="dropdown-item">';
+		$items = '';
+
+		if($rowMenu) {
+			$items .= '<a href="'.self::url($eTool).'" class="dropdown-item hide-md-up">'.s("Voir la fiche").'</a>'; // le CSS ne fait pas du nom du rang une entrée de sa roue
+		}
+
+		$items .= '<a href="/work/tool:update?structure='.\structure\Structure::getConnected()['id'].'&id='.$eTool['id'].'" class="dropdown-item">';
 			$items .= ($routineName ? RoutineUi::getProperty($routineName, 'dropdownUpdate') : s("Modifier le matériel"));
 		$items .= '</a> ';
 
@@ -485,7 +932,7 @@ class ToolUi {
 			$items .= ($routineName ? RoutineUi::getProperty($routineName, 'dropdownDelete') : s("Supprimer le matériel"));
 		$items .= '</a>';
 
-		return \main\DesignUi::getGear($items, encode($eTool['name']));
+		return \main\DesignUi::getGear($items, encode($eTool['name']), rowMenu: $rowMenu);
 
 	}
 
@@ -522,8 +969,9 @@ class ToolUi {
 
 	/**
 	 * Ouverte depuis une recherche de matériel (`$autocomplete`, l'id de son champ), la création rend le matériel à ce
-	 * champ : se refermer ne recharge pas le formulaire qui le cherchait, qui perdrait sa saisie. `$routines` donne les
-	 * types de matériel de l'intervention liée d'avance.
+	 * champ : se refermer ne recharge pas le formulaire qui le cherchait, qui perdrait sa saisie. Un produit
+	 * phytosanitaire ne recharge la page qu'à l'enregistrement (doCreate, tool.v.php) : fermé sans rien ajouter, le
+	 * panneau laisse la page telle quelle. `$routines` donne les types de matériel de l'intervention liée d'avance.
 	 */
 	public function create(Tool $eTool, ?string $autocomplete = NULL, array $routines = []): \Panel {
 
@@ -531,7 +979,7 @@ class ToolUi {
 			id: 'panel-tool-create',
 			title: $eTool->getStandaloneRoutine('createTitle') ?? s("Ajouter un nouveau matériel"),
 			body: $this->createForm($eTool, 'panel', $autocomplete, $routines),
-			close: ($autocomplete === NULL) ? 'reload' : 'passthrough'
+			close: ($autocomplete === NULL and $eTool['routineName'] !== 'phyto') ? 'reload' : 'passthrough'
 		);
 
 	}

@@ -43,7 +43,7 @@ new AdaptativeView('/declaration-de-tva', function($data, StructureTemplate $t) 
 			case 'check':
 				if(empty($data->check['sales']) and empty($data->check['taxes']) and $data->pendingBalances === [] and $data->cOperationUnlinked->empty() and $data->purchaseSummary === []) {
 					echo '<div class="util-empty">';
-						echo s("Il semblerait que la période du {from} au {to} ne contienne aucune donnée pertinente à afficher pour le contrôle de TVA.", ['from' => \util\DateUi::numeric($data->vatParameters['from']), 'to' => \util\DateUi::numeric($data->vatParameters['to'])]);
+						echo s("Aucune écriture à contrôler sur cette période.");
 					echo '</div>';
 				} else {
 					echo new \vat\VatUi()->getCheck($data->eStructure, $data->check, $data->vatParameters, $data->pendingBalances, $data->cOperationUnlinked, $data->hasIntracomGoodsIncompatibility, $data->purchaseSummary);
@@ -84,7 +84,7 @@ new AdaptativeView('/declaration-de-tva', function($data, StructureTemplate $t) 
 			case 'history':
 				if($data->cDeclaration->empty()) {
 					echo '<div class="util-empty">';
-						echo s("Il n'y a aucune déclaration de TVA enregistrée à afficher pour la période du {from} au {to}.", ['from' => \util\DateUi::numeric($data->vatParameters['from']), 'to' => \util\DateUi::numeric($data->vatParameters['to'])]);
+						echo s("Aucune déclaration de TVA enregistrée.");
 					echo '</div>';
 				} else {
 					echo new \vat\DeclarationUi()->getHistory($data->eStructure, $data->cDeclaration, $data->allPeriods, $data->withAccounted);

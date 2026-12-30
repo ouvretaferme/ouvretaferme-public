@@ -62,7 +62,7 @@ class DistributionCancelClosedTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			[\ReloadAction::class, 'Distribution::canceledCollection', NULL],
-			$this->actionOutcome('amap/distribution:doCancelCollection', ['ids' => [$this->nth($cDistribution, 8)['id']]]),
+			$this->actionOutcome('amap/distribution:doCancelCollection', ['ids' => [$this->nth($cDistribution, 8)['id']], 'notify' => 0]),
 			'l\'annulation en panneau ne se recharge plus avec son succès'
 		);
 

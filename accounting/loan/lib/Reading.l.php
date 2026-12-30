@@ -130,7 +130,7 @@ class ReadingLib extends ReadingCrud {
 
 			// L'annulation retire la ligne `media`, pas le fichier que send() a déjà écrit sur le disque
 			if($hash !== NULL) {
-				new \media\LoanDocumentLib()->deleteFile($hash);
+				new \media\LoanDocumentLib()->deleteUnsaved($hash);
 			}
 
 			throw $exception;
@@ -364,7 +364,7 @@ class ReadingLib extends ReadingCrud {
 
 	/**
 	 * Un justificatif est un PDF ou une suite de photos, que l'OCR de la lecture d'un emprunt ne lit pas : elles
-	 * s'assemblent en un PDF d'une page par photo (`\proof\FileLib::writePdf()`).
+	 * s'assemblent en un PDF d'une page par photo (`\proof\FileLib::writePdf()`). NULL quand aucune ne se lit.
 	 */
 	private static function getProofPdf(\proof\Proof $eProof): ?string {
 
@@ -381,8 +381,7 @@ class ReadingLib extends ReadingCrud {
 		$file = tempnam(sys_get_temp_dir(), 'loan-reading');
 
 		try {
-			\proof\FileLib::writePdf($cFile, $file);
-			return file_get_contents($file);
+			return \proof\FileLib::writePdf($cFile, $file) ? file_get_contents($file) : NULL;
 		} finally {
 			unlink($file);
 		}

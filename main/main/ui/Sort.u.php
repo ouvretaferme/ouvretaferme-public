@@ -21,7 +21,7 @@ class SortUi {
 	 */
 	public static function load(): void {
 
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 		\Asset::js('main', 'sort.js');
 
 	}

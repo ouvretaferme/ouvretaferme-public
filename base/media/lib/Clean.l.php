@@ -29,21 +29,31 @@ class CleanLib {
 		// Lock for 3 days
 		if(\Cache::db()->add($cacheKey, $startDate, $cacheTimeout)) {
 
-			// Set medias in SEARCHING mode
-			self::updateSearching();
+			$result = FALSE;
 
-			// Search for valid medias
-			$result = self::searchValid();
+			try {
 
-			// Set unused medias in DELETED mode
-			if($result) {
-				self::updateDeleted();
-			} else {
-				self::restoreSearching();
+				// Set medias in SEARCHING mode
+				static::updateSearching();
+
+				// Search for valid medias
+				$result = static::searchValid();
+
 			}
+			// Une recherche interrompue par une erreur n'a pas tout lu : rien ne part, et la passe suivante recommence
+			finally {
 
-			// Unlock
-			\Cache::db()->delete($cacheKey);
+				// Set unused medias in DELETED mode
+				if($result) {
+					static::updateDeleted();
+				} else {
+					static::restoreSearching();
+				}
+
+				// Unlock
+				\Cache::db()->delete($cacheKey);
+
+			}
 
 		}
 

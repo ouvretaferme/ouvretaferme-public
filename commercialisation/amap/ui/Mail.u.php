@@ -114,7 +114,7 @@ class MailUi {
 			buttonLabel: s("Ouvrir les permanences"),
 			buttonUrl: \Lime::getUrl().DutyUi::urlList($eStructure),
 			asideTitle: s("Cet e-mail arrive trop tôt ?"),
-			asideText: s("Réglez le délai dans les <settings>envois automatiques de la page des permanences</settings>. Laissez le champ vide pour ne plus recevoir cette alerte.", [
+			asideText: s("Modifiez le délai dans les <settings>paramètres des permanences</settings>. Laissez le champ vide pour ne plus recevoir cette alerte.", [
 				'settings' => \main\MailSoftwareUi::linkTag(\Lime::getUrl().ConfigurationUi::urlDuty($eStructure))
 			])
 		);
@@ -143,7 +143,6 @@ class MailUi {
 			$content,
 			facts: [
 				s("AMAP") => encode($eStructure['name']),
-				s("Nombre de ventes") => $sales['number'],
 			],
 			buttonLabel: s("Ouvrir la feuille de distribution"),
 			buttonUrl: \Lime::getUrl().SheetUi::url($eDistribution),
@@ -210,7 +209,7 @@ class MailUi {
 		$eStructureProducer = $eContract['producer']['producer'];
 		$eStructureAmap = $eContract['producer']['amap'];
 
-		$before = s("Bonjour,")."\n\n".s("Votre souscription au contrat « {contract} » de {producer} est signée depuis le {date}.", [
+		$before = s("Bonjour,")."\n\n".s("Votre souscription au contrat « {contract} » du producteur {producer} a été signée le {date}.", [
 			'contract' => encode($eContract['name']),
 			'producer' => encode($eStructureProducer['name']),
 			'date' => \util\DateUi::textual($eSubscription['signedAt'], \util\DateUi::DATE)
@@ -271,7 +270,7 @@ class MailUi {
 		$eStructureProducer = $eContract['producer']['producer'];
 		$eStructureAmap = $eContract['producer']['amap'];
 
-		$before = s("Bonjour,")."\n\n".s("Le contrat « {contract} » de {producer} est reconduit, {period}. {producer} a repris votre souscription au contrat précédent, elle attend votre signature.", [
+		$before = s("Bonjour,")."\n\n".s("Le contrat « {contract} » du producteur {producer} est reconduit, {period}. {producer} a repris votre souscription au contrat précédent, elle attend votre signature.", [
 			'contract' => encode($eContract['name']),
 			'producer' => encode($eStructureProducer['name']),
 			'period' => ContractUi::getPeriod($eContract)
@@ -284,7 +283,7 @@ class MailUi {
 			$after = s("Si vous ne reprenez pas ce contrat, répondez à cet e-mail.");
 		} else {
 			$buttonLabel = s("Rejoindre l'AMAP");
-			$after = s("Une fois votre compte créé, la souscription vous attend dans l'onglet Contrats de votre espace sur {amap}. Si vous ne reprenez pas ce contrat, répondez à cet e-mail.", ['amap' => encode($eStructureAmap['name'])]);
+			$after = s("Une fois votre compte créé, votre souscription vous attend dans votre espace sur {amap}. Si vous ne reprenez pas ce contrat, répondez à cet e-mail.", ['amap' => encode($eStructureAmap['name'])]);
 		}
 
 		$reason = s("Vous recevez ce message parce que vous aviez souscrit au contrat précédent.");
@@ -382,7 +381,7 @@ class MailUi {
 
 		$url = \Lime::getUrl().SubscriptionUi::urlContracts($eStructureAmap);
 
-		$before = s("Bonjour,")."\n\n".s("Le contrat « {contract} » de {producer} est reconduit, {period}. Vous pouvez y souscrire depuis l'onglet Contrats de votre espace sur {amap}. Votre souscription au contrat précédent vous y attend, remplie d'avance, à relire avant de signer. Vous ne pouvez pas toujours la reprendre, par exemple si {producer} ne propose plus un de vos produits ou votre lieu de distribution, ou si le contrat est complet.", [
+		$before = s("Bonjour,")."\n\n".s("Le contrat « {contract} » du producteur {producer} est reconduit, {period}. Votre souscription au contrat précédent vous attend dans votre espace sur {amap}, remplie d'avance. Relisez-la avant de signer, vous ne pourrez pas toujours la reprendre telle quelle.", [
 			'contract' => encode($eContract['name']),
 			'producer' => encode($eStructureProducer['name']),
 			'period' => ContractUi::getPeriod($eContract),
@@ -417,7 +416,7 @@ class MailUi {
 		$eStructureProducer = $eProducer['producer'];
 		$eStructureAmap = $eProducer['amap'];
 
-		$customer = $eSubscription['customer']->getName();
+		$customer = $eSubscription->getCustomerNamed(Contract::PRODUCER)->getName();
 
 		$content = '<p>'.s("Bonjour,").'</p>';
 		$content .= '<p>'.s("{customer} a souscrit au contrat « {contract} » dans {amap}, le {date}.", [
@@ -436,7 +435,7 @@ class MailUi {
 			buttonLabel: s("Voir la souscription"),
 			buttonUrl: \Lime::getUrl().SubscriptionUi::url($eStructureProducer, $eSubscription),
 			asideTitle: s("Vous ne voulez plus recevoir ces copies ?"),
-			asideText: s("Vous les coupez dans l'onglet <settings>Paramétrage de cette AMAP</settings>.", [
+			asideText: s("Coupez-les dans les <settings>paramètres de cette AMAP</settings>.", [
 				'settings' => \main\MailSoftwareUi::linkTag(\Lime::getUrl().ProducerUi::urlDelivery($eStructureProducer, $eProducer))
 			])
 		);
@@ -454,10 +453,10 @@ class MailUi {
 		$eContract = $eSubscription['contract'];
 		$eProducer = $eContract['producer'];
 
-		$customer = $eSubscription['customer']->getName();
+		$customer = $eSubscription->getCustomerNamed(Contract::PRODUCER)->getName();
 
 		$content = '<p>'.s("Bonjour,").'</p>';
-		$content .= '<p>'.s("{customer} demande à changer de produit sur le contrat « {contract} » dans {amap}. Vous acceptez ou refusez depuis votre page de l'AMAP.", [
+		$content .= '<p>'.s("{customer} demande à changer de produit sur le contrat « {contract} » dans {amap}.", [
 			'customer' => encode($customer),
 			'contract' => encode($eContract['name']),
 			'amap' => encode($eProducer['amap']['name'])
@@ -474,8 +473,9 @@ class MailUi {
 	}
 
 	/**
-	 * L'annulation que le bureau demande au producteur en retirant l'adhérent de l'AMAP : la date d'où
-	 * elle part, et le bouton vers son accueil AMAP, où il répond comme à un changement de formule.
+	 * L'annulation que le bureau demande au producteur en retirant de l'AMAP l'adhérent, ou le producteur
+	 * lui-même (`SubscriptionRequest::retired`) : la date d'où elle part, et le bouton vers son accueil
+	 * AMAP, où il répond comme à un changement de formule.
 	 */
 	public static function getSubscriptionRequestCancelMail(SubscriptionRequest $eSubscriptionRequest): array {
 
@@ -483,14 +483,20 @@ class MailUi {
 		$eContract = $eSubscription['contract'];
 		$eProducer = $eContract['producer'];
 
-		$customer = $eSubscription['customer']->getName();
+		$customer = $eSubscription->getCustomerNamed(Contract::PRODUCER)->getName();
 
 		$content = '<p>'.s("Bonjour,").'</p>';
-		$content .= '<p>'.s("{customer} ne fait plus partie de {amap}, qui vous demande d'annuler sa souscription au contrat « {contract} ». Vous acceptez ou refusez depuis votre page de l'AMAP.", [
+
+		$values = [
 			'customer' => encode($customer),
 			'contract' => encode($eContract['name']),
 			'amap' => encode($eProducer['amap']['name'])
-		]).'</p>';
+		];
+
+		$content .= '<p>'.($eSubscriptionRequest['retired'] === SubscriptionRequest::PRODUCER
+			? s("{amap} vous demande d'annuler la souscription de l'adhérent {customer} au contrat « {contract} », car vous ne faites plus partie de l'AMAP.", $values)
+			: s("{amap} vous demande d'annuler la souscription de l'adhérent {customer} au contrat « {contract} », car il ne fait plus partie de l'AMAP.", $values)
+		).'</p>';
 
 		$facts = [
 			s("À partir du") => SubscriptionRequestUi::getDistributionDate($eSubscriptionRequest['distribution'])
@@ -516,10 +522,10 @@ class MailUi {
 		$eContract = $eSubscription['contract'];
 		$eProducer = $eContract['producer'];
 
-		$customer = $eSubscription['customer']->getName();
+		$customer = $eSubscription->getCustomerNamed(Contract::PRODUCER)->getName();
 
 		$content = '<p>'.s("Bonjour,").'</p>';
-		$content .= '<p>'.s("{customer} demande à arrêter sa souscription au contrat « {contract} » de {amap}. Vous acceptez ou refusez depuis votre page de l'AMAP.", [
+		$content .= '<p>'.s("{customer} demande à arrêter sa souscription au contrat « {contract} » dans {amap}.", [
 			'customer' => encode($customer),
 			'contract' => encode($eContract['name']),
 			'amap' => encode($eProducer['amap']['name'])
@@ -554,7 +560,10 @@ class MailUi {
 			'contract' => encode($eSubscription['contract']['name'])
 		]);
 
-		$facts = [[s("Plus de distribution à partir du"), SubscriptionRequestUi::getDistributionDate($eSubscriptionRequest['distribution'])]];
+		$facts = [
+			[s("Plus de distribution à partir du"), SubscriptionRequestUi::getDistributionDate($eSubscriptionRequest['distribution'])],
+			...SubscriptionPaymentUi::getExceedingFacts($eSubscription['cSubscriptionPaymentExceeding'])
+		];
 
 		$title = s("Votre souscription s'arrête");
 		$subject = s("Votre souscription à « {value} » s'arrête", $eSubscription['contract']['name']);
@@ -586,21 +595,29 @@ class MailUi {
 	}
 
 	/**
-	 * L'annulation acceptée, à l'adhérent, au nom du producteur : la date d'où ses paniers s'arrêtent.
+	 * L'annulation acceptée, à l'adhérent, au nom du producteur : qui le bureau a retiré de l'AMAP, puis
+	 * la date d'où ses paniers s'arrêtent.
 	 */
 	public static function getSubscriptionRequestCancelAcceptedMail(SubscriptionRequest $eSubscriptionRequest): array {
 
 		$eSubscription = $eSubscriptionRequest['subscription'];
 		$eStructureProducer = $eSubscription['contract']['producer']['producer'];
-		$producer = encode($eStructureProducer['name']);
 
-		$before = s("Bonjour,")."\n\n".s("{producer} a accepté d'annuler votre souscription au contrat « {contract} », comme {amap} l'a demandé en vous sortant de l'AMAP.", [
-			'producer' => $producer,
+		$values = [
+			'producer' => encode($eStructureProducer['name']),
 			'contract' => encode($eSubscription['contract']['name']),
 			'amap' => encode($eSubscription['contract']['producer']['amap']['name'])
-		]);
+		];
 
-		$facts = [[s("Plus de distribution à partir du"), SubscriptionRequestUi::getDistributionDate($eSubscriptionRequest['distribution'])]];
+		$before = s("Bonjour,")."\n\n".($eSubscriptionRequest['retired'] === SubscriptionRequest::PRODUCER
+			? s("{producer} ne fait plus partie de l'AMAP et a accepté d'annuler votre souscription au contrat « {contract} », comme {amap} l'a demandé.", $values)
+			: s("{producer} a accepté d'annuler votre souscription au contrat « {contract} », comme {amap} l'a demandé en vous sortant de l'AMAP.", $values)
+		);
+
+		$facts = [
+			[s("Plus de distribution à partir du"), SubscriptionRequestUi::getDistributionDate($eSubscriptionRequest['distribution'])],
+			...SubscriptionPaymentUi::getExceedingFacts($eSubscription['cSubscriptionPaymentExceeding'])
+		];
 
 		$title = s("Votre souscription est annulée");
 		$subject = s("Votre souscription à « {value} » est annulée", $eSubscription['contract']['name']);
@@ -621,18 +638,27 @@ class MailUi {
 	/**
 	 * L'annulation refusée, à l'adhérent seul, au nom du producteur, avec son mot, que le refus exige.
 	 * L'e-mail de son retrait lui a dit que le producteur répondrait (`getCustomerRetiredMail()`) :
-	 * celui-ci lui apprend qu'il reste engagé. Le bureau lit le refus sur la fiche de la souscription.
+	 * celui-ci lui apprend qu'il reste engagé. Quand c'est le producteur que le bureau a retiré, rien ne
+	 * l'a prévenu avant : le message commence par là. Le bureau lit le refus sur la fiche de la souscription.
 	 */
 	public static function getSubscriptionRequestCancelRefusedMail(SubscriptionRequest $eSubscriptionRequest): array {
 
 		$eSubscription = $eSubscriptionRequest['subscription'];
 		$eStructureProducer = $eSubscription['contract']['producer']['producer'];
 
-		$before = s("Bonjour,")."\n\n".s("En vous sortant de l'AMAP, {amap} a demandé à {producer} d'annuler votre souscription au contrat « {contract} ». Le producteur a refusé. Votre souscription continue sans changement : vous recevez vos paniers et vous les payez comme le contrat le prévoit.", [
+		$values = [
 			'producer' => encode($eStructureProducer['name']),
 			'contract' => encode($eSubscription['contract']['name']),
 			'amap' => encode($eSubscription['contract']['producer']['amap']['name'])
-		]);
+		];
+
+		if($eSubscriptionRequest['retired'] === SubscriptionRequest::PRODUCER) {
+			$before = s("Bonjour,")."\n\n".s("{producer} ne fait plus partie de l'AMAP. {amap} lui a demandé d'annuler votre souscription au contrat « {contract} », et le producteur a refusé. Votre souscription continue sans changement : vous recevez vos paniers et vous les payez comme le contrat le prévoit.", $values);
+			$subject = s("Votre souscription à « {value} » continue malgré la sortie du producteur", $eSubscription['contract']['name']);
+		} else {
+			$before = s("Bonjour,")."\n\n".s("En vous sortant de l'AMAP, {amap} a demandé à {producer} d'annuler votre souscription au contrat « {contract} ». Le producteur a refusé. Votre souscription continue sans changement : vous recevez vos paniers et vous les payez comme le contrat le prévoit.", $values);
+			$subject = s("Votre souscription à « {value} » continue malgré votre sortie de l'AMAP", $eSubscription['contract']['name']);
+		}
 
 		// La réponse à l'e-mail va au producteur quand il a une adresse (`SubscriptionRequestLib::notifyAnswered()`).
 		if($eStructureProducer['legalEmail'] !== NULL) {
@@ -648,7 +674,6 @@ class MailUi {
 		$facts[] = [s("Le mot de {value}", encode($eStructureProducer['name'])), \util\TextUi::multiline($eSubscriptionRequest['refusedReason'])];
 
 		$title = s("Votre souscription continue");
-		$subject = s("Votre souscription à « {value} » continue malgré votre sortie de l'AMAP", $eSubscription['contract']['name']);
 
 		return self::getSubscriptionRequestAnswerMail($eSubscriptionRequest, $title, $subject, $before, $facts, s("Vous recevez ce message parce que vous avez souscrit à ce contrat."));
 
@@ -665,17 +690,17 @@ class MailUi {
 
 		$values = [
 			'amap' => encode($eStructureAmap['name']),
-			'customer' => encode($eSubscription['customer']->getName()),
+			'customer' => encode($eSubscription->getCustomerNamed(Contract::PRODUCER)->getName()),
 			'contract' => encode($eSubscription['contract']['name'])
 		];
 
 		$before = s("Bonjour,")."\n\n".match($gesture) {
-			SubscriptionLib::BY_AMAP_CANCEL => s("{amap} a résilié la souscription de {customer} au contrat « {contract} ». Vous ne livrez plus cet adhérent après la dernière distribution prise.", $values),
+			SubscriptionLib::BY_AMAP_CANCEL => s("{amap} a résilié la souscription de l'adhérent {customer} au contrat « {contract} ». Vous ne livrez plus cet adhérent après sa dernière distribution.", $values),
 			SubscriptionLib::BY_AMAP_PRODUCT => s("{amap} a changé le produit de {customer} au contrat « {contract} ».", $values),
 			SubscriptionLib::BY_AMAP_PAYMENT => s("{amap} a changé le règlement de {customer} au contrat « {contract} ».", $values)
 		};
 
-		$subjectValues = ['amap' => $eStructureAmap['name'], 'customer' => $eSubscription['customer']->getName()];
+		$subjectValues = ['amap' => $eStructureAmap['name'], 'customer' => $eSubscription->getCustomerNamed(Contract::PRODUCER)->getName()];
 
 		[$title, $subject] = match($gesture) {
 			SubscriptionLib::BY_AMAP_CANCEL => [s("Souscription résiliée par l'AMAP"), s("{amap} résilie la souscription de {customer}", $subjectValues)],
@@ -703,7 +728,7 @@ class MailUi {
 		];
 
 		$before = s("Bonjour,")."\n\n".match($gesture) {
-			SubscriptionLib::BY_AMAP_CANCEL => s("Le bureau de {amap} a résilié votre souscription au contrat « {contract} » de {producer}. Votre souscription s'arrête après la dernière distribution prise.", $values),
+			SubscriptionLib::BY_AMAP_CANCEL => s("Le bureau de l'AMAP a résilié votre souscription au contrat « {contract} » du producteur {producer}. Vous ne recevez plus de panier après votre dernière distribution.", $values),
 			SubscriptionLib::BY_AMAP_PRODUCT => s("Le bureau de {amap} a changé le produit de votre souscription au contrat « {contract} » de {producer}.", $values),
 			SubscriptionLib::BY_AMAP_PAYMENT => s("Le bureau de {amap} a changé le règlement de votre souscription au contrat « {contract} » de {producer}.", $values)
 		};
@@ -724,17 +749,17 @@ class MailUi {
 
 	/**
 	 * Ce que le geste a changé : la dernière distribution prise et le motif d'une résiliation, l'avant
-	 * et l'après d'une formule ou d'un règlement.
+	 * et l'après d'une formule ou d'un règlement, puis les chèques reçus qu'il laisse à remplacer ou à rendre.
 	 */
 	protected static function getSubscriptionByAmapFacts(Subscription $eSubscription, string $gesture): array {
 
 		$eSubscriptionBefore = $eSubscription['eSubscriptionBefore'];
 
-		return match($gesture) {
+		$facts = match($gesture) {
 			// Une souscription résiliée avant sa première distribution finit la veille de son début
 			// (`Subscription::getEndAtEmpty()`) : cette date n'est pas une distribution prise.
 			SubscriptionLib::BY_AMAP_CANCEL => array_merge(
-				[[s("Dernière distribution prise"), $eSubscription['endAt'] < $eSubscription['startAt'] ? s("Aucune") : \util\DateUi::numeric($eSubscription['endAt'], \util\DateUi::DATE)]],
+				[[s("Dernière distribution"), $eSubscription['endAt'] < $eSubscription['startAt'] ? s("Aucune") : \util\DateUi::numeric($eSubscription['endAt'], \util\DateUi::DATE)]],
 				$eSubscription['canceledReason'] === NULL ? [] : [[s("Motif"), encode($eSubscription['canceledReason'])]]
 			),
 			SubscriptionLib::BY_AMAP_PRODUCT => [
@@ -746,6 +771,8 @@ class MailUi {
 				[s("Désormais"), mb_ucfirst(SubscriptionUi::getPaymentModeLabel(...$eSubscription['payment']))]
 			]
 		};
+
+		return [...$facts, ...SubscriptionPaymentUi::getExceedingFacts($eSubscription['cSubscriptionPaymentExceeding'])];
 
 	}
 
@@ -801,8 +828,36 @@ class MailUi {
 			$facts[] = [s("Permanence du {value}", \util\DateUi::numeric($eVolunteer['deliveryDate'])), s("libérée")];
 		}
 
-		$title = s("Vous ne faites plus partie de {value}", encode($eStructureAmap['name']));
-		$reason = s("Vous recevez ce message parce que vous adhériez à l'AMAP.");
+		return self::getCustomerMail($eStructureAmap, s("Vous ne faites plus partie de {value}", $eStructureAmap['name']), $before, $facts, s("Vous recevez ce message parce que vous adhériez à l'AMAP."));
+
+	}
+
+	/**
+	 * L'adhérent que le bureau réintègre dans l'AMAP, quand le bureau le prévient, au nom de l'AMAP : ses souscriptions
+	 * qui continuent et celles qui restent arrêtées, sur ce que `CustomerLib::restore()` a posé.
+	 */
+	public static function getCustomerRestoredMail(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer): array {
+
+		$before = s("Bonjour,")."\n\n".s("Depuis le {value}, vous faites de nouveau partie de l'AMAP.", \util\DateUi::numeric(\Clock::date()));
+
+		$facts = [];
+
+		foreach($eCustomer['cSubscriptionContinued'] as $eSubscription) {
+			$facts[] = [encode($eSubscription['contract']['name']), s("votre souscription continue")];
+		}
+
+		foreach($eCustomer['cSubscriptionCanceled'] as $eSubscription) {
+			$facts[] = [encode($eSubscription['contract']['name']), $eSubscription['stillServed']
+				? s("votre souscription continue jusqu'au {value}", \util\DateUi::numeric($eSubscription['endAt']))
+				: s("votre souscription reste arrêtée")
+			];
+		}
+
+		return self::getCustomerMail($eStructureAmap, s("Vous faites de nouveau partie de {value}", $eStructureAmap['name']), $before, $facts, s("Vous recevez ce message parce que vous adhérez à l'AMAP."));
+
+	}
+
+	private static function getCustomerMail(\structure\Structure $eStructureAmap, string $title, string $before, array $facts, string $reason): array {
 
 		$text = \main\MailStructureUi::toText($before)."\n\n";
 
@@ -812,7 +867,7 @@ class MailUi {
 
 		$text .= \main\MailStructureUi::toText($reason);
 
-		$rows = self::getTitle($title);
+		$rows = self::getTitle(encode($title));
 		$rows .= \main\MailStructureUi::getText(nl2br($before));
 
 		if($facts !== []) {
@@ -836,14 +891,14 @@ class MailUi {
 
 		$names = AlertUi::getList(array_map(encode(...), $producers));
 
-		$title = p("{amap} vous confie le suivi de {producer}", "{amap} vous confie le suivi de {value} producteurs", $count, ['amap' => encode($eStructureAmap['name']), 'producer' => encode($producers[0])]);
+		$title = p("{amap} vous confie le rôle de référent du producteur {producer}", "{amap} vous confie le rôle de référent de {value} producteurs", $count, ['amap' => encode($eStructureAmap['name']), 'producer' => encode($producers[0])]);
 
 		// L'objet n'est pas du HTML : les noms y passent tels quels, comme dans `getProducerLeftMail()`.
-		$subject = p("{amap} vous confie le suivi de {producer}", "{amap} vous confie le suivi de {value} producteurs", $count, ['amap' => $eStructureAmap['name'], 'producer' => $producers[0]]);
+		$subject = p("{amap} vous confie le rôle de référent du producteur {producer}", "{amap} vous confie le rôle de référent de {value} producteurs", $count, ['amap' => $eStructureAmap['name'], 'producer' => $producers[0]]);
 
 		// Le titre nomme un producteur seul, et ne donne que le nombre à partir de deux : la phrase ne nomme
 		// les producteurs que dans le second cas, pour ne pas redire le titre.
-		$before = s("Bonjour,")."\n\n".p("Vous pouvez désormais ouvrir ses contrats et y inscrire les adhérents.", "Vous suivez désormais {producers}, et pouvez ouvrir leurs contrats et y inscrire les adhérents.", $count, ['producers' => $names]);
+		$before = s("Bonjour,")."\n\n".p("Vous pouvez désormais ouvrir ses contrats et y inscrire les adhérents.", "Pour {producers}, vous pouvez désormais ouvrir les contrats et y inscrire les adhérents.", $count, ['producers' => $names]);
 
 		$url = \Lime::getUrl().\structure\StructureUi::urlAmapProducers($eStructureAmap);
 
@@ -873,7 +928,7 @@ class MailUi {
 		$eSubscription = $eSubscriptionRequest['subscription'];
 		$eStructureProducer = $eSubscription['contract']['producer']['producer'];
 
-		$before = s("Bonjour,")."\n\n".s("{producer} a accepté votre demande de changement de produit sur le contrat « {contract} ». Votre produit actuel reste le vôtre jusqu'à ce que vous signiez le nouveau.", [
+		$before = s("Bonjour,")."\n\n".s("{producer} a accepté votre demande de changement de produit sur le contrat « {contract} ». Vous gardez votre produit actuel jusqu'à ce que vous signiez le nouveau.", [
 			'producer' => encode($eStructureProducer['name']),
 			'contract' => encode($eSubscription['contract']['name'])
 		]);
@@ -966,6 +1021,9 @@ class MailUi {
 	 * Une commande par date n'a ni formule ni prix de la distribution : chaque date commandée a sa
 	 * ligne, la date en libellé et ses produits en valeur, puisque c'est ce que l'adhérent a signé
 	 * (`SubscriptionLib::getForMail()` pose les dates).
+	 *
+	 * Une souscription née d'un changement de produit reprend les chèques remis pour l'ancienne : ceux qui dépassent
+	 * ses échéances se disent ici, à la signature qui vient de les y poser.
 	 */
 	protected static function getSubscriptionFacts(Subscription $eSubscription): array {
 
@@ -981,7 +1039,7 @@ class MailUi {
 			$facts[] = [s("Distributions commandées"), (string)$eSubscription['billedDistributions']];
 			$facts[] = [s("Montant du contrat"), \util\TextUi::money($eSubscription['amountShown'])];
 
-			return $facts;
+			return [...$facts, ...SubscriptionPaymentUi::getExceedingFacts($eSubscription['cSubscriptionPaymentExceeding'])];
 
 		}
 
@@ -990,7 +1048,8 @@ class MailUi {
 			[s("Point de retrait"), encode($eSubscription['shopPoint']['name'])],
 			[s("Distributions"), (string)$eSubscription['billedDistributions']],
 			[s("Prix de la distribution"), \util\TextUi::money($eSubscription['amountDistributionShown'])],
-			[s("Montant du contrat"), \util\TextUi::money($eSubscription['amountShown'])]
+			[s("Montant du contrat"), \util\TextUi::money($eSubscription['amountShown'])],
+			...SubscriptionPaymentUi::getExceedingFacts($eSubscription['cSubscriptionPaymentExceeding'])
 		];
 
 	}
@@ -998,6 +1057,9 @@ class MailUi {
 	/**
 	 * Le titre en tête de corps, que la maquette pose sur les deux courriels du collectif et que
 	 * `\main\MailStructureUi` n'a pas de brique pour rendre.
+	 *
+	 * Un titre qui sert aussi de sujet se construit avec les noms tels quels, le sujet d'un e-mail n'étant
+	 * pas du HTML, et s'encode entier ici.
 	 *
 	 * Le `font-family` est reposé sur le `<b>` alors que la rangée le porte déjà : Outlook Windows
 	 * rend par Word, qui ne l'hérite pas sur un élément qui change de taille.
@@ -1073,7 +1135,10 @@ class MailUi {
 
 		$eStructureAmap = $eDistributionHome['eConfiguration']['amap'];
 
-		$reason = s("{value} vous envoie cet e-mail avant chaque distribution où un panier vous attend, ou où vous pouvez encore commander.", encode($eStructureAmap['name']));
+		// L'adhérent sorti de l'AMAP ne commande plus
+		$reason = self::isRetired($eDistributionHome['eCustomer'])
+			? s("{value} vous envoie cet e-mail avant chaque distribution où un panier vous attend.", encode($eStructureAmap['name']))
+			: s("{value} vous envoie cet e-mail avant chaque distribution où un panier vous attend, ou où vous pouvez encore commander.", encode($eStructureAmap['name']));
 
 		$links = [[s("Ne plus recevoir cet e-mail"), \Lime::getUrl().RemindUi::urlUnsubscribe($eStructureAmap, $eDistributionHome['stopKey'])]];
 
@@ -1140,7 +1205,7 @@ class MailUi {
 		}
 
 		$buttonLabel = s("Voir ma distribution");
-		$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionHome['shopDate']['deliveryDate']);
+		$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionHome['shopDate']['deliveryDate'], self::isRetired($eDistributionHome['eCustomer']));
 
 		return [
 			[
@@ -1187,6 +1252,10 @@ class MailUi {
 				$notes[] = s("Souscription de {value}", encode($eSubscription['eCustomerHolder']->getName()));
 			}
 
+			if($eSubscriptionDistribution['amountDue'] !== NULL) {
+				$dues[] = \util\TextUi::money($eSubscriptionDistribution['amountDue']);
+			}
+
 			// Une commande par date retirée du contrat se nomme par son contrat, qui ne se répète pas dessous.
 			if($eSubscriptionDistribution['withdrawn']) {
 
@@ -1204,7 +1273,7 @@ class MailUi {
 			if($eContract['profile'] === Contract::ORDER_BY_DATE) {
 
 				foreach($eSubscriptionDistribution['cSubscriptionDistributionProduct'] as $eSubscriptionDistributionProduct) {
-					[$items[], $lines[]] = self::getDistributionRow(encode($eSubscriptionDistributionProduct['product']['name']), NULL, $eSubscriptionDistributionProduct['number'], $notes, NULL);
+					[$items[], $lines[]] = self::getDistributionRow(encode($eSubscriptionDistributionProduct['product']['name']), NULL, ContractProductUi::getQuantity($eSubscriptionDistributionProduct['product'], $eSubscriptionDistributionProduct['number'], times: TRUE), $notes, NULL);
 				}
 
 				continue;
@@ -1212,7 +1281,7 @@ class MailUi {
 			}
 
 			foreach($eSubscriptionDistribution['cSubscriptionDistributionHosted'] as $eSubscriptionDistributionHosted) {
-				$arguments = ['value' => \util\TextUi::number($eSubscriptionDistributionHosted['quantity'], NULL), 'date' => lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionHosted['distribution']))];
+				$arguments = ['value' => ContractProductUi::getQuantity($eSubscription['product'], $eSubscriptionDistributionHosted['quantity']), 'date' => lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionHosted['distribution']))];
 				$notes[] = $eSubscriptionDistributionHosted['advanced']
 					? p("dont {value} avancé du {date}", "dont {value} avancés du {date}", $eSubscriptionDistributionHosted['quantity'], $arguments)
 					: p("dont {value} reporté du {date}", "dont {value} reportés du {date}", $eSubscriptionDistributionHosted['quantity'], $arguments);
@@ -1221,14 +1290,10 @@ class MailUi {
 			[$items[], $lines[]] = self::getDistributionRow(
 				encode($eSubscription['product']['name']),
 				$eSubscriptionDistribution['served'] ? NULL : HomeUi::getDistributionAbsence($eSubscriptionDistribution),
-				$eSubscriptionDistribution['quantity'],
+				ContractProductUi::getQuantity($eSubscription['product'], $eSubscriptionDistribution['quantity'], times: TRUE),
 				$notes,
 				DistributionContentUi::getMemberContent($eSubscriptionDistribution)
 			);
-
-			if($eSubscriptionDistribution['eSaleDue']->notEmpty()) {
-				$dues[] = \util\TextUi::money($eSubscriptionDistribution['eSaleDue']['priceIncludingVat']);
-			}
 
 		}
 
@@ -1260,13 +1325,14 @@ class MailUi {
 
 	/**
 	 * Une rangée de produit : son nom, puis en gris son état et ses notes, puis le contenu annoncé. En
-	 * texte, « produit × quantité » ou « produit, état » sur une ligne, le reste dessous.
+	 * texte, le produit et sa quantité ou « produit, état » sur une ligne, le reste dessous.
 	 *
 	 * @param string $name le nom, déjà échappé
+	 * @param ?string $quantity la quantité avec son unité ou derrière « × », déjà échappée
 	 * @param list<string> $notes les lignes grises, déjà échappées
 	 * @return array{0: array{0: string, 1: string}, 1: string} la rangée en HTML, puis en texte
 	 */
-	protected static function getDistributionRow(string $name, ?string $state, ?float $quantity, array $notes, ?string $content): array {
+	protected static function getDistributionRow(string $name, ?string $state, ?string $quantity, array $notes, ?string $content): array {
 
 		$notesShown = ($state === NULL) ? $notes : [$state, ...$notes];
 
@@ -1280,7 +1346,7 @@ class MailUi {
 			$left .= '<br/>'.self::getDistributionSmall(\util\TextUi::multiline($content));
 		}
 
-		$right = ($state === NULL) ? '×&nbsp;'.\util\TextUi::number($quantity, NULL) : '';
+		$right = ($state === NULL) ? $quantity : '';
 
 		$text = $name.(($state === NULL) ? ' '.$right : ', '.$state);
 
@@ -1312,9 +1378,15 @@ class MailUi {
 	 *
 	 * La déduction ne se dit que s'il en reste une (`$deducted`) : les paniers reportés sur la date qui
 	 * partent à la suivante de leur contrat (`$cSubscriptionDistributionMoved`, G11-05) se disent à
-	 * l'adhérent un par un avec leur nouvelle date, et se comptent au bureau.
+	 * l'adhérent un par un avec leur nouvelle date, et se comptent au bureau. `$orders` compte les
+	 * commandes de la boutique annulées avec la livraison, celles du client ou toutes pour le bureau.
+	 * `$cSubscriptionDistributionShared` porte les paniers dont ce lecteur est le second adhérent
+	 * (`getSharedConsequences()`).
+	 *
+	 * Le client d'une commande qu'aucun panier ne fait prévenir reçoit aussi cet e-mail quand la
+	 * livraison est reportée, sa commande étant annulée : `$by` dit alors qui reporte et signe le mot.
 	 */
-	public static function getDeliveryCanceledMail(\structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer, DistributionHolder $eDistributionHolder, bool $deducted, \Collection $cSubscriptionDistributionMoved, \selling\Customer $eCustomer = new \selling\Customer()): array {
+	public static function getDeliveryCanceledMail(\structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer, DistributionHolder $eDistributionHolder, bool $deducted, \Collection $cSubscriptionDistributionMoved, \selling\Customer $eCustomer = new \selling\Customer(), int $orders = 0, string $by = 'producer', \Collection $cSubscriptionDistributionShared = new \Collection()): array {
 
 		$eDistribution = $eDistributionHolder['distribution'];
 		$producer = encode($eStructureProducer['name']);
@@ -1322,18 +1394,18 @@ class MailUi {
 
 		$date = self::getDate($eDistribution);
 
-		$title = s("{producer} ne livre pas le {date}", ['producer' => $producer, 'date' => $date]);
+		$title = s("{producer} ne livre pas le {date}", ['producer' => $eStructureProducer['name'], 'date' => $date]);
 
 		$consequences = [];
 
 		if($deducted) {
 
 			if($forBureau === FALSE) {
-				$consequences[] = s("Le montant de votre contrat ne compte plus cette distribution.");
+				$consequences[] = s("Votre panier de ce jour est déduit du montant de votre contrat.");
 			} else if($cSubscriptionDistributionMoved->notEmpty()) {
-				$consequences[] = s("Le montant des contrats ne compte plus les autres livraisons de ce jour.");
+				$consequences[] = s("Les autres livraisons de ce jour sont déduites du montant des contrats.");
 			} else {
-				$consequences[] = s("Le montant des contrats ne compte plus les livraisons de ce jour.");
+				$consequences[] = s("Les livraisons de ce jour sont déduites du montant des contrats.");
 			}
 
 		}
@@ -1353,6 +1425,12 @@ class MailUi {
 				]);
 			}
 
+			$consequences = [...$consequences, ...self::getSharedConsequences($cSubscriptionDistributionShared)];
+
+		}
+
+		if($orders > 0) {
+			$consequences[] = self::getOrdersCanceled($orders, $producer, $forBureau);
 		}
 
 		if($forBureau or $eCustomer['firstName'] === NULL) {
@@ -1365,38 +1443,24 @@ class MailUi {
 
 		$text = \main\MailStructureUi::toText($before)."\n\n";
 
-		$rows = self::getTitle($title);
+		$rows = self::getTitle(encode($title));
 		$rows .= \main\MailStructureUi::getText(nl2br($before));
 
-		if($eDistributionHolder['message'] !== NULL) {
-
-			$label = s("Le mot de {value}", $producer);
-			$message = \util\TextUi::multiline($eDistributionHolder['message']);
-
-			$rows .= \main\MailStructureUi::getPanel($label, $message);
-			$text .= \main\MailStructureUi::toText($label)."\n".\main\MailStructureUi::toText($message)."\n\n";
-
-		}
+		[$rows, $text] = self::addDeliveryMessage($rows, $text, $eDistributionHolder, ($by === 'producer') ? $producer : encode($eStructureAmap['name']));
 
 		if($forBureau) {
 			$reason = s("Vous recevez ce message parce que vous gérez {value}.", encode($eStructureAmap['name']));
+		} else if($deducted === FALSE and $cSubscriptionDistributionMoved->empty() and $cSubscriptionDistributionShared->empty()) {
+			$reason = self::getOrderReason($orders);
 		} else {
 
-			// Le bouton mène là où le panier sera : la date où part le seul panier qui reste, la date
-			// annulée sinon.
-			if($deducted === FALSE and $cSubscriptionDistributionMoved->notEmpty()) {
-				$eDistributionButton = $cSubscriptionDistributionMoved->first()['eDistributionNext'];
-			} else {
-				$eDistributionButton = $eDistribution;
-			}
-
 			$buttonLabel = s("Voir ma distribution");
-			$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionButton['shopDate']['deliveryDate']);
+			$buttonUrl = self::getCanceledUrl($eStructureAmap, $eDistribution, $eCustomer, $deducted, $cSubscriptionDistributionMoved, $cSubscriptionDistributionShared);
 
 			$rows .= \main\MailStructureUi::getAction($buttonLabel, $buttonUrl);
 			$text .= $buttonLabel."\n".$buttonUrl."\n\n";
 
-			$reason = s("Vous recevez ce message comme adhérent d'un contrat de {value}.", $producer);
+			$reason = self::getProducerReason($producer, basket: ($deducted or $cSubscriptionDistributionMoved->notEmpty()));
 
 		}
 
@@ -1411,8 +1475,15 @@ class MailUi {
 	 * le contenu du panier : à chaque adhérent prévenu, et en copie au bureau quand `$eCustomer` est
 	 * vide, ce que seul le report du producteur envoie. `$by` dit qui reporte, le producteur
 	 * (`producer`) ou le bureau (`amap`) : la phrase le nomme, et le mot facultatif est signé de lui.
+	 * `$orders` compte les commandes de la boutique annulées, comme dans `getDeliveryCanceledMail()`.
+	 *
+	 * `$cSubscriptionDistribution` porte les paniers dont l'adhérent est titulaire. Celui qui ne fait qu'en
+	 * partager (`$cSubscriptionDistributionShared`) ne lit rien d'un montant, qui est celui du titulaire. Le
+	 * tour d'une alternance change souvent avec la date : chacun lit qui retire à la nouvelle.
+	 *
+	 * Les paniers « des deux dates » ne se disent que si la souscription en a déjà un ce jour-là (`received`).
 	 */
-	public static function getDeliveryPostponedMail(\structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer, DistributionHolder $eDistributionHolder, Distribution $eDistributionHost, string $by, \selling\Customer $eCustomer = new \selling\Customer()): array {
+	public static function getDeliveryPostponedMail(\structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer, DistributionHolder $eDistributionHolder, Distribution $eDistributionHost, string $by, \selling\Customer $eCustomer = new \selling\Customer(), int $orders = 0, \Collection $cSubscriptionDistribution = new \Collection(), \Collection $cSubscriptionDistributionShared = new \Collection()): array {
 
 		$values = [
 			'amap' => encode($eStructureAmap['name']),
@@ -1429,45 +1500,117 @@ class MailUi {
 			$hello = s("Bonjour {value},", encode($eCustomer['firstName']));
 		}
 
+		$valuesTitle = ['producer' => $eStructureProducer['name']] + $values;
+
 		// Le bureau compte en livraisons du producteur, l'adhérent en paniers (décidé le 2026-12-08).
 		if($forBureau) {
-			$title = s("Livraison de {producer} reportée au {host}", $values);
+			$title = s("Livraison de {producer} reportée au {host}", $valuesTitle);
 			$gesture = match($by) {
 				'producer' => s("{producer} reporte sa livraison du {date} à la distribution du {host}.", $values),
 				'amap' => s("{amap} reporte la livraison de {producer} du {date} à la distribution du {host}.", $values)
 			};
+			$consequences = [
+				self::isPostponedWithHosted($eDistributionHolder)
+					? s("Les adhérents reçoivent ce jour-là les paniers des deux dates, et le montant de leur souscription ne change pas.")
+					: s("Le montant des souscriptions ne change pas.")
+			];
 		} else {
-			$title = s("Panier de {producer} reporté au {host}", $values);
-			$gesture = match($by) {
-				'producer' => s("{producer} reporte votre panier du {date} au {host}.", $values),
-				'amap' => s("{amap} reporte votre panier de {producer} du {date} au {host}.", $values)
-			};
+
+			$title = s("Panier de {producer} reporté au {host}", $valuesTitle);
+
+			$shared = $cSubscriptionDistributionShared->count();
+			$valuesShared = ['holders' => self::getSharedNames($cSubscriptionDistributionShared, 'customer'), 'value' => $shared] + $values;
+
+			$isHosted = fn(SubscriptionDistribution $eSubscriptionDistribution): bool => $eDistributionHolder['received'][$eSubscriptionDistribution['subscription']['id']]['hosted'];
+			$isCollected = fn(SubscriptionDistribution $eSubscriptionDistribution): bool => $eSubscriptionDistribution['subscription']->getPickupCustomers($eDistributionHost['shopDate']['deliveryDate'])->offsetExists($eCustomer['id']);
+
+			$consequences = [];
+
+			if($cSubscriptionDistribution->notEmpty()) {
+
+				$gesture = match($by) {
+					'producer' => s("{producer} reporte votre panier du {date} au {host}.", $values),
+					'amap' => s("{amap} reporte votre panier de {producer} du {date} au {host}.", $values)
+				};
+
+				$cSubscriptionDistributionCollected = $cSubscriptionDistribution->find($isCollected);
+				$cSubscriptionDistributionSecond = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $isCollected($eSubscriptionDistribution) === FALSE);
+
+				$hosted = $cSubscriptionDistributionCollected->contains($isHosted);
+
+				if($hosted) {
+					$consequences[] = s("Vous recevez ce jour-là vos paniers des deux dates, et le montant de votre souscription ne change pas.");
+				}
+
+				if($cSubscriptionDistributionSecond->notEmpty()) {
+
+					$valuesSecond = ['names' => self::getSharedNames($cSubscriptionDistributionSecond, 'customerSecond'), 'value' => $cSubscriptionDistributionSecond->count()];
+
+					$consequences[] = ($cSubscriptionDistribution->count() === 1)
+						? s("Ce jour-là, c'est à {names} de le retirer.", $valuesSecond)
+						: p("Ce jour-là, c'est à {names} de retirer le panier que vous partagez.", "Ce jour-là, c'est à {names} de retirer les {value} paniers que vous partagez.", $valuesSecond['value'], $valuesSecond);
+
+				}
+
+				if($hosted === FALSE) {
+					$consequences[] = s("Le montant de votre souscription ne change pas.");
+				}
+
+				if($shared > 0) {
+					$consequences[] = p("Le panier que vous partagez avec {holders} est reporté aussi.", "Les {value} paniers que vous partagez avec {holders} sont reportés aussi.", $shared, $valuesShared);
+				}
+
+			} else {
+
+				$gesture = match($by) {
+					'producer' => p("{producer} reporte du {date} au {host} le panier que vous partagez avec {holders}.", "{producer} reporte du {date} au {host} les {value} paniers que vous partagez avec {holders}.", $shared, $valuesShared),
+					'amap' => p("{amap} reporte du {date} au {host} le panier du producteur {producer} que vous partagez avec {holders}.", "{amap} reporte du {date} au {host} les {value} paniers du producteur {producer} que vous partagez avec {holders}.", $shared, $valuesShared)
+				};
+
+			}
+
+			$cSubscriptionDistributionLeft = $cSubscriptionDistributionShared->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $isCollected($eSubscriptionDistribution) === FALSE);
+			$cSubscriptionDistributionTurn = $cSubscriptionDistributionShared->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['subscription']['secondPickup'] === Subscription::ALTERNATE);
+
+			if($cSubscriptionDistributionLeft->notEmpty()) {
+				$consequences[] = p("Ce jour-là, c'est à {names} de le retirer.", "Ce jour-là, c'est à {names} de les retirer.", $cSubscriptionDistributionLeft->count(), ['names' => self::getSharedNames($cSubscriptionDistributionLeft, 'customer')]);
+			} else if($cSubscriptionDistributionTurn->contains($isHosted)) {
+				$consequences[] = s("Ce jour-là, c'est à vous de retirer les paniers des deux dates.");
+			} else if($cSubscriptionDistributionTurn->notEmpty()) {
+				$consequences[] = p("Ce jour-là, c'est à vous de le retirer.", "Ce jour-là, c'est à vous de les retirer.", $cSubscriptionDistributionTurn->count());
+			}
+
 		}
 
-		$consequence = $forBureau
-			? s("Les adhérents reçoivent ce jour-là les paniers des deux dates, et le montant de leur souscription ne change pas.")
-			: s("Vous recevez ce jour-là vos paniers des deux dates, et le montant de votre souscription ne change pas.");
+		if($orders > 0) {
+			$consequences[] = self::getOrdersCanceled($orders, $values['producer'], $forBureau);
+		}
 
-		$before = $hello."\n\n".$gesture."\n".$consequence;
+		$before = $hello."\n\n".$gesture."\n".implode("\n", $consequences);
 
 		$text = \main\MailStructureUi::toText($before)."\n\n";
 
-		$rows = self::getTitle($title);
+		$rows = self::getTitle(encode($title));
 		$rows .= \main\MailStructureUi::getText(nl2br($before));
 
-		[$rows, $text] = self::addPostponedMessage($rows, $text, $eDistributionHolder, ($by === 'producer') ? $values['producer'] : $values['amap']);
+		[$rows, $text] = self::addDeliveryMessage($rows, $text, $eDistributionHolder, ($by === 'producer') ? $values['producer'] : $values['amap']);
 
 		if($forBureau) {
 			$reason = s("Vous recevez ce message parce que vous gérez {value}.", $values['amap']);
 		} else {
 
+			// Qui ne retire rien à la nouvelle date y lirait une autre distribution que la sienne.
+			$eDistributionButton = ($cSubscriptionDistribution->contains($isCollected) or $cSubscriptionDistributionShared->contains($isCollected))
+				? $eDistributionHost
+				: $eDistributionHolder['distribution'];
+
 			$buttonLabel = s("Voir ma distribution");
-			$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionHost['shopDate']['deliveryDate']);
+			$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionButton['shopDate']['deliveryDate'], retired: self::isRetired($eCustomer));
 
 			$rows .= \main\MailStructureUi::getAction($buttonLabel, $buttonUrl);
 			$text .= $buttonLabel."\n".$buttonUrl."\n\n";
 
-			$reason = s("Vous recevez ce message comme adhérent d'un contrat de {value}.", $values['producer']);
+			$reason = self::getProducerReason($values['producer'], basket: $cSubscriptionDistribution->notEmpty());
 
 		}
 
@@ -1480,7 +1623,8 @@ class MailUi {
 	/**
 	 * Le report d'une livraison par le bureau, au producteur dont la livraison change de jour : ses
 	 * paniers passent à la date d'accueil, et ses ventes déjà créées (`sales`, compté par
-	 * `DistributionHolderLib::fillPostpone()` avant le geste) sont annulées.
+	 * `DistributionHolderLib::fillPostpone()` avant le geste) sont annulées, comme ses commandes de la
+	 * boutique (`orders`).
 	 */
 	public static function getDeliveryPostponedProducerMail(\structure\Structure $eStructureAmap, DistributionHolder $eDistributionHolder, Distribution $eDistributionHost): array {
 
@@ -1492,22 +1636,30 @@ class MailUi {
 			'host' => self::getDate($eDistributionHost)
 		];
 
-		$title = s("{amap} reporte votre livraison du {date}", $values);
+		$title = s("{amap} reporte votre livraison du {date}", ['amap' => $eStructureAmap['name']] + $values);
 
-		$consequences = [s("Les paniers des deux dates sont à livrer le {host}.", $values)];
+		$consequences = [];
+
+		if(self::isPostponedWithHosted($eDistributionHolder)) {
+			$consequences[] = s("Les paniers des deux dates sont à livrer le {host}.", $values);
+		}
 
 		if($eDistributionHolder['sales'] > 0) {
 			$consequences[] = s("Les ventes du {date} sont annulées et leurs paniers passent aux ventes du {host}.", $values);
+		}
+
+		if($eDistributionHolder['orders'] > 0) {
+			$consequences[] = self::getOrdersCanceled($eDistributionHolder['orders'], encode($eProducer['producer']['name']), TRUE);
 		}
 
 		$before = s("Bonjour,")."\n\n".s("{amap} reporte votre livraison du {date} à la distribution du {host}.", $values)."\n".implode("\n", $consequences);
 
 		$text = \main\MailStructureUi::toText($before)."\n\n";
 
-		$rows = self::getTitle($title);
+		$rows = self::getTitle(encode($title));
 		$rows .= \main\MailStructureUi::getText(nl2br($before));
 
-		[$rows, $text] = self::addPostponedMessage($rows, $text, $eDistributionHolder, $values['amap']);
+		[$rows, $text] = self::addDeliveryMessage($rows, $text, $eDistributionHolder, $values['amap']);
 
 		$buttonLabel = s("Voir mes distributions");
 		$buttonUrl = \Lime::getUrl().ListUi::urlAmap($eProducer['producer'], $eProducer);
@@ -1523,8 +1675,17 @@ class MailUi {
 
 	}
 
-	/** Le mot laissé avec le report, signé de celui qui reporte, tel qu'il l'a écrit. */
-	protected static function addPostponedMessage(string $rows, string $text, DistributionHolder $eDistributionHolder, string $author): array {
+	/** Les commandes de la boutique annulées avec une livraison, au client ou au bureau. */
+	private static function getOrdersCanceled(int $orders, string $producer, bool $forBureau): string {
+
+		return $forBureau
+			? p("{value} commande de la boutique est annulée.", "{value} commandes de la boutique sont annulées.", $orders)
+			: p("Votre commande chez {producer} est annulée.", "Vos {value} commandes chez {producer} sont annulées.", $orders, ['producer' => $producer]);
+
+	}
+
+	/** Le mot laissé avec l'annulation ou le report, signé de celui qui l'a écrit, tel quel. */
+	protected static function addDeliveryMessage(string $rows, string $text, DistributionHolder $eDistributionHolder, string $author): array {
 
 		if($eDistributionHolder['message'] === NULL) {
 			return [$rows, $text];
@@ -1548,7 +1709,7 @@ class MailUi {
 	 * @param \Collection $cUserReferent Les référents qui n'ont plus de producteur à suivre
 	 *  (`ReferentLib::getLastByProducer()`).
 	 */
-	public static function getProducerLeftMail(\structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer, int $subscriptions, int $holds, ?string $holdsFrom, \Collection $cUserReferent): array {
+	public static function getProducerLeftMail(\structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer, int $subscriptions, int $orders, int $holds, ?string $holdsFrom, \Collection $cUserReferent): array {
 
 		$title = s("{producer} ne fait plus partie de l'AMAP", ['producer' => encode($eStructureProducer['name'])]);
 
@@ -1559,12 +1720,16 @@ class MailUi {
 		$consequences = [];
 
 		if($subscriptions > 0) {
-			$consequences[] = p("{value} souscription en cours reste livrée jusqu'à sa fin.", "{value} souscriptions en cours restent livrées jusqu'à leur fin.", $subscriptions);
+			$consequences[] = p("Il livre encore {value} souscription en cours, jusqu'à sa fin.", "Il livre encore {value} souscriptions en cours, jusqu'à leur fin.", $subscriptions);
+		}
+
+		if($orders > 0) {
+			$consequences[] = p("Il livre encore la commande déjà passée dans la boutique.", "Il livre encore les {value} commandes déjà passées dans la boutique.", $orders);
 		}
 
 		if($holds > 0) {
 			// La ligne du panneau de retrait (`ProducerUi::archive()`) : l'e-mail s'adresse au bureau, comme lui.
-			$consequences[] = p("Il ne livrera pas la distribution du {date}, où aucune souscription ne l'attend.", "Il ne livrera pas les {value} distributions où aucune souscription ne l'attend, à partir du {date}.", $holds, ['date' => \util\DateUi::numeric($holdsFrom)]);
+			$consequences[] = p("Il ne livrera pas la distribution du {date}, où il n'a aucun panier à livrer.", "Il ne livrera pas les {value} distributions à partir du {date}, où il n'a aucun panier à livrer.", $holds, ['date' => \util\DateUi::numeric($holdsFrom)]);
 		}
 
 		if($cUserReferent->notEmpty()) {
@@ -1579,8 +1744,8 @@ class MailUi {
 			$last = array_pop($users);
 
 			$consequences[] = ($users === [])
-				? s("{user} n'a plus de producteur à suivre.", ['user' => $last])
-				: s("{list} et {last} n'ont plus de producteur à suivre.", ['list' => implode(', ', $users), 'last' => $last]);
+				? s("{user} n'est plus la personne référente d'aucun producteur.", ['user' => $last])
+				: s("{list} et {last} ne sont plus les personnes référentes d'aucun producteur.", ['list' => implode(', ', $users), 'last' => $last]);
 
 		}
 
@@ -1616,8 +1781,8 @@ class MailUi {
 		$subject = s("{amap} demande à gérer vos contrats en votre nom", ['amap' => $eStructureAmap['name']]);
 
 		$before = s("Bonjour,")."\n\n";
-		$before .= s("{amap} vous demande de laisser son bureau et vos référents gérer vos contrats dans l'AMAP. Ils pourront y ajouter, modifier et retirer les produits que vous vendez aux particuliers. Ils ne pourront pas modifier ces produits, et ne verront ni vos autres ventes, ni vos factures, ni votre comptabilité.", ['amap' => encode($eStructureAmap['name'])])."\n\n";
-		$before .= s("Vous acceptez ou refusez depuis l'onglet Paramétrage de l'AMAP. Vous pourrez y retirer votre accord à tout moment.");
+		$before .= s("{amap} vous demande de laisser son bureau et vos référents gérer vos contrats dans l'AMAP. Ils pourront ajouter, modifier et retirer les produits de vos contrats, parmi ceux que vous vendez aux particuliers. Ils ne pourront pas modifier la fiche de ces produits, ni voir vos autres ventes, vos factures ou votre comptabilité.", ['amap' => encode($eStructureAmap['name'])])."\n\n";
+		$before .= s("Vous pourrez retirer votre accord à tout moment.");
 
 		return self::getManageProducerMail($eStructureAmap, $eStructureProducer, $title, $subject, $before, s("Répondre à la demande"), $url);
 
@@ -1633,8 +1798,8 @@ class MailUi {
 		$subject = s("{amap} peut désormais gérer vos contrats en votre nom", ['amap' => $eStructureAmap['name']]);
 
 		$before = s("Bonjour,")."\n\n";
-		$before .= s("Vous aviez laissé vos référents de {amap} gérer vos contrats. Le bureau de l'AMAP a désormais le même droit. Avec vos référents, il peut ajouter, modifier et retirer dans vos contrats les produits que vous vendez aux particuliers. Personne à l'AMAP ne peut modifier ces produits, ni voir vos autres ventes, vos factures ou votre comptabilité.", ['amap' => encode($eStructureAmap['name'])])."\n\n";
-		$before .= s("Vous pouvez retirer cette autorisation à tout moment depuis l'onglet Paramétrage de l'AMAP. Les contrats déjà publiés vont alors à leur terme.");
+		$before .= s("Vous aviez laissé vos référents gérer vos contrats dans l'AMAP. Le bureau a désormais le même droit. Avec vos référents, il peut ajouter, modifier et retirer les produits de vos contrats, parmi ceux que vous vendez aux particuliers. Personne à l'AMAP ne peut modifier la fiche de ces produits, ni voir vos autres ventes, vos factures ou votre comptabilité.")."\n\n";
+		$before .= s("Vous pouvez retirer cette autorisation à tout moment. Les contrats déjà publiés vont alors à leur terme.");
 
 		return self::getManageProducerMail($eStructureAmap, $eStructureProducer, $title, $subject, $before, s("Voir l'autorisation"), $url);
 
@@ -1651,7 +1816,7 @@ class MailUi {
 		$subject = s("{amap} ne gère plus vos contrats en votre nom", ['amap' => $eStructureAmap['name']]);
 
 		$before = s("Bonjour,")."\n\n";
-		$before .= s("{user}, du bureau de {amap}, a retiré l'autorisation de gérer vos contrats en votre nom. Les contrats déjà publiés vont à leur terme. Vous pouvez de nouveau autoriser l'AMAP depuis l'onglet Paramétrage.", ['user' => $eUser->getName(), 'amap' => encode($eStructureAmap['name'])]);
+		$before .= s("{user}, du bureau de l'AMAP, a retiré l'autorisation de gérer vos contrats en votre nom. Les contrats déjà publiés vont à leur terme. Vous pouvez de nouveau autoriser l'AMAP.", ['user' => $eUser->getName()]);
 
 		return self::getManageProducerMail($eStructureAmap, $eStructureProducer, $title, $subject, $before, s("Voir vos paramètres"), $url);
 
@@ -1690,7 +1855,7 @@ class MailUi {
 		$before .= $toRequester
 			? s("{producer} a accepté la demande que vous avez faite le {date}.", ['producer' => encode($eStructureProducer['name']), 'date' => \util\DateUi::numeric($requestedAt, \util\DateUi::DATE)])
 			: s("{producer} a accepté la demande faite le {date} par le bureau.", ['producer' => encode($eStructureProducer['name']), 'date' => \util\DateUi::numeric($requestedAt, \util\DateUi::DATE)]);
-		$before .= ' '.s("Le bureau et ses référents peuvent désormais gérer ses contrats avec les produits qu'il vend aux particuliers.");
+		$before .= ' '.s("Le bureau et les référents du producteur peuvent désormais gérer ses contrats avec les produits qu'il vend aux particuliers.");
 
 		$reason = s("Vous recevez ce message parce que vous gérez {value}.", encode($eStructureAmap['name']));
 
@@ -1713,8 +1878,12 @@ class MailUi {
 	 * retrait, part à la suivante de son contrat (G11-05), et l'e-mail la nomme :
 	 * `$cSubscriptionDistributionMoved` porte ces paniers, chacun avec `eDistributionNext`. `$deducted`
 	 * est faux quand ce sont ses seuls paniers du jour : rien ne lui est déduit.
+	 *
+	 * `$orders` compte ses commandes de la boutique, annulées avec la date (2026-12-22). Celui qui n'a
+	 * qu'elles n'est pas forcément adhérent : il ne lit rien des paniers, et aucun bouton, la page de
+	 * la distribution ne montrant que des paniers.
 	 */
-	public static function getDistributionCanceledMail(\structure\Structure $eStructureAmap, Distribution $eDistribution, \selling\Customer $eCustomer, bool $deducted = TRUE, \Collection $cSubscriptionDistributionMoved = new \Collection()): array {
+	public static function getDistributionCanceledMail(\structure\Structure $eStructureAmap, Distribution $eDistribution, \selling\Customer $eCustomer, bool $deducted = TRUE, \Collection $cSubscriptionDistributionMoved = new \Collection(), int $orders = 0, \Collection $cSubscriptionDistributionShared = new \Collection()): array {
 
 		$date = self::getDate($eDistribution);
 
@@ -1723,7 +1892,7 @@ class MailUi {
 		$consequences = [];
 
 		if($deducted) {
-			$consequences[] = s("Le montant de vos contrats ne compte plus cette distribution.");
+			$consequences[] = s("Vos paniers de cette distribution sont déduits du montant de vos contrats.");
 		}
 
 		foreach($cSubscriptionDistributionMoved as $eSubscriptionDistribution) {
@@ -1733,20 +1902,22 @@ class MailUi {
 			]);
 		}
 
+		$consequences = [...$consequences, ...self::getSharedConsequences($cSubscriptionDistributionShared)];
+
+		if($orders > 0) {
+			$consequences[] = p("Votre commande à la boutique est annulée.", "Vos {value} commandes à la boutique sont annulées.", $orders);
+		}
+
 		$hello = ($eCustomer['firstName'] === NULL) ? s("Bonjour,") : s("Bonjour {value},", encode($eCustomer['firstName']));
 
 		$before = $hello."\n\n".s("{amap} annule la distribution du {date}.", ['amap' => encode($eStructureAmap['name']), 'date' => $date])."\n".implode("\n", $consequences);
 
-		// Le bouton mène là où le panier sera : la date où part le seul panier qui reste, la date annulée
-		// sinon.
-		if($deducted === FALSE and $cSubscriptionDistributionMoved->notEmpty()) {
-			$eDistributionButton = $cSubscriptionDistributionMoved->first()['eDistributionNext'];
-		} else {
-			$eDistributionButton = $eDistribution;
+		if($deducted === FALSE and $cSubscriptionDistributionMoved->empty() and $cSubscriptionDistributionShared->empty()) {
+			return self::formatOrder($eStructureAmap, $title, $before, $orders);
 		}
 
 		$buttonLabel = s("Voir ma distribution");
-		$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionButton['shopDate']['deliveryDate']);
+		$buttonUrl = self::getCanceledUrl($eStructureAmap, $eDistribution, $eCustomer, $deducted, $cSubscriptionDistributionMoved, $cSubscriptionDistributionShared);
 
 		$reason = s("Vous recevez ce message parce qu'un panier vous attendait à cette distribution.");
 
@@ -1762,29 +1933,239 @@ class MailUi {
 
 	}
 
+	/** L'e-mail de qui n'a qu'une commande de la boutique à la date : son texte et sa raison, sans bouton. */
+	private static function formatOrder(\structure\Structure $eStructureAmap, string $title, string $before, int $orders): array {
+
+		$reason = self::getOrderReason($orders);
+
+		$rows = self::getTitle($title);
+		$rows .= \main\MailStructureUi::getText(nl2br($before));
+
+		$text = \main\MailStructureUi::toText($before)."\n\n";
+		$text .= \main\MailStructureUi::toText($reason);
+
+		return \main\MailStructureUi::formatRows($eStructureAmap, $title, $text, $rows, after: $reason);
+
+	}
+
 	/**
-	 * La même annulation, au producteur qui livrait des paniers ce jour-là, au nom du collectif.
-	 * `$deducted` compte ses paniers du jour que l'annulation déduit et `$moved` ceux qui, reportés sur
-	 * cette date, passent à la suivante de leur contrat (G11-05) : chacun se dit tel qu'il est traité.
+	 * Le bouton d'une annulation mène là où le panier sera : la distribution où part le seul panier qui
+	 * reste, si cette personne l'y retire, la date annulée sinon, sur la page que garde l'adhérent sorti de l'AMAP.
 	 */
-	public static function getDistributionCanceledProducerMail(\structure\Structure $eStructureAmap, Producer $eProducer, Distribution $eDistribution, int $deducted, int $moved): array {
+	private static function getCanceledUrl(\structure\Structure $eStructureAmap, Distribution $eDistribution, \selling\Customer $eCustomer, bool $deducted, \Collection $cSubscriptionDistributionMoved, \Collection $cSubscriptionDistributionShared): string {
+
+		$cSubscriptionDistribution = new \Collection()
+			->mergeCollection($cSubscriptionDistributionMoved, reindex: FALSE)
+			->mergeCollection($cSubscriptionDistributionShared, reindex: FALSE);
+
+		$eDistributionButton = $eDistribution;
+
+		if($deducted === FALSE and $cSubscriptionDistribution->contains(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['eDistributionNext']->empty()) === FALSE) {
+
+			foreach($cSubscriptionDistribution as ['subscription' => $eSubscription, 'eDistributionNext' => $eDistributionNext]) {
+
+				if($eSubscription->getPickupCustomers($eDistributionNext['shopDate']['deliveryDate'])->offsetExists($eCustomer['id'])) {
+					$eDistributionButton = $eDistributionNext;
+					break;
+				}
+
+			}
+
+		}
+
+		return \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionButton['shopDate']['deliveryDate'], retired: self::isRetired($eCustomer));
+
+	}
+
+	/**
+	 * L'absence posée ou annulée sur un panier partagé, à celui des deux adhérents qui n'a pas fait le geste
+	 * (`SubscriptionDistributionLib::getSharedMails()`). Le geste vient de l'autre adhérent, du producteur, ou d'un
+	 * référent, qui agit pour l'AMAP. Rien d'un montant, qui est celui du titulaire.
+	 *
+	 * Le tour d'une alternance change souvent avec la date : chacun lit qui retire là où le panier se trouve désormais.
+	 */
+	public static function getAbsenceSharedMail(\structure\Structure $eStructureAmap, SubscriptionDistribution $eSubscriptionDistribution, Distribution $eDistributionHost, \selling\Customer $eCustomer, string $status): array {
+
+		$eSubscription = $eSubscriptionDistribution['subscription'];
+		$eDistribution = $eSubscriptionDistribution['distribution'];
+		$eStructureProducer = $eSubscription['contract']['producer']['producer'];
+
+		$isHolder = $eCustomer->is($eSubscription['customer']);
+		$eCustomerPartner = $isHolder ? $eSubscription['customerSecond'] : $eSubscription['customer'];
+
+		$values = [
+			'author' => encode($eStructureProducer->canManage() ? $eStructureProducer['name'] : $eStructureAmap['name']),
+			'partner' => encode($eCustomerPartner->getName()),
+			'contract' => encode($eSubscription['contract']['name']),
+			'date' => self::getDate($eDistribution)
+		];
+
+		if($eDistributionHost->notEmpty()) {
+			$values['host'] = self::getDate($eDistributionHost);
+		}
+
+		$valuesTitle = ['producer' => $eStructureProducer['name']] + $values;
+
+		$hello = ($eCustomer['firstName'] === NULL)
+			? s("Bonjour,")
+			: s("Bonjour {value},", encode($eCustomer['firstName']));
+
+		$consequences = [];
+
+		if($status === SubscriptionDistribution::ABSENT) {
+
+			$gesture = $eCustomerPartner->canPublic()
+				? s("{partner} a posé une absence pour le {date} sur le panier du contrat {contract} que vous partagez.", $values)
+				: s("{author} a posé une absence pour le {date} sur le panier du contrat {contract} que vous partagez avec {partner}.", $values);
+
+			if($eDistributionHost->empty()) {
+				$title = s("Panier partagé du {date} annulé · {producer}", $valuesTitle);
+				$consequences[] = s("Vous n'avez pas à retirer ce panier ce jour-là.");
+			} else {
+				$title = s("Panier partagé du {date} reporté au {host} · {producer}", $valuesTitle);
+				$consequences[] = s("Le panier est reporté au {host}.", $values);
+			}
+
+			$eDistributionPickup = $eDistributionHost;
+
+		} else {
+
+			$gesture = $eCustomerPartner->canPublic()
+				? s("{partner} a annulé l'absence du {date} sur le panier du contrat {contract} que vous partagez.", $values)
+				: s("{author} a annulé l'absence du {date} sur le panier du contrat {contract} que vous partagez avec {partner}.", $values);
+
+			$title = s("Panier partagé du {date} rétabli · {producer}", $valuesTitle);
+			$consequences[] = $eDistributionHost->empty()
+				? s("Le panier est de nouveau prévu ce jour-là.")
+				: s("Le panier reporté au {host} revient au {date}.", $values);
+
+			$eDistributionPickup = $eDistribution;
+
+		}
+
+		$isPickup = fn(Distribution $eDistributionRead): bool => $eSubscription->getPickupCustomers($eDistributionRead['shopDate']['deliveryDate'])->offsetExists($eCustomer['id']);
+
+		if(
+			$eSubscription['secondPickup'] === Subscription::ALTERNATE and
+			$eDistributionPickup->notEmpty()
+		) {
+			$consequences[] = $isPickup($eDistributionPickup)
+				? s("Ce jour-là, c'est à vous de le retirer.")
+				: s("Ce jour-là, c'est à {partner} de le retirer.", $values);
+		}
+
+		$before = $hello."\n\n".$gesture."\n".implode("\n", $consequences);
+
+		// Qui ne retire rien où le panier se trouve désormais y lirait une autre distribution que la sienne.
+		$eDistributionButton = ($eDistributionPickup->notEmpty() and $isPickup($eDistributionPickup))
+			? $eDistributionPickup
+			: ($isPickup($eDistribution) ? $eDistribution : $eDistributionHost);
+
+		$buttonLabel = s("Voir ma distribution");
+		$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistributionButton['shopDate']['deliveryDate'], retired: self::isRetired($eCustomer));
+
+		$reason = self::getProducerReason(encode($eStructureProducer['name']), basket: $isHolder);
+
+		$rows = self::getTitle(encode($title));
+		$rows .= \main\MailStructureUi::getText(nl2br($before));
+		$rows .= \main\MailStructureUi::getAction($buttonLabel, $buttonUrl);
+
+		$text = \main\MailStructureUi::toText($before)."\n\n";
+		$text .= $buttonLabel."\n".$buttonUrl."\n\n";
+		$text .= \main\MailStructureUi::toText($reason);
+
+		return \main\MailStructureUi::formatRows($eStructureAmap, $title, $text, $rows, after: $reason);
+
+	}
+
+	/** Ce que l'annulation change aux paniers dont le lecteur est le second adhérent, sans un montant, qui est celui du titulaire. */
+	private static function getSharedConsequences(\Collection $cSubscriptionDistributionShared): array {
+
+		$cSubscriptionDistributionMoved = $cSubscriptionDistributionShared->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['eDistributionNext']->notEmpty());
+		$cSubscriptionDistributionLeft = $cSubscriptionDistributionShared->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['eDistributionNext']->empty());
+
+		$consequences = [];
+
+		if($cSubscriptionDistributionLeft->notEmpty()) {
+			$consequences[] = p("Vous n'avez pas à retirer ce jour-là le panier que vous partagez avec {holders}.", "Vous n'avez pas à retirer ce jour-là les {value} paniers que vous partagez avec {holders}.", $cSubscriptionDistributionLeft->count(), [
+				'holders' => self::getSharedNames($cSubscriptionDistributionLeft, 'customer'),
+				'value' => $cSubscriptionDistributionLeft->count()
+			]);
+		}
+
+		foreach($cSubscriptionDistributionMoved as $eSubscriptionDistribution) {
+			$consequences[] = s("Le panier du {from} que vous partagez avec {holder}, reporté sur cette date, passe au {date}.", [
+				'from' => self::getDate($eSubscriptionDistribution['distribution']),
+				'holder' => encode($eSubscriptionDistribution['subscription']['customer']->getName()),
+				'date' => self::getDate($eSubscriptionDistribution['eDistributionNext'])
+			]);
+		}
+
+		return $consequences;
+
+	}
+
+	/** Les titulaires (`customer`) ou les seconds adhérents (`customerSecond`) de ces paniers partagés, chacun nommé une fois. */
+	private static function getSharedNames(\Collection $cSubscriptionDistributionShared, string $property): string {
+
+		$names = [];
+
+		foreach($cSubscriptionDistributionShared as $eSubscriptionDistribution) {
+			$eCustomer = $eSubscriptionDistribution['subscription'][$property];
+			$names[$eCustomer['id']] = encode($eCustomer->getName());
+		}
+
+		return ($names === []) ? '' : SubscriptionPaymentUi::getList(array_values($names));
+
+	}
+
+	/** Si une des souscriptions dont le panier est reporté en a déjà un à la nouvelle date. */
+	private static function isPostponedWithHosted(DistributionHolder $eDistributionHolder): bool {
+		return array_any($eDistributionHolder['received'], fn(array $received) => $received['hosted']);
+	}
+
+	private static function getProducerReason(string $producer, bool $basket): string {
+		return $basket
+			? s("Vous recevez ce message parce que vous avez souscrit à un contrat du producteur {value}.", $producer)
+			: s("Vous recevez ce message parce que vous partagez un contrat du producteur {value}.", $producer);
+	}
+
+	private static function getOrderReason(int $orders): string {
+		return p("Vous recevez ce message parce que vous avez passé une commande pour cette distribution.", "Vous recevez ce message parce que vous avez passé des commandes pour cette distribution.", $orders);
+	}
+
+	private static function getOrderProducerReason(): string {
+		return s("Vous recevez ce message parce que des clients vous ont passé commande à la boutique pour cette distribution.");
+	}
+
+	/**
+	 * La même annulation, au producteur qui livrait des paniers ou des commandes ce jour-là, au nom du
+	 * collectif. `$deducted` compte ses paniers du jour que l'annulation déduit et `$moved` ceux qui,
+	 * reportés sur cette date, passent à la suivante de leur contrat (G11-05) : chacun se dit tel qu'il
+	 * est traité. `$orders` compte ses commandes de la boutique, annulées.
+	 */
+	public static function getDistributionCanceledProducerMail(\structure\Structure $eStructureAmap, Producer $eProducer, Distribution $eDistribution, int $deducted, int $moved, int $orders = 0): array {
 
 		$eStructureProducer = $eProducer['producer'];
 		$amap = encode($eStructureAmap['name']);
 		$date = self::getDate($eDistribution);
 
-		$title = s("{amap} annule la distribution du {date}", ['amap' => $amap, 'date' => $date]);
+		$title = s("{amap} annule la distribution du {date}", ['amap' => $eStructureAmap['name'], 'date' => $date]);
 
 		$consequences = [];
 
 		if($deducted > 0) {
 			$consequences[] = ($moved > 0)
-				? s("Le montant des contrats ne compte plus vos autres livraisons de ce jour.")
-				: s("Le montant des contrats ne compte plus vos livraisons de ce jour.");
+				? s("Vos autres livraisons de ce jour sont déduites du montant des contrats.")
+				: s("Vos livraisons de ce jour sont déduites du montant des contrats.");
 		}
 
 		if($moved > 0) {
 			$consequences[] = p("La livraison reportée sur cette date passe à la distribution suivante de son contrat.", "Les {value} livraisons reportées sur cette date passent à la distribution suivante de leur contrat.", $moved);
+		}
+
+		if($orders > 0) {
+			$consequences[] = p("{value} commande de la boutique est annulée.", "{value} commandes de la boutique sont annulées.", $orders);
 		}
 
 		$before = s("Bonjour,")."\n\n".s("{amap} annule la distribution du {date}.", ['amap' => $amap, 'date' => $date])."\n".implode("\n", $consequences);
@@ -1792,91 +2173,9 @@ class MailUi {
 		$buttonLabel = s("Voir mes distributions");
 		$buttonUrl = \Lime::getUrl().ListUi::urlAmap($eStructureProducer, $eProducer);
 
-		$reason = s("Vous recevez ce message parce que vous livrez des contrats de {value}.", $amap);
-
-		$text = \main\MailStructureUi::toText($before)."\n\n";
-		$text .= $buttonLabel."\n".$buttonUrl."\n\n";
-		$text .= \main\MailStructureUi::toText($reason);
-
-		$rows = self::getTitle($title);
-		$rows .= \main\MailStructureUi::getText(nl2br($before));
-		$rows .= \main\MailStructureUi::getAction($buttonLabel, $buttonUrl);
-
-		return \main\MailStructureUi::formatRows($eStructureAmap, $title, $text, $rows, after: $reason);
-
-	}
-
-	/**
-	 * Le déplacement d'une distribution par le bureau (G10-12), au nom du collectif, à chaque adhérent
-	 * qui y a un panier, quand le bureau choisit de prévenir. Le jour quitté n'a plus de distribution à
-	 * lui : il arrive en date, et prend l'année quand le nouveau jour la porte.
-	 *
-	 * `$returned` : la distribution revient à son jour prévu au départ, et l'e-mail ne nomme que lui.
-	 */
-	public static function getDistributionMovedMail(\structure\Structure $eStructureAmap, Distribution $eDistribution, string $deliveryDateBefore, \selling\Customer $eCustomer, bool $returned): array {
-
-		$values = [
-			'amap' => encode($eStructureAmap['name']),
-			'before' => lcfirst(DistributionUi::getDayTitle($deliveryDateBefore, $eDistribution['withYear'])),
-			'date' => self::getDate($eDistribution)
-		];
-
-		if($returned) {
-			$title = s("La distribution a lieu le {date}, son jour prévu au départ", $values);
-			$sentence = s("La distribution de {amap} a lieu le {date}, son jour prévu au départ.", $values);
-		} else {
-			$title = s("La distribution du {before} passe au {date}", $values);
-			$sentence = s("{amap} déplace la distribution du {before} au {date}.", $values);
-		}
-
-		$hello = ($eCustomer['firstName'] === NULL) ? s("Bonjour,") : s("Bonjour {value},", encode($eCustomer['firstName']));
-
-		$before = $hello."\n\n".$sentence."\n".s("Vos produits vous y attendent, et rien ne change à leur montant.");
-
-		$buttonLabel = s("Voir ma distribution");
-		$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistribution['shopDate']['deliveryDate']);
-
-		$reason = s("Vous recevez ce message parce qu'un panier vous attend à cette distribution.");
-
-		$text = \main\MailStructureUi::toText($before)."\n\n";
-		$text .= $buttonLabel."\n".$buttonUrl."\n\n";
-		$text .= \main\MailStructureUi::toText($reason);
-
-		$rows = self::getTitle($title);
-		$rows .= \main\MailStructureUi::getText(nl2br($before));
-		$rows .= \main\MailStructureUi::getAction($buttonLabel, $buttonUrl);
-
-		return \main\MailStructureUi::formatRows($eStructureAmap, $title, $text, $rows, after: $reason);
-
-	}
-
-	/** Le même déplacement, au producteur qui livre des paniers ce jour-là, au nom du collectif. */
-	public static function getDistributionMovedProducerMail(\structure\Structure $eStructureAmap, Producer $eProducer, Distribution $eDistribution, string $deliveryDateBefore, bool $returned): array {
-
-		$values = [
-			'amap' => encode($eStructureAmap['name']),
-			'before' => lcfirst(DistributionUi::getDayTitle($deliveryDateBefore, $eDistribution['withYear'])),
-			'date' => self::getDate($eDistribution)
-		];
-
-		// Le titre est aussi le sujet de l'e-mail, qui n'est pas du HTML : il prend le nom du collectif
-		// tel quel, et s'encode entier là où il s'affiche (`getTitle()`).
-		$valuesTitle = ['amap' => $eStructureAmap['name']] + $values;
-
-		if($returned) {
-			$title = s("La distribution de {amap} a lieu le {date}, son jour prévu au départ", $valuesTitle);
-			$sentence = s("La distribution de {amap} a lieu le {date}, son jour prévu au départ.", $values)."\n".s("Vos livraisons de ce jour y sont attendues, et vos ventes déjà créées reviennent à cette date.");
-		} else {
-			$title = s("{amap} déplace la distribution du {before} au {date}", $valuesTitle);
-			$sentence = s("{amap} déplace la distribution du {before} au {date}.", $values)."\n".s("Vos livraisons de ce jour y sont attendues, et vos ventes déjà créées suivent la nouvelle date.");
-		}
-
-		$before = s("Bonjour,")."\n\n".$sentence;
-
-		$buttonLabel = s("Voir mes distributions");
-		$buttonUrl = \Lime::getUrl().ListUi::urlAmap($eProducer['producer'], $eProducer);
-
-		$reason = s("Vous recevez ce message parce que vous livrez des contrats de {value}.", $values['amap']);
+		$reason = ($deducted + $moved > 0)
+			? s("Vous recevez ce message parce que vous livrez des contrats de {value}.", $amap)
+			: self::getOrderProducerReason();
 
 		$text = \main\MailStructureUi::toText($before)."\n\n";
 		$text .= $buttonLabel."\n".$buttonUrl."\n\n";
@@ -1887,6 +2186,463 @@ class MailUi {
 		$rows .= \main\MailStructureUi::getAction($buttonLabel, $buttonUrl);
 
 		return \main\MailStructureUi::formatRows($eStructureAmap, $title, $text, $rows, after: $reason);
+
+	}
+
+	/**
+	 * Le déplacement d'une distribution par le bureau (G10-12), au nom du collectif, à chaque personne
+	 * qui y est attendue, quand le bureau choisit de prévenir. Le jour quitté n'a plus de distribution à
+	 * lui : il arrive en date, et prend l'année quand le nouveau jour la porte. `NULL` quand le jour
+	 * reste et que seul change le lieu ou le créneau.
+	 *
+	 * `$eDistributionBefore` porte le lieu et le créneau d'avant, vide quand ils restent.
+	 *
+	 * `$returned` : la distribution revient à son jour prévu au départ, et l'e-mail ne nomme que lui.
+	 *
+	 * `$orders` compte ses commandes de la boutique et `$duties` ses permanences, qui suivent la date.
+	 * Sans panier (`$basket`) ni permanence, l'e-mail ne parle que des commandes et n'a pas de bouton,
+	 * comme à l'annulation.
+	 */
+	public static function getDistributionMovedMail(\structure\Structure $eStructureAmap, Distribution $eDistribution, ?string $deliveryDateBefore, \selling\Customer $eCustomer, bool $returned, bool $basket = TRUE, int $orders = 0, Distribution $eDistributionBefore = new Distribution(), int $duties = 0): array {
+
+		$values = [
+			'amap' => encode($eStructureAmap['name']),
+			'before' => ($deliveryDateBefore === NULL) ? NULL : lcfirst(DistributionUi::getDayTitle($deliveryDateBefore, $eDistribution['withYear'])),
+			'date' => self::getDate($eDistribution)
+		];
+
+		if($deliveryDateBefore === NULL) {
+			$title = self::getPickupTitle($eDistributionBefore, $eDistribution, $values);
+			$sentence = self::getPickupChanged($eDistributionBefore, $eDistribution, $values).'.';
+		} else if($returned) {
+			$title = s("La distribution a lieu le {date}, son jour prévu au départ", $values);
+			$sentence = s("La distribution de {amap} a lieu le {date}, son jour prévu au départ.", $values);
+		} else {
+			$title = s("La distribution du {before} passe au {date}", $values);
+			$sentence = s("{amap} déplace la distribution du {before} au {date}.", $values);
+		}
+
+		$before = self::getMovedBefore($eCustomer, $sentence, $basket, $orders, $duties);
+		$facts = ($eDistributionBefore->empty()) ? [] : [self::getPickupFacts($eDistributionBefore, $eDistribution)];
+
+		if($basket) {
+			return self::formatMoved(
+				$eStructureAmap, $title, $before, $facts,
+				s("Vous recevez ce message parce qu'un panier vous attend à cette distribution."),
+				s("Voir ma distribution"), \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistribution['shopDate']['deliveryDate'], self::isRetired($eCustomer))
+			);
+		}
+
+		if($duties > 0) {
+			return self::formatMoved(
+				$eStructureAmap, $title, $before, $facts,
+				s("Vous recevez ce message parce que vous êtes de permanence à cette distribution."),
+				s("Voir mes permanences"), \Lime::getUrl().VolunteerUi::url($eStructureAmap)
+			);
+		}
+
+		return self::formatMoved($eStructureAmap, $title, $before, $facts, self::getOrderReason($orders));
+
+	}
+
+	/**
+	 * Le nouveau créneau de plusieurs distributions, à la personne qui y a un panier, une commande ou une
+	 * permanence : ses seules distributions touchées, réunies quand elles changent de la même façon. Quand
+	 * une seule la concerne, l'e-mail est celui d'une distribution (`getDistributionMovedMail()`).
+	 *
+	 * `$basket`, `$orders` et `$duties` se lisent comme pour une seule distribution, sur l'ensemble.
+	 */
+	public static function getSlotCollectionMail(\structure\Structure $eStructureAmap, \Collection $cDistribution, \selling\Customer $eCustomer, bool $basket, int $orders, int $duties = 0): array {
+
+		$distributions = $cDistribution->count();
+
+		if($distributions === 1) {
+
+			$eDistribution = $cDistribution->first();
+
+			return self::getDistributionMovedMail($eStructureAmap, $eDistribution, NULL, $eCustomer, FALSE, $basket, $orders, $eDistribution['eDistributionBefore'], $duties);
+
+		}
+
+		$title = s("{value} distributions changent de créneau", $distributions);
+		$sentence = s("{amap} change le créneau de {value} distributions.", ['amap' => encode($eStructureAmap['name']), 'value' => $distributions]);
+
+		$before = self::getMovedBefore($eCustomer, $sentence, $basket, $orders, $duties);
+		$facts = self::getSlotCollectionFacts($cDistribution);
+
+		if($duties > 0) {
+			$reason = ($basket or $orders > 0)
+				? s("Vous recevez ce message parce qu'un panier, une commande ou une permanence vous attend à chacune de ces distributions.")
+				: s("Vous recevez ce message parce que vous êtes de permanence à ces distributions.");
+		} else {
+			$reason = $basket
+				? s("Vous recevez ce message parce qu'un panier ou une commande vous attend à chacune de ces distributions.")
+				: s("Vous recevez ce message parce que vous avez passé des commandes pour ces distributions.");
+		}
+
+		if($basket) {
+			return self::formatMoved(
+				$eStructureAmap, $title, $before, $facts, $reason,
+				s("Voir mes distributions"), \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, retired: self::isRetired($eCustomer))
+			);
+		}
+
+		if($duties > 0) {
+			return self::formatMoved(
+				$eStructureAmap, $title, $before, $facts, $reason,
+				s("Voir mes permanences"), \Lime::getUrl().VolunteerUi::url($eStructureAmap)
+			);
+		}
+
+		return self::formatMoved($eStructureAmap, $title, $before, $facts, $reason);
+
+	}
+
+	/** Le changement de plusieurs créneaux, au producteur, comme `getDistributionMovedProducerMail()` pour une distribution. */
+	public static function getSlotCollectionProducerMail(\structure\Structure $eStructureAmap, Producer $eProducer, \Collection $cDistribution, bool $basket): array {
+
+		$distributions = $cDistribution->count();
+
+		if($distributions === 1) {
+
+			$eDistribution = $cDistribution->first();
+
+			return self::getDistributionMovedProducerMail($eStructureAmap, $eProducer, $eDistribution, NULL, FALSE, $basket, $eDistribution['eDistributionBefore']);
+
+		}
+
+		$amap = encode($eStructureAmap['name']);
+
+		$title = s("{amap} change le créneau de {value} distributions", ['amap' => $eStructureAmap['name'], 'value' => $distributions]);
+		$sentence = s("{amap} change le créneau de {value} distributions.", ['amap' => $amap, 'value' => $distributions])."\n".s("Vos livraisons de ces jours y sont attendues.");
+
+		$reason = $basket
+			? s("Vous recevez ce message parce que vous livrez des contrats de {value}.", $amap)
+			: s("Vous recevez ce message parce que des clients vous ont passé commande à la boutique pour ces distributions.");
+
+		return self::formatMoved(
+			$eStructureAmap, $title, s("Bonjour,")."\n\n".$sentence, self::getSlotCollectionFacts($cDistribution), $reason,
+			s("Voir mes distributions"), \Lime::getUrl().ListUi::urlAmap($eProducer['producer'], $eProducer)
+		);
+
+	}
+
+	/**
+	 * Les distributions dont le créneau change, l'avant et le maintenant une fois pour toutes celles qui
+	 * les partagent : cinquante distributions passées de la même heure à la même autre ne les répètent pas.
+	 *
+	 * @return array<int, array<int, array{string, string}>> un bloc de lignes par changement
+	 */
+	private static function getSlotCollectionFacts(\Collection $cDistribution): array {
+
+		$changes = [];
+		$dates = [];
+
+		foreach($cDistribution as $eDistribution) {
+
+			$facts = self::getPickupFacts($eDistribution['eDistributionBefore'], $eDistribution);
+			$key = implode("\n", array_column($facts, 1));
+
+			$changes[$key] = $facts;
+			$dates[$key][] = self::getDate($eDistribution);
+
+		}
+
+		$blocks = [];
+
+		foreach($changes as $key => $facts) {
+			$blocks[] = [[p("Distribution", "Distributions", count($dates[$key])), implode('<br/>', $dates[$key])], ...$facts];
+		}
+
+		return $blocks;
+
+	}
+
+	/** Où reste un panier que le rétablissement ne ramène pas, pour son titulaire ou le second adhérent. */
+	private static function getLeftConsequence(SubscriptionDistribution $eSubscriptionDistribution, \selling\Customer $eCustomer): string {
+
+		$eCustomerHolder = $eSubscriptionDistribution['subscription']['customer'];
+		$eDistributionNext = $eSubscriptionDistribution['eDistributionNext'];
+
+		$arguments = [
+			'from' => self::getDate($eSubscriptionDistribution['distribution']),
+			'holder' => encode($eCustomerHolder->getName())
+		];
+
+		if($eDistributionNext->empty()) {
+			return $eCustomerHolder->is($eCustomer)
+				? s("Votre panier du {from} reste déduit du montant de votre contrat.", $arguments)
+				: s("Le panier du {from} que vous partagez avec {holder} reste déduit du montant du contrat.", $arguments);
+		}
+
+		$arguments['date'] = self::getDate($eDistributionNext);
+
+		return $eCustomerHolder->is($eCustomer)
+			? s("Votre panier du {from} reste reporté au {date}.", $arguments)
+			: s("Le panier du {from} que vous partagez avec {holder} reste reporté au {date}.", $arguments);
+
+	}
+
+	/**
+	 * L'e-mail d'une distribution annulée puis rétablie, à qui l'annulation avait écrit
+	 * (`DistributionLib::fillNotifiedRestored()`) : l'adhérent d'un panier (`$basket`), le second adhérent d'un
+	 * panier partagé (`$cSubscriptionDistributionShared`), le client de la boutique, dont la commande reste
+	 * annulée, et l'inscrit d'une permanence. Un panier reporté sur cette date et que l'annulation a envoyé
+	 * ailleurs, ou déduit, n'y revient pas (`$cSubscriptionDistributionLeft`), et l'e-mail le dit.
+	 */
+	public static function getDistributionRestoredMail(\structure\Structure $eStructureAmap, Distribution $eDistribution, \selling\Customer $eCustomer, bool $basket, \Collection $cSubscriptionDistributionShared, \Collection $cSubscriptionDistributionLeft, int $orders, int $duties): array {
+
+		$date = self::getDate($eDistribution);
+
+		$consequences = [];
+
+		if($basket) {
+			$consequences[] = s("Vos paniers de cette distribution sont de nouveau comptés dans le montant de vos contrats.");
+		}
+
+		if($cSubscriptionDistributionShared->notEmpty()) {
+			$consequences[] = p("Le panier que vous partagez avec {holders} est de nouveau servi ce jour-là.", "Les {value} paniers que vous partagez avec {holders} sont de nouveau servis ce jour-là.", $cSubscriptionDistributionShared->count(), [
+				'holders' => self::getSharedNames($cSubscriptionDistributionShared, 'customer'),
+				'value' => $cSubscriptionDistributionShared->count()
+			]);
+		}
+
+		foreach($cSubscriptionDistributionLeft as $eSubscriptionDistribution) {
+			$consequences[] = self::getLeftConsequence($eSubscriptionDistribution, $eCustomer);
+		}
+
+		if($duties > 0) {
+			$consequences[] = p("Votre permanence a de nouveau lieu.", "Vos {value} permanences ont de nouveau lieu.", $duties);
+		}
+
+		if($orders > 0) {
+			$consequences[] = p("Votre commande à la boutique reste annulée.", "Vos {value} commandes à la boutique restent annulées.", $orders);
+		}
+
+		$hello = ($eCustomer['firstName'] === NULL) ? s("Bonjour,") : s("Bonjour {value},", encode($eCustomer['firstName']));
+
+		$title = s("La distribution du {date} est rétablie", ['date' => $date]);
+		$before = $hello."\n\n".s("{amap} rétablit la distribution du {date}.", ['amap' => encode($eStructureAmap['name']), 'date' => $date])."\n".implode("\n", $consequences);
+
+		if($basket or $cSubscriptionDistributionShared->notEmpty()) {
+			return self::formatMoved(
+				$eStructureAmap, $title, $before, [],
+				$basket
+					? s("Vous recevez ce message parce qu'un de vos contrats est servi à cette distribution.")
+					: s("Vous recevez ce message parce que vous partagez un contrat servi à cette distribution."),
+				s("Voir ma distribution"), \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistribution['shopDate']['deliveryDate'], self::isRetired($eCustomer))
+			);
+		}
+
+		if($duties > 0) {
+			return self::formatMoved(
+				$eStructureAmap, $title, $before, [],
+				s("Vous recevez ce message parce que vous êtes de permanence à cette distribution."),
+				s("Voir mes permanences"), \Lime::getUrl().VolunteerUi::url($eStructureAmap)
+			);
+		}
+
+		return self::formatMoved($eStructureAmap, $title, $before, [], self::getOrderReason($orders));
+
+	}
+
+	public static function getDistributionRestoredProducerMail(\structure\Structure $eStructureAmap, Producer $eProducer, Distribution $eDistribution, bool $basket, int $orders): array {
+
+		$date = self::getDate($eDistribution);
+		$amap = encode($eStructureAmap['name']);
+
+		$consequences = [];
+
+		if($basket) {
+			$consequences[] = s("Vos livraisons de ce jour sont de nouveau comptées dans le montant des contrats.");
+		}
+
+		if($orders > 0) {
+			$consequences[] = p("{value} commande de la boutique reste annulée.", "{value} commandes de la boutique restent annulées.", $orders);
+		}
+
+		return self::formatMoved(
+			$eStructureAmap,
+			s("{amap} rétablit la distribution du {date}", ['amap' => $eStructureAmap['name'], 'date' => $date]),
+			s("Bonjour,")."\n\n".s("{amap} rétablit la distribution du {date}.", ['amap' => $amap, 'date' => $date])."\n".implode("\n", $consequences),
+			[],
+			$basket ? s("Vous recevez ce message parce que vous livrez des contrats de {value}.", $amap) : self::getOrderProducerReason(),
+			s("Voir mes distributions"), \Lime::getUrl().ListUi::urlAmap($eProducer['producer'], $eProducer)
+		);
+
+	}
+
+	/** Ce qu'un adhérent ou un client lit avant le détail d'un déplacement : son bonjour, ce qui change, et ce qui ne change pas pour lui. */
+	private static function getMovedBefore(\selling\Customer $eCustomer, string $sentence, bool $basket, int $orders, int $duties): string {
+
+		$hello = ($eCustomer['firstName'] === NULL) ? s("Bonjour,") : s("Bonjour {value},", encode($eCustomer['firstName']));
+
+		$duty = ($duties > 0) ? "\n".p("Votre permanence est maintenue.", "Vos {value} permanences sont maintenues.", $duties) : '';
+
+		if($basket === FALSE and $orders === 0) {
+			return $hello."\n\n".$sentence.$duty;
+		}
+
+		if($basket === FALSE) {
+			$consequence = p("Votre commande à la boutique vous y attend, et rien ne change à son montant.", "Vos {value} commandes à la boutique vous y attendent, et rien ne change à leur montant.", $orders);
+		} else if($orders > 0) {
+			$consequence = p("Vos produits et votre commande à la boutique vous y attendent, et rien ne change à leur montant.", "Vos produits et vos {value} commandes à la boutique vous y attendent, et rien ne change à leur montant.", $orders);
+		} else {
+			$consequence = s("Vos produits vous y attendent, et rien ne change à leur montant.");
+		}
+
+		return $hello."\n\n".$sentence."\n".$consequence.$duty;
+
+	}
+
+	/** L'adhérent sorti que son contrat sert encore : de son espace, il ne garde que le tableau de bord. */
+	private static function isRetired(\selling\Customer $eCustomer): bool {
+		return ($eCustomer['status'] === \selling\Customer::INACTIVE);
+	}
+
+	/**
+	 * L'e-mail d'un déplacement : son texte, un bloc de lignes par changement de lieu ou de créneau
+	 * (`$facts`), son bouton, que n'a pas un client sans panier, et sa raison.
+	 */
+	private static function formatMoved(\structure\Structure $eStructureAmap, string $title, string $before, array $facts, string $reason, ?string $buttonLabel = NULL, ?string $buttonUrl = NULL): array {
+
+		$text = \main\MailStructureUi::toText($before)."\n\n";
+
+		$rows = self::getTitle(encode($title));
+		$rows .= \main\MailStructureUi::getText(nl2br($before));
+
+		foreach($facts as $items) {
+			$text .= implode("\n", \main\MailStructureUi::getItemsLines($items))."\n\n";
+			$rows .= \main\MailStructureUi::getItems($items);
+		}
+
+		if($buttonLabel !== NULL) {
+			$text .= $buttonLabel."\n".$buttonUrl."\n\n";
+			$rows .= \main\MailStructureUi::getAction($buttonLabel, $buttonUrl);
+		}
+
+		$text .= \main\MailStructureUi::toText($reason);
+
+		return \main\MailStructureUi::formatRows($eStructureAmap, $title, $text, $rows, after: $reason);
+
+	}
+
+	/** Le titre de l'e-mail d'un adhérent quand la distribution garde son jour et change de lieu ou de créneau. */
+	private static function getPickupTitle(Distribution $eDistributionBefore, Distribution $eDistribution, array $values): string {
+
+		$point = $eDistribution->hasPointChanged($eDistributionBefore);
+		$slot = $eDistribution->hasSlotChanged($eDistributionBefore);
+
+		if($point and $slot) {
+			return s("La distribution du {date} change de lieu et de créneau", $values);
+		}
+
+		if($point) {
+			return s("La distribution du {date} change de lieu", $values);
+		}
+
+		return s("La distribution du {date} change de créneau", $values);
+
+	}
+
+	/** Le même changement, dit au nom de l'AMAP et sans point final : la phrase des deux e-mails et le titre de celui du producteur. */
+	private static function getPickupChanged(Distribution $eDistributionBefore, Distribution $eDistribution, array $values): string {
+
+		$point = $eDistribution->hasPointChanged($eDistributionBefore);
+		$slot = $eDistribution->hasSlotChanged($eDistributionBefore);
+
+		if($point and $slot) {
+			return s("{amap} change le lieu et le créneau de la distribution du {date}", $values);
+		}
+
+		if($point) {
+			return s("{amap} change le lieu de la distribution du {date}", $values);
+		}
+
+		return s("{amap} change le créneau de la distribution du {date}", $values);
+
+	}
+
+	/**
+	 * Ce qui change du lieu et du créneau, avant puis maintenant. D'une distribution à plusieurs points, celui
+	 * qui change d'heure se nomme et les autres se taisent : l'e-mail ne part qu'à ceux qui s'y rendent
+	 * (`DistributionLib::preparePointSlot()`).
+	 */
+	private static function getPickupFacts(Distribution $eDistributionBefore, Distribution $eDistribution): array {
+
+		$ePointMoved = $eDistribution->getPointMoved($eDistributionBefore);
+
+		if($ePointMoved->notEmpty() and $eDistribution['cPoint']->count() > 1) {
+
+			$getValue = fn(Distribution $e): string => DistributionUi::getPointLine($ePointMoved).'<br/>'.(DistributionUi::getPointSlotValue($e, $e['cPoint'][$ePointMoved['id']]) ?? s("Aucun créneau"));
+
+			return [
+				[s("Avant"), $getValue($eDistributionBefore)],
+				[s("Maintenant"), $getValue($eDistribution)]
+			];
+
+		}
+
+		$point = $eDistribution->hasPointChanged($eDistributionBefore);
+		$slot = $eDistribution->hasSlotChanged($eDistributionBefore);
+
+		return [
+			[s("Avant"), self::getPickupValue($eDistributionBefore, $point, $slot)],
+			[s("Maintenant"), self::getPickupValue($eDistribution, $point, $slot)]
+		];
+
+	}
+
+	/** Des points à des heures différentes portent chacun la leur (`DistributionUi::getPointsLines()`), même quand le lieu reste. */
+	private static function getPickupValue(Distribution $eDistribution, bool $point, bool $slot): string {
+
+		$slotShared = $eDistribution->hasSlotShared();
+
+		$lines = ($point or $slotShared === FALSE) ? DistributionUi::getPointsLines($eDistribution) : [];
+
+		if($slot and $slotShared) {
+			$lines[] = DistributionUi::getSlotValue($eDistribution) ?? s("Aucun créneau");
+		}
+
+		return implode('<br/>', $lines);
+
+	}
+
+	/**
+	 * Le même déplacement, au producteur qui livre des paniers ce jour-là, au nom du collectif. Celui
+	 * qui n'y a que des commandes de la boutique (`$basket` faux) les a déjà parmi ses ventes.
+	 */
+	public static function getDistributionMovedProducerMail(\structure\Structure $eStructureAmap, Producer $eProducer, Distribution $eDistribution, ?string $deliveryDateBefore, bool $returned, bool $basket = TRUE, Distribution $eDistributionBefore = new Distribution()): array {
+
+		$values = [
+			'amap' => encode($eStructureAmap['name']),
+			'before' => ($deliveryDateBefore === NULL) ? NULL : lcfirst(DistributionUi::getDayTitle($deliveryDateBefore, $eDistribution['withYear'])),
+			'date' => self::getDate($eDistribution)
+		];
+
+		$valuesTitle = ['amap' => $eStructureAmap['name']] + $values;
+
+		if($deliveryDateBefore === NULL) {
+			$title = self::getPickupChanged($eDistributionBefore, $eDistribution, $valuesTitle);
+			$sentence = self::getPickupChanged($eDistributionBefore, $eDistribution, $values).".\n".s("Vos livraisons de ce jour y sont attendues.");
+		} else if($returned) {
+			$title = s("La distribution de {amap} a lieu le {date}, son jour prévu au départ", $valuesTitle);
+			$sentence = s("La distribution de {amap} a lieu le {date}, son jour prévu au départ.", $values)."\n".s("Vos livraisons de ce jour y sont attendues, et vos ventes déjà créées reviennent à cette date.");
+		} else {
+			$title = s("{amap} déplace la distribution du {before} au {date}", $valuesTitle);
+			$sentence = s("{amap} déplace la distribution du {before} au {date}.", $values)."\n".s("Vos livraisons de ce jour y sont attendues, et vos ventes déjà créées suivent la nouvelle date.");
+		}
+
+		$reason = $basket
+			? s("Vous recevez ce message parce que vous livrez des contrats de {value}.", $values['amap'])
+			: self::getOrderProducerReason();
+
+		$facts = ($eDistributionBefore->empty()) ? [] : [self::getPickupFacts($eDistributionBefore, $eDistribution)];
+
+		return self::formatMoved(
+			$eStructureAmap, $title, s("Bonjour,")."\n\n".$sentence, $facts, $reason,
+			s("Voir mes distributions"), \Lime::getUrl().ListUi::urlAmap($eProducer['producer'], $eProducer)
+		);
 
 	}
 
@@ -1905,7 +2661,7 @@ class MailUi {
 
 		$before = $hello."\n\n".s("La distribution du {date} est annulée, et la permanence que vous deviez y tenir n'a plus lieu.", ['date' => $date]);
 
-		$reason = s("Vous recevez ce message parce que vous étiez inscrit·e à cette permanence.");
+		$reason = s("Vous recevez ce message parce que vous étiez de permanence à cette distribution.");
 
 		$facts = self::getFacts($eDistribution, $eDuty);
 
@@ -2011,7 +2767,7 @@ class MailUi {
 			$contracts = array_values(array_unique($line['cSubscription']->makeArray(fn(Subscription $eSubscription) => s("« {value} »", encode($eSubscription['contract']['name'])))));
 
 			$lines[] = p("{amount} pour le contrat {contracts}, à régler à {producer}", "{amount} pour les contrats {contracts}, à régler à {producer}", count($contracts), [
-				'amount' => \util\TextUi::money($line['sale']['priceIncludingVat']),
+				'amount' => \util\TextUi::money($line['sale']['owed']),
 				'contracts' => SubscriptionPaymentUi::getList($contracts),
 				'producer' => encode($eSubscriptionFirst['contract']['producer']['producer']['name'])
 			]);
@@ -2094,7 +2850,7 @@ class MailUi {
 		}
 
 		$buttonLabel = s("Voir ma distribution");
-		$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistribution['shopDate']['deliveryDate']);
+		$buttonUrl = \Lime::getUrl().HomeUi::urlDistribution($eStructureAmap, $eDistribution['shopDate']['deliveryDate'], self::isRetired($eCustomer));
 
 		return [
 			[
@@ -2131,7 +2887,10 @@ class MailUi {
 
 	}
 
-	/** Le texte de la relance des impayés : la liste de ce qui reste dû, et le bouton vers l'onglet Règlements. */
+	/**
+	 * Le texte de la relance des impayés : la liste de ce qui reste dû, et le bouton vers l'onglet Règlements, ou
+	 * vers l'accueil de qui est sorti de l'AMAP, où tout se lit.
+	 */
 	protected static function getUnpaidParts(Distribution $eDistribution): array {
 
 		$eDistribution->expects(['eConfiguration', 'recipient']);
@@ -2149,12 +2908,12 @@ class MailUi {
 
 			$lines[] = match($ePayer::class) {
 				\selling\Sale::class => p("{amount} pour le contrat {contracts}, à régler à {producer}", "{amount} pour les contrats {contracts}, à régler à {producer}", count($contracts), [
-					'amount' => \util\TextUi::money($ePayer['priceIncludingVat']),
+					'amount' => \util\TextUi::money($ePayer['owed']),
 					'contracts' => SubscriptionPaymentUi::getList($contracts),
 					'producer' => $producer
 				]),
 				\selling\Invoice::class => p("{amount} pour le contrat {contracts}, facture {number}, à régler à {producer}", "{amount} pour les contrats {contracts}, facture {number}, à régler à {producer}", count($contracts), [
-					'amount' => \util\TextUi::money($ePayer['priceIncludingVat']),
+					'amount' => \util\TextUi::money($ePayer['owed']),
 					'contracts' => SubscriptionPaymentUi::getList($contracts),
 					'number' => encode($ePayer['number']),
 					'producer' => $producer
@@ -2177,7 +2936,7 @@ class MailUi {
 		}
 
 		$buttonLabel = s("Voir mes règlements");
-		$buttonUrl = \Lime::getUrl().HomeUi::urlSpace($eStructureAmap, 'payment');
+		$buttonUrl = \Lime::getUrl().(self::isRetired($recipient['customer']) ? HomeUi::url($eStructureAmap) : HomeUi::urlSpace($eStructureAmap, 'payment'));
 
 		return [
 			[
@@ -2313,14 +3072,14 @@ class MailUi {
 				'structure' => s("Nom de l'AMAP"),
 				'date' => s("Date de la distribution"),
 				'payments' => s("Les règlements attendus, en liste, sur une ligne seule"),
-				'link' => s("Le bouton vers l'AMAP, sur une ligne seule")
+				'link' => s("Le bouton vers les règlements de l'adhérent, sur une ligne seule")
 			],
 			Configuration::CUSTOMIZE_REMIND_DUTY => [
 				'customer' => s("Prénom de l'adhérent, ou son nom"),
 				'structure' => s("Nom de l'AMAP"),
 				'date' => s("Date de la distribution"),
 				'duty' => s("Nom du poste"),
-				'facts' => s("La distribution, le lieu, le créneau et le poste, en tableau, sur une ligne seule"),
+				'facts' => s("La distribution, le point de retrait, le créneau et le poste, en tableau, sur une ligne seule"),
 				'link' => s("Le bouton vers les permanences, sur une ligne seule")
 			]
 		};
@@ -2374,11 +3133,11 @@ Voici ce qu'il vous reste à régler pour la distribution @date.
 				s("Encore à régler pour la distribution du @date"),
 				s("Bonjour @customer,
 
-La distribution du @date est passée, et voici ce que vos producteurs n'ont pas encore reçu.
+La distribution du @date est passée, et voici ce qui reste à régler à vos producteurs.
 
 @payments
 
-Si vous avez déjà réglé, votre producteur ne l'a pas encore noté et vous n'avez rien à faire.
+Si vous avez déjà réglé, vous n'avez rien à faire, le producteur ne l'a pas encore noté.
 
 @link")
 			],
@@ -2408,12 +3167,12 @@ Si vous ne pouvez plus venir, prévenez-nous au plus vite en répondant à cet e
 	public static function getDistributionCreatedMail(\structure\Structure $eStructureAmap, Producer $eProducer, string $from, string $to): array {
 
 		if($from === $to) {
-			$intro = s("Bonjour,")."\n\n".s("{amap} a posé une nouvelle distribution le {date}. Choisissez-la si vous la livrez.", [
+			$intro = s("Bonjour,")."\n\n".s("{amap} organise une nouvelle distribution le {date}. Choisissez-la si vous la livrez.", [
 				'amap' => encode($eStructureAmap['name']),
 				'date' => lcfirst(DistributionUi::getDayTitle($from, TRUE))
 			]);
 		} else {
-			$intro = s("Bonjour,")."\n\n".s("{amap} a posé de nouvelles distributions du {from} au {to}. Choisissez celles que vous livrez.", [
+			$intro = s("Bonjour,")."\n\n".s("{amap} organise de nouvelles distributions du {from} au {to}. Choisissez celles que vous livrez.", [
 				'amap' => encode($eStructureAmap['name']),
 				'from' => lcfirst(DistributionUi::getDayTitle($from, TRUE)),
 				'to' => lcfirst(DistributionUi::getDayTitle($to, TRUE))

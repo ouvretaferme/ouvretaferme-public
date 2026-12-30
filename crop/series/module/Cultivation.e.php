@@ -368,6 +368,15 @@ class Cultivation extends CultivationElement {
 
 	}
 
+	/** Le total récolté dans l'unité principale, que le détail par unité garde quand cette unité change. */
+	public function calculateHarvested(): void {
+
+		$this->expects(['mainUnit', 'harvestedByUnit']);
+
+		$this['harvested'] = ($this['harvestedByUnit'] === NULL) ? NULL : (float)($this['harvestedByUnit'][$this['mainUnit']] ?? 0.0);
+
+	}
+
 	public function calculateHarvestedNormalized() {
 
 		$this->expects(['mainUnit', 'harvestedByUnit', 'bunchWeight', 'unitWeight']);
@@ -535,6 +544,108 @@ class Cultivation extends CultivationElement {
 
 	}
 
+	/**
+	 * Les mois ou les semaines que l'API compare à la liste qu'elle a reçue (`Property::refuseReplaced()`). La liste de la
+	 * période choisie s'écrit telle quelle, et l'autre s'en déduit : envoyée sans que la première ne change, l'autre se
+	 * perdrait, et se refuse. Quand la première change, le corps porte encore l'autre telle que relue, que le calcul remplace.
+	 */
+	private function deriveHarvestExpected(string $property, ?array $periods, \PropertyList $l): ?array {
+
+		// Une liste vide vaut l'absence de période, comme null
+		if($periods === [] or $l->isInvalid('harvestPeriodExpected')) {
+			return $periods;
+		}
+
+		$propertyRead = match($this['harvestPeriodExpected']) {
+			Cultivation::MONTH => 'harvestMonthsExpected',
+			Cultivation::WEEK => 'harvestWeeksExpected'
+		};
+
+		if(
+			$property === $propertyRead or
+			($l->for === 'update' and self::isSameHarvest($periods, $this['oldHarvestExpected'][$property]))
+		) {
+			return $periods;
+		}
+
+		$periodsRead = $l->input[$propertyRead] ?? [];
+
+		if($periodsRead === []) {
+			return NULL;
+		}
+
+		if(
+			$l->for !== 'update' or
+			self::isSameHarvest($periodsRead, $this['oldHarvestExpected'][$propertyRead]) === FALSE
+		) {
+			throw new \PropertySuccess();
+		}
+
+		return match($this['harvestPeriodExpected']) {
+			Cultivation::MONTH => \util\DateLib::convertMonthsToWeeks($periodsRead),
+			Cultivation::WEEK => \util\DateLib::convertWeeksToMonths($periodsRead)
+		};
+
+	}
+
+	/**
+	 * Des cultures déjà enregistrées gardent leurs semaines sous des clés, et leur copie aussi. L'API les rend en objet :
+	 * renvoyées, elles se rangent en liste et restent la même récolte.
+	 */
+	private static function isSameHarvest(mixed $periods, ?array $read): bool {
+
+		if(is_array($periods) === FALSE or $read === NULL) {
+			return ($periods === $read);
+		}
+
+		return (array_values($periods) === array_values($read));
+
+	}
+
+	/**
+	 * L'API juge la liste de la période choisie, comme le formulaire juge la sienne une fois construite
+	 * (SeriesLib::buildHarvestFromForm()). Une récolte déjà enregistrée se renvoie telle que relue, même hors des règles.
+	 */
+	private function isHarvestJudged(string $property, string $period, ?array $periods, \PropertyList $l): bool {
+
+		return (
+			$l->origin === 'api' and
+			$periods !== NULL and $periods !== [] and
+			$l->isInvalid('harvestPeriodExpected') === FALSE and
+			$this['harvestPeriodExpected'] === $period and
+			($l->for !== 'update' or self::isSameHarvest($periods, $this['oldHarvestExpected'][$property]) === FALSE)
+		);
+
+	}
+
+	private function checkHarvestSeason(string $property, string $period, ?array $periods, \PropertyList $l): bool {
+
+		if($this->isHarvestJudged($property, $period, $periods, $l) === FALSE) {
+			return TRUE;
+		}
+
+		$this->expects(['season']);
+
+		return CultivationLib::acceptHarvestSeason($periods, $this['season']);
+
+	}
+
+	private function checkHarvestSpan(string $property, string $period, ?array $periods, \PropertyList $l): bool {
+
+		if($this->isHarvestJudged($property, $period, $periods, $l) === FALSE) {
+			return TRUE;
+		}
+
+		$weeks = [min($periods), max($periods)];
+
+		if($period === Cultivation::MONTH) {
+			$weeks = \util\DateLib::convertMonthsToWeeks($weeks);
+		}
+
+		return CultivationLib::acceptHarvestSpan(min($weeks), max($weeks));
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		$spacing = function(float|int|null &$value, \PropertyList $l): bool {
@@ -558,10 +669,13 @@ class Cultivation extends CultivationElement {
 
 				$this->expects(['structure']);
 
+				// Le corps ne donne que la référence de la série, et la densité se juge sur l'utilisation du sol
+				// (CropLib::deriveDensity())
 				return Series::model()
+					->select('use')
 					->whereStructure($this['structure'])
 					->whereStatus(Series::OPEN)
-					->exists($eSeries);
+					->get($eSeries);
 
 			});
 
@@ -628,7 +742,9 @@ class Cultivation extends CultivationElement {
 
 				if($l->for === 'update') {
 
-					if($ePlant->empty()) {
+					// Le formulaire ne poste pas l'espèce, qui reste alors la sienne. Un corps d'API ne porte une espèce vide
+					// que si l'appelant l'a écrite : elle se refuse plus bas
+					if($ePlant->empty() and $l->origin !== 'api') {
 						$ePlant->merge($this['plant']);
 						return TRUE;
 					}
@@ -656,12 +772,12 @@ class Cultivation extends CultivationElement {
 						return TRUE;
 					}
 
-					$this->expects('series');
+					$this->expects(['id', 'series']);
 
 					return Cultivation::model()
 						->whereSeries($this['series'])
 						->wherePlant($ePlant)
-						->whereId('!=', $this['plant'])
+						->whereId('!=', $this)
 						->exists() === FALSE;
 
 				} else {
@@ -730,16 +846,26 @@ class Cultivation extends CultivationElement {
 
 				return TRUE;
 
-			});
+			})
+			// Une culture semée enregistrée sans ce nombre n'en reçoit pas zéro, que le schéma refuse
+			->keepStored(['seedling'], ['seedling'])
+			->refuseReplaced();
+
+		// Les écartements posés, `CropLib::calculateDistance()` en tire la densité à l'écriture
+		$l->property('density')
+			->refuseReplaced(fn(?float $density, \PropertyList $l): ?float => \sequence\CropLib::deriveDensity($this, $this['series'], $density, $l));
 
 		$l->property('rowSpacing')
-			->addAfterCast('spacing', $spacing);
+			->addAfterCast('spacing', $spacing)
+			->refuseReplaced();
 
 		$l->property('rows')
-			->addAfterCast('spacing', $spacing);
+			->addAfterCast('spacing', $spacing)
+			->refuseReplaced();
 
 		$l->property('plantSpacing')
-			->addAfterCast('spacing', $spacing);
+			->addAfterCast('spacing', $spacing)
+			->refuseReplaced();
 
 		$l->property('stagger')
 			->addAfterCast('spacing', function(bool &$stagger): bool {
@@ -754,9 +880,40 @@ class Cultivation extends CultivationElement {
 
 			});
 
+		$l->property('harvestPeriodExpected')
+			// Les mois et les semaines s'écrivent l'un l'autre : la seconde liste se juge sur la récolte d'avant l'envoi
+			->addAfterCast('old', function(mixed $value, \PropertyList $l): bool {
+
+				if($l->for === 'update' and $l->origin === 'api') {
+					$this->expects(['harvestMonthsExpected', 'harvestWeeksExpected']);
+					$this['oldHarvestExpected'] = $this->extracts(['harvestMonthsExpected', 'harvestWeeksExpected']);
+				}
+
+				return TRUE;
+
+			});
+
 		// Les mois et les semaines ne sont lus que dans la période choisie, mais une valeur qui n'est pas
-		// une liste de textes est refusée dans l'une comme dans l'autre.
-		$isPeriods = fn(mixed $periods): bool => ($periods === NULL or (is_array($periods) and array_filter($periods, fn($period) => is_string($period) === FALSE) === []));
+		// une liste de textes est refusée dans l'une comme dans l'autre. Des clés se perdent sans
+		// refus : l'API en rend sur des cultures déjà enregistrées (isSameHarvest()).
+		$isPeriods = function(mixed &$periods): bool {
+
+			if($periods === NULL) {
+				return TRUE;
+			}
+
+			if(
+				is_array($periods) === FALSE or
+				array_filter($periods, fn($period) => is_string($period) === FALSE) !== []
+			) {
+				return FALSE;
+			}
+
+			$periods = array_values($periods);
+
+			return TRUE;
+
+		};
 
 		$l->property('harvestMonthsExpected')
 			->addBeforeCast('type', $isPeriods)
@@ -775,6 +932,9 @@ class Cultivation extends CultivationElement {
 				return ($months === NULL or array_filter($months, fn($month) => \Filter::check('month', $month) === FALSE) === []);
 
 			})
+			->addAfterCheck('season', fn(?array $months, \PropertyList $l): bool => $this->checkHarvestSeason('harvestMonthsExpected', Cultivation::MONTH, $months, $l))
+			->addAfterCheck('span', fn(?array $months, \PropertyList $l): bool => $this->checkHarvestSpan('harvestMonthsExpected', Cultivation::MONTH, $months, $l))
+			->refuseReplaced(fn(?array $months, \PropertyList $l): ?array => $this->deriveHarvestExpected('harvestMonthsExpected', $months, $l))
 			->replaceSet(function(?array $months, \PropertyList $l): bool {
 
 				if($l->isInvalid('harvestPeriodExpected')) { // La période génère déjà une erreur
@@ -821,6 +981,9 @@ class Cultivation extends CultivationElement {
 				return ($weeks === NULL or array_filter($weeks, fn($week) => \Filter::check('week', $week) === FALSE) === []);
 
 			})
+			->addAfterCheck('season', fn(?array $weeks, \PropertyList $l): bool => $this->checkHarvestSeason('harvestWeeksExpected', Cultivation::WEEK, $weeks, $l))
+			->addAfterCheck('span', fn(?array $weeks, \PropertyList $l): bool => $this->checkHarvestSpan('harvestWeeksExpected', Cultivation::WEEK, $weeks, $l))
+			->refuseReplaced(fn(?array $weeks, \PropertyList $l): ?array => $this->deriveHarvestExpected('harvestWeeksExpected', $weeks, $l))
 			->replaceSet(function(?array $weeks, \PropertyList $l): bool {
 
 				if($l->isInvalid('harvestPeriodExpected')) { // La période génère déjà une erreur

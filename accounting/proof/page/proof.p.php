@@ -17,13 +17,23 @@ $getProof = function(mixed $id): \proof\Proof {
 
 };
 
+/** Le justificatif qu'un geste vient de corriger, supprimé pendant l'envoi : `ProofLib::update()` n'a rien écrit et ne le dit pas. */
+$validateUpdated = function(\proof\Proof $eProof): void {
+
+	if(\proof\Proof::model()->whereId($eProof)->exists() === FALSE) {
+		throw new FailAction('proof\File::proof.deleted');
+	}
+
+};
+
 $prepareRead = function(\stdClass $data): void {
 
 	\proof\ProofLib::fillLinks(new Collection([$data->e]));
 	\proof\ProofLib::fillVatRequired(new Collection([$data->e]));
 	\proof\ProofLib::fillDocumented(new Collection([$data->e]));
 	\proof\ProofLib::fillSales(new Collection([$data->e]));
-	\proof\BankStatementLib::fillProof($data->e, $data->eStructure->canManageAccounting());
+	// « Importer le relevé » rouvre sur la fiche l'encart d'un relevé ignoré
+	\proof\BankStatementLib::fillProof($data->e, $data->eStructure->canManageAccounting(), reopen: GET('statement', 'bool'));
 
 	$data->e['installmentsWithSettled'] = \proof\SuggestionLib::getInstallmentsWithSettled($data->e);
 	$data->e['installmentsSettled'] = ($data->e['installmentsWithSettled'] === NULL) ? 0 : count(array_filter(array_column($data->e['installmentsWithSettled'], 'settled')));
@@ -32,6 +42,7 @@ $prepareRead = function(\stdClass $data): void {
 	$data->e['coverage'] = \proof\CandidateLib::getCoverage($data->e);
 	\proof\ProofLib::fillPurgeDates(new Collection([$data->e]));
 	\proof\SuggestionLib::fillProofs(new Collection([$data->e]));
+	\proof\WritingLib::fillAtOnce($data->eStructure, $data->e['cSuggestion']);
 	\proof\ProofLib::fillLoans(new Collection([$data->e]));
 	\proof\ProofLib::fillAssociate($data->e);
 
@@ -63,7 +74,10 @@ $prepareRead = function(\stdClass $data): void {
 
 	$eFinancialYearJournal = \proof\WritingLib::getFinancialYearForJournal($data->e, $data->eStructure['eFinancialYear']);
 
-	$data->e['isWritable'] = \proof\WritingLib::isWritable($data->eStructure, $data->e, $eFinancialYearJournal);
+	// La saisie ne compte pas une constatation de clôture contre-passée, qui laisse la pièce rattachée
+	$eProofJournal = $data->e['attached'] ? \proof\WritingLib::getProof($data->e['id']) : $data->e;
+
+	$data->e['isWritable'] = \proof\WritingLib::isWritable($data->eStructure, $eProofJournal, $eFinancialYearJournal);
 
 	// Au livre, le rapprochement d'un justificatif n'écrit aucune écriture : seul son règlement y entre, par la banque ou par l'import du cahier
 	$data->e['cashReceiptsUnmatched'] = ($eFinancialYearJournal->isCashReceipts() and $data->e['linked'] === 0);
@@ -72,11 +86,11 @@ $prepareRead = function(\stdClass $data): void {
 	$data->acceptStorage = \proof\ProofLib::acceptStorage($data->eStructure);
 	$data->acceptRead = $data->eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ);
 
-	// La porte de vat.p.php, qui la pose deux fois : une structure qui a cessé d'être assujettie garde ses
-	// demandes, dont la page ne s'ouvre plus. Son autre garde, canObserveAccounting(), est celle de canRead()
+	// Une structure qui a cessé d'être assujettie garde ses demandes, dont la page ne s'ouvre plus sous un exercice où
+	// elle ne l'est aucun jour. Le droit que cette page demande, canObserveAccounting(), est celui de canRead()
 	$data->e['isDeclarationOpen'] = (
 		$data->e['cDeclarationProof']->notEmpty() and
-		\structure\ConfigurationLib::getConfigurationForDate($data->eStructure, 'hasVat', $data->eStructure['eFinancialYear']['startDate']) !== FALSE
+		\vat\VatLib::isDeclarationOpen($data->eStructure)
 	);
 
 };
@@ -621,15 +635,12 @@ new \proof\ProofPage(function($data) {
 
 		$data->converted = \proof\FileLib::isHeif($content);
 
-		$read = \proof\ProofLib::isReadAtDeposit($data->attach);
+		$data->name = \proof\ProofLib::createDeposit($eProof, $content, $_POST, readDelay: POST('capture', 'bool') ? \proof\ProofSetting::READ_DELAY : 0, purchase: POST('purchase', 'bool'));
 
-		$data->name = \proof\ProofLib::createDeposit($eProof, $content, $_POST, readDelay: POST('capture', 'bool') ? \proof\ProofSetting::READ_DELAY : 0, read: $read, purchase: POST('purchase', 'bool'));
-
-		// Le dépôt qui part à la lecture accepte la dernière version des CGU, que la zone annonçait ; rangé
-		// dans un dossier fixe, il ne se lit pas (`ProofLib::create()`), et sans l'offre qui la donne, il est
-		// gardé sans être lu (`ReadLib::push()`)
+		// Le dépôt qui part à la lecture accepte la dernière version des CGU, que la zone annonçait, celle du
+		// panneau de rattachement comprise ; rangé dans un dossier fixe, il ne se lit pas (`ProofLib::create()`),
+		// et sans l'offre qui la donne, il est gardé sans être lu (`ReadLib::push()`)
 		if(
-			$read and
 			$eProof['folder'] === NULL and
 			$data->eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ)
 		) {
@@ -733,6 +744,8 @@ new \proof\ProofPage(function($data) {
 
 		$fw->validate();
 
+		$data->allocated = FALSE;
+
 		$readWaitingAfter($data);
 		$prepareAttached($data, TRUE);
 		$prepareHistory($data);
@@ -762,17 +775,42 @@ new \proof\ProofPage(function($data) {
 
 		$fw->validate();
 
-		if($data->origin === 'reconciliate') {
-			\proof\ProofLib::attach($cProofCashflow, $cProofCash, $cProofOperation);
-			$fw->validate();
-			throw new ReloadAction('proof', 'Proof::attached', ['count' => 1]);
+		if($data->origin === 'read') {
+			$data->waitingBefore = $readWaiting($data->eStructure);
 		}
 
-		$data->waitingBefore = $readWaiting($data->eStructure);
+		// Le rapprochement et l'écriture au livre passent ensemble ou pas du tout : refusée, l'écriture laisse la
+		// proposition telle qu'elle était. Le geste n'écrit que d'un clic : une opération qui demande une saisie au
+		// panneau, à la suite d'un compte changé sur place, refuse le tout, et seul « Rapprocher » reste possible.
+		$data->allocated = POST('allocate', 'bool');
+
+		if($data->allocated) {
+			\journal\Operation::model()->beginTransaction();
+		}
 
 		\proof\ProofLib::attach($cProofCashflow, $cProofCash, $cProofOperation);
 
+		if($data->allocated) {
+
+			$fw->validate(onKo: fn() => \journal\Operation::model()->rollBack());
+
+			if(\proof\WritingLib::allocateAtOnce($data->eStructure, $data->e, $eSuggestion, POST('account')) === FALSE) {
+				\Fail::log('Proof::allocate.atOnce');
+			}
+
+			$fw->validate(onKo: fn() => \journal\Operation::model()->rollBack());
+
+			\journal\Operation::model()->commit();
+
+		}
+
 		$fw->validate();
+
+		if($data->origin === 'reconciliate') {
+
+			throw new ReloadAction('proof', $data->allocated ? 'Proof::attachedAllocated' : 'Proof::attached', ['count' => 1]);
+
+		}
 
 		$readWaitingAfter($data);
 		$prepareAttached($data, FALSE);
@@ -854,16 +892,17 @@ new \proof\ProofPage(function($data) {
 	}, validate: ['canWrite', 'acceptDistinct'])
 	/**
 	 * Le compte où part un relevé bancaire que l'envoi n'a pas su placer : plusieurs comptes actifs, aucun ne portant
-	 * son IBAN, ou un refus de l'import à renvoyer. Un refus de l'import se lit sur le formulaire, avec ses mots.
+	 * son IBAN, un expéditeur que personne n'a validé pour ce compte, ou un refus de l'import à renvoyer. Un refus de
+	 * l'import se lit sur le formulaire, avec ses mots. Ce geste valide l'adresse pour le compte, sauf sur un fichier déjà
+	 * importé (`BankStatementLib::isSenderValidated()`), et n'ignore plus son IBAN. Les autres relevés qu'elle a envoyés et
+	 * qui attendent repartent dans la file, pas ceux qu'une personne a ignorés.
 	 */
 	->write('doBankStatement', function($data) {
 
 		$data->eStructure->validate('canManageAccounting');
 
-		// Un relevé déjà parti dans un import que la banque n'a pas refusé ne repart pas
-		if(\proof\BankStatementLib::isSent($data->e)) {
-			throw new NotExpectedAction('Sent');
-		}
+		// La fiche restée ouverte propose encore l'envoi d'un relevé que la file ou un autre onglet a fait partir
+		$data->e->validate(fn(\proof\Proof $eProof) => \proof\BankStatementLib::isSent($eProof) === FALSE, onFail: fn() => throw new FailAction('proof\Proof::bankStatement.sent'));
 
 		$cBankAccount = \bank\BankAccountLib::getAll('id');
 		$bankAccountId = POST('bankAccount', 'int');
@@ -879,9 +918,33 @@ new \proof\ProofPage(function($data) {
 		\proof\BankStatementLib::send($data->eStructure, $data->e, $cBankAccount[$bankAccountId]);
 
 		// Un refus de l'import reste sur le justificatif (`bankImportRefusal`), que la fiche rechargée montre
-		if(\proof\BankStatementLib::isSent(\proof\ProofLib::getById($data->e['id']))) {
-			throw new ReloadAction('proof', 'Proof::bankStatementSent');
+		$eProof = \proof\ProofLib::getById($data->e['id']);
+
+		if(\proof\BankStatementLib::isSent($eProof)) {
+
+			\proof\BankStatementLib::removeIgnored($data->e, $cBankAccount[$bankAccountId]);
+			\proof\BankStatementLib::pushBySender($data->e);
+
+			// Le même fichier déjà importé se rattache à son import, dont la fiche dit où il en est
+			if(\bank\ImportLib::getById($eProof['bankImport']['id'])['status'] === \bank\Import::PROCESSING) {
+				throw new ReloadAction('proof', 'Proof::bankStatementSent');
+			}
+
 		}
+
+		throw new ReloadAction();
+
+	}, validate: ['canWrite', 'acceptBankStatement'])
+	/** « Ignorer » : la fiche ne propose plus l'import, ni celui des relevés suivants du même expéditeur et du même IBAN. */
+	->write('doIgnoreBankStatement', function($data) {
+
+		$data->eStructure->validate('canManageAccounting');
+
+		$fw = new FailWatch();
+
+		\proof\BankStatementLib::ignore($data->e);
+
+		$fw->validate();
 
 		throw new ReloadAction();
 
@@ -970,9 +1033,16 @@ new \proof\ProofPage(function($data) {
 			\proof\ProofLib::propagateThirdParty($data->e);
 		}
 
+		$eProofUpdated = \proof\ProofLib::getById($data->e['id'], \proof\Proof::getSelection());
+
+		// Supprimé pendant l'envoi, rien n'a été écrit, et le journal n'en garde rien
+		if($eProofUpdated->empty()) {
+			throw new FailAction('proof\File::proof.deleted');
+		}
+
 		\proof\ProofLib::logCorrect($data->eOld, $data->e, $properties->getBuilt());
 
-		$data->e = \proof\ProofLib::getById($data->e['id'], \proof\Proof::getSelection());
+		$data->e = $eProofUpdated;
 		$prepareRead($data);
 
 		$data->origin = POST('origin', ['proof', 'reconciliate'], 'proof');
@@ -981,12 +1051,20 @@ new \proof\ProofPage(function($data) {
 
 	}, validate: ['canWrite', 'acceptEdit'])
 	->read('updateName', fn($data) => throw new ViewAction($data), validate: ['canWrite', 'acceptRename'])
-	->doUpdateProperties('doUpdateName', ['name'], fn($data) => throw new ReloadAction('proof', 'Proof::renamed'), validate: ['canWrite', 'acceptRename'])
+	->doUpdateProperties('doUpdateName', ['name'], function($data) use($validateUpdated) {
+
+		$validateUpdated($data->e);
+
+		throw new ReloadAction('proof', 'Proof::renamed');
+
+	}, validate: ['canWrite', 'acceptRename'])
 	->quick(
 		['direction', 'thirdParty', 'siren', 'date', 'number', 'nature', 'amount' => ['amount', 'currency', 'vatAutoLiquidation', 'vatByRate'], 'vatByRate' => ['vatAutoLiquidation', 'vatByRate'], 'paymentMethod', 'folder', 'payer'],
 		// Rangé depuis la colonne Dossier, le justificatif reste dans son onglet ou en sort, comme un
 		// rejet : la réponse remplace sa ligne ou la retire
-		action: function($data) use($getListSearch, $remove, $readWaitingAfter) {
+		action: function($data) use($getListSearch, $remove, $readWaitingAfter, $validateUpdated) {
+
+			$validateUpdated($data->e);
 
 			\proof\ProofLib::completeCorrect($data->eOld, $data->e, POST('property'), retained: post_exists('retained'));
 
@@ -1135,7 +1213,8 @@ new \proof\ProofPage(function($data) {
 	}, validate: ['canRead'])
 	/**
 	 * La fenêtre du document, ouverte depuis « Voir le justificatif » : le PDF dans la visionneuse du navigateur, ou les
-	 * pages d'une photo, qu'on y retire et qu'on y ajoute. Un fichier effacé n'a plus rien à montrer.
+	 * pages d'une photo, qu'on y retire et qu'on y ajoute quand elle s'ouvre de la fiche (`read`). Un fichier effacé
+	 * n'a plus rien à montrer.
 	 */
 	->read('preview', function($data) use($preparePreview) {
 
@@ -1148,6 +1227,8 @@ new \proof\ProofPage(function($data) {
 		\proof\ProofLib::fillLinks(new Collection([$data->e]));
 		\proof\ProofLib::fillDocumented(new Collection([$data->e]));
 		$preparePreview($data);
+
+		$data->read = GET('read', 'bool');
 
 		throw new ViewAction($data);
 
@@ -1224,6 +1305,49 @@ $createFileElement = fn() => new \proof\File([
 	'proof' => $getProof(INPUT('proof')),
 ]);
 
+/** Ce que l'écran montre après un retrait : les pages qui restent, ou aucune quand le justificatif est parti (`$deleted`). */
+$showFiles = function(\stdClass $data, bool $deleted) use($getProof, $prepareList, $readWaiting): void {
+
+	if($deleted) {
+		$data->eProof = new \proof\Proof();
+	} else {
+		$data->eProof = $getProof($data->e['proof']['id']);
+		\proof\ProofLib::fillFiles(new Collection([$data->eProof]));
+	}
+
+	if($data->origin === 'deposit') {
+		$data->list = $prepareList($data->eStructure, $data->e['proof'], $deleted ? 'delete' : 'update', POST('tabs', \proof\ProofLib::TABS, ''), $readWaiting($data->eStructure)['proof'], recordChange: $deleted ? 'delete' : NULL);
+	}
+
+	throw new ViewAction($data);
+
+};
+
+/**
+ * La page ou le justificatif étaient déjà partis, retirés par un autre onglet ou une autre personne : le refus arrive
+ * avec ce qui reste, sans quoi la page partie resterait affichée. La fiche d'un justificatif supprimé n'a plus de
+ * pages à montrer, elle ne reçoit que le refus.
+ */
+$showRemoved = function(\stdClass $data, \proof\File $e, FailAction $action) use($showFiles): void {
+
+	$data->fw = $action->getFailWatch();
+
+	$deleted = $data->fw->has('File::proof.deleted');
+
+	if(
+		($deleted === FALSE and $data->fw->has('File::page.removed') === FALSE) or
+		($deleted and $data->origin === 'read')
+	) {
+		throw $action;
+	}
+
+	$data->e = $e;
+	$data->trashed = FALSE;
+
+	$showFiles($data, $deleted);
+
+};
+
 new \proof\FilePage(function($data) {
 
 	\structure\StructureLib::load($data, accounting: TRUE);
@@ -1231,6 +1355,22 @@ new \proof\FilePage(function($data) {
 	$data->eStructure->validate('canProof');
 
 })
+	->getElement(function($data) use($showRemoved) {
+
+		$data->origin = POST('origin', ['deposit', 'read'], fn() => throw new NotExpectedAction('Origin'));
+
+		$eFile = \proof\FileLib::getById(POST('id', '?int'));
+
+		if($eFile->notEmpty()) {
+			return $eFile;
+		}
+
+		$eFileRemoved = \proof\FileLib::getRemoved(POST('id', '?int'), POST('proof', '?int'), fn(\proof\Proof $eProof) => $eProof->canWrite());
+		$eFileRemoved->validate();
+
+		$showRemoved($data, $eFileRemoved, new FailAction($eFileRemoved['proof']['status'] === \proof\Proof::DELETED ? 'proof\File::proof.deleted' : 'proof\File::page.removed'));
+
+	})
 	/**
 	 * Le nom que prend le justificatif quand la page 1 est retirée pendant le dépôt se valide ici,
 	 * avant toute écriture, et `FileLib::delete()` l'écrit dans sa transaction, comme le type.
@@ -1296,37 +1436,36 @@ new \proof\FilePage(function($data) {
 		throw new ViewAction($data);
 
 	})
-	->write('doDeleteFile', function($data) use($getProof, $prepareList, $readWaiting) {
-
-		$data->origin = POST('origin', ['deposit', 'read'], fn() => throw new NotExpectedAction('Origin'));
+	->write('doDeleteFile', function($data) use($showFiles, $showRemoved) {
 
 		$fw = new FailWatch();
 
-		\proof\FileLib::delete($data->e, cancel: ($data->origin === 'deposit'));
+		try {
 
-		$fw->validate();
+			// Une dernière page mise à la corbeille avec son justificatif est encore en base
+			$data->e['proof']->validate(fn(\proof\Proof $eProof) => $eProof['status'] !== \proof\Proof::DELETED, onFail: fn() => throw new FailAction('proof\File::proof.deleted'));
+			$data->e->validate('acceptDelete');
 
-		if($data->e['proof']['files'] === 1) {
+			\proof\FileLib::delete($data->e, cancel: ($data->origin === 'deposit'));
 
-			if($data->origin === 'read') {
-				throw new ReloadAction('proof', ($data->e['proof']['status'] === \proof\Proof::DELETED) ? 'Proof::trashed' : 'Proof::deleted');
-			}
+			$fw->validate();
 
-			$data->eProof = new \proof\Proof();
-			$data->trashed = ($data->e['proof']['status'] === \proof\Proof::DELETED);
-
-		} else {
-			$data->eProof = $getProof($data->e['proof']['id']);
-			\proof\ProofLib::fillFiles(new Collection([$data->eProof]));
+		} catch(FailAction $action) {
+			$showRemoved($data, $data->e, $action);
 		}
 
-		if($data->origin === 'deposit') {
-			$data->list = $prepareList($data->eStructure, $data->e['proof'], $data->eProof->empty() ? 'delete' : 'update', POST('tabs', \proof\ProofLib::TABS, ''), $readWaiting($data->eStructure)['proof'], recordChange: $data->eProof->empty() ? 'delete' : NULL);
+		$data->fw = $fw;
+
+		$deleted = ($data->e['proof']['files'] === 1);
+		$data->trashed = ($data->e['proof']['status'] === \proof\Proof::DELETED);
+
+		if($deleted and $data->origin === 'read') {
+			throw new ReloadAction('proof', $data->trashed ? 'Proof::trashed' : 'Proof::deleted');
 		}
 
-		throw new ViewAction($data);
+		$showFiles($data, $deleted);
 
-	}, validate: ['canDelete', 'acceptDelete']);
+	}, validate: ['canDelete']);
 
 new \proof\FilePage(function($data) {
 
@@ -1412,6 +1551,8 @@ new \proof\CashflowPage(function($data) {
 	})
 	->create(function($data) use($showCashflow) {
 
+		$data->tosFeature = \proof\ProofLib::isTosPendingAtAttach($data->eStructure);
+
 		$data->cLink = \proof\CashflowLib::getByCashflow($data->e['cashflow']);
 		$data->cLinkDetachable = $data->cLink->find(fn($eLink) => $eLink->assertDelete());
 
@@ -1494,6 +1635,8 @@ new \proof\CashPage(function($data) {
 	})
 	->create(function($data) use($showCash) {
 
+		$data->tosFeature = \proof\ProofLib::isTosPendingAtAttach($data->eStructure);
+
 		$data->cLink = \proof\CashLib::getByCash($data->e['cash']);
 		$data->cLinkDetachable = $data->cLink->find(fn($eLink) => $eLink->assertDelete());
 
@@ -1567,6 +1710,8 @@ new \proof\OperationPage(function($data) {
 	})
 	->create(function($data) use($showOperation) {
 
+		$data->tosFeature = \proof\ProofLib::isTosPendingAtAttach($data->eStructure);
+
 		$data->cLink = \proof\OperationLib::getByHash($data->e['hash']);
 		$data->cLinkDetachable = $data->cLink->find(fn($eLink) => $eLink->assertDelete());
 
@@ -1638,6 +1783,8 @@ new \proof\AssetPage(function($data) {
 
 	})
 	->create(function($data) use($showAsset) {
+
+		$data->tosFeature = \proof\ProofLib::isTosPendingAtAttach($data->eStructure);
 
 		$data->cLink = \proof\AssetLib::getByAsset($data->e['asset']);
 		$data->cLinkDetachable = $data->cLink->find(fn($eLink) => $eLink->assertDelete());

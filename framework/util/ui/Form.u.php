@@ -232,7 +232,7 @@ class FormUi {
 
 	public function section(string $content): string {
 
-		return $this->group(content: $content, attributes: ['class' => 'mt-1']);
+		return $this->group(content: $content, attributes: ['class' => 'form-group-section']);
 
 	}
 
@@ -274,10 +274,10 @@ class FormUi {
 					$h .= '<div class="util-title">';
 
 						if($section['fold'] !== NULL) {
-							$h .= '<a class="util-fold-head">';
-								$h .= '<h3>'.$section['title'].'</h3>';
+							$h .= '<h3><button type="button" class="util-fold-head">';
+								$h .= $section['title'];
 								$h .= '<span class="util-fold-chevron">'.\Asset::icon('chevron-down').'</span>';
-							$h .= '</a>';
+							$h .= '</button></h3>';
 						} else {
 							$h .= '<h3>'.$section['title'].'</h3>';
 						}
@@ -1453,7 +1453,7 @@ class FormUi {
 
 	/**
 	 * Display several radio fields
-	 *
+	 * columns : un nombre de colonnes alignées, ou pair pour deux réponses courtes qui se serrent sur leur libellé
 	 */
 	public function radios(?string $name, array|\ArrayIterator $values, mixed $selectedValue = NULL, array $attributes = []): string {
 
@@ -1634,7 +1634,7 @@ class FormUi {
 
 		$attributes += [
 			'required' => TRUE,
-			'columns' => 2,
+			'columns' => 'pair',
 			'yes' => s("oui"),
 			'no' => s("non"),
 			'data-type' => 'yesNo'
@@ -2821,10 +2821,29 @@ class FormUi {
 
 	/**
 	 * Display text field for numbers
+	 *
+	 * Un type="number" seul ouvre au téléphone le clavier complet. Quand le champ ne prend aucune
+	 * valeur négative (min à 0 ou plus), il reçoit le pavé numérique, avec la virgule si son pas
+	 * n'est pas entier. Sans min positif, il garde le clavier complet : les pavés numérique et
+	 * décimal de iOS n'ont pas de signe moins. Un inputmode passé par l'appelant, NULL compris,
+	 * l'emporte.
 	 */
 	public function number(?string $name = NULL, $value = NULL, array $attributes = []): string {
 
 		$attributes['class'] = 'form-control form-number '.($attributes['class'] ?? '');
+
+		if(
+			array_key_exists('inputmode', $attributes) === FALSE and
+			isset($attributes['min']) and
+			is_numeric($attributes['min']) and
+			(float)$attributes['min'] >= 0
+		) {
+
+			$step = $attributes['step'] ?? 1;
+
+			$attributes['inputmode'] = (is_numeric($step) and floor((float)$step) === (float)$step) ? 'numeric' : 'decimal';
+
+		}
 
 		return $this->input('number', $name, $value, $attributes);
 	}

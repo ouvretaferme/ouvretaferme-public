@@ -19,24 +19,21 @@ new \payment\LinkPage()
 	})
 	->create(function($data) {
 
-		$data->eElement->validate('acceptDisplayPaymentLink');
-
 		// Comme à la création du lien (`LinkLib::create()`)
-		if($data->eElement instanceof \selling\Invoice) {
-			$data->eElement->validate('acceptUpdatePaymentUnsettled');
-		}
+		$data->eElement->validate('acceptDisplayPaymentLink', 'acceptPaymentUncovered');
+		$data->eElement->validate('acceptPaymentOutsideDebit', onFail: fn() => throw new FailAction('payment\Link::cardAwaited'));
 
 		$data->cLink = \payment\LinkLib::getByElement($data->eElement);
 		$data->partners = \payment\LinkLib::getPartners($data->eElement['structure']);
 		$data->sumupReconnect = \payment\PartnerLib::acceptReconnect($data->eElement['structure'], \payment\Link::SUMUP);
 		$data->sumupLinkPayable = \payment\PartnerLib::isLinkPayable($data->eElement['structure'], \payment\Link::SUMUP);
 
-		// Une facture finale déduit ses acomptes de son net, qu'un lien ne doit pas faire payer une seconde fois
-		if($data->eElement instanceof \selling\Invoice) {
-			$data->eElement['remaining'] = round($data->eElement['netPriceIncludingVat'] - ($data->eElement['paymentAmount'] ?? 0), 2);
-		} else {
-			$data->eElement['remaining'] = round($data->eElement['priceIncludingVat'] - ($data->eElement['paymentAmount'] ?? 0), 2);
-		}
+		// Une facture finale déduit ses acomptes de son net et un abonnement les avoirs de ses livraisons, qu'un lien ne doit
+		// pas faire payer une seconde fois
+		$data->eElement['remaining'] = \payment\PaymentTransactionLib::getRemainingByElement($data->eElement);
+		$data->eElement['linkAmount'] = \payment\PaymentTransactionLib::getNextByElement($data->eElement);
+
+		$data->origin = GET('origin', ['pass']);
 
 		throw new ViewAction($data);
 
@@ -44,6 +41,16 @@ new \payment\LinkPage()
 	->doCreate(function($data) {
 
 		$eElement = $data->e->getElement();
+
+		if(POST('origin') === 'pass') {
+
+			$ePass = \payment\PaymentPageLib::getPass($eElement);
+
+			if($ePass->notEmpty()) {
+				throw new RedirectAction(\pass\PassUi::url($ePass).'?success=payment\\Link::created', httpStatus: 'HTTP/1.1 302 Found');
+			}
+
+		}
 
 		if($data->e['source'] === \payment\Link::INVOICE) {
 			$url = '/facture/'.$eElement['id'];

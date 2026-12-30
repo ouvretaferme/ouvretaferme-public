@@ -232,7 +232,7 @@ class TaskCreateUi {
 			$h .= $form->hidden('category', $eCategoryAction);
 
 		} else {
-			$h .= self::getActionField($form, $eStructure, $when, $cActionShortcut, $eAction, $eCategoryAction);
+			$h .= self::getActionField($form, $eStructure, $when, $cActionShortcut, $eAction, $eCategoryAction, cultivation: $eTask['series']->notEmpty() or $eTask['cCultivationChosen']->notEmpty());
 		}
 
 		// Le reste du formulaire est rendu, caché tant que l'action n'est pas choisie, et `PlanningTaskAction.fold()`
@@ -254,7 +254,7 @@ class TaskCreateUi {
 				\series\Task::DONE => \util\FormUi::asterisk(),
 				\series\Task::TODO => '',
 			},
-			self::getWhenWrapper($eStructure, $status, $this->getWhen($eStructure, $weeks, $when, $days, $date, $status)).
+			self::getWhenWrapper($eStructure, $status, $this->getWhen($eStructure, $weeks, $when, $days, $date, $status, cTaskImplantation: $eTask['cTaskImplantation']), eSeries: $eSeries).
 			match($status) {
 				\series\Task::DONE => '',
 				\series\Task::TODO => self::getUnplanned($form, NULL, repeat: TRUE)
@@ -468,7 +468,7 @@ class TaskCreateUi {
 				$h .= $form->group(
 					encode($eCultivation['series']['name']),
 					$form->radios('shared['.$eCultivation['id'].']', [
-						0 => \plant\PlantUi::getVignette($eCultivation['plant'], '2rem').' '.encode($eCultivation['plant']['name']),
+						0 => \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eCultivation['plant'], '2rem'), '<span>'.encode($eCultivation['plant']['name']).'</span>'),
 						1 => s("Partagé"),
 					], 0, [
 						'required' => TRUE,
@@ -518,14 +518,21 @@ class TaskCreateUi {
 
 	/**
 	 * « Méthodes de travail » et « Matériel nécessaire » (retour 255), sous les champs du statut (DI) : vides quand
-	 * l'action n'en propose pas, `PlanningTaskAction.fields()` les redessine quand elle change.
+	 * l'action n'en propose pas, `PlanningTaskAction.fields()` les redessine quand elle change. Suit le matériel à
+	 * retirer, sauf d'une intervention enregistrée hors série, où rien n'est en place et qui n'y entre plus.
 	 */
 	public static function getWorkFields(\util\FormUi $form, \series\Task $eTask): string {
 
 		$uiTask = new \series\TaskUi();
 
-		return $uiTask->getMethodsGroup($form, $eTask).
-			$uiTask->getToolsGroup($form, $eTask);
+		$h = $uiTask->getMethodsGroup($form, $eTask);
+		$h .= $uiTask->getToolsGroup($form, $eTask);
+
+		if($eTask->exists() === FALSE or $eTask['series']->notEmpty()) {
+			$h .= \work\ToolUi::getRemovableWrapper($form, $eTask);
+		}
+
+		return $h;
 
 	}
 
@@ -558,10 +565,10 @@ class TaskCreateUi {
 	 * (`TaskCreateLib::getWeeks()`), puis « Autre… », qui ouvre le calendrier des saisons de la structure, et sous
 	 * l'onglet choisi le tiroir des jours de sa semaine (`util-week-picker`). Une semaine sans onglet prend celui
 	 * d'« Autre… », renommé d'après elle. La semaine part dans le champ caché `when`, le jour dans `day`, vide pour
-	 * « Non défini » (`PlanningTaskCreateDay`, `planning.js`), et `taskDay:getWhen` redessine le tout quand la
+	 * « Sans jour » (`PlanningTaskCreateDay`, `planning.js`), et `taskDay:getWhen` redessine le tout quand la
 	 * semaine change (`PlanningTaskCreateWhen`).
 	 *
-	 * À faire, « Non défini » ouvre le tiroir, comme la colonne du Jour. Faite, l'intervention a un jour qui n'est
+	 * À faire, « Sans jour » ouvre le tiroir, comme la colonne du Jour. Faite, l'intervention a un jour qui n'est
 	 * pas à venir (retour 258) : les jours à venir sont grisés (`is-disabled`).
 	 *
 	 * « Modifier une intervention » (`$property`) poste la semaine et le jour sous les noms que lisent `Task::planned`
@@ -569,10 +576,15 @@ class TaskCreateUi {
 	 * planifiée (`$unplanned`, la case de `getUnplanned()`) s'y ouvre sans onglet choisi, tiroir caché, et ne poste
 	 * ni semaine ni jour.
 	 *
+	 * À faire dans une série, « Par rapport à… » donne la semaine par son écart à une plantation ou à un semis direct
+	 * (`\sequence\FlowUi::getRelativeDrawer()`, `PlanningTaskCreateRelative`).
+	 *
 	 * @param ?string $property `planned` ou `done` pour « Modifier une intervention ».
 	 * @param bool $unplanned « Non planifié » choisi, l'intervention à faire n'ayant pas de semaine.
+	 * @param \Collection $cTaskImplantation Les implantations de la série (`\series\TaskLib::getImplantations()`).
+	 * @param \series\Task $eTask L'intervention modifiée, vide pour une intervention neuve.
 	 */
-	public function getWhen(\structure\Structure $eStructure, array $weeks, string $when, array $days, ?string $date, string $status, ?string $property = NULL, bool $unplanned = FALSE): string {
+	public function getWhen(\structure\Structure $eStructure, array $weeks, string $when, array $days, ?string $date, string $status, ?string $property = NULL, bool $unplanned = FALSE, \Collection $cTaskImplantation = new \Collection(), \series\Task $eTask = new \series\Task()): string {
 
 		$form = new \util\FormUi();
 
@@ -594,6 +606,17 @@ class TaskCreateUi {
 
 				foreach($weeks as $week => $position) {
 					$picker .= $this->getWeek(self::getWeekName($position), $week, ($week === $when and $unplanned === FALSE), 'data-planning-task-create-week="'.$week.'"');
+				}
+
+				if($cTaskImplantation->notEmpty()) {
+
+					$eSeries = $cTaskImplantation->first()['series'];
+					$implantations = $cTaskImplantation->makeArray(fn(\series\Task $eTaskImplantation) => \sequence\FlowUi::getImplantation($eTaskImplantation, $eSeries['plants'], $eTaskImplantation['week']));
+
+					[$eCultivation, $eAction] = $eTask->empty() ? [new \series\Cultivation(), new \work\Action()] : [$eTask['cultivation'], $eTask['action']];
+
+					$picker .= \sequence\FlowUi::getRelativeTab($implantations, $eAction);
+
 				}
 
 				$picker .= $this->getWeekOther($when, (array_key_exists($when, $weeks) or $unplanned) === FALSE);
@@ -643,6 +666,20 @@ class TaskCreateUi {
 
 			$picker .= \main\DesignUi::getDays($choices, 'picker', class: $unplanned ? 'hide' : '');
 
+			if($cTaskImplantation->notEmpty()) {
+
+				$picker .= \sequence\FlowUi::getRelativeDrawer(
+					$form,
+					$implantations,
+					$eCultivation,
+					$eAction,
+					[$eSeries['season'] - 1, $eSeries['season'] + 1],
+					\series\AlertUi::getError('Task::planned.season'),
+					'<span data-planning-task-create-relative data-with-year="true" '.attr('data-labels', json_encode(\util\FormUi::getWeekLabels())).'><b class="field-week-line-title"></b> <span class="field-week-line-dates"></span></span>'
+				);
+
+			}
+
 		$picker .= '</div>';
 
 		$h .= $picker;
@@ -690,11 +727,12 @@ class TaskCreateUi {
 
 	/**
 	 * Le conteneur de « Quand », que `taskDay:getWhen` remplit à chaque semaine choisie (`PlanningTaskCreateWhen`) :
-	 * il porte ce que la route attend, la structure, l'état et, pour « Modifier une intervention », la propriété.
+	 * il porte ce que la route attend, la structure, l'état et, pour « Modifier une intervention », la propriété. Dans
+	 * une série, il porte aussi l'intervention modifiée, ou la série où elle se crée.
 	 */
-	public static function getWhenWrapper(\structure\Structure $eStructure, string $status, string $content, ?string $property = NULL): string {
+	public static function getWhenWrapper(\structure\Structure $eStructure, string $status, string $content, ?string $property = NULL, \series\Series $eSeries = new \series\Series(), \series\Task $eTask = new \series\Task()): string {
 
-		$h = '<div data-planning-task-create-when data-structure="'.$eStructure['id'].'" data-status="'.$status.'"'.($property === NULL ? '' : ' data-property="'.$property.'"').'>';
+		$h = '<div data-planning-task-create-when data-structure="'.$eStructure['id'].'" data-status="'.$status.'"'.($property === NULL ? '' : ' data-property="'.$property.'"').($eSeries->empty() ? '' : ($eTask->empty() ? ' data-series="'.$eSeries['id'].'"' : ' data-task="'.$eTask['id'].'"')).'>';
 			$h .= $content;
 		$h .= '</div>';
 
@@ -780,8 +818,10 @@ class TaskCreateUi {
 	 *   constructeur de `taskDay`.
 	 * @param bool $categoryFixed Vrai pour « Modifier une intervention », dont l'action ne quitte pas sa catégorie :
 	 *   la recherche la poste et ne cherche que sous elle.
+	 * @param bool $cultivation Vrai quand le panneau s'ouvre sur une série ou une espèce : « Fréquentes » n'a alors que
+	 *   les actions qu'elle accepte (`TaskCreateLib::getCategoriesFrequent()`).
 	 */
-	public static function getActionField(\util\FormUi $form, \structure\Structure $eStructure, string $when, \Collection $cActionShortcut, \work\Action $eAction, \work\Category $eCategoryAction, bool $categoryFixed = FALSE): string {
+	public static function getActionField(\util\FormUi $form, \structure\Structure $eStructure, string $when, \Collection $cActionShortcut, \work\Action $eAction, \work\Category $eCategoryAction, bool $categoryFixed = FALSE, bool $cultivation = FALSE): string {
 
 		$body = [
 			'id' => $eStructure['id'],
@@ -790,6 +830,10 @@ class TaskCreateUi {
 
 		if($categoryFixed) {
 			$body['category'] = $eCategoryAction['id'];
+		}
+
+		if($cultivation) {
+			$body['cultivation'] = 1;
 		}
 
 		$chosen = $eAction->empty() ? NULL : self::getActionResult($eAction, $eCategoryAction);

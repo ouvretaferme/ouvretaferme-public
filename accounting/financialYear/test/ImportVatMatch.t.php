@@ -509,5 +509,337 @@ class ImportVatMatchTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * Les 60, 61 et 62 reliés au 44566 ou sans compte de TVA : la garde et la règle valent dans les deux. Dans tous les
+	 * exercices, AccountLib::getVatClasses() ne lisant pas celui de l'écriture.
+	 */
+	private function eachRootAccount(\Closure $scenario): void {
+
+		foreach([NULL, \account\AccountSetting::VAT_BUY_CLASS_ACCOUNT] as $vatClass) {
+
+			// Sans build() : le plan livré change d'une version à l'autre, et le cas en éprouve les deux états
+			\account\Account::model()
+				->whereClass('IN', ['60', '61', '62'])
+				->update(['vatClass' => $vatClass]);
+
+			$scenario($vatClass === NULL ? 'racines sans compte de TVA' : 'racines reliées au 44566');
+
+		}
+
+	}
+
+	/**
+	 * Le compte et le taux que l'appariement donne à chaque ligne de TVA d'une écriture, NULL sans contrepartie. Un montant
+	 * négatif est au crédit.
+	 *
+	 * @param array<array{0: string, 1: float}> $lines
+	 */
+	private function matchLines(array $lines): array {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_FEC_IMPORT);
+
+		foreach($lines as [$accountNumber, $amount]) {
+
+			// Sans build() : l'écriture est posée telle que l'import l'écrit avant l'appariement
+			$eOperation = new \journal\Operation([
+				'hash' => $hash,
+				'financialYear' => $eFinancialYear,
+				'date' => $eFinancialYear['startDate'],
+				'occurredAt' => $eFinancialYear['startDate'],
+				'description' => 'Test appariement TVA',
+				'type' => ($amount > 0.0) ? \journal\Operation::DEBIT : \journal\Operation::CREDIT,
+				'accountNumber' => $accountNumber,
+				'accountLabel' => \account\AccountLabelLib::pad($accountNumber),
+				'amount' => abs($amount),
+				'vatRule' => \account\AccountLib::getVatRuleByClass(new \account\Account(['class' => $accountNumber, 'vatClass' => NULL]), $eFinancialYear),
+			]);
+			\journal\Operation::model()->insert($eOperation);
+
+		}
+
+		ImportLib::matchVatOperations($this->eStructure, $eFinancialYear, [$hash]);
+
+		$cOperation = \journal\Operation::model()
+			->select(['id', 'accountLabel', 'accountNumber', 'operation', 'vatRate', 'vatRule', 'vatAccountNumber'])
+			->whereHash($hash)
+			->sort('id')
+			->getCollection(index: 'id');
+
+		$found = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if(\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_CLASS) === FALSE) {
+				continue;
+			}
+
+			$eOperationOrigin = $eOperation['operation']->empty() ? new \journal\Operation() : $cOperation[$eOperation['operation']['id']];
+			$found[] = $eOperationOrigin->empty() ? NULL : [$eOperationOrigin['accountNumber'], (float)$eOperationOrigin['vatRate'], $eOperationOrigin['vatAccountNumber'], $eOperationOrigin['vatRule']];
+
+		}
+
+		return $found;
+
+	}
+
+	/** Une seule TVA et une seule charge : le montant suffit, que le compte désigne ou non un compte de TVA. */
+	public function testSingleCoupleMatchesByAmount(): void {
+
+		$this->eachRootAccount(function(string $plan): void {
+
+			foreach(['61' => [8.33, 1.67, 20.0], '62' => [100.0, 5.5, 5.5], '60' => [100.0, 10.0, 10.0], '651' => [10.8, 2.16, 20.0], '23' => [100.0, 20.0, 20.0]] as $account => [$amount, $vat, $rate]) {
+				$vatAccount = ($account === 23) ? '44562' : '44566';
+				$this->assertEquals([[(string)$account, $rate, $vatAccount, \journal\Operation::VAT_STD_DEDUCTIBLE]], $this->matchLines([[(string)$account, $amount], [$vatAccount, $vat], ['512', -$amount - $vat]]), $plan.' : '.$account);
+			}
+
+			$this->assertEquals([['61', 20.0, '44566', \journal\Operation::VAT_STD_DEDUCTIBLE]], $this->matchLines([['61', -8.33], ['44566', -1.67], ['512', 10.0]]), $plan.' : un avoir, au crédit');
+
+		});
+
+	}
+
+	/** La taxe facturée est due, même sur un produit que le plan dit hors champ. */
+	public function testCollectedVatMatchesAnOutOfScopeProduct(): void {
+
+		foreach(['758' => [33.25, 6.65, 20.0], '767' => [800.0, 160.0, 20.0]] as $account => [$amount, $vat, $rate]) {
+			$this->assertEquals([[(string)$account, $rate, '44571', \journal\Operation::VAT_STD_COLLECTED]], $this->matchLines([['512', $amount + $vat], [(string)$account, -$amount], ['44571', -$vat]]), (string)$account);
+		}
+
+	}
+
+	/** Un acompte se relie par le montant quand le plan ne donne pas de compte de TVA au 409 ni au 419. */
+	public function testDepositMatchesByAmount(): void {
+
+		\account\Account::model()
+			->whereClass('IN', ['409', '4091', '419', '4191'])
+			->update(['vatClass' => NULL]);
+
+		$this->assertEquals('4091', $this->matchLines([['4091', 100.0], ['44566', 20.0], ['512', -120.0]])[0][0] ?? NULL, 'versé à un fournisseur');
+		$this->assertEquals('4191', $this->matchLines([['512', 105.5], ['4191', -100.0], ['44571', -5.5]])[0][0] ?? NULL, 'reçu d\'un client');
+
+	}
+
+	/** Une TVA déjà reliée garde son lien et son taux quand l'appariement est rejoué. */
+	public function testAmountRuleKeepsAnExistingLink(): void {
+
+		$cOperation = $this->matchEntry([['61', 100.0, 'Achat'], ['44566', 20.0, 'TVA']]);
+
+		// Sans build() : le taux d'une reprise faite à la main, que l'appariement ne donnerait pas
+		\journal\Operation::model()->update($cOperation[0], ['vatRate' => 19.6]);
+
+		ImportLib::matchVatOperations($this->eStructure, $this->financialYearByYear('2026'), [
+			\journal\Operation::model()->select('hash')->whereId($cOperation[0]['id'])->getValue('hash'),
+		]);
+
+		$this->assertEquals(19.6, (float)\journal\Operation::model()->select('vatRate')->whereId($cOperation[0]['id'])->getValue('vatRate'));
+
+	}
+
+	/** Une assurance, une variation de stock, un impôt ou un salaire ne reçoit pas de TVA, à taux exact comme au rapport brut. */
+	public function testOutOfVatAccountStaysAside(): void {
+
+		$this->eachRootAccount(function(string $plan): void {
+
+			foreach([['616', 20.0], ['6161', 20.0], ['616', 3.0], ['603', 20.0], ['6031', 20.0], ['6037', 3.0], ['63', 20.0], ['634', 20.0], ['6351', 20.0], ['64', 20.0], ['64115', 20.0], ['648', 20.0], ['654', 20.0]] as [$account, $vat]) {
+				$this->assertEquals([NULL], $this->matchLines([[$account, 100.0], ['44566', $vat], ['512', -100.0 - $vat]]), $plan.' : '.$account.' et '.$vat);
+			}
+
+		});
+
+	}
+
+	/** Dans une écriture de plusieurs charges, la TVA revient à celle qui peut en avoir. */
+	public function testOutOfVatAccountDoesNotTakeTheVatOfItsNeighbour(): void {
+
+		$this->eachRootAccount(function(string $plan): void {
+
+			$this->assertEquals([['6132', 20.0, '44566', \journal\Operation::VAT_STD_DEDUCTIBLE]], $this->matchLines([['6132', 31.0], ['616', 31.0], ['44566', 6.2], ['512', -68.2]]), $plan.' : le loyer, pas l\'assurance');
+			$this->assertEquals([NULL], $this->matchLines([['603', 100.0], ['607', 50.0], ['44566', 20.0], ['512', -170.0]]), $plan.' : ni la variation de stock, ni un achat au taux impossible');
+
+		});
+
+	}
+
+	/** La TVA d'une charge écartée ne passe pas à sa voisine au rapport brut : aucun lien vaut mieux qu'un lien faux. */
+	public function testExcludedChargeDoesNotGiveItsVatToItsNeighbour(): void {
+
+		$this->eachRootAccount(function(string $plan): void {
+
+			$this->assertEquals([NULL], $this->matchLines([['6132', 100.0], ['616', 15.0], ['44566', 3.0], ['512', -118.0]]), $plan.' : la taxe de l\'assurance');
+			$this->assertEquals([NULL], $this->matchLines([['6132', 100.0], ['616', 100.0], ['44566', 3.0], ['512', -203.0]]), $plan.' : la taxe de personne');
+			$this->assertEquals('6132', $this->matchLines([['6132', 100.0], ['616', 15.0], ['44566', 20.0], ['512', -135.0]])[0][0] ?? NULL, $plan.' : la taxe du loyer, au centime');
+			$this->assertEquals(20.0, $this->matchLines([['6132', 100.0], ['658', 0.04], ['44566', 19.96], ['512', -120.0]])[0][1] ?? NULL, $plan.' : la taxe du loyer, à l\'arrondi près');
+			$this->assertEquals(3.0, $this->matchLines([['6132', 100.0], ['641', 15.0], ['44566', 3.0], ['512', -118.0]])[0][1] ?? NULL, $plan.' : un salaire ne fait pas douter');
+
+		});
+
+	}
+
+	/** La garde ne vise que les achats : la taxe d'une vente est due, sur un compte que seule sa racine relie aussi. */
+	public function testSaleKeepsTheVatOfItsRootAccount(): void {
+
+		// Sans build() : le plan d'une association relie la racine 7 sans relier le 74
+		\account\Account::model()->whereClass('LIKE', '7%')->update(['vatClass' => NULL]);
+		\account\Account::model()->whereClass('IN', ['7', '70', '706'])->update(['vatClass' => \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT]);
+
+		if(\account\Account::model()->whereClass('7')->exists() === FALSE) {
+			$eAccount = new \account\Account(['class' => '7', 'description' => 'Produits', 'vatClass' => \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT, 'financialYear' => $this->financialYearByYear('2026'), 'createdBy' => \user\User::model()->select(['id'])->sort(['id' => SORT_ASC])->get()]);
+			\account\Account::model()->insert($eAccount);
+		}
+
+		$this->assertEquals(['706', '74'], array_column($this->matchLines([['512', 360.0], ['706', -100.0], ['44571', -20.0], ['74', -200.0], ['44571', -40.0]]), 0), 'chacun la sienne');
+		$this->assertEquals([['74', 5.5]], array_map(fn(?array $found) => array_slice($found ?? [], 0, 2), $this->matchLines([['512', 105.48], ['74', -100.0], ['44571', -5.48]])), 'à l\'arrondi près');
+
+	}
+
+	/** Ce que le montant ne prouve pas reste à part. */
+	public function testAmountRuleNeedsAnUnambiguousEntry(): void {
+
+		foreach([
+			'deux charges' => [['61', 100.0], ['61', 50.0], ['44566', 20.0], ['512', -170.0]],
+			'un écart de deux centimes' => [['61', 100.0], ['44566', 20.02], ['512', -120.02]],
+			'aucun taux' => [['61', 77.28], ['44566', 19.32], ['512', -96.6]],
+			'une TVA de sens inverse' => [['61', 100.0], ['44566', -20.0], ['512', -80.0]],
+			'une TVA collectée face à une charge' => [['61', -100.0], ['44571', -20.0], ['512', 120.0]],
+			'une TVA déductible face à un produit' => [['758', 100.0], ['44566', 20.0], ['512', -120.0]],
+			'un crédit de TVA' => [['61', 100.0], ['44567', 20.0], ['512', -120.0]],
+		] as $case => $lines) {
+			$this->assertEquals([NULL], $this->matchLines($lines), $case);
+		}
+
+		$this->assertEquals([NULL, NULL], $this->matchLines([['61', 100.0], ['44566', 20.0], ['44551', 20.0], ['512', -140.0]]), 'une autre ligne au 445 : une liquidation');
+
+	}
+
+	/** La TVA d'un achat au 61 entre dans les trois formulaires, comme celle d'un achat au 613, en trésorerie et à l'engagement. */
+	public function testRootAccountEntersTheForms(): void {
+
+		$eStructure = \structure\StructureLib::getById(self::STRUCTURE);
+
+		foreach([FinancialYear::CASH, FinancialYear::ACCRUAL] as $accountingType) {
+
+			$this->applyRegime($this->financialYearByYear('2026'), FinancialYear::ACCOUNTING, TRUE, $accountingType);
+
+			$forms = [];
+
+			foreach(['61000000', '61300000'] as $account) {
+
+				$before = $this->readDeductible($eStructure);
+				$name = 'zzVatForms'.$accountingType.$account;
+
+				$this->importEntry($eStructure, $name, [[$account, 100.0], ['44566000', 20.0], ['51200000', -120.0]]);
+
+				$after = $this->readDeductible($eStructure);
+				$forms[$account] = array_map(fn(float $value, float $valueBefore) => round($value - $valueBefore, 2), $after, $before);
+
+			}
+
+			$this->assertEquals([20.0, 20.0, 20.0], $forms['61300000'], $accountingType.' : le 613, CA3, 3517-S et 3517-AGR');
+			$this->assertEquals($forms['61300000'], $forms['61000000'], $accountingType.' : le 61 compte autant');
+
+		}
+
+	}
+
+	/** Une vente sur un compte hors champ entre avec sa base et sa taxe, dans les mêmes cases qu'une vente au 701. */
+	public function testOutOfScopeProductEntersTheForms(): void {
+
+		$eStructure = \structure\StructureLib::getById(self::STRUCTURE);
+		$this->applyRegime($this->financialYearByYear('2026'), FinancialYear::ACCOUNTING, TRUE, FinancialYear::CASH);
+
+		$deltas = [];
+
+		foreach(['70100000', '75800000'] as $account) {
+
+			$before = $this->readForms($eStructure);
+			$this->importEntry($eStructure, 'zzVatSale'.$account, [['51200000', 105.5], [$account, -100.0], ['44571000', -5.5]]);
+			$after = $this->readForms($eStructure);
+
+			foreach($after as $form => $values) {
+				$delta = array_map(fn(float $value, float $valueBefore) => round($value - $valueBefore, 2), $values, $before[$form]);
+				$deltas[$account][$form] = array_filter(array_combine(array_keys($values), $delta));
+			}
+
+		}
+
+		foreach($deltas['75800000'] as $form => $delta) {
+			$this->assertEquals([100.0, 5.5], [$delta['0105-base'] ?? NULL, $delta['0105'] ?? NULL], $form.' : la base et la taxe à 5,5 %');
+			$this->assertEquals($deltas['70100000'][$form], $delta, $form.' : les cases d\'une vente au 701');
+		}
+
+	}
+
+	private function readForms(\structure\Structure $eStructure): array {
+
+		$context = \vat\VatLib::getContext($eStructure, $this->financialYearByYear('2026'), \vat\VatLib::getSearchForPeriod('2026-01-01', '2026-12-31'), 2);
+		$forms = [];
+
+		foreach(['CA3' => \vat\Ca3_2026Lib::class, '3517-S' => \vat\Ca12_2025Lib::class, '3517-AGR' => \vat\Ca12a_2026Lib::class] as $form => $class) {
+			$forms[$form] = array_map(floatval(...), array_filter($class::getCollected($context, 2), is_numeric(...)));
+		}
+
+		return $forms;
+
+	}
+
+	private function readDeductible(\structure\Structure $eStructure): array {
+		return array_column($this->readForms($eStructure), '0702');
+	}
+
+	/** @param array<array{0: string, 1: float}> $lines Un montant négatif est au crédit */
+	private function importEntry(\structure\Structure $eStructure, string $name, array $lines): void {
+
+		$content = ['JournalCode|JournalLib|EcritureNum|EcritureDate|CompteNum|CompteLib|CompAuxNum|CompAuxLib|PieceRef|PieceDate|EcritureLib|Debit|Credit'];
+		$format = fn(float $amount) => number_format($amount, 2, ',', '');
+
+		foreach($lines as [$account, $amount]) {
+			$content[] = 'OD|OD|'.$name.'|20260310|'.$account.'|Ligne|||'.$name.'|20260310|'.$name.'|'.$format(max($amount, 0.0)).'|'.$format(max(-$amount, 0.0));
+		}
+
+		// Sans build() : l'import est posé tel que la file le trouve, la correspondance du compte déjà choisie
+		$eImport = new Import([
+			'financialYear' => $this->financialYearByYear('2026'),
+			'filename' => $name.'.txt',
+			'status' => Import::CREATED,
+			'financialYearStatus' => NULL,
+			'content' => implode("\n", $content),
+			'rules' => [],
+			'warningOpening' => FALSE,
+			'warningResume' => FALSE,
+			'createdBy' => new \user\User(['id' => 1]),
+		]);
+		Import::model()->insert($eImport);
+
+		$isTreated = ImportLib::treatImport($eStructure, ImportLib::getById($eImport['id']));
+
+		if($isTreated === FALSE) {
+
+			$rules = ImportLib::getById($eImport['id'])['rules'];
+			$rules['comptes'][$lines[0][0]]['account'] = '61';
+
+			Import::model()->update($eImport, ['rules' => $rules, 'status' => Import::CREATED]);
+
+			$isTreated = ImportLib::treatImport($eStructure, ImportLib::getById($eImport['id']));
+
+		}
+
+		$this->assertTrue($isTreated, $name.' : le fichier est écrit');
+
+	}
+
+	/** Un sous-compte d'achat sans compte de TVA garde celui de sa racine, là où la règle de son compte dit « hors champ » comme au 603. */
+	public function testCounterpartVatClassStopsAtOutOfVatAccounts(): void {
+
+		$vatClasses = ['60' => '44566', '606' => '44566', '61' => '44566', '627' => '44566', '70' => '44571', '2154' => '44562'];
+
+		foreach(['60630' => '44566', '6063' => '44566', '613' => '44566', '610' => '44566', '627' => '44566', '6278' => '44566', '70111' => '44571', '21540' => '44562', '603' => NULL, '6031' => NULL, '60311' => NULL, '616' => NULL, '6161' => NULL, '63' => NULL, '64115' => NULL, '512' => NULL, '' => NULL] as $class => $vatClass) {
+			$this->assertEquals($vatClass, \account\AccountLib::getCounterpartVatClass((string)$class, $vatClasses), 'compte '.$class);
+		}
+
+		$this->assertEquals('44566', \account\AccountLib::getCounterpartVatClass('616', $vatClasses + ['616' => '44566']), 'relié par le plan lui-même, il le garde');
+
+	}
+
 }
 ?>

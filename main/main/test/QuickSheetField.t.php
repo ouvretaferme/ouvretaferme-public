@@ -637,7 +637,7 @@ class QuickSheetFieldTest extends \Test {
 		\structure\Structure::setConnected(new \structure\Structure(['id' => 1, 'name' => 'Les Jardins']));
 
 		$cases = [
-			[new \asset\Asset(['id' => 1, 'description' => 'Tracteur <neuf>', 'acquisitionVat' => TRUE]), 'acquisitionVat', 'Tracteur <neuf>', s("TVA déduite lors de l'acquisition ?"), 3],
+			[new \asset\Asset(['id' => 1, 'description' => 'Tracteur <neuf>', 'acquisitionVat' => TRUE, 'acquisitionDate' => '2026-01-15', 'hasVatAcquisition' => TRUE]), 'acquisitionVat', 'Tracteur <neuf>', s("TVA déduite lors de l'acquisition ?"), 3],
 			[$eProofFolder, 'folder', 'Facture La Juncha', s("Dossier"), 5],
 			[$eProofPayment, 'paymentMethod', 'Facture La Juncha', s("Règlement"), 7],
 			[$eProofPayer, 'payer', 'Facture La Juncha', s("Payé par"), 2],
@@ -1323,7 +1323,7 @@ class QuickSheetFieldTest extends \Test {
 			'siret' => NULL,
 		]);
 
-		foreach(['siren' => s("Commencez par saisir le numéro de SIREN"), 'siret' => s("Commencez par saisir le numéro de SIRET")] as $property => $help) {
+		foreach(['siren' => s("Saisissez d'abord le numéro de SIREN"), 'siret' => s("Saisissez d'abord le numéro de SIRET")] as $property => $help) {
 
 			$html = new \util\FormUi()->quick($eThirdParty, $property);
 

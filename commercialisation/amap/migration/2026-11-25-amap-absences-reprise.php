@@ -170,6 +170,7 @@ return new class extends \data\UpgradeLib {
 	protected function prepareSigned(\amap\Subscription $e): void {
 
 		$e['cDistributionContract'] = \amap\SubscriptionLib::getDistributionsOffered($e['contract']);
+		$e['shopDatesRefusing'] = [];
 
 		$distributionsKept = [];
 

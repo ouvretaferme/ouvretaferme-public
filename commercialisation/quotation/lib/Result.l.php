@@ -71,10 +71,10 @@ class ResultLib {
 	 */
 	public static function getStructureAreas(\structure\Structure $eStructure): array {
 
-		$eStructure->expects(['legalPostcode', 'legalCountry']);
+		$eStructure->expects(['legalPostcode']);
 
 		$areas = QuotationSetting::getAreas(
-			$eStructure['legalCountry']['code'] ?? NULL,
+			SuggestionLib::getCountryCode($eStructure),
 			$eStructure['legalPostcode']
 		);
 
@@ -90,17 +90,23 @@ class ResultLib {
 	/**
 	 * La région de la seconde colonne de prix.
 	 *
-	 * Demandée dans l'URL, validée contre les régions ouvertes, et à défaut celle de
-	 * la ferme. NULL quand la ferme n'en a pas et que rien n'est demandé : la colonne
-	 * disparaît alors.
+	 * Demandée dans l'URL, et à défaut celle de la ferme, l'une et l'autre validées
+	 * contre les régions ouvertes : l'outre-mer, fermé à la lecture, n'en est pas une.
+	 * NULL quand aucune des deux ne se lit : la colonne disparaît alors.
 	 */
 	public static function getRegion(?string $requested, ?string $default): ?string {
 
-		if($requested !== NULL and isset(QuotationSetting::getRegions()[$requested])) {
-			return $requested;
+		$regions = QuotationSetting::getRegions();
+
+		foreach([$requested, $default] as $region) {
+
+			if($region !== NULL and isset($regions[$region])) {
+				return $region;
+			}
+
 		}
 
-		return $default;
+		return NULL;
 
 	}
 
@@ -284,16 +290,12 @@ class ResultLib {
 
 	private static function getSortValue(Quotation $eQuotation, string $property, string $channel): int|float|NULL {
 
-		$result = $eQuotation['result'.$channel] ?? NULL;
-
-		if($result === NULL) {
-			return NULL;
-		}
-
+		// Les valeurs des cellules, et non celles du relevé du jour : une ligne hors saison
+		// porte l'écart et les producteurs du relevé de son dernier prix (addLastComparisons()),
+		// et le tri range ce que l'écran montre.
 		return match($property) {
-			'price' => $result['price'],
 			'structures' => $eQuotation['reference']['n'] ?? NULL,
-			'evolution' => $eQuotation['evolution'.$channel],
+			'evolution' => $eQuotation['evolution'.$channel] ?? NULL,
 			'deviation' => $eQuotation['deviation'] ?? NULL,
 		};
 
@@ -304,10 +306,13 @@ class ResultLib {
 	 */
 	public static function getDeviation(Quotation $eQuotation, string $channel, string $level = \structure\Member::COUNTRY): ?float {
 
-		$own = $eQuotation['own'.$channel] ?? NULL;
-
 		$property = ($level === \structure\Member::REGION) ? 'resultRegion'.$channel : 'result'.$channel;
-		$reference = $eQuotation[$property]['price'] ?? NULL;
+
+		return self::getGap($eQuotation['own'.$channel] ?? NULL, $eQuotation[$property]['price'] ?? NULL);
+
+	}
+
+	private static function getGap(?float $own, ?float $reference): ?float {
 
 		if($own === NULL or $reference === NULL or $reference <= 0) {
 			return NULL;
@@ -331,17 +336,26 @@ class ResultLib {
 
 	}
 
-	public static function hasPublishedRegion(\Collection $cQuotation, string $channel): bool {
+	/**
+	 * Les régions qui publient au moins un prix des cotations de la liste, dans le circuit et le mode de production
+	 * lus : une autre laisserait la liste sans aucun prix à quoi se comparer. Aucune pour qui n'a pas de région à lire.
+	 *
+	 * @return string[]
+	 */
+	public static function getPublishedRegions(\Collection $cQuotation, string $date, array $filters): array {
 
-		foreach($cQuotation as $eQuotation) {
-
-			if(($eQuotation['resultRegion'.$channel] ?? NULL) !== NULL) {
-				return TRUE;
-			}
-
+		if($filters['region'] === NULL or $cQuotation->empty()) {
+			return [];
 		}
 
-		return FALSE;
+		return Reference::model()
+			->whereDate($date)
+			->whereLevel(Reference::REGION)
+			->whereType($filters['type'])
+			->whereOrganic($filters['organic'])
+			->whereQuotation('IN', $cQuotation->getIds())
+			->group('area')
+			->getColumn('area');
 
 	}
 
@@ -664,6 +678,10 @@ class ResultLib {
 	 */
 	public static function addLastPublished(\Collection $cQuotation, array $filters, string $date): void {
 
+		foreach($cQuotation as $eQuotation) {
+			$eQuotation['last'] = NULL;
+		}
+
 		if($cQuotation->empty()) {
 			return;
 		}
@@ -714,7 +732,95 @@ class ResultLib {
 				'price' => (float)$eReference['price'],
 				'n' => $eReference['structures'],
 				'confidence' => $eReference['confidence'],
+				// Calculé pour une ligne hors saison seulement, par addLastComparisons().
+				'deviation' => NULL,
 			];
+
+		}
+
+		self::addLastComparisons($cQuotation, $filters);
+
+	}
+
+	/**
+	 * La région, l'écart et les producteurs d'une ligne hors saison, lus au relevé de son
+	 * dernier prix (décidé le 2026-12-21).
+	 *
+	 * Le relevé du jour ne publie pas la cotation : y lire la région et la référence
+	 * laissait la ligne sans rien d'autre que le prix national. Le prix de la structure
+	 * reste celui d'aujourd'hui, c'est celui qu'elle peut corriger. La variation reste
+	 * vide, elle compare deux relevés que la cotation n'a pas.
+	 *
+	 * Une seule requête pour la région : les dates de dernier prix sont peu nombreuses,
+	 * et l'index (area, level, type, organic, quotation, date) la sert.
+	 */
+	private static function addLastComparisons(\Collection $cQuotation, array $filters): void {
+
+		$channel = (($filters['type'] ?? NULL) === Reference::PRO) ? 'Pro' : 'Private';
+		$level = $filters['level'] ?? \structure\Member::COUNTRY;
+		$region = $filters['region'] ?? NULL;
+
+		// Une ligne publiée au relevé du jour garde les valeurs de ce relevé : son dernier
+		// prix est celui du jour.
+		$stale = [];
+		$dates = [];
+
+		foreach($cQuotation as $eQuotation) {
+
+			if($eQuotation['offSeason'] and $eQuotation['result'.$channel] === NULL and $eQuotation['last'] !== NULL) {
+				$stale[$eQuotation['id']] = $eQuotation;
+				$dates[$eQuotation['last']['date']] = TRUE;
+			}
+
+		}
+
+		if($stale === []) {
+			return;
+		}
+
+		if($region !== NULL) {
+
+			$cReference = Reference::model()
+				->select(['quotation', 'date', 'structures', 'price', 'confidence'])
+				->whereArea($region)
+				->whereLevel(QuotationSetting::getLevel($region))
+				->whereType($filters['type'] ?? Reference::PRIVATE)
+				->whereOrganic($filters['organic'] ?? Reference::ALL)
+				->whereQuotation('IN', array_keys($stale))
+				->whereDate('IN', array_keys($dates))
+				->getCollection();
+
+			foreach($cReference as $eReference) {
+
+				$eQuotation = $stale[$eReference['quotation']['id']];
+
+				// La date est celle du dernier prix d'une autre cotation.
+				if($eQuotation['last']['date'] !== $eReference['date']) {
+					continue;
+				}
+
+				$eQuotation['resultRegion'.$channel] = [
+					'n' => $eReference['structures'],
+					'price' => (float)$eReference['price'],
+					'confidence' => $eReference['confidence'],
+				];
+
+			}
+
+		}
+
+		foreach($stale as $eQuotation) {
+
+			$own = $eQuotation['own'.$channel] ?? NULL;
+
+			// L'écart au dernier prix de la zone regardée, que la fiche montre sous ce prix
+			// quelle que soit la base de comparaison de la liste.
+			$last = $eQuotation['last'];
+			$last['deviation'] = self::getGap($own, $last['price']);
+			$eQuotation['last'] = $last;
+
+			$eQuotation['reference'] = ($level === \structure\Member::REGION) ? $eQuotation['resultRegion'.$channel] : $eQuotation['last'];
+			$eQuotation['deviation'] = self::getGap($own, $eQuotation['reference']['price'] ?? NULL);
 
 		}
 
@@ -809,6 +915,80 @@ class ResultLib {
 	 */
 	public static function addOwnPricesByCollect(\Collection $cQuotation, \structure\Structure $eStructure, Collect $eCollect): void {
 		self::fillOwnPrices($cQuotation, self::whereOpen($eStructure, $eCollect->getValuationDate()));
+	}
+
+	/**
+	 * Les fermes que le lecteur gère, qui comptent dans une collecte terminée (`CollectLib::fillAnswersUser()`) et dont un
+	 * prix au moins y était ouvert, chacune avec ses prix, `cQuotationOwn` : ceux de sa grille, publiés ou non, à la date de
+	 * la collecte. Une ferme qui n'y a pas répondu y est aussi : un prix donné avant la collecte peut compter dans son
+	 * relevé (décidé le 2026-12-24).
+	 */
+	public static function getPricedByCollect(Collect $eCollect): \Collection {
+
+		$cStructure = $eCollect['cStructureConcerned']->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['manageable']);
+
+		foreach($cStructure as $eStructureProducer) {
+			$eStructureProducer['cQuotationOwn'] = self::getOwnByCollect($eStructureProducer, $eCollect);
+		}
+
+		return $cStructure->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['cQuotationOwn']->notEmpty());
+
+	}
+
+	/** Le nombre de prix que chaque ferme avait dans une collecte terminée, à sa date et sans égard à la pause, zéro compris. */
+	public static function countOwnByCollect(\Collection $cStructure, Collect $eCollect): array {
+
+		$prices = array_fill_keys($cStructure->getIds(), 0);
+
+		if($cStructure->empty()) {
+			return $prices;
+		}
+
+		$cSuggestion = self::whereOpenByCollect($eCollect)
+			->select([
+				'structure',
+				'prices' => new \Sql('COUNT(*)', 'int'),
+			])
+			->whereStructure('IN', $cStructure->getIds())
+			->group(['structure'])
+			->getCollection();
+
+		foreach($cSuggestion as $eSuggestion) {
+			$prices[$eSuggestion['structure']['id']] = $eSuggestion['prices'];
+		}
+
+		return $prices;
+
+	}
+
+	private static function getOwnByCollect(\structure\Structure $eStructure, Collect $eCollect): \Collection {
+
+		$quotations = self::whereOpenByCollect($eCollect)
+			->whereStructure($eStructure)
+			->getColumn('quotation')
+			->getIds();
+
+		$cQuotation = Quotation::model()
+			->select(ReferenceLib::getQuotationSelection())
+			->whereId('IN', array_unique($quotations))
+			->getCollection(index: 'id');
+
+		self::addOwnPricesByCollect($cQuotation, $eStructure, $eCollect);
+
+		return SuggestionLib::sortByPlant($cQuotation);
+
+	}
+
+	/** Les prix ouverts à la date d'une collecte terminée, dans ses filières. */
+	private static function whereOpenByCollect(Collect $eCollect): SuggestionModel {
+
+		$date = $eCollect->getValuationDate();
+
+		return new SuggestionModel()
+			->whereStartsAt('<=', $date)
+			->whereEndsAt('>=', $date)
+			->whereQuotation('IN', CommunityLib::getQuotationsSql($eCollect['community'], $eCollect));
+
 	}
 
 	private static function fillOwnPrices(\Collection $cQuotation, SuggestionModel $mSuggestion): void {

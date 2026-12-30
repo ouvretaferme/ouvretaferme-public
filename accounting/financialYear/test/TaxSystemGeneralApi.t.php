@@ -141,7 +141,7 @@ class TaxSystemGeneralApiTest extends \account\AccountingApiTest {
 		foreach(FinancialYear::REAL_GENERAL as $taxSystem) {
 
 			$fw = new \FailWatch();
-			new FinancialYear()->build(['taxSystem', 'incomeTax'], ['taxSystem' => $taxSystem, 'incomeTax' => FinancialYear::IS], new \PropertyList('create'));
+			new FinancialYear(['plan' => FinancialYear::AGRICULTURAL])->build(['taxSystem', 'incomeTax'], ['taxSystem' => $taxSystem, 'incomeTax' => FinancialYear::IS], new \PropertyList('create'));
 			$this->assertTrue($fw->has('FinancialYear::taxSystem.general'), $taxSystem.' créé hors de la liste : refusé');
 
 		}
@@ -242,17 +242,17 @@ class TaxSystemGeneralApiTest extends \account\AccountingApiTest {
 		foreach(FinancialYear::REAL_GENERAL as $taxSystem) {
 
 			$fw = new \FailWatch();
-			new FinancialYear()->build(['taxSystem'], ['taxSystem' => $taxSystem], new \PropertyList('create'));
+			new FinancialYear(['plan' => FinancialYear::AGRICULTURAL])->build(['taxSystem'], ['taxSystem' => $taxSystem], new \PropertyList('create'));
 			$this->assertTrue($fw->has('FinancialYear::incomeTax.general'), $taxSystem.' créé sans impôt : refusé');
 
 			$fw = new \FailWatch();
-			new FinancialYear()->build(['taxSystem', 'incomeTax'], ['taxSystem' => $taxSystem, 'incomeTax' => FinancialYear::IS], new \PropertyList('create'));
+			new FinancialYear(['plan' => FinancialYear::AGRICULTURAL])->build(['taxSystem', 'incomeTax'], ['taxSystem' => $taxSystem, 'incomeTax' => FinancialYear::IS], new \PropertyList('create'));
 			$this->assertFalse($fw->has('FinancialYear::incomeTax.general'), $taxSystem.' créé avec son impôt : admis ('.$fw.')');
 
 		}
 
 		$fw = new \FailWatch();
-		new FinancialYear()->build(['taxSystem'], ['taxSystem' => FinancialYear::BA_REEL_SIMPLIFIE], new \PropertyList('create'));
+		new FinancialYear(['plan' => FinancialYear::AGRICULTURAL])->build(['taxSystem'], ['taxSystem' => FinancialYear::BA_REEL_SIMPLIFIE], new \PropertyList('create'));
 		$this->assertFalse($fw->has('FinancialYear::incomeTax.general'), 'le réel agricole n\'est pas concerné');
 
 	}

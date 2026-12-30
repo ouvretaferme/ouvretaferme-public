@@ -97,10 +97,11 @@ Class SaleUi {
 		$nCash = $cOperation->find(fn($e) => $e instanceof \cash\Cash)->count();
 		$nWallet = $cOperation->find(fn($e) => $e instanceof \payment\Wallet)->count();
 		$nCashflow = $cOperation->find(fn($e) => $e instanceof \bank\Cashflow)->count();
+		$nTakeover = $cOperation->find(fn($e) => ($e instanceof \selling\Invoice or $e instanceof \invoicing\Invoicing))->count();
 
 		$hasPaymentMethod = ($type !== 'bank');
 
-		if($nPayment === 0 and $nCash === 0 and $nWallet === 0 and $nCashflow === 0 and $cDocument->empty()) {
+		if($nPayment === 0 and $nCash === 0 and $nWallet === 0 and $nCashflow === 0 and $nTakeover === 0 and $cDocument->empty()) {
 
 			return '<div class="util-empty">'.s("Vous êtes à jour de vos imports !").'</div>';
 
@@ -145,13 +146,13 @@ Class SaleUi {
 
 			if($step > 1) {
 				$text = match($type) {
-					'invoice', 'invoicing' => s("Aucune facture ne peut être importée tant que les comptes en {step} ne sont pas paramétrés.", ['step' => \Asset::icon(($step - 1).'-circle-fill')]),
-					'sale' => s("Aucune vente ne peut être importée tant que les comptes en {step} ne sont pas paramétrés.", ['step' => \Asset::icon(($step - 1).'-circle-fill')]),
+					'invoice', 'invoicing' => s("Paramétrez les comptes en {step} pour pouvoir importer les factures.", ['step' => \Asset::icon(($step - 1).'-circle-fill')]),
+					'sale' => s("Paramétrez les comptes en {step} pour pouvoir importer les ventes.", ['step' => \Asset::icon(($step - 1).'-circle-fill')]),
 				};
 			} else {
 				$text = match($type) {
-					'invoice', 'invoicing' => s("Aucune facture ne peut être importée tant que tous ses numéros de compte ne sont pas paramétrés."),
-					'sale' => s("Aucune vente ne peut être importée tant que tous ses numéros de compte ne sont pas paramétrés."),
+					'invoice', 'invoicing' => s("Paramétrez les numéros de compte des factures pour pouvoir les importer."),
+					'sale' => s("Paramétrez les numéros de compte des ventes pour pouvoir les importer."),
 				};
 			}
 
@@ -361,7 +362,6 @@ Class SaleUi {
 			$attributes['post-register'] = $eRegister['id'];
 		}
 		$attributes['data-waiter'] = s("Import en cours...");
-		$attributes['data-confirm'] = s("L'import est définitif ! Confirmez-vous cette action ?");
 
 		return '<a '.attrs($attributes).'>'.p("Importer l'opération", "Importer les {value} opérations", $nImportable).'</a>';
 
@@ -381,8 +381,9 @@ Class SaleUi {
 	 * n'en pose pas.
 	 *
 	 * @param array<string, \Collection> $groups les opérations, par intertitre
+	 * @param $form Le formulaire de l'aperçu d'un mois, où un compte peut être changé (ImportAccountLib::prepare())
 	 */
-	public function getTableGroups(\structure\Structure $eStructure, array $groups, string $direction, bool $hasPaymentMethod, int $documentStep = 0): string {
+	public function getTableGroups(\structure\Structure $eStructure, array $groups, string $direction, bool $hasPaymentMethod, int $documentStep = 0, ?\util\FormUi $form = NULL): string {
 
 		$cOperation = first($groups);
 
@@ -430,7 +431,7 @@ Class SaleUi {
 				}
 
 				foreach($cOperationGroup as $eElement) {
-					$h .= $this->getTableRow($eStructure, $eElement, $hasPaymentMethod, $documentStep);
+					$h .= $this->getTableRow($eStructure, $eElement, $hasPaymentMethod, $documentStep, $form);
 				}
 
 			}
@@ -445,7 +446,7 @@ Class SaleUi {
 	 * Une opération et les écritures qu'elle donnera. Un geste qui change ces écritures repeint son rang, que
 	 * l'identifiant retrouve parmi les opérations de toutes les sources.
 	 */
-	public function getTableRow(\structure\Structure $eStructure, \Element $eElement, bool $hasPaymentMethod, int $documentStep = 0): string {
+	public function getTableRow(\structure\Structure $eStructure, \Element $eElement, bool $hasPaymentMethod, int $documentStep = 0, ?\util\FormUi $form = NULL): string {
 
 		$operations = $eElement['operations'];
 
@@ -453,7 +454,18 @@ Class SaleUi {
 
 		$ignoredReason = $eElement['ignoredReason'];
 
-		// Attendre l'import de son document ou la clôture de son exercice est une étape, que l'utilisateur franchit par ce geste : les autres raisons disent une anomalie à corriger
+		if($ignoredReason === \preaccounting\ImportLib::IGNORED_ZERO_DOCUMENT) {
+			$amount = $this->getZeroDocumentAmount($eElement, $eStructure['eFinancialYear']->isAccrualEnabled() === FALSE);
+		}
+
+		$takeover = ($eElement instanceof \selling\Invoice or $eElement instanceof \invoicing\Invoicing) ? $eElement['takeover'] : NULL;
+
+		// La facture n'est pas à importer, seulement les acomptes qu'elle reprend : le montant est le leur
+		if($takeover !== NULL) {
+			$amount = '<div>'.\util\TextUi::money($takeover['amount'], precision: 2).'</div>';
+		}
+
+		// Attendre l'import de son document, la clôture de son exercice, la génération de sa facture ou l'écriture qui corrige un exercice clos est une étape, menée ailleurs, et une opération déjà enregistrée n'attend rien ici : les autres raisons disent une anomalie à corriger
 		$isWaiting = in_array($ignoredReason, \preaccounting\ImportLib::IGNORED_AWAITING_STEP, TRUE);
 
 		$rowClass = 'util-table-row';
@@ -483,7 +495,7 @@ Class SaleUi {
 				}
 				if($ignoredReason !== NULL) {
 					$h .= '<div class="preaccounting-import-ignored-reason">';
-						$h .= \Asset::icon($isWaiting ? 'exclamation-circle-fill' : 'exclamation-triangle-fill').' '.$this->getIgnoredReasonText($ignoredReason, $eElement, $eStructure, $documentStep);
+						$h .= \Asset::icon($isWaiting ? 'exclamation-circle-fill' : 'exclamation-triangle-fill').' '.$this->getIgnoredReasonText($ignoredReason, $eElement, $eStructure, $documentStep, forImport: TRUE);
 					$h .= '</div>';
 				}
 			$h .= '</div>';
@@ -519,7 +531,11 @@ Class SaleUi {
 						} else {
 							$more = '';
 						}
-						$accountLabel = '<div>'.new \account\AccountUi()->getTooltip($operation[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], $eAccount, $more).'</div>';
+						$accountLabel = new \account\AccountUi()->getTooltip($operation[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], $eAccount, $more);
+
+						$target = ($form === NULL) ? NULL : ($eElement['accountTargets'][$operation[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL]] ?? NULL);
+
+						$accountLabel = ($target === NULL) ? '<div>'.$accountLabel.'</div>' : new ImportAccountUi()->getEntry($form, $eStructure, $eElement, $target, $operation[\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL], $accountLabel);
 					}
 					$accountLabels[] = $accountLabel;
 				}
@@ -548,8 +564,9 @@ Class SaleUi {
 
 			if($hasPaymentMethod) {
 
+				// Une reprise d'acomptes n'est portée par aucun règlement : son mode de paiement ne manque pas
 				$paymentMethods = [];
-				foreach($operations as $operation) {
+				foreach(($takeover === NULL) ? $operations : [] as $operation) {
 					if(empty($operation[\preaccounting\FecLib::FEC_COLUMN_PAYMENT_METHOD])) {
 						$paymentMethods[] = $this->emptyData();
 					} else {
@@ -601,6 +618,8 @@ Class SaleUi {
 	/**
 	 * Un règlement reçu ou versé avant un document daté après son exercice entre en acompte
 	 * (\preaccounting\FecPaymentLib::isAdvancePayment()) : le compte, la raison, et ce qu'une livraison dans l'exercice changerait.
+	 * Reçu sous l'option pour les débits avant une vente d'un mois suivant du même exercice, il entre aussi en acompte
+	 * (\preaccounting\FecPaymentLib::isDebitAdvancePayment()), pour la taxe seule.
 	 */
 	private function getAdvanceText(\payment\Payment $ePayment): string {
 
@@ -608,13 +627,19 @@ Class SaleUi {
 		$documentDate = \util\DateUi::numeric($ePayment['advanceDocumentDate']);
 		$endDate = \util\DateUi::numeric($ePayment['advanceEndDate']);
 
+		if($ePayment['advanceDocumentDate'] <= $ePayment['advanceEndDate']) {
+			return ($eDocument instanceof \selling\Sale)
+				? s("Ce règlement entre en acompte au compte 4191, car la vente est livrée le {date}, après le mois de ce règlement. Vous déclarez la taxe d'un acompte pour la période où vous l'encaissez.", ['date' => $documentDate])
+				: s("Ce règlement entre en acompte au compte 4191, car la facture du {date} est datée après le mois de ce règlement. Vous déclarez la taxe d'un acompte pour la période où vous l'encaissez.", ['date' => $documentDate]);
+		}
+
 		$deliveredText = fn(string $date) => s("Ce règlement entre en acompte au compte 4191, car la vente est livrée le {date}, après l'exercice.", ['date' => \util\DateUi::numeric($date)]);
 
 		return match($eDocument::class) {
 			\selling\Sale::class => $deliveredText($ePayment['advanceDocumentDate']),
 			// Livrée, la facture dit quand ; sans livraison connue, la clôture constate une vente facturée après
 			// l'exercice et livrée avant sa fin (ClosingAccrualLib::getInvoicedSales())
-			\selling\Invoice::class => ($eDocument['lastDeliveredAt'] !== NULL) ? $deliveredText($eDocument['lastDeliveredAt']) : s("Ce règlement entre en acompte au compte 4191, car la facture du {date} est datée après l'exercice. Si la vente est livrée au plus tard le {end}, la clôture propose de la constater en produit de l'exercice.", ['date' => $documentDate, 'end' => $endDate]),
+			\selling\Invoice::class => ($eDocument['lastDeliveredAt'] !== NULL) ? $deliveredText($eDocument['lastDeliveredAt']) : s("Ce règlement entre en acompte au compte 4191, car la facture du {date} est datée après l'exercice. Si la vente est livrée au plus tard le {end}, vous pourrez la constater en produit de l'exercice à la clôture.", ['date' => $documentDate, 'end' => $endDate]),
 			\invoicing\Invoicing::class => $eDocument->isBuyer()
 				? s("Ce règlement entre en acompte au compte 409, car la facture du {date} est datée après l'exercice.", ['date' => $documentDate])
 				: s("Ce règlement entre en acompte au compte 4191, car la facture du {date} est datée après l'exercice.", ['date' => $documentDate]),
@@ -623,13 +648,14 @@ Class SaleUi {
 	}
 
 	/**
-	 * Ce qu'un règlement partiel laisse dû sur son document quand aucun écart n'est à écrire : le
+	 * Ce qu'un règlement partiel laisse dû sur son document quand aucun écart ne le solde : le
 	 * tiers le porte, le document reste ouvert (D9).
 	 */
 	private function getRemaining(\payment\Payment $ePayment): string {
 
 		if($ePayment['advanceEndDate'] !== NULL) {
-			return '<div class="preaccounting-import-remaining">'.$this->getAdvanceText($ePayment).'</div>';
+			// Une écriture tient lieu de celle du règlement : l'import n'écrira pas l'acompte
+			return ($ePayment['cashflowEntry'] === NULL) ? '<div class="preaccounting-import-remaining">'.$this->getAdvanceText($ePayment).'</div>' : '';
 		}
 
 		if($ePayment['remaining'] === 0.0) {
@@ -661,7 +687,8 @@ Class SaleUi {
 
 			$e = $eElement->getElement();
 
-			$date = $eElement['paidAt'];
+			// La date de la pièce (ResumeLib::getPayments()), qui a mis le règlement dans ce mois
+			$date = $eElement['entryDate'] ?? $eElement['paidAt'];
 			// Une vente de caisse n'a pas de client : c'est le marché qui la porte qui la nomme
 			$eCustomer = ($e instanceof \selling\Sale) ? $e->getAccountingCustomer() : $e['customer'];
 
@@ -674,29 +701,32 @@ Class SaleUi {
 			}
 
 			if($eElement['source'] === \payment\Payment::INVOICE) {
-				$reference = '<a class="btn btn-outline-primary btn-xs" href="'.\selling\InvoiceUi::url($e).'">';
-					$reference .= encode($e['number']);
-				$reference .= '</a>';
+				// Sans numéro, la raison du blocage mène déjà à la facture
+				$reference = ($e['number'] === NULL) ? '' : '<a class="btn btn-outline-primary btn-xs" href="'.\selling\InvoiceUi::url($e).'">'.encode($e['number']).'</a>';
 			} else if($eElement['source'] === \payment\Payment::SALE) {
-				$reference = '<a class="btn btn-outline-primary btn-xs" href="'.\selling\SaleUi::url($e).'">';
-					$reference .= s("Vente n°{value}", $e['document']);
-				$reference .= '</a>';
+				$reference = $this->getSellingReference(\selling\SaleUi::url($e), s("Vente n°{value}", $e['document']));
 			}
+
+			$hasCashflowAmount = ($withCashflow and $this->isCashflowAmount($eElement));
 
 			$amount = '<div>';
 				$amount .= \util\TextUi::money($eElement['amountIncludingVat'], precision: 2);
+				if($hasCashflowAmount) {
+					$amount .= ' '.\bank\CashflowUi::getOperationLinkIcon($eElement['cashflow']);
+				}
 			$amount .= '</div>';
 
 			if($eElement['partial']) {
 				$amount .= '<div class="badge badge-warning">'.s("Partiel").'</div> ';
 			}
 
-			if($withCashflow) {
+			if($withCashflow and $hasCashflowAmount === FALSE) {
 				$amount .= $this->getCashflow($eElement);
 			}
 
 			$amount .= '<div>';
-				if($eElement['accountingGap'] !== 0.0) {
+				// Une écriture tient lieu de celle du règlement : l'import n'écrira pas l'écart
+				if($eElement['accountingGap'] !== 0.0 and $eElement['cashflowEntry'] === NULL) {
 					$amount .= ' '.\bank\ReconciliationUi::getAccountingGap($eElement['structure'], $eElement['accountingGap'], $gapMax);
 				}
 			$amount .= '</div>';
@@ -705,7 +735,7 @@ Class SaleUi {
 
 			$eInvoicing = $eElement['invoicing'];
 
-			$date = $eElement['paidAt'] ?? $eInvoicing['date'];
+			$date = $eElement['entryDate'] ?? $eElement['paidAt'] ?? $eInvoicing['date'];
 
 			// Le client de la facture OTF dont le règlement vient, et le tiers d'en face seulement à
 			// défaut. Depuis la fusion, les deux stades d'une facture se suivent dans la même colonne :
@@ -733,9 +763,11 @@ Class SaleUi {
 
 			$reference = $this->getInvoicingReference($eInvoicing);
 
-			$amount = '<div>'.\util\TextUi::money($eElement['amountIncludingVat'], precision: 2).'</div>';
+			$hasCashflowAmount = ($withCashflow and $this->isCashflowAmount($eElement));
 
-			if($withCashflow) {
+			$amount = '<div>'.\util\TextUi::money($eElement['amountIncludingVat'], precision: 2).($hasCashflowAmount ? ' '.\bank\CashflowUi::getOperationLinkIcon($eElement['cashflow']) : '').'</div>';
+
+			if($withCashflow and $hasCashflowAmount === FALSE) {
 				$amount .= $this->getCashflow($eElement);
 			}
 
@@ -763,9 +795,7 @@ Class SaleUi {
 			switch($eElement['source']) {
 
 				case \cash\Cash::WALLET:
-					$reference = '<a class="btn btn-outline-primary btn-xs" href="'.\selling\CustomerUi::url($eElement['wallet']['customer']).'">';
-						$reference .= \payment\WalletUi::getText($eElement['wallet']['source']);
-					$reference .= '</a>';
+					$reference = $this->getSellingReference(\selling\CustomerUi::url($eElement['wallet']['customer']), \payment\WalletUi::getText($eElement['wallet']['source']));
 					break;
 
 				case \cash\Cash::SELL_INVOICE:
@@ -779,7 +809,7 @@ Class SaleUi {
 			}
 
 			if($eElement['description']) {
-				$customer = $eElement['description'];
+				$customer = encode($eElement['description']);
 			} else {
 				$customer = \cash\CashUi::getText($eElement['source'], $eElement['type'], $isCashReceipts, $date);
 			}
@@ -797,9 +827,7 @@ Class SaleUi {
 				$customer .= \selling\CustomerUi::getCategory($eElement['customer']);
 			$customer .= '</div>';
 
-			$reference = '<a class="btn btn-outline-primary btn-xs" href="'.\selling\InvoiceUi::url($eElement).'">';
-				$reference .= encode($eElement['number']);
-			$reference .= '</a>';
+			$reference = ($eElement['number'] === NULL) ? '' : '<a class="btn btn-outline-primary btn-xs" href="'.\selling\InvoiceUi::url($eElement).'">'.encode($eElement['number']).'</a>';
 
 			$amount = '<div>'.\util\TextUi::money($eElement['priceIncludingVat'], precision: 2).'</div>';
 
@@ -839,9 +867,7 @@ Class SaleUi {
 				$customer .= \selling\CustomerUi::getCategory($eCustomer);
 			$customer .= '</div>';
 
-			$reference = '<a class="btn btn-outline-primary btn-xs" href="'.\selling\SaleUi::url($eElement).'">';
-				$reference .= s("Vente n°{value}", $eElement['document']);
-			$reference .= '</a>';
+			$reference = $this->getSellingReference(\selling\SaleUi::url($eElement), s("Vente n°{value}", $eElement['document']));
 
 			$amount = '<div>'.\util\TextUi::money($eElement['priceIncludingVat'], precision: 2).'</div>';
 
@@ -850,6 +876,15 @@ Class SaleUi {
 		}
 
 		return [$reference, $amount, $date, $customer];
+	}
+
+	// Une vente et la fiche d'un client demandent l'accès aux ventes, que tenir la comptabilité ne donne pas
+	private function getSellingReference(string $url, string $label): string {
+
+		return \structure\Structure::getConnected()->canSelling() ?
+			'<a class="btn btn-outline-primary btn-xs" href="'.$url.'">'.$label.'</a>' :
+			$label;
+
 	}
 
 	// Le tiers d'en face d'une facture électronique mène à sa fiche, comme dans la liste des factures
@@ -879,6 +914,17 @@ Class SaleUi {
 		return $eInvoicing->assertRead()
 			? '<a class="btn btn-outline-primary btn-xs btn-wrap" href="'.\invoicing\InvoicingUi::url($eInvoicing).'">'.$number.'</a>'
 			: '<span class="text-break">'.$number.'</span>';
+
+	}
+
+	/** Le même montant ne s'écrit pas deux fois. Une opération débitée est négative, le règlement d'un achat ne l'est pas. */
+	private function isCashflowAmount(\payment\Payment $ePayment): bool {
+
+		return (
+			$ePayment['cashflow']->notEmpty() and
+			$ePayment['reconciliation']->notEmpty() and
+			round(abs($ePayment['cashflow']['amount']) - abs($ePayment['amountIncludingVat']), 2) === 0.0
+		);
 
 	}
 
@@ -918,17 +964,13 @@ Class SaleUi {
 
 		} else if($eWallet['sale']->notEmpty()) {
 
-			$reference = '<a class="btn btn-outline-primary btn-xs" href="'.\selling\SaleUi::url($eWallet['sale']).'">';
-				$reference .= \selling\SaleUi::getName($eWallet['sale']);
-			$reference .= '</a>';
+			$reference = $this->getSellingReference(\selling\SaleUi::url($eWallet['sale']), \selling\SaleUi::getName($eWallet['sale']));
 
 			$amount = \selling\SaleUi::getIncludingTaxesTotal($eWallet['sale']);
 
 		} else {
 
-			$reference = '<a class="btn btn-outline-primary btn-xs" href="'.\selling\CustomerUi::url($eWallet['customer']).'">';
-				$reference .= \payment\WalletUi::getText($eWallet['source']);
-			$reference .= '</a>';
+			$reference = $this->getSellingReference(\selling\CustomerUi::url($eWallet['customer']), \payment\WalletUi::getText($eWallet['source']));
 
 			$amount = \util\TextUi::money($eWallet['amount']);
 		}
@@ -947,8 +989,11 @@ Class SaleUi {
 	/**
 	 * ⚠️ Cinq de ces six raisons ne se corrigent pas sur cet écran : le rang porte donc le lien
 	 * vers celui qui les corrige, plutôt qu'un geste qui échouerait ici.
+	 *
+	 * `$forImport` est passé par le rang de l'écran d'import : l'encart de l'export lit le même motif sous un règlement
+	 * qui ne figure pas dans le fichier.
 	 */
-	public function getIgnoredReasonText(string $reason, \Element $eElement, \structure\Structure $eStructure, int $documentStep = 0): string {
+	public function getIgnoredReasonText(string $reason, \Element $eElement, \structure\Structure $eStructure, int $documentStep = 0, bool $forImport = FALSE): string {
 
 		return match($reason) {
 
@@ -968,7 +1013,7 @@ Class SaleUi {
 				]),
 				\payment\Payment::SALE => s("Importez <link>la vente du {date}</link> avant", [
 					'date' => \util\DateUi::numeric($eElement['sale']['deliveredAt'], \util\DateUi::DATE),
-					'link' => '<a href="'.$this->getDocumentMonthUrl($eStructure, $eElement['eFinancialYearDocument'], 'sale', $eElement['sale']['deliveredAt']).'">',
+					'link' => '<a href="'.$this->getDocumentMonthUrl($eStructure, $eElement['eFinancialYearDocument'], 'sale', $eElement['documentDate']).'">',
 				]),
 			},
 
@@ -976,6 +1021,15 @@ Class SaleUi {
 				'year' => \financialYear\FinancialYearUi::getYear($eElement['eFinancialYearAwaited']),
 				'link' => '<a href="'.self::getCloseUrl($eStructure, $eElement['eFinancialYearAwaited']).'">',
 			]),
+
+			// L'import n'écrit pas dans un exercice clos : la correction, que la structure passe elle-même, porte le règlement dans
+			// l'exercice ouvert (PCG, art. 122-6), et le mouvement bancaire se rapproche d'elle au lieu de s'importer
+			\preaccounting\ImportLib::IGNORED_FINANCIAL_YEAR_CLOSED => s("L'exercice {year} est clos. Passez une écriture de correction au {date} et indiquez la date du règlement dans son libellé. Rapprochez ensuite le mouvement bancaire de cette écriture.", [
+				'year' => \financialYear\FinancialYearUi::getYear($eElement['eFinancialYearClosed']),
+				'date' => \util\DateUi::numeric($eElement['correctionDate'], \util\DateUi::DATE),
+			]),
+
+			\preaccounting\ImportLib::IGNORED_ALREADY_ENTERED => self::getEntryCheckText($eElement, $eStructure),
 
 			// Le problème se règle plus haut sur le même écran, à l'étape que nomme getDocumentStep() : un lien n'y mènerait nulle part ailleurs.
 			// La page d'import du mois n'a pas d'étapes, le document y est listé juste au-dessus
@@ -992,51 +1046,283 @@ Class SaleUi {
 					]),
 			},
 
-			\preaccounting\ImportLib::IGNORED_MISSING_ACCOUNT => ($eElement instanceof \payment\Wallet and $eElement->acceptUpdateAccount())
+			\preaccounting\ImportLib::IGNORED_MISSING_ACCOUNT => ($eElement instanceof \payment\Wallet and $eStructure->canSelling() and $eElement->acceptUpdateAccount())
 				? s("Numéro de compte manquant (<link>paramétrer</link>)", [
 					'link' => '<a href="'.\structure\StructureUi::urlConnected('/preaccounting/sale:updateWalletAccount', $eStructure).'&id='.$eElement['id'].'">',
 				])
 				: s("Numéro de compte manquant"),
 			\preaccounting\ImportLib::IGNORED_NO_ENTRY => s("Aucune écriture générée"),
 
-			\preaccounting\ImportLib::IGNORED_MISSING_CASH_ACCOUNT => s("Numéro de compte manquant sur la ligne du cahier de caisse, <link>à renseigner ici</link>", [
-				'link' => '<a href="'.\cash\CashUi::getUrl($eElement).'">',
-			]),
+			// Une ligne déjà importée ne rouvre pas son compte (`Cash::acceptAccountCompletion()`) : ses écritures ont le leur
+			\preaccounting\ImportLib::IGNORED_MISSING_CASH_ACCOUNT => ($eElement['accountingHash'] === NULL)
+				? s("Numéro de compte manquant sur la ligne du cahier de caisse, <link>à renseigner ici</link>", [
+					'link' => '<a href="'.\cash\CashUi::getUrl($eElement).'">',
+				])
+				: s("Ligne du cahier de caisse déjà importée en comptabilité, son compte figure dans <link>ses écritures</link>", [
+					'link' => '<a href="'.\structure\StructureUi::urlConnected('/journal/livre-journal', $eStructure).'&hash='.$eElement['accountingHash'].'&financialYearReset">',
+				]),
 
 			\preaccounting\ImportLib::IGNORED_MISSING_BANK_ACCOUNT => s("Numéro de compte manquant sur la banque de l'opération bancaire rapprochée, <link>à renseigner ici</link>", [
 				'link' => '<a href="'.\structure\StructureUi::urlConnected('/bank/account:update', $eStructure).'&id='.$eElement['cashflow']['account']['id'].'">',
 			]),
 
-			\preaccounting\ImportLib::IGNORED_MISSING_WALLET_CONF => s("Numéros de compte des cagnottes non paramétrés, <link>à renseigner ici</link>", [
-				'link' => '<a href="/selling/configuration:updateWallet?id='.$eStructure['id'].'">',
+			\preaccounting\ImportLib::IGNORED_MISSING_WALLET_CONF => $eStructure->canManage()
+				? s("Numéros de compte des cagnottes non paramétrés, <link>à renseigner ici</link>", [
+					'link' => '<a href="/selling/configuration:updateWallet?id='.$eStructure['id'].'">',
+				])
+				: s("Numéros de compte des cagnottes non paramétrés"),
+
+			// Un acompte de la finale est réglé au cahier, que la déclaration ne connaît qu'une fois importé. Le lien mène là où
+			// la ligne avance : au cahier pour la valider, à l'import du cahier au mois de la ligne une fois validée. Les deux
+			// demandent le droit de lire le cahier, qu'a quiconque peut importer : sans lui, le texte reste sans lien
+			\preaccounting\ImportLib::IGNORED_DEPOSIT_REGISTER => ($eElement['eCashAwaited']['status'] === \cash\Cash::DRAFT)
+				? s("Validez votre cahier de caisse puis importez <link>le paiement du {date}</link> avant", [
+					'date' => \util\DateUi::numeric($eElement['eCashAwaited']['date'], \util\DateUi::DATE),
+					'link' => $eElement['eCashAwaited']['register']->canRead() ? '<a href="'.\cash\CashUi::getUrl($eElement['eCashAwaited']).'">' : '<span>',
+				])
+				: s("Importez <link>le paiement en caisse du {date}</link> avant", [
+					'date' => \util\DateUi::numeric($eElement['eCashAwaited']['date'], \util\DateUi::DATE),
+					'link' => $eElement['eCashAwaited']['register']->canRead() ? '<a href="'.$this->getDocumentMonthUrl($eStructure, $eElement['eFinancialYearDocument'], 'cash', $eElement['eCashAwaited']['date'], $eElement['eCashAwaited']['register']).'">' : '<span>',
+				]),
+
+			\preaccounting\ImportLib::IGNORED_DEPOSIT_UNPAID => self::getDepositUnpaidText($eElement['eDepositAwaited'] ?? $eElement['invoicing']['eDepositAwaited']),
+
+			// La liste des factures dit « Création en cours », ou « Création échouée », tant que la génération ne l'a pas numérotée
+			\preaccounting\ImportLib::IGNORED_INVOICE_UNNUMBERED => s("Facture en cours de création, <link>voir la facture</link>", [
+				'link' => '<a href="'.\selling\InvoiceUi::url(($eElement instanceof \selling\Invoice) ? $eElement : $eElement['invoice']).'">',
 			]),
 
-			// Seule une ligne de cahier de vente ou de facture le pose (`FecCashLib::generateSellingLines()`)
-			\preaccounting\ImportLib::IGNORED_ZERO_DOCUMENT => $eElement['sale']->notEmpty()
-				? s("Le client a réglé {amount} pour une vente à 0 €, <link>corrigez la vente</link> avant", [
-					'amount' => \util\TextUi::money($eElement['payment']['amountIncludingVat']),
-					'link' => '<a href="'.\selling\SaleUi::url($eElement['sale']).'">',
-				])
-				: s("Le client a réglé {amount} pour une facture à 0 €, <link>corrigez la facture</link> avant", [
-					'amount' => \util\TextUi::money($eElement['payment']['amountIncludingVat']),
-					'link' => '<a href="'.\selling\InvoiceUi::url($eElement['invoice']).'">',
-				]),
+			// Une ligne du cahier (`FecCashLib::generateSellingLines()`) ou un règlement (`FecPaymentLib::generate()`) le pose
+			\preaccounting\ImportLib::IGNORED_ZERO_DOCUMENT => $this->getZeroDocumentText($eElement, $eStructure, $forImport),
 
 			// Les causes des alertes de la fiche du client, qui choisit la contrepartie en société
 			\preaccounting\ImportLib::IGNORED_SELF_CONSUMPTION_FINANCIAL_YEAR => s("Client déclaré en autoconsommation, sans exercice comptable ouvert à cette date"),
-			\preaccounting\ImportLib::IGNORED_SELF_CONSUMPTION_ACCOUNT => s("Client déclaré en autoconsommation, dont le compte de contrepartie n'existe pas dans votre plan comptable, <link>voir la fiche du client</link>", [
-				'link' => '<a href="'.\selling\CustomerUi::url($eElement['sale']['customer']).'">',
-			]),
-			\preaccounting\ImportLib::IGNORED_SELF_CONSUMPTION_INACTIVE => s("Client déclaré en autoconsommation, dont le compte de contrepartie est désactivé, <link>voir la fiche du client</link>", [
-				'link' => '<a href="'.\selling\CustomerUi::url($eElement['sale']['customer']).'">',
-			]),
+			\preaccounting\ImportLib::IGNORED_SELF_CONSUMPTION_ACCOUNT => $eStructure->canSelling()
+				? s("Client déclaré en autoconsommation, dont le compte de contrepartie n'existe pas dans votre plan comptable, <link>voir la fiche du client</link>", [
+					'link' => '<a href="'.\selling\CustomerUi::url($eElement['sale']['customer']).'">',
+				])
+				: s("Client déclaré en autoconsommation, dont le compte de contrepartie n'existe pas dans votre plan comptable"),
+			\preaccounting\ImportLib::IGNORED_SELF_CONSUMPTION_INACTIVE => $eStructure->canSelling()
+				? s("Client déclaré en autoconsommation, dont le compte de contrepartie est désactivé, <link>voir la fiche du client</link>", [
+					'link' => '<a href="'.\selling\CustomerUi::url($eElement['sale']['customer']).'">',
+				])
+				: s("Client déclaré en autoconsommation, dont le compte de contrepartie est désactivé"),
 
 		};
 
 	}
 
-	/** L'écran du mois d'un document : celui des ventes pour une facture ou une vente, celui des achats pour une facture reçue */
-	private function getDocumentMonthUrl(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $type, string $date): string {
+	/**
+	 * Ce que la structure vérifie sur un règlement que l'import laisse de côté, avec l'écriture qui l'enregistre déjà
+	 * (\preaccounting\CashflowEntryLib::fillState()). L'écran du mois et la clôture disent la même phrase.
+	 */
+	public static function getEntryCheckText(\payment\Payment $ePayment, \structure\Structure $eStructure): string {
+
+		$piece = $ePayment['entryCheck'];
+
+		$arguments = [
+			'date' => \util\DateUi::numeric($piece['date'], \util\DateUi::DATE),
+			'link' => '<a href="'.self::getEnteredUrl($piece, $eStructure).'">',
+		];
+
+		$isPurchase = ($ePayment['source'] === \payment\Payment::INVOICING and $ePayment['invoicing']->isBuyer());
+
+		// Le livre des recettes n'a pas de compte de client ni de fournisseur
+		if($piece['eFinancialYear']->isCashReceipts()) {
+			return $isPurchase
+				? s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez l'achat et son montant", $arguments)
+				: s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez la vente et son montant", $arguments);
+		}
+
+		// Aucune déclaration ne prend la TVA restée en attente : son montant dit ce qui manque
+		if($ePayment['vatWaiting'] !== NULL) {
+
+			$arguments['amount'] = \util\TextUi::money($ePayment['vatWaiting']);
+
+			if($ePayment['vatAdvance'] !== NULL) {
+				return self::getAdvanceVatText($ePayment, $arguments);
+			}
+
+			return $isPurchase
+				? s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez l'achat et sa TVA de {amount} restée en attente", $arguments)
+				: s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez la vente et sa TVA de {amount} restée en attente", $arguments);
+
+		}
+
+		if($eStructure->conf()['hasVat']) {
+			return $isPurchase
+				? s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez l'achat, sa TVA et le compte du fournisseur", $arguments)
+				: s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez la vente, sa TVA et le compte du client", $arguments);
+		}
+
+		return $isPurchase
+			? s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez l'achat et le compte du fournisseur", $arguments)
+			: s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, vérifiez la vente et le compte du client", $arguments);
+
+	}
+
+	/**
+	 * L'écriture que la structure passe pour la TVA d'un acompte. Sous un autre numéro ou à un autre compte d'attente, l'import
+	 * du document déclarerait cette TVA une seconde fois, et sans son taux aucune déclaration ne la lit.
+	 */
+	private static function getAdvanceVatText(\payment\Payment $ePayment, array $arguments): string {
+
+		['number' => $number, 'rates' => $rates] = $ePayment['vatAdvance'];
+
+		if($rates !== []) {
+
+			$amounts = array_map(
+				fn(int|string $rate, float $amount) => s("{amount} à {rate} %", ['amount' => \util\TextUi::money($amount), 'rate' => \util\TextUi::number((float)$rate, NULL)]),
+				array_keys($rates), $rates
+			);
+			$amountLast = array_pop($amounts);
+
+			$arguments['amount'] = ($amounts === []) ? $amountLast : implode(', ', $amounts).' '.s("et").' '.$amountLast;
+
+		}
+
+		$arguments += [
+			'number' => encode($number),
+			'debit' => \account\AccountSetting::VAT_SELL_PENDING_CLASS,
+			'credit' => \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT,
+		];
+
+		if($ePayment['source'] === \payment\Payment::SALE) {
+			return ($number === '')
+				? s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, déclarez à la date de l'opération la TVA de la vente, {amount}, au débit du {debit} et au crédit du {credit}", $arguments)
+				: s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, déclarez à la date de l'opération la TVA de la vente {number}, {amount}, au débit du {debit} et au crédit du {credit}", $arguments);
+		}
+
+		return ($number === '')
+			? s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, déclarez à la date de l'opération la TVA de la facture, {amount}, au débit du {debit} et au crédit du {credit}", $arguments)
+			: s("Opération déjà en comptabilité avec <link>l'écriture du {date}</link>, déclarez à la date de l'opération la TVA de la facture {number}, {amount}, au débit du {debit} et au crédit du {credit}", $arguments);
+
+	}
+
+	/** L'écriture dans l'exercice qui la porte, qui n'est pas toujours celui de l'écran. */
+	private static function getEnteredUrl(array $piece, \structure\Structure $eStructure): string {
+		return \structure\StructureUi::urlJournal($eStructure, $piece['eFinancialYear']).'/livre-journal?hash='.$piece['hash'];
+	}
+
+	/**
+	 * L'acompte qu'une finale attend (InvoicingLib::getPaperDepositIds()), sur sa ligne à l'import et au refus du cahier de
+	 * caisse. Il est impayé ou payé en partie, et son règlement s'enregistre sur sa facture électronique, qui n'a pas de date.
+	 */
+	public static function getDepositUnpaidText(\selling\Invoice $eInvoiceDeposit): string {
+
+		return s("Enregistrez <link>le règlement complet de l'acompte du {date}</link> avant", [
+			'date' => \util\DateUi::numeric($eInvoiceDeposit['date'], \util\DateUi::DATE),
+			'link' => '<a href="'.\invoicing\InvoicingUi::url($eInvoiceDeposit['invoicing']).'">',
+		]);
+
+	}
+
+	/**
+	 * Une vente ou une facture de vente se corrige, et le rang mène à elle. Une facture électronique ne se corrige pas
+	 * depuis OTF : émise, le rang mène à elle, où son règlement se modifie ; reçue, son règlement naît d'un rapprochement
+	 * et ne se modifie pas (`Invoicing::acceptUpdatePayment()`), le rang mène à l'opération bancaire, où il s'annule.
+	 */
+	private function getZeroDocumentText(\Element $eElement, \structure\Structure $eStructure, bool $forImport): string {
+
+		$eDocument = $this->getZeroDocument($eElement);
+
+		if($eDocument instanceof \invoicing\Invoicing and $eDocument->isBuyer()) {
+			return s("<link>Annulez le rapprochement</link> de ce règlement, la facture vaut 0 €", [
+				'link' => '<a href="'.\bank\CashflowUi::url($eElement['cashflow']).'">',
+			]);
+		}
+
+		if($eDocument instanceof \selling\Sale and $eStructure->canSelling() === FALSE) {
+			return $forImport ?
+				s("Ce règlement ne peut pas être importé, la vente vaut 0 €") :
+				s("Ce règlement ne peut pas être exporté, la vente vaut 0 €");
+		}
+
+		$link = match($eDocument::class) {
+			\selling\Sale::class => '<a href="'.\selling\SaleUi::url($eDocument).'">',
+			\selling\Invoice::class => '<a href="'.\selling\InvoiceUi::url($eDocument).'">',
+			\invoicing\Invoicing::class => '<a href="'.\invoicing\InvoicingUi::url($eDocument).'">',
+		};
+
+		return match($eDocument::class) {
+			\selling\Sale::class => $forImport ?
+				s("<link>Corrigez la vente</link> pour pouvoir importer ce règlement", ['link' => $link]) :
+				s("<link>Corrigez la vente</link> pour pouvoir exporter ce règlement", ['link' => $link]),
+			\selling\Invoice::class => $forImport ?
+				s("<link>Corrigez la facture</link> pour pouvoir importer ce règlement", ['link' => $link]) :
+				s("<link>Corrigez la facture</link> pour pouvoir exporter ce règlement", ['link' => $link]),
+			\invoicing\Invoicing::class => $forImport ?
+				s("<link>Corrigez le règlement</link> pour pouvoir l'importer", ['link' => $link]) :
+				s("<link>Corrigez le règlement</link> pour pouvoir l'exporter", ['link' => $link]),
+		};
+
+	}
+
+	/**
+	 * Le total du document et ce qui en a été réglé, l'un sous l'autre : leur écart est ce qui retient le règlement.
+	 * L'opération bancaire du même montant se réduit à son lien, toute autre garde sa ligne.
+	 */
+	private function getZeroDocumentAmount(\Element $eElement, bool $withCashflow): string {
+
+		$eDocument = $this->getZeroDocument($eElement);
+
+		$total = match($eDocument::class) {
+			\selling\Sale::class => s("Total de la vente"),
+			\selling\Invoice::class, \invoicing\Invoicing::class => s("Total de la facture"),
+		};
+
+		// Une ligne du cahier garde son montant sans signe, comme ses voisines de l'écran, et dit par son libellé que l'argent
+		// est rendu au client
+		$isRefund = ($eElement instanceof \cash\Cash and $eElement['type'] === \cash\Cash::DEBIT);
+		$paid = $eElement['amountIncludingVat'];
+
+		$cashflow = ($withCashflow and $eElement instanceof \payment\Payment) ? $this->getCashflow($eElement) : '';
+
+		// Un mouvement débité est négatif, le règlement d'un achat ne l'est pas
+		$isSameAmount = ($cashflow !== '' and round(abs($eElement['cashflow']['amount']) - abs($paid), 2) === 0.0);
+
+		$h = '<div>';
+			$h .= '<span class="util-annotation">'.$total.'</span> ';
+			// Une vente sans article n'a pas de total, NULL (`SaleLib::recalculate()`)
+			$h .= \util\TextUi::money((float)$eDocument['priceIncludingVat'], precision: 2);
+		$h .= '</div>';
+
+		$h .= '<div>';
+			$h .= '<span class="util-annotation">'.($isRefund ? s("Remboursé") : s("Réglé")).'</span> ';
+			$h .= '<span data-sheet-amount>'.\util\TextUi::money($paid, precision: 2).'</span>';
+			if($isSameAmount) {
+				$h .= ' '.\bank\CashflowUi::getOperationLinkIcon($eElement['cashflow']);
+			}
+		$h .= '</div>';
+
+		if($cashflow !== '' and $isSameAmount === FALSE) {
+			$h .= '<div>'.$cashflow.'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Le document à 0 € d'un règlement, ou d'une ligne du cahier, qui n'a ce motif que pour une vente ou une facture de
+	 * vente (`FecCashLib::generateSellingLines()`). Un règlement de facture électronique garde sa facture de vente à côté
+	 * (`PaymentTransactionLib::associateInvoicing()`) : sa source dit lequel des deux il règle.
+	 */
+	private function getZeroDocument(\Element $eElement): \selling\Sale|\selling\Invoice|\invoicing\Invoicing {
+
+		if($eElement instanceof \payment\Payment) {
+			return $eElement->getElement();
+		}
+
+		return $eElement['sale']->notEmpty() ? $eElement['sale'] : $eElement['invoice'];
+
+	}
+
+	/**
+	 * L'écran du mois d'un document : celui des ventes pour une facture ou une vente, celui des achats pour une facture
+	 * reçue, celui du cahier pour une ligne de caisse, à l'adresse de sa carte dans la synthèse (PreaccountingUi::urlSource())
+	 */
+	private function getDocumentMonthUrl(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $type, string $date, \cash\Register $eRegister = new \cash\Register()): string {
 
 		$from = mb_substr($date, 0, 7).'-01';
 
@@ -1046,6 +1332,7 @@ Class SaleUi {
 		return match($type) {
 			'invoice', 'sale' => $url.'/import/ventes?type='.$type.'&from='.$from,
 			'invoicing' => $url.'/import/achats?from='.$from,
+			'cash' => $url.'/import/ventes?type=cash&from='.$from.'&register='.$eRegister['id'],
 		};
 
 	}

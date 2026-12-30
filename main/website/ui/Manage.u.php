@@ -6,28 +6,45 @@ class ManageUi {
 	public function __construct() {
 
 		\Asset::css('website', 'manage.css');
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 		\Asset::js('website', 'manage.js');
 
 	}
 
 	public function create(\structure\Structure $eStructure, ?string $name): string {
 
-		$start = '<p>'.s("Vous créez ici un site internet simple, que vous mettez à jour vous-même.").'</p>';
-		$start .= '<ul>';
-			$start .= '<li>'.s("Créez un nombre illimité de pages").'</li>';
-			$start .= '<li>'.s("Publiez les actualités de votre activité").'</li>';
-			$start .= '<li>'.s("Intégrez vos boutiques en ligne").'</li>';
-			$start .= '<li>'.s("Compatibilité avec les ordinateurs et les mobiles").'</li>';
-		$start .= '</ul>';
+		if($eStructure->isAmap()) {
+
+			$title = s("Le site internet de votre AMAP");
+
+			$start = '<p>'.s("Présentez votre AMAP à ceux qui veulent la rejoindre.").'</p>';
+
+			// Ce que `amap\WidgetUi::getManageLinks()` propose aux pages du site.
+			$tool = ['calendar-week', s("Vos producteurs et vos distributions"), s("Vos pages peuvent afficher la liste des producteurs et le calendrier des distributions, à jour de vos changements."), 'amap'];
+
+		} else {
+
+			$title = s("Créez votre site internet avec {siteName}");
+
+			$start = '<p>'.s("Vous mettez à jour votre site internet vous-même.").'</p>';
+			$start .= '<ul>';
+				$start .= '<li>'.s("Créez un nombre illimité de pages").'</li>';
+				$start .= '<li>'.s("Publiez les actualités de votre activité").'</li>';
+				$start .= '<li>'.s("Intégrez vos boutiques en ligne").'</li>';
+				$start .= '<li>'.s("Compatibilité avec les ordinateurs et les mobiles").'</li>';
+			$start .= '</ul>';
+
+			$tool = ['shop', s("Vos boutiques dans votre site"), s("Vos boutiques en ligne prennent place dans les pages de votre site."), 'commercialisation'];
+
+		}
 
 		$h = \main\DesignUi::getStartPoster(
-			title: s("Créez facilement votre site internet avec {siteName}"),
+			title: $title,
 			word: s("site internet"),
 			content: $start,
 			tools: [
-				['hand-thumbs-up', s("Facile à mettre à jour"), s("Vous ajoutez autant de pages et d'actualités que vous voulez, lisibles sur ordinateur et sur mobile."), 'commercialisation'],
-				['shop', s("Vos boutiques dans votre site"), s("Vos boutiques en ligne prennent place dans les pages de votre site."), 'commercialisation'],
+				['hand-thumbs-up', s("Pages et actualités"), s("Vous ajoutez autant de pages et d'actualités que vous voulez, lisibles sur ordinateur et sur mobile."), 'commercialisation'],
+				$tool,
 			],
 			toolsLayout: 'cards'
 		);
@@ -135,12 +152,12 @@ class ManageUi {
 
 			$h .= '<div class="util-block-todo">';
 				$h .= '<p>'.s("Pour intégrer un formulaire de contact sur votre site internet, renseignez d'abord l'adresse e-mail de votre structure.").'</p>';
-				$h .= '<a href="/structure/structure:update?id='.$eWebsite['structure']['id'].'" class="btn">'.s("Configurer maintenant").'</a>';
+				$h .= '<a href="/structure/structure:update?id='.$eWebsite['structure']['id'].'" class="btn">'.s("Renseigner l'adresse e-mail").'</a>';
 			$h .= '</div>';
 
 		} else {
 
-			$h .= '<p>'.s("Pour réaliser l'intégration du formulaire, il vous suffit d'ajouter le code ci-dessous sur n'importe quelle page de votre site").'</p>';
+			$h .= '<p>'.s("Pour intégrer le formulaire, ajoutez ce code sur une page de votre site.").'</p>';
 
 			$h .= '<code>@contactForm</code>';
 
@@ -183,12 +200,12 @@ class ManageUi {
 
 			$h .= '<div class="util-block-todo">';
 				$h .= '<p>'.s("Pour intégrer un formulaire d'inscription à votre lettre d'information sur votre site internet, renseignez d'abord l'adresse e-mail de votre structure.").'</p>';
-				$h .= '<a href="/structure/structure:update?id='.$eWebsite['structure']['id'].'" class="btn">'.s("Configurer maintenant").'</a>';
+				$h .= '<a href="/structure/structure:update?id='.$eWebsite['structure']['id'].'" class="btn">'.s("Renseigner l'adresse e-mail").'</a>';
 			$h .= '</div>';
 
 		} else {
 
-			$h .= '<p>'.s("Pour réaliser l'intégration du formulaire, il vous suffit d'ajouter le code ci-dessous sur n'importe quelle page de votre site").'</p>';
+			$h .= '<p>'.s("Pour intégrer le formulaire, ajoutez ce code sur une page de votre site.").'</p>';
 
 			$h .= '<code>@newsletterForm</code>';
 
@@ -219,8 +236,8 @@ class ManageUi {
 		$items = '<a href="/website/manage:update?structure='.$eWebsite['structure']['id'].'&id='.$eWebsite['id'].'" class="dropdown-item">'.s("Paramétrer le site").'</a>';
 		$items .= '<a href="'.WebsiteUi::url($eWebsite['eWebsiteDomain'], internalDomain: TRUE).'?customize=1" class="dropdown-item">'.s("Personnaliser l'apparence du site").$this->getDesignStamp($eWebsite, menu: TRUE).'</a>';
 		$items .= match($eWebsite['eWebsiteDomain']['status']) {
-			\reference\WebsiteDomain::INACTIVE => '<a data-ajax="/website/manage:doUpdateStatus" post-structure="'.$eWebsite['structure']['id'].'" post-id="'.$eWebsite['id'].'" post-status="'.\reference\WebsiteDomain::ACTIVE.'" class="dropdown-item" data-confirm="'.s("Le site sera rendu accessible au public, voulez-vous continuer ?").'">'.s("Mettre en ligne le site").'</a>',
-			\reference\WebsiteDomain::ACTIVE => '<a data-ajax="/website/manage:doUpdateStatus" post-structure="'.$eWebsite['structure']['id'].'" post-id="'.$eWebsite['id'].'" post-status="'.\reference\WebsiteDomain::INACTIVE.'" class="dropdown-item" data-confirm="'.s("Le site deviendra inaccessible au public, voulez-vous continuer ?").'">'.s("Mettre hors ligne le site").'</a>'
+			\reference\WebsiteDomain::INACTIVE => '<a data-ajax="/website/manage:doUpdateStatus" post-structure="'.$eWebsite['structure']['id'].'" post-id="'.$eWebsite['id'].'" post-status="'.\reference\WebsiteDomain::ACTIVE.'" class="dropdown-item" data-confirm="'.s("Mettre en ligne le site ? Il sera accessible au public.").'">'.s("Mettre en ligne le site").'</a>',
+			\reference\WebsiteDomain::ACTIVE => '<a data-ajax="/website/manage:doUpdateStatus" post-structure="'.$eWebsite['structure']['id'].'" post-id="'.$eWebsite['id'].'" post-status="'.\reference\WebsiteDomain::INACTIVE.'" class="dropdown-item" data-confirm="'.s("Mettre hors ligne le site ? Il ne sera plus accessible au public.").'">'.s("Mettre hors ligne le site").'</a>'
 		};
 		$items .= '<div class="dropdown-subtitle">'.s("Intégrer un formulaire sur le site internet").'</div>';
 		$items .= '<a href="/website/manage:contact?structure='.$eWebsite['structure']['id'].'&id='.$eWebsite['id'].'" class="dropdown-item">'.\Asset::icon('arrow-right').' '.s("Formulaire de contact").'</a>';
@@ -232,7 +249,7 @@ class ManageUi {
 		}
 		$items .= '<div class="dropdown-divider"></div>';
 		$items .= '<div class="dropdown-subtitle">'.\Asset::icon('exclamation-circle').'  '.s("Zone de danger").'  '.\Asset::icon('exclamation-circle').'</div>';
-		$items .= '<a data-ajax="/website/manage:doDelete" post-structure="'.$eWebsite['structure']['id'].'" post-id="'.$eWebsite['id'].'" class="dropdown-item" data-confirm="'.s("Le site ainsi que toutes les données seront supprimées, êtes-vous sûr de vouloir continuer ?").'">'.s("Supprimer définitivement le site").'</a>';
+		$items .= '<a data-ajax="/website/manage:doDelete" post-structure="'.$eWebsite['structure']['id'].'" post-id="'.$eWebsite['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer définitivement le site et toutes ses données ?").'">'.s("Supprimer définitivement le site").'</a>';
 
 		return \main\DesignUi::getPageHeader(
 			s("Site internet"),
@@ -255,6 +272,7 @@ class ManageUi {
 		) {
 
 			$analyze = analyze_url('https://'.$eWebsiteDomain['domain']);
+			$hasCommunity = (\main\ForumUi::url('home') !== NULL);
 
 			$h .= '<div class="util-block-info">';
 				$h .= '<h4>'.s("Configurer votre nom de domaine {value}", encode($eWebsiteDomain['domain'])).'</h4>';
@@ -262,7 +280,7 @@ class ManageUi {
 				$h .= '<pre class="website-domain-dns text-break mb-1">';
 					$h .= '<b>www 10800 IN CNAME www.'.\Lime::getDomain().'.</b>';
 				$h .= '</pre>';
-				$h .= '<p>'.s("Le plus souvent, le fournisseur chez qui vous avez acheté votre nom de domaine vous propose un formulaire simplifié pour ajouter un type <b>CNAME</b>. Si vous n'êtes pas à l'aise avec ces instructions, nous vous conseillons de vous faire aider. Une fois les DNS modifiés et propagés, la configuration de votre nom de domaine se terminera automatiquement. Cette étape peut prendre plusieurs heures. Il est possible de demander de l'aide sur le <b>Discord</b> de {siteName}.").'</p>';
+				$h .= '<p>'.s("Le plus souvent, le fournisseur chez qui vous avez acheté votre nom de domaine vous propose un formulaire simplifié pour ajouter un type <b>CNAME</b>. Si ces instructions ne vous sont pas familières, faites-vous aider. Une fois les DNS modifiés et propagés, la configuration de votre nom de domaine se termine automatiquement, parfois après plusieurs heures.").($hasCommunity ? ' '.s("Vous pouvez demander de l'aide dans la <b>communauté {siteName}</b>.") : '').'</p>';
 				$h .= '<p>'.s("Pour configurer votre domaine principal <b>{value}</b> vers votre site, vous pouvez utiliser une redirection, fonctionnalité proposée par la plupart des fournisseurs de noms de domaine.", $analyze['domain']).'</p>';
 			$h .= '</div>';
 
@@ -354,7 +372,7 @@ class ManageUi {
 		[$title, $text] = match($eWebsite['card']['state']) {
 			\main\CustomizeLib::NEW => [
 				s("Personnalisez l'apparence de votre site"),
-				s("+10 thèmes disponibles et des millions de combinaisons possibles !")
+				s("Choisissez un thème, vos couleurs et vos polices.")
 			],
 			\main\CustomizeLib::ENDING => [
 				s("Personnalisez l'apparence de votre site"),
@@ -479,12 +497,12 @@ class ManageUi {
 						if($eWebpage->acceptUpdateStatus()) {
 							$items .= match($eWebpage['status']) {
 								Webpage::INACTIVE => '<a data-ajax="/website/webpage:doUpdateStatus" post-structure="'.$eWebpage['structure']['id'].'" post-id="'.$eWebpage['id'].'" post-status="'.Webpage::ACTIVE.'" class="dropdown-item">'.s("Mettre en ligne la page").'</a>',
-								Webpage::ACTIVE => '<a data-ajax="/website/webpage:doUpdateStatus" post-structure="'.$eWebpage['structure']['id'].'" post-id="'.$eWebpage['id'].'" post-status="'.Webpage::INACTIVE.'" class="dropdown-item" data-confirm="'.s("La page deviendra inaccessible au public, voulez-vous continuer ?").'">'.s("Mettre hors ligne la page").'</a>'
+								Webpage::ACTIVE => '<a data-ajax="/website/webpage:doUpdateStatus" post-structure="'.$eWebpage['structure']['id'].'" post-id="'.$eWebpage['id'].'" post-status="'.Webpage::INACTIVE.'" class="dropdown-item" data-confirm="'.s("Mettre hors ligne la page ? Elle ne sera plus accessible au public.").'">'.s("Mettre hors ligne la page").'</a>'
 							};
 						}
 						if($eWebpage->assertDelete()) {
 							$items .= '<div class="dropdown-divider"></div>';
-							$items .= '<a data-ajax="/website/webpage:doDelete" post-structure="'.$eWebpage['structure']['id'].'" post-id="'.$eWebpage['id'].'" class="dropdown-item" data-confirm="'.s("La page ainsi que toutes les données qui s'y trouvent seront supprimées, êtes-vous sûr de vouloir continuer ?").'">'.s("Supprimer définitivement la page").'</a>';
+							$items .= '<a data-ajax="/website/webpage:doDelete" post-structure="'.$eWebpage['structure']['id'].'" post-id="'.$eWebpage['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer définitivement la page et son contenu ?").'">'.s("Supprimer définitivement la page").'</a>';
 						}
 
 						$h .= \main\DesignUi::getGear($items, s("Page"));
@@ -520,7 +538,7 @@ class ManageUi {
 
 		return match($eWebpage['status']) {
 			Webpage::INACTIVE => \main\DesignUi::getListSwipeAction('toggle-on', s("Mettre en ligne"), 'success', $attributes.' post-status="'.Webpage::ACTIVE.'"'),
-			Webpage::ACTIVE => \main\DesignUi::getListSwipeAction('toggle-off', s("Mettre hors ligne"), 'primary', $attributes.' post-status="'.Webpage::INACTIVE.'" data-confirm="'.s("La page deviendra inaccessible au public, voulez-vous continuer ?").'"')
+			Webpage::ACTIVE => \main\DesignUi::getListSwipeAction('toggle-off', s("Mettre hors ligne"), 'primary', $attributes.' post-status="'.Webpage::INACTIVE.'" data-confirm="'.s("Mettre hors ligne la page ? Elle ne sera plus accessible au public.").'"')
 		};
 
 	}
@@ -531,54 +549,53 @@ class ManageUi {
 			return '<div class="util-empty">'.s("Il n'y a aucune page à afficher.").'</div>';
 		}
 
-		$h = '';
-
-		if(
-			$cMenu->notEmpty() and
-			$cMenu->count() < 5
-		) {
-
-			$h .= \main\DesignUi::getCallout('info', s("Faites glisser une entrée par sa poignée pour la déplacer, ou déposez-la sous une autre pour en faire un sous-menu."));
-
-		}
-
-		$h .= '<div id="website-menu-editor" class="website-menu-editor" data-structure="'.$eWebsite['structure']['id'].'" data-website="'.$eWebsite['id'].'" onrender="WebsiteManage.initMenuEditor()">';
+		$h = '<div id="website-menu-editor" data-structure="'.$eWebsite['structure']['id'].'" data-website="'.$eWebsite['id'].'" onrender="WebsiteManage.initMenuEditor()">';
 
 			if($cMenu->empty()) {
+
 				$h .= '<div class="util-empty">'.s("Votre menu est vide.").'</div>';
+
+			} else {
+
+				$h .= '<div class="util-stack util-stack-xs util-deck-rows-sm-down" data-menu-list>';
+
+					foreach($cMenu as $eMenu) {
+						$h .= $this->getMenuItem($eWebsite, $eMenu, $eMenu['cMenuChild'], $cWebpage);
+					}
+
+				$h .= '</div>';
+
 			}
 
-			$h .= '<ul class="website-menu-editor-list">';
-
-				foreach($cMenu as $eMenu) {
-
-					$h .= '<li class="website-menu-editor-item" data-id="'.$eMenu['id'].'">';
-
-						$h .= $this->getMenuEntry($eWebsite, $eMenu, $cWebpage);
-
-						$h .= '<div class="util-deck-branch">';
-
-							$h .= '<ul class="website-menu-editor-list website-menu-editor-children util-drag-zone" data-parent="'.$eMenu['id'].'" data-label="'.s("Déposer ici pour placer comme sous-menu de « {value} »", encode($eMenu['label'])).'">';
-
-								foreach($eMenu['cMenuChild'] as $eMenuChild) {
-
-									$h .= '<li class="website-menu-editor-item" data-id="'.$eMenuChild['id'].'">';
-										$h .= $this->getMenuEntry($eWebsite, $eMenuChild, $cWebpage);
-									$h .= '</li>';
-
-								}
-
-							$h .= '</ul>';
-
-						$h .= '</div>';
-
-					$h .= '</li>';
-
-				}
-
-			$h .= '</ul>';
-
 			$h .= $this->getMenuAdd($eWebsite);
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Une entrée et les entrées de son sous-menu. Celle d'un sous-menu a aussi sa liste, vide et cachée : sortie du
+	 * sous-menu, elle peut en porter un sans rechargement.
+	 */
+	protected function getMenuItem(Website $eWebsite, Menu $eMenu, \Collection $cMenuChild, \Collection $cWebpage): string {
+
+		$h = '<div data-menu="'.$eMenu['id'].'" data-menu-name="'.encode($eMenu['label']).'">';
+
+			$h .= $this->getMenuEntry($eWebsite, $eMenu, $cMenuChild, $cWebpage);
+
+			$h .= '<div class="util-deck-branch">';
+
+				$h .= '<div class="util-stack util-stack-xs util-drag-zone website-menu-editor-children" data-menu-list>';
+
+					foreach($cMenuChild as $eMenuChild) {
+						$h .= $this->getMenuItem($eWebsite, $eMenuChild, new \Collection(), $cWebpage);
+					}
+
+				$h .= '</div>';
+
+			$h .= '</div>';
 
 		$h .= '</div>';
 
@@ -618,29 +635,103 @@ class ManageUi {
 
 	}
 
-	protected function getMenuAddList(Website $eWebsite, Menu $eMenuParent = new Menu()): string {
-
-		$parent = $eMenuParent->empty() ? '' : '&parent='.$eMenuParent['id'];
-		$url = '/website/menu:create?structure='.$eWebsite['structure']['id'];
+	protected function getMenuAddList(Website $eWebsite, Menu $eMenuParent = new Menu(), ?string $title = NULL): string {
 
 		$h = '<div class="dropdown-list">';
-			$h .= '<div class="dropdown-title">';
-				if($eMenuParent->notEmpty()) {
-					$h .= s("Ajouter à ce sous-menu");
-				} else {
-					$h .= s("Ajouter au menu");
-				}
-			$h .= '</div>';
-			$h .= '<a href="'.$url.'&for=webpage'.$parent.'" class="dropdown-item">'.s("Un lien une page de votre site").'</a>';
-			$h .= '<a href="'.$url.'&for=url'.$parent.'" class="dropdown-item">'.s("Un lien un autre site internet").'</a>';
-			$h .= '<a href="'.$url.'&for=label'.$parent.'" class="dropdown-item">'.s("Un texte sans lien").'</a>';
+			$h .= '<div class="dropdown-title">'.($title ?? ($eMenuParent->empty() ? s("Ajouter au menu") : s("Ajouter à ce sous-menu"))).'</div>';
+			$h .= $this->getMenuAddItems($eWebsite, $eMenuParent);
 		$h .= '</div>';
 
 		return $h;
 
 	}
 
-	protected function getMenuEntry(Website $eWebsite, Menu $eMenu, \Collection $cWebpage): string {
+	protected function getMenuAddItems(Website $eWebsite, Menu $eMenuParent): string {
+
+		$parent = $eMenuParent->empty() ? '' : '&parent='.$eMenuParent['id'];
+		$url = '/website/menu:create?structure='.$eWebsite['structure']['id'];
+
+		$h = '<a href="'.$url.'&for=webpage'.$parent.'" class="dropdown-item">'.s("Un lien vers une page de votre site").'</a>';
+		$h .= '<a href="'.$url.'&for=url'.$parent.'" class="dropdown-item">'.s("Un lien vers un autre site internet").'</a>';
+		$h .= '<a href="'.$url.'&for=label'.$parent.'" class="dropdown-item">'.s("Un texte sans lien").'</a>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Une entrée gagne ou perd son sous-menu sans rechargement : les deux libellés sont rendus, et
+	 * `WebsiteManage.refreshMenu()` montre le bon.
+	 */
+	protected function getMenuAddTitle(): string {
+		return '<span data-menu-single>'.s("Créer un sous-menu").'</span><span data-menu-parent>'.s("Ajouter à ce sous-menu").'</span>';
+	}
+
+	/**
+	 * Le menu que la ligne d'une entrée ouvre au téléphone. Tous les gestes sont rendus, une entrée changeant de place
+	 * sans rechargement : à l'ouverture, `WebsiteManage.fillMenu()` ne montre que ceux de sa place, et liste les entrées
+	 * qui peuvent la recevoir.
+	 */
+	protected function getMenuGear(Website $eWebsite, Menu $eMenu, \Collection $cMenuChild): string {
+
+		$items = $eMenu->quick('label', s("Renommer"), 'dropdown-item');
+
+		if($eMenu['webpage']->empty() and $eMenu['url'] !== NULL) {
+			$items .= '<a href="'.encode($eMenu['url']).'" target="_blank" class="dropdown-item">'.s("Ouvrir le lien").'</a>';
+		}
+
+		$items .= $this->getMenuGroup('data-menu-root', $this->getMenuAddTitle());
+		$items .= '<div class="dropdown-item-group-items" data-menu-root>'.$this->getMenuAddItems($eWebsite, $eMenu).'</div>';
+
+		$items .= $this->getMenuGroup('data-menu-places', s("Déplacer dans le sous-menu de"));
+		$items .= '<div class="dropdown-item-group-items"></div>';
+
+		$items .= '<a class="dropdown-item" data-menu-leave>'.s("Sortir du sous-menu").'</a>';
+		$items .= '<div class="dropdown-divider"></div>';
+		$items .= '<a '.$this->getMenuDelete($eMenu, $cMenuChild).' class="dropdown-item">'.s("Retirer du menu").'</a>';
+
+		return \main\DesignUi::getGear($items, encode($eMenu['label']), rowMenu: TRUE);
+
+	}
+
+	protected function getMenuGroup(string $attribute, string $label): string {
+
+		$h = '<a class="dropdown-item dropdown-item-group" data-dropdown-keep '.$attribute.' '.attr('onclick', 'this.classList.toggle("dropdown-item-group-open")').'>';
+			$h .= $label.' <span class="dropdown-item-group-chevron">'.\Asset::icon('chevron-down').'</span>';
+		$h .= '</a>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les gestes que le glissé d'une ligne découvre au téléphone, qui sont aussi dans son menu.
+	 */
+	protected function getMenuSwipe(Website $eWebsite, Menu $eMenu, \Collection $cMenuChild): string {
+
+		$buttons = \main\DesignUi::getListSwipeAction('plus-lg', s("Sous-menu"), 'secondary', 'data-dropdown="bottom-end" data-menu-root');
+		$buttons .= $this->getMenuAddList($eWebsite, $eMenu, $this->getMenuAddTitle());
+		$buttons .= \main\DesignUi::getListSwipeAction('trash', s("Retirer"), 'danger', $this->getMenuDelete($eMenu, $cMenuChild));
+
+		return \main\DesignUi::getListSwipe($buttons, 'div');
+
+	}
+
+	/**
+	 * Le retrait d'une entrée. Sa question dit si un sous-menu part avec elle : `WebsiteManage.refreshMenu()` la choisit,
+	 * une entrée gagnant ou perdant son sous-menu sans rechargement.
+	 */
+	protected function getMenuDelete(Menu $eMenu, \Collection $cMenuChild): string {
+
+		$label = encode($eMenu['label']);
+		$single = s("Retirer « {value} » du menu ?", $label);
+		$parent = s("Retirer « {value} » et son sous-menu ?", $label);
+
+		return 'data-ajax="/website/menu:doDelete" post-structure="'.$eMenu['structure']['id'].'" post-id="'.$eMenu['id'].'" data-confirm="'.($cMenuChild->empty() ? $single : $parent).'" data-menu-confirm-single="'.$single.'" data-menu-confirm-parent="'.$parent.'"';
+
+	}
+
+	protected function getMenuEntry(Website $eWebsite, Menu $eMenu, \Collection $cMenuChild, \Collection $cWebpage): string {
 
 		$badge = '';
 		$target = '';
@@ -664,20 +755,24 @@ class ManageUi {
 			$target = \Asset::icon('box-arrow-up-right').' <a href="'.encode($eMenu['url']).'" target="_blank">'.encode($eMenu['url']).'</a>';
 		}
 
-		$h = '<div class="util-deck website-menu-editor-entry">';
+		$h = '<div class="util-deck util-table-row-open">';
 
 			$eMenu->setQuickAttribute('structure', $eMenu['structure']['id']);
 
 			$buttons = $this->getMenuAddChild($eWebsite, $eMenu);
-			$buttons .= '<a data-ajax="/website/menu:doDelete" post-structure="'.$eMenu['structure']['id'].'" post-id="'.$eMenu['id'].'" class="btn btn-only-icon btn-outline-primary" data-confirm="'.s("L'entrée sera retirée du menu, avec son sous-menu s'il en a un. Voulez-vous continuer ?").'">'.\Asset::icon('trash').'</a>';
+			$buttons .= '<a '.$this->getMenuDelete($eMenu, $cMenuChild).' class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('trash').'</a>';
 
 			$h .= \main\DesignUi::getDeckHeadVisual(
 				\main\DesignUi::getDragHandle(),
 				$eMenu->quick('label', encode($eMenu['label'])).$badge,
 				more: ($target === '') ? '' : '<p class="website-menu-editor-target">'.$target.'</p>',
 				aside: $buttons,
-				asideAttributes: ['class' => 'website-menu-editor-buttons']
+				// Le téléphone range les deux boutons dans le menu de la ligne, avec d'autres gestes : le CSS ne fait pas d'un bouton une ligne de menu
+				after: '<div class="util-deck-aside hide-md-up">'.$this->getMenuGear($eWebsite, $eMenu, $cMenuChild).'</div>',
+				asideAttributes: ['class' => 'website-menu-editor-buttons hide-sm-down']
 			);
+
+			$h .= $this->getMenuSwipe($eWebsite, $eMenu, $cMenuChild);
 
 		$h .= '</div>';
 
@@ -775,10 +870,10 @@ class ManageUi {
 								$items = '<a href="/website/news:update?structure='.$eNews['structure']['id'].'&id='.$eNews['id'].'" class="dropdown-item">'.s("Modifier").'</a>';
 								$items .= match($eNews['status']) {
 									News::DRAFT => '<a data-ajax="/website/news:doUpdateStatus" post-structure="'.$eNews['structure']['id'].'" post-id="'.$eNews['id'].'" post-status="'.News::READY.'" class="dropdown-item">'.s("Passer de brouillon à prête").'</a>',
-									News::READY => '<a data-ajax="/website/news:doUpdateStatus" post-structure="'.$eNews['structure']['id'].'" post-id="'.$eNews['id'].'" post-status="'.News::DRAFT.'" class="dropdown-item" data-confirm="'.s("L'actualité deviendra inaccessible au public, voulez-vous continuer ?").'">'.s("Revenir en brouillon").'</a>'
+									News::READY => '<a data-ajax="/website/news:doUpdateStatus" post-structure="'.$eNews['structure']['id'].'" post-id="'.$eNews['id'].'" post-status="'.News::DRAFT.'" class="dropdown-item" data-confirm="'.s("Repasser l'actualité en brouillon ? Elle ne sera plus accessible au public.").'">'.s("Revenir en brouillon").'</a>'
 								};
 								$items .= '<div class="dropdown-divider"></div>';
-								$items .= '<a data-ajax="/website/news:doDelete" post-structure="'.$eNews['structure']['id'].'" post-id="'.$eNews['id'].'" class="dropdown-item" data-confirm="'.s("L'actualité sera supprimée, êtes-vous sûr de vouloir continuer ?").'">'.s("Supprimer définitivement").'</a>';
+								$items .= '<a data-ajax="/website/news:doDelete" post-structure="'.$eNews['structure']['id'].'" post-id="'.$eNews['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer définitivement cette actualité ?").'">'.s("Supprimer définitivement").'</a>';
 
 								$h .= \main\DesignUi::getGear($items, s("Actualité"));
 							$h .= '</td>';

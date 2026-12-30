@@ -28,11 +28,19 @@ new AdaptativeView('/amap/{id@int}/contrats/{contract@int}/souscrire', function(
 
 		echo $uiSubscription->getRefused($data->eStructure, $data->eContract, $data->refusal, $data->closedAt, $data->enrollUntilAt);
 
+	} else if($data->isExhausted) {
+
+		$t->title = $data->eContract['name'];
+
+		$t->mainTitle = $uiSubscription->getRefusedHeader($data->eStructure, $data->eContract);
+
+		echo $uiSubscription->getExhausted($data->eStructure, $data->eContract, $data->eSubscription['cDistributionClosed']);
+
 	} else {
 
 		$t->title = s("M'inscrire · {value}", $data->eContract['name']);
 
-		$t->mainTitle = $uiSubscription->getSubscribeHeader($data->eContract, $data->cDistributionRemaining->count(), $data->distributionsStartAt, $data->distributionsEndAt);
+		$t->mainTitle = $uiSubscription->getSubscribeHeader($data->eContract, $data->eContractWaiting, $data->cDistributionRemaining->count(), $data->distributionsStartAt, $data->distributionsEndAt);
 
 		if($data->membershipMissing) {
 			echo $uiSubscription->getSubscribeMembershipMissing($data->eStructure, $data->eConfiguration);
@@ -55,16 +63,18 @@ new AdaptativeView('/amap/{id@int}/souscriptions/{subscription@int}', function($
 
 	$uiSubscription = new \amap\SubscriptionUi();
 
-	$t->mainTitle = $uiSubscription->getSubscriptionHeader($data->eStructure, $data->eSubscription, $data->eSubscriptionRequest, $data->eSubscriptionRequestStop, sign: $data->renewal === FALSE);
+	$t->mainTitle = $uiSubscription->getSubscriptionHeader($data->eStructure, $data->eSubscription, sign: $data->renewal === FALSE);
+
+	$actions = \amap\SubscriptionUi::getMemberActions($data->eSubscription, $data->eSubscriptionRequest, $data->eSubscriptionRequestStop, $data->eSubscriptionInvitation);
 
 	if($data->renewal) {
-		echo $uiSubscription->getMemberRecord($data->eSubscription);
+		echo $uiSubscription->getMemberRecord($data->eSubscription, $actions);
 		echo $uiSubscription->getRenewal($data->eSubscription, $data->counts, $data->placeFreeFrom);
 		return;
 	}
 
 	if($data->draftClosed) {
-		echo $uiSubscription->getDraftClosed($data->eStructure);
+		echo $uiSubscription->getDraftClosed($data->eStructure, $data->eSubscription['contract']->getNewSubscriptionRefusal());
 		return;
 	}
 
@@ -72,7 +82,7 @@ new AdaptativeView('/amap/{id@int}/souscriptions/{subscription@int}', function($
 	echo new \amap\SubscriptionRequestUi()->getRefusedMember($data->eSubscription, $data->eSubscriptionRequestRefused);
 	echo new \amap\SubscriptionInvitationUi()->getHolder($data->eSubscriptionInvitation, $data->eSubscriptionInvitationLast);
 
-	echo $uiSubscription->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, eSubscriptionInvitation: $data->eSubscriptionInvitation);
+	echo $uiSubscription->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, actions: $actions);
 
 });
 
@@ -111,6 +121,16 @@ $viewEnroll = function($data, DynamicTemplate $t) use ($template) {
 
 	$t->mainTitle = $uiSubscription->getEnrollHeader($data->eStructure, $data->eContract, $data->cDistributionRemaining->count(), $data->distributionsStartAt, $data->distributionsEndAt, $data->eCustomerOrigin, level: $t->getTitleLevel(), help: $data->help);
 
+	if($data->refusal !== NULL) {
+		echo $uiSubscription->getEnrollRefused($data->eSubscription, $data->refusal);
+		return;
+	}
+
+	if($data->isExhausted) {
+		echo $uiSubscription->getEnrollExhausted();
+		return;
+	}
+
 	if($data->contractFull) {
 		echo $uiSubscription->getEnrollFull($data->eStructure, $data->eContract);
 		return;
@@ -129,13 +149,13 @@ new AdaptativeView('/ferme/{id}/producteurs/{producer}/contrats/{contract@int}/i
 
 $viewSubscription = function($data, DynamicTemplate $t) use ($template) {
 
-	$t->title = $data->eSubscription['customer']->getName().' · '.$data->eSubscription['contract']['name'];
+	$t->title = $data->eSubscription->getCustomerNamed($data->side)->getName().' · '.$data->eSubscription['contract']['name'];
 
 	$template($t, $data->bureau, $data->eCustomerOrigin);
 
 	$uiSubscription = new \amap\SubscriptionUi();
 
-	$t->mainTitle = $uiSubscription->getHeader($data->eStructure, $data->eSubscription, $data->countsByDeliveryDate, $data->side, $data->eCustomerOrigin, level: $t->getTitleLevel(), eSubscriptionRequestRefusedCancel: $data->eSubscriptionRequestRefusedCancel);
+	$t->mainTitle = $uiSubscription->getHeader($data->eStructure, $data->eSubscription, $data->side, $data->eCustomerOrigin, level: $t->getTitleLevel(), eSubscriptionRequestRefusedCancel: $data->eSubscriptionRequestRefusedCancel);
 
 	echo match($data->side) {
 		\amap\Contract::PRODUCER => new \amap\SubscriptionRequestUi()->getRefusedProducer($data->eSubscriptionRequestRefusedCancel).new \amap\SubscriptionRequestUi()->getProducer($data->cSubscriptionRequest),
@@ -153,7 +173,7 @@ $viewSubscription = function($data, DynamicTemplate $t) use ($template) {
 		});
 	}
 
-	echo $uiSubscription->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, $data->side);
+	echo $uiSubscription->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, $data->side, \amap\SubscriptionUi::getActions($data->eSubscription, $data->countsByDeliveryDate['delivered'], $data->side));
 
 };
 
@@ -166,6 +186,16 @@ new AdaptativeView('sign', function($data, PanelTemplate $t) {
 
 new AdaptativeView('updateProduct', function($data, PanelTemplate $t) {
 	return new \amap\SubscriptionUi()->updateProduct($data->e);
+});
+
+new JsonView('plannedProduct', function($data, AjaxTemplate $t) {
+
+	if($data->fw !== NULL) {
+		$t->js()->errors($data->fw);
+	}
+
+	$t->qs('#subscription-product-changes')->innerHtml(new \amap\SubscriptionUi()->getProductChanges($data->e));
+
 });
 
 new AdaptativeView('updateSecond', function($data, PanelTemplate $t) {
@@ -186,7 +216,11 @@ new JsonView('doUpdateOrder', function($data, AjaxTemplate $t) {
 
 	// Le côté refait les premiers rangs de la fiche du collectif (`getSigned()`) et la grille qui le reposte. Seule la
 	// commande par date s'enregistre ici (`acceptUpdateOrder()`), et sa grille ne mène à aucun panneau de l'absence.
-	$t->qs('#subscription-body')->outerHtml(new \amap\SubscriptionUi()->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, $data->side, $data->eSubscriptionInvitation));
+	$actions = $data->forProducer
+		? \amap\SubscriptionUi::getActions($data->eSubscription, $data->countsByDeliveryDate['delivered'], $data->side)
+		: \amap\SubscriptionUi::getMemberActions($data->eSubscription, $data->eSubscriptionRequest, $data->eSubscriptionRequestStop, $data->eSubscriptionInvitation);
+
+	$t->qs('#subscription-body')->outerHtml(new \amap\SubscriptionUi()->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, $data->side, $actions));
 
 });
 
@@ -197,10 +231,10 @@ new JsonView('doUpdateOrder', function($data, AjaxTemplate $t) {
 $viewOrderFigures = function(AjaxTemplate $t, \amap\Subscription $eSubscription, \Collection $cContractProduct, ?int $contract = NULL): void {
 
 	foreach($eSubscription['amountsByDistribution'] as $distribution => $amount) {
-		$t->qs('#'.\amap\SubscriptionUi::getOrderAmountId($contract, $distribution))->innerHtml(\amap\SubscriptionUi::getOrderAmount($amount));
+		$t->qs('#'.\amap\SubscriptionUi::getOrderAmountId($contract, $distribution))->innerHtml(\amap\SubscriptionUi::getAmountPlanned($amount));
 	}
 
-	$t->qs('#'.\amap\SubscriptionUi::getOrderTotalId($contract))->outerHtml(new \amap\SubscriptionUi()->getOrderTotal($cContractProduct, $eSubscription['numbersByProduct'], $eSubscription['amountShown'], $contract));
+	$t->qs('#'.\amap\SubscriptionUi::getOrderTotalId($contract))->innerHtml(new \amap\SubscriptionUi()->getOrderTotal($cContractProduct, $eSubscription['numbersByProduct'], $eSubscription['amountShown']));
 
 };
 
@@ -346,7 +380,7 @@ new JsonView('plannedOrder', function($data, AjaxTemplate $t) use ($viewOrderFig
 	$t->qsa('#'.\amap\SubscriptionUi::getSignedAmountId())->innerHtml(\amap\SubscriptionUi::getSignedAmount($data->eSubscription));
 	$t->qsa('#subscription-amount')->innerHtml(\amap\SubscriptionUi::getAmountPlanned($data->eSubscription['amountShown']));
 
-	$viewOrderFigures($t, $data->eSubscription, $data->eSubscription['cContractProductOrder']);
+	$viewOrderFigures($t, $data->eSubscription, $data->eSubscription['cContractProductGrid']);
 
 });
 
@@ -373,7 +407,7 @@ new HtmlView('getEngagement', function($data, PdfTemplate $t) {
 
 new AdaptativeView('/amap/{id@int}/rappels/arreter', function($data, BaseTemplate $t) {
 
-	$t->title = s("Rappels de {value}", $data->eStructure['name']);
+	$t->title = s("Rappels · {value}", $data->eStructure['name']);
 	$t->header = '';
 	$t->metaNoindex = TRUE;
 
@@ -399,6 +433,17 @@ new AdaptativeView(['doUnsubscribe', 'doResubscribe'], function($data, AjaxTempl
 new AdaptativeView(['doStopDistribution', 'doResumeDistribution'], function($data, AjaxTemplate $t) {
 
 	$t->qs('#amap-remind-stop')->innerHtml(new \amap\RemindUi()->getStopState($data->eStructure, $data->stopped, $data->key));
+
+});
+
+/** Les conditions d'un contrat ont changé pendant la lecture : leur texte du jour remplace celui du formulaire. */
+new JsonView('conditionsChanged', function($data, AjaxTemplate $t) {
+
+	foreach(\amap\SubscriptionUi::getConditionsChanged($data->cContract, $data->cContractChanged, $data->origin, $data->forOther) as $id => $h) {
+		$t->qs('#'.$id)->outerHtml($h);
+	}
+
+	$t->qs('#amap-conditions-'.$data->cContractChanged->first()['id'])->scrollTo('center');
 
 });
 ?>

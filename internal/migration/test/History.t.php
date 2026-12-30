@@ -72,5 +72,46 @@ class HistoryTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * Une étape déclarée faite puis corrigée se redéclare : la ligne de l'ancien texte ne compte plus chez Mycelium, et elle
+	 * bloquait la déclaration du nouveau. Une déclaration du même texte et un constat ne se remplacent pas.
+	 */
+	public function testADeclarationReplacesTheOneOfAnotherText(): void {
+
+		$name = '2099-01-01-zz-declaration-texte';
+		[$old, $new] = [str_repeat('a', 40), str_repeat('b', 40)];
+
+		$this->assertTrue(HistoryLib::writeDeclaration('dev', $name, 1, $old, 'terminal', 'premier'));
+		$this->assertTrue(HistoryLib::writeDeclaration('dev', $name, 1, $new, 'terminal', 'second'), 'le texte corrigé');
+		$this->assertFalse(HistoryLib::writeDeclaration('dev', $name, 1, $new, 'terminal', 'troisieme'), 'le même texte');
+
+		// Une déclaration d'avant l'empreinte, que rien n'écrit plus : posée en direct
+		$eHistory = new History(['server' => History::DEV, 'name' => $name, 'step' => 2, 'state' => History::DECLARED, 'blob' => NULL]);
+		History::model()->insert($eHistory);
+		$this->assertTrue(HistoryLib::writeDeclaration('dev', $name, 2, $new, 'ordre', NULL), 'une déclaration sans empreinte');
+
+		HistoryLib::writeDeclaration('dev', $name, 3, $new, 'terminal', 'premier');
+		HistoryLib::denyDeclaration('dev', $name, 3);
+		$this->assertTrue(HistoryLib::writeDeclaration('dev', $name, 3, $new, 'terminal', 'second'), 'une déclaration démentie, sous le même texte');
+
+		HistoryLib::writeConstat('dev', $name, 4, History::PLAYED, $old);
+		$this->assertFalse(HistoryLib::writeDeclaration('dev', $name, 4, $new, 'terminal', 'second'), 'un constat, même d\'un autre texte');
+
+		$cHistory = History::model()
+			->select(['step', 'state', 'blob', 'account'])
+			->whereServer(History::DEV)
+			->whereName($name)
+			->sort(['step' => SORT_ASC])
+			->getCollection();
+
+		$this->assertEquals([
+			[1, History::DECLARED, $new, 'second'],
+			[2, History::DECLARED, $new, NULL],
+			[3, History::DECLARED, $new, 'second'],
+			[4, History::PLAYED, $old, NULL],
+		], $cHistory->makeArray(fn(History $eHistory) => [$eHistory['step'], $eHistory['state'], $eHistory['blob'], $eHistory['account']]));
+
+	}
+
 }
 ?>

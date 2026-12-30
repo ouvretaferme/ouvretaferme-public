@@ -1,22 +1,366 @@
-div.admin-navigation > * {
-	padding: 0.75rem;
-	border-left: 1px solid #f0f0f0;
-	border-right: 1px solid #f0f0f0;
-	border-top: 1px solid #f0f0f0;
+/* Tout se borne au mot `admin` du gabarit (AdminTemplate), et les jetons se posent sur le body : les feuilles s'accumulent
+   en navigation ajax, et rien de l'administration ne doit rester sur une page de structure. Les menus et les panneaux,
+   posés sous le body, prennent ces jetons avec la page. */
+body[data-template~="admin"] {
+	--admin-bar: #1E1147;
+	--admin-bar-ink: #FFFFFF;
+	--admin-accent: #C6F24E;
+	--admin-page: #F4F2FA;
+	--admin-border: #DDD8EC;
+	--admin-tint: #ECE6FD;
+	--admin-bar-raised: color-mix(in srgb, var(--admin-bar-ink) 9%, var(--admin-bar));
+	--admin-bar-hover: color-mix(in srgb, var(--admin-bar-ink) 16%, var(--admin-bar));
+	--admin-bar-muted: color-mix(in srgb, var(--admin-bar-ink) 76%, var(--admin-bar));
+
+	--primary: #5B2EE0;
+	--primary-ink: #FFFFFF;
+	--primary-on-light: var(--primary);
+	--secondary: color-mix(in srgb, var(--primary) 70%, var(--ink-contrast));
+	--secondary-on-light: var(--secondary);
+	--link: var(--primary);
+	--border: var(--admin-border);
+	--icon: var(--primary);
+	--icon-background: var(--admin-tint);
+	--radius: .5rem;
+	--background-body: var(--admin-page);
+	--background-light: var(--admin-page);
+	--background-even: color-mix(in srgb, var(--admin-page) 55%, var(--background-surface));
+	--background-hover: var(--admin-tint);
+	--panel-background: var(--background-surface);
+	--h1-size: 2.25rem;
+	--page-band-end: 0px;
+	--search-end: var(--space-md);
+	/* La largeur de la colonne de contenu, que template-base.css pose sur le container */
+	--admin-width: 84rem;
+	/* Celle d'une répartition sans barre : rien n'y mène l'œil du libellé à la valeur, qui reste donc près de lui */
+	--admin-share-width: 20rem;
+
+	/* Calculés sur :root, ces jetons y gardent la teinte de :root : ils se recalculent ici sur celle de l'administration. */
+	--secondary-neutral: color-mix(in srgb, var(--primary) 18%, var(--background-surface));
+	--secondary-hover: color-mix(in srgb, var(--secondary-neutral) 45%, var(--background-surface));
+	--secondary-selected: color-mix(in srgb, var(--secondary-neutral) 70%, var(--background-surface));
+	--secondary-unread: var(--secondary-hover);
+	--secondary-unread-hover: color-mix(in srgb, var(--secondary-neutral) 65%, var(--background-surface));
+	--secondary-tint: color-mix(in srgb, var(--secondary-neutral) 30%, var(--background-surface));
+	--field-border-color: var(--border);
+	--figure-background: var(--background-surface);
+
+	/* Les teintes des statistiques qu'aucun univers ne porte (`StatisticUi::COLORS`), en hexadécimal : le tracé y ajoute une
+	   transparence, qu'un mélange refuserait. */
+	--statistic-production-dark: #0B694C;
+	--statistic-commercialisation-dark: #3B4790;
+	--statistic-accounting-dark: #1A6277;
+	--statistic-sales-market: #DE7FBB;
+	--statistic-sales-shop: #008A5E;
+
+	background-color: var(--admin-page);
 }
 
-div.admin-navigation > *:first-child {
-	background-color: #fafafa;
-	border-top-left-radius: 3px;
-	border-top-right-radius: 3px;
+@media not all and (min-width: 768px) {
+
+	body[data-template~="admin"] {
+		--h1-size: 1.75rem;
+		--page-band-gap: var(--space-xs);
+		--search-end: var(--space-sm);
+		--nav-base-height: 3.5rem;
+	}
+
 }
 
-div.admin-navigation > *:not(:first-child) {
-	background-color: white;
+/* Le bandeau : la marque et la personne, les entrées, puis les pages de l'entrée ouverte. */
+body[data-template~="admin"] :is(#root-nav, header) {
+	background-color: var(--admin-bar);
+	color: var(--admin-bar-ink);
 }
 
-div.admin-navigation > *:last-child {
-	border-bottom-left-radius: 3px;
-	border-bottom-right-radius: 3px;
-	border-bottom: 1px solid #f0f0f0;
+body[data-template~="admin"] #root-nav :is(a, .root-nav-title) {
+	color: var(--admin-bar-ink);
+}
+
+body[data-template~="admin"] .root-nav-title a {
+	gap: var(--space-xs);
+	font-size: 1.35rem;
+	letter-spacing: normal;
+}
+
+body[data-template~="admin"] .root-nav-title svg {
+	width: 1.75rem;
+	height: 1.75rem;
+	margin-right: 0;
+	color: var(--admin-accent);
+}
+
+.admin-brand-place {
+	color: var(--admin-bar-muted);
+	font-family: var(--font-text);
+	font-size: 1rem;
+	font-weight: 400;
+}
+
+body[data-template~="admin"] header:not(:empty):has(.admin-navigation) {
+	display: block;
+	margin: 0;
+}
+
+/* Les deux rangées vont d'un bord à l'autre de l'écran, et leur retrait les cale sur la colonne de la page. */
+body[data-template~="admin"] header > .container {
+	width: auto;
+	max-width: none;
+	padding: 0;
+}
+
+.admin-navigation {
+	--util-counter-solid-background: var(--admin-accent);
+	--util-counter-solid-ink: var(--admin-bar);
+}
+
+.admin-navigation-row {
+	display: flex;
+	gap: var(--space-xxs);
+	padding: 0 max(var(--container-padding), calc((100% - var(--admin-width)) / 2 + var(--container-padding))) var(--space-xs);
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+/* Une souris n'a pas d'autre prise pour faire défiler la rangée. */
+body[data-touch="no"] .admin-navigation-row {
+	scrollbar-width: thin;
+	scrollbar-color: var(--admin-bar-hover) transparent;
+}
+
+/* La seconde rangée est d'un cran plus claire que la première. */
+.admin-navigation-row + .admin-navigation-row {
+	gap: var(--space-md);
+	padding-block: 0;
+	background-color: var(--admin-bar-raised);
+}
+
+/* Le nom masqué d'une icône seule se place par rapport à son lien, et suit la rangée quand elle défile. */
+.admin-navigation .base-nav-link:not(.btn) {
+	position: relative;
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-xs);
+	padding: var(--space-xs) var(--space-sm);
+	color: var(--admin-bar-muted);
+	white-space: nowrap;
+}
+
+.admin-navigation .base-nav-link-legend {
+	font-size: 1rem;
+}
+
+.admin-navigation .base-nav-link:hover:not(.btn) {
+	background-color: var(--admin-bar-hover);
+	color: var(--admin-bar-ink);
+}
+
+.admin-navigation-row > .base-nav-link.active:not(.btn) {
+	--util-counter-solid-background: var(--admin-bar);
+	--util-counter-solid-ink: var(--admin-accent);
+	background-color: var(--admin-accent);
+	color: var(--admin-bar);
+	font-weight: 500;
+}
+
+.admin-navigation-row + .admin-navigation-row > .base-nav-link:not(.btn) {
+	--util-counter-solid-background: var(--admin-accent);
+	--util-counter-solid-ink: var(--admin-bar);
+	padding-inline: 0;
+	border-bottom: 3px solid transparent;
+	border-radius: 0;
+	background-color: transparent;
+}
+
+.admin-navigation-row + .admin-navigation-row > .base-nav-link.active:not(.btn) {
+	border-bottom-color: var(--admin-accent);
+	color: var(--admin-bar-ink);
+}
+
+/* Le menu de la personne prolonge le bandeau. */
+.admin-account-menu.dropdown-list:not(.dropdown-list-unstyled):not(.dropdown-list-minimalist) {
+	background-color: var(--admin-bar);
+	border: 1px solid var(--admin-bar-hover);
+	color: var(--admin-bar-ink);
+}
+
+.admin-account-menu .dropdown-item {
+	color: var(--admin-bar-ink);
+}
+
+.admin-account-menu .dropdown-title {
+	color: var(--admin-bar-muted);
+}
+
+.admin-account-menu .dropdown-item:hover {
+	background-color: var(--admin-bar-hover);
+}
+
+.admin-account-menu .dropdown-divider {
+	border-color: var(--admin-bar-hover);
+}
+
+@media not all and (min-width: 768px) {
+
+	.admin-navigation-row:first-child > .base-nav-link:not(.btn) {
+		padding-inline: var(--space-xs);
+	}
+
+}
+
+/* La page laisse en bas la place du message de confirmation. */
+body[data-template~="admin"] main > .container {
+	padding-top: var(--space-xs);
+	padding-bottom: calc(var(--space-xxl) * 2 + var(--space-md));
+}
+
+/* Blanche sur le fond de la page, une tuile disparaitrait sur une surface blanche : elle y prend la teinte qu'elle a hors de
+   l'administration. Un bloc posé dans un autre s'éteint, sauf une feuille, et sa tuile redevient blanche. */
+body[data-template~="admin"] :where(.util-block, .util-card, .util-deck-fold) {
+	--figure-background: var(--secondary-tint);
+}
+
+body[data-template~="admin"] :where(.util-block, .util-deck-fold) :where(.util-block:not(.util-block-sheet)) {
+	--figure-background: var(--background-surface);
+}
+
+@media (min-width: 768px) {
+
+	body[data-template~="admin"] .util-share:not(:has(.util-progress)) {
+		max-width: var(--admin-share-width);
+	}
+
+}
+
+/* Le titre d'un `util-block`, posé dedans sur un filet qui va d'un bord à l'autre. */
+.admin-block-title {
+	--heading-weight: 600;
+	margin: calc(-1 * var(--util-block-padding)) calc(-1 * var(--util-block-padding)) var(--util-block-padding);
+	padding: var(--space-sm) var(--util-block-padding);
+	border-bottom: 1px solid var(--border);
+}
+
+.admin-block-title > h2 {
+	font-size: 1.25rem;
+}
+
+.admin-block:has(> .admin-list, > * > .admin-list) > .admin-block-title {
+	margin-bottom: 0;
+}
+
+/* `util-block` mène un tableau à ses bords, une liste en div les touche par ces marges. */
+.admin-block > div.admin-list {
+	margin: 0 calc(-1 * var(--util-block-padding)) calc(-1 * var(--util-block-padding));
+}
+
+.admin-block > div.admin-list:first-child {
+	margin-top: calc(-1 * var(--util-block-padding));
+}
+
+/* Un geste sur tous les rangs que sa saisie désigne. */
+.admin-batch {
+	flex: 0 1 24rem;
+	margin-left: auto;
+}
+
+@media not all and (min-width: 768px) {
+
+	/* La marge du conteneur passe dans son retrait, pour qu'une liste touche les deux bords de l'écran. */
+	body[data-template~="admin"] main > .container {
+		--container-padding: var(--space-md);
+		--container-xs-padding: var(--container-padding);
+		--container-sm-padding: var(--container-padding);
+		width: auto;
+		padding-top: var(--space-xxs);
+	}
+
+	/* Une liste va d'un bord à l'autre de l'écran : son bloc n'est plus qu'un titre au-dessus d'elle. */
+	.admin-block:has(> .admin-list, > * > .admin-list) {
+		--background-body: var(--admin-page);
+		--figure-background: var(--background-surface);
+		margin-inline: calc(-1 * var(--container-padding));
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+	}
+
+	.admin-block:has(> .admin-list, > * > .admin-list) > .admin-block-title {
+		padding-block: var(--space-xs);
+		border-bottom: 0;
+	}
+
+	.admin-block-title > h2 {
+		font-size: 1.15rem;
+	}
+
+	/* Une liste en cartes s'arrête aux bords d'un bloc qui garde son contour. */
+	.admin-block:not(:has(> .admin-list, > * > .admin-list)) {
+		--list-cards-bleed: calc(-1 * var(--util-block-padding));
+	}
+
+	/* Des cartes séparées gardent la marge de la page. */
+	.admin-block:has(> .util-list-cards-inline) {
+		--util-block-padding: 0px;
+		margin-inline: 0;
+	}
+
+	/* Les cellules d'une carte util-list-cards-inline ne couvrent pas leur rang : sur la page teintée, c'est lui qui porte
+	   le fond. */
+	.admin-list.util-list-cards-inline {
+		--background-odd: transparent;
+		--background-even: transparent;
+	}
+
+	.admin-list.util-list-cards-inline > tbody > .util-list-row {
+		background-color: var(--background-surface);
+	}
+
+	/* En carte, le rang porte déjà le retrait que `util-block` donne à la première et à la dernière cellule d'un tableau. */
+	.admin-list.util-table-stack > tbody > tr:not(.tr-title) {
+		--util-block-padding: 0px;
+	}
+
+	/* La tête d'un groupe est un titre sur la page teintée, entre deux suites de cartes. */
+	.admin-list > tbody > .tr-title {
+		--background-odd: transparent;
+		--background-even: transparent;
+	}
+
+	.admin-batch {
+		flex-grow: 1;
+	}
+
+}
+
+/* Le jumeau, de 768 à 991 px, pour une liste util-table-stack-md-down. */
+@media (min-width: 768px) {
+
+	@media not all and (min-width: 992px) {
+
+		.admin-list.util-table-stack-md-down > tbody > tr:not(.tr-title) {
+			--util-block-padding: 0px;
+		}
+
+		.admin-list.util-table-stack-md-down > tbody > .tr-title {
+			--background-odd: transparent;
+			--background-even: transparent;
+		}
+
+	}
+
+}
+
+/* La tête d'une liste, en petites capitales sous l'encre des annotations. */
+.admin-list {
+	--table-head-case: uppercase;
+	--table-head-color: var(--muted);
+}
+
+.admin-list > :is(thead, .util-table-head) {
+	letter-spacing: .04em;
+}
+
+.admin-list > tbody > tr > td {
+	vertical-align: middle;
 }

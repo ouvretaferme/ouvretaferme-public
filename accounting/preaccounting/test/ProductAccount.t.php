@@ -54,6 +54,10 @@ class ProductAccountTest extends \catalog\CatalogFixtureTest {
 
 		parent::setUp();
 
+		// Avant la configuration comptable, que les autres tests de la structure écrivent après ces lignes : dans l'ordre
+		// inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		self::forgetConfiguration();
 
 		$eConfiguration = $this->eStructure->conf(\account\Configuration::class);
@@ -339,7 +343,12 @@ class ProductAccountTest extends \catalog\CatalogFixtureTest {
 		$eSaleSecond = $this->createSaleDelivered([$this->getProductOther()], $deliveredDay);
 
 		$cSale = \selling\SaleLib::getByDeliveredDay($this->eStructure, $deliveredDay);
-		$this->assertEquals([$eSaleFirst['id'], $eSaleSecond['id']], array_map(intval(...), $cSale->getIds()), 'les deux ventes du jour posé');
+
+		// Les ventes d'un jour se lisent sans ordre
+		$saleIds = array_map(intval(...), $cSale->getIds());
+		sort($saleIds);
+
+		$this->assertEquals([$eSaleFirst['id'], $eSaleSecond['id']], $saleIds, 'les deux ventes du jour posé');
 
 		$ccItem = \selling\ItemLib::getAllBySalesForFec($cSale);
 

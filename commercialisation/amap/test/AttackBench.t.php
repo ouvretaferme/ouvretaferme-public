@@ -151,6 +151,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/subscription:sign' => 'subscriptionSignableOfAmap',
 		'amap/subscription:doSign' => 'subscriptionSignableOfAmap',
 		'amap/subscription:updateProduct' => 'subscriptionOfAmap',
+		'amap/subscription:plannedProduct' => 'subscriptionOfAmap',
 		'amap/subscription:updateSecond' => 'subscriptionSignedOfAmap',
 		'amap/subscription:updatePayment' => 'subscriptionOfAmap',
 		'amap/subscription:cancel' => 'subscriptionOfAmap',
@@ -159,6 +160,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/distribution:doRestoreCollection' => 'distributionCanceled',
 		'amap/distribution:postpone' => 'distributionHeldOfAmap',
 		'amap/distribution:doPostpone' => 'distributionHeldOfAmap',
+		'amap/customer:restore' => 'customerRetired',
 		'amap/customer:doRestore' => 'customerRetired',
 		'amap/customer:doInviteCollection' => 'customerInvitable',
 		'amap/contractWaiting:doLeave' => 'contractWaitingOwn',
@@ -176,9 +178,13 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/producer:updateHolder' => 'producerDated',
 		'amap/producer:getDatesCalendar' => 'producerDated',
 		'amap/producer:doUpdateHolder' => 'producerDated',
+		'amap/producer:doDeclineDates' => 'producerDated',
 		'amap/subscriptionPayment:history' => 'producerWallet',
+		'amap/subscriptionPayment:doPaySales' => 'producerWallet',
 		'amap/wallet:credit' => 'producerWallet',
 		'amap/wallet:doCredit' => 'producerWallet',
+		'amap/wallet:refund' => 'producerRefund',
+		'amap/wallet:doRefund' => 'producerRefund',
 		'amap/subscriptionRequest:refuse' => 'subscriptionRequestServed',
 		'amap/subscriptionRequest:doAccept' => 'subscriptionRequestServedOfAmap',
 		'amap/referent:doDelete' => 'referentOfAmap',
@@ -246,6 +252,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/sheet:doCollectCancel' => ['origin' => 'producer', 'distribution' => 'distributionServedOfAmap', 'producer' => 'producerOfAmap', 'subscription' => 'subscriptionServedOfAmap'],
 		'amap/sheet:doCredit' => ['origin' => 'producer', 'distribution' => 'distributionWalletOfAmap', 'producer' => 'producerOfAmap', 'subscription' => 'subscriptionServedOfAmap'],
 		'amap/sheet:doPay' => ['origin' => 'producer', 'distribution' => 'distributionServedOfAmap', 'producer' => 'producerOfAmap', 'subscription' => 'subscriptionServedOfAmap'],
+		'amap/sheet:doPayCancel' => ['origin' => 'producer', 'distribution' => 'distributionServedOfAmap', 'producer' => 'producerOfAmap', 'subscription' => 'subscriptionServedOfAmap'],
 		'amap/subscription:/ferme/{id}/amap/{amap}/contrats/{contract@int}/inscrire' => ['amap' => 'producerOfAmap', 'contract' => 'contractOfAmap'],
 		'amap/subscription:/ferme/{id}/amap/{amap}/souscriptions/{subscription@int}' => ['amap' => 'producerOfAmap', 'subscription' => 'subscriptionOfAmap'],
 		'amap/subscriptionPayment:/ferme/{id}/amap/{amap}/reglements/echeances/{date}' => ['amap' => 'producerPaymentOfAmap', 'date' => 'today'],
@@ -254,7 +261,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/subscription:/ferme/{id}/producteurs/{producer}/souscriptions/{subscription@int}' => ['producer' => 'producerOfAmap', 'subscription' => 'subscriptionOfAmap'],
 		'amap/configuration:doDeleteCharterFile' => ['amap' => 'amap'],
 		'amap/configuration:doResumeStart' => ['amap' => 'amap'],
-		'amap/configuration:doUpdate' => ['amap' => 'amap'],
+		'amap/configuration:doUpdate' => ['amap' => 'amap', 'days' => [Configuration::SATURDAY]],
 		'amap/configuration:doUpdateCharter' => ['amap' => 'amap'],
 		'amap/configuration:doUpdateDuties' => ['amap' => 'amap'],
 		'amap/configuration:doUpdateDutyEmails' => ['amap' => 'amap'],
@@ -283,9 +290,13 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/home:doUpdateRemindPayment' => ['subscription' => 'subscriptionSignedOfAdherent'],
 		'amap/producer:getDatesCalendar' => ['datesFrequency' => \series\Repeat::W1, 'datesStartAt' => 'today', 'datesEndAt' => 'monthLater'],
 		'amap/producer:doUpdateHolder' => ['datesFrequency' => \series\Repeat::W1, 'datesStartAt' => 'today', 'datesEndAt' => 'monthLater'],
+		'amap/producer:doDeclineDates' => ['datesAnsweredAt' => 'today'],
 		'amap/subscriptionPayment:history' => ['customer' => 'customerWallet'],
+		'amap/subscriptionPayment:doPaySales' => ['customer' => 'customerWallet'],
 		'amap/wallet:credit' => ['customer' => 'customerWallet'],
 		'amap/wallet:doCredit' => ['customer' => 'customerWallet'],
+		'amap/wallet:refund' => ['customer' => 'customerWallet'],
+		'amap/wallet:doRefund' => ['customer' => 'customerWallet'],
 		'amap/subscriptionPayment:payCollection' => ['dueAt' => 'today'],
 		'amap/subscriptionPayment:doPayCollection' => ['dueAt' => 'today'],
 		'amap/subscriptionPayment:pdf' => ['date' => 'today'],
@@ -471,6 +482,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/customer:/adherent/{id}',
 		'amap/customer:update',
 		'amap/customer:retire',
+		'amap/customer:restore',
 		'amap/customer:doUpdate',
 		'amap/customer:doUpdateEmail',
 		'amap/customer:doUpdatePhone',
@@ -549,6 +561,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/sheet:doCollectCancel',
 		'amap/sheet:doCredit',
 		'amap/sheet:doPay',
+		'amap/sheet:doPayCancel',
 		'amap/sheet:credit',
 		'amap/sheet:pdf',
 		'amap/subscription:/ferme/{id}/amap/{amap}/contrats/{contract@int}/inscrire',
@@ -569,6 +582,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'amap/subscription:sign',
 		'amap/subscription:doSign',
 		'amap/subscription:updateProduct',
+		'amap/subscription:plannedProduct',
 		'amap/subscription:updateSecond',
 		'amap/subscription:updatePayment',
 		'amap/subscription:cancel',
@@ -667,6 +681,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'amap/sheet:doCollectCancel' => 'id',
 			'amap/sheet:doCredit' => 'id',
 			'amap/sheet:doPay' => 'id',
+			'amap/sheet:doPayCancel' => 'id',
 			'amap/sheet:pdf' => 'id',
 			'amap/subscription:/ferme/{id}/amap/{amap}/contrats/{contract@int}/inscrire' => 'id',
 			'amap/subscription:/ferme/{id}/amap/{amap}/souscriptions/{subscription@int}' => 'id',
@@ -743,6 +758,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'amap/distribution:getUpdateCalendar' => ['amapSeason', 'amap'],
 			'amap/distribution:updateSlotCollection' => [Distribution::class, 'ids'],
 			'amap/distribution:cancelCollection' => [Distribution::class, 'ids'],
+			'amap/distribution:restoreCollection' => ['distributionCanceled', 'ids'],
 			'amap/home:/amap/{id@int}' => ['amapAdherent', 'id'],
 			'amap/home:/amap/{id@int}/distribution' => ['amapAdherent', 'id'],
 			'amap/home:/amap/{id@int}/contrats' => ['amapAdherent', 'id'],
@@ -794,6 +810,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		return [
 			// La fiche se cherche parmi celles que le rattachement règle par la cagnotte, et son absence rend 404
 			'amap/wallet:doCredit' => ['customer' => ['commercialisation/amap/page/wallet.p.php', 'WalletLib::getForCredit($data->e, POST(\'customer\', \'?int\'))']],
+			'amap/wallet:doRefund' => ['customer' => ['commercialisation/amap/page/wallet.p.php', 'WalletLib::getForRefund($data->e, POST(\'customer\', \'?int\'))']],
 			'amap/wallet:doCreditCollection' => ['customer' => ['commercialisation/amap/lib/Wallet.l.php', 'if(count($wallets) !== count($ids)) {', 1]],
 			'amap/subscriptionPayment:doPay' => ['method' => 'SubscriptionPayment::method.check'],
 			'amap/subscriptionPayment:doPayCollection' => ['method' => 'SubscriptionPayment::method.check'],
@@ -812,6 +829,10 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'amap/configuration:doUpdateDuties' => ['point' => 'Duty::point.available'],
 			'amap/distribution:doUpdate' => ['point' => 'Distribution::point.check'],
 			'amap/sheet:doPay' => ['method' => 'Payment::method.allowed'],
+			'amap/subscriptionPayment:doPaySales' => [
+				'customer' => ['commercialisation/amap/page/subscriptionPayment.p.php', 'SubscriptionPaymentLib::getForPaySales($data->e, POST(\'customer\', \'?int\'))'],
+				'method' => 'Payment::method.allowed',
+			],
 		];
 	}
 
@@ -836,13 +857,22 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 				'id' => $this->createProducerWallet(),
 				'customer' => $this->getCustomerWallet(),
 				'amount' => '30.00',
+				'method' => $this->getMethodOfProducer(),
 				'description' => 'Chèque du banc',
+				'paidAt' => date('Y-m-d', \Clock::shift('-1 day')),
+			],
+			'amap/wallet:doRefund' => [
+				'id' => $this->createProducerRefund(),
+				'customer' => $this->getCustomerWallet(),
+				'amount' => '30.00',
+				'method' => $this->getMethodOfProducer(),
 				'paidAt' => date('Y-m-d', \Clock::shift('-1 day')),
 			],
 			'amap/wallet:doCreditCollection' => [
 				'id' => $this->createProducerWallet(),
 				'customer' => [$this->getCustomerWallet()],
 				'amount' => ['30.00'],
+				'method' => $this->getMethodOfProducer(),
 				'description' => ['Chèque du banc'],
 				'paidAt' => date('Y-m-d', \Clock::shift('-1 day')),
 			],
@@ -865,6 +895,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'amap/configuration:doUpdateDuties' => $this->createDutiesInput(),
 			'amap/distribution:doUpdate' => $this->createDistributionPointInput(),
 			'amap/sheet:doPay' => $this->createSheetPayInput(),
+			'amap/subscriptionPayment:doPaySales' => $this->createPaySalesInput(),
 		};
 
 	}
@@ -877,12 +908,16 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	protected function getSecondTrace(string $key, string $field, \Element $eElement): array {
 
 		return match($key) {
-			'amap/wallet:doCredit', 'amap/wallet:doCreditCollection' => [\payment\Wallet::model()->whereCustomer($eElement)->count()],
+			'amap/wallet:doCredit', 'amap/wallet:doRefund', 'amap/wallet:doCreditCollection' => [\payment\Wallet::model()->whereCustomer($eElement)->count()],
 			'amap/customerLink:doCreate' => [CustomerLink::model()->whereCustomerProducer($eElement)->count()],
 			'amap/configuration:doUpdatePointDefault' => [Configuration::model()->wherePointDefault($eElement)->count()],
 			'amap/subscription:doUpdateSecond' => [Subscription::model()->whereCustomerSecond($eElement)->count()],
 			'amap/volunteer:doCreate' => [Volunteer::model()->whereCustomer($eElement)->count()],
 			'amap/subscriptionPayment:doPay', 'amap/subscriptionPayment:doPayCollection', 'amap/sheet:doPay' => [\payment\Payment::model()->whereMethod($eElement)->count()],
+			'amap/subscriptionPayment:doPaySales' => [match($field) {
+				'customer' => \payment\Payment::model()->whereCustomer($eElement)->count(),
+				'method' => \payment\Payment::model()->whereMethod($eElement)->count(),
+			}],
 			'amap/subscription:doCreate', 'amap/subscription:doUpdateProduct' => [match($field) {
 				'customer' => Subscription::model()->whereCustomer($eElement)->count(),
 				'customerSecond' => Subscription::model()->whereCustomerSecond($eElement)->count(),
@@ -1141,6 +1176,31 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** La vente de la feuille (`createSheetPayInput()`), livrée : l'onglet Règlements n'encaisse que le livré. */
+	private function createPaySalesInput(): array {
+
+		$input = $this->createSheetPayInput();
+
+		$eSale = \selling\Sale::model()
+			->select(\selling\Sale::getSelection())
+			->whereShopDate($input['distribution']['shopDate'])
+			->get();
+
+		\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::DELIVERED);
+
+		// Sans build() : une vente de distribution garde le jour de sa date, que le banc pose à venir, et l'onglet ne
+		// demande rien avant ce jour
+		\selling\Sale::model()->update($eSale, ['deliveredAt' => \Clock::date()]);
+		\selling\Item::model()->whereSale($eSale)->update(['deliveredAt' => \Clock::date()]);
+
+		return [
+			'id' => $input['producer'],
+			'customer' => $input['subscription']['customerProducer'],
+			'method' => $input['method'],
+		];
+
+	}
+
 	/** La structure en mémoire passe AMAP, comme dans `becomeAmap()`, avec sa configuration et un point de retrait. */
 	private function createAmapOf(): void {
 
@@ -1209,6 +1269,15 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 		parent::setUp();
 
+		// D'abord la ligne de l'AMAP du décor, que le banc n'attaque pas : les tests de l'AMAP qui posent une souscription la
+		// prennent avant leur premier contrat. Une méthode du banc écrit des contrats après des souscriptions, et croiserait
+		// sinon un test qui tient les contrats et va souscrire. Le banc l'attend ainsi sans rien tenir de sa structure.
+		AmapFixtureTest::lockDecor();
+
+		// Puis ces lignes, avant celle de la structure et ses fonctionnalités, que les autres tests écrivent après elles :
+		// dans l'ordre inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		$this->setUpAttackers();
 
 		$this->eSubscriptionServed = new Subscription();
@@ -1243,6 +1312,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	public function testConfiguration(): void {
+		$this->lockAttacked();
 		$this->attackModule(Configuration::class);
 	}
 
@@ -1311,11 +1381,24 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	public function testStructure(): void {
+		$this->lockAttacked();
 		$this->attackModule(\structure\Structure::class);
 	}
 
 	public function testWebsite(): void {
 		$this->attackModule(\website\Website::class);
+	}
+
+	/**
+	 * Les lignes de F2 et de F5, avant leurs fonctionnalités : le rejeu écrit celles-ci avant de créer un client chez
+	 * elles, et les autres tests les écrivent après ces lignes. Dans l'ordre inverse, deux tests s'interbloquent.
+	 */
+	private function lockAttacked(): void {
+
+		foreach([\structure\FixtureLib::F2, \structure\FixtureLib::F5] as $structure) {
+			\structure\FixtureLib::lockRegimeRows(\structure\StructureLib::getById($structure));
+		}
+
 	}
 
 	/**
@@ -1363,6 +1446,8 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	public function testPosts(): void {
+
+		$this->lockAttacked();
 
 		// La structure ferme en mémoire, rendue aux méthodes suivantes : le tearDown() n'annule que la base
 		$eStructureFarm = $this->eStructure;
@@ -1427,6 +1512,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'distributionWalletOfAmap' => $this->createDistributionServedOfAmap(Contract::WALLET),
 			'producerArchivedOfAmap' => $this->createProducerArchivedOfAmap(),
 			'producerDated' => $this->createProducerDated(),
+			'producerRefund' => $this->createProducerRefund(),
 			'producerWallet' => $this->createProducerWallet(),
 			'producerHeldOfAmap' => $this->createProducerHeldOfAmap(),
 			'producerManageGrantedOfAmap' => $this->createProducerManageOfAmap(Producer::GRANTED),
@@ -1436,12 +1522,17 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'producerPaymentOfAmap' => $this->createProducerPaymentOfAmap(),
 			'referentOfAmap' => $this->createReferentOfAmap(),
 			'subscriptionOfAdherent' => $this->createSubscriptionOfAdherent(),
-			'subscriptionOfAmap' => $this->createSubscription(new \user\User(), $this->createContractOfAmap()),
+			'subscriptionOfAmap' => $this->createSubscription(new \user\User(), $this->createContractOfAmap(), [
+				'product' => $this->createProduct('Formule du banc '.uniqid()),
+				'unitPrice' => 3.5,
+				'number' => 2.0,
+				'parts' => 1.0
+			]),
 			'subscriptionOrderOfAmap' => $this->createSubscription(new \user\User(), $this->createContractOfAmap(Contract::ORDER_BY_DATE), ['status' => Subscription::SIGNED, 'signedAt' => \Clock::datetime()]),
 			'subscriptionShareLeftOfAmap' => $this->createSubscription($this->eUserWitness, $this->createContractOfAmap(), ['secondLeftName' => 'Second du banc']),
 			'subscriptionSharedOfAmap' => $this->createSubscription(new \user\User(), $this->createContractOfAmap(), ['customerSecond' => $this->createCustomer($this->eUserWitness)]),
 			'subscriptionSignedOfAmap' => $this->createSubscription(new \user\User(), $this->createContractOfAmap(), ['status' => Subscription::SIGNED, 'signedAt' => \Clock::datetime()]),
-			'subscriptionSignedOfAdherent' => $this->createSubscription($this->eUserWitness, $this->createContractOfAmap(), ['status' => Subscription::SIGNED, 'signedAt' => \Clock::datetime()]),
+			'subscriptionSignedOfAdherent' => $this->createSubscriptionSignedOfAdherent(),
 			'subscriptionServedOfAmap' => $this->getSubscriptionServed(),
 			'subscriptionSignableOfAmap' => $this->createSubscriptionSignableOfAmap(),
 			'subscriptionRequestServed' => $this->createSubscriptionRequestServed($this->createSubscriptionRequest()),
@@ -1467,9 +1558,9 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * F1 devient une AMAP, le temps de la transaction de la méthode, avec la configuration et la boutique qu'une AMAP
-	 * reçoit à sa création, toutes ses fonctionnalités allumées (le formulaire d'adhésion et les permanences ouvrent
-	 * leurs pages), et un point de retrait.
+	 * F1 devient une AMAP, le temps de la transaction de la méthode, avec le rôle des producteurs, la configuration et la
+	 * boutique qu'une AMAP reçoit à sa création, toutes ses fonctionnalités allumées (le formulaire d'adhésion et les
+	 * permanences ouvrent leurs pages), et un point de retrait.
 	 */
 	private function becomeAmap(): void {
 
@@ -1479,6 +1570,13 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 		// Relue : la configuration et la boutique d'une AMAP se créent sur la structure en mémoire
 		$this->eStructure = \structure\StructureLib::getById(\structure\FixtureLib::F1);
+
+		// Le rôle fixe des producteurs, qu'une AMAP reçoit à sa création et qu'une ferme n'a pas
+		\structure\RoleLib::create(new \structure\Role([
+			'structure' => $this->eStructure,
+			'name' => \structure\RoleUi::getFqn('producer'),
+			'fqn' => 'producer',
+		]));
 
 		$this->openAmap();
 
@@ -1601,9 +1699,9 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	private function createAmapSeason(): \structure\Structure {
 
 		$eConfiguration = $this->createConfiguration();
-		$eConfiguration['day'] = Configuration::SATURDAY;
+		$eConfiguration['days'] = new \Set(Configuration::SATURDAY);
 
-		ConfigurationLib::update($eConfiguration, ['day']);
+		ConfigurationLib::update($eConfiguration, ['days']);
 
 		return \structure\StructureLib::getById(\structure\FixtureLib::F1);
 
@@ -1821,6 +1919,24 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
+	 * La souscription signée du témoin, qui garde une date à venir : seule une souscription qui a encore une distribution
+	 * se partage (`SubscriptionInvitation::acceptCreate()`).
+	 */
+	private function createSubscriptionSignedOfAdherent(): Subscription {
+
+		$eSubscription = $this->createSubscription($this->eUserWitness, $this->createContractOfAmap(), ['status' => Subscription::SIGNED, 'signedAt' => \Clock::datetime()]);
+
+		// Sans build() : la ligne naît de la souscription (`SubscriptionDistributionLib::createBySubscription()`), jamais d'un formulaire
+		SubscriptionDistributionLib::create(new SubscriptionDistribution([
+			'subscription' => $eSubscription,
+			'distribution' => $this->createDistribution(),
+		]));
+
+		return $eSubscription;
+
+	}
+
+	/**
 	 * Un brouillon de souscription au contrat ouvert de l'AMAP, qui retient une date tenue à venir : seul un brouillon
 	 * qui engage au moins une date se signe (`Subscription::acceptSign()`).
 	 */
@@ -1896,6 +2012,9 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	 */
 	private function createProducerDated(): Producer {
 
+		// Le calendrier du producteur se coche d'après les jours de distribution de l'AMAP
+		$this->createConfiguration();
+
 		$eProducer = $this->createProducerOfAmap();
 
 		$this->createDistribution();
@@ -1917,6 +2036,33 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		$eSubscription = $this->createSubscription(new \user\User(), $this->openContract($this->createContract($eProducer)), ['status' => Subscription::SIGNED, 'signedAt' => \Clock::datetime(), 'paymentMode' => Contract::WALLET]);
 
 		$this->eCustomerWallet = $eSubscription['customerProducer'];
+
+		return $eProducer;
+
+	}
+
+	/**
+	 * Le rattachement de F1, dont l'adhérent a résilié sa souscription réglée par la cagnotte en y laissant de
+	 * l'argent : « Rendre » ne s'ouvre que sur une somme à rendre (`WalletLib::getForRefund()`).
+	 */
+	private function createProducerRefund(): Producer {
+
+		$eProducer = $this->createProducerWallet();
+
+		// Par le modèle : `SubscriptionLib::cancel()` rend les paniers, les ventes et les échéances que le banc ne pose pas
+		Subscription::model()
+			->whereCustomerProducer($this->eCustomerWallet)
+			->update(['status' => Subscription::CANCELED]);
+
+		// Sans `build()` : il jugerait le montant et la date saisis, que le banc fixe à des valeurs valides
+		\payment\WalletLib::create(new \payment\Wallet([
+			'customer' => $this->eCustomerWallet,
+			'structure' => $this->eCustomerWallet['structure'],
+			'source' => \payment\Wallet::IN_MANUAL,
+			'amount' => 40.0,
+			'description' => 'Crédit du banc',
+			'createdAt' => \Clock::datetime(),
+		]));
 
 		return $eProducer;
 

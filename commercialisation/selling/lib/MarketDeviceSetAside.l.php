@@ -214,10 +214,7 @@ class MarketDeviceSetAsideLib extends MarketDeviceSetAsideCrud {
 
 		try {
 
-			Sale::model()
-				->select('id')
-				->whereId($e['market'])
-				->getForUpdate();
+			Sale::model()->lockForUpdate($e['market']);
 
 			$eMarketDeviceSetAsideSent = MarketDeviceSetAside::model()
 				->select(MarketDeviceSetAside::getSelection())

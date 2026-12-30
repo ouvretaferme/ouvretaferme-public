@@ -1,29 +1,29 @@
 # Radis rave · fiche de référence
 
-Radis rond rouge de printemps (type « 18 jours », Cherry Belle, Rond écarlate), plant en pleine saison au potager, de la formation de la racine à la récolte, trois à quatre semaines après le semis. Le radis ne monte à fleur que s'il est oublié : la hampe n'est pas celle du potager.
+Radis rond, noir depuis le 2026-12-21 : la variété de l'espèce au catalogue est noire (`species.json`, `#11161c`). Le modèle garde la taille du radis rond de printemps qu'il remplace (type « 18 jours », Cherry Belle), plant en pleine saison au potager, de la formation de la racine à la récolte, trois à quatre semaines après le semis. Le radis ne monte à fleur que s'il est oublié : la hampe n'est pas celle du potager.
 
 ## Proportions
-- Racine : une boule rouge vif, lisse, de 2 à 2,5 cm de diamètre à la récolte (jusqu'à 4 cm si on tarde). Ronde, à peine plus large que haute, terminée en dessous par une radicelle fine. Semée en surface, elle affleure : la moitié haute ou les deux tiers sortent de terre, le bas reste dans le sol.
+- Racine : une boule noire, la peau gercée de fins éclats clairs, resserrée au collet et vers la radicelle, aux mesures du radis de printemps, 2 à 2,5 cm de diamètre à la récolte (jusqu'à 4 cm si on tarde). Ronde, à peine plus large que haute, terminée en dessous par une radicelle fine. Semée en surface, elle affleure : la moitié haute ou les deux tiers sortent de terre, le bas reste dans le sol.
 - Feuillage : 15 à 20 cm de haut, en petite rosette dressée qui part du sommet de la boule, 15 cm d'emprise environ. Ces valeurs tiennent ensemble : une feuille de 16 cm ouverte à 25-30° de la verticale monte d'environ 14 cm au-dessus de la boule et porte à 7-8 cm de l'axe, d'où un plant d'environ 17 cm de haut sur 15 cm d'emprise.
 - 4 à 6 feuilles par plant à la récolte, de longueurs inégales (les plus jeunes au cœur, plus courtes).
 - Limbe : obovale à lyré, un lobe terminal arrondi large et, en dessous, une ou deux paires de petits lobes ; un pétiole court, vert clair. Feuille tendre, vert clair à vert moyen, nettement plus claire et plus petite que celle de la betterave.
 - Pour le jeu : la boule est exagérée environ deux fois (organe signature ×2, comme les autres racines du chantier), et reste nettement plus petite que celle du navet. Le feuillage garde sa hauteur : c'est le rapport « petite boule, rosette haute et étroite » qui fait l'espèce.
 
 ## Traits qui font reconnaître, dans l'ordre
-1. Une petite boule rouge vif, entière, sans blanc ni violet, qui affleure au ras du sol.
+1. Une petite boule noire, gercée de clair, entière, qui affleure au ras du sol.
 2. Une petite rosette dressée et étroite de feuilles vert clair, plus haute que large, qui part du sommet de la boule.
 3. La taille : c'est le plus petit plant du potager, serré dans le rang.
 
 ## Confusions et ce qui sépare
-- **Navet** : racine plus grosse, blanche, coiffée de violet, rosette basse et ouverte qui retombe. Le radis est rouge en entier, plus petit, et ses feuilles se dressent.
-- **Betterave** : racine rouge sombre, presque violacée ; grandes feuilles vert sombre, brillantes, aux pétioles et nervures rouges. Le radis est rouge vif et clair, ses feuilles vert clair, sans rouge dans le feuillage.
-- **Radis botte** : boule rose prolongée d'une pointe blanche, bien sortie de terre. Le radis rave est rouge écarlate en entier et reste au ras du sol.
+- **Navet** : racine plus grosse, blanche, coiffée de violet, rosette basse et ouverte qui retombe. Le radis est noir en entier, plus petit, et ses feuilles se dressent.
+- **Betterave** : racine rouge sombre, presque violacée ; grandes feuilles vert sombre, brillantes, aux pétioles et nervures rouges. Le radis est noir, gercé de clair, ses feuilles vert clair, sans rouge dans le feuillage.
+- **Radis botte** : boule rose prolongée d'une pointe blanche, bien sortie de terre. Le radis rave est noir en entier et reste au ras du sol.
 - **Fraisier** : touffe basse de feuilles trifoliées, fruits rouges posés autour et pendants. Le radis porte sa boule sous les feuilles, au centre, et ses feuilles montent.
 
 ## Couleurs (quatre au plus)
-- Clair : `#86c24a`, les feuilles (vert clair tendre).
-- Moyen : `#e3203a`, le haut de la boule (rouge vif écarlate).
-- Sombre : `#9e1029`, le bas de la boule, dans l'ombre de la terre (rouge foncé), pour que la boule se lise ronde et posée.
+- Sombre : `#2a2724`, la boule, noire.
+- Gerçures : `#4b463f`, un second noir, plus clair, sur la peau.
+- Clair : `#86c24a` et moyen : `#569a3c`, les feuilles, une sur deux.
 
 ## Sources
 - GRAB, [CRT 2023, variétés de radis rond sous abris](https://grab.fr/wp-content/uploads/2024/07/CRT2023_Varietes-Radis-rond-sous-abris.pdf) : feuillage des radis ronds rouges de 15 à 21 cm.
@@ -36,4 +36,15 @@ Radis rond rouge de printemps (type « 18 jours », Cherry Belle, Rond écarlate
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
-- Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait quelques pixels : la boule rouge doit y rester un point vif sous un trait vert clair.
+- Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait quelques pixels : la boule noire doit y rester un point sombre sous un trait vert clair.
+
+## Ce qui change (2026-12-21)
+- Lu avant par les juges : jeune salade en motte ×2, radis noir ×1.
+- Trait qui lève la confusion : Radis noir rond (la variété de l'espèce est noire, #11161c) : boule noire craquelée qui sort de terre, quelques feuilles lobées dressées ; la salade n'a pas de racine visible.
+- Ce qui le porte dans le modèle : Boule noire `#2a2724` à craquelures `#4b463f`, profil rond resserré au collet, feuilles lobées `#569a3c` et `#86c24a`.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci, lue radis noir par trois juges sur trois à 55 ou 60 % : quatre feuilles grêles et des éclats clairs sur la boule.
+- Trait retenu : une boule noire ronde, resserrée au collet, sous un bouquet dressé et fourni de feuilles lyrées.
+- Triangles 125, maximum 136 ; hauteur et emprise de l'ancien module inchangées.
+- Source : les sources de cette fiche.

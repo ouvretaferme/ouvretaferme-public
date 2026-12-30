@@ -35,6 +35,11 @@ namespace design;
  *   `.dropdown-list-open`, `.tbody-group-open`…), et seulement elle : une classe que le PHP pose au
  *   rendu sans qu'aucun script la retire (`.is-today`, `.util-table-row-open`) est une variante, son
  *   nom n'y change rien. Une classe de `CONTAINERS` ne borne pas non plus.
+ * - les attributs à valeur du sujet (`getAttributes()`). Un sujet de classe du socle qui porte `[data-type="yesNo"]`
+ *   ne se confronte qu'à la règle de feuille dont le sujet porte la même valeur : `.apiKey-domain .field-radio-group`
+ *   ne vise jamais un oui / non, et n'est pas opposée à `.field-radio-group[data-type="yesNo"]`. Sur un élément,
+ *   `input[type="date"]` du socle n'est écarté que par un autre type, `input[type="number"]` : une feuille qui vise
+ *   `input` nu reste opposée à tous.
  * La valeur reprise se lit sur les mêmes règles : seules celles qui s'appliquent à la règle de feuille
  * excusent la valeur qu'elle pose. Une feuille qui pose sur `.util-table-row` le padding de
  * `.util-table-stack-line` sans nommer `.util-table-stack-line` contredit le padding de base, elle ne
@@ -115,7 +120,7 @@ namespace design;
  * `component.css`, retirée le 2026-11-17). Aucune règle n'entre au compte, ici ni à `PackageSubjectSentinel`.
  * `keypad.css` est entrée au socle le 2026-12-07, sans préfixe neuf, avec le pavé de saisie remonté de
  * `commercialisation/selling` : ses classes sont des `util-keypad-*`. Les feuilles qui l'emploient choisissent ses
- * variantes (`util-keypad-fill`, `util-keypad-inset`, `util-keypad-keys-touch`, `util-keypad-field-replaced`) et rangent
+ * variantes (`util-keypad-field-replaced`, `util-keypad-field-plain`) et rangent
  * leurs cases par leurs propres classes.
  *
  * Le compte part de celui de l'inventaire de cohérence du 2026-11-07 (`inv.py`), lu ici par
@@ -177,6 +182,10 @@ namespace design;
  *   terme (`expandSubject()`) ferait monter une quarantaine de feuilles, surtout sur des termes nus
  *   (`button`, `h2`, `b`) que borne un ancêtre à plusieurs termes, `:where(tr, .util-table-row)`,
  *   que la sentinelle ne lit pas ;
+ * - une feuille qui vise la classe nue, comme `.x .field-radio-group`, n'est plus opposée à une variante à valeur du
+ *   socle, comme `[data-type="yesNo"]`, même si l'écran de `.x` porte cette variante : un faux négatif accepté le
+ *   2026-12-18, pour qu'une feuille qui ne vise jamais la variante ne soit pas comptée ; l'attribut d'un ancêtre ne
+ *   se lit pas non plus, et `getSubject()` coupe un attribut dont la valeur porte une espace ou un `>` ;
  * - un raccourci et ses formes longues ne se rapprochent pas : `padding` posé par le socle sur `.btn`
  *   et `padding-left` posé par une feuille sont deux propriétés, et la feuille n'est pas comptée ;
  * - un attribut `style`, que borne `InlineStyleSentinel` ;
@@ -252,7 +261,7 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'accounting/asset/static/css/asset.css' => 2,
 		'accounting/bank/static/css/cashflow.css' => 3,
 		'accounting/bank/static/css/reconciliation.css' => 2,
-		'accounting/cash/static/css/cash.css' => 6,
+		'accounting/cash/static/css/cash.css' => 5,
 		'accounting/cash/static/css/transaction.css' => 1,
 		// 7 à 6 le 2026-11-30 : le socle sépare aussi les bordures d'une table au bureau (bug 688556 de Mozilla, component.css), et le border-collapse de table.table-bordered ne le contredit plus
 		'accounting/company/static/css/company.css' => 6,
@@ -262,19 +271,18 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'accounting/financialYear/static/css/financialYear.css' => 9,
 		'accounting/financialYear/static/css/pdf.css' => 6,
 		'accounting/invoicing/static/css/pdf.css' => 13,
-		'accounting/journal/static/css/journal.css' => 6,
+		'accounting/journal/static/css/journal.css' => 3,
 		'accounting/journal/static/css/operation.css' => 3,
 		// Le socle a bougé avec formulaire-suite : form.css:326-327 écarte de --space-lg un groupe qui suit un bloc fini par une
 		// rubrique. La barre des trames ne suit jamais de rubrique et garde sa marge, le compte revient à 2 si elle prend celle du socle.
 		'accounting/journal/static/css/pattern.css' => 3,
 		'accounting/loan/static/css/loan.css' => 1,
 		'accounting/overview/static/css/analysis.css' => 2,
-		'accounting/overview/static/css/balance.css' => 6,
+		'accounting/overview/static/css/balance.css' => 5,
 		'accounting/overview/static/css/incomeStatement.css' => 5,
-		'accounting/overview/static/css/sig.css' => 1,
 		'accounting/preaccounting/static/css/import.css' => 2,
 		'accounting/preaccounting/static/css/invoicing.css' => 2,
-		'accounting/preaccounting/static/css/preaccounting.css' => 14,
+		'accounting/preaccounting/static/css/preaccounting.css' => 9,
 		'accounting/preaccounting/static/css/reconciliate.css' => 1,
 		'accounting/preaccounting/static/css/step.css' => 1,
 		'accounting/taxReturn/static/css/pdf.css' => 6,
@@ -288,9 +296,7 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'base/block/static/css/read.css' => 4,
 		'base/product/static/css/category.css' => 2,
 		'base/scene/static/css/scene.css' => 1,
-		'base/structure/static/css/admin.css' => 1,
 		'base/structure/static/css/apiKey.css' => 1,
-		'base/structure/static/css/share.css' => 1,
 		'base/structure/static/css/survey.css' => 2,
 		'base/structure/static/css/weather.css' => 3,
 		'base/user/static/css/avatar.css' => 3,
@@ -302,14 +308,12 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'commercialisation/catalog/static/css/offer.css' => 4,
 		'commercialisation/local/static/css/local.css' => 4,
 		'commercialisation/quotation/static/css/panel.css' => 1,
-		'commercialisation/selling/static/css/analyzeVariant.css' => 2,
 		'commercialisation/selling/static/css/campaign.css' => 1,
 		'commercialisation/selling/static/css/composition.css' => 3,
 		'commercialisation/selling/static/css/customer.css' => 1,
 		'commercialisation/selling/static/css/item.css' => 4,
 		'commercialisation/selling/static/css/market.css' => 21,
 		'commercialisation/selling/static/css/merchant.css' => 10,
-		'commercialisation/selling/static/css/order.css' => 2,
 		'commercialisation/selling/static/css/pdf.css' => 12,
 		'commercialisation/selling/static/css/preparation.css' => 3,
 		'commercialisation/selling/static/css/sale.css' => 6,
@@ -336,19 +340,21 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'commercialisation/shop/static/css/design-reportage.css' => 25,
 		'commercialisation/shop/static/css/design-splash.css' => 22,
 		'commercialisation/shop/static/css/design-vintage.css' => 22,
-		'commercialisation/shop/static/css/manage.css' => 8,
+		// 8 à 7 le 2026-12-18 : un input[type] de la feuille ne vise pas le type que pose le socle (getAttributes())
+		'commercialisation/shop/static/css/manage.css' => 7,
 		'commercialisation/shop/static/css/menu.css' => 7,
 		'commercialisation/shop/static/css/shop.css' => 19,
 		'framework/dev/static/css/dev.css' => 3,
 		'framework/dev/static/css/doc.css' => 2,
-		'framework/dev/static/css/monitoring.css' => 1,
-		'internal/communication/static/css/note.css' => 3,
-		'main/admin/static/css/statistic.css' => 11,
+		'internal/communication/static/css/note.css' => 1,
+		// 11 à 10 le 2026-12-19 : td:first-child de la matrice passe au socle (table-unstyled + td-sticky-first)
+		'main/admin/static/css/statistic.css' => 4,
 		'main/analyze/static/css/report.css' => 2,
-		'main/design/static/css/design.css' => 19,
+		// 19 à 4 le 2026-12-23 : restent les cadres qui montrent en place une feuille (util-sheet) et un panneau (panel-dialog), que le socle pose sur la fenêtre
+		'main/design/static/css/design.css' => 4,
 		'main/presentation/static/css/aides.css' => 1,
 		'main/presentation/static/css/conformite.css' => 1,
-		'main/presentation/static/css/landing-objects.css' => 2,
+		'main/presentation/static/css/landing-objects.css' => 1,
 		'main/presentation/static/css/landing.css' => 5,
 		'main/presentation/static/css/pricing.css' => 1,
 		'main/website/static/css/customize.css' => 2,
@@ -371,25 +377,27 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'production/aid/static/css/aid.css' => 2,
 		'production/gallery/static/css/photo.css' => 1,
 		'production/map/static/css/bed.css' => 2,
-		'production/map/static/css/onboarding.css' => 5,
-		'production/map/static/css/plan.css' => 9,
+		// 5 à 4 le 2026-12-18 : un input[type] de la feuille ne vise pas le type que pose le socle (getAttributes())
+		'production/map/static/css/onboarding.css' => 4,
+		'production/map/static/css/plan.css' => 8,
 		'production/map/static/css/scene.css' => 26,
 		'production/map/static/css/scenePublic.css' => 1,
-		'production/map/static/css/zone.css' => 5,
+		'production/map/static/css/zone.css' => 4,
 		// 70 à 62 le 2026-12-08 : le tiroir et la feuille des Récoltes partent, le pavé les remplace. 62 à 59 le
 		// 2026-12-11 : les rangées de jours passent par DesignUi::getDays(). 59 à 56 le 2026-12-15 : le panneau de durée
-		// passe dans duration.css, que le récapitulatif de l'équipe charge à la place de la feuille entière
-		'production/planning/static/css/planning.css' => 56,
-		'crop/plant/static/css/analyze.css' => 7,
+		// passe dans duration.css, que le récapitulatif de l'équipe charge à la place de la feuille entière. 56 à 55 le 2026-12-17 : le compteur de la saisie
+		// des temps reprend la taille du socle
+		'production/planning/static/css/planning.css' => 55,
+		'crop/plant/static/css/analyze.css' => 4,
 		'crop/plant/static/css/community.css' => 1,
 		'crop/plant/static/css/varietyRating.css' => 1,
 		'crop/sequence/static/css/crop.css' => 1,
 		'crop/sequence/static/css/flow.css' => 7,
 		'crop/series/static/css/gardenChairs.css' => 1,
-		'crop/series/static/css/place.css' => 10,
+		'crop/series/static/css/place.css' => 6,
 		'crop/series/static/css/placeGarden.css' => 2,
 		'crop/series/static/css/planning.css' => 1,
-		'crop/series/static/css/series.css' => 20,
+		'crop/series/static/css/series.css' => 19,
 		'crop/series/static/css/seriesSheet.css' => 1,
 		'crop/series/static/css/task.css' => 5,
 		'crop/series/static/css/timesheet.css' => 2,
@@ -397,20 +405,26 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		// 39 à 38 le 2026-12-09 : .btn:where(.btn-only-icon, .util-help) ne pose plus son padding-left sur tout bouton
 		'production/toolbox/static/css/composition.css' => 38,
 		'production/toolbox/static/css/fertilization.css' => 3,
-		'production/toolbox/static/css/maintenance.css' => 9,
+		// 9 à 7 le 2026-12-18 : un input[type] de la feuille ne vise pas le type que pose le socle (getAttributes())
+		// 7 à 5 le 2026-12-25 : les entretiens et l'historique d'un matériel se lisent au téléphone par la carte du socle, sans leur grille
+		'production/toolbox/static/css/maintenance.css' => 5,
 		'production/toolbox/static/css/pdf.css' => 1,
 		'production/toolbox/static/css/pdfTable.css' => 4,
-		'production/toolbox/static/css/toolbox.css' => 5,
-		'production/toolbox/static/css/treatment.css' => 4,
+		// 5 à 4 le 2026-12-18 : un input[type] de la feuille ne vise pas le type que pose le socle (getAttributes())
+		'production/toolbox/static/css/toolbox.css' => 4,
+		// 4 à 3 le 2026-12-19 : la ligne d'outils du registre (treatment-tools) part, ses boutons avec elle
+		// 3 à 2 le 2026-12-25 : au téléphone, le socle range le rang du registre et son menu
+		'production/toolbox/static/css/treatment.css' => 2,
 		'production/work/static/css/routine.css' => 1,
 	];
 
-	// Les feuilles que le gabarit d'une page charge, quelle que soit la page : l'avatar du compte connecté par `MediaUi`, la cloche de la structure pour qui en est membre, `entry.css` et `tool.css` que la sonde relève sur chaque page de la ferme, la tête du groupe. Elles comptent pour chaque page du gabarit (`getTemplate()`), et son entrée ne les recopie pas
+	// Les feuilles que le gabarit d'une page charge, quelle que soit la page : l'avatar du compte connecté par `MediaUi`, la cloche de la structure pour qui en est membre, `entry.css` et `tool.css` que la sonde relève sur chaque page de la ferme, le sélecteur de structure de la ferme et du groupe, la tête du groupe, `local.css` sur chaque page de circuitscourts.fr. Elles comptent pour chaque page du gabarit (`getTemplate()`), et son entrée ne les recopie pas
 	const TEMPLATES = [
 		'connecté' => ['base/media/static/css/media.css', 'base/media/static/css/upload.css'],
 		'amap' => ['base/media/static/css/media.css', 'base/media/static/css/upload.css', 'base/notification/static/css/notification.css'],
-		'ferme' => ['base/media/static/css/media.css', 'base/media/static/css/upload.css', 'base/notification/static/css/notification.css', 'base/entry/static/css/entry.css', 'base/structure/static/css/tool.css'],
-		'groupe' => ['base/media/static/css/media.css', 'base/media/static/css/upload.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/community.css'],
+		'ferme' => ['base/media/static/css/media.css', 'base/media/static/css/upload.css', 'base/notification/static/css/notification.css', 'base/entry/static/css/entry.css', 'base/structure/static/css/tool.css', 'base/structure/static/css/selector.css'],
+		'groupe' => ['base/media/static/css/media.css', 'base/media/static/css/upload.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/community.css', 'base/structure/static/css/selector.css'],
+		'circuitscourts' => ['base/media/static/css/media.css', 'base/media/static/css/upload.css', 'commercialisation/local/static/css/local.css'],
 	];
 
 	const PAGES = [
@@ -419,21 +433,55 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'/groupe/{id}/releves-de-prix/collecte/{collect}/participants' => ['page' => 'commercialisation/quotation/page/community.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css'], 'state' => 'migrée'],
 		'/groupe/{id}/releves-de-prix/e-mails' => ['page' => 'commercialisation/quotation/page/community.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css', 'base/mail/static/css/mail.css'], 'state' => 'migrée'],
 		'/groupe/{id}/releves-de-prix/cotations' => ['page' => 'commercialisation/quotation/page/community.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css', 'crop/plant/static/css/plant.css'], 'state' => 'migrée'],
-		'/groupe/{id}/releves-de-prix/reglages' => ['page' => 'commercialisation/quotation/page/community.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css', 'framework/editor/static/css/editor.css'], 'state' => 'à migrer'],
+		'/groupe/{id}/releves-de-prix/reglages' => ['page' => 'commercialisation/quotation/page/community.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css', 'framework/editor/static/css/editor.css'], 'state' => 'migrée'],
 		'/groupe/{id}/releves-de-prix/reglages/filieres' => ['page' => 'commercialisation/quotation/page/community.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css'], 'state' => 'migrée'],
+		'/groupe/{id}/essais' => ['page' => 'production/trial/page/trial.p.php', 'sheets' => ['production/trial/static/css/trial.css', 'crop/plant/static/css/plant.css'], 'state' => 'migrée'],
+		'/groupe/{id}/essais/{trial@int}' => ['page' => 'production/trial/page/trial.p.php', 'sheets' => ['production/trial/static/css/trial.css', 'crop/plant/static/css/plant.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'migrée'],
+		'/groupe/{id}/essais/{trial@int}/saisie' => ['page' => 'production/trial/page/trial.p.php', 'sheets' => ['production/trial/static/css/trial.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'migrée'],
 		'/groupe/{id}/formations' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/formation/{id}/edition' => ['page' => 'main/learning/page/course.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/formation/date/{id}' => ['page' => 'main/learning/page/dateEnrollment.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/groupe/{id}/formations/avis' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/groupe/{id}/formations/questions' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/groupe/{id}/formations/integrer' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/groupe/{id}/formations/diagnostics' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/groupe/{id}/formations/encadrants' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/groupe/{id}/formations/inscriptions' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/groupe/{id}/formations/questionnaire' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/groupe/{id}/formations/questionnaire/reponses' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/groupe/{id}/formations/dates' => ['page' => 'main/learning/page/community.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/formation/{id}/suivi' => ['page' => 'main/learning/page/progress.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/formation/{id}/bilan' => ['page' => 'main/learning/page/course.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/formation/{id}/questionnaire' => ['page' => 'main/learning/page/survey.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		// read.css, commune à tous les contenus composés de blocs, contredit encore le socle : la leçon passe « migrée » avec elle
+		'/formation/lecon/{id}' => ['page' => 'main/learning/page/lesson.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'base/block/static/css/read.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'à migrer'],
+		'/formation/module/{token}/lecon/{id}' => ['page' => 'main/learning/page/lesson.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'base/block/static/css/read.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'à migrer'],
+		'/formations/avis' => ['page' => 'main/learning/page/catalog.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/formations' => ['page' => 'main/learning/page/catalog.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		// user.css, commune à tous les écrans du compte, contredit encore le socle : la page passe « migrée » avec elle
+		'/formations/compte' => ['page' => 'main/learning/page/account.p.php', 'sheets' => ['base/user/static/css/user.css'], 'state' => 'à migrer'],
+		// Aucune feuille de package : les quatre sommaires n'ont que les composants du socle et template-presentation.css
+		'/tutoriels' => ['page' => 'main/learning/page/tutorial.p.php', 'sheets' => [], 'state' => 'migrée'],
+		'/articles/' => ['page' => 'main/learning/page/help.p.php', 'sheets' => [], 'state' => 'migrée'],
+		'/aide' => ['page' => 'main/learning/page/help.p.php', 'sheets' => [], 'state' => 'migrée'],
+		'/aide/{section}' => ['page' => 'main/learning/page/help.p.php', 'sheets' => [], 'state' => 'migrée'],
+		'/aide/formations-comptabilite' => ['page' => 'main/learning/page/help.p.php', 'sheets' => [], 'state' => 'migrée'],
 		'/ferme/{id}/roles' => ['page' => 'base/structure/page/role.p.php', 'sheets' => ['base/structure/static/css/role.css'], 'state' => 'migrée'],
+		'/ferme/{id}/chercher' => ['page' => 'base/search/page/search.p.php', 'sheets' => ['base/search/static/css/search.css'], 'state' => 'migrée'],
 		// Les règles d'aid.css (les entrées effacées pendant la recherche, la hauteur de `ul.autocomplete-list`, que component.css fixe à 20rem) ne tombent qu'avec leur réglage au socle
 		'/groupe/{id}/aides' => ['page' => 'production/aid/page/aid.p.php', 'sheets' => ['production/aid/static/css/aid.css', 'framework/editor/static/css/editor.css'], 'state' => 'à migrer'],
+		'/groupe/{id}/aides/{aid}' => ['page' => 'production/aid/page/aid.p.php', 'sheets' => ['production/aid/static/css/aid.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'à migrer'],
+		// Les pages de www.circuitscourts.fr, à l'adresse que son vhost réécrit en /local
+		'/local/recherche' => ['page' => 'commercialisation/local/page/public.p.php', 'sheets' => ['crop/plant/static/css/plant.css'], 'state' => 'à migrer'],
+		'/local/{name}' => ['page' => 'commercialisation/local/page/public.p.php', 'sheets' => ['commercialisation/local/static/css/listing.css', 'crop/plant/static/css/plant.css'], 'state' => 'à migrer'],
+		'/local/espace-client' => ['page' => 'commercialisation/local/page/space.p.php', 'sheets' => ['crop/plant/static/css/plant.css', 'commercialisation/payment/static/css/payment.css'], 'state' => 'à migrer'],
 		'/groupe/{id}/comparer' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['crop/series/static/css/series.css', 'crop/series/static/css/compare.css', 'crop/series/static/css/cultivation.css', 'crop/sequence/static/css/crop.css', 'crop/series/static/css/place.css', 'crop/plant/static/css/plant.css'], 'state' => 'à migrer'],
 		'/groupe/{id}/maraichage' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['crop/series/static/css/vegetableDashboard.css', 'crop/plant/static/css/plant.css'], 'state' => 'migrée'],
+		'/ferme/{id}/elevage/especes' => ['page' => 'livestock/animal/page/species.p.php', 'sheets' => ['livestock/animal/static/css/animal.css', 'base/search/static/css/search.css'], 'state' => 'migrée'],
+		'/ferme/{id}/elevage/especes/{status}' => ['page' => 'livestock/animal/page/species.p.php', 'sheets' => ['livestock/animal/static/css/animal.css', 'base/search/static/css/search.css'], 'state' => 'migrée'],
+		'/local/listing?structure={id}' => ['page' => 'commercialisation/local/page/listing.p.php', 'sheets' => ['commercialisation/local/static/css/listing.css', 'commercialisation/local/static/css/place.css', 'base/search/static/css/search.css'], 'state' => 'migrée'],
 		'/ferme/{id}/equipe' => ['page' => 'base/structure/page/member.p.php', 'sheets' => ['base/hr/static/css/teammate.css', 'base/structure/static/css/invite.css'], 'state' => 'migrée'],
+		'/invitation' => ['page' => 'base/structure/page/invite.p.php', 'sheets' => ['base/structure/static/css/invite.css'], 'state' => 'migrée'],
 		'/ferme/{id}/equipe/absences' => ['page' => 'base/hr/page/absence.p.php', 'sheets' => ['base/hr/static/css/absence.css'], 'state' => 'migrée'],
 		'/ferme/{id}/equipe/recapitulatif' => ['page' => 'base/hr/page/recap.p.php', 'sheets' => ['base/hr/static/css/recap.css', 'production/planning/static/css/duration.css', 'crop/series/static/css/task.css', 'crop/series/static/css/timesheet.css'], 'state' => 'à migrer'],
 		'/website/manage?id={id}' => ['page' => 'main/website/page/manage.p.php', 'sheets' => ['main/website/static/css/manage.css'], 'state' => 'à migrer'],
@@ -506,38 +554,178 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		'/amap/{id}/collectif-ferme' => ['page' => 'commercialisation/amap/page/home.p.php', 'sheets' => [], 'state' => 'migrée'],
 		'/groupe/{id}' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['base/structure/static/css/structure.css', 'commercialisation/quotation/static/css/quotation.css', 'main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/groupe/{id}/membres' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['base/structure/static/css/invite.css'], 'state' => 'migrée'],
+		'/groupe/{id}/membres/fermes' => ['page' => 'base/network/page/community.p.php', 'sheets' => [], 'state' => 'migrée'],
 		'/groupe/{id}/fermes' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['base/structure/static/css/structure.css', 'production/map/static/css/cartography.css', 'production/map/static/css/mapbox.css'], 'state' => 'migrée'],
 		'/groupe/{id}/fermes/gerer' => ['page' => 'base/structure/page/community.p.php', 'sheets' => [], 'state' => 'migrée'],
+		// Aucune feuille hors du gabarit : la fiche d'une personne ne pose que des composants du socle
+		'/groupe/{id}/personne/{person}' => ['page' => 'base/network/page/community.p.php', 'sheets' => [], 'state' => 'migrée'],
+		'/groupe/{id}/ferme/{producer}' => ['page' => 'base/network/page/community.p.php', 'sheets' => ['base/structure/static/css/profile.css'], 'state' => 'migrée'],
+		'/groupe/{id}/sous-groupes' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['base/structure/static/css/section.css'], 'state' => 'migrée'],
 		'/groupe/{id}/fermes/ecole' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['base/structure/static/css/structure.css', 'base/structure/static/css/profile.css'], 'state' => 'migrée'],
 		'/groupe/{id}/notifications' => ['page' => 'base/notification/page/notification.p.php', 'sheets' => [], 'state' => 'migrée'],
+		'/groupe/{id}/notifications/reglages' => ['page' => 'base/notification/page/notification.p.php', 'sheets' => [], 'state' => 'migrée'],
+		'/groupe/{id}/profil' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['base/structure/static/css/structure.css'], 'state' => 'migrée'],
+		// share.css dessine la page d'un groupe de formation, celle d'un réseau s'en passe ; les autres feuilles viennent du panneau de partage d'une ferme
+		'/groupe/{id}/mes-fermes' => ['page' => 'base/structure/page/community.p.php', 'sheets' => ['base/structure/static/css/share.css', 'base/structure/static/css/system.css', 'base/structure/static/css/production.css', 'production/map/static/css/cartography.css', 'production/map/static/css/mapbox.css'], 'state' => 'migrée'],
 		// Les deux listes de factures électroniques ont la forme de la liste des factures de vente, au bureau comme au téléphone, et invoicing.css ne contredit plus le socle ; reste company.css, que la page charge au premier rendu (sonde du 30/11 sur la 7)
-		'/{id}/facturation-electronique/achats/' => ['page' => 'accounting/invoicing/page/index.p.php', 'sheets' => ['accounting/invoicing/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'commercialisation/payment/static/css/payment.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
-		'/{id}/facturation-electronique/ventes/' => ['page' => 'accounting/invoicing/page/index.p.php', 'sheets' => ['accounting/invoicing/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'commercialisation/payment/static/css/payment.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
+		'/{id}/facturation-electronique/achats/' => ['page' => 'accounting/invoicing/page/index.p.php', 'sheets' => ['accounting/invoicing/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'commercialisation/payment/static/css/payment.css'], 'state' => 'à migrer'],
+		'/{id}/facturation-electronique/ventes/' => ['page' => 'accounting/invoicing/page/index.p.php', 'sheets' => ['accounting/invoicing/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'commercialisation/payment/static/css/payment.css'], 'state' => 'à migrer'],
 		'/' => ['page' => 'main/main/page/index.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'à migrer'],
 		'/reseau/{fqn}' => ['page' => 'base/structure/page/communityAddress.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		'/reseau/{fqn}/formations' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
-		'/reseau/{fqn}/formations/{date}' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'framework/editor/static/css/editor.css'], 'state' => 'à migrer'],
-		'/reseau/{fqn}/faq' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'framework/editor/static/css/editor.css'], 'state' => 'à migrer'],
-		'/reseau/{fqn}/inscription/{token}' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'framework/editor/static/css/editor.css'], 'state' => 'à migrer'],
+		'/reseau/{fqn}/formations/{date}' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/faq' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/inscription/{token}' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'migrée'],
 		'/reseau/{fqn}/inscription/{token}/avis' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/inscription/{token}/questionnaire' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/essais/{trial@int}' => ['page' => 'production/trial/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css', 'production/trial/static/css/trial.css', 'crop/plant/static/css/plant.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/diagnostic' => ['page' => 'main/learning/page/diagnostic.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/diagnostic/resultat' => ['page' => 'main/learning/page/diagnostic.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/emargement/{token}' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/reseau/{fqn}/formations/{date}/emargement' => ['page' => 'main/learning/page/public.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
 		// La grille des prix est celle de /releves-de-prix/contribuer et seule l'étape des prix a été reprise pour le téléphone ; le gabarit du réseau charge aussi learning.css et design-bucolique.css, dont les règles ne tombent qu'avec les pages publiques des formations
 		'/reseau/{fqn}/releves-de-prix/{hash}' => ['page' => 'commercialisation/quotation/page/response.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css', 'commercialisation/quotation/static/css/response.css', 'crop/plant/static/css/plant.css', 'main/learning/static/css/learning.css'], 'state' => 'à migrer'],
+		'/structure/admin/' => ['page' => 'base/structure/page/admin/index.p.php', 'sheets' => ['base/structure/static/css/admin.css', 'base/structure/static/css/structure.css'], 'state' => 'migrée'],
+		// Les panneaux « Bannir » et « Modifier » d'un utilisateur, ouverts d'ici, des connexions, des tentatives de connexion et de l'historique, chargent aussi user.css, dont aucune règle ne s'y pose
+		'/user/admin/' => ['page' => 'base/user/page/admin/index.p.php', 'sheets' => ['base/user/static/css/admin.css'], 'state' => 'migrée'],
+		'/user/admin/connection' => ['page' => 'base/user/page/admin/connection.p.php', 'sheets' => ['base/user/static/css/admin.css'], 'state' => 'migrée'],
+		'/user/admin/connection:user' => ['page' => 'base/user/page/admin/connection.p.php', 'sheets' => ['base/user/static/css/admin.css', 'base/user/static/css/user.css'], 'state' => 'à migrer'],
+		'/user/admin/loginAttempt' => ['page' => 'base/user/page/admin/loginAttempt.p.php', 'sheets' => ['base/user/static/css/admin.css'], 'state' => 'migrée'],
+		'/user/admin/log' => ['page' => 'base/user/page/admin/log.p.php', 'sheets' => ['base/structure/static/css/admin.css', 'framework/api/static/css/admin.css', 'base/user/static/css/admin.css'], 'state' => 'migrée'],
+		'/user/admin/ban' => ['page' => 'base/user/page/admin/ban.p.php', 'sheets' => ['base/user/static/css/admin.css', 'base/user/static/css/user.css'], 'state' => 'à migrer'],
+		'/user/admin/avatarUpload' => ['page' => 'base/user/page/admin/avatarUpload.p.php', 'sheets' => ['base/user/static/css/admin.css', 'base/scene/static/css/scene.css'], 'state' => 'à migrer'],
+		'/learning/admin/theme' => ['page' => 'main/learning/page/admin/theme.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/learning/admin/avis' => ['page' => 'main/learning/page/admin/review.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/learning/admin/encadrants' => ['page' => 'main/learning/page/admin/supervisor.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/learning/admin/course' => ['page' => 'main/learning/page/admin/course.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/learning/admin/catalogue' => ['page' => 'main/learning/page/admin/catalog.p.php', 'sheets' => ['main/learning/static/css/learning.css'], 'state' => 'migrée'],
+		'/amap/admin/' => ['page' => 'commercialisation/amap/page/admin/index.p.php', 'sheets' => ['base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/local/admin/' => ['page' => 'commercialisation/local/page/admin/index.p.php', 'sheets' => ['commercialisation/local/static/css/admin.css', 'base/structure/static/css/admin.css', 'commercialisation/local/static/css/listing.css'], 'state' => 'migrée'],
+		'/payment/admin/' => ['page' => 'commercialisation/payment/page/admin/index.p.php', 'sheets' => ['commercialisation/payment/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/selling/admin/externalRegister' => ['page' => 'commercialisation/selling/page/admin/externalRegister.p.php', 'sheets' => ['commercialisation/external/static/css/document.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/company/admin/proofRegister' => ['page' => 'accounting/company/page/admin/proofRegister.p.php', 'sheets' => ['accounting/company/static/css/company.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/company/admin/proofEmail' => ['page' => 'accounting/company/page/admin/proofEmail.p.php', 'sheets' => ['accounting/company/static/css/company.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/data/admin/accountingHelp' => ['page' => 'internal/data/page/admin/accountingHelp.p.php', 'sheets' => ['accounting/company/static/css/company.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/admin/accountingStructure' => ['page' => 'main/admin/page/accountingStructure.p.php', 'sheets' => ['main/admin/static/css/accountingStructure.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/invoicing/admin/:log' => ['page' => 'accounting/invoicing/page/admin/index.p.php', 'sheets' => ['accounting/invoicing/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/ediRegister/admin/transmissionRegister' => ['page' => 'connector/ediRegister/page/admin/transmissionRegister.p.php', 'sheets' => ['connector/ediRegister/static/css/transmission.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/ediRegister/admin/transmission' => ['page' => 'connector/ediRegister/page/admin/transmission.p.php', 'sheets' => ['connector/ediRegister/static/css/transmission.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/subscription/admin/renewal' => ['page' => 'main/subscription/page/admin/renewal.p.php', 'sheets' => ['base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/subscription/admin/trial' => ['page' => 'main/subscription/page/admin/trial.p.php', 'sheets' => ['base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		// Un rang qui nomme le tiers d'un justificatif corrigé, ou le tiers ou le libellé d'une écriture modifiée, charge company.css et journal.css. Aucune de leurs règles ne s'y pose, mais la page les reçoit à son premier rendu, sans panneau : elles comptent
+		'/securing/admin/log' => ['page' => 'internal/securing/page/admin/log.p.php', 'sheets' => ['internal/securing/static/css/admin.css', 'base/structure/static/css/admin.css', 'base/user/static/css/admin.css', 'accounting/company/static/css/company.css', 'accounting/journal/static/css/journal.css'], 'state' => 'à migrer'],
+		'/map/admin/decorUpload' => ['page' => 'production/map/page/admin/decorUpload.p.php', 'sheets' => ['production/map/static/css/decorUpload.css', 'base/scene/static/css/scene.css', 'base/user/static/css/admin.css'], 'state' => 'à migrer'],
+		'/dev/admin/' => ['page' => 'framework/dev/page/admin/index.p.php', 'sheets' => ['framework/dev/static/css/dev.css', 'framework/dev/static/css/monitoring.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/api/admin/' => ['page' => 'framework/api/page/admin/index.p.php', 'sheets' => ['framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/api/admin/:log' => ['page' => 'framework/api/page/admin/index.p.php', 'sheets' => ['framework/api/static/css/admin.css', 'base/structure/static/css/admin.css', 'framework/api/static/css/log.css'], 'state' => 'migrée'],
+		'/api/admin/:webhook' => ['page' => 'framework/api/page/admin/index.p.php', 'sheets' => ['framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/api/admin/request/{id}' => ['page' => 'framework/api/page/admin/request.p.php', 'sheets' => ['framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/lawWatch/admin/' => ['page' => 'connector/lawWatch/page/admin/index.p.php', 'sheets' => ['connector/lawWatch/static/css/obligation.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/security/admin/access' => ['page' => 'internal/security/page/admin/access.p.php', 'sheets' => ['internal/security/static/css/access.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/aid/admin/' => ['page' => 'production/aid/page/admin/index.p.php', 'sheets' => ['production/aid/static/css/admin.css', 'production/aid/static/css/aid.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/aid/admin/:review' => ['page' => 'production/aid/page/admin/index.p.php', 'sheets' => ['production/aid/static/css/admin.css', 'production/aid/static/css/aid.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/aid/admin/:coverage' => ['page' => 'production/aid/page/admin/index.p.php', 'sheets' => ['production/aid/static/css/admin.css', 'production/aid/static/css/aid.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/aid/admin/deposit' => ['page' => 'production/aid/page/admin/deposit.p.php', 'sheets' => ['production/aid/static/css/admin.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/aid/admin/aid' => ['page' => 'production/aid/page/admin/aid.p.php', 'sheets' => ['production/aid/static/css/admin.css', 'production/aid/static/css/aid.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'framework/api/static/css/admin.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/admin/statistics' => ['page' => 'main/admin/page/statistics.p.php', 'sheets' => ['main/admin/static/css/statistic.css'], 'state' => 'à migrer'],
+		'/communication/admin/note' => ['page' => 'internal/communication/page/admin/note.p.php', 'sheets' => ['internal/communication/static/css/note.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'à migrer'],
+		'/communication/admin/note:create' => ['page' => 'internal/communication/page/admin/note.p.php', 'sheets' => ['internal/communication/static/css/note.css', 'base/notification/static/css/notification.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css'], 'state' => 'à migrer'],
+		'/data/admin/accountingHelp/{id}' => ['page' => 'internal/data/page/admin/accountingHelp.p.php', 'sheets' => ['accounting/company/static/css/company.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/company/admin/proof' => ['page' => 'accounting/company/page/admin/proof.p.php', 'sheets' => ['accounting/proof/static/css/proof.css', 'base/structure/static/css/admin.css'], 'state' => 'migrée'],
+		'/selling/admin/external' => ['page' => 'commercialisation/selling/page/admin/external.p.php', 'sheets' => ['commercialisation/external/static/css/document.css', 'commercialisation/selling/static/css/item.css', 'base/structure/static/css/admin.css'], 'state' => 'à migrer'],
+		'/user/admin/agent' => ['page' => 'base/user/page/admin/agent.p.php', 'sheets' => [], 'state' => 'à migrer'],
+		// Les pages du design system montrent des composants de package : elles en chargent les feuilles
+		'/design/' => ['page' => 'main/design/page/index.p.php', 'sheets' => ['main/design/static/css/design.css', 'crop/plant/static/css/criterion.css', 'framework/editor/static/css/zoom.css', 'base/dashboard/static/css/dashboard.css', 'crop/series/static/css/series.css', 'crop/series/static/css/seriesMarks.css', 'crop/plant/static/css/plant.css', 'framework/editor/static/css/editor.css', 'base/product/static/css/category.css', 'crop/series/static/css/task.css', 'main/admin/static/css/statistic.css', 'commercialisation/quotation/static/css/quotation.css', 'production/planning/static/css/planning.css', 'production/planning/static/css/duration.css', 'crop/series/static/css/timesheet.css'], 'state' => 'à migrer'],
+		'/design/abonnements' => ['page' => 'main/design/page/index.p.php', 'sheets' => ['main/design/static/css/design.css', 'crop/plant/static/css/criterion.css', 'framework/editor/static/css/zoom.css', 'base/dashboard/static/css/dashboard.css', 'crop/series/static/css/series.css', 'crop/series/static/css/seriesMarks.css', 'crop/plant/static/css/plant.css', 'framework/editor/static/css/editor.css', 'base/product/static/css/category.css', 'crop/series/static/css/task.css', 'main/admin/static/css/statistic.css', 'commercialisation/quotation/static/css/quotation.css', 'production/planning/static/css/planning.css', 'production/planning/static/css/duration.css', 'crop/series/static/css/timesheet.css'], 'state' => 'à migrer'],
+		'/design/web-mobile' => ['page' => 'main/design/page/index.p.php', 'sheets' => ['main/design/static/css/design.css', 'crop/plant/static/css/criterion.css', 'framework/editor/static/css/zoom.css', 'base/dashboard/static/css/dashboard.css', 'crop/series/static/css/series.css', 'crop/series/static/css/seriesMarks.css', 'crop/plant/static/css/plant.css', 'framework/editor/static/css/editor.css', 'base/product/static/css/category.css', 'crop/series/static/css/task.css', 'main/admin/static/css/statistic.css', 'commercialisation/quotation/static/css/quotation.css', 'production/planning/static/css/planning.css', 'production/planning/static/css/duration.css', 'crop/series/static/css/timesheet.css'], 'state' => 'à migrer'],
+		'/design/categories' => ['page' => 'main/design/page/categories.p.php', 'sheets' => ['main/design/static/css/design.css', 'base/product/static/css/category.css'], 'state' => 'à migrer'],
+		'/design/friends' => ['page' => 'main/design/page/friends.p.php', 'sheets' => ['main/design/static/css/design.css'], 'state' => 'à migrer'],
+		'/design/pdf' => ['page' => 'main/design/page/pdf.p.php', 'sheets' => ['main/design/static/css/design.css'], 'state' => 'à migrer'],
+		'/design/plants' => ['page' => 'main/design/page/plants.p.php', 'sheets' => ['main/design/static/css/design.css'], 'state' => 'à migrer'],
+		'/user/tab:browser' => ['page' => 'base/user/page/tab.p.php', 'sheets' => [], 'state' => 'à migrer'],
+		'/user/tab:host' => ['page' => 'base/user/page/tab.p.php', 'sheets' => [], 'state' => 'à migrer'],
+		'/yesterday/open' => ['page' => 'internal/yesterday/page/open.p.php', 'sheets' => [], 'state' => 'à migrer'],
+		'/yesterday/login:refused' => ['page' => 'internal/yesterday/page/login.p.php', 'sheets' => [], 'state' => 'à migrer'],
 		// L'appel à contribuer charge aussi main/main/static/css/public.css, le bandeau et les blocs publics, qui n'est pas une feuille de package
 		'/releves-de-prix' => ['page' => 'commercialisation/quotation/page/public.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css', 'crop/plant/static/css/plant.css'], 'state' => 'à migrer'],
 		// Ses feuilles ne portent plus de règle contraire au socle, mais seule l'étape des prix a été reprise pour le téléphone : celles des filières, de la ferme et du compte restent à relever
 		'/releves-de-prix/contribuer' => ['page' => 'commercialisation/quotation/page/contribute.p.php', 'sheets' => ['commercialisation/quotation/static/css/quotation.css', 'crop/plant/static/css/plant.css'], 'state' => 'à migrer'],
-		'/{id}/justificatifs' => ['page' => 'accounting/proof/page/index.p.php', 'sheets' => ['accounting/proof/static/css/proof.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
-		'/{id}/banque/operations' => ['page' => 'accounting/bank/page/cashflow.p.php', 'sheets' => ['accounting/bank/static/css/cashflow.css', 'accounting/bank/static/css/annotation.css', 'accounting/company/static/css/company.css', 'accounting/journal/static/css/journal.css', 'accounting/journal/static/css/operation.css', 'accounting/journal/static/css/pattern.css', 'accounting/proof/static/css/proof.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
+		'/{id}/justificatifs' => ['page' => 'accounting/proof/page/index.p.php', 'sheets' => ['accounting/proof/static/css/proof.css'], 'state' => 'migrée'],
+		'/{id}/banque/operations' => ['page' => 'accounting/bank/page/cashflow.p.php', 'sheets' => ['accounting/bank/static/css/cashflow.css', 'accounting/bank/static/css/annotation.css', 'accounting/company/static/css/company.css', 'accounting/journal/static/css/journal.css', 'accounting/journal/static/css/operation.css', 'accounting/journal/static/css/pattern.css', 'accounting/proof/static/css/proof.css'], 'state' => 'à migrer'],
 		// La page d'une opération bancaire, ouverte par le rang de la liste le 2026-11-30, sur la forme de la page d'une facture
-		'/{id}/banque/operation/{id}' => ['page' => 'accounting/bank/page/cashflow.p.php', 'sheets' => ['accounting/bank/static/css/cashflow.css', 'accounting/bank/static/css/annotation.css', 'accounting/proof/static/css/proof.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
-		'/preaccounting/reconciliate?structure={id}' => ['page' => 'accounting/preaccounting/page/reconciliate.p.php', 'sheets' => ['accounting/preaccounting/static/css/reconciliate.css', 'accounting/proof/static/css/proof.css', 'base/structure/static/css/selector.css', 'commercialisation/payment/static/css/payment.css', 'commercialisation/selling/static/css/sale.css'], 'state' => 'à migrer'],
+		'/{id}/banque/operation/{id}' => ['page' => 'accounting/bank/page/cashflow.p.php', 'sheets' => ['accounting/bank/static/css/cashflow.css', 'accounting/bank/static/css/annotation.css', 'accounting/proof/static/css/proof.css'], 'state' => 'à migrer'],
+		'/preaccounting/reconciliate?structure={id}' => ['page' => 'accounting/preaccounting/page/reconciliate.p.php', 'sheets' => ['accounting/preaccounting/static/css/reconciliate.css', 'accounting/proof/static/css/proof.css', 'commercialisation/payment/static/css/payment.css', 'commercialisation/selling/static/css/sale.css'], 'state' => 'à migrer'],
 		// La liste d'un import (SaleUi::getTableGroups()) sert ces quatre écrans ; company.css et account.css viennent du nom de compte de chaque écriture (AccountUi), que les achats et la banque chargent dès que leur liste a une ligne
-		'/{id}/import/ventes' => ['page' => 'accounting/preaccounting/page/sale.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
-		'/{id}/import/importer' => ['page' => 'accounting/preaccounting/page/import.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
-		'/{id}/import/achats' => ['page' => 'accounting/preaccounting/page/purchase.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
-		'/{id}/import/banque' => ['page' => 'accounting/preaccounting/page/bank.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
+		'/{id}/import/ventes' => ['page' => 'accounting/preaccounting/page/sale.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css'], 'state' => 'à migrer'],
+		'/{id}/import/importer' => ['page' => 'accounting/preaccounting/page/import.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css'], 'state' => 'à migrer'],
+		'/{id}/import/achats' => ['page' => 'accounting/preaccounting/page/purchase.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css'], 'state' => 'à migrer'],
+		'/{id}/import/banque' => ['page' => 'accounting/preaccounting/page/bank.p.php', 'sheets' => ['accounting/preaccounting/static/css/preaccounting.css', 'accounting/preaccounting/static/css/import.css', 'accounting/preaccounting/static/css/invoicing.css', 'accounting/company/static/css/company.css', 'accounting/account/static/css/account.css'], 'state' => 'à migrer'],
 		// La fiche d'un client, servie dans le gabarit de la ferme sans que son adresse le dise : notification.css, entry.css et tool.css, que ce gabarit charge, sont déclarées ici
 		'/client/{id}' => ['page' => 'commercialisation/selling/page/customer.p.php', 'sheets' => ['commercialisation/selling/static/css/customer.css', 'commercialisation/selling/static/css/sale.css', 'base/product/static/css/priceInitial.css', 'base/mail/static/css/contact.css', 'base/structure/static/css/selector.css', 'base/notification/static/css/notification.css', 'base/entry/static/css/entry.css', 'base/structure/static/css/tool.css'], 'state' => 'à migrer'],
+		// search.css vient de la recherche de page du bandeau. « Ajouter un abonné » charge aussi customer.css, dont aucune règle ne s'y pose
+		'/ferme/{id}/abonnements' => ['page' => 'commercialisation/pass/page/index.p.php', 'sheets' => ['commercialisation/pass/static/css/pass.css', 'base/search/static/css/search.css'], 'state' => 'migrée'],
+		'/ferme/{id}/abonnements/offre/{offer}' => ['page' => 'commercialisation/pass/page/index.p.php', 'sheets' => ['commercialisation/pass/static/css/pass.css', 'base/search/static/css/search.css'], 'state' => 'migrée'],
+		'/ferme/{id}/abonnements/livraisons/{date}' => ['page' => 'commercialisation/pass/page/delivery.p.php', 'sheets' => ['commercialisation/pass/static/css/pass.css', 'base/search/static/css/search.css'], 'state' => 'migrée'],
+		// La fiche d'un abonnement, servie dans le gabarit de la ferme sans que son adresse le dise, comme celle d'un client. payment.css vient de « Noter le règlement » et de « Créditer la cagnotte », customer.css d'« Ajouter son adresse », qui ouvre le formulaire du client
+		'/abonnement/{id}' => ['page' => 'commercialisation/pass/page/pass.p.php', 'sheets' => ['commercialisation/pass/static/css/pass.css', 'base/search/static/css/search.css', 'base/structure/static/css/selector.css', 'base/notification/static/css/notification.css', 'base/entry/static/css/entry.css', 'base/structure/static/css/tool.css', 'commercialisation/payment/static/css/payment.css', 'commercialisation/selling/static/css/customer.css'], 'state' => 'à migrer'],
+		// Les codes du lien d'abonnement, dans le même gabarit. manage.css vient de l'écran des codes, widget.css du bloc qu'il montre
+		'/pass/offer:website?id={id}' => ['page' => 'commercialisation/pass/page/offer.p.php', 'sheets' => ['main/website/static/css/manage.css', 'main/website/static/css/widget.css', 'base/search/static/css/search.css', 'base/structure/static/css/selector.css', 'base/notification/static/css/notification.css', 'base/entry/static/css/entry.css', 'base/structure/static/css/tool.css'], 'state' => 'à migrer'],
+		// L'abonnement par un lien, à qui l'ouvre sans compte ou avec : les composants et les feuilles des pages de la souscription en boutique, user.css venant de la connexion et point.css du choix de la première livraison
+		'/s-abonner/{key}' => ['page' => 'commercialisation/pass/page/link.p.php', 'sheets' => ['commercialisation/shop/static/css/shop.css', 'commercialisation/shop/static/css/basket.css', 'commercialisation/shop/static/css/point.css', 'base/user/static/css/user.css'], 'state' => 'à migrer'],
+		'/s-abonner/{key}/paiement' => ['page' => 'commercialisation/pass/page/link.p.php', 'sheets' => ['commercialisation/shop/static/css/shop.css', 'commercialisation/shop/static/css/basket.css'], 'state' => 'à migrer'],
+		'/s-abonner/{key}/confirmation' => ['page' => 'commercialisation/pass/page/link.p.php', 'sheets' => ['commercialisation/shop/static/css/shop.css', 'commercialisation/shop/static/css/basket.css'], 'state' => 'à migrer'],
+		// La documentation du code source de Construire, lue aussi sans compte : la cloche du compte connecté y vient de la tête de la communauté, et la page Cybersécurité porte l'affiche du signalement d'une faille
+		'/communaute/construire/documentation' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css'], 'state' => 'migrée'],
+		'/communaute/construire/documentation/{page}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'main/presentation/static/css/disclosure.css'], 'state' => 'migrée'],
+		// La communauté : forum.css et notification.css viennent de sa tête, et selector.css du sélecteur de structure, que voit un compte qui n'y a pas choisi de ferme. editor.css et zoom.css viennent aussi de la fenêtre d'un sujet et des formulaires de message, plant.css de la vignette d'une culture, build.css de l'ajout d'une application ou d'une contribution. Le « ? » d'un tel formulaire ouvre à son tour la leçon de l'éditeur, qui n'est déclarée que là où la page porte elle-même ce « ? »
+		// La carte d'un produit E-Phy, dans la fenêtre d'un sujet, charge catalog.css et routine.css. Aucune règle de routine.css, qui contredit encore le socle, ne s'y pose : les pages qui ouvrent cette fenêtre ne la déclarent pas
+		'/communaute/' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'production/toolbox/static/css/catalog.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/bienvenue' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/structure/static/css/production.css', 'base/structure/static/css/structure.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/categorie/{id}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'production/toolbox/static/css/catalog.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/salon/{fqn}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/structure/static/css/profile.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'production/toolbox/static/css/catalog.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/sujets-des-personnes-suivies' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'production/toolbox/static/css/catalog.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/instantanes' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/recherche' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'crop/plant/static/css/plant.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/reponses-types' => ['page' => 'community/forum/page/moderation.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/regles' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/fermes-et-membres' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/ferme/{id}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/structure/static/css/profile.css', 'base/structure/static/css/structure.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/membre/{id}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/messages' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/messages/{id}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/messages/reglages' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/notifications' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/notifications/reglages' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/carte' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'crop/plant/static/css/plant.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/carte/recoltes' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'crop/plant/static/css/plant.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/carte/alertes' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/moderation/static/css/moderation.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/carte/producteurs' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'production/map/static/css/cartography.css', 'production/map/static/css/mapbox.css', 'base/structure/static/css/system.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/categorie/{id}/projets' => ['page' => 'community/forum/page/project.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/projets/{id}/reglages' => ['page' => 'community/forum/page/project.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'framework/editor/static/css/editor.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/mes-applications' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'framework/editor/static/css/editor.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/contributions' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/demarrer' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/kit' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/design-system' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/bac-a-sable' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/contribuer' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/contribuer/proposer' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/contribuer/regles' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/contribuer/signalement' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'main/presentation/static/css/disclosure.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		// « Modifier mon e-mail » charge aussi user.css, dont aucune règle ne s'y pose
+		'/communaute/construire/demande-api' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'framework/api/static/css/request.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		'/communaute/construire/demandes-api' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		// La liste des structures. Un compte qui n'en gère qu'une voit à cette adresse la page de ses clés, dont apiKey.css contredit encore le socle : elle garde sa ligne dans BEFORE (PhonePageSentinel)
+		'/communaute/construire/acces-api' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'migrée'],
+		// Le « ? » de l'éditeur, dans la page, ouvre la leçon de l'aide : learning.css et read.css en viennent, et read.css contredit encore le socle. « Voir le produit », sur la carte d'un produit E-Phy, ouvre sa fiche : catalog.css, routine.css et structure.css en viennent, et routine.css le contredit aussi. La page passe « migrée » quand ces feuilles sont à zéro
+		'/communaute/sujet/{id}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'main/learning/static/css/learning.css', 'base/block/static/css/read.css', 'crop/plant/static/css/plant.css', 'community/moderation/static/css/moderation.css', 'production/toolbox/static/css/catalog.css', 'production/work/static/css/routine.css', 'base/structure/static/css/structure.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
+		'/communaute/instantane/{id}' => ['page' => 'community/forum/page/index.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'main/learning/static/css/learning.css', 'base/block/static/css/read.css', 'crop/plant/static/css/plant.css', 'community/moderation/static/css/moderation.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
+		'/communaute/projets/{id}' => ['page' => 'community/forum/page/project.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/build/static/css/build.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'main/learning/static/css/learning.css', 'base/block/static/css/read.css', 'crop/plant/static/css/plant.css', 'community/moderation/static/css/moderation.css', 'production/toolbox/static/css/catalog.css', 'production/work/static/css/routine.css', 'base/structure/static/css/structure.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
+		// La console montre la carte entière d'un produit E-Phy joint à un message : « Voir le produit » y apporte les mêmes feuilles que sur un sujet
+		'/communaute/moderation' => ['page' => 'community/forum/page/moderation.p.php', 'sheets' => ['community/forum/static/css/forum.css', 'community/moderation/static/css/moderation.css', 'framework/editor/static/css/editor.css', 'framework/editor/static/css/zoom.css', 'crop/plant/static/css/plant.css', 'production/toolbox/static/css/catalog.css', 'production/work/static/css/routine.css', 'base/structure/static/css/structure.css', 'base/notification/static/css/notification.css', 'base/structure/static/css/selector.css'], 'state' => 'à migrer'],
+		// Aucune feuille : le refus d'une page ouverte par son adresse tient en un titre et une ligne du socle
+		'/main/error:refused' => ['page' => 'main/main/page/error.p.php', 'sheets' => [], 'state' => 'migrée'],
 	];
 
 	/**
@@ -589,7 +777,7 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 	 *
 	 * @param array<string, string> $sheets
 	 * @param array<string, string[]> $states les classes basculées par un script (`readStates()`)
-	 * @return array{properties: array<string, array<string, array<string, true>>>, subjects: array<string, array<string, array{bounds: string[], conditions: string[], properties: array<string, array<string, true>>}>>, classes: array<string, true>}
+	 * @return array{properties: array<string, array<string, array<string, true>>>, subjects: array<string, array<string, array{bounds: string[], conditions: string[], attributes: array<string, string>, properties: array<string, array<string, true>>}>>, classes: array<string, true>}
 	 */
 	public static function readSocle(array $sheets, array $states = []): array {
 
@@ -615,9 +803,10 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 						$classesBound = self::getBounds($term, $target);
 						$conditions = array_values(array_filter($classesBound, fn(string $bound) => array_key_exists(substr($bound, 1), $states)));
 						$bounds = array_values(array_diff($classesBound, $conditions));
-						$key = implode(' ', $classesBound);
+						$attributes = self::getAttributes($term);
+						$key = implode(' ', array_merge($classesBound, array_map(fn(string $name, string $value) => '['.$name.'='.$value.']', array_keys($attributes), $attributes)));
 
-						$subjects[$target.$pseudoElement][$key] ??= ['bounds' => $bounds, 'conditions' => $conditions, 'properties' => []];
+						$subjects[$target.$pseudoElement][$key] ??= ['bounds' => $bounds, 'conditions' => $conditions, 'attributes' => $attributes, 'properties' => []];
 
 						foreach($rule['declarations'] as [$property, $value]) {
 							$properties[$target][$property][$value] = TRUE;
@@ -639,7 +828,7 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 	/**
 	 * Les lignes des règles qui contredisent le socle, une par sélecteur déplié.
 	 *
-	 * @param array{properties: array<string, array<string, array<string, true>>>, subjects: array<string, array<string, array{bounds: string[], conditions: string[], properties: array<string, array<string, true>>}>>, classes: array<string, true>} $socle
+	 * @param array{properties: array<string, array<string, array<string, true>>>, subjects: array<string, array<string, array{bounds: string[], conditions: string[], attributes: array<string, string>, properties: array<string, array<string, true>>}>>, classes: array<string, true>} $socle
 	 * @return int[]
 	 */
 	public static function findContradictions(string $css, array $socle): array {
@@ -673,10 +862,12 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 					}
 
 					$bounds = self::getBounds($term, $target);
+					$attributes = self::getAttributes($term);
 
 					foreach($socle['subjects'][$target.self::getPseudoElement($term)] ?? [] as $entry) {
 
 						if(
+							self::isApart($entry['attributes'], $attributes, str_starts_with($target, '.')) or
 							array_diff($entry['bounds'], $bounds) !== [] or
 							array_intersect($entry['conditions'], $excluded) !== []
 						) {
@@ -1110,6 +1301,55 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 	}
 
 	/**
+	 * Les attributs à valeur exacte du sujet d'un sélecteur : `.a[data-type="yesNo"]` donne `['data-type' => 'yesNo']`.
+	 * Les autres formes (`[href^="x"]`, `[disabled]`) ne portent pas de valeur et ne comptent pas.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function getAttributes(string $selector): array {
+
+		$attributes = [];
+
+		preg_match_all('/\[\s*([A-Za-z_][A-Za-z0-9_:-]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s]+))\s*\]/', self::getSubject($selector), $matches, PREG_SET_ORDER);
+
+		foreach($matches as $match) {
+			$attributes[$match[1]] = implode('', array_slice($match, 2));
+		}
+
+		return $attributes;
+
+	}
+
+	/**
+	 * Un sujet de feuille et celui d'une règle du socle ne visent pas le même élément quand un attribut à valeur les
+	 * sépare. Sur une classe, la règle du socle qui porte une valeur ne vise que les éléments de cette valeur : la
+	 * feuille doit nommer la même. Sur un élément, la règle du socle ne vise que son type : seule une autre valeur de
+	 * la feuille l'écarte, et une feuille qui nomme l'élément nu reste opposée.
+	 *
+	 * @param array<string, string> $socle
+	 * @param array<string, string> $sheet
+	 */
+	public static function isApart(array $socle, array $sheet, bool $isClass): bool {
+
+		foreach($socle as $name => $value) {
+
+			if(isset($sheet[$name])) {
+
+				if($sheet[$name] !== $value) {
+					return TRUE;
+				}
+
+			} else if($isClass) {
+				return TRUE;
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	/**
 	 * L'élément et les classes d'un composé, chaque classe préfixée de son point.
 	 *
 	 * @return string[]
@@ -1160,7 +1400,9 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 	 */
 	public static function getTemplate(string $route, string $page): string {
 
-		if(preg_match('#^/(groupe|formation)/#', $route) === 1) {
+		if(preg_match('#^/local/(?!admin|listing)#', $route) === 1) {
+			return 'circuitscourts';
+		} else if(preg_match('#^/(groupe|formation)/#', $route) === 1) {
 			return 'groupe';
 		} else if(preg_match('#^/ferme/\{id\}/amap(/|$)#', $route) === 1 or str_starts_with($route, '/website/manage')) {
 			return 'ferme';
@@ -1331,6 +1573,31 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		$this->assertEquals([1, 4], self::findContradictions($css, $socle));
 		$this->assertEquals(['.y .btn', '.y a.x:not([href])', 'a.z', 'b.z'], array_merge(self::expandSubject('.y :where(.btn, a:where(.x):not([href]))'), self::expandSubject('.z:is(a, b)')));
 		$this->assertEquals([':is(thead, tbody) td', 'label:where(input:checked ~ *, .x)', 'td:is(a, .x)'], array_merge(self::expandSubject(':is(thead, tbody) td'), self::expandSubject('label:where(input:checked ~ *, .x)'), self::expandSubject('td:is(a, .x)')));
+
+		// Un attribut à valeur sépare deux sujets. Sur une classe, la règle du socle à valeur ne se confronte qu'à la même valeur,
+		// et la feuille qui vise la classe nue n'y est plus opposée ; sur un élément, seule une autre valeur écarte la règle du socle
+		$socle = self::readSocle([
+			'socle.css' => <<<'CSS'
+				.field-group[data-type="yes"] { column-gap: 1rem; }
+				.field-group { row-gap: 1rem; }
+				input[type="date"] { width: 9rem; }
+				CSS,
+		]);
+
+		$css = <<<'CSS'
+			.a .field-group { column-gap: 2rem; }
+			.b .field-group[data-type="yes"] { column-gap: 2rem; }
+			.c .field-group[data-type="no"] { column-gap: 2rem; }
+			.d .field-group[data-type="yes"] { row-gap: 2rem; }
+			.e input[type="number"] { width: 1rem; }
+			.f input[type="date"] { width: 1rem; }
+			.g input { width: 1rem; }
+			.h .field-group { row-gap: 2rem; }
+			CSS;
+
+		$this->assertEquals([2, 4, 6, 7, 8], self::findContradictions($css, $socle));
+		$this->assertEquals(['data-type' => 'yes', 'name' => 'n', 'title' => 'a'], self::getAttributes('.a [data-type="yes"][name=n]:hover[title=\'a\']'));
+		$this->assertEquals([], self::getAttributes('.b .a[href^="x"][disabled]'));
 
 		// Une règle du socle bornée par une variante ou portée par un pseudo-élément ne se confronte qu'à ce qui vise le même élément
 		$socle = self::readSocle([
@@ -1549,6 +1816,8 @@ class SocleContradictionSentinelTest extends \dev\SentinelTest {
 		$this->assertEquals('amap', self::getTemplate('/ferme/{id}/adherents', 'commercialisation/amap/page/customer.p.php'));
 		$this->assertEquals('amap', self::getTemplate('/adherent/{customer}', 'commercialisation/amap/page/customer.p.php'));
 		$this->assertEquals('amap', self::getTemplate('/amap/{id}', 'commercialisation/amap/page/home.p.php'));
+		$this->assertEquals('circuitscourts', self::getTemplate('/local/recherche', 'commercialisation/local/page/public.p.php'));
+		$this->assertEquals('ferme', self::getTemplate('/local/listing?structure={id}', 'commercialisation/local/page/listing.p.php'));
 		$this->assertEquals('connecté', self::getTemplate('/reseau/{fqn}', 'base/structure/page/communityAddress.p.php'));
 
 		// Une entrée ne recopie pas son gabarit, qui compte pour elle dans ce que la sonde attend, et n'entre pas dans son passage « migrée »

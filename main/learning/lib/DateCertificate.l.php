@@ -60,13 +60,15 @@ class DateCertificateLib extends DateCertificateCrud {
 	 * requête (`fillPages()`), pour que la fiche, la colonne et le panneau jugent sur les mêmes pages. S'y
 	 * ajoutent, pour la fiche de la date, parmi les places que l'envoi peut atteindre
 	 * (`DateEnrollment::isClosingRecipient()`) : `closingRecipients`, celles qui ont reçu quelque chose
-	 * ou l'attendent du prochain envoi (`DateEnrollment::isClosingAwaited()`), et
-	 * `closingRecipientsMailed`, celles qui ont reçu quelque chose et n'attendent plus rien ; puis
+	 * ou l'attendent d'un prochain envoi (`DateEnrollment::isClosingAwaited()`),
+	 * `closingRecipientsMailed`, celles qui ont reçu quelque chose et n'attendent plus rien, et
+	 * `closingPending`, celles que le PDF de VIVEA retient (`DateEnrollment::isViveaAwaited()`) ; puis
 	 * `closingWithoutEmail`, les places pointées que l'envoi n'atteint pas faute d'adresse, et
 	 * `closingPagesMissing`, celles dont la page manque au PDF déposé
 	 * (`DateEnrollment::isClosingPageMissing()`, la règle de la colonne et du panneau). Une place
 	 * servie du replay seul qu'un second PDF nomme attend sa page. Une place servie puis dépointée
-	 * compte dans `closingMailed`, pas dans `closingRecipientsMailed`.
+	 * compte dans `closingMailed`, pas dans `closingRecipientsMailed`. `closingMailedVivea` compte, parmi
+	 * les places servies, celles qui ne sont pas marquées non finançables : elles l'ont été avec le PDF.
 	 *
 	 * `$cDateEnrollment` porte toutes les places de la date (`DateEnrollmentLib::getByDate()`) : une page
 	 * se donne à une place parce que son nom ne désigne qu'elle parmi les places confirmées, et sur une
@@ -91,16 +93,18 @@ class DateCertificateLib extends DateCertificateCrud {
 			$eDateEnrollment['closingRequired'] = FALSE;
 		}
 
+		$cDateEnrollmentMailed = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingMailedAt'] !== NULL);
+
+		$eDate['closingMailed'] = $cDateEnrollmentMailed->count();
+		$eDate['closingMailedVivea'] = $cDateEnrollmentMailed->find(fn(DateEnrollment $e) => $e['vivea'] !== DateEnrollment::PUBLIC)->count();
+		$eDate['closingMailedAt'] = $cDateEnrollmentMailed->empty() ? NULL : max($cDateEnrollmentMailed->getColumn('closingMailedAt'));
+
+		// L'état d'une place se juge sur les comptes posés au-dessus (`Date::hasCertificates()`).
 		if($eDate->acceptClosing()) {
 			self::fillPages($eDate, $cDateEnrollment, $cDateCertificateAll->find(fn(DateCertificate $e) => $e['mailedAt'] === NULL));
 		} else {
 			$eDate['cDateCertificate'] = new \Collection();
 		}
-
-		$cDateEnrollmentMailed = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingMailedAt'] !== NULL);
-
-		$eDate['closingMailed'] = $cDateEnrollmentMailed->count();
-		$eDate['closingMailedAt'] = $cDateEnrollmentMailed->empty() ? NULL : max($cDateEnrollmentMailed->getColumn('closingMailedAt'));
 
 		$cDateEnrollmentAttended = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::CONFIRMED and $e->isAttended());
 
@@ -108,8 +112,25 @@ class DateCertificateLib extends DateCertificateCrud {
 
 		$eDate['closingRecipients'] = $cDateEnrollmentRecipient->find(fn(DateEnrollment $e) => $e['closingMailedAt'] !== NULL or $e->isClosingAwaited($eDate))->count();
 		$eDate['closingRecipientsMailed'] = $cDateEnrollmentRecipient->find(fn(DateEnrollment $e) => $e['closingMailedAt'] !== NULL and $e->isClosingAwaited($eDate) === FALSE)->count();
+		$eDate['closingPending'] = $cDateEnrollmentRecipient->find(fn(DateEnrollment $e) => $e->isViveaAwaited($eDate))->count();
 		$eDate['closingWithoutEmail'] = $cDateEnrollmentAttended->count() - $cDateEnrollmentRecipient->count();
 		$eDate['closingPagesMissing'] = $cDateEnrollmentRecipient->find(fn(DateEnrollment $e) => $e->isClosingPageMissing($eDate))->count();
+
+	}
+
+	/**
+	 * La même lecture pour la fiche d'une seule place. Toutes celles de la date sont lues : le certificat
+	 * d'une place se juge contre les noms de toutes les autres (`fillMailed()`).
+	 */
+	public static function fillMailedByEnrollment(DateEnrollment $eDateEnrollment): void {
+
+		$cDateEnrollment = new \Collection();
+
+		foreach(DateEnrollmentLib::getByDate($eDateEnrollment['date']) as $eDateEnrollmentDate) {
+			$cDateEnrollment[] = $eDateEnrollmentDate->is($eDateEnrollment) ? $eDateEnrollment : $eDateEnrollmentDate;
+		}
+
+		self::fillMailed($eDateEnrollment['date'], $cDateEnrollment);
 
 	}
 
@@ -124,8 +145,9 @@ class DateCertificateLib extends DateCertificateCrud {
 	 *
 	 * Sur chaque place à servir :
 	 * - `closingState` : `found`, une page à elle seule ; `homonym`, une page qui nomme aussi une autre
-	 *   place, ou plusieurs pages à son nom ; `missing`, une place finançable que rien ne nomme ;
-	 *   `none`, une place non finançable que rien ne nomme ;
+	 *   place, ou plusieurs pages à son nom ; `pending`, une place que le PDF de VIVEA retient, tant qu'il
+	 *   n'est pas venu ; `missing`, une place finançable que rien ne nomme ; `none`, toute autre place que
+	 *   rien ne nomme ;
 	 * - `eDateCertificateFound`, la page `found` ;
 	 * - `cDateCertificateChoice`, les pages entre lesquelles l'équipe choisit : celles à son nom pour
 	 *   `homonym`, les pages libres sinon ;
@@ -202,7 +224,12 @@ class DateCertificateLib extends DateCertificateCrud {
 
 			if($pages === []) {
 
-				$eDateEnrollment['closingState'] = ($eDateEnrollment['vivea'] === DateEnrollment::FARMER) ? 'missing' : 'none';
+				if($eDateEnrollment->isViveaAwaited($eDate)) {
+					$eDateEnrollment['closingState'] = 'pending';
+				} else {
+					$eDateEnrollment['closingState'] = ($eDateEnrollment['vivea'] === DateEnrollment::FARMER) ? 'missing' : 'none';
+				}
+
 				$eDateEnrollment['cDateCertificateChoice'] = $cDateCertificateFree;
 				$eDateEnrollment['closingRequired'] = (
 					$eDateEnrollment['closingState'] === 'missing' and
@@ -237,9 +264,9 @@ class DateCertificateLib extends DateCertificateCrud {
 	}
 
 	/**
-	 * L'e-mail que le panneau montre : celui d'une place retrouvée, avec son certificat, ou celui du
-	 * replay seul tant qu'aucune page n'est retrouvée. Il porte le replay de la date, et rien sans lui :
-	 * sans replay ni page retrouvée, aucun e-mail ne partirait. `fillMailed()` est posé sur la date.
+	 * L'e-mail que le panneau montre : celui d'une place retrouvée, avec son certificat, ou celui d'une
+	 * place qui attend le replay seul tant qu'aucune page n'est retrouvée. Rien sans l'un ni l'autre :
+	 * aucun e-mail ne partirait. `fillMailed()` est posé sur la date.
 	 */
 	public static function getPreviewMail(Date $eDate): array {
 
@@ -247,7 +274,9 @@ class DateCertificateLib extends DateCertificateCrud {
 
 		$cDateEnrollment = $eDate['cDateEnrollmentClosing'];
 
-		$eDateEnrollment = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingState'] === 'found')->first() ?? (($eDate['replayUrl'] === NULL) ? NULL : $cDateEnrollment->first());
+		$eDateEnrollment =
+			$cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingState'] === 'found')->first() ??
+			$cDateEnrollment->find(fn(DateEnrollment $e) => $e->isReplayAwaited($eDate))->first();
 
 		if($eDateEnrollment === NULL) {
 			return [];
@@ -482,30 +511,46 @@ class DateCertificateLib extends DateCertificateCrud {
 
 			self::deletePending($eDateLocked, $libMedia);
 
-			$hash = NULL;
-			$libMedia->send(new DateCertificate(), $hash, $content, 'pdf');
+			// Le PDF entier sous la clé 0, puis chaque page sous son numéro
+			$hashes = [];
 
-			$eDate['certificateHash'] = $hash;
-			$eDate['certificateName'] = mb_substr($name, 0, 100);
-			$eDate['certificateUploadedAt'] = \Clock::datetime();
+			try {
 
-			DateLib::update($eDate, ['certificateHash', 'certificateName', 'certificateUploadedAt']);
+				$libMedia->send(new DateCertificate(), $hashes[0], $content, 'pdf');
 
-			foreach($names as $page => $pageName) {
+				$eDate['certificateHash'] = $hashes[0];
+				$eDate['certificateName'] = mb_substr($name, 0, 100);
+				$eDate['certificateUploadedAt'] = \Clock::datetime();
 
-				$hashPage = NULL;
-				$libMedia->send(new DateCertificate(), $hashPage, $pages[$page - 1]['pdf'], 'pdf');
+				DateLib::update($eDate, ['certificateHash', 'certificateName', 'certificateUploadedAt']);
 
-				self::create(new DateCertificate([
-					'date' => $eDate,
-					'page' => $page,
-					'name' => mb_substr($pageName, 0, 250),
-					'hash' => $hashPage,
-				]));
+				foreach($names as $page => $pageName) {
+
+					$libMedia->send(new DateCertificate(), $hashes[$page], $pages[$page - 1]['pdf'], 'pdf');
+
+					self::create(new DateCertificate([
+						'date' => $eDate,
+						'page' => $page,
+						'name' => mb_substr($pageName, 0, 250),
+						'hash' => $hashes[$page],
+					]));
+
+				}
+
+				DateCertificate::model()->commit();
+
+			} catch(\Throwable $exception) {
+
+				DateCertificate::model()->rollBack();
+
+				// L'annulation retire les lignes `media`, pas les fichiers que send() a déjà écrits sur le disque
+				foreach(array_filter($hashes) as $hash) {
+					$libMedia->deleteUnsaved($hash);
+				}
+
+				throw $exception;
 
 			}
-
-		DateCertificate::model()->commit();
 
 		\media\MediaLib::deleteFiles();
 
@@ -645,9 +690,10 @@ class DateCertificateLib extends DateCertificateCrud {
 	 * `DateEnrollmentLib::sendAttestations()` : une transaction par place, la trace posée dans la
 	 * condition de l'écriture, et l'e-mail ne part que si la ligne a été écrite. Une place avec une page
 	 * la reçoit en pièce jointe, une place sans page reçoit le replay seul, une fois : une place qui l'a
-	 * déjà reçu n'en reçoit pas un second sans page neuve. Sans replay, une place sans page ne reçoit
-	 * rien et sa trace reste vide, pour qu'un replay saisi ensuite lui parte, sans PDF
-	 * (`Date::acceptClosingSend()`). Puis le dépôt s'efface, PDF
+	 * déjà reçu n'en reçoit pas un second sans page neuve. Une place que le PDF de VIVEA retient ne reçoit
+	 * rien avant lui, quel que soit le choix posté (`DateEnrollment::isReplayAwaited()`). Sans replay, une
+	 * place sans page ne reçoit rien et sa trace reste vide, pour qu'un replay saisi ensuite lui parte,
+	 * sans PDF (`Date::acceptClosingSend()`). Puis le dépôt s'efface, PDF
 	 * entier et pages que personne n'a réclamées. `fillMailed()` est posé sur la date, qui porte le
 	 * replay enregistré. Rend le nombre d'e-mails partis.
 	 */
@@ -803,30 +849,34 @@ class DateCertificateLib extends DateCertificateCrud {
 
 		foreach($cDate as $eDate) {
 
-			DateCertificate::model()->beginTransaction();
+			\structure\StructureLib::runIsolated('Purge du dépôt de certificats, date #'.$eDate['id'], function() use($eDate, $uploadedBefore, $libMedia, &$purged): void {
 
-				DateLib::lock($eDate);
+				DateCertificate::model()->beginTransaction();
 
-				// Le dépôt se relit sous le verrou : un dépôt neuf posé depuis la lecture de la liste n'a pas
-				// l'âge de la purge.
-				$eDateLocked = Date::model()
-					->select(['id', 'course', 'certificateHash'])
-					->whereId($eDate)
-					->whereCertificateUploadedAt('<', $uploadedBefore)
-					->getForUpdate();
+					DateLib::lock($eDate);
 
-				if($eDateLocked->empty()) {
-					DateCertificate::model()->commit();
-					continue;
-				}
+					// Le dépôt se relit sous le verrou : un dépôt neuf posé depuis la lecture de la liste n'a pas
+					// l'âge de la purge.
+					$eDateLocked = Date::model()
+						->select(['id', 'course', 'certificateHash'])
+						->whereId($eDate)
+						->whereCertificateUploadedAt('<', $uploadedBefore)
+						->getForUpdate();
 
-				self::deletePending($eDateLocked, $libMedia);
+					if($eDateLocked->empty()) {
+						DateCertificate::model()->commit();
+						return;
+					}
 
-			DateCertificate::model()->commit();
+					self::deletePending($eDateLocked, $libMedia);
 
-			\media\MediaLib::deleteFiles();
+				DateCertificate::model()->commit();
 
-			$purged++;
+				$purged++;
+
+				\media\MediaLib::deleteFiles();
+
+			});
 
 		}
 
@@ -841,16 +891,20 @@ class DateCertificateLib extends DateCertificateCrud {
 
 		foreach($cDateCertificate as $eDateCertificate) {
 
-			DateCertificate::model()->beginTransaction();
+			\structure\StructureLib::runIsolated('Purge du certificat #'.$eDateCertificate['id'], function() use($eDateCertificate, $libMedia, &$purged): void {
 
-				$libMedia->deleteByHash($eDateCertificate['hash']);
-				self::delete($eDateCertificate);
+				DateCertificate::model()->beginTransaction();
 
-			DateCertificate::model()->commit();
+					$libMedia->deleteByHash($eDateCertificate['hash']);
+					self::delete($eDateCertificate);
 
-			\media\MediaLib::deleteFiles();
+				DateCertificate::model()->commit();
 
-			$purged++;
+				$purged++;
+
+				\media\MediaLib::deleteFiles();
+
+			});
 
 		}
 

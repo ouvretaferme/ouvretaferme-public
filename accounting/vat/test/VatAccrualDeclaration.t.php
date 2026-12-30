@@ -81,7 +81,7 @@ class VatAccrualDeclarationTest extends \preaccounting\FecFixtureTest {
 
 	}
 
-	/** Les quatre régimes : la TVA collectée se déclare au règlement partout où il y en a, et nulle part sinon. */
+	/** En comptabilité et au livre des recettes, la TVA collectée se déclare au règlement. */
 	public function testCollectedAtSettlementAcrossRegimes(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
@@ -90,14 +90,19 @@ class VatAccrualDeclarationTest extends \preaccounting\FecFixtureTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			// Une structure en franchise tout l'exercice n'a pas de déclaration : la page la refuse (`VatLib::load()`)
+			if($hasVat === FALSE) {
+				return;
+			}
 
-			$this->setRegime($accountingMode);
+			$label = $accountingMode;
+
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$this->flushImports();
-		$before = $this->measureBothMonths();
+			$before = $this->measureBothMonths();
 
-			$this->createInvoiceReconciled($hasVat ? self::ITEMS_VAT : [[120.00, 0.0]], 120.00);
+			$this->createInvoiceReconciled(self::ITEMS_VAT, 120.00);
 			$this->import('invoice', $this->getDocumentMonth());
 			$this->import('invoice', $this->getPaymentMonth());
 
@@ -105,12 +110,8 @@ class VatAccrualDeclarationTest extends \preaccounting\FecFixtureTest {
 
 			$this->assertEquals([], $this->taxesOf($delta['document']['check']), $label.' : aucune taxe à la date de la facture');
 
-			if($hasVat) {
-				$this->assertEquals(['taxes.44571.20' => 20.00], $this->taxesOf($delta['payment']['check']), $label.' : la taxe à la date du règlement');
-				$this->assertEquals(100.00, $delta['payment']['check']['sales.20.amount'] ?? NULL, $label.' : et sa base');
-			} else {
-				$this->assertEquals([], $this->taxesOf($delta['payment']['check']), $label.' : aucune taxe au règlement non plus');
-			}
+			$this->assertEquals(['taxes.44571.20' => 20.00], $this->taxesOf($delta['payment']['check']), $label.' : la taxe à la date du règlement');
+			$this->assertEquals(100.00, $delta['payment']['check']['sales.20.amount'] ?? NULL, $label.' : et sa base');
 
 		});
 

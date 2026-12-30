@@ -32,7 +32,13 @@ new Page()
 		$data->eStructure = \structure\StructureLib::getById($data->e['structure']);
 		$data->eStructure->validateLegalInfo();
 
+		\selling\PdfLib::fillVatNumber($data->e);
+
 		$data->cItem = \selling\ItemLib::getBySaleForDocument($data->e, $data->type);
+
+		if($data->type === \selling\Pdf::DELIVERY_NOTE) {
+			\selling\SaleLib::fillDeliveryNoteTotals($data->e, $data->cItem);
+		}
 
 		throw new ViewAction($data);
 
@@ -91,6 +97,8 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		\payment\PaymentMarketLib::applySales($data->e['cPayment'], $data->ccSaleMarket);
 		$data->cItem = \selling\ItemLib::getBySale($data->e, withIngredients: TRUE);
 		$data->cPaymentMethod = \payment\MethodLib::getByStructure($data->e['structure'], NULL);
+
+		\selling\PdfLib::fillVatNumber($data->e);
 
 		throw new ViewAction($data);
 

@@ -36,7 +36,7 @@ new \structure\StructurePage()
 		$season = GET('season', 'int');
 		$basemap = GET('basemap', [\structure\Member::DRAWING, \structure\Member::SATELLITE], \structure\Member::DRAWING);
 
-		$filename = 'Plan de la ferme '.$season.'.pdf';
+		$filename = 'Plan des parcelles '.$season.'.pdf';
 		$content = \main\PdfLib::build('/map/map:getPlan?id='.$data->e['id'].'&season='.$season.'&basemap='.$basemap, $filename, footer: \main\PdfUi::getPagingFooter());
 
 		if($content === NULL) {
@@ -45,7 +45,7 @@ new \structure\StructurePage()
 
 		throw new PdfAction($content, $filename);
 
-	}, validate: ['canWrite'])
+	}, validate: ['canWrite', 'canProduction'])
 	->read(['/ferme/{id}/cartographie', '/ferme/{id}/cartographie/{season}'], function($data) {
 
 		\structure\StructureLib::connectDatabase($data->e);
@@ -120,6 +120,8 @@ new \structure\StructurePage()
 
 new Page(fn($data) => \structure\StructureLib::load($data))
 	->get('getZone', function($data) {
+
+		$data->eStructure->validate('canProduction');
 
 		$data->eZone = \map\ZoneLib::getById(GET('zone'))
 			->validate('canRead')

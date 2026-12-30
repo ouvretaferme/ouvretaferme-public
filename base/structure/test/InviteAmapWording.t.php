@@ -43,7 +43,7 @@ class InviteAmapWordingTest extends \Test {
 		$this->assertFalse(str_contains($html, s("Activer mon compte")), 'sans bouton d\'activation de compte');
 		$this->assertFalse(str_contains($subject.$html, 'créer votre compte'), 'sans promettre de créer un compte');
 
-		[$subject, , $html] = InviteUi::getAcceptCustomerMail($eInviteAmap, $eUser);
+		[$subject, , $html] = InviteUi::getAcceptCustomerMail($eInviteAmap, $eUser, FALSE);
 
 		$this->assertEquals(s("Vous avez rejoint {value}", $eStructureAmap['name']), $subject, 'AMAP, acceptation : l\'invité a rejoint l\'AMAP');
 		$this->assertFalse(str_contains($subject.$html, 'a été créé'), 'sans annoncer un compte créé');
@@ -56,26 +56,35 @@ class InviteAmapWordingTest extends \Test {
 		$this->assertEquals(s("{value} vous invite à créer votre compte client", $eStructureFarm['name']), $subject, 'ferme, invitation : l\'objet est inchangé');
 		$this->assertTrue(str_contains($html, s("Activer mon compte client")), 'et son bouton aussi');
 
-		[$subject] = InviteUi::getAcceptCustomerMail($eInviteFarm, $eUser);
+		// L'inscription neuve : un compte déjà inscrit reçoit l'e-mail de ses commandes retrouvées (`selling:CustomerInvite`)
+		[$subject] = InviteUi::getAcceptCustomerMail($eInviteFarm, $eUser, TRUE);
 
 		$this->assertEquals(s("Votre compte client {value} a été créé", $eStructureFarm['name']), $subject, 'ferme, acceptation : l\'objet est inchangé');
 
 	}
 
 	/**
-	 * Une invitation expirée ou épuisée renvoie toujours vers la structure qui l'a envoyée, dans l'erreur
-	 * levée à l'acceptation : l'invité ne sait pas toujours qui, dans la structure, l'a envoyée.
+	 * Une invitation expirée ou épuisée renvoie toujours vers qui invite, structure ou réseau, dans l'erreur
+	 * levée à l'acceptation : l'invité ne sait pas toujours qui, chez lui, l'a envoyée.
 	 */
 	public function testExpiredOrUsedSendsBackToTheStructure(): void {
 
-		$sentences = [
-			'erreur, invitation expirée' => AlertUi::getError('Invite::invalidExpired', []),
-			'erreur, invitation épuisée' => AlertUi::getError('Invite::invalidLimit', [])
+		$errors = [
+			'invitation expirée' => AlertUi::getError('Invite::invalidExpired', []),
+			'invitation épuisée' => AlertUi::getError('Invite::invalidLimit', [])
 		];
 
-		foreach($sentences as $where => $sentence) {
-			$this->assertTrue(str_contains($sentence, "la structure qui vous l'a envoyée"), $where.' : renvoie vers la structure');
+		foreach($errors as $where => $error) {
+
+			$sentence = $error($this->getStructure(FixtureLib::F4));
+
+			$this->assertTrue(str_contains($sentence, "à la structure qui vous l'a envoyée"), $where.' : renvoie vers la structure');
 			$this->assertFalse(str_contains($sentence, "la personne qui vous l'a envoyée"), $where.' : ne renvoie pas vers une personne');
+
+			$sentence = $error($this->getStructure(FixtureLib::G3));
+
+			$this->assertTrue(str_contains($sentence, "au réseau qui vous l'a envoyée"), $where.' : renvoie vers le réseau');
+
 		}
 
 	}

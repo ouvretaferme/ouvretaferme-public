@@ -16,6 +16,8 @@ class AlertUi {
 			'Client::cScope.check', 'Client::cScope.cast' => s("Un accès choisi n'existe pas"),
 			'Client::cScope.empty' => s("Veuillez choisir au moins un accès"),
 			'Client::cScope.renamed' => s("Un accès choisi porte un ancien nom, choisissez son nom actuel"),
+			'Client::enabledElsewhere' => s("L'application n'est plus désactivée, rechargez la page"),
+			'Client::requesterGone' => s("Le demandeur est banni ou a supprimé son compte, vous ne pouvez pas réactiver son application"),
 			'AccessToken::name.check' => s("Ce nom est trop long"),
 			'AccessToken::name.empty' => s("Donnez un nom à cette clé pour la retrouver dans la liste"),
 
@@ -54,7 +56,7 @@ class AlertUi {
 			'ClientRequest::redirectUris.localhost' => s("Pour le poste de développement, écrivez http://127.0.0.1 suivi du port, par exemple http://127.0.0.1:3000/, au lieu de localhost"),
 			'ClientRequest::cClientRequestScope.cast' => s("Un droit coché n'existe pas"),
 			'ClientRequest::cClientRequestScope.empty' => s("Cochez au moins un droit"),
-			'ClientRequest::cClientRequestScope.admin' => s("Les formations ne s'ouvrent pas encore aux applications"),
+			'ClientRequest::cClientRequestScope.admin' => s("Les applications n'ont pas encore accès aux formations"),
 			'ClientRequest::throttled' => s("Vous avez déjà envoyé plusieurs demandes aujourd'hui, réessayez demain"),
 			'ClientRequestScope::reason.check' => s("Dites pourquoi l'application a besoin de ce droit"),
 			'ClientRequest::website.scheme' => s("L'adresse du site web commence par https:// ou http://"),
@@ -62,6 +64,7 @@ class AlertUi {
 			'ClientRequest::decision.check' => s("Choisissez d'accorder ou de refuser la demande"),
 			'ClientRequest::clientPrevious.check' => s("Cette application ne peut pas être remplacée par la nouvelle"),
 			'ClientRequest::decided' => s("La demande vient d'être décidée par un autre membre de l'équipe, rechargez la page"),
+			'ClientRequest::requesterGone' => s("Le demandeur est banni ou a supprimé son compte, vous ne pouvez que refuser sa demande"),
 			'Client::cScope.requested' => s("Un droit coché n'a pas été demandé"),
 			'ClientRequestMessage::content.check' => s("Écrivez votre message"),
 			'ClientRequestMessage::throttled' => s("Vous avez déjà envoyé beaucoup de messages aujourd'hui, réessayez demain"),
@@ -81,6 +84,9 @@ class AlertUi {
 			'Api::token_not_allowed' => s("Seule une clé d'API personnelle gère des abonnements aux webhooks"),
 			'Api::syntax_error' => s("Le corps de la requête n'est pas un JSON valide"),
 			'Api::body_not_object' => s("Le corps de la requête doit être un objet JSON"),
+			'Api::body_too_deep' => s("Cet envoi contient plus de {value} niveaux de listes et d'objets imbriqués", $options['max']),
+			'Api::body_too_long' => s("Cet envoi contient plus de {value} valeurs, répartissez-les en plusieurs envois", $options['max']),
+			'Api::list_too_long' => s("La liste {property} accepte au plus {max} valeurs, et cet envoi en contient {total}", $options),
 			'Api::accept_create' => s("Cet élément ne peut pas être créé"),
 			'Api::accept_update' => s("Cet élément ne peut pas être modifié"),
 			'Api::accept_delete' => s("Cet élément ne peut pas être supprimé"),
@@ -88,15 +94,20 @@ class AlertUi {
 			'Api::duplicate' => s("Un élément identique existe déjà, rien n'a été écrit"),
 			'Api::key_conflict' => s("Cette clé d'envoi a déjà servi à un autre envoi, rien n'a été écrit"),
 			'Api::unexpected_data' => s("Une donnée envoyée n'est pas attendue"),
+			'Api::errors_truncated' => s("Cet envoi contient {total} erreurs, corrigez les {limit} premières puis recommencez pour lire les suivantes", $options),
 			'Api::properties_empty' => s("La liste des propriétés à modifier est vide"),
 			'Api::properties_not_list' => s("La clé properties attend une liste de noms de propriétés, par exemple [\"name\"]"),
 			'Api::property_unknown' => s("La propriété {value} n'existe pas", $options['property']),
 			'Api::property_not_allowed' => $options['standalone'] ?
 				s("La propriété {value} ne peut pas être modifiée seule", $options['property']) :
 				s("La propriété {value} ne peut pas être modifiée", $options['property']),
-			'Api::property_not_written' => $options['update'] ?
-				s("Cette route n'écrit pas la propriété {value}, retirez-la ou envoyez la valeur que l'élément porte déjà", $options['property']) :
-				s("La création n'écrit pas la propriété {value}, retirez-la du corps", $options['property']),
+			'Api::property_not_written' => $options['isPartial'] ?
+				($options['isRead'] ?
+					s("Cette requête n'écrit pas la propriété {value}, retirez-la, envoyez sa valeur actuelle, ou nommez-la dans properties si elle est modifiable", $options['property']) :
+					s("Cette requête n'écrit pas la propriété {value}, retirez-la du corps, ou nommez-la dans properties si elle est modifiable", $options['property'])) :
+				($options['isRead'] ?
+					s("Cette requête n'écrit pas la propriété {value}, retirez-la ou envoyez sa valeur actuelle", $options['property']) :
+					s("Cette requête n'écrit pas la propriété {value}, retirez-la du corps", $options['property'])),
 			'Api::property_together' => s("Les propriétés {value} se modifient ensemble", $options['properties']),
 			'Api::expected_not_supported' => s("Cette route n'accepte pas la clé expected, envoyez la modification sans elle"),
 			'Api::expected_not_object' => s("La clé expected attend un objet de propriétés et de valeurs, par exemple {\"name\": \"Carottes\"}"),
@@ -109,7 +120,13 @@ class AlertUi {
 
 			'Api::property.missing' => s("La propriété {value} manque dans le corps de la requête", $options['property']),
 			'Api::property.html' => s("La propriété {value} attend du HTML, par exemple <p>Votre texte</p>", $options['property']),
+			'Api::property.null' => ($options['cast'] === 'bool') ?
+				s("La propriété {value} n'accepte pas null, envoyez true ou false", $options['property']) :
+				s("La propriété {value} n'accepte pas null, envoyez un nombre", $options['property']),
 			'Api::property.check' => s("La valeur envoyée pour la propriété {value} n'est pas acceptée", $options['property']),
+			'Api::property.unavailable' => s("Vous ne pouvez pas choisir la valeur de la propriété {value} pour cet élément, envoyez la valeur que vous avez lue ou, si la propriété l'accepte, null", $options['property']),
+			'Api::property.unknown' => s("L'identifiant envoyé dans {value} n'est pas dans la liste enregistrée, relisez-la avant de recommencer, ou retirez l'identifiant pour ajouter un élément", $options['property']),
+			'Api::property.repeated' => s("{value} répète l'identifiant d'un autre élément de la liste, envoyez chaque élément une seule fois", $options['property']),
 			'Api::argument.check' => s("La valeur de l'argument {value} n'est pas valide", $options['argument']),
 			'Api::argument.max' => s("L'argument {argument} accepte au plus {max} valeurs", $options),
 			'Api::argument.after' => s("Choisissez pour {to} une valeur égale ou postérieure à celle de {from}", $options),
@@ -151,6 +168,7 @@ class AlertUi {
 
 			'ClientRequest::accepted' => s("La demande est accordée, le demandeur reçoit son client_id par e-mail"),
 			'ClientRequest::refused' => s("La demande est refusée, le demandeur reçoit votre motif par e-mail"),
+			'ClientRequest::refusedClosed' => s("La demande est refusée"),
 			'ClientRequest::created' => s("Votre demande est partie à l'équipe de Ouvretaferme.<br/>L'équipe vous répond sur cette page, vous êtes prévenu par e-mail."),
 
 			default => null

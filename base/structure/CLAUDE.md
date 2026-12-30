@@ -30,8 +30,8 @@ neuf**, qui porte la ligne `Empreinte du décor : <sha1>` : c'est ce fichier que
 elle ne rejoue pas ceux qu'elle a déjà joués. `test/FixtureSentinel.t.php` compare la déclaration à
 l'empreinte du dernier fichier, et son message donne celle à recopier.
 
-Une structure insérée sans `StructureLib::create()` (`lib/Structure.l.php:1167`) n'a aucune des lignes
-filles qu'il pose (`:1239-1244`), et a donc un état inconnu de la production. Avant d'écrire une
+Une structure insérée sans `StructureLib::create()` (`lib/Structure.l.php:1236`) n'a aucune des lignes
+filles qu'il pose (`:1276-1281`), et a donc un état inconnu de la production. Avant d'écrire une
 garde pour un état qu'un `COUNT(*)` trouve une ou deux fois, refaire le compte hors de
 `FIXTURE_STRUCTURES` et des structures de recette : à zéro, c'est la donnée qui se répare.
 
@@ -66,26 +66,26 @@ dernières par le script et les tests :
   `main/route.c.php` route bien moins de chemins sous `/groupe/{id}`, et la 404 n'apparait
   qu'à la redirection, sous le message de succès. Un écran partagé branche sur `isCommunity()`, comme
   `StructureUi::urlMembers()` (`ui/Structure.u.php:501`), et relit la structure d'un `Member` avec
-  `['id', 'type']` (`page/member.p.php:386`), sa sélection ne chargeant que l'id.
+  `['id', 'type']` (`page/member.p.php:390`), sa sélection ne chargeant que l'id.
 - **`Affiliation.structureCommunity` désigne `structure.id`** (`structure.yml:5`) : une jointure vers
   `Community` se fait sur `Community.structure`, et sur `Community.id` apparie des lignes au hasard
   des identifiants, sans erreur.
 - **`Role` sert les producteurs comme les groupes** (`structure.yml:306`), et une colonne de droit
   n'agit que sur la structure où elle est lue. Avant d'en ajouter une, nommer la méthode qui la lira
-  et sur quel objet : `canObserveProduction()` (`module/Structure.e.php:926`) lit `productionObserve`
+  et sur quel objet : `canObserveProduction()` (`module/Structure.e.php:889`) lit `productionObserve`
   sur le producteur observé, puis sur le groupe par `sharesWithMemberCommunity()`. Sa migration
-  appelle `RoleLib::deleteCache()` (`lib/Role.l.php:621`) pour chaque structure, `deferred()`
+  appelle `RoleLib::deleteCache()` (`lib/Role.l.php:638`) pour chaque structure, `deferred()`
   gardant les rôles 24 h.
 - **Un membre dont le rôle appartient à une autre structure rend un `Role` vide, sans erreur**
-  (`module/Member.e.php:152`, puis `Module::ask()`, `framework/core/Module.php:6076`), et le menu lève
+  (`module/Member.e.php:154`, puis `Module::ask()`, `framework/core/Module.php`), et le menu lève
   des `Undefined array key` sur toutes les pages. `build()` refuse ce rôle (étape `known`,
-  `module/Member.e.php:356`), mais ni `MemberLib::create()` ni le schéma : une écriture qui ne passe
+  `module/Member.e.php:358`), mais ni `MemberLib::create()` ni le schéma : une écriture qui ne passe
   pas par `build()` se contrôle par `structureMember` joint à `structureRole` sur
   `r.structure <> m.structure`, dont la symétrique (`=`) doit rendre tout le reste.
 
 ## Droits
 
-**`Structure::canWrite()` dit « est membre », pas « peut écrire »** (`module/Structure.e.php:1625`).
+**`Structure::canWrite()` dit « est membre », pas « peut écrire »** (`module/Structure.e.php:1566`).
 L'écriture se garde par un droit de rôle, `canManage()` ou `canPlanning()` (`:181, 1228`), comme
 `series\Cultivation::canWrite()`. Les `canRead()` qui l'appellent pour dire « est membre » (`Invite`,
 `Member`, `System`) le font exprès. Un `can*` de `Structure` est appelé sur des sélections

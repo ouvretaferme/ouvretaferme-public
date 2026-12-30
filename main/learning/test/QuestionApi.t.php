@@ -407,6 +407,124 @@ class QuestionApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Une clé que la ressource ne connait pas est refusée à la création : elle passait derrière un 201 sans être écrite. */
+	public function testCreateRefusesUnknownKey(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $lesson] = $this->createLesson();
+
+		$refused = $this->callApi('POST', 'question', body: $this->questionBody($lesson) + ['explication' => 'Au printemps.']);
+
+		$this->assertEquals(400, $refused['status'], json_encode($refused['body']));
+		$this->assertErrorCode('property_unknown', $refused, 'une clé inconnue');
+		$this->assertEquals([], $this->getQuiz($lesson), 'le refus ne crée rien');
+
+		$this->createQuestion($lesson);
+
+	}
+
+	/**
+	 * La modification refuse une clé inconnue, et accepte la question renvoyée telle qu'elle est lue, avec les champs
+	 * qu'elle n'écrit pas (`id`, `lesson`, `position`).
+	 */
+	public function testUpdateRefusesUnknownKey(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $lesson] = $this->createLesson();
+
+		$question = $this->createQuestion($lesson);
+		$quiz = $this->getQuiz($lesson);
+
+		$refused = $this->callApi('PUT', 'question/{id}', get: ['id' => $question['id']], body: ['statement' => 'Autre', 'explication' => 'Au printemps.'] + $question);
+
+		$this->assertEquals(400, $refused['status'], json_encode($refused['body']));
+		$this->assertErrorCode('property_unknown', $refused, 'une clé inconnue');
+		$this->assertEquals($question, $this->callApi('GET', 'question/{id}', get: ['id' => $question['id']])['body'], 'le refus ne modifie rien');
+
+		$same = $this->callApi('PUT', 'question/{id}', get: ['id' => $question['id']], body: ['properties' => NULL] + $question);
+
+		$this->assertEquals([200, $question], [$same['status'], $same['body']], 'la question relue se renvoie telle quelle, properties à null comme sur les autres modifications');
+		$this->assertEquals($quiz, $this->getQuiz($lesson), 'et garde ses choix');
+
+	}
+
+	/** Un champ de la question que la route n'écrit pas est refusé, même à la valeur qu'une question neuve reçoit. */
+	public function testRefusesFieldsItDoesNotWrite(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $lesson] = $this->createLesson();
+
+		$refused = $this->callApi('POST', 'question', body: $this->questionBody($lesson) + ['position' => 0]);
+
+		$this->assertEquals(400, $refused['status'], json_encode($refused['body']));
+		$this->assertErrorCode('property_not_written', $refused, 'position à la création');
+		$this->assertEquals([], $this->getQuiz($lesson), 'le refus ne crée rien');
+
+		$question = $this->createQuestion($lesson);
+
+		$refused = $this->callApi('PUT', 'question/{id}', get: ['id' => $question['id']], body: ['properties' => NULL, 'image' => NULL] + $question);
+
+		$this->assertEquals(400, $refused['status'], json_encode($refused['body']));
+		$this->assertErrorCode('property_not_written', $refused, 'image à la modification');
+		$this->assertEquals('Cette requête n\'écrit pas la propriété image, retirez-la du corps', $refused['body'][0]['message'] ?? NULL, 'properties à null ne propose pas d\'y nommer le champ');
+
+	}
+
+	/** La question s'écrit sans verrou : une condition, tenue ou non, est refusée au lieu d'être ignorée. */
+	public function testUpdateRefusesExpected(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $lesson] = $this->createLesson();
+
+		$question = $this->createQuestion($lesson);
+
+		foreach(['juste' => $question['statement'], 'périmé' => 'Un autre énoncé'] as $case => $statement) {
+
+			$refused = $this->callApi('PUT', 'question/{id}', get: ['id' => $question['id']], body: ['expected' => ['statement' => $statement], 'statement' => 'Autre'] + $question);
+
+			$this->assertEquals(400, $refused['status'], $case.' : '.json_encode($refused['body']));
+			$this->assertErrorCode('expected_not_supported', $refused, $case);
+			$this->assertEquals($question, $this->callApi('GET', 'question/{id}', get: ['id' => $question['id']])['body'], $case.' : le refus ne modifie rien');
+
+		}
+
+		$same = $this->callApi('PUT', 'question/{id}', get: ['id' => $question['id']], body: ['expected' => NULL] + $question);
+
+		$this->assertEquals([200, $question], [$same['status'], $same['body']], 'expected à null, comme sur les autres modifications');
+
+	}
+
+	/** Une autre leçon n'est pas écrite par la modification : elle est refusée, comme sur les autres routes. */
+	public function testUpdateRefusesOtherLesson(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $lesson] = $this->createLesson();
+		[, $lessonOther] = $this->createLesson();
+
+		$question = $this->createQuestion($lesson);
+
+		$refused = $this->callApi('PUT', 'question/{id}', get: ['id' => $question['id']], body: ['lesson' => $lessonOther] + $question);
+
+		$this->assertEquals(400, $refused['status'], json_encode($refused['body']));
+		$this->assertErrorCode('property_not_written', $refused, 'une autre leçon');
+
+	}
+
 	/**
 	 * L'id d'un choix d'une autre question, même de la même leçon, est refusé comme à l'écran, et rien
 	 * ne s'écrit : sans ce refus, la modification écrirait le choix de l'autre question.

@@ -14,6 +14,7 @@ class MemberLib extends MemberCrud {
 	const VIEWS_CACHED = ['viewSellingCategoryCurrent', 'viewShopCatalogCurrent', 'viewAccountingBankAccount', 'viewAccountingYear'];
 
 	private static array $cMemberOnline = [];
+	private static array $cMemberRestricted = [];
 	private static array $eMemberVisitor = [];
 	private static array $viewsCached = [];
 
@@ -39,7 +40,29 @@ class MemberLib extends MemberCrud {
 	}
 
 	public static function getOnline(): \Collection {
-		return self::restrictScopes(self::restrictSession(self::restrictHost(self::getActiveByUser(\user\ConnectionLib::getOnline()))));
+
+		$eUser = \user\ConnectionLib::getOnline();
+
+		return self::restrictHost(self::restrictBound($eUser, self::getActiveByUser($eUser)));
+
+	}
+
+	/**
+	 * La borne de la requête : les structures, puis sous un jeton les scopes. Sous un jeton, le résultat se garde pour la
+	 * requête, par compte et par borne (`\user\ConnectionLib::getRestrictionKey()`) : la route sans structure de la
+	 * caisse lit les adhésions une fois par droit et par structure, et `restrictScopes()` copie chacune. Il dérive de
+	 * `$cMemberOnline`, et `clearCache()` vide les deux ensemble.
+	 */
+	private static function restrictBound(\user\User $eUser, \Collection $cMember): \Collection {
+
+		if(\user\ConnectionLib::getRestrictedScopes() === NULL) {
+			return self::restrictSession($cMember);
+		}
+
+		$user = $eUser->empty() ? 0 : $eUser['id'];
+
+		return self::$cMemberRestricted[$user][\user\ConnectionLib::getRestrictionKey()] ??= self::restrictScopes(self::restrictSession($cMember));
+
 	}
 
 	// Une session ouverte par le formulaire signé d'une autre instance ne sert que les structures qu'il nomme
@@ -72,7 +95,7 @@ class MemberLib extends MemberCrud {
 			return $cMember;
 		}
 
-		$cMemberRestricted = new \Collection();
+		$cMemberScoped = new \Collection();
 
 		foreach($cMember as $key => $eMember) {
 
@@ -89,11 +112,11 @@ class MemberLib extends MemberCrud {
 			$eMemberRestricted = clone $eMember;
 			$eMemberRestricted['role'] = $eRole;
 
-			$cMemberRestricted[$key] = $eMemberRestricted;
+			$cMemberScoped[$key] = $eMemberRestricted;
 
 		}
 
-		return $cMemberRestricted;
+		return $cMemberScoped;
 
 	}
 
@@ -278,6 +301,7 @@ class MemberLib extends MemberCrud {
 		$cMember = self::getOnline();
 
 		$hasCurrent = (
+			$eStructureCurrent->notEmpty() and
 			$ccStructure->offsetExists($eStructureCurrent['type']) and
 			$ccStructure[$eStructureCurrent['type']]->offsetExists($eStructureCurrent['id'])
 		);
@@ -381,6 +405,7 @@ class MemberLib extends MemberCrud {
 
 	public static function clearCache(): void {
 		self::$cMemberOnline = [];
+		self::$cMemberRestricted = [];
 		self::$eMemberVisitor = [];
 		self::$viewsCached = [];
 	}
@@ -488,19 +513,78 @@ class MemberLib extends MemberCrud {
 
 	}
 
-	public static function synchronizeNotificationsUnseen(Structure $eStructure, array $unseen): void {
+	/**
+	 * Pose sur l'adhésion de ces utilisateurs le nombre de non vues que `$count` rend, en
+	 * `[id d'utilisateur => nombre]`.
+	 *
+	 * Le compte se prend sous le verrou des adhésions, et non avant : une notification qui s'écrit pendant
+	 * ce temps monte le compteur d'un cran dans sa propre transaction (`NotificationLib::treat()`), qui attend
+	 * ce verrou. Compté avant lui, ce cran était effacé par la valeur absolue posée ensuite, et la cloche
+	 * restait éteinte sur une notification non vue.
+	 */
+	public static function synchronizeNotificationsUnseen(Structure $eStructure, array $users, \Closure $count): void {
 
-		// Un tableau de valeurs : `UNIQUE (user, structure)` borne l'écriture à une ligne.
-		foreach($unseen as $user => $number) {
+		$isolated = (Member::model()->inTransaction() === FALSE);
+
+		Member::model()->beginTransaction();
+
+		try {
 
 			Member::model()
+				->select(['id'])
 				->whereStructure($eStructure)
-				->whereUser($user)
-				->update([
-					'notificationsUnseen' => $number
-				]);
+				->whereUser('IN', $users)
+				->option('for-update')
+				->getCollection();
+
+			// Un tableau de valeurs : `UNIQUE (user, structure)` borne l'écriture à une ligne.
+			foreach($count() as $user => $number) {
+
+				Member::model()
+					->whereStructure($eStructure)
+					->whereUser($user)
+					->update([
+						'notificationsUnseen' => $number
+					]);
+
+			}
 
 		}
+		catch(\Throwable $exception) {
+
+			if($isolated === FALSE) {
+				throw $exception;
+			}
+
+			// La purge de nuit attrape l'exception et continue : elle écrirait la suite dans la transaction restée ouverte
+			Member::model()->rollBack();
+
+			throw $exception;
+
+		}
+
+		Member::model()->commit();
+
+	}
+
+	/**
+	 * Verrouille, dans la transaction qui l'écrit, le rôle que l'adhésion va porter : `RoleLib::delete()` le
+	 * verrouille avant de compter ses adhésions, donc une adhésion ne prend pas un rôle effacé au même instant.
+	 *
+	 * Le rôle est nullable (`structure.yml`) : une adhésion sans rôle, vide ou `NULL`, n'a rien à verrouiller.
+	 *
+	 * @return bool FALSE si le rôle n'existe plus
+	 */
+	private static function lockRole(Member $e): bool {
+
+		if(
+			$e['role'] === NULL or
+			$e['role']->empty()
+		) {
+			return TRUE;
+		}
+
+		return Role::model()->lockForUpdate($e['role']);
 
 	}
 
@@ -513,6 +597,13 @@ class MemberLib extends MemberCrud {
 		$e['viewSeriesColumns'] = Member::SERIES_COLUMNS_CREATE;
 
 		Member::model()->beginTransaction();
+
+			// `commit()` et non `rollBack()`, qui remet toute la pile à zéro : rien n'est encore écrit.
+			if(self::lockRole($e) === FALSE) {
+				Member::model()->commit();
+				Member::fail('role.check');
+				return;
+			}
 
 			try {
 
@@ -572,7 +663,21 @@ class MemberLib extends MemberCrud {
 
 		self::checkWritten($e, $properties);
 
-		parent::update($e, $properties);
+		Member::model()->beginTransaction();
+
+			// `commit()` et non `rollBack()`, qui remet toute la pile à zéro : rien n'est encore écrit.
+			if(
+				in_array('role', $properties) and
+				self::lockRole($e) === FALSE
+			) {
+				Member::model()->commit();
+				Member::fail('role.check');
+				return;
+			}
+
+			parent::update($e, $properties);
+
+		Member::model()->commit();
 
 		// Une clé d'API s'obtient sur le droit d'administrer la structure : qui le perd, en changeant
 		// de rôle ou en passant hors du collectif, ne doit pas garder de clé vivante. Le droit se relit
@@ -610,6 +715,34 @@ class MemberLib extends MemberCrud {
 
 		if(self::isAdmin($eMember['user'], $eMember['structure']) === FALSE) {
 			\api\AccessTokenLib::revokeByUserAndReference($eMember['user'], $eMember['structure']['id']);
+		}
+
+	}
+
+	/**
+	 * Les clés d'API de la personne et les applications qu'elle a reliées, dans chaque structure, quand son compte est
+	 * banni ou fermé, ou qu'elle demande sa suppression. Les structures se lisent sur les jetons et les codes
+	 * d'autorisation, non sur les adhésions : une clé peut rester dans une structure que la personne a quittée, un
+	 * départ ne révoquant les clés que depuis le 2026-09-22.
+	 */
+	public static function revokeApiKeysByUser(\user\User $eUser): void {
+
+		// Une application tout juste autorisée peut n'avoir encore que son code, sans aucun jeton dans la structure
+		$references = array_merge(
+			\api\AccessToken::model()
+				->whereUser($eUser)
+				->whereReference('!=', NULL)
+				->whereRevoked(FALSE)
+				->getColumn('reference'),
+			\api\AuthCode::model()
+				->whereUser($eUser)
+				->whereReference('!=', NULL)
+				->whereRevoked(FALSE)
+				->getColumn('reference')
+		);
+
+		foreach(array_unique($references) as $reference) {
+			\api\AccessTokenLib::revokeByUserAndReference($eUser, $reference);
 		}
 
 	}
@@ -780,25 +913,46 @@ class MemberLib extends MemberCrud {
 	}
 
 	/**
-	 * La règle de `Structure::canDepositProof()` pour un e-mail reçu à l'adresse de dépôt, qui n'a pas de
-	 * session : la personne de l'équipe qui porte cette adresse, hors rôle fantôme, si son rôle dépose ou
-	 * voit la comptabilité. Le justificatif lui est attribué, et la réponse lui donne ce qu'elle
-	 * déposerait par l'écran. Les deux `or()` se combinent en ET.
+	 * Les personnes de l'équipe : membres présents d'une adhésion active, hors rôle fantôme. Les colonnes se citent par
+	 * les alias de la jointure, `m1` pour la personne, `m2` pour l'adhésion et `m3` pour le rôle, et un `or()` ajouté se
+	 * combine en ET avec celui d'ici.
 	 */
-	public static function getDepositor(string $email, Structure $eStructure): \user\User {
+	private static function getUsersActiveModel(Structure $eStructure): \user\UserModel {
 
-		return \user\User::model()
-			->select('id')
+		return new \user\UserModel()
 			->join(Member::model(), 'm1.id = m2.user')
 			->join(Role::model(), 'm2.role = m3.id')
-			->where('m1.email', $email)
 			->where('m2.structure', $eStructure)
 			->where('m2.status', Member::IN)
 			->where('m2.structureStatus', Member::ACTIVE)
 			->or(
 				fn() => $this->where('m3.fqn', NULL),
 				fn() => $this->where('m3.fqn', '!=', 'ghost')
-			)
+			);
+
+	}
+
+	/**
+	 * Vrai quand une personne de l'équipe porte cette adresse, quels que soient ses droits.
+	 */
+	public static function isActiveByEmail(string $email, Structure $eStructure): bool {
+
+		return self::getUsersActiveModel($eStructure)
+			->where('m1.email', $email)
+			->exists();
+
+	}
+
+	/**
+	 * La règle de `Structure::canDepositProof()` pour un e-mail reçu à l'adresse de dépôt, qui n'a pas de
+	 * session : la personne de l'équipe qui porte cette adresse, si son rôle dépose ou voit la comptabilité.
+	 * Le justificatif lui est attribué, et la réponse lui donne ce qu'elle déposerait par l'écran.
+	 */
+	public static function getDepositor(string $email, Structure $eStructure): \user\User {
+
+		return self::getUsersActiveModel($eStructure)
+			->select('id')
+			->where('m1.email', $email)
 			->or(
 				fn() => $this->where('m3.accountingProof', TRUE),
 				fn() => $this->where('m3.admin', TRUE),
@@ -809,23 +963,13 @@ class MemberLib extends MemberCrud {
 	}
 
 	/**
-	 * Les personnes de l'équipe qui ont un compte, par la population de `getDepositor()` sans la condition de
-	 * droit : membres présents d'une adhésion active, hors rôle fantôme. Rangées par identifiant et par nom.
+	 * Les personnes de l'équipe dont le compte est ouvert, rangées par identifiant et par nom.
 	 */
 	public static function getUsersActiveByStructure(Structure $eStructure): \Collection {
 
-		return \user\User::model()
+		return self::getUsersActiveModel($eStructure)
 			->select(['id', 'firstName', 'lastName', 'email'])
-			->join(Member::model(), 'm1.id = m2.user')
-			->join(Role::model(), 'm2.role = m3.id')
 			->where('m1.status', \user\User::ACTIVE)
-			->where('m2.structure', $eStructure)
-			->where('m2.status', Member::IN)
-			->where('m2.structureStatus', Member::ACTIVE)
-			->or(
-				fn() => $this->where('m3.fqn', NULL),
-				fn() => $this->where('m3.fqn', '!=', 'ghost')
-			)
 			->sort(['m1.firstName' => SORT_ASC, 'm1.lastName' => SORT_ASC])
 			->getCollection(index: 'id');
 
@@ -919,17 +1063,27 @@ class MemberLib extends MemberCrud {
 
 	}
 
-	public static function isMember(\user\User $eUser, Structure $eStructure, ?string $status = Member::IN): bool {
+	/**
+	 * Le verrou ne vaut que dans une transaction. `get()` et non `exists()`, qui écarte les options de la requête et
+	 * donc le `for-update` (`exists()`, `framework/core/Module.php`).
+	 */
+	public static function isMember(\user\User $eUser, Structure $eStructure, ?string $status = Member::IN, bool $lock = FALSE): bool {
 
 		if($status !== NULL) {
 			Member::model()->whereStatus($status);
 		}
 
+		if($lock) {
+			Member::model()->option('for-update');
+		}
+
 		return Member::model()
+			->select('id')
 			->whereUser($eUser)
 			->whereStructure($eStructure)
 			->whereStructureStatus(Member::ACTIVE)
-			->exists();
+			->get()
+			->notEmpty();
 
 	}
 
@@ -1116,12 +1270,15 @@ class MemberLib extends MemberCrud {
 		// migration qui peut y jouer ne joue pas, un DDL la validant.
 		StructureLib::connectDatabase(StructureLib::getById($eStructure, ['id', 'type', 'version']));
 
-		if(\hr\TeammateLib::isTeammate($eStructure, $eUser)) {
+		Member::model()->beginTransaction();
+
+		// La ligne d'équipe se relit sous verrou avant l'adhésion, dans l'ordre de `deleteInternal()` : un ajout à
+		// l'équipe au même instant attend la fin de la suppression, que `hr\TeammateLib::create()` voit ensuite.
+		if(\hr\TeammateLib::isTeammate($eStructure, $eUser, lock: TRUE)) {
+			Member::model()->commit();
 			Member::fail('deleteGhostTeammate');
 			return;
 		}
-
-		Member::model()->beginTransaction();
 
 		$eRole = RoleLib::getOne($eStructure, 'ghost');
 
@@ -1327,15 +1484,20 @@ class MemberLib extends MemberCrud {
 			return;
 		}
 
-		if(
-			$e['role']['admin'] and
-			self::countAdminsByStructure($eStructure) <= 1
-		) {
-			Member::fail('leaveLastAdmin');
-			return;
-		}
-
 		Member::model()->beginTransaction();
+
+			// Les départs d'une structure se sérialisent sur sa ligne, qui existe toujours : deux administrateurs
+			// qui partent ensemble ne se comptent pas chacun l'autre encore là.
+			Structure::model()->lockForUpdate($eStructure);
+
+			if(
+				$e['role']['admin'] and
+				self::countAdminsByStructure($eStructure) <= 1
+			) {
+				Member::model()->commit();
+				Member::fail('leaveLastAdmin', [$eStructure]);
+				return;
+			}
 
 			AffiliationLib::deleteByMember($e['user'], $e['structure']);
 
@@ -1515,26 +1677,6 @@ class MemberLib extends MemberCrud {
 		}
 
 		return ($eStructure->getView('viewSoil') === Member::GARDEN) ? Member::GARDEN : Member::PLAN;
-
-	}
-
-	public static function hasHelper(Structure $eStructure, string $helper): bool {
-
-		return in_array($helper, $eStructure->getView('helpers'), TRUE);
-
-	}
-
-	public static function addHelper(Structure $eStructure, string $helper): void {
-
-		$helpers = $eStructure->getView('helpers');
-
-		if(in_array($helper, $helpers, TRUE)) {
-			return;
-		}
-
-		$helpers[] = $helper;
-
-		self::setView('helpers', $eStructure, $helpers);
 
 	}
 

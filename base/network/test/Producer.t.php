@@ -271,6 +271,34 @@ class ProducerTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * Une fiche refusée sur l'unicité (réseau, structure) rend la pile de transactions à la hauteur de l'appelant :
+	 * `synchronizeAffiliation()` rattrape ce doublon dans la transaction du rattachement, qui ne serait sinon
+	 * jamais validée.
+	 */
+	public function testCreateDuplicateClosesItsTransaction(): void {
+
+		$newProducer = fn() => new Producer([
+			'community' => $this->eStructureNetwork,
+			'name' => 'zzTest doublon',
+			'structureProducer' => $this->eStructureFarm
+		]);
+
+		// Hors build() : le test veut ces valeurs exactes, et la structure rattachée ne se pose pas depuis le formulaire.
+		ProducerLib::create($newProducer());
+
+		$states = \ModuleModel::getTransactionStates();
+
+		try {
+			ProducerLib::create($newProducer());
+			$this->assertFail('la seconde fiche de la même ferme est refusée');
+		} catch(\DuplicateException) {
+		}
+
+		$this->assertEquals($states, \ModuleModel::getTransactionStates(), 'la pile revient à la hauteur de l\'appelant');
+
+	}
+
+	/**
 	 * Le formulaire d'une ferme neuve nomme celle du réseau qui porte le même nom et le même code postal, sans la
 	 * casse : l'active d'abord, une ancienne à défaut, jamais celle d'un autre réseau.
 	 */
@@ -505,10 +533,11 @@ class ProducerTest extends \dev\TransactionTest {
 	}
 
 	/**
-	 * L'onglet Fermes : le logo suit le nom d'une ferme rattachée, dans la liste, sur sa fiche et dans l'autocomplétion,
-	 * dont le texte repris reste le nom nu. Le filtre se pose dès qu'une ferme est ancienne, liste active vide comprise.
+	 * L'onglet Fermes, la fiche et l'autocomplétion : une ferme sans compte s'y marque, une ferme rattachée porte son nom
+	 * seul, et le texte que l'autocomplétion reprend est toujours le nom nu. Le filtre se pose dès qu'une ferme est
+	 * ancienne, liste active vide comprise.
 	 */
-	public function testListLogoAndFilter(): void {
+	public function testAccountMarkAndFilter(): void {
 
 		$eUserInitial = \user\ConnectionLib::getOnline();
 
@@ -535,21 +564,40 @@ class ProducerTest extends \dev\TransactionTest {
 
 		$document = $this->getDocument($this->renderList());
 
-		$link = fn(Producer $e) => $document->querySelector('a.util-button[href="'.ProducerUi::url($e).'"]');
+		$getSubject = fn(Producer $e) => $document->querySelector('.util-list-subject:has(a[href="'.ProducerUi::url($e).'"])')?->innerHTML ?? '';
 
-		$this->assertTrue($link($eProducerLinked) !== NULL and PersonTest::hasLogo($link($eProducerLinked)->innerHTML), 'le nom d\'une ferme rattachée porte le logo');
-		$this->assertFalse($link($eProducer) !== NULL and PersonTest::hasLogo($link($eProducer)->innerHTML), 'pas celui d\'une ferme saisie');
+		$this->assertTrue(str_contains($getSubject($eProducer), 'Sans compte'), 'une ferme saisie dit qu\'elle est sans compte');
+		$this->assertTrue($getSubject($eProducerLinked) !== '', 'le témoin : la ferme rattachée est dans la liste');
+		$this->assertFalse(str_contains($getSubject($eProducerLinked), 'Sans compte'), 'pas une ferme rattachée');
 
 		$eProducerLinked = ProducerLib::getByIdForCommunity($this->eStructureNetwork, $eProducerLinked['id']);
-		ProducerLib::fillLinked($this->eStructureNetwork, new \Collection([$eProducerLinked]));
 
-		$this->assertTrue(PersonTest::hasLogo(new ProducerUi()->getTitle($eProducerLinked)), 'le titre de sa fiche aussi');
+		$getTitle = function(Producer $e): string {
+			ProducerLib::fillSystem($this->eStructureNetwork, $e);
+			return new ProducerUi()->getTitle($e);
+		};
 
-		$cProducer = ProducerLib::getForAutocomplete($this->eStructureNetwork, $eProducerLinked['name'])['cProducer'];
-		$item = ProducerUi::getAutocomplete($cProducer->first());
+		$this->assertFalse(str_contains($getTitle($eProducerLinked), 'Sans compte'), 'le titre de sa fiche non plus');
+		$this->assertTrue(str_contains($getTitle($eProducer), 'Sans compte'), 'le titre d\'une ferme saisie le dit');
 
-		$this->assertTrue(PersonTest::hasLogo($item['itemHtml']), 'et l\'autocomplétion');
-		$this->assertEquals($eProducerLinked['name'], $item['itemText'], 'dont le texte repris reste le nom nu');
+		foreach([[$eProducerLinked, FALSE], [$eProducer, TRUE]] as [$e, $isMarked]) {
+
+			$cProducer = ProducerLib::getForAutocomplete($this->eStructureNetwork, $e['name'])['cProducer'];
+
+			$this->assertEquals([$e['id']], $cProducer->getIds(), 'le cas : l\'autocomplétion ne propose que cette ferme');
+
+			$item = ProducerUi::getAutocomplete($cProducer->first());
+
+			$this->assertEquals($isMarked, str_contains($item['itemHtml'], 'Sans compte'), $e['name'].' dans l\'autocomplétion');
+			$this->assertEquals($e['name'], $item['itemText'], 'dont le texte repris reste le nom nu');
+
+		}
+
+		\structure\AffiliationLib::removeStructure($eProducerLinked['structureProducer'], $this->eStructureNetwork);
+
+		$item = ProducerUi::getAutocomplete(ProducerLib::getForAutocomplete($this->eStructureNetwork, $eProducerLinked['name'])['cProducer']->first());
+
+		$this->assertTrue(str_contains($item['itemHtml'], 'Plus partagée'), 'une ferme partie d\'elle-même le dit dans l\'autocomplétion');
 
 		\user\ConnectionLib::setOnline($eUserInitial);
 

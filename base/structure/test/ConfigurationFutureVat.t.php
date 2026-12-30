@@ -3,11 +3,14 @@ namespace structure;
 
 /**
  * Un changement de redevabilité ou d'exigibilité daté dans le futur ne compte qu'à sa date (décidé le 2026-12-10) :
- * `ConfigurationLib::update()` ne l'écrit que dans l'historique, la tâche de la nuit
- * (`ConfigurationLib::synchronizeHistory()`) fait passer le réglage le jour dit, et l'historique reçoit la valeur
- * d'avant depuis la création de la structure (`ConfigurationHistoryLib::putOrigin()`).
+ * `ConfigurationLib::update()` ne l'écrit que dans l'historique, et la tâche de la nuit
+ * (`ConfigurationLib::synchronizeHistory()`) fait passer le réglage le jour dit.
  *
- * S'appuie sur la F3 du décor, dont la réponse et l'historique sont posés dans une transaction annulée.
+ * Le premier changement de redevabilité à venir donne aussi à l'historique la valeur d'avant lui, depuis la création de la
+ * structure (`ConfigurationHistoryLib::putOrigin()`). Du jour ou du passé, il ne la donne qu'à une structure qui a des
+ * exercices, éprouvée dans `accounting/vat/test/HasVatOrigin.t.php`.
+ *
+ * S'appuie sur la F3 du décor, sans comptabilité, dont la réponse et l'historique sont posés dans une transaction annulée.
  *
  * Lancement : dev/test package=structure file=ConfigurationFutureVat
  */
@@ -52,6 +55,21 @@ class ConfigurationFutureVatTest extends \dev\TransactionTest {
 		$_POST = [];
 
 		parent::tearDown();
+
+	}
+
+	/** Hors Lib : le décor veut une réponse sans historique, celle d'une structure qui n'en a jamais changé. */
+	private function resetHasVat(?bool $hasVat): void {
+
+		Configuration::model()
+			->whereStructure(self::STRUCTURE)
+			->update(['hasVat' => $hasVat]);
+
+		ConfigurationHistory::model()
+			->whereStructure(self::STRUCTURE)
+			->delete();
+
+		ConfigurationLib::forget($this->structure());
 
 	}
 
@@ -139,7 +157,68 @@ class ConfigurationFutureVatTest extends \dev\TransactionTest {
 		$this->change('hasVat', '1', '2026-12-10');
 
 		$this->assertTrue($this->configuration()['hasVat'], 'un changement du jour compte tout de suite');
-		$this->assertEquals([['2026-12-10', TRUE]], $this->entries('hasVat'), 'aucune valeur d\'origine pour un changement qui n\'est pas à venir');
+		$this->assertEquals([['2026-12-10', TRUE]], $this->entries('hasVat'), 'sans exercice, aucune valeur d\'origine pour un changement qui n\'est pas à venir');
+
+	}
+
+	public function testAPastChangeWithoutFinancialYearHasNoOrigin(): void {
+
+		foreach([TRUE, FALSE] as $hasVat) {
+
+			$label = json_encode($hasVat).' puis '.json_encode($hasVat === FALSE);
+
+			$this->resetHasVat($hasVat);
+			$this->change('hasVat', $hasVat ? '0' : '1', '2026-11-15');
+
+			$this->assertEquals([['2026-11-15', $hasVat === FALSE]], $this->entries('hasVat'), $label.' : le changement seul');
+			$this->assertTrue(ConfigurationLib::getConfigurationForDate($this->structure(), 'hasVat', '2026-11-14') === NULL, $label.' : la veille n\'a pas de valeur, l\'exercice qui la couvrira la demandera');
+
+		}
+
+	}
+
+	public function testAFirstAnswerHasNoOrigin(): void {
+
+		$this->resetHasVat(NULL);
+
+		// Un changement à venir n'est pas ouvert à une structure qui n'a pas répondu : putOrigin() se lit seule
+		ConfigurationHistoryLib::putOrigin($this->configuration(), ['hasVat'], '2027-01-01');
+
+		$this->assertEquals([], $this->entries('hasVat'), 'une structure qui n\'a pas répondu n\'a pas de valeur d\'avant');
+
+	}
+
+	/** Une base de structure absente de l'installation, ce que laisse en dev une copie de la seule base commune. */
+	public function testAnAccountingWithoutDatabaseStartsAtItsCreation(): void {
+
+		$eStructure = new Structure([
+			'name' => 'Structure du décor sans base',
+			'legalEmail' => 'decor.sans.base@example.org',
+			'type' => Structure::PRODUCER,
+			'producerType' => Structure::REAL,
+			'createdAt' => self::CREATED_AT,
+		]);
+
+		// Hors Lib : StructureLib::create() crée la base, que le cas veut absente
+		Structure::model()->insert($eStructure);
+		$eFeature = new Feature(['structure' => $eStructure, 'hasAccounting' => TRUE]);
+		Feature::model()->insert($eFeature);
+
+		if($this->assertDecorPresent($eStructure->hasAccounting() and \data\SchemaLib::hasDatabase(StructureSetting::getDatabaseName($eStructure)) === FALSE, 'une structure dont la comptabilité est activée et dont la base manque') === FALSE) {
+			return;
+		}
+
+		ConfigurationHistoryLib::putOrigin(new Configuration(['structure' => $eStructure, 'hasVat' => TRUE]), ['hasVat'], '2027-01-01');
+
+		$this->assertEquals(
+			[['2026-09-28', ['hasVat' => TRUE]]],
+			ConfigurationHistory::model()
+				->select('effectiveAt', 'value')
+				->whereStructure($eStructure)
+				->getCollection()
+				->makeArray(fn(ConfigurationHistory $eConfigurationHistory) => [$eConfigurationHistory['effectiveAt'], $eConfigurationHistory['value']]),
+			'l\'origine est à la création du compte'
+		);
 
 	}
 
@@ -159,6 +238,20 @@ class ConfigurationFutureVatTest extends \dev\TransactionTest {
 
 		$this->assertEquals(Configuration::CASH, $this->configuration()['vatChargeability'], 'l\'exigibilité garde la valeur du jour');
 		$this->assertEquals([[$this->createdAt(), Configuration::CASH], ['2027-01-01', Configuration::DEBIT]], $this->entries('vatChargeability'), 'même règle que la redevabilité');
+
+	}
+
+	/** L'exigibilité d'avant son plus ancien choix est l'autre valeur : un choix passé n'a pas d'origine à poser. */
+	public function testAPastChargeabilityChangeHasNoOrigin(): void {
+
+		$this->change('vatChargeability', Configuration::DEBIT, '2026-11-15');
+
+		$this->assertEquals([['2026-11-15', Configuration::DEBIT]], $this->entries('vatChargeability'), 'le changement seul');
+		$this->assertEquals(
+			['2025-06-30' => Configuration::CASH, $this->createdAt() => Configuration::CASH, '2026-11-14' => Configuration::CASH, '2026-11-15' => Configuration::DEBIT],
+			ConfigurationLib::getVatChargeabilityByDates($this->structure(), ['2025-06-30', $this->createdAt(), '2026-11-14', '2026-11-15']),
+			'la valeur d\'avant se lit à toutes les dates, celles d\'avant la création comprises'
+		);
 
 	}
 
@@ -215,9 +308,11 @@ class ConfigurationFutureVatTest extends \dev\TransactionTest {
 		$this->assertFalse($this->configuration()['hasVat'], 'aucun choix d\'aujourd\'hui ou d\'avant : le réglage garde sa valeur');
 		$this->assertEquals([self::STRUCTURE => ['hasVat']], array_intersect_key(ConfigurationHistoryLib::getWithoutOrigin(), [self::STRUCTURE => TRUE]), 'la reprise le trouve');
 
-		$this->assertEquals(1, ConfigurationHistoryLib::putOrigin($this->configuration(), ['hasVat']), 'la reprise pose la valeur d\'origine');
-		$this->assertEquals(0, ConfigurationHistoryLib::putOrigin($this->configuration(), ['hasVat']), 'rejouée, elle ne pose rien');
+		ConfigurationHistoryLib::putOrigin($this->configuration(), ['hasVat'], '2027-01-01');
 		$this->assertEquals([[$this->createdAt(), FALSE], ['2027-01-01', TRUE]], $this->entries('hasVat'), 'l\'historique explique la période d\'avant');
+
+		ConfigurationHistoryLib::putOrigin($this->configuration(), ['hasVat'], '2027-01-01');
+		$this->assertEquals([[$this->createdAt(), FALSE], ['2027-01-01', TRUE]], $this->entries('hasVat'), 'rejouée, l\'origine n\'est posée qu\'une fois');
 		$this->assertEquals([], array_intersect_key(ConfigurationHistoryLib::getWithoutOrigin(), [self::STRUCTURE => TRUE]), 'contrôle de la reprise');
 
 	}

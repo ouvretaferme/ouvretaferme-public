@@ -149,33 +149,28 @@ class DensityTest extends \Test {
 	/** La planche de la ferme ouvre le calculateur quand elle est déclarée, longueur comprise. */
 	public function testNewReadsTheStructureBeds(): void {
 
-		// Le réglage du plan vit dans la base de chaque structure, ouverte comme la page l'ouvre. Le décor
-		// ne déclare aucune planche : F1 reste telle, F2 reçoit une longueur le temps du cas.
-		$eStructureDeclared = \structure\StructureLib::getById(\structure\FixtureLib::F2);
+		// Le réglage du plan vit dans la base de chaque structure, ouverte comme la page l'ouvre. Le test pose les deux
+		// états sur F2 : la longueur que le décor porte change d'un poste à l'autre.
+		$eStructure = \structure\StructureLib::getById(\structure\FixtureLib::F2);
 
-		\structure\StructureLib::connectDatabase($eStructureDeclared, migrate: FALSE);
-		\map\ConfigurationLib::updateProperties($eStructureDeclared, ['defaultBedLength' => 35]);
+		\structure\StructureLib::connectDatabase($eStructure, migrate: FALSE);
+
+		$lengthInitial = $eStructure->conf(\map\Configuration::class)['defaultBedLength'];
 
 		try {
 
-			foreach([\structure\FixtureLib::F2 => TRUE, \structure\FixtureLib::F1 => FALSE] as $structureId => $declared) {
+			foreach([[35, 35], [NULL, 20]] as [$length, $lengthExpected]) {
 
-				$eStructure = \structure\StructureLib::getById($structureId);
-
-				\structure\StructureLib::connectDatabase($eStructure, migrate: FALSE);
+				\map\ConfigurationLib::updateProperties($eStructure, ['defaultBedLength' => $length]);
 
 				[$eSeries] = DensityLib::getNew($eStructure);
 
-				$this->assertEquals($declared ? 35 : 20, $eSeries['lengthTarget']);
-				$this->assertEquals($declared, $eSeries['lengthTarget'] === $eStructure->conf(\map\Configuration::class)['defaultBedLength'], 'la longueur de planche de la ferme n\'ouvre pas le calculateur');
+				$this->assertEquals($lengthExpected, $eSeries['lengthTarget'], ($length === NULL) ? 'sans longueur réglée, le calculateur ouvre sur 20 m' : 'la longueur de planche de la ferme ouvre le calculateur');
 
 			}
 
 		} finally {
-
-			\structure\StructureLib::connectDatabase($eStructureDeclared, migrate: FALSE);
-			\map\ConfigurationLib::updateProperties($eStructureDeclared, ['defaultBedLength' => NULL]);
-
+			\map\ConfigurationLib::updateProperties($eStructure, ['defaultBedLength' => $lengthInitial]);
 		}
 
 	}

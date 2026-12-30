@@ -23,7 +23,6 @@ class JsSentinelTest extends SentinelTest {
 	const RAW_FETCH = [
 		// Surcharge de Ajax.Query.fetch()
 		'accounting/bank/static/js/annotation.js' => 1,
-		'accounting/vat/static/js/vat-cerfa.js' => 1,
 		'commercialisation/quotation/static/js/collect.js' => 1,
 		'commercialisation/selling/static/js/marketDeviceSend.js' => 1,
 		'commercialisation/shop/static/js/audit.js' => 1,
@@ -135,6 +134,26 @@ class JsSentinelTest extends SentinelTest {
 	 */
 	const HAS_SELECTOR = '/^(?!\s*(\/\/|\*|\/\*)).*[\'"`]([^\'"`]*[\w\])*-])?:has\(/';
 
+	/**
+	 * Le même sélecteur, passé par une vue aux instructions ajax (`$t->qs()`, `$t->qsa()`), que ajax.js joue par
+	 * querySelector() sans try : la SyntaxError arrête la suite des instructions de la réponse. La chaîne est jugée, et
+	 * non l'appel, qui la reçoit souvent d'une variable. Une règle de style écrite par une vue, reconnue à son
+	 * accolade, n'est pas concernée.
+	 */
+	const HAS_INSTRUCTION = '/^(?!\s*(\/\/|\*|\/\*)).*[\w\])*\'"-]:has\((?!.*\{)/';
+
+	/**
+	 * Une classe étendue d'Ajax.Query qui redéfinit ok() ou ko() peut en sortir sans clore la requête : ajaxAfterFetch ne
+	 * part pas, et `MainJuiciness`, qui la compte en vol jusqu'au prochain chargement entier, n'éclaire plus rien.
+	 */
+	const QUERY_ANSWER = '/^\s+(?:async\s+)?(?:ok|ko)\s*\([^)]*\)\s*\{/';
+
+	/**
+	 * Un attribut onkeyup écrit par une vue, hors ligne de commentaire : il ne part que d'une touche, donc ni d'une valeur
+	 * collée à la souris, ni des flèches d'un champ de nombre.
+	 */
+	const KEY_UP = '/^(?!\s*(\/\/|\*|\/\*)).*\bonkeyup\b/i';
+
 	public function init() {
 
 		foreach(SentinelLib::getFiles('.js') as $file => $path) {
@@ -154,6 +173,7 @@ class JsSentinelTest extends SentinelTest {
 
 			if(str_starts_with($file, 'framework/') === FALSE) {
 				$this->addFound('instructionsRead', $file, $this->findPattern($lines, '/__instructions\b/'));
+				$this->addFound('queryAnswer', $file, $this->findPattern($lines, self::QUERY_ANSWER));
 			}
 
 			$this->addFound('classPrefix', $file, $this->findClassWithoutPrefix($lines, [$app, $package]));
@@ -164,6 +184,15 @@ class JsSentinelTest extends SentinelTest {
 			}
 
 			$this->members += $this->getMembers($lines);
+
+		}
+
+		foreach(SentinelLib::getFiles('.v.php') + SentinelLib::getFiles('.u.php') as $file => $path) {
+
+			$lines = explode("\n", file_get_contents($path));
+
+			$this->addFound('hasSelector', $file, $this->findPattern($lines, self::HAS_INSTRUCTION));
+			$this->addFound('keyUp', $file, $this->findPattern($lines, self::KEY_UP));
 
 		}
 
@@ -404,7 +433,31 @@ class JsSentinelTest extends SentinelTest {
 			" * La zone se cherche dans l'écouteur, :has() levant à chaque saisie",
 			"form.qsa('[data-fold]:not(.open)', section => section.qs('.error'));",
 		], self::HAS_SELECTOR), 'hasSelector');
+		$this->assertEquals([1, 2, 3], $this->findPattern([
+			"\$t->qs('.wide:has(> #block:only-child)')->remove();",
+			"\$t->qsa('#list > li:has(#row)')->remove();",
+			"\$row = '#list .row:has([data-id=\"'.\$id.'\"])';",
+			"\$h .= '.tabs:has(.form-error-wrapper) .badge { display: block; }';",
+			"\$t->qs('#list > .send-item')->remove();",
+			"	// La ligne se cherche sans .row:has([data-id])",
+		], self::HAS_INSTRUCTION), 'hasSelector, instructions ajax d\'une vue');
 		$this->assertEquals([1], $this->findPattern(['return (json.__instructions ?? []).some(x => x);', 'json.__instructionsCount'], '/__instructions\b/'), 'instructionsRead');
+		$this->assertEquals([2, 5], $this->findPattern([
+			"class LoanProposalQuery extends Ajax.Query {",
+			"	ok(text, resolve, reject) {",
+			"		if(this.sequence === LoanProposalQuery.sequence) {",
+			"			super.ok(text, resolve, reject);",
+			"	async ko(text, reject) {",
+			"	renderOk(json) {",
+			"		query.ok(text, resolve, reject);",
+		], self::QUERY_ANSWER), 'queryAnswer');
+		$this->assertEquals([1, 2], $this->findPattern([
+			"\$h .= \$form->number('vatRate', 20, ['onkeyup' => 'Asset.saleChange();']);",
+			"<input type=\"number\" onkeyup=\"Asset.saleChange();\"/>",
+			"\$h .= \$form->number('vatRate', 20, ['oninput' => 'Asset.saleChange();']);",
+			"\$h .= \$form->text('siretQuery', '', ['onkeydown' => 'CompanyOnboarding.press(event);']);",
+			"	// Un onkeyup ne verrait pas le collage",
+		], self::KEY_UP), 'keyUp');
 		$this->assertEquals([1], $this->findClassWithoutPrefix($lines, ['accounting', 'overview']), 'classPrefix');
 		$this->assertEquals([], $this->findDuplicateMembers($lines), 'duplicateMember, une méthode par nom');
 
@@ -490,12 +543,20 @@ class JsSentinelTest extends SentinelTest {
 		$this->assertRatchet('instructionsRead', self::INSTRUCTIONS_READ, 'instructions d\'une réponse lues hors du cadriciel, dont la forme lui appartient : lire un refus par Ajax.Instruction.getErrors() ou isRefused()');
 	}
 
+	public function testQueryAnswer(): void {
+		$this->assertRatchet('queryAnswer', [], 'ok() ou ko() d\'Ajax.Query redéfini, qui peut laisser la requête en vol : écarter une réponse dépassée par latest(), et changer l\'affichage d\'une réponse par renderOk()');
+	}
+
 	public function testClassPrefix(): void {
 		$this->assertRatchet('classPrefix', self::CLASS_PREFIX, 'classe JS de premier niveau sans préfixe de package ou d\'app, la nommer d\'après le package ou l\'app de son fichier (BankImport, pas Import)');
 	}
 
 	public function testUnknownMember(): void {
 		$this->assertRatchet('unknownMember', [], 'appel depuis une vue à un membre absent de la classe JS, qui lève une erreur au geste : ajouter le membre à la classe, ou corriger l\'appel');
+	}
+
+	public function testKeyUp(): void {
+		$this->assertRatchet('keyUp', [], 'attribut onkeyup dans une vue, qui ne voit ni une valeur collée à la souris ni les flèches d\'un champ de nombre : écrire oninput');
 	}
 
 	public function testHasSelector(): void {

@@ -234,6 +234,47 @@ class ShareMembersTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
+	 * L'ouverture validée par un autre enregistrement après que le panneau a construit la sienne : l'unicité
+	 * (course, section) ne départage pas deux lignes à section vide, c'est la relecture sous verrou qui la voit.
+	 */
+	public function testShareSeesMembersCommittedElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eCourse = $this->seed();
+
+		// Le panneau lit l'ouverture, ce qui pose la vue de la transaction du test.
+		$cShare = ShareLib::buildFromInput($eCourse, ['audience' => Share::MEMBERS]);
+
+		$this->assertFalse($cShare->first()->exists(), 'le panneau construit une ouverture neuve');
+
+		$shareId = $this->commitElsewhere(Share::model(), [
+			'course' => $eCourse['id'],
+			'audience' => Share::MEMBERS,
+			'section' => NULL,
+			'opensAt' => \Clock::date(),
+			'createdAt' => \Clock::datetime(),
+			'createdBy' => $this->eUserAdmin['id'],
+		]);
+
+		$this->assertTrue(ShareLib::getMembersByCourse($eCourse)->empty(), 'la vue du test ne voit pas l\'ouverture validée ailleurs');
+
+		ShareLib::synchronizeCourse($eCourse, $cShare);
+
+		// Lue sous verrou, la table rend la dernière version validée, que la vue du test ne montre pas.
+		$cShareWritten = Share::model()
+			->select('id')
+			->whereCourse($eCourse)
+			->option('for-update')
+			->getCollection();
+
+		$this->assertEquals([$shareId], $cShareWritten->getIds(), 'une seule ouverture, celle validée ailleurs');
+
+	}
+
+	/**
 	 * Le panneau d'un réseau ne prend que les membres, ou personne : une promotion postée est
 	 * refusée, une audience absente aussi.
 	 */

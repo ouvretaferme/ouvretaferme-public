@@ -143,6 +143,66 @@ class ExternalRegisterTest extends \external\ImportFixtureTest {
 
 	}
 
+	/**
+	 * La fiche se lit article par article : chacun y garde sa quantité et son montant, sauf sur une commande, qui n'a pas de
+	 * montant, et sur une facture, dont les quantités ne s'affichent pas. Une ligne retirée garde ce qui en a été lu.
+	 */
+	public function testEachArticleKeepsItsFiguresOnTheSheet(): void {
+
+		$eDocument = $this->createDocument();
+
+		\external\LineLib::delete(\external\LineLib::getByDocument($eDocument)->find(fn(\external\Line $eLine) => $eLine['number'] === '26', limit: 1));
+
+		ExternalRegisterLib::synchronizeStructure($this->eStructure);
+
+		$eExternalRegister = $this->getRegister($eDocument);
+		$eDocument = ExternalRegisterLib::getDocument($eExternalRegister);
+
+		$rows = ExternalRegisterLib::getRows($eExternalRegister, $eDocument['cLine']);
+		$cUnit = ExternalRegisterLib::getUnits($eExternalRegister);
+
+		$expected = [
+			\external\Document::BALANCE => [['29,705 kg', '104,03 €'], ['7,020 kg', '26,67 €']],
+			\external\Document::ORDER => [['29,705 kg'], ['7,020 kg']],
+			\external\Document::INVOICE => [['104,03 €'], ['26,67 €']],
+		];
+
+		foreach($expected as $type => [$figures, $figuresRemoved]) {
+
+			$eDocument['type'] = $type;
+
+			$h = new \ReflectionMethod(ExternalRegisterUi::class, 'getLines')->invoke(new ExternalRegisterUi(), $eDocument, $rows, $cUnit);
+
+			$this->assertEquals($figures, $this->getFigures($h, 'Carotte Conservation'), $type.' : la ligne telle qu\'elle est');
+			$this->assertEquals($figuresRemoved, $this->getFigures($h, 'Ligne lue, retirée par la structure'), $type.' : la ligne retirée');
+
+		}
+
+	}
+
+	/**
+	 * @return string[] les valeurs du seul rang dont la première cellule porte `$label`, entre elle et le produit
+	 */
+	private function getFigures(string $h, string $label): array {
+
+		$figures = [];
+
+		foreach(\Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$h.'</body></html>')->querySelectorAll('tbody > tr') as $row) {
+
+			$cells = array_map(fn(\Dom\Element $cell) => trim(preg_replace('/\s+/u', ' ', $cell->textContent)), iterator_to_array($row->querySelectorAll('td')));
+
+			if(str_contains($cells[0], $label)) {
+				$figures[] = array_slice($cells, 1, -1);
+			}
+
+		}
+
+		$this->assertEquals(1, count($figures), $label.' a un seul rang');
+
+		return $figures[0] ?? [];
+
+	}
+
 	public function testTheImportWritesTheSale(): void {
 
 		$eDocument = $this->createDocument();
@@ -201,6 +261,12 @@ class ExternalRegisterTest extends \external\ImportFixtureTest {
 
 		$this->assertEquals(ExternalRegister::CREDITED, $this->getRegister($eDocument)['status'], 'corrigé par un avoir (CL-110)');
 		$this->assertEquals(ExternalRegister::IMPORTED, $this->getRegister($eDocumentOther)['status'], 'l\'avoir n\'est pas lui-même corrigé');
+
+		Sale::model()->update($eSaleCredit, ['preparationStatus' => Sale::CANCELED]);
+
+		ExternalRegisterLib::synchronizeStructure($this->eStructure);
+
+		$this->assertEquals(ExternalRegister::IMPORTED, $this->getRegister($eDocument)['status'], 'un avoir annulé ne corrige plus la vente');
 
 	}
 

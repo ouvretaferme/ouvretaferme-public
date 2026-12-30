@@ -3,7 +3,7 @@ namespace proof;
 
 /**
  * Les justificatifs par l'API (`accounting/proof/api/Proof_0_1beta.a.php`), par `\ApiRoute::run()` : le
- * dépôt (création, renvoi du même fichier, fichier effacé rendu, pages suivantes, les refus de la route,
+ * dépôt (création, renvoi du même fichier, fichier effacé rendu, photo réduite, pages suivantes, les refus de la route,
  * et le scope `accounting.proof:write` ou `accounting:write`, qui ouvrent les deux dépôts), puis la lecture (liste,
  * fiche, pages et téléchargement, et le scope `accounting.proof:read` ou `accounting:read`, qui les ouvrent, et sans
  * lesquels un dépôt rend son seul identifiant).
@@ -126,6 +126,28 @@ class ProofApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Une trame de deux couleurs tient sous la borne, et la dépasse en PNG une fois réduite, ses points mêlés. */
+	public function testAPngThatGrowsOnceReducedIsStoredAsAJpeg(): void {
+
+		$png = ProofFixtureTest::getDitheredPng(3000, 4000);
+
+		$this->assertTrue(strlen($png) < ProofSetting::MAX_SIZE, 'décor : le PNG envoyé tient sous la borne : '.strlen($png).' octets');
+
+		$response = $this->deposit($png, 'scan.png');
+
+		$this->assertEquals(201, $response['status'], 'il est accepté, lu : '.($response['body'][0]['code'] ?? 'aucun refus'));
+
+		$eProof = ProofLib::getById($response['body']['id'] ?? 0, ['fileName', 'type', 'size']);
+
+		if($this->assertTrue($eProof->notEmpty(), 'et crée le justificatif') === FALSE) {
+			return;
+		}
+
+		$this->assertEquals([Proof::JPEG, 'scan.jpg'], [$eProof['type'], $eProof['fileName']], 'stocké en JPEG, et son nom suit');
+		$this->assertTrue($eProof['size'] <= ProofSetting::MAX_SIZE, 'sous la borne : '.$eProof['size'].' octets');
+
+	}
+
 	public function testRefusals(): void {
 
 		$before = $this->countProofs();
@@ -137,6 +159,15 @@ class ProofApiTest extends \dev\ApiTest {
 		$unknown = $this->deposit('ni un PDF ni une image');
 		$this->assertEquals(400, $unknown['status'], 'un type inconnu est refusé');
 		$this->assertEquals('File::content.type', $unknown['body'][0]['code'] ?? NULL, 'par la chaîne du fichier');
+
+		$damaged = $this->deposit("\xFF\xD8\xFF".str_repeat('x', 100), 'ticket.jpg');
+		$this->assertEquals(400, $damaged['status'], 'une photo que rien n\'ouvre est refusée');
+		$this->assertEquals('File::content.truncated', $damaged['body'][0]['code'] ?? NULL, 'comme un fichier incomplet');
+
+		$large = ProofFixtureTest::playWithImageLimits(fn() => $this->deposit(ProofFixtureTest::getPlainPng(1200, 5001), 'capture.png'));
+		$this->assertEquals(400, $large['status'], 'un PNG trop grand est refusé');
+		$this->assertEquals('File::content.dimensions', $large['body'][0]['code'] ?? NULL, 'pour ses dimensions');
+		$this->assertEquals('Image trop grande (1 200 × 5 001 pixels), à découper ou à réduire', $large['body'][0]['message'] ?? NULL, 'que le message donne');
 
 		$array = $this->callApi('POST', 'proof', body: ['fileName' => 'facture.pdf', 'content' => ['x']]);
 		$this->assertEquals(400, $array['status'], 'un contenu qui n\'est pas une chaîne est refusé, sans erreur du serveur');
@@ -157,6 +188,24 @@ class ProofApiTest extends \dev\ApiTest {
 		}
 
 		$this->assertEquals($before, $this->countProofs(), 'aucun refus n\'écrit');
+
+	}
+
+	/** Une clé que la ressource ne connait pas est refusée : un `dossier` écrit pour `folder` laissait le justificatif sans dossier. */
+	public function testRefusesUnknownKey(): void {
+
+		$before = $this->countProofs();
+
+		$body = ['fileName' => 'facture.pdf', 'content' => base64_encode(self::getPdf())];
+
+		$response = $this->callApi('POST', 'proof', body: $body + ['dossier' => 'insurance']);
+
+		$this->assertEquals([400, 'property_unknown'], [$response['status'], $response['body'][0]['code'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals($before, $this->countProofs(), 'le refus n\'écrit rien');
+
+		$response = $this->callApi('POST', 'proof', body: $body);
+
+		$this->assertEquals(201, $response['status'], 'témoin, sans la clé : '.json_encode($response['body']));
 
 	}
 
@@ -555,6 +604,7 @@ class ProofApiTest extends \dev\ApiTest {
 		$erased = $this->callApi('GET', 'proof/{id}/download', get: ['id' => $id]);
 		$this->assertEquals(412, $erased['status'], 'une page effacée ne se télécharge plus');
 		$this->assertEquals('no_content', $erased['body'][0]['code'] ?? NULL, 'faute de fichier conservé');
+		$this->assertEquals(DevObserverUi::apiRoutes()['GET proof/{id}/download']['precondition']['no_content'], $erased['body'][0]['message'] ?? NULL, 'et le refus dit la règle déclarée');
 
 		$read = $this->callApi('GET', 'proof/{id}', get: ['id' => $id]);
 		$this->assertEquals([FALSE, FALSE], array_column($read['body']['pages'], 'available'), 'et la fiche le dit page par page');
@@ -577,6 +627,10 @@ class ProofApiTest extends \dev\ApiTest {
 		$this->assertEquals(400, $pdfPage['status'], 'un PDF ne devient pas une page');
 		$this->assertEquals('File::content.page', $pdfPage['body'][0]['code'] ?? NULL, 'par l\'étape de la page');
 
+		$damagedPage = $this->callApi('POST', 'proof/{id}/file', body: ['content' => base64_encode("\xFF\xD8\xFF".str_repeat('x', 100))], get: ['id' => $id]);
+		$this->assertEquals(400, $damagedPage['status'], 'une photo que rien n\'ouvre ne devient pas une page');
+		$this->assertEquals('File::content.truncated', $damagedPage['body'][0]['code'] ?? NULL, 'comme un fichier incomplet');
+
 		for($position = 3; $position <= ProofSetting::MAX_FILES; $position++) {
 			$this->callApi('POST', 'proof/{id}/file', body: ['content' => base64_encode(self::getJpeg())], get: ['id' => $id]);
 		}
@@ -585,11 +639,14 @@ class ProofApiTest extends \dev\ApiTest {
 
 		$full = $this->callApi('POST', 'proof/{id}/file', body: ['content' => base64_encode(self::getJpeg())], get: ['id' => $id]);
 		$this->assertEquals(412, $full['status'], 'la seizième page est refusée');
+		$this->assertEquals('accept_create', $full['body'][0]['code'] ?? NULL, 'par l\'état du justificatif');
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST proof/{id}/file']['precondition']['accept_create'], $full['body'][0]['message'] ?? NULL, 'et le refus dit la règle déclarée');
 		$this->assertEquals(ProofSetting::MAX_FILES, FileLib::getByProof(ProofLib::getById($id))->count(), 'sans rien ajouter');
 
 		$pdf = $this->deposit(self::getPdf());
 		$onPdf = $this->callApi('POST', 'proof/{id}/file', body: ['content' => base64_encode(self::getJpeg())], get: ['id' => $pdf['body']['id']]);
 		$this->assertEquals(412, $onPdf['status'], 'un justificatif PDF ne reçoit pas de page');
+		$this->assertEquals('accept_create', $onPdf['body'][0]['code'] ?? NULL, 'par l\'état du justificatif');
 
 		$missing = $this->callApi('POST', 'proof/{id}/file', body: ['content' => base64_encode(self::getJpeg())], get: ['id' => 999999999]);
 		$this->assertEquals(404, $missing['status'], 'un identifiant inconnu rend 404');
@@ -614,7 +671,8 @@ class ProofApiTest extends \dev\ApiTest {
 		$this->assertEquals(1, FileLib::getByProof(ProofLib::getById($eProof['id']))->count(), 'et sans page de plus');
 
 		$invalid = $this->callApi('POST', 'proof/{id}/file', body: '{', get: ['id' => $eProof['id']]);
-		$this->assertEquals(404, $invalid['status'], 'un corps invalide répond de même, sans dire que l\'identifiant existe');
+		$this->assertEquals([400, 'syntax_error'], [$invalid['status'], $invalid['body'][0]['code'] ?? NULL], 'un corps invalide se refuse sans lire le justificatif');
+		$this->assertEquals($this->callApi('POST', 'proof/{id}/file', body: '{', get: ['id' => 999999999]), $invalid, 'comme sur un identifiant absent, sans dire que celui-ci existe');
 
 	}
 
@@ -740,10 +798,12 @@ class ProofApiTest extends \dev\ApiTest {
 			$refused = $this->deposit(self::getPdf());
 			$this->assertEquals(412, $refused['status'], 'le créateur en attente, le dépôt est refusé');
 			$this->assertEquals('tos_pending', $refused['body'][0]['code'] ?? NULL, 'pour cette raison');
+			$this->assertEquals(DevObserverUi::apiRoutes()['POST proof']['precondition']['tos_pending'], $refused['body'][0]['message'] ?? NULL, 'que le refus dit');
 
 			$page = $this->callApi('POST', 'proof/{id}/file', body: ['content' => base64_encode(self::getJpeg())], get: ['id' => $id]);
 			$this->assertEquals(412, $page['status'], 'une page de plus aussi');
 			$this->assertEquals('tos_pending', $page['body'][0]['code'] ?? NULL, 'pour la même raison');
+			$this->assertEquals(DevObserverUi::apiRoutes()['POST proof/{id}/file']['precondition']['tos_pending'], $page['body'][0]['message'] ?? NULL, 'que le refus dit');
 
 			$this->assertEquals($before, $this->countProofs(), 'sans rien écrire');
 			$this->assertEquals($countFiles, File::model()->count(), 'ni fichier');

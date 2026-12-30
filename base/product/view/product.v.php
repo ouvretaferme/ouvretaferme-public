@@ -56,8 +56,6 @@ new AdaptativeView('unifyPrices', function($data, PanelTemplate $t) {
 new JsonView('doUpdateStatus', function($data, AjaxTemplate $t) {
 
 	$t->qs('#product-switch-'.$data->e['id'])->toggleSwitch('post-status', [\product\Product::ACTIVE, \product\Product::INACTIVE]);
-	$t->qs('#product-switch-grid-'.$data->e['id'])->toggleSwitch('post-status', [\product\Product::ACTIVE, \product\Product::INACTIVE]);
-	$t->qs('#product-switch-card-'.$data->e['id'])->toggleSwitch('post-status', [\product\Product::ACTIVE, \product\Product::INACTIVE]);
 
 	$isActive = ($data->e['status'] === \product\Product::ACTIVE);
 	$postStatus = $isActive ? \product\Product::INACTIVE : \product\Product::ACTIVE;
@@ -73,12 +71,13 @@ new JsonView('doUpdateStatus', function($data, AjaxTemplate $t) {
 	};
 
 	$setDisabled('#product-row-'.$data->e['id'].', #product-family-'.$data->e['id'].' tr, tr[data-variant-id="'.$data->e['id'].'"], [data-variant-id="'.$data->e['id'].'"] tr', 'tr-disabled');
-	$setDisabled('.util-deck[data-variant-id="'.$data->e['id'].'"]', 'product-variant-card-disabled');
 
-	// Le geste d'état du plateau et le badge d'un rang de la liste, que le téléphone montre à la place de l'interrupteur.
+	// Le geste d'état du plateau et le badge d'un rang, que le téléphone montre à la place de l'interrupteur, et le même
+	// geste dans le menu d'une variante sur la fiche de sa famille.
 	$setSwipe = function(\product\Product $eProduct) use ($t) {
 
 		$t->qs('#product-swipe-status-'.$eProduct['id'])->outerHtml(new \product\ProductUi()->getSwipeStatus($eProduct));
+		$t->qs('#product-menu-status-'.$eProduct['id'])->outerHtml(\product\VariantUi::getMenuStatus($eProduct));
 		$t->qs('#product-row-'.$eProduct['id'].' > .product-item-name > .badge')->remove();
 
 		if($eProduct['status'] === \product\Product::INACTIVE) {
@@ -91,20 +90,15 @@ new JsonView('doUpdateStatus', function($data, AjaxTemplate $t) {
 
 	foreach($data->cProductVariant as $eProductVariant) {
 
-		foreach(['#product-switch-', '#product-switch-card-'] as $prefix) {
+		$instruction = $t->qs('#product-switch-'.$eProductVariant['id'])->setAttribute('post-status', $postStatus);
 
-			$instruction = $t->qs($prefix.$eProductVariant['id'])->setAttribute('post-status', $postStatus);
-
-			if($isActive) {
-				$instruction->switchOn();
-			} else {
-				$instruction->switchOff();
-			}
-
+		if($isActive) {
+			$instruction->switchOn();
+		} else {
+			$instruction->switchOff();
 		}
 
 		$setDisabled('tr[data-variant-id="'.$eProductVariant['id'].'"], [data-variant-id="'.$eProductVariant['id'].'"] tr', 'tr-disabled');
-		$setDisabled('.util-deck[data-variant-id="'.$eProductVariant['id'].'"]', 'product-variant-card-disabled');
 		$setSwipe($eProductVariant);
 
 	}

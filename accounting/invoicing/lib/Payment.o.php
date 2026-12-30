@@ -1,12 +1,17 @@
 <?php
 namespace invoicing;
 
+/**
+ * Les trois événements sont émis dans la transaction qui écrit ou supprime le règlement (`\payment\PaymentLib::delete()`,
+ * `\payment\PaymentTransactionLib::replaceCollection()`) : leurs déclarations ne partent qu'à son commit, qu'une
+ * écriture suivante peut encore empêcher.
+ */
 class PaymentObserverLib {
 
 	public static function paymentDeleted(\payment\Payment $ePayment): void {
 
 		if($ePayment['source'] === \payment\Payment::INVOICING) {
-			EventLib::uncashPayments($ePayment['invoicing'], new \Collection([$ePayment]));
+			EventLib::uncashPayments($ePayment['invoicing'], new \Collection([$ePayment]), afterCommit: TRUE);
 		}
 
 	}
@@ -19,7 +24,7 @@ class PaymentObserverLib {
 			$ePayment['status'] === \payment\Payment::PAID and
 			$e->acceptCashed()
 		) {
-			EventLib::addCashEventByPayment($ePayment, $e);
+			EventLib::addCashEventByPayment($ePayment, $e, afterCommit: TRUE);
 		}
 
 	}
@@ -27,7 +32,7 @@ class PaymentObserverLib {
 	public static function paymentsRemoved(\structure\Structure $eStructure, \selling\Sale|\selling\Invoice|Invoicing $e, \Collection $cPayment): void {
 
 		if($e instanceof Invoicing and $eStructure->conf(\structure\Feature::class)['hasPdp']) {
-			EventLib::uncashPayments($e, $cPayment);
+			EventLib::uncashPayments($e, $cPayment, afterCommit: TRUE);
 		}
 
 	}

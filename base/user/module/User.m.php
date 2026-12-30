@@ -86,6 +86,7 @@ class UserModel extends \ModuleModel {
 			'visibility' => ['enum', [\user\User::PUBLIC, \user\User::PRIVATE], 'cast' => 'enum'],
 			'status' => ['enum', [\user\User::ACTIVE, \user\User::SUSPENDED, \user\User::CLOSED], 'cast' => 'enum'],
 			'referer' => ['element32', 'user\User', 'null' => TRUE, 'cast' => 'element'],
+			'source' => ['text8', 'min' => 1, 'max' => 30, 'charset' => 'ascii', 'null' => TRUE, 'cast' => 'string'],
 			'seen' => ['int32', 'min' => 0, 'max' => NULL, 'cast' => 'int'],
 			'seniority' => ['int16', 'min' => 0, 'max' => NULL, 'cast' => 'int'],
 			'roleCustomer' => ['bool', 'cast' => 'bool'],
@@ -104,7 +105,7 @@ class UserModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'type', 'firstName', 'lastName', 'legalName', 'email', 'phone', 'birthDate', 'sex', 'siret', 'invoiceCountry', 'invoiceStreet1', 'invoiceStreet2', 'invoicePostcode', 'invoiceCity', 'deliveryCountry', 'deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity', 'verified', 'visibility', 'status', 'referer', 'seen', 'seniority', 'roleCustomer', 'roleProducer', 'roleConsultant', 'roleTeacher', 'nav', 'viewCommunitySeedling', 'vignette', 'onlineToday', 'loggedAt', 'createdAt', 'ping', 'deletedAt', 'bounce'
+			'id', 'type', 'firstName', 'lastName', 'legalName', 'email', 'phone', 'birthDate', 'sex', 'siret', 'invoiceCountry', 'invoiceStreet1', 'invoiceStreet2', 'invoicePostcode', 'invoiceCity', 'deliveryCountry', 'deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity', 'verified', 'visibility', 'status', 'referer', 'source', 'seen', 'seniority', 'roleCustomer', 'roleProducer', 'roleConsultant', 'roleTeacher', 'nav', 'viewCommunitySeedling', 'vignette', 'onlineToday', 'loggedAt', 'createdAt', 'ping', 'deletedAt', 'bounce'
 		]);
 
 		$this->propertiesToModule += [
@@ -313,6 +314,10 @@ class UserModel extends \ModuleModel {
 
 	public function whereReferer(...$data): UserModel {
 		return $this->where('referer', ...$data);
+	}
+
+	public function whereSource(...$data): UserModel {
+		return $this->where('source', ...$data);
 	}
 
 	public function whereSeen(...$data): UserModel {

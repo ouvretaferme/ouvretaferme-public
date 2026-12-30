@@ -19,13 +19,13 @@ namespace learning;
  * des adhésions d'une copie de production.
  *
  * Tout le reste (formations, modules, leçons, inscriptions) est écrit dans la transaction de chaque
- * test et annulé à la fin : `learning` et `structure` vivent dans la base commune, un seul
- * `rollBack()` les couvre tous deux.
+ * test et annulé à la fin : `learning` et `structure` vivent dans la base commune, une
+ * seule transaction les couvre toutes deux.
  *
  * Les fichiers de test se chargent par ordre alphabétique : chaque test inclut ce fichier lui-même
  * plutôt que de compter sur un nom qui le ferait passer en premier.
  */
-abstract class LearningFixtureTest extends \Test {
+abstract class LearningFixtureTest extends \dev\TransactionTest {
 
 	/** Administrateur de Ouvretaferme dans la copie de production, le seul qui écrive une formation d'équipe */
 	const USER_ADMIN = 1;
@@ -71,6 +71,9 @@ abstract class LearningFixtureTest extends \Test {
 	/** La liste de l'équipe Ouvretaferme que pose le secret du poste, rendue à la fin */
 	private array $adminInitial;
 
+	/** Les lignes validées par `commitElsewhere()`, que l'annulation du test ne défait pas : [modèle, id] */
+	private array $committedElsewhere = [];
+
 	/** La raison du refus, quand le semis n'a pas pu aller au bout */
 	private ?string $seedFailure = NULL;
 
@@ -103,7 +106,7 @@ abstract class LearningFixtureTest extends \Test {
 	 */
 	public function setUp(): void {
 
-		Course::model()->beginTransaction();
+		parent::setUp();
 
 		\structure\StructureSetting::$visitorUsers = [];
 		\user\UserSetting::$admin = array_values(array_unique([...$this->adminInitial, self::USER_ADMIN]));
@@ -141,13 +144,63 @@ abstract class LearningFixtureTest extends \Test {
 		];
 	}
 
+	protected function getTransactionModel(): \ModuleModel {
+		return Course::model();
+	}
+
 	public function tearDown(): void {
 
-		Course::model()->rollBack();
+		parent::tearDown();
+
+		// Après l'annulation, qui relâche les verrous que le test a pris sur ces lignes. Hors du Lib, comme leur
+		// écriture : elles citent un décor que l'annulation a fait disparaître.
+		foreach($this->committedElsewhere as [$model, $id]) {
+			$model->whereId($id)->delete();
+		}
+
+		$this->committedElsewhere = [];
 
 		$this->forgetMemoization();
 
 		$this->restore();
+
+	}
+
+	/**
+	 * Valide une ligne par une seconde connexion, comme une requête simultanée qui écrit pendant que le test
+	 * tient sa transaction : la vue du test, posée par une lecture antérieure, ne la voit pas, une lecture
+	 * verrouillante la voit. Elle s'écrit hors du Lib, qui écrirait dans la transaction du test, et sans
+	 * `build()` : le test veut exactement ces valeurs, et aucune route ne passe ici. Rend son id.
+	 */
+	protected function commitElsewhere(\ModuleModel $model, array $values): int {
+
+		$database = new \Database($model->getPackage());
+
+		$columns = array_map(fn(string $column) => '`'.$column.'`', array_keys($values));
+		$quoted = array_map(fn($value) => ($value === NULL) ? 'NULL' : $database->quote((string)$value), $values);
+
+		$database->exec('INSERT INTO `'.$model->getDatabase().'`.`'.$model->getTable().'` ('.implode(', ', $columns).') VALUES ('.implode(', ', $quoted).')');
+
+		$id = (int)$database->lastInsertId();
+
+		$this->committedElsewhere[] = [$model, $id];
+
+		return $id;
+
+	}
+
+	/**
+	 * Une formation validée par une seconde connexion, brouillon privé que ses valeurs par défaut gardent hors de
+	 * tout écran le temps du test.
+	 */
+	protected function commitCourseElsewhere(array $values): int {
+
+		return $this->commitElsewhere(Course::model(), $values + [
+			'name' => 'zzTest formation validée ailleurs',
+			'createdAt' => \Clock::datetime(),
+			'createdBy' => $this->eUserAdmin['id'],
+			'updatedAt' => \Clock::datetime(),
+		]);
 
 	}
 
@@ -256,12 +309,69 @@ abstract class LearningFixtureTest extends \Test {
 	}
 
 	/**
-	 * Une formation de réseau dite gratuite par son panneau du prix, ce que sa publication exige
+	 * L'envoi de « Modifier les paramètres », comme le navigateur le poste : le formulaire part entier.
+	 * Un bloc dont `$input` nomme un champ part tel que le test l'écrit, sans rien y ajouter ; chaque autre
+	 * bloc de la formation part avec ce que la base porte, donc sans rien changer. Les listes de
+	 * questions ne partent que si `$input` les nomme : le décor n'a pas de question de réseau, sauf dans
+	 * les tests qui les éprouvent.
+	 */
+	protected function postParameters(array $input, ?array &$wrappers = NULL, ?string &$success = NULL): array {
+
+		$eCourse = $this->getCourse((int)$input['id']);
+
+		if(
+			$eCourse->acceptUpdateExternal() and
+			array_intersect_key($input, array_flip(['externalOnly', 'externalUrl', 'enrollmentEndDays'])) === []
+		) {
+			$input += [
+				'externalOnly' => $eCourse['externalOnly'] ? '1' : '0',
+				'externalUrl' => $eCourse['externalUrl'] ?? '',
+				'enrollmentEndDays' => (string)$eCourse['enrollmentEndDays'],
+			];
+		}
+
+		if(
+			$eCourse->acceptUpdatePrice() and
+			array_intersect_key($input, array_flip(['reserved', 'paid', 'priceFunded', 'price', 'funding', 'fundingNote', 'priceSubscribed'])) === []
+		) {
+
+			$input += [
+				'priceFunded' => (string)$eCourse['priceFunded'],
+				'price' => (string)$eCourse['price'],
+				'funding' => ($eCourse['funding'] === NULL) ? [] : array_map(strval(...), array_values(array_filter(array_keys(CourseUi::p('funding')->values), $eCourse['funding']->value(...)))),
+				'fundingNote' => $eCourse['fundingNote'] ?? '',
+			];
+
+			// Sans prix dit, le oui / non part sans réponse, donc ne part pas.
+			if($eCourse->isPaid() !== NULL) {
+				$input['paid'] = $eCourse->isPaid() ? '1' : '0';
+			}
+
+			if($eCourse->acceptSubscriptionCheck()) {
+				$input['reserved'] = (string)$eCourse->getSubscriptionCheck();
+			}
+
+			if($eCourse->acceptPriceSubscribed()) {
+				$input['priceSubscribed'] = (string)$eCourse['priceSubscribed'];
+			}
+
+		}
+
+		if($eCourse->acceptUpdateCourseOnline()) {
+			$input += ['courseOnline' => $eCourse['courseOnline']->empty() ? '' : (string)$eCourse['courseOnline']['id']];
+		}
+
+		return $this->executePage('learning/course:doUpdateParameters', $input, wrappers: $wrappers, success: $success);
+
+	}
+
+	/**
+	 * Une formation de réseau dite gratuite par son panneau des paramètres, ce que sa publication exige
 	 * (`Course::status.priced`). Relue entière ensuite.
 	 */
 	protected function setFree(Course $eCourse): Course {
 
-		$result = $this->executePage('learning/course:doUpdatePrice', ['id' => (string)$eCourse['id'], 'paid' => '0']);
+		$result = $this->postParameters(['id' => (string)$eCourse['id'], 'paid' => '0']);
 
 		if($result !== [\ReloadAction::class, NULL]) {
 			throw new \Exception('formation '.$eCourse['id'].' non dite gratuite : '.json_encode($result));
@@ -904,7 +1014,8 @@ abstract class LearningFixtureTest extends \Test {
 	 * Les adhésions et le rôle dans un groupe sont gardés en statiques de processus : sans les
 	 * vider, un test lirait les droits du compte précédent. Aucune de ces classes n'offre de purge,
 	 * chaque statique reprend sa valeur de départ. Les fenêtres de lecture de `ShareLib` se vident à
-	 * chaque écriture d'un partage, pas au `rollBack()` qui efface ces partages.
+	 * chaque écriture d'un partage, pas à l'annulation qui efface ces partages. De même, la connexion d'un
+	 * prestataire de paiement qu'un test relie au réseau du décor resterait reliée pour la classe suivante.
 	 */
 	protected function forgetMemoization(): void {
 
@@ -919,6 +1030,8 @@ abstract class LearningFixtureTest extends \Test {
 			}
 
 		}
+
+		\payment\PartnerLib::clearCache();
 
 	}
 

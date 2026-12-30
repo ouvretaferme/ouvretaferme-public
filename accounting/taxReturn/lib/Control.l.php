@@ -31,10 +31,20 @@ class ControlLib {
 		'dep' => self::BLOCKING,
 		'sharesYoungFarmerExcess' => self::BLOCKING,
 		'cashAccounting' => self::BLOCKING,
+		// Hors du mois de l'exercice, les écritures et les dotations de la liasse seraient celles d'une autre période (PeriodLib)
+		'openingDate' => self::BLOCKING,
+		'closingDate' => self::BLOCKING,
+		'periodOrder' => self::BLOCKING,
 		'balanceRounding' => self::ALERT,
 		'associateSirenMissing' => self::ALERT,
 		'associateBornAbroad' => self::ALERT,
 		'cashAccountingUnclosed' => self::ALERT,
+		// Des alertes : une écriture hors de la période déclarée dit une date fausse, de la liasse ou de l'écriture, et seule
+		// la structure sait laquelle
+		'openingOperations' => self::ALERT,
+		'closingOperations' => self::ALERT,
+		'openingPeriod' => self::ALERT,
+		'closingPeriod' => self::ALERT,
 		'cessationDate' => self::ALERT,
 		'cessationPeriod' => self::ALERT,
 		'sales' => self::ALERT,
@@ -59,6 +69,8 @@ class ControlLib {
 		// minoration de CGI 73 A, I, seul le déclarant le sait
 		'cowsReduction' => self::ALERT,
 		'cowsCeiling' => self::ALERT,
+		// Une alerte, comme le plafond qu'elle remplace quand le nombre d'associés exploitants manque
+		'cowsUnchecked' => self::ALERT,
 		// Une alerte, comme les autres écarts de la provision de l'article 73 A : la dotation saisie hors de la période du III
 		// reste au déclarant, qui la retire
 		'cowsClosed' => self::ALERT,
@@ -68,6 +80,8 @@ class ControlLib {
 		// Une alerte et non un blocage : le plafond de CGI 73 I-1 dépend du nombre d'associés exploitants, que le déclarant
 		// est seul à connaître, et le plafond pluriannuel comme les minimis se jugent sur plusieurs exercices et d'autres aides
 		'depCeiling' => self::ALERT,
+		// Une alerte, comme le plafond qu'elle remplace quand il ne se calcule pas
+		'depUnchecked' => self::ALERT,
 		'excess' => self::ALERT,
 		'totals' => self::ALERT,
 		'declarationTotals' => self::ALERT,
@@ -142,6 +156,9 @@ class ControlLib {
 		'dep' => NULL,
 		'sharesYoungFarmerExcess' => NULL,
 		'cashAccounting' => NULL,
+		'openingDate' => NULL,
+		'closingDate' => NULL,
+		'periodOrder' => NULL,
 	];
 
 	/**
@@ -164,6 +181,9 @@ class ControlLib {
 		'dep' => NULL,
 		'sharesYoungFarmerExcess' => NULL,
 		'cashAccounting' => NULL,
+		'openingDate' => NULL,
+		'closingDate' => NULL,
+		'periodOrder' => NULL,
 	];
 
 	/**
@@ -216,10 +236,14 @@ class ControlLib {
 		'cashAccounting' => 'tenue de trésorerie sur un exercice ouvert',
 		// Y14, R111.8 : la date de fin passée, la structure peut saisir ses créances et ses dettes sans clore dans OTF
 		'cashAccountingUnclosed' => 'tenue de trésorerie sur un exercice terminé mais non clos',
+		// Avis du 25/12/2026 : la 2139 a une ligne à part pour une période qui commence ou finit en cours d'année
+		'openingPeriod' => 'ouverture corrigée, création ou cessation en cours d\'année non cochée',
+		'closingPeriod' => 'clôture corrigée, création ou cessation en cours d\'année non cochée',
 		// B10, Y18 : une date saisie au cadre A, que les incréments 1 à 4 ne confrontaient pas à l'exercice
 		'cessationDate' => 'date de cessation hors de l\'exercice',
-		// Audit du 14/10/2026, n° 10 : un exercice se clôt au dernier jour d'un mois, la période imprimée dépasse alors
-		// la cessation, ce que le contrôle 013B tolère quand la date de cessation est transmise
+		// Audit du 14/10/2026, n° 10 : un exercice se clôt au dernier jour d'un mois, la période imprimée dépasse la
+		// cessation tant que la clôture déclarée ne tombe pas le même jour, ce que le contrôle 013B tolère quand la date de
+		// cessation est transmise
 		'cessationPeriod' => 'cessation avant la date de fin de l\'exercice',
 		// B9, E10 : une qualité de l'associé, que les incréments 1 à 4 ne regardaient pas
 		'sharesCorporateTax' => 'part d\'un associé personne morale, peut-être passible de l\'impôt sur les sociétés',
@@ -350,6 +374,31 @@ class ControlLib {
 			$controls[] = self::control(($eFinancialYear['endDate'] > \Clock::date()) ? 'cashAccounting' : 'cashAccountingUnclosed', case: Form2139_2026Lib::CUSTOMERS);
 		}
 
+		array_push($controls, ...self::getPeriodControls($gaps, TaxReturnLib::FORM_2139));
+
+		// Une date corrigée dit que l'activité a commencé, ou cessé, ce jour-là, ce que la case décochée contredit. Elle
+		// ne se coche pas d'office : la décocher ensuite effacerait le motif et la date de la cessation. Une date hors de son
+		// mois bloque déjà et se corrige d'abord, elle ne dit rien de l'activité
+		if((int)$declarationCases[DeclarationLib::PERIOD]['value'] !== 1) {
+
+			foreach([
+				'openingPeriod' => [DeclarationLib::START, 'startDate', 'openingDate'],
+				'closingPeriod' => [DeclarationLib::END, 'endDate', 'closingDate'],
+			] as $code => [$case, $property, $codeBlocking]) {
+
+				$date = $declarationCases[$case]['value'];
+
+				if(
+					$date !== $eFinancialYear[$property] and
+					$gaps[$codeBlocking] === []
+				) {
+					$controls[] = self::control($code, case: DeclarationLib::PERIOD, gap: ['date' => $date]);
+				}
+
+			}
+
+		}
+
 		foreach($cAssociateWithoutSiren as $eAssociate) {
 			$controls[] = self::control('associateSirenMissing', associate: $eAssociate);
 		}
@@ -362,24 +411,32 @@ class ControlLib {
 		// sous la case décochée ou sans motif, vaut NULL dans les cases calculées et ne lève donc rien
 		$cessationDate = $declarationCases[DeclarationLib::CESSATION_DATE]['value'];
 
-		if(
-			$cessationDate !== NULL and
-			($cessationDate < $eFinancialYear['startDate'] or $cessationDate > $eFinancialYear['endDate'])
-		) {
-			$controls[] = self::control('cessationDate', case: DeclarationLib::CESSATION_DATE, gap: [
-				'date' => $cessationDate,
-				'start' => $eFinancialYear['startDate'],
-				'end' => $eFinancialYear['endDate'],
-			]);
-		} else if(
-			$cessationDate !== NULL and
-			$cessationDate < $eFinancialYear['endDate']
-		) {
-			$controls[] = self::control('cessationPeriod', case: DeclarationLib::CESSATION_DATE, gap: [
-				'date' => $cessationDate,
-				'end' => $eFinancialYear['endDate'],
-				'monthEnd' => date('Y-m-t', strtotime($cessationDate)),
-			]);
+		if($cessationDate !== NULL) {
+
+			$startDate = $declarationCases[DeclarationLib::START]['value'];
+			$endDate = $declarationCases[DeclarationLib::END]['value'];
+			$isLastMonth = (substr($cessationDate, 0, 7) === substr($eFinancialYear['endDate'], 0, 7));
+
+			if($cessationDate < $startDate or $cessationDate > $endDate) {
+				$controls[] = self::control('cessationDate', case: DeclarationLib::CESSATION_DATE, gap: [
+					'date' => $cessationDate,
+					'start' => $startDate,
+					'end' => $endDate,
+				]);
+			} else if($cessationDate < $endDate) {
+
+				$isEndCopied = ($declarationCases[DeclarationLib::END]['nature'] === ResultLib::COPIED);
+
+				// La ligne mène à la clôture quand elle peut aller au jour de la cessation, à la cessation sinon
+				$controls[] = self::control('cessationPeriod', case: ($isLastMonth and $isEndCopied === FALSE) ? DeclarationLib::END : DeclarationLib::CESSATION_DATE, gap: [
+					'date' => $cessationDate,
+					'end' => $endDate,
+					'isEndCopied' => $isEndCopied,
+					'isCompany' => $isCompany,
+				]);
+
+			}
+
 		}
 
 		if($gaps['sales'] !== 0) {
@@ -468,6 +525,10 @@ class ControlLib {
 			$controls[] = self::control('cowsCeiling', amount: $gaps['cowsCeiling']['dotation'] - $gaps['cowsCeiling']['reducedCeiling'], gap: $gaps['cowsCeiling']);
 		}
 
+		if($gaps['cowsUnchecked'] !== []) {
+			$controls[] = self::control('cowsUnchecked', gap: $gaps['cowsUnchecked']);
+		}
+
 		if($gaps['cowsClosed'] !== []) {
 			$controls[] = self::control('cowsClosed', amount: $gaps['cowsClosed']['dotation'], gap: $gaps['cowsClosed']);
 		}
@@ -521,6 +582,10 @@ class ControlLib {
 
 		if($gaps['depCeiling'] !== []) {
 			$controls[] = self::control('depCeiling', case: DeclarationLib::DEP, amount: $gaps['depCeiling']['dep'] - $gaps['depCeiling']['ceiling'], gap: $gaps['depCeiling']);
+		}
+
+		if($gaps['depUnchecked'] !== []) {
+			$controls[] = self::control('depUnchecked', case: DeclarationLib::DEP, gap: $gaps['depUnchecked']);
 		}
 
 		if($gaps['youngFarmer'] !== []) {
@@ -600,6 +665,8 @@ class ControlLib {
 			$controls[] = self::control(($eFinancialYear['endDate'] > \Clock::date()) ? 'cashAccounting' : 'cashAccountingUnclosed', case: $formClass::CUSTOMERS);
 		}
 
+		array_push($controls, ...self::getPeriodControls($gaps, TaxReturnLib::FORM_2065_2033));
+
 		if($gaps['unclassified'] !== []) {
 			$controls[] = self::control('unclassified', amount: self::getAmount($gaps['unclassified']), gap: $gaps['unclassified']);
 		}
@@ -657,7 +724,8 @@ class ControlLib {
 			$controls[] = self::control('disposalTitlesUnread', gap: $gaps['disposalTitlesUnread']);
 		}
 
-		// Une entreprise individuelle à l'impôt sur les sociétés ne sert ni le 2033-F ni le 2033-G (notice 2033 de 2026)
+		// Une entreprise individuelle à l'impôt sur les sociétés ne sert ni le 2033-F ni le 2033-G (notice 2033 de 2026), et
+		// une association n'a pas d'associés (getData2033())
 		if($taxReturnData['isCompany']) {
 
 			if($taxReturnData['cAssociate']->empty()) {
@@ -666,11 +734,14 @@ class ControlLib {
 				array_push($controls, ...self::getSharesSumControls($gaps));
 			}
 
-			// L'obligation de déclarer les filiales est à l'article 38 de l'annexe III du CGI, le seuil de 10 % dans la notice
-			if($gaps['subsidiaryMissing'] !== []) {
-				$controls[] = self::control('subsidiaryMissing', amount: self::getAmount($gaps['subsidiaryMissing']), gap: $gaps['subsidiaryMissing']);
-			}
+		}
 
+		// L'obligation de déclarer les filiales est à l'article 38 de l'annexe III du CGI, le seuil de 10 % dans la notice
+		if(
+			$taxReturnData['isIndividual'] === FALSE and
+			$gaps['subsidiaryMissing'] !== []
+		) {
+			$controls[] = self::control('subsidiaryMissing', amount: self::getAmount($gaps['subsidiaryMissing']), gap: $gaps['subsidiaryMissing']);
 		}
 
 		array_push($controls, ...self::getCorporateTaxControls($taxReturnData));
@@ -679,6 +750,33 @@ class ControlLib {
 			if($case['isToFill']) {
 				$controls[] = self::control('toFill', case: (string)$code);
 			}
+		}
+
+		return $controls;
+
+	}
+
+	/**
+	 * Ce que disent les dates déclarées, aux trois formulaires (PeriodLib::getGaps()).
+	 */
+	private static function getPeriodControls(array $gaps, string $form): array {
+
+		$codes = PeriodLib::CODES[$form];
+
+		$controls = [];
+
+		foreach([
+			'openingDate' => $codes['startDate'],
+			'closingDate' => $codes['endDate'],
+			'periodOrder' => $codes['startDate'],
+			'openingOperations' => $codes['startDate'],
+			'closingOperations' => $codes['endDate'],
+		] as $code => $case) {
+
+			if($gaps[$code] !== []) {
+				$controls[] = self::control($code, case: $case, gap: $gaps[$code]);
+			}
+
 		}
 
 		return $controls;
@@ -702,7 +800,8 @@ class ControlLib {
 			$controls[] = self::control('corporateTaxUncomputed', case: Form2065_2026Lib::NORMAL_BASE, gap: first($corporateTax['reasons']));
 		}
 
-		// Une entreprise individuelle n'a ni capital ni associés à lire, et le taux réduit ne change rien à un déficit
+		// Une entreprise individuelle et une association n'ont ni capital ni associés à lire, et le taux réduit ne change
+		// rien à un déficit
 		if(
 			$taxReturnData['isCompany'] === FALSE or
 			(int)$taxReturnData['taxReturn']['cases'][Form2033_2026Lib::PROFIT] <= 0
@@ -821,6 +920,8 @@ class ControlLib {
 		) {
 			$controls[] = self::control(($eFinancialYear['endDate'] > \Clock::date()) ? 'cashAccounting' : 'cashAccountingUnclosed', case: Form2143_2026Lib::CUSTOMERS);
 		}
+
+		array_push($controls, ...self::getPeriodControls($gaps, TaxReturnLib::FORM_2143));
 
 		if($gaps['sales'] !== 0) {
 			$controls[] = self::control('sales', case: 'FR', amount: $gaps['sales'], gap: $gaps['sales']);
@@ -965,6 +1066,10 @@ class ControlLib {
 			$controls[] = self::control('cowsCeiling', case: Form2143_2026Lib::PROVISIONS[ProvisionLib::COWS][1], amount: $gaps['cowsCeiling']['dotation'] - $gaps['cowsCeiling']['reducedCeiling'], gap: $gaps['cowsCeiling']);
 		}
 
+		if($gaps['cowsUnchecked'] !== []) {
+			$controls[] = self::control('cowsUnchecked', case: Form2143_2026Lib::PROVISIONS[ProvisionLib::COWS][1], gap: $gaps['cowsUnchecked']);
+		}
+
 		if($gaps['cowsClosed'] !== []) {
 			$controls[] = self::control('cowsClosed', case: Form2143_2026Lib::PROVISIONS[ProvisionLib::COWS][1], amount: $gaps['cowsClosed']['dotation'], gap: $gaps['cowsClosed']);
 		}
@@ -1048,6 +1153,10 @@ class ControlLib {
 
 		if($gaps['depCeiling'] !== []) {
 			$controls[] = self::control('depCeiling', case: Form2143_2026Lib::DECLARATION_DEP, amount: $gaps['depCeiling']['dep'] - $gaps['depCeiling']['ceiling'], gap: $gaps['depCeiling']);
+		}
+
+		if($gaps['depUnchecked'] !== []) {
+			$controls[] = self::control('depUnchecked', case: Form2143_2026Lib::DECLARATION_DEP, gap: $gaps['depUnchecked']);
 		}
 
 		if($gaps['youngFarmer'] !== []) {

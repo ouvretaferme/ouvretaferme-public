@@ -240,6 +240,7 @@ class ContractExclusionTest extends SubscriptionFixtureTest {
 
 		[, $eProducer, $eContractAll, $eContractHalf, , , $cDistribution] = $this->selectionScene();
 
+		$eProducer['eDistributionHolder'] = new DistributionHolder();
 		$eProducer['isLocked'] = FALSE;
 		$eProducer['isHeld'] = FALSE;
 
@@ -486,10 +487,6 @@ class ContractExclusionTest extends SubscriptionFixtureTest {
 		// Le brouillon lu par la porte, publié en base avant la suppression.
 		$this->open(clone $eContractDraft);
 
-		// Le refus annule toute la transaction de la méthode, scène comprise, sans point de sauvegarde, et
-		// la suite ne fait que lire.
-		$this->declareTransactionClosed();
-
 		$this->assertEquals('acceptDelete', $this->refusal(fn() => ContractLib::delete($eContractDraft)), 'un brouillon publié depuis la porte est supprimé');
 		$this->assertFalse(Contract::model()->inTransaction(), 'le refus laisse la transaction ouverte');
 
@@ -695,8 +692,6 @@ class ContractExclusionTest extends SubscriptionFixtureTest {
 
 		// Le brouillon lu par la porte, publié en base avant l'écriture.
 		$this->open(clone $eContractDraft);
-
-		$this->declareTransactionClosed();
 
 		$this->assertEquals('acceptUpdatePeriod', $this->refusal(fn() => ContractExclusionLib::synchronizeByContract($eContractDraft)), 'les dates d\'un brouillon publié depuis la porte s\'écrivent');
 		$this->assertFalse(Contract::model()->inTransaction(), 'le refus laisse la transaction ouverte');

@@ -4,7 +4,7 @@ new AdaptativeView('set', function($data, BaseTemplate $t) {
 	$t->title = s("Réinitialiser mon mot de passe");
 	$t->template .= ' presentation';
 
-	echo new user\UserUi()->updatePassword(new \user\User(), $data->hash, $data->email);
+	echo new user\UserUi()->updatePassword(new \user\User(), $data->hash, $data->email, $data->emailHash);
 
 	echo '<div class="util-signature-mascot">'.\Asset::svg('main', 'friends/oiseau.svg').'</div>';
 

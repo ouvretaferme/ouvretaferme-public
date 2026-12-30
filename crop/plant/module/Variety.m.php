@@ -55,6 +55,7 @@ class VarietyModel extends \ModuleModel {
 			'name' => ['text8', 'min' => 1, 'max' => 50, 'collate' => 'general', 'cast' => 'string'],
 			'fqn' => ['fqn', 'null' => TRUE, 'cast' => 'string'],
 			'reference' => ['element32', 'reference\PlantVariety', 'null' => TRUE, 'cast' => 'element'],
+			'oepp' => ['int32', 'min' => 10000, 'max' => 99999, 'null' => TRUE, 'cast' => 'int'],
 			'plant' => ['element32', 'plant\Plant', 'null' => TRUE, 'cast' => 'element'],
 			'structure' => ['element32', 'structure\Structure', 'null' => TRUE, 'cast' => 'element'],
 			'supplierSeed' => ['element32', 'work\Supplier', 'null' => TRUE, 'cast' => 'element'],
@@ -71,7 +72,7 @@ class VarietyModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'name', 'fqn', 'reference', 'plant', 'structure', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram', 'stock', 'tags', 'ratingStatus', 'ratingOverall', 'ratingComment', 'ratedAt', 'createdAt'
+			'id', 'name', 'fqn', 'reference', 'oepp', 'plant', 'structure', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram', 'stock', 'tags', 'ratingStatus', 'ratingOverall', 'ratingComment', 'ratedAt', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -168,6 +169,10 @@ class VarietyModel extends \ModuleModel {
 
 	public function whereReference(...$data): VarietyModel {
 		return $this->where('reference', ...$data);
+	}
+
+	public function whereOepp(...$data): VarietyModel {
+		return $this->where('oepp', ...$data);
 	}
 
 	public function wherePlant(...$data): VarietyModel {

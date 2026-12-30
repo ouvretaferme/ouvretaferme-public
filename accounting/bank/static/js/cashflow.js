@@ -20,7 +20,7 @@ class Cashflow {
 
     static updateNewOperationLine(index) {
 
-        Operation.preFillNewOperation(); // On copie ce qu'on peut copier
+        Operation.preFillNewOperation(index); // On copie ce qu'on peut copier
 
         Cashflow.fillIndexAccordingly(index); // On remplit les trous
 
@@ -138,7 +138,7 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-operation="cash
     }
 
     let excludedOperations = [];
-    qsa('form [name="operations[]"]', node => excludedOperations.push(node.value));
+    e.detail.input.firstParent('form').qsa('[name="operations[]"]', node => excludedOperations.push(node.value));
     e.detail.body.append('excludedOperations', excludedOperations);
 
     e.detail.body.append('excludedPrefix', '512');
@@ -158,6 +158,10 @@ document.delegateEventListener('autocompleteSelect', '[data-operation="cashflow-
 
     if(e.detail.tableRow) {
 
+        if(qs('#cashflow-operations').hasAttribute('data-single')) {
+            qs('#cashflow-operations tbody').innerHTML = '';
+        }
+
         qs('#cashflow-operations tbody').insertAdjacentHTML('beforeend', e.detail.tableRow);
         qs('#cashflow-operations').removeHide();
 
@@ -175,45 +179,67 @@ class CashflowAttach {
 		AutocompleteField.empty(element);
 
 	}
+
+	// Le tiers et les écritures se lisent dans le formulaire du rattachement : le panneau du dessous peut avoir les siens.
+	static setSelection(url) {
+
+		const form = qs('#cashflow-doAttach');
+
+		form.qs('[name="thirdParty"]', node => url.searchParams.set('thirdParty', node.getAttribute('value')));
+
+		url.searchParams.delete('operations[]');
+		form.qsa('[name="operations[]"]', node => url.searchParams.append('operations[]', node.value));
+
+	}
+
 	static replaceState() {
 
-		if(!qs('form [name="thirdParty"]')) {
-				return;
+		if(qs('#cashflow-doAttach [name="thirdParty"]') === null) {
+			return;
 		}
+
 		const url = new URL(document.location.href);
-		const thirdParty = qs('form [name="thirdParty"]').getAttribute('value');
-		url.searchParams.set('thirdParty', thirdParty);
-		url.searchParams.delete('operations[]');
-		qsa('form [name="operations[]"]', node => url.searchParams.append('operations[]', node.value));
+		CashflowAttach.setSelection(url);
 
 		Lime.History.replaceState(url.toString());
 
 	}
 
-    static reloadFooter() {
+	// Au premier affichage, l'adresse de la page est encore celle de l'écran d'où le panneau s'ouvre (`Lime.Panel.layer()`
+	// pose la sienne ensuite) : la demander rechargerait cet écran et perdrait sa saisie.
+	static calculate() {
 
-			CashflowAttach.replaceState();
-			CashflowAttach.emptyOperationAutocomplete();
+		const url = new URL(qs('#cashflow-doAttach [data-url-calculate]').dataset.urlCalculate, document.location.origin);
+		CashflowAttach.setSelection(url);
 
-			const url = new URL(document.location.href);
-			url.pathname = url.pathname.replace('attach', 'calculateAttach')
+		new Ajax.Query()
+			.url(url)
+			.method('get')
+			.fetch();
 
-			if(qs('form [name="thirdParty"]')) {
-				const thirdParty = qs('form [name="thirdParty"]').getAttribute('value');
-				url.searchParams.set('thirdParty', thirdParty);
-			}
-			url.searchParams.delete('operations[]');
-			qsa('form [name="operations[]"]', node => url.searchParams.append('operations[]', node.value));
+	}
 
-			new Ajax.Query()
-				.url(url)
-				.method('get')
-				.fetch();
-    }
+	static reloadFooter() {
+
+		CashflowAttach.replaceState();
+		CashflowAttach.emptyOperationAutocomplete();
+		CashflowAttach.calculate();
+
+	}
+
+	// Ouvert par son adresse, le panneau de l'alerte n'a pas de page dessous à recharger, et le rattachement le rend sans
+	// objet : l'origine demande à `doAttach` de mener à la page de l'opération.
+	static setOrigin(link) {
+
+		if(link.closest('.panel[data-context="new"]') !== null) {
+			link.setAttribute('href', link.getAttribute('href').setArgument('origin', 'panel'));
+		}
+
+	}
 
     static removeOperation(operationId) {
 
-			qs('[data-operation="'+ operationId +'"]').remove();
+			qsa('#cashflow-operations [data-operation="'+ operationId +'"]', node => node.remove());
 
 			CashflowAttach.reloadFooter();
 

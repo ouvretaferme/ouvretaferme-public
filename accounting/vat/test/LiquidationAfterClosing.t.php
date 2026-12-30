@@ -121,6 +121,10 @@ class LiquidationAfterClosingTest extends \account\AccountingTest {
 		);
 
 		$eDeclaration = $this->declaration($eFinancialYear, adar: 0);
+		$eDeclaration['limit'] = self::DATE;
+		// Sans build() : le décor est une déclaration déjà déposée, dont les cases viennent du calcul et non d'une saisie à
+		// valider. Enregistrée, pour que la comptabilisation juge la clôture et non une déclaration absente.
+		Declaration::model()->insert($eDeclaration);
 
 		$fw = new \FailWatch();
 		$caught = NULL;
@@ -219,7 +223,7 @@ class LiquidationAfterClosingTest extends \account\AccountingTest {
 			'financialYear' => $eFinancialYear['id'],
 			'date' => self::DATE,
 			'description' => 'Taxe ADAR saisie à la main',
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 			'vatRule' => \journal\Operation::VAT_STD,
 			'vatRate' => 0.0,
 			'amount' => 50.0,
@@ -269,6 +273,47 @@ class LiquidationAfterClosingTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * Deux envois de la comptabilisation partis de la même page : le second lit la déclaration telle que la page l'a lue,
+	 * encore à comptabiliser, et la relecture sous verrou le refuse sans écrire la liquidation une seconde fois.
+	 */
+	public function testSecondAccountingFromTheSamePageIsRefused(): void {
+
+		if($this->assertDecorPresent($this->ready, 'un exercice 2026 et un membre sur la structure '.self::STRUCTURE) === FALSE) {
+			return;
+		}
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$this->writeSale($eFinancialYear, 200.0);
+
+		$eDeclaration = $this->declaration($eFinancialYear, adar: 0);
+		$eDeclaration['limit'] = self::DATE;
+		// Sans build() : le décor est une déclaration déjà déposée, dont les cases viennent du calcul et non d'une saisie à valider
+		Declaration::model()->insert($eDeclaration);
+
+		$eDeclarationPage = clone $eDeclaration;
+
+		VatLib::createOperations($this->eStructure, $eDeclaration, $eFinancialYear);
+
+		$countFirst = \journal\Operation::model()->whereVatDeclaration($eDeclaration)->count();
+
+		$fw = new \FailWatch();
+		$refused = FALSE;
+
+		try {
+			VatLib::createOperations($this->eStructure, $eDeclarationPage, $eFinancialYear);
+		} catch(\FailAction) {
+			$refused = TRUE;
+		}
+
+		$this->assertTrue($refused, 'le second envoi est refusé');
+		$this->assertTrue(in_array('Declaration::status.alreadyAccounted', array_column($fw->get(), 1)), 'le refus dit que la déclaration est déjà comptabilisée');
+		$this->assertTrue($countFirst > 0, 'le premier envoi écrit la liquidation');
+		$this->assertEquals($countFirst, \journal\Operation::model()->whereVatDeclaration($eDeclaration)->count(), 'le second envoi n\'écrit aucune ligne de plus');
+
+	}
+
 	/** Une déclaration néant, sans clôture : rien à écrire, mais pas le refus de la clôture. */
 	public function testNothingWithoutClosingIsNotRefusedByClosing(): void {
 
@@ -312,6 +357,7 @@ class LiquidationAfterClosingTest extends \account\AccountingTest {
 			'cerfaYear' => 2026,
 			'data' => [],
 			'status' => Declaration::DECLARED,
+			'declaredAt' => self::DATE.' 12:00:00',
 			'accountedAt' => NULL,
 			'accountedWithOperations' => NULL,
 			'financialYear' => $eFinancialYear,
@@ -370,7 +416,7 @@ class LiquidationAfterClosingTest extends \account\AccountingTest {
 			'financialYear' => $eFinancialYear['id'],
 			'date' => self::DATE,
 			'description' => 'Vente à 20 %',
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 			'vatRule' => \journal\Operation::VAT_STD,
 		];
 

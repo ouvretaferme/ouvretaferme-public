@@ -51,7 +51,7 @@ class DueLib extends DueCrud {
 		$dues = [];
 
 		foreach($cDueExisting as $eDue) {
-			$dues[self::getKey($eDue)] = $eDue;
+			$dues[self::getKey($eDue)][] = $eDue;
 		}
 
 		Due::model()->beginTransaction();
@@ -64,8 +64,9 @@ class DueLib extends DueCrud {
 
 				$key = self::getKey($eDue);
 
+				// Deux gestes simultanés créent deux fois la même échéance : une ligne reste, l'autre s'efface plus bas
 				if(array_key_exists($key, $dues)) {
-					unset($dues[$key]);
+					array_shift($dues[$key]);
 					continue;
 				}
 
@@ -76,7 +77,7 @@ class DueLib extends DueCrud {
 
 			}
 
-			foreach($dues as $eDue) {
+			foreach(array_merge(...array_values($dues)) as $eDue) {
 				self::delete($eDue);
 			}
 

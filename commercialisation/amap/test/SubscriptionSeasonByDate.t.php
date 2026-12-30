@@ -320,7 +320,7 @@ class SubscriptionSeasonByDateTest extends SubscriptionFixtureTest {
 		$data = $this->viewData('amap/customer:retire', ['id' => $eCustomer['id']]);
 
 		$this->assertEquals(1, $data->e['cSubscriptionRunning']->first()['delivered'], 'témoin : un panier n\'est pas livré, l\'autre étant absent, ce test ne prouve donc rien');
-		$this->assertTrue(str_contains(new CustomerUi()->retire($eStructureAmap, $data->e)->body, '1&nbsp;×&nbsp;'.\util\TextUi::money(4.13)), 'le retrait ne dit pas le panier livré à 4,13 €');
+		$this->assertTrue(str_contains(new CustomerUi()->retire($data->e)->body, '1&nbsp;×&nbsp;'.\util\TextUi::money(4.13)), 'le retrait ne dit pas le panier livré à 4,13 €');
 
 	}
 

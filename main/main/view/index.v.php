@@ -31,12 +31,30 @@ new AdaptativeView('logged', function($data, BaseTemplate $t) {
 	// Sur le bac à sable, l'accueil s'arrête aux structures, comme sa page le prépare.
 	$hasExtras = \main\MainSetting::$homeExtrasOpen;
 
-	// Le parcours de création occupe l'écran à lui seul, et sa question nomme déjà la personne.
+	$near = $data->cDateEnrollmentNear->notEmpty() ? new \learning\DateEnrollmentUi()->getNear($data->cDateEnrollmentNear) : '';
+
+	// Le parcours de création occupe l'écran, et sa question nomme déjà la personne. Seule une formation
+	// d'aujourd'hui ou de demain passe avant lui (décidé le 2026-12-26).
 	if($data->isStructureCreate) {
+
 		$t->header = '';
+
+		if($near !== '') {
+			echo '<div class="mt-2 mb-2">'.$near.'</div>';
+		}
+
 	} else {
 
 		$t->header = '<h1>'.s("Bienvenue, {userName}&nbsp;!", ['userName' => encode($data->eUserOnline['firstName'] ?? $data->eUserOnline['lastName'])]).'</h1>';
+		$t->header .= $near;
+
+		if($data->hasAccountingTrainingLink) {
+			$t->header .= $uiHome->getAccountingTrainingLink();
+		}
+
+		if($data->hasAmapLink) {
+			$t->header .= $uiHome->getAmapLink();
+		}
 
 	}
 
@@ -134,7 +152,7 @@ new AdaptativeView('logged', function($data, BaseTemplate $t) {
 
 		if(OTF_DEMO === FALSE and $hasExtras and $data->eUserOnline->isCustomer()) {
 
-			echo \main\DesignUi::getCallout('info', s("Vous êtes connecté sur l'espace client qui vous relie à tous les producteurs auxquels vous avez l'habitude de commander sur {value}.", '<a href="'.Lime::getUrl().'">'.s("{siteName}").'</a>'));
+			echo \main\DesignUi::getCallout('info', s("Vous êtes sur votre espace client, avec vos commandes chez tous vos producteurs sur {value}.", '<a href="'.Lime::getUrl().'">'.s("{siteName}").'</a>'));
 
 		}
 
@@ -154,7 +172,7 @@ new AdaptativeView('/presentation/invitation', function($data, BaseTemplate $t) 
 
 	$t->title = s("Invitation expirée");
 
-	echo '<h2>'.s("Cette invitation a expiré, veuillez vous rapprocher de votre interlocuteur habituel pour en obtenir une nouvelle !").'</h2>';
+	echo '<h2>'.s("Cette invitation a expiré, demandez-en une nouvelle à la personne qui vous l'a envoyée.").'</h2>';
 
 });
 ?>

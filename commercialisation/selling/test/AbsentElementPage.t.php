@@ -186,7 +186,7 @@ class AbsentElementPageTest extends \dev\TransactionTest {
 
 		$fw = new \FailWatch();
 
-		// Le formulaire « Ajouter un client », construit comme son doCreate (forme de InvoiceDownloadCollectionTest)
+		// Le formulaire « Nouveau client », construit comme son doCreate (forme de InvoiceDownloadCollectionTest)
 		$eCustomer->build(['category', 'firstName', 'lastName', 'commercialName', 'email', 'deliveryCountry', 'invoiceCountry'], [
 			'category' => Customer::PRIVATE,
 			'firstName' => '',

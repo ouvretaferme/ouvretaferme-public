@@ -21,12 +21,43 @@ class MarketDeviceDraftLib extends MarketDeviceDraftCrud {
 		return ['draft', 'revision', 'startedAt', 'customer', 'total', 'content'];
 	}
 
+	public static function create(MarketDeviceDraft $e): void {
+
+		parent::create($e);
+
+		self::emitChanged($e);
+
+	}
+
 	public static function update(MarketDeviceDraft $e, array $properties): void {
 
 		$e['updatedAt'] = MarketDeviceDraft::model()->now();
 		$properties[] = 'updatedAt';
 
 		parent::update($e, $properties);
+
+		self::emitChanged($e);
+
+	}
+
+	public static function delete(MarketDeviceDraft $e): void {
+
+		parent::delete($e);
+
+		self::emitChanged($e);
+
+	}
+
+	/**
+	 * Chaque ligne écrite change ce qu'un écran de la caisse lit de son marché : la liste des ventes en cours, ou la
+	 * pierre tombale qu'un poste lit à son partage suivant. Le signe de vie du poste ne passe pas par ici, et un partage
+	 * aux mêmes révisions n'écrit aucune ligne : deux postes ne se relancent pas l'un l'autre.
+	 */
+	private static function emitChanged(MarketDeviceDraft $e): void {
+
+		$e->expects(['structure', 'market']);
+
+		\api\LiveLib::emit($e['structure']['id'], ApiObserverLib::LIVE_MARKET_DRAFTS, 'market', $e['market']['id']);
 
 	}
 
@@ -115,7 +146,7 @@ class MarketDeviceDraftLib extends MarketDeviceDraftCrud {
 			MarketDeviceLib::update($eMarketDeviceLocked, ['signaledAt']);
 
 			$cMarketDeviceDraft = MarketDeviceDraft::model()
-				->select(['id', 'draft', 'revision', 'status', 'transferredFrom', 'transferredDraft'])
+				->select(['id', 'structure', 'market', 'draft', 'revision', 'status', 'transferredFrom', 'transferredDraft'])
 				->whereMarketDevice($eMarketDevice)
 				->option('for-update')
 				->getCollection(index: 'id');
@@ -266,7 +297,8 @@ class MarketDeviceDraftLib extends MarketDeviceDraftCrud {
 	 * La vente s'écrit telle que l'appareil l'envoie, puis passe au destinataire, qui la prend à son partage suivant.
 	 *
 	 * Les deux postes se verrouillent ensemble, par id croissant, et se jugent sur les lignes verrouillées. Une vente
-	 * déjà transférée par ce poste se rend telle quelle, que la réponse du premier transfert se soit perdue ou non.
+	 * déjà transférée par ce poste se rend telle quelle, que la réponse du premier transfert se soit perdue ou non. Une
+	 * vente enregistrée entre-temps depuis le panneau de clôture se refuse.
 	 * Un refus est posé en fail et rend une vente vide.
 	 */
 	public static function transfer(MarketDevice $eMarketDevice, MarketDevice $eMarketDeviceTarget, mixed $draft): MarketDeviceDraft {
@@ -326,8 +358,17 @@ class MarketDeviceDraftLib extends MarketDeviceDraftCrud {
 				->get();
 
 			if($eMarketDeviceDraftTransferred->notEmpty()) {
+
 				MarketDeviceDraft::model()->commit();
+
+				// Déjà au marché, elle n'arrivera chez aucun poste : le partage suivant l'efface de l'appareil
+				if($eMarketDeviceDraftTransferred->isRecorded()) {
+					MarketDeviceDraft::fail('transfer.recorded');
+					return new MarketDeviceDraft();
+				}
+
 				return $eMarketDeviceDraftTransferred;
+
 			}
 
 			$eMarketDeviceTargetLocked = $cMarketDeviceLocked[$eMarketDeviceTarget['id']] ?? new MarketDevice();
@@ -357,7 +398,7 @@ class MarketDeviceDraftLib extends MarketDeviceDraftCrud {
 			}
 
 			$eMarketDeviceDraftLocked = MarketDeviceDraft::model()
-				->select(['id', 'revision', 'transferredFrom'])
+				->select(['id', 'structure', 'market', 'revision', 'transferredFrom'])
 				->whereMarketDevice($eMarketDevice)
 				->whereDraft($eMarketDeviceDraftBuilt['draft'])
 				->option('for-update')
@@ -697,7 +738,7 @@ class MarketDeviceDraftLib extends MarketDeviceDraftCrud {
 	public static function closeSold(MarketDevice $eMarketDevice, int $draft): void {
 
 		$eMarketDeviceDraft = MarketDeviceDraft::model()
-			->select(['id', 'transferredFrom'])
+			->select(['id', 'structure', 'market', 'transferredFrom'])
 			->whereMarketDevice($eMarketDevice)
 			->whereDraft($draft)
 			->whereStatus(MarketDeviceDraft::OPEN)
@@ -829,7 +870,7 @@ class MarketDeviceDraftLib extends MarketDeviceDraftCrud {
 
 		$cMarketDeviceDraft = MarketDeviceDraft::model()
 			->select([
-				'id', 'marketDevice', 'draft', 'status',
+				'id', 'structure', 'market', 'marketDevice', 'draft', 'status',
 				'transferredFrom' => ['status', 'closedAt', 'lostAt']
 			])
 			->or(

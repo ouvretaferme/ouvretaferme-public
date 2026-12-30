@@ -86,6 +86,13 @@ class Variety extends VarietyElement {
 
 			});
 
+		$l->property('oepp')
+			->addAfterCheck('reference', function(?int $oepp): bool {
+
+				return ($oepp === NULL or isset(\reference\OeppLib::CULTURES[$oepp]));
+
+			});
+
 		$l->property('unit')
 			->replaceCheck(function(?string $unit): bool {
 
@@ -107,15 +114,12 @@ class Variety extends VarietyElement {
 			// pourtant cent cinquante graines.
 			->replaceCast(function(&$value, \PropertyList $l): bool {
 
-				// ⚠️ `unit` dit dans quelle unité lire la valeur : sans elle, il n'y a rien à
-				// décider. Elle manque quand `unit.check` vient de la refuser — `unit.set` n'a
-				// alors pas tourné et la propriété n'est pas posée. Sans ce saut, la lecture
-				// ci-dessous lève un warning, et un warning dans une réponse d'API en casse le
-				// JSON avant que le refus n'arrive au client. Mesuré le 2026-09-05 sur un PUT
-				// portant `unit: kilogram`.
+				// Une valeur dont l'unité est refusée ne se juge pas : rien ne dit ce qu'elle compte
 				$l->skipIfInvalid('unit');
 
-				if($this['unit'] === Variety::UNIT_GRAM) {
+				// Une mise à jour partielle de l'API peut porter `stock` sans `unit` : la valeur est alors en
+				// graines, comme la lecture la rend
+				if($l->isBuilt('unit') and $this['unit'] === Variety::UNIT_GRAM) {
 
 					$this->expects(['weightSeed1000']);
 
@@ -143,8 +147,19 @@ class Variety extends VarietyElement {
 				$this->expects(['plant']);
 
 				$tags = array_map(intval(...), (array)($tags ?? []));
+				$cPlantTag = \reference\PlantTagLib::getByPlant($this['plant']);
 
-				return array_diff($tags, \reference\PlantTagLib::getByPlant($this['plant'])->getIds()) === [];
+				// Une liste vide ne dit un choix que si l'écran avait des mots à décocher
+				if($tags === [] and $cPlantTag->empty()) {
+
+					$this->expects(['tags']);
+					$tags = $this['tags'];
+
+					return TRUE;
+
+				}
+
+				return array_diff($tags, $cPlantTag->getIds()) === [];
 
 			});
 

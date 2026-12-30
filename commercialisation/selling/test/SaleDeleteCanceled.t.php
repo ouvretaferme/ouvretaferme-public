@@ -36,7 +36,8 @@ class SaleDeleteCanceledTest extends \Test {
 		$this->assertFalse($this->sale(Sale::CANCELED, ['paymentStatus' => Sale::PAID])->acceptDelete(), 'une vente annulée payée se supprime');
 
 		$ePaymentRefund = new \payment\Payment([
-			'onlineCheckoutId' => \payment\Payment::REFUND_KEY_PREFIX.'test'
+			'onlineCheckoutId' => \payment\Payment::REFUND_KEY_PREFIX.'test',
+			'invoiceProfile' => NULL
 		]);
 
 		$this->assertFalse($this->sale(Sale::CANCELED, ['cPayment' => new \Collection([$ePaymentRefund])])->acceptDelete(), 'une vente annulée remboursée par Stripe se supprime');

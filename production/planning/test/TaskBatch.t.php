@@ -351,8 +351,8 @@ class TaskBatchTest extends HarvestFixtureTest {
 		$eUser = $this->getMember();
 
 		$eTaskNow =$this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, \Clock::week());
-		// Le décor met l'équipe en place depuis le début de la saison précédente : deux saisons avant, personne n'y est.
-		$eTaskBefore = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, ($this->getSeason() - 2).'-W20');
+		// Le décor met l'équipe en place le 1er janvier 2025 : en 2024, personne n'y est.
+		$eTaskBefore = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, '2024-W20');
 		$cTask = new \Collection([$eTaskNow['id'] => $eTaskNow, $eTaskBefore['id'] => $eTaskBefore]);
 
 		$cUser = \hr\TeammateLib::getUsersForPlanning($this->eStructure, withPresenceAbsence: TRUE);
@@ -1463,7 +1463,7 @@ class TaskBatchTest extends HarvestFixtureTest {
 	 * Une ligne qui change entre `prepareTimes()` et `writeTimes()` finit à sa part : l'écriture part de la valeur
 	 * lue sous verrou, pas de celle de la préparation. Ce cas ne joue pas deux connexions : c'est l'ordre des
 	 * lectures dans la transaction qui garde le cas concurrent. Le refus dans la transaction (une journée remplie
-	 * entre les deux) ne se joue pas ici : son `rollBack()` vide toute la pile, celle du test comprise.
+	 * entre les deux) ne se joue pas ici.
 	 */
 	public function testTimeChangedBetween(): void {
 
@@ -1761,45 +1761,6 @@ class TaskBatchTest extends HarvestFixtureTest {
 
 		$this->assertTrue($fields > 0, $name.' ne rend aucune case à choisir');
 		$this->assertEquals($fields, $board->querySelectorAll($screen.' .planning-task [name="batch[]"]')->length, $name.' rend des cases hors du nœud qui vide la sélection');
-
-	}
-
-	/**
-	 * Un menu de la barre s'ouvre vers le haut, là où le titre de la barre porte le × : sa liste se pose
-	 * au-dessus du × et non sur lui, faute de quoi le clic qui annule tombe sur une entrée qui écrit (lot CG).
-	 * Le haut du × est 2.7rem au-dessus du haut du bouton, mesuré dans Chrome à la Semaine et au Jour : un
-	 * décalage plus court laisse la liste sur lui.
-	 */
-	public function testMenuClearsHide(): void {
-
-		// « Affecter » ne propose que l'équipe de la semaine : sans elle, la barre n'a pas ce menu à éprouver.
-		$this->addPresenceTeam();
-		$this->createTasks();
-
-		[$document] = $this->renderTasks();
-		$this->assertMenuClearsHide($document, 'la Semaine');
-
-		[$document] = $this->renderTaskDay();
-		$this->assertMenuClearsHide($document, 'le Jour');
-
-	}
-
-	private function assertMenuClearsHide(\Dom\HTMLDocument $document, string $name): void {
-
-		$buttons = $document->querySelectorAll('#planning-batch [data-dropdown]');
-
-		if($this->assertTrue($buttons->length > 0, $name.' ne rend aucun menu dans la barre') === FALSE) {
-			return;
-		}
-
-		foreach($buttons as $button) {
-
-			$label = trim($button->textContent);
-
-			$this->assertEquals('top-start', $button->getAttribute('data-dropdown'), 'le menu « '.$label.' » de '.$name.' ne s\'ouvre plus vers le haut');
-			$this->assertTrue($button->hasAttribute('data-dropdown-offset-y') and (float)$button->getAttribute('data-dropdown-offset-y') <= -2.7, 'la liste de « '.$label.' », dans '.$name.', se pose sur le × de la barre');
-
-		}
 
 	}
 

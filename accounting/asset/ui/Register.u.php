@@ -53,6 +53,8 @@ Class RegisterUi {
 		$h .= \main\DesignUi::getCallout('info', $content, attributes: ['data-operation-value' => $eOperation->amountLeftToAttachToAsset()]);
 
 		$isDisposal = $eOperation->isAssetDisposalProduct();
+		// Sur une cession ou dans un exercice clos, le mode est imposé : le sélecteur et le montant s'ouvrent sans attendre de choix
+		$isModeImposed = ($isDisposal or $eOperation->acceptAttachAssetAdd() === FALSE);
 
 		if($eOperation['cOperationAsset']->notEmpty()) {
 
@@ -98,6 +100,11 @@ Class RegisterUi {
 
 				$h .= $form->hidden('mode', \journal\OperationAsset::DISPOSAL);
 
+			} else if($eOperation->acceptAttachAssetAdd() === FALSE) {
+
+				// Dans un exercice clos, l'écriture ne fait plus que justifier une fiche : le seul choix voyage en champ caché
+				$h .= $form->hidden('mode', \journal\OperationAsset::MATCH);
+
 			} else {
 
 				// La justification d'abord : le panneau part d'une écriture qui attend sa fiche, et l'achat d'un bien
@@ -124,12 +131,12 @@ Class RegisterUi {
 
 			$h .= $form->group(
 				$label.\util\FormUi::asterisk(),
-				$form->dynamicField(new \journal\OperationAsset(), 'asset', function($d) use($form, $eOperation, $isDisposal, $eAssetSuggested) {
+				$form->dynamicField(new \journal\OperationAsset(), 'asset', function($d) use($form, $eOperation, $isModeImposed, $eAssetSuggested) {
 					$d->autocompleteDispatch = '[data-asset="'.$form->getId().'"]';
 					$d->attributes['data-asset'] = $form->getId();
-					// Le sélecteur n'attend qu'un mode choisi pour s'activer. Sur une cession il n'y a rien
+					// Le sélecteur n'attend qu'un mode choisi pour s'activer. Quand le mode est imposé il n'y a rien
 					// à choisir, donc rien à attendre : le laisser désactivé le rendrait inutilisable.
-					if($isDisposal === FALSE) {
+					if($isModeImposed === FALSE) {
 						$d->attributes['class'] = 'disabled';
 					}
 					// La fiche que le contrôle de clôture a appariée : le panneau s'ouvre déjà rempli, et le
@@ -160,7 +167,7 @@ Class RegisterUi {
 				s("Montant à rattacher").' '.\util\FormUi::asterisk(),
 				$form->inputGroup(
 					$form->number('amount', $eOperation->amountLeftToAttachToAsset(), attributes: [
-						'class' => $isDisposal ? '' : 'disabled',
+						'class' => $isModeImposed ? '' : 'disabled',
 						'step' => 0.01,
 						'min' => 0,
 						'max' => $eOperation->amountLeftToAttachToAsset(),
@@ -227,6 +234,69 @@ Class RegisterUi {
 
 	}
 
+	/**
+	 * Pourquoi la réponse à « TVA déduite lors de l'acquisition ? » est écrite au lieu d'être demandée. Une subvention n'a
+	 * pas de TVA : sa réponse n'appelle pas de raison.
+	 */
+	private function getAcquisitionVatKnownReason(Asset $eAsset, Asset $eAssetInProgress): string {
+
+		if($eAssetInProgress->notEmpty()) {
+			$reason = s("C'est la réponse enregistrée pour l'immobilisation en cours.");
+		} else if($eAsset['isGrant']) {
+			return '';
+		} else if($eAsset['acquisitionVat']) {
+			$reason = s("La TVA de ce bien est déduite dans cette écriture.");
+		} else {
+			$reason = s("Vous n'étiez pas redevable de la TVA à la date de cette écriture.");
+		}
+
+		return \util\FormUi::info($reason, 'form-info-ancestor');
+
+	}
+
+	/** Ce que l'origine d'une fiche neuve apprend sur la réponse, quand la question reste posée. */
+	private function getAcquisitionVatAskedReason(Asset $eAsset, Asset $eAssetInProgress): string {
+
+		if($eAssetInProgress->notEmpty() and $eAsset['acquisitionVat'] === FALSE) {
+			$reason = s("« Non » est la réponse enregistrée pour l'immobilisation en cours. Choisissez « Oui » si vous déduisez cette TVA à la mise en service.");
+		} else if($eAsset['isPurchaseWithoutVat']) {
+			$reason = s("Aucune TVA n'est déduite dans cette écriture. Choisissez « Oui » si vous déduisez la TVA dans une autre écriture, « Non » si vous ne la déduisez pas.");
+		} else if($eAsset['isPurchaseVatUnlinked']) {
+			$reason = s("De la TVA est déduite dans cette écriture, mais pas forcément pour ce bien. Choisissez « Oui » si vous déduisez la TVA de ce bien, « Non » si vous ne la déduisez pas.");
+		} else {
+			return '';
+		}
+
+		return \util\FormUi::info($reason, 'form-info-ancestor');
+
+	}
+
+	/**
+	 * La question de la TVA déduite dans l'état de la date ouverte. Les autres états que la date peut lui donner attendent chacun dans
+	 * son `<template>`, hors du formulaire : un seul champ `acquisitionVat` s'envoie, celui qui se voit. Réunis dans un seul, leurs
+	 * boutons de même nom formeraient un groupe, où une seule réponse reste cochée.
+	 */
+	private function getAcquisitionVatFields(\util\FormUi $form, Asset $eAsset, Asset $eAssetInProgress): string {
+
+		$stateDefault = $eAsset['isAcquisitionVatKnown'] ? Asset::ACQUISITION_VAT_KNOWN : Asset::ACQUISITION_VAT_ASKED;
+		$state = $eAsset->getAcquisitionVatState();
+		$state = ($state === Asset::ACQUISITION_VAT_HIDDEN) ? $stateDefault : $state;
+
+		$getField = fn(string $state): string => '<div data-acquisition-vat="'.$state.'">'.AssetUi::getAcquisitionVatField($form, $eAsset, $state, match($state) {
+			Asset::ACQUISITION_VAT_KNOWN => $this->getAcquisitionVatKnownReason($eAsset, $eAssetInProgress),
+			Asset::ACQUISITION_VAT_ASKED => $this->getAcquisitionVatAskedReason($eAsset, $eAssetInProgress),
+			default => ''
+		}).'</div>';
+
+		['withoutDate' => $stateWithoutDate, 'periods' => $periods] = $eAsset->getAcquisitionVatStates();
+
+		$statesOther = array_diff(array_unique([$stateDefault, $stateWithoutDate, ...array_column($periods, 'state')]), [$state, Asset::ACQUISITION_VAT_HIDDEN]);
+
+		return $getField($state).implode('', array_map(fn(string $stateOther) => '<template>'.$getField($stateOther).'</template>', $statesOther));
+
+	}
+
+	/** `$classPrefix` : les seuls comptes proposés, quand la fiche manque à l'un d'eux. */
 	public function createOrUpdate(
 		\structure\Structure $eStructure,
 		\Collection $cFinancialYear,
@@ -234,12 +304,14 @@ Class RegisterUi {
 		\journal\Operation $eOperation,
 		Asset $eAssetInProgress,
 		\Collection $cAmortizationDuration,
-		bool $isFiscal = FALSE
+		bool $isFiscal = FALSE,
+		string $classPrefix = ''
 	): \Panel {
 
 		\Asset::js('asset', 'asset.js');
 		$isCashReceipts = $eStructure['eFinancialYear']->isCashReceipts();
-		$fromInProgressOperation = FALSE;
+		// Sans écriture, seul le compte dont la fiche manque au bilan dit que le bien est encore en cours
+		$fromInProgressOperation = str_starts_with($classPrefix, \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS);
 
 		$script = '<script type="text/javascript">';
 			$script .= 'Asset.initFiscalDurations('.json_encode($cAmortizationDuration).', '.AssetSetting::AMORTIZATION_DURATION_TOLERANCE.')';
@@ -247,6 +319,8 @@ Class RegisterUi {
 
 		if($eAssetInProgress->notEmpty()) {
 			$title = s("Mettre en service une immobilisation en cours");
+		} else if($classPrefix !== '') {
+			$title = s("Créer une immobilisation au compte {class}", ['class' => encode($classPrefix)]);
 		} else if($fromInProgressOperation) {
 			$title = s("Créer une immobilisation en cours");
 		} else if($eAsset->exists()) {
@@ -347,8 +421,6 @@ Class RegisterUi {
 			$eAsset['accountLabel'] = $eOperation['accountLabel'];
 
 			$eAsset['description'] = $eOperation['description'];
-			$eAsset['acquisitionDate'] = $eOperation['date'];
-			$eAsset['startDate'] = $eOperation['date'];
 			if($eOperation['type'] === \journal\Operation::DEBIT) {
 				$value += $eOperation['amount'];
 			} else {
@@ -378,26 +450,37 @@ Class RegisterUi {
 
 		// Au livre, une structure qui n'est pas assujettie à la date d'acquisition n'a déduit aucune TVA : la question
 		// ne se pose pas (`Asset::acquisitionVat.notSubject`) et la valeur saisie est toutes taxes comprises
-		$isAcquisitionVatHidden = ($isCashReceipts and $eAsset['hasVatAcquisition'] === FALSE);
+		$isAcquisitionVatHidden = ($eAsset->getAcquisitionVatState() === Asset::ACQUISITION_VAT_HIDDEN);
 
-		$h .= $form->dynamicGroups($eAsset, $properties, ['acquisitionDate*' => fn(\PropertyDescriber $d) => $d->label = AssetUi::getAcquisitionDateLabel($eAsset), 'value*' => function($d) use($form, $eAssetInProgress, $eAsset, $isCashReceipts, $isAcquisitionVatHidden) {
-				if($eAssetInProgress->notEmpty()) {
-					$d->attributes['class'] = 'disabled';
+		$h .= $form->dynamicGroups($eAsset, $properties, ['acquisitionDate*' => function(\PropertyDescriber $d) use($eAsset) {
+				$d->label = AssetUi::getAcquisitionDateLabel($eAsset);
+				if($eAsset['isReclassified']) {
+					$d->after .= \util\FormUi::info(s("Indiquez la date d'achat du bien, pas celle du changement de compte."));
+				}
+			}, 'value*' => function($d) use($form, $eAssetInProgress, $eAsset, $isCashReceipts, $isAcquisitionVatHidden) {
+				// La valeur d'un bien mis en service vient de l'immobilisation en cours, que ses écritures ont soldée
+				if($eAssetInProgress->notEmpty() or ($eAsset->exists() and $eAsset['assetInProgress']->notEmpty())) {
+					$d->field = fn(\util\FormUi $form, Asset $e) => $form->hidden('value', $e['value']).'<div class="form-info-ancestor"><b>'.\util\TextUi::money($e['value']).'</b></div>';
+					$d->unit = NULL;
 				}
 				if($isCashReceipts) {
 					$d->label = $this->getValueFormLabel($isAcquisitionVatHidden ? FALSE : $eAsset['acquisitionVat']);
 				}
 			},
-			'acquisitionVat' => function($d) use($eAsset, $isCashReceipts, $isAcquisitionVatHidden) {
-				if($isCashReceipts) {
-					$d->group = [
-						'class' => $isAcquisitionVatHidden ? 'hide' : '',
-						'data-has-vat-timeline' => json_encode($eAsset['hasVatTimeline']),
-						'data-has-vat-financial-year' => json_encode($eAsset['hasVatFinancialYear']),
-					];
+			'startDate' => function(\PropertyDescriber $d) use($eAsset) {
+				if($eAsset['isCommissioning']) {
+					$d->after .= \util\FormUi::info(s("C'est la date de l'écriture. Changez-la si vous utilisez ce bien depuis plus longtemps."));
 				}
 			},
-			'accountNumber*' => function($d) use($form, $eAsset, $fromInProgressOperation, $eAssetInProgress, $isCashReceipts) {
+			'acquisitionVat' => function($d) use($eAsset, $eAssetInProgress, $isAcquisitionVatHidden) {
+				$getFields = $this->getAcquisitionVatFields(...); // Le champ s'appelle sur un autre `$this`
+				$d->field = fn(\util\FormUi $form, Asset $e) => $getFields($form, $e, $eAssetInProgress);
+				$d->group = [
+					'class' => $isAcquisitionVatHidden ? 'hide' : '',
+					'data-acquisition-vat-states' => json_encode($eAsset->getAcquisitionVatStates()),
+				];
+			},
+			'accountNumber*' => function($d) use($form, $eAsset, $fromInProgressOperation, $eAssetInProgress, $isCashReceipts, $classPrefix) {
 				$d->autocompleteDispatch = '[data-account-number="'.$form->getId().'"]';
 				$d->attributes['data-wrapper'] = 'accountNumber';
 				$d->attributes['data-account-number'] = $form->getId();
@@ -405,14 +488,16 @@ Class RegisterUi {
 					$eAsset['account'] ?? new \account\Account();
 				if($fromInProgressOperation) {
 					$d->autocompleteBody = [
-						'classPrefix' => \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS,
+						'classPrefixes' => [$classPrefix === '' ? \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS : $classPrefix],
 					];
 				} else {
 					$autocompleteBody = [
 						'classPrefixExclude' => \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS,
 					];
 					// Le registre du livre ne tient pas de subvention (`Asset::accountNumber.grant`)
-					if($eAssetInProgress->notEmpty() or $isCashReceipts) {
+					if($classPrefix !== '') {
+						$autocompleteBody['classPrefixes'] = [$classPrefix];
+					} else if($eAssetInProgress->notEmpty() or $isCashReceipts) {
 						$autocompleteBody['classPrefixes'] = [\account\AccountSetting::ASSET_GENERAL_CLASS];
 					} else {
 						$autocompleteBody['classPrefixes'] = [\account\AccountSetting::ASSET_GENERAL_CLASS, \account\AccountSetting::GRANT_ASSET_CLASS];
@@ -738,7 +823,7 @@ Class RegisterUi {
 		foreach($cAsset as $eAsset) {
 
 			if(isset($totalByAccount[$eAsset['accountLabel']]) === FALSE) {
-				$totalByAccount[$eAsset['accountLabel']] = ['value' => 0, 'amortizableBase' => 0, 'accountNumber' => $eAsset['accountNumber'], 'description' => $eAsset['account?']()->fetch()['description']];
+				$totalByAccount[$eAsset['accountLabel']] = ['value' => 0, 'amortizableBase' => 0, 'accountNumber' => $eAsset['accountNumber'], 'description' => $eAsset['accountInYear']->empty() ? NULL : $eAsset['accountInYear']['description']];
 			}
 
 			if($lastAccount !== NULL and $lastAccount !== $eAsset['accountLabel']) {
@@ -825,6 +910,15 @@ Class RegisterUi {
 		return $h;
 	}
 
+	/** Le numéro de la fiche et le libellé de son compte au plan de l'exercice, ou de son parent, posé au chargement des fiches ; le numéro seul sans l'un ni l'autre. */
+	private function getAccountName(Asset $eAsset): string {
+
+		$eAccount = $eAsset['accountInYear'];
+
+		return encode($eAsset['accountNumber']).($eAccount->empty() ? '' : ' '.encode($eAccount['description']));
+
+	}
+
 	private function getPdfAccountTotal(string $accountLabel, array $totals): string {
 
 		$h = '<tr class="overview_group-total tr-bold">';
@@ -848,9 +942,18 @@ Class RegisterUi {
 
 		$h = '<div class="stick-sm util-overflow-lg">';
 
-			$h .= '<table class="tr-even tr-hover">';
+			$h .= '<table class="tr-hover util-table-stack util-list-cards util-table-stack-bands util-table-compare util-table-compare-open">';
 
 				$h .= '<thead class="thead-sticky">';
+					$h .= \main\DesignUi::getCompareHead(
+						match($type) {
+							'asset' => s("Immobilisation"),
+							'grant' => s("Subvention"),
+						},
+						s("Valeur d'acquisition (€)"),
+						s("Compte · mode · mois"),
+						s("Base amortissable (€)")
+					);
 					$h .= $this->getTHead(FALSE);
 				$h .= '</thead>';
 
@@ -863,57 +966,51 @@ Class RegisterUi {
 
 						$amortizableBase = AssetLib::getAmortizableBase($eAsset, 'economic');
 
-						$h .= '<tr>';
-							$h .= '<td>';
+						$link = \structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure);
+
+						$economicMode = self::getModeName($eAsset['economicMode']);
+						$fiscalMode = self::getModeName($eAsset['fiscalMode']);
+
+						$getDuration = fn(string $kind) => $eAsset[$kind.'Duration'] ?: ($eAsset[$kind.'Mode'] !== AssetElement::WITHOUT ? \util\TextUi::none() : '');
+						$economicDuration = $getDuration('economic');
+						$fiscalDuration = $getDuration('fiscal');
+
+						$acquisitionDate = \util\DateUi::numeric($eAsset['acquisitionDate'], \util\DateUi::DATE);
+						$startDate = '';
+
+						if($eAsset['startDate']) {
+							$startDate = \util\DateUi::numeric($eAsset['startDate'], \util\DateUi::DATE);
+						} else if($eAsset['economicMode'] === AssetElement::LINEAR) {
+							// Seul le linéaire part de la mise en service (le dégressif part du mois d'acquisition) : ailleurs son absence n'est pas un manque
+							$startDate = \util\TextUi::none();
+						}
+
+						$details = [
+							encode($eAsset['accountLabel']).($eAsset['accountInYear']->empty() ? '' : ' '.encode($eAsset['accountInYear']['description'])),
+							$economicMode.($fiscalMode === $economicMode ? '' : '/'.$fiscalMode),
+							implode('/', array_unique(array_filter([$eAsset['economicDuration'], $eAsset['fiscalDuration']]))),
+							$acquisitionDate,
+							($eAsset['startDate'] and $startDate !== $acquisitionDate) ? s("en service le {value}", $startDate) : '',
+						];
+
+						$h .= '<tr class="util-table-row-open">';
+							$h .= '<td class="util-table-stack-table-only">';
 								$h .= '<div data-dropdown="bottom" data-dropdown-hover="true">';
 									$h .= encode($eAsset['accountLabel']);
 								$h .= '</div>';
 								$h .= '<div class="dropdown-list">';
-									$h .= '<span class="dropdown-item">'.encode($eAsset['accountNumber']).' '.encode($eAsset['account?']()->fetch($eStructure)['description']).'</span>';
+									$h .= '<span class="dropdown-item">'.$this->getAccountName($eAsset).'</span>';
 								$h .= '</div>';
 							$h .= '</td>';
-							$h .= '<td><a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">'.encode($eAsset['description']).'</a></td>';
-							$h .= '<td class="text-center">';
-								$h .= match($eAsset['economicMode']) {
-									AssetElement::LINEAR => s("LIN"),
-									AssetElement::DEGRESSIVE => s("DEG"),
-									AssetElement::WITHOUT => s("SANS"),
-								};
-							$h .= '</td>';
-							$h .= '<td class="text-center">';
-								$h .= match($eAsset['fiscalMode']) {
-									AssetElement::LINEAR => s("LIN"),
-									AssetElement::DEGRESSIVE => s("DEG"),
-									AssetElement::WITHOUT => s("SANS"),
-								};
-							$h .= '</td>';
-							$h .= '<td class="text-center">';
-								if($eAsset['economicDuration']) {
-									$h .= $eAsset['economicDuration'];
-								} else if($eAsset['economicMode'] !== AssetElement::WITHOUT) {
-									$h .= \util\TextUi::none();
-								}
-							$h .= '</td>';
-							$h .= '<td class="text-center">';
-								if($eAsset['fiscalDuration']) {
-									$h .= $eAsset['fiscalDuration'];
-								} else if($eAsset['fiscalMode'] !== AssetElement::WITHOUT) {
-									$h .= \util\TextUi::none();
-								}
-							$h .= '</td>';
-							$h .= '<td class="text-center">';
-								$h .= \util\DateUi::numeric($eAsset['acquisitionDate'], \util\DateUi::DATE);
-							$h .= '</td>';
-							$h .= '<td class="text-center">';
-								if($eAsset['startDate']) {
-									$h .= \util\DateUi::numeric($eAsset['startDate'], \util\DateUi::DATE);
-								} else if($eAsset['economicMode'] === AssetElement::LINEAR) {
-									// Seul le linéaire part de la mise en service (le dégressif part du mois d'acquisition) : ailleurs son absence n'est pas un manque
-									$h .= \util\TextUi::none();
-								}
-							$h .= '</td>';
-							$h .= '<td class="text-end t-highlight">'.$this->number($eAsset['value'], '', 2).'</td>';
-							$h .= '<td class="text-end t-highlight">'.$this->number($amortizableBase, '', 2).'</td>';
+							$h .= '<td>'.\main\DesignUi::getCompareSubject('<a href="'.$link.'">'.encode($eAsset['description']).'</a>', implode(' · ', array_filter($details, fn(string $detail) => $detail !== ''))).'</td>';
+
+							foreach([$economicMode, $fiscalMode, $economicDuration, $fiscalDuration, $acquisitionDate, $startDate] as $value) {
+								$h .= '<td class="text-center util-table-stack-table-only">'.$value.'</td>';
+							}
+
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.$this->number($eAsset['value'], '', 2).'</td>';
+							$h .= '<td class="text-end t-highlight util-table-compare-before">'.$this->number($amortizableBase, '', 2).'</td>';
+							$h .= \main\DesignUi::getCompareOpen($link);
 
 						$h .= '</tr>';
 						$total += $eAsset['value'];
@@ -921,22 +1018,22 @@ Class RegisterUi {
 
 					}
 
-					$h .= '<tr class="tr-bold">';
-						$h .= '<td></td>';
+					$h .= '<tr class="tr-bold util-table-stack-total">';
+						$h .= '<td class="util-table-stack-table-only"></td>';
 						$h .= '<td>';
-							$h .= match($type) {
+							$h .= '<span class="util-list-subject">'.match($type) {
 								'asset' => s("Total immobilisations"),
 								'grant' => s("Total subventions"),
-							};
+							}.'</span>';
 						$h .= '</td>';
-						$h .= '<td></td>';
-						$h .= '<td></td>';
-						$h .= '<td></td>';
-						$h .= '<td></td>';
-						$h .= '<td></td>';
-						$h .= '<td></td>';
-						$h .= '<td class="text-end t-highlight">'.$this->number($total, '', 2).'</td>';
-						$h .= '<td class="text-end t-highlight">'.$this->number($totalAmortizable, '', 2).'</td>';
+						$h .= '<td class="util-table-stack-table-only"></td>';
+						$h .= '<td class="util-table-stack-table-only"></td>';
+						$h .= '<td class="util-table-stack-table-only"></td>';
+						$h .= '<td class="util-table-stack-table-only"></td>';
+						$h .= '<td class="util-table-stack-table-only"></td>';
+						$h .= '<td class="util-table-stack-table-only"></td>';
+						$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.$this->number($total, '', 2).'</td>';
+						$h .= '<td class="text-end t-highlight util-table-compare-before">'.$this->number($totalAmortizable, '', 2).'</td>';
 					$h .= '</tr>';
 
 				$h .= '</tbody>';
@@ -949,6 +1046,15 @@ Class RegisterUi {
 
 	}
 
+	private static function getModeName(string $mode): string {
+
+		return match($mode) {
+			AssetElement::LINEAR => s("LIN"),
+			AssetElement::DEGRESSIVE => s("DEG"),
+			AssetElement::WITHOUT => s("SANS"),
+		};
+
+	}
 
 	public function dispose(\structure\Structure $eStructure, Asset $eAsset, bool $isSaleOnDisposal, string $endedDateDefault, \Collection $cOperationSold = new \Collection(), \Collection $cAssetOtherPending = new \Collection(), ?float $vatRateDefault = NULL, ?string $dateSoldMin = NULL, ?array $endedDateRange = NULL, bool $isVatRateAsked = FALSE, ?float $amountSoldDefault = NULL): \Panel {
 
@@ -1103,7 +1209,7 @@ Class RegisterUi {
 						'step' => '0.01',
 						'min' => '0',
 						'max' => $eAsset['value'],
-						'onkeyup' => 'Asset.amountChange();',
+						'oninput' => 'Asset.amountChange();',
 					]).$form->unit('€')
 				).\util\FormUi::info(
 					s(
@@ -1140,14 +1246,14 @@ Class RegisterUi {
 			$fields .= $form->group(
 				$this->getDisposeLabel(fn(?string $reason) => ($reason === NULL) ? AssetUi::getAmountSoldLabel($eAsset) : $this->getDisposalAmountLabel($eAsset, $reason), $disposalReason)
 				.' <span data-amount-sold-required'.($hasAmountRequired ? '' : ' class="hide"').'>'.\util\FormUi::asterisk().'</span>'
-				.($amountSoldDefault !== NULL ? \util\FormUi::info(s("Les parts sociales se remboursent à leur valeur nominale, sauf si les statuts de la coopérative en prévoient une autre."), ($disposalReason === AssetElement::SALE) ? '' : 'hide', 'asset-dispose-nominal-info') : ''),
+				.($amountSoldDefault !== NULL ? \util\FormUi::info(s("Les parts sociales sont remboursées à leur valeur nominale, sauf si les statuts de la coopérative en prévoient une autre."), ($disposalReason === AssetElement::SALE) ? '' : 'hide', 'asset-dispose-nominal-info') : ''),
 				// Le nominal proposé, que `calculateDispose` compare au prix saisi pour le faire suivre la part cédée
 				$form->hidden('amountSoldDefault', $cOperationSold->notEmpty() ? NULL : $amountSoldDefault)
 				.$form->inputGroup(
 				$form->number('amountSold', $cOperationSold->notEmpty() ? $amountSold : $amountSoldDefault).$form->unit('€'),
 				)
 				.\util\FormUi::info(s("La valeur du bien au jour du retrait, et non sa valeur nette comptable."), ($disposalReason === AssetElement::WITHDRAWAL) ? '' : 'hide', 'asset-dispose-withdrawal-info'),
-				attributes: ['class' => $hasAmount ? '' : 'hide', 'onkeyup' => 'Asset.amountChange();'],
+				attributes: ['class' => $hasAmount ? '' : 'hide', 'oninput' => 'Asset.amountChange();'],
 			);
 
 			// À l'engagement, l'indemnité d'un sinistre s'écrit à cette date, que la page montre dès qu'un montant est saisi
@@ -1200,7 +1306,7 @@ Class RegisterUi {
 					$fields .= $form->group(
 						s("Montant financé par cette subvention (HT)"),
 						$form->inputGroup(
-							$form->number('grantAmount', attributes: ['step' => '0.01', 'min' => '0', 'onkeyup' => 'Asset.amountChange();']).$form->unit('€')
+							$form->number('grantAmount', attributes: ['step' => '0.01', 'min' => '0', 'oninput' => 'Asset.amountChange();']).$form->unit('€')
 						)
 					);
 
@@ -1213,7 +1319,7 @@ Class RegisterUi {
 			if($isSaleOnDisposal and $cOperationSold->empty() and $eAsset->hasSaleOperation()) {
 
 				$fields .= $form->group(
-					s("Enregistrer aussi l'écriture de vente ?").\util\FormUi::info(s("Le prix de vente est enregistré au journal à la date de la cession. Sur non, vous pourrez le faire plus tard depuis la fiche de l'immobilisation.")),
+					s("Enregistrer aussi l'écriture de vente ?").\util\FormUi::info(s("Le prix de vente est enregistré au journal à la date de la cession. Si vous choisissez Non, vous pourrez l'enregistrer plus tard depuis la fiche de l'immobilisation.")),
 					$form->yesNo('saleOperation', 1).($isCashReceipts ? \util\FormUi::info(s("La vente sera inscrite au livre des recettes."), 'field-toggle') : ''),
 					attributes: ['class' => 'hide', 'data-wrapper' => 'saleOperation']
 				);
@@ -1275,14 +1381,14 @@ Class RegisterUi {
 				$isCashReceipts
 					? [
 						['icon' => 'box-arrow-right', 'text' => s("<b>L'immobilisation {value}</b> sortira du registre des immobilisations.", encode($eAsset['description']))],
-						['icon' => 'scissors', 'text' => s("<b>Une cession partielle</b> gardera sur cette fiche la valeur d'acquisition, l'historique et la part cédée, et créera une nouvelle fiche pour la part conservée.")],
+						['icon' => 'scissors', 'text' => s("<b>En cas de cession partielle</b>, la valeur d'acquisition, l'historique et la part cédée restent sur cette fiche, et une nouvelle fiche est créée pour la part conservée.")],
 						$titles,
 					]
 					: [
 						['icon' => 'box-arrow-right', 'text' => s("<b>L'immobilisation {value}</b> sortira du bilan, et les écritures de cession seront enregistrées immédiatement.", encode($eAsset['description']))],
 						['icon' => 'scissors', 'text' => $eAsset->isFinancial()
-							? s("<b>Une cession partielle</b> gardera sur cette fiche la valeur d'acquisition, l'historique et la part cédée, et créera une nouvelle fiche pour la part conservée.")
-							: s("<b>Une cession partielle</b> gardera sur cette fiche la valeur d'acquisition, l'historique et la part cédée, et créera une nouvelle fiche pour la part conservée, avec son plan d'amortissement.")],
+							? s("<b>En cas de cession partielle</b>, la valeur d'acquisition, l'historique et la part cédée restent sur cette fiche, et une nouvelle fiche est créée pour la part conservée.")
+							: s("<b>En cas de cession partielle</b>, la valeur d'acquisition, l'historique et la part cédée restent sur cette fiche, et une nouvelle fiche est créée pour la part conservée, avec son plan d'amortissement.")],
 						$titles,
 					],
 				[],
@@ -1314,7 +1420,7 @@ Class RegisterUi {
 		$h = new AssetUi()->getSummary($eStructure, $eAsset);
 
 		$h .= '<div class="util-block-info">';
-			$h .= s("Un exercice déjà clôturé une fois ne peut plus recevoir de sortie de l'actif. Créez l'exercice comptable suivant pour y enregistrer celle-ci.");
+			$h .= s("Vous ne pouvez plus enregistrer de sortie de l'actif sur un exercice déjà clôturé. Créez l'exercice comptable suivant pour l'y enregistrer.");
 		$h .= '</div>';
 
 		return new \Panel(
@@ -1438,7 +1544,7 @@ Class RegisterUi {
 			$form->hidden('vatReversalShown', (int)($vatReversal !== NULL)).
 			$form->hidden('vatReversalDefault', $vatReversal).
 			$form->inputGroup(
-				$form->number('vatReversal', $vatReversal, attributes: ['step' => '0.01', 'min' => '0', 'onkeyup' => 'Asset.amountChange();']).$form->unit('€')
+				$form->number('vatReversal', $vatReversal, attributes: ['step' => '0.01', 'min' => '0', 'oninput' => 'Asset.amountChange();']).$form->unit('€')
 			),
 			attributes: ['class' => $vatReversal === NULL ? 'hide' : '', 'data-wrapper' => 'vatReversal']
 		);
@@ -1647,7 +1753,7 @@ Class RegisterUi {
 
 		return $this->getSaleVatRateGroup($form, $vatRateDefault, [
 			'class' => $this->getDisposeSaleGroupClass($isSaleOnDisposal, TRUE, $disposalReason),
-			'onkeyup' => 'Asset.amountChange();',
+			'oninput' => 'Asset.amountChange();',
 		], $hidden, $label);
 
 	}
@@ -1683,7 +1789,7 @@ Class RegisterUi {
 				}
 				if($eAsset['isSaleTaxable']) {
 					$h .= '<dt>'.AssetUi::p('acquisitionVat')->label.'</dt>';
-					$h .= '<dd>'.AssetUi::p('acquisitionVat')->values[$eAsset['acquisitionVat']].'</dd>';
+					$h .= '<dd>'.AssetUi::p('acquisitionVat')->values[$eAsset['acquisitionVat'] ?? ''].'</dd>';
 				}
 			$h .= '</dl>';
 		$h .= '</div>';
@@ -1703,7 +1809,7 @@ Class RegisterUi {
 			$h .= $form->hidden('originFinancialYear', GET('originFinancialYear'));
 
 			if($eAsset['isSaleTaxable']) {
-				$h .= $this->getSaleVatRateGroup($form, $vatRate, ['onkeyup' => 'Asset.saleChange();']);
+				$h .= $this->getSaleVatRateGroup($form, $vatRate, ['oninput' => 'Asset.saleChange();']);
 			}
 
 			$h .= $form->group(
@@ -1762,7 +1868,7 @@ Class RegisterUi {
 						$tableContent .= encode($eAsset['accountLabel']);
 					$tableContent .= '</div>';
 					$tableContent .= '<div class="dropdown-list">';
-					$tableContent .= '<span class="dropdown-item">'.encode($eAsset['accountNumber']).' '.encode($eAsset['account?']()->fetch($eStructure)['description']).'</span>';
+					$tableContent .= '<span class="dropdown-item">'.$this->getAccountName($eAsset).'</span>';
 					$tableContent .= '</div>';
 				$tableContent .= '</td>';
 				$tableContent .= '<td><a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">'.encode($eAsset['description']).'</a></td>';
@@ -1772,14 +1878,14 @@ Class RegisterUi {
 				$tableContent .= '<td class="text-center">';
 					foreach($eAsset['operations'] as $eOperation) {
 						if($eOperation['type'] === \journal\Operation::DEBIT) {
-							$tableContent .= '<div>'.$eOperation['accountLabel'].'</div>';
+							$tableContent .= '<div>'.encode($eOperation['accountLabel']).'</div>';
 						}
 					}
 				$tableContent .= '</td>';
 				$tableContent .= '<td class="text-center">';
 					foreach($eAsset['operations'] as $eOperation) {
 						if($eOperation['type'] === \journal\Operation::CREDIT) {
-							$tableContent .= '<div>'.$eOperation['accountLabel'].'</div>';
+							$tableContent .= '<div>'.encode($eOperation['accountLabel']).'</div>';
 						}
 					}
 				$tableContent .= '</td>';
@@ -1823,7 +1929,7 @@ Class RegisterUi {
 
 		// Le numéro d'un compte de dotation est composé — la classe 6811x suivie du préfixe de
 		// l'immobilisation — donc illisible seul. C'est la classe d'immobilisation qui le nomme.
-		$cAccountClass = \account\AccountLib::askByClasses(array_column($byAccount, 'class'));
+		$cAccountClass = \account\AccountLib::askByClasses(array_column($byAccount, 'class'), $eFinancialYear);
 
 		// Le détail tient sous une pile : la clôture n'a pas besoin de dérouler soixante-dix lignes
 		// pour dire ce qu'elle va écrire, le total et la ventilation par compte suffisent à valider.
@@ -1966,7 +2072,7 @@ Class RegisterUi {
 									$h .= encode($eAsset['accountLabel']);
 								$h .= '</div>';
 								$h .= '<div class="dropdown-list">';
-								$h .= '<span class="dropdown-item">'.encode($eAsset['accountNumber']).' '.encode($eAsset['account?']()->fetch($eStructure)['description']).'</span>';
+								$h .= '<span class="dropdown-item">'.$this->getAccountName($eAsset).'</span>';
 								$h .= '</div>';
 							$h .= '</td>';
 							$h .= '<td><a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">'.encode($eAsset['description']).'</a></td>';
@@ -1981,14 +2087,14 @@ Class RegisterUi {
 							$h .= '<td class="text-center">';
 								foreach($eAsset['operations'] as $eOperation) {
 									if($eOperation['type'] === \journal\Operation::DEBIT) {
-										$h .= '<div>'.$eOperation['accountLabel'].'</div>';
+										$h .= '<div>'.encode($eOperation['accountLabel']).'</div>';
 									}
 								}
 								$h .= '</td>';
 								$h .= '<td class="text-center">';
 								foreach($eAsset['operations'] as $eOperation) {
 									if($eOperation['type'] === \journal\Operation::CREDIT) {
-										$h .= '<div>'.$eOperation['accountLabel'].'</div>';
+										$h .= '<div>'.encode($eOperation['accountLabel']).'</div>';
 									}
 								}
 							$h .= '</td>';
@@ -2017,7 +2123,7 @@ Class RegisterUi {
 		if($catchUp > 0) {
 
 			$h .= '<div class="util-block-info mt-1">';
-				$h .= '<p>'.s("{value} correspondent à l'amortissement des biens sur les exercices précédents, que la subvention n'avait pas encore suivi. Ce montant est repris en une seule fois dans le résultat de cet exercice.", \util\TextUi::money($catchUp)).'</p>';
+				$h .= '<p>'.s("{value} correspondent à l'amortissement des biens sur les exercices précédents, pour lequel la subvention n'avait pas encore été reprise. Ce montant est repris en une seule fois dans le résultat de cet exercice.", \util\TextUi::money($catchUp)).'</p>';
 				if($eFinancialYear['taxSystem'] === \financialYear\FinancialYear::MICRO_BA) {
 					$h .= '<p>'.s("Au micro-BA, cette reprise n'a aucun effet sur votre impôt.").'</p>';
 				} else if($eFinancialYear->isMicro() === FALSE) {

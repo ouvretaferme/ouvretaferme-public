@@ -69,10 +69,14 @@ class CustomerDeliveryAddressTest extends \Test {
 		// L'en-tête lit la configuration commerciale de la structure, comme la page qui rend le document
 		$this->openStructure($eStructure);
 
+		$eSale = new Sale(['structure' => $eStructure, 'customer' => $eCustomer, 'hasVat' => FALSE, 'vatApplication' => Sale::NORMAL, 'vat' => 0.0, 'priceExcludingVat' => 10.0, 'deliveredAt' => '2026-12-01', 'duplicateOf' => new Sale()]);
+
 		$e = match($type) {
-			Pdf::INVOICE => new Invoice(['structure' => $eStructure, 'customer' => $eCustomer, 'profile' => Invoice::FINAL, 'number' => 'FA-2026-1', 'hasVat' => FALSE, 'priceExcludingVat' => 10.0, 'customerElectronicAddress' => NULL, 'structureElectronicAddress' => NULL]),
-			Pdf::ORDER_FORM, Pdf::DELIVERY_NOTE => new Sale(['customer' => $eCustomer, 'hasVat' => FALSE])
+			Pdf::INVOICE => new Invoice(['structure' => $eStructure, 'customer' => $eCustomer, 'cSale' => new \Collection([$eSale]), 'profile' => Invoice::FINAL, 'number' => 'FA-2026-1', 'hasVat' => FALSE, 'mentionArticle293' => FALSE, 'priceExcludingVat' => 10.0, 'customerElectronicAddress' => NULL, 'structureElectronicAddress' => NULL]),
+			Pdf::ORDER_FORM, Pdf::DELIVERY_NOTE => $eSale
 		};
+
+		PdfLib::fillVatNumber($e);
 
 		// getDocumentTop() est protégée : la sous-classe l'ouvre au test sans changer ce qu'elle rend
 		$ui = new class extends PdfUi {

@@ -60,7 +60,7 @@ class ConfigurationUi {
 	}
 
 	public static function getCharterFilename(\structure\Structure $eStructure): string {
-		return s("Charte de {value}", $eStructure['name']).'.pdf';
+		return s("Charte {value}", $eStructure['name']).'.pdf';
 	}
 
 	/**
@@ -71,13 +71,66 @@ class ConfigurationUi {
 		return '<a href="'.self::urlCharter($eStructure).'" target="_blank">';
 	}
 
-	public function update(Configuration $eConfiguration): \Panel {
+	/**
+	 * Des jours de la semaine (1 = lundi, ISO) dans une phrase, dans l'ordre reçu : « le mardi », « le mardi et le
+	 * vendredi ». `$bold` met chaque jour en gras. NULL sans jour.
+	 */
+	public static function getDays(array $weekdays, bool $bold = FALSE): ?string {
 
-		$weekdays = [];
-
-		foreach(Configuration::WEEKDAYS as $weekday) {
-			$weekdays[$weekday] = lcfirst(\util\DateUi::getDayName($weekday));
+		if($weekdays === []) {
+			return NULL;
 		}
+
+		$days = array_map(function(int $weekday) use($bold): string {
+
+			$day = lcfirst(\util\DateUi::getDayName($weekday));
+
+			return s("le {value}", $bold ? '<b>'.$day.'</b>' : $day);
+
+		}, $weekdays);
+
+		$last = array_pop($days);
+
+		return ($days === []) ? $last : implode(', ', $days).s(" et ").$last;
+
+	}
+
+	/**
+	 * Les jours que nomme un délai selon son nombre de jours modulo 7, chacun en gras : ce que le script écrit
+	 * pendant la saisie, pour les jours de distribution `$weekdays`. Aucun tant qu'ils ne sont pas choisis.
+	 */
+	public static function getDaysByDelay(array $weekdays): array {
+
+		if($weekdays === []) {
+			return [];
+		}
+
+		return array_map(fn(int $daysBefore): string => self::getDays(Configuration::getWeekdaysBefore($weekdays, $daysBefore), bold: TRUE), range(0, 6));
+
+	}
+
+	/**
+	 * Les jours où tombe un délai, sous son champ, quand la distribution a lieu plusieurs jours : à côté du champ, ils ne
+	 * tiennent pas au téléphone. Vide à 0 jour, où l'addon dit « le jour même ». Le script le réécrit par `$id`.
+	 */
+	public static function getDelayDaysInfo(array $weekdays, ?int $daysBefore, string $id): string {
+
+		if(count($weekdays) < 2) {
+			return '';
+		}
+
+		$text = ($daysBefore === NULL or $daysBefore === 0) ? '' : self::getDelayDaysText($weekdays, self::getDays(Configuration::getWeekdaysBefore($weekdays, $daysBefore), bold: TRUE));
+
+		return \util\FormUi::info($text, id: $id);
+
+	}
+
+	/** Les jours d'un délai (`$days`) dans l'ordre des distributions qu'ils précèdent, nommées dans la même phrase. */
+	public static function getDelayDaysText(array $weekdays, string $days): string {
+		return s("Soit {days}, pour une distribution {deliveries}.", ['days' => $days, 'deliveries' => self::getDays($weekdays)]);
+	}
+
+	public function update(Configuration $eConfiguration): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -85,7 +138,7 @@ class ConfigurationUi {
 
 			$h .= $form->hidden('amap', $eConfiguration['amap']);
 
-			$h .= $form->dynamicGroups($eConfiguration, ['day']);
+			$h .= $form->dynamicGroups($eConfiguration, ['days']);
 
 			$h .= $form->group(
 				content: $form->submit(s("Enregistrer"))
@@ -95,7 +148,7 @@ class ConfigurationUi {
 
 		return new \Panel(
 			id: 'panel-amap-configuration-update',
-			title: s("Le jour de distribution"),
+			title: s("Les jours de distribution"),
 			body: $h
 		);
 
@@ -103,23 +156,15 @@ class ConfigurationUi {
 
 	public function updateWindow(Configuration $eConfiguration): \Panel {
 
-		$weekdays = [];
-
-		foreach(Configuration::WEEKDAYS as $weekday) {
-			$weekdays[$weekday] = lcfirst(\util\DateUi::getDayName($weekday));
-		}
-
 		$form = new \util\FormUi();
 
-		// Le jour de distribution, les noms et les numéros des jours voyagent sur le formulaire, avec
-		// les textes de l'addon : le script recalcule « le jeudi » pendant la saisie, avec le calcul de
-		// `Configuration::getOrderWeekday()`, et retire le jour quand il ne peut pas le dire.
+		// Les jours que nomme chaque délai voyagent sur le formulaire (`getDaysByDelay()`), avec les textes de
+		// l'addon : le script récrit « le jeudi » pendant la saisie, et le retire quand il ne peut pas le dire.
 		$h = $form->openAjax('/amap/configuration:doUpdateWindow', [
 			'id' => 'amap-configuration-window',
-			'data-day' => $eConfiguration['day'],
-			'data-weekdays' => json_encode($weekdays),
-			'data-days' => json_encode(Configuration::WEEKDAYS),
-			'data-label-weekday' => self::getWindowLabel('{day}'),
+			'data-days' => json_encode(self::getDaysByDelay($eConfiguration->getWeekdays())),
+			'data-label-info' => self::getDelayDaysText($eConfiguration->getWeekdays(), '{days}'),
+			'data-label-weekday' => self::getWindowLabel('{days}'),
 			'data-label-empty' => self::getWindowLabel(NULL),
 			'data-label-same-day' => self::getWindowLabel(NULL, 0)
 		]);
@@ -321,7 +366,7 @@ class ConfigurationUi {
 
 		$h .= self::getFormList($rows);
 
-		$h .= \main\DesignUi::getTitle('h4', s("Ce que le bureau attend"), class: 'mt-2');
+		$h .= \main\DesignUi::getTitle('h4', s("Réception des demandes"), class: 'mt-2');
 
 		$h .= self::getFormList(
 			self::getFormEmailRow($eConfiguration).
@@ -420,7 +465,7 @@ class ConfigurationUi {
 		$link = '<a href="'.self::urlCharterSettings($eConfiguration['amap']).'">';
 
 		if($active) {
-			return s("Le formulaire ne propose pas la case tant que <link>la charte</link> n'a ni texte ni PDF.", ['link' => $link]);
+			return s("Rédigez <link>la charte</link> ou joignez-lui un PDF pour la proposer dans le formulaire.", ['link' => $link]);
 		}
 
 		return s("Rédigez d'abord <link>la charte</link> ou joignez-lui un PDF.", ['link' => $link]);
@@ -606,7 +651,7 @@ class ConfigurationUi {
 				'content' => $this->getDutySignupForm($eConfiguration)
 			],
 			[
-				'title' => s("Les envois automatiques"),
+				'title' => s("L'alerte au bureau"),
 				'content' => $this->getDutyEmailsForm($eConfiguration)
 			]
 		]);
@@ -930,7 +975,7 @@ class ConfigurationUi {
 			s("Relance des adhérents par e-mail"),
 			'<div>'.
 				'<a href="/mail/customize:create?structure='.$eStructure['id'].'&type='.Membership::CUSTOMIZE_RENEW.'" class="btn btn-outline-primary">'.s("Personnaliser l'e-mail").'</a>'.
-				($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir sur le titre et le contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
+				($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir au titre et au contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
 			'</div>',
 			'mt-2'
 		);
@@ -980,13 +1025,13 @@ class ConfigurationUi {
 			'h3',
 			match($type) {
 				Configuration::CUSTOMIZE_REMIND_DISTRIBUTION => s("L'e-mail de la distribution"),
-				Configuration::CUSTOMIZE_REMIND_PAYMENT => s("Ce qui reste à régler par e-mail"),
+				Configuration::CUSTOMIZE_REMIND_PAYMENT => s("Le rappel des règlements par e-mail"),
 				Configuration::CUSTOMIZE_REMIND_UNPAID => s("La relance des impayés par e-mail"),
 				Configuration::CUSTOMIZE_REMIND_DUTY => s("Le rappel de permanence par e-mail")
 			},
 			'<div>'.
 				'<a href="/mail/customize:create?structure='.$eStructure['id'].'&type='.$type.'" class="btn btn-outline-primary">'.s("Personnaliser l'e-mail").'</a>'.
-				($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir sur le titre et le contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
+				($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir au titre et au contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
 			'</div>',
 			'mt-2'
 		);
@@ -1014,16 +1059,16 @@ class ConfigurationUi {
 	/**
 	 * Une borne de la fenêtre de commande, en une ligne : « [7] jours avant, le jeudi à [08:00] », ou
 	 * « [0] le jour même, à [08:00] ». `$bound` vaut `orderStart` ou `orderEnd`, préfixe des trois
-	 * propriétés qu'elle lit.
+	 * propriétés qu'elle lit. À plusieurs jours de distribution, ceux de la borne se disent dessous.
 	 */
 	public static function getWindowField(\util\FormUi $form, Configuration $eConfiguration, string $bound): string {
 
-		$weekday = $eConfiguration[$bound.'Weekday'];
+		$weekdays = $eConfiguration[$bound.'Weekdays'];
 
 		if($eConfiguration[$bound.'Days'] === 0) {
 			$label = self::getWindowLabel(NULL, 0);
 		} else {
-			$label = self::getWindowLabel(($weekday === NULL) ? NULL : lcfirst(\util\DateUi::getDayName($weekday)));
+			$label = self::getWindowLabel((count($weekdays) === 1) ? self::getDays($weekdays, bold: TRUE) : NULL);
 		}
 
 		// La colonne rend « 08:00:00 », que Firefox affiche avec ses secondes.
@@ -1031,34 +1076,34 @@ class ConfigurationUi {
 			$form->number($bound.'Days', $eConfiguration[$bound.'Days'], ['min' => 0]).
 			$form->addon($label).
 			$form->time($bound.'Time', ($eConfiguration[$bound.'Time'] === NULL) ? NULL : substr($eConfiguration[$bound.'Time'], 0, 5))
-		);
+		).self::getDelayDaysInfo($eConfiguration->getWeekdays(), $eConfiguration[$bound.'Days'], 'amap-configuration-window-'.$bound);
 
 	}
 
 	/**
-	 * L'addon d'une borne : « jours avant, le jeudi à », ou « jours avant la distribution, à » tant
-	 * que le jour de distribution ou le nombre de jours manque, pour ne jamais lire « le  à ».
+	 * L'addon d'une borne : « jours avant, le jeudi à », `$weekdays` étant ce que `getDays()` rend, ou
+	 * « jours avant la distribution, à » tant que le jour de distribution ou le nombre de jours manque.
 	 *
 	 * À côté d'un champ, le nombre change à chaque frappe et « jours » ne s'accorde pas. Une phrase
 	 * qui écrit le nombre en clair le passe dans `$days`, que `p()` accorde et place devant. À 0 jour,
 	 * la borne tombe le jour de la distribution, et l'addon le dit sans nombre ni nom de jour : « le jour
 	 * même, à ».
 	 */
-	public static function getWindowLabel(?string $day, ?int $days = NULL): string {
+	public static function getWindowLabel(?string $weekdays, ?int $days = NULL): string {
 
 		if($days === 0) {
 			return s("le jour même, à");
 		}
 
 		if($days === NULL) {
-			return ($day === NULL)
+			return ($weekdays === NULL)
 				? s("jours avant la distribution, à")
-				: s("jours avant, le {day} à", ['day' => '<b>'.$day.'</b>']);
+				: s("jours avant, {days} à", ['days' => $weekdays]);
 		}
 
-		return ($day === NULL)
+		return ($weekdays === NULL)
 			? p("{value} jour avant la distribution, à", "{value} jours avant la distribution, à", $days)
-			: p("{value} jour avant, le {day} à", "{value} jours avant, le {day} à", $days, ['day' => '<b>'.$day.'</b>']);
+			: p("{value} jour avant, {days} à", "{value} jours avant, {days} à", $days, ['days' => $weekdays]);
 
 	}
 
@@ -1096,7 +1141,7 @@ class ConfigurationUi {
 
 		$h .= '<div class="util-cards util-cards-2">';
 
-			$h .= \main\DesignUi::getDeckEntry(\structure\StructureUi::urlStructureGeneral($eStructure), 'house', 'amap', s("Le profil"), s("Le logo, le nom et l'adresse e-mail de l'AMAP"), edit: TRUE);
+			$h .= \main\DesignUi::getDeckEntry(\structure\StructureUi::urlStructureGeneral($eStructure), 'house', 'amap', s("Le profil"), s("Le logo, le nom et l'adresse e-mail"), edit: TRUE);
 
 			if($eConfiguration->assertStart() and in_array(FALSE, $startDone, TRUE)) {
 				$h .= self::getStartCard($eStructure, $eConfiguration, $startDone);
@@ -1199,7 +1244,7 @@ class ConfigurationUi {
 	}
 
 	/**
-	 * Le calendrier de l'AMAP : le jour de distribution, et la fenêtre de commande quand une commande
+	 * Le calendrier de l'AMAP : les jours de distribution, et la fenêtre de commande quand une commande
 	 * par date la lit sans la boutique en ligne. Boutique allumée, la fenêtre reste la première rangée
 	 * de la carte de la boutique, qui ouvre et ferme à ses bornes (`getFeatureSettings()`) : elle ne
 	 * se montre qu'à un endroit à la fois. Sans phrase sous le titre, les rangées disant tout.
@@ -1209,7 +1254,11 @@ class ConfigurationUi {
 		$eStructure = $eConfiguration['amap'];
 
 		$rows = [
-			[self::urlUpdate($eStructure), s("Le jour de distribution"), self::getCalendarState($eConfiguration)],
+			[
+				self::urlUpdate($eStructure),
+				(count($eConfiguration->getWeekdays()) > 1) ? s("Les jours de distribution") : s("Le jour de distribution"),
+				self::getCalendarState($eConfiguration)
+			],
 		];
 
 		if($eConfiguration->hasFeature('shop') === FALSE and $eConfiguration->acceptUpdateWindow()) {
@@ -1224,14 +1273,16 @@ class ConfigurationUi {
 		return 'amap-calendar';
 	}
 
-	/** « Le mercredi », ou le jour à choisir tant que l'AMAP n'en a pas. */
+	/** « Le mercredi », « Le mardi et le vendredi », ou le jour à choisir tant que l'AMAP n'en a pas. */
 	protected static function getCalendarState(Configuration $eConfiguration): string {
 
-		if($eConfiguration['day'] === NULL) {
-			return s("Jour de distribution à choisir");
+		$weekdays = $eConfiguration->getWeekdays();
+
+		if($weekdays === []) {
+			return s("À choisir");
 		}
 
-		return s("Le {day}", ['day' => lcfirst(\util\DateUi::getDayName(Configuration::WEEKDAYS[$eConfiguration['day']]))]);
+		return ucfirst(self::getDays($weekdays));
 
 	}
 
@@ -1347,7 +1398,7 @@ class ConfigurationUi {
 		];
 
 		if($active) {
-			$attributes['data-confirm'] = s("Ce que vous avez déjà saisi reste en place, et vous le retrouverez si vous la rallumez. Continuer ?");
+			$attributes['data-confirm'] = s("Éteindre cette fonctionnalité ? Ce que vous avez déjà saisi reste en place, et vous le retrouverez en la rallumant.");
 		}
 
 		return \util\TextUi::switch($attributes, $active, textOn: s("Oui"), textOff: s("Non"));
@@ -1386,7 +1437,7 @@ class ConfigurationUi {
 	 * les demande, et seulement permanences allumées (`Configuration::getDutiesRequired()`).
 	 *
 	 * Ce qui se compte ou se lit ailleurs que sur la ligne est préparé par la page
-	 * (`configuration.p.php`) : `settings`, `orderStartWeekday`, `cMethodAccepted`.
+	 * (`configuration.p.php`) : `settings`, `orderStartWeekdays`, `cMethodAccepted`.
 	 *
 	 * @return list<array{0: string, 1: string, 2: string}>
 	 */
@@ -1405,7 +1456,7 @@ class ConfigurationUi {
 
 			'remind' => [
 				[self::urlRemind($eStructure), s("L'e-mail de la distribution"), self::getDaysBefore($eConfiguration['remindDistributionDays'], s("Désactivé"))],
-				[self::urlRemind($eStructure), s("Ce qui reste à régler"), self::getDaysBefore($eConfiguration['remindPaymentDays'], s("Désactivé"))],
+				[self::urlRemind($eStructure), s("Le rappel des règlements"), self::getDaysBefore($eConfiguration['remindPaymentDays'], s("Désactivé"))],
 			],
 
 			'membership' => [
@@ -1446,8 +1497,8 @@ class ConfigurationUi {
 
 	/**
 	 * « Du jeudi 08:00 au lundi 23:00 », les jours étant ceux que le panneau affiche à côté de chaque
-	 * délai (`getWindowLabel()`). Tant que le jour de distribution manque, la rangée compte les bornes
-	 * en jours avant la distribution. Boutique éteinte, « Jusqu'au lundi 23:00 » : la rangée ne dit que
+	 * délai (`getWindowLabel()`). Tant que le jour de distribution manque, ou quand il y en a plusieurs, la
+	 * rangée compte les bornes en jours avant la distribution. Boutique éteinte, « Jusqu'au lundi 23:00 » : la rangée ne dit que
 	 * ce que le panneau règle (`updateWindow()`).
 	 */
 	protected static function getWindowState(Configuration $eConfiguration): string {
@@ -1463,8 +1514,8 @@ class ConfigurationUi {
 			return s("Période à fixer");
 		}
 
-		$start = self::getWindowBound($eConfiguration['orderStartWeekday'], $eConfiguration['orderStartTime']);
-		$end = self::getWindowBound($eConfiguration['orderEndWeekday'], $eConfiguration['orderEndTime']);
+		$start = self::getWindowBound($eConfiguration['orderStartWeekdays'], $eConfiguration['orderStartTime']);
+		$end = self::getWindowBound($eConfiguration['orderEndWeekdays'], $eConfiguration['orderEndTime']);
 
 		if(
 			$start === NULL or
@@ -1486,7 +1537,20 @@ class ConfigurationUi {
 			return s("Période à fixer");
 		}
 
-		$end = self::getWindowBound($eConfiguration['orderEndWeekday'], $eConfiguration['orderEndTime']);
+		if(
+			count($eConfiguration['orderEndWeekdays']) > 1 and
+			$eConfiguration['orderEndTime'] !== NULL
+		) {
+
+			$time = substr($eConfiguration['orderEndTime'], 0, 5);
+
+			return ($eConfiguration['orderEndDays'] === 0)
+				? s("Jusqu'au jour de la distribution, à {value}", $time)
+				: p("Jusqu'à {value} jour avant chaque distribution, à {time}", "Jusqu'à {value} jours avant chaque distribution, à {time}", $eConfiguration['orderEndDays'], ['time' => $time]);
+
+		}
+
+		$end = self::getWindowBound($eConfiguration['orderEndWeekdays'], $eConfiguration['orderEndTime']);
 
 		if($end === NULL) {
 			return p("Jusqu'à {value} jour avant la distribution", "Jusqu'à {value} jours avant la distribution", $eConfiguration['orderEndDays']);
@@ -1496,17 +1560,17 @@ class ConfigurationUi {
 
 	}
 
-	/** La colonne rend « 08:00:00 », dont les secondes ne disent rien ici. */
-	protected static function getWindowBound(?int $weekday, ?string $time): ?string {
+	/** La colonne rend « 08:00:00 », dont les secondes ne disent rien ici. NULL sans un jour et un seul à nommer. */
+	protected static function getWindowBound(array $weekdays, ?string $time): ?string {
 
 		if(
-			$weekday === NULL or
+			count($weekdays) !== 1 or
 			$time === NULL
 		) {
 			return NULL;
 		}
 
-		return lcfirst(\util\DateUi::getDayName($weekday)).' '.substr($time, 0, 5);
+		return lcfirst(\util\DateUi::getDayName($weekdays[0])).' '.substr($time, 0, 5);
 
 	}
 
@@ -1526,7 +1590,7 @@ class ConfigurationUi {
 			return s("Aucun poste");
 		}
 
-		return s("{posts}, {places} au total pour chaque distribution créée ensuite", [
+		return s("{posts}, {places} au total par distribution", [
 			'posts' => p("{value} poste", "{value} postes", $setting['posts']),
 			'places' => p("{value} place", "{value} places", $setting['places']),
 		]);
@@ -1602,9 +1666,9 @@ class ConfigurationUi {
 
 		return [
 			'duties' => ['clipboard-check', s("Permanences"), s("Un planning par distribution, des postes à pourvoir et des rappels aux adhérents inscrits.")],
-			'remind' => ['bell', s("Rappels aux adhérents"), s("Les e-mails envoyés aux adhérents avant chaque distribution.")],
+			'remind' => ['bell', s("Rappels aux adhérents"), s("Les e-mails envoyés aux adhérents avant chaque distribution, et après pour ce qui reste à régler.")],
 			'membership' => ['receipt', s("Cotisation"), s("Le montant, la période, l'encaissement et le suivi des adhérents à jour.")],
-			'form' => ['ui-checks', s("Formulaire d'adhésion"), s("Un formulaire en ligne pour rejoindre l'AMAP, avec les champs demandés, le règlement de la cotisation et la validation par les administrateurs.")],
+			'form' => ['ui-checks', s("Formulaire d'adhésion"), s("Un formulaire en ligne pour demander à adhérer, avec l'accord du bureau.")],
 			'charter' => ['journal-text', s("Charte"), s("Ce que l'adhérent lit et accepte en rejoignant l'AMAP.")],
 			'shop' => ['shop', s("Boutique en ligne"), s("Une boutique où les adhérents achètent, à chaque distribution, des produits hors contrat que les producteurs y proposent.")],
 		];
@@ -1614,27 +1678,26 @@ class ConfigurationUi {
 	public static function p(string $property): \PropertyDescriber {
 
 		$d = Configuration::model()->describer($property, [
-			'day' => s("Jour de distribution"),
+			'days' => s("Jours de distribution"),
 			'orderStartDays' => s("Début de prise des commandes"),
 			'orderEndDays' => s("Fin de prise des commandes"),
 			'membershipPer' => s("Une cotisation par"),
 			'membershipRenewAt' => s("Renouvellement"),
 			'membershipRenewDate' => s("Date de renouvellement"),
-			'membershipPaidOn' => s("Se règle"),
+			'membershipPaidOn' => s("Règlement"),
 			'membershipMethods' => s("Moyens acceptés"),
 			'membershipCheckOrder' => s("Chèque à l'ordre de"),
 			'membershipIban' => s("IBAN"),
 			'membershipTransferLabel' => s("Libellé du virement"),
 			'emailMembership' => s("Relancer l'adhérent par e-mail avant l'échéance"),
 			'emailMembershipDays' => s("Délai de la relance"),
-			'dutyMode' => s("Inscription aux postes"),
 			'dutySignupDays' => s("Fermeture des inscriptions"),
 			'dutiesRequired' => s("Permanences exigées par la charte"),
-			'dutyRemindDays' => s("Sa permanence"),
+			'dutyRemindDays' => s("Le rappel de permanence"),
 			'dutyAlertDays' => s("Alerte au bureau"),
 			'emailForm' => s("Prévenir le bureau par e-mail à chaque demande"),
 			'remindDistributionDays' => s("L'e-mail de la distribution"),
-			'remindPaymentDays' => s("Ce qui reste à régler"),
+			'remindPaymentDays' => s("Le rappel des règlements"),
 			'formCapacity' => s("Nombre maximum d'adhérents"),
 			'formConfirmDays' => s("Validité du lien de confirmation"),
 			'formWelcome' => s("Texte d'accueil"),
@@ -1643,9 +1706,12 @@ class ConfigurationUi {
 
 		switch($property) {
 
-			case 'day' :
-				$d->field = 'select';
+			case 'days' :
 				$d->values = array_map(fn(int $weekday) => \util\DateUi::getDayName($weekday), Configuration::WEEKDAYS);
+				$d->field = fn(\util\FormUi $form, Configuration $e) => $form->checkboxes('days[]', $d->values, $e['days'] ?? NULL, [
+					'columns' => 4,
+					'all' => FALSE
+				]);
 				break;
 
 			// Les deux champs d'une borne vivent dans un seul groupe, nommé pour les deux : un refus sur
@@ -1737,6 +1803,7 @@ class ConfigurationUi {
 			// (`empty($attributes['required'])`), et l'écran proposait trois modes d'inscription là où il
 			// n'en existe que deux.
 			case 'dutyMode' :
+				$d->groupLabel = FALSE;
 				$d->values = [
 					Configuration::FREE => s("Les adhérents s'inscrivent eux-mêmes"),
 					Configuration::OFFICE => s("Le bureau inscrit les adhérents"),
@@ -1752,18 +1819,22 @@ class ConfigurationUi {
 				break;
 
 			case 'dutyRemindDays' :
+				$d->placeholder = s("Désactivé");
 				$d->append = s("jours avant la distribution");
 				break;
 
 			case 'dutyAlertDays' :
+				$d->placeholder = s("Désactivée");
 				$d->append = s("jours avant la distribution");
 				break;
 
 			case 'remindDistributionDays' :
+				$d->placeholder = s("Désactivé");
 				$d->append = s("jours avant la distribution");
 				break;
 
 			case 'remindPaymentDays' :
+				$d->placeholder = s("Désactivé");
 				$d->append = s("jours avant la distribution");
 				break;
 

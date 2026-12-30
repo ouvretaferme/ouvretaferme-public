@@ -67,6 +67,10 @@ class ProofUi {
 		return \structure\StructureUi::urlProofs().':zip?financialYear='.$eFinancialYear['id'];
 	}
 
+	public static function urlZipYear(int $year): string {
+		return \structure\StructureUi::urlProofs().':zip?year='.$year;
+	}
+
 	/** Le panneau « Corriger le justificatif », qui se referme sur l'écran que nomme `$origin`. */
 	public static function urlComplete(Proof $eProof, string $origin): string {
 		return \structure\StructureUi::urlConnected('/proof/proof:complete').'&id='.$eProof['id'].'&origin='.$origin;
@@ -78,24 +82,35 @@ class ProofUi {
 	 */
 	public static function getPilotageEntry(\structure\Structure $eStructure, ?string $homeNav): string {
 
-		if(
-			$eStructure->hasAccounting() === FALSE or
-			$eStructure->acceptProof() === FALSE or
-			$eStructure->canDepositProof() === FALSE or
-			$eStructure->canProof()
-		) {
+		if(self::hasPilotageEntry($eStructure) === FALSE) {
 			return '';
 		}
 
 		$h = '<div class="structure-tab-wrapper" id="structure-pilotage-proof">';
 			$h .= '<a href="'.self::urlMine($eStructure).'" class="structure-tab '.($homeNav === 'proof' ? 'selected' : '').'" data-home-nav="proof">';
 				$h .= '<span class="structure-tab-icon">'.\Asset::icon('paperclip').'</span>';
-				$h .= '<span class="structure-tab-label">'.s("Mes justificatifs").'</span>';
+				$h .= '<span class="structure-tab-label">'.self::getPilotageLabel().'</span>';
 			$h .= '</a>';
 		$h .= '</div>';
 
 		return $h;
 
+	}
+
+	/** L'entrée « Mes justificatifs » paraît-elle sous Bureau ? Le menu et la recherche le lisent ici. */
+	public static function hasPilotageEntry(\structure\Structure $eStructure): bool {
+
+		return (
+			$eStructure->hasAccounting() and
+			$eStructure->acceptProof() and
+			$eStructure->canDepositProof() and
+			$eStructure->canProof() === FALSE
+		);
+
+	}
+
+	public static function getPilotageLabel(): string {
+		return s("Mes justificatifs");
 	}
 
 	public function getFileName(File $eFile): string {
@@ -145,20 +160,36 @@ class ProofUi {
 
 	}
 
+	public static function getTooLarge(int $width, int $height): string {
+
+		return s("Image trop grande ({width} × {height} pixels), à découper ou à réduire", [
+			'width' => \util\TextUi::number($width),
+			'height' => \util\TextUi::number($height),
+		]);
+
+	}
+
 	/**
 	 * Le refus d'un fichier déjà déposé (CL-25) mène au justificatif qui le porte. Le message est
 	 * inséré dans un paragraphe par `Lime.Alert` : le lien est donc un `span`, mis en bloc par la
-	 * feuille.
+	 * feuille. Un justificatif de plusieurs pages peut avoir retrouvé celle-ci sans les autres : il reste
+	 * effacé, et n'a que sa page à montrer.
 	 */
 	public function getDuplicate(Proof $eProof): string {
 
-		$date = \util\DateUi::numeric($eProof['createdAt'], \util\DateUi::DATE);
+		$values = ['date' => \util\DateUi::numeric($eProof['createdAt'], \util\DateUi::DATE)];
 		$folder = self::getStoredFolderName($eProof);
+
+		if($eProof->isErased()) {
+			$label = ($folder === NULL) ? s("Aller au justificatif déposé le {date}", $values) : s("Aller au justificatif déposé le {date}, rangé dans {folder}", $values + ['folder' => $folder]);
+		} else {
+			$label = ($folder === NULL) ? s("Voir le justificatif déposé le {date}", $values) : s("Voir le justificatif déposé le {date}, rangé dans {folder}", $values + ['folder' => $folder]);
+		}
 
 		// L'espace sépare le lien du mot là où il suit en ligne ; dans un dépôt, le lien passe en bloc (`proof.css`)
 		$h = s("Doublon").' ';
 		$h .= '<span class="proof-deposit-link">';
-			$h .= '<a href="'.self::url($eProof).'">'.(($folder === NULL) ? s("Voir le justificatif du {date}", ['date' => $date]) : s("Voir le justificatif du {date}, rangé dans {folder}", ['date' => $date, 'folder' => $folder])).'</a>';
+			$h .= '<a href="'.self::urlView($eProof).'">'.$label.'</a>';
 		$h .= '</span>';
 
 		return $h;
@@ -327,7 +358,48 @@ class ProofUi {
 
 	}
 
-	public function getArchive(\Collection $cFinancialYear): \Panel {
+	/**
+	 * Une ligne par exercice, ou par année civile pour une structure qui n'a aucun exercice (`$years`,
+	 * `ExportLib::getYears()`).
+	 */
+	public function getArchive(bool $hasFinancialYear, \Collection $cFinancialYear, array $years): \Panel {
+
+		if($hasFinancialYear) {
+			$h = $cFinancialYear->empty() ? \main\DesignUi::getBlockEmpty(s("Aucun exercice ne contient de justificatif à archiver.")) : $this->getArchiveFinancialYears($cFinancialYear);
+		} else {
+			$h = ($years === []) ? \main\DesignUi::getBlockEmpty(s("Vous n'avez aucun justificatif à archiver.")) : $this->getArchiveYears($years);
+		}
+
+		return new \Panel(
+			id: 'panel-proof-archive',
+			title: s("Télécharger une archive"),
+			body: $h
+		);
+
+	}
+
+	protected function getArchiveYears(array $years): string {
+
+		$h = '<p>'.s("L'archive contient les justificatifs de l'année, rangés par mois ou dans leur dossier, et un tableur qui les décrit.").'</p>';
+
+		$rows = '';
+
+		foreach($years as $year) {
+
+			$cells = '<div><b>'.s("Année {value}", $year).'</b></div>';
+			$cells .= '<a href="'.self::urlZipYear($year).'" class="btn btn-outline-primary btn-sm" data-ajax-navigation="never">'.\Asset::icon('download').' '.s("Télécharger").'</a>';
+
+			$rows .= \main\DesignUi::getRow('div', $cells);
+
+		}
+
+		$h .= \main\DesignUi::getRows($rows);
+
+		return $h;
+
+	}
+
+	protected function getArchiveFinancialYears(\Collection $cFinancialYear): string {
 
 		$h = '<p>'.s("L'archive contient les justificatifs de l'exercice, rangés par mois ou dans leur dossier, et un tableur qui les décrit.").'</p>';
 
@@ -354,11 +426,7 @@ class ProofUi {
 
 		$h .= \main\DesignUi::getRows($rows);
 
-		return new \Panel(
-			id: 'panel-proof-archive',
-			title: s("Télécharger une archive"),
-			body: $h
-		);
+		return $h;
 
 	}
 
@@ -385,7 +453,7 @@ class ProofUi {
 	}
 
 	protected function getStorageRuleManagement(): string {
-		return s("L'offre Gestion conserve vos justificatifs {managementYears} ans après leur dépôt, puis les efface {eraseMonths} mois plus tard. Gardez-en une copie de votre côté.", [
+		return s("Avec l'offre Gestion, vos justificatifs sont conservés {managementYears} ans après leur dépôt, puis effacés {eraseMonths} mois plus tard. Gardez-en une copie de votre côté.", [
 			'eraseMonths' => ProofSetting::ERASE_DELAY_MONTHS,
 			'managementYears' => ProofSetting::STORAGE_YEARS_MANAGEMENT,
 		]);
@@ -405,7 +473,7 @@ class ProofUi {
 
 		$h = '<div class="util-block-info mt-1">';
 			$h .= '<div class="util-block-info-text">';
-				$h .= '<div class="util-block-info-title">'.s("Avec l'offre {offer}, vos justificatifs peuvent être lus automatiquement !", ['offer' => $offer['inline']]).'</div>';
+				$h .= '<div class="util-block-info-title">'.s("Avec l'offre {offer}, vos justificatifs sont lus automatiquement.", ['offer' => $offer['inline']]).'</div>';
 				$h .= '<div class="util-block-info-help">'.s("Tous vos justificatifs sont aussi conservés {storageYears} ans après leur dépôt, ceux déjà déposés compris, et vous pouvez les déposer par e-mail.", ['storageYears' => ProofSetting::STORAGE_YEARS]).'</div>';
 			$h .= '</div>';
 			if($eStructure->canManage()) {
@@ -421,6 +489,10 @@ class ProofUi {
 
 	public function getZipName(\financialYear\FinancialYear $eFinancialYear): string {
 		return s("justificatifs-{value}.zip", str_replace(' ', '', \financialYear\FinancialYearUi::getYear($eFinancialYear)));
+	}
+
+	public function getZipNameByYear(int $year): string {
+		return s("justificatifs-{value}.zip", $year);
 	}
 
 	// Un répertoire de l'archive par dossier, au nom que l'onglet lui donne (DO-9)
@@ -464,10 +536,17 @@ class ProofUi {
 
 	}
 
+	/**
+	 * Le tableau de l'archive, une fois ses fichiers écrits (`ExportLib::build()`). La colonne des pages à
+	 * vérifier n'y est que si un justificatif en a : elle resterait vide dans presque toutes les archives.
+	 */
 	public function getCsv(\Collection $cProof): array {
+
+		$hasUnread = $cProof->contains(fn(Proof $eProof) => $eProof['exportUnread'] !== []);
 
 		$lines = [[
 			s("Fichier"),
+			...($hasUnread ? [s("Pages à vérifier")] : []),
 			s("Nom d'origine"),
 			s("Déposé le"),
 			s("Date du justificatif"),
@@ -484,7 +563,9 @@ class ProofUi {
 		foreach($cProof as $eProof) {
 
 			$start = [
-				$eProof['exportPath'],
+				// Aucun nom de fichier de l'archive ne porte de barre verticale (`ExportLib::getPath()`)
+				implode(' | ', $eProof['exportFiles']),
+				...($hasUnread ? [implode(', ', $eProof['exportUnread'])] : []),
 				$eProof['fileName'],
 				\util\DateUi::numeric($eProof['createdAt'], \util\DateUi::DATE),
 				($eProof['date'] === NULL) ? '' : \util\DateUi::numeric($eProof['date'], \util\DateUi::DATE),
@@ -658,6 +739,7 @@ class ProofUi {
 				$h .= '<div class="util-deck-band">';
 					$h .= '<span>'.$this->getLink($eProof).'</span>';
 					$h .= '<span class="color-muted">'.\util\DateUi::numeric($eProof['createdAt'], \util\DateUi::DATE).'</span>';
+					$h .= $this->getViewButton($eProof, ' proof-folder-view');
 				$h .= '</div>';
 			}
 
@@ -703,6 +785,9 @@ class ProofUi {
 						$h .= '<span>'.$this->getInvoicingLink($purchase).'</span>';
 					}
 					$h .= '<span class="color-muted">'.\util\DateUi::numeric($purchase['createdAt'], \util\DateUi::DATE).'</span>';
+					if($purchase instanceof Proof) {
+						$h .= $this->getViewButton($purchase, ' proof-folder-view');
+					}
 				$h .= '</div>';
 			}
 
@@ -806,11 +891,14 @@ class ProofUi {
 
 	/**
 	 * Le nom d'un justificatif avec son picto devant, comme au livre journal : deux liens, pour que
-	 * l'espace qui les sépare ne se souligne pas.
+	 * l'espace qui les sépare ne se souligne pas. Il mène à la page, comme le rang des autres onglets de la liste,
+	 * l'œil qui le suit ouvrant le document (`getViewButton()`).
 	 */
 	protected function getLink(Proof $eProof): string {
 
-		return '<a href="'.self::url($eProof).'">'.\Asset::icon(self::getIconName($eProof['type'], $eProof['files'])).'</a>&nbsp;'.self::getOriginMark($eProof).'<a href="'.self::url($eProof).'" class="proof-name">'.encode(self::getName($eProof)).'</a>';
+		$url = self::url($eProof);
+
+		return '<a href="'.$url.'">'.\Asset::icon(self::getIconName($eProof['type'], $eProof['files'])).'</a>&nbsp;'.self::getOriginMark($eProof).'<a href="'.$url.'" class="proof-name">'.encode(self::getName($eProof)).'</a>';
 
 	}
 
@@ -1072,7 +1160,7 @@ class ProofUi {
 		}
 
 		$content .= ' '.($readOpen ?
-			s("{siteName} vous propose de rapprocher vos justificatifs de l'opération bancaire ou de l'opération de caisse qui semble correspondre, vous n'avez plus qu'à confirmer.") :
+			s("Pour chaque justificatif, l'opération bancaire ou de caisse qui semble correspondre vous est proposée, et vous confirmez le rapprochement.") :
 			s("Rapprochez chaque justificatif de l'opération bancaire, de l'opération de caisse ou de l'écriture comptable correspondante."));
 
 		return \main\DesignUi::getStartPoster(
@@ -1173,7 +1261,7 @@ class ProofUi {
 					$h .= '<div class="util-annotation util-table-stack-table-only">'.encode($eProof['fileName']).'</div>';
 				}
 			$h .= '</div>';
-			$h .= '<div class="proof-list-state"><div>'.$this->getMineState($eProof).'</div></div>';
+			$h .= '<div class="proof-list-state text-center"><div>'.$this->getMineState($eProof).'</div></div>';
 			$h .= '<div class="proof-list-document-date">'.(($eProof['date'] === NULL) ? self::getMissing($eProof) : \util\DateUi::numeric($eProof['date'], \util\DateUi::DATE)).'</div>';
 			$h .= '<div class="proof-list-date util-table-stack-table-only">'.\util\DateUi::numeric($eProof['createdAt'], \util\DateUi::DATE).'</div>';
 			$h .= '<div class="proof-list-amount text-end util-table-veil util-table-stack-action util-table-stack-action-strong">'.(($eProof['amount'] === NULL) ? self::getMissing($eProof) : \util\TextUi::money($eProof['amount'], $eProof->getCurrency())).'</div>';
@@ -1198,7 +1286,7 @@ class ProofUi {
 			return '<span class="badge badge-success">'.s("Rapproché").'</span>';
 		}
 
-		if($eProof->isBankStatement() and $eProof['bankImport']->notEmpty()) {
+		if($eProof['isStatement']) {
 			return '<span class="badge badge-neutral">'.s("Importé").'</span>';
 		}
 
@@ -1281,8 +1369,11 @@ class ProofUi {
 					if($eProof['amountDueForPayment'] !== NULL) {
 						$h .= '<dt>'.s("Versé").'</dt>';
 						$h .= '<dd>'.\util\TextUi::money($eProof['amountDueForPayment'], $eProof->getCurrency()).'</dd>';
-						$h .= '<dt>'.s("Frais et retenues").'</dt>';
-						$h .= '<dd>'.\util\TextUi::money($eProof->getPayoutRetained(), $eProof->getCurrency()).'</dd>';
+						// Ce que la plateforme retient se lit avec le montant brut, qui peut rester à compléter
+						if($eProof->getPayoutRetained() !== NULL) {
+							$h .= '<dt>'.s("Frais et retenues").'</dt>';
+							$h .= '<dd>'.\util\TextUi::money($eProof->getPayoutRetained(), $eProof->getCurrency()).'</dd>';
+						}
 					}
 				} else if($eProof->isPayslip()) {
 					if($eProof['amountDueForPayment'] !== NULL) {
@@ -1431,14 +1522,14 @@ class ProofUi {
 				if($check) {
 					$h .= '<td class="td-checkbox">';
 						if($batch) {
-							$h .= '<label>';
+							$h .= '<label class="util-list-press-all">';
 								$h .= new \util\FormUi()->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'onclick' => 'ProofList.toggleGroup(this)']);
 							$h .= '</label>';
 						}
 					$h .= '</td>';
 				}
 				// Les sept colonnes que la case laisse (`getListTableHead()`)
-				$h .= '<td colspan="7">'.$title.'</td>';
+				$h .= '<td colspan="7" class="util-list-press-title">'.$title.'</td>';
 			$h .= '</tr>';
 		$h .= '</tbody>';
 
@@ -1686,7 +1777,7 @@ class ProofUi {
 
 		$url = \invoicing\InvoicingUi::url($eInvoicing);
 
-		$h = '<tr id="proof-invoicing-'.$eInvoicing['id'].'" class="util-table-row-open">';
+		$h = '<tr id="proof-invoicing-'.$eInvoicing['id'].'" class="util-table-row-open '.\main\DesignUi::getListPressIdle('').'">';
 			if($check) {
 				$h .= '<td class="td-checkbox"></td>';
 			}
@@ -1776,7 +1867,7 @@ class ProofUi {
 	 */
 	public function getRow(Proof $eProof, bool $write, ?array $excerpt = NULL, ?string $tab = NULL): string {
 
-		return '<tr id="proof-row-'.$eProof['id'].'" class="util-table-row-open">'.$this->getRowCells($eProof, $write, $excerpt, $tab).'</tr>';
+		return '<tr id="proof-row-'.$eProof['id'].'" class="util-table-row-open '.\main\DesignUi::getListPressIdle($this->getRowCheck($eProof, $write, $tab)).'">'.$this->getRowCells($eProof, $write, $excerpt, $tab).'</tr>';
 
 	}
 
@@ -1784,7 +1875,7 @@ class ProofUi {
 	 * Les cellules d'un rang, aux colonnes de `getListTableHead()`, toutes rendues, vides au besoin, parce qu'une réponse
 	 * redessine le rang sans savoir quelles colonnes sa liste montre (`$tab` nul). La case, dès qu'on écrit sur un
 	 * justificatif actif, reste vide en vue « Immobilisations », qui n'a pas de barre ; la corbeille n'en a pas et
-	 * porte « Restaurer » à la place du dossier, et pas de roue. La flamme d'une suggestion de rapprochement a sa colonne, avant la
+	 * porte « Restaurer » à la place du dossier, et pas de roue, l'œil du document seul (`getRowActions()`). La flamme d'une suggestion de rapprochement a sa colonne, avant la
 	 * date au bureau, et dans la carte sur la rangée du nom, devant le montant (`proof.css`).
 	 *
 	 * Sous le nom, la ligne grise ne se lit qu'au bureau, comme la nature et le tiers de la carte d'une facture.
@@ -1799,7 +1890,7 @@ class ProofUi {
 		$h = '';
 
 		if($write and $trash === FALSE) {
-			$h .= '<td class="td-checkbox">'.(($tab === 'assets') ? '' : $this->getRowCheck($eProof)).'</td>';
+			$h .= '<td class="td-checkbox">'.$this->getRowCheck($eProof, $write, $tab).'</td>';
 		}
 
 		$reading = $eProof->isReading() ?
@@ -1873,9 +1964,9 @@ class ProofUi {
 
 		}
 
-		$gear = $trash ? '' : $this->getRowGear($eProof, $write);
+		$actions = $this->getRowActions($eProof, $write);
 
-		$h .= '<td class="td-min-content'.(($gear === '') ? '' : ' util-table-stack-action').'">'.$gear.'</td>';
+		$h .= '<td class="td-min-content text-end'.(($actions === '') ? '' : ' util-table-stack-action').'">'.$actions.'</td>';
 
 		// Au téléphone, le glissé du rang découvre « Écritures » et le dossier
 		if($trash === FALSE) {
@@ -1912,23 +2003,59 @@ class ProofUi {
 
 	}
 
-	/** La roue d'un rang, à toutes les largeurs, la corbeille séparée des autres gestes (`getRowGestures()`). */
+	/**
+	 * Le bout d'un rang : l'œil qui ouvre le document sans quitter la liste (`getPreviewPanel()`), puis la roue. Au
+	 * téléphone, où la carte n'a pas la place des deux, « Voir le justificatif » passe en tête de la roue ; un rang sans
+	 * roue y garde son œil.
+	 */
+	protected function getRowActions(Proof $eProof, bool $write): string {
+
+		$gear = ($eProof['status'] === Proof::DELETED) ? '' : $this->getRowGear($eProof, $write);
+
+		$view = $this->getViewButton($eProof, ($gear === '') ? '' : ' hide-sm-down');
+
+		if($view === '') {
+			return $gear;
+		}
+
+		// Dans leur propre bloc : un lien posé nu dans cette cellule est celui qui ouvre le rang (component.css)
+		return '<div>'.$view.(($gear === '') ? '' : ' '.$gear).'</div>';
+
+	}
+
+	/** L'œil qui ouvre le document sans quitter la liste, sur un rang ou dans la carte d'un dossier, sauf si son fichier est effacé. */
+	protected function getViewButton(Proof $eProof, string $class = ''): string {
+
+		if($eProof->isErased()) {
+			return '';
+		}
+
+		return '<a href="'.self::urlPreview($eProof).'" class="btn btn-only-icon btn-sm btn-outline-primary util-tooltip util-tooltip-end'.$class.'" data-tooltip="'.s("Voir le justificatif").'">'.\Asset::icon('eye').'<span class="util-icon-name">'.s("Voir le justificatif").'</span></a>';
+
+	}
+
+	/**
+	 * La roue d'un rang, à toutes les largeurs, la corbeille séparée des autres gestes (`getRowGestures()`). Un rang
+	 * sans geste n'en a pas.
+	 */
 	protected function getRowGear(Proof $eProof, bool $write): string {
 
-		$items = '';
+		$gestures = $this->getRowGestures($eProof, $write);
 
-		foreach($this->getRowGestures($eProof, $write) as $key => $gesture) {
+		if($gestures === []) {
+			return '';
+		}
 
-			if($key === 'delete' and $items !== '') {
+		$items = $eProof->isErased() ? '' : '<a href="'.self::urlPreview($eProof).'" class="dropdown-item hide-md-up">'.s("Voir le justificatif").'</a>'; // au bureau, l'œil du rang ; le CSS ne fait pas d'un bouton du rang une entrée de sa roue
+
+		foreach($gestures as $key => $gesture) {
+
+			if($key === 'delete' and count($gestures) > 1) {
 				$items .= '<div class="dropdown-divider"></div>';
 			}
 
 			$items .= '<a '.attrs($gesture['attributes'] + ['class' => 'dropdown-item']).(($gesture['quick'] === NULL) ? '' : ' '.$gesture['quick']).'>'.$gesture['label'].'</a>';
 
-		}
-
-		if($items === '') {
-			return '';
 		}
 
 		return \main\DesignUi::getGear($items, encode(self::getTitle($eProof)), 'btn-sm');
@@ -2043,11 +2170,12 @@ class ProofUi {
 	/**
 	 * La case de la barre de sélection, sur tout justificatif qu'on peut ranger. Ses jetons disent à la
 	 * barre ce que la sélection permet (`getBatch()`) : se rattacher à sa seule proposition, et perdre son
-	 * fichier en sortant de son dossier. Un justificatif qu'on ne range pas garde sa cellule, vide.
+	 * fichier en sortant de son dossier. Un justificatif qu'on ne range pas garde sa cellule, vide, comme en vue
+	 * « Immobilisations », qui n'a pas de barre.
 	 */
-	protected function getRowCheck(Proof $eProof): string {
+	protected function getRowCheck(Proof $eProof, bool $write, ?string $tab): string {
 
-		if($eProof->assertFolder() === FALSE) {
+		if($write === FALSE or $tab === 'assets' or $eProof->assertFolder() === FALSE) {
 			return '';
 		}
 
@@ -2307,6 +2435,11 @@ class ProofUi {
 			$gestures['writing'] = $gesture('accounting', s("Créer les écritures comptables"), 'journal-text', ['href' => \structure\StructureUi::urlConnected('/journal/operation:create').'&proof='.$eProof['id']]);
 		}
 
+		// La fiche seule sait si un relevé est ignoré (`BankStatementLib::fillProof()`), jamais la liste
+		if($origin === 'proof' and $eProof->canWrite() and $eProof->acceptBankStatement() and $eProof['isStatementIgnored']) {
+			$gestures['statement'] = $gesture('main', s("Importer le relevé"), 'bank', ['href' => self::url($eProof).'&statement=1']);
+		}
+
 		if($eProof->assertComplete() or $eProof->assertModify()) {
 			$gestures['correct'] = $gesture('main', s("Corriger"), 'pencil', ['href' => self::urlComplete($eProof, $origin)]);
 		}
@@ -2349,7 +2482,7 @@ class ProofUi {
 			$gestures['delete']['disabled'] = TRUE;
 			$gestures['delete']['more'] = match($deleteRefusal) {
 				'documented' => s("Une écriture repose sur ce justificatif"),
-				'attached' => $eProof->canWrite() ? s("Rapproché, annulez le rapprochement avant de le supprimer") : s("Rapproché par la structure, il ne se supprime plus"),
+				'attached' => $eProof->canWrite() ? s("Ce justificatif est rapproché, annulez le rapprochement avant de le supprimer") : s("La structure a rapproché ce justificatif, vous ne pouvez plus le supprimer"),
 				'declared' => s("Déclaré dans la demande de remboursement de la {declaration}", ['declaration' => new \vat\RefundUi()->getDeclarationName($eProof['cDeclarationProof']->first()['declaration'])]),
 			};
 		}
@@ -2453,12 +2586,12 @@ class ProofUi {
 
 		[$title, $text] = match($tab) {
 			'todo' => [s("Aucun nouveau justificatif"), ''],
-			'attached' => [s("Aucun justificatif rapproché"), s("Un justificatif rapproché d'une opération bancaire, d'une ligne de caisse ou d'une écriture se retrouve ici.")],
-			'statements' => [s("Aucun relevé bancaire"), s("Vous retrouvez ici les relevés bancaires partis dans les imports de la banque.")],
+			'attached' => [s("Aucun justificatif rapproché"), ''],
+			'statements' => [s("Aucun relevé bancaire"), ''],
 			'trash' => [s("La corbeille est vide"), s("Les justificatifs dans la corbeille sont définitivement supprimés au bout de {value} jours. Vous pouvez les restaurer avant leur suppression définitive.", ProofSetting::TRASH_DAYS)],
 			Proof::INSURANCE, Proof::PAYROLL, Proof::LOAN, Proof::LEASE, 'customFolder' => [s("Aucun justificatif dans ce dossier"), ''],
-			'purchases' => [s("Aucun justificatif d'achat"), s("Un justificatif lu comme un achat, ou déposé ici, se retrouve avec vos factures électroniques reçues.")],
-			'assets' => [s("Aucun justificatif pour vos immobilisations"), s("Un justificatif rapproché d'une immobilisation, ou d'une écriture qui la concerne, se retrouve ici.")],
+			'purchases' => [s("Aucun justificatif d'achat"), ''],
+			'assets' => [s("Aucun justificatif pour vos immobilisations"), ''],
 		};
 
 		return \main\DesignUi::getBlockEmpty($title, $text);
@@ -2729,7 +2862,14 @@ class ProofUi {
 			$extra .= '<div class="font-sm">';
 				$values = ['name' => encode(self::getName($eProof)), 'date' => \util\DateUi::numeric($eProof['createdAt'], \util\DateUi::DATE)];
 				$folder = self::getStoredFolderName($eProof);
-				$extra .= '<a href="'.self::url($eProof).'">'.(($folder === NULL) ? s("Au justificatif {name} du {date}", $values) : s("Au justificatif {name} du {date}, rangé dans {folder}", $values + ['folder' => $folder])).'</a>';
+				// Un justificatif dont une page manque encore reste effacé, et n'a que sa page à montrer (`FileLib::giveBack()`)
+				if($eProof->isErased()) {
+					$label = ($folder === NULL) ? s("Aller au justificatif {name} déposé le {date}", $values) : s("Aller au justificatif {name} déposé le {date}, rangé dans {folder}", $values + ['folder' => $folder]);
+				} else {
+					$label = ($folder === NULL) ? s("Voir le justificatif {name} déposé le {date}", $values) : s("Voir le justificatif {name} déposé le {date}, rangé dans {folder}", $values + ['folder' => $folder]);
+				}
+
+				$extra .= '<a href="'.self::urlView($eProof).'">'.$label.'</a>';
 			$extra .= '</div>';
 
 			$state = \Asset::icon('arrow-counterclockwise').' '.s("Fichier rendu");
@@ -2765,11 +2905,14 @@ class ProofUi {
 	/**
 	 * L'aperçu du fichier. Un PDF s'affiche dans une `iframe`, que le navigateur lit avec sa propre
 	 * visionneuse ; une photo dans une image, ses pages en vignettes dessous. Un fichier effacé laisse
-	 * sa place, à la même forme, avec sa date (NC-A). `$origin` dit où l'aperçu est montré : seule la
-	 * fenêtre de la fiche (`read`, `getPreviewPanel()`) retire et ajoute des pages, et elle pose le
-	 * téléchargement du PDF au-dessus du document, la page d'une photo à côté de ce qui la commande.
+	 * sa place, à la même forme, avec sa date (NC-A). `$origin` dit où l'aperçu est montré : la fenêtre du
+	 * document (`getPreviewPanel()`) pose le téléchargement du PDF au-dessus du document, la page d'une photo à
+	 * côté de ce qui la commande, et seule celle de la fiche (`read`, et non `view`) retire et ajoute des pages. L'autre
+	 * mène à la fiche, par un bouton sur la ligne du téléchargement d'un PDF, au-dessus d'une photo.
 	 */
 	public function getPreview(Proof $eProof, string $origin): string {
+
+		$panel = in_array($origin, ['read', 'view']);
 
 		$kind = match($eProof['type']) {
 			Proof::PDF => 'util-preview-pdf',
@@ -2792,8 +2935,8 @@ class ProofUi {
 				$h .= '<iframe src="'.self::urlContent($eProof).'"></iframe>';
 			$h .= '</div>';
 
-			if($origin === 'read') {
-				return $this->getDownload($eProof, 'mb-1').$h;
+			if($panel) {
+				return '<div class="flex-justify-space-between flex-align-center mb-1 proof-preview-head">'.$this->getDownload($eProof, 'mb-0').(($origin === 'view') ? $this->getPreviewGo($eProof, ' proof-preview-go') : '').'</div>'.$h;
 			}
 
 			return $h.$this->getDownload($eProof);
@@ -2819,9 +2962,9 @@ class ProofUi {
 		$pages .= \main\DesignUi::getPreviews($items, class: 'mt-1'.($eProof['files'] === 1 ? ' hide' : ''));
 
 		// À la lecture, la page ouverte se lit à gauche, et son téléchargement et les autres pages dans la colonne de côté,
-		// avec le geste qui en ajoute
-		if($origin === 'read') {
-			return \main\DesignUi::getLayoutAside($open, $pages.$this->getAddPages($eProof), NULL, attributes: ['class' => 'proof-pages']);
+		// avec, depuis la fiche, le geste qui en ajoute
+		if($panel) {
+			return (($origin === 'view') ? $this->getPreviewGo($eProof, ' mb-1') : '').\main\DesignUi::getLayoutAside($open, $pages.(($origin === 'read') ? $this->getAddPages($eProof) : ''), NULL, attributes: ['class' => 'proof-pages']);
 		}
 
 		return '<div class="proof-pages">'.$open.$pages.'</div>';
@@ -2841,7 +2984,7 @@ class ProofUi {
 
 		$h = '<p class="'.$margin.' proof-download">';
 			$h .= '<a href="'.self::urlDownload($eProof).'" data-ajax-download class="proof-name">'.\Asset::icon('download').' '.encode($eProof['fileName']).'</a> ';
-			$h .= '<span class="color-muted">'.$weight.'</span>';
+			$h .= '<span class="color-muted proof-download-weight">'.$weight.'</span>';
 		$h .= '</p>';
 
 		return $h;
@@ -2863,9 +3006,18 @@ class ProofUi {
 
 	}
 
+	/** Les vignettes du dépôt en cours que le justificatif n'a plus, retirées d'ici ou d'un autre onglet : toutes s'il est parti. */
+	public static function getDepositGoneSelector(Proof $eProof): string {
+
+		$ids = $eProof->empty() ? [] : $eProof['cFile']->getIds();
+
+		return '#proof-deposit .proof-deposit-current [data-proof-file]'.implode('', array_map(fn(int $id) => ':not([data-proof-file="'.$id.'"])', $ids));
+
+	}
+
 	/**
 	 * Une page en vignette. Dans la fiche et les panneaux de rattachement, elle passe en grand quand
-	 * on la touche (`ProofPages`). Sa croix ne paraît que dans la fiche, confirmée, et dans le
+	 * on la touche (`ProofPages`). Sa croix ne paraît que dans la fenêtre ouverte de la fiche, confirmée, et dans le
 	 * justificatif en cours du dépôt, sans confirmation puisque rien n'y est terminé.
 	 */
 	public function getPage(File $eFile, string $origin, bool $selected = FALSE): string {
@@ -2903,7 +3055,7 @@ class ProofUi {
 					s("Ce justificatif n'a qu'une page, il sera supprimé avec elle. Retirer la page ?") :
 					s("Retirer la page {value} de ce justificatif ?", $eFile['position']);
 
-				$remove = \main\DesignUi::getPreviewsRemove($name, ['data-ajax' => $url, 'post-id' => $eFile['id'], 'post-origin' => 'read', 'data-confirm' => $confirm]);
+				$remove = \main\DesignUi::getPreviewsRemove($name, ['data-ajax' => $url, 'post-id' => $eFile['id'], 'post-proof' => $eFile['proof']['id'], 'post-origin' => 'read', 'data-confirm' => $confirm]);
 
 			}
 
@@ -2915,7 +3067,7 @@ class ProofUi {
 
 	/**
 	 * Une page en attente de sa réponse, recopiée par `ProofDeposit` et `ProofPages` : refusée, elle
-	 * garde sa place avec le message et se retire par sa croix, sans requête.
+	 * reste sous les autres avec le message et se retire par sa croix, sans requête.
 	 */
 	protected function getPageTemplate(): string {
 
@@ -2980,11 +3132,11 @@ class ProofUi {
 	 * le poids que nginx laisse passer, et les refus qui ne viennent pas de PHP.
 	 */
 	protected function getSendAttributes(): string {
-		return 'data-size-max="'.ProofSetting::UPLOAD_SIZE.'" data-too-big="'.encode(self::getTooBig('{size}')).'" data-server-error="'.encode(s("Refusé par le serveur")).'" data-photo-size="'.ProofSetting::PHOTO_SIZE.'" data-photo-weight="'.ProofSetting::MAX_SIZE.'" data-photo-quality="'.ProofSetting::PHOTO_QUALITY.'"';
+		return 'data-size-max="'.ProofSetting::UPLOAD_SIZE.'" data-too-big="'.encode(self::getTooBig('{size}')).'" data-server-error="'.encode(s("Refusé par le serveur")).'" data-photo-size="'.ProofSetting::PHOTO_SIZE.'" data-photo-side="'.ProofSetting::PHOTO_SIDE.'" data-photo-weight="'.ProofSetting::MAX_SIZE.'" data-photo-quality="'.ProofSetting::PHOTO_QUALITY.'"';
 	}
 
 	public static function getLimit(): string {
-		return p("Un justificatif porte {value} page au plus.", "Un justificatif porte {value} pages au plus.", ProofSetting::MAX_FILES);
+		return p("Un justificatif compte {value} page au plus.", "Un justificatif compte {value} pages au plus.", ProofSetting::MAX_FILES);
 	}
 
 	public static function getPages(int $files): string {
@@ -3041,7 +3193,7 @@ class ProofUi {
 		// le tiers et la référence se lisent dans la fiche (`getPresentation()`)
 		$state = self::getNatureBadge($eProof).' '.$this->getReadState($eProof);
 
-		$h = '<div id="proof-read-header">';
+		$h = '<div id="proof-read-header" data-proof="'.$eProof['id'].'">';
 			$h .= \main\DesignUi::getPageHeader(
 				s("Justificatif"),
 				state: $state,
@@ -3144,7 +3296,7 @@ class ProofUi {
 		$h = '';
 
 		if($eProof->isErased() === FALSE) {
-			$h .= \main\DesignUi::getDiscLink(s("Voir le justificatif"), 'eye', ['href' => self::urlPreview($eProof)]);
+			$h .= \main\DesignUi::getDiscLink(s("Voir le justificatif"), 'eye', ['href' => self::urlPreview($eProof, read: TRUE)]);
 		}
 
 		foreach($this->getGestures($eProof, $acceptStorage, 'proof') as $key => $gesture) {
@@ -3165,8 +3317,23 @@ class ProofUi {
 
 	}
 
-	public static function urlPreview(Proof $eProof): string {
-		return \structure\StructureUi::urlConnected('/proof/proof:preview').'&id='.$eProof['id'];
+	/** La fenêtre du document (`getPreviewPanel()`), `$read` quand elle s'ouvre de la fiche. */
+	public static function urlPreview(Proof $eProof, bool $read = FALSE): string {
+		return \structure\StructureUi::urlConnected('/proof/proof:preview').'&id='.$eProof['id'].($read ? '&read=1' : '');
+	}
+
+	/**
+	 * Où mène un justificatif nommé hors de sa liste et de sa fiche : la fenêtre de son document, « Voir le
+	 * justificatif », ou sa page, « Aller au justificatif », quand son fichier est effacé et n'a plus de fenêtre. Un lien
+	 * qui conduit à un geste de la fiche garde `url()`.
+	 */
+	public static function urlView(Proof $eProof): string {
+		return $eProof->isErased() ? self::url($eProof) : self::urlPreview($eProof);
+	}
+
+	/** Le libellé de ce lien, quand il ne nomme pas le justificatif (`urlView()`). */
+	public static function getViewLabel(Proof $eProof): string {
+		return $eProof->isErased() ? s("Aller au justificatif") : s("Voir le justificatif");
 	}
 
 	public static function urlCompare(Proof $eProof, string $source): string {
@@ -3175,17 +3342,28 @@ class ProofUi {
 
 	/**
 	 * La fenêtre du document : le PDF à la hauteur de la fenêtre, sous la ligne qui le télécharge, ou la page d'une
-	 * photo en grand, ses vignettes et leurs croix à côté, avec l'ajout de pages (`getPreview()`, origine `read`).
+	 * photo en grand, ses vignettes à côté (`getPreview()`). Ouverte de la fiche (`$read`), elle retire et ajoute des
+	 * pages. Partout ailleurs elle ne fait que lire, la réponse de ces gestes redessinant la fiche, et son bouton mène
+	 * à la page, qui les porte tous.
 	 */
-	public function getPreviewPanel(Proof $eProof): \Panel {
+	public function getPreviewPanel(Proof $eProof, bool $read): \Panel {
 
 		return new \Panel(
 			id: 'panel-proof-preview',
-			title: encode(self::getTitle($eProof)),
+			title: '<span class="proof-name">'.encode(self::getTitle($eProof)).'</span>',
 			subTitle: $this->getPanelSubTitle($eProof),
-			body: '<div id="proof-read-preview">'.$this->getPreview($eProof, 'read').'</div>'
+			body: '<div id="proof-read-preview">'.$this->getPreview($eProof, $read ? 'read' : 'view').'</div>'
 		);
 
+	}
+
+	/**
+	 * Le bouton qui mène de la fenêtre à la page. Elle peut s'ouvrir d'un panneau qui est lui-même au-dessus de la fiche,
+	 * l'annulation d'un rapprochement ou la saisie d'une écriture : le bouton se retire alors dans le navigateur, seul à
+	 * savoir quelle page est dessous (`ProofPreview.here()`).
+	 */
+	protected function getPreviewGo(Proof $eProof, string $class = ''): string {
+		return '<a href="'.self::url($eProof).'" class="btn btn-outline-primary'.$class.'" onrender="ProofPreview.here(this, '.$eProof['id'].')">'.s("Aller au justificatif").'</a>';
 	}
 
 	/** « Facture d'achat · 1 836,00 € · 14/08/2026 », ce que la personne reconnaît du document, sans ce qui manque. */
@@ -3370,7 +3548,7 @@ class ProofUi {
 		$h = '<div id="proof-read-presentation" style="order: var(--util-layout-aside-rank-record)"'.$reading.'>';
 			$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.$this->getPresentation($eProof, $acceptRead).'</ul>', fit: 'wide');
 			if($eProof['cashReceiptsUnmatched']) {
-				$h .= \main\DesignUi::getCallout('info', s("Ce justificatif n'écrit rien dans votre livre des recettes. C'est son règlement qui y entre, quand vous enregistrez l'opération bancaire, ou quand vous importez la ligne validée de votre cahier de caisse."), 'mt-1');
+				$h .= \main\DesignUi::getCallout('info', s("Ce justificatif n'est pas inscrit dans votre livre des recettes. Son règlement y est inscrit quand vous enregistrez l'opération bancaire ou importez la ligne validée de votre cahier de caisse."), 'mt-1');
 			}
 			$h .= $this->getThirdPartyCashflow($eProof);
 			$h .= $this->getAutoLiquidationInfo($eProof);
@@ -3382,71 +3560,154 @@ class ProofUi {
 	}
 
 	/**
-	 * Où est allé un relevé bancaire (`BankStatementLib::send()`) : l'import qu'il a fait naître, avec ce que sa lecture
-	 * en dit et le lien vers les imports du compte ; ou ce qui l'a retenu, avec le choix du compte où l'envoyer.
+	 * Où en est l'import d'un relevé bancaire (`BankStatementLib::send()`) : ce que la lecture en dit et le lien vers les
+	 * imports du compte, ou ce qui l'a retenu, avec le choix du compte où l'importer.
 	 */
 	protected function getBankStatement(Proof $eProof): string {
 
-		if($eProof->isBankStatement() === FALSE) {
+		if($eProof->isBankStatement() === FALSE or $eProof['isStatementIgnored']) {
 			return '';
 		}
 
-		$eImport = $eProof['eBankImport'];
-
-		if($eImport->notEmpty()) {
-
-			$text = s("Ce relevé est parti dans les imports de {account}.", ['account' => encode(new \bank\BankAccountUi()->getName($eImport['account']))]);
-			$text .= ' '.match($eImport['status']) {
-				\bank\Import::PROCESSING => s("Sa lecture est en cours."),
-				\bank\Import::FULL => s("Ses opérations sont importées."),
-				\bank\Import::PARTIAL => s("Une partie de ses opérations est importée, l'import du compte attend votre choix pour le reste."),
-				\bank\Import::NONE => s("Ses opérations étaient déjà importées."),
-				\bank\Import::ERROR => s("Son import a échoué."),
-				\bank\Import::REFUSED => \bank\ImportUi::p('refusal')->values[$eImport['refusal']],
-			};
-
-			$link = '<a href="'.\structure\StructureUi::urlConnected('/banque/imports').'&id='.$eImport['account']['id'].'">'.s("Voir les imports du compte").'</a>';
-
-			$tone = ($eImport['status'] === \bank\Import::REFUSED or $eImport['status'] === \bank\Import::ERROR) ? 'warning' : 'info';
-
-			return \main\DesignUi::getCallout($tone, '<p>'.$text.'</p>'.$link.$this->getBankStatementForm($eProof), 'mt-1');
-
+		if($eProof['eBankImport']->notEmpty()) {
+			return $this->getBankStatementImport($eProof);
 		}
 
 		if($eProof['bankImport']->notEmpty()) {
-			$text = s("Ce relevé est parti dans les imports de la banque, qui n'en gardent plus la trace.");
-		} else if($eProof['bankImportRefusal'] === NULL) {
-			$text = s("Ce relevé part dans les imports de la banque.");
-		} else {
-			$text = self::p('bankImportRefusal')->values[$eProof['bankImportRefusal']];
+			return \main\DesignUi::getCallout('warning', '<p>'.s("L'import de ce relevé a été supprimé.").'</p>'.$this->getBankStatementForm($eProof), 'mt-1', $this->getBankStatementAttributes($eProof));
 		}
 
-		return \main\DesignUi::getCallout(($eProof['bankImportRefusal'] === NULL) ? 'info' : 'warning', '<p>'.$text.'</p>'.$this->getBankStatementForm($eProof), 'mt-1');
+		$refusal = $eProof['bankImportRefusal'];
+
+		// Le relevé d'un expéditeur à valider attend dès sa réception, avant que la file ne l'écrive
+		if($refusal === NULL and $eProof['isSenderValidated'] === FALSE) {
+			$refusal = Proof::ACCOUNT;
+		}
+
+		// Rouvert par « Importer le relevé », il attend de nouveau son compte
+		if($refusal === Proof::IGNORED) {
+			$refusal = Proof::ACCOUNT;
+		}
+
+		if($refusal !== NULL and $refusal !== Proof::ACCOUNT) {
+
+			// Le même fichier serait refusé de nouveau : la raison suffit
+			$isFinal = in_array($refusal, [Proof::REAL_SERVICE, Proof::TEST, Proof::SIZE, Proof::FORMAT, Proof::LOCKED, Proof::PAGES], TRUE);
+
+			return \main\DesignUi::getCallout('warning', '<p>'.self::p('bankImportRefusal')->values[$refusal].'</p>'.($isFinal ? $this->getBankStatementIgnore($eProof) : $this->getBankStatementForm($eProof)), 'mt-1', $this->getBankStatementAttributes($eProof));
+
+		}
+
+		// À la corbeille ou sans son fichier, le relevé n'attend plus rien
+		if($eProof->acceptBankStatement() === FALSE) {
+			return '';
+		}
+
+		if($refusal === NULL) {
+			return \main\DesignUi::getCallout('info', '<p>'.s("L'import de ce relevé va commencer.").'</p>', 'mt-1');
+		}
+
+		if($eProof->canWrite() === FALSE) {
+			return \main\DesignUi::getCallout('info', '<p>'.s("Seul un utilisateur qui gère la comptabilité peut importer ce relevé.").'</p>', 'mt-1');
+		}
+
+		$h = '<h3>'.s("Ce justificatif est un relevé bancaire").'</h3>';
+
+		if($eProof['cBankAccount']->empty()) {
+			$h .= '<p>'.s("Créez un compte bancaire pour importer ce relevé.").'</p>';
+		}
+
+		$h .= $this->getBankStatementForm($eProof);
+
+		return \main\DesignUi::getCallout('todo', $h, 'mt-1', $this->getBankStatementAttributes($eProof));
+
+	}
+
+	protected function getBankStatementImport(Proof $eProof): string {
+
+		$eImport = $eProof['eBankImport'];
+		$args = ['account' => '<b>'.encode(new \bank\BankAccountUi()->getName($eImport['account'])).'</b>'];
+
+		$text = match($eImport['status']) {
+			\bank\Import::PROCESSING => s("L'import de ce relevé sur {account} est en cours.", $args),
+			\bank\Import::FULL => s("Ce relevé est importé sur {account}.", $args),
+			// Un relevé dont tout attend un choix est partiel sans avoir rien importé (`StatementReadLib::getStatus()`)
+			\bank\Import::PARTIAL => ($eImport['result']['imported'] === []) ? s("Aucune nouvelle opération n'a été importée sur {account}.", $args) : s("Une partie de ce relevé est importée sur {account}.", $args),
+			\bank\Import::NONE => s("Aucune nouvelle opération n'a été importée sur {account}.", $args),
+			\bank\Import::ERROR => s("L'import de ce relevé sur {account} a échoué.", $args),
+			\bank\Import::REFUSED => s("L'import de ce relevé sur {account} a été refusé.", $args).' '.\bank\ImportUi::p('refusal')->values[$eImport['refusal']],
+		};
+
+		if($eImport['status'] === \bank\Import::PARTIAL and $eImport->hasPending() and $eProof->canWrite()) {
+			$text .= ' '.(($eImport['result']['imported'] === []) ? s("Choisissez les opérations à importer.") : s("Choisissez les autres opérations à importer."));
+		}
+
+		$link = '<a href="'.\structure\StructureUi::urlConnected('/banque/imports').'&id='.$eImport['account']['id'].'">'.s("Voir les imports du compte").'</a>';
+
+		$tone = ($eImport['status'] === \bank\Import::REFUSED or $eImport['status'] === \bank\Import::ERROR) ? 'warning' : 'info';
+
+		return \main\DesignUi::getCallout($tone, '<p>'.$text.'</p>'.$link.$this->getBankStatementForm($eProof), 'mt-1', $this->getBankStatementAttributes($eProof));
 
 	}
 
 	/**
-	 * Le choix du compte où envoyer le relevé, tant qu'il n'est parti dans aucun import que la banque garde : la page ne
-	 * pose les comptes (`BankStatementLib::fillProof()`) que dans ce cas, et pour qui gère la comptabilité.
+	 * Le choix du compte où importer le relevé, celui de son IBAN présélectionné, tant qu'il n'est parti dans aucun import
+	 * que la banque garde : la page ne pose les comptes (`BankStatementLib::fillProof()`) que dans ce cas, et pour qui gère
+	 * la comptabilité. Un relevé reçu par e-mail nomme son expéditeur, à vérifier. La phrase sur les prochains relevés ne
+	 * vaut que pour le compte de l'IBAN, et `ProofStatement` la masque dès qu'un autre est choisi. Sans compte à choisir,
+	 * il reste « Ignorer ».
 	 */
 	protected function getBankStatementForm(Proof $eProof): string {
 
-		if($eProof['cBankAccount']->empty() or $eProof->acceptBankStatement() === FALSE) {
+		if($eProof->acceptBankStatement() === FALSE) {
 			return '';
+		}
+
+		if($eProof['cBankAccount']->empty()) {
+			return $this->getBankStatementIgnore($eProof);
+		}
+
+		if($eProof['email']->notEmpty()) {
+
+			$h = '<p>'.s("Vous pouvez l'envoyer directement en import de votre compte bancaire. Pour cela, vérifiez que l'adresse de l'expéditeur est la vôtre ou celle de votre banque : {email}. Ensuite, vérifiez le compte bancaire sur lequel réaliser l'import et validez.", ['email' => '<b class="text-break">'.encode($eProof['email']['fromEmail']).'</b>']).'</p>';
+
+			if($eProof['isStatementNext']) {
+				$h .= '<p data-proof-statement-next>'.s("Tous les prochains relevés envoyés par cet expéditeur et avec cet IBAN seront automatiquement importés sur votre compte bancaire.").'</p>';
+			}
+
+		} else {
+			$h = '<p>'.s("Vous pouvez l'envoyer directement en import de votre compte bancaire. Pour cela, vérifiez le compte bancaire sur lequel réaliser l'import et validez.").'</p>';
 		}
 
 		$form = new \util\FormUi();
 
-		$h = $form->openAjax(\structure\StructureUi::urlConnected('/proof/proof:doBankStatement'));
+		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/proof/proof:doBankStatement'));
 			$h .= $form->hidden('id', $eProof);
 			$h .= $form->group(s("Compte bancaire"), $form->select('bankAccount', $eProof['cBankAccount']->makeArray(function(\bank\BankAccount $eBankAccount, &$key) {
 				$key = $eBankAccount['id'];
 				return new \bank\BankAccountUi()->getName($eBankAccount);
-			})));
-			$h .= $form->group(content: $form->submit(s("Envoyer aux imports")));
+			}), $eProof['eBankAccountIban']));
+			$h .= $form->group(content: '<div class="flex-buttons">'.$form->submit(s("Valider")).$this->getBankStatementIgnore($eProof).'</div>');
 		$h .= $form->close();
 
 		return $h;
+
+	}
+
+	protected function getBankStatementIgnore(Proof $eProof): string {
+
+		if($eProof['isStatementIgnorable'] === FALSE) {
+			return '';
+		}
+
+		return '<a data-ajax="'.\structure\StructureUi::urlConnected('/proof/proof:doIgnoreBankStatement').'" post-id="'.$eProof['id'].'" class="btn btn-outline-primary">'.s("Ignorer").'</a>';
+
+	}
+
+	/** Le compte de l'IBAN du relevé, que `ProofStatement` compare au compte choisi. */
+	protected function getBankStatementAttributes(Proof $eProof): array {
+
+		return $eProof['eBankAccountIban']->empty() ? [] : ['data-proof-statement' => $eProof['eBankAccountIban']['id']];
 
 	}
 
@@ -3935,13 +4196,7 @@ class ProofUi {
 
 	}
 
-	/** La TVA déduite sans facture, avec l'écriture qui la porte à modifier (Q2). */
-	public function getDeductibleVatWarning(string $text, \journal\Operation $eOperation): string {
-
-		return $this->getOperationVatBlock('util-warning', $text, $eOperation);
-
-	}
-
+	/** L'écriture passée sans TVA dont le justificatif en porte une, avec son lien de modification tant qu'elle se modifie. */
 	protected function getWithoutProofVatBlock(Proof $eProof): string {
 
 		$eOperation = $eProof['eOperationCharge'];
@@ -3951,27 +4206,15 @@ class ProofUi {
 		}
 
 		$text = s("L'écriture de cette opération a été passée sans TVA déduite. Le justificatif porte {vat} de TVA.", ['vat' => \util\TextUi::money($eProof['vat'], $eProof->getCurrency())]);
-
-		return $this->getOperationVatBlock('util-block-warning mb-1', $text, $eOperation);
-
-	}
-
-	/** Une TVA à corriger sur une écriture, avec son lien de modification tant qu'elle se modifie. */
-	protected function getOperationVatBlock(string $blockClass, string $text, \journal\Operation $eOperation): string {
-
 		$button = NULL;
 
-		if($eOperation->notEmpty()) {
-
-			if($eOperation->assertUpdateFromRead()) {
-				$button = '<a href="'.\structure\StructureUi::urlConnected('/journal/operation:update').'&id='.$eOperation['id'].'" class="btn btn-sm btn-outline-primary">'.s("Modifier l'écriture").'</a>';
-			} else if($eOperation->canWrite()) {
-				$text .= ' '.s("Elle ne peut plus être modifiée.");
-			}
-
+		if($eOperation->assertUpdateFromRead()) {
+			$button = '<a href="'.\structure\StructureUi::urlConnected('/journal/operation:update').'&id='.$eOperation['id'].'" class="btn btn-sm btn-outline-primary">'.s("Modifier l'écriture").'</a>';
+		} else if($eOperation->canWrite()) {
+			$text .= ' '.s("Elle ne peut plus être modifiée.");
 		}
 
-		$h = '<div class="'.$blockClass.'">';
+		$h = '<div class="util-block-warning mb-1">';
 			$h .= '<p>'.$text.'</p>';
 			if($button !== NULL) {
 				$h .= '<div class="flex-buttons">'.$button.'</div>';
@@ -4063,7 +4306,10 @@ class ProofUi {
 		if($eProof->isPayoutStatement()) {
 			if($eProof['amountDueForPayment'] !== NULL) {
 				$h .= \main\DesignUi::getRecordItem(s("Versé"), \util\TextUi::money($eProof['amountDueForPayment'], $eProof->getCurrency()));
-				$h .= \main\DesignUi::getRecordItem(s("Frais et retenues"), \util\TextUi::money($eProof->getPayoutRetained(), $eProof->getCurrency()));
+				// Ce que la plateforme retient se lit avec le montant brut, qui peut rester à compléter
+				if($eProof->getPayoutRetained() !== NULL) {
+					$h .= \main\DesignUi::getRecordItem(s("Frais et retenues"), \util\TextUi::money($eProof->getPayoutRetained(), $eProof->getCurrency()));
+				}
 			}
 		} else if($eProof->isPayslip()) {
 			if($eProof['amountDueForPayment'] !== NULL) {
@@ -4325,7 +4571,9 @@ class ProofUi {
 
 	/**
 	 * Une structure qui n'est pas redevable ne déclare pas la TVA dans Ouvretaferme, mais doit celle d'une
-	 * pièce autoliquidée sans la déduire (CGI, art. 283, 2 et 293 E, I) : la fiche le lui dit.
+	 * pièce autoliquidée sans la déduire (CGI, art. 283, 2 ; repris au 1er janvier 2027 par CIBS, art. L215-5 ;
+	 * CGI, art. 293 E, I ; repris au 1er janvier 2027 par CIBS, art. L221-4, et CIBS, art. L233-21) : la fiche
+	 * le lui dit.
 	 */
 	protected function getAutoLiquidationInfo(Proof $eProof): string {
 
@@ -4335,7 +4583,7 @@ class ProofUi {
 
 		$h = '<div class="util-block-info mt-1">';
 			$h .= '<h4>'.s("Vous devez la TVA de cette facture").'</h4>';
-			$h .= '<p>'.s("Le fournisseur ne vous facture pas la TVA, vous la devez à sa place. Déclarez-la et payez-la sur une déclaration de TVA (formulaire 3310-CA3). Pour un service, c'est celle du mois de la prestation, ou du mois de l'acompte s'il a été versé avant. Pour un bien, c'est celle du mois qui suit la livraison, ou du mois de la facture si elle a été émise avant le 15 de ce mois. Elle ne se déduit pas. Cette déclaration demande un numéro de TVA intracommunautaire, que vous obtenez auprès de votre service des impôts des entreprises.").'</p>';
+			$h .= '<p>'.s("Le fournisseur ne vous facture pas la TVA, vous la devez à sa place. Déclarez-la et payez-la sur une déclaration de TVA (formulaire 3310-CA3). Pour un service, c'est celle du mois de la prestation, ou du mois de l'acompte s'il a été versé avant. Pour un bien, c'est celle du mois qui suit la livraison, ou du mois de la facture si elle a été émise avant le 15 de ce mois. Vous ne pouvez pas la déduire. Cette déclaration demande un numéro de TVA intracommunautaire, que vous obtenez auprès de votre service des impôts des entreprises.").'</p>';
 		$h .= '</div>';
 
 		return $h;
@@ -4413,18 +4661,34 @@ class ProofUi {
 
 	/**
 	 * Sous le montant, une ligne grise par taux, comme le total d'une vente. Une pièce autoliquidée ne
-	 * facture aucune TVA : la ligne le dit, avec la TVA due au taux normal pour une structure qui la
-	 * déclare (`WritingLib::getAutoLiquidationDue()`).
+	 * facture aucune TVA : la ligne le dit, avec la TVA due à chaque taux
+	 * (`WritingLib::getAutoLiquidationDue()`), que la structure soit redevable ou non.
 	 */
 	protected function getVatLines(Proof $eProof, string $empty): string {
 
 		if($eProof->isAutoLiquidated()) {
 
-			if($eProof['isVatRequired'] and $eProof['autoLiquidationDue'] !== NULL) {
-				return s("TVA autoliquidée, {amount} à {rate} %", ['amount' => \util\TextUi::money($eProof['autoLiquidationDue']['amount'], $eProof->getCurrency()), 'rate' => \util\TextUi::number($eProof['autoLiquidationDue']['rate'], NULL)]);
+			if($eProof['autoLiquidationDue'] === []) {
+				return s("TVA autoliquidée");
 			}
 
-			return s("TVA autoliquidée");
+			$lines = [];
+
+			foreach($eProof['autoLiquidationDue'] as $due) {
+
+				$amount = \util\TextUi::money($due['amount'], $due['currency']);
+
+				if($due['rate'] === NULL) {
+					$lines[] = s("TVA autoliquidée, {amount}", ['amount' => $amount]);
+				} else if($due['isRateToCheck']) {
+					$lines[] = s("TVA autoliquidée, {amount} à {rate} %, taux à vérifier", ['amount' => $amount, 'rate' => \util\TextUi::number($due['rate'], NULL)]);
+				} else {
+					$lines[] = s("TVA autoliquidée, {amount} à {rate} %", ['amount' => $amount, 'rate' => \util\TextUi::number($due['rate'], NULL)]);
+				}
+
+			}
+
+			return implode('<br/>', $lines);
 
 		}
 
@@ -4837,14 +5101,18 @@ class ProofUi {
 						$h .= '</td>';
 						$h .= '<td>'.$this->getBadgeLabel($badge, $label, \util\DateUi::numeric($date)).'</td>';
 						$h .= '<td class="text-end">'.\util\TextUi::money($amount).'</td>';
-						$h .= '<td class="text-center td-vertical-align-top" rowspan="2">'.$ui->confidence($eSuggestion['confidence']).'</td>';
-						$h .= $this->getSuggestionCells($eSuggestion, hide: 'hide-sm-down');
-						$h .= '<td rowspan="2"></td>';
+						$h .= '<td class="text-center">'.$ui->confidence($eSuggestion['confidence']).'</td>';
+						$h .= $this->getSuggestionCells($eSuggestion, 1, 'hide-sm-down');
+						$h .= '<td></td>';
 					$h .= '</tr>';
 
+					// Les gestes couvrent le libellé, le montant et la confiance, que le téléphone montre aussi : une cellule
+					// visible qui couvrirait les critères, masqués au téléphone, leur rendrait une largeur prise au libellé
 					$h .= '<tr>';
 						$h .= '<td class="hide-sm-down"></td>';
-						$h .= '<td colspan="2">'.$this->getSuggestionActions($eSuggestion, 'read').'</td>';
+						$h .= '<td colspan="3">'.$this->getSuggestionActions($eSuggestion, 'read').'</td>';
+						$h .= '<td colspan="'.count(self::SUGGESTION_REASONS).'" class="hide-sm-down"></td>';
+						$h .= '<td></td>';
 					$h .= '</tr>';
 
 				$h .= '</tbody>';
@@ -4905,8 +5173,11 @@ class ProofUi {
 	 * ajoute : il ouvre « Corriger le justificatif », qui se referme sur la page. Un justificatif proposé est
 	 * pris à l'onglet à traiter, qui écarte les rattachés (`ProofLib::getTodoSql()`), et la correction vaut alors la modification (`Proof::acceptEdit()`).
 	 * Chaque geste porte sa clé (`accept`, `reject`, `correct`), qui permet à un appelant d'en ranger un à part.
+	 *
+	 * Au livre des recettes, « Rapprocher et enregistrer » écrit aussi l'opération (`\proof\WritingLib::getAtOnce()`) :
+	 * il poste le formulaire de `getSuggestionAllocate()` rendu au même `$place`, qui porte le compte.
 	 */
-	public function getSuggestionGestures(Suggestion $eSuggestion, string $origin): array {
+	public function getSuggestionGestures(Suggestion $eSuggestion, string $origin, string $place = 'row'): array {
 
 		$post = [
 			'post-id' => $eSuggestion['proof']['id'],
@@ -4914,8 +5185,18 @@ class ProofUi {
 			'post-origin' => $origin,
 		];
 
+		$urlAccept = \structure\StructureUi::urlConnected('/proof/proof:doAccept');
+
+		// « Rapprocher et enregistrer » n'existe que pour une ligne qui s'écrit d'un clic : une saisie qui reste à faire
+		// au panneau laisse le seul rapprochement
+		if($eSuggestion['allocate'] === NULL or $eSuggestion['allocate']['panel']) {
+			$accept = ['label' => s("Rapprocher"), 'attributes' => ['data-ajax' => $urlAccept] + $post];
+		} else {
+			$accept = ['label' => s("Rapprocher et enregistrer"), 'attributes' => ['data-ajax-submit' => $urlAccept, 'data-ajax-target' => '#'.self::getSuggestionAllocateId($eSuggestion, $origin, $place)]];
+		}
+
 		$gestures = [
-			'accept' => ['label' => s("Rapprocher"), 'icon' => 'hand-thumbs-up', 'disabled' => FALSE, 'attributes' => ['data-ajax' => \structure\StructureUi::urlConnected('/proof/proof:doAccept')] + $post + ['data-waiter' => s("Rapprochement en cours...")]],
+			'accept' => ['label' => $accept['label'], 'icon' => 'hand-thumbs-up', 'disabled' => FALSE, 'attributes' => $accept['attributes'] + ['data-waiter' => s("Rapprochement en cours...")]],
 			'reject' => ['label' => s("Ignorer"), 'icon' => 'hand-thumbs-down', 'disabled' => FALSE, 'attributes' => ['data-ajax' => \structure\StructureUi::urlConnected('/proof/proof:doReject')] + $post + ['data-confirm' => self::getRejectConfirm(), 'data-waiter' => s("Enregistrement en cours...")]],
 		];
 
@@ -4925,6 +5206,74 @@ class ProofUi {
 
 		return $gestures;
 
+	}
+
+	/**
+	 * Ce que « Rapprocher et enregistrer » écrit au livre, sous la proposition : le compte, que la personne change
+	 * sur place, et la TVA déduite, celle que l'écriture reprend de la lecture. Le formulaire porte la proposition,
+	 * et le geste le poste (`getSuggestionGestures()`). `$place` sépare deux rendus d'une même proposition sur la
+	 * page, la ligne de la table et la feuille du téléphone, dont chaque geste poste le sien.
+	 */
+	public function getSuggestionAllocate(Suggestion $eSuggestion, string $origin, string $place = 'row'): string {
+
+		$allocate = $eSuggestion['allocate'];
+
+		if($allocate === NULL or $allocate['panel']) {
+			return '';
+		}
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax(\structure\StructureUi::urlConnected('/proof/proof:doAccept'), ['id' => self::getSuggestionAllocateId($eSuggestion, $origin, $place), 'class' => 'util-stack util-stack-xs']);
+
+			$h .= $form->hidden('id', $eSuggestion['proof']);
+			$h .= $form->hidden('suggestion', $eSuggestion);
+			$h .= $form->hidden('origin', $origin);
+			$h .= $form->hidden('allocate', 1);
+
+			// La recherche se borne aux charges que le livre reçoit de la banque, dans l'exercice de la date du paiement
+			$h .= $form->dynamicField(new \journal\Operation(['account' => $allocate['eAccount']]), 'accountNumber', function(\PropertyDescriber $d) use($allocate) {
+				$d->name = 'account';
+				$d->wrapper = 'account';
+				$d->placeholder = s("Compte...");
+				$d->autocompleteBody = [
+					'date' => $allocate['input']['paymentDate'],
+					'fromBank' => 1,
+					'classPrefixes[0]' => (string)\account\AccountSetting::CHARGE_ACCOUNT_CLASS,
+				];
+			});
+
+			$h .= '<div class="util-annotation">'.$this->getSuggestionAllocateVat($allocate).'</div>';
+
+		$h .= $form->close();
+
+		return $h;
+
+	}
+
+	/** La TVA que l'écriture déduit, taux par taux quand la pièce en porte plusieurs. */
+	public function getSuggestionAllocateVat(array $allocate): string {
+
+		$vat = $allocate['vat'];
+
+		if($vat === []) {
+			return s("Aucune TVA déduite");
+		}
+
+		$total = \util\TextUi::money($allocate['vatTotal']);
+
+		if(count($vat) === 1) {
+			return s("TVA déduite {amount} à {rate} %", ['amount' => $total, 'rate' => \util\TextUi::number($vat[0]['rate'], NULL)]);
+		}
+
+		$rates = array_map(fn(array $line) => s("{amount} à {rate} %", ['amount' => \util\TextUi::money($line['amount']), 'rate' => \util\TextUi::number($line['rate'], NULL)]), $vat);
+
+		return s("TVA déduite {amount}, soit {rates}", ['amount' => $total, 'rates' => implode(', ', $rates)]);
+
+	}
+
+	public static function getSuggestionAllocateId(Suggestion $eSuggestion, string $origin, string $place): string {
+		return 'proof-allocate-'.$origin.'-'.$place.'-'.$eSuggestion['id'];
 	}
 
 	public function getSuggestionActions(Suggestion $eSuggestion, string $origin): string {
@@ -4937,7 +5286,9 @@ class ProofUi {
 
 		$h .= '</div>';
 
-		return $h;
+		$form = $this->getSuggestionAllocate($eSuggestion, $origin);
+
+		return ($form === '') ? $h : '<div class="util-stack util-stack-xs">'.$form.$h.'</div>';
 
 	}
 
@@ -4946,7 +5297,7 @@ class ProofUi {
 	 * avec le verbe du bouton qu'elle suit.
 	 */
 	protected static function getRejectConfirm(): string {
-		return s("Confirmez-vous ignorer cette proposition ? Elle ne vous sera plus jamais faite.");
+		return s("Ignorer cette proposition ? Elle ne vous sera plus faite.");
 	}
 
 	protected function getReject(Suggestion $eSuggestion, string $origin): string {
@@ -5115,7 +5466,7 @@ class ProofUi {
 		}
 
 		if($h === '' and $searching) {
-			return $this->getCandidateEmpty(s("Aucune écriture à rapprocher.").' '.s("Une écriture issue d'une opération bancaire ou d'une ligne de caisse se justifie par cette opération."), $eProof['ratable']);
+			return $this->getCandidateEmpty(s("Aucune écriture à rapprocher.").' '.s("Rapprochez le justificatif de l'opération bancaire ou de la ligne de caisse dont vient l'écriture."), $eProof['ratable']);
 		}
 
 		return $h;
@@ -5639,7 +5990,7 @@ class ProofUi {
 
 	/**
 	 * Les justificatifs d'une opération bancaire dans la liste des opérations : une icône nue dans la colonne
-	 * d'état, qui ouvre le justificatif, ou la page de l'opération quand il y en a plusieurs. Leurs gestes sont
+	 * d'état, qui ouvre le document (`urlView()`), ou la page de l'opération quand il y en a plusieurs. Leurs gestes sont
 	 * sur cette page (`getCashflowDiscs()`, `getCashflowSections()`).
 	 *
 	 * @return list<string>
@@ -5649,7 +6000,7 @@ class ProofUi {
 		[$cLink] = $this->getCashflowLinks($eCashflow);
 
 		if($cLink->count() === 1) {
-			return [\bank\CashflowUi::getLinkIcon(self::url($cLink->first()['proof']), 'paperclip', encode(self::getName($cLink->first()['proof'])))];
+			return [\bank\CashflowUi::getLinkIcon(self::urlView($cLink->first()['proof']), 'paperclip', encode(self::getName($cLink->first()['proof'])))];
 		}
 
 		if($cLink->count() > 1) {
@@ -5680,7 +6031,7 @@ class ProofUi {
 	}
 
 	/**
-	 * La section des justificatifs sur la page d'une opération bancaire : un rang par justificatif, qui l'ouvre, et
+	 * La section des justificatifs sur la page d'une opération bancaire : un rang par justificatif, dont le nom ouvre le document, et
 	 * son détachement au bout. Sans justificatif propre, ceux des écritures lettrées avec l'opération, qui se
 	 * détachent de leur écriture et non d'ici.
 	 */
@@ -5729,7 +6080,12 @@ class ProofUi {
 						}
 
 						$h .= '<tr class="util-list-row">';
-							$h .= '<td class="util-list-subject"><a href="'.self::url($eProof).'">'.encode(self::getName($eProof)).'</a></td>';
+							$h .= '<td class="util-list-subject">';
+								$h .= '<a href="'.self::urlView($eProof).'">'.encode(self::getName($eProof)).'</a>';
+								if($eProof->isErased()) {
+									$h .= '<div class="util-annotation">'.s("Justificatif non conservé").'</div>';
+								}
+							$h .= '</td>';
 							$h .= '<td data-label="'.s("Date").'">'.\util\DateUi::numeric($eProof->getDate(), \util\DateUi::DATE).'</td>';
 							$h .= '<td class="text-end" data-label="'.s("Montant").'">'.(($amount === NULL) ? self::getMissing($eProof) : \util\TextUi::money($amount, $eProof->getCurrency())).'</td>';
 							$h .= '<td class="td-min-content text-end">'.$detach.'</td>';
@@ -5910,6 +6266,31 @@ class ProofUi {
 	}
 
 	/**
+	 * Les mêmes gestes sur la fiche d'une écriture : un disque pour le rattachement, sur l'écriture ou sur la seule opération
+	 * dont elle est issue, et les autres pour « Plus d'actions ».
+	 *
+	 * @return array{disc: string, items: string}
+	 */
+	public function getOperationRecordActions(\journal\Operation $eOperation): array {
+
+		$url = $this->getOperationAttachUrl($eOperation);
+		$cProofOperation = $eOperation['cProofOperation'];
+		$sourceItems = $this->getOperationSourceItems($eOperation);
+
+		if($url === '' and $eOperation['cCashflowSource']->count() + $eOperation['cCashSource']->count() === 1) {
+			$url = $this->getAttachUrl($eOperation['cCashflowSource']->notEmpty() ? $eOperation['cCashflowSource']->first() : $eOperation['cCashSource']->first());
+			$cProofOperation = new \Collection();
+			$sourceItems = '';
+		}
+
+		return [
+			'disc' => ($url === '') ? '' : \main\DesignUi::getDiscLink($this->getAttachLabel($cProofOperation), 'file-earmark-arrow-up', ['href' => $url]),
+			'items' => $sourceItems.new OperationMissingUi()->getActions($eOperation),
+		];
+
+	}
+
+	/**
 	 * Les entrées qui rattachent un justificatif à un groupe : sur le groupe lui-même, puis sur chaque opération
 	 * bancaire et chaque ligne de caisse dont il est issu.
 	 */
@@ -5958,7 +6339,7 @@ class ProofUi {
 		$label = \Asset::icon('paperclip').' <span class="proof-tag-name">'.encode(self::getName($eProof)).'</span>';
 
 		if(($gestures and $eLink->canDelete() and $eLink->acceptCreate()) === FALSE) {
-			return '<a href="'.self::url($eProof).'" class="btn btn-badge btn-xs badge badge-proof proof-tag">'.$label.'</a>';
+			return '<a href="'.self::urlView($eProof).'" class="btn btn-badge btn-xs badge badge-proof proof-tag">'.$label.'</a>';
 		}
 
 		$h = '<a class="btn btn-badge btn-xs badge badge-proof dropdown-toggle proof-tag" data-dropdown="bottom-start">'.$label.'</a>';
@@ -5969,7 +6350,7 @@ class ProofUi {
 					$h .= '<br /><span class="font-xs color-muted">'.self::getJoinedDate($eLink).'</span>';
 				}
 			$h .= '</div>';
-			$h .= '<a href="'.self::url($eProof).'" class="dropdown-item">'.s("Voir le justificatif").'</a>';
+			$h .= '<a href="'.self::urlView($eProof).'" class="dropdown-item">'.self::getViewLabel($eProof).'</a>';
 
 			$detach = $this->getDetachItem($eLink, s("Annuler le rapprochement"), $detachMore);
 
@@ -6004,7 +6385,7 @@ class ProofUi {
 		$h = '<a class="btn btn-badge btn-xs badge badge-proof dropdown-toggle proof-tag" data-dropdown="top-start">'.\Asset::icon('paperclip').' <span class="proof-tag-name">'.encode(self::getName($eProof)).'</span></a>';
 		$h .= '<div class="dropdown-list">';
 			$h .= '<div class="dropdown-title proof-name">'.encode(self::getName($eProof)).'</div>';
-			$h .= '<a href="'.self::url($eProof).'" class="dropdown-item">'.s("Voir le justificatif").'</a>';
+			$h .= '<a href="'.self::urlView($eProof).'" class="dropdown-item">'.self::getViewLabel($eProof).'</a>';
 			$h .= '<label for="'.$inputId.'" class="dropdown-item">'.s("Remplacer").'</label>';
 			$h .= '<div class="dropdown-divider"></div>';
 			$h .= '<a class="dropdown-item" data-proof-unlink="'.$eProof['id'].'">'.s("Retirer").'</a>';
@@ -6015,8 +6396,8 @@ class ProofUi {
 	}
 
 	/**
-	 * Au-delà de trois, une seule étiquette (CL-10) : son menu nomme chaque justificatif, qui s'ouvre
-	 * sur sa fiche, où il se détache.
+	 * Au-delà de trois, une seule étiquette (CL-10) : son menu nomme chaque justificatif, dont le document
+	 * s'ouvre. Il se détache sur sa page.
 	 */
 	protected function getTagMany(\Collection $cLink, int $count): string {
 
@@ -6029,7 +6410,7 @@ class ProofUi {
 			$h .= '<div class="dropdown-title">'.$label.'</div>';
 
 			foreach($cLink as $eLink) {
-				$h .= '<a href="'.self::url($eLink['proof']).'" class="dropdown-item">';
+				$h .= '<a href="'.self::urlView($eLink['proof']).'" class="dropdown-item">';
 					$h .= '<div class="util-item-label proof-name">'.encode(self::getName($eLink['proof'])).'</div>';
 					$h .= '<div class="util-item-more">'.s("Déposé le {value}", \util\DateUi::numeric($eLink['proof']['createdAt'], \util\DateUi::DATE)).'</div>';
 				$h .= '</a>';
@@ -6297,7 +6678,7 @@ class ProofUi {
 
 	}
 
-	public function updateProofStatus(\bank\Cashflow|\cash\Cash $eElement): \Panel {
+	public function updateProofStatus(\bank\Cashflow|\cash\Cash $eElement, bool $hasVat): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -6313,10 +6694,8 @@ class ProofUi {
 
 		$h = $header;
 
-		if($eElement['vatDeductible'] > 0.0) {
-			$h .= $this->getDeductibleVatWarning(s("L'écriture de cette opération déduit {value} de TVA sans facture.", \util\TextUi::money($eElement['vatDeductible'])), $eElement['eOperationVat']);
-		} else {
-			$h .= \main\DesignUi::getCallout('info', s("Sans justificatif, la TVA de cette dépense ne se déduit pas. Passée en charge, elle reste comptée comme non justifiée."));
+		if($hasVat) {
+			$h .= \main\DesignUi::getCallout('info', self::getVatAdvice());
 		}
 
 		$h .= $form->openAjax($url);
@@ -6348,8 +6727,11 @@ class ProofUi {
 	 * `$cLinkDetachable` : les rattachements qui peuvent se détacher. Un rattachement retenu reste en tête,
 	 * coché et éteint, mais sa case ne poste rien : il n'est pas une sélection, et le pied ne le compte
 	 * pas, sans quoi il offrirait un envoi que la page refuse (`Proof::attach.empty`).
+	 *
+	 * `$tosFeature` : la dernière version des CGU n'est pas acceptée, et le dépôt de la zone, qui part à la lecture,
+	 * l'accepte (`getAttachDeposit()`).
 	 */
-	public function attach(Cashflow|Cash|Operation|Asset $eLink, \Collection $cLink, \Collection $cLinkDetachable, \Collection $cSuggestion, \Collection $cSuggestionChecked, ?float $operationAmount = NULL, \Collection $cProof = new \Collection()): \Panel {
+	public function attach(Cashflow|Cash|Operation|Asset $eLink, \Collection $cLink, \Collection $cLinkDetachable, \Collection $cSuggestion, \Collection $cSuggestionChecked, ?float $operationAmount = NULL, \Collection $cProof = new \Collection(), bool $tosFeature = FALSE): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -6424,7 +6806,7 @@ class ProofUi {
 				$h .= '</div>';
 			$h .= '</div>';
 
-			$h .= $this->getAttachDeposit($target, $value, ($eLink instanceof Asset) ? $eLink['asset'] : new \asset\Asset());
+			$h .= $this->getAttachDeposit($target, $value, ($eLink instanceof Asset) ? $eLink['asset'] : new \asset\Asset(), $tosFeature);
 
 		$h .= $form->close();
 
@@ -6451,7 +6833,7 @@ class ProofUi {
 	 * pas de pied, le geste qui termine étant « Rattacher » (R-43) : elle liste le fichier qui part, et
 	 * le justificatif déposé la quitte pour entrer coché en tête de la liste (`ProofAttach.deposit()`).
 	 */
-	public function getAttachDeposit(string $target, int|string $value, \asset\Asset $eAsset = new \asset\Asset()): string {
+	public function getAttachDeposit(string $target, int|string $value, \asset\Asset $eAsset = new \asset\Asset(), bool $tosFeature = FALSE): string {
 
 		$form = new \util\FormUi();
 
@@ -6490,6 +6872,10 @@ class ProofUi {
 				$h .= \main\DropUi::getHead($text, '', s("Choisir un fichier"), $form, 'content', $fileAttributes([]), FALSE);
 				$h .= \main\DropUi::getList();
 			$h .= '</div>';
+
+			if($tosFeature) {
+				$h .= new \user\TosUi()->getFeature(\user\Tos::PROOF);
+			}
 
 			$h .= $this->getDepositRowTemplate();
 
@@ -6918,7 +7304,7 @@ class ProofUi {
 		$h = '<div class="util-block stick-xs">';
 			$h .= '<dl class="util-presentation util-presentation-2">';
 				$h .= '<dt>'.s("Justificatif").'</dt>';
-				$h .= '<dd><a href="'.self::url($eProof).'">'.\Asset::icon(self::getIconName($eProof['type'], $eProof['files'])).' '.encode(self::getName($eProof)).'</a></dd>';
+				$h .= '<dd><a href="'.self::urlView($eProof).'">'.\Asset::icon(self::getIconName($eProof['type'], $eProof['files'])).' '.encode(self::getName($eProof)).'</a></dd>';
 				$h .= '<dt>'.$targetName.'</dt>';
 				$h .= '<dd>'.$targetValue.'</dd>';
 
@@ -6986,11 +7372,14 @@ class ProofUi {
 
 		}
 
+		// Sa durée de conservation passée, le fichier ne survit pas au détachement : l'encart le dit, la liste se tait.
+		$isErasableOnDetach = ($eLink instanceof Operation and $eLink['isErasableWithoutOperation']);
+
 		$h .= '<div class="mt-2">';
-			$h .= \main\DesignUi::getWeigh('info', 'paperclip', s("Annuler le rapprochement du justificatif"), NULL, $consequences, [s("<b>Le fichier</b> ne sera pas supprimé.")], TRUE);
+			$h .= \main\DesignUi::getWeigh('info', 'paperclip', s("Annuler le rapprochement du justificatif"), NULL, $consequences, $isErasableOnDetach ? [] : [s("<b>Le fichier</b> ne sera pas supprimé.")], TRUE);
 		$h .= '</div>';
 
-		if($eLink instanceof Operation and $eLink['isErasableWithoutOperation']) {
+		if($isErasableOnDetach) {
 			$h .= '<div class="util-block-warning mt-1">'.s("Si vous annulez ce rapprochement, ce justificatif ne sera plus conservé, car sa durée de conservation, fixée par l'offre au moment de son dépôt, est passée. Son fichier sera effacé.").'</div>';
 		}
 
@@ -7006,7 +7395,14 @@ class ProofUi {
 
 	}
 
-	public function getWithoutProofTreatmentField(\util\FormUi $form, \bank\Cashflow|\cash\Cash $eElement, array $withoutProof, ?string $treatment = NULL, string $name = 'missingTreatment', array $attributes = []): string {
+	/** L'avis affiché à une structure redevable de la TVA : la TVA d'une dépense sans justificatif reste son choix. */
+	public static function getVatAdvice(): string {
+
+		return s("Il n'est pas recommandé de déduire la TVA sans justificatif.");
+
+	}
+
+	public function getWithoutProofTreatmentField(\util\FormUi $form, \bank\Cashflow|\cash\Cash $eElement, array $withoutProof, bool $hasVat, ?string $treatment = NULL, string $name = 'missingTreatment', array $attributes = []): string {
 
 		$period = $withoutProof['isCivil'] ? s("cette année") : s("sur l'exercice");
 
@@ -7029,13 +7425,13 @@ class ProofUi {
 			],
 			[
 				'value' => \proof\WithoutProofLib::CHARGE,
-				'label' => \util\FormUi::radioOption(s("Une charge sans TVA déduite"), s("{value} {period} avec celle-ci", ['value' => \util\TextUi::money($withoutProof['cumul']), 'period' => $period]), $cumulClass),
+				'label' => \util\FormUi::radioOption(s("Une charge"), s("{value} de charges sans justificatif {period}", ['value' => \util\TextUi::money($withoutProof['cumul']), 'period' => $period]), $cumulClass),
 			],
 		];
 
 		return $form->group(
 			s("Sans justificatif").\util\FormUi::asterisk().\util\FormUi::info($this->getTagStatus($eElement, FALSE)),
-			$form->radios($name, $values, $treatment, attributes: ['required' => TRUE] + $attributes),
+			$form->radios($name, $values, $treatment, attributes: ['required' => TRUE] + $attributes).($hasVat ? \util\FormUi::info(self::getVatAdvice()) : ''),
 			['data-wrapper' => $name]
 		);
 
@@ -7175,7 +7571,7 @@ class ProofUi {
 
 	private function getVignette(Proof $eProof, string $details): string {
 
-		$link = '<a href="'.self::url($eProof).'">'.encode(self::getName($eProof)).'</a>';
+		$link = '<a href="'.self::urlView($eProof).'">'.encode(self::getName($eProof)).'</a>';
 
 		return \main\DesignUi::getVignette('div', self::getIcon($eProof['type'], $eProof['files']), '<div>'.$link.$details.'</div>');
 
@@ -7223,7 +7619,8 @@ class ProofUi {
 	/**
 	 * À l'engagement, l'opération bancaire ne fait que régler une facture : l'écran dit pourquoi ni le compte
 	 * ni les montants ne sont repris, et mène à la saisie de la facture quand c'est elle qui manque. Un
-	 * justificatif seul donne encore son tiers et son numéro de pièce (`CashflowUi::getAllocate()`).
+	 * justificatif seul donne encore son tiers et son numéro de pièce (`CashflowUi::getAllocate()`), et c'est tout ce qui
+	 * se dit d'une facture dont la date fait douter (`isYearDoubted`).
 	 */
 	private function getWritingInvoiceFirst(array $proofWriting): string {
 
@@ -7254,6 +7651,10 @@ class ProofUi {
 			$taken = $isInvoice ? s("Rien n'est repris de cette facture.") : s("Rien n'est repris du justificatif.");
 		}
 
+		if($proofWriting['isYearDoubted']) {
+			return \main\DesignUi::getCallout('info', $taken, 'mt-1');
+		}
+
 		$reason = match($proofWriting['refusal']) {
 			\preaccounting\BankLib::REASON_PROOF_INVOICE => s("À l'engagement, elle est d'abord enregistrée au compte de son fournisseur, puis l'opération bancaire la règle."),
 			\preaccounting\BankLib::REASON_PROOF_SCHEDULE => $scheduleReason,
@@ -7261,8 +7662,10 @@ class ProofUi {
 			\preaccounting\BankLib::REASON_THIRD_PARTY_INVOICE => s("Ce fournisseur a déjà des factures enregistrées, et une charge passée ici pourrait compter deux fois celle que l'opération règle."),
 			\preaccounting\BankLib::REASON_INVOICE_PAYMENTS,
 			\preaccounting\BankLib::REASON_INVOICE_SEVERAL,
-			\preaccounting\BankLib::REASON_THIRD_PARTY_UNCERTAIN,
-			\preaccounting\BankLib::REASON_ACCRUAL_ACCOUNT => s("À l'engagement, la charge est enregistrée avec la facture, que l'opération bancaire ne fait que régler."),
+			\preaccounting\BankLib::REASON_THIRD_PARTY_UNCERTAIN => s("À l'engagement, la charge est enregistrée avec la facture, que l'opération bancaire ne fait que régler."),
+			\preaccounting\BankLib::REASON_ACCRUAL_ACCOUNT => s("À l'engagement, une vente ou une immobilisation est enregistrée à la date de sa facture. Enregistrez d'abord la facture, puis attribuez l'opération au compte du client ou du fournisseur."),
+			\preaccounting\BankLib::REASON_ACCRUAL_DISPOSAL => s("À l'engagement, le produit d'une cession est enregistré à la date de la cession. Enregistrez d'abord la cession de l'immobilisation, puis attribuez l'opération au compte 462."),
+			\preaccounting\BankLib::REASON_ACCRUAL_GRANT => s("Une subvention à recevoir est déjà au journal. Si cette opération en est le versement, attribuez l'opération au compte 441."),
 		};
 
 		$text = $taken.' '.$reason;
@@ -7479,15 +7882,15 @@ class ProofUi {
 		$date = \util\DateUi::numeric($eCashflow['date'], \util\DateUi::DATE);
 
 		if($proofWriting['isInstallment']) {
-			$text = s("Le règlement de l'opération bancaire du {date} est enregistré avec l'échéance, au 401 contre la banque, et la solde.", ['date' => $date]);
+			$text = s("L'opération bancaire du {date} sera enregistrée avec l'échéance, au 401 contre la banque, et l'échéance sera soldée.", ['date' => $date]);
 		} else if($proofWriting['accrual']) {
 			$text = $proofWriting['credit']
-				? s("Le remboursement de l'opération bancaire du {date} s'enregistrera avec l'avoir, au 401 contre la banque, et le soldera.", ['date' => $date])
-				: s("Le règlement de l'opération bancaire du {date} s'enregistrera avec la facture, au 401 contre la banque, et la soldera.", ['date' => $date]);
+				? s("L'opération bancaire du {date} sera enregistrée avec l'avoir, au 401 contre la banque, et l'avoir sera soldé.", ['date' => $date])
+				: s("L'opération bancaire du {date} sera enregistrée avec la facture, au 401 contre la banque, et la facture sera soldée.", ['date' => $date]);
 		} else {
 			$text = $proofWriting['credit']
-				? s("L'avoir s'enregistrera contre la banque, remboursé par l'opération bancaire du {date}.", ['date' => $date])
-				: s("La charge s'enregistrera contre la banque, payée par l'opération bancaire du {date}.", ['date' => $date]);
+				? s("L'avoir sera enregistré contre la banque, remboursé par l'opération bancaire du {date}.", ['date' => $date])
+				: s("La charge sera enregistrée contre la banque, payée par l'opération bancaire du {date}.", ['date' => $date]);
 		}
 
 		$hidden = ($proofWriting['payer'] === \proof\WritingLib::CASHFLOW) ? '' : ' hide';
@@ -7514,7 +7917,7 @@ class ProofUi {
 		}
 
 		$text = match($proofWriting['cashflowAbsence']) {
-			\proof\WritingLib::ABSENCE_SEVERAL => s("L'opération bancaire rattachée porte aussi d'autres justificatifs, ou ce justificatif est rattaché à plusieurs opérations."),
+			\proof\WritingLib::ABSENCE_SEVERAL => s("D'autres justificatifs sont aussi rattachés à l'opération bancaire, ou ce justificatif est rattaché à plusieurs opérations."),
 			\proof\WritingLib::ABSENCE_ALLOCATED => s("L'opération bancaire rattachée a déjà ses écritures."),
 			\proof\WritingLib::ABSENCE_DIRECTION => $proofWriting['credit']
 				? s("L'opération bancaire rattachée est une sortie d'argent, elle ne rembourse pas cet avoir.")
@@ -7524,8 +7927,8 @@ class ProofUi {
 				'cashflow' => \util\TextUi::money(abs($eCashflow['amount'])),
 			]),
 			\proof\WritingLib::ABSENCE_LINES => s("Les montants du justificatif ne sont pas repris, l'opération bancaire ne peut donc pas le régler ici."),
-			\proof\WritingLib::ABSENCE_METHOD => s("L'opération bancaire rattachée n'a pas encore de moyen de paiement, que son règlement demande."),
-			\proof\WritingLib::ABSENCE_FINANCIAL_YEAR => s("L'opération bancaire du {date} ne tombe pas dans l'exercice où s'enregistre la facture.", [
+			\proof\WritingLib::ABSENCE_METHOD => s("L'opération bancaire rattachée n'a pas encore de moyen de paiement."),
+			\proof\WritingLib::ABSENCE_FINANCIAL_YEAR => s("L'opération bancaire du {date} n'est pas dans l'exercice du justificatif.", [
 				'date' => \util\DateUi::numeric($eCashflow['date'], \util\DateUi::DATE),
 			]),
 		};
@@ -7583,7 +7986,7 @@ class ProofUi {
 	}
 
 	/**
-	 * « Payé le », sous l'associé : la date de la pièce par défaut. À l'engagement, la facture garde la date
+	 * « Payé le », sous l'associé : la date de la pièce par défaut, rien hors d'un exercice ouvert. À l'engagement, la facture garde la date
 	 * de la pièce et le paiement s'écrit à part ; en trésorerie, la charge prend cette date, et
 	 * `ProofWriting.applyPaidAt()` la reporte sur les lignes de la grille.
 	 */
@@ -7596,7 +7999,7 @@ class ProofUi {
 
 		return $form->group(
 			$label,
-			$form->date('paidAt', $proofWriting['eProof']['date']).$info,
+			$form->date('paidAt', $proofWriting['paidAt']).$info,
 			['class' => $visible ? 'proof-paid-at' : 'proof-paid-at hide', 'data-wrapper' => 'paidAt']
 		);
 
@@ -7840,16 +8243,16 @@ class ProofUi {
 
 			case 'bankImportRefusal' :
 				$d->values = [
-					Proof::ACCOUNT => s("Choisissez le compte bancaire de ce relevé pour l'envoyer dans ses imports."),
-					Proof::REAL_SERVICE => s("Une structure de formation n'importe pas de relevé PDF, ce relevé reste donc dans vos justificatifs."),
-					Proof::TEST => s("Une structure de test n'importe pas de relevé PDF, ce relevé reste donc dans vos justificatifs."),
-					Proof::SIZE => s("Ce relevé dépasse la taille qu'accepte l'import de la banque."),
-					Proof::FORMAT => s("L'import de la banque ne prend que des relevés PDF."),
-					Proof::LOCKED => s("Ce relevé est protégé par un mot de passe, l'import de la banque ne peut pas le lire."),
-					Proof::UNREADABLE => s("L'import de la banque n'a pas pu lire ce relevé. Téléchargez-le de nouveau depuis votre banque, puis déposez-le."),
-					Proof::PAGES => s("Ce relevé dépasse le nombre de pages qu'accepte l'import de la banque."),
-					Proof::FILES => s("D'autres relevés sont en cours de lecture sur le compte choisi. Envoyez celui-ci quand leur lecture sera finie, ou choisissez un autre compte."),
-					Proof::IMPORTED => s("Ce relevé est déjà déposé dans les imports du compte choisi. Retrouvez-le dans ses imports, ou choisissez un autre compte."),
+					Proof::ACCOUNT => s("Choisissez le compte bancaire de ce relevé."),
+					Proof::REAL_SERVICE => s("Vous ne pouvez pas importer de relevé PDF dans une structure de formation, ce relevé reste donc dans vos justificatifs."),
+					Proof::TEST => s("Vous ne pouvez pas importer de relevé PDF dans une structure de test, ce relevé reste donc dans vos justificatifs."),
+					Proof::SIZE => s("Ce relevé est trop volumineux pour être importé."),
+					Proof::FORMAT => s("Seuls les relevés PDF peuvent être importés."),
+					Proof::LOCKED => s("Ce relevé est protégé par un mot de passe et ne peut pas être importé."),
+					Proof::UNREADABLE => s("Ce relevé est illisible. Téléchargez-le de nouveau depuis votre banque, puis déposez-le."),
+					Proof::PAGES => s("Ce relevé a trop de pages pour être importé."),
+					Proof::FILES => s("D'autres relevés étaient en cours de lecture sur le compte choisi. Réessayez, ou choisissez un autre compte."),
+					Proof::IMPORTED => s("Ce relevé a déjà été déposé sur le compte choisi. Vous pouvez choisir un autre compte bancaire."),
 				];
 				break;
 
@@ -7919,6 +8322,9 @@ class ProofUi {
 				break;
 
 			case 'amount' :
+				// La saisie rapide nomme le montant comme la fiche. « Corriger » garde le libellé entier, son type pouvant encore
+				// changer, et le journal des actions aussi, qui ne lit pas la nature.
+				$d->label = fn(Proof $e) => ($e->isQuick() and $e->hasNatureProperty('vatByRate') === FALSE) ? s("Montant") : s("Montant TTC");
 				$d->field = function(\util\FormUi $form, Proof $e, string $property, \PropertyDescriber $d): string {
 
 					$currencies = array_unique([$e->getCurrency(), 'EUR', 'CHF', 'GBP', 'USD']);
@@ -7928,8 +8334,8 @@ class ProofUi {
 						$form->select('currency', array_combine($currencies, $currencies), $e->getCurrency(), ['required' => TRUE] + $d->attributes)
 					);
 
-					// Le champ rapide du montant porte sa TVA : les deux se construisent ensemble (`proof:quick`).
-					if($e->isQuick()) {
+					// Le champ rapide du montant a aussi sa TVA, quand la nature en a une : les deux se construisent ensemble (`proof:quick`).
+					if($e->isQuick() and $e->hasNatureProperty('vatByRate')) {
 						$h .= ProofUi::getVatQuickField($form, $e, $d->attributes);
 					}
 

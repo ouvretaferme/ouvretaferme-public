@@ -13,6 +13,23 @@ class ConfigurationLib extends ConfigurationCrud {
 
 	const HAS_VAT_ENABLED = 'structureHasVatEnabled';
 
+	// L'oubli de chaque Lib qui garde des réglages en mémoire, indexé par sa classe
+	private static array $forgets = [];
+
+	// Appelé dès qu'un Lib range un premier réglage : ceux que sert `ConfLib`, les exercices et les modes de règlement
+	public static function addForget(string $class, \Closure $forget): void {
+		self::$forgets[$class] = $forget;
+	}
+
+	// Joue l'oubli de chaque Lib qui s'est inscrit, quel que soit son package
+	public static function forgetEverywhere(): void {
+
+		foreach(self::$forgets as $forget) {
+			$forget();
+		}
+
+	}
+
 	/**
 	 * Le numéro de TVA fait partie de l'identité légale, et se ferme avec elle (`StructureSetting::$legalOpen`).
 	 * L'assujettissement et l'exigibilité restent ouverts : ce sont des choix de la structure.
@@ -414,10 +431,18 @@ class ConfigurationLib extends ConfigurationCrud {
 
 				$fw->validate();
 
-				// Un premier choix à venir laisserait la période d'avant sans valeur : l'historique la reçoit du réglage du
-				// jour, depuis la création de la structure, pour que chaque date antérieure se lise
-				if(self::isFuture($eConfigurationHistory['effectiveAt'])) {
-					ConfigurationHistoryLib::putOrigin($e, [$property]);
+				// Un premier choix laisserait les dates d'avant lui sans valeur : l'historique y reçoit celle du réglage
+				// qu'il remplace, quand elle sert (putOrigin()). L'exigibilité n'en a besoin que pour un choix à venir :
+				// avant son plus ancien choix, l'autre valeur est rendue (getVatChargeabilityBefore()), et un choix du
+				// jour ou du passé dit donc déjà ce qui valait avant lui
+				if(
+					$property === 'hasVat' or
+					self::isFuture($eConfigurationHistory['effectiveAt'])
+				) {
+					ConfigurationHistoryLib::putOrigin(new Configuration([
+						'structure' => $e['structure'],
+						$property => $e[$property.'Old'],
+					]), [$property], $eConfigurationHistory['effectiveAt']);
 				}
 
 				// Un changement daté sur un choix de l'historique ou avant lui l'écrase, et écrase ceux d'après : l'écran
@@ -426,6 +451,8 @@ class ConfigurationLib extends ConfigurationCrud {
 				ConfigurationHistoryLib::overwriteReplaced($e['structure'], $property, $eConfigurationHistory['effectiveAt']);
 
 				ConfigurationHistoryLib::put($eConfigurationHistory);
+
+				ConfigurationHistoryLib::signalSales($e['structure'], $property, $eConfigurationHistory['effectiveAt']);
 
 			}
 
@@ -629,7 +656,7 @@ class ConfigurationLib extends ConfigurationCrud {
 
 	/**
 	 * Écrit des valeurs connues d'avance dans la ligne d'une structure, sans `build()` : réservé aux
-	 * scripts qui posent une configuration recopiée ou calculée (démonstration, ferme école, duplication).
+	 * scripts qui posent une configuration recopiée ou calculée (démonstration, ferme école).
 	 */
 	public static function updateProperties(\structure\Structure $eStructure, array $values): void {
 

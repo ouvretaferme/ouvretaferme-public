@@ -1,0 +1,5 @@
+/* Les données d'un événement passent à la ligne : une valeur longue élargirait la liste et, au téléphone, toute la page. */
+.securing-log-data {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

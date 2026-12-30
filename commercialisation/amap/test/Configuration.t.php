@@ -58,7 +58,9 @@ class ConfigurationTest extends AmapFixtureTest {
 		$this->assertTrue($eConfiguration['formValidation']);
 		$this->assertTrue($eConfiguration['emailMembership']);
 		$this->assertEquals(30, $eConfiguration['emailMembershipDays'], 'une AMAP neuve relance 30 jours avant l\'échéance');
-		$this->assertEquals(NULL, $eConfiguration['day']);
+
+		// Le jour n'a pas de défaut, l'AMAP le choisit en naissant : la ligne du décor porte celui qu'on lui a réglé
+		$this->assertEquals(NULL, Configuration::model()->getDefaultValue('day'), 'une AMAP prend un jour de distribution qu\'elle n\'a pas choisi');
 
 	}
 
@@ -112,10 +114,6 @@ class ConfigurationTest extends AmapFixtureTest {
 		}
 
 		$eStructure = $this->getStructure($this->amap);
-
-		// Le refus annule toute la transaction de la méthode, sans point de sauvegarde, et la suite ne
-		// fait que lire.
-		$this->declareTransactionClosed();
 
 		try {
 			ConfigurationLib::createForStructure($eStructure);

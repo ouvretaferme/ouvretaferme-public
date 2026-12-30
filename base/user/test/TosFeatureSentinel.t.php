@@ -66,6 +66,18 @@ class TosFeatureSentinelTest extends \dev\SentinelTest {
 			'accept' => ['accounting/company/page/accountingHelp.p.php:doCreate'],
 			'reason' => "l'étape des documents de la demande d'aide, acceptée à l'envoi de la demande",
 		],
+		'accounting/journal/page/operation.p.php:create' => [
+			'feature' => Tos::PROOF,
+			'screen' => 'accounting/journal/ui/OperationWrite.u.php',
+			'accept' => ['accounting/journal/page/operation.p.php:doCreate'],
+			'reason' => "le justificatif joint à la saisie d'une écriture, qui part à la lecture depuis le 2026-12-19, accepté à l'enregistrement de l'écriture",
+		],
+		'accounting/journal/page/operation.p.php:update' => [
+			'feature' => Tos::PROOF,
+			'screen' => 'accounting/journal/ui/OperationWrite.u.php',
+			'accept' => ['accounting/journal/page/operation.p.php:doUpdate'],
+			'reason' => "le justificatif joint à la modification d'une écriture, qui part à la lecture depuis le 2026-12-19, accepté à l'enregistrement de la modification",
+		],
 		// L'action accepte aussi au redépôt d'un document illisible (`replace`), où la zone n'affiche pas la
 		// ligne : n'accepte que si une version des CGU est parue depuis le premier dépôt, qui avait accepté.
 		// Écart laissé tel quel (décidé le 2026-11-15).
@@ -86,6 +98,12 @@ class TosFeatureSentinelTest extends \dev\SentinelTest {
 			'screen' => 'accounting/proof/ui/Proof.u.php',
 			'accept' => ['accounting/loan/page/reading.p.php:doCreateFromProof'],
 			'reason' => "« Créer l'emprunt depuis ce document » dans le dossier Emprunts, que la création envoie à la lecture",
+		],
+		'accounting/proof/lib/Proof.l.php:isTosPendingAtAttach' => [
+			'feature' => Tos::PROOF,
+			'screen' => 'accounting/proof/ui/Proof.u.php',
+			'accept' => ['accounting/proof/page/proof.p.php:doCreate'],
+			'reason' => "la zone de dépôt du panneau de rattachement, dont le fichier part à la lecture depuis le 2026-12-19, acceptée à son dépôt",
 		],
 		'accounting/proof/lib/Proof.l.php:fillSales' => [
 			'feature' => Tos::SALES_IMPORT,

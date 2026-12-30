@@ -243,10 +243,11 @@ class Ca3_2025Lib extends CerfaLib {
 		$values['0034'] = round(self::raw($context, 'intracom'), $precision); // F2
 
 		// E2 reçoit aussi les ventes à un taux sans ligne au cadre B, en pratique le 0 % passé en TVA collectée : elles n'ont
-		// aucune taxe à liquider, et le contrôle 281 les refuse en A1, qui ne peut pas dépasser le cadre B (R-96)
-		$unlinedSales = 0.0;
+		// aucune taxe à liquider, et le contrôle 281 les refuse en A1, qui ne peut pas dépasser le cadre B (R-96). Au taux 0,
+		// ni cession ni variation de stock n'y est comptée, ni donc à retrancher
+		$unlinedSales = self::raw($context, 'zeroRatedSales');
 
-		foreach(self::getUnlinedRates($context) as $vatRate) {
+		foreach(array_diff(self::getUnlinedRates($context), ['0']) as $vatRate) {
 			$unlinedSales += self::base($context, $vatRate, $precision) - self::assetDisposalBaseAtRate($context, $vatRate) - self::assetWithdrawalJournalBaseAtRate($context, $vatRate) - self::selfConsumptionBaseAtRate($context, $vatRate);
 		}
 
@@ -288,8 +289,8 @@ class Ca3_2025Lib extends CerfaLib {
 				+ self::assetInKindSheetBaseAtRate($context, $vatRate),
 				$precision
 			);
-			$values[$field] = round(
-				self::accountTaxUnder($context, \account\AccountSetting::VAT_SELL_CLASS_PREFIX, [], $precision, $vatRate)
+			$values[$field] = self::roundCell(
+				self::accountTaxUnder($context, \account\AccountSetting::VAT_SELL_CLASS_PREFIX, [], 2, $vatRate)
 				+ $selfAssessed[$field]['tax']
 				+ self::assetInKindSheetTaxAtRate($context, $vatRate),
 				$precision
@@ -341,8 +342,9 @@ class Ca3_2025Lib extends CerfaLib {
 
 		// Ligne 17 - dont TVA sur acquisitions intracommunautaires. La notice la définit comme « la
 		// taxe brute correspondant aux acquisitions taxables déclarées ligne B2 » : les prestations
-		// de la ligne A3 n'en font donc pas partie.
-		$values['0035'] = round(self::intracomTax($context, 'goods'), $precision);
+		// de la ligne A3 n'en font donc pas partie. Arrondie taux par taux comme les lignes qu'elle rappelle : deux
+		// taxes de 10,40 € font 20 € en ligne 16, que le contrôle 254 lui interdit de dépasser.
+		$values['0035'] = self::intracomTaxByLine($context, 'goods', $precision);
 
 		// Ligne 15 - TVA antérieurement déduite à reverser
 		$values['0600'] = self::vatReversal($context, $precision);

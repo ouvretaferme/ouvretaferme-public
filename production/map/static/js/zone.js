@@ -110,21 +110,22 @@ class MapZone {
 
 	}
 
-	// La hauteur de la rangee collante, publiee pour que le bandeau de parcelle
-	// vienne se poser dessous au lieu de glisser derriere. Dans un panneau, la rangee
-	// colle sous l'en-tete, dont la hauteur varie avec le titre.
+	// Dans un panneau, la rangée des onglets colle sous l'en-tête, dont la hauteur varie avec le titre. La mesure s'écrit sur
+	// la rangée, seule à la lire (zone.css) : une variable posée plus haut, sur le panneau ou sur la racine, est héritée par
+	// chaque nœud du plan, et l'écrire recalcule le style de toute la page (la 7, à la Liste : 900 ms).
 	static measureSoilViews() {
-
-		const row = qs('main .soil-views');
-
-		document.documentElement.style.setProperty('--soil-views-height', (row === null) ? '0px' : row.offsetHeight +'px');
 
 		qsa('.panel .soil-views', row => {
 
 			const panel = row.firstParent('.panel');
 
-			panel.style.setProperty('--soil-views-height', row.offsetHeight +'px');
-			panel.style.setProperty('--soil-views-top', (panel.qs('.panel-header')?.offsetHeight ?? 0) +'px');
+			row.style.setProperty('--soil-views-top', (panel.qs('.panel-header')?.offsetHeight ?? 0) +'px');
+
+			// Le bandeau d'une parcelle colle sous la rangée. Sa hauteur au pixel près : arrondie, elle laisserait passer un
+			// filet du plan entre les deux.
+			const height = row.getBoundingClientRect().height;
+
+			panel.qsa('.place-zone-bar', bar => bar.style.setProperty('--soil-views-height', height +'px'));
 
 			// Le panneau defile seul : le document ne recoit pas son evenement scroll.
 			if(panel.dataset.soilPath === undefined) {
@@ -168,14 +169,23 @@ class MapZone {
 
 	// Amène la cible dans la vue sur les deux axes, la page ou le panneau à la verticale et la toile du Plan, qui défile
 	// seule, de côté, sans rien bouger quand elle s'y voit déjà. La vue commence sous la rangée collante des onglets, que
-	// la marge de défilement de la cible mesure (zone.css), et finit sur la barre du bas. Plus grande que la vue, la
-	// cible s'y voit dès que son coin haut et gauche y est.
+	// la marge de défilement de la cible compte, et finit sur la barre du bas. Plus grande que la vue, la cible s'y voit
+	// dès que son coin haut et gauche y est.
 	static reveal(target, block) {
 
 		const rect = target.getBoundingClientRect();
 		const canvas = target.closest('.garden-canvas');
 		const panel = target.closest('.panel');
 		const bar = qs('#zone-soil-bar');
+
+		(panel ?? qs('main')).qs('.soil-views', row => {
+
+			// Le bandeau de la parcelle, collé sous la rangée, couvrirait le titre du jardin
+			const banner = target.closest('.zone-wrapper')?.qs('.place-zone-bar') ?? null;
+			const covered = (banner === null || target.contains(banner)) ? 0 : banner.offsetHeight;
+
+			target.style.scrollMarginTop = 'calc('+ (parseFloat(getComputedStyle(row).top) + row.offsetHeight + covered) +'px + var(--space-xs))';
+		});
 
 		const top = ((panel !== null) ? panel.getBoundingClientRect().top : 0) + parseFloat(window.getComputedStyle(target).scrollMarginTop);
 		const bottom = (bar !== null && bar.getClientRects().length > 0) ? bar.getBoundingClientRect().top : window.innerHeight;
@@ -210,8 +220,8 @@ class MapZone {
 
 		let location;
 
-		// Le bouton vit dans la rangée des onglets, hors du plan : le chercher sous
-		// #zone-container ne le trouvait plus et son libellé restait figé.
+		// Le bouton vit hors du plan, dans la barre du bas ou au pied du panneau : le chercher
+		// sous #zone-container ne le trouvait plus et son libellé restait figé.
 		const zoneDropdown = qs('.zone-dropdown');
 
 		if(zoneId === undefined) {
@@ -306,10 +316,11 @@ class MapZonePath {
 			return;
 		}
 
-		// La ligne de lecture est sous le bouton, ou sous les onglets collés quand le bouton est dans la barre du bas de la Liste
-		const limit = (label.closest('#zone-soil-bar') === null) ?
+		// La ligne de lecture est sous le bouton, ou sous les onglets collés quand le bouton est dans une barre du bas, celle
+		// de l'assolement ou le pied du panneau d'assolement d'une série, qui a sa propre rangée d'onglets
+		const limit = (label.closest('#zone-soil-bar, .place-update-foot') === null) ?
 			label.getBoundingClientRect().bottom :
-			(qs('.soil-views')?.getBoundingClientRect().bottom ?? 0);
+			((label.closest('.panel') ?? document).qs('.soil-views')?.getBoundingClientRect().bottom ?? 0);
 
 		let closest = null;
 		let distance = null;

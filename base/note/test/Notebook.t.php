@@ -6,7 +6,9 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
 /**
  * Les carnets des notes : la suppression qui range les notes dans « Non classé » sans en
  * effacer, l'unicité du nom dite au champ, le carnet d'une autre structure refusé, les compteurs des
- * onglets qui suivent ce que lit le membre, et « Non classé » qui n'existe qu'avec un carnet.
+ * onglets qui suivent ce que lit le membre, « Non classé » qui n'existe qu'avec un carnet, l'ordre des
+ * onglets, tenu sous le verrou de la structure et sans toucher aux carnets d'une autre, et les
+ * déplacements que le menu propose à chaque carnet, jusque sur deux carnets au même rang.
  *
  * Même décor et même façon de jouer la vraie page que `Note.t.php`, qui dit pourquoi.
  *
@@ -126,6 +128,103 @@ class NotebookTest extends \dev\TransactionTest {
 
 		$this->assertTrue($action instanceof \RedirectAction, "il supprime un carnet : ".get_class($action));
 		$this->assertEquals([1, 2], NotebookLib::getByStructure($this->eStructure)->getColumn('position'), "les carnets restants se renumérotent");
+
+	}
+
+	/**
+	 * Un déplacement préparé sur une position lue avant celui d'un voisin : sous le verrou, il relit sa
+	 * place, et les carnets gardent chacun la leur.
+	 */
+	public function testAMoveReadsItsPositionUnderLock(): void {
+
+		$eNotebookCultures = $this->createNotebook('Cultures');
+		$eNotebookBuildings = $this->createNotebook('Bâtiments');
+		$eNotebookTools = $this->createNotebook('Matériel');
+
+		$eNotebookToolsRead = clone $eNotebookTools;
+
+		NotebookLib::incrementPosition($eNotebookBuildings, 1);
+
+		$queries = \Database::capture(fn() => NotebookLib::incrementPosition($eNotebookToolsRead, -1));
+
+		$this->assertTrue($this->findLockOn($queries, \structure\Structure::model()) !== NULL, "le déplacement verrouille les carnets de la structure");
+		$this->assertEquals([1, 2, 3], NotebookLib::getByStructure($this->eStructure)->getColumn('position'), "aucune position n'est prise deux fois");
+		$this->assertEquals([$eNotebookTools['id'], $eNotebookCultures['id'], $eNotebookBuildings['id']], NotebookLib::getByStructure($this->eStructure)->getIds(), "le carnet relu sous le verrou recule depuis sa place réelle, devant les Cultures");
+
+	}
+
+	/** Un rang compté avant le verrou serait celui d'avant un geste simultané, et deux carnets prendraient la même place. */
+	public function testEveryGestureStartsWithTheLock(): void {
+
+		$eNotebook = $this->createNotebook('Cultures');
+
+		// Sans `build()`, qui n'en vérifierait que le nom, choisi ici
+		$eNotebookCreated = new Notebook(['structure' => $this->eStructure, 'name' => 'Bâtiments']);
+
+		foreach([
+			'la création' => fn() => NotebookLib::create($eNotebookCreated),
+			'le déplacement' => fn() => NotebookLib::incrementPosition($eNotebook, 1),
+			'la suppression' => fn() => NotebookLib::delete($eNotebook)
+		] as $gesture => $run) {
+			$this->assertEquals(0, $this->findLock(\Database::capture($run), $this->eStructure), $gesture." commence par prendre la ligne de la structure");
+		}
+
+	}
+
+	public function testTheNotebooksOfAnotherStructureKeepTheirPlace(): void {
+
+		$eStructureOther = \structure\StructureLib::getById(self::STRUCTURE_OTHER);
+
+		// Par le Lib, parce que l'administrateur de F1 ne crée rien dans F2. `build()` n'y vérifierait que le nom, choisi ici.
+		NotebookLib::create(new Notebook(['structure' => $eStructureOther, 'name' => 'Premier carnet de F2']));
+		NotebookLib::create(new Notebook(['structure' => $eStructureOther, 'name' => 'Second carnet de F2']));
+
+		$this->createNotebook('Cultures');
+		$eNotebookLast = $this->createNotebook('Bâtiments');
+
+		$this->assertEquals([1, 2], $this->getPositions($this->eStructure), "un carnet neuf ne compte pas ceux de l'autre structure");
+		$this->assertEquals([1, 2], $this->getPositions($eStructureOther), "et ne les déplace pas");
+
+		// Le second déplacement trouve le carnet déjà en tête, et ne reculerait qu'en prenant un rang à l'autre structure
+		NotebookLib::incrementPosition($eNotebookLast, -1);
+		NotebookLib::incrementPosition($eNotebookLast, -1);
+
+		$this->assertEquals([2, 1], $this->getPositions($this->eStructure), "un déplacement échange deux carnets de la même structure");
+		$this->assertEquals([1, 2], $this->getPositions($eStructureOther), "et laisse ceux de l'autre à leur place");
+
+		NotebookLib::delete($eNotebookLast);
+
+		$this->assertEquals([1], $this->getPositions($this->eStructure), "une suppression renumérote les carnets de la structure");
+		$this->assertEquals([1, 2], $this->getPositions($eStructureOther), "sans renuméroter ceux de l'autre");
+
+	}
+
+	/** Deux carnets au même rang laissent le suivant vide, et le menu nomme encore le carnet avec qui chaque geste échange. */
+	public function testTheMenuNamesTheNotebookOfEachMove(): void {
+
+		$eNotebookCultures = $this->createNotebook('Cultures');
+		$eNotebookBuildings = $this->createNotebook('Bâtiments');
+		$eNotebookTools = $this->createNotebook('Matériel');
+		$eNotebookSeeds = $this->createNotebook('Semences');
+
+		// Le rang que deux créations simultanées prenaient toutes les deux avant le verrou, que `build()` n'a pas à
+		// vérifier parce qu'aucun formulaire ne l'écrit
+		Notebook::model()->update($eNotebookTools, ['position' => 2]);
+
+		$this->assertEquals([1, 2, 2, 4], $this->getPositions($this->eStructure), "deux carnets partagent un rang, et aucun ne porte le suivant");
+
+		$this->assertEquals([1 => 'Bâtiments'], $this->getMoves($eNotebookCultures), "le premier onglet ne se place qu'après le deuxième");
+		$this->assertEquals([-1 => 'Cultures', 1 => 'Semences'], $this->getMoves($eNotebookBuildings), "le deuxième se place avant le premier ou après le dernier");
+		$this->assertEquals([-1 => 'Cultures', 1 => 'Semences'], $this->getMoves($eNotebookTools), "le troisième, au même rang, aussi");
+		$this->assertEquals([-1 => 'Matériel'], $this->getMoves($eNotebookSeeds), "le dernier ne se place qu'avant le troisième");
+
+		$this->runPage('note/notebook:doIncrementPosition', ['id' => $eNotebookSeeds['id'], 'increment' => -1]);
+
+		$this->assertEquals(['Cultures', 'Bâtiments', 'Semences', 'Matériel'], NotebookLib::getByStructure($this->eStructure)->getColumn('name'), "le dernier passe devant celui que son menu nomme");
+
+		$this->runPage('note/notebook:doIncrementPosition', ['id' => $eNotebookCultures['id'], 'increment' => 1]);
+
+		$this->assertEquals(['Bâtiments', 'Cultures', 'Semences', 'Matériel'], NotebookLib::getByStructure($this->eStructure)->getColumn('name'), "et le premier derrière celui que nomme le sien");
 
 	}
 
@@ -458,6 +557,35 @@ class NotebookTest extends \dev\TransactionTest {
 			->whereStructure($this->eStructure)
 			->whereName($name)
 			->get();
+
+	}
+
+	/** Les rangs des carnets d'une structure, du plus ancien au plus récent. */
+	private function getPositions(\structure\Structure $eStructure): array {
+
+		return Notebook::model()
+			->whereStructure($eStructure)
+			->sort(['id' => SORT_ASC])
+			->getColumn('position');
+
+	}
+
+	/** Les déplacements que propose le menu d'un carnet ouvert, par leur sens, avec le carnet que chacun nomme. */
+	private function getMoves(Notebook $eNotebook): array {
+
+		$data = $this->runList(['notebook' => $eNotebook['id']]);
+		$menu = new NotebookUi()->getMenu($data->cNotebook, $data->search->get('notebook'), $data->eNotebookCreate);
+		$names = $data->cNotebook->getColumn('name');
+
+		$moves = [];
+
+		foreach(\Dom\HTMLDocument::createFromString('<!DOCTYPE html><body>'.$menu, LIBXML_NOERROR)->querySelectorAll('a[data-ajax="/note/notebook:doIncrementPosition"][post-id="'.$eNotebook['id'].'"]') as $link) {
+			$moves[$link->getAttribute('post-increment')] = implode(', ', array_filter($names, fn(string $name) => str_contains($link->textContent, $name)));
+		}
+
+		ksort($moves);
+
+		return $moves;
 
 	}
 

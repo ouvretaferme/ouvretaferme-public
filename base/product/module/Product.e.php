@@ -35,6 +35,9 @@ class Product extends ProductElement {
 
 	const VARIANT_FORBIDDEN = ['privateAccountNumber', 'proAccountNumber'];
 
+	// Les champs que leur étape `profile` remet à vide quand le type du produit ne les porte pas (getProfiles())
+	const PROFILE_RESET = ['distribution', 'origin', 'ingredients', 'allergens', 'organic', 'qualities', 'packaging', 'frozen', 'variety', 'plant', 'compositionVisibility', 'proPackaging'];
+
 	// Produit composé et panier : un panier est un produit composé que la structure recompose à chaque livraison
 	const COMPOSED = [Product::COMPOSITION, Product::BASKET];
 
@@ -722,6 +725,12 @@ class Product extends ProductElement {
 
 	public static function properties(\PropertyList $l): void {
 
+		// Un produit ne devient supprimé que par ProductLib::delete(), qui retire ses offres et traite ses variantes, et
+		// spécial que par sa création : posté sur status, l'un sauterait ce ménage, l'autre figerait le produit hors de
+		// toute écriture (canWrite() n'admet que les statuts manipulables).
+		$l->property('status')
+			->replaceCheck(fn(?string $status): bool => in_array($status, Product::getManipulable(), TRUE));
+
 		// Les champs inféodés au principal ne sont jamais construits sur une variante : le
 		// formulaire ne les offre pas (P8, 2026-09-01) et prepareCreate()/prepareUpdate()
 		// les imposent depuis le principal. Sans ce saut, leurs étapes exigeraient des valeurs
@@ -815,11 +824,9 @@ class Product extends ProductElement {
 				}
 
 				// Sur un principal hydraté : acceptVariantOf() ne recharge rien pour son compte.
-				Product::model()
+				if(Product::model()
 					->select(['structure', 'variantOf', 'variants', 'profile', 'status', 'priceMode', 'vat'])
-					->get($eProductVariantOf);
-
-				if($eProductVariantOf->empty()) {
+					->get($eProductVariantOf) === FALSE) {
 					return FALSE;
 				}
 
@@ -866,7 +873,9 @@ class Product extends ProductElement {
 			});
 
 		$l->property('variantList')
-			->replaceCheck(function(?array $variantList): bool {
+			->replaceCheck(function(?array $variantList, \PropertyList $l): bool {
+
+				$l->skipIfInvalid(['variantOf', 'duplicateOf']);
 
 				$this['cProductVariant'] = VariantLib::buildFromInput($this, $variantList);
 
@@ -911,6 +920,24 @@ class Product extends ProductElement {
 					Product::checkReference($reference)
 				);
 
+			})
+			// L'index unique le refuse aussi à l'écriture, mais trop tard pour un geste qui écrit avant : la
+			// création de la première variante a déjà fait naître la famille quand le produit est inséré.
+			->addAfterCheck('duplicate', function(?string $reference, \PropertyList $l): bool {
+
+				// L'import retrouve par sa référence le produit qu'il met à jour
+				if($reference === NULL or $l->origin === 'import') {
+					return TRUE;
+				}
+
+				$this->expects(['structure']);
+
+				return new ProductModel()
+					->whereStructure($this['structure'])
+					->whereReference($reference)
+					->whereId('!=', $this, if: $this->notEmpty())
+					->exists() === FALSE;
+
 			});
 
 		$l->property('distribution')
@@ -923,7 +950,8 @@ class Product extends ProductElement {
 					return ($distribution !== NULL);
 				}
 
-			});
+			})
+			->acceptStored(['profile'], ['profile']);
 
 		$l->property('origin')
 			->addAfterCast('profile', function(?string &$origin): bool {
@@ -1085,6 +1113,12 @@ class Product extends ProductElement {
 
 			});
 
+		// Un champ que le type du produit ne porte pas (la variété d'un produit alimentaire) reprend sa valeur vide à
+		// l'étape `profile`, comme à l'écran, qui ne le montre pas. Un client apprend que sa valeur ne s'écrit pas.
+		foreach(Product::PROFILE_RESET as $property) {
+			$l->property($property)->refuseReplaced();
+		}
+
 		$l->property('unit')
 			->replaceCheck(function(Unit $eUnit): bool {
 
@@ -1119,7 +1153,8 @@ class Product extends ProductElement {
 					\pass\PassLib::hasActiveByProduct($this) === FALSE
 				);
 
-			});
+			})
+			->acceptStored(['check'], []);
 
 		$l->property('vat')
 			->replaceCheck(function(?int $vat): bool {
@@ -1135,6 +1170,8 @@ class Product extends ProductElement {
 					throw new \PropertySkip();
 				}
 
+				$l->skipIfInvalid(['pro', 'private']);
+
 				if($this->isComposed()) {
 					return ((int)$this['pro'] + (int)$this['private']) === 1;
 				} else {
@@ -1144,7 +1181,9 @@ class Product extends ProductElement {
 			});
 
 		$l->property('privatePrice')
-			->addAfterCast('channel', function (?float &$privatePrice): bool {
+			->addAfterCast('channel', function (?float &$privatePrice, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('private');
 
 				if($this['private'] === FALSE) {
 					$privatePrice = NULL;
@@ -1153,6 +1192,8 @@ class Product extends ProductElement {
 				return TRUE;
 
 			})
+			->keepStored(['channel'], ['private'])
+			->refuseReplaced()
 			->addAfterCheck('empty', function(?float &$value, \PropertyList $l) {
 
 				if(
@@ -1170,19 +1211,25 @@ class Product extends ProductElement {
 			->addAfterCheck('negative', self::checkBasketPrice());
 
 		$l->property('privatePriceDiscount')
-			->addAfterCast('number', function (?string &$privatePriceDiscount): bool {
+			->addAfterCast('number', function (mixed &$privatePriceDiscount, \PropertyList $l): bool {
 
-				// ⚠️ `NULL` autant que `''` : un champ laissé vide poste la chaîne vide, un champ que le
-				// formulaire ne rend pas ne poste rien. L'édition rapide du prix est le second cas, et
-				// sans cette branche `(float) NULL` vaut 0, donc une remise à 100 %.
-				if(
-					$this['private'] === FALSE or
-					$privatePriceDiscount === '' or
-					$privatePriceDiscount === NULL
-				) {
+				$l->skipIfInvalid('private');
+
+				// Un champ laissé vide poste la chaîne vide, un champ que le formulaire ne rend pas ne poste rien et reste
+				// NULL : dans les deux cas il n'y a pas de remise, et la remise en place s'efface.
+				if($privatePriceDiscount === '') {
 					$privatePriceDiscount = NULL;
-				} else {
-					$privatePriceDiscount = (float)$privatePriceDiscount;
+				}
+
+				// La remise s'écrit dans la colonne du prix : elle en prend les bornes et les décimales, que MySQL refuserait
+				// ou arrondirait à l'écriture. Jugée avant le canal, comme le prix de base : une valeur illisible se refuse
+				// même quand rien ne s'écrirait.
+				if(\Filter::convert(self::model()->getProperty('privatePrice'), $privatePriceDiscount) === FALSE) {
+					return FALSE;
+				}
+
+				if($this['private'] === FALSE) {
+					$privatePriceDiscount = NULL;
 				}
 
 				return TRUE;
@@ -1213,7 +1260,8 @@ class Product extends ProductElement {
 				// Reset du prix remisé, privatePrice a déjà été setté correctement
 				if($privatePriceDiscount === NULL) {
 
-					if($l->for === 'update' and $this['privatePriceInitial'] !== NULL) {
+					// Une création l'écrit aussi : une variante prendrait sinon le prix barré de son principal
+					if($l->for === 'create' or $this['privatePriceInitial'] !== NULL) {
 
 						$this['privatePriceInitial'] = NULL;
 						$l->addBuilt('privatePriceInitial');
@@ -1235,7 +1283,7 @@ class Product extends ProductElement {
 		$l->property('privatePriceInitial')
 			->addAfterCheck('discount', function(?float $privatePriceInitial, \PropertyList $l): bool {
 
-				$l->skipIfInvalid('privatePrice');
+				$l->skipIfInvalid(['private', 'privatePrice']);
 
 				return (
 					$privatePriceInitial === NULL or
@@ -1252,9 +1300,9 @@ class Product extends ProductElement {
 			// de forme n'a pas, et elle doit tourner après la construction du prix.
 			->addAfterCheck('consistency', function(array $steps, \PropertyList $l): bool {
 
-				// Un prix refusé n'est jamais posé sur l'élément : le barème n'a plus rien à quoi se
-				// comparer, et le refus qui compte est déjà levé sur le prix.
-				$l->skipIfInvalid('privatePrice');
+				// Un prix refusé, ou abandonné parce que son canal est refusé, n'est jamais posé sur l'élément : le barème
+				// n'a plus rien à quoi se comparer, et le refus qui compte est déjà levé.
+				$l->skipIfInvalid(['private', 'privatePrice']);
 
 				return ProductLib::checkPriceStepsDecrease($steps, $this['privatePrice']);
 
@@ -1277,7 +1325,7 @@ class Product extends ProductElement {
 			})
 			->addAfterCheck('consistency', function(array $steps, \PropertyList $l): bool {
 
-				$l->skipIfInvalid('proPrice');
+				$l->skipIfInvalid(['pro', 'proPrice']);
 
 				return ProductLib::checkPriceStepsDecrease($steps, $this['proPrice']);
 
@@ -1295,7 +1343,9 @@ class Product extends ProductElement {
 			});
 
 		$l->property('proPrice')
-			->addAfterCast('channel', function (?float &$proPrice): bool {
+			->addAfterCast('channel', function (?float &$proPrice, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('pro');
 
 				if($this['pro'] === FALSE) {
 					$proPrice = NULL;
@@ -1304,6 +1354,9 @@ class Product extends ProductElement {
 				return TRUE;
 
 			})
+			// Le prix d'un produit retiré de la vente aux professionnels reste le sien tant que ce canal ne change pas
+			->keepStored(['channel'], ['pro'])
+			->refuseReplaced()
 			->addAfterCast('including', self::convertProPriceIncluding())
 			->addAfterCheck('empty', function(?float &$value, \PropertyList $l) {
 
@@ -1322,19 +1375,25 @@ class Product extends ProductElement {
 			->addAfterCheck('negative', self::checkBasketPrice());
 
 		$l->property('proPriceDiscount')
-			->addAfterCast('number', function (?string &$proPriceDiscount): bool {
+			->addAfterCast('number', function (mixed &$proPriceDiscount, \PropertyList $l): bool {
 
-				// ⚠️ `NULL` autant que `''` : un champ laissé vide poste la chaîne vide, un champ que le
-				// formulaire ne rend pas ne poste rien. L'édition rapide du prix est le second cas, et
-				// sans cette branche `(float) NULL` vaut 0, donc une remise à 100 %.
-				if(
-					$this['pro'] === FALSE or
-					$proPriceDiscount === '' or
-					$proPriceDiscount === NULL
-				) {
+				$l->skipIfInvalid('pro');
+
+				// Un champ laissé vide poste la chaîne vide, un champ que le formulaire ne rend pas ne poste rien et reste
+				// NULL : dans les deux cas il n'y a pas de remise, et la remise en place s'efface.
+				if($proPriceDiscount === '') {
 					$proPriceDiscount = NULL;
-				} else {
-					$proPriceDiscount = (float)$proPriceDiscount;
+				}
+
+				// La remise s'écrit dans la colonne du prix : elle en prend les bornes et les décimales, que MySQL refuserait
+				// ou arrondirait à l'écriture. Jugée avant le canal, comme le prix de base : une valeur illisible se refuse
+				// même quand rien ne s'écrirait.
+				if(\Filter::convert(self::model()->getProperty('proPrice'), $proPriceDiscount) === FALSE) {
+					return FALSE;
+				}
+
+				if($this['pro'] === FALSE) {
+					$proPriceDiscount = NULL;
 				}
 
 				return TRUE;
@@ -1367,7 +1426,8 @@ class Product extends ProductElement {
 				// proPrice a déjà été setté
 				if($proPriceDiscount === NULL) {
 
-					if($l->for === 'update' and $this['proPriceInitial'] !== NULL) {
+					// Une création l'écrit aussi : une variante prendrait sinon le prix barré de son principal
+					if($l->for === 'create' or $this['proPriceInitial'] !== NULL) {
 
 						$this['proPriceInitial'] = NULL;
 						$l->addBuilt('proPriceInitial');
@@ -1389,7 +1449,7 @@ class Product extends ProductElement {
 		$l->property('proPriceInitial')
 			->addAfterCheck('discount', function(?float $proPriceInitial, \PropertyList $l): bool {
 
-				$l->skipIfInvalid('proPrice');
+				$l->skipIfInvalid(['pro', 'proPrice']);
 
 				return (
 					$proPriceInitial === NULL or
@@ -1453,9 +1513,30 @@ class Product extends ProductElement {
 		$this['variants'] ??= 0;
 		$this['eProductVariantOfOld'] = $this['variantOf'];
 
+		// Sous une clé, les deux règles des canaux ne sont pas des champs du corps, qu'un client devrait envoyer sans
+		// valeur à lire : elles se construisent avec les canaux qu'elles arbitrent. L'écran les garde dans sa liste, et
+		// une saisie rapide d'un prix ne les construit pas.
+		if(
+			$l->origin === 'api' and
+			array_intersect($properties, ['pro', 'private']) !== []
+		) {
+
+			// Juste après les canaux : les étapes `empty` des prix se taisent quand `proOrPrivate` est refusé, et le
+			// client lit d'abord le canal en trop plutôt qu'un prix manquant
+			if($l->for === 'create' and in_array('proOrPrivate', $properties, TRUE) === FALSE) {
+				$properties = array_values($properties);
+				array_splice($properties, max(array_keys(array_intersect($properties, ['pro', 'private']))) + 1, 0, ['proOrPrivate']);
+			}
+
+			// En dernier, pour lire les prix des deux canaux
+			if(in_array('proOrPrivatePrice', $properties, TRUE) === FALSE) {
+				$properties[] = 'proOrPrivatePrice';
+			}
+
+		}
+
 		// ProductLib::update() rejuge `proOrPrivatePrice` sous verrou là où l'étape `empty` l'a jugé. La liste
-		// qu'il reçoit ne le dit pas toujours : un PUT de l'API qui ne nomme qu'un canal construit la propriété
-		// sans la lui passer (Product_0_1betaApi::getStandalonePropertiesUpdate(), `addBuildOnly`).
+		// qu'il reçoit ne le dit pas : ModuleApi::update() lui passe celle du corps.
 		$this['proOrPrivatePriceBuilt'] = in_array('proOrPrivatePrice', $properties, TRUE);
 
 		$l->addStop('profile');

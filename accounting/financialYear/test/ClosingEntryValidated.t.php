@@ -69,7 +69,7 @@ class ClosingEntryValidatedTest extends \account\AccountingTest {
 
 		\journal\OperationLib::lockUntil(\journal\OperationLib::getByHash($hash)->first());
 
-		$this->assertWriteRefused(fn() => $this->writeSocial($eFinancialYear, \account\AccountSetting::MSA_CLASS, \account\AccountSetting::PERSONAL_SOCIAL_CHARGE_CLASS), 'la réécriture d\'un point validé est refusée');
+		$this->assertEquals('financialYear\\Reconciliation::entryValidated', $this->getFail(fn() => $this->writeSocial($eFinancialYear, \account\AccountSetting::MSA_CLASS, \account\AccountSetting::PERSONAL_SOCIAL_CHARGE_CLASS)), 'la réécriture d\'un point validé est refusée par un message');
 
 		$this->assertEquals(
 			[2, $hash],
@@ -117,13 +117,26 @@ class ClosingEntryValidatedTest extends \account\AccountingTest {
 
 		\journal\OperationLib::lockUntil(\journal\OperationLib::getByHash(end($hashes))->first());
 
-		$this->assertWriteRefused(fn() => ClosingPrivateShareLib::writeEntry($eFinancialYear, $cReconciliation, $groups, 'Part privée'), 'la réécriture d\'une part privée validée est refusée');
+		$this->assertEquals('financialYear\\Reconciliation::entryValidated', $this->getFail(fn() => ClosingPrivateShareLib::writeEntry($eFinancialYear, $cReconciliation, $groups, 'Part privée')), 'la réécriture d\'une part privée validée est refusée par un message');
 
 		$this->assertEquals(
 			[2, 2],
 			array_map(fn($hash) => \journal\OperationLib::getByHash($hash)->count(), array_values($hashes)),
 			'les deux groupes restent entiers'
 		);
+
+	}
+
+	/** Le nom du refus que le geste lève, NULL s'il passe : refusé sous verrou, il valide sa transaction avant de lever. */
+	private function getFail(\Closure $gesture): ?string {
+
+		try {
+			$gesture();
+		} catch(\FailAction $e) {
+			return new \ReflectionProperty(\FailAction::class, 'fail')->getValue($e);
+		}
+
+		return NULL;
 
 	}
 

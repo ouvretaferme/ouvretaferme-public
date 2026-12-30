@@ -21,7 +21,7 @@ Les proportions tiennent ensemble : tronc de 0,5 m, charpentières qui arrivent 
 - **Abricotier** : même gobelet, mais feuilles rondes en cœur, larges, luisantes, qui font des plaques ; houppier plus dense et plus rond ; fruits plus petits, orange uni. Le pêcher a la feuille longue et pendante.
 - **Prunier** : port plus dressé, houppier ovale, feuilles ovales courtes, fruits petits violets ou jaunes. Le pêcher est évasé, creux, effilé.
 - **Pommier** : centre plein, masses rondes de feuillage, sommet aplati, fruits rouges dans les masses. Le pêcher est creux et n'a pas de masses.
-- **Amandier** : feuille voisine, mais arbre plus haut et plus dressé, feuillage plus gris et plus clairsemé, fruits verts en coque. Le pêcher est bas, évasé, vert clair, à gros fruits colorés.
+- **Amandier** : feuille voisine, mais arbre plus haut, en touffes séparées sur un bois sombre, amandes brunes dans une écale vert gris. Le pêcher est bas, évasé, vert clair, à gros fruits colorés.
 - **Saule** : même feuille en lame, mais un tronc plus long, un houppier plein qui retombe jusqu'au sol, pas de gobelet ni de fruits. Le pêcher a le tronc court, le centre vide et les rameaux qui montent avant que les feuilles ne pendent.
 
 ## Couleurs (quatre au plus)
@@ -32,7 +32,7 @@ Les proportions tiennent ensemble : tronc de 0,5 m, charpentières qui arrivent 
 - Fruits (socle) : `#f2a13a` jaune orangé, joue `#b3262b`.
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **318 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où l'arbre fait une soixantaine de pixels.
 
 ## Sources
@@ -45,3 +45,9 @@ Les proportions tiennent ensemble : tronc de 0,5 m, charpentières qui arrivent 
 ## Jugement à l'aveugle (lot 53, t5 au banc, avec ses fruits)
 
 3/3. Pêcher pour les trois juges : feuille longue en faucille et rameaux rougeâtres. Deuxième hypothèse abricotier.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un feuillage maigre, des pêches qui flottent à l'écart du bois.
+- Trait retenu : un gobelet bas à quatre charpentières visibles, des rameaux rouges qui passent par les points où la scène pose les pêches, un rideau de feuilles étroites pliées sur la nervure.
+- Triangles 298 avant, 318 après, maximum 447.
+- Source : cette fiche, aucune photo mesurée.

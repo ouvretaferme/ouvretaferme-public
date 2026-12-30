@@ -77,9 +77,9 @@ class SubscriptionOrderAmountTest extends SubscriptionFixtureTest {
 
 		$response = $this->renderPlanned($input);
 
-		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionFirst['id'], 'innerHtml', SubscriptionUi::getOrderAmount(1.004)], $response, TRUE), 'la réponse ne réécrit pas le montant d\'une date');
-		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionThird['id'], 'innerHtml', SubscriptionUi::getOrderAmount(0.0)], $response, TRUE), 'la réponse ne remet pas à zéro une date qui ne commande rien');
-		$this->assertTrue(in_array(['#subscription-order-total', 'outerHtml', new SubscriptionUi()->getOrderTotal($eSubscription['cContractProductOffered'], [$eProduct['id'] => 0.8], 2.01)], $response, TRUE), 'la rangée « Total » ne dit pas le montant du contrat');
+		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionFirst['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(1.004)], $response, TRUE), 'la réponse ne réécrit pas le montant d\'une date');
+		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionThird['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(0.0)], $response, TRUE), 'la réponse ne remet pas à zéro une date qui ne commande rien');
+		$this->assertTrue(in_array(['#subscription-order-total', 'innerHtml', new SubscriptionUi()->getOrderTotal($eSubscription['cContractProductOffered'], [$eProduct['id'] => 0.8], 2.01)], $response, TRUE), 'la rangée « Total » ne dit pas le montant du contrat');
 		$this->assertFalse(in_array('#subscription-figure-amount', array_column($response, 0), TRUE), 'la réponse réécrit une tuile que l\'adhérent n\'a plus');
 		$this->assertTrue($eSubscription['cContractProductOffered']->offsetExists($eProductSecond['id']), 'témoin : le second produit n\'est plus proposé, la rangée « Total » n\'a plus de colonne à zéro');
 
@@ -154,7 +154,7 @@ class SubscriptionOrderAmountTest extends SubscriptionFixtureTest {
 		$this->assertTrue(in_array([
 			'#'.SubscriptionUi::getSelectionId($contract, 'order-amount-'.$eDistributionFirst['id']),
 			'innerHtml',
-			SubscriptionUi::getOrderAmount(1.004)
+			SubscriptionUi::getAmountPlanned(1.004)
 		], $response, TRUE), 'la section ne réécrit pas le montant d\'une date sous l\'identifiant de son contrat');
 		$this->assertTrue(in_array('#'.SubscriptionUi::getSelectionId($contract, 'order-total'), array_column($response, 0), TRUE), 'la section ne réécrit pas la rangée « Total » de sa grille');
 		$this->assertFalse(in_array('#subscription-order-total', array_column($response, 0), TRUE), 'la section réécrit la rangée « Total » du formulaire d\'un seul contrat');
@@ -179,7 +179,7 @@ class SubscriptionOrderAmountTest extends SubscriptionFixtureTest {
 		$response = $this->renderPlanned($this->postGrid($eContract, $eCustomer, $ePoint, [$eDistributionFirst['id'].'_'.$eProduct['id'] => '0.4']), 'plannedEnroll');
 
 		$this->assertTrue(in_array(['#subscription-figure-amount', 'innerHtml', \util\TextUi::money(1.0)], $response, TRUE), 'celui qui inscrit perd la tuile du montant');
-		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionFirst['id'], 'innerHtml', SubscriptionUi::getOrderAmount(1.004)], $response, TRUE), 'la grille de celui qui inscrit ne chiffre pas ses dates');
+		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionFirst['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(1.004)], $response, TRUE), 'la grille de celui qui inscrit ne chiffre pas ses dates');
 
 	}
 
@@ -270,9 +270,9 @@ class SubscriptionOrderAmountTest extends SubscriptionFixtureTest {
 
 		$response = $this->renderPlanned($input, 'plannedEnroll');
 
-		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionFirst['id'], 'innerHtml', SubscriptionUi::getOrderAmount(NULL)], $response, TRUE), 'la date de la case refusée garde un montant');
-		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionSecond['id'], 'innerHtml', SubscriptionUi::getOrderAmount(self::PRICE)], $response, TRUE), 'la date juste à côté d\'une case refusée perd son montant');
-		$this->assertTrue(in_array(['#subscription-order-total', 'outerHtml', new SubscriptionUi()->getOrderTotal($data->eSubscription['cContractProductOffered'], [$eProduct['id'] => NULL, $eProductSecond['id'] => 1.0], NULL)], $response, TRUE), 'la rangée « Total » ne met pas le tiret sous le seul produit refusé et sous le montant');
+		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionFirst['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(NULL)], $response, TRUE), 'la date de la case refusée garde un montant');
+		$this->assertTrue(in_array(['#subscription-order-amount-'.$eDistributionSecond['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(self::PRICE)], $response, TRUE), 'la date juste à côté d\'une case refusée perd son montant');
+		$this->assertTrue(in_array(['#subscription-order-total', 'innerHtml', new SubscriptionUi()->getOrderTotal($data->eSubscription['cContractProductOffered'], [$eProduct['id'] => NULL, $eProductSecond['id'] => 1.0], NULL)], $response, TRUE), 'la rangée « Total » ne met pas le tiret sous le seul produit refusé et sous le montant');
 
 	}
 

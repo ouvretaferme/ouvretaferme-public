@@ -20,8 +20,7 @@ new AdaptativeView('get', function($data, StructureTemplate $t) {
 
 	$t->mainTitle = \main\DesignUi::getPageHeader(
 		encode($t->title),
-		back: \selling\CustomerGroupUi::url($data->e['structure']),
-		settings: new \selling\CustomerGroupUi()->getMenu($data->e)
+		back: \selling\CustomerGroupUi::url($data->e['structure'])
 	);
 
 	echo new \selling\CustomerGroupUi()->getOne($data->e, $data->cCustomer, $data->cGrid, $data->cCustomerGroup);
@@ -52,13 +51,6 @@ new AdaptativeView('create', function($data, PanelTemplate $t) {
 new AdaptativeView('update', function($data, PanelTemplate $t) {
 
 	return new \selling\CustomerGroupUi()->update($data->e);
-
-});
-
-new JsonView('doDelete', function($data, AjaxTemplate $t) {
-
-	$t->js()->success('selling', 'CustomerGroup::deleted');
-	$t->ajaxReloadLayer();
 
 });
 ?>

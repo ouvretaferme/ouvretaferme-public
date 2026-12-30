@@ -10,6 +10,7 @@ new \structure\StructurePage()
 			->validate('canRead')
 			->validateProperty('structure', $data->e);
 		$data->cVariety = \plant\VarietyLib::getByStructureAndPlant($data->e, $data->ePlant);
+		$data->oepp = \plant\VarietyLib::getOeppReference(new \Collection([$data->ePlant]), $data->cVariety);
 
 		throw new \ViewAction($data);
 
@@ -52,6 +53,8 @@ new \plant\VarietyPage(function($data) {
 			->validate('canRead')
 			->validateProperty('structure', $data->eStructure);
 
+		$data->e['oeppInherited'] = \plant\VarietyLib::getOeppInherited($data->e, $data->e['plant']);
+
 		throw new ViewAction($data);
 
 	})
@@ -73,7 +76,13 @@ new \plant\VarietyPage(fn($data) => \structure\StructureLib::load($data))
 
 	})
 	->quick(['supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram', 'stock' => ['unit', 'stock']])
-	->update()
+	->update(function($data) {
+
+		$data->e['oeppInherited'] = \plant\VarietyLib::getOeppInherited($data->e, $data->ePlant);
+
+		throw new ViewAction($data);
+
+	})
 	->doUpdate(function($data) {
 		throw new ViewAction($data);
 

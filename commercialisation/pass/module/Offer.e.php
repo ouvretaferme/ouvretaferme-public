@@ -6,13 +6,30 @@ class Offer extends OfferElement {
 	// Au-delà, le contenu ne liste plus les produits et les ajoute par une recherche, comme un contrat d'AMAP
 	const PRODUCTS_LISTED = 10;
 
-	// Pourquoi une boutique ne peut pas encore vendre l'offre en ligne (`OfferLib::getShops()`)
+	// Pourquoi une boutique ne peut pas vendre l'offre en ligne (`OfferLib::getShops()`)
 	const REFUSED_CARD = 'card';
 	const REFUSED_PARTNER = 'partner';
+	const REFUSED_WALLET = 'wallet';
+	const REFUSED_METHOD = 'method';
 
+	// Le client règle le producteur, sans dire comment : aucun mode de règlement ne le porte, la vente n'en a pas
+	const DIRECT = 'direct';
+
+	// Pourquoi une structure ne peut pas encore vendre d'abonnement (`OfferLib::getSaleLock()`) : l'engagement avec un cahier
+	// actif, ou une base que la lecture n'a pas pu ouvrir
+	const LOCK_ACCRUAL = 'accrual';
+	const LOCK_UNREAD = 'unread';
+
+	// Ce qui ne se livre pas n'entre pas dans une offre, ni un autre abonnement
+	const PROFILES_EXCLUDED = [\product\Product::SERVICE, \product\Product::SHIPPING, \product\Product::PASS];
+
+	/**
+	 * Sans le jeton du lien d'abonnement, que les abonnements et les ventes d'un client porteraient jusque dans ses
+	 * pages : `OfferLib::getByKey()` et `OfferLib::fillKey()` le demandent. `OfferElement::getSelection()` le garde.
+	 */
 	public static function getSelection(): array {
 
-		return parent::getSelection() + [
+		return array_values(array_diff(parent::getSelection(), ['key'])) + [
 			'structure' => \structure\StructureElement::getSelection(),
 			'product' => ['name', 'vat', 'status']
 		];
@@ -34,13 +51,45 @@ class Offer extends OfferElement {
 	}
 
 	/**
-	 * Une offre naît sous la fonctionnalité Abonnements et l'offre Gestion (`Structure::acceptContracts()`), qui ne
-	 * ferment que la naissance : ce qui est souscrit se sert jusqu'au bout.
+	 * Une offre naît sous la fonctionnalité Abonnements, l'offre Gestion et une comptabilité qui la prend en charge
+	 * (`Structure::acceptContracts()`), qui ne ferment que la naissance : ce qui est souscrit se sert jusqu'au bout.
 	 */
 	public function acceptCreate(): bool {
 
 		$this->expects(['structure']);
 		return $this['structure']->acceptContracts();
+
+	}
+
+	/**
+	 * Un bien que la structure vend aux particuliers à un prix peut entrer dans une offre. La même règle que
+	 * `OfferLib::filterProducts()`, sur un produit déjà lu : les deux changent ensemble (`OfferProductAccepted` les compare).
+	 */
+	public static function acceptProduct(\product\Product $eProduct): bool {
+
+		$eProduct->expects(['status', 'variants', 'profile', 'private', 'privatePrice']);
+
+		return (
+			$eProduct['status'] === \product\Product::ACTIVE and
+			$eProduct['variants'] === 0 and
+			in_array($eProduct['profile'], self::PROFILES_EXCLUDED, TRUE) === FALSE and
+			$eProduct['private'] and
+			$eProduct['privatePrice'] !== NULL
+		);
+
+	}
+
+	/**
+	 * « Créer un abonnement » se propose sur ce produit. Sans l'offre Gestion ou la fonctionnalité, que juge
+	 * `acceptCreate()`, le geste reste : sa page dit ce qui manque.
+	 */
+	public function assertCreateFrom(\product\Product $eProduct): bool {
+
+		return (
+			PassSetting::isProducerActive($this['structure']) and
+			$this->canCreate() and
+			self::acceptProduct($eProduct)
+		);
 
 	}
 
@@ -50,8 +99,8 @@ class Offer extends OfferElement {
 
 		return (
 			$this['status'] === Offer::ACTIVE and
-			$this['structure']->acceptContracts() and
-			$this->isOpen()
+			$this->isOpen() and
+			$this['structure']->acceptContracts()
 		);
 
 	}
@@ -78,8 +127,8 @@ class Offer extends OfferElement {
 	}
 
 	/**
-	 * Le mode de règlement est lu à chaque livraison faite (`PassLib::debitWallet()`) et à chaque règlement
-	 * (`PassLib::invoiceOnPayment()`) : il ne change plus dès qu'un abonnement a été souscrit, comme les livraisons.
+	 * Le mode de règlement est lu à chaque livraison faite (`PassLib::debitWallet()`) et à la facture
+	 * (`PassLib::getInvoiceRefusal()`) : il ne change plus dès qu'un abonnement a été souscrit, comme les livraisons.
 	 */
 	public function acceptUpdatePaymentMode(): bool {
 
@@ -120,18 +169,109 @@ class Offer extends OfferElement {
 
 	}
 
+	/**
+	 * Un client peut encore choisir une première livraison : toujours pour un nombre de livraisons, à partir du lendemain pour
+	 * un rythme ou une liste. Le producteur, lui, ajoute encore un abonné pour le jour même (`isOpen()`).
+	 */
+	public function hasPublicStart(): bool {
+
+		return (
+			$this->isCount() or
+			OfferLib::getPublicStarts($this) !== []
+		);
+
+	}
+
 	public function assertSubscribe(): bool {
 		return ($this->canWrite() and $this->acceptSubscribe());
 	}
 
 	/**
-	 * Fermer une date et la rouvrir reportent les livraisons de ses abonnés, comme « Décaler » chacune : le droit
-	 * d'écrire une vente (`Delivery::canWrite()`), sans la fonctionnalité Abonnements, qui ne ferme que la naissance.
+	 * « Partager le lien d'abonnement » s'ouvre tant qu'un client peut souscrire l'offre par son lien, qu'une boutique la
+	 * vende ou non : le producteur n'a pas fermé ses ventes, la cagnotte ne s'y règle pas, et une première livraison reste à
+	 * lui proposer. Le panneau complète lui-même ce qui manque à `acceptShare()`.
+	 */
+	public function acceptOpenShare(): bool {
+
+		$this->expects([
+			'structure' => ['status'],
+			'paymentMode', 'sales'
+		]);
+
+		return (
+			PassSetting::isProducerActive($this['structure']) and
+			$this['structure']['status'] !== \structure\Structure::CLOSED and
+			$this['sales'] === Offer::OPEN and
+			$this->isWallet() === FALSE and
+			$this->hasPublicStart() and
+			$this->acceptSubscribe()
+		);
+
+	}
+
+	public function assertOpenShare(): bool {
+		return ($this->canWrite() and $this->acceptOpenShare());
+	}
+
+	/**
+	 * Le lien d'abonnement s'ouvre au client : la page peut dire avec qui il s'engage, par le nom, l'adresse et le téléphone
+	 * du producteur. L'un d'eux retiré suspend le lien, qui revient avec lui.
+	 */
+	public function acceptShare(): bool {
+
+		$this->expects([
+			'structure' => ['phone']
+		]);
+
+		return (
+			$this->acceptOpenShare() and
+			$this->hasShareLegal() and
+			$this['structure']['phone'] !== NULL
+		);
+
+	}
+
+	// Le nom et l'adresse du producteur, qui se complètent sur son écran des informations légales et non dans le panneau du lien
+	public function hasShareLegal(): bool {
+
+		$this->expects([
+			'structure' => ['legalName', 'legalCity']
+		]);
+
+		return (
+			$this['structure']['legalName'] !== NULL and
+			$this['structure']->hasLegalAddress()
+		);
+
+	}
+
+	public function assertShare(): bool {
+		return ($this->canWrite() and $this->acceptShare());
+	}
+
+	// `acceptShare()` dit que l'offre peut avoir un lien, pas qu'elle en a un : sans lui, rien ne s'ouvre au client ni aux sites
+	// internet du producteur
+	public function acceptLink(): bool {
+
+		$this->expects(['key']);
+		return ($this['key'] !== NULL and $this->acceptShare());
+
+	}
+
+	// Quinze octets rendent trente caractères, la longueur exacte que la colonne fixe
+	public static function getNewKey(): string {
+		return bin2hex(random_bytes(15));
+	}
+
+	/**
+	 * Fermer une date et la rouvrir reportent les livraisons de tous ses abonnés : le droit d'administrer la structure,
+	 * comme une date de boutique (`shop\Date::canWrite()`). « Décaler » une livraison reste au rôle vente
+	 * (`Delivery::canWrite()`).
 	 */
 	public function canCloseDate(): bool {
 
 		$this->expects(['structure']);
-		return $this['structure']->canWriteSelling();
+		return $this['structure']->canManage();
 
 	}
 
@@ -257,6 +397,33 @@ class Offer extends OfferElement {
 
 				$this->expects(['frequency']);
 				return (($this['frequency'] === NULL) === ($weekday === NULL));
+
+			});
+
+		// Le nombre d'échéances ne vaut que pour les prochains abonnés, ceux en cours gardent le leur (`Pass.payments`). La
+		// cagnotte n'a pas d'échéance, et le nombre choisi avant elle reste dans le formulaire, qui le poste. Un envoi sans ce
+		// champ, d'une page ouverte avant qu'il existe, ne change rien à l'offre.
+		$l->property('payments')
+			->addBeforeCast('form', function(mixed &$payments, \PropertyList $l): bool {
+
+				$l->skipIfInvalid(['paymentMode']);
+
+				if($this->isWallet()) {
+					$payments = 1;
+				} else if($payments === NULL) {
+					$payments = $this->exists() ? $this['payments'] : 1;
+				}
+
+				return TRUE;
+
+			})
+			->addAfterCheck('max', function(int $payments, \PropertyList $l): bool {
+
+				$l->skipIfInvalid(['deliveries', 'price']);
+
+				$this->expects(['deliveries', 'price']);
+
+				return ($payments <= PaymentLib::getMax($this['deliveries'], $this['price']));
 
 			});
 

@@ -2,9 +2,9 @@
 namespace pass;
 
 /**
- * Les quatre panneaux dont le geste ferme ce que leur lecture juge : « Résilier », « Rembourser », « Annuler un
- * règlement » et « Annuler une livraison ». Ouvert par son adresse, un panneau est la page entière, sans fiche
- * dessous, et le rechargement qui suivait son geste redemandait son adresse en ajax (`renderRedirect()`,
+ * Les trois panneaux dont le geste ferme ce que leur lecture juge : « Résilier », « Rembourser » et « Annuler une
+ * livraison ». Ouvert par son adresse, un panneau est la page entière, sans fiche dessous, et le
+ * rechargement qui suivait son geste redemandait son adresse en ajax (`renderRedirect()`,
  * `framework/util/static/js/ajax.js`), refusée par la lecture sur l'état que le geste venait de produire. Chaque
  * panneau suit ici la même suite :
  *
@@ -47,14 +47,14 @@ class PanelClosedTest extends PassFixtureTest {
 
 		$this->assertReopenedToPass('pass/pass', 'cancel', ['id' => $ePass['id']], $ePass);
 
-		// Sans livraison à venir, un abonnement qui n'est pas résilié garde son refus
+		// Sans livraison à venir, un abonnement qui n'est pas résilié dit son refus
 		$ePassDone = $this->subscribe($this->createCountOffer(), ['startAt' => NULL]);
 
 		foreach($this->getDeliveries($ePassDone) as $eDelivery) {
 			$this->assertTrue($this->runOpen(fn() => DeliveryLib::done($eDelivery)), 'décor : livraison faite');
 		}
 
-		$this->assertEquals([\NotExpectedAction::class], $this->describeAction($this->runPageAs('http', 'pass/pass', 'cancel', 'GET', ['id' => $ePassDone['id']])), 'un autre état fermé garde son refus');
+		$this->assertEquals([\FailAction::class, ['Pass::cancel']], $this->describeAction($this->runPageAs('http', 'pass/pass', 'cancel', 'GET', ['id' => $ePassDone['id']])), 'un autre état fermé dit son refus');
 
 		// Depuis la fiche, la fiche se recharge
 		$ePassFromRecord = $this->subscribe($this->createCountOffer(), ['startAt' => NULL]);
@@ -74,7 +74,7 @@ class PanelClosedTest extends PassFixtureTest {
 	public function testRefund(): void {
 
 		$ePass = $this->createOverpaid();
-		$posted = ['id' => $ePass['id']] + $this->getPaid(\Clock::date());
+		$posted = ['id' => $ePass['id']] + $this->getRefundPosted($this->getOverpaid($ePass));
 
 		$this->assertOrigins('pass/pass', 'refund', ['id' => $ePass['id']]);
 
@@ -105,67 +105,7 @@ class PanelClosedTest extends PassFixtureTest {
 
 		$this->assertEquals(
 			[\ReloadAction::class, 'Pass::refunded'],
-			$this->describeAction($this->runPageAs('ajax', 'pass/pass', 'doRefund', 'POST', ['id' => $ePassFromRecord['id']] + $this->getPaid(\Clock::date()))),
-			'depuis la fiche'
-		);
-
-	}
-
-	public function testCancelPayment(): void {
-
-		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL, 'payments' => 2] + $this->getPaid(\Clock::date()));
-		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
-		$ePayment = $this->getDepositsToCancel($ePass)->first()['depositPayment'];
-
-		$posted = ['id' => $ePass['id'], 'payment' => $ePayment['id'], 'comment' => ''];
-
-		$this->assertOrigins('pass/pass', 'cancelPayment', ['id' => $ePass['id']]);
-
-		$this->assertEquals(
-			[\RedirectAction::class, PassUi::url($ePass).'?success=pass\Pass::paymentCanceled', 'HTTP/1.1 302 Found'],
-			$this->describeAction($this->runPageAs('ajax', 'pass/pass', 'doCancelPayment', 'POST', $posted + ['origin' => 'pass'])),
-			'le geste en page entière mène à la fiche'
-		);
-
-		$this->generateDeposits($eSale);
-
-		$traces = $this->getTraces();
-
-		$this->assertEquals(
-			[\FailAction::class, ['Pass::cancelPayment']],
-			$this->describeAction($this->runPageAs('ajax', 'pass/pass', 'doCancelPayment', 'POST', $posted + ['origin' => 'pass'])),
-			'le second envoi est refusé'
-		);
-
-		$this->assertEquals($traces, $this->getTraces(), 'le second envoi n\'écrit rien');
-		$this->assertEquals(1, \selling\Invoice::model()->whereDepositSale($eSale)->whereCreditNoteOf('!=', NULL)->count(), 'un seul avoir');
-
-		$this->assertReopenedToPass('pass/pass', 'cancelPayment', ['id' => $ePass['id']], $ePass);
-
-		// Deux règlements : le geste mène à la fiche, et l'adresse rouverte propose celui qui reste
-		$ePassTwo = $this->subscribe($this->createCountOffer(), ['startAt' => NULL, 'payments' => 3] + $this->getPaid(\Clock::date()));
-		$this->addPayment(\selling\SaleLib::getById($ePassTwo['sale']['id']), 10.0);
-
-		$ePaymentTwo = $this->getDepositsToCancel($ePassTwo)->first()['depositPayment'];
-
-		$this->assertEquals(
-			[\RedirectAction::class, PassUi::url($ePassTwo).'?success=pass\Pass::paymentCanceled', 'HTTP/1.1 302 Found'],
-			$this->describeAction($this->runPageAs('ajax', 'pass/pass', 'doCancelPayment', 'POST', ['id' => $ePassTwo['id'], 'payment' => $ePaymentTwo['id'], 'comment' => '', 'origin' => 'pass'])),
-			'deux règlements, le geste mène aussi à la fiche'
-		);
-
-		$this->generateDeposits(\selling\SaleLib::getById($ePassTwo['sale']['id']));
-
-		$action = $this->runPageAs('http', 'pass/pass', 'cancelPayment', 'GET', ['id' => $ePassTwo['id']]);
-		$this->assertEquals(1, $this->getViewData($action)->e['cInvoiceDepositCancel']->count(), 'l\'adresse rouverte propose le règlement qui reste');
-
-		// Depuis la fiche
-		$ePassFromRecord = $this->subscribe($this->createCountOffer(), ['startAt' => NULL, 'payments' => 2] + $this->getPaid(\Clock::date()));
-		$ePaymentFromRecord = $this->getDepositsToCancel($ePassFromRecord)->first()['depositPayment'];
-
-		$this->assertEquals(
-			[\ReloadAction::class, 'Pass::paymentCanceled'],
-			$this->describeAction($this->runPageAs('ajax', 'pass/pass', 'doCancelPayment', 'POST', ['id' => $ePassFromRecord['id'], 'payment' => $ePaymentFromRecord['id'], 'comment' => ''])),
+			$this->describeAction($this->runPageAs('ajax', 'pass/pass', 'doRefund', 'POST', ['id' => $ePassFromRecord['id']] + $this->getRefundPosted($this->getOverpaid($ePassFromRecord)))),
 			'depuis la fiche'
 		);
 
@@ -212,11 +152,11 @@ class PanelClosedTest extends PassFixtureTest {
 		$this->assertEquals(Delivery::PLANNED, $this->getDelivery($ePass, 4)['status'], 'la livraison de l\'adresse reste à faire');
 		$this->assertTrue($this->getViewData($this->runPageAs('http', 'pass/delivery', 'cancel', 'GET', ['id' => $eDeliveryAddress['id']]))->cDelivery->offsetExists($eDeliveryAddress['id']), 'l\'adresse rouverte propose la sienne');
 
-		// Une livraison faite garde son refus
+		// Une livraison faite dit son refus
 		$eDeliveryDone = $this->getDelivery($ePass, 1);
 		$this->assertTrue($this->runOpen(fn() => DeliveryLib::done($eDeliveryDone)), 'décor : livraison faite');
 
-		$this->assertEquals([\NotExpectedAction::class], $this->describeAction($this->runPageAs('http', 'pass/delivery', 'cancel', 'GET', ['id' => $eDeliveryDone['id']])), 'un autre état fermé garde son refus');
+		$this->assertEquals([\FailAction::class, ['Delivery::cancel']], $this->describeAction($this->runPageAs('http', 'pass/delivery', 'cancel', 'GET', ['id' => $eDeliveryDone['id']])), 'un autre état fermé dit son refus');
 
 		$this->assertEquals(
 			[\ReloadAction::class, 'Delivery::canceled'],
@@ -245,7 +185,6 @@ class PanelClosedTest extends PassFixtureTest {
 			foreach([
 				['pass/pass', 'cancel', $ePass['id']],
 				['pass/pass', 'refund', $ePass['id']],
-				['pass/pass', 'cancelPayment', $ePass['id']],
 				['pass/delivery', 'cancel', $eDelivery['id']],
 			] as [$page, $action, $id]) {
 				$this->assertEquals([\NotAllowedAction::class], $this->describeAction($this->runPageAs('http', $page, $action, 'GET', ['id' => $id])), $page.':'.$action);
@@ -267,20 +206,6 @@ class PanelClosedTest extends PassFixtureTest {
 		$this->assertEquals('', $this->getViewData($this->runPageAs('ajax', $page, $action, 'GET', $get))->origin, $page.':'.$action.' par-dessus la fiche');
 
 		$this->assertTrue(str_contains($this->renderPanel($page, $action, $get), 'name="origin" type="hidden" value="pass"'), $page.':'.$action.' poste l\'origine');
-
-	}
-
-	// Le corps du panneau que la vue rend en page entière, comme `renderView()` pour une page
-	private function renderPanel(string $page, string $action, array $get): string {
-
-		$data = $this->getViewData($this->runPageAs('http', $page, $action, 'GET', $get));
-
-		$view = $this->getView($page, $action);
-		$template = new \ReflectionMethod(\View::class, 'getTemplate')->invoke($view);
-
-		$panel = $this->runOpen(fn() => new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $data, $template));
-
-		return $panel->body;
 
 	}
 
@@ -328,31 +253,6 @@ class PanelClosedTest extends PassFixtureTest {
 		$ePass = PassLib::getById($ePass['id']);
 
 		return PaymentLib::getOverpaid($ePass, \selling\SaleLib::getById($ePass['sale']['id']));
-
-	}
-
-	// Les acomptes que la fiche propose d'annuler
-	private function getDepositsToCancel(Pass $ePass): \Collection {
-
-		$ePass = PassLib::getById($ePass['id']);
-
-		PaymentLib::fill($ePass);
-		PassLib::fillDepositsToCancel($ePass);
-
-		return $ePass['cInvoiceDepositCancel'];
-
-	}
-
-	// Un règlement noté au panneau de la vente, son acompte généré, comme `CancelPayment.t.php`
-	private function addPayment(\selling\Sale $eSale, float $amount): void {
-
-		self::runDepositsWithoutPdf($this->eStructure, fn() => \payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($eSale['id']), new \Collection([new \payment\Payment([
-			'structure' => $this->eStructure,
-			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer())->first(),
-			'amountIncludingVat' => $amount,
-			'status' => \payment\Payment::PAID,
-			'paidAt' => \Clock::date(),
-		])])));
 
 	}
 

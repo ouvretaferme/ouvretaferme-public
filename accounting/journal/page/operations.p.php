@@ -169,6 +169,7 @@ new Page(function($data) {
 		$data->cOperation = new Collection();
 		$data->nOperationSearch = 0;
 		$data->operationsVat = ['buy' => new Collection(), 'sell' => new Collection()];
+		$data->vatTotals = ['buy' => [], 'sell' => []];
 		$data->page = GET('page', 'int');
 
 		if($search->get('financialYear')->notEmpty()) {
@@ -184,14 +185,23 @@ new Page(function($data) {
 		$data->book = [];
 		$data->bookSummary = [];
 		$data->bookSearched = FALSE;
+		$data->gaps = [];
+		$data->pairs = [];
 
 		// Check if Vat was once activated for this financialYear
 		$hasVat = \financialYear\FinancialYearLib::getHasVatByFinancialYear($data->eStructure, $search->get('financialYear'));
 
 		if($data->unbalanced === TRUE) {
 
-			[$data->cOperation, $data->nOperationSearch] = \journal\OperationLib::getUnbalanced(search: $search);
+			[$data->cOperation, $data->nOperationSearch, $gaps] = \journal\OperationLib::getUnbalanced(search: $search);
 			$data->page = 0;
+
+			// Le livre des recettes admet une écriture sans contrepartie, et sa liste retire plus bas les lignes de
+			// trésorerie : l'écart n'y serait ni un défaut, ni celui des lignes affichées
+			if($data->eStructure['eFinancialYear']->isCashReceipts() === FALSE) {
+				$data->gaps = $gaps;
+				$data->pairs = \journal\OperationLib::getUnbalancedPairs($data->cOperation, $gaps);
+			}
 
 		} elseif($data->bookSection !== NULL) {
 
@@ -227,6 +237,18 @@ new Page(function($data) {
 					'sell' => \journal\OperationLib::getAllForVatJournal('sell', $search),
 				];
 
+				foreach($data->operationsVat as $type => $cccOperation) {
+
+					foreach($cccOperation as $accountLabel => $ccOperation) {
+
+						\journal\OperationLib::fillVatJournal($ccOperation->linearize());
+
+						$data->vatTotals[$type][$accountLabel] = \journal\OperationLib::getVatJournalTotals($ccOperation);
+
+					}
+
+				}
+
 			}
 
 			// Un journal de TVA est indexé par compte puis par mois : le nombre d'écritures qu'il
@@ -253,11 +275,17 @@ new Page(function($data) {
 		}
 
 		// Le journal affiche une case à cocher par groupe d'écritures : ses lignes doivent se suivre.
-		$data->cOperation = \journal\OperationLib::groupByHash($data->cOperation);
+		$data->cOperation = \journal\OperationLib::groupByHash($data->cOperation, $data->pairs);
 
 		if($data->eStructure->canProof()) {
 			\proof\OperationLib::fillOperations($data->cOperation);
 		}
+
+		// Un compte cherché ne dit rien de l'équilibre de l'écriture. La liste des écritures déséquilibrées n'applique aucune recherche
+		$showGap = ($data->unbalanced or empty($search->get('accountLabel')));
+
+		// Le livre des recettes n'est pas tenu en partie double : ses écritures se lisent ligne à ligne
+		$data->entries = $data->eStructure['eFinancialYear']->isCashReceipts() ? [] : \journal\OperationLib::getEntries($data->cOperation, $showGap);
 
 		$data->hasVat = $hasVat;
 		$data->cAccount = \account\AccountLib::deferred($data->eStructure, $data->eStructure['eFinancialYear']);
@@ -418,13 +446,7 @@ new Page(function($data) {
 		// L'ouverture de la page ne pèse que la lecture, et le rapprochement est une écriture
 		$data->eStructure->validate('canManageAccounting');
 
-		$data->tip = \structure\TipLib::pickOne($data->eUserOnline, 'accounting-operation-attach');
-
 		$data->cOperation = \journal\OperationLib::getOperationsForAttach(GET('ids', 'array'));
-
-		if($data->cOperation->contains(fn(\journal\Operation $eOperation) => $eOperation->acceptCashflowLinkEdit() === FALSE)) {
-			throw new NotExpectedAction('Attach is closed on an accrual financial year');
-		}
 
 		if($data->cOperation->empty()) {
 			throw new NotExistsAction();
@@ -435,11 +457,68 @@ new Page(function($data) {
 
 		$data->amountLeft = \journal\OperationLib::getAmountLeftToAttach($data->cOperation);
 		$data->eFinancialYear = $data->cOperation->first()['financialYear'];
+		$data->isCashReceipts = \journal\OperationLib::isCashReceiptsForAttach($data->cOperation);
 
 		$data->query = '';
-		$data->cCashflow = \bank\CashflowLib::getForAttachQuery($data->query, $data->eFinancialYear);
+
+		// À l'engagement, la ligne de banque de la pièce désigne les opérations qui lui répondent
+		$data->isLink = $data->cOperation->contains(fn(\journal\Operation $eOperation) => $eOperation->acceptCashflowLinkEdit() === FALSE);
+
+		if($data->isLink) {
+
+			if($data->cOperation->contains(fn(\journal\Operation $eOperation) => $eOperation->acceptLinkWithoutEntry() === FALSE)) {
+				throw new NotExpectedAction('Entry '.$data->cOperation->first()['hash'].' has no free bank line');
+			}
+
+			$data->cCashflow = \bank\CashflowLib::getForLink($data->cOperationHash);
+
+		} else {
+
+			$data->cCashflow = \bank\CashflowLib::getForAttachQuery($data->query, $data->eFinancialYear);
+
+		}
 
 		throw new ViewAction($data);
+
+	})
+	->get('merge', function($data) {
+
+		// L'ouverture de la page ne pèse que la lecture, et regrouper deux écritures est une écriture
+		$data->eStructure->validate('canManageAccounting');
+
+		// Le bouton d'une paire envoie les deux groupes, la sélection du livre-journal une écriture de chacun
+		$hashes = GET('hashes', 'string[]') ?: \journal\OperationLib::getHashes(\journal\OperationLib::getByIds(GET('ids', 'int[]')));
+
+		$data->cOperation = \journal\OperationLib::getByHashes(array_unique($hashes));
+
+		$fw = new FailWatch();
+
+		\journal\OperationMergeLib::validate($data->cOperation);
+
+		$fw->validate();
+
+		$data->cJournalCode = \journal\OperationMergeLib::getJournalCodes($data->cOperation);
+		$data->dateChange = \journal\OperationMergeDateLib::getChange($data->cOperation);
+		$data->fingerprint = \journal\OperationMergeLib::getFingerprint($data->cOperation, $data->dateChange);
+
+		throw new ViewAction($data);
+
+	})
+	->post('doMerge', function($data) {
+
+		$data->eStructure->validate('canManageAccounting');
+
+		$cOperation = \journal\OperationLib::getByHashes(array_unique(POST('hashes', 'string[]')));
+
+		$fw = new FailWatch();
+
+		\journal\OperationMergeLib::validate($cOperation);
+
+		$fw->validate();
+
+		\journal\OperationMergeLib::merge($cOperation, POST('journalCode', 'journal\JournalCode'), POST('fingerprint', '?string'));
+
+		throw new ReloadAction('journal', 'Operation::merged');
 
 	})
 	->post('queryCashflowForAttach', function($data) {
@@ -485,17 +564,34 @@ new Page(function($data) {
 			\journal\Operation::fail('operationsRequiredForAttach');
 		}
 
+		// Lues une fois pour juger tout le geste ; le rattachement les relit ensuite à chaque opération bancaire
+		$cOperationGroup = \journal\OperationLib::getGroupsForAttach(POST('operations', 'array'));
+
+		// À l'engagement, le rattachement n'écrit rien : ni tiers à choisir, ni exercice ouvert à exiger
+		if(\journal\OperationLib::isLinkSubmitted($cCashflow->first() ?? new \bank\Cashflow(), $cOperationGroup)) {
+
+			if($cCashflow->count() > 1) {
+				\journal\Operation::fail('attach.severalCashflows', wrapper: 'cashflow');
+			} else if($cCashflow->notEmpty() and post_exists('operations')) {
+				\journal\OperationLib::validateLink($cCashflow->first(), $cOperationGroup, 'cashflow');
+			}
+
+			$fw->validate();
+
+			\bank\CashflowLib::link($cCashflow->first(), $cOperationGroup->first(), 'cashflow');
+
+			throw new ReloadAction('journal', 'Operation::attached');
+
+		}
+
 		$eThirdParty = \thirdParty\ThirdPartyLib::getById(POST('thirdParty'));
 
 		if($eThirdParty->empty()) {
 			\journal\Operation::fail('thirdPartyRequiredForAttach', wrapper: 'third-party');
 		}
 
-		// Lues une fois pour juger tout le geste ; le rattachement les relit ensuite à chaque opération bancaire
-		$cOperationGroup = \journal\OperationLib::getGroupsForAttach(POST('operations', 'array'));
-
 		if($cOperationGroup->contains(fn(\journal\Operation $eOperation) => $eOperation['financialYear']->acceptAdd() === FALSE)) {
-			\bank\Cashflow::fail('operationsClosedForAttach');
+			\bank\Cashflow::fail('operationsClosedForAttach', [\journal\OperationLib::isCashReceiptsForAttach($cOperationGroup)]);
 		}
 
 		\journal\OperationLib::validateAttachBankAccount($cCashflow, $cOperationGroup);

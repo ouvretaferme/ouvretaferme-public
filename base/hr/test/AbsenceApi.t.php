@@ -137,19 +137,50 @@ class AbsenceApiTest extends \dev\ApiTest {
 		$this->assertEquals(200, $read['status']);
 
 		$update = $this->callApi('PUT', 'absence/{id}', body: [
-			'properties' => ['type', 'to'],
+			'properties' => ['type', 'from', 'to', 'duration'],
 			'type' => Absence::RTT,
-			'to' => '2030-07-02 18:00:00'
+			'from' => '2030-07-01 09:00:00',
+			'to' => '2030-07-02 18:00:00',
+			'duration' => 2.0
 		], get: ['id' => $id]);
 
 		$this->assertEquals(200, $update['status']);
 		$this->assertEquals(Absence::RTT, $update['body']['type']);
-		$this->assertEquals(4.5, $update['body']['duration'], 'la durée suit la fin changée');
+		$this->assertEquals(2.0, $update['body']['duration'], 'la durée postée avec ses bornes');
 
 		$delete = $this->callApi('DELETE', 'absence/{id}', get: ['id' => $id]);
 
 		$this->assertEquals(200, $delete['status']);
 		$this->assertEquals(404, $this->callApi('GET', 'absence/{id}', get: ['id' => $id])['status']);
+
+	}
+
+	/**
+	 * Une borne ou une durée postée seule échapperait à la règle que porte l'autre propriété.
+	 */
+	public function testStandaloneBoundIsRejected(): void {
+
+		$id = $this->createAbsence()['body']['id'];
+
+		foreach([
+			'from' => '2030-07-10 09:00:00',
+			'to' => '2030-07-02 18:00:00',
+			'duration' => 2.0
+		] as $property => $value) {
+
+			$response = $this->callApi('PUT', 'absence/{id}', body: [
+				'properties' => [$property],
+				$property => $value
+			], get: ['id' => $id]);
+
+			$this->assertEquals(400, $response['status'], $property);
+			$this->assertEquals('property_together', $response['body'][0]['code'] ?? NULL, $property);
+
+		}
+
+		$read = $this->callApi('GET', 'absence/{id}', get: ['id' => $id]);
+
+		$this->assertEquals('2030-07-01 09:00:00', $read['body']['from'], 'rien n\'est écrit');
 
 	}
 

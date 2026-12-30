@@ -2,10 +2,9 @@ class LoanForm {
 
 	/**
 	 * L'échéance du contrat, ce qui reste dû au solde ou la proposition du recalage, recalculés à chaque saisie
-	 * sans rien écrire. Une date tapée au clavier envoie un calcul à chaque date valide qu'elle traverse, et les
-	 * réponses n'arrivent pas forcément dans l'ordre : seule celle de la dernière demande s'applique
-	 * (`LoanForm.Calculate`). Tant qu'une date attend sa proposition, chaque calcul la redemande, sans quoi une
-	 * saisie plus récente l'écarterait, mais pas pour un taux ou des échéances modifiés depuis la date (`keep`).
+	 * sans rien écrire. Une date tapée au clavier envoie un calcul à chaque date valide qu'elle traverse. Tant
+	 * qu'une date attend sa proposition, chaque calcul la redemande, sans quoi une saisie plus récente
+	 * l'écarterait, mais pas pour un taux ou des échéances modifiés depuis la date (`keep`).
 	 */
 	static calculate(form) {
 
@@ -27,11 +26,18 @@ class LoanForm {
 
 		}
 
-		// Le refus d'une date se dit sous elle, dans son conteneur, qui n'a pas de bouton d'envoi : « Recaler » reste actif
-		new LoanForm.Calculate(form, proposing ? form.qs('#loan-realignment-date') : null, proposing)
+		// Le refus d'une date se dit sous elle, dans son conteneur, qui n'a pas de bouton d'envoi : « Recaler » reste actif.
+		// À défaut, un groupe de champs dit si l'emprunt est encore à l'écran : un panneau rouvert garde son formulaire et en
+		// change le contenu
+		new Ajax.Query(proposing ? form.qs('#loan-realignment-date') : null)
+			.trigger(form.qs('.form-group'))
+			.latest('loan-calculate')
 			.url(form.dataset.calculate)
 			.body(body)
-			.fetch();
+			.fetch()
+			.then(() => {
+				delete form.dataset.proposing;
+			});
 
 	}
 
@@ -83,45 +89,6 @@ class LoanForm {
 	}
 
 }
-
-/**
- * Un calcul numéroté sur son formulaire. Une réponse arrivée après une demande plus récente ne fait rien : ni ses
- * instructions, ni l'effacement des refus de son contexte, que `ok()` fait avant elles et qui ôterait celui de la
- * bonne réponse. Chaque calcul a son verrou, sinon le suivant serait refusé (`LOCK_FAILED`).
- */
-LoanForm.Calculate = class extends Ajax.Query {
-
-	constructor(form, context, proposing) {
-
-		super(context);
-
-		this.form = form;
-		this.proposing = proposing;
-		this.sequence = String(Number(form.dataset.sequence ?? 0) + 1);
-
-		form.dataset.sequence = this.sequence;
-
-		if(context !== null) {
-			this.lockAs('calculate-'+ this.sequence);
-		}
-
-	}
-
-	ok(text, resolve, reject) {
-
-		if(this.form.dataset.sequence !== this.sequence) {
-			return;
-		}
-
-		if(this.proposing) {
-			delete this.form.dataset.proposing;
-		}
-
-		super.ok(text, resolve, reject);
-
-	}
-
-};
 
 /**
  * Le document de la banque déposé à la saisie ou au recalage (`ReadingUi::getDeposit()`) : il part dès qu'il est choisi ou

@@ -1,6 +1,8 @@
 <?php
 namespace journal;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Ce qu'un rattachement à une immobilisation interdit de faire à l'écriture.
  *
@@ -23,18 +25,20 @@ namespace journal;
  */
 class AssetLockTest extends \account\AccountingTest {
 
+	use \structure\PageReplayFixture;
+
 	private function eFinancialYear(): \financialYear\FinancialYear {
 
 		return \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
 
 	}
 
-	private function createAsset(): \asset\Asset {
+	private function createAsset(array $values = []): \asset\Asset {
 
 		$eFinancialYear = $this->eFinancialYear();
 		$startDate = $eFinancialYear['startDate'];
 
-		$e = new \asset\Asset([
+		$e = new \asset\Asset($values + [
 			'accountNumber' => '215',
 			'accountLabel' => '21540000',
 			'value' => 4000.0,
@@ -880,6 +884,276 @@ class AssetLockTest extends \account\AccountingTest {
 		$this->updateGroup($eOperation, '68112215', 1000.0, NULL, withAssetField: FALSE);
 
 		$this->assertEquals(1, $this->countLinks($eAsset), 'le lien du produit est repris tel quel');
+
+	}
+
+	/**
+	 * Signalement du 2026-12-25 : une vente d'abord saisie au compte du bien, puis corrigée au 757, gardait le lien de son
+	 * achat. La clôture la disait sans fiche, et son bouton « Rattacher » était refusé, l'écriture étant déjà rattachée.
+	 */
+	public function testAPurchaseCorrectedIntoASaleBecomesTheProductOfItsAsset(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat): void {
+
+			$this->applyRegime($this->eFinancialYear(), $accountingMode, $hasVat);
+
+			$regime = $accountingMode.($hasVat ? ' avec TVA' : ' sans TVA').' : ';
+
+			$eAsset = $this->createAsset();
+			$eOperation = $this->createLinked($eAsset, OperationAsset::MATCH);
+
+			$this->assertEquals($eAsset['id'], $this->getAssetPosted($eOperation, '75700000'), $regime.'le champ garde la fiche');
+
+			$this->updateGroup($eOperation, '75700000', 1000.0, NULL, withAssetField: FALSE);
+
+			$this->assertEquals([OperationAsset::DISPOSAL], $this->getLinkModes($eAsset), $regime.'le lien devient celui de la vente');
+			$this->assertEquals(1, \asset\AssetLib::getDisposalProducts($eAsset)->count(), $regime.'la fiche lit son produit de cession');
+
+		});
+
+	}
+
+	/** Le compte resté le même, une correction de libellé ne touche pas au lien de l'achat, ni à la part qu'il couvre. */
+	public function testAPurchaseKeptOnItsAccountKeepsItsLink(): void {
+
+		$eAsset = $this->createAsset();
+		$eOperation = $this->createLinked($eAsset, OperationAsset::MATCH);
+
+		// L'écran rattache l'écriture entière : la part est posée ici, comme l'import d'un registre la pose
+		OperationAsset::model()->whereAsset($eAsset)->update(['amount' => 400.0]);
+
+		$this->updateGroup($this->reload($eOperation), '21540000', 1000.0, NULL, withAssetField: FALSE);
+
+		$this->assertEquals([OperationAsset::MATCH], $this->getLinkModes($eAsset), 'le lien reste celui de l\'achat');
+		$this->assertEquals([400.0], OperationAsset::model()->select(['amount'])->whereAsset($eAsset)->getCollection()->getColumn('amount'), 'il couvre toujours la même part');
+
+	}
+
+	/**
+	 * Une subvention reliée à sa fiche, puis corrigée au 757, ne vend aucun bien. Son lien tient quand le formulaire ne
+	 * poste pas de champ, et il part avec le champ que l'écran affiche vide.
+	 */
+	public function testAGrantCorrectedIntoASaleSellsNothing(): void {
+
+		$eAsset = $this->createAsset(['accountNumber' => '131', 'accountLabel' => '13100000', 'isGrant' => TRUE]);
+		$eOperation = $this->createLinked($eAsset, OperationAsset::MATCH, '13100000');
+
+		$this->assertEquals($eAsset['id'], $this->getAssetPosted($eOperation, '13100000'), 'la subvention garde sa fiche sur son compte');
+		$this->assertEquals('', $this->getAssetPosted($eOperation, '75700000'), 'et le champ d\'une vente ne la reprend pas');
+
+		$this->updateGroup($eOperation, '75700000', 1000.0, NULL, withAssetField: FALSE);
+
+		$this->assertEquals([OperationAsset::MATCH], $this->getLinkModes($eAsset), 'son lien ne devient pas celui d\'une vente');
+
+		$eAssetEmptied = $this->createAsset(['accountNumber' => '131', 'accountLabel' => '13100000', 'isGrant' => TRUE]);
+
+		$this->updateGroup($this->createLinked($eAssetEmptied, OperationAsset::MATCH, '13100000'), '75700000', 1000.0, '');
+
+		$this->assertEquals([], $this->getLinkModes($eAssetEmptied), 'le champ affiché vide retire le lien');
+
+	}
+
+	/** Une fiche n'a qu'un produit de cession : l'achat corrigé en vente ne la vend pas une seconde fois. */
+	public function testAPurchaseCorrectedIntoASecondSaleIsRefused(): void {
+
+		$eAsset = $this->createAsset();
+		$this->createLinked($eAsset, OperationAsset::DISPOSAL, '75700000');
+		$eOperation = $this->createLinked($eAsset, OperationAsset::MATCH);
+
+		$fw = new \FailWatch();
+
+		$this->updateGroup($eOperation, '75700000', 1000.0, NULL, withAssetField: FALSE);
+
+		$this->assertTrue($fw->has('Operation::asset.alreadySold'), 'le refus est celui d\'une fiche déjà vendue');
+
+	}
+
+	/**
+	 * Le champ rechargé au changement de compte garde la fiche de la ligne. Rendu vide, il ne posterait rien, et le lien
+	 * tiendrait en base sans que l'écran le montre.
+	 */
+	public function testTheAccountChangeKeepsTheAssetInTheField(): void {
+
+		$eAsset = $this->createAsset();
+
+		foreach([OperationAsset::MATCH => '21540000', OperationAsset::DISPOSAL => '75700000'] as $mode => $accountLabel) {
+
+			$eOperation = $this->createLinked($eAsset, $mode, $accountLabel);
+
+			foreach(['75700000', '21540000'] as $accountLabelNew) {
+				$this->assertEquals($eAsset['id'], $this->getAssetPosted($eOperation, $accountLabelNew), $accountLabel.' passé en '.$accountLabelNew.' : la fiche est postée');
+			}
+
+			$this->assertEquals(NULL, $this->getAssetPosted($eOperation, '60630000'), $accountLabel.' passé en charge : aucun champ de fiche');
+
+		}
+
+		$eOperationAmortization = $this->createLinked($eAsset, OperationAsset::AMORTIZATION, '68112215');
+		$this->assertEquals('', $this->getAssetPosted($eOperationAmortization, '75700000'), 'une dotation n\'a désigné aucune fiche');
+
+		$this->assertEquals(NULL, $this->getAssetPosted(new Operation(), '75700000'), 'une ligne neuve non plus');
+
+	}
+
+	/**
+	 * Le choix fait sur la ligne et pas encore enregistré survit à un second changement de compte, champ vidé compris :
+	 * la fiche en base y reviendrait sans que personne l'ait demandée.
+	 */
+	public function testTheAccountChangeKeepsTheChoiceInProgress(): void {
+
+		$eAsset = $this->createAsset();
+		$eAssetOther = $this->createAsset();
+		$eOperation = $this->createLinked($eAsset, OperationAsset::MATCH);
+
+		$this->assertEquals($eAssetOther['id'], $this->getAssetPosted($eOperation, '75700000', (string)$eAssetOther['id']), 'la fiche choisie reste, et non celle de la base');
+		$this->assertEquals('', $this->getAssetPosted($eOperation, '75700000', ''), 'un champ vidé reste vide, et le dit au serveur');
+		$this->assertEquals('', $this->getAssetPosted($eOperation, '13100000'), 'un bien ne devient pas une subvention');
+		$this->assertEquals('', $this->getAssetPosted($eOperation, '21540000', isErased: TRUE), 'la fiche effacée au clavier est retirée, et non passée sous silence');
+
+	}
+
+	/**
+	 * Une écriture reliée à plusieurs fiches (un à-nouveau, une subvention répartie) les garde toutes : le champ n'en
+	 * montrait qu'une, et l'enregistrement détachait les autres.
+	 */
+	public function testAnOperationLinkedToSeveralAssetsKeepsThemAll(): void {
+
+		$cAsset = new \Collection([$this->createAsset(), $this->createAsset(), $this->createAsset()]);
+		$eOperation = $this->createLinked($cAsset->first(), OperationAsset::MATCH);
+
+		// L'écran ne relie qu'une fiche à la fois : les parts sont posées ici, comme l'import d'un registre les pose
+		foreach($cAsset as $eAsset) {
+			OperationAsset::model()->whereOperation($eOperation)->whereAsset($eAsset)->delete();
+			OperationAssetLib::create(new OperationAsset(['operation' => $eOperation, 'asset' => $eAsset, 'amount' => 200.0, 'mode' => OperationAsset::MATCH]));
+		}
+
+		$eOperation = $this->reload($eOperation);
+
+		foreach(['21540000', '75700000'] as $accountLabel) {
+
+			$this->assertEquals(NULL, $this->getAssetPosted($eOperation, $accountLabel), $accountLabel.' : aucune fiche n\'est postée à la place des trois');
+
+			$this->updateGroup($eOperation, $accountLabel, 1000.0, NULL, withAssetField: FALSE);
+
+			foreach($cAsset->getIds() as $assetId) {
+				$this->assertEquals([OperationAsset::MATCH], $this->getLinkModes(\asset\AssetLib::getById($assetId)), $accountLabel.' : la fiche garde son lien');
+			}
+
+		}
+
+		$form = new \util\FormUi();
+		$form->open('journal-operation-update');
+
+		$this->assertFalse(str_contains(OperationWriteUi::getAssetField($form, $eOperation, $this->eFinancialYear(), '[0]', 0), 'name="asset[0]"'), 'le formulaire ouvert ne poste aucune fiche');
+
+	}
+
+	/** Le champ rechargé nomme une fiche et sert à écrire : seul qui tient la comptabilité le reçoit. */
+	public function testTheFieldIsRefusedToReaders(): void {
+
+		$eOperation = $this->createLinked($this->createAsset(), OperationAsset::MATCH);
+
+		$cMember = \structure\MemberLib::getActiveByUser($this->getOwner());
+
+		if($this->assertDecorPresent($cMember->offsetExists(static::STRUCTURE), 'l\'adhésion du compte du décor') === FALSE) {
+			return;
+		}
+
+		$replay = fn() => $this->replayPage('journal/operation', 'assetField', 'POST', $this->getOwner(), $this->getAssetFieldInput($eOperation, '75700000'));
+
+		$setAccounting = function(string $accounting) use ($cMember): void {
+
+			// Le rôle change dans les seules adhésions que ce processus garde en mémoire
+			$cMember[static::STRUCTURE]['role'] = new \structure\Role([
+				'admin' => FALSE,
+				'accounting' => $accounting,
+				'accountingAnalyze' => TRUE,
+			]);
+
+		};
+
+		try {
+
+			$setAccounting(\structure\Role::FULL);
+			$thrown = $replay();
+			$this->assertTrue($thrown instanceof \ViewAction, 'qui tient la comptabilité reçoit le champ : '.get_class($thrown));
+
+			foreach([\structure\Role::LIMITED => 'qui la consulte', \structure\Role::DENIED => 'qui n\'a que l\'analyse'] as $accounting => $label) {
+
+				$setAccounting($accounting);
+				$thrown = $replay();
+				$this->assertTrue($thrown instanceof \NotAllowedAction, $label.' est refusé : '.get_class($thrown));
+
+			}
+
+		} finally {
+			\structure\MemberLib::clearCache();
+		}
+
+	}
+
+	private function getOwner(): \user\User {
+
+		return \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::DECOR[static::STRUCTURE]['owner'])
+			->get();
+
+	}
+
+	/** Ce que l'écran envoie pour recharger le champ de la première ligne. */
+	private function getAssetFieldInput(Operation $eOperation, string $accountLabel, ?string $assetId = NULL): array {
+
+		return [
+			'structure' => (string)static::STRUCTURE,
+			'index' => '0',
+			'id' => $eOperation->empty() ? '' : (string)$eOperation['id'],
+			'accountLabel' => $accountLabel,
+			'form' => 'journal-operation-update',
+			'date' => $this->eFinancialYear()['startDate'],
+			...($assetId === NULL ? [] : ['asset' => $assetId]),
+		];
+
+	}
+
+	/**
+	 * Ce que le serveur lirait du champ rechargé pour cette ligne, passée à ce compte, `$assetId` étant le choix en cours. Le
+	 * dernier champ du nom l'emporte, et le navigateur retire celui de la fiche choisie quand son texte est effacé au
+	 * clavier (`$isErased`).
+	 */
+	private function getAssetPosted(Operation $eOperation, string $accountLabel, ?string $assetId = NULL, bool $isErased = FALSE): int|string|NULL {
+
+		$data = new \stdClass();
+
+		$this->replayPage('journal/operation', 'assetField', 'POST', $this->getOwner(), $this->getAssetFieldInput($eOperation, $accountLabel, $assetId), data: $data, rethrow: TRUE);
+
+		$html = OperationWriteUi::getAssetField(new \util\FormUi(), $data->eOperation, $this->eFinancialYear(), '[0]', 0, $data->cAssetSettleable, $data->date);
+
+		$document = new \DOMDocument();
+		$document->loadHTML('<?xml encoding="utf-8"?>'.$html, LIBXML_NOERROR);
+
+		$values = [];
+
+		foreach(new \DOMXPath($document)->query('//input[@name="asset[0]"]') as $input) {
+			$values[] = $input->getAttribute('value') === '' ? '' : (int)$input->getAttribute('value');
+		}
+
+		if($isErased) {
+			array_pop($values);
+		}
+
+		return array_last($values);
+
+	}
+
+	/** @return string[] Les modes des liens de la fiche */
+	private function getLinkModes(\asset\Asset $eAsset): array {
+
+		return OperationAsset::model()
+			->select(['mode'])
+			->whereAsset($eAsset)
+			->getCollection()
+			->getColumn('mode');
 
 	}
 

@@ -11,6 +11,9 @@ class RatioTransactionLib extends RatioLib {
 	 */
 	private \Collection $cItem;
 	private bool $isVatIncludedInCharge = FALSE;
+
+	/** Une finale dont les acomptes gardent leur taxe (FecLib::isDepositVatKept()) : ses règlements n'ont que leur part de la sienne. */
+	private bool $isDepositVatKept = FALSE;
 	/** @var array<int, float> la part de chaque remboursement qui rend la somme choisie (`\payment\OverpaidLib::getRefundedByPayment()`) */
 	private array $refundedByPayment = [];
 	private float $refundedPaid = 0.0;
@@ -28,6 +31,7 @@ class RatioTransactionLib extends RatioLib {
 		private bool $splitAssets = FALSE, // Achat : chaque bien a sa propre écriture, au lieu d'une par compte (getAssets())
 		private bool $splitPeriods = FALSE, // Achat : chaque compte porte aussi sa part de chaque période de ligne (getPeriod())
 		private bool $isAdvance = FALSE, // Le règlement d'un document daté après son exercice : il s'écrit comme une facture d'acompte (FecPaymentLib::isAdvancePayment())
+		private bool $isRefundWhole = FALSE, // Déclaration à la plateforme : le remboursement d'un avoir y part en entier, au-delà de l'avoir compris
 	) {
 
 		// Les deux découpages se posent sur la même entrée de compte, et aucun appelant ne les demande ensemble
@@ -132,6 +136,29 @@ class RatioTransactionLib extends RatioLib {
 
 	}
 
+	/**
+	 * Un document et ses règlements se ventilent dans le même signe, celui de ses totaux : tout montant réglé se lit ici
+	 * à travers lui (`getAmountPaid()`, `getPaymentAmount()`).
+	 */
+	public function getPaymentSign(\payment\Payment $ePayment = new \payment\Payment()): int {
+		return ($this->e instanceof \invoicing\Invoicing) ? $this->e->getPaymentSign($ePayment) : 1;
+	}
+
+	private function getAmountPaid(\payment\Payment $ePayment): float {
+		return $this->getPaymentSign($ePayment) * (float)$ePayment['amountIncludingVat'];
+	}
+
+	/** Le net de l'avoir d'une vente est négatif sous des totaux positifs : il se lit dans leur sens, comme ses règlements. */
+	private function getNet(): float {
+
+		$this->e->expects(['netPriceIncludingVat']);
+
+		$net = round((float)$this->e['netPriceIncludingVat'], 2);
+
+		return ($this->e instanceof \invoicing\Invoicing and $this->isPurchase() === FALSE and $this->e->isReversedEntry()) ? abs($net) : $net;
+
+	}
+
 	public function filter(\payment\Payment $ePaymentFilter, \payment\Method $eMethodFilter): RatioLib {
 
 		if($ePaymentFilter->empty() and $eMethodFilter->empty()) {
@@ -163,14 +190,23 @@ class RatioTransactionLib extends RatioLib {
 		// Calcul du montant déjà comptabilisé au titre des acomptes (à déduire de la comptabilisation de la facture finale) :
 		// la TVA à régulariser que la reprise solde, ou celle qu'un acompte sans avance a écrite à son règlement
 		$sumVatDeposit = -$this->vatDeposit;
+		$vatDepositByRate = [];
 
 		foreach($this->itemsDeposit as $itemDeposit) {
 			if(str_starts_with($itemDeposit[FecLib::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS)) {
+				$vatRateDeposit = (string)(float)$itemDeposit[FecLib::EXTRA_FEC_COLUMN_VAT_RATE];
+				$vatDepositByRate[$vatRateDeposit] = ($vatDepositByRate[$vatRateDeposit] ?? 0.0) + $itemDeposit[FecLib::FEC_COLUMN_DEVISE_AMOUNT];
 				$sumVatDeposit += $itemDeposit[FecLib::FEC_COLUMN_DEVISE_AMOUNT];
 			}
 		}
 
 		$base = $this->isOverpaid() ? $this->getPaymentAmount() : $this->e['priceIncludingVat'];
+
+		// Une facture dont les lignes s'annulent, une vente et son retour à deux taux, a un total nul et des montants par
+		// taux qui ne le sont pas : ils s'écrivent, et leurs parts du total sont nulles
+		$isBaseZero = (round((float)$base, 2) === 0.0);
+
+		$this->isDepositVatKept = ($this->isVatNetOfDeposits() and FecLib::isDepositVatKept($this->e, $this->itemsDeposit));
 
 		foreach($this->e['vatByRate'] as ['vatRate' => $vatRate, 'amount' => $amount, 'vat' => $vat]) {
 
@@ -188,12 +224,23 @@ class RatioTransactionLib extends RatioLib {
 				continue;
 			}
 
+			// La finale d'une vente retire la TVA de chaque acompte au taux qu'il portait (CGI, art. 269, 2, a ; repris au
+			// 1er janvier 2027 par CIBS, art. L214-2) : celle d'un taux qu'elle ne porte pas ne se retire d'aucun autre. La
+			// finale d'un achat la retire au prorata de ses taux, comme `\vat\DeclarationPurchaseLib` la lit
+			if($this->isPurchase()) {
+				$vatDeposit = $isBaseZero ? 0.0 : $sumVatDeposit * $amountIncludingVat / $base;
+			} else if($this->isDepositVatKept) {
+				$vatDeposit = round($vat * $this->getNet() / $this->e['priceIncludingVat'], 2) - $vat;
+			} else {
+				$vatDeposit = $vatDepositByRate[(string)(float)$vatRate] ?? 0.0;
+			}
+
 			$this->byVat[(string)$vatRate] = [
 				'vatRate' => (float)$vatRate,
 				'amountIncludingVat' => $amountIncludingVat,
 				'amountExcludingVat' => $amountExcludingVat,
-				'part' => $amountIncludingVat / $base,
-				'vat' => $vat + $sumVatDeposit * $amountIncludingVat / $base,
+				'part' => $isBaseZero ? 0.0 : $amountIncludingVat / $base,
+				'vat' => $vat + $vatDeposit,
 				'splitByPayments' => []
 			];
 		}
@@ -243,11 +290,51 @@ class RatioTransactionLib extends RatioLib {
 
 	}
 
+	/**
+	 * Un règlement importé avant la facture finale paie, de chaque taux, le prix que les acomptes ont laissé, comme sa taxe
+	 * (splitByVat()). La pièce de la finale rétablit la base de chaque taux (FecLib::getDepositProductByRate()), mais elle est d'une
+	 * autre période que lui : partagé comme toute la finale, il déclarerait dans la sienne une base au taux d'un article déjà payé.
+	 *
+	 * Un acompte réglé au cahier n'a pas de ligne d'avance : seule sa taxe est lue, et son prix n'est pas retiré.
+	 *
+	 * @return array<string, float> la part de chaque taux, vide quand le règlement se partage comme toute la finale
+	 */
+	private function getAdvanceShares(): array {
+
+		if($this->isAdvance === FALSE or $this->isVatNetOfDeposits() === FALSE or $this->isDepositVatKept) {
+			return [];
+		}
+
+		$amounts = [];
+
+		foreach($this->byVat as $vatRate => $vatValues) {
+
+			$amounts[$vatRate] = $vatValues['amountIncludingVat'];
+
+			foreach($this->itemsDeposit as $itemDeposit) {
+				if(
+					\account\AccountLabelLib::isFromClass($itemDeposit[FecLib::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS) and
+					(float)$itemDeposit[FecLib::EXTRA_FEC_COLUMN_VAT_RATE] === $vatValues['vatRate']
+				) {
+					$amounts[$vatRate] += $itemDeposit[FecLib::FEC_COLUMN_DEVISE_AMOUNT];
+				}
+			}
+
+		}
+
+		$total = round(array_sum($amounts), 2);
+
+		return ($total === 0.0) ? [] : array_map(fn(float $amount) => round($amount, 2) / $total, $amounts);
+
+	}
+
 	protected function splitByPayments(): void {
 
 		$payments = $this->getPayments();
 
 		$calculatedVat = [];
+		$vatWritten = $this->getVatWritten($payments);
+		$advanceShares = $this->getAdvanceShares();
 
 		foreach($payments as $paymentId => $payment) {
 
@@ -261,7 +348,9 @@ class RatioTransactionLib extends RatioLib {
 
 				if($vatRate !== $lastVatRate) {
 
-					$amountIncludingVat = round($payment['part'] * $vatValues['amountIncludingVat'], 2);
+					$amountIncludingVat = ($advanceShares === []) ?
+						round($payment['part'] * $vatValues['amountIncludingVat'], 2) :
+						round($payment['amountSold'] * $advanceShares[$vatRate], 2);
 					$calculatedAmountIncludingVat += $amountIncludingVat;
 
 				} else {
@@ -278,7 +367,7 @@ class RatioTransactionLib extends RatioLib {
 
 				} else {
 
-					$vat = round($payment['part'] * $vatValues['vat'], 2);
+					$vat = $vatWritten[$paymentId][(string)(float)$vatRate] ?? round($payment['vatPart'] * $vatValues['vat'], 2);
 					$calculatedVat[$vatRate] += $vat;
 
 				}
@@ -298,6 +387,82 @@ class RatioTransactionLib extends RatioLib {
 			}
 
 		}
+
+	}
+
+	/**
+	 * La TVA que les règlements déjà importés d'une finale à acomptes ont écrite au 44571, par taux. Le dernier règlement
+	 * prend le reste de la TVA de la finale : il le lit sur ce qui est au journal, et non sur la part que la finale
+	 * donnerait aujourd'hui à chacun. Un règlement importé depuis la vente, avant que la finale existe, a écrit la part
+	 * de la vente entière, qui peut s'écarter d'un centime de celle du net : sans cette lecture, la TVA collectée sur la
+	 * vente s'écarterait d'autant de celle de la facture.
+	 *
+	 * @return array<int, array<string, float>> Par règlement, par taux
+	 */
+	private function getVatWritten(array $payments): array {
+
+		if($this->isVatNetOfDeposits() === FALSE) {
+			return [];
+		}
+
+		$paymentByHash = [];
+
+		foreach($payments as $paymentId => $payment) {
+
+			// Le reliquat impayé n'a pas de règlement, et une sélection sans empreinte n'a rien d'importé à relire
+			$ePayment = $payment['payment'] ?? new \payment\Payment();
+
+			if($payment['vatRemainder'] === FALSE and $ePayment->notEmpty() and $ePayment->offsetExists('accountingHash') and $ePayment['accountingHash'] !== NULL) {
+				$paymentByHash[$ePayment['accountingHash']] = $paymentId;
+			}
+
+		}
+
+		if($paymentByHash === []) {
+			return [];
+		}
+
+		// Une pièce qui réunit plusieurs règlements porte la TVA de tous : elle ne dit pas celle de chacun, qui garde sa
+		// part calculée
+		$shared = \payment\Payment::model()
+			->select(['accountingHash', 'count' => new \Sql('COUNT(*)', 'int')])
+			->whereStructure(\structure\Structure::getConnected())
+			->whereAccountingHash('IN', array_keys($paymentByHash))
+			->group('accountingHash')
+			->having('count > 1')
+			->getColumn('accountingHash');
+
+		foreach($shared as $hash) {
+			unset($paymentByHash[$hash]);
+		}
+
+		if($paymentByHash === []) {
+			return [];
+		}
+
+		$written = [];
+
+		$cOperation = \journal\Operation::model()
+			->select(['hash', 'type', 'amount', 'operation' => ['vatRate']])
+			->whereHash('IN', array_keys($paymentByHash))
+			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT.'%')
+			->getCollection();
+
+		foreach($cOperation as $eOperation) {
+
+			if($eOperation['operation']->empty()) {
+				continue;
+			}
+
+			$paymentId = $paymentByHash[$eOperation['hash']];
+			$vatRate = (string)(float)$eOperation['operation']['vatRate'];
+			$amount = (($eOperation['type'] === \journal\Operation::CREDIT) ? 1 : -1) * $this->getSign() * (float)$eOperation['amount'];
+
+			$written[$paymentId][$vatRate] = round(($written[$paymentId][$vatRate] ?? 0.0) + $amount, 2);
+
+		}
+
+		return $written;
 
 	}
 
@@ -817,10 +982,21 @@ class RatioTransactionLib extends RatioLib {
 			// Une facture n'attend que son net, l'acompte ayant été porté par sa propre facture
 			// (cf. Payment::getAccountingGap()), sauf si ses acomptes sont comptés avec elle ;
 			// une vente attend son TTC
-			$dueProperty = ($this->e instanceof \selling\Sale or $this->isDepositIncluded) ? 'priceIncludingVat' : 'netPriceIncludingVat';
-			$this->e->expects([$dueProperty]);
+			$amount = ($this->e instanceof \selling\Sale or $this->isDepositIncluded) ? round((float)$this->e['priceIncludingVat'], 2) : $this->getNet();
 
-			$amount = round($this->e[$dueProperty], 2);
+			// Une facture à 0 € dont les taux ne s'annulent pas un à un, une vente et son retour à deux taux, écrit quand
+			// même ses ventes et sa taxe par taux : une seule part, entière, qui ne doit rien au client
+			if($amount === 0.0 and round((float)$this->e['priceIncludingVat'], 2) === 0.0 and $this->byVat !== []) {
+				return [
+					'' => [
+						'part' => 1.0,
+						'vatPart' => 1.0,
+						'amount' => 0.0,
+						'amountSold' => 0.0,
+						'vatRemainder' => TRUE,
+					],
+				];
+			}
 
 			if($amount === 0.0) {
 				return [];
@@ -829,6 +1005,7 @@ class RatioTransactionLib extends RatioLib {
 			return [
 				'' => [
 					'part' => $amount / $this->e['priceIncludingVat'],
+					'vatPart' => $amount / $this->e['priceIncludingVat'],
 					'amount' => $amount,
 					'amountSold' => $amount,
 					'vatRemainder' => TRUE,
@@ -857,7 +1034,7 @@ class RatioTransactionLib extends RatioLib {
 
 		// Le reliquat, du montant vendu comme de la TVA, n'est affecté au dernier paiement que si
 		// les règlements ventilés, reliquat impayé compris, portent tout le document. Appelée avec le seul paiement à comptabiliser
-		// (cf. FecCashLib::generateSellingLines()), ce paiement serait sinon considéré comme le
+		// (cf. FecCashLib::generateSellingLines() pour une vente), ce paiement serait sinon considéré comme le
 		// dernier et récupérerait à lui seul tout le montant vendu ou toute la TVA, quelle que
 		// soit sa part réelle.
 		$isPaymentComplete = (round(array_sum($this->cPayment->getColumn('amountIncludingVat')), 2) === round((float)($this->e['paymentAmount'] ?? 0), 2));
@@ -869,11 +1046,13 @@ class RatioTransactionLib extends RatioLib {
 
 		foreach($this->cPayment as $ePayment) {
 
+			$amountPaid = $this->getAmountPaid($ePayment);
+
 			if($this->isRefundOfOverpaid($ePayment)) {
 				// Ce que le remboursement rend au-delà de la somme choisie revient sur la vente
-				$amountSold = round($ePayment['amountIncludingVat'] + $this->refundedByPayment[$ePayment['id']], 2);
+				$amountSold = round($amountPaid + $this->refundedByPayment[$ePayment['id']], 2);
 			} else if($this->isOverpaid() === FALSE) {
-				$amountSold = $ePayment['amountIncludingVat'] * $ratioSold;
+				$amountSold = $amountPaid * $ratioSold;
 			} else {
 
 				if($isPaymentComplete and $ePayment->is($ePaymentLast)) {
@@ -882,7 +1061,7 @@ class RatioTransactionLib extends RatioLib {
 
 				} else {
 
-					$amountSold = round($ePayment['amountIncludingVat'] * $ratioSold, 2);
+					$amountSold = round($amountPaid * $ratioSold, 2);
 					$totalSold += $amountSold;
 
 				}
@@ -892,12 +1071,12 @@ class RatioTransactionLib extends RatioLib {
 			$payments[$ePayment['id']] = [
 				'payment' => $ePayment,
 				'part' => $amountSold / $this->e['priceIncludingVat'],
-				'amount' => $ePayment['amountIncludingVat'],
+				'amount' => $amountPaid,
 				'amountSold' => $amountSold,
 				'vatRemainder' => FALSE,
 			];
 
-			$totalPaid += $ePayment['amountIncludingVat'];
+			$totalPaid += $amountPaid;
 
 		}
 
@@ -910,7 +1089,7 @@ class RatioTransactionLib extends RatioLib {
 			// Cas d'une vente avec acompte => on l'ignore
 			(($this->e instanceof \selling\Invoice or $this->e instanceof \invoicing\Invoicing) and
 			$this->e->exists() and // Cas de la création d'un acompte
-			count($this->e['deposits']) > 0) === FALSE // seulement si pas d'acompte (car le "manque" a été payé dans l'acompte)
+			(count($this->e['deposits']) > 0 or $this->itemsDeposit !== [])) === FALSE // seulement si pas d'acompte (car le "manque" a été payé dans l'acompte)
 		) {
 
 			$amount = round($this->e['priceIncludingVat'] - $totalPaid, 2);
@@ -936,11 +1115,48 @@ class RatioTransactionLib extends RatioLib {
 
 		}
 
+		// La TVA d'une finale qui reprend ses acomptes est nette de la leur aux taux qu'elle porte (splitByVat()). Là où
+		// elle suit l'encaissement du prix (CGI, art. 269, 2, c ; repris au 1er janvier 2027 par CIBS, art. L214-6), chaque
+		// règlement en doit la part du net qu'il paie. Le reste ne revient au dernier que lorsque la finale est soldée : un
+		// règlement importé après les autres retrouve leur part au centime et n'ajoute que la sienne
+		$net = 0.0;
+
+		if($this->isVatNetOfDeposits()) {
+			$net = $this->getNet();
+		}
+
+		foreach($payments as &$payment) {
+			$payment['vatPart'] = ($net === 0.0) ? $payment['part'] : $payment['amountSold'] / $net;
+		}
+
+		unset($payment);
+
+		// Le solde se lit dans le sens du net, qui peut être négatif quand le TTC ne l'est pas
+		if($net !== 0.0) {
+			$isPaymentComplete = ($isPaymentComplete and $totalPaid * ($net < 0.0 ? -1 : 1) >= abs($net));
+		}
+
 		if($isPaymentComplete or $isRemainderAdded) {
 			$payments[array_key_last($payments)]['vatRemainder'] = TRUE;
 		}
 
 		return $payments;
+
+	}
+
+	/**
+	 * La TVA de la finale d'une vente est nette de celle de ses acomptes quand l'appelant passe leurs écritures
+	 * (splitByVat()). Le règlement d'une cagnotte n'en passe pas : sa TVA reste celle de toute la vente, et la part de
+	 * chaque règlement celle du TTC. Un achat garde sa répartition, que la déduction suit (DeclarationPurchaseEntry).
+	 */
+	private function isVatNetOfDeposits(): bool {
+
+		return (
+			$this->isPurchase() === FALSE and
+			$this->itemsDeposit !== [] and
+			$this->isDepositIncluded === FALSE and
+			($this->e instanceof \selling\Invoice or $this->e instanceof \invoicing\Invoicing)
+		);
 
 	}
 
@@ -973,12 +1189,18 @@ class RatioTransactionLib extends RatioLib {
 	 * ou nul garde exactement celles d'avant (`getSign()` vaut 1).
 	 */
 	private function isOverpaid(): bool {
+
+		if($this->isRefundWhole and $this->getPaymentSign() === -1) {
+			return FALSE;
+		}
+
 		return ($this->getPaymentAmount() * $this->getSign() > $this->e['priceIncludingVat'] * $this->getSign());
+
 	}
 
 	/** Ce que les règlements ont payé, sans les remboursements qui rendent la somme choisie (`$refundedByPayment`). */
 	private function getPaymentAmount(): float {
-		return round((float)$this->e['paymentAmount'] + $this->refundedPaid, 2);
+		return round($this->getPaymentSign() * (float)$this->e['paymentAmount'] + $this->refundedPaid, 2);
 	}
 
 	/** Un règlement qui rend la somme choisie : il ne vend que ce qu'il rend au-delà. */

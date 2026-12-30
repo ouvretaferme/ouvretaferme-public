@@ -46,6 +46,9 @@ class JournalSetting extends \Settings {
 	const HASH_LETTER_CASHFLOW = 'c'; // Hash de la création d'écriture (depuis un cashflow)
 	const HASH_LETTER_ATTACH = 'a'; // Hash d'un groupe rattaché après coup à une ou plusieurs opérations bancaires
 	const HASH_LETTER_FEC_IMPORT = 'e'; // Hash d'un import FEC
+	const HASH_LETTERS_MERGE = [self::HASH_LETTER_WRITE, self::HASH_LETTER_CASHFLOW, self::HASH_LETTER_ATTACH]; // Groupes que la structure a écrits elle-même, et qu'elle peut regrouper
+	const MERGE_GROUPS_MAX = 2; // Nombre de groupes réunis en une fois
+	const HASH_LETTERS_LINK = [self::HASH_LETTER_WRITE, self::HASH_LETTER_FEC_IMPORT]; // Pièces qu'une opération bancaire peut prendre telles quelles, à l'engagement
 
 	/**
 	 * Régularisation d'un écart de rapprochement : cotisations MSA, capital d'emprunt.

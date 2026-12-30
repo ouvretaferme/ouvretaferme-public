@@ -205,6 +205,7 @@ class CashApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT cash/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -225,6 +226,7 @@ class CashApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status'], 'la dépense validée ne se modifie plus : '.json_encode($response['body']));
 		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT cash/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
 
 		foreach(['amountIncludingVat' => 35.0, 'date' => CashUi::getFirstDate(), 'description' => 'Versement corrigé'] as $property => $value) {
 
@@ -234,6 +236,31 @@ class CashApiTest extends \dev\ApiTest {
 			$this->assertEquals('property_not_allowed', $response['body'][0]['code'] ?? NULL, $property.' est connue, refusée comme non modifiable');
 
 		}
+
+	}
+
+	/** Une écriture n'entre pas dans un exercice clos par un changement de date : F1 porte 2025 clos et 2026 ouvert. */
+	public function testUpdateRejectsADateInAClosedFinancialYear(): void {
+
+		$this->setClock('2026-11-20 10:00:00');
+
+		$this->assertTrue(\proof\ProofLib::isClosedDate('2025-12-15') and \proof\ProofLib::isClosedDate('2026-03-15') === FALSE, 'décor : 2025 clos et 2026 ouvert');
+
+		$eCash = $this->createCash($this->createRegister(), Cash::BANK_MANUAL, Cash::DEBIT, 20.0, '2026-03-15');
+
+		$put = fn(string $date) => $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['date'], 'date' => $date], get: ['id' => $eCash['id']]);
+		$read = fn() => Cash::model()->select('date')->whereId($eCash['id'])->getValue('date');
+
+		$response = $put('2025-12-15');
+
+		$this->assertEquals(400, $response['status'], json_encode($response['body']));
+		$this->assertTrue(str_contains(json_encode($response['body']), 'date.closed'), 'le refus nomme l\'exercice clos : '.json_encode($response['body']));
+		$this->assertEquals('2026-03-15', $read(), 'l\'écriture garde sa date');
+
+		$response = $put('2026-04-02');
+
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals('2026-04-02', $read(), 'elle se déplace dans l\'exercice ouvert');
 
 	}
 
@@ -251,13 +278,14 @@ class CashApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE cash/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
 	/**
 	 * Le traitement sans justificatif (R-93, R-100b) est le jugement d'une personne sur une pièce
-	 * manquante : il ne se choisit pas par l'API (L3-36). Tant que le justificatif manque, ni le compte
-	 * ni la TVA ne changent par l'API, et le refus le dit (L3-39) ; le reste de la ligne se modifie.
+	 * manquante : il ne se choisit pas par l'API (L3-36). Tant que le justificatif manque, le compte ne
+	 * change pas par l'API, et le refus le dit (L3-39) ; le reste de la ligne se modifie, TVA comprise.
 	 */
 	public function testAChargeWithoutProofKeepsItsTreatment(): void {
 
@@ -272,25 +300,10 @@ class CashApiTest extends \dev\ApiTest {
 		$this->assertEquals(Cash::MISSING, $response['body']['proofStatus'] ?? NULL, 'la lecture dit que le justificatif manque');
 		$this->assertFalse(array_key_exists('isWithoutProof', $response['body']), 'le traitement ne se lit ni ne s\'écrit par l\'API');
 
-		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['vatRate'], 'vatRate' => 20], get: ['id' => $eCash['id']]);
+		$vat = ['amountIncludingVat' => 30.0, 'amountExcludingVat' => 25.0, 'vatRate' => 20.0, 'vat' => 5.0];
+		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => array_keys($vat)] + $vat, get: ['id' => $eCash['id']]);
 
-		$this->assertEquals(400, $response['status'], 'une TVA ne se déduit pas d\'une charge sans justificatif : '.json_encode($response['body']));
-		$this->assertEquals('Cash::vatRate.missingProof', $response['body'][0]['code'] ?? NULL);
-
-		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['vat'], 'vat' => 4.0], get: ['id' => $eCash['id']]);
-
-		$this->assertEquals(400, $response['status'], 'ni par le montant de TVA : '.json_encode($response['body']));
-		$this->assertEquals('Cash::vat.missingProof', $response['body'][0]['code'] ?? NULL);
-
-		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['amountExcludingVat'], 'amountExcludingVat' => 20.0], get: ['id' => $eCash['id']]);
-
-		$this->assertEquals(400, $response['status'], 'ni par le montant HT : '.json_encode($response['body']));
-		$this->assertEquals('Cash::amountExcludingVat.missingProof', $response['body'][0]['code'] ?? NULL);
-
-		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['amountIncludingVat'], 'amountIncludingVat' => 30.0], get: ['id' => $eCash['id']]);
-
-		$this->assertEquals(400, $response['status'], 'ni par le TTC seul (L3-42) : '.json_encode($response['body']));
-		$this->assertEquals('Cash::amountIncludingVat.missingProof', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(200, $response['status'], 'la structure déduit la TVA d\'une charge sans justificatif : '.json_encode($response['body']));
 
 		foreach([self::ACCOUNT_OWNER, self::ACCOUNT_PURCHASE_OTHER] as $accountNumber) {
 
@@ -303,11 +316,11 @@ class CashApiTest extends \dev\ApiTest {
 
 		$eCash = CashLib::getById($eCash['id']);
 
-		$this->assertEquals([self::ACCOUNT_PURCHASE, TRUE, 24.0, 0.0, 0.0], [$eCash['accountNumber'], $eCash['isWithoutProof'], $eCash['amountExcludingVat'], $eCash['vatRate'], $eCash['vat']], 'la ligne garde sa charge sans TVA');
+		$this->assertEquals([self::ACCOUNT_PURCHASE, TRUE, Cash::MISSING, 25.0, 20.0, 5.0], [$eCash['accountNumber'], $eCash['isWithoutProof'], $eCash['proofStatus'], $eCash['amountExcludingVat'], $eCash['vatRate'], $eCash['vat']], 'la ligne garde sa charge et son traitement, avec la TVA envoyée');
 
-		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['accountNumber', 'amountIncludingVat', 'amountExcludingVat', 'vatRate', 'vat', 'description'], 'accountNumber' => self::ACCOUNT_PURCHASE, 'amountIncludingVat' => 24.0, 'amountExcludingVat' => 24.0, 'vatRate' => 0, 'vat' => 0, 'description' => 'Graines'], get: ['id' => $eCash['id']]);
+		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['accountNumber', 'description'], 'accountNumber' => self::ACCOUNT_PURCHASE, 'description' => 'Graines'], get: ['id' => $eCash['id']]);
 
-		$this->assertEquals(200, $response['status'], 'le motif se modifie, le compte et les montants renvoyés tels quels aussi : '.json_encode($response['body']));
+		$this->assertEquals(200, $response['status'], 'le motif se modifie, le compte renvoyé tel quel aussi : '.json_encode($response['body']));
 
 	}
 
@@ -359,11 +372,8 @@ class CashApiTest extends \dev\ApiTest {
 
 	}
 
-	/**
-	 * Le justificatif manque sans traitement choisi : la TVA attend la pièce comme sur une ligne traitée
-	 * (L3-39), et revient dès que la marque est retirée.
-	 */
-	public function testAnUntreatedLineTakesNoVat(): void {
+	/** Le justificatif manque sans traitement choisi : la TVA se modifie, et la ligne garde sa marque. */
+	public function testAnUntreatedLineTakesItsVat(): void {
 
 		$eCash = $this->createCash($this->createRegister(TRUE), Cash::BUY_MANUAL, Cash::DEBIT, 20.0, \Clock::date());
 
@@ -375,17 +385,11 @@ class CashApiTest extends \dev\ApiTest {
 
 		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['vatRate'], 'vatRate' => 20.0], get: ['id' => $eCash['id']]);
 
-		$this->assertEquals(400, $response['status'], 'sans pièce, pas de taux : '.json_encode($response['body']));
-		$this->assertEquals('Cash::vatRate.missingProof', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(200, $response['status'], 'sans pièce, le taux se modifie : '.json_encode($response['body']));
 
-		CashLib::updateProofStatus(new Cash([
-			'id' => $eCash['id'],
-			'proofStatus' => NULL,
-		]));
+		$eCash = CashLib::getById($eCash['id']);
 
-		$response = $this->callApi('PUT', 'cash/{id}', body: ['properties' => ['vatRate'], 'vatRate' => 20.0], get: ['id' => $eCash['id']]);
-
-		$this->assertEquals(200, $response['status'], 'la marque retirée, le taux se modifie : '.json_encode($response['body']));
+		$this->assertEquals([20.0, Cash::MISSING, FALSE], [$eCash['vatRate'], $eCash['proofStatus'], $eCash['isWithoutProof']], 'le taux envoyé est écrit, la ligne attend toujours sa pièce et son traitement');
 
 	}
 

@@ -16,12 +16,13 @@ matière, avant d'en écrire la première ligne :
 | Le lot | Annexe à lire |
 |---|---|
 | touche un `.yml` de schéma, écrit un `ALTER` à la main ou reprend des données | `schema.md` : « Toute modification d'un `.yml` se fait valider », « Un schéma commité met aussi la base de dev à jour » |
+| écrit ou modifie le `.t.php` d'une fonctionnalité ou d'un correctif | le skill `test` d'abord : les cas, leur écriture et la preuve qu'ils rougissent ; puis `tests.md` pour la donnée et le décor |
 | écrit ou modifie un `.t.php`, rend faux un test, une liste figée ou un test-sentinelle, ou voit un test échouer | `tests.md` : « Écrire un test », « Ce que ton diff rend faux dans un test », « Une contre-épreuve se joue dans une copie du dépôt », « Le décor partagé des tests » |
 | écrit du CSS ou touche un écran (`.css`, `.u.php`, `.v.php`) | `css.md` : « Avant la première ligne de CSS » |
 | lit un drapeau ou un droit qui dépend de l'environnement (`LIME_ENV`, `FEATURE_*`) | `cas-rares.md` : « Un drapeau qui dépend de l'environnement » |
 | ajoute la lecture d'une colonne dans une méthode `accept*`, `can*`, `assert*` ou `is*` d'un `.e.php` | `cas-rares.md` : « Une colonne qu'une méthode d'élément se met à lire » |
 | retire ou renomme une méthode, une classe, une constante ou une propriété | `cas-rares.md` : « Un nom que le lot retire ou renomme » |
-| a son diff prêt : le relecteur part, et `security` quand le diff touche une route, un droit ou une écriture | `relecture.md` : « Lancer le relecteur et `security` » |
+| a son diff prêt : le relecteur part, et `security` quand le diff touche une route, un droit ou une écriture | `relecture.md` : « Relire ses phrases, avant le relecteur », puis « Lancer le relecteur et `security` » |
 
 La matière se lit sur la liste des fichiers du plan, puis sur celle du lot, suivis et non suivis
 (`git diff --name-only HEAD` et `git ls-files --others --exclude-standard`). Le message « à relire »
@@ -38,10 +39,11 @@ nomme les annexes lues.
 ## Pendant
 
 - **Toutes les variantes d'affichage, toujours.** Si la fonctionnalité existe en plusieurs vues, modes ou tailles d'écran, chaque geste, état ou bandeau existe dans chacune, ou la vague n'est pas finie.
-- **Les états particuliers d'abord** : objet verrouillé, archivé, hors période, incomplet, droits restreints. Chaque geste les traverse avant d'être considéré comme posé.
+- **Les états particuliers d'abord** : objet verrouillé, archivé, hors période, incomplet, droits restreints, et deux envois simultanés du même geste. Chaque geste les traverse avant d'être considéré comme posé ; le dernier se tient par une garde relue sous verrou (`.claude/rules/code.md`, « Pièges techniques connus »).
 - **Les objets composés** (répartis sur plusieurs conteneurs, contigus ou non) sont le cas de base, pas le cas limite : c'est là que les gestes cassent.
 - **Une action envoie une intention, jamais un état complet** : le client envoie la différence, le serveur part toujours de la base.
 - `build()` pour toute validation ; `$fw->validate()` ; une entrée dans `Alert.u.php` pour chaque `fail`.
+- **Une chaîne `s()`/`p()` s'écrit avec le skill `redacteur` chargé**, au moment où le lot en écrit ou en modifie une, et se relit par sa procédure `relecture.md` avant la livraison, avec le code qui l'affiche. **Les phrases d'un écran neuf ou d'un bloc réécrit sont lues par l'utilisateur sur la planche, définitives et avec des montants d'exemple, avant d'entrer dans le code et dans les tests** : une phrase refusée après coup reprend l'écran, les tests et la recette. Sans planche qui les montre, elles se demandent au maquetteur. Le texte d'une planche validée se reprend tel quel ; un message d'erreur ou un état vide qu'elle ne donne pas se rédige ainsi. Le relecteur juge ensuite chaque chaîne neuve (skill `relecteur`, « Les textes d'écran »).
 
 - **Un fichier neuf se met à l'index à sa création**, par `git add -N <chemin>` : les sentinelles ne
   lisent que les fichiers que git suit, donc les passes d'un lot restent vertes et muettes sur un test
@@ -62,6 +64,10 @@ Ce que le plan prête au code, un comportement, une valeur, un lieu, se pose dan
 
 Une ligne « déduit » est une question à trancher avant le go, pas une prémisse (protocole, « Format de rendu »). Avant de rendre le plan, `python3 -B .claude/recette/noms.py <plan.md>` relit chaque nom entre accents graves et chaque `fichier:ligne` : une méthode absente ou privée, une citation qui a glissé se corrigent dans le plan, et un nom à créer s'écrit « neuf » sur sa ligne.
 
+**Chaque zone d'un écran nomme le composant qui la rend.** Avant la première ligne de code, le plan porte une ligne par zone, `| zone | composant, fichier:ligne | ce qui lui manque |`. Une planche donne la forme, jamais le CSS : rien ne se recopie de sa feuille, et ce qui manque entre au socle (skill `ui`, annexe `css.md`, « Règles CSS »).
+
+**Chaque nom de présentation neuf porte sa recherche.** Classe, jeton ou méthode d'interface que le lot crée, y compris dans la feuille d'un package ou d'un gabarit, le plan a une ligne `| nom neuf | commande qui a cherché l'existant | ce qu'elle a rendu | pourquoi cela ne convient pas |`. La recherche part du besoin (`php framework/lime.php -e dev design/finder`), puis de la forme (`git grep -n` sur les propriétés ou la fonction qui la rendrait). Elle lit aussi l'arbre (`git grep --untracked -n`) et le plan des lots en cours : la forme que quelqu'un d'autre écrit en ce moment n'est pas encore sur `main`, et deux règles différentes y arriveraient sous le même nom. L'architecte ne donne pas son go sans ces lignes : un nom métier posé sur le châssis du socle passe toutes les sentinelles, et la copie n'hérite d'aucune correction de l'original.
+
 Une recherche de lieu part en `Explore`, jamais un contrôle.
 
 Le diff prêt, le relecteur et `security` partent comme le dit `relecture.md`.
@@ -71,10 +77,13 @@ Le diff prêt, le relecteur et `security` partent comme le dit `relecture.md`.
 Un test rouge a toujours un propriétaire : la session dont le diff, le schéma ou les données l'ont fait
 rougir. Ce n'est jamais la suivante qui passe par là.
 
-- **Avant de livrer, rejouer les paquets touchés et ceux qui lisent ce que tu as touché.** Pas seulement
-  les tests du lot : `git grep --untracked -lE "<classes, méthodes, colonnes touchées>" -- '*.t.php'` donne les
+- **Avant de livrer, rejouer les paquets touchés et ceux qui lisent ce que tu as touché**, pour un lot
+  comme pour un correctif d'une ligne. Pas seulement les tests du lot ni celui du correctif :
+  `git grep --untracked -lwE "<méthodes, colonnes, routes touchées>" -- '*.t.php'` donne les
   fichiers qui en dépendent, et leurs paquets se rejouent en entier : une garde d'un paquet peut être
-  lue par les tests d'une dizaine d'autres. Le moment de cette passe dans le lot, et ce qui
+  lue par les tests d'une dizaine d'autres. Chercher par les méthodes, en mot entier, plutôt que par
+  le nom de la classe : sur `base/product/lib/Csv.l.php`, `CsvLib` rend 51 fichiers de toutes les
+  matières, `importProducts|convertProducts` en rend 3, dont `base/product/test/Csv.t.php`. Le moment de cette passe dans le lot, et ce qui
   se lance avant et après elle, est dit au protocole (« Le rythme des tests »).
 - **Un échec pendant ton lot est à toi jusqu'à preuve du contraire.** La preuve se fait en exécutant, pas
   en lisant le message : retirer ton diff le temps du test, dans une copie du dépôt (`tests.md`, « Une contre-épreuve se joue dans une copie du dépôt »),

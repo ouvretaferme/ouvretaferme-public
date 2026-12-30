@@ -4,15 +4,20 @@ namespace shop;
 /**
  * L'e-mail d'ouverture des ventes programmé (lot 12 du chantier commercialisation).
  *
- * Une boutique allumée (`emailOpen`) envoie au plus un e-mail par semaine, au jour et à l'heure qu'elle
- * choisit (`emailOpenWeekday`, `emailOpenTime`). Un envoi à l'instant S annonce les livraisons de la
- * semaine ciblée, les sept jours qui commencent le jour de S, qui remplissent à cet instant les cinq
- * conditions de la spécification (section 6) :
+ * Une boutique allumée (`emailOpen`) envoie un e-mail par semaine, au jour et à l'heure qu'elle choisit
+ * (`emailOpenWeekday`, `emailOpenTime`). Un envoi à l'instant S annonce les livraisons de la semaine
+ * ciblée, les sept jours qui commencent le jour de S, qui remplissent à cet instant les cinq conditions
+ * de la spécification (section 6) :
  * 1. la livraison tombe dans la semaine ciblée ;
  * 2. la prise de commande n'est pas fermée, elle peut ne pas être encore ouverte ;
  * 3. la date est en ligne et la boutique ouverte ;
  * 4. la date n'a figuré dans aucun envoi parti (`Date.openCampaign`) ;
  * 5. la date propose au moins un produit.
+ *
+ * Un jour d'envoi avancé fait partir l'envoi suivant moins de sept jours après le précédent, et il part :
+ * la condition 4 n'y laisse que des livraisons qu'aucun envoi n'a annoncées (décidé le 2026-12-20, pour
+ * des livraisons avancées avant Noël, que la règle des sept jours de la spécification, R-06, laissait
+ * sans annonce).
  *
  * Un envoi parti est une campagne de la source SHOP, d'origine SHOP_OPEN, une par type de client
  * (particulier, professionnel) : chaque client ne reçoit que les dates de son type.
@@ -86,7 +91,7 @@ class OpenLib {
 			[$eShop['emailOpenWeekday'], $eShop['emailOpenTime']] = self::getProposal($eShop);
 		}
 
-		$sendAt = self::getNextSendAt($eShop, \Clock::datetime(), self::getLastSentAt($eShop));
+		$sendAt = self::getNextSendAt($eShop, \Clock::datetime());
 
 		self::prepareShop($eShop);
 
@@ -236,10 +241,9 @@ class OpenLib {
 	}
 
 	/**
-	 * Le prochain envoi qui partira, en sautant ceux que la règle des sept jours écarte (R-06). NULL
-	 * quand le jour d'envoi n'est pas réglé.
+	 * Le prochain envoi qui partira. NULL quand le jour d'envoi n'est pas réglé.
 	 */
-	public static function getNextSendAt(Shop $eShop, string $datetime, ?string $lastSentAt): ?string {
+	public static function getNextSendAt(Shop $eShop, string $datetime): ?string {
 
 		if(
 			$eShop['emailOpenWeekday'] === NULL or
@@ -251,10 +255,6 @@ class OpenLib {
 		$sendAt = self::getLastSendAt($eShop, $datetime);
 
 		if(self::isPending($eShop, $sendAt, $datetime) === FALSE) {
-			$sendAt = self::getSendAt($eShop, date('Y-m-d', strtotime(substr($sendAt, 0, 10).' + 7 days')));
-		}
-
-		while(self::acceptSendAt($sendAt, $lastSentAt) === FALSE) {
 			$sendAt = self::getSendAt($eShop, date('Y-m-d', strtotime(substr($sendAt, 0, 10).' + 7 days')));
 		}
 
@@ -271,28 +271,6 @@ class OpenLib {
 			($eShop['emailOpenAt'] === NULL or $eShop['emailOpenAt'] < $sendAt) and
 			strtotime($sendAt) >= strtotime($datetime) - self::DELAY
 		);
-
-	}
-
-	/**
-	 * La règle des sept jours (R-06) se compte en jours : un envoi avancé d'une heure la semaine suivante
-	 * n'est pas « moins de sept jours après ».
-	 */
-	public static function acceptSendAt(string $sendAt, ?string $lastSentAt): bool {
-
-		return (
-			$lastSentAt === NULL or
-			substr($sendAt, 0, 10) >= date('Y-m-d', strtotime(substr($lastSentAt, 0, 10).' + 7 days'))
-		);
-
-	}
-
-	public static function getLastSentAt(Shop $eShop): ?string {
-
-		return \selling\Campaign::model()
-			->whereSourceShop($eShop)
-			->whereOrigin(\selling\Campaign::SHOP_OPEN)
-			->getValue(new \Sql('MAX(sentAt)'));
 
 	}
 
@@ -558,7 +536,6 @@ class OpenLib {
 				->getCollection(index: 'id');
 
 		$now = \Clock::datetime();
-		$lastSentAt = self::getLastSentAt($eShop);
 
 		$announces = [];
 
@@ -587,7 +564,6 @@ class OpenLib {
 			$planned = (
 				$eShop->isClosedToCustomers() === FALSE and
 				($sendAt > $now or self::isPending($eShop, $sendAt, $now)) and
-				self::acceptSendAt($sendAt, $lastSentAt) and
 				self::acceptDate($eDate, $sendAt)
 			);
 
@@ -614,7 +590,7 @@ class OpenLib {
 		// La condition ne demande pas « l'envoi est maintenant » mais « il n'a pas été traité » : un envoi
 		// manqué pendant une panne de la tâche remonte encore, et part en notification de retard.
 		// Seule la liste se lit sur tout le parc, et chaque boutique se relit puis envoie sous sa structure
-		// (`runInStructure()`)
+		// (`runInStructurePass()`)
 		$cShopListed = Shop::model()
 			->select(['id', 'structure'])
 			->whereEmailOpen(TRUE)
@@ -624,7 +600,7 @@ class OpenLib {
 
 		foreach($cShopListed as $eShopListed) {
 
-			\structure\StructureLib::runInStructure($eShopListed['structure'], migrate: FALSE, closure: function() use($eShopListed, $now) {
+			\structure\StructureLib::runInStructurePass($eShopListed['structure'], 'shop/cron/delivery:open #'.$eShopListed['id'], migrate: FALSE, closure: function() use($eShopListed, $now) {
 
 				$eShop = Shop::model()
 					->select(Shop::getSelection() + [
@@ -657,10 +633,7 @@ class OpenLib {
 	public static function sendShop(Shop $eShop, string $sendAt, string $now): void {
 
 		// La question de l'écran (`getAnnounces()`) : une boutique fermée, ou que l'AMAP a éteinte, ne prend aucune commande à annoncer.
-		if(
-			$eShop->isClosedToCustomers() or
-			self::acceptSendAt($sendAt, self::getLastSentAt($eShop)) === FALSE
-		) {
+		if($eShop->isClosedToCustomers()) {
 			return;
 		}
 

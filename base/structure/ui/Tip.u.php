@@ -37,10 +37,10 @@ class TipUi {
 					word: $content['word'],
 					content: $content['content'],
 					buttons: $buttons,
-					// Le perce-oreille signe les astuces de production, le prévisionnel financier a son histogramme et sa pousse,
+					// L'itinéraire technique a ses cultures en rang, du semis à la récolte, le prévisionnel financier sa feuille de comptes,
 					// l'ampoule les outils que la communauté construit, le panneau les astuces de vente et de gestion.
 					friend: match($tip) {
-						'sequence-weeks' => 'perce-oreille',
+						'sequence-weeks' => 'itineraire',
 						'series-forecast-help' => 'previsionnel',
 						'build-beta' => 'ampoule',
 						default => 'panneau'
@@ -68,17 +68,9 @@ class TipUi {
 		// Les photos sont le geste de leur astuce, les aides en accompagnent un autre.
 		return match($tip) {
 			'selling-photo' => '<a href="'.$url.'" data-ajax-navigation="never" target="_blank" class="btn btn-primary">'.s("Voir les photos").'</a>',
-			'selling-market-start', 'selling-wallet', 'accounting-pre-accounting-fec', 'accounting-pre-accounting-summary', 'accounting-cashflow-attach', 'accounting-operation-attach' => \learning\HelpUi::getButton($url, blank: TRUE),
+			'selling-market-start', 'selling-wallet', 'accounting-pre-accounting-fec' => \learning\HelpUi::getButton($url, blank: TRUE),
 			default => NULL
 		};
-
-	}
-
-	// L'exercice n'est posé sur la structure que par l'observateur de la comptabilité, qui n'est pas
-	// publié : la version publique rend l'aide sans lui.
-	private function isCashReceipts(Structure $eStructure): bool {
-
-		return ($eStructure['eFinancialYear'] ?? NULL)?->isCashReceipts() === TRUE;
 
 	}
 
@@ -97,13 +89,13 @@ class TipUi {
 
 				$accent = ['accent' => '<strong class="util-start-word">'];
 
-				$h = '<p>'.s("Cet espace s'adresse à ceux qui développent un outil spécifique à un besoin, en lien avec {siteName}.").'</p>';
+				$h = '<p>'.s("Découvrez les outils que les membres ont créés autour de {siteName} et partagez le vôtre si vous en développez un.").'</p>';
 				$h .= '<ul>';
-					$h .= '<li>'.s("<accent>Partagez vos applications</accent> pour qu'elles aident d'autres producteur·ice·s", $accent).'</li>';
 					$h .= '<li>'.s("<accent>Découvrez les applications</accent> développées par d'autres membres de {siteName}", $accent).'</li>';
+					$h .= '<li>'.s("<accent>Partagez votre application</accent> pour que d'autres membres s'en servent", $accent).'</li>';
 					$h .= '<li>'.s("<accent>Consultez les ressources</accent> pour vous aider à concrétiser vos idées d'applications", $accent).'</li>';
 				$h .= '</ul>';
-				$h .= '<p>'.s("<name>Construire</name> est en bêta. Cet espace va évoluer dans les semaines et mois à venir.", ['name' => '<i>']).'</p>';
+				$h .= '<p>'.s("L'espace <name>Communauté</name> est en bêta.", ['name' => '<i>']).'</p>';
 
 				return [
 					'title' => s("Bienvenue dans les applications de {siteName}"),
@@ -115,17 +107,17 @@ class TipUi {
 
 				$accent = ['accent' => '<strong class="util-start-word">'];
 
-				$h = '<p>'.s("Cet espace s'adresse à celles et ceux qui souhaitent contribuer directement à l'amélioration de {siteName}.").'</p>';
+				$h = '<p>'.s("Cet espace s'adresse à celles et ceux qui souhaitent développer directement dans le code source de {siteName}.").'</p>';
 				$h .= '<ul>';
-					$h .= '<li>'.s("<accent>Installez {siteName}</accent> sur votre ordinateur et développez vos améliorations", $accent).'</li>';
-					$h .= '<li>'.s("<accent>Proposez vos contributions</accent> à l'équipe de {siteName}", $accent).'</li>';
-					$h .= '<li>'.s("<accent>Rendez vos contributions disponibles</accent> aux autres utilisateur·ice·s de {siteName}", $accent).'</li>';
+					$h .= '<li>'.s("<accent>Installez {siteName}</accent> en local sur votre ordinateur", $accent).'</li>';
+					$h .= '<li>'.s("<accent>Définissez les contours de votre contribution</accent> avec l'équipe de {siteName}", $accent).'</li>';
+					$h .= '<li>'.s("<accent>Modifiez le code source du logiciel</accent> en suivant les règles de contribution", $accent).'</li>';
 				$h .= '</ul>';
-				$h .= '<p>'.s("<name>Construire</name> est en bêta. Cet espace va évoluer dans les semaines et mois à venir.", ['name' => '<i>']).'</p>';
+				$h .= '<p>'.s("L'espace <name>Communauté</name> est en bêta.", ['name' => '<i>']).'</p>';
 
 				return [
-					'title' => s("Bienvenue dans les améliorations de {siteName}"),
-					'word' => s("améliorations"),
+					'title' => s("Bienvenue dans l'espace de contribution au code source de {siteName}"),
+					'word' => s("contribution"),
 					'content' => $h,
 				] + $default;
 
@@ -134,7 +126,7 @@ class TipUi {
 				return [
 					'title' => s("Des photos libres de droit pour vos produits"),
 					'word' => s("photos libres de droit"),
-					'content' => '<p>'.s("Illustrez vos produits avec les photos des principaux légumes que nous mettons à votre disposition.").'</p>',
+					'content' => '<p>'.s("Illustrez vos produits avec les photos des principaux légumes que l'équipe de {siteName} met à votre disposition.").'</p>',
 				] + $default;
 
 			case 'selling-market-start' :
@@ -166,11 +158,11 @@ class TipUi {
 
 			case 'selling-wallet' :
 
-				$h = '<p>'.s("Enregistrez les avances de vos clients particuliers, qu'ils dépensent ensuite dans vos boutiques. Chaque cagnotte s'active client par client, garde l'historique de ses opérations et s'intègre à votre comptabilité si vous la tenez sur {siteName}.").'</p>';
+				$h = '<p>'.s("Enregistrez les avances de vos clients particuliers, qu'ils dépensent ensuite dans vos boutiques. Vous activez la cagnotte client par client, son historique est conservé, et elle est reprise dans votre comptabilité si vous la tenez sur {siteName}.").'</p>';
 
 				// Sans cagnotte ouverte, l'affiche tient lieu d'écran : son geste est d'en ouvrir une.
 				if($eStructure->conf(Feature::class)['hasWallet'] === FALSE) {
-					$h .= '<p>'.s("Si vous souhaitez tester la fonctionnalité avant de la déployer, nous vous suggérons de créer une ferme de test ou <demo>d'utiliser la démo</demo> (<link>lire les bonnes pratiques pour tester {siteName}</link>).", ['demo' => '<a href="'.Structure::DEMO_URL.'/cagnottes">', 'link' => \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('obtenir-aide'))]).'</p>';
+					$h .= '<p>'.s("Pour essayer les cagnottes avant de les proposer à vos clients, créez une structure de test ou <demo>utilisez la démo</demo> (<link>lire les bonnes pratiques pour tester {siteName}</link>).", ['demo' => '<a href="'.Structure::DEMO_URL.'/cagnottes">', 'link' => \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('obtenir-aide'))]).'</p>';
 					$buttons = '<a href="/payment/wallet:enable?structure='.$eStructure['id'].'" class="btn btn-primary">'.s("Activer la cagnotte pour un client").'</a>';
 				} else {
 					$buttons = '<a href="/selling/configuration:updateWallet?id='.$eStructure['id'].'" class="btn btn-primary">'.s("Paramétrer les cagnottes").'</a>';
@@ -191,25 +183,10 @@ class TipUi {
 					'content' => '<p>'.s("Une série créée depuis cet itinéraire peut démarrer une autre semaine : toutes ses interventions se décalent d'autant. Un seul itinéraire de radis suffit pour des séries semées à des semaines différentes.").'</p>',
 				] + $default;
 
-			case 'mailing-campaign-help' :
-
-				$h = '<p>'.($eStructure->isAmap() ?
-					s("Envoyez un e-mail groupé à une partie de vos contacts, aux adhérents d'un contrat pour les prévenir d'un changement à la prochaine distribution par exemple.") :
-					s("Envoyez un e-mail groupé à une partie de vos contacts, aux clients d'une boutique pour annoncer la prochaine vente par exemple.")
-				).'</p>';
-				$h .= '<p>'.s("Les contacts pour qui vous avez désactivé l'envoi et ceux qui ont refusé vos communications n'en reçoivent pas.").'</p>';
-				$h .= '<p>'.s("Un envoi non sollicité, ou un désabonnement refusé, engage votre responsabilité et vous expose à un bannissement à vie de {siteName}.").'</p>';
-
-				return [
-					'title' => s("Les campagnes d'e-mailing"),
-					'word' => s("campagnes d'e-mailing"),
-					'content' => $h,
-				] + $default;
-
 			case 'series-forecast-help' :
 
 				$h = '<p>'.s("Le prévisionnel financier met face à face ce que vous comptez vendre et ce que votre production peut donner.").'</p>';
-				$h .= '<p>'.s("Saisissez pour chaque espèce votre objectif de vente, votre prix et la part que vous vendez aux particuliers et aux professionnels. Nous en tirons le chiffre d'affaires que vous visez, à comparer avec ce que votre plan de culture peut produire.").'</p>';
+				$h .= '<p>'.s("Saisissez pour chaque espèce votre objectif de vente, votre prix et la part que vous vendez aux particuliers et aux professionnels. Vous obtenez le chiffre d'affaires que vous visez, à comparer avec ce que votre plan de culture peut produire.").'</p>';
 
 				return [
 					'title' => s("Le prévisionnel financier"),
@@ -221,7 +198,7 @@ class TipUi {
 
 				return [
 					'title' => s("Rapprochez factures et opérations bancaires"),
-					'content' => '<p>'.s("{siteName} vous propose de rapprocher vos factures de vos opérations bancaires. Un rapprochement validé marque la facture payée, avec son mode et sa date de paiement.").'</p>',
+					'content' => '<p>'.s("Quand vous validez un rapprochement, la facture est marquée payée, avec son mode et sa date de paiement.").'</p>',
 					'info' => TRUE,
 				] + $default;
 
@@ -233,43 +210,11 @@ class TipUi {
 					'content' => '<p>'.s("Préparez vos ventes, factures et opérations de caisse pour une comptabilité au Plan Comptable Agricole, jusqu'au fichier FEC à importer dans votre logiciel comptable.").'</p>',
 				] + $default;
 
-			case 'accounting-pre-accounting-summary' :
-
-				if($this->isCashReceipts($eStructure)) {
-					return [
-						'title' => s("L'import dans votre livre"),
-						'word' => s("import"),
-						'content' => '<p>'.s("{siteName} reporte pour vous dans votre livre vos factures émises et reçues, vos ventes et vos opérations de caisse. Une fois vos numéros de compte paramétrés, l'import se fait en un clic chaque mois.").'</p>',
-					] + $default;
-				}
-
-				return [
-					'title' => s("L'import en comptabilité"),
-					'word' => s("import"),
-					'content' => '<p>'.s("{siteName} écrit pour vous dans le livre journal les écritures de vos factures émises et reçues, de vos ventes et de vos opérations de caisse. Une fois vos numéros de compte paramétrés, l'import se fait en un clic chaque mois.").'</p>',
-				] + $default;
-
 			case 'accounting-custom-account' :
 
 				return [
 					'title' => s("Personnalisez votre plan comptable"),
 					'content' => '<p>'.s("Créez vos propres numéros de compte, un compte courant par associé par exemple, et choisissez le journal par défaut de chaque compte. Tous ceux qui saisissent la comptabilité suivent alors les mêmes règles.").'</p>',
-					'info' => TRUE,
-				] + $default;
-
-			case 'accounting-cashflow-attach' :
-
-				return [
-					'title' => s("Rattacher à des écritures déjà saisies"),
-					'content' => '<p>'.s("Les écritures proposées n'ont pas encore de contrepartie en compte {value}. Le rattachement crée seulement cette contrepartie, du montant de l'opération.", '<b>'.\account\AccountSetting::BANK_ACCOUNT_CLASS.'</b>').'</p>',
-					'info' => TRUE,
-				] + $default;
-
-			case 'accounting-operation-attach' :
-
-				return [
-					'title' => s("Rattacher à plusieurs opérations bancaires"),
-					'content' => '<p>'.s("Une écriture peut se rattacher à plusieurs opérations, des frais du mois réglés en plusieurs prélèvements par exemple. Chaque opération choisie reçoit sa contrepartie en compte {value}.", '<b>'.\account\AccountSetting::BANK_ACCOUNT_CLASS.'</b>').'</p>',
 					'info' => TRUE,
 				] + $default;
 

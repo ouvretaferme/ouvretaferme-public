@@ -4,7 +4,7 @@ new AdaptativeView('/@/journal/journalCode', function($data, StructureTemplate $
 	$t->nav = 'feature';
 	$t->subNav = 'settings-accounting';
 
-	$t->title = s("Tous les journaux de {value}", $data->eStructure['name']);
+	$t->title = s("Journaux · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/journalCode';
 
 	$t->mainTitle = new \journal\JournalCodeUi()->getManageTitle($data->eStructure);

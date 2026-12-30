@@ -32,6 +32,7 @@ class DuplicateNameTest extends \planning\HarvestFixtureTest {
 		];
 
 		if($season !== NULL) {
+			$this->openSeason($season);
 			$input['season'] = $season;
 		}
 

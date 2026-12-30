@@ -1019,7 +1019,7 @@ class TimeDayUi {
 				foreach($cUser as $eUser) {
 
 					$h .= '<a href="'.self::url($eStructure, $week, $date, $eUser, weekly: $weekly).'" class="tab-item '.($eUser->is($eUserSelected) ? 'selected' : '').'">';
-						$h .= \user\UserUi::getVignette($eUser, '2.5rem').' ';
+						$h .= \user\UserUi::getVignette($eUser, '2.5rem');
 						$h .= '<span>'.encode($eUser['firstName'] ?? $eUser['lastName']).'</span>';
 					$h .= '</a>';
 
@@ -1619,12 +1619,12 @@ class TimeDayUi {
 		$attributes = ['id' => 'planning-time-none'];
 
 		if($hidden) {
-			return \main\DesignUi::getBlockEmpty(s("Rien ne reste à montrer cette semaine avec ce filtre"), attributes: $attributes);
+			return \main\DesignUi::getBlockEmpty(s("Aucune intervention cette semaine avec ce filtre"), attributes: $attributes);
 		}
 
 		$buttons = $canAlso ? '<a href="'.encode(TaskCreateUi::url($eStructure, 'timeDay', $week, date: $date, status: \series\Task::DONE, eUserTime: $eUser)).'" class="btn btn-primary">'.s("J'ai aussi fait").'</a>' : '';
 
-		return \main\DesignUi::getBlockEmpty(s("Rien de posé ni de fait cette semaine"), buttons: $buttons, attributes: $attributes);
+		return \main\DesignUi::getBlockEmpty(s("Aucune intervention prévue ni faite cette semaine"), buttons: $buttons, attributes: $attributes);
 
 	}
 

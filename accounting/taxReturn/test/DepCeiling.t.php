@@ -131,6 +131,44 @@ class DepCeilingTest extends \Test {
 
 	}
 
+	/**
+	 * Une DEP dont le plafond ne se calcule pas, faute de l'année dans la table ou du nombre d'associés exploitants. 2024
+	 * précède la première année de la table, 2099 suivra toujours la dernière.
+	 */
+	public function testUncheckedGap(): void {
+
+		$individual = \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL;
+		$eFinancialYearLater = $this->getFinancialYear($individual, NULL, '2099-01-01', '2099-12-31');
+
+		$this->assertEquals(['dep' => 1, 'year' => 2099, 'isYearMissing' => TRUE], DeclarationLib::getDepUncheckedGap(1, 40000, $eFinancialYearLater), 'dès un euro');
+		$this->assertEquals(['dep' => 40000, 'year' => 2099, 'isYearMissing' => TRUE], DeclarationLib::getDepUncheckedGap(40000, 40000, $eFinancialYearLater), 'égale au bénéfice');
+		$this->assertEquals([], DeclarationLib::getDepUncheckedGap(40001, 40000, $eFinancialYearLater), 'au-dessus du bénéfice : seul l\'écart bloquant');
+		$this->assertEquals([], DeclarationLib::getDepUncheckedGap(0, 40000, $eFinancialYearLater), 'sans DEP');
+		$this->assertEquals([], DeclarationLib::getDepUncheckedGap(0, 0, $eFinancialYearLater), 'sans DEP ni bénéfice');
+		$this->assertEquals(['dep' => 39000, 'year' => 2024, 'isYearMissing' => TRUE], DeclarationLib::getDepUncheckedGap(39000, 40000, $this->getFinancialYear($individual, NULL, '2024-01-01', '2024-12-31')), 'une année d\'avant la table');
+		$this->assertEquals(['dep' => 39000, 'year' => 2099, 'isYearMissing' => TRUE], DeclarationLib::getDepUncheckedGap(39000, 40000, $this->getFinancialYear($individual, NULL, '2098-07-01', '2099-06-30')), 'un exercice décalé se juge à sa clôture');
+
+		$this->assertEquals(['dep' => 50000, 'year' => 2026, 'isYearMissing' => FALSE], DeclarationLib::getDepUncheckedGap(50000, 100000, $this->getFinancialYear(6598, NULL)), 'EARL enregistrée sans nombre');
+		$this->assertEquals(['dep' => 50000, 'year' => 2026, 'isYearMissing' => FALSE], DeclarationLib::getDepUncheckedGap(50000, 100000, $this->getFinancialYear(\structure\StructureSetting::CATEGORIE_GAEC, NULL)), 'GAEC sans nombre');
+		$this->assertEquals(['dep' => 50000, 'year' => 2099, 'isYearMissing' => TRUE], DeclarationLib::getDepUncheckedGap(50000, 100000, $this->getFinancialYear(6598, NULL, '2099-01-01', '2099-12-31')), 'ni l\'année ni le nombre : l\'année seule');
+		$this->assertEquals(['dep' => 1000, 'year' => 2099, 'isYearMissing' => TRUE], DeclarationLib::getDepUncheckedGap(1000, 100000, $this->getFinancialYear(6598, NULL, '2099-01-01', '2099-12-31')), 'sans l\'année, aucun plafond ne dit la DEP respectée');
+
+		// Sans nombre, le plafond d'un seul associé : 47 881 + 10 % de 7 683 = 48 649 €, et 35 263,80 × 8 / 12 = 23 509 €
+		foreach([6598, \structure\StructureSetting::CATEGORIE_GAEC] as $legalCategory) {
+			$this->assertEquals([], DeclarationLib::getDepUncheckedGap(48649, 100000, $this->getFinancialYear($legalCategory, NULL)), $legalCategory.' sans nombre, au plafond d\'un associé : respecté quel que soit le nombre');
+			$this->assertEquals(['dep' => 48650, 'year' => 2026, 'isYearMissing' => FALSE], DeclarationLib::getDepUncheckedGap(48650, 100000, $this->getFinancialYear($legalCategory, NULL)), $legalCategory.' sans nombre, un euro au-dessus');
+		}
+
+		$eFinancialYearShort = $this->getFinancialYear(6598, NULL, '2026-01-01', '2026-08-31');
+		$this->assertEquals([], DeclarationLib::getDepUncheckedGap(23509, 40000, $eFinancialYearShort), 'huit mois sans nombre, au plafond d\'un associé');
+		$this->assertEquals(['dep' => 23510, 'year' => 2026, 'isYearMissing' => FALSE], DeclarationLib::getDepUncheckedGap(23510, 40000, $eFinancialYearShort), 'huit mois sans nombre, un euro au-dessus');
+
+		$this->assertEquals([], DeclarationLib::getDepUncheckedGap(50000, 100000, $this->getFinancialYear(6598, 1)), 'EARL d\'un associé, au-dessus du plafond : getDepCeilingGap() le dit');
+		$this->assertEquals([], DeclarationLib::getDepUncheckedGap(1000, 40000, $this->getFinancialYear($individual, NULL)), 'sous un plafond qui se calcule');
+		$this->assertEquals([], DeclarationLib::getDepUncheckedGap(1000, 40000, $this->getFinancialYear(6597, NULL)), 'une SCEA sans nombre a son plafond');
+
+	}
+
 	private function getFinancialYear(int $legalCategory, ?int $associates, string $startDate = '2026-01-01', string $endDate = '2026-12-31'): \financialYear\FinancialYear {
 
 		return new \financialYear\FinancialYear([

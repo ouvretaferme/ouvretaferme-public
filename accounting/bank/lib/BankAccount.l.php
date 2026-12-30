@@ -378,12 +378,7 @@ class BankAccountLib extends BankAccountCrud {
 	public static function getAll(?string $index = NULL): \Collection {
 
 		return BankAccount::model()
-			->select(
-				BankAccount::getSelection() + [
-				'nCashflow' => Cashflow::model()
-					->select('id')
-					->delegateCollection('account', callback: fn(\Collection $cCashflow) => $cCashflow->count()),
-			])
+			->select(BankAccount::getSelection())
 			->whereStatus(BankAccount::ACTIVE)
 			->sort(['accountNumber' => SORT_ASC])
 			->getCollection(NULL, NULL,  $index);
@@ -453,7 +448,7 @@ class BankAccountLib extends BankAccountCrud {
 			->exists();
 
 		return \journal\Operation::model()
-			->select(['id', 'validatedAt', 'type', 'amount', 'financialYear' => \financialYear\FinancialYear::getSelection(), 'isOpening'])
+			->select(['id', 'number', 'validatedAt', 'vatDeclaration', 'type', 'amount', 'financialYear' => \financialYear\FinancialYear::getSelection(), 'isOpening'])
 			->whereFinancialYear('IN', $cFinancialYear)
 			->whereAccountNumber($accountNumber)
 			->where(fn() => \journal\OperationCashflow::model()
@@ -461,6 +456,17 @@ class BankAccountLib extends BankAccountCrud {
 				->whereCashflow('IN', new CashflowModel()->select('id')->whereAccount($eBankAccount)->getSql('t'))
 				->existsSql(), if: $isShared)
 			->getCollection();
+
+	}
+
+	/**
+	 * Une écriture que le changement de numéro ne peut pas emporter : numérotée ou rattachée à une déclaration de TVA
+	 * (`Operation::isLocked()`), ou datée de sa validation sans numéro, comme la ligne d'un FEC importé dont seule la
+	 * colonne ValidDate est remplie. Chacune vaut validation (PCG, art. 1031-3) ou déclaration déjà faite.
+	 */
+	public static function hasOperationLocked(\Collection $cOperation): bool {
+
+		return $cOperation->find(fn(\journal\Operation $eOperation) => $eOperation->isLocked() or $eOperation['validatedAt'] !== NULL)->notEmpty();
 
 	}
 
@@ -600,6 +606,24 @@ class BankAccountLib extends BankAccountCrud {
 
 	}
 
+	/**
+	 * Les comptes de la structure se verrouillent d'un seul passage, avant toute écriture d'une déconnexion : une lecture
+	 * simple des comptes encore connectés rend l'instantané, qui ne voit pas la connexion d'un autre compte en cours
+	 * d'écriture, et la fonctionnalité passerait à FALSE avec un compte connecté. Verrouillés après l'écriture d'un
+	 * compte, deux déconnexions simultanées s'attendraient l'une l'autre. Le parcours suit la clé primaire, que la
+	 * suppression, la création et le renommage d'un compte verrouillent d'abord : un comptage nu passerait par l'index
+	 * unique de `description`, dans un autre ordre, et s'interbloquerait avec eux.
+	 */
+	private static function lockForRevoke(): void {
+
+		BankAccount::model()
+			->select('id')
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
+
+	}
+
 	public static function revokeEnableBanking(BankAccount $eBankAccount, bool $keepBank = FALSE): void {
 
 		$values = [
@@ -622,13 +646,15 @@ class BankAccountLib extends BankAccountCrud {
 
 		BankAccount::model()->beginTransaction();
 
+			self::lockForRevoke();
+
 			BankAccount::model()->update($eBankAccount, $values);
 
 			if(
 				BankAccount::model()
 					->whereEnableBankingAccountId('!=', NULL)
 					->whereStatus(BankAccount::ACTIVE)
-					->exists() === FALSE
+					->count() === 0
 			) {
 				\structure\FeatureLib::updateFeature(\structure\Structure::getConnected(), 'hasEnableBanking', FALSE);
 			}
@@ -651,6 +677,11 @@ class BankAccountLib extends BankAccountCrud {
 		}
 
 		BankAccount::model()->beginTransaction();
+
+			// Une désactivation déconnecte le compte (`revokeEnableBanking()`), dont le verrou passe avant toute écriture
+			if($deactivated) {
+				self::lockForRevoke();
+			}
 
 			// La case de R-21 atteste ce compte-là auprès des impôts et de la banque : un autre IBAN la
 			// décoche, sauf quand le même geste la coche pour lui, le même IBAN réécrit par une reconnexion la
@@ -760,7 +791,8 @@ class BankAccountLib extends BankAccountCrud {
 
 	/**
 	 * Les écritures que l'ancien numéro emporte passent sur le nouveau, montant, sens et pièce inchangés. Une
-	 * écriture validée ne se modifie plus : son exercice garderait sinon un compte que sa validation a figé.
+	 * écriture figée ne se modifie plus (`hasOperationLocked()`) : elle garderait sinon un compte que sa validation
+	 * ou sa déclaration de TVA a arrêté.
 	 */
 	private static function moveOperations(BankAccount $e, string $accountNumberBefore): int {
 
@@ -770,8 +802,8 @@ class BankAccountLib extends BankAccountCrud {
 			return 0;
 		}
 
-		if($cOperation->find(fn(\journal\Operation $eOperation) => $eOperation['validatedAt'] !== NULL)->notEmpty()) {
-			throw new \Exception('Bank account #'.$e['id'].' cannot move validated operations');
+		if(self::hasOperationLocked($cOperation)) {
+			throw new \Exception('Bank account #'.$e['id'].' cannot move locked operations');
 		}
 
 		\journal\OperationLib::updateAccountNumber($cOperation, $e['accountNumber']);
@@ -902,6 +934,27 @@ class BankAccountLib extends BankAccountCrud {
 	public static function delete(BankAccount $e): void {
 
 		BankAccount::model()->beginTransaction();
+
+			// La garde vient d'avant la transaction (`BankAccount::acceptDelete()`) : un rattachement validé depuis laisserait ses
+			// écritures citer des opérations supprimées. Le compte puis ses opérations se verrouillent avant toute lecture simple,
+			// dont l'instantané se prend ensuite et voit ce qu'un rattachement en cours a validé (`CashflowLib::lockWaiting()`).
+			if(BankAccount::model()->reloadForUpdate($e, ['status']) === FALSE) {
+				BankAccount::model()->commit();
+				throw new \NotExpectedAction('Bank account #'.$e['id'].' no longer exists');
+			}
+
+			Cashflow::model()
+				->whereAccount($e)
+				->option('for-update')
+				->count();
+
+			$e['hasCashflowLinked'] = self::hasCashflowLinked($e);
+
+			// Rien n'est encore écrit : un rollBack() annulerait aussi la transaction de l'appelant
+			if($e->acceptDelete() === FALSE) {
+				BankAccount::model()->commit();
+				throw new \NotExpectedAction('Bank account #'.$e['id'].' is inactive or holds a linked cashflow');
+			}
 
 			parent::delete($e);
 

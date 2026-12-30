@@ -4,18 +4,13 @@ class AmapContract {
 	 * Un rang de la marche des produits du tunnel ne part que coché : le formulaire poste la liste
 	 * entière et `ContractProductLib::synchronize()` aligne la table dessus, donc un rang décoché est
 	 * une ligne retirée, et un produit coché une ligne écrite, à « Continuer ». Les champs d'un rang
-	 * décoché sont désactivés, et le navigateur ne juge pas un champ désactivé : une quantité refusée
-	 * sur un rang qu'on décoche ne bloque pas l'envoi. « Continuer » ne se montre qu'avec un rang
-	 * coché : sans aucun, il n'y aurait rien à enregistrer.
+	 * décoché sont désactivés, donc non postés.
 	 */
 	static checkLine(input) {
 
 		const line = input.firstParent('.amap-contract-line');
 
 		line.qsa('input:not([type="checkbox"]), select', field => field.disabled = (input.checked === false));
-
-		const checked = (input.firstParent('form').qs('.amap-contract-line > .util-checkbox input:checked') !== null);
-		qs('#amap-contract-tunnel-footer').classList.toggle('hide', checked === false);
 
 		if(input.checked) {
 			line.qs('.amap-contract-line-quantity input', field => field.focus());
@@ -139,9 +134,10 @@ class AmapContract {
 
 		// Le formulaire en contexte, et c'est lui qui efface le refus posé sur le champ Produit : `Ajax`
 		// n'appelle `Lime.Alert.hideErrors()` que s'il en a un, donc sans contexte le champ restait rouge
-		// après qu'on en avait choisi un autre. Il apporte aussi le verrou anti-double-envoi.
+		// après qu'on en avait choisi un autre.
 		// Une requête GET par `Ajax.Query` ne porte pas de corps : le produit passe par l'adresse.
 		new Ajax.Query(input.firstParent('form'))
+			.latest('amap-contract-price')
 			.url(url +'&product='+ encodeURIComponent(product))
 			.method('get')
 			.fetch();
@@ -234,29 +230,15 @@ class AmapContract {
 
 	}
 
-	// Même calcul que \shop\DateLib::getWeekdayBefore() : le jour de la semaine qui tombe N jours avant le jour de distribution.
-	static getWeekdayBefore(input, daysBefore) {
-
-		const weekdays = JSON.parse(input.dataset.weekdays);
-		const weekday = parseInt(input.dataset.weekday);
-
-		return weekdays[((weekday - daysBefore - 1) % 7 + 7) % 7 + 1];
-
-	}
-
 	// Même calcul que Contract::getOrderDaysBefore() : un champ vide prend le délai de l'AMAP, montré en filigrane.
 	static refreshOrderDelay(input) {
 
-		const addon = input.firstParent('.input-group').qs('.input-group-addon');
-		const daysBefore = parseInt(input.value === '' ? input.placeholder : input.value);
-
-		if(daysBefore === 0) {
-			addon.innerHTML = input.dataset.labelSameDay;
-		} else if(input.dataset.weekday === '' || isNaN(daysBefore) || daysBefore < 0) {
-			addon.innerHTML = input.dataset.labelEmpty;
-		} else {
-			addon.innerHTML = input.dataset.labelWeekday.replace('{day}', this.getWeekdayBefore(input, daysBefore));
-		}
+		AmapConfiguration.updateDelay(
+			input.dataset,
+			parseInt(input.value === '' ? input.placeholder : input.value),
+			input.firstParent('.input-group').qs('.input-group-addon'),
+			input.firstParent('form').qs('#amap-contract-order-days')
+		);
 
 	}
 
@@ -291,7 +273,7 @@ class AmapContract {
 		const daysBefore = Math.min(...days);
 		const label = (absenceDelay > 0 && daysBefore === absenceDelay - 1) ? input.dataset.labelAbsences : input.dataset.labelDelay;
 
-		info.innerHTML = label.replace('{day}', this.getWeekdayBefore(input, daysBefore));
+		info.innerHTML = label.replace('{days}', JSON.parse(input.dataset.days)[daysBefore % 7]);
 
 	}
 
@@ -317,7 +299,10 @@ class AmapContract {
 		query.append('endAt', form.qs('[name="endAt"]').value);
 		query.append('datesFrequency', form.qs('[name="datesFrequency"]').value);
 
-		if(keepChecks) {
+		// Une borne changée avant la réponse au rythme part sans les cases, qui sont encore celles de l'ancien rythme
+		form.calendarReset = (form.calendarReset || keepChecks === false);
+
+		if(form.calendarReset === false) {
 
 			form.qsa('[name="distributions[]"]', field => {
 
@@ -332,10 +317,14 @@ class AmapContract {
 		}
 
 		new Ajax.Query(calendar)
+			.latest('amap-contract-calendar')
 			.url(form.dataset.calendarUrl +'?'+ query.toString())
 			.method('get')
 			.fetch()
-			.then(() => this.updateCalendarCount(form));
+			.then(() => {
+				form.calendarReset = false;
+				this.updateCalendarCount(form);
+			});
 
 	}
 
@@ -356,6 +345,11 @@ class AmapContract {
 
 		form.qsa('[type="submit"]', button => button.disabled = (shown > 0 && count === 0));
 
+		// Les échéances ne se demandent sous le calendrier que sur un contrat à échéancier.
+		if(form.qs('#amap-contract-payment-add') !== null) {
+			AmapContractPayment.refreshDates(form);
+		}
+
 	}
 
 	/**
@@ -370,22 +364,12 @@ class AmapContract {
 		query.append('startAt', form.qs('[name="startAt"]').value);
 		query.append('endAt', form.qs('[name="endAt"]').value);
 
-		// La réponse la plus ancienne peut arriver la dernière
-		const sequence = (form.duplicateTermsSequence = (form.duplicateTermsSequence ?? 0) + 1);
-
 		new Ajax.Query()
+			.latest('amap-contract-duplicate-terms')
 			.url('/amap/contract:getDuplicateTerms?'+ query.toString())
 			.method('get')
 			.fetch()
-			.then((json) => {
-
-				if(sequence !== form.duplicateTermsSequence) {
-					return;
-				}
-
-				form.qs('#amap-contract-duplicate-terms').renderInner(json.terms);
-
-			});
+			.then(json => form.qs('#amap-contract-duplicate-terms').renderInner(json.terms));
 
 	}
 
@@ -508,7 +492,7 @@ document.delegateEventListener('click', 'form[data-calendar-url] [data-check-all
 
 });
 
-document.delegateEventListener('input', 'input[name="orderDelay"][data-weekdays]', e => {
+document.delegateEventListener('input', 'input[name="orderDelay"][data-days]', e => {
 
 	AmapContract.refreshOrderDelay(e.delegateTarget);
 

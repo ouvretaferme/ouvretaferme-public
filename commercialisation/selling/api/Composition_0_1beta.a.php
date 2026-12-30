@@ -95,6 +95,9 @@ class Composition_0_1betaApi extends \ModuleApi {
 		 * 'product' et 'endAt' portent les noms du produit qu'ils décrivent plutôt que ceux du modèle :
 		 * l'un et l'autre sont en lecture seule, le premier étant posé à la création par la route, le
 		 * second calculé.
+		 *
+		 * 'comment' est le commentaire interne de la structure (Sale::canReadComment()) : la ressource ne lit
+		 * que les compositions de la structure du jeton (getNewModel()), il n'en sort donc pas.
 		 */
 		$this->element(
 			'selling\Sale',
@@ -102,7 +105,7 @@ class Composition_0_1betaApi extends \ModuleApi {
 				'id', 'product', 'deliveredAt', 'endAt',
 				'type', 'taxes', 'hasVat',
 				'priceExcludingVat', 'priceIncludingVat', 'vat',
-				'itemsCount', 'organic', 'conversion', 'nature',
+				'itemsCount', 'organic', 'conversion', 'nature', 'comment',
 				...($this->isList($data) ? [] : ['items'])
 			],
 			[
@@ -158,8 +161,7 @@ class Composition_0_1betaApi extends \ModuleApi {
 
 	/**
 	 * Le panier est chargé avant la construction : 'customer.check' lit compositionOf['private'] pour en
-	 * dériver le type de vente, et ModuleApi::load() appelle getNewElement() sans connaître le corps de
-	 * la requête.
+	 * dériver le type de vente.
 	 */
 	public function load(\ApiData $data, array $routeInfo): void {
 

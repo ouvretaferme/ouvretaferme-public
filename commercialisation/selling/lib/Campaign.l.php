@@ -3,6 +3,9 @@ namespace selling;
 
 class CampaignLib extends CampaignCrud {
 
+	// Le retard au-delà duquel une campagne programmée ne part plus : assez pour un envoi suspendu par une panne
+	private const LATE_HOURS = 24;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 
 		return ['scheduledAt', 'subject', 'content', 'attachment', 'to'];
@@ -429,18 +432,36 @@ class CampaignLib extends CampaignCrud {
 
 	}
 
-	public static function sendConfirmed(): void {
+	/**
+	 * Les campagnes dont l'heure est venue. Une structure fermée n'écrit plus à personne. Ses campagnes restent
+	 * programmées, et une structure rouverte n'envoie pas d'un coup celles dont l'heure est passée entre-temps : au-delà
+	 * de `LATE_HOURS`, une campagne ne part que si une nouvelle date est choisie.
+	 */
+	public static function getToSend(): \Collection {
 
-		$cCampaign = Campaign::model()
+		return Campaign::model()
 			->select(Campaign::getSelection())
-			->whereStatus(Campaign::CONFIRMED)
-			->where('NOW() > scheduledAt')
+			->join(\structure\Structure::model(), 'm2.id = m1.structure')
+			->where('m1.status', Campaign::CONFIRMED)
+			->where('m1.scheduledAt', '<', \Clock::datetime())
+			->where('m1.scheduledAt', '>', date('Y-m-d H:i:s', \Clock::timestamp() - self::LATE_HOURS * 3600))
+			->where('m2.status', \structure\Structure::ACTIVE)
 			->getCollection();
+
+	}
+
+	public static function sendConfirmed(): void {
+		self::sendCampaigns(self::getToSend());
+	}
+
+	private static function sendCampaigns(\Collection $cCampaign): void {
 
 		foreach($cCampaign as $eCampaign) {
 
+			// Les campagnes précédentes ont pris du temps : celle-ci a pu être reportée depuis sa lecture
 			$affected = Campaign::model()
 				->whereStatus(Campaign::CONFIRMED)
+				->whereScheduledAt('<', \Clock::datetime())
 				->update($eCampaign, [
 					'status' => Campaign::SENT,
 					'sentAt' => new \Sql('NOW()')
@@ -450,7 +471,8 @@ class CampaignLib extends CampaignCrud {
 				continue;
 			}
 
-			self::sendRecipients($eCampaign);
+			// Relue une fois partie : ses destinataires et son texte ne changent plus
+			self::sendRecipients(self::getById($eCampaign['id']));
 
 		}
 
@@ -473,6 +495,10 @@ class CampaignLib extends CampaignCrud {
 	 * La limite de la semaine, jugée à l'enregistrement sur l'offre de ce jour-là, se relit ici sur l'offre du jour de
 	 * l'envoi : une structure qui a perdu son offre entre les deux n'envoie que ce qui lui reste, et le surplus va dans
 	 * `limited`, comme la limite par contact.
+	 *
+	 * Une campagne à SENT n'est jamais reprise : une adresse pour laquelle une erreur est levée, à
+	 * l'envoi ou aux lectures qui le précèdent, est journalisée et comptée dans `failed`, et les suivantes reçoivent la
+	 * campagne.
 	 */
 	public static function sendRecipients(Campaign $eCampaign, ?\Closure $content = NULL, ?string $replyTo = NULL): void {
 
@@ -485,50 +511,59 @@ class CampaignLib extends CampaignCrud {
 			$eStructure->getCampaignLimit() - self::countSentInWeek($eStructure, $eCampaign['scheduledAt'], $eCampaign) :
 			NULL;
 
+		$nError = 0;
+
 		foreach($eCampaign['to'] as $to) {
 
-			$eContact = \mail\ContactLib::get($eStructure, $to);
+			try {
 
-			// Pas de consentement
-			if($eContact->canSend() === FALSE) {
+				$eContact = \mail\ContactLib::get($eStructure, $to);
 
-				$eCampaign['consent'][] = $to;
-				continue;
+				// Pas de consentement
+				if($eContact->canSend() === FALSE) {
 
-			}
+					$eCampaign['consent'][] = $to;
+					continue;
 
-			// Quota dépassé, sauf pour une campagne hors limite
-			if(
-				$eCampaign->isLimited() and
-				\mail\Email::model()
-					->whereStructure($eStructure)
-					->whereTo($to)
-					->whereCampaign('!=', NULL)
-					->whereSentAt('>', new \Sql('NOW() - INTERVAL 6 DAY'))
-					->count() >= $eStructure->getContactLimit()
-			) {
+				}
 
-				$eCampaign['limited'][] = $to;
-				continue;
+				// Quota dépassé, sauf pour une campagne hors limite
+				if(
+					$eCampaign->isLimited() and
+					\mail\Email::model()
+						->whereStructure($eStructure)
+						->whereTo($to)
+						->whereCampaign('!=', NULL)
+						->whereSentAt('>', new \Sql('NOW() - INTERVAL 6 DAY'))
+						->count() >= $eStructure->getContactLimit()
+				) {
 
-			}
+					$eCampaign['limited'][] = $to;
+					continue;
 
-			if($weekLeft !== NULL and $weekLeft <= 0) {
+				}
 
-				$eCampaign['limited'][] = $to;
-				continue;
+				if($weekLeft !== NULL and $weekLeft <= 0) {
 
-			}
+					$eCampaign['limited'][] = $to;
+					continue;
 
-			self::sendOne($eStructure, $eCampaign, $to, content: $content, replyTo: $replyTo);
+				}
 
-			if($weekLeft !== NULL) {
-				$weekLeft--;
+				self::sendOne($eStructure, $eCampaign, $to, content: $content, replyTo: $replyTo);
+
+				if($weekLeft !== NULL) {
+					$weekLeft--;
+				}
+
+			} catch(\Throwable $e) {
+				\dev\ErrorPhpLib::handleException($e);
+				$nError++;
 			}
 
 		}
 
-		$failed = count($eCampaign['consent']) + count($eCampaign['limited']);
+		$failed = count($eCampaign['consent']) + count($eCampaign['limited']) + $nError;
 
 		if($failed > 0) {
 
@@ -540,6 +575,14 @@ class CampaignLib extends CampaignCrud {
 
 		}
 
+	}
+
+	/**
+	 * L'e-mail de test d'une campagne, à l'adresse du compte qui le demande : c'est lui qui relit la campagne, et
+	 * l'adresse de la structure ne désigne pas forcément une boite qu'il lit.
+	 */
+	public static function sendTest(Campaign $eCampaign, \user\User $eUser): void {
+		self::sendOne($eCampaign['structure'], $eCampaign, $eUser['email'], test: TRUE);
 	}
 
 	public static function sendOne(\structure\Structure $eStructure, Campaign $eCampaign, string $to, bool $test = FALSE, ?\Closure $content = NULL, ?string $replyTo = NULL): void {

@@ -52,13 +52,13 @@ class CreditUi extends DeclarationUi {
 				if($share === NULL) {
 					$text = s("Saisissez la part des recettes certifiées en agriculture biologique pour calculer le crédit d'impôt, qui demande 40 % au moins.");
 				} else {
-					$text = s("Avec {value} % des recettes certifiées en agriculture biologique, l'entreprise n'a pas droit au crédit d'impôt, qui demande 40 % au moins.", $share);
+					$text = s("Avec {value} % des recettes certifiées en agriculture biologique, votre structure n'a pas droit au crédit d'impôt, qui demande 40 % au moins.", $share);
 				}
 
 				$h .= $uiTaxReturn->getForm('<p class="util-empty">'.$text.'</p>');
 
 			} else if($credit['isAssociatesMissing']) {
-				$h .= $uiTaxReturn->getForm('<p class="util-empty">'.$this->getAssociatesMissing().'</p>');
+				$h .= $uiTaxReturn->getForm('<p class="util-empty">'.$this->getAssociatesMissing($eStructure, $eFinancialYear, $isPdf).'</p>');
 			} else {
 
 				// Le PDF imprime la ligne 7 dans la limite du plafond, l'écran garde ce qui a été saisi
@@ -146,7 +146,7 @@ class CreditUi extends DeclarationUi {
 				$credit['isAssociatesMissing'] and
 				$credit['isClaimed']
 			) {
-				$h .= $uiTaxReturn->getForm('<p class="util-empty">'.$this->getAssociatesMissing().'</p>');
+				$h .= $uiTaxReturn->getForm('<p class="util-empty">'.$this->getAssociatesMissing($eStructure, $eFinancialYear, $isPdf).'</p>');
 			} else {
 
 				$h .= $uiTaxReturn->getForm(
@@ -187,7 +187,7 @@ class CreditUi extends DeclarationUi {
 		$h = s("Au titre de l'année {value}", $period['year']);
 
 		if($period['isCalendar'] === FALSE) {
-			$h .= '<br><span class="util-annotation">'.s("L'exercice ne suit pas l'année civile. La part des recettes certifiées et les aides se comptent sur l'année civile {value}, et non sur l'exercice.", $period['year']).'</span>';
+			$h .= '<br><span class="util-annotation">'.s("L'exercice ne suit pas l'année civile. La part des recettes certifiées et les aides sont comptées sur l'année civile {value}, et non sur l'exercice.", $period['year']).'</span>';
 		}
 
 		return $h;
@@ -195,7 +195,7 @@ class CreditUi extends DeclarationUi {
 	}
 
 	protected function getNotPrepared(int $year): string {
-		return s("{siteName} ne prépare pas les crédits d'impôt agriculture biologique et HVE au titre de l'année {value}, dont les montants n'ont pas été relus. Remplissez la 2079-BIO et la 2069-RCI de cette année-là sur impots.gouv.fr.", $year);
+		return s("Les crédits d'impôt agriculture biologique et HVE au titre de l'année {value} ne sont pas préparés. Remplissez la 2079-BIO et la 2069-RCI de cette année-là sur impots.gouv.fr.", $year);
 	}
 
 	/**
@@ -207,10 +207,10 @@ class CreditUi extends DeclarationUi {
 
 		foreach($alerts as $alert) {
 			$h .= \main\DesignUi::getCallout('warning', match($alert) {
-				'noDecember' => s("L'exercice ne contient aucun 31 décembre, date à laquelle le crédit d'impôt agriculture biologique se constate chaque année. Vérifiez qu'il ne se demande pas pour l'année {value} sur un autre exercice.", $year),
-				'twoDecembers' => s("L'exercice contient deux 31 décembre, qui ouvrent chacun un crédit d'impôt agriculture biologique. {siteName} ne prépare que celui de l'année {value}, et l'autre se demande sur une 2079-BIO à part.", $year),
-				'sameYear' => s("Un autre exercice de la structure atteint déjà 40 % de recettes certifiées pour l'année {value}. Le crédit d'impôt agriculture biologique ne se demande qu'une fois par année civile.", $year),
-				'hveAgain' => s("La certification HVE est déjà cochée sur un exercice précédent. Le crédit d'impôt HVE ne se demande qu'une fois, l'année de la première certification, et pas à chaque renouvellement."),
+				'noDecember' => s("L'exercice ne contient aucun 31 décembre, date à laquelle le crédit d'impôt agriculture biologique est constaté chaque année. Vérifiez si vous devez le demander pour l'année {value} sur un autre exercice.", $year),
+				'twoDecembers' => s("L'exercice contient deux 31 décembre, qui ouvrent chacun un crédit d'impôt agriculture biologique. Seul celui de l'année {value} est préparé, demandez l'autre sur une 2079-BIO à part.", $year),
+				'sameYear' => s("Un autre exercice de la structure atteint déjà 40 % de recettes certifiées pour l'année {value}. Vous ne pouvez demander le crédit d'impôt agriculture biologique qu'une fois par année civile.", $year),
+				'hveAgain' => s("La certification HVE est déjà cochée sur un exercice précédent. Vous ne pouvez demander le crédit d'impôt HVE qu'une fois, l'année de la première certification, et pas à chaque renouvellement."),
 			});
 		}
 
@@ -218,8 +218,17 @@ class CreditUi extends DeclarationUi {
 
 	}
 
-	protected function getAssociatesMissing(): string {
-		return s("Indiquez le nombre d'associés du GAEC en modifiant l'exercice comptable pour calculer le crédit d'impôt.");
+	/**
+	 * Le lien mène aux paramètres de l'exercice pour qui peut les modifier ; le PDF et le lecteur gardent la phrase sans lien.
+	 */
+	protected function getAssociatesMissing(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, bool $isPdf): string {
+
+		$link = ($isPdf === FALSE and $eFinancialYear->assertUpdate()) ?
+			'<a href="'.\structure\StructureUi::urlConnected('/financialYear/:update', $eStructure).'&id='.$eFinancialYear['id'].'">' :
+			'<span>';
+
+		return s("Indiquez le nombre d'associés du GAEC dans les <link>paramètres de l'exercice</link> pour calculer le crédit d'impôt.", ['link' => $link]);
+
 	}
 
 	/**
@@ -273,7 +282,7 @@ class CreditUi extends DeclarationUi {
 	protected function getShares(\financialYear\FinancialYear $eFinancialYear, array $shares, bool $isBio): string {
 
 		if($eFinancialYear->isCompany() === FALSE) {
-			return '<p>'.s("Le crédit d'impôt se reporte sur la déclaration 2042-C-PRO et sur la 2069-RCI.").'</p>';
+			return '<p>'.s("Reportez le crédit d'impôt sur la déclaration 2042-C-PRO et sur la 2069-RCI.").'</p>';
 		}
 
 		if($shares === []) {
@@ -326,7 +335,7 @@ class CreditUi extends DeclarationUi {
 				return NULL;
 			}
 
-			return s("La part se tronque à l'entier inférieur, sans arrondi, si bien que 39,6 % s'écrit 39.");
+			return s("Saisissez la part à l'entier inférieur, sans arrondi, par exemple 39 pour 39,6 %.");
 
 		}
 
@@ -348,14 +357,14 @@ class CreditUi extends DeclarationUi {
 			in_array($code, CreditLib::MINIMIS_REDUCED_LINES, TRUE) and
 			$declaration['isMinimisReduced']
 		) {
-			return s("Réduit pour tenir sous le plafond des aides de minimis.").' '.$attestation;
+			return s("Réduit pour respecter le plafond des aides de minimis.").' '.$attestation;
 		}
 
 		if(
 			$code === CreditLib::PRINTED_LINE and
 			$declaration['printed'] !== NULL
 		) {
-			return s("L'imprimé écrit {ceiling} pour un GAEC de quatre associés ou plus, ce qui donnerait {printed}. Le montant retenu suit l'article 244 quater L du CGI, qui plafonne aides et crédit à {credit} par associé, quatre au plus.", [
+			return s("Le plafond imprimé sur le formulaire est de {ceiling} pour un GAEC de quatre associés ou plus, ce qui donnerait {printed}. Le montant retenu suit l'article 244 quater L du CGI, qui plafonne aides et crédit à {credit} par associé, quatre au plus.", [
 				'ceiling' => \util\TextUi::money($amounts['printed'], precision: 0),
 				'printed' => \util\TextUi::money($declaration['printed'], precision: 0),
 				'credit' => \util\TextUi::money($amounts['ceiling'], precision: 0),
@@ -365,11 +374,11 @@ class CreditUi extends DeclarationUi {
 		if($code === CreditLib::RCI_HVE) {
 
 			if($declaration['isHveMinimisReduced']) {
-				return s("Diminué pour tenir sous le plafond des aides de minimis.").' '.$attestation;
+				return s("Réduit pour respecter le plafond des aides de minimis.").' '.$attestation;
 			}
 
 			if($declaration['isHveReduced']) {
-				return s("Diminué pour respecter le plafond commun aux aides à la certification et aux crédits HVE et biologique.");
+				return s("Réduit pour respecter le plafond commun aux aides à la certification et aux crédits HVE et biologique.");
 			}
 
 		}
@@ -387,14 +396,14 @@ class CreditUi extends DeclarationUi {
 		$notes = [];
 
 		if($declaration['isMinimisAbove']) {
-			$notes[] = s("La saisie dépasse le plafond, et la ligne s'imprime à {value}, ce qui ne laisse aucun crédit.", \util\TextUi::money($declaration['minimisCeiling'], precision: 0));
+			$notes[] = s("La saisie dépasse le plafond, et la ligne est imprimée à {value}, ce qui ne laisse aucun crédit.", \util\TextUi::money($declaration['minimisCeiling'], precision: 0));
 		}
 
 		if(
 			$declaration['previous'] !== NULL and
 			$declaration['isPdf'] === FALSE
 		) {
-			$notes[] = s("Comptez-y les {value} de crédits d'impôt agriculture biologique et HVE que {siteName} a calculés sur les trois années précédentes.", \util\TextUi::money($declaration['previous'], precision: 0));
+			$notes[] = s("Comptez-y les {value} de crédits d'impôt agriculture biologique et HVE calculés sur les trois années précédentes.", \util\TextUi::money($declaration['previous'], precision: 0));
 		}
 
 		return ($notes === []) ? NULL : implode('<br>', $notes);

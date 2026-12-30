@@ -11,6 +11,10 @@ namespace securing;
  * le dernier maillon par un `UPDATE` sans effet, et la signature, qui n'attend qu'une seconde, doit buter
  * dessus. Sans le verrou, la lecture du maillon ne serait qu'une lecture cohérente, qui n'attend personne.
  *
+ * Le premier maillon de la table se tient avant, pour toutes les sources : deux transactions qui signent les mêmes
+ * sources dans un ordre différent s'attendent sans s'interbloquer. Celui-là se prouve par un second processus, qui
+ * attend pendant que le test signe encore.
+ *
  * La chaîne vit dans la base de la structure, qu'aucune transaction de test ne couvre, et d'autres sessions
  * la prolongent en même temps : les maillons du test restent, comme en production, sous une référence tirée
  * pour chaque méthode, qu'aucune vente ne porte. Retirer un maillon ou reposer un repère pendant qu'un autre
@@ -355,6 +359,114 @@ class SignatureLockTest extends \Test {
 		$this->assertEquals(3, $cSignature->count(), 'la donnée déjà signée ailleurs ne pose pas de second maillon');
 		$this->assertEquals($hmacElsewhere, $cSignature->last()['hmacChained'], 'la signature chaîne sur le maillon validé ailleurs, pas sur celui de sa vue');
 		$this->assertEquals($cSignature->first()['hmac'], $cSignature->find(fn(Signature $eSignature) => $eSignature['hmac'] === $hmacElsewhere)->first()['hmacChained'], 'et le maillon validé ailleurs suit celui du test : la chaîne n\'a pas de fourche');
+
+	}
+
+	/**
+	 * Un maillon posé par la transaction elle-même est plus récent que celui que sa vue ignore : partir de lui pour lire
+	 * une autre source ferait chaîner cette source sur le maillon de la vue.
+	 */
+	public function testSecondSourceSignedFromAStaleViewChainsOnTheNewestLink(): void {
+
+		SignatureLib::sign($this->eStructure, Signature::SALE, $this->reference, ['test' => 1]);
+
+		Signature::model()->beginTransaction();
+
+		try {
+
+			$this->assertEquals(1, $this->getLinks()->count());
+
+			$hmacElsewhere = $this->commitLinkElsewhere(['test' => 2]);
+
+			SignatureLib::sign($this->eStructure, Signature::MARKET_DEVICE_SET_ASIDE, $this->reference, ['test' => 3]);
+			SignatureLib::sign($this->eStructure, Signature::SALE, $this->reference, ['test' => 4]);
+
+			$cSignature = $this->getLinks();
+
+		} finally {
+			Signature::model()->rollBack();
+		}
+
+		$this->assertEquals(2, $cSignature->count(), 'la vue rend le premier maillon et celui de la transaction');
+		$this->assertEquals($hmacElsewhere, $cSignature->last()['hmacChained'], 'la vente chaîne sur le maillon validé ailleurs');
+
+	}
+
+	/**
+	 * Un même geste signe parfois deux sources, une vente et sa ligne de caisse par exemple, et l'autre personne l'une
+	 * des deux : elle attend, puis signe. Une source sans maillon n'a pas de ligne à tenir, et une source déjà lue
+	 * derrière soi se reprend en arrière : les deux s'interbloquaient.
+	 */
+	public function testTwoSourcesSignedWhileAnotherWaitsDoNotDeadlock(): void {
+
+		// Il faut un maillon dans la table : le test laisse celui-ci, comme les autres cas
+		SignatureLib::sign($this->eStructure, Signature::SALE, $this->reference, ['test' => 1]);
+
+		$sourcesEmpty = array_values(array_diff(
+			Signature::model()->getPropertyEnum('source'),
+			Signature::model()->group('source')->getColumn('source')
+		));
+
+		if($this->assertDecorPresent($sourcesEmpty !== [], 'une source sans aucun maillon dans la structure #'.$this->eStructure['id']) === FALSE) {
+			return;
+		}
+
+		$sourceEmpty = $sourcesEmpty[0];
+
+		$this->assertSignedInTurn([$sourceEmpty, Signature::SALE], $sourceEmpty);
+		$this->assertSignedInTurn([Signature::SALE, $sourceEmpty], $sourceEmpty);
+		$this->assertSignedInTurn([$sourceEmpty, Signature::SALE], Signature::SALE);
+
+	}
+
+	/** Le test signe la première source, l'autre processus la sienne, qui attend, puis le test la seconde. Tout s'annule. */
+	private function assertSignedInTurn(array $sources, string $sourceElsewhere): void {
+
+		$case = implode(' puis ', $sources).', et '.$sourceElsewhere.' ailleurs';
+
+		$code = '$eStructure = \structure\StructureLib::getById('.(int)$this->eStructure['id'].');
+			\structure\StructureLib::connectDatabase($eStructure, migrate: FALSE);
+			fwrite(STDOUT, \securing\Signature::model()->pdo()->query("SELECT CONNECTION_ID()")->fetchColumn()."\n");
+			\securing\Signature::model()->beginTransaction();
+			try {
+				\securing\SignatureLib::sign($eStructure, '.var_export($sourceElsewhere, TRUE).', '.($this->reference + 1).', ["test" => 1]);
+				fwrite(STDOUT, "signed");
+			} catch(\Throwable $e) {
+				fwrite(STDOUT, $e->getMessage());
+			}
+			\securing\Signature::model()->rollBack();';
+
+		$message = NULL;
+
+		Signature::model()->beginTransaction();
+
+		try {
+
+			SignatureLib::sign($this->eStructure, $sources[0], $this->reference, ['test' => 2]);
+
+			$program = $this->startLime($code);
+			$connection = (int)$program->readLine();
+
+			$this->assertTrue($connection > 0, 'le second processus démarre : '.$case);
+			$this->assertTrue($this->waitBlockedQuery(Signature::model(), $connection) !== NULL, 'il attend la fin de la première transaction : '.$case);
+
+			try {
+				SignatureLib::sign($this->eStructure, $sources[1], $this->reference, ['test' => 3]);
+			} catch(\PDOException|\DeadLockException $e) {
+				$message = $e->getMessage();
+			}
+
+		} finally {
+
+			// Avant d'attendre le second processus, qui attend ce que tient cette transaction
+			Signature::model()->rollBack();
+
+		}
+
+		['output' => $output, 'errors' => $errors] = $program->finish();
+
+		$this->assertEquals(NULL, $message, 'la seconde signature passe : '.$case);
+		$this->assertEquals('signed', $output, 'et l\'autre processus signe à son tour : '.$case.' '.$errors);
 
 	}
 

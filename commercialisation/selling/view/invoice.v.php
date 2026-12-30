@@ -59,6 +59,10 @@ new AdaptativeView('updatePayment', function($data, PanelTemplate $t) {
 	return new \selling\InvoiceUi()->updatePayment($data->e, $data->cInvoiceDeposit, $data->paymentNext, $data->paymentNew, $data->ePassPayment);
 });
 
+new AdaptativeView('createDepositCreditNote', function($data, PanelTemplate $t) {
+	return new \selling\InvoiceUi()->createDepositCreditNote($data->e, $data->cMethod);
+});
+
 new AdaptativeView('updateComment', function($data, PanelTemplate $t) {
 	return new \selling\InvoiceUi()->updateComment($data->e);
 });

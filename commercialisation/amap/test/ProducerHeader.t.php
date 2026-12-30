@@ -28,7 +28,7 @@ class ProducerHeaderTest extends \Test {
 
 	public function testProducerContractListIsASection(): void {
 
-		$this->assertTrue(new ContractUi()->getListTitle($this->structureProducer(), $this->producer(), 3, TRUE) !== '', 'la tête des contrats côté producteur se rend');
+		$this->assertTrue(new ContractUi()->getListTitle($this->structureProducer(), $this->producer(), TRUE) !== '', 'la tête des contrats côté producteur se rend');
 
 	}
 
@@ -72,6 +72,7 @@ class ProducerHeaderTest extends \Test {
 
 		return new Producer([
 			'id' => self::PRODUCER,
+			'status' => Producer::ACTIVE,
 			'producer' => $this->structureProducer(),
 			'amap' => $this->structureAmap()
 		]);

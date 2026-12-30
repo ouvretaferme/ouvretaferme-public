@@ -1,5 +1,5 @@
 <?php
-new \sequence\SequencePage(fn($data) => \structure\StructureLib::load($data))
+new \sequence\SequencePage(fn($data) => \structure\StructureLib::load($data)->validate('acceptSequence'))
 	->getElement(fn($data) => \sequence\SequenceLib::getById(INPUT('id', 'int'))->validateProperty('structure', $data->eStructure))
 	->read('/ferme/{structure}/itineraire/{id@int}', function($data) {
 
@@ -43,7 +43,7 @@ new \sequence\SequencePage(function($data) {
 	})
 	->getCreateElement(function($data) {
 
-		$data->eStructure = \structure\StructureLib::getById(INPUT('structure'))->validate('acceptCultivation');
+		$data->eStructure = \structure\StructureLib::getById(INPUT('structure'))->validate('acceptCultivation', 'acceptSequence');
 
 		\structure\StructureLib::connectDatabase($data->eStructure, migrate: $data->eStructure->canRead());
 
@@ -109,7 +109,7 @@ new \sequence\SequencePage(function($data) {
 		throw new RedirectAction(\sequence\SequenceUi::url($data->e).'?success=sequence\\Sequence::created');
 	});
 
-new \sequence\SequencePage(fn($data) => \structure\StructureLib::load($data))
+new \sequence\SequencePage(fn($data) => \structure\StructureLib::load($data)->validate('acceptSequence'))
 	->getElement(fn($data) => \sequence\SequenceLib::getById(INPUT('id', 'int'))->validateProperty('structure', $data->eStructure))
 	->applyElement(function($data, \sequence\Sequence $e) {
 		$e->validate('canWrite');
@@ -263,7 +263,7 @@ new \sequence\SequencePage(fn($data) => \structure\StructureLib::load($data))
 new Page()
 	->post('query', function($data) {
 
-		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canManage');
+		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canManage', 'acceptSequence');
 
 		\structure\StructureLib::connectDatabase($data->eStructure);
 

@@ -255,9 +255,8 @@ class Review extends ReviewElement {
 
 	/**
 	 * Le prénom et l'initiale du nom, « Léa R. », non échappés : lus sur le compte quand l'avis en a un,
-	 * sur la saisie de la place sinon. Un compte fermé garde ses noms (`DropLib::closeNow()` ne vide
-	 * que l'adresse), l'avis garde donc sa signature. Un compte sans prénom signe de l'initiale seule
-	 * (Q14).
+	 * sur la saisie de la place sinon. Un compte fermé n'a plus de nom (`DropLib::closeNow()`) : son avis reste
+	 * publié, sans signature. Un compte sans prénom signe de l'initiale seule (Q14).
 	 */
 	public function getAuthorName(): string {
 
@@ -266,9 +265,16 @@ class Review extends ReviewElement {
 		if($this['user']->notEmpty()) {
 			$firstName = $this['user']['firstName'];
 			$lastName = $this['user']['lastName'];
+		} else if($this['dateEnrollment']['lastName'] === NULL) {
+			// La place anonymisée (`DateEnrollmentLib::anonymize()`) n'a plus de nom : l'avis reste publié, sans signature.
+			return s("Anonyme");
 		} else {
 			$firstName = $this['dateEnrollment']['firstName'];
 			$lastName = $this['dateEnrollment']['lastName'];
+		}
+
+		if($firstName === NULL and $lastName === \user\DropUi::getForgottenName()) {
+			return s("Anonyme");
 		}
 
 		$initial = mb_strtoupper(mb_substr($lastName, 0, 1)).'.';

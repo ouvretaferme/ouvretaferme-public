@@ -153,7 +153,7 @@ class DocumentDateUpdateTest extends \account\AccountingTest {
 			$input = $this->buildInput($eOperation, 'FA-CAB-007', $date, $hasVat);
 			unset($input['id']);
 
-			$cOperation = OperationLib::prepareOperations($this->eStructure, $input, 'update');
+			$cOperation = $this->prepare($input, 'update', $hasVat);
 
 			$this->assertTrue($eOperation['hash'] !== $cOperation->first()['hash'], $label.' : le groupe est bien recréé');
 			$this->assertEquals([$documentDate], $this->getDocumentDates($cOperation->first()['hash']), $label);
@@ -177,7 +177,7 @@ class DocumentDateUpdateTest extends \account\AccountingTest {
 				$input[$property][1] = $input[$property][0];
 			}
 
-			$cOperation = OperationLib::prepareOperations($this->eStructure, $input, 'update');
+			$cOperation = $this->prepare($input, 'update', $hasVat);
 
 			$this->assertEquals([$documentDate], $this->getDocumentDates($cOperation->first()['hash']), $label);
 
@@ -203,7 +203,7 @@ class DocumentDateUpdateTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * Le régime se pose sur l'exercice 2026 de la structure de référence par une écriture directe : le cas éprouve la
+	 * Le régime se pose sur l'exercice 2026 de la structure de référence par `applyRegime()` : le cas éprouve la
 	 * modification, pas les contrôles croisés du changement de régime que `FinancialYearLib::update()` ferait tourner.
 	 */
 	private function eachFinancialYearRegime(\Closure $scenario): void {
@@ -214,22 +214,7 @@ class DocumentDateUpdateTest extends \account\AccountingTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) use ($eFinancialYear, $scenario) {
 
-			\financialYear\FinancialYear::model()
-				->whereId($eFinancialYear['id'])
-				->update([
-					'accountingMode' => $accountingMode,
-					'accountingType' => match($accountingMode) {
-						\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-						\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-					},
-				]);
-
-			// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-			\structure\Configuration::model()
-				->whereStructure($this->eStructure)
-				->update(['hasVat' => $hasVat]);
-
-			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+			$this->applyRegime($eFinancialYear, $accountingMode, $hasVat);
 
 			$scenario($accountingMode.($hasVat ? ', assujettie' : ', non assujettie'), \financialYear\FinancialYearLib::getById($eFinancialYear['id']), $hasVat);
 
@@ -250,10 +235,10 @@ class DocumentDateUpdateTest extends \account\AccountingTest {
 
 	}
 
-	/** Une saisie par le chemin du formulaire, qui dérive la TVA quand la structure est assujettie. */
+	/** Une saisie par le chemin du formulaire, avec 20 € de TVA chez une assujettie. */
 	private function createByEntry(\financialYear\FinancialYear $eFinancialYear, string $document, string $date, bool $hasVat): Operation {
 
-		$cOperation = OperationLib::prepareOperations($this->eStructure, [
+		$cOperation = $this->prepare([
 			'financialYear' => $eFinancialYear['id'],
 			'date' => [0 => $date],
 			'accountNumber' => [0 => self::CLASS_PURCHASE],
@@ -265,11 +250,7 @@ class DocumentDateUpdateTest extends \account\AccountingTest {
 			'amount' => [0 => 100.00],
 			'vatRate' => [0 => $hasVat ? 20.0 : 0.0],
 			'vatValue' => [0 => $hasVat ? 20.0 : 0.0],
-		]);
-
-		if($cOperation->empty()) {
-			throw new \Exception('La saisie de référence a échoué');
-		}
+		], 'create', $hasVat);
 
 		return OperationLib::getById($cOperation->first()['id']);
 
@@ -324,12 +305,19 @@ class DocumentDateUpdateTest extends \account\AccountingTest {
 	}
 
 	private function update(Operation $eOperation, string $document, string $date, bool $hasVat): \Collection {
+		return $this->prepare($this->buildInput($eOperation, $document, $date, $hasVat), 'update', $hasVat);
+	}
 
-		$cOperation = OperationLib::prepareOperations($this->eStructure, $this->buildInput($eOperation, $document, $date, $hasVat), 'update');
+	/** Ce que le formulaire enregistre, sous la règle de TVA de la structure. */
+	private function prepare(array $input, string $for, bool $hasVat): \Collection {
+
+		$cOperation = OperationLib::prepareOperations($this->eStructure, $input, $for);
 
 		if($cOperation->empty()) {
-			throw new \Exception('La modification a échoué');
+			throw new \Exception('L\'enregistrement a échoué : '.$for);
 		}
+
+		$this->assertEquals($hasVat ? Operation::VAT_STD_DEDUCTIBLE : Operation::VAT_0, OperationLib::getById($cOperation->first()['id'])['vatRule'], ($hasVat ? 'assujettie' : 'non assujettie').', '.$for.' : la règle de TVA de l\'achat');
 
 		return $cOperation;
 

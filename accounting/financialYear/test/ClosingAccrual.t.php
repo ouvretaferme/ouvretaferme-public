@@ -141,6 +141,22 @@ class ClosingAccrualTest extends \preaccounting\FecFixtureTest {
 		\invoicing\Invoicing::model()->update($eInvoicingCredit, ['periodStartDate' => NULL]);
 		$this->assertEquals([$eInvoicing['id']], array_column($this->getCandidates(), 'id'), 'sans période, rien ne dit l\'exercice');
 
+		// Une période finie la veille de son début, que la plateforme envoie telle quelle : zéro jour au diviseur
+		\invoicing\Invoicing::model()->update($eInvoicingCredit, ['periodStartDate' => $this->dayAfterEnd(-10), 'periodEndDate' => $this->dayAfterEnd(-11)]);
+		$this->assertEquals([$eInvoicing['id']], array_column($this->getCandidates(), 'id'), 'finie la veille de son début, la période ne dit rien');
+
+		\invoicing\Invoicing::model()->update($eInvoicingCredit, ['periodEndDate' => $this->dayAfterEnd(-20)]);
+		$this->assertEquals([$eInvoicing['id']], array_column($this->getCandidates(), 'id'), 'finie avant son début, elle non plus');
+
+		// Les bornes de l'exercice : une période finie la veille de son premier jour ne le charge pas, finie ce jour-là elle le charge d'un jour
+		\invoicing\Invoicing::model()->update($eInvoicingCredit, ['periodStartDate' => $this->dayBeforeStart(9), 'periodEndDate' => $this->dayBeforeStart(1)]);
+		$this->assertEquals([$eInvoicing['id']], array_column($this->getCandidates(), 'id'), 'une période finie avant l\'exercice ne le charge pas');
+
+		\invoicing\Invoicing::model()->update($eInvoicingCredit, ['periodEndDate' => $eFinancialYear['startDate']]);
+		$this->assertEquals([1, 10], array_values(array_intersect_key($this->getCandidates()[1], ['daysInYear' => 1, 'daysTotal' => 1])), 'finie le premier jour de l\'exercice, elle le charge d\'un jour sur dix');
+
+		\invoicing\Invoicing::model()->update($eInvoicingCredit, ['periodStartDate' => NULL, 'periodEndDate' => NULL]);
+
 		// Une pièce importée dans l'exercice suivant reste une charge de celui-ci
 		\invoicing\Invoicing::model()->update($eInvoicing, ['accountingHash' => 'abc']);
 		$this->assertEquals([$eInvoicing['id']], array_column($this->getCandidates(), 'id'), 'importée après, elle reste à constater');

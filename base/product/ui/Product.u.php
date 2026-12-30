@@ -397,6 +397,7 @@ class ProductUi {
 		$yearBefore = $year - 1;
 
 		$displayStock = $cProduct->match(fn($eProduct) => $eProduct['stock'] !== NULL);
+		$displayOrigin = $cProduct->match(fn($eProduct) => $eProduct['origin'] !== NULL);
 		// Le filtre « sans compte » montre les colonnes de compte pour qu'on y saisisse ce qui manque
 		$displayAccounts = ($eStructure->hasAccounting() and $eStructure->isCashReceipts(\Clock::date()) === FALSE and (
 			$search->get('noAccount') === TRUE or
@@ -430,13 +431,29 @@ class ProductUi {
 			\Asset::js('product', 'variant.js');
 		}
 
-		$h .= '<div class="util-overflow-md stick-md">';
+		// Un cadre qui défile retiendrait la tête du téléphone, qui colle en haut de l'écran
+		$h .= '<div class="stick-md">';
 
-		\Asset::js('main', 'listInline.js');
-
-		$h .= '<table class="tbody-even tr-bordered product-list-table util-list-cards util-list-cards-rows util-list-cards-inline" data-batch="#batch-product">';
+		$h .= '<table class="tbody-even tr-bordered product-list-table util-table-stack util-list-cards util-table-compare util-table-compare-open" style="--util-table-stack-lead: 3.5rem" data-batch="#batch-product">';
 
 			$h .= '<thead>';
+
+				$detail = [s("Unité")];
+
+				if($displayStock and $eStructure->canWriteSelling()) {
+					$detail[] = $search->linkSort('stock', s("Stock"), SORT_DESC);
+				}
+
+				if($displayOrigin) {
+					$detail[] = s("Origine");
+				}
+
+				$h .= \main\DesignUi::getCompareHead(
+					$search->linkSort('name', s("Nom")),
+					self::getCompareHeadPrice($eStructure, 'private'),
+					implode('&nbsp;· ', $detail),
+					self::getCompareHeadPrice($eStructure, 'pro')
+				);
 
 				$h .= '<tr>';
 
@@ -452,12 +469,12 @@ class ProductUi {
 						$h .= '<th rowspan="2" class="text-end hide-xl-down">'.$search->linkSort('stock', s("Stock"), SORT_DESC).'</th>';
 					}
 					$h .= '<th rowspan="2">'.s("Unité").'</th>';
-					$h .= '<th colspan="2" class="pb-0 text-center t-highlight">'.s("Prix de base").'</th>';
+					$h .= '<th colspan="2" class="pb-0 text-center t-highlight td-border">'.s("Prix de base").'</th>';
 					if($eStructure->conf()['hasVat']) {
 						$h .= '<th rowspan="2" class="text-center product-item-vat">'.s("TVA").'</th>';
 					}
 					if($columns !== []) {
-						$h .= '<th colspan="2" class="pb-0 text-center t-highlight hide-lg-down">';
+						$h .= '<th colspan="2" class="pb-0 text-center t-highlight td-border hide-lg-down">';
 
 							$label = match($displayColumn) {
 								\structure\Member::TURNOVER => s("Ventes"),
@@ -475,7 +492,7 @@ class ProductUi {
 											\structure\Member::ACCOUNT => s("Afficher les numéros de compte")
 										};
 
-										$h .= '<a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'column', $column).'" class="dropdown-item">'.$description.'</a>';
+										$h .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'column', $column)).' class="dropdown-item">'.$description.'</a>';
 
 									}
 								$h .= '</div>';
@@ -511,23 +528,25 @@ class ProductUi {
 
 			$h .= '</thead>';
 
+			$press = \main\DesignUi::getListPress();
+
 			foreach($cProduct as $eProduct) {
 
 				if($eProduct['variants'] > 0) {
 
 					$cProductVariant = $eProduct['cProductVariant'];
 
-					$h .= '<tbody id="product-family-'.$eProduct['id'].'" class="product-family tbody-group tbody-group-head'.($cProductVariant->notEmpty() ? ' product-family-open' : '').'">';
+					$h .= '<tbody id="product-family-'.$eProduct['id'].'" class="product-family tbody-group tbody-group-head'.($cProductVariant->notEmpty() ? ' product-family-open' : '').'" '.$press.'>';
 						$h .= $this->getListRow($eStructure, $eProduct, self::ROW_FAMILY, $displayStock, $displayColumn);
 					$h .= '</tbody>';
 
-					$h .= '<tbody id="product-family-'.$eProduct['id'].'-variants" class="product-family-variants tbody-group-sub">';
+					$h .= '<tbody id="product-family-'.$eProduct['id'].'-variants" class="product-family-variants tbody-group-sub" '.$press.'>';
 						$h .= $this->getListVariants($eStructure, $cProductVariant, $displayStock, $displayColumn);
 					$h .= '</tbody>';
 
 				} else {
 
-					$h .= '<tbody>';
+					$h .= '<tbody '.$press.'>';
 						$h .= $this->getListRow($eStructure, $eProduct, self::ROW_PRODUCT, $displayStock, $displayColumn);
 					$h .= '</tbody>';
 
@@ -592,17 +611,15 @@ class ProductUi {
 		// suit le sien.
 		$hasOwnStock = ($isFamily === FALSE);
 
-		$quickPrice = fn(string $property, string $value) => $isFamily ? $value : $eProduct->quick($property, $value);
-
 		$classes = match($role) {
 			self::ROW_PRODUCT => '',
-			self::ROW_FAMILY => 'tr-title tr-title-dashed ',
+			self::ROW_FAMILY => 'tr-title-md-up ',
 			self::ROW_VARIANT => 'tr-sub '
 		};
 
-		$h = '<tr id="product-row-'.$eProduct['id'].'"'.($isVariant ? ' data-variant-id="'.$eProduct['id'].'"' : '').' class="util-list-row '.$classes.($eProduct['status'] === Product::INACTIVE ? 'tr-disabled' : '').'">';
+		$h = '<tr id="product-row-'.$eProduct['id'].'"'.($isVariant ? ' data-variant-id="'.$eProduct['id'].'"' : '').' class="util-table-stack-lead '.$classes.($eProduct['status'] === Product::INACTIVE ? 'tr-disabled' : '').'">';
 
-			$h .= '<td class="td-checkbox">';
+			$h .= '<td class="td-checkbox util-table-stack-table-only">';
 				if($isVariant === FALSE) {
 					$h .= '<label>';
 						$h .= '<input type="checkbox" name="batch[]" value="'.$eProduct['id'].'" oninput="Product.changeSelection()"'.($eProduct->assertDelete() ? ' data-batch="accept-delete"' : '').'/>';
@@ -610,23 +627,30 @@ class ProductUi {
 				}
 			$h .= '</td>';
 
-			$h .= '<td class="td-vignette">';
+			$h .= '<td class="td-vignette util-table-stack-lead-cell">';
 				$h .= new \media\ProductVignetteUi()->getCamera($eProduct, size: $isVariant ? '2.5rem' : '3.5rem');
 			$h .= '</td>';
 
-			// Le second rendu de l'unité, sur la ligne du nom au téléphone, où sa colonne part : seule dans la carte, la
-			// cellule Unité se range avec les prix, ou remonte après le logo de qualité, jamais contre le nom.
-			$unitClass = 'hide-md-up';
-
 			$h .= '<td class="product-item-name">';
+
 				$h .= match($role) {
-					self::ROW_PRODUCT => self::getInfos($eProduct, includeUnit: TRUE, unitClass: $unitClass),
+					self::ROW_PRODUCT => self::getInfos($eProduct, card: TRUE),
 					self::ROW_FAMILY => VariantUi::getListFamilyName($eProduct, $displayStock, $displayColumn),
-					self::ROW_VARIANT => VariantUi::getListVariantName($eProduct, includeUnit: TRUE, unitClass: $unitClass)
+					self::ROW_VARIANT => VariantUi::getListVariantName($eProduct, card: TRUE)
 				};
+
+				if($isFamily === FALSE) {
+					// Une variante n'a pas d'origine à elle : c'est celle de sa famille, que la tête de famille écrit
+					$h .= self::getCompareDetail($eProduct, $displayStock ? self::getCompareStock($eProduct) : '', $isVariant ? ['additional'] : ['origin', 'additional']);
+				}
+
+				// L'espace reste sans badge : `doUpdateStatus` pose le sien après lui (product.v.php)
+				$h .= ' ';
+
 				if($eProduct['status'] === Product::INACTIVE) {
 					$h .= self::getDisabledBadge();
 				}
+
 			$h .= '</td>';
 
 			if($displayStock) {
@@ -642,75 +666,22 @@ class ProductUi {
 				$h .= '</td>';
 			}
 
-			$h .= '<td class="product-item-unit hide-sm-down" data-label="'.s("Unité").'">';
+			$h .= '<td class="product-item-unit util-table-stack-table-only">';
 				$h .= $isFamily ? '' : \product\UnitUi::getSingular($eProduct['unit']);
 			$h .= '</td>';
 
-			$h .= '<td class="product-item-price t-highlight text-end" data-label="'.s("Particulier").'">';
-
-				if($hasOwnPrice === FALSE) {
-					$h .= $isFamily ? '' : VariantUi::getSameAsFamilyValue();
-				} else if($eProduct['private'] === FALSE) {
-					$h .= \Asset::icon('x');
-				} else {
-
-					$taxes = $eStructure->conf()['hasVat'] ? ' <span class="util-annotation">'.self::getTaxes('private').'</span>' : '';
-
-					if($eProduct['privatePrice'] !== NULL) {
-						$value = \util\TextUi::money($eProduct['privatePrice']).$taxes;
-						if($eProduct['privatePriceInitial'] !== NULL) {
-							$h .= new PriceUi()->priceWithoutDiscount($eProduct['privatePriceInitial'], unit: $taxes);
-						}
-					} else if($eProduct['proPrice'] !== NULL) {
-						$value = '<span class="color-muted">'.\Asset::icon('magic').' ';
-							$value .= \util\TextUi::money($eProduct->calcPrivateMagicPrice($eStructure->hasVat())).$taxes;
-						$value .= '</span>';
-					} else {
-						$value = \Asset::icon('question');
-					}
-
-					$h .= $quickPrice('privatePrice', $value);
-					$h .= self::getVolumes($eProduct->getEffectivePriceSteps('private'), $eProduct['unit'], stacked: TRUE);
-
-				}
-
+			$h .= '<td class="product-item-price t-highlight text-end util-table-stack-action util-table-stack-action-text">';
+				$h .= $this->getListPrice($eProduct, $role, 'private', $hasOwnPrice);
 			$h .= '</td>';
 
-			$h .= '<td class="product-item-price t-highlight text-end" data-label="'.s("Pro").'">';
-
-				if($hasOwnPrice === FALSE) {
-					$h .= $isFamily ? '' : VariantUi::getSameAsFamilyValue();
-				} else if($eProduct['pro'] === FALSE) {
-					$h .= \Asset::icon('x');
-				} else {
-
-					$taxes = $eStructure->conf()['hasVat'] ? ' <span class="util-annotation">'.self::getProTaxes($eProduct).'</span>' : '';
-
-					$proMagicPrice = $eProduct->calcProMagicPrice($eStructure->hasVat());
-
-					if($eProduct['proPrice']) {
-						$value = self::getProPriceValue($eProduct, $eProduct['proPrice'], $taxes);
-						if($eProduct['proPriceInitial'] !== NULL) {
-							$h .= new PriceUi()->priceWithoutDiscount($eProduct->isProPriceIncluding() ? $eProduct->calcPriceIncludingVat($eProduct['proPriceInitial']) : $eProduct['proPriceInitial'], unit: $taxes);
-						}
-					} else if($eProduct['privatePrice'] and $proMagicPrice !== NULL) {
-						$value = '<span class="color-muted">'.\Asset::icon('magic').' ';
-							$value .= self::getProPriceValue($eProduct, $proMagicPrice, $taxes);
-						$value .= '</span>';
-					} else {
-						$value = \Asset::icon('question');
-					}
-
-					$h .= $quickPrice('proPrice', $value);
-					$h .= self::getVolumes(self::getEffectivePriceStepsDisplayed($eProduct, 'pro'), $eProduct['unit'], $eProduct['proPackaging'], stacked: TRUE);
-
-				}
-
+			// Les deux prix se lisent à la même encre : le second n'est pas la valeur d'avant du premier
+			$h .= '<td class="product-item-price t-highlight text-end util-table-compare-before color-text">';
+				$h .= $this->getListPrice($eProduct, $role, 'pro', $hasOwnPrice);
 			$h .= '</td>';
 
 			if($eStructure->conf()['hasVat']) {
 
-				$h .= '<td class="text-center product-item-vat" data-label="'.s("TVA").'">';
+				$h .= '<td class="text-center product-item-vat util-table-stack-table-only">';
 					$h .= self::getVatRate($eStructure, $eProduct['vat']);
 				$h .= '</td>';
 
@@ -772,24 +743,233 @@ class ProductUi {
 
 			// Au téléphone, l'interrupteur cède la place au geste d'état du plateau, et l'état d'un produit désactivé se
 			// lit par son badge.
-			$h .= '<td class="product-item-status td-min-content hide-sm-down">';
+			$h .= '<td class="product-item-status td-min-content util-table-stack-table-only">';
 				$h .= $this->toggle($eProduct);
 			$h .= '</td>';
 
 			$h .= \main\DesignUi::getListSwipe($this->getSwipe($eProduct));
 
-			$h .= '<td class="product-item-actions">';
-				if($eProduct->canWrite()) {
-					// Le chevron du téléphone, sans jumeau : au bureau, la roue porte les gestes dans un menu, dont aucun lien
-					// n'ouvre le rang entier, et le CSS ne tire pas de la roue le lien qui couvre le rang.
-					$h .= '<a href="'.self::url($eProduct).'" class="util-link-cover hide-md-up">'.\Asset::icon('chevron-right').'</a>';
-				}
-				$h .= $this->getUpdate($eProduct, 'hide-sm-down');
+			if($eProduct->canWrite()) {
+				$h .= \main\DesignUi::getCompareOpen(self::url($eProduct));
+			}
+
+			$h .= '<td class="product-item-actions util-table-stack-table-only">';
+				$h .= $this->getUpdate($eProduct);
 			$h .= '</td>';
 
 		$h .= '</tr>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Un prix de la liste, au bureau et au téléphone. En prix commun, une variante porte le prix de sa famille
+	 * (`VariantLib::propagate()`) : le bureau l'écrit « = », et le téléphone le redit, une place vide s'y lirait comme un
+	 * prix oublié. Il s'y lit sans saisie, `ProductLib::update()` écarterait la valeur envoyée.
+	 */
+	private function getListPrice(Product $eProduct, string $role, string $for, bool $hasOwnPrice): string {
+
+		if($hasOwnPrice === FALSE) {
+
+			if($role === self::ROW_FAMILY) {
+				return '';
+			}
+
+			$h = '<span class="util-table-stack-table-only">'.VariantUi::getSameAsFamilyValue().'</span>';
+			$h .= '<span class="util-table-stack-card-only">'.self::getComparePrice($eProduct, $for).'</span>';
+
+			return $h;
+
+		}
+
+		if($eProduct[$for] === FALSE) {
+			return \Asset::icon('x');
+		}
+
+		$taxes = self::getCompareTaxes($eProduct, $for);
+		$initial = self::getPriceInitial($eProduct, $for);
+
+		$h = '';
+
+		if($initial !== NULL) {
+			$h .= '<div class="util-table-stack-table-only">'.new PriceUi()->priceWithoutDiscount($initial, unit: $taxes).'</div>';
+			$h .= self::getCompareInitial($initial);
+		}
+
+		$price = self::getCompareAmount($eProduct, $for, $taxes);
+
+		$h .= ($role === self::ROW_FAMILY) ? $price : $eProduct->quick($for.'Price', $price);
+
+		$volumes = match($for) {
+			'private' => self::getVolumes($eProduct->getEffectivePriceSteps('private'), $eProduct['unit'], stacked: TRUE),
+			'pro' => self::getVolumes(self::getEffectivePriceStepsDisplayed($eProduct, 'pro'), $eProduct['unit'], $eProduct['proPackaging'], stacked: TRUE)
+		};
+
+		if($volumes !== '') {
+			$h .= '<div class="util-table-stack-table-only">'.$volumes.'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/** Le prix d'un public dans la tête du téléphone, à l'encre du texte, avec « TTC » ou « HT » que les rangs ne redisent pas. */
+	public static function getCompareHeadPrice(\structure\Structure $eStructure, string $for): string {
+
+		$label = match($for) {
+			'private' => s("Particulier"),
+			'pro' => s("Pro")
+		};
+
+		$taxes = self::getHeadTaxes($eStructure, $for);
+
+		return '<span class="color-text">'.$label.($taxes === '' ? '' : ' '.$taxes).'</span>';
+
+	}
+
+	/** La base de prix d'un public pour toute une liste, celle où la structure saisit ses prix pro (`getProTaxes()` pour un produit). */
+	private static function getHeadTaxes(\structure\Structure $eStructure, string $for): string {
+
+		if($eStructure->conf()['hasVat'] === FALSE) {
+			return '';
+		}
+
+		return ($for === 'pro' and $eStructure->conf(Configuration::class)->isProPriceIncluding()) ? s("TTC") : self::getTaxes($for);
+
+	}
+
+	/**
+	 * « TTC » ou « HT » après un prix. Au téléphone, la tête de la liste le dit une fois : il n'y reste que sur un produit qui
+	 * s'en écarte, dont le prix pro est hors taxes faute d'un taux de TVA connu (`Product::isProPriceIncluding()`).
+	 */
+	private static function getCompareTaxes(Product $eProduct, string $for): string {
+
+		if($eProduct['structure']->conf()['hasVat'] === FALSE) {
+			return '';
+		}
+
+		$taxes = match($for) {
+			'private' => self::getTaxes('private'),
+			'pro' => self::getProTaxes($eProduct)
+		};
+
+		return ' <span class="util-annotation'.($taxes === self::getHeadTaxes($eProduct['structure'], $for) ? ' util-table-stack-table-only' : '').'">'.$taxes.'</span>';
+
+	}
+
+	/** Le prix de base d'une promotion, dans la base où le prix du public se saisit, ou NULL. */
+	private static function getPriceInitial(Product $eProduct, string $for): ?float {
+
+		$initial = $eProduct[$for.'PriceInitial'];
+
+		if($eProduct[$for.'Price'] === NULL or $initial === NULL) {
+			return NULL;
+		}
+
+		return ($for === 'pro' and $eProduct->isProPriceIncluding()) ? $eProduct->calcPriceIncludingVat($initial) : $initial;
+
+	}
+
+	/** Le prix de base d'une promotion au téléphone, barré devant le prix du moment. */
+	private static function getCompareInitial(float $initial): string {
+		return '<span class="util-annotation color-muted util-table-stack-card-only"><span class="util-strikethrough">'.\util\TextUi::money($initial).'</span> </span>';
+	}
+
+	/** Le prix du moment dans un rang : le sien, celui que donne le prix de l'autre public, ou un point d'interrogation. */
+	private static function getCompareAmount(Product $eProduct, string $for, string $taxes): string {
+
+		$hasVat = $eProduct['structure']->hasVat();
+
+		[$price, $magicPrice] = match($for) {
+			'private' => [$eProduct['privatePrice'], ($eProduct['proPrice'] === NULL) ? NULL : $eProduct->calcPrivateMagicPrice($hasVat)],
+			'pro' => [$eProduct['proPrice'], $eProduct->calcProMagicPrice($hasVat)]
+		};
+
+		$value = $price ?? $magicPrice;
+
+		if($value === NULL) {
+			return \Asset::icon('question');
+		}
+
+		$h = match($for) {
+			'private' => \util\TextUi::money($value).$taxes,
+			'pro' => self::getProPriceValue($eProduct, $value, $taxes, card: TRUE)
+		};
+
+		return ($price === NULL) ? '<span class="color-muted">'.\Asset::icon('magic').' '.$h.'</span>' : $h;
+
+	}
+
+	/**
+	 * Un prix tel que le rang d'une liste l'écrit au téléphone. `$quick` ouvre sa saisie dans un rang qui ouvre autre chose, par un
+	 * a et non par `Data::quick()` : le lien du rang couvre un div util-quick, et laisse son clic à un a.util-quick. La croix d'un
+	 * public à qui le produit n'est pas vendu n'ouvre rien, un prix n'y serait pas gardé (`Product::properties()`).
+	 */
+	public static function getComparePrice(Product $eProduct, string $for, bool $quick = FALSE): string {
+
+		if($eProduct[$for] === FALSE) {
+			return \Asset::icon('x');
+		}
+
+		$initial = self::getPriceInitial($eProduct, $for);
+		$price = self::getCompareAmount($eProduct, $for, self::getCompareTaxes($eProduct, $for));
+
+		if($quick and $eProduct->assertUpdate()) {
+			$price = '<a class="util-quick" '.$eProduct->getQuickAttributes($for.'Price').'>'.$price.'</a>';
+		}
+
+		return ($initial === NULL ? '' : self::getCompareInitial($initial)).$price;
+
+	}
+
+	/**
+	 * Le stock dans la seconde ligne d'un rang, au téléphone, vide pour un produit qui n'en suit pas et pour qui n'en tient pas.
+	 * `$link` le mène au panneau qui le corrige.
+	 */
+	public static function getCompareStock(Product $eProduct, bool $link = FALSE): string {
+
+		if($eProduct->canStock() === FALSE or $eProduct->acceptStock() === FALSE) {
+			return '';
+		}
+
+		$value = StockUi::value($eProduct);
+
+		if($eProduct['stock'] !== NULL and $eProduct['stock'] <= 0.0) {
+			$value = '<span class="color-danger">'.$value.'</span>';
+		}
+
+		return $link ? '<a href="/product/stock:update?id='.$eProduct['id'].'" class="util-quick">'.$value.'</a>' : $value;
+
+	}
+
+	/**
+	 * La seconde ligne d'un rang au téléphone, que la tête nomme : l'unité, `$stock` tel que `getCompareStock()` le rend, puis les
+	 * valeurs de `$properties` que le produit porte. Le point tient à la valeur qu'il ferme, il n'ouvre jamais une ligne.
+	 */
+	public static function getCompareDetail(Product $eProduct, string $stock, array $properties): string {
+
+		$values = [];
+
+		if($eProduct['unit']->notEmpty()) {
+			$values[] = UnitUi::getSingular($eProduct['unit']);
+		}
+
+		if($stock !== '') {
+			$values[] = $stock;
+		}
+
+		foreach($properties as $property) {
+			if($eProduct[$property] !== NULL) {
+				$values[] = encode($eProduct[$property]);
+			}
+		}
+
+		if($values === []) {
+			return '';
+		}
+
+		return '<span class="util-annotation util-table-stack-card-only">'.implode('&nbsp;· ', $values).'</span>';
 
 	}
 
@@ -810,7 +990,7 @@ class ProductUi {
 
 			$url = \util\HttpUi::setArgument($request, 'category', $eCategory['id'], FALSE);
 
-			$tabs .= '<a href="'.$url.'" class="tab-item '.(($eCategorySelected->notEmpty() and $eCategorySelected['id'] === $eCategory['id']) ? 'selected' : '').'"><span class="tab-item-vignette">'.CategoryUi::getVignette($eCategory, '2rem').'</span><span class="tab-item-name">'.encode($eCategory['name']).'</span> '.\main\DesignUi::getCounter($products[$eCategory['id']] ?? 0, 'solid').'</a>';
+			$tabs .= '<a '.attr('href', $url).' class="tab-item '.(($eCategorySelected->notEmpty() and $eCategorySelected['id'] === $eCategory['id']) ? 'selected' : '').'"><span class="tab-item-vignette">'.CategoryUi::getVignette($eCategory, '2rem').'</span><span class="tab-item-name">'.encode($eCategory['name']).'</span> '.\main\DesignUi::getCounter($products[$eCategory['id']] ?? 0, 'solid').'</a>';
 
 		}
 
@@ -820,7 +1000,7 @@ class ProductUi {
 
 			$url = \util\HttpUi::setArgument($request, 'category', '', FALSE);
 
-			$tabs .= '<a href="'.$url.'" class="tab-item '.($eCategorySelected->empty() ? 'selected' : '').'"><span class="tab-item-vignette"></span><span class="tab-item-name">'.s("Non catégorisé").'</span> '.\main\DesignUi::getCounter($uncategorized, 'solid').'</a>';
+			$tabs .= '<a '.attr('href', $url).' class="tab-item '.($eCategorySelected->empty() ? 'selected' : '').'"><span class="tab-item-vignette"></span><span class="tab-item-name">'.s("Non catégorisé").'</span> '.\main\DesignUi::getCounter($uncategorized, 'solid').'</a>';
 
 		}
 
@@ -830,7 +1010,13 @@ class ProductUi {
 
 	public function getBatch(\structure\Structure $eStructure, \Collection $cCategory): string {
 
-		$menu = '';
+		$form = new \util\FormUi();
+
+		// Au téléphone, la carte cache les cases et la tête du tableau : la case de tête passe dans la barre
+		$menu = '<label class="batch-item hide-md-up">'; // au bureau, la tête du tableau porte la sienne
+			$menu .= $form->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'oninput' => 'CheckboxField.all(document.qs(\'[data-batch="#batch-product"]\'), this.checked, \'[name="batch[]"]:not(:disabled)\'); Product.changeSelection()']);
+			$menu .= '<span>'.s("Tout sélectionner").'</span>';
+		$menu .= '</label>';
 
 		if($cCategory->count() > 0) {
 
@@ -862,7 +1048,7 @@ class ProductUi {
 			$menu .= '<span>'.s("Activer").'</span>';
 		$menu .= '</a>';
 
-		$menu .= '<a data-ajax-submit="/product/product:doUpdateStatusCollection" post-status="'.Product::INACTIVE.'" data-confirm="'.s("Désactiver ces produits ?").'" class="batch-item">';
+		$menu .= '<a data-ajax-submit="/product/product:doUpdateStatusCollection" post-status="'.Product::INACTIVE.'" data-confirm="'.s("Désactiver ces produits ? Vos clients ne pourront plus les commander dans vos boutiques.").'" class="batch-item">';
 			$menu .= \Asset::icon('toggle-off');
 			$menu .= '<span>'.s("Désactiver").'</span>';
 		$menu .= '</a>';
@@ -901,7 +1087,7 @@ class ProductUi {
 				p("Il sort des catalogues de vos boutiques, et vos clients ne peuvent plus le commander.", "Ils sortent des catalogues de vos boutiques, et vos clients ne peuvent plus les commander.", $cProduct->count()),
 			],
 			[
-				p("Vos ventes et vos factures passées le gardent.", "Vos ventes et vos factures passées les gardent.", $cProduct->count()),
+				p("Il reste sur vos ventes et vos factures passées.", "Ils restent sur vos ventes et vos factures passées.", $cProduct->count()),
 			],
 			p("Vous allez supprimer {value} produit.", "Vous allez supprimer {value} produits.", $cProduct->count()),
 			$action
@@ -909,7 +1095,11 @@ class ProductUi {
 
 	}
 
-	public static function getInfos(Product $eProduct, bool $includeQuality = TRUE, bool $includeUnit = FALSE, bool $includeDistribution = TRUE, bool $link = TRUE, bool $withPrincipal = FALSE, string $unitClass = ''): string {
+	/**
+	 * Le nom d'un produit et ce qui le décrit sous lui. `$card` est la cellule d'un rang que le téléphone lit en carte
+	 * (util-table-stack) : la marque « Achat-revente » y reste avec le nom, et le reste ne se lit qu'au bureau.
+	 */
+	public static function getInfos(Product $eProduct, bool $includeQuality = TRUE, bool $includeUnit = FALSE, bool $includeDistribution = TRUE, bool $link = TRUE, bool $withPrincipal = FALSE, bool $card = FALSE): string {
 
 		\Asset::css('product', 'product.css');
 
@@ -917,35 +1107,30 @@ class ProductUi {
 
 			$h .= '<div>';
 
-				if($link and $eProduct->canWrite()) {
-					$h .= '<a href="'.self::url($eProduct).'" class="product-item-label-name util-list-subject">'.$eProduct->getName('html', $withPrincipal).'</a>';
-				} else {
-					$h .= '<span class="product-item-label-name util-list-subject">'.$eProduct->getName('html', $withPrincipal).'</span>';
-				}
+				$distribution = '';
 
 				if(
 					$includeDistribution and
 					$eProduct['distribution'] === Product::RESALE
 				) {
 
-					$h .= '<span class="product-item-label-distribution badge badge-outline">';
-						$h .= self::p('distribution')->shortValues[$eProduct['distribution']];
-					$h .= '</span>';
+					// Une espace et non une marge : une pastille qui passe à la ligne part du bord du nom
+					$distribution .= ' <span class="product-item-label-distribution badge badge-outline">';
+						$distribution .= self::p('distribution')->shortValues[$eProduct['distribution']];
+					$distribution .= '</span>';
 
 				}
 
+				$h .= self::getLabelName($eProduct, $distribution, $link, $withPrincipal, $card);
+
 				if($includeUnit) {
-
-					if($eProduct['unit']->notEmpty()) {
-						$h .= '<span class="product-item-label-unit '.$unitClass.'">'.UnitUi::getSingular($eProduct['unit']).'</span>';
-					}
-
+					$h .= self::getLabelUnit($eProduct, $card);
 				}
 
 			$h .= '</div>';
 
 			if($includeQuality) {
-				$h .= ProductUi::getMarksLogos($eProduct, '1.5rem');
+				$h .= self::getLabelMarks($eProduct, $card);
 			}
 
 		$h .= '</div>';
@@ -957,11 +1142,52 @@ class ProductUi {
 		}
 
 		if($more) {
-			$h .= '<div class="product-item-infos">'.implode(' | ', $more).'</div>';
+			$h .= '<div class="product-item-infos'.($card ? ' util-table-stack-table-only' : '').'">'.implode(' | ', $more).'</div>';
 		}
 
 		return $h;
 
+
+	}
+
+	/**
+	 * Le nom d'un produit, qui mène à sa fiche, suivi de `$after`, du HTML. Dans une carte, `$card`, les deux tiennent le sujet
+	 * ensemble, pour que `$after` ne passe pas sous le nom.
+	 */
+	public static function getLabelName(Product $eProduct, string $after = '', bool $link = TRUE, bool $withPrincipal = FALSE, bool $card = FALSE): string {
+
+		$class = 'product-item-label-name'.($card ? '' : ' util-list-subject');
+		$name = $eProduct->getName('html', $withPrincipal);
+
+		if($link and $eProduct->canWrite()) {
+			$h = '<a href="'.self::url($eProduct).'" class="'.$class.'">'.$name.'</a>';
+		} else {
+			$h = '<span class="'.$class.'">'.$name.'</span>';
+		}
+
+		$h .= $after;
+
+		return $card ? '<span class="util-list-subject">'.$h.'</span>' : $h;
+
+	}
+
+	/** L'unité à côté du nom, que la seconde ligne d'une carte porte déjà. */
+	public static function getLabelUnit(Product $eProduct, bool $card = FALSE): string {
+
+		if($eProduct['unit']->empty()) {
+			return '';
+		}
+
+		return '<span class="product-item-label-unit '.($card ? 'util-table-stack-table-only' : '').'">'.UnitUi::getSingular($eProduct['unit']).'</span>';
+
+	}
+
+	/** Les logos de qualité à droite du nom, qu'une carte laisse à la fiche. */
+	public static function getLabelMarks(Product $eProduct, bool $card = FALSE): string {
+
+		$marks = self::getMarksLogos($eProduct, '1.5rem');
+
+		return ($card and $marks !== '') ? '<div class="util-table-stack-table-only">'.$marks.'</div>' : $marks;
 
 	}
 
@@ -1054,13 +1280,13 @@ class ProductUi {
 	 * `$words` : seul à dire l'état sur la fiche, l'interrupteur de son titre le dit en mots, comme celui d'un
 	 * client (`\selling\CustomerUi::toggle()`).
 	 */
-	public function toggle(Product $eProduct, ?string $place = NULL, bool $words = FALSE) {
+	public function toggle(Product $eProduct, bool $words = FALSE) {
 
 		$active = ($eProduct['status'] === Product::ACTIVE);
 
 		// Sans le droit d'écrire, l'interrupteur est inerte et le dit, comme celui d'un client : un bouton sans destination
 		// aurait l'air de répondre.
-		$attributes = ['id' => 'product-switch-'.($place !== NULL ? $place.'-' : '').$eProduct['id']];
+		$attributes = ['id' => 'product-switch-'.$eProduct['id']];
 
 		if($eProduct->canWrite()) {
 			$attributes += [
@@ -1086,7 +1312,8 @@ class ProductUi {
 			$title .= '<span class="product-display-unit">'.\product\UnitUi::getBy($eProduct['unit']).'</span>';
 		}
 
-		// L'interrupteur se pose avec les gestes, à droite du titre, comme celui de la fiche d'un client (`CustomerUi::displayTitle()`).
+		// Au bureau, l'interrupteur se pose avec les gestes, à droite du titre, comme celui de la fiche d'un client
+		// (`CustomerUi::displayTitle()`). Au téléphone, il passe sous ce titre, dont l'image prend déjà une part de la largeur.
 		return \main\DesignUi::getPageHeader(
 			$title,
 			logo: new \media\ProductVignetteUi()->getCamera($eProduct, size: '3rem'),
@@ -1369,12 +1596,12 @@ class ProductUi {
 
 			$taxes = $eProduct['structure']->conf()['hasVat'] ? self::getTaxes('private') : '';
 
-			if($eProduct['privatePrice']) {
+			if($eProduct['privatePrice'] !== NULL) {
 				$value = \util\TextUi::money($eProduct['privatePrice']).' '.$taxes.$unit;
 				if($eProduct['privatePriceInitial']) {
 					$initial = '<span class="util-strikethrough">'.\util\TextUi::money($eProduct['privatePriceInitial']).' '.$taxes.$unit.'</span>';
 				}
-			} else if($eProduct['proPrice']) {
+			} else if($eProduct['proPrice'] !== NULL) {
 				$value = \Asset::icon('magic').' '.\util\TextUi::money($eProduct->calcPrivateMagicPrice($eProduct['structure']->hasVat())).' '.$taxes.$unit;
 				$calculated = s("calculé depuis le prix pro");
 			} else {
@@ -1386,12 +1613,12 @@ class ProductUi {
 			$taxes = self::getProTaxes($eProduct);
 			$proMagicPrice = $eProduct->calcProMagicPrice($eProduct['structure']->hasVat());
 
-			if($eProduct['proPrice']) {
+			if($eProduct['proPrice'] !== NULL) {
 				$value = self::getProPriceValue($eProduct, $eProduct['proPrice'], ' '.$taxes, $unit);
 				if($eProduct['proPriceInitial']) {
 					$initial = self::getProPriceValue($eProduct, $eProduct['proPriceInitial'], ' '.$taxes, $unit, withoutDiscount: TRUE);
 				}
-			} else if($eProduct['privatePrice'] and $proMagicPrice !== NULL) {
+			} else if($proMagicPrice !== NULL) {
 				$value = \Asset::icon('magic').' '.self::getProPriceValue($eProduct, $proMagicPrice, ' '.$taxes, $unit);
 				$calculated = s("calculé depuis le prix particulier");
 			} else {
@@ -1436,9 +1663,10 @@ class ProductUi {
 
 	/**
 	 * Les gestes que le glissé découvre sous la carte d'un rang, au téléphone, à la place de la roue et de
-	 * l'interrupteur : l'état et la modification. Les autres gestes de la roue restent dans la tête de la fiche.
+	 * l'interrupteur : l'état et la modification. Les autres gestes de la roue restent dans la tête de la fiche, ou dans le
+	 * menu du rang d'une variante (`VariantUi::getVariantMenu()`).
 	 */
-	protected function getSwipe(Product $eProduct): string {
+	public function getSwipe(Product $eProduct): string {
 
 		if($eProduct->canWrite() === FALSE) {
 			return '';
@@ -1469,7 +1697,8 @@ class ProductUi {
 	/**
 	 * Les gestes d'un produit, dans l'ordre de sa roue : chacun a son libellé, son icône, ses attributs (le lien ou
 	 * l'action, et la confirmation de ce qui ne se défait pas) et son groupe, que la roue sépare d'un filet. La roue d'un
-	 * rang de la liste (getUpdate()) et les disques de la fiche (getActions()) les lisent ici.
+	 * rang de la liste (getUpdate()) et les disques de la fiche (getActions()) les lisent ici. `place` dit où la
+	 * fiche le range : un disque à lui (`disc`), ou « Plus d'actions » pour un geste rare (`more`) ou qui détruit (`danger`).
 	 */
 	protected function getGestures(Product $eProduct): array {
 
@@ -1481,7 +1710,7 @@ class ProductUi {
 
 		$gestures = [];
 
-		$gestures[] = ['label' => $isVariant ? s("Modifier la variante") : s("Modifier le produit"), 'icon' => 'pencil', 'attributes' => ['href' => '/product/product:update?id='.$eProduct['id']], 'group' => 0];
+		$gestures[] = ['label' => $isVariant ? s("Modifier la variante") : s("Modifier le produit"), 'icon' => 'pencil', 'attributes' => ['href' => '/product/product:update?id='.$eProduct['id']], 'group' => 0, 'place' => 'disc'];
 
 		// Sans l'offre des variantes, le geste reste à sa place et ouvre l'affiche de l'offre : rien ne bouge dans ce menu
 		// le jour de la souscription (planche validée le 2026-11-20).
@@ -1491,32 +1720,41 @@ class ProductUi {
 			$eProduct->acceptEnableVariants()
 		) {
 			$url = $eProduct['structure']->acceptFeature(\structure\Structure::FEATURE_VARIANTS) ? VariantUi::urlCreate($eProduct) : VariantUi::urlOffer($eProduct);
-			$gestures[] = ['label' => s("Ajouter une variante"), 'icon' => 'diagram-3', 'attributes' => ['href' => $url], 'group' => 1];
+			$gestures[] = ['label' => s("Ajouter une variante"), 'icon' => 'diagram-3', 'attributes' => ['href' => $url], 'group' => 1, 'place' => 'disc'];
 		}
 		if($eProduct->acceptDisableVariants()) {
-			$gestures[] = ['label' => s("Désactiver les variantes"), 'icon' => 'diagram-3', 'attributes' => ['data-ajax' => '/product/product:doDisableVariants', 'post-id' => $eProduct['id'], 'data-confirm' => s("La variante restante redeviendra un produit sans variante. Continuer ?")], 'group' => 1];
+			$gestures[] = ['label' => s("Désactiver les variantes"), 'icon' => 'diagram-3', 'attributes' => ['data-ajax' => '/product/product:doDisableVariants', 'post-id' => $eProduct['id'], 'data-confirm' => s("La variante restante redeviendra un produit sans variante. Continuer ?")], 'group' => 1, 'place' => 'disc'];
 		}
 		if(
 			$eProduct->acceptDuplicate() and
 			($isVariant === FALSE or $eProduct['structure']->acceptFeature(\structure\Structure::FEATURE_VARIANTS))
 		) {
-			$gestures[] = ['label' => $isVariant ? s("Dupliquer la variante") : s("Dupliquer le produit"), 'icon' => 'copy', 'attributes' => ['href' => '/product/product:create?structure='.$eProduct['structure']['id'].'&from='.$eProduct['id']], 'group' => 1];
+			$gestures[] = ['label' => $isVariant ? s("Dupliquer la variante") : s("Dupliquer le produit"), 'icon' => 'copy', 'attributes' => ['href' => '/product/product:create?structure='.$eProduct['structure']['id'].'&from='.$eProduct['id']], 'group' => 1, 'place' => 'more'];
+		}
+		// Sur le produit seulement : une variante entre dans une offre par la recherche du contenu. Un panier est ce qu'un
+		// abonnement livre d'abord : sur sa fiche, le geste a son disque (décidé le 2026-12-28).
+		if(
+			$isVariant === FALSE and
+			\structure\StructureSetting::hasCommercialisationApp() and
+			new \pass\Offer(['structure' => $eProduct['structure']])->assertCreateFrom($eProduct)
+		) {
+			$gestures[] = ['label' => s("Créer un abonnement"), 'icon' => 'basket', 'attributes' => ['href' => \pass\OfferUi::urlCreate($eProduct['structure'], $eProduct)], 'group' => 1, 'place' => $eProduct->isBasket() ? 'disc' : 'more'];
 		}
 		if($eProduct->assertDelete()) {
-			$gestures[] = ['label' => $isVariant ? s("Supprimer la variante") : s("Supprimer le produit"), 'icon' => 'trash', 'attributes' => ['data-ajax' => '/product/product:doDelete', 'post-id' => $eProduct['id'], 'data-confirm' => $isVariant ? s("Confirmer la suppression de la variante ?") : s("Confirmer la suppression du produit ?")], 'group' => 1];
+			$gestures[] = ['label' => $isVariant ? s("Supprimer la variante") : s("Supprimer le produit"), 'icon' => 'trash', 'attributes' => ['data-ajax' => '/product/product:doDelete', 'post-id' => $eProduct['id'], 'data-confirm' => $isVariant ? s("Confirmer la suppression de la variante ?") : s("Confirmer la suppression du produit ?")], 'group' => 1, 'place' => 'danger'];
 		}
 		if($eProduct->acceptEnableStock()) {
-			$gestures[] = ['label' => s("Activer le suivi du stock"), 'icon' => 'box', 'attributes' => ['data-ajax' => '/product/stock:doEnableStock', 'post-id' => $eProduct['id']], 'group' => 2];
+			$gestures[] = ['label' => s("Activer le suivi du stock"), 'icon' => 'box', 'attributes' => ['data-ajax' => '/product/stock:doEnableStock', 'post-id' => $eProduct['id']], 'group' => 2, 'place' => 'disc'];
 		}
 		if($eProduct->acceptDisableStock()) {
-			$gestures[] = ['label' => s("Désactiver le suivi du stock"), 'icon' => 'box', 'attributes' => ['data-ajax' => '/product/stock:doDisableStock', 'post-id' => $eProduct['id'], 'data-confirm' => s("Confirmer la désactivation du suivi de stock pour ce produit ?")], 'group' => 2];
+			$gestures[] = ['label' => s("Désactiver le suivi du stock"), 'icon' => 'box', 'attributes' => ['data-ajax' => '/product/stock:doDisableStock', 'post-id' => $eProduct['id'], 'data-confirm' => s("Confirmer la désactivation du suivi de stock pour ce produit ?")], 'group' => 2, 'place' => 'disc'];
 		}
 
 		return $gestures;
 
 	}
 
-	protected function getUpdate(Product $eProduct, string $class = ''): string {
+	protected function getUpdate(Product $eProduct): string {
 
 		$gestures = $this->getGestures($eProduct);
 
@@ -1534,20 +1772,27 @@ class ProductUi {
 				$group = $gesture['group'];
 			}
 
-			// Dans la roue, seul le suivi du stock porte son icône : elle le distingue des gestes sur le produit lui-même.
-			$icon = ($gesture['icon'] === 'box') ? \Asset::icon('box').'  ' : '';
-
-			$items .= '<a '.attrs($gesture['attributes'] + ['class' => 'dropdown-item']).'>'.$icon.$gesture['label'].'</a>';
+			$items .= self::getGestureItem($gesture);
 
 		}
 
-		return \main\DesignUi::getGear($items, encode($eProduct->getName()), $class);
+		return \main\DesignUi::getGear($items, encode($eProduct->getName()));
+
+	}
+
+	// Dans un menu, seul le suivi du stock porte son icône : elle le distingue des gestes sur le produit lui-même.
+	private static function getGestureItem(array $gesture): string {
+
+		$icon = ($gesture['icon'] === 'box') ? \Asset::icon('box').'  ' : '';
+
+		return '<a '.attrs($gesture['attributes'] + ['class' => 'dropdown-item']).'>'.$icon.$gesture['label'].'</a>';
 
 	}
 
 	/**
 	 * Les gestes de la fiche en disques, à côté d'elle, comme ceux de la fiche d'une personne
-	 * (`structure\MemberUi::getUserRecord()`) : ce qui détruit vient en dernier.
+	 * (`structure\MemberUi::getUserRecord()`), puis « Plus d'actions » pour les gestes rares et, sous un trait, ce qui
+	 * détruit.
 	 */
 	protected function getActions(Product $eProduct): string {
 
@@ -1557,18 +1802,23 @@ class ProductUi {
 			return '';
 		}
 
-		// La roue garde la suppression dans son groupe, avant le stock ; en disques, elle passe après tous les autres.
-		$isDelete = fn(array $gesture) => ($gesture['icon'] === 'trash');
-
-		$gesturesOrdered = [
-			...array_filter($gestures, fn(array $gesture) => $isDelete($gesture) === FALSE),
-			...array_filter($gestures, $isDelete)
-		];
+		$more = '';
+		$danger = '';
 
 		$h = '<div class="util-record-actions util-discs">';
-			foreach($gesturesOrdered as $gesture) {
-				$h .= \main\DesignUi::getDiscLink($gesture['label'], $gesture['icon'], $gesture['attributes']);
+
+			foreach($gestures as $gesture) {
+
+				match($gesture['place']) {
+					'disc' => $h .= \main\DesignUi::getDiscLink($gesture['label'], $gesture['icon'], $gesture['attributes']),
+					'more' => $more .= self::getGestureItem($gesture),
+					'danger' => $danger .= self::getGestureItem($gesture),
+				};
+
 			}
+
+			$h .= \main\DesignUi::getDiscMore($more, $danger);
+
 		$h .= '</div>';
 
 		return $h;
@@ -1953,7 +2203,7 @@ class ProductUi {
 			// la montre mieux qu'une phrase ne la dit.
 			$h .= \main\DesignUi::getBlockEmpty(
 				s("Aucune remise sur volume"),
-				s("Le prix de chaque palier s'applique à toute la quantité commandée."),
+				s("Le prix de chaque palier vaut pour toute la quantité commandée."),
 				$add('addEmpty', 'btn-outline-primary'),
 				attributes: ['class' => 'util-block-empty-field', 'data-ref' => 'empty']
 			);
@@ -2073,8 +2323,8 @@ class ProductUi {
 				// `merchant.js:markPriceSteps()` retrouve la pastille par `[data-price]` pour y basculer
 				// `badge-off` à chaque saisie : retirer l'attribut éteint la bascule sans rien casser ici.
 				$h .= '<span class="badge badge-info '.(($appliedPrice === NULL or $isApplied) ? '' : 'badge-off').'" data-price="'.$step['price'].'">';
-					// Le seuil et le prix sont deux morceaux : une pastille que sa colonne force à revenir à la ligne
-					// (util-list-cards-inline au téléphone) se coupe d'abord entre eux.
+					// Le seuil et le prix sont deux morceaux : une pastille que sa place force à revenir à la ligne se coupe
+					// d'abord entre eux.
 					$h .= '<span>'.\Asset::icon('graph-down-arrow').' '.self::getVolumeThreshold($step, $eUnit, $packaging).'</span> ';
 					$h .= '<span>'.self::getVolumePrice($step, $eUnit).'</span>';
 				$h .= '</span>';
@@ -2162,9 +2412,10 @@ class ProductUi {
 	/**
 	 * Un prix pro du produit à l'écran, dans la base où il se saisit, suivi de `$taxes` et `$unit` tels que
 	 * l'écran les écrit. Saisi toutes taxes comprises, il porte dessous le prix hors taxes enregistré, qui est
-	 * celui de la facture.
+	 * celui de la facture. Le rang d'une carte, `$card`, n'écrit que le premier : la fiche garde l'autre, au bas du rang d'une
+	 * variante (`VariantUi::getConditions()`).
 	 */
-	public static function getProPriceValue(Product $eProduct, float $price, string $taxes, string $unit = '', bool $withoutDiscount = FALSE): string {
+	public static function getProPriceValue(Product $eProduct, float $price, string $taxes, string $unit = '', bool $withoutDiscount = FALSE, bool $card = FALSE): string {
 
 		// Un prix avant remise se barre ligne par ligne : barré d'un seul tenant, le trait d'un prix sur
 		// deux lignes passe entre elles et ne touche que le hors taxes
@@ -2175,7 +2426,7 @@ class ProductUi {
 		}
 
 		$h = $strike(\util\TextUi::money($eProduct->calcPriceIncludingVat($price)).$taxes.$unit);
-		$h .= '<div class="util-annotation">'.$strike(s("{value} HT", \util\TextUi::money($price)).$unit).'</div>';
+		$h .= '<div class="util-annotation'.($card ? ' util-table-stack-table-only' : '').'">'.$strike(s("{value} HT", \util\TextUi::money($price)).$unit).'</div>';
 
 		return $h;
 
@@ -2252,7 +2503,7 @@ class ProductUi {
 			return $asText ? '?' : \Asset::icon('question');
 		}
 
-		return s("{value} %", $vatRate);
+		return s("{value} %", \util\TextUi::number($vatRate, NULL));
 
 	}
 
@@ -2275,23 +2526,25 @@ class ProductUi {
 
 	/**
 	 * Les taux de la grille de la structure (`ProductSetting::getVatRates()`), avec leur nom. Dans les
-	 * DOM, le 2,1 % est le taux réduit et le 1,75 % le taux particulier (CGI, art. 296 et 296 bis).
+	 * DOM, le 2,1 % est le taux réduit et le 1,75 % le taux particulier (CGI, art. 296 et 296 bis ;
+	 * repris au 1er janvier 2027 par CIBS, art. L213-151 ; CIBS, art. L213-152 ; CIBS, art. L213-167 ;
+	 * CIBS, art. L213-169).
 	 */
 	public static function getVat(\structure\Structure $eStructure, bool $short = FALSE): array {
 
 		return match($eStructure->getVatZone()) {
 			ProductSetting::VAT_ZONE_FR => [
 				0 => $short ? s("0 %") : s("0 % - Pas de TVA"),
-				1 => $short ? s("2.1 %") : s("2.1 % - Taux particulier"),
-				2 => $short ? s("5.5 %") : s("5.5 % - Taux réduit"),
+				1 => $short ? s("2,1 %") : s("2,1 % - Taux particulier"),
+				2 => $short ? s("5,5 %") : s("5,5 % - Taux réduit"),
 				3 => $short ? s("10 %") : s("10 % - Taux intermédiaire"),
 				4 => $short ? s("20 %") : s("20 % - Taux normal"),
 			],
 			ProductSetting::VAT_ZONE_DOM => [
 				0 => $short ? s("0 %") : s("0 % - Pas de TVA"),
-				5 => $short ? s("1.75 %") : s("1.75 % - Taux particulier"),
-				1 => $short ? s("2.1 %") : s("2.1 % - Taux réduit"),
-				4 => $short ? s("8.5 %") : s("8.5 % - Taux normal"),
+				5 => $short ? s("1,75 %") : s("1,75 % - Taux particulier"),
+				1 => $short ? s("2,1 %") : s("2,1 % - Taux réduit"),
+				4 => $short ? s("8,5 %") : s("8,5 % - Taux normal"),
 			],
 			ProductSetting::VAT_ZONE_DOM_EXEMPT, ProductSetting::VAT_ZONE_FR_UNKNOWN => [
 				0 => $short ? s("0 %") : s("0 % - Pas de TVA"),
@@ -2501,9 +2754,9 @@ class ProductUi {
 		}
 
 		// Le refus `proOrPrivatePrice.empty` se pose sous la règle qu'il rappelle, comme `proOrPrivate.check` (glaçon du 2026-12-06)
-		$h .= \main\DesignUi::getCallout('info', s("Pour une vente aux particuliers et si aucun prix de vente n'a été saisi, le prix de vente pro augmenté de la TVA sera utilisé dans ce cas, et vice-versa pour une vente aux professionnels. Ces données de base pourront toujours être personnalisées pour chaque client et vente."), attributes: ['data-not-profile' => implode(' ', Product::COMPOSED), 'data-wrapper' => 'proOrPrivatePrice']);
+		$h .= \main\DesignUi::getCallout('info', s("Sans prix particulier, le prix pro augmenté de la TVA est utilisé pour les ventes aux particuliers, et inversement pour les ventes aux professionnels. Vous pouvez personnaliser ces prix pour chaque client et chaque vente."), attributes: ['data-not-profile' => implode(' ', Product::COMPOSED), 'data-wrapper' => 'proOrPrivatePrice']);
 
-		$h .= \main\DesignUi::getCallout('info', s("Les prix de base que vous donnez à vos produits ne sont pas prioritaires par rapport aux prix indiqués dans les catalogues et aux prix personnalisés de vos clients (<link>en savoir plus</link>).", ['link' => \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('gestion-prix'))]), 'hide-panel-out mb-2');
+		$h .= \main\DesignUi::getCallout('info', s("Les prix des catalogues et les prix personnalisés de vos clients passent avant les prix de base de vos produits (<link>en savoir plus</link>).", ['link' => \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('gestion-prix'))]), 'hide-panel-out mb-2');
 
 		$h .= '<br/>';
 
@@ -2790,7 +3043,7 @@ class ProductUi {
 			'distribution' => s("Distribution"),
 			'origin' => s("Origine"),
 			'description' => s("Présentation du produit"),
-			'structure' => s("Ferme"),
+			'structure' => s("Structure"),
 			'unit' => s("Unité de vente"),
 			'private' => s("Vente aux clients particuliers"),
 			'privatePrice' => s("Prix particulier"),
@@ -2830,6 +3083,8 @@ class ProductUi {
 				$d->values = fn(Product $e) => $e['cCategory'] ?? $e->expects(['cCategory']);
 				$d->attributes = [
 					'columns' => 2,
+					// Le nom d'une catégorie est saisi, au web comme par l'API : il s'écrit encodé, la liste le poserait tel quel.
+					'callbackRadioContent' => fn(Category $eCategory) => encode($eCategory['name']),
 				];
 				break;
 
@@ -2866,7 +3121,7 @@ class ProductUi {
 						$h .= '<div class="mt-1" data-profile="'.Product::BASKET.'">';
 							$h .= '<div class="util-block-info">';
 								$h .= '<h3>'.s("Qu'est-ce qu'un panier ?").'</h3>';
-								$h .= '<p>'.s("Le contenu d'un panier change à chaque livraison. Vous visualisez en un coup d'oeil les compositions passées et vous pouvez facilement composer un panier diversifié en tenant compte de votre stock et des semaines précédentes !").'</p>';
+								$h .= '<p>'.s("Le contenu d'un panier change à chaque livraison. Vous composez chaque panier en voyant votre stock et les compositions des semaines précédentes.").'</p>';
 							$h .= '</div>';
 						$h .= '</div>';
 					}

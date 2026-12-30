@@ -12,9 +12,10 @@ require_once __DIR__.'/../../../base/structure/test/AttackBenchSecondFixture.php
  * configuration, et une cotation dont F1 serait le groupe. Les pages de `community.p.php` et la cotation d'un groupe
  * refusent une structure qui n'est pas un réseau (`acceptGroupQuotationSetting()`, `acceptGroupQuotation()`) : le
  * témoin, l'administrateur de F1, y est refusé, et ces routes se déclarent non jugées par le rejeu de F1 et F2. Elles
- * passent au second élément entre deux réseaux du décor, G3 et G7 (`getSecondElements()`). Ailleurs, G3 n'entre que
- * comme le réseau dont F1 alimente les relevés : par une cotation qu'il ne propose qu'à ses fermes, et par le geste qui
- * met fin à cette contribution.
+ * passent au second élément entre deux réseaux du décor, G3 et G7 (`getSecondElements()`). La réponse d'un membre à une
+ * collecte, que `canParticipate` ouvre à F1 comme à F2, se rejoue sur G3. Ailleurs, G3 n'entre que comme le réseau dont
+ * F1 alimente les relevés : par une cotation qu'il ne propose qu'à ses fermes, et par le geste qui met fin à cette
+ * contribution.
  *
  * Lancement : dev/test package=quotation file=AttackBench
  */
@@ -40,8 +41,10 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 	const UNCOVERED = [];
 
-	/** L'export des relevés ne s'ouvre qu'à une structure qui a transmis ses prix. */
+	/** Un membre répond à une collecte de son réseau, et l'export des relevés ne s'ouvre qu'à une structure qui a transmis ses prix. */
 	const ELEMENTS = [
+		'quotation/community:doAnswerCollect' => 'network',
+		'quotation/community:doAnswerStructure' => 'network',
 		'quotation/pdf:/ferme/{id}/releves-de-prix/export' => 'structureContributor',
 	];
 
@@ -51,6 +54,8 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	 * d'alimenter G3.
 	 */
 	const INPUTS = [
+		'quotation/community:doAnswerCollect' => ['collect' => 'collectNetwork', 'sharing' => CollectLib::SHARING_ACTIVE, 'price' => 'prices'],
+		'quotation/community:doAnswerStructure' => ['collect' => 'collectNetwork', 'sharing' => CollectLib::SHARING_ACTIVE],
 		'quotation/suggestion:updateProducts' => ['quotation' => 'quotationNetwork'],
 		'quotation/suggestion:doUpdateProducts' => ['quotation' => 'quotationNetwork', 'product' => 'products'],
 		'quotation/suggestion:confirmTracking' => ['quotation' => 'quotationNetwork'],
@@ -119,8 +124,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'quotation/community:doDeleteQuotation' => self::NETWORK,
 		'quotation/community:doCreateSector' => self::NETWORK,
 		'quotation/community:doDeleteSector' => self::NETWORK,
-		'quotation/community:doDisableSector' => self::NETWORK,
-		'quotation/community:doEnableSector' => self::NETWORK,
+		'quotation/community:doUpdateSectorExclusion' => self::NETWORK,
 		'quotation/community:doRemind' => self::NETWORK,
 		'quotation/community:doInvite' => self::NETWORK,
 		'quotation/community:doWrite' => self::NETWORK,
@@ -128,6 +132,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		'quotation/community:doDeleteResponse' => self::NETWORK,
 		'quotation/community:doExcludeCollect' => self::NETWORK,
 		'quotation/community:doUpdateExclusion' => self::NETWORK,
+		'quotation/community:doUpdateExclusionCollection' => self::NETWORK,
 		'quotation/community:doUpdateSeason' => self::NETWORK,
 		'quotation/community:doUpdateSeasonCollection' => self::NETWORK,
 		'quotation/community:doDeleteQuotationCollection' => self::NETWORK,
@@ -192,22 +197,19 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * L'export des relevés rend une page vide, sans demander son rendu à www.dev (`PdfLib::setBlank()`). G3 demande à ses
-	 * fermes d'alimenter ses relevés : `AffiliationLib::setContribution()` ignore sinon leur réglage. F1 et F2 cotent.
+	 * L'export des relevés rend une page vide, sans demander son rendu à www.dev (`PdfLib::setBlank()`). F1 et F2 cotent.
 	 */
 	public function setUp(): void {
 
 		parent::setUp();
 
+		// Le plafond par adresse compte les réponses de tous les tests du poste dans l'heure
+		\user\ThrottleLib::clear(ResponseLib::THROTTLE_SCOPE, getIp());
+
 		\main\PdfLib::setBlank(TRUE);
 
 		$this->setUpQuotable(\structure\FixtureLib::F1);
 		$this->setUpQuotable(\structure\FixtureLib::F2);
-
-		$eCommunity = \structure\CommunityLib::getByStructure(new \structure\Structure(['id' => \structure\FixtureLib::G3]));
-		$eCommunity['contributesQuotation'] = TRUE;
-
-		\structure\CommunityLib::update($eCommunity, ['contributesQuotation']);
 
 		$this->forgetCommunities();
 
@@ -218,6 +220,10 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	public function tearDown(): void {
 
 		\main\PdfLib::setBlank(FALSE);
+
+		// Les prix qu'une réponse du banc laisse en session
+		ResponseLib::clearPending(new \structure\Structure(['id' => \structure\FixtureLib::G3]));
+		ResponseLib::clearPending(new \structure\Structure(['id' => \structure\FixtureLib::G7]));
 
 		parent::tearDown();
 
@@ -333,6 +339,8 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'quotation/community:doUpdateCollect' => $collect,
 			'quotation/community:doCloseCollect' => $collect,
 			'quotation/community:doDeleteCollect' => $collect,
+			'quotation/community:doAnswerCollect' => $collect,
+			'quotation/community:doAnswerStructure' => $collect,
 			// La collecte qu'on reprend : celle d'un autre réseau se lit vide, et le panneau s'ouvre sans elle
 			'quotation/community:openCollect' => ['from' => [self::SECOND_IGNORED, CollectLib::class.'::getByIdForCommunity', '->whereCommunity($eStructureCommunity)']],
 			'quotation/community:/groupe/{id}/releves-de-prix/cotations' => $sector,
@@ -431,8 +439,36 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'quotation/community:doDeleteResponse' => $input + ['response' => $this->createResponse($eStructureNetwork)],
 			'quotation/community:openCollect' => $input + ['from' => $this->createCollect($eStructureNetwork)],
 			'quotation/community:doUpdateCollect' => $input + ['collect' => $this->createCollect($eStructureNetwork), 'name' => 'Collecte du banc renommée', 'description' => ''],
+			'quotation/community:doAnswerCollect',
+			'quotation/community:doAnswerStructure' => $input + $this->createAnswerInput($key, $eStructureNetwork),
 			default => $input + ['collect' => $this->createCollect($eStructureNetwork)],
 		};
+
+	}
+
+	/**
+	 * La réponse d'une ferme à une collecte : F1 alimente G3, F2 entrerait dans G7 en répondant. F2 n'a pas dit où elle se
+	 * situe : ses prix attendent en session la seconde étape, qui les écrit.
+	 */
+	private function createAnswerInput(string $key, \structure\Structure $eStructureNetwork): array {
+
+		$eQuotation = $this->createQuotationBase('zzTest cotation du banc '.uniqid(), range(1, 12), Sector::VEGETABLE);
+
+		$input = [
+			'collect' => $this->createCollect($eStructureNetwork),
+			'structure' => $this->eStructure,
+			'sharing' => ($this->eStructure['id'] === \structure\FixtureLib::F2) ? CollectLib::SHARING_NONE : CollectLib::SHARING_ACTIVE,
+		];
+
+		$prices = ['price' => [$eQuotation['id'].'_'.Suggestion::PRIVATE => '3.5']];
+
+		if($key === 'quotation/community:doAnswerCollect') {
+			return $input + $prices;
+		}
+
+		ResponseLib::setPending($eStructureNetwork, new \Collection([$eQuotation['id'] => $eQuotation]), $prices);
+
+		return $input + ['legalCountry' => (string)\user\UserSetting::FR, 'legalPostcode' => '63450', 'organic' => \structure\Structure::NO];
 
 	}
 
@@ -461,18 +497,18 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 				}
 
 				// Sans build() : il jugerait que le rôle est l'un de ceux du réseau, ce que celui de son administrateur est
-				\structure\MemberLib::create(new \structure\Member([
+				$eMemberAttacker = new \structure\Member([
 					'user' => $this->eUserAttacker,
 					'structure' => $eStructureNetwork,
 					'role' => $eMemberAdmin['role'],
 					'status' => \structure\Member::IN,
-				]));
+				]);
 
+				\structure\MemberLib::create($eMemberAttacker);
 				\structure\MemberLib::clearCache();
 
-				// Une adhésion refusée annule toute la pile, transaction du test comprise (`MemberLib::create()`)
-				if($this->assertTransaction('adhésion de l\'administrateur de B à G7') === FALSE) {
-					throw new \LogicException('l\'adhésion de l\'administrateur de B à G7 a perdu la transaction du test, le banc s\'arrête');
+				if($eMemberAttacker->exists() === FALSE) {
+					throw new \LogicException('l\'adhésion de l\'administrateur de B à G7 est refusée, le banc s\'arrête');
 				}
 
 			}
@@ -490,6 +526,9 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	}
 
 	private function createCollect(\structure\Structure $eStructureNetwork): Collect {
+
+		// Une collecte sans cotation de saison n'attend aucun prix : ses relances et ses invitations se refusent
+		$this->getQuotationBaseInSeason((int)\Clock::format('n'));
 
 		$eCollect = new Collect([
 			'community' => $eStructureNetwork,
@@ -511,7 +550,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'community' => $eStructureNetwork,
 			'sector' => NULL,
 			'name' => 'Filière du banc '.uniqid(),
-			'production' => NULL,
+			'production' => new \reference\Production(),
 		]);
 
 		// Sans build() : il jugerait le nom saisi, que le banc fixe à une valeur valide
@@ -538,8 +577,19 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** Les produits acceptés, les pauses et les suivis de la cotation, toutes structures. Les éléments d'un réseau se relisent seuls. */
+	/**
+	 * Les produits acceptés, les pauses et les suivis de la cotation, toutes structures. Les éléments d'un réseau se relisent
+	 * seuls, sauf la collecte à laquelle une ferme répond : ce sont les prix de la ferme et ceux qui attendent en session.
+	 */
 	protected function getSecondTrace(string $key, string $field, \Element $eElement): array {
+
+		if(in_array($key, ['quotation/community:doAnswerCollect', 'quotation/community:doAnswerStructure'], TRUE)) {
+			return [
+				Suggestion::model()->whereStructure('IN', [\structure\FixtureLib::F1, \structure\FixtureLib::F2])->count(),
+				ResponseLib::getPending(new \structure\Structure(['id' => \structure\FixtureLib::G3])),
+				ResponseLib::getPending(new \structure\Structure(['id' => \structure\FixtureLib::G7])),
+			];
+		}
 
 		if(str_starts_with($key, 'quotation/community:')) {
 			return [];
@@ -558,6 +608,8 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		return match($value) {
 			'quotationNetwork', 'quotationShared', 'product' => $this->fabricate($value)['id'],
 			'products' => [$this->fabricate('product')['id']],
+			'collectNetwork' => $this->fabricate('collectNetwork')['id'],
+			'prices' => [$this->createQuotationBase('zzTest cotation du banc '.uniqid(), range(1, 12), Sector::VEGETABLE)['id'].'_'.Suggestion::PRIVATE => '3.5'],
 			default => $this->getInputOfBench($name, $value),
 		};
 
@@ -570,16 +622,28 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 	/**
 	 * Les gestes d'une structure sur ses relevés, qui la désignent par `id`, rejoués en (b) sur F2 : la cotation de G3 n'est
-	 * pas proposée à F2, et le produit de A n'est pas à elle.
+	 * pas proposée à F2, et le produit de A n'est pas à elle. La réponse à une collecte désigne ainsi le réseau, G7 pour B.
 	 */
 	protected static function getStructureFields(): array {
 		return [
+			'quotation/community:doAnswerCollect' => 'id',
+			'quotation/community:doAnswerStructure' => 'id',
 			'quotation/suggestion:updateProducts' => 'id',
 			'quotation/suggestion:doUpdateProducts' => 'id',
 			'quotation/suggestion:confirmTracking' => 'id',
 			'quotation/suggestion:doAnswerSuggestion' => 'id',
 			'quotation/suggestion:doUpdateContribution' => 'id',
 		];
+	}
+
+	protected static function getStructureAimed(int $structure): ?int {
+
+		return match($structure) {
+			\structure\FixtureLib::F1 => \structure\FixtureLib::F2,
+			\structure\FixtureLib::G3 => \structure\FixtureLib::G7,
+			default => NULL,
+		};
+
 	}
 
 	protected static function getStructureFieldsOwnElement(): array {
@@ -594,6 +658,21 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	 * F1 alimente se relisent avant de la rendre : le même Lib, privé de sa ferme, les remettrait avant que le trait relise.
 	 */
 	protected function replayAimed(string $key, array $input, array $address, \Closure $replay): array {
+
+		if(str_starts_with($key, 'quotation/community:')) {
+
+			$eStructure = $this->eStructure;
+			$this->eStructure = \structure\StructureLib::getById(\structure\FixtureLib::F2);
+
+			try {
+				$this->joinNetwork();
+			} finally {
+				$this->eStructure = $eStructure;
+			}
+
+			return $replay($input, $address);
+
+		}
 
 		$eStructure = \structure\StructureLib::getById(\structure\FixtureLib::F2);
 		$consentData = $eStructure['consentData'];
@@ -642,10 +721,31 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** La cotation de G3 et le produit de A se cherchent parmi ceux de la structure de l'adresse, qui les refuse sans les nommer. */
+	/**
+	 * L'envoi d'une réponse nomme la ferme que l'écran montrait, et la page refuse sans la nommer celle que le compte ne
+	 * gère pas : B, membre de G3 par F2, y poste F1 (`ResponseLib::checkStructurePosted()`).
+	 */
+	protected function isRefusedResponse(\Throwable $thrown): bool {
+
+		return (
+			$thrown instanceof \NotExpectedAction and
+			$this->isThrownAt($thrown, 'commercialisation/quotation/lib/Response.l.php', 'throw new \NotExpectedAction(\'Structure is not the one of the screen\');')
+		);
+
+	}
+
+	/**
+	 * La cotation de G3 et le produit de A se cherchent parmi ceux de la structure de l'adresse, et la collecte de G3 parmi
+	 * celles de G7, qui les refusent sans les nommer.
+	 */
 	protected function isRefusedAimedResponse(string $key, \Throwable $thrown): bool {
 
 		return match($key) {
+			'quotation/community:doAnswerCollect',
+			'quotation/community:doAnswerStructure' => (
+				$thrown instanceof \NotExpectedAction and
+				$this->isThrownAt($thrown, 'commercialisation/quotation/page/community.p.php', 'throw new NotExpectedAction(\'Collect not in community\');')
+			),
 			'quotation/suggestion:updateProducts',
 			'quotation/suggestion:doUpdateProducts',
 			'quotation/suggestion:confirmTracking' => (
@@ -670,6 +770,8 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'quotationShared' => $this->getQuotationShared(),
 			'product' => $this->getProduct(),
 			'structureContributor' => $this->createStructureContributor(),
+			'network' => $this->joinNetwork(),
+			'collectNetwork' => $this->createCollect($this->joinNetwork()),
 			\structure\Structure::class => \structure\StructureLib::getById(\structure\FixtureLib::F1),
 		};
 
@@ -747,7 +849,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'community' => $eStructureCommunity,
 			'sector' => NULL,
 			'name' => 'Filière du banc '.uniqid(),
-			'production' => NULL,
+			'production' => new \reference\Production(),
 		]);
 
 		// Sans build() : il jugerait le nom saisi, que le banc fixe à une valeur valide

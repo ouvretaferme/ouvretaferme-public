@@ -69,6 +69,27 @@ class AccessToken extends AccessTokenElement {
 	}
 
 	/**
+	 * Révoqué ou expiré, un jeton n'ouvre plus rien, celui d'une application désactivée non plus, même né pendant la
+	 * désactivation, et celui d'un client enregistré seul (RFC 7591) n'ouvre que la ressource qui l'a fait enregistrer.
+	 * Ne dit rien de la structure ni des scopes.
+	 */
+	public function acceptApi(): bool {
+
+		$this->expects([
+			'revoked', 'expiryDateTime',
+			'client' => ['status', 'isDynamic']
+		]);
+
+		return (
+			$this['revoked'] === FALSE and
+			$this['expiryDateTime'] > \Clock::datetime() and
+			$this['client']['status'] === Client::ACTIVE and
+			$this['client']['isDynamic'] === FALSE
+		);
+
+	}
+
+	/**
 	 * Le premier jeton de la connexion, qui la nomme : celui que ce jeton désigne, ou ce jeton lui-même quand il
 	 * ouvre la connexion ou qu'il est né avant que les jetons portent leur origine.
 	 */

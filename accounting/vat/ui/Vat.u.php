@@ -3,60 +3,15 @@ namespace vat;
 
 class VatUi {
 
+	/** L'étape qui demande le régime de TVA ou les informations légales, sur la synthèse de l'exercice. */
+	const SETTINGS_STEP_ANCHOR = 'vat-settings-step';
+
 	/** Au-delà, la liste des lignes non comptées repousserait le formulaire hors de l'écran */
 	private const UNLINKED_REPORT_LIMIT = 5;
 
 	public function __construct() {
 		\Asset::css('vat', 'vat.css');
 		\Asset::js('vat', 'vat.js');
-	}
-
-	/**
-	 * Écran d'attente d'une structure dont la déclaration de TVA n'est pas paramétrée.
-	 *
-	 * L'exigibilité décide de la date à laquelle une opération entre dans une période : sans elle,
-	 * aucune déclaration ne peut être remplie. On la demande avant tout, plutôt que de servir un
-	 * écran vide. Le régime et la fréquence, eux, se demandent sur l'exercice (getVatSettingsStep()).
-	 *
-	 * Comme pour le GAEC, le formulaire poste sur la configuration de la structure : les contrôles
-	 * de build() et les libellés des champs restent en un seul endroit.
-	 */
-	public function getVatConfiguration(\structure\Structure $eStructure): string {
-
-		$h = '<div class="util-block-info">';
-
-			$h .= '<h4>'.s("Votre TVA n'est pas encore paramétrée").'</h4>';
-			$h .= '<p>'.s("L'<b>exigibilité</b> détermine la date à laquelle une opération entre dans une période de déclaration. Renseignez-la pour accéder à votre déclaration.").'</p>';
-
-			$eConfiguration = $eStructure->conf();
-
-			if($eConfiguration->canWrite() === FALSE) {
-
-				$h .= '<p class="mb-0">'.s("Vous n'avez pas les droits pour modifier ce paramétrage : demandez à une personne qui gère la structure de le compléter.").'</p>';
-				$h .= '</div>';
-
-				return $h;
-
-			}
-
-			$form = new \util\FormUi();
-
-			$h .= $form->openAjax(\structure\StructureUi::urlConnected('/structure/configuration:doUpdateVatDeclaration', $eStructure), ['autocomplete' => 'off']);
-
-				$h .= $form->hidden('id', $eConfiguration['id']);
-
-				$h .= $form->dynamicGroups($eConfiguration, ['vatChargeability*']);
-
-				$h .= $form->group(
-					content: $form->submit(s("Enregistrer"))
-				);
-
-			$h .= $form->close();
-
-		$h .= '</div>';
-
-		return $h;
-
 	}
 
 	/**
@@ -86,7 +41,9 @@ class VatUi {
 
 		}
 
-		$h .= \main\DesignUi::getDiscLink(s("Paramètres de TVA de la structure"), 'building-gear', ['href' => '/structure/configuration:updateVat?id='.$eStructure['id']]);
+		if($eStructure->canManage()) {
+			$h .= \main\DesignUi::getDiscLink(s("Paramètres de TVA de la structure"), 'building-gear', ['href' => '/structure/configuration:updateVat?id='.$eStructure['id']]);
+		}
 
 		return '<div class="util-record-actions util-discs">'.$h.'</div>';
 
@@ -126,7 +83,9 @@ class VatUi {
 
 		return match($vatSettingsFrozenBy) {
 			\financialYear\FinancialYear::VAT_FROZEN_BY_LAW => s("Une déclaration de cet exercice est déposée : changez le régime sur l'exercice suivant."),
-			\financialYear\FinancialYear::VAT_FROZEN_BY_OTF => s("Une déclaration de cet exercice est déposée : écrivez à l'équipe de {siteName} sur Discord."),
+			\financialYear\FinancialYear::VAT_FROZEN_BY_OTF => (\main\ForumUi::url('home') === NULL)
+				? s("Une déclaration de cet exercice est déposée. Pour changer de régime ou de fréquence, écrivez à l'équipe de {siteName}.")
+				: s("Une déclaration de cet exercice est déposée. Pour changer de régime ou de fréquence, écrivez à l'équipe de {siteName} dans la communauté."),
 		};
 
 	}
@@ -142,7 +101,7 @@ class VatUi {
 		$confirm = [];
 
 		foreach($eFinancialYear['cDeclarationDraft'] as $eDeclaration) {
-			$confirm[] = s("Votre brouillon de déclaration de {period} sera supprimé.", [
+			$confirm[] = s("Votre brouillon de la période {period} sera supprimé.", [
 				'period' => $this->getPeriod($eStructure, [
 					'from' => $eDeclaration['from'],
 					'to' => $eDeclaration['to'],
@@ -155,7 +114,7 @@ class VatUi {
 			return NULL;
 		}
 
-		$confirm[] = s("Les périodes de l'exercice seront recalculées. Continuer ?");
+		$confirm[] = s("Les périodes de l'exercice seront recalculées. Modifier le régime et la fréquence de TVA ?");
 
 		return join(' ', $confirm);
 
@@ -177,7 +136,7 @@ class VatUi {
 			return $this->getVatSettingsEmpty($eFinancialYear);
 		}
 
-		$h = '<h3 class="mt-2">'.s("La déclaration de TVA").'</h3>';
+		$h = '<h3 id="'.self::SETTINGS_STEP_ANCHOR.'" class="mt-2">'.s("La déclaration de TVA").'</h3>';
 
 		$h .= '<div class="util-cards util-cards-3 util-cards-start mb-2">';
 
@@ -212,7 +171,7 @@ class VatUi {
 
 	public function getLegalStep(\structure\Structure $eStructure): string {
 
-		$h = '<h3 class="mt-2">'.s("La déclaration de TVA").'</h3>';
+		$h = '<h3 id="'.self::SETTINGS_STEP_ANCHOR.'" class="mt-2">'.s("La déclaration de TVA").'</h3>';
 
 		$h .= '<div class="util-cards util-cards-3 util-cards-start mb-2">';
 
@@ -277,11 +236,11 @@ class VatUi {
 		$h = '<div class="util-block-info">';
 
 			$h .= '<h4>'.s("Votre GAEC n'est pas complètement renseigné").'</h4>';
-			$h .= '<p>'.s("La déclaration de TVA comporte la <b>taxe sur le chiffre d'affaires des exploitants agricoles</b>, dont le montant dépend de la forme de votre GAEC et de son nombre d'associé·e·s. Renseignez-les pour accéder à votre déclaration.").'</p>';
+			$h .= '<p>'.s("La déclaration de TVA comporte la <b>taxe sur le chiffre d'affaires des exploitants agricoles</b>, dont le montant dépend de la forme de votre GAEC et de son nombre d'associés. Renseignez-les pour accéder à votre déclaration.").'</p>';
 
 			if($eFinancialYear->canWrite() === FALSE) {
 
-				$h .= '<p class="mb-0">'.s("Vous n'avez pas les droits pour modifier l'exercice {value} : demandez à une personne qui gère la structure de le compléter.", $eFinancialYear->getLabel()).'</p>';
+				$h .= '<p class="mb-0">'.s("Seul un utilisateur qui gère la comptabilité peut indiquer la forme du GAEC et son nombre d'associés.").'</p>';
 				$h .= '</div>';
 
 				return $this->getWithDiscs($eStructure, $eFinancialYear, $h);
@@ -719,8 +678,8 @@ class VatUi {
 	 * @param \structure\Structure $eStructureDeclarant La personne qui déclare la période (FinancialYearLib::getDeclarant())
 	 * @param \financialYear\FinancialYear $eFinancialYearCerfa L'exercice qui gouverne la période : son régime et sa fréquence la décrivent.
 	 * @param array<string, string> $vatChargeabilities L'exigibilité au premier jour de la période, puis à chacun de ses changements, par date d'effet.
-	 * @param bool $ediOpen L'envoi aux impôts est ouvert à la structure (\company\TeletransmissionLib::isOpen()) : le dépôt porte alors
-	 * les deux gestes, envoyer par {siteName} ou dire qu'elle est déposée (R-91).
+	 * @param bool $ediOpen L'envoi aux impôts est ouvert à la structure (\company\TeletransmissionLib::isOpen()) : le dépôt d'un
+	 * formulaire que {siteName} envoie porte alors les deux gestes, le faire envoyer ou dire qu'il est déposé (R-91).
 	 */
 	public function getGeneralTab(\structure\Structure $eStructure, \structure\Structure $eStructureDeclarant, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearCerfa, array $vatParameters, string $cerfa, Declaration $eDeclaration, array $vatChargeabilities, bool $ediOpen = FALSE): string {
 
@@ -751,7 +710,7 @@ class VatUi {
 				$eFinancialYear->isAccrualEnabled() === FALSE
 			) {
 
-				$h .= \main\DesignUi::getCallout('info', s("{siteName} n'est pas optimisé pour la comptabilité à l'engagement ni l'exigibilité de la TVA avec option sur les débits. Il est donc à votre charge de vous assurer d'avoir saisi vos factures à leur date d'émission (et non à leur date de paiement) pour être en règle avec vos paramètres fiscaux."));
+				$h .= \main\DesignUi::getCallout('info', s("La TVA des ventes importées est comptée à la date de leur règlement. Avec la TVA sur les débits, la TVA d'une vente peut être due plus tôt, à la date de sa facture. Ne saisissez pas à la main une facture dont vous importerez le règlement : la vente et sa TVA seraient comptées deux fois."));
 
 			}
 
@@ -1172,7 +1131,7 @@ class VatUi {
 
 		}
 
-		return '<p class="mt-1">'.s("Cette déclaration est maintenant entièrement terminée.").'</p>';
+		return '';
 
 	}
 
@@ -1188,7 +1147,7 @@ class VatUi {
 
 			$h .= match($step['key']) {
 				'open' => $this->getStepOpen($eStructure, $vatParameters, $cerfa),
-				'deposit' => $ediOpen ? $this->getStepSend($eStructure, $eFinancialYear, $eDeclaration) : $this->getStepDeposit($eStructure, $eFinancialYear, $vatParameters, $eDeclaration),
+				'deposit' => $ediOpen ? $this->getStepSend($eStructure, $eFinancialYear, $eDeclaration) : $this->getStepDeposit($eStructure, $eFinancialYear, $eDeclaration),
 				'accounting' => $this->getStepAccounting($eStructure, $eDeclaration),
 				'payment' => $eFinancialYear->isCashReceipts() ? $this->getStepPayment($eStructure, $eDeclaration) : $this->getStepPaymentAccounting($eStructure, $eDeclaration),
 			};
@@ -1198,7 +1157,7 @@ class VatUi {
 
 			if($eDeclaration->acceptUpdate()) {
 				$h .= '<p class="util-annotation">'.\Asset::icon('info-circle').' '.($eFinancialYear->isCashReceipts()
-					? s("Votre déclaration reste modifiable jusqu'à ce que vous la déclariez sur {siteName}.")
+					? s("Votre déclaration reste modifiable jusqu'à son dépôt.")
 					: s("Votre déclaration reste modifiable tant que vous n'avez pas enregistré ses écritures en comptabilité. Après la clôture de son exercice, elle le reste jusqu'à ce que vous la déclariez.")
 				).'</p>';
 			}
@@ -1207,12 +1166,12 @@ class VatUi {
 			if($eFinancialYear->isCashReceipts() === FALSE) {
 
 				$h .= '<p class="util-annotation">'.\Asset::icon('lock-fill').' ';
-					$h .= s("Une fois vos écritures vérifiées, validez les opérations jusqu'au <b>{date}</b>, dernier jour de la période déclarée. La validation fige les écritures, comme le demande le <link>BOI-BIC-DECLA-30-10-20-40 sur l'irréversibilité des écritures validées</link>.", ['link' => '<a href="https://bofip.impots.gouv.fr/doctrine/BOI-BIC-DECLA-30-10-20-40#Principe_du_caractere_intan_53" target="_blank">', 'date' => \util\DateUi::numeric($vatParameters['to'])]);
+					$h .= s("Vérifiez vos écritures datées jusqu'au <b>{date}</b>, dernier jour de la période déclarée, puis validez celles qui ne sont pas comptées dans la déclaration. La validation fige les écritures, comme le demande le <link>BOI-BIC-DECLA-30-10-20-40 sur l'irréversibilité des écritures validées</link>.", ['link' => '<a href="https://bofip.impots.gouv.fr/doctrine/BOI-BIC-DECLA-30-10-20-40#Principe_du_caractere_intan_53" target="_blank">', 'date' => \util\DateUi::numeric($vatParameters['to'])]);
 
 					// C'est le dépôt, et lui seul, qui valide les écritures prises par la déclaration (DeclarationLib::declare() puis
 					// OperationLib::lockByVatDeclaration()) : la promesse ne vaut que tant qu'il est à venir
 					if($eDeclaration->isDeclared() === FALSE) {
-						$h .= ' '.s("L'enregistrement du dépôt valide automatiquement les écritures prises par la déclaration.");
+						$h .= ' '.s("Quand vous enregistrez le dépôt, les écritures comptées dans la déclaration sont validées.");
 					}
 
 				$h .= '</p>';
@@ -1235,7 +1194,9 @@ class VatUi {
 			'date' => \util\DateUi::numeric(date('Y-m-d', strtotime($vatParameters['to'].' + 1 day'))),
 		]).'</p>';
 
-		$h .= '<p>'.s("Rendez vous dans l'onglet <link>{tab}</link> pour la compléter et la mettre à jour, puis enregistrez-la.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/declaration-de-tva', $eStructure).'&from='.$vatParameters['from'].'&tab=cerfa'.'">', 'tab' => $this->getCerfaName($cerfa, $vatParameters)]).'</p>';
+		if($eStructure->canManageAccounting()) {
+			$h .= '<p>'.s("Complétez le <link>{tab}</link>, puis enregistrez-le.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/declaration-de-tva', $eStructure).'&from='.$vatParameters['from'].'&tab=cerfa'.'">', 'tab' => $this->getCerfaName($cerfa, $vatParameters)]).'</p>';
+		}
 
 		return $h;
 
@@ -1244,31 +1205,32 @@ class VatUi {
 	/**
 	 * Le dépôt sans envoi par {siteName} : la structure télédéclare elle-même, puis enregistre son dépôt ici.
 	 */
-	private function getStepDeposit(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $vatParameters, Declaration $eDeclaration): string {
+	private function getStepDeposit(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Declaration $eDeclaration): string {
 
-		$h = '<p>'.s("Télédéclarez votre déclaration de TVA sur le site <link>impots.gouv.fr</link>", ['link' => '<a href="https://impots.gouv.fr/" target="_blank">']).'</p>';
+		$h = '';
 
-		$h .= '<p>';
+		if($eStructure->canManageAccounting()) {
+			$h .= '<p>'.s("Télédéclarez votre déclaration de TVA sur le site <link>impots.gouv.fr</link>.", ['link' => '<a href="https://impots.gouv.fr/" target="_blank">']).'</p>';
+		}
 
-			if($this->isReopened($eDeclaration)) {
-				$h .= $this->getReopened($eDeclaration).'<br />';
-				$h .= s("Une fois la déclaration rectificative télédéclarée, enregistrez son dépôt.");
-			} else if($eDeclaration->exists() === FALSE and $eDeclaration->acceptUpdate()) {
-				$h .= s("Sauvegardez d'abord <link>le formulaire</link>, puis enregistrez le dépôt une fois la déclaration télédéclarée.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/declaration-de-tva', $eStructure).'&from='.$vatParameters['from'].'&tab=cerfa'.'">']);
-			} else {
-				$h .= s("Une fois la déclaration télédéclarée, enregistrez son dépôt.");
+		if($this->isReopened($eDeclaration)) {
+			$h .= '<p>'.$this->getReopened($eDeclaration);
+			if($eStructure->canManageAccounting()) {
+				$h .= '<br />'.s("Une fois la déclaration rectificative télédéclarée, enregistrez son dépôt.");
 			}
-
-		$h .= '</p>';
+			$h .= '</p>';
+		} else if($eStructure->canManageAccounting()) {
+			$h .= '<p>'.s("Une fois la déclaration télédéclarée, enregistrez son dépôt.").'</p>';
+		}
 
 		// Le livre des recettes ne passe pas d'écritures de déclaration
 		if($eFinancialYear->isCashReceipts() === FALSE) {
-			$h .= '<p>'.\Asset::icon('exclamation-triangle').' '.s("Vérifiez que la déclaration sur {siteName} et votre télédéclaration sont bien identiques pour que les écritures comptables de déclaration soient correctes.").'</p>';
+			$h .= '<p>'.\Asset::icon('exclamation-triangle').' '.s("Vérifiez que votre télédéclaration est identique à la déclaration sur {siteName}, pour que les écritures de la déclaration soient justes.").'</p>';
 		}
 
 		$h .= $this->getStepCreditCarried($eFinancialYear, $eDeclaration);
 
-		if($eDeclaration->acceptDeclare()) {
+		if($eStructure->canManageAccounting() and $eDeclaration->acceptDeclare()) {
 			$h .= '<div class="flex-buttons">'.$this->getDeclareButton($eStructure, $eFinancialYear, $eDeclaration, 'btn btn-primary').'</div>';
 		}
 
@@ -1283,6 +1245,17 @@ class VatUi {
 	private function getStepSend(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Declaration $eDeclaration): string {
 
 		$answer = $eDeclaration->exists() ? $eDeclaration['transmissionAnswer'] : NULL;
+
+		// Un formulaire que {siteName} n'envoie pas se dépose comme sans envoi. Une déclaration déjà partie garde le suivi de
+		// son envoi et la réponse des impôts, même si sa campagne n'est plus servie
+		if(
+			$eDeclaration->exists() and
+			$eDeclaration['isTransmissionSupported'] === FALSE and
+			$eDeclaration['hasTransmissionPending'] === FALSE and
+			$answer === NULL
+		) {
+			return $this->getStepDeposit($eStructure, $eFinancialYear, $eDeclaration);
+		}
 
 		$h = '';
 
@@ -1311,9 +1284,16 @@ class VatUi {
 			// Un remplacement dont le reste à payer est inconnu ne se renvoie pas : il se régularise dans l'espace
 			// professionnel (R-100)
 			if($eDeclaration['isTransmissionPaidUnknown']) {
-				$h .= '<p>'.s("Les impôts ont refusé la déclaration le {date}, et ont pu prélever deux fois. Vérifiez les prélèvements dans votre espace professionnel.", ['date' => $answeredAt]).'</p>';
+				$h .= '<p>'.($eStructure->canManageAccounting()
+					? s("Les impôts ont refusé la déclaration le {date}, et ont pu prélever deux fois. Vérifiez les prélèvements dans votre espace professionnel.", ['date' => $answeredAt])
+					: s("Les impôts ont refusé la déclaration le {date}, et ont pu prélever deux fois.", ['date' => $answeredAt])
+				).'</p>';
 			} else {
-				$h .= '<p>'.s("Les impôts ont refusé la déclaration le {date}. Corrigez-la puis renvoyez-la avant le {limit}, ou télédéclarez-la vous-même.", ['date' => $answeredAt, 'limit' => \util\DateUi::numeric($eDeclaration['transmissionLimit'])]).'</p>';
+				$rejected = ['date' => $answeredAt, 'limit' => \util\DateUi::numeric($eDeclaration['transmissionLimit'])];
+				$h .= '<p>'.($eStructure->canManageAccounting()
+					? s("Les impôts ont refusé la déclaration le {date}. Corrigez-la puis renvoyez-la avant le {limit}, ou télédéclarez-la vous-même.", $rejected)
+					: s("Les impôts ont refusé la déclaration le {date}. Le délai pour la renvoyer court jusqu'au {limit}.", $rejected)
+				).'</p>';
 			}
 
 			$buttons = [$this->getSendLink($eStructure, $eDeclaration, s("Voir le refus"), 'btn btn-primary')];
@@ -1327,7 +1307,9 @@ class VatUi {
 
 		} else {
 
-			$h .= '<p>'.s("Vous pouvez faire envoyer la déclaration et son paiement aux impôts depuis cette page, ou la télédéclarer vous-même sur <link>impots.gouv.fr</link>, puis l'indiquer ici.", ['link' => '<a href="https://impots.gouv.fr/" target="_blank">']).'</p>';
+			if($eStructure->canManageAccounting()) {
+				$h .= '<p>'.s("Envoyez la déclaration et son paiement aux impôts, ou télédéclarez-la vous-même sur <link>impots.gouv.fr</link>.", ['link' => '<a href="https://impots.gouv.fr/" target="_blank">']).'</p>';
+			}
 
 			$h .= $this->getStepCreditCarried($eFinancialYear, $eDeclaration);
 
@@ -1349,7 +1331,7 @@ class VatUi {
 					$h .= $this->getStepButtons($buttons);
 
 				} else {
-					$h .= '<p class="color-muted">'.s("Seul un utilisateur qui gère la comptabilité peut l'envoyer.").'</p>';
+					$h .= '<p class="color-muted">'.s("Seul un utilisateur qui gère la comptabilité peut l'envoyer ou enregistrer son dépôt.").'</p>';
 				}
 
 			}
@@ -1379,7 +1361,12 @@ class VatUi {
 
 	private function getStepAccounting(\structure\Structure $eStructure, Declaration $eDeclaration): string {
 
-		$h = '<p>'.s("Enregistrez en un clic les écritures proposées, calculées depuis vos écritures et votre déclaration, ou saisissez-les vous-même dans le livre-journal.").'</p>';
+		$h = '';
+
+		if($eStructure->canManageAccounting()) {
+			$h .= '<p>'.s("Enregistrez les écritures proposées, ou saisissez-les vous-même dans le livre-journal.").'</p>';
+		}
+
 		$h .= $this->getStepButtons(['<a href="'.\structure\StructureUi::urlConnected('/etats-financiers/declaration-de-tva/operations', $eStructure).'&id='.$eDeclaration['id'].'" class="btn btn-primary">'.s("Consulter les écritures").'</a>']);
 
 		return $h;
@@ -1394,14 +1381,18 @@ class VatUi {
 
 		$link = '<a href="'.\structure\StructureUi::urlConnected('/etats-financiers/declaration-de-tva/operations', $eStructure).'&id='.$eDeclaration['id'].'">';
 
-		$h = '<p>'.($eDeclaration->isCredit()
-			? s("Une fois le remboursement effectué, importez votre relevé bancaire et enregistrez les écritures liées. {siteName} vous <link>propose les écritures à enregistrer</link> pour cette opération bancaire.", ['link' => $link])
-			: s("Une fois le paiement effectué, importez votre relevé bancaire et enregistrez les écritures liées. {siteName} vous <link>propose les écritures à enregistrer</link> pour cette opération bancaire.", ['link' => $link])
-		).'</p>';
+		$h = '';
 
-		if($eDeclaration->acceptPay()) {
+		if($eStructure->canManageAccounting()) {
+			$h .= '<p>'.($eDeclaration->isCredit()
+				? s("Une fois le remboursement effectué, importez votre relevé bancaire et enregistrez les <link>écritures proposées</link> pour cette opération bancaire.", ['link' => $link])
+				: s("Une fois le paiement effectué, importez votre relevé bancaire et enregistrez les <link>écritures proposées</link> pour cette opération bancaire.", ['link' => $link])
+			).'</p>';
+		}
+
+		if($eStructure->canManageAccounting() and $eDeclaration->acceptPay()) {
 			$h .= $this->getStepButtons([
-				'<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdatePaymentStatus', $eStructure).'" post-id="'.$eDeclaration['id'].'" class="btn btn-primary" data-confirm="'.s("Vous avez bien tout vérifié, on valide ?").'">'.($eDeclaration->isCredit() ? s("J'ai comptabilisé le remboursement") : s("J'ai comptabilisé le paiement")).'</a>',
+				'<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdatePaymentStatus', $eStructure).'" post-id="'.$eDeclaration['id'].'" class="btn btn-primary" data-confirm="'.s("Indiquer que le règlement est comptabilisé ?").'">'.($eDeclaration->isCredit() ? s("J'ai comptabilisé le remboursement") : s("J'ai comptabilisé le paiement")).'</a>',
 			]);
 		}
 
@@ -1417,7 +1408,12 @@ class VatUi {
 
 		if($eDeclaration->isCredit()) {
 
-			$h = '<p>'.s("Vous avez demandé le remboursement de {amount}. Indiquez-le ici quand il est arrivé.", ['amount' => \util\TextUi::money($eDeclaration->getRefundRequested(), precision: 0)]).'</p>';
+			$requested = ['amount' => \util\TextUi::money($eDeclaration->getRefundRequested(), precision: 0)];
+
+			$h = '<p>'.($eStructure->canManageAccounting()
+				? s("Vous avez demandé le remboursement de {amount}. Indiquez-le quand vous l'avez reçu.", $requested)
+				: s("Un remboursement de {amount} a été demandé. Sa réception n'est pas encore indiquée.", $requested)
+			).'</p>';
 
 			if($eStructure->canManageAccounting() and $eDeclaration->acceptUpdateRefundReceived()) {
 				$h .= $this->getStepButtons(['<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdateRefundReceived', $eStructure).'" post-id="'.$eDeclaration['id'].'" post-refund-received="1" class="btn btn-primary">'.s("J'ai reçu le remboursement").'</a>']);
@@ -1427,7 +1423,11 @@ class VatUi {
 
 		}
 
-		$h = '<p>'.s("Payez les {amount} de TVA dus sur impots.gouv.fr, puis indiquez-le ici.", ['amount' => \util\TextUi::money($eDeclaration->getDue(), precision: 0)]).'</p>';
+		$h = '';
+
+		if($eStructure->canManageAccounting()) {
+			$h .= '<p>'.s("Payez les {amount} de TVA dus sur impots.gouv.fr, puis indiquez-le.", ['amount' => \util\TextUi::money($eDeclaration->getDue(), precision: 0)]).'</p>';
+		}
 
 		if($eStructure->canManageAccounting() and $eDeclaration->acceptPay()) {
 			$h .= $this->getStepButtons(['<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdatePaymentStatus', $eStructure).'" post-id="'.$eDeclaration['id'].'" class="btn btn-primary">'.s("J'ai payé").'</a>']);
@@ -1458,13 +1458,15 @@ class VatUi {
 
 	private function getDeclareButton(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Declaration $eDeclaration, string $class): string {
 
+		$period = ['from' => \util\DateUi::numeric($eDeclaration['from']), 'to' => \util\DateUi::numeric($eDeclaration['to'])];
+
 		// C'est le dépôt, et lui seul, qui valide les écritures prises par la déclaration (DeclarationLib::declare() puis
 		// OperationLib::lockByVatDeclaration()) : la promesse vit ici plutôt que sur les deux boutons du panneau des
 		// écritures, qui ne valident rien.
 		if($eFinancialYear->isCashReceipts()) {
-			$confirm = s("Vous avez bien tout vérifié, on valide ?");
+			$confirm = s("Enregistrer la déclaration du {from} au {to} comme déposée sur le site des impôts ? Elle ne sera plus modifiable, sauf en la corrigeant.", $period);
 		} else {
-			$confirm = s("Vous avez bien tout vérifié, on valide ? Si la déclaration prend des écritures, elles seront validées et ne pourront plus être modifiées.");
+			$confirm = s("Enregistrer la déclaration du {from} au {to} comme déposée sur le site des impôts ? Les écritures de la déclaration, s'il y en a, seront validées et ne pourront plus être modifiées.", $period);
 		}
 
 		return '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdateDeclareStatus', $eStructure).'" post-id="'.$eDeclaration['id'].'" class="'.$class.'" data-confirm="'.$confirm.'">'.s("J'ai déclaré sur le site des impôts").'</a>';
@@ -1520,13 +1522,13 @@ class VatUi {
 			return '';
 		}
 
-		return '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doReopen', $eStructure).'" post-id="'.$eDeclaration['id'].'" data-confirm="'.s("La déclaration repasse en brouillon pour être corrigée. Déposez ensuite la déclaration rectificative sur impots.gouv.fr, puis déclarez-la ici de nouveau.").'">'.s("Corriger la déclaration").'</a>';
+		return '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doReopen', $eStructure).'" post-id="'.$eDeclaration['id'].'" data-confirm="'.s("Corriger la déclaration ? Elle repasse en brouillon. Déposez ensuite la déclaration rectificative sur impots.gouv.fr, puis enregistrez de nouveau son dépôt.").'">'.s("Corriger la déclaration").'</a>';
 
 	}
 
 	public function getOperationsTab(\structure\Structure $eStructure, string $type, \Collection $cOperation, array $vatParameters): string {
 
-		$hasDifferences = $cOperation->find(fn($eOperation) => $eOperation['operation']->notEmpty() and round($eOperation['operation']['vatRate'], 1) !== round(($eOperation['amount'] / $eOperation['operation']['amount']) * 100, 1))->notEmpty();
+		$hasDifferences = $cOperation->contains(fn($eOperation) => $eOperation['vatJournal']['isVatRateGap']);
 
 
 		$h = '<div class="tab-panel selected" data-tab="journal-'.$type.'">';
@@ -1539,7 +1541,7 @@ class VatUi {
 				$h .= '<div class="mb-1">'.$form->checkbox(NULL, '1', [
 					'onchange' => 'Vat.toggleJournalFilter(this.checked);',
 					'checked' => FALSE,
-					'callbackLabel' => fn($input) => $input.' '.s("Filtrer sur les écarts de TVA"),
+					'callbackLabel' => fn($input) => $input.' '.s("Écarts de TVA seulement"),
 				]).'</div>';
 
 			}
@@ -1548,7 +1550,7 @@ class VatUi {
 
 				if($cOperation->empty()) {
 
-					$h .= '<div class="util-empty">'.s("Il n'y a eu aucune écriture comptable enregistrée pour la période du {from} au {to}.", ['from' => \util\DateUi::numeric($vatParameters['from']), 'to' => \util\DateUi::numeric($vatParameters['to'])]).'</div>';
+					$h .= '<div class="util-empty">'.s("Aucune écriture enregistrée sur cette période.").'</div>';
 
 				} else {
 
@@ -1557,7 +1559,7 @@ class VatUi {
 						$h .= '<thead class="thead-sticky">';
 							$h .= '<tr>';
 								$h .= '<th rowspan="2">'.s("Date").'</th>';
-								$h .= '<th rowspan="2">'.s("Numéro compte").'</th>';
+								$h .= '<th rowspan="2">'.s("Compte").'</th>';
 								$h .= '<th rowspan="2">'.s("Pièce comptable").'</th>';
 								$h .= '<th rowspan="2">'.s("Description").'</th>';
 								$h .= '<th rowspan="2">'.s("Tiers").'</th>';
@@ -1644,26 +1646,21 @@ class VatUi {
 										}
 									$h .= '</td>';
 
-									if($eOperationInitial->notEmpty()) {
-										$calculatedVatRate = round(($eOperation['amount'] / $eOperationInitial['amount']) * 100, 1);
-										$class = (round($eOperationInitial['vatRate'], 1) !== $calculatedVatRate ? 'color-danger' : '');
-									} else {
-										$calculatedVatRate = '';
-										$class = '';
-									}
-									$h .= '<td class="td-min-content text-end '.($class).'">';
-										$h .= $calculatedVatRate;
+									$vatJournal = $eOperation['vatJournal'];
+
+									$h .= '<td class="td-min-content text-end '.($vatJournal['isVatRateGap'] ? 'color-danger' : '').'">';
+										$h .= $vatJournal['vatRate'] ?? '';
 									$h .= '</td>';
 
 									$h .= '<td class="text-end td-min-content t-highlight td-vertical-align-top">';
-										if($eOperationInitial->notEmpty()) {
-											$h .= \util\TextUi::money($eOperationInitial['amount'] + $eOperation['amount']);
+										if($vatJournal['amountIncludingVat'] !== NULL) {
+											$h .= \util\TextUi::money($vatJournal['amountIncludingVat']);
 										}
 									$h .= '</td>';
 
 									$h .= '<td class="text-end td-min-content t-highlight td-vertical-align-top">';
-										if($eOperationInitial->notEmpty()) {
-											$h .= \util\TextUi::money($eOperationInitial['amount']);
+										if($vatJournal['amountExcludingVat'] !== NULL) {
+											$h .= \util\TextUi::money($vatJournal['amountExcludingVat']);
 										}
 									$h .= '</td>';
 
@@ -1729,8 +1726,8 @@ class VatUi {
 			'danger', NULL,
 			s("Des acquisitions intracommunautaires de biens sur un formulaire 3517-S"),
 			'<p>'.s("Votre période comporte des achats de biens autoliquidés auprès d'un fournisseur d'un autre État membre. Ces acquisitions ne sont pas compatibles avec le régime simplifié du 3517-S : elles imposent de relever du régime réel normal, avec des déclarations CA3 mensuelles ou trimestrielles.").'</p>'.
-			'<p>'.s("Le 3517-S n'a pas de ligne pour les déclarer : {siteName} reporte leur taxe dans la ligne du taux, mais votre déclaration restera irrégulière tant que votre régime n'aura pas changé. Rapprochez-vous de votre service des impôts des entreprises.").'</p>'.
-			'<p class="mb-0">'.s("Les achats de prestations de services auprès d'un prestataire non établi en France ne sont pas concernés : ils se déclarent ligne AC, sans changer de régime.").'</p>',
+			'<p>'.s("Le 3517-S n'a pas de ligne pour les déclarer : leur taxe est reportée dans la ligne du taux, mais votre déclaration restera irrégulière tant que votre régime n'aura pas changé. Rapprochez-vous de votre service des impôts des entreprises.").'</p>'.
+			'<p class="mb-0">'.s("Les achats de prestations de services auprès d'un prestataire non établi en France ne sont pas concernés : vous les déclarez ligne AC, sans changer de régime.").'</p>',
 		);
 
 	}
@@ -1789,10 +1786,10 @@ class VatUi {
 
 			if($hasIncoherence) {
 
-				$content = s("Il y a une incohérence entre les opérations de vente et les opérations de TVA enregistrées dans votre journal : la somme de la TVA sur le compte {value} ne correspond pas avec le montant de TVA qui est calculé.", \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT);
+				$content = s("La TVA enregistrée sur le compte {value} ne correspond pas à la TVA calculée sur vos écritures de vente.", \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT);
 				if($rows['hasSmallGapOnly']) {
 					$content .= '<p>';
-						$content .= s("Cette différence étant faible, vous pourrez utiliser les comptes {charge} ou {product} pour équilibrer vos écritures si nécessaire.", ['charge' => \account\AccountSetting::CHARGES_OTHER_CLASS, 'product' => \account\AccountSetting::PRODUCT_OTHER_CLASS]);
+						$content .= s("L'écart est faible, vous pouvez l'équilibrer avec le compte {charge} ou {product}.", ['charge' => \account\AccountSetting::CHARGES_OTHER_CLASS, 'product' => \account\AccountSetting::PRODUCT_OTHER_CLASS]);
 					$content .= '</p>';
 				}
 
@@ -1800,7 +1797,7 @@ class VatUi {
 
 			} else if($rows['rates'] !== []) {
 
-				$h .= '<div class="util-block-success vat-width-100">'.s("Félicitations ! Vos écritures de TVA sont cohérentes avec vos écritures de ventes, vous pouvez passer à l'étape suivante.").'</div>';
+				$h .= '<div class="util-block-success vat-width-100">'.s("Vos écritures de TVA sont cohérentes avec vos écritures de ventes.").'</div>';
 
 			}
 
@@ -1837,7 +1834,7 @@ class VatUi {
 			$vatDeposit = $deposits[\account\AccountSetting::VAT_DEPOSIT_CLASS];
 
 			$vatBalance = $rows['total']['collected'] - $abs44566 - $immo44562 - $vatCredit;
-			$h .= '<h3>'.s("Récapitulatif").'</h3>';
+			$h .= '<h3>'.s("Solde de TVA de la période").'</h3>';
 
 			$h .= '<table class="vat-summary-table tr-even tr-hover vat-width-100">';
 
@@ -1971,21 +1968,21 @@ class VatUi {
 		$accountMain = array_key_first($openingTax['byClass']);
 
 		$urlCharge = \structure\StructureUi::urlConnected('/journal/operation:create', $eStructure).'&financialYear='.$eFinancialYear['id'].'&account='.\account\AccountSetting::CHARGES_EXCEPTIONAL_OTHER_CLASS.'&accountLabel='.urlencode($openingTax['accountLabelCharge']).'&type='.\journal\Operation::DEBIT.'&amount='.$amount.'&amountIncludingVAT='.$amount.'&vatRate=0&description='.urlencode(s("TVA non déductible de l'exercice précédent"));
-		$urlAccount = \structure\StructureUi::urlJournal(eFinancialYear: $eFinancialYear).'/grand-livre?accountLabel='.$accountMain;
+		$urlAccount = \structure\StructureUi::urlJournal(eFinancialYear: $eFinancialYear).'/grand-livre?accountLabel='.urlencode((string)$accountMain);
 
-		$h = '<p>'.s("Cette TVA vient de l'exercice précédent.").'</p>';
-
-		$h .= '<div class="mb-1">';
+		$h = '<div class="mb-1">';
 			if($openingTax['deadline'] === NULL) {
 				// Le reste ne se date pas : l'article 208, I de l'annexe II au CGI borne la déduction, que la structure vérifie
-				$h .= '<p class="mb-0">'.s("Si elle n'a jamais été déduite et que la déduction a été omise sur une déclaration déposée depuis le {date}, déduisez-la sur cette déclaration, ligne {line}.", ['date' => \util\DateUi::numeric($openingTax['deadlineFrom']), 'line' => $line]).'</p>';
+				$h .= '<p class="mb-0">'.s("Si vous ne l'avez jamais déduite et que l'omission date d'une déclaration déposée depuis le {date}, déduisez-la sur cette déclaration, ligne {line}.", ['date' => \util\DateUi::numeric($openingTax['deadlineFrom']), 'line' => $line]).'</p>';
 			} else if($openingTax['isWithinDeadline'] === FALSE) {
-				$h .= '<p class="mb-0">'.s("Si elle n'a jamais été déduite, le délai pour la déduire a pris fin le {date}.", ['date' => \util\DateUi::numeric($openingTax['deadline'])]).'</p>';
+				$h .= '<p class="mb-0">'.s("Si vous ne l'avez jamais déduite, le délai pour la déduire a pris fin le {date}.", ['date' => \util\DateUi::numeric($openingTax['deadline'])]).'</p>';
 			} else if($canDeduct) {
-				$h .= '<p class="mb-0">'.s("Si elle n'a jamais été déduite, déduisez-la sur cette déclaration, ligne {line}, en la déposant au plus tard le {date}.", ['line' => $line, 'date' => \util\DateUi::numeric($openingTax['deadline'])]).'</p>';
-				$h .= '<a onclick="VatCerfa.add(\'0059\', '.$amount.')" class="btn btn-sm btn-outline-warning">'.s("Ajouter {amount} à la ligne {line}", ['amount' => \util\TextUi::money($amount, precision: $openingTax['precision']), 'line' => $line]).'</a>';
+				$h .= '<p class="mb-0">'.s("Si vous ne l'avez jamais déduite, déduisez-la sur cette déclaration, ligne {line}, en la déposant au plus tard le {date}.", ['line' => $line, 'date' => \util\DateUi::numeric($openingTax['deadline'])]).'</p>';
+				if($eStructure->canManageAccounting()) {
+					$h .= '<a onclick="VatCerfa.add(\'0059\', '.$amount.')" class="btn btn-sm btn-outline-warning">'.s("Ajouter {amount} à la ligne {line}", ['amount' => \util\TextUi::money($amount, precision: $openingTax['precision']), 'line' => $line]).'</a>';
+				}
 			} else {
-				$h .= '<p class="mb-0">'.s("Si elle n'a jamais été déduite, déduisez-la sur cette déclaration, ligne {line}, une fois sa période terminée et au plus tard le {date}.", ['line' => $line, 'date' => \util\DateUi::numeric($openingTax['deadline'])]).'</p>';
+				$h .= '<p class="mb-0">'.s("Si vous ne l'avez jamais déduite, déduisez-la sur cette déclaration, ligne {line}, une fois sa période terminée et au plus tard le {date}.", ['line' => $line, 'date' => \util\DateUi::numeric($openingTax['deadline'])]).'</p>';
 			}
 		$h .= '</div>';
 
@@ -1996,21 +1993,23 @@ class VatUi {
 				"Si elle n'est pas déductible, passez-la en charge avec le compte 678 au débit et le compte {accounts} au crédit.",
 				"Si elle n'est pas déductible, passez-la en charge avec le compte 678 au débit et les comptes {accounts} au crédit.",
 				count($openingTax['byClass']),
-				['accounts' => implode(' '.s("et").' ', array_keys($openingTax['byClass']))]
+				['accounts' => implode(' '.s("et").' ', array_map(encode(...), array_keys($openingTax['byClass'])))]
 			).'</p>';
-			$h .= '<a href="'.$urlCharge.'" class="btn btn-sm btn-outline-warning">'.s("Saisir l'écriture").'</a>';
+			if($eStructure->canManageAccounting()) {
+				$h .= '<a href="'.$urlCharge.'" class="btn btn-sm btn-outline-warning">'.s("Saisir l'écriture").'</a>';
+			}
 		$h .= '</div>';
 
 		$h .= '<div class="mb-1">';
-			$h .= '<p class="mb-0">'.s("Si elle a déjà été déduite sur une déclaration, corrigez l'écriture qui l'a laissée au compte.").'</p>';
-			$h .= '<a href="'.$urlAccount.'" class="btn btn-sm btn-outline-warning">'.s("Voir le compte {account}", ['account' => $accountMain]).'</a>';
+			$h .= '<p class="mb-0">'.s("Si vous l'avez déjà déduite sur une déclaration, corrigez les écritures du compte de TVA déductible.").'</p>';
+			$h .= '<a href="'.$urlAccount.'" class="btn btn-sm btn-outline-warning">'.s("Voir le compte {account}", ['account' => encode($accountMain)]).'</a>';
 		$h .= '</div>';
 
 		if($openingTax['cOperationOrigin']->notEmpty()) {
 
 			$h .= '<p>'.p(
-				"Cette ligne de l'exercice précédent n'est rattachée à aucune charge et peut l'expliquer.",
-				"Ces lignes de l'exercice précédent ne sont rattachées à aucune charge et peuvent l'expliquer.",
+				"Cette ligne de TVA de l'exercice précédent n'est rattachée à aucune charge, ce qui peut expliquer ce montant.",
+				"Ces lignes de TVA de l'exercice précédent ne sont rattachées à aucune charge, ce qui peut expliquer ce montant.",
 				$openingTax['cOperationOrigin']->count()
 			).'</p>';
 
@@ -2018,7 +2017,7 @@ class VatUi {
 
 		}
 
-		return \main\DesignUi::getAccentCard('warning', NULL, s("Aucune déclaration n'a déduit les {amount} de TVA de vos à-nouveaux", ['amount' => \util\TextUi::money($amount)]), $h);
+		return \main\DesignUi::getAccentCard('warning', NULL, s("Il reste {amount} de TVA de l'exercice précédent sur vos comptes de TVA déductible", ['amount' => \util\TextUi::money($amount)]), $h);
 
 	}
 
@@ -2033,12 +2032,21 @@ class VatUi {
 		}
 
 		$count = $cOperationUnlinked->count();
+		$countOpen = $cOperationUnlinked->find(fn(\journal\Operation $eOperation) => self::getUnlinkedRefusal($eOperation) === NULL)->count();
 
-		$h = '<p>'.p(
-			"Elle n'est rattachée à aucune écriture de charge ou de produit. Régularisez cette écriture avant de faire votre déclaration.",
-			"Elles ne sont rattachées à aucune écriture de charge ou de produit. Régularisez ces écritures avant de faire votre déclaration.",
-			$count
-		).'</p>';
+		$h = '';
+
+		foreach(self::getUnlinkedLocked($cOperationUnlinked) as $text) {
+			$h .= '<p>'.$text.'</p>';
+		}
+
+		if($countOpen > 0) {
+			$h .= '<p>'.p(
+				"{value} ligne n'est rattachée à aucune écriture de charge ou de produit. Régularisez cette écriture avant de faire votre déclaration.",
+				"{value} lignes ne sont rattachées à aucune écriture de charge ou de produit. Régularisez ces écritures avant de faire votre déclaration.",
+				$countOpen
+			).'</p>';
+		}
 
 		$h .= $this->getUnlinkedTable($eStructure, $cOperationUnlinked->slice(0, min($count, self::UNLINKED_REPORT_LIMIT)), inCard: TRUE);
 
@@ -2064,10 +2072,21 @@ class VatUi {
 			return '';
 		}
 
-		$cOperationWithRate = $cOperationUnlinked->find(fn(\journal\Operation $eOperation) => $eOperation['vatRate'] > 0);
-		$cOperationWithoutRate = $cOperationUnlinked->find(fn(\journal\Operation $eOperation) => $eOperation['vatRate'] <= 0);
+		$cOperationLocked = $cOperationUnlinked->find(fn(\journal\Operation $eOperation) => self::getUnlinkedRefusal($eOperation) !== NULL);
+		$cOperationWithRate = $cOperationUnlinked->find(fn(\journal\Operation $eOperation) => self::getUnlinkedRefusal($eOperation) === NULL and $eOperation['vatRate'] > 0);
+		$cOperationWithoutRate = $cOperationUnlinked->find(fn(\journal\Operation $eOperation) => self::getUnlinkedRefusal($eOperation) === NULL and $eOperation['vatRate'] <= 0);
 
 		$h = '<h3>'.s("TVA saisie sans écriture liée").'</h3>';
+
+		if($cOperationLocked->notEmpty()) {
+
+			foreach(self::getUnlinkedLocked($cOperationLocked) as $text) {
+				$h .= \main\DesignUi::getCallout('warning', $text, 'vat-width-100');
+			}
+
+			$h .= $this->getUnlinkedTable($eStructure, $cOperationLocked);
+
+		}
 
 		if($cOperationWithRate->notEmpty()) {
 
@@ -2098,6 +2117,126 @@ class VatUi {
 	}
 
 	/**
+	 * Ce qui empêche la structure de modifier la ligne, NULL quand elle le peut. Un numéro est définitif, et l'écriture d'une
+	 * clôture ou d'une ouverture ne se retouche pas à la main. Un exercice clos se rouvre et une déclaration se corrige :
+	 * l'écriture redevient alors modifiable, et le texte ne dit pas le contraire.
+	 */
+	private static function getUnlinkedRefusal(\journal\Operation $eOperation): ?string {
+
+		if($eOperation['number'] !== NULL) {
+			return 'validated';
+		}
+
+		return match($eOperation->getWriteRefusal()) {
+			NULL => NULL,
+			'financialYear', 'vatDeclaration' => 'pending',
+			default => 'computed',
+		};
+
+	}
+
+	/**
+	 * Une ligne que la structure ne peut pas modifier ne lui demande aucun geste. Ajouter la taxe à la main dans une case
+	 * n'en est pas un, la liquidation en ferait un produit au 758 et la laisserait au 4456. Les ventes passent devant, leur
+	 * taxe est due. Celle d'un achat reste à déduire jusqu'au délai de l'article 208, I de l'annexe II au CGI, si sa facture
+	 * la mentionne (CGI, art. 271, II, 1, a). Un avoir n'a pas de délai : la taxe qu'il annule reste à reverser.
+	 *
+	 * @return list<string>
+	 */
+	private static function getUnlinkedLocked(\Collection $cOperationUnlinked): array {
+
+		$groups = [];
+
+		foreach($cOperationUnlinked as $eOperation) {
+
+			$refusal = self::getUnlinkedRefusal($eOperation);
+
+			if($refusal === NULL) {
+				continue;
+			}
+
+			if($eOperation['isPurchaseTax'] === FALSE) {
+				$key = 'sell';
+			} else if($eOperation['tax'] > 0 and $eOperation['isDeductionLost']) {
+				$key = 'lost';
+			} else if($eOperation['isTaxCertain']) {
+				$key = 'certain';
+			} else {
+				$key = 'doubtful';
+			}
+
+			// Un exercice décalé a deux années civiles, donc deux délais
+			$year = ($key === 'certain') ? $eOperation['deductionYear'] : 0;
+
+			$groups[$key][$refusal][$year] ??= ['count' => 0, 'tax' => 0.0];
+			$groups[$key][$refusal][$year]['count']++;
+			$groups[$key][$refusal][$year]['tax'] += $eOperation['tax'];
+
+		}
+
+		$texts = [];
+
+		foreach(['sell', 'certain', 'doubtful', 'lost'] as $key) {
+			foreach($groups[$key] ?? [] as $refusal => $years) {
+				foreach($years as $year => ['count' => $count, 'tax' => $tax]) {
+					$texts[] = self::getUnlinkedLockedText($key, $refusal, $year, $count, round($tax, 2));
+				}
+			}
+		}
+
+		return $texts;
+
+	}
+
+	private static function getUnlinkedLockedText(string $key, string $refusal, int $year, int $count, float $tax): string {
+
+		$isSell = ($key === 'sell');
+
+		$text = match($refusal) {
+			'validated' => $isSell ?
+				p("{value} ligne de TVA sur vos ventes est dans une écriture validée, qui ne peut plus être modifiée.", "{value} lignes de TVA sur vos ventes sont dans des écritures validées, qui ne peuvent plus être modifiées.", $count) :
+				p("{value} ligne de TVA sur vos achats est dans une écriture validée, qui ne peut plus être modifiée.", "{value} lignes de TVA sur vos achats sont dans des écritures validées, qui ne peuvent plus être modifiées.", $count),
+			'pending' => $isSell ?
+				p("{value} ligne de TVA sur vos ventes est dans une écriture déclarée ou d'un exercice clos.", "{value} lignes de TVA sur vos ventes sont dans des écritures déclarées ou d'un exercice clos.", $count) :
+				p("{value} ligne de TVA sur vos achats est dans une écriture déclarée ou d'un exercice clos.", "{value} lignes de TVA sur vos achats sont dans des écritures déclarées ou d'un exercice clos.", $count),
+			'computed' => $isSell ?
+				p("{value} ligne de TVA sur vos ventes est dans une écriture de clôture ou d'ouverture, qui ne peut pas être modifiée.", "{value} lignes de TVA sur vos ventes sont dans des écritures de clôture ou d'ouverture, qui ne peuvent pas être modifiées.", $count) :
+				p("{value} ligne de TVA sur vos achats est dans une écriture de clôture ou d'ouverture, qui ne peut pas être modifiée.", "{value} lignes de TVA sur vos achats sont dans des écritures de clôture ou d'ouverture, qui ne peuvent pas être modifiées.", $count),
+		};
+
+		$amount = \util\TextUi::money(abs($tax));
+
+		if($tax === 0.0) {
+			return $text.' '.s("Le total de cette TVA est de {value}.", $amount);
+		}
+
+		// Des avoirs plus élevés que les factures
+		if($tax < 0.0) {
+			return $text.' '.($isSell ?
+				s("Cette TVA de {value} est à retirer de la TVA due. Elle n'est pas comptée dans cette déclaration.", $amount) :
+				s("Cette TVA de {value} est à retirer de la TVA déduite. Elle n'est pas comptée dans cette déclaration.", $amount));
+		}
+
+		if($isSell) {
+			return $text.' '.s("Cette TVA de {value} est due et n'est pas dans cette déclaration.", $amount);
+		}
+
+		$text .= ' '.s("Cette TVA de {value} n'est pas comptée dans cette déclaration.", $amount);
+
+		$text .= ' '.match($key) {
+			// Le dernier jour, la déclaration du jour est encore acceptée (VatLib::getDeductionDeadlineFrom())
+			'certain' => (\Clock::date() === $year.'-12-31') ?
+				s("Elle peut encore être déduite sur une déclaration déposée aujourd'hui, si la facture indique la TVA.") :
+				s("Elle peut encore être déduite sur une déclaration déposée avant le {value}, si la facture indique la TVA.", \util\DateUi::numeric($year.'-12-31')),
+			'doubtful' => p("Vérifiez cette TVA avec sa facture. Elle est déductible seulement si la facture indique ce montant de TVA.", "Vérifiez la TVA de chaque ligne avec sa facture. Elle est déductible seulement si la facture indique ce montant de TVA.", $count),
+			'lost' => s("Le délai pour déduire cette TVA est dépassé."),
+		};
+
+		return $text;
+
+	}
+
+	/**
 	 * @param bool $inCard Dans la carte du formulaire, les lignes gardent leurs rangs : une carte ne contient pas de cartes
 	 */
 	private function getUnlinkedTable(\structure\Structure $eStructure, \Collection $cOperationUnlinked, bool $inCard = FALSE): string {
@@ -2109,9 +2248,9 @@ class VatUi {
 
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Description").'</th>';
+					$h .= '<th>'.s("Libellé").'</th>';
 					$h .= '<th>'.s("Date").'</th>';
-					$h .= '<th>'.s("Numéro compte").'</th>';
+					$h .= '<th>'.s("Compte").'</th>';
 					$h .= '<th>'.s("Pièce comptable").'</th>';
 					if($hasRate) {
 						$h .= '<th class="td-min-content text-end">'.s("Taux TVA (%)").'</th>';
@@ -2208,7 +2347,7 @@ class VatUi {
 
 					$h .= '<div class="util-table-row">';
 						$h .= '<div>'.\util\DateUi::numeric($eOperation['date']).'</div>';
-						$h .= '<div>'.$eOperation['accountLabel'].'</div>';
+						$h .= '<div>'.encode($eOperation['accountLabel']).'</div>';
 						$h .= '<div class="text-end">'.\util\TextUi::money($eOperation['amount'], precision: 0).'</div>';
 					$h .= '</div>';
 
@@ -2235,7 +2374,7 @@ class VatUi {
 
 				$h .= '<div class="util-table-row">';
 					$h .= '<div>';
-						$h .= $account['accountLabel'];
+						$h .= encode($account['accountLabel']);
 						if($account['description'] !== NULL) {
 							$h .= ' <span class="color-muted">'.encode($account['description']).'</span>';
 						}
@@ -2266,71 +2405,79 @@ class VatUi {
 	public function getVatReversalDetail(\financialYear\FinancialYear $eFinancialYear, array $detail, float $total, float $totalRounded): \Panel {
 
 		$isCashReceipts = $eFinancialYear->isCashReceipts();
-		$isEmpty = ($detail['credit'] === [] and $detail['disposal'] === [] and $detail['selfConsumption'] === [] and $detail['entered'] === []);
+		$isEmpty = ($detail['credit'] === [] and $detail['disposal'] === [] and $detail['selfConsumption'] === [] and $detail['rejection'] === [] and $detail['creditNote'] === [] and $detail['entered'] === []);
 
 		$year = $eFinancialYear->getLabel();
 
 		if($isEmpty) {
 			$intro = s("Exercice {year}. Aucune écriture de l'exercice n'est reprise en ligne 14.", ['year' => $year]);
 		} else if($isCashReceipts) {
-			$intro = s("Exercice {year}. Le montant pré-rempli additionne la TVA de vos avoirs de fournisseurs et la TVA reversée sur vos sorties d'immobilisations et sur votre autoconsommation.", ['year' => $year]);
+			$intro = s("Exercice {year}. Le montant pré-rempli est la somme de la TVA de vos avoirs de fournisseurs et de la TVA reversée sur vos sorties d'immobilisations et sur votre autoconsommation.", ['year' => $year]);
 		} else {
-			$intro = s("Exercice {year}. Le montant pré-rempli additionne la TVA de vos avoirs de fournisseurs et les crédits du compte 44552.", ['year' => $year]);
+			$intro = s("Exercice {year}. Le montant pré-rempli est la somme de la TVA de vos avoirs de fournisseurs et des crédits du compte 44552.", ['year' => $year]);
 		}
 
 		$h = '<p class="color-muted">'.$intro.'</p>';
 
-		$groups = [
-			'credit' => [s("Avoirs de vos fournisseurs"), s("La TVA de vos avoirs est reprise ici, et non retirée des lignes 17 et 18.")],
-			'disposal' => [s("Sorties d'immobilisations"), NULL],
-			'selfConsumption' => [s("Autoconsommation"), NULL],
-			'entered' => [s("Saisies sur le compte 44552"), NULL],
-		];
+		// La TVA d'un avoir est au compte de sa déduction, ou au 44552 quand l'avoir est arrivé après le paiement : pour la structure, le même groupe
+		$credits = array_merge($detail['credit'], $detail['creditNote']);
+		usort($credits, fn(array $a, array $b) => $a['date'] <=> $b['date']);
 
-		foreach($groups as $group => [$title, $note]) {
-
-			if($detail[$group] === []) {
-				continue;
-			}
-
-			$h .= '<h4>'.$title.'</h4>';
-
-			if($note !== NULL) {
-				$h .= '<p class="color-muted">'.$note.'</p>';
-			}
-
-			$h .= '<table class="tr-bordered">';
-				$h .= '<tbody>';
-
-					foreach($detail[$group] as $row) {
-
-						$h .= '<tr>';
-							$h .= '<td>'.\util\DateUi::numeric($row['date']).'</td>';
-							// La ligne de la TVA rendue sur l'autoconsommation, au livre des recettes, n'a pas de libellé à elle
-							$h .= '<td>'.($row['description'] === NULL ? s("TVA reversée sur l'autoconsommation") : encode($row['description'])).'</td>';
-							if($row['accountNumber'] !== NULL) {
-								$h .= '<td>'.encode($row['accountNumber']).'</td>';
-							}
-							$h .= '<td class="text-end">'.\util\TextUi::money($row['amount']).'</td>';
-						$h .= '</tr>';
-
-					}
-
-				$h .= '</tbody>';
-			$h .= '</table>';
-
-		}
+		$groups = array_filter([
+			[s("Avoirs de vos fournisseurs"), s("La TVA de vos avoirs est reprise ici, et non retirée des lignes 17 et 18."), $credits],
+			[s("Sorties d'immobilisations"), NULL, $detail['disposal']],
+			[s("Autoconsommation"), NULL, $detail['selfConsumption']],
+			[s("Règlements rejetés"), NULL, $detail['rejection']],
+			[s("Saisies sur le compte 44552"), NULL, $detail['entered']],
+		], fn(array $group) => $group[2] !== []);
 
 		if($isEmpty === FALSE) {
 
-			$h .= '<table class="tr-bordered mt-1">';
+			// Au livre des recettes, aucune ligne n'a de compte
+			$hasAccount = array_any($groups, fn(array $group) => array_filter(array_column($group[2], 'accountNumber')) !== []);
+			$columns = $hasAccount ? 4 : 3;
+
+			// Un seul tableau : les colonnes tombent aux mêmes positions d'un groupe à l'autre
+			$h .= '<table class="tr-bordered">';
+
+				foreach($groups as [$title, $note, $rows]) {
+
+					$h .= '<tbody>';
+
+						$h .= '<tr class="tr-title">';
+							$h .= '<td colspan="'.$columns.'">';
+								$h .= $title;
+								if($note !== NULL) {
+									$h .= '<div class="util-annotation">'.$note.'</div>';
+								}
+							$h .= '</td>';
+						$h .= '</tr>';
+
+						foreach($rows as $row) {
+
+							$h .= '<tr>';
+								$h .= '<td><span class="util-unit">'.\util\DateUi::numeric($row['date']).'</span></td>';
+								// La ligne de la TVA rendue sur l'autoconsommation, au livre des recettes, n'a pas de libellé à elle
+								$h .= '<td class="td-fill text-break">'.($row['description'] === NULL ? s("TVA reversée sur l'autoconsommation") : encode($row['description'])).'</td>';
+								if($hasAccount) {
+									$h .= '<td>'.encode($row['accountNumber'] ?? '').'</td>';
+								}
+								$h .= '<td class="text-end">'.\util\TextUi::money($row['amount']).'</td>';
+							$h .= '</tr>';
+
+						}
+
+					$h .= '</tbody>';
+
+				}
+
 				$h .= '<tbody>';
 					$h .= '<tr class="tr-bold">';
-						$h .= '<td>'.s("Total").'</td>';
+						$h .= '<td colspan="'.($columns - 1).'">'.s("Total").'</td>';
 						$h .= '<td class="text-end">'.\util\TextUi::money($total).'</td>';
 					$h .= '</tr>';
 					$h .= '<tr>';
-						$h .= '<td>'.s("Montant pré-rempli, arrondi à l'euro").'</td>';
+						$h .= '<td colspan="'.($columns - 1).'">'.s("Montant pré-rempli, arrondi à l'euro").'</td>';
 						$h .= '<td class="text-end">'.\util\TextUi::money($totalRounded, precision: 0).'</td>';
 					$h .= '</tr>';
 				$h .= '</tbody>';
@@ -2360,9 +2507,9 @@ class VatUi {
 	}
 
 	/**
-	 * Les crédits du 44552 comptés en ligne de reversement sans venir d'une sortie d'immobilisation ni de la TVA
-	 * rendue sur l'autoconsommation (RawLib::getVatReversalEntered()). Pour une déduction opérée à tort, la notice
-	 * de la CA3 demande au cadre de la correspondance la nature de l'erreur, la déclaration qu'elle entache et le
+	 * Les crédits du 44552 comptés en ligne de reversement sans venir d'une sortie d'immobilisation, de la TVA
+	 * rendue sur l'autoconsommation ni d'un règlement rejeté ou d'un avoir (RawLib::getVatReversalEntered()).
+	 * Pour une déduction opérée à tort, la notice de la CA3 demande au cadre de la correspondance la nature de l'erreur, la déclaration qu'elle entache et le
 	 * calcul de la régularisation (notice 3310-CA3-SD 2026, ligne 15) ; celles des déclarations annuelles ne
 	 * demandent que la nature de l'erreur, dans une note annexe (notices 3517-S-SD 2025, ligne 18, et 3517-AGR-SD
 	 * 2025, ligne 14).
@@ -2399,7 +2546,7 @@ class VatUi {
 
 					$h .= '<div class="util-table-row">';
 						$h .= '<div>'.\util\DateUi::numeric($eOperation['date']).'</div>';
-						$h .= '<div>'.$eOperation['accountLabel'].'</div>';
+						$h .= '<div>'.encode($eOperation['accountLabel']).'</div>';
 						$h .= '<div>'.encode($eOperation['description']).'</div>';
 						$h .= '<div class="text-end">'.\util\TextUi::money($eOperation['amount']).'</div>';
 					$h .= '</div>';
@@ -2436,16 +2583,19 @@ class VatUi {
 			if(\Clock::date() <= $vatParameters['to']) {
 
 				$openDate = date('Y-m-d', strtotime($vatParameters['to'].' + 1 day'));
-				$h .= \main\DesignUi::getCallout('info', p("La déclaration sera ouverte à compter du <b>{date}</b>. Encore <b>{value} jour</b> à patienter !", "La déclaration sera ouverte à compter du <b>{date}</b>. Encore <b>{value} jours</b> à patienter !", ceil(\util\DateLib::interval($openDate, \Clock::date()) / 60 / 60 / 24), ['date' => \util\DateUi::numeric($openDate)]));
+				$h .= \main\DesignUi::getCallout('info', p("Vous pourrez remplir la déclaration à partir du <b>{date}</b>, dans <b>{value} jour</b>.", "Vous pourrez remplir la déclaration à partir du <b>{date}</b>, dans <b>{value} jours</b>.", ceil(\util\DateLib::interval($openDate, \Clock::date()) / 60 / 60 / 24), ['date' => \util\DateUi::numeric($openDate)]));
 
-			} else if($eDeclaration->acceptUpdate()) {
+			} else if($eStructure->canManageAccounting() and $eDeclaration->acceptUpdate()) {
 
-				$h .= \main\DesignUi::getCallout('info', s("La déclaration est encore modifiable. Vous pouvez reporter les informations que vous avez télédéclarées ici afin d'en conserver une trace et de bénéficier de la proposition d'enregistrement comptable de {siteName}."));
+				$h .= \main\DesignUi::getCallout('info', $vatParameters['financialYear']->isCashReceipts()
+					? s("La déclaration est encore modifiable. Reportez-y ce que vous avez télédéclaré pour en garder une trace.")
+					: s("La déclaration est encore modifiable. Reportez-y ce que vous avez télédéclaré pour en garder une trace et obtenir ses écritures.")
+				);
 
 			}
 
 			if($hasData === FALSE and $eDeclaration->acceptUpdate()) {
-				$h .= \main\DesignUi::getCallout('info', s("Il semblerait que la période du {from} au {to} ne contienne aucune donnée pertinente d'après vos écritures, mais vous pouvez toujours remplir le formulaire à titre de conservation de données.", ['from' => \util\DateUi::numeric($vatParameters['from']), 'to' => \util\DateUi::numeric($vatParameters['to'])]));
+				$h .= \main\DesignUi::getCallout('info', s("Vos écritures ne contiennent ni vente ni TVA du {from} au {to}. Vous pouvez quand même remplir le formulaire pour en garder une trace.", ['from' => \util\DateUi::numeric($vatParameters['from']), 'to' => \util\DateUi::numeric($vatParameters['to'])]));
 			}
 
 			// Montré aussi sur un exercice clos ou une déclaration déposée : la structure peut encore la
@@ -2464,8 +2614,8 @@ class VatUi {
 			if($cerfaVersionGap !== NULL) {
 
 				$h .= \main\DesignUi::getCallout('warning', match($cerfaVersionGap) {
-					\vat\CerfaLib::VERSION_AHEAD => s("La nouvelle version de ce formulaire n'est pas encore disponible : {siteName} vous propose celle de {value}, dont les lignes et les taux peuvent avoir changé. L'équipe a été informée et la met à jour dès sa parution.", $cerfaClass::getYear()),
-					\vat\CerfaLib::VERSION_BEHIND => s("Cette période est antérieure au plus ancien formulaire que {siteName} connaisse : c'est celui de {value} qui vous est proposé, dont les lignes et les taux peuvent différer de ceux de l'imprimé de l'époque. Vérifiez-le sur le formulaire que vous télédéclarez.", $cerfaClass::getYear()),
+					\vat\CerfaLib::VERSION_AHEAD => s("La version de ce formulaire pour cette période n'est pas encore disponible. Vous lisez celle de {value}, dont les lignes et les taux peuvent avoir changé.", $cerfaClass::getYear()),
+					\vat\CerfaLib::VERSION_BEHIND => s("Cette période est antérieure aux formulaires disponibles. Vous lisez celui de {value}, dont les lignes et les taux peuvent différer. Comparez-le au formulaire que vous télédéclarez.", $cerfaClass::getYear()),
 				});
 
 			}
@@ -2539,11 +2689,11 @@ class VatUi {
 
 							if($isAnnually) {
 
-								$h .= s("Une <b>taxe sur le chiffre d'affaires des exploitants agricoles</b> doit être déclarée et acquittée. D'après vos écritures, sa base est de {base} et son montant de <b>{tax}</b>, dont {fixed} de partie forfaitaire et le reste calculé sur la base. Lire l'<link1>Article 302 bis MB du CGI</link1>, et le <link2>BOI-TCA-CAEA</link2> pour plus de détails. <link4>Aller à la cellule correspondante</link4>.", $arguments);
+								$h .= s("Vous devez déclarer et acquitter la <b>taxe sur le chiffre d'affaires des exploitants agricoles</b>. D'après vos écritures, sa base est de {base} et son montant de <b>{tax}</b>, dont {fixed} de partie forfaitaire et le reste calculé sur la base. Lisez l'<link1>article 302 bis MB du CGI</link1> et le <link2>BOI-TCA-CAEA</link2>. <link4>Aller à la cellule correspondante</link4>.", $arguments);
 
 							} else {
 
-								$h .= s("Une fois par an, une <b>taxe sur le chiffre d'affaires des exploitants agricoles</b> doit être déclarée et acquittée. D'après vos écritures, sa base est de {base} et son montant de <b>{tax}</b>, dont {fixed} de partie forfaitaire et le reste calculé sur la base. Lire l'<link1>Article 302 bis MB du CGI</link1>, et le <link2>BOI-TCA-CAEA</link2> pour plus de détails. <link4>Aller à la cellule correspondante</link4>.", $arguments);
+								$h .= s("Une fois par an, vous devez déclarer et acquitter la <b>taxe sur le chiffre d'affaires des exploitants agricoles</b>. D'après vos écritures, sa base est de {base} et son montant de <b>{tax}</b>, dont {fixed} de partie forfaitaire et le reste calculé sur la base. Lisez l'<link1>article 302 bis MB du CGI</link1> et le <link2>BOI-TCA-CAEA</link2>. <link4>Aller à la cellule correspondante</link4>.", $arguments);
 
 							}
 
@@ -2553,15 +2703,15 @@ class VatUi {
 
 							if($isAnnually) {
 
-								$h .= s("Une <b>taxe sur le chiffre d'affaires des exploitants agricoles</b> doit être déclarée et acquittée. Sa base est votre chiffre d'affaires, {base}, auquel s'ajoutent les paiements directs de la PAC que vous avez perçus. Lire l'<link1>Article 302 bis MB du CGI</link1>, et le <link2>BOI-TCA-CAEA</link2> pour plus de détails. <link4>Aller à la cellule correspondante</link4>.", $arguments);
+								$h .= s("Vous devez déclarer et acquitter la <b>taxe sur le chiffre d'affaires des exploitants agricoles</b>. Sa base est votre chiffre d'affaires, {base}, plus les paiements directs de la PAC que vous avez perçus. Lisez l'<link1>article 302 bis MB du CGI</link1> et le <link2>BOI-TCA-CAEA</link2>. <link4>Aller à la cellule correspondante</link4>.", $arguments);
 
 							} else {
 
-								$h .= s("Une fois par an, une <b>taxe sur le chiffre d'affaires des exploitants agricoles</b> doit être déclarée et acquittée. Sa base est votre chiffre d'affaires, {base}, auquel s'ajoutent les paiements directs de la PAC que vous avez perçus. Lire l'<link1>Article 302 bis MB du CGI</link1>, et le <link2>BOI-TCA-CAEA</link2> pour plus de détails. <link4>Aller à la cellule correspondante</link4>.", $arguments);
+								$h .= s("Une fois par an, vous devez déclarer et acquitter la <b>taxe sur le chiffre d'affaires des exploitants agricoles</b>. Sa base est votre chiffre d'affaires, {base}, plus les paiements directs de la PAC que vous avez perçus. Lisez l'<link1>article 302 bis MB du CGI</link1> et le <link2>BOI-TCA-CAEA</link2>. <link4>Aller à la cellule correspondante</link4>.", $arguments);
 
 							}
 
-							$h .= '<p>'.s("Vos écritures ne permettent pas d'isoler ces paiements : les aides découplées et les aides couplées entrent dans la base, l'ICHN, les MAEC et l'aide bio n'y entrent pas, et aucun numéro de compte ne les sépare. Relevez le montant sur <link3>telepac</link3>, écran « Paiements par aide », et ajoutez-le au chiffre d'affaires ci-dessus.", $arguments).'</p>';
+							$h .= '<p>'.s("Vos écritures ne permettent pas d'isoler ces paiements : les aides découplées et les aides couplées entrent dans la base, l'ICHN, les MAEC et l'aide bio n'y entrent pas, et aucun numéro de compte ne les sépare. Relevez le montant sur <link3>telepac</link3>, écran « Paiements par aide », et ajoutez-le à votre chiffre d'affaires de {base}.", $arguments).'</p>';
 
 							$h .= self::getAdarSubsidyAccounts($adarSubsidyAccounts);
 
@@ -2573,7 +2723,7 @@ class VatUi {
 
 				}
 				$h .= '<div class="util-block-info">';
-					$h .= s("Une <b>redevance sanitaire d'abattage</b> doit être déclarée et acquittée si vous avez effectué des opérations d'abattage. Lire l'<link1>Article 302 bis N du CGI</link1>, le <link2>BOI-TCA-RSAB</link2>, et les tarifs dans l'<link3>Article 50 terdecies du CGI, annexe IV</link3> pour plus de détails. <link4>Aller à la cellule correspondante</link4>.", [
+					$h .= s("Si vous avez fait des opérations d'abattage, vous devez déclarer et acquitter la <b>redevance sanitaire d'abattage</b>. Lisez l'<link1>article 302 bis N du CGI</link1>, le <link2>BOI-TCA-RSAB</link2>, et les tarifs à l'<link3>article 50 terdecies de l'annexe IV du CGI</link3>. <link4>Aller à la cellule correspondante</link4>.", [
 						'link1' => '<a href="https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000022328089" target="_blank">',
 						'link2' => '<a href="https://bofip.impots.gouv.fr/doctrine/BOI-TCA-RSAB" target="_blank">',
 						'link3' => '<a href="https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000026852293" target="_blank">',
@@ -2584,7 +2734,7 @@ class VatUi {
 					}
 				$h .= '</div>';
 				$h .= '<div class="util-block-info">';
-					$h .= s("Une <b>redevance sanitaire de découpage</b> doit être déclarée et acquittée si vous avez procédé à des opérations de découpage de viande avec os en France métropolitaine. Lire l'<link1>Article 302 bis S du CGI</link1>, le <link2>BOI-TCA-RSD</link2>, et les tarifs dans l'<link3>Article 302 bis T du CGI</link3> pour plus de détails. <link4>Aller à la cellule correspondante</link4>.", [
+					$h .= s("Si vous avez découpé de la viande avec os en France métropolitaine, vous devez déclarer et acquitter la <b>redevance sanitaire de découpage</b>. Lisez l'<link1>article 302 bis S du CGI</link1>, le <link2>BOI-TCA-RSD</link2>, et les tarifs à l'<link3>article 302 bis T du CGI</link3>. <link4>Aller à la cellule correspondante</link4>.", [
 						'link1' => '<a href="https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000041471216" target="_blank">',
 						'link2' => '<a href="https://bofip.impots.gouv.fr/doctrine/BOI-TCA-RSD" target="_blank">',
 						'link3' => '<a href="https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000021664460" target="_blank">',
@@ -2597,7 +2747,7 @@ class VatUi {
 
 			}
 
-			$h .= \main\DesignUi::getCallout('info', s("Les cellules marquées <span>ainsi</span> ne sont pas pré-remplies par {siteName}.", ['span' => '<span class="vat-not-auto">']));
+			$h .= \main\DesignUi::getCallout('info', s("Les cellules marquées <span>ainsi</span> ne sont pas pré-remplies.", ['span' => '<span class="vat-not-auto">']));
 
 
 			// La classe de rendu est le pendant de la classe de calcul résolue par la page : c'est
@@ -2629,15 +2779,15 @@ class VatUi {
 	public function showSuggestedOperations(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Declaration $eDeclaration, \Collection $cOperation, array $cerfaCalculated, array $cerfaDeclared, \financialYear\FinancialYear $eFinancialYearOperations, bool $hasIntracomGoodsIncompatibility = FALSE, float $operationsBalance = 0.0, float $unbookedAssimilatedTaxes = 0.0, array $rateTaxUndeclared = [], bool $isLiquidatedByClosing = FALSE): \Panel {
 
 		if($eDeclaration->acceptAccount()) {
-			$title = s("Créer les écritures suite à une déclaration de TVA");
+			$title = s("Créer les écritures de la déclaration de TVA");
 		} else {
-			$title = s("Consulter les écritures proposées suite à la déclaration de TVA");
+			$title = s("Écritures proposées pour la déclaration de TVA");
 		}
 		$panelId = 'panel-create-operations-from-vat-declaration';
 
 		if($eDeclaration['declaredAt'] === NULL) {
 
-			$h = \main\DesignUi::getCallout('todo', s("Enregistrez d'abord que vous avez rempli votre déclaration."));
+			$h = \main\DesignUi::getCallout('todo', s("Enregistrez d'abord le dépôt de votre déclaration."));
 
 			return new \Panel(
 				id: $panelId,
@@ -2670,7 +2820,7 @@ class VatUi {
 		// serait fausse plutôt qu'absente. On dit donc ce qui manquera.
 		if($unbookedAssimilatedTaxes > 0) {
 
-			$h .= \main\DesignUi::getCallout('todo', s("Votre déclaration porte <b>{value}</b> de taxes assimilées que ces écritures n'enregistrent pas : seule la taxe sur le chiffre d'affaires des exploitants agricoles est comptabilisée automatiquement. Pensez à saisir vous-même l'écriture correspondante, sur le compte de charge qui convient.", [
+			$h .= \main\DesignUi::getCallout('todo', s("Votre déclaration compte <b>{value}</b> de taxes assimilées qui ne figurent pas dans ces écritures : seule la taxe sur le chiffre d'affaires des exploitants agricoles est comptabilisée automatiquement. Saisissez vous-même l'écriture des autres, sur le compte de charge qui convient.", [
 				'value' => \util\TextUi::money($unbookedAssimilatedTaxes),
 			]));
 
@@ -2679,17 +2829,10 @@ class VatUi {
 		$content = '';
 
 		if($isLiquidatedByClosing) {
-			$content .= '<p>'.s("Le virement de vos comptes de TVA a été enregistré dans la clôture de l'exercice. {siteName} ne propose donc pas ces écritures une seconde fois.").'</p>';
+			$content .= '<p>'.s("Le virement de vos comptes de TVA est déjà enregistré dans la clôture de l'exercice, ces écritures ne sont donc pas proposées une seconde fois.").'</p>';
 			if($cOperation->notEmpty()) {
 				$content .= '<p>'.s("Il reste à enregistrer la taxe sur le chiffre d'affaires des exploitants agricoles, qui n'est pas enregistrée automatiquement lors de la clôture.").'</p>';
 			}
-		} else {
-			$content .= '<p>'.s("{siteName} vous propose les écritures comptables suivantes pour enregistrer votre déclaration de TVA").'</p>';
-			$content .= s("Ces écritures sont basées sur : ");
-			$content .= '<ul>';
-				$content .= '<li>'.s("Les écritures enregistrées au débit et au crédit sur les comptes de TVA (comptes commençant par {value})", \account\AccountSetting::VAT_CLASS).'</li>';
-				$content .= '<li>'.s("La présente déclaration de TVA").'</li>';
-			$content .= '</ul>';
 		}
 
 		$content .= \Asset::icon('exclamation-square', ['class' => 'mr-1']).s("Vérifiez que <link>vos écritures comptables {icon}</link> correspondent bien à <link2>ce que vous avez déclaré {icon}</link2> pour que les écritures proposées soient correctes.",
@@ -2701,18 +2844,18 @@ class VatUi {
 
 		$h .= \main\DesignUi::getCallout('info', $content);
 
-		$h .= '<h3 class="mt-2">'.\Asset::icon('1-circle').' '.s("Écritures comptables suggérées d'après vos écritures et votre déclaration").'</h3>';
+		$h .= '<h3 class="mt-2">'.\Asset::icon('1-circle').' '.s("Écritures proposées d'après vos écritures et votre déclaration").'</h3>';
 
 		if($eDeclaration->isAccounted()) {
 			if($eDeclaration['accountedWithOperations']) {
-				$h .= '<div class="util-block-success">'.s("Les écritures comptables ont bien été créées au moment de la comptabilisation.").'</div>';
+				$h .= '<div class="util-block-success">'.s("Les écritures ont été créées à la comptabilisation de la déclaration.").'</div>';
 			} else {
-				$h .= '<div class="util-block-success">'.s("Vous avez indiqué que les écritures comptables ont bien été créées.").'</div>';
+				$h .= '<div class="util-block-success">'.s("Vous avez indiqué avoir créé les écritures.").'</div>';
 			}
 		}
 
 		if($cOperation->empty()) {
-			$h .= '<p>'.s("Il n'y a aucune écriture à créer.").'</p>';
+			$h .= '<p>'.s("Aucune écriture à créer.").'</p>';
 		} else {
 
 			$h .= '<table class="tr-even tr-hover">';
@@ -2757,15 +2900,15 @@ class VatUi {
 
 		if($eDeclaration->isPaid()) {
 			if($eDeclaration->isCredit()) {
-				$h .= '<div class="util-block-success">'.s("Vous avez enregistré que les écritures comptables de remboursement ont bien été créées.").'</div>';
+				$h .= '<div class="util-block-success">'.s("Vous avez indiqué que le remboursement est comptabilisé.").'</div>';
 			} else {
-				$h .= '<div class="util-block-success">'.s("Vous avez enregistré que les écritures comptables de paiement ont bien été créées.").'</div>';
+				$h .= '<div class="util-block-success">'.s("Vous avez indiqué que le paiement est comptabilisé.").'</div>';
 			}
 		} else {
 			if($eFinancialYear->isCashAccounting()) {
-				$h .= \main\DesignUi::getCallout('info', s("Ces écritures comptables devront être créées <b>directement depuis l'opération bancaire</b>."));
+				$h .= \main\DesignUi::getCallout('info', s("Vous créerez ces écritures <b>depuis l'opération bancaire</b>."));
 			} else {
-				$h .= \main\DesignUi::getCallout('info', s("Ces écritures comptables peuvent être créées immédiatement, puis vous pourrez créer les écritures de paiement directement depuis l'opération bancaire."));
+				$h .= \main\DesignUi::getCallout('info', s("Vous pouvez créer dès maintenant les écritures de l'étape 1, puis celles du règlement depuis l'opération bancaire."));
 			}
 		}
 
@@ -2814,7 +2957,7 @@ class VatUi {
 			};
 
 			$h .= '<p>';
-				$h .= s("Le montant total à régler au <b>Trésor public</b> est indiqué <b>{line} (case 9992)</b> de votre déclaration : {value}.", ['line' => $totalLine, 'value' => '<b>'.\util\TextUi::money($eDeclaration['data']['9992']).'</b>']);
+				$h .= s("Le montant total à régler au <b>Trésor public</b>, {value}, est indiqué <b>{line} (case 9992)</b> de votre déclaration.", ['line' => $totalLine, 'value' => '<b>'.\util\TextUi::money($cerfaDeclared['9992']).'</b>']);
 			$h .= '</p>';
 
 			$h .= '<p>';
@@ -2831,7 +2974,7 @@ class VatUi {
 
 		}
 
-		if($eDeclaration->acceptPay()) {
+		if($eStructure->canManageAccounting() and $eDeclaration->acceptPay()) {
 
 			if($eDeclaration->isCredit()) {
 				$h .= \main\DesignUi::getCallout('info', s("Confirmez que le remboursement a été comptabilisé pour clôturer votre déclaration de TVA."));
@@ -2849,8 +2992,8 @@ class VatUi {
 			$h .= \main\DesignUi::getAccentCard(
 				'danger', NULL,
 				s("Les écritures proposées ne sont pas équilibrées"),
-				'<p>'.s("Leur solde s'écarte de {value} : les enregistrer déséquilibrerait votre livre-journal, {siteName} ne le fera donc pas.", \util\TextUi::money($operationsBalance, precision: 2)).'</p>'.
-				'<p class="mb-0">'.s("C'est un défaut de notre côté, pas de votre déclaration : celle-ci reste juste et peut être déposée. Signalez-nous la période concernée, et enregistrez les écritures vous-même en attendant.").'</p>',
+				'<p>'.s("Leur solde est de {value} : les créer déséquilibrerait votre livre-journal.", \util\TextUi::money($operationsBalance, precision: 2)).'</p>'.
+				'<p class="mb-0">'.s("Le défaut vient de {siteName}, pas de votre déclaration : elle reste juste, et vous pouvez la déposer. Signalez la période concernée à l'équipe de {siteName}, et enregistrez les écritures vous-même en attendant.").'</p>',
 			);
 
 		}
@@ -2869,7 +3012,7 @@ class VatUi {
 				'danger', NULL,
 				s("La TVA collectée de votre comptabilité dépasse celle de la déclaration"),
 				'<ul>'.$lines.'</ul>'.
-				'<p class="mb-0">'.s("Si c'est une erreur de saisie, corrigez l'écriture. Si vous avez facturé cette taxe, elle reste due et doit être déclarée sur la ligne du taux. Tant que ni l'un ni l'autre n'est fait, {siteName} ne crée pas les écritures.").'</p>',
+				'<p class="mb-0">'.s("Si c'est une erreur de saisie, corrigez l'écriture. Si vous avez facturé cette taxe, elle reste due : déclarez-la sur la ligne du taux. Vous pourrez ensuite créer les écritures.").'</p>',
 			);
 
 		}
@@ -2883,19 +3026,20 @@ class VatUi {
 				$h .= \main\DesignUi::getCallout('todo', s("Il n'y a pas d'exercice comptable qui puisse recevoir ces écritures. Créez-le, ou enregistrez vous-même les écritures dans le bon exercice."));
 				$canCreate = FALSE;
 			} else {
-				$h .= '<p>'.s("L'exercice comptable dans lequel seront enregistrées ces écritures est l'<b>exercice {value}</b>.", \financialYear\FinancialYearUi::getYear($eFinancialYearOperations)).'</p>';
-				$h .= '<p>'.s("Si cela ne correspond pas à ce que vous souhaitez faire, enregistrez plutôt les écritures vous-même, à l'aide des écritures suggérées ci-dessus.").'</p>';
+				$h .= '<p>'.s("Ces écritures seront enregistrées dans l'<b>exercice {value}</b>.", \financialYear\FinancialYearUi::getYear($eFinancialYearOperations)).'</p>';
+				$h .= '<p>'.s("Si ce n'est pas le bon exercice, enregistrez vous-même les écritures proposées.").'</p>';
 				$canCreate = TRUE;
 			}
 
 			$h .= '<h3 class="mt-2">'.\Asset::icon('4-circle').' '.s("Comptabiliser la déclaration").'</h3>';
 
-			$h .= '<p>'.s("En cliquant sur <b>Bien compris</b>, {siteName} ne fera rien.").'</p>';
-			$h .= '<p>'.s("En cliquant sur <b>J'ai créé les écritures</b>, {siteName} enregistrera que votre déclaration, déjà déposée, est comptabilisée.").'</p>';
-			$h .= '<p>'.s("En cliquant sur <b>Créer les écritures de l'étape {step1}</b>, {siteName} créera les écritures présentées à l'étape {step1} dans l'exercice indiqué à l'étape {step3}, et enregistrera que votre déclaration, déjà déposée, est comptabilisée.", ['step1' => \Asset::icon('1-circle'), 'step3' => \Asset::icon('3-circle')]).'</p>';
+			if($eStructure->canManageAccounting()) {
+				$h .= '<p>'.s("Si vous cliquez sur <b>J'ai créé les écritures</b>, votre déclaration est enregistrée comme comptabilisée, sans création d'écriture.").'</p>';
+				$h .= '<p>'.s("Si vous cliquez sur <b>Créer les écritures de l'étape {step1}</b>, les écritures de l'étape {step1} sont créées dans l'exercice de l'étape {step3}, et votre déclaration est enregistrée comme comptabilisée.", ['step1' => \Asset::icon('1-circle'), 'step3' => \Asset::icon('3-circle')]).'</p>';
+			}
 
 			$h .= '<div class="vat-timeline-action-lock">';
-				$h .= '<p>'.\Asset::icon('lock-fill').' '.s("Pour être conforme au <link>BOI-BIC-DECLA-30-10-20-40 sur la traçabilité des modifications</link>, les écritures prises par cette déclaration ont été validées à son dépôt.", [
+				$h .= '<p>'.\Asset::icon('lock-fill').' '.s("Les écritures comptées dans cette déclaration ont été validées à son dépôt, comme le demande le <link>BOI-BIC-DECLA-30-10-20-40 sur la traçabilité des modifications</link>.", [
 					'link' => '<a href="https://bofip.impots.gouv.fr/doctrine/BOI-BIC-DECLA-30-10-20-40#La_tracabilite_des_modifica_514" target="_blank">',
 				]).'</p>';
 			$h .= '</div>';
@@ -2910,17 +3054,15 @@ class VatUi {
 
 		$saveButton = '<div class="text-end">';
 
-			$saveButton .= $form->button(s("Bien compris"), ['class' => 'btn btn-outline-primary', 'onclick' => 'Lime.Panel.closeLast()']).' ';
+			$saveButton .= $form->button(s("Fermer"), ['class' => 'btn btn-outline-primary', 'onclick' => 'Lime.Panel.closeLast()']).' ';
 
-			if($eDeclaration->acceptAccount()) {
+			if($eStructure->canManageAccounting() and $eDeclaration->acceptAccount()) {
 
-				$confirm = s("Confirmez-vous la comptabilisation de votre déclaration ?");
-
-				$saveButton .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdateAccountStatus', $eStructure).'" post-id="'.$eDeclaration['id'].'" class="btn btn-outline-primary" data-confirm="'.$confirm.'" data-waiter="'.s("Enregistrement en cours...").'">'.s("J'ai créé les écritures").'</a>';
+				$saveButton .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdateAccountStatus', $eStructure).'" post-id="'.$eDeclaration['id'].'" class="btn btn-outline-primary" data-confirm="'.s("Indiquer que vous avez créé les écritures vous-même ? Aucune écriture ne sera ajoutée.").'" data-waiter="'.s("Enregistrement en cours...").'">'.s("J'ai créé les écritures").'</a>';
 				$saveButton .= ' ';
 
 				$createButton = [
-					'data-confirm' => $confirm,
+					'data-confirm' => s("Comptabiliser votre déclaration ?"),
 				];
 				if($canCreate === FALSE) {
 					$createButton['class'] = 'btn btn-primary disabled';
@@ -2930,7 +3072,7 @@ class VatUi {
 
 			}
 
-			if($eDeclaration->acceptPay()) {
+			if($eStructure->canManageAccounting() and $eDeclaration->acceptPay()) {
 
 				$saveButton .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/declaration:doUpdatePaymentStatus', $eStructure).'" post-id="'.$eDeclaration['id'].'" post-status="'.Declaration::PAID.'" class="btn btn-secondary">';
 					if($eDeclaration->isCredit()) {
@@ -2982,7 +3124,7 @@ class VatUi {
 		$turnoverTax = round((float)($eDeclaration['data']['4220'] ?? 0), 2);
 		$otherTaxes = round($total - $turnoverTax, 2);
 
-		$h = '<p>'.s("Le montant des taxes assimilées à régler est indiqué <b>{line}</b> : <b>{amount}</b>.", [
+		$h = '<p>'.s("Les taxes assimilées à régler, <b>{amount}</b>, sont indiquées <b>{line}</b>.", [
 			'line' => $line,
 			'amount' => \util\TextUi::money($total),
 		]).'</p>';
@@ -2990,7 +3132,7 @@ class VatUi {
 		$h .= '<ul>';
 
 			if($turnoverTax > 0) {
-				$h .= '<li>'.s("La taxe sur le chiffre d'affaires ({amount}) est déjà constatée par les écritures ci-dessus. Une fois le paiement visible sur votre compte bancaire, débitez le compte <b>{vatAccount}</b> et créditez votre compte de banque <b>{bankAccount}</b>.", [
+				$h .= '<li>'.s("La taxe sur le chiffre d'affaires ({amount}) est déjà constatée par les écritures proposées. Une fois le paiement visible sur votre compte bancaire, débitez le compte <b>{vatAccount}</b> et créditez votre compte de banque <b>{bankAccount}</b>.", [
 					'amount' => \util\TextUi::money($turnoverTax),
 					'vatAccount' => \account\AccountSetting::VAT_DEBIT_CLASS,
 					'bankAccount' => \account\AccountSetting::BANK_ACCOUNT_CLASS,
@@ -2998,7 +3140,7 @@ class VatUi {
 			}
 
 			if($otherTaxes > 0) {
-				$h .= '<li>'.s("Les autres taxes assimilées ({amount}) ne sont pas comptabilisées par {siteName}. Constatez chacune d'elles en débitant son compte de charge, par exemple le <b>{chargeAccount}</b>, et en créditant le compte <b>{vatAccount}</b> ; enregistrez ensuite leur paiement en débitant le <b>{vatAccount}</b> et en créditant votre compte de banque <b>{bankAccount}</b>.", [
+				$h .= '<li>'.s("Les autres taxes assimilées ({amount}) ne figurent pas dans les écritures proposées. Constatez chacune d'elles en débitant son compte de charge, par exemple le <b>{chargeAccount}</b>, et en créditant le compte <b>{vatAccount}</b> ; enregistrez ensuite leur paiement en débitant le <b>{vatAccount}</b> et en créditant votre compte de banque <b>{bankAccount}</b>.", [
 					'amount' => \util\TextUi::money($otherTaxes),
 					'chargeAccount' => \account\AccountSetting::CHARGE_TURNOVER_UNRECUPERABLE_ACCOUNT_CLASS,
 					'vatAccount' => \account\AccountSetting::VAT_DEBIT_CLASS,
@@ -3007,10 +3149,6 @@ class VatUi {
 			}
 
 		$h .= '</ul>';
-
-		if($otherTaxes > 0) {
-			$h .= \main\DesignUi::getCallout('info', s("Pensez à comptabiliser chaque taxe assimilée séparément."));
-		}
 
 		return $h;
 

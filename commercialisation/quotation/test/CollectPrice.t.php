@@ -405,7 +405,7 @@ class CollectPriceTest extends CommunityDecorTest {
 
 		}
 
-		$this->assertEquals(0, PdfLib::getCommunityQuotations($this->eStructureNetwork, \structure\CommunityLib::getByStructure($this->eStructureNetwork), $eCollect->getValuationDate(), PdfLib::COMMUNITY, $eCollect)->count(), 'et le document n\'y trouve aucune cotation');
+		$this->assertEquals(0, PdfLib::getCommunityQuotations($this->eStructureNetwork, $eCollect->getValuationDate(), $eCollect)->count(), 'et le document n\'y trouve aucune cotation');
 
 	}
 
@@ -448,7 +448,7 @@ class CollectPriceTest extends CommunityDecorTest {
 			['both' => 1],
 		] as $query) {
 
-			$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['scope' => PdfLib::COMMUNITY, 'collect' => $eCollect['id']] + $query);
+			$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['collect' => $eCollect['id']] + $query);
 
 			$this->assertEquals(\NotExpectedAction::class, $data->action, 'l\'export à la main est refusé ('.json_encode($query).')');
 
@@ -481,9 +481,9 @@ class CollectPriceTest extends CommunityDecorTest {
 		$data = $this->callRoute($this->eUserAdmin, $pathCollect);
 
 		$this->assertEquals([$eQuotation['id']], $data->eCollect['cQuotationPublished']->getIds(), 'gelée, elle publie son prix');
-		$this->assertEquals([PdfLib::COMMUNITY => [Reference::PRIVATE]], $data->eCollect['circuits'], 'et propose son téléchargement');
+		$this->assertEquals([Reference::PRIVATE], $data->eCollect['circuits'], 'et propose son téléchargement');
 
-		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['scope' => PdfLib::COMMUNITY, 'collect' => $eCollect['id'], 'type' => Reference::PRO]);
+		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['collect' => $eCollect['id'], 'type' => Reference::PRO]);
 
 		$this->assertEquals(\FailAction::class, $data->action, 'et l\'export passe le refus : seul un circuit sans prix ne rend rien, le document se rendant hors de la transaction');
 

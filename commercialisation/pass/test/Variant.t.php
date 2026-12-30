@@ -19,6 +19,10 @@ class VariantTest extends PassFixtureTest {
 
 	public function testSubscribeAndCreateSales(): void {
 
+		// Le client avant la famille : celle-ci verrouille la place des prochaines lignes de vente (`updateProductVariantOf()` sur un
+		// produit jamais vendu), qu'un test voisin attend en tenant le numéro du prochain client. La base défait alors l'un des deux
+		$this->getCustomer();
+
 		$ePass = $this->subscribe($this->createVariantOffer());
 
 		$cPassProduct = PassLib::getProducts($ePass);

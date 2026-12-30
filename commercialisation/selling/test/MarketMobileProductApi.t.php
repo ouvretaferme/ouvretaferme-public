@@ -141,7 +141,7 @@ class MarketMobileProductApiTest extends MarketMobileFixtureTest {
 				'singular', 'caisse test',
 			],
 			'plantSize' => [
-				['plant' => $ePlant['id'], 'name' => 'Calibre test', 'comment' => NULL, 'yield' => NULL],
+				['plant' => $ePlant['id'], 'name' => 'Calibre test', 'comment' => NULL, 'yield' => FALSE],
 				'name', 'Gros calibre test',
 			],
 			'plantVariety' => [

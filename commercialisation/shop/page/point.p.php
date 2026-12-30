@@ -74,10 +74,26 @@ new shop\PointPage(fn($data) => \structure\StructureLib::connectByIds(\shop\Poin
 		$e['structure'] = \structure\StructureLib::getById($e['structure']['id']);
 		$e['hasCardPartner'] = \shop\ShopLib::hasCardPartner($e['structure']);
 	})
-	->update()
-	->doUpdate(function($data) {
-		throw new ReloadAction('shop', 'Point::'.$data->e['type'].'.updated');
+	->update(function($data) {
+
+		if($data->e->acceptSlot()) {
+			\amap\DistributionLib::fillFollowingPoint($data->e);
+		}
+
+		throw new ViewAction($data);
+
 	})
+	->doUpdate(function($data) {
+
+		$notified = \amap\DistributionLib::notifySlotCollection($data->e['cDistributionMoved']);
+
+		if($notified > 0) {
+			throw new ReloadAction('amap', 'Distribution::slotUpdatedCollectionNotified', ['count' => $notified]);
+		}
+
+		throw new ReloadAction('shop', 'Point::'.$data->e['type'].'.updated');
+
+	}, update: fn(\shop\Point $e, array $properties) => \amap\DistributionLib::updatePoint($e, $properties, POST('notify', 'bool')))
 	->doDelete(function($data) {
 		throw new ReloadAction('shop', 'Point::'.$data->e['type'].'.deleted');
 	});

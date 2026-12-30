@@ -49,6 +49,10 @@ class MarketFeatureTest extends \catalog\CatalogFixtureTest {
 	/** Le drapeau éteint en base, d'où `SaleLib::create()` le relit : l'écriture oublie la ligne gardée en mémoire. */
 	private function turnOff(): void {
 
+		// Avant les fonctionnalités, que les autres tests de la structure écrivent après ces lignes : dans l'ordre inverse,
+		// deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		\structure\FeatureLib::updateFeature($this->eStructure, 'hasMarket', FALSE);
 
 	}

@@ -30,48 +30,7 @@ class AggregatorUi {
 	 */
 	public static function getAggregator(): array {
 
-		return self::$aggregator ??= self::check(self::notify('getAggregatorUi'));
-
-	}
-
-	/**
-	 * Mêmes refus que AggregatorLib::check(), sur OPERATIONS de cette classe.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one bank aggregator can be declared, '.count($declarations).' are');
-		}
-
-		$aggregator = first($declarations);
-
-		foreach($aggregator as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Bank aggregator operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Bank aggregator operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $aggregator) === FALSE) {
-				throw new \Exception('Bank aggregator operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $aggregator;
+		return self::$aggregator ??= self::notifyService('getAggregatorUi', self::OPERATIONS);
 
 	}
 

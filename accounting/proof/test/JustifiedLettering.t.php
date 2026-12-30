@@ -330,7 +330,7 @@ class JustifiedLetteringTest extends ProofFixtureTest {
 	private function letter(string $hashPurchase, string $hashPayment): ?string {
 
 		$cOperation = \journal\Operation::model()
-			->select(['id', 'accountLabel', 'date', 'amount', 'type', 'lettering'])
+			->select(['id', 'accountLabel', 'thirdParty', 'date', 'amount', 'type', 'lettering'])
 			->whereHash('IN', [$hashPurchase, $hashPayment])
 			->whereAccountLabel(\account\AccountLabelLib::pad(self::ACCOUNT_SUPPLIER))
 			->getCollection();

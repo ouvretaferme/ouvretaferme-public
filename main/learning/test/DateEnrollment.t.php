@@ -718,9 +718,11 @@ class DateEnrollmentTest extends LearningNetworkFixtureTest {
 		$this->assertEquals([], $radios($outputOne), 'une seule structure : aucune radio, ni « Aucune, à titre personnel »');
 		$this->assertEquals([(string)$this->eStructureFarm['id']], $hidden($outputOne), 'la structure part en champ caché : '.substr($outputOne, 0, 200));
 
-		// Le panneau d'une personne sans structure se rend sur lui-même, tel que la page le prépare,
-		// sans repasser par le parcours.
-		$eDateEnrollmentNone = DateEnrollmentLib::getCreateElement($eDate, $eUser);
+		// Le panneau d'une personne sans structure : celui que la page prépare, ses structures retirées.
+		$this->actAs($eUser);
+		$eDateEnrollmentNone = $this->prepareCreate($input)->e;
+		$this->actAs($this->eUserAdmin);
+
 		$eDateEnrollmentNone['cStructure'] = new \Collection();
 		$eDateEnrollmentNone['cStructureRefused'] = new \Collection();
 		$eDateEnrollmentNone['structure'] = new \structure\Structure();
@@ -978,10 +980,8 @@ class DateEnrollmentTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
-	 * La tête de la liste des inscrits : le retour à l'éditeur de la formation ; le lien vers les
-	 * autres dates seulement quand la formation en a ; l'export seulement quand la liste a des lignes.
-	 * Rendue par morceaux, ceux que la vue assemble : la page entière demande en CLI tout le démarrage
-	 * de l'application, que le gabarit du groupe lit.
+	 * La tête de la page d'une date : le retour aux dates et le nom de la formation, qui mène à son éditeur ;
+	 * les autres dates seulement quand la formation en a ; l'export seulement quand la liste a des lignes.
 	 */
 	public function testListHead(): void {
 
@@ -989,45 +989,40 @@ class DateEnrollmentTest extends LearningNetworkFixtureTest {
 			return;
 		}
 
+		$this->actAs($this->eUserAdmin);
+
 		$eDate = $this->getCounts($this->seedDate(12));
 		$ui = new DateEnrollmentUi();
 
-		$title = $ui->getListTitle($eDate);
+		$title = $ui->getListTitle($eDate, '');
 
-		$this->assertTrue(str_contains($title, 'href="'.CourseUi::urlEdition($eDate['course']).'"'), 'le retour à l\'éditeur : '.$title);
+		$this->assertTrue(str_contains($title, 'href="'.DateUpcomingUi::url($eDate['course']['community']).'"'), 'le retour aux dates : '.$title);
+		$this->assertTrue(str_contains($title, 'href="'.CourseUi::urlEdition($eDate['course']).'"'), 'la formation mène à son éditeur : '.$title);
+		$this->assertEquals('', $ui->getDateChip($eDate, DateLib::getByCourse($eDate['course'])), 'une seule date : pas d\'autres dates');
 
-		$scope = $ui->getDateFilter($eDate, DateLib::getByCourse($eDate['course']));
-
-		$this->assertEquals('', $scope, 'une seule date : pas de filtre de date');
-
-		$eDate = $this->getCounts($eDate);
 		$cDateEnrollment = DateEnrollmentLib::getByDate($eDate);
-		DateEnrollmentLib::fillLosesLessons($eDate['course'], $cDateEnrollment);
-		CommunityLib::fillRefunded($cDateEnrollment);
-		CommunityLib::fillPaidSale($cDateEnrollment);
-		$list = $ui->getListRecord($eDate, DateLib::getByCourse($eDate['course']), $cDateEnrollment).$ui->getList($eDate, $cDateEnrollment, new \Collection(), '');
+		DateEnrollmentLib::fillList($eDate, $cDateEnrollment);
+		$list = $ui->getList($eDate, $cDateEnrollment, '');
 
 		$this->assertFalse(str_contains($list, DateEnrollmentUi::urlExport($eDate)), 'une liste vide : pas d\'export');
 		$this->assertFalse(str_contains($list, 'data-copy-selector'), 'sans adresse publique, rien à copier');
-		$this->assertTrue(str_contains($ui->getList($eDate, $cDateEnrollment, new \Collection(), 'https://reseau.example.org/zztest/formations/1'), 'id="learning-date-address-'.$eDate['id'].'">https://reseau.example.org/zztest/formations/1</span>'), 'avec elle, le bouton qui la copie');
+		$this->assertTrue(str_contains($ui->getList($eDate, $cDateEnrollment, 'https://reseau.example.org/zztest/formations/1'), 'id="learning-date-address-'.$eDate['id'].'">https://reseau.example.org/zztest/formations/1</span>'), 'avec elle, le bouton qui la copie');
 
 		$eDateOther = $this->createDate($eDate['course'], NULL);
 		$this->enroll($this->createPerson(), $eDate);
 
-		$scope = $ui->getDateFilter($eDate, DateLib::getByCourse($eDate['course']));
+		$this->actAs($this->eUserAdmin);
 
-		$this->assertTrue(str_contains($scope, 'href="'.DateEnrollmentUi::urlList($eDateOther).'"'), 'deux dates : le lien qui mène à l\'autre date');
+		$chip = $ui->getDateChip($eDate, DateLib::getByCourse($eDate['course']));
+
+		$this->assertTrue(str_contains($chip, 'href="'.DateEnrollmentUi::urlList($eDateOther).'"'), 'deux dates : le lien qui mène à l\'autre date');
 
 		$eDate = $this->getCounts($eDate);
 		$cDateEnrollment = DateEnrollmentLib::getByDate($eDate);
-		DateEnrollmentLib::fillLosesLessons($eDate['course'], $cDateEnrollment);
-		CommunityLib::fillRefunded($cDateEnrollment);
-		CommunityLib::fillPaidSale($cDateEnrollment);
-		ObjectiveAnswerLib::fillDate($eDate, $cDateEnrollment);
-		DateEnrollmentLib::fillPersonalColumns($eDate, $cDateEnrollment);
-		$list = $ui->getListRecord($eDate, DateLib::getByCourse($eDate['course']), $cDateEnrollment).$ui->getList($eDate, $cDateEnrollment, new \Collection(), '');
+		DateEnrollmentLib::fillList($eDate, $cDateEnrollment);
+		$list = $ui->getList($eDate, $cDateEnrollment, '');
 
-		$this->assertTrue(str_contains($list, DateEnrollmentUi::urlExport($eDate)), 'une liste qui a des lignes : l\'export');
+		$this->assertTrue(str_contains($list, 'href="'.DateEnrollmentUi::urlExport($eDate).'"'), 'une liste qui a des lignes : l\'export');
 		$this->assertEquals(1, substr_count($list, 'href="/learning/dateEnrollment:cancelByCommunity?id='), 'l\'annulation par le réseau sur la ligne qui s\'annule');
 
 	}
@@ -1243,7 +1238,7 @@ class DateEnrollmentTest extends LearningNetworkFixtureTest {
 		$this->assertEquals('REPEATABLE-READ', $isolation, 'niveau d\'isolation de la base');
 
 		// Les processus fils ne voient que ce qui est validé : on sort de la transaction du test.
-		Course::model()->rollBack();
+		Course::model()->closeTestTransaction();
 
 		$eCourse = new Course();
 
@@ -1285,15 +1280,14 @@ class DateEnrollmentTest extends LearningNetworkFixtureTest {
 
 			}
 
-			Course::model()->beginTransaction();
+			Course::model()->openTestTransaction();
 
 		}
 
 	}
 
 	/**
-	 * Lance A puis, une seconde après, l'autre personne, chacun dans son processus, et rend le temps
-	 * que la seconde a passé dans `create()`.
+	 * Inscrit A, puis l'autre personne avant que A ait validé, et rend le temps que la seconde a passé dans `create()`.
 	 */
 	private function race(Date $eDate, \user\User $eUserA, \user\User $eUserB, bool $witness): float {
 
@@ -1301,50 +1295,16 @@ class DateEnrollmentTest extends LearningNetworkFixtureTest {
 			.'$e = \\learning\\DateEnrollmentLib::getCreateElement(\\learning\\DateLib::getById('.$eDate['id'].'), \\user\\ConnectionLib::getOnline());'
 			.'$e["id"] = NULL; $e["structure"] = new \\structure\\Structure(); $e["trainee"] = \\learning\\DateEnrollment::FARMER; $e["committedAt"] = \\Clock::datetime();';
 
-		$codeA = sprintf($load, $eUserA['id'])
-			.'\\learning\\DateEnrollment::model()->beginTransaction();'
-			.'\\learning\\DateEnrollmentLib::create($e);'
-			.'sleep(3);'
-			.'\\learning\\DateEnrollment::model()->commit();';
+		$write = '\\learning\\DateEnrollmentLib::create($e);';
 
-		$codeB = sprintf($load, $eUserB['id'])
-			.($witness ? '\\learning\\DateEnrollment::model()->beginTransaction();' : '')
-			.'\\learning\\DateEnrollment::model()->whereDate('.$eDate['id'].')->count();'
-			.'$t = microtime(TRUE);'
-			.'\\learning\\DateEnrollmentLib::create($e);'
-			.($witness ? '\\learning\\DateEnrollment::model()->commit();' : '')
-			.'echo "WAIT:", microtime(TRUE) - $t;';
-
-		$processA = $this->spawn($codeA);
-
-		sleep(1);
-
-		$processB = $this->spawn($codeB);
-
-		$outputB = $this->finish($processB);
-		$this->finish($processA);
-
-		$this->assertTrue(preg_match('/WAIT:([0-9.]+)/', $outputB, $match) === 1, 'le second processus a rendu son attente : '.$outputB);
-
-		return (float)($match[1] ?? 0);
-
-	}
-
-	/**
-	 * Le code du processus voyage par l'environnement, pas par la commande : celle-ci ne se compose
-	 * alors que de littéraux, ce que `ShellCommandSentinel` exige de tout `proc_open()`.
-	 */
-	private function spawn(string $code): array {
-
-		$process = proc_open(
-			['php', 'framework/lime.php', '-e', 'dev', '-r', 'eval(getenv(\'DATE_ENROLLMENT_RACE\'));'],
-			[1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-			$pipes,
-			LIME_DIRECTORY,
-			['DATE_ENROLLMENT_RACE' => $code] + getenv()
+		return $this->playRace(
+			sprintf($load, $eUserA['id']),
+			$write,
+			sprintf($load, $eUserB['id'])
+				.($witness ? '\\learning\\DateEnrollment::model()->beginTransaction();' : '')
+				.'\\learning\\DateEnrollment::model()->whereDate('.$eDate['id'].')->count();',
+			$write.($witness ? '\\learning\\DateEnrollment::model()->commit();' : '')
 		);
-
-		return [$process, $pipes];
 
 	}
 
@@ -1449,20 +1409,6 @@ class DateEnrollmentTest extends LearningNetworkFixtureTest {
 			[$_GET, $_POST, $_REQUEST] = [$getInitial, $postInitial, $requestInitial];
 			$requestMethod->setValue(NULL, $requestMethodInitial);
 		}
-
-	}
-
-	private function finish(array $spawned): string {
-
-		[$process, $pipes] = $spawned;
-
-		$output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		return $output;
 
 	}
 

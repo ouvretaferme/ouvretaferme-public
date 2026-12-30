@@ -4,8 +4,8 @@ namespace selling;
 /**
  * Le contact et les trois adresses des documents, comme l'adresse de facturation électronique, n'appartiennent
  * qu'au professionnel. Un client qui passe au particulier les perd (`CustomerLib::update()`), qu'il passe par le
- * formulaire ou par l'API, et un retour au professionnel les retrouve vides. Un particulier créé par l'API ne les
- * reçoit pas, même quand le corps les porte.
+ * formulaire ou par l'API, et un retour au professionnel les retrouve vides. L'API refuse de créer un particulier avec
+ * l'un d'eux.
  *
  * Tout s'annule avec la transaction de la méthode.
  *
@@ -124,18 +124,22 @@ class CustomerPrivateProFieldsTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * Le corps complet qu'exige l'API, à la création comme à la modification, avec les cinq champs remplis :
-	 * `convertProperties()` ignore ce que la liste de la catégorie ne construit pas.
+	 * Le corps complet qu'exige l'API. Une modification qui passe au particulier porte les cinq champs tels qu'elle les a
+	 * lus, et une création de particulier les refuse remplis : elle passe un `$values` vide. Les noms sont ceux de la
+	 * catégorie, un autre étant refusé (`CustomerReplacedApi`).
 	 */
-	private function getBody(string $category): array {
+	private function getBody(string $category, array $values = self::VALUES): array {
 
 		$country = $this->eStructure['legalCountry']['id'];
 
-		return [
+		return match($category) {
+			Customer::PRIVATE => ['firstName' => 'Jeanne', 'lastName' => 'API '.uniqid()],
+			Customer::PRO => ['commercialName' => 'TEST API société '.uniqid()],
+		} + [
 			'category' => $category,
-			'firstName' => 'Jeanne',
-			'lastName' => 'API '.uniqid(),
-			'commercialName' => 'TEST API société '.uniqid(),
+			'firstName' => NULL,
+			'lastName' => NULL,
+			'commercialName' => NULL,
 			'name' => NULL,
 			'legalName' => NULL,
 			'deliveryCountry' => $country,
@@ -158,7 +162,7 @@ class CustomerPrivateProFieldsTest extends \catalog\CatalogFixtureTest {
 			'discount' => 0,
 			'groups' => [],
 			'color' => NULL,
-		] + self::VALUES;
+		] + $values;
 
 	}
 
@@ -174,11 +178,95 @@ class CustomerPrivateProFieldsTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	public function testApiCreatePrivateIgnoresFields(): void {
+	/** L'écran ouvre ces champs dès que le type change : ce qui y est saisi s'enregistre avec le nouveau type. */
+	public function testApiBecomingProKeepsFields(): void {
 
-		$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE));
+		$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE, []));
+		$eCustomer = new Customer(['id' => $create['body']['id']]);
+
+		$values = ['electronicAddress' => NULL] + self::VALUES;
+
+		$update = $this->callApi('PUT', 'customer/{id}', body: $values + $this->getBody(Customer::PRO), get: ['id' => $eCustomer['id']]);
+
+		$this->assertEquals(200, $update['status'], json_encode($update['body']));
+		$this->assertEquals($values, array_replace($values, $this->getFields($eCustomer)));
+
+	}
+
+	/** Les groupes sont d'un type : le client n'en change pas tant que les siens ne sont pas réécrits. */
+	public function testApiCategoryAloneRefusedWithGroups(): void {
+
+		$eCustomerGroup = new CustomerGroup([
+			'structure' => $this->eStructure,
+			'name' => 'zzGroupe '.uniqid(),
+			'color' => '#336699',
+			'type' => Customer::PRIVATE,
+		]);
+
+		CustomerGroupLib::create($eCustomerGroup);
+
+		$id = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE, []))['body']['id'];
+
+		// La création par l'API n'écrit pas les groupes, la modification si
+		$groups = $this->callApi('PUT', 'customer/{id}', body: ['properties' => ['groups'], 'groups' => [$eCustomerGroup['id']]], get: ['id' => $id]);
+		$this->assertEquals(200, $groups['status'], json_encode($groups['body']));
+
+		$body = ['category' => Customer::PRO, 'commercialName' => 'zzSociété '.uniqid()];
+		$properties = array_keys($body);
+
+		$update = $this->callApi('PUT', 'customer/{id}', body: ['properties' => $properties] + $body, get: ['id' => $id]);
+
+		$this->assertEquals(400, $update['status'], json_encode($update['body']));
+		$this->assertTrue(str_contains(json_encode($update['body']), 'category.groups'), json_encode($update['body']));
+		$this->assertEquals(Customer::PRIVATE, CustomerLib::getById($id)['type']);
+
+		$update = $this->callApi('PUT', 'customer/{id}', body: ['properties' => [...$properties, 'groups'], 'groups' => []] + $body, get: ['id' => $id]);
+
+		$this->assertEquals(200, $update['status'], json_encode($update['body']));
+		$this->assertEquals(Customer::PRO, CustomerLib::getById($id)['type']);
+
+	}
+
+	/** La cagnotte refuse le type professionnel : le refus porte sur elle, et non sur un nom que l'écran a masqué. */
+	public function testWalletRefusalNamesNoName(): void {
+
+		$create = $this->callApi('POST', 'customer', body: $this->getBody(Customer::PRIVATE, []));
+
+		// Hors build() : une cagnotte se remplit par ses règlements, dont le test n'a que faire
+		Customer::model()->update(new Customer(['id' => $create['body']['id']]), ['wallet' => 12.5]);
+
+		$eCustomer = CustomerLib::getById($create['body']['id']);
+
+		$fw = new \FailWatch();
+
+		$eCustomer->build(['category', 'firstName', 'lastName', 'commercialName'], ['category' => Customer::PRO, 'firstName' => '', 'lastName' => '', 'commercialName' => 'zzSociété'], new \PropertyList('update'));
+
+		$this->assertEquals(1, count($fw->get()), json_encode($fw->get()));
+		$this->assertTrue(str_contains(json_encode($fw->get()), 'category'), json_encode($fw->get()));
+
+	}
+
+	/** Les cinq champs se refusent un par un, et le même envoi passe quand ils sont à null. */
+	public function testApiCreatePrivateRefusesFields(): void {
+
+		$body = $this->getBody(Customer::PRIVATE, []);
+		$count = fn(): int => Customer::model()->whereStructure($this->eStructure)->whereLastName($body['lastName'])->count();
+
+		foreach(self::VALUES as $property => $value) {
+
+			$create = $this->callApi('POST', 'customer', body: [$property => $value] + $body);
+
+			$this->assertEquals([400, ['property_not_written']], [$create['status'], array_column($create['body'], 'code')], $property.' : '.json_encode($create['body']));
+			$this->assertTrue(str_contains($create['body'][0]['message'] ?? '', $property), $property.' : le message nomme le champ');
+
+		}
+
+		$this->assertEquals(0, $count(), 'aucun refus n\'écrit de client');
+
+		$create = $this->callApi('POST', 'customer', body: array_fill_keys(self::PROPERTIES, NULL) + $body);
 
 		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+		$this->assertEquals(1, $count(), 'un seul client est écrit');
 		$this->assertEquals(array_fill_keys(self::PROPERTIES, NULL), $this->getFields(new Customer(['id' => $create['body']['id']])));
 
 	}

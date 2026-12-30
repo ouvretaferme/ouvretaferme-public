@@ -24,16 +24,19 @@ Class AmortizationUi {
 
 	}
 
-	private static function getAmortizationLine(\structure\Structure $eStructure, array $amortization, bool $showExcessColumns, bool $showFiscalNetColumn, bool $showGrossValueDiminutionColumn, bool $showDepreciationColumns = FALSE): string {
+	/** Un sous-total ou un total général n'a pas de mode d'amortissement, un bien en a toujours un. */
+	private static function isTotalLine(array $line): bool {
+		return $line['economicMode'] === '';
+	}
 
-		$isTotalLine = match($amortization['economicMode']) {
-			AssetElement::DEGRESSIVE, AssetElement::LINEAR, AssetElement::WITHOUT => FALSE,
-			default => TRUE,
-		};
+	/** Un rang du registre, `$modes` portant les libellés des modes d'amortissement. La carte du téléphone porte ses totaux par `getTotalCard()`. */
+	private static function getAmortizationLine(\structure\Structure $eStructure, array $amortization, array $modes, bool $showExcessColumns, bool $showFiscalNetColumn, bool $showGrossValueDiminutionColumn, bool $showDepreciationColumns = FALSE): string {
+
+		$isTotalLine = self::isTotalLine($amortization);
 
 		if($isTotalLine === TRUE) {
 
-			$class = '';
+			$class = 'util-table-stack-table-only';
 			$default = NULL;
 
 		} else {
@@ -47,34 +50,40 @@ Class AmortizationUi {
 			$class .= 'row-highlight';
 		}
 
-		if($amortization['id'] !== NULL and $amortization['id'] !== '') {
-
-			$link = \structure\StructureUi::urlConnected('/immobilisation/'.$amortization['id'], $eStructure);
-			$description = '<a href="'.$link.'">'.encode($amortization['description']).'</a>';
-
-		} else {
-
-			$description = encode($amortization['description']);
-
-		}
+		// Les seuls montants d'un bien que la carte garde : les autres se lisent sur sa fiche, et sous le nom de son compte
+		$getCardAmount = fn(string $label, string $amount) => '<td class="util-unit text-end util-table-stack-pair" '.attr('data-label', $label).'>'.$amount.($amount === '' ? '' : '<span class="util-table-stack-card-only">&nbsp;€</span>').'</td>';
 
 		$h = '<tr name="asset-'.$amortization['id'].'" class="'.$class.'">';
-			$h .= '<td>'.$description.'</td>';
-			$h .= '<td class="text-center">';
+
+			if($isTotalLine) {
+				$h .= '<td>'.self::getTotalName($amortization).'</td>';
+			} else {
+
+				$h .= '<td class="util-list-subject">';
+					$h .= '<a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$amortization['id'], $eStructure).'">'.encode($amortization['description']).'</a>';
+					if($amortization['grossValueDiminution'] > 0) {
+						$h .= '<div class="util-annotation">'.AssetUi::getStatus($amortization['asset']).'</div>';
+					}
+				$h .= '</td>';
+				$h .= '<td class="util-table-stack-card-only util-table-stack-block"><span class="util-annotation">'.self::getCardDetails($amortization, $modes).'</span></td>';
+
+			}
+
+			$h .= '<td class="text-center util-table-stack-table-only">';
 				if($amortization['acquisitionDate'] !== NULL) {
 					$h .= \util\DateUi::numeric($amortization['acquisitionDate'], \util\DateUi::DATE);
 				} else if($isTotalLine === FALSE) {
 					$h .= \util\TextUi::none();
 				}
 			$h .= '</td>';
-			$h .= '<td class="text-center">';
+			$h .= '<td class="text-center util-table-stack-table-only">';
 				if($isTotalLine === FALSE) {
 					// Seul le linéaire part de la mise en service (le dégressif part du mois d'acquisition) : ailleurs son absence n'est pas un manque
 					$h .= ($amortization['startDate'] !== NULL) ? \util\DateUi::numeric($amortization['startDate'], \util\DateUi::DATE) : ($amortization['economicMode'] === Asset::LINEAR ? \util\TextUi::none() : '');
 				}
 			$h .= '</td>';
 
-			$h .= '<td class="td-min-content">';
+			$h .= '<td class="td-min-content util-table-stack-table-only">';
 				if($amortization['economicMode'] and $amortization['fiscalMode']) {
 
 					$h .= match($amortization['economicMode']) {
@@ -92,76 +101,189 @@ Class AmortizationUi {
 					};
 				}
 			$h .= '</td>';
-			$h .= '<td class="text-end">'.($amortization['economicMode'] === Asset::WITHOUT ? '' : encode($amortization['duration'])).'</td>';
+			$h .= '<td class="text-end util-table-stack-table-only">'.($amortization['economicMode'] === Asset::WITHOUT ? '' : encode($amortization['duration'])).'</td>';
 
-			$h .= '<td class="util-unit text-end">';
-				if($isTotalLine) {
-					$h .= new RegisterUi()->number($amortization['valueStart'], $default, 2);
-				} else if($amortization['startDate'] < $eStructure['eFinancialYear']['startDate']) {
-					$h .= new RegisterUi()->number($amortization['acquisitionValue'], $default, 2);
-				}
-			$h .= '</td>';
-			$h .= '<td class="util-unit text-end">';
-				if($isTotalLine) {
-					$h .= new RegisterUi()->number($amortization['valueAcquisition'], $default, 2) ;
-				} else if($amortization['startDate'] >= $eStructure['eFinancialYear']['startDate']) {
-					$h .= new RegisterUi()->number($amortization['acquisitionValue'], $default, 2);
-				}
-			$h .= '</td>';
+			if($isTotalLine) {
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['valueStart'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['valueAcquisition'], $default, 2).'</td>';
+			} else {
 
-			$h .= '<td class="util-unit text-end">';
+				$value = $getCardAmount(s("Valeur d'acquisition"), new RegisterUi()->number($amortization['acquisitionValue'], $default, 2));
+				$empty = '<td class="util-table-stack-table-only"></td>';
+
+				$h .= self::isValueAtStart($amortization, $eStructure['eFinancialYear']) ? $value.$empty : $empty.$value;
+
+			}
+
+			$h .= '<td class="util-unit text-end util-table-stack-table-only">';
 				if(round($amortization['economic']['startFinancialYearValue'], 2) > 0) {
 					$h .= new RegisterUi()->number($amortization['economic']['startFinancialYearValue'], $default, 2);
 				}
 			$h .= '</td>';
-			$h .= '<td class="util-unit text-end">';
+			$h .= '<td class="util-unit text-end util-table-stack-table-only">';
 				if(round($amortization['economic']['currentFinancialYearAmortization'], 2) > 0) {
 					$h .= new RegisterUi()->number($amortization['economic']['currentFinancialYearAmortization'], $default, 2);
 				}
 			$h .= '</td>';
-			$h .= '<td class="util-unit text-end">';
+			$h .= '<td class="util-unit text-end util-table-stack-table-only">';
 				if(round($amortization['economic']['endFinancialYearValue'], 2) > 0) {
 					$h .= new RegisterUi()->number($amortization['economic']['endFinancialYearValue'], $default, 2);
 				}
 			$h .= '</td>';
 
 			if($showGrossValueDiminutionColumn) {
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['grossValueDiminution'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['grossValueDiminution'], $default, 2).'</td>';
 			}
 			if($showDepreciationColumns) {
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['depreciation']['startFinancialYearValue'], $default, 2).'</td>';
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['depreciation']['currentFinancialYearDepreciation'], $default, 2).'</td>';
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['depreciation']['currentFinancialYearRecovery'], $default, 2).'</td>';
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['depreciation']['endFinancialYearValue'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['depreciation']['startFinancialYearValue'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['depreciation']['currentFinancialYearDepreciation'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['depreciation']['currentFinancialYearRecovery'], $default, 2).'</td>';
+				$h .= $getCardAmount(s("Dépréciations, cumul fin"), new RegisterUi()->number($amortization['depreciation']['endFinancialYearValue'], $default, 2));
 			}
 
-			$h .= '<td class="util-unit text-end">'.(round($amortization['netFinancialValue'], 2) > 0 ? new RegisterUi()->number($amortization['netFinancialValue'], NULL, 2) : '').'</td>';
+			if(round($amortization['netFinancialValue'], 2) > 0) {
+				$h .= $getCardAmount(s("Valeur nette comptable"), new RegisterUi()->number($amortization['netFinancialValue'], NULL, 2));
+			} else if($isTotalLine or $amortization['grossValueDiminution'] > 0) {
+				$h .= '<td class="util-table-stack-table-only"></td>';
+			} else {
+				// La colonne vide du bureau se lit à côté des autres. Dans la carte, un bien détenu dit que sa valeur est nulle ou négative.
+				$h .= '<td class="util-unit text-end util-table-stack-pair" '.attr('data-label', s("Valeur nette comptable")).'><span class="util-table-stack-card-only">'.\util\TextUi::money(round($amortization['netFinancialValue'], 2)).'</span></td>';
+			}
 
 			if($showExcessColumns) {
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['excess']['startFinancialYearValue'], $default, 2).'</td>';
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['excess']['currentFinancialYearAmortization'], $default, 2).'</td>';
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['excess']['currentFinancialYearRecovery'] ?? 0, $default, 2).'</td>';
-				$h .= '<td class="util-unit text-end">'.new RegisterUi()->number($amortization['excess']['endFinancialYearValue'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['excess']['startFinancialYearValue'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['excess']['currentFinancialYearAmortization'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['excess']['currentFinancialYearRecovery'], $default, 2).'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.new RegisterUi()->number($amortization['excess']['endFinancialYearValue'], $default, 2).'</td>';
 			}
 
 			if($showFiscalNetColumn) {
-				$h .= '<td class="util-unit text-end">'.(round($amortization['fiscalNetValue'], 2) > 0 ? new RegisterUi()->number($amortization['fiscalNetValue'], NULL, 2) : '').'</td>';
+				$h .= '<td class="util-unit text-end util-table-stack-table-only">'.(round($amortization['fiscalNetValue'], 2) > 0 ? new RegisterUi()->number($amortization['fiscalNetValue'], NULL, 2) : '').'</td>';
 			}
-
 
 		$h .= '</tr>';
 
 		return $h;
 	}
 
+	/** Le nom d'un total : le compte et son libellé, ou celui du total général. */
+	private static function getTotalName(array $total): string {
+
+		if($total['accountLabel'] === NULL) {
+			return encode($total['description']);
+		}
+
+		return '<span class="badge badge-reference">'.encode($total['accountLabel']).'</span> '.encode($total['accountDescription']);
+
+	}
+
+	/**
+	 * Le total d'un compte au téléphone, au-dessus de ses biens. Le rang s'écrit deux fois parce que le CSS ne déplace pas
+	 * un rang d'un tableau, dont le total suit les biens au bureau.
+	 */
+	private static function getTotalCard(array $total): string {
+
+		$h = '<tr class="tr-bold util-table-stack-total util-table-stack-card-only">';
+			$h .= '<td class="util-list-subject">'.self::getTotalName($total).'</td>';
+
+			foreach(self::getAmounts($total, $total['valueStart'], $total['valueAcquisition']) as [$label, $amount]) {
+				$h .= '<td class="util-unit text-end util-table-stack-pair" '.attr('data-label', $label).'>'.\util\TextUi::money($amount).'</td>';
+			}
+
+		$h .= '</tr>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les montants d'un rang du registre ou d'un total, chacun sous son nom, sans les nuls. Un montant négatif garde son
+	 * signe. Les deux valeurs nettes se disent même nulles, sauf quand tout ce que porte le rang est sorti dans l'exercice.
+	 * L'ordre est celui des colonnes du registre.
+	 */
+	public static function getAmounts(array $line, float $valueStart, float $valueAcquisition): array {
+
+		$amounts = [
+			'valueStart' => [s("Valeur au début"), $valueStart],
+			'valueAcquisition' => [s("Acquisition ou apport"), $valueAcquisition],
+			'economicStart' => [s("Cumul antérieur"), $line['economic']['startFinancialYearValue']],
+			'economicCurrent' => [s("Dotation de l'exercice"), $line['economic']['currentFinancialYearAmortization']],
+			'economicEnd' => [s("Cumul fin"), $line['economic']['endFinancialYearValue']],
+			'diminution' => [s("Diminution de valeur brute"), $line['grossValueDiminution']],
+			'depreciationStart' => [s("Dépréciations, cumul antérieur"), $line['depreciation']['startFinancialYearValue']],
+			'depreciationCurrent' => [s("Dépréciations, dotation"), $line['depreciation']['currentFinancialYearDepreciation']],
+			'depreciationRecovery' => [s("Dépréciations, reprise"), $line['depreciation']['currentFinancialYearRecovery']],
+			'depreciationEnd' => [s("Dépréciations, cumul fin"), $line['depreciation']['endFinancialYearValue']],
+			'net' => [s("Valeur nette comptable"), round($line['netFinancialValue'], 2)],
+			'excessStart' => [s("Dérogatoires, cumul antérieur"), $line['excess']['startFinancialYearValue']],
+			'excessCurrent' => [s("Dérogatoires, dotation"), $line['excess']['currentFinancialYearAmortization']],
+			'excessRecovery' => [s("Dérogatoires, reprise"), $line['excess']['currentFinancialYearRecovery']],
+			'excessEnd' => [s("Dérogatoires, cumul fin"), $line['excess']['endFinancialYearValue']],
+			'fiscalNet' => [s("Valeur nette fiscale"), round($line['fiscalNetValue'], 2)],
+		];
+
+		$isWhollyDisposed = (round($valueStart + $valueAcquisition - $line['grossValueDiminution'], 2) === 0.0);
+
+		$amounts = array_filter(
+			$amounts,
+			fn(array $amount, string $key) => in_array($key, ['net', 'fiscalNet']) ? ($isWhollyDisposed === FALSE) : (round($amount[1], 2) !== 0.0),
+			ARRAY_FILTER_USE_BOTH
+		);
+
+		return $amounts;
+
+	}
+
+	/** Les caractéristiques d'un bien sous son nom, dans la carte : ses dates, ses modes et sa durée. */
+	private static function getCardDetails(array $amortization, array $modes): string {
+
+		$acquisitionDate = ($amortization['acquisitionDate'] === NULL) ? NULL : \util\DateUi::numeric($amortization['acquisitionDate'], \util\DateUi::DATE);
+		$startDate = ($amortization['startDate'] === NULL) ? NULL : \util\DateUi::numeric($amortization['startDate'], \util\DateUi::DATE);
+
+		$isGrant = $amortization['asset']['isGrant'];
+		$details = [];
+
+		if($isGrant === FALSE and $acquisitionDate !== NULL and $acquisitionDate === $startDate) {
+			$details[] = s("acquis et mis en service le {value}", $acquisitionDate);
+		} else {
+
+			if($acquisitionDate !== NULL) {
+				$details[] = $isGrant ? s("attribuée le {value}", $acquisitionDate) : s("acquis le {value}", $acquisitionDate);
+			}
+
+			if($startDate !== NULL and $startDate !== $acquisitionDate) {
+				$details[] = s("mise en service le {value}", $startDate);
+			}
+
+		}
+
+		$economicMode = $amortization['economicMode'];
+		$fiscalMode = $amortization['fiscalMode'];
+
+		$mode = ($economicMode === Asset::WITHOUT) ? s("sans amortissement") : mb_strtolower($modes[$economicMode]);
+
+		if($fiscalMode !== $economicMode and $fiscalMode !== Asset::WITHOUT) {
+			$mode .= ', '.s("fiscal {value}", mb_strtolower($modes[$fiscalMode]));
+		}
+
+		$details[] = $mode;
+
+		if($economicMode !== Asset::WITHOUT and $amortization['duration']) {
+			$details[] = p("{value} mois", "{value} mois", $amortization['duration']);
+		}
+
+		return implode(' · ', $details);
+
+	}
+
+	/** La valeur d'un bien ouvre l'exercice, ou y entre par une acquisition ou un apport. */
+	public static function isValueAtStart(array $line, \financialYear\FinancialYear $eFinancialYear): bool {
+		return $line['startDate'] < $eFinancialYear['startDate'];
+	}
+
 	public static function addTotalLine(array &$total, array $line, \financialYear\FinancialYear $eFinancialYear): void {
 
-		$isTotalLine = match($line['economicMode']) {
-			AssetElement::LINEAR, AssetElement::WITHOUT => FALSE,
-			default => TRUE,
-		};
-
-		if($isTotalLine) {
+		if(self::isTotalLine($line)) {
 			$total['valueAcquisition'] += $line['valueAcquisition'] ?? 0;
 			$total['valueStart'] += $line['valueStart'] ?? 0;
 		} else if($line['startDate'] >= $eFinancialYear['startDate']) {
@@ -181,6 +303,7 @@ Class AmortizationUi {
 		$total['netFinancialValue'] += $line['netFinancialValue'];
 		$total['excess']['startFinancialYearValue'] += $line['excess']['startFinancialYearValue'];
 		$total['excess']['currentFinancialYearAmortization'] += $line['excess']['currentFinancialYearAmortization'];
+		$total['excess']['currentFinancialYearRecovery'] += $line['excess']['currentFinancialYearRecovery'];
 		$total['excess']['endFinancialYearValue'] += $line['excess']['endFinancialYearValue'];
 		$total['fiscalNetValue'] += $line['fiscalNetValue'];
 
@@ -445,11 +568,12 @@ Class AmortizationUi {
 
 	}
 
-	public function getTBody(\structure\Structure $eStructure, array $amortizations, bool $showExcessColumns, bool $showFiscalNetColumn, bool $showDepreciationColumns = FALSE): string {
+	/** La ligne de total avant toute addition, que `addTotalLine()` remplit. */
+	public static function getEmptyTotalLine(): array {
 
-		$showGrossValueDiminutionColumn = array_find($amortizations, fn($amortization) => $amortization['grossValueDiminution'] > 0) !== NULL;
-
-		$emptyLine = [
+		return [
+			'accountLabel' => NULL,
+			'accountDescription' => NULL,
 			'description' => '',
 			'id' => '',
 			'acquisitionDate' => NULL,
@@ -476,40 +600,57 @@ Class AmortizationUi {
 			'excess' => [
 				'startFinancialYearValue' => 0,
 				'currentFinancialYearAmortization' => 0,
+				'currentFinancialYearRecovery' => 0,
 				'endFinancialYearValue' => 0,
 			],
 			'fiscalNetValue' => 0,
 		];
-		$total = $emptyLine;
-		$generalTotal = $emptyLine;
+
+	}
+
+	/** Les biens du registre, un corps de tableau par compte avec son total, puis celui du total général. */
+	public function getTBody(\structure\Structure $eStructure, array $amortizations, bool $showExcessColumns, bool $showFiscalNetColumn, bool $showDepreciationColumns = FALSE): string {
+
+		$showGrossValueDiminutionColumn = array_find($amortizations, fn($amortization) => $amortization['grossValueDiminution'] > 0) !== NULL;
+
+		// Le describer se reconstruit à chaque appel : ses libellés se lisent une fois pour tout le tableau
+		$modes = AssetUi::p('economicMode')->values;
+		$getLine = fn(array $line) => self::getAmortizationLine($eStructure, $line, $modes, $showExcessColumns, $showFiscalNetColumn, $showGrossValueDiminutionColumn, $showDepreciationColumns);
+
+		$generalTotal = self::getEmptyTotalLine();
 		$generalTotal['description'] = s("Totaux");
 
-		$currentAccountLabel = NULL;
+		$accounts = [];
+
+		foreach($amortizations as $amortization) {
+			$accounts[$amortization['accountLabel']][] = $amortization;
+		}
 
 		$h = '';
 
-		foreach($amortizations as $amortization) {
+		foreach($accounts as $lines) {
 
-			if($currentAccountLabel !== NULL and $amortization['accountLabel'] !== $currentAccountLabel) {
+			$total = self::getEmptyTotalLine();
+			$total['accountLabel'] = $lines[0]['accountLabel'];
+			$total['accountDescription'] = $lines[0]['accountDescription'];
 
-				$h .= self::getAmortizationLine($eStructure, $total, $showExcessColumns, $showFiscalNetColumn, $showGrossValueDiminutionColumn, $showDepreciationColumns);
-				self::addTotalLine($generalTotal, $total, $eStructure['eFinancialYear']);
-				$total = $emptyLine;
+			$body = '';
 
+			foreach($lines as $line) {
+				$body .= $getLine($line);
+				self::addTotalLine($total, $line, $eStructure['eFinancialYear']);
 			}
-			$currentAccountLabel = $amortization['accountLabel'];
-			$total['description'] = $amortization['accountLabel'].' '.$amortization['accountDescription'];
 
-			$h .= self::getAmortizationLine($eStructure, $amortization, $showExcessColumns, $showFiscalNetColumn, $showGrossValueDiminutionColumn, $showDepreciationColumns);
-			self::addTotalLine($total, $amortization, $eStructure['eFinancialYear']);
+			self::addTotalLine($generalTotal, $total, $eStructure['eFinancialYear']);
+
+			$h .= '<tbody>'.self::getTotalCard($total).$body.$getLine($total).'</tbody>';
 
 		}
 
-		self::addTotalLine($generalTotal, $total, $eStructure['eFinancialYear']);
-		$h .= self::getAmortizationLine($eStructure, $total, $showExcessColumns, $showFiscalNetColumn, $showGrossValueDiminutionColumn, $showDepreciationColumns);
-		$h .= self::getAmortizationLine($eStructure, $generalTotal, $showExcessColumns, $showFiscalNetColumn, $showGrossValueDiminutionColumn, $showDepreciationColumns);
+		$h .= '<tbody>'.self::getTotalCard($generalTotal).$getLine($generalTotal).'</tbody>';
 
 		return $h;
+
 	}
 
 	/**
@@ -775,7 +916,10 @@ Class AmortizationUi {
 			$buttons .= '<a href="'.\structure\StructureUi::urlConnected('/asset/csv', $eStructure).'" class="btn btn-outline-primary">'.\Asset::icon('upload').' '.s("Importer un fichier CSV").'</a>';
 		}
 
-		$buttons .= \learning\HelpUi::getButton(\learning\HelpUi::url('immo-definition'));
+		// Sans geste de création, l'aide est seule dans le bloc : elle prend son texte. À côté d'un geste, elle ferme la rangée en pastille.
+		$buttons .= ($buttons === '') ?
+			\learning\HelpUi::getButtonLabel(\learning\HelpUi::url('immo-definition'), s("Lire l'aide sur les immobilisations")) :
+			\learning\HelpUi::getButton(\learning\HelpUi::url('immo-definition'));
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Il n'y a aucune fiche d'immobilisation"),
@@ -810,7 +954,7 @@ Class AmortizationUi {
 		$eFinancialYearLast = $projection['periods'][array_key_last($projection['periods'])];
 
 		$sentences = [
-			s("Chaque dotation suit le plan d'amortissement de la fiche, à partir des amortissements déjà enregistrés. La simulation suppose que jusqu'en {year} aucune immobilisation n'entre ni ne sort de l'actif, qu'aucune n'est dépréciée, que les durées et les modes d'amortissement ne changent pas, que la structure ne passe pas au livre des recettes et que les exercices à venir durent douze mois.", ['year' => substr($eFinancialYearLast['endDate'], 0, 4)]),
+			s("Chaque dotation suit le plan d'amortissement de la fiche, à partir des amortissements déjà enregistrés. La simulation suppose que vos immobilisations, leurs plans et vos exercices ne changent pas jusqu'en {year}.", ['year' => substr($eFinancialYearLast['endDate'], 0, 4)]),
 		];
 
 		if($eFinancialYearFirst->isClosed()) {
@@ -1056,7 +1200,7 @@ Class AmortizationUi {
 
 		$h = '<div class="stick-sm util-overflow-frame">';
 
-			$h .= '<table id="asset-list" class="tr-even tr-hover table-bordered td-sticky-first" '.((int)$highlightedAssetId !== 0 ? ' onrender="DepreciationList.scrollTo('.$highlightedAssetId.');"' : '').'>';
+			$h .= '<table id="asset-list" class="tr-hover table-bordered td-sticky-first util-table-stack util-list-cards util-table-stack-bands" '.((int)$highlightedAssetId !== 0 ? ' onrender="DepreciationList.scrollTo('.$highlightedAssetId.');"' : '').'>';
 
 			$h .= '<thead class="thead-sticky">';
 				$h .= '<tr class="tr-bold">';
@@ -1064,7 +1208,7 @@ Class AmortizationUi {
 					$h .= '<th colspan="2" class="text-center">'.s("Valeur acquisition (€)").'</th>';
 					$h .= '<th colspan="3" class="text-center">'.s("Amortissements économiques (€)").'</th>';
 					if($showDimValBrut) {
-						$h .= '<th rowspan="2" class="text-end">'.s("Dimin. de val. brut. (€)").'</th>';
+						$h .= '<th rowspan="2" class="text-end">'.s("Diminution de valeur brute (€)").'</th>';
 					}
 					if($showDepreciationColumns) {
 						$h .= '<th colspan="4" class="text-center">'.s("Dépréciations (€)").'</th>';
@@ -1103,11 +1247,7 @@ Class AmortizationUi {
 				$h .= '</tr>';
 			$h .= '</thead>';
 
-			$h .= '<tbody>';
-
-				$h .= $this->getTBody($eStructure, $amortizations, $showExcessColumns, $showFiscalNetColumn, $showDepreciationColumns);
-
-			$h .= '</tbody>';
+			$h .= $this->getTBody($eStructure, $amortizations, $showExcessColumns, $showFiscalNetColumn, $showDepreciationColumns);
 
 			$h .= '</table>';
 

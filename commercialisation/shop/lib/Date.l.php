@@ -965,7 +965,8 @@ class DateLib extends DateCrud {
 			$eDate['variations'] = [
 				'sales' => $eDate['sales']['countValid'] - $eDatePrevious['sales']['countValid'],
 				'amount' => ($amountPrevious > 0) ? round(($amount - $amountPrevious) / $amountPrevious * 100, 1) : NULL,
-				'basket' => ($eDatePrevious['sales']['countValid'] > 0) ? round(($eDate->getAverageBasket($hasVat) / $eDatePrevious->getAverageBasket($hasVat) - 1) * 100, 1) : NULL,
+				// Des ventes valides toutes à 0 € font un panier moyen nul, qui ne se divise pas
+				'basket' => ($amountPrevious > 0) ? round(($eDate->getAverageBasket($hasVat) / $eDatePrevious->getAverageBasket($hasVat) - 1) * 100, 1) : NULL,
 			];
 
 		}
@@ -1067,6 +1068,27 @@ class DateLib extends DateCrud {
 
 		Date::model()->beginTransaction();
 
+			// La ligne En continu est seule dans sa boutique, et rien en base ne l'impose : `build()` l'a jugé hors de
+			// la transaction (`Date::properties()`, étape `unique`), et deux envois simultanés l'y auraient passé tous
+			// les deux. Le verrou de la boutique précède toute lecture de la transaction : la relecture voit la ligne
+			// qu'un envoi passé avant lui a validée, sans rien verrouiller elle-même (voir `createCollection()`)
+			if($e['deliveryDate'] === NULL) {
+
+				ShopLib::lock($e['shop']);
+
+				if(
+					Date::model()
+						->whereShop($e['shop'])
+						->whereDeliveryDate(NULL)
+						->exists()
+				) {
+					Date::model()->commit();
+					Date::fail('continuous.unique');
+					return;
+				}
+
+			}
+
 			Date::model()->insert($e);
 
 			if($e['source'] === 'date-direct') {
@@ -1085,9 +1107,39 @@ class DateLib extends DateCrud {
 
 	}
 
-	public static function createCollection(\Collection $cDate): void {
+	/**
+	 * Les jours déjà pris ont été écartés hors de la transaction (`prepareCollection()`), et rien en base
+	 * n'interdit deux livraisons le même jour : deux envois simultanés du même panneau poseraient chaque jour
+	 * deux fois. Ils se relisent sous le verrou de la boutique, et un jour pris entre-temps refuse la série.
+	 *
+	 * La relecture ne verrouille rien : sur des jours libres, un `for-update` retiendrait l'intervalle de l'index
+	 * jusqu'à la boutique suivante, et deux boutiques voisines se bloqueraient l'une l'autre. Un appelant qui a déjà
+	 * ouvert sa transaction prend donc le verrou de la boutique avant toute lecture, sans quoi celle-ci rendrait les
+	 * jours tels qu'ils étaient à la première.
+	 *
+	 * `$failOccupied` nomme le refus d'un jour pris entre-temps, dans les mots de l'écran qui pose la série.
+	 */
+	public static function createCollection(\Collection $cDate, string $failOccupied = 'dates.occupied'): void {
+
+		if($cDate->empty()) {
+			return;
+		}
+
+		$eShop = $cDate->first()['shop'];
 
 		Date::model()->beginTransaction();
+
+			ShopLib::lock($eShop);
+
+			$datesOccupied = self::getOccupiedByShop($eShop, $cDate->getColumn('deliveryDate'));
+
+			// La série se pose entière ou pas du tout : l'appelant lit l'identifiant de chaque date qu'il a passée
+			// (`\amap\DistributionLib::createCollection()`), et un jour retiré en silence lui reviendrait sans identifiant
+			if($datesOccupied !== []) {
+				Date::model()->commit();
+				Date::fail($failOccupied);
+				return;
+			}
 
 			foreach($cDate as $eDate) {
 				self::create($eDate);
@@ -1097,30 +1149,49 @@ class DateLib extends DateCrud {
 
 	}
 
+	/**
+	 * Le tableau des modes de livraison se réécrit entier : il se relit sous le verrou de la date, sans quoi
+	 * deux interrupteurs basculés en même temps partiraient du même tableau et le second effacerait le premier.
+	 */
 	public static function updatePoint(Date $eDate, Point $ePoint, bool $status, \Collection $ccPoint): void {
 
-		$points = $eDate['points'];
+		Date::model()->beginTransaction();
 
-		if($status) {
-			if(in_array($ePoint['id'], $points) === FALSE) {
-				$points[] = $ePoint['id'];
+			if(Date::model()->reloadForUpdate($eDate, ['points']) === FALSE) {
+				Date::model()->commit();
+				throw new \NotExistsAction('shop\Date #'.$eDate['id']);
 			}
-		} else {
-			array_delete($points, $ePoint['id']);
-		}
 
-		if(array_intersect($points, $ccPoint->getIds()) === []) {
-			Date::fail('points.check');
-			return;
-		}
+			$points = $eDate['points'];
 
-		if($points !== $eDate['points']) {
+			if($status) {
+				if(in_array($ePoint['id'], $points) === FALSE) {
+					$points[] = $ePoint['id'];
+				}
+			} else {
 
-			$eDate['points'] = $points;
+				array_delete($points, $ePoint['id']);
 
-			Date::model()->update($eDate, $eDate->extracts(['points']));
+				// Une clé manquante au milieu écrirait un objet JSON, que `JSON_CONTAINS` ne lit pas comme la liste des modes
+				$points = array_values($points);
 
-		}
+			}
+
+			if(array_intersect($points, $ccPoint->getIds()) === []) {
+				Date::model()->commit();
+				Date::fail('points.check');
+				return;
+			}
+
+			if($points !== $eDate['points']) {
+
+				$eDate['points'] = $points;
+
+				Date::model()->update($eDate, $eDate->extracts(['points']));
+
+			}
+
+		Date::model()->commit();
 
 	}
 
@@ -1136,21 +1207,37 @@ class DateLib extends DateCrud {
 
 		Date::model()->beginTransaction();
 
+			// Lu sous verrou avant l'écriture : un jour ou des catalogues renvoyés tels quels ne touchent ni aux ventes ni aux
+			// produits choisis un par un
+			$eDateStored = Date::model()
+				->select('deliveryDate', 'catalogs')
+				->whereId($e)
+				->getForUpdate();
+
+			$isDeliveryMoved = (
+				in_array('deliveryDate', $properties) and
+				$e['deliveryDate'] !== NULL and
+				$eDateStored['deliveryDate'] !== $e['deliveryDate']
+			);
+
+			$isCatalogChanged = (
+				in_array('catalogs', $properties) and
+				$e['catalogs'] !== NULL and
+				(
+					array_diff($e['catalogs'], $eDateStored['catalogs'] ?? []) !== [] or
+					array_diff($eDateStored['catalogs'] ?? [], $e['catalogs']) !== []
+				)
+			);
+
 			parent::update($e, $properties);
 
 			// Une date qui prend un catalogue ne garde pas en double les produits choisis un par un qu'il
 			// contient : le catalogue les vend à leur place, avec son stock
-			if(
-				in_array('catalogs', $properties) and
-				$e['catalogs'] !== NULL
-			) {
+			if($isCatalogChanged) {
 				\catalog\OfferLib::deleteCollection(\catalog\OfferLib::getDirectInCatalogs($e, $e['catalogs']));
 			}
 
-			if(
-				in_array('deliveryDate', $properties) and
-				$e['deliveryDate'] !== NULL
-			) {
+			if($isDeliveryMoved) {
 				SaleLib::updateDeliveredAtByDate($e);
 			}
 
@@ -1158,36 +1245,51 @@ class DateLib extends DateCrud {
 
 	}
 
+	/**
+	 * Le tableau des catalogues se réécrit entier, comme celui des modes de livraison (`updatePoint()`) : deux
+	 * producteurs qui ouvrent leur catalogue sur la même date en même temps partiraient sinon du même tableau.
+	 */
 	public static function updateCatalog(Date $eDate, \catalog\Catalog $eCatalog, bool $status): void {
 
-		$catalogs = $eDate['catalogs'];
+		Date::model()->beginTransaction();
 
-		if($status) {
-			if(in_array($eCatalog['id'], $catalogs) === FALSE) {
-				$catalogs[] = $eCatalog['id'];
+			if(Date::model()->reloadForUpdate($eDate, ['catalogs']) === FALSE) {
+				Date::model()->commit();
+				throw new \NotExistsAction('shop\Date #'.$eDate['id']);
 			}
-		} else {
-			array_delete($catalogs, $eCatalog['id']);
-		}
 
-		if($catalogs !== $eDate['catalogs']) {
+			$catalogs = $eDate['catalogs'];
 
-			$eDate['catalogs'] = array_merge($catalogs);
+			if($status) {
+				if(in_array($eCatalog['id'], $catalogs) === FALSE) {
+					$catalogs[] = $eCatalog['id'];
+				}
+			} else {
+				array_delete($catalogs, $eCatalog['id']);
+			}
 
-			Date::model()
-				->select(['catalogs'])
-				->update($eDate);
+			if($catalogs !== $eDate['catalogs']) {
 
-		}
+				$eDate['catalogs'] = array_merge($catalogs);
+
+				Date::model()
+					->select(['catalogs'])
+					->update($eDate);
+
+			}
+
+		Date::model()->commit();
 
 	}
 
+	/** Une livraison passée garde les catalogues qu'elle a servis, comme quand un catalogue est dissocié (`RangeLib::dissociate()`). */
 	public static function deleteCatalogsByShop(Shop $eShop, \Collection $cCatalog): void {
 
 		foreach($cCatalog as $eCatalog) {
 
 			Date::model()
 				->whereShop($eShop)
+				->where('deliveryDate IS NULL OR deliveryDate >= CURRENT_DATE')
 				->where('JSON_CONTAINS(catalogs, \''.$eCatalog['id'].'\')')
 				->update([
 					'catalogs' => new \Sql(Date::model()->pdo()->api->jsonRemove('catalogs', $eCatalog['id']))
@@ -1197,24 +1299,40 @@ class DateLib extends DateCrud {
 
 	}
 
+	/**
+	 * Une commande prend la date sous verrou avant d'écrire sa vente (`SaleLib::createForShop()`) : les ventes
+	 * se comptent donc derrière le verrou de la date, et une commande passée pendant la suppression attend
+	 * qu'elle se termine, puis trouve la date disparue.
+	 */
 	public static function delete(Date $e): void {
 
-		if(\selling\Sale::model()
-			->whereShopDate($e)
-			->exists()) {
-			throw new \NotExpectedAction('Existing sales.');
-		}
-
-		// La distribution d'une AMAP se retire du calendrier, elle ne se supprime pas : la ligne porte le
-		// créneau du collectif et les dates d'envoi de ses e-mails, que la date de boutique ne sait pas
-		// reprendre. `deleteCollection()` boucle ici, le geste groupé reçoit donc la même garde.
-		if(\amap\Distribution::model()
-			->whereShopDate($e)
-			->exists()) {
-			throw new \NotExpectedAction('Existing distribution.');
-		}
-
 		Date::model()->beginTransaction();
+
+			if(Date::model()->reloadForUpdate($e, ['status']) === FALSE) {
+				Date::model()->commit();
+				throw new \NotExistsAction('shop\Date #'.$e['id']);
+			}
+
+			if(\selling\Sale::model()
+				->whereShopDate($e)
+				->option('for-update')
+				->exists()) {
+				Date::model()->commit();
+				throw new \NotExpectedAction('Existing sales.');
+			}
+
+			// La date d'une distribution d'AMAP ne se supprime pas d'ici : la distribution porte les livraisons, les
+			// paniers et les permanences du collectif. Vide, elle part avec sa date par
+			// `\amap\DistributionLib::deleteEmptyCollection()`, qui l'efface d'abord. `deleteCollection()` boucle ici, le
+			// geste groupé reçoit donc la même garde.
+			// Lecture simple : une distribution naît dans la transaction qui crée sa date, que le verrou ci-dessus
+			// tient déjà, et un verrou de plus inverserait l'ordre de `DistributionLib::updateShopDate()`
+			if(\amap\Distribution::model()
+				->whereShopDate($e)
+				->exists()) {
+				Date::model()->commit();
+				throw new \NotExpectedAction('Existing distribution.');
+			}
 
 			\catalog\Offer::model()
 				->whereDate($e)
@@ -1392,7 +1510,7 @@ class DateLib extends DateCrud {
 		self::loadSales($eShop, $eDate, $eStructureSelected, $sort, $page, $sales, $eStructureBound);
 
 		$eDate['cCatalog'] = $eDate['catalogs'] ?
-			\catalog\CatalogLib::getByIds($eDate['catalogs']) :
+			\catalog\CatalogLib::getByIds($eDate['catalogs'], ['structure' => \structure\StructureElement::getSelection()] + \catalog\Catalog::getSelection()) :
 			new \Collection();
 
 		$cOffer = \catalog\OfferLib::getByDate($eDate);
@@ -1414,7 +1532,7 @@ class DateLib extends DateCrud {
 
 		if($eShop['shared']) {
 
-			$eDate['cStructure'] = $eShop['cShare']->getColumnCollection('structure', index: 'structure');
+			$eDate['cStructure'] = $eDate->getShares($eShop['cShare'])->getColumnCollection('structure', index: 'structure');
 
 			if($eDate['eStructureSelected']->notEmpty()) {
 				$cOffer->filter(fn($eProduct) => $eProduct['structure']->is($eDate['eStructureSelected']));
@@ -1763,7 +1881,7 @@ class DateLib extends DateCrud {
 	public static function end(): void {
 
 		// Seule la liste se lit sur tout le parc, et chaque date se relit puis se traite sous sa structure
-		// (`runInStructure()`)
+		// (`runInStructurePass()`)
 		$cDateEnded = Date::model()
 			->select(['id', 'structure'])
 			->whereDeliveryDate('!=', NULL)
@@ -1772,7 +1890,7 @@ class DateLib extends DateCrud {
 			->getCollection();
 
 		foreach($cDateEnded as $eDateEnded) {
-			\structure\StructureLib::runInStructure($eDateEnded['structure'], migrate: FALSE, closure: fn() => self::endDate($eDateEnded));
+			\structure\StructureLib::runInStructurePass($eDateEnded['structure'], 'shop/cron/delivery:email #'.$eDateEnded['id'], migrate: FALSE, closure: fn() => self::endDate($eDateEnded));
 		}
 
 	}
@@ -1967,7 +2085,7 @@ class DateLib extends DateCrud {
 	public static function finish(): void {
 
 		// Seule la liste se lit sur tout le parc, et chaque date se relit puis se ferme sous sa structure
-		// (`runInStructure()`)
+		// (`runInStructurePass()`)
 		$cDateFinished = Date::model()
 			->select(['id', 'structure'])
 			->whereDeliveryDate('<', new \Sql('CURRENT_DATE'))
@@ -1976,7 +2094,7 @@ class DateLib extends DateCrud {
 			->getCollection();
 
 		foreach($cDateFinished as $eDateFinished) {
-			\structure\StructureLib::runInStructure($eDateFinished['structure'], migrate: FALSE, closure: fn() => self::finishDate($eDateFinished));
+			\structure\StructureLib::runInStructurePass($eDateFinished['structure'], 'shop/cron/delivery:finish #'.$eDateFinished['id'], migrate: FALSE, closure: fn() => self::finishDate($eDateFinished));
 		}
 
 	}

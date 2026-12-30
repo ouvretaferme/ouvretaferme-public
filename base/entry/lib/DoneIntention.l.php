@@ -27,8 +27,8 @@ namespace entry;
  *
  * Les méthodes de travail, le matériel et la description se choisissent sous la ligne qui coche, comme sous
  * l'intervention saisie par le « + » (HN-B60, `InterventionIntentionLib`). Une intervention prévue les montre tels
- * qu'elle les porte, comme « Modifier une intervention » les montre cochés, et ne change que ce que la personne
- * touche (`getDetailProperties()`, HN-B62).
+ * qu'elle les porte, sauf le matériel qu'elle retire, qui ne s'y montre pas et y reste, et ne change que ce que la
+ * personne touche (`getDetailProperties()`, HN-B62).
  *
  * Annuler remet à faire celles qui étaient prévues, si elles sont restées dans l'état où la coche les a
  * laissées (`\series\TaskLib::updateTodoIfLeft()`), puis retire le temps écrit avec chacune, et supprime celles
@@ -494,6 +494,12 @@ class DoneIntentionLib extends IntentionLib {
 
 		$minutes = $reading['complements']['duration'];
 
+		// Une phrase ne dit ni le produit, ni la dose, ni la surface : un traitement incomplet se refuse dès la lecture,
+		// il se complète à sa coche, au planning ou dans sa série. Celui qui se crée l'est par `build()`.
+		if($created === FALSE) {
+			\series\TaskLib::validateDoneComplete($cTask);
+		}
+
 		$properties = $created ? [] : self::getDetailProperties($answers);
 
 		if($properties !== []) {
@@ -521,10 +527,8 @@ class DoneIntentionLib extends IntentionLib {
 			'minutes' => is_int($minutes) ? $minutes : NULL,
 			'created' => $created,
 			'properties' => $properties,
-			// Le matériel que porte une intervention cochée se montre même hors de l'action, comme son formulaire le
-			// garde (`ToolLib::getForWork()`).
 			'cMethod' => \work\MethodLib::getForWork($eStructure, $eAction),
-			'cTool' => \work\ToolLib::getForWork($eStructure, $eAction, array_merge(...array_values($cTask->getColumn('tools')))),
+			'cTool' => self::getTools($eStructure, $eAction, $cTask),
 			'methods' => $shown['methods'],
 			'tools' => $shown['tools'],
 			'toolsChosen' => in_array('tool', $answers['chosen'], TRUE),
@@ -533,6 +537,29 @@ class DoneIntentionLib extends IntentionLib {
 		];
 
 		$reading['outcome'] = EntryLib::WRITE;
+
+	}
+
+	/**
+	 * Les puces du matériel. Celui que pose une intervention cochée se montre même hors de l'action, comme son formulaire le
+	 * garde (`ToolLib::getForWork()`). Celui que l'une d'elles retire ne s'y propose pas : elle ne l'emploie pas, et sa puce
+	 * n'y changerait rien.
+	 */
+	private static function getTools(\structure\Structure $eStructure, \work\Action $eAction, \Collection $cTask): \Collection {
+
+		$toolsLaid = [];
+		$toolsRemoved = [];
+
+		foreach($cTask as $eTask) {
+
+			$tools = \work\ToolLib::getLaid($eTask);
+
+			$toolsLaid = [...$toolsLaid, ...$tools];
+			$toolsRemoved = [...$toolsRemoved, ...array_diff($eTask['tools'], $tools)];
+
+		}
+
+		return \work\ToolLib::getForWork($eStructure, $eAction, $toolsLaid)->find(fn(\work\Tool $eTool) => in_array($eTool['id'], $toolsRemoved, TRUE) === FALSE);
 
 	}
 
@@ -573,7 +600,8 @@ class DoneIntentionLib extends IntentionLib {
 	 * Ce qu'une intervention cochée reçoit : ce qu'elle porte, moins ce que la personne a décoché de ce que la liste
 	 * montrait retenu, plus ce qu'elle a coché. La description écrite remplace la sienne ; vidée, elle ne retire que
 	 * celle que la liste montrait, et un champ laissé vide sous plusieurs descriptions différentes n'en efface aucune.
-	 * Sur une seule intervention, la liste montre tout ce qu'elle porte : l'écart revient aux jetons.
+	 * Sur une seule intervention, la liste montre tout ce qu'elle porte, sauf le matériel qu'elle retire, que rien ici ne
+	 * décoche : l'écart revient aux jetons.
 	 */
 	private static function getDetailInput(\series\Task $eTask, array $shown, array $answers): array {
 
@@ -597,8 +625,8 @@ class DoneIntentionLib extends IntentionLib {
 	}
 
 	/**
-	 * Ce que la liste montre retenu : les méthodes et le matériel que portent toutes les interventions, et leur
-	 * description quand elles ont la même.
+	 * Ce que la liste montre retenu : les méthodes et le matériel que portent toutes les interventions, sans celui
+	 * qu'elles retirent, et leur description quand elles ont la même.
 	 */
 	private static function getShownDetails(\Collection $cTask): array {
 
@@ -606,7 +634,10 @@ class DoneIntentionLib extends IntentionLib {
 
 		foreach(['methods', 'tools'] as $property) {
 
-			$lists = array_values($cTask->getColumn($property));
+			$lists = array_values(match($property) {
+				'methods' => $cTask->getColumn('methods'),
+				'tools' => $cTask->makeArray(fn(\series\Task $eTask) => \work\ToolLib::getLaid($eTask)),
+			});
 
 			$shown[$property] = array_values((count($lists) === 1) ? $lists[0] : array_intersect(...$lists));
 
@@ -697,7 +728,7 @@ class DoneIntentionLib extends IntentionLib {
 			'category' => ['name', 'fqn'],
 			'plant' => ['name', 'fqn'],
 			'series' => ['name'],
-			'cultivation', 'methods', 'tools', 'description', 'status', 'plannedWeek', 'doneWeek', 'doneDate',
+			'cultivation', 'methods', 'tools', 'toolsQuantity', 'toolsRemoved', 'description', 'status', 'plannedWeek', 'doneWeek', 'doneDate',
 		];
 
 	}
@@ -760,8 +791,8 @@ class DoneIntentionLib extends IntentionLib {
 	/**
 	 * Faites au jour dit et dans leur semaine, avec le temps dit. Pour chacune, ce que l'annulation exige encore
 	 * (`$reading['tasks']`) : `taskLeft`, l'état où la coche la laisse, relu dans la même transaction, pour la
-	 * remettre à faire ; `taskTouched`, l'empreinte de celle qu'elle crée, qui ne part que si rien ne l'a
-	 * changée depuis ; `time`, le temps qu'elle y a écrit, que l'annulation retire ; `detailsLeft` et
+	 * remettre à faire, NULL quand un autre geste l'a faite entre la lecture et la coche ; `taskTouched`,
+	 * l'empreinte de celle qu'elle crée, qui ne part que si rien ne l'a changée depuis ; `time`, le temps qu'elle y a écrit, que l'annulation retire ; `detailsLeft` et
 	 * `detailsWritten`, les méthodes, le matériel ou la description qu'elle a changés sur une prévue, tels qu'ils
 	 * étaient et tels qu'elle les a écrits. Relues entières, pour la réponse et la pastille.
 	 */
@@ -785,7 +816,7 @@ class DoneIntentionLib extends IntentionLib {
 
 				$details[$eTask['id']] = [
 					'detailsLeft' => self::getDetailsLocked($eTask, $properties),
-					'detailsWritten' => $eTask->extracts($properties),
+					'detailsWritten' => self::getDetails($eTask, $properties),
 				];
 
 				if($properties !== []) {
@@ -794,7 +825,9 @@ class DoneIntentionLib extends IntentionLib {
 
 			}
 
-			\series\TaskLib::updateDoneCollection($cTask, NULL, $reading['date']);
+			// Une intervention faite par un autre geste entre la lecture et la coche ne l'est pas par celle-ci :
+			// Annuler ne la remet pas à faire (décidé le 2026-12-18).
+			$idsDone = \series\TaskLib::updateDoneCollection($cTask, NULL, $reading['date'])->getIds();
 
 		}
 
@@ -832,7 +865,7 @@ class DoneIntentionLib extends IntentionLib {
 			}
 
 			$reading['tasks'][$eTask['id']] = [
-				'taskLeft' => $eTask->extracts(['status', 'plannedDate', 'doneWeek', 'harvest']),
+				'taskLeft' => ($created or in_array($eTask['id'], $idsDone, TRUE)) ? $eTask->extracts(['status', 'plannedDate', 'doneWeek', 'harvest']) : NULL,
 				'taskTouched' => $created ? CancelLib::getTouched($eTask) : NULL,
 				'time' => $times[$eTask['id']],
 			] + ($created ? ['detailsLeft' => [], 'detailsWritten' => []] : $details[$eTask['id']]);
@@ -853,12 +886,28 @@ class DoneIntentionLib extends IntentionLib {
 			return [];
 		}
 
-		return \series\Task::model()
-			->select($properties)
+		return self::getDetails(\series\Task::model()
+			->select([...$properties, 'toolsQuantity', 'toolsRemoved'])
 			->whereId($eTask['id'])
 			->option('for-update')
-			->get()
-			->extracts($properties);
+			->get(), $properties);
+
+	}
+
+	/**
+	 * Le matériel s'y dit avec son nombre et son retrait (`\work\ToolLib::getUses()`), qui s'écrivent avec lui, et par
+	 * identifiant : le formulaire de l'intervention ne le range pas dans l'ordre où la coche l'écrit.
+	 */
+	private static function getDetails(\series\Task $eTask, array $properties): array {
+
+		$details = $eTask->extracts($properties);
+
+		if(in_array('tools', $properties)) {
+			$details['tools'] = \work\ToolLib::getUses($eTask);
+			ksort($details['tools']);
+		}
+
+		return $details;
 
 	}
 
@@ -940,7 +989,7 @@ class DoneIntentionLib extends IntentionLib {
 
 			$reverted = $value['created'] ?
 				CancelLib::isCreatedBy($eTask, $eUser, [$value['date'] => $timeRemoved], $values['taskTouched']) :
-				self::isLeft($eTask, $values['taskLeft']);
+				($values['taskLeft'] !== NULL and self::isLeft($eTask, $values['taskLeft']));
 
 			if($reverted) {
 
@@ -949,6 +998,7 @@ class DoneIntentionLib extends IntentionLib {
 				$eTaskReverted['detailsLeft'] = $values['detailsLeft'];
 				$eTaskReverted['detailsWritten'] = $values['detailsWritten'];
 				$eTaskReverted['timeRemoved'] = $timeRemoved;
+				$eTaskReverted['taskTouched'] = $values['taskTouched'];
 
 				$cTaskReverted[$eTask['id']] = $eTaskReverted;
 				$time += $timeRemoved;
@@ -982,10 +1032,17 @@ class DoneIntentionLib extends IntentionLib {
 
 		foreach($eTask['detailsWritten'] as $property => $value) {
 
-			if($detailsLocked[$property] === $value) {
-				$eTask[$property] = $eTask['detailsLeft'][$property];
-				$properties[] = $property;
+			if($detailsLocked[$property] !== $value) {
+				continue;
 			}
+
+			if($property === 'tools') {
+				\work\ToolLib::applyUses($eTask, $eTask['detailsLeft']['tools']);
+			} else {
+				$eTask[$property] = $eTask['detailsLeft'][$property];
+			}
+
+			$properties[] = $property;
 
 		}
 
@@ -1030,8 +1087,11 @@ class DoneIntentionLib extends IntentionLib {
 
 			if($cancellation['created']) {
 
-				\series\TaskLib::delete($eTask);
-				$reverted++;
+				// Rejugée sous verrou : une intervention qu'un collègue a complétée depuis reste faite, avec son temps.
+				if(CancelLib::isCreatedBy($eTask, $cancellation['eUser'], [$cancellation['date'] => $eTask['timeRemoved']], $eTask['taskTouched'], lock: TRUE)) {
+					\series\TaskLib::delete($eTask);
+					$reverted++;
+				}
 
 			} else if(\series\TaskLib::updateTodoIfLeft($eTask, $eTask['taskLeft'])) {
 

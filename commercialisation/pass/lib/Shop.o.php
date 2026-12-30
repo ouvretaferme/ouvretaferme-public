@@ -14,38 +14,9 @@ class ShopObserverLib {
 
 		$ePass = PassLib::subscribeFromSale($eSale);
 
-		if($ePass->empty()) {
-			return;
-		}
-
-		NotificationLib::subscribed($ePass);
-
-		// La confirmation au client, que l'observateur de la boutique n'envoie qu'à une commande
-		if($eSale['customer']['email'] !== NULL) {
-
-			$eSale['shopPoint'] = \shop\PointLib::getById($eSale['shopPoint']);
-
-			new \mail\SendLib()
-				->setStructure($eSale['structure'])
-				->setCustomer($eSale['customer'])
-				->setFromName($eSale['structure']['name'])
-				->setTo($eSale['customer']['email'])
-				->setReplyTo(\shop\SaleLib::getStructureEmail($eSale))
-				->setContent(...MailUi::getSubscribedMail($ePass, $eSale))
-				->send();
-
-		}
-
-		// La vente reçue, et non celle que l'abonnement relit : elle porte la boutique et la structure dont l'adresse se
-		// déduit (`\shop\SaleLib::getStructureEmail()`)
-		if($eSale['shop']['emailNewSale']) {
-
-			new \mail\SendLib()
-				->setTo(\shop\SaleLib::getStructureEmail($eSale))
-				->setReplyTo($eSale['customer']['email'])
-				->setContent(...MailUi::getNewStructurePass($ePass, $eSale))
-				->send();
-
+		// La vente reçue, et non celle que l'abonnement relit : elle porte la boutique et la structure que l'annonce lit
+		if($ePass->notEmpty()) {
+			PassLib::announce($ePass, $eSale);
 		}
 
 	}
@@ -59,8 +30,23 @@ class ShopObserverLib {
 		OfferLib::dissociateShop($eShop);
 	}
 
-	public static function getPublicOffers(\shop\Shop $eShop): array {
-		return ['pass' => OfferLib::getPublicByShop($eShop)];
+	// Le client se lit après les offres : la page de la boutique sert aussi les structures qui n'en vendent aucune
+	public static function getPublicOffers(\shop\Shop $eShop, \selling\Customer $eCustomer, \user\User $eUser): array {
+
+		$cOffer = OfferLib::getPublicByShop($eShop);
+
+		if($cOffer->notEmpty()) {
+
+			[, $refusal] = PassLib::getShopCustomer($eCustomer, $eUser, $eShop['structure']);
+
+			if($refusal !== NULL) {
+				return ['pass' => new \Collection()];
+			}
+
+		}
+
+		return ['pass' => $cOffer];
+
 	}
 
 }

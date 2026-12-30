@@ -5,7 +5,7 @@ new AdaptativeView([
 ], function($data, CommunityCommonTemplate $t) {
 
 	$t->tab = 'learning';
-	$t->title = s("Suivi de {value}", $data->eCourse['name']);
+	$t->title = s("Suivi · {value}", $data->eCourse['name']);
 	[$t->mainTitle, $t->mainTabs] = new \learning\ProgressUi()->getTrackHead($data->eCourse, $data->readOnly, $data->withDiffusion);
 	$t->mainTabsFold = TRUE;
 

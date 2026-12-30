@@ -24,8 +24,11 @@ class OrderUi {
 
 		$content .= '<dl class="util-presentation util-presentation-1">';
 
-			$content .= '<dt>'.s("Numéro de client").'</dt>';
-			$content .= '<dd>'.$eCustomer['id'].'</dd>';
+			// Le numéro de la fiche client, celui que la structure imprime sur ses factures
+			if($eCustomer['number'] !== NULL) {
+				$content .= '<dt>'.s("Numéro de client").'</dt>';
+				$content .= '<dd>'.encode($eCustomer['number']).'</dd>';
+			}
 
 			$content .= '<dt>'.s("Compte client").'</dt>';
 			$content .= '<dd>'.encode($eCustomer->getName()).'</dd>';
@@ -34,41 +37,31 @@ class OrderUi {
 		$content .= '<br/>';
 		$content .= $back;
 
-		return \main\DesignUi::getVignette('div', \structure\StructureUi::getRealLogo($eStructure, '10rem'), '<div>'.$content.'</div>');
+		return \main\DesignUi::getVignette('div', $this->getSellerLogo($eStructure, '10rem'), '<div>'.$content.'</div>');
 
 	}
 
 	public function getPro(\Collection $cCustomer): string {
 
-		$h = '<div class="order-pro-grid">';
+		// Au téléphone, plusieurs producteurs se lisent en rangs d'une même liste ; un seul n'en fait pas une et reste une carte
+		$h = '<div class="util-cards util-cards-3'.($cCustomer->count() > 1 ? ' util-cards-rows-sm-down' : '').' mt-2 mb-2">';
 
-		foreach($cCustomer as $eCustomer) {
+			foreach($cCustomer as $eCustomer) {
 
-			$h .= '<a href="/commandes/professionnels/'.$eCustomer['structure']['id'].'" class="order-pro-item">';
+				$details = ['<span class="color-text">'.encode($eCustomer->getName()).'</span>'];
 
-				$h .= '<div class="order-pro-item-vignette">';
-					$h .= \structure\StructureUi::getRealLogo($eCustomer['structure'], '6rem');
-				$h .= '</div>';
-				$h .= '<div class="order-pro-item-content">';
-					$h .= '<h5>';
-						$h .= encode($eCustomer->getName());
-					$h .= '</h5>';
-					$h .= '<h4>';
-						$h .= encode($eCustomer['structure']['name']);
-					$h .= '</h4>';
-					$h .= '<div class="order-pro-item-infos">';
+				if($eCustomer['nSale'] > 0) {
+					$details[] = \util\TextUi::nonBreaking(p("{value} commande", "{value} commandes", $eCustomer['nSale']));
+				}
 
-						if($eCustomer['nSale'] > 0) {
-							$h .= p("{value} commande", "{value} commandes", $eCustomer['nSale']);
-						}
+				// Sans logo, le nom part du bord à toute largeur : d'une carte à l'autre, rien ne s'aligne sur lui
+				$logo = ($eCustomer['structure']['logo'] === NULL) ? '' : \structure\StructureUi::getRealLogo($eCustomer['structure'], '6rem');
 
-					$h .= '</div>';
+				$h .= '<a href="/commandes/professionnels/'.$eCustomer['structure']['id'].'" class="util-deck">';
+					$h .= \main\DesignUi::getDeckHeadVisual($logo, encode($eCustomer['structure']['name']), implode('&nbsp;· ', $details), 'chevron-right');
+				$h .= '</a>';
 
-				$h .= '</div>';
-
-			$h .= '</a>';
-
-		}
+			}
 
 		$h .= '</div>';
 
@@ -76,88 +69,215 @@ class OrderUi {
 
 	}
 
+	/**
+	 * Au téléphone, chaque rang ouvre sa commande. Qui vend en est le sujet, ou la date quand la liste n'a qu'un vendeur,
+	 * nommé une fois en tête (décidé le 2026-12-27).
+	 */
 	public function getSales(\Collection $cSale, string $type, array $sellerTypes): string {
 
-		$h = '<div class="stick-xs util-overflow-xs">';
+		if($cSale->empty()) {
+			return \main\DesignUi::getBlockEmpty(s("Aucune commande"));
+		}
 
-			$h .= '<table class="tr-even">';
+		$hasSeveralSellers = $this->hasSeveralSellers($cSale, $type);
 
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Numéro").'</th>';
-						if($type === Customer::PRIVATE) {
-							$h .= '<th>'.self::getSellerHeader($sellerTypes).'</th>';
-						}
-						$h .= '<th>'.s("Livraison").'</th>';
-						$h .= '<th>'.s("Statut").'</th>';
-						$h .= '<th class="text-center hide-xs-down">'.s("Produits").'</th>';
-						$h .= '<th class="text-end">'.s("Montant").'</th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
+		$h = '<table class="util-table-stack util-table-stack-bands util-list-cards">';
 
-				$h .= '<tbody>';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Numéro").'</th>';
+					if($type === Customer::PRIVATE) {
+						$h .= '<th>'.self::getSellerHeader($sellerTypes).'</th>';
+					}
+					$h .= '<th>'.s("Livraison").'</th>';
+					$h .= '<th>'.s("Statut").'</th>';
+					$h .= '<th class="text-center">'.s("Produits").'</th>';
+					$h .= '<th class="text-end">'.s("Montant").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-					foreach($cSale as $eSale) {
+			$h .= '<tbody>';
 
-						$h .= '<tr class="';
-							if($eSale['preparationStatus'] === Sale::CANCELED) {
-								$h .= 'color-muted ';
-							}
-						$h .= '">';
+				if($type === Customer::PRIVATE and $hasSeveralSellers === FALSE) {
+					$h .= $this->getSellerTitle($cSale->first()['structure'], columns: 6);
+				}
 
-							$h .= '<td class="td-min-content text-center">';
-								$h .= '<a href="/commande/'.$eSale['id'].'" class="btn btn-sm '.($eSale['deliveredAt'] === \Clock::date() ? 'btn-number' : 'btn-outline-number').'">'.($eSale['isAmapMembership'] ? s("Cotisation") : $eSale['document']).'</a>';
-							$h .= '</td>';
+				foreach($cSale as $eSale) {
 
-							if($type === Customer::PRIVATE) {
-								$h .= '<td>';
-									$h .= '<span class="hide-xs-down">'.\structure\StructureUi::getRealLogo($eSale['structure'], '2rem').'&nbsp;&nbsp;</span>';
-									$h .= \structure\StructureUi::websiteLink($eSale['structure']);
-								$h .= '</td>';
-							}
+					$url = self::url($eSale);
 
-							$h .= '<td class="sale-item-delivery">';
-								$h .= '<div>'.self::getDeliveredAt($eSale).'</div>';
-							$h .= '</td>';
-
-							$h .= '<td class="sale-item-status">';
-								$h .= self::getStatus($eSale);
-							$h .= '</td>';
-
-							$h .= '<td class="text-center hide-xs-down">';
-								$h .= $eSale['items'];
-							$h .= '</td>';
-
-							$h .= '<td class="sale-item-price text-end">';
-								$h .= self::getTotal($eSale);
-							$h .= '</td>';
-
-						$h .= '</tr>';
-
+					if($eSale['isAmapMembership']) {
+						$badge = s("Cotisation");
+						$number = $badge;
+					} else {
+						$badge = $eSale['document'];
+						$number = s("n° {number}", ['number' => $eSale['document']]);
 					}
 
-				$h .= '</tbody>';
+					$h .= '<tr'.($eSale['preparationStatus'] === Sale::CANCELED ? ' class="color-muted"' : '').'>';
 
-			$h .= '</table>';
+						$h .= $this->getRowHead(
+							$eSale['structure'], $type, $hasSeveralSellers, 'td-min-content text-center',
+							'<a href="'.$url.'" class="btn btn-sm '.($eSale['deliveredAt'] === \Clock::date() ? 'btn-number' : 'btn-outline-number').' util-table-stack-table-only">'.$badge.'</a>',
+							$number, self::getDeliveredAt($eSale)
+						);
 
-		$h .= '</div>';
+						if($eSale['isAmapMembership']) {
+							$h .= '<td class="sale-item-status">'.self::getMembershipPayment($eSale).'</td>';
+						} else {
+							$h .= self::getStatusCell($eSale, 'td', 'sale-item-status', $eSale->getOwedForCustomer());
+						}
+
+						$h .= '<td class="text-center util-table-stack-table-only">'.$eSale['items'].'</td>';
+
+						// Le glissé avant le montant, et le chevron dans sa cellule : au bureau, qui cache l'un et l'autre, le montant
+						// reste la dernière cellule du rang, celle qui tient le retrait du bord
+						if($type === Customer::PRIVATE) {
+							$h .= $this->getSellerSwipe($eSale['structure']);
+						}
+
+						$h .= '<td class="sale-item-price text-end util-table-stack-action util-table-stack-action-text">';
+							$h .= self::getTotal($eSale);
+							$h .= ' <a href="'.$url.'" class="util-link-cover util-table-stack-card-only">'.\Asset::icon('chevron-right', ['class' => 'color-muted']).'<span class="util-icon-name">'.s("Voir la commande").'</span></a>';
+						$h .= '</td>';
+
+					$h .= '</tr>';
+
+				}
+
+			$h .= '</tbody>';
+
+		$h .= '</table>';
 
 		return $h;
 
 	}
 
-	// L'état d'une commande dans la liste, qui est pour une souscription celui de son abonnement (`\pass\PassLib::fillStatusBySales()`)
-	private static function getStatus(Sale $eSale): string {
+	// Un professionnel lit les commandes d'un seul producteur, que le titre de sa page nomme
+	private function hasSeveralSellers(\Collection $c, string $type): bool {
 
-		if($eSale['isAmapMembership']) {
-			return self::getMembershipPayment($eSale);
+		return (
+			$type === Customer::PRIVATE and
+			count(array_unique($c->getColumnCollection('structure')->getIds())) > 1
+		);
+
+	}
+
+	private function getSellerTitle(\structure\Structure $eStructure, int $columns): string {
+		return '<tr class="tr-title util-table-stack-card-only"><td colspan="'.$columns.'">'.\main\DesignUi::getVignette('span', $this->getSellerLogo($eStructure), '<span>'.encode($eStructure['name']).'</span>').'</td></tr>';
+	}
+
+	// Sans logo, le carré vide du bureau décalerait le nom au téléphone, où rien ne s'aligne sur lui
+	private function getSellerLogo(\structure\Structure $eStructure, string $size = '2rem'): string {
+		return \structure\StructureUi::getRealLogo($eStructure, $size, ($eStructure['logo'] === NULL) ? 'hide-sm-down' : '');
+	}
+
+	/**
+	 * Les trois cellules qu'une commande et une facture ont en commun : le numéro, `$badge` au bureau et `$number` en texte au
+	 * téléphone, qui vend, et la date. Sans vendeur au rang ni date, comme un avoir, le numéro en est le sujet.
+	 */
+	private function getRowHead(\structure\Structure $eStructure, string $type, bool $hasSeveralSellers, string $class, string $badge, string $number, string $date): string {
+
+		// « n° 58 · 30/12/2026 » se lit d'un trait sous le vendeur : la cellule de la date porte alors le numéro
+		if($hasSeveralSellers and $date !== '') {
+			$h = '<td class="'.$class.' util-table-stack-table-only">'.$badge.'</td>';
+		} else {
+			$class .= ($hasSeveralSellers === FALSE and $date === '') ? ' util-list-subject' : ' util-table-stack-muted';
+			$h = '<td class="'.$class.'">'.$badge.'<span class="util-table-stack-card-only">'.$number.'</span></td>';
 		}
 
-		if($eSale['ePassStatus']->notEmpty()) {
-			return \pass\PassUi::getStatus($eSale['ePassStatus']);
+		if($type === Customer::PRIVATE) {
+			$h .= '<td class="'.($hasSeveralSellers ? 'util-list-subject' : 'util-table-stack-table-only').'">';
+				$h .= \main\DesignUi::getVignette('span', $this->getSellerLogo($eStructure), '<span>'.\structure\StructureUi::websiteLink($eStructure, class: 'util-table-row-name').'</span>');
+			$h .= '</td>';
 		}
 
-		return SaleUi::getPreparationStatusForCustomer($eSale);
+		if($date === '') {
+			$h .= '<td></td>';
+		} else if($hasSeveralSellers) {
+			$h .= '<td class="util-table-stack-muted" data-label="'.s("{number} ·", ['number' => $number]).'">'.$date.'</td>';
+		} else {
+			$h .= '<td class="util-list-subject">'.$date.'</td>';
+		}
+
+		return $h;
+
+	}
+
+	// Au téléphone, où le nom de qui vend n'est plus un lien, le glissé du rang mène à son site
+	private function getSellerSwipe(\structure\Structure $eStructure): string {
+
+		if($eStructure['url'] === NULL) {
+			return '';
+		}
+
+		return \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('shop', self::getSellerHeader([$eStructure['type']]), 'secondary', attr('href', $eStructure['url']).' target="_blank"'));
+
+	}
+
+	/**
+	 * La cellule d'état d'une commande dans la liste que lit son client, sur www comme dans son espace de circuitscourts.fr.
+	 * « Livré » ne se lit pas au téléphone quand la date de livraison est arrivée : la date le dit déjà. Une commande se
+	 * marque livrée aussi avant sa date, ou sans date, et le mot se lit alors. Il en décide et non l'état en base, que
+	 * partagent la place d'une formation, payée, et l'abonnement qu'un avoir corrige.
+	 *
+	 * Ce qui reste à régler, `$owed`, suit l'état et se lit à toutes les largeurs. Seul www le donne : l'espace de
+	 * circuitscourts.fr tait le règlement d'une commande (décidé le 2026-10-25).
+	 */
+	public static function getStatusCell(Sale $eSale, string $tag, string $class, ?float $owed = NULL): string {
+
+		$isToldByDate = (
+			$eSale['deliveredAt'] !== NULL and
+			$eSale['deliveredAt'] <= \Clock::date() and
+			$eSale->isCreditNote() === FALSE and
+			SaleUi::getPreparationStatusShown($eSale)[0] === SaleUi::p('preparationStatus')->values[Sale::DELIVERED]
+		);
+
+		// Annulé garde sa pastille au téléphone, où les autres états s'écrivent en texte
+		$badgeClass = ($eSale['preparationStatus'] === Sale::CANCELED) ? '' : 'badge-text-sm-down';
+
+		$status = self::getStatusForCustomer($eSale, $eSale['ePassStatus'], $badgeClass);
+
+		if($owed !== NULL) {
+
+			if($isToldByDate) {
+				$status = '<span class="util-table-stack-table-only">'.$status.'</span>';
+			}
+
+			$status .= ' <span class="badge badge-warning badge-dot">'.s("Reste {value} à régler", self::getOwed($eSale, $owed)).'</span>';
+
+			return '<'.$tag.' class="'.$class.'">'.$status.'</'.$tag.'>';
+
+		}
+
+		return '<'.$tag.' class="'.$class.($isToldByDate ? ' util-table-stack-table-only' : '').'">'.$status.'</'.$tag.'>';
+
+	}
+
+	// Ce qui reste à régler est TTC, et le dit à côté d'un montant hors taxes
+	private static function getOwed(Sale $eSale, float $owed): string {
+
+		$money = \util\TextUi::money($owed);
+
+		return ($eSale['taxes'] === Sale::EXCLUDING and $eSale['hasVat']) ?
+			$money.' '.SaleUi::getTaxes(Sale::INCLUDING) :
+			$money;
+
+	}
+
+	/**
+	 * L'état d'une commande que lit son client, sur www comme dans son espace de circuitscourts.fr : pour une souscription,
+	 * celui de son abonnement (`\pass\PassLib::fillStatusBySales()`), que `$ePass` porte quand la structure est ouverte aux
+	 * abonnements, et sinon celui de la vente. `$class` s'ajoute à la pastille de la vente, et jamais à celle d'un
+	 * abonnement, la même partout où il se lit.
+	 */
+	public static function getStatusForCustomer(Sale $eSale, \pass\Pass $ePass, string $class = ''): string {
+
+		if($ePass->notEmpty()) {
+			return \pass\PassUi::getStatus($ePass);
+		}
+
+		return SaleUi::getPreparationStatusForCustomer($eSale, $class);
 
 	}
 
@@ -182,65 +302,78 @@ class OrderUi {
 
 	}
 
+	/**
+	 * Au téléphone, toucher un rang télécharge la facture, et celle qui ne se télécharge pas encore n'ouvre rien.
+	 */
 	public function getInvoices(\Collection $cInvoice, string $type, array $sellerTypes): string {
 
-		$h = '<div class="stick-xs util-overflow-xs">';
+		if($cInvoice->empty()) {
+			return \main\DesignUi::getBlockEmpty(s("Aucune facture"));
+		}
 
-			$h .= '<table class="tr-even">';
+		$hasSeveralSellers = $this->hasSeveralSellers($cInvoice, $type);
 
-				$h .= '<thead>';
+		$h = '<table class="util-table-stack util-table-stack-bands util-list-cards">';
+
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Numéro").'</th>';
+					if($type === Customer::PRIVATE) {
+						$h .= '<th>'.self::getSellerHeader($sellerTypes).'</th>';
+					}
+					$h .= '<th>'.s("Date").'</th>';
+					$h .= '<th class="text-end">'.s("Montant").'</th>';
+					$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			$h .= '<tbody>';
+
+				if($type === Customer::PRIVATE and $hasSeveralSellers === FALSE) {
+					$h .= $this->getSellerTitle($cInvoice->first()['structure'], columns: 5);
+				}
+
+				foreach($cInvoice as $eInvoice) {
+
+					$number = InvoiceUi::getNumber($eInvoice);
+
 					$h .= '<tr>';
-						$h .= '<th>'.s("Numéro").'</th>';
+
+						$h .= $this->getRowHead(
+							$eInvoice['structure'], $type, $hasSeveralSellers, 'td-min-content',
+							'<span class="badge badge-reference util-table-stack-table-only">'.$number.'</span>',
+							$number, \util\DateUi::numeric($eInvoice['date'])
+						);
+
+						$h .= '<td class="text-end td-min-content util-table-stack-action util-table-stack-action-text">';
+							$h .= SaleUi::getTotal($eInvoice, displayIncludingTaxes: FALSE);
+							// Le client d'un producteur paie TTC, et l'écran étroit ne le redit pas ; HT s'y lit toujours
+							if($eInvoice['taxes'] === Invoice::INCLUDING) {
+								$h .= ' <span class="util-annotation util-table-stack-table-only">'.$eInvoice->getTaxes().'</span>';
+							}
+						$h .= '</td>';
+
 						if($type === Customer::PRIVATE) {
-							$h .= '<th>'.self::getSellerHeader($sellerTypes).'</th>';
+							$h .= $this->getSellerSwipe($eInvoice['structure']);
 						}
-						$h .= '<th>'.s("Date").'</th>';
-						$h .= '<th class="text-end">'.s("Montant").'</th>';
-						$h .= '<th></th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
 
-				$h .= '<tbody>';
+						$h .= '<td class="text-end util-table-stack-action">';
 
-					foreach($cInvoice as $eInvoice) {
-
-						$h .= '<tr>';
-
-							$h .= '<td class="td-min-content">';
-								$h .= '<span class="badge badge-reference">'.InvoiceUi::getNumber($eInvoice).'</span>';
-							$h .= '</td>';
-
-							if($type === Customer::PRIVATE) {
-								$h .= '<td>';
-									$h .= '<span class="hide-xs-down">'.\structure\StructureUi::getRealLogo($eInvoice['structure'], '2rem').'&nbsp;&nbsp;</span>';
-									$h .= \structure\StructureUi::websiteLink($eInvoice['structure']);
-								$h .= '</td>';
+							if($eInvoice->acceptDownload()) {
+								$download = 'href="'.InvoiceUi::customerDownloadUrl($eInvoice).'" data-ajax-download data-waiter';
+								$h .= '<a '.$download.' class="btn btn-outline-primary util-table-stack-table-only">'.\Asset::icon('download').' '.s("Télécharger").'</a>';
+								$h .= '<a '.$download.' class="util-link-cover util-table-stack-card-only">'.\Asset::icon('download').'<span class="util-icon-name">'.s("Télécharger").'</span></a>';
 							}
 
-							$h .= '<td>';
-								$h .= \util\DateUi::numeric($eInvoice['date']);
-							$h .= '</td>';
+						$h .= '</td>';
 
-							$h .= '<td class="text-end td-min-content">';
-								$h .= SaleUi::getTotal($eInvoice);
-							$h .= '</td>';
+					$h .= '</tr>';
 
-							$h .= '<td class="text-end">';
+				}
 
-								if($eInvoice->acceptDownload()) {
-									$h .= '<a href="'.InvoiceUi::customerDownloadUrl($eInvoice).'" data-ajax-download data-waiter class="btn btn-outline-primary">'.\Asset::icon('download').' '.s("Télécharger").'</a> ';
-								}
-							$h .= '</td>';
+			$h .= '</tbody>';
 
-						$h .= '</tr>';
-
-					}
-
-				$h .= '</tbody>';
-
-			$h .= '</table>';
-
-		$h .= '</div>';
+		$h .= '</table>';
 
 		return $h;
 
@@ -276,9 +409,7 @@ class OrderUi {
 
 	protected function getInfosForPro(Customer $eCustomer): string {
 
-		$h = \main\DesignUi::getCallout('info', s("Les coordonnées de votre compte client ont été saisies par la ferme {structure}, contactez la ferme si vous souhaitez les mettre à jour.", ['structure' => encode($eCustomer['structure']['name'])]));
-
-		$h .= '<h3>'.s("Facturation").'</h3>';
+		$h = '<h3>'.s("Facturation").'</h3>';
 
 		$h .= '<div class="util-block stick-xs">';
 			$h .= '<dl class="util-presentation util-presentation-1">';
@@ -327,121 +458,149 @@ class OrderUi {
 			$h .= '<h2>'.$order.'</h2>';
 		}
 
-		$h .= '<div class="util-block stick-xs">';
-			$h .= '<dl class="util-presentation util-presentation-2">';
+		$owed = $own ? $eSale->getOwedForCustomer() : NULL;
 
-				$h .= '<dt>'.($creditNote ? s("Montant de l'avoir") : s("Montant")).'</dt>';
-				$h .= '<dd>';
-					$h .= self::getTotal($eSale, absolute: $creditNote);
-				$h .= '</dd>';
+		$items = '';
 
-				if($eSale['isAmapMembership']) {
+		// Une seule somme se lit en grand, en tête : ce qui reste à régler quand le client doit encore, le montant sinon
+		if($owed !== NULL) {
+			$items .= \main\DesignUi::getRecordItem(s("Reste à régler"), '<span class="util-record-lead">'.self::getOwed($eSale, $owed).'</span>');
+		}
 
-					$h .= '<dt>'.s("Règlement").'</dt>';
-					$h .= '<dd>';
+		// Résilié, l'abonnement doit son prix moins l'avoir des livraisons retirées, comme le dit la tête de sa fiche
+		// (`\pass\PaymentLib::fillSettledByPasses()`), et le prix passe en précision. Le libellé le dit : les articles
+		// commandés, plus bas, gardent leur total d'avant la résiliation
+		if(
+			$ePass->notEmpty() and
+			$ePass['canceledAt'] !== NULL and
+			$ePass['credited'] and
+			$ePass['due'] !== $eSale['priceIncludingVat']
+		) {
+			$items .= \main\DesignUi::getRecordItem(s("Montant après la résiliation"),
+				'<span class="util-record-lead">'.\util\TextUi::money($ePass['due']).'</span>'.
+				'<div class="util-annotation">'.s("{value} avant la résiliation", \util\TextUi::money($eSale['priceIncludingVat'])).'</div>'
+			);
+		} else {
+			$items .= \main\DesignUi::getRecordItem(
+				$creditNote ? s("Montant de l'avoir") : s("Montant"),
+				$this->getRecordTotal($eSale, isLead: $owed === NULL)
+			);
+		}
 
-						if($eSale['cPayment']->notEmpty()) {
-							$h .= \payment\PaymentTransactionUi::getPaymentMethodName($eSale).' ';
-						}
+		if($eSale['isAmapMembership']) {
 
-						$h .= self::getMembershipPayment($eSale);
+			$items .= \main\DesignUi::getRecordItem(s("Règlement"), $this->getRecordPayment($eSale, self::getMembershipPayment($eSale)));
 
-					$h .= '</dd>';
+		} else {
 
-				} else {
+			if($ePass->notEmpty()) {
+				$items .= \main\DesignUi::getRecordItem(s("État de l'abonnement"), \pass\PassUi::getStatus($ePass).\pass\PassUi::getCustomerCanceled($ePass, $own));
+			} else if(
+				$creditNote === FALSE or
+				$eSale['preparationStatus'] === Sale::CANCELED
+			) {
+				$items .= \main\DesignUi::getRecordItem(s("État de la commande"), SaleUi::getPreparationStatusForCustomer($eSale));
+			}
 
-					if($ePass->notEmpty()) {
-						$h .= '<dt>'.s("État de l'abonnement").'</dt>';
-						$h .= '<dd>'.\pass\PassUi::getStatus($ePass).\pass\PassUi::getCustomerCanceled($ePass, $own).'</dd>';
-					} else if(
-						$creditNote === FALSE or
-						$eSale['preparationStatus'] === Sale::CANCELED
-					) {
-						$h .= '<dt>'.s("État de la commande").'</dt>';
-						$h .= '<dd>'.SaleUi::getPreparationStatusForCustomer($eSale).'</dd>';
-					}
+			if($ePassDelivery->notEmpty()) {
+				$items .= \pass\DeliveryUi::getCustomerPresentation($ePassDelivery);
+			} else if($ePassCredited->notEmpty()) {
+				$items .= \pass\PassUi::getCustomerOfferLine($ePassCredited);
+			}
 
-					if($ePassDelivery->notEmpty()) {
-						$h .= \pass\DeliveryUi::getCustomerPresentation($ePassDelivery);
-					} else if($ePassCredited->notEmpty()) {
-						$h .= \pass\PassUi::getCustomerOfferLine($ePassCredited);
-					}
+			// L'état que la page a pu décider à la place de celui de la vente (`SaleLib::fillPaymentStatusShown()`)
+			$paymentStatusShown = $eSale['paymentStatusShown'] ?? NULL;
 
-					// L'état que la page a pu décider à la place de celui de la vente (`SaleLib::fillPaymentStatusShown()`)
-					$paymentStatusShown = $eSale['paymentStatusShown'] ?? NULL;
+			// Une vente qui ne sera pas payée n'a pas de règlement à dire au client, ni l'abonnement dont la carte prendra
+			// toutes les échéances : sa ligne attend encore le moyen d'avant la carte
+			$hasPayment = (
+				$eSale['cPayment']->notEmpty() and
+				$eSale->getPaymentStatusShown() !== Sale::NEVER_PAID and
+				(
+					$ePass->empty() or
+					$ePass->hasCard() === FALSE or
+					($eSale->getPaymentStatusShown() ?? Sale::NOT_PAID) !== Sale::NOT_PAID
+				)
+			);
 
-					$eMethodAwaited = $eSale['eMethodAwaited'];
+			// Les échéances d'un abonnement, sous la commande, disent ce qui reste à régler et quand. À la demande et en une
+			// fois, il n'en a aucune avant sa première livraison, ni une fois résilié sans rien devoir
+			$isPaymentShown = (
+				$ePass->empty() or
+				($ePass['cPayment']->empty() and $ePass['status'] !== \pass\Pass::CANCELED)
+			);
 
-					// L'avoir d'un abonnement déduit de ce que doit la souscription n'a ni règlement ni remboursement : la ligne dit
-					// où il est passé, et pour une part déjà rendue, ce que la structure a rendu
-					if($paymentStatusShown === Sale::DEDUCTED) {
-						$h .= '<dt>'.s("Règlement").'</dt>';
-						$h .= '<dd>'.($own ? s("Déduit de votre abonnement") : s("Déduit de l'abonnement du client")).'</dd>';
-					} else if(($eSale['refundedShown'] ?? NULL) !== NULL) {
-						$h .= '<dt>'.s("Règlement").'</dt>';
-						$values = ['structure' => encode($eSale['structure']['name']), 'value' => \util\TextUi::money($eSale['refundedShown'])];
-						$h .= '<dd>'.($own ?
-							s("{structure} vous a remboursé {value} et a déduit le reste de votre abonnement.", $values) :
-							s("{structure} a remboursé {value} au client et a déduit le reste de son abonnement.", $values)
-						).'</dd>';
-					} else if(
-						$ePass->notEmpty() and
-						$ePass['offer']->isWallet() and
-						$ePass['status'] === \pass\Pass::ACTIVE
-					) {
-						// La souscription d'un abonnement en cours réglé par la cagnotte dit ce que la cagnotte règle, puis ses
-						// règlements notés. Terminé ou résilié, la cagnotte ne règle plus rien : il garde ses seuls règlements
-						$h .= \pass\PassUi::getCustomerWallet($ePass, $eSale['cPayment']->notEmpty() ?
-							\payment\PaymentTransactionUi::getPaymentMethodName($eSale).' '.\payment\PaymentTransactionUi::getPaymentStatusBadge($eSale, paymentStatus: $paymentStatusShown) :
-							'',
-							$own
-						);
-					} else if($eSale['cPayment']->notEmpty() or $paymentStatusShown !== NULL) {
-						$h .= '<dt>'.s("Mode de règlement").'</dt>';
-						$h .= '<dd>';
+			$eMethodAwaited = $eSale['eMethodAwaited'];
 
-							$h .= \payment\PaymentTransactionUi::getPaymentMethodName($eSale);
-							$h .= ' '.\payment\PaymentTransactionUi::getPaymentStatusBadge($eSale, paymentStatus: $paymentStatusShown);
+			// L'avoir d'un abonnement déduit de ce que doit la souscription n'a ni règlement ni remboursement : la ligne dit
+			// où il est passé, et pour une part déjà rendue, ce que la structure a rendu
+			if($paymentStatusShown === Sale::DEDUCTED) {
+				$items .= \main\DesignUi::getRecordItem(s("Règlement"), $own ? s("Déduit de votre abonnement") : s("Déduit de l'abonnement du client"));
+			} else if(($eSale['refundedShown'] ?? NULL) !== NULL) {
+				$values = ['structure' => encode($eSale['structure']['name']), 'value' => \util\TextUi::money($eSale['refundedShown'])];
+				$items .= \main\DesignUi::getRecordItem(s("Règlement"), $own ?
+					s("{structure} vous a remboursé {value} et a déduit le reste de votre abonnement.", $values) :
+					s("{structure} a remboursé {value} au client et a déduit le reste de son abonnement.", $values)
+				);
+			} else if(
+				$ePass->notEmpty() and
+				$ePass['offer']->isWallet() and
+				$ePass['status'] === \pass\Pass::ACTIVE
+			) {
+				// La souscription d'un abonnement en cours réglé par la cagnotte dit ce que la cagnotte règle, puis ses
+				// règlements notés. Terminé ou résilié, la cagnotte ne règle plus rien : il garde ses seuls règlements
+				$items .= \pass\PassUi::getCustomerWallet($ePass, $hasPayment ?
+					$this->getRecordPayment($eSale, self::getPaymentStatusBadge($eSale)) :
+					'',
+					$own
+				);
+			} else if($hasPayment or $paymentStatusShown !== NULL) {
 
-							// La souscription d'un abonnement que ses avoirs soldent dit ce que la structure lit sur sa facture :
-							// ce que le client a réglé, et ce que les avoirs déduisent
-							if($paymentStatusShown === Sale::SETTLED) {
-								$h .= '<div class="util-annotation">'.\payment\PaymentTransactionUi::getSettledDetail($eSale['settledShown']).'</div>';
-							}
+				$isBadgeShown = (
+					$isPaymentShown or
+					($eSale->getPaymentStatusShown() ?? Sale::NOT_PAID) !== Sale::NOT_PAID
+				);
 
-						$h .= '</dd>';
-					} else if($eMethodAwaited->notEmpty()) {
-						// Sans règlement, seule la zone de règlement sait nommer le moyen attendu, sous la forme d'un règlement noté non payé
-						$h .= '<dt>'.s("Mode de règlement").'</dt>';
-						$h .= '<dd>'.\payment\PaymentTransactionUi::getPaymentBox($eSale, optimize: TRUE, manual: FALSE, methodAwaited: $eMethodAwaited).'</dd>';
-					}
+				// La souscription d'un abonnement que ses avoirs soldent dit ce que la structure lit sur sa facture :
+				// ce que le client a réglé, et ce que les avoirs déduisent
+				$settled = ($paymentStatusShown === Sale::SETTLED) ? \payment\PaymentTransactionUi::getSettledDetail($eSale['settledShown']) : '';
 
-				}
+				$items .= \main\DesignUi::getRecordItem(s("Mode de règlement"), $this->getRecordPayment($eSale, $isBadgeShown ? self::getPaymentStatusBadge($eSale) : '', $settled));
 
-				if($eSale->isPaymentOnline()) {
-					$h .= '<dt>'.s("État du paiement").'</dt>';
-					$h .= '<dd>'.\selling\SaleUi::getPaymentStatusForCustomer($eSale).'</dd>';
-				}
+			} else if($eMethodAwaited->notEmpty()) {
+				// Sans règlement, seule la zone de règlement sait nommer le moyen attendu, sous la forme d'un règlement noté non payé
+				$items .= \main\DesignUi::getRecordItem(s("Mode de règlement"), \payment\PaymentTransactionUi::getPaymentBox($eSale, optimize: TRUE, manual: FALSE, methodAwaited: $eMethodAwaited));
+			} else if(
+				$ePass->notEmpty() and
+				$ePass['paymentWay'] === \pass\Offer::DIRECT and
+				$eSale->getPaymentStatusShown() !== Sale::NEVER_PAID
+			) {
+				// Un abonnement souscrit en boutique et réglé avec le producteur n'a pas de règlement avant le premier reçu
+				$items .= \main\DesignUi::getRecordItem(s("Mode de règlement"), s("Direct avec le producteur").($isPaymentShown ? ' '.self::getPaymentStatusBadge($eSale) : ''));
+			}
 
-				if(
-					$eSale['shopDate']->notEmpty() and
-					$eSale['shopDate']['deliveryDate'] !== NULL
-				) {
-					$h .= '<dt>'.s("Livraison").'</dt>';
-					$h .= '<dd>';
-						$h .= $eSale['preparationStatus'] === Sale::DELIVERED ?
-							\util\DateUi::numeric($eSale['shopDate']['deliveryDate'], \util\DateUi::DATE) :
-							 s("Planifiée le {value}", \util\DateUi::numeric($eSale['shopDate']['deliveryDate'], \util\DateUi::DATE));
-					$h .= '</dd>';
-				}
+		}
 
-				if($eSale['eDistribution']->notEmpty()) {
-					$h .= '<dt>'.s("Distribution").'</dt>';
-					$h .= '<dd>'.\amap\DistributionUi::getDayTitle($eSale['shopDate']['deliveryDate']).'</dd>';
-				}
+		$paymentStatus = $eSale->isPaymentOnline() ? SaleUi::getPaymentStatusForCustomer($eSale) : '';
 
-			$h .= '</dl>';
-		$h .= '</div>';
+		if($paymentStatus !== '') {
+			$items .= \main\DesignUi::getRecordItem(s("État du paiement"), $paymentStatus);
+		}
+
+		if(
+			$eSale['shopDate']->notEmpty() and
+			$eSale['shopDate']['deliveryDate'] !== NULL
+		) {
+			$items .= \main\DesignUi::getRecordItem(s("Livraison"), $eSale['preparationStatus'] === Sale::DELIVERED ?
+				\util\DateUi::numeric($eSale['shopDate']['deliveryDate'], \util\DateUi::DATE) :
+				s("Planifiée le {value}", \util\DateUi::numeric($eSale['shopDate']['deliveryDate'], \util\DateUi::DATE)));
+		}
+
+		if($eSale['eDistribution']->notEmpty()) {
+			$items .= \main\DesignUi::getRecordItem(s("Distribution"), \amap\DistributionUi::getDayTitle($eSale['shopDate']['deliveryDate']));
+		}
+
+		$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', fit: 'wide', class: 'mb-2');
 
 		if(
 			$eSale['hasVat'] and
@@ -475,6 +634,63 @@ class OrderUi {
 			$h .= $this->getPointBySale($eSale);
 			$h .= '<br/>';
 		}
+
+		return $h;
+
+	}
+
+	// Le montant de la fiche, en grand quand aucune autre somme ne l'est, HT avec lui : au téléphone, une précision prend sa
+	// ligne. Compris dans l'abonnement, il n'est pas une somme et garde le corps du texte
+	private function getRecordTotal(Sale $eSale, bool $isLead): string {
+
+		if($eSale->isPass()) {
+			return self::getTotal($eSale);
+		}
+
+		if($eSale['price'] === NULL) {
+			return '';
+		}
+
+		$total = \util\TextUi::money($eSale->isCreditNote() ? abs($eSale['price']) : $eSale['price']);
+
+		if($eSale['taxes'] === Sale::EXCLUDING and $eSale['hasVat']) {
+			$total .= ' '.$eSale->getTaxes();
+		}
+
+		return $isLead ? '<span class="util-record-lead">'.$total.'</span>' : $total;
+
+	}
+
+	/**
+	 * Le règlement de la fiche, tenu ensemble : chaque moyen et ce qu'il a réglé, l'état `$badge` et sa date à la suite d'un
+	 * moyen seul, sous eux quand il y en a plusieurs, puis la précision `$detail`. Une enveloppe garde ces lignes l'une
+	 * sous l'autre, la fiche mettant en ligne les div posées à même la valeur.
+	 */
+	private function getRecordPayment(Sale $eSale, string $badge, string $detail = ''): string {
+
+		$lines = \payment\PaymentTransactionUi::getPaymentMethodNames($eSale, withDeposit: FALSE);
+
+		if($badge !== '') {
+
+			if(count($lines) === 1) {
+				$lines[0] .= ' '.$badge;
+			} else {
+				$lines[] = $badge;
+			}
+
+		}
+
+		$h = '<div>';
+
+			foreach($lines as $line) {
+				$h .= '<div>'.$line.'</div>';
+			}
+
+			if($detail !== '') {
+				$h .= '<div class="util-annotation">'.$detail.'</div>';
+			}
+
+		$h .= '</div>';
 
 		return $h;
 
@@ -531,44 +747,61 @@ class OrderUi {
 		// contredit, et les deux colonnes restent, vides, parce que la composition d'un produit s'aligne sur leur nombre
 		$withPrice = ($eSale->isPass() === FALSE);
 
-		$h = '<table class="table-unstyled stick-xs tr-bordered">';
+		$withVat = ($eSale['hasVat'] and $eSale['type'] === Customer::PRO);
+
+		// Au téléphone, la commande se lit en liste : le taux que partagent tous les articles se lit une fois, en tête, avec HT
+		// ou TTC, et chaque article ne porte le sien que lorsqu'ils diffèrent. Sans montant ni taux commun, elle n'a pas de tête
+		$vatRates = $withVat ? array_unique($cItem->getColumn('vatRate')) : [];
+		$withVatRate = (count($vatRates) > 1);
+		$withHead = ($withVat and ($withPrice or count($vatRates) === 1));
+
+		$h = '<table class="table-unstyled util-table-stack util-list-cards'.($withHead ? ' util-table-stack-headed' : '').' order-items">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th></th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
 
 					$columns++;
-					$h .= '<th>'.ItemUi::p('name')->label.'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.ItemUi::p('name')->label.'</th>';
 
 					$columns++;
-					$h .= '<th></th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
 
 					if($withPackaging) {
 						$columns++;
-						$h .= '<th class="text-end">'.s("Colisage").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Colisage").'</th>';
 					}
 
 					$columns += 3;
-					$h .= '<th class="text-end">'.s("Quantité").'</th>';
-					$h .= '<th class="text-end">';
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Quantité").'</th>';
+					$h .= '<th class="text-end util-table-stack-table-only">';
 						if($withPrice) {
 							$h .= ItemUi::p('unitPrice')->label;
 						}
 					$h .= '</th>';
-					$h .= '<th class="text-end">';
+					$h .= '<th class="text-end'.($withPrice ? '' : ' util-table-stack-table-only').'">';
 						if($withPrice) {
 							$h .= ItemUi::p('price')->label;
+							if($withVat) {
+								$h .= '<span class="util-table-stack-card-only"> '.$eSale->getTaxes().'</span>';
+							}
 						}
 					$h .= '</th>';
 
-					if($eSale['hasVat'] and $eSale['type'] === Customer::PRO) {
+					if($withVat) {
 						$columns++;
-						$h .= '<th class="item-item-vat text-center">'.s("TVA").'</th>';
+						$h .= '<th class="item-item-vat text-center util-table-stack-headed-subject">';
+							if(count($vatRates) === 1) {
+								$h .= s("TVA").'<span class="util-table-stack-card-only"> '.s('{value} %', \util\TextUi::number(array_first($vatRates), NULL)).'</span>';
+							} else {
+								$h .= '<span class="util-table-stack-table-only">'.s("TVA").'</span>';
+							}
+						$h .= '</th>';
 					}
 				$h .= '</tr>';
 			$h .= '</thead>';
 
-			$h .= $this->getItemsBody($eSale, $cItem, $columns, $withPackaging, $withApproximate, $withPrice, $cSubscription);
+			$h .= $this->getItemsBody($eSale, $cItem, $columns, $withPackaging, $withApproximate, $withPrice, $withVat, $withVatRate, $cSubscription);
 
 			if($withPrice) {
 
@@ -581,21 +814,21 @@ class OrderUi {
 						$eSale['price'] !== NULL
 					) {
 
-						$h .= $this->getItemTotal($eSale, $withPackaging, s("Total avant remise"), \util\TextUi::money($eSale['priceInitial']));
+						$h .= $this->getItemTotal($withVat, $withPackaging, s("Total avant remise"), \util\TextUi::money($eSale['priceInitial']));
 
 						if($eSale->hasCreditNoteDiscount()) {
-							$h .= $this->getItemTotal($eSale, $withPackaging, s("Remise"), \util\TextUi::money(-1 * $eSale->getDiscountPercentValue()));
+							$h .= $this->getItemTotal($withVat, $withPackaging, s("Remise"), \util\TextUi::money(-1 * $eSale->getDiscountPercentValue()));
 						} else if($eSale['discountPercent'] > 0) {
 							$discountAmount = -1 * $eSale->getDiscountPercentValue();
-							$h .= $this->getItemTotal($eSale, $withPackaging, s("Remise <i>- {value} %</i>", $eSale['discountPercent']), \util\TextUi::money($discountAmount));
+							$h .= $this->getItemTotal($withVat, $withPackaging, s("Remise <i>- {value} %</i>", $eSale['discountPercent']), \util\TextUi::money($discountAmount));
 						}
 
 						if($eSale['discountValue'] > 0) {
-							$h .= $this->getItemTotal($eSale, $withPackaging, s("Remise"), \util\TextUi::money(-1 * $eSale['discountValue']));
+							$h .= $this->getItemTotal($withVat, $withPackaging, s("Remise"), \util\TextUi::money(-1 * $eSale['discountValue']));
 						}
 					}
 
-					$h .= $this->getItemTotal($eSale, $withPackaging, s("Total"), \util\TextUi::money($eSale['price'] ?? 0.0));
+					$h .= $this->getItemTotal($withVat, $withPackaging, s("Total"), \util\TextUi::money($eSale['price'] ?? 0.0));
 
 				$h .= '</tbody>';
 
@@ -607,12 +840,12 @@ class OrderUi {
 
 	}
 
-	protected function getItemTotal(Sale $eSale, bool $withPackaging, string $label, string $value): string {
+	protected function getItemTotal(bool $withVat, bool $withPackaging, string $label, string $value): string {
 
 		$h = '<tr class="order-summary-total">';
 
 		$h .= '<td></td>';
-			$h .= '<td>';
+			$h .= '<td class="item-item-name util-list-subject">';
 				$h .= '<b>'.$label.'</b>';
 			$h .= '</td>';
 
@@ -622,11 +855,11 @@ class OrderUi {
 
 			$h .= '<td colspan="3"></td>';
 
-			$h .= '<td class="item-item-price text-end">';
+			$h .= '<td class="item-item-price text-end util-table-stack-action util-table-stack-action-text">';
 				$h .= $value;
 			$h .= '</td>';
 
-			if($eSale['hasVat'] and $eSale['type'] === Customer::PRO) {
+			if($withVat) {
 				$h .= '<td class="item-item-vat text-center"></td>';
 			}
 
@@ -636,7 +869,28 @@ class OrderUi {
 
 	}
 
-	protected function getItemsBody(Sale $eSale, \Collection $cItem, int $columns, bool $withPackaging, bool $withApproximate, bool $withPrice, \Collection $cSubscription): string {
+	/**
+	 * Une quantité et son unité. « u. », l'unité du référentiel, ne dit rien que le nombre ne dise déjà : la liste du
+	 * téléphone la tait. Celle qu'un producteur abrège lui-même en « u. » (« x 230 g ») garde son sigle.
+	 */
+	protected function getItemQuantity(?float $number, \product\Unit $eUnit): string {
+
+		if($this->isUnitImplied($eUnit) === FALSE) {
+			return ItemUi::getQuantity($number, $eUnit);
+		}
+
+		return ItemUi::getQuantity($number, new \product\Unit()).'<span class="util-table-stack-table-only">'.\util\TextUi::nonBreaking(' '.\product\UnitUi::getSingular($eUnit, short: TRUE)).'</span>';
+
+	}
+
+	protected function isUnitImplied(\product\Unit $eUnit): bool {
+		return (
+			$eUnit->notEmpty() and
+			$eUnit['fqn'] === 'unit'
+		);
+	}
+
+	protected function getItemsBody(Sale $eSale, \Collection $cItem, int $columns, bool $withPackaging, bool $withApproximate, bool $withPrice, bool $withVat, bool $withVatRate, \Collection $cSubscription): string {
 
 		$h = '';
 
@@ -648,9 +902,18 @@ class OrderUi {
 				$description[] = \product\ProductUi::getOrganicLogo($eItem['organic'], '1.5rem');
 			}
 
+			// « En conversion » est un texte, que le téléphone range avec les autres mentions, et non un logo à côté du nom
+			$isConversion = ($eItem['organic'] === Item::CONVERSION);
+
+			// Les frais de livraison n'ont ni quantité ni prix unitaire
+			$isShipping = (
+				$eItem['product']->notEmpty() and
+				$eItem['product']['profile'] === \product\Product::SHIPPING
+			);
+
 			$h .= '<tbody>';
 
-				$h .= '<tr>';
+				$h .= '<tr class="util-table-stack-lead order-items-article'.($isShipping ? ' order-items-shipping' : '').'">';
 
 					$h .= '<td class="item-item-vignette">';
 						if($eItem['product']->notEmpty()) {
@@ -658,7 +921,7 @@ class OrderUi {
 						}
 					$h .= '</td>';
 
-					$h .= '<td>';
+					$h .= '<td class="item-item-name util-list-subject">';
 						$h .= encode($eItem['name']);
 						// La marque de la vente, sous le nom : à côté, elle élargirait la désignation au téléphone
 						if($eItem['customized'] and $eItem['composition']->notEmpty()) {
@@ -670,19 +933,25 @@ class OrderUi {
 						) {
 							$eSubscription = $cSubscription[$eItem['subscription']['id']];
 							$url = \amap\SubscriptionUi::urlSubscription($eSubscription['contract']['producer']['amap'], $eSubscription);
-							// Sous 576 px, la désignation partage sa rangée avec les montants : la marque, qui ne se coupe
-							// pas, élargirait la colonne au-delà de l'écran, le contrat y passe donc en lien qui se coupe.
-							$h .= '<span class="hide-xs-down"> '.ItemUi::getSubscription($eSubscription, $url).'</span>';
-							$h .= '<div class="hide-sm-up util-annotation"><a href="'.$url.'">'.encode($eSubscription['contract']['name']).'</a></div>';
+							// Au téléphone, le nom d'un contrat est un lien sous celui de l'article, qui passe à la ligne : la marque du
+							// bureau ne se coupe pas, et un contrat au nom long sortirait de l'écran.
+							$h .= '<span class="hide-sm-down"> '.ItemUi::getSubscription($eSubscription, $url).'</span>';
+							$h .= '<div class="hide-md-up util-annotation"><a href="'.$url.'">'.encode($eSubscription['contract']['name']).'</a></div>';
 						}
 					$h .= '</td>';
-					$h .= '<td>'.implode('  ', $description).'</td>';
+					$h .= '<td class="item-item-organic'.($isConversion ? ' order-items-conversion' : ' util-table-stack-action util-table-stack-action-text').'">';
+						if($isConversion) {
+							$h .= '<span class="util-table-stack-card-only">· </span>';
+						}
+						$h .= implode('  ', $description);
+					$h .= '</td>';
 
 					if($withPackaging) {
 
-						$h .= '<td class="text-end">';
+						$h .= '<td class="item-item-packaging text-end">';
 							if($eItem['packaging']) {
-								$h .= ItemUi::getQuantity($eItem['packaging'], $eItem['unit']);
+								$h .= '<span class="util-table-stack-card-only">· '.s("colis de").' </span>';
+								$h .= $this->getItemQuantity($eItem['packaging'], $eItem['unit']);
 							}
 						$h .= '</td>';
 
@@ -690,14 +959,11 @@ class OrderUi {
 
 					$h .= '<td class="item-item-number text-end">';
 
-						if(
-							$eItem['product']->empty() or
-							$eItem['product']['profile'] !== \product\Product::SHIPPING
-						) {
+						if($isShipping === FALSE) {
 							if($eItem['packaging']) {
-								$h .= ItemUi::getQuantity($eItem['number'] * $eItem['packaging'], $eItem['unit']);
+								$h .= $this->getItemQuantity($eItem['number'] * $eItem['packaging'], $eItem['unit']);
 							} else {
-								$h .= ItemUi::getQuantity($eItem['number'], $eItem['unit']);
+								$h .= $this->getItemQuantity($eItem['number'], $eItem['unit']);
 							}
 						}
 					$h .= '</td>';
@@ -706,22 +972,20 @@ class OrderUi {
 
 						if(
 							$withPrice and
-							(
-								$eItem['product']->empty() or
-								$eItem['product']['profile'] !== \product\Product::SHIPPING
-							)
+							$isShipping === FALSE
 						) {
 
 							if($eItem['unit']) {
-								$unit = '<span class="util-annotation">'.\product\UnitUi::getBy($eItem['unit'], short: TRUE).'</span>';
+								$unit = '<span class="util-annotation'.($this->isUnitImplied($eItem['unit']) ? ' util-table-stack-table-only' : '').'">'.\product\UnitUi::getBy($eItem['unit'], short: TRUE).'</span>';
 							} else {
 								$unit = '';
 							}
-							if($eSale['hasVat'] and $eSale['type'] === Customer::PRO) {
-								$unit = $eSale->getTaxes().' '.$unit;
+							if($withVat) {
+								$unit = '<span class="util-table-stack-table-only">'.$eSale->getTaxes().' </span>'.$unit;
 							}
+							$h .= '<span class="util-table-stack-card-only">× </span>';
 							if($eItem['unitPriceInitial'] !== NULL) {
-								$h .= new \product\PriceUi()->priceWithoutDiscount($eItem['unitPriceInitial'], unit: $unit);
+								$h .= new \product\PriceUi()->priceWithoutDiscount($eItem['unitPriceInitial'], unit: '<span class="util-table-stack-table-only">'.$unit.'</span>');
 							}
 							$h .= \util\TextUi::money($eItem['unitPrice']);
 							$h .= ' '.$unit;
@@ -730,7 +994,7 @@ class OrderUi {
 
 					$h .= '</td>';
 
-					$h .= '<td class="item-item-price text-end">';
+					$h .= '<td class="item-item-price text-end util-table-stack-action util-table-stack-action-text">';
 						if($withPrice) {
 							if(
 								$withApproximate and
@@ -740,16 +1004,17 @@ class OrderUi {
 								$h .= s("environ").' ';
 							}
 							$h .= \util\TextUi::money($eItem['price']);
-							if($eSale['hasVat'] and $eSale['type'] === Customer::PRO) {
-								$h .= ' '.$eSale->getTaxes();
+							if($withVat) {
+								$h .= '<span class="util-table-stack-table-only"> '.$eSale->getTaxes().'</span>';
 							}
 						}
 					$h .= '</td>';
 
-					if($eSale['hasVat'] and $eSale['type'] === Customer::PRO) {
+					if($withVat) {
 
-						$h .= '<td class="item-item-vat text-center">';
-							$h .= s('{value} %', $eItem['vatRate']);
+						$h .= '<td class="item-item-vat text-center'.($withVatRate ? '' : ' util-table-stack-table-only').'">';
+							$h .= '<span class="util-table-stack-card-only">'.($isShipping ? '' : '· ').s("TVA").' </span>';
+							$h .= s('{value} %', \util\TextUi::number($eItem['vatRate'], NULL));
 						$h .= '</td>';
 
 					}
@@ -794,12 +1059,32 @@ class OrderUi {
 	public static function getSellerHeader(array $sellerTypes): string {
 
 		if(in_array(\structure\Structure::AMAP, $sellerTypes, TRUE) === FALSE) {
-			return s("Ferme");
+			return s("Producteur");
 		}
 
 		return (count($sellerTypes) > 1) ?
 			s("Producteur ou AMAP") :
 			s("AMAP");
+
+	}
+
+	/**
+	 * L'état de règlement que lit le client, daté par la pièce qui se règle. Sans état, elle reste à payer. La finale d'un
+	 * abonnement que ses avoirs soldent, « Soldée » chez la structure, lui dit qu'il n'a rien à régler, sans date : le
+	 * jour où elle l'est devenue ne lui apprend rien.
+	 */
+	private static function getPaymentStatusBadge(Sale $eSale): string {
+
+		// L'état se lit avec le moyen : au téléphone, il s'écrit en texte sous lui, et non en pastille
+		$class = 'badge-text-sm-down';
+
+		$paymentStatus = $eSale->getPaymentStatusShown() ?? Sale::NOT_PAID;
+
+		if($paymentStatus === Sale::SETTLED) {
+			return \payment\PaymentTransactionUi::getPaymentStatusBadgeLabel(Sale::SETTLED, s("Rien à régler"), $class);
+		}
+
+		return \payment\PaymentTransactionUi::getPaymentStatusBadge($eSale->getPaymentDocument(), paymentStatus: $paymentStatus, class: $class);
 
 	}
 

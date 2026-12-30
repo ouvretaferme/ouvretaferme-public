@@ -3,10 +3,11 @@ return new class extends \data\UpgradeLib {
 
 	public function check(): bool {
 
+		// Une base sans la table, construite depuis les modules ou après leur retrait, n'a rien à jouer.
 		foreach($this->getBases() as $base) {
 			if(
-				\data\SchemaLib::hasColumn($base, 'communicationDiscordAccess', 'role') === FALSE or
-				$this->hasUniqueByRole($base) === FALSE
+				\data\SchemaLib::hasTable($base, 'communicationDiscordAccess') and
+				(\data\SchemaLib::hasColumn($base, 'communicationDiscordAccess', 'role') === FALSE or $this->hasUniqueByRole($base) === FALSE)
 			) {
 				return FALSE;
 			}
@@ -19,6 +20,10 @@ return new class extends \data\UpgradeLib {
 	public function run(): void {
 
 		foreach($this->getBases() as $base) {
+
+			if(\data\SchemaLib::hasTable($base, 'communicationDiscordAccess') === FALSE) {
+				continue;
+			}
 
 			// Une ligne d'accès existante a été ouverte par le lien de la Communauté, seul rôle qui existait : elle prend ce rôle par le défaut, retiré aussitôt.
 			if(\data\SchemaLib::hasColumn($base, 'communicationDiscordAccess', 'role') === FALSE) {

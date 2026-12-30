@@ -33,7 +33,7 @@ class FecWalletLib extends FecLib {
 			}
 
 			$document = $eWallet['id'];
-			$description = \payment\WalletUi::getText($eWallet['source']).' - '.encode($eWallet['customer']->getName());
+			$description = \payment\WalletUi::getText($eWallet['source']).' - '.$eWallet['customer']->getName();
 			$referenceDate = $eWallet['payment']['paidAt'] ?? mb_substr($eWallet['createdAt'], 0, 10);
 			$compAuxLib = ($eWallet['customer']['name'] ?? '');
 

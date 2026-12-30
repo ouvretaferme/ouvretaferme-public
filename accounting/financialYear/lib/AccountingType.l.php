@@ -23,7 +23,7 @@ class AccountingTypeLib {
 	 */
 	public static function requalify(FinancialYear $eFinancialYear, string $accountingType): bool {
 
-		$eFinancialYear->expects(['id', 'taxSystem', 'accountingMode', 'accountingType']);
+		$eFinancialYear->expects(['id', 'taxSystem', 'plan', 'accountingMode', 'accountingType']);
 
 		$fw = new \FailWatch();
 

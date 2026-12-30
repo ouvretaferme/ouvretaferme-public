@@ -489,6 +489,11 @@ class TeamTest extends \account\AccountingTest {
 	 */
 	private function createPresence(\user\User $eUser, string $from = '2025-01-01', ?string $to = NULL): void {
 
+		// La fiche d'équipe que toute période suppose, et que `PresenceLib::create()` relit sous verrou.
+		if(\hr\TeammateLib::isTeammate($this->eStructure, $eUser) === FALSE) {
+			\hr\TeammateLib::create(new \hr\Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
+		}
+
 		\hr\PresenceLib::create(new \hr\Presence([
 			'structure' => $this->eStructure,
 			'user' => $eUser,

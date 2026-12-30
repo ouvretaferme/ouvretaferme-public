@@ -61,6 +61,7 @@ class ProductionModel extends \ModuleModel {
 			'id' => ['serial32', 'cast' => 'int'],
 			'structure' => ['element32', 'structure\Structure', 'cast' => 'element'],
 			'fqn' => ['text8', 'cast' => 'string'],
+			'production' => ['element32', 'reference\Production', 'null' => TRUE, 'cast' => 'element'],
 			'area' => ['float32', 'min' => 0, 'max' => 500, 'null' => TRUE, 'cast' => 'float'],
 			'areaGreenhouse' => ['int32', 'min' => 50, 'max' => NULL, 'null' => TRUE, 'cast' => 'int'],
 			'mechanisation' => ['enum', [\structure\Production::MANUAL, \structure\Production::WALKING_TRACTOR, \structure\Production::TRACTOR], 'null' => TRUE, 'cast' => 'enum'],
@@ -71,11 +72,12 @@ class ProductionModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'structure', 'fqn', 'area', 'areaGreenhouse', 'mechanisation', 'organic', 'startedAt', 'description', 'status'
+			'id', 'structure', 'fqn', 'production', 'area', 'areaGreenhouse', 'mechanisation', 'organic', 'startedAt', 'description', 'status'
 		]);
 
 		$this->propertiesToModule += [
 			'structure' => 'structure\Structure',
+			'production' => 'reference\Production',
 		];
 
 		\Clock::watch(Production::class, Production::resetModel(...));
@@ -138,6 +140,10 @@ class ProductionModel extends \ModuleModel {
 
 	public function whereFqn(...$data): ProductionModel {
 		return $this->where('fqn', ...$data);
+	}
+
+	public function whereProduction(...$data): ProductionModel {
+		return $this->where('production', ...$data);
 	}
 
 	public function whereArea(...$data): ProductionModel {

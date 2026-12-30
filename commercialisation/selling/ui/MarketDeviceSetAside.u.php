@@ -51,12 +51,12 @@ class MarketDeviceSetAsideUi {
 			},
 			MarketDeviceSetAside::SEAL_INVALID => s("Une vente dont la signature est invalide ne peut pas être ajoutée au marché."),
 			MarketDeviceSetAside::MISMATCH => s("Une vente dont le total diffère du détail ne peut pas être ajoutée au marché."),
-			MarketDeviceSetAside::ITEM_UNKNOWN => s("Une vente qui porte un article inconnu ne peut pas être ajoutée au marché."),
-			MarketDeviceSetAside::METHOD_DELETED => s("Une vente réglée par un moyen de paiement supprimé ne peut pas être ajoutée au marché."),
+			MarketDeviceSetAside::ITEM_UNKNOWN => s("Une vente avec un article inconnu ne peut pas être ajoutée au marché."),
+			MarketDeviceSetAside::METHOD_DELETED => s("Une vente réglée par un mode de règlement supprimé ne peut pas être ajoutée au marché."),
 			MarketDeviceSetAside::CARD_UNPAID => s("Le TPE n'a pas encaissé la carte de cette vente."),
 			MarketDeviceSetAside::CORRECTION_REFUSED => s("Cette correction n'est pas entrée dans le marché. Vérifiez la vente d'origine, puis laissez cette correction hors du marché."),
 			MarketDeviceSetAside::WALLET_REFUSED => s("La cagnotte du client n'a pas été débitée. Encaissez la vente autrement, puis laissez-la hors du marché."),
-			MarketDeviceSetAside::UNSEALED_DONE => s("Le téléphone avait déclaré cette vente sans poste, et elle a déjà été ajoutée au marché ou laissée en dehors. L'ajouter de nouveau la compterait deux fois.")
+			MarketDeviceSetAside::UNSEALED_DONE => s("Cette vente a déjà été ajoutée au marché ou laissée hors du marché.")
 		};
 
 	}
@@ -77,7 +77,7 @@ class MarketDeviceSetAsideUi {
 					MarketDeviceSetAside::SEAL_INVALID => s("Signature de l'appareil invalide"),
 					MarketDeviceSetAside::MISMATCH => s("Total différent du détail"),
 					MarketDeviceSetAside::ITEM_UNKNOWN => s("Article inconnu"),
-					MarketDeviceSetAside::METHOD_DELETED => s("Moyen de paiement supprimé"),
+					MarketDeviceSetAside::METHOD_DELETED => s("Mode de règlement supprimé"),
 					MarketDeviceSetAside::REFUSED => s("Refusée, mise de côté par le vendeur"),
 					MarketDeviceSetAside::CARD_UNPAID => s("Carte non encaissée au TPE"),
 					MarketDeviceSetAside::CORRECTION_REFUSED => s("Correction refusée"),

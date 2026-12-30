@@ -355,6 +355,8 @@ class ReconciliationCancelTest extends ReconciliationFixtureTest {
 		$this->assertFalse($this->reloadPayment($eReconciliation['payment']['id'])['updatable'], 'contrôle du contrôle : le règlement que le rapprochement construit naît verrouillé');
 		$this->assertTrue($eReconciliation['isPaymentUpdatable'], 'un règlement créé par le rapprochement est mémorisé verrouillé');
 
+		$this->assertTrue($eReconciliation->acceptDeletePayment(), 'son annulation le supprimerait');
+
 		$eSaleMarket = $this->createMarketSale(self::AMOUNT, \Clock::date(), $this->getMethod());
 
 		$this->reconciliate(Reconciliation::SALE, $eSaleMarket, $this->getPaymentForReconciliation($eSaleMarket));
@@ -362,6 +364,8 @@ class ReconciliationCancelTest extends ReconciliationFixtureTest {
 		$eReconciliationMarket = $this->reconciliate(Reconciliation::SALE, \selling\SaleLib::getById($eSaleMarket['id']));
 
 		$this->assertTrue($eReconciliationMarket['isPaymentCreated'], 'contrôle du contrôle : le second rapprochement de la vente de caisse construit son règlement');
+
+		$this->assertFalse($eReconciliationMarket->acceptDeletePayment(), 'l\'annulation n\'annonce pas la suppression du règlement d\'une vente de caisse');
 
 		ReconciliationLib::delete($eReconciliationMarket);
 

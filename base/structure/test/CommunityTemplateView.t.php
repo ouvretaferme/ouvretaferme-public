@@ -148,5 +148,54 @@ class CommunityTemplateViewTest extends \Test {
 
 	}
 
+	/**
+	 * Une vue que partagent une ferme et un collectif pose la même ligne, `$t->pullGesturesBar()` : elle sort
+	 * les gestes et la recherche de la tête d'une ferme, et laisse celle d'un groupe, d'un réseau et d'une AMAP
+	 * à l'octet, où leur propre tête les range déjà en barre. Un collectif qui les sortirait aurait une barre
+	 * sous sa bande et une bande sans geste.
+	 */
+	public function testGesturesBarLeavesOnlyAStructure(): void {
+
+		$header = \main\DesignUi::getPageHeader(
+			'Titre',
+			tools: '<a class="btn">Outil</a>',
+			create: '<a class="btn">Créer</a>',
+			settings: '<a class="btn">Réglages</a>',
+			search: '<div class="own-search"></div>'
+		);
+
+		$cases = [
+			[new \CommunityTemplate(), 'getMastheadElement', 'un groupe'],
+			[new \NetworkTemplate(), 'getMastheadBand', 'un réseau'],
+			[new \AmapTemplate(), 'getMastheadBand', 'une AMAP'],
+		];
+
+		foreach($cases as [$template, $method, $name]) {
+
+			$getMasthead = new \ReflectionMethod($template, $method);
+			$before = $getMasthead->invoke($template, $header, '', '');
+
+			$template->mainTitle = $header;
+
+			$this->assertFalse($template->hasGesturesBar(), 'l\'écran d\''.$name.' annonce une barre sous sa tête');
+			$this->assertEquals('', $template->pullGesturesBar(), 'l\'écran d\''.$name.' pose une barre sous sa tête');
+			$this->assertEquals($header, $template->mainTitle, 'la tête d\'écran d\''.$name.' perd ses gestes');
+			$this->assertEquals($before, $getMasthead->invoke($template, $template->mainTitle, '', ''), 'la tête d\'écran d\''.$name.' change');
+
+		}
+
+		$template = new \StructureTemplate();
+		$template->mainTitle = $header;
+
+		$this->assertTrue($template->hasGesturesBar(), 'l\'écran d\'une ferme n\'annonce pas sa barre');
+
+		$bar = $template->pullGesturesBar();
+
+		$this->assertEquals(\main\DesignUi::getPageHeader('Titre'), $template->mainTitle, 'la tête d\'écran d\'une ferme garde ses gestes');
+		$this->assertEquals(3, substr_count($bar, 'class="btn"'), 'la barre d\'une ferme ne porte pas ses trois gestes');
+		$this->assertEquals('', $template->pullGesturesBar(), 'un second appel rend une seconde barre');
+
+	}
+
 }
 ?>

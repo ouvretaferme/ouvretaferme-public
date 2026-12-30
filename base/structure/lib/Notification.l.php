@@ -217,8 +217,8 @@ class NotificationLib {
 	}
 
 	/**
-	 * La ferme est encore rattachée. Ses productions ne s'écrivent que si la ferme les ouvre à
-	 * l'équipe du groupe, la seule qui reçoit ce type : c'est la règle de la colonne des fermes
+	 * La ferme est encore rattachée. Ses productions ne s'écrivent que si l'équipe du groupe, la seule
+	 * qui reçoit ce type, lit ses ateliers : c'est la règle de la colonne des fermes
 	 * (`ProfileLib::prepareRailProductions()`), et une notification ne doit pas en montrer plus.
 	 */
 	private static function describeProducerJoined(Structure $eStructure, ?int $reference): ?array {
@@ -241,33 +241,33 @@ class NotificationLib {
 
 		$eStructureProducer = $cAffiliation->first()['structureProducer'];
 
-		$shared = FALSE;
-
-		foreach($cAffiliation as $eAffiliation) {
-
-			if(CommunityRightLib::grants($eStructure, 'shareProduction', $eAffiliation['shareProduction'], Community::STAFF, [CommunityRightLib::getAudience(new Role(['fqn' => $eAffiliation['fqnBringing']]))])) {
-				$shared = TRUE;
-			}
-
-		}
-
 		$productions = [];
+		$productionIds = [];
 
-		if($shared) {
+		if(AffiliationLib::readsSystem($eStructure, $cAffiliation, Community::STAFF)) {
 
 			$ccProduction = ProductionLib::getByStructures(new \Collection([$eStructureProducer['id'] => $eStructureProducer]));
 
 			if($ccProduction->offsetExists($eStructureProducer['id'])) {
-				$productions = $ccProduction[$eStructureProducer['id']]
+
+				// `productions` (fqn) s'écrit encore pour qu'un retour au code d'avant `productionIds` lise les
+				// notifications neuves. Un atelier qui ne cite aucun métier du référentiel n'a rien à nommer.
+				$cProductionReference = $ccProduction[$eStructureProducer['id']]
 					->find(fn(Production $eProduction) => $eProduction['status'] === Production::ACTIVE)
-					->getColumn('fqn');
+					->makeCollection(fn(Production $eProduction) => $eProduction->getReference())
+					->find(fn(\reference\Production $eProductionReference) => $eProductionReference->notEmpty());
+
+				$productions = $cProductionReference->getColumn('fqn');
+				$productionIds = $cProductionReference->getIds();
+
 			}
 
 		}
 
 		return [
 			'structure' => $eStructureProducer['name'],
-			'productions' => $productions
+			'productions' => $productions,
+			'productionIds' => $productionIds
 		];
 
 	}

@@ -360,6 +360,16 @@ class CompositionSourceLib {
 
 			$plantId = $eSale['plant']['id'];
 
+			// Remises et avoirs peuvent annuler les ventes d'un mois ou d'une espèce : la part n'a pas de poids, comme celle
+			// d'un mois sans vente
+			if(
+				(float)$totalByMonth[$eSale['month']] === 0.0 or
+				(float)$totalByPlant[$plantId] === 0.0 or
+				(float)$total === 0.0
+			) {
+				continue;
+			}
+
 			$seasonality[$plantId][$eSale['month']] = ($eSale['amount'] / $totalByMonth[$eSale['month']]) / ($totalByPlant[$plantId] / $total);
 
 		}

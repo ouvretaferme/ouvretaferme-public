@@ -7,7 +7,7 @@ namespace journal;
  * datée de N-1 et rattachée à N y compterait deux fois, ou nulle part.
  *
  * La F1 porte 2026 et 2027 ouverts : la saisie peut viser l'un ou l'autre, ce qui est le cas où le formulaire
- * rattacherait une date au mauvais. Le régime se pose sur les deux exercices, par une écriture directe : le cas
+ * rattacherait une date au mauvais. Le régime se pose sur les deux exercices, par `applyRegime()` : le cas
  * éprouve la saisie, pas les contrôles croisés du changement de régime que `FinancialYearLib::update()` ferait
  * tourner.
  *
@@ -41,22 +41,8 @@ class OperationDateFinancialYearTest extends \account\AccountingTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			\financialYear\FinancialYear::model()
-				->whereId('IN', [$eFinancialYearPrevious['id'], $eFinancialYear['id']])
-				->update([
-					'accountingMode' => $accountingMode,
-					'accountingType' => match($accountingMode) {
-						\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-						\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-					},
-				]);
-
-			// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-			\structure\Configuration::model()
-				->whereStructure($this->eStructure)
-				->update(['hasVat' => $hasVat]);
-
-			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+			$this->applyRegime($eFinancialYearPrevious, $accountingMode, $hasVat);
+			$this->applyRegime($eFinancialYear, $accountingMode, $hasVat);
 
 			$fw = new \FailWatch();
 
@@ -71,6 +57,7 @@ class OperationDateFinancialYearTest extends \account\AccountingTest {
 
 			$this->assertFalse($fw->ko(), $label.' : datée de son exercice, l\'écriture passe');
 			$this->assertEquals([$eFinancialYear['id']], array_unique($cOperation->getColumnCollection('financialYear')->getIds()), $label.' : et reste dans son exercice');
+			$this->assertEquals($hasVat ? Operation::VAT_STD_DEDUCTIBLE : Operation::VAT_0, OperationLib::getById($cOperation->first()['id'])['vatRule'], $label.' : avec la règle de TVA de la structure');
 
 		});
 

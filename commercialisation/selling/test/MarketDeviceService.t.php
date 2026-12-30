@@ -5,10 +5,12 @@ namespace selling;
  * Le service d'un appareil de caisse sur un marché (chantier caisse, lot L2a) : il se prend sur un marché qui
  * vend, se rend quand l'appareil n'a plus rien à envoyer, et chacun de ces deux gestes pose un maillon. Un service
  * rendu ne se reprend pas, et un marché porte au plus `MARKET_DEVICE_OPEN` services en même temps et
- * `MARKET_DEVICE_CREATED` en tout.
+ * `MARKET_DEVICE_CREATED` en tout. Que ces plafonds se comptent par marché, et non sur toute la structure, est éprouvé
+ * dans `MarketDeviceSession`, qui remplit plusieurs marchés le même jour.
  *
- * La ressource n'expose que la prise, le rendu, la lecture et le remplacement d'un mode de règlement (éprouvé dans
- * `MarketDeviceReplacePaymentApi`) : toute autre route rend 404 ou 405 sans rien écrire. L'interblocage, qui rend
+ * La ressource n'expose que la prise, le rendu, la lecture, la déclaration de perte (éprouvée dans
+ * `MarketMobileLostApi`) et le remplacement d'un mode de règlement (éprouvé dans `MarketDeviceReplacePaymentApi`) :
+ * toute autre route rend 404 ou 405 sans rien écrire. L'interblocage, qui rend
  * 409 et défait toute la pile des transactions, est éprouvé dans `MarketDeviceAtomic`, dont le décor survit à
  * l'annulation.
  *
@@ -47,6 +49,11 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 			->whereReference($reference)
 			->count();
 
+	}
+
+	/** Ce que le contrôle dit du service, et de lui seul : la structure du décor en porte d'autres, que d'autres tests ont laissés. */
+	protected function controlService(int $id): array {
+		return array_intersect_key(MarketDeviceLib::controlSignatures($this->eStructure), [$id => TRUE]);
 	}
 
 	protected function getRow(int $id): array {
@@ -91,7 +98,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 		// Le service est au porteur du jeton, et non au compte technique sous lequel l'API s'exécute : c'est lui que
 		// le maillon nomme, et lui seul qui envoie sous ce service
 		$this->assertEquals($this->getAdmin()['id'], MarketDevice::model()->whereId($id)->getValue('user')['id']);
-		$this->assertEquals([], MarketDeviceLib::controlSignatures($this->eStructure), 'le service se contrôle juste');
+		$this->assertEquals([], $this->controlService($id), 'le service se contrôle juste');
 
 	}
 
@@ -112,6 +119,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 			$this->assertEquals(412, $response['status'], $case.' : '.json_encode($response['body']));
 			$this->assertEquals('market_not_selling', $response['body'][0]['code'] ?? NULL, $case);
+			$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_not_selling'], $response['body'][0]['message'] ?? NULL);
 			$this->assertEquals(0, MarketDevice::model()->whereMarket($eSaleMarket)->count(), $case);
 
 		}
@@ -179,6 +187,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $other['status'], json_encode($other['body']));
 		$this->assertEquals('market_not_selling', $other['body'][0]['code'] ?? NULL, 'une clé neuve ne prend rien sur un marché clos');
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_not_selling'], $other['body'][0]['message'] ?? NULL);
 
 		$giveBack = $this->giveBack($id, 0);
 		$this->assertEquals(200, $giveBack['status'], json_encode($giveBack['body']));
@@ -187,7 +196,8 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $returned['status'], json_encode($returned['body']));
 		$this->assertEquals('market_device_key_returned', $returned['body'][0]['code'] ?? NULL, 'la clé d\'un service rendu le dit avant l\'état du marché');
-		$this->assertEquals([], MarketDeviceLib::controlSignatures($this->eStructure));
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_device_key_returned'], $returned['body'][0]['message'] ?? NULL);
+		$this->assertEquals([], $this->controlService($id));
 
 	}
 
@@ -203,6 +213,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_key_returned', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_device_key_returned'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(MarketDevice::RETURNED, $this->getRow($id)['status'], 'le service rendu ne se rouvre pas');
 
 		$other = $this->take($eSaleMarket, self::KEY_OTHER);
@@ -219,6 +230,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_online', $response['body'][0]['code'] ?? NULL, 'un marché tenu en ligne refuse le poste sous son propre code');
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_online'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(0, MarketDevice::model()->whereMarket($eSaleMarket)->count(), 'aucun poste écrit');
 
 	}
@@ -242,6 +254,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_limit', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_device_limit'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(SellingSetting::MARKET_DEVICE_OPEN, MarketDevice::model()->whereMarket($eSaleMarket)->count());
 
 		$this->assertEquals(200, $this->giveBack($ids[0], 0)['status']);
@@ -267,6 +280,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_limit', $response['body'][0]['code'] ?? NULL, 'les services rendus comptent dans le plafond des prises');
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_device_limit'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(SellingSetting::MARKET_DEVICE_CREATED, MarketDevice::model()->whereMarket($eSaleMarket)->count());
 
 	}
@@ -293,6 +307,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 			$this->assertEquals(412, $response['status'], $case.' : '.json_encode($response['body']));
 			$this->assertEquals('market_device_pending', $response['body'][0]['code'] ?? NULL, $case);
+			$this->assertEquals(DevObserverUi::apiRoutes()['PATCH marketDevice/{id}/return']['precondition']['market_device_pending'], $response['body'][0]['message'] ?? NULL);
 			$this->assertEquals($before, $this->getRow($eMarketDevice['id']), $case.' : le service ne bouge pas');
 
 		}
@@ -300,15 +315,16 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 		$this->assertEquals(1, $this->getSignatures($eMarketDevice['id']), 'aucun maillon de rendu');
 
 		foreach([
-			'sans numéro' => ['pending' => 0],
-			'sans file' => ['sequence' => 1],
-			'numéro en texte' => ['sequence' => 'un', 'pending' => 0],
-			'file négative' => ['sequence' => 1, 'pending' => -1],
-		] as $case => $body) {
+			'sans numéro' => ['MarketDevice::sequence.required', ['pending' => 0]],
+			'sans file' => ['MarketDevice::pending.required', ['sequence' => 1]],
+			'numéro en texte' => ['MarketDevice::sequence.check', ['sequence' => 'un', 'pending' => 0]],
+			'file négative' => ['MarketDevice::pending.check', ['sequence' => 1, 'pending' => -1]],
+		] as $case => [$fail, $body]) {
 
 			$response = $this->callApi('PATCH', 'marketDevice/{id}/return', body: $body, get: ['id' => $eMarketDevice['id']]);
 
 			$this->assertEquals(400, $response['status'], $case.' : '.json_encode($response['body']));
+			$this->assertEquals([$fail], array_column($response['body'], 'code'), $case);
 			$this->assertEquals($before, $this->getRow($eMarketDevice['id']), $case);
 
 		}
@@ -365,7 +381,7 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 		$this->sendFromDevice($eSaleMarket, ['key' => self::KEY, 'pending' => 0, 'marketSequence' => 1, 'marketChainHash' => NULL, 'soldAt' => \Clock::datetime()]);
 		$this->assertTrue($fw->ok(), json_encode($fw->get()));
 
-		$this->assertEquals([], MarketDeviceLib::controlSignatures($this->eStructure), 'la séquence avance sans toucher à la donnée signée du service ouvert');
+		$this->assertEquals([], $this->controlService($eMarketDevice['id']), 'la séquence avance sans toucher à la donnée signée du service ouvert');
 
 		$response = $this->giveBack($eMarketDevice['id'], 1);
 
@@ -376,13 +392,23 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$row = $this->getRow($eMarketDevice['id']);
 
+		// Plus tard : un rendu réécrit porterait une autre heure
+		$this->setClock(date('Y-m-d H:i:s', strtotime($response['body']['returnedAt']) + 300));
+
 		$replay = $this->giveBack($eMarketDevice['id'], 1);
 
 		$this->assertEquals(200, $replay['status'], json_encode($replay['body']));
 		$this->assertEquals($row, $this->getRow($eMarketDevice['id']), 'le rendu renvoyé ne réécrit rien');
 		$this->assertEquals(2, $this->getSignatures($eMarketDevice['id']), 'ni ne pose de second maillon');
 
-		$this->assertEquals([], MarketDeviceLib::controlSignatures($this->eStructure), 'le service rendu se contrôle juste, séquence comprise');
+		$this->assertEquals([], $this->controlService($eMarketDevice['id']), 'le service rendu se contrôle juste');
+
+		// Sans le Lib : le numéro d'un service rendu ne bouge plus, et c'est la retouche faite hors de lui que le contrôle doit voir
+		MarketDevice::model()
+			->whereId($eMarketDevice)
+			->update(['sequence' => 7]);
+
+		$this->assertEquals([$eMarketDevice['id']], array_keys($this->controlService($eMarketDevice['id'])), 'séquence comprise : une séquence retouchée se voit');
 
 	}
 
@@ -399,34 +425,42 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 	}
 
+	/** Un seul champ est faux à la fois, les deux autres sont ceux que la route accepte : le refus ne tient qu'à lui, et il le nomme. */
 	public function testMalformedBodyIsRefused(): void {
 
 		$eSaleMarket = $this->openMarket();
 
+		$secret = $this->getSecret(self::KEY);
+		$body = ['market' => $eSaleMarket['id'], 'key' => self::KEY, 'secret' => $secret];
+
 		$cases = [
-			'sans marché' => [400, ['key' => self::KEY]],
-			'marché en texte' => [404, ['market' => $eSaleMarket['id'].'abc', 'key' => self::KEY]],
-			'marché inconnu' => [404, ['market' => 999999999, 'key' => self::KEY]],
-			'sans clé' => [400, ['market' => $eSaleMarket['id']]],
-			'clé en majuscules' => [400, ['market' => $eSaleMarket['id'], 'key' => strtoupper(self::KEY)]],
-			'clé d\'un uuid v1' => [400, ['market' => $eSaleMarket['id'], 'key' => '2e4c6a8b-1d3f-1e5a-9b7c-0d2e4f6a8b1c']],
-			'sans secret' => [400, ['market' => $eSaleMarket['id'], 'key' => self::KEY]],
-			'secret vide' => [400, ['market' => $eSaleMarket['id'], 'key' => self::KEY, 'secret' => '']],
-			'secret en majuscules' => [400, ['market' => $eSaleMarket['id'], 'key' => self::KEY, 'secret' => strtoupper($this->getSecret(self::KEY))]],
-			'secret de 63 caractères' => [400, ['market' => $eSaleMarket['id'], 'key' => self::KEY, 'secret' => substr($this->getSecret(self::KEY), 0, 63)]],
-			'secret en entier' => [400, ['market' => $eSaleMarket['id'], 'key' => self::KEY, 'secret' => 12]],
-			'secret en tableau' => [400, ['market' => $eSaleMarket['id'], 'key' => self::KEY, 'secret' => [$this->getSecret(self::KEY)]]],
+			'sans marché' => [400, 'missing_market', array_diff_key($body, ['market' => TRUE])],
+			'marché en texte' => [404, 'unknown_market', array_replace($body, ['market' => $eSaleMarket['id'].'abc'])],
+			'marché inconnu' => [404, 'unknown_market', array_replace($body, ['market' => 999999999])],
+			'sans clé' => [400, 'MarketDevice::key.check', array_diff_key($body, ['key' => TRUE])],
+			'clé en majuscules' => [400, 'MarketDevice::key.uuid', array_replace($body, ['key' => strtoupper(self::KEY)])],
+			'clé d\'un uuid v1' => [400, 'MarketDevice::key.uuid', array_replace($body, ['key' => '2e4c6a8b-1d3f-1e5a-9b7c-0d2e4f6a8b1c'])],
+			'sans secret' => [400, 'MarketDevice::secret.required', array_diff_key($body, ['secret' => TRUE])],
+			'secret vide' => [400, 'MarketDevice::secret.required', array_replace($body, ['secret' => ''])],
+			'secret en majuscules' => [400, 'MarketDevice::secret.hex', array_replace($body, ['secret' => strtoupper($secret)])],
+			'secret de 63 caractères' => [400, 'MarketDevice::secret.check', array_replace($body, ['secret' => substr($secret, 0, 63)])],
+			'secret en entier' => [400, 'MarketDevice::secret.string', array_replace($body, ['secret' => 12])],
+			'secret en tableau' => [400, 'MarketDevice::secret.string', array_replace($body, ['secret' => [$secret]])],
 		];
 
-		foreach($cases as $case => [$status, $body]) {
+		foreach($cases as $case => [$status, $code, $input]) {
 
-			$response = $this->callApi('POST', 'marketDevice', body: $body);
+			$response = $this->callApi('POST', 'marketDevice', body: $input);
 
 			$this->assertEquals($status, $response['status'], $case.' : '.json_encode($response['body']));
+			$this->assertEquals([$code], array_column($response['body'], 'code'), $case);
+			$this->assertEquals(0, MarketDevice::model()->whereMarket($eSaleMarket)->count(), $case.' : aucun service');
 
 		}
 
-		$this->assertEquals(0, MarketDevice::model()->whereMarket($eSaleMarket)->count());
+		$response = $this->callApi('POST', 'marketDevice', body: $body);
+
+		$this->assertEquals(201, $response['status'], 'le même corps, chaque champ en règle, prend le service : '.json_encode($response['body']));
 
 	}
 
@@ -442,7 +476,11 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 
 		$eMarketDeviceForeign = $this->takeService($eSaleMarketForeign, self::KEY);
 
-		$this->assertEquals(404, $this->take($eSaleMarketForeign)['status']);
+		// Une clé libre : sous celle du service déjà pris, la relecture du service refuserait aussi
+		$response = $this->take($eSaleMarketForeign, self::KEY_OTHER);
+
+		$this->assertEquals([404, ['unknown_market']], [$response['status'], array_column($response['body'], 'code')], 'le marché d\'une autre structure ne se prend pas : '.json_encode($response['body']));
+		$this->assertEquals(1, MarketDevice::model()->whereMarket($eSaleMarketForeign)->count(), 'aucun service de plus');
 		$this->assertEquals(404, $this->callApi('GET', 'marketDevice/{id}', get: ['id' => $eMarketDeviceForeign['id']])['status'], 'le service d\'une autre structure ne se lit pas');
 		$this->assertEquals(404, $this->giveBack($eMarketDeviceForeign['id'], 0)['status'], 'ni ne se rend');
 		$this->assertEquals(MarketDevice::OPEN, $this->getRow($eMarketDeviceForeign['id'])['status']);
@@ -450,8 +488,8 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 	}
 
 	/**
-	 * Hors de la prise, du rendu, de la lecture et du remplacement d'un mode de règlement, la ressource n'a pas de
-	 * route : l'état, la séquence et l'heure de rendu ne s'écrivent que par le Lib, et sont signés. Une route absente
+	 * Hors de la prise, du rendu, de la lecture, de la perte et du remplacement d'un mode de règlement, la ressource n'a
+	 * pas de route : l'état, la séquence et l'heure de rendu ne s'écrivent que par le Lib, et sont signés. Une route absente
 	 * rend 405 si le chemin existe sous un autre verbe, 404 sinon, et la mise de côté n'a aucune route.
 	 */
 	public function testOnlyItsRoutesExist(): void {
@@ -481,6 +519,32 @@ class MarketDeviceServiceTest extends MarketDeviceFixtureTest {
 			$this->assertEquals(404, $this->callApi($method, 'marketDeviceSetAside/{id}', body: [], get: ['id' => 1])['status'], $method.' marketDeviceSetAside/{id}');
 
 		}
+
+		// Les appels ci-dessus ont chargé la ressource : une route de plus, sous un nom qu'aucun d'eux ne devine, se lit ici
+		$routes = [];
+
+		foreach(new \ReflectionProperty(\Api::class, 'routes')->getValue() as $method => $routesByMethod) {
+
+			foreach(array_keys($routesByMethod) as $route) {
+
+				if(str_starts_with($route, 'marketDevice')) {
+					$routes[] = $method.' '.$route;
+				}
+
+			}
+
+		}
+
+		sort($routes);
+
+		$this->assertEquals([
+			'GET marketDevice/{id}',
+			'PATCH marketDevice/{id}/lost',
+			'PATCH marketDevice/{id}/replacePayment',
+			'PATCH marketDevice/{id}/return',
+			'PATCH marketDevice/{id}/ticket',
+			'POST marketDevice',
+		], $routes);
 
 	}
 

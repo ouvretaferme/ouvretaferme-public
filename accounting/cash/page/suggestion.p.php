@@ -14,6 +14,8 @@ new Page(function($data) {
 
 		$data->source = $source;
 		$data->reference = $reference;
+		// Parti d'une fenêtre de la file, le geste y ramène
+		$data->eRegister = (POST('origin') === 'panel') ? \cash\RegisterLib::getById(POST('register', 'int')) : new \cash\Register();
 
 		throw new ViewAction($data);
 
@@ -36,6 +38,27 @@ new \cash\RegisterPage(function($data) {
 	\structure\StructureLib::load($data, accounting: TRUE);
 	$data->eStructure->validate('canManageAccounting');
 })
+	->read('sale', function($data) {
+
+		$ePayment = \payment\PaymentLib::getById(GET('payment', 'int'));
+
+		if($ePayment->empty() or $ePayment['structure']['id'] !== $data->eStructure['id']) {
+			throw new NotExpectedAction();
+		}
+
+		// Sans demander le droit sur les ventes : la file montre déjà cette vente à qui tient la comptabilité, et l'écarter ne le demande pas
+		$data->eSuggestion = \cash\TodoLib::getSale($data->e, $ePayment);
+
+		throw new ViewAction($data);
+
+	}, validate: ['canWrite', 'acceptTodo', 'acceptRefresh'])
+	->read('cashflow', function($data) {
+
+		$data->eCashflow = \bank\CashflowLib::getById(GET('cashflow', 'int'))->validate('canRead');
+
+		throw new ViewAction($data);
+
+	}, validate: ['canWrite', 'acceptTodo', 'acceptRefresh'])
 	->write('doImport', function($data) {
 
 		$source = POST('source', [\cash\Cash::BANK_CASHFLOW, \cash\Cash::SELL_SALE, \cash\Cash::SELL_INVOICE, \cash\Cash::INVOICING, \cash\Cash::INVOICING, \cash\Cash::WALLET], fn() => throw new NotExpectedAction());
@@ -91,6 +114,11 @@ new \cash\RegisterPage(function($data) {
 
 		if(\Route::getRequestedOrigin() === 'panel') {
 			throw new ReloadLayerAction();
+		}
+
+		// Parti d'une fenêtre de la file, le geste y ramène
+		if(POST('origin') === 'panel') {
+			throw new RedirectAction(\structure\StructureUi::urlCash($data->e).'&panel=todo');
 		}
 
 		throw new ReloadAction();

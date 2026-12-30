@@ -2,98 +2,115 @@
 namespace structure;
 
 /**
- * Les deux droits de duplication : ce que la déclaration de `CommunityRightLib` en fait.
+ * Ce que la déclaration de `CommunityRightLib` fait des publics par type.
  *
  * L'inventaire de la déclaration est dans `CommunityRightSentinel.t.php`. Ici, les comportements
- * qui s'en dérivent et qu'aucun écran ne montre tous à la fois : le booléen qui ferme la
- * commercialisation, la demande posée à la création d'un groupe de formation, la borne des copies
- * par la lecture, et le parcours de démarrage qui gagne une étape.
+ * qui s'en dérivent et qu'aucun écran ne montre tous à la fois : la demande posée à la création d'un groupe, le réseau
+ * qui ne partage la production qu'avec son équipe, dont l'équipe lit les ateliers de toutes ses fermes, et le
+ * parcours de démarrage qui gagne une étape.
  *
  * ⚠️ Les éléments construits en mémoire portent leur ligne `Community` : sans id,
- * `Structure::community()` ne saurait pas où la chercher, et `getRegime()` la lit pour un droit
- * qui porte `enabledBy`.
+ * `Structure::community()` ne saurait pas où la chercher.
  *
  * Lancement : dev/test package=structure file=CommunityRight
  */
 class CommunityRightTest extends \Test {
 
-	private function getGroup(string $communityType, bool $hasSellingDuplicate): Structure {
+	private function getGroup(string $communityType): Structure {
 
 		return new Structure([
 			'type' => Structure::COMMUNITY,
 			'communityType' => $communityType,
 			'community' => new Community([
-				'hasSellingDuplicate' => $hasSellingDuplicate,
 				'shareProduction' => \Set::fromArray([Community::STAFF]),
 				'shareProductionExport' => \Set::fromArray([]),
-				'shareProductionDuplicate' => \Set::fromArray([Community::STAFF]),
-				'shareSellingDuplicate' => \Set::fromArray([Community::STAFF]),
 			]),
 		]);
 
 	}
 
 	/**
-	 * Booléen faux : la duplication de la commercialisation n'existe nulle part, même demandée en base.
+	 * Un réseau ne partage la production qu'avec son équipe (décidé le 2026-12-17) : un bit des
+	 * producteurs resté en base n'y ouvre rien. Une formation garde ses deux publics, imposés.
 	 *
-	 * ⚠️ La colonne `shareSellingDuplicate` porte l'équipe dans ces éléments : c'est ce qui rend le
-	 * contrôle capable d'échouer. Une colonne vide rendrait les mêmes réponses sans le booléen.
+	 * ⚠️ Les colonnes portent les deux publics, comme une ligne d'avant la reprise : c'est ce qui rend
+	 * le contrôle capable d'échouer.
 	 */
-	public function testSellingDuplicateIsAbsentWhileBooleanIsFalse(): void {
+	public function testNetworkSharesProductionWithStaffOnly(): void {
 
-		foreach([Structure::NETWORK, Structure::EDUCATION] as $type) {
+		$both = \Set::fromArray([Community::STAFF, Community::MEMBER]);
 
-			$eStructureClosed = $this->getGroup($type, FALSE);
+		$eStructureNetwork = $this->getGroup(Structure::NETWORK);
+		$eStructureNetwork['community']['shareProduction'] = \Set::fromArray([Community::STAFF, Community::MEMBER]);
 
-			$this->assertEquals(CommunityRightLib::ABSENT, CommunityRightLib::getRegime($eStructureClosed, 'shareSellingDuplicate'), $type.' fermé : absent');
-			$this->assertFalse(CommunityRightLib::accepts($eStructureClosed, 'shareSellingDuplicate'), $type.' fermé : refusé');
-			$this->assertEquals([], CommunityRightLib::getAsked($eStructureClosed, 'shareSellingDuplicate'), $type.' fermé : rien de demandé');
-			$this->assertFalse(CommunityRightLib::isAsked($eStructureClosed, 'shareSellingDuplicate'), $type.' fermé : pas demandé');
-			$this->assertFalse(CommunityRightLib::grants($eStructureClosed, 'shareSellingDuplicate', \Set::fromArray([Community::STAFF]), Community::STAFF, [Community::MEMBER]), $type.' fermé : une ferme qui l\'accorde n\'accorde rien');
-			$this->assertFalse(in_array('shareSellingDuplicate', CommunityRightLib::getAudienceRights($eStructureClosed), TRUE), $type.' fermé : absent des écrans de réglage');
+		$this->assertEquals([Community::STAFF], $eStructureNetwork->getCommunityRightAudiences('shareProduction'), 'réseau : l\'équipe seule se règle');
+		$this->assertEquals([Community::STAFF], CommunityRightLib::getGranted($eStructureNetwork, 'shareProduction', $both), 'réseau : le bit des producteurs n\'accorde rien');
+		$this->assertEquals([Community::STAFF], CommunityRightLib::getAsked($eStructureNetwork, 'shareProduction'), 'réseau : le bit des producteurs ne se demande pas');
+		$this->assertFalse(CommunityRightLib::grants($eStructureNetwork, 'shareProduction', $both, Community::MEMBER, [Community::STAFF]), 'réseau : un producteur ne lit pas un pair');
+		$this->assertTrue(CommunityRightLib::grants($eStructureNetwork, 'shareProduction', $both, Community::STAFF, [Community::MEMBER]), 'réseau : l\'équipe lit');
 
-			$eStructureOpen = $this->getGroup($type, TRUE);
+		$eStructureNetworkMember = $this->getGroup(Structure::NETWORK);
+		$eStructureNetworkMember['community']['shareProduction'] = \Set::fromArray([Community::MEMBER]);
 
-			$this->assertEquals(CommunityRightLib::OPTIONAL, CommunityRightLib::getRegime($eStructureOpen, 'shareSellingDuplicate'), $type.' ouvert : au choix');
-			$this->assertEquals([Community::STAFF], CommunityRightLib::getAsked($eStructureOpen, 'shareSellingDuplicate'), $type.' ouvert : demandé à l\'équipe');
-			$this->assertTrue(CommunityRightLib::grants($eStructureOpen, 'shareSellingDuplicate', \Set::fromArray([Community::STAFF]), Community::STAFF, [Community::MEMBER]), $type.' ouvert : accordé à l\'équipe');
-			$this->assertTrue(in_array('shareSellingDuplicate', CommunityRightLib::getAudienceRights($eStructureOpen), TRUE), $type.' ouvert : présent sur les écrans de réglage');
+		$this->assertFalse(CommunityRightLib::isAsked($eStructureNetworkMember, 'shareProduction'), 'réseau : le bit des producteurs seul ne vaut pas demande');
 
-		}
+		$this->assertEquals(CommunityRightLib::ABSENT, CommunityRightLib::getRegime($eStructureNetwork, 'shareProductionExport'), 'réseau : plus de copie du plan de culture');
+		$this->assertEquals([], CommunityRightLib::getGranted($eStructureNetwork, 'shareProductionExport', $both), 'réseau : la copie n\'accorde rien, bits posés');
+		$this->assertFalse(in_array('shareProductionExport', CommunityRightLib::getRights($eStructureNetwork), TRUE), 'réseau : la copie quitte les écrans de réglage');
+
+		$eStructureEducation = $this->getGroup(Structure::EDUCATION);
+
+		$this->assertEquals([Community::STAFF, Community::MEMBER], $eStructureEducation->getCommunityRightAudiences('shareProduction'), 'formation : les deux publics');
+		$this->assertEquals([Community::STAFF, Community::MEMBER], CommunityRightLib::getGranted($eStructureEducation, 'shareProduction', $both), 'formation : imposé aux deux publics');
+		$this->assertTrue(CommunityRightLib::grants($eStructureEducation, 'shareProduction', $both, Community::MEMBER, [Community::STAFF]), 'formation : la ferme apportée par l\'équipe atteint les étudiants');
+		$this->assertEquals([Community::STAFF], CommunityRightLib::getGranted($eStructureEducation, 'shareProductionExport', new \Set(0)), 'formation : la copie reste imposée aux formateurs');
 
 	}
 
 	/**
-	 * La duplication de la production ne vaut que pour l'équipe, même quand la colonne porte les producteurs.
+	 * L'équipe d'un réseau lit les ateliers et les surfaces d'une ferme qui ne lui accorde rien (décidé le 2026-12-24),
+	 * pas son plan de culture. Un producteur du réseau, un étudiant et un groupe comptable gardent ce que le partage de la
+	 * production leur ouvre.
 	 */
-	public function testDuplicatesAreForStaffOnly(): void {
+	public function testNetworkStaffReadsEverySystem(): void {
 
-		$eStructureNetwork = $this->getGroup(Structure::NETWORK, TRUE);
+		$none = new \Set();
+		$both = \Set::fromArray([Community::STAFF, Community::MEMBER]);
 
-		foreach(['shareProductionDuplicate', 'shareSellingDuplicate'] as $right) {
+		$eStructureNetwork = $this->getGroup(Structure::NETWORK);
 
-			$this->assertEquals([Community::STAFF], CommunityRightLib::getAudiences($right), $right.' : l\'équipe seule');
-			$this->assertFalse(CommunityRightLib::grants($eStructureNetwork, $right, \Set::fromArray([Community::STAFF, Community::MEMBER]), Community::MEMBER, [Community::MEMBER]), $right.' : jamais aux producteurs');
+		$this->assertTrue(CommunityRightLib::readsSystem($eStructureNetwork, $none, Community::STAFF, [Community::MEMBER]), 'réseau : l\'équipe lit les ateliers sans accord');
+		$this->assertFalse(CommunityRightLib::grants($eStructureNetwork, 'shareProduction', $none, Community::STAFF, [Community::MEMBER]), 'réseau : pas le plan de culture');
+		$this->assertFalse(CommunityRightLib::readsSystem($eStructureNetwork, $none, Community::MEMBER, [Community::MEMBER]), 'réseau : un producteur ne lit pas un pair');
+		$this->assertFalse(CommunityRightLib::readsSystem($eStructureNetwork, $both, Community::MEMBER, [Community::STAFF]), 'réseau : même bits posés');
 
-		}
+		$eStructureEducation = $this->getGroup(Structure::EDUCATION);
+
+		$this->assertTrue(CommunityRightLib::readsSystem($eStructureEducation, $none, Community::STAFF, [Community::MEMBER]), 'formation : l\'équipe lit la ferme d\'un étudiant');
+		$this->assertTrue(CommunityRightLib::readsSystem($eStructureEducation, $none, Community::MEMBER, [Community::STAFF]), 'formation : un étudiant lit une ferme de l\'équipe');
+		$this->assertFalse(CommunityRightLib::readsSystem($eStructureEducation, $none, Community::MEMBER, [Community::MEMBER]), 'formation : pas celle d\'un autre étudiant');
+
+		$eStructureAccounting = $this->getGroup(Structure::ACCOUNTING);
+
+		$this->assertFalse(CommunityRightLib::readsSystem($eStructureAccounting, $both, Community::STAFF, [Community::MEMBER]), 'groupe comptable : l\'équipe n\'en lit rien');
 
 	}
 
 	/**
-	 * En formation, la duplication de la production est imposée comme la lecture : accordée à
-	 * l'équipe quoi que porte la colonne, que ni la ferme ni le groupe ne règlent plus.
+	 * Ce que le formulaire d'une ferme qui entre allume d'avance : la demande du groupe, sauf l'accès d'un réseau aux
+	 * données de production, demandé dans les deux groupes.
 	 */
-	public function testEducationImposesDuplication(): void {
+	public function testPrechecked(): void {
 
-		$eStructureEducation = $this->getGroup(Structure::EDUCATION, TRUE);
+		$eStructureNetwork = $this->getGroup(Structure::NETWORK);
 
-		$this->assertEquals(CommunityRightLib::IMPOSED, CommunityRightLib::getRegime($eStructureEducation, 'shareProductionDuplicate'));
-		$this->assertFalse(CommunityRightLib::isOptional($eStructureEducation, 'shareProductionDuplicate'), 'le groupe ne le règle plus');
-		$this->assertTrue($eStructureEducation->imposesCommunityRight('shareProductionDuplicate'), 'imposé');
-		$this->assertEquals([Community::STAFF], CommunityRightLib::getGranted($eStructureEducation, 'shareProductionDuplicate', new \Set(0)), 'accordé à l\'équipe sur une colonne à zéro');
-		$this->assertTrue(CommunityRightLib::grants($eStructureEducation, 'shareProductionDuplicate', new \Set(0), Community::STAFF, [Community::MEMBER]), 'la ferme d\'un étudiant se duplique par l\'équipe');
+		$this->assertEquals([Community::STAFF], CommunityRightLib::getAsked($eStructureNetwork, 'shareProduction'), 'le témoin : le réseau demande la production');
+		$this->assertEquals([], CommunityRightLib::getPrechecked($eStructureNetwork, 'shareProduction'), 'réseau : la ferme l\'allume elle-même');
 
-		$this->assertEquals(CommunityRightLib::OPTIONAL, CommunityRightLib::getRegime($this->getGroup(Structure::NETWORK, TRUE), 'shareProductionDuplicate'), 'un réseau garde le choix');
+		$eStructureEducation = $this->getGroup(Structure::EDUCATION);
+
+		$this->assertEquals(CommunityRightLib::getAsked($eStructureEducation, 'shareProduction'), CommunityRightLib::getPrechecked($eStructureEducation, 'shareProduction'), 'formation : rien ne change');
+		$this->assertEquals([Community::STAFF, Community::MEMBER], CommunityRightLib::getGranted($eStructureEducation, 'shareProduction', new \Set()), 'formation : la production reste lue, quoi que porte le rattachement');
 
 	}
 
@@ -128,13 +145,11 @@ class CommunityRightTest extends \Test {
 				CommunityLib::createForStructure($eStructure);
 
 				$eCommunity = Community::model()
-					->select(['shareProduction', 'shareProductionDuplicate', 'shareSellingDuplicate'])
+					->select(['shareProduction'])
 					->whereStructure($eStructure)
 					->get();
 
-				$this->assertEquals(0, $eCommunity['shareProductionDuplicate']->get(), $type.' : duplication de la production jamais demandée à la création');
-				$this->assertEquals(0, $eCommunity['shareSellingDuplicate']->get(), $type.' : duplication de la commercialisation jamais demandée à la création');
-				$this->assertEquals(0, $eCommunity['shareProduction']->get(), $type.' : la lecture non plus');
+				$this->assertEquals(0, $eCommunity['shareProduction']->get(), $type.' : la lecture de la production n\'est pas demandée');
 
 			Community::model()->rollBack();
 
@@ -143,40 +158,14 @@ class CommunityRightTest extends \Test {
 	}
 
 	/**
-	 * Une copie se réduit aux publics qui lisent ; la lecture ne se réduit à rien.
-	 *
-	 * Les écritures en base qui s'en servent sont éprouvées dans `AffiliationRightTest`.
+	 * Une bascule n'écrit que son droit, un public ajouté ou retiré.
 	 */
-	public function testCopiesAreBoundToRead(): void {
-
-		$readByMembers = fn(string $right) => ($right === 'shareProduction') ? [Community::MEMBER] : [];
-
-		$this->assertEquals([Community::MEMBER], CommunityRightLib::getBoundToRequired('shareProductionExport', [Community::STAFF, Community::MEMBER], $readByMembers), 'la copie garde les producteurs qui lisent');
-		$this->assertEquals([], CommunityRightLib::getBoundToRequired('shareProductionDuplicate', [Community::STAFF], $readByMembers), 'la duplication perd l\'équipe qui ne lit pas');
-		$this->assertEquals([Community::STAFF], CommunityRightLib::getBoundToRequired('shareSellingDuplicate', [Community::STAFF], $readByMembers), 'la commercialisation ne dépend pas de la lecture');
-		$this->assertEquals([Community::STAFF], CommunityRightLib::getBoundToRequired('shareProduction', [Community::STAFF], fn(string $right) => []), 'la lecture ne dépend de rien');
+	public function testGrantChange(): void {
 
 		$granted = fn(string $right) => [Community::STAFF];
 
 		$this->assertEquals(['shareProduction' => []], CommunityRightLib::getGrantChange('shareProduction', Community::STAFF, FALSE, $granted), 'une bascule n\'écrit que son droit');
 		$this->assertEquals(['shareProduction' => [Community::STAFF, Community::MEMBER]], CommunityRightLib::getGrantChange('shareProduction', Community::MEMBER, TRUE, $granted), 'accorder ajoute le public');
-
-	}
-
-	/**
-	 * Accorder une copie sans la lecture se refuse ; la commercialisation ne dépend de rien.
-	 */
-	public function testCopyWithoutReadIsRefused(): void {
-
-		$readByMembers = fn(string $right) => ($right === 'shareProduction') ? [Community::MEMBER] : [];
-		$readByStaff = fn(string $right) => ($right === 'shareProduction') ? [Community::STAFF] : [];
-
-		foreach(['shareProductionExport', 'shareProductionDuplicate'] as $right) {
-			$this->assertFalse(CommunityRightLib::acceptsGrant($right, Community::STAFF, $readByMembers), $right.' : refusé à l\'équipe qui ne lit pas');
-			$this->assertTrue(CommunityRightLib::acceptsGrant($right, Community::STAFF, $readByStaff), $right.' : accepté pour l\'équipe qui lit');
-		}
-
-		$this->assertTrue(CommunityRightLib::acceptsGrant('shareSellingDuplicate', Community::STAFF, fn(string $right) => []), 'la commercialisation s\'accorde sans la lecture');
 
 	}
 
@@ -188,7 +177,7 @@ class CommunityRightTest extends \Test {
 	public function testJoinWithoutFarm(): void {
 
 		foreach([Structure::EDUCATION => TRUE, Structure::NETWORK => TRUE, Structure::ACCOUNTING => FALSE] as $type => $expected) {
-			$this->assertEquals($expected, $this->getGroup($type, FALSE)->acceptJoinWithoutFarm(), $type);
+			$this->assertEquals($expected, $this->getGroup($type)->acceptJoinWithoutFarm(), $type);
 		}
 
 		$this->assertFalse(new Structure(['type' => Structure::PRODUCER])->acceptJoinWithoutFarm(), 'une ferme');
@@ -196,20 +185,14 @@ class CommunityRightTest extends \Test {
 	}
 
 	/**
-	 * En formation, le démarrage n'a d'étape de partage que si la duplication des ventes, seul droit
-	 * au choix, est ouverte sur le groupe.
+	 * En formation, aucun droit n'est au choix : le démarrage n'a pas d'étape de partage.
 	 */
 	public function testEducationStartSharesOnlyWhatIsOptional(): void {
 
-		$eStructureEducation = $this->getGroup(Structure::EDUCATION, FALSE);
+		$eStructureEducation = $this->getGroup(Structure::EDUCATION);
 
 		$this->assertEquals(0, CommunityStartUi::getStepNumber($eStructureEducation, 'share'), 'rien à décider, pas d\'étape de partage');
 		$this->assertEquals(2, CommunityStartUi::getStepNumber($eStructureEducation, 'invite'), 'les invitations suivent les fonctionnalités, sans étape de présentation');
-
-		$eStructureEducation = $this->getGroup(Structure::EDUCATION, TRUE);
-
-		$this->assertEquals(2, CommunityStartUi::getStepNumber($eStructureEducation, 'share'), 'la duplication des ventes ouverte ramène l\'étape de partage');
-		$this->assertEquals(3, CommunityStartUi::getStepNumber($eStructureEducation, 'invite'), 'les invitations passent en troisième');
 
 	}
 
@@ -222,26 +205,24 @@ class CommunityRightTest extends \Test {
 	 */
 	public function testNetworkStartSharesOnlyWithVegetable(): void {
 
-		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, FALSE, ['hasCommunityLearning' => TRUE]);
+		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, ['hasCommunityLearning' => TRUE]);
 
 		$this->assertEquals(0, CommunityStartUi::getStepNumber($eStructureNetwork, 'share'), 'réseau aux formations seules : pas d\'étape de partage');
 		$this->assertEquals(3, CommunityStartUi::getStepNumber($eStructureNetwork, 'invite'), 'les invitations suivent les fonctionnalités');
 		$this->assertTrue(CommunityRightLib::isOptional($eStructureNetwork, 'shareProduction'), 'le paramétrage garde le droit au choix');
 
-		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, FALSE, ['hasQuotation' => TRUE]);
+		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, ['hasQuotation' => TRUE]);
 
 		$this->assertEquals(0, CommunityStartUi::getStepNumber($eStructureNetwork, 'share'), 'les relevés de prix ne ramènent pas l\'étape');
 
-		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, FALSE, ['hasCommunityVegetable' => TRUE]);
+		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, ['hasCommunityVegetable' => TRUE]);
 
 		$this->assertEquals(3, CommunityStartUi::getStepNumber($eStructureNetwork, 'share'), 'Maraîchage allumé ramène l\'étape');
 		$this->assertEquals(4, CommunityStartUi::getStepNumber($eStructureNetwork, 'invite'), 'les invitations passent en quatrième');
 
-		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, TRUE, []);
+		$eStructureNetwork = $this->getGroupWithFeatures(Structure::NETWORK, []);
 
-		$this->assertEquals(3, CommunityStartUi::getStepNumber($eStructureNetwork, 'share'), 'la duplication des ventes ouverte à la main ramène l\'étape');
-		$this->assertTrue(CommunityRightLib::acceptsStart($eStructureNetwork, 'shareSellingDuplicate'), 'qui ne pose qu\'elle');
-		$this->assertFalse(CommunityRightLib::acceptsStart($eStructureNetwork, 'shareProduction'), 'et pas la production');
+		$this->assertEquals(0, CommunityStartUi::getStepNumber($eStructureNetwork, 'share'), 'sans fonctionnalité, pas d\'étape de partage');
 
 	}
 
@@ -250,28 +231,28 @@ class CommunityRightTest extends \Test {
 	 * tiennent lieu de titre. Une AMAP porte en base les mêmes droits qu'un groupe, que son type ne
 	 * lui ouvre pas.
 	 */
-	public function testSharingSettingsFollowAudienceRights(): void {
+	public function testSharingSettingsFollowRights(): void {
 
 		foreach([Structure::NETWORK, Structure::EDUCATION] as $type) {
 
-			$eStructure = $this->getGroup($type, TRUE);
+			$eStructure = $this->getGroup($type);
 
 			$this->assertTrue($eStructure->getCommunityAudienceRights() !== [], $type.' : des droits se règlent');
 			$this->assertTrue($eStructure->acceptCommunitySharing(), $type.' : le paramétrage a ses onglets');
 
 		}
 
-		$eStructureAmap = $this->getGroup(Structure::NETWORK, TRUE);
+		$eStructureAmap = $this->getGroup(Structure::NETWORK);
 		$eStructureAmap['type'] = Structure::AMAP;
 
 		$this->assertFalse($eStructureAmap->acceptCommunitySharing(), 'une AMAP n\'a pas de partage des données');
 
 	}
 
-	private function getGroupWithFeatures(string $communityType, bool $hasSellingDuplicate, array $features): Structure {
+	private function getGroupWithFeatures(string $communityType, array $features): Structure {
 
 		// Un id inexistant, pour que les fonctionnalités se posent en mémoire sans rien lire en base
-		$eStructure = $this->getGroup($communityType, $hasSellingDuplicate);
+		$eStructure = $this->getGroup($communityType);
 		$eStructure['id'] = 99999103;
 		$eStructure->conf(Feature::class)->merge($features + array_fill_keys(array_keys(CommunityFeatureLib::FEATURES), FALSE));
 

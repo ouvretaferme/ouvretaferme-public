@@ -29,7 +29,7 @@ Recoupement : 0,40 m de haut, plumet central de 0,16 m, donc 0,24 m de buisson f
 - Rouge : `#d4202a`, le plumet central, le plus fort contraste avec le feuillage.
 - Orange : `#f07a1a`, un plumet latéral.
 - Jaune or : `#f2bf26`, l'autre plumet latéral, la valeur claire.
-- Feuillage : `#4f8a34`, feuilles, vert moyen un peu sombre, pour que les plumets ressortent.
+- Feuillage : `#5a9636`, feuilles, vert moyen un peu sombre, pour que les plumets ressortent.
 
 ## Sources
 - NC State Extension, Celosia plumosa (feuilles de 3 à 6 pouces sur 1 à 3, linéaires-lancéolées à lancéolées-ovales, vert clair) : https://plants.ces.ncsu.edu/plants/celosia-plumosa/
@@ -45,3 +45,10 @@ Aucune source consultée ne chiffre la longueur du plumet : les 10 à 20 cm rete
 
 ## Jugement à l'aveugle (lot 42, t4)
 Nommée par deux juges sur trois. Le juge exigeant y lit un piment ornemental : les plumets sont des cônes lisses qui ressemblent à des fruits dressés.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : chaque plumet est un cône lisse : on lit un piment ou un bouton de fleur.
+- Trait retenu : une grosse flamme rouge et quatre petites, orange et or, faites de mèches dressées en rangs serrés autour d'un coeur plein ; des feuilles larges et pointues qui montent jusqu'à elles.
+- Triangles 114 avant, 96 après, maximum 171.
+- À savoir : les mèches sont grosses, la flamme est plus dentelée que duveteuse de tout près.
+- Source : cette fiche, aucune photo mesurée.

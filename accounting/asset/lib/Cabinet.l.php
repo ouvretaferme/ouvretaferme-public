@@ -35,6 +35,8 @@ class CabinetLib {
 	 *   opening  les à-nouveaux seuls, soit la situation à l'ouverture de l'exercice ;
 	 *   closing  toutes les lignes, soit la situation à sa clôture.
 	 *
+	 * Les dépréciations (29x) y sont à part, par compte : ni du brut, ni un amortissement cumulé.
+	 *
 	 * Les deux sont nécessaires parce que le tableau du cabinet ne porte pas toujours sur le
 	 * même exercice que le FEC. Sur un premier exercice, les à-nouveaux ne contiennent aucune
 	 * immobilisation et tout est dans les mouvements : ne regarder que l'ouverture ferait
@@ -53,14 +55,14 @@ class CabinetLib {
 			throw new \Exception('Délimiteur du FEC indéterminable');
 		}
 
-		$opening = ['brut' => [], 'amortization' => []];
-		$closing = ['brut' => [], 'amortization' => []];
+		$opening = ['brut' => [], 'amortization' => [], 'depreciation' => []];
+		$closing = ['brut' => [], 'amortization' => [], 'depreciation' => []];
 		$acquisitions = [];
 		$vatEntries = [];
 		$openingLines = 0;
 
-		$assetClass = (string)\account\AccountSetting::ASSET_GENERAL_CLASS;
 		$amortizationClass = (string)\account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS;
+		$depreciationClass = (string)\account\AccountSetting::ASSET_DEPRECIATION_CLASS;
 		$vatAssetClass = (string)\account\AccountSetting::VAT_ASSET_CLASS;
 
 		foreach(\financialYear\ImportLib::extractLines($content, $delimiter) as $cols) {
@@ -70,7 +72,9 @@ class CabinetLib {
 			$credit = $cols[\preaccounting\FecLib::FEC_COLUMN_CREDIT];
 			$isOpening = \financialYear\ImportLib::isANouveau($cols, $firstDay);
 
-			$isAsset = (str_starts_with($account, $assetClass) and str_starts_with($account, $amortizationClass) === FALSE);
+			// Une dépréciation (29x) n'est ni du brut ni un amortissement cumulé, les deux colonnes du tableau du cabinet. Elle
+			// corrige la valeur et se reprend (PCG 1212-29) : elle se rend à part, pour expliquer un tableau donné en net
+			$isAsset = AssetLib::isAsset($account);
 			$isAmortization = str_starts_with($account, $amortizationClass);
 
 			if($isAsset or $isAmortization) {
@@ -86,6 +90,18 @@ class CabinetLib {
 
 				if($isOpening) {
 					$opening[$key][$class] = round(($opening[$key][$class] ?? 0) + $movement, 2);
+				}
+
+			}
+
+			if(str_starts_with($account, $depreciationClass)) {
+
+				$class = rtrim($account, '0');
+
+				$closing['depreciation'][$class] = round(($closing['depreciation'][$class] ?? 0) + $credit - $debit, 2);
+
+				if($isOpening) {
+					$opening['depreciation'][$class] = round(($opening['depreciation'][$class] ?? 0) + $credit - $debit, 2);
 				}
 
 			}
@@ -115,7 +131,7 @@ class CabinetLib {
 
 		}
 
-		foreach(['brut', 'amortization'] as $key) {
+		foreach(['brut', 'amortization', 'depreciation'] as $key) {
 			ksort($opening[$key]);
 			ksort($closing[$key]);
 		}

@@ -22,6 +22,16 @@ class SvgLib {
 	// PNG de 5000 px à partir d'un vecteur (cas de 'editor') est disproportionné
 	const MAX_RASTER = 2000;
 
+	/**
+	 * Les bornes du rendu, mesurées le 2026-12-18 sous librsvg 2.61 sur un seul fil, en PNG de 2000 px : un SVG
+	 * ordinaire se rend en 0,2 s et 28 Mo, un SVG à trois flous sur quarante formes en 1,9 s et 120 Mo, et ces
+	 * bornes leur laissent au moins le double. Soixante flous enchaînés demandent 37 s, et sont refusés. Le fichier
+	 * écrit est un PNG d'au plus MAX_RASTER px de côté, soit 16 Mo sans compression.
+	 */
+	const TIMEOUT = 10;
+	const MEMORY = 256 * 1024 * 1024;
+	const FILE_SIZE = 32 * 1024 * 1024;
+
 	// Longueur examinée pour la détection, bornée pour ne pas relire tout le fichier
 	const SNIFF_LENGTH = 4096;
 
@@ -77,22 +87,22 @@ class SvgLib {
 
 		copy($file, $source);
 
-		exec(
-			self::BINARY
-				.' --width '.(int)$max
-				.' --height '.(int)$max
-				.' --keep-aspect-ratio'
-				.' --output '.escapeshellarg($destination)
-				.' '.escapeshellarg($source)
-				.' 2>&1',
-			$output,
-			$code
+		// Un seul fil : librsvg en ouvre un par cœur, et un seul dépôt occuperait toute la machine
+		$result = \util\ProcessLib::run(
+			[self::BINARY, '--width', (string)$max, '--height', (string)$max, '--keep-aspect-ratio', '--output', $destination, $source],
+			timeout: self::TIMEOUT,
+			memory: self::MEMORY,
+			fileSize: self::FILE_SIZE,
+			outputLimit: 0,
+			directory: $directory,
+			environment: ['RAYON_NUM_THREADS' => '1']
 		);
 
 		unlink($source);
 		rmdir($directory);
 
-		if($code !== 0) {
+		// Un arrêt par une borne rend -1 : le SVG demandait plus que ce que l'upload lui accorde, comme un rendu en échec
+		if($result['code'] !== 0) {
 
 			unlink($destination);
 

@@ -69,7 +69,7 @@ class MarketSaleItem_0_1betaApi extends \ModuleApi {
 	/**
 	 * La vente et l'article du marché sont chargés avant la construction : Item::acceptWrite() lit le
 	 * statut de la vente, et fillFromItem() doit avoir posé la nature et la TVA avant que build() ne
-	 * s'en serve. ModuleApi::load() appelle getNewElement() sans connaître le corps de la requête.
+	 * s'en serve.
 	 */
 	public function load(\ApiData $data, array $routeInfo): void {
 
@@ -117,17 +117,22 @@ class MarketSaleItem_0_1betaApi extends \ModuleApi {
 			$data->body['unitPriceInitial'] = $eItemParent['unitPriceInitial'];
 		}
 
-		// Le même article ne tient qu'une ligne dans un panier : la précédente cède la place, comme
-		// updateSaleCollection() supprime les lignes de même parent avant de recréer. La suppression part avant
-		// la création, hors de sa transaction : une ligne refusée ensuite, par build() ou parce qu'un avoir
-		// rendrait plus que sa vente (ItemLib::create()), laisse la vente sans la précédente. Elle écrit, et `ModuleApi`
-		// jugerait la création après ce `load()` : le geste se juge avant elle.
-		$this->validateGesture($data, $routeInfo);
+	}
+
+	/**
+	 * Le même article ne tient qu'une ligne dans un panier : la précédente cède la place, comme
+	 * updateSaleCollection() supprime les lignes de même parent avant de recréer. Elle ne cède qu'une fois
+	 * la nouvelle ligne écrite : un refus de build() ou de ItemLib::create() lève avant d'arriver ici, et
+	 * laisse le panier tel qu'il était. SaleLib::acceptCreditNoteItems() ne compte déjà pas la ligne remplacée.
+	 */
+	public function afterCreate(\ApiData $data): void {
 
 		$cItemPrevious = $this->getNewModel($data)
 			->select(Item::getSelection())
-			->whereSale($eSale)
-			->whereParent($eItemParent)
+			->whereSale($data->e['sale'])
+			->whereParent($data->e['parent'])
+			// Les lignes antérieures seules : de deux envois simultanés, chacun effacerait sinon la ligne de l'autre
+			->whereId('<', $data->e['id'])
 			->getCollection();
 
 		foreach($cItemPrevious as $eItemPrevious) {

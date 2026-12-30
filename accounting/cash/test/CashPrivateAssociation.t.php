@@ -110,7 +110,7 @@ class CashPrivateAssociationTest extends RegisterFixtureTest {
 					$this->assertEquals($eRegister['hasAccounts'], $eCash->acceptAssociateAccount(), $label.' : l\'associé se demande sur un cahier à numéros');
 
 					if($eRegister['hasAccounts']) {
-						$this->assertRefused($eRegister, Cash::CREDIT, [], 'Cash::accountNumber.empty', $label.' : sans associé');
+						$this->assertRefused($eRegister, Cash::CREDIT, [], 'Cash::associate.empty', $label.' : sans associé');
 						$this->assertRefused($eRegister, Cash::CREDIT, ['accountNumber' => '102'], 'Cash::accountNumber.account', $label.' : 102');
 					} else {
 						$eCashStored = $this->create($eRegister, Cash::CREDIT);
@@ -187,7 +187,7 @@ class CashPrivateAssociationTest extends RegisterFixtureTest {
 
 	/**
 	 * Au plan des associations, le cahier nomme un membre : la ligne, le menu et le filtre, à la date de l'opération. Une
-	 * date d'un exercice qui n'y est pas garde l'exploitant.
+	 * date d'un exercice qui n'y est pas nomme l'exploitant, ou l'associé d'une société.
 	 */
 	public function testMemberLabels(): void {
 
@@ -196,10 +196,12 @@ class CashPrivateAssociationTest extends RegisterFixtureTest {
 			$eRegister = $this->createRegisterOpen(hasAccounts: $hasAccounts);
 			$isAssociation = ($form === self::ASSOCIATION);
 
-			$texts = [
-				Cash::CREDIT => $isAssociation ? 'Apport d\'un membre à la caisse' : 'Apport de l\'exploitant à la caisse',
-				Cash::DEBIT => $isAssociation ? 'Sortie de la caisse vers un membre' : 'Prélèvement par l\'exploitant dans la caisse',
-			];
+			// La société a ses titres (`CashPrivateAssociateLabel`)
+			$texts = match($form) {
+				self::ASSOCIATION => [Cash::CREDIT => 'Apport d\'un membre à la caisse', Cash::DEBIT => 'Sortie de la caisse vers un membre'],
+				self::INDIVIDUAL => [Cash::CREDIT => 'Apport de l\'exploitant à la caisse', Cash::DEBIT => 'Prélèvement par l\'exploitant dans la caisse'],
+				self::COMPANY => [Cash::CREDIT => 'Apport d\'un associé à la caisse', Cash::DEBIT => 'Retrait par un associé dans la caisse'],
+			};
 
 			foreach($texts as $type => $text) {
 

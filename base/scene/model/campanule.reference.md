@@ -24,10 +24,10 @@ Campanule à grosses fleurs (*Campanula medium*, « Canterbury bells »), campan
 - **Phacélie** (`phacelie.n.js`) : couronne de **crosses lavande pâle** serrées au sommet d'une touffe de dentelle vert franc. La campanule : violet soutenu en cloches séparées étagées sur la moitié haute, feuillage gris vert entier, en rosette au sol.
 
 ## Couleurs (quatre au plus)
-- Accent : `#7b4fc4`, violet, l'extérieur des cloches : le plus fort contraste de la touffe, contre le gris vert.
-- Clair : `#d8c6f2`, lilas pâle, le fond des cloches vu d'en haut : ce qui fait lire une coupe ouverte et non une boule.
-- Moyen : `#7e9a68`, gris vert velouté, la rosette et les feuilles de tige.
-- Sombre : `#4d6a3a`, vert foncé, les tiges.
+- Accent : `#6d4fc6`, violet, l'extérieur des cloches : le plus fort contraste de la touffe, contre le gris vert.
+- Clair : `#cfc2f2`, lilas pâle, le fond des cloches vu d'en haut : ce qui fait lire une coupe ouverte et non une boule.
+- Moyen : `#6f9655`, gris vert velouté, la rosette et les feuilles de tige.
+- Sombre : `#47663a`, vert foncé, les tiges.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
@@ -38,3 +38,10 @@ Au lot 45, un seul juge sur trois la nomme (les autres lisent un pois de senteur
 
 ## Jugement à l'aveugle (lot 48, r5 face à la t5)
 La r5 est nommée campanule par les trois juges, une fois avec certitude, et la t5 par un seul. La r5 remplace la t5 : six cloches en tronc évasé, étagées sur deux tiges feuillées au-dessus d'une rosette pleine en étoile de cinq feuilles. Les trois tiges, les neuf cloches et la rosette de quatre feuilles décrites plus haut sont celles de la t5. Défauts relevés : des cornets tronqués sans corolle à cinq lobes, une silhouette à 64 px réduite à trois taches.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des cloches à trois ou quatre pans, dont une est un cube, et une rosette de quatre plaques.
+- Trait retenu : cinq grosses cloches à cinq lobes, fond lilas, étagées sur deux tiges raides ; une rosette de six feuilles en fer de lance.
+- Triangles 60 avant, 75 après, maximum 90.
+- À savoir : deux tiges et cinq cloches quand la fiche en dit trois et neuf ; vues de dessus, les cloches hautes couvrent les basses.
+- Source : cette fiche, aucune photo mesurée.

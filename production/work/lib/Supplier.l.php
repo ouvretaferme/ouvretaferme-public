@@ -43,16 +43,25 @@ class SupplierLib extends SupplierCrud {
 
 		$e->expects(['id', 'structure']);
 
-		if(\plant\Variety::model()
+		// L'usage se lit en lecture verrouillante dans la transaction qui supprime : une variété rattachée entre la
+		// lecture et l'écriture garderait un fournisseur supprimé (décidé le 2026-12-18). Les deux colonnes n'ont pas
+		// d'index : la lecture tient les variétés de la structure le temps de la suppression, un geste rare.
+		Supplier::model()->beginTransaction();
+
+		if(
+			\plant\Variety::model()
 				->whereSupplierSeed($e)
-				->exists() or \plant\Variety::model()
+				->option('for-update')
+				->exists() or
+			\plant\Variety::model()
 				->whereSupplierPlant($e)
-				->exists()) {
+				->option('for-update')
+				->exists()
+		) {
+			Supplier::model()->commit();
 			Supplier::fail('deleteUsed');
 			return;
 		}
-
-		Supplier::model()->beginTransaction();
 
 		parent::delete($e);
 

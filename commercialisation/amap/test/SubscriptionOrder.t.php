@@ -29,8 +29,8 @@ namespace amap;
  * 11. une date figée se lit avec sa raison, passée ou en préparation, et la règle de la grille
  *     s'arrête à la fermeture des commandes de la prochaine date ;
  * 12. l'enregistrement de la fiche confirme par la pastille partie du bouton et remplace le corps de
- *     la fiche, du côté d'où part le geste, sans recharger la page, et celui de l'adhérent garde
- *     l'invitation au partage que la page lui offre ;
+ *     la fiche, du côté d'où part le geste, sans recharger la page, et ce corps garde les gestes que
+ *     la page offre ;
  * 13. une grille sans date ouverte se lit sans bouton, une souscription sans date n'a pas de commande ;
  * 14. le document d'engagement donne le prix figé et range les produits comme la grille.
  * 15. une minute après la fermeture des commandes d'une date, sa vente pas encore née, l'adhérent ne
@@ -48,7 +48,10 @@ namespace amap;
  *     champ une quantité qui porte une décimale de trop ;
  * 22. une ligne négative, consigne ou remise, se commande avec d'autres produits, et se refuse sous sa
  *     case quand le total de sa date passerait sous zéro ; sans aucune ligne positive, le refus dit
- *     que le contrat ne peut pas être souscrit.
+ *     que le contrat ne peut pas être souscrit ;
+ * 23. la grille dit avant la saisie les bornes de chaque produit et le minimum de distributions, et
+ *     celle de qui inscrit donne à « Continuer » de quoi refuser une commande sous ce minimum ;
+ * 24. une date dont la vente est faite ne compte plus parmi celles qui restent à l'entrée en cours.
  *
  * Décor : `SubscriptionFixtureTest`. Les contrats du premier test naissent par `doCreate` et se
  * publient par `doPublish` ; ailleurs, le contrat de la scène est passé en commande par date.
@@ -546,6 +549,409 @@ class SubscriptionOrderTest extends SubscriptionFixtureTest {
 		);
 
 		$this->assertTrue($this->subscriptionOf($eContract, $eCustomer)->empty(), 'la souscription refusée a été écrite');
+
+	}
+
+	/**
+	 * L'étape des distributions ferme la date dont la commande est déjà préparée, avec sa raison, au
+	 * lieu de la laisser cochée jusqu'au refus de « Je m'engage ». Elle ne compte pas parmi les
+	 * absences : un contrat qui n'en permet aucune se souscrit sur les deux autres.
+	 */
+	public function testTheFormClosesADateWhoseOrderIsPrepared(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eUserMember = $this->createMember();
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer, $cSale] = $this->refusingScene(Contract::SEASON_BASKET, $eUserMember);
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente du panier de saison') === FALSE) {
+			return;
+		}
+
+		$this->tune($eContract, ['absencesMax' => 0]);
+
+		$eDistributionPrepared = $this->nth($cDistribution, 0);
+		$open = array_slice($cDistribution->getIds(), 1);
+
+		$this->connect($eUserMember['id']);
+
+		$path = 'amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire';
+		$input = ['id' => $eStructureAmap['id'], 'contract' => $eContract['id']];
+
+		$data = $this->viewData($path, $input);
+
+		$this->assertEquals($open, array_values($data->cDistributionKept->getIds()), 'la date déjà préparée est cochée d\'office');
+		$this->assertEquals([2, 0], [$data->eSubscription['datesCounter']['kept'], $data->eSubscription['datesCounter']['absent']], 'la date déjà préparée compte comme une absence');
+
+		$html = $this->renderRoute($path);
+
+		$state = function(int $distribution) use ($html): array {
+
+			preg_match('/<input(?=[^>]*name="kept\[\]")(?=[^>]*value="'.$distribution.'")[^>]*>/', $html, $matches);
+
+			return [str_contains($matches[0], 'checked'), str_contains($matches[0], 'disabled')];
+
+		};
+
+		$this->assertEquals([[FALSE, TRUE], [TRUE, FALSE]], [$state($eDistributionPrepared['id']), $state($open[0])], 'la case de la date déjà préparée reste ouverte, ou une autre se ferme');
+
+		$this->assertTrue(str_contains(
+			$this->flatten($html),
+			'Le producteur ne peut plus rien ajouter à votre commande du '.\util\DateUi::textual($this->getDeliveryDate($eDistributionPrepared), \util\DateUi::DAY_MONTH).'.'
+		), 'la date fermée ne dit pas sa raison');
+
+		$this->assertEquals(
+			\RedirectAction::class,
+			$this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $open) + $this->consent())[0],
+			'un contrat sans absence ne se souscrit pas sur les dates que le formulaire coche'
+		);
+
+		$this->assertEquals($open, array_values(SubscriptionDistribution::model()
+			->select('distribution')
+			->whereSubscription($this->subscriptionOf($eContract, $eCustomer))
+			->sort('distribution')
+			->getColumn('distribution')
+			->getIds()), 'la souscription ne tient pas les seules dates ouvertes');
+
+	}
+
+	/**
+	 * L'absence promise par le formulaire se pose après l'engagement : la date fermée par une commande
+	 * déjà préparée était figée comme une absence de l'adhérente, et sa fiche n'en permettait plus.
+	 */
+	public function testAPreparedDateIsNotAnAbsenceOnceEngaged(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eUserMember = $this->createMember();
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer, $cSale] = $this->refusingScene(Contract::SEASON_BASKET, $eUserMember);
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente du panier de saison') === FALSE) {
+			return;
+		}
+
+		$this->tune($eContract, ['absencesMax' => 1]);
+		$this->connect($eUserMember['id']);
+
+		$this->assertEquals(
+			\RedirectAction::class,
+			$this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, array_slice($cDistribution->getIds(), 1)) + $this->consent())[0],
+			'témoin : l\'adhérente ne souscrit pas sur les deux dates ouvertes'
+		);
+
+		$eSubscription = SubscriptionLib::getById($this->subscriptionOf($eContract, $eCustomer)['id']);
+
+		$this->assertEquals([Subscription::SIGNED, 0, 1], [$eSubscription['status'], $eSubscription['absencesSigned'], $eSubscription['absencesBefore']], 'la date fermée est figée comme une absence de l\'adhérente');
+
+		$data = $this->viewData('amap/'.$eStructureAmap['id'].'/souscriptions/'.$eSubscription['id'], ['id' => $eStructureAmap['id'], 'subscription' => $eSubscription['id']]);
+
+		$this->assertEquals(1, $data->absencesAllowed, 'la fiche ne permet plus l\'absence que le formulaire promettait');
+
+	}
+
+	/** Le brouillon dont une date est fermée lit et signe la même absence possible, la date laissée ouverte par choix comptant toujours. */
+	public function testAPreparedDateIsNotAnAbsenceOfTheDraft(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer, $cSale] = $this->refusingScene(Contract::SEASON_BASKET);
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente du panier de saison') === FALSE) {
+			return;
+		}
+
+		$this->tune($eContract, ['absencesMax' => 2, 'absence' => Contract::DEDUCT]);
+
+		// La première est fermée, la deuxième se laisse par choix : une absence prise sur deux.
+		$this->connect($this->userProducer);
+
+		$this->assertEquals(
+			[\RedirectAction::class, NULL],
+			$this->executePage('amap/subscription:doCreate', $this->post($eContract, $eCustomer, $eProduct, $ePoint, [$this->nth($cDistribution, 2)['id']]) + ['origin' => 'contract']),
+			'témoin : le brouillon ne s\'écrit pas'
+		);
+
+		$eSubscription = $this->subscriptionOf($eContract, $eCustomer);
+
+		$data = $this->viewData(
+			'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/souscriptions/'.$eSubscription['id'],
+			['id' => $this->structureFirst, 'amap' => $eContract['producer']['id'], 'subscription' => $eSubscription['id']]
+		);
+
+		$this->assertEquals([Subscription::DRAFT, 1], [$data->eSubscription['status'], $data->absencesAllowed], 'la fiche du brouillon compte la date fermée comme une absence');
+
+		$this->assertEquals(
+			[\ReloadAction::class, NULL],
+			$this->executePage('amap/subscription:doSign', ['id' => $eSubscription['id']] + $this->consent()),
+			'témoin : le brouillon ne se signe pas'
+		);
+
+		$eSubscriptionSigned = SubscriptionLib::getById($eSubscription['id']);
+
+		$this->assertEquals([Subscription::SIGNED, 1, 1], [$eSubscriptionSigned['status'], $eSubscriptionSigned['absencesSigned'], $eSubscriptionSigned['absencesBefore']], 'la signature fige la date fermée comme une absence, ou perd celle que l\'adhérent a laissée');
+
+	}
+
+	/** « 2 restent » en tête et une seule date à cocher dessous : la date fermée comptait encore dans la phrase de l'entrée en cours. */
+	public function testAPreparedDateIsNotCountedAsRemaining(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eUserMember = $this->createMember();
+
+		[$eStructureAmap, $eContract, , , $cDistribution] = $this->refusingScene(Contract::SEASON_BASKET, $eUserMember);
+
+		$this->tune($eContract, ['subscriptionLate' => Contract::PRORATA]);
+
+		// Le lendemain de la première : le jour même, une distribution compte encore comme à venir.
+		$this->setClock(date('Y-m-d', strtotime($this->getDeliveryDate($this->nth($cDistribution, 0)).' + 1 day')).' 09:00:00');
+		$this->connect($this->userProducer);
+
+		$cSale = SaleLib::createByDistribution($this->producer($eContract), $this->nth($cDistribution, 1));
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente de la deuxième date') === FALSE) {
+			return;
+		}
+
+		$this->updatePreparationStatus($cSale->first(), \selling\Sale::DELIVERED);
+		$this->connect($eUserMember['id']);
+
+		$html = $this->flatten($this->renderRoute('amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire'));
+
+		$this->assertTrue(str_contains($html, 'Le producteur ne peut plus rien ajouter à votre commande du '), 'témoin : la date préparée est fermée');
+		$this->assertTrue(str_contains($html, '1 distribution est passée, 1 reste.'), 'la phrase compte une date qui ne se prend plus');
+
+	}
+
+	/** « 0 reste … au moins une », puis « Je m'engage » sur une échéance de 0,00 € : la seule date restante était déjà préparée pour cet adhérent. */
+	public function testAContractWithoutAnyDateLeftSaysWhy(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$path, $eContract, $eDistributionLast, $eCustomer, $eProduct, $ePoint, $eContractOther] = $this->exhaustedScene(Contract::SEASON_BASKET);
+
+		$html = $this->flatten($this->renderRoute($path));
+
+		$this->assertTrue(
+			str_contains($html, 'Il ne reste aucune distribution à prendre dans ce contrat Le producteur ne peut plus rien ajouter à votre commande du '.\util\DateUi::textual($this->getDeliveryDate($eDistributionLast), \util\DateUi::DAY_MONTH).'.'),
+			'la page ne dit pas pourquoi rien ne se prend : '.$html
+		);
+		$this->assertFalse(str_contains($html, 'Je m\'engage'), 'le parcours mène encore à l\'engagement');
+
+		$this->assertEquals(
+			[\FailAction::class, 'Subscription::dates.minimum'],
+			$this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, []) + $this->consent()),
+			'une souscription sans aucune date s\'enregistre'
+		);
+
+		$this->assertEquals(
+			'/'.$path,
+			$this->redirect($this->executePageAction(dirname($path, 2).'/souscrire', ['selection' => [$eContract['id'], $eContractOther['id']]], 'GET'))[1],
+			'choisi avec un autre, le contrat sans date mène à un envoi que rien ne peut faire passer'
+		);
+
+	}
+
+	/** La même impasse sur une commande par date, dont la grille n'avait plus une case à remplir. */
+	public function testAnOrderWithoutAnyDateLeftSaysWhy(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$path, $eContract] = $this->exhaustedScene(Contract::ORDER_BY_DATE);
+
+		$html = $this->flatten($this->renderRoute($path));
+
+		$this->assertTrue(
+			str_contains($html, 'Il ne reste aucune distribution à prendre dans ce contrat Les commandes sont closes pour toutes les distributions à venir.'),
+			'la page ne dit pas pourquoi rien ne se commande : '.$html
+		);
+		$this->assertFalse(str_contains($html, 'Je m\'engage'), 'la commande mène encore à l\'engagement');
+
+		$this->assertFalse($this->viewData(dirname($path, 2))->cContractOpen->offsetExists($eContract['id']), 'l\'espace de l\'adhérent propose encore un contrat dont toutes les commandes sont closes');
+
+	}
+
+	/**
+	 * Un contrat dont seule la dernière date reste, déjà préparée pour l'adhérent connecté, avec un second
+	 * contrat du même producteur.
+	 */
+	private function exhaustedScene(string $profile): array {
+
+		$this->connect(self::USER);
+
+		$eUserMember = $this->createMember();
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer] = $this->refusingScene($profile, $eUserMember);
+
+		$this->tune($eContract, ['subscriptionLate' => Contract::PRORATA]);
+
+		$eDistributionLast = $cDistribution->last();
+
+		$eContractOther = $this->contractOther($eStructureAmap, $eContract, $cDistribution, $eProduct);
+		$this->tune($eContractOther, ['subscriptionLate' => Contract::PRORATA]);
+
+		$this->setClock(date('Y-m-d', strtotime($this->getDeliveryDate($this->nth($cDistribution, $cDistribution->count() - 2)).' + 1 day')).' 09:00:00');
+
+		$path = 'amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire';
+
+		$this->connect($eUserMember['id']);
+		$this->assertTrue(str_contains($this->flatten($this->renderRoute($path)), 'Je m\'engage'), 'témoin : la dernière date se prend tant qu\'elle n\'est pas préparée');
+
+		$this->connect($this->userProducer);
+
+		$cSale = SaleLib::createByDistribution($this->producer($eContract), $eDistributionLast);
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente de la dernière date')) {
+			$this->updatePreparationStatus($cSale->first(), \selling\Sale::DELIVERED);
+		}
+
+		$this->connect($eUserMember['id']);
+
+		return [$path, $eContract, $eDistributionLast, $eCustomer, $eProduct, $ePoint, $eContractOther];
+
+	}
+
+	/**
+	 * Le minimum d'absences du contrat, que la date fermée couvre comme une distribution d'avant
+	 * l'entrée : les deux autres restent cochées, et l'envoi les prend.
+	 */
+	public function testThePreparedDateCoversTheMinimumOfAbsences(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eUserMember = $this->createMember();
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer, $cSale] = $this->refusingScene(Contract::SEASON_BASKET, $eUserMember);
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente du panier de saison') === FALSE) {
+			return;
+		}
+
+		$this->tune($eContract, ['absencesMin' => 1]);
+
+		$open = array_slice($cDistribution->getIds(), 1);
+
+		$this->connect($eUserMember['id']);
+
+		$data = $this->viewData('amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire', ['id' => $eStructureAmap['id'], 'contract' => $eContract['id']]);
+
+		$this->assertEquals([$open, 2], [array_values($data->cDistributionKept->getIds()), $data->maximum], 'la date déjà préparée ne couvre pas le minimum d\'absences');
+
+		$this->assertEquals(
+			\RedirectAction::class,
+			$this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $open) + $this->consent())[0],
+			'l\'envoi demande une absence de plus que le formulaire'
+		);
+
+	}
+
+	/**
+	 * Quand une date décochée devient une absence à recevoir un autre jour, la date fermée n'en est pas
+	 * une : aucun geste ne demande où en recevoir le panier, et l'envoi n'en écrit pas.
+	 */
+	public function testThePreparedDateIsNotAnAbsenceToReceiveAnotherDay(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eUserMember = $this->createMember();
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer, $cSale] = $this->refusingScene(Contract::SEASON_BASKET, $eUserMember);
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente du panier de saison') === FALSE) {
+			return;
+		}
+
+		$this->tune($eContract, ['absence' => Contract::POSTPONE, 'absencesMax' => 1]);
+
+		$open = array_slice($cDistribution->getIds(), 1);
+
+		$this->connect($eUserMember['id']);
+
+		$action = $this->executePageAction('amap/subscription:planned', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $open), 'POST');
+		$eSubscriptionPlanned = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->eSubscription;
+
+		$this->assertEquals([], $eSubscriptionPlanned['cDistributionAbsent']->getIds(), 'un geste demande où recevoir le panier de la date déjà préparée');
+
+		$this->assertEquals(
+			\RedirectAction::class,
+			$this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $open) + $this->consent())[0],
+			'l\'envoi demande où recevoir le panier de la date déjà préparée'
+		);
+
+		$this->assertEquals(0, SubscriptionDistribution::model()
+			->whereSubscription($this->subscriptionOf($eContract, $eCustomer))
+			->whereStatus(SubscriptionDistribution::ABSENT)
+			->count(), 'la date déjà préparée naît comme une absence');
+
+	}
+
+	/**
+	 * La grille d'une commande par date dit « en préparation » sur la même date, et une adhérente sans
+	 * commande chez ce producteur la garde ouverte.
+	 */
+	public function testTheOrderGridClosesADateWhoseOrderIsPreparedForThisMemberOnly(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eUserMember = $this->createMember();
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer, $cSale] = $this->refusingScene(Contract::ORDER_BY_DATE, $eUserMember);
+
+		if($this->assertDecorPresent($cSale->notEmpty(), 'la vente du panier de saison') === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+		$this->customer($eStructureAmap, 'Fanny', $this->getUser($this->userEmployee));
+
+		$path = 'amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire';
+		$input = ['id' => $eStructureAmap['id'], 'contract' => $eContract['id']];
+
+		$this->connect($eUserMember['id']);
+
+		$this->assertEquals(
+			[$this->nth($cDistribution, 0)['id'] => SubscriptionDistributionProductLib::CLOSED_PREPARING],
+			$this->viewData($path, $input)->eSubscription['closed'],
+			'la grille laisse ouverte une date déjà préparée'
+		);
+
+		$this->connect($this->userEmployee);
+
+		$this->assertEquals([], $this->viewData($path, $input)->eSubscription['closed'], 'la commande d\'une autre adhérente ferme la date');
 
 	}
 
@@ -1147,6 +1553,23 @@ class SubscriptionOrderTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(3.0, $this->ordered($eSubscription, $eDistributionFirst, $eProduct), 'la case refusée a été écrite');
 
+		// Les bornes d'un produit guident une saisie : la grille figée se lit sans elles.
+		$eContract = $eSubscription['contract'];
+
+		ContractProduct::model()
+			->whereContract($eContract)
+			->whereProduct($eProduct)
+			->update(['orderMax' => 4.0]);
+
+		$bounds = '<div class="util-annotation">'.ContractProductUi::getOrderBounds(ContractProductLib::getByContract($eContract)->find(fn(ContractProduct $eContractProduct) => $eContractProduct['product']->is($eProduct), limit: 1)).'</div>';
+		$read = fn(): int => substr_count($this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), FALSE), $bounds);
+
+		$this->assertEquals(0, $read(), 'une commande figée dit entre quelles bornes la saisir');
+
+		$this->tune($eContract, ['subscriptionEndClosesOrder' => FALSE]);
+
+		$this->assertEquals(1, $read(), 'témoin : une commande ouverte ne dit pas les bornes du produit');
+
 	}
 
 	/**
@@ -1720,10 +2143,10 @@ class SubscriptionOrderTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * Le corps que l'enregistrement de l'adhérent remplace porte l'invitation au partage, comme celui de
-	 * la page : la réponse la prépare aussi.
+	 * Le corps que l'enregistrement remplace porte les gestes de la fiche, comme celui de la page, chez
+	 * l'adhérent comme chez le producteur : la réponse les prépare aussi.
 	 */
-	public function testTheRecordOfTheMemberKeepsTheShareInvitation(): void {
+	public function testTheRecordKeepsItsGestures(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -1744,18 +2167,25 @@ class SubscriptionOrderTest extends SubscriptionFixtureTest {
 
 		$this->assertTrue($this->memberInviteOffered($eSubscription), 'témoin : la fiche de l\'adhérente ne lui offre pas d\'inviter un second adhérent');
 
-		$action = $this->executePageAction('amap/subscription:doUpdateOrder', [
-			'id' => $eSubscription['id'],
-			'number' => [
-				$this->nth($cDistribution, 0)['id'].'_'.$eProduct['id'] => '2'
-			]
-		]);
+		foreach([
+			[$this->userEmployee, '', [['Inviter un second adhérent', 'Mon engagement en PDF', 'Demander à arrêter ma souscription'], []]],
+			[$this->userProducer, Contract::PRODUCER, [['Changer de règlement', 'Engagement en PDF'], ['Ajouter un second adhérent', '|', 'Résilier cette souscription']]]
+		] as [$user, $origin, $expected]) {
 
-		$this->assertTrue($action instanceof \ViewAction, 'l\'enregistrement de l\'adhérente est refusé ('.($action === NULL ? 'aucune action' : get_class($action)).')');
+			$this->connect($user);
 
-		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+			$json = $this->renderAjax('amap/subscription:doUpdateOrder', 'amap/subscription', 'doUpdateOrder', [
+				'id' => $eSubscription['id'],
+				'origin' => $origin,
+				'number' => [
+					$this->nth($cDistribution, 0)['id'].'_'.$eProduct['id'] => '2'
+				]
+			]);
 
-		$this->assertTrue($data->eSubscriptionInvitation->notEmpty() and $data->eSubscriptionInvitation->assertCreate(), 'le corps rendu après l\'enregistrement perd l\'invitation que la page offre');
+			$this->assertTrue(str_contains($json, '#subscription-body'), 'l\'enregistrement ne remplace pas le corps de la fiche'.$origin);
+			$this->assertEquals($expected, $this->recordDiscs(stripslashes($json)), 'le corps rendu après l\'enregistrement perd les gestes de la fiche'.$origin);
+
+		}
 
 	}
 
@@ -2060,6 +2490,51 @@ class SubscriptionOrderTest extends SubscriptionFixtureTest {
 			$this->nth($cDistribution, 0)['id'] => [$eProduct['id'] => 2.0],
 			$this->nth($cDistribution, 1)['id'] => [$eProduct['id'] => 4.0]
 		], $this->cells($eSubscription), 'les bornes atteintes et la case vide ne s\'écrivent pas');
+
+	}
+
+	public function testTheGridSaysItsBoundsAndItsMinimumBeforeTheEntry(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct] = $this->closingScene(4);
+
+		$pathMember = 'amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire';
+		$pathProducer = 'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/inscrire';
+
+		$this->connect($this->userMember);
+		$this->assertFalse(str_contains($this->renderRoute($pathMember), 'par date</div>'), 'un produit sans borne en annonce une');
+
+		$this->connect($this->userProducer);
+
+		$eContractProduct = ContractProductLib::getByContract($eContract)->find(fn(ContractProduct $eContractProduct) => $eContractProduct['product']->is($eProduct), limit: 1);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/contract:doUpdateProduct', [
+			'id' => $eContractProduct['id'],
+			'orderMin' => '2',
+			'orderMax' => '4'
+		]), 'les bornes d\'un produit ne s\'enregistrent pas');
+
+		$this->tune($eContract, ['distributionsMin' => 3]);
+
+		$bounds = '<div class="util-annotation">'.ContractProductUi::getOrderBounds(ContractProductLib::getByContract($eContract)[$eContractProduct['id']]).'</div>';
+
+		$htmlProducer = $this->renderRoute($pathProducer);
+
+		$this->assertEquals(1, substr_count($htmlProducer, $bounds), 'la grille de qui inscrit ne dit pas les bornes du produit sous son nom');
+		$this->assertTrue(str_contains($htmlProducer, 'Le contrat demande à l\'adhérent de commander à au moins 3 distributions.'), 'la grille de qui inscrit ne dit pas le minimum');
+		$this->assertTrue(str_contains($htmlProducer, 'data-order-min="3" data-order-missing="Retenez au moins 3 distributions."'), '« Continuer » n\'a pas de quoi refuser une commande sous le minimum');
+
+		$this->connect($this->userMember);
+
+		$htmlMember = $this->renderRoute($pathMember);
+
+		$this->assertEquals(1, substr_count($htmlMember, $bounds), 'la grille de l\'adhérent ne dit pas les bornes du produit sous son nom');
+		$this->assertTrue(str_contains($htmlMember, 'Le contrat vous demande de commander à au moins 3 distributions.'), 'la grille de l\'adhérent ne dit pas le minimum');
 
 	}
 

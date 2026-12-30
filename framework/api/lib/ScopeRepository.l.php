@@ -1,6 +1,8 @@
 <?php
 namespace api;
 
+require_once __DIR__.'/../vendor/autoload.php';
+
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Entities\Traits\EntityTrait;

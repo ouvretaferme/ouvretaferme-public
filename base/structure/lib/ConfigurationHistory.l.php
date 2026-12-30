@@ -34,7 +34,7 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 	public static function getByField(Structure $eStructure, string $field): \Collection {
 
 		return ConfigurationHistory::model()
-			->select(['value', 'effectiveAt'])
+			->select(['value', 'effectiveAt', 'overwrittenBy', 'salesIgnoredAt'])
 			->whereStructure($eStructure)
 			->whereField($field)
 			->whereOverwrittenBy(NULL)
@@ -172,6 +172,8 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 				->whereOverwrittenBy($from)
 				->update(['overwrittenBy' => $to]);
 
+			self::signalSales($eStructure, $field, $from);
+
 		}
 
 		ConfigurationHistory::model()->commit();
@@ -181,12 +183,98 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 	/**
 	 * Écrit une entrée en vigueur, à la place de celle qui occupait déjà sa date. L'appelant tient le verrou de lock() :
 	 * aucune contrainte de la table ne garde l'unicité des choix en vigueur, un choix écrasé pouvant partager sa date.
+	 * Un choix refait ou déplacé (move()) signale toutes ses ventes : la demande de ne plus le faire portait sur un autre.
 	 */
 	public static function put(ConfigurationHistory $eConfigurationHistory): void {
 
-		self::deleteHistory($eConfigurationHistory['structure'], $eConfigurationHistory['effectiveAt'], $eConfigurationHistory['field']);
+		$isReplaced = self::deleteHistory($eConfigurationHistory['structure'], $eConfigurationHistory['effectiveAt'], $eConfigurationHistory['field']);
+
+		$eConfigurationHistory['salesIgnoredAt'] = NULL;
 
 		ConfigurationHistory::model()->insert($eConfigurationHistory);
+
+		if($isReplaced) {
+			self::signalSales($eConfigurationHistory['structure'], $eConfigurationHistory['field'], $eConfigurationHistory['effectiveAt']);
+		}
+
+	}
+
+	/**
+	 * Ne signale plus les ventes que le changement de redevabilité de cette date laisse à corriger
+	 * (\selling\VatChangeLib::getToCorrect()), quand leur sens et leur nombre sont encore ceux que l'écran a montrés. Une vente
+	 * créée ensuite est signalée.
+	 *
+	 * @return bool Si ces ventes ne sont plus signalées. FALSE quand elles ont changé depuis l'affichage, et rien n'est écrit
+	 */
+	public static function ignoreSales(Structure $eStructure, string $effectiveAt, string $direction, int $number): bool {
+
+		ConfigurationHistory::model()->beginTransaction();
+
+			// Lu sous verrou : depuis l'affichage, le changement a pu être annulé ou refait à la même date, sa période s'allonger
+			self::lock($eStructure);
+
+			$change = \selling\VatChangeLib::getToCorrect($eStructure)[$effectiveAt] ?? NULL;
+
+			if($change === NULL) {
+
+				// Le même écran envoyé une seconde fois ne trouve plus ses ventes, et sa demande est déjà faite
+				$isIgnored = self::getByField($eStructure, 'hasVat')
+					->find(fn(ConfigurationHistory $e) => (
+						$e['effectiveAt'] === $effectiveAt and
+						$e['salesIgnoredAt'] !== NULL and
+						$e['value']['hasVat'] === ($direction === \selling\VatChangeLib::MISSING)
+					))
+					->notEmpty();
+
+			} else {
+
+				$isIgnored = (
+					$change['direction'] === $direction and
+					array_sum(array_column($change['numbers'], 'number')) === $number
+				);
+
+				if($isIgnored) {
+
+					// Par critère et en tableau de valeurs : une entrée n'a pas d'id
+					ConfigurationHistory::model()
+						->whereStructure($eStructure)
+						->whereField('hasVat')
+						->whereOverwrittenBy(NULL)
+						->whereEffectiveAt($effectiveAt)
+						->update(['salesIgnoredAt' => ConfigurationHistory::model()->now()]);
+
+				}
+
+			}
+
+		ConfigurationHistory::model()->commit();
+
+		return $isIgnored;
+
+	}
+
+	/**
+	 * À appeler une fois qu'un choix de cette date, ou d'après elle, ne vaut plus. La période d'avant a pu s'allonger : elle
+	 * reçoit alors des ventes que la structure n'avait pas vues en demandant de ne plus les signaler (ignoreSales()), et toutes
+	 * le sont de nouveau. Une période qui commence à cette date laisse celle d'avant telle quelle.
+	 */
+	public static function signalSales(Structure $eStructure, string $field, string $effectiveAt): void {
+
+		$entries = self::getByField($eStructure, $field)
+			->find(fn(ConfigurationHistory $e) => $e['effectiveAt'] <= $effectiveAt)
+			->makeArray(fn(ConfigurationHistory $e) => $e);
+
+		// La période de cette date commence après le dernier choix d'une autre valeur
+		$before = array_find($entries, fn(ConfigurationHistory $e) => $e['value'] !== $entries[0]['value'])['effectiveAt'] ?? NULL;
+
+		// Par critère et en tableau de valeurs : une entrée n'a pas d'id
+		ConfigurationHistory::model()
+			->whereStructure($eStructure)
+			->whereField($field)
+			->whereOverwrittenBy(NULL)
+			->whereEffectiveAt('<=', $effectiveAt)
+			->whereEffectiveAt('>', $before, if: $before !== NULL)
+			->update(['salesIgnoredAt' => NULL]);
 
 	}
 
@@ -236,9 +324,19 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 
 			$eConfiguration['structure'] = $eStructure;
 
-			$value = self::getValueAfterCancel($eConfiguration, $field, self::getByField($eStructure, $field), $effectiveAt);
+			$cConfigurationHistory = self::getByField($eStructure, $field);
+
+			// L'écran n'y met pas de corbeille : seul un envoi forgé, ou parti avant un changement enregistré entre-temps,
+			// arrive ici. Rien n'est encore écrit, commit() ne fait que rendre le verrou
+			if(self::isCancelable($field, $cConfigurationHistory, $effectiveAt) === FALSE) {
+				ConfigurationHistory::model()->commit();
+				throw new \NotExpectedAction('Oldest '.$field.' of structure #'.$eStructure['id'].' is followed by another value');
+			}
+
+			$value = self::getValueAfterCancel($eConfiguration, $field, $cConfigurationHistory, $effectiveAt);
 
 			self::deleteHistory($eStructure, $effectiveAt, $field);
+			self::signalSales($eStructure, $field, $effectiveAt);
 
 			if($value !== $eConfiguration[$field]) {
 
@@ -251,6 +349,41 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 			}
 
 		ConfigurationHistory::model()->commit();
+
+	}
+
+	/**
+	 * Le plus ancien choix de la redevabilité ne s'annule pas quand le choix suivant dit l'inverse (décidé le 2026-12-25) : la
+	 * redevabilité ne serait plus connue avant ce changement, et la TVA de ces dates ne serait plus à déclarer. Suivi d'un
+	 * choix de même valeur, il s'annule, et la question est posée de nouveau pour ses exercices. Un « non renseigné » borne
+	 * une période d'exercice (createForPeriod()) et n'est pas un choix. L'exigibilité d'avant son plus ancien choix se
+	 * déduit de lui (ConfigurationLib::getVatChargeabilityBefore()) : chacun de ses choix s'annule.
+	 *
+	 * @param \Collection $cConfigurationHistory Les choix en vigueur, du plus récent au plus ancien (getByField())
+	 */
+	public static function isCancelable(string $field, \Collection $cConfigurationHistory, string $effectiveAt): bool {
+
+		if($field !== 'hasVat') {
+			return TRUE;
+		}
+
+		$values = [];
+
+		foreach($cConfigurationHistory as $eConfigurationHistory) {
+
+			if($eConfigurationHistory['value']['hasVat'] !== NULL) {
+				$values[$eConfigurationHistory['effectiveAt']] = $eConfigurationHistory['value']['hasVat'];
+			}
+
+		}
+
+		ksort($values);
+
+		return (
+			array_key_first($values) !== $effectiveAt or
+			count($values) === 1 or
+			array_values($values)[1] === $values[$effectiveAt]
+		);
 
 	}
 
@@ -324,30 +457,32 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 	}
 
 	/**
-	 * Pose dans l'historique la valeur de chaque réglage demandé depuis la création de la structure, quand aucun choix
-	 * n'y est en vigueur aujourd'hui : un premier changement programmé laisserait sinon chaque date d'avant lui sans
-	 * valeur (ConfigurationLib::getHasVatByHistory()). Un réglage jamais renseigné n'a rien à poser.
+	 * Pose dans l'historique la valeur de chaque réglage demandé depuis la création du compte, ou depuis le début du premier
+	 * exercice quand il est plus ancien, une comptabilité pouvant commencer avant le compte. Un premier changement laisserait
+	 * sinon chaque date d'avant lui sans valeur (ConfigurationLib::getHasVatByHistory()).
 	 *
-	 * Avant la création de la structure, rien n'est posé : l'historique y rend une redevabilité inconnue
+	 * Rien n'est posé quand un choix est déjà en vigueur aujourd'hui, pour un réglage jamais renseigné, ni pour un changement
+	 * qui prend effet à l'origine ou avant elle : aucune date connue ne le précède.
+	 *
+	 * Un changement du jour ou du passé ne pose rien non plus sans exercice (décidé le 2026-12-24). La structure n'a aucune
+	 * période à garder, et la valeur remplacée n'est peut-être pas un choix, le réglage ayant valu « redevable » par défaut
+	 * jusqu'au 2026-09-13. L'accueil de la comptabilité applique au premier exercice le réglage du jour, sans rien demander
+	 * quand il est renseigné (\company\OnboardingLib::getStep()) ; un exercice ajouté ou importé ensuite pose la question.
+	 *
+	 * Avant l'origine, rien n'est posé : l'historique y rend une redevabilité inconnue
 	 * (ConfigurationLib::getHasVatByHistory()), et l'exigibilité sur la valeur opposée au plus ancien choix
 	 * (ConfigurationLib::getVatChargeabilityBefore()), règle acceptée le 2026-12-10.
 	 *
+	 * @param Configuration $eConfiguration Les réglages tels qu'ils étaient avant le changement
 	 * @param list<string> $fields
-	 * @return int Le nombre de lignes posées
 	 */
-	public static function putOrigin(Configuration $eConfiguration, array $fields): int {
+	public static function putOrigin(Configuration $eConfiguration, array $fields, string $effectiveAt): void {
 
 		$eStructure = $eConfiguration['structure'];
-		$put = 0;
 
 		ConfigurationHistory::model()->beginTransaction();
 
 		self::lock($eStructure);
-
-		$createdAt = Structure::model()
-			->select('createdAt')
-			->whereId($eStructure)
-			->get()['createdAt'];
 
 		// Les réglages en littéral : la démonstration publique montre la valeur de chacun (DemoLib::COPY_HISTORY_FIELD_SHOW)
 		foreach(['hasVat', 'vatChargeability'] as $field) {
@@ -367,20 +502,53 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 				continue;
 			}
 
+			$firstFinancialYearAt = self::getFirstFinancialYearDate($eStructure);
+
+			if($firstFinancialYearAt === NULL and $effectiveAt <= \Clock::date()) {
+				continue;
+			}
+
+			$createdAt = substr(Structure::model()
+				->select('createdAt')
+				->whereId($eStructure)
+				->get()['createdAt'], 0, 10);
+
+			$originAt = min($createdAt, $firstFinancialYearAt ?? $createdAt);
+
+			if($effectiveAt <= $originAt) {
+				continue;
+			}
+
 			self::put(new ConfigurationHistory([
 				'structure' => $eStructure,
 				'field' => $field,
 				'value' => [$field => $eConfiguration[$field]],
-				'effectiveAt' => substr($createdAt, 0, 10),
+				'effectiveAt' => $originAt,
 			]));
-
-			$put++;
 
 		}
 
 		ConfigurationHistory::model()->commit();
 
-		return $put;
+	}
+
+	/**
+	 * Le début du premier exercice, NULL sans comptabilité ou tant qu'aucun exercice n'est créé. La page des réglages n'ouvre
+	 * pas la base de la structure : elle l'est ici le temps d'une lecture, sans la migrer, et une base absente de
+	 * l'installation (une copie de la seule base commune) se lit comme une structure sans exercice.
+	 */
+	private static function getFirstFinancialYearDate(Structure $eStructure): ?string {
+
+		if(
+			$eStructure->hasAccounting() === FALSE or
+			\data\SchemaLib::hasDatabase(StructureSetting::getDatabaseName($eStructure)) === FALSE
+		) {
+			return NULL;
+		}
+
+		return StructureLib::runInStructure($eStructure, migrate: FALSE, closure: fn() => \financialYear\FinancialYear::model()
+			->sort(['startDate' => SORT_ASC])
+			->getValue('startDate'));
 
 	}
 
@@ -395,7 +563,7 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 	 *
 	 * @param \Collection $cConfigurationHistory Tout l'historique du réglage, écrasés compris, du plus récent au plus
 	 * ancien (getHistory())
-	 * @return list<array{from: ?string, until: ?string, value: mixed, isFuture: bool, changes: list<array{eConfigurationHistory: ConfigurationHistory, type: string, valueAfterCancel: mixed}>}>
+	 * @return list<array{from: ?string, until: ?string, value: mixed, isFuture: bool, changes: list<array{eConfigurationHistory: ConfigurationHistory, type: string, valueAfterCancel: mixed, isCancelable: bool}>}>
 	 */
 	public static function getPeriods(Configuration $eConfiguration, string $field, \Collection $cConfigurationHistory): array {
 
@@ -423,6 +591,7 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 					'eConfigurationHistory' => $eConfigurationHistory,
 					'type' => 'overwritten',
 					'valueAfterCancel' => NULL,
+					'isCancelable' => FALSE,
 				], $overwritten),
 			]];
 
@@ -442,6 +611,7 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 				'eConfigurationHistory' => $eConfigurationHistory,
 				'type' => ($periods !== [] and $valueNew === $value) ? 'confirmed' : 'first',
 				'valueAfterCancel' => self::getValueAfterCancel($eConfiguration, $field, $cConfigurationHistoryLive, $eConfigurationHistory['effectiveAt']),
+				'isCancelable' => self::isCancelable($field, $cConfigurationHistoryLive, $eConfigurationHistory['effectiveAt']),
 			];
 
 			if($change['type'] === 'first') {
@@ -484,6 +654,7 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 						'eConfigurationHistory' => $eConfigurationHistory,
 						'type' => 'overwritten',
 						'valueAfterCancel' => NULL,
+						'isCancelable' => FALSE,
 					];
 
 				}
@@ -501,14 +672,17 @@ Class ConfigurationHistoryLib extends ConfigurationHistoryCrud {
 
 	}
 
-	public static function deleteHistory(Structure $eStructure, string $effectiveAt, string $field): void {
+	/** @return bool Si un choix en vigueur occupait cette date */
+	public static function deleteHistory(Structure $eStructure, string $effectiveAt, string $field): bool {
 
-		ConfigurationHistory::model()
+		$deleted = ConfigurationHistory::model()
 			->whereStructure($eStructure)
 			->whereEffectiveAt($effectiveAt)
 			->whereField($field)
 			->whereOverwrittenBy(NULL)
 			->delete();
+
+		return ($deleted > 0);
 
 	}
 

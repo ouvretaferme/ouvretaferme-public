@@ -103,31 +103,27 @@ new Page()
 			throw new NotExpectedAction('Collect still open');
 		}
 
-		$data->scope = GET('scope');
 		$data->date = GET('date');
 		$data->type = \quotation\PdfLib::getRequestedType(get_exists('both'), GET('type'));
 
-		$areas = \quotation\PdfLib::getRequestedAreas($data->eCollect, GET('areas', 'array', []), $data->type, $data->scope);
+		$areas = \quotation\PdfLib::getRequestedAreas($data->eCollect, GET('areas', 'array', []), $data->type);
 		$data->range = \quotation\PdfLib::getRequestedRange(get_exists('range'), $areas);
 
 		$data->cSector = \quotation\SectorLib::getByCommunity($data->eStructure);
 
-		if($data->eCollect->notEmpty() and $data->scope === \quotation\PdfLib::COMMUNITY) {
+		if($data->eCollect->notEmpty()) {
 
 			$data->zones = \quotation\PdfLib::getCollectZones($data->eCollect, $areas, $data->type);
 			$data->cQuotationPublished = \quotation\PdfLib::getZonesQuotations($data->zones);
 
 		} else {
 
-			$data->cQuotationPublished = \quotation\PdfLib::getPublished(\quotation\PdfLib::getCommunityQuotations($data->eStructure, $data->eCommunity, $data->date, $data->scope, $data->eCollect), $data->type);
+			$data->cQuotationPublished = \quotation\PdfLib::getPublished(\quotation\PdfLib::getCommunityQuotations($data->eStructure, $data->date), $data->type);
 
 			$data->zones = [[
 				'area' => NULL,
 				'cQuotation' => $data->cQuotationPublished,
-				'respondents' => match($data->scope) {
-					\quotation\PdfLib::COMMUNITY => \quotation\PdfLib::getCommunityRespondents($data->eStructure, $data->date, $data->type, \quotation\Reference::ALL),
-					\quotation\PdfLib::REGION => \quotation\ResultLib::getRespondents($data->date, ['area' => $data->eCommunity['quotationRegion'], 'organic' => \quotation\Reference::ALL, 'type' => $data->type]),
-				},
+				'respondents' => \quotation\PdfLib::getCommunityRespondents($data->eStructure, $data->date, $data->type, \quotation\Reference::ALL),
 			]];
 
 		}

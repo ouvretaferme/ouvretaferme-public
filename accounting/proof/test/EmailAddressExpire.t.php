@@ -66,14 +66,11 @@ class EmailAddressExpireTest extends ProofFixtureTest {
 	/**
 	 * L'adresse en cours, datée d'avant le seuil. `createdAt` est posé par le modèle et jamais par un geste :
 	 * le décor l'écrit directement, aucun `build()` n'ayant de valeur postée à valider, dans la transaction du
-	 * test qui l'annule. Le décor retire d'abord les adresses de la structure, qui peut en porter une lue par
-	 * un écran de la dev.
+	 * test qui l'annule.
 	 */
 	private function createLeaked(\structure\Structure $eStructure): \company\ProofAddress {
 
-		\company\ProofAddress::model()
-			->whereStructure($eStructure)
-			->delete();
+		$this->clearAddresses();
 
 		$eProofAddress = \company\ProofAddressLib::getCurrent($eStructure);
 

@@ -113,6 +113,9 @@ new \selling\CustomerPage(fn($data) => \structure\StructureLib::connectByIds(\se
 
 		$data->cSale = \selling\SaleLib::getSalesByCustomer($data->e);
 
+		// La colonne Règlement d'une vente facturée est celle de sa facture électronique
+		\selling\InvoicingLib::fillByInvoices($data->eStructure, $data->cSale->getColumnCollection('invoice'));
+
 		// Le badge d'un marché en vente mène à sa caisse (SaleUi::urlMarketPage())
 		\selling\MarketLib::applyDeviceChoice($data->cSale);
 
@@ -131,6 +134,7 @@ new \selling\CustomerPage(fn($data) => \structure\StructureLib::connectByIds(\se
 
 		$data->cInvoice = \selling\InvoiceLib::getByCustomer($data->e);
 		\selling\InvoiceLib::fillPaymentStatusShown($data->cInvoice);
+		\selling\InvoicingLib::fillByInvoices($data->eStructure, $data->cInvoice);
 
 		\payment\TerminalLib::applyToElements(new Collection()->mergeCollection($data->cSale)->mergeCollection($data->cInvoice));
 
@@ -139,6 +143,7 @@ new \selling\CustomerPage(fn($data) => \structure\StructureLib::connectByIds(\se
 		}
 
 		$data->e['invite'] = \selling\CustomerInviteLib::getByCustomer($data->e);
+		$data->e['eCustomerLinked'] = \selling\CustomerInviteLib::getCustomerLinked($data->e, $data->e['invite']);
 		$data->e['passWalletHeld'] = \pass\PassLib::isWalletHeldByCustomer($data->e);
 		$data->e['contact'] = \mail\ContactLib::getByCustomer($data->e, autoCreate: TRUE);
 
@@ -204,18 +209,9 @@ new \selling\CustomerPage(fn($data) => \structure\StructureLib::connectByIds(\se
 	// cadriciel (`framework/core/Module.php:5483`, `5587`, `5686`) au lieu de s'y ajouter, si bien
 	// qu'ajouter un droit faisait perdre le contrôle d'état. Une fiche absorbée se laissait ainsi
 	// réactiver par une URL tapée à la main.
-	->doUpdateProperties('doUpdateForElectronicAddress', ['siret', 'invoiceCountry'], function($data) {
 
-		if($data->e['siret'] === NULL) {
-			throw new FailAction('selling\Customer::siret.check');
-		}
-		if($data->e['invoiceCountry']->empty()) {
-			throw new FailAction('selling\Customer::invoiceCountry.check');
-		}
-
-		throw new ViewAction($data);
-
-	} , addValidate: ['canManage'])
+	// Le pays avant le SIRET, qui se juge sur lui
+	->doUpdateProperties('doUpdateForElectronicAddress', ['invoiceCountry', 'siret'], fn($data) => throw new ViewAction($data), addValidate: ['canManage'], for: 'electronicAddress')
 	->doUpdateProperties('doUpdateThirdParty', ['thirdParty'], fn($data) => throw new ReloadAction(), addValidate: ['canManage'])
 	->doUpdateProperties('doUpdateStatus', ['status'], fn($data) => throw new ViewAction($data), addValidate: ['canManage', 'acceptUpdateStatus'])
 	// Le geste part de la fiche qui sera absorbée : c'est elle qui doit accepter de l'être, et le
@@ -357,7 +353,9 @@ new Page()
 	})
 	->post('query', function($data) {
 
-		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canWrite');
+		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate();
+
+		new \selling\Customer(['structure' => $data->eStructure])->validate('canSearch');
 
 		\structure\StructureLib::connectDatabase($data->eStructure);
 

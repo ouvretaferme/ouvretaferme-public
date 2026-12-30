@@ -73,6 +73,18 @@ class ProofEmailHistoryLib extends ProofEmailHistoryCrud {
 
 	}
 
+	/**
+	 * La note de spam d'un e-mail, par la clé que sa ligne porte aussi dans la base de la structure (`proof\Email`). NULL
+	 * sans note, ou sans trace : la purge la retire au bout de trois mois.
+	 */
+	public static function getSpamScore(string $messageKey): ?float {
+
+		return ProofEmailHistory::model()
+			->whereMessageKey($messageKey)
+			->getValue('spamScore');
+
+	}
+
 	public static function countRefusedToday(): int {
 
 		return ProofEmailHistory::model()
@@ -109,6 +121,13 @@ class ProofEmailHistoryLib extends ProofEmailHistoryCrud {
 			$mProofEmailHistory->whereStructure($filters['id']);
 		}
 
+		if(isset($filters['name'])) {
+			$mProofEmailHistory->whereStructure('IN', new \structure\StructureModel()
+				->select('id')
+				->whereName('LIKE', '%'.$filters['name'].'%')
+				->getSql());
+		}
+
 		if(isset($filters['reason'])) {
 			$mProofEmailHistory->whereReason(($filters['reason'] === self::ACCEPTED) ? NULL : $filters['reason']);
 		}
@@ -119,7 +138,7 @@ class ProofEmailHistoryLib extends ProofEmailHistoryCrud {
 
 	/**
 	 * Une page de la liste, les derniers reçus en tête ; les acceptés, la note la plus haute en tête, pour voir ce qui
-	 * passe juste sous le seuil.
+	 * passe juste sous le seuil, et au-dessus quand l'expéditeur est connu de la structure.
 	 */
 	public static function getForAdmin(\Search $search, int $page): \Collection {
 

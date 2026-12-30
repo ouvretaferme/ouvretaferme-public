@@ -348,6 +348,12 @@ body:not(.bed-dragging, .bed-resizing, .place-arming) .place-garden-block.place-
 	z-index: 299 !important;
 }
 
+/* Le bloc d'une autre intervention que le doigt nomme dans le panneau (SeriesPlace.paintForeignBar()) passe devant les
+   autres interventions, que la règle du dessus mettrait devant lui : !important contre elle. */
+.place-garden-block.place-garden-block-task.place-front:not(.place-hidden) {
+	z-index: var(--garden-task-named-layer) !important;
+}
+
 /* Ce qui recouvre le bloc survolé s'efface au lieu que le survolé remonte : il
    garde sa profondeur, donc les blocs posés devant restent cliquables. Poser un
    z-index ici rendrait injoignable le bloc qu'on voit pourtant par-dessus. */
@@ -764,8 +770,8 @@ body:not(.bed-dragging, .bed-resizing, .place-arming) .place-garden-block.place-
 
 /* Une colonne du Plan n'a pas la place de la saison à droite du bouton : le cadre, de la largeur d'une voie comme le
    fantôme, la range en bas. Un intervalle de deux saisons est plus large qu'une colonne : il passe à la ligne après
-   son tiret. La saison est déjà au plancher des textes : elle passe en texte secondaire, maigre et gris, pour peser
-   moins que le + (décidé le 2026-12-05). */
+   son tiret. La saison est déjà sous le plancher des textes, à 0.8rem par exception (place.css) : elle passe en texte
+   secondaire, maigre et gris, pour peser moins que le + (décidé le 2026-12-05). */
 .garden-col-body > .place-pose {
 	left: calc(50% - (var(--garden-col-width) - 5px) / 2);
 	width: calc(var(--garden-col-width) - 5px);
@@ -1517,9 +1523,9 @@ div.place-garden-block-harvest-stop {
 		container: place-pose / size;
 	}
 
-	/* L'icône garde la taille de la saison qu'elle remplace (place.css) */
+	/* L'icône garde la taille de la saison qu'elle remplace, 0.8rem par exception (place.css) */
 	.place-pose-rotation .asset-icon {
-		font-size: 0.9rem;
+		font-size: 0.8rem;
 	}
 
 	@container place-pose (height < 4.75rem) {

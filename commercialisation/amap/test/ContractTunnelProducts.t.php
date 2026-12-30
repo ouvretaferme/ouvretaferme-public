@@ -9,7 +9,8 @@ namespace amap;
  * 2. la marche s'ouvre sur l'un de trois cas, selon le nombre de produits que le contrat porte ou
  *    peut recevoir : aucun, la ligne de saisie seule ; moins de `ContractProduct::LIST_MAX`, chacun
  *    son rang, coché s'il est au contrat ; au-delà, les rangs du contrat et la recherche ;
- * 3. « Continuer » n'écrit que les rangs cochés, et refuse le produit d'une autre structure ;
+ * 3. « Continuer » n'écrit que les rangs cochés, et refuse le produit d'une autre structure ; sans rang coché il
+ *    reste à l'écran et refuse de passer, sans rien écrire, ce que l'onglet Produits du brouillon admet ;
  * 4. la ligne de saisie crée le produit et sa ligne, ou rend ses refus ;
  * 5. « Plus de champs » ouvre le panneau sur ce que la ligne de saisie porte ;
  * 6. les bornes d'une commande par date portent l'unité de vente du produit, partout où elles se
@@ -227,6 +228,41 @@ class ContractTunnelProductsTest extends SubscriptionFixtureTest {
 			$this->numbers($eContract),
 			'le refus a écrit une ligne'
 		);
+
+	}
+
+	public function testContinueAsksForAProduct(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eProducer, $cDistribution] = $this->heldScene();
+
+		$eContract = $this->heldContract($eProducer, $cDistribution);
+
+		$html = $this->renderProducts($eContract);
+
+		$this->assertEquals([1, 1], [substr_count($html, 'data-wrapper="chosen"'), preg_match('#<button[^>]*type="submit"[^>]*>\s*Continuer#', $html)], 'sans produit au contrat, la marche ne rend pas « Continuer » ou n\'a pas où dire son refus');
+
+		$eProduct = $this->product();
+		$this->line($eContract, $eProduct, new \catalog\Catalog());
+
+		$this->assertEquals(
+			[\FailAction::class, 'ContractProduct::chosen.empty'],
+			$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id'], 'origin' => 'tunnel', 'description' => 'Paniers de légumes']),
+			'la marche passe sans produit'
+		);
+
+		$this->assertEquals(
+			[[$eProduct['id'] => 1.0], NULL],
+			[$this->numbers($eContract), Contract::model()->select('description')->whereId($eContract)->get()['description']],
+			'le refus a retiré la ligne ou écrit la description'
+		);
+
+		$this->executePage('amap/contract:doUpdateProducts', ['id' => $eContract['id']]);
+
+		$this->assertEquals([], $this->numbers($eContract), 'l\'onglet Produits ne vide plus un brouillon');
 
 	}
 

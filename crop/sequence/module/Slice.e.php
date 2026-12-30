@@ -8,7 +8,7 @@ class Slice extends SliceElement {
 	}
 
 	public function formatPart(Crop $eCrop): string {
-		return s("{partPercent} %", $this);
+		return s("{value} %", \util\TextUi::number($this['partPercent'], NULL));
 	}
 
 }

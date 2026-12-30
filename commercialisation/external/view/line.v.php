@@ -22,6 +22,9 @@ new JsonView(['doUpdatePrice', 'doUpdateQuantity'], function($data, AjaxTemplate
 	$eLine = $eDocument['cLine'][$data->e['position']];
 
 	$t->qs('[data-external-row="'.$eLine['id'].'"]')->innerHtml(new \external\LineUi()->getRowOrderCells($eDocument, $eLine));
+	$t->qs('[data-external-row="'.$eLine['id'].'"]')->setAttribute('data-external-group', \external\LineUi::getGroup($eLine));
+	// Une quantité saisie complète la ligne, qui change d'état
+	$t->js()->eval('ExternalLine.arrange(document.getElementById("external-lines"))');
 	// La mention « Pas de remise » de chaque article suit la remise de la vente
 	if($data->discountChanged) {
 		$t->qs('#external-order-table')->outerHtml(new \external\LineUi()->getSaleOrderTable($eSaleOrder, $eDocument['cLine']));
@@ -37,7 +40,7 @@ new JsonView(['doUpdatePrice', 'doUpdateQuantity'], function($data, AjaxTemplate
 
 new JsonView('query', function($data, AjaxTemplate $t) {
 
-	$results = \external\LineUi::getAutocompleteResults($data->cProduct);
+	$results = \external\LineUi::getAutocompleteResults($data->cProduct, $data->cProductOtherUnit);
 	$results[] = \external\LineUi::getAutocompleteCreate($data->e);
 
 	$t->push('results', $results);

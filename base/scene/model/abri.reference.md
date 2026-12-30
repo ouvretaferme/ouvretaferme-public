@@ -17,7 +17,7 @@ Les cotes sont celles des abris en kit de cette surface : murs de 2 m à 2,2 m, 
 
 ## Traits qui le font reconnaitre, classés
 
-1. Une cabane de bois clair rythmée de couvre-joints sombres, un par mètre sur les longs côtés.
+1. Une cabane de bois clair rythmée de couvre-joints sombres, un tous les 0,8 m environ sur les longs côtés.
 2. Une porte pleine décalée sur le pignon, et une petite fenêtre carrée à côté d'elle.
 3. Un toit de tôle sombre à deux pans qui déborde, coiffé d'une faitière plus claire.
 
@@ -39,6 +39,12 @@ Les cotes sont celles des abris en kit de cette surface : murs de 2 m à 2,2 m, 
 
 ## Modèle
 
-`abri.js`, 184 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Pignon de la porte vers +Z, emprise de 3,45 × 4,4 m avec les
+`abri.js`, 240 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Généré par Blender depuis `abri.blend` (skill 3d). Pignon de la porte vers +Z, emprise de 3,45 × 4,4 m avec les
 débords. Ancres : `porte` (milieu du seuil, au sol), `porteCoin` (coin haut droit de l'ouverture, d'où la scène lit 1,1 m de large
 et 1,95 m du sol au linteau), `faitage`.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une boite de bois à quatre bandes par côté, la porte et la fenêtre en deux plaques posées sur le mur.
+- Trait retenu : la cabane de bois aux couvre-joints sombres sur les quatre faces, poteaux d'angle ; porte à son cadre, écharpe et poignée ; fenêtre carrée à croisillon, son cadre et son appui du même bois sombre ; rives de bois brun, tôle nervurée, faitière claire.
+- Triangles 184 avant, 240 après, maximum 276.
+- Source : cette fiche, aucune photo mesurée.

@@ -44,16 +44,13 @@ class CommunityPreviewTest extends \Test {
 	public function testDroppedColumnIsShownWhenSomeRowFillsIt(): void {
 
 		$html = new CommunityUi()->getPreview([
-			$this->row('Haricot vert', 9.96, 9.69, 1),
-			$this->row('Chou rave', 2.09, 2.26, 2),
+			$this->row('Haricot vert', 9.96, 9.69, 731),
+			$this->row('Chou rave', 2.09, 2.26, 842),
 		], TRUE, '2026-09-10');
 
-		$htmlWithout = new CommunityUi()->getPreview([
-			$this->row('Haricot vert', 9.96, 9.69),
-			$this->row('Chou rave', 2.09, 2.26),
-		], TRUE, '2026-09-10');
-
-		$this->assertDiffer($htmlWithout, $html, 'la colonne paraît dès qu\'une ligne la remplit');
+		$this->assertTrue(str_contains($html, '731'), 'la première ligne dit combien de fermes elle écarte');
+		$this->assertTrue(str_contains($html, '842'), 'la seconde aussi');
+		$this->assertFalse(str_contains($html, \util\TextUi::none()), 'aucune cellule n\'est vide');
 
 	}
 
@@ -69,12 +66,8 @@ class CommunityPreviewTest extends \Test {
 			$this->row('Blette', 4.30, 4.10),
 		], TRUE, '2026-09-10');
 
-		$htmlWith = new CommunityUi()->getPreview([
-			$this->row('Piment', 15.34, 14.29, 1),
-			$this->row('Blette', 4.30, 4.10),
-		], TRUE, '2026-09-10');
-
-		$this->assertDiffer($htmlWith, $html, 'aucune ligne ne la remplit, la colonne part');
+		// Une colonne restée en place rendrait la marque d'une case vide sur chaque ligne.
+		$this->assertFalse(str_contains($html, \util\TextUi::none()), 'aucune ligne ne la remplit, la colonne part');
 
 	}
 
@@ -89,7 +82,7 @@ class CommunityPreviewTest extends \Test {
 			$this->row('Piment', 15.34, 14.29),
 		], TRUE, '2026-09-10');
 
-		$this->assertTrue(str_contains($html, '>-<'), 'la seconde ligne porte le tiret');
+		$this->assertEquals(1, substr_count($html, \util\TextUi::none()), 'la seconde ligne porte le tiret, et elle seule');
 
 	}
 
@@ -121,7 +114,7 @@ class CommunityPreviewTest extends \Test {
 
 	/**
 	 * Sous le plafond, aucune ligne de pied : elle annoncerait un reste qui n'existe pas. Une
-	 * ligne de plus n'est pas rendue, seul son pied distingue donc les deux tableaux.
+	 * ligne de plus n'est pas rendue : le second tableau est le premier, suivi de son seul pied.
 	 */
 	public function testNoFooterBelowTheCap(): void {
 
@@ -135,7 +128,12 @@ class CommunityPreviewTest extends \Test {
 
 		$rows[] = $this->row('Cotation '.(CommunityUi::PREVIEW_ROWS + 1), 10.0, 9.5);
 
-		$this->assertDiffer(new CommunityUi()->getPreview($rows, TRUE, '2026-09-10'), $html, 'rien à résumer sous le plafond');
+		$htmlAbove = new CommunityUi()->getPreview($rows, TRUE, '2026-09-10');
+		$table = substr($html, 0, -strlen('</div></div>'));
+
+		$this->assertDiffer($htmlAbove, $html, 'le plafond dépassé ajoute un pied');
+		$this->assertTrue(str_starts_with($htmlAbove, $table), 'rien à résumer sous le plafond');
+		$this->assertFalse(str_contains($htmlAbove, 'Cotation '.(CommunityUi::PREVIEW_ROWS + 1).' '), 'la ligne de trop n\'est pas rendue');
 
 	}
 

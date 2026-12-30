@@ -139,6 +139,7 @@ new \amap\DutyPage()
 
 		$data->e['cVolunteer'] = \amap\VolunteerLib::getByDuty($data->e);
 		$data->e['assertDelete'] = $data->e->assertDelete();
+		$data->e['withdrawalAnnounced'] = \amap\VolunteerLib::isWithdrawalAnnounced($data->e['distribution']['amap']->conf(\amap\Configuration::class), $data->e['distribution']['shopDate']['deliveryDate']);
 
 		$data->e['distribution']['withYear'] = \amap\DistributionLib::isOutsideYear($data->e['distribution']['shopDate']['deliveryDate'], \Clock::date());
 
@@ -147,6 +148,7 @@ new \amap\DutyPage()
 		throw new ViewAction($data);
 
 	})
-	->doUpdate(fn($data) => $refresh($data, 'Duty::updated'))
+	// Le compte des inscrits se lit derrière la ligne du poste, que `VolunteerLib::create()` verrouille aussi
+	->doUpdate(fn($data) => $refresh($data, 'Duty::updated'), lock: ['places'])
 	->doDelete(fn($data) => $refresh($data, 'Duty::deleted'));
 ?>

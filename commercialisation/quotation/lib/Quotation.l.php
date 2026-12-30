@@ -33,6 +33,104 @@ class QuotationLib extends QuotationCrud {
 	}
 
 	/**
+	 * Une cotation s'écrit sous le verrou de sa filière, celui que prennent aussi sa suppression
+	 * (`SectorLib::deleteByCommunity()`) et sa désactivation (`SectorLib::disable()`) : la filière
+	 * jugée par `build()` peut avoir disparu ou été désactivée depuis, et une homonyme être apparue,
+	 * que la clé unique ne refuse pas sans espèce.
+	 *
+	 * Une cotation de Ouvretaferme n'a pas de groupe : le script des journaux
+	 * (`page/configure/journalApply.p.php`) la construit sans `community`, posé ici à vide.
+	 */
+	public static function create(Quotation $e): void {
+
+		$e->add(['community' => new \structure\Structure()]);
+
+		$fw = new \FailWatch();
+
+		Quotation::model()->beginTransaction();
+
+		self::checkSectorLocked($e, TRUE);
+
+		if($fw->ok()) {
+			parent::create($e);
+		}
+
+		// Sur un refus, rien n'est écrit : `commit()` rend le verrou sans rien valider.
+		Quotation::model()->commit();
+
+		$fw->validate();
+
+	}
+
+	/**
+	 * Une écriture qui touche une colonne de la clé unique `[community, sector, plant, name, unit]`
+	 * se juge sous le même verrou qu'un ajout : deux gestes simultanés passeraient sinon le même
+	 * contrôle du doublon, et une cotation déplacée vers une filière en cours de suppression la
+	 * survivrait. Une écriture qui n'en touche aucune ne peut pas créer de doublon ni changer de
+	 * filière, et s'écrit sans verrou.
+	 */
+	public static function update(Quotation $e, array $properties): void {
+
+		if(array_intersect(['community', 'sector', 'plant', 'name', 'unit'], $properties) === []) {
+			parent::update($e, $properties);
+			return;
+		}
+
+		$fw = new \FailWatch();
+
+		Quotation::model()->beginTransaction();
+
+		self::checkSectorLocked($e, array_intersect(['community', 'sector'], $properties) !== []);
+
+		if($fw->ok()) {
+			parent::update($e, $properties);
+		}
+
+		Quotation::model()->commit();
+
+		$fw->validate();
+
+	}
+
+	/**
+	 * Verrouille la filière de la cotation jusqu'à la fin de la transaction de l'appelant, puis y
+	 * rejuge ce que `build()` a jugé avant le verrou : la filière existe encore, et aucune autre
+	 * cotation ne porte déjà ce nom (`CommunityLib::getQuotationDuplicate()`).
+	 *
+	 * Qu'elle reste proposée au groupe (`SectorLib::getByCommunity()`, comme l'étape `owned`) ne se
+	 * juge que quand la cotation y entre (`$entering`), à l'ajout ou par une écriture de sa filière ou
+	 * de son groupe, comme `build()` ne juge `owned` que sur une filière construite : une cotation
+	 * rangée dans une filière que le groupe a désactivée ensuite garde son panneau, sa saison et son nom.
+	 *
+	 * ⚠️ Ces relectures voient ce qu'un geste concurrent a validé en relâchant le verrou parce que le
+	 * verrou est la première lecture de la transaction : sous une transaction englobante qui a déjà
+	 * lu, elles rendraient l'instantané d'avant l'attente. `create()` et `update()` ouvrent donc la
+	 * leur, et ne s'appellent pas depuis une transaction qui a lu.
+	 */
+	private static function checkSectorLocked(Quotation $e, bool $entering): void {
+
+		$e->expects(['community', 'sector', 'plant', 'name', 'unit']);
+
+		if(
+			Sector::model()->reloadForUpdate($e['sector'], ['community']) === FALSE or
+			($entering and SectorLib::getByCommunity($e['community'])->offsetExists($e['sector']['id']) === FALSE)
+		) {
+			Quotation::fail('sector.owned');
+			return;
+		}
+
+		$eQuotationDuplicate = CommunityLib::getQuotationDuplicate($e, $e['name']);
+
+		if($eQuotationDuplicate->notEmpty()) {
+			Quotation::fail(match($eQuotationDuplicate['status']) {
+				Quotation::ACTIVE => 'name.duplicate',
+				Quotation::INACTIVE => 'name.duplicateInactive',
+			});
+		}
+
+	}
+
+	/**
 	 * Index des graphies et des espèces du **référentiel de base**.
 	 *
 	 * Un cache global est ici sans danger, et c'est `getIndex()` qui le garantit en
@@ -207,18 +305,6 @@ class QuotationLib extends QuotationCrud {
 	}
 
 	/**
-	 * Les cotations de récolte d'une espèce de référence, sans arbitrage.
-	 *
-	 * getByPlantReference() s'abstient dès qu'il y en a plusieurs ; celle-ci les
-	 * rend toutes. Sert au contrôle qui mesure l'écart de reconnaissance : une
-	 * espèce à plusieurs cotations est une espèce dont le type se lit dans le nom
-	 * du produit, pas dans l'espèce.
-	 */
-	public static function getQuotationsForPlantReference(int $plantReferenceId, bool $nursery = FALSE): array {
-		return self::getIndex()[self::getScope($nursery)]['plants'][$plantReferenceId] ?? [];
-	}
-
-	/**
 	 * Tranche entre plusieurs cotations candidates par l'unité du produit.
 	 *
 	 * Une seule candidate : c'est elle. Plusieurs : celle dont l'unité est de la
@@ -277,21 +363,6 @@ class QuotationLib extends QuotationCrud {
 		}
 
 		return FALSE;
-
-	}
-
-	/**
-	 * L'espèce est-elle cotée, d'un côté ou de l'autre ?
-	 *
-	 * Sert à distinguer les deux populations sans cotation : un produit qu'on n'a
-	 * pas su rattacher, et un produit dont l'espèce n'est tout simplement pas au
-	 * référentiel. Seule la première est un manque de reconnaissance.
-	 */
-	public static function hasPlantReference(int $plantReferenceId): bool {
-
-		$index = self::getIndex();
-
-		return isset($index['plants'][$plantReferenceId]);
 
 	}
 
@@ -643,7 +714,7 @@ class QuotationLib extends QuotationCrud {
 	private static function getProductions(\Collection $cStructure): array {
 
 		$cProduction = \structure\Production::model()
-			->select(['id', 'fqn', 'structure'])
+			->select(['id', 'production', 'structure'])
 			->whereStructure('IN', $cStructure)
 			->whereStatus(\structure\Production::ACTIVE)
 			->getCollection();

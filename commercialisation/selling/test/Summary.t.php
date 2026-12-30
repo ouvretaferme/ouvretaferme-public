@@ -5,7 +5,8 @@ namespace selling;
  * Photographie du comportement actuel du résumé des articles par produit sur
  * plusieurs ventes (selling/page/item.p.php summary) et des statistiques d'un
  * produit (AnalyzeLib, product/page/product.p.php analyze), ainsi que du rapport
- * de culture par espèce (ProductLib::getByPlant(), fillForReport()).
+ * de culture par espèce (ProductLib::getByPlant(), fillForReport()), qui ne compte que des
+ * ventes, quelle que soit la vue choisie sur la page des ventes.
  *
  * Chaque agrégat était recalculé en SQL par le test avec les mêmes filtres que le Lib, sur les
  * ventes réelles de la structure : les deux côtés de l'égalité venaient de la même requête, et
@@ -34,6 +35,15 @@ class SummaryTest extends \catalog\CatalogFixtureTest {
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new ItemModel();
+	}
+
+	public function tearDown(): void {
+
+		parent::tearDown();
+
+		// La vue posée par le rapport de culture disparait avec la transaction, pas du cache du processus
+		\structure\MemberLib::clearCache();
+
 	}
 
 	/** Les mêmes filtres que AnalyzeLib::filterItemStats() + filterItemComposition(), posés sur un modèle neuf. */
@@ -206,7 +216,7 @@ class SummaryTest extends \catalog\CatalogFixtureTest {
 			}
 
 			$sorted = $names;
-			sort($sorted);
+			\L::getCollator()->sort($sorted);
 			$this->assertEquals($sorted, $names, 'articles de la vente '.$sale.' triés par nom de produit');
 
 		}
@@ -302,6 +312,9 @@ class SummaryTest extends \catalog\CatalogFixtureTest {
 
 		$this->createSaleDelivered([[$eProductSold, 2.0, 2.7], [$eProductSold, 5.0, 2.7]]);
 
+		// Un achat du même produit à la même date : il vit dans la même table et n'a rien à faire dans les ventes d'une culture
+		$this->createPurchase([[$eProductSold, 3.0, 1.2]]);
+
 		$ePlant = $this->getPlant();
 		$cProduct = \product\ProductLib::getByPlant($ePlant);
 
@@ -317,13 +330,49 @@ class SummaryTest extends \catalog\CatalogFixtureTest {
 
 		AnalyzeLib::fillForReport($this->eStructure, $cProduct, self::YEAR.'-01-01', self::YEAR.'-12-31');
 
-		$this->assertEquals(18.9, $eProduct['sales']['turnover'], '2 kg puis 5 kg à 2,70 €');
-		$this->assertEquals(7.0, $eProduct['sales']['quantity']);
+		$this->assertEquals(18.9, $eProduct['sales']['turnover'], '2 kg puis 5 kg à 2,70 €, sans les 3 kg achetés');
+		$this->assertEquals(7.0, $eProduct['sales']['quantity'], 'les seules quantités vendues');
 		$this->assertTrue($eProductZero['sales']->empty(), 'un produit de l\'espèce jamais vendu ne reçoit aucun total');
 
 		// Sans période : zéro partout
 		AnalyzeLib::fillForReport($this->eStructure, $cProduct, NULL, NULL);
 		$this->assertEquals(0.0, $eProduct['sales']['turnover']);
+
+	}
+
+	/** La personne qui regarde ses achats sur la page des ventes reçoit le même rapport de culture. */
+	public function testReportIgnoresTransactionView(): void {
+
+		if($this->assertYearIsEmpty() === FALSE) {
+			return;
+		}
+
+		$eProductSold = $this->getProduct();
+
+		$this->createSaleDelivered([[$eProductSold, 2.0, 2.7], [$eProductSold, 5.0, 2.7]]);
+		$this->createPurchase([[$eProductSold, 3.0, 1.2]]);
+
+		$eUser = $this->getAdmin();
+
+		foreach([\structure\Member::SALE, \structure\Member::PURCHASE] as $view) {
+
+			// Sans build() : un réglage d'écran s'écrit par le geste de la page, que le test remplace par sa seule valeur
+			\structure\Member::model()
+				->whereStructure($this->eStructure)
+				->whereUser($eUser)
+				->update(['viewSellingTransaction' => $view]);
+
+			\user\ConnectionLib::setOnline($eUser);
+			\structure\MemberLib::clearCache();
+
+			$this->assertEquals($view, $this->eStructure->getView('viewSellingTransaction'), 'prémisse : la vue '.$view.' est celle de la personne');
+
+			$cProduct = new \Collection([$eProductSold]);
+			AnalyzeLib::fillForReport($this->eStructure, $cProduct, self::YEAR.'-01-01', self::YEAR.'-12-31');
+
+			$this->assertEquals([18.9, 7.0], [$cProduct->first()['sales']['turnover'] ?? NULL, $cProduct->first()['sales']['quantity'] ?? NULL], 'les ventes du produit sous la vue '.$view);
+
+		}
 
 	}
 

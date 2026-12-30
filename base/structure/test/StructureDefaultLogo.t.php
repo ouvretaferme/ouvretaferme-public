@@ -154,7 +154,9 @@ class StructureDefaultLogoTest extends \dev\TransactionTest {
 
 		// Écrit par le modèle, sans build() : build() aurait refusé ce nom, hors de Production::getAll().
 		// C'est le cas éprouvé, celui d'un écrivain qui ne passe pas par build().
+		// `production` cite un métier qui existe : c'est `fqn` que le dessin lit.
 		$eProduction = $this->getProduction(FixtureLib::F1, 'x);url(//example.org');
+		$eProduction['production'] = \reference\ProductionLib::getAll()['ovin'];
 		Production::model()->insert($eProduction);
 
 		StructureLib::synchronizeDefaultLogo($this->getStructure(FixtureLib::F1));
@@ -168,6 +170,7 @@ class StructureDefaultLogoTest extends \dev\TransactionTest {
 		$this->clear(FixtureLib::F1);
 
 		$eProduction = $this->getProduction(FixtureLib::F1, 'ovin');
+		$eProduction['production'] = \reference\ProductionLib::getAll()['ovin'];
 		$eProduction['status'] = Production::INACTIVE;
 
 		// Écrit par le modèle, sans build() : aucune liste de ProductionLib ne construit `status`,

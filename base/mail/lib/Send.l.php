@@ -154,8 +154,9 @@ class SendLib extends \main\MailLib {
 	 */
 	public static function sendWaiting(): void {
 
+		// Les identifiants seuls : une campagne attend par milliers d'e-mails, dont chaque corps se lit à son envoi
 		$cEmail = \mail\Email::model()
-			->select(Email::getSelection())
+			->select('id')
 			->whereStatus(\mail\Email::WAITING)
 			->getCollection();
 
@@ -165,12 +166,16 @@ class SendLib extends \main\MailLib {
 
 		foreach($cEmail as $eEmail) {
 
+			if(self::isPostponed($eEmail)) {
+				continue;
+			}
+
 			$affected = \mail\Email::model()
 				->whereStatus(Email::WAITING)
 				->update($eEmail, ['status' => \mail\Email::SENDING]);
 
 			if($affected > 0) {
-				$cAttachment = self::doSend($eEmail, $cAttachment);
+				$cAttachment = self::doSend(EmailLib::getById($eEmail['id']), $cAttachment);
 			}
 
 		}
@@ -184,9 +189,11 @@ class SendLib extends \main\MailLib {
 	 */
 	private static function doSend(Email $eEmail, \Collection $cAttachmentPrevious = new \Collection()): \Collection {
 
-		$eEmail['cAttachment'] = self::getAttachments($eEmail, $cAttachmentPrevious);
+		$eEmail['cAttachment'] = new \Collection();
 
 		try {
+
+			$eEmail['cAttachment'] = self::getAttachments($eEmail, $cAttachmentPrevious);
 
 			// Sur une instance coupée, l'e-mail est jeté et suit le chemin d'un envoi réussi : aucun fournisseur
 			// n'est appelé, et l'écran qui attend l'envoi le voit partir au lieu d'afficher une panne.
@@ -202,8 +209,16 @@ class SendLib extends \main\MailLib {
 				->select('sentAt', 'status', 'attachments')
 				->update($eEmail);
 
-		} catch(\Exception $e) {
+		} catch(\Throwable $e) {
 
+			if(self::acceptPostpone($eEmail, $e)) {
+				self::postpone($eEmail, $e);
+				return $eEmail['cAttachment'];
+			}
+
+			// L'e-mail est déjà en SENDING, que rien ne reprend : toute levée, une \Error d'un connecteur comprise,
+			// le fait passer en ERROR_PROVIDER, faute de quoi il resterait affiché en attente sans fin.
+			//
 			// Un 400 est un refus de ce qu'on a envoyé, pas une panne du fournisseur : adresse mal
 			// formée, pièce jointe refusée, champ invalide. Il se reproduit à chaque campagne sur les
 			// mêmes contacts et noyait les alertes qui, elles, demandent une intervention. Le mail
@@ -224,6 +239,44 @@ class SendLib extends \main\MailLib {
 
 		return $eEmail['cAttachment'];
 
+	}
+
+	/**
+	 * Un fournisseur débordé (429), indisponible (503) ou qu'on n'a pas pu joindre n'a pas pris l'e-mail : il repart sans
+	 * risque d'arriver deux fois. Cloudflare, devant l'API du fournisseur, dit par 521, 522 et 523 qu'il n'a pas pu la
+	 * joindre. Les autres pannes (500, 502, 504, 520, 524, connexion perdue en route) ne disent pas s'il l'a pris.
+	 */
+	private static function acceptPostpone(Email $eEmail, \Throwable $e): bool {
+
+		$isRefused = ($e instanceof \util\CurlException) ? $e->isUnsent() : in_array($e->getCode(), [429, 503, 521, 522, 523]);
+
+		return (
+			$isRefused and
+			$eEmail['createdAt'] > date('Y-m-d H:i:s', \Clock::shift('NOW - '.MailSetting::POSTPONE_DURATION))
+		);
+
+	}
+
+	private static function postpone(Email $eEmail, \Throwable $e): void {
+
+		// Une panne arrête tous les e-mails qui attendent : une alerte par heure la dit, là où une par essai la noierait
+		if(\Cache::redis()->add('mail-outage-'.$eEmail['provider'], 1, 3600)) {
+			trigger_error($eEmail['provider'].' mail postponed with mail #'.$eEmail['id'].' ('.$e->getMessage().')');
+		}
+
+		\Cache::redis()->set(self::getPostponedKey($eEmail), 1, MailSetting::POSTPONE_DELAY);
+
+		$eEmail['status'] = Email::WAITING;
+		EmailLib::update($eEmail, ['status']);
+
+	}
+
+	private static function isPostponed(Email $eEmail): bool {
+		return \Cache::redis()->exists(self::getPostponedKey($eEmail));
+	}
+
+	private static function getPostponedKey(Email $eEmail): string {
+		return 'mail-postponed-'.$eEmail['id'];
 	}
 
 	private static function getAttachments(Email $eEmail, \Collection $cAttachmentPrevious): \Collection {

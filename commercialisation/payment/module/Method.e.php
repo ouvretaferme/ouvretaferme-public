@@ -264,11 +264,13 @@ class Method extends MethodElement {
 			));
 
 		$l->property('limitCustomers')
-			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, FALSE));
+			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, FALSE, $this['limitCustomers'] ?? []));
 
 		$l->property('excludeCustomers')
-			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, FALSE))
-			->addAfterCheck('consistency', function($customers): bool {
+			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, FALSE, $this['excludeCustomers'] ?? []))
+			->addAfterCheck('consistency', function($customers, \PropertyList $l): bool {
+
+				$l->skipIfInvalid(['limitCustomers', 'limitGroups', 'excludeGroups']);
 
 				if(
 					($this['limitCustomers'] === [] and $this['limitGroups'] === [] and $this['excludeGroups'] === [] and $customers === []) or
@@ -282,10 +284,10 @@ class Method extends MethodElement {
 			});
 
 		$l->property('limitGroups')
-			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, FALSE));
+			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, FALSE, $this['limitGroups'] ?? []));
 
 		$l->property('excludeGroups')
-			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, FALSE));
+			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, FALSE, $this['excludeGroups'] ?? []));
 
 	}
 }

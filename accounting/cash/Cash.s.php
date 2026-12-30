@@ -7,7 +7,6 @@ class CashSetting extends \Settings {
 
 	// Un versement parti sur un compte que la comptabilité ne tient pas (compte SumUp Business) transite par les virements internes
 	const BANK_CLASSES = [\account\AccountSetting::BANK_ACCOUNT_CLASS, \account\AccountSetting::FINANCIAL_INTERNAL_TRANSFER_CLASS];
-	const DRAFT_LIMIT = 300;
 	const DELETE_LIMIT = 10;
 
 	const AMOUNT_THRESHOLD = 76;
@@ -17,6 +16,10 @@ class CashSetting extends \Settings {
 
 	// Âge au-delà duquel une transaction en attente n'est plus repêchée automatiquement
 	const PARTNER_RECONCILIATION_DELAY = '6 months';
+
+	// Une transaction Stripe attend le montant de son règlement pendant ce délai : 7 jours où une carte peut rester
+	// seulement réservée, puis 3 où Stripe renvoie son avis. Au-delà l'avis est perdu, et la transaction se traite à la main
+	const PARTNER_AMOUNT_DELAY = '10 days';
 
 	// Un versement se cherche en banque à ce nombre de jours de sa date, de part et d'autre : la banque met
 	// quelques jours à le publier. Tant qu'il n'est pas plus vieux, la file le dit en attente sans rien demander
@@ -106,10 +109,16 @@ class CashSetting extends \Settings {
 
 	}
 
-	const TODO_PAGE = 20;
+	// Les lignes qu'un groupe de la file « À traiter » montre avant « Afficher les autres »
+	const TODO_PREVIEW = 5;
 
 	const SOURCE_ACCOUNTS = [Cash::BANK_MANUAL, Cash::BUY_MANUAL, Cash::SELL_MANUAL, Cash::OTHER];
 	const SOURCE_PRIVATE_ACCOUNTS = [Cash::PRIVATE];
+
+	// Qui apporte ou retire les espèces d'une opération privée, selon l'exercice de sa date (`Cash::getPrivateHolder()`)
+	const PRIVATE_OWNER = 'owner';
+	const PRIVATE_ASSOCIATE = 'associate';
+	const PRIVATE_MEMBER = 'member';
 
 	// Au plan des associations, l'apport d'un membre entre dans les fonds propres, sans droit de reprise s'il est
 	// définitif, avec droit de reprise s'il est conditionnel (ANC 2018-06, art. 131-2), et la structure choisit selon

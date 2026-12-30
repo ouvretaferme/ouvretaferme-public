@@ -86,9 +86,9 @@ class TownTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * Le bourg contre le tableau de bord, mois par mois : le report d'ouverture est compté par le
-	 * tableau de bord comme une entrée du premier mois et par le bourg à part, d'où la comparaison
-	 * du premier mois par son solde.
+	 * Le bourg contre le tableau de bord, mois par mois. Aucun des deux ne compte le report d'ouverture dans les
+	 * entrées, mais le tableau de bord le lit par `OperationLib::applyOpening()` et le bourg par `isOpening` seul : une
+	 * ouverture saisie dans un journal de bilan les sépare, d'où la comparaison du premier mois par son solde.
 	 */
 	private function assertSameAsDashboard(\financialYear\FinancialYear $eFinancialYear, string $label): void {
 

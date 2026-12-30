@@ -4,7 +4,8 @@ namespace dev;
 /**
  * `Module::rollBack()` ne dépile pas : il remet `self::$dbTransactionStack` à 0 et annule la
  * transaction entière, quel que soit l'étage où on l'appelle (`framework/core/Module.php`,
- * `rollBack()`). Le cadriciel n'a pas de savepoint.
+ * `rollBack()`). Le savepoint de `openTestTransaction()` ne garde que le décor d'un test, pas la
+ * transaction de l'appelant.
  *
  * Une méthode qui répond à un échec par `rollBack()` puis rend la main sans lever emporte donc la
  * transaction de son appelant. Le `commit()` de celui-ci trouve ensuite la pile à 0 et rend `TRUE`
@@ -45,28 +46,42 @@ class RollBackSentinelTest extends SentinelTest {
 	 * remarque, et chacune se retire le jour où son fichier est repris.
 	 */
 	const DECLARED = [
-		'accounting/bank/lib/Import.l.php' => 3,
-		'accounting/bank/page/cashflow.p.php' => 2,
+		// `CabinetImportLib::import()`, une transaction par fiche dans la boucle de l'import du tableau d'un cabinet, que seul le script asset/configure/import appelle, hors de toute transaction : une fiche refusée n'arrête pas les suivantes, elle est comptée parmi les refusées.
+		'accounting/asset/lib/CabinetImport.l.php' => 1,
+		'accounting/bank/page/cashflow.p.php' => 1,
 		'connector/enableBanking/page/connection.p.php' => 1,
 		'accounting/cash/lib/Transaction.l.php' => 1,
 		'accounting/financialYear/lib/Document.l.php' => 1,
 		// `ResultAllocationLib::deleteProof()`, appelée hors de toute transaction par l'écran d'affectation : le justificatif que ProofLib::delete() refuse rend le détachement, et le refus remonte en fail au `$fw` de l'appelant, qu'une exception levée lui retirerait.
 		'accounting/financialYear/lib/ResultAllocation.l.php' => 1,
+		// `RepriseLib::tiers()` et `tiersBalance()`, l'essai à blanc de deux étapes de `financialYear/configure/importFec`, qui ouvrent la transaction la plus extérieure et l'annulent : c'est leur résultat, pas un échec. Le script les appelle hors de toute transaction.
+		'accounting/financialYear/lib/Reprise.l.php' => 2,
+		// `RepriseVatRuleLib::run()`, l'essai à blanc de l'étape `vatRules` de `financialYear/configure/importFec`, qui ouvre la transaction la plus extérieure et l'annule : c'est son résultat, pas un échec, comme un lancement qui n'a rien à reprendre. Le script l'appelle hors de toute transaction.
+		'accounting/financialYear/lib/RepriseVatRule.l.php' => 1,
+		// Le passage à blanc de `financialYear/configure/reprendreTvaImport`, qui ouvre la transaction la plus extérieure et l'annule : c'est son résultat, pas un échec.
+		'accounting/financialYear/page/configure/reprendreTvaImport.p.php' => 1,
 		'accounting/invoicing/lib/Line.l.php' => 1,
-		'accounting/journal/page/operation.p.php' => 1,
+		// `OperationLib::updateByHash()`, le règlement d'une facture dont la TVA est déduite : le refus défait la modification, et `$fw->validate()`, à la ligne d'après, lève toujours, puisque le fail vient d'y être posé.
+		'accounting/journal/lib/Operation.l.php' => 1,
+		// Dont la modification en place d'une ligne, qui ouvre la transaction la plus extérieure et la défait sur le même refus : `$fw->validate()` lève juste après.
+		'accounting/journal/page/operation.p.php' => 2,
 		// `CorrectBatchLib::writeProof()`, une transaction par justificatif dans la boucle d'une correction groupée : aucun appelant n'englobe la transaction d'une pièce, et une pièce refusée n'arrête pas les suivantes, elle est comptée parmi les ignorées.
 		'accounting/proof/lib/CorrectBatch.l.php' => 1,
+		// `MatchLib::matchCommitted()`, le rappel joué après la validation du geste : la pile y est vide, donc il n'annule que la transaction qu'il a lui-même laissée ouverte, et lever ferait échouer un geste déjà validé. Sous la transaction d'un test, il relance sans annuler ni rejouer.
+		'accounting/proof/lib/Match.l.php' => 1,
 		// `ProofLib::cleanStructures()`, la boucle du cron `proof/cron/clean` : aucun appelant n'englobe sa transaction, et une structure en échec n'arrête pas les suivantes.
 		'accounting/proof/lib/Proof.l.php' => 1,
 		// `WritingBatchLib::writeProof()`, une transaction par justificatif dans la boucle de l'écriture groupée, pour la même raison que `CorrectBatchLib::writeProof()` : un refus de la chaîne d'erreur, et un `NotExpectedAction` de la saisie.
 		'accounting/proof/lib/WritingBatch.l.php' => 2,
 		'accounting/vat/lib/Vat.l.php' => 1,
-		'base/structure/lib/Community.l.php' => 1,
+		// Le banc referme la transaction qu'une page a laissée ouverte, comme la fin de la requête en production. Il est l'appelant de tout ce qu'il rejoue, et son décor reste au savepoint du test.
+		'base/structure/test/AttackBenchFixture.php' => 1,
 		'base/structure/lib/Invite.l.php' => 1,
 		'base/structure/lib/Member.l.php' => 1,
-		'base/structure/lib/Section.l.php' => 1,
 		'base/user/lib/SignUp.l.php' => 4,
-		'connector/stripe/lib/Link.l.php' => 2,
+		// `PartnerLib::deleteAfterClose()`, joué après la validation d'une fermeture (`afterCommit()`) ou dans la boucle du cron `stripe/cron/alive` : la pile y est vide, il n'annule que la transaction que le retrait a lui-même laissée ouverte, et lever ferait échouer une fermeture acquise ou priverait les structures suivantes de leur tour. L'échec se signale.
+		'commercialisation/payment/lib/Partner.l.php' => 1,
+		'connector/stripe/lib/Link.l.php' => 1,
 		// `BenchLib::play()`, qui ouvre la transaction la plus extérieure d'un passage du banc d'usage, appelé par la seule page en ligne de commande `mcp/bench` : l'annuler est son résultat, pas un échec, et une exception de la conversation traverse le `finally` qui l'annule.
 		'connector/mcp/lib/Bench.l.php' => 1,
 		'base/product/lib/Csv.l.php' => 1,
@@ -98,7 +113,6 @@ class RollBackSentinelTest extends SentinelTest {
 		'crop/series/lib/Place.l.php' => 2,
 		'crop/series/lib/Series.l.php' => 2,
 		'crop/series/lib/Timesheet.l.php' => 2,
-		'production/work/lib/Category.l.php' => 1,
 	];
 
 	public function init(): void {

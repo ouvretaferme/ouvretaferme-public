@@ -44,3 +44,11 @@ Recoupement : des tiges de 80 cm qui s'ouvrent de 5 à 8° depuis un pied de 6 c
 ## Jugement à l'aveugle (lot 55, t3)
 
 2/3. Lin pour deux juges (un sûr) : fleurs bleu pâle et capsules dorées. Le troisième lit un mélange de bleuets et de soucis : le doré pèse autant que le bleu.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les fleurs sont des roues plates, toutes pareilles, et les capsules dorées de la fiche manquent.
+- Trait retenu : huit tiges fines et droites, huit fleurs à cinq pétales relevés, deux capsules dorées sous les fleurs.
+- Couleurs : `#e0ad3c` en plus pour les capsules, l'accent que la fiche demande déjà.
+- Triangles 97 avant, 109 après, maximum 145.
+- À savoir : la fiche met les capsules en premier trait : la version n'en porte que deux, pour que le bleu domine.
+- Source : cette fiche, aucune photo mesurée.

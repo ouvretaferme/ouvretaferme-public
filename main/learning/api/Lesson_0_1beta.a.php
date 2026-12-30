@@ -10,8 +10,8 @@ namespace learning;
  * progression de ses lecteurs, qui porte la formation, n'a donc jamais à suivre.
  *
  * `format` se lit et ne s'écrit pas : c'est la forme que donne le contenu de la leçon
- * (`LessonLib::getFormat()`), `video`, `steps`, `text` ou `empty`. Un PUT qui le nomme seul est
- * refusé (`property_unknown`), et un corps entier qui le porte le voit ignoré.
+ * (`LessonLib::getFormat()`), `video`, `steps`, `text` ou `empty`. Un PUT qui le nomme dans `properties`
+ * est refusé (`property_not_allowed`), et un corps entier ne le porte qu'à la valeur lue (`property_not_written`).
  *
  * `mandatory` dit si la leçon compte parmi celles qu'un lecteur doit avoir suivies pour que la
  * formation émette sa notification de fin (`ProgressLib::countMandatoryLeft()`). Aucun écran ne le
@@ -47,26 +47,17 @@ class Lesson_0_1betaApi extends \ModuleApi {
 			->whereReference($data->e['id']));
 
 		// Seuls les blocs de premier niveau se rangent, comme dans le plan de l'écran
-		// (`BlockLib::updatePositions()`) : les enfants d'un bloc gardent l'ordre de leur création. Le
-		// bloc porte la leçon, `Block::acceptWrite()` jugeant comme sur la page de l'éditeur.
+		// (`BlockLib::updatePositions()`) : les enfants d'un bloc gardent l'ordre de leur création.
 		$this->requestPut('lesson/{id}/blocksOrder', [
 			'ids' => new \ArrayValidator(new \FilterValidator('serial'))
 		], function(\ApiData $data) {
-
-			$eBlock = new \block\Block([
-				'owner' => BlockOwnerLib::LESSON,
-				'reference' => $data->e['id'],
-				'eOwner' => $data->e,
-			]);
-
-			Course_0_1betaApi::updateOrder($data, $eBlock, fn(array $ids) => \block\BlockLib::updatePositions(BlockOwnerLib::LESSON, $data->e['id'], $ids));
-
+			Course_0_1betaApi::updateOrder($data, fn(array $ids) => \block\BlockLib::updatePositions(BlockOwnerLib::LESSON, $data->e['id'], $ids));
 		});
 
 		$this->requestPut('lesson/{id}/questionsOrder', [
 			'ids' => new \ArrayValidator(new \FilterValidator('serial'))
 		], function(\ApiData $data) {
-			Course_0_1betaApi::updateOrder($data, $data->e, fn(array $ids) => QuestionLib::updatePositions($data->e, $ids));
+			Course_0_1betaApi::updateOrder($data, fn(array $ids) => QuestionLib::updatePositions($data->e, $ids));
 		});
 
 		// `position` se lit et ne s'écrit pas en propriété : l'ordre des leçons d'un module se change par

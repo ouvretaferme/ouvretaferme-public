@@ -43,3 +43,11 @@ Touffe d'un pied adulte en pleine floraison, de mai à juillet, dans un parterre
 
 ## Jugement à l'aveugle (version t4)
 Lot 34, trois juges. Les trois le nomment coquelicot, sûrs, sur les fleurs rouges à cœur noir au bout de longues tiges grêles ; seconde hypothèse pavot ou anémone rouge. Défaut nommé : le feuillage de base se réduit à trois pointes au lieu de feuilles découpées, et la silhouette est presque vide sous les fleurs.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les pétales se fondent en carrés, et les feuilles sont pleines alors que la fiche les dit découpées.
+- Trait retenu : cinq grandes coupes rouges à quatre pétales larges et un peu froissés, un gros coeur noir, deux boutons penchés ; une rosette de feuilles découpées.
+- Couleurs : inchangées. `#d8281e` reste sur tous les pétales.
+- Triangles 100 avant, 131 après, maximum 150.
+- À savoir : vu de dessus, le contour est à pans et les quatre pétales ne se comptent pas ; les poils de la tige ne sont pas modélisés.
+- Source : cette fiche, aucune photo mesurée.

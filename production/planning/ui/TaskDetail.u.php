@@ -270,7 +270,7 @@ class TaskDetailUi {
 		$h = '<div class="planning-detail-harvest" id="planning-detail-harvest">';
 
 			if($dates !== []) {
-				$h .= '<span class="annotation annotation-lg color-action" style="--action-color: '.$eTask['action']['color'].'">'.\product\UnitUi::getValue(round($eTask['harvestTotal'], 1), $eTask['harvestUnit']).'</span>';
+				$h .= '<span class="annotation annotation-lg color-action" style="--action-color: '.$eTask['action']['color'].'">'.\product\UnitUi::getValue(round($eTask['harvestTotal'], \series\TaskLib::HARVEST_PRECISION), $eTask['harvestUnit']).'</span>';
 			} else {
 				$h .= '<span class="color-muted">'.s("Aucune récolte saisie.").'</span>';
 			}
@@ -281,7 +281,7 @@ class TaskDetailUi {
 
 				foreach($dates as $date => $value) {
 
-					$quantity = '<b>'.\product\UnitUi::getValue(round($value, 1), $eTask['harvestUnit']).'</b>';
+					$quantity = '<b>'.\product\UnitUi::getValue(round($value, \series\TaskLib::HARVEST_PRECISION), $eTask['harvestUnit']).'</b>';
 
 					$stepContent = '<div class="planning-detail-harvest-line">';
 						$stepContent .= '<span class="planning-detail-harvest-date">'.\util\DateUi::numeric($date).'</span>';
@@ -439,44 +439,44 @@ class TaskDetailUi {
 	}
 
 	/**
-	 * L'historique, sous la forme de l'historique d'une vente (`selling\HistoryUi::getList()`) :
+	 * L'historique, dans les colonnes de l'historique d'une vente (`selling\HistoryUi::getList()`), la quantité en plus :
 	 * Date, Événement, Quantité, Par (`TaskDetailLib::getHistory()`). La quantité a sa colonne
 	 * (R-Retours-0710, 160) : la récolte soulignée à la couleur de l'action, comme sur la carte de la
-	 * semaine, le temps dans sa marque.
+	 * semaine, le temps dans sa marque. Au téléphone, l'événement et sa quantité ouvrent la carte, la date et la
+	 * personne se lisent dessous.
 	 */
 	public function getHistory(\series\Task $eTask, array $history): string {
 
-		$h = '<div class="util-overflow-sm stick-xs">';
+		$h = '<table class="table-unstyled util-table-stack util-list-cards">';
 
-			$h .= '<table class="table-unstyled tr-bordered">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Date").'</th>';
+					$h .= '<th>'.s("Événement").'</th>';
+					$h .= '<th class="text-end">'.s("Quantité").'</th>';
+					$h .= '<th>'.s("Par").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-				$h .= '<thead>';
+			$h .= '<tbody>';
+
+				foreach($history as $event) {
+
+					// Le point reste avec la date, qu'un nom long laisse seule sur sa rangée
+					$separator = $event['user']->empty() ? '' : '<span class="util-table-stack-card-only">&nbsp;·</span>';
+
 					$h .= '<tr>';
-						$h .= '<th>'.s("Date").'</th>';
-						$h .= '<th>'.s("Événement").'</th>';
-						$h .= '<th class="text-end">'.s("Quantité").'</th>';
-						$h .= '<th>'.s("Par").'</th>';
+						$h .= '<td class="td-min-content util-table-stack-muted">'.\util\DateUi::numeric($event['date'], \util\DateUi::DATE_HOUR_MINUTE).$separator.'</td>';
+						$h .= '<td class="util-list-subject">'.$this->getHistoryEvent($event).'</td>';
+						$h .= '<td class="text-end td-min-content util-table-stack-action util-table-stack-action-text">'.$this->getHistoryQuantity($eTask, $event).'</td>';
+						$h .= $event['user']->empty() ? '<td class="util-table-stack-table-only">-</td>' : '<td class="util-table-stack-muted">'.$event['user']->getName().'</td>';
 					$h .= '</tr>';
-				$h .= '</thead>';
 
-				$h .= '<tbody>';
+				}
 
-					foreach($history as $event) {
+			$h .= '</tbody>';
 
-						$h .= '<tr>';
-							$h .= '<td class="td-min-content">'.\util\DateUi::numeric($event['date'], \util\DateUi::DATE_HOUR_MINUTE).'</td>';
-							$h .= '<td>'.$this->getHistoryEvent($event).'</td>';
-							$h .= '<td class="text-end td-min-content">'.$this->getHistoryQuantity($eTask, $event).'</td>';
-							$h .= '<td>'.($event['user']->empty() ? '-' : $event['user']->getName()).'</td>';
-						$h .= '</tr>';
-
-					}
-
-				$h .= '</tbody>';
-
-			$h .= '</table>';
-
-		$h .= '</div>';
+		$h .= '</table>';
 
 		return $h;
 
@@ -507,7 +507,7 @@ class TaskDetailUi {
 
 		return match($event['event']) {
 			\series\History::TIME => DurationUi::getSpentChange($event['element']['time']),
-			\series\History::HARVEST => '<span class="annotation color-action" style="--action-color: '.$eTask['action']['color'].'">'.($event['element']['harvest'] < 0 ? '-' : '+').\product\UnitUi::getValue(round(abs($event['element']['harvest']), 1), $event['element']['harvestUnit']).'</span>',
+			\series\History::HARVEST => '<span class="annotation color-action" style="--action-color: '.$eTask['action']['color'].'">'.($event['element']['harvest'] < 0 ? '-' : '+').\product\UnitUi::getValue(round(abs($event['element']['harvest']), \series\TaskLib::HARVEST_PRECISION), $event['element']['harvestUnit']).'</span>',
 			TaskDetailLib::HISTORY_CREATED, TaskDetailLib::HISTORY_COMMENT, \series\History::DONE, \series\History::TODO => '',
 		};
 

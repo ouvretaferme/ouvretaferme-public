@@ -2,8 +2,8 @@
 namespace series;
 
 /**
- * Le chiffre d'affaires que `plant\ForecastLib::getByStructure()` pose sur chaque prévision et chaque culture,
- * et que le Prévisionnel somme en chiffres clés.
+ * Le chiffre d'affaires que `plant\ForecastLib::getByStructure()` pose sur chaque prévision, et que le Prévisionnel
+ * somme en chiffres clés, puis celui que `CultivationLib::fillSales()` pose sur chaque culture du plan.
  *
  * Une espèce cultivée sans prévision en reçoit une, écrite par `getByStructure()` lui-même : ses parts
  * sont celles du schéma (100 % aux particuliers, 0 % aux professionnels), posées par `insert()`.
@@ -57,7 +57,12 @@ class ForecastSalesTest extends SeriesFixtureTest {
 
 		$this->assertEquals(150.0, $eForecast['salesForecast'], '50 kg à 3 € aux particuliers');
 		$this->assertEquals(600.0, $eForecast['salesSeries'], '200 kg planifiés (2 kg/m² sur 100 m²) à 3 €');
-		$this->assertEquals(600.0, $eForecast['cCultivation']->first()['sales'], 'la culture ne porte pas son chiffre d\'affaires');
+
+		// Le plan de culture et la fiche de la série donnent le même montant à la culture
+		$cCultivation = CultivationLib::getBySeries($eCultivation['series']);
+		CultivationLib::fillSales($this->eStructure, new \Collection([$cCultivation]));
+
+		$this->assertEquals([600.0], $cCultivation->getColumn('sales'), 'la culture porte le chiffre d\'affaires de sa récolte prévue');
 
 	}
 

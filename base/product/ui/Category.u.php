@@ -32,13 +32,16 @@ class CategoryUi {
 
 			$h .= \main\DesignUi::getBlockEmpty(
 				s("Aucune catégorie de produits"),
-				s("Vous pouvez créer des catégories de produits pour afficher vos produits de manière groupée sur votre page d'administration et sur les boutiques en ligne. À vous de définir les catégories les plus adaptées pour votre production !").' '.s("Par exemple, si vous cultivez des légumes et vendez des plants potagers, vous pouvez créer une catégorie <i>Légumes</i> et une catégorie <i>Plants potagers</i>."),
+				s("Vous pouvez créer des catégories de produits pour afficher vos produits de manière groupée sur votre page d'administration et sur les boutiques en ligne.").' '.s("Par exemple, si vous cultivez des légumes et vendez des plants potagers, vous pouvez créer une catégorie <i>Légumes</i> et une catégorie <i>Plants potagers</i>."),
 				'<a href="/product/category:create?structure='.$eStructure['id'].'" class="btn btn-outline-primary">'.s("Créer une première catégorie").'</a>'
 			);
 
 		} else {
 
-			$h .= '<table class="tr-even">';
+			// La place de l'icône se garde sur chaque rang dès qu'une catégorie en a une : les noms restent alignés au téléphone.
+			$hasIcon = $cCategory->contains(fn(Category $eCategory) => $eCategory['icon'] !== NULL);
+
+			$h .= '<table class="util-table-stack util-list-cards">';
 				$h .= '<thead>';
 					$h .= '<tr>';
 						if($cCategory->count() >= 2 ) {
@@ -54,44 +57,71 @@ class CategoryUi {
 
 				foreach($cCategory as $eCategory) {
 
-					$h .= '<tr>';
+					$increment = 'data-ajax="/product/category:doIncrementPosition" post-id="'.$eCategory['id'].'"';
+					$up = ($eCategory['position'] > 1) ? $increment.' post-increment="-1"' : NULL;
+					$down = ($eCategory['position'] !== $cCategory->count()) ? $increment.' post-increment="1"' : NULL;
+					$urlUpdate = '/product/category:update?id='.$eCategory['id'];
+					$delete = 'data-ajax="/product/category:doDelete" data-confirm="'.s("En supprimant cette catégorie, les produits qui s'y trouvent n'auront plus de catégorie. Continuer ?").'" post-id="'.$eCategory['id'].'"';
+
+					$h .= '<tr class="'.($eCategory->canWrite() ? 'util-table-row-open' : '').($hasIcon ? ' util-table-stack-lead' : '').'">';
 
 						if($cCategory->count() > 1) {
 
-							$h .= '<td class="td-min-content">';
+							$h .= '<td class="td-min-content util-table-stack-table-only">';
 								$h .= '<b>'.$eCategory['position'].'.</b>';
 							$h .= '</td>';
-							$h .= '<td class="td-min-content">';
+							$h .= '<td class="td-min-content util-table-stack-table-only">';
 
-								if($eCategory['position'] > 1) {
-									$h .= '<a data-ajax="/product/category:doIncrementPosition" post-id="'.$eCategory['id'].'" post-increment="-1" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('arrow-up').'</a> ';
+								if($up !== NULL) {
+									$h .= '<a '.$up.' class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('arrow-up').'</a> ';
 								} else {
 									$h .= '<a class="btn btn-only-icon btn-sm disabled">'.\Asset::icon('arrow-up').'</a> ';
 								}
 
-								if($eCategory['position'] !== $cCategory->count()) {
-									$h .= '<a data-ajax="/product/category:doIncrementPosition" post-id="'.$eCategory['id'].'" post-increment="1" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('arrow-down').'</a> ';
+								if($down !== NULL) {
+									$h .= '<a '.$down.' class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('arrow-down').'</a> ';
 								} else {
 									$h .= '<a class="btn btn-only-icon btn-sm disabled">'.\Asset::icon('arrow-down').'</a> ';
 								}
 							$h .= '</td>';
 
 						}
-						$h .= '<td class="td-min-content">';
+						$h .= '<td class="td-min-content util-table-stack-lead-cell">';
 							$h .= self::getVignette($eCategory, '2.5rem');
 						$h .= '</td>';
-						$h .= '<td>';
+						$h .= '<td class="util-list-subject">';
 							$h .= encode($eCategory['name']);
 						$h .= '</td>';
-						$h .= '<td class="text-end" style="white-space: nowrap">';
+
+						if($eCategory->canWrite()) {
+
+							$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('pencil', s("Modifier"), 'secondary', 'href="'.$urlUpdate.'"'));
+
+							// Les gestes de la ligne, dans le menu que le rang ouvre au téléphone. La cellule précède la dernière du
+							// bureau, qui garde le retrait du bord (`tr > *:last-child`, reboot.css).
+							$h .= '<td class="util-table-stack-action util-table-stack-card-only">';
+
+								$items = ($up !== NULL) ? '<a '.$up.' class="dropdown-item">'.s("Monter").'</a>' : '';
+								$items .= ($down !== NULL) ? '<a '.$down.' class="dropdown-item">'.s("Descendre").'</a>' : '';
+								$items .= '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Modifier la catégorie").'</a>';
+								$items .= '<div class="dropdown-divider"></div>';
+								$items .= '<a '.$delete.' class="dropdown-item">'.s("Supprimer la catégorie").'</a>';
+
+								$h .= \main\DesignUi::getGear($items, encode($eCategory['name']), rowMenu: TRUE);
+
+							$h .= '</td>';
+
+						}
+
+						$h .= '<td class="text-end util-table-stack-table-only" style="white-space: nowrap">';
 
 							if($eCategory->canWrite()) {
 
-								$h .= '<a href="/product/category:update?id='.$eCategory['id'].'" class="btn btn-only-icon btn-sm btn-color-primary">';
+								$h .= '<a href="'.$urlUpdate.'" class="btn btn-only-icon btn-sm btn-color-primary">';
 									$h .= \Asset::icon('gear-fill');
 								$h .= '</a> ';
 
-								$h .= '<a data-ajax="/product/category:doDelete" data-confirm="'.s("En supprimant cette catégorie, les produits qui s'y trouvent n'auront plus de catégorie. Continuer ?").'" post-id="'.$eCategory['id'].'" class="btn btn-only-icon btn-sm btn-outline-primary">';
+								$h .= '<a '.$delete.' class="btn btn-only-icon btn-sm btn-outline-primary">';
 									$h .= \Asset::icon('trash-fill');
 								$h .= '</a>';
 

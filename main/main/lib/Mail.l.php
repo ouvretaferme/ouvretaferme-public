@@ -118,21 +118,6 @@ class MailLib {
 
 	}
 
-	public function setBodyText(string $bodyText): static {
-		$this->bodyText = $bodyText;
-		return $this;
-	}
-
-	public function setBodyHtml(string $bodyHtml): static {
-		$this->bodyHtml = $bodyHtml;
-		return $this;
-	}
-
-	public function setSubject(string $subject): static {
-		$this->subject = $subject;
-		return $this;
-	}
-
 	/**
 	 * Reset mail parameters.
 	 */

@@ -256,6 +256,32 @@ class GhostscriptTest extends \Test {
 
 
 	/**
+	 * Un programme PostScript que `finfo` prend pour un PDF, sa marque plus loin dans le fichier : gs l'exécuterait. Il
+	 * n'est donné à gs par aucune des lectures, et un PDF précédé de blancs se lit encore.
+	 */
+	public function testProgramIsNotExecuted(): void {
+
+		$program = "\n%!PS\n".'(execute) print flush quit'."\n%PDF-1.4";
+
+		$this->assertEquals('application/pdf', new \finfo(FILEINFO_MIME_TYPE)->buffer($program), 'finfo y voit un PDF');
+
+		$this->assertEquals(NULL, GhostscriptLib::getText($program, 10, 1000), 'son texte ne se lit pas');
+		$this->assertEquals(NULL, GhostscriptLib::getPageCount($program, 10, 1000), 'ses pages ne se comptent pas');
+		$this->assertEquals(NULL, GhostscriptLib::getTextPages($program), 'ni page par page');
+		$this->assertEquals(NULL, GhostscriptLib::getPages($program, 10), 'ni découpées');
+
+		$filepath = tempnam(sys_get_temp_dir(), 'pdf');
+		GhostscriptLib::run(['-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=pdfwrite', '-sOutputFile=-', '-c', 'showpage showpage'], 10, 100000, $filepath);
+		$pdf = file_get_contents($filepath);
+		unlink($filepath);
+
+		foreach(['tel quel' => $pdf, 'précédé de blancs' => "\r\n ".$pdf] as $label => $content) {
+			$this->assertEquals('2', trim(GhostscriptLib::getPageCount($content, 10, 1000)['output'] ?? ''), 'un vrai PDF '.$label.' se compte');
+		}
+
+	}
+
+	/**
 	 * Le texte d'un PDF qui en porte un se lit page par page sur le serveur ; un PDF dont une page n'a
 	 * pas assez de texte, qui porte une image large, ou qui ne se lit pas, rend `NULL` et part à l'OCR.
 	 */

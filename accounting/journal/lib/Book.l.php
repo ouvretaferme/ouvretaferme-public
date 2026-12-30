@@ -328,11 +328,7 @@ class BookLib {
 		}
 
 		return [
-			// La colonne du montant, au téléphone, montre le débit ou le crédit en négatif.
-			'operations' => [
-				$operation,
-				['debit' => NULL] + $operation,
-			],
+			'operation' => $operation,
 			'documents' => array_slice($documents, 0, 5),
 			'operationsLettering' => array_slice($operationsLettering, 0, 5),
 			// Le solde du livre s'écrit dans les colonnes des totaux de compte, au débit ou au crédit.

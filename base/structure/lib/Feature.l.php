@@ -100,7 +100,7 @@ class FeatureLib extends FeatureCrud {
 
 				if($eFeature->notEmpty()) {
 					$eFeature['structure'] = $eStructure;
-					self::$cachedByStructure[$eStructure['id']] = $eFeature;
+					self::memorize($eStructure, $eFeature);
 				}
 
 			}

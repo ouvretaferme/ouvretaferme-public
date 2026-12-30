@@ -83,6 +83,30 @@ class Configuration extends ConfigurationElement {
 	}
 
 	/**
+	 * La première et la dernière des saisons que propose le formulaire d'une parcelle, d'un jardin ou d'une planche : celles de son
+	 * jardin, à défaut celles de sa parcelle, à défaut celles de la structure. Une parcelle garde une saison que la structure
+	 * retire, et le formulaire de ses jardins la propose encore.
+	 */
+	public function getSeasonsOffered(Zone $eZone, Plot $ePlot): array {
+
+		$this->expects(['seasonFirst', 'seasonLast']);
+
+		if($ePlot->notEmpty()) {
+			$ePlot->expects(['seasonFirst', 'seasonLast']);
+		}
+
+		if($eZone->notEmpty()) {
+			$eZone->expects(['seasonFirst', 'seasonLast']);
+		}
+
+		return [
+			$ePlot['seasonFirst'] ?? $eZone['seasonFirst'] ?? $this['seasonFirst'],
+			$ePlot['seasonLast'] ?? $eZone['seasonLast'] ?? $this['seasonLast']
+		];
+
+	}
+
+	/**
 	 * La dernière saison qu'une structure peut ouvrir : dix ans après l'année en cours. Le menu des saisons ne propose pas
 	 * d'aller au-delà, et les requêtes qui ajoutent une saison la tiennent elles-mêmes (`ConfigurationLib::updateSeasonLast()`).
 	 */

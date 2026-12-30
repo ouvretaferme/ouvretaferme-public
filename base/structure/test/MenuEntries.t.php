@@ -15,6 +15,11 @@ namespace structure;
  * injecté dans le cache de `MemberLib` comme le fait `AccessSectionTest` : F3 n'a aucun membre, et
  * les membres du décor ne couvrent pas chaque droit que le menu interroge. Aucune écriture en base.
  *
+ * Les ateliers, les fonctionnalités, les réglages de l'AMAP, le démarrage de la comptabilité, l'adresse des intégrations,
+ * la clé de la copie d'hier et la plateforme agréée sont fixés en mémoire le temps du fichier (`setData()`, `init()`) :
+ * ni la base, ni Redis, ni le secret du poste ne les donnent. Les entrées des packages privés sont tues, pour que la
+ * version publique, qui ne les a pas, rende les mêmes empreintes.
+ *
  * Une empreinte qui change dit qu'un rendu a changé, sans dire lequel. Pour le voir, comparer le rendu
  * de la structure et du profil nommés avant et après le diff, dans `getRender()`.
  *
@@ -31,11 +36,29 @@ class MenuEntriesTest extends \Test {
 	];
 
 	/**
+	 * Les ateliers de chaque structure. Le maraichage ouvre les relevés de prix (`Structure::acceptQuotation()`).
+	 */
+	const PRODUCTIONS = [
+		FixtureLib::F1 => ['maraichage'],
+		FixtureLib::F2 => ['maraichage'],
+		FixtureLib::F3 => [],
+		FixtureLib::A1 => [],
+		FixtureLib::B1 => [],
+	];
+
+	/**
+	 * Les structures que ce test tient pour démarrées en comptabilité : le menu n'y montre plus l'entrée de démarrage,
+	 * que F2 garde.
+	 */
+	const MONEY_STEP_DONE = [FixtureLib::F1];
+
+	/**
 	 * Un onglet par menu qui a des sous-entrées, avec l'une d'elles, et deux onglets sans sous-entrée.
 	 */
 	const NAVS = [
 		['planning', NULL],
 		['cultivation', 'series'],
+		['farm', 'treatment'],
 		['analyze-production', 'cultivation'],
 		['selling', 'sale'],
 		['communications', 'website'],
@@ -95,70 +118,93 @@ class MenuEntriesTest extends \Test {
 	 * (154c96664d, 421185dea3), la Copie d'hier dans Données (40c4890173, 474b18ffad), les Abonnements (12db0af510) et
 	 * les entrées du jeu de Noël retirées (76d4880eba). La dérive de l'administrateur de F1 était l'exercice que Redis
 	 * garde pour son compte : le rendu se prend désormais sans les vues gardées (`resetViewsCached()`).
+	 * Reprises le 18/12 pour tous les profils, l'onglet Ferme entrant dans `NAVS` : il remplace la Boite à outils, qui
+	 * y devient une entrée, et range le plan des parcelles et le registre phytosanitaire (lot phyto-registre-ferme).
+	 * Reprises le 19/12 pour tous les profils : l'onglet Ferme prend une icône dessinée, servie par son propre sprite.
+	 * Reprises le 22/12 pour les profils de la comptabilité de F2, au livre des recettes : la section garde le nom du
+	 * livre et ne montre plus la précomptabilité sur les pages qui ne chargent pas l'exercice.
+	 * Reprises le 23/12 pour 21 profils, après deux changements voulus du menu : « Livre-journal » prend son trait d'union
+	 * (afc9412fc1), et les rapports de production se ferment à qui n'analyse que les ventes (e1c1321372).
+	 * Reprises le 23/12 pour les sept administrateurs, quand ce test a fixé ses données : l'adresse des intégrations ne
+	 * dépend plus des salons de la communauté, et A1 porte les fonctionnalités d'une AMAP neuve, donc ses rappels.
+	 * Reprises le 24/12 pour tous les profils : la rangée du fil d'Ariane prend le fondu des rangées qui défilent
+	 * (`util-scroll-fade-md-down`), et l'appel qui centre son entrée ouverte perd un paramètre que le script ne lisait pas.
+	 * Reprises le 28/12 pour les profils de A1 et de B1, quand les itinéraires techniques sont devenus activables : ni
+	 * une AMAP ni une boutique ne les allument, et les onglets de `NAVS`, que ce test leur fait rendre, ne les
+	 * listent plus.
+	 * Reprises le 30/12 pour 37 profils : la section IA, l'onglet Circuits courts et les rapports de production sortent
+	 * du rendu, et la facturation électronique mène à l'adresse d'une plateforme posée par ce test.
+	 * Reprises le 30/12 pour les 11 profils de la comptabilité de F1 et de F2 : le rendu porte le rang d'un exercice, et
+	 * non plus son identifiant.
 	 * Clé : `<structure>/<profil>`, le profil étant l'adresse d'un membre ou un jeu de `ROLES`.
 	 */
 	const FINGERPRINTS = [
-		'F1/decor.f1.admin@example.org' => '82077f2241ecd6b82ad1e1e6da5ee953',
-		'F1/decor.f1.planning@example.org' => 'f0ef78ed78cb9c76b2bf08459426a198',
-		'F1/decor.f1.comptable@example.org' => '4a051877012ba2084ef038734e6c0954',
-		'F1/decor.f1.observateur@example.org' => 'cc4d0433fabfd7f67db7a9c03346aa50',
-		'F1/admin' => '82077f2241ecd6b82ad1e1e6da5ee953',
-		'F1/planning-full' => 'f0ef78ed78cb9c76b2bf08459426a198',
-		'F1/planning-limited' => 'f0ef78ed78cb9c76b2bf08459426a198',
-		'F1/selling' => '9c38e7b24e5869abf6c9a8ee441120e9',
-		'F1/accounting-full' => '4a051877012ba2084ef038734e6c0954',
-		'F1/accounting-limited' => 'b00133fd73d578f8da99f7cd196f436a',
-		'F1/accounting-analyze' => '8ec9e3be39dd0544ce33aba2450bdbae',
-		'F1/production-observe' => 'cc4d0433fabfd7f67db7a9c03346aa50',
-		'F1/commercialisation-analyze' => 'bf96228cb79ef4f78144e9970e01c810',
-		'F1/none' => '2924984b2a6596d50073a0171bd8b2b7',
-		'F2/decor.f2.admin@example.org' => 'f7a0ea8352ac63df0ad9242bf4fa27b1',
-		'F2/admin' => 'f7a0ea8352ac63df0ad9242bf4fa27b1',
-		'F2/planning-full' => 'c592eae3411ad02907f5b31836c3d1a6',
-		'F2/planning-limited' => 'c592eae3411ad02907f5b31836c3d1a6',
-		'F2/selling' => '85231366b42892a5a96f32c8e181e73d',
-		'F2/accounting-full' => '516b727e23c54e61f4434594b1edb447',
-		'F2/accounting-limited' => 'e17e07915d02434cc3d757728e34be00',
-		'F2/accounting-analyze' => '95a30ea5421bca6506bb9f267df02258',
-		'F2/production-observe' => '496988ecceb670897eac9d941c5ccffa',
-		'F2/commercialisation-analyze' => '1fed8e306a170d898507642aa690525a',
-		'F2/none' => '94d8253fb233ee679b6eb252045b3ce3',
-		'F3/admin' => '303f86444e2a56530777d9493625222e',
-		'F3/planning-full' => '4c0fbc78bd8fd07578c75b4e52dc4954',
-		'F3/planning-limited' => '4c0fbc78bd8fd07578c75b4e52dc4954',
-		'F3/selling' => '2cf88d1e22867336882455f7ada72763',
-		'F3/accounting-full' => 'e8ca5ec3cb64ee7fa735e8e027e4b2b8',
-		'F3/accounting-limited' => 'f8ede008959a415d99a39d5ff825fe13',
-		'F3/accounting-analyze' => 'bd29c366c8c124494dd5421ff8e240ec',
-		'F3/production-observe' => 'cacef50c95aaba7cb081b544507bce39',
-		'F3/commercialisation-analyze' => '0761adb342dd93e553b357ba761b8bf9',
-		'F3/none' => '57ce804960fe62045c4cb9e79b446b3d',
-		'A1/decor.a1.referent@example.org' => 'b069a1658985d5f59bec3121abd5d0e4',
-		'A1/admin' => 'e3d5b2f8c61dc521e032f6f8ded6e6f0',
-		'A1/planning-full' => 'b069a1658985d5f59bec3121abd5d0e4',
-		'A1/planning-limited' => 'b069a1658985d5f59bec3121abd5d0e4',
-		'A1/selling' => '8347ddbab3862a421207333126c711d2',
-		'A1/accounting-full' => '08475f92d671a6beaa0b394f941d4e3d',
-		'A1/accounting-limited' => '08475f92d671a6beaa0b394f941d4e3d',
-		'A1/accounting-analyze' => 'b069a1658985d5f59bec3121abd5d0e4',
-		'A1/production-observe' => '12254bd837b7771ffd6869fc9045fadd',
-		'A1/commercialisation-analyze' => 'e0671020ed497065bcf7e6bb57fe043b',
-		'A1/none' => 'b069a1658985d5f59bec3121abd5d0e4',
-		'B1/admin' => '229069156cf942bdaf1a4d87ba2f1ade',
-		'B1/planning-full' => '373fe196dbb52a794dd4a1664d40f8bc',
-		'B1/planning-limited' => '373fe196dbb52a794dd4a1664d40f8bc',
-		'B1/selling' => 'bf092b8e3351316bb2f035ba8b8f148c',
-		'B1/accounting-full' => '8b43a2b269a0245c3d1e784336047691',
-		'B1/accounting-limited' => '12257490a48c88baa39be797d901d77c',
-		'B1/accounting-analyze' => '373fe196dbb52a794dd4a1664d40f8bc',
-		'B1/production-observe' => '7bd47d88c78701703f618e867b44dc4e',
-		'B1/commercialisation-analyze' => '280e73c7c65ec42f6d043afbb52a8db4',
-		'B1/none' => '373fe196dbb52a794dd4a1664d40f8bc',
+		'F1/decor.f1.admin@example.org' => '3313833d69e74c8fac8b816d2acca560',
+		'F1/decor.f1.planning@example.org' => '428fa9bac9221bc678ab81645e284fe3',
+		'F1/decor.f1.comptable@example.org' => '66a97344e0bb421f24a1496fadbfcb3d',
+		'F1/decor.f1.observateur@example.org' => '98231e2548c23474f6428c33cb608206',
+		'F1/admin' => '3313833d69e74c8fac8b816d2acca560',
+		'F1/planning-full' => '428fa9bac9221bc678ab81645e284fe3',
+		'F1/planning-limited' => '428fa9bac9221bc678ab81645e284fe3',
+		'F1/selling' => 'c2a10074524beead1fe974d5ddd076b0',
+		'F1/accounting-full' => '66a97344e0bb421f24a1496fadbfcb3d',
+		'F1/accounting-limited' => '15a989c94f96b3fcc8d8612620d46fac',
+		'F1/accounting-analyze' => '9caef1d38291ec0eece07e677ac6a843',
+		'F1/production-observe' => '98231e2548c23474f6428c33cb608206',
+		'F1/commercialisation-analyze' => 'fe5b19c134286a1d5cac7d34aa6bcf0f',
+		'F1/none' => '1477922ff02b5a17e1c9787c9e8e7611',
+		'F2/decor.f2.admin@example.org' => '105a4952b38c2335aabda6d812de14ef',
+		'F2/admin' => '105a4952b38c2335aabda6d812de14ef',
+		'F2/planning-full' => '08b634dac2df3d435e86572051a7ef98',
+		'F2/planning-limited' => '08b634dac2df3d435e86572051a7ef98',
+		'F2/selling' => 'b1d95466998dfa2585c169930a0dedbb',
+		'F2/accounting-full' => '47db1329d7be8e5575be049d58e3add9',
+		'F2/accounting-limited' => 'd008e26707fb99f1069d3d29e83c86df',
+		'F2/accounting-analyze' => 'a5c4ec98fc01de68e38dc996d46e1650',
+		'F2/production-observe' => '667696069181e8b260ab1f0e24047850',
+		'F2/commercialisation-analyze' => 'cfa208ec592ddde7efbaa02367967605',
+		'F2/none' => '2717cb64f8f657944d61234a0d1b2a4a',
+		'F3/admin' => '1b12cb4d701c55b97b349099aad3e9a6',
+		'F3/planning-full' => '8142f09fe9958b77efa05601afdbe333',
+		'F3/planning-limited' => '8142f09fe9958b77efa05601afdbe333',
+		'F3/selling' => 'a25de90667ed65b087f4f32013b4f2db',
+		'F3/accounting-full' => '652ed4516d62b9d12a44be74250a493c',
+		'F3/accounting-limited' => '0dc07584969884cbc50abb5bca702c7a',
+		'F3/accounting-analyze' => '0f0a10d59f56916eda8e1561d4582e33',
+		'F3/production-observe' => '3083e5b3c7deee65a718dfe8ebeaeb28',
+		'F3/commercialisation-analyze' => '8ff934c2825efdd282e1dec00212fe61',
+		'F3/none' => '76daff5d4168b63e14682321623affcc',
+		'A1/decor.a1.referent@example.org' => '6d52ccc8eaba0f40d15ace7b53a5e29e',
+		'A1/admin' => 'd448762bee60d7df15139b1d761b771c',
+		'A1/planning-full' => '6d52ccc8eaba0f40d15ace7b53a5e29e',
+		'A1/planning-limited' => '6d52ccc8eaba0f40d15ace7b53a5e29e',
+		'A1/selling' => 'ba2ad3c96a4208a77fb079274af8a4b8',
+		'A1/accounting-full' => 'e7cc79965e2eb913e9f0994cfab596ce',
+		'A1/accounting-limited' => 'e7cc79965e2eb913e9f0994cfab596ce',
+		'A1/accounting-analyze' => '6d52ccc8eaba0f40d15ace7b53a5e29e',
+		'A1/production-observe' => 'ec9e894b5b4ae3305eae744bc7783c99',
+		'A1/commercialisation-analyze' => '4dc0771e10f2e85f03f08551b22aba94',
+		'A1/none' => '6d52ccc8eaba0f40d15ace7b53a5e29e',
+		'B1/admin' => '2b40ed6ffe5cc188e05106607b500781',
+		'B1/planning-full' => '470781f64c801485ccdf9fb330137d69',
+		'B1/planning-limited' => '470781f64c801485ccdf9fb330137d69',
+		'B1/selling' => 'c39d184d08b5765247dfaf6d6dfaa6dc',
+		'B1/accounting-full' => '5fb7ad6b3dab2ef4286d769ca356cf84',
+		'B1/accounting-limited' => 'c74b1fd7afcac725155dcf4fa20ac296',
+		'B1/accounting-analyze' => '470781f64c801485ccdf9fb330137d69',
+		'B1/production-observe' => '01ef71e6daf39b6937c318b230892eeb',
+		'B1/commercialisation-analyze' => 'fc47510d06ad22941abf78913ffc0fd8',
+		'B1/none' => '470781f64c801485ccdf9fb330137d69',
 	];
 
 	private \user\User $eUserInitial;
 	private array $cMemberOnlineInitial;
 	private array $viewsCachedInitial;
+	private array $featureInitial;
+	private array $configurationAmapInitial;
+	private array $moneyStepInitial;
+	private array $observersInitial;
+	private array $packagesInitial;
 
 	private int $userFabricated = 930000;
 
@@ -167,6 +213,35 @@ class MenuEntriesTest extends \Test {
 		$this->eUserInitial = \user\ConnectionLib::getOnline();
 		$this->cMemberOnlineInitial = self::getMemberCache()->getValue();
 		$this->viewsCachedInitial = self::getViewsCache()->getValue();
+		$this->featureInitial = self::getFeatureCache()->getValue();
+		$this->configurationAmapInitial = self::getConfigurationAmapCache()->getValue();
+		$this->moneyStepInitial = self::getMoneyStepCache()->getValue();
+		$this->observersInitial = \Package::getObservers();
+		$this->packagesInitial = \Package::getList();
+
+		// Vidé une seule fois, et jamais rempli d'avance : le menu pose sa question sur chaque structure, et un mémo qui
+		// répondrait pour une autre se voit.
+		self::getMoneyStepCache()->setValue(NULL, []);
+
+		// La copie d'hier entre au menu Données là où le secret du poste porte sa clé : son package se tait, et tout
+		// autre qui ajouterait une page à ce menu continue de répondre.
+		$observers = $this->observersInitial;
+		$observers['lib']['structure']['getDataCategories'] = array_diff($observers['lib']['structure']['getDataCategories'] ?? [], ['yesterday']);
+
+		// La section IA, l'onglet Circuits courts et les rapports de production viennent de packages que la version publique
+		// n'a pas
+		$observers['lib']['structure']['getSettingsMenus'] = array_diff($observers['lib']['structure']['getSettingsMenus'] ?? [], ['mcp']);
+		$observers['lib']['structure']['getCommunicationCategories'] = array_diff($observers['lib']['structure']['getCommunicationCategories'] ?? [], ['local']);
+
+		// Les intégrations mènent à la communauté tant qu'un de ses salons est ouvert au compte. Sans réponse à cet
+		// événement, l'adresse reste celle de la page des clés, que la base porte des salons ou non.
+		unset($observers['ui']['structure']['getApiUrlEntries']);
+
+		\Package::setObservers($observers);
+		\Package::setList(array_diff_key($this->packagesInitial, ['analyze' => TRUE]));
+
+		// Le menu ne propose la facturation électronique qu'avec une plateforme agréée, que la version publique n'a pas
+		self::setPlatform(['url' => fn(Structure $eStructure, string $page) => '/plateforme-du-test'.$page]);
 
 	}
 
@@ -174,6 +249,12 @@ class MenuEntriesTest extends \Test {
 
 		self::getMemberCache()->setValue(NULL, $this->cMemberOnlineInitial);
 		self::getViewsCache()->setValue(NULL, $this->viewsCachedInitial);
+		self::getFeatureCache()->setValue(NULL, $this->featureInitial);
+		self::getConfigurationAmapCache()->setValue(NULL, $this->configurationAmapInitial);
+		self::getMoneyStepCache()->setValue(NULL, $this->moneyStepInitial);
+		\Package::setObservers($this->observersInitial);
+		\Package::setList($this->packagesInitial);
+		self::setPlatform(NULL);
 		\user\ConnectionLib::setOnline($this->eUserInitial);
 
 	}
@@ -194,10 +275,6 @@ class MenuEntriesTest extends \Test {
 		$found = [];
 
 		foreach(self::STRUCTURES as $structureId => $code) {
-
-			// Les ateliers ouvrent les relevés de prix (`acceptQuotation()`), et leur cache de 24 h survit à
-			// l'annulation d'un test qui en a écrit sur le décor : le menu les relit dans la table.
-			ProductionLib::deleteCache(new Structure(['id' => $structureId]));
 
 			foreach($this->getMembers($structureId) as $email => $eUser) {
 				\user\ConnectionLib::setOnline($eUser);
@@ -245,8 +322,23 @@ class MenuEntriesTest extends \Test {
 			$h .= "\n".new MenuUi()->getMainTabs($this->getStructure($structureId), $nav, $subNav);
 		}
 
-		// La version d'une image change à chaque requête en dev : elle n'est pas le menu.
-		return preg_replace('#(/static/[^"?]+)\?[0-9]+#', '$1', $h);
+		// La version d'une image change à chaque requête en dev, et l'empreinte du sprite à chaque icône ajoutée : elles
+		// ne sont pas le menu.
+		$h = preg_replace('#(/static/[^"?]+)\?[0-9a-f]+#', '$1', $h);
+
+		// Un exercice garde l'identifiant de sa création, dont l'ordre change d'une base à l'autre : le rendu porte son rang
+		// par date de début, et garde tel quel un identifiant qui n'est pas de la structure.
+		$starts = [];
+
+		foreach($eStructure['cFinancialYear?']() as $eFinancialYear) {
+			$starts[$eFinancialYear['id']] = $eFinancialYear['startDate'];
+		}
+
+		asort($starts);
+
+		$ranks = array_flip(array_keys($starts));
+
+		return preg_replace_callback('#(/exercice/|financialYear=)([0-9]+)#', fn(array $match) => isset($ranks[$match[2]]) ? $match[1].'rang-'.($ranks[$match[2]] + 1) : $match[0], $h);
 
 	}
 
@@ -257,6 +349,7 @@ class MenuEntriesTest extends \Test {
 	private function getStructure(int $structureId): Structure {
 
 		$eStructure = StructureLib::getById($structureId);
+		self::setData($eStructure);
 
 		if($eStructure->hasAccounting()) {
 			StructureLib::connectDatabase($eStructure, migrate: FALSE);
@@ -265,6 +358,44 @@ class MenuEntriesTest extends \Test {
 		}
 
 		return $eStructure;
+
+	}
+
+	/**
+	 * Une recette ou un rechargement de la base changent les ateliers, les fonctionnalités, les réglages de l'AMAP et le
+	 * démarrage de la comptabilité, et Redis garde les ateliers 24 h. Le rendu se prend sur les défauts du schéma, sur
+	 * `FixtureLib::DECOR` et sur les constantes de ce test, posés sur la structure et dans les mémos du processus : ni la
+	 * base ni Redis ne sont écrits. Les éléments sont neufs, ceux des mémos étant partagés.
+	 */
+	private static function setData(Structure $eStructure): void {
+
+		$cProductionReference = \reference\ProductionLib::getAll();
+
+		$eStructure['cProduction'] = new \Collection(array_map(fn(string $fqn) => new Production([
+			'fqn' => $fqn,
+			'structure' => $eStructure,
+			'production' => $cProductionReference[$fqn],
+		]), self::PRODUCTIONS[$eStructure['id']]));
+
+		$eFeature = new Feature(FixtureLib::DECOR[$eStructure['id']]['features'] + ['structure' => $eStructure] + self::getDefaults(Feature::model()));
+		self::getFeatureCache()->setValue(NULL, [$eStructure['id'] => $eFeature] + self::getFeatureCache()->getValue());
+
+		// Les fonctionnalités d'une AMAP neuve : le défaut du schéma est vide, ce qu'aucune création ne laisse
+		$eConfigurationAmap = new \amap\Configuration(['amap' => $eStructure, 'features' => \amap\Configuration::FEATURES_DEFAULT] + self::getDefaults(\amap\Configuration::model()));
+		self::getConfigurationAmapCache()->setValue(NULL, [$eStructure['id'] => $eConfigurationAmap] + self::getConfigurationAmapCache()->getValue());
+
+		$eStructure['moneyStepDone?'] = fn() => in_array($eStructure['id'], self::MONEY_STEP_DONE, TRUE);
+
+	}
+
+	/**
+	 * @return array [propriété => défaut du schéma]
+	 */
+	private static function getDefaults(\ModuleModel $model): array {
+
+		$properties = $model->getProperties();
+
+		return array_combine($properties, array_map(fn(string $property) => $model->getDefaultValue($property), $properties));
 
 	}
 
@@ -354,12 +485,31 @@ class MenuEntriesTest extends \Test {
 
 	}
 
+	private static function setPlatform(?array $platform): void {
+
+		new \ReflectionProperty(\invoicing\PlatformLib::class, 'platform')->setValue(NULL, $platform);
+		new \ReflectionProperty(\invoicing\PlatformUi::class, 'platform')->setValue(NULL, $platform);
+
+	}
+
 	private static function getMemberCache(): \ReflectionProperty {
 		return new \ReflectionProperty(MemberLib::class, 'cMemberOnline');
 	}
 
 	private static function getViewsCache(): \ReflectionProperty {
 		return new \ReflectionProperty(MemberLib::class, 'viewsCached');
+	}
+
+	private static function getFeatureCache(): \ReflectionProperty {
+		return new \ReflectionProperty(FeatureLib::class, 'cachedByStructure');
+	}
+
+	private static function getConfigurationAmapCache(): \ReflectionProperty {
+		return new \ReflectionProperty(\amap\ConfigurationLib::class, 'cachedByStructure');
+	}
+
+	private static function getMoneyStepCache(): \ReflectionProperty {
+		return new \ReflectionProperty(MenuUi::class, 'moneyStepDoneByStructure');
 	}
 
 }

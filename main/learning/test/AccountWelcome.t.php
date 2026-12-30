@@ -146,7 +146,7 @@ class AccountWelcomeTest extends LearningDateFixtureTest {
 		$this->assertTrue(str_contains($text, \user\UserUi::getVerifyLink($eUser)), 'le lien de vérification dans le corps texte');
 		$this->assertTrue(str_contains($text, s("Mes formations").' : '.\Lime::getUrl().'/mes-formations'."\n"), 'Mes formations, son adresse en fin de ligne');
 		$this->assertFalse(str_contains($text, '<'), 'aucune balise dans le corps texte');
-		$this->assertFalse(str_contains($html.$text, 'producteurs locaux'), 'rien de l\'e-mail des comptes sans rôle');
+		$this->assertFalse(str_contains($html.$text, 'commander en ligne auprès de vos producteurs'), 'rien de l\'e-mail des comptes sans rôle');
 
 	}
 

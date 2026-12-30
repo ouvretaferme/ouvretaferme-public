@@ -161,7 +161,7 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 
 			$h .= '<p class="financial-year-self-consumption-summary">';
 				$h .= match($eFinancialYear['selfConsumptionVat']) {
-					FinancialYear::EXEMPTION => s("En {year}, les produits pris par les associés ne sont pas soumis à la TVA, et la TVA déduite sur les achats qui ont servi à les produire est reversée.", ['year' => $selfConsumption['year']]),
+					FinancialYear::EXEMPTION => s("En {year}, les produits pris par les associés ne sont pas soumis à la TVA, et vous reversez la TVA déduite sur les achats qui ont servi à les produire.", ['year' => $selfConsumption['year']]),
 					FinancialYear::SELF_SUPPLY => s("En {year}, les produits pris par les associés sont soumis à la TVA, au taux de ces produits.", ['year' => $selfConsumption['year']]),
 				};
 				if($eFinancialYear->acceptSelfConsumptionVat()) {
@@ -214,8 +214,8 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 		}
 
 		return \main\DesignUi::getCallout('info', p(
-			"{value} vente à vos clients en autoconsommation, pour {amount} TTC, est déjà en comptabilité par l'import de vos ventes, à son prix de vente. Elle n'est pas dans le relevé ci-dessous, et vous n'avez pas à saisir sa valeur une seconde fois.",
-			"{value} ventes à vos clients en autoconsommation, pour {amount} TTC, sont déjà en comptabilité par l'import de vos ventes, à leur prix de vente. Elles ne sont pas dans le relevé ci-dessous, et vous n'avez pas à saisir leur valeur une seconde fois.",
+			"{value} vente à vos clients en autoconsommation, pour {amount} TTC, est déjà en comptabilité par l'import de vos ventes, à son prix de vente. Elle n'est pas dans le relevé, et vous n'avez pas à saisir sa valeur une seconde fois.",
+			"{value} ventes à vos clients en autoconsommation, pour {amount} TTC, sont déjà en comptabilité par l'import de vos ventes, à leur prix de vente. Elles ne sont pas dans le relevé, et vous n'avez pas à saisir leur valeur une seconde fois.",
 			$selfConsumption['importedSales']['count'],
 			['amount' => \util\TextUi::money($selfConsumption['importedSales']['amount'])]
 		), 'mb-1');
@@ -246,7 +246,7 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 					'year' => $selfConsumption['year'],
 				]).'</p>';
 			} else {
-				$h .= '<p>'.s("Si elles sont la valeur de votre autoconsommation de {year}, indiquez-le, et ne saisissez rien de plus ci-dessous.", ['year' => $selfConsumption['year']]).'</p>';
+				$h .= '<p>'.s("Si elles sont la valeur de votre autoconsommation de {year}, indiquez-le, et ne saisissez pas d'autre valeur.", ['year' => $selfConsumption['year']]).'</p>';
 			}
 
 			if($eFinancialYear->acceptCheck()) {
@@ -397,9 +397,9 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 			$link = '<a href="/selling/customer:update?id='.$eCustomer['id'].'">'.s("Modifier la fiche").'</a>';
 
 			if($eCustomer['accountingAccountNumber'] === NULL) {
-				$message = s("Aucun compte courant d'associé n'est saisi sur la fiche de {customer}. Aucune écriture n'est passée pour {customer} tant que sa fiche n'est pas corrigée.", ['customer' => encode($eCustomer['name'])]);
+				$message = s("Aucune écriture n'est passée pour le client {customer} tant que vous n'avez pas saisi de compte courant d'associé sur sa fiche.", ['customer' => encode($eCustomer['name'])]);
 			} else {
-				$message = s("Le compte {account} de cette fiche n'est plus un compte courant d'associé ouvert. Aucune écriture n'est passée pour {customer} tant que sa fiche n'est pas corrigée.", ['account' => encode($eCustomer['accountingAccountNumber']), 'customer' => encode($eCustomer['name'])]);
+				$message = s("Le compte {account} de la fiche du client {customer} n'est plus un compte courant d'associé ouvert. Aucune écriture n'est passée pour ce client tant que vous n'avez pas corrigé sa fiche.", ['account' => encode($eCustomer['accountingAccountNumber']), 'customer' => encode($eCustomer['name'])]);
 			}
 
 			$h .= \main\DesignUi::getCallout('todo', $message.' '.$link, 'mt-1');
@@ -449,7 +449,7 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 				$h .= $this->getWrittenSentence($cOperationWritten);
 				$h .= $this->getEntryTable($this->getWrittenLines($cOperationWritten));
 				$h .= '<div class="util-card-buttons mt-1">';
-					$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?accountLabel='.\account\AccountSetting::PRODUCT_SELF_CONSUMPTION_ACCOUNT_CLASS.'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre journal").'</a>';
+					$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?accountLabel='.\account\AccountSetting::PRODUCT_SELF_CONSUMPTION_ACCOUNT_CLASS.'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre-journal").'</a>';
 					if($selfConsumption['isEditable']) {
 						$h .= $form->button(s("Reprendre les écritures"), ['class' => 'btn btn-outline-primary btn-sm', 'onclick' => 'FinancialYearSelfConsumption.save(this)']);
 					}
@@ -462,7 +462,7 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 				$h .= \main\DesignUi::getTitle('h4', s("Écritures proposées"));
 				$h .= $this->getEntryTable($entry['entry']);
 				if($isWritten) {
-					$h .= \main\DesignUi::getCallout('todo', s("Les valeurs ne correspondent plus à ce qui a déjà été enregistré, cliquez sur « Reprendre les écritures » pour mettre à jour vos écritures."), 'mt-1');
+					$h .= \main\DesignUi::getCallout('todo', s("Les valeurs ne correspondent plus aux écritures passées. Reprenez les écritures pour les mettre à jour."), 'mt-1');
 				}
 				if($selfConsumption['isEditable']) {
 					$h .= '<div class="util-card-buttons mt-1">'.$form->button($isWritten ? s("Reprendre les écritures") : s("Passer les écritures"), ['class' => 'btn btn-primary', 'onclick' => 'FinancialYearSelfConsumption.save(this)']).'</div>';
@@ -533,7 +533,7 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 				$h .= $this->getEntryTable($this->getWrittenLines($reversal['cOperationWritten']));
 				$h .= '<p class="util-annotation">'.$this->getDeclarationSentence($eFinancialYear, $selfConsumption).'</p>';
 				$h .= '<div class="util-card-buttons mt-1">';
-					$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.urlencode($eSelfConsumptionReversal['hash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre journal").'</a>';
+					$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.urlencode($eSelfConsumptionReversal['hash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre-journal").'</a>';
 					if($selfConsumption['isEditable'] and $reversal['isValidated'] === FALSE) {
 						$h .= $this->getDeleteReversalButton($eStructure, $eFinancialYear, s("Reprendre l'écriture"), s("L'écriture de la TVA à rendre sera retirée du journal, et vous pourrez en indiquer une autre."));
 					}
@@ -631,15 +631,15 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 			if($isIndividual) {
 				$h .= $this->getWhy($selfConsumption);
 				$h .= $this->getEstimate($selfConsumption);
-				$h .= '<p class="mt-1"><b>'.s("Indiquer le montant que vous retenez.").'</b></p>';
+				$h .= '<p class="mt-1"><b>'.s("Indiquez le montant que vous retenez.").'</b></p>';
 			}
 
 			if($reversal['isVatEntryBefore']) {
-				$h .= \main\DesignUi::getCallout('todo', s("L'écriture de TVA de l'exercice est déjà passée, sans ce montant. Passez celle-ci, puis reprenez l'écriture de TVA.").' <a href="'.\structure\StructureUi::urlConnected('/financialYear/:close', $eStructure).'&id='.$eFinancialYear['id'].'&tab='.ClosingLib::PHASE_RECONCILIATION.'">'.s("Voir l'écriture de TVA").'</a>', 'mt-1');
+				$h .= \main\DesignUi::getCallout('todo', s("L'écriture de TVA de l'exercice est déjà passée, sans ce montant. Passez d'abord l'écriture de la TVA à rendre, puis reprenez l'écriture de TVA.").' <a href="'.\structure\StructureUi::urlConnected('/financialYear/:close', $eStructure).'&id='.$eFinancialYear['id'].'&tab='.ClosingLib::PHASE_RECONCILIATION.'">'.s("Voir l'écriture de TVA").'</a>', 'mt-1');
 			}
 
 			if($hasAccount and $reversal['eAccountOwner']->empty()) {
-				$h .= \main\DesignUi::getCallout('todo', s("Pour rendre cette TVA, ajoutez d'abord à votre plan comptable le compte de l'exploitant, compte n°{class}, ou choisissez un autre compte dans « Plus d'options ».", ['class' => \account\AccountSetting::OWNER_S_ACCOUNT_CLASS]), 'mt-1');
+				$h .= \main\DesignUi::getCallout('todo', s("Pour rendre cette TVA, ajoutez d'abord à votre plan comptable le compte de l'exploitant, compte n°{class}, ou choisissez un autre compte débité.", ['class' => \account\AccountSetting::OWNER_S_ACCOUNT_CLASS]), 'mt-1');
 			}
 
 			if($selfConsumption['isCashReceipts'] === FALSE and $reversal['hasVatAccount'] === FALSE) {
@@ -846,7 +846,7 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 		}
 
 		$h = '<div class="util-block-info">';
-			$h .= s("Vous saisissez la TVA à rendre sur votre autoconsommation de {year} avec sa valeur.", ['year' => $selfConsumption['year']]).' ';
+			$h .= s("Saisissez la TVA à rendre sur votre autoconsommation de {year} avec la valeur de cette autoconsommation.", ['year' => $selfConsumption['year']]).' ';
 			$h .= '<a href="'.self::url($eStructure, $eFinancialYear).'">'.s("Voir l'autoconsommation de {year}", ['year' => $selfConsumption['year']]).'</a>';
 		$h .= '</div>';
 
@@ -904,7 +904,7 @@ class ClosingSelfConsumptionUi extends ClosingSelectionUi {
 		return [];
 	}
 
-	protected function getNewCandidatesNotice(int $newCandidates): string {
+	protected function getNewCandidatesRequest(int $newCandidates): string {
 		return '';
 	}
 

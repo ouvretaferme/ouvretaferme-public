@@ -4,8 +4,9 @@ namespace preaccounting;
 /**
  * Le vérificateur de FEC (`FecCheckLib`, que joue la ligne de commande preaccounting/configure/fec-check) contre l'article
  * A. 47 A-1 du LPF : signe d'un montant au premier ou au dernier caractère (XII 2°), seules les 18
- * premières colonnes imposées (VII 1°), et JournalCode, JournalLib et CompteNum admis à blanc pour un
- * contribuable à l'impôt sur le revenu en BA ou en BNC (VIII 3°, 5° et 7°).
+ * premières colonnes imposées (VII 1°), JournalCode, JournalLib et CompteNum admis à blanc pour un
+ * contribuable à l'impôt sur le revenu en BA ou en BNC (VIII 3°, 5° et 7°), et jeux de caractères admis
+ * (XII 1°).
  *
  * Aucune écriture en base : check() lit un fichier temporaire, acceptBlankFields() un exercice
  * construit en mémoire.
@@ -67,6 +68,48 @@ class FecCheckTest extends \Test {
 		$result = $this->check(self::HEADER, $replacements, '', fn(string $line) => str_replace('|Clients|', '||', $line), TRUE);
 
 		$this->assertTrue(isset($result['anomalies']['champ.vide.CompteLib']), 'CompteLib vide reste refusé en BA');
+
+	}
+
+	public function testOneByteEncodings(): void {
+
+		// Un « € » collé au débit rend le montant invalide : le détail de l'anomalie montre le caractère lu
+		$replacements = ['{debit}' => '125,00€', '{credit}' => '125,00'];
+		$label = fn(string $line) => str_replace('|Vente|', '|Vente d’œufs|', $line);
+
+		$result = $this->check(self::HEADER, $replacements, '', fn(string $line) => mb_convert_encoding($label($line), 'Windows-1252', 'UTF-8'));
+
+		$this->assertEquals(['125,00€'], $result['anomalies']['montant.invalide.Debit']['details'] ?? NULL, 'l\'octet 0x80 de Windows-1252 se lit « € »');
+		$this->assertFalse(isset($result['anomalies']['structure.caractereControle']), 'l\'apostrophe typographique et l\'euro ne sont pas des caractères de contrôle');
+		$this->assertEquals('error', $result['anomalies']['encodage.invalide']['severite'] ?? NULL, 'Windows-1252 n\'est pas un jeu admis (A. 47 A-1, XII 1°)');
+		$this->assertEquals([], preg_grep('/ISO 8859-15/', $result['ok']), 'un fichier Windows-1252 ne se dit pas en ISO 8859-15');
+
+		// 0x81 : un octet que Windows-1252 ne définit pas reste un caractère de contrôle
+		$result = $this->check(self::HEADER, ['{debit}' => '125,00', '{credit}' => '125,00'], '', fn(string $line) => str_replace('|Vente|', "|Vente\xE9\x81|", $line));
+
+		$this->assertTrue(isset($result['anomalies']['structure.caractereControle']), 'l\'octet 0x81 est un caractère de contrôle');
+
+		// Un « ’ » UTF-8 coupé après deux octets laisse 0x80 dans une ligne qui n'est plus en UTF-8
+		$result = $this->check(self::HEADER, ['{debit}' => '125,00', '{credit}' => '125,00'], '', fn(string $line) => str_replace('|Vente|', "|Vente d\xE2\x80|", $line));
+
+		$this->assertEquals('error', $result['anomalies']['encodage.invalide']['severite'] ?? NULL, 'une ligne UTF-8 coupée sort des jeux admis');
+
+		// ISO 8859-15 : l'euro est en 0xA4, le fichier est admis
+		$result = $this->check(self::HEADER, $replacements, '', fn(string $line) => mb_convert_encoding($line, 'ISO-8859-15', 'UTF-8'));
+
+		$this->assertEquals(['125,00€'], $result['anomalies']['montant.invalide.Debit']['details'] ?? NULL, 'l\'octet 0xA4 d\'ISO 8859-15 se lit « € »');
+		$this->assertFalse(isset($result['anomalies']['encodage.invalide']), 'ISO 8859-15 est admis');
+		$this->assertEquals(1, count(preg_grep('/ISO 8859-15/', $result['ok'])), 'le fichier se dit en ISO 8859-15');
+
+		// UTF-8 : rien à convertir, et U+0092 écrit tel quel reste un caractère de contrôle
+		$result = $this->check(self::HEADER, $replacements, '', $label);
+
+		$this->assertFalse(isset($result['anomalies']['encodage.invalide']), 'UTF-8 est admis');
+		$this->assertFalse(isset($result['anomalies']['structure.caractereControle']), 'aucun caractère de contrôle en UTF-8');
+
+		$result = $this->check(self::HEADER, ['{debit}' => '125,00', '{credit}' => '125,00'], '', fn(string $line) => str_replace('|Vente|', "|Vente d\u{0092}œufs|", $line));
+
+		$this->assertTrue(isset($result['anomalies']['structure.caractereControle']), 'U+0092 en UTF-8 est un caractère de contrôle');
 
 	}
 

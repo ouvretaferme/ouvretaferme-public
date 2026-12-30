@@ -15,8 +15,14 @@ namespace user;
  *
  * La connexion compte les échecs seulement : un mot de passe juste remet le compteur de
  * l'identifiant à zéro, et la limite par adresse IP, dix fois plus haute, protège les identifiants
- * qu'un même poste essaierait à tour de rôle. Les autres entrées comptent chaque envoi, parce
+ * qu'un même poste essaierait à tour de rôle. Chaque essai se compte avant la vérification du mot de
+ * passe, et se rend s'il réussit : compté après, il laissait des essais lancés ensemble lire tous le
+ * compteur sous la limite. Les autres entrées comptent chaque envoi, parce
  * qu'elles coûtent à chaque fois (un e-mail part, un compte se crée).
+ *
+ * Un compte connecté qui fait repartir un e-mail (une invitation, la confirmation de son adresse) est compté par
+ * ce que l'e-mail désigne, et une commande sans compte par adresse IP, aux mêmes limites que le mot de passe oublié et
+ * les formulaires publics.
  *
  * Deux entrées sont comptées pour un utilisateur connecté, par son compte. L'envoi d'un modèle 3D
  * d'avatar, dont la conversion lance un processus node à chaque fois, que le modèle soit gardé ou
@@ -40,6 +46,9 @@ class ThrottleLib {
 
 	// À partir de ce nombre d'échecs, le refus propose de choisir un nouveau mot de passe
 	const FORGOTTEN_LOGIN = 5;
+
+	const WINDOW_PASSWORD = 900;
+	const LIMIT_PASSWORD = 10;
 
 	const WINDOW_FORGOTTEN = 3600;
 	const LIMIT_FORGOTTEN = 3;
@@ -104,14 +113,20 @@ class ThrottleLib {
 	const PREFIX = 'throttle-';
 
 	/**
-	 * La connexion est-elle encore ouverte à cet identifiant depuis ce poste ?
+	 * La connexion est-elle encore ouverte à cet identifiant depuis ce poste ? L'essai se compte ici, d'un seul
+	 * incrément par compteur, et reste compté comme un échec tant que `succeedLogin()` ou `releaseLogin()` ne le
+	 * rend pas. Refusé, il se rend aussitôt.
 	 */
 	public static function checkLogin(string $login): bool {
 
+		$count = self::increment('login', self::subjectLogin($login), self::WINDOW_LOGIN);
+		$countIp = self::increment('login-ip', getIp(), self::WINDOW_LOGIN);
+
 		if(
-			self::isExceeded('login', self::subjectLogin($login), self::LIMIT_LOGIN) or
-			self::isExceeded('login-ip', getIp(), self::LIMIT_LOGIN_IP)
+			$count > self::LIMIT_LOGIN or
+			$countIp > self::LIMIT_LOGIN_IP
 		) {
+			self::releaseLogin($login);
 			return User::fail('connectionThrottled', ['login' => $login]);
 		}
 
@@ -119,10 +134,13 @@ class ThrottleLib {
 
 	}
 
-	public static function failLogin(string $login): void {
+	/**
+	 * Rend l'essai compté par `checkLogin()`, qui n'a ni réussi ni échoué.
+	 */
+	public static function releaseLogin(string $login): void {
 
-		self::hit('login', self::subjectLogin($login), self::WINDOW_LOGIN);
-		self::hit('login-ip', getIp(), self::WINDOW_LOGIN);
+		self::release('login', self::subjectLogin($login));
+		self::release('login-ip', getIp());
 
 	}
 
@@ -133,10 +151,36 @@ class ThrottleLib {
 		return self::count('login', self::subjectLogin($login)) >= self::FORGOTTEN_LOGIN;
 	}
 
-	public static function succeedLogin(string $login): void {
+	/**
+	 * Un essai compté par `checkLogin()` (`$counted`) rend aussi sa place au compteur du poste.
+	 */
+	public static function succeedLogin(string $login, bool $counted = FALSE): void {
 
 		self::clear('login', self::subjectLogin($login));
 
+		if($counted) {
+			self::release('login-ip', getIp());
+		}
+
+	}
+
+	/**
+	 * Le mot de passe actuel de ce compte peut-il encore s'essayer ? L'essai se compte avant la vérification, comme
+	 * à la connexion : des envois simultanés passeraient sinon ensemble sous la limite.
+	 */
+	public static function checkPassword(User $eUser): bool {
+
+		if(self::increment('password', (string)$eUser['id'], self::WINDOW_PASSWORD) > self::LIMIT_PASSWORD) {
+			self::release('password', (string)$eUser['id']);
+			return UserAuth::fail('passwordOld.throttled');
+		}
+
+		return TRUE;
+
+	}
+
+	public static function succeedPassword(User $eUser): void {
+		self::clear('password', (string)$eUser['id']);
 	}
 
 	/**
@@ -163,9 +207,21 @@ class ThrottleLib {
 	/**
 	 * Un compte de plus peut-il se créer depuis ce poste ?
 	 */
+	public static function acceptSignUp(): bool {
+		return (self::isExceeded('sign-up-ip', getIp(), self::LIMIT_SIGN_UP_IP) === FALSE);
+	}
+
+	/**
+	 * Une inscription refusée parce que l'adresse a déjà un compte compte comme un compte créé : cette réponse trierait
+	 * sinon des adresses sans limite.
+	 */
+	public static function failSignUp(): void {
+		self::hit('sign-up-ip', getIp(), self::WINDOW_SIGN_UP);
+	}
+
 	public static function checkSignUp(): bool {
 
-		if(self::isExceeded('sign-up-ip', getIp(), self::LIMIT_SIGN_UP_IP)) {
+		if(self::acceptSignUp() === FALSE) {
 			return User::fail('signUpThrottled');
 		}
 
@@ -186,6 +242,40 @@ class ThrottleLib {
 		}
 
 		self::hit('contact-ip', getIp(), self::WINDOW_CONTACT);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Un e-mail qu'un compte connecté fait repartir à la demande (une invitation renvoyée, la confirmation de son adresse)
+	 * peut-il encore partir ? Comptée comme le mot de passe oublié, par ce que l'e-mail désigne (`$subject`), parce que
+	 * chaque demande envoie un e-mail. Le refus est à la charge de l'appelant, qui a son propre module.
+	 */
+	public static function acceptMailResend(string $subject): bool {
+
+		if(self::isExceeded('mail-resend', $subject, self::LIMIT_FORGOTTEN)) {
+			return FALSE;
+		}
+
+		self::hit('mail-resend', $subject, self::WINDOW_FORGOTTEN);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Une commande de plus peut-elle être passée sans compte depuis ce poste ? Comptée comme un formulaire public d'un
+	 * site de structure, parce qu'elle est ouverte à tout l'internet et qu'elle envoie un e-mail. Le refus est à la
+	 * charge de l'appelant.
+	 */
+	public static function acceptAnonymousSale(): bool {
+
+		if(self::isExceeded('anonymous-sale-ip', getIp(), self::LIMIT_CONTACT_IP)) {
+			return FALSE;
+		}
+
+		self::hit('anonymous-sale-ip', getIp(), self::WINDOW_CONTACT);
 
 		return TRUE;
 
@@ -406,7 +496,8 @@ class ThrottleLib {
 
 	/**
 	 * Une tentative de plus, ou `$value` d'un coup quand un seul geste en compte plusieurs, et le compte qu'elle atteint,
-	 * 0 sans Redis. L'expiration se pose à la création de la clé, quand le compte n'atteint que ce qui vient d'y entrer.
+	 * 0 sans Redis. L'expiration se pose sur une clé qui n'en a pas : à sa création, et sur la tentative qui suit un
+	 * processus mort entre les deux commandes, sans quoi le compteur ne retomberait jamais.
 	 */
 	public static function increment(string $scope, string $subject, int $window, int $value = 1): int {
 
@@ -415,13 +506,35 @@ class ThrottleLib {
 		}
 
 		$key = self::key($scope, $subject);
-		$count = \Cache::redis()->increment($key, $value);
 
-		if($count === $value) {
+		[$count, $ttl] = \Cache::redis()->getClient()->multi()
+			->incrBy($key, $value)
+			->ttl($key)
+			->exec();
+
+		if($ttl === -1) {
 			\Cache::redis()->setTimeout($key, $window);
 		}
 
 		return $count;
+
+	}
+
+	/**
+	 * Une tentative de moins. Un compteur qui retombe à zéro s'efface : une clé expirée entre-temps renaîtrait sinon
+	 * en négatif, sans expiration.
+	 */
+	private static function release(string $scope, string $subject): void {
+
+		if(\Cache::isDisabled()) {
+			return;
+		}
+
+		$key = self::key($scope, $subject);
+
+		if(\Cache::redis()->decrement($key) <= 0) {
+			\Cache::redis()->delete($key);
+		}
 
 	}
 

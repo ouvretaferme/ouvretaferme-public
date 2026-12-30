@@ -40,7 +40,7 @@ class LedgerGapUi {
 		$value .= ' '.s("Le compte {account} en comptabilité indique {journal}.", $values);
 
 		if(round($eRegister['balance'] - $comparison['registers'][$eRegister['id']], 2) !== 0.0) {
-			$value .= '<div class="util-annotation util-annotation-below">'.s("Le solde du cahier est aujourd'hui de {balance}, avec les opérations qui attendent leur import en comptabilité ou qui suivent le {date}.", ['balance' => $money($eRegister['balance']), 'date' => \util\DateUi::numeric($comparison['date'], \util\DateUi::DATE)]).'</div>';
+			$value .= '<div class="util-annotation util-annotation-below">'.s("Le solde du cahier est aujourd'hui de {balance}, en comptant les opérations pas encore importées en comptabilité ou postérieures au {date}.", ['balance' => $money($eRegister['balance']), 'date' => \util\DateUi::numeric($comparison['date'], \util\DateUi::DATE)]).'</div>';
 		}
 
 		$action = '<a href="'.\structure\StructureUi::urlConnected('/cash/register:ledger').'&id='.$eRegister['id'].'" class="btn btn-primary btn-sm">'.s("Corriger").'</a>';
@@ -150,8 +150,8 @@ class LedgerGapUi {
 			LedgerGapLib::ELSEWHERE => s("{amount} d'opérations importées du cahier ont leur écriture sur un autre compte que le {account}.", $values),
 
 			LedgerGapLib::MANUAL => ($cause['number'] === 1)
-				? s("{amount} viennent d'une écriture du compte {account} qu'aucun cahier n'a écrite.", $values)
-				: s("{amount} viennent de {value} écritures du compte {account} qu'aucun cahier n'a écrites.", $values + ['value' => $cause['number']]),
+				? s("{amount} viennent d'une écriture du compte {account} saisie hors des cahiers.", $values)
+				: s("{amount} viennent de {value} écritures du compte {account} saisies hors des cahiers.", $values + ['value' => $cause['number']]),
 
 			LedgerGapLib::BANK => ($cause['number'] === 1)
 				? s("{amount} viennent d'une opération bancaire rapprochée sur le compte {account}.", $values)
@@ -313,8 +313,10 @@ class LedgerGapUi {
 
 		if($year !== NULL and $correction['date'] === $correction['eFinancialYear']['startDate']) {
 			$text = s("<b>Le {date}</b>, parce que votre comptabilité de {year} est terminée.", ['date' => $date, 'year' => $year]);
+		} else if($correction['date'] === $correction['eFinancialYear']['startDate']) {
+			$text = s("<b>Le {date}</b>, premier jour de l'exercice.", ['date' => $date]);
 		} else {
-			$text = s("<b>Le {date}</b>, premier jour que vos écritures validées et vos déclarations de TVA laissent ouvert.", ['date' => $date]);
+			$text = s("<b>Le {date}</b>, lendemain de votre dernière écriture validée ou de votre dernière déclaration de TVA.", ['date' => $date]);
 		}
 
 		// Seules les opérations omises ont une date réelle : le solde du premier jour n'en a pas, un virement entre deux
@@ -381,7 +383,7 @@ class LedgerGapUi {
 		$periods = $this->getCorrectionPeriods($correction);
 
 		if($correction['omittedFrom'] === NULL) {
-			$nature = s("Ventes de {amount} TTC présentes dans la caisse au {date}, sans date de vente connue. Elles relèvent de la déclaration de TVA de …, qui les a omises.", ['amount' => $amount, 'date' => \util\DateUi::numeric($correction['eFinancialYear']['startDate'], \util\DateUi::DATE)]);
+			$nature = s("Ventes de {amount} TTC présentes dans la caisse au {date}, sans date de vente connue, et omises de la déclaration de TVA de ….", ['amount' => $amount, 'date' => \util\DateUi::numeric($correction['eFinancialYear']['startDate'], \util\DateUi::DATE)]);
 			$complete = s("de la période et des montants de l'écriture");
 		} else {
 
@@ -390,7 +392,7 @@ class LedgerGapUi {
 				s("encaissées du {from} au {to}", ['from' => \util\DateUi::numeric($correction['omittedFrom'], \util\DateUi::DATE), 'to' => \util\DateUi::numeric($correction['omittedTo'], \util\DateUi::DATE)]);
 
 			if($periods === []) {
-				$nature = s("Ventes de {amount} TTC {sold}. Elles relèvent de la déclaration de TVA de …, qui les a omises.", ['amount' => $amount, 'sold' => $sold]);
+				$nature = s("Ventes de {amount} TTC {sold} et omises de la déclaration de TVA de ….", ['amount' => $amount, 'sold' => $sold]);
 				$complete = s("de la période et des montants de l'écriture");
 			} else {
 				$nature = s("Ventes de {amount} TTC {sold} et omises de {periods}.", ['amount' => $amount, 'sold' => $sold, 'periods' => $this->getCorrectionPeriodList($periods)]);

@@ -149,14 +149,7 @@ class WritingPatternTest extends ProofFixtureTest {
 			$this->assertTrue($action instanceof \FailAction, $regime.' : l\'enregistrement est refusé');
 			$this->assertTrue(in_array('Pattern::patternVatGapUnsolved', $this->getFails($action), TRUE), $regime.' : pour l\'écart de TVA');
 
-			// Le refus a annulé la transaction du test, régime, justificatif et trame compris (`runPageRolledBack()`)
-			\journal\Operation::model()->beginTransaction();
-
-			$this->setRegime($eFinancialYear, $eFinancialYear['accountingMode'], $hasVat);
-
-			$eProof = $this->createProof(245.0, [['rate' => 20, 'base' => 204.15, 'amount' => 40.85]]);
-
-			$action = $this->runPage('doCreate', 'POST', $this->getCreateInput($eProof, $this->createSplitPattern(), ['20.43', '20.42']));
+			$action = $this->runPage('doCreate', 'POST', $this->getCreateInput($eProof, $ePattern, ['20.43', '20.42']));
 
 			$this->assertTrue($action instanceof \RedirectAction, $regime.' : corrigée, l\'écriture s\'enregistre');
 
@@ -295,7 +288,8 @@ class WritingPatternTest extends ProofFixtureTest {
 	 * trame vaut l'interrupteur de la fiche (décidé le 2026-12-14). La pièce passe autoliquidée en base, et
 	 * l'écriture suit `getOperationsAutoLiquidation()` : assujettie, une ligne en autoliquidation dont
 	 * l'enregistrement tire 4452 et 445662 ; en franchise, la TVA s'ajoute à la charge et 4452 la porte
-	 * en sens contraire (CGI, art. 293 E, I).
+	 * en sens contraire (CGI, art. 293 E, I ; repris au 1er janvier 2027 par CIBS, art. L221-4, et
+	 * CIBS, art. L233-21).
 	 */
 	public function testAutoLiquidationPatternSwitchesTheProof(): void {
 

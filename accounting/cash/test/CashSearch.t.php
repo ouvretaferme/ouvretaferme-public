@@ -31,13 +31,17 @@ class CashSearchTest extends \Test {
 
 	}
 
-	/** Au plan des associations, les apports sont ceux d'un membre (`CashUi::isMemberDate()`, que la page lit). */
+	/**
+	 * Les apports sont ceux de qui les fait à la date du jour (`CashUi::getPrivateHolder()`, que la page lit) : un membre
+	 * au plan des associations, un associé en société, l'exploitant sinon.
+	 */
 	public function testPrivateFamilyNamesTheMember(): void {
 
 		$register = new Register(['isCashReceipts' => FALSE, 'usesAccounts' => FALSE]);
 
 		$this->assertEquals("Apports et prélèvements de l'exploitant", new CashOmniboxUi()->getSearchFields($register)[1]['values']['private'], 'l\'exploitant hors du plan des associations');
-		$this->assertEquals('Apports et sorties des membres', new CashOmniboxUi(isMember: TRUE)->getSearchFields($register)[1]['values']['private'], 'un membre au plan des associations');
+		$this->assertEquals('Apports et sorties des membres', new CashOmniboxUi(CashSetting::PRIVATE_MEMBER)->getSearchFields($register)[1]['values']['private'], 'un membre au plan des associations');
+		$this->assertEquals('Apports et retraits des associés', new CashOmniboxUi(CashSetting::PRIVATE_ASSOCIATE)->getSearchFields($register)[1]['values']['private'], 'un associé en société');
 
 	}
 

@@ -43,6 +43,9 @@ class DistributionHolderToChooseTest extends DistributionFixtureTest {
 
 		$eDistributionFirst = $cDistribution->first();
 
+		// Le calendrier teinte aussi les dates qu'aucun producteur ne livre plus : le titre nomme le geste, sans les compter
+		$this->assertTrue(str_contains($this->todo($cDistributionToChoose), 'Choisissez les producteurs de '.$cDistribution->count().' distributions'), 'le bloc ne nomme pas le geste et ce qu\'il compte');
+
 		$this->assertTrue(
 			str_contains($this->todo($cDistributionToChoose), 'href="'.DistributionUi::urlUpdateHolders($eDistributionFirst).'"'),
 			'le bouton du bloc n\'ouvre pas le panneau de la première date sans producteur'

@@ -1,9 +1,11 @@
 <?php
 namespace company;
 
+require_once __DIR__.'/ProofRegisterFixture.php';
+
 /**
  * Le registre des justificatifs du parc (`ProofRegisterLib`) : ce que la lecture y recopie, ce que la
- * passe y tient à jour, ce que la fiche de l'administration en lit, et les nombres de l'écran.
+ * passe y tient à jour, et les nombres de l'écran. La fiche de l'administration se juge dans `ProofRegisterAdmin.t.php`.
  *
  * Ce que la lecture y recopie s'éprouve avec elle, dans ses cas fermés : aucun cas d'ici ne
  * lit une pièce. Le registre vit en base commune, sur la connexion de la transaction du test, qui l'annule
@@ -13,15 +15,7 @@ namespace company;
  */
 class ProofRegisterTest extends \proof\ProofFixtureTest {
 
-	const DATE = '2026-10-15 10:00:00';
-
-	public function setUp(): void {
-
-		parent::setUp();
-
-		$this->setClock(self::DATE);
-
-	}
+	use ProofRegisterFixture;
 
 	public function testAProofGoneFromItsBaseIsDeleted(): void {
 
@@ -134,11 +128,44 @@ class ProofRegisterTest extends \proof\ProofFixtureTest {
 
 	}
 
+	/** Un SIREN ou un numéro de TVA lu qui est celui de la structure ne dit rien du tiers, qui peut être un particulier (R-142). */
+	public function testANumberOfTheStructureDoesNotIdentifyTheThirdParty(): void {
+
+		$siren = $this->getSiren();
+		$vatNumber = \proof\ReadLib::getVatNumberBySiren($siren);
+
+		$sirenOther = $this->getSiren();
+		$vatNumberOther = \proof\ReadLib::getVatNumberBySiren($sirenOther);
+
+		foreach(self::getStructureNumbers($siren) as $case => [$siretStructure, $vatNumberStructure]) {
+
+			$this->setStructureNumbers($siretStructure, $vatNumberStructure);
+
+			$this->assertEquals(NULL, $this->getNameRegistered(NULL, $vatNumber), $case.' : le numéro de TVA de la structure ne fait pas garder le nom');
+			$this->assertEquals(NULL, $this->getNameRegistered($siren, NULL), $case.' : ni son SIREN');
+
+			$this->assertEquals('Jean Martin', $this->getNameRegistered($sirenOther, NULL), $case.' : le SIREN d\'une autre entreprise le fait garder');
+			$this->assertEquals('Jean Martin', $this->getNameRegistered(NULL, $vatNumberOther), $case.' : son numéro de TVA aussi');
+			$this->assertEquals('Jean Martin', $this->getNameRegistered($sirenOther, $vatNumber), $case.' : un seul des deux suffit');
+
+		}
+
+		$this->assertEquals('Jean Martin', $this->getNameRegistered($this->getSirenWrong($siren), NULL), 'un SIREN à clé fausse n\'est pas celui de la structure');
+
+		$this->setStructureNumbers(NULL, NULL);
+
+		$this->assertEquals('Jean Martin', $this->getNameRegistered($siren, NULL), 'ni SIRET ni numéro de TVA enregistré : le SIREN lu désigne le tiers');
+
+	}
+
 	public function testNoLaterMigrationChangesWhatTheRegisterReads(): void {
 
 		$modules = [
 			\proof\Proof::class, \proof\File::class, \proof\Cashflow::class, \proof\Cash::class, \proof\Operation::class, \proof\Suggestion::class, \proof\Asset::class,
 			\bank\Cashflow::class, \cash\Cash::class, \journal\Operation::class, \thirdParty\ThirdParty::class,
+			// Ce que la fiche lit en plus : le lien d'une écriture à son opération bancaire (`\proof\Cashflow`), l'exercice
+			// et la déclaration de TVA qui décident de la relance (`ReadLib::getForAgain()`)
+			\journal\OperationCashflow::class, \financialYear\FinancialYear::class, \vat\DeclarationProof::class,
 		];
 
 		$checked = 0;
@@ -258,13 +285,23 @@ class ProofRegisterTest extends \proof\ProofFixtureTest {
 
 	}
 
-	private function getRegister(\proof\Proof $eProof): ProofRegister {
+	/** Le nom que le registre garde d'un justificatif lu sous ces numéros. */
+	private function getNameRegistered(?string $siren, ?string $vatNumber): ?string {
 
-		return ProofRegister::model()
-			->select(ProofRegister::getSelection())
-			->whereStructure($this->eStructure)
-			->whereProof($eProof['id'])
-			->get();
+		$eProof = $this->depositOk();
+		$eProof['reading'] = \proof\Proof::READ;
+		$eProof['thirdPartyName'] = 'Jean Martin';
+		$eProof['thirdPartyNameDoubtful'] = NULL;
+		$eProof['siren'] = $siren;
+		$eProof['vatNumber'] = $vatNumber;
+
+		// Sans `build()` : des valeurs de lecture, que `ReadLib::write()` écrit et qu'aucun formulaire ne pose
+		\proof\ProofLib::update($eProof, ['reading', 'thirdPartyName', 'thirdPartyNameDoubtful', 'siren', 'vatNumber']);
+
+		// La structure connectée, dont `setStructureNumbers()` a fait oublier le SIRET
+		ProofRegisterLib::synchronizeStructure(\structure\Structure::getConnected(), $eProof['id']);
+
+		return $this->getRegister($eProof)['thirdPartyName'];
 
 	}
 

@@ -3,195 +3,411 @@ namespace cash;
 
 /**
  * La file « À traiter » d'un cahier relié : ce que le partenaire de paiement a vu et que le cahier ne
- * rend pas encore, et l'inverse. Quatre sources, présentées dans une seule liste, du plus ancien au plus
- * récent :
- * - les transactions en attente de rapprochement (`Transaction`) ;
+ * rend pas encore, et l'inverse. Trois sortes de lignes :
+ * - les transactions en attente de rapprochement (`Transaction`), un versement portant sur sa ligne le mouvement
+ *   bancaire qui lui répond ;
  * - les ventes réglées par le moyen du cahier sans transaction en face (`\payment\Payment`, suggestion
- *   de `SuggestionLib::getForSaleWithoutTransaction()`) ;
- * - les règlements de vente de caisse que plusieurs transactions en attente peuvent payer ensemble
- *   (`\payment\Payment`, `getGroups()`), que `isSuggestion` sépare des précédents ;
+ *   de `SuggestionLib::getForSaleWithoutTransaction()`), et les règlements de vente de caisse que plusieurs
+ *   transactions en attente peuvent payer ensemble (`getGroups()`), que `isSuggestion` sépare des précédents ;
  * - les virements du partenaire vus au relevé bancaire sans versement en face (`\bank\Cashflow`).
+ *
+ * Chaque ligne va dans le groupe du geste qui la fait sortir de la file, et n'y figure qu'une fois (décidé le
+ * 2026-12-24).
  */
 class TodoLib {
 
-	// Le geste qu'une ligne attend (`getGesture()`), dans l'ordre où le titre du mois les nomme
-	const RECONCILE = 'reconcile';
-	const ATTACH = 'attach';
-	const ENTER = 'enter';
-	const CHECK = 'check';
+	// Les groupes de la file, dans leur ordre à l'écran
+	const GROUP_CONFIRM = 'confirm';
+	const GROUP_SALE = 'sale';
+	const GROUP_ENTER = 'enter';
+	const GROUP_ATTACH = 'attach';
+	const GROUP_TAKEN = 'taken';
+	const GROUP_CREDIT_NOTE = 'credit-note';
+	const GROUP_TRANSACTIONS = 'transactions';
+	const GROUP_PAYMENT = 'payment';
+	const GROUP_IGNORE = 'ignore';
+	const GROUP_WAIT = 'wait';
+
+	const GROUPS = [
+		self::GROUP_CONFIRM, self::GROUP_SALE, self::GROUP_ENTER, self::GROUP_ATTACH, self::GROUP_TAKEN,
+		self::GROUP_CREDIT_NOTE, self::GROUP_TRANSACTIONS, self::GROUP_PAYMENT, self::GROUP_IGNORE, self::GROUP_WAIT,
+	];
+
+	// Ce que la tête du cahier et le titre du mois comptent (`countByGesture()`) : les lignes qui demandent un geste, et
+	// celles qui n'attendent que la banque ou la clôture d'une caisse. Le détail par groupe est dans le panneau
+	const HANDLE = 'handle';
 	const WAIT = 'wait';
 
-	const GESTURES = [self::RECONCILE, self::ATTACH, self::ENTER, self::CHECK, self::WAIT];
+	const GESTURES = [self::HANDLE, self::WAIT];
 
 	/**
-	 * Une page de la file, avec son nombre total de lignes et de pages.
+	 * La file par groupe, chacun avec son nombre de lignes et celles qu'il montre.
 	 *
-	 * Enrichir une transaction (chercher ses règlements et documents candidats) coûte une série de
-	 * requêtes par ligne : 5,6 s pour les 711 transactions du cahier le plus chargé du parc au
-	 * 24/09/2026. La file se trie et se coupe donc sur les seules dates, et seules les transactions de la
-	 * page sont enrichies, plus celles dont dépend le retrait des ventes déjà proposées (R2). Une
-	 * transaction enrichie coûte environ 32 ms, et chaque geste recharge la file : la page est de
-	 * `CashSetting::TODO_PAGE` lignes, gardée courte sur décision du 24/09/2026.
+	 * Enrichir une transaction (chercher ses règlements et documents candidats) coûte une série de requêtes par ligne,
+	 * environ 32 ms : 5,6 s pour les 711 transactions du cahier le plus chargé du parc au 24/09/2026. Seules le sont
+	 * celles dont le groupe en dépend (`fillTransactions()` dit lesquelles), jamais toutes celles qui attendent. Les
+	 * autres se rangent sur leurs seules colonnes, et la fenêtre qu'une ligne ouvre lit le reste.
 	 *
-	 * Une page hors bornes (adresse retouchée, file raccourcie depuis) sert la plus proche, et la page
-	 * servie est rendue pour que l'écran numérote celle qu'il montre.
+	 * Un groupe montre `CashSetting::TODO_PREVIEW` lignes (`cElement`), toutes s'il n'en cachait qu'une. `cElementMore`
+	 * porte les autres, que « Afficher les autres » ajoute d'un coup.
 	 *
 	 * `$closeDate` compte les lignes datées jusqu'à la clôture proposée, sur les mêmes lignes que la file :
-	 * la carte et les lignes qu'elle met en évidence ne peuvent donc pas annoncer deux nombres différents
+	 * la carte et les lignes que son lien ouvre ne peuvent donc pas annoncer deux nombres différents
 	 * (décision A du 24/09/2026, toutes natures de ligne comprises).
 	 *
 	 * Le jour de la plus ancienne ligne de la file (`$todoFrom`, NULL si elle est vide) se lit sur ces mêmes lignes, ventes
 	 * déjà proposées retirées : le bouton « Aller au prochain mois à valider » (`CashLib::getMonthNext()`) mène au mois
 	 * que la file retient, celui où la tuile « À valider » dit qu'elle attend son traitement.
 	 *
-	 * Sur ces mêmes lignes, sans enrichir aucune transaction, le cahier reçoit ce que la frise et le titre du mois disent :
+	 * Sur ces mêmes lignes, le cahier reçoit ce que la frise et le titre du mois disent :
 	 * - `todoByMonth`, le nombre de lignes de chaque mois (`countByMonth()`), la file entière ;
-	 * - `todoGestures`, les lignes datées jusqu'à `$boundDate` par geste attendu (`countByGesture()`), que le bouton du
-	 *   mois nomme et que les tuiles de la tête lisent pour leur annotation, zéro partout sans borne.
+	 * - `todoGesturesAll`, les lignes qui demandent un geste et celles qui attendent (`countByGesture()`), pour la tuile ;
+	 * - `todoGestures`, les mêmes jusqu'à `$boundDate`, pour le bouton du mois, zéro partout sans borne ;
+	 * - `todoHolding`, celles de `todoGestures` qui retiennent la validation (`getHolding()`) ;
+	 * - `todoConfirm`, ce que « Confirmer les N » prend et laisse (`getConfirm()`) ;
+	 * - `todoFaces`, si la colonne d'en face porte des ventes, des mouvements bancaires ou les deux.
 	 *
 	 * `$bound` coupe la file à `$boundDate`, après ces comptes : le panneau ouvert depuis le titre d'un mois ou une tuile
-	 * montre les lignes que leur nombre compte.
+	 * ne montre que les lignes jusqu'à ce jour, celles en attente comprises, et ses gestes de masse ne portent que sur elles.
 	 *
-	 * @return array [\Collection $cElement, int $nTodo, int $nPage, int $page, int $nTodoUntilClose, ?string $todoFrom]
+	 * @return array{0: array<string, array{count: int, cElement: \Collection, cElementMore: \Collection}>, 1: int, 2: int, 3: ?string}
+	 * les groupes qui ont des lignes, puis $nTodo, $nTodoUntilClose et $todoFrom
 	 */
-	public static function getByRegister(Register $eRegister, \Collection $cSaleWithoutTransaction, \Collection $cCashflowWithoutCash, int $page, ?string $closeDate = NULL, ?string $boundDate = NULL, bool $bound = FALSE): array {
+	public static function getByRegister(Register $eRegister, \Collection $cSaleWithoutTransaction, \Collection $cCashflowWithoutCash, ?string $closeDate = NULL, ?string $boundDate = NULL, bool $bound = FALSE): array {
 
-		// La source et le sens suffisent à nommer le geste d'une transaction (`getGesture()`), et le statut à dire si elle se
-		// groupe avec d'autres (`Transaction::acceptReconciliateGroup()`)
-		$cTransactionLight = Transaction::model()
-			->select(['id', 'date', 'status', 'source', 'type'])
+		// Aucun index sur l'état : celui du cahier borne la lecture, sans rien écarter quand la structure n'a qu'un cahier relié
+		$cTransaction = Transaction::model()
+			->select(['id', 'date', 'status', 'source', 'type', 'amount', 'partner', 'paymentExternalId', 'description'])
 			->whereRegister($eRegister)
 			->whereStatus(Transaction::WAITING)
 			->getCollection(index: 'id');
 
-		// R2 : une vente proposée à une transaction en attente n'est pas une vente sans transaction, elle
-		// est déjà dans la file, en face de sa transaction
-		$cTransactionEnriched = self::getFacing($eRegister, $cSaleWithoutTransaction);
-
-		$paymentsProposed = [];
-
-		foreach($cTransactionEnriched as $eTransaction) {
-			$ePaymentFace = self::getProposed($eTransaction);
-			if($ePaymentFace->notEmpty()) {
-				$paymentsProposed[] = $ePaymentFace['id'];
-			}
+		foreach($cTransaction as $eTransaction) {
+			$eTransaction['register'] = $eRegister;
 		}
 
-		$cSaleWithoutTransactionRemaining = $cSaleWithoutTransaction->find(fn($eSuggestion) => in_array($eSuggestion['reference'], $paymentsProposed, TRUE) === FALSE);
+		self::fillPayouts($cTransaction, $cCashflowWithoutCash);
 
-		[$cPaymentGroup, $paymentsGroupByTransaction] = self::getGroups($eRegister, $cTransactionLight, $cSaleWithoutTransactionRemaining, $paymentsProposed);
+		[$cSaleRemaining, $cPaymentGroup, $cTransactionConfirmable] = self::fillTransactions($eRegister, $cTransaction, $cSaleWithoutTransaction);
 
 		$lines = [];
 
-		foreach($cTransactionLight as $eTransaction) {
-			$lines[] = [$eTransaction['date'], $eTransaction];
+		foreach($cTransaction as $eTransaction) {
+			// Les transactions qu'une vente groupe se rapprochent depuis la ligne de cette vente
+			if($eTransaction['isGrouped'] === FALSE) {
+				$lines[] = [$eTransaction['date'], $eTransaction, self::getTransactionGroup($eTransaction)];
+			}
 		}
 
-		foreach($cSaleWithoutTransactionRemaining as $eSuggestion) {
-			$lines[] = [$eSuggestion['date'], $eSuggestion];
-		}
-
-		foreach($cCashflowWithoutCash as $eCashflow) {
-			$lines[] = [$eCashflow['date'], $eCashflow];
+		foreach($cSaleRemaining as $eSuggestion) {
+			// Celle que plusieurs transactions paient tient leur place dans la file : elle compte le jour où elles attendent
+			$lines[] = [$eSuggestion['isGroup'] ? $eSuggestion['groupDay'] : $eSuggestion['date'], $eSuggestion, self::getSaleGroup($eSuggestion)];
 		}
 
 		foreach($cPaymentGroup as $ePayment) {
-			$lines[] = [$ePayment['groupDay'], $ePayment];
+			$lines[] = [$ePayment['groupDay'], $ePayment, self::GROUP_TRANSACTIONS];
+		}
+
+		foreach($cCashflowWithoutCash as $eCashflow) {
+			// Un virement qui répond à un versement est sur la ligne de ce versement
+			if($eCashflow['isPayout'] === FALSE) {
+				$lines[] = [$eCashflow['date'], $eCashflow, self::GROUP_WAIT];
+			}
 		}
 
 		// Un jour sans heure (vente, relevé bancaire) se range avant les transactions datées à la
 		// seconde du même jour ; à date égale, l'ordre d'arrivée départage
 		usort($lines, fn($line1, $line2) => strcmp($line1[0], $line2[0]));
 
-		// Ce que la file compte (`isCounted()`) : les tuiles, la frise, le titre du mois, la carte de clôture
-		$linesCounted = array_values(array_filter($lines, fn($line) => self::isCounted($line[1])));
-
 		// Une transaction est datée à la seconde, une vente ou un relevé au jour : les bornes se comparent au jour
-		$nTodoUntilClose = ($closeDate === NULL) ? 0 : count(array_filter($linesCounted, fn($line) => substr($line[0], 0, 10) <= $closeDate));
+		$getUntil = fn(?string $until): array => ($until === NULL) ? [] : array_values(array_filter($lines, fn($line) => substr($line[0], 0, 10) <= $until));
 
-		$linesBound = ($boundDate === NULL) ? [] : array_values(array_filter($lines, fn($line) => substr($line[0], 0, 10) <= $boundDate));
-		$linesCountedBound = array_values(array_filter($linesBound, fn($line) => self::isCounted($line[1])));
+		$nTodoUntilClose = count($getUntil($closeDate));
+		$linesBound = $getUntil($boundDate);
 
-		$eRegister['todoByMonth'] = self::countByMonth($linesCounted);
-		$eRegister['todoGestures'] = self::countByGesture($linesCountedBound);
-		$eRegister['todoGesturesAll'] = self::countByGesture($linesCounted);
+		$eRegister['todoByMonth'] = self::countByMonth($lines);
+		$eRegister['todoGestures'] = self::countByGesture($linesBound);
+		$eRegister['todoGesturesAll'] = self::countByGesture($lines);
+		$eRegister['todoHolding'] = self::countByGesture(self::getHolding($linesBound));
 
 		// Les tuiles et le menu comptent toute la file, quelle que soit la borne du panneau ouvert
-		$eRegister['todo'] = count($linesCounted);
+		$eRegister['todo'] = count($lines);
 
 		if($bound) {
 			$lines = $linesBound;
 		}
 
-		$eRegister['todoPayoutsRecent'] = count(array_filter($lines, fn($line) => ($line[1] instanceof Transaction and $line[1]->isPayoutRecent())));
+		$eRegister['todoPayoutsRecent'] = count(array_filter($lines, fn($line) => ($line[1] instanceof Transaction and $line[1]->isPayoutAwaited())));
 		$eRegister['payoutBank'] = self::getPayoutBank(\structure\Structure::getConnected(), $eRegister['todoPayoutsRecent']);
+		$eRegister['todoConfirm'] = self::getConfirm($lines, $cTransactionConfirmable, $bound ? $boundDate : NULL);
+		$eRegister['todoFaces'] = [
+			'bank' => array_any($lines, fn($line) => self::isBank($line[1])),
+			'sale' => array_any($lines, fn($line) => self::isBank($line[1]) === FALSE),
+		];
 
-		$nTodo = count($lines);
-		$todoFrom = ($lines === []) ? NULL : substr($lines[0][0], 0, 10);
-		$nPage = (int)ceil($nTodo / CashSetting::TODO_PAGE);
-		$page = min(max(0, $page), max(0, $nPage - 1));
+		return [
+			self::cutGroups($lines),
+			count($lines),
+			$nTodoUntilClose,
+			($lines === []) ? NULL : substr($lines[0][0], 0, 10)
+		];
 
-		$lines = array_slice($lines, $page * CashSetting::TODO_PAGE, CashSetting::TODO_PAGE);
+	}
 
-		$transactionsMissing = [];
+	/**
+	 * Range les lignes par groupe, dans l'ordre de `GROUPS`, et coupe chacun à ce qu'il montre. Un groupe sans ligne n'a
+	 * pas de clé.
+	 *
+	 * @param array $lines [date, élément, groupe], triées
+	 */
+	private static function cutGroups(array $lines): array {
 
-		foreach($lines as [, $eElement]) {
-			if($eElement instanceof Transaction and $cTransactionEnriched->offsetExists($eElement['id']) === FALSE) {
-				$transactionsMissing[] = $eElement['id'];
+		$elements = [];
+
+		foreach($lines as [, $eElement, $group]) {
+			$elements[$group][] = $eElement;
+		}
+
+		$groups = [];
+
+		foreach(self::GROUPS as $group) {
+
+			if(array_key_exists($group, $elements) === FALSE) {
+				continue;
 			}
+
+			$count = count($elements[$group]);
+			// Le lien vers une seule ligne de plus prendrait la place de cette ligne
+			$preview = ($count <= CashSetting::TODO_PREVIEW + 1) ? $count : CashSetting::TODO_PREVIEW;
+
+			$groups[$group] = [
+				'count' => $count,
+				'cElement' => new \Collection(array_slice($elements[$group], 0, $preview)),
+				'cElementMore' => new \Collection(array_slice($elements[$group], $preview)),
+			];
+
 		}
 
-		// `getWaiting()` lit toutes les transactions sur une liste vide : une page qui n'en porte pas ne
-		// l'appelle pas
-		if($transactionsMissing !== []) {
-			$cTransactionEnriched->mergeCollection(self::enrich($eRegister, $transactionsMissing), reindex: FALSE);
-		}
+		return $groups;
 
-		$salesByDay = [];
+	}
 
-		foreach($cSaleWithoutTransactionRemaining as $eSuggestion) {
-			$day = substr($eSuggestion['date'], 0, 10);
-			$salesByDay[$day] = ($salesByDay[$day] ?? 0) + 1;
-		}
+	/**
+	 * Ce que « Confirmer les N » prend des lignes montrées, et pourquoi il laisse les autres propositions, que sa
+	 * confirmation dit (`TransactionLib::getProposedExclusive()`) :
+	 * - `count`, les transactions qu'il rapproche, et `gaps`, leurs écarts non nuls ;
+	 * - `shared`, celles dont la vente est aussi proposée à une autre ;
+	 * - `beyond`, celles dont l'écart dépasse le maximum, que le livre des recettes confirme une à une ;
+	 * - `canceled`, celles dont un rapprochement a déjà été annulé ;
+	 * - `until`, la borne du panneau, NULL quand il montre toute la file.
+	 *
+	 * @param array $lines [date, élément, groupe]
+	 */
+	private static function getConfirm(array $lines, \Collection $cTransactionConfirmable, ?string $until): array {
 
-		$cElement = new \Collection();
+		$confirm = ['count' => 0, 'gaps' => [], 'shared' => 0, 'beyond' => 0, 'canceled' => 0, 'until' => $until];
 
-		$cSaleOnPage = new \Collection();
+		foreach($lines as [, $eTransaction, $group]) {
 
-		foreach($lines as [, $eElement]) {
-			if($eElement instanceof \payment\Payment and $eElement['isSuggestion']) {
-				$cSaleOnPage[] = $eElement;
+			if($group !== self::GROUP_CONFIRM) {
+				continue;
 			}
-		}
 
-		self::fillSales($eRegister, $cSaleOnPage, $cTransactionEnriched);
+			if($cTransactionConfirmable->offsetExists($eTransaction['id'])) {
 
-		foreach($lines as [, $eElement]) {
+				$confirm['count']++;
 
-			if($eElement instanceof Transaction) {
-
-				// Les transactions en attente sont lues deux fois : un import ou un autre onglet peut en avoir
-				// rapproché une entre les deux, et elle n'est alors plus à traiter
-				if($cTransactionEnriched->offsetExists($eElement['id']) === FALSE) {
-					continue;
+				if($eTransaction['ePaymentFace']['gap'] !== 0.0) {
+					$confirm['gaps'][] = $eTransaction['ePaymentFace']['gap'];
 				}
 
-				$eElement = $cTransactionEnriched[$eElement['id']];
-				$eElement['ePaymentFace'] = self::getProposed($eElement);
-				$eElement['salesWithoutTransactionSameDay'] = $salesByDay[substr($eElement['date'], 0, 10)] ?? 0;
-				$eElement['ePaymentGroup'] = $paymentsGroupByTransaction[$eElement['id']] ?? new \payment\Payment();
-
-				// Ce que la file propose pour une transaction s'écrit à sa date, comme le panneau de rapprochement :
-				// le texte de l'écart et les mots de la ligne en parlent le régime, le cahier garde celui du jour
-				$eElement['isCashReceipts'] = RegisterLib::isCashReceiptsByDate($eRegister, substr($eElement['date'], 0, 10));
-
+			} else if($eTransaction['proposals'] > 1) {
+				$confirm['shared']++;
+			} else if($eTransaction['ePaymentFace']['gapBeyond']) {
+				$confirm['beyond']++;
+			} else {
+				$confirm['canceled']++;
 			}
-
-			$cElement[] = $eElement;
 
 		}
 
-		return [$cElement, $nTodo, $nPage, $page, $nTodoUntilClose, $todoFrom];
+		return $confirm;
+
+	}
+
+	/** La colonne d'en face de cette ligne porte-t-elle un mouvement bancaire, et non une vente ? */
+	private static function isBank(\Element $eElement): bool {
+		return ($eElement instanceof \bank\Cashflow or ($eElement instanceof Transaction and $eElement->isPayout()));
+	}
+
+	/**
+	 * Pose sur chaque transaction en attente ce qui décide de son groupe et de son texte :
+	 * - `ePaymentFace`, le règlement qui lui est proposé, et `proposals`, le nombre de transactions à qui il l'est ;
+	 * - `eSaleWaitingCreditNote`, la vente dont un remboursement attend l'avoir ;
+	 * - `ePaymentMarketOpen`, le règlement d'une caisse enregistreuse encore ouverte qui l'attend ;
+	 * - `reconciliable`, si un rapprochement manuel a quelque chose à lui proposer, et `reconciliablePartial`, si c'est
+	 *   seulement en paiement partiel ;
+	 * - `salesSameDay`, les ventes de son jour entre lesquelles choisir : celles payées en ligne sans transaction, et celles
+	 *   dont le règlement a son montant, payées en ligne ou par carte. Pour un remboursement, les seuls avoirs de son montant ;
+	 * - `isGrouped`, si elle se rapproche avec d'autres depuis la ligne d'une vente.
+	 *
+	 * Seules s'enrichissent celles qui peuvent recevoir une proposition (`TransactionLib::getProposableIds()`, qui
+	 * comprend celles d'une caisse enregistreuse ouverte), celles qui font face à une vente de la file, les
+	 * remboursements, puis celles d'un jour où une vente reste sans transaction. Les autres n'ont pas de vente ce jour.
+	 *
+	 * @return array{0: \Collection, 1: \Collection, 2: \Collection} les ventes sans transaction qui restent, les règlements
+	 * que plusieurs transactions paient ensemble et qui n'ont pas déjà leur ligne, et les transactions que « Confirmer
+	 * les N » prend, par leur identifiant
+	 */
+	private static function fillTransactions(Register $eRegister, \Collection $cTransaction, \Collection $cSaleWithoutTransaction): array {
+
+		$refunds = $cTransaction->find(fn($eTransaction) => $eTransaction->isRefund())->getIds();
+
+		$cTransactionEnriched = self::enrich($eRegister, array_values(array_unique([
+			...self::getProposalCandidates($eRegister, $cSaleWithoutTransaction),
+			...TransactionLib::getProposableIds($eRegister),
+			...$refunds,
+		])));
+
+		$proposals = [];
+
+		foreach($cTransactionEnriched as $eTransaction) {
+
+			$ePaymentFace = self::getProposed($eTransaction);
+
+			if($ePaymentFace->notEmpty()) {
+				$proposals[$ePaymentFace['id']] = ($proposals[$ePaymentFace['id']] ?? 0) + 1;
+			}
+
+		}
+
+		// R2 : une vente proposée à une transaction en attente n'est pas une vente sans transaction, elle
+		// est déjà dans la file, en face de sa transaction
+		$cSaleRemaining = $cSaleWithoutTransaction->find(fn($eSuggestion) => array_key_exists($eSuggestion['reference'], $proposals) === FALSE);
+
+		self::fillSales($eRegister, $cSaleRemaining, $cTransactionEnriched);
+
+		$transactionsProposed = $cTransactionEnriched
+			->find(fn($eTransaction) => self::getProposed($eTransaction)->notEmpty())
+			->getIds();
+
+		$cPaymentGroup = self::getGroups($eRegister, $cTransaction, $cSaleRemaining, array_keys($proposals), $transactionsProposed);
+
+		$paymentsByDay = [];
+		$transactionsGrouped = [];
+
+		foreach($cSaleRemaining as $eSuggestion) {
+
+			$paymentsByDay[substr($eSuggestion['date'], 0, 10)][] = $eSuggestion['reference'];
+
+			if($eSuggestion['isGroup']) {
+				$transactionsGrouped = array_merge($transactionsGrouped, $eSuggestion['groupTransactions']);
+			}
+
+		}
+
+		foreach($cPaymentGroup as $ePayment) {
+			$transactionsGrouped = array_merge($transactionsGrouped, $ePayment['groupTransactions']);
+		}
+
+		$cTransactionSameDay = $cTransaction->find(fn($eTransaction) => (
+			$eTransaction->isFundsMovement() === FALSE and
+			array_key_exists(substr($eTransaction['date'], 0, 10), $paymentsByDay) and
+			$cTransactionEnriched->offsetExists($eTransaction['id']) === FALSE and
+			in_array($eTransaction['id'], $transactionsGrouped, TRUE) === FALSE
+		));
+
+		$cTransactionConfirmable = new \Collection();
+
+		foreach(TransactionLib::getConfirmableAmong($eRegister, $cTransactionEnriched) as $eTransaction) {
+			$cTransactionConfirmable[$eTransaction['id']] = $eTransaction;
+		}
+
+		$cTransactionEnriched->mergeCollection(self::enrich($eRegister, $cTransactionSameDay->getIds()), reindex: FALSE);
+
+		foreach($cTransaction as $eTransaction) {
+
+			$eTransaction['ePaymentFace'] = new \payment\Payment();
+			$eTransaction['eSaleWaitingCreditNote'] = new \selling\Sale();
+			$eTransaction['ePaymentMarketOpen'] = new \payment\Payment();
+			$eTransaction['ePaymentMemorized'] = new \payment\Payment();
+			$eTransaction['proposals'] = 0;
+			$eTransaction['reconciliable'] = FALSE;
+			$eTransaction['reconciliablePartial'] = FALSE;
+			$eTransaction['salesSameDay'] = 0;
+			$eTransaction['isGrouped'] = in_array($eTransaction['id'], $transactionsGrouped, TRUE);
+
+			// Rien à lui chercher (plus haut), ou un import ou un autre onglet l'a rapprochée entre les deux lectures
+			if($cTransactionEnriched->offsetExists($eTransaction['id']) === FALSE) {
+				continue;
+			}
+
+			$eTransactionEnriched = $cTransactionEnriched[$eTransaction['id']];
+
+			$eTransaction['ePaymentFace'] = self::getProposed($eTransactionEnriched);
+			$eTransaction['eSaleWaitingCreditNote'] = $eTransactionEnriched['eSaleWaitingCreditNote'];
+			$eTransaction['reconciliable'] = $eTransactionEnriched['reconciliable'];
+			$eTransaction['reconciliablePartial'] = $eTransactionEnriched['reconciliablePartial'];
+
+			$eTransaction['ePaymentMemorized'] = $eTransactionEnriched['ePaymentMemorized'];
+
+			$day = substr($eTransaction['date'], 0, 10);
+			$paymentsCandidate = $eTransactionEnriched['cPaymentCandidate']
+				->find(fn($ePayment) => in_array($day, TransactionLib::getPaymentDays($ePayment), TRUE))
+				->getIds();
+
+			$eTransaction['salesSameDay'] = count(array_unique([
+				...$paymentsCandidate,
+				...($eTransaction->isRefund() ? [] : ($paymentsByDay[$day] ?? [])),
+			]));
+
+			if($eTransactionEnriched['ePaymentMemorized']->notEmpty() and $eTransactionEnriched['ePaymentMemorized']['isMarketOpen']) {
+				$eTransaction['ePaymentMarketOpen'] = $eTransactionEnriched['ePaymentMemorized'];
+			}
+
+			if($eTransaction['ePaymentFace']->notEmpty()) {
+				$eTransaction['proposals'] = $proposals[$eTransaction['ePaymentFace']['id']];
+				// Une proposition s'écrit à la date de sa transaction, dont le régime décide de son écart (`getTransactionGroup()`)
+				$eTransaction['isCashReceipts'] = RegisterLib::isCashReceiptsByDate($eRegister, substr($eTransaction['date'], 0, 10));
+			}
+
+		}
+
+		return [$cSaleRemaining, $cPaymentGroup, $cTransactionConfirmable];
+
+	}
+
+	/**
+	 * Met face à face les versements en attente et les mouvements bancaires que le rapprochement leur trouve sans en avoir
+	 * pris aucun, parce que plusieurs conviennent ou que le seul candidat ne se prend pas d'office :
+	 * - `cCashflowPayout`, les mouvements qui répondent à chaque transaction, aucun hors d'un versement ;
+	 * - `cCashflowTaken`, ceux qui lui répondraient si la banque ne les avait pas déjà traités ;
+	 * - `isPayout`, si un virement de la file répond à l'un de ces versements, traité ou non.
+	 */
+	private static function fillPayouts(\Collection $cTransaction, \Collection $cCashflow): void {
+
+		foreach($cCashflow as $eCashflow) {
+			$eCashflow['isPayout'] = FALSE;
+		}
+
+		$cashflowsByPayout = TransactionLib::getCashflowsByPayouts($cTransaction);
+
+		foreach($cTransaction as $eTransaction) {
+
+			$eTransaction['cCashflowPayout'] = $cashflowsByPayout[$eTransaction['id']]['free'] ?? new \Collection();
+			$eTransaction['cCashflowTaken'] = $cashflowsByPayout[$eTransaction['id']]['taken'] ?? new \Collection();
+
+			foreach(new \Collection()->mergeCollection($eTransaction['cCashflowPayout'])->mergeCollection($eTransaction['cCashflowTaken']) as $eCashflowPayout) {
+
+				$eCashflow = $cCashflow->find(fn($eCashflow) => $eCashflow->is($eCashflowPayout), limit: 1, clone: FALSE, default: new \bank\Cashflow());
+
+				if($eCashflow->notEmpty()) {
+					$eCashflow['isPayout'] = TRUE;
+				}
+
+			}
+
+		}
 
 	}
 
@@ -265,18 +481,9 @@ class TodoLib {
 	}
 
 	/**
-	 * La ligne d'une vente de caisse que plusieurs transactions paient ensemble (`getGroups()`) ne compte pas : ce sont
-	 * ses transactions qui attendent, chacune comptée, et la ligne n'ouvre que leur geste. Elle s'affiche et se pagine
-	 * avec les autres.
-	 */
-	private static function isCounted(\Element $eElement): bool {
-		return (($eElement instanceof \payment\Payment) === FALSE or $eElement['isSuggestion']);
-	}
-
-	/**
 	 * Les lignes de la file par mois, `['2026-11' => 4]`. Un mois sans ligne n'a pas de clé.
 	 *
-	 * @param array $lines [date, élément] de la file
+	 * @param array $lines [date, élément, groupe] de la file
 	 */
 	public static function countByMonth(array $lines): array {
 
@@ -299,16 +506,16 @@ class TodoLib {
 	}
 
 	/**
-	 * Les lignes de la file par geste attendu, chaque geste de `GESTURES` présent, zéro compris, dans son ordre.
+	 * Les lignes de la file qui demandent un geste et celles qui attendent, les deux clés de `GESTURES` présentes, zéro compris.
 	 *
-	 * @param array $lines [date, élément] de la file
+	 * @param array $lines [date, élément, groupe] de la file
 	 */
 	public static function countByGesture(array $lines): array {
 
 		$counts = array_fill_keys(self::GESTURES, 0);
 
-		foreach($lines as [, $eElement]) {
-			$counts[self::getGesture($eElement)]++;
+		foreach($lines as [, , $group]) {
+			$counts[($group === self::GROUP_WAIT) ? self::WAIT : self::HANDLE]++;
 		}
 
 		return $counts;
@@ -316,34 +523,87 @@ class TodoLib {
 	}
 
 	/**
-	 * Le geste qu'une ligne de la file attend, nommé comme le bouton principal de sa ligne (`TodoUi`) et lu sur les seules
-	 * colonnes de la file légère : distinguer une proposition à confirmer d'une vente à choisir, ou un remboursement qui
-	 * attend son avoir, demanderait d'enrichir chaque transaction, d'où « à rapprocher » pour tous.
-	 * - un paiement ou un remboursement se rapproche d'une vente ou d'une facture ;
-	 * - un versement attend son mouvement bancaire `CashSetting::PAYOUT_BANK_DAYS` jours, puis s'y rattache, et le
-	 *   virement vu en banque se rattache à son versement ;
-	 * - un transfert, des frais, un litige, un mouvement non reconnu se saisissent à la main ;
-	 * - une vente sans transaction se vérifie.
-	 * La ligne d'une vente de caisse que plusieurs transactions paient ensemble n'arrive pas ici (`isCounted()`).
+	 * Les lignes qui retiennent la validation : une transaction ou un virement qui n'est pas au cahier. Une vente sans
+	 * transaction n'en retient aucune, sauf celle que plusieurs transactions paient, dont elle tient la place dans la file.
+	 *
+	 * @param array $lines [date, élément, groupe] de la file
 	 */
-	public static function getGesture(\Element $eElement): string {
+	public static function getHolding(array $lines): array {
 
-		if($eElement instanceof Transaction) {
+		return array_filter($lines, fn($line) => ($line[1] instanceof \payment\Payment === FALSE or $line[1]['isGroup']));
 
-			if($eElement->isPayoutRecent()) {
-				return self::WAIT;
-			} else if($eElement->isPayout()) {
-				return self::ATTACH;
-			} else if($eElement->isFundsMovement()) {
-				return self::ENTER;
+	}
+
+	/**
+	 * Le groupe d'une transaction en attente, une fois `fillPayouts()` et `fillTransactions()` passés :
+	 * - un versement se rattache à son mouvement bancaire, tout de suite s'il en a un de libre et passé
+	 *   `CashSetting::PAYOUT_BANK_DAYS` jours sinon ; d'ici là il attend. Un mouvement que la banque a déjà traité se libère
+	 *   d'abord, sauf aux virements internes, que la saisie solde. Le Compte pro, lui, ne passe pas toujours par une banque
+	 *   suivie : son remboursement se saisit une fois ce délai passé ;
+	 * - un transfert, des frais, un litige, un mouvement non reconnu se saisissent ;
+	 * - un remboursement qui attend un avoir le crée ;
+	 * - un paiement se confirme si une vente lui est proposée, se choisit parmi celles du jour si le rapprochement en a une
+	 *   à proposer ou s'il est promis à un règlement, qu'il ne peut pas quitter (`Transaction::acceptCreateCash()`), se
+	 *   saisit sinon. Un écart au-delà du maximum demande de choisir, sauf au livre des recettes, où il va en
+	 *   recette ou en dépense comme les autres (`AccountLib::getGapAccountNumber()`) ;
+	 * - celui d'une caisse enregistreuse ouverte attend sa clôture, celui dont le règlement n'a pas son montant l'attend.
+	 */
+	private static function getTransactionGroup(Transaction $eTransaction): string {
+
+		if($eTransaction->isPayout()) {
+
+			if($eTransaction->hasPayoutCashflows()) {
+				return self::GROUP_ATTACH;
+			} else if($eTransaction->hasPayoutTaken()) {
+				return $eTransaction['cCashflowTaken']->contains(fn($eCashflow) => $eCashflow['taken']['gesture'] !== TransactionLib::TAKEN_TRANSFER) ? self::GROUP_TAKEN : self::GROUP_ENTER;
+			} else if($eTransaction->isPayoutAwaited()) {
+				return self::GROUP_WAIT;
 			} else {
-				return self::RECONCILE;
+				return $eTransaction->isPaidByAccount() ? self::GROUP_ENTER : self::GROUP_ATTACH;
 			}
 
-		} else if($eElement instanceof \payment\Payment) {
-			return self::CHECK;
+		}
+
+		if($eTransaction->isFundsMovement()) {
+			return self::GROUP_ENTER;
+		}
+
+		if(
+			$eTransaction['ePaymentMarketOpen']->notEmpty() or
+			($eTransaction['ePaymentMemorized']->notEmpty() and $eTransaction['ePaymentMemorized']['isAmountAwaited'])
+		) {
+			return self::GROUP_WAIT;
+		}
+
+		if($eTransaction['eSaleWaitingCreditNote']->notEmpty()) {
+			return self::GROUP_CREDIT_NOTE;
+		}
+
+		if($eTransaction['ePaymentFace']->notEmpty()) {
+			return ($eTransaction['ePaymentFace']['gapBeyond'] and $eTransaction['isCashReceipts'] === FALSE) ? self::GROUP_SALE : self::GROUP_CONFIRM;
+		}
+
+		return (
+			$eTransaction['reconciliable'] and
+			($eTransaction['salesSameDay'] > 0 or $eTransaction['ePaymentMemorized']->notEmpty())
+		) ? self::GROUP_SALE : self::GROUP_ENTER;
+
+	}
+
+	/**
+	 * Le groupe d'une vente sans transaction (`fillSales()`), du plus sûr au plus incertain : une vente d'avant la liaison
+	 * n'a rien à attendre, une transaction en attente qui l'accepte se choisit, avant même une transaction jumelle déjà
+	 * prise, puisque ce choix règle la vente d'un geste (décidé le 25/09), puis la jumelle se vérifie. Plusieurs transactions
+	 * du jour peuvent encore la payer ensemble, et sinon c'est le règlement qu'il faut revoir.
+	 */
+	private static function getSaleGroup(\payment\Payment $eSuggestion): string {
+
+		if($eSuggestion['isBeforePartner']) {
+			return self::GROUP_IGNORE;
+		} else if($eSuggestion['nTransactionFacing'] > 0 or $eSuggestion['isGroup']) {
+			return self::GROUP_TRANSACTIONS;
 		} else {
-			return self::ATTACH;
+			return self::GROUP_PAYMENT;
 		}
 
 	}
@@ -352,41 +612,35 @@ class TodoLib {
 	 * Les règlements de vente de caisse que plusieurs transactions en attente peuvent payer ensemble
 	 * (`TransactionLib::getGroupPaymentsByDays()`), chacun une ligne de la file, qui ouvre le rapprochement de ces
 	 * transactions. Un règlement que la file porte déjà comme vente sans transaction n'a pas de seconde ligne : sa
-	 * ligne reçoit la transaction qui ouvre le panneau. Chaque vente sans transaction porte donc `eTransactionGroup`,
-	 * vide quand aucun groupe ne la paie, et `isSuggestion` sépare les deux sortes de lignes.
+	 * ligne reçoit la transaction qui ouvre la fenêtre. Chaque vente sans transaction porte donc `eTransactionGroup`,
+	 * vide quand aucun groupe ne la paie, et `isSuggestion` sépare les deux sortes de lignes. `isGroup` dit si la ligne
+	 * ouvre le groupe : une vente à qui une seule transaction répond, ou dont la jumelle est déjà rapprochée, a mieux à faire.
 	 *
 	 * Un règlement déjà proposé en face d'une transaction (`$paymentsProposed`) n'a pas de ligne, comme la vente sans
-	 * transaction qu'il retire de la file (R2).
-	 *
-	 * Les jours sont ceux de toute la file et non de la page : la ligne se range à son jour, sur la page où il tombe,
-	 * même quand ses transactions passent sur la suivante. Elle ne compte pas (`isCounted()`).
-	 *
-	 * Chaque transaction d'un groupe renvoie à la ligne de sa vente (`$paymentsByTransaction`), qu'elle nomme à la place
-	 * d'une vente du jour à choisir : la ligne de la vente est son geste. Un jour à plusieurs règlements renvoie au
-	 * premier.
+	 * transaction qu'il retire de la file (R2), et les transactions qui ont déjà leur vente (`$transactionsProposed`) ne
+	 * se comptent pas dans un groupe : elles gardent leur ligne.
 	 *
 	 * @param int[] $paymentsProposed
-	 * @return array{0: \Collection, 1: array<int, \payment\Payment>} les règlements qui n'ont pas déjà leur ligne, puis la
-	 * ligne de chaque transaction d'un groupe, par son identifiant
+	 * @param int[] $transactionsProposed
+	 * @return \Collection les règlements qui n'ont pas déjà leur ligne
 	 */
-	private static function getGroups(Register $eRegister, \Collection $cTransactionLight, \Collection $cSaleWithoutTransaction, array $paymentsProposed): array {
+	private static function getGroups(Register $eRegister, \Collection $cTransaction, \Collection $cSaleWithoutTransaction, array $paymentsProposed, array $transactionsProposed): \Collection {
 
 		$days = [];
 
-		foreach($cTransactionLight as $eTransaction) {
+		foreach($cTransaction as $eTransaction) {
 			if($eTransaction->acceptReconciliateGroup()) {
 				$days[] = substr($eTransaction['date'], 0, 10);
 			}
 		}
 
-		$cPaymentGroup = TransactionLib::getGroupPaymentsByDays($eRegister, $days)
+		$cPaymentGroup = TransactionLib::getGroupPaymentsByDays($eRegister, $days, $transactionsProposed)
 			->find(fn($ePayment) => in_array($ePayment['id'], $paymentsProposed, TRUE) === FALSE);
-
-		$paymentsByTransaction = [];
 
 		foreach($cSaleWithoutTransaction as $eSuggestion) {
 
 			$eSuggestion['isSuggestion'] = TRUE;
+			$eSuggestion['isGroup'] = FALSE;
 			$eSuggestion['eTransactionGroup'] = new Transaction();
 
 			if($cPaymentGroup->offsetExists($eSuggestion['reference'])) {
@@ -395,10 +649,14 @@ class TodoLib {
 
 				$eSuggestion['eTransactionGroup'] = $ePaymentGroup['eTransactionGroup'];
 				$eSuggestion['groupTransactions'] = $ePaymentGroup['groupTransactions'];
+				$eSuggestion['groupDay'] = $ePaymentGroup['groupDay'];
+				$eSuggestion['isGroup'] = (
+					$eSuggestion['isBeforePartner'] === FALSE and
+					$eSuggestion['nTransactionFacing'] === 0 and
+					$eSuggestion['ePaymentReconciled']->empty()
+				);
 
 				$cPaymentGroup->offsetUnset($eSuggestion['reference']);
-
-				$paymentsByTransaction += array_fill_keys($eSuggestion['groupTransactions'], $eSuggestion);
 
 			}
 
@@ -406,10 +664,10 @@ class TodoLib {
 
 		foreach($cPaymentGroup as $ePayment) {
 			$ePayment['isSuggestion'] = FALSE;
-			$paymentsByTransaction += array_fill_keys($ePayment['groupTransactions'], $ePayment);
+			$ePayment['isGroup'] = TRUE;
 		}
 
-		return [$cPaymentGroup, $paymentsByTransaction];
+		return $cPaymentGroup;
 
 	}
 
@@ -428,13 +686,20 @@ class TodoLib {
 	/**
 	 * « Choisir la transaction » depuis une vente de la file : la vente telle que la file la lit, et les transactions
 	 * en attente qui acceptent son règlement, chacune avec l'écart qu'elle laisserait. Un règlement que la file ne
-	 * porte plus (rapproché, écarté depuis un autre onglet) n'a aucune transaction à proposer.
+	 * porte plus (rapproché, écarté depuis un autre onglet) n'a aucune transaction à proposer, ni un cahier sans solde
+	 * initial, qui n'a pas encore de file.
 	 *
 	 * @return array [\payment\Payment $eSuggestion, \Collection $cTransaction]
 	 */
 	public static function getFacingByPayment(Register $eRegister, \payment\Payment $ePayment): array {
 
-		$eSuggestion = SuggestionLib::getForSaleWithoutTransaction($eRegister, CashLib::getInitialByRegister($eRegister)['date'], $eRegister['closedAt'])
+		$eCashInitial = CashLib::getInitialByRegister($eRegister);
+
+		if($eCashInitial->empty()) {
+			return [new \payment\Payment(), new \Collection()];
+		}
+
+		$eSuggestion = SuggestionLib::getForSaleWithoutTransaction($eRegister, $eCashInitial['date'], $eRegister['closedAt'])
 			->find(fn($eSuggestion) => $eSuggestion['reference'] === $ePayment['id'], limit: 1, default: new \payment\Payment());
 
 		if($eSuggestion->empty()) {
@@ -459,8 +724,66 @@ class TodoLib {
 	}
 
 	/**
-	 * Ce que la ligne d'une vente sans transaction dit d'elle (planche 1, section 6, lignes 8 à 11), posé sur les
-	 * seules ventes de la page :
+	 * Les autres transactions en attente à qui la file propose le même règlement (`proposals` de la ligne, moins celle-ci).
+	 * Lu sur les propositions et non sur les ventes sans transaction, qui n'ont ni les ventes en carte d'un cahier Stripe,
+	 * ni celles réglées depuis le dernier import. Le règlement d'une facture sans vente n'est proposé à aucune.
+	 */
+	public static function countProposedElsewhere(Transaction $e, \payment\Payment $ePayment): int {
+
+		if($ePayment['sale']->empty()) {
+			return 0;
+		}
+
+		$ePayment->expects(['paidAt', 'amountIncludingVat', 'sale' => ['deliveredAt']]);
+
+		$eSuggestion = new \payment\Payment([
+			'reference' => $ePayment['id'],
+			'date' => $ePayment['paidAt'] ?? $ePayment['sale']['deliveredAt'],
+			'sale' => $ePayment['sale'],
+			'amountIncludingVat' => abs($ePayment['amountIncludingVat']),
+		]);
+
+		return self::enrich($e['register'], self::getProposalCandidates($e['register'], new \Collection([$eSuggestion])))
+			->find(fn($eTransaction) => $eTransaction->is($e) === FALSE and self::getProposed($eTransaction)->is($ePayment))
+			->count();
+
+	}
+
+	/**
+	 * La vente qu'une fenêtre de la file ouvre, telle que la file la lit, écartée comprise (`isIgnored`). Vide quand elle n'y
+	 * est plus, rapprochée ou corrigée entre-temps, et sur un cahier sans solde initial, qui n'a pas de file.
+	 */
+	public static function getSale(Register $eRegister, \payment\Payment $ePayment): \payment\Payment {
+
+		$eCashInitial = CashLib::getInitialByRegister($eRegister);
+
+		if($eCashInitial->empty()) {
+			return new \payment\Payment();
+		}
+
+		foreach([\payment\Payment::WAITING, \payment\Payment::IGNORED] as $cashStatus) {
+
+			$eSuggestion = SuggestionLib::getForSaleWithoutTransaction($eRegister, $eCashInitial['date'], $eRegister['closedAt'], $cashStatus)
+				->find(fn($eSuggestion) => $eSuggestion['reference'] === $ePayment['id'], limit: 1, default: new \payment\Payment());
+
+			if($eSuggestion->notEmpty()) {
+
+				self::fillSales($eRegister, new \Collection([$eSuggestion]), new \Collection());
+
+				$eSuggestion['isIgnored'] = ($cashStatus === \payment\Payment::IGNORED);
+
+				return $eSuggestion;
+
+			}
+
+		}
+
+		return new \payment\Payment();
+
+	}
+
+	/**
+	 * Ce que la ligne d'une vente sans transaction dit d'elle (planche 1, section 6, lignes 8 à 11) :
 	 * - `isBeforePartner` : la vente précède le début de la liaison (`partnerFrom`), aucune transaction ne peut donc
 	 *   lui répondre ;
 	 * - `eTransactionReconciled`, `ePaymentReconciled`, `eCashReconciled` : une transaction du même jour et du même

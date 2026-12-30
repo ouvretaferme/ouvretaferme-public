@@ -25,7 +25,7 @@ new AdaptativeView('import', function($data, StructureTemplate $t) {
 
 	} else if($data->eStructure['cFinancialYear']->empty()) {
 
-		echo \main\DesignUi::getCallout('todo', s("<link>Créez votre premier exercice comptable</link> pour y importer votre fichier FEC !", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/financialYear/:create').'">']));
+		echo \main\DesignUi::getCallout('todo', s("<link>Créez votre premier exercice comptable</link> pour y importer votre fichier FEC.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/financialYear/:create').'">']));
 
 	} else if($data->hasVatGate) {
 

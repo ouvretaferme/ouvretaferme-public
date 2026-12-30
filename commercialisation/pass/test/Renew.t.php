@@ -1,17 +1,29 @@
 <?php
 namespace pass;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
- * Le renouvellement d'un abonnement (lot S2-3, arbitrage N1) : quand il ne reste que la dernière livraison, la fiche
- * propose « Renouveler l'abonnement », qui ouvre « Ajouter un abonné » au client posé, sur la même offre, à partir de
- * la première date d'après la dernière livraison. L'abonnement à qui il ne reste qu'une livraison ne court plus
- * (`Pass::isRunning()`) : l'ajout l'accepte sans y voir un doublon, et le panneau du groupe propose son client.
+ * Le renouvellement d'un abonnement (lot S2-3, arbitrage N1) à sa dernière livraison : la fiche propose « Renouveler
+ * l'abonnement », qui ouvre « Ajouter un abonné » au client posé, sur la même offre, à partir de la première date
+ * d'après la dernière livraison. L'abonnement à qui il ne reste qu'une livraison ne court plus (`Pass::isRunning()`) :
+ * l'ajout l'accepte sans y voir un doublon, et le panneau du groupe propose son client. Le renouvellement d'un abonnement
+ * qui court encore est dans `RenewEarly`.
+ *
+ * Le panneau, son champ « Règlement » et son envoi s'atteignent aussi par leur adresse, avec l'abonnement dans `from` :
+ * une offre archivée, un client professionnel, un abonnement déjà suivi d'un autre, celui d'une autre offre et celui d'une
+ * autre structure ferment les trois, que l'abonnement soit en cours ou résilié.
+ *
+ * « À renouveler », dans la page des abonnements, garde un terminé trente jours, tant qu'aucun carnet ne le suit. Elle lit
+ * le même suivant que la fiche et que la page d'une date.
  *
  * L'horloge est le dimanche 29 novembre 2026, et l'offre livre deux fois, chaque jeudi : le 3 et le 10 décembre.
  *
  * Lancement : dev/test package=pass file=Renew
  */
 class RenewTest extends PassFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	const TODAY = '2026-11-29';
 
@@ -146,15 +158,6 @@ class RenewTest extends PassFixtureTest {
 		$eCustomerOther = $this->getCustomerOther();
 		$this->assertFailed($this->renew($eOffer, $ePass, ['customer' => $eCustomerOther['id']]), 'customer.renewed', 'le renouvellement garde son client');
 
-		// L'abonnement d'une autre offre
-		$eOfferOther = $this->createOffer(['name' => 'Autre panier'] + self::OFFER);
-		$this->assertTrue($this->renew($eOfferOther, $ePass) instanceof \NotExpectedAction, 'l\'abonnement renouvelé est de l\'offre postée');
-
-		// L'abonnement d'une autre structure
-		$ePassForeign = $this->subscribeForeign();
-
-		$this->assertTrue($this->renew($eOffer, $ePassForeign) instanceof \NotExpectedAction, 'l\'abonnement d\'une autre structure est refusé');
-
 		$this->assertEquals(1, Pass::model()->whereOffer($eOffer)->count(), 'aucun refus n\'a rien écrit');
 
 		// Le renouvellement
@@ -178,20 +181,132 @@ class RenewTest extends PassFixtureTest {
 		$this->assertFalse($action instanceof \RedirectAction, 'un second renouvellement est refusé ('.get_class($action).')');
 		$this->assertEquals(2, Pass::model()->whereOffer($eOffer)->count(), 'un seul carnet neuf');
 
-		// Remise à livrer, la première livraison ferait courir de nouveau le carnet renouvelé : deux carnets en cours
+		// Renouvelé, le carnet se corrige tant qu'il lui reste une livraison à faire
 		$eDeliveryDone = $this->getDeliveries($ePass)->first();
 		\pass\PassLib::fillRenew($eDeliveryDone['pass']);
 
-		$this->assertFalse($eDeliveryDone->acceptUndo(), 'renouvelé, le carnet ne se remet pas à livrer');
-		$this->assertFalse(DeliveryLib::undo($eDeliveryDone), 'refusé sous les verrous');
-		$this->assertEquals(Delivery::DONE, Delivery::model()->select(['status'])->whereId($eDeliveryDone)->get()['status']);
+		$this->assertTrue($eDeliveryDone->acceptUndo(), 'renouvelé, une livraison à faire : la première se remet à livrer');
+		$this->assertTrue(DeliveryLib::undo($eDeliveryDone), 'et sous les verrous');
+		$this->assertEquals(Delivery::PLANNED, Delivery::model()->select(['status'])->whereId($eDeliveryDone)->get()['status']);
 
-		// La dernière livraison faite, le carnet ne court plus même remis à livrer d'une livraison
-		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->last()));
+		// Terminé, il lui reste une livraison faite quand la dernière se remet à livrer
+		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->first()) and DeliveryLib::done($this->getDeliveries($ePass)->last()));
 		$eDeliveryLast = $this->getDeliveries($ePass)->last();
 		\pass\PassLib::fillRenew($eDeliveryLast['pass']);
 
 		$this->assertTrue($eDeliveryLast->acceptUndo(), 'la dernière se remet à livrer : il ne reste qu\'elle');
+
+	}
+
+	public function testFromArchivedOffer(): void {
+
+		[$eOffer, $passes] = $this->subscribeStates();
+
+		// Sans build() : seul compte le statut que l'archivage laisse
+		Offer::model()->update($eOffer, ['status' => Offer::ARCHIVED]);
+
+		foreach($passes as $state => $ePass) {
+			$this->assertFromRefused($eOffer, $ePass, 'Pass::offer.closed', 'offre archivée, abonnement '.$state);
+		}
+
+		Offer::model()->update($eOffer, ['status' => Offer::ACTIVE]);
+
+		$this->assertFromAccepted($eOffer, $passes);
+
+	}
+
+	public function testFromProfessional(): void {
+
+		[$eOffer, $passes] = $this->subscribeStates();
+
+		foreach($passes as $state => $ePass) {
+
+			// Sans build() : l'étape `category.pass` refuserait la fiche d'un abonnement encore livré, et seul compte le type
+			\selling\Customer::model()->update($ePass['customer'], ['type' => \selling\Customer::PRO]);
+
+			$this->assertFromRefused($eOffer, $ePass, ($state === 'en cours') ? 'Pass::from.renew' : 'Pass::from.resume', 'client professionnel, abonnement '.$state);
+
+			\selling\Customer::model()->update($ePass['customer'], ['type' => \selling\Customer::PRIVATE]);
+
+		}
+
+		$this->assertFromAccepted($eOffer, $passes);
+
+	}
+
+	public function testFromFollowed(): void {
+
+		[$eOffer, $passes] = $this->subscribeStates();
+
+		$this->assertFromAccepted($eOffer, $passes);
+
+		foreach($passes as $state => $ePass) {
+			$this->assertFromRefused($eOffer, $ePass, ($state === 'en cours') ? 'Pass::from.renew' : 'Pass::from.resume', 'un autre abonnement pris depuis, abonnement '.$state);
+		}
+
+	}
+
+	public function testFromOtherOffer(): void {
+
+		[$eOffer, $passes] = $this->subscribeStates();
+
+		$eOfferOther = $this->createOffer(['name' => 'Autre panier', 'deliveries' => 3] + self::OFFER);
+
+		foreach($passes as $state => $ePass) {
+			$this->assertFromForeign($eOfferOther, $ePass, 'ouvert depuis une autre offre, abonnement '.$state);
+		}
+
+		$this->assertFromAccepted($eOffer, $passes);
+
+	}
+
+	// L'abonnement de F2 accepterait un renouvellement chez elle, en cours puis résilié : ici, il n'est pas de l'offre
+	public function testFromOtherStructure(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(self::OFFER);
+		$ePass = $this->subscribeForeign();
+
+		$eStructureForeign = \structure\StructureLib::getById(\structure\FixtureLib::F2);
+
+		// Sans build(), comme `setContracts()` sur la structure du test
+		$eFeature = \structure\FeatureLib::readByStructure($eStructureForeign);
+		$eFeature['hasContracts'] = TRUE;
+		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+
+		$acceptFrom = fn() => $this->inStructure($eStructureForeign, fn() => $this->getRenewable($ePass)->acceptFrom());
+
+		$this->assertTrue($this->inStructure($eStructureForeign, fn() => DeliveryLib::done($this->getDeliveries($ePass)->first())), 'décor : sa première livraison faite');
+
+		$this->assertTrue($acceptFrom(), 'témoin : chez elle, il se renouvelle');
+		$this->assertFromForeign($eOffer, $ePass, 'une autre structure, abonnement en cours');
+
+		// Sans build() : la résiliation n'est pas le sujet du test, seule compte la date qu'elle laisse à sa dernière livraison
+		Pass::model()->update($ePass, ['canceledAt' => \Clock::datetime()]);
+
+		$this->assertTrue($acceptFrom(), 'témoin : chez elle, son client se réabonne');
+		$this->assertFromForeign($eOffer, $ePass, 'une autre structure, abonnement résilié');
+
+	}
+
+	// Le carnet suivant pris, une livraison se remet à livrer, sauf quand c'est la seule livraison de l'abonnement
+	public function testUndoOnlyDelivery(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(['deliveries' => 1] + self::OFFER);
+		$ePass = $this->subscribe($eOffer);
+
+		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->first()));
+		$this->assertTrue($this->renew($eOffer, $ePass, ['startAt' => '2026-12-10']) instanceof \RedirectAction, 'décor : le carnet suivant pris');
+
+		$eDeliveryDone = $this->getDeliveries($ePass)->first();
+		\pass\PassLib::fillRenew($eDeliveryDone['pass']);
+
+		$this->assertFalse($eDeliveryDone->acceptUndo(), 'renouvelé, sa seule livraison ne se remet pas à livrer');
+		$this->assertFalse(DeliveryLib::undo($eDeliveryDone), 'refusé sous les verrous');
+		$this->assertEquals(Delivery::DONE, Delivery::model()->select(['status'])->whereId($eDeliveryDone)->get()['status']);
 
 	}
 
@@ -234,18 +349,12 @@ class RenewTest extends PassFixtureTest {
 
 	}
 
-	/**
-	 * La fonctionnalité Abonnements sur la structure du décor, que `acceptSubscribe()` exige. Écrite sans build() :
-	 * l'interrupteur refuse une structure hors de `PassSetting::STRUCTURES` (`Feature::hasContracts.open`), refus qui
-	 * n'est pas le sujet ; la transaction de la méthode la défait.
-	 */
+	// La fonctionnalité Abonnements sur la structure du décor, que `acceptSubscribe()` exige
 	public function setUp(): void {
 
 		parent::setUp();
 
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-		$eFeature['hasContracts'] = TRUE;
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+		$this->setContracts();
 
 		$this->assertTrue($this->eStructure->acceptContracts(), 'prémisse : la structure du décor ouvre les abonnements');
 
@@ -283,8 +392,56 @@ class RenewTest extends PassFixtureTest {
 	}
 
 	/**
-	 * La fiche lie chaque abonnement à ses voisins du même client sur l'offre, dans l'ordre de souscription (lot S2-5f) :
-	 * trois à la suite, celui du milieu résilié, en restent liés, et un résilié n'est pas un renouvellement.
+	 * L'ajout d'un groupe lit les abonnés de l'offre une fois pour tous ses clients, puis relit chacun sous le verrou de
+	 * l'offre, avant d'écrire sa souscription.
+	 */
+	public function testCollectionReadsSubscribersOnce(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(self::OFFER);
+		$this->subscribe($eOffer);
+
+		$customers = [];
+
+		foreach(['Un', 'Deux', 'Trois', 'Quatre'] as $firstName) {
+			$customers[] = $this->createCustomer($firstName)['id'];
+		}
+
+		$add = function(array $customers, ?\Action &$action) use($eOffer): array {
+			return \Database::capture(function() use($customers, $eOffer, &$action) {
+				$action = $this->runOpen(fn() => $this->runPage('pass/pass', 'doCreateCollection', 'POST', [
+					'offer' => $eOffer['id'],
+					'customers' => $customers,
+					'startAt' => '2026-12-03',
+					'price' => $eOffer['price'],
+					'payments' => 1,
+				]));
+			});
+		};
+
+		$countReads = fn(array $queries) => count(array_filter($queries, fn(string $query) => (
+			str_contains($query, '`pass` AS `m1` WHERE ((`offer` = '.$eOffer['id'].'))') and
+			str_contains($query, "(`status` = 'active')")
+		)));
+
+		// Le déjà abonné en dernier : les quatre autres se vérifient avant que son refus arrête l'envoi
+		$queries = $add([...$customers, $this->getCustomer()['id']], $action);
+
+		$this->assertEquals([\FailAction::class, ['Pass::customer.duplicate', 'Pass::customersCollection']], $this->describeAction($action), 'le groupe est refusé sur le client déjà abonné');
+		$this->assertEquals(1, $countReads($queries), 'cinq clients vérifiés, une lecture des abonnés de l\'offre');
+
+		$queriesAdded = $add($customers, $action);
+
+		$this->assertTrue($action instanceof \RedirectAction, 'sans lui, le groupe s\'ajoute');
+		$this->assertEquals(1 + count($customers), $countReads($queriesAdded), 'la même lecture, puis une par client sous le verrou');
+
+	}
+
+	/**
+	 * La fiche lie chaque abonnement à ses voisins du même client sur l'offre, dans l'ordre de souscription : celui d'avant,
+	 * et le premier d'après qui n'est pas résilié, ou le premier d'après quand ils le sont tous. Cinq à la suite : le
+	 * deuxième et le troisième résiliés, le quatrième terminé, le cinquième en cours. Un résilié n'est pas un renouvellement.
 	 */
 	public function testNeighbors(): void {
 
@@ -298,27 +455,182 @@ class RenewTest extends PassFixtureTest {
 		$this->assertNeighbors($ePassFirst, new Pass(), new Pass(), 'un seul abonnement, aucun voisin');
 
 		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePassFirst)->first()));
-		$ePassSecond = $this->subscribe($eOffer);
+		$ePassSecond = $this->subscribeStarted($eOffer, $this->getCustomer());
 
 		// Ni un autre client sur l'offre, ni le même client sur une autre offre ne sont des voisins
 		$this->subscribe($eOffer, eCustomer: $this->getCustomerOther());
 		$this->subscribe($eOfferOther);
 
-		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePassSecond)->first()));
+		$this->cancelAfterFirst($ePassSecond);
 
-		$cDelivery = $this->getDeliveries($ePassSecond);
-		$this->assertTrue(PassLib::cancel(new Pass(['id' => $ePassSecond['id'], 'canceledReason' => 'Déménagement', 'cancelEnd' => $cDelivery->first()['id']])), 'prémisse : le second est résilié');
-		$this->assertEquals(Pass::CANCELED, PassLib::getById($ePassSecond['id'])['status'], 'prémisse : le second est résilié sans livraison à venir');
+		$ePassThird = $this->subscribeStarted($eOffer, $this->getCustomer());
+		$this->cancelAfterFirst($ePassThird);
 
-		$this->assertFalse($this->getRenewable($ePassFirst)['renewed'], 'le carnet suivant résilié ne renouvelle pas le premier');
+		$this->assertEquals([Pass::CANCELED, Pass::CANCELED], [PassLib::getById($ePassSecond['id'])['status'], PassLib::getById($ePassThird['id'])['status']], 'décor : le deuxième et le troisième sont résiliés, sans livraison à venir');
 
-		$ePassThird = $this->subscribe($eOffer);
+		$this->assertNeighbors($ePassFirst, new Pass(), $ePassSecond, 'tous les suivants résiliés, le premier mène à celui qui le suit');
+		$this->assertFalse($this->getRenewable($ePassFirst)['renewed'], 'deux suivants résiliés ne renouvellent pas le premier');
 
-		$this->assertNeighbors($ePassFirst, new Pass(), $ePassSecond, 'le premier mène au second, résilié');
-		$this->assertNeighbors($ePassSecond, $ePassFirst, $ePassThird, 'le second, résilié, reste entre les deux');
-		$this->assertNeighbors($ePassThird, $ePassSecond, new Pass(), 'le troisième revient au second');
+		$ePassFourth = $this->subscribe($eOffer);
 
-		$this->assertTrue($this->getRenewable($ePassFirst)['renewed'], 'le troisième renouvelle le premier');
+		$this->assertNeighbors($ePassFirst, new Pass(), $ePassFourth, 'le quatrième en cours, le premier y mène sans passer par les résiliés');
+		$this->assertNeighbors($ePassSecond, $ePassFirst, $ePassFourth, 'le deuxième, résilié, y mène aussi');
+		$this->assertNeighbors($ePassFourth, $ePassThird, new Pass(), 'le quatrième revient au troisième, résilié');
+		$this->assertNeighbors($ePassThird, $ePassSecond, $ePassFourth, 'et le troisième au deuxième');
+
+		$this->assertTrue($this->getRenewable($ePassFirst)['renewed'], 'le quatrième renouvelle le premier');
+
+		$this->doneAll($ePassFourth);
+		$ePassFifth = $this->subscribe($eOffer);
+
+		$this->assertEquals(Pass::CLOSED, PassLib::getById($ePassFourth['id'])['status'], 'décor : le quatrième est terminé');
+		$this->assertNeighbors($ePassFirst, new Pass(), $ePassFourth, 'terminé, le quatrième reste le premier non résilié');
+		$this->assertNeighbors($ePassFourth, $ePassThird, $ePassFifth, 'et mène au cinquième');
+
+	}
+
+	// Livré pour la dernière fois le lundi 21 décembre, un terminé se propose à renouveler jusqu'au 19 janvier
+	public function testConsoleClosedThirtyDays(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(['name' => 'Panier du lundi', 'weekday' => 1] + self::OFFER);
+		$ePass = $this->subscribe($eOffer, ['startAt' => '2026-12-14']);
+
+		$this->assertEquals([], $this->getConsoleData()->cPassRenew->getIds(), 'témoin : rien de livré, il n\'est pas à renouveler');
+
+		$this->doneAll($ePass);
+
+		$this->assertEquals([Pass::CLOSED, '2026-12-21'], [PassLib::getById($ePass['id'])['status'], $this->getDeliveries($ePass)->last()['date']], 'décor : terminé le 21 décembre');
+
+		$this->setClock('2027-01-19');
+		$this->assertEquals([$ePass['id']], $this->getConsoleData()->cPassRenew->getIds(), 'à renouveler vingt-neuf jours après');
+
+		$this->setClock('2027-01-20');
+		$this->assertEquals([], $this->getConsoleData()->cPassRenew->getIds(), 'plus au trentième jour');
+		$this->assertTrue($this->getRenewable($ePass)->acceptRenew(), 'sa fiche le propose toujours');
+
+	}
+
+	public function testConsoleClosedFollowed(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(self::OFFER);
+		$ePass = $this->subscribe($eOffer);
+
+		$this->doneAll($ePass);
+
+		$this->assertEquals([$ePass['id']], $this->getConsoleData()->cPassRenew->getIds(), 'témoin : terminé, il est à renouveler');
+
+		$ePassNext = $this->subscribe($eOffer);
+
+		$this->assertEquals([], $this->getConsoleData()->cPassRenew->getIds(), 'suivi d\'un autre, il ne l\'est plus');
+
+		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePassNext)->first()));
+		$this->cancelAfterFirst($ePassNext);
+
+		$this->assertEquals([$ePass['id']], $this->getConsoleData()->cPassRenew->getIds(), 'le suivant résilié, il y revient, et le résilié n\'y entre pas');
+
+	}
+
+	/**
+	 * La page des abonnements, la fiche et la page d'une date lisent le même suivant. Chaque client porte sa suite de
+	 * carnets sur l'offre, un seul par défaut, et le premier se lit.
+	 */
+	public function testConsoleRenewed(): void {
+
+		$cases = [
+			'seul' => [[], FALSE],
+			'suivi d\'un en cours' => [[Pass::ACTIVE], TRUE],
+			'suivi d\'un résilié' => [[Pass::CANCELED], FALSE],
+			'suivi d\'un résilié puis d\'un en cours' => [[Pass::CANCELED, Pass::ACTIVE], TRUE],
+			'suivi d\'un en cours puis d\'un résilié' => [[Pass::ACTIVE, Pass::CANCELED], TRUE],
+			'suivi sur une autre offre' => [[], FALSE],
+			'suivi par un autre client' => [[], FALSE],
+		];
+
+		$customers = [];
+
+		foreach(array_keys($cases) as $position => $case) {
+			$customers[$case] = $this->createCustomer('Suite '.$position);
+		}
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(self::OFFER);
+		$eOfferOther = $this->createOffer(['name' => 'Panier du jeudi, autre offre'] + self::OFFER);
+
+		$cPass = new \Collection();
+		$passes = [];
+
+		foreach($cases as $case => [$followers]) {
+
+			$ePass = $this->subscribeStarted($eOffer, $customers[$case]);
+
+			foreach($followers as $status) {
+
+				$ePassNext = $this->subscribeStarted($eOffer, $customers[$case]);
+
+				if($status === Pass::CANCELED) {
+					$this->cancelAfterFirst($ePassNext);
+				}
+
+				$this->assertEquals($status, PassLib::getById($ePassNext['id'])['status'], 'décor, '.$case);
+
+			}
+
+			$passes[$case] = $ePass;
+			$cPass[$ePass['id']] = PassLib::getById($ePass['id'], Pass::getSelection());
+
+		}
+
+		$this->subscribeStarted($eOfferOther, $customers['suivi sur une autre offre']);
+		$this->subscribeStarted($eOffer, $this->getCustomerOther());
+
+		$cPassConsole = $this->getConsoleData()->cPass;
+		PassLib::fillRenewedByPasses($cPass);
+
+		foreach($cases as $case => [, $renewed]) {
+
+			$ePass = $passes[$case];
+
+			$this->assertEquals($renewed, $cPassConsole[$ePass['id']]['renewed'], $case.' : la page des abonnements');
+			$this->assertEquals($renewed, $this->getRenewable($ePass)['renewed'], $case.' : la fiche');
+			$this->assertEquals($renewed, $cPass[$ePass['id']]['renewed'], $case.' : la page d\'une date');
+
+		}
+
+	}
+
+	// Un abonné dont la première des deux livraisons est faite : son client peut reprendre un carnet
+	private function subscribeStarted(Offer $eOffer, \selling\Customer $eCustomer): Pass {
+
+		$ePass = $this->subscribe($eOffer, eCustomer: $eCustomer);
+
+		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->first()), 'décor : première livraison faite');
+
+		return $ePass;
+
+	}
+
+	// Chaque livraison marquée faite le jour de sa date
+	private function doneAll(Pass $ePass): void {
+
+		foreach($this->getDeliveries($ePass) as $eDelivery) {
+			$this->setClock($eDelivery['date']);
+			$this->assertTrue(DeliveryLib::done($eDelivery), 'décor : livrée le '.$eDelivery['date']);
+		}
+
+	}
+
+	private function cancelAfterFirst(Pass $ePass): void {
+
+		$this->assertTrue(PassLib::cancel(new Pass([
+			'id' => $ePass['id'],
+			'canceledReason' => 'Déménagement',
+			'cancelEnd' => $this->getDeliveries($ePass)->first()['id'],
+		])), 'décor : résilié après sa première livraison');
 
 	}
 
@@ -425,6 +737,118 @@ class RenewTest extends PassFixtureTest {
 
 	}
 
+	/**
+	 * Trois abonnés d'une offre de trois livraisons, la première faite, d'où part un ajout : un abonnement en cours, un
+	 * résilié encore livré jusqu'à la deuxième, et un résilié clos. L'horloge reste au jour de la première livraison, et le
+	 * 24 décembre, proposé aux trois, suit la dernière livraison de chacun.
+	 *
+	 * @return array{0: Offer, 1: array<string, Pass>}
+	 */
+	private function subscribeStates(): array {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(['deliveries' => 3] + self::OFFER);
+		$passes = [];
+
+		// Le rang de la dernière livraison prise, NULL sans résiliation
+		foreach(['en cours' => NULL, 'résilié encore livré' => 2, 'résilié clos' => 1] as $state => $last) {
+
+			$this->setClock(self::TODAY);
+
+			$ePass = $this->subscribe($eOffer, eCustomer: $this->createCustomer('Abonné '.$state));
+			$cDelivery = $this->getDeliveries($ePass);
+
+			$this->setClock($cDelivery->first()['date']);
+
+			$this->assertTrue(DeliveryLib::done($cDelivery->first()), 'décor : première livraison faite');
+
+			if($last !== NULL) {
+				$this->assertTrue(PassLib::cancel(new Pass([
+					'id' => $ePass['id'],
+					'canceledReason' => 'Déménagement',
+					'cancelEnd' => $cDelivery->offsetGet($last - 1)['id'],
+				])), 'décor : '.$state);
+			}
+
+			$passes[$state] = $ePass;
+
+		}
+
+		return [$eOffer, $passes];
+
+	}
+
+	private function renewFrom(Offer $eOffer, Pass $ePass): \Action {
+		return $this->renew($eOffer, $ePass, ['customer' => $ePass['customer']['id'], 'startAt' => '2026-12-24']);
+	}
+
+	// Le champ « Règlement » du panneau, rendu de nouveau pour une première livraison
+	private function reloadPayments(Offer $eOffer, Pass $ePass): \Action {
+
+		return $this->runOpen(fn() => $this->runPage('pass/pass', 'payments', 'POST', [
+			'offer' => $eOffer['id'],
+			'from' => $ePass['id'],
+			'startAt' => '2026-12-24',
+			'payments' => 1,
+		]));
+
+	}
+
+	// Le panneau, son champ « Règlement » et son envoi refusés par le message `$fail`, sans rien écrire
+	private function assertFromRefused(Offer $eOffer, Pass $ePass, string $fail, string $message): void {
+
+		foreach($this->runFrom($eOffer, $ePass, $message) as $gesture => $action) {
+			$this->assertEquals([\FailAction::class, [$fail]], $this->describeAction($action), $message.', '.$gesture);
+		}
+
+	}
+
+	// Un abonnement d'une autre offre ne vient que d'une adresse forgée : il se refuse sans message du produit
+	private function assertFromForeign(Offer $eOffer, Pass $ePass, string $message): void {
+
+		foreach($this->runFrom($eOffer, $ePass, $message) as $gesture => $action) {
+			$text = ($action instanceof \NotExpectedAction) ? (string)$this->getRefusedText($action) : get_class($action);
+			$this->assertTrue(str_ends_with($text, '(can not validate property offer)'), $message.', '.$gesture.' : '.$text);
+		}
+
+	}
+
+	/** @return array<string, \Action> */
+	private function runFrom(Offer $eOffer, Pass $ePass, string $message): array {
+
+		$count = Pass::model()->whereCustomer($ePass['customer'])->count();
+
+		$actions = [
+			'ouverture' => $this->openPanel($eOffer, $ePass),
+			'règlement' => $this->reloadPayments($eOffer, $ePass),
+			'envoi' => $this->renewFrom($eOffer, $ePass),
+		];
+
+		$this->assertEquals($count, Pass::model()->whereCustomer($ePass['customer'])->count(), $message.' : aucun abonnement écrit');
+
+		return $actions;
+
+	}
+
+	// Les mêmes gestes aboutissent quand rien ne les ferme
+	private function assertFromAccepted(Offer $eOffer, array $passes): void {
+
+		foreach($passes as $state => $ePass) {
+
+			$action = $this->openPanel($eOffer, $ePass);
+			$this->assertTrue($action instanceof \ViewAction, 'témoin : le panneau s\'ouvre, abonnement '.$state.' ('.get_class($action).')');
+
+			$action = $this->reloadPayments($eOffer, $ePass);
+			$this->assertTrue($action instanceof \ViewAction, 'témoin : le règlement se rend de nouveau, abonnement '.$state.' ('.get_class($action).')');
+
+			$action = $this->renewFrom($eOffer, $ePass);
+			$this->assertTrue($action instanceof \RedirectAction, 'témoin : l\'envoi aboutit, abonnement '.$state.' ('.json_encode($this->describeAction($action)).')');
+
+		}
+
+	}
+
 	private function assertFailed(\Action $action, string $error, string $message): void {
 
 		$this->assertTrue($action instanceof \FailAction, $message.' ('.get_class($action).')');
@@ -443,6 +867,25 @@ class RenewTest extends PassFixtureTest {
 		} catch(\FailAction) {
 			return TRUE;
 		}
+
+	}
+
+	private function createCustomer(string $firstName): \selling\Customer {
+
+		$eCustomer = new \selling\Customer([
+			'structure' => $this->eStructure,
+			'type' => \selling\Customer::PRIVATE,
+			'destination' => \selling\Customer::INDIVIDUAL,
+			'firstName' => $firstName,
+			'lastName' => 'Du groupe',
+			'email' => 'pass-renew-'.uniqid().'@example.org',
+			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
+			'deliveryCountry' => \user\CountryLib::getByCode('FR'),
+		]);
+
+		\selling\CustomerLib::create($eCustomer);
+
+		return \selling\CustomerLib::getById($eCustomer['id']);
 
 	}
 

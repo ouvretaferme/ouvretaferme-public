@@ -44,15 +44,23 @@ Class PreaccountingLib {
 
 	}
 
+	// Les onglets que l'écran sait rendre : un autre, venu de l'adresse ou d'une session plus ancienne,
+	// vaut comme s'il n'avait pas été demandé.
+	const TABS = ['product', 'payment', 'export'];
+
 	public static function determineTab(string $type, ?string $tab, int $nProduct, int $nPayment): string {
 
 		$sessionKey = 'preaccounting-'.$type.'-tab';
 
-		if($tab === NULL) {
+		if(in_array($tab, self::TABS, TRUE) === FALSE) {
 
 			try {
 				$tab = \session\SessionLib::get($sessionKey);
 			} catch(\Exception) {
+				$tab = NULL;
+			}
+
+			if(in_array($tab, self::TABS, TRUE) === FALSE) {
 				$tab = NULL;
 			}
 

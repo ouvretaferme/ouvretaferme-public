@@ -5,6 +5,10 @@ class MainOnboarding {
 	static index = 0;
 	static historyEntry = null;
 
+	// Un parcours dont l'autocomplete ouvre sa liste au focus, la requête vide comprise, la montre en arrivant sur la
+	// marche ; celui dont la liste couvrirait les champs suivants pose le curseur sans l'ouvrir.
+	static autocompleteClosed = false;
+
 	static start(root) {
 
 		MainOnboarding.current = this;
@@ -146,9 +150,17 @@ class MainOnboarding {
 
 		const focus = root.qs('.onboarding-step.is-current input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"])');
 
-		// Le focus d'un autocomplete efface la valeur déjà choisie (AutocompleteField.query()).
-		if(focus && (focus.dataset.autocompleteField === undefined || focus.value === '')) {
-			focus.focus({preventScroll: scroll === false});
+		// Le focus d'un autocomplete efface la valeur déjà choisie (AutocompleteField.query()) : il ne le reçoit que vide.
+		if(focus === null || (focus.dataset.autocompleteField !== undefined && focus.value !== '')) {
+			return;
+		}
+
+		const options = {preventScroll: scroll === false};
+
+		if(focus.dataset.autocompleteField !== undefined && this.autocompleteClosed) {
+			AutocompleteField.focus(focus, options);
+		} else {
+			focus.focus(options);
 		}
 
 	}
@@ -175,9 +187,14 @@ class MainOnboarding {
 		row.remove();
 	}
 
+	// Un refus posé sur une étape déjà passée la rouvre. `Lime.Alert.revealError()` a mesuré le champ en faute pendant
+	// qu'il était encore caché, et l'a laissé où il était : il se rejoue une fois l'étape ouverte, sans quoi le
+	// message peut rester sous le bas de l'écran (glaçon des offres d'abonnement, 21/12).
 	static watchErrors() {
 
 		new MutationObserver(mutations => {
+
+			let opened = false;
 
 			for(const mutation of mutations) {
 
@@ -187,10 +204,15 @@ class MainOnboarding {
 
 					if(section && parseInt(section.dataset.step) < this.step) {
 						this.goTo(parseInt(section.dataset.step));
+						opened = true;
 					}
 
 				}
 
+			}
+
+			if(opened) {
+				Lime.Alert.revealError(this.form);
 			}
 
 		}).observe(this.form, {attributes: true, attributeFilter: ['class'], subtree: true});

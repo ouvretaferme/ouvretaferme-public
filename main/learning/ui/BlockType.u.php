@@ -206,11 +206,11 @@ class BlockTypeUi {
 				'class' => 'util-inplace-field',
 				'rows' => 2,
 				'maxlength' => BlockTypeLib::SUMMARY_LEAD_LIMIT,
-				'placeholder' => s("Chapô de la partie (facultatif)"),
+				'placeholder' => s("Chapô de la leçon (facultatif)"),
 			]).'</div>';
 			// Une case décochée ne poste rien : le champ caché qui la précède dit alors non.
 			$lead .= $form->hidden('settings[sections]', 0);
-			$lead .= $form->checkbox('settings[sections]', 1, ['checked' => $eBlock['settings']['sections'], 'callbackLabel' => fn($input) => $input.' '.s("Afficher la liste des sections")]);
+			$lead .= $form->checkbox('settings[sections]', 1, ['checked' => $eBlock['settings']['sections'], 'callbackLabel' => fn($input) => $input.' '.s("Avec la liste des sections")]);
 		$lead .= '</div>';
 
 		return $this->renderSummary($eBlock, $this->getSummaryListEditor(), '', $lead, TRUE);

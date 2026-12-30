@@ -27,7 +27,8 @@ Les proportions tiennent ensemble : des rameaux de 2,2 à 2,5 m ouverts de 17° 
 ## Couleurs (quatre au plus)
 - Moyen : `#84a6ae`, les disques, bleu gris.
 - Clair : `#bfd5d6`, les jeunes paires du bout et une paire sur trois, argenté.
-- Sombre : `#9a5546`, les rameaux, rougeâtre.
+- Ombre : `#668b93`, les disques tournés vers le dessous.
+- Rameaux : `#9a5546`, rougeâtre.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
@@ -42,3 +43,11 @@ Les proportions tiennent ensemble : des rameaux de 2,2 à 2,5 m ouverts de 17° 
 ## Jugement à l'aveugle (lot 51, t3)
 
 3 juges sur 3 nomment l'eucalyptus (un sûr, deux hésitants avec la gypsophile en seconde lecture). Les feuilles rondes bleu gris par paires sur tiges rougeâtres tranchent. Reste faible : feuilles flottantes, peu attachées aux tiges en gros plan, silhouette en nuage de taches éparses, tiges qui s'effacent à la taille du jeu.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un petit arbre à tronc clair et houppier de rochers bleus, sans une feuille ronde. Ni le port ni l'organe de la fiche n'y sont.
+- Trait retenu : une cépée de sept rameaux rougeâtres sans tronc, enfilés de feuilles rondes gris bleu par paires croisées, plus petites et plus claires vers la pointe.
+- Couleurs : `#cbbba6` retirée, `#9a5546` pour les rameaux, la couleur que la fiche et l'accent de `species.json` portaient déjà.
+- Triangles 228 avant, 298 après, maximum 342 : le surplus paie les 76 feuilles rondes.
+- À savoir : la fiche retient 2,5 m de haut, le module en fait 2,93. La cote du module n'est pas changée.
+- Source : cette fiche, aucune photo mesurée.

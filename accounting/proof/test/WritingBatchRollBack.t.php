@@ -7,18 +7,14 @@ namespace proof;
  * ignorée avec le refus de la saisie, et ne laisse aucune transaction ouverte.
  *
  * Le refus vient de l'enregistrement, après la bascule d'autoliquidation que la trame écrit sur la pièce : le
- * payeur nommé n'existe pas (`Operation::thirdParty.unknown`), ce que la vérification ne lit pas. `rollBack()`
- * remet la pile à 0 quel que soit l'étage (`framework/core/Module.php`) : la transaction du test et son décor
- * sont défaits avec la pièce, d'où `CLOSED_BY_TEST`, la classe à part et l'unique pièce du lot, la dernière
- * écriture du cas (précédent : `accounting/cash/test/ReconciliateRollBack.t.php`). Ce qui se prouve donc : rien
- * de la pièce ne reste, ni sa bascule, ni son journal, ni une écriture, et rien ne reste ouvert. F1 est assujettie
- * et tenue à l'engagement, le seul régime où une pièce s'écrit avec sa TVA ; les quatre sont dans `WritingBatch`.
+ * payeur nommé n'existe pas (`Operation::thirdParty.unknown`), ce que la vérification ne lit pas. La pièce semée par
+ * le cas survit à l'annulation (`openTestTransaction()`, `framework/core/Module.php`), et c'est sur elle que se lit
+ * ce que le lot a défait : sa bascule, son journal et ses écritures. F1 est assujettie et tenue à l'engagement, le
+ * seul régime où une pièce s'écrit avec sa TVA ; les quatre sont dans `WritingBatch`.
  *
  * Lancement : dev/test package=proof file=WritingBatchRollBack
  */
 class WritingBatchRollBackTest extends ProofFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	public function testRefusedProofIsRolledBack(): void {
 
@@ -80,16 +76,17 @@ class WritingBatchRollBackTest extends ProofFixtureTest {
 		$this->assertEquals([$eProof['id']], array_keys($checked['treated']), 'contrôle du décor : la vérification la laisse passer');
 		$this->assertFalse(WritingLib::getProof($eProof['id'])->isAutoLiquidated(), 'contrôle du décor : la pièce n\'est pas encore basculée');
 
+		$logs = \securing\Log::model()->whereProof($eProof)->count();
+
 		$written = WritingBatchLib::write($eStructure, [$eProof['id']], $ePattern, WritingLib::EMPLOYEE_CLASS, $eThirdPartyGone);
 
 		$this->assertEquals([], $written['written'], 'rien ne s\'écrit');
 		$this->assertEquals([$eProof['id'] => ['reason' => WritingBatchLib::REFUSED, 'fails' => ['Operation::thirdParty.unknown']]], $written['ignored'], 'la pièce est ignorée avec le refus de la saisie');
 		$this->assertEquals(0, array_sum(array_column(\ModuleModel::getTransactionStates(), 'stack')), 'aucune transaction ne reste ouverte');
 
-		// La transaction entière est défaite : la pièce, sa bascule et son journal avec elle
-		$this->assertTrue(WritingLib::getProof($eProof['id'])->empty(), 'la pièce et sa bascule sont défaites');
+		$this->assertFalse(WritingLib::getProof($eProof['id'])->isAutoLiquidated(), 'la bascule de la pièce est défaite');
 		$this->assertFalse(\journal\Operation::model()->whereDocument($eProof['number'])->exists(), 'aucune écriture');
-		$this->assertFalse(\securing\Log::model()->whereProof($eProof)->exists(), 'aucun journal de la pièce');
+		$this->assertEquals($logs, \securing\Log::model()->whereProof($eProof)->count(), 'le journal de la pièce n\'a rien gagné');
 
 	}
 

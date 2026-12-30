@@ -136,6 +136,13 @@
 	font-size: .9rem;
 }
 
+/* Dans la carte de deux exercices, la phrase tient la place du montant, sans colonne qui lui donne sa largeur. */
+@media not all and (min-width: 768px) {
+	.util-table-compare .management-file-days-empty {
+		contain: none;
+	}
+}
+
 .management-file-pdf-sheet + .management-file-pdf-sheet {
 	break-before: page;
 }

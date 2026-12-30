@@ -64,5 +64,39 @@ class CustomerFromUserCountryTest extends \dev\TransactionTest {
 
 	}
 
+	/** Un nom de compte plus long que la colonne de la fiche se tronque à sa borne, et la fiche reste enregistrable. */
+	public function testLongAccountNameIsTruncatedToTheCustomerColumn(): void {
+
+		$eStructure = \structure\Structure::model()
+			->select(\structure\Structure::getSelection())
+			->whereId(self::STRUCTURE)
+			->get();
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(self::USER)
+			->get();
+
+		$this->openStructure($eStructure);
+
+		[, $lastNameMax] = Customer::model()->getPropertyRange('lastName');
+
+		$eUser['type'] = \user\User::PRIVATE;
+		$eUser['firstName'] = 'Élodie';
+		$eUser['lastName'] = str_repeat('é', $lastNameMax + 5);
+
+		$eCustomer = CustomerLib::createFromUser($eUser, $eStructure);
+
+		$eCustomerCreated = CustomerLib::getById($eCustomer['id']);
+
+		$this->assertEquals(str_repeat('é', $lastNameMax), $eCustomerCreated['lastName'], 'le nom se tronque à la borne de la fiche');
+		$this->assertEquals('Élodie', $eCustomerCreated['firstName'], 'un prénom court reste entier');
+
+		$fw = new \FailWatch();
+		$eCustomerCreated->build(['lastName'], ['lastName' => $eCustomerCreated['lastName']]);
+		$this->assertTrue($fw->ok(), 'la fiche se réenregistre avec ce nom');
+
+	}
+
 }
 ?>

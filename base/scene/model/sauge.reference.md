@@ -37,3 +37,10 @@ Le plus fort contraste est entre le gris argenté des feuilles et le cœur sombr
 
 ## Jugement à l'aveugle (lot 45, t5)
 Nommée par deux juges sur trois, chaque fois avec hésitation : le juge exigeant, et un juge Sonnet qui a répondu « sauge ou menthe ». Le troisième y voit une menthe. Défauts relevés : deux épis seulement, chacun réduit à un cône sur une tige nue, sans verticilles étagés ; des feuilles sans texture gaufrée ; un feuillage pâle qui domine le rang et y cache presque les fleurs.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des feuilles en cerf-volant, plates, posées en désordre.
+- Trait retenu : sept tiges à paires croisées de feuilles oblongues au bout rond, pliées sur la nervure, et quatre épis à verticilles espacés.
+- Triangles 215 avant, 227 après, maximum 300.
+- Ce qui reste faible : les feuilles du bas pendent jusqu'au sol ; le précédent était déjà reconnu, le gain est mince.
+- Source : cette fiche, aucune photo mesurée.

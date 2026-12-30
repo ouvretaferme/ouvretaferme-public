@@ -4,7 +4,7 @@ new AdaptativeView('/@/journal/trames', function($data, StructureTemplate $t) {
 	$t->nav = 'feature';
 	$t->subNav = 'settings-accounting';
 
-	$t->title = s("Les trames de saisie de {value}", $data->eStructure['name']);
+	$t->title = s("Trames de saisie · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/trames';
 
 	$omnibox = $data->isPatternEmpty ? '' : new \journal\PatternUi()->getLibrarySearch($data->eStructure, $data->cPattern, $data->accounts, $data->accountNumber);
@@ -93,9 +93,9 @@ new JsonView('query', function($data, AjaxTemplate $t) {
 		} else if($data->patternsActive === 0 and $data->patternsTotal > 0) {
 			$message = s("Toutes vos trames sont désactivées.");
 		} else if($data->patternsTotal > 0) {
-			$message = s("Aucune de vos trames ne peut s'appliquer à cet exercice.");
+			$message = s("Vous ne pouvez appliquer aucune de vos trames à cet exercice.");
 		} else {
-			$message = s("Vous n'avez pas encore de trame. Une trame rejoue une ventilation habituelle en un clic.");
+			$message = s("Vous n'avez pas encore de trame. Avec une trame, vous reprenez une ventilation habituelle sans la ressaisir.");
 		}
 
 		$results[] = [

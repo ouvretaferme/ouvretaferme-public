@@ -37,7 +37,7 @@ class CompositionItem_0_1betaApi extends \ModuleApi {
 			'selling\Item',
 			fn(\ApiData $data) => [
 				'id', 'name', 'reference', 'additional',
-				'product', 'unit', 'packaging', 'number',
+				'product', 'unit', 'packaging', 'locked', 'number',
 				'unitPrice', 'unitPriceInitial', 'price', 'priceInitial',
 				'vatRate', 'vatCode',
 				'nature', 'organic', 'qualities', 'origin'
@@ -50,8 +50,7 @@ class CompositionItem_0_1betaApi extends \ModuleApi {
 
 	/**
 	 * La composition est chargée avant la construction : Item::acceptWrite() lit son délai d'écriture,
-	 * et ItemLib::prepareCreate() en tire la date, le type et la TVA de la ligne. ModuleApi::load()
-	 * appelle getNewElement() sans connaître le corps de la requête.
+	 * et ItemLib::prepareCreate() en tire la date, le type et la TVA de la ligne.
 	 */
 	public function load(\ApiData $data, array $routeInfo): void {
 

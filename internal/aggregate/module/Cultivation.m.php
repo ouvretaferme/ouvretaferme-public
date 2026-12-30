@@ -111,7 +111,8 @@ class CultivationModel extends \ModuleModel {
 
 		$this->indexConstraints = array_merge($this->indexConstraints, [
 			['plant', 'online', 'startAction', 'seedling'],
-			['online']
+			['online'],
+			['structure', 'online']
 		]);
 
 	}

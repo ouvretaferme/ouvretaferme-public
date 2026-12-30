@@ -9,7 +9,7 @@
  * Aucun montant ne se calcule ici non plus : ce fichier compte des dates, et chaque geste redemande
  * les montants au serveur, qui les chiffre comme l'écriture les enregistrera, la signature pour le
  * formulaire de souscription (`refreshPlanned()`), l'enregistrement pour la fiche d'une commande
- * déjà écrite (`refreshOrderPlanned()`).
+ * déjà écrite (`refreshOrderPlanned()`) et pour un changement de produit (`refreshProductPlanned()`).
  */
 class AmapSubscription {
 
@@ -20,9 +20,41 @@ class AmapSubscription {
 	static refreshStop(select) {
 
 		new Ajax.Query(select.firstParent('form'))
+			.latest('amap-subscription-stop')
 			.url(select.dataset.url +'&distribution='+ encodeURIComponent(select.value))
 			.method('get')
 			.fetch();
+
+	}
+
+	/**
+	 * Le panneau de la résiliation dit ce que laisse la date choisie : le serveur le rend de nouveau pour cette date,
+	 * comme celui de l'arrêt. Le motif et le choix de prévenir l'adhérent, que cette lecture ne connait pas, y
+	 * reviennent.
+	 */
+	static async refreshCancel(select) {
+
+		const panelId = select.firstParent('.panel').id;
+		const reason = select.form.qs('[name="canceledReason"]').value;
+		const notify = select.form.qs('[name="notify"]:checked')?.value;
+
+		await new Ajax.Query(select.firstParent('form'))
+			.latest('amap-subscription-cancel')
+			.url(select.dataset.url +'&'+ select.name +'='+ encodeURIComponent(select.value))
+			.method('get')
+			.fetch();
+
+		const form = document.getElementById(panelId)?.qs('form');
+
+		if(form) {
+
+			form.qs('[name="canceledReason"]').value = reason;
+
+			if(notify !== undefined) {
+				form.qs('[name="notify"][value="'+ notify +'"]').checked = true;
+			}
+
+		}
 
 	}
 
@@ -60,9 +92,7 @@ class AmapSubscription {
 		dates.qs('#subscription-minimum-refused').classList.add('hide');
 
 		if(under === false && over === false) {
-			const wrapper = dates.qs('[data-wrapper="kept"]');
-			Lime.Alert.hideErrors(wrapper);
-			wrapper.classList.remove('form-error-wrapper');
+			Lime.Alert.hideErrors(dates.qs('[data-wrapper="kept"]'));
 		}
 
 		const counter = qs('#subscription-counter');
@@ -188,84 +218,73 @@ class AmapSubscription {
 	}
 
 	/**
+	 * « Changer de produit » redemande le montant et les échéances du produit et des parts choisis. Le
+	 * formulaire entier en contexte : le refus se rattache à l'un ou l'autre des deux champs.
+	 */
+	static refreshProductPlanned() {
+
+		const form = qs('#subscription-product');
+
+		AmapSubscription.queryPlanned(form, form);
+
+	}
+
+	/**
 	 * Une requête à la fois : un geste fait pendant qu'une réponse est attendue en relance une seule
 	 * à son retour, sur l'état du formulaire à ce moment-là, et une réponse ancienne ne peut pas
 	 * recouvrir une plus récente.
 	 *
 	 * L'envoi du formulaire attend que la file soit vide : parti avant, il signerait un montant que la
-	 * fiche n'affiche pas encore. Le clic reçu pendant ce temps est retenu (`holdSubmit()`) et rejoué
-	 * au retour de la dernière réponse. Un bouton désactivé le perdait sans rien dire : « 2 fois »
-	 * puis « Inscrire et signer » aussitôt ne faisait rien. Le verrou d'`Ajax.Query` ne sert pas ici,
-	 * il porte sur le contexte, qui reste la carte, et se rend seul au bout de quelques secondes quand
-	 * la file peut attendre plus.
+	 * fiche n'affiche pas encore. Le clic reçu pendant ce temps est retenu (`Ajax.HeldSubmit`) et rejoué
+	 * au retour de la dernière réponse. La demande se passe donc du verrou d'`Ajax.Query`, qui
+	 * désactive le bouton d'envoi de son contexte : un bouton désactivé perd le clic sans rien dire.
 	 */
 	static queryPlanned(form, context) {
 
+		Ajax.HeldSubmit.start(form, 'planned');
+
 		if(AmapSubscription.plannedPending) {
+
+			const stale = AmapSubscription.plannedStale;
+
+			// La demande remplacée ne partira pas : le formulaire qui l'attendait se rend
+			if(stale !== null && stale[0] !== form) {
+				Ajax.HeldSubmit.settle(stale[0], 'planned', false);
+			}
+
 			AmapSubscription.plannedStale = [form, context];
 			return;
 		}
 
 		AmapSubscription.plannedPending = true;
 
-		// L'envoi retenu part une fois la dernière demande revenue, sur les montants qu'elle a rendus.
-		// Une demande restée sans réponse le laisse tomber : l'erreur du réseau est déjà dite, et
-		// l'envoi échouerait de même.
 		const settle = (answered) => {
 
+			const stale = AmapSubscription.plannedStale;
+
 			AmapSubscription.plannedPending = false;
+			AmapSubscription.plannedStale = null;
 
-			if(AmapSubscription.plannedStale !== null) {
-
-				const [formStale, contextStale] = AmapSubscription.plannedStale;
-				AmapSubscription.plannedStale = null;
-				AmapSubscription.queryPlanned(formStale, contextStale);
-
-				return;
-
+			// La demande relancée reprend l'attente du même formulaire
+			if(stale === null || stale[0] !== form) {
+				Ajax.HeldSubmit.settle(form, 'planned', answered);
 			}
 
-			const held = AmapSubscription.plannedSubmit;
-			AmapSubscription.plannedSubmit = null;
-
-			if(held !== null && answered) {
-				const [formHeld, submitter] = held;
-				formHeld.requestSubmit(submitter);
+			if(stale !== null) {
+				AmapSubscription.queryPlanned(...stale);
 			}
 
 		};
 
-		new Ajax.Query(context)
+		const query = new Ajax.Query(context);
+		query.locked = false;
+
+		query
 			.url(form.dataset.planned)
 			.body(new FormData(form))
+			.showFailure()
 			.fetch()
 			.then(() => settle(true), () => settle(false));
-
-	}
-
-	/**
-	 * Un envoi du formulaire pendant que ses montants sont redemandés : retenu, puis rejoué par
-	 * `queryPlanned()`, comme la caisse retient une clôture (`SellingMarketDevice.submit()`). Écouté
-	 * en capture sur `window`, avant l'envoi ajax du cadriciel, qui écoute sur `document`.
-	 */
-	static plannedSubmit = null;
-
-	static holdSubmit(event) {
-
-		const form = event.target;
-
-		if(
-			AmapSubscription.plannedPending === false ||
-			(form instanceof HTMLFormElement) === false ||
-			form.dataset.planned === undefined
-		) {
-			return;
-		}
-
-		event.preventDefault();
-		event.stopImmediatePropagation();
-
-		AmapSubscription.plannedSubmit = [form, event.submitter];
 
 	}
 
@@ -288,7 +307,7 @@ class AmapSubscription {
 
 			let kept = 0;
 
-			grid.qsa(':scope > .util-table-row').forEach(row => {
+			grid.qsa(':scope > tbody > tr').forEach(row => {
 
 				if(Array.from(row.qsa('input[type="number"]')).some(input => parseFloat(input.value) > 0)) {
 					kept++;
@@ -322,7 +341,7 @@ class AmapSubscription {
 
 		let total = parseInt(form.dataset.upcoming, 10);
 
-		form.qsa('.amap-subscription-grid > .util-table-row').forEach(row => {
+		form.qsa('.amap-subscription-grid > tbody > tr').forEach(row => {
 
 			const inputs = Array.from(row.qsa('input[type="number"]'));
 
@@ -341,6 +360,8 @@ class AmapSubscription {
 	 * « Recopier la première date partout » : la première date ouverte donne ses quantités à toutes
 	 * les autres dates ouvertes. Une date close n'a pas de champ, elle n'est ni la source ni une
 	 * cible ; toutes les dates ouvertes portent les mêmes colonnes, celles des produits qui ont un prix.
+	 * Un produit désactivé n'a de champ que sur les dates qui en portent : il reste hors de la recopie,
+	 * qui se fait par position.
 	 *
 	 * La grille est celle que le bouton suit, et non la première du formulaire : celui de plusieurs
 	 * contrats en porte une par commande par date.
@@ -348,16 +369,17 @@ class AmapSubscription {
 	static copyFirst(button) {
 
 		const grid = button.previousElementSibling.qs('.amap-subscription-grid');
-		const rows = Array.from(grid.qsa(':scope > .util-table-row')).filter(row => row.qs('input[type="number"]') !== null);
+		const fields = 'input[type="number"]:not(.amap-subscription-number-disabled)';
+		const rows = Array.from(grid.qsa(':scope > tbody > tr')).filter(row => row.qs(fields) !== null);
 
 		if(rows.length < 2) {
 			return;
 		}
 
-		const values = Array.from(rows[0].qsa('input[type="number"]')).map(input => input.value);
+		const values = Array.from(rows[0].qsa(fields)).map(input => input.value);
 
 		rows.slice(1).forEach(row => {
-			row.qsa('input[type="number"]').forEach((input, position) => {
+			row.qsa(fields).forEach((input, position) => {
 				input.value = values[position];
 			});
 		});
@@ -409,8 +431,6 @@ class AmapSubscription {
 
 }
 
-window.addEventListener('submit', event => AmapSubscription.holdSubmit(event), true);
-
 document.delegateEventListener('change', '.amap-subscription-dates input[name="kept[]"]', function(e) {
 
 	if(AmapSubscription.refuse(this) === false) {
@@ -424,10 +444,12 @@ document.delegateEventListener('change', '.amap-subscription-dates input[name="k
 document.delegateEventListener('autocompleteSelect', '#subscription-form [data-autocomplete-field="customer"]', function(e) {
 
 	if(e.detail.value === '') {
+		Ajax.Query.cancel('amap-subscription-customer');
 		return;
 	}
 
 	new Ajax.Query(this.form)
+		.latest('amap-subscription-customer')
 		.url('/amap/subscription:checkCustomer')
 		.body(new FormData(this.form))
 		.fetch();
@@ -469,6 +491,18 @@ document.delegateEventListener('input', '#subscription-form input[name="number"]
 
 });
 
+document.delegateEventListener('change', '#subscription-product input[name="product"]', () => {
+
+	AmapSubscription.refreshProductPlanned();
+
+});
+
+document.delegateEventListener('input', '#subscription-product input[name="number"]', () => {
+
+	AmapSubscription.refreshProductPlanned();
+
+});
+
 document.delegateEventListener('input', '.amap-subscription-grid input[type="number"]', () => {
 
 	AmapSubscription.refreshOrder();
@@ -486,33 +520,10 @@ document.delegateEventListener('click', '.amap-subscription-grid-copy', function
  * Le formulaire de plusieurs contrats : chaque section redemande son montant et son échéancier au
  * serveur à chaque geste qu'on y fait (`subscription:plannedSelection`), qui ne chiffre que le contrat
  * de la section et ne renvoie que ses deux nœuds.
- *
- * Une requête à la fois par section, pour la raison écrite sur `AmapSubscription.queryPlanned()` :
- * un geste fait pendant l'attente en relance une seule au retour, sur l'état du formulaire à ce
- * moment-là. Par section et non pour tout le formulaire : le geste d'une section ne retient pas
- * celui d'une autre.
  */
 class AmapSubscriptionSelection {
 
 	static refreshPlanned(section) {
-
-		if(section.dataset.plannedPending === '1') {
-			section.dataset.plannedStale = '1';
-			return;
-		}
-
-		section.dataset.plannedPending = '1';
-
-		const settle = () => {
-
-			section.dataset.plannedPending = '0';
-
-			if(section.dataset.plannedStale === '1') {
-				section.dataset.plannedStale = '0';
-				AmapSubscriptionSelection.refreshPlanned(section);
-			}
-
-		};
 
 		const form = section.closest('form');
 
@@ -527,12 +538,13 @@ class AmapSubscriptionSelection {
 		});
 
 		// La section en contexte : un refus s'y rattache à son champ et s'efface au geste suivant, et
-		// le bouton d'envoi, hors de la section, reste actif.
+		// le bouton d'envoi, hors de la section, reste actif. Une clé par section : chacune garde la
+		// réponse à son dernier geste.
 		new Ajax.Query(section)
+			.latest('amap-subscription-'+ section.dataset.selectionContract)
 			.url(form.dataset.planned)
 			.body(body)
-			.fetch()
-			.then(settle, settle);
+			.fetch();
 
 	}
 

@@ -167,6 +167,49 @@ class TaskBatchApiTest extends SeriesFixtureTest {
 
 	}
 
+	/**
+	 * Un décalage qui sort une intervention de la saison de sa série refuse tout le lot, avec une erreur par intervention
+	 * refusée, qui porte sa référence. Une intervention déjà hors de la saison s'en rapproche.
+	 */
+	public function testIncrementRefusedOutOfSeason(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$season = $this->getSeason();
+
+		[$eTaskFirst] = $this->split($this->createTasks());
+		$eTaskLast = $this->createTask(week: ($season + 1).'-W40');
+		$eTaskOut = $this->createTask(week: ($season + 2).'-W10');
+
+		$tasks = [$eTaskFirst, $eTaskLast, $eTaskOut];
+		$weeks = fn() => array_map(fn(Task $eTask) => $this->reload($eTask)['plannedWeek'], $tasks);
+		$ids = fn(array $tasks) => array_map(fn(Task $eTask) => $eTask['id'], $tasks);
+		$message = fn(Task $eTask) => 'L\'intervention '.$eTask['id'].' doit avoir lieu en '.($season - 1).', '.$season.' ou '.($season + 1).'.';
+
+		$cases = [
+			'une seule hors de la saison' => [[$eTaskFirst, $eTaskLast], [$eTaskLast]],
+			'une seconde qui s\'éloigne' => [[$eTaskFirst, $eTaskLast, $eTaskOut], [$eTaskLast, $eTaskOut]],
+		];
+
+		foreach($cases as $case => [$tasksSent, $tasksRefused]) {
+
+			$response = $this->callApi('POST', 'task/plannedIncrement', ['tasks' => $ids($tasksSent), 'increment' => 20]);
+
+			$this->assertEquals([400, array_fill(0, count($tasksRefused), 'Task::planned.season')], [$response['status'], $this->getCodes($response)], $case.' : '.json_encode($response['body']));
+			$this->assertEquals(array_map($message, $tasksRefused), array_column((array)$response['body'], 'message'), $case);
+			$this->assertEquals([$season.'-W10', ($season + 1).'-W40', ($season + 2).'-W10'], $weeks(), $case.', rien n\'est décalé');
+
+		}
+
+		$response = $this->callApi('POST', 'task/plannedIncrement', ['tasks' => $ids($tasks), 'increment' => -1]);
+
+		$this->assertEquals([200, $ids($tasks)], [$response['status'], $response['body']['changed'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals([$season.'-W09', ($season + 1).'-W39', ($season + 2).'-W09'], $weeks(), 'vers la saison, tout le lot se décale');
+
+	}
+
 	/** Une série clôturée ne se décale pas, comme à l'écran (Task::acceptPostpone()). */
 	public function testIncrementRefusedOnClosedSeries(): void {
 
@@ -274,8 +317,8 @@ class TaskBatchApiTest extends SeriesFixtureTest {
 
 		}
 
-		// Absente de l'équipe la semaine prévue : deux saisons avant, la présence n'est pas ouverte
-		$eTaskBefore = $this->createTask(week: ($this->getSeason() - 2).'-W20');
+		// Absente de l'équipe la semaine prévue : le décor ouvre sa présence le 1er janvier 2025
+		$eTaskBefore = $this->createTask(week: '2024-W20');
 
 		$response = $this->callApi('POST', 'task/plannedUsers', ['tasks' => [$eTaskBefore['id']], 'user' => $eUser['id'], 'action' => 'add']);
 

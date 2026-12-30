@@ -95,16 +95,19 @@ new \structure\StructurePage()
 		$data->eStructure = $data->e;
 
 
-		if(get_exists('reset')) {
-			\series\CsvLib::reset($data->eStructure);
-		}
-
 		$data->cAction = \work\ActionLib::getByStructure($data->eStructure, fqn: [ACTION_SEMIS_DIRECT, ACTION_SEMIS_PEPINIERE, ACTION_PLANTATION, ACTION_RECOLTE], index: 'fqn');
 		$data->data = \series\CsvLib::getCultivations($data->eStructure);
 
 		throw new ViewAction($data, $data->data ? ':importFile' : NULL);
 
 	}, validate: ['canManage', 'acceptCultivation'])
+	->write('doResetCultivations', function($data) {
+
+		\series\CsvLib::reset($data->e);
+
+		throw new RedirectAction('/series/csv:importCultivations?id='.$data->e['id']);
+
+	}, addValidate: ['canManage', 'acceptCultivation'])
 	->write('doImportCultivations', function($data) {
 
 		$fw = new FailWatch();
@@ -125,14 +128,15 @@ new \structure\StructurePage()
 
 		if(
 			$data->data === NULL or
-			$data->data['errorsCount'] > 0
+			$data->data['errorsCount'] > 0 or
+			$data->data['seriesCount'] === 0
 		) {
 			throw new RedirectAction('/series/csv:importCultivations?id='.$data->e['id']);
 		}
 
 		$fw = new FailWatch();
 
-		\series\CsvLib::importCultivations($data->e, $data->data['import']);
+		\series\CsvLib::importCultivations($data->e, \series\CsvLib::applyImportWithoutIgnored($data->data['import']));
 
 		$fw->validate();
 

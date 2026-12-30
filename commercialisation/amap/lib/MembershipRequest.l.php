@@ -13,7 +13,23 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	const EMAIL_LIMIT_PER_DAY = 50;
 
 	/**
-	 * Le tarif et le moyen ne se construisent que si la cotisation est demandée : une file pleine ne les montre pas.
+	 * Les envois du formulaire qu'un même poste fait au plus dans l'heure, tous collectifs confondus.
+	 *
+	 * Chaque envoi fait partir un e-mail à l'adresse saisie, au nom du collectif : sans plafond, une
+	 * liste d'adresses de tiers suffirait à leur en faire partir autant qu'on veut. Le chiffre laisse
+	 * une famille ou un stand de distribution inscrire plusieurs foyers depuis la même connexion
+	 * (valeur estimée, à revoir sur la mesure de la production).
+	 */
+	const THROTTLE_SCOPE = 'amap-membership-ip';
+	const THROTTLE_WINDOW = 3600;
+	const THROTTLE_LIMIT_IP = 20;
+
+	/** Les jours où l'accueil du compte montre une réponse de refus, que la page de l'AMAP garde. */
+	const REFUSED_DAYS = 30;
+
+	/**
+	 * Le tarif et le moyen ne se construisent que si la cotisation est demandée : une file pleine ne les montre pas,
+	 * ni le formulaire d'un ancien adhérent dont l'adhésion court encore.
 	 *
 	 * La demande d'un invité à partager un contrat (`invitation`) ne construit que ce que sa carte montre :
 	 * l'adresse est celle de l'invitation, l'identité celle de son compte hormis ce qui y manque
@@ -95,22 +111,31 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 * Ce que le panneau d'acceptation, sa construction et la file des demandes en attente lisent pour
 	 * savoir si l'acceptation écrira une adhésion : l'adhésion valide et non échue de la fiche, et les
 	 * invitations qui attendent la décision. Sans verrou : `accept()` relit l'adhésion sous verrou
-	 * avant d'écrire.
+	 * avant d'écrire. `renewed` dit qu'un adhérent présent a déjà eu une adhésion : la suivante la renouvelle.
 	 *
 	 * Une demande déjà tranchée ne s'y lit pas : l'adhésion d'aujourd'hui ne dit rien de ce que son
 	 * acceptation a écrit, que `fillMembershipReused()` retrouve.
 	 */
 	public static function fillMembershipCovered(\structure\Structure $eStructure, \Collection $cMembershipRequest): void {
 
+		$eConfiguration = $eStructure->conf(Configuration::class);
 		$cCustomer = new \Collection();
 
 		foreach($cMembershipRequest as $eMembershipRequest) {
+
+			self::applyMembershipOff($eConfiguration, $eMembershipRequest);
+
 			if($eMembershipRequest['customer']->notEmpty()) {
 				$cCustomer[$eMembershipRequest['customer']['id']] = $eMembershipRequest['customer'];
 			}
 		}
 
-		$cMembershipCurrent = MembershipLib::getCoveringByCustomers($eStructure, $cCustomer, \Clock::date());
+		$cCustomerInactive = $cCustomer->find(fn(\selling\Customer $eCustomer) => $eCustomer['status'] === \selling\Customer::INACTIVE);
+		$cCustomerActive = $cCustomer->find(fn(\selling\Customer $eCustomer) => $eCustomer['status'] === \selling\Customer::ACTIVE);
+
+		$cMembershipRetained = MembershipLib::getRetainedByCustomers($eStructure, $cCustomerActive);
+		$cMembershipCurrent = MembershipLib::getCoveringByCustomers($eStructure, $cCustomerActive, \Clock::date());
+		$cMembershipCurrent->mergeCollection(MembershipLib::getReturningByCustomers($eStructure, $cCustomerInactive), reindex: FALSE);
 
 		foreach($cMembershipRequest as $eMembershipRequest) {
 
@@ -120,9 +145,74 @@ class MembershipRequestLib extends MembershipRequestCrud {
 				$cMembershipCurrent[$eCustomer['id']] :
 				new Membership();
 
+			$eMembershipRequest['renewed'] = ($eCustomer->notEmpty() and $cMembershipRetained->offsetExists($eCustomer['id']));
+
 		}
 
 		SubscriptionInvitationLib::fillByMembershipRequests($cMembershipRequest);
+
+	}
+
+	/**
+	 * La période de l'adhésion que l'acceptation de chaque demande enregistrera, `membershipStartAt` et
+	 * `membershipEndAt`, et la fin de celle qui court déjà, `membershipRunningEndAt`, NULL sans adhésion
+	 * aujourd'hui. `accept()` la relit sous verrou avant d'écrire, par la même règle
+	 * (`MembershipLib::getDefaultPeriod()`).
+	 */
+	public static function fillPeriod(Configuration $eConfiguration, \Collection $cMembershipRequest): void {
+
+		$cCustomer = $cMembershipRequest
+			->getColumnCollection('customer')
+			->find(fn(\selling\Customer $eCustomer) => $eCustomer->notEmpty());
+
+		$ccMembership = MembershipLib::getRunningByCustomers($cCustomer);
+
+		foreach($cMembershipRequest as $eMembershipRequest) {
+
+			$eCustomer = $eMembershipRequest['customer'];
+			$cMembership = $eCustomer->empty() ? new \Collection() : ($ccMembership[$eCustomer['id']] ?? new \Collection());
+
+			[$eMembershipRequest['membershipStartAt'], $eMembershipRequest['membershipEndAt']] = MembershipLib::calculatePeriod($eConfiguration, $cMembership, \Clock::date());
+
+			// La période part du premier jour non couvert : la veille est le dernier jour des adhésions qui se suivent
+			$eMembershipRequest['membershipRunningEndAt'] = ($eMembershipRequest['membershipStartAt'] > \Clock::date())
+				? date('Y-m-d', strtotime($eMembershipRequest['membershipStartAt'].' - 1 day'))
+				: NULL;
+
+		}
+
+	}
+
+	/**
+	 * Ce que l'espace adhérent dit à qui n'a pas d'adhésion valide : si le formulaire s'ouvre
+	 * (`membershipRequestOpen`), la demande que le bureau n'a pas encore tranchée
+	 * (`eMembershipRequestWaiting`, `getWaitingByUser()`), et le jour où sa dernière adhésion a pris fin
+	 * (`membershipEndedAt`, NULL quand il n'en a jamais eu).
+	 */
+	public static function fillAsk(\structure\Structure $eStructure, Configuration $eConfiguration, \selling\Customer $eCustomer, \user\User $eUser): void {
+
+		$cMembership = MembershipLib::getRetainedByCustomers($eStructure, new \Collection([$eCustomer['id'] => $eCustomer]));
+
+		$eConfiguration['membershipRequestOpen'] = self::isOpen($eStructure, $eConfiguration);
+		$eConfiguration['eMembershipRequestWaiting'] = self::getWaitingByUser($eStructure, $eConfiguration, $eUser);
+		$eConfiguration['membershipEndedAt'] = ($cMembership->notEmpty() and $cMembership->first()->isEnded()) ? $cMembership->first()['endAt'] : NULL;
+
+	}
+
+	/**
+	 * La fiche dont le formulaire peut dire l'adhésion au compte qui l'ouvre : la sienne, ou celle que
+	 * l'AMAP connait sous son adresse vérifiée. Vide pour un visiteur, à qui le formulaire annonce une
+	 * période qui part d'aujourd'hui : elle ne dit rien d'une adresse que l'AMAP connaitrait.
+	 */
+	public static function getCustomerByUser(\structure\Structure $eStructure, \user\User $eUser): \selling\Customer {
+
+		if($eUser->empty()) {
+			return new \selling\Customer();
+		}
+
+		return $eUser->isVerified() ?
+			\selling\CustomerLib::getByEmailAndStructureKept($eUser['email'], $eStructure) :
+			\selling\CustomerLib::getByUserAndStructure($eUser, $eStructure);
 
 	}
 
@@ -143,7 +233,7 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 		$eConfiguration['cMethodAccepted'] = ConfigurationLib::getMembershipMethods($eConfiguration);
 
-		return new MembershipRequest([
+		$e = new MembershipRequest([
 			'amap' => $eStructure,
 			'eConfiguration' => $eConfiguration,
 			'membershipAsked' => self::isMembershipAsked($eConfiguration, $households),
@@ -153,11 +243,46 @@ class MembershipRequestLib extends MembershipRequestCrud {
 			// lèverait sur une demande neuve, que rien n'a encore remplie.
 			'fields' => [],
 			'contracts' => NULL,
+			'priceName' => NULL,
+			'method' => new \payment\Method(),
 			'status' => MembershipRequest::WAITING,
 			'eUser' => $eUser,
 			// La page qui suit l'envoi lit la confirmation, que seule une adresse prouvée pose dès la réception.
-			'confirmedAt' => NULL
+			'confirmedAt' => NULL,
+			// La demande que le compte modifie : celle que la page a rouverte, que la réception confronte sous
+			// verrou à celle qui attend encore.
+			'eMembershipRequestWaiting' => new MembershipRequest()
 		]);
+
+		self::fillMembershipKept($e, self::getCustomerByUser($eStructure, $eUser));
+
+		return $e;
+
+	}
+
+	/**
+	 * L'adhésion que la personne retrouve en revenant (`eMembershipKept`), vide pour toute autre qu'un ancien
+	 * adhérent dont l'adhésion court encore. Aucune cotisation ne lui est alors demandée : l'acceptation reprend
+	 * cette adhésion (`MembershipRequest::isMembershipCovered()`), et si elle a fini avant la réponse, le bureau
+	 * choisit le tarif en acceptant.
+	 */
+	public static function fillMembershipKept(MembershipRequest $e, \selling\Customer $eCustomer): void {
+
+		$e['eMembershipKept'] = new Membership();
+
+		if(
+			$eCustomer->notEmpty() and
+			$eCustomer['status'] === \selling\Customer::INACTIVE
+		) {
+
+			$cMembership = MembershipLib::getReturningByCustomers($e['amap'], new \Collection([$eCustomer['id'] => $eCustomer]));
+
+			if($cMembership->notEmpty()) {
+				$e['eMembershipKept'] = $cMembership->first();
+				$e['membershipAsked'] = FALSE;
+			}
+
+		}
 
 	}
 
@@ -178,6 +303,20 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	}
 
 	/**
+	 * Le formulaire rouvert sur la demande qui attend déjà le bureau (`getWaitingByUser()`), avec ce que
+	 * le foyer y a répondu : l'envoi écrit sur cette demande, sans en déposer une seconde.
+	 */
+	public static function fillWaiting(MembershipRequest $e, MembershipRequest $eMembershipRequestWaiting): void {
+
+		$e['eMembershipRequestWaiting'] = $eMembershipRequestWaiting;
+
+		foreach(['firstName', 'lastName', 'email', 'phone', 'fields', 'contracts', 'priceName', 'method'] as $property) {
+			$e[$property] = $eMembershipRequestWaiting[$property];
+		}
+
+	}
+
+	/**
 	 * La demande telle que le formulaire public la dépose.
 	 *
 	 * Quatre choses se décident ici et pas dans `build()`, qui ne juge que ce qui est posté : le sort
@@ -189,6 +328,9 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 * sans lien (`createProved()`). Un compte non vérifié ne prouve rien, son adresse s'écrivant sans
 	 * vérification, et passe par le lien comme un visiteur.
 	 *
+	 * Le formulaire rouvert sur une demande ne modifie qu'elle : envoyé sans le compte qui l'avait
+	 * ouverte, il est refusé, le chemin du visiteur gardant la demande telle quelle sans le dire.
+	 *
 	 * ⚠️ Ce que la transaction garantit, c'est que la demande et le montant qu'on lui annonce
 	 * sont écrits ensemble ou pas du tout. Elle ne borne pas le comptage, qu'aucun verrou ne tient :
 	 * deux envois simultanés sur la dernière place lisent le même nombre et s'annoncent tous deux
@@ -199,11 +341,29 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 */
 	public static function create(MembershipRequest $e): void {
 
-		$e->expects(['amap', 'firstName', 'lastName', 'email', 'phone', 'membershipAsked', 'eUser', 'eConfiguration' => ['cMembershipPrice', 'emailForm']]);
+		$e->expects(['amap', 'firstName', 'lastName', 'email', 'phone', 'membershipAsked', 'eUser', 'eMembershipKept', 'eMembershipRequestWaiting', 'eConfiguration' => ['cMembershipPrice', 'emailForm']]);
 
-		// L'heure du formulaire, que le renvoi lit avant toute demande : quel que soit le sort de
-		// l'adresse ci-dessous, il refuse de la même façon dans la minute qui suit.
-		\session\SessionLib::set(self::getSessionKeySubmittedAt($e['amap']), \Clock::timestamp());
+		if(
+			$e['eMembershipRequestWaiting']->notEmpty() and
+			$e->isEmailProvedBy($e['eUser']) === FALSE
+		) {
+			MembershipRequest::fail('waiting.account');
+			return;
+		}
+
+		// Une adresse que le compte connecté a prouvée ne reçoit que ce qu'il demande, et ne compte pas.
+		if(
+			$e->isEmailProvedBy($e['eUser']) === FALSE and
+			self::isThrottled()
+		) {
+			MembershipRequest::fail('throttled');
+			return;
+		}
+
+		// L'heure et l'adresse du formulaire, que le renvoi lit avant toute demande : quel que soit le sort
+		// de l'adresse ci-dessous, il refuse de la même façon (`checkResend()`).
+		\session\SessionLib::set(self::getSessionKeySentAt($e['amap']), \Clock::timestamp());
+		\session\SessionLib::set(self::getSessionKeyEmail($e['amap']), $e['email']);
 
 		if($e->isEmailProvedBy($e['eUser'])) {
 			self::createProved($e);
@@ -215,42 +375,59 @@ class MembershipRequestLib extends MembershipRequestCrud {
 		// et une réponse qui changerait dirait « cette adresse est connue ici » à qui en essaierait une
 		// liste. La session prend la demande de l'adresse, pour que « Renvoyer l'e-mail » ne vise jamais
 		// que l'adresse que la page affiche.
-		$eMembershipRequestWaiting = self::getWaitingByEmail($e['amap'], $e['eConfiguration'], $e['email']);
+		MembershipRequest::model()->beginTransaction();
 
-		if($eMembershipRequestWaiting->notEmpty()) {
+			// Sans demande en attente, le verrou de la file ne tient aucune ligne : celui de l'AMAP
+			// range deux envois simultanés du formulaire l'un derrière l'autre, et le second relit la
+			// demande du premier.
+			DistributionLib::lockAmap($e['amap']);
 
-			// Une demande confirmée est chez le bureau, et un lien encore valable se renvoie tel quel : le
-			// foyer dont le premier e-mail s'est perdu le reçoit de nouveau, sous la même borne que le
-			// bouton de renvoi.
-			if($eMembershipRequestWaiting['confirmedAt'] !== NULL or $eMembershipRequestWaiting->acceptConfirm()) {
+			$eMembershipRequestWaiting = self::lockWaitingByEmail($e['amap'], $e['eConfiguration'], $e['email']);
 
-				\session\SessionLib::set(self::getSessionKey($e['amap']), $eMembershipRequestWaiting['id']);
+			// Une demande confirmée est chez le bureau, et un lien encore valable se renvoie tel quel. Un
+			// lien expiré laisse la place à une demande neuve, qui porte un lien neuf : la purge
+			// effacerait de toute façon l'ancienne.
+			$kept = (
+				$eMembershipRequestWaiting->notEmpty() and
+				($eMembershipRequestWaiting['confirmedAt'] !== NULL or $eMembershipRequestWaiting->acceptConfirm())
+			);
 
-				if($eMembershipRequestWaiting->acceptResend() and $eMembershipRequestWaiting->isResendTooSoon() === FALSE) {
-					self::resend($eMembershipRequestWaiting);
+			if($kept === FALSE) {
+
+				if($eMembershipRequestWaiting->notEmpty()) {
+					self::delete($eMembershipRequestWaiting);
 				}
 
-				return;
+				self::prepareReceived($e);
+
+				$e['token'] = $e->getNewToken();
+				$e['sentAt'] = \Clock::datetime();
+				$e['confirmedAt'] = NULL;
+
+				parent::create($e);
 
 			}
 
-			// Le lien a expiré : la demande que la purge effacera de toute façon laisse la place à une
-			// neuve, qui porte un lien neuf.
-			self::delete($eMembershipRequestWaiting);
+		MembershipRequest::model()->commit();
+
+		// Le foyer dont le premier e-mail s'est perdu le reçoit de nouveau, sous les mêmes bornes que le
+		// bouton de renvoi. Le compte est à part : seule une adresse en attente l'entame, et il avancerait
+		// sinon le refus du bouton, qui la désignerait. Au plafond, rien ne part et rien ne le dit.
+		if($kept) {
+
+			\session\SessionLib::set(self::getSessionKey($e['amap']), $eMembershipRequestWaiting['id']);
+
+			if(
+				$eMembershipRequestWaiting->acceptResend() and
+				$eMembershipRequestWaiting->isResendTooSoon() === FALSE and
+				\user\ThrottleLib::acceptMailResend(self::getResendSubject($e['email'], 'form'))
+			) {
+				self::resend($eMembershipRequestWaiting);
+			}
+
+			return;
 
 		}
-
-		MembershipRequest::model()->beginTransaction();
-
-			self::prepareReceived($e);
-
-			$e['token'] = $e->getNewToken();
-			$e['sentAt'] = \Clock::datetime();
-			$e['confirmedAt'] = NULL;
-
-			parent::create($e);
-
-		MembershipRequest::model()->commit();
 
 		\session\SessionLib::set(self::getSessionKey($e['amap']), $e['id']);
 
@@ -259,13 +436,27 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	}
 
 	/**
+	 * Le poste a-t-il dépassé son plafond d'envois du formulaire. L'envoi compte avant d'être jugé, et se
+	 * juge sur la valeur que rend l'incrément : deux envois simultanés qui liraient le compteur avant de
+	 * l'incrémenter passeraient tous les deux sur la même valeur.
+	 */
+	private static function isThrottled(): bool {
+		return (\user\ThrottleLib::increment(self::THROTTLE_SCOPE, getIp(), self::THROTTLE_WINDOW) > self::THROTTLE_LIMIT_IP);
+	}
+
+	/**
 	 * La demande d'un compte vérifié à sa propre adresse, qui naît confirmée comme après `confirm()`.
 	 *
 	 * Une demande confirmée qui attend déjà à cette adresse est celle que le bureau tranchera : elle
-	 * reste seule, sans second avis au bureau, et la page qui suit l'envoi lit sa confirmation. Une
+	 * reste seule, à sa place dans la file, et prend les réponses de cet envoi (`updateWaiting()`), sans
+	 * second avis au bureau. La page qui suit l'envoi la lit pour dire la modification. Une
 	 * demande non confirmée s'efface au profit de la neuve : le compte prouve la boite, et son lien ne
 	 * servirait plus. C'est l'ordre de `SubscriptionInvitationLib::ask()` : la demande en attente relue
-	 * sous verrou, l'écriture, puis l'avis une fois la transaction validée.
+	 * sous verrou, l'écriture, puis l'avis une fois la transaction validée. L'AMAP se verrouille d'abord,
+	 * comme dans `create()`, pour qu'un envoi de chaque sorte ne s'entrecroise pas.
+	 *
+	 * Le formulaire rouvert sur une demande que le bureau a tranchée depuis n'écrit rien : déposée en
+	 * demande neuve, elle referait une adhésion à qui vient d'en obtenir une.
 	 *
 	 * La session prend la demande confirmée, créée ou gardée, pour que « Renvoyer l'e-mail » ne vise
 	 * jamais une demande antérieure de la session sous une autre adresse.
@@ -277,12 +468,28 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 		MembershipRequest::model()->beginTransaction();
 
+			DistributionLib::lockAmap($e['amap']);
+
 			$eMembershipRequestWaiting = self::lockWaitingByEmail($e['amap'], $e['eConfiguration'], $e['email']);
 
 			$kept = ($eMembershipRequestWaiting->notEmpty() and $eMembershipRequestWaiting['confirmedAt'] !== NULL);
 
-			if($kept) {
+			$answered = (
+				$e['eMembershipRequestWaiting']->notEmpty() and
+				($kept === FALSE or $e['eMembershipRequestWaiting']->is($eMembershipRequestWaiting) === FALSE)
+			);
+
+			if($answered) {
+
+				MembershipRequest::fail('waiting.answered');
+
+			} else if($kept) {
+
+				self::updateWaiting($eMembershipRequestWaiting, $e);
+
 				$e['confirmedAt'] = $eMembershipRequestWaiting['confirmedAt'];
+				$e['eMembershipRequestWaiting'] = $eMembershipRequestWaiting;
+
 			} else {
 
 				if($eMembershipRequestWaiting->notEmpty()) {
@@ -294,6 +501,10 @@ class MembershipRequestLib extends MembershipRequestCrud {
 			}
 
 		MembershipRequest::model()->commit();
+
+		if($answered) {
+			return;
+		}
 
 		\session\SessionLib::set(self::getSessionKey($e['amap']), $kept ? $eMembershipRequestWaiting['id'] : $e['id']);
 
@@ -332,6 +543,54 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 	}
 
+	/**
+	 * Les réponses que le foyer renvoie, écrites sur sa demande en attente. L'adresse, la date et la fiche
+	 * reconnue à la réception n'en font pas partie : c'est la même demande.
+	 *
+	 * Ce que le formulaire n'a pas demandé cette fois garde sa réponse, que le foyer n'a pas retirée : la
+	 * cotisation d'une AMAP devenue complète, le moyen de règlement d'une AMAP qui n'en propose plus, un
+	 * champ que le bureau a fermé, la liste d'attente d'un contrat où une place s'est libérée. La cotisation
+	 * d'une adhésion qui court encore s'efface, elle : le formulaire dit qu'il n'y en a aucune à régler.
+	 */
+	private static function updateWaiting(MembershipRequest $eMembershipRequestWaiting, MembershipRequest $e): void {
+
+		$e['fields'] += array_diff_key($eMembershipRequestWaiting['fields'], array_flip($e['eConfiguration']->getFormFieldsAsked()));
+
+		$contracts = [
+			...($e['contracts'] ?? []),
+			...array_diff($eMembershipRequestWaiting['contracts'] ?? [], $e['cContractFull']->getIds())
+		];
+
+		$e['contracts'] = ($contracts === []) ? NULL : $contracts;
+
+		$properties = ['firstName', 'lastName', 'phone', 'fields', 'contracts'];
+
+		if($e['membershipAsked']) {
+			self::applyAmountAnnounced($e);
+			$properties = [...$properties, 'amount', 'priceName'];
+
+			if($e['eConfiguration']->asksMembershipMethod()) {
+				$properties[] = 'method';
+			}
+
+		} else if($e['eMembershipKept']->notEmpty()) {
+
+			$e['amount'] = NULL;
+			$e['priceName'] = NULL;
+			$e['method'] = new \payment\Method();
+
+			$properties = [...$properties, 'amount', 'priceName', 'method'];
+
+		}
+
+		foreach($properties as $property) {
+			$eMembershipRequestWaiting[$property] = $e[$property];
+		}
+
+		self::update($eMembershipRequestWaiting, $properties);
+
+	}
+
 	/** Le bureau apprend qu'une demande confirmée l'attend, dans la limite du jour. */
 	public static function notifyReceived(MembershipRequest $e): void {
 
@@ -350,9 +609,8 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 */
 	private static function prepareReceived(MembershipRequest $e): void {
 
-		// Le montant est celui du tarif choisi.
 		if($e['membershipAsked']) {
-			$e['amount'] = $e['eConfiguration']['cMembershipPrice']->find(fn(MembershipPrice $eMembershipPrice) => $eMembershipPrice['name'] === $e['priceName'])->first()['amount'];
+			self::applyAmountAnnounced($e);
 		} else {
 			$e['amount'] = NULL;
 			$e['priceName'] = NULL;
@@ -360,6 +618,18 @@ class MembershipRequestLib extends MembershipRequestCrud {
 		}
 
 		$e['customer'] = \selling\CustomerLib::getByEmailAndStructureKept($e['email'], $e['amap']);
+
+	}
+
+	/** Le montant du tarif choisi, que la demande fige avec son nom. */
+	private static function applyAmountAnnounced(MembershipRequest $e): void {
+
+		$e['amount'] = $e['eConfiguration']['cMembershipPrice']->find(fn(MembershipPrice $eMembershipPrice) => $eMembershipPrice['name'] === $e['priceName'])->first()['amount'];
+
+		// Le formulaire poste le moyen coché même quand un tarif gratuit le masque.
+		if($e['amount'] === 0.0) {
+			$e['method'] = new \payment\Method();
+		}
 
 	}
 
@@ -372,25 +642,53 @@ class MembershipRequestLib extends MembershipRequestCrud {
 		return 'amapMembershipRequest'.$eStructure['id'];
 	}
 
-	public static function getSessionKeySubmittedAt(\structure\Structure $eStructure): string {
-		return 'amapMembershipRequestSubmittedAt'.$eStructure['id'];
+	public static function getSessionKeySentAt(\structure\Structure $eStructure): string {
+		return 'amapMembershipRequestSentAt'.$eStructure['id'];
+	}
+
+	public static function getSessionKeyEmail(\structure\Structure $eStructure): string {
+		return 'amapMembershipRequestEmail'.$eStructure['id'];
 	}
 
 	/**
-	 * La minute qui suit le formulaire, tenue par la session et non par `sentAt` : une redemande qui ne
-	 * renvoie rien, sur une demande déjà confirmée, laisse `sentAt` à l'heure du dernier envoi réel, et
-	 * le renvoi doit pourtant répondre comme après une demande neuve.
+	 * Ce que les renvois à une adresse ont en commun, d'une session et d'un collectif à l'autre. Le bouton
+	 * (`button`) et le formulaire reposté (`form`) se comptent à part.
 	 */
-	public static function checkResendAfterSubmit(\structure\Structure $eStructure): void {
+	public static function getResendSubject(string $email, string $gesture): string {
+		return 'amap-membership-'.$gesture.'-'.hash('sha256', mb_strtolower($email));
+	}
 
-		$key = self::getSessionKeySubmittedAt($eStructure);
+	/**
+	 * Le renvoi se juge sur ce que la session a envoyé, avant toute lecture de la demande : une réponse
+	 * qui en dépendrait dirait si l'adresse est connue du collectif, ou déjà confirmée.
+	 *
+	 * La minute court depuis le formulaire, puis depuis chaque renvoi accepté, même quand rien ne part :
+	 * `sentAt` reste, sur une demande confirmée, à l'heure du dernier envoi réel. Le plafond de l'heure
+	 * se compte par adresse, le visiteur qui saisit celle d'un tiers pouvant changer de session.
+	 */
+	public static function checkResend(\structure\Structure $eStructure): void {
+
+		$keySentAt = self::getSessionKeySentAt($eStructure);
+		$keyEmail = self::getSessionKeyEmail($eStructure);
 
 		if(
-			\session\SessionLib::exists($key) and
-			(int)\session\SessionLib::get($key) + MembershipRequest::RESEND_DELAY > \Clock::timestamp()
+			\session\SessionLib::exists($keySentAt) === FALSE or
+			\session\SessionLib::exists($keyEmail) === FALSE
 		) {
-			MembershipRequest::fail('resendTooSoon');
+			return;
 		}
+
+		if((int)\session\SessionLib::get($keySentAt) + MembershipRequest::RESEND_DELAY > \Clock::timestamp()) {
+			MembershipRequest::fail('resendTooSoon');
+			return;
+		}
+
+		if(\user\ThrottleLib::acceptMailResend(self::getResendSubject(\session\SessionLib::get($keyEmail), 'button')) === FALSE) {
+			MembershipRequest::fail('resendThrottled');
+			return;
+		}
+
+		\session\SessionLib::set($keySentAt, \Clock::timestamp());
 
 	}
 
@@ -435,13 +733,13 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	}
 
 	/**
-	 * Le lien se renvoie tel quel : le premier e-mail reste bon, et seul `sentAt` avance. Un renvoi trop
-	 * proche du précédent est refusé, la page grisant déjà le bouton pendant ce temps.
+	 * Le lien se renvoie tel quel : le premier e-mail reste bon, et seul `sentAt` avance. Rien ne part
+	 * dans la minute d'un envoi fait depuis une autre session, et rien ne le dit : un refus désignerait
+	 * l'adresse. Le refus de la minute se juge sur la session (`checkResend()`).
 	 */
 	public static function resend(MembershipRequest $e): void {
 
 		if($e->isResendTooSoon()) {
-			MembershipRequest::fail('resendTooSoon');
 			return;
 		}
 
@@ -505,11 +803,19 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 		foreach($cMembershipRequest as $eMembershipRequest) {
 
-			$eMembershipRequest['eConfiguration'] = $cConfiguration[$eMembershipRequest['amap']['id']];
+			// Une demande en erreur se journalise et laisse effacer les autres : elle revient au passage suivant.
+			\structure\StructureLib::runIsolated(
+				'amap/cron/membership:expire: structure '.$eMembershipRequest['amap']['id'].', membership request '.$eMembershipRequest['id'],
+				function() use($eMembershipRequest, $cConfiguration) {
 
-			if($eMembershipRequest->acceptConfirm() === FALSE) {
-				self::delete($eMembershipRequest);
-			}
+					$eMembershipRequest['eConfiguration'] = $cConfiguration[$eMembershipRequest['amap']['id']];
+
+					if($eMembershipRequest->acceptConfirm() === FALSE) {
+						self::delete($eMembershipRequest);
+					}
+
+				}
+			);
 
 		}
 
@@ -518,7 +824,9 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	/**
 	 * Les demandes faites à l'adresse de ce compte, que son accueil montre : celles qui attendent le
 	 * bureau, puis celles qu'il a acceptées tant que le compte n'est pas rattaché à la fiche du foyer.
-	 * Une demande non confirmée n'en fait pas partie, faute de preuve que l'adresse est celle du compte.
+	 * Un foyer sorti de l'AMAP avant d'y être entré n'a plus rien où entrer, et la retrouve s'il est
+	 * réintégré. Une demande refusée se montre avec sa réponse (`getRefusedShown()`). Une demande non
+	 * confirmée n'en fait pas partie, faute de preuve que l'adresse est celle du compte.
 	 *
 	 * Indexée par AMAP, la plus récente d'un collectif remplace les précédentes.
 	 */
@@ -528,20 +836,80 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 		$cMembershipRequest = MembershipRequest::model()
 			->select([
-				'id', 'status', 'createdAt',
+				'id', 'status', 'createdAt', 'refusedAt', 'refusedReason',
 				'amap' => \structure\StructureElement::getSelection(),
-				'customer' => ['user']
+				'customer' => ['user', 'status']
 			])
 			->whereEmail($eUser['email'])
 			->whereConfirmedAt('!=', NULL)
-			->whereStatus('IN', [MembershipRequest::WAITING, MembershipRequest::ACCEPTED])
 			->sort(['id' => SORT_ASC])
-			->getCollection(index: 'amap');
+			->getCollection();
 
-		return $cMembershipRequest->find(fn(MembershipRequest $e) => (
+		$cMembershipRequestShown = new \Collection();
+		$cMembershipRequestRefused = new \Collection();
+
+		foreach($cMembershipRequest as $eMembershipRequest) {
+
+			$amap = $eMembershipRequest['amap']['id'];
+
+			if($eMembershipRequest['status'] === MembershipRequest::REFUSED) {
+				$cMembershipRequestRefused[$amap] = $eMembershipRequest;
+				continue;
+			}
+
+			$cMembershipRequestShown[$amap] = $eMembershipRequest;
+
+			// La demande qui suit un refus prend sa place
+			if($cMembershipRequestRefused->offsetExists($amap)) {
+				$cMembershipRequestRefused->offsetUnset($amap);
+			}
+
+		}
+
+		$cMembershipRequestShown = $cMembershipRequestShown->find(fn(MembershipRequest $e) => (
 			$e['status'] === MembershipRequest::WAITING or
-			$e['customer']['user']->empty()
+			(
+				$e['customer']['user']->empty() and
+				$e['customer']['status'] === \selling\Customer::ACTIVE
+			)
 		));
+
+		foreach(self::getRefusedShown($eUser, $cMembershipRequestRefused) as $amap => $eMembershipRequest) {
+
+			// Une demande déposée en double se refuse sans rien retirer à celle que le bureau a acceptée
+			if($cMembershipRequestShown->offsetExists($amap) === FALSE) {
+				$cMembershipRequestShown[$amap] = $eMembershipRequest;
+			}
+
+		}
+
+		return $cMembershipRequestShown;
+
+	}
+
+	/** Un refus se montre `REFUSED_DAYS` jours, et plus du tout à qui a rejoint l'AMAP depuis. */
+	private static function getRefusedShown(\user\User $eUser, \Collection $cMembershipRequest): \Collection {
+
+		$shownFrom = date('Y-m-d H:i:s', \Clock::timestamp() - self::REFUSED_DAYS * 86400);
+
+		$cMembershipRequestRecent = $cMembershipRequest->find(fn(MembershipRequest $e) => $e['refusedAt'] >= $shownFrom);
+
+		if($cMembershipRequestRecent->empty()) {
+			return $cMembershipRequestRecent;
+		}
+
+		$cCustomer = \selling\CustomerLib::getByUserAndStructures($eUser, $cMembershipRequestRecent->getColumnCollection('amap'));
+
+		$cMembershipRequestShown = $cMembershipRequestRecent->find(fn(MembershipRequest $e) => (
+			$cCustomer->offsetExists($e['amap']['id']) === FALSE or
+			$cCustomer[$e['amap']['id']]['status'] !== \selling\Customer::ACTIVE
+		));
+
+		foreach($cMembershipRequestShown as $eMembershipRequest) {
+			$eMembershipRequest['eConfiguration'] = $eMembershipRequest['amap']->conf(Configuration::class);
+		}
+
+		return $cMembershipRequestShown;
 
 	}
 
@@ -611,7 +979,25 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	}
 
 	/**
-	 * La même, verrouillée : celle qu'une invitation s'apprête à lier (`SubscriptionInvitationLib::ask()`),
+	 * La demande que ce compte peut modifier au formulaire : celle qui attend le bureau à l'adresse que le
+	 * compte a prouvée (`MembershipRequest::isEmailProvedBy()`). Vide pour un visiteur et pour un compte
+	 * non vérifié, à qui le formulaire montrerait les réponses d'un autre, et vide pour une demande non
+	 * confirmée, que l'envoi remplace (`createProved()`).
+	 */
+	public static function getWaitingByUser(\structure\Structure $eStructure, Configuration $eConfiguration, \user\User $eUser): MembershipRequest {
+
+		if($eUser->empty() or $eUser->isVerified() === FALSE) {
+			return new MembershipRequest();
+		}
+
+		$e = self::getWaitingByEmail($eStructure, $eConfiguration, $eUser['email']);
+
+		return ($e->notEmpty() and $e['confirmedAt'] !== NULL) ? $e : new MembershipRequest();
+
+	}
+
+	/**
+	 * La même que `getWaitingByEmail()`, verrouillée : celle qu'une invitation s'apprête à lier (`SubscriptionInvitationLib::ask()`),
 	 * que le bureau ne doit pas trancher entre la lecture et le lien. Le verrou porte sur ce que l'index
 	 * parcourt, donc sur toute la file en attente du collectif : quelques dizaines de lignes, le temps
 	 * d'une réponse.
@@ -625,6 +1011,21 @@ class MembershipRequestLib extends MembershipRequestCrud {
 		}
 
 		return $e;
+
+	}
+
+	/** Le refus reçu sous cette adresse, tant qu'aucune demande confirmée ne l'a suivi. */
+	public static function getRefusedByEmail(\structure\Structure $eStructure, string $email): MembershipRequest {
+
+		$e = MembershipRequest::model()
+			->select(MembershipRequest::getSelection())
+			->whereAmap($eStructure)
+			->whereEmail($email)
+			->whereConfirmedAt('!=', NULL)
+			->sort(['id' => SORT_DESC])
+			->get();
+
+		return ($e->notEmpty() and $e['status'] === MembershipRequest::REFUSED) ? $e : new MembershipRequest();
 
 	}
 
@@ -644,6 +1045,10 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 * lui et non sur celui que la page a lu à son ouverture : le bureau ne tranche une demande qu'une
 	 * fois, et une invitation ne s'y lie que tant qu'il ne l'a pas fait (`lockWaitingByEmail()`). Dans
 	 * l'ordre des identifiants, pour que deux réponses en lot ne se croisent pas.
+	 *
+	 * Les réponses du foyer s'y relisent aussi, qu'il peut avoir modifiées depuis (`updateWaiting()`) :
+	 * l'adhésion s'écrit sur celles que la demande garde. Le tarif d'une demande sans montant n'en est
+	 * pas une, le bureau vient de le choisir (`getPropertiesAccept()`).
 	 */
 	private static function lockForAnswer(\Collection $cMembershipRequest): void {
 
@@ -653,12 +1058,44 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 		foreach($cMembershipRequestSorted as $eMembershipRequest) {
 
-			$eMembershipRequest['status'] = MembershipRequest::model()
-				->select(['status'])
+			$eMembershipRequestLocked = MembershipRequest::model()
+				->select([
+					'status',
+					'firstName', 'lastName', 'phone', 'fields', 'contracts',
+					'amount', 'priceName', 'method' => ['fqn', 'name']
+				])
 				->whereId($eMembershipRequest)
-				->getForUpdate()['status'];
+				->getForUpdate();
+
+			if($eMembershipRequestLocked['amount'] === NULL) {
+				$eMembershipRequestLocked->offsetUnset('priceName');
+			}
+
+			$eMembershipRequest->merge($eMembershipRequestLocked);
+
+			self::applyMembershipOff($eMembershipRequest['amap']->conf(Configuration::class), $eMembershipRequest);
 
 		}
+
+	}
+
+	/**
+	 * Une demande en attente reçue avec un tarif, dans une AMAP qui a éteint la cotisation depuis : rien n'est plus à
+	 * régler, et la demande se lit comme celle d'une AMAP sans cotisation. La ligne garde ce que le foyer a choisi
+	 * tant que le bureau n'a pas répondu, pour une cotisation rallumée entre-temps.
+	 */
+	private static function applyMembershipOff(Configuration $eConfiguration, MembershipRequest $e): void {
+
+		if(
+			$e['status'] !== MembershipRequest::WAITING or
+			$eConfiguration->hasFeature('membership')
+		) {
+			return;
+		}
+
+		$e['amount'] = NULL;
+		$e['priceName'] = NULL;
+		$e['method'] = new \payment\Method();
 
 	}
 
@@ -687,11 +1124,12 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	/**
 	 * Le collectif a-t-il reçu aujourd'hui tous les avis qu'il recevra.
 	 *
-	 * Le formulaire est la première écriture anonyme du produit et rien ne borne le débit côté web :
-	 * ce que cette borne protège est la boîte du bureau, jamais la porte du formulaire. Au delà du
-	 * plafond, la demande s'écrit toujours et se lit dans le tableau, alors qu'un formulaire qui se
-	 * fermerait refuserait un foyer de bonne foi sans laisser au collectif de quoi le rouvrir. Rien
-	 * n'est donc visible du foyer, et aucun refus n'est levé.
+	 * Le formulaire est la première écriture anonyme du produit, et la porte du formulaire a sa propre
+	 * borne, par poste (`THROTTLE_LIMIT_IP`) : celle-ci protège la boîte du bureau, que des envois
+	 * venus de nombreux postes rempliraient quand même. Au delà de ce plafond du collectif, la demande
+	 * s'écrit toujours et se lit dans le tableau, alors qu'un formulaire qui se fermerait pour tout le
+	 * collectif refuserait un foyer de bonne foi sans laisser au bureau de quoi le rouvrir. Rien n'est
+	 * donc visible du foyer, et aucun refus n'est levé.
 	 */
 	public static function isEmailLimitReached(\structure\Structure $eStructure): bool {
 
@@ -742,9 +1180,14 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 *
 	 * Le tarif retenu est celui de la demande quand il est posé, le premier de la configuration sinon :
 	 * un foyer à qui le formulaire a annoncé 25 € n'est pas facturé 30 € parce que le bureau a changé
-	 * le réglage pendant que sa demande attendait.
+	 * le réglage pendant que sa demande attendait. `$amountRead` est le montant que le panneau a annoncé
+	 * au bureau, NULL quand il n'en annonçait aucun ou qu'il lui faisait choisir le tarif : le foyer qui
+	 * en a choisi un autre depuis (`updateWaiting()`) fait refuser l'acceptation, et le bureau relit
+	 * avant d'accepter. `$periodRead` est la période annoncée, de même (`MembershipRequest::getPeriodRead()`) : une adhésion
+	 * que le bureau enregistre entre-temps la déplace, et la cotisation entière paierait d'autres jours
+	 * que ceux qu'il a lus.
 	 */
-	public static function accept(MembershipRequest $e): void {
+	public static function accept(MembershipRequest $e, ?float $amountRead, ?string $periodRead): void {
 
 		$e->expects(['amap', 'firstName', 'lastName', 'email', 'phone', 'customer', 'contracts', 'amount', 'priceName', 'method', 'eConfiguration']);
 
@@ -754,21 +1197,28 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 		MembershipRequest::model()->beginTransaction();
 
-			// Le verrou des contrats demandés, en première instruction : InnoDB fige l'instantané à la
-			// première lecture, et la liste d'attente relue plus bas ne verrait pas une inscription
-			// directe validée pendant l'attente du verrou (`ContractWaitingLib::create()`). Dans l'ordre
-			// des identifiants, pour que deux acceptations ne se croisent pas.
-			$contracts = ($e['contracts'] === NULL) ? [] : array_map(intval(...), $e['contracts']);
+			// Le verrou de l'AMAP, puis celui des contrats demandés, avant toute lecture : InnoDB fige
+			// l'instantané à la première lecture, et ce qui se relit plus bas ne verrait ni le
+			// renouvellement que le bureau valide pendant l'attente (la date de début de l'adhésion,
+			// `prepareMembership()`), ni une inscription directe sur la liste d'attente
+			// (`ContractWaitingLib::create()`). Les contrats dans l'ordre des identifiants, pour que deux
+			// acceptations ne se croisent pas.
+			DistributionLib::lockAmap($e['amap']);
+
+			// Les contrats sont ceux que la demande garde, que le foyer peut avoir changés depuis l'ouverture
+			// du panneau (`updateWaiting()`). La lecture est verrouillée : elle ne fige pas l'instantané.
+			$contracts = array_map(intval(...), MembershipRequest::model()
+				->select(['contracts'])
+				->whereId($e)
+				->getForUpdate()['contracts'] ?? []);
 			sort($contracts);
 
 			foreach($contracts as $contract) {
-				Contract::model()
-					->whereId($contract)
-					->getForUpdate();
+				Contract::model()->lockForUpdate(new Contract(['id' => $contract]));
 			}
 
-			// La demande ensuite, puis les souscriptions qu'elle fait partager : l'ordre de `ask()`, qui la
-			// verrouille avant la souscription.
+			// La demande en entier ensuite, puis les souscriptions qu'elle fait partager : l'ordre de `ask()`,
+			// qui la verrouille avant la souscription.
 			// Rien n'est encore écrit : la transaction se clôt sans rien défaire, comme dans `ask()`.
 			self::lockForAnswer(new \Collection([$e]));
 
@@ -777,17 +1227,43 @@ class MembershipRequestLib extends MembershipRequestCrud {
 				self::failAnswer($e, 'acceptAccept');
 			}
 
-			// L'adhésion relue sous verrou, que le bureau peut avoir saisie ou annulée depuis l'ouverture du
-			// panneau. Les invitations se relisent sans verrou : `acceptByMembershipRequest()` rejuge
+			// L'adhésion et l'état de la fiche relus sous verrou, que le bureau peut avoir changés depuis
+			// l'ouverture du panneau. Les invitations se relisent sans verrou : `acceptByMembershipRequest()` rejuge
 			// chacune sous celui de sa souscription, et aucune des deux issues n'écrit de seconde adhésion.
-			$e['eMembershipCurrent'] = $e['customer']->notEmpty()
-				? MembershipLib::getCoveringForUpdate($e['amap'], $e['customer'], \Clock::date())
-				: new Membership();
+			$e['eMembershipCurrent'] = new Membership();
+
+			if($e['customer']->notEmpty()) {
+
+				\selling\Customer::model()->reloadForUpdate($e['customer'], ['status', 'user']);
+
+				// Une fiche déjà rattachée à un compte d'une autre adresse n'a plus d'invitation à recevoir
+				$e['hasAccount'] = ($e['hasAccount'] or $e['customer']['user']->notEmpty());
+
+				$e['eMembershipCurrent'] = ($e['customer']['status'] === \selling\Customer::INACTIVE)
+					? MembershipLib::getReturningByCustomers($e['amap'], new \Collection([$e['customer']]))->first() ?? new Membership()
+					: MembershipLib::getCoveringForUpdate($e['amap'], $e['customer'], \Clock::date());
+
+			}
 
 			SubscriptionInvitationLib::fillByMembershipRequests(new \Collection([$e]));
 
+			// Rien n'est encore écrit, comme pour la demande déjà tranchée.
+			if(self::isAmountChanged($e, $amountRead)) {
+				MembershipRequest::model()->commit();
+				MembershipRequest::fail('amount.changed', ['eMembershipRequest' => $e]);
+				$fw->validate();
+			}
+
+			self::fillPeriod($e['eConfiguration'], new \Collection([$e]));
+
+			if(self::isPeriodChanged($e, $periodRead)) {
+				MembershipRequest::model()->commit();
+				MembershipRequest::fail('period.changed', ['eMembershipRequest' => $e]);
+				$fw->validate();
+			}
+
 			// Couverte quand le panneau s'est construit, plus maintenant : le tarif que le bureau n'a pas
-			// eu à choisir manque. Rien n'est encore écrit, comme pour la demande déjà tranchée.
+			// eu à choisir manque.
 			if(
 				$e->isPriceChosenOnAccept($e['eConfiguration']) and
 				$e['priceName'] === NULL
@@ -797,9 +1273,35 @@ class MembershipRequestLib extends MembershipRequestCrud {
 				$fw->validate();
 			}
 
-			$eCustomer = $e['customer']->notEmpty() ? $e['customer'] : self::createCustomer($e);
+			// Lu avant le retour de l'ancien adhérent, dont l'état décide de reprendre son adhésion
+			$covered = $e->isMembershipCovered();
 
-			if($e->isMembershipCovered()) {
+			$phoneNew = $e->getCustomerPhoneNew();
+			$customerKnown = $e['customer']->notEmpty();
+
+			if($customerKnown === FALSE) {
+				$eCustomer = self::createCustomer($e);
+			} else {
+
+				$eCustomer = $e['customer'];
+
+				// L'ancien adhérent revient avec sa fiche (décidé le 2026-12-22), par le geste du bureau, qui
+				// retire aussi les annulations que ses producteurs n'ont pas tranchées. Avant l'adhésion :
+				// la vente de la cotisation n'admet qu'une fiche active.
+				if($eCustomer['status'] === \selling\Customer::INACTIVE) {
+					// L'acceptation de sa demande le prévient déjà.
+					CustomerLib::restore($e['amap'], $eCustomer, notify: FALSE);
+				}
+
+			}
+
+			// Le numéro que la personne vient de donner, sur la fiche que l'AMAP avait déjà
+			if($phoneNew !== NULL) {
+				$eCustomer['phone'] = $phoneNew;
+				\selling\CustomerLib::update($eCustomer, ['phone']);
+			}
+
+			if($covered) {
 				$eMembership = $e['eMembershipCurrent'];
 			} else {
 				$eMembership = self::prepareMembership($e, $eCustomer);
@@ -810,13 +1312,29 @@ class MembershipRequestLib extends MembershipRequestCrud {
 			$e['customer'] = $eCustomer;
 			$e['membership'] = $eMembership;
 
+			$properties = ['status', 'customer', 'membership'];
+
+			// La demande acceptée ne garde pas une cotisation que personne n'a demandée (`applyMembershipOff()`)
+			if($e['eConfiguration']->hasFeature('membership') === FALSE) {
+				array_push($properties, 'amount', 'priceName', 'method');
+			}
+
 			MembershipRequest::model()
-				->select(['status', 'customer', 'membership'])
+				->select($properties)
 				->update($e);
 
 			ContractWaitingLib::createByMembershipRequest($e, $eCustomer);
 
 			SubscriptionInvitationLib::acceptByMembershipRequest($e, $eCustomer);
+
+			// Une fiche neuve a reçu la sienne à sa création (`createCustomer()`)
+			if(
+				$customerKnown and
+				$e['hasAccount'] === FALSE and
+				$fw->ok()
+			) {
+				self::inviteCustomer($e, $eCustomer);
+			}
 
 		// ⚠️ Le cadriciel n'a pas de savepoint : `rollBack()` vide la pile entière, donc ce qu'il
 		// défait est tout l'appel, fiche client et adhésion comprises.
@@ -850,7 +1368,8 @@ class MembershipRequestLib extends MembershipRequestCrud {
 			'firstName' => $e['firstName'],
 			'lastName' => $e['lastName'],
 			'email' => $e['email'],
-			'phone' => $e['phone'],
+			// Une demande reçue avant le contrôle de sa forme peut porter un numéro que la fiche refuse
+			'phone' => MembershipRequest::parsePhone($e['phone']),
 			'deliveryCountry' => $e['amap']['legalCountry']['id'],
 			'invoiceCountry' => $e['amap']['legalCountry']['id']
 		], new \PropertyList('create'));
@@ -860,6 +1379,35 @@ class MembershipRequestLib extends MembershipRequestCrud {
 		\selling\CustomerLib::createForAmap($eCustomer, invite: ($e['hasAccount'] === FALSE));
 
 		return $eCustomer;
+
+	}
+
+	/**
+	 * L'invitation que l'e-mail d'acceptation annonce, pour une fiche que l'AMAP avait déjà et qu'aucun compte ne porte.
+	 * Celle qui court encore à cette adresse est renvoyée : un e-mail de re-souscription peut en porter le lien
+	 * (`SubscriptionLib::getInviteByCustomer()`), qu'une invitation neuve rendrait caduc.
+	 */
+	private static function inviteCustomer(MembershipRequest $e, \selling\Customer $eCustomer): void {
+
+		$eCustomer['structure'] = $e['amap'];
+
+		$eInvite = \selling\CustomerInviteLib::getByCustomer($eCustomer);
+
+		if(
+			$eInvite->notEmpty() and
+			$eInvite['email'] !== NULL and
+			$eInvite->acceptEmail($e['email']) and
+			$eInvite->acceptExpired()
+		) {
+			\structure\InviteLib::resend($eInvite);
+		} else {
+			\structure\InviteLib::create(new \structure\Invite([
+				'structure' => $e['amap'],
+				'type' => \structure\Invite::CUSTOMER,
+				'email' => $e['email'],
+				'eCustomer' => $eCustomer
+			]));
+		}
 
 	}
 
@@ -877,8 +1425,6 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 */
 	private static function prepareMembership(MembershipRequest $e, \selling\Customer $eCustomer): Membership {
 
-		$startAt = MembershipLib::getDefaultStartAt($eCustomer);
-
 		// Une demande reçue sans cotisation prend le tarif que le bureau a choisi en l'acceptant
 		// (`getPropertiesAccept()`), dont `build()` a figé le nom. Le nom suffit à retrouver le montant :
 		// deux tarifs d'une AMAP ne portent jamais le même (`MembershipPrice::name.duplicate`).
@@ -895,8 +1441,8 @@ class MembershipRequestLib extends MembershipRequestCrud {
 			'amount' => $amount,
 			'priceName' => $e['priceName'],
 			'method' => $e['method'],
-			'startAt' => $startAt,
-			'endAt' => MembershipLib::getDefaultEndAt($e['eConfiguration'], $startAt),
+			'startAt' => $e['membershipStartAt'],
+			'endAt' => $e['membershipEndAt'],
 			'status' => Membership::VALID,
 			'source' => Membership::FORM
 		]);
@@ -988,19 +1534,28 @@ class MembershipRequestLib extends MembershipRequestCrud {
 		$cMembershipRequest->sort(['createdAt', 'id']);
 
 		self::fillMembershipCovered($cMembershipRequest->first()['amap'], $cMembershipRequest);
+		self::fillPeriod($eConfiguration, $cMembershipRequest);
+		MembershipLib::fillDroppedByRequests($cMembershipRequest->first()['amap'], $eConfiguration, $cMembershipRequest);
 
 	}
 
 	/**
 	 * Chaque demande du lot, dans l'ordre d'arrivée, par `accept()` : sa transaction, son verrou et ses
 	 * courriels. Une demande tranchée par un autre membre du bureau depuis l'ouverture du panneau lève
-	 * `status.answered`, qui la nomme, avant que le lot écrive. Tranchée pendant la boucle, elle l'arrête
-	 * de même, et les demandes déjà passées restent acceptées, comme les dates déjà annulées d'une
-	 * annulation en lot (arbitrage du 23/11).
+	 * `status.answered`, qui la nomme, avant que le lot écrive, et une demande dont le montant n'est plus
+	 * celui que le panneau annonçait lève `amount.changed`, ou `period.changed` pour sa période. Changée
+	 * pendant la boucle, elle l'arrête de même, et les demandes déjà passées restent acceptées, comme les dates déjà annulées d'une
+	 * annulation en lot (arbitrage du 23/11). Tout autre refus de la boucle se double d'`accept.stopped`,
+	 * qui nomme la demande et compte celles qui sont passées : le bureau en a choisi plusieurs, et le
+	 * refus d'un champ ne dit pas laquelle il concerne.
 	 *
+	 * @param array $amountsRead Le montant annoncé de chaque demande, par id ; une demande sans montant n'y est pas.
+	 * @param array $periodsRead Sa période annoncée, par id ; une demande qui garde son adhésion n'y est pas.
 	 * @return int Le nombre de demandes acceptées.
 	 */
-	public static function acceptCollection(\Collection $cMembershipRequest): int {
+	public static function acceptCollection(\Collection $cMembershipRequest, array $amountsRead, array $periodsRead): int {
+
+		$fw = new \FailWatch();
 
 		// Une lecture verrouillée lit la dernière réponse validée, là où une lecture simple, dans la
 		// transaction d'un appelant, lirait l'instantané qu'elle a figé. Rien n'est encore écrit : la
@@ -1017,15 +1572,72 @@ class MembershipRequestLib extends MembershipRequestCrud {
 				self::failAnswer($eMembershipRequest, 'acceptAccept');
 			}
 
+			if(self::isAmountChanged($eMembershipRequest, $amountsRead[$eMembershipRequest['id']] ?? NULL)) {
+				MembershipRequest::fail('amount.changed', ['eMembershipRequest' => $eMembershipRequest]);
+				$fw->validate();
+			}
+
+			if(self::isPeriodChanged($eMembershipRequest, $periodsRead[$eMembershipRequest['id']] ?? NULL)) {
+				MembershipRequest::fail('period.changed', ['eMembershipRequest' => $eMembershipRequest]);
+				$fw->validate();
+			}
+
 		}
+
+		$accepted = 0;
 
 		foreach($cMembershipRequest as $eMembershipRequest) {
-			self::accept($eMembershipRequest);
+
+			try {
+				self::accept($eMembershipRequest, $amountsRead[$eMembershipRequest['id']] ?? NULL, $periodsRead[$eMembershipRequest['id']] ?? NULL);
+			} catch(\FailAction $action) {
+
+				$fw = $action->getFailWatch();
+
+				if(
+					$fw->has('MembershipRequest::status.answered') === FALSE and
+					$fw->has('MembershipRequest::amount.changed') === FALSE and
+					$fw->has('MembershipRequest::period.changed') === FALSE
+				) {
+					MembershipRequest::fail('accept.stopped', ['eMembershipRequest' => $eMembershipRequest, 'accepted' => $accepted]);
+				}
+
+				throw $action;
+
+			}
+
+			$accepted++;
+
 		}
 
-		return $cMembershipRequest->count();
+		return $accepted;
 
 	}
+
+	/**
+	 * Si l'adhésion s'écrirait à un autre montant que celui que le bureau a lu (décidé le 2026-12-22).
+	 * Une acceptation qui reprend l'adhésion en cours n'en écrit aucun.
+	 */
+	private static function isAmountChanged(MembershipRequest $e, ?float $amountRead): bool {
+
+		return (
+			$e->isMembershipCovered() === FALSE and
+			$e['amount'] !== $amountRead
+		);
+
+	}
+
+	/** La période que l'acceptation écrirait n'est plus celle que le bureau a lue, NULL quand il n'en a lu aucune. */
+	private static function isPeriodChanged(MembershipRequest $e, ?string $periodRead): bool {
+
+		return (
+			$e->isMembershipCovered() === FALSE and
+			$periodRead !== NULL and
+			$e->getPeriodRead() !== $periodRead
+		);
+
+	}
+
 
 	/**
 	 * Comme `acceptCollection()`, par `refuse()` : chaque demande reçoit le même message du bureau.
@@ -1054,6 +1666,19 @@ class MembershipRequestLib extends MembershipRequestCrud {
 		}
 
 		return $cMembershipRequest->count();
+
+	}
+
+	/** Combien de demandes confirmées `getByAmap()` rend dans cet état. */
+	public static function countByAmap(\structure\Structure $eStructure, string $status): int {
+
+		$eStructure->expects(['id']);
+
+		return MembershipRequest::model()
+			->whereAmap($eStructure)
+			->whereStatus($status)
+			->whereConfirmedAt('!=', NULL)
+			->count();
 
 	}
 
@@ -1143,6 +1768,9 @@ class MembershipRequestLib extends MembershipRequestCrud {
 	 * Les demandes comparées sont celles que le bureau voit, en attente ou acceptées : une demande
 	 * refusée ne fait entrer personne. Le nom se compare sans la casse, l'adresse aussi sans la
 	 * ponctuation, que chacun écrit à sa façon ; une adresse vide ne rapproche rien.
+	 *
+	 * Une personne revenue a plusieurs demandes sous une même fiche : elle n'est nommée qu'une fois, par
+	 * celle qui ressemble le plus, la dernière à ressemblance égale.
 	 */
 	public static function fillHouseholds(\structure\Structure $eStructure, \Collection $cMembershipRequest): void {
 
@@ -1164,13 +1792,22 @@ class MembershipRequestLib extends MembershipRequestCrud {
 
 			[$name, $address] = self::getHouseholdKeys($eMembershipRequest);
 
-			$eMembershipRequest['cMembershipRequestHousehold'] = new \Collection();
-			$eMembershipRequest['cMembershipRequestSameName'] = new \Collection();
-			$eMembershipRequest['cMembershipRequestSameAddress'] = new \Collection();
+			// De la plus forte ressemblance à la plus faible
+			$properties = ['cMembershipRequestHousehold', 'cMembershipRequestSameName', 'cMembershipRequestSameAddress'];
+
+			foreach($properties as $property) {
+				$eMembershipRequest[$property] = new \Collection();
+			}
+
+			$named = [];
 
 			foreach($cMembershipRequestCompared as $id => $eMembershipRequestCompared) {
 
-				if($id === $eMembershipRequest['id']) {
+				// La fiche de la personne se dit pour elle-même (`MembershipRequestUi::getHousehold()`), elle ne se compare pas
+				if(
+					$id === $eMembershipRequest['id'] or
+					($eMembershipRequest['customer']->notEmpty() and $eMembershipRequestCompared['customer']->is($eMembershipRequest['customer']))
+				) {
 					continue;
 				}
 
@@ -1180,12 +1817,36 @@ class MembershipRequestLib extends MembershipRequestCrud {
 				$sameAddress = ($address !== NULL and $address === $addressCompared);
 
 				if($sameName and $sameAddress) {
-					$eMembershipRequest['cMembershipRequestHousehold'][$id] = $eMembershipRequestCompared;
+					$rank = 0;
 				} else if($sameName) {
-					$eMembershipRequest['cMembershipRequestSameName'][$id] = $eMembershipRequestCompared;
+					$rank = 1;
 				} else if($sameAddress) {
-					$eMembershipRequest['cMembershipRequestSameAddress'][$id] = $eMembershipRequestCompared;
+					$rank = 2;
+				} else {
+					continue;
 				}
+
+				$eCustomer = $eMembershipRequestCompared['customer'];
+
+				if($eCustomer->notEmpty()) {
+
+					if(isset($named[$eCustomer['id']])) {
+
+						[$rankNamed, $idNamed] = $named[$eCustomer['id']];
+
+						if($rankNamed < $rank) {
+							continue;
+						}
+
+						$eMembershipRequest[$properties[$rankNamed]]->offsetUnset($idNamed);
+
+					}
+
+					$named[$eCustomer['id']] = [$rank, $id];
+
+				}
+
+				$eMembershipRequest[$properties[$rank]][$id] = $eMembershipRequestCompared;
 
 			}
 

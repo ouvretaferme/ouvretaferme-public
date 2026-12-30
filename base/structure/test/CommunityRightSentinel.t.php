@@ -4,7 +4,7 @@ namespace structure;
 /**
  * La déclaration des droits de partage dit-elle encore la vérité du code ?
  *
- * `CommunityRightLib` est le seul endroit du dépôt qui apparie un droit, sa nature, et ce que
+ * `CommunityRightLib` est le seul endroit du dépôt qui apparie un droit et ce que
  * chaque type de groupe en fait. Rien ne rappellera cette table à qui ajoutera un type de groupe
  * de plus, ou renommera une colonne de partage, dans six mois depuis un autre package : d'où cette
  * sentinelle, qui ne vérifie aucun comportement mais un **inventaire**, et échoue en nommant
@@ -59,19 +59,16 @@ class CommunityRightSentinelTest extends \Test {
 	}
 
 	/**
-	 * Aucun régime hors des quatre, aucune nature hors des deux.
+	 * Aucun régime hors des trois.
 	 *
 	 * Une faute de frappe ne lèverait rien : `accepts()` compare à ce qui ouvre, donc un régime
 	 * inconnu ferme le droit sur un écran où on l'attendait, sans message. Ici il est nommé.
 	 */
-	public function testEveryRegimeAndNatureIsDeclared(): void {
+	public function testEveryRegimeIsDeclared(): void {
 
 		$regimes = [CommunityRightLib::ABSENT, CommunityRightLib::IMPOSED, CommunityRightLib::OPTIONAL];
-		$natures = [CommunityRightLib::AUDIENCE, CommunityRightLib::SILENT];
 
 		foreach(CommunityRightLib::RIGHTS as $right => $definition) {
-
-			$this->assertTrue(in_array($definition['nature'], $natures, TRUE), "la nature de ".$right." est déclarée");
 
 			foreach($definition['types'] as $type => $regime) {
 				$this->assertTrue(in_array($regime, $regimes, TRUE), "le régime de ".$right." sur ".$type." est déclaré");
@@ -84,44 +81,18 @@ class CommunityRightSentinelTest extends \Test {
 	/**
 	 * Aucune clé de déclaration hors de celles que le Lib lit.
 	 *
-	 * ⚠️ Une clé mal orthographiée ne lève rien, elle est ignorée : `require` au lieu de `requires`
-	 * rendrait un droit de copie accordable sans la lecture, et `enabled` au lieu de `enabledBy`
-	 * ouvrirait à tous les groupes un droit qui devait attendre son booléen.
+	 * ⚠️ Une clé mal orthographiée ne lève rien, elle est ignorée : `audienceTo` au lieu de
+	 * `audiencesTo` rouvrirait aux producteurs ce que le type leur ferme.
 	 */
 	public function testEveryKeyIsRead(): void {
 
-		$keys = ['nature', 'types', 'audiences', 'requires', 'enabledBy', 'reach', 'imposedTo', 'startWith'];
+		$keys = ['types', 'audiencesTo', 'reach', 'imposedTo', 'startWith', 'uncheckedAtJoin'];
 
 		foreach(CommunityRightLib::RIGHTS as $right => $definition) {
 
 			$unknown = array_diff(array_keys($definition), $keys);
 
 			$this->assertEquals([], array_values($unknown), "le droit ".$right." déclare des clés que personne ne lit : ".implode(', ', $unknown));
-
-		}
-
-	}
-
-	/**
-	 * `audiences` restreint les publics du `set`, sans en inventer et sans les vider.
-	 *
-	 * Vide, le droit disparaîtrait des écrans de réglage sans message, `getAudienceRights()` le
-	 * prenant pour un droit sans public. Sur un droit sans public, la clé ne voudrait rien dire.
-	 */
-	public function testDeclaredAudiencesAreASubsetOfTheSet(): void {
-
-		foreach(CommunityRightLib::RIGHTS as $right => $definition) {
-
-			if(array_key_exists('audiences', $definition) === FALSE) {
-				continue;
-			}
-
-			$this->assertEquals(CommunityRightLib::AUDIENCE, $definition['nature'], "le droit ".$right." déclare des publics et n'en a pas");
-			$this->assertDiffer([], $definition['audiences'], "le droit ".$right." déclare une liste de publics vide");
-
-			$outside = array_diff($definition['audiences'], CommunityRightLib::AUDIENCES);
-
-			$this->assertEquals([], array_values($outside), "le droit ".$right." déclare des publics hors du set : ".implode(', ', $outside));
 
 		}
 
@@ -143,7 +114,7 @@ class CommunityRightSentinelTest extends \Test {
 				$this->assertEquals(CommunityRightLib::IMPOSED, $definition['types'][$type], "le droit ".$right." borne les publics imposés du type ".$type.", qui ne l'impose pas");
 				$this->assertDiffer([], $audiences, "le droit ".$right." n'impose rien au type ".$type);
 
-				$outside = array_diff($audiences, CommunityRightLib::getAudiences($right));
+				$outside = array_diff($audiences, CommunityRightLib::AUDIENCES);
 
 				$this->assertEquals([], array_values($outside), "le droit ".$right." impose au type ".$type." des publics qu'il n'a pas : ".implode(', ', $outside));
 
@@ -192,41 +163,16 @@ class CommunityRightSentinelTest extends \Test {
 	}
 
 	/**
-	 * `requires` pointe un droit déclaré, sans chaîne, qui couvre les publics et les types de l'enfant.
+	 * `uncheckedAtJoin` ne se déclare que sur un type où le droit est au choix.
 	 *
-	 * ⚠️ **Sans chaîne** : l'action ne retire que les enfants directs du droit retiré, et l'écran ne
-	 * verrouille que sur le parent direct. Un petit-enfant resterait accordé sans la lecture.
-	 * **Publics couverts** : un public de l'enfant absent du parent ne s'accorderait jamais, verrouillé
-	 * pour toujours. **Types couverts** : un enfant présent là où son parent est absent serait de même
-	 * inaccordable.
+	 * Imposé, le droit n'est pas sur le formulaire d'entrée et la ferme ne le refuse pas : la clé y ferait croire l'inverse.
 	 */
-	public function testRequiresPointsToAParentThatCoversTheChild(): void {
+	public function testUncheckedAtJoinBoundToOptionalTypes(): void {
 
 		foreach(CommunityRightLib::RIGHTS as $right => $definition) {
 
-			if(array_key_exists('requires', $definition) === FALSE) {
-				continue;
-			}
-
-			$parent = $definition['requires'];
-
-			if(array_key_exists($parent, CommunityRightLib::RIGHTS) === FALSE) {
-				$this->assertFail("le droit ".$right." dépend de ".$parent.", qui n'est pas déclaré");
-				continue;
-			}
-
-			$this->assertFalse(array_key_exists('requires', CommunityRightLib::RIGHTS[$parent]), "le droit ".$right." dépend de ".$parent.", qui dépend lui-même d'un autre droit");
-
-			$uncovered = array_diff(CommunityRightLib::getAudiences($right), CommunityRightLib::getAudiences($parent));
-
-			$this->assertEquals([], array_values($uncovered), "le droit ".$right." a des publics que ".$parent." n'a pas : ".implode(', ', $uncovered));
-
-			foreach($definition['types'] as $type => $regime) {
-
-				if($regime !== CommunityRightLib::ABSENT) {
-					$this->assertDiffer(CommunityRightLib::ABSENT, CommunityRightLib::RIGHTS[$parent]['types'][$type], "le droit ".$right." existe sur ".$type." où ".$parent." est absent");
-				}
-
+			foreach($definition['uncheckedAtJoin'] ?? [] as $type) {
+				$this->assertEquals(CommunityRightLib::OPTIONAL, $definition['types'][$type], "le droit ".$right." s'éteint à l'entrée du type ".$type.", où il n'est pas au choix");
 			}
 
 		}
@@ -234,31 +180,27 @@ class CommunityRightSentinelTest extends \Test {
 	}
 
 	/**
-	 * `enabledBy` pointe un booléen de `Community` qu'aucun formulaire ne construit.
+	 * `audiencesTo` ne se déclare que sur un type où le droit est au choix, et parmi ses publics.
 	 *
-	 * ⚠️ Le booléen se pose à la main en base, groupe par groupe (décidé le 14/09/2026) :
-	 * qu'il entre dans une liste de propriétés du Lib, et un administrateur de groupe ouvrirait lui-même
-	 * ce qu'on lui ouvre.
+	 * Sur un type qui impose le droit ou ne l'a pas, la clé n'est lue qu'en repli de `imposedTo`, et
+	 * laisserait croire à une restriction que `imposedTo` dit déjà. Hors des publics du droit, elle
+	 * proposerait un public que la colonne ne sait pas porter ; vide, le droit n'aurait plus personne
+	 * à qui s'ouvrir sans quitter les écrans de réglage.
 	 */
-	public function testEnabledByIsAnUnbuiltBoolean(): void {
-
-		$properties = [...CommunityLib::getPropertiesCreate(), ...CommunityLib::getPropertiesUpdate()];
+	public function testTypeAudiencesBoundToOptionalTypes(): void {
 
 		foreach(CommunityRightLib::RIGHTS as $right => $definition) {
 
-			if(array_key_exists('enabledBy', $definition) === FALSE) {
-				continue;
+			foreach($definition['audiencesTo'] ?? [] as $type => $audiences) {
+
+				$this->assertEquals(CommunityRightLib::OPTIONAL, $definition['types'][$type], "le droit ".$right." borne les publics du type ".$type.", où il n'est pas au choix");
+				$this->assertDiffer([], $audiences, "le droit ".$right." ne s'ouvre à aucun public sur le type ".$type);
+
+				$outside = array_diff($audiences, CommunityRightLib::AUDIENCES);
+
+				$this->assertEquals([], array_values($outside), "le droit ".$right." ouvre au type ".$type." des publics qu'il n'a pas : ".implode(', ', $outside));
+
 			}
-
-			$column = $definition['enabledBy'];
-
-			if(in_array($column, Community::model()->getProperties(), TRUE) === FALSE) {
-				$this->assertFail("le droit ".$right." attend la colonne ".$column.", absente de Community");
-				continue;
-			}
-
-			$this->assertEquals('bool', Community::model()->getPropertyType($column), "la colonne ".$column." qui ouvre ".$right." est un booléen");
-			$this->assertFalse(in_array($column, $properties, TRUE), "la colonne ".$column." qui ouvre ".$right." ne se construit pas par le Lib");
 
 		}
 
@@ -278,11 +220,7 @@ class CommunityRightSentinelTest extends \Test {
 
 		foreach(['Community' => Community::model(), 'Affiliation' => Affiliation::model()] as $name => $mModule) {
 
-			foreach(CommunityRightLib::RIGHTS as $right => $definition) {
-
-				if($definition['nature'] !== CommunityRightLib::AUDIENCE) {
-					continue;
-				}
+			foreach(array_keys(CommunityRightLib::RIGHTS) as $right) {
 
 				$set = $mModule->getPropertySet($right);
 				sort($set);
@@ -296,49 +234,21 @@ class CommunityRightSentinelTest extends \Test {
 	}
 
 	/**
-	 * Un droit sans public n'a pas de `set`, et un droit à public en a un.
-	 *
-	 * Les deux sens comptent : déclarer `AUDIENCE` sur une colonne booléenne ferait cocher des
-	 * publics qui n'iraient nulle part, et `SILENT` sur un `set` en perdrait la moitié.
-	 */
-	public function testNatureMatchesTheColumnType(): void {
-
-		// ⚠️ `getPropertyType()` et non `getPropertySet()` : la seconde rend `$properties[$x][1]`,
-		// qui n'existe pas sur une colonne booléenne, et lève sur son type de retour plutôt que de
-		// répondre. On demande le type, qui est toujours là.
-		foreach(CommunityRightLib::RIGHTS as $right => $definition) {
-
-			$isSet = (Community::model()->getPropertyType($right) === 'set');
-
-			if($definition['nature'] === CommunityRightLib::AUDIENCE) {
-				$this->assertTrue($isSet, "le droit à public ".$right." est un set sur Community");
-			} else {
-				$this->assertFalse($isSet, "le droit sans public ".$right." n'est pas un set sur Community");
-			}
-
-		}
-
-	}
-
-	/**
 	 * L'exception qui a motivé le lot : la formation impose la production, et la copie aux seuls formateurs.
 	 *
 	 * Elle vivait en dur dans `Structure::hasCommunityShare()`. La déclarer ici ne suffit pas à
 	 * garantir qu'elle n'est pas aussi restée là-bas ; ce que ce cas garde, c'est qu'on ne la
 	 * reprenne pas silencieusement en la passant à `OPTIONAL` un jour de ménage. La copie y était
 	 * absente jusqu'au 27/09/2026 : les étudiants n'en reçoivent toujours rien.
-	 *
-	 * ⚠️ L'élément porte sa ligne `Community` : sans id, `Structure::community()` ne saurait pas où
-	 * la chercher, et un droit qui porte `enabledBy` la lit.
 	 */
 	public function testEducationImposesProductionAndCopyToStaff(): void {
 
-		$eStructureEducation = new Structure(['type' => Structure::COMMUNITY, 'communityType' => Structure::EDUCATION, 'community' => new Community(['hasSellingDuplicate' => FALSE])]);
+		$eStructureEducation = new Structure(['type' => Structure::COMMUNITY, 'communityType' => Structure::EDUCATION]);
 
 		$this->assertEquals(CommunityRightLib::IMPOSED, CommunityRightLib::getRegime($eStructureEducation, 'shareProduction'));
 		$this->assertEquals(CommunityRightLib::IMPOSED, CommunityRightLib::getRegime($eStructureEducation, 'shareProductionExport'));
 		$this->assertEquals([Community::STAFF], CommunityRightLib::getGranted($eStructureEducation, 'shareProductionExport', new \Set()));
-		$this->assertEquals(['shareProduction', 'shareProductionExport', 'shareProductionDuplicate'], CommunityRightLib::getRights($eStructureEducation));
+		$this->assertEquals(['shareProduction', 'shareProductionExport'], CommunityRightLib::getRights($eStructureEducation));
 
 	}
 
@@ -363,7 +273,6 @@ class CommunityRightSentinelTest extends \Test {
 		$eStructureProducer = new Structure(['type' => Structure::PRODUCER, 'communityType' => NULL]);
 
 		$this->assertFalse(CommunityRightLib::accepts($eStructureNetwork, 'shareEverything'));
-		$this->assertEquals([], CommunityRightLib::getAudiences('shareEverything'));
 
 		$this->assertFalse(CommunityRightLib::accepts($eStructureTypeless, 'shareProduction'));
 		$this->assertFalse(CommunityRightLib::accepts($eStructureProducer, 'shareProduction'));

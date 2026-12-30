@@ -1781,88 +1781,10 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 		$this->assertEquals(['received' => FALSE, 'take' => 'offline', 'service' => NULL], $result['atDelay']['settled'], 'au délai, chaque requête a conclu à la coupure');
 		$this->assertEquals('offline', $result['atDelay']['network'], 'la caisse se sait hors ligne');
 		$this->assertTrue(in_array('offline:/caisse/2/vente/12', $result['atDelay']['journal']), 'la vente payée se peint hors ligne');
-		$this->assertFalse(in_array('unlock:/caisse/2/vente/12', $result['atDelay']['journal']), 'le délai ne rend pas le verrou de son lien, que le cadriciel rend de lui-même avant (testLateAnswerKeepsTheNextLock)');
+		$this->assertTrue(in_array('unlock:/caisse/2/vente/12', $result['atDelay']['journal']), 'le délai rend le verrou de son lien');
 
 		$this->assertTrue($result['after']['settled']['late'], 'la requête qui lit sa réponse tardive l\'attend');
 		$this->assertEquals(['renderOk:/late'], array_values(array_filter($result['after']['journal'], fn(string $line): bool => str_starts_with($line, 'renderOk'))), 'les réponses tardives des requêtes bornées ne se rendent pas');
-
-	}
-
-	/**
-	 * Lot G2j : le cadriciel rend le verrou du nœud de lui-même avant le délai, puis encore au délai (Ajax.Query.fetch()).
-	 * Le délai ne libère pas le verrou d'une requête partie depuis du même nœud. Depuis le lot G2m, le navigateur
-	 * abandonne la requête au délai (AJAX_TIMEOUT) : la réponse simulée après lui ne lui parvient plus.
-	 */
-	public function testLateAnswerKeepsTheNextLock(): void {
-
-		$result = $this->evaluate('
-			const locks = {};
-
-			// Le verrou et la réponse du cadriciel : le verrou se rend de lui-même après `hold`, et unlock() vient avant
-			// ok()
-			const Query = class {
-				constructor(node) {
-					this.node = node;
-				}
-				lock() {
-					if(locks[this.node] !== undefined) {
-						throw "LOCK_FAILED";
-					}
-					locks[this.node] = this.name;
-					setTimeout(() => this.unlock(), this.hold);
-				}
-				unlock() {
-					delete locks[this.node];
-				}
-				ok(text, resolve) {
-					resolve(text);
-				}
-				ko(text, reject) {
-					reject(text);
-				}
-				fetch() {
-					this.lock();
-					return new Promise((resolve, reject) => setTimeout(() => {
-						this.unlock();
-						this.ok("{}", resolve, reject);
-					}, this.answer));
-				}
-			};
-
-			const Bounded = Send.getBounded(Query);
-
-			const first = new Bounded("lien");
-			first.name = "première";
-			first.hold = 100;
-			first.answer = 900;
-
-			Send.timeout = 300;
-			first.fetch().catch(() => null);
-
-			sleep(200)
-				.then(() => {
-
-					const second = new Bounded("lien");
-					second.name = "seconde";
-					second.hold = 2000;
-					second.answer = 1200;
-
-					Send.timeout = 5000;
-					second.fetch().catch(() => null);
-
-					const taken = locks.lien;
-
-					return sleep(200).then(() => {
-						const afterDelay = locks.lien ?? null;
-						return sleep(600).then(() => emit({taken: taken, afterDelay: afterDelay, afterLateAnswer: locks.lien ?? null}));
-					});
-
-				});
-		', ['entry' => NULL, 'sales' => []]);
-
-		$this->assertEquals('seconde', $result['taken'], 'le verrou rendu par le cadriciel, la requête suivante le prend');
-		$this->assertEquals('seconde', $result['afterDelay'], 'le délai de la première ne libère pas le verrou de la seconde');
-		$this->assertEquals('seconde', $result['afterLateAnswer'], 'la réponse tardive de la première ne le libère pas non plus');
 
 	}
 
@@ -2234,7 +2156,8 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 	 * vouée à l'échec, qui montrait en dev le bloc d'une réponse illisible et rien au vendeur en production. Sans
 	 * réseau, le geste ne part pas et dit qu'il sera disponible au retour du réseau ; le réseau présumé, il part, et sa
 	 * requête restée sans réponse conclut à la coupure et le dit de même, comme une page 502 de nginx (lot R8). Une
-	 * erreur du serveur se rend toujours.
+	 * erreur du serveur se rend toujours. Le lien dit qu'il attend jusqu'à sa réponse, et un clic que le verrou refuse ne
+	 * le laisse pas l'attendre sans fin.
 	 */
 	public function testServerGestureWaitsForTheNetwork(): void {
 
@@ -2242,6 +2165,7 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 			const shown = [];
 			const fetched = [];
 			const rendered = [];
+			const waiting = new Set();
 
 			// Ajax ramené à son chemin d échec : sans réponse, status reste null
 			class Query {
@@ -2263,6 +2187,9 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 					return Promise.resolve();
 				}
 				fetch() {
+					if(context.locked) {
+						throw "LOCK_FAILED";
+					}
 					fetched.push(this.address);
 					this.status = context.answer;
 					return this.renderKo(context.answer === null ? "" : "<h1>" + context.answer + "</h1>").then(() => Promise.reject());
@@ -2273,10 +2200,16 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 				static isUrlValid(url) {
 					return url.startsWith("/");
 				}
+				follow() {
+					return this.fetch();
+				}
 			}
 
 			context.Ajax = {Query: Query, Navigation: Navigation};
-			context.startWaiter = () => () => null;
+			context.startWaiter = node => {
+				waiting.add(node);
+				return () => waiting.delete(node);
+			};
 			context.Lime = {Alert: {showStaticError: message => shown.push(message)}};
 			context.URL = URL;
 			context.location = {href: "http://www.dev.test/vente/7/marche", pathname: "/vente/7/marche"};
@@ -2325,9 +2258,18 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 
 				results.offlineLink = {journal: click(element(settings), "offline"), ...take()};
 
-				results.onlineLink = {journal: click(element(settings), "online")};
+				results.onlineLink = {journal: click(element(settings), "online"), waiting: [waiting.size]};
 				await sleep(5);
+				results.onlineLink.waiting.push(waiting.size);
 				Object.assign(results.onlineLink, take());
+
+				context.locked = true;
+				try {
+					click(element(settings), "online");
+				} catch(error) {
+					results.lockedLink = {error: error, waiting: waiting.size};
+				}
+				context.locked = false;
 
 				context.answer = 502;
 				results.unreached = {journal: click(element(settings), "online")};
@@ -2370,6 +2312,8 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 		$this->assertEquals([], $result['onlineLink']['rendered'], 'sans réponse, aucun bloc de réponse illisible');
 		$this->assertEquals($message, $result['onlineLink']['shown'], 'sans réponse, le geste dit qu\'il attend le réseau');
 		$this->assertEquals('offline', $result['onlineLink']['network'], 'la requête sans réponse conclut à la coupure');
+		$this->assertEquals([1, 0], $result['onlineLink']['waiting'], 'le lien dit qu\'il attend, jusqu\'à la réponse');
+		$this->assertEquals(['error' => 'LOCK_FAILED', 'waiting' => 0], $result['lockedLink'], 'un clic que le verrou refuse n\'attend aucune réponse');
 
 		$this->assertEquals([], $result['unreached']['rendered'], 'une page 502 de nginx ne se montre pas (lot R8)');
 		$this->assertEquals($message, $result['unreached']['shown'], 'sur une page 502, le geste dit qu\'il attend le réseau');
@@ -5143,8 +5087,8 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 		$template = file_get_contents(LIME_DIRECTORY.'/framework/core/Template.php');
 
 		$this->assertTrue(str_contains($ajax, "\trenderOk(json) {\n\n\t\treturn new Promise(resolve => {"), 'Ajax.Query::renderOk() reçoit la réponse entière et rend une promesse');
-		$this->assertTrue(str_contains($ajax, 'const errors = new Ajax.Instruction(json, this.requestedWith, this.context).render();'), 'la réponse se rend par Ajax.Instruction, construite ainsi');
-		$this->assertTrue(str_contains($ajax, "if(this.json.__redirect) {\n\t\t\tthis.renderRedirect(this.json.__instructions, this.json.__redirect);\n\t\t} else {\n\t\t\tthis.renderInstructions(this.json.__instructions);"), 'sans redirection, Ajax.Instruction ne rend que les instructions');
+		$this->assertTrue(str_contains($ajax, "const instruction = new Ajax.Instruction(json, this.requestedWith, this.context);\n\t\t\tconst errors = instruction.render();"), 'la réponse se rend par Ajax.Instruction, construite ainsi');
+		$this->assertTrue(str_contains($ajax, "if(this.json.__redirect) {\n\t\t\tthis.renderRedirect(this.json.__instructions, this.json.__redirect);\n\t\t} else {\n\n\t\t\tconst rendering = this.renderInstructions(this.json.__instructions);"), 'sans redirection, Ajax.Instruction ne rend que les instructions');
 		$this->assertTrue(str_contains($ajax, '[mode, url, ...data] = redirect;') and str_contains($ajax, '[layer, purgeLayers, success] = data;'), 'un rechargement se lit mode, adresse, couche, purge, message');
 		$this->assertTrue(str_contains($ajax, 'renderInstructions(__instructions)'), 'les instructions de l\'action se rendent à part');
 		$this->assertTrue(str_contains($template, "['ajaxReload', NULL, FALSE, \$purgeLayers, \$success]"), 'ReloadAction écrit un rechargement de page sous cette forme');
@@ -5152,7 +5096,7 @@ class MarketDeviceEngineTest extends MarketDeviceNodeFixtureTest {
 
 		$this->assertTrue(str_contains($lime, "panel.dataset.close === 'reload' ||") and str_contains($lime, "panel.dispatchEvent(new CustomEvent('panelAfterPaint'));"), 'un panneau lit sa fermeture dans data-close et annonce qu\'il est peint');
 
-		foreach(['static pushLayer(element, onPop, pushUrl, backReload) {', 'static popLayer(element) {', 'static getElementsOfLayers() {', 'static purgeLayers() {', 'static internalClose(panel, history = false) {', "case 'layer' :\n\t\t\t\tLime.History.popLayer(panel);", 'return Promise.all(Array.from(buttons, button => this.close(button)));', 'this.closing[button.id] ??= Promise.resolve(Lime.History.popLayer(button))'] as $form) {
+		foreach(['static pushLayer(element, onPop, pushUrl, backReload) {', 'static popLayer(element) {', 'static getElementsOfLayers() {', 'static purgeLayers() {', 'static internalClose(panel, history = false) {', "case 'layer' :\n\t\t\t\treturn Lime.History.popLayer(panel);", 'return Promise.all(Array.from(buttons, button => this.close(button)));', 'this.closing[button.id] ??= Promise.resolve(Lime.History.popLayer(button))'] as $form) {
 			$this->assertTrue(str_contains($lime, $form), 'lime.js garde '.$form);
 		}
 

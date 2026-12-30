@@ -61,12 +61,17 @@ class CsvLib {
 	 * @return array
 	 */
 	public static function parseCsv(string $path, string $separator = ';'): array {
-	    
-		$stream = fopen($path, 'r');
 
-		if($stream === FALSE) {
+		$content = file_get_contents($path);
+
+		if($content === FALSE) {
 			return [];
 		}
+
+		$stream = fopen('php://temp', 'r+');
+
+		fwrite($stream, self::normalizeLineEndings($content));
+		rewind($stream);
 
 		$lines = [];
 
@@ -77,6 +82,22 @@ class CsvLib {
 		fclose($stream);
 
 		return $lines;
+	}
+
+	/**
+	 * Excel's « CSV (Macintosh) » ends its rows with a lone carriage return, that fgetcsv() does not read as a row
+	 * ending. Quoted cells do not count: their line breaks say nothing about how rows end
+	 */
+	public static function normalizeLineEndings(string $content): string {
+
+		$outside = preg_replace('/"[^"]*+"/', '', $content);
+
+		if(str_contains($outside, "\r") and str_contains($outside, "\n") === FALSE) {
+			return str_replace("\r", "\n", $content);
+		}
+
+		return $content;
+
 	}
 
 }

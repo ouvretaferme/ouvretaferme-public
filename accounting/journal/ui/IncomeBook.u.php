@@ -80,7 +80,11 @@ class IncomeBookUi {
 			$cashPending['count'],
 			['amount' => \util\TextUi::money($cashPending['amount']), 'year' => $year]
 		).'</p>';
-		$h .= '<a href="'.\structure\StructureUi::urlCash().'" class="btn btn-outline-primary">'.s("Ouvrir le cahier de caisse").'</a>';
+
+		// Le cahier refuse le rôle qui ne fait qu'analyser la comptabilité, alors que ce livre lui est ouvert
+		if(\structure\Structure::getConnected()->canObserveAccounting()) {
+			$h .= '<a href="'.\structure\StructureUi::urlCash().'" class="btn btn-outline-primary">'.s("Ouvrir le cahier de caisse").'</a>';
+		}
 
 		return \main\DesignUi::getAccentCard('todo', NULL, p("{value} recette du cahier de caisse n'est pas en comptabilité", "{value} recettes du cahier de caisse ne sont pas en comptabilité", $cashPending['count']), $h);
 
@@ -139,6 +143,12 @@ class IncomeBookUi {
 
 		foreach(self::getHeadNotes($year, $section, $book) as $note) {
 			$h .= \main\DesignUi::getCallout('info', $note);
+		}
+
+		if($category === IncomeBookLib::AGRICULTURAL and $book['collectedLater'] !== NULL) {
+			$h .= '<div class="util-block-todo">';
+				$h .= self::getCollectedLater($year, $book['collectedLater'], 'tr-even');
+			$h .= '</div>';
 		}
 
 		if($category === IncomeBookLib::AGRICULTURAL and $eFinancialYearFirstMicro->notEmpty()) {
@@ -311,6 +321,10 @@ class IncomeBookUi {
 			$h .= '<div class="pdf-note">'.$note.'</div>';
 		}
 
+		if($category === IncomeBookLib::AGRICULTURAL and $book['collectedLater'] !== NULL) {
+			$h .= self::getCollectedLater($year, $book['collectedLater'], 'pdf-table-bordered');
+		}
+
 		$h .= '<table class="pdf-table-bordered">';
 
 			$h .= '<thead>';
@@ -395,18 +409,61 @@ class IncomeBookUi {
 				($category === IncomeBookLib::AGRICULTURAL and $book['isReal'] === FALSE)
 			)
 		) {
-			$notes[] = s("Votre comptabilité de {value} est tenue à l'engagement. Les recettes sont datées de leur facture, alors que la déclaration attend les sommes encaissées dans l'année. Une facture de décembre réglée en janvier relève ainsi de l'année suivante.", $year);
+			$notes[] = s("Votre comptabilité de {value} est tenue à l'engagement. Les recettes sont datées de leur facture, alors que vous déclarez les sommes encaissées dans l'année. Une facture de décembre réglée en janvier relève ainsi de l'année suivante.", $year);
 		}
 
 		if($section['missing'] > 0) {
 			$notes[] = p(
-				"{value} recette n'a pas son client ou sa forme de versement. Le micro-BNC demande les deux pour chaque recette, sauf pour un paiement en espèces de moins de 76 €.",
-				"{value} recettes n'ont pas leur client ou leur forme de versement. Le micro-BNC demande les deux pour chaque recette, sauf pour un paiement en espèces de moins de 76 €.",
+				"{value} recette n'a pas son client ou sa forme de versement. Au micro-BNC, les deux sont obligatoires pour chaque recette, sauf pour un paiement en espèces de moins de 76 €.",
+				"{value} recettes n'ont pas leur client ou leur forme de versement. Au micro-BNC, les deux sont obligatoires pour chaque recette, sauf pour un paiement en espèces de moins de 76 €.",
 				$section['missing']
 			);
 		}
 
 		return $notes;
+
+	}
+
+	/** Les ventes de l'année à retirer de la recette agricole, déclarées l'année de leur encaissement (`IncomeBookLib::getCollectedLater()`). */
+	private static function getCollectedLater(int $year, array $collectedLater, string $tableClass): string {
+
+		// Un avoir de l'année remboursé ensuite fait un total négatif
+		$h = '<p><b>'.(($collectedLater['total'] >= 0)
+			? s("Retirez {amount} de ce total avant de le déclarer.", ['amount' => \util\TextUi::money($collectedLater['total'])])
+			: s("Ajoutez {amount} à ce total avant de le déclarer.", ['amount' => \util\TextUi::money(-$collectedLater['total'])])
+		).'</b></p>';
+		$h .= '<p>'.s("Ces ventes de {year} ont été encaissées après le passage au livre des recettes, et comptent dans les recettes de l'année de leur encaissement. Une vente de {year} que votre client n'a pas encore réglée est aussi à retirer.", ['year' => $year]).'</p>';
+
+		$h .= '<table class="'.$tableClass.'">';
+
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Vente").'</th>';
+					$h .= '<th>'.s("Encaissée le").'</th>';
+					$h .= '<th class="text-end">'.s("Montant HT").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			$h .= '<tbody>';
+
+				foreach($collectedLater['payments'] as $payment) {
+					$h .= '<tr>';
+						$h .= '<td>'.encode($payment['eOperation']['description']).'</td>';
+						$h .= '<td>'.\util\DateUi::numeric($payment['paidAt']).'</td>';
+						$h .= '<td class="text-end">'.\util\TextUi::money($payment['amount']).'</td>';
+					$h .= '</tr>';
+				}
+
+				$h .= '<tr class="tr-bold">';
+					$h .= '<td colspan="2">'.s("Total à retirer").'</td>';
+					$h .= '<td class="text-end">'.\util\TextUi::money($collectedLater['total']).'</td>';
+				$h .= '</tr>';
+
+			$h .= '</tbody>';
+
+		$h .= '</table>';
+
+		return $h;
 
 	}
 
@@ -424,14 +481,21 @@ class IncomeBookUi {
 			\financialYear\FinancialYear::ACCRUAL => s("de leur facture"),
 		];
 
-		return s("En {year}, votre comptabilité est tenue {tenureBefore} jusqu'au {date}, puis {tenureAfter}. Les recettes de cette section sont datées {datedBefore} jusqu'à cette date, {datedAfter} ensuite. Régularisez les comptes clients à la date du changement, pour qu'aucune recette ne soit comptée deux fois ni oubliée.", [
+		$arguments = [
 			'year' => $year,
 			'date' => \util\DateUi::numeric($change['date']),
 			'tenureBefore' => $tenures[$change['before']],
 			'tenureAfter' => $tenures[$change['after']],
 			'datedBefore' => $dated[$change['before']],
 			'datedAfter' => $dated[$change['after']],
-		]);
+		];
+
+		// Le PDF est rendu sans personne de connecté (`overview\PdfLib::generateDocument()`) : il dit l'état, sans la consigne
+		if(\structure\Structure::getConnected()->canManageAccounting()) {
+			return s("En {year}, votre comptabilité est tenue {tenureBefore} jusqu'au {date}, puis {tenureAfter}. Les recettes de cette section sont datées {datedBefore} jusqu'à cette date, {datedAfter} ensuite. Régularisez les comptes clients à la date du changement, pour qu'aucune recette ne soit comptée deux fois ni oubliée.", $arguments);
+		}
+
+		return s("En {year}, votre comptabilité est tenue {tenureBefore} jusqu'au {date}, puis {tenureAfter}. Les recettes de cette section sont datées {datedBefore} jusqu'à cette date, {datedAfter} ensuite. Les comptes clients doivent être régularisés à la date du changement, pour qu'aucune recette ne soit comptée deux fois ni oubliée.", $arguments);
 
 	}
 
@@ -452,7 +516,7 @@ class IncomeBookUi {
 				self::getMicroEntrepriseReminder($section['aid']),
 			],
 			IncomeBookLib::AGRICULTURAL => [
-				s("Ce total compte les ventes (comptes 70 à 708), les aides, subventions d'exploitation et le remboursement forfaitaire de TVA (74, hors subventions d'équipement du 747), les ristournes des coopératives (754) et les indemnités d'assurance (7587)."),
+				s("Ce total comprend les ventes (comptes 70 à 708), les aides, subventions d'exploitation et le remboursement forfaitaire de TVA (74, hors subventions d'équipement du 747), les ristournes des coopératives (754) et les indemnités d'assurance (7587)."),
 			],
 			\account\Account::COMMERCIAL_FURNISHED_CLASSIFIED => [
 				s("Si la MSA ne prélève pas les cotisations sur ces locations, la case est 5NG (5OG pour le déclarant 2, 5PG pour une personne à charge)."),
@@ -495,10 +559,10 @@ class IncomeBookUi {
 
 		// Sans aide, il n'y a rien à retirer avant de reporter le total
 		if($aid === 0.0) {
-			return s("Ce total compte les ventes (comptes 70 à 708, rabais du 709 déduits), les aides et subventions d'exploitation (74, hors 747), les ristournes (754) et les indemnités d'assurance (7587).");
+			return s("Ce total comprend les ventes (comptes 70 à 708, rabais du 709 déduits), les aides et subventions d'exploitation (74, hors 747), les ristournes (754) et les indemnités d'assurance (7587).");
 		}
 
-		return s("Ce total compte les ventes (comptes 70 à 708, rabais du 709 déduits), les aides et subventions d'exploitation (74, hors 747), les ristournes (754) et les indemnités d'assurance (7587), dont {amount} hors ventes. Au micro-BIC, retirez cette part avant de reporter le total et de le comparer au seuil. Au micro-BNC, une subvention reste une recette.", ['amount' => \util\TextUi::money($aid)]);
+		return s("Ce total comprend les ventes (comptes 70 à 708, rabais du 709 déduits), les aides et subventions d'exploitation (74, hors 747), les ristournes (754) et les indemnités d'assurance (7587), dont {amount} hors ventes. Au micro-BIC, retirez cette part avant de reporter le total et de le comparer au seuil. Au micro-BNC, une subvention reste une recette.", ['amount' => \util\TextUi::money($aid)]);
 
 	}
 
@@ -627,6 +691,11 @@ class IncomeBookUi {
 
 	}
 
+	/** La première colonne de l'archive pour une vente à retirer de la recette agricole (`IncomeBookLib::getCollectedLater()`). */
+	public static function getCollectedLaterName(int $year): string {
+		return s("Vente de {value} encaissée ensuite, à retirer des recettes agricoles", $year);
+	}
+
 	public static function getCategoryName(string $category): string {
 
 		if($category === IncomeBookLib::AGRICULTURAL) {
@@ -634,7 +703,7 @@ class IncomeBookUi {
 		}
 
 		if($category === IncomeBookLib::MICRO_ENTREPRISE) {
-			return s("Recettes");
+			return s("Micro-entreprise");
 		}
 
 		return \account\AccountUi::p('incomeCategory')->values[$category];

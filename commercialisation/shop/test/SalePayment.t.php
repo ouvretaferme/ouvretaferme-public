@@ -52,5 +52,41 @@ class SalePaymentTest extends ShopPageFixtureTest {
 
 	}
 
+	/**
+	 * Le montant change après la lecture de la page : le client a choisi sur l'ancien, que la cagnotte paierait. Il
+	 * revient au choix du règlement, quel que soit le moyen.
+	 */
+	public function testAmountChangedReturnsToChoice(): void {
+
+		$eShop = $this->createShop();
+		$eDate = $this->createDate($eShop, 3);
+
+		foreach([NULL, \payment\MethodLib::TRANSFER, \payment\MethodLib::WALLET] as $payment) {
+
+			$label = ($payment ?? 'sur place');
+
+			$eSale = $this->createSale($eShop, $eDate, \selling\Sale::BASKET);
+
+			// Écriture directe : une cagnotte qui couvre la commande, que seul un rechargement payé pose
+			\selling\Customer::model()->update($eSale['customer'], ['wallet' => 100.0]);
+
+			$eSaleReference = $this->getSaleReference($eShop, $eDate, $eSale);
+
+			// Sans SaleLib::update() : l'écriture pose ce qu'une autre requête a validé, pas le chemin qui l'a validé
+			\selling\Sale::model()->update(new \selling\Sale(['id' => $eSale['id']]), ['priceIncludingVat' => 15.0]);
+
+			$this->assertEquals(ShopUi::paymentUrl($eSaleReference['shop'], $eSaleReference['shopDate'], $eSaleReference), SaleLib::createPayment($payment, $eSaleReference), 'le client revient au choix du règlement ('.$label.')');
+			$this->assertEquals(\selling\Sale::BASKET, \selling\SaleLib::getById($eSale['id'])['preparationStatus'], 'la commande reste au panier ('.$label.')');
+			$this->assertEquals(0, \payment\PaymentTransactionLib::getAll($eSale)->count(), 'aucun règlement n\'est créé ('.$label.')');
+			$this->assertEquals(100.0, \selling\CustomerLib::getById($eSale['customer']['id'])['wallet'], 'la cagnotte n\'est pas débitée ('.$label.')');
+
+			SaleLib::createPayment($payment, $this->getSaleReference($eShop, $eDate, $eSale));
+
+			$this->assertEquals(\selling\Sale::CONFIRMED, \selling\SaleLib::getById($eSale['id'])['preparationStatus'], 'témoin : choisi sur le nouveau montant, le règlement confirme la commande ('.$label.')');
+
+		}
+
+	}
+
 }
 ?>

@@ -7,10 +7,6 @@ class StructureObserverLib {
 		ConfigurationLib::createForStructure($eStructure);
 	}
 
-	public static function getDuplicateCounts(\structure\Structure $eStructure): array {
-		return SchoolLib::getDuplicateCounts($eStructure);
-	}
-
 	public static function getDemoModulesExclude(): array {
 
 		return [

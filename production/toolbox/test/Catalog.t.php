@@ -326,6 +326,26 @@ class CatalogTest extends \dev\TransactionTest {
 
 	}
 
+	/** Une AMM accentuée ou trop longue est inconnue, sans erreur de la base : ni fiche au catalogue, ni produit choisi à la création d'un matériel. */
+	public function testAmmOutOfCatalog(): void {
+
+		$eStructure = $this->getStructure();
+		$ePhyto = $this->createProducts('Cible de test '.uniqid())['soufreA'];
+
+		$read = fn(string $amm) => [
+			\reference\PhytoLib::getByAmm($amm)['id'] ?? NULL,
+			CatalogLib::getProduct($eStructure, $amm, new \reference\Plant())['id'] ?? NULL,
+			\work\ToolLib::getNewTool($eStructure, 'phyto', $amm)['ePhyto']['id'] ?? NULL,
+		];
+
+		$this->assertEquals([$ePhyto['id'], $ePhyto['id'], $ePhyto['id']], $read($ePhyto['amm']), 'le produit du catalogue se lit par son AMM');
+
+		foreach(['INCONNUE', 'é', $ePhyto['amm'].'é', str_repeat('1', 51), ''] as $amm) {
+			$this->assertEquals([NULL, NULL, NULL], $read($amm), json_encode($amm, JSON_UNESCAPED_UNICODE));
+		}
+
+	}
+
 	/**
 	 * Les deux choix du bio se changent d'un clic, à chaque entrée du catalogue : chaque lien porte sa valeur et garde
 	 * les critères posés, et seul le choix en cours est marqué. Les critères sont relus par l'adresse du lien.
@@ -705,7 +725,12 @@ class CatalogTest extends \dev\TransactionTest {
 		$this->assertEquals(NULL, \reference\PhytoUsageLib::getCropPlant('Cultures légumières'), 'une culture qui réunit sans désigner');
 		$this->assertEquals(NULL, \reference\PhytoUsageLib::getCropPlant('Traitements généraux'));
 		$this->assertEquals('ble', \reference\PhytoUsageLib::getCropPlant('Blé'), 'hors du référentiel, mais dessiné');
-		$this->assertEquals(NULL, \reference\PhytoUsageLib::getCropPlant('Rosier'), 'ni dans le référentiel ni dessiné');
+		$this->assertEquals('rose', \reference\PhytoUsageLib::getCropPlant('Rosier'), 'entrée au référentiel le 2026-12-27');
+		$this->assertEquals('noisette', \reference\PhytoUsageLib::getCropPlant('Noisetier'), 'entrée au référentiel le 2026-12-28');
+		$this->assertEquals(NULL, \reference\PhytoUsageLib::getCropPlant('Légumineuses potagères (sèches)'), 'la culture réunit aussi la lentille et le haricot sec');
+		$this->assertEquals('tabac', \reference\PhytoUsageLib::getCropPlant('Tabac'), 'entré au référentiel le 2026-12-29');
+		$this->assertEquals('carotte', \reference\PhytoUsageLib::getCropPlant('Carotte'), 'le persil tubéreux ne prend pas la place de la carotte');
+		$this->assertEquals(NULL, \reference\PhytoUsageLib::getCropPlant('Riz'), 'ni dans le référentiel ni dessiné');
 
 		$missing = array_diff(\reference\PhytoUsageLib::CROPS_GROUPS, array_keys(\reference\PhytoUsageLib::CROPS));
 		$this->assertEquals([], $missing, 'CROPS_GROUPS nomme une culture absente de CROPS : '.implode(', ', $missing));

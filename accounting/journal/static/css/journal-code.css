@@ -1,16 +1,12 @@
-.journal-code-container {
-	background-color: var(--primary);
-	color: white !important;
-	border-radius: var(--radius);
-	padding: 0.5rem 0.75rem;
+/* Un journal se reconnait à sa couleur pleine, partout où il s'affiche. \util\ColorUi::getSolidStyle() calcule le fond et
+   l'encre. */
+.journal-code:not(.badge-outline) {
+	background-color: var(--badge-solid, var(--secondary));
+	color: var(--badge-solid-ink, var(--solid-ink));
 }
 
-/* Dans le libellé d'une case, la pastille suit le texte dans un même flux, et un nom trop long revient
-   sous le libellé au lieu de se replier contre son propre bord. En bloc en ligne, son remplissage
-   vertical agrandit la ligne au lieu de chevaucher la ligne voisine ; c'est pourquoi la case se pose
-   sur la ligne de base (util-checkbox-baseline). */
-.util-checkbox-baseline .journal-code-container {
-	display: inline-block;
+.journal-code[href]:not(.badge-outline):not(.btn-readonly) {
+	border-color: var(--badge-solid, var(--secondary));
 }
 
 /* Au téléphone, chaque colonne d'un journal est un réglage qu'on change sur place : le rang s'empile au

@@ -266,9 +266,13 @@ class Line extends LineElement {
 
 		// Vidée sur une ligne existante, la TVA revient au calcul (`LineLib::update()`)
 		$l->property('vatAmount')
-			->addAfterCheck('required', function(?float $vatAmount): bool {
+			->addAfterCheck('required', function(?float $vatAmount, \PropertyList $l): bool {
 
-				return ($vatAmount !== NULL or $this->isOrder() or $this->exists());
+				if($vatAmount !== NULL or $this->isOrder() or $this->exists()) {
+					return TRUE;
+				}
+
+				return ($l->isBuilt('amountIncludingVat') and LineLib::acceptCreateWithoutVat($this));
 
 			})
 			->addAfterCheck('amount', function(?float $vatAmount, \PropertyList $l): bool {

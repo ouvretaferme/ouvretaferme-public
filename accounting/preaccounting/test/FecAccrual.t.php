@@ -241,8 +241,8 @@ class FecAccrualTest extends FecFixtureTest {
 		$aggregated = $this->aggregateFec($lines);
 
 		$this->assertTrue(count($lines) > 0, $label.' : la pièce du règlement existe');
-		$this->assertEquals([date('Ymd')], array_values(array_unique(array_column($lines, FecLib::FEC_COLUMN_DATE))), $label.' : la pièce du règlement est datée du mouvement');
-		$this->assertEquals([date('Ymd')], array_values(array_unique(array_column($lines, FecLib::FEC_COLUMN_PAYMENT_DATE))), $label.' : et porte sa date de règlement');
+		$this->assertEquals([\Clock::format('Ymd')], array_values(array_unique(array_column($lines, FecLib::FEC_COLUMN_DATE))), $label.' : la pièce du règlement est datée du mouvement');
+		$this->assertEquals([\Clock::format('Ymd')], array_values(array_unique(array_column($lines, FecLib::FEC_COLUMN_PAYMENT_DATE))), $label.' : et porte sa date de règlement');
 
 		$this->assertEquals($paid, $this->sumFromClass($aggregated, \account\AccountSetting::BANK_ACCOUNT_CLASS), $label.' : la banque au débit du réglé');
 		$this->assertEquals(-$paid, $this->sumFromClass($aggregated, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS), $label.' : le client soldé du réglé');

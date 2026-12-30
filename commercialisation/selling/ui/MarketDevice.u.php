@@ -119,8 +119,8 @@ class MarketDeviceUi {
 		self::addEngine();
 		\Asset::js('selling', 'marketDeviceLogout.js');
 
-		$waitingOne = p("Une vente de cet appareil n'est pas encore envoyée. Elle reste sur cet appareil et partira à votre prochaine connexion depuis celui-ci. Vous déconnecter quand même ?", "{value} ventes de cet appareil ne sont pas encore envoyées. Elles restent sur cet appareil et partiront à votre prochaine connexion depuis celui-ci. Vous déconnecter quand même ?", 1);
-		$waitingMany = p("Une vente de cet appareil n'est pas encore envoyée. Elle reste sur cet appareil et partira à votre prochaine connexion depuis celui-ci. Vous déconnecter quand même ?", "{value} ventes de cet appareil ne sont pas encore envoyées. Elles restent sur cet appareil et partiront à votre prochaine connexion depuis celui-ci. Vous déconnecter quand même ?", 2, ['value' => '{value}']);
+		$waitingOne = p("Une vente de cet appareil n'est pas encore envoyée. Elle partira à votre prochaine connexion sur cet appareil. Vous déconnecter quand même ?", "{value} ventes de cet appareil ne sont pas encore envoyées. Elles partiront à votre prochaine connexion sur cet appareil. Vous déconnecter quand même ?", 1);
+		$waitingMany = p("Une vente de cet appareil n'est pas encore envoyée. Elle partira à votre prochaine connexion sur cet appareil. Vous déconnecter quand même ?", "{value} ventes de cet appareil ne sont pas encore envoyées. Elles partiront à votre prochaine connexion sur cet appareil. Vous déconnecter quand même ?", 2, ['value' => '{value}']);
 
 		return '<span class="hide" id="market-device-logout" data-user="'.$eUser['id'].'" data-send-timeout="'.MarketDeviceLib::SEND_TIMEOUT.'" data-waiting-one="'.encode($waitingOne).'" data-waiting-many="'.encode($waitingMany).'" onrender="SellingMarketDeviceLogout.touch(this)"></span>';
 
@@ -327,11 +327,11 @@ class MarketDeviceUi {
 		// En ligne, la marque mène à la page Postes de caisse, où l'appareil montre son poste (SellingMarketDevice.showOwn())
 		$urlDevices = SaleUi::urlMarketPage($eSaleMarket, 'postes');
 
-		$h = ' <span id="market-device-mark" data-structure="'.$eSaleMarket['structure']['id'].'" data-market="'.$eSaleMarket['id'].'" data-user="'.$eUser['id'].'" data-version="'.encode($version).'" data-market-url="'.SaleUi::urlMarketDevice($eSaleMarket).'" data-send-timeout="'.MarketDeviceLib::SEND_TIMEOUT.'" '.(($terminalCharge === NULL) ? '' : 'data-charge-route="'.encode($terminalCharge['route']).'" data-charge-unreached="'.encode(json_encode($terminalCharge['unreached'])).'" ').($session ? 'data-share-drafts="'.SellingSetting::MARKET_DEVICE_DRAFTS.'" ' : '').(($session and $eSaleMarket->isMarketSelling()) ? 'data-selling ' : '').(($session and $eSaleMarket->isMarketClosed()) ? 'data-closed ' : '').($eSaleMarket->acceptMarketOffline() ? 'data-offline ' : '').attrs($this->getReturnMessages()).' onrender="SellingMarketDeviceSend.readTimeout(this); SellingMarketDeviceCharge.readTerminal(this); SellingMarketDevice.resume()">';
+		$h = ' <span id="market-device-mark" data-structure="'.$eSaleMarket['structure']['id'].'" data-market="'.$eSaleMarket['id'].'" data-user="'.$eUser['id'].'" data-version="'.encode($version).'" data-market-url="'.SaleUi::urlMarketDevice($eSaleMarket).'" data-send-timeout="'.MarketDeviceLib::SEND_TIMEOUT.'" '.(($terminalCharge === NULL) ? '' : 'data-charge-route="'.encode($terminalCharge['route']).'" data-charge-timeout="'.MarketDeviceLib::CHARGE_TIMEOUT.'" data-charge-unreached="'.encode(json_encode($terminalCharge['unreached'])).'" ').($session ? 'data-share-drafts="'.SellingSetting::MARKET_DEVICE_DRAFTS.'" ' : '').(($session and $eSaleMarket->isMarketSelling()) ? 'data-selling ' : '').(($session and $eSaleMarket->isMarketClosed()) ? 'data-closed ' : '').($eSaleMarket->acceptMarketOffline() ? 'data-offline ' : '').attrs($this->getReturnMessages($eSaleMarket, $urlDevices)).' onrender="SellingMarketDeviceSend.readTimeout(this); SellingMarketDeviceCharge.readTerminal(this); SellingMarketDevice.resume()">';
 			$h .= '<a href="'.$urlDevices.'" class="hide btn btn-badge btn-sm badge bg-white color-secondary" data-market-device-state="open">'.\Asset::icon('cloud-check').' '.s("Poste de caisse ouvert").(($eSaleMarket['marketDevicesOpen'] >= 2) ? ' '.\main\DesignUi::getCounter($eSaleMarket['marketDevicesOpen']) : '').'</a>';
 			$h .= '<a href="'.$urlDevices.'" class="hide btn btn-badge btn-sm badge badge-warning" data-market-device-state="offline">'.\Asset::icon('wifi-off').' '.s("Hors ligne").'</a>';
 			$h .= '<a href="'.$urlDevices.'" class="hide btn btn-badge btn-sm badge badge-warning" data-market-device-state="queued">'.\Asset::icon('wifi-off').' <span data-market-device-waiting="'.encode(s("Hors ligne · {value} à envoyer", ['value' => '{value}'])).'"></span></a>';
-			$h .= '<a href="'.$urlDevices.'" class="hide btn btn-badge btn-sm badge bg-white color-secondary" data-market-device-state="sending">'.\Asset::icon('arrow-repeat').' <span data-market-device-waiting="'.encode(s("Envoi · {value} à envoyer", ['value' => '{value}'])).'"></span></a>';
+			$h .= '<a href="'.$urlDevices.'" class="hide btn btn-badge btn-sm badge bg-white color-secondary" data-market-device-state="sending">'.\Asset::icon('arrow-repeat').' <span data-market-device-waiting="'.encode(s("{value} en cours d'envoi", ['value' => '{value}'])).'"></span></a>';
 			$h .= '<a href="'.$urlDevices.'" class="hide btn btn-badge btn-sm badge bg-white color-secondary" data-market-device-state="terminal">'.\Asset::icon('hourglass-split').' <span data-market-device-waiting="'.encode(s("Attente de {provider} · {value} à envoyer", ['provider' => \payment\TerminalUi::getName(), 'value' => '{value}'])).'"></span></a>';
 			$h .= '<a class="hide btn btn-badge btn-sm badge bg-white color-secondary" data-market-device-state="returning">'.\Asset::icon('arrow-repeat').' '.s("Fermeture demandée").'</a>';
 			$h .= '<a class="hide btn btn-badge btn-readonly btn-sm badge badge-warning" data-market-device-state="closing">'.\Asset::icon('wifi-off').' '.s("Hors ligne · fermeture demandée").'</a>';
@@ -342,7 +342,7 @@ class MarketDeviceUi {
 			$h .= '<a class="hide btn btn-badge btn-readonly btn-sm badge badge-danger" data-market-device-state="denied">'.\Asset::icon('person-lock').' '.s("Accès aux ventes retiré").'</a>';
 			$h .= '<a class="hide btn btn-badge btn-readonly btn-sm badge badge-danger" data-market-device-state="deniedQueued">'.\Asset::icon('person-lock').' <span data-market-device-waiting="'.encode(s("Accès aux ventes retiré · {value} à envoyer", ['value' => '{value}'])).'"></span></a>';
 			$h .= '<a href="/user/log:form?redirect='.urlencode(SaleUi::urlMarketDevice($eSaleMarket)).'" data-ajax-navigation="never" class="hide btn btn-badge btn-sm badge badge-warning" data-market-device-state="returnLogin">'.\Asset::icon('person-lock').' '.s("Me reconnecter · fermeture demandée").'</a>';
-			$h .= '<template data-market-device-panel data-title="'.encode(self::getDeviceTitle()).'">'.$this->getDeviceBody($eUser).'</template>';
+			$h .= '<template data-market-device-panel data-title="'.encode(self::getDeviceTitle()).'">'.$this->getDeviceBody($eUser, $urlDevices).'</template>';
 			$h .= $this->getOfflinePages();
 		$h .= '</span>';
 
@@ -361,7 +361,7 @@ class MarketDeviceUi {
 
 		$pages = [
 			'items' => [s("Les articles reviennent avec le réseau"), s("Vous pouvez continuer à vendre.")],
-			'sales' => [s("Les ventes du marché reviennent avec le réseau"), s("Celles de cet appareil restent dans la liste des ventes.")],
+			'sales' => [s("Les ventes du marché reviennent avec le réseau"), s("Vous pouvez continuer à vendre.")],
 			'settings' => [s("Les réglages reviennent avec le réseau"), s("Vous pouvez continuer à vendre.")],
 			'postes' => [s("Les postes de caisse reviennent avec le réseau"), s("Vous pouvez continuer à vendre.")],
 			'sale' => [s("Le détail de cette vente revient avec le réseau"), s("Vous pouvez continuer à vendre.")],
@@ -373,7 +373,7 @@ class MarketDeviceUi {
 			$h .= '<template data-market-device-offline-page="'.$page.'">'.\main\DesignUi::getBlockEmpty($title, $text, $back).'</template>';
 		}
 
-		$h .= '<template data-market-device-offline-page="close" data-title="'.encode(s("Clôturer la caisse")).'">'.\main\DesignUi::getBlockEmpty(s("Le marché se clôture avec le réseau"), s("Vous pouvez continuer à vendre.")).'</template>';
+		$h .= '<template data-market-device-offline-page="close" data-title="'.encode(s("Clôturer la caisse")).'">'.\main\DesignUi::getBlockEmpty(s("Vous pourrez clôturer la caisse au retour du réseau"), s("Vous pouvez continuer à vendre.")).'</template>';
 
 		return $h;
 
@@ -441,7 +441,7 @@ class MarketDeviceUi {
 		$title = s("Ouvrez un poste de caisse sur cet appareil");
 		$text = $eSaleMarket->acceptMarketOffline() ?
 			s("Les ventes de cet appareil seront à votre nom. Il encaisse même si le réseau coupe pendant le marché.") :
-			s("Les ventes de cet appareil seront à votre nom. Sans réseau, les ventes ne peuvent pas être payées.");
+			s("Les ventes de cet appareil seront à votre nom. Sans réseau, vous ne pourrez pas les encaisser.");
 		$take = '<a class="btn" onclick="SellingMarketDevice.take(this)">'.\Asset::icon('cash-register').' '.s("Ouvrir un poste de caisse").'</a>';
 
 		$h = '<div class="market-default-info hide" '.self::getShown('load').'>';
@@ -489,11 +489,6 @@ class MarketDeviceUi {
 		return 'data-market-device-shown="'.$states.'" onrender="SellingMarketDevice.showScreen(this)"';
 	}
 
-	/** L'inverse de getShown() : ce qui se montre, une fois le poste relu, hors des états nommés. */
-	public static function getShownNot(string $states): string {
-		return self::getShown($states).' data-market-device-shown-not="1"';
-	}
-
 	/**
 	 * Le panneau qui charge la caisse sur l'appareil, ouvert depuis la liste des ventes. « Nouvelle vente » y mène
 	 * aussi depuis le JS, qui écrit la même adresse (SellingMarketDevice, marketDevice.js).
@@ -534,7 +529,7 @@ class MarketDeviceUi {
 		// La feuille des tickets ne se pose pas sur l'écran de la caisse, dont elle changerait l'impression : seul le
 		// ticket imprimé sans réseau la lie, depuis le cache
 		$assets = [
-			\Asset::directory('util').'/lib/bootstrap-icons-1.13.1.svg',
+			\Asset::getSpritePath(),
 			\Asset::getCssPath('selling', 'pdf.css')
 		];
 
@@ -544,8 +539,8 @@ class MarketDeviceUi {
 		// Ce que la coquille montre quand elle ne peut rien rouvrir
 		$h .= '<div class="market-device-unavailable hide" data-market-device-unavailable>';
 			$h .= '<div class="util-block-danger">';
-				$h .= '<h4>'.s("La caisse ne s'ouvre pas sans réseau").'</h4>';
-				$h .= '<p>'.s("Hors ligne, elle ne s'ouvre que si elle a été chargée sur cet appareil avant la coupure. Réessayez quand le réseau revient, puis chargez-la.").'</p>';
+				$h .= '<h4>'.s("La caisse a besoin du réseau").'</h4>';
+				$h .= '<p>'.s("Réessayez quand le réseau revient. Pour vendre hors ligne, ouvrez la caisse sur cet appareil avant la coupure.").'</p>';
 				$h .= '<div class="util-buttons">';
 					$h .= '<a class="btn btn-primary" onclick="location.reload()">'.s("Réessayer").'</a>';
 				$h .= '</div>';
@@ -568,7 +563,7 @@ class MarketDeviceUi {
 
 		$h = '<div class="util-block-danger hide" data-market-device-unsupported onrender="SellingMarketDevice.showUnsupported(this)">';
 			$h .= '<h4>'.s("Ce navigateur ne peut pas servir de caisse").'</h4>';
-			$h .= '<p>'.s("Il ne sait pas garder les ventes sur cet appareil quand le réseau manque. Ouvrez la caisse dans un navigateur à jour, comme Chrome, Firefox ou Safari.").'</p>';
+			$h .= '<p>'.s("Ouvrez la caisse dans un navigateur à jour, comme Chrome, Firefox ou Safari.").'</p>';
 		$h .= '</div>';
 
 		$h .= '<div data-market-device-supported>';
@@ -578,7 +573,7 @@ class MarketDeviceUi {
 			NULL,
 			s("{market}, {date}.", ['market' => encode($eSaleMarket['customer']->getName()), 'date' => \util\DateUi::textual($eSaleMarket['deliveredAt'])]),
 			[
-				['icon' => 'person-badge', 'text' => s("Un poste de caisse permet de vendre depuis cet appareil. Il devra être fermé en fin de marché.")],
+				['icon' => 'person-badge', 'text' => s("Un poste de caisse permet de vendre depuis cet appareil. Fermez-le en fin de marché.")],
 			],
 			[],
 			TRUE,
@@ -606,11 +601,11 @@ class MarketDeviceUi {
 	 * (Alert.u.php), qui n'a pas de titre au-dessus de lui.
 	 */
 	protected static function getChargingLabel(): string {
-		return s("Le poste pourra se fermer une fois la vente de {time} payée ou son envoi annulé.", ['time' => '{time}']);
+		return s("Vous pourrez fermer le poste une fois la vente de {time} payée ou son envoi annulé.", ['time' => '{time}']);
 	}
 
 	protected static function getChargingSent(string $createdAt): string {
-		return s("Envoyée au TPE à {time}. Le poste pourra se fermer une fois cette carte payée ou son envoi annulé.", ['time' => \util\DateUi::numeric($createdAt, \util\DateUi::TIME_HOUR_MINUTE)]);
+		return s("Envoyée au TPE à {time}. Vous pourrez fermer le poste une fois cette vente payée ou son envoi annulé.", ['time' => \util\DateUi::numeric($createdAt, \util\DateUi::TIME_HOUR_MINUTE)]);
 	}
 
 	/**
@@ -619,7 +614,7 @@ class MarketDeviceUi {
 	 * écrit dans les lignes `data-market-device-poste` (SellingMarketDevice.showPoste()). Hors ligne, « Fermer le
 	 * poste » prend le libellé que porte `data-market-device-offline-label`.
 	 */
-	protected function getDeviceBody(\user\User $eUser): string {
+	protected function getDeviceBody(\user\User $eUser, string $urlDevices): string {
 
 		// Le gabarit ne s'ouvre que hors ligne, où l'image d'une vignette, servie hors de la coquille, ne se charge pas :
 		// les initiales, rendues sans image, tiennent sa place
@@ -635,7 +630,7 @@ class MarketDeviceUi {
 			$h .= '<a class="btn btn-primary" onclick="SellingMarketDevice.close(this)" data-market-device-close="'.encode(s("Fermer le poste de caisse, {value} à envoyer", ['value' => '{value}'])).'" data-market-device-offline-label="'.encode(s("Fermer le poste de caisse quand tout est parti")).'">'.s("Fermer le poste de caisse").'</a>';
 		$h .= '</div>';
 
-		$h .= $this->getPosteRefused(TRUE);
+		$h .= $this->getPosteRefused(TRUE, $urlDevices);
 
 		return $h;
 
@@ -704,7 +699,7 @@ class MarketDeviceUi {
 			$h .= \main\DesignUi::getWeigh('warning', 'wifi-off', NULL, NULL, [
 				['icon' => 'cloud-arrow-up', 'text' => s("La vente reste sur cet appareil et part dès que le réseau revient."), 'attributes' => ['data-market-device-plural' => 'one']],
 				['icon' => 'cloud-arrow-up', 'text' => s("Les {value} ventes restent sur cet appareil et partent dès que le réseau revient.", ['value' => '<span data-market-device-count></span>']), 'attributes' => ['data-market-device-plural' => 'many']],
-				['icon' => 'lock', 'text' => s("Le poste se ferme ensuite, de lui-même.")],
+				['icon' => 'lock', 'text' => s("Le poste sera ensuite fermé automatiquement.")],
 			], [s("Vous pouvez ranger l'appareil.")], NULL);
 		$h .= '</div>';
 
@@ -717,7 +712,7 @@ class MarketDeviceUi {
 		$charging = ($eMarketDevice->notEmpty() and $eMarketDevice->isCharging());
 
 		$h .= '<div class="util-block-info mt-2'.($charging ? '' : ' hide').'" data-market-device-charging'.($charging ? ' '.attr('data-market-device-charging-sent', $eMarketDevice['charging']['remaining']) : '').'>';
-			$h .= '<h4>'.s("Une carte attend sur le TPE").'</h4>';
+			$h .= '<h4>'.s("Paiement en cours sur le TPE").'</h4>';
 			$h .= '<p data-market-device-charging-text '.attr('data-market-device-label', self::getChargingLabel()).'>';
 				if($charging) {
 					$h .= self::getChargingSent($eMarketDevice['charging']['createdAt']);
@@ -729,11 +724,11 @@ class MarketDeviceUi {
 		$provider = \payment\TerminalUi::getName();
 
 		$h .= '<div class="util-block-info mt-2 hide" data-market-device-terminal>';
-			$h .= '<h4>'.s("Une vente attend {provider}", ['provider' => $provider]).'</h4>';
-			$h .= '<p data-market-device-terminal-text '.attr('data-market-device-label', s("{provider} n'a pas dit si la carte de la vente de {time} ({amount}) est passée. Vous pouvez fermer le poste. Un administrateur l'ajoute au marché ou la laisse en dehors, dans la page Postes de caisse.", ['provider' => $provider, 'time' => '{time}', 'amount' => '{amount}'])).' '.attr('data-market-device-label-returning', s("{provider} n'a pas dit si la carte de la vente de {time} ({amount}) est passée. Le poste se ferme dès que {provider} répond, au plus tard {value} minutes après l'encaissement.", ['provider' => $provider, 'time' => '{time}', 'amount' => '{amount}', 'value' => \payment\TerminalUi::getReaderTimeout()])).'></p>';
+			$h .= '<h4>'.s("{provider} n'a pas encore répondu", ['provider' => $provider]).'</h4>';
+			$h .= '<p data-market-device-terminal-text '.attr('data-market-device-label', s("{provider} n'a pas dit si la carte de la vente de {time} ({amount}) est passée. Vous pouvez fermer le poste, la vente sera mise de côté.", ['provider' => $provider, 'time' => '{time}', 'amount' => '{amount}'])).' '.attr('data-market-device-label-returning', s("{provider} n'a pas dit si la carte de la vente de {time} ({amount}) est passée. Le poste sera fermé dès que {provider} répondra, au plus tard {value} minutes après l'encaissement.", ['provider' => $provider, 'time' => '{time}', 'amount' => '{amount}', 'value' => \payment\TerminalUi::getReaderTimeout()])).'></p>';
 		$h .= '</div>';
 
-		$h .= $this->getDrafts(s("Le poste se ferme une fois ces ventes payées ou supprimées."), 'mt-2');
+		$h .= $this->getDrafts(s("Encaissez ou supprimez ces ventes pour pouvoir fermer le poste."), 'mt-2');
 
 		return $h;
 
@@ -748,7 +743,7 @@ class MarketDeviceUi {
 	 * Le texte ajoute la phrase de la mise de côté et celle des Réglages selon ce qui reste de chacune, pour qu'il reste vrai
 	 * quand les deux sortes de ventes refusées se côtoient.
 	 */
-	protected function getPosteRefused(bool $panel): string {
+	protected function getPosteRefused(bool $panel, string $urlDevices): string {
 
 		$h = '<div class="util-block-danger mt-2 hide" data-market-device-refused'.($panel ? ' onrender="SellingMarketDevice.showPoste(this)"' : '').'>';
 			$h .= '<h4 data-market-device-refused-plural="one">'.s("Une vente de ce poste a été refusée").'</h4>';
@@ -759,7 +754,7 @@ class MarketDeviceUi {
 				$h .= '<span data-market-device-refused-text="mixed-one">'.s("Mettez de côté celle qui peut l'être.").' </span>';
 				$h .= '<span data-market-device-refused-text="mixed-many">'.s("Mettez de côté celles qui peuvent l'être.").' </span>';
 				$h .= s("Vous pouvez continuer à encaisser.");
-				$h .= '<span data-market-device-refused-kept> '.s("Ce poste se ferme maintenant depuis la page Postes de caisse.").'</span>';
+				$h .= '<span data-market-device-refused-kept> '.s("Fermez maintenant ce poste depuis la <link>page des postes de caisse</link>.", ['link' => '<a href="'.$urlDevices.'">']).'</span>';
 			$h .= '</p>';
 			$h .= '<div data-market-device-refused-links></div>';
 			$h .= '<template data-market-device-refused-link>';
@@ -783,7 +778,7 @@ class MarketDeviceUi {
 			'data-market' => $eSaleMarket['id'],
 			'data-user' => $eUser['id'],
 			'data-market-url' => SaleUi::urlMarketPage($eSaleMarket),
-		] + $this->getReturnMessages();
+		] + $this->getReturnMessages($eSaleMarket, SaleUi::urlMarketPage($eSaleMarket, 'postes'));
 
 	}
 
@@ -814,15 +809,15 @@ class MarketDeviceUi {
 	 * panneau, ce que dit un geste vers le serveur qui attend le retour du réseau, et les ventes en cours que le poste
 	 * fermé a emportées en s'effaçant (SellingMarketDevice.erasePoste()).
 	 */
-	protected function getReturnMessages(): array {
+	protected function getReturnMessages(Sale $eSaleMarket, string $urlDevices): array {
 
 		return [
 			'data-market-device-network' => AlertUi::getError('MarketDevice::network', []),
 			'data-market-device-take-network' => AlertUi::getError('MarketDevice::takeNetwork', []),
 			'data-market-device-blocked' => AlertUi::getError('MarketDevice::returnRefused', []),
-			'data-market-device-kept' => AlertUi::getError('MarketDevice::returnKept', []),
+			'data-market-device-kept' => AlertUi::getError('MarketDevice::returnKept', ['url' => $urlDevices]),
 			'data-market-device-drafts-refused' => AlertUi::getError('MarketDevice::returnDrafts', []),
-			'data-market-device-seal' => AlertUi::getError('MarketDevice::returnSeal', []),
+			'data-market-device-seal' => AlertUi::getError('MarketDevice::returnSeal', ['market' => $eSaleMarket]),
 			'data-market-device-erased-one' => AlertUi::getError('MarketDevice::draftErased', []),
 			'data-market-device-erased-many' => AlertUi::getError('MarketDevice::draftsErased', []),
 			'data-market-device-erased-line' => AlertUi::getError('MarketDevice::draftsErasedLine', []),
@@ -959,7 +954,7 @@ class MarketDeviceUi {
 					$more = $eMarketDeviceDraft['customer']->empty() ? $articles : s("{customer}, {articles}", ['customer' => encode($eMarketDeviceDraft['customer']->getName()), 'articles' => $articles]);
 
 					if($eMarketDeviceDraft['paid']) {
-						$payment = s("Carte SumUp, réussie à {time}", ['time' => \util\DateUi::numeric($eMarketDeviceDraft['paidAt'], \util\DateUi::TIME_HOUR_MINUTE)]);
+						$payment = s("Carte SumUp encaissée à {time}", ['time' => \util\DateUi::numeric($eMarketDeviceDraft['paidAt'], \util\DateUi::TIME_HOUR_MINUTE)]);
 					} else {
 						$payment = s("Aucun paiement");
 					}
@@ -985,7 +980,7 @@ class MarketDeviceUi {
 						$payment = s("Carte SumUp");
 						$action = '<span class="badge badge-success">'.\Asset::icon('check-lg').' '.s("Enregistrée").'</span>';
 					} else if($eMarketDeviceDraft['paid']) {
-						$payment = s("Carte SumUp, réussie à {time}", ['time' => \util\DateUi::numeric($eMarketDeviceDraft['paidAt'], \util\DateUi::TIME_HOUR_MINUTE)]);
+						$payment = s("Carte SumUp encaissée à {time}", ['time' => \util\DateUi::numeric($eMarketDeviceDraft['paidAt'], \util\DateUi::TIME_HOUR_MINUTE)]);
 						$action = $eSaleMarket->canManage() ? $this->getCloseDraftRecord($eSaleMarket, $eMarketDeviceDraft) : '';
 					} else {
 						$payment = s("Aucun paiement");
@@ -1094,7 +1089,7 @@ class MarketDeviceUi {
 		$lines[] = ['icon' => 'trash', 'alert' => TRUE, 'text' => $drafts];
 
 		$lines[] = ['icon' => 'basket', 'text' => s("<b>Les ventes</b> de la caisse ne pourront plus être modifiées.")];
-		$lines[] = ['icon' => 'credit-card', 'text' => s("<b>Les moyens de paiement</b> des ventes ne pourront plus être modifiés.")];
+		$lines[] = ['icon' => 'credit-card', 'text' => s("<b>Les modes de règlement</b> des ventes ne pourront plus être modifiés.")];
 
 		return \main\DesignUi::getWeigh(
 			'danger',
@@ -1151,13 +1146,13 @@ class MarketDeviceUi {
 	 * Ses tables ne sont pas en .stick-xs : la caisse a sa propre marge, et la largeur d'écran que .stick-xs prend
 	 * sous 576px déborderait de .market-main.
 	 */
-	public function getSection(Sale $eSaleMarket, \Collection $cMarketDeviceOpen, \Collection $cMarketDeviceSetAside, \Collection $cMarketDeviceEnded, int $ended, array $cardsToVerify): string {
+	public function getSection(Sale $eSaleMarket, \Collection $cMarketDeviceOpen, \Collection $cMarketDeviceSetAside, \Collection $cMarketDeviceEnded, array $cardsToVerify): string {
 
 		$h = '<div id="market-devices">';
 			$h .= $this->getCards($cardsToVerify, TRUE);
 			$h .= $this->getOpen($eSaleMarket, $cMarketDeviceOpen);
 			$h .= $this->getSetAside($cMarketDeviceSetAside);
-			$h .= $this->getEnded($eSaleMarket, $cMarketDeviceEnded, $ended, FALSE);
+			$h .= $this->getEnded($cMarketDeviceEnded);
 		$h .= '</div>';
 
 		return $h;
@@ -1201,7 +1196,7 @@ class MarketDeviceUi {
 						$h .= ($eMarketDevice['closedAt'] === NULL) ? '' : '<div class="mb-1">'.$this->getNotClosed($eMarketDevice).'</div>';
 						$h .= $this->getPoste($eMarketDevice['user'], $eMarketDevice);
 						$h .= $this->getPosteBlocks($eMarketDevice);
-						$h .= $this->getPosteRefused(FALSE);
+						$h .= $this->getPosteRefused(FALSE, SaleUi::urlMarketPage($eSaleMarket, 'postes'));
 					$h .= '</div>';
 
 				}
@@ -1299,14 +1294,14 @@ class MarketDeviceUi {
 			if($eMarketDevice->isCharging()) {
 				$items .= '<a class="dropdown-item disabled">';
 					$items .= '<div class="util-item-label">'.s("Fermer le poste de caisse").'</div>';
-					$items .= '<div class="util-item-more" data-market-device-charging-reason '.attr('data-market-device-label', s("Une carte attend sur le TPE.").' '.self::getChargingLabel()).'>'.AlertUi::getError('MarketDevice::returnCharging', [$eMarketDevice['charging']['createdAt']])().'</div>';
+					$items .= '<div class="util-item-more" data-market-device-charging-reason '.attr('data-market-device-label', s("Un paiement est en cours sur le TPE.").' '.self::getChargingLabel()).'>'.AlertUi::getError('MarketDevice::returnCharging', [$eMarketDevice['charging']['createdAt']])().'</div>';
 				$items .= '</a>';
 			} else {
 				$items .= '<a '.$this->getReturnAttributes($eMarketDevice, 'settings').' class="dropdown-item">'.s("Fermer le poste de caisse").'</a>';
 			}
 		}
 		if($lost) {
-			$items .= '<a data-ajax="/selling/marketDevice:doDeclareLost" post-id="'.$eMarketDevice['id'].'" data-confirm="'.s("Déclarer ce poste de caisse perdu ? Il ne compte plus parmi les postes ouverts. S'il revient, il pourra encore être fermé, et les ventes en cours non payées de son appareil seront perdues.").'" class="dropdown-item">'.s("Déclarer le poste de caisse perdu").'</a>';
+			$items .= '<a data-ajax="/selling/marketDevice:doDeclareLost" post-id="'.$eMarketDevice['id'].'" data-confirm="'.s("Déclarer ce poste de caisse perdu ? Il ne comptera plus parmi les postes ouverts, et les ventes en cours non payées de son appareil seront perdues. S'il revient, vous pourrez encore le fermer.").'" class="dropdown-item">'.s("Déclarer le poste de caisse perdu").'</a>';
 		}
 
 		return \main\DesignUi::getGear($items);
@@ -1335,7 +1330,7 @@ class MarketDeviceUi {
 	 * Réglages, où le gérant les marque comme vérifiées. Le vendeur, l'heure, le constat et le montant, jamais une
 	 * donnée du client. Dans les Réglages, le bloc garde sa place vide, que la vérification d'une carte remplace.
 	 */
-	public function getCards(array $cardsToVerify, bool $settings): string {
+	public function getCards(array $cardsToVerify, bool $settings, ?string $urlDevices = NULL): string {
 
 		$h = $settings ? '<div id="market-devices-verify">' : '';
 
@@ -1344,7 +1339,7 @@ class MarketDeviceUi {
 			$title = s("Cartes à vérifier").' '.\main\DesignUi::getCounter($cardsToVerify['count']);
 
 			$h .= $settings ? '<h4 class="mt-3">'.$title.'</h4>' : '<h3>'.$title.'</h3>';
-			$h .= \main\DesignUi::getCallout('info', $this->getCardsInfo($cardsToVerify['count'], $cardsToVerify['uncertain'], $cardsToVerify['substitutes'], $settings));
+			$h .= \main\DesignUi::getCallout('info', $this->getCardsInfo($cardsToVerify['count'], $cardsToVerify['uncertain'], $cardsToVerify['substitutes'], $settings, $urlDevices));
 
 			$h .= $settings ? '' : '<div class="stick-xs">';
 
@@ -1400,8 +1395,11 @@ class MarketDeviceUi {
 	 * Le constat des cartes à vérifier suit leur nature : encaissées, peut-être encaissées (`UNCERTAIN`), ou les deux.
 	 * Une carte peut-être encaissée n'est jamais comptée par une vente, l'appareil la tenant pour non encaissée. Le
 	 * gérant rattache une carte encaissée à la vente mise de côté qu'elle a payée quand il y en a une (`$substitutes`).
+	 * Hors des Réglages, seul le gérant reçoit le lien qui mène à ce geste (`$urlDevices`), le vendeur lit le constat seul.
 	 */
-	protected function getCardsInfo(int $cards, int $uncertain, int $substitutes, bool $settings): string {
+	protected function getCardsInfo(int $cards, int $uncertain, int $substitutes, bool $settings, ?string $urlDevices): string {
+
+		$link = ['link' => '<a href="'.$urlDevices.'">'];
 
 		if(
 			$uncertain === 0 and
@@ -1414,19 +1412,25 @@ class MarketDeviceUi {
 		if($uncertain === 0) {
 			return $settings ?
 				p("Le TPE a encaissé cette carte, mais aucune vente du marché ne lui correspond, ou deux ventes la comptent. Remboursez-la sur le TPE ou enregistrez la vente qui lui manque.", "Le TPE a encaissé ces cartes, mais aucune vente du marché ne leur correspond, ou deux ventes en comptent une. Remboursez chacune sur le TPE ou enregistrez la vente qui lui manque.", $cards) :
-				p("Le TPE a encaissé cette carte, mais aucune vente du marché ne lui correspond, ou deux ventes la comptent. Un administrateur la rapproche depuis la page Postes de caisse.", "Le TPE a encaissé ces cartes, mais aucune vente du marché ne leur correspond, ou deux ventes en comptent une. Un administrateur les rapproche depuis la page Postes de caisse.", $cards);
+				($urlDevices === NULL ?
+					p("Le TPE a encaissé cette carte, mais aucune vente du marché ne lui correspond, ou deux ventes la comptent.", "Le TPE a encaissé ces cartes, mais aucune vente du marché ne leur correspond, ou deux ventes en comptent une.", $cards) :
+					p("Le TPE a encaissé cette carte, mais aucune vente du marché ne lui correspond, ou deux ventes la comptent. Rapprochez-la depuis la <link>page des postes de caisse</link>.", "Le TPE a encaissé ces cartes, mais aucune vente du marché ne leur correspond, ou deux ventes en comptent une. Rapprochez-les depuis la <link>page des postes de caisse</link>.", $cards, $link));
 		}
 
 		if($uncertain === $cards) {
 			return $settings ?
 				p("Le TPE a peut-être encaissé cette carte, et aucune vente du marché ne lui correspond. Cherchez le paiement dans votre compte SumUp. Si vous le retrouvez, remboursez-le sur le TPE ou enregistrez la vente qui lui manque. Sinon, marquez la carte comme vérifiée.", "Le TPE a peut-être encaissé ces cartes, et aucune vente du marché ne leur correspond. Cherchez chaque paiement dans votre compte SumUp. Si vous le retrouvez, remboursez-le sur le TPE ou enregistrez la vente qui lui manque. Sinon, marquez la carte comme vérifiée.", $cards) :
-				p("Le TPE a peut-être encaissé cette carte, et aucune vente du marché ne lui correspond. Un administrateur la rapproche depuis la page Postes de caisse.", "Le TPE a peut-être encaissé ces cartes, et aucune vente du marché ne leur correspond. Un administrateur les rapproche depuis la page Postes de caisse.", $cards);
+				($urlDevices === NULL ?
+					p("Le TPE a peut-être encaissé cette carte, et aucune vente du marché ne lui correspond.", "Le TPE a peut-être encaissé ces cartes, et aucune vente du marché ne leur correspond.", $cards) :
+					p("Le TPE a peut-être encaissé cette carte, et aucune vente du marché ne lui correspond. Vérifiez-la depuis la <link>page des postes de caisse</link>.", "Le TPE a peut-être encaissé ces cartes, et aucune vente du marché ne leur correspond. Vérifiez-les depuis la <link>page des postes de caisse</link>.", $cards, $link));
 		}
 
 		// Un mélange compte au moins une carte encaissée et une carte peut-être encaissée : il n'a pas de singulier
 		return $settings ?
 			s("Aucune vente du marché ne correspond à ces cartes, ou deux ventes en comptent une. Remboursez chacune sur le TPE ou enregistrez la vente qui lui manque. Pour une carte peut-être encaissée, cherchez d'abord le paiement dans votre compte SumUp, et marquez-la comme vérifiée si vous ne le retrouvez pas.") :
-			s("Aucune vente du marché ne correspond à ces cartes, ou deux ventes en comptent une. Un administrateur les rapproche depuis la page Postes de caisse.");
+			($urlDevices === NULL ?
+				s("Aucune vente du marché ne correspond à ces cartes, ou deux ventes en comptent une.") :
+				s("Aucune vente du marché ne correspond à ces cartes, ou deux ventes en comptent une. Rapprochez-les depuis la <link>page des postes de caisse</link>.", $link));
 
 	}
 
@@ -1596,7 +1600,7 @@ class MarketDeviceUi {
 					$eMarketDeviceSetAside['checkoutLost'] === FALSE and
 					$eMarketDeviceSetAside['cardSealed'] !== NULL
 				) {
-					$items .= '<div class="util-item-more">'.s("Aucune carte de {amount} encaissée sur ce poste n'est sans vente.", ['amount' => \util\TextUi::money($eMarketDeviceSetAside['cardSealed']['amount'])]).'</div>';
+					$items .= '<div class="util-item-more">'.s("Aucune carte de {amount} sans vente sur ce poste.", ['amount' => \util\TextUi::money($eMarketDeviceSetAside['cardSealed']['amount'])]).'</div>';
 				} else {
 					$items .= '<div class="util-item-more">'.MarketDeviceSetAsideUi::getResumeRefused($eMarketDeviceSetAside).'</div>';
 				}
@@ -1630,7 +1634,7 @@ class MarketDeviceUi {
 
 				$items .= '<a class="dropdown-item disabled">';
 					$items .= '<div class="util-item-label">'.$label.'</div>';
-					$items .= '<div class="util-item-more">'.s("Le poste peut encore envoyer la vente que paie cette carte. Rattachez-la une fois le poste rendu.").'</div>';
+					$items .= '<div class="util-item-more">'.s("Le poste est encore ouvert et peut envoyer la vente payée par cette carte. Rattachez cette vente une fois le poste fermé.").'</div>';
 				$items .= '</a>';
 
 			} else {
@@ -1650,15 +1654,12 @@ class MarketDeviceUi {
 
 	}
 
-	/**
-	 * Les postes fermés ou déclarés perdus depuis 30 jours, repliés. Le repli ne montre d'abord que les premiers, et
-	 * « Afficher les N autres » le remplace par la liste entière, ouverte.
-	 */
-	public function getEnded(Sale $eSaleMarket, \Collection $cMarketDevice, int $ended, bool $open): string {
+	/** Les postes fermés ou déclarés perdus depuis 30 jours, tous, dans un repli ouvert. */
+	public function getEnded(\Collection $cMarketDevice): string {
 
 		$h = '<div id="market-devices-ended">';
 
-		if($ended > 0) {
+		if($cMarketDevice->notEmpty()) {
 
 			$table = '<table class="tr-even td-vertical-align-middle mb-2">';
 				$table .= '<thead>';
@@ -1685,13 +1686,7 @@ class MarketDeviceUi {
 				$table .= '</tbody>';
 			$table .= '</table>';
 
-			$more = $ended - $cMarketDevice->count();
-
-			if($more > 0) {
-				$table .= '<a data-ajax="/selling/marketDevice:ended?market='.$eSaleMarket['id'].'" data-ajax-method="get" class="btn btn-outline-secondary btn-sm">'.p("Afficher l'autre", "Afficher les {value} autres", $more).'</a>';
-			}
-
-			$h .= \main\DesignUi::getFold('<h4>'.\main\DesignUi::getFoldHead('<span>'.s("Fermés et perdus des 30 derniers jours").'</span>'.\main\DesignUi::getCounter($ended)).'</h4>', $table, $open, 'mt-3');
+			$h .= \main\DesignUi::getFold('<h4>'.\main\DesignUi::getFoldHead('<span>'.s("Fermés et perdus des 30 derniers jours").'</span>'.\main\DesignUi::getCounter($cMarketDevice->count())).'</h4>', $table, TRUE, 'mt-3');
 
 		}
 

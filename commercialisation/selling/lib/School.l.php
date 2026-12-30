@@ -2,9 +2,9 @@
 namespace selling;
 
 /**
- * Les ventes de la ferme école et de la duplication d'une ferme (`structure\SchoolLib`), qui les
- * demande sous `StructureSetting::hasCommercialisationApp()` : la copie ne nomme aucun module des ventes,
- * absent de la version publique.
+ * Les ventes de la ferme école (`structure\SchoolLib`), qui les demande sous
+ * `StructureSetting::hasCommercialisationApp()` : la copie ne nomme aucun module des ventes, absent de la
+ * version publique.
  * Elles ne se copient pas, elles s'agrègent, et l'agrégat est écrit par le modèle comme le reste de la copie.
  */
 class SchoolLib {
@@ -24,8 +24,8 @@ class SchoolLib {
 	 * supprime.
 	 *
 	 * ⚠️ **Aucun seuil de clients, et aucune ligne écartée** (décidé le 2026-12-14) : la ferme
-	 * école et la duplication rendent le chiffre d'affaires de la source tel quel, sur toutes ses
-	 * ventes livrées, sans client compris. Les fermes qui servent de source ont accepté de le
+	 * école rend le chiffre d'affaires de la source tel quel, sur toutes ses ventes livrées,
+	 * sans client compris. Les fermes qui servent de source ont accepté de le
 	 * partager. Le seuil de trois clients par ligne qui l'a précédé laissait 169 € sur 6 382 € à
 	 * une source dont un seul client particulier porte toutes les ventes de marché.
 	 *
@@ -58,8 +58,10 @@ class SchoolLib {
 		// sont étalées sur sept jours, et le lundi est le premier d'entre eux. Ce n'est pas un
 		// rattachement à un mois, donc la règle du jeudi de \util\DateLib::convertWeeksToMonths()
 		// n'a rien à y faire.
+		// `%x%v` relit la semaine ISO que rend `YEARWEEK(…, 3)`. `%X%V` compte depuis le dimanche et
+		// rendrait le lundi d'après quand l'année commence entre un lundi et un jeudi.
 		$sql = 'SELECT'
-			.' STR_TO_DATE(CONCAT(YEARWEEK(s.deliveredAt, 3), " Monday"), "%X%V %W") AS monday,'
+			.' STR_TO_DATE(CONCAT(YEARWEEK(s.deliveredAt, 3), " Monday"), "%x%v %W") AS monday,'
 			// Le décalage vise le catalogue de la ferme école : sans lui, chaque ligne agrégée
 			// renvoie au produit de la source, donc à ses vrais clients pour qui peut l'ouvrir.
 			.' s.type AS type, i.product + '.$offset.' AS product,'
@@ -224,7 +226,7 @@ class SchoolLib {
 			$mSale->insert($eSale);
 
 			// Une requête par vente et non par ligne : une ferme ancienne rend dix fois plus de
-			// lignes que de ventes, et la duplication les écrit pendant un geste.
+			// lignes que de ventes.
 			$cItem = new \Collection();
 
 			foreach($sale as $line) {
@@ -340,46 +342,6 @@ class SchoolLib {
 		}
 
 		return ($school < $source) ? $school : NULL;
-
-	}
-
-	/**
-	 * ⚠️ Les ventes d'une ferme à dupliquer se comptent comme `aggregate()` les écrira : une par
-	 * semaine ISO et par type, sur les ventes livrées qui ont au moins une ligne. Compter
-	 * les ventes livrées annoncerait 15 375 ventes là où la ferme en recevra 426.
-	 */
-	public static function getDuplicateCounts(\structure\Structure $eStructure): array {
-
-		$monday = 'STR_TO_DATE(CONCAT(YEARWEEK(m1.deliveredAt, 3), " Monday"), "%X%V %W")';
-
-		$eSale = Sale::model()
-			->select([
-				'count' => new \Sql('COUNT(DISTINCT '.$monday.', m1.type)', 'int'),
-				'first' => new \Sql('YEAR(MIN('.$monday.'))', 'int'),
-				'last' => new \Sql('YEAR(MAX('.$monday.'))', 'int'),
-				'types' => new \Sql('COALESCE(GROUP_CONCAT(DISTINCT m1.type ORDER BY m1.type), "")', 'string'),
-			])
-			->join(Item::model(), 'm2.sale = m1.id')
-			->where('m1.structure', $eStructure)
-			->where('m1.preparationStatus', Sale::DELIVERED)
-			->get();
-
-		$customers = [];
-
-		foreach(self::CUSTOMERS as $type => $name) {
-
-			if(in_array($type, explode(',', $eSale['types']), TRUE)) {
-				$customers[] = $name;
-			}
-
-		}
-
-		return [
-			'sales' => $eSale['count'],
-			'salesFirst' => $eSale['first'],
-			'salesLast' => $eSale['last'],
-			'customers' => $customers,
-		];
 
 	}
 

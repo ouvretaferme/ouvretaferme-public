@@ -1,6 +1,8 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * Qui signe ce que la caisse mobile écrit sous le jeton officiel d'une personne (`ApiData::OFFICIAL_SCOPE_PREFIXES`,
  * main/Lime.s.php). Un jeton obtenu par OAuth connecte sa personne (`ApiData::getUserActing()`) : une colonne d'auteur
@@ -20,6 +22,8 @@ namespace selling;
  */
 class MarketMobileAuthorApiTest extends MarketMobileFixtureTest {
 
+	use \mail\RefusedMailFixture;
+
 	const PLAYED = 'played';
 	const LIB = 'lib';
 	const READ = 'read';
@@ -37,6 +41,7 @@ class MarketMobileAuthorApiTest extends MarketMobileFixtureTest {
 			'PATCH market/{id}/draft' => self::PLAYED,
 			'PATCH market/{id}/open' => self::PLAYED,
 			'PATCH market/{id}/close' => self::PLAYED,
+			'PATCH market/{id}/addProducts' => self::NONE,
 			'PATCH market/{id}/prices' => self::NONE,
 			'POST marketDevice' => 'MarketMobileApi',
 			'PATCH marketDevice/{id}/return' => self::PLAYED,
@@ -44,8 +49,10 @@ class MarketMobileAuthorApiTest extends MarketMobileFixtureTest {
 			// MarketDevice_0_1beta.a.php, replacePayment : `PaymentMarketLib::replaceMethod()` reçoit la personne du
 			// jeton, qui signe `payment-method-replaced` (PaymentMarket.l.php, `HistoryLib::createByElement(…, $eUser, …)`)
 			'PATCH marketDevice/{id}/replacePayment' => self::READ,
+			'PATCH marketDevice/{id}/ticket' => 'MarketMobileTicketApi',
 			'POST marketSale' => self::PLAYED,
 			'DELETE marketSale/{id}' => self::NONE,
+			'PATCH marketSale/{id}/closeTicket' => 'MarketMobileTicketApi',
 			'PATCH marketSale/{id}/customer' => self::PLAYED,
 			'PATCH marketSale/{id}/discount' => self::NONE,
 			'PATCH marketSale/{id}/dissociate' => 'MarketMobileNotPaidApi',
@@ -533,13 +540,9 @@ class MarketMobileAuthorApiTest extends MarketMobileFixtureTest {
 		$after = $this->getLastHistory();
 
 		// Le fournisseur d'e-mails est fermé : son refus remonte en avertissement, que l'envoi n'attend pas
-		set_error_handler(fn() => TRUE);
+		$this->expectRefusedMail();
 
-		try {
-			$response = $this->callAs($eUser, 'PATCH', 'invoice/{id}/send', get: ['id' => $eInvoice['id']]);
-		} finally {
-			restore_error_handler();
-		}
+		$response = $this->callAs($eUser, 'PATCH', 'invoice/{id}/send', get: ['id' => $eInvoice['id']]);
 
 		$this->assertEquals(200, $response['status'], 'PATCH invoice/{id}/send : '.json_encode($response['body']));
 

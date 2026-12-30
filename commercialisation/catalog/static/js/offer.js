@@ -1,16 +1,24 @@
 class CatalogOffer {
 
-	static toggleSelection(target) {
+	static toggleSelection(target, batch = '#batch-catalog') {
 
 		CheckboxField.all(target.firstParent('table'), target.checked, '[name^="batch[]"]');
 
-		this.changeSelection(target);
+		this.changeSelection(batch);
 
 	}
 
-	static changeSelection() {
+	static toggleCatalog(target, batch) {
 
-		return Batch.changeSelection('#batch-catalog', null);
+		CheckboxField.all(qs('[data-batch="'+ batch +'"]'), target.checked, '[name^="batch[]"]');
+
+		this.changeSelection(batch);
+
+	}
+
+	static changeSelection(batch = '#batch-catalog') {
+
+		return Batch.changeSelection(batch, null);
 
 	}
 

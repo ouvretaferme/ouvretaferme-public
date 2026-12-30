@@ -29,37 +29,39 @@ class ClosingSaleBreakdownUi extends ClosingSelectionUi {
 		return [];
 	}
 
-	protected function getNewCandidatesNotice(int $newCandidates): string {
+	protected function getNewCandidatesRequest(int $newCandidates): string {
 		return '';
 	}
 
 	public function closeCheckDetail(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
 
-		$isEditable = $eFinancialYear->acceptCheck();
+		$isEditable = ($eFinancialYear->acceptCheck() and $check['saleBalances'] !== []);
+		$isDistributed = ($isEditable and $check['saleTargets'] !== []);
 
 		$h = $this->getBlockOpening($eStructure, $eFinancialYear, $check);
 
-			$h .= '<p>'.s("La liasse fiscale ne prend en compte que les comptes de 7011 à 7014 pour les ventes. Vos enregistrements en compte 701 n'y seront pas reportés : vous devez contrepasser vos écritures.").'</p>';
+			$h .= '<p>';
+				$h .= s("La liasse fiscale ne prévoit que les comptes de 7011 à 7014 pour les ventes, et vos ventes en compte 701 n'y sont pas reportées.");
+				if($isDistributed) {
+					$h .= ' '.s("Répartissez-les entre ces comptes.");
+				}
+			$h .= '</p>';
 
 			if($check['saleBalances'] !== []) {
 				$h .= '<div class="util-overflow">'.$this->getBalanceTable($eFinancialYear, $check).'</div>';
 			}
 
-			if($isEditable and $check['saleBalances'] !== []) {
+			if($isDistributed) {
 
-				if($check['saleTargets'] === []) {
+				$h .= '<div class="util-overflow mt-1">'.$this->getDistributionTable($eFinancialYear, $check).'</div>';
+				$h .= $this->getRemainingNotice($check);
 
-					$h .= '<div class="util-block-info mt-1">';
-						$h .= '<p>'.s("Votre plan comptable ne porte aucun des comptes de 7011 à 7014. Créez ceux dont vous avez besoin pour y répartir vos ventes.").'</p>';
-						$h .= '<a href="'.\structure\StructureUi::urlConnected('/account/', $eStructure).'&classPrefix='.\account\AccountSetting::PRODUCT_FINISHED_ACCOUNT_CLASS.'" class="btn btn-outline-primary btn-sm">'.s("Voir le plan comptable").'</a>';
-					$h .= '</div>';
+			} else if($isEditable) {
 
-				} else {
-
-					$h .= '<div class="util-overflow mt-1">'.$this->getDistributionTable($eFinancialYear, $check).'</div>';
-					$h .= $this->getRemainingNotice($check);
-
-				}
+				$h .= '<div class="util-block-info mt-1">';
+					$h .= '<p>'.s("Votre plan comptable ne contient aucun des comptes 7011 à 7014. Créez ceux dont vous avez besoin pour y répartir vos ventes.").'</p>';
+					$h .= '<a href="'.\structure\StructureUi::urlConnected('/account/', $eStructure).'&classPrefix='.\account\AccountSetting::PRODUCT_FINISHED_ACCOUNT_CLASS.'" class="btn btn-outline-primary btn-sm">'.s("Voir le plan comptable").'</a>';
+				$h .= '</div>';
 
 			}
 
@@ -179,7 +181,7 @@ class ClosingSaleBreakdownUi extends ClosingSelectionUi {
 						'total' => $total,
 					]), 'mt-1');
 				} else {
-					$h .= \main\DesignUi::getCallout('todo', s("Vous avez réparti {distributed} sur les {total} à ventiler. L'écriture sera proposée quand la totalité sera répartie.", [
+					$h .= \main\DesignUi::getCallout('todo', s("Vous avez réparti {distributed} sur les {total} à ventiler. L'écriture sera proposée quand vous aurez tout réparti.", [
 						'distributed' => $distributed,
 						'total' => $total,
 					]), 'mt-1');
@@ -232,13 +234,13 @@ class ClosingSaleBreakdownUi extends ClosingSelectionUi {
 			$h .= $this->getEntryTable($lines);
 
 			$h .= '<div class="util-card-buttons mt-1">';
-				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.encode($check['writtenHash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre journal").'</a>';
+				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.encode($check['writtenHash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre-journal").'</a>';
 				if($eFinancialYear->acceptCheck() and $check['entry'] !== []) {
 					$h .= $this->getSaveButton($form, $check, 'btn btn-outline-primary btn-sm');
 				}
 			$h .= '</div>';
 
-			$h .= $this->getChangeNotice($check);
+			$h .= $this->getChangeNotice($eFinancialYear, $check);
 
 		} else if($check['entry'] !== []) {
 
@@ -261,7 +263,7 @@ class ClosingSaleBreakdownUi extends ClosingSelectionUi {
 
 			$h .= $this->getEntryTable($lines);
 
-			$h .= $this->getChangeNotice($check);
+			$h .= $this->getChangeNotice($eFinancialYear, $check);
 
 			if($eFinancialYear->acceptCheck()) {
 				$h .= '<div class="util-card-buttons mt-1">'.$this->getSaveButton($form, $check, 'btn btn-primary').'</div>';

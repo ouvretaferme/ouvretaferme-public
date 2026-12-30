@@ -233,8 +233,6 @@ class CopyUi {
 
 			$h .= '<h3>'.s("Cette ferme n'a pas encore de plan de culture").'</h3>';
 
-			$h .= '<p>'.s("Il n'y a donc aucune série à copier.").'</p>';
-
 		$h .= '</div>';
 
 		return new \Panel(
@@ -270,14 +268,14 @@ class CopyUi {
 
 		$h = '<div class="util-block">';
 
-			$h .= '<h4>'.s("Copier quand même ce qui passe").'</h4>';
+			$h .= '<h4>'.s("Copier sans les données signalées").'</h4>';
 			$h .= '<p>'.p(
-				"{value} série peut être copiée en écartant ce qui est signalé ci-dessous.",
-				"{value} séries peuvent être copiées en écartant ce qui est signalé ci-dessous.",
+				"Vous pouvez copier {value} série sans ce qui est signalé.",
+				"Vous pouvez copier {value} séries sans ce qui est signalé.",
 				$series
 			).' '.p(
-				"{value} culture sera laissée de côté, et rien ne rappellera de la reprendre.",
-				"{value} cultures seront laissées de côté, et rien ne rappellera de les reprendre.",
+				"{value} culture ne sera pas copiée, et vous n'aurez aucun rappel pour la reprendre.",
+				"{value} cultures ne seront pas copiées, et vous n'aurez aucun rappel pour les reprendre.",
 				$skipped
 			).'</p>';
 
@@ -285,7 +283,7 @@ class CopyUi {
 				"Copier {value} série sans les données écartées ?",
 				"Copier {value} séries sans les données écartées ?",
 				$series
-			).'" data-waiter="'.s("Copie en cours, merci de patienter...").'">'.s("Copier sans ces données").'</a>';
+			).'" data-waiter="'.s("Copie en cours…").'">'.s("Copier sans ces données").'</a>';
 
 		$h .= '</div>';
 

@@ -8,7 +8,8 @@ namespace pass;
  * « Paramétrer les cagnottes »). Éteint, ni la commande ni l'e-mail de cagnotte basse (`MailUi::getWalletLowMail()`)
  * n'écrivent le solde.
  *
- * Le rendu n'est lu que pour l'absence du solde, une donnée que la structure cache. Le libellé se juge dans Chrome.
+ * Le rendu n'est lu que pour l'absence du solde, une donnée que la structure cache, et pour le nombre de livraisons
+ * réglées, que la commande tait avant la première livraison faite. Le libellé se juge dans Chrome.
  *
  * Lancement : dev/test package=pass file=OrderWallet
  */
@@ -64,14 +65,16 @@ class OrderWalletTest extends WalletFixtureTest {
 
 		$ePass = $this->subscribeWallet($this->createWalletOffer());
 
-		[$ePassOrder] = $this->renderOrder($ePass);
+		[$ePassOrder, $html] = $this->renderOrder($ePass);
 		$this->assertEquals(0, $ePassOrder['walletDone'], 'avant la première livraison');
+		$this->assertFalse(str_contains($html, $this->getDoneText(0)), 'la commande ne dit pas « 0 livraison réglée »');
 
 		$this->credit(7.0);
 		$this->assertTrue($this->done($ePass, 1));
 		$this->assertTrue($this->done($ePass, 2));
 
-		[$ePassOrder] = $this->renderOrder($ePass);
+		[$ePassOrder, $html] = $this->renderOrder($ePass);
+		$this->assertTrue(str_contains($html, $this->getDoneText(1)), 'une livraison faite, le nombre des réglées se lit');
 		$this->assertEquals(5.0, $this->paid($ePass), 'témoin : 7 € ne règlent qu\'une part de 5 €');
 		$this->assertEquals(1, $ePassOrder['walletDone'], 'deux livraisons faites, une réglée');
 		$this->assertEquals(1, $ePassOrder['walletDue'], 'la seconde reste due');
@@ -152,6 +155,7 @@ class OrderWalletTest extends WalletFixtureTest {
 			$ePass = new Pass([
 				'id' => 1,
 				'total' => 6,
+				'cDeliveryDone' => new \Collection([new Delivery(), new Delivery()]),
 				'customer' => new \selling\Customer(['id' => 12]),
 				'sale' => new \selling\Sale(['id' => 34]),
 				'walletShare' => 5.0,
@@ -174,8 +178,8 @@ class OrderWalletTest extends WalletFixtureTest {
 		$htmlMember = $getHtml(TRUE, FALSE);
 
 		$this->assertFalse(str_contains($htmlMember, 'wallet:refill'), 'un membre n\'a pas le geste du client');
-		$this->assertFalse(str_contains($htmlMember, s("Votre cagnotte règle ce reste dès que son solde le couvre.")), 'ni « votre cagnotte »');
-		$this->assertTrue(str_contains($htmlMember, s("La cagnotte du client règle ce reste dès que son solde le couvre.")), 'il lit la cagnotte du client');
+		$this->assertFalse(str_contains($htmlMember, s("Ce reste est débité de votre cagnotte dès que son solde le couvre.")), 'ni « votre cagnotte »');
+		$this->assertTrue(str_contains($htmlMember, s("Ce reste est débité de la cagnotte du client dès que son solde le couvre.")), 'il lit la cagnotte du client');
 
 	}
 
@@ -184,7 +188,7 @@ class OrderWalletTest extends WalletFixtureTest {
 
 		$ePass = $this->subscribeWithBalance(TRUE);
 
-		$shareOwn = s("Votre cagnotte règle chaque livraison faite, {value} par livraison.", \util\TextUi::money(5.0));
+		$shareOwn = s("À chaque livraison, votre cagnotte est débitée de {value}.", \util\TextUi::money(5.0));
 		$balanceOwn = s("Solde de votre cagnotte");
 
 		[, $html] = $this->renderOrder($ePass);
@@ -245,6 +249,10 @@ class OrderWalletTest extends WalletFixtureTest {
 
 		return $ePass;
 
+	}
+
+	private function getDoneText(int $done): string {
+		return p("{value} livraison réglée sur {total}", "{value} livraisons réglées sur {total}", $done, ['total' => 6]);
 	}
 
 	private function setWalletPublic(bool $walletPublic): void {

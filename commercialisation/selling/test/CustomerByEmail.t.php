@@ -281,5 +281,26 @@ class CustomerByEmailTest extends \Test {
 
 	}
 
+	/** La fiche conservée d'une fusion, supprimée depuis, ne fait pas lever la recherche par la fiche absorbée. */
+	public function testKeptFicheDeletedAfterMergeReturnsEmptyElement(): void {
+
+		if($this->assertStructures() === FALSE) {
+			return;
+		}
+
+		$email = 'absorbee-'.uniqid().'@exemple.fr';
+
+		$eCustomerMerged = $this->createCustomer($email);
+		$eCustomerKept = $this->createCustomer('conservee-'.uniqid().'@exemple.fr');
+
+		CustomerMergeLib::merge($eCustomerKept, $eCustomerMerged);
+
+		CustomerLib::delete(CustomerLib::getById($eCustomerKept['id']));
+
+		$this->assertTrue(CustomerLib::getById($eCustomerKept['id'])->empty(), 'contrôle : la fiche conservée est supprimée');
+		$this->assertTrue(CustomerLib::getByEmailAndStructureKept($email, $this->eStructure)->empty(), 'la recherche rend une fiche vide');
+
+	}
+
 }
 ?>

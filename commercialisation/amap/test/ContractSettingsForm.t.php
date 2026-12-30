@@ -28,6 +28,9 @@ namespace amap;
  * laissé passer un défaut : la colonne portait les bonnes valeurs et l'écran n'en recochait aucune.
  * Ce qui se vérifie après l'enregistrement est donc l'écran relu, et non la base.
  *
+ * Un contrat publié en échéancier garde au moins une date, et n'y passe pas sans en poser une ; celui qui
+ * a été publié sans date enregistre toujours ses autres réglages.
+ *
  * Décor : `DistributionFixtureTest`, plus le rattachement et le contrat que chaque méthode pose dans
  * sa propre transaction.
  *
@@ -329,6 +332,44 @@ class ContractSettingsFormTest extends DistributionFixtureTest {
 			$this->getPaymentDatesShown($this->block($this->settings($eProducer, $eContract), 'amap/contract:doUpdateSettings')),
 			'un contrat sans échéance s\'ouvre avec des lignes de date'
 		);
+
+	}
+
+	/**
+	 * Un échéancier publié perdait sa dernière date sans un mot, et chaque souscription suivante devenait due en entier le
+	 * jour de sa signature. Celui qui est publié sans date depuis longtemps garde ses autres réglages ouverts.
+	 */
+	public function testAPublishedScheduleKeepsADate(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eProducer, $eContract] = $this->scene(season: TRUE);
+
+		[$hidden, $name] = $this->getPaymentDatesNames($this->block($this->settings($eProducer, $eContract), 'amap/contract:doUpdateSettings'));
+
+		$post = fn(string $paymentMode, array $dates) => $this->executePage('amap/contract:doUpdateSettings', ['paymentMode' => $paymentMode] + $this->settingsPosted($eContract) + $this->datesPosted($hidden, $name, $dates));
+		$open = fn(string $paymentMode, ?array $paymentDates) => Contract::model()->update($eContract, ['status' => Contract::OPEN, 'paymentMode' => $paymentMode, 'paymentDates' => $paymentDates]);
+		$read = fn() => Contract::model()->select(['paymentMode', 'paymentDates'])->whereId($eContract['id'])->get()->extracts(['paymentMode', 'paymentDates']);
+
+		$refused = [\FailAction::class, 'Contract::paymentDates.empty'];
+		$saved = [\ReloadAction::class, NULL];
+
+		$open(Contract::SCHEDULE, [$this->day(40)]);
+
+		$this->assertEquals($refused, $post(Contract::SCHEDULE, []), 'un échéancier publié perd sa dernière date');
+		$this->assertEquals(['paymentMode' => Contract::SCHEDULE, 'paymentDates' => [$this->day(40)]], $read(), 'le refus a vidé les échéances');
+		$this->assertEquals($saved, $post(Contract::SCHEDULE, [$this->day(60)]), 'témoin : la date se remplace');
+
+		$open(Contract::SALE, NULL);
+
+		$this->assertEquals($refused, $post(Contract::SCHEDULE, []), 'un contrat publié passe à l\'échéancier sans aucune date');
+		$this->assertEquals($saved, $post(Contract::SALE, []), 'un règlement à chaque distribution demande une échéance');
+
+		$open(Contract::SCHEDULE, NULL);
+
+		$this->assertEquals($saved, $post(Contract::SCHEDULE, []), 'un échéancier déjà publié sans date ne s\'enregistre plus');
 
 	}
 
@@ -1080,11 +1121,15 @@ class ContractSettingsFormTest extends DistributionFixtureTest {
 		// gère que `Contract::canPrepare()` lui ouvre les réglages.
 		$this->connect(self::USER);
 
+		// La configuration de l'AMAP s'écrit avant d'y rattacher un producteur, comme dans les autres décors : dans l'ordre
+		// inverse, deux tests s'interbloquent.
+		if($season) {
+			$this->configure($eStructureAmap);
+		}
+
 		$eProducer = $this->link($this->structureFirst);
 
 		if($season) {
-
-			$this->configure($eStructureAmap);
 
 			$cDistribution = $this->season($eStructureAmap);
 

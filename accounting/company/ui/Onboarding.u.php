@@ -35,7 +35,7 @@ class OnboardingUi {
 			} else if($trialEnd !== NULL) {
 				$title = s("Vous essayez actuellement les fonctionnalités de l'offre {offer} gratuitement jusqu'au {date}", ['offer' => $offer, 'date' => \util\DateUi::numeric($trialEnd, \util\DateUi::DATE)]);
 			} else {
-				$title = s("Votre abonnement à l'offre {offer} vous ouvre l'accès aux fonctionnalités du module de gestion !", ['offer' => $offer]);
+				$title = s("Votre abonnement à l'offre {offer} donne accès au module de gestion.", ['offer' => $offer]);
 			}
 
 			$buttons = '<a data-ajax="/company/public:doInitialize" post-structure="'.$eStructure['id'].'" class="btn btn-primary btn-lg" data-waiter="'.s("Activation en cours...").'">'.s("Activer le module de gestion").'</a>';
@@ -75,7 +75,7 @@ class OnboardingUi {
 		if($origin === 'reset') {
 			$title = s("La comptabilité de {value} est réinitialisée", encode($eStructure['name']));
 		} else {
-			$title = s("Le module de gestion est activé !");
+			$title = s("Le module de gestion est activé");
 		}
 
 		$text = '<p>'.s("Choisissez par quoi vous voulez démarrer.").'</p>';
@@ -126,8 +126,8 @@ class OnboardingUi {
 				'text' => s("Recevez les factures de vos fournisseurs, envoyez les vôtres, gérez votre e-reporting."),
 				'url' => \structure\StructureUi::urlInvoicingOnboarding($eStructure),
 				// Même condition que l'onglet du menu : la réforme ne concerne que les
-				// structures françaises.
-				'display' => CompanySetting::isInvoicingActive($eStructure),
+				// structures françaises, et il faut une plateforme agréée.
+				'display' => (CompanySetting::isInvoicingActive($eStructure) and \invoicing\PlatformUi::url($eStructure) !== NULL),
 			],
 			[
 				'icon' => 'paperclip',
@@ -175,11 +175,11 @@ class OnboardingUi {
 	public function getNotInstalled(string $producerType): string {
 
 		return match($producerType) {
-			\structure\Structure::TEST => s("Une ferme de test ne peut pas activer le module de gestion."),
-			\structure\Structure::LEARNER => s("Une ferme d'étudiant ne peut pas activer le module de gestion."),
-			\structure\Structure::INSTALLATION => s("Un projet d'installation ne peut pas activer le module de gestion."),
-			\structure\Structure::PROJECT => s("Une ferme projet d'un groupe ne peut pas activer le module de gestion."),
-			\structure\Structure::SCHOOL => s("Une ferme école ne peut pas activer le module de gestion."),
+			\structure\Structure::TEST => s("Le module de gestion n'est pas accessible pour les fermes de test."),
+			\structure\Structure::LEARNER => s("Le module de gestion n'est pas accessible pour les fermes d'étudiant."),
+			\structure\Structure::INSTALLATION => s("Le module de gestion n'est pas accessible pour les projets d'installation."),
+			\structure\Structure::PROJECT => s("Le module de gestion n'est pas accessible pour les fermes projets d'un réseau."),
+			\structure\Structure::SCHOOL => s("Le module de gestion n'est pas accessible pour les fermes écoles."),
 		};
 
 	}
@@ -189,22 +189,19 @@ class OnboardingUi {
 		$h = '';
 
 		// Textes d'origine de la page historique (getAccounting() de Home.u.php, supprimée par ce
-		// lot), repris par l'amendement du 2026-09-01 : « ferme » → « structure ». Les
-		// trois accroches exclamatives (highlight) reviennent par son 4e amendement du même jour,
-		// ton assumé en décision produit ; la faute d'origine « bancaire » y est corrigée.
+		// lot), repris par l'amendement du 2026-09-01 : « ferme » → « structure ».
 		$features = [
 			[
 				'icon' => \Asset::icon('bank'),
 				'domain' => 'accounting',
 				'title' => s("Banque"),
-				'text' => s("Connectez votre compte bancaire pour des imports automatiques de vos relevés bancaires et faites un rapprochement automatique avec vos factures pour vérifier en trois clics qui a payé."),
-				'highlight' => s("Terminée la vérification des relevés bancaires ligne par ligne !"),
+				'text' => s("Connectez votre compte bancaire pour importer vos relevés automatiquement, et rapprochez-les de vos factures pour voir qui a payé."),
 			],
 			[
 				'icon' => \Asset::icon('paperclip'),
 				'domain' => 'accounting',
 				'title' => s("Justificatifs"),
-				'text' => s("Déposez vos factures et vos tickets d'achat, en PDF ou en photo depuis votre téléphone. {siteName} lit chaque justificatif et vous propose l'opération bancaire ou l'opération de caisse qui lui correspond, il ne vous reste qu'à confirmer."),
+				'text' => s("Déposez vos factures et vos tickets d'achat, en PDF ou en photo depuis votre téléphone. Chaque justificatif est lu, et l'opération bancaire ou de caisse qui lui correspond vous est proposée pour confirmation."),
 				// acceptProof() et non canProof() comme l'accueil du module : la structure qui le découvre ne l'a pas encore.
 				// acceptRealService() et acceptRealAccounting() parce que le texte promet la lecture, que ReadLib refuse à une
 				// structure de formation (R-62) et à une structure de test du bac à sable
@@ -214,8 +211,8 @@ class OnboardingUi {
 				'icon' => \Asset::icon('journal-text'),
 				'domain' => 'accounting',
 				'title' => s("Cahiers de caisse"),
-				'text' => s("{siteName} vous permet de tenir vos cahiers de caisse en ligne pour gérer les encaissements liés à votre activité et être en règle vis-à-vis de l'administration fiscale."),
-				'highlight' => s("Un cahier de caisse peut être importé en un clic dans votre comptabilité !"),
+				'text' => s("Tenez vos cahiers de caisse en ligne pour suivre les encaissements de votre activité."),
+				'highlight' => s("Vous pouvez importer un cahier de caisse dans votre comptabilité."),
 			],
 			[
 				'icon' => \Asset::icon('journal-bookmark'),
@@ -234,7 +231,6 @@ class OnboardingUi {
 				'domain' => 'settings',
 				'title' => s("Précomptabilité"),
 				'text' => s("Exportez les données de vos ventes et exportez vos factures au format FEC pour les importer sur votre logiciel de comptabilité."),
-				'highlight' => s("Faire la comptabilité de ses ventes devient un jeu d'enfant !"),
 			],
 		];
 
@@ -403,7 +399,7 @@ class OnboardingUi {
 
 				$h .= $form->hidden('structure', $eStructure['id']);
 
-				$h .= '<h2>'.s("Voici ce que nous savons de votre structure").'</h2>';
+				$h .= '<h2>'.s("Vérifiez les informations de votre structure").'</h2>';
 
 				// L'annuaire des entreprises est français : le citer à une structure qui s'est
 				// déclarée ailleurs serait faux, elle a tout saisi à la main. Un pays vide ne dit
@@ -484,7 +480,7 @@ class OnboardingUi {
 		$h = '<div data-onboarding-block="siret" class="'.($visible ? '' : 'hide').'">';
 
 			$h .= '<h2>'.s("Quel est le numéro SIRET de votre structure ?").'</h2>';
-			$h .= '<p class="onboarding-help">'.s("L'annuaire des entreprises remplit le reste : raison sociale, commune, forme juridique.").'</p>';
+			$h .= '<p class="onboarding-help">'.s("La raison sociale, la commune et la forme juridique sont reprises de l'annuaire des entreprises.").'</p>';
 
 			// Un SIRET complet fait 14 chiffres : la recherche part d'elle-même quand ils y sont,
 			// sans bouton à cliquer. Entrée reste un filet pour relancer une recherche qui a
@@ -495,7 +491,7 @@ class OnboardingUi {
 					.$form->text('siretQuery', '', [
 						'placeholder' => s("123 456 789 00012"),
 						'oninput' => 'CompanyOnboarding.changeSiret(this)',
-						'onkeydown' => 'if(event.key === \'Enter\') { CompanyOnboarding.querySiret(this); }',
+						'onkeydown' => 'if(event.key === \'Enter\' && event.repeat === false) { CompanyOnboarding.querySiret(this); }',
 					])
 				.'</div>'
 				.'<p class="util-annotation company-onboarding-annotation color-danger hide" data-onboarding-siret-error>'.s("Aucune structure n'a été trouvée pour ce SIRET.").'</p>'
@@ -530,7 +526,7 @@ class OnboardingUi {
 			)
 			.(\structure\StructureSetting::$legalOpen ? $form->group(
 				s("Numéro de TVA intracommunautaire"),
-				$form->text('vatNumber', $vatNumber, ['placeholder' => s("Ex. : {value}", 'FR01234567890')]),
+				$form->text('vatNumber', $vatNumber, ['placeholder' => s("Ex. : {value}", 'FR32123456789')]),
 				['data-wrapper' => 'vatNumber']
 			) : '');
 
@@ -606,6 +602,17 @@ class OnboardingUi {
 				'desc' => s("Pour une activité non agricole, imposition forfaitaire sur les recettes."),
 			],
 		];
+
+		// La micro-entreprise ne vaut que pour les formes de la liste, et pour la SARL sous une condition que sa catégorie ne
+		// dit pas ; l'exercice déjà enregistré en micro-entreprise la garde (`FinancialYear::acceptTaxSystemForLegalCategory()`)
+		if(
+			($exists and $eFinancialYear['taxSystem'] === \financialYear\FinancialYear::MICRO_ENTREPRISE) === FALSE and
+			in_array($eStructure['legalCategory'], \financialYear\FinancialYear::MICRO_ENTREPRISE_LEGAL_CATEGORIES, TRUE) === FALSE
+		) {
+			unset($taxSystems[\financialYear\FinancialYear::MICRO_ENTREPRISE]);
+		} else if($eStructure['legalCategory'] === \structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL) {
+			$taxSystems[\financialYear\FinancialYear::MICRO_ENTREPRISE]['desc'] = s("Pour l'activité non agricole d'une EURL dont l'associé unique, une personne physique, la dirige, sans option pour l'impôt sur les sociétés.");
+		}
 
 		$callbackTile = fn(array $tiles) => fn(string $value) => \main\DesignUi::getOnboardingTile($tiles[$value]['title'], $tiles[$value]['desc']);
 
@@ -771,7 +778,7 @@ class OnboardingUi {
 			return '';
 		}
 
-		$url = \structure\StructureUi::urlBase($eStructure).'/company/accountingHelp?origin='.OnboardingLib::ORIGIN;
+		$url = \structure\StructureUi::urlBase($eStructure).'/company/accountingHelp?helpOrigin='.OnboardingLib::ORIGIN;
 
 		// La feuille du navigateur centre un <hr> par margin-inline: auto, ce qui le réduit à 2 px
 		// dans une colonne flex ; les marges latérales lui rendent la largeur de l'étape.
@@ -803,7 +810,7 @@ class OnboardingUi {
 
 			} else {
 
-				$h .= '<p>'.s("Déposez les documents remis par votre comptable : FEC, tableau d'immobilisations ou dossier complet. Nous nous chargeons de la reprise.").'</p>';
+				$h .= '<p>'.s("Déposez les documents remis par votre comptable : FEC, tableau d'immobilisations ou dossier complet. L'équipe de Ouvretaferme reprend votre comptabilité.").'</p>';
 				$h .= '<a href="'.$url.'" class="btn btn-outline-primary">';
 					if($eStructure['hasAccountingHelp'] === FALSE) {
 						$h .= \Asset::icon('star-fill').' ';
@@ -848,15 +855,15 @@ class OnboardingUi {
 					// changeMode(). Sans span visible, l'encadré entier disparaît (règle :has
 					// d'onboarding.css).
 					if($eFinancialYear->empty()) {
-						$h .= '<span data-onboarding-tip="2" data-onboarding-tip-mode="accounting" class="hide'.($step === 2 ? ' is-current' : '').'">'.s("La validation crée l'exercice, met en place votre plan de comptes et vos journaux. Le plan agricole équipe 98 % des exercices.").'</span>';
-						$h .= '<span data-onboarding-tip="2" data-onboarding-tip-mode="cash-receipts" class="hide'.($step === 2 ? ' is-current' : '').'">'.s("La validation crée l'année civile, avec son registre des achats et son livre des recettes.").'</span>';
+						$h .= '<span data-onboarding-tip="2" data-onboarding-tip-mode="accounting" class="hide'.($step === 2 ? ' is-current' : '').'">'.s("En validant, vous créez l'exercice, avec son plan de comptes et ses journaux.").'</span>';
+						$h .= '<span data-onboarding-tip="2" data-onboarding-tip-mode="cash-receipts" class="hide'.($step === 2 ? ' is-current' : '').'">'.s("En validant, vous créez l'année civile, avec son registre des achats et son livre des recettes.").'</span>';
 					}
 
 					// Au livre des recettes, aucun numéro de compte ne se demande ni ne se personnalise : le
 					// tip 3 n'a rien à dire, et l'encadré disparaît seul à l'étape 3
 					if($eFinancialYear->isCashReceipts() === FALSE) {
 						$h .= '<span data-onboarding-tip="3"'.($step === 3 ? ' class="is-current"' : '').'>';
-							$h .= s("Le premier compte bancaire prend le compte de banque du plan, le cahier de caisse son compte de caisse.").' ';
+							$h .= s("Le compte de banque du plan est attribué à votre premier compte bancaire, et le compte de caisse à votre cahier de caisse.").' ';
 							$h .= s("Pour personnaliser les comptes de votre plan comptable, rendez-vous dans <link>Paramètres > Comptabilité > Le plan comptable</link>.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/account/', $eStructure).'">']);
 						$h .= '</span>';
 					}
@@ -976,7 +983,7 @@ class OnboardingUi {
 			$h .= '<h4><span class="ok">●</span> '.$title.'</h4>';
 			$h .= '<ul>';
 				// Au livre des recettes, la tenue de trésorerie va de soi : la nommer n'apprend rien
-				$h .= '<li><span>'.encode($isCashReceipts ? $mode.' · '.$taxSystem : $mode.' · '.$taxSystem.' · '.$type).'</span><span>'.\util\DateUi::numeric($eFinancialYear['startDate']).' → '.\util\DateUi::numeric($eFinancialYear['endDate']).'</span></li>';
+				$h .= '<li><span>'.encode($isCashReceipts ? $mode.' · '.$taxSystem : $mode.' · '.$taxSystem.' · '.$type).'</span><span>'.\util\TextUi::nonBreaking(\util\DateUi::numeric($eFinancialYear['startDate']).' → '.\util\DateUi::numeric($eFinancialYear['endDate'])).'</span></li>';
 			$h .= '</ul>';
 		$h .= '</div>';
 

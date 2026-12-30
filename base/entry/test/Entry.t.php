@@ -322,8 +322,7 @@ class EntryTest extends EntryFixtureTest {
 	/**
 	 * Une espèce dite en entier ne se lit pas quand les mots qui la suivent, liaisons comprises, continuent le nom
 	 * d'une autre (`IntentionLib::isContinued()`) : la liste propose celles qu'ils commencent, et la quantité
-	 * reste derrière le choix, y compris derrière une liaison seule : « pomme de 3 kg » ne propose que Pomme de terre,
-	 * comme à la vente.
+	 * reste derrière le choix, y compris derrière une liaison seule : « pomme de 3 kg » ne propose que Pomme de terre.
 	 */
 	public function testLinkedNameContinued(): void {
 

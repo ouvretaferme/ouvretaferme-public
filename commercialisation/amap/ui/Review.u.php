@@ -11,8 +11,17 @@ class ReviewUi {
 	/** Les tons des parts d'un anneau, dans l'ordre des tranches : la gamme de l'AMAP, du plus fort au plus clair, puis le gris d'une part hors gamme. */
 	private const TONES = ['amap', 'amap-neutral', 'border', 'muted'];
 
-	/** Le nombre de cartes de producteurs que la deuxième page du PDF porte avec les adhérents. */
-	private const PRODUCERS_PAGE_2 = 6;
+	/**
+	 * Ce que porte une page du PDF, dont la hauteur est fixe : les noms de la couverture, les cartes des producteurs et
+	 * les contrats, chacun sur la page qui les ouvre puis sur les suivantes. Mesuré le 2026-12-26, avec la place d'un
+	 * nom d'AMAP sur trois lignes et de contrats qui passent à la ligne dans une carte.
+	 */
+	private const PDF_NAMES = [12, 32];
+	private const PDF_PRODUCERS = [12, 16];
+	private const PDF_CONTRACTS = [20, 30];
+
+	/** Les producteurs et les contrats que leurs deux parties tiennent ensemble sur une page. */
+	private const PDF_TOGETHER = [4, 5];
 
 	public function __construct() {
 		\Asset::css('amap', 'review.css');
@@ -45,18 +54,23 @@ class ReviewUi {
 
 	}
 
+	/** « Bilan de l'année » quand la période en couvre une, sinon « Bilan de la période ». */
+	public static function getTitle(array $review): string {
+		return $review['year'] ? s("Bilan de l'année") : s("Bilan de la période");
+	}
+
 	public function getHeader(\structure\Structure $eStructure, array $review, int $level = 1): string {
 
-		$tools = '<a href="'.self::urlPeriod($eStructure, $review['startAt'], $review['endAt']).'" class="btn btn-color-primary">'.\main\DesignUi::getGestureLabel('calendar-range', s("Changer la période")).'</a>';
+		$tools = '<a href="'.self::urlPeriod($eStructure, $review['startAt'], $review['endAtChosen']).'" class="btn btn-color-primary">'.\main\DesignUi::getGestureLabel('calendar-range', s("Changer la période")).'</a>';
 
 		$create = '';
 
 		if($review['distributions'] > 0) {
-			$create = '<a href="'.self::urlPdf($eStructure, $review['startAt'], $review['endAt']).'" data-ajax-download data-waiter class="btn btn-primary">'.\main\DesignUi::getGestureLabel('file-pdf', s("Télécharger le PDF")).'</a>';
+			$create = '<a href="'.self::urlPdf($eStructure, $review['startAt'], $review['endAtChosen']).'" data-ajax-download data-waiter class="btn btn-primary">'.\main\DesignUi::getGestureLabel('file-pdf', s("Télécharger le PDF")).'</a>';
 		}
 
 		return \main\DesignUi::getPageHeader(
-			s("Bilan de l'année"),
+			self::getTitle($review),
 			self::getPeriodLabel($review['startAt'], $review['endAt']),
 			back: DistributionUi::urlList($eStructure),
 			tools: $tools,
@@ -111,6 +125,8 @@ class ReviewUi {
 	/**
 	 * Des barres mois par mois à l'échelle de la série, le mois le plus chargé en haut. Un mois sans distribution
 	 * n'a pas de barre mais la hachure d'absence, et `$legend` la nomme sous le graphique quand il y en a un.
+	 *
+	 * Douze noms de mois au plus tiennent sous les barres d'un téléphone : au-delà, un nom sur deux, sur trois…
 	 */
 	public static function getBars(array $values, array $monthsHeld, string $height, bool $initials = FALSE, bool $legend = FALSE): string {
 
@@ -131,8 +147,16 @@ class ReviewUi {
 
 		$h .= '</div>';
 
+		$step = (int)ceil(count($values) / 12);
+
 		$h .= '<div class="util-bars-axis" style="--bars: '.count($values).'">';
-			foreach(array_keys($values) as $month) {
+			foreach(array_keys($values) as $position => $month) {
+
+				if($position % $step > 0) {
+					$h .= '<span></span>';
+					continue;
+				}
+
 				$number = (int)substr($month, 5, 2);
 				$h .= '<span>'.($initials ? mb_strtoupper(mb_substr(\util\DateUi::getMonthName($number), 0, 1)) : \util\DateUi::monthShort($number)).'</span>';
 			}
@@ -180,7 +204,7 @@ class ReviewUi {
 			if($eProducer['distributions'] === 1 and ($eProducer['firstAt'] !== NULL or $eProducer['lastAt'] !== NULL)) {
 				$h .= '<div class="util-annotation">'.s("Une seule distribution, le {value}", \util\DateUi::numeric($eProducer['firstAt'] ?? $eProducer['lastAt'], \util\DateUi::DATE)).'</div>';
 			} else if($eProducer['firstAt'] !== NULL and $eProducer['lastAt'] !== NULL) {
-				$h .= '<div class="util-annotation">'.s("Distribue du {from} au {to}", ['from' => \util\DateUi::numeric($eProducer['firstAt'], \util\DateUi::DATE), 'to' => \util\DateUi::numeric($eProducer['lastAt'], \util\DateUi::DATE)]).'</div>';
+				$h .= '<div class="util-annotation">'.s("Distributions du {from} au {to}", ['from' => \util\DateUi::numeric($eProducer['firstAt'], \util\DateUi::DATE), 'to' => \util\DateUi::numeric($eProducer['lastAt'], \util\DateUi::DATE)]).'</div>';
 			} else if($eProducer['firstAt'] !== NULL) {
 				$h .= '<div class="util-annotation">'.s("Première distribution le {value}", \util\DateUi::numeric($eProducer['firstAt'], \util\DateUi::DATE)).'</div>';
 			} else if($eProducer['lastAt'] !== NULL) {
@@ -231,7 +255,7 @@ class ReviewUi {
 
 		$h .= '</div>';
 
-		$h .= $this->getByContract($review['customersByContract']);
+		$h .= $this->getByContract($review['customersByContract'], $review['customersByContract']);
 
 		return $h;
 
@@ -321,7 +345,7 @@ class ReviewUi {
 		// dit combien (`ReviewLib::getDuties()`).
 		if($duties['required'] !== NULL) {
 
-			$record = p("<b>{fulfilled}</b> sur {customers} a tenu les {value} permanences de la charte", "<b>{fulfilled}</b> sur {customers} ont tenu les {value} permanences de la charte", $duties['fulfilled'], ['fulfilled' => \util\TextUi::number($duties['fulfilled']), 'customers' => \util\TextUi::number($duties['liable']), 'value' => $duties['required']]);
+			$record = p("<b>{fulfilled}</b> adhérent sur {customers} a tenu les permanences de la charte, {value} par adhérent", "<b>{fulfilled}</b> adhérents sur {customers} ont tenu les permanences de la charte, {value} par adhérent", $duties['fulfilled'], ['fulfilled' => \util\TextUi::number($duties['fulfilled']), 'customers' => \util\TextUi::number($duties['liable']), 'value' => $duties['required']]);
 
 			if($duties['exempt'] > 0) {
 				$record .= ', '.p("{value} en est dispensé", "{value} en sont dispensés", $duties['exempt']);
@@ -339,13 +363,14 @@ class ReviewUi {
 
 	}
 
-	private function getByContract(array $byContract): string {
+	/** Les barres se comparent sur tous les contrats de la période, celles des autres pages du PDF comprises. */
+	private function getByContract(array $byContract, array $byContractAll): string {
 
 		if($byContract === []) {
 			return '';
 		}
 
-		$max = max(array_column($byContract, 1));
+		$max = max(array_column($byContractAll, 1));
 
 		$h = '<h4>'.s("Adhérents par contrat").'</h4>';
 
@@ -361,25 +386,29 @@ class ReviewUi {
 	 * Le PDF que le bureau partage (planche bilan-annee v3) : une couverture avec le nom de l'AMAP, les chiffres forts
 	 * et les producteurs nommés, puis le détail. Chaque page tient ses 277 mm, la hauteur d'une A4 entre les marges de
 	 * `PdfUi::getPage()`, et porte son pied et son numéro : la mise en page est fixe, son nombre de pages se sait ici.
-	 * Au-delà de `PRODUCERS_PAGE_2` producteurs, leurs cartes remplissent la deuxième page et les adhérents passent à
-	 * la troisième.
+	 * Une liste plus longue que sa page continue sur la suivante (`getPdfChunks()`), et les producteurs partagent leur
+	 * page avec les adhérents quand les deux y tiennent (`PDF_TOGETHER`).
 	 */
 	public function getPdf(\structure\Structure $eStructure, array $review): string {
 
-		$pages = [$this->getPdfCover($eStructure, $review)];
+		$pages = $this->getPdfCover($eStructure, $review);
 
 		if($review['distributions'] > 0) {
 
-			if($review['cProducer']->count() > self::PRODUCERS_PAGE_2) {
-				$pages[] = $this->getPdfProducers($review);
-				$pages[] = $this->getPdfCustomers($review);
+			$producers = $this->getPdfProducers($review);
+			$customers = $this->getPdfCustomers($review);
+
+			[$producersTogether, $contractsTogether] = self::PDF_TOGETHER;
+
+			if($review['cProducer']->count() <= $producersTogether and count($review['customersByContract']) <= $contractsTogether) {
+				$pages[] = implode('', [...$producers, ...$customers]);
 			} else {
-				$pages[] = $this->getPdfProducers($review).$this->getPdfCustomers($review);
+				$pages = [...$pages, ...$producers, ...$customers];
 			}
 
 		}
 
-		$note = s("Bilan de l'année au {value}", \util\DateUi::textual($review['endAt'], \util\DateUi::DATE));
+		$note = s("{title} au {value}", ['title' => self::getTitle($review), 'value' => \util\DateUi::textual($review['endAt'], \util\DateUi::DATE)]);
 
 		$h = \main\PdfUi::getPage();
 
@@ -394,7 +423,17 @@ class ReviewUi {
 
 	}
 
-	private function getPdfCover(\structure\Structure $eStructure, array $review): string {
+	/** Une liste coupée en pages : la première en porte moins, sous ce qui l'ouvre. */
+	private static function getPdfChunks(array $values, array $lengths): array {
+
+		[$first, $next] = $lengths;
+
+		return [array_slice($values, 0, $first), ...array_chunk(array_slice($values, $first), $next)];
+
+	}
+
+	/** Les pages de la couverture : ses chiffres et ses producteurs nommés. */
+	private function getPdfCover(\structure\Structure $eStructure, array $review): array {
 
 		$startYear = substr($review['startAt'], 0, 4);
 		$endYear = substr($review['endAt'], 0, 4);
@@ -402,7 +441,7 @@ class ReviewUi {
 		$h = \main\PdfUi::getHeader();
 
 		$h .= '<div class="pdf-title-cover">';
-			$h .= \main\PdfUi::getTitle($eStructure['name']."\n".(($startYear === $endYear) ? $endYear : $startYear.'-'.$endYear), s("Bilan de l'année").' · '.self::getPeriodLabel($review['startAt'], $review['endAt']));
+			$h .= \main\PdfUi::getTitle($eStructure['name']."\n".(($startYear === $endYear) ? $endYear : $startYear.'-'.$endYear), self::getTitle($review).' · '.self::getPeriodLabel($review['startAt'], $review['endAt']));
 		$h .= '</div>';
 
 		$figures = [
@@ -419,36 +458,35 @@ class ReviewUi {
 
 		$h .= \main\PdfUi::getFigures($figures);
 
-		if($review['cProducer']->notEmpty()) {
+		$pages = [];
 
-			$h .= '<h3>'.p("Le producteur de l'année", "Les producteurs de l'année", $review['cProducer']->count()).'</h3>';
+		foreach(self::getPdfChunks(iterator_to_array($review['cProducer'], FALSE), self::PDF_NAMES) as $producers) {
 
-			$h .= '<div class="pdf-grid-2">';
-				foreach($review['cProducer'] as $eProducer) {
-					$h .= '<div class="amap-review-pdf-name">';
-						$h .= ProducerUi::getVignette($eProducer['producer'], strong: TRUE);
-						if($eProducer['contracts'] !== []) {
-							$h .= '<div class="pdf-figure-annotation">'.encode(implode(', ', $eProducer['contracts'])).'</div>';
-						}
-					$h .= '</div>';
-				}
-			$h .= '</div>';
+			if($producers !== []) {
+				$h .= $this->getPdfNames($producers, $review['cProducer']->count());
+			}
+
+			$pages[] = $h;
+			$h = '';
 
 		}
 
-		return $h;
+		return $pages;
 
 	}
 
-	private function getPdfProducers(array $review): string {
+	private function getPdfNames(array $producers, int $total): string {
 
-		$h = '<h3>'.s("Commandes distribuées, mois par mois").'</h3>';
-		$h .= '<div class="amap-review-pdf-bars">'.self::getBars($review['ordersByMonth'], $review['monthsHeld'], '18mm', legend: TRUE).'</div>';
+		$h = '<h3>'.p("Producteur", "Producteurs", $total).'</h3>';
 
-		$h .= '<h3>'.s("Les producteurs").'</h3>';
-		$h .= '<div class="pdf-grid-4 amap-review-pdf-producers">';
-			foreach($review['cProducer'] as $eProducer) {
-				$h .= $this->getProducer($eProducer, $review['monthsHeld'], pdf: TRUE);
+		$h .= '<div class="pdf-grid-2">';
+			foreach($producers as $eProducer) {
+				$h .= '<div class="amap-review-pdf-name">';
+					$h .= ProducerUi::getVignette($eProducer['producer'], strong: TRUE);
+					if($eProducer['contracts'] !== []) {
+						$h .= '<div class="pdf-figure-annotation">'.encode(implode(', ', $eProducer['contracts'])).'</div>';
+					}
+				$h .= '</div>';
 			}
 		$h .= '</div>';
 
@@ -456,10 +494,37 @@ class ReviewUi {
 
 	}
 
-	private function getPdfCustomers(array $review): string {
+	/** Les pages des producteurs, la première sous les commandes de chaque mois. */
+	private function getPdfProducers(array $review): array {
+
+		$h = '<h3>'.s("Commandes distribuées, mois par mois").'</h3>';
+		$h .= '<div class="amap-review-pdf-bars">'.self::getBars($review['ordersByMonth'], $review['monthsHeld'], '18mm', legend: TRUE).'</div>';
+
+		$pages = [];
+
+		foreach(self::getPdfChunks(iterator_to_array($review['cProducer'], FALSE), self::PDF_PRODUCERS) as $producers) {
+
+			$h .= '<h3>'.s("Les producteurs").'</h3>';
+			$h .= '<div class="pdf-grid-4 amap-review-pdf-producers">';
+				foreach($producers as $eProducer) {
+					$h .= $this->getProducer($eProducer, $review['monthsHeld'], pdf: TRUE);
+				}
+			$h .= '</div>';
+
+			$pages[] = $h;
+			$h = '';
+
+		}
+
+		return $pages;
+
+	}
+
+	/** Les pages des adhérents, la première sous leurs chiffres et leurs anneaux. */
+	private function getPdfCustomers(array $review): array {
 
 		if($review['members'] === 0) {
-			return '';
+			return [];
 		}
 
 		[$items, $extra] = $this->getCustomersFigures($review);
@@ -475,9 +540,16 @@ class ReviewUi {
 			}
 		$h .= '</div>';
 
-		$h .= $this->getByContract($review['customersByContract']);
+		$pages = [];
 
-		return $h;
+		foreach(self::getPdfChunks($review['customersByContract'], self::PDF_CONTRACTS) as $byContract) {
+
+			$pages[] = $h.$this->getByContract($byContract, $review['customersByContract']);
+			$h = '';
+
+		}
+
+		return $pages;
 
 	}
 

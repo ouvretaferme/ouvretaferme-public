@@ -21,10 +21,10 @@ Plant adulte au potager, de la mi-saison à la tombaison : feuillage complet, bu
 - **Carotte** (tours 2 et 3, par le collet orangé) : feuillage fin et découpé, vert franc, collet étroit au ras du sol. L'oignon a des tubes lisses et bleutés et un bulbe large hors de terre.
 
 ## Couleurs (quatre au plus)
-- Clair : `#d9a24b` (accent de `base/scene/model/species.json`), le bulbe, doré.
-- Accent : `#a5612f`, le bas du bulbe, cuivré, par bande entière du tour, jamais face par face.
-- Moyen : `#76a08a`, les tubes, vert bleuté.
-- Sombre : `#4e7a68`, les tubes extérieurs et pliés, pour que la touffe ait deux valeurs.
+- Clair : `#e39a2c` (accent de `base/scene/model/species.json`), le bulbe, doré.
+- Accent : `#b8651f`, le bas du bulbe, cuivré, par bande entière du tour, jamais face par face.
+- Moyen : `#63b77c`, les tubes, vert bleuté.
+- Sombre : `#2f8a5a`, les tubes extérieurs et pliés, pour que la touffe ait deux valeurs.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
@@ -36,3 +36,8 @@ Plant adulte au potager, de la mi-saison à la tombaison : feuillage complet, bu
 - Essai de Satna, Pusa Red : https://phytojournal.com/special-issue/2018.v7.i4S.6827/to-study-the-interactive-effect-of-age-of-seedling-and-plant-spacing-on-growth-and-yield-of-onion-bulb-ltemgtallium-cepaltemgt-l-cv-pusa-red (hauteur, nombre de feuilles, diamètre du bulbe).
 - Génotypes d'oignon blanc : https://phytojournal.com/archives/2020.v9.i5.12269/evaluation-of-white-onion-allium-cepa-l-genotypes-for-growth-yield-and-yield-attributing-characters (11,2 feuilles, bulbe 7,36 cm, hauteur 74,6 cm).
 - Essai de Beyeda, Éthiopie : https://agris.fao.org/search/fr/records/6800f805974c899542f80262 (Nasik Red, 54 cm).
+
+## Version 5.6, 2026-12-22
+- Trait 1 : le bulbe en toupie, plus large que haut (rapport d'environ 1,3), le col étroit et cuivré.
+- Trait 2 : des tubes séparés les uns des autres, renflés au premier tiers, dont un ou deux cassent et pendent.
+- Sources : celles de cette fiche.

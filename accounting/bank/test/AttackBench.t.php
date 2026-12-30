@@ -391,7 +391,7 @@ class AttackBenchTest extends BankFixtureTest {
 
 			$url = new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($thrown);
 
-			return (str_contains($url, '/import/ventes:regulariser') and str_contains($url, 'success=') === FALSE);
+			return (str_contains($url, '/import/ventes:synthese') and str_contains($url, 'success=') === FALSE);
 
 		}
 
@@ -431,7 +431,7 @@ class AttackBenchTest extends BankFixtureTest {
 			'bankAccountInactive' => $this->createBankAccountInactive(),
 			'cashflowMissingProof' => $this->createCashflowMissingProof(),
 			'cashflowDeleted' => $this->createCashflowDeleted(),
-			'cashflowDebit' => $this->createBankCashflow(Cashflow::DEBIT, 100.0, 'Prélèvement du banc'),
+			'cashflowDebit' => $this->createBankCashflow(Cashflow::DEBIT, -100.0, 'Prélèvement du banc'),
 			'cashflowAllocated' => $this->createAllocatedCashflow(-100.0),
 			'cashflowAccounted' => $this->createCashflowAccounted(),
 			'cashflowCashAccounting' => $this->createCashflowCashAccounting(),
@@ -481,7 +481,7 @@ class AttackBenchTest extends BankFixtureTest {
 	/** Un prélèvement déclaré sans justificatif : `acceptWithoutProof()` ne s'ouvre que sur lui. */
 	private function createCashflowMissingProof(): Cashflow {
 
-		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, 100.0, 'Prélèvement du banc');
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -100.0, 'Prélèvement du banc');
 		$eCashflow['proofStatus'] = Cashflow::MISSING;
 
 		CashflowLib::update($eCashflow, ['proofStatus']);

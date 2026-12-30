@@ -484,7 +484,7 @@ class MissingDocumentTest extends ProofFixtureTest {
 		$data = \financialYear\FecLib::checkDataForFec($eStructure, $this->getFinancialYear());
 		$data['cJournalCode'] = \journal\JournalCodeLib::deferred();
 
-		$h = new \ReflectionMethod(\financialYear\FecUi::class, 'nonComplianceCheck')->invoke(new \financialYear\FecUi(), $eStructure, $this->getFinancialYear(), $data);
+		$h = new \ReflectionMethod(\financialYear\FecUi::class, 'nonComplianceCheck')->invoke(new \financialYear\FecUi(), $eStructure, $this->getFinancialYear(), $data['hasSiren'], $data['noJournal'], $data['noDocument'], $data['journalBalance'], $data['cJournalCode']);
 
 		return [$data, $h];
 

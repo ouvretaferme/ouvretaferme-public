@@ -146,7 +146,7 @@ new JsonView('doTask', function($data, AjaxTemplate $t) {
 
 });
 
-// Le refus d'un traitement sans jour dans la grille : sa case revient à l'état de la base, et le message est celui du refus.
+// Le refus d'une coche ou d'une décoche dans la grille : sa case revient à l'état de la base, et le message est celui du refus.
 new JsonView('doDoneRefused', function($data, AjaxTemplate $t) {
 
 	$t->qs('#planning-grid-task-'.$data->eTask['id'].' .planning-grid-box')->outerHtml(new \planning\TaskWeekGridUi()->getDone($data->eTask));
@@ -163,6 +163,22 @@ new JsonView('release', function($data, AjaxTemplate $t) {
 	if($data->change === 'columns') {
 		planningTaskWeekColumns($t, $data->eStructure, $data->week, $data->ccTaskTodo, $data->ccTaskDone, $data->countByStatus, $data->countByAction, $data->changeColumns, $data->cUser, $data->canCreateByStatus, $data->reminders, $data->canReminder, $data->idsArrived, $data->idsArrivedKept, $data->statusesArrived, vanish: TRUE);
 	}
+
+});
+
+/**
+ * La coche d'un traitement incomplet (`doDone`) : rien n'est écrit, la bulle ou la feuille ouverte se ferme et le
+ * panneau « Traitement fait » s'ouvre, qui recoche la carte une fois enregistré.
+ */
+new JsonView('doComplete', function($data, AjaxTemplate $t) {
+
+	$t->qsa('#planning-week :is(.planning-task-bubble, #planning-task-sheet)')->remove();
+
+	if($data->nursery) {
+		$t->qsa('#nursery #planning-task-sheet')->remove();
+	}
+
+	$t->js()->ajax('get', \toolbox\TreatmentUi::urlComplete($data->eStructure, ['origin' => 'week', 'week' => $data->week], $data->eTask));
 
 });
 

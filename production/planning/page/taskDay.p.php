@@ -324,6 +324,15 @@ new Page(function($data) {
 			->validate('canWrite', 'isTodo')
 			->validateProperty('structure', $data->eStructure);
 
+		\series\TaskLib::validateDoneSeason(new Collection([$eTask]), $data->week);
+
+		// Un traitement incomplet se complète d'abord dans le panneau « Traitement fait », sans rien écrire ici : le panneau
+		// recoche la carte une fois enregistré (`toolbox/treatment:doComplete`).
+		if(\series\TaskLib::getDoneIncomplete(new Collection([$eTask]))->notEmpty()) {
+			$data->eTask = $eTask;
+			throw new ViewAction($data, ':doComplete');
+		}
+
 		\series\TaskLib::validateDoneDay(new Collection([$eTask]), $data->week);
 
 		$keysBefore = \planning\TaskDayLib::getKeysForTask($data->eStructure, $data->week, $eTask);
@@ -521,8 +530,9 @@ new Page(function($data) {
 	/**
 	 * La recherche « Intervention » de « Nouvelle intervention » (retour 192) : les actions de la structure
 	 * dont le nom porte ce qui est tapé, rangées sous leurs catégories, la récolte comprise (retour 293).
-	 * Sans rien de tapé, les plus fréquentes passent en tête (retour 257). « Modifier une intervention » borne la
-	 * recherche à la catégorie de l'intervention (`category`).
+	 * Sans rien de tapé, les plus fréquentes passent en tête (retour 257), celles qu'une série accepte quand le panneau
+	 * s'ouvre sur une série (`cultivation`). « Modifier une intervention » borne la recherche à la catégorie de
+	 * l'intervention (`category`).
 	 */
 	->post('queryAction', function($data) {
 
@@ -541,7 +551,11 @@ new Page(function($data) {
 		}
 
 		$data->cActionFrequent = ($name === '') ?
-			\planning\TaskDayLib::getActionsFrequent($data->eStructure, $data->cCategory, \planning\PlanningSetting::TASK_ACTION_FREQUENT) :
+			\planning\TaskDayLib::getActionsFrequent(
+				$data->eStructure,
+				\planning\TaskCreateLib::getCategoriesFrequent($data->cCategory, POST('cultivation', 'bool')),
+				\planning\PlanningSetting::TASK_ACTION_FREQUENT
+			) :
 			new \Collection();
 
 		throw new ViewAction($data);
@@ -615,6 +629,8 @@ new Page(function($data) {
 	 * choisies ne changent pas : la semaine ne fait que les nommer (`HarvestWeekLib::getForTaskSeries()`).
 	 * « Modifier une intervention » poste la propriété que « Quand » remplit (`property`), et « Espèce ou série »
 	 * le choix de sa rangée (`season`), dont « Hors série » ne dépend d'aucune semaine.
+	 * « Par rapport à… » compte depuis les implantations de la série où l'intervention se crée (`series`), ou de celle
+	 * de l'intervention modifiée (`task`).
 	 */
 	->post('getWhen', function($data) {
 
@@ -624,6 +640,33 @@ new Page(function($data) {
 
 		$data->status = POST('status', [\series\Task::TODO, \series\Task::DONE], NULL) ?? throw new NotExpectedAction('Invalid status');
 		$data->property = POST('property', ['planned', 'done'], NULL);
+
+		$task = POST('task', '?int');
+		$series = POST('series', '?int');
+
+		if($task !== NULL) {
+
+			$data->eTask = \series\TaskLib::getById($task)
+				->validateProperty('structure', $data->eStructure)
+				->validate('canWrite');
+
+			$eSeries = $data->eTask['series'];
+
+		} else {
+
+			$data->eTask = new \series\Task();
+
+			$eSeries = ($series === NULL) ?
+				new \series\Series() :
+				\series\SeriesLib::getById($series)
+					->validateProperty('structure', $data->eStructure)
+					->validate('canRead');
+
+		}
+
+		$data->cTaskImplantation = ($data->status === \series\Task::TODO and $eSeries->notEmpty()) ?
+			\series\TaskLib::getImplantations($eSeries, $data->eTask) :
+			new \Collection();
 
 		$user = POST('user', '?int');
 
@@ -742,6 +785,8 @@ new Page(function($data) {
 		$keysBefore = \planning\TaskBatchLib::getDayKeysBefore($data->eStructure, $data->week, $cTask);
 		$tasksKept = \planning\TaskBatchLib::getDayKept($data->eStructure, $data->week, $cTask, \user\ConnectionLib::getOnline());
 
+		\series\TaskLib::validateDoneSeason($cTask, $data->week);
+		\series\TaskLib::validateDoneComplete($cTask);
 		\series\TaskLib::validateDoneDay($cTask, $data->week);
 
 		\series\TaskLib::updateDoneCollection($cTask, $data->week);
@@ -766,7 +811,7 @@ new Page(function($data) {
 		$cTask = \planning\TaskBatchLib::getByIds($data->eStructure, POST('ids', 'array'));
 		$cTask->validate('isTodo', 'canWrite');
 
-		$planned = \planning\TaskBatchLib::getPlanned('plannedDate', $_POST);
+		$planned = \planning\TaskBatchLib::getPlanned($cTask, 'plannedDate', $_POST);
 		$keysBefore = \planning\TaskBatchLib::getDayKeysBefore($data->eStructure, $data->week, $cTask);
 
 		\series\TaskLib::updatePlannedDateCollection($cTask, $planned);
@@ -779,7 +824,7 @@ new Page(function($data) {
 		$cTask = \planning\TaskBatchLib::getByIds($data->eStructure, POST('ids', 'array'));
 		$cTask->validate('isTodo', 'canWrite');
 
-		$planned = \planning\TaskBatchLib::getPlanned('plannedWeek', $_POST);
+		$planned = \planning\TaskBatchLib::getPlanned($cTask, 'plannedWeek', $_POST);
 		$keysBefore = \planning\TaskBatchLib::getDayKeysBefore($data->eStructure, $data->week, $cTask);
 
 		\series\TaskLib::updatePlannedCollection($cTask, $planned);
@@ -1059,7 +1104,7 @@ function planningTaskDayReminderGet(\stdClass $data): \planning\Reminder {
 /**
  * La réponse d'un geste du pense-bête : les rappels relus, et les colonnes que le geste touche, celle où le
  * rappel était puis celle où il est, rien pour un rappel effacé. Le rappel s'éclaire quand il est encore à
- * l'écran ; un resté coché reste barré dans « Non défini ». Le pense-bête éteint ailleurs depuis l'ouverture de la
+ * l'écran ; un resté coché reste barré dans « Sans jour ». Le pense-bête éteint ailleurs depuis l'ouverture de la
  * page, rien ne se redessine.
  *
  * @param \planning\Reminder $eReminder Le rappel après le geste, vide pour un effacement.

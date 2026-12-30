@@ -112,6 +112,27 @@ class ApiCoreErrorTest extends \dev\ApiTest {
 
 	}
 
+	/** Un `null` refusé dit que c'est lui, et ce que la propriété attend. */
+	public function testNullIsNamed(): void {
+
+		$cases = [
+			'nombre' => ['waterMeter', ['name' => 'Socle API compteur', 'digits' => NULL], 'WaterMeter::digits.null', 'La propriété digits n\'accepte pas null, envoyez un nombre'],
+			'booléen' => ['plantSize', ['name' => 'Socle API calibre', 'comment' => NULL, 'plant' => 1, 'yield' => NULL], 'Size::yield.null', 'La propriété yield n\'accepte pas null, envoyez true ou false'],
+		];
+
+		foreach($cases as $label => [$route, $body, $code, $message]) {
+
+			$response = $this->call('POST', $route, $body);
+
+			$this->assertEquals([[], 400], [$response['warnings'], $response['status']], $label);
+			$this->assertEquals($message, array_column($response['body'], 'message', 'code')[$code] ?? NULL, $label.' '.json_encode($response['body']));
+
+		}
+
+		$this->assertEquals(0, WaterMeter::model()->whereStructure($this->eStructure)->whereName('Socle API compteur')->count(), 'aucun compteur n\'est créé');
+
+	}
+
 	/**
 	 * Un identifiant qui ne peut désigner aucune ligne est un refus, pas une absence de valeur. La
 	 * branche `element` de Module::cast() rendait un élément vide pour « abc », pour un booléen et
@@ -144,7 +165,7 @@ class ApiCoreErrorTest extends \dev\ApiTest {
 
 		$this->assertEquals(0, MaintenanceDone::model()->whereEquipment($decor['equipment'])->count(), 'aucun entretien n\'est enregistré sans son entretien prévu');
 
-		$response = $this->call('POST', 'maintenanceDone', ['equipment' => (string)$decor['equipment'], 'maintenance' => (string)$decor['maintenance'], 'name' => 'Pneu', 'date' => '2026-06-10', 'value' => NULL, 'cost' => NULL, 'comment' => NULL]);
+		$response = $this->call('POST', 'maintenanceDone', ['equipment' => (string)$decor['equipment'], 'maintenance' => (string)$decor['maintenance'], 'name' => NULL, 'date' => '2026-06-10', 'value' => NULL, 'cost' => NULL, 'comment' => NULL]);
 
 		$this->assertEquals(201, $response['status'], 'un identifiant envoyé en chaîne reste accepté');
 		$this->assertEquals($decor['maintenance'], MaintenanceDone::model()->select(['maintenance'])->whereId($response['body']['id'] ?? 0)->get()['maintenance']['id'] ?? NULL, 'et il désigne bien cette ligne');

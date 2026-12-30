@@ -68,10 +68,11 @@ class HistoryBackLayerTest extends \Test {
 
 			const counts = {popped: 0, reloaded: 0, navigated: 0};
 
-			const window = {scrollY: 0, scrollTo: () => {}};
+			const window = {scrollY: 0, scrollTo: () => {}, addEventListener: () => {}};
 			const context = vm.createContext({
 				window: window,
 				history: {state: null},
+				performance: {getEntriesByType: () => []},
 				location: {href: "/ferme/1/planning/intervention/2"},
 				document: {title: "", body: {dataset: {}}, location: {reload: () => { counts.reloaded++; }}},
 				Ajax: {

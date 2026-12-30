@@ -1,6 +1,8 @@
 <?php
 namespace product;
 
+require_once __DIR__.'/../../structure/test/PageReplayFixture.php';
+
 /**
  * Une écriture des produits, de leurs catégories et des unités refuse ce que sa page refuse à la personne du jeton.
  * `ModuleApi` juge sur l'élément le droit de chaque geste, après la lecture d'une route à identifiant : la page
@@ -16,6 +18,8 @@ namespace product;
  * Lancement : dev/test package=product file=RoleGuardApi
  */
 class RoleGuardApiTest extends \dev\ApiTest {
+
+	use \structure\PageReplayFixture;
 
 	const EMAIL_PLANNING = 'decor.f1.planning@example.org';
 
@@ -114,29 +118,33 @@ class RoleGuardApiTest extends \dev\ApiTest {
 	}
 
 	/**
-	 * Un élément de F1 par ressource du scope, son identifiant rangé sous la classe de la ressource, créé par la clé
-	 * de l'API pour la catégorie et l'unité, et lu parmi ceux que la ressource rend pour le produit.
+	 * Un élément de F1 par ressource du scope, créé par la clé de l'API, son identifiant rangé sous la classe de la
+	 * ressource. Que la ressource rende bien cet élément se lit sur chaque route à identifiant : écarté par
+	 * `getNewModel()`, il y rendrait `not_found`.
 	 */
 	private function getElements(): array {
 
 		$category = $this->callApi('POST', 'productCategory', body: ['name' => 'zzTest catégorie des droits', 'icon' => NULL]);
 		$unit = $this->callApi('POST', 'unit', body: ['singular' => 'zztest-droit', 'plural' => 'zztest-droits', 'short' => 'zzd', 'type' => 'integer', 'approximate' => FALSE]);
 
-		$this->assertEquals([201, 201], [$category['status'], $unit['status']], 'contrôle : la clé crée une catégorie et une unité');
+		$product = $this->callApi('POST', 'product', body: [
+			'unit' => NULL, 'name' => 'zzTest produit des droits', 'category' => NULL, 'profile' => Product::OTHER,
+			'reference' => NULL, 'compositionVisibility' => NULL, 'plant' => NULL,
+			'variety' => NULL, 'packaging' => NULL, 'ingredients' => NULL,
+			'frozen' => NULL, 'allergens' => NULL, 'distribution' => Product::PRODUCTION, 'origin' => NULL,
+			'additional' => NULL, 'description' => NULL, 'organic' => Product::NO, 'qualities' => [],
+			'duplicateOf' => NULL, 'pro' => TRUE, 'private' => FALSE,
+			'proPrice' => 15.0, 'proPriceDiscount' => NULL, 'proPackaging' => NULL, 'privatePrice' => NULL,
+			'privatePriceDiscount' => NULL, 'vat' => 'FR_VAT_NORMAL',
+			'proAccountNumber' => NULL, 'privateAccountNumber' => NULL
+		]);
 
-		$data = new \ApiData(['class' => Product_0_1betaApi::class], new \api\AccessToken());
-		$data->eStructure = $this->eStructure;
-
-		$eProduct = new Product_0_1betaApi()->getNewModel($data)
-			->select('id')
-			->whereStatus(Product::ACTIVE)
-			->sort(['id' => SORT_DESC])
-			->get();
+		$this->assertEquals([201, 201, 201], [$category['status'], $unit['status'], $product['status']], 'contrôle : la clé crée une catégorie, une unité et un produit '.json_encode($product['body']));
 
 		return [
 			Category_0_1betaApi::class => $category['body']['id'],
 			Unit_0_1betaApi::class => $unit['body']['id'],
-			Product_0_1betaApi::class => $eProduct->empty() ? NULL : $eProduct['id']
+			Product_0_1betaApi::class => $product['body']['id']
 		];
 
 	}
@@ -200,10 +208,6 @@ class RoleGuardApiTest extends \dev\ApiTest {
 
 		$elements = $this->getElements();
 
-		if($this->assertDecorPresent($elements[Product_0_1betaApi::class] !== NULL, 'un produit actif de F1') === FALSE) {
-			return;
-		}
-
 		$this->assertEquals([self::SCOPE], array_values(array_unique(array_map(fn(array $routeInfo) => strtok($routeInfo['scope'], ':'), $this->getRoutes()))), 'contrôle : chaque écriture de RESOURCES est sous le scope '.self::SCOPE);
 
 		$eMember = \structure\Member::model()
@@ -245,10 +249,6 @@ class RoleGuardApiTest extends \dev\ApiTest {
 
 		$elements = $this->getElements();
 
-		if($this->assertDecorPresent($elements[Product_0_1betaApi::class] !== NULL, 'un produit actif de F1') === FALSE) {
-			return;
-		}
-
 		$this->connectByToken($this->getAdmin(), [self::SCOPE.':read', self::SCOPE.':write']);
 
 		$this->assertEquals(TRUE, $this->eStructure->canManage(), 'prémisse : l\'administrateur gère F1');
@@ -256,6 +256,59 @@ class RoleGuardApiTest extends \dev\ApiTest {
 		$refusals = $this->getWriteRefusals($elements);
 
 		$this->assertEquals($this->getExpected($refusals, NULL, NULL), $refusals);
+
+	}
+
+	/**
+	 * La recherche de produits (`product/product:query`) rend la gamme, que la page des produits réserve à qui vend
+	 * (`Product::canRead()`) : la personne du planning, membre de F1, en est refusée sans la vente et servie avec.
+	 *
+	 * Le rôle reprend sa valeur d'origine en dernier geste : `RoleLib::update()` vide le cache des rôles, qui vit
+	 * hors de la transaction, et aucune lecture ne le remplit plus avant le rollback.
+	 */
+	public function testQueryNeedsSelling(): void {
+
+		$eUser = $this->getUserPlanning();
+
+		if($this->assertDecorPresent($eUser->notEmpty(), 'le compte '.self::EMAIL_PLANNING.' de F1') === FALSE) {
+			return;
+		}
+
+		$eMember = \structure\Member::model()
+			->select(['role' => \structure\Role::getSelection()])
+			->whereStructure($this->eStructure)
+			->whereUser($eUser)
+			->get();
+
+		$this->assertTrue($eMember->notEmpty(), 'prémisse : la personne du planning est membre de F1');
+
+		$eRole = $eMember['role'];
+		$sellingInitial = $eRole['selling'];
+
+		$input = ['structure' => $this->eStructure['id'], 'query' => ''];
+
+		$eRole['selling'] = FALSE;
+		\structure\RoleLib::update($eRole, ['selling']);
+		\structure\MemberLib::clearCache();
+
+		$this->assertFalse($this->eStructure->canWriteSellingBy($eUser), 'prémisse : la personne ne vend pas');
+
+		$thrown = $this->replayPage('product/product', 'query', 'POST', $eUser, $input);
+
+		$this->assertTrue($thrown instanceof \NotAllowedAction, 'sans la vente : '.get_class($thrown).' : '.$thrown->getMessage());
+
+		$eRole['selling'] = TRUE;
+		\structure\RoleLib::update($eRole, ['selling']);
+		\structure\MemberLib::clearCache();
+
+		$this->assertTrue($this->eStructure->canWriteSellingBy($eUser), 'prémisse : la personne vend');
+
+		$thrown = $this->replayPage('product/product', 'query', 'POST', $eUser, $input);
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'avec la vente : '.get_class($thrown).' : '.$thrown->getMessage());
+
+		$eRole['selling'] = $sellingInitial;
+		\structure\RoleLib::update($eRole, ['selling']);
 
 	}
 

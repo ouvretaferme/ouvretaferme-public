@@ -34,8 +34,15 @@ class MigrationPlayLib {
 	// Le refus de `declare=1` sur une étape dont ce processus ne relit pas le contrôle, que seul le bloc relit (`attemptDeclaration()`)
 	const REFUSAL_ACCOUNT = 'compte';
 
+	// Le refus de `play=1` et `back=1` hors dev sous un compte qui ne possède pas le `.git` du clone (`getRefusalOwner()`)
+	const REFUSAL_OWNER = 'proprietaire';
+
 	// Ce que dit `declare=1` quand le contrôle relu dément la déclaration que le serveur porte (`attemptDeclaration()`, `attemptDenial()`)
 	const DENIAL_SAID = 'Le contrôle dément la déclaration que ce serveur portait de l\'étape, qui redevient due.';
+
+	// La dernière ligne d'un contrôle citée dans le refus d'une déclaration, en octets : l'exécutant ne lit pas un message
+	// de plus de `ExecutorLib::DECLARE_MESSAGE_MAX`
+	const CONTROL_LINE_MAX = 200;
 
 	const STATE_PLAYED = 'jouee';
 	const STATE_DONE = 'deja-jouee';
@@ -69,10 +76,22 @@ class MigrationPlayLib {
 	const TIMEOUT_KILL = 5;
 	// Les codes de `timeout` à l'échéance : 124 quand SIGTERM a suffi, 137 (128 + SIGKILL) sinon
 	const TIMEOUT_CODES = [124, 137];
-	// Les secondes après le SIGKILL de `timeout` où `wait()` tue le groupe qui tient encore la sortie
+	// Les secondes après la fin de `timeout`, ou après son SIGKILL, où `wait()` tue le groupe qui tient encore la sortie
 	const TIMEOUT_WAIT = 5;
 
+	// Les passes de `data/migrate` avant une étape : la seconde reprend les bases qu'une requête migrait pendant la première
+	const BASES_PASSES = 2;
+
+	// Devant `getLateSaid()`, ce que disent `play=1` et `declare=1` d'une étape qu'ils n'inscrivent pas
+	const UNWRITTEN = 'L\'étape n\'est pas inscrite au registre. ';
+
+	// Remplacent les événements `countBasesLate` et `getScriptsLeft`, pour un test qui ne lit pas les bases du poste
+	public static ?\Closure $basesLate = NULL;
+	public static ?\Closure $scriptsLeft = NULL;
+
 	const DIRECTORY = LIME_DIRECTORY.'/migration';
+	// La variable d'environnement qui remplace DIRECTORY en dev (`getDirectory()`)
+	const DIRECTORY_TEST = 'MIGRATION_DIRECTORY';
 
 	// Le nom d'un fichier de `migration/`, sans son extension : ni point ni barre, donc aucun chemin.
 	const NAME = '/^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+$/D';
@@ -137,6 +156,8 @@ class MigrationPlayLib {
 	const BLOCK_ANSWER = '/^A JOUER(, [^\p{C}\p{Zl}\p{Zp}]{1,120})?$/Du';
 	// Les copies d'un secret vont où Mycelium garde les siennes, sous le nom du dossier de l'application.
 	const BLOCK_COPIES = '/var/www/mycelium-data';
+	// Les copies d'un même secret gardées dans ce dossier, la dernière comprise
+	const BLOCK_COPIES_KEPT = 10;
 
 	// Ce que `plan=1` dit d'une étape sur ce serveur. Seul PLAN_STOP porte un code de PLAN_STOPS.
 	const PLAN_ALONE = 'seule';
@@ -148,11 +169,27 @@ class MigrationPlayLib {
 	// Les arrêts, dans l'ordre où `getPlanStop()` les parcourt : le premier qui vaut est le seul rendu.
 	const PLAN_STOPS = ['pas-avant', 'pas-apres', 'nature', 'avant-code', 'condition', 'valeur', 'lire-avant', 'apres', 'irreversible'];
 
-	// Change quand la forme de ce que `plan=1 format=json` imprime change : qui la lit refuse un autre numéro.
+	// Change quand la forme de ce que `plan=1 format=json` imprime change : qui la lit refuse un autre numéro. Une clé
+	// ajoutée ne le change pas, l'exécutant de mise en production lisant aussi le plan du code d'un palier plus ancien,
+	// qui ne la porte pas (`writes`).
 	const PLAN_FORMAT = 2;
 
 	// Ce que `show=1` dit en tête de sa sortie sous `stdin=1`, où ses commandes nomment le fichier et non le texte lu.
 	const SHOWN_INPUT = 'Les commandes affichées jouent le fichier de migration/ qui porte ce nom, pas le texte lu sur l\'entrée.';
+
+	// Les étapes en retard que `late=1` rend (`getLate()`) : des fichiers au plus, les plus anciens d'abord, et les
+	// secondes que leurs contrôles se partagent. L'exécutant de Mycelium, qui tient le verrou du clone pendant ce
+	// temps, arrête la commande au bout de 120 s.
+	const LATE_FILES_MAX = 20;
+	const LATE_TIMEOUT = 90;
+
+	// Les serveurs où la marque « En production le » d'un fichier vaut jouée : le bac à sable suit la production (décidé le 2026-11-29)
+	const MARKED_SERVERS = ['production', 'bac à sable'];
+
+	// La marque, sous le titre du fichier, et ce qui dit un retard voulu : les motifs que Mycelium lit (`MigrationLib`)
+	const MARK = '/\A# [^\n]*\n(?:[ \t]*\n)*En production le [0-9]{4}-[0-9]{2}-[0-9]{2}/';
+	const ONLY_AT = '/À ne jouer qu\'à ce moment/u';
+	const DECOR = 'Décor de dev, ne se joue jamais en production';
 
 	// La ligne qu'imprime un contrôle arrêté par la lecture seule, suivie d'une clé de READ_ONLY_REFUSALS.
 	const READ_ONLY_MARK = 'LECTURE SEULE';
@@ -180,14 +217,41 @@ class MigrationPlayLib {
 	const READ_ONLY_VERBS_READ = ['SELECT', 'SHOW VIEW'];
 
 	/**
+	 * Le dossier des fichiers de migration, DIRECTORY. En dev seulement, la variable d'environnement DIRECTORY_TEST
+	 * le remplace par un dossier du dossier temporaire de la machine : un test qui lance la route dans un autre
+	 * processus y pose ses fichiers sans écrire dans le dépôt. La route ne se lance qu'en ligne de commande, où
+	 * seul le compte qui la lance pose son environnement.
+	 */
+	public static function getDirectory(): string {
+
+		$directory = getenv(self::DIRECTORY_TEST);
+
+		if($directory === FALSE or self::getServer(LIME_ENV) !== 'dev') {
+			return self::DIRECTORY;
+		}
+
+		$real = realpath($directory);
+		$temporary = realpath(sys_get_temp_dir());
+
+		if($real === FALSE or $temporary === FALSE or is_dir($real) === FALSE or str_starts_with($real, $temporary.'/') === FALSE) {
+			return self::DIRECTORY;
+		}
+
+		return $real;
+
+	}
+
+	/**
 	 * Le chemin du `.md` nommé, ou NULL. Le nom ne porte que des chiffres, des minuscules et des tirets,
 	 * le dossier est fixe : aucun nom ne désigne un fichier hors de lui, et un lien symbolique est écarté.
 	 */
-	public static function getPath(string $name, string $directory = self::DIRECTORY, string $pattern = self::NAME): ?string {
+	public static function getPath(string $name, ?string $directory = NULL, string $pattern = self::NAME): ?string {
 
 		if(preg_match($pattern, $name) !== 1) {
 			return NULL;
 		}
+
+		$directory ??= self::getDirectory();
 
 		$path = $directory.'/'.$name.'.md';
 
@@ -466,6 +530,29 @@ class MigrationPlayLib {
 	}
 
 	/**
+	 * Ce que `check=1` répond d'une étape : son contrôle en lecture seule, sauf DEJA JOUEE quand des bases de structure
+	 * qu'elle peut lire sont en retard (`isOnBases()`), qui ne prouve rien et devient ILLISIBLE. L'exécutant relit ainsi
+	 * une étape qu'il va tenir, et la rangerait faite sans qu'elle ait été jouée. Un A JOUER reste vrai.
+	 *
+	 * À part de `control()`, que l'amont d'une étape lance avant que ces bases soient migrées (`attempt()`).
+	 *
+	 * @param ?\Closure $run remplace `run()`, comme dans `control()`
+	 * @return array{verdict: string, output: string, message: ?string}
+	 */
+	public static function check(array $step, string $name, string $server, ?\Closure $run = NULL): array {
+
+		$control = self::control($step, $name, $server, $run, readOnly: TRUE);
+		$late = ($control['verdict'] === MigrationFormatLib::VERDICT_DONE and self::isOnBases($step, $server)) ? self::getBasesLate($server) : 0;
+
+		if($late === 0) {
+			return $control;
+		}
+
+		return ['verdict' => self::VERDICT_UNREADABLE, 'message' => 'Le contrôle dit l\'étape jouée, et rien ne le prouve. '.self::getLateSaid($late).' Elles se migrent par data/upgrade, ou au jeu de l\'étape.'] + $control;
+
+	}
+
+	/**
 	 * Vrai pour une lecture que `control()` relit : une étape `php` qui n'écrit rien, dit sa dernière ligne
 	 * par « Attendu » et retient ce qui la suit, sans valeur, condition ni arrêt, qui demanderaient quelqu'un
 	 * ou une sortie à lire. Une lecture `Bloquant : non` ne retient rien, son écart se lit après coup.
@@ -674,7 +761,11 @@ class MigrationPlayLib {
 	 * texte qui n'en vient pas, celui du corpus, ne porte pas d'empreinte et ne s'inscrit pas. L'écriture vit
 	 * ici et non dans `play()`, que `back()` appelle pour le geste inverse.
 	 *
-	 * @param ?\Closure $before appelée une fois, quand plus rien ne refuse et juste avant le jeu
+	 * Les bases des structures en retard se migrent avant une étape qui peut les lire (`migrateBases()`), et l'amont se
+	 * relit alors : son contrôle a pu se dire joué sur des bases pas encore migrées. Quand il en reste en retard, l'étape
+	 * se joue sans s'inscrire, et `message` le dit : le registre garde sa première ligne, et `late=1` la relira.
+	 *
+	 * @param ?\Closure $before appelée une fois, quand plus rien ne refuse et juste avant la migration des bases et le jeu
 	 * @param ?\Closure $run remplace `run()`, pour un test qui ne lance aucun processus
 	 * @param ?\Closure $check remplace `checkScript()`
 	 * @param ?\Closure $elsewhere remplace `getScriptElsewhere()`
@@ -682,6 +773,13 @@ class MigrationPlayLib {
 	 * @return array{refusal: ?array{code: string, message: string, plan?: array{class: string, code: ?string}}, played: ?array}
 	 */
 	public static function attempt(array $steps, array $step, string $name, string $server, string $now, array $values = [], ?int $accept = NULL, bool $alone = FALSE, ?\Closure $before = NULL, ?\Closure $run = NULL, ?\Closure $check = NULL, ?\Closure $elsewhere = NULL, ?string $blob = NULL, ?string $start = NULL): array {
+
+		// Avant tout refus de l'étape : sous un autre compte, rien ne se lance, pas même un contrôle
+		$refusal = self::getRefusalOwner($server);
+
+		if($refusal !== NULL) {
+			return ['refusal' => $refusal, 'played' => NULL];
+		}
 
 		// Avant les refus de play=1, qui restent dus : alone=1 n'en lève aucun.
 		if($alone) {
@@ -702,23 +800,283 @@ class MigrationPlayLib {
 			return ['refusal' => $refusal, 'played' => NULL];
 		}
 
-		$pending = self::getPendingControls($steps, $step, $name, $server, $run, $check, $alone, $elsewhere);
+		$lock = self::lock($name, $step['number']);
 
-		if($pending !== []) {
-			return ['refusal' => ['code' => 'apres', 'message' => 'En amont, le contrôle ne dit pas jouée ici l\'étape '.implode(', ', array_keys($pending)).'.'.self::getCauses($pending)], 'played' => NULL];
+		if($lock === NULL) {
+			return ['refusal' => self::getRefusalLock($name, $step['number']), 'played' => NULL];
 		}
 
-		if($before !== NULL) {
-			$before();
+		try {
+
+			$refusal = self::getRefusalPending($steps, $step, $name, $server, $run, $check, $alone, $elsewhere);
+
+			if($refusal !== NULL) {
+				return ['refusal' => $refusal, 'played' => NULL];
+			}
+
+			if($before !== NULL) {
+				$before();
+			}
+
+			$bases = self::migrateBases($step, $server, $run);
+
+			$refusal = $bases['refusal'] ?? ($bases['migrated'] ? self::getRefusalPending($steps, $step, $name, $server, $run, $check, $alone, $elsewhere) : NULL);
+
+			if($refusal !== NULL) {
+				return ['refusal' => $refusal, 'played' => NULL];
+			}
+
+			$played = self::play($step, $name, $server, self::getStarted($step, $values, $start), $run, $alone);
+
+			$constated = array_key_exists($played['state'], \migration\HistoryLib::STATES_PLAYED);
+
+			// Sans objet, l'étape n'a rien lu ni écrit : elle s'inscrit quel que soit l'état des bases
+			if($constated and $played['state'] !== self::STATE_SKIPPED and $bases['late'] !== NULL) {
+				$played['message'] = trim($played['message'].' '.$bases['late']);
+			} else if($constated and $blob !== NULL) {
+				\migration\HistoryLib::writeConstat($server, $name, $step['number'], \migration\HistoryLib::STATES_PLAYED[$played['state']], $blob);
+			}
+
+			return ['refusal' => NULL, 'played' => $played];
+
+		} finally {
+			self::unlock($lock);
 		}
 
-		$played = self::play($step, $name, $server, self::getStarted($step, $values, $start), $run, $alone);
+	}
 
-		if($blob !== NULL and array_key_exists($played['state'], \migration\HistoryLib::STATES_PLAYED)) {
-			\migration\HistoryLib::writeConstat($server, $name, $step['number'], \migration\HistoryLib::STATES_PLAYED[$played['state']], $blob);
+	/**
+	 * Le refus d'une étape que l'amont retient (`getPendingControls()`), ou NULL.
+	 *
+	 * @return ?array{code: string, message: string}
+	 */
+	private static function getRefusalPending(array $steps, array $step, string $name, string $server, ?\Closure $run, ?\Closure $check, bool $readOnly, ?\Closure $elsewhere): ?array {
+
+		$pending = self::getPendingControls($steps, $step, $name, $server, $run, $check, $readOnly, $elsewhere);
+
+		if($pending === []) {
+			return NULL;
 		}
 
-		return ['refusal' => NULL, 'played' => $played];
+		return ['code' => 'apres', 'message' => 'En amont, le contrôle ne dit pas jouée ici l\'étape '.implode(', ', array_keys($pending)).'.'.self::getCauses($pending)];
+
+	}
+
+	/**
+	 * L'étape et son contrôle peuvent-ils lire les bases des structures : une étape `php` ou `configure` d'après le code.
+	 * Avant lui, ou avant les scripts, ces bases attendent encore ce que leurs migrations doivent lire.
+	 */
+	private static function isOnBases(array $step, string $server): bool {
+		return (in_array($step['nature'], ['php', 'configure'], TRUE) and self::getMoment($step, $server) === 'après le code');
+	}
+
+	/**
+	 * Le nombre de bases de structure en retard sur le code. Un contrôle les parcourt sans les migrer
+	 * (`StructureLib::runByStructures()`), et ce qu'il dit fait ne l'est pas sur elles.
+	 *
+	 * L'installation les compte, en répondant à l'événement `countBasesLate` : sans réponse, elle n'a pas de structures
+	 * et le compte est zéro. Zéro en dev aussi : l'arbre de travail y porte des migrations que
+	 * personne n'a poussées, et les bases du poste ne montent que jusqu'à celles d'origin/main (`data/migrate amont=`).
+	 */
+	public static function getBasesLate(string $server): int {
+
+		if($server === 'dev') {
+			return 0;
+		}
+
+		if(self::$basesLate !== NULL) {
+			return (self::$basesLate)();
+		}
+
+		return self::notify('countBasesLate')[0] ?? 0;
+
+	}
+
+	/**
+	 * Les scripts qui ne sont pas joués ici, un script qui ne se lit pas compris, que l'événement `getScriptsLeft` lit.
+	 *
+	 * @return list<string>
+	 */
+	private static function getScriptsLeft(): array {
+
+		if(self::$scriptsLeft !== NULL) {
+			return (self::$scriptsLeft)();
+		}
+
+		return self::notify('getScriptsLeft')[0] ?? [];
+
+	}
+
+	/**
+	 * Migre les bases des structures en retard avant une étape qui peut les lire (`isOnBases()`). Sans cela, elles ne
+	 * se migrent qu'à leur connexion ou à la fin de `data/upgrade`, après l'étape, et son contrôle la dirait déjà jouée
+	 * sur des bases où elle a encore à faire, comme l'étape 2 de `2026-12-29-especes-autres-noms`.
+	 *
+	 * Un échec de `data/migrate` refuse l'étape, sous le code `apres` : ce qui la précède n'est pas fait. Deux cas
+	 * laissent des bases en retard sans la refuser, et `late` porte la phrase qui le dit :
+	 * - un script de `data/upgrade` reste à jouer, dont une migration de structure peut attendre ce qu'il pose. Il peut
+	 *   attendre sa date des semaines, et la plupart des étapes ne lisent aucune base de structure ;
+	 * - une autre connexion tient encore la migration d'une base après BASES_PASSES passes. Un processus figé la
+	 *   tiendrait sans fin, et `data/upgrade` ne s'y arrête pas non plus.
+	 *
+	 * Sans borne de temps, comme `data/upgrade` : une migration coupée est pire qu'une migration longue, et l'exécutant de
+	 * Mycelium n'en met aucune au jeu d'une étape. Le temps passé ici ne l'est plus à la fin de `data/upgrade`.
+	 *
+	 * @return array{migrated: bool, late: ?string, refusal: ?array{code: string, message: string}}
+	 */
+	private static function migrateBases(array $step, string $server, ?\Closure $run): array {
+
+		$bases = ['migrated' => FALSE, 'late' => NULL, 'refusal' => NULL];
+		$late = self::isOnBases($step, $server) ? self::getBasesLate($server) : 0;
+
+		if($late === 0) {
+			return $bases;
+		}
+
+		$scripts = self::getScriptsLeft();
+
+		if($scripts !== []) {
+			return ['late' => self::UNWRITTEN.self::getLateSaid($late).' Leur migration attend un script encore à jouer, '.implode(', ', $scripts).' : jouer data/upgrade.'] + $bases;
+		}
+
+		$command = self::getCommandLime(MigrationFormatLib::ENVIRONMENTS[$server], ['data/migrate']);
+
+		for($pass = 1; $pass <= self::BASES_PASSES and $late > 0; $pass++) {
+
+			$code = ($run ?? self::run(...))($command)['code'];
+
+			// Sa sortie peut porter une requête et ses valeurs, et un refus part à Mycelium : elle se relit en relançant la commande
+			if($code !== 0) {
+				return ['refusal' => ['code' => 'apres', 'message' => 'L\'étape suit la migration des bases des structures, et data/migrate est sortie en '.$code.'. L\'étape n\'a pas été jouée. Pour lire l\'erreur, relancer php framework/lime.php '.implode(' ', $command).'.']] + $bases;
+			}
+
+			$late = self::getBasesLate($server);
+
+		}
+
+		return ['migrated' => TRUE, 'late' => ($late === 0) ? NULL : self::UNWRITTEN.self::getLateSaid($late).' Une autre migration les tient encore.'] + $bases;
+
+	}
+
+	private static function getLateSaid(int $late): string {
+		return (($late === 1) ? 'Une base de structure est' : $late.' bases de structure sont').' en retard sur le code et son contrôle ne vaut pas pour '.(($late === 1) ? 'elle' : 'elles').'.';
+	}
+
+	/**
+	 * Prend le verrou d'une étape, en attendant qu'un autre lancement de la même étape le rende, ou NULL quand
+	 * son fichier ne s'ouvre pas ou appartient à un autre compte. Le contrôle lu puis le jeu ne sont pas
+	 * atomiques : sans verrou, l'exécutant de Mycelium et une personne qui tape `play=1` liraient tous deux
+	 * A JOUER et joueraient deux fois une étape qui écrit. Sous lui, le second attend le premier, puis son
+	 * contrôle relit l'étape faite. Le nom tient au fichier et à l'étape, dans le dossier git du clone :
+	 * deux clones d'un même compte, chacun sa base, ne s'attendent pas.
+	 *
+	 * @return ?resource
+	 */
+	public static function lock(string $name, int $number): mixed {
+
+		$file = self::getLockFile($name, $number);
+
+		if($file === NULL) {
+			return NULL;
+		}
+
+		$handle = @fopen($file, 'c');
+
+		if($handle === FALSE) {
+			return NULL;
+		}
+
+		$stat = fstat($handle);
+
+		if($stat === FALSE or $stat['uid'] !== posix_geteuid() or ($stat['mode'] & 0170000) !== 0100000 or flock($handle, LOCK_EX) === FALSE) {
+			fclose($handle);
+			return NULL;
+		}
+
+		return $handle;
+
+	}
+
+	/**
+	 * @param resource $handle
+	 */
+	public static function unlock(mixed $handle): void {
+
+		flock($handle, LOCK_UN);
+		fclose($handle);
+
+	}
+
+	/**
+	 * Le fichier du verrou d'une étape, dans le dossier git du clone, ou NULL quand le clone n'en a pas. Ni le dossier
+	 * temporaire, que `TMPDIR` déplace d'un lanceur à l'autre (l'exécutant transmet le sien) et qu'un service sous
+	 * `PrivateTmp` ne partage pas, ni un dossier ignoré de l'arbre : le dossier git est le seul que tout lanceur du
+	 * clone voit au même endroit sans qu'il apparaisse dans `git status`. Un arbre de travail lié le désigne par la
+	 * ligne `gitdir:` de son fichier `.git`, et chaque arbre a ainsi son propre verrou.
+	 */
+	public static function getLockFile(string $name, int $number): ?string {
+
+		$git = LIME_DIRECTORY.'/.git';
+
+		if(is_dir($git)) {
+			$folder = $git;
+		} else if(is_file($git) and preg_match('/^gitdir: (.+)$/m', (string)file_get_contents($git), $match) === 1) {
+			$folder = str_starts_with($match[1], '/') ? $match[1] : LIME_DIRECTORY.'/'.$match[1];
+		} else {
+			return NULL;
+		}
+
+		return $folder.'/lime-migration-'.sha1($name."\n".$number).'.lock';
+
+	}
+
+	/**
+	 * Pourquoi une étape ne se joue pas sous ce compte, ou NULL : la règle de l'exécutant de Mycelium, le compte qui
+	 * possède le `.git` du clone et jamais root. Un jeu sous un autre compte laisserait dans le dossier git un
+	 * verrou à son nom, que le compte du clone ne rouvrirait plus, et des fichiers que le serveur web ne relit pas.
+	 * La dev en est dispensée : sous Docker, `docker exec` lance en root dans un clone qui appartient au compte de
+	 * la machine.
+	 */
+	private static function getRefusalOwner(string $server): ?array {
+
+		if($server === 'dev') {
+			return NULL;
+		}
+
+		$identity = (CrontabLib::$identity ?? CrontabLib::getIdentity(...))();
+
+		if($identity['owner'] === NULL) {
+			$message = 'Le clone '.LIME_DIRECTORY.' n\'a pas de .git dont le propriétaire se lise.';
+		} else if($identity['uid'] === 0 or $identity['uid'] !== $identity['owner']) {
+			$message = 'Se joue sous '.self::getAccountName($identity['owner']).', le compte qui possède '.LIME_DIRECTORY.'/.git, et non sous '.($identity['name'] ?? self::getAccountName($identity['uid'])).'.';
+		} else {
+			return NULL;
+		}
+
+		return ['code' => self::REFUSAL_OWNER, 'message' => $message.' Rien n\'a été joué.'];
+
+	}
+
+	private static function getRefusalLock(string $name, int $number): array {
+
+		$file = self::getLockFile($name, $number);
+
+		if($file === NULL) {
+			$message = 'Le clone '.LIME_DIRECTORY.' n\'a pas de dossier git, où se pose le verrou de l\'étape.';
+		} else {
+			$owner = @fileowner($file);
+			$message = 'Le verrou de l\'étape, '.$file.', '.(($owner === FALSE) ? 'ne se crée pas' : 'appartient à '.self::getAccountName($owner)).', et ce processus tourne sous '.self::getAccountName(posix_geteuid()).'.';
+		}
+
+		return ['code' => 'verrou', 'message' => $message.' Rien n\'a été joué.'];
+
+	}
+
+	private static function getAccountName(int $uid): string {
+
+		$account = posix_getpwuid($uid);
+
+		return is_array($account) ? $account['name'] : 'l\'identifiant '.$uid;
 
 	}
 
@@ -736,8 +1094,12 @@ class MigrationPlayLib {
 	 *   date (`\migration\HistoryLib::denyDeclaration()`) : l'étape redevient due ;
 	 * - aucun verdict refuse sans rien écrire ;
 	 * - seule une étape sans contrôle que le jeu lance s'inscrit DECLARED, qui ne vaut jamais jouée et ne
-	 *   remplace aucune ligne (`\migration\HistoryLib::writeDeclaration()`). Une lecture qui retient a le sien,
-	 *   sa clé « Attendu » (`isReading()`).
+	 *   remplace qu'une déclaration démentie ou celle d'un autre texte (`\migration\HistoryLib::writeDeclaration()`).
+	 *   Une lecture qui retient a le sien, sa clé « Attendu » (`isReading()`).
+	 *
+	 * DEJA JOUEE n'inscrit rien non plus d'une étape qui peut lire des bases de structure en retard (`isOnBases()`) : le
+	 * refus est `serveur`, celui qui ne juge pas l'étape. L'exécutant tient alors l'étape pour faite et son déroulé
+	 * continue, jusqu'à `data/upgrade` qui migre ces bases : un refus qui l'arrêterait les laisserait en retard.
 	 *
 	 * Un contrôle bash ou sql que le bloc relit (`getBlockControl()`) se juge de même, et jamais sur parole : un
 	 * contrôle bash se relit ici quand le compte de l'étape est celui de ce processus et qu'il n'attend aucune
@@ -797,6 +1159,12 @@ class MigrationPlayLib {
 
 		if($control['verdict'] === MigrationFormatLib::VERDICT_DONE) {
 
+			$late = self::isOnBases($step, $server) ? self::getBasesLate($server) : 0;
+
+			if($late > 0) {
+				return ['refusal' => ['code' => 'serveur', 'message' => self::UNWRITTEN.self::getLateSaid($late).' Elles se migrent par data/upgrade, puis le contrôle se relit.'], 'declared' => NULL];
+			}
+
 			$written = \migration\HistoryLib::writeConstat($server, $name, $step['number'], \migration\History::ALREADY_PLAYED, $blob);
 
 			return ['refusal' => NULL, 'declared' => ['state' => \migration\History::ALREADY_PLAYED, 'way' => NULL, 'account' => NULL, 'blob' => $blob, 'written' => ($written !== NULL), 'replaced' => match($written) {
@@ -810,13 +1178,13 @@ class MigrationPlayLib {
 
 			$denied = \migration\HistoryLib::denyDeclaration($server, $name, $step['number']);
 
-			return ['refusal' => ['code' => 'a-jouer', 'message' => 'Le contrôle de l\'étape, rejoué ici, la dit encore '.MigrationFormatLib::VERDICT_TO_PLAY.', et la déclaration ne vaut pas contre lui.'.($denied ? ' '.self::DENIAL_SAID : '')], 'declared' => NULL];
+			return ['refusal' => ['code' => 'a-jouer', 'message' => 'Le contrôle de l\'étape, rejoué ici, la dit encore '.MigrationFormatLib::VERDICT_TO_PLAY.', et la déclaration ne vaut pas contre lui.'.self::getControlSaid($control['output']).($denied ? ' '.self::DENIAL_SAID : '')], 'declared' => NULL];
 
 		}
 
 		if($control['verdict'] !== self::VERDICT_NONE) {
 			return ['refusal' => match($control['verdict']) {
-				self::VERDICT_UNREADABLE => ['code' => 'illisible', 'message' => 'Le contrôle de l\'étape, rejoué ici, ne rend aucun verdict, et la déclaration ne vaut pas à sa place.'.(($control['message'] === NULL) ? '' : ' '.$control['message'])],
+				self::VERDICT_UNREADABLE => ['code' => 'illisible', 'message' => 'Le contrôle de l\'étape, rejoué ici, ne rend aucun verdict, et la déclaration ne vaut pas à sa place.'.(($control['message'] === NULL) ? self::getControlSaid($control['output']) : ' '.$control['message'])],
 			}, 'declared' => NULL];
 		}
 
@@ -827,6 +1195,16 @@ class MigrationPlayLib {
 		$written = \migration\HistoryLib::writeDeclaration($server, $name, $step['number'], $blob, $way, $account);
 
 		return ['refusal' => NULL, 'declared' => ['state' => \migration\History::DECLARED, 'way' => $way, 'account' => $account, 'blob' => $blob, 'written' => $written, 'replaced' => NULL]];
+
+	}
+
+	// Ce que le contrôle a affiché en dernier, dans le refus d'une déclaration, sauf quand c'est le verdict seul, que le
+	// refus dit déjà
+	private static function getControlSaid(string $output): string {
+
+		$line = self::getLastLine(mb_scrub($output, 'UTF-8'));
+
+		return in_array($line, ['', MigrationFormatLib::VERDICT_TO_PLAY], TRUE) ? '' : ' Sa dernière ligne est « '.mb_strcut($line, 0, self::CONTROL_LINE_MAX, 'UTF-8').' ».';
 
 	}
 
@@ -878,6 +1256,162 @@ class MigrationPlayLib {
 	}
 
 	/**
+	 * Les étapes de `migration/` que ce serveur n'a jamais jouées, avec le verdict de leur contrôle, relu sous le
+	 * compte en lecture seule : celles de `getUntraced()`, moins celles que leur contrôle dit faites. Les fichiers
+	 * sont lus du plus ancien au plus récent, LATE_FILES_MAX au plus, et `left` nomme ceux qui restent.
+	 *
+	 * Les contrôles se partagent LATE_TIMEOUT secondes : passé ce temps, une étape répond ILLISIBLE sans que son
+	 * contrôle soit lancé.
+	 *
+	 * @param ?list<string> $marked les fichiers marqués en production, ou NULL pour lire la marque dans `migration/`
+	 * @param bool $constat inscrit au registre les étapes que leur contrôle dit faites : sans ligne, elles
+	 *   reprendraient à chaque passage la place d'un fichier plus récent. Une étape qui peut lire des bases de structure
+	 *   en retard attend qu'elles soient migrées (`isOnBases()`)
+	 * @param ?\Closure $run remplace `run()`, comme dans `control()`
+	 * @return array{steps: list<array{file: string, step: int, verdict: string, message: ?string, writes: bool}>, left: list<string>}
+	 */
+	public static function getLate(string $server, string $now, ?array $marked = NULL, bool $constat = FALSE, ?\Closure $run = NULL, int $timeout = self::LATE_TIMEOUT): array {
+
+		$files = self::getUntraced($server, $now, $marked);
+		$deadline = hrtime(TRUE) + $timeout * 1000000000;
+		$late = [];
+
+		foreach(array_slice($files, 0, self::LATE_FILES_MAX) as $file) {
+
+			foreach($file['steps'] as $step) {
+
+				$left = (int)ceil(($deadline - hrtime(TRUE)) / 1000000000);
+
+				$control = ($left > 0)
+					? self::control($step, $file['name'], $server, $run, readOnly: TRUE, timeout: min(self::CONTROL_TIMEOUT, $left))
+					: ['verdict' => self::VERDICT_UNREADABLE, 'message' => 'Le contrôle n\'a pas été lancé, ceux d\'avant ont pris les '.$timeout.' secondes de la recherche.'];
+
+				if($control['verdict'] === MigrationFormatLib::VERDICT_DONE) {
+
+					if($constat and (self::isOnBases($step, $server) === FALSE or self::getBasesLate($server) === 0)) {
+						\migration\HistoryLib::writeConstat($server, $file['name'], $step['number'], \migration\History::ALREADY_PLAYED, $file['blob']);
+					}
+
+					continue;
+
+				}
+
+				$late[] = ['file' => $file['name'], 'step' => $step['number'], 'verdict' => $control['verdict'], 'message' => $control['message'], 'writes' => $step['writes']];
+
+			}
+
+		}
+
+		return ['steps' => $late, 'left' => array_column(array_slice($files, self::LATE_FILES_MAX), 'name')];
+
+	}
+
+	/**
+	 * Les fichiers de `migration/` dont une étape de ce serveur n'a ni jeu ni déclaration au registre, une
+	 * déclaration démentie valant absente, chacun avec ces étapes. Rien sur un serveur sans registre, la démo.
+	 * La page de mise en production de Mycelium part des mêmes règles (`ManualLib::getUntraced()`), `Pas après` passé
+	 * compris : elle l'écarte avec ce qui l'attend.
+	 *
+	 * N'en sont pas un fichier que le lecteur refuse, un fichier marqué « En production le » sur les serveurs de
+	 * MARKED_SERVERS, un décor, ni un retard voulu : « À ne jouer qu'à ce moment », une étape hors mise en
+	 * production, un `Pas avant` à venir, un `Pas après` passé et ce qui attend cette étape. Une étape qui ne fait
+	 * que lire n'en est pas non plus quand le reste de son fichier est au registre.
+	 *
+	 * @param ?list<string> $marked comme dans `getLate()`
+	 * @return list<array{name: string, blob: string, steps: list<array>}> par nom de fichier croissant
+	 */
+	public static function getUntraced(string $server, string $now, ?array $marked = NULL): array {
+
+		if(\migration\HistoryLib::isKept($server) === FALSE) {
+			return [];
+		}
+
+		$constat = \migration\HistoryLib::getConstat($server);
+		$traced = [];
+
+		foreach($constat['rows'] as $row) {
+			if($row['state'] !== \migration\History::DENIED) {
+				$traced[$row['name']][$row['step']] = TRUE;
+			}
+		}
+
+		// Le registre rend ses lignes les plus récentes : quand il en laisse, le plus ancien fichier rendu peut être
+		// coupé, et l'absence d'une ligne ne prouve rien jusqu'à lui
+		$oldest = $constat['more'] ? min(array_column($constat['rows'], 'name')) : NULL;
+
+		$files = [];
+
+		// `glob()` rend les noms triés
+		foreach(glob(self::getDirectory().'/*.md') as $path) {
+
+			$name = basename($path, '.md');
+
+			if($name < \migration\HistoryLib::SINCE or ($oldest !== NULL and $name <= $oldest) or self::getPath($name) === NULL) {
+				continue;
+			}
+
+			$content = file_get_contents($path);
+
+			if(
+				(in_array($server, self::MARKED_SERVERS, TRUE) and ($marked === NULL ? preg_match(self::MARK, $content) === 1 : in_array($name, $marked, TRUE))) or
+				str_contains($content, self::DECOR) or
+				preg_match(self::ONLY_AT, $content) === 1
+			) {
+				continue;
+			}
+
+			$reading = MigrationFormatLib::read($content);
+
+			if($reading['refusals'] !== []) {
+				continue;
+			}
+
+			$steps = self::getUntracedSteps($reading['steps'], array_keys($traced[$name] ?? []), $server, $now);
+
+			if($steps !== []) {
+				$files[] = ['name' => $name, 'blob' => \migration\HistoryLib::getBlob($content), 'steps' => $steps];
+			}
+
+		}
+
+		return $files;
+
+	}
+
+	/**
+	 * @param list<array> $steps toutes les étapes du fichier
+	 * @param list<int> $traced les numéros que le registre porte
+	 * @return list<array>
+	 */
+	private static function getUntracedSteps(array $steps, array $traced, string $server, string $now): array {
+
+		// Un script se constate par `data/upgrade:status`
+		$here = array_filter($steps, fn(array $step) => $step['nature'] !== 'script' and self::isHere($step, $server));
+		$left = array_filter($here, fn(array $step) => in_array($step['number'], $traced, TRUE) === FALSE);
+
+		if(count($left) < count($here) and array_all($left, fn(array $step) => $step['writes'] === FALSE)) {
+			return [];
+		}
+
+		$numbers = array_column($left, 'number');
+		$wanted = [];
+
+		foreach(self::getPlan($steps, $server, $now) as $line) {
+
+			if(
+				in_array($line['number'], $numbers, TRUE) and
+				($line['class'] === self::PLAN_OUT or in_array($line['code'], ['pas-avant', 'pas-apres'], TRUE) or array_intersect($line['waited'], $wanted) !== [])
+			) {
+				$wanted[] = $line['number'];
+			}
+
+		}
+
+		return array_values(array_filter($left, fn(array $step) => in_array($step['number'], $wanted, TRUE) === FALSE));
+
+	}
+
+	/**
 	 * Ce que ce serveur ferait maintenant de chaque étape, sans rien lancer : ni contrôle, ni requête, ni
 	 * lecture d'un fichier. Tout vient des étapes lues, du serveur et de l'heure, donc le même appel rend
 	 * toujours la même chose, et rien ici ne sait qu'une étape est déjà jouée, hors celles que l'appelant
@@ -913,7 +1447,7 @@ class MigrationPlayLib {
 	 * @param int[] $done les étapes qu'un contrôle a dites jouées ici
 	 * @param ?string[] $elsewhere les serveurs du script du fichier quand sa déclaration le borne à d'autres que celui-ci (`getScriptElsewhere()`) : son étape `script` sort alors `ailleurs` avec eux, au lieu de promettre un jeu par `data/upgrade` qui répondrait AILLEURS
 	 * @param ?string $start l'heure de début du déroulé : une valeur qui en vient n'arrête plus l'étape sur `valeur`
-	 * @return array<int, array{number: int, title: string, nature: string, moment: ?string, servers: string[], after: int[], class: string, code: ?string, message: ?string, waited: int[]}>
+	 * @return array<int, array{number: int, title: string, nature: string, moment: ?string, servers: string[], after: int[], writes: ?bool, class: string, code: ?string, message: ?string, waited: int[]}>
 	 */
 	public static function getPlan(array $steps, ?string $server, string $now, array $done = [], ?array $elsewhere = NULL, ?string $start = NULL): array {
 
@@ -975,6 +1509,8 @@ class MigrationPlayLib {
 				'moment' => $step['moment'],
 				'servers' => $step['servers'],
 				'after' => $step['after'],
+				// L'exécutant de mise en production y lit qu'une lecture n'a rien écrit : son écart ne tient pas le déroulé comme une écriture d'issue inconnue
+				'writes' => $step['writes'],
 				'class' => $class,
 				'code' => $stop['code'] ?? NULL,
 				'message' => $message,
@@ -1505,6 +2041,12 @@ class MigrationPlayLib {
 	 */
 	public static function back(array $step, string $name, string $server, ?\Closure $before = NULL): array {
 
+		$refusal = self::getRefusalOwner($server);
+
+		if($refusal !== NULL) {
+			return ['refusal' => $refusal, 'played' => NULL];
+		}
+
 		if($step['nature'] !== 'crontab') {
 			return ['refusal' => ['code' => 'nature', 'message' => 'back=1 ne joue que le geste inverse d\'une étape crontab. Le retour d\'une autre étape se lit dans sa clé Retour.'], 'played' => NULL];
 		}
@@ -1513,17 +2055,29 @@ class MigrationPlayLib {
 			return ['refusal' => self::getRefusalServer($step), 'played' => NULL];
 		}
 
-		if($before !== NULL) {
-			$before();
+		$lock = self::lock($name, $step['number']);
+
+		if($lock === NULL) {
+			return ['refusal' => self::getRefusalLock($name, $step['number']), 'played' => NULL];
 		}
 
-		$played = self::play(self::getBack($step), $name, $server);
+		try {
 
-		if(in_array($played['state'], [self::STATE_PLAYED, self::STATE_DONE], TRUE)) {
-			\migration\HistoryLib::deleteStep($server, $name, $step['number']);
+			if($before !== NULL) {
+				$before();
+			}
+
+			$played = self::play(self::getBack($step), $name, $server);
+
+			if(in_array($played['state'], [self::STATE_PLAYED, self::STATE_DONE], TRUE)) {
+				\migration\HistoryLib::deleteStep($server, $name, $step['number']);
+			}
+
+			return ['refusal' => NULL, 'played' => $played];
+
+		} finally {
+			self::unlock($lock);
 		}
-
-		return ['refusal' => NULL, 'played' => $played];
 
 	}
 
@@ -1971,8 +2525,9 @@ class MigrationPlayLib {
 	 * Ubuntu 26.04), et un enfant qui a ignoré SIGTERM garderait la sortie, et le verrou, sans fin. Le groupe
 	 * de `timeout` est alors tué, et ce qu'il avait imprimé est rendu.
 	 *
-	 * Le délai se lit sur 124 ou 137 une fois la borne passée, ou sur cette mise à mort ; un code de la commande
-	 * elle-même, rendu avant la borne, reste le sien.
+	 * Le délai se lit sur 124 ou 137 une fois la borne passée, ou sur cette mise à mort quand `timeout` n'a rendu
+	 * aucun code ; un code de la commande elle-même, rendu avant la borne, reste le sien. Un descendant qui garde la
+	 * sortie après ce code est tué TIMEOUT_WAIT secondes plus tard, et le code reste celui de la commande.
 	 *
 	 * @param resource $process
 	 * @param resource $pipe
@@ -1996,7 +2551,6 @@ class MigrationPlayLib {
 		$pid = proc_get_status($process)['pid'];
 		$output = '';
 		$code = NULL;
-		$killed = FALSE;
 
 		// Jusqu'à la fin de la sortie et du processus, que `timeout` suit de près
 		while(feof($pipe) === FALSE or $code === NULL) {
@@ -2007,7 +2561,6 @@ class MigrationPlayLib {
 				// groupe par setsid, qui tient la sortie, survit : le groupe vide, son numéro peut être repris entre la
 				// fin de `timeout` et ce signal par un autre chef de groupe du même compte, que ce signal tuerait.
 				posix_kill(-$pid, 9);
-				$killed = TRUE;
 				break;
 			}
 
@@ -2025,13 +2578,15 @@ class MigrationPlayLib {
 
 			}
 
-			// La sortie peut se fermer avant la fin du processus, ou après : le code se lit dès qu'il a fini
+			// La sortie peut se fermer avant la fin du processus, ou après : le code se lit dès qu'il a fini. Un descendant
+			// qui garde la sortie ouverte a alors TIMEOUT_WAIT secondes pour la fermer, sans changer ce code.
 			if($code === NULL) {
 
 				$status = proc_get_status($process);
 
 				if($status['running'] === FALSE) {
 					$code = $status['signaled'] ? 128 + $status['termsig'] : $status['exitcode'];
+					$deadline = min($deadline, hrtime(TRUE) + self::TIMEOUT_WAIT * 1000000000);
 				}
 
 			}
@@ -2043,7 +2598,7 @@ class MigrationPlayLib {
 
 		$elapsed = (hrtime(TRUE) - $start) / 1000000000;
 
-		if($killed or ($elapsed >= $timeout and in_array($code, self::TIMEOUT_CODES, TRUE))) {
+		if($code === NULL or ($elapsed >= $timeout and in_array($code, self::TIMEOUT_CODES, TRUE))) {
 			return ['code' => self::CODE_TIMEOUT, 'output' => $output];
 		}
 
@@ -2612,7 +3167,7 @@ class MigrationPlayLib {
 
 		$command = match($step['nature']) {
 			'php' => $lime.' -r "$JOUER"',
-			'configure' => $lime.' '.implode(' ', array_map(self::getBlockWord(...), [$step['route'], ...$step['arguments']])),
+			'configure' => $lime.' '.implode(' ', array_map(fn(string $argument) => self::getBlockWord($argument, $step), [$step['route'], ...$step['arguments']])),
 			'migrate' => $lime.' data/migrate',
 			'système' => 'bash -c "$JOUER"',
 			'mysql' => self::getBlockSql('JOUER'),
@@ -2691,7 +3246,8 @@ class MigrationPlayLib {
 	 * un échec, la copie est remise, et la remise comparée à la copie.
 	 *
 	 * Le fichier est réécrit en place : il garde son compte et ses droits, qu'un renommage ne garderait pas
-	 * sous un compte qui ne les possède pas. Les copies restent dans le dossier de Mycelium, rien ne les retire.
+	 * sous un compte qui ne les possède pas. Les copies restent dans le dossier de Mycelium, les BLOCK_COPIES_KEPT
+	 * plus récentes de ce secret seulement.
 	 *
 	 * @param string $fail le début d'une ligne d'échec, compté dans un déroulé (`getBlockFailure()`)
 	 * @return array{0: string[], 1: string}
@@ -2707,6 +3263,9 @@ class MigrationPlayLib {
 			// Un suffixe tiré par mktemp : deux blocs lancés dans la même seconde n'écrivent pas la même copie. La ligne
 			// de stat suit la copie avant toute réécriture : sans elle, un bloc arrêté dit le secret intact (`getBlockCopy()`).
 			'mkdir -p -m 700 '.$copies.' && COPIE=$(mktemp '.$copies.'/secret-'.$environment.'-$(date +%Y%m%d-%H%M%S)-XXXXXX.c.php) && cp '.$secret.' "$COPIE" && chmod 600 "$COPIE" && stat -c \'Copie %n, droits %a, compte %U\' "$COPIE" || { '.$fail.'la copie du secret n\'a pas pu être faite, rien n\'est changé"; exit 1; }',
+			// Une copie garde les clés qu'une rotation a remplacées : seules les plus récentes restent, celle-ci comprise.
+			// Le tri se fait sur la date de la copie, jamais sur son contenu, qui ne se lit pas.
+			'find '.$copies.' -maxdepth 1 -type f -name \'secret-'.$environment.'-*.c.php\' ! -path "$COPIE" -printf \'%T@ %p\\0\' | sort -z -n -r | tail -z -n +'.self::BLOCK_COPIES_KEPT.' | cut -z -d \' \' -f 2- | xargs -0 -r rm -f --',
 		];
 
 		if($step['replaces'] !== []) {
@@ -2814,13 +3373,14 @@ class MigrationPlayLib {
 	}
 
 	/**
-	 * Un argument de route entre apostrophes, chaque `{nom}` remplacé par sa variable.
+	 * Un argument de route entre apostrophes, chaque `{nom}` remplacé par sa variable, celle de l'heure de début pour une
+	 * valeur de cette origine.
 	 */
-	private static function getBlockWord(string $argument): string {
+	private static function getBlockWord(string $argument, array $step): string {
 
 		$pieces = preg_split('/(\{[A-Za-z][A-Za-z0-9]*\})/', $argument, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
 
-		return implode('', array_map(fn(string $piece) => (preg_match('/^\{([A-Za-z][A-Za-z0-9]*)\}$/', $piece, $match) === 1) ? '"$V_'.$match[1].'"' : escapeshellarg($piece), $pieces));
+		return implode('', array_map(fn(string $piece) => (preg_match('/^\{([A-Za-z][A-Za-z0-9]*)\}$/', $piece, $match) === 1) ? (($step['values'][$match[1]]['origin'] === 'debut') ? '"$DEBUT"' : '"$V_'.$match[1].'"') : escapeshellarg($piece), $pieces));
 
 	}
 
@@ -3209,6 +3769,25 @@ class MigrationPlayLib {
 
 		foreach($plan as $line) {
 			$text .= 'Étape '.$line['number']."\t".$line['class'].($line['code'] !== NULL ? ' '.$line['code'] : '')."\n".($line['message'] !== NULL ? $line['message']."\n" : '');
+		}
+
+		return $text;
+
+	}
+
+	/**
+	 * @param array{steps: list<array>, left: list<string>} $late ce que `getLate()` rend
+	 */
+	public static function getLateText(array $late): string {
+
+		$text = '';
+
+		foreach($late['steps'] as $step) {
+			$text .= $step['file'].', étape '.$step['step']."\t".$step['verdict']."\n".($step['message'] !== NULL ? $step['message']."\n" : '');
+		}
+
+		if($late['left'] !== []) {
+			$text .= 'Autres fichiers en retard, pas contrôlés'."\t".count($late['left'])."\n";
 		}
 
 		return $text;

@@ -46,6 +46,19 @@ class InvoiceMonthlyForeignSaleTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** Une liste dont un identifiant est mal écrit se refuse sous les ventes, sans faire tomber la page. */
+	public function testASaleWrittenWrongIsRefused(): void {
+
+		$eSale = $this->createSale();
+
+		$fw = new \FailWatch();
+
+		InvoiceLib::buildCollectionForInvoice($this->eStructure, InvoiceLib::getNew($this->eStructure, Invoice::FINAL), [$eSale['id'].',abc']);
+
+		$this->assertTrue($fw->has('Invoice::sales.ids'), json_encode(array_column($fw->get(), 1)));
+
+	}
+
 	private function checkNotFound(\structure\Structure $eStructure, Sale $eSale, string $label): void {
 
 		$eInvoice = InvoiceLib::getNew($eStructure, Invoice::FINAL);

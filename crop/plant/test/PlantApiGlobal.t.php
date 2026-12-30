@@ -23,6 +23,35 @@ class PlantApiGlobalTest extends PlantFixtureTest {
 
 	}
 
+	/** Les ateliers sortent en ids : la liste, la liste vide et l'absence de liste restent trois réponses distinctes. */
+	public function testListGlobalProductions(): void {
+
+		$productions = [
+			'remplie' => \reference\ProductionLib::getIdsByFqn(['maraichage', 'legume']),
+			'vide' => [],
+			'inconnue' => NULL,
+		];
+		$this->assertEquals(2, count($productions['remplie']), 'le référentiel des ateliers porte les deux du décor');
+
+		foreach($productions as $case => $value) {
+
+			$ePlant = $this->createPlantGlobal();
+
+			// Sans build() : la saisie n'écrit pas cette colonne, et le cas veut exactement ces trois états
+			$ePlant['productions'] = $value;
+			\reference\Plant::model()->select(['productions'])->update($ePlant);
+
+			$response = $this->callApi('GET', 'plantListGlobal', get: ['ids' => [$ePlant['id']]]);
+
+			$this->assertEquals(200, $response['status'], $case);
+			$this->assertEquals(['id', 'fqn', 'name', 'cycle', 'color', 'family', 'productions'], array_keys($response['body']['list'][0] ?? []), 'les champs rendus, sans les usages, liste '.$case);
+			$row = $response['body']['list'][0] ?? [];
+			$this->assertEquals($value, array_key_exists('productions', $row) ? $row['productions'] : 'champ absent', 'liste '.$case);
+
+		}
+
+	}
+
 	/** Une espèce de la structure ne sort pas par la liste du référentiel. */
 	public function testListGlobalExcludesStructurePlant(): void {
 

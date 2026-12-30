@@ -24,6 +24,9 @@ abstract class PartnerProviderLib {
 	// Les clients de la structure peuvent recharger leur cagnotte en ligne par cette connexion
 	abstract public static function acceptWalletOnline(\structure\Structure $eStructure): bool;
 
+	// Les remboursements faits chez le prestataire se relisent par cette connexion, d'après ce qu'on sait d'elle sans la solliciter
+	abstract public static function acceptRefunds(\structure\Structure $eStructure): bool;
+
 	// Retire la connexion de la structure, s'il y en a une, chez le prestataire puis en base
 	abstract public static function deleteByStructure(\structure\Structure $eStructure): void;
 
@@ -72,8 +75,8 @@ abstract class PartnerProviderLib {
 
 	/**
 	 * Relit chez le prestataire la page en attente d'une commande de boutique, et enregistre son paiement s'il a eu lieu
-	 * sans que l'avis du prestataire soit arrivé. TRUE si la commande est payée par cette page. Un prestataire dont l'avis
-	 * règle seul la commande rend FALSE.
+	 * sans que l'avis du prestataire soit arrivé. TRUE si la commande est payée par cette page, ou si le prestataire ne
+	 * répond pas : le client a peut-être payé. Un prestataire dont l'avis règle seul la commande rend FALSE.
 	 */
 	abstract public static function settleWaiting(\selling\Sale $eSale): bool;
 

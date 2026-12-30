@@ -107,6 +107,9 @@ new Page(function($data) {
 
 		\structure\StructureLib::load($data, parameterName: 'id');
 
+		// La garde des séries et du planning, d'où la fiche s'ouvre : `Task::canRead()` seul l'ouvrirait à tout membre
+		$data->eStructure->validate('canProduction');
+
 		$data->eTask = \series\TaskLib::getById(INPUT('task', 'int'))
 			->validate('canRead')
 			->validateProperty('structure', $data->eStructure);
@@ -127,7 +130,7 @@ new Page(function($data) {
 		\series\TaskLib::fillDetail($data->eTask, $data->cPlace, GET('sprayer', '?int'));
 
 		// Le chiffre de la récolte est la somme des jours que la frise affiche, et non `Task::$harvest` : ce
-		// compteur s'incrémente en flottant et s'écarte des jours d'un dixième, et une récolte antérieure aux
+		// compteur s'incrémente en flottant et peut s'écarter des jours, et une récolte antérieure aux
 		// jours n'en porte aucun. Le chiffre ne contredit ainsi jamais la frise à sa droite.
 		$data->eTask['harvestTotal'] = array_sum($data->eTask['harvestDates']);
 

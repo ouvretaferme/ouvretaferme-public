@@ -1,9 +1,9 @@
 /**
  * La carte des calques du décor, posée sur la scène sous le bouton « Calques », en lecture comme en pose. Une ligne par calque :
  * son interrupteur le montre ou le masque, et la toucher en fait le calque actif, celui où l'on pose et sélectionne ; rendre actif
- * un calque masqué l'affiche. Le calque de base « Décor » n'a pas de ligne en base (`layer` nul) et ne se renomme ni ne se supprime.
- * Les lignes « Icônes des séries » et « Parcelles et jardins », sous la sienne, montrent ou masquent les pastilles des
- * cultures et les contours au sol, et ne sont jamais le calque actif.
+ * un calque masqué l'affiche. Le calque de base, le décor posé sans calque (`layer` nul), n'a pas de ligne et ne se masque pas : la pose
+ * y revient quand on touche le calque actif ou un élément du décor, et quand elle se ferme. « Paysage », « Parcelles et jardins » et
+ * « Relief » ne sont jamais le calque actif.
  *
  * Ce qu'on masque est propre à chacun : il se garde dans le navigateur, sous une clé qui porte la structure et l'utilisateur, et
  * un calque neuf est affiché. Créer, renommer et supprimer partent aussitôt, hors de « Annuler » de la pose.
@@ -12,7 +12,7 @@
  */
 class MapSceneLayer {
 
-	// Le calque de base, dans l'ensemble des calques masqués et comme calque actif
+	// Le calque de base, comme calque actif et comme calque d'un élément
 	static BASE = 0;
 
 	/**
@@ -40,25 +40,32 @@ class MapSceneLayer {
 		this.changed = changed;
 		this.removed = removed;
 
-		// Sans décor, la carte n'a que les lignes des séries, des limites et du relief, que `MapScene` tient ; celle du relief n'est là
-		// que si la scène en reçoit un
+		// Les lignes du paysage, des limites et du relief viennent de la page, et `MapScene` en tient les interrupteurs ; celles du
+		// paysage et du relief ne sont là que si la scène en reçoit un
 		this.template = this.card.qs('[data-scene-layers-row]');
-		this.series = this.card.qs('[data-scene-series]');
 		this.limits = this.card.qs('[data-scene-limits]');
 		this.relief = this.card.qsa('[data-scene-relief]');
+		this.landscape = this.card.qsa('[data-scene-landscape]');
 
-		this.texts = JSON.parse(this.card.dataset.texts);
 		this.key = 'map-scene-layers-hidden-'+ this.card.dataset.structure +'-'+ this.card.dataset.user;
-		this.hidden = new Set(this.readHidden().filter(id => id === MapSceneLayer.BASE || this.layers.some(layer => layer.id === id)));
+		// Le calque de base a pu se masquer jusqu'au 2026-12-27 : un navigateur qui le garde encore ne masque plus rien
+		this.readHidden().filter(id => this.layers.some(layer => layer.id === id)).forEach(id => this.hidden.add(id));
 
 		this.bind();
 		this.render();
 
-		// La carte et la fiche d'une planche se posent au même endroit : celle qui s'ouvre ferme l'autre
+		// Les deux cartes et la fiche d'une planche se posent au même endroit : celle qui s'ouvre ferme les autres
 		this.sheet = container.qs('[data-scene-sheet]');
 		this.watch = new MutationObserver(() => {
 			if(this.sheet.classList.contains('hide') === false) {
+
 				this.close();
+
+				// Sans le droit de gérer la structure, la scène n'a ni la carte de la page publique, ni son script
+				if(container.qs('[data-scene-share-card]') !== null) {
+					MapScenePublic.close(container);
+				}
+
 			}
 		});
 		this.watch.observe(this.sheet, { attributes: true, attributeFilter: ['class'] });
@@ -112,7 +119,7 @@ class MapSceneLayer {
 	}
 
 	nameOf(id) {
-		return (id === MapSceneLayer.BASE) ? this.texts.base : (this.layers.find(layer => layer.id === id)?.name ?? '');
+		return this.layers.find(layer => layer.id === id)?.name ?? '';
 	}
 
 	// Ce qu'on poste d'un élément posé : le calque de base est l'absence de calque
@@ -122,7 +129,15 @@ class MapSceneLayer {
 
 	bind() {
 
-		this.button.addEventListener('click', () => this.toggle());
+		this.button.addEventListener('click', () => {
+
+			this.toggle();
+
+			if(this.card.classList.contains('hide') === false) {
+				MapSceneLayer.reveal(this.card);
+			}
+
+		});
 
 		// Sans le droit de gérer la structure, la carte n'a ni ajout, ni menu, ni formulaire
 		this.card.qs('[data-scene-layers-new]')?.addEventListener('click', () => this.showForm('create'));
@@ -184,6 +199,21 @@ class MapSceneLayer {
 
 	}
 
+	/**
+	 * Une carte ouverte par son bouton, celle des calques ou celle de la page publique (`MapScenePublic.toggle()`), amenée à l'écran.
+	 *
+	 * Sous 768 px, elle s'ouvre sous la scène, parfois hors de l'écran : la page descend de ce qu'il faut pour la montrer, entre les
+	 * barres fixes que scene.css lui donne en marges. Déjà en vue, rien ne bouge. Le plein écran reste tel quel : la scène y tient sans
+	 * défiler. Safari sur iPhone n'en a pas, et ne déclare pas `fullscreenElement`.
+	 */
+	static reveal(card) {
+
+		if(window.matchMedia('not all and (min-width: 768px)').matches && (document.fullscreenElement ?? null) === null) {
+			card.scrollIntoView({block: 'nearest'});
+		}
+
+	}
+
 	close() {
 
 		this.card.classList.add('hide');
@@ -217,17 +247,26 @@ class MapSceneLayer {
 
 	pick(id) {
 
-		if(id === this.active && this.isShown(id)) {
-			return;
-		}
-
-		this.active = id;
+		this.active = (id === this.active && this.isShown(id)) ? MapSceneLayer.BASE : id;
 
 		// Le calque qu'on rend actif s'affiche : on ne pose pas dans ce qu'on ne voit pas
 		if(this.hidden.delete(id)) {
 			this.writeHidden();
 		}
 
+		this.render();
+		this.changed();
+
+	}
+
+	// La pose qui se ferme lâche le calque : elle se rouvre sur le décor. Un calque masqué le reste
+	leave() {
+
+		if(this.active === MapSceneLayer.BASE) {
+			return;
+		}
+
+		this.active = MapSceneLayer.BASE;
 		this.render();
 		this.changed();
 
@@ -251,7 +290,7 @@ class MapSceneLayer {
 			return;
 		}
 
-		const [base, ...layers] = [{ id: MapSceneLayer.BASE, name: this.texts.base, type: null }, ...this.layers].map(layer => {
+		const layers = this.layers.map(layer => {
 
 			const row = this.template.content.firstElementChild.cloneNode(true);
 			const shown = this.isShown(layer.id);
@@ -264,15 +303,6 @@ class MapSceneLayer {
 			toggle.classList.toggle('field-switch-on', shown);
 			toggle.classList.toggle('field-switch-off', shown === false);
 
-			// Le calque de base ne se renomme ni ne se supprime : sa roue ne garde que sa place, et son interrupteur s'aligne sur les autres
-			if(layer.id === MapSceneLayer.BASE) {
-				row.qs('[data-scene-layers-gear]', gear => {
-					gear.nextElementSibling.remove();
-					gear.removeAttribute('data-dropdown');
-					gear.classList.add('map-scene-layers-gear-away');
-				});
-			}
-
 			// Le menu ouvert quitte la ligne pour le corps de la page (Lime.Dropdown) : ses entrées portent leur propre écouteur
 			row.qsa('.dropdown-list [data-do]', item => item.addEventListener('click', () => this.showForm(item.dataset.do, layer.id)));
 
@@ -280,8 +310,8 @@ class MapSceneLayer {
 
 		});
 
-		// Les lignes des séries, des limites et du relief gardent leur nœud, et l'écouteur que `MapScene` y a posé
-		this.card.qs('[data-scene-layers-rows]').replaceChildren(base, this.series, this.limits, ...this.relief, ...layers);
+		// Les lignes du paysage, des limites et du relief gardent leur nœud, et l'écouteur que `MapScene` y a posé
+		this.card.qs('[data-scene-layers-rows]').replaceChildren(...this.landscape, this.limits, ...this.relief, ...layers);
 
 	}
 

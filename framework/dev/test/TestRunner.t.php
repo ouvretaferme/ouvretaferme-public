@@ -6,9 +6,8 @@ namespace dev;
  */
 class TestRunnerTest extends \Test {
 
-	const COUNTERS = ['files', 'classes', 'missingFixtures', 'notApplicable', 'assertions', 'warnings', 'warningsInFailedTests', 'failures', 'warningsBySource', 'warningsInFailedTestsBySource', 'warningsWithoutSource', 'missingFixtureClasses', 'notApplicableClasses', 'failedFiles', 'failureKeys', 'paths'];
-
 	private array $counters = [];
+	private ?array $paths = NULL;
 	private bool $summary = FALSE;
 	private ?string $running = NULL;
 	private array $resets = [];
@@ -18,9 +17,8 @@ class TestRunnerTest extends \Test {
 
 	public function setUp(): void {
 
-		foreach(self::COUNTERS as $counter) {
-			$this->counters[$counter] = TestLib::$$counter;
-		}
+		$this->counters = TestLib::getCounters();
+		$this->paths = TestLib::$paths;
 
 		$this->resets = new \ReflectionProperty(TestLib::class, 'resets')->getValue();
 		$this->fileChecks = new \ReflectionProperty(TestLib::class, 'fileChecks')->getValue();
@@ -35,9 +33,8 @@ class TestRunnerTest extends \Test {
 
 	public function tearDown(): void {
 
-		foreach(self::COUNTERS as $counter) {
-			TestLib::$$counter = $this->counters[$counter];
-		}
+		TestLib::setCounters($this->counters);
+		TestLib::$paths = $this->paths;
 
 		new \ReflectionProperty(TestLib::class, 'resets')->setValue(NULL, $this->resets);
 		new \ReflectionProperty(TestLib::class, 'fileChecks')->setValue(NULL, $this->fileChecks);
@@ -54,6 +51,8 @@ class TestRunnerTest extends \Test {
 		TestRunnerSubjectTest::$failing = FALSE;
 		TestRunnerSubjectTest::$noticing = FALSE;
 		TestRunnerSubjectTest::$noticingSecond = FALSE;
+		TestRunnerSubjectTest::$opening = FALSE;
+		TestRunnerSubjectTest::$closed = [];
 		TestRunnerSubjectTest::$calls = [];
 
 		putenv(TestRunnerSubjectTest::STOP);
@@ -143,6 +142,27 @@ class TestRunnerTest extends \Test {
 		$this->assertEquals(3, TestLib::$assertions);
 		$this->assertEquals(0, TestLib::$failures);
 		$this->assertTrue(str_contains($output, 'Passed: '.bold(3, '32')), 'la classe jouée imprime son cadre');
+
+	}
+
+	public function testRunClosesTheNetwork(): void {
+
+		$this->setSubjectResets();
+		$this->setCounters(0, 0, 0, 0, 0);
+
+		TestRunnerSubjectTest::$opening = TRUE;
+		TestRunnerSubjectTest::$closed = [];
+
+		// Un fichier joué avant peut laisser le réseau ouvert
+		\util\CurlLib::setClosed(FALSE);
+
+		$this->runSubject();
+
+		$this->assertEquals([
+			['init', TRUE],
+			['setUp', TRUE],
+			['setUp', TRUE],
+		], TestRunnerSubjectTest::$closed, 'fermé avant init(), puis avant chaque méthode, même ouvert par la précédente');
 
 	}
 
@@ -471,6 +491,30 @@ class TestRunnerTest extends \Test {
 
 	}
 
+	/**
+	 * Un test qui rejoue en processus les liens d'une page rendue peut tomber sur /dev/test, que porte l'adresse
+	 * de la page (og:url) pendant une passe. Le fichier demandé n'existe pas : sans la garde, la passe imbriquée ne
+	 * jouerait rien.
+	 */
+	public function testAPassDoesNotStartInsideAnother(): void {
+
+		$getInitial = $_GET;
+		$_GET = ['package' => 'dev', 'file' => 'ZzNoSuchFile'];
+
+		$thrown = NULL;
+
+		try {
+			\Page::execute([['dev/test', 'index', [], NULL]], new \stdClass());
+		} catch(\Throwable $e) {
+			$thrown = $e;
+		} finally {
+			$_GET = $getInitial;
+		}
+
+		$this->assertTrue($thrown !== NULL and str_contains($thrown->getMessage(), 'a pass does not start inside another one'), 'dev/test rejoué dans un test refuse de partir : '.($thrown?->getMessage() ?? 'rien levé'));
+
+	}
+
 	public function testFatalErrorText(): void {
 
 		$memory = [
@@ -650,12 +694,81 @@ class TestRunnerTest extends \Test {
 
 	}
 
+	/** Un test d'API laissait sa méthode au fichier suivant, dont les pages se jouaient alors en POST. */
+	public function testResetGivesTheRequestBack(): void {
+
+		$input = [$_GET, $_POST, $_REQUEST, $_COOKIE];
+		$uri = $_SERVER['REQUEST_URI'] ?? NULL;
+
+		new \ReflectionProperty(\Route::class, 'requestMethod')->setValue(NULL, 'DELETE');
+		$_GET = $_POST = $_REQUEST = $_COOKIE = ['zz' => '1'];
+		$_SERVER['REQUEST_URI'] = '/zz';
+
+		TestLib::reset(TestLib::FILE);
+
+		$this->assertEquals('GET', \Route::getRequestMethod(), 'la méthode de la passe est rendue');
+		$this->assertEquals($input, [$_GET, $_POST, $_REQUEST, $_COOKIE], 'ses entrées aussi');
+		$this->assertEquals($uri, $_SERVER['REQUEST_URI'] ?? NULL, 'et son adresse');
+
+		// Rendues ici quand la passe ne l'a pas fait
+		[$_GET, $_POST, $_REQUEST, $_COOKIE] = $input;
+
+	}
+
 	public function testUnknownPackageExitsNonZero(): void {
 
 		[$code, $output] = $this->runCommand(['package' => 'zzzpkg', 'file' => 'TestRunnerSubject']);
 
 		$this->assertEquals(2, $code, 'un package inconnu ne sort pas en code 0, qu\'un script lirait comme vert');
 		$this->assertEquals("Error: Package 'zzzpkg' does not exist\n", $output);
+
+	}
+
+	/** Ignoré, un argument mal nommé rendrait le vert d'une autre passe que celle demandée. */
+	public function testUnknownArgumentIsRefused(): void {
+
+		[$code, $output] = $this->runCommand(['package' => 'dev', 'file' => 'TestRunnerSubject', 'methode' => 'testFirst']);
+
+		$this->assertEquals(2, $code);
+		$this->assertEquals("Error: Unknown argument 'methode' (type /dev/test:help)\n", $output);
+
+	}
+
+	/** Donné deux fois, `method` se lit vide, et la passe jouerait toutes les méthodes. */
+	public function testRepeatedArgumentIsRefused(): void {
+
+		[$code, $output] = $this->runCommand(['package' => 'dev', 'file' => 'TestRunnerSubject', 'method' => 'testFirst'], 'method=testSecond');
+
+		$this->assertEquals(2, $code);
+		$this->assertEquals("Error: method is given several times, its values are separated by commas\n", $output);
+
+	}
+
+	public function testMethodBoundsTheRun(): void {
+
+		[$code, $output] = $this->runCommand(['package' => 'dev', 'file' => 'TestRunnerSubject,ClockSentinel', 'method' => 'testSec*', 'summary' => 1]);
+
+		$this->assertEquals(0, $code, $output);
+		$this->assertTrue(str_starts_with($output, "Passe bornée à method=testSec* : les autres méthodes ne sont pas jouées.\n"), $output);
+		$this->assertTrue(str_contains($output, 'Total: 1 class, 0 missing fixtures, 2 assertions, 0 warnings, 0 failures, '), 'testSecond() seule, et aucune classe qui ne la porte : '.$output);
+
+	}
+
+	public function testUnknownMethodIsRefused(): void {
+
+		[$code, $output] = $this->runCommand(['package' => 'dev', 'file' => 'TestRunnerSubject', 'method' => 'testFirst,testThird']);
+
+		$this->assertEquals(2, $code, 'testFirst() jouée seule laisserait croire que testThird() est verte');
+		$this->assertEquals("Error: No selected test has a method 'testThird'\n", $output);
+
+	}
+
+	public function testMethodRefusedWithJobs(): void {
+
+		[$code, $output] = $this->runCommand(['package' => 'dev', 'file' => TestJobLib::PATTERN, 'method' => 'testFirst', 'jobs' => 3]);
+
+		$this->assertEquals(2, $code);
+		$this->assertEquals("Error: method runs in a single process, without jobs\n", $output);
 
 	}
 
@@ -820,18 +933,11 @@ class TestRunnerTest extends \Test {
 	/**
 	 * Lance `dev/test` dans un autre processus, pour lire son code de sortie.
 	 */
-	private function runCommand(array $arguments): array {
+	private function runCommand(array $arguments, string ...$others): array {
 
-		// Le tableau s'écrit en littéral pour que ShellCommandSentinel y lise la forme sans shell.
-		$process = proc_open([...TestJobLib::getCommand($arguments)], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+		$result = $this->runProgram([...TestJobLib::getCommand($arguments), ...$others], getenv());
 
-		$output = stream_get_contents($pipes[1]);
-		stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-
-		return [proc_close($process), $output];
+		return [$result['code'], $result['output']];
 
 	}
 

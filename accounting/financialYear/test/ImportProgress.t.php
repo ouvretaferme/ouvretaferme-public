@@ -1,12 +1,15 @@
 <?php
 namespace financialYear;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * L'avancement de l'étape Importer (chantier import-fec-libre-service, lot L1-3) : la phase d'un import
  * lue dans son statut et dans sa tâche de file, la clé qui sépare la lecture du fichier de l'écriture
  * des lignes, l'annulation refusée avec une phrase quand la file écrit, les confirmations d'un import
- * ancien qui n'annulent plus un import écrit entre-temps, les imports écrits d'un lot qui restent
- * jusqu'au dernier, et les étapes que la barre marque faites.
+ * ancien qui n'annulent plus un import écrit entre-temps, celle de l'écart de reprise acceptée par sa page
+ * (`financialYear/fec:doConfirmWarningResume`) et absente au livre des recettes, les imports écrits d'un lot qui
+ * restent jusqu'au dernier, et les étapes que la barre marque faites.
  *
  * La tâche vit dans la base commune, l'import dans celle de la structure : les deux s'écrivent dans la
  * transaction du test. La clé vit dans redis, hors de la transaction : chaque cas l'efface en sortant.
@@ -14,6 +17,8 @@ namespace financialYear;
  * Lancement : dev/test package=financialYear file=ImportProgress
  */
 class ImportProgressTest extends \account\AccountingTest {
+
+	use \structure\PageReplayFixture;
 
 	const HEADER = "JournalCode|JournalLib|EcritureNum|EcritureDate|CompteNum|CompteLib|CompAuxNum|CompAuxLib|PieceRef|PieceDate|EcritureLib|Debit|Credit";
 
@@ -192,6 +197,117 @@ class ImportProgressTest extends \account\AccountingTest {
 	}
 
 	/**
+	 * L'écart de reprise accepté : l'import repart en file, une seule fois même confirmé deux fois, et un autre import
+	 * qui attend la même réponse ne bouge pas.
+	 */
+	public function testConfirmedResumeIsQueuedOnce(): void {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$eImport = $this->createImport($eFinancialYear, Import::CREATED);
+		$eImportOther = $this->createImport($eFinancialYear, Import::CREATED);
+
+		// L'écart que le dépôt a trouvé, seule question encore ouverte
+		foreach([$eImport, $eImportOther] as $eImportAsked) {
+			Import::model()->update($eImportAsked, ['warningResume' => TRUE]);
+		}
+
+		$waiting = [NULL, Import::CREATED, []];
+
+		$this->assertEquals([$waiting, $waiting], [$this->getConfirmation($eImport), $this->getConfirmation($eImportOther)], 'les deux imports attendent la réponse, hors de la file');
+		$this->assertTrue(ImportLib::isWaitingConfirmation(ImportLib::getById($eImport['id'])), 'la file ne le prendrait pas');
+
+		$logs = $this->getWarningLogs();
+		$confirmed = [TRUE, Import::CREATED, [\queue\Task::PENDING]];
+
+		foreach(['le premier envoi', 'le second'] as $case) {
+
+			$thrown = $this->replayPage('financialYear/fec', 'doConfirmWarningResume', 'POST', $this->getAuthor(), [
+				'structure' => (string)self::STRUCTURE,
+				'id' => (string)$eImport['id'],
+				'value' => '1',
+			]);
+
+			$logs[] = $eImport['id'].' resume 1';
+
+			$this->assertTrue($thrown instanceof \ReloadAction, $case.' passe ('.$this->describeThrown($thrown).')');
+			$this->assertEquals([$confirmed, $waiting], [$this->getConfirmation($eImport), $this->getConfirmation($eImportOther)], $case.' : l\'écart est accepté, une seule tâche attend, et l\'autre import n\'a pas bougé');
+			$this->assertEquals($logs, $this->getWarningLogs(), $case.' : la réponse est au journal');
+
+		}
+
+		$this->assertFalse(ImportLib::isWaitingConfirmation(ImportLib::getById($eImport['id'])), 'la file peut le prendre');
+
+	}
+
+	/** Le livre des recettes n'a pas la page d'import : la même réponse, sur un import qui l'attend, ne la trouve pas. */
+	public function testACashReceiptsBookConfirmsNoResume(): void {
+
+		$eImport = $this->createImport($this->financialYearByYear('2026'), Import::CREATED);
+
+		Import::model()->update($eImport, ['warningResume' => TRUE]);
+
+		// La page lit l'exercice affiché, qui est celui que le membre a consulté en dernier : tous sont au livre des recettes
+		FinancialYear::model()
+			->whereId('IN', FinancialYearLib::getAll())
+			->update(['accountingMode' => FinancialYear::CASH_RECEIPTS, 'accountingType' => FinancialYear::CASH]);
+
+		FinancialYearLib::deleteCache($this->eStructure);
+
+		$logs = $this->getWarningLogs();
+
+		$thrown = $this->replayPage('financialYear/fec', 'doConfirmWarningResume', 'POST', $this->getAuthor(), [
+			'structure' => (string)self::STRUCTURE,
+			'id' => (string)$eImport['id'],
+			'value' => '1',
+		]);
+
+		$this->assertTrue($thrown instanceof \NotExistsAction, 'la page n\'existe pas ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([[NULL, Import::CREATED, []], $logs], [$this->getConfirmation($eImport), $this->getWarningLogs()], 'ni réponse, ni tâche, ni ligne au journal');
+
+	}
+
+	/** La réponse à l'écart de reprise et le statut de l'import, relus en base, et le statut de ses tâches de file. */
+	private function getConfirmation(Import $eImport): array {
+
+		$eImportRead = Import::model()
+			->select(['warningResumeAction', 'status'])
+			->whereId($eImport['id'])
+			->get();
+
+		$cTask = \queue\Task::model()
+			->select(['status'])
+			->whereAction(ImportLib::TREAT)
+			->whereElement($eImport['id'])
+			->whereReference(self::STRUCTURE)
+			->getCollection();
+
+		return [$eImportRead['warningResumeAction'], $eImportRead['status'], $cTask->getColumn('status')];
+
+	}
+
+	/** Les réponses données aux avertissements d'un import, au journal : l'import, l'avertissement et la réponse. */
+	private function getWarningLogs(): array {
+
+		return \securing\Log::model()
+			->select(['data'])
+			->whereEvent(\securing\LogSetting::EVENT_FINANCIAL_YEAR_IMPORT_WARNING)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(\securing\Log $eLog) => $eLog['data']['import']['id'].' '.$eLog['data']['type'].' '.(int)$eLog['data']['confirmed']);
+
+	}
+
+	private function getAuthor(): \user\User {
+
+		return \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get();
+
+	}
+
+	/**
 	 * Un import lancé dans un lot de deux fichiers : celui qui est écrit reste dans l'avancement, en phase
 	 * « Terminé », tant que l'autre avance, et le nombre de lignes vient de ce que le lancement a posé.
 	 */
@@ -283,8 +399,8 @@ class ImportProgressTest extends \account\AccountingTest {
 	 */
 	public function testLotSteps(): void {
 
-		$cImport = new \Collection([new Import(['hasStatusQuestion' => FALSE, 'hasOpeningQuestion' => FALSE, 'resumeDiscrepancies' => []])]);
-		$eImportQuestion = new Import(['hasStatusQuestion' => TRUE, 'hasOpeningQuestion' => FALSE, 'resumeDiscrepancies' => []]);
+		$cImport = new \Collection([new Import(['hasStatusQuestion' => FALSE, 'hasOpeningQuestion' => FALSE, 'openingGaps' => NULL, 'resumeDiscrepancies' => []])]);
+		$eImportQuestion = new Import(['hasStatusQuestion' => TRUE, 'hasOpeningQuestion' => FALSE, 'openingGaps' => NULL, 'resumeDiscrepancies' => []]);
 
 		$this->assertEquals([], ImportLib::getLotSteps(new \Collection(), ['j'], ['a'], [], [], [], [], [], TRUE), 'sans lot, aucune étape');
 		$this->assertEquals([], ImportLib::getLotSteps($cImport, [], [], [], [], [], [], [], TRUE), 'un lot sans question va de Déposer à Importer');

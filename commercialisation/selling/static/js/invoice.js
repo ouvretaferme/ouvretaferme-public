@@ -22,15 +22,16 @@ document.delegateEventListener('input', '#invoice-dates [name="date"]', function
 	const dueDays = inputDueDate.dataset.dueDays === '' ? null : parseInt(inputDueDate.dataset.dueDays);
 	const dueMonth = inputDueDate.dataset.dueMonth;
 
+	// Le calcul se fait en UTC : un changement d'heure entre la date et l'échéance décalerait sinon le jour
 	const date = new Date(inputDate.value);
 
 	if(dueDays !== null) {
-		date.setDate(date.getDate() + dueDays);
+		date.setUTCDate(date.getUTCDate() + dueDays);
 	}
 
+	// Le jour 0 du mois suivant se pose d'un seul appel : un 31 avancé d'un mois avant lui sauterait un mois plus court
 	if(dueMonth === '1') {
-		date.setMonth(date.getMonth() + 1);
-		date.setDate(0);
+		date.setUTCMonth(date.getUTCMonth() + 1, 0);
 	}
 
 	inputDueDate.value = date.toISOString().split('T')[0];

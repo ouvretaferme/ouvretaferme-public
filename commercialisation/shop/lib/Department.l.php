@@ -3,6 +3,8 @@ namespace shop;
 
 class DepartmentLib extends DepartmentCrud {
 
+	use \util\PositionLib;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['name', 'icon'];
 	}
@@ -11,12 +13,24 @@ class DepartmentLib extends DepartmentCrud {
 		return ['name', 'icon'];
 	}
 
+	protected static function getPositionModel(\Element $e): DepartmentModel {
+		return Department::model()->whereShop($e['shop']);
+	}
+
+	protected static function getPositionLock(\Element $e): Shop {
+		return $e['shop'];
+	}
+
+	protected static function getPositionFirst(): int {
+		return 1;
+	}
+
 	public static function getByShop(\shop\Shop $eShop): \Collection {
 
 		return Department::model()
 			->select(Department::getSelection())
 			->whereShop($eShop)
-			->sort(['position' => SORT_ASC])
+			->sort(['position' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection(index: 'id');
 
 	}
@@ -40,11 +54,7 @@ class DepartmentLib extends DepartmentCrud {
 
 		Department::model()->beginTransaction();
 
-		$categories = Department::model()
-			->whereShop($e['shop'])
-			->count();
-
-		$e['position'] = $categories + 1;
+		$e['position'] = self::getPositionNext($e);
 
 		parent::create($e);
 
@@ -52,49 +62,8 @@ class DepartmentLib extends DepartmentCrud {
 
 	}
 
-	/**
-	 * Échange le rayon avec l'élément voisin du dessus (`-1`) ou du dessous (`1`), le plus proche dans ce sens :
-	 * une position laissée vide par une suppression ne l'arrête pas. Sans voisin, le rayon est déjà en tête
-	 * ou en dernier, et rien ne bouge. La page se recharge après chaque clic, et un clic répété sur une flèche
-	 * arrive quand le bord est déjà atteint.
-	 */
 	public static function incrementPosition(Department $e, int $increment): void {
-
-		$e->expects(['shop']);
-
-		if($increment !== -1 and $increment !== 1) {
-			return;
-		}
-
-		$eShop = $e['shop'];
-
-		Department::model()->beginTransaction();
-
-		$position = Department::model()
-			->whereId($e)
-			->getValue('position');
-
-		$eDepartmentNeighbour = Department::model()
-			->select(['id', 'position'])
-			->whereShop($eShop)
-			->wherePosition(($increment === -1) ? '<' : '>', $position)
-			->sort(['position' => ($increment === -1) ? SORT_DESC : SORT_ASC])
-			->get();
-
-		if($eDepartmentNeighbour->notEmpty()) {
-
-			Department::model()->update($eDepartmentNeighbour, [
-				'position' => $position
-			]);
-
-			Department::model()->update($e, [
-				'position' => $eDepartmentNeighbour['position']
-			]);
-
-		}
-
-		Department::model()->commit();
-
+		self::swapPosition($e, $increment);
 	}
 
 	public static function delete(Department $e): void {
@@ -102,6 +71,8 @@ class DepartmentLib extends DepartmentCrud {
 		$e->expects(['id', 'shop']);
 
 		Department::model()->beginTransaction();
+
+			self::lockPositions($e);
 
 			Range::model()
 				->whereShop($e['shop'])
@@ -119,19 +90,7 @@ class DepartmentLib extends DepartmentCrud {
 	}
 
 	public static function reorder(\shop\Shop $eShop): void {
-
-		$cDepartment = self::getByShop($eShop);
-
-		$position = 1;
-
-		foreach($cDepartment as $eDepartment) {
-
-			Department::model()->update($eDepartment, [
-				'position' => $position++
-			]);
-
-		}
-
+		self::renumberPositions(new Department(['shop' => $eShop]));
 	}
 
 }

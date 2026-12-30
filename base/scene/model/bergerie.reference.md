@@ -14,6 +14,7 @@ Source : aucune photo. La fiche bâtiment de la Chambre d'agriculture de l'Ariè
 
 1. Un bâtiment bas et long, plus court qu'une stabulation, en bardage bois sombre sous un toit gris.
 2. Une barrière de bois clair qui ferme le parc le long du côté ouvert.
+3. Les longs côtés ouverts à mi-hauteur au-dessus de claies de bois clair.
 
 ## On le confond avec
 
@@ -34,4 +35,10 @@ Source : aucune photo. La fiche bâtiment de la Chambre d'agriculture de l'Ariè
 
 ## Modèle
 
-`bergerie.js`, engendré par le skill `3d-batiment` depuis la fiche qu'il embarque : il se retouche par elle, jamais à la main. 808 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 22,64 m avec ce qui est posé autour, 6,83 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+`bergerie.js`, généré par Blender depuis `bergerie.blend` (skill 3d). 668 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 22,64 m avec ce qui est posé autour, 6,83 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les longs côtés sont des panneaux noirs plats, le faitage ouvert un trait.
+- Trait retenu : la barrière de bois clair du parc, à trois lisses, reste le premier repère de côté ; elle ferme toute la longueur ouverte, 18 m au lieu de 15, et s'arrête à chaque bout sur un poteau du mur ; les deux longs côtés s'ouvrent à mi-hauteur au-dessus de claies de bois clair, entre poteaux ; l'intérieur a sa litière ; faitage ouvert sous un chapeau à montants.
+- Triangles 808 avant, 668 après, maximum 1212.
+- Source : cette fiche, aucune photo mesurée.

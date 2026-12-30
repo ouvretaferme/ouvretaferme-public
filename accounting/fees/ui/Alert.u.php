@@ -32,7 +32,7 @@ Class AlertUi {
 			'Declaration::reopened' => s("La déclaration des honoraires est rouverte."),
 			'Declaration::directoryCompleted' => ($options['count'] > 0)
 				? p("{value} fiche complétée depuis l'annuaire.", "{value} fiches complétées depuis l'annuaire.", $options['count'])
-				: s("L'annuaire n'a complété aucune fiche."),
+				: s("Aucune fiche n'a été complétée depuis l'annuaire."),
 
 			default => NULL
 

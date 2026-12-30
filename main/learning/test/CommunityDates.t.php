@@ -97,6 +97,61 @@ class CommunityDatesTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Chaque ligne de l'équipe mène aux inscrits de sa date, celles d'un brouillon et d'une inscription
+	 * faite sur un autre site comprises (décidé le 2026-12-25) : c'est là que se traitent les demandes, et la
+	 * formation ne dit pas à laquelle de ses dates elles sont.
+	 */
+	public function testTeamRows(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+
+		$eDateLater = $this->createDate($eCourse, 20);
+		$eDateSooner = $this->createDate($eCourse, 5);
+
+		$eCourseDraft = $this->createCourse($this->eStructureNetwork, Course::DRAFT, Course::PRIVATE, type: Course::REMOTE);
+		$eDateDraft = $this->createDate($eCourseDraft, 12);
+
+		$eCourseExternal = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONSITE);
+		$eDateExternal = $this->createDate($eCourseExternal, 15);
+
+		// Posé sans `build()`, qui vérifierait la forme de l'adresse : elle est écrite ici, et la ligne ne lit que l'état.
+		$eCourseExternal['externalOnly'] = TRUE;
+		$eCourseExternal['externalUrl'] = 'https://example.org/inscription';
+		Course::model()->select(['externalOnly', 'externalUrl'])->update($eCourseExternal);
+
+		$html = $this->renderRoute($this->getPath());
+
+		preg_match_all('~<a href="([^"]*)" class="util-table-row[ "]~', $html, $matches);
+
+		$this->assertEquals(
+			array_map(fn(Date $eDate) => DateEnrollmentUi::urlList($eDate), [$eDateSooner, $eDateDraft, $eDateExternal, $eDateLater]),
+			$matches[1],
+			'quatre lignes, dans l\'ordre du calendrier, chacune vers les inscrits de sa date'
+		);
+
+		foreach([$eDateSooner, $eDateDraft, $eDateExternal, $eDateLater] as $eDate) {
+
+			$data = $this->executeView(ltrim(DateEnrollmentUi::urlList($eDate), '/'), []);
+
+			if($data instanceof \stdClass === FALSE) {
+				$this->assertFail('la page des inscrits de la date '.$eDate['id'].' ne s\'ouvre pas : '.$data);
+				continue;
+			}
+
+			$title = new DateEnrollmentUi()->getListTitle($data->eDate, $data->publicUrl);
+
+			$this->assertTrue(str_contains($title, 'href="/'.$this->getPath().'"'), 'et ramène à la liste des dates');
+			$this->assertTrue(str_contains($title, 'href="'.CourseUi::urlEdition($eDate['course']).'"'), 'le nom de la formation mène à son éditeur');
+
+		}
+
+	}
+
+	/**
 	 * Le membre ne lit que les dates des formations publiées du réseau, pas celles d'un brouillon,
 	 * sans compte des autres inscrits rendu ; son compteur est celui de ses formations datées.
 	 */

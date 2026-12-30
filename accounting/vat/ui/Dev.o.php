@@ -8,7 +8,7 @@ class DevObserverUi {
 		return [
 			'vat' => [
 				'title' => s('TVA'),
-				'description' => s('Vos déclarations de TVA, telles que le logiciel les a établies à partir de votre journal.')
+				'description' => s('Vos déclarations de TVA, établies à partir de votre journal.')
 			],
 			'vat\Declaration' => [
 				'title' => s('Déclarations de TVA'),
@@ -31,7 +31,7 @@ class DevObserverUi {
 				// CA12, les codes des taxes assimilées). Annoncer un type ici serait faux.
 				'data' => [
 					'type' => 'object',
-					'description' => s("Cases du formulaire, indexées par leur identifiant. Les montants sont transmis en chaîne, et quelques cases portent une structure plutôt qu'une valeur."),
+					'description' => s("Cases du formulaire, indexées par leur identifiant. Les montants sont transmis en chaine, et quelques cases contiennent un objet plutôt qu'une valeur."),
 				],
 			],
 		];

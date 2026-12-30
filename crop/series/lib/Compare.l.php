@@ -449,5 +449,44 @@ class CompareLib {
 
 	}
 
+	/**
+	 * La saison qu'un écran du groupe ouvre sans qu'on la demande, parmi `$seasons` (`getSeasons()`) : l'année en cours,
+	 * à défaut la plus récente que les fermes portent, comme `MemberLib::getDynamicSeason()` retombe sur `seasonLast`
+	 * pour une ferme. Jamais la plus fournie : elle ouvrait un réseau sur l'an prochain, et un écran qui s'y ouvre sans
+	 * le dire fait lire des prévisions pour des faits. La comparaison et les séries de la bibliothèque d'un réseau
+	 * s'ouvrent sur la même.
+	 */
+	public static function getSeasonDefault(array $seasons): int {
+
+		return in_array(\Clock::year(), $seasons, TRUE)
+			? \Clock::year()
+			: ($seasons[0] ?? \Clock::year());
+
+	}
+
+	/**
+	 * Le calendrier des frises du groupe, la comparaison comme les séries de la bibliothèque d'un réseau.
+	 *
+	 * ⚠️ La fenêtre est **fixe et la même pour toutes les espèces** : du 1er septembre N-1 au 30 avril N+1. C'est une
+	 * configuration de calendrier, pas un axe à écrire, donc la frise reçoit la même barre de saison que le plan de
+	 * culture.
+	 *
+	 * ⚠️ Jamais dérivée des dates réelles, et c'est ce qui rend deux lignes comparables : mesurée sur la donnée, la
+	 * fenêtre valait 20 mois sur la carotte, 9 sur l'aubergine et 6 sur la courgette, donc deux frises du même groupe ne
+	 * se superposaient pas. Le prix est qu'une courgette n'occupe qu'un tiers de la largeur.
+	 *
+	 * La barre de saison lit `calendarMonths`, que chaque calendrier construit à la main porte lui-même, comme
+	 * `Configuration::getCalendarSeason()` : les quatre mois de N-1, les douze de N, les quatre de N+1.
+	 */
+	public static function getCalendar(): \map\Configuration {
+
+		return new \map\Configuration([
+			'calendarMonthStart' => 9,
+			'calendarMonthStop' => 4,
+			'calendarMonths' => 20
+		]);
+
+	}
+
 }
 ?>

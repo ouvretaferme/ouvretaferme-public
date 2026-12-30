@@ -5,8 +5,8 @@ require_once __DIR__.'/LearningDateFixture.t.php';
 
 /**
  * Les questions d'inscription et de questionnaire d'un réseau et celles d'une de ses formations, par
- * les routes de `page/enrollmentQuestion.p.php` et les panneaux des questions d'une formation
- * (`course:doUpdateQuestions`, `course:doUpdateSurveyQuestions`) : qui les écrit, le type figé d'une
+ * les routes de `page/enrollmentQuestion.p.php` et les deux blocs des questions de « Modifier les
+ * paramètres » (`course:doUpdateParameters`) : qui les écrit, le type figé d'une
  * question répondue, la suppression qui garde les réponses, le rang, les exclusions bornées au réseau
  * et à l'usage, les types de chaque usage, le remplacement, les plafonds.
  *
@@ -244,6 +244,7 @@ class EnrollmentQuestionTest extends LearningDateFixtureTest {
 		$this->assertEquals([\FailAction::class, 'EnrollmentQuestion::positionsIncomplete'], $sort(array_slice($ids, 0, 2)), 'un jeu incomplet');
 		$this->assertEquals([\FailAction::class, 'EnrollmentQuestion::positionsIncomplete'], $sort([$ids[0], $ids[0], $ids[1]]), 'un jeu doublé');
 		$this->assertEquals([\FailAction::class, 'EnrollmentQuestion::positionsIncomplete'], $sort([$ids[0], $ids[1], $question]), 'une question de formation');
+		$this->assertEquals([\FailAction::class, 'EnrollmentQuestion::positionsIncomplete'], $sort([$ids[0], $ids[1], $ids[2].'abc']), 'un texte, que la page ne convertit pas en identifiant');
 		$this->assertEquals(['zzTest C', 'zzTest B', 'zzTest A'], EnrollmentQuestionLib::getByCommunity($this->eStructureNetwork, EnrollmentQuestion::ENROLLMENT)->getColumn('label'), 'rien n\'a bougé');
 
 		EnrollmentQuestionLib::delete($this->getQuestion('zzTest C'));
@@ -252,6 +253,12 @@ class EnrollmentQuestionTest extends LearningDateFixtureTest {
 
 		$this->assertEquals(['zzTest A', 'zzTest D'], EnrollmentQuestionLib::getByCommunity($this->eStructureNetwork, EnrollmentQuestion::ENROLLMENT)->getColumn('label'), 'après des suppressions, la question neuve se range en dernier');
 
+		// Une question supprimée garde sa ligne en base, et l'écran ne l'envoie plus
+		$idsActive = EnrollmentQuestionLib::getByCommunity($this->eStructureNetwork, EnrollmentQuestion::ENROLLMENT)->getIds();
+
+		$this->assertEquals([\VoidAction::class, NULL], $sort(array_reverse($idsActive)), 'l\'ordre inverse des questions qui restent, sans les supprimées');
+		$this->assertEquals(['zzTest D', 'zzTest A'], EnrollmentQuestionLib::getByCommunity($this->eStructureNetwork, EnrollmentQuestion::ENROLLMENT)->getColumn('label'), 'est écrit');
+
 		$this->actAs($this->eUserReader);
 		$this->assertEquals([\NotAllowedAction::class, NULL], $sort($ids), 'hors de l\'équipe, refusé');
 		$this->actAs($this->eUserAdmin);
@@ -259,7 +266,7 @@ class EnrollmentQuestionTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Une formation écarte des questions de son réseau par son panneau ; un id d'une autre portée
+	 * Une formation écarte des questions de son réseau par ses paramètres ; un id d'une autre portée
 	 * ne s'écarte pas, et une formation copiée les repose toutes.
 	 */
 	public function testExclusions(): void {
@@ -283,7 +290,7 @@ class EnrollmentQuestionTest extends LearningDateFixtureTest {
 
 		$this->assertEquals(['zzTest A', 'zzTest B', 'zzTest C', 'zzTest formation'], EnrollmentQuestionLib::getByCourse($this->getCourse($eCourse['id']))->getColumn('label'), 'le réseau, puis la formation');
 
-		$update = fn(array $questions): array => $this->executePage('learning/course:doUpdateQuestions', ['id' => (string)$eCourse['id'], 'questions' => array_map(strval(...), $questions)]);
+		$update = fn(array $questions): array => $this->postParameters(['id' => (string)$eCourse['id'], 'questionsShown' => [(string)$a, (string)$b, (string)$c, (string)$question], 'questions' => array_map(strval(...), $questions)]);
 
 		$this->assertEquals([\ReloadAction::class, NULL], $update([$a, $c]), 'B décochée');
 		$this->assertEquals(['zzTest A', 'zzTest C', 'zzTest formation'], EnrollmentQuestionLib::getByCourse($this->getCourse($eCourse['id']))->getColumn('label'), 'B n\'est plus posée');
@@ -439,8 +446,8 @@ class EnrollmentQuestionTest extends LearningDateFixtureTest {
 		$this->assertEquals([\NotExpectedAction::class, NULL], $this->postQuestion(['course' => $eCourse['id'], 'replaces' => $eEnrollmentQuestionEnrollment['id']], 'zzTest inscription remplacée'), 'pas à l\'inscription');
 		$this->assertEquals([\NotExpectedAction::class, NULL], $this->postQuestion($scope + $survey + ['replaces' => $eEnrollmentQuestionNetwork['id']], 'zzTest réseau remplacé'), 'pas par le réseau');
 
-		$updateEnrollment = fn(array $questions): array => $this->executePage('learning/course:doUpdateQuestions', ['id' => (string)$eCourse['id'], 'questions' => array_map(strval(...), $questions)]);
-		$updateSurvey = fn(array $questions): array => $this->executePage('learning/course:doUpdateSurveyQuestions', ['id' => (string)$eCourse['id'], 'questions' => array_map(strval(...), $questions)]);
+		$updateEnrollment = fn(array $questions): array => $this->postParameters(['id' => (string)$eCourse['id'], 'questionsShown' => [(string)$eEnrollmentQuestionEnrollment['id']], 'questions' => array_map(strval(...), $questions)]);
+		$updateSurvey = fn(array $questions): array => $this->postParameters(['id' => (string)$eCourse['id'], 'questionsSurveyShown' => [(string)$eEnrollmentQuestionNetwork['id'], (string)$eEnrollmentQuestionRhythm['id']], 'questionsSurvey' => array_map(strval(...), $questions)]);
 
 		$this->assertEquals([\ReloadAction::class, NULL], $updateEnrollment([]), 'la question d\'inscription écartée');
 		$this->assertEquals([\ReloadAction::class, NULL], $updateSurvey([$eEnrollmentQuestionNetwork['id']]), 'le rythme écarté du questionnaire');
@@ -455,6 +462,35 @@ class EnrollmentQuestionTest extends LearningDateFixtureTest {
 		$this->assertEquals([\ReloadAction::class, NULL], $replace($eEnrollmentQuestionNetwork, 'zzTest satisfaction de nouveau'), 'elle la remplace de nouveau');
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/enrollmentQuestion:doDelete', ['id' => (string)$eEnrollmentQuestionNetwork['id']]), 'le réseau supprime sa question');
 		$this->assertEquals(EnrollmentQuestion::DELETED, $this->getQuestion('zzTest satisfaction de nouveau')['status'], 'sa remplaçante part avec elle');
+
+	}
+
+	/**
+	 * Le panneau de la remplaçante recopie la question remplacée, libellé et choix compris, avant toute
+	 * construction : une question d'un autre réseau ne s'y ouvre pas, ni à l'envoi (audit du 19/12).
+	 * Avant, l'id posté suffisait à montrer la question de n'importe quel réseau.
+	 */
+	public function testReplacementOtherNetwork(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+
+		// Hors de `build()` et de la route : la question de G4, dont l'équipe du test n'est pas, se pose telle que son réseau l'aurait écrite.
+		$eEnrollmentQuestionOther = EnrollmentQuestionLib::getCreateElement($this->getCommunity(\structure\FixtureLib::G4), new Course(), EnrollmentQuestion::SURVEY);
+		$eEnrollmentQuestionOther->merge([
+			'label' => 'zzTest question de G4',
+			'type' => EnrollmentQuestion::TEXT,
+		]);
+		EnrollmentQuestionLib::create($eEnrollmentQuestionOther);
+
+		$input = ['kind' => EnrollmentQuestion::SURVEY, 'course' => (string)$eCourse['id'], 'replaces' => (string)$eEnrollmentQuestionOther['id']];
+
+		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/enrollmentQuestion:create', $input, 'GET'), 'le panneau ne montre pas la question d\'un autre réseau');
+		$this->assertEquals([\NotExpectedAction::class, NULL], $this->postQuestion($input, 'zzTest remplaçante de G4'), 'ni l\'envoi');
+		$this->assertEquals(0, EnrollmentQuestion::model()->whereCourse($eCourse)->whereLabel('zzTest remplaçante de G4')->count(), 'rien ne s\'écrit');
 
 	}
 

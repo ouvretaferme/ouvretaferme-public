@@ -8,8 +8,9 @@ class Item extends ItemElement {
 		return parent::getSelection() + [
 			'sale' => SaleElement::getSelection(),
 			'customer' => ['name', 'type'],
-			// Le pays et le code postal choisissent la grille de TVA que la vente recalculée relit (`ItemLib::update()`)
-			'structure' => ['name', 'legalCountry', 'legalPostcode', 'version'],
+			// Le pays et le code postal choisissent la grille de TVA que la vente recalculée relit (`ItemLib::update()`),
+			// le type ferme la ligne d'une place à l'écriture (`acceptWrite()`)
+			'structure' => ['name', 'type', 'legalCountry', 'legalPostcode', 'version'],
 			'unit' => \product\Unit::getSelection(),
 			'product' => \product\ProductElement::getSelection() + [
 				'unit' => \product\Unit::getSelection(),
@@ -57,6 +58,137 @@ class Item extends ItemElement {
 
 	}
 
+	/** La quantité que donnent le montant, le prix unitaire et le colisage, sous le cadenas `number`. */
+	public function calcNumber(): float {
+
+		$this->expects(['price', 'unitPrice', 'packaging']);
+
+		$number = $this['price'] / $this['unitPrice'];
+
+		if($this['packaging']) {
+			$number /= $this['packaging'];
+		}
+
+		// Une quantité déduite d'un montant n'est pas une pesée : elle s'arrête au centième, quand la colonne en accepte quatre
+		return round($number, 2);
+
+	}
+
+	/** Le prix unitaire que donnent le montant, la quantité et le colisage, sous le cadenas `unit-price`. */
+	public function calcUnitPrice(): float {
+
+		$this->expects(['price', 'number', 'packaging']);
+
+		$unitPrice = $this['price'] / $this['number'];
+
+		if($this['packaging']) {
+			$unitPrice /= $this['packaging'];
+		}
+
+		return round($unitPrice, 4);
+
+	}
+
+	/**
+	 * La quantité ou le prix unitaire que `ItemLib::preparePricing()` calculera sous le cadenas de la ligne, que l'API compare
+	 * à la valeur reçue (`Property::refuseReplaced()`). Un marché n'a pas de montant, et une vente de caisse au calcul faux est
+	 * déjà faite : ils gardent la valeur reçue, comme une ligne dont un facteur est refusé sous son propre nom.
+	 */
+	private function calcDeduced(string $locked, ?float $value, \PropertyList $l): ?float {
+
+		$l->skipIfInvalid(['locked', 'packaging']);
+
+		if(
+			$this['sale']->isMarket() or
+			$this['sale']->isMarketSale() or
+			$this['locked'] !== $locked
+		) {
+			return $value;
+		}
+
+		$factor = ($locked === Item::NUMBER) ? 'unitPrice' : 'number';
+
+		$eItem = new Item([
+			'packaging' => $this['packaging'],
+			'price' => $this->getFactor('price', $l),
+			$factor => $this->getFactor($factor, $l)
+		]);
+
+		if($eItem['price'] === NULL or (float)$eItem[$factor] === 0.0) {
+			return $value;
+		}
+
+		$deduced = match($locked) {
+			Item::NUMBER => $eItem->calcNumber(),
+			Item::UNIT_PRICE => $eItem->calcUnitPrice()
+		};
+
+		// Un logiciel qui arrondit autrement tombe à un centième
+		return (round(abs($value - $deduced), 2) <= 0.01) ? $value : $deduced;
+
+	}
+
+	/**
+	 * Un facteur du calcul que la construction n'a peut-être pas encore atteint : le montant se construit après la quantité et le
+	 * prix unitaire. Il se lit alors dans l'envoi, et NULL dit qu'il est absent ou refusé. Un facteur que la modification ne
+	 * porte pas est celui de la ligne.
+	 */
+	private function getFactor(string $property, \PropertyList $l): ?float {
+
+		if($l->isInvalid($property)) {
+			return NULL;
+		}
+
+		if($l->isBuilt($property) or $l->hasProperty($property) === FALSE) {
+			return $this[$property];
+		}
+
+		$value = $l->input[$property] ?? NULL;
+
+		\Filter::normalize(self::model()->getProperty($property), $value);
+
+		return ($value !== NULL and self::model()->check($property, $value)) ? $value : NULL;
+
+	}
+
+	/**
+	 * Le code de TVA d'une ligne d'une vente sans TVA, que la facture lit pour choisir ses mentions
+	 * (`InvoiceLib::fillVatMentions()`). Il suit le régime de la vente et non celui du client, qui a pu changer depuis.
+	 */
+	public function calcVatCodeWithoutVat(): string {
+
+		$this->expects(['nature', 'sale' => ['vatApplication']]);
+
+		return match($this['sale']['vatApplication']) {
+			Sale::NORMAL => Item::E,
+			Sale::INTRACOM => match($this['nature']) {
+				Item::GOOD, Item::SILENT => Item::K,
+				Item::SERVICE => Item::AE
+			},
+			Sale::EXTRACOM => match($this['nature']) {
+				Item::GOOD, Item::SILENT => Item::G,
+				Item::SERVICE => Item::G,
+			},
+		};
+
+	}
+
+	/**
+	 * Le code de TVA que garde une ligne d'une vente avec TVA à ce taux. Seuls les couples que refusent `vatCode.zero` et
+	 * `vatCode.notZero` changent, EN 16931 les rejetant à l'envoi (BR-E-05, BR-S-05) ; un code compatible reste en place.
+	 */
+	public static function calcVatCodeByRate(?string $vatCode, float $vatRate): ?string {
+
+		$isExempting = in_array($vatCode, [Item::Z, Item::E, Item::O]);
+
+		if($vatRate === 0.0) {
+			return $isExempting ? $vatCode : Item::E;
+		} else {
+			return $isExempting ? Item::S : $vatCode;
+		}
+
+	}
+
 	/**
 	 * Le prix unitaire d'une ligne d'une vente professionnelle calculée hors taxes, quand la structure saisit
 	 * ses prix pro toutes taxes comprises. Une vente calculée toutes taxes comprises se saisit déjà ainsi.
@@ -73,6 +205,21 @@ class Item extends ItemElement {
 			$this['sale']['taxes'] === Sale::EXCLUDING and
 			$this['sale']['hasVat'] and
 			$this['structure']->conf(\product\Configuration::class)->isProPriceIncluding()
+		);
+
+	}
+
+	/**
+	 * Le prix unitaire se déduit du montant et de la quantité sous le cadenas `unit-price`, sauf sur un marché, dont les
+	 * articles n'ont pas de montant (`ItemLib::preparePricing()`).
+	 */
+	public function isUnitPriceDeduced(): bool {
+
+		$this->expects(['locked', 'sale']);
+
+		return (
+			$this['sale']->isMarket() === FALSE and
+			$this['locked'] === Item::UNIT_PRICE
 		);
 
 	}
@@ -232,11 +379,16 @@ class Item extends ItemElement {
 	private function acceptWriteSale(): bool {
 
 		$this->expects([
-			'structure',
+			'structure' => ['type'],
 			'sale' => ['preparationStatus', 'invoice', 'overpaidAllocation']
 		]);
 
 		if($this['structure']->acceptWrite() === FALSE) {
+			return FALSE;
+		}
+
+		// La ligne d'une place porte le prix de l'inscription, qui juge la place payée sur lui (`Sale::acceptWrite()`)
+		if($this['structure']->isCommunity()) {
 			return FALSE;
 		}
 
@@ -703,10 +855,12 @@ class Item extends ItemElement {
 	/**
 	 * Le compte suit l'article : celui du marché pour une vente qui le reprend (`ItemLib::prepareCreate()`),
 	 * le sien pour une ligne de la vente recréée par `ItemLib::updateSaleCollection()`.
+	 * `copyOf` dit à `ItemLib::prepareCreate()` de garder cette description plutôt que celle de la fiche du produit.
 	 */
 	public function fillFromItem(Item $eItem): self {
 
 		return $this->merge([
+			'copyOf' => $eItem,
 			'product' => $eItem['product'],
 			'accountNumber' => $eItem['accountNumber'],
 			'name' => $eItem['name'],
@@ -721,6 +875,30 @@ class Item extends ItemElement {
 			'vatRate' => $eItem['vatRate'],
 			'discountable' => $eItem['discountable'],
 		]);
+
+	}
+
+	/**
+	 * Un produit supprimé ne se vend plus, mais reste sur ce qui le porte déjà : la composition qu'on modifie, la vente qu'on
+	 * copie ou dont on fait l'avoir. La copie d'un marché prépare un marché à venir, qui ne le propose plus.
+	 */
+	private function acceptDeletedProduct(\product\Product $eProduct): bool {
+
+		$eSale = $this['sale'];
+
+		if($eSale->exists()) {
+			$eSaleOrigin = $eSale->isComposition() ? $eSale : new Sale();
+		} else {
+			$eSaleOrigin = ($eSale->offsetExists('duplicateOf') and $eSale->isMarket() === FALSE) ? $eSale['duplicateOf'] : new Sale();
+		}
+
+		return (
+			$eSaleOrigin->notEmpty() and
+			new ItemModel()
+				->whereSale($eSaleOrigin)
+				->whereProduct($eProduct)
+				->exists()
+		);
 
 	}
 
@@ -740,8 +918,9 @@ class Item extends ItemElement {
 			'nature' => match($eProduct['profile']) {
 				\product\Product::SERVICE => Item::SERVICE,
 				\product\Product::SHIPPING => Item::SILENT,
-				// La souscription d'un abonnement est un acompte sur des biens livrés plus tard, dont la taxe est exigible
-				// à l'encaissement (CGI, art. 269, 2, a), et le contenu d'une offre n'est fait que de biens (`\pass\OfferLib::filterProducts()`)
+				// La souscription d'un abonnement est un acompte sur des biens livrés plus tard, dont la taxe est exigible à l'encaissement
+				// (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2), et le contenu d'une offre n'est fait que de biens
+				// (`\pass\OfferLib::filterProducts()`)
 				\product\Product::PASS => Item::GOOD,
 				default => Item::GOOD
 			},
@@ -754,6 +933,20 @@ class Item extends ItemElement {
 			'discountable' => $eProduct['discountable'],
 			'unit' => $eProduct['unit'],
 		]);
+
+	}
+
+	/**
+	 * L'article qu'une clé d'API ajoute à un marché déjà créé (`market/{id}/addProducts`). La création d'un marché n'en est
+	 * pas : l'application de caisse y recopie les articles d'un marché passé, dont un produit a pu être désactivé depuis.
+	 */
+	private function isAddedToMarket(\PropertyList $l): bool {
+
+		return (
+			$l->origin === 'api' and
+			$this['sale']->isMarket() and
+			$this['sale']->exists()
+		);
 
 	}
 
@@ -770,19 +963,11 @@ class Item extends ItemElement {
 						->whereStatus('IN', [...\product\Product::getManipulable(), \product\Product::DELETED])
 						->get($eProduct);
 
-					// Une composition qu'on modifie garde un produit supprimé depuis qu'elle le porte
 					if(
 						$exists and
 						$eProduct['status'] === \product\Product::DELETED
 					) {
-						$exists = (
-							$this['sale']->exists() and
-							$this['sale']->isComposition() and
-							new ItemModel()
-								->whereSale($this['sale'])
-								->whereProduct($eProduct)
-								->exists()
-						);
+						$exists = $this->acceptDeletedProduct($eProduct);
 					}
 
 					if(
@@ -841,6 +1026,20 @@ class Item extends ItemElement {
 
 				return ($eProduct->isComposed() === FALSE);
 
+			})
+			// Ce que l'écran propose d'ajouter (`SaleLib::getForSale()`), qu'une clé choisit sans lui
+			->addAfterCheck('offerable', function(\product\Product $eProduct, \PropertyList $l): bool {
+
+				if(
+					$l->isInvalid('product') or
+					$eProduct->empty() or
+					$this->isAddedToMarket($l) === FALSE
+				) {
+					return TRUE;
+				}
+
+				return \product\ProductLib::getForType($this['structure'], $this['sale']['type'], [$eProduct['id']])->offsetExists($eProduct['id']);
+
 			});
 
 		$l->property('parent')
@@ -890,9 +1089,15 @@ class Item extends ItemElement {
 
 			})
 			// Un taux est l'un de ceux de la grille de la structure, là où le texte a été lu (`getVatRatesControlled()`). En
-			// métropole, 20 % (CGI, art. 278), 10 % (CGI, art. 278 bis ; CGI, art. 279), 5,5 % (CGI, art. 278-0 bis) et
-			// 2,1 % (CGI, art. 281 sexies) ; en Guadeloupe, Martinique et Réunion, 8,5 % et 2,1 % (CGI, art. 296), 1,75 % et
-			// 1,05 % (CGI, art. 296 bis). Ailleurs, dont la Guyane et Mayotte (CGI, art. 294) et la Corse, rien n'est opposé.
+			// métropole, 20 % (CGI, art. 278 ; repris au 1er janvier 2027 par CIBS, art. L213-151), 10 % pour l'horticulture
+			// (CGI, art. 278 bis ; repris au 1er janvier 2027 par CIBS, art. L213-174) et la restauration (CGI, art. 279 ;
+			// repris au 1er janvier 2027 par CIBS, art. L213-262), 5,5 % pour l'alimentation humaine (CGI, art. 278-0 bis ;
+			// repris au 1er janvier 2027 par CIBS, art. L213-159) et 2,1 % (CGI, art. 281 sexies ; repris au 1er janvier 2027
+			// par CIBS, art. L213-167 ; CIBS, art. L213-169) ; en Guadeloupe, Martinique et Réunion, 8,5 % et 2,1 %
+			// (CGI, art. 296 ; repris au 1er janvier 2027 par CIBS, art. L213-151 ; CIBS, art. L213-152), 1,75 %
+			// (CGI, art. 296 bis ; repris au 1er janvier 2027 par CIBS, art. L213-167 ; CIBS, art. L213-169) et 1,05 %
+			// (CGI, art. 296 bis). Ailleurs, dont la Guyane et Mayotte (CGI, art. 294 ; repris au 1er janvier 2027 par
+			// CIBS, art. L211-7) et la Corse, rien n'est opposé.
 			// Une ligne enregistrée à un autre taux le garde tant qu'il ne change pas
 			->addAfterCheck('legal', function(?float $vatRate, \PropertyList $l): bool {
 
@@ -937,6 +1142,9 @@ class Item extends ItemElement {
 
 			});
 
+		// Un service n'a ni label ni unité à lui. Tiré d'un produit, il prend ceux de la fiche à sa création
+		// (`fillFromProduct()`), et ce que la ligne envoie ne se juge pas : l'application de caisse installée recopie ceux
+		// qu'elle a gardés, dont une unité supprimée depuis
 		$l->property('organic')
 			->addAfterCast('service', function(?string &$organic, \PropertyList $l): bool {
 
@@ -945,12 +1153,29 @@ class Item extends ItemElement {
 				}
 
 				if($this['nature'] === Item::SERVICE) {
+
+					if($l->isInvalid('product') or $this['product']->notEmpty()) {
+						throw new \PropertySkip();
+					}
+
 					$organic = \product\Product::NO;
+
+				}
+
+				// L'article reprend la valeur du produit (`ItemLib::prepareCreate()`)
+				if(
+					$organic === NULL and
+					$this->isAddedToMarket($l) and
+					$l->isInvalid('product') === FALSE and
+					$this['product']->notEmpty()
+				) {
+					throw new \PropertySkip();
 				}
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('qualities')
 			->addAfterCast('service', function(?\Set &$qualities, \PropertyList $l): bool {
@@ -959,16 +1184,22 @@ class Item extends ItemElement {
 					return TRUE;
 				}
 
-				if(
-					$qualities === NULL or
-					$this['nature'] === Item::SERVICE
-				) {
+				if($this['nature'] === Item::SERVICE) {
+
+					if($l->isInvalid('product') or $this['product']->notEmpty()) {
+						throw new \PropertySkip();
+					}
+
 					$qualities = new \Set();
+
 				}
+
+				$qualities ??= new \Set();
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('name')
 			->addAfterCast('product', function(?string &$name, \PropertyList $l): bool {
@@ -1003,6 +1234,16 @@ class Item extends ItemElement {
 
 				return TRUE;
 
+			})
+			->refuseReplaced(function(?float $packaging): ?float {
+
+				// Une vente de caisse est déjà faite : le contrôle s'arrête là, et le service s'enregistre sans colisage
+				if($this['sale']->isMarketSale()) {
+					throw new \PropertySuccess();
+				}
+
+				return $packaging;
+
 			});
 
 		$l->property('number')
@@ -1033,17 +1274,31 @@ class Item extends ItemElement {
 				$number === NULL or
 				$number >= 0.0 or
 				$this['sale']->isComposition() === FALSE
-			));
+			))
+			->refuseReplaced(function(?float $number, \PropertyList $l): ?float {
+
+				// Un marché ouvert compte ce qui s'y vend, et l'article ajouté part de zéro (`ItemLib::preparePricing()`)
+				if($this->isAddedToMarket($l) and $this['sale']->isMarketSelling()) {
+					return 0.0;
+				}
+
+				return $this->calcDeduced(Item::NUMBER, $number, $l);
+
+			});
 
 		$l->property('unit')
-			->addAfterCast('service', function(\product\Unit &$eUnit, \PropertyList $l): bool {
+			->addAfterCast('service', function(\product\Unit $eUnit, \PropertyList $l): bool {
 
 				if($l->isInvalid('nature')) {
 					return TRUE;
 				}
 
-				if($this['nature'] === Item::SERVICE) {
-					$eUnit = new \product\Unit();
+				// Un service tiré d'un produit prend l'unité de sa fiche, quoi que la ligne envoie
+				if(
+					$this['nature'] === Item::SERVICE and
+					($l->isInvalid('product') or $this['product']->notEmpty())
+				) {
+					throw new \PropertySkip();
 				}
 
 				return TRUE;
@@ -1085,9 +1340,22 @@ class Item extends ItemElement {
 
 				return TRUE;
 
-			});
+			})
+			// Le montant se compte sur les ventes : la quantité et le prix ne s'en déduisent pas
+			->addAfterCheck('market', fn(?string $locked, \PropertyList $l): bool => (
+				$this->isAddedToMarket($l) === FALSE or
+				$locked === Item::PRICE
+			));
 
 		$l->property('unitPrice')
+			// Une clé d'API envoie NULL pour que le prix se déduise du montant et de la quantité. Là où rien ne le déduit,
+			// le cast en ferait un article à 0 €.
+			->addBeforeCast('locked', fn(mixed $unitPrice, \PropertyList $l): bool => (
+				$l->origin !== 'api' or
+				$unitPrice !== NULL or
+				$l->isInvalid('locked') or
+				($l->isBuilt('locked') and $this->isUnitPriceDeduced())
+			))
 			->addAfterCast('including', function(?float &$unitPrice, \PropertyList $l): bool {
 
 				if(
@@ -1124,7 +1392,8 @@ class Item extends ItemElement {
 
 				return ($this['product']->isBasket() === FALSE);
 
-			});
+			})
+			->refuseReplaced(fn(?float $unitPrice, \PropertyList $l): ?float => $this->calcDeduced(Item::UNIT_PRICE, $unitPrice, $l));
 
 		$l->property('unitPriceDiscount')
 			->replaceCheck(function(?string &$unitPriceDiscount, \PropertyList $l): bool {
@@ -1263,8 +1532,33 @@ class Item extends ItemElement {
 
 				return (
 					$price !== NULL or
+					$this->isAddedToMarket($l) or
 					($l->isBuilt('locked') and $this['locked'] === Item::PRICE)
 				);
+
+			})
+			// Le montant se calcule après la construction (`ItemLib::preparePricing()`), un marché n'en a pas, et une vente de
+			// caisse au montant faux est déjà faite : elle s'enregistre, à vérifier (`MarketLib`)
+			->refuseReplaced(function(?float $price, \PropertyList $l): ?float {
+
+				if($this->isAddedToMarket($l)) {
+					return 0.0;
+				}
+
+				$l->skipIfInvalid(['locked', 'number', 'unitPrice', 'packaging']);
+
+				if(
+					$this['sale']->isMarket() or
+					$this['sale']->isMarketSale() or
+					$this['locked'] !== Item::PRICE
+				) {
+					return $price;
+				}
+
+				$priceCalculated = $this->calcPrice();
+
+				// Un logiciel qui arrondit autrement tombe à un centime
+				return (round(abs($price - $priceCalculated), 2) <= 0.01) ? $price : $priceCalculated;
 
 			});
 
@@ -1288,7 +1582,7 @@ class Item extends ItemElement {
 				);
 
 			})
-			->addAfterCheck('checkVatThirdParty', function(?string $accountNumber): bool {
+			->addAfterCheck('checkVatThirdParty', function(?string $accountNumber, \PropertyList $l): bool {
 
 				if(
 					$accountNumber === NULL or
@@ -1298,17 +1592,28 @@ class Item extends ItemElement {
 					return TRUE;
 				}
 
+				$l->skipIfInvalid('vatRate');
+
 				return ((float)$this['vatRate'] === 0.0);
 
 			})
 			->addAfterCheck('breakdown', fn(?string $accountNumber): bool => \account\SaleBreakdownLib::isRefusedForStructure($this['structure'], $accountNumber) === FALSE);
 
 		$l->property('vatCode')
-			->addAfterCast('vat', function(?string &$vatCode): bool {
+			->addAfterCast('vat', function(?string &$vatCode, \PropertyList $l): bool {
 
 				if($this['sale']['hasVat'] === FALSE) {
-					$vatCode = Item::E;
+					$vatCode = $this->calcVatCodeWithoutVat();
 					return TRUE;
+				}
+
+				// Le code laissé tel quel suit le taux que le formulaire change, comme dans la colonne « TVA »
+				if(
+					$this->exists() and
+					$vatCode === $this['vatCode'] and
+					$l->isBuilt('vatRate')
+				) {
+					$vatCode = Item::calcVatCodeByRate($vatCode, $this['vatRate']);
 				}
 
 				return $vatCode !== NULL;
@@ -1341,7 +1646,8 @@ class Item extends ItemElement {
 
 			})
 			// EN 16931 refuse « Non soumis à la TVA » sur une facture qui porte le numéro de TVA du vendeur (BR-O-2)
-			->addAfterCheck('outOfScope', fn(?string $vatCode): bool => ($this['sale']['hasVat'] and $vatCode === Item::O) === FALSE);
+			->addAfterCheck('outOfScope', fn(?string $vatCode): bool => ($this['sale']['hasVat'] and $vatCode === Item::O) === FALSE)
+			->refuseReplaced();
 
 	}
 

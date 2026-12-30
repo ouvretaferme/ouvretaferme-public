@@ -5,7 +5,7 @@ class DeclarationHistoryUi {
 
 	public function getList(\Collection $cDeclarationHistory): string {
 
-		$h = '<h3 class="mt-2">'.s("Historique").'</h3>';
+		$h = '<h3 class="mt-2">'.s("Historique de la déclaration").'</h3>';
 
 		$h .= '<div class="util-overflow-sm">';
 			$h .= '<table class="tr-even">';

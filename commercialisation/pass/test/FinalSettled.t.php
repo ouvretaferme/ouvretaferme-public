@@ -4,11 +4,16 @@ namespace pass;
 /**
  * La facture finale d'un abonnement que ses avoirs de livraisons soldent (`PaymentLib::getFinalsSettled()`) se dit
  * « Soldée » (`\selling\Sale::SETTLED`), avec ce que le client a réglé et ce que les avoirs déduisent : sur sa fiche,
- * dans la liste des factures, sur la fiche de l'abonnement et sur la commande que lit la cliente. Elle n'ouvre plus le
- * panneau de règlement. L'état est affiché, jamais écrit : la finale garde en base celui de ses règlements. Une finale
- * réglée en argent, une finale qui doit encore une échéance et une facture hors abonnement gardent leur état. La
- * recherche des factures retient les avoirs déduits sous « Déduit » (`\selling\SaleLib::SEARCH_DEDUCTED`), et plus sous
- * « Remboursé ».
+ * dans la liste des factures, sur la fiche de l'abonnement et sur la commande que lit la cliente. Sans règlement à elle,
+ * elle n'ouvre plus le panneau de règlement (`FinalSettledCorrect.t.php` joue celle qui en porte un). L'état est affiché,
+ * jamais écrit : la finale garde en base celui de ses règlements. Une finale réglée en argent, une finale qui doit encore
+ * une échéance et une facture hors abonnement gardent leur état. La recherche des factures retient les avoirs déduits sous
+ * « Déduit » (`\selling\SaleLib::SEARCH_DEDUCTED`), et plus sous « Remboursé ».
+ *
+ * La finale qui doit encore dit ce que ses avoirs lui laissent (`\selling\InvoiceLib::getOwed()`) : sa page réclame ce
+ * reste sous son montant, son panneau de règlement le propose, et les totaux de l'accueil et de la liste des factures la
+ * comptent pour lui. Une facture hors abonnement réclame son net, comme son PDF. La relance de la finale réclame ce même
+ * reste une fois ses échéances passées (`\selling\InvoiceLib::fillPassLate()`, éprouvée par `InvoiceRemind`).
  *
  * Une finale que ses avoirs couvrent, soldée ou à trop-perçu, n'attend plus rien : les requêtes l'écartent de ce qui
  * reste à encaisser et des relances (`PaymentLib::applyFinalsNotCovered()`), la relance d'une seule facture la refuse,
@@ -17,15 +22,16 @@ namespace pass;
  * (`PaymentLib::getFinalsCovered()`) : `testSqlMatchesPhp()` compare les deux sur chaque décor.
  *
  * La finale à trop-perçu se dit « Trop-perçu » dans la liste des factures comme dans celle des ventes, et la recherche
- * de chacune la retient sous Trop-perçu, plus sous Payé. La recherche des ventes ne retient la souscription couverte
+ * de chacune la retient sous Trop-perçu, plus sous Payé. Sans règlement à elle, elle n'en propose aucun à choisir, et dit
+ * sous son trop-perçu ce que ses avoirs déduisent. La recherche des ventes ne retient la souscription couverte
  * sous aucune valeur qui attend un règlement ; elle propose « Soldée » à une structure qui tient des abonnements, et y
  * retient la souscription soldée. Une facture ou une vente hors abonnement payée en trop garde l'état et le chiffre
  * qu'elle a en base, et sa place dans la recherche.
  *
  * L'offre : 30 € pour six livraisons à la demande, 5 € par livraison, en trois échéances de 10 €.
  *
- * Le rendu des vraies vues n'est lu que pour ce que l'œil ne voit pas, l'adresse du panneau de règlement. Les marques
- * et leur place se jugent dans Chrome.
+ * Le rendu des vraies vues n'est lu que pour l'adresse du panneau de règlement, que l'œil ne voit pas, et pour la somme
+ * que la page d'une facture réclame, que sa vue choisit. Les marques et leur place se jugent dans Chrome.
  *
  * Lancement : dev/test package=pass file=FinalSettled
  */
@@ -43,10 +49,10 @@ class FinalSettledTest extends PassFixtureTest {
 			return;
 		}
 
-		$expected = ['paid' => 10.0, 'deducted' => 20.0, 'creditNotes' => [$eInvoiceCredit['number']], 'settledAt' => $eInvoiceCredit['date']];
+		$expected = ['paid' => 10.0, 'deducted' => 20.0, 'count' => 1, 'creditNotes' => [$eInvoiceCredit['number']], 'settledAt' => $eInvoiceCredit['date']];
 
 		$this->assertTrue($eInvoiceCredit['number'] !== NULL, 'témoin : l\'avoir généré porte un numéro');
-		$this->assertEquals(['settled' => [$eSale['id'] => $expected], 'overpaid' => []], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'la finale est soldée de 10 € réglés et 20 € déduits par son avoir, le jour de sa facture');
+		$this->assertEquals(['covered' => [$eSale['id']], 'settled' => [$eSale['id'] => $expected], 'overpaid' => [], 'owed' => []], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'la finale est soldée de 10 € réglés et 20 € déduits par son avoir, le jour de sa facture');
 
 		// La facture, dans la liste des factures et sur sa fiche. Le règlement de l'échéance est resté sur la vente : la
 		// finale n'en porte aucun
@@ -65,9 +71,9 @@ class FinalSettledTest extends PassFixtureTest {
 		$this->assertFalse(str_contains($htmlInvoice, 'invoice:updatePayment?id='.$eInvoice['id']), 'sa fiche n\'ouvre plus le panneau de règlement');
 
 		// La fiche de l'abonnement
-		[$dataPass, $htmlPass] = $this->renderView('pass/pass', '/abonnement/{id}', ['id' => (string)$ePass['id']]);
+		[, $htmlPass] = $this->renderRecordHead($ePass);
 
-		$this->assertEquals($expected, $dataPass->e['settledShown'], 'la fiche de l\'abonnement lit le même détail');
+		$this->assertEquals('Réglé en entier 10,00 € après l\'avoir', $this->readRecordItem($htmlPass, s("Règlement")), 'la fiche de l\'abonnement dit réglés les 10 € que l\'avoir laisse');
 		$this->assertFalse(str_contains($htmlPass, 'invoice:updatePayment?id='.$eInvoice['id']), 'sans lien vers le panneau de la finale');
 
 		// La liste des ventes de la structure et la commande de la cliente
@@ -88,13 +94,15 @@ class FinalSettledTest extends PassFixtureTest {
 	 */
 	public function testFinalOverpaidIsNotSettled(): void {
 
-		[$ePass, $eSale, $eInvoice] = $this->createCanceled(done: 1);
+		[$ePass, $eSale, $eInvoice, $eInvoiceCredit] = $this->createCanceled(done: 1);
 
 		if($this->assertDecorPresent([5.0, 10.0] === [PaymentLib::getDue($ePass, $eSale), PaymentLib::getPaid($eSale)], 'le client a réglé 5 € de trop') === FALSE) {
 			return;
 		}
 
-		$this->assertEquals(['settled' => [], 'overpaid' => [$eSale['id'] => 5.0]], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'la finale à trop-perçu n\'est pas soldée, elle garde 5 € à rendre');
+		$expected = ['overpaid' => 5.0, 'deducted' => 25.0, 'count' => 1, 'creditNotes' => [$eInvoiceCredit['number']]];
+
+		$this->assertEquals(['covered' => [$eSale['id']], 'settled' => [], 'overpaid' => [$eSale['id'] => $expected], 'owed' => []], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'la finale à trop-perçu n\'est pas soldée, elle garde 5 € à rendre, une fois les 25 € de son avoir déduits');
 
 		$cInvoice = new \Collection([$eInvoice['id'] => $eInvoice]);
 		\selling\InvoiceLib::fillPaymentStatusShown($cInvoice);
@@ -107,27 +115,58 @@ class FinalSettledTest extends PassFixtureTest {
 	}
 
 	/**
-	 * Résilié après trois livraisons faites, le client doit 15 € et en a réglé 10 : la finale attend encore 5 €, garde
-	 * son état et son panneau de règlement. Les 5 € notés, ses règlements et son avoir la soldent.
+	 * Résilié après trois livraisons faites, le client doit 15 € et en a réglé 10 : la finale attend encore 5 € et garde
+	 * son état. Sa page réclame ces 5 €, avec l'avoir qui déduit les 15 autres, quand le net du PDF, sans lui, en dit 20.
+	 * Son panneau de règlement les propose, et rien au-delà.
 	 */
-	public function testFinalOwingIsUnchanged(): void {
+	public function testFinalOwing(): void {
 
-		[$ePass, $eSale, $eInvoice] = $this->createCanceled(done: 3);
+		[$ePass, $eSale, $eInvoice, $eInvoiceCredit] = $this->createCanceled(done: 3);
 
 		if($this->assertDecorPresent([15.0, 10.0] === [PaymentLib::getDue($ePass, $eSale), PaymentLib::getPaid($eSale)], 'l\'avoir laisse 5 € à régler') === FALSE) {
 			return;
 		}
 
-		$this->assertEquals(['settled' => [], 'overpaid' => []], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'la finale qui attend 5 € n\'est pas soldée');
+		$owed = ['remaining' => 5.0, 'deducted' => 15.0, 'count' => 1, 'creditNotes' => [$eInvoiceCredit['number']]];
+
+		$this->assertEquals(['covered' => [], 'settled' => [], 'overpaid' => [], 'owed' => [$eSale['id'] => $owed]], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'la finale attend 5 €, une fois les 15 € de son avoir déduits');
 
 		$cInvoice = new \Collection([$eInvoice['id'] => $eInvoice]);
 		\selling\InvoiceLib::fillPaymentStatusShown($cInvoice);
 
-		$this->assertEquals([NULL, NULL], [$eInvoice['paymentStatusShown'], $eInvoice['settledShown']], 'elle dit l\'état de ses règlements');
+		$this->assertEquals([NULL, NULL, $owed], [$eInvoice['paymentStatusShown'], $eInvoice['settledShown'], $eInvoice['owedShown']], 'elle dit l\'état de ses règlements, et son reste');
+
+		[$data, $htmlInvoice] = $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]);
+
+		$this->assertTrue(str_contains($htmlInvoice, 'invoice:updatePayment?id='.$eInvoice['id']), 'elle ouvre son panneau de règlement');
+		$this->assertEquals([10.0, 20.0], $data->e['paymentAmounts'], 'témoin : le net de son PDF reste de 20 €');
+		$this->assertEquals([s("Montant") => 30.0, s("Déjà réglé") => 10.0, s("À régler") => 5.0], $this->readInvoiceAmounts($htmlInvoice), 'sa page réclame les 5 € de la fiche de l\'abonnement');
+		$this->assertTrue(str_contains($this->getRecordItems($htmlInvoice)[s("À régler")] ?? '', encode($eInvoiceCredit['number'])), 'et nomme l\'avoir déduit');
+
+		$panel = $this->renderPanel('selling/invoice', 'updatePayment', ['id' => (string)$eInvoice['id']]);
+
+		$this->assertEquals([5.0, 5.0], $this->readPanelAmounts($panel), 'son panneau de règlement propose 5 € et ne vise pas plus');
+		$this->assertTrue(str_contains($panel, s("À régler {value}", \util\TextUi::money(5.0))), 'sous un titre qui dit ce reste');
+
+	}
+
+	/**
+	 * À régler en une fois, sans rien de réglé, et résilié après trois livraisons faites : le panneau ne lit pas son
+	 * échéance, et la facture n'a ni acompte ni règlement. Sa page et son panneau réclament les 15 € que l'avoir laisse sur
+	 * les 30.
+	 */
+	public function testFinalOwingOnce(): void {
+
+		[$ePass, $eSale, $eInvoice] = $this->cancel($this->subscribe($this->createCountOffer(), ['startAt' => NULL]), 3);
+
+		if($this->assertDecorPresent([15.0, 0.0, 1] === [PaymentLib::getDue($ePass, $eSale), PaymentLib::getPaid($eSale), PaymentLib::getByPass($ePass)->count()], 'l\'avoir laisse 15 € à régler, sans règlement') === FALSE) {
+			return;
+		}
 
 		[, $htmlInvoice] = $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]);
 
-		$this->assertTrue(str_contains($htmlInvoice, 'invoice:updatePayment?id='.$eInvoice['id']), 'et ouvre son panneau de règlement');
+		$this->assertEquals([s("Montant") => 30.0, s("À régler") => 15.0], $this->readInvoiceAmounts($htmlInvoice), 'sa page réclame 15 €, sous son montant');
+		$this->assertEquals([15.0, 15.0], $this->readPanelAmounts($this->renderPanel('selling/invoice', 'updatePayment', ['id' => (string)$eInvoice['id']])), 'son panneau de règlement propose 15 € et ne vise pas plus');
 
 	}
 
@@ -149,7 +188,7 @@ class FinalSettledTest extends PassFixtureTest {
 		$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
 
 		$this->assertEquals(\selling\Invoice::PAID, $eInvoice['paymentStatus'], 'témoin : la finale est payée');
-		$this->assertEquals(['settled' => [], 'overpaid' => []], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'aucun avoir ne la solde');
+		$this->assertEquals(['covered' => [], 'settled' => [], 'overpaid' => [], 'owed' => []], PaymentLib::getFinalsSettled(new \Collection([$eSale])), 'aucun avoir ne la solde, et elle ne doit rien');
 
 		$cInvoice = new \Collection([$eInvoice['id'] => $eInvoice]);
 		\selling\InvoiceLib::fillPaymentStatusShown($cInvoice);
@@ -164,8 +203,8 @@ class FinalSettledTest extends PassFixtureTest {
 	}
 
 	/**
-	 * Une facture de vente hors abonnement, générée et non réglée, n'est jamais soldée : elle garde son état et son
-	 * panneau de règlement.
+	 * Une facture de vente hors abonnement, générée et non réglée, n'est jamais soldée : elle garde son état, et sa page
+	 * comme son panneau de règlement réclament son prix.
 	 */
 	public function testOrdinaryInvoiceIsUnchanged(): void {
 
@@ -192,7 +231,7 @@ class FinalSettledTest extends PassFixtureTest {
 		$cInvoice = new \Collection([$eInvoice['id'] => $eInvoice]);
 		\selling\InvoiceLib::fillPaymentStatusShown($cInvoice);
 
-		$this->assertEquals([NULL, NULL], [$eInvoice['paymentStatusShown'], $eInvoice['settledShown']], 'une facture hors abonnement dit son état');
+		$this->assertEquals([NULL, NULL, NULL], [$eInvoice['paymentStatusShown'], $eInvoice['settledShown'], $eInvoice['owedShown']], 'une facture hors abonnement dit son état');
 
 		$cSale = \selling\SaleLib::getByIds([$eSale['id']]);
 		\selling\SaleLib::fillPaymentStatusShown($cSale);
@@ -202,6 +241,8 @@ class FinalSettledTest extends PassFixtureTest {
 		[, $htmlInvoice] = $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]);
 
 		$this->assertTrue(str_contains($htmlInvoice, 'invoice:updatePayment?id='.$eInvoice['id']), 'et ouvre son panneau de règlement');
+		$this->assertEquals([s("À régler") => 12.0], $this->readInvoiceAmounts($htmlInvoice), 'sa page réclame son prix, sur une seule rangée');
+		$this->assertEquals([12.0, 12.0], $this->readPanelAmounts($this->renderPanel('selling/invoice', 'updatePayment', ['id' => (string)$eInvoice['id']])), 'son panneau aussi');
 
 	}
 
@@ -223,10 +264,10 @@ class FinalSettledTest extends PassFixtureTest {
 
 	/**
 	 * La règle de la finale couverte, écrite en SQL (`PaymentLib::applyFinalsNotCovered()`, `applyFinalsSettled()`) et en
-	 * PHP (`PaymentLib::getFinalsCovered()`, `\selling\InvoiceLib::getSettled()`), rend la même chose sur chaque décor,
-	 * et ce qui reste à encaisser (`\selling\InvoiceLib::applyAwaitingPayment()`) est l'attente de la facture sans la
-	 * finale couverte (`isAwaitingPayment()`). Chaque décor dit aussi ce qu'il attend, pour que les deux écritures ne
-	 * puissent pas se tromper ensemble.
+	 * PHP (`PaymentLib::getFinalsCovered()`, `\selling\InvoiceLib::getSettled()`), rend la même chose sur chaque décor, et ce
+	 * qui reste à encaisser (`\selling\InvoiceLib::applyAwaitingPayment()`) est l'attente de la facture sans la finale
+	 * couverte (`isAwaitingPayment()`). Chaque décor dit aussi ce qu'il attend, pour que les deux écritures ne puissent pas
+	 * se tromper ensemble.
 	 */
 	public function testSqlMatchesPhp(): void {
 
@@ -237,7 +278,7 @@ class FinalSettledTest extends PassFixtureTest {
 		$this->assertFinalRule($eInvoiceOverpaid, covered: TRUE, settled: FALSE, name: 'à trop-perçu', overpaid: TRUE);
 
 		[, , $eInvoiceOwing] = $this->createCanceled(done: 3);
-		$this->assertFinalRule($eInvoiceOwing, covered: FALSE, settled: FALSE, name: 'qui doit encore', overpaid: FALSE);
+		$this->assertFinalRule($eInvoiceOwing, covered: FALSE, settled: FALSE, name: 'qui doit encore', overpaid: FALSE, deducted: TRUE);
 
 		$eInvoiceOrdinary = $this->createOrdinaryInvoice();
 		$this->assertFinalRule($eInvoiceOrdinary, covered: FALSE, settled: FALSE, name: 'hors abonnement', overpaid: FALSE);
@@ -256,7 +297,12 @@ class FinalSettledTest extends PassFixtureTest {
 		[, $eSaleRefundedPart, $eInvoiceRefundedPart] = $this->createCanceled(done: 2);
 		$this->insertPaid($this->getCreditNote($eSaleRefundedPart), -3.0);
 
-		$this->assertFinalRule($eInvoiceRefundedPart, covered: FALSE, settled: FALSE, name: 'remboursement noté sur l\'avoir d\'une finale soldée', overpaid: FALSE);
+		$this->assertFinalRule($eInvoiceRefundedPart, covered: FALSE, settled: FALSE, name: 'remboursement noté sur l\'avoir d\'une finale soldée', overpaid: FALSE, deducted: TRUE);
+
+		// Les 17 € restants de l'avoir rendus aussi, il n'y déduit plus rien
+		$this->insertPaid($this->getCreditNote($eSaleRefundedPart), -17.0);
+
+		$this->assertFinalRule($eInvoiceRefundedPart, covered: FALSE, settled: FALSE, name: 'avoir rendu en entier au client', overpaid: FALSE, deducted: FALSE);
 
 		// Réglée en entier à la souscription, deux livraisons faites : l'avoir de 20 € laisse 20 € à rendre. Un
 		// remboursement de 25 € noté sur l'avoir n'en compte que 20, son montant : le réglé net égale le dû
@@ -303,23 +349,23 @@ class FinalSettledTest extends PassFixtureTest {
 		$this->assertFinalRule(\selling\InvoiceLib::getById($eInvoiceGrouped['id']), covered: FALSE, settled: FALSE, name: 'facture qui porte une autre vente', overpaid: FALSE);
 
 		// L'avoir posé sur un autre abonnement que la souscription : `getDue()` ne le compte pas (`wherePass()`), et le SQL
-		// non plus. `\pass\PassLib::refund()` ne crée jamais ce cas
+		// non plus. La liste le compte, sans lire son abonnement. `\pass\PassLib::refund()` ne crée jamais ce cas
 		[, $eSaleOther, $eInvoiceOther] = $this->createCanceled(done: 2);
 		$ePassOther = $this->subscribe($this->createCountOffer(), ['startAt' => NULL]);
 
 		// Écrit sans build() : aucun geste ne change l'abonnement d'un avoir
 		\selling\Sale::model()->update($this->getCreditNote($eSaleOther), ['pass' => $ePassOther]);
 
-		$this->assertFinalRule($eInvoiceOther, covered: FALSE, settled: NULL, name: 'avoir d\'un autre abonnement');
+		$this->assertFinalRule($eInvoiceOther, covered: FALSE, settled: NULL, name: 'avoir d\'un autre abonnement', isListed: FALSE);
 
 	}
 
 	/**
-	 * Échue et sans règlement sur elle, la finale soldée attendrait en base sa 1re relance (`getPendingReminder()`). Elle
-	 * n'entre ni dans les tuiles des relances (`getFigures()`), ni dans leur compte (`countReminder()`), ni dans leur file
-	 * (`getForReminder()`), et le geste de la tuile ne la relance pas. Réglée en partie, elle n'entre pas non plus parmi
-	 * les échues qu'aucune relance ne prend (`applyUnreminded()`). Sa couverture retirée, elle y entre : c'est elle seule
-	 * qui l'en écartait. La finale à trop-perçu, à l'état `NULL`, sort des files de même.
+	 * Échue et sans règlement sur elle, la finale soldée attendrait en base sa 1re relance. Elle n'entre ni dans les tuiles
+	 * des relances (`getFigures()`), ni dans leur file (`getForReminder()`), et le geste de la tuile ne la relance pas.
+	 * Réglée en partie, elle n'entre pas non plus parmi les échues qu'aucune relance ne prend (`applyUnreminded()`). Sa
+	 * couverture retirée, elle attend sa relance : c'est elle seule qui l'en écartait. La finale à trop-perçu, à l'état
+	 * `NULL`, sort des files de même.
 	 */
 	public function testReminderSkipsCovered(): void {
 
@@ -329,12 +375,11 @@ class FinalSettledTest extends PassFixtureTest {
 		$eStructure = \structure\StructureLib::getById($eInvoice['structure']['id']);
 		$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
 
-		if($this->assertDecorPresent($eInvoice->getPendingReminder() === \selling\Invoice::REMINDER_FIRST, 'en base, la finale soldée attend sa 1re relance') === FALSE) {
+		if($this->assertDecorPresent($this->isDueInBase($eInvoice), 'en base, la finale soldée attend sa 1re relance') === FALSE) {
 			return;
 		}
 
 		$figures = \selling\InvoiceLib::getFigures($eStructure);
-		$count = \selling\InvoiceLib::countReminder($eStructure);
 
 		$this->assertFalse($this->inReminder($eStructure, $eInvoice), 'la file de la 1re relance ne la retient pas');
 
@@ -353,21 +398,20 @@ class FinalSettledTest extends PassFixtureTest {
 		// Écrit sans build() : aucun geste du produit n'annule l'avoir d'une résiliation
 		\selling\Sale::model()->update($this->getCreditNote($eSale), ['preparationStatus' => \selling\Sale::CANCELED]);
 
-		$this->assertTrue($this->inUnreminded($eStructure, $eInvoice), 'témoin : sans sa couverture, elle est parmi les échues sans relance');
+		$this->assertTrue($this->inReminder($eStructure, $eInvoice), 'témoin : sans sa couverture, réglée en partie, elle attend sa 1re relance');
 
 		// Écrit sans build() : l'état d'une facture ne s'écrit que par le recalcul de ses règlements
 		\selling\Invoice::model()->update($eInvoice, ['paymentStatus' => NULL]);
 
 		$this->assertTrue($this->inReminder($eStructure, $eInvoice), 'témoin : sans sa couverture, elle attend sa 1re relance');
 		$this->assertEquals($figures[\selling\Invoice::REMINDER_FIRST] + 1, \selling\InvoiceLib::getFigures($eStructure)[\selling\Invoice::REMINDER_FIRST], 'témoin : la tuile de la 1re relance la compte alors');
-		$this->assertEquals($count[\selling\Invoice::REMINDER_FIRST] + 1, \selling\InvoiceLib::countReminder($eStructure)[\selling\Invoice::REMINDER_FIRST], 'témoin : son compte aussi');
 
 		// La finale à trop-perçu, sans règlement sur elle
 		[, , $eInvoiceOverpaid] = $this->createCanceled(done: 1);
 		$this->setDue($eInvoiceOverpaid);
 		$eInvoiceOverpaid = \selling\InvoiceLib::getById($eInvoiceOverpaid['id']);
 
-		if($this->assertDecorPresent($eInvoiceOverpaid->getPendingReminder() === \selling\Invoice::REMINDER_FIRST, 'en base, la finale à trop-perçu attend sa 1re relance') === FALSE) {
+		if($this->assertDecorPresent($this->isDueInBase($eInvoiceOverpaid), 'en base, la finale à trop-perçu attend sa 1re relance') === FALSE) {
 			return;
 		}
 
@@ -389,7 +433,7 @@ class FinalSettledTest extends PassFixtureTest {
 		$eStructure = \structure\StructureLib::getById($eInvoice['structure']['id']);
 		$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
 
-		if($this->assertDecorPresent($eInvoice->acceptReminder(), 'la facture seule accepte la relance') === FALSE) {
+		if($this->assertDecorPresent($this->isDueInBase($eInvoice), 'en base, la facture attend sa 1re relance') === FALSE) {
 			return;
 		}
 
@@ -404,6 +448,97 @@ class FinalSettledTest extends PassFixtureTest {
 
 		$this->assertEquals([412, ['accept_reminder']], [$response['status'], array_column($response['body'], 'code')], 'l\'API la refuse : '.json_encode($response['body']));
 		$this->assertEquals(NULL, \selling\InvoiceLib::getById($eInvoice['id'])['remindedAt'], 'et ne la date pas');
+
+	}
+
+	/**
+	 * Échue et sans règlement sur elle, la finale qui doit encore 5 €, 15 € déduits par l'avoir, attend sa 1re relance comme
+	 * une facture hors abonnement : elle est dans la file, sa fiche la propose et l'envoi groupé la retient. Elle réclame 5 €,
+	 * pas les 30 € du PDF, et les 20 € qu'elle doit de nouveau une fois l'avoir rendu en entier au client.
+	 */
+	public function testReminderTakesDeducted(): void {
+
+		[, $eSale, $eInvoice] = $this->createCanceled(done: 3);
+		$this->setDue($eInvoice);
+
+		$eInvoiceOrdinary = $this->createOrdinaryInvoice();
+		$this->setDue($eInvoiceOrdinary);
+
+		// Sans adresse, une facture retenue s'arrête à `noCustomerEmail`, après le tri et avant tout envoi. Écrit sans
+		// build() : le test ne lit du client que cette adresse absente
+		\selling\Customer::model()->update($this->getCustomer(), ['email' => NULL, 'invoiceEmail' => NULL]);
+
+		$eStructure = \structure\StructureLib::getById($eInvoice['structure']['id']);
+
+		$this->assertEquals([TRUE, FALSE], [$this->inReminder($eStructure, $eInvoice), $this->inUnreminded($eStructure, $eInvoice)], 'déduite en partie, elle est dans la file de la 1re relance');
+		$this->assertEquals([TRUE, FALSE], [$this->inReminder($eStructure, $eInvoiceOrdinary), $this->inUnreminded($eStructure, $eInvoiceOrdinary)], 'comme la facture hors abonnement');
+		$this->assertTrue($this->hasReminderButton($eInvoice), 'sa fiche propose de la relancer');
+		$this->assertEquals(5.0, $this->getLateAmount($eInvoice), 'elle réclame ce que l\'acompte et l\'avoir lui laissent');
+
+		$this->assertEquals([[$eInvoice['id'], $eInvoiceOrdinary['id']], ['Pdf::noCustomerEmail', 'Pdf::noCustomerEmail']], $this->remindFirst($eStructure, [$eInvoice, $eInvoiceOrdinary]), 'l\'envoi groupé retient les deux');
+
+		$this->insertPaid($this->getCreditNote($eSale), -15.0);
+
+		$this->assertTrue($this->inReminder($eStructure, $eInvoice), 'l\'avoir rendu au client, elle attend toujours sa 1re relance');
+		$this->assertEquals(20.0, $this->getLateAmount($eInvoice), 'et réclame aussi ce qui lui a été rendu');
+
+	}
+
+	/**
+	 * La finale dont un avoir déduit une part et une facture hors abonnement de 12 €, chacune relancée une fois il y a plus
+	 * longtemps que le délai de la 2e relance. Les deux sont dans la file de cette relance, dans sa tuile et dans la
+	 * recherche que la tuile ouvre, et la finale y compte pour les 5 € qu'elle doit.
+	 */
+	public function testSecondReminderTakesDeducted(): void {
+
+		[, , $eInvoice] = $this->createCanceled(done: 3);
+		$eInvoiceOrdinary = $this->createOrdinaryInvoice();
+
+		$ids = [$eInvoice['id'], $eInvoiceOrdinary['id']];
+
+		$eStructure = \structure\StructureLib::getById($eInvoice['structure']['id']);
+		$daysInitial = $eStructure->conf(\selling\Configuration::class)['invoiceSecondReminderDays'];
+
+		try {
+
+			\selling\ConfigurationLib::updateProperty($eStructure, 'invoiceSecondReminderDays', 7);
+
+			$before = \selling\InvoiceLib::getFigures($eStructure);
+
+			foreach([$eInvoice, $eInvoiceOrdinary] as $eInvoiceReminded) {
+				$this->setDue($eInvoiceReminded, 20);
+				$this->setReminded($eInvoiceReminded, 8);
+			}
+
+			$queue = \selling\InvoiceLib::getForReminder($eStructure, \selling\Invoice::REMINDER_SECOND)->getIds();
+
+			$this->assertEquals([TRUE, TRUE], array_map(fn(int $id) => in_array($id, $queue, TRUE), $ids), 'la file : la finale déduite, puis la facture hors abonnement');
+
+			$figures = \selling\InvoiceLib::getFigures($eStructure);
+
+			$this->assertEquals(
+				[2, 17.0],
+				[
+					$figures[\selling\Invoice::REMINDER_SECOND] - $before[\selling\Invoice::REMINDER_SECOND],
+					round($figures[\selling\Invoice::REMINDER_SECOND.'Due'] - $before[\selling\Invoice::REMINDER_SECOND.'Due'], 2)
+				],
+				'la tuile : deux factures de plus, 5 € et 12 €'
+			);
+
+			[$cInvoiceFound] = \selling\InvoiceLib::getByStructure($eStructure, search: new \Search([
+				'ids' => implode(',', $ids),
+				'reminder' => \selling\Invoice::REMINDER_SECOND,
+			]));
+
+			$idsFound = $cInvoiceFound->getIds();
+			sort($idsFound);
+
+			$this->assertEquals($ids, $idsFound, 'la recherche que la tuile ouvre');
+
+		} finally {
+			// Le `rollBack()` de fin de test ne touche que la base : le réglage resterait en mémoire pour les suivants
+			\selling\ConfigurationLib::updateProperty($eStructure, 'invoiceSecondReminderDays', $daysInitial);
+		}
 
 	}
 
@@ -427,8 +562,131 @@ class FinalSettledTest extends PassFixtureTest {
 
 		[, , $eInvoiceOwing] = $this->createCanceled(done: 3);
 
-		$this->assertEquals([$figures['awaiting'] + 1, round($figures['due'] + 30.0, 2)], [\selling\InvoiceLib::getFigures($eStructure)['awaiting'], round(\selling\InvoiceLib::getFigures($eStructure)['due'], 2)], 'la finale qui doit encore compte, pour ses 30 € sans règlement sur elle');
+		$this->assertEquals([$figures['awaiting'] + 1, round($figures['due'] + 5.0, 2)], [\selling\InvoiceLib::getFigures($eStructure)['awaiting'], round(\selling\InvoiceLib::getFigures($eStructure)['due'], 2)], 'la finale qui doit encore compte, pour les 5 € que l\'acompte et l\'avoir lui laissent');
 		$this->assertEquals([$eInvoiceOwing['id']], $this->searchAwaitingIds($eInvoiceOwing), 'et la recherche la retient');
+
+	}
+
+	/**
+	 * Les échues sans relance retiennent dans une même requête la facture hors abonnement réglée en partie et la finale déjà
+	 * relancée, que le délai vide de la 2e relance ne rend à aucune file. La finale dont un avoir déduit une part, réglée en
+	 * partie ou non, attend sa relance comme la facture hors abonnement sans règlement, et la finale couverte n'attend rien.
+	 */
+	public function testUnremindedTakesBothKinds(): void {
+
+		[, , $eInvoiceDeducted] = $this->createCanceled(done: 3);
+		[, , $eInvoiceBoth] = $this->createCanceled(done: 3);
+		[, , $eInvoiceReminded] = $this->createCanceled(done: 3);
+		[, , $eInvoiceCovered] = $this->createCanceled(done: 2);
+		$eInvoicePartial = $this->createOrdinaryInvoice();
+		$eInvoicePending = $this->createOrdinaryInvoice();
+
+		$ids = [];
+
+		foreach([$eInvoiceDeducted, $eInvoiceBoth, $eInvoiceReminded, $eInvoiceCovered, $eInvoicePartial, $eInvoicePending] as $eInvoice) {
+			$this->setDue($eInvoice, 3);
+			$ids[] = $eInvoice['id'];
+		}
+
+		$this->setReminded($eInvoiceReminded, 1);
+
+		// Écrit sans build() : l'état d'une facture ne s'écrit que par le recalcul de ses règlements
+		foreach([$eInvoiceBoth, $eInvoiceCovered, $eInvoicePartial] as $eInvoice) {
+			\selling\Invoice::model()->update($eInvoice, ['paymentStatus' => \selling\Invoice::PARTIAL_PAID]);
+		}
+
+		$eStructure = \structure\StructureLib::getById($eInvoiceDeducted['structure']['id']);
+		$eConfiguration = $eStructure->conf(\selling\Configuration::class);
+		$daysInitial = $eConfiguration['invoiceSecondReminderDays'];
+
+		try {
+
+			\selling\ConfigurationLib::updateProperty($eStructure, 'invoiceSecondReminderDays', NULL);
+
+			$cInvoicePass = \selling\InvoiceLib::getPassAwaiting($eStructure);
+
+			$read = function(\Closure $apply) use($ids): array {
+
+				$mInvoice = \selling\Invoice::model()
+					->select('id')
+					->whereId('IN', $ids)
+					->sort(['id' => SORT_ASC]);
+
+				$apply($mInvoice);
+
+				return array_values($mInvoice->getCollection()->getIds());
+
+			};
+
+			$this->assertEquals(
+				[$eInvoiceReminded['id'], $eInvoicePartial['id']],
+				$read(fn(\selling\InvoiceModel $mInvoice) => \selling\InvoiceLib::applyUnreminded($mInvoice, $eConfiguration, $cInvoicePass)),
+				'sans relance à faire : la finale relancée, puis la facture hors abonnement réglée en partie'
+			);
+
+			$this->assertEquals(
+				[$eInvoiceDeducted['id'], $eInvoiceBoth['id'], $eInvoicePending['id']],
+				$read(fn(\selling\InvoiceModel $mInvoice) => \selling\InvoiceLib::applyReminder($mInvoice, $eConfiguration, $cInvoicePass)),
+				'à relancer : la finale déduite, déduite et réglée en partie, puis la facture hors abonnement sans règlement'
+			);
+
+		} finally {
+			// Même raison qu'à `testSecondReminderTakesDeducted()`
+			\selling\ConfigurationLib::updateProperty($eStructure, 'invoiceSecondReminderDays', $daysInitial);
+		}
+
+	}
+
+	/**
+	 * Les tuiles de la liste et le bloc de l'accueil comptent la finale échue pour ce que sa page réclame : 5 € une fois
+	 * 10 € réglés et 15 € déduits par l'avoir, 15 € sans rien de réglé, et les 20 € de son net quand les 15 € de l'avoir
+	 * sont rendus au client. La facture de l'avoir, émise et échue elle aussi, au montant négatif, n'y entre pas : ses 15 €
+	 * seraient déduits deux fois. La finale attend sa 1re relance, qui réclame ce reste. La notification de l'échéance
+	 * annonce le même, et ne s'envoie pas pour l'avoir.
+	 */
+	public function testTotalsReadThePage(): void {
+
+		// La fiche se lit sous le producteur, que les appels à l'API des autres méthodes laissent connecté autrement
+		$eUserAuthor = \user\User::model()->select('id')->whereEmail(\structure\FixtureLib::AUTHOR)->get();
+
+		foreach([
+			'acompte et avoir' => [fn() => $this->createCanceled(done: 3), 0.0, 5.0, s("À régler")],
+			'avoir seul' => [fn() => $this->cancel($this->subscribe($this->createCountOffer(), ['startAt' => NULL]), 3), 0.0, 15.0, s("À régler")],
+			'avoir rendu au client' => [fn() => $this->createCanceled(done: 3), -15.0, 20.0, s("Net à payer")],
+		] as $case => [$create, $refund, $remaining, $label]) {
+
+			$before = $this->readInvoiceTotals();
+
+			[, $eSale, $eInvoice, $eInvoiceCredit] = $create();
+
+			if($this->assertDecorPresent([30.0, -15.0] === [$eInvoice['priceIncludingVat'], $eInvoiceCredit['priceIncludingVat']], $case.' : la finale de 30 € et son avoir de 15 € ont chacun leur facture') === FALSE) {
+				continue;
+			}
+
+			$this->setDue($eInvoice);
+			$this->setDue($eInvoiceCredit);
+
+			if($refund < 0.0) {
+				$this->insertPaid($this->getCreditNote($eSale), $refund);
+			}
+
+			$counted = [1, $remaining];
+
+			$this->assertEquals([
+				'tuile en attente' => $counted,
+				'tuile 1re relance' => $counted,
+				'accueil' => $counted,
+				'accueil 1re relance' => $counted,
+				'accueil sans relance' => [0, 0.0],
+			], $this->readInvoiceTotals($before), $case.' : la finale seule, pour son reste');
+			$this->assertEquals($remaining, $this->getLateAmount($eInvoice), $case.' : celui que sa relance réclame');
+
+			[, $html] = $this->runAs($eUserAuthor, fn() => $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]));
+
+			$this->assertEquals($remaining, $this->readInvoiceAmounts($html)[$label] ?? NULL, $case.' : celui que sa page réclame');
+			$this->assertEquals([$remaining, NULL], [$this->readInvoiceNotified($eInvoice), $this->readInvoiceNotified($eInvoiceCredit)], $case.' : celui qu\'annonce la notification de son échéance, et rien pour son avoir');
+
+		}
 
 	}
 
@@ -525,6 +783,86 @@ class FinalSettledTest extends PassFixtureTest {
 	}
 
 	/**
+	 * L'échéance réglée est restée sur la vente : la finale à trop-perçu ne porte aucun règlement et n'en attend aucun. Ni
+	 * sa page ni la liste des factures ne proposent d'en choisir un, quand le panneau réclamerait 20 € à un client à qui
+	 * 5 € reviennent. Sous le trop-perçu, elles nomment l'avoir et ce qu'il déduit, moins ce qu'il a déjà rendu : le
+	 * montant, le déjà réglé et ce déduit rendent le trop-perçu.
+	 */
+	public function testOverpaidFinalWithoutPayment(): void {
+
+		[, $eSale, $eInvoice, $eInvoiceCredit] = $this->createCanceled(done: 1);
+
+		if($this->assertDecorPresent(\payment\Payment::model()->whereInvoice($eInvoice)->count() === 0, 'la finale à trop-perçu ne porte aucun règlement') === FALSE) {
+			return;
+		}
+
+		$number = '<span class="util-unit-breakable">'.encode($eInvoiceCredit['number']).'</span>';
+
+		// 30 - 10 - 25 = -5
+		$this->assertOverpaidShown($eInvoice, FALSE, [s("Montant") => 30.0, s("Déjà réglé") => 10.0], 5.0, s("{deducted} déduits par l'avoir {creditNotes}", ['deducted' => \util\TextUi::money(25.0), 'creditNotes' => $number]), 'sans règlement');
+
+		// 2 € rendus sur l'avoir : il n'en déduit plus que 23, et 3 € restent à rendre. 30 - 10 - 23 = -3
+		$this->insertPaid($this->getCreditNote($eSale), -2.0);
+
+		$this->assertOverpaidShown($eInvoice, FALSE, [s("Montant") => 30.0, s("Déjà réglé") => 10.0], 3.0, s("{deducted} déduits par l'avoir {creditNotes}", ['deducted' => \util\TextUi::money(23.0), 'creditNotes' => $number]), 'sans règlement, 2 € rendus');
+
+	}
+
+	/**
+	 * Réglée en entier à la souscription, la finale à trop-perçu porte son règlement : sa page et la liste ouvrent encore
+	 * le panneau qui le corrige, et disent sous le trop-perçu ce que l'avoir déduit. L'avoir entièrement rendu au client
+	 * quand il a réglé 4 € au-delà du prix, plus rien n'est déduit, et la ligne ne se dit plus.
+	 */
+	public function testOverpaidFinalWithPayment(): void {
+
+		[, $eSale, $eInvoice, $eInvoiceCredit] = $this->createCanceledPaidInFull(done: 1);
+
+		if($this->assertDecorPresent(\payment\Payment::model()->whereInvoice($eInvoice)->count() === 1, 'la finale à trop-perçu porte le règlement de la souscription') === FALSE) {
+			return;
+		}
+
+		// 30 - 30 - 25 = -25
+		$this->assertOverpaidShown($eInvoice, TRUE, [s("Payée") => 30.0], 25.0, s("{deducted} déduits par l'avoir {creditNotes}", ['deducted' => \util\TextUi::money(25.0), 'creditNotes' => '<span class="util-unit-breakable">'.encode($eInvoiceCredit['number']).'</span>']), 'réglée en entier');
+
+		$this->insertPaid($eSale, 4.0);
+		$this->insertPaid($this->getCreditNote($eSale), -25.0);
+
+		$this->assertOverpaidShown($eInvoice, TRUE, [s("Payée") => 30.0], 4.0, NULL, 'réglée au-delà du prix, l\'avoir rendu en entier');
+
+	}
+
+	/**
+	 * Deux avoirs déduits : chaque numéro passe à la ligne d'un seul tenant, le premier avec sa virgule, et la phrase ne se
+	 * coupe qu'entre eux. Attrape une ligne qui finit sur « FA- » quand la suivante commence par « 2026-605 ».
+	 */
+	public function testCreditNoteNumbersUnbroken(): void {
+
+		foreach($this->getDetails(['FA-2026-604', 'FA-2026-605']) as $case => $detail) {
+
+			$document = self::parseRendered($detail);
+			$numbers = [];
+
+			foreach($document->querySelectorAll('.util-unit-breakable') as $number) {
+				$numbers[] = $number->textContent;
+			}
+
+			$this->assertEquals(['FA-2026-604,', 'FA-2026-605'], $numbers, $case.' : chaque numéro d\'un seul tenant');
+			$this->assertTrue(str_ends_with($document->body->textContent, ' déduits par les avoirs FA-2026-604, FA-2026-605'), $case.' : une espace entre les deux');
+
+		}
+
+	}
+
+	/** Un numéro s'écrit tel quel, balise et esperluette comprises : la phrase ne se fie pas à ce qu'un préfixe accepte. */
+	public function testCreditNoteNumbersEncoded(): void {
+
+		foreach($this->getDetails(['<b>FA</b>-1', 'FA&amp;-2']) as $case => $detail) {
+			$this->assertTrue(str_ends_with(self::parseRendered($detail)->body->textContent, ' déduits par les avoirs <b>FA</b>-1, FA&amp;-2'), $case.' : les numéros échappés');
+		}
+
+	}
+
+	/**
 	 * Échue et sans règlement sur elle, la finale à trop-perçu attendrait en base sa 1re relance. Sa fiche ne propose pas
 	 * de la relancer, comme pour une finale soldée : rien n'y reste à encaisser. Sa couverture retirée, la fiche le
 	 * propose de nouveau.
@@ -534,24 +872,17 @@ class FinalSettledTest extends PassFixtureTest {
 		[, $eSale, $eInvoice] = $this->createCanceled(done: 1);
 		$this->setDue($eInvoice);
 
-		if($this->assertDecorPresent(\selling\InvoiceLib::getById($eInvoice['id'])->getPendingReminder() === \selling\Invoice::REMINDER_FIRST, 'en base, la finale à trop-perçu attend sa 1re relance') === FALSE) {
+		if($this->assertDecorPresent($this->isDueInBase(\selling\InvoiceLib::getById($eInvoice['id'])), 'en base, la finale à trop-perçu attend sa 1re relance') === FALSE) {
 			return;
 		}
 
-		// La fiche se lit sous le producteur, que les appels à l'API des autres méthodes laissent connecté autrement
-		$eUserAuthor = \user\User::model()->select('id')->whereEmail(\structure\FixtureLib::AUTHOR)->get();
-
-		[, $html] = $this->runAs($eUserAuthor, fn() => $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]));
-
-		$this->assertFalse(str_contains($html, 'invoice:doReminderFirstCollection'), 'sa fiche ne propose pas de la relancer');
+		$this->assertFalse($this->hasReminderButton($eInvoice), 'sa fiche ne propose pas de la relancer');
 
 		// Témoin : l'avoir annulé, la finale n'est plus couverte
 		// Écrit sans build() : aucun geste du produit n'annule l'avoir d'une résiliation
 		\selling\Sale::model()->update($this->getCreditNote($eSale), ['preparationStatus' => \selling\Sale::CANCELED]);
 
-		[, $html] = $this->runAs($eUserAuthor, fn() => $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]));
-
-		$this->assertTrue(str_contains($html, 'invoice:doReminderFirstCollection'), 'témoin : sans sa couverture, sa fiche propose la relance');
+		$this->assertTrue($this->hasReminderButton($eInvoice), 'témoin : sans sa couverture, sa fiche propose la relance');
 
 	}
 
@@ -739,21 +1070,19 @@ class FinalSettledTest extends PassFixtureTest {
 	}
 
 	/**
-	 * Une finale couverte qui ne sera pas payée garde son état : elle ne se dit ni soldée, ni sur la fiche ni ailleurs, ni
-	 * à trop-perçu.
+	 * Une finale couverte qui ne sera pas payée garde son état : elle ne se dit ni soldée, ni à
+	 * trop-perçu. Elle reste couverte, et la liste le sait.
 	 */
 	public function testNeverPaidNotSettled(): void {
 
-		[$ePass, $eSale, $eInvoice] = $this->createCanceled(done: 2);
+		[, $eSale, $eInvoice] = $this->createCanceled(done: 2);
 
 		// Écrit sans build() : « Ne sera pas payée » s'écrit par le panneau de règlement, que le décor ne joue pas
 		\selling\Invoice::model()->update($eInvoice, ['paymentStatus' => \selling\Invoice::NEVER_PAID]);
 
 		$eSale = \selling\SaleLib::getById($eSale['id']);
-		$cSaleCredit = PaymentLib::getCreditNotes($eSale);
 
 		$this->assertEquals([], PaymentLib::getFinalsSettled(new \Collection([$eSale]))['settled'], 'la finale qui ne sera pas payée n\'est pas soldée');
-		$this->assertEquals(NULL, PaymentLib::getFinalSettled($eSale, $cSaleCredit, PaymentLib::getPaid($eSale, $cSaleCredit), PaymentLib::getDue($ePass, $eSale)), 'ni sur la fiche de l\'abonnement');
 		$this->assertEquals([], \selling\InvoiceLib::getSettled(new \Collection([$eInvoice['id'] => \selling\InvoiceLib::getById($eInvoice['id'])])), 'ni dans la liste des factures');
 
 		// La finale à trop-perçu qui ne sera pas payée ne se dit pas à trop-perçu non plus
@@ -762,13 +1091,86 @@ class FinalSettledTest extends PassFixtureTest {
 		// Écrit sans build() : même raison
 		\selling\Invoice::model()->update($eInvoiceOverpaid, ['paymentStatus' => \selling\Invoice::NEVER_PAID]);
 
-		$this->assertEquals(['settled' => [], 'overpaid' => []], PaymentLib::getFinalsSettled(new \Collection([\selling\SaleLib::getById($eSaleOverpaid['id'])])), 'la finale à trop-perçu qui ne sera pas payée garde son état');
+		$this->assertEquals(['covered' => [$eSaleOverpaid['id']], 'settled' => [], 'overpaid' => [], 'owed' => []], PaymentLib::getFinalsSettled(new \Collection([\selling\SaleLib::getById($eSaleOverpaid['id'])])), 'la finale à trop-perçu qui ne sera pas payée garde son état');
+
+		// À payer en une fois, celle qui doit encore 15 € ne les réclame plus. Son panneau de règlement, qui permet de revenir
+		// sur ce choix, propose ces 15 € et non les 30 € de la facture
+		[, , $eInvoiceOwing] = $this->cancel($this->subscribe($this->createCountOffer(), ['startAt' => NULL]), 3);
+
+		// Sa page et son panneau se lisent sous le producteur, que les appels à l'API des autres méthodes laissent connecté autrement
+		$eUserAuthor = \user\User::model()->select('id')->whereEmail(\structure\FixtureLib::AUTHOR)->get();
+		$readPage = fn(): ?float => $this->readInvoiceAmounts($this->runAs($eUserAuthor, fn() => $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoiceOwing['id']]))[1])[s("À régler")] ?? NULL;
+
+		$this->assertEquals(15.0, $readPage(), 'témoin : sa page réclame son reste avant la marque');
+
+		// Écrit sans build() : même raison
+		\selling\Invoice::model()->update($eInvoiceOwing, ['paymentStatus' => \selling\Invoice::NEVER_PAID]);
+
+		$this->assertEquals(NULL, $readPage(), 'la finale qui doit encore et ne sera pas payée ne réclame rien');
+		$this->assertEquals([15.0, 15.0], $this->readPanelAmounts($this->runAs($eUserAuthor, fn() => $this->renderPanel('selling/invoice', 'updatePayment', ['id' => (string)$eInvoiceOwing['id']]))), 'son panneau de règlement propose 15 € et ne vise pas plus');
+		$this->assertFinalRule($eInvoiceOwing, FALSE, NULL, 'qui doit encore, et ne sera pas payée');
+
+		foreach(['soldée' => $eInvoice, 'à trop-perçu' => $eInvoiceOverpaid] as $case => $eInvoiceNeverPaid) {
+			$this->assertFinalRule($eInvoiceNeverPaid, TRUE, NULL, $case.', qui ne sera pas payée');
+		}
+
+	}
+
+	/**
+	 * La phrase des avoirs, d'après leurs numéros, sous une finale soldée et sous celle qui doit encore ou à trop-perçu.
+	 *
+	 * @return array<string, string>
+	 */
+	private function getDetails(array $creditNotes): array {
+
+		return [
+			'soldée' => \payment\PaymentTransactionUi::getSettledDetail(['paid' => 10.0, 'deducted' => 20.0, 'creditNotes' => $creditNotes]),
+			'qui doit encore' => \payment\PaymentTransactionUi::getDeductedDetail(['deducted' => 20.0, 'creditNotes' => $creditNotes]),
+		];
+
+	}
+
+	// Ce que la page d'une finale à trop-perçu et la liste des factures disent de son règlement : le lien du panneau, les
+	// montants de la page, le trop-perçu et, dessous, ce que les avoirs déduisent, `NULL` quand rien ne l'est
+	private function assertOverpaidShown(\selling\Invoice $eInvoice, bool $withLink, array $amounts, float $overpaid, ?string $deducted, string $case): void {
+
+		$eUserAuthor = \user\User::model()->select('id')->whereEmail(\structure\FixtureLib::AUTHOR)->get();
+
+		[$htmlInvoice, $htmlList] = $this->runAs($eUserAuthor, function() use($eInvoice) {
+
+			[, $htmlInvoice] = $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]);
+
+			// La vue de la liste pose les tuiles et la recherche autour de `getList()`, que le règlement ne concerne pas
+			$data = $this->getViewData($this->runOpen(fn() => $this->runPage('selling/index', '/ferme/{id}/factures', 'GET', ['id' => (string)$this->eStructure['id'], 'ids' => (string)$eInvoice['id']])));
+
+			return [$htmlInvoice, new \selling\InvoiceUi()->getList($data->cInvoice, $data->cPaymentMethod)];
+
+		});
+
+		$this->assertEquals($amounts, $this->readInvoiceAmounts($htmlInvoice), $case.' : les montants de sa page');
+		$this->assertEquals($withLink, str_contains($htmlInvoice, 'invoice:updatePayment?id='.$eInvoice['id']), $case.' : le lien du panneau de règlement, sur toute sa page');
+
+		foreach([
+			'sa page' => $this->getRecordItems($htmlInvoice)[s("Règlement")] ?? '',
+			'la liste' => $htmlList
+		] as $screen => $html) {
+
+			$this->assertEquals($withLink, str_contains($html, 'invoice:updatePayment?id='.$eInvoice['id']), $case.' : le lien du panneau de règlement, '.$screen);
+			$this->assertTrue(str_contains($html, '>'.\util\TextUi::money($overpaid).'<'), $case.' : le trop-perçu, '.$screen);
+			$this->assertEquals($deducted !== NULL, str_contains($html, 'déduits par'), $case.' : une ligne de déduction, '.$screen);
+
+			if($deducted !== NULL) {
+				$this->assertTrue(str_contains($html, '>'.$deducted.'</div>'), $case.' : ce que l\'avoir déduit, '.$screen);
+			}
+
+		}
 
 	}
 
 	// La règle de la finale couverte dans ses deux écritures, sur une facture. `$settled` et `$overpaid` à `NULL` ne
-	// comparent que la couverture et l'attente
-	private function assertFinalRule(\selling\Invoice $eInvoice, bool $covered, ?bool $settled, string $name, ?bool $overpaid = NULL): void {
+	// comparent que la couverture et l'attente, `$isListed` à `FALSE` laisse la liste de côté. `$deducted` dit si un avoir
+	// déduit encore une part de ce qui reste à encaisser
+	private function assertFinalRule(\selling\Invoice $eInvoice, bool $covered, ?bool $settled, string $name, ?bool $overpaid = NULL, bool $isListed = TRUE, bool $deducted = FALSE): void {
 
 		$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
 
@@ -779,6 +1181,17 @@ class FinalSettledTest extends PassFixtureTest {
 		$coveredSql = ($mInvoice->exists() === FALSE);
 
 		$this->assertEquals([$covered, $covered], [$coveredPhp, $coveredSql], $name.' : couverte en PHP et en SQL');
+
+		if($isListed) {
+
+			// Ce que l'écran d'une liste lit sans le demander à chaque facture (`\selling\InvoiceUi::isCovered()`)
+			$cInvoiceCovered = new \Collection([$eInvoice['id'] => \selling\InvoiceLib::getById($eInvoice['id'])]);
+			\selling\InvoiceLib::fillPaymentStatusShown($cInvoiceCovered);
+
+			$this->assertEquals($covered, $cInvoiceCovered->first()['finalCovered'], $name.' : couverte dans la liste');
+			$this->assertEquals($deducted, ($cInvoiceCovered->first()['owedShown']['deducted'] ?? 0.0) > 0.0, $name.' : un avoir en déduit encore une part');
+
+		}
 
 		$mInvoice = \selling\Invoice::model()->whereId($eInvoice);
 		\selling\InvoiceLib::applyAwaitingPayment($mInvoice);
@@ -840,31 +1253,6 @@ class FinalSettledTest extends PassFixtureTest {
 
 	}
 
-	// Une vente hors abonnement de 12 €, facturée seule, générée et non réglée
-	private function createOrdinaryInvoice(): \selling\Invoice {
-
-		$eSale = $this->createSale();
-		$this->createItem($eSale, unitPrice: 12.0);
-		$eSale = \selling\SaleLib::getById($eSale['id']);
-
-		$eInvoice = \selling\InvoiceLib::getNew($this->eStructure, \selling\Invoice::FINAL);
-
-		$eInvoice->merge([
-			'customer' => $eSale['customer'],
-			'status' => \selling\Invoice::CONFIRMED,
-			'cSale' => new \Collection([$eSale]),
-			'sales' => [$eSale['id']],
-			'dueDate' => \Clock::date(),
-		]);
-
-		\selling\InvoiceLib::create($eInvoice);
-
-		self::setGenerated(\selling\InvoiceLib::getById($eInvoice['id'], \selling\Invoice::getSelection()));
-
-		return \selling\InvoiceLib::getById($eInvoice['id']);
-
-	}
-
 	// Une vente hors abonnement ajoutée à la facture de la finale
 	private function groupSale(\selling\Invoice $eInvoice): void {
 
@@ -881,7 +1269,7 @@ class FinalSettledTest extends PassFixtureTest {
 	 * Un abonnement réglé en entier à la souscription, résilié après `$done` livraisons faites, sa finale et la facture
 	 * de son avoir posées générées.
 	 *
-	 * @return array{0: Pass, 1: \selling\Sale, 2: \selling\Invoice}
+	 * @return array{0: Pass, 1: \selling\Sale, 2: \selling\Invoice, 3: \selling\Invoice}
 	 */
 	private function createCanceledPaidInFull(int $done): array {
 
@@ -906,7 +1294,8 @@ class FinalSettledTest extends PassFixtureTest {
 		$cMethod = \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer());
 
 		// Écrit sans build() : `acceptCreditNoteAmount()` refuse un remboursement au-delà de l'avoir, et aucun geste ne
-		// pose un règlement sous une autre structure que celle de la vente, deux cas que la règle borne pourtant à la lecture
+		// pose un règlement sous une autre structure que celle de la vente, deux cas que la règle borne pourtant à la lecture.
+		// « Noter le remboursement » rend tout le trop-perçu d'un coup, et une part seule s'écrit d'ici de même
 		$ePayment = new \payment\Payment([
 			'source' => \payment\Payment::SALE,
 			'sale' => $eSale,
@@ -923,11 +1312,55 @@ class FinalSettledTest extends PassFixtureTest {
 
 	}
 
-	// La facture émise et échue la veille
-	private function setDue(\selling\Invoice $eInvoice): void {
+	// La facture générée, échue depuis `$days` jours et datée de la veille de cette échéance, comme celles de l'abonnement
+	// qu'elle porte
+	private function setDue(\selling\Invoice $eInvoice, int $days = 1): void {
 
-		// Écrit sans build() : le décor veut une facture échue la veille, ce qu'aucun formulaire ne date
-		\selling\Invoice::model()->update($eInvoice, ['status' => \selling\Invoice::GENERATED, 'dueDate' => date('Y-m-d', strtotime(\Clock::date().' - 1 day'))]);
+		$dueDate = date('Y-m-d', strtotime(\Clock::date().' - '.$days.' days'));
+
+		// Écrit sans build() : le décor veut une facture échue, ce qu'aucun formulaire ne date
+		\selling\Invoice::model()->update($eInvoice, [
+			'status' => \selling\Invoice::GENERATED,
+			'date' => date('Y-m-d', strtotime($dueDate.' - 1 day')),
+			'dueDate' => $dueDate
+		]);
+
+		// Sans build() : les échéances partent de la première livraison, que le décor fait aujourd'hui
+		Payment::model()
+			->wherePass('IN', Pass::model()
+				->select('id')
+				->whereSale('IN', $eInvoice['sales'])
+				->getCollection())
+			->update(['dueAt' => $dueDate]);
+
+	}
+
+	// La facture relancée une fois, il y a `$days` jours. Écrit sans build() : la relance ne se date qu'à l'envoi de son
+	// e-mail, qu'aucun de ces tests ne fait partir
+	private function setReminded(\selling\Invoice $eInvoice, int $days): void {
+		\selling\Invoice::model()->update($eInvoice, ['remindedAt' => date('Y-m-d', strtotime(\Clock::date().' - '.$days.' days'))]);
+	}
+
+	// Sans l'abonnement, ses colonnes seules feraient attendre à la facture sa 1re relance : échue, sans règlement sur elle et
+	// jamais relancée
+	private function isDueInBase(\selling\Invoice $eInvoice): bool {
+
+		return (
+			$eInvoice['status'] === \selling\Invoice::GENERATED and
+			$eInvoice['paymentStatus'] === NULL and
+			$eInvoice['dueDate'] < \Clock::date() and
+			$eInvoice['remindedAt'] === NULL
+		);
+
+	}
+
+	// Ce que la relance de la finale réclame
+	private function getLateAmount(\selling\Invoice $eInvoice): float {
+
+		$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
+		\selling\InvoiceLib::fillPassLate(new \Collection([$eInvoice]));
+
+		return $eInvoice->getPassLate()['amount'];
 
 	}
 
@@ -937,10 +1370,44 @@ class FinalSettledTest extends PassFixtureTest {
 
 	private function inUnreminded(\structure\Structure $eStructure, \selling\Invoice $eInvoice): bool {
 
+		$cInvoicePass = \selling\InvoiceLib::getPassAwaiting($eStructure);
+
 		$mInvoice = \selling\Invoice::model()->whereId($eInvoice);
-		\selling\InvoiceLib::applyUnreminded($mInvoice, $eStructure->conf(\selling\Configuration::class));
+		\selling\InvoiceLib::applyUnreminded($mInvoice, $eStructure->conf(\selling\Configuration::class), $cInvoicePass);
 
 		return $mInvoice->exists();
+
+	}
+
+	/**
+	 * L'envoi groupé de la 1re relance.
+	 *
+	 * @return array{0: list<int>, 1: list<string>} les factures retenues, puis les refus
+	 */
+	private function remindFirst(\structure\Structure $eStructure, array $invoices): array {
+
+		$cInvoice = new \Collection();
+
+		foreach($invoices as $eInvoice) {
+			$cInvoice[$eInvoice['id']] = \selling\InvoiceLib::getById($eInvoice['id']);
+		}
+
+		$fw = new \FailWatch();
+		$cInvoiceReminder = \selling\InvoiceLib::reminderCollection($eStructure, $cInvoice, \selling\Invoice::REMINDER_FIRST);
+
+		return [array_values($cInvoiceReminder->getIds()), array_column($fw->get(), 1)];
+
+	}
+
+	// Si la fiche de la facture propose sa 1re relance. Elle se lit sous le producteur, que les appels à l'API des autres
+	// méthodes laissent connecté autrement
+	private function hasReminderButton(\selling\Invoice $eInvoice): bool {
+
+		$eUserAuthor = \user\User::model()->select('id')->whereEmail(\structure\FixtureLib::AUTHOR)->get();
+
+		[, $html] = $this->runAs($eUserAuthor, fn() => $this->renderView('selling/invoice', '/facture/{id}', ['id' => (string)$eInvoice['id']]));
+
+		return str_contains($html, 'invoice:doReminderFirstCollection');
 
 	}
 
@@ -977,7 +1444,8 @@ class FinalSettledTest extends PassFixtureTest {
 	}
 
 	/**
-	 * L'abonnement résilié après `$done` livraisons faites, sa finale et la facture de son avoir posées générées.
+	 * L'abonnement résilié après `$done` livraisons faites, sa finale et la facture de son avoir posées générées. Sans acompte
+	 * facturé, la résiliation n'émet pas de finale : l'abonnement que le décor n'a pas facturé l'est avant elle.
 	 *
 	 * @return array{0: Pass, 1: \selling\Sale, 2: \selling\Invoice, 3: \selling\Invoice}
 	 */
@@ -985,6 +1453,13 @@ class FinalSettledTest extends PassFixtureTest {
 
 		foreach($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] <= $done) as $eDelivery) {
 			$this->assertTrue(DeliveryLib::done($eDelivery), 'décor : livraison faite');
+		}
+
+		if(
+			\selling\SaleLib::getById($ePass['sale']['id'])['invoice']->empty() and
+			PassLib::getById($ePass['id'], Pass::getSelection())->isDepositInvoiced() === FALSE
+		) {
+			self::createInvoices($ePass['sale']);
 		}
 
 		$this->assertTrue(PassLib::cancel(new Pass([
@@ -1027,25 +1502,20 @@ class FinalSettledTest extends PassFixtureTest {
 		return $this->createOffer(['type' => Offer::COUNT, 'deliveries' => 6]);
 	}
 
-	// La fonctionnalité Abonnements de la structure du décor, dans la transaction de la méthode
-	private function setContracts(bool $value): void {
-
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-
-		// Écrit sans build() : l'interrupteur refuse d'éteindre les abonnements tant qu'un abonnement court, et le
-		// décor ne change que ce que la liste des ventes lit
-		$eFeature['hasContracts'] = $value;
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
-
-	}
-
-	// La liste des ventes de la structure, bornée à des ventes
+	// La liste des ventes de la structure, bornée à des ventes. La recherche lit la souscription par sa facture dans une
+	// structure fermée aux abonnements, et par sa vente dans une structure ouverte : facturée, elle se trouve de même
 	private function searchSaleIds(array $ids, string $paymentStatus): array {
 
-		return \selling\SaleLib::getSalesByStructure($this->eStructure, search: new \Search([
+		$search = fn() => \selling\SaleLib::getSalesByStructure($this->eStructure, search: new \Search([
 			'ids' => implode(',', $ids),
 			'paymentStatus' => $paymentStatus,
 		]))->getIds();
+
+		$found = $search();
+
+		$this->assertEquals($found, $this->runOpen($search), 'la recherche « '.$paymentStatus.' » trouve les mêmes ventes une fois la structure ouverte');
+
+		return $found;
 
 	}
 
@@ -1065,9 +1535,11 @@ class FinalSettledTest extends PassFixtureTest {
 
 		try {
 			\user\ConnectionLib::setOnline($eUser);
+			\structure\MemberLib::clearCache();
 			return $run();
 		} finally {
 			\user\ConnectionLib::setOnline($eUserOnline);
+			\structure\MemberLib::clearCache();
 		}
 
 	}

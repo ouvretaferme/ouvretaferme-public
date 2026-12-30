@@ -61,24 +61,21 @@ new \journal\JournalCodePage(function($data) {
 	}, page: '/@/journal/journalCode:doDelete')
 	->read('/@/journal/journalCode:accounts', function($data) {
 
-		$data->cAccount = \account\AccountLib::askAll();
+		$data->cAccount = \journal\JournalCodeLib::getAccounts();
 
 		throw new ViewAction($data);
 
 	})
 	->write('/@/journal/journalCode:doAccounts', function($data) {
 
-		$accounts = POST('account', 'array');
+		[$added, $removed] = \journal\JournalCodeLib::updateAccountsForJournalCode($data->e, POST('account', 'array'));
 
-		\journal\JournalCodeLib::updateAccountsForJournalCode($data->e, $accounts);
+		if($added > 0) {
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_ACCOUNT_JOURNAL_CODE, ['journalCode' => $data->e, 'nAccount' => $added]);
+		}
 
-		if($accounts !== []) {
-
-			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_ACCOUNT_JOURNAL_CODE, [
-				'journalCode' => $data->e,
-				'nAccount' => count($accounts),
-			]);
-
+		if($removed > 0) {
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_ACCOUNT_JOURNAL_CODE, ['journalCode' => new \journal\JournalCode(), 'nAccount' => $removed]);
 		}
 
 		throw new ReloadAction('journal', 'JournalCode::accountsUpdated');

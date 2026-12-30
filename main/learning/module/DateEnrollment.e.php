@@ -29,6 +29,9 @@ class DateEnrollment extends DateEnrollmentElement {
 	const CUSTOMIZE_SURVEY = 'learning-date-survey';
 	const CUSTOMIZE_CLOSING = 'learning-date-closing';
 
+	// Une demi-journée manquée se rappelle en tête de Mes formations ces jours-là après la fin de la date.
+	const SIGNING_REMIND_DAYS = 14;
+
 	// La liste que construit l'équipe qui complète ou corrige une inscription (`DateEnrollmentLib::updatePersonal()`)
 	const BUILD_PERSONAL = 'personal';
 
@@ -301,6 +304,17 @@ class DateEnrollment extends DateEnrollmentElement {
 	}
 
 	/**
+	 * Jusqu'à quand une ligne partie payer reprend son lien de paiement.
+	 */
+	public function getPayingUntil(): string {
+
+		$this->expects(['requestedAt']);
+
+		return date('Y-m-d H:i:s', strtotime($this['requestedAt'].' + '.LearningSetting::PAYING_LINK_DAYS.' DAY'));
+
+	}
+
+	/**
 	 * Ce que la ligne doit encore : un prix posé et aucun paiement reçu. Un prix à 0 est gratuit.
 	 */
 	public function isDue(): bool {
@@ -445,13 +459,15 @@ class DateEnrollment extends DateEnrollmentElement {
 
 	/**
 	 * Ce qui reste à régler d'une place à vérifier par une seule vente, négatif pour un trop-perçu.
-	 * `paymentReceived` est posé avec `paidSale`.
+	 * `paymentReceived` et `paymentExpected` sont posés avec `paidSale` : le reçu est toutes taxes
+	 * comprises, et le prix d'une place vendue hors taxes par une autre structure ne l'est pas
+	 * (`\payment\DateEnrollmentSaleLib::getSeller()`), d'où le montant attendu au taux de sa vente.
 	 */
 	public function getPaymentRemaining(): float {
 
-		$this->expects(['price', 'paymentReceived']);
+		$this->expects(['paymentExpected', 'paymentReceived']);
 
-		return round($this['price'] - $this['paymentReceived'], 2);
+		return round($this['paymentExpected'] - $this['paymentReceived'], 2);
 
 	}
 
@@ -540,10 +556,6 @@ class DateEnrollment extends DateEnrollmentElement {
 			$this->acceptEnd() and
 			$this->acceptPause() and
 			$this['date']['course']->isExternal() === FALSE and
-			(
-				$this['user']->notEmpty() or
-				$this['date']['course']->hasChecks() === FALSE
-			) and
 			$this->acceptAccount()
 		);
 
@@ -551,15 +563,19 @@ class DateEnrollment extends DateEnrollmentElement {
 
 	/**
 	 * Un réseau qui demande un compte pour s'inscrire (`Community::learningAccount`) n'inscrit à ses
-	 * dates qu'un compte connecté : son compte garde l'inscription, et le diagnostic qu'il a fait.
+	 * dates qu'un compte connecté : son compte garde l'inscription, et le diagnostic qu'il a fait. Une
+	 * formation de `Course::hasChecks()` aussi, qui n'inscrit qu'au nom d'une structure.
 	 */
 	public function acceptAccount(): bool {
 
-		$this->expects(['user', 'eStructureCommunity']);
+		$this->expects(['user', 'eStructureCommunity', 'date' => ['course']]);
 
 		return (
 			$this['user']->notEmpty() or
-			$this['eStructureCommunity']->getCommunity('learningAccount') === FALSE
+			(
+				$this['eStructureCommunity']->getCommunity('learningAccount') === FALSE and
+				$this['date']['course']->hasChecks() === FALSE
+			)
 		);
 
 	}
@@ -598,16 +614,27 @@ class DateEnrollment extends DateEnrollmentElement {
 
 	/**
 	 * La personne annule elle-même une place qu'elle n'a pas réglée : une place payée s'annule par
-	 * l'équipe, qui décide du remboursement.
+	 * l'équipe, qui décide du remboursement. Une vente qui a reçu un règlement, partiel ou d'un autre
+	 * montant, laisse `paidAt` vide et retient la place de même : `paidSale` est posé par
+	 * `CommunityLib::fillPaidSale()`. Une présence, notée par l'équipe ou née d'une signature, la retient
+	 * aussi : la personne est venue (décidé le 2026-12-27). `DateEnrollmentLib::cancel()` relit les trois
+	 * sous verrou.
 	 */
 	public function acceptCancelMine(): bool {
 
 		$this->expects(['paidAt']);
 
-		return (
-			$this->acceptCancel() and
-			$this->isPaid() === FALSE
-		);
+		if(
+			$this->acceptCancel() === FALSE or
+			$this->isPaid() or
+			$this->isAttended()
+		) {
+			return FALSE;
+		}
+
+		$this->expects(['paidSale']);
+
+		return ($this['paidSale'] === FALSE);
 
 	}
 
@@ -638,9 +665,54 @@ class DateEnrollment extends DateEnrollmentElement {
 	}
 
 	/**
-	 * L'équipe pointe une personne confirmée, une fois la date finie (`Date::acceptAttendance()`).
-	 * Une demande restée à confirmer, une personne en attente ou une annulée ne sont pas venues au
-	 * titre de la date. Ne passe pas par `acceptCancel()`, qui refuse la date passée.
+	 * Le nom du signataire en clair, celui de son compte ou de son inscription, que la feuille signée
+	 * imprime et que la signature garde.
+	 */
+	public function getSignerName(): string {
+		return trim(($this->getFirstName() ?? '').' '.$this->getLastName());
+	}
+
+	/**
+	 * Pourquoi cette personne ne signe rien en ligne : ce que dit sa date (`Date::getSigningRefusal()`), ou
+	 * `unconfirmed`, sa place n'est plus confirmée. L'annulation de la date passe devant sa place, et sa place
+	 * devant la feuille papier, qui ne porte pas son nom.
+	 */
+	public function getSigningRefusal(): ?string {
+
+		$this->expects(['status', 'date']);
+
+		$refusal = $this['date']->getSigningRefusal();
+
+		if(
+			$refusal !== 'canceled' and
+			$this['status'] !== DateEnrollment::CONFIRMED
+		) {
+			return 'unconfirmed';
+		}
+
+		return $refusal;
+
+	}
+
+	/**
+	 * L'encadrement renvoie le lien de signature d'une personne confirmée, ou la fait signer sur son
+	 * appareil, tant que l'émargement électronique de sa date reste ouvert.
+	 */
+	public function acceptSignByDevice(): bool {
+
+		$this->expects(['status', 'date']);
+
+		return (
+			$this['status'] === DateEnrollment::CONFIRMED and
+			$this['date']->acceptSign()
+		);
+
+	}
+
+	/**
+	 * L'encadrement pointe une personne confirmée, une fois l'appel de la date ouvert
+	 * (`Date::acceptAttend()`). Une demande restée à confirmer, une personne en attente ou une annulée ne
+	 * sont pas venues au titre de la date. Ne passe pas par `acceptCancel()`, qui refuse la date passée.
 	 */
 	public function acceptAttend(): bool {
 
@@ -648,20 +720,24 @@ class DateEnrollment extends DateEnrollmentElement {
 
 		return (
 			$this['status'] === DateEnrollment::CONFIRMED and
-			$this['date']->acceptAttendance()
+			$this['date']->acceptAttend()
 		);
 
 	}
 
 	/**
 	 * Les heures ne se corrigent que sur une personne pointée : une valeur posée sans pointage
-	 * resterait en base sans que rien ne l'affiche, et reviendrait au pointage suivant.
+	 * resterait en base sans que rien ne l'affiche, et reviendrait au pointage suivant. Une fois la date
+	 * finie seulement, quand l'appel s'ouvre avant : jusque-là, personne n'a encore fait ses heures.
 	 */
 	public function acceptAttendedMinutes(): bool {
 
+		$this->expects(['date']);
+
 		return (
 			$this->acceptAttend() and
-			$this->isAttended()
+			$this->isAttended() and
+			$this['date']->acceptAttendance()
 		);
 
 	}
@@ -697,9 +773,11 @@ class DateEnrollment extends DateEnrollmentElement {
 
 		$this->expects(['date' => ['course' => ['objectives', 'objectivesListedAt', 'cObjective']]]);
 
+		// Une attestation nomme la personne qu'elle atteste : une ligne anonymisée n'en a plus.
 		return (
 			$this->hasPresenceAttestation() and
-			$this['date']['course']->hasObjectives()
+			$this['date']['course']->hasObjectives() and
+			$this->isAnonymized() === FALSE
 		);
 
 	}
@@ -740,9 +818,29 @@ class DateEnrollment extends DateEnrollmentElement {
 	}
 
 	/**
-	 * La place attend le replay seul : elle reçoit le mail de clôture, n'a encore rien reçu, et la date a
-	 * un replay. Sans replay, une place sans page n'a rien à recevoir, comme celle qu'un envoi a laissée
-	 * « Sans certificat » : elle rentre dans le compte dès qu'un replay est saisi. Le bouton du panneau
+	 * La place attend le PDF de VIVEA : elle reçoit le mail de clôture, n'a encore rien reçu, et les
+	 * certificats ne sont pas venus. Seule une place non finançable ne l'attend pas. Une place sans statut
+	 * l'attend : le replay parti trop tôt lui vaudrait un second e-mail pour son certificat.
+	 */
+	public function isViveaAwaited(Date $eDate): bool {
+
+		$this->expects(['vivea', 'closingMailedAt']);
+
+		return (
+			$this->isClosingRecipient() and
+			$this['closingMailedAt'] === NULL and
+			$this['vivea'] !== DateEnrollment::PUBLIC and
+			$eDate->acceptClosing() and
+			$eDate->hasCertificates() === FALSE
+		);
+
+	}
+
+	/**
+	 * La place attend le replay seul : elle reçoit le mail de clôture, n'a encore rien reçu, n'attend pas
+	 * le PDF de VIVEA, et la date a un replay. Sans replay, une place sans page n'a rien à recevoir, comme
+	 * celle qu'un envoi a laissée « Sans certificat » : elle rentre dans le compte dès qu'un replay est
+	 * saisi. Le bouton du panneau
 	 * (`DateCertificateUi::getSubmit()`) et l'envoi (`DateCertificateLib::send()`) la lisent avec la page
 	 * retrouvée et le choix à faire ; la fiche de la date et la colonne Certificat, par
 	 * `isClosingAwaited()`, qui l'englobe.
@@ -755,15 +853,17 @@ class DateEnrollment extends DateEnrollmentElement {
 		return (
 			$this->isClosingRecipient() and
 			$this['closingMailedAt'] === NULL and
-			$eDate['replayUrl'] !== NULL
+			$eDate['replayUrl'] !== NULL and
+			$this->isViveaAwaited($eDate) === FALSE
 		);
 
 	}
 
 	/**
-	 * La place attend quelque chose du prochain envoi des documents de fin de formation : une page du
+	 * La place attend quelque chose d'un prochain envoi des documents de fin de formation : une page du
 	 * dépôt en cours retrouvée à son nom (`eDateCertificateFound`), un choix de page à faire
-	 * (`closingRequired`), ou le replay seul (`isReplayAwaited()`). Une place sans rien de cela est
+	 * (`closingRequired`), le replay seul (`isReplayAwaited()`), ou le PDF de VIVEA qui n'est pas encore
+	 * venu (`isViveaAwaited()`). Une place sans rien de cela est
 	 * « Sans certificat ». La fiche de la date et la colonne Certificat en jugent par cette règle, que
 	 * `DateCertificateLib::fillMailed()` prépare.
 	 */
@@ -776,7 +876,8 @@ class DateEnrollment extends DateEnrollmentElement {
 			(
 				$this['eDateCertificateFound']->notEmpty() or
 				$this['closingRequired'] or
-				$this->isReplayAwaited($eDate)
+				$this->isReplayAwaited($eDate) or
+				$this->isViveaAwaited($eDate)
 			)
 		);
 
@@ -875,6 +976,74 @@ class DateEnrollment extends DateEnrollmentElement {
 	}
 
 	/**
+	 * Le jour dont la personne lit la feuille, la veille et le jour d'une séance où sa place est confirmée
+	 * (`Date::getDayNear()`). NULL le reste du temps.
+	 */
+	public function getDayNear(): ?string {
+
+		$this->expects(['status', 'date' => ['status']]);
+
+		if(
+			$this['status'] !== DateEnrollment::CONFIRMED or
+			$this['date']['status'] !== Date::PLANNED
+		) {
+			return NULL;
+		}
+
+		return $this['date']->getDayNear();
+
+	}
+
+	/**
+	 * Une demi-journée manquée attend la personne en tête de Mes formations, `SIGNING_REMIND_DAYS` jours après la
+	 * fin de la date. Elle se signe encore ensuite : seule l'équipe clôt l'émargement, et rien ne le fait à sa place.
+	 */
+	public function isSigningReminded(): bool {
+
+		$this->expects(['signingTodo', 'date' => ['endAt']]);
+
+		return (
+			$this['signingTodo'] !== [] and
+			$this['date']['endAt'] >= date('Y-m-d H:i:s', strtotime(\Clock::datetime().' - '.self::SIGNING_REMIND_DAYS.' DAY'))
+		);
+
+	}
+
+	/**
+	 * Le replay se retrouve à l'écran une fois reçu par e-mail (`DateCertificateLib::send()`), jamais avant.
+	 */
+	public function hasReplay(): bool {
+
+		$this->expects(['closingMailedAt', 'date' => ['replayUrl']]);
+
+		return (
+			$this['closingMailedAt'] !== NULL and
+			$this['date']['replayUrl'] !== NULL
+		);
+
+	}
+
+	/**
+	 * L'absence d'une personne confirmée, une fois la date finie : elle ne se lit qu'après un appel, qui a
+	 * noté au moins une autre personne présente (`Date::isSurveyToAttended()`). Tant que la date accepte
+	 * une signature, une demi-journée manquée se signe encore : personne n'est absent.
+	 */
+	public function isAbsent(): bool {
+
+		$this->expects(['status', 'date' => ['status']]);
+
+		return (
+			$this['status'] === DateEnrollment::CONFIRMED and
+			$this['date']['status'] === Date::PLANNED and
+			$this['date']->isPast() and
+			$this['date']->acceptSign() === FALSE and
+			$this['date']->isSurveyToAttended() and
+			$this->isAttended() === FALSE
+		);
+
+	}
+
+	/**
 	 * Les heures de la personne présente : celles que l'équipe a corrigées, sinon la durée de la date,
 	 * qui suit donc une durée changée après le pointage.
 	 */
@@ -912,6 +1081,37 @@ class DateEnrollment extends DateEnrollmentElement {
 	}
 
 	/**
+	 * La ligne a perdu l'identité de la personne (`DateEnrollmentLib::anonymize()`) : la marque posée par
+	 * l'anonymisation, et non l'absence de nom, qui ne dit pas pourquoi le nom manque.
+	 */
+	public function isAnonymized(): bool {
+
+		$this->expects(['anonymizedAt']);
+
+		return ($this['anonymizedAt'] !== NULL);
+
+	}
+
+	/**
+	 * Ni compte ni nom saisi : il ne reste personne à nommer, ce que laisse l'anonymisation. L'affichage du
+	 * nom juge ce qui le donne et non `isAnonymized()` : c'est l'absence du compte et de la saisie qui le
+	 * laisse sans nom, et `lastName` ne se lit que sans compte.
+	 */
+	public function isNameless(): bool {
+
+		$this->expects(['user']);
+
+		if($this['user']->notEmpty()) {
+			return FALSE;
+		}
+
+		$this->expects(['lastName']);
+
+		return ($this['lastName'] === NULL);
+
+	}
+
+	/**
 	 * Le compte d'abord, la saisie de la page publique sinon : une ligne rattachée garde sa saisie,
 	 * mais c'est le compte que la personne tient à jour. Échappé, comme `User::getName()`.
 	 */
@@ -921,6 +1121,10 @@ class DateEnrollment extends DateEnrollmentElement {
 
 		if($this['user']->notEmpty()) {
 			return $this['user']->getName();
+		}
+
+		if($this->isNameless()) {
+			return s("Inscription anonymisée");
 		}
 
 		return encode($this['firstName']).' '.encode($this['lastName']);
@@ -939,11 +1143,18 @@ class DateEnrollment extends DateEnrollmentElement {
 
 	}
 
+	/**
+	 * Vide sur une ligne anonymisée, qui n'a plus de nom : un tri ou un export la range sans nom.
+	 */
 	public function getLastName(): string {
 
 		$this->expects(['user', 'lastName']);
 
-		return $this['user']->notEmpty() ? $this['user']['lastName'] : $this['lastName'];
+		if($this['user']->notEmpty()) {
+			return $this['user']['lastName'];
+		}
+
+		return $this->isNameless() ? '' : $this['lastName'];
 
 	}
 
@@ -1187,6 +1398,21 @@ class DateEnrollment extends DateEnrollmentElement {
 
 			});
 
+		// Le diagnostic que l'équipe rattache à l'inscription (`dateEnrollment:doAttachDiagnostic`) : un
+		// autre diagnostic du compte pour le réseau de la formation (`DiagnosticLib::getByEnrollment()`).
+		// L'identifiant posté ne désigne ni le diagnostic d'un autre compte, ni celui d'un autre réseau. À
+		// cette étape, `$this['diagnostic']` est encore celui que l'inscription garde : `set` suit `afterCheck`.
+		$l->property('diagnostic')
+			->addAfterCheck('attach', function(Diagnostic $eDiagnostic): bool {
+
+				return (
+					$eDiagnostic->notEmpty() and
+					$this['diagnostic']->is($eDiagnostic) === FALSE and
+					DiagnosticLib::getByEnrollment($this)->find(fn(Diagnostic $eDiagnosticPerson) => $eDiagnosticPerson->is($eDiagnostic))->notEmpty()
+				);
+
+			});
+
 		self::propertiesPersonal($l);
 
 	}
@@ -1223,6 +1449,9 @@ class DateEnrollment extends DateEnrollmentElement {
 
 		$l->property('deliveryAddress')
 			->addAfterCheck('empty', function(mixed $value, \PropertyList $l): bool {
+
+				// Une partie refusée n'est pas posée : son refus suffit, l'adresse n'est pas incomplète pour autant.
+				$l->skipIfInvalid(['deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity']);
 
 				if(($l->for !== DateEnrollment::BUILD_PERSONAL and ($this->getPersonalAsked()['deliveryAddress'] ?? FALSE)) === FALSE) {
 					return TRUE;
@@ -1309,6 +1538,26 @@ class DateEnrollment extends DateEnrollmentElement {
 		}
 
 		return ['phone' => FALSE, 'trainee' => TRUE] + ($this->isProfessional() ? ['deliveryAddress' => TRUE] : []);
+
+	}
+
+	/**
+	 * Les champs personnels que le compte, ou sa dernière inscription pour le statut professionnel,
+	 * remplit déjà : le formulaire les montre en résumé au lieu de les redemander
+	 * (`DateEnrollmentUi::getKnown()`). L'adresse n'y est pas, celle du siège d'une structure la
+	 * préremplit et la personne la relit.
+	 *
+	 * @return string[]
+	 */
+	public function getPersonalKnown(): array {
+
+		$this->expects(['user', 'phone', 'trainee', 'birthDate', 'sex']);
+
+		if($this['user']->empty()) {
+			return [];
+		}
+
+		return array_values(array_filter(['phone', 'trainee', 'birthDate', 'sex'], fn(string $property) => $this[$property] !== NULL));
 
 	}
 
@@ -1514,7 +1763,7 @@ class DateEnrollment extends DateEnrollmentElement {
 
 	/**
 	 * La personne a une place confirmée à une visio à venir et n'a pas reçu le lien : elle lit qu'il
-	 * lui sera envoyé.
+	 * lui sera envoyé avant la séance, tant qu'une séance en visio n'a pas commencé.
 	 */
 	public function isLinkAwaited(): bool {
 
@@ -1523,7 +1772,8 @@ class DateEnrollment extends DateEnrollmentElement {
 		return (
 			$this['status'] === DateEnrollment::CONFIRMED and
 			$this['linkMailedAt'] === NULL and
-			$this['date']->isLinkOpen()
+			$this['date']->isLinkOpen() and
+			$this['date']->isRemoteAhead()
 		);
 
 	}
@@ -1607,6 +1857,10 @@ class DateEnrollment extends DateEnrollmentElement {
 	 * Ce que la personne réglera directement avec l'organisme, hors de Ouvretaferme : un montant non
 	 * nul, sur une date qui ne fait pas payer en ligne, pour une personne que VIVEA ne finance pas.
 	 * NULL quand il n'y a rien à dire.
+	 *
+	 * Une place qui doit son propre prix, ou qui l'a payé, garde son paiement en ligne quand la date
+	 * cesse de faire payer : la personne partie payer à ce moment-là n'empêche pas le réglage de
+	 * changer (`DateEnrollmentLib::existsPricedByDate()`).
 	 */
 	public function getPriceOffline(): ?float {
 
@@ -1614,7 +1868,9 @@ class DateEnrollment extends DateEnrollmentElement {
 
 		if(
 			$this['date']['offer'] === Date::TRAINEE or
-			$this['vivea'] === DateEnrollment::FARMER
+			$this['vivea'] === DateEnrollment::FARMER or
+			$this->isDue() or
+			$this->isPaid()
 		) {
 			return NULL;
 		}
@@ -1640,18 +1896,53 @@ class DateEnrollment extends DateEnrollmentElement {
 	}
 
 	/**
-	 * L'attestation MSA se demande sur un blocage qui l'attend, à une personne qui a encore une
-	 * adresse. Le délai retient un double clic ou un second envoi trop proche, pas un droit.
+	 * Le financement de la place appelle un regard : non finançable, à vérifier, bloqué, au plafond, ou une
+	 * identité à compléter. Une personne finançable sans rien de tout cela est le cas courant, et la liste
+	 * des inscrits n'en dit rien.
 	 */
-	public function acceptMailAttestation(): bool {
+	public function isViveaUnusual(): bool {
 
-		$this->expects(['viveaBlock', 'viveaAttestationMailedAt']);
+		$this->expects(['vivea', 'viveaUnsure', 'viveaBlock', 'viveaCapped']);
+
+		return (
+			$this['vivea'] !== NULL and
+			(
+				$this['vivea'] === DateEnrollment::PUBLIC or
+				$this['viveaUnsure'] or
+				$this['viveaBlock'] !== NULL or
+				$this['viveaCapped'] or
+				($this->isViveaFarmer() and $this->getPersonalMissing() !== [])
+			)
+		);
+
+	}
+
+	/**
+	 * L'attestation MSA se demande sur un blocage qui l'attend, à une personne qui a encore une adresse.
+	 */
+	public function acceptViveaAttestation(): bool {
+
+		$this->expects(['viveaBlock']);
 
 		return (
 			$this->acceptUpdateVivea() and
 			$this->isViveaFarmer() and
 			$this['viveaBlock'] === DateEnrollment::ATTESTATION and
-			$this->getEmail() !== NULL and
+			$this->getEmail() !== NULL
+		);
+
+	}
+
+	/**
+	 * La demande se propose une fois le délai passé, qui retient un double clic ou un second envoi trop
+	 * proche. Un envoi le lit dans `DateEnrollmentLib::mailAttestation()`, qui en donne la raison.
+	 */
+	public function acceptMailAttestation(): bool {
+
+		$this->expects(['viveaAttestationMailedAt']);
+
+		return (
+			$this->acceptViveaAttestation() and
 			(
 				$this['viveaAttestationMailedAt'] === NULL or
 				$this['viveaAttestationMailedAt'] <= date('Y-m-d H:i:s', \Clock::shift(LearningSetting::VIVEA_ATTESTATION_FROM))

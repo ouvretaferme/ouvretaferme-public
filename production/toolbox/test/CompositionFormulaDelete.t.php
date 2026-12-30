@@ -70,6 +70,33 @@ class CompositionFormulaDeleteTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * « Ajouter une taille » avec une base choisie et un prix refusé : le prix n'est pas posé, son refus
+	 * suffit, et l'étape `cheaper` de la base ne se joue pas sans lui.
+	 */
+	public function testRefusedPriceIsRefusedNotThrown(): void {
+
+		$eCompositionPlan = $this->createPlan([16.0]);
+
+		if($this->assertDecorPresent($eCompositionPlan->notEmpty(), 'F1 sans plan de paniers') === FALSE) {
+			return;
+		}
+
+		$eCompositionFormulaBase = $this->getFormulas($eCompositionPlan)[0];
+
+		$eCompositionFormula = new CompositionFormula([
+			'id' => NULL,
+			'plan' => $eCompositionPlan,
+			'base' => new CompositionFormula(),
+		]);
+
+		$fw = new \FailWatch();
+		$eCompositionFormula->build(['name', 'price', 'baskets', 'base'], ['name' => 'Grand panier', 'price' => '', 'baskets' => '10', 'base' => $eCompositionFormulaBase['id']], new \PropertyList('create'));
+
+		$this->assertEquals(['CompositionFormula::price.check'], array_column($fw->get(), 1), 'le prix vide se refuse seul');
+
+	}
+
+	/**
 	 * Deux onglets suppriment chacun l'une des deux dernières tailles, et tous deux ont lu
 	 * `acceptDelete()` avant d'envoyer. La seconde suppression arrive sur un plan où sa taille est
 	 * seule : le compte refait sous verrou la refuse. Les deux requêtes sont jouées l'une après

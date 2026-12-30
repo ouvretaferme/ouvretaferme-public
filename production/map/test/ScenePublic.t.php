@@ -16,7 +16,7 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
  *    série, et les parts d'une série font 1 ;
  * 4. un jeton inconnu, mal formé ou refermé, une structure close et un plan sans parcelle tracée rendent le même écran ;
  * 5. le modèle importé se sert sous le jeton pour un envoi de la structure seulement, et plus du tout la page refermée ;
- * 6. la scène s'ouvre à la semaine du jour pour l'année en cours, et au début de toute autre saison : le 1er janvier quand sa
+ * 6. la scène s'ouvre au jour même pour l'année en cours, et au début de toute autre saison : le 1er janvier quand sa
  *    semaine 1 le porte, sinon le lundi de cette semaine (`SceneLib::getWeekOpen()`, `getDayOpen()`), règle que la page publique
  *    partage avec /plan-3d et /series-3d.
  *
@@ -198,7 +198,7 @@ class ScenePublicTest extends \series\SeriesFixtureTest {
 
 	public function testContent(): void {
 
-		if($this->requirePlan() === FALSE) {
+		if($this->requirePlan() === FALSE or $this->requirePlantShared('courge') === FALSE or $this->requirePlantShared('laitue') === FALSE) {
 			return;
 		}
 
@@ -210,6 +210,22 @@ class ScenePublicTest extends \series\SeriesFixtureTest {
 		$this->createSlice($eCultivation, $this->createVariety($ePlant));
 
 		$eCultivationOther = $this->createCultivation($eSeriesOther, $this->createPlant());
+
+		$ePlantSquash = $this->createPlantSquash();
+
+		$eVarietySquash = $this->createVariety($ePlantSquash, name: 'Butternut de Anatole', tags: ['butternut']);
+
+		$eCultivationSquash = $this->createCultivation($eSeriesOther, $ePlantSquash);
+		$this->createSlice($eCultivationSquash, $eVarietySquash);
+
+		// Une variété dont la structure n'a coché aucun tag : seul le référentiel dit sa sorte
+		$eVarietyReference = $this->createVarietyShared($this->getPlantShared('courge'), ['butternut']);
+		$eCultivationReference = $this->createCultivation($this->createSeriesPlaced('Série de courges'), $ePlantSquash);
+		$this->createSlice($eCultivationReference, $this->createVariety($ePlantSquash, $eVarietyReference));
+
+		$ePlantLettuce = $this->createPlantLettuce();
+		$eCultivationLettuce = $this->createCultivation($this->createSeriesPlaced('Série de laitues'), $ePlantLettuce);
+		$this->createSlice($eCultivationLettuce, $this->createVariety($ePlantLettuce, $this->createVarietyShared($this->getPlantShared('laitue'), ['batavia', 'rouge'])));
 
 		$date = \Clock::year().'-06-10';
 
@@ -248,9 +264,21 @@ class ScenePublicTest extends \series\SeriesFixtureTest {
 			$this->assertEquals([], array_merge(...array_column($series['cultivations'], 'varieties')), 'aucune variété sur une culture');
 		}
 
-		$plants = fn(array $scene) => array_merge(...array_map(fn(array $series) => array_column($series['cultivations'], 'plant'), $scene['series']));
+		// Par culture : deux cultures sans date d'une même série sortent dans un ordre que rien ne fixe
+		$getByCultivation = function(array $scene, string $key): array {
+			$values = array_column(array_merge(...array_column($scene['series'], 'cultivations')), $key, 'id');
+			ksort($values);
+			return $values;
+		};
 
-		$this->assertEquals($plants($sceneMember), $plants($scene), 'l\'espèce reste, la scène l\'écrit sur la planche');
+		$this->assertEquals($getByCultivation($sceneMember, 'plant'), $getByCultivation($scene, 'plant'), 'l\'espèce reste, la scène l\'écrit sur la planche');
+		$this->assertEquals($getByCultivation($sceneMember, 'kind'), $getByCultivation($scene, 'kind'), 'la sorte d\'une courge ou d\'une salade reste, la scène en tire son modèle');
+		$this->assertEquals($getByCultivation($sceneMember, 'plantCycle'), $getByCultivation($scene, 'plantCycle'), 'le cycle de l\'espèce reste, la scène y lit si la récolte vide la place');
+		$this->assertEquals('butternut', $getByCultivation($scene, 'kind')[$eCultivationSquash['id']], 'la courge dont la variété porte le tag « Butternut » sort en butternut');
+		$this->assertFalse(str_contains(json_encode($scene), 'Butternut de Anatole'), 'le nom de cette variété n\'est nulle part dans la page');
+		$this->assertEquals('butternut', $getByCultivation($scene, 'kind')[$eCultivationReference['id']], 'celle dont la variété de référence le porte aussi');
+		$this->assertEquals('laitue-batavia~batavia-rouge', $getByCultivation($scene, 'kind')[$eCultivationLettuce['id']], 'la laitue que le référentiel dit « Batavia » et « Rouge » sort en batavia rouge');
+		$this->assertEquals([], array_intersect(['tags', 'reference'], array_merge(...array_map(array_keys(...), array_merge(...array_column($scene['series'], 'cultivations'))))), 'ni les tags ni la référence d\'une variété ne sont dans la page');
 
 		$this->assertTrue(count($scene['actions']) > 0, 'les interventions des récoltes sont dans la scène');
 		$this->assertEquals([NULL], array_values(array_unique(array_column($scene['actions'], 'name'), SORT_REGULAR)), 'aucun nom d\'intervention');
@@ -319,7 +347,29 @@ class ScenePublicTest extends \series\SeriesFixtureTest {
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
 		$this->assertEquals([], $data->scene['team'], 'sans l\'équipe');
+		$this->assertEquals(['map'], array_keys($data->bake['pairs']), 'avec l\'adresse des bêtes du paysage, que la page publique peut allumer');
+
+		$dataMember = new \stdClass();
+		$this->asConnected($this->eStructure, fn() => SceneLib::load($dataMember, $this->eStructure, $data->season));
+
+		$this->assertEquals($data->bake, $dataMember->bake, 'la même que celle que reçoit le plan du membre');
 		$this->assertEquals($this->eStructure['id'], $data->eStructure['id'], 'de la structure du jeton');
+
+		// Le partage passait avant les calques, à l'inverse du plan du membre
+		foreach([TRUE, FALSE] as $landscape) {
+
+			$html = new ScenePublicUi()->get($data->eStructure, $data->eConfiguration, ['landscape' => $landscape] + $data->scene, $data->bake, $data->week, $data->day, $data->weeks);
+			preg_match_all('/data-scene-public-layers="true"|MapScenePublic\.share|data-scene-fullscreen="true"/', $html, $buttons);
+
+			$this->assertEquals([...($landscape ? ['data-scene-public-layers="true"'] : []), 'MapScenePublic.share', 'data-scene-fullscreen="true"'], $buttons[0], 'les boutons se suivent dans l\'ordre calques, partage, plein écran');
+
+			// Sans paysage lu à l'IGN, le visiteur n'a rien à éteindre
+			preg_match_all('/ data-scene-landscape="true" data-structure="(\d+)" data-user="" data-url="[^"]+\/3d\/'.preg_quote($token, '/').'\/paysage">/', $html, $rows);
+			$this->assertEquals($landscape ? [(string)$this->eStructure['id']] : [], $rows[1], 'la ligne « Paysage » et l\'adresse du paysage, seulement avec ses tuiles');
+
+		}
+
+		$this->assertEquals(0, preg_match('/plan-3d|data-scene-season-(step|item)/', $html), 'la frise du visiteur ne mène à aucune autre saison');
 
 		MapSetting::$scenePublicEnabled = fn(\structure\Structure $eStructure): bool => FALSE;
 		$this->assertEquals(':closed', $this->describe($this->visit($token)), 'drapeau fermé, l\'écran fermé');
@@ -342,13 +392,14 @@ class ScenePublicTest extends \series\SeriesFixtureTest {
 
 		// [horloge, saison, semaine, jour du lundi (0) au dimanche (6), ce que le cas éprouve]
 		$cases = [
-			['2026-10-25 10:00:00', 2026, 43, 0, 'l\'année en cours s\'ouvre au lundi de la semaine du jour'],
+			['2026-10-25 10:00:00', 2026, 43, 6, 'l\'année en cours s\'ouvre au jour même, un dimanche'],
 			['2026-10-25 10:00:00', 2025, 1, 2, 'une saison passée s\'ouvre au 1er janvier, un mercredi de sa semaine 1'],
 			['2027-03-10 10:00:00', 2026, 1, 3, 'une saison passée s\'ouvre au 1er janvier, un jeudi de sa semaine 1'],
 			['2026-10-25 10:00:00', 2024, 1, 0, 'un 1er janvier qui est un lundi ouvre le lundi de la semaine 1'],
 			['2026-10-25 10:00:00', 2027, 1, 0, 'un 1er janvier un vendredi est dans la semaine 53 d\'avant : la saison à venir s\'ouvre au lundi 4 janvier'],
 			['2026-10-25 10:00:00', 2028, 1, 0, 'un 1er janvier un samedi, de même au lundi 3 janvier'],
-			['2026-12-31 10:00:00', 2026, 53, 0, 'le 31 décembre d\'une année à 53 semaines ouvre l\'année en cours à sa dernière semaine'],
+			['2026-12-31 10:00:00', 2026, 53, 3, 'le 31 décembre d\'une année à 53 semaines ouvre l\'année en cours au jeudi de sa dernière semaine'],
+			['2025-12-30 10:00:00', 2025, 52, 6, 'le 30 décembre, dans la première semaine de l\'année d\'après, ouvre l\'année en cours à son dernier jour'],
 			['2027-01-02 10:00:00', 2027, 1, 0, 'le 2 janvier, dans la dernière semaine de l\'année d\'avant, ouvre l\'année en cours à son bord'],
 		];
 
@@ -360,7 +411,7 @@ class ScenePublicTest extends \series\SeriesFixtureTest {
 
 		}
 
-		$this->setClock(\Clock::year().'-06-15 10:00:00');
+		$this->setClock(\Clock::year().'-06-17 10:00:00');
 
 		if($this->requirePlan() === FALSE) {
 			return;
@@ -371,7 +422,7 @@ class ScenePublicTest extends \series\SeriesFixtureTest {
 
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->visit($eConfiguration['sceneToken']));
 
-		$this->assertEquals([(int)\Clock::format('W'), 0], [$data->week, $data->day], 'la page publique s\'ouvre par la même règle');
+		$this->assertEquals([(int)\Clock::format('W'), (int)\Clock::format('N') - 1], [$data->week, $data->day], 'la page publique s\'ouvre par la même règle');
 
 	}
 

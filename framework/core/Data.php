@@ -355,7 +355,7 @@ class Collection extends ArrayIterator {
 		foreach($this as $key => $entry) {
 
 			if($this->depth > 1) {
-				$entry->addColumn($property, $value);
+				$entry->setColumn($property, $value);
 			} else {
 
 				if(is_closure($value)) {
@@ -626,54 +626,26 @@ class Collection extends ArrayIterator {
 	 *
 	 * @return bool TRUE if elements have been removed, FALSE otherwise
 	 */
-	public function cut(int $number, int $depth = 1): bool {
+	public function cut(int $number): bool {
 
-		$cut = FALSE;
-		$this->recursiveCut($this, $number, $depth, $cut);
-
-		return $cut;
-
-	}
-
-	protected function recursiveCut(\Collection $c, int &$number, int $depth, bool &$cut): void {
-
-		if($depth > 1) {
-			foreach($c as $offset => $newC) {
-				if($number === 0) {
-					$c->offsetUnset($offset);
-					$cut = TRUE;
-				} else {
-					$this->recursiveCut($newC, $number, $depth - 1, $cut);
-				}
-			}
-			return;
+		if($this->count() <= $number) {
+			return FALSE;
 		}
 
-		if($c->count() <= $number) {
-			$number .= $c->count();
-			return;
+		foreach(array_slice($this->getKeys(), $number) as $key) {
+			$this->offsetUnset($key);
 		}
 
-		for($c->rewind(); $c->valid(); ) {
-
-			if($number === 0) {
-				$c->offsetUnset($c->key());
-				$cut = TRUE;
-			} else {
-				$number--;
-				$c->next();
-			}
-
-		}
+		return TRUE;
 
 	}
 
 	/**
 	 * Apply a closure to each element of the collection
 	 *
-	 * @param callable $closure
+	 * @param Closure $closure
 	 */
-	public function map(callable $closure, int $depth = 1): Collection {
+	public function map(Closure $closure, int $depth = 1): Collection {
 
 		$this->recursiveMap($this, $closure, $depth);
 
@@ -681,7 +653,7 @@ class Collection extends ArrayIterator {
 
 	}
 
-	protected function recursiveMap(\Collection $c, callable $closure, int $depth): void {
+	protected function recursiveMap(\Collection $c, Closure $closure, int $depth): void {
 
 		if($depth > 1) {
 			foreach($c as $newC) {
@@ -699,9 +671,9 @@ class Collection extends ArrayIterator {
 	/**
 	 * Apply a closure to each element of the collection
 	 *
-	 * @param callable $closure
+	 * @param Closure|null $callback
 	 */
-	public function expects(array $keys, ?callable $callback = NULL): Collection {
+	public function expects(array $keys, ?Closure $callback = NULL): Collection {
 
 		return $this->map(function(Element $e) use($keys, $callback) {
 			$e->expects($keys, $callback);
@@ -1036,7 +1008,10 @@ class Collection extends ArrayIterator {
 	}
 
 	/*
-	 * Sort the collection using a property
+	 * Trie la collection sur une ou plusieurs propriétés, les textes dans l'ordre du dictionnaire.
+	 *
+	 * `binary: TRUE` compare les textes à l'octet. Un ordre signé, archivé, exporté dans une forme fixe ou comparé d'un
+	 * passage à l'autre en a besoin, parce que le dictionnaire suit la version d'ICU.
 	 */
 	public function sort(Closure|array|string $properties, bool $binary = FALSE, bool $natural = FALSE, int $depth = 1): Collection {
 
@@ -1134,11 +1109,8 @@ class Collection extends ArrayIterator {
 					$compare = fn($value1, $value2) => strcmp($value1, $value2);
 				}
 			} else {
-				if($natural) {
-					$compare = fn($value1, $value2) => L::getCollator(TRUE)->compare($value1, $value2);
-				} else {
-					$compare = fn($value1, $value2) => strcmp($value1, $value2);
-				}
+				$collator = L::getCollator($natural);
+				$compare = fn($value1, $value2) => (int)$collator->compare($value1, $value2);
 			}
 
 			$callback = function($eElement1, $eElement2) use($order, $compare) {
@@ -1179,7 +1151,16 @@ class Collection extends ArrayIterator {
 						} else if($value2 === NULL) {
 							return 1 * $mul;
 						} else if(is_string($value1)) {
-							return $compare($value1, $value2) * $mul;
+
+							$result = $compare($value1, $value2);
+
+							// Le dictionnaire tient pour égaux un accent composé et décomposé, ou 01 et 1 avec `natural`
+							if($result === 0) {
+								continue;
+							}
+
+							return $result * $mul;
+
 						} else if(is_scalar($value1)) {
 							return ($value1 < $value2 ? -1 : 1) * $mul;
 						} else if($value1 instanceof Element) {
@@ -1725,7 +1706,7 @@ abstract class Element extends ArrayObject {
 	 * propriété d'exécution que la page pose et que l'appelant n'a pas posée. Chercher qui pose la clé
 	 * avant de régénérer un modèle.
 	 */
-	public function expects(string|array $keys, ?callable $callback = NULL): Element {
+	public function expects(string|array $keys, ?Closure $callback = NULL): Element {
 
 		$lacks = $this->checkExpected($this, (array)$keys);
 
@@ -1885,11 +1866,19 @@ abstract class Element extends ArrayObject {
 
 			$hasModel = $model->hasProperty($property);
 
-			// Un nombre écrit à la française (« 6,5 », « 1 000 ») se réécrit avant la première étape :
-			// celles que properties() déclare jugent alors le nombre que le cast et le contrôle liront.
+			// Un nombre écrit à la française (« 6,5 », « 1 000 ») et un retour à la ligne se réécrivent avant la
+			// première étape : celles que properties() déclare jugent alors la valeur que le cast et le contrôle liront.
 			if($hasModel) {
 				\Filter::normalize($model->getProperty($property), $value);
 			}
+
+			$declared->validateStored($model, $l);
+
+			// La valeur postée, que l'étape `unavailable` compare à celle qui va s'écrire (Property::refuseReplaced()).
+			// L'absence se juge ici : le cast la ramène à la valeur vide du type sur une colonne non nullable. Un texte
+			// vide ou fait d'espaces est une absence, comme pour Property::requiredStep().
+			$isPosted = ($value !== NULL and (is_string($value) === FALSE or str_trim($value) !== ''));
+			$posted = $value;
 
 			// Une valeur qui ne se convertit pas dans le type de la colonne est un refus du schéma : il
 			// porte le nom du contrôle, `propriete.check`, dont le message existe déjà. Sous une clé d'API,
@@ -1957,6 +1946,35 @@ abstract class Element extends ArrayObject {
 
 			};
 
+			$defaultUnavailable = function($value) use($property, $declared, $l, $isPosted, &$posted): bool {
+
+				if($l->origin !== 'api' or $isPosted === FALSE) {
+					return TRUE;
+				}
+
+				if($declared->derived !== NULL) {
+
+					$derived = Property::bindStep($declared->derived, $this);
+					$value = $derived($value, $l);
+
+				}
+
+				if(self::isSamePosted(self::foldText($posted), self::foldText($value))) {
+					return TRUE;
+				}
+
+				if($l->for !== 'update') {
+					return FALSE;
+				}
+
+				// L'élément porte la valeur enregistrée jusqu'à l'étape `set`, comparée telle que le client l'a lue. Une
+				// propriété que la route n'a pas chargée lève : lue à NULL, elle refuserait cette valeur.
+				$this->expects([$property]);
+
+				return self::isSamePosted($posted, $this[$property]);
+
+			};
+
 			$defaultSet = function($value) use($property) {
 				$this[$property] = $value;
 			};
@@ -1973,6 +1991,7 @@ abstract class Element extends ArrayObject {
 				$callbacksSelected[$name] = $callback ?? match($name) {
 					$property.'.cast' => $hasModel ? $defaultCast : $stepCast,
 					$property.'.check' => $defaultCheck,
+					$property.'.unavailable' => $defaultUnavailable,
 					$property.'.set' => $defaultSet,
 					$property.'.end' => $defaultEnd,
 				};
@@ -1996,20 +2015,19 @@ abstract class Element extends ArrayObject {
 
 				};
 
-				// Une closure d'une déclaration statique n'a pas de $this : on le lui donne ici, par bind()
-				// et non call(), qui ne passe pas la référence de $value. Elle GARDE sa propre portée de
-				// classe : un `self::` écrit dans un Lib doit rester le Lib, et la porter sur l'élément
-				// rendait « Call to undefined method ». Une closure déjà liée (héritée d'un build()
-				// d'instance) n'est pas touchée.
-				$reflection = new ReflectionFunction($callback);
+				$callback = Property::bindStep($callback, $this);
 
-				if($reflection->getClosureThis() === NULL) {
-					$callback = Closure::bind($callback, $this, $reflection->getClosureScopeClass()?->getName() ?? 'static') ?? $callback;
-				}
+				// Le refus d'une étape nommée par Property::acceptStored() tombe sur la valeur enregistrée
+				$isStoredAccepted = fn(mixed $value): bool => (
+					$declared->storedSteps !== NULL and
+					in_array(explode('.', $name)[1], $declared->storedSteps, TRUE) and
+					$l->isStored($declared, $declared->storedDependencies) and
+					ModuleApi::isSameValue($value, $posted, NULL)
+				);
 
 				try {
 
-					if($callback($value, $l, $wrapper) === FALSE) {
+					if($callback($value, $l, $wrapper) === FALSE and $isStoredAccepted($value) === FALSE) {
 						if($l->hasStop($property)) {
 							throw new BuildElementError();
 						} else {
@@ -2023,10 +2041,15 @@ abstract class Element extends ArrayObject {
 					break;
 				} catch(PropertySuccess) {
 				} catch(FailException $e) {
-					$l->addInvalid($property, $e->getMessage());
-					Fail::log($e, wrapper: $wrapper);
-					$success = FALSE;
-					break;
+
+					// Accepté, le refus laisse la suite s'exécuter, comme celui par FALSE : la valeur se rétablit plus bas
+					if($isStoredAccepted($value) === FALSE) {
+						$l->addInvalid($property, $e->getMessage());
+						Fail::log($e, wrapper: $wrapper);
+						$success = FALSE;
+						break;
+					}
+
 				} catch(BuildPropertyError) {
 					$l->addInvalid($property, $this->getModule().'::'.$name);
 					$onError();
@@ -2037,6 +2060,20 @@ abstract class Element extends ArrayObject {
 					return;
 				}
 
+				// Copiée, une étape pouvant modifier sur place l'objet qu'elle reçoit (Set::value())
+				if(($declared->unavailable or $declared->storedSteps !== NULL) and $name === $property.'.cast') {
+					$posted = is_object($value) ? clone $value : $value;
+				}
+
+				// Avant l'étape suivante, qui juge ainsi la valeur enregistrée (Property::keepStored())
+				if(
+					$declared->keptSteps !== NULL and
+					in_array(explode('.', $name)[1], $declared->keptSteps, TRUE) and
+					$l->isStored($declared, $declared->keptDependencies)
+				) {
+					$value = $l->getStored($property);
+				}
+
 			}
 
 			if($success) {
@@ -2044,6 +2081,44 @@ abstract class Element extends ArrayObject {
 			}
 
 		}
+
+	}
+
+	// Un texte sans sa casse, ses espaces, le caractère nul ni les contrôles de sens d'écriture : la construction qui met
+	// un nom en capitales ou le nettoie le réécrit, elle ne le remplace pas. Une liste plutôt que `\p{Cf}`, qui compte
+	// aussi le liant d'un emoji composé et des signes arabes : les perdre se voit.
+	private static function foldText(mixed $value): mixed {
+		return is_string($value) ? mb_strtolower(preg_replace('/[\s\x{0}\x{200B}\x{2060}\x{FEFF}\x{202A}-\x{202E}\x{2066}-\x{2069}]+/u', '', $value)) : $value;
+	}
+
+	/**
+	 * La valeur postée est-elle celle-ci, pour un client qui la relit ? Une clé nulle et une clé absente
+	 * d'un objet se valent, comme un nombre et le texte qui l'écrit dans un tableau : ces écarts
+	 * s'effacent ici, le reste se compare par ModuleApi::isSameValue().
+	 */
+	private static function isSamePosted(mixed $posted, mixed $value): bool {
+
+		if(is_array($posted) and is_array($value)) {
+
+			$isKept = fn(mixed $item, int|string $key): bool => ($item !== NULL or is_int($key));
+
+			$posted = array_filter($posted, $isKept, ARRAY_FILTER_USE_BOTH);
+			$value = array_filter($value, $isKept, ARRAY_FILTER_USE_BOTH);
+
+			// Le cast convertit une colonne, pas ce que porte un tableau
+			foreach($posted as $key => $item) {
+
+				$itemValue = $value[$key] ?? NULL;
+
+				if(is_numeric($item) and (is_int($itemValue) or is_float($itemValue))) {
+					$posted[$key] = (float)$item;
+				}
+
+			}
+
+		}
+
+		return ModuleApi::isSameValue($posted, $value);
 
 	}
 
@@ -2243,6 +2318,18 @@ class Property {
 	public ?Closure $end = NULL;
 	public ?Closure $required = NULL;
 
+	// Posés par refuseReplaced()
+	public bool $unavailable = FALSE;
+	public ?Closure $derived = NULL;
+
+	// Posés par acceptStored()
+	public ?array $storedSteps = NULL;
+	public array $storedDependencies = [];
+
+	// Posés par keepStored()
+	public ?array $keptSteps = NULL;
+	public array $keptDependencies = [];
+
 	public array $beforeCast = [];
 	public array $afterCast = [];
 	public array $afterCheck = [];
@@ -2295,6 +2382,24 @@ class Property {
 
 	}
 
+	/**
+	 * Donne l'élément à une étape écrite dans un properties() statique, qui n'a pas de $this. Par bindTo()
+	 * et non call(), qui ne passe pas la référence de $value. L'étape garde sa portée de classe : un
+	 * `self::` écrit dans un Lib reste ce Lib. Une étape déjà liée garde son $this, et une étape statique
+	 * (`XxxLib::derive(...)`) n'en reçoit pas.
+	 */
+	public static function bindStep(Closure $step, Element $e): Closure {
+
+		$reflection = new ReflectionFunction($step);
+
+		if($reflection->getClosureThis() !== NULL or $reflection->isStatic()) {
+			return $step;
+		}
+
+		return $step->bindTo($e);
+
+	}
+
 	// Écrite dans une méthode statique pour naitre sans $this : build() la lie alors à l'élément comme
 	// toute étape, et $when, déclarée dans un properties() statique, reçoit le même élément
 	private static function requiredStep(?Closure $when): Closure {
@@ -2303,7 +2408,7 @@ class Property {
 
 			if($when !== NULL) {
 
-				$whenBound = new ReflectionFunction($when)->getClosureThis() === NULL ? $when->bindTo($this) : $when;
+				$whenBound = self::bindStep($when, $this);
 
 				if($whenBound($l) === FALSE) {
 					return TRUE;
@@ -2317,6 +2422,135 @@ class Property {
 			);
 
 		};
+
+	}
+
+	/**
+	 * Refuse sous `propriete.unavailable`, sous une clé d'API seulement, une valeur postée que la
+	 * construction a remplacée : la route répondrait 2xx, et le client relirait une valeur qu'il n'a
+	 * pas envoyée. L'écran n'est pas jugé, il ne montre pas ces champs ou les remplit lui-même.
+	 *
+	 * Une valeur nulle ou vide passe, un corps complet portant chaque clé de la route. Les autres passent
+	 * quand elles valent celle qui va s'écrire, à la casse, aux espaces et aux caractères invisibles
+	 * près, ou, en modification, celle qui est enregistrée, pour qu'un élément relu se réécrive tel quel.
+	 *
+	 * $derived rend, dans le type de la propriété, la valeur qui s'écrira quand un Lib la déduit après
+	 * la construction, qui n'y a alors rien remplacé : `fn(?string $name, \PropertyList $l) => …`.
+	 *
+	 * La valeur postée se relève juste après l'emplacement du cast. Un remplacement fait dans
+	 * addBeforeCast() ou replaceCast() passe donc pour la valeur postée, et celui de replaceSet() vient
+	 * après l'étape : elle n'en voit aucun.
+	 *
+	 * Une propriété `editor` ne se déclare pas en l'état : le cast réécrit un HTML ancien, et un élément
+	 * relu serait refusé. Une propriété qui s'écrit sans se lire ne se déclare pas non plus : la réponse
+	 * dirait si la valeur envoyée est celle de la base.
+	 */
+	public function refuseReplaced(?Closure $derived = NULL): self {
+
+		$this->accept('unavailable');
+		$this->unavailable = TRUE;
+		$this->derived = $derived;
+
+		return $this;
+
+	}
+
+	/**
+	 * Admet, à une modification par l'API, la valeur enregistrée que ces étapes refuseraient : un client renvoie l'élément
+	 * entier tel qu'il l'a lu, et une règle posée après l'enregistrement de la valeur, ou l'état d'un autre élément,
+	 * rejetterait une modification qui ne la concerne pas (décidé le 2026-12-29). Une valeur changée se juge toujours,
+	 * comme la même valeur dès qu'une des dépendances nommées change dans l'envoi. L'écran n'est pas concerné.
+	 *
+	 * Une étape nommée s'exécute quand même, et seul son refus tombe : la chaine continue comme si elle avait accepté. Une
+	 * étape qui pose quelque chose après son refus ne se nomme donc pas, et un refus qu'elle lève elle-même par `Fail::log()`
+	 * reste. Une valeur qu'une étape a modifiée depuis le cast garde aussi son refus : ce n'est plus la valeur enregistrée.
+	 *
+	 * @param array $steps `required`, `check` et les étapes ajoutées. Le cast et ce qui écrit la valeur ne se dispensent pas.
+	 * @param array $dependencies Les autres propriétés que ces étapes lisent et que le corps peut changer, [] quand il n'y en a pas.
+	 */
+	public function acceptStored(array $steps, array $dependencies): self {
+
+		$this->checkStored('acceptStored', $this->storedSteps, $steps, ['cast', 'unavailable', 'set', 'end']);
+
+		$this->storedSteps = $steps;
+		$this->storedDependencies = $dependencies;
+
+		return $this;
+
+	}
+
+	/**
+	 * Garde, à une modification par l'API, la valeur enregistrée que ces étapes remplaceraient : un client renvoie l'élément
+	 * entier tel qu'il l'a lu, et une valeur recalculée ou vidée changerait sans qu'il y ait touché (décidé le 2026-12-29).
+	 * Une valeur changée suit ses étapes comme avant, et la même valeur aussi dès qu'une des dépendances nommées change dans
+	 * l'envoi. L'écran n'est pas concerné.
+	 *
+	 * Une étape nommée s'exécute quand même, et son refus reste un refus. La valeur se rétablit juste après elle : les étapes
+	 * suivantes jugent la valeur enregistrée, et l'une d'elles, non nommée, peut encore la remplacer. Seule la propriété se
+	 * rétablit : une étape qui en écrit une autre ne se nomme donc pas.
+	 *
+	 * La valeur est celle de l'élément relu sous verrou, et non celle du corps, qui ne la porte pas quand une propriété se
+	 * construit sans être envoyée (`ModuleApi::getStandalonePropertiesUpdate()`, `addBuildOnly`).
+	 *
+	 * @param array $steps Les étapes ajoutées par addBeforeCast(), addAfterCast() ou addAfterCheck().
+	 * @param array $dependencies Les autres propriétés que ces étapes lisent et que le corps peut changer, [] quand il n'y en a pas.
+	 */
+	public function keepStored(array $steps, array $dependencies): self {
+
+		$this->checkStored('keepStored', $this->keptSteps, $steps, ['required', 'cast', 'check', 'unavailable', 'set', 'end']);
+
+		$this->keptSteps = $steps;
+		$this->keptDependencies = $dependencies;
+
+		return $this;
+
+	}
+
+	private function checkStored(string $method, ?array $stepsDeclared, array $steps, array $stepsRefused): void {
+
+		if($stepsDeclared !== NULL) {
+			throw new Exception('Property \''.$this->name.'\': '.$method.'() is declared twice');
+		}
+
+		// `argument`, `raw` et `prepare` ne nomment aucune étape de la chaine, et aucune étape ne peut prendre leur nom
+		if($steps === [] or array_intersect($steps, [...$stepsRefused, 'argument', 'raw', 'prepare']) !== []) {
+			throw new Exception('Property \''.$this->name.'\': '.$method.'() needs steps other than '.implode(', ', array_slice($stepsRefused, 0, -1)).' and '.array_last($stepsRefused));
+		}
+
+	}
+
+	/**
+	 * Une étape ou une dépendance mal nommée laisserait l'étape agir, ou la dépendance ignorée, sans rien dire.
+	 */
+	public function validateStored(ModuleModel $model, PropertyList $l): void {
+
+		$declarations = [
+			'acceptStored' => [$this->storedSteps, $this->storedDependencies],
+			'keepStored' => [$this->keptSteps, $this->keptDependencies]
+		];
+
+		foreach($declarations as $method => [$stepsDeclared, $dependencies]) {
+
+			if($stepsDeclared === NULL) {
+				continue;
+			}
+
+			$steps = array_map(fn(string $step): string => $this->name.'.'.$step, $stepsDeclared);
+			$stepsUnknown = array_diff($steps, array_keys($this->compile($model->hasProperty($this->name))));
+
+			if($stepsUnknown !== []) {
+				throw new Exception('Property \''.$this->name.'\': '.$method.'() names an unknown step ('.implode(', ', $stepsUnknown).')');
+			}
+
+			foreach($dependencies as $dependency) {
+
+				if($model->hasProperty($dependency) === FALSE and $l->getDeclared($dependency) === NULL) {
+					throw new Exception('Property \''.$this->name.'\': '.$method.'() names an unknown dependency ('.$dependency.')');
+				}
+
+			}
+
+		}
 
 	}
 
@@ -2359,7 +2593,8 @@ class Property {
 			isset($this->beforeCast[$name]) or
 			isset($this->afterCast[$name]) or
 			isset($this->afterCheck[$name]) or
-			($name === 'required' and $this->required !== NULL)
+			($name === 'required' and $this->required !== NULL) or
+			($name === 'unavailable' and $this->unavailable)
 		) {
 			throw new Exception('Property \''.$this->name.'\': step \''.$name.'\' is declared twice');
 		}
@@ -2447,6 +2682,11 @@ class Property {
 			$chain[$this->name.'.'.$name] = $callback;
 		}
 
+		// Après toutes les étapes qui peuvent remplacer la valeur
+		if($this->unavailable) {
+			$chain[$this->name.'.unavailable'] = NULL;
+		}
+
 		if($hasModel or $this->set !== NULL) {
 			$chain[$this->name.'.set'] = $this->set;
 		}
@@ -2498,6 +2738,13 @@ class PropertyList extends ArrayIterator {
 	private array $invalidMessages = [];
 	private array $new = [];
 
+	// Les clés du corps qui ne valent pas ce que la lecture rend, posées par Api::convertProperties(). NULL hors d'une
+	// modification par l'API : rien ne s'y dispense
+	private ?array $changed = NULL;
+
+	// L'élément relu sous verrou, avant que le corps ou la construction l'ait touché
+	private ?Element $eStored = NULL;
+
 	public function __construct(
 		public readonly ?string $for = NULL,
 		public readonly ?string $origin = NULL
@@ -2510,6 +2757,42 @@ class PropertyList extends ArrayIterator {
 
 	public function hasProperty(string $property): bool {
 		return in_array($property, $this->properties);
+	}
+
+	public function setChanged(array $properties, Element $eStored): void {
+		$this->changed = $properties;
+		$this->eStored = $eStored;
+	}
+
+	public function hasChanged(): bool {
+		return ($this->changed !== NULL);
+	}
+
+	/**
+	 * Le corps laisse-t-il à leur valeur enregistrée cette propriété et les dépendances `$dependencies` ? Une propriété que le
+	 * corps ne porte pas ne change pas.
+	 */
+	public function isStored(Property $property, array $dependencies): bool {
+
+		return (
+			$this->changed !== NULL and
+			array_intersect([$property->name, ...$dependencies], $this->changed) === []
+		);
+
+	}
+
+	/**
+	 * La valeur enregistrée d'une propriété, copiée quand c'est un objet : une étape peut modifier sur place celui qu'elle
+	 * reçoit. Une propriété que la route n'a pas chargée lève : lue à NULL, elle effacerait la valeur de la base.
+	 */
+	public function getStored(string $property): mixed {
+
+		$this->eStored->expects([$property]);
+
+		$value = $this->eStored[$property];
+
+		return is_object($value) ? clone $value : $value;
+
 	}
 
 	public function setWrapper(Closure $wrapper): PropertyList {
@@ -2619,16 +2902,6 @@ class PropertyList extends ArrayIterator {
 
 	}
 
-	public function skipIfNotInvalid(string|array $properties) {
-
-		$properties = (array)$properties;
-
-		if(array_intersect($properties, $this->invalid) === []) {
-			throw new PropertySkip();
-		}
-
-	}
-
 	public function skipIfInvalid(string|array $properties) {
 
 		$properties = (array)$properties;
@@ -2651,16 +2924,6 @@ class PropertyList extends ArrayIterator {
 
 		$properties = (array)$properties;
 		return array_intersect($properties, $this->new) === $properties;
-
-	}
-
-	public function expectsNew(string|array $properties) {
-
-		$properties = (array)$properties;
-
-		if(array_intersect($properties, $this->new) === []) {
-			throw new BuildPropertyError();
-		}
 
 	}
 
@@ -2908,11 +3171,12 @@ class Search {
 
 		$request = \util\HttpUi::setArgument($url ?? LIME_REQUEST, 'sort', $property.$direction);
 
-		$attributes = ($ajax === NULL) ? '' : ' data-ajax="'.\util\HttpUi::setArgument($ajax, 'sort', $property.$direction).'" data-ajax-method="get"';
+		// L'adresse reprend la requête reçue telle quelle (LIME_REQUEST) : seul encode() empêche un guillemet d'y fermer l'attribut.
+		$attributes = ($ajax === NULL) ? '' : ' '.attr('data-ajax', \util\HttpUi::setArgument($ajax, 'sort', $property.$direction)).' data-ajax-method="get"';
 
 		$h = '<span style="white-space: nowrap">';
 
-			$h .= '<a href="'.$request.'"'.$attributes.' style="white-space: initial">';
+			$h .= '<a '.attr('href', $request).$attributes.' style="white-space: initial">';
 				$h .= $label;
 			$h .= '</a>';
 
@@ -3132,6 +3396,11 @@ class PropertyValidator extends Validator {
 			($this->m->getModule())::fail($name.'.check');
 		}
 
+	}
+
+	#[\Override]
+	public function isBool(): bool {
+		return ($this->m->getProperty($this->property)['cast'] === 'bool');
 	}
 
 }

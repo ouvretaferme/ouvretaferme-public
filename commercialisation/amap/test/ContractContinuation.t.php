@@ -22,7 +22,7 @@ namespace amap;
  *    attend le verrou du contrat ;
  * 7. l'e-mail de la saison ne part qu'une fois, et la copie ne se note annoncée qu'avec au moins un
  *    destinataire ; il ne part qu'à une copie ouverte, à sa publication ou au geste qui la rouvre, et
- *    une copie fermée puis rouverte ne l'envoie pas deux fois ;
+ *    une copie fermée puis rouverte ne l'envoie pas deux fois ; « Publier » dit combien le recevront ;
  * 8. deux souscriptions signées sur l'original : la plus récente est reprise ;
  * 9. l'envoi groupé (`doSubscribeSelection`) reprend chaque copie sur la souscription de l'adhérent,
  *    quel que soit le `renewedFrom` posté ;
@@ -30,15 +30,20 @@ namespace amap;
  * 11. la vente d'un producteur qui n'accueille plus de ligne écarte la copie de ce producteur, et
  *     d'aucun autre, la fiche sans compte retrouvant la sienne chez lui ;
  * 12. la ligne à reprendre annonce le prix et le montant que la carte « En cours », ou le formulaire
- *     d'une commande par date, porteront.
+ *     d'une commande par date, porteront ;
+ * 13. une copie n'est une suite que si elle commence après la dernière date de l'original : sur les
+ *     mêmes dates, c'est un contrat de plus, sans e-mail, sans ligne à reprendre et sans adhérent
+ *     attendu ;
+ * 14. l'adhérent qui n'a rien répondu se relance depuis la copie, sauf quand tous ses produits sont
+ *     désactivés : sa ligne le dit.
  *
  * Aucun e-mail n'atteint personne : les fiches du décor sont en example.org, et `SendLib::send()`
  * rend la main en dev pour une adresse hors de `MailSetting::$devSendOnly`.
  *
  * Décor : celui de `SubscriptionFixtureTest`. L'original est le contrat de la scène, signé par
- * Alice, dont la fiche est reliée au compte que les écrans de l'adhérent connectent. La copie reprend
- * sa période, sur les mêmes distributions. La course de verrou joue sur le décor semé pour elle
- * (`seedRace()`).
+ * Alice, dont la fiche est reliée au compte que les écrans de l'adhérent connectent. La copie couvre
+ * les mêmes distributions, à venir, et l'original recule à la saison passée une fois signé et copié
+ * (`copy()`). La course de verrou joue sur le décor semé pour elle (`seedRace()`).
  *
  * Lancement : dev/test package=amap file=ContractContinuation
  */
@@ -122,12 +127,56 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 		$this->assertTrue($data->cSubscriptionContinued->offsetExists($eContractCopy['id']), 'l\'accueil n\'a pas la ligne à reprendre');
 		$this->assertFalse($data->cContractOpen->offsetExists($eContractCopy['id']), 'la copie à reprendre est aussi proposée dans « À rejoindre »');
 
+		$html = html_entity_decode(new SubscriptionUi()->getContractsNext($eStructureAmap, $data->cSubscriptionContinued), ENT_QUOTES);
+
+		$this->assertTrue(str_contains($html, s("Ne pas reprendre ce contrat ? Vous pourrez encore le signer tant que ses souscriptions sont ouvertes.")), 'un seul contrat à reprendre se décline au pluriel');
+
 		// Reprise, la copie quitte le bloc.
 		$this->assertEquals([\RedirectAction::class, NULL], $this->subscribeCopy($eStructureAmap, $eContractCopy, $eCustomerAlice, $eProduct, $ePoint, $cDistribution), 'Alice ne reprend pas la copie');
 
 		$this->assertEquals([
 			$eContractOtherCopy['id'] => SubscriptionLib::CONTINUATION_EXCLUDED
 		], $this->continuations($this->continued($eCustomerAlice)), 'la copie reprise reste dans le bloc');
+
+	}
+
+	/** La formule d'une copie qui en porte deux par part se nomme « × 2 » partout où elle se reprend, comme sur la fiche du contrat. */
+	public function testTheContinuedFormulaSaysItsQuantity(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomerAlice, , $eContractCopy] = $this->continuationScene();
+
+		// Sans `build()` : le décor veut la quantité de la formule sur la copie seule, pas le formulaire du contrat.
+		ContractProduct::model()
+			->whereContract($eContractCopy)
+			->update(['number' => 2.0]);
+
+		$named = encode($eProduct['name']).'&nbsp;'.ContractProductUi::getQuantity(\product\ProductLib::getById($eProduct['id'], \product\Product::getSelectionWithoutPlant()), 2.0, times: TRUE);
+
+		$this->connect($this->userProducer);
+
+		$data = $this->viewData('amap/contract:renew', ['id' => $eContractCopy['id']]);
+
+		$this->assertEquals(NULL, $data->refusal, 'témoin : la copie ne reprend aucune souscription');
+		$this->assertTrue(str_contains(new ContractUi()->renew($data->e, $data->cContractSource, $data->eContractSource, $data->cSubscriptionSource, $data->refusal, $data->placesLeft, $data->placesReady)->body, $named), 'la reconduction du producteur tait la quantité de la formule');
+
+		$this->connect($this->userEmployee);
+
+		$data = $this->viewData('amap/'.$eStructureAmap['id'], ['id' => $eStructureAmap['id']]);
+
+		$this->assertTrue(str_contains(new SubscriptionUi()->getContractsNext($eStructureAmap, $data->cSubscriptionContinued), $named), 'le contrat qui repart tait la quantité de la formule');
+
+		$this->assertEquals([\RedirectAction::class, NULL], $this->subscribeCopy($eStructureAmap, $eContractCopy, $eCustomerAlice, $eProduct, $ePoint, $cDistribution), 'témoin : Alice ne reprend pas la copie');
+
+		$this->connect($this->userEmployee);
+		$this->forgetSeed();
+
+		$data = $this->viewData('amap/'.$eStructureAmap['id'], ['id' => $eStructureAmap['id']]);
+
+		$this->assertTrue(str_contains(new HomeUi()->getTileContracts($data->eStructure, $data->cSubscriptionNamed, $data->cContractWaiting, $data->cContractOpen, $data->contractsContinuedReady), $named), 'la tuile Contrats tait la quantité de la formule');
 
 	}
 
@@ -235,7 +284,7 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 		// reconduire, les contrats en cours d'Alice, la feuille de la première date.
 		$this->assertFalse(SubscriptionLib::getByContract($eContractCopy)->offsetExists($eSubscriptionDeclined['id']), 'le brouillon décliné est dans la grille du contrat');
 		$this->assertEquals(0, SubscriptionLib::countByContract($eContractCopy), 'l\'onglet compte le brouillon décliné');
-		$this->assertTrue(SubscriptionLib::getContinuationsAwaitedByContract($this->read($eContractCopy))->empty(), 'Alice, qui a répondu, est encore à reconduire');
+		$this->assertTrue(SubscriptionLib::getContinuationsAwaitedByContract($this->read($eContractCopy), Contract::PRODUCER)->empty(), 'Alice, qui a répondu, est encore à reconduire');
 		$this->assertFalse(SubscriptionLib::getRunningByAmapAndCustomer($eStructureAmap, $eCustomerAlice)->offsetExists($eSubscriptionDeclined['id']), 'le brouillon décliné est un contrat en cours d\'Alice');
 		$this->assertFalse($this->engaged($this->producer($eContract), $this->nth($cDistribution, 0))->offsetExists($eSubscriptionDeclined['id']), 'le brouillon décliné est sur la feuille');
 
@@ -496,31 +545,21 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** La source est fabriquée : sans le verrou, le geste lève avant d'écrire. */
 	public function testTheDeclineWaitsForTheContract(): void {
 
 		if($this->assertRace() === FALSE) {
 			return;
 		}
 
-		$processA = $this->spawn($this->holdContract($this->raceContract));
-
-		sleep(1);
-
-		// Une ligne sans souscription reprise : le refus se pose après le verrou, et rien ne s'écrit.
-		$processB = $this->spawn(
-			'\\amap\\Subscription::model()->beginTransaction();'
-			.'$c = new \\Collection([new \\amap\\Subscription(["id" => 0, "eContractContinued" => new \\amap\\Contract(["id" => '.$this->raceContract.']), "eSubscriptionRenewed" => new \\amap\\Subscription(["customer" => new \\selling\\Customer(["id" => 0])])])]);'
-			.'$t = microtime(TRUE);'
-			.'try { \\amap\\SubscriptionLib::declineContinuation($c); } catch(\\Throwable $e) {}'
-			.'echo "WAIT:", microtime(TRUE) - $t;'
-			.'\\amap\\Subscription::model()->rollBack();'
+		$this->assertWaitsForTheRaceContract(
+			'\\amap\\SubscriptionLib::declineContinuation(new \\Collection([new \\amap\\Subscription([
+				"id" => 0,
+				"eContractContinued" => new \\amap\\Contract(["id" => '.$this->raceContract.']),
+				"eSubscriptionRenewed" => new \\amap\\Subscription(["customer" => new \\selling\\Customer(["id" => 0])])
+			])]));',
+			'le refus n\'attend pas le verrou du contrat'
 		);
-
-		$outputB = $this->finish($processB);
-		$outputA = $this->finish($processA);
-
-		$this->assertTrue(str_contains($outputA, 'LOCKED'), 'le premier processus ne verrouille pas : '.$outputA);
-		$this->assertTrue(preg_match('/WAIT:([0-9.]+)/', $outputB, $match) === 1 and (float)$match[1] > 1.0, 'le refus n\'attend pas le verrou du contrat : '.$outputB);
 
 	}
 
@@ -598,13 +637,175 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 
 	}
 
+	/**
+	 * Un contrat ouvert dupliqué sur ses propres dates est un contrat de plus : Alice, qui tient
+	 * l'original, n'a rien à reconduire, et l'accueil le lui propose comme les autres. La même copie
+	 * redevient une suite quand l'original est d'une saison passée.
+	 */
+	public function testACopyOnTheSameDatesIsOneMoreContract(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eCustomerAlice = $this->customer($eStructureAmap, 'Alice', $this->getUser($this->userEmployee), 'zzcontinuation.alice@example.org');
+		$eSubscriptionAlice = $this->engage($eStructureAmap, $eContract, $eCustomerAlice, $eProduct, $ePoint, $cDistribution);
+
+		$eContractCopy = $this->duplicate($eContract);
+
+		$this->assertEquals([$eContract['startAt'], $eContract['endAt']], [$eContractCopy['startAt'], $eContractCopy['endAt']], 'témoin : la copie n\'est pas sur les dates de l\'original');
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/contract:doPublish', ['id' => $eContractCopy['id']]), 'le contrat de plus ne se publie pas');
+
+		$this->assertEquals(NULL, $this->read($eContractCopy)['continuationEmailedAt'], 'le contrat de plus prévient Alice comme une reconduction');
+		$this->assertTrue(SubscriptionLib::getContinuationsAwaitedByContract($this->read($eContractCopy), Contract::PRODUCER)->empty(), 'le contrat de plus attend la réponse d\'Alice');
+
+		$sheet = html_entity_decode($this->renderRoute($this->pathContract($eContractCopy)), ENT_QUOTES);
+
+		$this->assertTrue(str_contains($sheet, s("Aucun e-mail n'annonce ce contrat aux adhérents, le bureau de l'AMAP peut leur écrire.")), 'la fiche du contrat de plus ne dit pas que personne n\'est prévenu');
+		$this->assertFalse(str_contains($sheet, 'contrat précédent'), 'la fiche du contrat de plus parle d\'un contrat précédent');
+
+		$this->connect($this->userEmployee);
+
+		$data = $this->viewData('amap/'.$eStructureAmap['id'], ['id' => $eStructureAmap['id']]);
+
+		$this->assertTrue($data->cSubscriptionContinued->empty(), 'l\'accueil propose à Alice de reconduire un contrat en cours');
+		$this->assertTrue($data->cContractOpen->offsetExists($eContractCopy['id']), 'l\'accueil ne propose pas le contrat de plus à souscrire');
+
+		$this->endSeason($eContract);
+
+		$this->assertEquals([$eContractCopy['id'] => SubscriptionLib::CONTINUATION_READY], $this->continuations($this->continued($eCustomerAlice)), 'témoin : la copie d\'un contrat fini n\'est pas à reprendre');
+		$this->assertEquals([$eSubscriptionAlice['id']], SubscriptionLib::getContinuationsAwaitedByContract($this->read($eContractCopy), Contract::PRODUCER)->getIds(), 'témoin : la copie d\'un contrat fini n\'attend pas Alice');
+		$this->assertEquals(1, ContractLib::notifyContinuation($this->read($eContractCopy)), 'témoin : la copie d\'un contrat fini ne prévient pas Alice');
+
+	}
+
+	/** La suite commence après la dernière date de l'original, jamais ce jour-là. */
+	public function testAContinuationStartsAfterTheLastDate(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, , , , , , $eContractCopy] = $this->continuationScene(open: FALSE);
+
+		// La dernière date de l'original en direct : `build()` la voudrait sur une date tenue, et la
+		// borne se joue à un jour près.
+		$this->tune($eContract, ['endAt' => $eContractCopy['startAt']]);
+		$this->assertFalse($this->read($eContractCopy)->isContinuation(), 'une copie qui commence le dernier jour de l\'original en est la suite');
+
+		$this->tune($eContract, ['endAt' => new \DateTimeImmutable($eContractCopy['startAt'])->modify('-1 day')->format('Y-m-d')]);
+		$this->assertTrue($this->read($eContractCopy)->isContinuation(), 'une copie qui commence le lendemain n\'est pas la suite de l\'original');
+
+		$this->assertFalse($this->read($eContract)->isContinuation(), 'un contrat qui n\'est la copie d\'aucun autre est une suite');
+
+	}
+
+	/**
+	 * « Publier » dit combien d'adhérents l'e-mail préviendra, sur la fiche comme sur la marche, et
+	 * autant le reçoivent. Un contrat de plus, ou une suite publiée close, ne prévient personne et ne
+	 * l'annonce pas.
+	 */
+	public function testPublishingSaysHowManyMembersAreWarned(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eCustomerAlice = $this->customer($eStructureAmap, 'Alice', $this->getUser($this->userEmployee), 'zzcontinuation.alice@example.org');
+		$eCustomerBruno = $this->customer($eStructureAmap, 'Bruno', email: 'zzcontinuation.bruno@example.org');
+
+		$this->engage($eStructureAmap, $eContract, $eCustomerAlice, $eProduct, $ePoint, $cDistribution);
+		$this->engage($eStructureAmap, $eContract, $eCustomerBruno, $eProduct, $ePoint, $cDistribution);
+
+		$eContractCopy = $this->copy($eContract, open: FALSE);
+
+		$one = '1 adhérent du contrat précédent recevra un e-mail qui annonce ce contrat.';
+
+		$this->assertEquals([TRUE, TRUE], $this->announces($eContractCopy, $one), '« Publier » ne dit pas qu\'Alice, seule à avoir un compte, sera prévenue');
+
+		$eCustomerChloe = $this->customer($eStructureAmap, 'Chloé', $this->getUser($this->userProducer), 'zzcontinuation.chloe@example.org');
+		$this->tune($eContract, ['startAt' => $eContractCopy['startAt'], 'endAt' => $eContractCopy['endAt']]);
+		$this->engage($eStructureAmap, $eContract, $eCustomerChloe, $eProduct, $ePoint, $cDistribution);
+
+		$this->assertEquals([FALSE, FALSE], $this->announces($eContractCopy, 'contrat précédent'), '« Publier » annonce un e-mail pour un contrat de plus');
+
+		$this->endSeason($eContract);
+
+		$two = '2 adhérents du contrat précédent recevront un e-mail qui annonce ce contrat.';
+
+		$this->assertEquals([TRUE, TRUE], $this->announces($eContractCopy, $two), '« Publier » ne compte pas les deux adhérents prévenus');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->closeSubscriptions($eContractCopy, $this->day(-1)), 'la clôture du brouillon ne s\'écrit pas');
+		$this->assertEquals([FALSE, FALSE], $this->announces($eContractCopy, 'contrat précédent'), '« Publier » annonce un e-mail qu\'une copie close n\'envoie pas');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->closeSubscriptions($eContractCopy, $this->day(1)), 'la clôture reportée ne s\'écrit pas');
+
+		$this->open($eContractCopy);
+
+		$this->assertEquals(2, ContractLib::notifyContinuation($this->read($eContractCopy)), 'l\'e-mail ne part pas au nombre d\'adhérents annoncé');
+
+	}
+
+	public function testAMemberWithoutAnswerIsNotRemindedOfProductsDisabled(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, , $eProduct, , , , , $eContractCopy] = $this->continuationScene();
+
+		$this->connect($this->userProducer);
+
+		$row = fn() => array_map(fn(string $text) => substr_count($this->renderRoute($this->pathContract($eContractCopy)), $text), ['>Sans réponse<', '>Relancer</a>', '>Produits désactivés<']);
+
+		$this->assertEquals([1, 1, 0], $row(), 'témoin : la ligne d\'Alice, sans réponse, ne se relance pas');
+
+		$this->disable($eProduct);
+
+		$this->assertEquals([1, 0, 1], $row(), 'la copie relance un adhérent alors que tous ses produits sont désactivés, ou ne dit pas pourquoi elle ne le relance pas');
+
+	}
+
+	/** Changer le type d'une copie ne coupe une annonce que si la copie est une suite. */
+	public function testChangingTheTypeWarnsOnlyOnAContinuation(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, , , , , , $eContractCopy] = $this->continuationScene(open: FALSE);
+
+		$this->assertTrue($this->warnsOnType($eContractCopy), 'changer le type d\'une suite ne dit pas que l\'e-mail ne partira pas');
+
+		$this->tune($eContract, ['startAt' => $eContractCopy['startAt'], 'endAt' => $eContractCopy['endAt']]);
+
+		$this->assertFalse($this->warnsOnType($eContractCopy), 'changer le type d\'un contrat de plus parle d\'un e-mail qui n\'existe pas');
+
+	}
+
 	public function testTheLatestSignedSubscriptionIsTaken(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
 
-		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomerAlice, $eSubscriptionAlice] = $this->continuationScene(open: FALSE);
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eCustomerAlice = $this->customer($eStructureAmap, 'Alice', $this->getUser($this->userEmployee), 'zzcontinuation.alice@example.org');
+		$eSubscriptionAlice = $this->engage($eStructureAmap, $eContract, $eCustomerAlice, $eProduct, $ePoint, $cDistribution);
 
 		// R-18 : le producteur engage Alice une seconde fois sur l'original.
 		$this->setClock(date('Y-m-d H:i:s', \Clock::shift('+1 minute')));
@@ -894,7 +1095,7 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * L'original signé par Alice, et sa copie sur la même période, ouverte ou non.
+	 * L'original signé par Alice, et sa copie pour la saison suivante (`copy()`), ouverte ou non.
 	 *
 	 * @return array{0: \structure\Structure, 1: Contract, 2: \product\Product, 3: \shop\Point, 4: \Collection, 5: \selling\Customer, 6: Subscription, 7: Contract}
 	 */
@@ -913,15 +1114,15 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 
 	}
 
-	/** La copie de ce contrat sur sa propre période, par le geste du producteur. */
+	/**
+	 * La copie qui prend la suite de ce contrat : elle couvre les dates à venir du producteur, et
+	 * l'original est d'une saison passée (`Contract::isContinuation()`).
+	 */
 	private function copy(Contract $eContract, bool $open = TRUE): Contract {
 
-		$eContractRead = $this->read($eContract);
+		$eContractCopy = $this->duplicate($eContract);
 
-		// Le compte que `doDuplicate` pose avant de construire la copie (`Contract::startAt.heldDates`).
-		$eContractRead['producer']['holds'] = DistributionHolderLib::countUpcomingByProducer($eContractRead['producer']);
-
-		$eContractCopy = ContractLib::duplicate($eContractRead, NULL, ['startAt' => $eContractRead['startAt'], 'endAt' => $eContractRead['endAt']]);
+		$this->endSeason($eContract);
 
 		if($open) {
 			$this->open($eContractCopy);
@@ -931,8 +1132,79 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** La copie de ce contrat sur les dates à venir de son producteur, par le geste du producteur. */
+	private function duplicate(Contract $eContract): Contract {
+
+		$eContractRead = $this->read($eContract);
+
+		// Le compte que `doDuplicate` pose avant de construire la copie (`Contract::startAt.heldDates`).
+		$eContractRead['producer']['holds'] = DistributionHolderLib::countUpcomingByProducer($eContractRead['producer']);
+
+		$cDistributionHeld = DistributionHolderLib::getUpcomingByProducer($eContractRead['producer']);
+
+		return ContractLib::duplicate($eContractRead, NULL, [
+			'startAt' => $this->getDeliveryDate($cDistributionHeld->first()),
+			'endAt' => $this->getDeliveryDate($cDistributionHeld->last())
+		]);
+
+	}
+
+	/**
+	 * Ce contrat reculé à la saison passée. `build()` refuserait la période, qui ne couvre aucune date
+	 * tenue : le décor signe sur des dates à venir, et la saison d'un vrai contrat finit d'elle-même.
+	 */
+	private function endSeason(Contract $eContract): void {
+		$this->tune($eContract, ['startAt' => $this->day(-70), 'endAt' => $this->day(-7)]);
+	}
+
 	private function read(Contract $eContract): Contract {
 		return ContractLib::getByProducerAndId($this->producer($eContract), $eContract['id']);
+	}
+
+	/** L'adresse de la fiche d'un contrat chez son producteur. */
+	private function pathContract(Contract $eContract): string {
+		return 'ferme/'.$this->structureFirst.'/amap/'.$this->producer($eContract)['id'].'/contrats/'.$eContract['id'];
+	}
+
+	/**
+	 * La confirmation de « Publier » porte ce texte, sur la fiche puis sur la dernière marche. Un écran
+	 * sans « Publier » arrête le test : l'absence du texte ne voudrait plus rien dire.
+	 *
+	 * @return array{0: bool, 1: bool}
+	 */
+	private function announces(Contract $eContract, string $text): array {
+
+		$this->connect($this->userProducer);
+
+		$announces = [];
+
+		foreach(['', '/publier'] as $screen) {
+
+			$html = $this->renderRoute($this->pathContract($eContract).$screen);
+
+			if(preg_match('/data-ajax="\/amap\/contract:doPublish"[^>]* data-confirm="([^"]*)"/', $html, $match) !== 1) {
+				throw new \Exception('« Publier » manque sur '.$this->pathContract($eContract).$screen);
+			}
+
+			$announces[] = str_contains(html_entity_decode($match[1], ENT_QUOTES), $text);
+
+		}
+
+		$this->connect(self::USER);
+
+		return $announces;
+
+	}
+
+	/** La confirmation de la marche « Le type de contrat » parle-t-elle de l'e-mail du contrat précédent, aucun réglage saisi ne se perdant. */
+	private function warnsOnType(Contract $eContract): bool {
+
+		$eContractRead = $this->read($eContract);
+		$eContractRead['profileSettings'] = FALSE;
+		$eContractRead['producer']['holds'] = DistributionHolderLib::countUpcomingByProducer($eContractRead['producer']);
+
+		return str_contains(html_entity_decode(new ContractUi()->getUpdateProfile($this->getStructure($this->structureFirst), $eContractRead), ENT_QUOTES), 'contrat précédent');
+
 	}
 
 	/** La clôture changée par le panneau « Les souscriptions » du producteur, le reste de la règle tel quel. */
@@ -1008,49 +1280,6 @@ class ContractContinuationTest extends SubscriptionFixtureTest {
 
 	private function held(Contract $eContract, \selling\Customer $eCustomer): Subscription {
 		return $this->onContract($eContract)->find(fn(Subscription $eSubscription) => $eSubscription['customer']->is($eCustomer))->first();
-	}
-
-	private function holdContract(int $contract): string {
-
-		return '\\amap\\Contract::model()->beginTransaction();'
-			.'\\amap\\Contract::model()->whereId('.$contract.')->getForUpdate();'
-			.'echo "LOCKED";'
-			.'sleep(5);'
-			.'\\amap\\Contract::model()->rollBack();';
-
-	}
-
-	/**
-	 * Un processus PHP lancé à part, sur le modèle de `ContractRenewInvitationTest::spawn()` : le code
-	 * passe par l'environnement, la commande n'est faite que de littéraux, ce que
-	 * `ShellCommandSentinel` exige de tout `proc_open()`.
-	 */
-	private function spawn(string $code): array {
-
-		$process = proc_open(
-			['php', 'framework/lime.php', '-e', 'dev', '-r', 'eval(getenv(\'CONTINUATION_RACE\'));'],
-			[1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-			$pipes,
-			LIME_DIRECTORY,
-			['CONTINUATION_RACE' => $code] + getenv()
-		);
-
-		return [$process, $pipes];
-
-	}
-
-	private function finish(array $spawned): string {
-
-		[$process, $pipes] = $spawned;
-
-		$output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		return $output;
-
 	}
 
 }

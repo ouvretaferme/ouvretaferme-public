@@ -19,40 +19,38 @@ class ExternalRegisterUi {
 
 	public function getSearchForm(\Search $search, array $counts): string {
 
-		$form = new \util\FormUi();
+		// Un choix sans document ne se propose pas, sauf celui qui est retenu
+		$types = [];
 
-		$h = $form->openAjax(self::URL, ['method' => 'get', 'class' => 'util-search']);
-
-			$h .= $form->searchField($form->number('id', $search->get('id'), ['placeholder' => s("ID")]));
-
-			$h .= $form->searchField($form->text('name', $search->get('name'), ['placeholder' => s("Nom de structure")]));
-
-			$types = [];
-			foreach($counts['types'] as $type => $count) {
-				$types[$type] = s("{type} · {value}", ['type' => \external\DocumentUi::p('type')->values[$type], 'value' => \util\TextUi::number($count)]);
+		foreach($counts['types'] as $type => $count) {
+			if($count > 0 or $search->get('type') === $type) {
+				$types[$type] = \external\DocumentUi::p('type')->values[$type];
 			}
+		}
 
-			$h .= $form->searchField($form->select('type', $types, $search->get('type'), ['placeholder' => s("Tous les types")]));
+		$statuses = [];
 
-			$statuses = [];
-			foreach($counts['statuses'] as $status => $count) {
-				$statuses[$status] = s("{status} · {value}", ['status' => self::p('status')->values[$status], 'value' => \util\TextUi::number($count)]);
+		foreach($counts['statuses'] as $status => $count) {
+			if($count > 0 or $search->get('status') === $status) {
+				$statuses[$status] = self::p('status')->values[$status];
 			}
+		}
 
-			$h .= $form->searchField($form->select('status', $statuses, $search->get('status'), ['placeholder' => self::p('status')->label]));
+		$doubts = [];
 
-			$doubts = [];
-			foreach($counts['doubts'] as $doubt => $count) {
-				$doubts[$doubt] = s("{doubt} · {value}", ['doubt' => self::getDoubtName($doubt), 'value' => \util\TextUi::number($count)]);
+		foreach($counts['doubts'] as $doubt => $count) {
+			if($count > 0 or $search->get('doubt') === $doubt) {
+				$doubts[$doubt] = self::getDoubtName($doubt);
 			}
+		}
 
-			$h .= $form->searchField($form->select('doubt', $doubts, $search->get('doubt'), ['placeholder' => s("Doutes et corrections")]));
-
-			$h .= $form->searchSubmit(self::URL, $search->notEmpty(), $counts['total']);
-
-		$h .= $form->close();
-
-		return $h;
+		return \main\AdminUi::getSearch($search, [
+			['name' => 'id', 'group' => s("Structure"), 'text' => s("Structure n° {value}", '{value}'), 'pattern' => \main\AdminUi::NUMBER],
+			['name' => 'name', 'group' => s("Structure"), 'text' => s("Structure contenant {value}", '{value}'), 'pattern' => \main\AdminUi::TEXT],
+			['name' => 'type', 'group' => s("Type"), 'values' => $types, 'details' => array_map(\util\TextUi::number(...), $counts['types']), 'chips' => TRUE],
+			['name' => 'status', 'group' => self::p('status')->label, 'values' => $statuses, 'details' => array_map(\util\TextUi::number(...), $counts['statuses']), 'chips' => TRUE],
+			['name' => 'doubt', 'group' => s("Doutes et corrections"), 'values' => $doubts, 'details' => array_map(\util\TextUi::number(...), $counts['doubts']), 'chips' => TRUE],
+		], self::URL, s("Structure, type, statut..."), $counts['total']);
 
 	}
 
@@ -72,7 +70,7 @@ class ExternalRegisterUi {
 			return $h;
 		}
 
-		$h .= $this->getList($cExternalRegister);
+		$h .= \main\AdminUi::getBlock($this->getList($cExternalRegister));
 		$h .= \util\TextUi::pagination($page, $counts['total'] / ExternalRegisterLib::PER_PAGE);
 
 		return $h;
@@ -107,7 +105,7 @@ class ExternalRegisterUi {
 				'refused' => ['danger', implode(', ', $refused)],
 			];
 
-			$h .= \main\DesignUi::getProgress(array_map(fn(string $part) => [$counts['percents'][$part], $parts[$part][0]], array_keys($parts)));
+			$h .= \main\DesignUi::getProgress(array_map(fn(string $part) => [$counts['percents'][$part], $parts[$part][0]], array_keys($parts)), strong: TRUE);
 
 			$others = [];
 
@@ -122,7 +120,7 @@ class ExternalRegisterUi {
 				$entries[] = \main\DesignUi::getLegendItem($label, \main\DesignUi::getLegendMark('bg-'.$color));
 			}
 			if($others !== []) {
-				$entries[] = \main\DesignUi::getLegendItem(implode(', ', $others), \main\DesignUi::getLegendMark('bg-background-even'));
+				$entries[] = \main\DesignUi::getLegendItem(implode(', ', $others), \main\DesignUi::getLegendMark('util-progress-strong'));
 			}
 			$h .= \main\DesignUi::getLegend($entries, class: 'mt-1');
 
@@ -147,23 +145,24 @@ class ExternalRegisterUi {
 	}
 
 	/**
-	 * Sans `util-overflow-*`, qui sortirait « Ouvrir » du champ sur un téléphone : les colonnes masquées
-	 * suffisent, et la date passe sous la structure.
+	 * Un rang ouvre la fiche de son document ou, quand il est supprimé et n'en a plus, celle de sa structure. En carte, il dit
+	 * la structure et la date du dépôt, le montant et où en est le document ; la fiche donne le reste, dont le lien vers la
+	 * structure, que le tableau porte sur son numéro. Quand le document n'est plus dans la base de la structure, ou que cette
+	 * base ne se lit pas, elle n'a que le résumé, sans les doutes, les corrections, la vente ni le client.
 	 */
 	protected function getList(\Collection $cExternalRegister): string {
 
-		$h = '<table class="tr-even tr-hover">';
+		$h = '<table class="util-table-stack util-table-stack-md-down util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list">';
 
-			$h .= '<thead>';
+			$h .= '<thead class="thead-sticky">';
 				$h .= '<tr>';
-					$h .= '<th class="hide-sm-down">'.s("Déposé le").'</th>';
-					$h .= '<th>'.s("Structure").'</th>';
-					$h .= '<th class="hide-md-down">'.s("Par").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Fichiers").'</th>';
-					$h .= '<th class="hide-md-down">'.s("Type lu").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Doutes et corrections").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Structure et date du dépôt").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Par").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Document").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Type lu").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Doutes et corrections").'</th>';
 					$h .= '<th class="text-end">'.s("Montant TTC").'</th>';
-					$h .= '<th>'.self::p('status')->label.'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.self::p('status')->label.'</th>';
 					$h .= '<th></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -172,38 +171,40 @@ class ExternalRegisterUi {
 
 				foreach($cExternalRegister as $eExternalRegister) {
 
-					$depositedAt = \util\DateUi::numeric($eExternalRegister['depositedAt'], \util\DateUi::DATE_HOUR_MINUTE);
-
 					$deleted = in_array($eExternalRegister['status'], [ExternalRegister::SALE_DELETED, ExternalRegister::DELETED], TRUE);
+					$imported = ($eExternalRegister['status'] === ExternalRegister::IMPORTED);
 
-					$h .= '<tr'.($deleted ? ' class="external-register-deleted"' : '').'>';
+					$h .= '<tr class="util-table-row-open'.($deleted ? ' tr-muted tr-struck' : '').'">';
 
-						$h .= '<td class="td-min-content hide-sm-down">'.$depositedAt.'</td>';
-
-						$h .= '<td>';
-							$h .= '<a href="/structure/admin/?id='.$eExternalRegister['structure']['id'].'"><b>'.\structure\StructureUi::getAdminName($eExternalRegister['structure']).'</b></a>';
-							$h .= '<div class="util-annotation">'.s("#{structure} · document {value}", ['structure' => $eExternalRegister['structure']['id'], 'value' => $eExternalRegister['document']]).'</div>';
-							$h .= '<div class="util-annotation hide-md-up">'.$depositedAt.'</div>';
+						$h .= '<td class="util-list-subject">';
+							$h .= \structure\StructureUi::getAdminName($eExternalRegister['structure']);
+							$h .= '<div class="util-annotation util-unit">';
+								$h .= '<span class="util-table-stack-table-only">'.s("<link>#{value}</link>", ['link' => '<a href="/structure/admin/?id='.$eExternalRegister['structure']['id'].'">', 'value' => $eExternalRegister['structure']['id']]).' · </span>';
+								$h .= \util\DateUi::numeric($eExternalRegister['depositedAt'], \util\DateUi::DATE_HOUR_MINUTE);
+							$h .= '</div>';
 						$h .= '</td>';
 
-						$h .= '<td class="td-min-content hide-md-down">'.($eExternalRegister['depositedBy']->empty() ? \util\TextUi::none() : $this->getUserLink($eExternalRegister['depositedBy'])).'</td>';
-						$h .= '<td class="td-min-content hide-sm-down">'.$this->getFilesName($eExternalRegister).'</td>';
-						$h .= '<td class="hide-md-down">'.(($eExternalRegister['type'] === NULL) ? \util\TextUi::none() : \external\DocumentUi::p('type')->values[$eExternalRegister['type']]).'</td>';
-						$h .= '<td class="font-sm hide-sm-down">'.$this->getDoubtsAndCorrections($eExternalRegister).'</td>';
+						$h .= '<td class="td-min-content util-table-stack-table-only">'.($eExternalRegister['depositedBy']->empty() ? \util\TextUi::none() : $this->getUserLink($eExternalRegister['depositedBy'])).'</td>';
 
-						$h .= '<td class="text-end td-min-content">';
+						$h .= '<td class="util-table-stack-table-only">';
+							$h .= s("n°{value}", $eExternalRegister['document']);
+							$h .= '<div class="util-annotation">'.$this->getFilesName($eExternalRegister).'</div>';
+						$h .= '</td>';
+
+						$h .= '<td class="util-table-stack-table-only">'.(($eExternalRegister['type'] === NULL) ? \util\TextUi::none() : \external\DocumentUi::p('type')->values[$eExternalRegister['type']]).'</td>';
+						$h .= '<td class="font-sm util-table-stack-table-only">'.$this->getDoubtsAndCorrections($eExternalRegister).'</td>';
+
+						$h .= '<td class="text-end td-min-content util-table-stack-action util-table-stack-action-text">';
 							$h .= ($eExternalRegister['amountIncludingVat'] === NULL) ? \util\TextUi::none() : \util\TextUi::money($eExternalRegister['amountIncludingVat']);
 						$h .= '</td>';
 
-						$h .= '<td>';
-							$h .= $this->getStatus($eExternalRegister);
+						$h .= '<td class="util-list-state'.($imported ? ' hide-sm-down' : '').'">';
+							$h .= $this->getStatus($eExternalRegister, $imported ? ' badge-text-md-down' : '');
 							$h .= $this->getSaleDetails($eExternalRegister);
 						$h .= '</td>';
 
-						$h .= '<td class="td-min-content">';
-							if($deleted === FALSE) {
-								$h .= '<a href="'.self::urlDocument($eExternalRegister).'" class="btn btn-xs btn-outline-primary">'.s("Ouvrir").'</a>';
-							}
+						$h .= '<td class="util-table-stack-action">';
+							$h .= '<a href="'.($deleted ? '/structure/admin/:get?id='.$eExternalRegister['structure']['id'] : self::urlDocument($eExternalRegister)).'">'.\Asset::icon('chevron-right').'</a>';
 						$h .= '</td>';
 
 					$h .= '</tr>';
@@ -249,19 +250,10 @@ class ExternalRegisterUi {
 			}
 		}
 
-		$fields = [];
-
 		foreach(ExternalRegisterLib::CORRECTED as $property => $bit) {
 			if($eExternalRegister['corrected']->value($bit)) {
-				$fields[] = self::getFieldName($property);
+				$items[] = self::getCorrectedName($property);
 			}
-		}
-
-		if($fields !== []) {
-			$last = array_pop($fields);
-			$items[] = ($fields === []) ?
-				s("{value} corrigé", $last) :
-				s("{list} et {value} corrigés", ['list' => implode(', ', $fields), 'value' => mb_strtolower($last)]);
 		}
 
 		if($eExternalRegister['corrected']->value(ExternalRegister::LINES)) {
@@ -272,19 +264,19 @@ class ExternalRegisterUi {
 			return '';
 		}
 
-		// Une seule capitale, en tête de la liste
+		// Une seule capitale, en tête de la liste, sauf celles d'un sigle (« TVA »)
 		$first = array_shift($items);
 
-		return implode(', ', array_merge([$first], array_map(mb_strtolower(...), $items)));
+		return implode(', ', array_merge([$first], array_map(fn(string $item): string => preg_match('/^\p{Lu}{2}/u', $item) ? $item : mb_lcfirst($item), $items)));
 
 	}
 
 	/**
 	 * Un seul statut, le plus avancé (G-3). Les badges de la structure là où elle en a.
 	 */
-	protected function getStatus(ExternalRegister $eExternalRegister): string {
+	protected function getStatus(ExternalRegister $eExternalRegister, string $class = ''): string {
 
-		$class = match($eExternalRegister['status']) {
+		$color = match($eExternalRegister['status']) {
 			ExternalRegister::READING, ExternalRegister::FAILED => 'badge-outline',
 			ExternalRegister::UNREADABLE, ExternalRegister::REFUSED => 'badge-danger',
 			ExternalRegister::READ => 'badge-info',
@@ -303,7 +295,7 @@ class ExternalRegisterUi {
 			$name = self::p('status')->values[$eExternalRegister['status']];
 		}
 
-		return '<span class="badge '.$class.'">'.$name.'</span>';
+		return '<span class="badge '.$color.$class.'">'.$name.'</span>';
 
 	}
 
@@ -318,8 +310,16 @@ class ExternalRegisterUi {
 			return '';
 		}
 
-		$h = '<div class="util-annotation">'.s("Vente n°{value}", $eSale['document']).'</div>';
-		$h .= '<div class="util-annotation">'.$this->getCustomer($eSale).'</div>';
+		$h = '<div class="util-annotation util-table-stack-table-only">';
+			$h .= s("Vente n°{value}", $eSale['document']);
+			// La plupart de ces ventes vont à un particulier : la liste ne nomme que les autres clients
+			if(
+				$eSale['customer']->notEmpty() and
+				$eSale['type'] !== Sale::PRIVATE
+			) {
+				$h .= '<br/>'.encode($eSale['customer']['name']);
+			}
+		$h .= '</div>';
 
 		return $h;
 
@@ -345,7 +345,7 @@ class ExternalRegisterUi {
 
 		$h = \main\DesignUi::getPageHeader(
 			title: \structure\StructureUi::getAdminName($eExternalRegister['structure']),
-			context: s("#{structure} · document {value}", ['structure' => $eExternalRegister['structure']['id'], 'value' => $eExternalRegister['document']]),
+			context: s("<link>#{structure}</link> · document {value}", ['link' => '<a href="/structure/admin/?id='.$eExternalRegister['structure']['id'].'">', 'structure' => $eExternalRegister['structure']['id'], 'value' => $eExternalRegister['document']]),
 			state: $this->getStatus($eExternalRegister),
 			back: encode($origin)
 		);
@@ -354,8 +354,8 @@ class ExternalRegisterUi {
 
 			$h .= '<div class="util-block-info">';
 				$h .= $readable ?
-					s("Ce document n'existe plus dans la base de la structure. Le registre n'en garde que ce résumé.") :
-					s("La base de {value} n'est pas à jour, le détail ne peut pas s'y lire. Le registre n'en garde que ce résumé.", encode($eExternalRegister['structure']['name']));
+					s("Ce document n'existe plus dans la base de la structure. Seul ce résumé reste dans le registre.") :
+					\main\AdminUi::getBaseOutdated();
 			$h .= '</div>';
 
 			$h .= '<dl class="util-presentation util-presentation-1">';
@@ -445,7 +445,7 @@ class ExternalRegisterUi {
 		$h = '<h3>'.s("Lecture").'</h3>';
 
 		if($known === FALSE) {
-			$h .= '<div class="util-block-info">'.s("Ce document a été lu avant que le registre ne garde ce qui est lu. Il ne compte ni comme corrigé ni comme juste.").'</div>';
+			$h .= '<div class="util-block-info">'.s("Ce document a été lu avant que les lectures soient conservées dans le registre. Ses valeurs lues ne sont pas connues.").'</div>';
 		}
 
 		$h .= '<table class="tr-even">';
@@ -519,7 +519,7 @@ class ExternalRegisterUi {
 		}
 
 		if($eExternalRegister['doubts']->value(ExternalRegister::REMAINDER)) {
-			$texts[] = s("La lecture a complété les articles d'un article divers pour atteindre le total.");
+			$texts[] = s("Les articles lus ont été complétés d'un article divers pour atteindre le total du ticket.");
 		}
 
 		if($eExternalRegister['doubts']->value(ExternalRegister::NUMBERS)) {
@@ -557,38 +557,39 @@ class ExternalRegisterUi {
 
 		$invoice = ($eDocument['type'] === \external\Document::INVOICE);
 
+		// Sans aucun numéro sur le ticket, leur colonne décalerait les libellés de leur titre (`LineUi::hasNumber()`)
+		$withNumber = array_any($rows, fn(array $row) => (($row['state'] === 'removed') ? $row['read']['number'] : $row['eLine']['number']) !== NULL);
+
 		$h = \main\DesignUi::getTitle('h3', s("Articles").'  '.\main\DesignUi::getCounter($eDocument['cLine']->count()), class: 'mt-2');
 
-		$h .= '<div class="stick-xs">';
-			$h .= '<table class="tr-even external-line-table">';
+		$h .= '<table class="util-table-stack util-list-cards util-list-cards-subject-md-up external-line-table">';
 
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.($invoice ? s("Sur la facture") : s("Sur le ticket")).'</th>';
-						if($invoice === FALSE) {
-							$h .= '<th class="text-end hide-xs-down">'.s("Quantité").'</th>';
-						}
-						if($eDocument->isOrder() === FALSE) {
-							$h .= '<th class="text-end">'.s("Montant").'</th>';
-						}
-						$h .= '<th>'.s("Produit").'</th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
-
-				$h .= '<tbody>';
-					foreach($rows as $row) {
-						$h .= $this->getLineRow($eDocument, $row, $cUnit);
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.($invoice ? s("Sur la facture") : s("Sur le ticket")).'</th>';
+					if($invoice === FALSE) {
+						$h .= '<th class="text-end">'.s("Quantité").'</th>';
 					}
-				$h .= '</tbody>';
+					if($eDocument->isOrder() === FALSE) {
+						$h .= '<th class="text-end">'.s("Montant").'</th>';
+					}
+					$h .= '<th>'.s("Produit").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-			$h .= '</table>';
-		$h .= '</div>';
+			$h .= '<tbody>';
+				foreach($rows as $row) {
+					$h .= $this->getLineRow($eDocument, $row, $cUnit, $withNumber);
+				}
+			$h .= '</tbody>';
+
+		$h .= '</table>';
 
 		return $h;
 
 	}
 
-	protected function getLineRow(\external\Document $eDocument, array $row, \Collection $cUnit): string {
+	protected function getLineRow(\external\Document $eDocument, array $row, \Collection $cUnit, bool $withNumber): string {
 
 		$invoice = ($eDocument['type'] === \external\Document::INVOICE);
 
@@ -641,20 +642,24 @@ class ExternalRegisterUi {
 
 		$h = '<tr'.($class === '' ? '' : ' class="'.$class.'"').'>';
 
-			if($invoice) {
-				$h .= '<td>'.$label.'</td>';
+			if($invoice or $withNumber === FALSE) {
+				$h .= '<td class="util-list-subject">'.$label.'</td>';
 			} else {
-				$h .= '<td>';
+				$h .= '<td class="util-list-subject">';
 					$h .= '<div class="external-line-ticket">';
 						$h .= '<span class="external-line-number">'.$number.'</span>';
 						$h .= '<span>'.$label.'</span>';
 					$h .= '</div>';
 				$h .= '</td>';
-				$h .= '<td class="text-end external-line-figure hide-xs-down">'.$quantity.'</td>';
+			}
+
+			// En carte, la quantité d'une commande, qui n'a pas de montant, prend sa place au bout du libellé
+			if($invoice === FALSE) {
+				$h .= '<td class="text-end external-line-figure '.($eDocument->isOrder() ? 'util-table-stack-action util-table-stack-action-text' : 'util-table-stack-muted').'">'.$quantity.'</td>';
 			}
 
 			if($eDocument->isOrder() === FALSE) {
-				$h .= '<td class="text-end external-line-figure">'.$amount.'</td>';
+				$h .= '<td class="text-end external-line-figure util-table-stack-action util-table-stack-action-text">'.$amount.'</td>';
 			}
 			$h .= '<td class="external-line-product">'.$product.'</td>';
 
@@ -932,15 +937,15 @@ class ExternalRegisterUi {
 
 	}
 
-	protected static function getFieldName(string $property): string {
+	protected static function getCorrectedName(string $property): string {
 
 		return match($property) {
-			'amountIncludingVat' => s("Montant"),
-			'vat' => s("TVA"),
-			'date' => s("Date"),
-			'cash' => s("Espèces"),
-			'nonCash' => s("Autres règlements"),
-			'tickets' => s("Tickets"),
+			'amountIncludingVat' => s("Montant corrigé"),
+			'vat' => s("TVA corrigée"),
+			'date' => s("Date corrigée"),
+			'cash' => s("Espèces corrigées"),
+			'nonCash' => s("Autres règlements corrigés"),
+			'tickets' => s("Tickets corrigés"),
 		};
 
 	}

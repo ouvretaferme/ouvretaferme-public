@@ -213,8 +213,17 @@ class XmlLib {
 		}
 
 		// La valeur stockée porte toujours cette enveloppe, posée ici quand build() convertit un champ
-		// editor : une entrée déjà enveloppée lève une notice de réparation, et une valeur écrite en base
-		// sans passer par ici s'affiche tronquée ou vide, FormatterUi prenant son premier nœud pour racine.
+		// editor : une valeur écrite en base sans passer par ici s'affiche tronquée ou vide, FormatterUi
+		// prenant son premier nœud pour racine. Une entrée déjà enveloppée, celle que l'API rend et qu'un
+		// client renvoie, perd la sienne avant : la réparation l'aurait rangée dans un paragraphe.
+		if(
+			str_starts_with($value, '<main>') and
+			str_ends_with($value, '</main>') and
+			substr_count($value, '<main') === 1
+		) {
+			$value = substr($value, strlen('<main>'), -strlen('</main>'));
+		}
+
 		$dom->loadHtml(
 			'<?xml version="1.0" encoding="UTF-8"?>'.'<main>'.$value.'</main>',
 			LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR | LIBXML_NOXMLDECL | LIBXML_NOBLANKS
@@ -1720,27 +1729,6 @@ class XmlLib {
 		return (preg_match('/^[0-9]{1,12}$/', $value) === 1 and (int)$value >= $minimum);
 	}
 
-	/**
-	 * Convert plain text to a XML string
-	 *
-	 * @param string $value
-	 *
-	 * @return string
-	 */
-	public function prepareFromText(string $value): string {
-
-		$lines = preg_split('/\n\r?/', $value);
-
-		$h = '';
-
-		foreach($lines as $line) {
-			$h .= '<p>'.$line.'</p>';
-		}
-
-		return $h;
-
-	}
-
 
 	public function extractImages(string $value): array {
 
@@ -1754,7 +1742,7 @@ class XmlLib {
 		}
 		$dom = new \DOMDocument();
 		$dom->strictErrorChecking = FALSE;
-		$dom->loadXml($value, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR | LIBXML_NOBLANKS | LIBXML_NOXMLDECL);
+		$dom->loadXml($value, LIBXML_NOERROR | LIBXML_NOBLANKS | LIBXML_NONET); // Aucune constante LIBXML_HTML_* : voir FormatterUi::parseXml()
 
 		$main = $dom->childNodes[0];
 

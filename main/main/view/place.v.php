@@ -7,7 +7,7 @@ new JsonView('citiesByName', function($data, AjaxTemplate $t) {
 
 		$results[] = [
 			'value' => $location['name'],
-			'itemHtml' => $location['address'],
+			'itemHtml' => encode($location['address']),
 			'itemText' => $location['address'],
 			'lngLat' => $location['lngLat'],
 			'department' => $location['department'],

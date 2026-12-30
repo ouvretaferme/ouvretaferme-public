@@ -31,6 +31,9 @@ class DataObserverLib {
 				'paymentTransferLabel' => [\data\AnonymizeSetting::FAKE, 'libellé du virement, qui nomme la structure', 'Libellé'],
 				'conditions' => [\data\AnonymizeSetting::CLEAR, 'conditions rédigées par la structure productrice, qui la nomme'],
 			],
+			'amap\\Distribution' => [
+				'cancelMoved' => [\data\AnonymizeSetting::KEEP, 'paniers que l\'annulation a envoyés à une autre date, des identifiants'],
+			],
 			'amap\\DistributionContent' => [
 				'content' => [\data\AnonymizeSetting::KEEP, 'contenu d\'un panier annoncé par la structure productrice, une liste de produits'],
 			],
@@ -63,7 +66,9 @@ class DataObserverLib {
 			],
 			'amap\\Subscription' => [
 				'canceledReason' => [\data\AnonymizeSetting::CLEAR, 'texte libre sur la résiliation d\'un adhérent'],
+				'conditions' => [\data\AnonymizeSetting::CLEAR, 'conditions particulières du contrat acceptées à la signature'],
 				'secondLeftName' => [\data\AnonymizeSetting::CLEAR, 'nom du second adhérent qui a quitté le partage'],
+				'secondDistributions' => [\data\AnonymizeSetting::KEEP, 'distributions entre lesquelles deux adhérents alternent, des identifiants'],
 			],
 			'amap\\SubscriptionInvitation' => [
 				'email' => [\data\AnonymizeSetting::FAKE_EMAIL, 'adresse de la personne invitée par un adhérent'],

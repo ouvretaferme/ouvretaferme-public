@@ -27,8 +27,10 @@ class ProductSetting extends \Settings {
 	const VAT_UNKNOWN = 999;
 
 	// Les zones dont la grille de taux diffère, lues sur l'adresse déclarée (Structure::getVatZone()).
-	// La Guadeloupe, la Martinique et la Réunion ont leurs propres taux (CGI 296, LEGIARTI000028419532),
-	// et la TVA n'est « provisoirement pas applicable » en Guyane ni à Mayotte (CGI 294, LEGIARTI000027978194).
+	// La Guadeloupe, la Martinique et la Réunion ont leurs propres taux (CGI 296, LEGIARTI000028419532 ; repris
+	// au 1er janvier 2027 par CIBS, art. L213-151 ; CIBS, art. L213-152), et la TVA n'est « provisoirement pas
+	// applicable » en Guyane ni à Mayotte (CGI 294, LEGIARTI000027978194 ; repris au 1er janvier 2027 par
+	// CIBS, art. L211-7).
 	// Les territoires français dont Ouvretaferme n'a pas lu le régime (Saint-Pierre-et-Miquelon,
 	// Saint-Barthélemy, Saint-Martin, Terres australes) n'ont que le 0 % et le taux inconnu, qui y reste
 	// inconnu : les pays étrangers sans grille comptent au contraire leur taux inconnu à 0.
@@ -88,9 +90,10 @@ class ProductSetting extends \Settings {
 	/**
 	 * Les taux qu'une ligne de vente peut porter, là seulement où le texte qui les fixe a été lu : la
 	 * métropole hors Corse, la Guadeloupe, la Martinique et La Réunion. NULL ailleurs, où rien n'est
-	 * opposé : la Guyane et Mayotte, dont la zone est déduite du siège quand l'article 294 du CGI ne
-	 * vise que les ventes faites sur place ; la Corse, dont le texte des taux propres n'a pas été lu,
-	 * et que la grille de la métropole refuserait ; tout autre territoire ou pays.
+	 * opposé : la Guyane et Mayotte, dont la zone est déduite du siège quand l'article 294 du CGI
+	 * (repris au 1er janvier 2027 par CIBS, art. L211-7) ne vise que les ventes faites sur place ; la
+	 * Corse, dont le texte des taux propres n'a pas été lu, et que la grille de la métropole
+	 * refuserait ; tout autre territoire ou pays.
 	 *
 	 * Les DOM y ajoutent le 1,05 % (CGI, art. 296 bis), qu'une ligne de vente peut porter sans que la
 	 * grille des produits ait sa clé : une clé neuve demande ses lecteurs (l'API produit, le
@@ -122,8 +125,9 @@ class ProductSetting extends \Settings {
 	 * Une clé désigne la même place d'une grille à l'autre, parce que les produits la stockent
 	 * (product.vat) : la clé 1 porte le 2,1 % en métropole comme dans les DOM, et la clé 4 le taux
 	 * normal de la zone. Les DOM n'ont ni 5,5 % ni 10 %, et leur 1,75 % (CGI, art. 296 bis, pour les
-	 * ventes d'animaux vivants de boucherie à des non-assujettis de l'article 281 sexies du CGI) prend
-	 * une clé à lui.
+	 * ventes d'animaux vivants de boucherie à des non-assujettis de l'article 281 sexies du CGI ;
+	 * repris au 1er janvier 2027 par CIBS, art. L213-167 ; CIBS, art. L213-169, qui vise les
+	 * livraisons aux agriculteurs franchisés) prend une clé à lui.
 	 */
 	public static function getVatRatesByZone(?string $vatZone): array {
 
@@ -241,7 +245,8 @@ class ProductSetting extends \Settings {
 	 * Ce que devient chaque clé de la grille quand une structure change de zone en restant française
 	 * (clé d'avant ⇒ clé d'après, une clé absente garde sa place) :
 	 * - vers la Guadeloupe, la Martinique ou La Réunion, le 5,5 % et le 10 % prennent le 2,1 % qui en
-	 *   tient lieu (CGI, art. 296), le taux normal garde sa clé ;
+	 *   tient lieu (CGI, art. 296 ; repris au 1er janvier 2027 par CIBS, art. L213-151 ;
+	 *   CIBS, art. L213-152), le taux normal garde sa clé ;
 	 * - d'un DOM vers la métropole, le 2,1 % et le 1,75 % deviennent inconnus : le premier couvre des
 	 *   produits qui sont à 5,5 % ou à 10 % en métropole, et rien ne dit lequel revient à chacun ;
 	 * - depuis ou vers une zone qui n'a que le 0 % (`isVatZoneWithoutRates()`), ou vers une adresse

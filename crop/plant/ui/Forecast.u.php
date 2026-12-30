@@ -36,21 +36,20 @@ class ForecastUi {
 	}
 
 	/**
-	 * Une saison sans ligne n'a pas de tableau. Vide, elle propose à sa place les deux façons de la remplir, à qui en a
-	 * le droit : une première série, dont les espèces entrent au prévisionnel, ou une ligne saisie avec ses objectifs de
-	 * vente. Le bouton de la tête laisse alors l'ajout d'une ligne au bloc. Une saison dont toutes les lignes sont
-	 * retirées (`$hidden`) n'est pas vide : elle le dit, et garde le bouton de la tête. `$eCompositionPlan` est le plan
-	 * de paniers de la saison (`ForecastCompositionLib::getPlan()`), que les trois points proposent de reprendre.
+	 * Une saison sans ligne n'a pas de tableau. Vide, elle laisse la place à l'affiche du prévisionnel (`getStart()`).
+	 * Une saison dont toutes les lignes sont retirées (`$hidden`) n'est pas vide : elle le dit, et garde le bouton de la
+	 * tête. `$eCompositionPlan` est le plan de paniers de la saison (`ForecastCompositionLib::getPlan()`), que les trois
+	 * points proposent de reprendre.
 	 */
 	public function display(\structure\Structure $eStructure, int $season, \Collection $ccForecast, \Search $search, bool $hidden = FALSE, \toolbox\CompositionPlan $eCompositionPlan = new \toolbox\CompositionPlan()): string {
 
-		$create = new Forecast(['structure' => $eStructure])->canCreate();
-		$createSeries = new \series\Series(['structure' => $eStructure])->canCreate();
-		$urlCreate = '/plant/forecast:create?structure='.$eStructure['id'].'&season='.$season;
+		if($ccForecast->empty() and $hidden === FALSE) {
+			return $this->getStart($eStructure, $season, $eCompositionPlan);
+		}
 
 		$end = '<div>';
-			if($create and ($ccForecast->notEmpty() or $hidden)) {
-				$end .= '<a href="'.$urlCreate.'" class="btn btn-sm btn-outline-secondary">'.\Asset::icon('plus-circle').' '.s("Ajouter une ligne").'</a>';
+			if(new Forecast(['structure' => $eStructure])->canCreate()) {
+				$end .= '<a href="'.self::urlCreate($eStructure, $season).'" class="btn btn-sm btn-outline-secondary">'.\Asset::icon('plus-circle').' '.s("Ajouter une ligne").'</a>';
 			}
 			$end .= $this->getMore($eStructure, $season, $ccForecast, $eCompositionPlan);
 		$end .= '</div>';
@@ -58,39 +57,68 @@ class ForecastUi {
 		$h = \main\DesignUi::getTitle('h3', s("Par espèce"), $end);
 
 		if($ccForecast->notEmpty()) {
-
 			$h .= $this->getList($eStructure, $season, $ccForecast, $search);
-
-		} else if($hidden) {
-
+		} else {
 			$h .= \main\DesignUi::getEmpty(s("Toutes les lignes de la saison {value} sont retirées.", $season));
-
-		} else if($create or $createSeries) {
-
-			$buttons = '';
-
-			if($createSeries) {
-				$buttons .= '<a data-get="/series/series:createFrom?structure='.$eStructure['id'].'&season='.$season.'" data-ajax-class="Ajax.Query" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter une série").'</a>';
-			}
-
-			if($create) {
-				$buttons .= '<a href="'.$urlCreate.'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter une ligne").'</a>';
-			}
-
-			if($create and $createSeries) {
-				$text = s("Commencez par une série, ou ajoutez une ligne dans le prévisionnel avec vos objectifs de vente.");
-			} else if($create) {
-				$text = s("Ajoutez une ligne avec vos objectifs de vente.");
-			} else {
-				$text = s("Commencez par une série, et ses espèces entreront au prévisionnel.");
-			}
-
-			$h .= \main\DesignUi::getBlockEmpty(s("Votre prévisionnel est vide"), $text, $buttons);
-
 		}
 
 		return $h;
 
+	}
+
+	/**
+	 * L'affiche du prévisionnel tant que la saison n'a aucune ligne, comme celle de « Semences et plants »
+	 * (`series\CultivationUi::getSeedlingWaiting()`). Une saison ouverte reprend les lignes de la dernière saison
+	 * (`ForecastLib::getByStructure()`) : l'affiche s'adresse donc à une structure qui n'a pas encore de prévisionnel, ou
+	 * qui en a retiré toutes les lignes.
+	 *
+	 * Elle propose les façons de le remplir, à qui en a le droit : une première série, dont les espèces entrent au
+	 * prévisionnel, une ligne saisie avec ses objectifs de vente, et le plan de paniers quand il compose la saison.
+	 */
+	protected function getStart(\structure\Structure $eStructure, int $season, \toolbox\CompositionPlan $eCompositionPlan): string {
+
+		$create = new Forecast(['structure' => $eStructure])->canCreate();
+		$createSeries = new \series\Series(['structure' => $eStructure])->canCreate();
+
+		if($create === FALSE and $createSeries === FALSE) {
+			return '';
+		}
+
+		$buttons = [];
+
+		if($createSeries) {
+			$buttons[] = '<a data-get="/series/series:createFrom?structure='.$eStructure['id'].'&season='.$season.'" data-ajax-class="Ajax.Query" class="btn btn-xl btn-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter une série").'</a>';
+		}
+
+		if($create) {
+			$buttons[] = '<a href="'.self::urlCreate($eStructure, $season).'" class="btn btn-xl btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter une ligne").'</a>';
+		}
+
+		if($eCompositionPlan->notEmpty() and new Forecast(['structure' => $eStructure])->assertWrite()) {
+			$buttons[] = '<a href="'.self::urlComposition($eStructure, $season).'" class="btn btn-xl btn-outline-primary">'.s("Reprendre le plan de paniers {value}", $season).'</a>';
+		}
+
+		if($create and $createSeries) {
+			$text = s("Commencez par une série, ou ajoutez une ligne dans le prévisionnel avec vos objectifs de vente.");
+		} else if($create) {
+			$text = s("Ajoutez une ligne avec vos objectifs de vente.");
+		} else {
+			$text = s("Commencez par une série, et ses espèces entreront au prévisionnel.");
+		}
+
+		return \main\DesignUi::getStartPoster(
+			title: s("Le prévisionnel financier de votre ferme"),
+			word: s("prévisionnel financier"),
+			content: '<p>'.s("Comparez, espèce par espèce, ce que vous comptez vendre et ce que votre plan de culture peut produire.").'</p><p>'.$text.'</p>',
+			buttons: implode(' ', $buttons),
+			friend: 'previsionnel',
+			friendAbove: TRUE
+		);
+
+	}
+
+	public static function urlCreate(\structure\Structure $eStructure, int $season): string {
+		return '/plant/forecast:create?structure='.$eStructure['id'].'&season='.$season;
 	}
 
 	public static function urlPrices(\structure\Structure $eStructure, int $season): string {
@@ -145,7 +173,7 @@ class ForecastUi {
 			return new \Panel(
 				id: 'panel-forecast-prices',
 				title: $title,
-				body: \main\DesignUi::getEmpty(s("Vos ventes de {value} ne donnent aucun prix nouveau aux espèces de votre prévisionnel, dans l'unité de chacune.", $year)),
+				body: \main\DesignUi::getEmpty(s("Aucun nouveau prix à reprendre de vos ventes de {value}.", $year)),
 				attributes: ['class' => 'util-panel-narrow']
 			);
 
@@ -310,59 +338,72 @@ class ForecastUi {
 				$h .= '</tr>';
 			$h .= '</thead>';
 
-			$h .= '<tbody>';
+			// Les espèces qui entrent au prévisionnel, puis celles qui y sont : leur groupe le dit une fois pour toutes
+			$groups = [
+				[s("Nouvelles lignes"), $cForecast->find(fn(Forecast $eForecast) => $eForecast['id'] === NULL)],
+				[s("Déjà au prévisionnel"), $cForecast->find(fn(Forecast $eForecast) => $eForecast['id'] !== NULL)],
+			];
 
-				foreach($cForecast as $key => $eForecast) {
+			foreach($groups as [$name, $cForecastGroup]) {
 
-					$ePlant = $this->getCompositionPlant($eForecast);
-					$unit = \product\UnitUi::getSingular($eForecast['unit'], short: TRUE);
-					$checkboxId = 'forecast-composition-'.$key;
-
-					if($eForecast['replacesValue'] === FALSE) {
-						$count += count($eForecast['composition']);
-					}
-
-					$h .= '<tr>';
-						$h .= '<td class="td-checkbox"><label>'.$form->inputCheckbox('forecasts[]', $key, ['id' => $checkboxId, 'checked' => ($eForecast['replacesValue'] === FALSE)]).'</label></td>';
-						$h .= '<td class="td-min-content hide-xs-down">'.PlantUi::getVignette($ePlant, '2rem').'</td>';
-						$h .= '<td>';
-							$h .= '<label for="'.$checkboxId.'"><b>'.encode($ePlant['name']).'</b></label>';
-							if($units[strstr($key, '-', TRUE)] > 1 or $eForecast['unit'] !== Forecast::KG) {
-								$h .= ' <span class="util-annotation">'.mb_strtolower(self::p('unit')->values[$eForecast['unit']]).'</span>';
-							}
-							if($eForecast['id'] === NULL) {
-								$h .= '<div class="util-annotation">'.s("Nouvelle ligne").'</div>';
-							}
-						$h .= '</td>';
-
-						$h .= '<td>';
-							if(array_key_exists('quantity', $eForecast['composition'])) {
-								$h .= $this->getCompositionField($form, $eForecast, $key, 'quantity', (string)$eForecast['composition']['quantity'], $unit);
-								if($eForecast['quantity'] !== NULL) {
-									$h .= \util\FormUi::info(s("Actuellement {value}", \util\TextUi::number($eForecast['quantity'], 0).' '.$unit));
-								}
-							} else {
-								$h .= ($eForecast['quantity'] === NULL) ? self::getNone() : '<span class="util-unit">'.\util\TextUi::number($eForecast['quantity'], 0).' '.$unit.'</span>';
-							}
-						$h .= '</td>';
-
-						$h .= '<td>';
-							if(array_key_exists('privatePrice', $eForecast['composition'])) {
-								// Au téléphone le champ garde la place du prix : l'unité se lit à côté du nom, sauf le kilo
-								$h .= $this->getCompositionField($form, $eForecast, $key, 'privatePrice', number_format($eForecast['composition']['privatePrice'], 2, ',', ''), '€<span class="hide-xs-down"> / '.$unit.'</span>');
-								if($eForecast['privatePrice'] !== NULL) {
-									$h .= \util\FormUi::info(s("Actuellement {value}", \util\TextUi::money($eForecast['privatePrice'])));
-								}
-							} else {
-								$h .= $this->getPartPrice($eForecast, 'private');
-							}
-						$h .= '</td>';
-
-					$h .= '</tr>';
-
+				if($cForecastGroup->empty()) {
+					continue;
 				}
 
-			$h .= '</tbody>';
+				$h .= '<tbody class="tbody-group tbody-group-head">';
+					$h .= '<tr class="tr-title">';
+						$h .= '<td colspan="5">'.$name.' '.\main\DesignUi::getCounter($cForecastGroup->count()).'</td>';
+					$h .= '</tr>';
+				$h .= '</tbody>';
+
+				$h .= '<tbody class="tbody-group-sub">';
+
+					foreach($cForecastGroup as $key => $eForecast) {
+
+						$ePlant = $this->getCompositionPlant($eForecast);
+						$unit = \product\UnitUi::getSingular($eForecast['unit'], short: TRUE);
+						$checkboxId = 'forecast-composition-'.$key;
+
+						if($eForecast['replacesValue'] === FALSE) {
+							$count += count($eForecast['composition']);
+						}
+
+						$h .= '<tr>';
+							$h .= '<td class="td-checkbox"><label>'.$form->inputCheckbox('forecasts[]', $key, ['id' => $checkboxId, 'checked' => ($eForecast['replacesValue'] === FALSE)]).'</label></td>';
+							$h .= '<td class="td-min-content hide-xs-down">'.PlantUi::getVignette($ePlant, '2rem').'</td>';
+							$h .= '<td>';
+								$h .= '<label for="'.$checkboxId.'"><b>'.encode($ePlant['name']).'</b></label>';
+								if($units[strstr($key, '-', TRUE)] > 1 or $eForecast['unit'] !== Forecast::KG) {
+									$h .= ' <span class="util-annotation">'.mb_strtolower(self::p('unit')->values[$eForecast['unit']]).'</span>';
+								}
+							$h .= '</td>';
+
+							$h .= '<td>';
+								if(array_key_exists('quantity', $eForecast['composition'])) {
+									$current = ($eForecast['quantity'] === NULL) ? NULL : \util\TextUi::number($eForecast['quantity'], 0).'&nbsp;'.$unit;
+									$h .= $this->getCompositionField($form, $eForecast, $key, 'quantity', (string)$eForecast['composition']['quantity'], $unit, $current);
+								} else {
+									$h .= ($eForecast['quantity'] === NULL) ? self::getNone() : '<span class="util-unit">'.\util\TextUi::number($eForecast['quantity'], 0).' '.$unit.'</span>';
+								}
+							$h .= '</td>';
+
+							$h .= '<td>';
+								if(array_key_exists('privatePrice', $eForecast['composition'])) {
+									$current = ($eForecast['privatePrice'] === NULL) ? NULL : \util\TextUi::money($eForecast['privatePrice']);
+									// Au téléphone le champ garde la place du prix : l'unité se lit à côté du nom, sauf le kilo
+									$h .= $this->getCompositionField($form, $eForecast, $key, 'privatePrice', number_format($eForecast['composition']['privatePrice'], 2, ',', ''), '€<span class="hide-xs-down"> / '.$unit.'</span>', $current);
+								} else {
+									$h .= $this->getPartPrice($eForecast, 'private');
+								}
+							$h .= '</td>';
+
+						$h .= '</tr>';
+
+					}
+
+				$h .= '</tbody>';
+
+			}
 
 		$h .= '</table>';
 
@@ -390,9 +431,9 @@ class ForecastUi {
 
 	/**
 	 * Le champ d'une valeur proposée par le plan de paniers, précédé de la valeur affichée, qui part avec lui :
-	 * l'écriture ne remplace qu'elle.
+	 * l'écriture ne remplace qu'elle. Il est suivi de la valeur actuelle, que `$current` écrit avec son unité.
 	 */
-	protected function getCompositionField(\util\FormUi $form, Forecast $eForecast, string $key, string $property, string $value, string $unit): string {
+	protected function getCompositionField(\util\FormUi $form, Forecast $eForecast, string $key, string $property, string $value, string $unit, ?string $current): string {
 
 		$shown = match($property) {
 			'quantity' => ($eForecast['quantity'] === NULL) ? '' : (string)$eForecast['quantity'],
@@ -401,12 +442,17 @@ class ForecastUi {
 
 		$h = $form->hidden($property.'Shown['.$key.']', $shown);
 
-		$h .= $form->inputGroup(
-			// Le champ d'une ligne décochée ne part pas, et se lit grisé comme forecast.js le grise ensuite
-			$form->text($property.'['.$key.']', $value, ['inputmode' => ($property === 'quantity') ? 'numeric' : 'decimal', 'disabled' => $eForecast['replacesValue'] ? 'disabled' : NULL]).
-			$form->unit($unit),
-			['data-wrapper' => $property.'['.$key.']']
-		);
+		// Le refus d'une valeur se lit sous le champ : dans le groupe, il se rangerait à sa droite et élargirait le tableau
+		$h .= '<div data-wrapper="'.$property.'['.$key.']">';
+			$h .= $form->inputGroup(
+				// Le champ d'une ligne décochée ne part pas, et se lit grisé comme forecast.js le grise ensuite
+				$form->text($property.'['.$key.']', $value, ['inputmode' => ($property === 'quantity') ? 'numeric' : 'decimal', 'disabled' => $eForecast['replacesValue'] ? 'disabled' : NULL]).
+				$form->unit($unit)
+			);
+			if($current !== NULL) {
+				$h .= $form->info(s("Actuellement {value}", $current), 'forecast-composition-current');
+			}
+		$h .= '</div>';
 
 		return $h;
 
@@ -957,7 +1003,7 @@ class ForecastUi {
 
 		return new \Panel(
 			id: 'panel-forecast-plant',
-			title: PlantUi::getVignette($ePlant, '2rem').' '.encode($ePlant['name']),
+			title: \main\DesignUi::getVignette('span', PlantUi::getVignette($ePlant, '2rem'), '<span>'.encode($ePlant['name']).'</span>'),
 			documentTitle: encode($ePlant['name']),
 			subTitle: self::p('unit')->values[$eForecast['unit']],
 			dialogOpen: $dialogOpen,
@@ -1059,7 +1105,7 @@ class ForecastUi {
 
 		return new \Panel(
 			id: 'panel-forecast-series',
-			title: PlantUi::getVignette($ePlant, '2rem').' '.encode($ePlant['name']),
+			title: \main\DesignUi::getVignette('span', PlantUi::getVignette($ePlant, '2rem'), '<span>'.encode($ePlant['name']).'</span>'),
 			documentTitle: encode($ePlant['name']),
 			subTitle: p("{value} série", "{value} séries", $cForecast->reduce(fn($eForecast, $n) => $n + $eForecast['cCultivation']->count(), 0)),
 			body: $h,

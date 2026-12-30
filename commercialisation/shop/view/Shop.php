@@ -263,27 +263,10 @@ class ShopTemplate extends \BaseTemplate {
 		$font = $fontLabel ? \main\CustomizeUi::getFont($fontLabel) : NULL;
 		$titleFont = $titleFontLabel ? \main\CustomizeUi::getTitleFont($titleFontLabel) : NULL;
 
-		$families = [];
-
-		if($font !== NULL) {
-			$families[] = 'family='.($font['link'] ?? $font['label']);
-		}
-
-		if($titleFont !== NULL) {
-			$families[] = 'family='.($titleFont['link'] ?? $titleFont['label']);
-		}
-
-		$h = '';
-
-		if($families) {
-			$h .= '<link rel="preconnect" href="https://fonts.googleapis.com">';
-			$h .= '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>';
-			$h .= '<link href="https://fonts.googleapis.com/css2?'.implode('&', $families).'" rel="stylesheet">';
-		}
-
 		$color = $this->getCustomValue('customColor');
 		$background = $this->getCustomValue('customBackground');
 
+		$h = \main\CustomizeUi::getFontLinks($font, $titleFont);
 		$h .= '<style>';
 			$h .= ':root {';
 				if($color !== NULL) {

@@ -26,6 +26,7 @@ new Page()
 			'producerType' => $data->isStructureCreateOpened ? GET('producerType', \structure\StructureSetting::PRODUCER_TYPES_CHOSEN, NULL) : NULL,
 			'inviteKey' => $inviteKey,
 			'aidQuery' => $data->isStructureCreateOpened ? GET('aidQuery', '?string') : NULL,
+			'eStructureNetwork' => $data->isStructureCreateOpened ? GET('network', 'structure\Structure') : new \structure\Structure(),
 			// Comme Mon compte (account.v.php), le réseau ne s'offre que sous le drapeau.
 			'canCreateNetwork' => (\user\UserSetting::isInraeEnabled($data->eUserOnline) and $data->eUserOnline->acceptCreateCommunityNetwork()),
 			// Le lien vers la communauté, quand elle se promeut au compte (`ForumLib::isPromoted()`, lu par `PageLib`), jamais
@@ -41,9 +42,11 @@ new Page()
 		}
 
 		$data->cInvite = \main\CustomerSpaceLib::filterInvites($data->cInvite, $data->customerSpace);
+		$data->cInvite = \structure\InviteLib::filterCustomerLinked($data->cInvite, $data->eUserOnline);
+		$data->cInvite = \structure\InviteLib::filterNetworkJoined($data->cInvite);
 
 		// Sur le bac à sable, l'accueil s'arrête aux structures (`MainSetting::$homeExtrasOpen`) : rien de ce qui suit
-		// les invitations ne s'y prépare.
+		// les invitations ne s'y prépare, sauf le bandeau qui annonce les formations.
 		$hasExtras = \main\MainSetting::$homeExtrasOpen;
 
 		$data->eStructureTraining = new \structure\Structure();
@@ -87,15 +90,23 @@ new Page()
 		$data->networksHome = count(array_unique($data->cCourseNetwork->getColumnCollection('community')->getIds()));
 
 		// L'accueil de la démonstration s'arrête aux structures : le compte y est partagé par tous les visiteurs,
-		// donc une infolettre ou une actualité ne s'y adresse à personne. Celui du bac à sable aussi : `$hasExtras` n'est
-		// fermé que là, jamais sur la démonstration.
+		// donc une infolettre, une actualité ou une inscription à une formation ne s'y adresse à personne. Celui du bac
+		// à sable aussi : `$hasExtras` n'est fermé que là, jamais sur la démonstration.
 		if(OTF_DEMO or $hasExtras === FALSE) {
+			$data->cDateEnrollmentNear = new \Collection();
 			$data->hasBlog = FALSE;
 			$data->forumNews = NULL;
 			$data->cNews = new \Collection();
 			$data->hasNewsletterForm = FALSE;
 			$data->eStructureAid = new \structure\Structure();
+			// Le bandeau des formations à la comptabilité parait aussi sur le bac à sable, jamais sur la démonstration.
+			$data->hasAccountingTrainingLink = ($hasExtras === FALSE);
+			$data->hasAmapLink = FALSE;
 		} else {
+			// La formation d'aujourd'hui ou de demain ouvre l'accueil de la personne inscrite.
+			$data->cDateEnrollmentNear = \learning\DateEnrollmentLib::getNearByUser($data->eUserOnline);
+			$data->hasAccountingTrainingLink = TRUE;
+			$data->hasAmapLink = TRUE;
 			$data->hasBlog = TRUE;
 			// Les annonces du salon des nouveautés remplacent le blog pour qui lit la communauté, cinq comme lui (`NewsLib::getLastForBlog()`).
 			$data->forumNews = \main\ForumLib::getNews($data->eUserOnline, 5);
@@ -107,9 +118,22 @@ new Page()
 
 		\main\HomeLib::load($data);
 
+		// Les dates des formations ne se lisent que pour qui verra le bandeau : le parcours de création n'a pas de titre.
+		$data->hasAccountingTrainingLink = (
+			$data->hasAccountingTrainingLink and
+			$data->eUserOnline->isProducer() and
+			$data->isStructureCreate === FALSE and
+			\main\PageLib::hasAccountingTrainingLink()
+		);
+
+		$data->hasAmapLink = (
+			$data->hasAmapLink and
+			\main\PageLib::hasAmapLink($data->eUserOnline, $data->ccStructureUser, $data->isStructureCreate)
+		);
+
 		// La partie communauté de l'accueil ne se lit que pour un compte à qui la communauté se promeut
 		// (`ForumLib::isPromoted()`) : ailleurs, l'accueil reste celui qui n'en a pas. Le parcours de création d'une
-		// première structure occupe l'écran à lui seul, sans elle (décidé le 2026-12-12).
+		// première structure occupe l'écran, sans elle (décidé le 2026-12-12).
 		$data->communityHome = (
 			$hasExtras and
 			$data->hasCommunityHome and

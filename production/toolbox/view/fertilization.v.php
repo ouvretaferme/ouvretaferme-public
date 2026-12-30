@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/outils/fertilisation', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_FERTILIZATION;
 
 	$t->title = s("Besoins en fertilisation");

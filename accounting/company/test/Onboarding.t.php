@@ -118,8 +118,8 @@ class OnboardingTest extends \account\AccountingTest {
 
 	/**
 	 * La création automatique de l'exercice suivant (une recette datée d'une autre année) ne casse
-	 * pas pour un GAEC sorti de l'onboarding : createUntilDate() recopie ses NULL par la même liste
-	 * réduite. C'était le point 1 de la 2e passe de l'architecte sur le plan.
+	 * pas pour un GAEC sorti de l'onboarding : buildFromNeighbour() ne construit ni son type ni son
+	 * nombre d'associés. C'était le point 1 de la 2e passe de l'architecte sur le plan.
 	 */
 	public function testCreateUntilDateAfterOnboardedGaec(): void {
 
@@ -513,7 +513,7 @@ class OnboardingTest extends \account\AccountingTest {
 
 		$h = new \ReflectionMethod(OnboardingUi::class, 'getStepMoneyHistory')->invoke(new OnboardingUi(), $eStructureFull, $eFinancialYear, new AccountingHelp());
 
-		$url = \structure\StructureUi::urlBase($eStructureFull).'/company/accountingHelp?origin='.OnboardingLib::ORIGIN;
+		$url = \structure\StructureUi::urlBase($eStructureFull).'/company/accountingHelp?helpOrigin='.OnboardingLib::ORIGIN;
 
 		$this->assertTrue(str_contains($h, 'href="'.$url.'"'), 'le dépôt des documents mène à la route de la structure');
 		$this->assertFalse(str_contains($h, '/company/accountingHelp?structure='), 'aucune adresse en ?structure= vers la demande');

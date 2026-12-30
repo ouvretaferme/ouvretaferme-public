@@ -29,7 +29,7 @@ class DevObserverUi {
 				'plural' => s('rapprochements'),
 				'singular' => s('rapprochement'),
 				'gender' => 'm',
-				'description' => s('Ce à quoi un mouvement bancaire a été rapproché : une facture, une vente, une opération de caisse, un mouvement de cagnotte ou une facture électronique. Un mouvement peut en porter plusieurs, dont les montants se totalisent au sien. Embarqués dans le champ reconciliations d\'un mouvement bancaire.')
+				'description' => s('Ce à quoi un mouvement bancaire a été rapproché : une facture, une vente, une opération de caisse, un mouvement de cagnotte ou une facture électronique. Un mouvement peut être rapproché de plusieurs, dont les montants totalisent le sien. Embarqués dans le champ reconciliations d\'un mouvement bancaire.')
 			]
 		];
 
@@ -53,7 +53,7 @@ class DevObserverUi {
 				// L'annotation n'a pas de route, donc aucun schéma nommé : sa forme se décrit ici.
 				'annotations' => [
 					'type' => 'array',
-					'description' => s("Les notes portées sur ce mouvement, sur un mouvement désigné"),
+					'description' => s("Les notes écrites sur ce mouvement, présentes seulement quand il est lu par son identifiant"),
 					'items' => [
 						'type' => 'object',
 						'properties' => [

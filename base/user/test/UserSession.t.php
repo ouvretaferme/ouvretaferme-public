@@ -1,6 +1,8 @@
 <?php
 namespace user;
 
+require_once __DIR__.'/../../../main/main/test/ListSwipeFixture.php';
+
 /**
  * « Mes sessions » : les sessions ouvertes d'un compte et ses appareils qui se reconnectent seuls, lus et fermés par
  * `UserSessionLib`, depuis Mon compte ou depuis l'administration.
@@ -17,6 +19,8 @@ namespace user;
  * Lancement : dev/test package=user file=UserSession
  */
 class UserSessionTest extends \dev\TransactionTest {
+
+	use \main\ListSwipeFixture;
 
 	const IP = '203.0.113.81';
 
@@ -179,6 +183,36 @@ class UserSessionTest extends \dev\TransactionTest {
 
 			$this->assertFalse(str_contains($html, self::SID_OPEN), 'la page ne porte pas l\'identifiant de la session, qui vaut son cookie');
 			$this->assertTrue(str_contains($html, ChallengeLib::hashToken(self::SID_OPEN)), 'elle porte sa poignée');
+
+		}
+
+	}
+
+	/**
+	 * Au téléphone, l'administrateur ferme une session ou oublie un appareil d'un glissé du rang. Un compte que l'équipe
+	 * ne prend pas n'offre ni l'un ni l'autre, et la page « Mes sessions », qui n'est pas en cartes, ne glisse pas.
+	 */
+	public function testTheRowsSwipeForTheTeam(): void {
+
+		$this->createSession(self::SID_OPEN, $this->eUser);
+		$this->createDevice($this->eUser);
+
+		$cSession = UserSessionLib::getSessions($this->eUser);
+		$cUserAuto = UserSessionLib::getDevices($this->eUser);
+
+		foreach([
+			'un compte que l\'équipe prend' => [$this->eUser, TRUE, [[s("Fermer") => '/user/admin/connection:doCloseSession'], [s("Oublier") => '/user/admin/connection:doForgetDevice']]],
+			'un compte que l\'équipe ne prend pas' => [$this->eUser, FALSE, [[], []]],
+			'mes sessions' => [new User(), TRUE, [[], []]]
+		] as $case => [$eUserAdmin, $canClose, $gestures]) {
+
+			$rows = \Dom\HTMLDocument::createFromString(new UserSessionUi()->getLists($eUserAdmin, $cSession, $cUserAuto, $canClose), LIBXML_NOERROR)->querySelectorAll('.util-table-row');
+
+			$this->assertEquals(2, $rows->length, $case.' : une session et un appareil');
+
+			foreach($gestures as $position => $rowGestures) {
+				$this->assertSwipe($rowGestures, $rows[$position], $case);
+			}
 
 		}
 

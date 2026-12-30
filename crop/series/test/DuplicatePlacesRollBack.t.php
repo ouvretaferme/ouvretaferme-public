@@ -5,16 +5,12 @@ namespace series;
  * Dupliquer l'assolement sur une planche fermée pour la saison choisie : la route refuse par
  * `Series::duplicatePlaceConsistency` et rien de la duplication ne reste, ni série copiée ni emplacement, d'une série
  * seule comme de plusieurs (décidé le 2026-12-16). `SeriesLib::duplicateCollection()` défait alors sa transaction par
- * `rollBack()`, qui remet la pile du serveur à 0 quel que soit l'étage (`Module::rollBack()`) : la transaction du test
- * et son décor sont défaits avec elle. Chaque cas lit donc ce qui existait avant la route, puis le refus et qu'aucune
- * copie n'a survécu. D'où `CLOSED_BY_TEST`, et la classe à part de DuplicatePlaces, sur le précédent de
- * SeriesPerennialApiRollBack.
+ * `rollBack()`, qui laisse le décor du test (`openTestTransaction()`, `framework/core/Module.php`) : chaque cas compte
+ * ce qui existait avant la route, et le retrouve après le refus.
  *
  * Lancement : dev/test package=series file=DuplicatePlacesRollBack
  */
 class DuplicatePlacesRollBackTest extends \planning\HarvestFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new SeriesModel();
@@ -71,10 +67,6 @@ class DuplicatePlacesRollBackTest extends \planning\HarvestFixtureTest {
 
 	}
 
-	/**
-	 * Le rollBack() défait aussi le décor : la saison retrouve ses emplacements d'avant le décor, `$placesBefore` moins
-	 * ceux des séries dupliquées, quand chaque copie en aurait ajouté autant.
-	 */
 	private function assertNothingLeft(array $series, int $placesBefore, ?\Action $action): void {
 
 		$this->assertEquals(['Series::duplicatePlaceConsistency'], $this->getFails($action), 'la route refuse la planche fermée');
@@ -82,7 +74,7 @@ class DuplicatePlacesRollBackTest extends \planning\HarvestFixtureTest {
 		$names = array_map(fn(Series $eSeries) => $eSeries['name'].' (copie)', $series);
 
 		$this->assertEquals(0, Series::model()->whereStructure($this->eStructure)->whereName('IN', $names)->count(), 'aucune série copiée ne survit au refus');
-		$this->assertEquals($placesBefore - count($series), $this->countPlaces(), 'aucun emplacement de copie ne survit au refus');
+		$this->assertEquals($placesBefore, $this->countPlaces(), 'aucun emplacement de copie ne survit au refus');
 
 	}
 

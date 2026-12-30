@@ -89,6 +89,8 @@ $prepare = function($data, bool $memorize): bool {
 		$data->eRegisterCurrent['accountChangeable'] = \cash\RegisterLib::acceptCashAccountChange($data->eRegisterCurrent);
 		$data->eRegisterCurrent['hasOpenFullAccounting'] = \cash\RegisterLib::hasOpenFullAccounting();
 		$data->eRegisterCurrent['monthToImport'] = ($data->isCashReceipts and $data->eRegisterCurrent['operationsToImport'] > 0) ? \cash\RegisterLib::getFirstMonthToImport($data->eRegisterCurrent) : NULL;
+		// Ce mois peut être d'une autre année que celle affichée, et la page d'import ne montre que la sienne
+		$data->eRegisterCurrent['eFinancialYearToImport'] = ($data->eRegisterCurrent['monthToImport'] === NULL) ? new \financialYear\FinancialYear() : \financialYear\FinancialYearLib::getByDate($data->eRegisterCurrent['monthToImport'].'-01');
 
 		// Relié, le partenaire du cahier ; à relier, celui que son mode lit
 		$partner = $data->eRegisterCurrent->isLinked() ? $data->eRegisterCurrent->getPartner() : $data->eRegisterCurrent->getPartnerByMethod();
@@ -132,6 +134,7 @@ $prepare = function($data, bool $memorize): bool {
 		$data->eRegisterCurrent['monthClosableFrom'] = NULL;
 		$data->eRegisterCurrent['monthClosableMonth'] = NULL;
 		$data->eRegisterCurrent['monthDraft'] = 0;
+		$data->eRegisterCurrent['monthOperations'] = 0;
 
 		if($data->eRegisterCurrent['operations'] > 0) {
 
@@ -212,16 +215,6 @@ $prepare = function($data, bool $memorize): bool {
 				}
 			}
 
-			// Le total du jour suit chaque date du tableau, à valider comme validée ; une recherche ne montre qu'une partie
-			// d'un jour, et n'en donne pas
-			$data->ccCashDay = new Collection();
-
-			if($data->search->empty()) {
-				foreach($data->ccCash as $status => $cCash) {
-					$data->ccCashDay[$status] = \cash\CashLib::getDayTotals($data->eRegisterCurrent, $cCash, $status);
-				}
-			}
-
 			$startDate = \cash\CashLib::getInitialByRegister($data->eRegisterCurrent)['date'];
 
 			// Une recherche n'affiche pas de mois, et ne propose donc aucune validation
@@ -234,11 +227,15 @@ $prepare = function($data, bool $memorize): bool {
 
 			$data->eRegisterCurrent['closeDate'] = $closeDate;
 
+			// Le jour qu'aucune validation n'atteint tant que l'import du partenaire n'y est pas, comme le refuse le serveur
+			$data->eRegisterCurrent['importBehindFrom'] = \cash\RegisterLib::getImportBehindFrom($data->eRegisterCurrent);
+
 			// Un mois pas encore fini ne se valide pas : le titre du mois et le panneau disent à partir de quand
 			if($data->monthData !== NULL) {
 				$data->eRegisterCurrent['monthClosableFrom'] = \cash\CashLib::getMonthClosableFrom($data->eRegisterCurrent, $data->monthData['month']);
 				$data->eRegisterCurrent['monthClosableMonth'] = $data->monthData['month'];
 				$data->eRegisterCurrent['monthDraft'] = $data->monthData['draft'];
+				$data->eRegisterCurrent['monthOperations'] = $data->monthData['count'];
 			}
 
 			\cash\CashLib::fillDraftUntilClose($data->eRegisterCurrent, $data->ccCash, $data->flow, $closeDate);
@@ -252,21 +249,19 @@ $prepare = function($data, bool $memorize): bool {
 			$data->eRegisterCurrent['stripeRegularization'] = NULL;
 			$data->eRegisterCurrent['suggestionsUntilClose'] = 0;
 			$data->eRegisterCurrent['cRegisterAwaiting'] = new Collection();
-			$data->eRegisterCurrent['transactionsProposed'] = 0;
 			$data->eRegisterCurrent['stripeGap'] = NULL;
 			$data->eRegisterCurrent['sumupGap'] = NULL;
+			$data->eRegisterCurrent['eDepositAwaited'] = new \selling\Invoice();
 			$data->eRegisterCurrent['reprise'] = NULL;
 			$data->eRegisterCurrent['todoFrom'] = NULL;
 
-			$data->cTodo = new Collection();
+			$data->todoGroups = [];
 			$data->nTodo = 0;
-			$data->nTodoPage = 0;
-			$data->todoPage = GET('todo', 'int');
-			$data->todoUntil = \cash\Register::GET('until', 'closedAt');
 			$data->eRegisterCurrent['todoUntilClose'] = 0;
 			$data->eRegisterCurrent['todoByMonth'] = [];
 			$data->eRegisterCurrent['todoGestures'] = array_fill_keys(\cash\TodoLib::GESTURES, 0);
 			$data->eRegisterCurrent['todoGesturesAll'] = array_fill_keys(\cash\TodoLib::GESTURES, 0);
+			$data->eRegisterCurrent['todoHolding'] = array_fill_keys(\cash\TodoLib::GESTURES, 0);
 			$data->eRegisterCurrent['todo'] = 0;
 			$data->cSaleIgnored = new Collection();
 
@@ -277,12 +272,14 @@ $prepare = function($data, bool $memorize): bool {
 			$data->bound = (get_exists('bound') and $boundDate !== NULL);
 
 			$cCashflowWithoutCash = new Collection();
+			$cTransactionDepositAwaited = new Collection();
 
 			if($data->eRegisterCurrent->isLinked()) {
 
 				$data->eRegisterCurrent['eImportLast'] = \cash\ImportLib::getLastAttempt($data->eRegisterCurrent, $data->eRegisterCurrent->getPartner());
-				$data->eRegisterCurrent['stripeGap'] = $data->eRegisterCurrent->isStripeLinked() ? \cash\RegisterLib::getPartnerGap($data->eRegisterCurrent, $data->eRegisterCurrent['eImportLast']) : NULL;
-				$data->eRegisterCurrent['sumupGap'] = $data->eRegisterCurrent->isSumupLinked() ? \cash\RegisterLib::getPartnerGap($data->eRegisterCurrent, $data->eRegisterCurrent['eImportLast']) : NULL;
+				$cTransactionDepositAwaited = \cash\TransactionLib::getDepositAwaited($data->eRegisterCurrent, $data->eRegisterCurrent['eImportLast']);
+				$data->eRegisterCurrent['stripeGap'] = $data->eRegisterCurrent->isStripeLinked() ? \cash\RegisterLib::getPartnerGap($data->eRegisterCurrent, $data->eRegisterCurrent['eImportLast'], $cTransactionDepositAwaited) : NULL;
+				$data->eRegisterCurrent['sumupGap'] = $data->eRegisterCurrent->isSumupLinked() ? \cash\RegisterLib::getPartnerGap($data->eRegisterCurrent, $data->eRegisterCurrent['eImportLast'], $cTransactionDepositAwaited) : NULL;
 
 				$data->eRegisterCurrent['transactionWaitingDate'] = \cash\TransactionLib::getWaitingDate($data->eRegisterCurrent);
 				$data->eRegisterCurrent['transactionsWaiting'] = \cash\TransactionLib::countWaiting($data->eRegisterCurrent);
@@ -297,11 +294,7 @@ $prepare = function($data, bool $memorize): bool {
 
 				$data->eRegisterCurrent['cashflowsWithoutCash'] = $cCashflowWithoutCash->count();
 
-				[$data->cTodo, $data->nTodo, $data->nTodoPage, $data->todoPage, $data->eRegisterCurrent['todoUntilClose'], $data->eRegisterCurrent['todoFrom']] = \cash\TodoLib::getByRegister($data->eRegisterCurrent, $cSaleWithoutTransaction, $cCashflowWithoutCash, $data->todoPage, $closeDate, $boundDate, $data->bound);
-
-				if($data->eRegisterCurrent->assertTodo()) {
-					$data->eRegisterCurrent['transactionsProposed'] = \cash\TransactionLib::getConfirmable($data->eRegisterCurrent)->count();
-				}
+				[$data->todoGroups, $data->nTodo, $data->eRegisterCurrent['todoUntilClose'], $data->eRegisterCurrent['todoFrom']] = \cash\TodoLib::getByRegister($data->eRegisterCurrent, $cSaleWithoutTransaction, $cCashflowWithoutCash, $closeDate, $boundDate, $data->bound);
 
 				// La dernière issue au refus de clôture, quand aucune autre ne reste : elle se décide sur
 				// les trois termes déjà chargés ici, plutôt qu'en les relisant.
@@ -319,12 +312,15 @@ $prepare = function($data, bool $memorize): bool {
 			$data->eRegisterCurrent['closingBlocked'] = \cash\CashLib::isClosingBlocked($data->eRegisterCurrent, $closeDate);
 
 			// Les versements que cette clôture-là enfermerait : passé elle, plus rien ne peut être
-			// écrit à leur date. Un versement postérieur ne concerne pas la période qu'on regarde.
+			// écrit à leur date. Un versement postérieur ne concerne pas la période qu'on regarde, ni un
+			// virement qui répond à un versement de la file : il entre au cahier à la date de ce versement.
 			if($closeDate !== NULL) {
 
 				$data->eRegisterCurrent['cashflowsWithoutCashUntilClose'] = $cCashflowWithoutCash
-					->find(fn($eCashflow) => $eCashflow['date'] <= $closeDate)
+					->find(fn($eCashflow) => $eCashflow['isPayout'] === FALSE and $eCashflow['date'] <= $closeDate)
 					->count();
+
+				$data->eRegisterCurrent['eDepositAwaited'] = \cash\TransactionLib::getDepositAwaitedUntil($cTransactionDepositAwaited, $closeDate);
 
 			}
 
@@ -423,7 +419,8 @@ $prepare = function($data, bool $memorize): bool {
 
 			$data->eRegisterCurrent['closingDrafts'] = \cash\CashLib::getClosingDrafts($data->eRegisterCurrent);
 
-			// Une validation qui n'emporterait rien ne se propose pas : la tuile et le panneau le lisent par `CashUi::assertClosing()`
+			// Une validation qui n'emporterait rien ne se propose pas, sauf la fin d'un mois fini qui porte des opérations : la
+			// tuile et le panneau le lisent par `CashUi::assertClosing()`
 			$data->eRegisterCurrent['closingEmpty'] = \cash\CashLib::isClosingEmpty($data->eRegisterCurrent, $closeDate);
 
 			$data->eRegisterCurrent['closingScope'] = NULL;
@@ -543,6 +540,12 @@ new Page(function($data) {
 		// Ouverte depuis le rapprochement manuel d'un justificatif, la page ramène à sa fiche
 		$data->eProofOrigin = \proof\CandidateLib::getProofOrigin();
 
+		// Ouverte depuis la synthèse d'import, elle y ramène, sur le mois d'où l'on vient et dans son exercice : le cahier
+		// peut s'ouvrir plus tard, au premier mois où une opération entre encore. Pas `origin`, que la réécriture des
+		// adresses `/<structure>/` remplace (`main/main/conf/rewrite/`)
+		$data->monthImport = \preaccounting\ResumeLib::readPendingMonth(GET('importOrigin', '?string'));
+		$data->eFinancialYearImport = ($data->monthImport === NULL) ? new \financialYear\FinancialYear() : \financialYear\FinancialYearLib::getByDate($data->monthImport.'-01');
+
 		throw new ViewAction($data, ':get');
 
 	})
@@ -577,8 +580,10 @@ new Page(function($data) {
 
 		}
 
-		// La pagination de « À traiter » ne repeint que la file
-		if($data->panel === 'todo' and GET('list') === 'todo') {
+		// « Afficher les autres » ne rend que les lignes qui manquent au groupe
+		$data->todoGroup = GET('list', \cash\TodoLib::GROUPS);
+
+		if($data->panel === 'todo' and $data->todoGroup !== NULL) {
 			throw new ViewAction($data, ':todoList');
 		}
 

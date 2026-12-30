@@ -4,8 +4,8 @@
 \dev\ErrorPhpLib::hideParameter('url');
 
 /**
- * Les abonnements de la structure, et sans l'offre l'écran fermé quand plus rien n'est à révoquer, suspendre ni
- * supprimer. La liste des clés et le détail d'une ligne de l'historique s'ouvrent à cette seule condition.
+ * Sans l'offre, l'écran fermé quand plus rien n'est à révoquer, suspendre ni supprimer : le détail d'une ligne de
+ * l'historique s'ouvre à la condition de la page des clés (`ApiKeyLib::fillPage()`).
  */
 $validateOpen = function(\stdClass $data, \Collection $cAccessToken, \Collection $cAccessTokenApplication): void {
 
@@ -33,19 +33,42 @@ new Page(function($data) {
 		$data->apiClosed = ($data->eStructure->acceptFeature(\structure\Structure::FEATURE_API) === FALSE);
 
 	})
-	->get('manage', function($data) use ($validateOpen) {
+	->get('manage', function($data) {
 
-		$cAccessToken = \api\AccessTokenLib::getByReference($data->eStructure['id']);
-		$cAccessTokenApplication = \api\AccessTokenLib::getApplicationsByReference($data->eStructure['id']);
+		// Un package de l'application peut donner la page des intégrations (`StructureUi::urlStructureApi()`) : l'adresse
+		// d'ici y mène, avec l'onglet et la page ouverts, avant toute lecture de la session, que la page d'arrivée
+		// consomme. En 302, la page d'arrivée dépendant de l'instance et du compte.
+		$url = \structure\StructureUi::urlStructureApi($data->eStructure);
 
-		$validateOpen($data, $cAccessToken, $cAccessTokenApplication);
+		if($url !== \structure\StructureUi::urlStructureApiManage($data->eStructure)) {
 
-		\structure\ApiKeyLib::fillManage($data, $cAccessToken, $cAccessTokenApplication);
+			$arguments = array_filter([
+				'tab' => GET('tab', '?string'),
+				'page' => GET('page', '?int'),
+				'webhook' => GET('webhook', '?int'),
+				'failed' => GET('failed', '?bool'),
+				'webhookPage' => GET('webhookPage', '?int'),
+				'success' => GET('success', '?string')
+			], fn($value) => ($value !== NULL and $value !== ''));
+
+			if($arguments !== []) {
+				$url .= (str_contains($url, '?') ? '&' : '?').http_build_query($arguments);
+			}
+
+			throw new RedirectAction($url, httpStatus: 'HTTP/1.1 302 Found');
+
+		}
+
+		// Fermée, la page cède à l'écran fermé de l'offre, et se lit quand l'offre logiciel l'ouvre malgré tout
+		\structure\ApiKeyLib::fillPage($data, function() use ($data): bool {
+			\structure\StructureLib::validateSoftware($data, 'api');
+			return TRUE;
+		});
 
 		// La clé et le secret d'un abonnement ne s'affichent qu'une fois : la route les consomme, à la vue de
-		// WriteInGetSentinel, après ApiKeyLib::fillManage(), qui ne fait que les lire.
+		// WriteInGetSentinel, après ApiKeyLib::fillPage(), qui ne fait que les lire.
 		if($data->jwt !== NULL) {
-			\session\SessionLib::delete('apiKeyJwt');
+			\session\SessionLib::delete('apiKeyCreated');
 		}
 
 		if($data->webhookSecret !== NULL) {
@@ -151,7 +174,10 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		\session\SessionLib::set('apiKeyJwt', $jwt);
+		\session\SessionLib::set('apiKeyCreated', [
+			'jwt' => $jwt,
+			'structure' => $data->eStructure['id'],
+		]);
 
 		throw new ReloadAction('api', 'ApiKey::created');
 
@@ -451,6 +477,12 @@ new Page(function($data) {
 		$eWebhook = \api\WebhookLib::getByIdAndReference(POST('id', 'int'), $data->eStructure['id'])->validate();
 
 		\api\WebhookLib::delete($eWebhook);
+
+		// Une autre page qui montre les abonnements se recharge sur leur liste (`WebhookUi`), l'abonnement supprimé ne
+		// s'y ouvrant plus. La page des intégrations ramène à la sienne.
+		if(POST('reload', 'bool')) {
+			throw new ReloadAction('api', 'Webhook::deleted');
+		}
 
 		throw new RedirectAction(\structure\WebhookUi::url($data->eStructure).'&success=api\\Webhook::deleted');
 

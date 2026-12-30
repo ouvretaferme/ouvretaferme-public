@@ -47,3 +47,11 @@ Recoupement : une tige de 0,85 m et deux rameaux de 0,4 à 0,5 m partis entre 0,
 ## Jugement à l'aveugle (lot 55, t4)
 
 2/3. « Colza (ou moutarde) » pour deux juges, colza avec moutarde en second pour le troisième : crucifère jaune à quatre pétales, que rien ne sépare du colza à cette échelle.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un pied grêle, des feuilles en losange, pas de siliques alors que la fiche les demande.
+- Trait retenu : quatre grappes de croix plus fournies, des siliques étalées dessous, des feuilles basses en lyre.
+- Couleurs : `#a9c95c` arrive.
+- Triangles 112 avant, 127 après, maximum 168.
+- Les siliques prennent `#a9c95c`, que la fiche et `species.json` portaient déjà.
+- Source : cette fiche, aucune photo mesurée.

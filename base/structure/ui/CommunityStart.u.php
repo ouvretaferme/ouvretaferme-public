@@ -97,8 +97,8 @@ class CommunityStartUi {
 							'description' => self::getDescription($eStructure, $step, $origin),
 							'feature' => $eStructure->isEducation()
 								? self::getSections($eStructure, $cSection, $step, $origin)
-								: self::getFeatures($eStructure, $step, $origin),
-							'share' => self::getShares($eStructure, $step, $origin),
+								: self::getFeatures($eStructure, $step),
+							'share' => self::getShares($eStructure, $step),
 							'invite' => self::getInvites($eStructure, $eInviteLink, $step, $origin),
 
 						};
@@ -153,9 +153,8 @@ class CommunityStartUi {
 	 * parcours n'a pas fait : l'équipe quand personne ne l'a encore rejointe, et en formation les
 	 * étudiants, que le parcours n'invite pas.
 	 *
-	 * ⚠️ **Il paraît sur l'écran où la fin ramène**, que `$tab` nomme : « ici » ne désigne des
-	 * membres que sur l'accueil et sur Membres, et l'onglet Formations d'un groupe qui n'en a
-	 * aucune est lui-même la création de la première.
+	 * ⚠️ **Il paraît sur l'écran où la fin ramène**, que `$tab` nomme : l'onglet Formations d'un
+	 * groupe qui n'en a aucune est lui-même la création de la première.
 	 */
 	public static function getWelcome(Structure $eStructure, \Collection $cSection, array $counts, string $tab): string {
 
@@ -182,16 +181,6 @@ class CommunityStartUi {
 				// adresse, que personne n'a reçue.
 				if($counts['invitesSent'] > 0) {
 					$help[] = p("{value} invitation est partie.", "{value} invitations sont parties.", $counts['invitesSent']);
-				}
-
-				if(in_array($tab, ['home', 'members'], TRUE)) {
-
-					if($eStructure->isEducation() and $cSection->notEmpty()) {
-						$help[] = s("Vos étudiants apparaîtront ici à mesure qu'ils rejoignent {name}.", ['name' => encode($cSection->first()['name'])]);
-					} else if($eStructure->isEducation() === FALSE) {
-						$help[] = s("Vos membres apparaîtront ici à mesure qu'ils rejoignent {the}.", ['the' => StructureUi::getText($eStructure, 'the')]);
-					}
-
 				}
 
 				if($help !== []) {
@@ -284,12 +273,13 @@ class CommunityStartUi {
 
 		return match($feature) {
 			// Le réseau compare les plans de culture de ses fermes, il n'en tient pas.
-			'hasCommunityVegetable' => s("le maraîchage"),
+			'hasCommunityVegetable' => s("le maraichage"),
 			'hasQuotation' => s("ses relevés de prix"),
 			'hasCommunitySections' => s("ses {sections}", ['sections' => mb_strtolower(StructureUi::getText($eStructure, 'section', 2))]),
 			'hasCommunitySchools' => s("ses fermes école"),
 			'hasCommunityLearning' => s("ses formations"),
 			'hasCommunityAid' => s("ses aides agricoles"),
+			'hasCommunityTrial' => s("ses essais variétaux"),
 		};
 
 	}
@@ -382,15 +372,11 @@ class CommunityStartUi {
 		// trois : un organisme de formation accueille des étudiants, et le dire vaut mieux
 		// qu'un terme juste partout et exact nulle part.
 		//
-		// ⚠️ **Le nombre d'étapes se compte, il ne s'écrit pas.** Le parcours en a trois
-		// ou quatre selon ce que le groupe a à décider, et « Trois étapes » est resté
-		// faux le temps d'une livraison sous une barre qui en montrait quatre. Une phrase
-		// qui énonce un nombre que le code calcule ailleurs se périme au premier ajout.
-		$steps = count(self::getStepSlugs($eStructure));
-
+		// ⚠️ Sans nombre d'étapes : allumer une fonctionnalité en ajoute une au parcours, et le nombre annoncé
+		// changerait sous les yeux de qui le suit.
 		$text = $eStructure->isEducation()
-			? p("{value} étape pour qu'il soit prêt à accueillir vos étudiants, et tout se retouche ensuite depuis Administrer.", "{value} étapes pour qu'il soit prêt à accueillir vos étudiants, et tout se retouche ensuite depuis Administrer.", $steps)
-			: p("{value} étape pour qu'il soit prêt à accueillir vos membres, et tout se retouche ensuite depuis Administrer.", "{value} étapes pour qu'il soit prêt à accueillir vos membres, et tout se retouche ensuite depuis Administrer.", $steps);
+			? s("Réglez l'essentiel avant d'accueillir vos étudiants. Vous pourrez tout modifier ensuite.")
+			: s("Réglez l'essentiel avant d'accueillir vos membres. Vous pourrez tout modifier ensuite.");
 
 		return \main\DesignUi::getStartPoster(
 			title: StructureUi::getText($eStructure, 'created'),
@@ -584,7 +570,7 @@ class CommunityStartUi {
 		return match($origin) {
 			'members' => s("Revenir aux membres"),
 			'schools' => s("Revenir aux fermes école"),
-			'production' => s("Revenir au maraîchage"),
+			'production' => s("Revenir au maraichage"),
 			'learning' => s("Revenir aux formations"),
 			'quotation' => s("Revenir aux relevés de prix"),
 			'settings' => s("Revenir à l'administration")
@@ -637,7 +623,7 @@ class CommunityStartUi {
 			$h .= '<h2>'.s("Présentez {your}", ['your' => StructureUi::getText($eStructure, 'your')]).'</h2>';
 			$h .= '<p class="onboarding-help">'.($eStructure->isEducation()
 				? s("C'est ce que vos étudiants voient en recevant l'invitation à le rejoindre.")
-				: s("C'est ce que vos membres voient en recevant l'invitation à le rejoindre.")).'</p>';
+				: s("C'est ce que vos membres voient en recevant leur invitation.")).'</p>';
 
 			$h .= $form->openAjax('/structure/community:doStartDescription', ['id' => 'community-start-description']);
 
@@ -735,14 +721,14 @@ class CommunityStartUi {
 	 * « Continuer » ne fait qu'avancer. C'est pourquoi cette étape seule n'a pas de `submit` — ce
 	 * qu'elle règle est déjà enregistré quand on la quitte.
 	 */
-	protected static function getFeatures(Structure $eStructure, int $step, string $origin): string {
+	protected static function getFeatures(Structure $eStructure, int $step): string {
 
 		$labels = StructureCommunityUi::getFeatureLabels($eStructure);
 
 		$h = '<section class="onboarding-step" data-step="'.$step.'">';
 
 			$h .= '<h2>'.s("Que fera {your} ?", ['your' => StructureUi::getText($eStructure, 'your')]).'</h2>';
-			$h .= '<p class="onboarding-help">'.s("Allumez ce dont vous avez besoin. Tout se rallume et s'éteint ensuite sans rien perdre.").'</p>';
+			$h .= '<p class="onboarding-help">'.s("Allumez ce dont vous avez besoin. Vous pourrez ensuite tout allumer ou éteindre sans rien perdre.").'</p>';
 
 			foreach($eStructure->getCommunityFeatures() as $feature) {
 
@@ -750,16 +736,11 @@ class CommunityStartUi {
 
 				$active = $eStructure->conf(Feature::class)[$feature];
 
-				// ⚠️ `origin` voyage jusqu'à la redirection : sans elle, l'écran rechargé
-				// rouvrirait le parcours sur la première étape qui manque, c'est-à-dire la
-				// troisième dès la première fonctionnalité allumée, alors qu'on en allume
-				// souvent deux.
 				$switch = \util\TextUi::switch([
 					'data-ajax' => '/structure/community:doUpdateFeature',
 					'post-id' => $eStructure['id'],
 					'post-feature' => $feature,
-					'post-value' => $active ? 0 : 1,
-					'post-origin' => $origin
+					'post-value' => $active ? 0 : 1
 				], $active, textOn: s("Oui"), textOff: s("Non"));
 
 				$h .= '<div class="util-deck">';
@@ -847,12 +828,12 @@ class CommunityStartUi {
 	 * ⚠️ **Un seul titre.** La question de l'étape et son aide disent ce que le titre du tableau
 	 * dit au paramétrage : il ne se rend donc pas ici (`title: FALSE`).
 	 */
-	protected static function getShares(Structure $eStructure, int $step, string $origin): string {
+	protected static function getShares(Structure $eStructure, int $step): string {
 
 		$h = '<section class="onboarding-step" data-step="'.$step.'">';
 
 			$h .= '<h2>'.s("Que demandez-vous aux fermes ?").'</h2>';
-			$h .= '<p class="onboarding-help">'.s("Chaque ferme verra cette demande en rejoignant {the}, et restera libre de refuser.", ['the' => StructureUi::getText($eStructure, 'the')]).'</p>';
+			$h .= '<p class="onboarding-help">'.s("Chaque ferme verra cette demande en rejoignant {the}, et choisira de l'accorder ou non.", ['the' => StructureUi::getText($eStructure, 'the')]).'</p>';
 
 			// Le pied entre **dans** le formulaire : « Passer cette étape » et « Enregistrer » sont
 			// les deux sorties de la même étape, elles tiennent la même ligne que sur les autres,
@@ -862,10 +843,8 @@ class CommunityStartUi {
 			$h .= new $class()->getShareForm(
 				$eStructure,
 				$eStructure->community(),
-				$eStructure['shareCounts'],
 				columns: 1,
 				skip: self::getFooterLinks(),
-				origin: $origin,
 				rights: self::getStartRights($eStructure),
 				title: FALSE
 			);
@@ -893,7 +872,7 @@ class CommunityStartUi {
 
 			if($eStructure->isEducation()) {
 				$h .= '<h2>'.s("Invitez vos formateurs").'</h2>';
-				$h .= '<p class="onboarding-help">'.s("Ils administrent le groupe avec vous. Vous inviterez ensuite vos étudiants, promotion par promotion, depuis la page des membres.").'</p>';
+				$h .= '<p class="onboarding-help">'.s("Ils administrent le groupe avec vous. Vous inviterez ensuite vos étudiants, promotion par promotion.").'</p>';
 			} else {
 				$h .= '<h2>'.s("Invitez vos premiers membres").'</h2>';
 				$h .= '<p class="onboarding-help">'.s("Chacun rejoint {the} et y rattache la ferme qu'il veut partager.", ['the' => StructureUi::getText($eStructure, 'the')]).'</p>';
@@ -911,7 +890,7 @@ class CommunityStartUi {
 				// option sont un contrôle qui ne contrôle rien. Le public voyage alors en champ
 				// caché, que l'action relit comme le reste.
 				$h .= (count($audiences) > 1)
-					? $form->group(s("Qui invitez-vous ?"), $form->radios('audience', $audiences, 'member', ['columns' => 2, 'required' => TRUE]))
+					? $form->group(s("Qui invitez-vous ?"), $form->radios('audience', $audiences, 'member', ['columns' => 'pair', 'required' => TRUE]))
 					: $form->hidden('audience', array_key_first($audiences));
 
 				$h .= $form->group(
@@ -920,7 +899,7 @@ class CommunityStartUi {
 				);
 
 				if(array_key_exists('member', $eStructure->getAudienceRoles())) {
-					$h .= self::getLink($form, $eStructure, $eInviteLink, $origin);
+					$h .= self::getLink($eStructure, $eInviteLink);
 				}
 
 				// La dernière : passer ici ne mène à aucune étape suivante, le lien ferme donc
@@ -944,11 +923,11 @@ class CommunityStartUi {
 	 * caractères sans espace — et surtout rien ne disait qu'il était cliquable : le geste se
 	 * devinait, ce qui est le défaut que la carte d'un lien existe pour éviter.
 	 */
-	protected static function getLinkBox(\util\FormUi $form, string $id, string $link): string {
+	public static function getLinkBox(\util\FormUi $form, string $id, string $link, string $class = 'btn btn-outline-primary'): string {
 
 		return $form->inputGroup(
 			'<div class="form-control util-copy-value" id="'.$id.'">'.encode($link).'</div>'.
-			\util\TextUi::copy('#'.$id, s("Lien copié"), s("Copier"), 'btn btn-outline-primary')
+			\util\TextUi::copy('#'.$id, s("Lien copié"), s("Copier"), $class)
 		);
 
 	}
@@ -961,8 +940,12 @@ class CommunityStartUi {
 	 * à la lecture : chaque passage sur l'étape en fabriquerait une, et un groupe visité dix fois
 	 * porterait dix liens. Le lien naît d'un clic, et il est réutilisé ensuite — c'est `$eInviteLink`,
 	 * que la page a préparé.
+	 *
+	 * Le clic ne remplace que ce bloc : recharger l'écran viderait le champ des adresses, au-dessus.
 	 */
-	protected static function getLink(\util\FormUi $form, Structure $eStructure, Invite $eInviteLink, string $origin): string {
+	public static function getLink(Structure $eStructure, Invite $eInviteLink): string {
+
+		$form = new \util\FormUi();
 
 		$h = '<div class="form-group" data-onboarding-links>';
 
@@ -974,7 +957,7 @@ class CommunityStartUi {
 
 			} else {
 
-				$h .= '<a data-ajax="/structure/community:doStartLink" post-id="'.$eStructure['id'].'" post-origin="'.$origin.'" class="btn btn-outline-primary">'.s("Créer un lien").'</a>';
+				$h .= '<a data-ajax="/structure/community:doStartLink" post-id="'.$eStructure['id'].'" class="btn btn-outline-primary">'.s("Créer un lien").'</a>';
 
 			}
 
@@ -1052,7 +1035,8 @@ class CommunityStartUi {
 	}
 
 	/**
-	 * Un conseil par étape, et les deux premiers dépendent du type.
+	 * Un conseil par étape qui en a un, et les deux premiers dépendent du type. L'étape du partage n'en a pas : sa
+	 * question dit déjà que chaque ferme reste libre de refuser.
 	 *
 	 * ⚠️ Une bulle qui parle d'étudiants et de promotions au-dessus d'une liste de fonctionnalités
 	 * décrit une étape qui n'existe pas sur cet écran. Le troisième conseil ne suppose aucun type
@@ -1068,27 +1052,22 @@ class CommunityStartUi {
 
 		$tips = $eStructure->isEducation()
 			? [
-				'feature' => '<b>'.s("La promotion range vos étudiants par année.").'</b> '.s("Les formateurs les retrouvent promotion par promotion, et un étudiant ne voit jamais la ferme d'un autre étudiant."),
+				'feature' => '<b>'.s("Vos étudiants sont rangés par promotion, une par année.").'</b> '.s("Les formateurs les retrouvent promotion par promotion, et un étudiant ne voit jamais la ferme d'un autre étudiant."),
 			]
 			: [
-				'description' => '<b>'.s("Une image et deux phrases suffisent.").'</b> '.s("Celui qui reçoit l'invitation doit reconnaître {the} avant de le rejoindre.", ['the' => StructureUi::getText($eStructure, 'the')]),
-				'feature' => '<b>'.s("Vous pouvez n'en allumer aucune.").'</b> '.s("{the} rassemble déjà ses membres, le reste s'ajoute quand le besoin vient.", ['the' => mb_ucfirst(StructureUi::getText($eStructure, 'the'))]),
+				'description' => '<b>'.s("Une image et deux phrases suffisent.").'</b> '.s("La personne invitée doit reconnaitre {the} avant d'accepter l'invitation.", ['the' => StructureUi::getText($eStructure, 'the')]),
+				'feature' => '<b>'.s("Vous pouvez n'en allumer aucune.").'</b> '.s("{the} rassemble déjà ses membres, vous ajouterez le reste quand le besoin viendra.", ['the' => mb_ucfirst(StructureUi::getText($eStructure, 'the'))]),
 			];
-
-		// Le conseil de l'étape du partage dit la seule chose que le tableau ne montre pas : que
-		// demander n'est pas obtenir. Chaque ferme reste libre de refuser, et l'écran des fermes
-		// dit ensuite qui a accordé quoi.
-		$tips['share'] = '<b>'.s("Demander n'est pas obtenir.").'</b> '.s("Chaque ferme choisit ce qu'elle vous ouvre en rejoignant {the}, et vous voyez sa réponse sur la page des fermes.", ['the' => StructureUi::getText($eStructure, 'the')]);
 
 		$tips['invite'] = self::getInviteTip();
 
-		return array_map(fn(string $slug) => $tips[$slug], self::getStepSlugs($eStructure));
+		return array_map(fn(string $slug) => $tips[$slug], array_diff(self::getStepSlugs($eStructure), ['share']));
 
 	}
 
 	protected static function getInviteTip(): string {
 
-		return '<b>'.s("Vous pourrez inviter d'autres personnes à tout moment.").'</b> '.s("Cela se fait depuis la page des membres. Rien ne presse d'inviter tout le monde maintenant.");
+		return '<b>'.s("Vous pourrez inviter d'autres personnes à tout moment.").'</b>';
 
 	}
 

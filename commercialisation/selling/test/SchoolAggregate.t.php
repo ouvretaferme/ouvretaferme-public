@@ -155,5 +155,29 @@ class SchoolAggregateTest extends \dev\TransactionTest {
 
 	}
 
+	/** Une vente regroupée porte le lundi de sa semaine, et la 53e semaine de 2026 ne rejoint pas la première de 2027. */
+	public function testAnAggregatedSaleIsDatedOnItsOwnMonday(): void {
+
+		if($this->assertDecorPresent($this->sum(self::SOURCE) === 0.0 and Sale::model()->whereStructure(self::SCHOOL)->exists() === FALSE, 'F1 sans vente livrée et F3 sans vente') === FALSE) {
+			return;
+		}
+
+		$this->deliver('2023-03-08');
+		$this->deliver('2026-03-04');
+		$this->deliver('2026-12-30');
+		$this->deliver('2027-01-02');
+		$this->deliver('2027-01-05');
+
+		$written = SchoolLib::aggregate(self::SOURCE, self::SCHOOL, 1000000, NULL);
+
+		$this->assertEquals(['ventes' => 4, 'lignes' => 8], $written, 'une vente par semaine');
+
+		$mondays = ['2023-03-06', '2026-03-02', '2026-12-28', '2027-01-04'];
+
+		$this->assertEquals($mondays, Sale::model()->select(['deliveredAt'])->whereStructure(self::SCHOOL)->sort('deliveredAt')->getCollection()->getColumn('deliveredAt'), 'le lundi de chaque semaine livrée');
+		$this->assertEquals($mondays, Item::model()->select(['deliveredAt'])->whereStructure(self::SCHOOL)->whereProduct(NULL)->sort('deliveredAt')->getCollection()->getColumn('deliveredAt'), 'et ses lignes avec elle');
+
+	}
+
 }
 ?>

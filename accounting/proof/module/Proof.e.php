@@ -16,6 +16,7 @@ class Proof extends ProofElement {
 			'thirdParty' => ['name'],
 			'attached' => ProofLib::getAttachedSql(),
 			'declared' => ProofLib::getDeclaredSql(),
+			'isStatement' => ProofLib::getBankStatementSentSql(),
 			// Les demandes qui le déclarent, la dernière à l'avoir déclaré en tête : le menu nomme celle qui interdit la suppression
 			'cDeclarationProof' => \vat\DeclarationProof::model()
 				->select(['id', 'declaration' => ['cerfa', 'from', 'to']])
@@ -25,12 +26,15 @@ class Proof extends ProofElement {
 
 	}
 
-	/** Ce que lit `ProofUi::getName()` : le nom donné, le nom de lecture ou le nom du fichier. */
+	/**
+	 * Ce que lit un justificatif nommé dans un lien : son nom (`ProofUi::getName()`), donné, lu ou celui du fichier, et
+	 * l'effacement de ce fichier, qui dit où le lien mène (`ProofUi::urlView()`).
+	 */
 	public static function getNameSelection(): array {
 
 		return [
 			'name', 'fileName', 'reading', 'edited', 'nature', 'number', 'date',
-			'thirdPartyName', 'thirdParty' => ['name'],
+			'thirdPartyName', 'thirdParty' => ['name'], 'erasedAt',
 		];
 
 	}
@@ -38,17 +42,18 @@ class Proof extends ProofElement {
 	/**
 	 * Ce que lit « Mes justificatifs » : la ligne, la fiche et la suppression d'un dépôt (DM-3, DM-4). Ni
 	 * rattachement, ni proposition, ni nom de dossier, que le déposant ne voit pas : `isAttached` suffit à
-	 * dire « Rapproché », et un dossier fixe ou libre à dire « Rangé ».
+	 * dire « Rapproché », `isStatement` « Importé », et un dossier fixe ou libre à dire « Rangé ».
 	 */
 	public static function getDepositSelection(): array {
 
 		return [
 			'id', ...self::getNameSelection(),
-			'type', 'files', 'size', 'amount', 'currency', 'direction', 'email', 'status', 'folder', 'customFolder',
-			'readHash', 'erasedAt', 'createdAt', 'createdBy',
+			'type', 'files', 'size', 'amount', 'amountDueForPayment', 'currency', 'direction', 'email', 'status', 'folder', 'customFolder',
+			'readHash', 'createdAt', 'createdBy',
 			'attached' => ProofLib::getAttachedSql(),
 			'declared' => ProofLib::getDeclaredSql(),
 			'isAttached' => ProofLib::getAttachedOrAssetSql(),
+			'isStatement' => ProofLib::getBankStatementSentSql(),
 		];
 
 	}
@@ -230,7 +235,8 @@ class Proof extends ProofElement {
 	 * Un appel de cotisations sociales personnelles de l'exploitant ou d'un associé (MSA, URSSAF, caisse de
 	 * retraite). C'est une charge, toujours (`ProofLib::prepareNature()`), dont le tiers est l'organisme, qui se
 	 * règle comme une facture, à son échéance. Une cotisation obligatoire ne paie aucune livraison ni aucune
-	 * prestation : aucune TVA ne s'y applique (CGI, art. 256, I).
+	 * prestation : aucune TVA ne s'y applique (CGI, art. 256, I ; repris au 1er janvier 2027 par
+	 * CIBS, art. L211-4, et CIBS, art. L211-10).
 	 */
 	public function isSocialContribution(): bool {
 
@@ -304,9 +310,10 @@ class Proof extends ProofElement {
 	/**
 	 * Un bulletin de paie : la pièce que la structure remet à son salarié au paiement du salaire (C. trav.,
 	 * art. L3243-2). C'est une charge de personnel, toujours (`ProofLib::prepareNature()`), dont le tiers est le
-	 * salarié, sans TVA (CGI, art. 256 A). Son montant est le brut (art. R3243-1, 7°) et son reste à régler le net
-	 * payé (10°), que la banque débite et sur lequel il se rapproche (`getAmountDue()`). Aucune écriture ne se tire
-	 * de la pièce : une charge portée au net compenserait le brut avec les retenues (C. com., art. L123-19).
+	 * salarié, sans TVA (CGI, art. 256 A ; repris au 1er janvier 2027 par CIBS, art. L211-22, second alinéa).
+	 * Son montant est le brut (art. R3243-1, 7°) et son reste à régler le net payé (10°), que la banque débite
+	 * et sur lequel il se rapproche (`getAmountDue()`). Aucune écriture ne se tire de la pièce : une charge
+	 * portée au net compenserait le brut avec les retenues (C. com., art. L123-19).
 	 */
 	public function isPayslip(): bool {
 
@@ -359,11 +366,11 @@ class Proof extends ProofElement {
 	}
 
 	// Une somme payée saisie à la main est positive et ne dépasse pas le montant de la pièce (`properties()`)
-	private static function isPaidWithin(Proof $e, ?float $amountDueForPayment): bool {
+	private static function isPaidWithin(?float $amount, ?float $amountDueForPayment): bool {
 
 		return (
 			$amountDueForPayment === NULL or
-			($amountDueForPayment > 0 and ($e['amount'] === NULL or $amountDueForPayment <= abs($e['amount'])))
+			($amountDueForPayment > 0 and ($amount === NULL or $amountDueForPayment <= abs($amount)))
 		);
 
 	}
@@ -692,14 +699,13 @@ class Proof extends ProofElement {
 	/**
 	 * Reste à rattacher, par la règle de `ProofLib::getTodoSql()` lue sur l'élément : `linked` compte aussi
 	 * les immobilisations dont le justificatif est un document (`ProofLib::fillLinks()`), et un relevé bancaire
-	 * parti dans les imports est traité. Les deux se changent ensemble.
+	 * parti dans les imports (`isStatement`) est traité. Les deux se changent ensemble.
 	 */
 	public function isTodo(): bool {
 
-		$this->expects(['bankImport', 'nature']);
+		$this->expects(['isStatement']);
 
-		// Un relevé parti dans les imports est traité ; corrigé depuis en une autre nature, il redevient à traiter
-		return ($this['status'] === Proof::ACTIVE and $this['folder'] === NULL and $this['linked'] === 0 and ($this['bankImport']->empty() or $this->isBankStatement() === FALSE));
+		return ($this['status'] === Proof::ACTIVE and $this['folder'] === NULL and $this['linked'] === 0 and $this['isStatement'] === FALSE);
 
 	}
 
@@ -1097,7 +1103,8 @@ class Proof extends ProofElement {
 	/**
 	 * « Choisir le tiers » se propose quand la lecture a de quoi préremplir la création qui finit sa liste
 	 * (`ProofLib::fillThirdParty()`) : un SIREN sûr, dont l'annuaire donne le nom, ou un nom lu, confirmé
-	 * ou non (décidé le 2026-11-13).
+	 * ou non (décidé le 2026-11-13). Le SIREN de la structure lu seul ouvre aussi la liste, et la création
+	 * y est vide.
 	 */
 	public function acceptCreateThirdParty(): bool {
 
@@ -1197,7 +1204,7 @@ class Proof extends ProofElement {
 
 	/**
 	 * Une page ajoutée ou retirée ne renvoie à la lecture qu'un justificatif que le dépôt y a envoyé : celui
-	 * qu'il n'y a pas envoyé (rattachement, dossier fixe) n'a pas d'état de lecture, et un justificatif fermé
+	 * qu'il n'y a pas envoyé (dossier fixe) n'a pas d'état de lecture, et un justificatif fermé
 	 * à la lecture le reste (AP-4). Rangé depuis dans un dossier fixe, il n'est plus lu (DO-5).
 	 */
 	public function acceptReadAfterPage(): bool {
@@ -1416,6 +1423,24 @@ class Proof extends ProofElement {
 			->required()
 			->addAfterCheck('depositor', fn(): bool => \thirdParty\ThirdPartyLib::getAssociateByUser($this->getDepositor())->notEmpty());
 
+		// Le montant se construit avec sa TVA, qu'une nature peut ne pas avoir (`getPropertiesOutsideNature()`) : elle ne
+		// se construit pas alors, et celle qu'une lecture a laissée en base reste. Construite sans le montant, la TVA
+		// garde son refus.
+		foreach(['vatAutoLiquidation', 'vatByRate'] as $property) {
+
+			$l->property($property)
+				->addBeforeCast('nature', function(mixed $value, \PropertyList $l): bool {
+
+					if($l->hasProperty('amount') and $this->hasNatureProperty('vatByRate') === FALSE) {
+						throw new \PropertySkip();
+					}
+
+					return TRUE;
+
+				});
+
+		}
+
 		// Un achat autoliquidé ne facture aucune TVA : les taux que le champ rapide masque sans les retirer du
 		// formulaire sont remplacés par une TVA nulle, que `isAutoLiquidated()` demande. Une vente garde les
 		// siens, l'acheteur autoliquidant seul.
@@ -1615,10 +1640,10 @@ class Proof extends ProofElement {
 		// paiements reversés ou du salaire. `amount` et `nature` se construisent avant
 		$l->property('amountDueForPayment')
 			->addAfterCheck('payout', function(?float $amountDueForPayment): bool {
-				return ($this['nature'] === Proof::PAYSLIP or self::isPaidWithin($this, $amountDueForPayment));
+				return ($this['nature'] === Proof::PAYSLIP or self::isPaidWithin($this['amount'], $amountDueForPayment));
 			})
 			->addAfterCheck('payslip', function(?float $amountDueForPayment): bool {
-				return ($this['nature'] !== Proof::PAYSLIP or self::isPaidWithin($this, $amountDueForPayment));
+				return ($this['nature'] !== Proof::PAYSLIP or self::isPaidWithin($this['amount'], $amountDueForPayment));
 			});
 
 		$l->property('vatByRate')
@@ -1697,12 +1722,23 @@ class Proof extends ProofElement {
 							$this['edited']->value(Proof::CURRENCY, TRUE);
 
 							// Le reste à régler ne se prouve plus contre un TTC saisi à la main
-							// (`ReaderLib::secure()`) : il se vide, et seul le versé d'un relevé de
-							// versements, posté avec le montant, se construit ensuite
-							$this['amountDueForPayment'] = NULL;
+							// (`ReaderLib::secure()`) : il se vide. Le versé d'un relevé de versements et le
+							// net payé d'un bulletin de paie restent, tant que le montant neuf ne passe pas
+							// dessous ; postés avec le montant, ils se construisent ensuite
+							$isPaidKept = (
+								$l->hasProperty('amountDueForPayment') === FALSE and
+								self::hasPaidAmountNature($this['nature']) and
+								self::isPaidWithin($value, $this['amountDueForPayment'])
+							);
 
-							if($l->isBuilt('amountDueForPayment') === FALSE) {
-								$l->addBuilt('amountDueForPayment');
+							if($isPaidKept === FALSE) {
+
+								$this['amountDueForPayment'] = NULL;
+
+								if($l->isBuilt('amountDueForPayment') === FALSE) {
+									$l->addBuilt('amountDueForPayment');
+								}
+
 							}
 
 						}

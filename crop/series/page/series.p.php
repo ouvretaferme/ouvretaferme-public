@@ -276,7 +276,10 @@ new \series\CultivationPage(function($data) {
 
 		$data->cPlant = \plant\PlantLib::getFromQuery($query, $data->eStructure);
 
-		if($data->eStructure->conf(\structure\Feature::class)['hasSequences']) {
+		if(
+			$data->eStructure->conf(\structure\Feature::class)['hasSequences'] and
+			$data->eStructure->acceptSequence()
+		) {
 			$data->cActionMain = \work\ActionLib::getMainByStructure($data->eStructure);
 			$data->ccCrop = \sequence\CropLib::getFromQuery($data->eStructure, $data->cActionMain, $query);
 		} else {
@@ -377,6 +380,8 @@ new \series\CultivationPage(function($data) {
 	})
 	->get('createFromSequence', function($data) {
 
+		$data->eStructure->validate('acceptSequence');
+
 		$data->eStructure->conf(\map\Configuration::class)->validateSeason($data->season);
 
 
@@ -400,6 +405,8 @@ new \series\CultivationPage(function($data) {
 	})
 	// Le rappel des interventions suit les tuiles d'implantation de la frise, comme doCreate les écrira
 	->post('getTasksFromSequence', function($data) {
+
+		$data->eStructure->validate('acceptSequence');
 
 		$data->eSequence = \sequence\SequenceLib::getById(POST('sequence'))
 			->validate('canRead')
@@ -819,7 +826,8 @@ new \structure\StructurePage()
 
 		throw new PdfAction($content, $filename);
 
-	}, validate: ['canProduction'])
+	// Le droit de l'écran que le document imprime (`/ferme/{id}/semences-plants`)
+	}, validate: ['canAnalyzeProduction'])
 	->remote('getSoil', 'selling', function($data) {
 
 		$eUser = \user\UserLib::getById(GET('user'));
@@ -856,10 +864,10 @@ new \structure\StructurePage()
 
 		\structure\StructureLib::connectDatabase($data->e);
 
-		$season = GET('season', 'int');
+		$data->season = GET('season', 'int');
 
-		if($data->e->conf(\map\Configuration::class)->checkSeason($season) === FALSE) {
-			throw new NotExistsAction('Season '.$season);
+		if($data->e->conf(\map\Configuration::class)->checkSeason($data->season) === FALSE) {
+			throw new NotExistsAction('Season '.$data->season);
 		}
 
 		$data->ePlant = \plant\PlantLib::getById(GET('plant'))->validateProperty('structure', $data->e);
@@ -876,16 +884,21 @@ new \structure\StructurePage()
 			$eSupplier->validateProperty('structure', $data->e);
 		}
 
-		$search = new Search([
+		$data->search = new Search([
 			'supplier' => $eSupplier,
 			'seedling' => \series\Cultivation::GET('seedling', 'seedling'),
 			'week' => \series\CultivationLib::getSeedlingWeek(),
 		]);
 
-		$data->line = \series\CultivationLib::getSeedlingSeriesByVariety($data->e, $season, $search, $data->ePlant, $data->eVariety, GET('undated', 'bool'));
+		$data->undated = GET('undated', 'bool');
+		$data->row = GET('row', 'int');
+		$data->columns = GET('columns', 'int');
+		$data->open = GET('open', 'bool');
+
+		$data->line = \series\CultivationLib::getSeedlingSeriesByVariety($data->e, $data->season, $data->search, $data->ePlant, $data->eVariety, $data->undated);
 
 		if($data->line === NULL) {
-			throw new NotExistsAction('Variety in seedling '.$season);
+			throw new NotExistsAction('Variety in seedling '.$data->season);
 		}
 
 		$data->cActionMain = \work\ActionLib::getMainByStructure($data->e);
@@ -1090,7 +1103,7 @@ new \structure\StructurePage()
 	})
 	->post('doNumberCollection', function($data) {
 
-		$data->c->validate('canUpdate');
+		$data->c->validate('canUpdate', 'acceptUpdate');
 
 		$fw = new FailWatch();
 
@@ -1109,12 +1122,12 @@ new \structure\StructurePage()
 
 		$data->c->validate('canUpdate');
 
-		$fw = new FailWatch();
+		// Le glissé d'une ligne décale toute la sélection cochée, où la case d'une série clôturée se coche comme les
+		// autres. Une série clôturée dans le lot refuse tout le geste avant la première écriture, comme
+		// PlaceLib::moveMany() : décaler les autres sans elle déplacerait la sélection en partie (décidé le 2026-12-17).
+		$data->c->validate('acceptUpdate', onFail: fn() => throw new FailAction('series\Series::closed.increment'));
 
 		\series\TaskLib::incrementPlannedBySeriesCollection($data->c, POST('increment', 'int'));
-		\series\CultivationLib::incrementHarvestPeriodExpectedBySeriesCollection($data->c, POST('increment', 'int'));
-
-		$fw->validate();
 
 		throw new ReloadAction();
 

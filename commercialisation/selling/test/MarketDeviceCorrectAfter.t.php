@@ -3,8 +3,8 @@ namespace selling;
 
 /**
  * Ce qui se ferme sur une vente de caisse une fois corrigée (chantier caisse, lot corriger-b) : un second avoir, à la main
- * depuis la vente, le remplacement d'un mode, son ticket, et sa sortie de la caisse. Les mêmes questions à deux connexions
- * sont dans `MarketDeviceCorrectLock`.
+ * depuis la vente, le remplacement d'un mode, et son ticket. Livrée, elle ne sort pas de la caisse, et son avoir non plus.
+ * Les mêmes questions à deux connexions sont dans `MarketDeviceCorrectLock`.
  *
  * Lancement : dev/test package=selling file=MarketDeviceCorrectAfter
  */
@@ -31,16 +31,37 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 	}
 
-	/** Les refus que porte l'action d'une route, vides pour toute autre action. */
+	/** Les refus que porte l'action d'une route, ou la classe de toute autre action. */
 	protected function getFails(\Action $action): array {
 
 		if($action instanceof \FailAction === FALSE) {
-			return [];
+			return [$action::class];
 		}
 
-		$fw = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
+		return array_map(fn(array $line) => $line[1], $action->getFailWatch()->get());
 
-		return array_map(fn(array $line) => $line[1], $fw->get());
+	}
+
+	/** La route mène à l'avoir qu'elle vient d'écrire, de `$price`, et la vente porte `$count` avoirs en tout. */
+	protected function assertCredited(\Action $action, Sale $eSale, float $price, int $count, string $label): void {
+
+		$this->assertEquals([\RedirectAction::class], $this->getFails($action), $label.' : la route l\'écrit');
+
+		$cSaleCredit = Sale::model()
+			->select(['id', 'priceIncludingVat'])
+			->whereDuplicateOf($eSale)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		$this->assertEquals($count, $cSaleCredit->count(), $label.' : les avoirs de la vente');
+		$this->assertEquals($price, $cSaleCredit->last()['priceIncludingVat'], $label.' : le montant du dernier');
+
+		if($action instanceof \RedirectAction) {
+			$this->assertTrue(
+				str_ends_with(new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action), '/vente/'.$cSaleCredit->last()['id'].'?success=selling\\Sale::creditNote'),
+				$label.' : la route mène à l\'avoir : '.new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action)
+			);
+		}
 
 	}
 
@@ -60,7 +81,7 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 		$action = $this->postCreditNote($eSale, 3.0);
 
-		$this->assertFalse($action instanceof \RedirectAction, 'la route refuse');
+		$this->assertEquals([\NotExpectedAction::class], $this->getFails($action), 'la route refuse la vente');
 		$this->assertEquals(1, Sale::model()->whereDuplicateOf($eSale)->count(), 'aucun second avoir');
 
 	}
@@ -74,11 +95,11 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 		$action = $this->postCreditNote($eSale, 1.0);
 
-		$this->assertEquals([], $this->getFails($action), 'l\'avoir partiel passe');
+		$this->assertCredited($action, $eSale, -1.0, 1, 'l\'avoir partiel');
 
 		$action = $this->postCreditNote(SaleLib::getById($eSale['id']), 1.0);
 
-		$this->assertFalse($action instanceof \RedirectAction, 'le second avoir est refusé');
+		$this->assertEquals([\NotExpectedAction::class], $this->getFails($action), 'le second avoir est refusé');
 		$this->assertEquals(1, Sale::model()->whereDuplicateOf($eSale)->count(), 'un seul avoir');
 
 	}
@@ -119,7 +140,7 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 		$action = $this->postCreditNote($eSale, 3.0);
 
-		$this->assertEquals([], $this->getFails($action), 'l\'avoir passe');
+		$this->assertCredited($action, $eSale, -3.0, 2, 'un avoir à la place de l\'avoir annulé');
 
 	}
 
@@ -138,19 +159,24 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 	}
 
-	/** Une vente hors caisse garde ses avoirs libres : la règle ne vaut que pour la caisse. */
+	/**
+	 * Une vente hors caisse prend un second avoir tant que les siens ne couvrent pas son montant (décidé le 2026-11-24) :
+	 * l'avoir unique ne vaut que pour la caisse.
+	 */
 	public function testOrdinarySaleIsNotConcerned(): void {
 
 		[$eSaleMarket] = $this->openMarket();
 
-		[$eSale] = $this->correct($eSaleMarket);
+		$eSale = $this->receive($eSaleMarket, 1);
+
+		$this->assertCredited($this->postCreditNote($eSale, 1.0), $eSale, -1.0, 1, 'le premier avoir, partiel');
 
 		// Sans le Lib : la vente sort de la caisse sans son geste, qui refuse une vente livrée ; build() n'a rien à y dire
 		Sale::model()->update($eSale, ['profile' => Sale::SALE, 'marketParent' => new Sale(), 'customer' => $this->createCustomerIndividual()]);
 
-		$action = $this->postCreditNote(SaleLib::getById($eSale['id']), 3.0, ['preparationStatus' => Sale::DELIVERED]);
+		$action = $this->postCreditNote(SaleLib::getById($eSale['id']), 2.0, ['preparationStatus' => Sale::DELIVERED]);
 
-		$this->assertEquals([], $this->getFails($action), 'l\'avoir passe');
+		$this->assertCredited($action, $eSale, -2.0, 2, 'le second avoir, hors caisse');
 
 	}
 
@@ -186,7 +212,7 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 		$eSale = $this->receive($eSaleMarket, 1);
 
-		$this->assertEquals([], $this->getFails($this->postCreditNote($eSale, 1.0)), 'l\'avoir manuel passe');
+		$this->assertCredited($this->postCreditNote($eSale, 1.0), $eSale, -1.0, 1, 'l\'avoir manuel');
 
 		$fw = new \FailWatch();
 
@@ -197,6 +223,7 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 	}
 
+	/** L'origine et son avoir sont livrés : c'est ce qui les garde dans la caisse, et le refus le dit. */
 	public function testDissociateIsRefusedOnTheOriginAndOnItsCorrection(): void {
 
 		[$eSaleMarket] = $this->openMarket();
@@ -278,14 +305,21 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 		$fw = new \FailWatch();
 
-		$this->assertTrue(MarketLib::closeTicket($eSale), 'le premier envoi ferme la vente');
+		$this->setClock(\Clock::date().' 12:00:00');
+
+		$this->assertEquals(MarketLib::TICKET_ORIGINAL, MarketLib::closeTicket($eSale), 'le premier envoi ferme la vente');
 
 		$eSaleClosed = SaleLib::getById($eSale['id']);
 
 		$this->assertTrue($eSaleClosed['closed']);
+		$this->assertEquals(\Clock::date().' 12:00:00', $eSaleClosed['closedAt'], 'à l\'heure du premier envoi');
 		$this->assertTrue($eSaleClosed->acceptSendTicket(), 'le geste reste ouvert');
-		$this->assertTrue(MarketLib::closeTicket($eSaleClosed), 'le second envoi passe la même porte');
+
+		$this->setClock(\Clock::date().' 12:05:00');
+
+		$this->assertEquals(MarketLib::TICKET_DUPLICATE, MarketLib::closeTicket($eSaleClosed), 'le second envoi passe la même porte');
 		$this->assertTrue($fw->ok(), 'sans refus');
+		$this->assertEquals(\Clock::date().' 12:00:00', Sale::model()->whereId($eSale)->getValue('closedAt'), 'l\'heure de la fermeture ne change pas');
 
 	}
 
@@ -298,14 +332,14 @@ class MarketDeviceCorrectAfterTest extends MarketDeviceCorrectFixtureTest {
 
 		$fw = new \FailWatch();
 
-		$this->assertFalse(MarketLib::closeTicket($eSale), 'refus sur l\'origine');
+		$this->assertEquals(NULL, MarketLib::closeTicket($eSale), 'refus sur l\'origine');
 		$this->assertRefusedBy('Sale::marketCorrected', $fw, 'le refus dit pourquoi');
 
 		$eSaleOther = $this->receive($eSaleMarket, 3);
 
-		$this->assertTrue(MarketLib::closeTicket($eSaleOther), 'une autre vente ferme');
+		$this->assertEquals(MarketLib::TICKET_ORIGINAL, MarketLib::closeTicket($eSaleOther), 'une autre vente ferme');
 		$this->assertTrue(Sale::model()->whereId($eSaleOther)->getValue('closed'), 'fermée en base');
-		$this->assertTrue(MarketLib::closeTicket(SaleLib::getById($eSaleOther['id'])), 'et le geste se rejoue sans erreur');
+		$this->assertEquals(MarketLib::TICKET_DUPLICATE, MarketLib::closeTicket($eSaleOther), 'une vente lue ouverte et fermée depuis ne rend pas un second original');
 
 	}
 

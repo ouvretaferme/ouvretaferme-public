@@ -6,9 +6,6 @@
  * package qui emploie le pavé range ses cases sur la grille, sur ses propres classes, et y ajoute ce qui ne vaut que pour
  * lui (le colisage et la remise d'un article de selling). Il choisit une variante, jamais en retouchant les classes du
  * socle :
- * - `util-keypad-fill`, un pavé qui remplit la colonne que son parent lui laisse, les touches au bas ;
- * - `util-keypad-inset`, un pavé en retrait de --space-xs sur les côtés, posé au bord d'une liste ;
- * - `util-keypad-keys-touch`, des touches qui ne viennent qu'au doigt ;
  * - `util-keypad-field-replaced`, une case dont une autre case remplace la valeur ;
  * - `util-keypad-field-plain`, une case sans libellé, que coiffe le libellé d'un formulaire ;
  * - `util-keypad-submit`, OK seul sous un champ que le pavé ne saisit pas.
@@ -21,29 +18,6 @@
 	padding-bottom: var(--util-sheet-edge);
 	cursor: auto;
 	touch-action: manipulation;
-}
-
-/* Le pavé qui remplit sa colonne, comme celui de la saisie au téléphone sous le ticket : ses cases en haut, sans marge,
-   ses touches au bas */
-.util-keypad-fill {
-	flex: 1 1 auto;
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-xs);
-}
-
-.util-keypad-fill > .util-keypad-fields {
-	margin-block: 0;
-}
-
-.util-keypad-fill > .util-keypad-keys {
-	margin-top: auto;
-}
-
-/* Le pavé posé au bord d'une liste, comme sous la ligne de l'article en cours de la saisie au bureau : il s'écarte des
-   bords de --space-xs */
-.util-keypad-inset {
-	padding-inline: var(--space-xs);
 }
 
 /* Au téléphone, la feuille vient du bas de l'écran : posée à l'écart des seuls côtés, la dernière rangée de touches
@@ -105,11 +79,8 @@
 	cursor: text;
 }
 
-/* Sur le fond de la case active, le libellé et l'unité prennent la couleur du texte, qui ressort plus que leur gris.
-   Un pavé que le focus a quitté peut marquer la case où écrira la touche (`util-keypad-target`), comme la saisie rapide
-   d'une vente au doigt quand le focus est dans la phrase. */
-.util-keypad-field:focus-within,
-.util-keypad:not(:focus-within) .util-keypad-field.util-keypad-target {
+/* Sur le fond de la case active, le libellé et l'unité prennent la couleur du texte, qui ressort plus que leur gris. */
+.util-keypad-field:focus-within {
 	border: 2px solid var(--secondary);
 	padding: calc(var(--space-xxs) - 1px) calc(var(--space-xs) - 1px);
 	background-color: var(--secondary-hover);
@@ -414,11 +385,6 @@ body:not([data-touch="yes"]) .util-keypad-lock::after {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, var(--keypad-side, 1fr));
 	gap: var(--space-xs);
-}
-
-/* Des touches qui ne viennent qu'au doigt : à la souris, le clavier écrit dans les cases */
-body:not([data-touch="yes"]) .util-keypad-keys-touch {
-	display: none;
 }
 
 .util-keypad-key {

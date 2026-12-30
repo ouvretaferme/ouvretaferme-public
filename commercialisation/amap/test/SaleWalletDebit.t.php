@@ -30,6 +30,15 @@ namespace amap;
  *     plus récente à sa place ;
  * 15. la livraison suit la même règle : une vente livrée sur un solde qui la couvre reste à régler
  *     tant qu'une vente plus ancienne, que le solde ne couvre pas, attend (arbitré).
+ * 16. une fiche d'adhérent sans compte, que le collectif a saisie à l'adresse d'un client du
+ *     producteur, ne débite pas la cagnotte de ce client : la fiche chez le producteur ne se retrouve
+ *     jamais par la seule adresse.
+ * 17. un adhérent qui crée son compte après sa première souscription garde la fiche que celle-ci a
+ *     reçue chez le producteur, plutôt que la fiche sans compte que l'adresse de son compte y trouve.
+ * 18. une vente annulée ou rouverte pendant qu'un crédit rattrape la file ne se débite pas : le débit relit
+ *     son état sous le verrou ;
+ * 19. le réglé d'une vente débitée se relit une fois le débit validé, la vente verrouillée avant ses
+ *     règlements, et ne se réécrit que s'il n'est pas leur somme.
  *
  * Décor : `SubscriptionFixtureTest`, un contrat réglé par la cagnotte.
  *
@@ -148,6 +157,99 @@ class SaleWalletDebitTest extends SubscriptionFixtureTest {
 		$this->assertEquals(\selling\Sale::PAID, $this->paymentStatus($eSaleSecond), 'le second crédit ne rattrape pas la vente restée impayée');
 		$this->assertEquals(0.0, $this->balance($eSubscription), 'la cagnotte ne revient pas à zéro une fois les deux ventes rattrapées');
 		$this->assertEquals(2, $this->countDebits($eSubscription), 'les deux ventes ne portent pas chacune un débit, et un seul');
+
+	}
+
+	/**
+	 * La file lit ses ventes avant de les verrouiller : une annulation ou une réouverture validée entre les deux n'a
+	 * rien à rembourser, et le débit qui suit prendrait l'argent d'une vente qui n'est plus livrée. Le geste est joué
+	 * ici après la lecture de la file, et le débit reçoit la vente telle que la file l'a lue.
+	 */
+	public function testASaleLeavingTheDeliveredStateMeanwhileIsNotDebited(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription] = $this->walletScene(['Agathe']);
+
+		$cSaleLeft = new \Collection([
+			\selling\Sale::CANCELED => $this->saleOf($this->nth($this->cDistribution, 0), $eSubscription),
+			\selling\Sale::CONFIRMED => $this->saleOf($this->nth($this->cDistribution, 1), $eSubscription)
+		]);
+
+		foreach($cSaleLeft as $eSale) {
+			$this->deliver($eSale);
+		}
+
+		$cSale = SaleLib::getWalletUnpaidByCustomer($this->customerProducer($eSubscription));
+
+		foreach($cSaleLeft as $status => $eSale) {
+			$this->assertTrue($cSale->offsetExists($eSale['id']), $status.' : la vente livrée n\'est pas dans la file du rattrapage');
+			$this->updatePreparationStatus($eSale, $status);
+		}
+
+		$balance = round($cSaleLeft->sum('priceIncludingVat'), 2);
+
+		$this->credit($eSubscription, $balance);
+
+		foreach($cSaleLeft as $status => $eSale) {
+
+			$this->assertFalse(SaleLib::debitWallet($cSale[$eSale['id']]), $status.' : la vente se dit débitée');
+			$this->assertFalse($this->paymentStatus($eSale) === \selling\Sale::PAID, $status.' : la vente est réglée');
+			$this->assertEquals($balance, $this->balance($eSubscription), $status.' : la cagnotte paie une vente qui n\'est plus livrée');
+
+		}
+
+		$this->assertEquals(0, $this->countDebits($eSubscription), 'la cagnotte porte un débit');
+
+		// La vente rouverte, relivrée, se débite : c'est son état qui la retenait.
+		$this->deliver($cSaleLeft[\selling\Sale::CONFIRMED]);
+
+		$this->assertEquals([\selling\Sale::PAID, 1], [$this->paymentStatus($cSaleLeft[\selling\Sale::CONFIRMED]), $this->countDebits($eSubscription)], 'la vente relivrée n\'est pas débitée une fois');
+
+	}
+
+	/**
+	 * Le recalcul du débit peut ignorer un règlement validé pendant le crédit, et laisser réglée en partie une vente
+	 * payée en entier. La course ne se joue pas ici, la transaction du test gardant une seule vue : le cas écrit le
+	 * réglé qu'elle laisserait, puis lit l'ordre des requêtes d'un vrai crédit.
+	 */
+	public function testThePaidAmountIsReadAgainOnceTheDebitIsCommitted(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription] = $this->walletScene(['Agathe']);
+
+		$eSale = $this->saleOf($this->nth($this->cDistribution, 0), $eSubscription);
+
+		$this->deliver($eSale);
+
+		$queries = array_values(\Database::capture(fn() => $this->credit($eSubscription, $eSale['priceIncludingVat'])));
+
+		$this->assertEquals(\selling\Sale::PAID, $this->paymentStatus($eSale), 'témoin : le crédit ne règle pas la vente');
+
+		$written = array_key_last(array_filter($queries, fn($query) => str_starts_with($query, 'UPDATE') and str_contains($query, '`sellingSale`')));
+		$sum = array_key_last(array_filter($queries, fn($query) => str_contains($query, 'SUM(amountIncludingVat)') and str_contains($query, '`payment`')));
+		$lock = array_key_last(array_filter($queries, fn($query) => $this->isLock($query, \selling\Sale::model())));
+
+		$this->assertTrue($written !== NULL and $sum !== NULL and $sum > $written, 'la somme des règlements n\'est pas relue après le débit, ou la vente juste est réécrite');
+		$this->assertTrue($lock !== NULL and $lock > $written and $lock < $sum, 'la vente n\'est pas verrouillée avant la somme de ses règlements');
+
+		\selling\Sale::model()
+			->whereId($eSale)
+			->update([
+				'paymentStatus' => \selling\Sale::PARTIAL_PAID,
+				'paymentAmount' => round($eSale['priceIncludingVat'] / 2, 2)
+			]);
+
+		SaleLib::recalculateDebited($this->readSale($eSale));
+
+		$eSaleRead = $this->readSale($eSale);
+
+		$this->assertEquals([\selling\Sale::PAID, $eSale['priceIncludingVat']], [$eSaleRead['paymentStatus'], $eSaleRead['paymentAmount']], 'une vente payée en entier reste réglée en partie');
 
 	}
 
@@ -434,6 +536,79 @@ class SaleWalletDebitTest extends SubscriptionFixtureTest {
 
 		$this->assertFalse($this->paymentStatus($eSale) === \selling\Sale::PAID, 'la vente est réglée sur la cagnotte de l\'adhérent au collectif');
 		$this->assertEquals(100.0, $this->walletOf($eCustomerCollective), 'la cagnotte de l\'adhérent au collectif est débitée');
+
+	}
+
+	public function testAFileWithoutAccountDoesNotSpendTheWalletOfACustomerWithItsEmail(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		[$this->eStructureAmap, $this->cDistribution] = [$eStructureAmap, $cDistribution];
+
+		$this->contractMode($eContract, Contract::WALLET);
+
+		$email = 'zzwallet.clement@example.org';
+
+		$eCustomerClient = $this->customer($this->getStructure($this->structureFirst), 'Clément', email: $email);
+		$this->creditCustomer($eCustomerClient, 100.0);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Clément', email: $email), $eProduct, $ePoint, $cDistribution);
+
+		$this->assertFalse($this->customerProducer($eSubscription)->is($eCustomerClient), 'la souscription retient la fiche du client du producteur par sa seule adresse');
+
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		SaleLib::createByDistribution($this->producer($eContract), DistributionLib::getById($eDistribution['id']));
+
+		$eSale = $this->saleOf($eDistribution, $eSubscription);
+
+		$this->assertTrue($eSale->notEmpty(), 'témoin : la distribution n\'a pas engendré la vente de l\'adhérent');
+
+		$this->deliver($eSale);
+
+		$this->assertEquals(100.0, $this->walletOf($eCustomerClient), 'la cagnotte du client du producteur est débitée par la vente de l\'adhérent');
+
+	}
+
+	public function testAnAccountCreatedLaterKeepsTheFileOfTheFirstSubscription(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$email = 'zzwallet.'.uniqid().'@example.org';
+
+		$eCustomerClient = $this->customer($this->getStructure($this->structureFirst), 'Clément', email: $email);
+		$eCustomerMember = $this->customer($eStructureAmap, 'Clément', email: $email);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomerMember, $eProduct, $ePoint, $cDistribution);
+
+		$eCustomerProducer = $this->customerProducer($eSubscription);
+
+		$this->assertFalse($eCustomerProducer->is($eCustomerClient), 'témoin : la première souscription retient la fiche du client par sa seule adresse');
+
+		$eUser = $this->seedUser($email, 'zzTest Clément');
+
+		$this->inStructure($eStructureAmap, fn() => \selling\CustomerLib::associateUser($eCustomerMember, $eUser));
+
+		$propertiesCustomer = \selling\Customer::getSelection();
+		$propertiesCustomer['user'] = \user\User::getSelection();
+
+		$eCustomerMember = \selling\CustomerLib::getById($eCustomerMember['id'], $propertiesCustomer);
+
+		$this->assertTrue($eCustomerMember['user']->is($eUser), 'témoin : la fiche de l\'adhérent ne porte pas son compte');
+
+		$this->assertTrue(SubscriptionLib::getCustomerProducer($eCustomerMember, $this->getStructure($this->structureFirst))->is($eCustomerProducer), 'le compte créé après coup sépare l\'adhérent de la fiche de sa première souscription');
 
 	}
 

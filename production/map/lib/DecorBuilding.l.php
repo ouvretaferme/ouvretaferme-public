@@ -180,7 +180,7 @@ class DecorBuildingLib extends DecorBuildingCrud {
 
 	/**
 	 * Un bâtiment posé quitte aussi le plan : ses poses partent avec lui, puis ses envois, fichiers compris, dans la même
-	 * transaction. Le bâtiment se verrouille le premier, comme le fait la pose (`DecorLib::create()`) : une pose validée
+	 * transaction. Le bâtiment se verrouille avant ses poses, comme le fait la pose (`DecorLib::create()`) : une pose validée
 	 * entre-temps est vue et supprimée, et une pose qui attend le verrou ne trouve plus le bâtiment.
 	 */
 	public static function delete(DecorBuilding $e): void {

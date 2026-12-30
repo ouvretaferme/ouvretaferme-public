@@ -9,6 +9,10 @@ namespace amap;
  * Chaque cas monte une AMAP dont le point par défaut est la salle du décor (`point()`), créée la
  * première, et une halle créée ensuite. La forme de la marque, de la légende et du badge se juge dans
  * Chrome, pas ici.
+ *
+ * La page publique d'adhésion lit les mêmes dates : elle n'annonce le jour de distribution avec un point
+ * que si l'une de ses dates à venir tombe ce jour-là, ou s'il n'en a pas encore. Sans le jour, le point
+ * passe devant son créneau.
  */
 class DistributionPointElsewhereTest extends DistributionFixtureTest {
 
@@ -114,6 +118,102 @@ class DistributionPointElsewhereTest extends DistributionFixtureTest {
 		}
 
 		$this->assertEquals([], $data->pointLegend, 'une AMAP à un point a une légende');
+
+	}
+
+	public function testThePublicFormAnnouncesTheDayOfEachPoint(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructure, $ePoint, $ePointHall, $cDistribution] = $this->scene(4);
+		$this->openForm($eStructure);
+
+		$this->assertEquals([$ePoint['id'] => TRUE, $ePointHall['id'] => TRUE], $this->announcedDays($eStructure), 'la salle tenue le jeudi, ou la halle sans aucune date, n\'annonce pas le jeudi');
+
+		$eDistributionFirst = $cDistribution->slice(2, 1)->first();
+		$eDistributionSecond = $cDistribution->last();
+		$thursday = $eDistributionFirst['shopDate']['deliveryDate'];
+
+		$this->carry(new \Collection([$eDistributionFirst, $eDistributionSecond]), $ePointHall);
+		$this->redate($eDistributionFirst, $this->dayAfter($thursday));
+		$this->redate($eDistributionSecond, $this->dayAfter($eDistributionSecond['shopDate']['deliveryDate']));
+
+		$this->assertEquals([$ePoint['id'] => TRUE, $ePointHall['id'] => FALSE], $this->announcedDays($eStructure), 'la halle, dont toutes les dates tombent un vendredi, annonce le jeudi');
+
+		\shop\Point::model()
+			->whereId('IN', [$ePoint['id'], $ePointHall['id']])
+			->update(['slotStart' => '17:00:00', 'slotEnd' => '18:30:00']);
+
+		$slot = DistributionUi::getSlotLine('17:00:00', '18:30:00');
+		$header = $this->publicHeader($eStructure)[0];
+
+		$this->assertTrue(str_contains($header, ' '.$slot.', '.encode($ePoint['name'])), 'le créneau de la salle ne suit pas son jour');
+		$this->assertTrue(str_contains($header, encode($ePointHall['name']).', '.$slot), 'la ligne de la halle, sans jour, commence par son créneau');
+
+		$this->redate($eDistributionFirst, $thursday);
+
+		$this->assertEquals([$ePoint['id'] => TRUE, $ePointHall['id'] => TRUE], $this->announcedDays($eStructure), 'la halle, dont une date tombe le jeudi, ne l\'annonce pas');
+
+		$this->cancelAll(new \Collection([$eDistributionFirst['id'] => $eDistributionFirst]));
+
+		$this->assertEquals([$ePoint['id'] => TRUE, $ePointHall['id'] => FALSE], $this->announcedDays($eStructure), 'une distribution annulée fait annoncer le jeudi à la halle');
+
+		$this->unconfigure($eStructure);
+
+		$this->assertEquals([$ePoint['id'] => FALSE, $ePointHall['id'] => FALSE], $this->announcedDays($eStructure), 'une AMAP sans jour réglé en annonce un');
+
+	}
+
+	/** Le formulaire public ouvert, comme le bureau l'allume dans Fonctionnalités. */
+	private function openForm(\structure\Structure $eStructure): void {
+
+		$this->inStructure($eStructure, function() use($eStructure) {
+
+			$eConfiguration = ConfigurationLib::readByStructure($eStructure);
+			$eConfiguration['features'] = ['form'];
+
+			ConfigurationLib::update($eConfiguration, ['features']);
+
+		});
+
+	}
+
+	private function dayAfter(string $date): string {
+		return new \DateTimeImmutable($date)->modify('+1 day')->format('Y-m-d');
+	}
+
+	/**
+	 * L'en-tête de la page publique d'adhésion, et les points qu'il nomme.
+	 *
+	 * @return array{0: string, 1: \Collection}
+	 */
+	private function publicHeader(\structure\Structure $eStructure): array {
+
+		$this->forgetSeed();
+
+		$action = $this->executePageAction('amap/'.$eStructure['id'].'/adherer', [], 'GET');
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		return [new MembershipRequestUi()->getPublicHeader($data->eStructure, $data->eConfiguration, $data->cPoint, $data->producers), $data->cPoint];
+
+	}
+
+	/** Si l'en-tête dit « Le jeudi » avec chaque point, lu devant son nom. */
+	private function announcedDays(\structure\Structure $eStructure): array {
+
+		[$header, $cPoint] = $this->publicHeader($eStructure);
+		$days = [];
+
+		foreach($cPoint as $ePoint) {
+			$this->assertEquals(1, preg_match('/([^·>]*)'.preg_quote(encode($ePoint['name']), '/').'/', $header, $match), 'l\'en-tête ne nomme pas une fois le point '.$ePoint['name']);
+			$days[$ePoint['id']] = str_contains($match[1], 'Le jeudi');
+		}
+
+		ksort($days);
+
+		return $days;
 
 	}
 

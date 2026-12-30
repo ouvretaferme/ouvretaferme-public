@@ -2,7 +2,8 @@
 namespace api;
 
 /**
- * Les événements survenus dans une structure qui a au moins un abonné, d'où partent les envois.
+ * Les événements survenus dans une structure qui a au moins un abonné, d'où partent les envois, ou un écran qui écoute
+ * le canal (`LiveLib`), sans envoi.
  */
 class WebhookEventLib extends WebhookEventCrud {
 
@@ -202,9 +203,8 @@ class WebhookEventLib extends WebhookEventCrud {
 
 	/**
 	 * Vrai pour une levée de la base après laquelle la transaction en cours n'existe plus : un interblocage
-	 * (1213) ou une connexion perdue (2006, 2013), que `Database` rend en `\DeadLockException` et
-	 * `\LostServerException` pour une écriture et en `\PDOException` pour une lecture, et le refus
-	 * `\TransactionAbortedException` de toute requête qui suit. Une connexion perdue qui ne se rouvre pas
+	 * ou une connexion perdue, que `Database` rend en `\DeadLockException` et `\LostServerException`, et le
+	 * refus `\TransactionAbortedException` de toute requête qui suit. Une connexion perdue qui ne se rouvre pas
 	 * sort en `\ConnectionDatabaseException`. La connexion refuse déjà la suite du geste
 	 * et sa validation (`Database::checkTransaction()`) : remonter la levée d'origine dit la cause là où
 	 * elle survient, au lieu de ce refus plus loin.
@@ -216,12 +216,7 @@ class WebhookEventLib extends WebhookEventCrud {
 			$throwable instanceof \LostServerException or
 			$throwable instanceof \TransactionAbortedException or
 			// Une connexion perdue que `Database::handleFailure()` n'a pas pu rouvrir
-			$throwable instanceof \ConnectionDatabaseException or
-			(
-				$throwable instanceof \PDOException and
-				// Les codes de `Database::losesTransaction()`, privée (framework/core/Database/Database.php)
-				in_array($throwable->errorInfo[1] ?? NULL, [1213, 2006, 2013], TRUE)
-			)
+			$throwable instanceof \ConnectionDatabaseException
 		);
 
 	}

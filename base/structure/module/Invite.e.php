@@ -48,23 +48,23 @@ class Invite extends InviteElement {
 		// chez la commercialisation (`selling\Customer::acceptInvite()`, `shop\Shop::acceptInviteProducer()`)
 		return match($this['type']) {
 			Invite::CUSTOMER => TRUE,
-			Invite::MEMBER, Invite::PRODUCER => $this->acceptAmapActive()
+			Invite::MEMBER, Invite::PRODUCER => $this->acceptStructureActive()
 		};
 
 	}
 
 	/**
-	 * Une AMAP fermée ne fait plus entrer personne dans son équipe, producteur ni administrateur, ni
-	 * de producteur dans sa boutique, qu'elle garde pour servir ce qui court. L'invitation d'un
-	 * adhérent reste, elle relie un compte à une fiche qui existe déjà.
+	 * Une structure fermée ne fait plus entrer personne dans son équipe, ni de producteur dans sa
+	 * boutique : l'adhésion qu'une invitation restée en attente créait naissait active, et rouvrait la
+	 * structure à son invité. L'invitation d'un client reste, elle relie un compte à une fiche qui
+	 * existe déjà, qu'une AMAP fermée garde pour servir ce qui court.
 	 */
-	public function acceptAmapActive(): bool {
+	public function acceptStructureActive(): bool {
 
-		$this->expects(['type', 'structure' => ['type', 'status']]);
+		$this->expects(['type', 'structure' => ['status']]);
 
 		return (
 			$this['type'] === Invite::CUSTOMER or
-			$this['structure']->isAmap() === FALSE or
 			$this['structure']->active()
 		);
 
@@ -79,7 +79,7 @@ class Invite extends InviteElement {
 			(
 				$eUserOnline->notEmpty() and
 				$this['email'] !== NULL and
-				$this['email'] === $eUserOnline['email']
+				$this->acceptEmail($eUserOnline['email'])
 			)
 		);
 
@@ -118,6 +118,22 @@ class Invite extends InviteElement {
 	}
 
 	/**
+	 * La durée et le nombre d'usages se règlent sur le lien d'un réseau : une invitation à une adresse sert une seule fois.
+	 */
+	public function acceptUpdateLimits(): bool {
+
+		$this->expects(['status', 'email']);
+
+		return (
+			$this->isNetworkMember() and
+			$this['status'] === Invite::PENDING and
+			$this['email'] === NULL and
+			$this->acceptUpdate()
+		);
+
+	}
+
+	/**
 	 * Le rôle d'une invitation d'une AMAP ne change pas : il est le sens du lien qui l'a créée
 	 * (inviter un producteur, inviter un administrateur), et le changer en ferait une autre invitation.
 	 */
@@ -144,7 +160,8 @@ class Invite extends InviteElement {
 
 		return (
 			$this['status'] === Invite::PENDING and
-			$this->acceptLimit()
+			$this->acceptLimit() and
+			$this->acceptExpired()
 		);
 
 	}
@@ -155,7 +172,7 @@ class Invite extends InviteElement {
 			$this['email'] !== NULL and
 			$this['status'] === Invite::PENDING and
 			$this->acceptExpired() and
-			$this->acceptAmapActive()
+			$this->acceptStructureActive()
 		);
 
 	}
@@ -187,6 +204,43 @@ class Invite extends InviteElement {
 
 	}
 
+	/**
+	 * Un administrateur, et dans un réseau toute son équipe, ne s'invite qu'à une adresse : un lien se transmet, et ferait
+	 * entrer dans l'équipe toute personne qui l'ouvre. La règle se lit à la création, à l'ouverture d'un lien
+	 * (`acceptMemberRole()`) et à l'entrée (`InviteLib::accept()`).
+	 */
+	public function requiresEmail(Role $eRole): bool {
+
+		$this->expects(['type']);
+
+		if($this['type'] !== Invite::MEMBER) {
+			return FALSE;
+		}
+
+		$eRole->expects(['admin', 'fqn']);
+
+		return (
+			$eRole['admin'] or
+			(
+				$this['structure']->isNetwork() and
+				$eRole->isStaff()
+			)
+		);
+
+	}
+
+	public function acceptMemberRole(): bool {
+
+		$this->expects(['email', 'memberRole']);
+
+		return (
+			$this['email'] !== NULL or
+			$this['memberRole']->empty() or
+			$this->requiresEmail($this['memberRole']) === FALSE
+		);
+
+	}
+
 	public function isPending(): bool {
 
 		if($this->empty()) {
@@ -214,6 +268,37 @@ class Invite extends InviteElement {
 			$this->isAmapProducer() === FALSE and
 			// Un compte de l'équipe qui visite le groupe sans adhésion rejoint par l'invitation comme les autres.
 			$this['structure']->canParticipate()
+		);
+
+	}
+
+	/** L'invitation fait-elle entrer une personne dans un réseau, à quelque rôle que ce soit ? */
+	public function isNetworkMember(): bool {
+
+		if($this->empty()) {
+			return FALSE;
+		}
+
+		$this->expects(['type', 'structure' => ['type', 'communityType']]);
+
+		return (
+			$this['type'] === Invite::MEMBER and
+			$this['structure']->isNetwork()
+		);
+
+	}
+
+	/**
+	 * Le rôle invité est-il celui d'un producteur du réseau ? Un rôle sur mesure en est un (`Role::isStaff()`), son équipe
+	 * et ses encadrants non.
+	 */
+	public function invitesProducer(): bool {
+
+		$this->expects(['memberRole' => ['fqn']]);
+
+		return (
+			$this['memberRole']->isStaff() === FALSE and
+			$this['memberRole']['fqn'] !== 'supervisor'
 		);
 
 	}
@@ -267,6 +352,18 @@ class Invite extends InviteElement {
 			$this['structure']->isAmap() and
 			$this['memberRole']->notEmpty()
 		);
+
+	}
+
+	/**
+	 * Le rôle et le sous-groupe qu'une invitation donne, en une clé : le panneau qui invite y retrouve le lien des choix
+	 * cochés (`StructureInvite.watchLink()`).
+	 */
+	public function getCombination(): string {
+
+		$this->expects(['memberRole', 'memberSection']);
+
+		return $this['memberRole']['id'].'-'.($this['memberSection']->empty() ? '' : $this['memberSection']['id']);
 
 	}
 
@@ -342,13 +439,12 @@ class Invite extends InviteElement {
 
 				return (
 					$email === NULL or
-					Invite::model()
-						->whereStructure($this['structure'])
-						->whereEmail($email)
-						->whereStatus(Invite::PENDING)
+					InviteLib::existsValidByEmail(
+						$this['structure'],
+						$email,
 						// Une fiche n'a qu'une invitation qui court, et la nouvelle remplace celle-là
-						->whereId('!=', fn() => $this['eInvitePending'], if: ($this['type'] === Invite::CUSTOMER and $this['eInvitePending']->notEmpty()))
-						->exists() === FALSE
+						($this['type'] === Invite::CUSTOMER) ? $this['eInvitePending'] : new Invite()
+					) === FALSE
 				);
 
 			})
@@ -432,11 +528,9 @@ class Invite extends InviteElement {
 
 				$l->skipIfInvalid('memberRole');
 
-				$eRole = $this['cRole'][$this['memberRole']['id']];
-
 				return (
-					$eRole['admin'] === FALSE or
-					$email !== NULL
+					$email !== NULL or
+					$this->requiresEmail($this['cRole'][$this['memberRole']['id']]) === FALSE
 				);
 
 			});
@@ -452,9 +546,8 @@ class Invite extends InviteElement {
 				);
 
 			})
-			// La règle de `email.admin`, pour un rôle qui change sans son adresse : une invitation
-			// sans adresse vaut pour qui ouvre le lien, elle ne fait donc pas entrer d'administrateur.
-			// Quand l'adresse se construit avec le rôle, c'est `email.admin` qui juge.
+			// La règle de `email.admin`, pour un rôle qui change sans son adresse. Quand l'adresse se
+			// construit avec le rôle, c'est `email.admin` qui juge.
 			->addAfterCheck('admin', function(Role $eRole, \PropertyList $l): bool {
 
 				if($l->hasProperty('email')) {
@@ -464,8 +557,8 @@ class Invite extends InviteElement {
 				$this->expects(['email']);
 
 				return (
-					$this['cRole'][$eRole['id']]['admin'] === FALSE or
-					$this['email'] !== NULL
+					$this['email'] !== NULL or
+					$this->requiresEmail($this['cRole'][$eRole['id']]) === FALSE
 				);
 
 			});
@@ -528,6 +621,16 @@ class Invite extends InviteElement {
 			});
 
 		$l->property('limit')
+			->addAfterCheck('used', function(?int $limit): bool {
+
+				// Un nombre déjà atteint fermerait le lien au lieu de le régler.
+				return (
+					$limit === NULL or
+					$this->exists() === FALSE or
+					$limit > $this['used']
+				);
+
+			})
 			->addAfterCast('email', function(?int &$limit, \PropertyList $l) {
 
 				$l->skipIfInvalid('memberRole');
@@ -537,7 +640,8 @@ class Invite extends InviteElement {
 					$limit = 1;
 				}
 
-			});
+			})
+			->refuseReplaced();
 
 	}
 

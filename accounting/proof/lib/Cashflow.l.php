@@ -279,6 +279,20 @@ class CashflowLib extends CashflowCrud {
 	}
 
 	/**
+	 * Les opérations de la population à justifier qui n'ont aucune pièce : ni justificatif, ni facture électronique
+	 * reçue, ni lettrage avec un achat justifié (`getProofSql()`). Un numéro de pièce n'y compte pas, puisqu'il ne vaut
+	 * pas pièce, et c'est ce qui la sépare d'`applyToJustify()`. Les marques « Sans justificatif requis » et
+	 * « Justificatif perdu » l'excluent : elles disent qu'aucune pièce ne viendra (décidé le 2026-12-19).
+	 */
+	public static function applyWithoutProof(\bank\CashflowModel $mCashflow): \bank\CashflowModel {
+
+		return self::applyJustifiable($mCashflow)
+			->where('NOT '.self::getProofSql('m1.id', 's'))
+			->where('NOT '.self::getMarkSql('m1.id', 's'));
+
+	}
+
+	/**
 	 * Les opérations qui appellent un justificatif : les débits non supprimés, datés dans un exercice
 	 * ouvert (R-83). Une pièce manquante d'un exercice clos ne se rattache plus à rien qui se corrige,
 	 * et une opération hors de tout exercice n'a pas d'écriture à justifier. Une opération dont

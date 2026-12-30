@@ -62,6 +62,33 @@ class DistributionFixtureTest extends AmapFixtureTest {
 		return $this->inStructure($eStructure, fn() => $this->writePoint($eStructure));
 	}
 
+	/** Un autre point de retrait, au nom complété pour rester unique dans la structure. */
+	protected function pointNamed(\structure\Structure $eStructure, string $name): \shop\Point {
+
+		$ePoint = new \shop\Point([
+			'structure' => $eStructure,
+			'type' => \shop\Point::PLACE,
+			'mode' => NULL,
+			'slotStart' => NULL,
+			'slotEnd' => NULL
+		]);
+
+		$fw = new \FailWatch();
+
+		$ePoint->build(\shop\PointLib::getPropertiesCreate()($ePoint), [
+			'name' => $name.uniqid(),
+			'address' => "Rue du Lavoir",
+			'place' => '69670 Vaugneray'
+		]);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('point refusé : '.json_encode($fw->get())));
+
+		$this->inStructure($eStructure, fn() => \shop\PointLib::create($ePoint));
+
+		return $ePoint;
+
+	}
+
 	private function writePoint(\structure\Structure $eStructure): \shop\Point {
 
 		$input = [
@@ -262,7 +289,7 @@ class DistributionFixtureTest extends AmapFixtureTest {
 		$properties = [...ConfigurationLib::getPropertiesUpdate(), ...ConfigurationLib::getPropertiesWindow()];
 
 		$eConfiguration->build($properties, [
-			'day' => Configuration::THURSDAY,
+			'days' => [Configuration::THURSDAY],
 			'orderStartDays' => 3,
 			'orderStartTime' => '08:00',
 			'orderEndDays' => 1,
@@ -454,9 +481,9 @@ class DistributionFixtureTest extends AmapFixtureTest {
 		$this->inStructure($eStructure, function() use($eStructure) {
 
 			$eConfiguration = ConfigurationLib::readByStructure($eStructure);
-			$eConfiguration['day'] = NULL;
+			$eConfiguration['days'] = NULL;
 
-			ConfigurationLib::update($eConfiguration, ['day']);
+			ConfigurationLib::update($eConfiguration, ['days']);
 
 		});
 
@@ -518,8 +545,8 @@ class DistributionFixtureTest extends AmapFixtureTest {
 
 		$uiDistribution = new DistributionUi();
 
-		return $uiDistribution->getTitle($data->eStructure, $data->summary, $data->seasonMissing, $data->hasDistribution, $data->hasUpcoming, $data->seasonCreate, $data->select, $data->months)
-			.$uiDistribution->getScreen($data->eStructure, $data->cDistributionShown, $data->cDistributionFollowing, $data->cDistributionComing, $data->calendar, $data->pointLegend, $data->cDistributionCanceled, $data->upcoming, $data->eDistributionUnfolded, $data->duties, $data->summary, $data->seasonMissing, $data->hasDistribution, $data->seasonCreate, $data->select, $data->past, $data->hasPast);
+		return $uiDistribution->getTitle($data->eStructure, $data->seasonMissing, $data->hasDistribution, $data->hasUpcoming, $data->seasonCreate, $data->select, $data->months)
+			.$uiDistribution->getScreen($data->eStructure, $data->cDistributionShown, $data->cDistributionFollowing, $data->cDistributionComing, $data->calendar, $data->pointLegend, $data->cDistributionCanceled, $data->cDistributionHolderOff, $data->eDistributionUnfolded, $data->duties, $data->summary, $data->seasonMissing, $data->hasDistribution, $data->seasonCreate, $data->select, $data->past, $data->hasPast);
 
 	}
 
@@ -537,7 +564,7 @@ class DistributionFixtureTest extends AmapFixtureTest {
 		$action = $this->executePageAction('amap/distribution:createCollection', ['amap' => $eStructure['id']], 'GET');
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
-		$panel = new DistributionUi()->createCollection($data->eStructure, $data->calendar, $data->weekday, $data->ePointDefault, $data->eConfiguration, $data->producers);
+		$panel = new DistributionUi()->createCollection($data->eStructure, $data->calendar, $data->weekdays, $data->ePointDefault, $data->eConfiguration, $data->producers);
 
 		// Le bouton est au pied : le formulaire entier se lit de l'ouverture à la fermeture.
 		return $panel->dialogOpen.$panel->body.$panel->footer.$panel->dialogClose;

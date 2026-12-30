@@ -1,6 +1,8 @@
 <?php
 namespace preaccounting;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Le filet du lot 5 : ce que l'import écrit quand un document et son règlement ne tombent pas dans le
  * même exercice, ou quand le document ne peut plus entrer.
@@ -17,6 +19,8 @@ namespace preaccounting;
  * Lancement : dev/test package=preaccounting file=CrossFinancialYear
  */
 class CrossFinancialYearTest extends FecFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	private const ITEMS_VAT = [[120.00, 20.0]];
 	private const ITEMS_NO_VAT = [[120.00, 0.0]];
@@ -66,8 +70,7 @@ class CrossFinancialYearTest extends FecFixtureTest {
 				$product += $this->sumFromClass($this->aggregateOperations($paymentHash), \account\AccountSetting::PRODUCT_ACCOUNT_CLASS);
 			}
 
-			// La facture du décor porte sa TVA quel que soit l'assujettissement du jour : 100 hors taxe
-			$this->assertEquals(-100.00, round($product, 2), $label.' : le produit n\'est compté qu\'une fois');
+			$this->assertEquals($hasVat ? -100.00 : -120.00, round($product, 2), $label.' : le produit n\'est compté qu\'une fois');
 
 			if($accountingMode === \financialYear\FinancialYear::ACCOUNTING) {
 				$this->assertEquals(-120.00, $this->sumFromClass($this->aggregateOperations((string)$paymentHash), \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS), $label.' : le règlement solde le client par la pièce d\'engagement');
@@ -107,7 +110,7 @@ class CrossFinancialYearTest extends FecFixtureTest {
 		$this->assertDiffer(NULL, $paymentHash, 'avant tout exercice : son règlement entre');
 
 		$this->assertEquals(
-			['70700000' => -100.00, '44571000' => -20.00, '51200000' => 120.00],
+			['44571000' => -20.00, '51200000' => 120.00, '70700000' => -100.00],
 			$this->aggregateOperations((string)$paymentHash),
 			'avant tout exercice : la pièce de trésorerie, le produit et sa TVA collectée contre la banque, sans ligne de client ni de TVA en attente'
 		);
@@ -148,7 +151,7 @@ class CrossFinancialYearTest extends FecFixtureTest {
 
 		$this->assertDiffer(NULL, $paymentHash, 'exercice clos à l\'engagement : le règlement entre');
 		$this->assertEquals(
-			['51200000' => 120.00, '41100000' => -120.00, '44588000' => 20.00, '44571000' => -20.00],
+			['41100000' => -120.00, '44571000' => -20.00, '44588000' => 20.00, '51200000' => 120.00],
 			$this->aggregateOperations((string)$paymentHash),
 			'exercice clos à l\'engagement : la pièce d\'engagement solde la créance de la facture et fait passer la TVA de l\'attente au collecté'
 		);
@@ -200,11 +203,9 @@ class CrossFinancialYearTest extends FecFixtureTest {
 
 				$aggregate = $this->withVatChargeability($vatChargeability, fn() => $this->importInvoicePaidInNextYear($labelChargeability, $hasVat, isAccrued: TRUE));
 
-				$expected = ['51200000' => 120.00, '41100000' => -120.00];
-
-				if($vatAccruedAccount !== NULL) {
-					$expected += [$vatAccruedAccount => 20.00, '44571000' => -20.00];
-				}
+				$expected = ($vatAccruedAccount === NULL)
+					? ['41100000' => -120.00, '51200000' => 120.00]
+					: ['41100000' => -120.00, '44571000' => -20.00, $vatAccruedAccount => 20.00, '51200000' => 120.00];
 
 				$this->assertEquals($expected, $aggregate, $labelChargeability.' : D19, la pièce de règlement solde le client constaté et bascule sa TVA au collecté, sans écrire le produit');
 
@@ -306,6 +307,8 @@ class CrossFinancialYearTest extends FecFixtureTest {
 		$ePayment = $this->createPayment($eInvoice, 120.00);
 		$eCash = $this->createCashSelling(\selling\InvoiceLib::getById($eInvoice['id']), $ePayment, 120.00, 20.0);
 
+		$declaredBefore = $this->getDeclaredSales($eCash['date']);
+
 		$this->withVatChargeability(\structure\Configuration::DEBIT, function() {
 			$this->importCash();
 			return [];
@@ -323,6 +326,18 @@ class CrossFinancialYearTest extends FecFixtureTest {
 		$this->assertEquals(20.00, $this->sumFromClass($aggregate, \account\AccountSetting::VAT_CHARGES_TO_COLLECT_CLASS), 'la TVA quitte le compte à établir');
 		$this->assertEquals(-20.00, $this->sumFromClass($aggregate, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT), 'pour le collecté');
 		$this->assertEquals(0.0, $this->sumFromClass($aggregate, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS), 'sans écrire le produit');
+
+		$declared = $this->getDeclaredSales($eCash['date']);
+		$this->assertEquals([100.00, 20.00], [round($declared['amount'] - $declaredBefore['amount'], 2), round($declared['tax'] - $declaredBefore['tax'], 2)], 'la déclaration du mois compte la vente et sa taxe');
+
+	}
+
+	/** Les ventes à 20 % que compte la déclaration du mois de cette date. */
+	private function getDeclaredSales(string $date): array {
+
+		$check = \vat\VatLib::getForCheck($this->getStructureAccounting(), \vat\VatLib::getSearchForPeriod(date('Y-m-01', strtotime($date)), date('Y-m-t', strtotime($date))));
+
+		return ($check['sales']['20'] ?? []) + ['amount' => 0.0, 'tax' => 0.0];
 
 	}
 
@@ -347,11 +362,11 @@ class CrossFinancialYearTest extends FecFixtureTest {
 		$expectedByChargeability = [
 			\structure\Configuration::CASH => [
 				'invoice' => NULL,
-				'payment' => ['51200000' => 120.00, '41100000' => -120.00, '44588000' => 20.00, '44571000' => -20.00],
+				'payment' => ['41100000' => -120.00, '44571000' => -20.00, '44588000' => 20.00, '51200000' => 120.00],
 			],
 			\structure\Configuration::DEBIT => [
 				'invoice' => ['44571000' => -20.00, '44587000' => 20.00],
-				'payment' => ['51200000' => 120.00, '41100000' => -120.00],
+				'payment' => ['41100000' => -120.00, '51200000' => 120.00],
 			],
 		];
 
@@ -384,9 +399,7 @@ class CrossFinancialYearTest extends FecFixtureTest {
 			if($expected['invoice'] === NULL) {
 				$this->assertEquals(NULL, $invoiceHash, $label.' : la facture n\'entre pas à l\'engagement');
 			} else if($this->assertDiffer(NULL, $invoiceHash, $label.' : la facture entre à l\'engagement')) {
-				$aggregateInvoice = $this->aggregateOperations((string)$invoiceHash);
-				ksort($aggregateInvoice);
-				$this->assertEquals($expected['invoice'], $aggregateInvoice, $label.' : sa pièce fait passer la TVA du compte à établir au collecté, sans écrire le produit');
+				$this->assertEquals($expected['invoice'], $this->aggregateOperations((string)$invoiceHash), $label.' : sa pièce fait passer la TVA du compte à établir au collecté, sans écrire le produit');
 			}
 
 			$paymentHash = \payment\PaymentLib::getById($ePayment['id'])['accountingHash'];
@@ -508,7 +521,6 @@ class CrossFinancialYearTest extends FecFixtureTest {
 
 			$this->assertEquals(-100.00, $this->sumFromClass($aggregate, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS), $label.' : la pièce ne porte que le produit de la vente livrée après la clôture : '.json_encode($aggregate));
 			$aggregateOther = array_filter($aggregate, fn(string $account) => str_starts_with($account, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS) === FALSE, ARRAY_FILTER_USE_KEY);
-			ksort($aggregateOther);
 
 			$this->assertEquals($expectedByChargeability[$vatChargeability], $aggregateOther, $label.' : le client et la TVA, sans trop-perçu');
 
@@ -872,6 +884,669 @@ class CrossFinancialYearTest extends FecFixtureTest {
 	}
 
 	/**
+	 * Un exercice rouvert dont une opération bancaire est rapprochée d'une facture que rien n'a importée : la refermeture
+	 * est refusée, l'écran donne le geste, et l'import suffit à refermer.
+	 */
+	public function testRecloseOnceTheReconciledPaymentIsTreated(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([\financialYear\FinancialYear::ACCRUAL, \financialYear\FinancialYear::CASH] as $accountingType) {
+
+			$this->reopenPreviousFinancialYear($accountingType, $accountingType);
+
+			[, $ePayment] = $this->createInvoicePaidLater($this->getPreviousDate(), $this->getPreviousDate());
+
+			$eFinancialYear = $this->getPreviousFinancialYear();
+			$data = \financialYear\ClosingLib::checkReclose($eFinancialYear);
+			$check = array_column(\financialYear\ClosingLib::getRecloseChecks($this->getStructureAccounting(), $eFinancialYear, $data), NULL, 'key')['bankCashflow'];
+
+			$this->assertEquals([\financialYear\ClosingLib::STATUS_BLOCKING, 1], [$check['status'], $check['count']], $accountingType.' : l\'opération sans écriture refuse la refermeture');
+
+			$screen = array_column(\financialYear\ClosingLib::getChecks($this->getStructureAccounting(), $eFinancialYear, \financialYear\ClosingLib::getChecksData($this->getStructureAccounting(), $eFinancialYear)), NULL, 'key')['bankCashflow'];
+
+			foreach(['de refermeture' => $check, 'de clôture de l\'exercice rouvert' => $screen] as $name => $checkRead) {
+				// Tout le contenu du point sous son intitulé : les gestes y précèdent la liste des opérations
+				$detail = new \ReflectionMethod(\financialYear\FinancialYearUi::class, 'closeCheckDetail')->invoke(new \financialYear\FinancialYearUi(), $this->getStructureAccounting(), $eFinancialYear, $checkRead);
+				$this->assertEquals([TRUE, FALSE], [str_contains($detail, 'Importez en comptabilité chaque opération rapprochée'), str_contains($detail, 'supprimer l\'opération bancaire')], $accountingType.', écran '.$name.' : seulement le geste de l\'opération rapprochée, lu '.$detail);
+			}
+
+			$getCashflow = fn(): \bank\Cashflow => \bank\CashflowLib::getById($ePayment['cashflow']['id']);
+
+			$this->assertFalse($getCashflow()->acceptAllocate() or $getCashflow()->acceptDelete(), $accountingType.' : ni écriture ni suppression tant qu\'elle est rapprochée');
+
+			// Sans cahier : celui du décor, que rien ne clôture, refuserait la refermeture
+			$this->setAdminOnline();
+			$this->assertFalse(ImportLib::do($this->getStructureAccounting(), 'invoice', $this->getMonth($this->getPreviousDate()), new \cash\Register()), $accountingType.' : l\'import n\'écarte rien');
+
+			\financialYear\ClosingLib::reclose($this->getPreviousFinancialYear());
+
+			$this->assertEquals(\financialYear\FinancialYear::CLOSE, \financialYear\FinancialYearLib::getById($eFinancialYear['id'])['status'], $accountingType.' : l\'exercice se referme');
+
+			$this->tearDown();
+			$this->setUp();
+
+		}
+
+	}
+
+	/**
+	 * Une vente ou une facture dont le rapprochement a créé le règlement, et dont l'écriture est déjà au journal. Ajoutée
+	 * depuis la réouverture, elle est supprimée puis l'opération importée : une seule vente, le règlement gardé. Passée avant
+	 * la clôture, saisie ou reprise d'un FEC, sa suppression est refusée : l'opération est importée, puis une seule écriture
+	 * saisie par la page du journal annule celle de l'import. Venue d'un FEC, en trésorerie, le rapprochement est annulé,
+	 * l'opération rapprochée de cette écriture par « Finir la reprise », et le règlement parti avec l'annulation noté de
+	 * nouveau : sans lui la pièce serait proposée en créance. Dans tous les cas l'import du mois relancé n'écrit rien de plus,
+	 * et l'exercice se referme.
+	 */
+	public function testRecloseOfAWrittenPaymentCreatedByTheReconciliation(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		$cases = [
+			[\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_WRITE, 'delete'],
+			[\financialYear\FinancialYear::CASH, \journal\JournalSetting::HASH_LETTER_WRITE, 'delete'],
+			[\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_WRITE, 'reverse'],
+			[\financialYear\FinancialYear::CASH, \journal\JournalSetting::HASH_LETTER_WRITE, 'reverse'],
+			[\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT, 'reverse'],
+			[\financialYear\FinancialYear::CASH, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT, 'attach'],
+		];
+
+		foreach($cases as [$accountingType, $letter, $gesture]) {
+
+			foreach([\bank\Reconciliation::INVOICE, \bank\Reconciliation::SALE] as $source) {
+
+				$label = $accountingType.', '.$source.', '.$letter.', '.$gesture;
+				$date = $this->getPreviousDate();
+				$eUser = $this->getAuthor();
+
+				$this->reopenPreviousFinancialYear($accountingType, $label);
+
+				$eDocument = $this->createSaleWithItems(self::ITEMS_VAT, ['deliveredAt' => $date], withPayment: FALSE);
+
+				if($source === \bank\Reconciliation::INVOICE) {
+
+					$eDocument = $this->setInvoiceGenerated($this->createInvoice($eDocument));
+					\selling\Invoice::model()->update($eDocument, ['date' => $date]);
+
+				}
+
+				$getDocument = fn(): \Element => ($source === \bank\Reconciliation::INVOICE) ? \selling\InvoiceLib::getById($eDocument['id']) : \selling\SaleLib::getById($eDocument['id']);
+				$getPaidAt = fn(): array => \payment\PaymentTransactionLib::getAll($getDocument())->getColumn('paidAt');
+
+				$eCashflow = $this->createCashflowOnBankAccount(\bank\Cashflow::CREDIT, 120.00, 'Virement du décor', $date);
+
+				\bank\ReconciliationLib::create(new \bank\Reconciliation([
+					'cashflow' => $eCashflow,
+					'source' => $source,
+					$source => $getDocument(),
+					'amount' => 120.00,
+					'paymentMethod' => $this->getMethodTransfer(),
+				]));
+
+				$eReconciliation = \bank\ReconciliationLib::getByCashflow(\bank\CashflowLib::getById($eCashflow['id']))->first();
+
+				$this->assertEquals([TRUE, \selling\Sale::PAID], [\bank\ReconciliationLib::getById($eReconciliation['id'])['isPaymentCreated'], $getDocument()['paymentStatus']], $label.' : contrôle du décor, le rapprochement a créé le règlement');
+				$this->assertEquals([TRUE, TRUE], $this->getReconciledState(), $label.' : l\'écran la dit rapprochée, et le rapprochement peut être annulé');
+				$this->assertEquals([], $this->getPreviousReceivables(), $label.' : contrôle du décor, rien n\'est dû');
+
+				$eOperation = $this->writePrevious($letter, [['7011', \journal\Operation::CREDIT, 100.00], ['44571', \journal\Operation::CREDIT, 20.00], ['512', \journal\Operation::DEBIT, 120.00]]);
+
+				$getBalances = fn(): array => array_map(fn(string $class) => $this->getBalance($this->getPreviousFinancialYear(), $class), ['70', '4457', '411', '512']);
+				$balances = $getBalances();
+
+				if($gesture === 'reverse') {
+
+					// Sans build() : l'état que laisse la clôture, qui numérote les écritures
+					\journal\Operation::model()->whereHash($eOperation['hash'])->update(['number' => 990001]);
+
+					$thrown = $this->replayPage('journal/operation', 'doDelete', 'POST', $eUser, ['id' => (string)$eOperation['id']], $this->getAddress());
+					$this->assertEquals(3, \journal\Operation::model()->whereHash($eOperation['hash'])->count(), $label.' : l\'écriture passée avant la clôture reste, levé : '.$this->describeThrown($thrown));
+
+					$this->setAdminOnline();
+					$this->assertFalse(ImportLib::do($this->getStructureAccounting(), $source, $this->getMonth($date), new \cash\Register()), $label.' : l\'opération est importée');
+					$this->assertEquals(array_map(fn(float $balance) => $balance * 2, $balances), $getBalances(), $label.' : importée, la vente est comptée deux fois');
+
+					$this->reverseImported($date, $label);
+
+				} else if($gesture === 'attach') {
+
+					$thrown = $this->replayPage('bank/reconciliation', 'doDelete', 'POST', $eUser, ['id' => (string)$eReconciliation['id']], $this->getAddress());
+
+					$this->assertEquals([NULL, []], [$getDocument()['paymentStatus'], $getPaidAt()], $label.' : le règlement est parti avec le rapprochement, levé : '.$this->describeThrown($thrown));
+					$this->assertEquals([120.00], $this->getPreviousReceivables(), $label.' : sans lui, la pièce serait proposée en créance');
+
+					$match = \bank\FecAttachLib::match($this->getPreviousFinancialYear());
+
+					$this->assertEquals([$eCashflow['id']], array_keys($match['matched']), $label.' : « Finir la reprise » propose l\'opération');
+					\bank\FecAttachLib::attach($match);
+
+					$this->notePayment($source, $eDocument, $getDocument(), $date, $label);
+
+				} else {
+
+					$eProof = $this->createProof($date);
+
+					$thrown = $this->replayPage('proof/proof', 'doAttachOperation', 'POST', $eUser, ['hash' => $eOperation['hash'], 'proof' => [(string)$eProof['id']]], $this->getAddress());
+					$this->assertEquals([[$eOperation['hash']], []], $this->getProofLinks($eProof), $label.' : contrôle du décor, le justificatif est joint à l\'écriture saisie, levé : '.$this->describeThrown($thrown));
+
+					$thrown = $this->replayPage('journal/operation', 'doDelete', 'POST', $eUser, ['id' => (string)$eOperation['id']], $this->getAddress());
+					$this->assertEquals(0, \journal\Operation::model()->whereHash($eOperation['hash'])->count(), $label.' : l\'écriture déjà saisie est supprimée, levé : '.$this->describeThrown($thrown));
+
+				}
+
+				// Relancé, l'import n'écrit rien de plus
+				foreach(['premier import', 'import relancé'] as $step) {
+					$this->setAdminOnline();
+					$this->assertFalse(ImportLib::do($this->getStructureAccounting(), $source, $this->getMonth($date), new \cash\Register()), $label.', '.$step.' : rien n\'est écarté');
+					$this->assertEquals($balances, $getBalances(), $label.', '.$step.' : la vente, sa TVA, le client et la banque une seule fois');
+				}
+
+				$this->assertEquals([FALSE, FALSE], $this->getReconciledState(), $label.' : elle n\'est plus dite');
+
+				if($gesture === 'delete') {
+					$this->checkProofJoinsTheCashflow($eProof, \bank\CashflowLib::getById($eCashflow['id']), $label);
+				}
+
+				$thrown = $this->replayPage('financialYear/index', 'doReclose', 'POST', $eUser, ['id' => (string)$this->getPreviousFinancialYear()['id']], $this->getAddress());
+
+				$this->assertEquals(\financialYear\FinancialYear::CLOSE, \financialYear\FinancialYearLib::getById($this->getPreviousFinancialYear()['id'])['status'], $label.' : l\'exercice se referme, levé : '.$this->describeThrown($thrown));
+				$this->assertEquals([\selling\Sale::PAID, [$date]], [$getDocument()['paymentStatus'], $getPaidAt()], $label.' : payée une fois, à la date de l\'opération');
+				$this->assertEquals([], $this->getPreviousReceivables(), $label.' : et aucune créance n\'est proposée');
+
+				$this->tearDown();
+				$this->setUp();
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une opération sans rapprochement dont l'écriture est déjà au journal : le rattachement par sa page suffit à refermer,
+	 * sans que rien soit compté deux fois. À l'engagement, l'écriture a sa ligne de banque, et « Finir la reprise » ne propose
+	 * plus celle d'un FEC à plus de `FecAttachLib::DAYS` jours ; en trésorerie, elle attend sa contrepartie. Quand il n'est pas
+	 * proposé, une ligne de banque dit que le mouvement est déjà compté, et la suppression suffit ; sans elle, l'écriture est
+	 * celle de la facture, dont le règlement reste à enregistrer.
+	 */
+	public function testRecloseOnceTheExistingEntryIsAttached(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		$withBank = [['7011', \journal\Operation::CREDIT, 100.00], ['44571', \journal\Operation::CREDIT, 20.00], ['512', \journal\Operation::DEBIT, 120.00]];
+		$withoutBank = [['7011', \journal\Operation::CREDIT, 100.00], ['44571', \journal\Operation::CREDIT, 20.00]];
+		$withOtherBank = [...$withoutBank, ['5121', \journal\Operation::DEBIT, 120.00]];
+		$withTwoBanks = [...$withoutBank, ['512', \journal\Operation::DEBIT, 70.00], ['512', \journal\Operation::DEBIT, 50.00]];
+		$invoice = [['411', \journal\Operation::DEBIT, 120.00], ...$withoutBank];
+
+		foreach([
+			'engagement, saisie' => [\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_WRITE, $withBank, [], TRUE],
+			'engagement, saisie et validée' => [\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_WRITE, $withBank, ['number' => 990001], TRUE],
+			'engagement, FEC' => [\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT, $withBank, ['number' => 990001], TRUE],
+			'engagement, saisie et déclarée en TVA' => [\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_WRITE, $withBank, ['vatDeclaration' => TRUE], TRUE],
+			'engagement, FEC sur un autre compte de banque' => [\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT, $withOtherBank, ['number' => 990001], FALSE],
+			'engagement, saisie en deux lignes de banque' => [\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_WRITE, $withTwoBanks, [], FALSE],
+			'engagement, facture sans sa banque' => [\financialYear\FinancialYear::ACCRUAL, \journal\JournalSetting::HASH_LETTER_WRITE, $invoice, [], FALSE],
+			'trésorerie, saisie sans contrepartie' => [\financialYear\FinancialYear::CASH, \journal\JournalSetting::HASH_LETTER_WRITE, $withoutBank, [], TRUE],
+			'trésorerie, saisie avec sa banque' => [\financialYear\FinancialYear::CASH, \journal\JournalSetting::HASH_LETTER_WRITE, $withBank, [], FALSE],
+			'trésorerie, FEC' => [\financialYear\FinancialYear::CASH, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT, $withBank, ['number' => 990001], FALSE],
+		] as $label => [$accountingType, $letter, $lines, $properties, $isProposed]) {
+
+			$this->reopenPreviousFinancialYear($accountingType, $label);
+
+			$eOperation = $this->writePrevious($letter, $lines);
+
+			if(array_key_exists('vatDeclaration', $properties)) {
+
+				$eDeclaration = $this->depositPreviousPeriod();
+				$cOperation = \journal\Operation::model()->select(['number', 'vatDeclaration'])->whereHash($eOperation['hash'])->getCollection();
+
+				$this->assertEquals([TRUE, FALSE], [$cOperation->contains(fn(\journal\Operation $eOperationDeclared) => $eOperationDeclared['vatDeclaration']->is($eDeclaration)), $cOperation->contains(fn(\journal\Operation $eOperationDeclared) => $eOperationDeclared['number'] === NULL)], $label.' : contrôle du décor, prise par la déclaration, qui l\'a validée');
+
+			} else if($properties !== []) {
+				// Sans build() : l'état que laisse la validation des écritures, sans son écran
+				\journal\Operation::model()->whereHash($eOperation['hash'])->update($properties);
+			}
+
+			$date = date('Y-m-d', strtotime($this->getPreviousDate().' - '.(\bank\FecAttachLib::DAYS + 5).' days'));
+			$eCashflow = $this->createCashflowOnBankAccount(\bank\Cashflow::CREDIT, 120.00, 'Virement du décor', $date);
+
+			$getBalances = fn(): array => array_map(fn(string $class) => $this->getBalance($this->getPreviousFinancialYear(), $class), ['70', '4457', '411', '512']);
+
+			$balances = $getBalances();
+
+			$this->assertTrue(\financialYear\ClosingLib::checkReclose($this->getPreviousFinancialYear()) !== NULL, $label.' : l\'opération sans écriture refuse la refermeture');
+			$this->assertEquals([], \bank\FecAttachLib::match($this->getPreviousFinancialYear())['matched'], $label.' : « Finir la reprise » ne la propose pas');
+			$this->assertEquals($isProposed ? [$eOperation['hash']] : [], $this->getProposedForAttach($eCashflow), $label.' : le rattachement');
+
+			if($isProposed) {
+
+				$thrown = $this->replayPage('bank/cashflow', 'doAttach', 'POST', $this->getAuthor(), ['id' => (string)$eCashflow['id'], 'operations' => [(string)$eOperation['id']], 'thirdParty' => (string)$this->getThirdParty()['id']], $this->getAddress());
+				$this->assertEquals([-100.00, -20.00, 0.0, 120.00], $getBalances(), $label.' : la vente, sa TVA et la banque une seule fois, levé : '.$this->describeThrown($thrown));
+
+			} else if($balances[3] !== 0.0) {
+
+				$eProof = $this->createProof($date);
+
+				$thrown = $this->replayPage('proof/proof', 'doAttachCashflow', 'POST', $this->getAuthor(), ['cashflow' => (string)$eCashflow['id'], 'proof' => [(string)$eProof['id']]], $this->getAddress());
+				$this->assertEquals([[], [$eCashflow['id']]], $this->getProofLinks($eProof), $label.' : contrôle du décor, le justificatif est joint à l\'opération, levé : '.$this->describeThrown($thrown));
+
+				$thrown = $this->replayPage('bank/cashflow', 'doDelete', 'POST', $this->getAuthor(), ['id' => (string)$eCashflow['id']], $this->getAddress());
+				$this->assertEquals([-100.00, -20.00, 0.0, 120.00], $getBalances(), $label.' : supprimée, le mouvement reste compté, levé : '.$this->describeThrown($thrown));
+				$this->assertEquals([count($lines), [[], []]], [\journal\Operation::model()->whereHash($eOperation['hash'])->count(), $this->getProofLinks($eProof)], $label.' : l\'écriture reste entière, et le justificatif n\'est plus rapproché');
+
+				$thrown = $this->replayPage('proof/proof', 'doAttachOperation', 'POST', $this->getAuthor(), ['hash' => $eOperation['hash'], 'proof' => [(string)$eProof['id']]], $this->getAddress());
+				$this->assertEquals([[$eOperation['hash']], []], $this->getProofLinks($eProof), $label.' : l\'écriture reçoit le justificatif, levé : '.$this->describeThrown($thrown));
+
+			} else {
+
+				$this->assertEquals([-100.00, -20.00, 120.00, 0.0], $balances, $label.' : le règlement n\'est compté nulle part, supprimer l\'opération le perdrait');
+
+			}
+
+			if($isProposed or $balances[3] !== 0.0) {
+
+				$thrown = $this->replayPage('financialYear/index', 'doReclose', 'POST', $this->getAuthor(), ['id' => (string)$this->getPreviousFinancialYear()['id']], $this->getAddress());
+				$this->assertEquals(\financialYear\FinancialYear::CLOSE, \financialYear\FinancialYearLib::getById($this->getPreviousFinancialYear()['id'])['status'], $label.' : l\'exercice se referme, levé : '.$this->describeThrown($thrown));
+
+			}
+
+			$this->tearDown();
+			$this->setUp();
+
+		}
+
+	}
+
+	/**
+	 * L'écriture d'un FEC passée sur un autre compte de banque que celui de l'opération : le rattachement ne la propose pas,
+	 * « Finir la reprise » si, et le mouvement n'est compté qu'une fois, sur le compte du FEC.
+	 */
+	public function testRecloseOnceTheFecEntryOfAnotherBankIsAttached(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([\financialYear\FinancialYear::ACCRUAL, \financialYear\FinancialYear::CASH] as $accountingType) {
+
+			$this->reopenPreviousFinancialYear($accountingType, $accountingType);
+
+			$eOperation = $this->writePrevious(\journal\JournalSetting::HASH_LETTER_FEC_IMPORT, [['7011', \journal\Operation::CREDIT, 100.00], ['44571', \journal\Operation::CREDIT, 20.00], ['5121', \journal\Operation::DEBIT, 120.00]]);
+			$eCashflow = $this->createCashflowOnBankAccount(\bank\Cashflow::CREDIT, 120.00, 'Virement du décor', $this->getPreviousDate());
+
+			$this->assertEquals([], $this->getProposedForAttach($eCashflow), $accountingType.' : le rattachement ne la propose pas');
+
+			$match = \bank\FecAttachLib::match($this->getPreviousFinancialYear());
+			$this->assertEquals([[$eCashflow['id']], $eOperation['hash']], [array_keys($match['matched']), $match['matched'][$eCashflow['id']]['eOperation']['hash'] ?? NULL], $accountingType.' : « Finir la reprise » la propose');
+
+			\bank\FecAttachLib::attach($match);
+
+			$this->assertEquals([-100.00, -20.00, 120.00, 120.00], array_map(fn(string $class) => $this->getBalance($this->getPreviousFinancialYear(), $class), ['70', '4457', '512', '5121']), $accountingType.' : la vente, sa TVA et la banque une seule fois, sur le compte du FEC');
+
+			$thrown = $this->replayPage('financialYear/index', 'doReclose', 'POST', $this->getAuthor(), ['id' => (string)$this->getPreviousFinancialYear()['id']], $this->getAddress());
+			$this->assertEquals(\financialYear\FinancialYear::CLOSE, \financialYear\FinancialYearLib::getById($this->getPreviousFinancialYear()['id'])['status'], $accountingType.' : l\'exercice se referme, levé : '.$this->describeThrown($thrown));
+
+			$this->tearDown();
+			$this->setUp();
+
+		}
+
+	}
+
+	/**
+	 * Une limite, et non une règle : à l'engagement, l'opération rapprochée d'une vente ou d'une facture dont l'écriture vient
+	 * d'un FEC se rattache à cette écriture une fois le rapprochement annulé, mais la pièce reste à importer, et l'import la
+	 * compte une seconde fois. C'est pourquoi l'écran ne donne ce geste qu'en trésorerie. Le jour où ce cas rougit parce que
+	 * la vente n'est plus comptée qu'une fois, l'écran peut le donner aussi à l'engagement.
+	 */
+	public function testAccrualSaleOfAFecEntryIsCountedTwiceOnceImported(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([\bank\Reconciliation::INVOICE, \bank\Reconciliation::SALE] as $source) {
+
+			$date = $this->getPreviousDate();
+
+			$this->reopenPreviousFinancialYear(\financialYear\FinancialYear::ACCRUAL, $source);
+
+			$eDocument = $this->createSaleWithItems(self::ITEMS_VAT, ['deliveredAt' => $date], withPayment: FALSE);
+
+			if($source === \bank\Reconciliation::INVOICE) {
+				$eDocument = $this->setInvoiceGenerated($this->createInvoice($eDocument));
+				\selling\Invoice::model()->update($eDocument, ['date' => $date]);
+			}
+
+			$getDocument = fn(): \Element => ($source === \bank\Reconciliation::INVOICE) ? \selling\InvoiceLib::getById($eDocument['id']) : \selling\SaleLib::getById($eDocument['id']);
+
+			$eCashflow = $this->createCashflowOnBankAccount(\bank\Cashflow::CREDIT, 120.00, 'Virement du décor', $date);
+
+			\bank\ReconciliationLib::create(new \bank\Reconciliation([
+				'cashflow' => $eCashflow,
+				'source' => $source,
+				$source => $getDocument(),
+				'amount' => 120.00,
+				'paymentMethod' => $this->getMethodTransfer(),
+			]));
+
+			$eReconciliation = \bank\ReconciliationLib::getByCashflow(\bank\CashflowLib::getById($eCashflow['id']))->first();
+			$eOperation = $this->writePrevious(\journal\JournalSetting::HASH_LETTER_FEC_IMPORT, [['7011', \journal\Operation::CREDIT, 100.00], ['44571', \journal\Operation::CREDIT, 20.00], ['512', \journal\Operation::DEBIT, 120.00]]);
+
+			$this->replayPage('bank/reconciliation', 'doDelete', 'POST', $this->getAuthor(), ['id' => (string)$eReconciliation['id']], $this->getAddress());
+			$thrown = $this->replayPage('bank/cashflow', 'doAttach', 'POST', $this->getAuthor(), ['id' => (string)$eCashflow['id'], 'operations' => [(string)$eOperation['id']]], $this->getAddress());
+
+			$getSales = fn(): float => $this->getBalance($this->getPreviousFinancialYear(), '70');
+
+			$this->assertEquals([\bank\Cashflow::ALLOCATED, -100.00], [\bank\CashflowLib::getById($eCashflow['id'])['status'], $getSales()], $source.' : rattachée à l\'écriture du FEC, la vente comptée une fois, levé : '.$this->describeThrown($thrown));
+
+			$this->notePayment($source, $eDocument, $getDocument(), $date, $source);
+
+			$this->setAdminOnline();
+			ImportLib::do($this->getStructureAccounting(), $source, $this->getMonth($date), new \cash\Register());
+
+			$this->assertEquals(-200.00, $getSales(), $source.' : importée, elle est comptée deux fois');
+
+			$this->tearDown();
+			$this->setUp();
+
+		}
+
+	}
+
+	/** Les groupes que la page de rattachement propose pour l'opération. */
+	private function getProposedForAttach(\bank\Cashflow $eCashflow): array {
+
+		return array_values(\journal\OperationLib::getForAttachQuery(\bank\CashflowLib::getById($eCashflow['id']), new \Search(['query' => '', 'thirdParty' => new \thirdParty\ThirdParty(), 'excludedOperationIds' => [], 'excludedPrefix' => []]))->getColumn('hash'));
+
+	}
+
+	/** Un justificatif déposé. Par le modèle : le dépôt lit un fichier, qui n'est pas l'objet du cas. */
+	private function createProof(string $date): \proof\Proof {
+
+		$eProof = new \proof\Proof([
+			'fileName' => 'facture-decor.pdf',
+			'type' => \proof\Proof::PDF,
+			'size' => 10,
+			'files' => 1,
+			'status' => \proof\Proof::ACTIVE,
+			'retentionDate' => $date,
+			'expiresAt' => '2040-01-01',
+		]);
+
+		\proof\Proof::model()->insert($eProof);
+
+		return $eProof;
+
+	}
+
+	/** Les écritures, puis les opérations bancaires, dont le justificatif est rapproché. */
+	private function getProofLinks(\proof\Proof $eProof): array {
+
+		return [
+			\proof\Operation::model()->select('hash')->whereProof($eProof)->getColumn('hash'),
+			\proof\Cashflow::model()->select('cashflow')->whereProof($eProof)->getCollection()->getColumnCollection('cashflow')->getIds(),
+		];
+
+	}
+
+	/**
+	 * Le justificatif de l'écriture supprimée, après l'import : libre, refusé par l'écriture que l'import a tirée de
+	 * l'opération bancaire, retrouvé depuis l'opération et rapproché d'elle.
+	 */
+	private function checkProofJoinsTheCashflow(\proof\Proof $eProof, \bank\Cashflow $eCashflow, string $label): void {
+
+		$this->assertEquals([\proof\Proof::ACTIVE, [[], []]], [\proof\ProofLib::getById($eProof['id'])['status'], $this->getProofLinks($eProof)], $label.' : le justificatif reste, sans que l\'import l\'ait repris');
+
+		$hash = \proof\OperationLib::getGroupsByCashflow($eCashflow)->getKeys()[0];
+
+		$thrown = $this->replayPage('proof/proof', 'doAttachOperation', 'POST', $this->getAuthor(), ['hash' => $hash, 'proof' => [(string)$eProof['id']]], $this->getAddress());
+		$this->assertTrue($thrown instanceof \NotExpectedAction, $label.' : l\'écriture importée ne le reçoit pas, levé : '.$this->describeThrown($thrown));
+
+		$this->assertTrue(\proof\CashflowLib::getProofs($eCashflow, \proof\ProofLib::getSearch('facture-decor'))->offsetExists($eProof['id']), $label.' : le panneau de l\'opération le retrouve par son nom');
+
+		$thrown = $this->replayPage('proof/proof', 'doAttachCashflow', 'POST', $this->getAuthor(), ['cashflow' => (string)$eCashflow['id'], 'proof' => [(string)$eProof['id']]], $this->getAddress());
+		$this->assertEquals([[], [$eCashflow['id']]], $this->getProofLinks($eProof), $label.' : l\'opération le reçoit, levé : '.$this->describeThrown($thrown));
+
+	}
+
+	/**
+	 * L'écriture qui annule l'import d'une vente de 120 € dont 20 € de TVA, saisie par la page du journal : une seule, de
+	 * l'effet net, à la date de l'import.
+	 */
+	private function reverseImported(string $date, string $label): void {
+
+		$input = ['financialYear' => (string)$this->getPreviousFinancialYear()['id']];
+
+		foreach([
+			['7011', \journal\Operation::DEBIT, '100', '20'],
+			['44571', \journal\Operation::DEBIT, '20', '0'],
+			['512', \journal\Operation::CREDIT, '120', '0'],
+		] as $index => [$class, $type, $amount, $vatRate]) {
+
+			$input['date'][$index] = $date;
+			$input['accountNumber'][$index] = $class;
+			$input['accountLabel'][$index] = \account\AccountLabelLib::pad($class);
+			$input['description'][$index] = 'Annulation de l\'import';
+			$input['document'][$index] = '';
+			$input['thirdParty'][$index] = '';
+			$input['type'][$index] = $type;
+			$input['amount'][$index] = $amount;
+			$input['vatRate'][$index] = $vatRate;
+			$input['vatValue'][$index] = '0';
+			$input['vatRule'][$index] = \journal\Operation::VAT_HC;
+
+		}
+
+		$last = \journal\Operation::model()->select(['last' => new \Sql('MAX(id)', 'int')])->get()['last'];
+
+		$thrown = $this->replayPage('journal/operation', 'doCreate', 'POST', $this->getAuthor(), $input, $this->getAddress());
+
+		$this->assertEquals([3, 1], [\journal\Operation::model()->whereId('>', $last)->count(), count(array_unique(\journal\Operation::model()->select('hash')->whereId('>', $last)->getColumn('hash')))], $label.' : une seule écriture annule l\'import, levé : '.$this->describeThrown($thrown));
+
+	}
+
+	/** Le règlement noté par le panneau de la vente ou de la facture, dont le navigateur poste vide la dernière ligne, le gabarit. */
+	private function notePayment(string $source, \Element $eDocument, \Element $eDocumentRead, string $date, string $label): void {
+
+		$page = ($source === \bank\Reconciliation::INVOICE) ? 'selling/invoice' : 'selling/sale';
+
+		$this->assertTrue($this->replayPage($page, 'updatePayment', 'GET', $this->getAuthor(), ['id' => (string)$eDocument['id']]) instanceof \ViewAction, $label.' : le règlement peut être noté de nouveau');
+
+		$thrown = $this->replayPage($page, 'doUpdatePaymentCollection', 'POST', $this->getAuthor(), [
+			'id' => (string)$eDocument['id'],
+			'paymentState' => \payment\PaymentTransactionLib::getState($eDocumentRead),
+			'payment' => ['', ''],
+			'method' => [(string)$this->getMethodTransfer()['id'], ''],
+			'status' => [\payment\Payment::PAID, ''],
+			'amountIncludingVat' => ['120.00', ''],
+			'paidAt' => [$date, ''],
+		]);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, $label.' : il l\'est, levé : '.$this->describeThrown($thrown));
+
+	}
+
+	/** La CA3 du mois où les écritures du décor sont datées, déposée : elle prend leur TVA et les valide. */
+	private function depositPreviousPeriod(): \vat\Declaration {
+
+		$this->setAdminOnline();
+
+		$from = substr($this->getPreviousDate(), 0, 7).'-01';
+		$to = date('Y-m-t', strtotime($from));
+
+		foreach(\vat\Declaration::model()->select('id')->whereFrom($from)->whereTo($to)->getCollection() as $eDeclarationExisting) {
+			\vat\DeclarationLib::delete($eDeclarationExisting);
+		}
+
+		// Posée sans build(), comme bank\ReconciliationDeclarationPurchaseTest : le cas regarde ce que le dépôt fige, pas le formulaire
+		$eDeclaration = new \vat\Declaration([
+			'from' => $from,
+			'to' => $to,
+			'limit' => date('Y-m-19', strtotime($to.' + 1 DAY')),
+			'status' => \vat\Declaration::DRAFT,
+			'cerfa' => \vat\Declaration::CA3,
+			'cerfaYear' => (int)substr($from, 0, 4),
+			'financialYear' => $this->getPreviousFinancialYear(),
+			'data' => [],
+			'collectedData' => \vat\DeclarationPurchaseLib::getCollectedTaken($this->getStructureAccounting(), $this->getPreviousFinancialYear(), \vat\VatLib::getSearchForPeriod($from, $to)),
+		]);
+
+		\vat\DeclarationLib::create($eDeclaration);
+		\vat\DeclarationLib::declare($eDeclaration);
+
+		return $eDeclaration;
+
+	}
+
+	/** Un groupe d'écritures daté de l'exercice qui précède, dont la dernière est rendue. */
+	private function writePrevious(string $letter, array $lines): \journal\Operation {
+
+		$hash = \journal\OperationLib::generateHash($letter);
+
+		foreach($lines as [$class, $type, $amount]) {
+			$eOperation = \journal\OperationLib::createFromValues([
+				'vatRule' => NULL,
+				'financialYear' => $this->getPreviousFinancialYear()['id'],
+				// Le plan du décor n'a que le compte 512 : un autre compte de banque s'y distingue par son compte détaillé
+				'accountNumber' => str_starts_with($class, \account\AccountSetting::BANK_ACCOUNT_CLASS) ? \account\AccountSetting::BANK_ACCOUNT_CLASS : $class,
+				'accountLabel' => \account\AccountLabelLib::pad($class),
+				'date' => $this->getPreviousDate(),
+				'description' => 'Écriture déjà au journal',
+				'amount' => $amount,
+				'type' => $type,
+				'hash' => $hash,
+			]);
+		}
+
+		return $eOperation;
+
+	}
+
+	/**
+	 * Une facture électronique en cours, rapprochée d'une opération que rien n'a importée : son rapprochement ne peut pas
+	 * être annulé, l'écran le sait et ne le demande pas. L'écriture déjà saisie est supprimée par sa page, puis l'import
+	 * écrit l'achat une seule fois, et rien n'en reste à importer.
+	 */
+	public function testRecloseOfAReconciledElectronicInvoice(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([\financialYear\FinancialYear::ACCRUAL, \financialYear\FinancialYear::CASH] as $label) {
+
+			$date = $this->getPreviousDate();
+
+			$this->reopenPreviousFinancialYear($label, $label);
+
+			$eInvoicing = $this->createInvoicingIn(120.00, 20.0, ['date' => $date, 'paymentAmount' => 0.0]);
+			$eCashflow = $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, -120.00, 'Virement du décor', $date);
+
+			\bank\ReconciliationLib::create(new \bank\Reconciliation([
+				'cashflow' => $eCashflow,
+				'source' => \bank\Reconciliation::INVOICING,
+				'invoicing' => \invoicing\InvoicingLib::getById($eInvoicing['id']),
+				'amount' => -120.00,
+				'paymentMethod' => $this->getMethodTransfer(),
+			]));
+
+			$eOperation = $this->writePrevious(\journal\JournalSetting::HASH_LETTER_WRITE, [[self::ACCOUNT_PURCHASE, \journal\Operation::DEBIT, 100.00], ['44566', \journal\Operation::DEBIT, 20.00], ['512', \journal\Operation::CREDIT, 120.00]]);
+
+			$getBalances = fn(): array => array_map(fn(string $class) => $this->getBalance($this->getPreviousFinancialYear(), $class), ['60', '4456', '401', '512']);
+			$balances = $getBalances();
+
+			$this->assertEquals([TRUE, FALSE], $this->getReconciledState(), $label.' : l\'écran la dit rapprochée, sans annulation possible');
+
+			$eReconciliation = \bank\ReconciliationLib::getByCashflow(\bank\CashflowLib::getById($eCashflow['id']))->first();
+
+			$thrown = $this->replayPage('bank/reconciliation', 'doDelete', 'POST', $this->getAuthor(), ['id' => (string)$eReconciliation['id']], $this->getAddress());
+			$this->assertTrue($thrown instanceof \NotExpectedAction, $label.' : l\'annulation est refusée, levé : '.$this->describeThrown($thrown));
+
+			$thrown = $this->replayPage('journal/operation', 'doDelete', 'POST', $this->getAuthor(), ['id' => (string)$eOperation['id']], $this->getAddress());
+
+			$this->assertEquals(0, \journal\Operation::model()->whereHash($eOperation['hash'])->count(), $label.' : l\'écriture déjà saisie est supprimée, levé : '.$this->describeThrown($thrown));
+
+			// Relancé, l'import n'écrit rien de plus
+			foreach(['premier import', 'import relancé'] as $step) {
+				$this->setAdminOnline();
+				$this->assertFalse(ImportLib::do($this->getStructureAccounting(), 'invoicing', $this->getMonth($date), new \cash\Register(), \invoicing\Invoicing::IN), $label.', '.$step.' : rien n\'est écarté');
+				$this->assertEquals($balances, $getBalances(), $label.', '.$step.' : l\'achat, sa TVA, le fournisseur et la banque une seule fois');
+			}
+
+			$this->assertEquals([FALSE, FALSE], $this->getReconciledState(), $label.' : importée, elle n\'est plus dite');
+
+			$thrown = $this->replayPage('financialYear/index', 'doReclose', 'POST', $this->getAuthor(), ['id' => (string)$this->getPreviousFinancialYear()['id']], $this->getAddress());
+
+			$this->assertEquals(\financialYear\FinancialYear::CLOSE, \financialYear\FinancialYearLib::getById($this->getPreviousFinancialYear()['id'])['status'], $label.' : l\'exercice se referme, levé : '.$this->describeThrown($thrown));
+
+			$this->tearDown();
+			$this->setUp();
+
+		}
+
+	}
+
+	/**
+	 * Ce que l'écran sait des opérations rapprochées sans écriture de l'exercice qui précède : s'il y en a, et si un
+	 * rapprochement au moins peut être annulé.
+	 */
+	private function getReconciledState(): array {
+
+		$cReconciliation = \bank\CashflowLib::getWaitingReconciled($this->getPreviousFinancialYear());
+
+		return [$cReconciliation->notEmpty(), $cReconciliation->contains(fn(\bank\Reconciliation $eReconciliation) => $eReconciliation->acceptDelete())];
+
+	}
+
+	private function getAuthor(): \user\User {
+		return \user\User::model()->select(\user\User::getSelection())->whereEmail(\structure\FixtureLib::AUTHOR)->get();
+	}
+
+	/** Ce que contient l'adresse de la page : la structure et l'exercice affichés. */
+	private function getAddress(): array {
+		return ['structure' => (string)static::STRUCTURE, 'financialYear' => (string)$this->getPreviousFinancialYear()['id']];
+	}
+
+	/** L'exercice qui précède, clos puis rouvert, sans rien qui empêche de le refermer. */
+	private function reopenPreviousFinancialYear(string $accountingType, string $label): void {
+
+		$this->setAccountingMode(\financialYear\FinancialYear::ACCOUNTING);
+
+		\financialYear\FinancialYear::model()
+			->whereId($this->getPreviousFinancialYear()['id'])
+			->update(['closeDate' => $this->getFinancialYear()['startDate']]);
+
+		$this->setTenue($this->getPreviousFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, $accountingType, \financialYear\FinancialYear::OPEN);
+
+		$this->assertEquals(NULL, \financialYear\ClosingLib::checkReclose($this->getPreviousFinancialYear()), $label.' : contrôle du décor, rien n\'empêche de refermer');
+
+	}
+
+	/** Le TTC des ventes et des factures que la clôture de l'exercice qui précède propose en créance. */
+	private function getPreviousReceivables(): array {
+
+		$eStructure = $this->getStructureAccounting();
+		$eFinancialYear = $this->getPreviousFinancialYear();
+
+		$candidates = array_filter(
+			\financialYear\ClosingAccrualLib::getCandidates($eStructure, $eFinancialYear, \account\AccountLib::deferred($eStructure, $eFinancialYear)),
+			fn(array $candidate) => $candidate['family'] === \financialYear\ClosingAccrualLib::FAMILY_CUSTOMER
+		);
+
+		return array_values(array_column($candidates, 'amountIncludingVat'));
+
+	}
+
+	/**
 	 * Un exercice à l'engagement se clôt sans ses pièces si la structure le choisit : une facture déjà
 	 * saisie à la main ne doit pas être importée, et rien ne l'écarte de la comptabilité. L'écran de
 	 * clôture l'annonce, la clôture passe sans erreur, et la pièce reste hors de l'exercice.
@@ -887,6 +1562,12 @@ class CrossFinancialYearTest extends FecFixtureTest {
 			$label = 'engagement, pièce à importer à la clôture, '.($isPurchase ? 'achat' : 'vente');
 
 			$this->setAccountingMode(\financialYear\FinancialYear::ACCOUNTING);
+
+			// Jamais clos : rouvert, l'exercice garderait sa date de clôture, et il se refermerait au lieu de se clôturer
+			\financialYear\FinancialYear::model()
+				->whereId($this->getPreviousFinancialYear()['id'])
+				->update(['closeDate' => NULL]);
+
 			$this->setTenue($this->getPreviousFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, \financialYear\FinancialYear::ACCRUAL, \financialYear\FinancialYear::OPEN);
 
 			// La vente du premier tour, restée hors de l'exercice, compte encore une fois l'exercice rouvert

@@ -15,7 +15,7 @@ new AdaptativeView('/ferme/{id}/produits', function($data, StructureTemplate $t)
 
 		$t->mainTitle = \main\DesignUi::getPageHeader(s("Produits"));
 
-		$start = '<p>'.s("Enregistrez tout ce que vous vendez, légumes, fruits, plants, fleurs ou produits transformés, avec son unité et son prix. Vos prix s'adaptent ensuite à chaque catalogue et à chaque client. Pour ajouter un premier produit, choisissez son type.").'</p>';
+		$start = '<p>'.s("Enregistrez tout ce que vous vendez, légumes, fruits, plants, fleurs ou produits transformés, avec son unité et son prix. Vous adaptez ensuite vos prix à chaque catalogue et à chaque client.").'</p>';
 
 		echo \main\DesignUi::getStartPoster(
 			title: s("Gérez votre gamme de produits sur {siteName}"),
@@ -49,7 +49,7 @@ new AdaptativeView('/ferme/{id}/produits', function($data, StructureTemplate $t)
 
 		} else if($data->eStructure->isVatAccountingConfigured() === FALSE) {
 
-			echo '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+			echo '<h3>'.s("Renseignez la TVA de votre structure pour ajouter un premier produit").'</h3>';
 			echo new \structure\ConfigurationUi()->updateVat($data->eStructure, new Collection());
 
 		}

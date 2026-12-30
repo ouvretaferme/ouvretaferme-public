@@ -91,6 +91,35 @@ class ApiDocResourceTest extends \Test {
 
 	}
 
+	/** Un argument que la lecture d'un élément prend, et que la référence taisait. */
+	public function testReadArgumentsArePublished(): void {
+
+		$declared = [];
+		$published = [];
+
+		foreach(new \ReflectionProperty(\Api::class, 'routes')->getValue()['GET'] as $route => $routeInfo) {
+
+			if(
+				$routeInfo['arguments'] === [] or
+				preg_match('#^[a-zA-Z]+/\{id\}$#', $route) === 0 or
+				isset($this->spec['paths']['/'.$route]['get']) === FALSE
+			) {
+				continue;
+			}
+
+			$declared[$route] = array_map(fn(string $argument) => ltrim($argument, '?'), array_keys($routeInfo['arguments']));
+			$published[$route] = array_values(array_diff(array_column($this->spec['paths']['/'.$route]['get']['parameters'], 'name'), ['id']));
+
+		}
+
+		if($this->assertDecorPresent($declared !== [], 'une lecture publiée qui prend un argument') === FALSE) {
+			return;
+		}
+
+		$this->assertEquals($declared, $published);
+
+	}
+
 	/**
 	 * Le secret de signature d'un abonnement ne sort qu'à la création et à la rotation
 	 * (`Webhook_0_1betaApi`, `pushSecret()`) : la référence l'annonce dans ces deux réponses et nulle part
@@ -281,7 +310,7 @@ class ApiDocResourceTest extends \Test {
 		);
 
 		$this->assertTrue(count($write) > 30, 'les ressources modifiables gardent leur schéma d\'écriture');
-		$this->assertTrue(in_array('InvoiceWrite', $write, TRUE), 'une ressource à routes d\'écriture publie le sien');
+		$this->assertTrue(in_array('CustomerWrite', $write, TRUE), 'une ressource à routes d\'écriture publie le sien');
 
 	}
 

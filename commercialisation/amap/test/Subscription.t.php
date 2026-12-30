@@ -62,6 +62,8 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->connect(self::USER);
 
 		// Le point de retrait fait partie du décor de la liste des souscriptibles, pas de son sujet :
@@ -591,7 +593,7 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(0, SubscriptionLib::countPlacesTaken($eContract), 'une souscription résiliée retient encore sa place');
 		$this->assertEquals(1, SubscriptionLib::countEngagedByContract($eContract), 'le compte des engagements écarte les souscriptions résiliées, qui restent des engagements passés');
-		$this->assertEquals(1, SubscriptionLib::countByContract($eContract), 'le compteur de l\'onglet a perdu la souscription résiliée, que la liste rend pourtant');
+		$this->assertEquals(0, SubscriptionLib::countByContract($eContract), 'l\'onglet compte une souscription résiliée parmi les adhérents');
 
 		// Le second geste d'une double résiliation : il n'écrit plus rien, et il ne doit pas non plus
 		// retirer les dates postérieures à sa propre borne, qui est plus courte que celle retenue.
@@ -943,7 +945,7 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			[\FailAction::class, 'Subscription::acceptConditions.check, Subscription::acceptCharter.check'],
-			$this->executePage('amap/subscription:doSign', ['id' => $eSubscription['id']]),
+			$this->executePage('amap/subscription:doSign', ['id' => $eSubscription['id']] + $this->conditionsRead($eContract)),
 			'signer sans les deux cases est accepté : le schéma d\'un `bool` accueille ses deux valeurs, et rien ne distingue une case cochée d\'une case laissée vide'
 		);
 
@@ -1028,7 +1030,7 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			[\FailAction::class, 'Subscription::acceptConditions.check, Subscription::acceptCharter.check'],
-			$this->executePage('amap/subscription:doSign', ['id' => $eSubscription['id']]),
+			$this->executePage('amap/subscription:doSign', ['id' => $eSubscription['id']] + $this->conditionsRead($eContract)),
 			'une case que le navigateur ne poste pas laisse passer celle que la ligne portait déjà : le consentement se donne devant le panneau, pas à la création'
 		);
 
@@ -1057,7 +1059,7 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 
 		$eSubscription = $this->subscribe($eStructureAmap, $eContract, $this->post($eContract, $eCustomer, $eProduct, $ePoint, $cDistribution->getIds()));
 
-		SubscriptionLib::sign($eSubscription, $this->consent());
+		SubscriptionLib::sign($eSubscription, $this->consent($eContract));
 
 		// Relu en base et non sur l'élément : les deux cases sont construites hors des listes du Lib,
 		// donc rien ne les emmène dans l'écriture si `sign()` ne les nomme pas dans sa sélection.
@@ -1644,11 +1646,10 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 
 		[$eStructureAmap, $eContract, , , ] = $this->scene();
 
-		$eSubscription = SubscriptionLib::getNew($eContract);
+		$eProducer = $this->producer($eContract);
+		$html = $this->renderRoute('ferme/'.$eProducer['producer']['id'].'/amap/'.$eProducer['id'].'/contrats/'.$eContract['id'].'/inscrire');
 
-		$d = SubscriptionUi::p('customer');
-
-		$this->assertEquals(['contract' => $eContract['id']], ($d->autocompleteBody)(new \util\FormUi(), $eSubscription), 'la complétion demande encore une ligne « créer »');
+		$this->assertTrue(str_contains($html, encode(json_encode(['contract' => $eContract['id'], 'origin' => 'contract']))), 'la complétion demande encore une ligne « créer »');
 
 		$input = [
 			'structure' => $eStructureAmap['id'],
@@ -1731,8 +1732,6 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 
 		SubscriptionLib::sign($eSubscription, $this->consent());
 
-		$eStructureProducer = $eContract['producer']['producer'];
-
 		$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
 
 		$counts = SubscriptionDistributionLib::countKeptByDeliveryDate($eSubscriptionRead, SubscriptionDistributionLib::getBySubscription($eSubscriptionRead));
@@ -1744,8 +1743,8 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 		);
 
 		$this->assertTrue(
-			$this->offersProductChange($eStructureProducer, $eSubscriptionRead, $counts),
-			'une souscription signée dont rien n\'est livré n\'offre pas « Changer de formule »'
+			$this->offersProductChange($eSubscriptionRead, $counts),
+			'une souscription signée dont rien n\'est livré n\'offre pas « Changer de produit »'
 		);
 
 		$lastKept = $this->getDeliveryDate($this->nth($cDistribution, 0));
@@ -1764,8 +1763,8 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 		// celles qui suivent la dernière prise. C'est `acceptWrite()`, et lui seul, qui doit refuser
 		// ici. Si le bouton s'offrait, c'est que le terme a de nouveau disparu de la fiche.
 		$this->assertFalse(
-			$this->offersProductChange($eStructureProducer, $eSubscriptionCanceled, $counts),
-			'« Changer de formule » s\'offre sur une souscription résiliée, dont la route refuse le geste'
+			$this->offersProductChange($eSubscriptionCanceled, $counts),
+			'« Changer de produit » s\'offre sur une souscription résiliée, dont la route refuse le geste'
 		);
 
 		// L'élément dit la même chose que l'écran. Les deux assertions ne se remplacent pas : celle-ci
@@ -1829,14 +1828,12 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 
 		$this->assertTrue($eContract->hasSubscriptionEndAhead(), 'le brouillon n\'a pas d\'échéance avant laquelle le signer, alors que le contrat ferme les souscriptions');
 
-		// CL-37 : un brouillon n'engage personne, donc le compte des engagements l'ignore. Le compteur
-		// de l'onglet, lui, le compte : il est posé au-dessus de la liste, qui le montre avec son
-		// badge, et deux nombres différents pour la même chose se liraient comme une erreur. Le
-		// contrat n'a que ce brouillon, donc le zéro est bien le sien et non l'absence de toute
-		// souscription.
+		// CL-37 : un brouillon n'engage personne, donc ni le compte des engagements ni celui de l'onglet
+		// ne le prennent. La grille le montre avec son badge. Le contrat n'a que ce brouillon, donc le
+		// zéro est bien le sien et non l'absence de toute souscription.
 		$this->assertEquals(0, SubscriptionLib::countEngagedByContract($eContract), 'le compte des engagements compte un brouillon');
-		$this->assertEquals(1, SubscriptionLib::countByContract($eContract), 'le compteur de l\'onglet écarte le brouillon que la liste rend juste dessous');
-		$this->assertEquals(1, SubscriptionLib::getByContract($eContract)->count(), 'la liste du contrat a perdu le brouillon en même temps que le compteur');
+		$this->assertEquals(0, SubscriptionLib::countByContract($eContract), 'l\'onglet compte un brouillon parmi les adhérents');
+		$this->assertEquals(1, SubscriptionLib::getByContract($eContract)->count(), 'la grille du contrat a perdu le brouillon');
 
 		// Une clôture vide vaut « pas de clôture » : l'échéance s'en va.
 		$this->tune($eContract, ['subscriptionEndAt' => NULL]);
@@ -1893,10 +1890,10 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * La fiche du producteur offre-t-elle « Changer de formule » ? Lu dans le balisage de son
-	 * en-tête, dont la roue porte le geste, pas déduit.
+	 * La fiche du producteur offre-t-elle « Changer de produit » ? Lu dans le balisage de ses gestes, pas
+	 * déduit.
 	 */
-	private function offersProductChange(\structure\Structure $eStructureProducer, Subscription $eSubscription, array $countsByDeliveryDate): bool {
+	private function offersProductChange(Subscription $eSubscription, array $countsByDeliveryDate): bool {
 
 		// Aucun changement de formule ne passe par ces décors, ce que la route pose aussi (`$prepareFigures`).
 		$eSubscription['eSubscriptionRequestChange'] = new SubscriptionRequest();
@@ -1905,9 +1902,7 @@ class SubscriptionTest extends SubscriptionFixtureTest {
 		// L'état de la souscription se lit comme la route le lit (`$prepareFigures`).
 		SubscriptionRequestLib::fillCancelWaitingBySubscriptions(new \Collection([$eSubscription['id'] => $eSubscription]));
 
-		$head = new SubscriptionUi()->getHeader($eStructureProducer, $eSubscription, $countsByDeliveryDate);
-
-		return str_contains($head, SubscriptionUi::urlUpdateProduct($eSubscription));
+		return str_contains(SubscriptionUi::getActions($eSubscription, $countsByDeliveryDate['delivered'], Contract::PRODUCER), SubscriptionUi::urlUpdateProduct($eSubscription));
 
 	}
 

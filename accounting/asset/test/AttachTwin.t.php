@@ -133,6 +133,58 @@ class AttachTwinTest extends SaleFixtureTest {
 	}
 
 	/**
+	 * Une écriture n'a qu'un lien par fiche. Rattachée en partie, son reste posté sur la même fiche levait sur la clé
+	 * unique (operation, asset) sans rien dire à l'écran. Deux envois jugés avant le premier lien s'y rencontrent aussi.
+	 */
+	public function testEachRegimeTheSameAssetIsRefusedTwice(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
+
+			$this->setRegime($this->eFinancialYear(), $accountingMode, $hasVat);
+
+			$eAsset = $this->createAssetAlone($accountingMode);
+			$eOperation = $this->createOperation(self::VALUE);
+
+			$eOperationAssetMeanwhile = new \journal\OperationAsset();
+			$eOperationAssetMeanwhile->build(['mode', 'asset', 'operation', 'amount'], \journal\OperationAssetLib::getAttachInput($eOperation, [
+				'mode' => \journal\OperationAsset::ADD,
+				'asset' => $eAsset['id'],
+				'amount' => self::EXPENSE,
+			]));
+
+			$this->assertTrue($this->attach($eOperation, $eAsset, \journal\OperationAsset::MATCH, self::VALUE - self::EXPENSE)->ok(), $regime.' : une partie de l\'écriture justifie la fiche');
+
+			$fw = $this->attach($eOperation, $eAsset, \journal\OperationAsset::MATCH, self::EXPENSE);
+
+			$this->assertTrue($fw->has('OperationAsset::operation.alreadyAttached'), $regime.' : le reste ne se rattache pas à la même fiche : '.$fw);
+
+			$fwMeanwhile = NULL;
+
+			try {
+				AssetLib::attach($eOperationAssetMeanwhile);
+			} catch(\FailAction $action) {
+				$fwMeanwhile = $action->getFailWatch();
+			}
+
+			$this->assertTrue($fwMeanwhile?->has('OperationAsset::operation.alreadyAttached') ?? FALSE, $regime.' : un envoi jugé avant le premier lien est refusé aussi');
+			$this->assertEquals(self::VALUE, AssetLib::getById($eAsset['id'])['value'], $regime.' : et la valeur de la fiche ne bouge pas');
+			$this->assertEquals(1, \journal\OperationAsset::model()->whereOperation($eOperation)->count(), $regime.' : l\'écriture garde son seul lien');
+
+			$this->assertTrue($this->attach($eOperation, $this->createAssetAlone($accountingMode), \journal\OperationAsset::MATCH, self::EXPENSE)->ok(), $regime.' : le reste se rattache à une autre fiche');
+
+		});
+
+		$this->assertTrue(\journal\AlertUi::getError('OperationAsset::operation.alreadyAttached', []) !== NULL, 'le refus a son message');
+
+	}
+
+	/**
 	 * L'autocomplétion du panneau propose la fiche quand rien n'est écarté. La liste des fiches déjà choisies arrive
 	 * en chaîne, vide sur un panneau neuf ; lue telle quelle, elle devenait `['']`, que la requête écarte depuis
 	 * 4993ab91a, et le `NOT IN` vidé ne rendait plus aucune fiche.

@@ -16,8 +16,7 @@ namespace toolbox;
  *    en construisant les deux éléments avant d'écrire le premier.
  *
  * Les filets qui annulent toute la pile (`CompositionFormulaLib::updateByPlan()`,
- * `CompositionPlanLib::create()`) sont dans `CompositionDuplicateRollBackTest`, qui ferme la
- * transaction du test.
+ * `CompositionPlanLib::create()`) sont dans `CompositionDuplicateRollBackTest`.
  *
  * Chaque refus a son pendant admis : le légume que la semaine ne sert pas, le nom libre, la taille qui
  * garde son nom, le plan pas encore écrit.

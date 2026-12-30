@@ -9,7 +9,7 @@ new AdaptativeView('/releves-de-prix', function($data, BaseTemplate $t) {
 	$t->template .= ' presentation';
 
 	$t->title = s("Relevés de prix des producteurs");
-	$t->metaDescription = s("Les prix de vente pratiqués par les producteurs, par espèce. Prix moyens relevés chaque semaine, agrégés et anonymes.");
+	$t->metaDescription = s("Les prix de vente pratiqués par les producteurs, par espèce. Prix moyens calculés chaque jour, agrégés et anonymes.");
 
 	$uiPublic = new \main\PublicUi();
 	$ui = new \quotation\PublicUi($data->isLogged, $data->eStructureContribute);

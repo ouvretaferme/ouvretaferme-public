@@ -10,7 +10,7 @@ $do = function($data) {
 
 new \sequence\FlowPage(function($data) {
 
-		\structure\StructureLib::load($data);
+		\structure\StructureLib::load($data)->validate('acceptSequence');
 
 		$data->eSequence = \sequence\SequenceLib::getById(INPUT('sequence', '?int'))
 			->validate('canWrite')
@@ -19,7 +19,13 @@ new \sequence\FlowPage(function($data) {
 		$data->cAction = \work\ActionLib::getByStructure($data->eSequence['structure'], category: CATEGORIE_CULTURE);
 
 	})
-	->create()
+	->create(function($data) {
+
+		$data->cFlowImplantation = \sequence\FlowLib::getImplantations($data->eSequence);
+
+		throw new ViewAction($data);
+
+	})
 	->getCreateElement(function($data) {
 
 		$e = new \sequence\Flow([
@@ -32,7 +38,7 @@ new \sequence\FlowPage(function($data) {
 	})
 	->doCreate(fn() => throw new ReloadAction());
 
-new \sequence\FlowPage(fn($data) => \structure\StructureLib::load($data))
+new \sequence\FlowPage(fn($data) => \structure\StructureLib::load($data)->validate('acceptSequence'))
 	->getElement(fn($data) => \sequence\FlowLib::getById(INPUT('id', 'int'))->validateProperty('structure', $data->eStructure))
 	->applyElement(function($data, \sequence\Flow $e) {
 
@@ -44,10 +50,13 @@ new \sequence\FlowPage(fn($data) => \structure\StructureLib::load($data))
 	->update(function($data) {
 
 		$data->e['hasMethods'] = \work\MethodLib::getForWork($data->e['sequence']['structure'], $data->e['action']);
-		$data->e['hasTools'] = \work\ToolLib::getForWork($data->e['sequence']['structure'], $data->e['action'], $data->e['tools']);
+		$data->e['hasTools'] = \work\ToolLib::getForWork($data->e['sequence']['structure'], $data->e['action'], \work\ToolLib::getLaid($data->e));
 		$data->e['hasProducts'] = \work\ToolLib::getProductsForWork($data->e['sequence']['structure'], $data->e['action'], $data->e['products']);
 
+		\sequence\FlowLib::fillRemovable($data->e, $data->eSequence, \sequence\FlowLib::getRank($data->e), $data->e);
+
 		$data->cAction = \work\ActionLib::getByStructure($data->e['sequence']['structure'], category: CATEGORIE_CULTURE);
+		$data->cFlowImplantation = \sequence\FlowLib::getImplantations($data->eSequence, $data->e);
 
 		throw new ViewAction($data);
 
@@ -113,7 +122,7 @@ new \sequence\FlowPage(fn($data) => \structure\StructureLib::load($data))
 new Page()
 	->post('getFields', function($data) {
 
-		$eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canWrite');
+		$eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canWrite', 'acceptSequence');
 
 		\structure\StructureLib::connectDatabase($eStructure);
 
@@ -131,28 +140,46 @@ new Page()
 				->validateProperty('structure', $eStructure);
 		}
 
+		$eSequence = \sequence\SequenceLib::getById($eFlowSaved->empty() ? POST('sequence', '?int') : $eFlowSaved['sequence'])
+			->validate('canWrite')
+			->validateProperty('structure', $eStructure);
+
+		$uses = $eFlowSaved->empty() ? [] : \work\ToolLib::getUses($eFlowSaved);
+
 		if($eFlowSaved->notEmpty() and $eFlowSaved['action']->is($eAction)) {
-			$values = $eFlowSaved->extracts(['tools', 'products', 'methods']);
+			$values = $eFlowSaved->extracts(['products', 'methods']);
 		} else {
-			$values = [
-				'tools' => [],
-				'products' => [],
-				'methods' => []
-			];
+
+			$values = ['products' => [], 'methods' => []];
+
+			// Ce que l'intervention retire ne dépend pas de son action : le matériel à retirer reste coché
+			$uses = \work\ToolLib::filterUsesRemoved($uses);
+
 		}
 
 		$data->eFlow = new \sequence\Flow([
+			'structure' => $eStructure,
 			'sequence' => new \sequence\Sequence([
 				'structure' => $eStructure
 			]),
 			'action' => $eAction,
-			'cTool?' => fn() => \work\ToolLib::askCollection($values['tools'], $eStructure),
-			'hasTools' => \work\ToolLib::getForWork($eStructure, $eAction, $values['tools']),
+			'toolsUses' => $uses,
 			'cProduct?' => fn() => \work\ToolLib::askCollection($values['products'], $eStructure),
 			'hasProducts' => \work\ToolLib::getProductsForWork($eStructure, $eAction, $values['products']),
 			'cMethod?' => fn() => \work\MethodLib::askCollection($values['methods'], $eStructure),
 			'hasMethods' => \work\MethodLib::getForWork($eStructure, $eAction)
 		] + $values);
+
+		\work\ToolLib::applyUses($data->eFlow, $uses);
+
+		$data->eFlow['cTool?'] = fn() => \work\ToolLib::askCollection($data->eFlow['tools'], $eStructure);
+		$data->eFlow['hasTools'] = \work\ToolLib::getForWork($eStructure, $eAction, \work\ToolLib::getLaid($data->eFlow));
+
+		// La place de l'intervention dans l'itinéraire, comme la lit `getRank()`
+		$week = POST('week', '?int');
+		$rank = ($week === NULL) ? NULL : [POST('season', '?int') ?? 0, POST('year', '?int') ?? 0, $week];
+
+		\sequence\FlowLib::fillRemovable($data->eFlow, $eSequence, $rank, $eFlowSaved);
 
 		throw new \ViewAction($data);
 
@@ -161,7 +188,7 @@ new Page()
 
 (new Page(function($data) {
 
-		\structure\StructureLib::load($data);
+		\structure\StructureLib::load($data)->validate('acceptSequence');
 
 		$data->c = \sequence\FlowLib::getByIds(REQUEST('ids', 'array'), properties: \sequence\Flow::getSelection() + [
 			'sequence' => ['cycle'],
@@ -182,7 +209,13 @@ new Page()
 
 		$fw = new FailWatch();
 
-		\sequence\FlowLib::incrementWeekCollection($data->c, POST('increment', 'int'));
+		$increment = POST('increment', 'int');
+
+		if(abs($increment) > \sequence\SequenceSetting::SHIFT_MAX) {
+			\Fail::log('Flow::increment.check');
+		} else {
+			\sequence\FlowLib::incrementWeekCollection($data->c, $increment);
+		}
 
 		$fw->validate();
 

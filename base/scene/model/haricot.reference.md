@@ -29,3 +29,10 @@ Plant adulte en pleine saison (juillet à septembre), dans le potager : la liane
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : le rang en jeu à 20 px/m, où le plant fait une cinquantaine de pixels de haut, gousses du socle comprises.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une seule perche, qui commence 10 cm au-dessus de la terre.
+- Trait retenu : deux perches en A, croisées à 83 % de la hauteur comme `onPoles` y pose les gousses, pointes nues au-dessus du lien, et un manchon de feuilles à trois folioles le long de chacune.
+- Triangles 117 avant, 138 après, maximum 175.
+- Petite largeur : 0,54 m, au lieu de 0,84, parce que le A est plat.
+- Source : cette fiche, aucune photo mesurée.

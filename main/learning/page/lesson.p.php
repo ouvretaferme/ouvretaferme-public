@@ -34,6 +34,9 @@ $prepareReading = function($data, \learning\Chapter $eChapterModule) {
 	$data->eChapterModule = $eChapterModule;
 	$data->eCourse = $data->eLesson['course'];
 
+	// Par le lien, les images des blocs se lisent par le même jeton que la leçon (`BlockOwnerLib::canReadMedia()`).
+	\media\BlockItemUi::$access = $eChapterModule->empty() ? NULL : $eChapterModule['token'];
+
 	$data->cChapter = \learning\ChapterLib::getByCourse($data->eCourse);
 	\learning\ChapterLib::locate($data->cChapter, $data->eLesson);
 
@@ -131,9 +134,9 @@ $getModule = function(): \learning\Chapter {
 new Page()
 	->get('/formation/lecon/{id}', function($data) use($prepareReading) {
 
-		// La phase du module donne sa couleur à la leçon (`DatePublicUi::getPublic()`).
+		// La phase du module donne sa couleur à la leçon (`DatePublicUi::getPublic()`), et son nom au retour vers sa section de l'aide.
 		$properties = \learning\Lesson::getSelection();
-		$properties['chapter']['phase'] = ['color'];
+		$properties['chapter']['phase'] = ['color', 'name'];
 
 		$data->eLesson = \learning\LessonLib::getById(GET('id'), $properties)->validate();
 
@@ -295,7 +298,7 @@ new Page()
 
 		$fw = new FailWatch();
 
-		\learning\LessonLib::updatePositions($eChapter, array_map(intval(...), $positions));
+		\learning\LessonLib::updatePositions($eChapter, $positions);
 
 		$fw->validate();
 
@@ -331,10 +334,15 @@ new Page()
 			throw new NotAllowedAction();
 		}
 
-		// Une réussite ou un essai au quiz ne se retire pas, même quiz retiré par l'équipe.
 		$eProgress = \learning\ProgressLib::getByUserAndLesson($eEnrollment['user'], $eLesson);
 
-		if($eProgress->empty() or $eProgress->acceptUndo() === FALSE) {
+		// Le suivi n'existe plus : la page rechargée montre la leçon comme le geste la voulait
+		if($eProgress->empty()) {
+			throw new ReloadAction();
+		}
+
+		// Une réussite ou un essai au quiz ne se retire pas, même quiz retiré par l'équipe.
+		if($eProgress->acceptUndo() === FALSE) {
 			throw new NotAllowedAction();
 		}
 

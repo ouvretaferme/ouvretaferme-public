@@ -10,9 +10,6 @@ namespace design;
  * grille de saisie, s'écrit à l'écran : le motif ne relève qu'une classe suivie d'une espace, d'une autre classe ou
  * de la fin de l'attribut.
  *
- * La frise de la scène (`production/map/static/js/scene.js`) construit ses jours en JS, que le relevé ne lit pas :
- * ses boutons portent la charte de la scène (`scene.css`), et sa rangée vide sort de `getDays()`.
- *
  * La forme du relevé et ce qu'il ne voit pas sont dans `ComponentHandWrittenSentinelTest`.
  *
  * Lancement : dev/test package=design file=DaySentinel

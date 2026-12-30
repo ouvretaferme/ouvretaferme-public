@@ -174,7 +174,6 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 		'selling/market:shared' => ['subId' => 'draftOfMarket'],
 		'selling/sale:doAssociateShop' => ['shopDate' => 'shopDate'],
 		'selling/campaign:getLimits' => ['date' => '2026-01-15 10:00:00'],
-		'selling/index:entry' => ['action' => 'write'],
 		'selling/index:/ferme/{id}/analyses/ventes/variantesAi' => ['product' => 'productFamily'],
 		'selling/marketDevice:grid' => ['customer' => Customer::class],
 		'selling/item:updateAccountNumber' => ['ids' => 'itemName'],
@@ -243,8 +242,8 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 		'selling/customerGroup:manage' => 'les groupes de clients de la structure postée, que canManage borne',
 		'selling/order:/commandes/professionnels/{structure}' => 'la fiche client du compte connecté dans la structure de l\'adresse, que isPro borne',
 		'selling/customer:getGroupFieldCreate' => 'le champ des groupes d\'une fiche neuve de la structure postée, que canWriteSelling borne',
-		'selling/customer:query' => 'les fiches client de la structure postée, que canWrite borne',
-		'selling/customerGroup:query' => 'les groupes de clients de la structure postée, que canWrite borne',
+		'selling/customer:query' => 'les fiches client de la structure postée, que Customer::canSearch borne',
+		'selling/customerGroup:query' => 'les groupes de clients de la structure postée, que canSelling borne',
 		'selling/invoice:query' => 'les fiches client de la structure postée, que canSelling borne',
 		'selling/invoice:doCreateMonthly' => 'les factures mensuelles se créent dans la structure postée, que canManage borne',
 		'selling/invoice:doReminderFirstAll' => 'les relances partent des factures de la structure postée, que canManage borne',
@@ -311,7 +310,7 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 	/**
 	 * Les routes `->get()` rejouées : la page Paniers et sa synthèse, qui lisent la structure de l'adresse, ouvertes sur
 	 * une structure qui a un panier actif, sans quoi le témoin ne verrait pas la page ; les pages de la structure de
-	 * l'adresse, que `StructureLib::load()` ouvre à qui la lit (B, par G3) et que le droit de la route referme ; les pages
+	 * l'adresse, que `StructureLib::load()` ouvre à qui la lit (B, par G4) et que le droit de la route referme ; les pages
 	 * qui lisent la structure postée ; la fiche d'un document du registre, réservée à l'équipe ; les lectures de la
 	 * caisse sur appareil, sur le marché qu'elles reçoivent dans `market` ; les formulaires d'une vente, sur la vente ou
 	 * sur la fiche client qu'ils reçoivent, et le règlement d'une sélection de ventes ou de factures.
@@ -329,7 +328,6 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 			'selling/index:/ferme/{id}/ventes' => ['structureA', 'id'],
 			'selling/index:/ferme/{id}/ventes/particuliers' => ['structureA', 'id'],
 			'selling/index:/ferme/{id}/ventes/professionnels' => ['structureA', 'id'],
-			'selling/index:entry' => ['structureA', 'id'],
 			'selling/index:/ferme/{id}/achats' => ['structureA', 'id'],
 			'selling/index:/ferme/{id}/caisse' => ['structureA', 'id'],
 			'selling/index:/ferme/{id}/clients' => ['structureA', 'id'],
@@ -348,12 +346,12 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 			'selling/order:/commandes/professionnels/{structure}' => ['structureWithProCustomer', 'structure'],
 			'selling/admin/external:index' => ['externalRegister', 'id'],
 			'selling/admin/external:file' => ['externalRegister', 'id'],
-			'selling/marketDevice:ended' => ['marketWithDevice', 'market'],
 			'selling/marketDevice:marketCancel' => ['marketWithDevice', 'market'],
 			'selling/marketDevice:load' => ['marketWithDevice', 'market'],
 			'selling/marketDevice:service' => ['marketWithDevice', 'market'],
 			'selling/marketDevice:grid' => ['marketWithDevice', 'market'],
 			'selling/marketDevice:shared' => ['marketWithDevice', 'market'],
+			'selling/marketDevice:changes' => ['marketWithDevice', 'market'],
 			'selling/item:select' => ['saleConfirmed', 'sale'],
 			'selling/item:create' => ['saleConfirmed', 'sale'],
 			'selling/item:createCollection' => ['saleConfirmed', 'sale'],
@@ -500,7 +498,13 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 	}
 
 	public function testPosts(): void {
+
+		// Avant les fonctionnalités, que les autres tests de la structure écrivent après ces lignes : dans l'ordre inverse,
+		// deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		$this->attackPosts();
+
 	}
 
 	protected static function getSecondElements(): array {
@@ -1472,6 +1476,14 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 				throw new \LogicException('Only doAttachGap calls the terminal of the bench');
 			}
 
+			public static function getSalesToJudge(\Collection $cSale, string $since): array {
+				throw new \LogicException('Only doAttachGap calls the terminal of the bench');
+			}
+
+			public static function getVerdictBySale(\selling\Sale $eSale, string $since): string {
+				throw new \LogicException('Only doAttachGap calls the terminal of the bench');
+			}
+
 			public static function lockSubstitutes(\selling\MarketDevice $eMarketDevice, array $checkouts, string $createdAfter, string $createdBefore): bool {
 				throw new \LogicException('Only doAttachGap calls the terminal of the bench');
 			}
@@ -1509,6 +1521,10 @@ class AttackBenchTest extends MarketDeviceDraftFixtureTest {
 			}
 
 			public static function createByCustomer(\selling\Customer $eCustomer, float $amount, ?string $description): \Element {
+				throw new \LogicException('Only doAttachGap calls the terminal of the bench');
+			}
+
+			public static function getWalletPartner(\selling\Customer $eCustomer): ?string {
 				throw new \LogicException('Only doAttachGap calls the terminal of the bench');
 			}
 

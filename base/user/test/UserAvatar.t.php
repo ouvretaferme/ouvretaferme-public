@@ -627,6 +627,38 @@ class UserAvatarTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * La photo mise de côté se relit sous verrou : un avatar lu avant qu'un autre onglet enregistre ne rend pas
+	 * l'ancienne photo en partant.
+	 */
+	public function testDeleteRestoresThePhotoReadUnderLock(): void {
+
+		$eUser = $this->getUser();
+
+		if($eUser->empty()) {
+			return;
+		}
+
+		$image = $this->getImage();
+
+		UserAvatarLib::save(new UserAvatar(['user' => $eUser, 'composition' => $this->getDefault(), 'replacesPhoto' => TRUE]), $image);
+
+		$this->hashes[] = substr($this->getVignette($eUser), 0, 20);
+
+		$eUserAvatar = UserAvatarLib::getByUser($eUser);
+		$eUserAvatar['user'] = $eUser;
+
+		// Hors Lib : la photo qu'un autre onglet a mise de côté entre la lecture de la page et la suppression.
+		UserAvatar::model()->update($eUserAvatar, ['photo' => self::PHOTO.'#000000002']);
+
+		UserAvatarLib::delete($eUserAvatar);
+
+		$this->assertEquals(self::PHOTO.'#000000002', $this->getVignette($eUser), 'la photo relue sous le verrou revient');
+
+		unlink($image);
+
+	}
+
 	public function testSaveTransparent(): void {
 
 		$eUser = $this->getUser();

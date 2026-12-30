@@ -152,7 +152,7 @@ class TabUi {
 					$h .= '<div class="dropdown-list planning-period-view-list">';
 						$h .= '<div class="dropdown-subtitle">'.s("Mode d'affichage").'</div>';
 						foreach($weekViews as $view => [$label, $urlView, $chosen]) {
-							$h .= '<a href="'.$urlView.'" class="dropdown-item '.($chosen ? 'selected' : '').'">'.TaskWeekUi::getViewIcon($view).'&nbsp;&nbsp;'.$label.'</a>';
+							$h .= '<a href="'.$urlView.'" class="dropdown-item dropdown-item-icon '.($chosen ? 'selected' : '').'">'.TaskWeekUi::getViewIcon($view).'<span>'.$label.'</span></a>';
 						}
 					$h .= '</div>';
 

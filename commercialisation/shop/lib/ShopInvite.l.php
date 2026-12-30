@@ -35,6 +35,22 @@ class ShopInviteLib extends ShopInviteCrud {
 	}
 
 	/**
+	 * Une boutique supprimée ou redevenue personnelle n'accueille plus de producteur : l'invitation close
+	 * refuse celui qui en garde le lien.
+	 */
+	public static function closeProducersByShop(Shop $eShop): void {
+
+		foreach(self::getProducersByShop($eShop) as $eInvite) {
+
+			$eInvite['status'] = \structure\Invite::INVALID;
+
+			\structure\InviteLib::update($eInvite, ['status']);
+
+		}
+
+	}
+
+	/**
 	 * La boutique de chaque invitation de producteur de `$cInvite`, que les écrans et les e-mails de
 	 * l'invitation nomment.
 	 */

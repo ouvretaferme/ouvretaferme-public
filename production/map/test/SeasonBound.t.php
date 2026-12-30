@@ -8,8 +8,10 @@ namespace map;
  * plus. La saison de début ne se propage pas de la même façon : un jardin sans saison de début dans une parcelle qui en a une
  * est l'état que crée le formulaire, et `build()` l'accepte.
  *
- * Le décor est monté par les Lib dans la transaction de la méthode, sur `FixtureLib::F1` : les tables du plan vivent dans la
- * base commune.
+ * Le retour suit le même chemin : ce qui finissait avec la parcelle ou le jardin prend sa nouvelle fin, ou n'en a plus quand il
+ * n'en a plus. Sinon une parcelle rouverte s'affiche vide dans le plan de la saison suivante.
+ *
+ * Le décor est monté par les Lib dans la transaction de la méthode, sur `FixtureLib::F1`, dont la base porte les tables du plan.
  *
  * Lancement : dev/test package=map file=SeasonBound
  */
@@ -128,6 +130,84 @@ class SeasonBoundTest extends \dev\ApiTest {
 
 		$this->assertEquals([NULL, 2024], $this->getSeasons(Bed::model(), $eBedOpen));
 		$this->assertEquals([2022, 2023], $this->getSeasons(Bed::model(), $eBedEarlier));
+
+	}
+
+	/** Les fins d'une parcelle finie en 2024, d'un jardin et d'une planche finis avec elle, et de ceux qui ont fini avant. */
+	private function assertZoneFollowed(?int $seasonLast): void {
+
+		$eZone = $this->createZone();
+		$ePlotOpen = $this->createPlot($eZone, NULL, NULL);
+		$ePlotEarlier = $this->createPlot($eZone, 2022, 2023);
+		$eBedOpen = $this->createBed($ePlotOpen, 2020, NULL);
+		$eBedEarlier = $this->createBed($ePlotOpen, 2022, 2023);
+		$eBedOfEarlier = $this->createBed($ePlotEarlier, NULL, NULL);
+
+		$eZoneOther = $this->createZone();
+		$ePlotOther = $this->createPlot($eZoneOther, NULL, 2024);
+		$eBedOther = $this->createBed($ePlotOther, NULL, NULL);
+
+		$eZone['seasonLast'] = 2024;
+		ZoneLib::update($eZone, ['seasonLast']);
+
+		$this->assertEquals([[NULL, 2024], [2020, 2024]], [$this->getSeasons(Plot::model(), $ePlotOpen), $this->getSeasons(Bed::model(), $eBedOpen)]);
+
+		$eZone['seasonLast'] = $seasonLast;
+		ZoneLib::update($eZone, ['seasonLast']);
+
+		$this->assertEquals([NULL, $seasonLast], $this->getSeasons(Plot::model(), $ePlotOpen), 'le jardin fini avec la parcelle');
+		$this->assertEquals([2020, $seasonLast], $this->getSeasons(Bed::model(), $eBedOpen), 'sa planche');
+		$this->assertEquals([2022, 2023], $this->getSeasons(Plot::model(), $ePlotEarlier), 'le jardin fini avant');
+		$this->assertEquals([2022, 2023], $this->getSeasons(Bed::model(), $eBedEarlier), 'la planche finie avant');
+		$this->assertEquals([NULL, 2023], $this->getSeasons(Bed::model(), $eBedOfEarlier), 'la planche du jardin fini avant');
+		$this->assertEquals([NULL, 2024], $this->getSeasons(Plot::model(), $ePlotOther), 'le jardin d\'une autre parcelle');
+		$this->assertEquals([NULL, 2024], $this->getSeasons(Bed::model(), $eBedOther), 'la planche d\'une autre parcelle');
+
+	}
+
+	public function testReopeningAZoneReopensWhatItEnded(): void {
+		$this->assertZoneFollowed(NULL);
+	}
+
+	public function testExtendingAZoneExtendsWhatItEnded(): void {
+		$this->assertZoneFollowed(2026);
+	}
+
+	public function testReopeningAPlotReopensItsBeds(): void {
+
+		$eZone = $this->createZone();
+		$ePlot = $this->createPlot($eZone, NULL, NULL);
+		$eBedOpen = $this->createBed($ePlot, NULL, NULL);
+		$eBedEarlier = $this->createBed($ePlot, 2022, 2023);
+		$eBedOther = $this->createBed($this->createPlot($eZone, NULL, 2024), NULL, NULL);
+
+		foreach([2024, 2026, NULL] as $seasonLast) {
+
+			$ePlot['seasonLast'] = $seasonLast;
+			PlotLib::update($ePlot, ['seasonLast']);
+
+			$this->assertEquals([NULL, $seasonLast], $this->getSeasons(Bed::model(), $eBedOpen), 'la planche finie avec le jardin, '.json_encode($seasonLast));
+			$this->assertEquals([2022, 2023], $this->getSeasons(Bed::model(), $eBedEarlier), 'la planche finie avant');
+			$this->assertEquals([NULL, 2024], $this->getSeasons(Bed::model(), $eBedOther), 'la planche d\'un autre jardin');
+
+		}
+
+	}
+
+	/** Un jardin rouvert sous une parcelle finie garde la fin de la parcelle, et ses planches avec lui. */
+	public function testReopeningAPlotUnderAFinishedZoneKeepsItsEnd(): void {
+
+		$eZone = $this->createZone();
+		$ePlot = $this->createPlot($eZone, NULL, NULL);
+		$eBed = $this->createBed($ePlot, NULL, NULL);
+
+		$eZone['seasonLast'] = 2024;
+		ZoneLib::update($eZone, ['seasonLast']);
+
+		$ePlot['seasonLast'] = NULL;
+		PlotLib::update($ePlot, ['seasonLast']);
+
+		$this->assertEquals([[NULL, 2024], [NULL, 2024]], [$this->getSeasons(Plot::model(), $ePlot), $this->getSeasons(Bed::model(), $eBed)]);
 
 	}
 

@@ -65,7 +65,17 @@ trait CommunityContentTemplate {
 			);
 
 		} else if($this->data->onboardingApply) {
-			$h .= new $class()->getOnboarding($this->data->eStructure, $this->data->onboarding);
+
+			// L'accueil est la seule route qui déclare `startApply`. Ailleurs, l'affiche ne tient que la page sans autre contenu.
+			$poster = ($this->data->startApply or trim($stream) === '');
+			$onboarding = new $class()->getOnboarding($this->data->eStructure, $this->data->onboarding, $poster);
+
+			if($poster or $onboarding === '') {
+				$h .= $onboarding;
+			} else {
+				$stream = '<div class="util-stack">'.$onboarding.'<div>'.$stream.'</div></div>';
+			}
+
 		}
 
 		// Le parcours remplace l'accueil tant que la mise en route n'est pas terminée.

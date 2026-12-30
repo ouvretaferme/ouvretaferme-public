@@ -248,6 +248,254 @@ class DecorReliefTest extends \Test {
 	}
 
 	/**
+	 * Une ligne de sable coupait l'eau d'un cours d'eau tracé là où le relief se creuse : la berge et l'eau n'y épousent pas le sol par
+	 * les mêmes sommets. Le ruisseau traverse ici un vallon en biais.
+	 */
+	public function testTheBankOfAStreamDoesNotShowThroughItsWater(): void {
+
+		$result = $this->run('
+			const trace = [[-30, 10], [30, -5]];
+			const valley = plan => { const relief = plan.relief; relief.ns.forEach((n, j) => relief.xs.forEach((x, i) => { relief.heights[j * relief.xs.length + i] = .3 * Math.abs(x + n); })); };
+			const flood = width => {
+				const [e] = draw([row(1, "cours-eau", { width, trace })], 0, valley).elements;
+				e.root.updateMatrixWorld(true);
+				const mesh = e.root.children[0], { position, color } = mesh.geometry.attributes, index = mesh.geometry.index, faces = [];
+				for(let i = 0; i < index.count; i += 3) {
+					const [a, b, c] = [0, 1, 2].map(k => index.getX(i + k)), at = [a, b, c].map(k => new THREE.Vector3().fromBufferAttribute(position, k).applyMatrix4(mesh.matrixWorld));
+					// Une face tournée vers le bas ne se dessine pas
+					if(at[1].clone().sub(at[0]).cross(at[2].clone().sub(at[0])).y > 0) faces.push({ blue: color.getZ(a) > color.getX(a), at });
+				}
+				// Le plus haut de l\'eau ou de la berge à la verticale d\'un point, null où il n\'y en a pas
+				const top = (x, z, blue) => faces.filter(face => face.blue === blue).reduce((top, { at: [a, b, c] }) => {
+					const d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z), u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d, v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+					return (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) ? top : Math.max(top ?? -Infinity, u * a.y + v * b.y + (1 - u - v) * c.y);
+				}, null);
+				// Le long du ruisseau, puis en travers, bouts compris
+				const [[x0, n0], [x1, n1]] = trace, length = Math.hypot(x1 - x0, n1 - n0), t = [(x1 - x0) / length, (n1 - n0) / length];
+				const read = (along, aside) => { const x = x0 + t[0] * along - t[1] * aside, z = -(n0 + t[1] * along + t[0] * aside); return { water: top(x, z, true), bank: top(x, z, false) }; };
+				// Le bord de l\'eau avance et se retire : il se cherche en partant du milieu, à deux centimètres près
+				const reading = { through: 0, dry: 0, bare: 0, read: 0 }, banks = [];
+				for(let along = -width / 2 - .5; along <= length + width / 2 + .5; along += .13) {
+					for(const side of [-1, 1]) {
+						const out = Math.max(0, -along, along - length), across = radius => side * Math.sqrt(Math.max(0, radius * radius - out * out));
+						if(out > width / 2 * .8) continue;
+						let edge = out;
+						while(edge < width && read(along, across(edge)).water !== null) edge += .02;
+						reading.read++;
+						if(Math.abs(edge - width / 2) > .2 * width / 2 + .02) reading.dry++;
+						// Jusqu\'à la frange que la berge garde sous l\'eau
+						for(const aside of [0, .25, .5, .75, 1].map(k => across(edge - MapSceneDecor.SHORE - .04) * k)) {
+							const { water, bank } = read(along, aside);
+							if(water === null) reading.dry++;
+							else if(bank !== null && bank > water) reading.through++;
+						}
+						if([-.05, .02].some(more => read(along, across(edge + more)).bank === null)) reading.bare++;
+						// Ce que la berge couvre du pré, à deux centimètres près, sans les bouts arrondis
+						if(out === 0) {
+							let land = edge;
+							while(read(along, side * (land + .02)).bank !== null) land += .02;
+							banks.push(land - edge);
+						}
+					}
+				}
+				banks.sort((a, b) => a - b);
+				return { ...reading, bank: [banks[0], banks[banks.length >> 1], banks.at(-1)] };
+			};
+			emit([1, 2, 3].map(flood));
+		');
+
+		foreach([1, 2, 3] as $i => $width) {
+			$this->assertTrue(($result[$i]['read'] ?? 0) > 900, 'à '.$width.' m de large, l\'eau se lit sur toute sa longueur');
+			$this->assertEquals(0, $result[$i]['dry'] ?? NULL, 'à '.$width.' m de large, elle est d\'un seul tenant, à un cinquième près de sa largeur');
+			$this->assertEquals(0, $result[$i]['through'] ?? NULL, 'à '.$width.' m de large, la berge ne la perce nulle part');
+			$this->assertEquals(0, $result[$i]['bare'] ?? NULL, 'à '.$width.' m de large, la berge la borde des deux côtés et aux deux bouts, sans jour');
+			[$least, $median, $most] = $result[$i]['bank'] ?? [0, 0, 0];
+			$this->assertTrue($least > .03 and $median >= .3 and $most > .9, 'à '.$width.' m de large, la berge déborde de l\'eau de 6 cm au moins, de 1,14 m au plus, et de plus de 30 cm sur la moitié de sa longueur : '.json_encode($result[$i]['bank'] ?? NULL));
+		}
+
+	}
+
+	/**
+	 * Un cours d'eau tracé coule vers le bas de sa pente, quoi qu'en dise le paysage. Sur un sol plat, il suit la rivière du paysage qu'il
+	 * prolonge (`course()`), ou son tracé. Une mare n'a pas de courant : son eau frissonne, et l'eau seule.
+	 */
+	public function testTheCurrentGoesDownhillOrAsTheLandscapeSays(): void {
+
+		$result = $this->run('
+			const { SEASON_WATER, SEASON_BANK, PACE } = MapSceneDecor;
+			// Ce que porte chaque sommet de l\'eau, ou de sa berge
+			const marked = (e, kind) => { const { season, anchor, position } = e.root.children[0].geometry.attributes; return Array.from({ length: season.count }, (_, i) => i).filter(i => season.getX(i) === kind).map(i => ({ at: [season.getY(i), season.getZ(i)], reach: anchor.getX(i), pace: anchor.getY(i), x: position.getX(i), z: position.getZ(i), y: position.getY(i) })); };
+			// Le courant, en part de son pas, 1 vers l\'est : son signe suit la place des sommets le long du cours, qui croît ou décroît vers l\'est
+			const paces = e => {
+				const water = marked(e, SEASON_WATER), mean = pick => water.reduce((sum, vertex) => sum + pick(vertex), 0) / water.length, along = mean(({ at }) => at[0]), east = mean(({ x }) => x);
+				const way = Math.sign(water.reduce((sum, { at, x }) => sum + (at[0] - along) * (x - east), 0));
+				return [...new Set(water.map(({ pace }) => way * Math.round(pace / PACE * 100) / 100))];
+			};
+			const stream = slope => { const decor = draw([row(1, "cours-eau", { width: 2, trace: [[-20, 0], [20, 0]] })], slope); return { decor, e: decor.elements[0] }; };
+			const slopes = [-.05, .05, .005, 0].map(slope => paces(stream(slope).e));
+
+			// Le paysage donne un sens, puis un autre, puis s\'éteint
+			const [steep, gentle] = [-.05, -.005].map(slope => { const { decor, e } = stream(slope); return [-1, -1, 1, -1, null].map(flow => { decor.course(e, flow); return paces(e)[0]; }); });
+			const { decor, e } = stream(0), bank = JSON.stringify(marked(e, SEASON_BANK));
+			for(const flow of [-1, null]) decor.course(e, flow);
+
+			// Ce que lit une mare : la place d\'un sommet, et son écart à la rive
+			const pond = draw([row(1, "mare")], 0).elements[0], water = marked(pond, SEASON_WATER);
+			emit({
+				slopes, steep, gentle, bank: bank === JSON.stringify(marked(e, SEASON_BANK)), counted: marked(e, SEASON_WATER).length,
+				pond: { count: water.length, all: pond.root.children[0].geometry.attributes.season.count, still: water.every(({ pace }) => pace === 0), place: water.every(({ at, x, z }) => Math.abs(at[0] - x) + Math.abs(at[1] - z) < 1e-5), reach: [Math.min, Math.max].map(pick => pick(...water.map(({ reach }) => reach))) },
+			});
+		');
+
+		$this->assertTrue(($result['counted'] ?? 0) > 100, 'l\'eau du ruisseau se lit');
+		$this->assertEquals([[1], [-1], [1], [1]], $result['slopes'] ?? NULL, 'l\'eau descend, contre le tracé s\'il monte de deux mètres ; vingt centimètres ou un sol plat la laissent dans le sens du tracé');
+		$this->assertEquals([1, 1, 1, 1, 1], $result['steep'] ?? NULL, 'elle descend encore quand le paysage la voudrait dans l\'autre sens');
+		$this->assertEquals([-1, -1, 1, -1, 1], $result['gentle'] ?? NULL, 'sans pente qui se lise, elle prend le sens que le paysage lui donne, autant de fois qu\'il le donne, et retrouve le sien quand il s\'éteint');
+		$this->assertTrue($result['bank'] ?? FALSE, 'sa berge retrouve le sien avec elle');
+		$this->assertTrue(($result['pond']['count'] ?? 0) > 0 and $result['pond']['count'] < $result['pond']['all'], 'l\'eau d\'une mare est marquée, ses rives et ses roseaux non');
+		$this->assertTrue(($result['pond']['still'] ?? FALSE) and $result['pond']['place'], 'elle n\'a pas de courant, et chaque sommet connait sa place');
+		$this->assertTrue(($result['pond']['reach'][0] ?? 1) < .001 and $result['pond']['reach'][1] > .5, 'l\'eau se distingue de la rive, où l\'écart est nul, au milieu : '.json_encode($result['pond']['reach'] ?? NULL));
+
+	}
+
+	/**
+	 * Une mare creusée au bout d'un cours d'eau fait passer sa pente de part et d'autre de FALL sans qu'il se refasse. Le paysage relu
+	 * ensuite, puis éteint, le peint dans le sens que `current()` lit, celui que suivent les ponts.
+	 */
+	public function testAPondDugAtItsEndDoesNotTurnTheStreamBackwards(): void {
+
+		$result = $this->run('
+			const { SEASON_WATER, SEASON_BANK } = MapSceneDecor;
+			const painted = e => { const { season, anchor } = e.root.children[0].geometry.attributes; return [...new Set(Array.from({ length: season.count }, (_, i) => i).filter(i => [SEASON_WATER, SEASON_BANK].includes(season.getX(i))).map(i => Math.sign(anchor.getY(i))))]; };
+			const dug = (slope, x) => {
+				const decor = draw([row(1, "cours-eau", { width: 2, trace: [[-20, 0], [20, 0]] })], slope), [e] = decor.elements, told = [], read = [decor.current(e, e.path)];
+				decor.course(e, -1);
+				read.push(decor.current(e, e.path));
+				const pond = Object.assign(MapSceneDecor.element("mare", { x, n: 0 }), { id: 2, size: 3 });
+				decor.build(pond);
+				decor.elements.push(pond);
+				read.push(decor.current(e, e.path));
+				for(const flow of [null, -1, null]) { decor.course(e, flow); told.push([painted(e), [decor.current(e, e.path)]]); }
+				return { read, told };
+			};
+			emit({ higher: dug(-.006, 20), lower: dug(-.009, -20) });
+		');
+
+		$this->assertEquals([1, -1, 1], $result['higher']['read'] ?? NULL, 'creusée au bout bas, la mare donne au cours d\'eau la pente qui lui manquait');
+		$this->assertEquals([1, 1, -1], $result['lower']['read'] ?? NULL, 'creusée au bout haut, elle la lui retire');
+
+		foreach(['higher', 'lower'] as $case) {
+			foreach(['relu', 'affiché', 'éteint'] as $i => $when) {
+				[$painted, $read] = $result[$case]['told'][$i] ?? [NULL, NULL];
+				$this->assertEquals($read, $painted, 'paysage '.$when.' après la mare, son eau et sa berge vont dans le sens lu');
+			}
+		}
+
+	}
+
+	/**
+	 * La rive d'un cours d'eau changeait une fois posé, jusqu'à un mètre : tirée de zéro pendant le tracé, puis de l'id au rechargement ou
+	 * à la première poignée. Elle est la même du bout que suit le pointeur à la scène rechargée, et celle que son id donne à un cours d'eau
+	 * enregistré sans graine. Deux cours d'eau tracés à la suite n'ont pas les mêmes rives.
+	 */
+	public function testAStreamKeepsTheShoreSeenWhileTracingIt(): void {
+
+		$result = $this->run('
+			const D = MapSceneDecor;
+			// La rive d\'un tracé : la place le long du cours et en travers de chaque sommet de son eau et de sa berge, au centimètre
+			const shore = e => { const { season } = e.root.children[0].geometry.attributes; return Array.from({ length: season.count }, (_, i) => i).filter(i => [D.SEASON_WATER, D.SEASON_BANK].includes(season.getX(i))).map(i => [season.getY(i), season.getZ(i)]); };
+			// Le plus grand écart en travers entre deux rives, sommet à sommet, de `from` à `to` mètres le long du cours
+			const gap = (one, other, from, to) => {
+				const kept = list => list.filter(([along, across]) => along > from && along < to && Math.abs(across) > .5), [a, b] = [kept(one), kept(other)];
+				return (a.length < 20) ? null : Math.max(...a.map(([along, across]) => Math.min(...b.filter(([y]) => Math.abs(y - along) < .3).map(([, x]) => Math.abs(x - across)))));
+			};
+			// Le tracé d\'un cours d\'eau au clic, point par point, à la suite de `others` arbres, tel que la scène le mène
+			const trace = (points, others) => {
+				const decor = draw(Array.from({ length: others }, (_, i) => row(i + 1, "arbre", { coordinates: [90, 90 + 9 * i] })), 0), e = D.element("cours-eau", points[0]), seen = [], sent = [];
+				Object.assign(decor, { sheet: { dataset: { length: "" } }, tiles: [], fine: { visible: false }, armed: e, pick: p => p, startRefusal: () => null, contacts: () => ({ islands: new Set([1]), bed: false, element: false }), coordinates: p => [p.x, p.n], queueWalk: () => {}, journal: [], send: (route, body) => { sent.push(body().seed); return Promise.resolve(null); } });
+				for(const quiet of ["tell", "hush", "refresh", "showTracing", "select"]) decor[quiet] = () => {};
+				decor.tracing = { e, points: [], kept: 0, cursor: null, before: null, reversed: false, freehand: null, strokes: [], shaped: null, verdict: null, contacts: null, tail: null };
+				for(const p of points) { decor.aimTrace(p); if(e.root !== null) seen.push(shore(decor.tracing.tail ?? e)); decor.plot(p); }
+				const traced = shore(e);
+				decor.endTrace();
+				return { decor, e, seen, traced, sent, laid: shore(e) };
+			};
+			const reload = (seed, points) => shore(draw([row(40, "cours-eau", { seed, width: 2, trace: points.map(({ x, n }) => [x, n]) })], 0).elements[0]);
+
+			const points = [{ x: 4, n: -3 }, { x: 24, n: 0 }, { x: 44, n: -3 }], one = trace(points, 0), next = trace(points, 1), end = 1e3;
+			const { decor, e, traced } = one, joint = D.lengthOf(points.slice(0, 2));
+			// L\'id arrive, puis une poignée tire le dernier point deux mètres plus loin, dans l\'axe
+			e.id = 40;
+			decor.reshape(e, [...points.slice(0, 2), { x: 46, n: -3.3 }]);
+			const pulled = shore(e);
+			decor.reshape(e, points);
+			emit({
+				sent: one.sent, ranged: Number.isInteger(one.sent[0]) && one.sent[0] >= 0 && one.sent[0] <= 2147483647,
+				tail: gap(one.seen.at(-1), traced, joint + 2, joint + 18), body: gap(one.seen[0], traced, -1, 16),
+				laid: gap(traced, one.laid, -end, end), pulled: gap(traced, pulled, -1, 36), back: gap(traced, shore(e), -end, end), reloaded: gap(traced, reload(one.sent[0], points), -end, end),
+				next: gap(traced, next.traced, -end, end), stored: gap(reload(null, points), reload(40, points), -end, end), other: gap(reload(null, points), reload(41, points), -end, end),
+			});
+		');
+
+		$this->assertTrue(count($result['sent'] ?? []) === 1 and $result['ranged'], 'le cours d\'eau part avec sa graine, un entier que la base retient : '.json_encode($result['sent'] ?? NULL));
+		foreach(['laid' => 'à Terminer', 'back' => 'son id reçu, après une poignée tirée puis rendue', 'reloaded' => 'au rechargement', 'pulled' => 'en amont d\'une poignée tirée'] as $key => $case) {
+			$this->assertTrue(($result[$key] ?? 1) < .02, 'la rive tracée est celle qu\'on garde, '.$case.' : '.json_encode($result[$key] ?? NULL).' m d\'écart');
+		}
+		foreach(['body' => 'du premier tronçon', 'tail' => 'du suivant'] as $key => $case) {
+			$this->assertTrue(($result[$key] ?? 1) < .1, 'elle l\'est déjà au bout qui suit le pointeur, au raccord près, '.$case.' : '.json_encode($result[$key] ?? NULL).' m d\'écart');
+		}
+		$this->assertTrue(($result['next'] ?? 0) > .3, 'le cours d\'eau tracé ensuite au même endroit a d\'autres rives : '.json_encode($result['next'] ?? NULL).' m d\'écart');
+		$this->assertTrue(($result['stored'] ?? 1) < .001 and ($result['other'] ?? 0) > .3, 'un cours d\'eau enregistré sans graine garde celles de son id');
+
+	}
+
+	/**
+	 * Un voile clair couvrait les bords d'une mare, et une nappe plus large qu'elle la pâlissait en entier. Son eau garde la teinte de son
+	 * modèle, à un liseré près au ras de sa rive. Un cours d'eau, qui passe par le même nuanceur, garde sa demi-largeur et ses nappes.
+	 */
+	public function testAPondKeepsItsTintUpToItsShore(): void {
+
+		$result = $this->run('
+			const decor = draw([row(1, "mare")], 0), { season, anchor, position, color } = decor.elements[0].root.children[0].geometry.attributes, shader = { ...THREE.ShaderLib.toon, uniforms: {} };
+			decor.material.onBeforeCompile(shader, null);
+			const mix = (a, b, k) => a + (b - a) * k, smoothstep = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+
+			// Ce que le nuanceur du décor demande à celui de l\'eau, d\'après ce que portent ses sommets
+			const [, still, given] = shader.fragmentShader.match(/bool (waterStill = .*?;)\s*diffuseColor\.rgb = waterShade\((.*)\);/);
+			const asked = (reach, pace) => { const [, , shore, , , sheen] = new Function("vFlow", "smoothstep", "const diffuseColor = {}, vSeason = {}, waterPixel = 0, " + still + " return [" + given + "];")({ x: reach, y: pace }, smoothstep); return [shore, sheen]; };
+			// Un canal de la teinte rendue, sous une nappe sombre (0) ou claire (1), sans les reflets
+			const lines = MapSceneDecor.WATER.match(/vec3 waterShade\([\s\S]*?\n\}/)[0].match(/^\tcolor .*;$/gm).join("\n").replace(/vec3\(([^()]*)\)/g, "[$1][c]");
+			const tint = new Function("color", "c", "shore", "sheen", "swell", "mix", "smoothstep", lines + " return color;");
+
+			const water = Array.from({ length: season.count }, (_, i) => i).filter(i => season.getX(i) === MapSceneDecor.SEASON_WATER);
+			const faces = water.filter((_, k) => k % 3 === 0).map(i => [i, i + 1, i + 2]), at = i => ({ x: position.getX(i), n: position.getZ(i) });
+			const inside = p => faces.some(face => ScenePlanGeometry.inside(p, face.map(at)));
+			// Un point est à moins de `reach` mètres de la rive quand on sort de l\'eau en faisant `reach` mètres dans une direction
+			const near = (p, reach) => Array.from({ length: 24 }, (_, k) => k * Math.PI / 12).some(a => inside({ x: p.x + reach * Math.cos(a), n: p.n + reach * Math.sin(a) }) === false);
+
+			const middle = [], shore = [];
+			let count = 0;
+			for(const face of faces) {
+				for(const part of [[.8, .1, .1], [.1, .8, .1], [.1, .1, .8], [.49, .49, .02], [.49, .02, .49], [.02, .49, .49], [.34, .33, .33]]) {
+					const sum = pick => face.reduce((total, i, k) => total + pick(i) * part[k], 0), p = { x: sum(i => at(i).x), n: sum(i => at(i).n) };
+					const [reach, sheen] = asked(sum(i => anchor.getX(i)), 0);
+					// Ce que la teinte perd ou gagne, en part de celle du modèle, au plus fort des trois canaux et des deux nappes
+					const change = Math.max(...[0, 1, 2].flatMap(c => [0, 1].map(swell => { const model = color.getComponent(face[0], c); return Math.abs(tint(model, c, reach, sheen, swell, mix, smoothstep) / model - 1); })));
+					count++;
+					if(near(p, .35) === false) middle.push(change); else if(near(p, .06)) shore.push(change);
+				}
+			}
+			emit({ middle: Math.max(...middle), part: middle.length / count, shore: Math.min(...shore), rim: shore.length, stream: asked(.8, .9), upstream: asked(.8, -.9), sheen: MapSceneDecor.SHEEN });
+		');
+
+		$this->assertTrue(($result['part'] ?? 0) > .3 and $result['rim'] > 10, 'des points se lisent au milieu et au ras de la rive : '.json_encode($result));
+		$this->assertTrue(($result['middle'] ?? 1) < .04, 'à trente-cinq centimètres de la rive et au-delà, l\'eau garde sa teinte : '.($result['middle'] ?? 'rien'));
+		$this->assertTrue(($result['shore'] ?? 0) > .2, 'elle s\'éclaircit au ras de la rive : '.($result['shore'] ?? 'rien'));
+		$this->assertEquals([[.8, $result['sheen']], [.8, $result['sheen']]], [$result['stream'], $result['upstream']], 'un cours d\'eau garde sa demi-largeur et ses nappes, dans les deux sens');
+
+	}
+
+	/**
 	 * Le sol change aussi dans les cases qui entourent les sommets creusés : un arbre posé à 1 m au-delà, de chaque côté, s'y
 	 * repose quand la mare se pose et quand elle est retirée, comme le soubassement d'un hangar dont l'emprise mord ces cases sans que son centre y soit.
 	 */

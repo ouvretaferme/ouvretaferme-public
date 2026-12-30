@@ -52,7 +52,7 @@ new AdaptativeView('sequence', function($data, StructureTemplate $t) {
 				word: s("itinéraires techniques"),
 				content: $start,
 				buttons: '<a href="/sequence/sequence:create?structure='.$data->eStructure['id'].'" class="btn btn-primary btn-xl">'.s("Créer un itinéraire technique").'</a>',
-				friend: 'mille-pattes',
+				friend: 'itineraire',
 				friendAbove: TRUE
 			);
 

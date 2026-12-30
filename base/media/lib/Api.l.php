@@ -3,7 +3,7 @@ namespace media;
 
 /**
  * Le dépôt d'une image par l'API : le fichier arrive en base64 dans un corps JSON, l'API n'ayant pas
- * d'autre transport (\Api::load() lit php://input et refuse tout ce qui n'est pas du JSON).
+ * d'autre transport (\ApiInternalData::readBody() lit php://input et refuse tout ce qui n'est pas du JSON).
  *
  * Rien du pipeline d'images n'est réécrit ici : ce Lib décode, borne et confie le fichier à
  * MediaLib::putFile(), qui fait déjà le reste (contrôle du type réel, Imagick, conversion vers le

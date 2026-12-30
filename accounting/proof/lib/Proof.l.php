@@ -329,11 +329,17 @@ class ProofLib extends ProofCrud {
 	/**
 	 * Vrai pour un relevé bancaire parti dans les imports, qui vit dans l'onglet « Relevés » : traité sans être
 	 * rapproché de rien, il ne compte pas parmi les rattachés. L'import qu'il a fait naître reste posé quand sa nature
-	 * change : une facture corrigée depuis un relevé redevient à traiter (`Proof::isTodo()`).
+	 * change : une facture corrigée depuis un relevé redevient à traiter (`Proof::isTodo()`). Parti se lit comme
+	 * `BankStatementLib::isSent()` : un import que la banque refuse ou laisse en erreur après la lecture, ou qu'elle
+	 * a supprimé, rend le relevé aux nouveaux, où il peut repartir vers un autre compte.
 	 */
-	private static function getBankStatementSentSql(): \Sql {
+	public static function getBankStatementSentSql(): \Sql {
 
-		return new \Sql('(m1.bankImport IS NOT NULL AND m1.nature = '.Proof::model()->format(Proof::BANK_STATEMENT).')', 'bool');
+		$mImport = new \bank\ImportModel()
+			->where('s1.id', new \Sql('m1.bankImport'))
+			->whereStatus('NOT IN', [\bank\Import::REFUSED, \bank\Import::ERROR]);
+
+		return new \Sql('(m1.nature = '.Proof::model()->format(Proof::BANK_STATEMENT).' AND '.$mImport->existsSql().')', 'bool');
 
 	}
 
@@ -1674,14 +1680,15 @@ class ProofLib extends ProofCrud {
 	}
 
 	/**
-	 * Les exercices dont les écritures montrent et retiennent un justificatif par sa pièce (décidé le
-	 * 2026-12-13) : celui qui contient sa date, et le suivant quand il existe, où le produit écrit lui-même
-	 * une pièce d'un exercice clos (`WritingLib::getFinancialYearForJournal()`) et où passe le paiement d'une
-	 * facture de fin d'exercice. Jamais un exercice antérieur, hors des dettes de sa clôture
-	 * (`getDocumentedFinancialYearSql()`) : les pièces se renumérotent d'un exercice à l'autre. Aucun, et
-	 * alors toutes les écritures comptent, pour un justificatif sans date, qui n'a pas été lu, et pour une
-	 * date qu'aucun exercice ne contient, comme celle d'une pièce de la veille du premier exercice : un
-	 * justificatif détruit sous une écriture qui le cite ne se rattrape pas.
+	 * Les exercices dont les écritures montrent et retiennent un justificatif par sa pièce, et disent qu'il est
+	 * déjà écrit, avec ceux que la saisie ajoute (`WritingLib::getWrittenSql()`), décidé le 2026-12-13 : celui qui
+	 * contient sa date, et le suivant quand il existe, où le produit écrit lui-même une pièce de l'exercice qui vient
+	 * d'être clos (`WritingLib::getFinancialYearForJournal()`) et où passe le paiement d'une facture de fin d'exercice.
+	 * Jamais un exercice antérieur, hors des dettes de sa clôture (`getDocumentedFinancialYearSql()`) : les
+	 * pièces se renumérotent d'un exercice à l'autre. Aucun, et alors toutes les écritures comptent, pour un
+	 * justificatif sans date, qui n'a pas été lu, et pour une date qu'aucun exercice ne contient, comme celle
+	 * d'une pièce de la veille du premier exercice : un justificatif détruit sous une écriture qui le cite ne se
+	 * rattrape pas.
 	 */
 	public static function getDocumentFinancialYears(Proof $eProof): \Collection {
 
@@ -1718,7 +1725,7 @@ class ProofLib extends ProofCrud {
 	 * hash les marque, pas leur date : une autre écriture du dernier jour de l'exercice précédent ne compte pas.
 	 * Une dette de clôture reprise d'un FEC porte la lettre de l'import, et n'est pas reconnue.
 	 */
-	private static function getDocumentedFinancialYearSql(Proof $eProof): string {
+	public static function getDocumentedFinancialYearSql(Proof $eProof): string {
 
 		$cFinancialYear = self::getDocumentFinancialYears($eProof);
 
@@ -1947,24 +1954,34 @@ class ProofLib extends ProofCrud {
 	 * mène, sous `cOperationDocumented`, résumés comme `cOperationGroup` : ce qui le retient
 	 * (`fillDocumented()`), corbeille comprise, où un doublon n'a plus de jumeau et redevient retenu par
 	 * l'écriture créée depuis celui-ci. La pièce se compare en base, pour la même raison que dans `fillDocumented()`, et dans les mêmes
-	 * exercices (`getDocumentedFinancialYearSql()`). Seule la fiche
+	 * exercices (`getDocumentedFinancialYearSql()`). S'y ajoutent, quand la pièce se saisirait sans elles, les
+	 * écritures qui la disent déjà écrite (`WritingLib::getWrittenSql()`) sans la retenir : elles expliquent
+	 * que « Créer les écritures comptables » n'est pas proposé (décidé le 2026-12-22). Seule la fiche
 	 * les montre (le 2026-11-30), sur la forme d'un groupe de `cOperationGroup` qu'aucun rattachement
-	 * n'atteint. Attend `fillDocumented()` et `fillOperationGroups()`.
+	 * n'atteint. Attend `fillDocumented()`, `fillOperationGroups()` et ce que la fiche lit de la saisie.
 	 */
 	public static function fillOperationsDocumented(Proof $eProof): void {
 
-		$eProof->expects(['documented', 'cOperationGroup']);
+		$eProof->expects(['documented', 'cOperationGroup', 'isWritable', 'eOperationDocumented']);
 
 		$eProof['cOperationDocumented'] = new \Collection();
 
-		if($eProof['documented'] === FALSE) {
+		$isWritten = ($eProof['isWritable'] and $eProof['eOperationDocumented']->notEmpty());
+
+		if($eProof['documented'] === FALSE and $isWritten === FALSE) {
 			return;
+		}
+
+		$sql = self::getDocumentedFinancialYearSql($eProof);
+
+		if($isWritten) {
+			$sql .= ' OR (m1.thirdParty = '.$eProof['thirdParty']['id'].' AND ('.WritingLib::getWrittenSql($eProof).'))';
 		}
 
 		$hashes = \journal\Operation::model()
 			->select(['hash'])
 			->whereDocument($eProof->getDocument())
-			->where(self::getDocumentedFinancialYearSql($eProof))
+			->where($sql)
 			->whereHash('NOT IN', $eProof['cOperationGroup']->getKeys(), if: $eProof['cOperationGroup']->notEmpty())
 			->group(new \Sql('m1.hash'))
 			->getColumn('hash');
@@ -2118,12 +2135,17 @@ class ProofLib extends ProofCrud {
 	}
 
 	/**
-	 * Un dépôt part à la lecture, sauf depuis le panneau de rattachement, quelle que soit la cible (IM-2,
-	 * étendu à toutes les cibles le 2026-11-15) : le justificatif y est rattaché à la main à une ligne qui
-	 * existe déjà.
+	 * La zone de dépôt du panneau de rattachement dit-elle les CGU ? Son fichier part à la lecture, et son dépôt
+	 * les accepte (`proof:doCreate`), comme les autres zones de dépôt, quand la structure fait lire ses
+	 * justificatifs.
 	 */
-	public static function isReadAtDeposit(bool $attach): bool {
-		return ($attach === FALSE);
+	public static function isTosPendingAtAttach(\structure\Structure $eStructure): bool {
+
+		return (
+			$eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ) and
+			\user\TosLib::isPendingForFeature(\user\ConnectionLib::getOnline())
+		);
+
 	}
 
 	/**
@@ -2137,10 +2159,14 @@ class ProofLib extends ProofCrud {
 	 * fichier effacé d'un justificatif de membre est retrouvé de même et ne lui est pas rendu : une clé
 	 * n'écrit jamais sur le justificatif d'un membre (décidé le 2026-11-03).
 	 *
+	 * Le dépôt part à la lecture d'où qu'il vienne, panneau de rattachement compris, quelle que soit sa cible
+	 * (décidé le 2026-12-19) : sans date, sans montant ni tiers, un justificatif rattaché ne se retrouvait que par
+	 * le nom de son fichier. Seuls le dossier fixe (`create()`, DO-5) et l'offre (`ReadLib::push()`) l'en gardent.
+	 *
 	 * @return string Le nom déposé, que l'écran de dépôt garde à sa ligne : la création le convertit
 	 * (`convertName()`), ou le remplace par celui du justificatif rendu.
 	 */
-	public static function createDeposit(Proof $e, ?string $content, array $input, ?string $origin = NULL, int $readDelay = 0, bool $read = TRUE, bool $purchase = FALSE): string {
+	public static function createDeposit(Proof $e, ?string $content, array $input, ?string $origin = NULL, int $readDelay = 0, bool $purchase = FALSE): string {
 
 		$fw = new \FailWatch();
 
@@ -2176,7 +2202,7 @@ class ProofLib extends ProofCrud {
 
 		$name = $e['fileName'];
 
-		self::create($e, $eFile, $readDelay, read: $read, purchase: $purchase);
+		self::create($e, $eFile, $readDelay, purchase: $purchase);
 
 		return $name;
 
@@ -2270,6 +2296,12 @@ class ProofLib extends ProofCrud {
 
 		try {
 
+			// Déposé dans un dossier libre supprimé depuis `build()`, il arrive hors dossier, comme les justificatifs
+			// que la suppression en a sortis (DL-6) : le fichier n'est pas perdu
+			if($e['customFolder']->notEmpty() and self::lockCustomFolder($e) === FALSE) {
+				$e['customFolder'] = new Folder();
+			}
+
 			parent::create($e);
 			FileLib::createFirst($eFile);
 
@@ -2357,6 +2389,11 @@ class ProofLib extends ProofCrud {
 
 	}
 
+	/**
+	 * Un justificatif supprimé sans corbeille depuis sa lecture ne s'écrit pas, et l'appel s'arrête sans refus : une
+	 * écriture en entraîne d'autres, d'un doublon ou d'une pièce du même tiers, dont la disparition ne refuse pas le
+	 * geste. La page qui corrige le justificatif dit elle-même qu'il n'existe plus.
+	 */
 	public static function update(Proof $e, array $properties): void {
 
 		// « Enregistrer » sans rien remplir, sur un justificatif qui n'a qu'une valeur vide, ne construit rien
@@ -2375,27 +2412,31 @@ class ProofLib extends ProofCrud {
 
 		$properties = array_values(array_unique(array_merge($properties, self::prepareNature($e, $properties))));
 
-		// Un relevé bancaire, lu ou corrigé à la main, part dans les imports de la banque par la file, une fois la
-		// nature écrite (`BankStatementLib::send()`)
-		if(in_array('nature', $properties) and $e['nature'] === Proof::BANK_STATEMENT) {
-			BankStatementLib::push($e);
-		}
-
 		$isMatched = (array_intersect($properties, MatchLib::PROPERTIES) !== []);
 		// Le dossier ferme aussi les échéances qui restent à un échéancier rattaché (`SuggestionLib::isCandidate()`)
 		$isSuggested = (array_intersect($properties, SuggestionLib::PROPERTIES) !== [] or in_array('folder', $properties));
 		$isLinked = in_array('invoicing', $properties);
+		$isFiled = (in_array('customFolder', $properties) and $e['customFolder']->notEmpty());
 
-		if($isMatched === FALSE and $isSuggested === FALSE and $isLinked === FALSE) {
+		if($isMatched === FALSE and $isSuggested === FALSE and $isLinked === FALSE and $isFiled === FALSE) {
 			parent::update($e, $properties);
 			return;
 		}
 
 		Proof::model()->beginTransaction();
 
+			if($isFiled and self::lockCustomFolder($e) === FALSE) {
+				Proof::model()->commit();
+				Proof::fail('folder.customFolderUnknown');
+				return;
+			}
+
 			if($isMatched) {
 
-				MatchLib::prepare($e, $properties);
+				if(MatchLib::prepare($e, $properties) === FALSE) {
+					Proof::model()->commit();
+					return;
+				}
 
 				$properties[] = 'duplicateOf';
 				$properties[] = 'invoicing';
@@ -2418,6 +2459,14 @@ class ProofLib extends ProofCrud {
 
 			parent::update($e, $properties);
 
+			// Une suppression en cours fait attendre l'`UPDATE`, qui ne trouve alors plus la ligne, quand les lectures de
+			// cette transaction la voient encore : la suite proposerait un justificatif supprimé. Des valeurs inchangées
+			// ne touchent aucune ligne non plus, le verrou les distingue
+			if(self::getAffected() === 0 and Proof::model()->lockForUpdate($e) === FALSE) {
+				Proof::model()->commit();
+				return;
+			}
+
 			if(in_array('number', $properties) and $e['number'] !== NULL) {
 				WritingLib::updateMissingDocumentByProof($e);
 			}
@@ -2433,6 +2482,12 @@ class ProofLib extends ProofCrud {
 			}
 
 		Proof::model()->commit();
+
+		// Un relevé bancaire, lu ou corrigé à la main, part dans les imports de la banque par la file, une fois la
+		// nature écrite (`BankStatementLib::send()`)
+		if(in_array('nature', $properties) and $e['nature'] === Proof::BANK_STATEMENT) {
+			BankStatementLib::push($e);
+		}
 
 	}
 
@@ -2483,6 +2538,18 @@ class ProofLib extends ProofCrud {
 	}
 
 	/**
+	 * Le dossier libre où l'on range ou dépose `$e`, relu sous verrou dans la transaction qui écrit : `build()` l'a
+	 * trouvé avant elle (étape `customFolderUnknown`), et une suppression validée entre-temps laisserait le
+	 * justificatif dans un dossier disparu. Le dossier passe avant le justificatif, dans l'ordre de
+	 * `FolderLib::delete()`. Rend FALSE quand le dossier n'existe plus.
+	 */
+	private static function lockCustomFolder(Proof $e): bool {
+
+		return Folder::model()->reloadForUpdate($e['customFolder'], ['name']);
+
+	}
+
+	/**
 	 * Les justificatifs d'un dossier libre qu'on supprime reviennent hors dossier, corbeille comprise
 	 * (DL-6). Écriture de masse plutôt qu'`update()` ligne à ligne : un dossier libre est un classement,
 	 * qui ne change ni l'état de traitement ni ce qui se propose (DL-4), et rien n'est à recalculer.
@@ -2517,7 +2584,8 @@ class ProofLib extends ProofCrud {
 	 * Le tiers retenu à la main pour un autre justificatif au même nom lu, proposé sans être posé (D6). Le
 	 * SIREN prime sur le nom : un justificatif dont le SIREN est sûr et qui a déjà son tiers ne se voit rien
 	 * proposer, ce tiers venant du SIREN ou de rien de moins sûr que le nom. Un tiers d'un autre SIREN
-	 * n'est jamais proposé (D4) : ce n'est pas l'émetteur.
+	 * n'est jamais proposé (D4) : ce n'est pas l'émetteur. Le SIREN de la structure vaut non lu
+	 * (`MatchLib::getSirenOfThirdParty()`).
 	 *
 	 * Sans tiers, le seul tiers de la structure qui porte le SIREN sûr est proposé d'abord, comme
 	 * « Corriger le justificatif » le propose sous le SIREN (`proof:querySiren`) : un SIREN saisi depuis
@@ -2529,13 +2597,9 @@ class ProofLib extends ProofCrud {
 
 		$eProof->expects(['thirdPartyName', 'thirdPartyNameDoubtful', 'siren', 'vatNumber', 'thirdParty', 'edited']);
 
-		$siren = $eProof->getSiren();
+		$siren = MatchLib::getSirenOfThirdParty($eProof, \structure\Structure::getConnected());
 
-		if(
-			$siren !== NULL and
-			$eProof['thirdParty']->empty() and
-			MatchLib::isSirenOfStructure($siren, \structure\Structure::getConnected()) === FALSE
-		) {
+		if($siren !== NULL and $eProof['thirdParty']->empty()) {
 
 			$cThirdParty = \thirdParty\ThirdPartyLib::getBySiren($siren);
 
@@ -2610,6 +2674,9 @@ class ProofLib extends ProofCrud {
 	 * autre que celui du tiers l'écarte (D4). Ces justificatifs ne sont pas corrigés à la main, et une relecture
 	 * les reprend comme toute reconnaissance ; un tiers retiré à la main ne se repose pas. Le tiers s'écrit par
 	 * `update()`, qui relance les propositions comme à la lecture. Rend le nombre de justificatifs complétés.
+	 *
+	 * Au SIREN de la structure, que « Retenir » tient pour non lu, un justificatif est écarté aussi quand le tiers a son
+	 * propre SIREN : le nom lu peut être celui de la structure, et rien ne montre la pose.
 	 */
 	public static function propagateThirdParty(Proof $e): int {
 
@@ -2677,14 +2744,17 @@ class ProofLib extends ProofCrud {
 	 * il se redemande ici pour un annuaire resté muet à la lecture, ou un justificatif lu avant. S'il ne
 	 * répond pas, le nom lu reste, et à défaut le nom lu que rien n'a confirmé (décidé le 2026-11-13) :
 	 * il ne pose rien, le formulaire le montre à l'utilisateur, qui le corrige avant de créer le tiers.
-	 * Aucun nom lu ne fait une raison sociale. `$request` remplace l'appel dans les tests.
+	 * Aucun nom lu ne fait une raison sociale. Le SIREN et le numéro de TVA de la structure ne préremplissent
+	 * rien, et l'annuaire n'est pas interrogé sur ce SIREN (`MatchLib::getSirenOfThirdParty()`). `$request`
+	 * remplace l'appel dans les tests.
 	 */
 	public static function fillThirdParty(Proof $eProof, \thirdParty\ThirdParty $eThirdParty, ?\Closure $request = NULL): void {
 
 		$eProof->expects(['thirdPartyName', 'thirdPartyNameDoubtful', 'siren', 'vatNumber']);
 		$eThirdParty->expects(['name']);
 
-		$siren = $eProof->getSiren();
+		$eStructure = \structure\Structure::getConnected();
+		$siren = MatchLib::getSirenOfThirdParty($eProof, $eStructure);
 
 		$nameOfficial = ($eThirdParty['name'] === NULL and $siren !== NULL) ?
 			\structure\StructureLib::getSirenName($siren, $request) :
@@ -2698,7 +2768,7 @@ class ProofLib extends ProofCrud {
 		}
 
 		$eThirdParty['siren'] = $siren;
-		$eThirdParty['vatNumber'] = $eProof['vatNumber'];
+		$eThirdParty['vatNumber'] = MatchLib::getVatNumberOfThirdParty($eProof, $eStructure);
 
 	}
 
@@ -2709,13 +2779,14 @@ class ProofLib extends ProofCrud {
 	 * « Créer le tiers », dont le formulaire porte déjà le SIREN, que l'utilisateur a pu vider (arbitrages
 	 * du 06/11). Un tiers qui porte un SIREN ou un SIRET ne change pas, le choix ne vaut alors que pour ce
 	 * justificatif. Un SIREN déjà porté par un autre tiers ne se pose pas non plus : deux tiers du même
-	 * SIREN ne se départagent que par le nom.
+	 * SIREN ne se départagent que par le nom. Celui de la structure non plus : les vraies pièces du tiers le
+	 * contrediraient ensuite.
 	 */
 	public static function setThirdPartySiren(Proof $e): void {
 
 		$e->expects(['thirdParty', 'edited', 'siren', 'vatNumber']);
 
-		$siren = $e->getSiren();
+		$siren = MatchLib::getSirenOfThirdParty($e, \structure\Structure::getConnected());
 
 		if(
 			$siren === NULL or
@@ -2958,6 +3029,10 @@ class ProofLib extends ProofCrud {
 				->whereId($e)
 				->getForUpdate();
 
+			if($eProofLocked->empty()) {
+				return [];
+			}
+
 			foreach($propertiesRead as $property) {
 				$e[$property] = $eProofLocked[$property];
 			}
@@ -3007,12 +3082,22 @@ class ProofLib extends ProofCrud {
 
 		Proof::model()->beginTransaction();
 
+			if(Proof::model()->lockForUpdate($e) === FALSE) {
+				Proof::model()->commit();
+				throw new \FailAction('proof\File::proof.deleted');
+			}
+
 			self::update($e, ['status', 'deletedAt']);
 
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_PROOF_UNTRASH, $e);
 
 			if($e['reading'] === Proof::READING) {
 				ReadLib::push($e);
+			}
+
+			// Mis à la corbeille avant le passage de la file, le relevé n'y a pas été jugé (`BankStatementLib::send()`)
+			if($e->isBankStatement()) {
+				BankStatementLib::push($e);
 			}
 
 		Proof::model()->commit();
@@ -3111,7 +3196,9 @@ class ProofLib extends ProofCrud {
 
 	/**
 	 * Le fichier choisi en saisissant une écriture (`journal/operation`), déposé et rattaché à son groupe
-	 * dans la transaction de la page. Il n'est pas lu : la pièce est jointe, elle ne remplit rien.
+	 * dans la transaction de la page. Il part à la lecture comme tout dépôt (décidé le 2026-12-19) : la lecture
+	 * remplit le justificatif, et seulement la pièce vide des écritures de son groupe
+	 * (`WritingLib::updateMissingDocumentByProof()`), jamais leurs montants ni leurs comptes.
 	 * Les deux refus viennent avant la création, donc avant tout envoi au stockage. Un groupe n'en
 	 * reçoit qu'un : l'écran n'offre le geste qu'à un groupe sans justificatif, ou en retirant le seul
 	 * qu'il porte (`deleteByOperation()`), et un envoi qui l'ignore ne passe pas.
@@ -3135,7 +3222,7 @@ class ProofLib extends ProofCrud {
 			return;
 		}
 
-		self::create($e, $eFile, read: FALSE);
+		self::create($e, $eFile);
 
 		$fw = new \FailWatch();
 
@@ -3204,10 +3291,7 @@ class ProofLib extends ProofCrud {
 			->get();
 
 		if($eProofDuplicate->notEmpty() and $eProofDuplicate['duplicateOf']->notEmpty()) {
-			Proof::model()
-				->select(['id'])
-				->whereId($eProofDuplicate['duplicateOf'])
-				->getForUpdate();
+			Proof::model()->lockForUpdate($eProofDuplicate['duplicateOf']);
 		}
 
 		$eProofLocked = Proof::model()
@@ -3265,12 +3349,20 @@ class ProofLib extends ProofCrud {
 	/**
 	 * Efface les fichiers présents et garde le justificatif, son lien et ce qu'on en sait (D2). Un
 	 * justificatif dont une page a été rendue est encore marqué effacé : ses autres pages manquent.
+	 *
+	 * `$stored` : appelé par la passe d'effacement, le justificatif n'est effacé que si sa conservation est encore
+	 * échue (`isStoredForUpdate()`). Rend FALSE quand il est gardé.
 	 */
-	public static function erase(Proof $e): void {
+	public static function erase(Proof $e, bool $stored = FALSE): bool {
 
 		$e->expects(['id']);
 
 		Proof::model()->beginTransaction();
+
+			if($stored and self::isStoredForUpdate($e) === FALSE) {
+				Proof::model()->commit();
+				return FALSE;
+			}
 
 			FileLib::eraseByProof($e);
 
@@ -3285,6 +3377,47 @@ class ProofLib extends ProofCrud {
 		Proof::model()->commit();
 
 		\media\ProofFileLib::deleteFiles();
+
+		return TRUE;
+
+	}
+
+	/**
+	 * La règle d'`applyStored()`, relue sous verrou dans la transaction qui efface : `eraseExpired()` a lu sa liste
+	 * avant elle, et un rangement dans un dossier fixe, un document joint à une immobilisation, une cession annulée ou
+	 * une conservation allongée (`extendStorage()`) validés depuis retiennent encore le justificatif. Le passage à
+	 * Pilotage lui-même ne se relit qu'en tête de passe (`hasLongStorage()`). Le justificatif se verrouille avant ses
+	 * liens, comme dans `lockForDelete()`, puis les immobilisations jointes ; la règle se relit ensuite par une lecture
+	 * simple, dont l'instantané se prend après ces verrous et voit ce que les gestes attendus ont validé.
+	 */
+	private static function isStoredForUpdate(Proof $e): bool {
+
+		if(Proof::model()->reloadForUpdate($e, ['status']) === FALSE) {
+			return FALSE;
+		}
+
+		$cAsset = Asset::model()
+			->select('asset')
+			->whereProof($e)
+			->option('for-update')
+			->getColumn('asset');
+
+		if($cAsset->notEmpty()) {
+			\asset\Asset::model()
+				->select('id')
+				->whereId('IN', $cAsset)
+				->option('for-update')
+				->getCollection();
+		}
+
+		Operation::model()
+			->whereProof($e)
+			->option('for-update')
+			->count();
+
+		return self::applyStored(Proof::model())
+			->whereId($e)
+			->exists();
 
 	}
 
@@ -3304,11 +3437,17 @@ class ProofLib extends ProofCrud {
 
 		$cProof = self::applyStored(Proof::model()->select(['id', 'name', 'fileName']))->getCollection();
 
+		$erased = 0;
+
 		foreach($cProof as $eProof) {
-			self::erase($eProof);
+
+			if(self::erase($eProof, stored: TRUE)) {
+				$erased++;
+			}
+
 		}
 
-		return $cProof->count();
+		return $erased;
 
 	}
 
@@ -3359,11 +3498,20 @@ class ProofLib extends ProofCrud {
 			}
 
 			self::update($eProof, $properties->getBuilt());
-			$updated[] = $eProof['id'];
+
+			// Le dossier supprimé depuis `build()` se refuse sous verrou (`lockCustomFolder()`)
+			if($fw->ok()) {
+				$updated[] = $eProof['id'];
+			}
 
 		}
 
-		return $updated;
+		if($updated === []) {
+			return [];
+		}
+
+		// Un justificatif supprimé pendant le rangement n'a rien reçu, et `update()` ne le dit pas
+		return array_values(array_intersect($updated, Proof::model()->whereId('IN', $updated)->getColumn('id')));
 
 	}
 

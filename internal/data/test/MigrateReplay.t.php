@@ -10,7 +10,7 @@ namespace data;
  * 1540 avaient joué un do154 qui n'était plus celui de l'amont (conseil des gardiens
  * du 2026-10-05, migrations numérotées sans collision, pièce 2).
  *
- * Le test porte sur le recul, qui est tout ce que le rejeu ajoute : le reste est `live()`, que
+ * Le test porte sur le recul et sur le verrou, qui sont tout ce que le rejeu ajoute : le reste est `live()`, que
  * `MigrationIdempotent` éprouve. Les structures sont posées par le modèle, comme dans
  * `MigrateTransaction` et pour la même raison : `StructureLib::create()` émet un `CREATE DATABASE`,
  * un DDL qui validerait la transaction du test et laisserait les structures en base. `build()` ne
@@ -18,7 +18,7 @@ namespace data;
  *
  * Lancement : dev/test package=data file=MigrateReplay
  */
-class MigrateReplayTest extends \account\AccountingTest {
+class MigrateReplayTest extends \dev\TransactionTest {
 
 	public function testRewindsOnlyTheDatabasesPastTheNumber(): void {
 
@@ -55,6 +55,47 @@ class MigrateReplayTest extends \account\AccountingTest {
 
 		}
 
+	}
+
+	/**
+	 * Le rejeu attend la fin des passes en cours : tenu par celle que ce cas pose, il sort en 2 en la nommant. Le
+	 * numéro 0 est refusé, mais après le verrou seulement : s'il manque, la base reste hors de cause.
+	 */
+	public function testReplayWaitsForTheRunningPass(): void {
+
+		$directory = sys_get_temp_dir().'/otf-migrate-replay-'.getmypid();
+		$token = $directory.'/otf-dev-test/'.getmypid().'.json';
+
+		mkdir(dirname($token), 0777, TRUE);
+		file_put_contents($token, json_encode([
+			'pid' => getmypid(),
+			'kind' => \dev\TestLockLib::TEST,
+			'label' => 'passe-du-test-de-rejeu',
+			'waiting' => FALSE,
+			'start' => \Clock::datetime(),
+			'cwd' => getcwd(),
+		]));
+
+		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, 'data/migrate', 'replay=0', 'timeout=0'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, LIME_DIRECTORY, ['TMPDIR' => $directory] + getenv());
+
+		$output = stream_get_contents($pipes[1]);
+		fclose($pipes[1]);
+		$code = proc_close($process);
+
+		// Le chargeur du cadriciel pose aussi un fichier dans le dossier temporaire
+		array_map(unlink(...), [...glob($directory.'/otf-dev-test/*'), ...array_filter(glob($directory.'/*'), is_file(...))]);
+		rmdir($directory.'/otf-dev-test');
+		rmdir($directory);
+
+		$this->assertEquals(2, $code, 'le rejeu attend la passe en cours : '.$output);
+		$this->assertTrue(str_contains($output, 'passe-du-test-de-rejeu'), 'il la nomme : '.$output);
+
+	}
+
+	// Les structures du cas vivent dans la base commune. Le décor comptable, qui n'y sert pas, ferait attendre les
+	// lignes de la structure 7 que chaque test comptable verrouille.
+	protected function getTransactionModel(): \ModuleModel {
+		return \structure\Structure::model();
 	}
 
 	private function createStructure(int $version): \structure\Structure {

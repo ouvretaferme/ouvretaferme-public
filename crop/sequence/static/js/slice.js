@@ -40,6 +40,8 @@ document.delegateEventListener('click', '[data-action="slice-remove"]', function
 
 	this.parentElement.remove();
 
+	Slice.fillAlone(wrapper);
+
 	Slice.updateSum(wrapper);
 
 });
@@ -195,6 +197,7 @@ class Slice {
 
 		const wrapper = qs(id);
 
+		const currentUnit = this.getUnit(wrapper);
 		const currentLimit = this.getLimit(wrapper);
 		const currentVarieties = this.getVarietiesParts(wrapper);
 
@@ -225,10 +228,25 @@ class Slice {
 			this.getVarietiesParts(wrapper)
 		);
 
+		// Rechoisir l'unité en place ne retouche pas une part déjà posée
+		if(newUnit !== currentUnit) {
+			this.fillAlone(wrapper);
+		}
+
 		this.updateSum(wrapper);
 
 		target.parentElement.qs('.dropdown-item.selected', node => node.classList.remove('selected'));
 		target.classList.add('selected');
+
+	}
+
+	// Une variété seule en % n'a pas de total à l'écran (slice.css) : elle prend toute la culture au retrait
+	// d'une ligne ou au retour en %, sans quoi une part laissée à 0 ne serait signalée qu'à l'enregistrement
+	static fillAlone(wrapper) {
+
+		if(this.getUnit(wrapper) === 'percent' && this.getVarietiesParts(wrapper).length === 1) {
+			this.divide(wrapper);
+		}
 
 	}
 
@@ -259,7 +277,7 @@ class Slice {
 
 		const sum = this.calculateSum(wrapper);
 
-		limit.qs('.slice-item-sum').innerHTML = sum;
+		limit.qs('.slice-item-sum').innerHTML = String(sum).replace('.', ',');
 
 		// Excès de répartition
 		let newColor = null;
@@ -349,20 +367,21 @@ class Slice {
 			}
 		});
 
-		return sum;
+		// Une somme de nombres à virgule laisse un résidu : 33.4 + 33.3 + 33.3 fait 99.99999999999999
+		return Math.round(sum * 100) / 100;
 
 	}
 
 	// Mise à jour des valeurs par défaut quand on passe d'une unité à une autre
 	static convertSum(wrapper, currentLimit, currentVarieties, newLimit, newVarieties) {
 
-		const newSum = parseFloat(newLimit.qs('.slice-item-sum').innerHTML);
+		const newSum = parseFloat(newLimit.qs('.slice-item-sum').innerHTML.replace(',', '.'));
 
 		if(newSum > 0) {
 			return;
 		}
 
-		const currentSum = parseFloat(currentLimit.qs('.slice-item-sum').innerHTML);
+		const currentSum = parseFloat(currentLimit.qs('.slice-item-sum').innerHTML.replace(',', '.'));
 
 		if(currentSum === 0) {
 			return;

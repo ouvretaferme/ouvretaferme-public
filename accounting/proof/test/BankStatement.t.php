@@ -11,12 +11,13 @@ namespace proof;
  *   la lecture ;
  * - un refus de l'import au dépôt reste lisible sur le justificatif ;
  * - parti, il sort de « Nouveaux » pour « Relevés » ; il ne se propose jamais au rapprochement et n'écrit rien ;
+ * - un import que la banque refuse ou laisse en erreur après la lecture le rend à « Nouveaux » (lot releve-refuse) ;
  * - l'écriture de la nature pousse l'envoi dans la file.
  *
  * Les comptes bancaires de la structure du décor se désactivent dans la transaction de chaque cas : le choix du
  * compte se lit sur les seuls comptes que le cas crée. Aucune lecture de relevé ne part : la file est jetée, et
- * l'import naît en lecture ou interrompu selon la lecture de l'installation, ce qui ne change rien à ce que le
- * justificatif garde. Le régime de la structure n'y joue pas : rien ne s'écrit au journal.
+ * une lecture déclarée par le décor, qui ne lit jamais rien, fait naître l'import en lecture sur toute installation,
+ * qu'elle déclare une lecture ou non. Le régime de la structure n'y joue pas : rien ne s'écrit au journal.
  *
  * Lancement : dev/test package=proof file=BankStatement
  */
@@ -40,6 +41,10 @@ class BankStatementTest extends ProofFixtureTest {
 
 		\queue\QueueLib::setDiscard(TRUE);
 
+		// Sans lecture sur l'installation, l'import naîtrait refusé (`ImportLib::importStatement()`) et le relevé ne
+		// serait jamais parti. Celle du décor n'est jamais appelée : aucun cas ne joue de tâche de la file
+		new \ReflectionProperty(\bank\ReaderLib::class, 'reader')->setValue(NULL, array_fill_keys(\bank\ReaderLib::OPERATIONS, fn() => throw new \Exception('The reading of the decor is never called')));
+
 		// Hors de `build()`, qui ne connaît pas de geste qui désactive tous les comptes : le cas ne lit que ses comptes
 		\bank\BankAccount::model()
 			->whereStatus(\bank\BankAccount::ACTIVE)
@@ -50,6 +55,8 @@ class BankStatementTest extends ProofFixtureTest {
 	public function tearDown(): void {
 
 		\queue\QueueLib::setDiscard(FALSE);
+
+		new \ReflectionProperty(\bank\ReaderLib::class, 'reader')->setValue(NULL, NULL);
 
 		foreach($this->hashes as $hash) {
 			\media\MediaSetting::$mediaDriver->delete('bank-statement/'.$hash.'.'.\media\MediaUi::getExtension($hash));
@@ -143,6 +150,7 @@ class BankStatementTest extends ProofFixtureTest {
 		$this->assertFalse(ProofLib::applyTab(new ProofModel(), 'attached')->whereId($eProof)->exists(), 'pas dans « Rapprochés »');
 		$this->assertEquals('statements', ProofLib::getTab($eProof), 'sa fiche le range dans « Relevés »');
 		$this->assertFalse(Proof::model()->select(['isAttached' => ProofLib::getAttachedOrAssetSql()])->whereId($eProof)->get()['isAttached'], 'il ne compte pas parmi les rattachés de la couverture et du dépôt');
+		$this->assertTrue(ProofLib::getById($eProof['id'], Proof::getDepositSelection())['isStatement'], '« Mes dépôts » le dit importé');
 
 		$counts = ProofLib::countByTab(ProofLib::getSearch(''));
 		$this->assertEquals(ProofLib::applyTab(new ProofModel(), 'todo')->count(), $counts['todo'], 'le compte de « Nouveaux » suit l\'onglet');
@@ -311,11 +319,6 @@ class BankStatementTest extends ProofFixtureTest {
 
 		$this->assertFalse($refused instanceof \ReloadAction, 'le rôle limité ne choisit pas le compte');
 
-		// Un refus de la page peut annuler la transaction du test : le cas s'arrête là
-		if($this->assertDecorPresent($this->getTransactionModel()->pdo()->inTransaction(), 'la transaction du test, que le refus de la page laisse ouverte') === FALSE) {
-			return;
-		}
-
 		$this->assertTrue($this->reload($eProof)['bankImport']->empty(), 'rien n\'est parti');
 
 		$this->connectAs(\structure\Role::FULL);
@@ -381,6 +384,8 @@ class BankStatementTest extends ProofFixtureTest {
 
 		$this->assertFalse(BankStatementLib::isSent($eProof), 'refusé, il n\'est plus parti');
 
+		$this->assertReturnedToTodo($eProof, 'refusé');
+
 		$eBankAccountOther = $this->createAccount(NULL);
 
 		BankStatementLib::send($this->eStructure, $eProof, $eBankAccountOther);
@@ -389,6 +394,51 @@ class BankStatementTest extends ProofFixtureTest {
 
 		$this->assertFalse($eProof['bankImport']->is($eImport), 'un autre import');
 		$this->assertTrue($this->readImport($eProof)['account']->is($eBankAccountOther), 'sur le compte choisi');
+		$this->assertEquals('statements', ProofLib::getTab($eProof), 'reparti, il revient dans « Relevés »');
+
+	}
+
+	/** Un import que la banque laisse en erreur après la lecture rend aussi le relevé aux nouveaux. */
+	public function testAnImportInErrorReturnsTheStatementToTodo(): void {
+
+		$this->createAccount(NULL);
+
+		$eProof = $this->createStatement();
+		BankStatementLib::send($this->eStructure, $eProof);
+
+		$eProof = $this->reload($eProof);
+		$eImport = $this->readImport($eProof);
+
+		$this->assertEquals('statements', ProofLib::getTab($eProof), 'contrôle du décor : parti, le relevé est dans « Relevés »');
+
+		// Hors de `build()` : l'erreur vient de la lecture du relevé par la banque, que le cas ne joue pas
+		\bank\Import::model()->update($eImport, ['status' => \bank\Import::ERROR]);
+
+		$this->assertFalse(BankStatementLib::isSent($eProof), 'en erreur, il n\'est plus parti');
+
+		$this->assertReturnedToTodo($eProof, 'en erreur');
+
+	}
+
+	/**
+	 * Un relevé dont l'import n'est plus parti se range comme celui qui attend le choix du compte : dans « Nouveaux »,
+	 * compté avec eux, nouveau dans « Mes dépôts », la règle de `BankStatementLib::isSent()`.
+	 */
+	private function assertReturnedToTodo(Proof $eProof, string $why): void {
+
+		$eProof = $this->reload($eProof);
+
+		$this->assertTrue($eProof['bankImport']->notEmpty(), 'contrôle du décor : l\'import reste posé sur le justificatif');
+		$this->assertTrue($eProof->isTodo(), $why.', il est de nouveau à traiter');
+		$this->assertEquals('todo', ProofLib::getTab($eProof), $why.', sa fiche le range dans « Nouveaux »');
+		$this->assertTrue(ProofLib::applyTab(new ProofModel(), 'todo')->whereId($eProof)->exists(), $why.', la liste « Nouveaux » le montre');
+		$this->assertFalse(ProofLib::applyTab(new ProofModel(), 'statements')->whereId($eProof)->exists(), $why.', il quitte « Relevés »');
+
+		$counts = ProofLib::countByTab(ProofLib::getSearch(''));
+		$this->assertEquals(ProofLib::applyTab(new ProofModel(), 'todo')->count(), $counts['todo'], $why.', le compte de « Nouveaux » suit l\'onglet');
+		$this->assertEquals(ProofLib::applyTab(new ProofModel(), 'statements')->count(), $counts['statements'], $why.', le compte de « Relevés » suit l\'onglet');
+
+		$this->assertFalse(ProofLib::getById($eProof['id'], Proof::getDepositSelection())['isStatement'], $why.', « Mes dépôts » ne le dit plus importé');
 
 	}
 

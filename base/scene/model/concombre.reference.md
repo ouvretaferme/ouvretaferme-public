@@ -43,3 +43,10 @@ Plant adulte en pleine saison (mi-juillet à septembre), au potager, palissé su
 - Chambre d'agriculture de Martinique, FIT concombre 2014 : grillage de 1,20 m en palissage ([lien](https://martinique.chambre-agriculture.fr/fileadmin/user_upload/National/FAL_commun/publications/Outre-Mer/FIT_Concombre_2014.pdf)).
 - Homestead and Chill, palissage : lianes de 1,2 à 1,8 m, support de 1,5 à 1,8 m, vrilles qui s'accrochent seules ([lien](https://homesteadandchill.com/grow-trellis-cucumber-plants/)).
 - Recoupement : un limbe de 13 cm sur 1,3 m de haut, à une quarantaine de feuilles sur deux faces d'un filet de 0,45 × 1,2 m, couvre à peu près la moitié de chaque face, ce qui tient avec un mur où les mailles se voient par endroits.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des étoiles collées sur un plan.
+- Trait retenu : deux rideaux de feuilles en cœur anguleux, pendues la pointe en bas, qui se recouvrent, sur deux tiges qui montent au filet ; des fleurs jaunes tournées vers le dehors.
+- Couleurs : inchangées.
+- Triangles 284 avant, 275 après, maximum 426.
+- Source : cette fiche, aucune photo mesurée.

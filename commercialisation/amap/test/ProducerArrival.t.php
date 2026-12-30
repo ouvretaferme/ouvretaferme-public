@@ -140,6 +140,7 @@ class ProducerArrivalTest extends DistributionFixtureTest {
 			'producerType' => NULL,
 			'inviteKey' => $key,
 			'aidQuery' => NULL,
+			'eStructureNetwork' => new \structure\Structure(),
 			'firstName' => NULL
 		]);
 

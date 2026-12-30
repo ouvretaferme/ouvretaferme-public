@@ -29,7 +29,7 @@ class RoutineUi {
 				'nameInField' => FALSE,
 				'pageTitle' => fn(\structure\Structure $eStructure) => s("Les intrants de {value}", $eStructure['name']),
 				'title' => s("Intrants"),
-				'nothing' => s("Vous n'avez pas encore ajouté d'intrant à votre ferme. Ajouter votre gamme d'intrants peut être très utile pour que {siteName} puisse vous indiquer les quantités à épandre sur vos planches !"),
+				'nothing' => s("Vous n'avez pas encore ajouté d'intrant."),
 				'createButton' => s("Nouvel intrant"),
 				'createTitle' => s("Ajouter un nouvel intrant"),
 				'updateTitle' => s("Modifier l'intrant"),
@@ -39,33 +39,33 @@ class RoutineUi {
 				'dropdownEnable' => s("Réutiliser l'intrant"),
 				'dropdownDelete' => s("Supprimer l'intrant"),
 				'convertButton' => s("C'est un intrant"),
-				'tabActive' => s("Intrant utilisés"),
-				'tabInactive' => s("Intrant inutilisés"),
+				'tabActive' => s("Intrants utilisés"),
+				'tabInactive' => s("Intrants inutilisés"),
 				'empty' => s("Vous n'avez pas encore ajouté d'intrant."),
 			],
 			'phyto' => [
-				'name' => s("Produit de traitement"),
+				'name' => s("Produit phytosanitaire"),
 				'label' => NULL,
 				'summary' => fn(Tool $eTool) => encode($eTool['routineValue']['functions'] ?? ''),
 				'list' => fn(\Collection $cTool) => new RoutineUi()->getListPhyto($cTool),
 				'field' => fn($form, Tool $eTool) => new RoutineUi()->getFieldPhyto($form, $eTool),
 				'nameField' => s("Nom du produit"),
 				'nameInField' => TRUE, // Le nom vient du catalogue, ou se saisit à côté de lui
-				'pageTitle' => fn(\structure\Structure $eStructure) => s("Les produits de traitement de {value}", $eStructure['name']),
+				'pageTitle' => fn(\structure\Structure $eStructure) => s("Produits phytosanitaires · {value}", $eStructure['name']),
 				'title' => s("Produits de traitement"),
-				'nothing' => s("Vous n'avez pas encore ajouté de produit de traitement. Chaque produit a sa dose par défaut, et les traitements notés avec lui entrent au registre phytosanitaire avec la quantité à préparer."),
+				'nothing' => s("Vous n'utilisez pas encore de produit phytosanitaire dans votre ferme."),
 				'createButton' => s("Nouveau produit"),
-				'createTitle' => s("Ajouter un produit de traitement"),
-				'updateTitle' => s("Modifier le produit de traitement"),
-				'deleteConfirm' => s("Supprimer ce produit de traitement ?"),
+				'createTitle' => s("Ajouter un produit phytosanitaire"),
+				'updateTitle' => s("Modifier le produit phytosanitaire"),
+				'deleteConfirm' => s("Supprimer ce produit phytosanitaire ?"),
 				'dropdownUpdate' => s("Modifier le produit"),
 				'dropdownDisable' => s("Ne plus utiliser le produit"),
 				'dropdownEnable' => s("Réutiliser le produit"),
 				'dropdownDelete' => s("Supprimer le produit"),
-				'convertButton' => s("C'est un produit de traitement"),
+				'convertButton' => s("C'est un produit phytosanitaire"),
 				'tabActive' => s("Produits utilisés"),
 				'tabInactive' => s("Produits inutilisés"),
-				'empty' => s("Vous n'avez pas encore ajouté de produit de traitement."),
+				'empty' => s("Vous n'utilisez plus aucun produit phytosanitaire."),
 			],
 			'sprayer' => [
 				'name' => s("Pulvérisateur"),
@@ -223,11 +223,11 @@ class RoutineUi {
 		if($eTool['phytoReprise']) {
 			$h = '<div id="tool-phyto" data-structure="'.$eTool['structure']['id'].'" data-tool="'.$eTool['id'].'">';
 			if($eTool['phytoTasks'] > 0 and $eTool['phytoTasksKept'] > 0) {
-				$h .= '<p>'.p("{value} traitement recevra ce produit.", "{value} traitements recevront ce produit.", $eTool['phytoTasks']).' '.p("{value} autre intervention le gardera dans son matériel.", "{value} autres interventions le garderont dans leur matériel.", $eTool['phytoTasksKept']).'</p>';
+				$h .= '<p>'.p("{value} traitement recevra ce produit.", "{value} traitements recevront ce produit.", $eTool['phytoTasks']).' '.p("Ce produit restera dans le matériel de {value} autre intervention.", "Ce produit restera dans le matériel de {value} autres interventions.", $eTool['phytoTasksKept']).'</p>';
 			} else if($eTool['phytoTasks'] > 0) {
 				$h .= '<p>'.p("{value} traitement recevra ce produit.", "{value} traitements recevront ce produit.", $eTool['phytoTasks']).'</p>';
 			} else if($eTool['phytoTasksKept'] > 0) {
-				$h .= '<p>'.p("{value} intervention gardera ce produit dans son matériel.", "{value} interventions garderont ce produit dans leur matériel.", $eTool['phytoTasksKept']).'</p>';
+				$h .= '<p>'.p("Ce produit restera dans le matériel de {value} intervention.", "Ce produit restera dans le matériel de {value} interventions.", $eTool['phytoTasksKept']).'</p>';
 			}
 		} else {
 			$h = '<div id="tool-phyto" data-structure="'.$eTool['structure']['id'].'">';
@@ -297,7 +297,7 @@ class RoutineUi {
 		$h .= $form->group(
 			s("Dose par défaut").\util\FormUi::asterisk(),
 			$form->inputGroup(
-				$form->number('routineValue[dose]', $value['dose'] ?? '', ['min' => 0.001, 'step' => 0.001]).
+				$form->number('routineValue[dose]', $value['dose'] ?? '', ['min' => 0.001, 'step' => 0.0001]).
 				$form->select('routineValue[unit]', $units, $value['unit'] ?? RoutineLib::PHYTO_UNITS[0], ['required' => TRUE]),
 				['class' => 'routine-phyto-dose']
 			),
@@ -439,17 +439,19 @@ class RoutineUi {
 	 * `util-table-group-sub`) : une bande et un filet par culture, que l'alternance des lignes ne coupe pas.
 	 * `$cPhytoUsageOther`, quand la fiche cherche une espèce, porte les autres cultures, sous « Aussi sur ».
 	 * `$znt` et `$applications` à FALSE taisent les zones non traitées et les applications des lignes,
-	 * que la fiche dit une fois en tête quand tous les usages fixent les mêmes.
+	 * que la fiche dit une fois en tête quand tous les usages fixent les mêmes. Sous 768 px, chaque usage se lit en rang,
+	 * comme dans la liste des produits (`toolbox\CatalogUi::getProducts()`) : la culture au-dessus de sa cible, la dose et
+	 * le délai à côté, sous leurs intitulés, que la tête garde une fois.
 	 */
 	public function getPhytoUsages(\Collection $cPhytoUsage, bool $plants = FALSE, \Collection $cPhytoUsageOther = new \Collection(), bool $znt = TRUE, bool $applications = TRUE): string {
 
-		$h = '<div class="util-table util-table-even routine-phyto-usages">';
+		$h = '<div class="util-table util-table-stack util-table-stack-headed util-list-cards routine-phyto-usages">';
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Culture").'</div>';
-				$h .= '<div>'.s("Contre").'</div>';
-				$h .= '<div class="text-end">'.s("Dose").'</div>';
-				$h .= '<div class="text-end">'.s("Avant récolte").'</div>';
+			$h .= '<div class="util-table-head routine-phyto-usages-head">';
+				$h .= '<div class="util-table-stack-headed-subject routine-phyto-usages-crop">'.s("Culture").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Contre").'</div>';
+				$h .= '<div class="text-end routine-phyto-usages-dose">'.s("Dose").'</div>';
+				$h .= '<div class="text-end routine-phyto-usages-delay">'.s("Avant récolte").'</div>';
 			$h .= '</div>';
 
 			$h .= $this->getPhytoUsageRows($cPhytoUsage, $plants, $znt, $applications);
@@ -499,24 +501,26 @@ class RoutineUi {
 				$class = ' util-table-group-sub';
 			}
 
-			$h .= '<div class="util-table-row'.$class.'">';
-				$h .= '<div>';
+			$h .= '<div class="util-table-row routine-phyto-usages-row'.$class.'">';
+				$h .= '<div class="util-list-subject routine-phyto-usages-crop">';
 					if($first) {
-						if($ePhytoUsage['cropPlant'] !== NULL and \plant\PlantUi::hasVignette($ePhytoUsage['cropPlant'])) {
-							$h .= \plant\PlantUi::getVignette(new \plant\Plant(['fqn' => $ePhytoUsage['cropPlant']]), '1.25rem').' ';
-						}
-						$h .= encode($cropName);
+						$name = encode($cropName);
 						if($plants) {
-							$h .= '<div class="util-annotation">'.encode($this->getPhytoPlants($ePhytoUsage['cPlant'])).'</div>';
+							$name .= '<div class="util-annotation">'.encode($this->getPhytoPlants($ePhytoUsage['cPlant'])).'</div>';
+						}
+						if($ePhytoUsage['cropPlant'] !== NULL and \plant\PlantUi::hasVignette($ePhytoUsage['cropPlant'])) {
+							$h .= \main\DesignUi::getVignette('div', \plant\PlantUi::getVignette(new \plant\Plant(['fqn' => $ePhytoUsage['cropPlant']]), '1.25rem'), '<div>'.$name.'</div>');
+						} else {
+							$h .= $name;
 						}
 					}
 				$h .= '</div>';
-				$h .= '<div>';
+				$h .= '<div class="routine-phyto-usages-target">';
 					$h .= encode(implode(', ', $ePhytoUsage['targets']));
 					$h .= $this->getPhytoUsageConditions($ePhytoUsage, $znt, $applications);
 				$h .= '</div>';
-				$h .= '<div class="text-end">'.($ePhytoUsage['dose'] === NULL ? '' : self::getDose($ePhytoUsage['dose'], $ePhytoUsage['doseUnit'] ?? '')).'</div>';
-				$h .= '<div class="text-end">'.($ePhytoUsage['harvestDelay'] === NULL ? '' : p("{value} jour", "{value} jours", $ePhytoUsage['harvestDelay'])).'</div>';
+				$h .= '<div class="text-end routine-phyto-usages-dose">'.($ePhytoUsage['dose'] === NULL ? '' : self::getDose($ePhytoUsage['dose'], $ePhytoUsage['doseUnit'] ?? '')).'</div>';
+				$h .= '<div class="text-end routine-phyto-usages-delay">'.($ePhytoUsage['harvestDelay'] === NULL ? '' : p("{value} jour", "{value} jours", $ePhytoUsage['harvestDelay'])).'</div>';
 			$h .= '</div>';
 
 		}
@@ -576,26 +580,25 @@ class RoutineUi {
 	}
 
 	/**
-	 * Une dose et son unité. La ligne casse entre la valeur et l'unité, qui ne se coupe pas, sauf si
-	 * elle est à elle seule plus large que sa colonne (`getDoseUnit()`).
+	 * Une dose et son unité d'un seul tenant (« 20 kg/ha »). Plus large que sa colonne, elle passe à la ligne dans son
+	 * unité, après la barre puis à ses espaces (« 2 L/ », puis « 100 m² »), et jamais entre le nombre et l'unité.
 	 */
 	public static function getDose(float $value, string $unit): string {
-		return \util\TextUi::number($value, NULL).(($unit === '') ? '' : ' '.self::getDoseUnit($unit));
-	}
 
-	/**
-	 * L'unité d'une dose d'un seul tenant (« kg/ha »). Quand elle ne tient pas sur une ligne de sa
-	 * colonne, elle passe à la ligne après sa barre, puis à ses espaces (« L/ », puis « 100 m² »).
-	 */
-	public static function getDoseUnit(string $unit): string {
+		$number = self::getDoseNumber($value);
 
-		$parts = explode('/', $unit);
+		if($unit === '') {
+			return $number;
+		}
+
+		// Le nombre entre dans le premier morceau : devant un bloc en ligne, une espace insécable laisse passer la coupe.
+		$parts = explode('/', $number."\u{00A0}".$unit);
 		$last = count($parts) - 1;
 
-		$h = '<span class="routine-dose-unit">';
+		$h = '<span class="util-unit-breakable">';
 			foreach($parts as $position => $part) {
 				$h .= ($position === 0) ? '' : '<wbr>';
-				$h .= '<span>'.encode($part.(($position === $last) ? '' : '/')).'</span>';
+				$h .= '<span class="util-unit-breakable">'.encode($part.(($position === $last) ? '' : '/')).'</span>';
 			}
 		$h .= '</span>';
 
@@ -613,17 +616,24 @@ class RoutineUi {
 		$arthropods = $ePhytoUsage['zntArthropods'];
 		$plants = $ePhytoUsage['zntPlants'];
 
-		$meters = fn(int $value) => '<span class="util-unit">'.s("{value} m", $value).'</span>';
+		$meters = fn(int $value) => s("{value} m", $value);
 
-		$znt = array_filter([
+		$znt = array_values(array_filter([
 			($water === NULL) ? NULL : s("aquatique {value}", ['value' => $meters($water)]),
 			($arthropods === NULL) ? NULL : s("arthropodes {value}", ['value' => $meters($arthropods)]),
 			($plants === NULL) ? NULL : s("plantes {value}", ['value' => $meters($plants)]),
-		]);
+		]));
 
 		if($znt === []) {
 			return NULL;
 		}
+
+		if($prefix === FALSE) {
+			$znt[0] = mb_strtoupper(mb_substr($znt[0], 0, 1)).mb_substr($znt[0], 1);
+		}
+
+		// Le nom et sa distance passent à la ligne ensemble : « 50 m » seul en tête de ligne ne dit pas de quelle zone il parle
+		$znt = array_map(fn(string $value) => '<span class="util-unit">'.$value.'</span>', $znt);
 
 		return $prefix ? s("ZNT {values}", ['values' => implode(', ', $znt)]) : implode(', ', $znt);
 
@@ -644,16 +654,20 @@ class RoutineUi {
 
 	}
 
+	/**
+	 * Au téléphone, un rang garde le nom du produit et sa dose, dont la tête dit le nom une fois, et ouvre le menu de sa
+	 * roue : le reste se lit sur la fiche du produit, sa première entrée.
+	 */
 	public function getListPhyto(\Collection $cTool): string {
 
-		$h = '<div class="util-table util-table-even util-table-hover routine-phyto-list">';
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards routine-phyto-list">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Nom").'</div>';
-				$h .= '<div class="hide-xs-down">'.s("AMM").'</div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Nom").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("AMM").'</div>';
 				$h .= '<div class="text-end">'.s("Dose par défaut").'</div>';
-				$h .= '<div class="text-end hide-xs-down">'.s("Bouillie").'</div>';
-				$h .= '<div class="hide-xs-down">'.s("Agriculture biologique").'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Bouillie").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Agriculture biologique").'</div>';
 				$h .= '<div></div>';
 			$h .= '</div>';
 
@@ -661,9 +675,9 @@ class RoutineUi {
 
 				$value = $eTool['routineValue'];
 
-				$h .= '<div class="util-table-row">';
-					$h .= '<div>';
-						$h .= ToolUi::link($eTool);
+				$h .= '<div class="util-table-row util-table-row-open">';
+					$h .= '<div class="util-list-subject">';
+						$h .= '<a href="'.ToolUi::url($eTool).'" class="util-table-row-name">'.encode($eTool['name']).'</a>';
 						if($value['functions'] !== NULL) {
 							$h .= '<div class="util-annotation">'.encode($value['functions']).'</div>';
 						}
@@ -672,17 +686,17 @@ class RoutineUi {
 							$h .= '<div class="util-annotation color-warning">'.$withdrawn.'</div>';
 						}
 					$h .= '</div>';
-					$h .= '<div class="hide-xs-down">'.encode($value['amm'] ?? '').'</div>';
-					$h .= '<div class="text-end">'.self::getPhytoDose($value['dose'], $value['unit']).'</div>';
-					$h .= '<div class="text-end hide-xs-down">';
+					$h .= '<div class="util-table-stack-table-only">'.encode($value['amm'] ?? '').'</div>';
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">'.self::getPhytoDose($value['dose'], $value['unit']).'</div>';
+					$h .= '<div class="text-end util-table-stack-table-only">';
 						if($value['water'] !== NULL) {
 							$h .= s("{value} L/ha", \util\TextUi::number($value['water'], NULL));
 						} else if($value['readyToUse']) {
 							$h .= '<span class="color-muted">'.s("Prêt à l'emploi").'</span>';
 						}
 					$h .= '</div>';
-					$h .= '<div class="hide-xs-down">'.($value['organic'] ? \structure\StructureUi::getOrganicLogo(\structure\Structure::YES, '1.5rem') : '').'</div>';
-					$h .= '<div class="text-end">'.new ToolUi()->getDropdown($eTool, 'phyto').'</div>';
+					$h .= '<div class="util-table-stack-table-only">'.($value['organic'] ? \structure\StructureUi::getOrganicLogo(\structure\Structure::YES, '1.5rem') : '').'</div>';
+					$h .= '<div class="text-end util-table-stack-action">'.new ToolUi()->getDropdown($eTool, 'phyto', rowMenu: TRUE).'</div>';
 				$h .= '</div>';
 
 			}
@@ -693,8 +707,20 @@ class RoutineUi {
 
 	}
 
+	/**
+	 * Le nombre d'une dose, jamais arrondi à moins de quatre décimales : le catalogue E-Phy en autorise à 0,0175 L/hL, que
+	 * le formateur, arrêté à trois sans précision, écrirait « 0,018 », au-dessus de la dose autorisée.
+	 */
+	public static function getDoseNumber(float $value): string {
+
+		$decimals = explode('.', (string)round($value, 4))[1] ?? '';
+
+		return \util\TextUi::number($value, strlen($decimals));
+
+	}
+
 	public static function getPhytoDose(float $dose, string $unit): string {
-		return \util\TextUi::number($dose, NULL).' '.encode($unit);
+		return self::getDoseNumber($dose).' '.encode($unit);
 	}
 
 	public function getSummaryTray(Tool $eTool): string {

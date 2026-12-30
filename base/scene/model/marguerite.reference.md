@@ -22,10 +22,10 @@ Touffe en pleine floraison, de mai à juillet, en parterre au potager. Après la
 - **Achillée (`achillee.n.js`)** : plateaux de petites fleurs fondues, sans cœur. La marguerite a des fleurs séparées, chacune avec son cœur jaune.
 
 ## Couleurs (quatre au plus)
-- Clair : `#f6f4ec`, les ligules blanches, le plus fort contraste avec le feuillage sombre.
+- Clair : `#fbfaf3`, les ligules blanches, le plus fort contraste avec le feuillage sombre.
 - Accent : `#f3be1c`, le disque jaune vif.
-- Moyen : `#6f9a45`, les tiges et les petites feuilles de tige.
-- Sombre : `#3d6a2e`, la rosette de feuilles basales.
+- Moyen : `#5e9038`, les tiges et les petites feuilles de tige.
+- Sombre : `#3f7a2c`, la rosette de feuilles basales.
 
 ## Sources
 - RHS, *Leucanthemum vulgare* (hauteur 0,5 à 1 m, étalement 0,1 à 0,5 m) : https://www.rhs.org.uk/plants/32804/ox-eye-daisy/details
@@ -52,3 +52,10 @@ Lot 38, trois juges. Le juge exigeant la nomme marguerite, hésitant ; les deux 
 
 ## Jugement à l'aveugle (lot 46, r4 face à la t4)
 La r4 est nommée marguerite par le premier juge Sonnet (avec certitude) et par le juge exigeant, la t4 une fois seulement, deux juges y lisant une pâquerette. La r4 remplace la t4. Défaut relevé : des feuilles en triangles sombres sans caractère, alors qu'elles devraient être spatulées et crénelées pour la séparer de la camomille.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le coeur jaune est un triangle décentré, les feuilles sont des losanges sombres.
+- Trait retenu : quatre fleurs de neuf ligules séparées, à coeur jaune à cinq pans, bombé ; hautes tiges nues ; feuilles basses dentées.
+- Triangles 60 avant, 83 après, maximum 90.
+- À savoir : une version à tiges nues a été lue « pâquerette » par deux juges sur trois. Celle-ci garde les tiges nues.
+- Source : cette fiche, aucune photo mesurée.

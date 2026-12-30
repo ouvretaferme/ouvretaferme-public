@@ -210,6 +210,8 @@ function sellingMarketSaleShown(\stdClass $data): void {
 
 /**
  * Le panneau de clôture après un geste du pointage : la caisse et le pointage se relisent, comme au premier affichage.
+ * Un geste refusé passe aussi par ici : le règlement a pu changer sur un autre écran depuis l'affichage, ou le
+ * prestataire ne pas répondre.
  */
 function sellingMarketPointed(\stdClass $data): void {
 
@@ -218,6 +220,11 @@ function sellingMarketPointed(\stdClass $data): void {
 	\payment\PaymentMarketLib::applySales($data->e['cPayment'], $data->ccSaleMarket);
 
 	$data->closing = \payment\TerminalLib::pointForClosing($data->e);
+
+	if($data->closing === NULL) {
+		throw new NotExpectedAction('No account to point');
+	}
+
 	$data->canConnect = ($data->e['structure']->canManage() and $data->e['structure']->acceptPaymentSettings());
 
 }
@@ -441,8 +448,7 @@ function sellingMarketDevices(\stdClass $data): void {
 
 		$data->cMarketDeviceOpen = \selling\MarketDeviceLib::getOpenNotLostByMarket($data->e);
 		\payment\TerminalLib::applyToMarket($data->e, $data->cMarketDeviceOpen);
-		$data->ended = \selling\MarketDeviceLib::countEndedByMarket($data->e);
-		$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->e, \selling\SellingSetting::MARKET_DEVICE_ENDED_FIRST);
+		$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->e);
 
 		// Le contenu d'une vente mise de côté ne se lit que gérant (MarketDeviceSetAside::canRead()), et les cartes à
 		// vérifier en citent le montant et le vendeur
@@ -754,9 +760,7 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 	}, addValidate: ['isMarketSelling'])
 	->write('doUpdateTerminalMethod', function($data) {
 
-		if(\payment\TerminalLib::switchMethod($data->e, POST('payments', 'json', [])) === FALSE) {
-			throw new NotExpectedAction('Payments cannot switch to the terminal card');
-		}
+		\payment\TerminalLib::switchMethod($data->e, POST('payments', 'json', []));
 
 		sellingMarketPointed($data);
 
@@ -766,9 +770,7 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 	// Le montant ne vient pas de l'écran : seul l'id du règlement est posté, et le pointage relu désigne la transaction
 	->write('doAttachGap', function($data) {
 
-		if(\payment\TerminalLib::attachGap($data->e, POST('payment', 'int')) === FALSE) {
-			throw new NotExpectedAction('Payment cannot be attached to its transaction despite the gap');
-		}
+		\payment\TerminalLib::attachGap($data->e, POST('payment', 'int'));
 
 		sellingMarketPointed($data);
 
@@ -814,12 +816,13 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 
 		$fw = new FailWatch();
 
-		\payment\PaymentMarketLib::fillMethod($data->e, $eMethod);
+		// L'état de la vente se juge sous son verrou, et son refus porte un message
+		\payment\PaymentMarketLib::fillMethod($data->e, $eMethod, checkMarketStatus: TRUE);
 
 		$fw->validate();
 
 		throw new ReloadLayerAction();
-	}, validate: ['canWrite', 'acceptMarketSaleUpdate'])
+	}, validate: ['canWrite', 'isMarketSale'])
 	->write('doUpdatePaymentMethod', function($data) {
 
 		$action = POST('action', 'string', 'update');
@@ -833,19 +836,20 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 
 		$fw = new FailWatch();
 
+		// L'état de la vente se juge sous son verrou, et son refus porte un message
 		switch($action) {
 
 			case 'update':
 				$ePayment = \payment\PaymentLib::getById(POST('payment'));
-				\payment\PaymentMarketLib::updateMethod($data->e, $ePayment, $getMethod());
+				\payment\PaymentMarketLib::updateMethod($data->e, $ePayment, $getMethod(), checkMarketStatus: TRUE);
 				break;
 
 			case 'remove':
-				\payment\PaymentMarketLib::deleteMethod($data->e, \payment\PaymentLib::getById(POST('payment')));
+				\payment\PaymentMarketLib::deleteMethod($data->e, \payment\PaymentLib::getById(POST('payment')), checkMarketStatus: TRUE);
 				break;
 
 			case 'complete':
-				\payment\PaymentMarketLib::fillMethod($data->e, $getMethod());
+				\payment\PaymentMarketLib::fillMethod($data->e, $getMethod(), checkMarketStatus: TRUE);
 				break;
 
 			default:
@@ -856,7 +860,7 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		$fw->validate();
 
 		throw new ReloadAction();
-	}, validate: ['canWrite', 'acceptMarketSaleUpdate'])
+	}, validate: ['canWrite', 'isMarketSale'])
 	->write('doPaidMarketSale', function($data) {
 
 		// Un appui rejoué après une réponse perdue trouve la vente payée par le premier : il rend ce que le premier
@@ -929,7 +933,7 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 
 		throw new RedirectAction(\selling\SaleUi::urlMarket($eSaleMarket).'?success=selling\\Market::saleExcluded');
 
-	}, addValidate: ['isMarketSale', 'acceptMarketSaleUpdate'])
+	}, addValidate: ['isMarketSale'])
 	->write('doUpdatePrices', function($data) {
 
 		$fw = new FailWatch();
@@ -1102,13 +1106,11 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 
 		$fw = new \FailWatch();
 
-		$isOriginal = ($data->e['closed'] === FALSE);
-
-		\selling\MarketLib::closeTicket($data->e);
+		$ticket = \selling\MarketLib::closeTicket($data->e);
 
 		$fw->validate();
 
-		if($isOriginal) {
+		if($ticket === \selling\MarketLib::TICKET_ORIGINAL) {
 			\session\SessionLib::set('sellingTicketOriginal-'.$data->e['id'], \Clock::timestamp());
 		}
 

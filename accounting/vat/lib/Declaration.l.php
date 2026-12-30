@@ -291,8 +291,10 @@ Class DeclarationLib extends DeclarationCrud {
 	 *                    sur celui que l'écran lui a servi.
 	 * @param \financialYear\FinancialYear $eFinancialYearCerfa L'exercice qui gouverne la période et dit son formulaire
 	 *                    (VatLib::getFinancialYearForCerfa()), quand ce n'est pas celui de rattachement.
+	 * @param ?array $shown Ce que l'écran montrait de la comptabilité (readShown()), sans quoi une case qui compte les
+	 *                    factures reçues ne change pas (hasUnseenFields())
 	 */
-	public static function saveCerfa(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $from, string $to, array $data, string $limit, bool $expertMode = FALSE, Declaration $eDeclarationExisting = new Declaration(), \financialYear\FinancialYear $eFinancialYearCerfa = new \financialYear\FinancialYear()): void {
+	public static function saveCerfa(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $from, string $to, array $data, string $limit, bool $expertMode = FALSE, Declaration $eDeclarationExisting = new Declaration(), \financialYear\FinancialYear $eFinancialYearCerfa = new \financialYear\FinancialYear(), ?array $shown = NULL): void {
 
 		if($eFinancialYearCerfa->empty()) {
 			$eFinancialYearCerfa = $eFinancialYear;
@@ -324,9 +326,9 @@ Class DeclarationLib extends DeclarationCrud {
 			// a pu corriger à la main : sans elle, une correction volontaire et une écriture passée
 			// depuis sont indiscernables. Elle porte à part les factures reçues que les cases comptent,
 			// seules que le dépôt trace (DeclarationPurchaseLib::attachDeclaration()) ; posées ici et non
-			// dans les cases collectées, que l'écran et la comparaison des photos lisent case par case.
-			'collectedData' => VatLib::getCollectedData($eStructure, $eFinancialYear, $search, precision: 0, eDeclaration: $eDeclarationExisting, eFinancialYearCerfa: $eFinancialYearCerfa)
-				+ DeclarationPurchaseLib::getCollectedTaken($eStructure, $eFinancialYear, $search),
+			// dans les cases collectées, que l'écran et la comparaison des photos lisent case par case. Elle dit
+			// aussi la règle de la base basculée qu'elle a suivie, à laquelle elle se compare (VatLib::getSearchForPhoto()).
+			'collectedData' => self::getCollectedToday($eStructure, $eFinancialYear, $search, $eDeclarationExisting, $eFinancialYearCerfa),
 			'expertMode' => $expertMode,
 			// Réenregistrer rouvre la déclaration : ses montants ne sont plus ceux qui ont été
 			// déposés, la mention « déclarée » ne veut donc plus rien dire
@@ -338,6 +340,18 @@ Class DeclarationLib extends DeclarationCrud {
 			'updatedBy' => \user\ConnectionLib::getOnline(),
 		];
 
+		$collectedToday = $values['collectedData'];
+		$cerfaClass = new Declaration(['cerfa' => $values['cerfa'], 'cerfaYear' => $values['cerfaYear'], 'from' => $from])->getCerfaClass();
+
+		$mix = fn(Declaration $eDeclarationSaved): ?array => self::mixCollectedTaken(
+			$values['cerfa'],
+			$eDeclarationSaved,
+			$data,
+			self::mixCollected($cerfaClass, $eDeclarationSaved, $data, $collectedToday, $shown, isKeeping: FALSE),
+			$collectedToday,
+			$shown
+		);
+
 		// La photo de la comptabilité se prend avant la transaction, qui ne verrouille que le temps de l'écriture
 		Declaration::model()->beginTransaction();
 
@@ -347,8 +361,20 @@ Class DeclarationLib extends DeclarationCrud {
 				// vers les impôts
 				$eDeclarationLocked = self::lock($eDeclarationExisting);
 
-				if($eDeclarationLocked->acceptUpdate() === FALSE) {
+				if($eDeclarationLocked->empty() or $eDeclarationLocked->acceptUpdate() === FALSE) {
 					self::refuseLocked($eDeclarationLocked);
+					return;
+				}
+
+				if($shown === NULL and self::hasUnseenFields($eDeclarationLocked, $data, $collectedToday)) {
+					self::refuseSave('accountingUnseen');
+					return;
+				}
+
+				$values['collectedData'] = $mix($eDeclarationLocked);
+
+				if($values['collectedData'] === NULL) {
+					self::refuseSave('creditNoteSplit');
 					return;
 				}
 
@@ -377,6 +403,14 @@ Class DeclarationLib extends DeclarationCrud {
 
 			} else {
 
+				if($shown === NULL and self::hasUnseenFields(new Declaration(), $data, $collectedToday)) {
+					self::refuseSave('accountingUnseen');
+					return;
+				}
+
+				// Sans montant enregistré, aucune case n'est gardée, et un avoir ne se compte pas en partie
+				$values['collectedData'] = $mix(new Declaration());
+
 				$eDeclaration = new Declaration(['from' => $from, 'to' => $to] + $values);
 
 				self::create($eDeclaration);
@@ -386,6 +420,255 @@ Class DeclarationLib extends DeclarationCrud {
 		Declaration::model()->commit();
 
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_VAT_CERFA_SAVE, $eDeclaration);
+
+	}
+
+	/**
+	 * Garde les montants enregistrés face à une comptabilité qui a changé depuis : la photo prend la comptabilité que
+	 * l'écran montrait, et la déclaration ne s'en écarte plus (VatLib::getAccountingChanges()), sauf d'une écriture passée
+	 * depuis l'affichage. Ni les cases ni le statut ne changent, une déclaration déposée le reste. Les factures reçues que
+	 * les cases gardées ne comptent pas n'entrent pas dans la photo, le dépôt les tracerait comme déduites
+	 * (mixCollectedTaken()).
+	 *
+	 * @param array $shown Ce que l'écran montrait de la comptabilité (readShown())
+	 */
+	public static function keepAmounts(\structure\Structure $eStructure, Declaration $e, array $shown): void {
+
+		$collectedToday = self::getCollectedToday($eStructure, $e['financialYear'], VatLib::getSearchForPeriod($e['from'], $e['to']), $e, $e['financialYear']);
+
+		Declaration::model()->beginTransaction();
+
+			$eDeclarationLocked = self::lock($e);
+
+			if($eDeclarationLocked->empty() or $eDeclarationLocked->acceptUpdate() === FALSE) {
+				self::refuseLocked($eDeclarationLocked);
+				return;
+			}
+
+			// Aucune case ne change : un avoir n'est pas compté en partie
+			$e['collectedData'] = self::mixCollectedTaken(
+				$eDeclarationLocked['cerfa'],
+				$eDeclarationLocked,
+				$eDeclarationLocked['data'],
+				self::mixCollected($eDeclarationLocked->getCerfaClass(), $eDeclarationLocked, $eDeclarationLocked['data'], $collectedToday, $shown, isKeeping: TRUE),
+				$collectedToday,
+				$shown
+			);
+			$e['updatedAt'] = new \Sql('NOW()');
+			$e['updatedBy'] = \user\ConnectionLib::getOnline();
+
+			// parent::update() pour la raison de saveCerfa() : aucun changement de statut à journaliser
+			parent::update($e, ['collectedData', 'updatedAt', 'updatedBy']);
+
+		Declaration::model()->commit();
+
+		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_VAT_CERFA_SAVE, $e);
+
+	}
+
+	/** La photo de la comptabilité du jour : les cases, les factures reçues qu'elles comptent et la règle de la base basculée. */
+	private static function getCollectedToday(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \Search $search, Declaration $eDeclaration, \financialYear\FinancialYear $eFinancialYearCerfa): array {
+
+		return VatLib::getCollectedData($eStructure, $eFinancialYear, $search, precision: 0, eDeclaration: $eDeclaration, eFinancialYearCerfa: $eFinancialYearCerfa)
+			+ DeclarationPurchaseLib::getCollectedTaken($eStructure, $eFinancialYear, $search)
+			+ [VatLib::FLIP_BASE_KEY => TRUE];
+
+	}
+
+	/**
+	 * Ce que l'écran du formulaire montre de la comptabilité, que l'enregistrement et le geste qui garde les montants
+	 * renvoient (readShown()) : la valeur de chaque case, celle qu'annonce l'avis des écarts quand il en parle, et les
+	 * factures reçues que ces cases comptent.
+	 *
+	 * @param array $accountingChanges Les écarts de VatLib::getAccountingChanges()
+	 * @param array $taken Les factures comptées (DeclarationPurchaseLib::getEntries())
+	 * @return array{fields: array<string, float>, invoicings: list<int>}
+	 */
+	public static function getShown(array $collectedData, array $accountingChanges, array $taken): array {
+
+		return [
+			'fields' => array_replace($collectedData, array_map(fn(array $change) => $change['after'], $accountingChanges)),
+			'invoicings' => array_column($taken, 'invoicing'),
+		];
+
+	}
+
+	/**
+	 * Ce que l'écran montrait (getShown()), relu du POST, NULL quand il manque ou ne se lit pas : une page ouverte avant que
+	 * le formulaire ne l'envoie. Rien n'en est tenu pour vrai : une valeur affichée qui n'est pas celle du jour ne fait que
+	 * laisser l'écart annoncé, et une facture affichée ne fait que rester dans la liste que le serveur a calculée.
+	 *
+	 * @return ?array{fields: array<string, float>, invoicings: list<int>}
+	 */
+	public static function readShown(?string $posted): ?array {
+
+		$shown = ($posted === NULL) ? NULL : json_decode($posted, TRUE);
+
+		if(
+			is_array($shown) === FALSE or
+			is_array($shown['fields'] ?? NULL) === FALSE or
+			is_array($shown['invoicings'] ?? NULL) === FALSE
+		) {
+			return NULL;
+		}
+
+		return [
+			'fields' => array_map(floatval(...), array_filter($shown['fields'], fn(mixed $value) => (is_int($value) or is_float($value)) and is_finite($value))),
+			'invoicings' => array_values(array_filter($shown['invoicings'], is_int(...))),
+		];
+
+	}
+
+	/**
+	 * La photo que prend un enregistrement, ou le geste qui garde les montants (`$isKeeping`). Un écart n'est accepté que vu :
+	 * prendre la comptabilité du jour partout ferait taire une écriture que personne n'a vue (VatLib::getAccountingChanges()),
+	 * et partir la déclaration avec un montant périmé. Case par case :
+	 *  - une case égale à la comptabilité du jour prend celle-ci ;
+	 *  - une case réenregistrée à son montant garde la valeur de l'ancienne photo, sauf quand la structure garde ses montants ;
+	 *  - une autre case prend la valeur que l'écran montrait (`$shown`), celle du jour quand rien n'a changé depuis ;
+	 *  - sans cette valeur, elle garde celle de l'ancienne photo. Une première photo n'en a pas et prend celle du jour.
+	 *
+	 * La comparaison suit la règle du jour, que l'ancienne photo soit ou non d'avant FLIP_BASE_KEY, et la photo rendue porte
+	 * la clé : un écart dû à la seule règle de la base, que l'écran taisait et que l'envoi refusait, s'affiche alors.
+	 *
+	 * Les cases « -credit-notes », que getChangedFields() ne compare pas, prennent celles du jour : aucun lecteur ne les lit
+	 * dans la photo.
+	 *
+	 * @param class-string<CerfaLib> $class
+	 * @param ?array $shown Ce que rend readShown()
+	 */
+	private static function mixCollected(string $class, Declaration $eDeclaration, array $data, array $collectedToday, ?array $shown, bool $isKeeping): array {
+
+		$before = $eDeclaration->hasData() ? $eDeclaration['collectedData'] : NULL;
+
+		// Une case absente vaut zéro à l'écran : celles qui ne sont servies qu'avec un montant, et le crédit reporté, que
+		// VatLib::getCollectedData() retire quand la déclaration précédente n'est pas déposée et que l'avis lit à zéro
+		$served = array_fill_keys($class::SERVED_FIELDS, 0.0);
+		$absent = $served + [$class::PREVIOUS_CREDIT_FIELD => 0.0];
+
+		if(array_key_exists($class::PREVIOUS_CREDIT_FIELD, $before ?? [])) {
+			$collectedToday += [$class::PREVIOUS_CREDIT_FIELD => 0.0];
+		}
+
+		$collected = $collectedToday;
+
+		foreach(array_keys($collectedToday + $served) as $field) {
+
+			$field = (string)$field;
+
+			if(
+				in_array($field, [DeclarationPurchaseLib::COLLECTED_KEY, VatLib::FLIP_BASE_KEY], TRUE) or
+				str_ends_with($field, '-credit-notes')
+			) {
+				continue;
+			}
+
+			$today = (float)($collectedToday[$field] ?? 0);
+
+			if(self::isToday($data, $field, $today) or (array_key_exists($field, $data) === FALSE and $shown === NULL)) {
+				continue;
+			}
+
+			if($isKeeping === FALSE and self::isKept($eDeclaration, $data, $field) and array_key_exists($field, ($before ?? []) + $served)) {
+				$value = $before[$field] ?? 0.0;
+			} else {
+				$value = ($shown === NULL) ? NULL : ($shown['fields'][$field] ?? $absent[$field] ?? NULL);
+				$value ??= $before[$field] ?? $today;
+			}
+
+			// La photo ne gagne pas une case que la comptabilité ne sert pas à zéro
+			if(round((float)$value, 2) !== round($today, 2)) {
+				$collected[$field] = (float)$value;
+			}
+
+		}
+
+		return $collected;
+
+	}
+
+	/**
+	 * La photo `$collected` avec les seules factures reçues que l'enregistrement compte (DeclarationPurchaseLib::mixTaken()),
+	 * NULL quand il ne compte un avoir qu'en partie. Une case gardée ne compte pas les factures arrivées depuis, et cela
+	 * vaut encore une fois l'écart accepté (keepAmounts()), quand la photo de la case est celle du jour.
+	 *
+	 * Une case saisie à un montant qui n'est pas la somme de ses factures compte quand même toutes celles que l'écran
+	 * montrait : la structure corrige la case en voyant la facture comptée, et l'écran signale la case modifiée. Ne pas
+	 * tracer la facture la ferait déduire une seconde fois par la déclaration suivante, en omission.
+	 */
+	private static function mixCollectedTaken(string $cerfa, Declaration $eDeclaration, array $data, array $collected, array $collectedToday, ?array $shown): ?array {
+
+		if(array_key_exists(DeclarationPurchaseLib::COLLECTED_KEY, $collected) === FALSE) {
+			return $collected;
+		}
+
+		$states = [];
+
+		foreach(DeclarationPurchaseLib::COLLECTED_FIELDS as $field) {
+
+			// Une case que rien n'envoie, ni l'écran ni la saisie, prend le montant du jour (mixCollected())
+			$isServed = (array_key_exists($field, $data) === FALSE and $shown === NULL);
+
+			$states[$field] = [
+				'isToday' => ($isServed or self::isToday($data, $field, (float)($collectedToday[$field] ?? 0))),
+				'isKept' => self::isKept($eDeclaration, $data, $field),
+			];
+
+		}
+
+		$taken = DeclarationPurchaseLib::mixTaken(
+			$cerfa,
+			$eDeclaration->hasData() ? ($eDeclaration['collectedData'][DeclarationPurchaseLib::COLLECTED_KEY] ?? []) : [],
+			$collectedToday[DeclarationPurchaseLib::COLLECTED_KEY],
+			$states,
+			$shown['invoicings'] ?? []
+		);
+
+		return ($taken === NULL) ? NULL : [DeclarationPurchaseLib::COLLECTED_KEY => $taken] + $collected;
+
+	}
+
+	/**
+	 * Une case qui compte les factures reçues change par rapport à la déclaration enregistrée, ou à la comptabilité du jour
+	 * au premier enregistrement. Sans ce que l'écran montrait, rien ne dit quelles factures ce montant compte : la photo ne
+	 * les prendrait pas, et la déclaration suivante déduirait une seconde fois celles que la structure vient d'ajouter.
+	 */
+	private static function hasUnseenFields(Declaration $eDeclaration, array $data, array $collectedToday): bool {
+
+		$reference = $eDeclaration->hasData() ? $eDeclaration['data'] : $collectedToday;
+
+		return array_any(
+			DeclarationPurchaseLib::COLLECTED_FIELDS,
+			fn(string $field) => array_key_exists($field, $data) and round((float)$data[$field], 2) !== round((float)($reference[$field] ?? 0), 2)
+		);
+
+	}
+
+	/** Nomme le refus d'un enregistrement et referme la transaction sur sa lecture, comme refuseLocked(). */
+	private static function refuseSave(string $fail): void {
+
+		Declaration::fail($fail);
+
+		Declaration::model()->commit();
+
+	}
+
+	/** La case est enregistrée au montant de la comptabilité du jour. */
+	private static function isToday(array $data, string $field, float $today): bool {
+		return (array_key_exists($field, $data) and round((float)$data[$field], 2) === round($today, 2));
+	}
+
+	/**
+	 * La case est réenregistrée au montant que la déclaration porte déjà. Une case que `$data` ne porte pas, un repère que le
+	 * mode expert n'enregistre pas, n'a pas de montant à garder.
+	 */
+	private static function isKept(Declaration $eDeclaration, array $data, string $field): bool {
+
+		return (
+			$eDeclaration->hasData() and
+			array_key_exists($field, $data) and
+			round((float)$data[$field], 2) === round((float)($eDeclaration['data'][$field] ?? 0), 2)
+		);
 
 	}
 
@@ -409,7 +692,13 @@ Class DeclarationLib extends DeclarationCrud {
 			if($eDeclarationLocked->acceptDeclare() === FALSE) {
 
 				// Un double clic trouve la déclaration déjà déposée, un envoi en cours la trouve encore en brouillon
-				Declaration::fail($eDeclarationLocked['declaredAt'] === NULL ? 'status.transmissionPending' : 'status.alreadyDeclared');
+				if($eDeclarationLocked->empty()) {
+					Declaration::fail('status.changed');
+				} else if($eDeclarationLocked->isDeclared()) {
+					Declaration::fail('status.alreadyDeclared');
+				} else {
+					Declaration::fail('status.transmissionPending');
+				}
 
 				// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
 				Declaration::model()->commit();
@@ -433,6 +722,9 @@ Class DeclarationLib extends DeclarationCrud {
 	 * l'instantané (R-91) : un envoi validé entre les deux figerait la déclaration sans que l'écriture le voie. La
 	 * déclaration se verrouille avant ses envois, dans l'ordre de l'envoi d'une déclaration : deux ordres contraires
 	 * s'interbloqueraient.
+	 *
+	 * Rend un élément vide quand la déclaration a été effacée depuis que la requête l'a lue : une réinitialisation (reset()),
+	 * ou un exercice dont la TVA a changé de régime (FinancialYearLib::update()).
 	 */
 	private static function lock(Declaration $e): Declaration {
 
@@ -441,6 +733,10 @@ Class DeclarationLib extends DeclarationCrud {
 			->whereId($e)
 			->option('for-update')
 			->get();
+
+		if($eDeclarationLocked->empty()) {
+			return $eDeclarationLocked;
+		}
 
 		// La sous-requête de la sélection lit l'instantané : les envois se relisent sous leur propre verrou
 		$eDeclarationLocked['hasTransmissionPending'] = \company\TeletransmissionLib::isPending($e, TRUE);
@@ -474,7 +770,13 @@ Class DeclarationLib extends DeclarationCrud {
 	 */
 	private static function refuseLocked(Declaration $eDeclarationLocked): void {
 
-		Declaration::fail($eDeclarationLocked['hasTransmissionPending'] ? 'status.transmissionPending' : 'status.locked');
+		if($eDeclarationLocked->empty()) {
+			Declaration::fail('status.changed');
+		} else if($eDeclarationLocked['hasTransmissionPending']) {
+			Declaration::fail('status.transmissionPending');
+		} else {
+			Declaration::fail('status.locked');
+		}
 
 		Declaration::model()->commit();
 
@@ -527,6 +829,93 @@ Class DeclarationLib extends DeclarationCrud {
 			]));
 
 		Declaration::model()->commit();
+
+	}
+
+	/**
+	 * Indique une déclaration déposée comme passée en comptabilité, sans écriture de liquidation. Comme le dépôt, le
+	 * passage se refuse sous verrou : deux envois simultanés poseraient deux fois sa date et son journal.
+	 */
+	public static function account(Declaration $e): void {
+
+		Declaration::model()->beginTransaction();
+
+			if(self::lockForAccount($e) === FALSE) {
+				return;
+			}
+
+			$e['status'] = Declaration::ACCOUNTED;
+			self::update($e, ['status']);
+
+		Declaration::model()->commit();
+
+	}
+
+	/**
+	 * Indique une déclaration comme payée. Comme la comptabilisation, le paiement se refuse sous verrou : deux envois
+	 * simultanés poseraient deux fois sa date et son historique, et un paiement parti d'une page ouverte avant une
+	 * réouverture ou un nouvel enregistrement remettrait à payé une déclaration redevenue brouillon.
+	 */
+	public static function pay(Declaration $e): void {
+
+		Declaration::model()->beginTransaction();
+
+			$eDeclarationLocked = self::lock($e);
+
+			if($eDeclarationLocked->acceptPay() === FALSE) {
+
+				Declaration::fail($eDeclarationLocked->isPaid() ? 'status.alreadyPaid' : 'status.changed');
+
+				// Un rollBack() viderait aussi la transaction de l'appelant
+				Declaration::model()->commit();
+				return;
+
+			}
+
+			$e['status'] = Declaration::PAID;
+			self::update($e, ['status']);
+
+		Declaration::model()->commit();
+
+	}
+
+	/**
+	 * Relit sous verrou, dans la transaction de l'appelant, la déclaration qui passe en comptabilité, pour réévaluer
+	 * acceptAccount() sur la dernière version validée : deux envois simultanés lisent tous deux la déclaration à
+	 * comptabiliser, et écriraient sinon deux fois les écritures de liquidation (`VatLib::createOperations()`). Sur un
+	 * refus, la transaction se referme sans rien écrire.
+	 */
+	public static function lockForAccount(Declaration $e): bool {
+
+		if(self::checkAccount(self::lock($e))) {
+			return TRUE;
+		}
+
+		// Un rollBack() viderait aussi la transaction de l'appelant
+		Declaration::model()->commit();
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Le refus d'une déclaration qui ne passe pas en comptabilité, nommé pour l'onglet resté ouvert qui le lit.
+	 */
+	public static function checkAccount(Declaration $e): bool {
+
+		if($e->acceptAccount()) {
+			return TRUE;
+		}
+
+		if($e->empty()) {
+			Declaration::fail('status.changed');
+		} else if($e->isAccounted()) {
+			Declaration::fail('status.alreadyAccounted');
+		} else {
+			Declaration::fail('status.locked');
+		}
+
+		return FALSE;
 
 	}
 
@@ -691,6 +1080,31 @@ Class DeclarationLib extends DeclarationCrud {
 			DeclarationHistoryLib::deleteByDeclaration($e);
 
 			parent::delete($e);
+
+		Declaration::model()->commit();
+
+	}
+
+	/**
+	 * Remet une déclaration aux valeurs calculées en l'effaçant. L'effacement se refuse sous verrou : un dépôt, une
+	 * comptabilisation ou un envoi validé entre l'affichage de la page et l'effacement emporterait sinon une déclaration
+	 * déposée. delete() reste sans garde ni journal : FinancialYearLib::update() l'appelle aussi en boucle sur les brouillons
+	 * qu'un changement de régime de TVA a rendus caducs, et l'exercice raconte déjà ce geste.
+	 */
+	public static function reset(Declaration $e): void {
+
+		Declaration::model()->beginTransaction();
+
+			$eDeclarationLocked = self::lock($e);
+
+			if($eDeclarationLocked->acceptReset() === FALSE) {
+				self::refuseLocked($eDeclarationLocked);
+				return;
+			}
+
+			self::delete($e);
+
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_VAT_CERFA_RESET, $e);
 
 		Declaration::model()->commit();
 

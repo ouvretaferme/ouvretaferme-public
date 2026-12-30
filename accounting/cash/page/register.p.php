@@ -74,10 +74,22 @@ new \cash\RegisterPage(function($data) {
 
 		$data->e['isCashReceipts'] = \cash\RegisterLib::isCashReceipts();
 
+		// Une date que l'écran ne propose pas se refuse avant d'attendre le verrou du cahier, sous lequel elle se relit
 		\cash\RegisterLib::checkCloseDate($data->e, $date);
-		\cash\RegisterLib::checkClose($data->e, $date);
 
-		$validated = \cash\RegisterLib::close($data->e, $date);
+		// Une facture dont l'acompte vient d'être réglé attend encore sa ligne : elle s'écrit d'abord, et la validation repart
+		// d'une page qui la montre, une ligne validée ne se modifiant plus
+		if($data->e->isLinked()) {
+
+			$imported = \cash\TransactionLib::importReconciledInCash($data->e);
+
+			if($imported > 0) {
+				throw new ReloadAction('cash', 'Register::closeImported', [$imported]);
+			}
+
+		}
+
+		$validated = \cash\RegisterLib::checkAndClose($data->e, $date);
 
 		// Le message ne dit d'enregistrer la suite que si la saisie reste ouverte après la validation
 		$entryOpen = new \cash\Cash(['register' => $data->e])->acceptCreate();

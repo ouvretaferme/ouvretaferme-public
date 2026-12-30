@@ -99,6 +99,9 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 		$this->setCash($eFinancialYear2024);
 		$this->createAccount(self::CLASS_SALES, $eFinancialYear2024, \financialYear\Income::COMMERCIAL_SALES);
 
+		// Sans aucune vente payée, l'année manquerait
+		$this->createOperation($eFinancialYear2024, self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2024-02-01');
+
 		$before = $this->getThreshold('2025');
 
 		$this->assertEquals([], $before['missing'], 'l\'exercice 2024 range une catégorie, il se lit');
@@ -377,6 +380,10 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 		$this->createAccount(self::CLASS_SALES, $this->financialYearByYear('2024'), \financialYear\Income::COMMERCIAL_SALES);
 		$this->createAccount(self::CLASS_SALES, $this->financialYearByYear('2025'), \financialYear\Income::COMMERCIAL_SALES);
 
+		// Sans aucune vente payée, une année manquerait
+		$this->createOperation($this->financialYearByYear('2024'), self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2024-02-01');
+		$this->createOperation($this->financialYearByYear('2025'), self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2025-02-01');
+
 		$threshold = $this->getThreshold('2026');
 
 		$this->assertEquals([2023, 2024, 2025], $threshold['years'], '2023 à 2025');
@@ -388,6 +395,10 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 	public function testAShiftedExerciseJudgesTheClosingYear(): void {
 
 		$eFinancialYear = $this->prepareShifted();
+
+		// Sans aucune vente payée, une année manquerait
+		$this->createOperation($this->financialYearByYear('2024'), self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2024-02-01');
+		$this->createOperation($this->financialYearByYear('2025'), self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2025-02-01');
 
 		$threshold = ThresholdLib::getMicroBa($this->eStructure, $eFinancialYear)[ThresholdLib::MICRO_BA];
 
@@ -463,6 +474,32 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 
 	}
 
+	/** Les recettes faites pour des tiers comptent cinq fois avant les revenus 2020, trois fois ensuite : le lien mène à la version de l'article 69 qui donne ce nombre. */
+	public function testTheThirdPartyNoteLeadsToItsVersion(): void {
+
+		$this->prepareIndividual();
+		$eFinancialYear = $this->financialYearByYear('2024');
+
+		foreach([
+			2015 => ['cinq', 'LEGIARTI000034597376'],
+			2022 => ['trois', 'LEGIARTI000054373846'],
+		] as $year => [$factor, $version]) {
+
+			$this->updateFinancialYear($eFinancialYear, ['startDate' => $year.'-01-01', 'endDate' => $year.'-12-31']);
+
+			foreach([$year - 3, $year - 2, $year - 1] as $yearRead) {
+				$this->createIncomes($yearRead, 10000.0);
+			}
+
+			$this->assertTrue(
+				str_contains($this->render($this->getThreshold((string)$year)), 'comptent '.$factor.' fois pour cette limite (<a href="https://www.legifrance.gouv.fr/codes/article_lc/'.$version.'" target="_blank">article 69 du CGI</a>)'),
+				'revenus '.$year.' : '.$factor.' fois, et l\'article qui le dit'
+			);
+
+		}
+
+	}
+
 	public function testOutsideThePopulationThereIsNoCard(): void {
 
 		$this->prepareIndividual();
@@ -511,6 +548,9 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 
 		$eFinancialYear2024 = $this->financialYearByYear('2024');
 		$this->setCash($eFinancialYear2024);
+
+		// Sans aucune vente payée, l'année manquerait
+		$this->createOperation($eFinancialYear2024, self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2024-02-01');
 
 		$before = $this->getThreshold('2025');
 
@@ -567,8 +607,9 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 	}
 
 	/**
-	 * C1 : une société au micro-BA lit ses années une fois pour l'article 75 et le micro-BA, qui n'y ajoute qu'une
-	 * requête, celle de ses recettes retenues (R47), dès qu'une de ses années se lit par un exercice : ici 2024.
+	 * C1 : une société au micro-BA lit ses années une fois pour l'article 75 et le micro-BA, qui n'y ajoute que deux
+	 * requêtes, celle de ses recettes retenues (R47) et celle des ventes à compter à leur paiement, seule quand aucun
+	 * compte de client n'est écrit, dès qu'une de ses années se lit par un exercice : ici 2024.
 	 */
 	public function testACompanyReadsTheYearsOnce(): void {
 
@@ -578,6 +619,9 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 		$this->createIncomes(2023, 50000.0);
 		$this->setCash($this->financialYearByYear('2024'));
 		$this->createAccount(self::CLASS_SALES, $this->financialYearByYear('2024'), \financialYear\Income::COMMERCIAL_SALES);
+
+		// Sans aucune vente payée, 2024 manquerait
+		$this->createOperation($this->financialYearByYear('2024'), self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2024-02-01');
 
 		$eFinancialYearBoth = $this->financialYearByYear('2025');
 		$eFinancialYearBoth['vatSystem'] = NULL;
@@ -595,7 +639,7 @@ class Article69Test extends \journal\MicroBookFixtureTest {
 		$this->assertEquals([ThresholdLib::ARTICLE_75, ThresholdLib::MICRO_BA], array_keys(ThresholdLib::getAll($this->eStructure, $eFinancialYearBoth)), 'les deux cartes, dans l\'ordre de la planche');
 		$this->assertEquals([ThresholdLib::ARTICLE_75, ThresholdLib::REAL_NORMAL], array_keys(ThresholdLib::getAll($this->eStructure, $eFinancialYearArticle75)), 'au réel, l\'article 75 et le réel normal, jamais le micro-BA');
 		$this->assertEquals([], ThresholdLib::getAll($this->eStructure, $eFinancialYearBoth)[ThresholdLib::MICRO_BA]['missing'], '2024 se lit par son exercice');
-		$this->assertEquals($article75 - $realNormal + 1, $both, 'la carte du micro-BA ne coûte que la requête de ses recettes, le réel normal lisant ses propres exercices');
+		$this->assertEquals($article75 - $realNormal + 2, $both, 'la carte du micro-BA ne coûte que la requête de ses recettes et celle des ventes payées, le réel normal lisant ses propres exercices');
 
 	}
 

@@ -4,6 +4,7 @@ namespace learning;
 class LessonLib extends LessonCrud {
 
 	use \Notifiable;
+	use \util\PositionLib;
 
 	/**
 	 * Ce que le rendu des blocs d'une leçon lit (`LessonUi::getContent()`), préparé ici et non au rendu,
@@ -294,23 +295,27 @@ class LessonLib extends LessonCrud {
 	}
 
 	/**
-	 * La fin d'une formation en ligne, sur la page de chacune de ses leçons (`LessonUi::getEnd()`) :
+	 * La fin d'une formation, sur la page de chacune de ses leçons (`LessonUi::getEnd()`) :
 	 * `withEnd` dit que la personne a suivi toutes les leçons, dans n'importe quel ordre, et `eReview`
 	 * porte alors son avis, donné ou à écrire. La condition est celle qui délivre l'attestation
 	 * (`Course::acceptAttestation()`), sur le compte de `fillWritten()`, à appeler avant.
 	 *
-	 * Une formation à dates n'a pas de fin ici : ses leçons préparent ou suivent des séances, et
+	 * Une formation à dates n'est finie qu'une fois suivie à une de ses dates
+	 * (`ReviewLib::getExperiencedDateEnrollment()`) : ses leçons préparent ou suivent des séances, et
 	 * `acceptAttestation()` y dit oui avant que la personne soit venue. Un tutoriel, l'aide comprise,
-	 * n'en a pas non plus. Par le lien d'un module, `lessons` ne compte que le module : sa dernière
+	 * n'a pas de fin. Par le lien d'un module, `lessons` ne compte que le module : sa dernière
 	 * leçon suivie n'est pas la fin de la formation.
 	 */
 	public static function fillEnd(Course $eCourse, Enrollment $eEnrollment, Chapter $eChapterModule, \user\User $eUser): void {
 
 		$eCourse['withEnd'] = (
 			$eChapterModule->empty() and
-			$eCourse->isDated() === FALSE and
 			$eCourse->acceptTutorial() === FALSE and
-			$eCourse->acceptAttestation($eEnrollment)
+			$eCourse->acceptAttestation($eEnrollment) and
+			(
+				$eCourse->isDated() === FALSE or
+				ReviewLib::getExperiencedDateEnrollment($eCourse, $eUser)->notEmpty()
+			)
 		);
 
 		$eCourse['eReview'] = $eCourse['withEnd'] ? ReviewLib::getForUser($eCourse, $eUser) : new Review();
@@ -348,6 +353,7 @@ class LessonLib extends LessonCrud {
 
 		$eLesson['eBlockVideo'] = $eLesson['cBlock']->find(fn(\block\Block $eBlock) => $eBlock['type'] === \block\BlockTypeLib::VIDEO, limit: 1, default: new \block\Block());
 		$eLesson['steps'] = self::countSteps($eLesson['cBlock']);
+		$eLesson['hasSummary'] = $eLesson['cBlock']->contains(fn(\block\Block $eBlock) => $eBlock['type'] === BlockTypeLib::SUMMARY);
 		$eLesson['cBlockReader'] = self::getStepsWithCapture($eLesson['cBlock']);
 
 		$eLesson['eBlockStepsFirst'] = new \block\Block();
@@ -524,6 +530,14 @@ class LessonLib extends LessonCrud {
 
 	}
 
+	protected static function getPositionModel(\Element $e): LessonModel {
+		return Lesson::model()->whereChapter($e['chapter']);
+	}
+
+	protected static function getPositionLock(\Element $e): Chapter {
+		return $e['chapter'];
+	}
+
 	/**
 	 * Les leçons entières d'une formation, par rang : recréées dans cet ordre,
 	 * chacune reprend dans son module le rang que `create()` compte.
@@ -558,6 +572,62 @@ class LessonLib extends LessonCrud {
 			->whereId('IN', $ids)
 			->whereCourse('IN', CourseLib::applyHelp(Course::model()->select('id'), $eStructureTutorial)->getSql())
 			->getColumn('id');
+
+	}
+
+	/**
+	 * Les leçons écrites des tutoriels, aide comprise (`CourseLib::applyTutorialPublished()`), avec leur module
+	 * et leur formation, dans l'ordre des formations puis des modules : celles qu'une page publique montre et
+	 * relie (`Lesson::isLinked()`, une leçon vide n'y mène nulle part). « Chercher une page » les lit à chaque
+	 * lettre, en une requête et ses délégués, quand `getTutorial()` en coûte quatre par formation.
+	 *
+	 * La formation `$courseExcluded` n'en est pas, quand l'appelant en nomme une : la recherche d'une structure y
+	 * écarte celle de Construire, qui apprend à écrire un outil sur l'API.
+	 */
+	public static function getWrittenTutorial(\structure\Structure $eStructureTutorial, ?int $courseExcluded): \Collection {
+
+		if($eStructureTutorial->empty()) {
+			return new \Collection();
+		}
+
+		$cLesson = Lesson::model()
+			->select([
+				'id', 'name', 'objective', 'feature', 'position',
+				'chapter' => ['name', 'summary', 'position', 'phase' => ['color']],
+				'course' => ['status', 'help', 'type', 'community']
+			])
+			->whereWritten(TRUE)
+			->whereCourse('IN', CourseLib::applyTutorialPublished(Course::model()->select('id'), $eStructureTutorial)->getSql())
+			->whereCourse('!=', $courseExcluded, if: $courseExcluded !== NULL)
+			->getCollection();
+
+		$cLesson->sort(fn(Lesson $eLesson1, Lesson $eLesson2) => (
+			[$eLesson1['course']['id'], $eLesson1['chapter']['position'], $eLesson1['chapter']['id'], $eLesson1['position']] <=>
+			[$eLesson2['course']['id'], $eLesson2['chapter']['position'], $eLesson2['chapter']['id'], $eLesson2['position']]
+		));
+
+		return $cLesson;
+
+	}
+
+	/**
+	 * L'extrait du texte de chaque leçon de `$cLesson` qui porte `$query`, pour la recherche de `/tutoriels`
+	 * (`fillTutorialSearch()`) et pour « Chercher une page » : rien sous `TUTORIAL_SEARCH_TEXT_FROM` caractères,
+	 * et `lesson => extrait` dans l'ordre de `$cLesson` sinon, sans plafond, chaque appelant gardant les leçons
+	 * que d'autres champs n'ont pas trouvées. L'extrait est du texte, que son lecteur encode.
+	 *
+	 * Le texte de toute leçon passée se lit, sans juger qui la lit : l'appelant ne lui passe que des leçons qu'une
+	 * page publique montre déjà à ce lecteur, lues par la règle de cette page.
+	 */
+	public static function getExcerpts(\Collection $cLesson, string $query): array {
+
+		$needle = \block\BlockLib::fold(trim(preg_replace('/\s+/u', ' ', $query)));
+
+		if(mb_strlen($needle) < LearningSetting::TUTORIAL_SEARCH_TEXT_FROM) {
+			return [];
+		}
+
+		return \block\BlockLib::search(BlockOwnerLib::LESSON, $cLesson->getIds(), $query);
 
 	}
 
@@ -775,37 +845,7 @@ class LessonLib extends LessonCrud {
 	}
 
 	public static function updatePositions(Chapter $eChapter, array $ids): void {
-
-		$cLesson = Lesson::model()
-			->select('id')
-			->whereChapter($eChapter)
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cLesson->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cLesson->getIds()) !== []
-		) {
-			Lesson::fail('positionsIncomplete');
-			return;
-		}
-
-		Lesson::model()->beginTransaction();
-
-			foreach($cLesson as $eLesson) {
-
-				$eLesson['position'] = $positions[$eLesson['id']];
-
-				Lesson::model()
-					->select('position')
-					->update($eLesson);
-
-			}
-
-		Lesson::model()->commit();
-
+		self::writePositions(new Lesson(['chapter' => $eChapter]), $ids);
 	}
 
 	/**
@@ -945,11 +985,7 @@ class LessonLib extends LessonCrud {
 
 		}
 
-		if(mb_strlen($needle) < LearningSetting::TUTORIAL_SEARCH_TEXT_FROM) {
-			return FALSE;
-		}
-
-		$excerpts = \block\BlockLib::search(BlockOwnerLib::LESSON, $cLessonOther->getIds(), $query);
+		$excerpts = self::getExcerpts($cLessonOther, $query);
 
 		foreach(array_slice($excerpts, 0, LearningSetting::TUTORIAL_SEARCH_TEXT_MAX, TRUE) as $lesson => $excerpt) {
 			$cLessonOther[$lesson]['excerpt'] = $excerpt;
@@ -1193,6 +1229,14 @@ class LessonLib extends LessonCrud {
 	}
 
 	/**
+	 * Une question inversée se juge sur son verbe : « dois-je » est « dois », un mot qui ne dit pas le sujet
+	 * (`LearningSetting::RELATED_STOPWORDS`). `$word` est ramené à `BlockLib::fold()`.
+	 */
+	public static function removePronoun(string $word): string {
+		return preg_replace('/-(t-)?(je|tu|il|elle|on|nous|vous|ils|elles)$/', '', $word);
+	}
+
+	/**
 	 * Les mots qui disent le sujet de textes, ramenés à `BlockLib::fold()` : de `RELATED_TERM_FROM` lettres au moins,
 	 * hors de `RELATED_STOPWORDS`, sans le `s` ni le `x` d'un pluriel (`RELATED_PLURAL_FROM`), que la recherche retrouve
 	 * dans le singulier comme dans le pluriel, puis les `RELATED_TERMS_MAX` plus fréquents, à égalité dans l'ordre où ils
@@ -1208,8 +1252,7 @@ class LessonLib extends LessonCrud {
 
 			foreach(preg_split('/[^a-z0-9-]+/', \block\BlockLib::fold($text), flags: PREG_SPLIT_NO_EMPTY) as $word) {
 
-				// Une question inversée se juge sur son verbe : « dois-je » est « dois », un mot qui ne dit pas le sujet.
-				$word = preg_replace('/-(t-)?(je|tu|il|elle|on|nous|vous|ils|elles)$/', '', trim($word, '-'));
+				$word = self::removePronoun(trim($word, '-'));
 
 				if(
 					mb_strlen($word) < LearningSetting::RELATED_TERM_FROM or
@@ -1241,13 +1284,19 @@ class LessonLib extends LessonCrud {
 	 * Ce qu'est, pour le lecteur, la fonctionnalité que porte chaque leçon (`featureStatus`, une valeur de
 	 * `\structure\FeatureLib::getStatus()`, `NULL` sans clé). La bêta se juge sur toutes les structures du
 	 * compte connecté, et chaque clé une seule fois. Un visiteur sans compte n'a aucune structure : il ne
-	 * lit jamais une bêta, et rien n'est lu en base pour lui.
+	 * lit jamais une bêta, et rien n'est lu en base pour lui. Sans leçon à fonctionnalité, rien n'est lu
+	 * non plus : « Chercher une page » appelle cette méthode à chaque lettre.
 	 */
 	public static function fillFeature(\Collection $cLesson): void {
 
 		$cStructure = new \Collection();
 
-		if(\user\ConnectionLib::getOnline()->notEmpty()) {
+		$hasFeature = $cLesson->find(fn(Lesson $eLesson) => $eLesson['feature'] !== NULL, limit: 1, default: new Lesson())->notEmpty();
+
+		if(
+			$hasFeature and
+			\user\ConnectionLib::getOnline()->notEmpty()
+		) {
 
 			$ccStructure = \structure\StructureLib::getOnline();
 

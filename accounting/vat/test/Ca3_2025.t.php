@@ -103,7 +103,7 @@ class Ca3_2025Test extends \Test {
 		$data = $this->compute($this->context(
 			sales: ['20' => 1000, '0' => 300],
 			taxes: ['44571' => ['20' => 200]],
-			raw: ['otherNonTaxable' => 50.0]
+			raw: ['otherNonTaxable' => 50.0, 'zeroRatedSales' => 300.0]
 		));
 
 		$this->assertEquals(1000.0, $data['0979'], 'ligne A1 - la base du cadre B');
@@ -121,7 +121,8 @@ class Ca3_2025Test extends \Test {
 
 		$data = $this->compute($this->context(
 			sales: ['20' => 1000.4, '5.5' => 2000.4, '10' => 0.4, '0' => -55.68],
-			taxes: ['44571' => ['20' => 200.08, '5.5' => 110.02, '10' => 0.04]]
+			taxes: ['44571' => ['20' => 200.08, '5.5' => 110.02, '10' => 0.04]],
+			raw: ['zeroRatedSales' => -56.0]
 		));
 
 		$this->assertEquals($data['0207-base'] + $data['0105-base'] + $data['0151-base'] + $data['1010-base'], $data['0979'], 'ligne A1 - somme des bases du cadre B');
@@ -138,15 +139,16 @@ class Ca3_2025Test extends \Test {
 	public function testDisposalAtARateWithoutItsOwnLineIsReported(): void {
 
 		$data = $this->compute($this->context(
-			sales: ['20' => 1000, '0' => 400],
+			sales: ['20' => 1000, '0' => 700],
 			taxes: ['44571' => ['20' => 200]],
+			raw: ['zeroRatedSales' => 300.0],
 			assetDisposal: ['base' => ['0' => 400], 'tax' => ['0' => 0]]
 		));
 
 		$this->assertEquals(400.0, $data['unlined-disposal'], 'la cession à 0 % est signalée');
 		$this->assertEquals(400.0, $data['0981'], 'ligne A2 - la cession');
 		$this->assertEquals(600.0, $data['0979'], 'ligne A1 - diminuée de la cession, que le cadre B ne porte pas');
-		$this->assertEquals(0.0, $data['0033'], 'ligne E2 - une cession n\'est pas une vente');
+		$this->assertEquals(300.0, $data['0033'], 'ligne E2 - la vente à 0 % entière, sans la cession');
 
 		$context = $this->context(sales: ['20' => 1000, '0' => 100]);
 		$context['assetWithdrawal']['base']['0'] = 100.0;

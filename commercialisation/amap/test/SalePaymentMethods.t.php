@@ -13,7 +13,9 @@ namespace amap;
  * 3. une vente qui réunit un contrat vidé par ce filtre et un autre contrat ferme son panneau, et le
  *    moyen de l'autre contrat posté est refusé ;
  * 4. un contrat qui ne nomme aucun moyen n'ajoute rien à la vente qu'il partage, et une vente dont
- *    aucun contrat n'en nomme reste ouverte à tous ceux de la structure.
+ *    aucun contrat n'en nomme reste ouverte à tous ceux de la structure ;
+ * 5. choisi pour plusieurs ventes à la fois, un moyen va aux ventes qui l'acceptent, et le refus nomme celle
+ *    dont le contrat le refuse. Le panneau d'une seule vente ne la nomme pas.
  *
  * Décor : `SubscriptionFixtureTest`, un contrat réglé à la distribution, un second contrat du même
  * producteur au besoin, et les ventes de la première distribution. La carte de la structure
@@ -115,6 +117,46 @@ class SalePaymentMethodsTest extends SubscriptionFixtureTest {
 		$this->tune($eContractSecond, ['paymentMethods' => []]);
 
 		$this->assertEquals(NULL, SaleLib::getPaymentMethodsAccepted($eSale), 'une vente dont aucun contrat ne nomme de moyen est bornée');
+
+	}
+
+	public function testTheRefusalOfABatchNamesTheSale(): void {
+
+		if($this->assertFixtures() === FALSE or $this->assertCardDecor() === FALSE) {
+			return;
+		}
+
+		[, $cSale] = $this->saleScene([\payment\MethodLib::CHECK, \payment\MethodLib::CARD], derogation: Contract::WALLET);
+
+		$eMethodCard = \payment\MethodLib::getByFqn($cSale['Agathe']['structure'], \payment\MethodLib::CARD);
+
+		$announce = fn(\payment\Method $eMethod): array => array_column($this->executePageAction('selling/sale:doUpdatePaymentNotPaidCollection', [
+			'ids' => [$cSale['Agathe']['id'], $cSale['Bruno']['id']],
+			'paymentMethod' => $eMethod['id']
+		])->getFailWatch()->format(), 1);
+
+		$refused = fn(string $name): string => 'Le contrat d\'AMAP de la vente n°'.$cSale[$name]['document'].' n\'accepte pas ce mode de règlement';
+
+		$countCard = fn(string $name): int => \payment\Payment::model()->whereSale($cSale[$name])->whereMethod($eMethodCard)->count();
+
+		$this->assertEquals(
+			[$refused('Bruno')],
+			$announce($eMethodCard),
+			'le refus ne nomme pas la vente de Bruno, ou en nomme une autre'
+		);
+		$this->assertEquals([1, 0], [$countCard('Agathe'), $countCard('Bruno')], 'la carte ne va pas à la seule vente d\'Agathe');
+
+		$this->assertEquals(
+			[$refused('Agathe'), $refused('Bruno')],
+			$announce(\payment\MethodLib::getByFqn($cSale['Agathe']['structure'], \payment\MethodLib::TRANSFER)),
+			'deux ventes refusées ne sont pas nommées toutes les deux'
+		);
+
+		$this->assertEquals(
+			['Le contrat d\'AMAP de cette vente n\'accepte pas ce mode de règlement'],
+			array_column($this->executePageAction('selling/sale:doUpdatePaymentCollection', $this->posted($cSale['Bruno'], $eMethodCard))->getFailWatch()->format(), 1),
+			'le panneau d\'une seule vente ne dit plus « cette vente »'
+		);
 
 	}
 

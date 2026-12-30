@@ -74,14 +74,17 @@ class DevObserverUi {
 				],
 				'response' => $withSecret(s("Abonnement créé, avec son secret.")),
 			],
+			// Un geste sur un abonnement ou un envoi refuse en 400, sous la raison que dit sa réponse, jamais en 412
 			'PATCH webhook/{id}/rotate' => [
 				'label' => s("Changer le secret de signature d'un abonnement"),
 				'body' => FALSE,
+				'precondition' => [],
 				'response' => $withSecret(s("Abonnement, avec son nouveau secret. Pendant {value} heures, chaque message porte aussi la signature de l'ancien. L'API refuse en 400 un abonnement qui n'est pas actif, avec l'erreur Webhook::notActive, et un secret changé depuis moins de {value} heures, avec l'erreur Webhook::rotation.", ApiSetting::WEBHOOK_ROTATION_HOURS)),
 			],
 			'PATCH webhook/{id}/pause' => [
 				'label' => s("Suspendre un abonnement"),
 				'body' => FALSE,
+				'precondition' => [],
 				'response' => [
 					'description' => s("Abonnement suspendu. L'API refuse en 400 un abonnement qui n'est pas actif, avec l'erreur Webhook::notActive."),
 					'schema' => ['$ref' => '#/components/schemas/Webhook'],
@@ -90,6 +93,7 @@ class DevObserverUi {
 			'PATCH webhook/{id}/resume' => [
 				'label' => s("Reprendre un abonnement suspendu"),
 				'body' => FALSE,
+				'precondition' => [],
 				'response' => [
 					'description' => s("Abonnement repris. L'API refuse en 400 un abonnement qui n'est pas suspendu, avec l'erreur Webhook::notPaused."),
 					'schema' => ['$ref' => '#/components/schemas/Webhook'],
@@ -98,6 +102,7 @@ class DevObserverUi {
 			'PATCH webhook/{id}/verify' => [
 				'label' => s("Relancer la vérification de l'adresse d'un abonnement"),
 				'body' => FALSE,
+				'precondition' => [],
 				'response' => [
 					'description' => s("Abonnement en attente de la vérification relancée. L'API refuse en 400 un abonnement qui n'attend pas la vérification de son adresse, avec l'erreur Webhook::notPending, et une vérification encore en cours, avec l'erreur Webhook::challengePending."),
 					'schema' => ['$ref' => '#/components/schemas/Webhook'],
@@ -106,6 +111,7 @@ class DevObserverUi {
 			'PATCH webhook/{id}/test' => [
 				'label' => s("Envoyer un message d'essai"),
 				'body' => FALSE,
+				'precondition' => [],
 				'response' => [
 					'description' => s("Abonnement inchangé, et le message d'essai part dans la file des envois. L'API refuse en 400 un abonnement qui n'est pas actif, avec l'erreur Webhook::notActive."),
 					'schema' => ['$ref' => '#/components/schemas/Webhook'],
@@ -114,6 +120,7 @@ class DevObserverUi {
 			'PATCH webhook/{id}/enable' => [
 				'label' => s("Réactiver un abonnement coupé"),
 				'body' => FALSE,
+				'precondition' => [],
 				'response' => [
 					'description' => s("Abonnement réactivé, en attente de la vérification de son adresse. L'API refuse en 400 un abonnement qui n'est pas coupé, avec l'erreur Webhook::notDisabled, et un abonnement coupé pour sa clé, avec l'erreur Webhook::enableWithToken. Celui-ci ne repart qu'avec une autre clé, depuis la page des clés."),
 					'schema' => ['$ref' => '#/components/schemas/Webhook'],
@@ -122,6 +129,7 @@ class DevObserverUi {
 			'PATCH webhookDelivery/{id}/resend' => [
 				'label' => s("Renvoyer un envoi d'événement en échec"),
 				'body' => FALSE,
+				'precondition' => [],
 				'response' => [
 					'description' => s("Envoi reparti. L'API refuse en 400 l'envoi d'un abonnement qui n'est pas actif, avec l'erreur Webhook::notActive, un envoi en échec ou en attente, reparti dans l'heure, avec l'erreur WebhookDelivery::resentRecently, et un envoi qui n'est pas un événement en échec ou qui a {value} jours ou plus, avec l'erreur WebhookDelivery::notResendable.", WebhookDelivery::getRetainedDays()),
 					'schema' => ['$ref' => '#/components/schemas/WebhookDelivery'],

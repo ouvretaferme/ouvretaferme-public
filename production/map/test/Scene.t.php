@@ -162,6 +162,24 @@ class SceneTest extends \series\SeriesFixtureTest {
 
 	}
 
+	/**
+	 * Le jour où le plan est lu, dont l'équipe tire ce qui reste à récolter. Le bourg lit `getByStructure()`, dont les clés sont dites
+	 * par `testFormatKeysAndColumns()`.
+	 */
+	public function testOnlyThePlanKnowsTheDay(): void {
+
+		$season = $this->getSeason();
+		$this->setClock($season.'-07-02 10:00:00');
+
+		$scene = $this->asConnected($this->eStructure, fn() => SceneLib::getForPlan($this->eStructure, $season));
+		$scenePublic = SceneLib::getForPublic(new Configuration(['structure' => $this->eStructure, 'sceneToken' => 'jeton']), $season);
+
+		$this->assertEquals($season.'-07-02', $scene['today'] ?? NULL, 'le plan reçoit la date du jour');
+		$this->assertEquals(FALSE, array_key_exists('today', $this->getScene()), 'le bourg, non');
+		$this->assertEquals(FALSE, array_key_exists('today', $scenePublic), 'la page publique non plus');
+
+	}
+
 	public function testFormatKeysAndColumns(): void {
 
 		if($this->requirePlanEmpty() === FALSE or $this->requireAction(ACTION_PLANTATION) === FALSE or $this->requireAction(ACTION_RECOLTE) === FALSE or $this->requireMember() === FALSE) {
@@ -188,6 +206,10 @@ class SceneTest extends \series\SeriesFixtureTest {
 
 		$this->assertEquals(['tasks', 'harvests', 'crew'], array_keys($scene['columns']));
 		$this->assertEquals(['date', 'members', 'team'], $scene['columns']['crew']);
+
+		// L'équipe de la scène travaille à une place que le plan choisit : qui a fait une intervention, et en combien de temps, n'y part pas
+		$this->assertEquals(['id', 'series', 'cultivation', 'action', 'plannedWeek', 'doneWeek', 'doneDate', 'done', 'harvest', 'harvestUnit'], $scene['columns']['tasks'], 'une intervention part sans son auteur ni son temps de travail');
+		$this->assertEquals(['date', 'series', 'cultivation', 'quantity', 'unit'], $scene['columns']['harvests'], 'une récolte aussi');
 
 		$this->assertEquals(2, count($scene['tasks']), 'la plantation et la récolte de la série placée');
 		$this->assertEquals(1, count($scene['harvests']), 'la récolte datée de la série placée');
@@ -305,7 +327,7 @@ class SceneTest extends \series\SeriesFixtureTest {
 			'fqn' => 'carotte',
 			'color' => '#ff8800',
 			'structure' => $this->eStructure,
-			'cycle' => \plant\Plant::ANNUAL,
+			'cycle' => \plant\Plant::PERENNIAL,
 		]);
 
 		// Sans build(), qui ne laisse pas un formulaire poser le fqn d'une espèce : le cas veut une
@@ -330,21 +352,138 @@ class SceneTest extends \series\SeriesFixtureTest {
 		$unnamed = $this->findById($cultivations, $eCultivationUnnamed['id']);
 
 		$this->assertEquals(
-			['id', 'fqn', 'plant', 'color', 'varieties', 'startAction', 'harvested', 'unit', 'weights', 'harvestWeeks', 'harvestWeeksExpected', 'harvestDone'],
+			['id', 'fqn', 'plant', 'color', 'plantCycle', 'varieties', 'startAction', 'harvested', 'unit', 'weights', 'harvestWeeks', 'harvestWeeksExpected', 'harvestDone', 'kind'],
 			array_keys($named)
 		);
 
 		$this->assertEquals('carotte', $named['fqn']);
 		$this->assertEquals($ePlantNamed['name'], $named['plant']);
 		$this->assertEquals('#ff8800', $named['color']);
+		$this->assertEquals([\plant\Plant::PERENNIAL, \plant\Plant::ANNUAL], [$named['plantCycle'], $unnamed['plantCycle']], 'chaque culture dit le cycle de son espèce, même dans une série annuelle');
 		$this->assertEquals([$eVariety['name']], $named['varieties']);
 		$this->assertEquals(\series\Cultivation::KG, $named['unit']);
 		$this->assertEquals(FALSE, $named['harvestDone']);
 		$this->assertEquals([], $named['weights'], 'une culture sans poids saisi ne convertit rien');
+		$this->assertEquals(NULL, $named['kind'], 'une carotte n\'a pas de sorte');
 
 		$this->assertEquals(NULL, $unnamed['fqn'], 'une espèce sans fqn sort avec son nom seul');
 		$this->assertEquals([], $unnamed['varieties']);
 		$this->assertEquals([\series\Cultivation::BUNCH => 0.4], $unnamed['weights'], 'le poids d\'une botte sert à convertir les bottes récoltées en kg');
+
+	}
+
+	/**
+	 * Les tags d'une variété, ceux de la structure puis ceux de sa variété de référence, donnent la sorte d'une courge ou d'une salade. Ils se
+	 * lisent en une requête quel que soit leur nombre, et en aucune quand rien n'est à demander. Ce que dit chaque tag est dans
+	 * `SceneKind.t.php`.
+	 */
+	public function testKindOfTags(): void {
+
+		if($this->requirePlantShared('courge') === FALSE or $this->requirePlantShared('laitue') === FALSE or $this->requirePlantShared('oignon') === FALSE) {
+			return;
+		}
+
+		$ePlant = $this->createPlantSquash();
+		$ePlantReference = $this->getPlantShared('courge');
+		$eVarietyButternut = $this->createVarietyShared($ePlantReference, ['butternut', 'musquee']);
+		$eVarietySilent = $this->createVarietyShared($ePlantReference, []);
+
+		$ePlantLettuce = $this->createPlantLettuce();
+		$eVarietyBatavia = $this->createVarietyShared($this->getPlantShared('laitue'), ['batavia', 'rouge']);
+
+		// Une espèce dont la scène ne lit aucun tag
+		$ePlantOther = new \plant\Plant([
+			'name' => 'Panais '.uniqid(),
+			'fqn' => 'panais',
+			'structure' => $this->eStructure,
+			'cycle' => \plant\Plant::ANNUAL,
+		]);
+
+		// Sans build(), qui ne laisse pas un formulaire poser le fqn d'une espèce, comme plus haut
+		\plant\PlantLib::create($ePlantOther);
+
+		$eVarietyOther = $this->createVariety($ePlantOther, $eVarietyButternut, tags: ['butternut']);
+
+		$ePlantOnion = new \plant\Plant([
+			'name' => 'Oignon '.uniqid(),
+			'fqn' => 'oignon',
+			'structure' => $this->eStructure,
+			'cycle' => \plant\Plant::ANNUAL,
+		]);
+
+		\plant\PlantLib::create($ePlantOnion);
+
+		$eVarietyRed = $this->createVarietyShared($this->getPlantShared('oignon'), ['rouge']);
+
+		// Relue en base : sans sa référence ni son tag, cette variété ne demanderait rien au référentiel, quoi que fasse la scène
+		$eVarietyRead = \plant\Variety::model()
+			->select(['reference', 'tags'])
+			->whereId($eVarietyOther)
+			->get();
+
+		$this->assertTrue($eVarietyRead['reference']->is($eVarietyButternut) and count($eVarietyRead['tags']) === 1, 'la variété du panais porte sa référence et son tag');
+
+		$expected = [];
+		$queries = [];
+
+		foreach([
+			'une variété sans tag ni référence, que son nom et sa série disent butternut' => ['Butternut', [$this->createVariety($ePlant, name: 'Butternut de garde')], NULL],
+			'une variété d\'une autre espèce' => ['Série de panais', [$eVarietyOther], NULL],
+			'une variété que la structure dit potimarron' => ['Série de courges', [$this->createVariety($ePlant, tags: ['potimarron'])], 'potimarron'],
+			'une variété que le référentiel dit butternut' => ['Série de courges', [$this->createVariety($ePlant, $eVarietyButternut)], 'butternut'],
+			'une variété où la structure n\'a coché que F1' => ['Série de courges', [$this->createVariety($ePlant, $eVarietyButternut, tags: ['f1'])], 'butternut'],
+			'une variété dont le référentiel ne dit rien' => ['Série de courges', [$this->createVariety($ePlant, $eVarietySilent)], NULL],
+			'une butternut et un potimarron' => ['Série de courges', [$this->createVariety($ePlant, $eVarietyButternut), $this->createVariety($ePlant, tags: ['potimarron'])], NULL],
+			'une butternut et une variété sans tag' => ['Série de courges', [$this->createVariety($ePlant, $eVarietyButternut), $this->createVariety($ePlant)], NULL],
+			'une salade que le référentiel dit batavia rouge' => ['Série de laitues', [$this->createVariety($ePlantLettuce, $eVarietyBatavia)], 'laitue-batavia~batavia-rouge'],
+			'une salade que la structure dit verte' => ['Série de laitues', [$this->createVariety($ePlantLettuce, $eVarietyBatavia, tags: ['verte'])], 'laitue-batavia'],
+			'un oignon que le référentiel dit rouge' => ['Série d\'oignons', [$this->createVariety($ePlantOnion, $eVarietyRed)], 'oignon~oignon-rouge'],
+			'un oignon que la structure dit jaune' => ['Série d\'oignons', [$this->createVariety($ePlantOnion, $eVarietyRed, tags: ['jaune'])], NULL],
+		] as $case => [$name, $varieties, $kind]) {
+
+			$eCultivation = $this->createCultivation($this->createSeriesPlaced($name), $varieties[0]['plant']);
+
+			foreach($varieties as $eVariety) {
+				$this->createSlice($eCultivation, $eVariety);
+			}
+
+			$expected[$case] = [$eCultivation['id'], $kind];
+
+			// Lue une première fois, pour que le compte ne porte pas ce que la scène garde en mémoire
+			$this->getScene();
+			$queries[] = $this->countQueries(fn() => $this->getScene());
+
+		}
+
+		$cultivations = array_column(array_merge(...array_column($this->getScene()['series'], 'cultivations')), NULL, 'id');
+
+		foreach($expected as $case => [$cultivationId, $kind]) {
+			$this->assertTrue(array_key_exists($cultivationId, $cultivations), $case.' : sa culture est dans la scène');
+			$this->assertEquals($kind, $cultivations[$cultivationId]['kind'] ?? NULL, $case);
+			$this->assertEquals([], array_intersect(['tags', 'reference'], array_keys($cultivations[$cultivationId] ?? [])), $case.' : la scène ne porte ni ses tags ni sa référence');
+		}
+
+		$this->assertEquals([0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], array_map(fn(int $count) => $count - $queries[0], $queries), 'une requête de plus dès la première courge qui a un tag ou une référence, une seule pour les courges, les salades et les oignons, et aucune avant elle');
+
+	}
+
+	/** Un tag que le référentiel n'a pas, ou que l'espèce n'accepte pas, ne donnerait jamais sa sorte, sans rien signaler. */
+	public function testEveryTagOfAKindIsAcceptedByItsSpecies(): void {
+
+		foreach(SceneLib::KINDS_BY_TAG as $fqn => ['types' => $types, 'colors' => $colors]) {
+
+			if($this->requirePlantShared($fqn) === FALSE) {
+				continue;
+			}
+
+			$accepted = \reference\PlantTag::model()
+				->whereId('IN', $this->getPlantShared($fqn)['tagsAccepted'])
+				->getColumn('fqn');
+
+			$this->assertTrue(count($types) + count($colors) > 0, 'l\'espèce « '.$fqn.' » a des types ou des couleurs');
+			$this->assertEquals([], array_values(array_diff([...array_keys($types), ...array_keys($colors)], $accepted)), 'les tags que la scène lit d\'une variété de « '.$fqn.' » sont de ceux que cette espèce accepte (tagsAccepted)');
+
+		}
 
 	}
 
@@ -1005,15 +1144,12 @@ class SceneTest extends \series\SeriesFixtureTest {
 		$eSeries = $this->createSeriesPlaced('Série récoltée sur cinq années');
 		$eCultivation = $this->plant($eSeries, $season.'-W20');
 
-		// Une quantité ne s'ajoute pas à un jour à venir (`TaskLib::buildHarvests()`) : les récoltes de la saison + 2
-		// s'écrivent le lendemain de la dernière, et la scène se lit sur la saison, pas sur ce jour.
-		$this->setClock(($season + 2).'-04-02 12:00:00');
-
+		// Des récoltes saisies à deux ans de la saison, que `TaskLib::buildHarvests()` refuse aujourd'hui
 		foreach([
 			($season - 2).'-06-30', ($season - 2).'-07-01',
 			($season + 2).'-03-31', ($season + 2).'-04-01'
 		] as $date) {
-			$this->createHarvest($this->createTaskHarvest($eCultivation, toWeek($date), $date), 1.0, $date);
+			$this->createHarvestRecorded($this->createTaskHarvest($eCultivation, toWeek($date), $date), 1.0, $date);
 		}
 
 		$this->assertEquals(

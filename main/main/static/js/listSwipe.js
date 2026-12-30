@@ -5,7 +5,8 @@
  * ouverte à la fois, et elle se referme par un glissé vers la droite, un toucher ailleurs ou l'ouverture d'une
  * autre. Le toucher qui referme ne fait rien d'autre : sur une carte, il ouvrirait la fiche que la carte
  * couvre. Le geste vit tant que la liste est en cartes : sous 768 px, ou, pour une util-table-stack-md-down, sous
- * 992 px. Ailleurs, le plateau est caché et rien ne glisse.
+ * 992 px. Ailleurs, le plateau est caché et rien ne glisse. Un rang déplié ne glisse pas non plus : ses gestes sont dans
+ * son détail, que le glissé emporterait avec lui.
  *
  * Au clavier, Tab atteint les gestes du plateau qui ont un lien. Celui qui prend le focus découvre le plateau
  * comme un glissé, et la carte se referme quand le focus quitte le plateau. Le décalage est la largeur du plateau,
@@ -28,18 +29,18 @@ class MainListSwipe {
 	// La carte ouverte au clavier qu'un pointeur a laissée au clic qui suit
 	static waiting = null;
 
-	// La liste du rang passe en table à 768 px. Une table util-table-stack-md-down, là où la feuille du socle montre le
-	// plateau, y passe à 992 px. Le script lit la carte dans `--util-table-stack-cards`, que pose la feuille, pour
-	// qu'elle seule écrive ce palier.
+	// La liste du rang passe en table à 768 px. Une util-table-stack-md-down, en table comme en div, y passe à 992 px,
+	// là où la feuille du socle cache le plateau. Le script lit la carte dans `--util-table-stack-cards`, que pose la
+	// feuille, pour qu'elle seule écrive ce palier.
 	static narrow(row) {
 
-		const table = row.closest('table.util-table-stack-md-down');
+		const list = row.closest('.util-table-stack-md-down');
 
-		if(table === null) {
+		if(list === null) {
 			return window.matchMedia('(min-width: 768px)').matches === false;
 		}
 
-		return window.getComputedStyle(table).getPropertyValue('--util-table-stack-cards').trim() === '1';
+		return window.getComputedStyle(list).getPropertyValue('--util-table-stack-cards').trim() === '1';
 
 	}
 
@@ -111,14 +112,15 @@ class MainListSwipe {
 			return;
 		}
 
-		// Le rang d'un tableau, ou celui en div d'une util-table
-		const row = e.target.closest('tr, .util-table-row');
+		// Le rang d'un tableau, celui en div d'une util-table, ou un deck lu en ligne
+		const row = e.target.closest('tr, .util-table-row, .util-deck-rows-sm-down .util-deck');
 
 		if(
 			row === null ||
 			row.querySelector(':scope > .util-list-swipe') === null ||
+			row.classList.contains('util-fold-open') ||
 			MainListSwipe.narrow(row) === false ||
-			e.target.closest('.util-list-swipe, input, label, select, textarea, .dropdown-list') !== null
+			e.target.closest('.util-list-swipe, .util-drag-handle, input, label, select, textarea, .dropdown-list') !== null
 		) {
 			return;
 		}
@@ -246,7 +248,7 @@ class MainListSwipe {
 		MainListSwipe.close(open);
 
 		// Dans la liste, le toucher ne fait que refermer ; ailleurs, il garde son effet.
-		if(e.target.closest('.util-list-cards') !== null) {
+		if(e.target.closest('.util-list-cards, .util-deck-rows-sm-down') !== null) {
 			e.preventDefault();
 			e.stopPropagation();
 		}

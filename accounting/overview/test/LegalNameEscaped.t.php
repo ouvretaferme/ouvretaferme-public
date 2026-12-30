@@ -67,7 +67,6 @@ class LegalNameEscapedTest extends \Test {
 				'incomes' => ['operating' => [], 'financial' => [], 'exceptional' => []],
 			],
 			new \Collection(),
-			displaySummary: FALSE,
 		);
 
 		$this->assertTrue(str_contains($html, self::ESCAPED.' - exercice 2025'), 'compte de résultat : la raison sociale sort échappée en tête');

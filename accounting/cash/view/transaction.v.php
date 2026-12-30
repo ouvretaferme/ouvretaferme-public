@@ -1,7 +1,30 @@
 <?php
-// Comme `ReloadAction`, avec le bandeau des propositions retenues à la place du succès : il se pose après le
-// rechargement, qui le retirerait sinon
-new JsonView('doReconciliateProposed', function($data, AjaxTemplate $t) {
+new AdaptativeView('reconciliate', function($data, PanelTemplate $t) {
+
+	return new \cash\TransactionUi()->reconciliate($data->e, $data->cPayment, $data->cElement, $data->partial, $data->gapMax, $data->isCashReceipts, $data->ePaymentSelected, $data->origin, $data->groupable, $data->shared, $data->payment, $data->cElementPartial);
+
+});
+
+new AdaptativeView('reconciliateGroup', function($data, PanelTemplate $t) {
+
+	return new \cash\TransactionUi()->reconciliateGroup($data->e, $data->cPayment, $data->cTransaction, $data->ePaymentSelected, $data->group, $data->gapMax, $data->isCashReceipts, $data->origin, $data->eTransactionAlone, $data->eSuggestion);
+
+});
+
+new AdaptativeView('reconciliateTransaction', function($data, PanelTemplate $t) {
+
+	return new \cash\TransactionUi()->reconciliateTransaction($data->e, $data->eSuggestion, $data->cTransaction, $data->gapMax, $data->origin, $data->canReconciliate);
+
+});
+
+new AdaptativeView('reconciliateCashflow', function($data, PanelTemplate $t) {
+
+	return new \cash\TransactionUi()->reconciliateCashflow($data->e, $data->cCashflow, $data->cCashflowTaken, $data->origin);
+
+});
+
+// Comme `ReloadAction`, avec l'erreur à la place du succès : elle se pose après le rechargement, qui la retirerait sinon
+new JsonView('doRefresh', function($data, AjaxTemplate $t) {
 
 	$t->js()->errors($data->fw);
 
@@ -10,29 +33,5 @@ new JsonView('doReconciliateProposed', function($data, AjaxTemplate $t) {
 	} else {
 		$t->ajaxReload();
 	}
-
-});
-
-new AdaptativeView('reconciliate', function($data, PanelTemplate $t) {
-
-	return new \cash\TransactionUi()->reconciliate($data->e, $data->cPayment, $data->cElement, $data->partial, $data->gapMax, $data->isCashReceipts, $data->ePaymentSelected, $data->origin, $data->groupable);
-
-});
-
-new AdaptativeView('reconciliateGroup', function($data, PanelTemplate $t) {
-
-	return new \cash\TransactionUi()->reconciliateGroup($data->e, $data->cPayment, $data->cTransaction, $data->ePaymentSelected, $data->group, $data->gapMax, $data->isCashReceipts, $data->origin);
-
-});
-
-new AdaptativeView('reconciliateTransaction', function($data, PanelTemplate $t) {
-
-	return new \cash\TransactionUi()->reconciliateTransaction($data->e, $data->eSuggestion, $data->cTransaction, $data->gapMax, $data->origin);
-
-});
-
-new AdaptativeView('reconciliateCashflow', function($data, PanelTemplate $t) {
-
-	return new \cash\TransactionUi()->reconciliateCashflow($data->e, $data->cCashflow, $data->origin);
 
 });

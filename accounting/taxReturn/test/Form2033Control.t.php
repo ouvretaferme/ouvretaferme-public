@@ -65,7 +65,7 @@ class Form2033ControlTest extends \Test {
 		$this->assertEquals(['10100000'], $this->expect($this->getControls(balances: $balances), 'capitalUnsubdivided')['gap'], 'le compte est nommé');
 		$this->assertEquals([], $this->find($this->getControls(balances: ['10130000' => -10000.0]), 'capitalUnsubdivided'), 'un 1013 dit le capital versé');
 		$this->assertEquals([], $this->find($this->getControls(balances: $balances + ['45620000' => 2000.0]), 'capitalUnsubdivided'), 'un capital non libéré n\'a pas le taux réduit, rien à vérifier');
-		$this->assertEquals([], $this->find($this->getControls(balances: $balances, isCompany: FALSE), 'capitalUnsubdivided'), 'une entreprise individuelle n\'a pas la condition');
+		$this->assertEquals([], $this->find($this->getControls(balances: $balances, isCompany: FALSE, isIndividual: TRUE), 'capitalUnsubdivided'), 'une entreprise individuelle n\'a pas la condition');
 		$this->assertEquals([], $this->find($this->getControls(profit: -5000, balances: $balances), 'capitalUnsubdivided'), 'un déficit n\'a pas d\'impôt à réduire');
 
 	}
@@ -127,7 +127,7 @@ class Form2033ControlTest extends \Test {
 
 	}
 
-	private function getControls(int $profit = 50000, int $turnover = 300000, ?string $siret = self::SIRET, ?\Collection $cAssociate = NULL, array $balances = [], bool $isCompany = TRUE): array {
+	private function getControls(int $profit = 50000, int $turnover = 300000, ?string $siret = self::SIRET, ?\Collection $cAssociate = NULL, array $balances = [], bool $isCompany = TRUE, bool $isIndividual = FALSE): array {
 
 		// Une collection vide veut dire « aucun associé », le défaut en porte un seul à 100 %
 		$cAssociate ??= new \Collection([1 => $this->associate(1, Associate::NATURAL, 100.0, 100.0)]);
@@ -147,13 +147,14 @@ class Form2033ControlTest extends \Test {
 			previous: NULL
 		);
 
-		$gaps = array_fill_keys(['balance', 'bondPremium', 'unclassified', 'bare', 'liaison', 'register', 'excess', 'amortizationUnmatched', 'parts', 'carryBack', 'valueAddedDisposals', 'disposals', 'disposalTitles', 'subsidiaryMissing'], [])
+		$gaps = array_fill_keys(['balance', 'bondPremium', 'unclassified', 'bare', 'liaison', 'register', 'excess', 'amortizationUnmatched', 'parts', 'carryBack', 'valueAddedDisposals', 'disposals', 'disposalTitles', 'subsidiaryMissing', 'openingDate', 'closingDate', 'periodOrder', 'openingOperations', 'closingOperations'], [])
 			+ array_fill_keys(['unpriced', 'participationUndated', 'disposalTitlesUnread'], 0)
 			+ ShareLib::getSumGaps2033($isCompany, $cAssociate);
 
 		$taxReturnData = [
 			'gaps' => $gaps,
 			'isCompany' => $isCompany,
+			'isIndividual' => $isIndividual,
 			'cAssociate' => $cAssociate,
 			'balances' => $balances,
 			'corporateTax' => $corporateTax,

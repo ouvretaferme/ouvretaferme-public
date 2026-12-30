@@ -34,38 +34,6 @@ class PlatformTest extends \account\AccountingTest {
 
 	}
 
-	private static function getOperations(): array {
-
-		return array_fill_keys(PlatformLib::OPERATIONS, fn() => NULL);
-
-	}
-
-	private function assertRefused(array $declarations, string $message): void {
-
-		try {
-			PlatformLib::check($declarations);
-			$this->assertTrue(FALSE, $message);
-		} catch(\Exception) {
-			$this->assertTrue(TRUE, $message);
-		}
-
-	}
-
-	public function testCheck(): void {
-
-		$this->assertEquals([], PlatformLib::check([]), 'aucune déclaration, aucune plateforme');
-		$this->assertEquals(PlatformLib::OPERATIONS, array_keys(PlatformLib::check(['pdp' => self::getOperations()])), 'une déclaration complète est rendue telle quelle');
-
-		$this->assertRefused(['pdp' => self::getOperations(), 'other' => self::getOperations()], 'deux plateformes sont refusées');
-		$this->assertRefused(['pdp' => self::getOperations() + ['unknown' => fn() => NULL]], 'une opération inconnue est refusée');
-		$this->assertRefused(['pdp' => ['getValidPartner' => 'intval'] + self::getOperations()], 'une opération qui n\'est pas une closure est refusée');
-
-		$operations = self::getOperations();
-		unset($operations['sendEvent']);
-		$this->assertRefused(['pdp' => $operations], 'une opération manquante est refusée');
-
-	}
-
 	public function testReadsAreEmpty(): void {
 
 		$this->assertFalse(PlatformLib::exists(), 'aucune plateforme');
@@ -111,6 +79,7 @@ class PlatformTest extends \account\AccountingTest {
 			'synchronizeInvoice' => fn() => PlatformLib::synchronizeInvoice($this->eStructure, 1),
 			'sendEvent' => fn() => PlatformLib::sendEvent(1, InvoicingSetting::STATUS_APPROVED, [], NULL, NULL),
 			'afterSendEvent' => fn() => PlatformLib::afterSendEvent($eInvoicing, InvoicingSetting::STATUS_APPROVED),
+			'updatePdpPaymentStatus' => fn() => PlatformLib::updatePdpPaymentStatus($eInvoicing),
 			'checkAddresses' => fn() => PlatformLib::checkAddresses(),
 			'send' => fn() => PlatformLib::send(new \selling\Invoice(['structure' => $this->eStructure])),
 			'synchronizeInvoicing' => fn() => PlatformLib::synchronizeInvoicing($eInvoicing),
@@ -307,7 +276,7 @@ class PlatformTest extends \account\AccountingTest {
 		InvoicingLib::create($eInvoicing);
 
 		return Invoicing::model()
-			->select(['id', 'partner', 'direction', 'status', 'pdpStatus', 'pdpPaymentStatus', 'partnerId'])
+			->select(['id', 'partner', 'direction', 'type', 'status', 'pdpStatus', 'pdpPaymentStatus', 'partnerId'])
 			->whereId($eInvoicing['id'])
 			->get();
 
@@ -315,9 +284,7 @@ class PlatformTest extends \account\AccountingTest {
 
 	private function createOutgoingEvent(Invoicing $eInvoicing): OutgoingEvent {
 
-		// Insertion directe : OutgoingEventLib::save() lit le partenaire de la plateforme, qu'une
-		// installation sans plateforme n'a pas, alors que l'event éprouvé est celui qu'une plateforme
-		// a laissé en attente.
+		// Insertion directe : l'event éprouvé est celui qu'une plateforme, retirée depuis, a laissé en attente.
 		$eOutgoingEvent = new OutgoingEvent([
 			'invoicing' => $eInvoicing,
 			'partner' => 1,

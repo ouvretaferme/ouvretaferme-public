@@ -45,17 +45,17 @@ class StatsTest extends PassFixtureTest {
 		$eSaleSubscription = \selling\SaleLib::getById($ePass['sale']['id']);
 
 		$year = (int)substr($eSaleDelivery['deliveredAt'], 0, 4);
-		$documents = array_column(\selling\AnalyzeLib::getExportSales($this->eStructure, $year), 0);
+		$documents = array_column(\selling\AnalyzeLib::getExportSales($this->eStructure, $year)[0], 0);
 
 		$this->assertTrue(in_array($eSaleDelivery['document'], $documents), 'la livraison est exportée');
-		$this->assertTrue(in_array($this->getProduct()['id'], array_column(\selling\AnalyzeLib::getExportItems($this->eStructure, $year), 4)), 'avec ses lignes');
+		$this->assertTrue(in_array($this->getProduct()['id'], array_column(\selling\AnalyzeLib::getExportItems($this->eStructure, $year)[0], 4)), 'avec ses lignes');
 
 		$year = (int)substr($eSaleSubscription['deliveredAt'], 0, 4);
-		$documents = array_column(\selling\AnalyzeLib::getExportSales($this->eStructure, $year), 0);
+		$documents = array_column(\selling\AnalyzeLib::getExportSales($this->eStructure, $year)[0], 0);
 
 		$this->assertFalse(in_array($eSaleSubscription['document'], $documents), 'la souscription ne l\'est pas');
 
-		$products = array_column(\selling\AnalyzeLib::getExportItems($this->eStructure, $year), 4);
+		$products = array_column(\selling\AnalyzeLib::getExportItems($this->eStructure, $year)[0], 4);
 		$this->assertFalse(in_array($eOffer['product']['id'], $products), 'ni sa ligne');
 
 	}

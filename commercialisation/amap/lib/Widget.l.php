@@ -39,7 +39,8 @@ class WidgetLib {
 
 	/**
 	 * Le calendrier des distributions à venir, annulées comprises : une date retirée du calendrier
-	 * public ne dit pas à l'amapien ce qu'un badge « Annulée » lui dit.
+	 * public ne dit pas à l'amapien ce qu'un badge « Annulée » lui dit. Une AMAP fermée garde son
+	 * calendrier tant que ses producteurs y livrent encore, puis le bloc dit qu'elle est fermée.
 	 */
 	public static function getDistributions(\website\Website $eWebsite, int $limit = 0): \Closure {
 
@@ -47,6 +48,16 @@ class WidgetLib {
 
 		if($eStructure->isAmap() === FALSE) {
 			return fn() => '';
+		}
+
+		if($eStructure->active() === FALSE) {
+
+			CloseLib::fillServing($eStructure);
+
+			if($eStructure['amapServing']['subscriptions'] === 0 and $eStructure['amapServing']['orders'] === 0) {
+				return fn() => new WidgetUi()->getDistributionsClosed();
+			}
+
 		}
 
 		$cDistribution = DistributionLib::getUpcomingByAmap($eStructure, [
@@ -80,6 +91,47 @@ class WidgetLib {
 			$eStructure->isAmap() and
 			$eStructure->conf(Configuration::class)->hasFeature('form')
 		);
+
+	}
+
+	/**
+	 * Les pages du site qui portent `@membership` suivent le formulaire d'adhésion que le bureau vient
+	 * d'allumer ou d'éteindre, comme à la création du site (`website\WebsiteLib::create()`). À
+	 * l'extinction, seule une page restée au contenu de son gabarit quitte le site : une page que le
+	 * bureau a écrite ne tient pas au seul bouton d'adhésion.
+	 *
+	 * @return \Collection Les pages que les visiteurs gagnent ou perdent, aucune quand le site est hors ligne.
+	 */
+	public static function updateMembershipWebpages(Configuration $eConfiguration): \Collection {
+
+		$eConfiguration->expects(['amap', 'features']);
+
+		$eWebsite = \website\WebsiteLib::getByStructure($eConfiguration['amap']);
+
+		if($eWebsite->empty()) {
+			return new \Collection();
+		}
+
+		$open = $eConfiguration->hasFeature('form');
+
+		$cWebpage = \website\Webpage::model()
+			->select([
+				'id', 'title', 'content', 'status',
+				'template' => ['fqn', 'defaultContent']
+			])
+			->whereWebsite($eWebsite)
+			->whereStatus($open ? \website\Webpage::INACTIVE : \website\Webpage::ACTIVE)
+			->whereContent('LIKE', '%@membership%')
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->find(fn(\website\Webpage $eWebpage) => ($open or $eWebpage['content'] === $eWebpage['template']['defaultContent']));
+
+		foreach($cWebpage as $eWebpage) {
+			$eWebpage['status'] = $open ? \website\Webpage::ACTIVE : \website\Webpage::INACTIVE;
+			\website\WebpageLib::update($eWebpage, ['status']);
+		}
+
+		return ($eWebsite['eWebsiteDomain']['status'] === \reference\WebsiteDomain::ACTIVE) ? $cWebpage : new \Collection();
 
 	}
 

@@ -15,6 +15,8 @@ namespace financialYear;
  *  - `FinancialYearLib::getLastFinancialYear()`, clé `last-<structure>` ;
  *  - `DepreciationLib::getByFinancialYearForAsset()`, clé `<structure>-<exercice>`.
  *
+ * Un troisième cas garde l'oubli des exercices à chaque passage d'une tâche permanente (`FinancialYearLib::forgetAll()`).
+ *
  * ⚠️ Ce test existe parce que rien d'autre ne les couvre. Mesuré le 21 août 2026 : en remplaçant la
  * clé des dépréciations par le seul identifiant d'exercice, `DepreciationBooking` passait encore
  * à 37 assertions sans échec : cette suite ne travaille que sur une structure, et aucune autre ne
@@ -202,6 +204,45 @@ class CacheStructureTest extends \Test {
 
 		}
 
+	}
+
+	/**
+	 * Une tâche permanente tourne une heure dans le même processus, comme celle qui génère les factures de vente. Un
+	 * exercice créé dans une page entre deux passages est lu au second par les trois listes du Lib. L'autre processus
+	 * est joué par une écriture directe, qui n'oublie rien ici.
+	 */
+	public function testFinancialYearCreatedBetweenTwoPassesIsRead(): void {
+
+		if($this->requireTwoStructures() === FALSE) {
+			return;
+		}
+
+		$this->connect($this->structures[0]);
+
+		$endDate = '2099-12-31';
+		$read = [];
+
+		$pass = function() use($endDate, &$read): void {
+			$read[] = [
+				'tous' => in_array($endDate, FinancialYearLib::getAll()->getColumn('endDate'), TRUE),
+				'dernier' => (FinancialYearLib::getLastFinancialYear()['endDate'] ?? NULL) === $endDate,
+				'ouverts' => in_array($endDate, FinancialYearLib::getOpenFinancialYears()->getColumn('endDate'), TRUE),
+			];
+		};
+
+		$this->playCronPass($pass);
+		$this->insertFinancialYear($endDate);
+		$pass();
+		$this->playCronPass($pass);
+
+		$this->assertEquals(array_fill(0, 2, ['tous' => FALSE, 'dernier' => FALSE, 'ouverts' => FALSE]), array_slice($read, 0, 2), 'contrôle du décor : sans nouveau passage, les exercices lus au premier restent en mémoire');
+		$this->assertEquals(['tous' => TRUE, 'dernier' => TRUE, 'ouverts' => TRUE], $read[2], 'le second passage lit l\'exercice créé depuis');
+
+	}
+
+	/** Un passage, comme `\Page::executeCron()` le joue : ce que l'application pose avant, puis le geste. */
+	private function playCronPass(\Closure $create): void {
+		new \ReflectionMethod(\Page::class, 'doRun')->invoke(NULL, ['type' => 'cron', 'create' => $create], new \stdClass());
 	}
 
 	/**

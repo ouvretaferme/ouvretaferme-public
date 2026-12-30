@@ -64,6 +64,17 @@
 	text-wrap: balance;
 }
 
+/* Le dessin d'une page se pose sous son titre, au centre, avec ses propres feuilles : le semis passerait derrière le titre. */
+:where(body[data-template~="presentation"]) .feature-header:has(> .feature-header-illustration) {
+	flex-direction: column;
+	background-image: none;
+}
+
+:where(body[data-template~="presentation"]) .feature-header-illustration > img {
+	display: block;
+	width: min(26rem, 80vw);
+}
+
 /* À partir de 576 px, l'insecte se pose à hauteur du titre, sans dépasser le bord de l'écran : le cadre lui laisse sa
    largeur et un écart de chaque côté. C'est la fenêtre qui le borne et non le conteneur, dont le padding couperait un
    titre avec de la place de chaque côté : le conteneur le centre donc en flex, le centrage d'un bloc plus large que

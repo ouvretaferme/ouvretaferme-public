@@ -168,18 +168,26 @@ class RightsTest extends \dev\TransactionTest {
 			'status' => \series\Task::DONE,
 			'action' => TreatmentLib::getAction($this->eStructure)['id'],
 		]);
-		$this->assertRefusedToObserver('GET', 'toolbox/treatment:updateProduct', ['id' => self::STRUCTURE, 'ids' => [$this->eTask['id']]]);
-		$this->assertRefusedToObserver('POST', 'toolbox/treatment:doUpdateProduct', ['id' => self::STRUCTURE, 'ids' => [$this->eTask['id']]]);
+		$this->assertRefusedToObserver('GET', 'toolbox/treatment:complete', ['id' => self::STRUCTURE, 'ids' => [$this->eTask['id']]]);
+		$this->assertRefusedToObserver('POST', 'toolbox/treatment:doComplete', ['id' => self::STRUCTURE, 'ids' => [$this->eTask['id']]]);
+
+		// Les suggestions de l'omnibox suivent la garde de la page qui les montre (`canWrite()`, tout membre) : l'observateur
+		// lit le registre, donc y cherche, le membre d'une autre structure non.
+		$this->connectAs(planning: \structure\Role::FULL, structure: \structure\FixtureLib::F1);
+		$this->assertEquals(\NotAllowedAction::class, $this->callRoute('POST', 'toolbox/treatment:query', ['id' => self::STRUCTURE, 'query' => 'a']), 'le membre d\'une autre structure ne cherche pas dans ce registre');
+
+		$this->connectAs(observe: TRUE);
+		$this->assertEquals(\ViewAction::class, $this->callRoute('POST', 'toolbox/treatment:query', ['id' => self::STRUCTURE, 'query' => 'a']), 'l\'observateur y cherche, comme il le lit');
 
 	}
 
 	/**
-	 * « Choisir le produit » sans produit ne retire pas celui du traitement : la route refuse, et la
+	 * « Compléter le traitement » sans produit ne retire pas celui du traitement : la route refuse, et la
 	 * dose postée avec n'est pas écrite.
 	 */
 	public function testTreatmentProductRequired(): void {
 
-		$action = $this->callRoute('POST', 'toolbox/treatment:doUpdateProduct', [
+		$action = $this->callRoute('POST', 'toolbox/treatment:doComplete', [
 			'id' => self::STRUCTURE,
 			'ids' => [$this->eTask['id']],
 			'products' => [''],
@@ -417,18 +425,41 @@ class RightsTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * Le registre en CSV sort des données : il demande de gérer la structure, et ne sort pas tant qu'une ligne manquerait de
+	 * SIRET, de conduite ou de point GPS (décidé le 2026-12-18). Le traitement du décor n'a aucun emplacement : qui administre
+	 * passe la garde et rencontre le refus, puis reçoit le CSV d'une année sans traitement.
+	 */
+	public function testTreatmentExport(): void {
+
+		$input = ['id' => self::STRUCTURE, 'year' => \Clock::year()];
+
+		$this->connectAs(observe: TRUE);
+		$this->assertEquals(\NotAllowedAction::class, $this->callRoute('GET', 'toolbox/treatment:exportCsv', $input), 'un observateur n\'exporte pas le registre');
+
+		$this->connectAs(planning: \structure\Role::FULL);
+		$this->assertEquals(\NotAllowedAction::class, $this->callRoute('GET', 'toolbox/treatment:exportCsv', $input), 'le planning non plus');
+
+		$this->connectAs(planning: \structure\Role::FULL, admin: TRUE);
+		$this->assertEquals(\FailAction::class, $this->callRoute('GET', 'toolbox/treatment:exportCsv', $input), 'un traitement sans emplacement retient l\'export');
+		$this->assertEquals(\CsvAction::class, $this->callRoute('GET', 'toolbox/treatment:exportCsv', ['year' => 2001] + $input), 'une année sans traitement s\'exporte');
+
+	}
+
 	public function testTreatmentScreen(): void {
 
 		$eAction = TreatmentLib::getAction($this->eStructure);
 		$search = new \Search(['plant' => new \plant\Plant(), 'tool' => new \work\Tool(), 'without' => FALSE]);
-		$year = (int)substr(\series\Task::model()->whereId($this->eTask)->getValue('doneWeek') ?? (string)\Clock::year(), 0, 4);
+		// Un traitement daté se range à l'année de son jour : le 2 janvier 2027 est de 2027, et sa semaine de 2026
+		$year = \Clock::year();
 
-		['cTask' => $cTask, 'tasksByMonth' => $tasksByMonth, 'cTaskWithout' => $cTaskWithout] = TreatmentLib::getBook($this->eStructure, $eAction, $year, $search);
+		['cTask' => $cTask, 'tasksByMonth' => $tasksByMonth] = TreatmentLib::getBook($this->eStructure, $eAction, $year, $search);
 
 		$render = fn() => (
-			new TreatmentUi()->getHeader($this->eStructure, []).
-			new TreatmentUi()->getYears($this->eStructure, $eAction, [$year], $year, $search).
-			new TreatmentUi()->getBook($this->eStructure, $year, $search, $cTask, $tasksByMonth, $cTaskWithout)
+			new TreatmentUi()->getHeader($this->eStructure, [$year], $year, $search, FALSE).
+			TreatmentUi::getTabs($this->eStructure, 'treatments').
+			new TreatmentUi()->getNav($this->eStructure, $eAction, $year, $search).
+			new TreatmentUi()->getBook($this->eStructure, $year, $search, $tasksByMonth, TreatmentLib::getExportMissing($this->eStructure, $cTask))
 		);
 
 		$this->connectAs(observe: TRUE);
@@ -436,16 +467,43 @@ class RightsTest extends \dev\TransactionTest {
 
 		$this->assertFalse(str_contains($html, 'batch[]'), 'l\'observateur n\'a pas les cases');
 		$this->assertFalse(str_contains($html, 'task:update?'), 'l\'observateur ne modifie pas une intervention');
-		$this->assertFalse(str_contains($html, 'tool:create'), 'l\'observateur n\'ajoute pas de produit');
 
 		$this->connectAs(planning: \structure\Role::FULL);
 		$html = $render();
 
 		$this->assertTrue(str_contains($html, 'task:update?'), 'le planning modifie une intervention');
 
+		// Ce qui manque à l'export ne se compte qu'à qui peut exporter et le compléter : le traitement du décor n'a pas
+		// d'emplacement. La tuile À compléter filtre le carnet, où la ligne porte le geste qui place le traitement, et
+		// l'onglet des produits, où ils s'ajoutent, suit le même droit.
 		$this->connectAs(planning: \structure\Role::FULL, admin: TRUE);
+		$html = $render();
 
-		$this->assertTrue(str_contains($render(), 'tool:create'), 'qui administre ajoute un produit');
+		$this->assertTrue(str_contains($html, 'missing=1'), 'qui administre voit la tuile À compléter');
+		$this->assertTrue(str_contains($html, 'href="/ferme/'.self::STRUCTURE.'/outils/traitement/produits"'), 'et l\'onglet des produits');
+
+		$eStructure = \structure\StructureLib::getById(self::STRUCTURE);
+		$missing = TreatmentLib::getExportMissing($eStructure, $cTask);
+
+		$this->assertTrue($missing['cTaskUnplaced']->offsetExists($this->eTask['id']), 'le traitement sans emplacement manque à l\'export');
+		$this->assertTrue(array_key_exists('place', $cTask[$this->eTask['id']]['exportMissing']), 'sa ligne le dit');
+
+		$searchMissing = new \Search(['plant' => new \plant\Plant(), 'tool' => new \work\Tool(), 'without' => FALSE, 'missing' => TRUE]);
+		$book = new TreatmentUi()->getBook($eStructure, $year, $searchMissing, TreatmentLib::filterMissing($tasksByMonth), $missing);
+
+		$this->assertTrue(str_contains($book, TreatmentUi::urlComplete($eStructure, TreatmentUi::getState($year, $searchMissing), $this->eTask)), 'le carnet filtré ouvre le panneau qui place le traitement');
+
+		foreach([['observe' => TRUE], ['planning' => \structure\Role::FULL]] as $role) {
+
+			$this->connectAs(...$role);
+
+			$html = $render();
+
+			$this->assertEquals(NULL, TreatmentLib::getExportMissing($eStructure, $cTask), 'ni l\'observateur ni le planning, qui n\'exportent pas, n\'ont de manque compté');
+			$this->assertFalse(str_contains($html, 'missing=1'), 'ni de tuile À compléter');
+			$this->assertFalse(str_contains($html, '/outils/traitement/produits'), 'ni d\'onglet des produits');
+
+		}
 
 	}
 
@@ -1196,7 +1254,7 @@ class RightsTest extends \dev\TransactionTest {
 
 	/**
 	 * « Suivre un matériel » envoyé sans matériel choisi dans la liste : le refus nomme les gestes que
-	 * la liste offre à la personne. « Valider » un nom neuf ne s'offre qu'à qui gère la structure
+	 * la liste offre à la personne. « Créer » un nom neuf ne s'offre qu'à qui gère la structure
 	 * (retour du 01/10, « message trop réducteur »).
 	 */
 	public function testFollowWithoutToolSaysWhatTheListOffers(): void {
@@ -1374,7 +1432,7 @@ class RightsTest extends \dev\TransactionTest {
 		$this->assertTrue(str_contains($html, 'waterReading:doCreate'), 'le planning a la saisie');
 		$this->assertTrue(str_contains($html, 'waterReading:update'), 'le planning a la roue d\'un relevé');
 		$this->assertTrue(str_contains($html, 'waterMeter:update'), 'le planning a la roue du compteur');
-		$this->assertTrue(str_contains($html, 'waterMeter:change'), 'et « Nouveau compteur installé »');
+		$this->assertTrue(str_contains($html, 'waterMeter:change'), 'et « Déclarer un nouveau compteur »');
 		$this->assertTrue(str_contains($html, 'waterMeter:change?structure='.$this->eStructure['id'].'&id='.$eWaterMeterGap['id'].'&reading='.$eWaterReadingGap['id']), 'et la déclaration du nouveau compteur sur le relevé signalé');
 		$this->assertTrue(str_contains($html, 'waterMeter:doUpdateStatus'));
 		$this->assertTrue(str_contains($html, 'waterMeter:create'), 'le planning ajoute un compteur');
@@ -1434,7 +1492,6 @@ class RightsTest extends \dev\TransactionTest {
 			[],
 			RainLib::getGauges($eStructure),
 			new \Collection(),
-			TreatmentLib::getSummary($eStructure),
 			EquipmentLib::getSummary($eStructure),
 			$waters
 		);

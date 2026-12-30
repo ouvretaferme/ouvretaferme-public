@@ -13,7 +13,8 @@ class LineUi {
 	/**
 	 * Les lignes d'un document lu, comme les articles d'une vente, chacune avec son état (Q,
 	 * `LineLib::fillStates()`) et son produit, qui se choisit dans la ligne même (F1). Ce qui retient
-	 * l'import passe en tête, chaque état dans l'ordre du document.
+	 * l'import passe en tête, chaque état dans l'ordre du document. Au téléphone, chaque état a son titre, à la place
+	 * de la colonne d'état du bureau.
 	 */
 	public function getTable(Document $eDocument): string {
 
@@ -28,10 +29,16 @@ class LineUi {
 		$h .= '<div class="stick-xs">';
 			$h .= '<table class="tr-even util-table-stack util-list-cards external-line-table">';
 				$h .= $this->getHead($eDocument);
-				// Rangées par état à l'ouverture, les lignes gardent ensuite leur place d'un geste à l'autre (`ExternalLine.restore()`)
-				$h .= '<tbody onrender="ExternalLine.restore(this)">';
-					foreach(['error', 'todo', 'quantityMissing', 'suggested', 'done', 'deducted'] as $group) {
-						foreach($eDocument['cLine']->find(fn(Line $eLine) => ($eLine['quantityMissing'] ? 'quantityMissing' : $eLine['state']) === $group) as $eLine) {
+				// Rangées par état à l'ouverture, les lignes gardent ensuite leur place d'un geste à l'autre au bureau (`ExternalLine.restore()`)
+				$h .= '<tbody id="external-lines" onrender="ExternalLine.restore(this)">';
+					foreach(self::getGroups() as $group => $label) {
+
+						$cLineGroup = $eDocument['cLine']->find(fn(Line $eLine) => self::getGroup($eLine) === $group);
+
+						// Un groupe vide garde son titre, masqué : une ligne qu'une quantité saisie complète y passe sans recharger la page (`ExternalLine.arrange()`)
+						$h .= '<tr class="tr-title util-table-stack-card-only'.($cLineGroup->empty() ? ' hide' : '').'" data-external-title="'.$group.'"><td colspan="6">'.$label.' '.\main\DesignUi::getCounter($cLineGroup->count()).'</td></tr>';
+
+						foreach($cLineGroup as $eLine) {
 							$h .= $this->getRow($eDocument, $eLine, $withNumber);
 						}
 					}
@@ -41,6 +48,24 @@ class LineUi {
 
 		return $h;
 
+	}
+
+	// Les états dans l'ordre du tableau. Une quantité à saisir passe avant l'état de la ligne
+	protected static function getGroups(): array {
+
+		return [
+			'error' => s("À corriger"),
+			'todo' => s("À associer"),
+			'quantityMissing' => s("À compléter"),
+			'suggested' => s("Suggérés"),
+			'done' => s("Associés"),
+			'deducted' => s("Déjà importés"),
+		];
+
+	}
+
+	public static function getGroup(Line $eLine): string {
+		return $eLine['quantityMissing'] ? 'quantityMissing' : $eLine['state'];
 	}
 
 	// Les lignes d'un document importé, chacune avec le produit qu'elle a vendu, sans aucun geste
@@ -78,33 +103,35 @@ class LineUi {
 
 		$eProduct = $eLine['product']->notEmpty() ? $eLine['product'] : $eLine['eProductDisabled'];
 
+		// Des frais de livraison n'ont pas de quantité : ils vont aux frais de livraison de la vente, pas à un article
+		$isShipping = ($eProduct->notEmpty() and $eProduct['profile'] === \product\Product::SHIPPING);
+
+		$quantity = $eDocument->isOrder() ? self::getOrdered($eLine) : self::getQuantity($eLine);
+
 		$h = '<tr>';
 
-		if($eDocument->isOrder()) {
-			$h .= $this->getName($eDocument, $eLine, self::getQuantityDetail($eDocument, self::getOrdered($eLine)), $withNumber);
-			$h .= '<td class="text-end external-line-figure hide-sm-down">'.self::getOrdered($eLine).'</td>';
-		} else {
-
-			// Des frais de livraison n'ont pas de quantité : ils vont aux frais de livraison de la vente, pas à un article
-			$quantityDetail = ($eProduct->notEmpty() and $eProduct['profile'] === \product\Product::SHIPPING) ? '' : self::getQuantityDetail($eDocument, self::getQuantity($eLine));
-
-			$h .= $this->getName($eDocument, $eLine, $quantityDetail, $withNumber);
+			$h .= $this->getName($eDocument, $eLine, ($eDocument['type'] === Document::INVOICE and $isShipping === FALSE) ? self::getQuantityInvoice($quantity) : '', $withNumber);
+			$h .= self::getCard([
+				self::getNumber($eLine),
+				($isShipping and $eDocument->isOrder() === FALSE) ? '' : $quantity,
+				$eLine['free'] ? s("Sans référence de produit") : encode($eProduct->getName())
+			]);
 
 			if($eDocument['type'] !== Document::INVOICE) {
-				$h .= '<td class="text-end external-line-figure hide-sm-down">'.self::getQuantity($eLine).'</td>';
+				$h .= '<td class="text-end external-line-figure util-table-stack-table-only">'.$quantity.'</td>';
 			}
 
-			$h .= '<td class="text-end external-line-figure external-line-amount">'.self::getAmount($eDocument, $eLine).'</td>';
-
-		}
-
-		$h .= '<td class="external-line-product">';
-			if($eLine['free']) {
-				$h .= \Asset::icon('dash-circle').' '.s("Sans référence de produit");
-			} else {
-				$h .= \product\ProductUi::getVignette($eProduct, '2rem').' '.encode($eProduct->getName());
+			if($eDocument->isOrder() === FALSE) {
+				$h .= '<td class="text-end external-line-figure util-table-stack-action util-table-stack-action-text">'.self::getAmount($eDocument, $eLine).'</td>';
 			}
-		$h .= '</td>';
+
+			$h .= '<td class="external-line-product util-table-stack-table-only">';
+				if($eLine['free']) {
+					$h .= \Asset::icon('dash-circle').' '.s("Sans référence de produit");
+				} else {
+					$h .= \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eProduct, '2rem'), '<span>'.encode($eProduct->getName()).'</span>');
+				}
+			$h .= '</td>';
 
 		$h .= '</tr>';
 
@@ -117,29 +144,61 @@ class LineUi {
 		return $cLine->contains(fn(Line $eLine) => $eLine['number'] !== NULL);
 	}
 
-	// Le numéro d'une ligne de ticket a sa colonne, pour que libellé et quantité s'alignent d'une ligne à l'autre, avec ou sans numéro
+	/**
+	 * Le numéro d'une ligne de ticket a sa colonne, pour que libellé et quantité s'alignent d'une ligne à l'autre, avec ou
+	 * sans numéro. `$details` suit le libellé au bureau et descend au pied de la carte au téléphone (`getDetail()`), où le
+	 * numéro se lit sous le libellé (`getCard()`).
+	 */
 	protected function getName(Document $eDocument, Line $eLine, string $details, bool $withNumber): string {
+
+		$label = '<span class="util-list-subject">'.encode($eLine['label']).'</span>';
 
 		if(
 			$eDocument['type'] === Document::INVOICE or
 			$eDocument->isOrder() or
 			$withNumber === FALSE
 		) {
-			return '<td class="util-list-subject">'.self::getLabel($eLine).$details.'</td>';
+
+			$number = ($eLine['number'] === NULL) ? '' : '<span class="external-line-number util-table-stack-table-only">'.encode($eLine['number']).'</span> ';
+
+			return '<td class="util-table-stack-parts">'.$number.$label.$details.'</td>';
+
 		}
 
-		$h = '<td class="util-list-subject">';
-			$h .= '<div class="external-line-ticket">';
-				$h .= '<span class="external-line-number">'.(($eLine['number'] === NULL) ? '' : encode($eLine['number'])).'</span>';
-				$h .= '<span>';
-					$h .= encode($eLine['label']);
-					$h .= $details;
-				$h .= '</span>';
+		$h = '<td class="util-table-stack-parts">';
+			$h .= '<div class="external-line-ticket util-table-stack-parts">';
+				$h .= '<span class="external-line-number util-table-stack-table-only">'.(($eLine['number'] === NULL) ? '' : encode($eLine['number'])).'</span>';
+				$h .= '<span class="util-table-stack-parts">'.$label.$details.'</span>';
 			$h .= '</div>';
 		$h .= '</td>';
 
 		return $h;
 
+	}
+
+	// Une ligne sous le libellé au bureau, au pied de la carte au téléphone, sous le champ du produit dont elle parle
+	protected static function getDetail(string $content, string $tone = 'muted'): string {
+
+		return '<span class="'.match($tone) {
+			'muted' => 'external-line-detail',
+			'text' => 'external-line-reason',
+			'danger' => 'external-line-reason external-line-blocked',
+		}.' util-table-stack-below">'.$content.'</span>';
+
+	}
+
+	/**
+	 * Ce que la carte du téléphone écrit sous le libellé, sur une ligne, à la place des colonnes du bureau : le numéro, la
+	 * quantité et le produit d'une ligne faite.
+	 *
+	 * @param string[] $values du HTML, les valeurs vides écartées
+	 */
+	protected static function getCard(array $values, string $class = ''): string {
+		return '<td class="util-table-stack-card-only util-table-stack-muted'.($class === '' ? '' : ' '.$class).'">'.implode(' · ', array_filter($values, fn(string $value) => $value !== '')).'</td>';
+	}
+
+	protected static function getNumber(Line $eLine): string {
+		return ($eLine['number'] === NULL) ? '' : s("n°{value}", encode($eLine['number']));
 	}
 
 	// Les colonnes du tableau, pour qu'on ne prenne pas le produit pour un texte du ticket
@@ -154,7 +213,7 @@ class LineUi {
 					Document::OTHER => s("Sur le document"),
 				}.'</th>';
 				if($eDocument['type'] !== Document::INVOICE) {
-					$h .= '<th class="text-end hide-sm-down">'.s("Quantité").'</th>';
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Quantité").'</th>';
 				}
 				if($eDocument->isOrder() === FALSE) {
 					$h .= '<th class="text-end">'.s("Montant");
@@ -183,8 +242,8 @@ class LineUi {
 	/**
 	 * Une ligne, dans l'ordre d'un article de vente : son libellé et ce qui la retient, sa quantité, son
 	 * montant, son produit, qui se choisit dans la ligne (F1), son état, puis la roue qui ouvre sa
-	 * correction (c2). Le document imprimé
-	 * hors taxes se lit hors taxes, avec le prix unitaire et le taux (R-45).
+	 * correction (c2). Au téléphone, la carte ouvre cette correction et une ligne faite n'est que du texte. Le document
+	 * imprimé hors taxes se lit hors taxes, avec le prix unitaire et le taux (R-45).
 	 */
 	protected function getRow(Document $eDocument, Line $eLine, bool $withNumber): string {
 
@@ -192,22 +251,23 @@ class LineUi {
 			return $this->getRowOrder($eDocument, $eLine);
 		}
 
+		$invoice = ($eDocument['type'] === Document::INVOICE);
 		$details = '';
 
 		// Une suggestion s'importe sans confirmation (`ImportLib::prepare()`) : la ligne suggérée part aux frais
 		// de livraison comme la ligne associée, sans la quantité qu'une ligne d'article porterait
-		$eProductShown = ($eLine['state'] === 'suggested') ? $eLine['eProductSuggested'] : $eLine['product'];
+		$eProductShown = self::getProductShown($eLine);
 		$isShipping = ($eProductShown->notEmpty() and $eProductShown['profile'] === \product\Product::SHIPPING);
 
-		$quantity = match($eDocument['taxes']) {
+		$quantityDoubt = $this->getFigureDoubt($eLine, 'quantity');
+
+		$quantity = $quantityDoubt.match($eDocument['taxes']) {
 			Document::EXCLUDING => self::getQuantityExcludingVat($eLine),
 			Document::INCLUDING => self::getQuantityRead($eLine),
 		};
 
-		$quantityDoubt = $this->getFigureDoubt($eLine, 'quantity');
-
-		if($isShipping === FALSE) {
-			$details .= self::getQuantityDetail($eDocument, ($quantityDoubt === '') ? $quantity : '<span class="external-line-figure">'.$quantityDoubt.$quantity.'</span>');
+		if($invoice and $isShipping === FALSE) {
+			$details .= self::getQuantityInvoice(($quantityDoubt === '') ? $quantity : '<span class="external-line-figure">'.$quantity.'</span>');
 		}
 
 		if($eLine['vatUnprinted'] === FALSE and $eLine['rateApparent'] !== NULL) {
@@ -215,51 +275,51 @@ class LineUi {
 		}
 
 		if($eLine['unitIncompatible']) {
-			$details .= '<span class="external-line-reason">'.self::getIncompatible($eLine, $eLine['product']).'</span>';
+			$details .= self::getDetail(self::getIncompatible($eLine, $eLine['product']), 'danger');
 		}
 
 		if(self::isUnitDoubt($eLine)) {
-			$details .= '<span class="external-line-reason">'.self::getUnitDoubt($eLine).'</span>';
+			$details .= self::getDetail(self::getUnitDoubt($eLine), 'text');
+		}
+
+		if(self::isPriceDoubt($eLine)) {
+			$details .= self::getDetail(self::getPriceDoubt($eLine), 'text');
 		}
 
 		if(array_key_exists('number', $eLine['figures'])) {
-			$details .= '<span class="external-line-detail">'.$this->getFigureDoubt($eLine, 'number').s("Numéro lu après le {value}", $eLine['figures']['number']['previous']).'</span>';
+			$details .= self::getDetail($this->getFigureDoubt($eLine, 'number').s("Numéro lu après le {value}", $eLine['figures']['number']['previous']));
 		}
 
 		if($isShipping) {
-			$details .= '<span class="external-line-detail">'.s("Ajouté aux frais de livraison de la vente.").'</span>';
+			$details .= self::getDetail(s("Ajouté aux frais de livraison de la vente."));
 		}
 
 		if($eLine['eProductDisabled']->notEmpty()) {
-			$details .= '<span class="external-line-detail">'.s("{value}, associé jusqu'ici, est désactivé.", encode($eLine['eProductDisabled']->getName())).'</span>';
+			$details .= self::getDetail(s("{value}, associé jusqu'ici, est désactivé.", encode($eLine['eProductDisabled']->getName())));
 		} else if($eLine['eProductIncompatible']->notEmpty()) {
-			$details .= '<span class="external-line-detail">'.self::getIncompatible($eLine, $eLine['eProductIncompatible']).'</span>';
+			$details .= self::getDetail(self::getIncompatible($eLine, $eLine['eProductIncompatible']));
 		}
 
-		$h = '<tr class="external-line" data-external-row="'.$eLine['id'].'">';
+		$h = $this->openRow($eLine);
 
 			$h .= $this->getName($eDocument, $eLine, $details, $withNumber);
+			$h .= self::getCard([
+				self::getNumber($eLine),
+				$isShipping ? '' : $quantity,
+				self::isFieldInCard($eLine) ? '' : self::getProductDone($eLine)
+			], $invoice ? 'util-table-stack-block' : '');
 
-			if($eDocument['type'] !== Document::INVOICE) {
-				$h .= '<td class="text-end external-line-figure hide-sm-down">'.$quantityDoubt.self::getQuantityRead($eLine).'</td>';
+			if($invoice === FALSE) {
+				$h .= '<td class="text-end external-line-figure util-table-stack-table-only">'.$quantityDoubt.self::getQuantityRead($eLine).'</td>';
 			}
 
-			$h .= '<td class="text-end external-line-figure external-line-amount">'.$this->getFigureDoubt($eLine, 'amount').self::getAmount($eDocument, $eLine).'</td>';
+			$h .= '<td class="text-end external-line-figure util-table-stack-action util-table-stack-action-text">'.$this->getFigureDoubt($eLine, 'amount').self::getAmount($eDocument, $eLine).'</td>';
 
-			$h .= '<td class="external-line-product">'.$this->getProductField($eLine).'</td>';
+			// Le détail d'une ligne de facture, prix unitaire et taux, prend sa rangée au téléphone, et le champ la sienne
+			$h .= self::openProduct($eLine, $invoice ? 'util-table-stack-block' : 'util-table-stack-field').$this->getProductField($eLine).'</td>';
 
 			$h .= $this->getState($eLine, $isShipping);
-
-			$h .= '<td class="td-min-content util-table-stack-action">';
-				$items = '<a href="'.DocumentUi::route('/external/line:update', $eLine).'" class="dropdown-item">'.s("Modifier la ligne").'</a>';
-				if($eLine->acceptUpdateFree()) {
-					$items .= '<a data-external-free="'.$eLine['id'].'" class="dropdown-item">'.s("En faire un article sans référence de produit").'</a>';
-				}
-				$items .= '<div class="dropdown-divider"></div>';
-				$items .= '<a data-ajax="'.DocumentUi::route('/external/line:doDelete').'" post-id="'.$eLine['id'].'" data-confirm="'.s("Supprimer la ligne {value} ?", encode($eLine['label'])).'" class="dropdown-item">'.s("Supprimer la ligne").'</a>';
-
-				$h .= \main\DesignUi::getGear($items, class: 'btn-sm');
-			$h .= '</td>';
+			$h .= $this->getGestures($eLine);
 
 		$h .= '</tr>';
 
@@ -268,144 +328,175 @@ class LineUi {
 	}
 
 	protected function getRowOrder(Document $eDocument, Line $eLine): string {
-
-		$h = '<tr class="external-line" data-external-row="'.$eLine['id'].'">';
-			$h .= $this->getRowOrderCells($eDocument, $eLine);
-		$h .= '</tr>';
-
-		return $h;
-
+		return $this->openRow($eLine).$this->getRowOrderCells($eDocument, $eLine).'</tr>';
 	}
 
+	// Une réponse remplace les cellules du rang, le navigateur ne lisant pas un <tr> hors de son tableau
 	public function getRowOrderCells(Document $eDocument, Line $eLine): string {
 
 		$ordered = self::getOrdered($eLine);
-		$quantityDoubt = self::isUnitDoubt($eLine) ? $this->getFigureDoubt($eLine, 'quantity') : '';
+		$details = '';
+		$quantityDoubt = '';
 
-		if($quantityDoubt === '') {
-			$details = self::getQuantityDetail($eDocument, $ordered);
-		} else {
-			$details = self::getQuantityDetail($eDocument, '<span class="external-line-figure">'.$quantityDoubt.$ordered.'</span>');
-			$details .= '<span class="external-line-reason">'.self::getUnitDoubt($eLine).'</span>';
+		if(self::isUnitDoubt($eLine)) {
+			$quantityDoubt = $this->getFigureDoubt($eLine, 'quantity');
+			$details .= self::getDetail(self::getUnitDoubt($eLine), 'text');
 		}
 
 		if($eLine['vatUnprinted'] === FALSE and $eLine['rateApparent'] !== NULL) {
 			$details .= self::getRateApparent($eLine);
 		}
 
-		$h = $this->getName($eDocument, $eLine, $details, FALSE);
+		$packaging = ($eLine['packaging'] !== NULL and $eLine->isContentPrinted() === FALSE) ?
+			s("Poids d'une pièce {value}", \product\UnitUi::getValue($eLine['packaging'], $eLine['unit'], TRUE)) :
+			'';
 
-		$h .= '<td class="text-end external-line-figure hide-sm-down">'.$quantityDoubt.$ordered.'</td>';
+		$isFieldInCard = self::isFieldInCard($eLine);
+
+		$h = $this->getName($eDocument, $eLine, $details, FALSE);
+		$h .= self::getCard([
+			self::getNumber($eLine),
+			$quantityDoubt.$ordered,
+			$isFieldInCard ? '' : $packaging,
+			$isFieldInCard ? '' : self::getProductDone($eLine)
+		]);
+
+		$h .= '<td class="text-end external-line-figure util-table-stack-table-only">'.$quantityDoubt.$ordered.'</td>';
 
 		// À la place du montant d'un ticket, sur la première rangée de la carte au téléphone
-		$h .= '<td class="text-end external-line-figure external-line-amount">';
-			if($eLine['unitPriceShown'] === NULL) {
-				$h .= '-';
-			} else {
-				$h .= \util\TextUi::money($eLine['unitPriceShown']);
-				if($eLine['unitPriceTaxes'] !== NULL) {
-					$h .= ' <span class="util-annotation">'.\selling\SaleUi::p('taxes')->values[$eLine['unitPriceTaxes']].'</span>';
-				}
-			}
-		$h .= '</td>';
+		$h .= '<td class="text-end external-line-figure util-table-stack-action util-table-stack-action-text">'.self::getUnitPrice($eLine).'</td>';
 
-		$h .= '<td class="external-line-product">';
+		// Le champ d'une ligne sans produit dit une phrase, qui prend sa rangée
+		$h .= self::openProduct($eLine, $eLine['free'] ? 'util-table-stack-block' : 'util-table-stack-field');
 			$h .= $this->getProductField($eLine);
-			if($eLine['packaging'] !== NULL and $eLine->isContentPrinted() === FALSE) {
-				$h .= '<span class="external-line-detail">'.s("Poids d'une pièce {value}", \product\UnitUi::getValue($eLine['packaging'], $eLine['unit'], TRUE)).'</span>';
+			if($packaging !== '') {
+				$h .= '<span class="external-line-detail">'.$packaging.'</span>';
 			}
 		$h .= '</td>';
 
 		$h .= $this->getState($eLine, FALSE);
-
-		$h .= '<td class="td-min-content util-table-stack-action">';
-			$h .= $this->getGearOrder($eLine);
-		$h .= '</td>';
+		$h .= $this->getGestures($eLine);
 
 		return $h;
 
 	}
 
 	/**
-	 * La pastille de l'état d'une ligne, et sous « À corriger » le geste qui lève chacune de ses erreurs
-	 * (`LineLib::fillStates()`).
+	 * Le prix unitaire d'une ligne de commande. Au téléphone, où la colonne n'a plus d'intitulé, il dit son unité, que la
+	 * quantité imprimée dans un conditionnement nomme elle-même (`getOrdered()`).
 	 */
-	protected function getState(Line $eLine, bool $isShipping): string {
+	protected static function getUnitPrice(Line $eLine): string {
 
-		if($eLine['quantityMissing']) {
-			return '<td><span class="badge badge-info">'.s("À compléter").'</span></td>';
+		if($eLine['unitPriceShown'] === NULL) {
+			return '-';
 		}
 
-		$h = '<td class="external-line-state">';
+		$h = \util\TextUi::money($eLine['unitPriceShown']);
 
-			$h .= match($eLine['state']) {
-				'error' => '<span class="badge badge-danger">'.s("À corriger").'</span>',
-				'todo' => '<span class="badge badge-info">'.s("À associer").'</span>',
-				'suggested' => '<span class="badge external-state-suggested">'.s("Suggéré").'</span>',
-				'done' => '<span class="badge badge-success">'.s("Associé").'</span>',
-				'deducted' => '<span class="badge badge-neutral">'.s("Déjà importé").'</span>',
-			};
+		if($eLine['unitPriceTaxes'] !== NULL) {
+			$h .= ' <span class="util-annotation">'.\selling\SaleUi::p('taxes')->values[$eLine['unitPriceTaxes']].'</span>';
+		}
 
-			foreach($this->getStateGestures($eLine, $isShipping) as $gesture) {
-				$h .= '<div class="util-annotation color-danger-on-light">'.$gesture.'</div>';
-			}
-
-		$h .= '</td>';
+		if($eLine['unitPrinted'] === NULL and $eLine['packaging'] === NULL) {
+			$h .= '<span class="util-annotation util-table-stack-card-only">'.\product\UnitUi::getBy($eLine['unit'], short: TRUE).'</span>';
+		}
 
 		return $h;
 
 	}
 
+	protected function openRow(Line $eLine): string {
+		return '<tr class="external-line'.(self::getUrlUpdate($eLine) === NULL ? '' : ' util-table-row-open').'" data-external-row="'.$eLine['id'].'" data-external-group="'.self::getGroup($eLine).'">';
+	}
+
+	// La cellule du champ de produit, que la carte ne montre que sur une ligne où il se remplit
+	protected static function openProduct(Line $eLine, string $class): string {
+		return '<td class="external-line-product '.(self::isFieldInCard($eLine) ? $class : 'util-table-stack-table-only').'">';
+	}
+
 	/**
-	 * Le geste qui lève chaque erreur d'une ligne, aucun hors de l'état `error`.
-	 *
-	 * @return string[]
+	 * Une ligne faite n'a pas de champ sur sa carte : elle s'ouvre, et son produit se change dans sa correction
+	 * (`update()`). Une ligne qui n'en a pas, d'une feuille importée par adhérent ou d'une commande sans montant, le garde.
 	 */
-	protected function getStateGestures(Line $eLine, bool $isShipping): array {
+	protected static function isFieldInCard(Line $eLine): bool {
 
-		if($eLine['state'] !== 'error') {
-			return [];
+		return (
+			in_array(self::getGroup($eLine), ['error', 'todo', 'quantityMissing'], TRUE) or
+			$eLine->acceptUpdateLine() === FALSE
+		);
+
+	}
+
+	// Le produit de la ligne, ou celui qu'on lui suggère
+	protected static function getProductShown(Line $eLine): \product\Product {
+		return ($eLine['state'] === 'suggested') ? $eLine['eProductSuggested'] : $eLine['product'];
+	}
+
+	// Le produit d'une ligne faite, écrit sur sa carte. Une ligne déjà importée n'en a pas
+	protected static function getProductDone(Line $eLine): string {
+
+		if($eLine['free']) {
+			return s("Sans référence de produit");
 		}
 
-		$gestures = [];
+		$eProduct = self::getProductShown($eLine);
 
-		if($eLine['vatUnprinted']) {
-			if($eLine->isOrder()) {
-				$gestures[] = s("Modifiez la ligne et saisissez sa TVA.");
-			} else if($isShipping) {
-				// Une ligne de livraison n'a pas de TVA quand la structure n'a pas choisi de TVA de livraison, la seule
-				// que lui donne son produit (`DocumentLib::getVat()`), et un autre produit la sortirait des frais de
-				// livraison : elle n'a que sa TVA à saisir.
-				$gestures[] = s("Saisissez sa TVA avec Modifier la ligne.");
-			} else {
-				$gestures[] = s("Associez un produit avec un taux de TVA ou modifiez la ligne et saisissez sa TVA.");
-			}
-		} else if($eLine['rateUnknown']) {
-			$gestures[] = s("Corrigez sa TVA avec Modifier la ligne.");
+		return $eProduct->empty() ? '' : encode(self::getProductText($eProduct));
+
+	}
+
+	/**
+	 * Où se corrige une ligne : son formulaire ou, sur une feuille importée par adhérent, la saisie de la TVA d'une ligne
+	 * sans produit (`Line::acceptUpdateVat()`). NULL sur une ligne qui n'a ni l'un ni l'autre.
+	 */
+	protected static function getUrlUpdate(Line $eLine): ?string {
+
+		if($eLine->acceptUpdateLine()) {
+			return DocumentUi::route('/external/line:update', $eLine);
+		} else if($eLine->acceptUpdateVat()) {
+			return DocumentUi::route('/external/line:updateVat', $eLine);
 		}
 
-		if($eLine['unitIncompatible']) {
-			$gestures[] = s("Modifiez la ligne ou associez un autre produit.");
+		return NULL;
+
+	}
+
+	/**
+	 * Les gestes d'une ligne : la roue au bureau ; au téléphone, le crayon qui ouvre la carte et « Sans produit » au
+	 * glissé.
+	 */
+	protected function getGestures(Line $eLine): string {
+
+		$urlUpdate = self::getUrlUpdate($eLine);
+
+		$h = '';
+
+		if($urlUpdate !== NULL) {
+			$h .= '<td class="util-table-stack-action util-table-stack-card-only"><a href="'.$urlUpdate.'">'.\Asset::icon('pencil').'</a></td>';
 		}
 
-		return $gestures;
+		$h .= \main\DesignUi::getListSwipe($eLine->acceptUpdateFree() ?
+			\main\DesignUi::getListSwipeAction('slash-circle', s("Sans produit"), 'secondary', 'data-external-free="'.$eLine['id'].'"') :
+			'');
+
+		// La dernière, pour garder au bureau la marge du bord du tableau
+		$h .= '<td class="td-min-content util-table-stack-table-only">'.$this->getGear($eLine, $urlUpdate).'</td>';
+
+		return $h;
 
 	}
 
 	// Sur une feuille importée par adhérent, la roue d'une ligne n'ouvre que l'article sans produit
 	// (`Line::acceptUpdateFree()`) et, une fois sans produit, la saisie de sa TVA (`acceptUpdateVat()`)
-	protected function getGearOrder(Line $eLine): string {
+	protected function getGear(Line $eLine, ?string $urlUpdate): string {
 
 		$items = [];
 		$update = '';
 
-		if($eLine->acceptUpdateLine()) {
-			$update .= '<a href="'.DocumentUi::route('/external/line:update', $eLine).'" class="dropdown-item">'.s("Modifier la ligne").'</a>';
-		} else if($eLine->acceptUpdateVat()) {
-			$update .= '<a href="'.DocumentUi::route('/external/line:updateVat', $eLine).'" class="dropdown-item">'.s("Modifier la ligne").'</a>';
+		if($urlUpdate !== NULL) {
+			$update .= '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Modifier la ligne").'</a>';
 		}
 
-		// Le geste de la roue d'un ticket (`getRow()`), que `ExternalLine` poste par le champ du produit de la ligne
 		if($eLine->acceptUpdateFree()) {
 			$update .= '<a data-external-free="'.$eLine['id'].'" class="dropdown-item">'.s("En faire un article sans référence de produit").'</a>';
 		}
@@ -426,12 +517,70 @@ class LineUi {
 
 	}
 
+	/**
+	 * La pastille de l'état d'une ligne, et sous « À corriger » le geste qui lève chacune de ses erreurs
+	 * (`LineLib::fillStates()`). La carte du téléphone a le titre du groupe à la place de la pastille, et garde du geste
+	 * ce que ni le motif au-dessus ni le champ ne disent.
+	 */
+	protected function getState(Line $eLine, bool $isShipping): string {
+
+		$badge = match(self::getGroup($eLine)) {
+			'error' => '<span class="badge badge-danger util-table-stack-table-only">'.s("À corriger").'</span>',
+			'todo' => '<span class="badge badge-info util-table-stack-table-only">'.s("À associer").'</span>',
+			'quantityMissing' => '<span class="badge badge-info util-table-stack-table-only">'.s("À compléter").'</span>',
+			'suggested' => '<span class="badge external-state-suggested util-table-stack-table-only">'.s("Suggéré").'</span>',
+			'done' => '<span class="badge badge-success util-table-stack-table-only">'.s("Associé").'</span>',
+			'deducted' => '<span class="badge badge-neutral util-table-stack-table-only">'.s("Déjà importé").'</span>',
+		};
+
+		$vat = $this->getVatGesture($eLine, $isShipping);
+
+		$h = '<td class="'.($vat === '' ? 'util-table-stack-table-only' : 'util-table-stack-below').'">';
+
+			$h .= $badge;
+
+			if($vat !== '') {
+				$h .= '<div class="util-annotation color-danger-on-light">'.$vat.'</div>';
+			}
+
+			if(self::getGroup($eLine) === 'error' and $eLine['unitIncompatible']) {
+				$h .= '<div class="util-annotation color-danger-on-light util-table-stack-table-only">'.s("Modifiez la ligne ou associez un autre produit.").'</div>';
+			}
+
+		$h .= '</td>';
+
+		return $h;
+
+	}
+
+	// Le geste qui lève l'erreur de TVA d'une ligne, vide hors de l'état `error`
+	protected function getVatGesture(Line $eLine, bool $isShipping): string {
+
+		if(self::getGroup($eLine) !== 'error') {
+			return '';
+		}
+
+		if($eLine['vatUnprinted']) {
+
+			// Une ligne de livraison n'a pas de TVA quand la structure n'a pas choisi de TVA de livraison, la seule
+			// que lui donne son produit (`DocumentLib::getVat()`), et un autre produit la sortirait des frais de
+			// livraison : elle n'a, comme une ligne de commande, que sa TVA à saisir.
+			return ($eLine->isOrder() or $isShipping) ?
+				s("Modifiez la ligne et saisissez sa TVA.") :
+				s("Associez un produit avec un taux de TVA ou modifiez la ligne et saisissez sa TVA.");
+
+		}
+
+		return $eLine['rateUnknown'] ? s("Modifiez la ligne et corrigez sa TVA.") : '';
+
+	}
+
 	protected static function getRateApparent(Line $eLine): string {
 
-		return '<span class="external-line-reason">'.s("La TVA lue, {amount}, correspond à {rate} % : aucun de vos taux ne s'en approche.", [
+		return self::getDetail(s("La TVA lue, {amount}, correspond à {rate} % : aucun de vos taux ne s'en approche.", [
 			'amount' => \util\TextUi::money($eLine['vatAmount']),
 			'rate' => \util\TextUi::number($eLine['rateApparent'], 1)
-		]).'</span>';
+		]), 'danger');
 
 	}
 
@@ -462,7 +611,8 @@ class LineUi {
 			return '';
 		}
 
-		$h = \main\DesignUi::getTitle('h3', s("Vente"), $eDocument->acceptUpdatePricing() ? $this->getPricing($eDocument) : '', 'mt-2');
+		// Au téléphone, sans intitulé de colonne, le titre dit une fois les taxes de chaque prix
+		$h = \main\DesignUi::getTitle('h3', s("Vente").' <span class="util-annotation hide-md-up">'.$eSaleOrder->getTaxes().'</span>', $eDocument->acceptUpdatePricing() ? $this->getPricing($eDocument) : '', 'mt-2');
 
 		$h .= '<div class="stick-xs">';
 			$h .= $this->getSaleOrderTable($eSaleOrder, $cLine);
@@ -489,7 +639,7 @@ class LineUi {
 
 	public function getSaleOrderTable(\selling\Sale $eSaleOrder, \Collection $cLine): string {
 
-		$h = '<table id="external-order-table" class="tbody-even item-item-wrapper external-order-table">';
+		$h = '<table id="external-order-table" class="tbody-even util-table-stack util-list-cards item-item-wrapper external-order-table">';
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th><span class="hide-xs-down">'.\selling\ItemUi::p('name')->label.'</span></th>';
@@ -497,7 +647,7 @@ class LineUi {
 					$h .= '<th class="text-end">'.\selling\ItemUi::p('unitPrice')->label.' <span class="util-annotation">'.$eSaleOrder->getTaxes().'</span></th>';
 					$h .= '<th class="text-end">'.\selling\ItemUi::p('price')->label.' <span class="util-annotation">'.$eSaleOrder->getTaxes().'</span></th>';
 					if($eSaleOrder['hasVat']) {
-						$h .= '<th class="item-item-vat text-center hide-xs-down">'.s("TVA").'</th>';
+						$h .= '<th class="item-item-vat text-center util-table-stack-table-only">'.s("TVA").'</th>';
 					}
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -540,43 +690,56 @@ class LineUi {
 		$form = new \util\FormUi();
 
 		$h = '<tr>';
-			$h .= '<td>';
+			$h .= '<td class="util-list-subject">';
 				$h .= encode($eItem['product']->empty() ? $eItem['name'] : $eItem['product']->getName());
 				if($details) {
 					$h .= '<div class="item-item-product-description">'.implode(' | ', $details).'</div>';
 				}
 			$h .= '</td>';
-			$h .= '<td class="item-item-number text-end">';
+
+			$field = $form->dynamicField($eLine, 'quantitySale', function(\PropertyDescriber $d) use($eItem, $number) {
+				$d->default = fn() => $number;
+				$d->unit = $eItem['unit']->empty() ? NULL : \product\UnitUi::getSingular($eItem['unit'], short: TRUE);
+				$d->attributes['onchange'] = 'this.form.requestSubmit()';
+			});
+
+			$h .= '<td class="item-item-number text-end util-table-stack-field">';
+				$h .= self::getFieldLabel($form, s("Quantité"));
 				$h .= $form->openAjax(DocumentUi::route('/external/line:doUpdateQuantity'));
 					$h .= $form->hidden('id', $eLine);
-					$h .= $form->dynamicField($eLine, 'quantitySale', function(\PropertyDescriber $d) use($eItem, $number) {
-						$d->default = fn() => $number;
-						$d->unit = $eItem['unit']->empty() ? NULL : \product\UnitUi::getSingular($eItem['unit'], short: TRUE);
-						$d->attributes['onchange'] = 'this.form.requestSubmit()';
-					});
+					$h .= $field;
 				$h .= $form->close();
 			$h .= '</td>';
-			$h .= '<td class="item-item-unit-price text-end">';
+
+			$field = $form->dynamicField($eLine, 'unitPrice', function(\PropertyDescriber $d) use($eItem) {
+				$d->default = fn() => $eItem['unitPrice'];
+				$d->unit = s("€").\product\UnitUi::getBy($eItem['unit'], short: TRUE);
+				$d->attributes['onchange'] = 'this.form.requestSubmit()';
+			});
+
+			$h .= '<td class="item-item-unit-price text-end util-table-stack-field">';
+				$h .= self::getFieldLabel($form, \selling\ItemUi::p('unitPrice')->label);
 				if($eItem['unitPriceInitial'] !== NULL) {
 					$h .= new \product\PriceUi()->priceWithoutDiscount($eItem['unitPriceInitial']);
 				}
 				$h .= $form->openAjax(DocumentUi::route('/external/line:doUpdatePrice'));
 					$h .= $form->hidden('id', $eLine);
-					$h .= $form->dynamicField($eLine, 'unitPrice', function(\PropertyDescriber $d) use($eItem) {
-						$d->default = fn() => $eItem['unitPrice'];
-						$d->unit = s("€").\product\UnitUi::getBy($eItem['unit'], short: TRUE);
-						$d->attributes['onchange'] = 'this.form.requestSubmit()';
-					});
+					$h .= $field;
 				$h .= $form->close();
 			$h .= '</td>';
-			$h .= '<td class="item-item-price text-end">'.(($eItem['price'] === NULL) ? '?' : \util\TextUi::money($eItem['price'])).'</td>';
+			$h .= '<td class="item-item-price text-end util-table-stack-action util-table-stack-action-text">'.(($eItem['price'] === NULL) ? '?' : \util\TextUi::money($eItem['price'])).'</td>';
 			if($eSaleOrder['hasVat']) {
-				$h .= '<td class="item-item-vat text-center hide-xs-down">'.(($eItem['vatRate'] === NULL) ? '?' : s('{value} %', $eItem['vatRate'])).'</td>';
+				$h .= '<td class="item-item-vat text-center util-table-stack-table-only">'.(($eItem['vatRate'] === NULL) ? '?' : s('{value} %', \util\TextUi::number($eItem['vatRate'], NULL))).'</td>';
 			}
 		$h .= '</tr>';
 
 		return $h;
 
+	}
+
+	// Au téléphone, chaque champ dit ce qu'il attend juste au-dessus de lui (décidé le 2026-12-26). Le bureau a ses têtes de colonne
+	protected static function getFieldLabel(\util\FormUi $form, string $label): string {
+		return '<label for="'.$form->getLastFieldId().'" class="form-control-label util-table-stack-card-only">'.$label.'</label>';
 	}
 
 	/**
@@ -586,26 +749,33 @@ class LineUi {
 	 */
 	protected function getProductField(Line $eLine): string {
 
-		$eProduct = ($eLine['state'] === 'suggested') ? $eLine['eProductSuggested'] : $eLine['product'];
+		$eProduct = self::getProductShown($eLine);
 
 		return new \util\FormUi()->dynamicField($eLine, 'product', function(\PropertyDescriber $d) use($eLine, $eProduct) {
 
+			$this->fillProduct($d, $eLine, $eProduct);
+
 			$d->name = 'product-'.$eLine['id'];
-			$d->autocompleteDefault = $eProduct;
-
-			if($eProduct->notEmpty()) {
-				$d->prepend = \product\ProductUi::getVignette($eProduct, '1.5rem');
-			}
-
-			if($eLine['free']) {
-				$d->placeholder = s("Article sans référence de produit");
-			}
 
 			$d->attributes['data-external-line'] = $eLine['id'];
 			$d->attributes['data-product'] = $eProduct->empty() ? '' : $eProduct['id'];
 			$d->attributes['data-url'] = DocumentUi::route('/external/line:doAssociate');
 
 		});
+
+	}
+
+	protected function fillProduct(\PropertyDescriber $d, Line $eLine, \product\Product $eProduct): void {
+
+		$d->autocompleteDefault = $eProduct;
+
+		if($eProduct->notEmpty()) {
+			$d->prepend = \product\ProductUi::getVignette($eProduct, '1.5rem');
+		}
+
+		if($eLine['free']) {
+			$d->placeholder = s("Article sans référence de produit");
+		}
 
 	}
 
@@ -618,13 +788,26 @@ class LineUi {
 
 	}
 
-	// Les résultats de la recherche de produit d'une ligne, chacun avec son unité une fois choisi
-	public static function getAutocompleteResults(\Collection $cProduct): array {
+	/**
+	 * Les résultats de la recherche de produit d'une ligne, chacun avec son unité une fois choisi, puis les produits que
+	 * leur unité écarte, visibles sans pouvoir être choisis.
+	 */
+	public static function getAutocompleteResults(\Collection $cProduct, \Collection $cProductOtherUnit): array {
 
 		$results = [];
 
 		foreach($cProduct as $eProduct) {
 			$results[] = ['itemText' => self::getProductText($eProduct)] + \product\ProductUi::getAutocomplete($eProduct);
+		}
+
+		if($cProductOtherUnit->notEmpty()) {
+
+			$results[] = \product\ProductUi::getAutocompleteTitle(s("Produits dont l'unité ne correspond pas à cette ligne"));
+
+			foreach($cProductOtherUnit as $eProduct) {
+				$results[] = ['type' => 'disabled'] + \product\ProductUi::getAutocomplete($eProduct);
+			}
+
 		}
 
 		return $results;
@@ -653,20 +836,6 @@ class LineUi {
 		return s("Article sans libellé");
 	}
 
-	public static function getLabel(Line $eLine): string {
-
-		$h = '';
-
-		if($eLine['number'] !== NULL) {
-			$h .= '<span class="external-line-number">'.encode($eLine['number']).'</span> ';
-		}
-
-		$h .= encode($eLine['label']);
-
-		return $h;
-
-	}
-
 	/**
 	 * Le « ! » orange d'un chiffre dont la lecture fait douter (`LineLib::fillStates()`, `figures`). Il se
 	 * pose devant le chiffre, sans retour à la ligne avant lui : les chiffres d'une colonne alignée à
@@ -688,19 +857,9 @@ class LineUi {
 		return '<span class="color-warning">'.\Asset::icon('exclamation-triangle-fill').'</span>';
 	}
 
-	/**
-	 * La quantité sous le libellé. Une facture n'a pas de colonne de quantité et la garde sous le libellé à
-	 * toutes les largeurs. Les autres documents ne la montrent qu'au téléphone, où la ligne passe en carte
-	 * sans la colonne : la carte place une cellule sur l'une de ses deux rangées, jamais sous le contenu
-	 * d'une autre (`component.css`, util-table-stack).
-	 */
-	protected static function getQuantityDetail(Document $eDocument, string $quantity): string {
-
-		return match($eDocument['type']) {
-			Document::INVOICE => '<span class="external-line-detail">'.$quantity.'</span>',
-			Document::BALANCE, Document::RECEIPT, Document::ORDER, Document::OTHER => '<span class="external-line-detail hide-md-up">'.$quantity.'</span>',
-		};
-
+	// Une facture n'a pas de colonne de quantité : elle l'écrit sous le libellé au bureau, et comme les autres documents au téléphone (`getCard()`)
+	protected static function getQuantityInvoice(string $quantity): string {
+		return '<span class="external-line-detail util-table-stack-table-only">'.$quantity.'</span>';
 	}
 
 	public static function getAmount(Document $eDocument, Line $eLine): string {
@@ -787,10 +946,10 @@ class LineUi {
 		$arguments = ['product' => encode($eProduct->getName())];
 
 		if($eProduct['unit']->empty()) {
-			return s("{product}, associé jusqu'ici, se vend sans unité.", $arguments);
+			return s("Le produit {product}, associé jusqu'ici, est vendu sans unité.", $arguments);
 		}
 
-		return s("{product}, associé jusqu'ici, se vend par {unit}.", $arguments + [
+		return s("Le produit {product}, associé jusqu'ici, est vendu par {unit}.", $arguments + [
 			'unit' => \product\UnitUi::getSingular($eProduct['unit'])
 		]);
 
@@ -821,11 +980,11 @@ class LineUi {
 		];
 
 		if($figure['number'] === NULL) {
-			$h = s("{product} se vend par {unit} et la quantité lue est en {unitLine}.", $arguments + [
+			$h = s("Le produit {product} est vendu par {unit} et la quantité lue est en {unitLine}.", $arguments + [
 				'unitLine' => encode($eLine['unit']['short'])
 			]);
 		} else {
-			$h = s("{product} se vend par {unit} et {quantity} n'en est pas un nombre entier.", $arguments + [
+			$h = s("Le produit {product} est vendu par {unit}, et {quantity} n'est pas un nombre entier.", $arguments + [
 				'quantity' => \util\TextUi::number($figure['number'], NULL)
 			]);
 		}
@@ -835,6 +994,45 @@ class LineUi {
 			s("Modifiez la ligne ou associez un autre produit."));
 
 		return $h;
+
+	}
+
+	protected static function isPriceDoubt(Line $eLine): bool {
+
+		return (
+			array_key_exists('quantity', $eLine['figures']) and
+			$eLine['figures']['quantity']['doubt'] === 'price'
+		);
+
+	}
+
+	/**
+	 * Le prix unitaire que donnent la quantité et le montant lus, loin du prix habituel du produit associé
+	 * ou du numéro (`LineLib::isPriceUnusual()`, `by`), et le geste qui corrige la ligne : la quantité et le montant se
+	 * relisent sur le ticket, et une ligne associée par la mémoire des correspondances peut avoir pris le
+	 * produit de l'article voisin.
+	 */
+	protected static function getPriceDoubt(Line $eLine): string {
+
+		$figure = $eLine['figures']['quantity'];
+
+		// Le prix se lit dans l'unité de la quantité lue, à défaut dans celle du produit associé
+		$eUnit = $eLine['unit']->notEmpty() ? $eLine['unit'] : ($eLine['product']->notEmpty() ? $eLine['product']['unit'] : new \product\Unit());
+
+		$arguments = [
+			'price' => \util\TextUi::money($figure['price']).\product\UnitUi::getBy($eUnit),
+			'usual' => \util\TextUi::money($figure['usual']).\product\UnitUi::getBy($eUnit),
+		];
+
+		if($figure['by'] === 'product') {
+			return s("La ligne lue donne un prix de {price}, quand le prix habituel de {product} est {usual}.", $arguments + ['product' => encode($eLine['product']->getName())]).' '.
+				s("Vérifiez la quantité et le montant sur le ticket, ou associez un autre produit.");
+		}
+
+		return s("La ligne lue donne un prix de {price}, quand le prix habituel de l'article {number} est {usual}.", $arguments + ['number' => encode($eLine['number'])]).' '.
+			($eLine['product']->notEmpty() ?
+				s("Vérifiez la quantité et le montant sur le ticket, ou associez un autre produit.") :
+				s("Vérifiez la quantité et le montant sur le ticket."));
 
 	}
 
@@ -869,7 +1067,7 @@ class LineUi {
 	}
 
 	/**
-	 * c2 : la ligne telle que la balance l'a imprimée, corrigée à la main (R-33).
+	 * c2 : la ligne telle que la balance l'a imprimée, corrigée à la main (R-33), et son produit, enregistrés ensemble.
 	 */
 	public function update(Line $eLine): \Panel {
 
@@ -878,11 +1076,13 @@ class LineUi {
 		$h = $form->hidden('structure', \structure\Structure::getConnected()['id']);
 		$h .= $form->hidden('id', $eLine);
 
+		$h .= $form->dynamicGroup($eLine, 'product', fn(\PropertyDescriber $d) => $this->fillProduct($d, $eLine, $eLine['product']));
 		$h .= $this->getFields($form, $eLine, $eLine['rateProduct']);
 
+		$free = $eLine->acceptUpdateFree() ? '<a data-external-free="'.$eLine['id'].'" class="btn btn-outline-primary">'.s("En faire un article sans référence de produit").'</a>' : '';
 		$delete = '<a data-ajax="'.DocumentUi::route('/external/line:doDelete').'" post-id="'.$eLine['id'].'" data-confirm="'.s("Supprimer la ligne {value} ?", encode($eLine['label'])).'" class="btn btn-outline-primary">'.\Asset::icon('trash').' '.s("Supprimer la ligne").'</a>';
 
-		$h .= $form->group(content: $form->submit(s("Enregistrer")).' '.$delete);
+		$h .= $form->group(content: '<div class="flex-buttons">'.$form->submit(s("Enregistrer")).$free.$delete.'</div>');
 
 		return new \Panel(
 			id: 'panel-line-update',
@@ -932,8 +1132,9 @@ class LineUi {
 	 */
 	protected function getFields(\util\FormUi $form, Line $eLine, ?float $rateProduct = NULL): string {
 
-		// Vidée sur une ligne existante, la TVA revient au calcul (`LineLib::update()`)
-		$vatAmount = $eLine->exists() ? 'vatAmount' : 'vatAmount*';
+		// Vidée sur une ligne existante, la TVA revient au calcul (`LineLib::update()`) ; une ligne neuve la calcule
+		// ou l'attend quand le document n'en imprime pas pour elle (`LineLib::acceptCreateWithoutVat()`)
+		$vatAmount = ($eLine->exists() or $eLine['vatOptional']) ? 'vatAmount' : 'vatAmount*';
 
 		$properties = ($eLine['document']['type'] === Document::BALANCE or $eLine['number'] !== NULL) ? ['label*', 'number', 'quantity*', 'amountIncludingVat*', $vatAmount] : ['label*', 'quantity*', 'amountIncludingVat*', $vatAmount];
 
@@ -943,6 +1144,30 @@ class LineUi {
 			$dsCallback[$vatAmount] = function(\PropertyDescriber $d) use($rateProduct) {
 				$d->labelAfter = \util\FormUi::info(s("Calculée au taux de {value} % du produit", \util\TextUi::number($rateProduct, NULL)));
 			};
+		}
+
+		if($eLine->exists() === FALSE and $eLine['vatOptional'] and \structure\Structure::getConnected()->hasVat()) {
+
+			if($eLine['vatOptionalAmount'] !== NULL) {
+				$info = s("La TVA du document est déjà répartie entre les autres articles. Pour un article de {value}, vous pouvez laisser ce champ vide et saisir la TVA avant d'importer.", \util\TextUi::money($eLine['vatOptionalAmount']));
+			} else if($eLine['document']['vatPrinted']) {
+				$info = s("La TVA du document est déjà répartie entre les autres articles. Vous pouvez ajouter cet article sans sa TVA et la saisir avant d'importer.");
+			} else if($eLine['document']['taxes'] === Document::INCLUDING) {
+				$info = s("Laissez ce champ vide pour calculer la TVA au taux du produit que vous associez à l'article. Saisissez 0 si l'article est vendu sans TVA.");
+			} else {
+				$info = s("Vous pouvez ajouter cet article sans sa TVA et la saisir avant d'importer. Saisissez 0 si l'article est vendu sans TVA.");
+			}
+
+			$dsCallback[$vatAmount] = function(\PropertyDescriber $d) use($info) {
+				$d->labelAfter = \util\FormUi::info($info);
+			};
+
+		} else if($eLine->exists() and $eLine['outOfBaseCandidate'] and $eLine['vatAmount'] === NULL) {
+
+			$dsCallback[$vatAmount] = function(\PropertyDescriber $d) {
+				$d->labelAfter = \util\FormUi::info(s("Laissez ce champ vide si l'article est déjà compté dans la TVA du document."));
+			};
+
 		}
 
 		return $form->dynamicGroups($eLine, $properties, $dsCallback);

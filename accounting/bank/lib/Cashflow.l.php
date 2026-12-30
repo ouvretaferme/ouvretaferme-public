@@ -142,6 +142,8 @@ class CashflowLib extends CashflowCrud {
 			\proof\CashflowLib::applyToJustify(Cashflow::model());
 		} else if($search->get('proof') === 'done') {
 			\proof\CashflowLib::applyJustified(Cashflow::model());
+		} else if($search->get('proof') === 'missing') {
+			\proof\CashflowLib::applyWithoutProof(Cashflow::model());
 		}
 
 		if($search->get('annotated') === 'yes') {
@@ -158,7 +160,12 @@ class CashflowLib extends CashflowCrud {
 			->whereDate('>=', $search->get('from'), if: $search->get('from'))
 			->whereDate('<=', $search->get('to'), if: $search->get('to'))
 			->whereFitid('LIKE', '%'.$search->get('fitid').'%', if: $search->get('fitid'))
-			->whereMemo('LIKE', '%'.mb_strtolower($search->get('memo') ?? '').'%', if: $search->get('memo'))
+			// Le nom aussi : il tient lieu de libellé quand la banque n'en donne pas (`Cashflow::getMemo()`)
+			->or(
+				fn() => $this->whereMemo('LIKE', '%'.$search->get('memo').'%'),
+				fn() => $this->whereName('LIKE', '%'.$search->get('memo').'%'),
+				if: $search->get('memo')
+			)
 			->whereCreatedAt('<=', $search->get('createdAt'), if: $search->get('createdAt'))
 			->whereType($search->get('type'), if: $search->has('type') and $search->get('type'))
 			->whereStatus('=', $search->get('status'), if: $search->get('status'))
@@ -172,10 +179,12 @@ class CashflowLib extends CashflowCrud {
 
 		$maxByPage = self::PAGE_SIZE;
 
+		// Beaucoup d'opérations partagent une date ou un libellé : sans l'id pour les départager, MySQL les ordonne
+		// autrement d'une page à l'autre, et une opération manque à toutes les pages quand une autre y figure deux fois
 		self::applySearch($search)
 			->select(Cashflow::getSelection())
 			->option('count')
-			->sort($hasSort === TRUE ? $search->buildSort() : self::SORT);
+			->sort((($hasSort === TRUE) ? $search->buildSort() ?? [] : self::SORT) + ['id' => SORT_DESC]);
 
 		if($page === NULL) {
 			$cCashflow = Cashflow::model()->getCollection();
@@ -292,6 +301,7 @@ class CashflowLib extends CashflowCrud {
 	public static function prepareList(\structure\Structure $eStructure, \Collection $cCashflow, array $waiting): bool {
 
 		\journal\OperationLib::fillForAttach($eStructure['cFinancialYear']);
+		\journal\OperationLib::fillFreeBankLine($cCashflow);
 		self::attachAccountingGap($cCashflow);
 		AnnotationLib::attach($cCashflow);
 		MemoLib::attach($eStructure, $cCashflow);
@@ -403,7 +413,8 @@ class CashflowLib extends CashflowCrud {
 	 * Les étapes de l'historique d'une opération bancaire, de la plus récente à la plus ancienne, datées par
 	 * les objets qui lui sont reliés et non par un journal (décidé le 2026-11-30) : l'import qui l'a apportée,
 	 * chaque rapprochement, chaque groupe d'écritures et chaque justificatif rattaché. La suppression n'écrit
-	 * que le statut de l'opération (`deleteCashflow()`) : son étape n'a pas de date et passe en tête.
+	 * que le statut de l'opération (`deleteCashflow()`) : son étape n'a pas de date et passe en tête. Une écriture
+	 * seulement rattachée existait avant son rattachement, et le lien n'est pas daté (`OperationCashflow`) : de même.
 	 *
 	 * @return list<array{type: string, date: ?string, user: \user\User, eReconciliation?: Reconciliation, hash?: string, eProofCashflow?: \proof\Cashflow}>
 	 */
@@ -419,6 +430,7 @@ class CashflowLib extends CashflowCrud {
 		}
 
 		$hashes = [];
+		$links = [];
 
 		foreach($eCashflow['cOperationGroup'] as $eOperation) {
 
@@ -427,6 +439,12 @@ class CashflowLib extends CashflowCrud {
 			}
 
 			$hashes[$eOperation['hash']] = TRUE;
+
+			if($eOperation->isOnlyLinked()) {
+				$links[] = ['type' => 'link', 'date' => NULL, 'user' => new \user\User(), 'hash' => $eOperation['hash']];
+				continue;
+			}
+
 			$history[] = ['type' => 'operations', 'date' => $eOperation['createdAt'], 'user' => $eOperation['createdBy'], 'hash' => $eOperation['hash']];
 
 		}
@@ -436,6 +454,7 @@ class CashflowLib extends CashflowCrud {
 		}
 
 		usort($history, fn(array $row1, array $row2) => strcmp($row2['date'], $row1['date']));
+		array_unshift($history, ...$links);
 
 		if($eCashflow['status'] === Cashflow::DELETED) {
 			array_unshift($history, ['type' => 'deleted', 'date' => NULL, 'user' => new \user\User()]);
@@ -491,28 +510,41 @@ class CashflowLib extends CashflowCrud {
 
 		$cccPaymentBySource = \payment\PaymentTransactionLib::getAllByElements($ccElement[\payment\Payment::INVOICE], $ccElement[\payment\Payment::SALE], $ccElement[\payment\Payment::INVOICING]);
 
-		// L'écart lit, par \preaccounting\FecPaymentLib::isAccrualPayment(), si la vente est la souscription d'un abonnement
-		// réglé par la cagnotte : la vente de chaque règlement, et non la seule de son identifiant
-		$cSale = new \Collection();
-
-		foreach($cPayment as $ePayment) {
-			if($ePayment['source'] === \payment\Payment::SALE) {
-				$cSale[] = $ePayment['sale'];
-			}
-		}
-
-		\pass\PaymentLib::fillPaymentMode($cSale);
-		// L'écart d'un acompte ne compte pas son document (\preaccounting\FecPaymentLib::isAdvancePayment())
-		\preaccounting\FecPaymentLib::fillDelivery($cPayment);
+		\preaccounting\FecPaymentLib::fillEntryDate($cPayment, \financialYear\FinancialYearLib::getAll());
 
 		foreach($cPayment as $ePayment) {
 
 			$eElement = $ePayment->getElement();
 			$eElement['cPayment'] = $cccPaymentBySource[$ePayment['source']][$eElement['id']];
 
-			$ePayment['cashflow']['accountingGap'] = $ePayment->getAccountingGap();
+			$gap = $ePayment->getAccountingGap();
+
+			// Une écriture importée peut être passée sans l'écart que le calcul du jour lui donnerait
+			if($ePayment['accountingHash'] === NULL or self::isGapRecorded($ePayment['cashflow'], $gap)) {
+				$ePayment['cashflow']['accountingGap'] = $gap;
+			}
 
 		}
+
+	}
+
+	/**
+	 * L'écriture importée d'un règlement porte-t-elle son écart ? La banque y est alors écrite au montant de l'opération.
+	 * Le livre des recettes n'a pas cette ligne, et l'écart s'y lit au compte où il l'écrit
+	 * (`\account\AccountLib::getGapAccountNumber()`).
+	 */
+	private static function isGapRecorded(Cashflow $eCashflow, float $gap): bool {
+
+		if($eCashflow->getRecordedAmount() === round($eCashflow['amount'], 2)) {
+			return TRUE;
+		}
+
+		$class = ($gap > 0.0) ? \account\AccountSetting::CHARGES_OTHER_CLASS : \account\AccountSetting::PRODUCT_OTHER_CLASS;
+
+		return $eCashflow['cOperationCashflow']->contains(fn($e) => (
+			round($e['operation']['amount'], 2) === abs($gap) and
+			\account\AccountLabelLib::isFromClass($e['operation']['accountLabel'], $class)
+		));
 
 	}
 
@@ -595,11 +627,45 @@ class CashflowLib extends CashflowCrud {
 			return NULL;
 		}
 
-		return self::getDominantChargeAccount(
-			\journal\Operation::model()->whereThirdParty($eThirdParty),
-			BankSetting::SUGGESTION_THIRD_PARTY_MIN,
-			BankSetting::SUGGESTION_THIRD_PARTY_RATIO
-		);
+		return self::suggestChargeAccountsByThirdParties([$eThirdParty['id']])[$eThirdParty['id']] ?? NULL;
+
+	}
+
+	/**
+	 * Le compte habituel de chacun de ces tiers, en une requête pour une page qui en montre plusieurs : la règle
+	 * est celle de `suggestChargeAccountByThirdParty()`, qui passe par ici. Un tiers sans compte assez net est absent.
+	 *
+	 * @return array<int, string> le compte, par id de tiers
+	 */
+	public static function suggestChargeAccountsByThirdParties(array $thirdParties): array {
+
+		if($thirdParties === []) {
+			return [];
+		}
+
+		$cOperationCounter = self::selectChargeCounters(\journal\Operation::model()->whereThirdParty('IN', array_values(array_unique($thirdParties))), ['thirdParty'])
+			->group(['m1.thirdParty', 'm1.accountLabel'])
+			->getCollection();
+
+		$totals = [];
+
+		foreach($cOperationCounter as $eOperationCounter) {
+			$totals[$eOperationCounter['thirdParty']['id']][$eOperationCounter['accountLabel']] = $eOperationCounter['total'];
+		}
+
+		$accounts = [];
+
+		foreach($totals as $thirdParty => $totalsByAccount) {
+
+			$accountLabel = self::chooseDominantAccount($totalsByAccount, BankSetting::SUGGESTION_THIRD_PARTY_MIN, BankSetting::SUGGESTION_THIRD_PARTY_RATIO);
+
+			if($accountLabel !== NULL) {
+				$accounts[$thirdParty] = $accountLabel;
+			}
+
+		}
+
+		return $accounts;
 
 	}
 
@@ -608,31 +674,51 @@ class CashflowLib extends CashflowCrud {
 	 */
 	private static function getDominantChargeAccount(\journal\OperationModel $mOperation, int $min, float $ratio): ?string {
 
-		$counters = $mOperation
-			->select(['accountLabel', 'total' => new \Sql('COUNT(*)', 'int')])
-			->where('m1.accountLabel', 'LIKE', \account\AccountSetting::CHARGE_ACCOUNT_CLASS.'%')
-			->where('m1.accountLabel', 'NOT LIKE', \account\AccountSetting::VAT_CLASS.'%')
+		$cOperationCounter = self::selectChargeCounters($mOperation)
 			->group('m1.accountLabel')
-			->getCollection()
-			->sort(['total' => SORT_DESC]);
+			->getCollection();
 
-		if($counters->empty()) {
+		$totals = [];
+
+		foreach($cOperationCounter as $eOperationCounter) {
+			$totals[$eOperationCounter['accountLabel']] = $eOperationCounter['total'];
+		}
+
+		return self::chooseDominantAccount($totals, $min, $ratio);
+
+	}
+
+	/** Le décompte des écritures de charge par compte, la TVA mise à part. */
+	private static function selectChargeCounters(\journal\OperationModel $mOperation, array $properties = []): \journal\OperationModel {
+
+		return $mOperation
+			->select([...$properties, 'accountLabel', 'total' => new \Sql('COUNT(*)', 'int')])
+			->where('m1.accountLabel', 'LIKE', \account\AccountSetting::CHARGE_ACCOUNT_CLASS.'%')
+			->where('m1.accountLabel', 'NOT LIKE', \account\AccountSetting::VAT_CLASS.'%');
+
+	}
+
+	/**
+	 * Le compte le plus employé, s'il l'est assez souvent et assez nettement.
+	 *
+	 * @param array<string, int> $totals le nombre d'écritures, par compte
+	 */
+	private static function chooseDominantAccount(array $totals, int $min, float $ratio): ?string {
+
+		if($totals === []) {
 			return NULL;
 		}
 
-		$total = 0;
+		arsort($totals);
 
-		foreach($counters as $eCounter) {
-			$total += $eCounter['total'];
-		}
+		$accountLabel = array_key_first($totals);
+		$first = $totals[$accountLabel];
 
-		$eFirst = $counters->first();
-
-		if($eFirst['total'] < $min or $eFirst['total'] / $total < $ratio) {
+		if($first < $min or $first / array_sum($totals) < $ratio) {
 			return NULL;
 		}
 
-		return $eFirst['accountLabel'];
+		return (string)$accountLabel;
 
 	}
 
@@ -645,9 +731,9 @@ class CashflowLib extends CashflowCrud {
 	 * même IBAN, même tiers détecté, puis empreinte voisine. La seconde opération n'est proposée que si
 	 * ses comptes diffèrent de la première, sinon elle la répéterait.
 	 */
-	public static function getSimilar(Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear): \Collection {
+	public static function getSimilar(Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear, string $search = ''): \Collection {
 
-		$cCashflowCandidate = self::getSimilarCandidates($eCashflow);
+		$cCashflowCandidate = self::getSimilarCandidates($eCashflow, $search);
 
 		self::attachSimilarPatterns($cCashflowCandidate, $eFinancialYear);
 
@@ -719,7 +805,7 @@ class CashflowLib extends CashflowCrud {
 	 * quelques milliers d'opérations bancaires (2 261 mesurées en dev le 17/10/2026) : le classement se
 	 * fait en PHP, le rang par libellé voisin ne s'écrivant pas en SQL.
 	 */
-	private static function getSimilarCandidates(Cashflow $eCashflow): \Collection {
+	private static function getSimilarCandidates(Cashflow $eCashflow, string $search): \Collection {
 
 		$eCashflow->expects(['id', 'type', 'memo', 'name', 'fingerprint', 'thirdPartyIban', 'suggestedThirdParty']);
 
@@ -733,11 +819,24 @@ class CashflowLib extends CashflowCrud {
 
 		$label = self::getSimilarLabel($eCashflow->getMemo());
 		$words = ($eCashflow['fingerprint'] === NULL) ? [] : explode(' ', $eCashflow['fingerprint']);
+		$searchWords = array_filter(explode(' ', self::getSimilarSearch($search)), fn(string $searchWord) => $searchWord !== '');
 
 		$ranks = [];
 		$neighbours = [];
 
 		foreach($cCashflow as $id => $eCashflowCandidate) {
+
+			if($searchWords !== []) {
+
+				$memo = self::getSimilarSearch($eCashflowCandidate->getMemo());
+
+				foreach($searchWords as $searchWord) {
+					if(str_contains($memo, $searchWord) === FALSE) {
+						continue 2;
+					}
+				}
+
+			}
 
 			$neighbours[$id] = 0.0;
 
@@ -787,6 +886,22 @@ class CashflowLib extends CashflowCrud {
 		$label = iconv('UTF-8', 'ASCII//TRANSLIT', mb_strtolower($memo, 'UTF-8'));
 
 		return trim(preg_replace('/[^a-z]+/', ' ', $label));
+
+	}
+
+	/**
+	 * Le libellé tel qu'on le tape pour le retrouver : casse, accents et ponctuation ignorés, mais les
+	 * chiffres gardés, puisqu'une référence ou une date tapée doit pouvoir le désigner. La translittération
+	 * d'ICU ne dépend pas de la locale du processus, quand `iconv()` rend « ? » pour un accent sous la locale C.
+	 */
+	private static function getSimilarSearch(string $memo): string {
+
+		// Construit une fois : la recherche passe ici pour chaque opération de la structure
+		static $transliterator = \Transliterator::create('Any-Latin; Latin-ASCII; Lower()');
+
+		$label = $transliterator->transliterate($memo);
+
+		return trim(preg_replace('/[^a-z0-9]+/', ' ', $label));
 
 	}
 
@@ -1110,7 +1225,7 @@ class CashflowLib extends CashflowCrud {
 	public static function getEquivalentCandidates(BankAccount $eBankAccount, string $from, string $to): \Collection {
 
 		return Cashflow::model()
-			->select(['id', 'date', 'bookingDate', 'type', 'amount', 'import'])
+			->select(['id', 'date', 'bookingDate', 'type', 'amount', 'import', 'fingerprint'])
 			->whereAccount($eBankAccount)
 			->whereStatus('!=', Cashflow::DELETED)
 			// Une opération s'apparie sur sa date de valeur ou sur sa date d'opération (StatementReadLib::getEquivalents())
@@ -1182,14 +1297,27 @@ class CashflowLib extends CashflowCrud {
 	}
 
 
-	public static function attach(Cashflow $eCashflow, \Collection $cOperation, \thirdParty\ThirdParty $eThirdParty, bool $createBankOperation = TRUE): void {
+	/**
+	 * $operationIdsCreated nomme les écritures que l'appelant vient de créer dans la transaction en cours
+	 * (`doAllocateGroup`) : à l'engagement, elles seules reçoivent leur ligne de banque ici, comme celles d'une
+	 * opération seule la reçoivent de `prepareOperations()`. Une écriture antérieure au geste n'y figure jamais.
+	 *
+	 * $isLink vaut pour le lien choisi à l'écran (`link()`), pas pour la reprise d'un FEC, dont les pièces sont numérotées
+	 * dès l'import et prennent la date de l'opération bancaire.
+	 */
+	public static function attach(Cashflow $eCashflow, \Collection $cOperation, \thirdParty\ThirdParty $eThirdParty, bool $createBankOperation = TRUE, array $operationIdsCreated = [], bool $isLink = FALSE): void {
 
-		if($eCashflow['status'] !== Cashflow::WAITING or \journal\OperationLib::countByCashflow($eCashflow) > 0) {
+		// Une opération garde le lien de ses rapprochements importés quand son autre écriture est dissociée : elle ne prend
+		// alors que son reste, et rien quand ses écritures le dépassent
+		if(
+			$eCashflow['status'] !== Cashflow::WAITING or
+			(\journal\OperationLib::countByCashflow($eCashflow) > 0 and self::getReconciliationMissing($eCashflow['id']) * $eCashflow['amount'] <= 0.0)
+		) {
 			throw new \NotExpectedAction('Cashflow #'.$eCashflow['id'].' already attached');
 		}
 
-		// Seule exception à la fermeture de l'engagement : un rattachement sans contrepartie, à une pièce qui porte
-		// déjà sa ligne de banque (FecAttachLib). Il n'écrit aucune écriture, il lie l'opération bancaire à cette
+		// À l'engagement, une écriture qui existait avant le geste ne se rattache que sans contrepartie, à une pièce qui porte
+		// déjà sa ligne de banque (`link()`, FecAttachLib). Il n'écrit aucune écriture, il lie l'opération bancaire à cette
 		// ligne, lettrage du tiers compris. Une pièce d'import FEC en est une même quand sa ligne 512 est sur un autre
 		// compte de la classe que celui de la banque : FecAttachLib l'a appariée à l'opération, au montant.
 		$isLinkWithoutEntry = (
@@ -1199,7 +1327,10 @@ class CashflowLib extends CashflowCrud {
 			)
 		);
 
-		if($isLinkWithoutEntry === FALSE and $cOperation->contains(fn(\journal\Operation $eOperation) => $eOperation->acceptCashflowLinkEdit() === FALSE)) {
+		if($isLinkWithoutEntry === FALSE and $cOperation->contains(fn(\journal\Operation $eOperation) => (
+			$eOperation->acceptCashflowLinkEdit() === FALSE and
+			in_array($eOperation['id'], $operationIdsCreated, TRUE) === FALSE
+		))) {
 			throw new \NotExpectedAction('Cashflow #'.$eCashflow['id'].' cannot be attached on an accrual financial year');
 		}
 
@@ -1211,12 +1342,17 @@ class CashflowLib extends CashflowCrud {
 
 		Cashflow::model()->beginTransaction();
 
+		// Une écriture créée dans la transaction de l'appelant n'est connue que de lui
+		if($operationIdsCreated === []) {
+			\journal\OperationLib::lockUnchanged($cOperation, $eCashflow);
+		}
+
 		// Le statut lu plus haut vient d'avant la transaction : un autre geste a pu attribuer l'opération depuis
 		if(self::lockWaiting(new \Collection([$eCashflow])) === FALSE) {
 			throw new \NotExpectedAction('Cashflow #'.$eCashflow['id'].' already attached');
 		}
 
-		\journal\OperationLib::attachOperationsToCashflow($eCashflow, $cOperation, $eThirdParty, $createBankOperation);
+		\journal\OperationLib::attachOperationsToCashflow($eCashflow, $cOperation, $eThirdParty, $createBankOperation, $isLink);
 
 		$properties = ['status', 'updatedAt'];
 		$eCashflow['status'] = Cashflow::ALLOCATED;
@@ -1236,11 +1372,69 @@ class CashflowLib extends CashflowCrud {
 	}
 
 	/**
+	 * À l'engagement, lie une opération bancaire à une pièce qui porte déjà sa ligne de banque : aucune écriture n'est
+	 * créée ni supprimée, et le lettrage ne change pas. Aucun texte lu ne traite de ce lien au relevé ; le lettrage, lui,
+	 * apparie deux écritures (BOI-CF-IOR-60-40-20), d'où la déduction qu'un lien ne le touche pas.
+	 *
+	 * L'exercice se verrouille en premier, comme la clôture, la numérotation et la reprise d'un FEC, puis l'opération,
+	 * puis la pièce et ses liens : ce que la page a jugé avant la transaction se relit sous ces verrous. `$wrapper` est le
+	 * champ du formulaire où s'affiche le refus.
+	 */
+	public static function link(Cashflow $eCashflow, \journal\Operation $eOperation, string $wrapper): void {
+
+		$eOperation->expects(['hash', 'financialYear']);
+
+		$fw = new \FailWatch();
+
+		Cashflow::model()->beginTransaction();
+
+			\financialYear\FinancialYear::model()
+				->whereId($eOperation['financialYear'])
+				->getForUpdate();
+
+			if(self::lockWaiting(new \Collection([$eCashflow])) === FALSE) {
+				throw new \NotExpectedAction('Cashflow #'.$eCashflow['id'].' already attached');
+			}
+
+			\financialYear\FinancialYearLib::deleteCache(\structure\Structure::getConnected());
+
+			$cOperation = \journal\OperationLib::lockForLink($eCashflow, $eOperation['hash']);
+
+			if($cOperation->empty()) {
+				throw new \NotExpectedAction('Cashflow #'.$eCashflow['id'].' has no free bank line in entry '.$eOperation['hash']);
+			}
+
+			// Un rapprochement validé pendant l'attente laisse l'opération en attente, avec un reste plus petit que la ligne de
+			// banque : `attach()` ne le juge pas sur une pièce reprise d'un FEC
+			\journal\OperationLib::validateLink(self::getById($eCashflow['id']), $cOperation, $wrapper);
+
+			try {
+				$fw->validate();
+			} catch(\FailAction $action) {
+				// Rien n'est écrit : `commit()` ferme ce niveau, quand `rollBack()` déferait aussi la transaction d'un appelant
+				Cashflow::model()->commit();
+				throw $action;
+			}
+
+			// Le tiers de la pièce reste le sien : le lien n'en écrit aucun
+			self::attach($eCashflow, $cOperation, new \thirdParty\ThirdParty(), createBankOperation: FALSE, isLink: TRUE);
+
+		Cashflow::model()->commit();
+
+	}
+
+	/**
 	 * Remet à rapprocher les opérations bancaires dont les écritures viennent d'être retirées, liens compris :
 	 * statut en attente, puis propositions recalculées par `OperationLib::recalculateSuggestions()`, qui laisse en
 	 * l'état une opération rapprochée d'une pièce, comme la suppression d'un groupe (`OperationLib::deleteGroup()`).
+	 *
+	 * Une opération que ses autres écritures enregistrent en entier reste affectée : en attente, elle se saisirait une
+	 * seconde fois.
 	 */
 	public static function release(\Collection $cCashflow): void {
+
+		$coveredIds = \preaccounting\CashflowEntryLib::getCoveredIds($cCashflow);
+		$cCashflow = $cCashflow->find(fn(Cashflow $eCashflow) => in_array($eCashflow['id'], $coveredIds, TRUE) === FALSE);
 
 		if($cCashflow->empty()) {
 			return;
@@ -1329,6 +1523,88 @@ class CashflowLib extends CashflowCrud {
 
 	}
 
+	/** Le refus de `Cashflow::getAllocateRefusal()`, dit avant `acceptAllocate()`, qui répondrait par une erreur sans phrase. */
+	public static function validateAllocate(Cashflow $e): void {
+
+		$refusal = $e->getAllocateRefusal();
+
+		if($refusal !== NULL) {
+			throw new \FailAction('bank\Cashflow::allocate.'.$refusal);
+		}
+
+	}
+
+	/** Le refus de rattacher, dit avant `Cashflow::acceptAttach()` : une opération que ses écritures dépassent n'a plus de reste à prendre. */
+	public static function validateAttach(Cashflow $e): void {
+
+		self::validateAllocate($e);
+
+		if($e->acceptAttach() === FALSE) {
+			throw new \FailAction('bank\Cashflow::allocate.reconciliated');
+		}
+
+	}
+
+	/**
+	 * Écrit l'attribution d'une opération bancaire, depuis son panneau ou depuis le rapprochement d'un justificatif au
+	 * livre des recettes (`\proof\WritingLib::getAtOnce()`) : `$input` porte les écritures au format de
+	 * `\journal\OperationLib::prepareOperations()`, `$grid` la grille telle que postée, que lisent le verrou des
+	 * fournisseurs, le traitement sans justificatif et la bascule de TVA d'une immobilisation. `$eFinancialYear` est
+	 * l'exercice où l'opération s'écrit (`getFinancialYear()`), `$withoutProof` dit qu'elle attend un traitement sans
+	 * justificatif.
+	 *
+	 * Un refus annule la transaction et lève aussitôt : sous la transaction d'un appelant, elle défait aussi ce qu'il
+	 * a écrit avant (`rollBack()`, framework/core/Module.php), et rien ne doit plus s'écrire hors transaction. Les
+	 * doutes que l'écran doit montrer avec ce refus se lisent ensuite sur `$e['writingAlerts']` (`WritingAlertLib::check()`).
+	 */
+	public static function allocate(\structure\Structure $eStructure, Cashflow $e, \financialYear\FinancialYear $eFinancialYear, array $input, bool $withoutProof, array $grid): \Collection {
+
+		$fw = new \FailWatch();
+
+		$e['writingAlerts'] = [];
+
+		\journal\Operation::model()->beginTransaction();
+
+		// Le premier verrou de la transaction, avant toute lecture qui en figerait l'instantané
+		self::lockSupplierDebt($eFinancialYear, $grid);
+
+		// prepareOperations() lève depuis son propre FailWatch : la transaction ne lui survit pas
+		try {
+			$cOperation = \journal\OperationLib::prepareOperations($eStructure, $input, eCashflow: $e, manualFrom: \journal\CashReceiptsBookLib::FROM_BANK);
+		} catch(\FailAction $action) {
+			\journal\Operation::model()->rollBack();
+			throw $action;
+		}
+
+		if($cOperation->empty() === TRUE) {
+			\Fail::log('Cashflow::allocate.noOperation');
+		} else if($withoutProof and ($grid['missingTreatment'] ?? NULL) === \proof\WithoutProofLib::CHARGE) {
+			\journal\OperationLib::markWithoutProof($cOperation->first()['hash']);
+		}
+
+		self::checkSupplierDebt($eFinancialYear, $cOperation);
+
+		if($fw->ok()) {
+			$e['writingAlerts'] = WritingAlertLib::check($eFinancialYear, new \Collection([$e['id'] => $e]), $cOperation, abs($e['amount']), WritingAlertLib::getChosen($grid));
+		}
+
+		if($fw->ok()) {
+			\asset\AssetLib::writeVatFlip($cOperation, $e, $grid);
+			\vat\SettlementLib::writeFlip($cOperation->first()['hash']);
+		}
+
+		\financialYear\HasVatLib::checkOperations($eStructure, $cOperation);
+
+		$fw->validate(onKo: fn() => \journal\Operation::model()->rollBack());
+
+		\preaccounting\SuggestionLib::deleteBy($e, new \selling\Invoice());
+
+		\journal\Operation::model()->commit();
+
+		return $cOperation;
+
+	}
+
 	/**
 	 * Les fournisseurs des lignes 401 ou 404 postées, verrouillés avant toute lecture de la transaction qui
 	 * les écrit. Deux attributions du même fournisseur se suivent alors, et la dette que lit
@@ -1336,6 +1612,10 @@ class CashflowLib extends CashflowCrud {
 	 * première lecture simple, après ce verrou. Une seule requête, dans l'ordre des ids, pour que deux
 	 * attributions à plusieurs fournisseurs ne s'attendent pas l'une l'autre. Rien à verrouiller hors de
 	 * l'engagement, où checkSupplierDebt() ne juge rien.
+	 *
+	 * Le fournisseur d'une ligne de charge ou d'immobilisation aussi : la saisie d'une facture depuis sa fiche le
+	 * verrouille (`\proof\WritingLib::lockProof()`), et `WritingAlertLib::check()` voit alors la facture
+	 * enregistrée pendant que la grille se postait.
 	 */
 	public static function lockSupplierDebt(\financialYear\FinancialYear $eFinancialYear, array $input): void {
 
@@ -1352,7 +1632,7 @@ class CashflowLib extends CashflowCrud {
 
 			$account = (string)($accountLabels[$index] ?? '') ?: (string)($accountNumbers[$index] ?? '');
 
-			if((int)$thirdParty > 0 and \account\AccountLabelLib::isFromClasses($account, \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASSES)) {
+			if((int)$thirdParty > 0 and \account\AccountLabelLib::isFromClasses($account, [...\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASSES, (string)\account\AccountSetting::CHARGE_ACCOUNT_CLASS, (string)\account\AccountSetting::ASSET_GENERAL_CLASS])) {
 				$thirdParties[] = (int)$thirdParty;
 			}
 
@@ -1423,8 +1703,9 @@ class CashflowLib extends CashflowCrud {
 
 		$hash = $cOperation->first()['hash'];
 		$missing = 0.0;
+		$uncovered = [];
 
-		foreach($suppliers as $supplier) {
+		foreach($suppliers as $key => $supplier) {
 
 			$debit = round($supplier['debit'], 2);
 
@@ -1432,12 +1713,13 @@ class CashflowLib extends CashflowCrud {
 				continue;
 			}
 
-			$eThirdParty = $supplier['eThirdParty']->empty() ? new \thirdParty\ThirdParty() : \thirdParty\ThirdPartyLib::getById($supplier['eThirdParty']['id'], ['id', 'supplierAccountNumber']);
+			$eThirdParty = $supplier['eThirdParty']->empty() ? new \thirdParty\ThirdParty() : \thirdParty\ThirdPartyLib::getById($supplier['eThirdParty']['id'], ['id', 'name', 'supplierAccountNumber']);
 
 			$balance = \journal\ThirdPartyBalanceLib::getSupplierBalance($eThirdParty, array_values($supplier['accountLabels']), $hash);
 
 			if($balance < $debit) {
 				$missing += $debit - max($balance, 0.0);
+				$uncovered[$key] = [$eThirdParty, round($balance, 2), $debit];
 			}
 
 		}
@@ -1445,7 +1727,13 @@ class CashflowLib extends CashflowCrud {
 		// Pas de verrou sur le collectif : pris après l'insertion, il fait s'attendre deux règlements concurrents, et la
 		// course laisse au pire un fournisseur débiteur, que la clôture remonte (abnormalBalance)
 		if($missing > 0.0 and round($missing, 2) > \journal\ThirdPartyBalanceLib::getSupplierCollectiveBalance($hash)) {
-			\Fail::log('Cashflow::allocate.supplierDebt');
+
+			// Le message ne chiffre l'écart que d'un fournisseur nommé : une ligne sans tiers ou plusieurs fournisseurs
+			// à découvert n'ont pas un solde unique à montrer
+			$arguments = (count($uncovered) === 1 and array_key_first($uncovered) !== 0) ? array_first($uncovered) : [];
+
+			\Fail::log('Cashflow::allocate.supplierDebt', $arguments);
+
 		}
 
 	}
@@ -1457,17 +1745,181 @@ class CashflowLib extends CashflowCrud {
 
 	}
 
+	/**
+	 * La grille d'une saisie groupée, partagée en une écriture par opération bancaire quand leurs dates diffèrent : une
+	 * écriture n'a qu'une date (LPF, art. A47 A-1), et chaque règlement prend celle de son relevé. De même date, le
+	 * groupe reste une seule écriture, qui se rattache à toutes ses opérations.
+	 *
+	 * Chaque montant et chaque TVA se partage au prorata de ce qui reste à rapprocher sur les opérations. Le prorata se
+	 * cumule : une écriture reçoit l'arrondi de la part cumulée jusqu'à elle, moins ce que les précédentes ont reçu.
+	 * L'écart d'une écriture se pose sur sa plus grande ligne, pour qu'elle s'équilibre sur sa ligne de banque, et la
+	 * dernière reçoit le reste de chaque ligne, pour que les écritures redonnent la grille au centime. Une part reste
+	 * entre zéro et ce qui reste de sa ligne, même quand la ligne a déjà reçu l'écart d'une écriture précédente : ce
+	 * qu'elle ne peut pas prendre passe à la ligne suivante par ordre de taille, puis aux TVA.
+	 *
+	 * @return array<int, array{cCashflow: \Collection, input: array}> Dans l'ordre du groupe
+	 */
+	public static function splitGroupInput(\Collection $cCashflow, array $input): array {
+
+		if(count(array_unique($cCashflow->getColumn('date'))) === 1) {
+			return [['cCashflow' => $cCashflow, 'input' => $input]];
+		}
+
+		$amounts = array_map(floatval(...), var_filter($input['amount'] ?? [], 'array'));
+		$vatValues = array_map(floatval(...), var_filter($input['vatValue'] ?? [], 'array'));
+		$types = var_filter($input['type'] ?? [], 'array');
+
+		$sign = fn(int|string $index) => ($types[$index] ?? NULL) === \journal\Operation::CREDIT ? -1.0 : 1.0;
+		$signed = fn(array $amounts, array $vatValues) => array_sum(array_map(fn($index) => $sign($index) * ($amounts[$index] + ($vatValues[$index] ?? 0.0)), array_keys($amounts)));
+
+		$total = self::getGroupAmount($cCashflow);
+		$grid = round($signed($amounts, $vatValues), 2);
+
+		$bound = fn(float $value, float $left) => round(max(min(0.0, $left), min(max(0.0, $left), $value)), 2);
+
+		$left = ['amount' => $amounts, 'vatValue' => $vatValues];
+		$parts = [];
+		$last = $cCashflow->count() - 1;
+
+		$cumulated = 0.0;
+		$gridGiven = 0.0;
+		$position = -1;
+
+		foreach($cCashflow as $eCashflow) {
+
+			$position++;
+
+			$part = $input;
+			$part['date'] = array_fill_keys(array_keys($amounts), $eCashflow['date']);
+			$part['paymentDate'] = array_fill_keys(array_keys($amounts), $eCashflow['date']);
+
+			if($position === $last) {
+
+				$part['amount'] = array_map(fn($value) => round($value, 2), $left['amount']);
+				$part['vatValue'] = array_map(fn($value) => round($value, 2), $left['vatValue']);
+
+			} else {
+
+				$cumulated += $eCashflow->getReconciliationMissing();
+				$ratio = $cumulated / $total;
+
+				// Ce que les écritures précédentes ont reçu d'une ligne : sa valeur, moins ce qu'il en reste
+				foreach(['amount' => $amounts, 'vatValue' => $vatValues] as $field => $values) {
+
+					$part[$field] = [];
+
+					foreach($values as $index => $value) {
+						$part[$field][$index] = $bound(round($value * $ratio, 2) - ($value - $left[$field][$index]), $left[$field][$index]);
+					}
+
+				}
+
+				$target = round(round($grid * $ratio, 2) - $gridGiven, 2);
+				$gridGiven = round($gridGiven + $target, 2);
+
+				$gap = round($target - $signed($part['amount'], $part['vatValue']), 2);
+
+				if($gap !== 0.0) {
+
+					foreach(['amount', 'vatValue'] as $field) {
+
+						$sizes = array_map(abs(...), $part[$field]);
+						arsort($sizes);
+
+						foreach(array_keys($sizes) as $index) {
+
+							$value = $bound($part[$field][$index] + $sign($index) * $gap, $left[$field][$index]);
+							$gap = round($gap - $sign($index) * ($value - $part[$field][$index]), 2);
+							$part[$field][$index] = $value;
+
+						}
+
+					}
+
+				}
+
+				foreach(['amount', 'vatValue'] as $field) {
+					foreach($part[$field] as $index => $value) {
+						$left[$field][$index] -= $value;
+					}
+				}
+
+			}
+
+			$parts[] = ['cCashflow' => new \Collection([$eCashflow['id'] => $eCashflow]), 'input' => self::removeEmptyShares($part, $amounts, $vatValues)];
+
+		}
+
+		return $parts;
+
+	}
+
+	/**
+	 * Une ligne dont l'écriture ne reçoit rien, ni montant ni TVA, n'y est pas écrite : une ligne de 0,01 € partagée sur
+	 * deux opérations n'appartient qu'à l'une. Une ligne saisie à zéro reste, comme dans une écriture qui ne se partage
+	 * pas. Les autres lignes gardent leur rang, que `prepareOperations()` parcourt tel quel : il nomme leurs erreurs, et
+	 * le panneau les pose sous la ligne saisie. `group` est la seule liste postée qui ne suit pas les lignes.
+	 */
+	private static function removeEmptyShares(array $part, array $amounts, array $vatValues): array {
+
+		$removed = array_filter(
+			array_keys($part['amount']),
+			fn($index) => (
+				$part['amount'][$index] === 0.0 and
+				($part['vatValue'][$index] ?? 0.0) === 0.0 and
+				round($amounts[$index] + ($vatValues[$index] ?? 0.0), 2) !== 0.0
+			)
+		);
+
+		foreach($part as $field => $values) {
+
+			if(is_array($values) and $field !== 'group') {
+				$part[$field] = array_diff_key($values, array_flip($removed));
+			}
+
+		}
+
+		return $part;
+
+	}
+
+	/**
+	 * Partagée, une ligne qui désigne une immobilisation porterait son lien sur deux écritures. Seul le règlement d'une
+	 * cession au 462 se partage, chaque écriture réglant sa part de la créance (`AssetLib::writeVatFlip()`).
+	 */
+	public static function checkAssetSplit(\Collection $cCashflow, array $input): void {
+
+		if(count(array_unique($cCashflow->getColumn('date'))) === 1) {
+			return;
+		}
+
+		$accountLabels = var_filter($input['accountLabel'] ?? [], 'array');
+
+		foreach(var_filter($input['asset'] ?? [], 'array') as $index => $asset) {
+
+			if(
+				$asset !== NULL and $asset !== '' and
+				\account\AccountLabelLib::isFromClass((string)($accountLabels[$index] ?? ''), \account\AccountSetting::RECEIVABLES_ON_ASSET_DISPOSAL_CLASS) === FALSE
+			) {
+				Cashflow::fail('allocateGroup.assetSplit', wrapper: 'asset['.$index.']');
+			}
+
+		}
+
+	}
+
 	/* Rattache un même groupe d'écritures à plusieurs opérations bancaires, l'une après l'autre : chacune
 	 * reçoit sa propre contrepartie de banque, du montant qui lui reste.
 	 * Les écritures sont relues à chaque tour, sans quoi la contrepartie posée au tour précédent serait
 	 * rattachée à son tour à l'opération suivante.
+	 * $areCreated : l'appelant vient de créer ces écritures dans la transaction en cours (`attach()`).
 	 */
-	public static function attachOperations(\Collection $cCashflow, array $operationIds, \thirdParty\ThirdParty $eThirdParty): void {
+	public static function attachOperations(\Collection $cCashflow, array $operationIds, \thirdParty\ThirdParty $eThirdParty, bool $areCreated = FALSE): void {
 
 		\journal\Operation::model()->beginTransaction();
 
 		foreach($cCashflow as $eCashflow) {
-			self::attach($eCashflow, \journal\OperationLib::getOperationsForAttach($operationIds), $eThirdParty);
+			self::attach($eCashflow, \journal\OperationLib::getOperationsForAttach($operationIds), $eThirdParty, operationIdsCreated: $areCreated ? $operationIds : []);
 		}
 
 		\journal\Operation::model()->commit();
@@ -1480,11 +1932,13 @@ class CashflowLib extends CashflowCrud {
 
 		Cashflow::model()->beginTransaction();
 
-			// La condition de statut peut n'écrire aucune ligne, et update() rend le nombre de lignes
-			// affectées : c'est lui qui dit si l'opération a bien quitté le rapprochement.
+			// Les conditions peuvent n'écrire aucune ligne, et update() rend le nombre de lignes affectées : c'est lui
+			// qui dit si l'opération a bien quitté le rapprochement. Une opération rapprochée garde son règlement payé,
+			// et le rapprochement posé entre la page et cette ligne se relit ici, dans la même requête
 			$deleted = Cashflow::model()
 				->whereStatus(Cashflow::WAITING)
 				->whereId($eCashflow['id'])
+				->where('NOT '.new ReconciliationModel()->whereCashflow(new \Sql('m1.id'))->existsSql())
 				->update(['status' => Cashflow::DELETED]);
 
 			\preaccounting\Suggestion::model()->whereCashflow($eCashflow)->delete();
@@ -1538,8 +1992,32 @@ class CashflowLib extends CashflowCrud {
 
 	}
 
-	/* Opérations bancaires auxquelles rattacher une écriture : celles qui sont encore en attente et qui
-	 * n'ont aucune écriture rattachée, sur l'exercice de l'écriture.
+	/**
+	 * Les rapprochements d'une vente ou d'une facture posés sur les opérations de l'exercice sans écriture. Ni la saisie
+	 * d'une écriture ni la suppression ne sont proposées à ces opérations (`Cashflow::acceptAllocate()`, `acceptDelete()`).
+	 * La sélection est celle que lit `Reconciliation::acceptDelete()`. Un rapprochement de caisse n'en est pas : ses
+	 * écritures viennent de l'import du cahier.
+	 */
+	public static function getWaitingReconciled(\financialYear\FinancialYear $eFinancialYear): \Collection {
+
+		return Reconciliation::model()
+			->select([
+				'id', 'source', 'cashflow', 'accountingHash',
+				'payment' => ['closed'],
+				'invoice' => ['invoicing' => ['pdpStatus']],
+				'invoicing' => ['pdpStatus'],
+			])
+			->join(Cashflow::model(), 'm1.cashflow = m2.id')
+			->where('m1.source', 'IN', [Reconciliation::SALE, Reconciliation::INVOICE, Reconciliation::INVOICING])
+			->where('m2.status', '=', Cashflow::WAITING)
+			->where('m2.date', '>=', $eFinancialYear['startDate'])
+			->where('m2.date', '<=', $eFinancialYear['endDate'])
+			->getCollection();
+
+	}
+
+	/* Opérations bancaires auxquelles rattacher une écriture : celles qui sont encore en attente et à qui il
+	 * reste un montant à rattacher, sur l'exercice de l'écriture.
 	 * Sans mots-clés, rien n'est proposé.
 	 * Les opérations déjà cochées sont toujours renvoyées, même si elles sortent de la recherche, pour que
 	 * la sélection en cours survive à un changement de mots-clés.
@@ -1585,17 +2063,75 @@ class CashflowLib extends CashflowCrud {
 
 		}
 
-		return $cCashflow->sort(['date' => SORT_DESC, 'id' => SORT_DESC]);
+		return $cCashflow
+			->find(fn(Cashflow $eCashflow) => $eCashflow->acceptAttach())
+			->sort(['date' => SORT_DESC, 'id' => SORT_DESC]);
 
 	}
 
-	// Modèle dédié plutôt que le singleton : le join ne serait pas défait après la requête.
+	/**
+	 * À l'engagement, les opérations bancaires en attente qui répondent à une ligne de banque libre de la pièce, sans mot
+	 * à chercher : le compte, le montant, le sens et l'exercice les désignent (`OperationLib::getFreeBankLines()`). Une
+	 * opération rapprochée en partie se juge sur ce qui lui reste.
+	 */
+	public static function getForLink(\Collection $cOperationGroup): \Collection {
+
+		$cOperationBank = $cOperationGroup->find(fn(\journal\Operation $eOperation) => \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS));
+
+		if($cOperationBank->empty()) {
+			return new \Collection();
+		}
+
+		$accountLabels = $cOperationBank->getColumn('accountLabel');
+
+		$cBankAccount = BankAccount::model()
+			->select(['id', 'accountNumber'])
+			->whereAccountNumber('!=', NULL)
+			->getCollection()
+			->find(fn(BankAccount $eBankAccount) => in_array(\account\AccountLabelLib::pad($eBankAccount['accountNumber']), $accountLabels, TRUE));
+
+		if($cBankAccount->empty()) {
+			return new \Collection();
+		}
+
+		$amounts = [];
+
+		foreach($cOperationBank as $eOperation) {
+			$amounts[] = $eOperation->getSignedAmount();
+		}
+
+		$eFinancialYear = $cOperationGroup->first()['financialYear'];
+
+		$cCashflow = self::getAttachableModel()
+			->select(Cashflow::getSelection())
+			->whereAccount('IN', $cBankAccount)
+			->whereDate('>=', $eFinancialYear['startDate'])
+			->or(
+				fn() => $this->whereAmount('IN', $amounts),
+				fn() => $this->whereReconciliationStatus(Cashflow::PARTIAL),
+			)
+			->sort(['date' => SORT_DESC, 'id' => SORT_DESC])
+			->getCollection(NULL, NULL, 'id');
+
+		$freeBankLines = \journal\OperationLib::getFreeBankLines($cCashflow, [$cOperationGroup->first()['hash']]);
+
+		return $cCashflow->find(fn(Cashflow $eCashflow) => array_key_exists($eCashflow['id'], $freeBankLines));
+
+	}
+
+	/**
+	 * Les opérations bancaires que l'envoi accepte encore, comme les juge `Cashflow::acceptAttach()` : rapprochée en
+	 * entier, une opération reste en attente, mais plus rien ne lui reste à rattacher. Le reste d'une opération que des
+	 * écritures enregistrent en partie se calcule : l'appelant le lit sur chacune.
+	 */
 	private static function getAttachableModel(): CashflowModel {
 
 		return new CashflowModel()
-			->join(\journal\OperationCashflow::model(), 'm1.id = m2.cashflow', 'LEFT')
-			->where('m2.cashflow IS NULL')
-			->whereStatus(Cashflow::WAITING);
+			->whereStatus(Cashflow::WAITING)
+			->or(
+				fn() => $this->whereReconciliationStatus(NULL),
+				fn() => $this->whereReconciliationStatus(Cashflow::PARTIAL),
+			);
 
 	}
 
@@ -1686,7 +2222,7 @@ class CashflowLib extends CashflowCrud {
 
 	}
 
-	public static function getReconciliationMissing(int $id): float {
+	public static function getReconciliationMissing(int $id, ?string $hashRewritten = NULL): float {
 
 		// Car utilisé dans SuggestionLib::getWaiting en callback => Ne pas pourrir le modèle utilisé là bas.
 		$eCashflow = new CashflowModel()
@@ -1694,7 +2230,7 @@ class CashflowLib extends CashflowCrud {
 			->whereId($id)
 			->get();
 
-		return $eCashflow->getReconciliationMissing();
+		return $eCashflow->getReconciliationMissing($hashRewritten);
 
 	}
 

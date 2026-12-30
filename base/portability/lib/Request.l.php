@@ -29,7 +29,7 @@ class RequestLib extends RequestCrud {
 			return new Request([
 				'structure' => $eStructure,
 				'status' => Request::NONE,
-				'expiresAt' => NULL,
+				'lastDay' => NULL,
 				'night' => NULL,
 			]);
 		}
@@ -69,7 +69,7 @@ class RequestLib extends RequestCrud {
 		}
 
 		$eRequest['status'] = $status;
-		$eRequest['expiresAt'] = ($status === Request::READY) ? self::getExpiresAt($eRequest['readyAt']) : NULL;
+		$eRequest['lastDay'] = ($status === Request::READY) ? self::getLastDay($eRequest['readyAt']) : NULL;
 
 		// Une préparation reprise après la fin du runner attend la nuit suivante : la nuit attendue part de
 		// maintenant quand la demande est plus ancienne. Celle qui a échoué part de la demande : la dernière reprise
@@ -83,8 +83,12 @@ class RequestLib extends RequestCrud {
 
 	}
 
-	public static function getExpiresAt(string $readyAt): string {
-		return date('Y-m-d H:i:s', strtotime($readyAt.' + '.PortabilitySetting::DAYS.' days'));
+	/**
+	 * Le dernier jour où l'archive se télécharge à toute heure, celui que la page et l'e-mail annoncent : le
+	 * lendemain, elle ferme à l'heure où elle a été prête.
+	 */
+	public static function getLastDay(string $readyAt): string {
+		return date('Y-m-d', strtotime($readyAt.' + '.(PortabilitySetting::DAYS - 1).' days'));
 	}
 
 	/**
@@ -137,12 +141,21 @@ class RequestLib extends RequestCrud {
 
 			self::fillStatus($eRequest);
 
-			if($eRequest->acceptRequest() === FALSE) {
+			// La file n'efface sa tâche qu'après l'e-mail de l'archive prête : une tâche poussée avant cet effacement
+			// serait emportée avec elle. L'archive a quelques secondes, elle répond à cette demande.
+			$isEnding = (
+				$eRequest['status'] === Request::READY and
+				\queue\TaskLib::getByElements($eStructure['id'], PortabilitySetting::ARCHIVE, [$eRequest['id']])->notEmpty()
+			);
+
+			if($eRequest->acceptRequest() === FALSE or $isEnding) {
 				Request::model()->commit();
 				return;
 			}
 
-			self::deleteFile($eRequest);
+			// L'archive prête ne quitte le disque qu'une fois la demande validée : annulée, la ligne revient avec
+			// sa date de fin, et l'écran la dit prête, donc son fichier doit encore exister.
+			Request::model()->afterCommit('portability-file-'.$eRequest['id'], fn() => self::deleteFile($eRequest));
 
 			\user\MailCodeLib::closeOpen(\user\MailCode::PORTABILITY, $eRequest['id'], \user\MailCode::REQUESTED);
 
@@ -218,7 +231,7 @@ class RequestLib extends RequestCrud {
 
 		$eRequest['size'] = $size;
 		$eRequest['readyAt'] = \Clock::datetime();
-		$eRequest['expiresAt'] = self::getExpiresAt($eRequest['readyAt']);
+		$eRequest['lastDay'] = self::getLastDay($eRequest['readyAt']);
 
 		Request::model()
 			->select(['size', 'readyAt'])
@@ -285,7 +298,11 @@ class RequestLib extends RequestCrud {
 				$writer->close();
 			}
 
-			self::writeFile($files['LISEZMOI.txt'], RequestUi::getReadme($eStructure, $head, \Clock::datetime()));
+			// Le compte auquel docker/install.sh --archive tire un mot de passe, le premier administrateur (\main\LocalArchiveLib::getUser()).
+			$cMemberAdmin = \structure\MemberLib::getAdminsByStructure($eStructure, ['firstName', 'lastName']);
+			$eUserAdmin = $cMemberAdmin->empty() ? new \user\User() : $cMemberAdmin->first()['user'];
+
+			self::writeFile($files['LISEZMOI.txt'], RequestUi::getReadme($eStructure, $eUserAdmin, $head, \Clock::datetime()));
 
 			$archive = $work.'/archive.tar.gz';
 
@@ -419,14 +436,18 @@ class RequestLib extends RequestCrud {
 			->where(new \Sql('IFNULL(m1.readyAt, m1.createdAt)'), '<=', $expiredAt)
 			->getCollection();
 
+		$purged = 0;
+
 		foreach($cRequest as $eRequest) {
 
-			self::delete($eRequest);
+			if(\structure\StructureLib::runIsolated('Purge de l\'archive #'.$eRequest['id'], fn() => self::delete($eRequest))) {
+				$purged++;
+			}
 
 		}
 
 		return [
-			'requests' => $cRequest->count(),
+			'requests' => $purged,
 			'directories' => self::purgeDirectories(),
 		];
 

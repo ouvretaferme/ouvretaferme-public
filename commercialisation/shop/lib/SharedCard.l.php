@@ -49,35 +49,7 @@ class SharedCardLib {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$sharedCard ??= self::check(self::notify('getSharedCard'));
-
-		return (self::$sharedCard === []) ? NULL : self::$sharedCard[0];
-
-	}
-
-	/**
-	 * Refuse deux déclarations et une classe qui n'étend pas le contrat. Pure, pour être éprouvée sur des déclarations
-	 * construites par un test sans toucher au registre chargé.
-	 *
-	 * @return array<class-string<SharedCardProviderLib>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one shared card provider can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, SharedCardProviderLib::class) === FALSE) {
-			throw new \Exception('Shared card provider \''.$class.'\' does not extend SharedCardProviderLib');
-		}
-
-		return [$class];
+		return array_first(self::$sharedCard ??= self::notifyProvider('getSharedCard', SharedCardProviderLib::class));
 
 	}
 
@@ -114,11 +86,53 @@ class SharedCardLib {
 
 	}
 
-	public static function readConnections(\selling\Sale $eSaleShared): \Collection {
+	/**
+	 * Ce que la fermeture d'une tentative attend d'avant sa transaction : les connexions des producteurs au prestataire
+	 * et, quand une part existe, leurs bases ouvertes (`SharedPaymentLib::connectDatabases()`), `release()` pouvant
+	 * trouver la tentative débitée et signer leurs ventes. Une commande sans part n'ouvre aucune base, sauf pour le
+	 * prélèvement (`$isCharge`), qui crée les parts.
+	 *
+	 * Toute erreur, migration comprise, sort en `SharedCardConnectionException`, pour que chaque geste la refuse sans la
+	 * confondre avec les siennes. Une migration qui lève peut laisser sa transaction ouverte : elle est défaite, sans quoi
+	 * les commandes suivantes du même processus s'écriraient dans une transaction que rien ne valide. Sous la transaction
+	 * d'un appelant, rien n'est défait, la sienne partirait avec.
+	 */
+	public static function readConnections(\selling\Sale $eSaleShared, bool $isCharge = FALSE): \Collection {
 
 		$provider = self::getProvider();
 
-		return ($provider === NULL) ? new \Collection() : $provider::readConnections($eSaleShared);
+		if($provider === NULL) {
+			return new \Collection();
+		}
+
+		$isolated = (\selling\Sale::model()->inTransaction() === FALSE);
+
+		try {
+
+			if(
+				$isCharge or
+				SharedPaymentLib::getParts($eSaleShared)->notEmpty()
+			) {
+				SharedPaymentLib::connectDatabases($eSaleShared);
+			}
+
+			return $provider::readConnections($eSaleShared);
+
+		} catch(\Throwable $e) {
+
+			if($isolated) {
+
+				// Une connexion perdue annule seule sa transaction, et l'erreur d'origine reste à rendre
+				try {
+					\ModuleModel::rollBackEverything();
+				} catch(\Throwable) {
+				}
+
+			}
+
+			throw ($e instanceof SharedCardConnectionException) ? $e : new SharedCardConnectionException($e);
+
+		}
 
 	}
 
@@ -175,8 +189,13 @@ class SharedCardLib {
 	 *
 	 * @return array{url?: string} L'adresse où mener le client, ou la part que la banque veut faire valider, sous les
 	 * clés que relit le formulaire du prestataire. Un tableau vide quand un refus est posé par `fail()`.
+	 *
+	 * `$partsCreated` reçoit les identifiants des parts que cet appel crée, puis NULL dès qu'il peut débiter : après une
+	 * erreur, `SharedPaymentLib::isDebitPossible()` les lit.
 	 */
-	public static function charge(Shop $eShop, Date $eDate, \selling\Sale $eSaleShared, string $setupId): array {
+	public static function charge(Shop $eShop, Date $eDate, \selling\Sale $eSaleShared, string $setupId, ?array &$partsCreated = []): array {
+
+		$partsCreated = [];
 
 		$provider = self::getProvider();
 
@@ -184,7 +203,7 @@ class SharedCardLib {
 			\payment\PartnerLib::missing('charge');
 		}
 
-		return $provider::charge($eShop, $eDate, $eSaleShared, $setupId);
+		return $provider::charge($eShop, $eDate, $eSaleShared, $setupId, $partsCreated);
 
 	}
 
@@ -221,6 +240,24 @@ class SharedCardLib {
 		}
 
 		return $provider::getAmountReceived($ePayment);
+
+	}
+
+}
+
+/**
+ * Les bases des producteurs d'une commande collective ne se sont pas ouvertes, ou leurs connexions au prestataire ne se
+ * sont pas lues (`SharedCardLib::readConnections()`) : la commande n'est pas écrite, et rien n'est demandé au
+ * prestataire.
+ *
+ * Son message part dans un signal : il nomme la classe de l'erreur et la structure dont la base ne s'ouvre pas, jamais le
+ * texte de l'erreur, qui peut citer une donnée du client. `getPrevious()` garde l'erreur entière.
+ */
+class SharedCardConnectionException extends \Exception {
+
+	public function __construct(\Throwable $previous, \structure\Structure $eStructure = new \structure\Structure()) {
+
+		parent::__construct(get_class($previous).($eStructure->empty() ? '' : ', structure #'.$eStructure['id']), previous: $previous);
 
 	}
 

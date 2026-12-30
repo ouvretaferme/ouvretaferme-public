@@ -91,6 +91,20 @@ class CourseHighlightTest extends LearningDateFixtureTest {
 
 	}
 
+	private function pause(Date $eDate): void {
+
+		$eDate = DateLib::getById($eDate['id']);
+
+		$fw = new \FailWatch();
+
+		$eDate->build(['enrollmentPaused'], ['enrollmentPaused' => '1']);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('pause refusée : '.json_encode($fw->get())));
+
+		DateLib::update($eDate, ['enrollmentPaused']);
+
+	}
+
 	public function testUpcomingDates(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -109,17 +123,61 @@ class CourseHighlightTest extends LearningDateFixtureTest {
 		$this->createDate($eCourse, 12);
 		$this->createDate($eCourse, 13);
 
+		// Plus proche que les autres, mais en pause : personne ne s'y inscrit
+		$this->pause($this->createDate($eCourse, 5));
+
 		$courses = CourseLib::getForStructures($cStructure, $eUser);
 
 		$this->assertEquals([$eCourse['id']], array_keys($courses), 'la formation se propose');
 		$this->assertEquals(LearningSetting::HIGHLIGHT_DATES, count($courses[$eCourse['id']]['dates']), 'avec ses trois prochaines dates');
-		$this->assertEquals($eDate['startAt'], $courses[$eCourse['id']]['dates'][0]['startAt'], 'la plus proche en premier');
+		$this->assertEquals($eDate['startAt'], $courses[$eCourse['id']]['dates'][0][0]['startAt'], 'la plus proche où l\'on s\'inscrit en premier');
 
 		$this->assertEquals([], CourseLib::getForStructures(new \Collection(), $eUser), 'sans structure, rien');
 
 		$this->writeCatalog($eCourse, Course::PRIVATE);
 
 		$this->assertEquals([], CourseLib::getForStructures($cStructure, $eUser), 'hors du catalogue, sa fiche ne s\'ouvre pas : rien');
+
+	}
+
+	/**
+	 * La carte du Bureau dit chaque jour d'une date et ses heures : deux lundis ne se lisent pas comme une
+	 * seule journée, et des heures différentes d'un jour à l'autre ne se disent pas.
+	 */
+	public function testCardSchedule(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		// Un lundi
+		$this->setClock('2027-03-01 10:00:00');
+
+		[$eCourse, $cStructure] = $this->seedHighlighted();
+		$eUser = $this->createPerson();
+
+		$this->writeSequences($this->createDate($eCourse, 7), [
+			['2027-03-08 09:00:00', '2027-03-08 17:00:00'],
+			['2027-03-15 09:00:00', '2027-03-15 17:00:00'],
+		]);
+		$this->writeSequences($this->createDate($eCourse, 21), [
+			['2027-03-22 09:00:00', '2027-03-22 17:00:00'],
+			['2027-03-23 18:00:00', '2027-03-23 20:00:00'],
+		]);
+
+		$courses = CourseLib::getForStructures($cStructure, $eUser);
+
+		$this->assertTrue($courses === unserialize(serialize($courses)), 'le résultat se garde en cache tel quel');
+
+		$document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><body>'.new DateUpcomingUi()->getHighlightCards($courses).'</body>', LIBXML_NOERROR);
+
+		$lines = [];
+
+		foreach($document->querySelectorAll('.learning-highlight-date > span') as $line) {
+			$lines[] = $line->textContent;
+		}
+
+		$this->assertEquals(['Lundi, puis lundi 15, 09h à 17h', 'Lundi et mardi'], $lines, 'une ligne par date, avec tous ses jours');
 
 	}
 
@@ -148,8 +206,8 @@ class CourseHighlightTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Seule une inscription confirmée à une date passée écarte la formation (décidé le 2026-10-31), et
-	 * seulement pour la personne qui l'a suivie : chacun s'inscrit pour lui-même, l'inscription d'un
+	 * Seule une inscription confirmée à une date passée, sans absence notée, écarte la formation (décidé le
+	 * 2026-10-31, puis le 2026-12-27), et seulement pour la personne qui l'a suivie : chacun s'inscrit pour lui-même, l'inscription d'un
 	 * autre membre de la ferme n'écarte rien (décidé le 2026-11-01).
 	 */
 	public function testFollowed(): void {
@@ -192,6 +250,11 @@ class CourseHighlightTest extends LearningDateFixtureTest {
 
 		$this->assertEquals([], CourseLib::getForStructures($cStructure, $eUserStructure), 'au nom de la ferme, la personne l\'a suivie');
 		$this->assertEquals([$eCourse['id']], array_keys(CourseLib::getForStructures($cStructure, $eUserRequested)), 'un autre membre de la ferme l\'a suivie, elle reste proposée');
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)DateEnrollmentLib::getByDateAndUser($eDatePast, $eUserStructure)['id']]), 'décor : l\'appel est fait');
+
+		$this->assertEquals([$eCourse['id']], array_keys(CourseLib::getForStructures($cStructure, $eUserPersonal)), 'absente, la personne se la voit de nouveau proposer');
+		$this->assertEquals([], CourseLib::getForStructures($cStructure, $eUserStructure), 'et pas la personne présente');
 
 	}
 

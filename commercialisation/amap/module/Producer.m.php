@@ -83,11 +83,12 @@ class ProducerModel extends \ModuleModel {
 			'datesFrequency' => ['enum', [\amap\Producer::W1, \amap\Producer::W2, \amap\Producer::W3, \amap\Producer::W4, \amap\Producer::M1], 'null' => TRUE, 'cast' => 'enum'],
 			'datesStartAt' => ['date', 'null' => TRUE, 'cast' => 'string'],
 			'datesEndAt' => ['date', 'null' => TRUE, 'cast' => 'string'],
+			'datesAnsweredAt' => ['date', 'null' => TRUE, 'cast' => 'string'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'amap', 'producer', 'user', 'status', 'description', 'photo', 'customerGroup', 'absenceBy', 'manage', 'manageRequestedAt', 'manageRequestedBy', 'manageAnsweredAt', 'manageAnsweredBy', 'contentAnnouncedDays', 'emailSubscription', 'datesFrequency', 'datesStartAt', 'datesEndAt', 'createdAt'
+			'id', 'amap', 'producer', 'user', 'status', 'description', 'photo', 'customerGroup', 'absenceBy', 'manage', 'manageRequestedAt', 'manageRequestedBy', 'manageAnsweredAt', 'manageAnsweredBy', 'contentAnnouncedDays', 'emailSubscription', 'datesFrequency', 'datesStartAt', 'datesEndAt', 'datesAnsweredAt', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -237,6 +238,10 @@ class ProducerModel extends \ModuleModel {
 
 	public function whereDatesEndAt(...$data): ProducerModel {
 		return $this->where('datesEndAt', ...$data);
+	}
+
+	public function whereDatesAnsweredAt(...$data): ProducerModel {
+		return $this->where('datesAnsweredAt', ...$data);
 	}
 
 	public function whereCreatedAt(...$data): ProducerModel {

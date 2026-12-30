@@ -130,6 +130,8 @@ class TaskWeekLib {
 			->whereId('IN', array_merge($tasks, array_keys($times), array_keys($harvests)))
 			->getCollection();
 
+		\series\TaskLib::fillToolsRemoved($eStructure, $cTask);
+
 		foreach($cTask as $eTask) {
 
 			// Avant les copies par semaine, qui partagent la culture : une fois par intervention, pas une fois par semaine.

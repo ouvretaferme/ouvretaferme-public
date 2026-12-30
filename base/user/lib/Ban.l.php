@@ -51,6 +51,18 @@ class BanLib extends BanCrud {
 	}
 
 	/**
+	 * Un bannissement en cours de la personne elle-même. `isBanned()` juge aussi son adresse, qui sert à d'autres.
+	 */
+	public static function isUserBanned(User $eUser): bool {
+
+		return Ban::model()
+			->whereUser($eUser)
+			->where("`until` > NOW() OR `until` IS NULL")
+			->exists();
+
+	}
+
+	/**
 	 * Get the Ban element if the IP provided is under bannishement.
 	 * Return NULL otherwise.
 	 */
@@ -146,15 +158,37 @@ class BanLib extends BanCrud {
 			if($banByUser) {
 				\session\SessionLib::killByUser($eUser);
 				\api\AccessTokenLib::revokeOfficialByUsers([$eUser]);
+				\structure\MemberLib::revokeApiKeysByUser($eUser);
 			}
 
 			// Destroy all sessions for all users logged in with this IP in case we ban by IP address
+			// Leurs clés d'API et leurs applications restent : l'adresse sert aussi à des personnes que ce bannissement
+			// ne vise pas, et une clé appelle depuis un autre serveur.
 			if($banByIp) {
 				$users = \user\UserLib::getByIp($eBan['ip']);
 				\session\SessionLib::killByUsers($users);
 				\api\AccessTokenLib::revokeOfficialByUsers($users);
 			}
 
+			// En dernier : rien n'est en transaction ici, et une désactivation en échec laisserait l'adresse sans coupure
+			if($banByUser) {
+				self::disableClients($eUser);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Au bannissement d'une personne et à la fermeture de son compte (`DropLib::closeNow()`). Les applications nées de
+	 * ses demandes serviraient encore les structures qui les ont autorisées (décidé le 2026-12-25). La fin du
+	 * bannissement ne les rend pas : l'équipe les réactive, puis chaque structure les autorise de nouveau. Une
+	 * application créée par l'équipe, ou enregistrée seule par un agent, n'a pas d'auteur connu, et reste.
+	 */
+	public static function disableClients(User $eUser): void {
+
+		foreach(\api\ClientRequestLib::getClientsByUser($eUser) as $eClient) {
+			\api\ClientLib::disable($eClient);
 		}
 
 	}
@@ -190,7 +224,7 @@ class BanLib extends BanCrud {
 
 		Ban::model()->select([
 			'id',
-			'user' => ['id', 'email'],
+			'user' => ['id', 'email', 'firstName', 'lastName'],
 			'ip',
 			'reason',
 			'admin' => ['id', 'email', 'firstName', 'lastName', 'visibility'],

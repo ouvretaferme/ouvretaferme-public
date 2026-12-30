@@ -52,26 +52,29 @@ class System extends SystemElement {
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('placeLngLat')
-			->addAfterCast('place', function(?array &$placeLngLat) {
+			->addAfterCast('place', function(?array &$placeLngLat, \PropertyList $l) {
+
+				// Un lieu refusé l'est déjà sous `place` : la position ne se juge pas sur le lieu d'avant
+				$l->skipIfInvalid('place');
 
 				$this->expects(['place']);
 
 				if($this['place'] !== NULL) {
 
-					if(
-						$placeLngLat === NULL or
-						System::model()->check('placeLngLat', $placeLngLat) === FALSE
-					) {
+					// Une position mal formée n'accuse pas le lieu : le contrôle du schéma la refuse sous son propre nom
+					if($placeLngLat === NULL) {
 						System::fail('place.check');
 					}
 
-				} else {
+				} else if(System::model()->check('placeLngLat', $placeLngLat)) {
+					// Sans lieu, la position s'efface. Mal formée, elle reste, pour être refusée elle aussi
 					$placeLngLat = NULL;
 				}
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('sellingLong')
 			->addAfterCheck('repartition', function(?int &$sellingLong, \PropertyList $l): bool {

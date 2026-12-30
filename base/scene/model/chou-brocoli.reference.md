@@ -18,4 +18,8 @@ Brocoli à la récolte de la tête centrale. Calé sur l'ancien module (emprise 
 - Chou kale : pas de tête, feuilles frisées sur une tige.
 
 ## Couleurs (celles du module, reprises de l'ancien module)
-- `#2b6a2a` la tête · `#557f6b` les grandes feuilles · `#6f9a7c` les jeunes feuilles · `#b9d3a0` tige et pétioles.
+- `#3b7d33` les bouquets · `#2b6a2a` le fond de la tête · `#557f6b` les feuilles · `#b9d3a0` la tige, les pétioles et la côte.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : la tête a deux verts, les bouquets `#3b7d33` sur un fond `#2b6a2a`.
+- Trait 2 : les feuilles sont d'une seule couleur, `#557f6b`, et portent une côte pâle, `#b9d3a0` ; `#6f9a7c` disparait.

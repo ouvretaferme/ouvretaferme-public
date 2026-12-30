@@ -99,10 +99,9 @@ class OperationMissingUi {
 	}
 
 	/**
-	 * Le panneau du motif (formes 3 et 4) : celui d'une opération bancaire, sous l'en-tête du groupe, et
-	 * la TVA que le groupe ne déduit plus sans facture (CL-75), dite sans rien corriger (R-103).
+	 * Le panneau du motif (formes 3 et 4) : celui d'une opération bancaire, sous l'en-tête du groupe.
 	 */
-	public function update(OperationMissing $eOperationMissing): \Panel {
+	public function update(OperationMissing $eOperationMissing, bool $hasVat): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -110,8 +109,8 @@ class OperationMissingUi {
 
 		$h = $this->getHeader($eOperationMissing);
 
-		if($eOperationMissing['vatDeductible'] > 0.0) {
-			$h .= new ProofUi()->getDeductibleVatWarning(s("Cette écriture déduit {value} de TVA sans facture.", \util\TextUi::money($eOperationMissing['vatDeductible'])), $eOperationMissing['eOperationVat']);
+		if($hasVat) {
+			$h .= \main\DesignUi::getCallout('info', ProofUi::getVatAdvice());
 		}
 
 		if($isChange) {

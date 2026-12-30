@@ -26,9 +26,9 @@ Recoupement : chaume 0,65 m + épi courbé qui ne monte plus que de 0,05 à 0,1 
 - **Poireau, ciboulette, ail** : feuillage vert, pas d'épi. L'orge est blonde et porte ses têtes pâles en haut.
 
 ## Couleurs (quatre au plus)
-- Clair : `#dccd96`, les chaumes.
+- Tiges : `#7a9e45`, les chaumes, encore verts.
 - Moyen : `#e8c257` et `#c4912f`, les deux tons de l'épi, le premier aussi pour les barbes.
-- Sombre : `#a8894a`, les feuilles sèches et le pied de la touffe.
+- Sombre : `#5f8a3a`, les feuilles.
 
 ## Sources
 - Hauteur 30 à 120 cm : mémoire « Origine et description de l'orge », https://depot.univ-msila.dz/bitstreams/43539f6d-3625-432f-a4da-bb3f3b83389c/download
@@ -43,3 +43,10 @@ Recoupement : chaume 0,65 m + épi courbé qui ne monte plus que de 0,05 à 0,1 
 ## Jugement à l aveugle (lot 56, reprise r3)
 
 2 juges sur 3 : « orge ou seigle », « orge » ; le troisième lit millet ou sorgho. Défauts nommés : barbes peu nombreuses, un seul chaume par pied, rang maigre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les épis font des tulipes fendues, les barbes des griffes.
+- Trait retenu : cinq épis plats à deux tons, couchés tous du même côté, chacun prolongé par quatre longues barbes raides et presque parallèles.
+- Couleurs : inchangées par rapport au modèle : `#7a9e45` les chaumes, `#5f8a3a` les feuilles, `#c4912f` le grain, `#e8c257` le grain clair et les barbes.
+- Triangles 118 avant, 125 après, maximum 177.
+- Source : cette fiche, aucune photo mesurée.

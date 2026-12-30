@@ -3,9 +3,9 @@ namespace learning;
 
 /**
  * Le niveau de départ d'une personne, objectif par objectif, sur son inscription à une date. Il se
- * construit avec l'inscription (`buildBefore()`, par la pseudo-propriété `levels`) et s'écrit dans
- * sa transaction, ou se rattrape par la page de l'inscription jusqu'au début de la date
- * (`updateBefore()`). Une formation sans objectifs listés n'a pas de grille.
+ * demande une fois la personne inscrite et se reprend jusqu'au début de la date, se construit par la
+ * pseudo-propriété `levels` de la ligne (`buildBefore()`) et s'écrit par `updateBefore()`. Une
+ * formation sans objectifs listés n'a pas de grille.
  */
 class ObjectiveAnswerLib extends ObjectiveAnswerCrud {
 
@@ -134,25 +134,7 @@ class ObjectiveAnswerLib extends ObjectiveAnswerCrud {
 	}
 
 	/**
-	 * Le niveau de départ d'une inscription, écrit dans la transaction de son écriture. Une ligne
-	 * rouverte remplace celui de son inscription précédente, comme ses réponses aux questions.
-	 */
-	public static function createBefore(DateEnrollment $eDateEnrollment, \Collection $cObjectiveAnswer): void {
-
-		self::deleteBefore($eDateEnrollment);
-
-		foreach($cObjectiveAnswer as $eObjectiveAnswer) {
-
-			$eObjectiveAnswer['dateEnrollment'] = $eDateEnrollment;
-
-			self::create($eObjectiveAnswer);
-
-		}
-
-	}
-
-	/**
-	 * Le rattrapage par la page de l'inscription. L'état de la ligne et l'heure de début de la date se
+	 * Le niveau donné remplace celui d'avant. L'état de la ligne et l'heure de début de la date se
 	 * relisent sous verrou : une annulation ou un déplacement validés pendant l'envoi ferment la grille.
 	 */
 	public static function updateBefore(DateEnrollment $eDateEnrollment, \Collection $cObjectiveAnswer): void {
@@ -164,10 +146,12 @@ class ObjectiveAnswerLib extends ObjectiveAnswerCrud {
 				->whereId($eDateEnrollment)
 				->getForUpdate();
 
+			// Lu avant de poser `cObjective` : un élément qui porte une propriété n'est plus vide.
+			$exists = $eDateEnrollmentLocked->notEmpty();
 			$eDateEnrollmentLocked['cObjective'] = $eDateEnrollment['cObjective'];
 
 			if(
-				$eDateEnrollmentLocked->empty() or
+				$exists === FALSE or
 				$eDateEnrollmentLocked->acceptLevel() === FALSE
 			) {
 				ObjectiveAnswer::model()->commit();
@@ -175,7 +159,15 @@ class ObjectiveAnswerLib extends ObjectiveAnswerCrud {
 				return;
 			}
 
-			self::createBefore($eDateEnrollment, $cObjectiveAnswer);
+			self::deleteBefore($eDateEnrollment);
+
+			foreach($cObjectiveAnswer as $eObjectiveAnswer) {
+
+				$eObjectiveAnswer['dateEnrollment'] = $eDateEnrollment;
+
+				self::create($eObjectiveAnswer);
+
+			}
 
 		ObjectiveAnswer::model()->commit();
 
@@ -226,7 +218,7 @@ class ObjectiveAnswerLib extends ObjectiveAnswerCrud {
 
 	}
 
-	private static function deleteBefore(DateEnrollment $eDateEnrollment): void {
+	public static function deleteBefore(DateEnrollment $eDateEnrollment): void {
 
 		$cObjectiveAnswer = ObjectiveAnswer::model()
 			->select('id')

@@ -14,14 +14,14 @@ class AlertUi {
 
 			'Reminder::text.check' => s("Écrivez le rappel en {value} caractères au plus.", Reminder::model()->getPropertyRange('text')[1]),
 			'Reminder::week.check' => s("Choisissez la semaine du rappel."),
-			'Reminder::week.notPast' => s("Une semaine passée ne prend plus de rappel."),
-			'Reminder::week.done' => s("Un rappel coché garde sa semaine, seul son jour se change."),
-			'Reminder::updatePast' => s("Ce rappel a été coché dans une semaine passée et ne se corrige plus."),
-			'Reminder::deletePast' => s("Ce rappel a été coché dans une semaine passée et ne s'efface plus."),
+			'Reminder::week.notPast' => s("Choisissez la semaine en cours ou une semaine à venir."),
+			'Reminder::week.done' => s("Un rappel coché reste dans sa semaine, vous ne pouvez changer que son jour."),
+			'Reminder::updatePast' => s("Vous ne pouvez plus modifier un rappel coché dans une semaine passée."),
+			'Reminder::deletePast' => s("Vous ne pouvez plus effacer un rappel coché dans une semaine passée."),
 			'Reminder::date.check' => s("Ce jour n'est pas une date valide."),
 			'Reminder::date.dateInWeek' => s("Choisissez un jour de la semaine du rappel."),
 			'Reminder::date.noWeek' => s("Choisissez la semaine du rappel, ou son jour."),
-			'Reminder::date.weekPast' => s("Ce jour tombe dans une semaine passée, qui ne prend plus de rappel."),
+			'Reminder::date.weekPast' => s("Ce jour tombe dans une semaine passée. Choisissez un jour de la semaine en cours ou d'une semaine à venir."),
 			'Reminder::date.weekDone' => s("Un rappel coché reste dans sa semaine. Choisissez un jour de cette semaine."),
 
 			default => NULL

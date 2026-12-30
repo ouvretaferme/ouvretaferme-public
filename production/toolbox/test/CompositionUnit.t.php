@@ -285,7 +285,7 @@ class CompositionUnitTest extends \Test {
 
 		// La cascade dans l'unité choisie et celle dans l'unité de la communauté lisent les mêmes
 		// sources de la structure, une fois pour les deux (chantier Performances, P17).
-		$forecast = array_filter($this->getQueries(fn() => CompositionLib::getPrices($eCompositionPlan, $source)), fn(string $sql) => str_contains($sql, '`plantForecast`'));
+		$forecast = array_filter(\Database::capture(fn() => CompositionLib::getPrices($eCompositionPlan, $source)), fn(string $sql) => str_contains($sql, '`plantForecast`'));
 		$this->assertEquals(1, count($forecast), 'les deux cascades lisent le prévisionnel '.count($forecast).' fois, et non une');
 
 		$week = CompositionLib::getSeasonWeeks()[0];
@@ -1076,30 +1076,6 @@ class CompositionUnitTest extends \Test {
 		$eCompositionPlan['structure'] = $eStructure;
 
 		return $eCompositionPlan;
-
-	}
-
-	/**
-	 * Les requêtes SQL que `$run` fait, dans l'ordre, relevées par le mode debug de `Database`, qui
-	 * les écrit sur la sortie en ligne de commande (même relevé que `CompositionPanelTest`).
-	 */
-	private function getQueries(\Closure $run): array {
-
-		$debug = \Database::getDebug();
-
-		\Database::setDebug(TRUE);
-		ob_start();
-
-		try {
-			$run();
-		} finally {
-			$output = ob_get_clean();
-			\Database::setDebug($debug);
-		}
-
-		preg_match_all('/ : (.*) \(\S*?[\d.]+ s\.\S*\)$/m', $output, $matches);
-
-		return $matches[1];
 
 	}
 

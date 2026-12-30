@@ -42,7 +42,7 @@ namespace amap;
 class ConfigurationCalendarTest extends AmapFixtureTest {
 
 	const WINDOW = [
-		'day' => Configuration::THURSDAY,
+		'days' => [Configuration::THURSDAY],
 		'orderStartDays' => '7',
 		'orderStartTime' => '08:00',
 		'orderEndDays' => '1',
@@ -95,7 +95,7 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 
 		$eConfiguration = $this->getConfiguration();
 
-		$this->assertEquals(Configuration::THURSDAY, $eConfiguration['day']);
+		$this->assertEquals([4], $eConfiguration->getWeekdays());
 		$this->assertEquals(7, $eConfiguration['orderStartDays']);
 		$this->assertEquals('08:00', substr($eConfiguration['orderStartTime'], 0, 5));
 		$this->assertEquals(1, $eConfiguration['orderEndDays']);
@@ -104,8 +104,8 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 	}
 
 	/**
-	 * Une AMAP née avant que sa création lui demande son jour n'en a pas : Paramètres l'enregistre sans
-	 * lui. La fenêtre, elle, ne se vide plus, chaque borne nommant son refus.
+	 * Tout décocher ne poste aucun jour, et se refuse. La fenêtre ne se vide pas non plus, chaque borne nommant
+	 * son refus.
 	 */
 	public function testEmptyWindowIsRefused(): void {
 
@@ -113,7 +113,7 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 			return;
 		}
 
-		$this->assertEquals([], $this->build($this->getConfiguration(), ['day' => ''] + self::WINDOW), 'sans jour, le calendrier s\'enregistre');
+		$this->assertEquals(['Configuration::days.required'], array_column($this->build($this->getConfiguration(), array_diff_key(self::WINDOW, ['days' => TRUE])), 0), 'sans jour, le calendrier s\'enregistre');
 
 		$failures = $this->build($this->getConfiguration(), [
 			'orderStartDays' => '',
@@ -209,7 +209,7 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 			'Configuration::orderStartDays.check' => ['orderStartDays' => '-1'],
 			'Configuration::orderStartTime.check' => ['orderStartTime' => '25:00'],
 			'Configuration::orderEndDays.check' => ['orderEndDays' => '-3'],
-			'Configuration::day.check' => ['day' => 'zz-hors-enum'],
+			'Configuration::days.check' => ['days' => ['128']],
 		];
 
 		foreach($cases as $failName => $input) {
@@ -223,24 +223,26 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 
 	}
 
-	public function testOrderWeekday(): void {
+	public function testOrderWeekdays(): void {
 
 		$cases = [
-			[Configuration::THURSDAY, 7, 4, 'une semaine avant un jeudi : jeudi'],
-			[Configuration::THURSDAY, 1, 3, 'la veille d\'un jeudi : mercredi'],
-			[Configuration::MONDAY, 1, 7, 'la veille d\'un lundi : dimanche'],
-			[Configuration::TUESDAY, 9, 7, 'neuf jours avant un mardi : dimanche'],
-			[Configuration::SUNDAY, 0, 7, 'le jour même'],
-			[NULL, 3, NULL, 'sans jour de distribution'],
-			[Configuration::FRIDAY, NULL, NULL, 'sans nombre de jours'],
+			[Configuration::THURSDAY, 7, [4], 'une semaine avant un jeudi : jeudi'],
+			[Configuration::THURSDAY, 1, [3], 'la veille d\'un jeudi : mercredi'],
+			[Configuration::MONDAY, 1, [7], 'la veille d\'un lundi : dimanche'],
+			[Configuration::TUESDAY, 9, [7], 'neuf jours avant un mardi : dimanche'],
+			[Configuration::SUNDAY, 0, [7], 'le jour même'],
+			[Configuration::TUESDAY | Configuration::FRIDAY, 1, [1, 4], 'la veille d\'un mardi et d\'un vendredi : lundi et jeudi'],
+			[Configuration::TUESDAY | Configuration::FRIDAY, 3, [6, 2], 'trois jours avant, dans l\'ordre des distributions : samedi et mardi'],
+			[NULL, 3, [], 'sans jour de distribution'],
+			[Configuration::FRIDAY, NULL, [], 'sans nombre de jours'],
 		];
 
-		foreach($cases as [$day, $daysBefore, $expected, $case]) {
+		foreach($cases as [$days, $daysBefore, $expected, $case]) {
 
-			$eConfiguration = new Configuration(['day' => $day, 'orderStartDays' => $daysBefore, 'orderEndDays' => $daysBefore]);
+			$eConfiguration = new Configuration(['days' => ($days === NULL) ? NULL : new \Set($days), 'orderStartDays' => $daysBefore, 'orderEndDays' => $daysBefore]);
 
-			$this->assertEquals($expected, $eConfiguration->getOrderWeekday('orderStart'), $case.' (ouverture)');
-			$this->assertEquals($expected, $eConfiguration->getOrderWeekday('orderEnd'), $case.' (fermeture)');
+			$this->assertEquals($expected, $eConfiguration->getOrderWeekdays('orderStart'), $case.' (ouverture)');
+			$this->assertEquals($expected, $eConfiguration->getOrderWeekdays('orderEnd'), $case.' (fermeture)');
 
 		}
 
@@ -256,13 +258,13 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 		$this->enableShop($this->getStructure($this->amap));
 
 		$eConfiguration = $this->getConfiguration();
-		$eConfiguration['day'] = Configuration::THURSDAY;
+		$eConfiguration['days'] = new \Set(Configuration::THURSDAY);
 		$eConfiguration['orderStartDays'] = 7;
 		$eConfiguration['orderStartTime'] = '08:00:00';
 		$eConfiguration['orderEndDays'] = 1;
 		$eConfiguration['orderEndTime'] = '12:00:00';
-		$eConfiguration['orderStartWeekday'] = $eConfiguration->getOrderWeekday('orderStart');
-		$eConfiguration['orderEndWeekday'] = $eConfiguration->getOrderWeekday('orderEnd');
+		$eConfiguration['orderStartWeekdays'] = $eConfiguration->getOrderWeekdays('orderStart');
+		$eConfiguration['orderEndWeekdays'] = $eConfiguration->getOrderWeekdays('orderEnd');
 
 		$body = new ConfigurationUi()->updateWindow($eConfiguration)->body;
 
@@ -274,9 +276,9 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 
 		$this->assertTrue(ConfigurationLib::readByStructure($this->getStructure($this->structureFirst))->empty(), 'une ferme n\'a pas de réglages à ouvrir');
 
-		$eConfigurationEmpty = new Configuration(['amap' => $eConfiguration['amap'], 'features' => ['shop'], 'day' => NULL, 'orderStartDays' => NULL, 'orderStartTime' => NULL, 'orderEndDays' => NULL, 'orderEndTime' => NULL]);
-		$eConfigurationEmpty['orderStartWeekday'] = $eConfigurationEmpty->getOrderWeekday('orderStart');
-		$eConfigurationEmpty['orderEndWeekday'] = $eConfigurationEmpty->getOrderWeekday('orderEnd');
+		$eConfigurationEmpty = new Configuration(['amap' => $eConfiguration['amap'], 'features' => ['shop'], 'days' => NULL, 'orderStartDays' => NULL, 'orderStartTime' => NULL, 'orderEndDays' => NULL, 'orderEndTime' => NULL]);
+		$eConfigurationEmpty['orderStartWeekdays'] = $eConfigurationEmpty->getOrderWeekdays('orderStart');
+		$eConfigurationEmpty['orderEndWeekdays'] = $eConfigurationEmpty->getOrderWeekdays('orderEnd');
 
 		$bodyEmpty = new ConfigurationUi()->updateWindow($eConfigurationEmpty)->body;
 
@@ -575,7 +577,7 @@ class ConfigurationCalendarTest extends AmapFixtureTest {
 
 	}
 
-	/** Le jour, que « Le jour de distribution » construit, puis la fenêtre, que « La prise des commandes » construit. */
+	/** Les jours, que « Les jours de distribution » construit, puis la fenêtre, que « La prise des commandes » construit. */
 	private function getProperties(): array {
 		return [...ConfigurationLib::getPropertiesUpdate(), ...ConfigurationLib::getPropertiesWindow()];
 	}

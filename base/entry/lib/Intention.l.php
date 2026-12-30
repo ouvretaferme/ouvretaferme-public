@@ -63,17 +63,10 @@ abstract class IntentionLib {
 	}
 
 	/**
-	 * Le jour dit reste-t-il en jeton pour la saisie suivante (`entry.p.php`, `doWrite`) : une série de saisies
-	 * d'un même jour passé ne le redit pas à chaque ligne.
-	 */
-	public static function keepsDate(): bool {
-		return TRUE;
-	}
-
-	/**
-	 * Le jour qui reste en jeton quand l'intention le garde (`keepsDate()`), `NULL` pour aujourd'hui, qui n'a pas de
-	 * jeton : le jour dit, tapé ou posé par une puce du jour, sauf un jour à venir, qu'une intervention à faire peut
-	 * porter : son jeton se relirait au plus récent jour passé de ce nom (`DateComplementUi::getToken()`).
+	 * Le jour qui reste en jeton pour la saisie suivante (`entry.p.php`, `doWrite`), `NULL` pour aujourd'hui, qui
+	 * n'a pas de jeton : une série de saisies d'un même jour passé ne le redit pas à chaque ligne. C'est le jour
+	 * dit, tapé ou posé par une puce du jour, sauf un jour à venir, qu'une intervention à faire peut porter : son
+	 * jeton se relirait au plus récent jour passé de ce nom (`DateComplementUi::getToken()`).
 	 */
 	public static function getKeptDate(array $reading): ?string {
 
@@ -112,23 +105,6 @@ abstract class IntentionLib {
 	}
 
 	/**
-	 * L'intention lit-elle elle-même les mots que les compléments laissent (les articles d'une vente) : un
-	 * début de mot en cours de frappe peut alors être l'un des siens, et un complément ne le devine pas
-	 * (`DateComplementLib`). Le « s » de « salade » n'est pas samedi.
-	 */
-	public static function readsRest(): bool {
-		return FALSE;
-	}
-
-	/**
-	 * Le jour déjà dit, par une puce ou tapé, tient-il pendant qu'un autre se tape (`DateComplementLib`) : la
-	 * lecture reste sur lui jusqu'à ce que l'autre le remplace.
-	 */
-	public static function retainsDate(): bool {
-		return FALSE;
-	}
-
-	/**
 	 * Les mots qui désignent l'intention, sans accent et en minuscules, tels que `EntryLib::split()`
 	 * les rend.
 	 */
@@ -152,19 +128,11 @@ abstract class IntentionLib {
 	}
 
 	/**
-	 * Ce que le champ vide cherche de l'intention en plus de ses objets (`EntryLib::search()`), chacun nommé par
-	 * `name` : rien par défaut.
-	 */
-	public static function getSearchedLines(\structure\Structure $eStructure): \Collection {
-		return new \Collection();
-	}
-
-	/**
 	 * Un objet de l'intention se lit-il sans verbe (`EntryLib::readImplicit()`) : ni nommé, ni proposé dans la
 	 * liste. `isExplicit()` en décide pour tous les objets d'une intention, celle-ci pour chacun, avec ce que la
 	 * phrase a déjà dit (`$reading`) : le temps et la coche ne devinent leur verbe que sur une action de Culture,
-	 * le nom d'une autre pouvant être celui d'un client, d'un produit ou d'une espèce, ou sur une autre devant une
-	 * durée (HN-B14, 25/10 ; HN-B25, 26/10 ; `TimeIntentionLib::isImplicit()`).
+	 * le nom d'une autre pouvant être celui d'un client ou d'une espèce, ou sur une autre devant une durée
+	 * (HN-B14, 25/10 ; HN-B25, 26/10 ; `TimeIntentionLib::isImplicit()`).
 	 */
 	public static function isImplicit(\Element $eElement, array $reading): bool {
 		return TRUE;
@@ -294,15 +262,6 @@ abstract class IntentionLib {
 	abstract public static function readObject(\Collection $cElement, array &$words): \Element;
 
 	/**
-	 * Les premiers mots qui nomment plusieurs objets sans en désigner un, quand la phrase continue après eux
-	 * et que `readObject()` n'y a rien lu : la liste propose ces objets plutôt que de refuser la phrase, et
-	 * l'objet choisi garde la suite (`EntryLib::readText()`). `NULL` par défaut, l'objet se nommant entier.
-	 */
-	public static function readAmbiguous(\Collection $cElement, array $words): ?array {
-		return NULL;
-	}
-
-	/**
 	 * Réclame dans `$words` les mots qui précisent l'objet posé (la variété et le calibre d'une récolte), et en
 	 * pose la lecture dans `$reading`. Passe après l'objet, nommé ou posé par la case, et avant les compléments :
 	 * un tel nom peut porter un nombre que la quantité prendrait (« De Détroit 2 »). Rien par défaut.
@@ -319,17 +278,10 @@ abstract class IntentionLib {
 	 *
 	 * `$withoutLinks` compare les noms sans leurs liaisons, pour des mots que le moteur a déjà lus sans
 	 * elles (`EntryLib::withoutLinks()`) : « pommes terre » nomme alors Pomme de terre.
-	 *
-	 * `$anchored` ne cherche le nom qu'au premier des mots, pour une phrase qui en nomme plusieurs à la suite
-	 * (les articles d'une vente) : chacun se lit là où le précédent s'arrête. Une telle phrase relit les mêmes
-	 * noms à chaque article : `$split` les reçoit découpés une fois pour toutes (`splitNames()`), le découpage
-	 * étant ce qui coûte.
 	 */
-	protected static function readName(\Collection $cElement, array &$words, bool $withoutLinks = FALSE, bool $anchored = FALSE, array $split = []): mixed {
+	protected static function readName(\Collection $cElement, array &$words, bool $withoutLinks = FALSE): mixed {
 
-		if($split === []) {
-			$split = self::splitNames($cElement, $withoutLinks);
-		}
+		$split = self::splitNames($cElement, $withoutLinks);
 
 		$positions = array_keys($words);
 
@@ -344,9 +296,7 @@ abstract class IntentionLib {
 				continue;
 			}
 
-			$starts = $anchored ? 1 : count($positions);
-
-			for($start = 0; $start < $starts and $start + count($names) <= count($positions); $start++) {
+			for($start = 0; $start + count($names) <= count($positions); $start++) {
 
 				$matched = [];
 
@@ -410,9 +360,9 @@ abstract class IntentionLib {
 
 			if(preg_match('/\p{L}/u', $word) === 0) {
 
-				// Le dernier mot peut se taper encore, et l'intention qui devine un mois sur son début le lira en
-				// date : « h du 14 juil » commence déjà le 14 juillet.
-				if(DateComplementLib::startsAt(array_slice($wordsAfter, $index, preserve_keys: TRUE), array_key_last($wordsAfter), static::readsRest() === FALSE)) {
+				// Le dernier mot peut se taper encore, et le mois se devine sur son début : « h du 14 juil » commence
+				// déjà le 14 juillet.
+				if(DateComplementLib::startsAt(array_slice($wordsAfter, $index, preserve_keys: TRUE), array_key_last($wordsAfter))) {
 					return new \Collection();
 				}
 
@@ -510,8 +460,8 @@ abstract class IntentionLib {
 	abstract public static function resolve(\structure\Structure $eStructure, array &$reading, array $answers): void;
 
 	/**
-	 * Les mots en attente cherchent-ils encore ce que l'intention lit elle-même après son objet, le
-	 * produit d'une ligne de vente (`lines`) ou l'espèce sous l'action seule d'un temps : le moteur ne les refuse pas comme des mots que personne n'a
+	 * Les mots en attente cherchent-ils encore ce que l'intention lit elle-même après son objet, comme
+	 * l'espèce sous l'action seule d'un temps : le moteur ne les refuse pas comme des mots que personne n'a
 	 * réclamés, l'écran les propose comme il propose les objets.
 	 */
 	public static function isSearching(array $reading): bool {

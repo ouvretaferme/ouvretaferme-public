@@ -290,8 +290,12 @@ class ResultAllocationLib extends \financialYear\ResultAllocationCrud {
 	 * Le hash se termine par la lettre des à-nouveaux précédée du marqueur d'affectation. La lettre
 	 * finale garde intacts les onze filtres qui lisent le dernier caractère comme « écriture
 	 * d'ouverture » ; le marqueur permet à la suppression de vérifier qu'elle ne touche que ça.
+	 *
+	 * La date du procès-verbal, déjà posée sur `$eFinancialYear`, s'écrit dans la même transaction quand
+	 * `$eFinancialYearOld`, l'exercice tel qu'il était avant elle, n'est pas vide : un refus plus haut
+	 * ne la laisse jamais sur l'exercice sans affectation.
 	 */
-	public static function record(FinancialYear $eFinancialYear, FinancialYear $eFinancialYearPrevious, float $result, \Collection $cResultAllocation): void {
+	public static function record(FinancialYear $eFinancialYear, FinancialYear $eFinancialYearPrevious, float $result, \Collection $cResultAllocation, FinancialYear $eFinancialYearOld = new FinancialYear()): void {
 
 		// Les écritures se construisent avant que l'ancien groupe parte, sans rien lire en base : le
 		// nouveau hash est alors connu, et les justificatifs rattachés à l'ancien groupe le suivent au
@@ -326,7 +330,26 @@ class ResultAllocationLib extends \financialYear\ResultAllocationCrud {
 
 		ResultAllocation::model()->beginTransaction();
 
+		if(self::lockFinancialYear($eFinancialYear) === FALSE) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			ResultAllocation::model()->commit();
+
+			throw new \FailAction('financialYear\ResultAllocation::financialYearClosed');
+
+		}
+
 		$cResultAllocationExisting = self::getByFinancialYear($eFinancialYear);
+
+		// Validé depuis la lecture de la page : deleteResultAllocation() le refuserait par une page d'erreur
+		if(\journal\OperationLib::isValidated(array_values(array_filter($cResultAllocationExisting->getColumn('hash'))), lock: TRUE)) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			ResultAllocation::model()->commit();
+
+			throw new \FailAction('financialYear\ResultAllocation::entryValidated');
+
+		}
 
 		// Les écritures du groupe précédent partent en premier : les nouvelles les remplacent, et
 		// les laisser doublerait l'affectation au lieu de la corriger. Toutes les lignes portent le
@@ -377,6 +400,21 @@ class ResultAllocationLib extends \financialYear\ResultAllocationCrud {
 
 		}
 
+		if($eFinancialYearOld->notEmpty()) {
+
+			$eFinancialYear['eOld'] = $eFinancialYearOld;
+
+			// FinancialYearLib::update() lit nOperation pour décider s'il peut encore toucher aux
+			// bornes de l'exercice, et la sélection de l'appelant ne le porte pas.
+			$eFinancialYear['nOperation'] = \journal\OperationLib::countByFinancialYear($eFinancialYear);
+
+			// Une liste de noms de propriétés, pas extracts() : Crud::update() fait
+			// ->select($properties)->update($e), donc une carte y ferait passer les valeurs pour
+			// des noms de colonnes.
+			FinancialYearLib::update($eFinancialYear, ['allocationDate']);
+
+		}
+
 		// En dernier : ProofLib::create() écrit le fichier sur le stockage, et un rollback venu après
 		// laisserait ce fichier sans sa ligne. Son échec fait échouer l'affectation entière, son
 		// rollBack() remettant toute la pile de transactions à zéro.
@@ -398,6 +436,25 @@ class ResultAllocationLib extends \financialYear\ResultAllocationCrud {
 
 	}
 
+
+	/**
+	 * Sérialise les gestes qui remplacent le groupe de l'affectation ou s'y rattachent, sur la ligne de l'exercice :
+	 * deux enregistrements simultanés supprimeraient chacun le même ancien groupe pour écrire le leur, et le résultat
+	 * serait affecté deux fois. Les lignes d'affectation ne suffisent pas, le premier enregistrement n'en trouvant
+	 * aucune. Pris en première lecture de la transaction, le verrou fait lire ensuite ce que le geste concurrent a
+	 * validé.
+	 *
+	 * Le statut et la date de clôture se relisent dans ce verrou, que la clôture prend aussi : un exercice clos
+	 * pendant l'attente n'a plus de résultat à affecter. Rend FALSE quand l'exercice ne l'accepte plus
+	 * (`FinancialYear::acceptResultUpdate()`).
+	 */
+	private static function lockFinancialYear(FinancialYear $eFinancialYear): bool {
+
+		FinancialYear::model()->reloadForUpdate($eFinancialYear, ['status', 'closeDate']);
+
+		return $eFinancialYear->acceptResultUpdate();
+
+	}
 
 	/**
 	 * Le procès-verbal d'affectation entre dans les justificatifs quand la structure les tient ; sinon il
@@ -484,13 +541,6 @@ class ResultAllocationLib extends \financialYear\ResultAllocationCrud {
 	 */
 	public static function storeProof(FinancialYear $eFinancialYear, \proof\Operation $eProofOperationReplaced, \proof\File $eProofFile, string $content, string $name): void {
 
-		$hash = self::getHash($eFinancialYear);
-
-		if($hash === NULL) {
-			FileLib::save($eFinancialYear, FileLib::TYPE_ALLOCATION, $name, $content);
-			return;
-		}
-
 		if(
 			$eProofOperationReplaced->notEmpty() and
 			$eProofFile->exists() and
@@ -500,6 +550,28 @@ class ResultAllocationLib extends \financialYear\ResultAllocationCrud {
 		}
 
 		ResultAllocation::model()->beginTransaction();
+
+			if(self::lockFinancialYear($eFinancialYear) === FALSE) {
+
+				// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+				ResultAllocation::model()->commit();
+
+				throw new \FailAction('financialYear\ResultAllocation::fileFinancialYearClosed');
+
+			}
+
+			// Lu sous le verrou : un enregistrement concurrent de l'affectation a pu remplacer le groupe, et le
+			// procès-verbal se rattacherait sinon à un hash qui ne porte plus aucune écriture
+			$hash = self::getHash($eFinancialYear);
+
+			if($hash === NULL) {
+
+				ResultAllocation::model()->commit();
+
+				FileLib::save($eFinancialYear, FileLib::TYPE_ALLOCATION, $name, $content);
+				return;
+
+			}
 
 			self::attachProofFile($eProofFile, $hash, $name);
 

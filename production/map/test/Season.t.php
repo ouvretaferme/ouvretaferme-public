@@ -11,7 +11,7 @@ namespace map;
  * La scène du plan lit sa propre saison (`MapScenePlanSeason`, « Plan clair ») : des herbes de la même famille claire, un ciel
  * blanc et un soleil plus haut. Le bourg garde les tables de `MapSceneSeason`, dont les étalons ci-dessous sont aussi les siens.
  * Le terrain qu'on choisit dans le décor a les valeurs de l'enum de `map\Configuration`, des couleurs distinctes, et un cadre sur
- * les planches d'une terre claire.
+ * les planches d'une terre claire. De loin, ce cadre pâlit et les planches perdent les encoches de leur bord.
  *
  * Aucune écriture, aucune base ouverte. La scène n'a pas d'horloge à figer : le jour montré est la date que le scénario passe à
  * `at()`, comme `MapScene.light()` la lui passe.
@@ -327,7 +327,7 @@ class SeasonTest extends \Test {
 				framed[soil] = frame.value;
 			}
 
-			emit({ framed, shared: shader.uniforms.bedFrame === frame, declared: shader.fragmentShader.startsWith("uniform float bedFrame;"), mixed: shader.fragmentShader.includes("bFramed * (1. - smoothstep(") && shader.fragmentShader.includes(": bedFrame;") });
+			emit({ framed, shared: shader.uniforms.bedFrame === frame, declared: shader.fragmentShader.startsWith("uniform float bedFrame;"), mixed: /bFramed \* .*\(1\. - smoothstep\(/.test(shader.fragmentShader) && shader.fragmentShader.includes(": bedFrame;") });
 		');
 
 		if($this->assertDecorPresent($result !== [], 'les valeurs lues par node') === FALSE) {
@@ -342,6 +342,111 @@ class SeasonTest extends \Test {
 	}
 
 	/**
+	 * De loin, une planche de deux ou trois pixels de large reste une bande de terre continue : aucun pixel qu'elle touche n'est rendu à
+	 * l'herbe, et son cadre ne la recouvre plus. De près, son bord garde ses encoches de neuf centimètres et son cadre toute sa force. Entre
+	 * les deux, rien ne saute quand la vue recule. Dans une même vue, toutes les planches ont la même force de cadre. Les lignes du nuanceur
+	 * se jouent ici telles que la scène les écrit.
+	 */
+	public function testFarBedKeepsItsSoil(): void {
+
+		$result = $this->run('
+			const material = { onBeforeCompile: null, customProgramCacheKey: null };
+			MapScene.bedTexture(THREE, material, { value: 1 });
+			const shader = { uniforms: {}, vertexShader: "#include <begin_vertex>", fragmentShader: "#include <clipping_planes_fragment>\n#include <color_fragment>" };
+			material.onBeforeCompile(shader);
+
+			const mix = (a, b, k) => a + (b - a) * k;
+			const smoothstep = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+			const { min, max, sqrt, abs } = Math;
+			const script = lines => lines.replace(/\b(float|bool) /g, "let ");
+
+			// Un nuanceur qui ne mesure pas le pixel, ou qui n\'atténue pas le cadre, se lit aussi : il rend alors une planche hachée ou un cadre plein
+			const [, steps] = shader.fragmentShader.match(/vec2 (bRight = .*;)/) ?? [null, "bStep = 1;"];
+			const [, block] = shader.fragmentShader.match(/if\(bBed\) \{\n([^]*?)\n\t\}/);
+			const [, wide] = shader.fragmentShader.match(/float bEdge = (.*);/);
+			const [own = ""] = shader.fragmentShader.match(/float bGround = [^]*?float bForce = .*;/) ?? [];
+			const [, force = "1"] = shader.fragmentShader.match(/bFramed \* (?:(.*) \* )?\(1\. - smoothstep\(/);
+
+			// Une composante de `bStep` se lit à la fois : `vBedEdge.xy` vaut alors le nom de cette composante
+			const step = new Function("vBedEdge", "dFdx", "dFdy", "sqrt", "let " + steps + " return bStep;");
+			const keep = new Function("vBedEdge", "vBedSize", "vBedUp", "bStep", "mapNoise", "vec2", "min", "max", "smoothstep",
+				"let bSigned = 0, bDepth = 0, bNear = 1; " + script(block).replaceAll("discard;", "return { kept: false, bNear };") + " return { kept: true, bNear };");
+			const strength = new Function("bRight", "bUp", "bStep", "bNear", "bEdgePixel", "min", "max", "mix", "smoothstep", "sqrt", "abs", "const bEdge = " + wide + "; " + script(own) + " return " + force + ";");
+
+			// Un pixel de `pixel` mètres, sur une planche tournée de `turn` degrés à l\'écran, dans une vue penchée de `tilt` : il couvre plus de
+			// sol dans la profondeur de la vue qu\'en travers d\'elle. `side` vaut -1 sur une planche au repère inversé, comme
+			// `ScenePlanGeometry` en pose
+			const cover = (pixel, turn, tilt, side = 1) => {
+				const a = turn * Math.PI / 180, deep = pixel / Math.cos(tilt * Math.PI / 180);
+				const right = { x: pixel * Math.cos(a), y: side * pixel * Math.sin(a) }, up = { x: -deep * Math.sin(a), y: side * deep * Math.cos(a) };
+				const [x, y] = ["x", "y"].map(xy => step({ xy }, key => right[key], key => up[key], sqrt));
+				return { right, up, step: { x, y } };
+			};
+			const lit = (edge, size, { step }, noise) => keep({ ...edge, z: 0 }, size, 1, step, () => noise, (x, y) => [x, y], min, max, smoothstep);
+
+			// Où la terre commence, en pixels depuis le bord de la planche, négatif au-dehors, et en centimètres. La planche a `pixels` de large à
+			// l\'écran et un bruit partout égal à `noise` : 0 pour un bord sans encoche, 1 pour les plus creuses. `band` est une bande de jardin
+			// entier, plus courte que large
+			const starts = (pixels, noise, [turn, tilt], band = false) => {
+				const axis = band ? "x" : "y", size = band ? { x: .8, y: 10 } : { x: 10, y: .8 };
+				const seen = cover(.8 / pixels / cover(1, turn, tilt).step[axis], turn, tilt), pixel = .8 / pixels;
+				for(let d = -1.5; d < 40; d += .01) {
+					if(lit(band ? { x: d * pixel, y: 5 } : { x: 5, y: d * pixel }, size, seen, noise).kept) {
+						return [d, Math.round(d * pixel * 100)];
+					}
+				}
+				return [null, null];
+			};
+
+			// La force du cadre d\'une planche de `width` mètres de large, à `scale` pixels par mètre, et la part de la planche qu\'il recouvre
+			const framed = (scale, width, turn, tilt, side) => {
+				const seen = cover(1 / scale, turn, tilt, side), f = strength(seen.right, seen.up, seen.step, lit({ x: 12, y: width / 2 }, { x: 25, y: width }, seen, 0).bNear, seen.step.y, min, max, mix, smoothstep, sqrt, abs);
+				return [f, 2 * f * seen.step.y / width];
+			};
+
+			// À plomb, à l\'inclinaison de l\'ouverture et à la plus rasante, la planche vue dans son travers, puis dans son long
+			const views = [[30, 0], [0, 55], [90, 55], [0, 75], [90, 75]];
+			const sizes = [.5, 1, 2].flatMap(width => [0, 45, 90].flatMap(turn => [1, -1].map(side => [width, turn, side])));
+
+			// La vue recule de deux pour cent à la fois
+			const back = (from, length) => Array.from({ length }, (_, i) => from * .98 ** i);
+			const jump = list => Math.max(...list.slice(1).map((value, i) => Math.abs(value - list[i])));
+
+			emit({
+				near: views.flatMap(view => [8, 20, 40].map(pixels => [0, 1].map(noise => starts(pixels, noise, view)[1]))),
+				far: views.flatMap(view => [1.5, 2, 3].flatMap(pixels => [0, 1].flatMap(noise => [false, true].map(band => starts(pixels, noise, view, band)[0])))),
+				jumpEdge: jump(back(9, 90).map(pixels => starts(pixels, 1, [0, 55])[0])),
+				frames: Object.fromEntries([2, 3.5, 5.2, 8, 12, 40].map(scale => ["s" + scale, sizes.map(([width, turn, side]) => framed(scale, width, turn, 55, side)[0])])),
+				covered: [0, 45, 90].map(turn => framed(5.2, 1, turn, 55)[1]),
+				jumpFrame: jump(back(40, 160).map(scale => framed(scale, 1, 0, 55)[0]))
+			});
+		');
+
+		if($this->assertDecorPresent($result !== [], 'les valeurs lues par node') === FALSE) {
+			return;
+		}
+
+		$this->assertEquals(array_fill(0, 15, [0, 9]), $result['near'], 'à huit pixels de large et plus, les encoches vont de zéro à neuf centimètres, quelle que soit la vue');
+
+		// Un pixel que la planche touche a son centre à une demi-diagonale au plus de son bord
+		$this->assertEquals(60, count($result['far']), 'cinq vues, trois largeurs, avec et sans encoche, en planche et en bande de jardin');
+		$this->assertTrue(max($result['far']) <= -sqrt(2) / 2, 'à trois pixels de large et moins, tout pixel que la planche touche garde sa terre : elle commence à '.max($result['far']).' pixel du bord');
+
+		$this->assertTrue($result['jumpEdge'] < 0.1, 'le bord ne saute pas quand la vue recule : '.$result['jumpEdge'].' pixel au plus d\'un pas à l\'autre');
+
+		foreach($result['frames'] as $scale => $forces) {
+			$this->assertEquals(18, count($forces), 'trois largeurs de planche, trois orientations, deux sens de repère');
+			$this->assertTrue(max($forces) - min($forces) < 1e-9, 'à '.substr($scale, 1).' pixels par mètre, le cadre a la même force sur toutes les planches : de '.min($forces).' à '.max($forces));
+		}
+
+		$this->assertTrue((min($result['frames']['s12']) > 0.99 and min($result['frames']['s40']) == 1), 'de près, le cadre a toute sa force : '.min($result['frames']['s12']).' à douze pixels par mètre');
+		$this->assertTrue((min($result['frames']['s2']) > 0 and max($result['frames']['s2']) < 0.1), 'de loin, le cadre reste, pâli : '.max($result['frames']['s2']));
+		$this->assertTrue(max($result['covered']) < 0.25, 'à l\'échelle d\'ouverture, le cadre d\'une planche d\'un mètre en recouvre moins du quart : '.max($result['covered']));
+		$this->assertTrue($result['jumpFrame'] < 0.05, 'le cadre ne saute pas quand la vue recule : '.$result['jumpFrame'].' au plus d\'un pas à l\'autre');
+
+	}
+
+	/**
 	 * Une parcelle qui a son sol le porte dans l'attribut `bedSoil` de ses planches : sa couleur, et le cadre que ce sol prend ou non,
 	 * à la place de ceux de la structure. Le changer réécrit la plage de ses planches dans la terre fusionnée sans toucher la voisine,
 	 * et ses buttes prennent sa couleur dans le rapport à la terre de la structure. Un sol inconnu reprend celui de la structure.
@@ -351,7 +456,7 @@ class SeasonTest extends \Test {
 		$result = $this->run('
 			const thousandth = list => Array.from(list, v => Math.round(v * 1000) / 1000);
 			const bed = { id: 1, origin: { x: 0, n: 0 }, u: { x: 1, n: 0 }, w: { x: 0, n: 1 }, length: 4, width: 1 };
-			const slab = soil => MapScene.bed(THREE, null, bed, [{ x: 0, n: 0 }, { x: 4, n: 0 }, { x: 4, n: 1 }, { x: 0, n: 1 }], soil).attributes.bedSoil;
+			const slab = soil => MapScene.bed(THREE, { relief: null }, bed, [{ x: 0, n: 0 }, { x: 4, n: 0 }, { x: 4, n: 1 }, { x: 0, n: 1 }], soil).attributes.bedSoil;
 			const humus = new THREE.Color(MapScene.SOILS.humus);
 
 			const attribute = new THREE.BufferAttribute(new Float32Array(32), 4);
@@ -645,14 +750,13 @@ class SeasonTest extends \Test {
 
 	/**
 	 * La glissade d'une semaine à l'autre porte les rapports des herbes des parcelles avec la couleur de la structure : la photo de
-	 * départ les copie, et le fondu les mène de l'une à l'autre comme il mène la couleur. Le trait entre deux ilots, fait de
-	 * l'herbe sous lui, lit le même masque.
+	 * départ les copie, et le fondu les mène de l'une à l'autre comme il mène la couleur.
 	 */
 	public function testZoneGrassGlidesWithTheStructure(): void {
 
 		$result = $this->run('
 			const zones = MapScene.grassZones(THREE);
-			const lights = { sun: new THREE.DirectionalLight(), hemisphere: new THREE.HemisphereLight(), ground: new THREE.MeshToonMaterial(), fold: new THREE.MeshToonMaterial(), grassRatio: zones.grassRatio.value };
+			const lights = { sun: new THREE.DirectionalLight(), hemisphere: new THREE.HemisphereLight(), ground: new THREE.MeshToonMaterial(), grassRatio: zones.grassRatio.value };
 			const owner = { top: new THREE.Color(), horizon: new THREE.Color(), paint: () => {} };
 			const state = MapSceneAmbience.prototype.state;
 			const blend = MapSceneAmbience.prototype.blend;
@@ -660,12 +764,7 @@ class SeasonTest extends \Test {
 			zones.grassRatio.value[4].set(2, .5, 1);
 			const to = state.call(owner, lights);
 			blend.call(owner, from, to, .5, lights);
-			const middle = zones.grassRatio.value[4].toArray();
-			const material = new THREE.MeshToonMaterial();
-			MapScene.foldTexture(material, zones);
-			const shader = { uniforms: {}, vertexShader: "#include <project_vertex>", fragmentShader: "void main() {\n#include <color_fragment>\n}" };
-			material.onBeforeCompile(shader);
-			emit({ copied: from.grassRatio[4].toArray(), middle, fold: { key: material.customProgramCacheKey(), mask: shader.fragmentShader.includes("diffuseColor.rgb *= grassRatio[gRank]"), uniforms: Object.keys(shader.uniforms).sort() } });
+			emit({ copied: from.grassRatio[4].toArray(), middle: zones.grassRatio.value[4].toArray() });
 		');
 
 		if($this->assertDecorPresent($result !== [], 'les valeurs lues par node') === FALSE) {
@@ -674,7 +773,6 @@ class SeasonTest extends \Test {
 
 		$this->assertEquals([1, 1, 1], $result['copied'], 'la photo de départ de la glissade copie les rapports au lieu de les suivre');
 		$this->assertEquals([1.5, .75, 1], $result['middle'], 'à mi-glissade, le rapport d\'une herbe de parcelle est à mi-chemin');
-		$this->assertEquals(['key' => 'map-scene-fold-zones', 'mask' => TRUE, 'uniforms' => ['grassBox', 'grassMask', 'grassRatio', 'grassSteps']], $result['fold'], 'le trait entre deux ilots prend le rapport de l\'herbe de la parcelle qu\'il traverse');
 
 	}
 
@@ -707,14 +805,14 @@ class SeasonTest extends \Test {
 
 		$result = $this->run('
 			const season = new MapSceneSeason(THREE);
-			const uniforms = { decorAutumn: { value: new THREE.Vector4() }, decorSpring: { value: 0 }, decorFoliage: { value: new THREE.Color() }, decorHedge: { value: new THREE.Color() }, decorPath: { value: new THREE.Color() } };
+			const uniforms = { decorAutumn: { value: 0 }, decorSpring: { value: 0 }, decorFoliage: { value: new THREE.Color() }, decorHedge: { value: new THREE.Color() }, decorPath: { value: new THREE.Color() } };
 			const decor = { THREE, seasonUniforms: uniforms, changed: () => {} };
 
 			emit(Object.fromEntries(["2026-11-01", "2026-11-15", "2026-12-31"].map(date => {
 
 				MapSceneDecor.prototype.season.call(decor, date, season.at(date).path);
 
-				return [date, { turn: decor.turn, spring: decor.spring, autumn: new THREE.Color(...uniforms.decorAutumn.value.toArray().slice(0, 3)).getHexString(), path: uniforms.decorPath.value.getHexString() }];
+				return [date, { turn: decor.turn, spring: decor.spring, path: uniforms.decorPath.value.getHexString() }];
 
 			})));
 		');
@@ -725,7 +823,6 @@ class SeasonTest extends \Test {
 
 		$this->assertEquals([31, 45, 91], array_column($result, 'turn'), 'le virage des feuilles se compte en jours depuis le 1er octobre, sans plafond');
 		$this->assertEquals([14, 60], [$result['2026-11-15']['spring'] - $result['2026-11-01']['spring'], $result['2026-12-31']['spring'] - $result['2026-11-01']['spring']], 'la pousse des feuilles se compte sur le jour montré, sans plafond');
-		$this->assertDiffer($result['2026-11-01']['autumn'], $result['2026-11-15']['autumn'], 'la teinte d\'automne continue de virer après le 1er novembre');
 		$this->assertEquals(array_fill(0, 3, $result['2026-11-01']['path']), array_column($result, 'path'), 'le chemin du décor garde sa teinte du 1er novembre');
 
 	}
@@ -1050,7 +1147,7 @@ class SeasonTest extends \Test {
 				// `hedge(season, date)` rend la teinte de la haie ce jour-là, telle que `MapSceneDecor.season()` la pose en rapport à son vert d\'été
 				const hedge = (season, date) => {
 
-					const uniforms = { decorAutumn: { value: new THREE.Vector4() }, decorSpring: { value: 0 }, decorFoliage: { value: new THREE.Color() }, decorHedge: { value: new THREE.Color() }, decorPath: { value: new THREE.Color() } };
+					const uniforms = { decorAutumn: { value: 0 }, decorSpring: { value: 0 }, decorFoliage: { value: new THREE.Color() }, decorHedge: { value: new THREE.Color() }, decorPath: { value: new THREE.Color() } };
 
 					MapSceneDecor.prototype.season.call({ THREE, seasonUniforms: uniforms, changed: () => {} }, date, season.at(date).path);
 

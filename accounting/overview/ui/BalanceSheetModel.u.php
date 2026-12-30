@@ -34,6 +34,9 @@ class BalanceSheetModelUi {
 
 	const DEBT_BEYOND_BOX = 'overview-sheet-debt-box';
 
+	// La lecture en rangs au téléphone, l'exercice comparé sous l'exercice présenté
+	const COMPARE_CLASS = ' util-table-stack util-list-cards util-table-compare util-table-compare-years util-table-stack-bare';
+
 	public function __construct() {
 		\Asset::css('overview', 'balance.css');
 	}
@@ -51,6 +54,7 @@ class BalanceSheetModelUi {
 		bool $isOpening,
 		?array $debtTermCurrent,
 		bool $isDebtBeyondOneYearEditable,
+		bool $gross = FALSE,
 	): string {
 
 		$options = [
@@ -59,6 +63,7 @@ class BalanceSheetModelUi {
 			'hasComparison' => $eFinancialYearComparison->notEmpty(),
 			'hasDetail' => $hasDetail,
 			'netOnly' => $netOnly,
+			'gross' => $gross,
 			'url' => $this->url($eStructure, $eFinancialYear, $eFinancialYearComparison, $type, $hasDetail, $netOnly),
 			'debtTerm' => $sheet['debtTerm'],
 			'debtTermCurrent' => $debtTermCurrent,
@@ -69,7 +74,7 @@ class BalanceSheetModelUi {
 
 		foreach([BalanceSheetModelLib::ASSETS, BalanceSheetModelLib::LIABILITIES] as $side) {
 
-			// Sans conteneur de défilement : sous 576 px, l'actif ne garde que ses colonnes nettes et tient seul à 360 px.
+			// Sans conteneur de défilement : au téléphone, l'actif ne garde que le net et tient seul à 360 px.
 			$h .= '<div class="stick-xs'.($side === BalanceSheetModelLib::ASSETS ? ' mb-2' : '').'">';
 				$h .= $this->getSide($eStructure, $eFinancialYear, $eFinancialYearComparison, $side, $sheet[$side], $cAccount, $options);
 			$h .= '</div>';
@@ -95,8 +100,9 @@ class BalanceSheetModelUi {
 	private function getSide(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, string $side, array $rows, \Collection $cAccount, array $options): string {
 
 		$columns = $this->countColumns($side, $options);
+		$options['isCompare'] = ($options['hasComparison'] or ($options['gross'] and $this->hasBrut($side, $options)));
 
-		$h = '<table class="tr-bordered overview-sheet">';
+		$h = '<table class="tr-bordered overview-sheet'.($options['isCompare'] ? self::COMPARE_CLASS : '').'">';
 
 			$h .= $this->getHead($eFinancialYear, $eFinancialYearComparison, $side, $options);
 
@@ -124,7 +130,7 @@ class BalanceSheetModelUi {
 					}
 
 					$h .= match($row['type']) {
-						'title' => '<tr><td class="td-bold" colspan="'.$columns.'">'.$this->getTitleLabel($row['key']).'</td></tr>',
+						'title' => '<tr><td class="td-bold util-list-subject" colspan="'.$columns.'">'.$this->getTitleLabel($row['key']).'</td></tr>',
 						'post' => $this->getPostRows($eStructure, $eFinancialYear, $side, $row, $cAccount, $options),
 						'total' => $this->getTotalRow($side, $row, $options),
 					};
@@ -150,25 +156,30 @@ class BalanceSheetModelUi {
 
 	private function getHead(\financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, string $side, array $options): string {
 
-		$isAssets = ($side === BalanceSheetModelLib::ASSETS);
-		$hasBrut = ($isAssets and $options['netOnly'] === FALSE);
+		$label = ($side === BalanceSheetModelLib::ASSETS) ? s("Actif") : s("Passif");
+		$hasBrut = $this->hasBrut($side, $options);
 		$year = s("Exercice {value}", $eFinancialYear->getLabel());
+		$yearComparison = $options['hasComparison'] ? s("Exercice {value}", $eFinancialYearComparison->getLabel()) : '';
 
 		$h = '<thead class="thead-sticky">';
 
+			if($options['isCompare']) {
+				$h .= \main\DesignUi::getCompareHead($label, $year, s("Net"), $options['hasComparison'] ? $eFinancialYearComparison->getLabel() : '');
+			}
+
 			$h .= '<tr>';
 
-				$h .= '<th rowspan="2">'.($isAssets ? s("Actif") : s("Passif")).'</th>';
+				$h .= '<th rowspan="2">'.$label.'</th>';
 
-				if($hasBrut) {
-					$h .= '<th class="text-center hide-xs-down" colspan="3">'.$year.'</th>';
-					$h .= '<th class="text-center hide-sm-up">'.$year.'</th>';
+				if($hasBrut and $options['isCompare'] === FALSE) {
+					$h .= '<th class="text-center hide-sm-down" colspan="3">'.$year.'</th>';
+					$h .= '<th class="text-center hide-md-up">'.$year.'</th>';
 				} else {
-					$h .= '<th class="text-center">'.$year.'</th>';
+					$h .= '<th class="text-center"'.($hasBrut ? ' colspan="3"' : '').'>'.$year.'</th>';
 				}
 
 				if($options['hasComparison']) {
-					$h .= '<th class="text-center">'.s("Exercice {value}", $eFinancialYearComparison->getLabel()).'</th>';
+					$h .= '<th class="text-center">'.$yearComparison.'</th>';
 				}
 
 			$h .= '</tr>';
@@ -176,8 +187,9 @@ class BalanceSheetModelUi {
 			$h .= '<tr>';
 
 				if($hasBrut) {
-					$h .= '<th class="text-end hide-xs-down">'.s("Brut").'</th>';
-					$h .= '<th class="text-end hide-xs-down">'.s("Amort. et dépr.").'</th>';
+					$class = $options['isCompare'] ? '' : ' hide-sm-down';
+					$h .= '<th class="text-end'.$class.'">'.s("Brut").'</th>';
+					$h .= '<th class="text-end'.$class.'">'.s("Amort. et dépr.").'</th>';
 				}
 
 				$h .= '<th class="text-end">'.s("Net").'</th>';
@@ -194,9 +206,13 @@ class BalanceSheetModelUi {
 
 	}
 
+	private function hasBrut(string $side, array $options): bool {
+		return ($side === BalanceSheetModelLib::ASSETS and $options['netOnly'] === FALSE);
+	}
+
 	private function countColumns(string $side, array $options): int {
 
-		$amounts = ($side === BalanceSheetModelLib::ASSETS and $options['netOnly'] === FALSE) ? 3 : 1;
+		$amounts = $this->hasBrut($side, $options) ? 3 : 1;
 
 		return 1 + $amounts + ($options['hasComparison'] ? 1 : 0);
 
@@ -215,7 +231,7 @@ class BalanceSheetModelUi {
 		}
 
 		$h = '<tr class="'.$indent.'">';
-			$h .= '<td><span class="overview-sheet-label">'.$label.'</span></td>';
+			$h .= '<td class="util-list-subject"><span class="overview-sheet-label">'.$label.'</span></td>';
 			$h .= $this->getAmounts($side, $row, $options);
 		$h .= '</tr>';
 
@@ -224,7 +240,7 @@ class BalanceSheetModelUi {
 			foreach($row['accounts'] as $account) {
 
 				$h .= '<tr class="tr-sub util-annotation '.$indent.'">';
-					$h .= '<td>'.$this->getAccountLabel($eStructure, $eFinancialYear, $account, $cAccount).'</td>';
+					$h .= '<td class="util-list-subject">'.$this->getAccountLabel($eStructure, $eFinancialYear, $account, $cAccount).'</td>';
 					$h .= $this->getAmounts($side, $account, $options);
 				$h .= '</tr>';
 
@@ -241,7 +257,7 @@ class BalanceSheetModelUi {
 		$class = in_array($row['key'], self::TOTALS_GENERAL, TRUE) ? 'tr-bold tr-upper overview-sheet-total-general' : 'tr-bold overview-sheet-total';
 
 		$h = '<tr class="'.$class.'">';
-			$h .= '<td>'.$this->getTotalLabel($options['model'], $row['key']).'</td>';
+			$h .= '<td class="util-list-subject">'.$this->getTotalLabel($options['model'], $row['key']).'</td>';
 			$h .= $this->getAmounts($side, $row, $options);
 		$h .= '</tr>';
 
@@ -259,18 +275,18 @@ class BalanceSheetModelUi {
 		$comparison = $options['debtTerm']['comparison'];
 
 		$h = '<tr class="overview-sheet-indent">';
-			$h .= '<td id="overview-sheet-debt-label">'.$this->getDebtBeyondLabel($eStructure, $options['debtTermCurrent']).'</td>';
-			$h .= '<td class="text-end" id="overview-sheet-debt-beyond">'.$this->getDebtBeyondCell($eStructure, $eFinancialYear, $options['debtTermCurrent'], $options['isDebtBeyondOneYearEditable']).'</td>';
+			$h .= '<td class="util-list-subject" id="overview-sheet-debt-label">'.$this->getDebtBeyondLabel($eStructure, $options['debtTermCurrent']).'</td>';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text" id="overview-sheet-debt-beyond">'.$this->getDebtBeyondCell($eStructure, $eFinancialYear, $options['debtTermCurrent'], $options['isDebtBeyondOneYearEditable']).'</td>';
 			if($comparison !== NULL) {
-				$h .= '<td class="text-end">'.$this->moneyIfSet($comparison['beyond']).'</td>';
+				$h .= '<td class="text-end util-table-compare-before">'.$this->moneyIfSet($comparison['beyond']).'</td>';
 			}
 		$h .= '</tr>';
 
 		$h .= '<tr class="overview-sheet-indent">';
-			$h .= '<td><span class="overview-sheet-label">'.$this->getDebtTermLabel('below').'</span></td>';
-			$h .= '<td class="text-end" id="overview-sheet-debt-below">'.$this->getDebtBelowCell($options['debtTermCurrent']).'</td>';
+			$h .= '<td class="util-list-subject"><span class="overview-sheet-label">'.$this->getDebtTermLabel('below').'</span></td>';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text" id="overview-sheet-debt-below">'.$this->getDebtBelowCell($options['debtTermCurrent']).'</td>';
 			if($comparison !== NULL) {
-				$h .= '<td class="text-end">'.$this->moneyIfSet($comparison['below']).'</td>';
+				$h .= '<td class="text-end util-table-compare-before">'.$this->moneyIfSet($comparison['below']).'</td>';
 			}
 		$h .= '</tr>';
 
@@ -419,17 +435,40 @@ class BalanceSheetModelUi {
 
 	private function getAmounts(string $side, array $values, array $options): string {
 
-		$h = '';
+		$hasBrut = $this->hasBrut($side, $options);
 
-		if($side === BalanceSheetModelLib::ASSETS and $options['netOnly'] === FALSE) {
-			$h .= '<td class="text-end hide-xs-down">'.$this->money($values['currentBrut']).'</td>';
-			$h .= '<td class="text-end hide-xs-down">'.$this->money($values['currentDepreciation']).'</td>';
+		return $this->getAmountCells($values, $hasBrut, $hasBrut, $options['hasComparison'], $options['isCompare'], $options['gross']);
+
+	}
+
+	/**
+	 * Le brut et les amortissements quittent la ligne au téléphone. Un tableau passé en util-table-compare les y rend, avec
+	 * `$gross`, sur une troisième rangée, chacun avec son nom.
+	 */
+	private function getAmountCells(array $values, bool $hasBrut, bool $hasDepreciation, bool $hasComparison, bool $isCompare, bool $gross): string {
+
+		$h = '';
+		$class = $isCompare ? 'util-table-stack-table-only' : 'hide-sm-down';
+		$details = [];
+
+		if($hasBrut) {
+			$h .= '<td class="text-end '.$class.'">'.$this->money($values['currentBrut']).'</td>';
+			$details[] = s("Brut {value}", $this->money($values['currentBrut']));
 		}
 
-		$h .= '<td class="text-end">'.$this->money($values['currentNet']).'</td>';
+		if($hasDepreciation) {
+			$h .= '<td class="text-end '.$class.'">'.$this->money($values['currentDepreciation']).'</td>';
+			$details[] = s("Amort. et dépr. {value}", $this->money($values['currentDepreciation']));
+		}
 
-		if($options['hasComparison']) {
-			$h .= '<td class="text-end">'.$this->money($values['comparisonNet']).'</td>';
+		if($isCompare and $gross and $details !== []) {
+			$h .= '<td class="util-table-row-detail util-table-stack-card-only util-annotation">'.implode(' · ', $details).'</td>';
+		}
+
+		$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$this->money($values['currentNet']).'</td>';
+
+		if($hasComparison) {
+			$h .= '<td class="text-end util-table-compare-before">'.$this->money($values['comparisonNet']).'</td>';
 		}
 
 		return $h;
@@ -502,11 +541,11 @@ class BalanceSheetModelUi {
 
 			$text = match($anomaly['type']) {
 				BalanceSheetModelLib::ANOMALY_CASH_CREDIT => s("La caisse ({class}) a un solde créditeur de {amount} au {date}. Une caisse ne peut pas être négative, il manque une écriture ou l'une d'elles est en trop.", $values),
-				BalanceSheetModelLib::ANOMALY_OPERATOR_DEBIT => s("Le compte de l'exploitant ({class}) a un solde débiteur de {amount} au {date}. Une société n'utilise pas ce compte, le bilan le présente dans les autres créances en attendant qu'il soit corrigé.", $values),
-				BalanceSheetModelLib::ANOMALY_LOAN_DEBIT => s("Sur vos emprunts (n°{class}), vous avez enregistré {amount} de remboursements de plus que la somme empruntée au {date}, et le bilan affiche donc une dette en dessous de zéro.", $values),
+				BalanceSheetModelLib::ANOMALY_OPERATOR_DEBIT => s("Le compte de l'exploitant ({class}) a un solde débiteur de {amount} au {date}. Une société n'utilise pas ce compte, corrigez les écritures qui l'ont mouvementé. D'ici là, il est présenté au bilan dans les autres créances.", $values),
+				BalanceSheetModelLib::ANOMALY_LOAN_DEBIT => s("Au {date}, vous avez enregistré {amount} de remboursements de plus que le capital emprunté (compte {class}). La dette d'emprunt est donc négative au bilan.", $values),
 				BalanceSheetModelLib::ANOMALY_INDIVIDUAL_EQUITY => ($anomaly['amount'] < 0) ?
-					s("Le compte {class} a un solde débiteur de {amount} au {date}. Une entreprise individuelle n'a ni réserves ni report à nouveau, le bilan l'ajoute au capital individuel. Le résultat d'un exercice clos se vire au compte de l'exploitant.", $values) :
-					s("Le compte {class} a un solde créditeur de {amount} au {date}. Une entreprise individuelle n'a ni réserves ni report à nouveau, le bilan l'ajoute au capital individuel. Le résultat d'un exercice clos se vire au compte de l'exploitant.", $values),
+					s("Le compte {class} a un solde débiteur de {amount} au {date}. Une entreprise individuelle n'a ni réserves ni report à nouveau, ce solde est donc ajouté au capital individuel. Virez le résultat d'un exercice clos au compte de l'exploitant.", $values) :
+					s("Le compte {class} a un solde créditeur de {amount} au {date}. Une entreprise individuelle n'a ni réserves ni report à nouveau, ce solde est donc ajouté au capital individuel. Virez le résultat d'un exercice clos au compte de l'exploitant.", $values),
 			};
 
 			// Rien ne se corrige plus dans un exercice clos, et l'écran de clôture refuse un exercice sans ses à-nouveaux.
@@ -540,21 +579,30 @@ class BalanceSheetModelUi {
 
 		$h = '<p class="color-muted">'.$this->getMassLabel($post['mass']).' · '.$context.'</p>';
 
-		// Sans conteneur de défilement : brut et amortissements se masquent sous 576 px, le panneau tient à 360 px.
-		$h .= '<table class="tr-bordered overview-sheet">';
+		// Sans conteneur de défilement : au téléphone, brut et amortissements passent sous le compte, le panneau tient à 360 px.
+		$isCompare = ($hasComparison or $isAssets);
+		$year = s("Net {value}", $eFinancialYear->getLabel());
+		$yearComparison = $hasComparison ? s("Net {value}", $eFinancialYearComparison->getLabel()) : '';
+
+		$h .= '<table class="tr-bordered overview-sheet'.($isCompare ? self::COMPARE_CLASS : '').'">';
 
 			$h .= '<thead>';
+
+				if($isCompare) {
+					$h .= \main\DesignUi::getCompareHead(s("Compte"), $year, before: $yearComparison);
+				}
+
 				$h .= '<tr>';
 					$h .= '<th>'.s("Compte").'</th>';
 					if($isAssets) {
-						$h .= '<th class="text-end hide-xs-down">'.s("Brut").'</th>';
+						$h .= '<th class="text-end">'.s("Brut").'</th>';
 					}
 					if($hasDepreciation) {
-						$h .= '<th class="text-end hide-xs-down">'.s("Amort. et dépr.").'</th>';
+						$h .= '<th class="text-end">'.s("Amort. et dépr.").'</th>';
 					}
-					$h .= '<th class="text-end">'.s("Net {value}", $eFinancialYear->getLabel()).'</th>';
+					$h .= '<th class="text-end">'.$year.'</th>';
 					if($hasComparison) {
-						$h .= '<th class="text-end">'.s("Net {value}", $eFinancialYearComparison->getLabel()).'</th>';
+						$h .= '<th class="text-end">'.$yearComparison.'</th>';
 					}
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -567,22 +615,13 @@ class BalanceSheetModelUi {
 
 					if($account === NULL) {
 						$h .= '<tr class="tr-bold overview-sheet-total">';
-							$h .= '<td>'.s("Total du poste").'</td>';
+							$h .= '<td class="util-list-subject">'.s("Total du poste").'</td>';
 					} else {
 						$h .= '<tr>';
-							$h .= '<td>'.$this->getAccountLabel($eStructure, $eFinancialYear, $account, $cAccount).'</td>';
+							$h .= '<td class="util-list-subject">'.$this->getAccountLabel($eStructure, $eFinancialYear, $account, $cAccount).'</td>';
 					}
 
-						if($isAssets) {
-							$h .= '<td class="text-end hide-xs-down">'.$this->money($values['currentBrut']).'</td>';
-						}
-						if($hasDepreciation) {
-							$h .= '<td class="text-end hide-xs-down">'.$this->money($values['currentDepreciation']).'</td>';
-						}
-						$h .= '<td class="text-end">'.$this->money($values['currentNet']).'</td>';
-						if($hasComparison) {
-							$h .= '<td class="text-end">'.$this->money($values['comparisonNet']).'</td>';
-						}
+						$h .= $this->getAmountCells($values, $isAssets, $hasDepreciation, $hasComparison, $isCompare, TRUE);
 
 					$h .= '</tr>';
 

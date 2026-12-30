@@ -28,6 +28,10 @@ new \asset\RevisionPage(function($data) {
 
 		$data->eAsset['netValueAtStart'] = \asset\RevisionLib::getNetValueAt($data->eAsset, $eFinancialYear);
 		$data->eAsset['amortizableBaseAtStart'] = \asset\RevisionLib::getSegmentBaseAt($data->eAsset, $eFinancialYear);
+		$data->eAsset['isFiscalKept'] = \asset\RevisionLib::isFiscalKept($data->eAsset, $eRevisionExisting);
+
+		// Lue avant l'enregistrement, qui la réécrit sur la fiche
+		$data->durationBefore = (int)$data->eAsset['economicDuration'];
 
 		return new \asset\Revision([
 			'asset' => $data->eAsset,
@@ -35,9 +39,7 @@ new \asset\RevisionPage(function($data) {
 			'date' => $eFinancialYear['startDate'],
 			'financialYear' => $eFinancialYear,
 			'amortizableBase' => $data->eAsset['amortizableBaseAtStart'],
-			'durationOld' => $eRevisionExisting->notEmpty()
-				? (int)$eRevisionExisting['durationOld']
-				: (int)$data->eAsset['economicDuration'],
+			'durationOld' => \asset\RevisionLib::getDurationOld($data->eAsset, $eRevisionExisting),
 		]);
 
 	})
@@ -53,7 +55,22 @@ new \asset\RevisionPage(function($data) {
 			['asset' => $data->eAsset]
 		);
 
-		// L'élément reste sans id quand le changement s'annule : le message le dit.
-		throw new ReloadAction('asset', $data->e->exists() ? 'Revision::created' : 'Revision::deleted');
+		// La durée d'une fiche se corrige aussi hors du panneau : elle peut différer de celle de la révision
+		$durationNew = (int)$data->e['durationNew'];
+		$isSameDuration = (
+			$durationNew === $data->durationBefore and
+			($data->eRevision->empty() or $durationNew === (int)$data->eRevision['durationNew'])
+		);
+
+		// L'élément reste sans id quand la durée saisie est celle d'avant l'exercice
+		if($isSameDuration === FALSE) {
+			$success = $data->e->exists() ? 'Revision::created' : 'Revision::deleted';
+		} else if($data->eRevision->notEmpty() and (string)$data->e['reason'] !== (string)$data->eRevision['reason']) {
+			$success = 'Revision::reason.updated';
+		} else {
+			$success = 'Revision::unchanged';
+		}
+
+		throw new ReloadAction('asset', $success);
 
 	});

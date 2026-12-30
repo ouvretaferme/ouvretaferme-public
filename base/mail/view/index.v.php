@@ -16,10 +16,27 @@ new AdaptativeView('/ferme/{id}/contacts', function($data, DynamicTemplate $t) {
 		$t->subNavTarget = $t->canonical;
 	}
 
+	$uiContact = new \mail\ContactUi();
+
 	// Sans contact et sans recherche, le bloc vide porte « Nouveaux contacts » (ContactUi::getList()) : la tête ne le double pas
 	$create = ($data->nContact > 0 or $data->search->empty(['source', 'cShop']) === FALSE);
 
-	$t->mainTitle = \mail\HeaderUi::getMailing($data->eStructure, level: $t->getTitleLevel(), create: $create);
+	$tools = '';
+	$search = '';
+
+	if($t->hasGesturesBar() === FALSE) {
+		$tools = \mail\HeaderUi::getSearchToggle();
+	} else if($create) {
+
+		if($data->cContact->notEmpty()) {
+			$tools = $uiContact->getExportLink($data->eStructure, $data->search, inBar: TRUE);
+		}
+
+		$search = $uiContact->getOmnibox($data->eStructure, $data->search, $data->nContact);
+
+	}
+
+	$t->mainTitle = \mail\HeaderUi::getMailing($data->eStructure, level: $t->getTitleLevel(), create: $create, tools: $tools, search: $search);
 
 	$tabs = \mail\HeaderUi::getMailingTabs($data->eStructure, $data->counts, \structure\Member::CONTACT);
 
@@ -27,11 +44,14 @@ new AdaptativeView('/ferme/{id}/contacts', function($data, DynamicTemplate $t) {
 	if($t instanceof GroupTemplate) {
 		$t->mainTabs = $tabs;
 	} else {
-		echo \main\DesignUi::getPageTabs($tabs);
+		echo \main\DesignUi::getPageTabs($tabs, panels: $t->pullGesturesBar());
 	}
 
-	echo new \mail\ContactUi()->getSearch($data->eStructure, $data->search);
-	echo new \mail\ContactUi()->getList($data->eStructure, $data->cContact, $data->nContact, $data->page, $data->search);
+	if($t->hasGesturesBar() === FALSE) {
+		echo $uiContact->getSearch($data->eStructure, $data->search);
+	}
+
+	echo $uiContact->getList($data->eStructure, $data->cContact, $data->nContact, $data->page, $data->search, withExport: $t->hasGesturesBar() === FALSE);
 
 });
 ?>

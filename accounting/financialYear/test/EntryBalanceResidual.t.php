@@ -52,10 +52,9 @@ class EntryBalanceResidualTest extends EntryBalanceBookFixtureTest {
 
 				FinancialYearLib::deleteCache($this->eStructure);
 
-				if($hasVat) {
-					$this->setHasVat($eFinancialYearPrevious);
-					$this->setHasVat($eFinancialYearNext);
-				}
+				$this->setHasVat($eFinancialYearPrevious, $hasVat);
+				$this->setHasVat($eFinancialYearNext, $hasVat);
+				$this->assertHasVat($hasVat, [$eFinancialYearPrevious, $eFinancialYearNext], $label);
 
 				$eAssetMachine = $this->createAsset('2154', 50000.00, ($year - 4).'-01-01');
 				$eAssetSprayer = $this->createAsset('2154', 12000.00, ($year - 2).'-06-01', residualValue: 3000.00);
@@ -77,6 +76,8 @@ class EntryBalanceResidualTest extends EntryBalanceBookFixtureTest {
 					continue;
 
 				}
+
+				$this->assertEquals($hasVat ? 1 : 0, $cOperation->find(fn($eOperation) => $eOperation['entryRule'] === EntryBalanceLib::RULE_VAT)->count(), $label.' : une ligne de TVA chez la seule assujettie');
 
 				$input = $this->getBankInput($cOperation);
 				$input['duration'] = [];
@@ -117,6 +118,7 @@ class EntryBalanceResidualTest extends EntryBalanceBookFixtureTest {
 				$eAssetSprayerResumed = \asset\AssetLib::getById($eAssetSprayer['id']);
 
 				$this->assertEquals([[\asset\Revision::VALUE, $start, 2800.00]], $this->getRevisions($eAssetSprayer), $label.' : une révision de valeur au premier jour, de base 9 000 − 6 200');
+				$this->assertEquals([NULL], array_values($eAssetSprayerResumed['cRevision']->makeArray(fn($e) => $e['fiscalDurationOld'])), $label.' : elle ne dit rien de la durée fiscale');
 				$this->assertTrue($eAssetSprayerResumed['isExcess'], $label.' : la résiduelle ouvre le dérogatoire');
 
 				$this->assertEquals(

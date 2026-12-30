@@ -58,10 +58,14 @@ new AdaptativeView('/@/immobilisations', function($data, StructureTemplate $t) {
 		// les panneaux, dont ils parlent ensemble.
 		$panels = $missing;
 
-		// Le registre du livre des recettes ne porte aucune dotation, il n'y a rien à projeter
-		if($data->eStructure['eFinancialYear']['status'] !== \financialYear\FinancialYearElement::CLOSE and $data->cashReceiptsRegister === NULL) {
+		// Ni le registre du livre des recettes ni les immobilisations en cours n'ont de dotation à estimer
+		if(
+			$data->eStructure['eFinancialYear']['status'] !== \financialYear\FinancialYearElement::CLOSE and
+			$data->cashReceiptsRegister === NULL and
+			$data->selectedTab !== 'inProgress'
+		) {
 
-			$panels .= \main\DesignUi::getCallout('info', s("Vous visualisez actuellement les immobilisations d'un exercice comptable encore ouvert : il s'agit donc d'une projection à la fin de l'exercice dans le cas où les immobilisations ne changent pas d'ici à la fin de l'exercice."));
+			$panels .= \main\DesignUi::getCallout('info', s("L'exercice n'est pas encore clôturé. Les montants affichés sont estimés à la date de clôture, d'après vos immobilisations actuelles."));
 
 		}
 
@@ -170,15 +174,9 @@ new AdaptativeView('/@/immobilisations/acquisitions', function($data, StructureT
 		$tabs = \main\DesignUi::getTabItem('acquisition-asset', s("Immobilisations"), TRUE);
 		$tabs .= \main\DesignUi::getTabItem('acquisition-subvention', s("Subventions"));
 
-		// Les encarts suivent les onglets, qui ouvrent l'écran pour monter dans sa tête, et précèdent
-		// les deux panneaux, dont ils parlent ensemble.
+		// L'encart suit les onglets, qui ouvrent l'écran pour monter dans sa tête, et précède les deux
+		// panneaux, dont il parle ensemble.
 		$panels = $missing;
-
-		if($data->eStructure['eFinancialYear']['status'] !== \financialYear\FinancialYearElement::CLOSE) {
-
-			$panels .= \main\DesignUi::getCallout('info', s("Vous visualisez actuellement les immobilisations d'un exercice comptable encore ouvert : il s'agit donc d'une projection à la fin de l'exercice dans le cas où les immobilisations ne changent pas d'ici à la fin de l'exercice."));
-
-		}
 
 		$panels .= '<div class="tab-panel" data-tab="acquisition-asset">';
 			$panels .= new \asset\RegisterUi()->getAcquisitionTable($data->eStructure, $data->cAsset, 'asset');

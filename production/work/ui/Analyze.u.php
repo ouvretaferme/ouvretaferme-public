@@ -80,14 +80,14 @@ class AnalyzeUi {
 			s("Répartition par méthode"),
 			$cMethod,
 			'timeTotal',
-			fn($eMethod) => $eMethod->exists() === FALSE ? s("Non définie") : encode($eMethod['name'])
+			fn($eMethod) => $eMethod->exists() === FALSE ? s("Sans méthode") : $eMethod['name']
 		);
 
 	}
 
 	public function getMethodTable(\Collection $cMethod, float $globalTime): string {
 
-		$h = '<div class="util-overflow-xs stick-xs">';
+		$h = '<div class="stick-xs">';
 
 			$h .= '<table class="tr-even analyze-values">';
 
@@ -95,7 +95,7 @@ class AnalyzeUi {
 					$h .= '<tr>';
 						$h .= '<th>'.s("Méthode").'</th>';
 						$h .= '<th class="text-end">'.s("Temps passé").'</th>';
-						$h .= '<th></th>';
+						$h .= '<th class="hide-sm-down"></th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
 				$h .= '<tbody>';
@@ -105,7 +105,7 @@ class AnalyzeUi {
 						$h .= '<tr>';
 							$h .= '<td>';
 								if($eMethod->exists() === FALSE) {
-									$h .= '<i>'.s("Non définie").'</i>';
+									$h .= '<i>'.s("Sans méthode").'</i>';
 								} else {
 									$h .= encode($eMethod['name']);
 								}
@@ -113,7 +113,7 @@ class AnalyzeUi {
 							$h .= '<td class="text-end">';
 								$h .= \series\TaskUi::convertTime($eMethod['timeTotal']);
 							$h .= '</td>';
-							$h .= '<td>';
+							$h .= '<td class="hide-sm-down">';
 								$h .= '<div class="util-annotation">';
 									$h .= \util\TextUi::pc($eMethod['timeTotal'] / $globalTime * 100, 0);
 								$h .= '</div>';

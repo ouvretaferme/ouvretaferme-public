@@ -1,31 +1,84 @@
 class UtilChart {
 
-	// La teinte de la série, lue du jeton --chart-bar de reboot.css, que util-curve lit aussi
+	// Un canvas ne lit pas les variables CSS. Le jeton se lit sur le body, où un gabarit redéfinit ceux de
+	// :root, et tel qu'il est écrit : getReadableColor() ne comprend que l'hexadécimal, pas le rgb() que
+	// rendrait getCssColor().
+	static getToken(name) {
+		return getComputedStyle(document.body).getPropertyValue(name).trim();
+	}
+
+	// La teinte de la série, que util-curve lit aussi
 	static get BAR_COLOR() {
-		return getComputedStyle(document.documentElement).getPropertyValue('--chart-bar').trim();
+		return this.getToken('--chart-bar');
 	}
 
 	static get BAR_COLOR_PALE() {
-		return '#ccdde2';
+		return this.getToken('--chart-bar-pale');
 	}
+
+	static FONT = '"DM Sans", sans-serif';
 
 	static defaultsApplied = false;
 
 	// La police des graphiques, posée au premier graphique et non au chargement de ce fichier : la
 	// bibliothèque n'arrive qu'avec un graphique rendu, et un écran sans graphique charge ce fichier sans
 	// elle. Les graphiques qui ne passent pas par `create*` l'appellent eux aussi, sinon leur police
-	// dépendrait de l'écran ouvert avant eux.
+	// dépendrait de l'écran ouvert avant eux. Les couleurs se reposent à chaque graphique, parce qu'une
+	// navigation ajax change le gabarit du body sans recharger ce fichier.
 	static applyDefaults() {
+
+		Chart.defaults.color = this.getToken('--chart-ink');
+		Chart.defaults.borderColor = this.getToken('--chart-grid');
+		Chart.defaults.elements.arc.borderColor = this.getToken('--background-surface');
 
 		if(UtilChart.defaultsApplied) {
 			return;
 		}
 
-		Chart.defaults.font.family = '"DM Sans", sans-serif';
+		this.applyFont();
+
 		Chart.defaults.font.size = 0.9 * rem();
 		Chart.defaults.plugins.tooltip.titleFont = {weight: '500'};
 
 		UtilChart.defaultsApplied = true;
+
+	}
+
+	// Un axe mesure chaque nombre une seule fois par police, sous le nom qu'elle porte : mesurés avant l'arrivée de la
+	// police, les nombres s'écrivaient ensuite plus larges que leur place, et l'axe coupait leur signe ou leur premier
+	// chiffre. Tant que la police manque, les graphiques se tracent donc dans celle de repli, sous son nom, et prennent la
+	// leur quand elle arrive. Leur mise à jour se fait sans animation. Un chargement qui échoue les laisse dans la police de repli.
+	//
+	// La police manque quand les chiffres ont la même largeur que dans celle de repli. `document.fonts.check()` ne le dit
+	// pas : dans Chrome, il répond vrai dès qu'une police du même nom est installée sur l'ordinateur, même si celle de la
+	// page, que le navigateur attend, n'est pas encore là.
+	static applyFont() {
+
+		// `fallback` est la dernière famille de FONT, et la mesure ne vaut que tant qu'il l'est.
+		const fallback = 'sans-serif';
+		const context = document.createElement('canvas').getContext('2d');
+
+		const getWidth = family => {
+			context.font = '16px ' + family;
+			return context.measureText('0123456789').width;
+		};
+
+		if(getWidth(this.FONT) !== getWidth(fallback)) {
+			Chart.defaults.font.family = this.FONT;
+			return;
+		}
+
+		Chart.defaults.font.family = fallback;
+
+		document.fonts.load('16px ' + this.FONT).then(() => {
+
+			Chart.defaults.font.family = this.FONT;
+
+			Object.values(Chart.instances)
+				.filter(chart => chart.canvas.isConnected)
+				.forEach(chart => chart.update('none'));
+
+		}, () => {});
 
 	}
 
@@ -145,7 +198,7 @@ class UtilChart {
 
 					context.save();
 					context.font = '600 ' + Chart.defaults.font.size + 'px ' + Chart.defaults.font.family;
-					context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
+					context.fillStyle = this.getToken('--text');
 					// À droite du dernier point, où l'année reste à venir, et au-dessus quand la courbe finit en décembre
 					const end = (point.x > chart.chartArea.right - 5 * rem());
 					context.textAlign = end ? 'right' : 'left';
@@ -311,7 +364,7 @@ class UtilChart {
 
 					context.save();
 					context.font = '600 ' + Chart.defaults.font.size + 'px ' + Chart.defaults.font.family;
-					context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
+					context.fillStyle = this.getToken('--text');
 					context.textAlign = lyingNow ? 'left' : 'center';
 					context.textBaseline = lyingNow ? 'middle' : 'bottom';
 
@@ -328,7 +381,7 @@ class UtilChart {
 				datasets: [
 					{
 						data: values,
-						backgroundColor: (colors === null) ? this.BAR_COLOR : colors.map(color => color.startsWith('--') ? getComputedStyle(document.documentElement).getPropertyValue(color).trim() : color),
+						backgroundColor: (colors === null) ? this.BAR_COLOR : colors.map(color => color.startsWith('--') ? this.getToken(color) : color),
 						borderRadius: 3,
 						barPercentage: 0.7,
 						categoryPercentage: 1
@@ -468,7 +521,7 @@ class UtilChart {
 		this.createSeasonChart(target, months, labels, [
 			line(previous, this.BAR_COLOR_PALE, []),
 			this.getSeasonBars(current),
-			line(next, this.getCssColor('color-mix(in srgb, var(--secondary) 40%, white)'), [5, 4])
+			line(next, this.getCssColor('color-mix(in srgb, var(--secondary) 40%, var(--background-surface))'), [5, 4])
 		].filter(dataset => dataset !== null), {
 			// Chart.js borne une légende de côté au quart du graphique, qui coupe « Saison 2027, 0 € »
 			maxWidth: 10 * rem(),
@@ -492,7 +545,7 @@ class UtilChart {
 	 */
 	static createSeasonReferences(target, months, labels, current, references, labelSuffix = '€') {
 
-		const ink = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
+		const ink = this.getToken('--text');
 
 		this.createSeasonChart(target, months, labels, [
 			...references.map(reference => ({
@@ -561,9 +614,8 @@ class UtilChart {
 
 		this.applyDefaults();
 
-		const css = getComputedStyle(document.documentElement);
-		const border = css.getPropertyValue('--border').trim();
-		const muted = css.getPropertyValue('--muted').trim();
+		const border = this.getToken('--border');
+		const muted = this.getToken('--muted');
 
 		const january = months.map(month => month.slice(5) === '01');
 
@@ -730,7 +782,7 @@ class UtilChart {
 					label: serie.label,
 					data: serie.values,
 					borderColor: colors[index % colors.length],
-					backgroundColor: isBeyond(index) ? 'white' : colors[index % colors.length],
+					backgroundColor: isBeyond(index) ? this.getToken('--background-surface') : colors[index % colors.length],
 					borderDash: isBeyond(index) ? [6, 4] : [],
 					hidden: isBeyond(index),
 					spanGaps: false,
@@ -962,14 +1014,7 @@ class UtilChart {
 	// Ni orange ni rouge, qui disent une alerte dans l'interface.
 	static getTimeLineColors() {
 
-		return [
-			this.BAR_COLOR,
-			'#2FBB75', // --color-vert-emeraude
-			'#8290FD', // --color-lavande
-			'#676767', // --color-gris-charbon-clair
-			'#22829F', // --accounting-light
-			'#A8B9AB'  // --color-vert-sauvage
-		];
+		return ['--chart-bar', '--chart-2', '--chart-5', '--chart-7', '--chart-4', '--chart-8'].map(name => this.getToken(name));
 
 	}
 
@@ -1051,8 +1096,8 @@ class UtilChart {
 					{
 						label: labelLine,
 						data: valuesLine,
-						backgroundColor: '#111111',
-						borderColor: '#111111',
+						backgroundColor: this.getToken('--text'),
+						borderColor: this.getToken('--text'),
 						yAxisID: 'line'
 					},
 					{
@@ -1075,7 +1120,7 @@ class UtilChart {
 						position: 'right',
 						beginAtZero: true,
 						ticks: {
-							color: '#111111'
+							color: this.getToken('--text')
 						}
 					},
 					bar: {
@@ -1556,7 +1601,7 @@ class UtilChart {
 		// arrive au milieu du bloc de texte et non sur sa première ligne.
 		const offset = (item.lines.length - 1) / 2;
 
-		ctx.fillStyle = '#111111';
+		ctx.fillStyle = this.getToken('--text');
 
 		item.lines.forEach((line, index) => {
 			ctx.fillText(line, x, y + (index - offset) * this.PIE_LABEL_LINE_HEIGHT);
@@ -1744,16 +1789,7 @@ class UtilChart {
 
 	static getDefaultColors() {
 
-		return [
-			'#1D4B53', // --color-brand, bleu canard foncé
-			'#2FBB75', // --color-vert-emeraude
-			'#FF6A58', // --color-terracota
-			'#22829F', // --accounting-light
-			'#8290FD', // --color-lavande
-			'#B6231A', // --color-terracota
-			'#676767', // --color-gris-charbon-clair
-			'#A8B9AB'  // --color-vert-sauvage
-		];
+		return [1, 2, 3, 4, 5, 6, 7, 8].map(rank => this.getToken('--chart-' + rank));
 
 	}
 

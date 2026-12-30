@@ -1,0 +1,31 @@
+Breed:
+  id: serial32
+  name: text8(1, 50) @collate(general)
+  fqn: ?fqn
+  reference: ?reference\AnimalBreed
+  species: animal\Species
+  structure: structure\Structure
+  createdAt: date = SPECIAL(now)
+  INDEX: [
+    ["species"],
+    ["reference"]
+  ]
+  UNIQUE: [
+    ["structure", "species", "name"]
+  ]
+
+Species:
+  id: serial32
+  name: text8(1, 50) @collate(general)
+  fqn: ?fqn
+  reference: ?reference\AnimalSpecies
+  structure: structure\Structure
+  color: color = PHP('#373737')
+  # Comme `reference\AnimalSpecies.production` ; NULL permis sur une espèce privée.
+  production: ?reference\Production
+  status: enum(ACTIVE, INACTIVE) = ACTIVE
+  createdAt: date = SPECIAL(now)
+  UNIQUE: [
+    ["structure", "name"],
+    ["structure", "fqn"]
+  ]

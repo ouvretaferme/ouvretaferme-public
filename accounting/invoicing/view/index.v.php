@@ -11,7 +11,7 @@ new AdaptativeView('/@/facturation-electronique/achats/', function($data, Struct
 
 	$t->mainTitle = new \invoicing\InvoicingUi()->getListTitle(\invoicing\Invoicing::IN, $omnibox);
 
-	echo new \invoicing\InvoicingUi()->getListHeader($data->eStructure, $data->address, $data->synchronization);
+	echo new \invoicing\InvoicingUi()->getListHeader($data->eStructure, \invoicing\Invoicing::IN, $data->address, $data->synchronization, $data->waitingConnection);
 
 	if($data->isInvoicingEmpty) {
 
@@ -39,7 +39,12 @@ new AdaptativeView('/@/facturation-electronique/achats/', function($data, Struct
 
 			echo '<div class="util-block-info">';
 				echo '<p>';
-					echo s("Vous n'avez reçu aucune facture électronique à ce jour.<br/>Si vous pensez avoir reçu une facture très récemment, vous pouvez relancer manuellement la mise à jour de vos factures.", \invoicing\PlatformUi::name());
+					echo s("Vous n'avez reçu aucune facture électronique à ce jour.");
+
+					if(new \invoicing\InvoicingUi()->isSynchronizable($data->eStructure, $data->synchronization, $data->waitingConnection)) {
+						echo '<br/>'.s("Si vous pensez avoir reçu une facture très récemment, vous pouvez relancer manuellement la mise à jour de vos factures.");
+					}
+
 				echo '</p>';
 
 			echo '</div>';
@@ -48,7 +53,7 @@ new AdaptativeView('/@/facturation-electronique/achats/', function($data, Struct
 
 		}
 
-		echo \main\DesignUi::getBlockEmpty(s("Aucune facture ne correspond à vos critères de recherche"), '<a href="'.LIME_REQUEST_PATH.'">'.s("Réinitialiser la recherche").'</a>');
+		echo \main\DesignUi::getBlockEmpty(s("Aucune facture ne correspond à vos critères de recherche"), '<a '.attr('href', LIME_REQUEST_PATH).'>'.s("Réinitialiser la recherche").'</a>');
 		return;
 
 	}
@@ -71,7 +76,7 @@ new AdaptativeView('/@/facturation-electronique/ventes/', function($data, Struct
 
 	$t->mainTitle = new \invoicing\InvoicingUi()->getListTitle(\invoicing\Invoicing::OUT, $omnibox);
 
-	echo new \invoicing\InvoicingUi()->getListHeader($data->eStructure, $data->address, $data->synchronization, $data->nCashedWaitingConnection, $data->nCashedRetrying);
+	echo new \invoicing\InvoicingUi()->getListHeader($data->eStructure, \invoicing\Invoicing::OUT, $data->address, $data->synchronization, $data->waitingConnection, $data->retrying);
 
 	if($data->isInvoicingEmpty) {
 
@@ -106,7 +111,12 @@ new AdaptativeView('/@/facturation-electronique/ventes/', function($data, Struct
 
 			echo '<div class="util-block-info">';
 				echo '<p>';
-					echo s("À ce jour, vous n'avez pas envoyé de facture électronique à un client depuis cette adresse.<br/>Si vous avez envoyé une facture très récemment, vous pouvez relancer manuellement la mise à jour de vos factures.");
+					echo s("À ce jour, vous n'avez pas envoyé de facture électronique à un client depuis cette adresse.");
+
+					if(new \invoicing\InvoicingUi()->isSynchronizable($data->eStructure, $data->synchronization, $data->waitingConnection)) {
+						echo '<br/>'.s("Si vous avez envoyé une facture très récemment, vous pouvez relancer manuellement la mise à jour de vos factures.");
+					}
+
 				echo '</p>';
 			echo '</div>';
 
@@ -114,7 +124,7 @@ new AdaptativeView('/@/facturation-electronique/ventes/', function($data, Struct
 
 		}
 
-		echo \main\DesignUi::getBlockEmpty(s("Aucune facture ne correspond à vos critères de recherche"), '<a href="'.LIME_REQUEST_PATH.'">'.s("Réinitialiser la recherche").'</a>');
+		echo \main\DesignUi::getBlockEmpty(s("Aucune facture ne correspond à vos critères de recherche"), '<a '.attr('href', LIME_REQUEST_PATH).'>'.s("Réinitialiser la recherche").'</a>');
 		return;
 	}
 

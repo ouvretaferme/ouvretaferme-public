@@ -555,7 +555,7 @@ class Form2033_2026Lib extends FormLib {
 	const CUSTOMERS = '068';
 
 	// La version 4 précède l'ancienne adresse du cadre A, que la lecture de sa photo laisse vide : elle part sans AK
-	const EDI_PHOTO_VERSIONS = [4, 5];
+	const EDI_PHOTO_VERSIONS = [4, 5, 6];
 
 	const EDI_DECLARATION = Form2065_2026Lib::class;
 	const EDI_HEAD_OFFICE_KEY = ['2065', Form2065_2026Lib::EDI_HEAD_OFFICE];
@@ -990,8 +990,9 @@ class Form2033_2026Lib extends FormLib {
 
 	/**
 	 * La 2065 et la 2065 bis, puis les tableaux de l'annexe. Une case à renseigner vaut ce qui y est saisi, comme à
-	 * l'affichage (TaxReturnLib::refreshEntries2033()). Le 2033-F et le 2033-G ne se servent que par une société : une
-	 * entreprise individuelle ne les dépose pas, même néant.
+	 * l'affichage (TaxReturnLib::refreshEntries2033()). Une entreprise individuelle ne dépose ni le 2033-F ni le
+	 * 2033-G, même néant, et une association, sans capital ni associés, ne dépose pas le 2033-F. Elle sert le 2033-G,
+	 * la liste de ses filiales et participations, sans lien avec un capital (annexe III au CGI, art. 38, III, 2°).
 	 */
 	public static function getEdiValues(array $taxReturnData): array {
 
@@ -1039,6 +1040,9 @@ class Form2033_2026Lib extends FormLib {
 
 		if($taxReturnData['isCompany']) {
 			$values['2033F'] = self::getEdiCapital($taxReturnData['capital'], self::CAPITAL);
+		}
+
+		if($taxReturnData['isIndividual'] === FALSE) {
 			$values['2033G'] = self::getEdiSubsidiaries($taxReturnData['cSubsidiary']);
 		}
 

@@ -292,7 +292,7 @@ class CompositionOrderedTest extends \dev\ApiTest {
 			'unit' => NULL, 'name' => $name, 'category' => NULL, 'profile' => $profile,
 			'reference' => NULL, 'compositionVisibility' => $compositionVisibility, 'plant' => NULL,
 			'variety' => NULL, 'packaging' => NULL, 'ingredients' => NULL,
-			'frozen' => NULL, 'allergens' => NULL, 'distribution' => 'production', 'origin' => NULL,
+			'frozen' => NULL, 'allergens' => NULL, 'distribution' => (in_array($profile, \product\Product::COMPOSED, TRUE) ? NULL : 'production'), 'origin' => NULL,
 			'additional' => NULL, 'description' => NULL, 'organic' => 'no', 'qualities' => [],
 			'duplicateOf' => NULL, 'pro' => FALSE, 'private' => TRUE, 'proOrPrivate' => NULL,
 			'proPrice' => NULL, 'proPriceDiscount' => NULL, 'proPackaging' => NULL, 'privatePrice' => 20.0,

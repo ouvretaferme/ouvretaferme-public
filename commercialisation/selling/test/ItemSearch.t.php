@@ -387,8 +387,8 @@ class ItemSearchTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** Duplication et avoir : un produit supprimé n'est pas repris, un produit inactif l'est encore. */
-	public function testDuplicateSkipsUnmanipulableProduct(): void {
+	/** Duplication et avoir : la ligne d'un produit supprimé ou désactivé depuis la vente est reprise. */
+	public function testDuplicateKeepsUnsoldProduct(): void {
 
 		$eSale = $this->createSaleDraft();
 		$eProductA = $this->createProduct('Duplication A');
@@ -410,15 +410,15 @@ class ItemSearchTest extends \catalog\CatalogFixtureTest {
 		\product\ProductLib::update($eProductB, ['status']);
 
 		$cItemDuplicate = ItemLib::getBySaleForDuplicate($eSale);
-		$this->assertEquals($before + 2, $cItemDuplicate->count());
-		$this->assertTrue($cItemDuplicate->find(fn($eItem) => $eItem['product']->notEmpty() and $eItem['product']->is($eProductB))->empty());
+		$this->assertEquals($before + 3, $cItemDuplicate->count());
+		$this->assertTrue($cItemDuplicate->find(fn($eItem) => $eItem['product']->notEmpty() and $eItem['product']->is($eProductB))->notEmpty());
 		$this->assertTrue($cItemDuplicate->first()['grid']->empty(), 'la grille est remise à zéro pour la nouvelle vente');
 
-		$this->assertEquals($creditBefore + 2, ItemLib::getBySaleForCreditNote($eSale)->count());
+		$this->assertEquals($creditBefore + 3, ItemLib::getBySaleForCreditNote($eSale)->count());
 
 		$eProductA['status'] = \product\Product::INACTIVE;
 		\product\ProductLib::update($eProductA, ['status']);
-		$this->assertEquals($before + 2, ItemLib::getBySaleForDuplicate($eSale)->count());
+		$this->assertEquals($before + 3, ItemLib::getBySaleForDuplicate($eSale)->count());
 
 	}
 

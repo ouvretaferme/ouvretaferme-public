@@ -111,7 +111,7 @@ new JsonView('query', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('/@/justificatifs:archive', function($data, PanelTemplate $t) {
 
-	return new \proof\ProofUi()->getArchive($data->cFinancialYear);
+	return new \proof\ProofUi()->getArchive($data->hasFinancialYear, $data->cFinancialYear, $data->years);
 
 });
 

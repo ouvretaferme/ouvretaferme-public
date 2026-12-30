@@ -211,7 +211,7 @@ class Ca3_2026Ui extends Ca3_2025Ui {
 					$h .= '<tr>';
 						$h .= '<td>'.s("Montant de la taxe due (c x 1,3 %) (d)").'</td>';
 						$h .= '<td>'.s("Acomptes payés en {value} (e)", $this->lastYear).'</td>';
-						$h .= '<td>'.s("Excédent d’acompte (si d - e &lt; 0) (f) — Solde restant dû (si d - e > 0) (g)").'</td>';
+						$h .= '<td>'.s("Excédent d’acompte (si d - e &lt; 0) (f), solde restant dû (si d - e > 0) (g)").'</td>';
 					$h .= '</tr>';
 					$h .= '<tr>';
 						$h .= '<td class="vat-cerfa-input">'.$this->form->number('65-d', $this->data['65-d'] ?? 0, $this->attributes).'</td>';

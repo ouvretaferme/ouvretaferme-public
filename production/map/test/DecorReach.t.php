@@ -144,54 +144,83 @@ class DecorReachTest extends \Test {
 
 	}
 
+	/**
+	 * Le contour du terrain permis suivait les cases de la grille, en dents de scie, et la grille s'arrêtait jusqu'à une demi-case avant ou après.
+	 * Il se referme aussi quand la portée finit sur un nœud de la grille, à un multiple de cinq mètres.
+	 */
 	public function testOnlyTheLimitIsDrawnBetweenTwoIslands(): void {
 
 		$result = $this->run('
-			// `lineGeometry()` ne demande à three.js que de porter ses positions
-			const THREE = { BufferGeometry: class { setAttribute(name, attribute) { this.positions = attribute.array; } }, Float32BufferAttribute: class { constructor(array) { this.array = array; } } };
+			// De three.js, `showGrid()` ne lit que les positions de ses lignes
+			const THREE = {
+				BufferGeometry: class { setAttribute(name, attribute) { this.positions = attribute.array; } },
+				Float32BufferAttribute: class { constructor(array) { this.array = array; } },
+				LineSegments: class { constructor(geometry) { this.geometry = geometry; } add() {} }
+			};
 			const cell = MapSceneDecor.CELL;
+			const between = value => Math.abs(value / cell - Math.round(value / cell)) > 1e-3;
 
 			const lines = zones => {
 
 				const land = new ScenePlanLand(zones);
-				const all = land.islands.flatMap(island => island.reach);
-				const bounds = {
-					x0: Math.floor(Math.min(...all.map(p => p.x)) / cell) * cell,
-					x1: Math.ceil(Math.max(...all.map(p => p.x)) / cell) * cell,
-					n0: Math.floor(Math.min(...all.map(p => p.n)) / cell) * cell,
-					n1: Math.ceil(Math.max(...all.map(p => p.n)) / cell) * cell
+				const decor = Object.assign(Object.create(MapSceneDecor.prototype), { THREE, geometry: { land, relief: null }, grid: null, lines: {}, parent: { add: () => {} } });
+
+				decor.showGrid();
+
+				const [grid, limit] = [decor.grid, decor.limit].map(({ geometry: { positions } }) => Array.from({ length: positions.length / 6 }, (_, k) => {
+					const [ax, , az, bx, , bz] = positions.slice(k * 6, k * 6 + 6);
+					return [{ x: ax, n: -az }, { x: bx, n: -bz }];
+				}));
+
+				// Ce que sépare chaque segment, à une demi-case de son milieu. Une portée qui passe sur un nœud y laisse un segment sans longueur
+				const sides = limit.filter(([a, b]) => a.x !== b.x || a.n !== b.n).map(([a, b]) => {
+					const middle = ScenePlanGeometry.lerp(a, b, .5), along = ScenePlanGeometry.norm(ScenePlanGeometry.sub(b, a)), across = { x: -along.n * cell / 2, n: along.x * cell / 2 };
+					return [decor.islandOf(ScenePlanGeometry.add(middle, across)), decor.islandOf(ScenePlanGeometry.sub(middle, across))];
+				});
+
+				// Les bouts qu\'aucun autre segment ne reprend
+				const free = new Set();
+				limit.flat().map(({ x, n }) => x + "/" + n).forEach(end => free.delete(end) || free.add(end));
+
+				// Ce qui sépare un point de la distance de pose, et les bouts des lignes de la grille qui tombent entre deux nœuds
+				const off = p => Math.min(...land.islands.map(island => Math.abs(land.away(p, island) - ScenePlanLand.REACH)));
+				const ends = grid.flat().filter(({ x, n }) => between(x) || between(n));
+
+				return {
+					islands: land.islands.length,
+					onNode: between(Math.min(...land.islands.flatMap(island => island.reach).map(p => p.x))) === false,
+					segments: sides.length, edge: sides.every(([a, b]) => (a === null) !== (b === null)), free: free.size, off: Math.max(...limit.flat().map(off)),
+					ends: ends.length, loose: Math.max(...ends.map(off))
 				};
-				const decor = { THREE, geometry: { land, relief: null }, bounds, islandOf: MapSceneDecor.prototype.islandOf, groundLine: MapSceneDecor.prototype.groundLine };
-				const limit = MapSceneDecor.prototype.limitLines.call(decor);
-
-				// Les deux cases que sépare chaque segment, lues à leur centre comme `limitLines()` les lit
-				const sides = [];
-
-				for(let k = 0; k < limit.positions.length; k += 6) {
-					const [ax, , az, bx, , bz] = limit.positions.slice(k, k + 6);
-					const middle = { x: (ax + bx) / 2, n: -(az + bz) / 2 };
-					const across = (ax === bx) ? { x: cell / 2, n: 0 } : { x: 0, n: cell / 2 };
-					sides.push([decor.islandOf(ScenePlanGeometry.add(middle, across)), decor.islandOf(ScenePlanGeometry.sub(middle, across))]);
-				}
-
-				return { islands: land.islands.length, segments: sides.length, edge: sides.every(([a, b]) => (a === null) !== (b === null)) };
 
 			};
 
 			emit({
 				one: lines([{ id: 1, points: square(0, 0, 50) }]),
+				shifted: lines([{ id: 1, points: square(1.3, .7, 50) }]),
 				two: lines([{ id: 1, points: square(0, 0, 50) }, { id: 2, points: square(250, 0, 50) }]),
 				slanted: lines([{ id: 1, points: square(0, 0, 50) }, { id: 2, points: square(250, 250, 50) }])
 			});
 		');
 
-		$this->assertTrue(($result['one']['segments'] ?? 0) > 0, "le terrain permis a son contour");
-		$this->assertTrue($result['one']['edge'] ?? FALSE, "chaque segment sépare une case permise d'une case hors de portée");
+		$cases = [
+			'one' => [1, TRUE, 'un ilot dont la portée finit sur un nœud de la grille'],
+			'shifted' => [1, FALSE, 'un ilot dont la portée finit entre deux nœuds'],
+			'two' => [2, TRUE, 'deux ilots côte à côte'],
+			'slanted' => [2, TRUE, 'deux ilots en diagonale']
+		];
 
-		foreach(['two' => 'deux ilots côte à côte', 'slanted' => 'deux ilots en diagonale'] as $case => $label) {
-			$this->assertEquals(2, $result[$case]['islands'] ?? NULL, $label." : la scène les porte bien sur deux ilots");
-			$this->assertTrue(($result[$case]['segments'] ?? 0) > 0, $label." : le contour du terrain permis reste");
-			$this->assertTrue($result[$case]['edge'] ?? FALSE, $label." : aucun segment ne sépare deux cases permises, il n'y a plus de pli entre eux");
+		foreach($cases as $case => [$islands, $onNode, $label]) {
+
+			$lines = $result[$case] ?? [];
+
+			$this->assertEquals([$islands, $onNode], [$lines['islands'] ?? NULL, $lines['onNode'] ?? NULL], $label." : le décor du cas est juste");
+			$this->assertTrue(($lines['segments'] ?? 0) > 0, $label." : le terrain permis a son contour");
+			$this->assertTrue($lines['edge'] ?? FALSE, $label." : chaque segment sépare un terrain permis d'un terrain hors de portée, il n'y a pas de pli entre deux ilots");
+			$this->assertEquals(0, $lines['free'] ?? NULL, $label." : le contour se referme, chacun de ses bouts est repris par un autre segment");
+			$this->assertTrue(($lines['off'] ?? 9) < 1, $label." : le contour suit la distance de pose sans dents, à un mètre près : ".json_encode($lines));
+			$this->assertTrue(($lines['ends'] ?? 0) > 100 and ($lines['loose'] ?? 9) < 1, $label." : les lignes de la grille finissent sur lui");
+
 		}
 
 	}
@@ -207,9 +236,9 @@ class DecorReachTest extends \Test {
 				decor: { geometry: { land }, islandOf: MapSceneDecor.prototype.islandOf },
 				islandOf: MapSceneDecorDefault.prototype.islandOf,
 				hides: () => false,
-				plots: [], zones: [], beds: [], glass: [], boards: [], placed: []
+				plots: [], zones: [], beds: [], glass: [], folds: []
 			};
-			const fits = x => MapSceneDecorDefault.prototype.fits.call(drawn, { origin: { x: x - 5, n: -5 }, w: { x: 1, n: 0 }, u: { x: 0, n: 1 }, width: 10, length: 10 }, 5, 4, null);
+			const fits = x => MapSceneDecorDefault.prototype.fits.call(drawn, { origin: { x: x - 5, n: -5 }, w: { x: 1, n: 0 }, u: { x: 0, n: 1 }, width: 10, length: 10 }, 5, false);
 
 			emit({ close: fits(60), far: fits(110), posed: drawn.decor.islandOf({ x: 110, n: 0 }) !== null });
 		');
@@ -230,7 +259,7 @@ class DecorReachTest extends \Test {
 				camera: { left: -50, right: 50, top: 50, bottom: -50, zoom: 1 },
 				controls: { maxZoom: 10, minZoom: 0 },
 				decor: { active: false },
-				folds: [],
+				geometry: { land: { islands: [{}] } }, get spread() { return Reflect.get(MapScene.prototype, "spread", this); },
 				fit: MapScene.prototype.fit,
 				zoomFloor: MapScene.prototype.zoomFloor,
 				usable: () => 1,
@@ -270,39 +299,6 @@ class DecorReachTest extends \Test {
 		$this->assertEquals(1, $result['framedOnClosing'] ?? NULL, "sortir de la pose depuis le recul élargi ramène au cadrage choisi");
 		$this->assertTrue($result['framedAtFloor'] ?? FALSE, "le cadrage de sortie se fait sous le plancher remis");
 		$this->assertEquals(1, $result['framedWhenNear'] ?? NULL, "sortir de la pose d'une vue plus proche que le plancher ne recadre pas");
-
-	}
-
-	public function testTheGroundFoldStaysWhilePosing(): void {
-
-		$result = $this->run('
-			const scene = {
-				framings: [{ width: 100, height: 100 }],
-				framingReach: { width: 400, height: 400 },
-				camera: { left: -50, right: 50, top: 50, bottom: -50, zoom: 10 },
-				controls: { maxZoom: 10, minZoom: 0 },
-				decor: { active: false },
-				folds: [{ visible: true }, { visible: true }],
-				fit: MapScene.prototype.fit,
-				zoomFloor: MapScene.prototype.zoomFloor,
-				usable: () => 1,
-				frameChosen: () => null
-			};
-			const setPosing = () => MapScene.prototype.setPosing.call(scene, null);
-			const shown = () => scene.folds.map(band => band.visible);
-
-			scene.decor.active = true;
-			setPosing();
-			const posing = shown();
-
-			scene.decor.active = false;
-			setPosing();
-
-			emit({ posing, outside: shown() });
-		');
-
-		$this->assertEquals([TRUE, TRUE], $result['posing'] ?? NULL, "en mode Décor, le trait au sol entre deux ilots reste, comme hors du mode");
-		$this->assertEquals([TRUE, TRUE], $result['outside'] ?? NULL, "hors du mode Décor, il est toujours là");
 
 	}
 
@@ -527,7 +523,9 @@ class DecorReachTest extends \Test {
 			const onBeforeCompile = () => {};
 			const customProgramCacheKey = () => "map-scene-decor";
 
-			Object.assign(material, { onBeforeCompile, customProgramCacheKey });
+			const defaultAttributeValues = { sway: [0] };
+
+			Object.assign(material, { onBeforeCompile, customProgramCacheKey, defaultAttributeValues });
 
 			const tinted = MapSceneDecor.tinted(material, "#b8432c");
 
@@ -542,6 +540,7 @@ class DecorReachTest extends \Test {
 				copy: tinted !== material,
 				compile: tinted.onBeforeCompile === onBeforeCompile,
 				key: tinted.customProgramCacheKey === customProgramCacheKey,
+				still: tinted.defaultAttributeValues === defaultAttributeValues,
 				colors: tinted.vertexColors,
 				color: tinted.color.getHexString(),
 				untouched: material.color.getHexString(),
@@ -552,6 +551,7 @@ class DecorReachTest extends \Test {
 		$this->assertTrue($result['copy'] ?? FALSE, "la matière refusée est une copie");
 		$this->assertTrue($result['compile'] ?? FALSE, "elle garde le dessin du décor, que clone() ne recopie pas");
 		$this->assertTrue($result['key'] ?? FALSE, "et la clé de son programme");
+		$this->assertTrue($result['still'] ?? FALSE, "et le penchant nul de ce que le vent ne touche pas");
 		$this->assertTrue($result['colors'] ?? FALSE, "et les couleurs de chaque sommet");
 		$this->assertEquals('b8432c', $result['color'] ?? NULL, "elle prend la teinte du refus");
 		$this->assertEquals('ffffff', $result['untouched'] ?? NULL, "la matière du décor ne change pas");
@@ -587,15 +587,15 @@ class DecorReachTest extends \Test {
 				return { x: (v.x + 1) / 2 * width, y: (1 - v.y) / 2 * height };
 			};
 
-			const spread = signed => {
+			const spread = (signed, raise = 0, endingCorners = []) => {
 
 				const decor = Object.assign(Object.create(MapSceneDecor.prototype), {
-					THREE, camera, say, sign: signed,
+					THREE, camera, say, sign: { footprint: signed, raise },
 					canvas: { clientWidth: width, clientHeight: height, getBoundingClientRect: () => ({ top: 0 }) },
 					container: { qs: () => ({ getBoundingClientRect: () => ({ bottom: 0 }) }) },
 					sheet: { getBoundingClientRect: () => ({ top: height }) },
 					lines: { grid: {} },
-					active: true, elements: [], tracing: null, spreadQueued: true, spreadRetried: false, spreadSize: null
+					active: true, elements: [], tracing: null, endingCorners, spreadQueued: true, spreadRetried: false, spreadSize: null
 				});
 
 				say.center.set(.5, .5);
@@ -607,9 +607,16 @@ class DecorReachTest extends \Test {
 
 			};
 
-			const corners = footprint.flatMap(q => [0, MapSceneDecor.SIGN_HEIGHT].map(lift => screen(q.x, lift, -q.n)));
-			const box = { left: Math.min(...corners.map(p => p.x)), right: Math.max(...corners.map(p => p.x)), top: Math.min(...corners.map(p => p.y)), bottom: Math.max(...corners.map(p => p.y)) };
-			const covers = at => at.left < box.right && at.left + 120 > box.left && at.top < box.bottom && at.top + 22 > box.top;
+			// La pastille qui termine un tracé, posée là où le mot irait sans elle
+			const free = spread([]);
+			const mark = [{ x: free.left + 100, y: free.top - 10 }, { x: free.left + 144, y: free.top + 34 }];
+			const beside = spread([], 0, mark);
+
+			const covers = (at, raise = 0) => {
+				const corners = footprint.flatMap(q => [0, MapSceneDecor.SIGN_HEIGHT + raise].map(lift => screen(q.x, lift, -q.n)));
+				const box = { left: Math.min(...corners.map(p => p.x)), right: Math.max(...corners.map(p => p.x)), top: Math.min(...corners.map(p => p.y)), bottom: Math.max(...corners.map(p => p.y)) };
+				return at.left < box.right && at.left + 120 > box.left && at.top < box.bottom && at.top + 22 > box.top;
+			};
 
 			emit({
 				away: C({ left: 100, top: 100 }, size, sign, frame),
@@ -617,8 +624,10 @@ class DecorReachTest extends \Test {
 				below: C({ left: 450, top: 290 }, size, sign, { ...frame, top: 260 }),
 				stuck: C({ left: 450, top: 290 }, size, sign, { ...frame, top: 260, bottom: 340 }),
 				none: C({ left: 450, top: 290 }, size, [], frame),
+				ending: { moved: beside.top !== free.top, clear: beside.top + 22 <= mark[0].y || beside.top >= mark[1].y },
 				coveredWithout: covers(spread([])),
 				coveredWith: covers(spread(footprint)),
+				coveredRaised: [covers(spread(footprint), 8), covers(spread(footprint, 8), 8)],
 				inside: (({ left, top }) => left >= 0 && top >= 0 && left + 120 <= width && top + 22 <= height)(spread(footprint))
 			});
 		');
@@ -630,10 +639,105 @@ class DecorReachTest extends \Test {
 		$this->assertEquals(['left' => 450, 'top' => 320 + $edge], $result['below'] ?? NULL, "sans place au-dessus, il passe juste en dessous");
 		$this->assertEquals(['left' => 450, 'top' => 290], $result['stuck'] ?? NULL, "sans place ni dessus ni dessous, il reste où il était");
 		$this->assertEquals(['left' => 450, 'top' => 290], $result['none'] ?? NULL, "sans enseigne, il ne bouge pas");
+		$this->assertEquals(['moved' => TRUE, 'clear' => TRUE], $result['ending'] ?? NULL, "un mot que la pastille de fin couvrirait s'en écarte");
 		$this->assertTrue($result['coveredWithout'] ?? FALSE, "le décor du cas est juste : sans évitement, le mot couvre l'enseigne");
 		$this->assertFalse($result['coveredWith'] ?? TRUE, "la scène pose le mot hors de l'enseigne, lettres comprises");
+		$this->assertEquals([TRUE, FALSE], $result['coveredRaised'] ?? NULL, "et hors de lettres montées de huit mètres, que la même place aurait couvertes");
 		$this->assertTrue($result['inside'] ?? FALSE, "et le garde entier dans la scène");
 
+	}
+
+	/**
+	 * Les outils de l'élément choisi laissent un petit objet découvert, sur le plat, sur le relief et quand un nom prend leur place ; un
+	 * objet plus grand qu'eux ne change pas leur place.
+	 */
+	public function testTheToolsLeaveASmallObjectUncovered(): void {
+
+		$result = $this->run('
+			const THREE = three;
+			const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+			const scene = rect(0, 0, 1000, 600);
+			page.getComputedStyle = () => ({ left: "16px", getPropertyValue: () => "44px" });
+
+			// La scène vue de biais, `zoom` fois plus près, le sol à `ground` mètres et le repère de l\'objet à `foot`, l\'objet de `side` mètres de côté à `at`
+			const placed = ({ side, zoom = 1, ground = 0, foot = ground, at = { x: 0, n: 0 }, labels = () => [], bar = 60, sheet = 500, def = {} }) => {
+
+				const camera = new THREE.OrthographicCamera(-50, 50, 30, -30, .1, 2000);
+				camera.position.set(200, 200, 200);
+				camera.lookAt(0, 0, 0);
+				camera.zoom = zoom;
+				camera.updateProjectionMatrix();
+				camera.updateMatrixWorld();
+
+				const tools = { style: {}, offsetWidth: 180, offsetHeight: 63, qsa: () => {}, classList: { add: () => {}, remove: () => {} } };
+				const e = { def, kit: "caisses", id: null, p: at, angle: 0, size: 1, width: side, depth: side, height: side / 2, root: { position: { y: foot } } };
+
+				// L\'emprise de l\'objet à l\'écran, comme on le voit
+				const xs = [], ys = [];
+				for(const [a, b, c] of [0, 1, 2, 3, 4, 5, 6, 7].map(k => [k & 1, (k >> 1) & 1, k >> 2])) {
+					const v = new THREE.Vector3(at.x + (a - .5) * side, ground + c * side / 2, -at.n + (b - .5) * side).project(camera);
+					xs.push((v.x + 1) * 500);
+					ys.push((1 - v.y) * 300);
+				}
+				const seen = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+
+				const decor = Object.assign(Object.create(MapSceneDecor.prototype), {
+					THREE, camera, tools, active: true, tracing: null, selected: e, point: null, boards: [], handlesAt: [], unpointAt: null,
+					geometry: { height: () => ground }, labelsOf: () => labels(seen),
+					canvas: { getBoundingClientRect: () => scene },
+					sheet: { dataset: {}, getBoundingClientRect: () => rect(0, sheet, 1000, 600 - sheet) },
+					container: { getBoundingClientRect: () => scene, qs: () => ({ getBoundingClientRect: () => rect(0, 0, 1000, bar) }) }
+				});
+
+				decor.placeTools();
+
+				const [left, top, right, bottom] = decor.toolsAt;
+
+				return {
+					uncovered: right <= seen.left || left >= seen.right || bottom <= seen.top || top >= seen.bottom,
+					center: Math.max(top - (seen.top + seen.bottom) / 2, (seen.top + seen.bottom) / 2 - bottom, left - (seen.left + seen.right) / 2, (seen.left + seen.right) / 2 - right),
+					inside: left >= 16 && right <= 984 && top >= bar + 16 && bottom <= sheet - 16,
+					under: Math.round(top - seen.bottom)
+				};
+
+			};
+
+			// Un nom juste sous l\'objet, un autre au-dessus, aussi larges que la rangée d\'outils à gauche comme à droite
+			const crowded = seen => [seen.bottom + 40, seen.top - 80].map(y => rect(seen.left - 400, y, 800, 40));
+			// Des noms partout, l\'objet compris
+			const full = () => [rect(0, 0, 1000, 600)];
+
+			emit({
+				small: [.25, 1, 4].map(zoom => placed({ side: 1.5, zoom })),
+				low: placed({ side: 1.5, ground: -6 }),
+				high: placed({ side: 1.5, ground: 6 }),
+				tilted: placed({ side: 1.5, ground: -6, def: { tilts: true } }),
+				crowded: placed({ side: 1.5, labels: crowded }),
+				full: placed({ side: 1.5, labels: full, bar: 200, sheet: 400 }),
+				draped: placed({ side: 1.5, ground: -6, foot: 0, def: { enclosure: true } }),
+				edge: placed({ side: 1.5, at: { x: 12, n: -12 } }),
+				large: placed({ side: 20 }).under
+			});
+		');
+
+		$cases = ['low' => 'dans un creux', 'high' => 'sur une hauteur', 'tilted' => 'penché dans un creux', 'crowded' => 'entre deux noms', 'full' => 'sous des noms partout et sans place ni dessus ni dessous', 'draped' => 'qui suit le sol, son repère plus haut', 'edge' => 'près de la feuille'];
+
+		foreach([.25, 1, 4] as $index => $zoom) {
+			$this->assertSmallUncovered($result['small'][$index] ?? [], 'au zoom '.$zoom);
+		}
+
+		foreach($cases as $case => $name) {
+			$this->assertSmallUncovered($result[$case] ?? [], $name);
+		}
+
+		$this->assertEquals(8, $result['large'] ?? NULL, "sous un objet plus grand qu'eux, les outils gardent leur place, à 8 px de lui");
+
+	}
+
+	private function assertSmallUncovered(array $place, string $name): void {
+		$this->assertTrue($place['uncovered'] ?? FALSE, "un petit objet ".$name." reste découvert");
+		$this->assertTrue(($place['center'] ?? 0) >= 22, "une demi-cible au moins sépare son milieu des outils, ".$name." : ".($place['center'] ?? 'rien'));
+		$this->assertTrue($place['inside'] ?? FALSE, "les outils tiennent entre la rangée du haut et la feuille, ".$name);
 	}
 
 	public function testTheRefusalStaysInsideTheScene(): void {

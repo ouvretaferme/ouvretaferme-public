@@ -16,44 +16,28 @@ abstract class WalletFixtureTest extends PassFixtureTest {
 		return $this->createOffer($input + ['type' => Offer::COUNT, 'deliveries' => 6, 'paymentMode' => Offer::WALLET]);
 	}
 
+	/** Un autre client à qui une cagnotte peut s'ouvrir. */
+	protected function createCustomer(): \selling\Customer {
+
+		$eCustomer = new \selling\Customer([
+			'structure' => $this->eStructure,
+			'type' => \selling\Customer::PRIVATE,
+			'destination' => \selling\Customer::INDIVIDUAL,
+			'firstName' => 'Lina',
+			'lastName' => 'Roche',
+			'email' => 'pass-wallet-'.uniqid().'@example.org',
+			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
+			'deliveryCountry' => \user\CountryLib::getByCode('FR'),
+		]);
+
+		\selling\CustomerLib::create($eCustomer);
+
+		return \selling\CustomerLib::getById($eCustomer['id']);
+
+	}
+
 	protected function subscribeWallet(Offer $eOffer, \selling\Customer $eCustomer = new \selling\Customer()): Pass {
 		return $this->runOpen(fn() => $this->subscribe($eOffer, ['startAt' => NULL], $eCustomer));
-	}
-
-	/**
-	 * Un crédit de la cagnotte, comme le menu « Créditer » l'écrit, qui notifie `walletCreated` et rattrape les parts
-	 * dues sur la structure ouverte.
-	 */
-	protected function credit(float $amount, \selling\Customer $eCustomer = new \selling\Customer()): void {
-
-		if($eCustomer->empty()) {
-			$eCustomer = $this->getCustomer();
-		}
-
-		// Sans `build()`, qui vérifierait le montant positif et le libellé du formulaire de crédit : le décor veut un
-		// solde exact, et le crédit n'est pas ce que ces tests éprouvent. `create()` ouvre la cagnotte à sa première ligne.
-		$this->runOpen(fn() => \payment\WalletLib::create(new \payment\Wallet([
-			'customer' => $eCustomer,
-			'structure' => $this->eStructure,
-			'source' => \payment\Wallet::IN_MANUAL,
-			'amount' => round($amount, 2),
-			'description' => 'Crédit du décor',
-			'createdAt' => \Clock::datetime()
-		])));
-
-	}
-
-	protected function balance(\selling\Customer $eCustomer = new \selling\Customer()): float {
-
-		if($eCustomer->empty()) {
-			$eCustomer = $this->getCustomer();
-		}
-
-		return round((float)\selling\Customer::model()
-			->select('wallet')
-			->whereId($eCustomer)
-			->get()['wallet'], 2);
-
 	}
 
 	// Le réglé de la souscription, par les règlements payés de sa vente

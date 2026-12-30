@@ -36,6 +36,10 @@ class ProductEventTest extends \catalog\CatalogFixtureTest {
 
 		parent::setUp();
 
+		// Avant les fonctionnalités de la structure et la fin de l'index des articles, qu'une famille de produits neuve
+		// verrouille : les autres tests les prennent après ces lignes, et dans l'ordre inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		$this->observersInitial = \Package::getObservers();
 		$this->appsInitial = \Lime::getApps();
 
@@ -156,16 +160,22 @@ class ProductEventTest extends \catalog\CatalogFixtureTest {
 
 	public function testTheProductListReadsSalesOnlyThroughSelling(): void {
 
+		$eProduct = $this->createProduct('zz Produit listé');
+
 		foreach([TRUE, FALSE] as $observed) {
 
 			$this->withCommercialisation($observed);
 
-			$cProduct = \product\ProductLib::getByStructure($this->eStructure, selectSales: TRUE, page: 0);
+			// Toute la liste, dont on ne garde que la ligne du produit créé : la structure peut en porter d'autres
+			$cProduct = \product\ProductLib::getByStructure($this->eStructure, selectSales: TRUE)
+				->find(fn($e) => $e->is($eProduct));
 
-			$this->assertTrue($cProduct->notEmpty(), 'le décor porte des produits');
+			if($this->assertEquals(1, $cProduct->count(), 'précondition : la liste porte le produit créé') === FALSE) {
+				return;
+			}
 
 			$this->assertEquals($observed, $cProduct->first()->offsetExists('eItemTotal'), $observed ?
-				'avec selling, chaque produit porte ses ventes' :
+				'avec selling, le produit porte ses ventes' :
 				'sans commercialisation, aucune vente n\'est lue');
 
 		}

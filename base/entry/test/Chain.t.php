@@ -4,7 +4,7 @@ namespace entry;
 /**
  * Les saisies à la suite (HN-B104) : après une écriture, le verbe reste en jeton avec le jour et la personne, et une
  * récolte propose « Encore » les séries de l'espèce qu'elle vient d'écrire, tant que rien n'est tapé. Le jour repris
- * se dit tel. Une vente ne garde pas son jour.
+ * se dit tel.
  */
 class ChainTest extends EntryFixtureTest {
 
@@ -154,9 +154,9 @@ class ChainTest extends EntryFixtureTest {
 
 		$this->assertTrue($data->reading['cAgain']->empty(), 'la frappe dit ce qu\'elle cherche');
 
-		[$data] = $this->getOutput('read', ['prefix' => $prefix, 'query' => '', 'again' => 'sale:'.$plant]);
+		[$data] = $this->getOutput('read', ['prefix' => $prefix, 'query' => '', 'again' => 'time:'.$plant]);
 
-		$this->assertTrue($data->reading['cAgain']->empty(), 'l\'objet d\'une vente sous une récolte');
+		$this->assertTrue($data->reading['cAgain']->empty(), 'l\'objet d\'un temps sous une récolte');
 
 		[$data] = $this->getOutput('read', ['prefix' => 'Récolte', 'query' => '', 'again' => 'harvest:'.$plant, 'dateKept' => 1]);
 

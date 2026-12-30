@@ -34,3 +34,7 @@ Chou cabus à pomme pointue (types Cœur de bœuf, Pointu de Châteaurenard, His
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une vingtaine de pixels. La pointe doit s'y lire.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : les feuilles de la pomme s'enroulent jusqu'à la pointe, par deux coutures vrillées.
+- Trait 2 : les feuilles extérieures portent une côte claire, `#c4dc9c`.

@@ -183,7 +183,7 @@ class LineHistoryTest extends \account\AccountingTest {
 
 		$lines = array_values($this->getLines($eInvoicing)->getIds());
 
-		$this->assertEquals([self::ACCOUNT => 1, self::ACCOUNT_OTHER => 1], $history[$lines[0]] ?? NULL, 'des comptes divergents restent dans l\'historique, rien ne s\'écrit');
+		$this->assertEquals([self::ACCOUNT_OTHER => 1, self::ACCOUNT => 1], $history[$lines[0]] ?? NULL, 'des comptes divergents restent dans l\'historique, rien ne s\'écrit');
 		$this->assertEquals([self::ACCOUNT_ASSET => 1], $history[$lines[1]] ?? NULL, 'une immobilisation est dans l\'historique, rien ne s\'écrit');
 		$this->assertEquals([self::ACCOUNT_OTHER => 1], $history[$lines[2]] ?? NULL, 'un compte fermé est dans l\'historique, rien ne s\'écrit');
 		$this->assertFalse(isset($history[$lines[3]]), 'un compte recopié par l\'historique ne fait pas l\'historique');
@@ -205,6 +205,35 @@ class LineHistoryTest extends \account\AccountingTest {
 		LineLib::fillHistoryChoices($this->eStructure, $eInvoicingCreditSheet);
 
 		$this->assertEquals([self::ACCOUNT => 1], $eInvoicingCreditSheet['cLine']->first()['historyChoices'], 'un avoir se voit proposer le compte');
+
+	}
+
+	/** La fiche propose les comptes dans cet ordre. Chaque compte attendu en second est créé le premier. */
+	public function testHistorySortsTheAccounts(): void {
+
+		if($this->assertPlanOpens([self::ACCOUNT, self::ACCOUNT_OTHER]) === FALSE) {
+			return;
+		}
+
+		$eThirdPartySeller = $this->createSeller();
+
+		$this->createInvoicing($eThirdPartySeller, [['Rédaction de contenu', self::ACCOUNT_OTHER], ['Emballage', '61']]);
+		$this->createInvoicing($eThirdPartySeller, [['Rédaction de contenu', self::ACCOUNT], ['Emballage', '6021']]);
+		$this->createInvoicing($eThirdPartySeller, [['Rédaction de contenu', self::ACCOUNT]]);
+
+		$eInvoicing = $this->createInvoicing($eThirdPartySeller, [['Rédaction de contenu', NULL], ['Emballage', NULL]]);
+
+		$eInvoicingSheet = $this->getInvoicings($eInvoicing)->first();
+		$history = LineLib::getHistory(new \Collection([$eInvoicingSheet]));
+
+		$lines = array_values($this->getLines($eInvoicing)->getIds());
+
+		$this->assertEquals([self::ACCOUNT => 2, self::ACCOUNT_OTHER => 1], $history[$lines[0]] ?? NULL, 'le compte de deux factures passe avant celui d\'une seule');
+		$this->assertEquals(['6021' => 1, '61' => 1], $history[$lines[1]] ?? NULL, 'à égalité, 6021 passe avant 61, comme au plan comptable');
+
+		LineLib::fillHistoryChoices($this->eStructure, $eInvoicingSheet);
+
+		$this->assertEquals([self::ACCOUNT => 2, self::ACCOUNT_OTHER => 1], $eInvoicingSheet['cLine'][$lines[0]]['historyChoices'], 'la fiche garde cet ordre');
 
 	}
 
@@ -338,7 +367,7 @@ class LineHistoryTest extends \account\AccountingTest {
 		$eInvoicingSheet = $this->getInvoicings($eInvoicingSuggested)->first();
 		LineLib::fillHistoryChoices($this->eStructure, $eInvoicingSheet);
 
-		$this->assertEquals([self::ACCOUNT, self::ACCOUNT_CHANGED], $this->sortedKeys($eInvoicingSheet['cLine']->first()['historyChoices']), 'la ligne vidée propose les comptes de l\'historique');
+		$this->assertEquals([self::ACCOUNT => 1, self::ACCOUNT_CHANGED => 1], $eInvoicingSheet['cLine']->first()['historyChoices'], 'la ligne vidée propose les comptes de l\'historique');
 
 	}
 
@@ -709,15 +738,6 @@ class LineHistoryTest extends \account\AccountingTest {
 	/** Le compte et la marque de la première ligne de la facture. */
 	private function getAccount(Invoicing $eInvoicing): array {
 		return array_values($this->getLines($eInvoicing)->first()->extracts(['accountNumber', 'accountNumberHistory']));
-	}
-
-	private function sortedKeys(array $values): array {
-
-		$keys = array_map(fn($key) => (string)$key, array_keys($values));
-		sort($keys);
-
-		return $keys;
-
 	}
 
 	private function getInvoicings(Invoicing ...$invoicings): \Collection {

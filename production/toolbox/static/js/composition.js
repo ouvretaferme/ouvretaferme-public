@@ -846,9 +846,8 @@ class ToolboxCompositionGrid {
 	}
 
 	/**
-	 * Pose la bulle au-dessus de la graduation de sa semaine, la flèche sur elle, comme `SeriesHelper.place()`
-	 * (`series/static/js/place.js`) : la bulle s'ouvre, se mesure avec la graduation, puis s'écrit, en
-	 * deux passes.
+	 * Pose la bulle au-dessus de la graduation de sa semaine, la flèche sur elle : la bulle s'ouvre, se
+	 * mesure avec la graduation, puis s'écrit, en deux passes.
 	 *
 	 * Quand l'en-tête est sorti de l'écran par le haut, la bulle reste en haut de la fenêtre, au-dessus
 	 * de la colonne ; elle ne passe pas sous la graduation, où elle cacherait les cases qu'on survole.

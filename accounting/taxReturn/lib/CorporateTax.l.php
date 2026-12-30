@@ -82,10 +82,11 @@ class CorporateTaxLib {
 
 	/**
 	 * Ce sur quoi se calcule le premier acompte quand il échoit avant la déclaration de l'exercice : l'impôt de
-	 * l'exercice précédent, rien après un exercice à l'impôt sur le revenu, ou un impôt que la comptabilité ne
-	 * connaît pas.
+	 * l'exercice précédent, ramené à douze mois quand l'exercice n'en a pas duré douze, rien après un exercice à l'impôt
+	 * sur le revenu, ou un impôt que la comptabilité ne connaît pas.
 	 */
 	const FIRST_PREVIOUS = 'previous';
+	const FIRST_PREVIOUS_PRORATED = 'previousProrated';
 	const FIRST_INCOME_TAX = 'incomeTax';
 	const FIRST_UNKNOWN = 'unknown';
 
@@ -97,8 +98,11 @@ class CorporateTaxLib {
 	 * incomplètes qui permettent pourtant le calcul le disent par isSharesIncomplete, la saisie restant à finir.
 	 *
 	 * @param int $profit Le bénéfice imposable de l'exercice après imputation des déficits (370 du 2033-B)
+	 * @param string $startDate L'ouverture que la liasse déclare, au jour près (PeriodLib), comme $endDate la clôture
 	 * @param int $turnover Le chiffre d'affaires du 2033-B ramené à douze mois
-	 * @param bool $isCompany L'exercice est celui d'une société, et non d'un entrepreneur individuel à l'IS
+	 * @param bool $isCompany L'exercice est celui d'une société, et non d'un entrepreneur individuel ni d'une
+	 * association, qui n'ont pas de capital et à qui le taux réduit ne demande que le chiffre d'affaires
+	 * (BOI-IS-LIQ-20-10, § 20)
 	 * @param bool $isPaidUp Le capital est entièrement libéré
 	 * @param int $paid Les acomptes versés pendant l'exercice
 	 * @param int $credits Les crédits d'impôt imputés sur le solde
@@ -107,8 +111,13 @@ class CorporateTaxLib {
 	 * @param bool $isPreviousIncomeTax L'exercice précédent relevait de l'impôt sur le revenu
 	 * @param array{startDate: string, endDate: string}|null $previous Les dates de l'exercice précédent, quand il existe
 	 * dans OTF, que la note du premier acompte nomme quand rien ne dit s'il était à l'IS ; douze mois à défaut
+	 * @param bool $isStarted L'ouverture est celle d'une activité qui commence : aucun exercice ne précède, et le premier
+	 * acompte ne se verse pas, comme après un exercice à l'impôt sur le revenu
+	 * @param bool $isLiquidated La clôture est celle d'une liquidation : aucun exercice ne suit, donc aucun acompte
+	 * @param bool $isPreviousProrated L'exercice précédent n'a pas duré douze mois : $annualPrevious n'est pas l'impôt que
+	 * sa liasse affiche
 	 */
-	public static function compute(int $profit, string $startDate, string $endDate, int $turnover, bool $isCompany, bool $isPaidUp, \Collection $cAssociate, int $paid, int $credits, ?int $annualPrevious, bool $isPreviousIncomeTax, ?array $previous): array {
+	public static function compute(int $profit, string $startDate, string $endDate, int $turnover, bool $isCompany, bool $isPaidUp, \Collection $cAssociate, int $paid, int $credits, ?int $annualPrevious, bool $isPreviousIncomeTax, ?array $previous, bool $isStarted = FALSE, bool $isLiquidated = FALSE, bool $isPreviousProrated = FALSE): array {
 
 		$months = TaxReturnLib::getProratedMonths($startDate, $endDate);
 		$ceiling = (int)round(self::REDUCED_CEILING * $months / 12);
@@ -153,7 +162,7 @@ class CorporateTaxLib {
 			'annual' => NULL,
 			'deadline' => self::getDeadline($endDate),
 			'previous' => $previous ?? \financialYear\FinancialYearLib::getPreviousFinancialYearDates(new \financialYear\FinancialYear(['startDate' => $startDate])),
-			'next' => self::getNext($endDate),
+			'next' => $isLiquidated ? NULL : self::getNext($endDate),
 			'instalments' => NULL,
 		];
 
@@ -185,7 +194,10 @@ class CorporateTaxLib {
 		];
 
 		$corporateTax['annual'] = (int)round($total * 12 / $months);
-		$corporateTax['instalments'] = self::getInstalments($profit, $corporateTax['annual'], $endDate, $annualPrevious, $isPreviousIncomeTax);
+
+		if($isLiquidated === FALSE) {
+			$corporateTax['instalments'] = self::getInstalments($profit, $corporateTax['annual'], $endDate, $annualPrevious, ($isPreviousIncomeTax or $isStarted), $isPreviousProrated);
+		}
 
 		return $corporateTax;
 
@@ -350,7 +362,8 @@ class CorporateTaxLib {
 			$reasons[] = self::CALENDAR_YEAR;
 		}
 
-		// Une base nulle n'a pas besoin du taux, et l'entrepreneur individuel tient lieu d'associé unique
+		// Une base nulle n'a pas besoin du taux, l'entrepreneur individuel tient lieu d'associé unique, et une association
+		// n'a pas d'associés à lire
 		if(
 			$profit === 0 or
 			$isCompany === FALSE
@@ -402,7 +415,9 @@ class CorporateTaxLib {
 	 * Reste une année sans bilan dans deux cas. L'exercice couvre trois années civiles ou plus. Ou bien il commence
 	 * un 1er janvier et finit l'année suivante : une société existante arrête alors son résultat au 31 décembre, avec
 	 * sa propre liasse et son propre plafond (article 37 du CGI, deuxième alinéa, et BOI-IS-LIQ-20-20 § 60), alors
-	 * qu'une société nouvelle n'a qu'une période, et rien dans la comptabilité ne dit laquelle des deux elle est.
+	 * qu'une société nouvelle n'a qu'une période, et rien dans la comptabilité ne dit laquelle des deux elle est. Une
+	 * ouverture corrigée dans le courant de janvier le dit : c'est le jour où l'activité a commencé, et la société est
+	 * nouvelle. Celle qui commence un 1er janvier ne se distingue pas, et son impôt ne se calcule pas.
 	 */
 	private static function isSinglePeriod(string $startDate, string $endDate): bool {
 
@@ -453,7 +468,9 @@ class CorporateTaxLib {
 	 *
 	 * Ils se versent les 15 mars, 15 juin, 15 septembre et 15 décembre (article 1668 du CGI, 1), le premier à
 	 * l'échéance que la date de clôture fixe (BOI-IS-DECLA-20-10 § 60). Chacun vaut le quart de l'impôt de
-	 * l'exercice avant crédits, ramené à douze mois (même BOI, § 60 et 110), arrondi à l'euro le plus proche.
+	 * l'exercice avant crédits, ramené à douze mois (même BOI, § 60 et 110). C'est chaque acompte qui est arrondi à l'euro
+	 * le plus proche (article 1668 du CGI, 1), et non leur total : deux acomptes font deux quarts arrondis, à un euro au
+	 * plus de la moitié de l'impôt, que le solde reprend.
 	 *
 	 * Le premier se calcule sur l'exercice précédent quand le délai de déclaration de celui-ci n'est pas expiré à son
 	 * échéance, et le deuxième le régularise (même BOI, § 50 et 120) : ce qui a été versé au premier se retranche de
@@ -462,10 +479,12 @@ class CorporateTaxLib {
 	 * chaque échéance, sur l'exercice qui la fonde (même BOI, § 370) : un impôt précédent qui n'excède pas 3 000 €
 	 * dispense du premier, que le deuxième régularise.
 	 *
-	 * Après un exercice à l'impôt sur le revenu, l'exercice est le premier à l'impôt sur les sociétés : le premier
-	 * acompte ne se verse pas et le deuxième vaut la moitié de l'impôt (BOI-IS-DECLA-20-30 § 10), ce que la
-	 * régularisation rend à partir d'un premier acompte nul. Sans l'impôt de l'exercice précédent, le premier acompte
-	 * ne se connaît pas, ni donc le deuxième quand l'exercice en doit.
+	 * Après un exercice à l'impôt sur le revenu, ou quand l'activité commence, l'exercice est le premier à l'impôt sur
+	 * les sociétés (`$isFirst`) : le premier acompte ne se verse pas et le deuxième vaut la moitié de l'impôt
+	 * (BOI-IS-DECLA-20-30 § 10), soit deux quarts arrondis, ce que la régularisation rend à partir d'un premier acompte nul.
+	 * Pour une activité qui commence, l'article 359 de l'annexe III au CGI, 1, suffit : à cette échéance, aucun exercice
+	 * clos n'a son délai de déclaration expiré. Sans l'impôt de l'exercice précédent, le premier acompte ne se connaît pas,
+	 * ni donc le deuxième quand l'exercice en doit.
 	 *
 	 * Chaque acompte a son impôt de référence (article 359 de l'annexe III au CGI, 1 et 3) : un exercice sans
 	 * bénéfice, ou dont l'impôt n'excède pas 3 000 €, dispense des trois derniers, jamais d'un premier dû sur
@@ -474,7 +493,7 @@ class CorporateTaxLib {
 	 * les déficits reportés absorbent (BOI-IS-DECLA-20-30 § 30), la société peut aussi ne pas le verser (même BOI,
 	 * § 40) : c'est la raison NO_PROFIT.
 	 */
-	private static function getInstalments(int $profit, int $annual, string $endDate, ?int $annualPrevious, bool $isPreviousIncomeTax): array {
+	private static function getInstalments(int $profit, int $annual, string $endDate, ?int $annualPrevious, bool $isFirst, bool $isPreviousProrated): array {
 
 		if($profit === 0) {
 			$reason = self::NO_PROFIT;
@@ -493,14 +512,14 @@ class CorporateTaxLib {
 		// précédent : l'article 359 de l'annexe III régularise l'acompte échu jusqu'à cette expiration comprise
 		if($dates[0] <= self::getDeclarationLowerBound($endDate)) {
 
-			if($isPreviousIncomeTax) {
+			if($isFirst) {
 				$first = self::FIRST_INCOME_TAX;
 				$amounts[0] = 0;
 			} else if($annualPrevious === NULL) {
 				$first = self::FIRST_UNKNOWN;
 				$amounts[0] = NULL;
 			} else {
-				$first = self::FIRST_PREVIOUS;
+				$first = $isPreviousProrated ? self::FIRST_PREVIOUS_PRORATED : self::FIRST_PREVIOUS;
 				$amounts[0] = ($annualPrevious <= self::INSTALMENT_THRESHOLD) ? 0 : (int)round($annualPrevious / 4);
 			}
 
@@ -529,7 +548,6 @@ class CorporateTaxLib {
 			'isDue' => TRUE,
 			'reason' => $reason,
 			'quarter' => $quarter,
-			'half' => (int)round($annual / 2),
 			'first' => $first,
 			'list' => array_map(fn(string $date, ?int $amount) => ['date' => $date, 'amount' => $amount], $dates, $amounts),
 		];

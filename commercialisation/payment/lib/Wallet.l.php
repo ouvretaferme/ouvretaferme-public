@@ -7,6 +7,19 @@ class WalletLib extends WalletCrud {
 
 	const NUMBER = 20;
 
+	// Un débit saisi à la main, par l'une de ces opérations, vaut pour le remboursement d'une recharge à ce nombre de jours
+	// près (décidé le 2026-12-26)
+	const REFUND_MANUAL_SOURCES = [Wallet::OUT_PAYMENT, Wallet::OUT_MANUAL];
+	const REFUND_MANUAL_DAYS = 7;
+	const REFUND_MANUAL_REASON = 'a debit of the same amount was entered by hand';
+
+	// Le recrédit d'un remboursement échoué porte l'identifiant du remboursement, suivi de ceci
+	const REFUND_FAILED_SUFFIX = '-failed';
+
+	// Le cahier de caisse relit sans limite de date un remboursement en attente : ce qui en est retenu hors de la base
+	// (`getRefundKey()`) dure un an
+	const REFUND_KEY_TIMEOUT = 360 * 86400;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array|\Closure {
 
 		return function(Wallet $e) {
@@ -247,6 +260,268 @@ class WalletLib extends WalletCrud {
 
 	}
 
+	/**
+	 * Les remboursements d'une recharge payée par un lien, faits chez le prestataire : chacun débite la cagnotte de ce
+	 * qu'il a rendu, même en deçà de zéro, comme celui d'une carte passée au TPE (`\sumup\ReaderCheckoutLib::refund()`).
+	 * Le débit porte l'identifiant du remboursement, par lequel le cahier de caisse le rapproche
+	 * (`\cash\TransactionLib::reconciliateRefund()`).
+	 *
+	 * L'avis du prestataire, sa reprise horaire et l'import du cahier passent tous par ici, dans n'importe quel ordre et
+	 * parfois ensemble : relire un remboursement ne le débite pas une seconde fois. Les bornes se vérifient ici et non
+	 * chez eux : la recharge est celle de `$eStructure`, payée, et porte une page de paiement (`onlineCheckoutId`), qu'une
+	 * recharge au TPE n'a pas, son envoi la débitant déjà.
+	 *
+	 * Chaque remboursement a sa transaction, et celui qui lève laisse leur tour aux suivants. La base de la structure est
+	 * déjà connectée : une migration ne se joue pas sous une transaction.
+	 *
+	 * @param array<array{id: string, amount: float, datetime: string, isFailed: bool}> $refunds tous ceux de la recharge,
+	 * déjà débités compris : ensemble, ils ne débitent jamais plus qu'elle n'a crédité
+	 */
+	public static function refundPayment(\structure\Structure $eStructure, Payment $ePayment, array $refunds): void {
+
+		$ePaymentRefill = Payment::model()
+			->select(Payment::getSelection() + [
+				'wallet' => ['source']
+			])
+			->whereId($ePayment)
+			->whereStructure($eStructure)
+			->whereSource(Payment::WALLET)
+			->whereStatus(Payment::PAID)
+			->whereOnlineCheckoutId('!=', NULL)
+			->get();
+
+		if(
+			$ePaymentRefill->empty() or
+			$ePaymentRefill['wallet']['source'] !== Wallet::IN_PAYMENT
+		) {
+			return;
+		}
+
+		usort($refunds, fn(array $refundA, array $refundB) => $refundA['datetime'] <=> $refundB['datetime']);
+
+		foreach($refunds as $refund) {
+
+			\structure\StructureLib::runIsolated('Refund '.$refund['id'].' of wallet payment #'.$ePaymentRefill['id'], function() use($ePaymentRefill, $refund, $refunds): void {
+
+				if($refund['isFailed']) {
+					self::creditRefundFailed($ePaymentRefill, $refund);
+				} else {
+					self::debitRefund($ePaymentRefill, $refund, array_column($refunds, 'id'));
+				}
+
+			});
+
+		}
+
+	}
+
+	/**
+	 * Un débit que la structure a saisi à la main vaut pour ce remboursement : la cagnotte n'est pas débitée une seconde
+	 * fois, et le mouvement attend au cahier de caisse (décidé le 2026-12-26).
+	 */
+	private static function debitRefund(Payment $ePaymentRefill, array $refund, array $refundIds): void {
+
+		$reason = NULL;
+
+		Wallet::model()->beginTransaction();
+
+			// La fiche avant toute autre lecture : une lecture simple fixerait l'instantané de la transaction, et le débit qu'une
+			// autre vient de valider ne s'y verrait pas
+			\selling\Customer::model()->lockForUpdate($ePaymentRefill['customer']);
+
+			$cPayment = self::getRefundPayments($ePaymentRefill, $refundIds);
+
+			if($cPayment->offsetExists($refund['id'])) {
+				Wallet::model()->commit();
+				return;
+			}
+
+			$amount = min($refund['amount'], round($ePaymentRefill['amountIncludingVat'] + $cPayment->sum('amountIncludingVat'), 2));
+
+			if($amount <= 0.0) {
+				$reason = 'the refill is already refunded';
+			} else if(Payment::model()->whereExternalId($refund['id'])->exists()) {
+				$reason = 'another payment has its identifier';
+			} else if(self::hasManualDebit($ePaymentRefill, $refund)) {
+				$reason = self::REFUND_MANUAL_REASON;
+			} else {
+				self::createRefund($ePaymentRefill['customer'], $ePaymentRefill['method'], Wallet::OUT_PAYMENT, $amount, substr($refund['datetime'], 0, 10), $refund['id']);
+			}
+
+		Wallet::model()->commit();
+
+		if($reason !== NULL) {
+			self::signalRefundKept($ePaymentRefill, $refund['id'], $reason);
+		}
+
+	}
+
+	/**
+	 * Le remboursement que le prestataire n'a pas pu mener au bout rend au client le crédit qu'il a débité. Le règlement
+	 * n'a pas de page de paiement : une échéance d'AMAP se règlerait sinon par ce retour
+	 * (`\amap\SubscriptionPaymentLib::payByRefill()`).
+	 *
+	 * Celui qui a été laissé sans débit ne recrédite rien, et son échec se signale : le débit saisi à la main qui valait
+	 * pour lui est à reprendre à la main (décidé le 2026-12-26).
+	 */
+	private static function creditRefundFailed(Payment $ePaymentRefill, array $refund): void {
+
+		$failedId = $refund['id'].self::REFUND_FAILED_SUFFIX;
+
+		Wallet::model()->beginTransaction();
+
+			\selling\Customer::model()->lockForUpdate($ePaymentRefill['customer']);
+
+			$cPayment = self::getRefundPayments($ePaymentRefill, [$refund['id']]);
+			$isDebited = $cPayment->offsetExists($refund['id']);
+
+			if(
+				$isDebited and
+				$cPayment->offsetExists($failedId) === FALSE
+			) {
+				self::createRefund($ePaymentRefill['customer'], $ePaymentRefill['method'], Wallet::IN_PAYMENT, -1 * $cPayment[$refund['id']]['amountIncludingVat'], \Clock::date(), $failedId);
+			}
+
+		Wallet::model()->commit();
+
+		if(
+			$isDebited === FALSE and
+			\Cache::redis()->exists(self::getRefundKey($refund['id']))
+		) {
+			self::signalRefund($failedId, 'Refund '.$refund['id'].' of wallet payment #'.$ePaymentRefill['id'].' failed for structure #'.$ePaymentRefill['structure']['id'].': not debited before, not credited back');
+		}
+
+	}
+
+	// Les débits de ces remboursements, et les recrédits de ceux qui ont échoué, par identifiant
+	private static function getRefundPayments(Payment $ePaymentRefill, array $refundIds): \Collection {
+
+		return Payment::model()
+			->select(['externalId', 'amountIncludingVat'])
+			->whereSource(Payment::WALLET)
+			->whereCustomer($ePaymentRefill['customer'])
+			->whereExternalId('IN', array_merge($refundIds, array_map(fn(string $refundId) => $refundId.self::REFUND_FAILED_SUFFIX, $refundIds)))
+			->getCollection(index: 'externalId');
+
+	}
+
+	/**
+	 * Saisi après le crédit de la recharge, et autour de la date du remboursement : le même montant débité avant la recharge
+	 * ou des mois plus tard vaut pour autre chose. Celui que le TPE écrit n'a pas d'auteur, et celui de « Rendre » de l'AMAP
+	 * a rendu l'argent autrement.
+	 *
+	 * Un débit ne vaut que pour un remboursement, le premier lu, qui le réserve sous le verrou de la fiche. Sa clé perdue,
+	 * il vaudrait de nouveau pour le suivant du même montant (décidé le 2026-12-26).
+	 */
+	public static function hasManualDebit(Payment $ePaymentRefill, array $refund): bool {
+
+		$refundedAt = strtotime($refund['datetime']);
+
+		$cWallet = Wallet::model()
+			->select('id')
+			->whereCustomer($ePaymentRefill['customer'])
+			->whereId('>', $ePaymentRefill['wallet']['id'])
+			->whereId('NOT IN', \amap\WalletRefund::model()->select('wallet')->getSql())
+			->whereSource('IN', self::REFUND_MANUAL_SOURCES)
+			->whereAmount(-1 * $refund['amount'])
+			->whereCreatedBy('!=', NULL)
+			->whereCreatedAt('BETWEEN', [
+				date('Y-m-d H:i:s', strtotime('-'.self::REFUND_MANUAL_DAYS.' days', $refundedAt)),
+				date('Y-m-d H:i:s', strtotime('+'.self::REFUND_MANUAL_DAYS.' days', $refundedAt))
+			])
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		foreach($cWallet as $eWallet) {
+
+			$key = self::getRefundKey('debit-'.$eWallet['id']);
+
+			if(
+				\Cache::redis()->add($key, $refund['id'], self::REFUND_KEY_TIMEOUT) or
+				\Cache::redis()->get($key) === $refund['id']
+			) {
+				return TRUE;
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Ce qu'un remboursement fait chez un prestataire débite, ou recrédite s'il échoue. La ligne n'a pas d'auteur, le geste
+	 * étant fait chez lui : l'import du cahier la signerait sinon de qui le lance.
+	 */
+	public static function createRefund(\selling\Customer $eCustomer, Method $eMethod, string $source, float $amount, string $paidAt, ?string $externalId): void {
+
+		$eCustomer = \selling\CustomerLib::getById($eCustomer['id']);
+
+		self::create(new Wallet([
+			'customer' => $eCustomer,
+			'structure' => $eCustomer['structure'],
+			'source' => $source,
+			'amount' => $amount,
+			'description' => NULL,
+			'createdBy' => new \user\User(),
+			'payment' => new Payment([
+				'method' => $eMethod,
+				'paidAt' => $paidAt,
+				'externalId' => $externalId,
+			]),
+		]));
+
+	}
+
+	/**
+	 * Avertit l'équipe d'un remboursement laissé sans débit, par ses seuls numéros : sans cahier relié, rien d'autre ne le
+	 * dit. Une fois par clé, chaque reprise relisant les mêmes remboursements. À appeler hors de la transaction du débit, dont
+	 * un retour arrière emporterait l'avertissement.
+	 */
+	public static function signalRefund(string $key, string $message): void {
+
+		if(\Cache::redis()->add(self::getRefundKey($key), 1, self::REFUND_KEY_TIMEOUT)) {
+			trigger_error($message, E_USER_WARNING);
+		}
+
+	}
+
+	/** Le remboursement d'une recharge laissé sans débit, et sa raison. */
+	public static function signalRefundKept(Payment $ePaymentRefill, string $refundId, string $reason): void {
+		self::signalRefund($refundId, 'Refund '.$refundId.' of wallet payment #'.$ePaymentRefill['id'].' not debited for structure #'.$ePaymentRefill['structure']['id'].': '.$reason);
+	}
+
+	public static function getRefundKey(string $key): string {
+		return 'payment-wallet-refund-'.$key;
+	}
+
+	/**
+	 * Les prestataires dont un remboursement débitera seul la cagnotte de ce client : il l'a rechargée par un de leurs liens ou
+	 * à leur TPE, et leur connexion relit les remboursements.
+	 *
+	 * @return string[] des valeurs de `Link.partner`, dans l'ordre alphabétique : celui d'une requête groupée n'est pas fixe
+	 */
+	public static function getRefundPartners(\selling\Customer $eCustomer): array {
+
+		$partners = Link::model()
+			->whereCustomer($eCustomer)
+			->whereSource(Link::WALLET)
+			->whereStatus(Link::PAID)
+			->group('partner')
+			->getColumn('partner');
+
+		$partnerTerminal = TerminalLib::getWalletPartner($eCustomer);
+
+		if($partnerTerminal !== NULL) {
+			$partners[] = $partnerTerminal;
+		}
+
+		sort($partners);
+
+		return array_values(array_filter(array_unique($partners), fn(string $partner) => PartnerLib::acceptRefunds($eCustomer['structure'], $partner)));
+
+	}
+
 	public static function createFromPayment(Payment $ePayment): Wallet {
 
 		// La cagnotte ne règle ni elle-même ni une facture électronique : la seconde n'a pas de source de cagnotte. Le refus
@@ -349,13 +624,27 @@ class WalletLib extends WalletCrud {
 			}
 
 			// Lu en lecture verrouillante : une lecture simple rendrait l'instantané de la transaction, d'avant un règlement validé
-			$paid = Payment::model()
-				->select(['id', 'amountIncludingVat'])
-				->whereSale($eSale)
-				->whereStatus(Payment::PAID)
-				->option('for-update')
-				->getCollection()
-				->sum('amountIncludingVat');
+			if($eSale->isPassSubscription()) {
+
+				// Seul `\pass\PassLib::debitWallet()` débite une souscription, de celles que la cagnotte règle : leur réglé ne
+				// change que sous la fiche du client, déjà tenue
+				$paid = PaymentTransactionLib::getPaidForUpdate($eSale);
+
+			} else {
+
+				// Par la vente : la caisse et la banque règlent une vente ordinaire sans tenir la fiche du client, et la vue de
+				// la transaction peut ignorer leur règlement
+				$paid = PaymentTransactionLib::filterWithPayment(new \Collection([$eSale]))->empty() ?
+					0.0 :
+					Payment::model()
+						->select(['id', 'amountIncludingVat'])
+						->whereSale($eSale)
+						->whereStatus(Payment::PAID)
+						->option('for-update')
+						->getCollection()
+						->sum('amountIncludingVat');
+
+			}
 
 			if(round($amount, 2) > round($eSale['priceIncludingVat'] - $paid, 2)) {
 				return FALSE;
@@ -508,18 +797,32 @@ class WalletLib extends WalletCrud {
 
 		$eCustomer->expects(['structure']);
 
-		// S'il y a déjà un historique pour ce client, on repart forcément de zéro
-		if(self::existsByCustomer($eCustomer)) {
-			$balance = 0;
-		}
+		// Sous le verrou de la fiche, que write() reprend : deux ouvertures simultanées écriraient chacune leur solde
+		// initial, et la seconde l'ajouterait au solde déjà ouvert par la première
+		Wallet::model()->beginTransaction();
 
-		self::write(
-			new Wallet([
-				'customer' => $eCustomer,
-				'source' => Wallet::INITIAL,
-				'amount' => $balance
-			])
-		);
+			if(
+				\selling\Customer::model()->reloadForUpdate($eCustomer, ['wallet']) === FALSE or
+				$eCustomer->acceptWallet()
+			) {
+				Wallet::model()->commit();
+				return;
+			}
+
+			// S'il y a déjà un historique pour ce client, on repart forcément de zéro
+			if(self::existsByCustomer($eCustomer)) {
+				$balance = 0;
+			}
+
+			self::write(
+				new Wallet([
+					'customer' => $eCustomer,
+					'source' => Wallet::INITIAL,
+					'amount' => $balance
+				])
+			);
+
+		Wallet::model()->commit();
 
 		// La première cagnotte de la structure allume aussi la fonctionnalité, que la page Fonctionnalités éteint.
 		if($eCustomer['structure']->conf(\structure\Feature::class)['hasWallet'] === FALSE) {

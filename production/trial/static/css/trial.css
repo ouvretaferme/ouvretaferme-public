@@ -1,0 +1,248 @@
+/* Les variétés, les critères et les participants d'un essai. Sous 768 px, util-table-stack range chaque ligne en carte
+   et ces pistes ne s'appliquent plus. Une liste qu'on range porte la poignée dans une colonne à elle, devant le nom. */
+@media (min-width: 768px) {
+
+	.trial-table-varieties {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.trial-table-varieties.trial-table-sortable {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+	}
+
+	.trial-table-criteria {
+		grid-template-columns: minmax(0, 1fr) auto auto;
+	}
+
+	.trial-table-criteria.trial-table-sortable {
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+	}
+
+	/* Le champ d'ajout prend tout le rang : une ligne qui n'est pas encore rangée n'a ni poignée, ni nom, ni roue. */
+	.trial-table-varieties > .util-table-add-entry > .trial-table-add-field {
+		grid-column: 1 / -1;
+	}
+
+	.trial-table-participants {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+	}
+
+	.trial-table-participants.trial-table-batch {
+		grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+	}
+
+}
+
+/* Le nombre de jours ne se règle que si l'on relance, et à partir d'une date limite : sans elle, une
+   phrase la demande sous la relance (`data-deadline`, tenu par `TrialForm.refresh()`). */
+#trial-form:has(input[name="reminder"][value="0"]:checked) .trial-form-reminder-days,
+#trial-form[data-deadline="0"] .trial-form-reminder-days {
+	display: none;
+}
+
+/* Le champ du cadriciel prend toute la largeur du formulaire, d'où la largeur posée sur la seule date limite,
+   comme sur la date d'une rangée d'ajout (component.css, .util-table-add-entry). */
+#trial-form .trial-form-deadline {
+	width: auto;
+}
+
+#trial-form .trial-form-template {
+	text-decoration: underline;
+}
+
+#trial-form .trial-form-reminder-deadline {
+	display: none;
+}
+
+#trial-form[data-deadline="0"]:has(input[name="reminder"][value="1"]:checked) .trial-form-reminder-deadline {
+	display: block;
+}
+
+.trial-table-choices {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+/* Les financeurs dans le formulaire de l'essai : la poignée, le logo, le nom, le retrait. Sans financeur,
+   la table ne montre pas sa tête seule ; au plafond, la ligne d'ajout laisse sa place à la phrase qui le dit
+   (`data-full`, tenu par `TrialFunderForm.refresh()`). */
+.trial-table-funders {
+	/* La colonne du logo, à la largeur de l'appareil photo de chaque rang (`FunderUi::getRow()`). */
+	--trial-funder-logo-width: 6rem;
+	grid-template-columns: auto var(--trial-funder-logo-width) minmax(0, 1fr) auto;
+	margin-bottom: var(--space-sm);
+}
+
+.trial-table-funders:not(:has([data-funder])) {
+	display: none;
+}
+
+.trial-funders[data-full="1"] .trial-funders-add,
+.trial-funders:not([data-full="1"]) .trial-funders-full {
+	display: none;
+}
+
+/* Une carte de financeur : le logo entier dans une bande de hauteur fixe, le nom en gras dessous, ou seul à
+   la place du logo quand il n'y en a pas, pour que les cartes d'une rangée gardent la même hauteur. */
+.trial-funder-logo {
+	height: 5rem;
+}
+
+.trial-funder-name {
+	font-weight: bold;
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+.trial-funder-logo.trial-funder-name {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.trial-funder-logo + .trial-funder-name {
+	margin-top: var(--space-xs);
+}
+
+@media not all and (min-width: 768px) {
+
+	/* Ce qui précise le type d'un critère coule à sa suite dans la phrase du rang, et se coupe où la ligne finit : une
+	   échelle ou une liste de choix dépasse souvent la largeur, et util-annotation-inline-sm-down la passerait entière
+	   sous son type. */
+	.trial-criterion-detail {
+		display: inline;
+	}
+
+	.trial-criterion-detail::before {
+		content: " · ";
+	}
+
+	/* Le nombre de répondants est ce qui compte le moins dans la carte : le gras y reste au nom et à la valeur. */
+	.trial-results-headcount {
+		font-weight: normal;
+	}
+
+	/* Les graphiques d'une section se comparent d'un rang à l'autre, donc ils ont tous la même longueur : les répondants
+	   gardent la même largeur, celle de « 1 non cultivée », que cette ligne y soit ou non. */
+	.trial-results-graph:not(.util-table-stack-block) + .trial-results-answered {
+		flex: 0 0 7rem;
+	}
+
+	.trial-results-chart > .trial-results-head {
+		text-align: end;
+	}
+
+}
+
+/* La synthèse d'un essai. Sous 768 px, util-table-stack range chaque ligne en carte et la grille ne s'applique plus. */
+@media (min-width: 768px) {
+
+	.trial-results-chart {
+		grid-template-columns: 11rem 8rem minmax(0, 1fr) 6rem;
+	}
+
+	.trial-results-list {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) auto;
+	}
+
+	.trial-results-text {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 4fr);
+	}
+
+	/* La réponse du participant et la moyenne des fermes : trois colonnes égales, que chaque critère garde à la même place. */
+	.trial-results-mine {
+		table-layout: fixed;
+	}
+
+	/* Le graphique s'écarte de la valeur qu'il détaille, que la colonne de la moyenne porte jusqu'à son bord. */
+	.trial-results-chart > :is(.util-table-head, .util-table-row) > .trial-results-graph {
+		padding-left: var(--space-xl);
+	}
+
+}
+
+.trial-results-bars {
+	width: 100%;
+	max-width: 16rem;
+}
+
+.trial-results-photos {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-sm);
+}
+
+.trial-results-photo-image {
+	display: block;
+	height: 7rem;
+	width: auto;
+	max-width: 100%;
+	object-fit: cover;
+}
+
+.trial-results-section {
+	scroll-margin-top: var(--space-md);
+}
+
+/* La répartition d'une note, de 1 à 5 : chaque barre prend son vert, du plus clair au plus foncé (demandé par
+   l'utilisateur le 2026-12-18). Les trois plus foncés sont les verts de la production (`reboot.css`), les deux
+   plus clairs le vert de util-heat (`component.css`) éclairci au blanc. Le plus clair reste sans contour, à la
+   demande de l'utilisateur le 2026-12-18 : sa place sur l'axe et le chiffre dessous disent la note. util-bars
+   peint ses barres en currentColor, seule propriété qu'il expose. */
+.trial-bars-rating > :nth-child(1) {
+	color: color-mix(in srgb, var(--production-light) 45%, white);
+}
+
+.trial-bars-rating > :nth-child(2) {
+	color: color-mix(in srgb, var(--production-light) 70%, white);
+}
+
+.trial-bars-rating > :nth-child(3) {
+	color: var(--production-light);
+}
+
+.trial-bars-rating > :nth-child(4) {
+	color: var(--production);
+}
+
+.trial-bars-rating > :nth-child(5) {
+	color: var(--production-dark);
+}
+
+/* La répartition d'une note de symptômes : chaque barre prend le ton de sa note, de l'orange clair pour 1, aucun
+   symptôme, à l'orange foncé pour 5, attaque très forte, sans brun (décidé le 2026-12-10). Les tons se mêlent à
+   --warning, comme ceux d'une note à --production-light. */
+.trial-bars-severity > :nth-child(1) {
+	color: color-mix(in srgb, var(--warning) 45%, white);
+}
+
+.trial-bars-severity > :nth-child(2) {
+	color: color-mix(in srgb, var(--warning) 70%, white);
+}
+
+.trial-bars-severity > :nth-child(3) {
+	color: var(--warning);
+}
+
+.trial-bars-severity > :nth-child(4) {
+	color: color-mix(in srgb, var(--warning) 86%, black);
+}
+
+.trial-bars-severity > :nth-child(5) {
+	color: var(--warning-on-light);
+}
+
+/* La pile d'une ligne de saisie prend la place qui reste à côté de ses boutons, et son en-tête écarte le nom du champ
+   qui le suit. */
+.trial-entry-row {
+	flex: 1;
+	min-width: 0;
+}
+
+.trial-entry-row-head {
+	gap: var(--space-xs) var(--space-md);
+}
+
+.trial-entry-yield,
+.trial-entry-anonymous-switch {
+	gap: var(--space-xs);
+}

@@ -13,8 +13,7 @@ class SaleLib {
 
 	/**
 	 * Les états d'une vente dont rien n'est encaissé : jamais réglée, réglée en attente d'encaissement,
-	 * ou dont l'encaissement a échoué. Ce que l'accueil de l'adhérent demande, et ce que la relance et
-	 * le bilan disent impayé.
+	 * ou dont l'encaissement a échoué.
 	 */
 	public const PAYMENT_DUE = [NULL, \selling\Sale::NOT_PAID, \selling\Sale::FAILED];
 
@@ -43,8 +42,7 @@ class SaleLib {
 
 	/**
 	 * Si cette vente ou cette facture est à régler (`isOwed()`) sans que rien n'y soit encore encaissé
-	 * (`PAYMENT_DUE`) : ce que la relance, le rappel et la prochaine distribution de l'onglet Règlements
-	 * demandent en entier.
+	 * (`PAYMENT_DUE`) : elle se doit en entier.
 	 */
 	public static function isDue(\selling\Sale|\selling\Invoice $ePayer): bool {
 
@@ -52,6 +50,27 @@ class SaleLib {
 			self::isOwed($ePayer) and
 			in_array($ePayer['paymentStatus'], self::PAYMENT_DUE, TRUE)
 		);
+
+	}
+
+	/**
+	 * Où mène une notification de vente du bureau : la fiche de l'adhérent, une AMAP n'ayant pas de page de vente. La
+	 * vente est relue, la notification ne portant que son identifiant ; effacée depuis ou sans adhérent, elle mène à
+	 * la liste des adhérents.
+	 */
+	public static function getNotificationUrl(\notification\Notification $eNotification): string {
+
+		$eNotification->expects(['eStructure', 'reference']);
+
+		$eSale = \selling\Sale::model()
+			->select(['customer'])
+			->whereId($eNotification['reference'])
+			->whereStructure($eNotification['eStructure'])
+			->get();
+
+		return ($eSale->empty() or $eSale['customer']->empty()) ?
+			\structure\StructureUi::urlAmapCustomers($eNotification['eStructure']) :
+			CustomerUi::url($eSale['customer']);
 
 	}
 
@@ -72,18 +91,22 @@ class SaleLib {
 	 * l'étape `shopDate` de `Sale` refuse les autres dès que la première est dans
 	 * `\shop\SaleLib::getValidStatuses()`.
 	 *
-	 * ⚠️ Tout se construit avant la transaction, comme `MembershipLib::create()` : un refus de
-	 * `build()` lève la `FailAction` avant la moindre écriture, et un `return` posé dans une
-	 * transaction ouverte laisserait le compteur à 1 sans jamais envoyer le COMMIT.
+	 * ⚠️ Les adhérents à servir et les ventes de la date se lisent sous le verrou de la distribution,
+	 * première lecture de la transaction : le geste du producteur, la tâche horaire ou un second onglet
+	 * passent l'un après l'autre, et le second ne trouve plus rien à servir au lieu de créer une
+	 * seconde vente par adhérent. Sous ce verrou se rejugent aussi l'état et le jour de la date, que
+	 * l'annulation et le déplacement écrivent derrière le même : une date annulée pendant l'attente
+	 * rend `salesNone`, et une date déplacée donne aux ventes son nouveau jour et ses points.
+	 * Un refus de `build()` lève la `FailAction` avant la moindre écriture,
+	 * et `commit()` rend alors le verrou sans défaire la transaction d'un appelant.
 	 *
 	 * ⚠️ Chaque vente neuve consomme un numéro de document que rien ne rend
 	 * (`\selling\SaleLib::create()` appelle `ConfigurationLib::getNextDocumentSales()` sans
 	 * condition) : c'est pour cela que le geste passe derrière une confirmation côté écran.
 	 *
-	 * Une souscription dont le produit n'a pas de taux de TVA est sautée, et comptée dans `$skipped`,
-	 * par identifiant de produit : sa ligne s'écrirait sans taux (`Product::acceptVatRate()`). L'écran
-	 * dit combien de souscriptions sont sautées et accorde au nombre de produits le geste qui les
-	 * lève. Sa ligne d'engagement ne reçoit pas de marque (`saleCreatedAt`), donc
+	 * Une souscription dont le produit n'a pas de taux de TVA est sautée (`extractUntaxed()`) : sa ligne
+	 * s'écrirait sans taux. La fiche de la date nomme le produit tant que son taux manque
+	 * (`cProductUntaxed`). Sa ligne d'engagement ne reçoit pas de marque (`saleCreatedAt`), donc
 	 * `SubscriptionDistributionLib::selectMissing()` la rend au passage qui suit le taux reparamétré.
 	 * Une commande par date dont un seul des produits est sauté se marque avec ses autres produits :
 	 * la ligne de vente née sur la date porte sa souscription, et l'anti-join de `selectMissing()`
@@ -100,9 +123,11 @@ class SaleLib {
 	 * ses fermetures sur la date, au passage de la tâche qui suit (`announceEndedByProducers()`), ses
 	 * paniers pouvant naitre quand un de ses contrats en commande par date prend encore des commandes.
 	 *
+	 * Rend les ventes créées et celles qui existaient et reçoivent un panier de plus (`completed`).
+	 *
 	 * @param array<int, int> $skipped le nombre de souscriptions sautées, par identifiant de produit
 	 */
-	public static function createByDistribution(Producer $eProducer, Distribution $eDistribution, array &$skipped = []): \Collection {
+	public static function createByDistribution(Producer $eProducer, Distribution $eDistribution): \Collection {
 
 		$eProducer->expects(['producer']);
 		$eDistribution->expects(['shopDate' => ['points']]);
@@ -114,7 +139,51 @@ class SaleLib {
 		// sur le nom de la propriété qui lui manque, plutôt que six niveaux plus bas, dans le calcul d'un taux.
 		$eStructure->expects(['legalCountry', 'legalPostcode']);
 
+		\selling\Sale::model()->beginTransaction();
+
+		try {
+
+			$eDistributionLocked = Distribution::model()
+				->select(['status', 'shopDate' => ['deliveryDate', 'points']])
+				->whereId($eDistribution)
+				->getForUpdate();
+
+			// L'annulation et le déplacement de la date prennent le même verrou : la date se rejuge et
+			// son jour se relit ici, une date annulée pendant l'attente ne se sert pas.
+			if($eDistributionLocked->empty() or $eDistributionLocked['status'] !== Distribution::ACTIVE) {
+
+				Distribution::fail('salesNone');
+
+				$cSale = new \Collection();
+
+			} else {
+
+				$eDistribution['shopDate']['deliveryDate'] = $eDistributionLocked['shopDate']['deliveryDate'];
+				$eDistribution['shopDate']['points'] = $eDistributionLocked['shopDate']['points'];
+
+				$cSale = self::createByDistributionLocked($eProducer, $eDistribution);
+
+			}
+
+		} catch(\FailAction $e) {
+			\selling\Sale::model()->commit();
+			throw $e;
+		}
+
+		\selling\Sale::model()->commit();
+
+		return $cSale;
+
+	}
+
+	/** `createByDistribution()` sous le verrou de la distribution, dans sa transaction. */
+	private static function createByDistributionLocked(Producer $eProducer, Distribution $eDistribution): \Collection {
+
+		$eStructure = $eProducer['producer'];
+
 		$cCustomer = self::getPendingCustomers($eProducer, $eDistribution, Subscription::getSelection());
+		$cCustomerUntaxed = self::extractUntaxed($eStructure, $cCustomer);
+
 		self::fillCustomerSubscriptions($cCustomer);
 
 		// La vente nait au lieu de la date (`buildSale()`).
@@ -124,21 +193,10 @@ class SaleLib {
 
 		$cSaleCreate = new \Collection();
 		$cSaleComplete = new \Collection();
-		$productsSkipped = [];
 
 		$cSubscriptionDistributionSold = new \Collection();
 
 		foreach($cCustomer as $customerId => $eCustomer) {
-
-			foreach($eCustomer['cSubscription']->find(fn(Subscription $eSubscription) => $eSubscription['eProduct']->acceptVatRate() === FALSE) as $eSubscription) {
-				$productsSkipped[] = $eSubscription['eProduct']['id'];
-			}
-
-			$eCustomer['cSubscription'] = $eCustomer['cSubscription']->find(fn(Subscription $eSubscription) => $eSubscription['eProduct']->acceptVatRate());
-
-			if($eCustomer['cSubscription']->empty()) {
-				continue;
-			}
 
 			$eSale = $cSaleExisting->offsetExists($customerId) ? $cSaleExisting[$customerId] : new \selling\Sale();
 
@@ -165,37 +223,36 @@ class SaleLib {
 
 		}
 
-		$skipped = array_count_values($productsSkipped);
-
 		if($cSaleCreate->empty() and $cSaleComplete->empty()) {
 
-			if($skipped === []) {
+			if($cCustomerUntaxed->empty()) {
 				Distribution::fail('salesNone');
 			} else {
-				Distribution::fail('salesVat', [$skipped]);
+				Distribution::fail('salesVat', [self::groupByProduct($cCustomerUntaxed)]);
 			}
 
 			return new \Collection();
 
 		}
 
-		\selling\Sale::model()->beginTransaction();
+		foreach($cSaleCreate as $eSale) {
+			// `create()` crée lui-même les lignes posées sur `cItemCreate` : un second appel à
+			// `createCollection()` les écrirait en double.
+			\selling\SaleLib::create($eSale);
+		}
 
-			foreach($cSaleCreate as $eSale) {
-				// `create()` crée lui-même les lignes posées sur `cItemCreate` : un second appel à
-				// `createCollection()` les écrirait en double.
-				\selling\SaleLib::create($eSale);
-			}
+		foreach($cSaleComplete as $eSale) {
+			\selling\ItemLib::createCollection($eSale, $eSale['cItemCreate']);
+		}
 
-			foreach($cSaleComplete as $eSale) {
-				\selling\ItemLib::createCollection($eSale, $eSale['cItemCreate']);
-			}
+		SubscriptionDistributionLib::markSaleCreated($cSubscriptionDistributionSold);
 
-			SubscriptionDistributionLib::markSaleCreated($cSubscriptionDistributionSold);
-
-		\selling\Sale::model()->commit();
+		foreach($cSaleCreate as $eSale) {
+			$eSale['completed'] = FALSE;
+		}
 
 		foreach($cSaleComplete as $customerId => $eSale) {
+			$eSale['completed'] = TRUE;
 			$cSaleCreate[$customerId] = $eSale;
 		}
 
@@ -211,11 +268,13 @@ class SaleLib {
 	 * `createByDistribution()` emprunte : la marque des lignes servies une fois (`saleCreatedAt`), et
 	 * l'anti-join sur les lignes de vente vivantes. Une date manquée par un passage sans cron se
 	 * rattrape donc au suivant, tant qu'elle n'est pas passée, et une vente supprimée ou annulée par le
-	 * producteur ne se recrée pas.
+	 * producteur ne se recrée pas. Une date passée ne revient que si le bureau l'a rétablie
+	 * (`createResumedByDistributions()`).
 	 */
 	public static function createDue(): void {
 
 		self::createDueByDistributions(DistributionLib::getForSales());
+		self::createResumedByDistributions(DistributionLib::getForSalesResumed(), isPass: TRUE);
 
 	}
 
@@ -230,17 +289,25 @@ class SaleLib {
 	 * ⚠️ Un couple refusé ne doit pas arrêter les suivants, d'où le `catch` autour de chacun. Deux
 	 * refus y passent. `salesNone` est le cas ordinaire d'une date déjà servie, ou dont toutes les
 	 * ventes refusent une ligne de plus : il se tait, sinon chaque passage tracerait chaque date servie.
-	 * `salesVat` se tait aussi : le produit sans taux est déjà signalé au producteur sur son contrat, et
+	 * `salesVat` se tait aussi : le produit sans taux est déjà signalé au producteur sur la date, et
 	 * le couple se rejoue au passage qui suit le taux reparamétré.
 	 * Tout autre refus, celui d'un `build()` sur un adhérent, levé avant toute écriture, se trace par
 	 * `trigger_error()`, que l'équipe lit dans les erreurs de dev comme celles des autres crons : rien
 	 * ne le montre au producteur, et le couple se rejoue au passage suivant.
+	 *
+	 * Un producteur dont la base ne s'ouvre pas compte aussi parmi les refusés (`openInPass()`), sur toutes ses
+	 * dates du passage, qui ne la rouvre pas pour chacune. Une erreur levée en créant les ventes d'un couple
+	 * n'écrit rien de lui, se journalise avec sa structure et sa date, et laisse passer les suivants comme dans
+	 * `deliverDueBy()` : le couple compte parmi les refusés et se rejoue au passage suivant (décidé le 2026-12-27).
 	 *
 	 * Les ventes nées, la fin des commandes s'annonce à chaque producteur à sa fermeture
 	 * (`announceEndedByProducers()`), puis à l'AMAP à la dernière (`announceEndedByDistributions()`).
 	 * Les deux lisent le même ensemble de producteurs (`getEndAnnouncedByProducer()`) à la même heure :
 	 * aucun n'est annoncé deux fois, et seul un producteur qui entre sur la date après l'annonce de
 	 * l'AMAP est oublié (`announceEndedByProducers()`, « Limites connues »).
+	 *
+	 * Une annonce en erreur se journalise et laisse partir les autres. Levée avant sa marque, elle repart au passage
+	 * suivant ; après, elle ne repart pas, pour ne pas écrire deux fois aux mêmes.
 	 */
 	public static function createDueByDistributions(\Collection $cDistribution): void {
 
@@ -253,16 +320,151 @@ class SaleLib {
 		// e-mail, ou écarté de l'annonce de l'AMAP sans avoir reçu la sienne.
 		$now = \Clock::datetime();
 
-		$cProducer = Producer::model()
+		$cProducer = self::getProducersDelivering($cDistribution);
+		$terms = SubscriptionDistributionLib::getSaleTerms($cProducer, $cDistribution);
+
+		[$refused, $unopened] = self::createDueByTerms($cDistribution, $cProducer, $terms, $now);
+
+		// L'annonce n'écrit que sous l'AMAP de la date, qu'elle ouvre (`announceEndedByDistributions()`).
+		self::announceEnded($cDistribution, $cProducer, $terms, $refused, $unopened, $now);
+
+	}
+
+	/**
+	 * Les ventes de dates passées que le bureau a rétablies (`DistributionLib::restoreCollection()`), créées et
+	 * livrées par les deux chemins de la tâche. Le geste les crée, puis la tâche reprend chaque heure les dates où il
+	 * en manque (`DistributionLib::getForSalesResumed()`) : `salesResumed` s'efface quand le dernier panier est vendu.
+	 * La fin de leurs commandes ne s'annonce pas, leur jour est derrière.
+	 *
+	 * Un producteur sorti depuis livrait ce jour-là : ses paniers sans vente le ramènent parmi ceux qui livrent
+	 * (`ProducerLib::getUnsoldSql()`), et il reprend sa place dans la boutique le temps que ses ventes naissent.
+	 *
+	 * Un refus se journalise au geste, ou au premier passage d'après minuit pour une date rétablie le jour même, et non
+	 * à chaque reprise (`$isPass`) : celui que rien ne lève s'écrirait toutes les heures, sans fin.
+	 */
+	public static function createResumedByDistributions(\Collection $cDistribution, bool $isPass = FALSE): void {
+
+		if($cDistribution->empty()) {
+			return;
+		}
+
+		// Relues dans l'état rétabli, et rangées par identifiant comme la tâche les lit.
+		$cDistribution = DistributionLib::getByIds($cDistribution->getIds(), index: 'id');
+		$cProducer = self::getProducersDelivering($cDistribution);
+
+		$cProducerArchived = $cProducer->find(fn(Producer $e) => $e['status'] === Producer::ARCHIVED);
+		ProducerLib::resumeShop($cProducerArchived);
+
+		$now = \Clock::datetime();
+		$cDistributionLogged = $isPass
+			? $cDistribution->find(fn(Distribution $e) => substr($now, 0, 13) === new \DateTimeImmutable($e['shopDate']['deliveryDate'])->modify('+1 day')->format('Y-m-d').' 00')
+			: $cDistribution;
+
+		self::createDueByTerms($cDistribution, $cProducer, SubscriptionDistributionLib::getSaleTerms($cProducer, $cDistribution), $now, $cDistributionLogged);
+
+		self::deliverDueBy(new DistributionModel()->whereId('IN', $cDistribution));
+
+		if($cProducerArchived->notEmpty()) {
+			ProducerLib::releaseArchived(new ProducerModel()->whereId('IN', $cProducerArchived));
+		}
+
+		self::fillProducersLeft($cDistribution, $cProducer);
+
+		foreach($cDistribution as $eDistribution) {
+			if($eDistribution['cProducerLeft']->empty()) {
+				$eDistribution['salesResumed'] = FALSE;
+				DistributionLib::update($eDistribution, ['salesResumed']);
+			}
+		}
+
+	}
+
+	/**
+	 * Parmi ces dates, celles déjà passées que le bureau a rétablies et où des ventes manquent encore, chacune avec
+	 * les producteurs concernés (`cProducerLeft`) : une base qui ne s'est pas ouverte, une erreur, un refus. Sans
+	 * date rétablie, aucune lecture.
+	 */
+	public static function getResumedLeft(\Collection $cDistribution): \Collection {
+
+		$cDistributionResumed = $cDistribution->find(fn(Distribution $e) => (
+			$e['salesResumed'] and
+			$e['status'] === Distribution::ACTIVE and
+			$e['shopDate']['deliveryDate'] < \Clock::date()
+		));
+
+		if($cDistributionResumed->empty()) {
+			return $cDistributionResumed;
+		}
+
+		self::fillProducersLeft($cDistributionResumed, self::getProducersDelivering($cDistributionResumed));
+
+		return $cDistributionResumed->find(fn(Distribution $e) => $e['cProducerLeft']->notEmpty());
+
+	}
+
+	/**
+	 * Pose sur chaque date les producteurs dont un panier y attend encore sa vente (`cProducerLeft`), et parmi eux ceux
+	 * dont un produit n'a pas de taux de TVA (`cProducerUntaxed`) : la vente ne naitra qu'une fois ce taux renseigné.
+	 */
+	private static function fillProducersLeft(\Collection $cDistribution, \Collection $cProducer): void {
+
+		$ccSubscriptionDistribution = SubscriptionDistributionLib::getMissingByProducersAndDistributions($cProducer, $cDistribution, [
+			'customerProducer' => ['name'],
+			'product' => ['name', 'profile', 'vat'],
+			'contract' => ['producer', 'paymentMode', 'invoicing'],
+			'unitPrice', 'number', 'paymentMode', 'invoicing'
+		]);
+
+		foreach($cDistribution as $eDistribution) {
+
+			$eDistribution['cProducerLeft'] = new \Collection();
+			$eDistribution['cProducerUntaxed'] = new \Collection();
+
+			$ccSubscriptionDistributionProducer = ($ccSubscriptionDistribution[$eDistribution['id']] ?? new \Collection())
+				->reindex(['subscription', 'contract', 'producer']);
+
+			foreach($ccSubscriptionDistributionProducer as $producerId => $cSubscriptionDistribution) {
+
+				$eProducer = $cProducer[$producerId];
+				$eDistribution['cProducerLeft'][$producerId] = $eProducer;
+
+				if(self::extractUntaxed($eProducer['producer'], self::aggregateCustomers($cSubscriptionDistribution))->notEmpty()) {
+					$eDistribution['cProducerUntaxed'][$producerId] = $eProducer;
+				}
+
+			}
+
+		}
+
+	}
+
+	private static function getProducersDelivering(\Collection $cDistribution): \Collection {
+
+		return Producer::model()
 			->select(Producer::getSelection())
 			->whereAmap('IN', $cDistribution->getColumnCollection('amap'))
-			->where(ProducerLib::getDeliveringSql('m1'))
+			->where('('.ProducerLib::getDeliveringSql('m1').' OR '.ProducerLib::getUnsoldSql('m1.id', $cDistribution).')')
 			->getCollection(NULL, NULL, 'id');
 
-		$terms = SubscriptionDistributionLib::getSaleTerms($cProducer, $cDistribution);
+	}
+
+	/**
+	 * La naissance des ventes de chaque couple d'une date et d'un producteur dont l'instant est arrivé
+	 * (`createDueByDistributions()`). L'erreur de l'un n'arrête pas les autres, un passage suivant le rejoue.
+	 * Un refus ne se journalise que sur les dates de `$cDistributionLogged`, toutes par défaut ; une erreur, toujours.
+	 *
+	 * @return array{array<int, array<int, true>>, array<int, true>} les couples refusés, par distribution puis
+	 *   rattachement, et les structures dont la base ne s'est pas ouverte
+	 */
+	private static function createDueByTerms(\Collection $cDistribution, \Collection $cProducer, array $terms, string $now, ?\Collection $cDistributionLogged = NULL): array {
+
+		$cDistributionLogged ??= $cDistribution;
 
 		// Les couples dont la naissance est refusée à ce passage, que l'annonce du producteur retient.
 		$refused = [];
+
+		// Les structures dont la base ne s'est pas ouverte à ce passage, que l'annonce de l'AMAP attend.
+		$unopened = [];
 
 		foreach($terms as $distributionId => $producers) {
 
@@ -276,21 +478,59 @@ class SaleLib {
 					continue;
 				}
 
+				$eProducer = $cProducer[$producerId];
+				$structureId = $eProducer['producer']['id'];
+
+				if(isset($unopened[$structureId])) {
+					$refused[$distributionId][$producerId] = TRUE;
+					continue;
+				}
+
 				$fw = new \FailWatch();
 
 				try {
 
-					// Chaque couple sous sa ferme, ouverte en migrant comme `StructureLib::runAll()` : la vente s'y écrit.
-					// La connexion revient ensuite à rien.
-					\structure\StructureLib::keepConnection(function() use($cProducer, $producerId, $eDistribution) {
+					// Chaque couple sous sa structure productrice, dont la base s'ouvre en se migrant : la vente s'y
+					// écrit. La connexion revient ensuite à rien.
+					$opened = \structure\StructureLib::keepConnection(function() use($eProducer, $eDistribution, &$refused) {
 
-						$eProducer = $cProducer[$producerId];
+						if(self::openInPass($eProducer['producer'], 'amap/cron/sale:create') === FALSE) {
+							return FALSE;
+						}
 
-						\structure\StructureLib::connectDatabase(\structure\StructureLib::getById($eProducer['producer']['id'], ['id', 'type', 'version']));
+						$failAction = NULL;
 
-						self::createByDistribution($eProducer, $eDistribution);
+						// Un refus n'est pas une erreur : il se rend à l'appelant, qui le trie.
+						$created = \structure\StructureLib::runIsolated(
+							'amap/cron/sale:create: structure '.$eProducer['producer']['id'].', distribution '.$eDistribution['id'],
+							function() use($eProducer, $eDistribution, &$failAction) {
+
+								try {
+									self::createByDistribution($eProducer, $eDistribution);
+								} catch(\FailAction $e) {
+									$failAction = $e;
+								}
+
+							}
+						);
+
+						if($failAction !== NULL) {
+							throw $failAction;
+						}
+
+						if($created === FALSE) {
+							$refused[$eDistribution['id']][$eProducer['id']] = TRUE;
+						}
+
+						return TRUE;
 
 					});
+
+					if($opened === FALSE) {
+						$unopened[$structureId] = TRUE;
+						$refused[$distributionId][$producerId] = TRUE;
+						continue;
+					}
 
 					$fw->validate();
 
@@ -306,6 +546,10 @@ class SaleLib {
 						continue;
 					}
 
+					if($cDistributionLogged->offsetExists($distributionId) === FALSE) {
+						continue;
+					}
+
 					$fails = array_map(fn(array $fail) => $fail[0].'\\'.$fail[1], $fw->get());
 
 					trigger_error('Ventes d\'AMAP non créées pour le rattachement #'.$producerId.' sur la distribution #'.$distributionId.', refusées par '.implode(', ', $fails));
@@ -316,8 +560,26 @@ class SaleLib {
 
 		}
 
-		// L'annonce n'écrit que sous l'AMAP de la date, qu'elle ouvre (`announceEndedByDistributions()`).
-		self::announceEnded($cDistribution, $cProducer, $terms, $refused, $now);
+		return [$refused, $unopened];
+
+	}
+
+	/**
+	 * Ouvre, en la migrant, la base d'une structure productrice que sert une passe des ventes, et rend `FALSE` quand
+	 * elle ne s'ouvre pas. Une migration jouée ailleurs ou en échec se journalise sous le nom de la passe, qui
+	 * continue avec les structures suivantes.
+	 *
+	 * L'ouverture seule est isolée, d'où la closure vide : une base qui ne s'ouvre pas retient toutes les dates de la
+	 * structure, une erreur sur ses ventes n'en retient qu'une (`createDueByTerms()`). L'appelant tient la connexion
+	 * (`keepConnection()`), que cette ouverture laisse sur la structure.
+	 */
+	private static function openInPass(\structure\Structure $eStructure, string $pass): bool {
+
+		return \structure\StructureLib::runInPass(
+			\structure\StructureLib::getById($eStructure['id'], ['id', 'type', 'version']),
+			$pass,
+			fn() => NULL
+		);
 
 	}
 
@@ -325,7 +587,7 @@ class SaleLib {
 	 * La fin des commandes des dates du passage, annoncée à chaque producteur à sa fermeture, puis à l'AMAP à la
 	 * dernière (`createDueByDistributions()`).
 	 */
-	private static function announceEnded(\Collection $cDistribution, \Collection $cProducer, array $terms, array $refused, string $now): void {
+	private static function announceEnded(\Collection $cDistribution, \Collection $cProducer, array $terms, array $refused, array $unopened, string $now): void {
 
 		$cShopDate = \shop\Date::model()
 			->select(\shop\DateLib::getEndSelection())
@@ -338,7 +600,7 @@ class SaleLib {
 		$announced = self::getEndAnnouncedByProducer($cDistribution, $cProducer, $cShopDate, $terms);
 
 		self::announceEndedByProducers($cDistribution, $cProducer, $cShopDate, $announced, $refused, $now);
-		self::announceEndedByDistributions($cDistribution, $cProducer, $cShopDate, $terms, $announced, $now);
+		self::announceEndedByDistributions($cDistribution, $cProducer, $cShopDate, $terms, $announced, $unopened, $now);
 
 	}
 
@@ -572,34 +834,44 @@ class SaleLib {
 				}
 
 				$eStructure = $cProducer[$producerId]['producer'];
-				$cStructure = new \Collection([$eStructure['id'] => $eStructure]);
 
-				DistributionHolder::model()->beginTransaction();
-
-					$reserved = DistributionHolderLib::reserveOrderEndEmail($eDistributionHolder);
-
-					if($reserved) {
-						\shop\DateLib::emitOrdersClosed($eShopDate, $cStructure);
-					}
-
-				DistributionHolder::model()->commit();
-
-				if($reserved === FALSE) {
-					continue;
-				}
-
-				\shop\NotificationLib::dateEnded($eShopDate, $cStructure);
-
-				// Jamais une structure vide : l'e-mail compterait alors toutes les ventes de la date.
-				if(
-					$eShopDate['shop']['emailEndDate'] and
-					self::getStructuresSelling($eShopDate, $cStructure)->notEmpty()
-				) {
-					\shop\DateLib::sendEndEmail($eShopDate, $eStructure, $eStructure['legalEmail']);
-				}
+				\structure\StructureLib::runIsolated(
+					'amap/cron/sale:create: end of orders, structure '.$eStructure['id'].', distribution '.$distributionId,
+					fn() => self::announceEndedByProducer($eDistributionHolder, $eShopDate, $eStructure)
+				);
 
 			}
 
+		}
+
+	}
+
+	private static function announceEndedByProducer(DistributionHolder $eDistributionHolder, \shop\Date $eShopDate, \structure\Structure $eStructure): void {
+
+		$cStructure = new \Collection([$eStructure['id'] => $eStructure]);
+
+		DistributionHolder::model()->beginTransaction();
+
+			$reserved = DistributionHolderLib::reserveOrderEndEmail($eDistributionHolder);
+
+			if($reserved) {
+				\shop\DateLib::emitOrdersClosed($eShopDate, $cStructure);
+			}
+
+		DistributionHolder::model()->commit();
+
+		if($reserved === FALSE) {
+			return;
+		}
+
+		\shop\NotificationLib::dateEnded($eShopDate, $cStructure);
+
+		// Jamais une structure vide : l'e-mail compterait alors toutes les ventes de la date.
+		if(
+			$eShopDate['shop']['emailEndDate'] and
+			self::getStructuresSelling($eShopDate, $cStructure)->notEmpty()
+		) {
+			\shop\DateLib::sendEndEmail($eShopDate, $eStructure, $eStructure['legalEmail']);
 		}
 
 	}
@@ -623,69 +895,85 @@ class SaleLib {
 	 * son bureau reçoit à la place le récapitulatif de la veille (`sendEve()`), au plus tard après la
 	 * fermeture de ses commandes par date. Les producteurs du partage reçoivent la leur.
 	 *
+	 * Une date attend le passage suivant quand la base d'un de ses producteurs engagés ne s'est pas ouverte
+	 * (`$unopened`) : ses ventes ne sont pas nées, et l'e-mail ne part qu'une fois. Un autre refus ne la
+	 * retient pas, un produit sans taux de TVA pouvant durer jusqu'à la livraison.
+	 *
 	 * @param array<int, array<int, array>> $terms les termes, par distribution puis par rattachement
 	 * @param array<int, array<int, DistributionHolder>> $announced par distribution puis par rattachement
+	 * @param array<int, bool> $unopened les structures dont la base ne s'est pas ouverte
 	 */
-	private static function announceEndedByDistributions(\Collection $cDistribution, \Collection $cProducer, \Collection $cShopDate, array $terms, array $announced, string $now): void {
+	private static function announceEndedByDistributions(\Collection $cDistribution, \Collection $cProducer, \Collection $cShopDate, array $terms, array $announced, array $unopened, string $now): void {
 
 		foreach($cDistribution as $distributionId => $eDistribution) {
 
-			$eShopDate = $cShopDate[$eDistribution['shopDate']['id']];
+			\structure\StructureLib::runIsolated(
+				'amap/cron/sale:create: end of orders, structure '.$eDistribution['amap']['id'].', distribution '.$distributionId,
+				fn() => self::announceEndedByDistribution($eDistribution, $cProducer, $cShopDate[$eDistribution['shopDate']['id']], $terms[$distributionId] ?? [], $announced[$distributionId] ?? [], $unopened, $now)
+			);
 
-			if(
-				$eShopDate['orderEndEmailedAt'] !== NULL or
-				$eShopDate['shop']['status'] === \shop\Shop::DELETED
-			) {
-				continue;
+		}
+
+	}
+
+	private static function announceEndedByDistribution(Distribution $eDistribution, \Collection $cProducer, \shop\Date $eShopDate, array $terms, array $announced, array $unopened, string $now): void {
+
+		if(
+			$eShopDate['orderEndEmailedAt'] !== NULL or
+			$eShopDate['shop']['status'] === \shop\Shop::DELETED
+		) {
+			return;
+		}
+
+		$endAt = self::getEndAnnouncedAt($eDistribution, $terms);
+
+		if($endAt === NULL or $endAt > $now) {
+			return;
+		}
+
+		if(array_any(array_keys($terms), fn(int $producerId) => isset($unopened[$cProducer[$producerId]['producer']['id']]))) {
+			return;
+		}
+
+		$producers = array_map(fn(int $producerId) => $cProducer[$producerId]['producer']['id'], array_keys($announced));
+
+		$cShare = $eShopDate['shop']['shared'] ? \shop\ShareLib::getByShop($eShopDate['shop']) : new \Collection();
+		$cStructure = \shop\DateLib::getStructuresByShare($eShopDate, $cShare);
+
+		$shop = $eShopDate['structure']->conf(Configuration::class)->hasFeature('shop');
+
+		$cStructure = $cStructure->find(fn(\structure\Structure $eStructure) => (
+			in_array($eStructure['id'], $producers, TRUE) === FALSE and
+			($shop or $eStructure->is($eShopDate['structure']) === FALSE)
+		));
+
+		// La marque est une ligne de l'AMAP : elle s'ouvre, sans migrer, le temps de la poser.
+		$marked = \structure\StructureLib::keepConnection(function() use($eShopDate, $cStructure) {
+
+			\structure\StructureLib::connectDatabase(\structure\StructureLib::getById($eShopDate['structure']['id'], ['id', 'type', 'version']), migrate: FALSE);
+
+			return \shop\DateLib::markEndEmailed($eShopDate, $cStructure);
+
+		});
+
+		if($marked === FALSE) {
+			return;
+		}
+
+		\shop\NotificationLib::dateEnded($eShopDate, $cStructure);
+
+		if($eShopDate['shop']['emailEndDate']) {
+
+			$to = $eShopDate['shop']['email'] ?? $eShopDate['structure']['legalEmail'];
+
+			if($shop) {
+				\shop\DateLib::sendEndEmail($eShopDate, new \structure\Structure(), $to);
+			} else {
+				self::sendEve($eDistribution, $eShopDate, $to);
 			}
 
-			$endAt = self::getEndAnnouncedAt($eDistribution, $terms[$distributionId] ?? []);
-
-			if($endAt === NULL or $endAt > $now) {
-				continue;
-			}
-
-			$producers = array_map(fn(int $producerId) => $cProducer[$producerId]['producer']['id'], array_keys($announced[$distributionId] ?? []));
-
-			$cShare = $eShopDate['shop']['shared'] ? \shop\ShareLib::getByShop($eShopDate['shop']) : new \Collection();
-			$cStructure = \shop\DateLib::getStructuresByShare($eShopDate, $cShare);
-
-			$shop = $eShopDate['structure']->conf(Configuration::class)->hasFeature('shop');
-
-			$cStructure = $cStructure->find(fn(\structure\Structure $eStructure) => (
-				in_array($eStructure['id'], $producers, TRUE) === FALSE and
-				($shop or $eStructure->is($eShopDate['structure']) === FALSE)
-			));
-
-			// La marque est une ligne de l'AMAP : elle s'ouvre, sans migrer, le temps de la poser.
-			$marked = \structure\StructureLib::keepConnection(function() use($eShopDate, $cStructure) {
-
-				\structure\StructureLib::connectDatabase(\structure\StructureLib::getById($eShopDate['structure']['id'], ['id', 'type', 'version']), migrate: FALSE);
-
-				return \shop\DateLib::markEndEmailed($eShopDate, $cStructure);
-
-			});
-
-			if($marked === FALSE) {
-				continue;
-			}
-
-			\shop\NotificationLib::dateEnded($eShopDate, $cStructure);
-
-			if($eShopDate['shop']['emailEndDate']) {
-
-				$to = $eShopDate['shop']['email'] ?? $eShopDate['structure']['legalEmail'];
-
-				if($shop) {
-					\shop\DateLib::sendEndEmail($eShopDate, new \structure\Structure(), $to);
-				} else {
-					self::sendEve($eDistribution, $eShopDate, $to);
-				}
-
-				foreach(self::getStructuresSelling($eShopDate, $cStructure) as $eStructure) {
-					\shop\DateLib::sendEndEmail($eShopDate, $eStructure, $eStructure['legalEmail']);
-				}
-
+			foreach(self::getStructuresSelling($eShopDate, $cStructure) as $eStructure) {
+				\shop\DateLib::sendEndEmail($eShopDate, $eStructure, $eStructure['legalEmail']);
 			}
 
 		}
@@ -773,18 +1061,25 @@ class SaleLib {
 	 * ⚠️ Les ventes se passent par structure, jamais en un lot mêlé : `updatePreparationStatusCollection()`
 	 * ne vérifie les informations légales que sur la structure de la première vente.
 	 *
-	 * Un refus se trace aux passages de minuit du lendemain et du surlendemain de la distribution, et
-	 * pas aux autres : la tâche passe toutes les heures et le refus ne se lève pas tout seul, et le
-	 * second passage absorbe un passage de minuit manqué.
+	 *   Cet écart ne se trace pas : il dit l'état de la structure et non un défaut, que son accueil
+	 *   lui montre déjà (`DashboardLib::getLegal()`).
 	 *
-	 * Une exception levée pendant le passage d'une structure arrête la tâche, et les structures
-	 * suivantes attendent l'heure d'après (arbitré le 16/10) : c'est un bogue, à lire dans
-	 * les erreurs, et aucun `catch` ne le masque.
+	 * Une vente annulée ou supprimée depuis la lecture garde son état : elle est rejugée sous son verrou, et les autres
+	 * de la date passent livrées.
+	 *
+	 * Un refus par l'état de la vente se trace aux passages de minuit du lendemain et du surlendemain
+	 * de la distribution, et pas aux autres : la tâche passe toutes les heures et le refus ne se lève
+	 * pas tout seul, et le second passage absorbe un passage de minuit manqué.
+	 *
+	 * Une erreur levée en livrant les ventes d'une structure sur une date n'en livre aucune de cette date,
+	 * se journalise avec les deux, et laisse passer ses autres dates, donc ses autres AMAP, et les autres
+	 * structures (décidé le 2026-12-27). Ces ventes reviennent au passage suivant, comme celles d'une
+	 * structure dont la base ne s'ouvre pas (`openInPass()`).
 	 */
 	private static function deliverDueBy(DistributionModel $mDistribution): void {
 
-		// Sur tout le parc, sans structure ouverte, puis chaque structure productrice s'ouvre, en migrant comme
-		// `StructureLib::runAll()`, le temps de passer ses ventes livrées.
+		// Sur tout le parc, sans structure ouverte, puis chaque structure productrice s'ouvre, en se migrant, le temps
+		// de passer ses ventes livrées.
 		$cSale = self::applyAmapDue(\selling\Sale::model(), $mDistribution, \Clock::date())
 			->select(\selling\Sale::getSelection())
 			->sort('id')
@@ -793,31 +1088,24 @@ class SaleLib {
 		$traceFrom = (\Clock::timeOfDay() < '01:00:00') ? date('Y-m-d', \Clock::shift('-2 days')) : NULL;
 
 		$ccSale = [];
-		$shopDatesTraced = [];
 		$salesRefused = [];
 
 		foreach($cSale as $eSale) {
 
-			$structureId = $eSale['structure']['id'];
-			$shopDateId = $eSale['shopDate']['id'];
-			$traced = ($traceFrom !== NULL and $eSale['shopDate']['deliveryDate'] >= $traceFrom);
-
 			if($eSale->acceptStatusDelivered() === FALSE) {
 
-				if($traced) {
-					$salesRefused[$shopDateId][] = $eSale['id'];
+				if($traceFrom !== NULL and $eSale['shopDate']['deliveryDate'] >= $traceFrom) {
+					$salesRefused[$eSale['shopDate']['id']][] = $eSale['id'];
 				}
 
 				continue;
 
 			}
 
+			$structureId = $eSale['structure']['id'];
+
 			$ccSale[$structureId] ??= new \Collection();
 			$ccSale[$structureId][$eSale['id']] = $eSale;
-
-			if($traced) {
-				$shopDatesTraced[$structureId][$shopDateId] = $shopDateId;
-			}
 
 		}
 
@@ -825,23 +1113,28 @@ class SaleLib {
 			trigger_error('Ventes d\'AMAP #'.implode(', #', $sales).' non livrées sur la date #'.$shopDateId.', refusées par leur état');
 		}
 
-		foreach($ccSale as $structureId => $cSaleStructure) {
+		foreach($ccSale as $cSaleStructure) {
 
 			if($cSaleStructure->first()['structure']->isLegalInfo() === FALSE) {
-
-				if(isset($shopDatesTraced[$structureId])) {
-					trigger_error('Ventes d\'AMAP non livrées pour la structure #'.$structureId.' sur la date #'.implode(', #', $shopDatesTraced[$structureId]).', refusées par structure\\Structure::notLegal');
-				}
-
 				continue;
-
 			}
 
-			\structure\StructureLib::keepConnection(function() use($structureId, $cSaleStructure) {
+			\structure\StructureLib::keepConnection(function() use($cSaleStructure) {
 
-				\structure\StructureLib::connectDatabase(\structure\StructureLib::getById($structureId, ['id', 'type', 'version']));
+				$eStructure = $cSaleStructure->first()['structure'];
 
-				\selling\SaleLib::updatePreparationStatusCollection($cSaleStructure, \selling\Sale::DELIVERED);
+				if(self::openInPass($eStructure, 'amap/cron/sale:deliver') === FALSE) {
+					return;
+				}
+
+				foreach($cSaleStructure->reindex(['shopDate']) as $shopDateId => $cSaleShopDate) {
+
+					\structure\StructureLib::runIsolated(
+						'amap/cron/sale:deliver: structure '.$eStructure['id'].', shop date '.$shopDateId,
+						fn() => \selling\SaleLib::updatePreparationStatusCollection($cSaleShopDate, \selling\Sale::DELIVERED, new \Collection())
+					);
+
+				}
 
 			});
 
@@ -884,15 +1177,8 @@ class SaleLib {
 	const LOCKED = 'locked';
 	const PENDING = 'pending';
 	const UNSERVED = 'unserved';
-
-	/**
-	 * L'état des ventes d'une date, tel que l'onglet Distributions d'un contrat le dit
-	 * (`fillSalesStates()`).
-	 */
-	const SALES_DELIVERED = 'delivered';
-	const SALES_CREATED = 'created';
-	const SALES_DUE = 'due';
-	const SALES_SCHEDULED = 'scheduled';
+	// L'état d'un rang, jamais celui d'un adhérent : ses autres produits se vendent
+	const UNTAXED = 'untaxed';
 
 	/**
 	 * Ce que la fiche de la date et le panneau de ses ventes affichent, posé sur la distribution qui les
@@ -942,16 +1228,12 @@ class SaleLib {
 	 * qu'il reste à lui servir ne sont pas la même, et le panneau de confirmation doit annoncer la
 	 * seconde.
 	 *
-	 * ⚠️ Les montants n'arrondissent qu'une fois, à la pose, et c'est ce qui les rend comparables :
-	 * `pendingAmount` additionne `unitPrice × number` par ligne d'engagement quand `salesAmount`
-	 * l'additionne par ligne de vente, et une souscription à la fois engagée sur la date et receveuse
-	 * d'un report donne deux lignes d'engagement pour une seule ligne de vente (R-29). Les deux
-	 * sommes portent donc les mêmes produits regroupés autrement, et un `round()` posé dans l'une ou
-	 * l'autre boucle arrondirait sur deux découpes différentes : `amapSubscription.unitPrice` est
-	 * `decimal(10, 4)` (`amap.yml`), donc l'écart se voit au centime dès que le prix passe deux
-	 * décimales, et la bande annoncerait un montant avant le geste et un autre après sur les mêmes
-	 * données. Le total que le panneau affiche est pour cette raison `pendingAmount` et non la somme
-	 * des rangs qu'il montre, chacun arrondi pour lui-même.
+	 * ⚠️ Les montants s'arrondissent par ligne de vente, comme `selling` l'écrit : `amapSubscription.unitPrice`
+	 * est `decimal(10, 4)` (`amap.yml`), et deux paniers à 3,335 € font deux ventes de 3,34 €, soit 6,68 €.
+	 * `pendingAmount` additionne donc les lignes que le geste écrira (`aggregateCustomers()`), et `salesAmount`
+	 * celles qui le sont : la bande dit le même montant avant et après. Ce n'est pas la ligne d'engagement
+	 * qui s'arrondit : une souscription à la fois engagée sur la date et receveuse d'un report en a deux
+	 * pour une seule ligne de vente (R-29).
 	 *
 	 * ⚠️ Ce chiffre n'est un montant TTC que tant que la vente est `INCLUDING`,
 	 * `Item::getUnitPriceIncludingVat()` rendant alors
@@ -1015,7 +1297,7 @@ class SaleLib {
 
 		$propertiesSubscription = [
 			'customerProducer' => ['firstName', 'lastName', 'name', 'status'],
-			'product' => ['name', 'vignette', 'profile'],
+			'product' => ['name', 'vignette', 'profile', 'vat', 'unit' => \product\Unit::getSelection()],
 			'shopPoint' => ['name'],
 			'contract' => ['paymentMode', 'invoicing'],
 			'unitPrice', 'number', 'paymentMode', 'invoicing'
@@ -1052,7 +1334,7 @@ class SaleLib {
 			// lectures de la date avant que le contrat ne les borne.
 			if($eContract->notEmpty()) {
 				$eDistributionDate = clone $eDistribution;
-				self::fillSalesFigures($eDistributionDate, self::aggregateCustomers($cSubscriptionDistributionPendingDate), self::aggregateCustomers($cSubscriptionDistributionEngagedDate), $cSale, $ccItemDate[$shopDateId] ?? new \Collection());
+				self::fillSalesFigures($eProducer['producer'], $eDistributionDate, self::aggregateCustomers($cSubscriptionDistributionPendingDate), self::aggregateCustomers($cSubscriptionDistributionEngagedDate), $cSale, $ccItemDate[$shopDateId] ?? new \Collection());
 				$eDistribution['pendingCustomersDate'] = $eDistributionDate['pendingCustomers'];
 			}
 
@@ -1062,7 +1344,7 @@ class SaleLib {
 			$cCustomerEngaged = self::aggregateCustomers($cSubscriptionDistributionEngaged)->sort('name', natural: TRUE);
 			$cCustomerAbsent = self::aggregateCustomers($cSubscriptionDistributionAbsent)->sort('name', natural: TRUE);
 
-			self::fillSalesFigures($eDistribution, $cCustomerPending, $cCustomerEngaged, $cSale, $ccItem[$shopDateId] ?? new \Collection());
+			self::fillSalesFigures($eProducer['producer'], $eDistribution, $cCustomerPending, $cCustomerEngaged, $cSale, $ccItem[$shopDateId] ?? new \Collection());
 
 			$cProduct = self::groupByProduct($cCustomerEngaged);
 
@@ -1071,6 +1353,13 @@ class SaleLib {
 			$eDistribution['cCustomer'] = $cCustomerEngaged;
 			$eDistribution['cProduct'] = self::groupAbsentByProduct($cProduct, $cCustomerAbsent, $cSubscriptionDistributionAbsent);
 			$eDistribution['cProductPending'] = self::groupByProduct($cCustomerPending, self::PENDING);
+			$eDistribution['cProductUntaxed'] = self::groupByProduct($eDistribution['cCustomerUntaxed']);
+
+			foreach($eDistribution['cProductUntaxed'] as $productId => $eProductUntaxed) {
+				foreach($eProductUntaxed['cCustomer'] as $customerId => $eCustomerUntaxed) {
+					$cProduct[$productId]['cCustomer'][$customerId]['state'] = self::UNTAXED;
+				}
+			}
 
 			if($eContract->empty()) {
 				$eDistribution['pendingCustomersDate'] = $eDistribution['pendingCustomers'];
@@ -1079,7 +1368,7 @@ class SaleLib {
 		}
 
 		// Le délai se lit sans garde dès qu'un adhérent reste à servir : il porte un engagement, que la
-		// lecture des délais range sous la date (`fillSalesStates()`). Il se lit après la boucle, une fois
+		// lecture des délais range sous la date. Il se lit après la boucle, une fois
 		// pour les dates qui en ont besoin : la lecture parcourt `$cDistribution`, et un parcours imbriqué
 		// d'une même collection arrêterait le premier.
 		$cDistributionPending = $cDistribution->find(fn(Distribution $eDistribution) => $eDistribution['pendingCustomers'] > 0);
@@ -1110,20 +1399,17 @@ class SaleLib {
 	 * lit `\selling\Sale::getCreateItemsRefusal()`. La carte ne nomme pas l'adhérent bloqué, mais elle le
 	 * compte quand même : sans le refus, il passerait pour une vente à créer.
 	 *
-	 * Bornée à un contrat, elle compte comme `fillSales()` borné : les engagements et les lignes de ce
-	 * contrat seuls (`fillSalesStates()`).
-	 *
 	 * ⚠️ `$cDistribution` doit être indexée par identifiant, chaque date étant celle d'un des
 	 * producteurs de `$cProducer` : la lecture des engagements range ses lignes par date, et c'est cet
 	 * index qui les rend.
 	 */
-	public static function fillSalesByDistributions(\structure\Structure $eStructure, \Collection $cProducer, \Collection $cDistribution, Contract $eContract = new Contract()): void {
+	public static function fillSalesByDistributions(\structure\Structure $eStructure, \Collection $cProducer, \Collection $cDistribution): void {
 
 		if($cDistribution->empty()) {
 			return;
 		}
 
-		$propertiesSubscription = ['customerProducer', 'contract' => ['paymentMode', 'invoicing'], 'unitPrice', 'number', 'paymentMode', 'invoicing'];
+		$propertiesSubscription = ['customerProducer', 'product' => ['vat'], 'contract' => ['paymentMode', 'invoicing'], 'unitPrice', 'number', 'paymentMode', 'invoicing'];
 
 		$ccSubscriptionDistributionPending = SubscriptionDistributionLib::getMissingByProducersAndDistributions($cProducer, $cDistribution, $propertiesSubscription);
 		$ccSubscriptionDistributionEngaged = SubscriptionDistributionLib::getEngagedByProducersAndDistributions($cProducer, $cDistribution, $propertiesSubscription);
@@ -1132,16 +1418,17 @@ class SaleLib {
 			->whereShopDate('IN', $cDistribution->getColumnCollection('shopDate'))
 			->getCollection(NULL, NULL, ['shopDate', 'customer']);
 
-		$ccItem = self::getSubscriptionItemsByShopDates($ccSale, $eContract);
+		$ccItem = self::getSubscriptionItemsByShopDates($ccSale);
 
 		foreach($cDistribution as $distributionId => $eDistribution) {
 
 			$shopDateId = $eDistribution['shopDate']['id'];
 
 			self::fillSalesFigures(
+				$eStructure,
 				$eDistribution,
-				self::aggregateCustomers(self::filterByContract($ccSubscriptionDistributionPending[$distributionId] ?? new \Collection(), $eContract)),
-				self::aggregateCustomers(self::filterByContract($ccSubscriptionDistributionEngaged[$distributionId] ?? new \Collection(), $eContract)),
+				self::aggregateCustomers($ccSubscriptionDistributionPending[$distributionId] ?? new \Collection()),
+				self::aggregateCustomers($ccSubscriptionDistributionEngaged[$distributionId] ?? new \Collection()),
 				$ccSale[$shopDateId] ?? new \Collection(),
 				$ccItem[$shopDateId] ?? new \Collection()
 			);
@@ -1189,81 +1476,6 @@ class SaleLib {
 	}
 
 	/**
-	 * L'état des ventes de chaque date d'un contrat, pour la colonne Ventes de son onglet
-	 * Distributions : `salesState`, l'une des constantes `SALES_*` ou `NULL` quand il n'y a rien à
-	 * dire, et `salesDueAt`, le jour où la tâche les créera quand ce jour est encore à venir.
-	 *
-	 * Les chiffres sont ceux de la carte de l'AMAP et de la branche Ventes de la fiche
-	 * (`fillSalesByDistributions()`), bornés au contrat comme la fiche de son onglet : la colonne et la
-	 * fiche ouverte au clic sur la date disent alors le même état. Une même vente portant les lignes
-	 * de tous les contrats de l'adhérent (R-29), elle fait l'état de chaque contrat qui y a une ligne.
-	 *
-	 * - une date passée dont toutes les ventes sont livrées est livrée, et créée tant qu'une reste à
-	 *   livrer : la tâche les livre le lendemain (`deliverDue()`), et une vente qu'elle refuse attend le
-	 *   producteur. Sans vente, elle ne dit rien, puisqu'une date passée ne se rattrape plus (R7,
-	 *   `DistributionLib::getForSales()`) ;
-	 * - une date à venir qui laisse des adhérents à servir est à créer, et le jour de la création
-	 *   est celui de la tâche (`createDueByDistributions()`), que `getDueAt()` décide. Ce jour arrivé,
-	 *   elles sont dues : la tâche les crée à son prochain passage, et le producteur peut les créer
-	 *   lui-même depuis la fiche de la date ;
-	 * - une date à venir servie entièrement porte des ventes créées.
-	 *
-	 * ⚠️ `$cDistribution` est indexée par identifiant, pour la même raison que
-	 * `fillSalesByDistributions()`, et le délai se lit sans garde : une date qui laisse un adhérent à
-	 * servir porte un engagement, que la lecture des délais range sous elle.
-	 */
-	public static function fillSalesStates(Producer $eProducer, \Collection $cDistribution, Contract $eContract): void {
-
-		$eProducer->expects(['producer']);
-
-		if($cDistribution->empty()) {
-			return;
-		}
-
-		$cProducer = new \Collection([$eProducer['id'] => $eProducer]);
-
-		self::fillSalesByDistributions($eProducer['producer'], $cProducer, $cDistribution, $eContract);
-
-		$terms = SubscriptionDistributionLib::getSaleTerms($cProducer, $cDistribution);
-
-		foreach($cDistribution as $distributionId => $eDistribution) {
-
-			$eShopDate = $eDistribution['shopDate'];
-
-			$eDistribution['salesDueAt'] = NULL;
-
-			if($eShopDate->isPast()) {
-
-				if($eDistribution['salesCount'] === 0) {
-					$eDistribution['salesState'] = NULL;
-				} else if($eDistribution['salesDelivered'] === $eDistribution['salesCount']) {
-					$eDistribution['salesState'] = self::SALES_DELIVERED;
-				} else {
-					$eDistribution['salesState'] = self::SALES_CREATED;
-				}
-
-			} else if($eDistribution['pendingCustomers'] > 0) {
-
-				$dueAt = self::getDueAtAhead($eShopDate, $terms[$distributionId][$eProducer['id']]);
-
-				$eDistribution['salesState'] = ($dueAt === NULL) ? self::SALES_DUE : self::SALES_SCHEDULED;
-				$eDistribution['salesDueAt'] = $dueAt;
-
-			} else if($eDistribution['salesCount'] > 0) {
-
-				$eDistribution['salesState'] = self::SALES_CREATED;
-
-			} else {
-
-				$eDistribution['salesState'] = NULL;
-
-			}
-
-		}
-
-	}
-
-	/**
 	 * La décision, adhérent par adhérent, et les chiffres qu'elle donne, posés sur la distribution.
 	 *
 	 * Sortie de `fillSales()` pour être appelée aussi par `fillSalesByDistributions()`, et c'est sa
@@ -1278,14 +1490,18 @@ class SaleLib {
 	 *
 	 * `engagedNumber` et `engagedAmount` totalisent les rangs du panneau des ventes, servis et bloqués
 	 * compris : ce sont les adhérents engagés, les absents venant d'une autre population, sans
-	 * quantité ni montant à la date. Le montant est arrondi une fois, comme `pendingAmount`.
+	 * quantité ni montant à la date. Le montant s'arrondit par ligne, comme `pendingAmount`.
 	 *
 	 * L'adhérent dont aucune ligne n'est plus servie (`SubscriptionDistribution::getUnservedSql()`),
 	 * parce que le producteur a annulé ou supprimé sa vente, n'est ni servi ni à servir : la vente ne
 	 * se recrée pas. Il garde son rang pour le dire, sans compter parmi les engagés ni dans les
 	 * totaux, comme un absent.
+	 *
+	 * Les lignes sans taux de TVA sortent d'abord des adhérents à servir (`extractUntaxed()`), et
+	 * `cCustomerUntaxed` les garde : l'écran n'annonce que ce que le geste écrira. Un adhérent à qui il ne
+	 * reste rien d'autre compte parmi les engagés, sans vente à créer.
 	 */
-	protected static function fillSalesFigures(Distribution $eDistribution, \Collection $cCustomerPending, \Collection $cCustomerEngaged, \Collection $cSale, \Collection $cItem): void {
+	protected static function fillSalesFigures(\structure\Structure $eStructure, Distribution $eDistribution, \Collection $cCustomerPending, \Collection $cCustomerEngaged, \Collection $cSale, \Collection $cItem): void {
 
 		$salesAmount = 0.0;
 		$saleIds = [];
@@ -1306,15 +1522,18 @@ class SaleLib {
 			}
 			$cSaleServing[$eItem['sale']['customer']['id']] = $eItem['sale'];
 
-			$salesAmount += $eItem['unitPrice'] * $eItem['number'];
+			$salesAmount += round($eItem['unitPrice'] * $eItem['number'], 2);
 
 		}
+
+		$cCustomerUntaxed = self::extractUntaxed($eStructure, $cCustomerPending);
 
 		$pendingCustomers = 0;
 		$pendingNumber = 0.0;
 		$pendingAmount = 0.0;
 		$pendingSalesCreated = 0;
 		$pendingSalesCompleted = 0;
+		$pendingWallet = FALSE;
 		$lockedCustomers = 0;
 		$engagedNumber = 0.0;
 		$engagedAmount = 0.0;
@@ -1387,6 +1606,7 @@ class SaleLib {
 			$pendingCustomers++;
 			$pendingNumber += $eCustomerPending['numberDistribution'];
 			$pendingAmount += $eCustomerPending['amount'];
+			$pendingWallet = ($pendingWallet or $eCustomerPending['cSubscription']->contains(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET));
 
 			// Les deux nombres que le panneau annonce, et qui ne se déduisent pas de `pendingCustomers` :
 			// le geste crée une vente à qui n'en a pas et complète celle des autres.
@@ -1409,7 +1629,63 @@ class SaleLib {
 		$eDistribution['pendingAmount'] = round($pendingAmount, 2);
 		$eDistribution['pendingSalesCreated'] = $pendingSalesCreated;
 		$eDistribution['pendingSalesCompleted'] = $pendingSalesCompleted;
+		$eDistribution['pendingWallet'] = $pendingWallet;
 		$eDistribution['lockedCustomers'] = $lockedCustomers;
+		$eDistribution['cCustomerUntaxed'] = $cCustomerUntaxed;
+
+		// Le geste ne sert pas l'adhérent dont tous les produits sont sans taux, qui n'a pas de vente non plus
+		$eDistribution['waitingCustomers'] = $pendingCustomers + $cCustomerUntaxed->find(fn(\selling\Customer $eCustomer) => $cCustomerPending->offsetExists($eCustomer['id']) === FALSE)->count();
+
+	}
+
+	/**
+	 * Retire des adhérents à servir les lignes dont le produit n'a pas de taux de TVA
+	 * (`Product::acceptVatRate()`), que la création saute, et les rend sous leurs adhérents. Un adhérent
+	 * sans autre ligne quitte la collection, les autres gardent la quantité et le montant du reste.
+	 */
+	private static function extractUntaxed(\structure\Structure $eStructure, \Collection $cCustomer): \Collection {
+
+		$cCustomerUntaxed = new \Collection();
+
+		foreach($cCustomer as $customerId => $eCustomer) {
+
+			$cSubscriptionTaxed = new \Collection();
+			$cSubscriptionUntaxed = new \Collection();
+
+			foreach($eCustomer['cSubscription'] as $key => $eSubscription) {
+
+				$eSubscription['product']['structure'] = $eStructure;
+
+				if($eSubscription['product']->acceptVatRate()) {
+					$cSubscriptionTaxed[$key] = $eSubscription;
+				} else {
+					$cSubscriptionUntaxed[$key] = $eSubscription;
+				}
+
+			}
+
+			if($cSubscriptionUntaxed->empty()) {
+				continue;
+			}
+
+			$eCustomerUntaxed = clone $eCustomer;
+			$eCustomerUntaxed['cSubscription'] = $cSubscriptionUntaxed;
+			$eCustomerUntaxed['state'] = self::UNTAXED;
+			$cCustomerUntaxed[$customerId] = $eCustomerUntaxed;
+
+			$eCustomer['cSubscription'] = $cSubscriptionTaxed;
+			$eCustomer['numberDistribution'] = $cSubscriptionTaxed->sum('numberDistribution');
+			$eCustomer['amount'] = $cSubscriptionTaxed->sum('amount');
+
+		}
+
+		foreach($cCustomerUntaxed as $customerId => $eCustomerUntaxed) {
+			if($cCustomer[$customerId]['cSubscription']->empty()) {
+				$cCustomer->offsetUnset($customerId);
+			}
+		}
+
+		return $cCustomerUntaxed;
 
 	}
 
@@ -1671,9 +1947,8 @@ class SaleLib {
 	 * que la création des ventes marque celles qu'elle vient de servir
 	 * (`SubscriptionDistributionLib::markSaleCreated()`).
 	 *
-	 * ⚠️ `amount` s'accumule sans arrondir, sur l'adhérent comme sur la souscription : c'est
-	 * `fillSales()` qui arrondit, une seule fois, et un `round()` ajouté ici découperait l'arrondi par
-	 * ligne d'engagement quand l'autre côté le découpe par ligne de vente.
+	 * ⚠️ `amount` s'arrondit au centime une fois toutes les quantités de l'entrée réunies, comme la ligne de
+	 * vente qu'elle devient, et jamais par ligne d'engagement. Celui de l'adhérent est la somme de ses entrées.
 	 */
 	public static function aggregateCustomers(\Collection $cSubscriptionDistribution): \Collection {
 
@@ -1762,8 +2037,17 @@ class SaleLib {
 				$cSubscription[$key]['cSubscriptionDistribution'][$eSubscriptionDistribution['id']] = $eSubscriptionDistribution;
 
 				$eCustomerAggregated['numberDistribution'] += $number;
-				$eCustomerAggregated['amount'] += $amount;
 
+			}
+
+		}
+
+		// Une entrée devient une ligne de vente, arrondie au centime une fois toutes ses quantités réunies.
+		foreach($cCustomer as $eCustomer) {
+
+			foreach($eCustomer['cSubscription'] as $eSubscription) {
+				$eSubscription['amount'] = round($eSubscription['amount'], 2);
+				$eCustomer['amount'] += $eSubscription['amount'];
 			}
 
 		}
@@ -1944,6 +2228,19 @@ class SaleLib {
 
 	}
 
+	/** Cette structure a-t-elle une vente, quel que soit son client, sur l'une de ces dates de boutique ? */
+	public static function existsByShopDates(\structure\Structure $eStructure, \Collection $cShopDate): bool {
+
+		return (
+			$cShopDate->notEmpty() and
+			\selling\Sale::model()
+				->whereStructure($eStructure)
+				->whereShopDate('IN', $cShopDate)
+				->exists()
+		);
+
+	}
+
 	/**
 	 * Les dates de boutique où la vente de cet adhérent existe et n'accueille plus de ligne :
 	 * `createByDistribution()` la saute, donc ce qu'on y commanderait ne serait jamais servi. La
@@ -2024,6 +2321,11 @@ class SaleLib {
 	 * refuse ce dernier, donc le laisser dans la lecture bloquerait le bureau sur une vente que
 	 * personne ne peut plus toucher.
 	 *
+	 * La vente mère d'une commande passée sur la boutique collective n'y est pas : elle suit ses filles,
+	 * qui portent les articles, le règlement et la facture. `\shop\SaleLib::synchronizeShared()`
+	 * l'annule avec la dernière d'entre elles, et son jour suit celui de la date
+	 * (`\shop\SaleLib::updateDeliveredAtByDate()`).
+	 *
 	 * La sélection est celle de `selling` : ces ventes repartent dans `\selling\SaleLib::update()`, qui
 	 * exige `secured` et `closed`, et dans les deux `accept*` de R12, qui lisent la date de boutique,
 	 * l'adhérent et la vente de marché parente.
@@ -2035,6 +2337,7 @@ class SaleLib {
 		$mSale = \selling\Sale::model()
 			->select(\selling\Sale::getSelection())
 			->whereShopDate('IN', $cDate)
+			->whereProfile('!=', \selling\Sale::SHARED)
 			->wherePreparationStatus('NOT IN', [\selling\Sale::CANCELED, \selling\Sale::EXPIRED])
 			->sort('id');
 
@@ -2043,6 +2346,87 @@ class SaleLib {
 		}
 
 		return $mSale->getCollection(NULL, NULL, ['shopDate', 'id']);
+
+	}
+
+	/**
+	 * Les commandes passées sur ces dates, rangées par date de boutique puis par identifiant : ce que le
+	 * bureau ou le producteur annule ou déplace sans qu'aucune souscription ne le porte. Bornées aux
+	 * ventes d'un producteur quand il est donné.
+	 *
+	 * Une commande se reconnait à une ligne sans souscription, et non à sa vente mère : la boutique
+	 * rattache aussi à une vente mère le panier de l'adhérent qui l'ouvre
+	 * (`\shop\SaleLib::attachSalesNotAffected()`), et une vente saisie par le producteur n'en a pas. La
+	 * commande passée chez deux producteurs y tient deux ventes, que leur vente mère réunit
+	 * (`DistributionLib::fillOrders()`).
+	 *
+	 * Le brouillon et la commande dont le paiement en ligne n'a pas abouti (`BASKET`) n'en sont pas :
+	 * leur client n'a reçu aucune confirmation. Une commande livrée ne s'annule ni ne se déplace plus.
+	 *
+	 * `$lock` lit sous verrou, pour l'annulation qui prévient ces clients de ce qu'elle a annulé.
+	 */
+	public static function getOrdersByShopDates(\Collection $cDate, Producer $eProducer = new Producer(), bool $lock = FALSE): \Collection {
+
+		$customer = ['firstName', 'name', 'email'];
+
+		$mSale = \selling\Sale::model()
+			->select([
+				'id', 'shopDate', 'shopPoint', 'structure', 'sharedParent',
+				'customer' => $customer,
+				'sharedCustomer' => $customer
+			])
+			->join(\selling\Item::model(), 'm2.sale = m1.id AND m2.subscription IS NULL')
+			->where('m1.shopDate', 'IN', $cDate)
+			->where('m1.structure', $eProducer->empty() ? NULL : $eProducer['producer'], if: $eProducer->notEmpty())
+			->where('m1.profile', '!=', \selling\Sale::SHARED)
+			->where('m1.preparationStatus', 'IN', [\selling\Sale::CONFIRMED, \selling\Sale::PREPARED])
+			->sort('m1.id');
+
+		if($lock) {
+			$mSale->option('for-update');
+		}
+
+		return $mSale->getCollection(NULL, NULL, ['shopDate', 'id']);
+
+	}
+
+	/**
+	 * Les commandes de la boutique que l'annulation de ces distributions a emportées, et que les rétablir laisse
+	 * annulées : celle passée chez deux producteurs compte une fois. Une commande annulée avant la distribution, par
+	 * son client ou par le producteur, n'en est pas.
+	 */
+	public static function countOrdersCanceledByDistributions(\Collection $cDistribution): int {
+
+		return self::selectOrdersCanceled(['orders' => new \Sql('COUNT(DISTINCT IFNULL(m1.sharedParent, m1.id))', 'int')], $cDistribution)
+			->get()['orders'];
+
+	}
+
+	/** Ces mêmes commandes, sous la forme de `getOrdersByShopDates()`, pour prévenir leurs clients. */
+	public static function getOrdersCanceledByDistributions(\Collection $cDistribution): \Collection {
+
+		$customer = ['firstName', 'name', 'email'];
+
+		return self::selectOrdersCanceled([
+				'id', 'shopDate', 'shopPoint', 'structure', 'sharedParent',
+				'customer' => $customer,
+				'sharedCustomer' => $customer
+			], $cDistribution)
+			->sort('m1.id')
+			->getCollection(NULL, NULL, ['shopDate', 'id']);
+
+	}
+
+	private static function selectOrdersCanceled(array $properties, \Collection $cDistribution): \selling\SaleModel {
+
+		return \selling\Sale::model()
+			->select($properties)
+			->join(\selling\Item::model(), 'm2.sale = m1.id AND m2.subscription IS NULL')
+			->join(Distribution::model(), 'm3.shopDate = m1.shopDate')
+			->where('m3.id', 'IN', $cDistribution)
+			->where('m1.profile', '!=', \selling\Sale::SHARED)
+			->where('m1.preparationStatus', \selling\Sale::CANCELED)
+			->where('m1.statusAt >= m3.canceledAt');
 
 	}
 
@@ -2119,7 +2503,12 @@ class SaleLib {
 	 * Les deux `accept*` de `selling` s'ajoutent (condition 1 du go, 02/10) : annuler,
 	 * déplacer ou vider une vente changent sa préparation, et une vente que `selling` refuserait
 	 * d'annuler à la main ne doit pas l'être par un détour. Ce sont eux qui écartent une composition,
-	 * une vente partagée, une vente trop ancienne ou un brouillon.
+	 * une vente trop ancienne ou un brouillon.
+	 *
+	 * Ils se demandent sans la date de boutique, qui fait refuser à `selling` la préparation d'une
+	 * commande que son client peut encore modifier. Le bureau peut annuler ou déplacer une date dont les
+	 * commandes sont ouvertes, et la commande suit : annulée, elle ne se modifie plus, et déplacée, elle
+	 * reste à son client.
 	 *
 	 * Une vente dont un règlement attend au TPE bloque pour la même raison (D7 du chantier sumup) :
 	 * `selling` refuse de l'annuler tant que la carte peut encore la payer, et la vider ou changer
@@ -2130,15 +2519,21 @@ class SaleLib {
 
 		$salesSent = \payment\TerminalLib::getSalesSent($cSale);
 
-		return $cSale->find(fn(\selling\Sale $eSale) => (
-			in_array($eSale['id'], $salesSent) or
-			$eSale['closed'] or
-			$eSale['invoice']->notEmpty() or
-			$eSale->hasSuccessfulPayment() or
-			$eSale['preparationStatus'] === \selling\Sale::DELIVERED or
-			$eSale->acceptUpdatePreparationStatus() === FALSE or
-			$eSale->acceptStatusCanceled() === FALSE
-		));
+		return $cSale->find(function(\selling\Sale $eSale) use($salesSent): bool {
+
+			$eSaleOutsideOrder = (clone $eSale)->merge(['shopDate' => new \shop\Date()]);
+
+			return (
+				in_array($eSale['id'], $salesSent) or
+				$eSale['closed'] or
+				$eSale['invoice']->notEmpty() or
+				$eSale->hasSuccessfulPayment() or
+				$eSale['preparationStatus'] === \selling\Sale::DELIVERED or
+				$eSaleOutsideOrder->acceptUpdatePreparationStatus() === FALSE or
+				$eSaleOutsideOrder->acceptStatusCanceled() === FALSE
+			);
+
+		});
 
 	}
 
@@ -2156,21 +2551,25 @@ class SaleLib {
 	 *
 	 * Ce qui ne se débite pas, et reste à régler sans rien écrire :
 	 * - une vente sans ligne de souscription, qui n'est pas une vente de distribution ;
-	 * - une vente dont une seule souscription ne se règle pas par la cagnotte, libre ou par
-	 *   l'échéancier (`Contract::settlesByWallet()`). Le mode se lit au moment du débit, par
-	 *   `getPaymentMode()`, donc un changement de mode vaut pour toutes les ventes qui ne sont pas
-	 *   encore débitées (§ 7). Une vente qui mêle deux contrats du même producteur, l'un par la
-	 *   cagnotte et l'autre non, n'est pas découpée : elle reste à régler entière ;
-	 * - une vente déjà réglée, même en partie, ou facturée. C'est aussi ce qui empêche un second débit
-	 *   quand la vente repasse livrée sans avoir été défaite. Défaite, elle a été remboursée par
-	 *   `refundWallet()`, son net réglé est revenu à zéro, et la livraison suivante la débite de
-	 *   nouveau, une fois ;
-	 * - une vente que le solde ne couvre pas entièrement. Ni solde négatif, ni débit partiel, même
-	 *   quand la structure accepte le solde négatif en boutique (`walletShopNegative`).
+	 * - une vente dont aucune souscription ne se règle par la cagnotte, libre ou par l'échéancier
+	 *   (`Contract::settlesByWallet()`), ou dont une se règle sur facture (`getSalesSettledByWallet()`).
+	 *   Le mode se lit au moment du débit, par `getPaymentMode()`, donc un changement de mode vaut pour
+	 *   toutes les ventes qui ne sont pas encore débitées (§ 7) ;
+	 * - une vente déjà réglée ou facturée. C'est aussi ce qui empêche un second débit quand la vente
+	 *   repasse livrée sans avoir été défaite. Défaite, elle a été remboursée par `refundWallet()`, son
+	 *   net réglé est revenu à zéro, et la livraison suivante la débite de nouveau, une fois ;
+	 * - une vente qui n'est plus livrée, annulée ou rouverte entre la lecture de la file et son tour ;
+	 * - une vente dont le solde ne couvre pas entièrement ce que la cagnotte y règle. Ni solde négatif,
+	 *   ni débit partiel de cette part, même quand la structure accepte le solde négatif en boutique
+	 *   (`walletShopNegative`).
 	 *
 	 * Le montant est celui de la vente au moment du débit : une modulation faite avant la livraison
-	 * est donc déjà dedans. Rend vrai quand la vente est débitée, ce que le rattrapage retire de
-	 * l'enveloppe de l'échéancier (`debitWalletByCustomer()`).
+	 * est donc déjà dedans. Une vente qui mêle un contrat réglé par la cagnotte et un autre à la
+	 * distribution n'est débitée que de la part du premier (décision du 2026-12-22), moins ce qu'un
+	 * règlement plus grand que l'autre part en a déjà payé (`getOwedByWallet()`). Toute autre vente
+	 * réglée en partie, par un acompte ou par la part d'un contrat que l'autre a rejoint depuis, est
+	 * débitée de tout ce qui en reste dû (décision du 2026-12-24). Rend vrai quand la vente est débitée,
+	 * ce que le rattrapage retire de l'enveloppe de l'échéancier (`debitWalletByCustomer()`).
 	 *
 	 * ⚠️ Le solde se lit verrouillé (`getForUpdate()`), dans la transaction de `SaleLib::update()` :
 	 * deux ventes du même adhérent livrées en même temps par deux écrans liraient sinon le même solde,
@@ -2178,69 +2577,332 @@ class SaleLib {
 	 */
 	public static function debitWallet(\selling\Sale $eSale): bool {
 
-		if(self::getSalesSettledByWallet([$eSale['id']]) === []) {
+		$parts = self::getSalesSettledByWallet([$eSale['id']]);
+
+		if($parts === []) {
 			return FALSE;
 		}
 
-		return \payment\WalletLib::debitSale($eSale);
+		\selling\Sale::model()->beginTransaction();
+
+			// La fiche avant la vente, l'ordre de `\payment\WalletLib::debitSale()`, qui les reprend. Le
+			// montant se calcule sous ce verrou : `debitSale()` ne borne qu'à ce qui reste dû de toute la
+			// vente, et un débit passé entre-temps y laisserait la place d'un second.
+			\selling\Customer::model()
+				->select('wallet')
+				->whereId($eSale['customer'])
+				->getForUpdate();
+
+			$eSaleRead = \selling\Sale::model()
+				->select(['id', 'preparationStatus', 'priceIncludingVat', 'paymentAmount'])
+				->whereId($eSale)
+				->getForUpdate();
+
+			// Annulée ou rouverte depuis que la file l'a lue, elle n'avait encore rien à rendre (`refundWallet()`) :
+			// débitée ici, elle garderait l'argent de l'adhérent
+			if($eSaleRead['preparationStatus'] !== \selling\Sale::DELIVERED) {
+				\selling\Sale::model()->commit();
+				return FALSE;
+			}
+
+			if($parts[$eSale['id']]['isMixed']) {
+
+				self::fillSettledBySales(new \Collection([$eSaleRead['id'] => $eSaleRead]), TRUE);
+
+				$amount = self::getOwedByWallet($eSaleRead);
+
+			} else {
+				$amount = \payment\PaymentTransactionLib::getOwedByElement($eSaleRead);
+			}
+
+			$debited = \payment\WalletLib::debitSale($eSale, $amount);
+
+		\selling\Sale::model()->commit();
+
+		if($debited) {
+
+			\selling\Sale::model()->afterCommit('amap-debit-'.$eSale['id'], function() use($eSale): void {
+
+				// Le crédit est validé, une exception le dirait refusé (`Module::afterCommit()`) : la vente garde le réglé du débit
+				try {
+					self::recalculateDebited($eSale);
+				}
+				catch(\Throwable $exception) {
+					trigger_error('Sale #'.$eSale['id'].' debited but not recalculated: '.$exception->getMessage(), E_USER_WARNING);
+				}
+
+			});
+
+		}
+
+		return $debited;
 
 	}
 
 	/**
-	 * Parmi ces ventes, celles que la cagnotte règle : au moins une ligne de souscription, et toutes
-	 * leurs souscriptions réglées par la cagnotte, libre ou par l'échéancier, le mode se lisant au
-	 * moment de la question (`SubscriptionLib::getPaymentMode()`). Une vente qui mêle un contrat
-	 * réglé par la cagnotte et un autre n'en est pas, comme le dit `debitWallet()`.
+	 * Le réglé d'une vente débitée, recalculé une fois le débit validé quand il n'est pas la somme de ses règlements.
 	 *
-	 * Chaque vente rendue porte la part de ses lignes que règlent les échéances notées de
-	 * l'échéancier (`WalletLib::getEnvelopesByCustomers()`), au prix net de la ligne : le débit la
-	 * juge sur l'enveloppe, et le reste de la vente sur le solde libre.
+	 * Le débit recalcule la vente dans la transaction du crédit, dont la vue peut dater d'avant un règlement validé
+	 * depuis sur la même vente, la caisse et la fiche de la vente ne tenant pas la fiche du client
+	 * (`\payment\PaymentTransactionLib::recalculate()`) : payée en entier, elle resterait réglée en partie, et ce reste
+	 * faux arrêterait la file du rattrapage et le départ du producteur. Ici la fiche puis la vente se verrouillent avant
+	 * toute lecture simple, donc la vue date d'après ce règlement.
+	 */
+	public static function recalculateDebited(\selling\Sale $eSale): void {
+
+		\selling\Sale::model()->beginTransaction();
+
+		try {
+
+			WalletLib::lockByCustomers(new \Collection([$eSale['customer']]));
+
+			$eSaleRead = \selling\Sale::model()
+				->select(\selling\Sale::getSelection())
+				->whereId($eSale)
+				->getForUpdate();
+
+			$paid = \payment\Payment::model()
+				->whereSale($eSale)
+				->whereStatus(\payment\Payment::PAID)
+				->getValue(new \Sql('SUM(amountIncludingVat)', 'float'));
+
+			if(round($paid ?? 0.0, 2) !== round($eSaleRead['paymentAmount'] ?? 0.0, 2)) {
+				\payment\PaymentTransactionLib::recalculate($eSaleRead);
+			}
+
+		}
+		catch(\Throwable $exception) {
+			\selling\Sale::model()->rollBack();
+			throw $exception;
+		}
+
+		\selling\Sale::model()->commit();
+
+	}
+
+	/**
+	 * Parmi ces ventes, celles que la cagnotte règle, en tout ou en partie : au moins une ligne d'une
+	 * souscription réglée par la cagnotte, libre ou par l'échéancier, et aucune réglée sur facture, le
+	 * mode se lisant au moment de la question (`SubscriptionLib::getPaymentMode()`). Une vente facturée,
+	 * ou dont une ligne se règle sur facture, n'en est pas : la facture demande la vente entière, la part
+	 * de la cagnotte comprise.
+	 *
+	 * Chaque vente rendue porte :
+	 * - `schedule`, la part de ses lignes que règlent les échéances notées de l'échéancier
+	 *   (`WalletLib::getEnvelopesByCustomers()`), au prix net de la ligne : le débit la juge sur
+	 *   l'enveloppe ;
+	 * - `wallet`, celle que règle le solde libre ;
+	 * - `isMixed`, quand une autre de ses souscriptions se règle à la distribution. Les lignes sans
+	 *   souscription suivent alors cette part-là. Sinon elles suivent la cagnotte, qui règle toute la
+	 *   vente.
+	 *
+	 * Une vente facturée ou à facturer n'y est pas, sauf avec `$toInvoice`, qui la lit comme une vente mêlée quand
+	 * une de ses souscriptions se règle sur facture.
 	 *
 	 * @param int[] $sales
-	 * @return array<int, float> la part de l'échéancier, par identifiant de vente
+	 * @return array<int, array{schedule: float, wallet: float, isMixed: bool}> par identifiant de vente
 	 */
-	private static function getSalesSettledByWallet(array $sales): array {
+	private static function getSalesSettledByWallet(array $sales, bool $toInvoice = FALSE): array {
 
 		$cItem = \selling\Item::model()
 			->select([
-				'sale', 'netPriceIncludingVat', 'ingredientOf',
+				'sale' => ['invoice'],
+				'netPriceIncludingVat',
 				'subscription' => ['paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]
 			])
 			->whereSale('IN', $sales)
 			->whereSubscription('!=', NULL)
+			->whereIngredientOf(NULL)
 			->getCollection();
 
-		$scheduleParts = [];
-		$salesOtherwise = [];
+		$parts = [];
+		$salesMixed = [];
+		$salesInvoiced = [];
 
 		foreach($cItem as $eItem) {
 
 			$sale = $eItem['sale']['id'];
 			$paymentMode = SubscriptionLib::getPaymentMode($eItem['subscription'])[0];
 
-			$scheduleParts[$sale] ??= 0.0;
+			if($eItem['sale']['invoice']->notEmpty() and $toInvoice === FALSE) {
+				$salesInvoiced[$sale] = TRUE;
+			} else if(Contract::settlesByWallet($paymentMode)) {
 
-			if(Contract::settlesByWallet($paymentMode) === FALSE) {
-				$salesOtherwise[] = $sale;
-			} else if(Contract::isScheduleMode($paymentMode) and $eItem['ingredientOf']->empty()) {
-				$scheduleParts[$sale] = round($scheduleParts[$sale] + $eItem['netPriceIncludingVat'], 2);
+				$part = Contract::isScheduleMode($paymentMode) ? 'schedule' : 'wallet';
+
+				$parts[$sale] ??= ['schedule' => 0.0, 'wallet' => 0.0, 'isMixed' => FALSE];
+				$parts[$sale][$part] = round($parts[$sale][$part] + $eItem['netPriceIncludingVat'], 2);
+
+			} else if($paymentMode === Contract::SALE or $toInvoice) {
+				$salesMixed[$sale] = TRUE;
+			} else {
+				$salesInvoiced[$sale] = TRUE;
 			}
 
 		}
 
-		return array_diff_key($scheduleParts, array_flip($salesOtherwise));
+		$parts = array_diff_key($parts, $salesInvoiced);
+
+		foreach(array_intersect_key($parts, $salesMixed) as $sale => $part) {
+
+			// Des paniers à 0 € n'ont rien à demander à la cagnotte
+			if(round($part['schedule'] + $part['wallet'], 2) === 0.0) {
+				unset($parts[$sale]);
+			} else {
+				$parts[$sale]['isMixed'] = TRUE;
+			}
+
+		}
+
+		return $parts;
+
+	}
+
+	/**
+	 * Pose sur ces ventes de quoi partager leurs règlements entre la cagnotte et le reste
+	 * (`SubscriptionPaymentLib::getSettledShare()`), comme
+	 * `SubscriptionPaymentLib::fillSettledByInvoices()` sur une facture :
+	 * - `amountWallet`, ce que valent les lignes que la cagnotte règle quand la vente en mêle d'autres,
+	 *   réglées à la distribution. Nul pour toute autre vente, qui se règle entière d'un côté ou de
+	 *   l'autre ;
+	 * - `amountOutside`, ce que vaut le reste de la vente, lignes sans souscription comprises ;
+	 * - `paidWallet`, ce que la cagnotte leur a réglé.
+	 *
+	 * `$lock` lit les règlements sous verrou (`WalletLib::getDebitedBySales()`).
+	 */
+	public static function fillSettledBySales(\Collection $cSale, bool $lock = FALSE): void {
+
+		if($cSale->empty()) {
+			return;
+		}
+
+		self::applySettledParts($cSale, self::getSalesSettledByWallet($cSale->getIds()), $lock);
+
+	}
+
+	/**
+	 * Le même remplissage depuis des parts déjà lues (`getSalesSettledByWallet()`).
+	 */
+	private static function applySettledParts(\Collection $cSale, array $parts, bool $lock = FALSE): void {
+
+		$debited = WalletLib::getDebitedBySales($cSale, $lock);
+
+		foreach($cSale as $eSale) {
+
+			$sale = $eSale['id'];
+
+			if(array_key_exists($sale, $parts) and $parts[$sale]['isMixed']) {
+				$eSale['amountWallet'] = round($parts[$sale]['schedule'] + $parts[$sale]['wallet'], 2);
+			} else {
+				$eSale['amountWallet'] = 0.0;
+			}
+
+			$eSale['amountOutside'] = round($eSale['priceIncludingVat'] - $eSale['amountWallet'], 2);
+			$eSale['paidWallet'] = $debited[$sale];
+
+		}
+
+	}
+
+	/**
+	 * Ce que la cagnotte doit encore à cette vente mêlée (`fillSettledBySales()`). Un encaissement nul
+	 * en base veut dire que rien n'a été encaissé, comme pour
+	 * `\payment\PaymentTransactionLib::getOwedByElement()`.
+	 */
+	private static function getOwedByWallet(\selling\Sale $eSale): float {
+		return round($eSale['amountWallet'] - SubscriptionPaymentLib::getSettledWallet($eSale, $eSale['paymentAmount'] ?? 0.0, $eSale['paidWallet']), 2);
+	}
+
+	/**
+	 * Ce que chacune de ces lignes de la cagnotte demandera à la facture que sa vente attend : son montant, moins sa
+	 * part de ce que la vente a déjà reçu. La cagnotte a pu payer avant qu'un autre contrat de la vente passe sur
+	 * facture. Les règlements se partagent comme sur une vente mêlée (`getOwedByWallet()`).
+	 *
+	 * @return array<int, float> par identifiant de ligne
+	 */
+	private static function getWalletToInvoice(\Collection $cItem): array {
+
+		$amounts = $cItem->getColumn('netPriceIncludingVat', 'id');
+
+		$cSale = new \Collection();
+		$shares = [];
+
+		foreach($cItem as $eItem) {
+
+			$eSale = $eItem['sale'];
+
+			if($eSale['paymentStatus'] === \selling\Sale::PARTIAL_PAID) {
+				$cSale[$eSale['id']] = $eSale;
+				$shares[$eSale['id']][$eItem['id']] = $eItem['netPriceIncludingVat'];
+			} else if(in_array($eSale['paymentStatus'], self::PAYMENT_DUE, TRUE) === FALSE) {
+				$amounts[$eItem['id']] = 0.0;
+			}
+
+		}
+
+		if($cSale->empty()) {
+			return $amounts;
+		}
+
+		$parts = self::getSalesSettledByWallet($cSale->getIds(), toInvoice: TRUE);
+
+		self::applySettledParts($cSale, $parts);
+
+		foreach($shares as $sale => $sharesSale) {
+
+			$amountsTotal = SubscriptionLib::getAmountSum(...array_values($sharesSale));
+
+			// Des lignes à 0 € n'ont rien à partager
+			if($amountsTotal === 0.0) {
+				continue;
+			}
+
+			$eSale = $cSale[$sale];
+
+			$amountOwed = $parts[$sale]['isMixed']
+				? $amountsTotal * self::getOwedByWallet($eSale) / $eSale['amountWallet']
+				: $amountsTotal * \payment\PaymentTransactionLib::getOwedByElement($eSale) / $eSale['priceIncludingVat'];
+
+			$amounts = array_replace($amounts, SubscriptionPaymentLib::splitByShares(round($amountOwed, 2), $sharesSale));
+
+		}
+
+		return $amounts;
+
+	}
+
+	/**
+	 * Ce qui reste dû de cette vente hors de la cagnotte (`fillSettledBySales()`), donc tout ce qui en
+	 * reste dû quand la cagnotte n'en règle pas une part.
+	 */
+	private static function getOwedOutsideWallet(\selling\Sale $eSale): float {
+		return round($eSale['amountOutside'] - SubscriptionPaymentLib::getSettledShare($eSale, $eSale['amountOutside'], $eSale['paymentAmount'] ?? 0.0, $eSale['paidWallet']), 2);
+	}
+
+	/**
+	 * Si l'adhérent doit encore de quoi régler cette vente (`isOwed()`) hors de la cagnotte
+	 * (`fillSettledBySales()`) : une vente mêlée dont il ne reste que la part de la cagnotte n'a plus rien
+	 * à encaisser.
+	 */
+	public static function isOwedOutsideWallet(\selling\Sale $eSale): bool {
+
+		return (
+			self::isOwed($eSale) and
+			($eSale['amountWallet'] === 0.0 or self::getOwedOutsideWallet($eSale) > 0.0)
+		);
 
 	}
 
 	/**
 	 * Les ventes de distribution livrées que la cagnotte de cette fiche doit encore régler, de la plus
 	 * ancienne à la plus récente : celles que `debitWallet()` débiterait si le solde les couvrait.
-	 * Ni réglées, même en partie, ni facturées, d'un montant positif, et réglées par la cagnotte
-	 * (`getSalesSettledByWallet()`).
+	 * Ni réglées, ni facturées, d'un montant positif, et réglées par la cagnotte, en tout ou en partie
+	 * (`getSalesSettledByWallet()`). Une vente réglée en partie y est pour ce qui en reste dû ; quand elle
+	 * mêle deux façons de régler, pour ce qui reste dû de la seule part de la cagnotte.
 	 *
-	 * Chaque vente porte `schedulePart`, ce qu'en règlent les échéances notées de l'échéancier, et
-	 * `walletPart`, ce qu'en règle le solde libre : la façade de la cagnotte libre ne compte que la
-	 * seconde, l'échéancier se réglant par ses échéances.
+	 * Chaque vente porte `isMixed`, et ce que la cagnotte en doit encore : `schedulePart`, que règlent
+	 * les échéances notées de l'échéancier, et `walletPart`, que règle le solde libre. La façade de la
+	 * cagnotte libre ne compte que la seconde, l'échéancier se réglant par ses échéances.
 	 */
 	public static function getWalletUnpaidByCustomer(\selling\Customer $eCustomer): \Collection {
 		return self::getWalletUnpaidByCustomers(new \Collection([$eCustomer['id'] => $eCustomer]));
@@ -2253,12 +2915,12 @@ class SaleLib {
 	public static function getWalletUnpaidByCustomers(\Collection $cCustomer): \Collection {
 
 		$cSale = \selling\Sale::model()
-			->select(['id', 'customer', 'priceIncludingVat', 'deliveredAt'])
+			->select(['id', 'customer', 'priceIncludingVat', 'paymentStatus', 'paymentAmount', 'deliveredAt'])
 			->whereCustomer('IN', $cCustomer)
 			->wherePreparationStatus(\selling\Sale::DELIVERED)
 			->or(
 				fn() => $this->wherePaymentStatus(NULL),
-				fn() => $this->wherePaymentStatus(\selling\Sale::NOT_PAID)
+				fn() => $this->wherePaymentStatus('IN', [\selling\Sale::NOT_PAID, \selling\Sale::PARTIAL_PAID])
 			)
 			->whereInvoice(NULL)
 			->wherePriceIncludingVat('>', 0)
@@ -2269,16 +2931,48 @@ class SaleLib {
 			return $cSale;
 		}
 
-		$scheduleParts = self::getSalesSettledByWallet($cSale->getIds());
+		$parts = self::getSalesSettledByWallet($cSale->getIds());
 
-		$cSale = $cSale->find(fn(\selling\Sale $eSale) => array_key_exists($eSale['id'], $scheduleParts));
+		$cSale = $cSale->find(fn(\selling\Sale $eSale) => array_key_exists($eSale['id'], $parts));
+
+		self::applySettledParts($cSale->find(fn(\selling\Sale $eSale) => (
+			$eSale['paymentStatus'] === \selling\Sale::PARTIAL_PAID or
+			$parts[$eSale['id']]['isMixed']
+		), clone: FALSE), $parts);
 
 		foreach($cSale as $eSale) {
-			$eSale['schedulePart'] = $scheduleParts[$eSale['id']];
-			$eSale['walletPart'] = round($eSale['priceIncludingVat'] - $eSale['schedulePart'], 2);
+
+			['schedule' => $schedule, 'wallet' => $wallet, 'isMixed' => $eSale['isMixed']] = $parts[$eSale['id']];
+
+			if($eSale['isMixed']) {
+
+				$partsOwed = SubscriptionPaymentLib::splitByShares(self::getOwedByWallet($eSale), ['schedule' => $schedule, 'wallet' => $wallet]);
+
+				$eSale['schedulePart'] = $partsOwed['schedule'];
+				$eSale['walletPart'] = $partsOwed['wallet'];
+
+			} else {
+
+				$eSale['schedulePart'] = $schedule;
+
+				if($eSale['paymentStatus'] === \selling\Sale::PARTIAL_PAID) {
+
+					// Entre les échéances et le solde libre, les règlements se partagent comme sur une facture
+					// (`SubscriptionPaymentLib::fillSettledByInvoices()`)
+					$eSale['amountWallet'] = $schedule;
+					$eSale['amountOutside'] = round($eSale['priceIncludingVat'] - $schedule, 2);
+
+					$eSale['schedulePart'] = self::getOwedByWallet($eSale);
+
+				}
+
+				$eSale['walletPart'] = round(\payment\PaymentTransactionLib::getOwedByElement($eSale) - $eSale['schedulePart'], 2);
+
+			}
+
 		}
 
-		return $cSale;
+		return $cSale->find(fn(\selling\Sale $eSale) => $eSale['isMixed'] === FALSE or round($eSale['schedulePart'] + $eSale['walletPart'], 2) > 0.0);
 
 	}
 
@@ -2286,8 +2980,9 @@ class SaleLib {
 	 * Ce que chacune de ces souscriptions laisse à régler sur les ventes livrées de sa cagnotte
 	 * (`getWalletUnpaidByCustomers()`), par identifiant de souscription : la somme de ses seules
 	 * lignes, et non le prix des ventes. Une vente réunit les contrats d'un même producteur à une date,
-	 * et son prix compté sous chacun d'eux le compterait deux fois. Une souscription sans ligne à
-	 * régler vaut 0.
+	 * et son prix compté sous chacun d'eux le compterait deux fois. Ce que la cagnotte doit encore
+	 * d'une vente mêlée ou réglée en partie est partagé entre les seules lignes qu'elle règle, la part de
+	 * l'échéancier (`schedulePart`) entre les siennes. Une souscription sans ligne à régler vaut 0.
 	 *
 	 * @return array<int, float>
 	 */
@@ -2306,17 +3001,77 @@ class SaleLib {
 		}
 
 		$cItem = \selling\Item::model()
-			->select(['subscription', 'netPriceIncludingVat'])
+			->select([
+				'id', 'sale', 'netPriceIncludingVat',
+				'subscription' => ['paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]
+			])
 			->whereSale('IN', $cSale)
-			->whereSubscription('IN', $cSubscription)
+			->whereSubscription('!=', NULL)
 			->whereIngredientOf(NULL)
-			->getCollection();
+			->sort('id')
+			->getCollection(NULL, NULL, ['sale', 'id']);
 
-		foreach($cItem as $eItem) {
-			$unpaid[$eItem['subscription']['id']] = round($unpaid[$eItem['subscription']['id']] + $eItem['netPriceIncludingVat'], 2);
+		foreach($cItem as $sale => $cItemSale) {
+
+			$eSale = $cSale[$sale];
+
+			$amounts = ($eSale['isMixed'] or $eSale['paymentStatus'] === \selling\Sale::PARTIAL_PAID)
+				? self::splitWalletUnpaid($eSale, $cItemSale)
+				: $cItemSale->getColumn('netPriceIncludingVat', 'id');
+
+			foreach($cItemSale as $eItem) {
+
+				$subscription = $eItem['subscription']['id'];
+
+				// La vente peut porter les lignes d'un contrat que l'appelant ne demande pas, ou que la cagnotte ne
+				// règle pas
+				if(array_key_exists($subscription, $unpaid)) {
+					$unpaid[$subscription] = round($unpaid[$subscription] + ($amounts[$eItem['id']] ?? 0.0), 2);
+				}
+
+			}
+
 		}
 
 		return $unpaid;
+
+	}
+
+	/**
+	 * Ce que chaque ligne de souscription de cette vente doit encore à la cagnotte
+	 * (`getWalletUnpaidByCustomers()`), au prorata de son montant : `schedulePart` entre celles de
+	 * l'échéancier, `walletPart` entre celles du solde libre. Une ligne réglée autrement n'y est pas.
+	 *
+	 * @return array<int, float> par identifiant de ligne
+	 */
+	private static function splitWalletUnpaid(\selling\Sale $eSale, \Collection $cItem): array {
+
+		$shares = ['schedulePart' => [], 'walletPart' => []];
+
+		// Hors d'une vente mêlée, le solde libre règle aussi les lignes sans souscription, qui prennent leur part
+		if($eSale['isMixed'] === FALSE) {
+			$shares['walletPart'][0] = round($eSale['priceIncludingVat'] - $cItem->sum('netPriceIncludingVat'), 2);
+		}
+
+		foreach($cItem as $eItem) {
+
+			$paymentMode = SubscriptionLib::getPaymentMode($eItem['subscription'])[0];
+
+			if(Contract::settlesByWallet($paymentMode)) {
+				$shares[Contract::isScheduleMode($paymentMode) ? 'schedulePart' : 'walletPart'][$eItem['id']] = $eItem['netPriceIncludingVat'];
+			}
+
+		}
+
+		$amounts = [];
+
+		foreach($shares as $part => $sharesPart) {
+			if($eSale[$part] > 0.0) {
+				$amounts += SubscriptionPaymentLib::splitByShares($eSale[$part], $sharesPart);
+			}
+		}
+
+		return $amounts;
 
 	}
 
@@ -2326,6 +3081,9 @@ class SaleLib {
 	 * règlements d'un adhérent (`PaymentHistoryLib`) ne garde ainsi que les débits de sa cagnotte qui
 	 * règlent une distribution de ce producteur dans cette AMAP, et nomme leurs contrats : la cagnotte
 	 * est celle de sa fiche dans la boutique du producteur, qui règle aussi ses ventes hors de l'AMAP.
+	 *
+	 * D'une vente mêlée, seuls les contrats réglés par la cagnotte sont nommés. Tous le sont quand aucun
+	 * ne l'est plus : le débit d'un contrat passé depuis à la distribution garde sa ligne.
 	 *
 	 * @param int[] $sales
 	 * @return array<int, string[]> les noms des contrats, rangés, par identifiant de vente
@@ -2341,7 +3099,7 @@ class SaleLib {
 		$cItem = \selling\Item::model()
 			->select([
 				'sale',
-				'subscription' => ['contract' => ['name']]
+				'subscription' => ['paymentMode', 'invoicing', 'contract' => ['name', 'paymentMode', 'invoicing']]
 			])
 			->whereSale('IN', $sales)
 			->whereSubscription('IN', new SubscriptionModel()
@@ -2352,10 +3110,19 @@ class SaleLib {
 			->getCollection();
 
 		$names = [];
+		$namesWallet = [];
 
 		foreach($cItem as $eItem) {
+
 			$names[$eItem['sale']['id']][] = $eItem['subscription']['contract']['name'];
+
+			if(Contract::settlesByWallet(SubscriptionLib::getPaymentMode($eItem['subscription'])[0])) {
+				$namesWallet[$eItem['sale']['id']][] = $eItem['subscription']['contract']['name'];
+			}
+
 		}
+
+		$names = array_replace($names, $namesWallet);
 
 		$collator = \L::getCollator(TRUE);
 
@@ -2377,7 +3144,7 @@ class SaleLib {
 	 *
 	 * Un règlement par la cagnotte en est un comme un autre : la vente ou la facture qu'il règle se
 	 * règle à la distribution ou sur facture, et le débit de la cagnotte qui lui répond est une autre
-	 * ligne. Une vente d'un contrat réglé par la cagnotte n'est pas ici : elle n'a que ce débit.
+	 * ligne. Une vente que la cagnotte règle entière n'est pas ici : elle n'a que ce débit.
 	 */
 	public static function getPaymentsByPayers(\structure\Structure $eStructure, \Collection $cSale, \Collection $cInvoice): \Collection {
 
@@ -2387,7 +3154,9 @@ class SaleLib {
 
 		return \payment\Payment::model()
 			->select([
-				'id', 'sale', 'invoice', 'amountIncludingVat', 'methodName', 'paidAt'
+				// `method` dit un règlement par la cagnotte, qui solde d'abord la part de l'échéancier
+				// (`SubscriptionPaymentLib::getSettledShare()`).
+				'id', 'sale', 'invoice', 'amountIncludingVat', 'method' => ['fqn'], 'methodName', 'paidAt'
 			])
 			->whereStructure($eStructure)
 			->or(
@@ -2403,15 +3172,15 @@ class SaleLib {
 
 	/**
 	 * Le rattrapage au crédit : les ventes livrées que la cagnotte n'avait pas pu régler se débitent,
-	 * de la plus ancienne à la plus récente, chacune entière. Sans ce rattrapage, une vente livrée sur
-	 * un solde insuffisant resterait à régler pour toujours, rien d'autre ne la débitant après sa
-	 * livraison.
+	 * de la plus ancienne à la plus récente, chacune de tout ce que la cagnotte en règle. Sans ce
+	 * rattrapage, une vente livrée sur un solde insuffisant resterait à régler pour toujours, rien
+	 * d'autre ne la débitant après sa livraison.
 	 *
 	 * Le solde se partage en deux (`WalletLib::getEnvelopesByCustomers()`) : l'enveloppe, ce que les
 	 * échéances notées de l'échéancier ont versé et que ses ventes n'ont pas encore pris, et le solde
 	 * libre, le reste, qui règle la cagnotte libre. Une échéance réglée l'est par l'argent versé, et
 	 * aucune vente de la cagnotte libre ne le prend. Une vente se débite quand l'enveloppe couvre sa
-	 * part de l'échéancier et le solde libre le reste :
+	 * part de l'échéancier et le solde libre sa part de la cagnotte libre :
 	 * - une part de l'échéancier que l'enveloppe ne couvre pas écarte la vente, sans arrêter la file :
 	 *   l'échéance suivante la réglera ;
 	 * - une part de la cagnotte libre que le solde libre ne couvre pas arrête la file de la cagnotte
@@ -2475,6 +3244,41 @@ class SaleLib {
 			}
 
 		\selling\Sale::model()->commit();
+
+	}
+
+	/**
+	 * Ce que les factures demandent, ou demanderont à leur émission, des livraisons en cagnotte de chacune
+	 * de ces fiches (`getOwedBySubscriptions()`), par identifiant de fiche. La cagnotte ne les débite pas, et
+	 * son solde n'est pas à rendre tant qu'elles restent dues (décision du 2026-12-24).
+	 *
+	 * @return array<int, float>
+	 */
+	public static function getWalletInvoicedByCustomers(\Collection $cCustomer): array {
+
+		$invoiced = array_fill_keys($cCustomer->getIds(), 0.0);
+
+		if($cCustomer->empty()) {
+			return $invoiced;
+		}
+
+		$cSubscription = Subscription::model()
+			->select(['id', 'customerProducer', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']])
+			->whereCustomerProducer('IN', $cCustomer)
+			->whereStatus('!=', Subscription::DRAFT)
+			->getCollection(NULL, NULL, 'id')
+			->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET);
+
+		foreach(self::getOwedBySubscriptions($cSubscription, untilToday: FALSE) as $eItem) {
+
+			$customer = $cSubscription[$eItem['subscription']['id']]['customerProducer']['id'];
+			$owed = $eItem['ePayer']->empty() ? $eItem['uninvoiced'] : ($eItem['owed'] ?? 0.0);
+
+			$invoiced[$customer] = SubscriptionLib::getAmountSum($invoiced[$customer], $owed);
+
+		}
+
+		return $invoiced;
 
 	}
 
@@ -2589,8 +3393,8 @@ class SaleLib {
 	}
 
 	/**
-	 * R10 : les ventes qui portent une ligne de cette souscription sur une date postérieure à
-	 * `$endAt`, chacune avec ces lignes en `cItemSubscription`.
+	 * R10 : les ventes d'une date postérieure à `$endAt` que cette fin prive d'un panier de la souscription, prêtes
+	 * pour `updateSubscriptionItems()` (`prepareSubscriptionAfter()`).
 	 *
 	 * ⚠️ Seules les lignes mères se lisent (`ingredientOf IS NULL`) : `\selling\ItemLib::deleteCollection()`
 	 * retire déjà les ingrédients d'une ligne composée, qui héritent de sa souscription par le `clone`
@@ -2598,32 +3402,128 @@ class SaleLib {
 	 * supprimer deux fois. La borne est celle de `getSubscriptionItemsBySales()`, pour une autre
 	 * raison : là, ne pas compter deux fois.
 	 *
-	 * La date se lit sur la ligne, que R1 garde alignée sur sa vente, et la borne est celle de
-	 * `SubscriptionDistributionLib::deleteAfterBySubscription()` : strictement après.
+	 * La date se lit sur la ligne, que R1 garde alignée sur sa vente : une vente datée jusqu'à la fin garde tous ses
+	 * paniers, ceux qui y sont avancés compris (`SubscriptionDistribution::isCountedFrom()`).
 	 *
 	 * La vente vient avec la sélection de `selling` et non avec celle de la ligne : elle repart dans
 	 * `recalculate()` puis, vidée, dans `SaleLib::update()`, et elle passe par les `accept*` de R12.
+	 *
+	 * Les ventes se lisent sous leur verrou (`getSubscriptionSalesForUpdate()`) : l'appelant les juge et
+	 * les vide dans sa transaction.
 	 */
+	public static function getBySubscriptionAfterForUpdate(Subscription $eSubscription, string $endAt): \Collection {
+		return self::prepareSubscriptionAfter($eSubscription, $endAt, self::getSubscriptionSalesForUpdate(fn() => self::selectSubscriptionItemsAfter($eSubscription, $endAt)));
+	}
+
+	/** Les mêmes ventes sans leur verrou, pour l'écran qui nomme avant le geste celles qui le refuseraient. */
 	public static function getBySubscriptionAfter(Subscription $eSubscription, string $endAt): \Collection {
+		return self::prepareSubscriptionAfter($eSubscription, $endAt, self::groupSubscriptionItems(self::selectSubscriptionItemsAfter($eSubscription, $endAt)->getCollection()));
+	}
 
-		$cItem = self::selectSubscriptionItems($eSubscription)
-			->whereDeliveredAt('>', $endAt)
-			->getCollection();
+	/**
+	 * Ce que la fin de la souscription retire à ces ventes, toutes d'après elle. La ligne d'une date réunit le panier de
+	 * la date et ceux qui y sont reportés (R-29), et ceux-ci restent dus quand leur propre date est gardée : la ligne ne
+	 * perd que les paniers qui sortent (`prepareSubscriptionNumber()`). Une vente dont aucun panier ne reste perd ses
+	 * lignes en entier, quelle que soit la quantité que le producteur y a mise, et une vente qui ne perd rien n'est pas
+	 * rendue : elle ne retient pas le geste et ne s'écrit pas.
+	 *
+	 * Une commande par date n'a ni absence ni report, et ses paniers sortent donc tous.
+	 */
+	private static function prepareSubscriptionAfter(Subscription $eSubscription, string $endAt, \Collection $cSale): \Collection {
 
-		return self::groupSubscriptionItems($cItem);
+		if($cSale->empty()) {
+			return $cSale;
+		}
 
+		$eSubscription->expects(['number']);
+
+		$from = new \DateTimeImmutable($endAt)->modify('+1 day')->format('Y-m-d');
+
+		$numbersOut = [];
+		$shopDatesKept = [];
+
+		foreach(SubscriptionDistributionLib::getBySubscription($eSubscription) as $eSubscriptionDistribution) {
+
+			$eDistributionServed = $eSubscriptionDistribution->getDistributionServed();
+
+			if($eDistributionServed->empty()) {
+				continue;
+			}
+
+			$shopDateId = $eDistributionServed['shopDate']['id'];
+
+			if($eSubscriptionDistribution->isCountedFrom($from)) {
+
+				if(array_key_exists($shopDateId, $numbersOut) === FALSE) {
+					$numbersOut[$shopDateId] = 0.0;
+				}
+
+				$numbersOut[$shopDateId] += $eSubscriptionDistribution['number'] ?? $eSubscription['number'];
+
+			} else {
+				$shopDatesKept[] = $shopDateId;
+			}
+
+		}
+
+		$cSaleOut = new \Collection();
+
+		foreach($cSale as $saleId => $eSale) {
+
+			$shopDateId = $eSale['shopDate']['id'];
+
+			if(in_array($shopDateId, $shopDatesKept, TRUE) === FALSE) {
+				$eSale['cItemSubscriptionUpdate'] = new \Collection();
+				$cSaleOut[$saleId] = $eSale;
+			} else if(array_key_exists($shopDateId, $numbersOut)) {
+				self::prepareSubscriptionNumber(new \Collection([$eSale]), -$numbersOut[$shopDateId]);
+				$cSaleOut[$saleId] = $eSale;
+			}
+
+		}
+
+		return $cSaleOut;
+
+	}
+
+	private static function selectSubscriptionItemsAfter(Subscription $eSubscription, string $endAt): \selling\ItemModel {
+		return self::selectSubscriptionItems(new \Collection([$eSubscription]))->whereDeliveredAt('>', $endAt);
 	}
 
 	/**
 	 * Les ventes du producteur sur la date de cette livraison : son annulation comme son report les
 	 * annulent toutes, puisque rien n'est plus livré par lui ce jour-là (G9-21). Même lecture que la
-	 * création des ventes, qui retrouve ainsi une vente annulée et ne la recrée pas.
+	 * création des ventes, qui retrouve ainsi une vente annulée et ne la recrée pas, mais rangée par
+	 * vente : l'adhérent qui a un panier et une commande y a deux ventes, dont l'index par adhérent de
+	 * `getByDistribution()` ne garderait que la dernière.
+	 *
+	 * `$lock` lit sous verrou, pour qui écrit ces ventes dans sa transaction sur la foi de leur état.
 	 */
-	public static function getByHolder(DistributionHolder $e): \Collection {
+	public static function getByHolder(DistributionHolder $e, bool $lock = FALSE): \Collection {
 
 		$e->expects(['distribution' => ['shopDate'], 'producer' => ['producer']]);
 
-		return self::getByDistribution($e['producer']['producer'], $e['distribution']);
+		$mSale = self::selectByStructure($e['producer']['producer'], \selling\Sale::getSelection())
+			->whereShopDate($e['distribution']['shopDate']);
+
+		if($lock) {
+			$mSale->option('for-update');
+		}
+
+		return $mSale->getCollection(NULL, NULL, 'id');
+
+	}
+
+	/**
+	 * Le nombre de ventes du producteur sur cette date qui portent un panier, les annulées écartées :
+	 * celles dont un report fait passer les lignes au jour choisi. Une commande de la boutique n'en est
+	 * pas, le report l'annule (`getOrdersByShopDates()`).
+	 */
+	public static function countBasketsByHolder(DistributionHolder $e): int {
+
+		$cSale = self::getByHolder($e)->find(fn(\selling\Sale $eSale) => $eSale['preparationStatus'] !== \selling\Sale::CANCELED);
+
+		return count(array_unique(self::getSubscriptionItemsBySales($cSale)->getColumnCollection('sale')->getIds()));
 
 	}
 
@@ -2635,7 +3535,7 @@ class SaleLib {
 	 *
 	 * Une vente par souscription et non par adhérent : deux souscriptions d'un même adhérent partagent
 	 * la vente, mais chacune n'en porte que ses propres lignes, que `updateSubscriptionItems()` écrit
-	 * une à une.
+	 * une à une. Elles se lisent sous leur verrou, l'appelant les juge et les écrit dans sa transaction.
 	 *
 	 * Chaque panier dit s'il entre ainsi dans une vente (`soldHosted`), ce qui décide de sa marque
 	 * (`SubscriptionDistributionLib::postponeHosted()`).
@@ -2666,7 +3566,7 @@ class SaleLib {
 
 		foreach($cSubscription as $subscriptionId => $eSubscription) {
 
-			$cSale = self::getBySubscriptionAndDistributions($eSubscription, $cDistributionHost);
+			$cSale = self::getBySubscriptionAndDistributionsForUpdate($eSubscription, $cDistributionHost);
 
 			self::prepareSubscriptionNumber($cSale, $numbers[$subscriptionId]);
 
@@ -2688,75 +3588,110 @@ class SaleLib {
 
 	/**
 	 * G3 : les ventes qui portent une ligne de cette souscription sur l'une de ces distributions, sur
-	 * la forme de `getBySubscriptionAfter()`. Ce sont la date que l'adhérent quitte et celle qui
+	 * la forme de `getBySubscriptionAfterForUpdate()`. Ce sont la date que l'adhérent quitte et celle qui
 	 * accueille son report, qui ne tombent jamais sur la même vente, une vente n'ayant qu'une date.
 	 *
 	 * La date se lit sur la ligne par sa date de boutique, la colonne que l'anti-join de
 	 * `SubscriptionDistributionLib::selectMissing()` lit pour ne pas servir deux fois.
 	 */
 	public static function getBySubscriptionAndDistributions(Subscription $eSubscription, \Collection $cDistribution): \Collection {
+		return self::groupSubscriptionItems(self::selectSubscriptionItemsByDistributions($eSubscription, $cDistribution)->getCollection());
+	}
 
-		$cItem = self::selectSubscriptionItems($eSubscription)
-			->whereShopDate('IN', $cDistribution->getColumnCollection('shopDate'))
+	/** `getBySubscriptionAndDistributions()` sous le verrou des ventes, pour le geste qui les écrit sur la foi de leur état. */
+	public static function getBySubscriptionAndDistributionsForUpdate(Subscription $eSubscription, \Collection $cDistribution): \Collection {
+		return self::getSubscriptionSalesForUpdate(fn() => self::selectSubscriptionItemsByDistributions($eSubscription, $cDistribution));
+	}
+
+	private static function selectSubscriptionItemsByDistributions(Subscription $eSubscription, \Collection $cDistribution): \selling\ItemModel {
+		return self::selectSubscriptionItems(new \Collection([$eSubscription]))->whereShopDate('IN', $cDistribution->getColumnCollection('shopDate'));
+	}
+
+	/**
+	 * Les ventes d'une date qui refusent qu'un panier de ces souscriptions y change (`getBlocking()`), lues en une
+	 * fois : la date d'accueil d'un report, parmi celles que `prepareHosted()` reprend, et la date qu'une absence
+	 * quitterait. L'écran le dit avant le geste.
+	 */
+	public static function getBlockingByDistribution(\Collection $cSubscriptionDistribution, Distribution $eDistribution): \Collection {
+
+		if($cSubscriptionDistribution->empty()) {
+			return new \Collection();
+		}
+
+		$cItem = self::selectSubscriptionItems($cSubscriptionDistribution->getColumnCollection('subscription'))
+			->whereShopDate($eDistribution['shopDate'])
 			->getCollection();
 
-		return self::groupSubscriptionItems($cItem);
+		return self::getBlocking(self::groupSubscriptionItems($cItem));
 
 	}
 
 	/**
 	 * La vente de cette date que chacune de ces souscriptions doit encore, pour celles qui se règlent à
-	 * chaque distribution, dérogation comprise : rien n'y est encaissé (`isDue()`). Une souscription
-	 * sans vente due n'a pas de clé. La vente se trouve par ses lignes : c'est la ligne qui porte la
-	 * souscription, et la date de boutique celle de la distribution. Deux souscriptions d'un même
-	 * producteur partagent la même vente.
+	 * chaque distribution, dérogation comprise (`isOwed()`), avec leur part de ce qui en reste dû (`owed`,
+	 * `fillOwed()`). Une souscription sans vente due n'a pas de clé. La vente se trouve par ses lignes :
+	 * c'est la ligne qui porte la souscription, et la date de boutique celle de la distribution. Deux
+	 * souscriptions d'un même producteur partagent la même vente.
 	 *
 	 * @return array<int, \selling\Sale> par identifiant de souscription
 	 */
 	public static function getDueBySubscriptions(\Collection $cSubscription, \shop\Date $eShopDate): array {
 
-		$cSubscriptionSale = $cSubscription->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::SALE);
+		$sales = [];
 
-		if($cSubscriptionSale->empty()) {
-			return [];
+		foreach(self::getItemsBySubscriptions($cSubscription, $eShopDate) as $eItem) {
+
+			$eSale = $eItem['sale'];
+
+			if(self::isOwed($eSale)) {
+				$sales[$eSale['id']] ??= ['payer' => $eSale, 'cSubscription' => new \Collection(), 'cItem' => new \Collection()];
+				$sales[$eSale['id']]['cSubscription'][$eItem['subscription']['id']] = $eItem['subscription'];
+				$sales[$eSale['id']]['cItem'][] = $eItem;
+			}
+
 		}
-
-		$cItem = \selling\Item::model()
-			->select(['subscription', 'sale' => ['priceExcludingVat', 'priceIncludingVat', 'paymentStatus']])
-			->whereSubscription('IN', $cSubscriptionSale)
-			->whereShopDate($eShopDate)
-			->whereIngredientOf(NULL)
-			->whereStatus('NOT IN', [\selling\Sale::CANCELED, \selling\Sale::EXPIRED])
-			->getCollection();
 
 		$salesBySubscription = [];
 
-		foreach($cItem as $eItem) {
-
-			if(self::isDue($eItem['sale'])) {
-				$salesBySubscription[$eItem['subscription']['id']] = $eItem['sale'];
-			}
-
+		foreach(self::fillOwed($sales) as ['payer' => $eSale, 'cSubscription' => $cSubscriptionBySale]) {
+			$salesBySubscription += array_fill_keys($cSubscriptionBySale->getIds(), $eSale);
 		}
 
 		return $salesBySubscription;
 
 	}
 
+	/** Les lignes des ventes d'une date, pour les seules souscriptions réglées à chaque distribution. */
+	private static function getItemsBySubscriptions(\Collection $cSubscription, \shop\Date $eShopDate): \Collection {
+
+		$cSubscriptionSale = $cSubscription->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::SALE);
+
+		if($cSubscriptionSale->empty()) {
+			return new \Collection();
+		}
+
+		return \selling\Item::model()
+			->select(['id', 'subscription', 'netPriceIncludingVat', 'sale' => ['priceExcludingVat', 'priceIncludingVat', 'paymentStatus', 'paymentAmount']])
+			->whereSubscription('IN', $cSubscriptionSale)
+			->whereShopDate($eShopDate)
+			->whereIngredientOf(NULL)
+			->whereStatus('NOT IN', [\selling\Sale::CANCELED, \selling\Sale::EXPIRED])
+			->getCollection();
+
+	}
+
 	/**
 	 * Ce que ces souscriptions doivent encore sur ces dates une fois livrées : réglées à chaque
-	 * distribution, la vente livrée dont rien n'est encaissé ; sur facture, la facture émise qui porte
-	 * la vente et dont rien n'est encaissé. Une vente sans facture émise n'a encore rien à régler sur
-	 * facture. Lu par la relance des impayés, sur une date, pour les contrats réglés à la distribution
-	 * (`RemindLib::getUnpaidRecipients()`). Ce qu'un contrat doit encore, une pièce réglée en partie
-	 * comprise, se lit par `getOwedBySubscriptions()`.
+	 * distribution, la vente livrée ; sur facture, la facture émise qui porte la vente. Une vente sans
+	 * facture émise n'a encore rien à régler sur facture. Lu par la relance des impayés, sur une date,
+	 * pour les contrats réglés à la distribution (`RemindLib::getUnpaidRecipients()`). La part de chaque
+	 * ligne dans ce qui reste dû se lit par `getOwedBySubscriptions()`.
 	 *
 	 * Une pièce se rend une fois avec les souscriptions qu'elle porte, une vente réunissant les
-	 * contrats d'un même producteur à une date, et une facture plusieurs dates. `amount` est la
-	 * somme de ses lignes de ces souscriptions, remise déduite : la pièce peut porter des achats faits
-	 * hors de l'AMAP, que le bureau n'a pas à connaitre.
+	 * contrats d'un même producteur à une date, et une facture plusieurs dates. Elle porte leur part de ce
+	 * qui en reste dû (`owed`, `fillOwed()`), que l'adhérent lit dans son e-mail.
 	 *
-	 * @return array<string, array{payer: \selling\Sale|\selling\Invoice, cSubscription: \Collection, amount: float}> par pièce
+	 * @return array<string, array{payer: \selling\Sale|\selling\Invoice, cSubscription: \Collection}> par pièce
 	 */
 	public static function getUnpaidBySubscriptions(\Collection $cSubscription, \Collection $cShopDate): array {
 
@@ -2771,10 +3706,10 @@ class SaleLib {
 
 		$cItem = \selling\Item::model()
 			->select([
-				'subscription', 'netPriceIncludingVat',
+				'id', 'subscription', 'netPriceIncludingVat',
 				'sale' => [
-					'priceExcludingVat', 'priceIncludingVat', 'paymentStatus', 'deliveredAt',
-					'invoice' => ['number', 'date', 'priceExcludingVat', 'priceIncludingVat', 'status', 'paymentStatus']
+					'priceExcludingVat', 'priceIncludingVat', 'paymentStatus', 'paymentAmount', 'deliveredAt',
+					'invoice' => ['number', 'date', 'priceExcludingVat', 'netPriceIncludingVat', 'status', 'paymentStatus', 'paymentAmount']
 				]
 			])
 			->whereSubscription('IN', $cSubscriptionPayer)
@@ -2798,25 +3733,89 @@ class SaleLib {
 				continue;
 			}
 
-			if(self::isDue($ePayer) === FALSE) {
+			if(self::isOwed($ePayer) === FALSE) {
 				continue;
 			}
 
 			$payer = $ePayer::class.'-'.$ePayer['id'];
 
-			$unpaid[$payer] ??= ['payer' => $ePayer, 'cSubscription' => new \Collection(), 'amount' => 0.0];
+			$unpaid[$payer] ??= ['payer' => $ePayer, 'cSubscription' => new \Collection(), 'cItem' => new \Collection()];
 			$unpaid[$payer]['cSubscription'][$eSubscription['id']] = $eSubscription;
-			$unpaid[$payer]['amount'] = SubscriptionLib::getAmountSum($unpaid[$payer]['amount'], $eItem['netPriceIncludingVat']);
+			$unpaid[$payer]['cItem'][] = $eItem;
 
 		}
 
-		return $unpaid;
+		return self::fillOwed($unpaid);
+
+	}
+
+	/**
+	 * Pose sur chaque pièce à régler (`isOwed()`) ce que ces lignes y doivent encore (`owed`,
+	 * `getOwedAmount()`), et retire celles où elles ne doivent rien. La pièce peut porter d'autres
+	 * lignes, d'un contrat réglé autrement ou d'un achat fait hors de l'AMAP, que l'adhérent paie à part.
+	 *
+	 * @param array<int|string, array{payer: \Element, cSubscription: \Collection, cItem: \Collection}> $pieces
+	 * @return array<int|string, array{payer: \Element, cSubscription: \Collection}> sous les mêmes clés
+	 */
+	private static function fillOwed(array $pieces): array {
+
+		$owed = [];
+		$cInvoicePartial = new \Collection();
+		$cSalePartial = new \Collection();
+
+		foreach($pieces as ['payer' => $ePayer]) {
+
+			if(self::isDue($ePayer)) {
+				continue;
+			}
+
+			if($ePayer instanceof \selling\Invoice) {
+				$cInvoicePartial[$ePayer['id']] = $ePayer;
+			} else {
+				$cSalePartial[$ePayer['id']] = $ePayer;
+			}
+
+		}
+
+		SubscriptionPaymentLib::fillSettledByInvoices($cInvoicePartial);
+		self::fillSettledBySales($cSalePartial);
+
+		foreach($pieces as $key => ['payer' => $ePayer, 'cSubscription' => $cSubscription, 'cItem' => $cItem]) {
+
+			$ePayer['owed'] = self::getOwedAmount($ePayer, $cItem);
+
+			if($ePayer['owed'] > 0.0) {
+				$owed[$key] = ['payer' => $ePayer, 'cSubscription' => $cSubscription];
+			}
+
+		}
+
+		return $owed;
+
+	}
+
+	/**
+	 * Ce que ces lignes d'une vente ou d'une facture à régler doivent encore : leur montant remise déduite
+	 * quand rien n'est encaissé (`isDue()`), leur part du reste quand la pièce est réglée en partie
+	 * (`SubscriptionPaymentLib::getOwedByItems()`).
+	 */
+	private static function getOwedAmount(\Element $ePayer, \Collection $cItem): float {
+
+		$amounts = self::isDue($ePayer)
+			? $cItem->getColumn('netPriceIncludingVat')
+			: SubscriptionPaymentLib::getOwedByItems($ePayer, $cItem);
+
+		return round(SubscriptionLib::getAmountSum(...array_values($amounts)), 2);
 
 	}
 
 	/**
 	 * Ce que les lignes livrées de ces souscriptions doivent encore au producteur, pour celles qui se
-	 * règlent à chaque distribution ou sur facture, dérogation comprise (`SubscriptionLib::getPaymentMode()`).
+	 * règlent à chaque distribution ou sur facture, dérogation comprise (`SubscriptionLib::getPaymentMode()`),
+	 * et pour celles de la cagnotte dont la vente est facturée ou le sera (`getInvoicedSql()`) : la cagnotte ne
+	 * les débite pas (`\payment\WalletLib::debitSale()`), et c'est la facture qui les demande (décision du
+	 * 2026-12-22). Les échéances demandent seules la part de l'échéancier (`SubscriptionPaymentLib`), même sur
+	 * une facture.
 	 * L'onglet Règlements du producteur (`SubscriptionPaymentLib::getDueByProducer()`), le bilan d'un
 	 * contrat archivé et le panneau de son archivage (`BalanceLib`) le lisent ici, pour dire la même somme ;
 	 * le bilan et le panneau en retirent les distributions annulées (`BalanceLib::getOwedHeld()`).
@@ -2827,15 +3826,25 @@ class SaleLib {
 	 * - `owed`, ce qu'elle doit encore : son montant quand rien n'est encaissé sur la pièce
 	 *   (`PAYMENT_DUE`), sa part de ce qui en reste dû quand la pièce est réglée en partie
 	 *   (`SubscriptionPaymentLib::getOwedByItems()`), et `NULL` quand la pièce n'est pas à régler
-	 *   (`isOwed()`, un avoir compris) ou n'a pas encore à l'être.
+	 *   (`isOwed()`, un avoir compris), n'a pas encore à l'être, ou ne doit plus que la part d'autres lignes ;
+	 * - `uninvoiced`, quand `ePayer` est vide, ce que la facture à venir lui demandera : son montant, et pour la
+	 *   cagnotte ce que la vente n'a pas déjà reçu (`getWalletToInvoice()`).
+	 *
+	 * `$untilToday` à `FALSE` rend aussi les lignes livrées d'avance, datées d'un jour à venir : l'adhérent
+	 * doit une facture dès son émission, même quand elle porte la vente du lendemain (`PaymentDueLib`). Le
+	 * producteur et le bilan s'arrêtent à aujourd'hui, où ils comptent la suite dans ce qui reste à livrer.
 	 */
-	public static function getOwedBySubscriptions(\Collection $cSubscription): \Collection {
+	public static function getOwedBySubscriptions(\Collection $cSubscription, bool $untilToday = TRUE): \Collection {
 
 		$cSubscriptionPayer = $cSubscription->find(fn(Subscription $eSubscription) => in_array(SubscriptionLib::getPaymentMode($eSubscription)[0], [Contract::SALE, Contract::INVOICE], TRUE));
+		$cSubscriptionWallet = $cSubscription->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET);
 
-		if($cSubscriptionPayer->empty()) {
+		if($cSubscriptionPayer->empty() and $cSubscriptionWallet->empty()) {
 			return new \Collection();
 		}
+
+		$invoicesIssued = [\selling\Invoice::CONFIRMED, \selling\Invoice::GENERATED];
+		$invoicedSql = self::getInvoicedSql();
 
 		$cItem = \selling\Item::model()
 			->select([
@@ -2849,22 +3858,32 @@ class SaleLib {
 					'invoice' => ['number', 'date', 'dueDate', 'status', 'priceExcludingVat', 'netPriceIncludingVat', 'paymentStatus', 'paymentAmount', 'paidAt']
 				]
 			])
-			->whereSubscription('IN', $cSubscriptionPayer)
+			->or(
+				// Une liste vide ne désigne aucune ligne (`whereBuild()`) : sa branche ne prend rien.
+				fn() => $this->whereSubscription('IN', $cSubscriptionPayer),
+				fn() => $this
+					->whereSubscription('IN', $cSubscriptionWallet)
+					->where($invoicedSql)
+			)
 			->whereIngredientOf(NULL)
 			->whereStatus(\selling\Sale::DELIVERED)
-			->whereDeliveredAt('<=', \Clock::date())
+			->whereDeliveredAt('<=', \Clock::date(), if: $untilToday)
 			->getCollection(NULL, NULL, 'id');
+
+		$cItemWallet = new \Collection();
 
 		// Les lignes de chaque pièce réglée en partie, pour lui partager ce qui reste dû d'un seul tenant.
 		$partial = [];
+		$cInvoicePartial = new \Collection();
+		$cSalePartial = new \Collection();
 
 		foreach($cItem as $eItem) {
 
 			$eInvoice = $eItem['sale']['invoice'];
 
-			if(SubscriptionLib::getPaymentMode($cSubscriptionPayer[$eItem['subscription']['id']])[0] === Contract::SALE) {
+			if(SubscriptionLib::getPaymentMode($cSubscription[$eItem['subscription']['id']])[0] === Contract::SALE) {
 				$eItem['ePayer'] = $eItem['sale'];
-			} else if($eInvoice->notEmpty() and in_array($eInvoice['status'], [\selling\Invoice::CONFIRMED, \selling\Invoice::GENERATED], TRUE)) {
+			} else if($eInvoice->notEmpty() and in_array($eInvoice['status'], $invoicesIssued, TRUE)) {
 				$eItem['ePayer'] = $eInvoice;
 			} else {
 				$eItem['ePayer'] = new \selling\Invoice();
@@ -2872,10 +3891,19 @@ class SaleLib {
 
 			$eItem['owed'] = NULL;
 
-			if(
-				$eItem['ePayer']->empty() or
-				self::isOwed($eItem['ePayer']) === FALSE
-			) {
+			if($eItem['ePayer']->empty()) {
+
+				$eItem['uninvoiced'] = $eItem['netPriceIncludingVat'];
+
+				if($cSubscriptionWallet->offsetExists($eItem['subscription']['id'])) {
+					$cItemWallet[$eItem['id']] = $eItem;
+				}
+
+				continue;
+
+			}
+
+			if(self::isOwed($eItem['ePayer']) === FALSE) {
 				continue;
 			}
 
@@ -2889,9 +3917,32 @@ class SaleLib {
 
 		}
 
+		foreach(self::getWalletToInvoice($cItemWallet) as $item => $amount) {
+			$cItem[$item]['uninvoiced'] = $amount;
+		}
+
+		foreach($partial as ['ePayer' => $ePayer]) {
+
+			if($ePayer instanceof \selling\Invoice) {
+				$cInvoicePartial[$ePayer['id']] = $ePayer;
+			} else {
+				$cSalePartial[$ePayer['id']] = $ePayer;
+			}
+
+		}
+
+		SubscriptionPaymentLib::fillSettledByInvoices($cInvoicePartial);
+		self::fillSettledBySales($cSalePartial);
+
 		foreach($partial as ['ePayer' => $ePayer, 'cItem' => $cItemPartial]) {
 
-			foreach(SubscriptionPaymentLib::getOwedByItems($ePayer, $cItemPartial) as $item => $owed) {
+			$amounts = SubscriptionPaymentLib::getOwedByItems($ePayer, $cItemPartial);
+
+			if(SubscriptionLib::getAmountSum(...array_values($amounts)) === 0.0) {
+				continue;
+			}
+
+			foreach($amounts as $item => $owed) {
 				$cItem[$item]['owed'] = $owed;
 			}
 
@@ -2904,13 +3955,14 @@ class SaleLib {
 	/**
 	 * Les ventes de la prochaine distribution de ces souscriptions, réglées à chaque distribution
 	 * (`eDistributionNext`, `SubscriptionDistributionLib::fillSubscriptionsNextDistribution()`), pas
-	 * encore livrées, ni annulées ni expirées, et qui restent à régler (`isDue()`) : ce que
+	 * encore livrées, ni annulées ni expirées, et qui restent à régler (`isOwed()`) : ce que
 	 * l'onglet Règlements replie sous la prochaine distribution. Une vente livrée aujourd'hui est déjà
 	 * à régler (`getOwedBySubscriptions()`).
 	 *
 	 * Une ligne par vente, avec `eSale`, `cSubscription`, les souscriptions de ses lignes, et `amount`,
-	 * leur montant remise déduite (`netPriceIncludingVat`), seules les lignes de ces souscriptions
-	 * comptant : une vente réunit les contrats d'un même producteur à une date.
+	 * ce que ces lignes doivent encore : leur montant remise déduite (`netPriceIncludingVat`) quand rien
+	 * n'est encaissé, leur part du reste quand la vente est réglée en partie. Seules les lignes de ces
+	 * souscriptions comptent : une vente réunit les contrats d'un même producteur à une date.
 	 *
 	 * @return list<array{eSale: \selling\Sale, cSubscription: \Collection, amount: float}>
 	 */
@@ -2923,7 +3975,7 @@ class SaleLib {
 		$cItem = \selling\Item::model()
 			->select([
 				'id', 'subscription', 'shopDate', 'netPriceIncludingVat',
-				'sale' => ['paymentStatus', 'priceExcludingVat']
+				'sale' => ['paymentStatus', 'paymentAmount', 'priceExcludingVat', 'priceIncludingVat']
 			])
 			->whereSubscription('IN', $cSubscription)
 			->whereShopDate('IN', array_unique($cSubscription->makeArray(fn(Subscription $eSubscription) => $eSubscription['eDistributionNext']['shopDate']['id'])))
@@ -2941,29 +3993,50 @@ class SaleLib {
 			// La même date peut être la prochaine d'une souscription et une autre que la prochaine d'une seconde.
 			if(
 				$eItem['shopDate']->is($eSubscription['eDistributionNext']['shopDate']) === FALSE or
-				self::isDue($eItem['sale']) === FALSE
+				self::isOwed($eItem['sale']) === FALSE
 			) {
 				continue;
 			}
 
 			$sale = $eItem['sale']['id'];
 
-			$sales[$sale] ??= ['eSale' => $eItem['sale'], 'cSubscription' => new \Collection(), 'amount' => 0.0];
+			$sales[$sale] ??= ['eSale' => $eItem['sale'], 'cSubscription' => new \Collection(), 'cItem' => new \Collection()];
 			$sales[$sale]['cSubscription'][$eSubscription['id']] = $eSubscription;
-			$sales[$sale]['amount'] = SubscriptionLib::getAmountSum($sales[$sale]['amount'], $eItem['netPriceIncludingVat']);
+			$sales[$sale]['cItem'][] = $eItem;
 
 		}
 
-		return array_values($sales);
+		$cSalePartial = new \Collection();
+
+		foreach($sales as $sale => ['eSale' => $eSale]) {
+
+			if(self::isDue($eSale) === FALSE) {
+				$cSalePartial[$sale] = $eSale;
+			}
+
+		}
+
+		self::fillSettledBySales($cSalePartial);
+
+		$next = array_map(fn(array $sale) => [
+			'eSale' => $sale['eSale'],
+			'cSubscription' => $sale['cSubscription'],
+			'amount' => self::getOwedAmount($sale['eSale'], $sale['cItem'])
+		], array_values($sales));
+
+		// Une vente mêlée dont il ne reste que la part de la cagnotte n'a plus rien à demander ici
+		return array_values(array_filter($next, fn(array $sale) => $sale['amount'] > 0.0));
 
 	}
 
 	/**
 	 * Les factures émises entre ces deux jours (après `$dateAfter`, jusqu'à `$dateUntil` inclus) qui
-	 * portent une vente livrée d'une de ces souscriptions sur facture (`$subscriptions`, une
-	 * sous-requête, chacune lue avec `$propertiesSubscription`), et dont rien n'est encaissé :
-	 * ce que la relance des impayés rattache à une distribution (`RemindLib::getUnpaidRecipients()`).
-	 * `$dateAfter` à `NULL` n'a pas de borne basse. Même forme que `getUnpaidBySubscriptions()`.
+	 * portent une vente livrée d'une de ces souscriptions sur facture ou par la cagnotte, qui ne débite plus
+	 * une vente facturée (`$subscriptions`, une sous-requête, chacune lue avec `$propertiesSubscription`), et
+	 * qui restent à régler, avec leur part de ce qui en reste dû (`owed`, sans celle de l'échéancier) : ce
+	 * que la relance des impayés rattache à une distribution
+	 * (`RemindLib::getUnpaidRecipients()`). `$dateAfter` à `NULL` n'a pas de borne basse. Même forme que
+	 * `getUnpaidBySubscriptions()`.
 	 *
 	 * La date est celle de la facture (`Invoice::date`), que le producteur pose en l'émettant : une
 	 * facture qu'il antidate avant la distribution déjà relancée n'est rappelée par aucune, et le
@@ -2975,9 +4048,9 @@ class SaleLib {
 
 		$cItem = \selling\Item::model()
 			->select([
-				'subscription' => $propertiesSubscription,
+				'id', 'subscription' => $propertiesSubscription, 'netPriceIncludingVat',
 				'sale' => [
-					'invoice' => ['number', 'priceExcludingVat', 'priceIncludingVat', 'status', 'paymentStatus']
+					'invoice' => ['number', 'priceExcludingVat', 'netPriceIncludingVat', 'status', 'paymentStatus', 'paymentAmount']
 				]
 			])
 			->whereSubscription('IN', $subscriptions)
@@ -3003,60 +4076,179 @@ class SaleLib {
 			$eSubscription = $eItem['subscription'];
 
 			if(
-				SubscriptionLib::getPaymentMode($eSubscription)[0] !== Contract::INVOICE or
-				self::isDue($eInvoice) === FALSE
+				in_array(SubscriptionLib::getPaymentMode($eSubscription)[0], [Contract::INVOICE, Contract::WALLET], TRUE) === FALSE or
+				self::isOwed($eInvoice) === FALSE
 			) {
 				continue;
 			}
 
 			$payer = $eInvoice::class.'-'.$eInvoice['id'];
 
-			$unpaid[$payer] ??= ['payer' => $eInvoice, 'cSubscription' => new \Collection()];
+			$unpaid[$payer] ??= ['payer' => $eInvoice, 'cSubscription' => new \Collection(), 'cItem' => new \Collection()];
 			$unpaid[$payer]['cSubscription'][$eSubscription['id']] = $eSubscription;
+			$unpaid[$payer]['cItem'][] = $eItem;
 
 		}
 
-		return $unpaid;
+		return self::fillOwed($unpaid);
 
 	}
 
 	/**
-	 * Ce que le foyer règle à la distribution en tête de son accueil, posé sur chaque ligne
-	 * (`eSaleDue`, vide quand rien n'est dû) : la vente du jour d'un contrat réglé à chaque
-	 * distribution, tant que rien n'y est encaissé. Une vente réunit les contrats d'un même
-	 * producteur, elle ne se dit donc qu'une fois, sur la première de leurs lignes. Une distribution
-	 * passée ne demande plus rien ce jour-là, son reste éventuel n'étant pas une somme du jour.
+	 * Ce que demandera, à ces dates, la vente pas encore née de chacune de ces souscriptions réglées à
+	 * chaque distribution, pour que l'adhérent lise dès la veille la somme du lendemain :
+	 * `[distribution][souscription] => montant`. Chaque ligne se calcule comme celle de la vente, au
+	 * dix-millième et remise de la fiche déduite (`\selling\ItemLib::recalculateNetPricing()`) ;
+	 * l'appelant les additionne par fiche avant d'arrondir au centime, une vente réunissant les contrats
+	 * d'un même producteur. Une date annulée ne fait naitre aucune vente : l'appelant ne la demande pas.
 	 *
-	 * La vente due est celle de `getDueBySubscriptions()`, que le rappel de ce qui reste à régler
-	 * lit aussi : l'accueil et l'e-mail de la veille annoncent la même somme.
+	 * @return array<int, array<int, float>>
+	 */
+	public static function getPlannedBySubscriptions(\Collection $cSubscription, \Collection $cDistribution): array {
+
+		$cSubscriptionSale = $cSubscription->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::SALE);
+
+		if(
+			$cSubscriptionSale->empty() or
+			$cDistribution->empty()
+		) {
+			return [];
+		}
+
+		$ccSubscriptionDistribution = SubscriptionDistributionLib::getMissingBySubscriptions($cSubscriptionSale, $cDistribution, [
+			'number', 'unitPrice', 'paymentMode', 'invoicing',
+			'contract' => ['paymentMode', 'invoicing'],
+			'customerProducer' => ['discount'],
+			'product' => ['discountable']
+		]);
+
+		$planned = [];
+
+		foreach($ccSubscriptionDistribution as $distribution => $cSubscriptionDistribution) {
+
+			foreach(self::aggregateCustomers($cSubscriptionDistribution) as $eCustomer) {
+
+				foreach($eCustomer['cSubscription'] as $eSubscription) {
+
+					$amount = $eSubscription['amount'];
+
+					// Même règle que `\selling\Item::isInDiscountBase()`.
+					if($eSubscription['product']['discountable'] and $eSubscription['unitPrice'] > 0.0) {
+						$amount = round($amount * (100 - $eCustomer['discount']) / 100, 4);
+					}
+
+					$planned[$distribution][$eSubscription['id']] = SubscriptionLib::getAmountSum($planned[$distribution][$eSubscription['id']] ?? 0.0, $amount);
+
+				}
+
+			}
+
+		}
+
+		return $planned;
+
+	}
+
+	/**
+	 * Ce que l'adhérent règle à la distribution de sa carte, posé sur les lignes de ses paniers
+	 * (`amountDue`, `NULL` quand rien n'est dû) : pour les contrats réglés à chaque distribution, leur part
+	 * du reste de la vente du jour, ou ce que demandera celle qui n'est pas encore née
+	 * (`getPlannedBySubscriptions()`). Une vente réunit les contrats d'un même producteur : leur somme se
+	 * dit une fois, sur la première des lignes qui la doivent. Une distribution passée ou annulée ne
+	 * demande rien ce jour-là, et le second adhérent n'y lit rien : le titulaire règle.
+	 *
+	 * Le reste d'une vente est celui de `getDueBySubscriptions()`, que lit aussi le rappel de ce qui
+	 * reste à régler : l'accueil et les deux e-mails annoncent la même somme.
 	 */
 	public static function fillHomeDue(Distribution $eDistribution): void {
 
-		$eDistribution->expects(['shopDate' => ['deliveryDate'], 'cSubscriptionDistribution']);
+		$eDistribution->expects(['id', 'status', 'shopDate' => ['deliveryDate'], 'cSubscriptionDistribution']);
 
 		$cSubscriptionDistribution = $eDistribution['cSubscriptionDistribution'];
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
-			$eSubscriptionDistribution['eSaleDue'] = new \selling\Sale();
+			$eSubscriptionDistribution['amountDue'] = NULL;
 		}
 
-		if($eDistribution['shopDate']['deliveryDate'] < \Clock::date()) {
+		if(
+			$eDistribution['shopDate']['deliveryDate'] < \Clock::date() or
+			$eDistribution['status'] === Distribution::CANCELED
+		) {
 			return;
 		}
 
-		$salesBySubscription = self::getDueBySubscriptions($cSubscriptionDistribution->getColumnCollection('subscription'), $eDistribution['shopDate']);
+		$cSubscription = $cSubscriptionDistribution
+			->getColumnCollection('subscription')
+			->find(fn(Subscription $eSubscription) => $eSubscription['eCustomerHolder']->empty());
 
-		$salesSaid = [];
+		$salesBySubscription = self::getDueBySubscriptions($cSubscription, $eDistribution['shopDate']);
+		$plannedBySubscription = self::getPlannedBySubscriptions($cSubscription, new \Collection([$eDistribution['id'] => $eDistribution]))[$eDistribution['id']] ?? [];
+
+		$amounts = [];
+
+		foreach($cSubscription as $eSubscription) {
+
+			$subscription = $eSubscription['id'];
+			$customer = $eSubscription['customerProducer']['id'];
+
+			if(array_key_exists($subscription, $salesBySubscription)) {
+				$amounts[$customer]['sale-'.$salesBySubscription[$subscription]['id']] = $salesBySubscription[$subscription]['owed'];
+			}
+
+			if(array_key_exists($subscription, $plannedBySubscription)) {
+				$amounts[$customer]['subscription-'.$subscription] = $plannedBySubscription[$subscription];
+			}
+
+		}
 
 		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
 
-			$eSale = $salesBySubscription[$eSubscriptionDistribution['subscription']['id']] ?? new \selling\Sale();
+			$subscription = $eSubscriptionDistribution['subscription']['id'];
+			$customer = $eSubscriptionDistribution['subscription']['customerProducer']['id'];
 
-			if($eSale->notEmpty() and in_array($eSale['id'], $salesSaid, TRUE) === FALSE) {
-				$eSubscriptionDistribution['eSaleDue'] = $eSale;
-				$salesSaid[] = $eSale['id'];
+			if(
+				array_key_exists($customer, $amounts) === FALSE or
+				(array_key_exists($subscription, $salesBySubscription) === FALSE and array_key_exists($subscription, $plannedBySubscription) === FALSE)
+			) {
+				continue;
 			}
 
+			$amount = round(SubscriptionLib::getAmountSum(...array_values($amounts[$customer])), 2);
+
+			$eSubscriptionDistribution['amountDue'] = ($amount > 0.0) ? $amount : NULL;
+
+			unset($amounts[$customer]);
+
+		}
+
+	}
+
+	/**
+	 * Si la vente d'une distribution passée est réglée, posé sur les lignes de sa carte (`settled`) pour les contrats
+	 * réglés à chaque distribution, que `fillHomeDue()` ne regarde plus. Le second adhérent n'y lit rien, comme de ce
+	 * qui est dû. Une vente réglée en partie, un avoir et une vente qui ne sera pas payée ne se disent pas réglés.
+	 */
+	public static function fillHomeSettled(Distribution $eDistribution): void {
+
+		$eDistribution->expects(['shopDate' => ['deliveryDate'], 'cSubscriptionDistribution']);
+
+		$settled = [];
+
+		if($eDistribution['shopDate']['deliveryDate'] < \Clock::date()) {
+
+			$cSubscription = $eDistribution['cSubscriptionDistribution']
+				->getColumnCollection('subscription')
+				->find(fn(Subscription $eSubscription) => $eSubscription['eCustomerHolder']->empty());
+
+			foreach(self::getItemsBySubscriptions($cSubscription, $eDistribution['shopDate']) as $eItem) {
+				$subscription = $eItem['subscription']['id'];
+				$settled[$subscription] = (($settled[$subscription] ?? TRUE) and $eItem['sale']['paymentStatus'] === \selling\Sale::PAID);
+			}
+
+		}
+
+		foreach($eDistribution['cSubscriptionDistribution'] as $eSubscriptionDistribution) {
+			$eSubscriptionDistribution['settled'] = $settled[$eSubscriptionDistribution['subscription']['id']] ?? FALSE;
 		}
 
 	}
@@ -3067,10 +4259,14 @@ class SaleLib {
 	 * (`cSaleForgotten`, l'oubli qui revient tant qu'il n'est pas réglé), et celles que « Réglé »
 	 * pointe en une fois (`cSalePayable`, pour `amountPayable`), et si la vente du jour est réglée
 	 * (`salePaid`). Chaque vente lue porte son reste (`owed`), que l'oubli affiche et que « Réglé »
-	 * additionne, et si elle est à régler (`isOwed`) : un avoir ne l'est jamais, donc une vente du jour
-	 * qui en est un se dit réglée. Ses règlements payés (`cPaymentPaid`) nomment les moyens d'une vente
+	 * additionne, si sa livraison est passée (`isLate`), et si elle est à régler (`isOwed`) : un avoir ne
+	 * l'est jamais, donc une vente du jour qui en est un se dit réglée. Ses règlements payés (`cPaymentPaid`) nomment les moyens d'une vente
 	 * réglée : un règlement en attente ou en échec n'a rien encaissé. Rien ne retient un oubli : c'est
 	 * une vente non réglée, qui sort de la feuille quand elle est réglée.
+	 *
+	 * D'une vente qui mêle un contrat réglé par la cagnotte, la feuille ne connait que l'autre part
+	 * (`amountOutside`, `fillSettledBySales()`) : son reste, son état et ses moyens sont ceux de cette
+	 * part, la cagnotte se débitant d'elle-même (`debitWallet()`).
 	 *
 	 * Une vente expirée reste la vente du jour : la naissance des ventes ne passe qu'une fois sur une
 	 * date (`saleCreatedAt`), donc aucune autre ne viendra, et la ligne sert encore le panier
@@ -3123,13 +4319,22 @@ class SaleLib {
 			->getCollection(NULL, NULL, 'id')
 			->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::SALE);
 
+		// D'une date passée, seule une vente encore due sert ici : les ventes réglées s'ajoutent à chaque
+		// livraison, et les relire toutes chargerait la feuille de l'historique entier de l'adhérent.
 		$cItem = \selling\Item::model()
 			->select(['subscription', 'sale', 'shopDate' => ['deliveryDate']])
+			->join(\selling\Sale::model(), 'm1.sale = m2.id')
+			->join(\shop\Date::model(), 'm1.shopDate = m3.id')
 			->whereSubscription('IN', $cSubscriptionCustomer)
 			->whereIngredientOf(NULL)
-			->whereStatus('!=', \selling\Sale::CANCELED)
-			->getCollection()
-			->find(fn(\selling\Item $eItem) => $eItem['shopDate']['deliveryDate'] <= $date);
+			->where('m1.status', '!=', \selling\Sale::CANCELED)
+			->where('m3.deliveryDate', '<=', $date)
+			->or(
+				fn() => $this->where('m1.shopDate', $eDistribution['shopDate']),
+				fn() => $this->where('m2.paymentStatus IS NULL'),
+				fn() => $this->where('m2.paymentStatus', 'IN', array_values(array_filter(SaleLib::PAYMENT_OWED)))
+			)
+			->getCollection();
 
 		if($cItem->empty()) {
 			return;
@@ -3140,13 +4345,15 @@ class SaleLib {
 			->whereId('IN', $cItem->getColumnCollection('sale')->getIds())
 			->getCollection(NULL, NULL, 'id');
 
-		$salesSent = \payment\TerminalLib::getSalesSent($cSale);
+		self::fillOwedOutsideWallet($cSale);
 
 		foreach($cSale as $eSale) {
-			$eSale['owed'] = \payment\PaymentTransactionLib::getOwedByElement($eSale);
-			$eSale['isOwed'] = self::isOwed($eSale);
-			$eSale['cPaymentPaid'] = $eSale['cPayment']->find(fn(\payment\Payment $ePayment) => $ePayment['status'] === \payment\Payment::PAID);
-			$eSale['isReaderSent'] = in_array($eSale['id'], $salesSent, TRUE);
+			$eSale['cPaymentPaid'] = $eSale['cPayment']->find(fn(\payment\Payment $ePayment) => (
+				$ePayment['status'] === \payment\Payment::PAID and
+				($eSale['amountWallet'] === 0.0 or $ePayment['method']['fqn'] !== \payment\MethodLib::WALLET)
+			));
+			$eSale['isLate'] = ($eSale['shopDate']['deliveryDate'] < \Clock::date());
+			$eSale['withYear'] = DistributionLib::isOutsideYear($eSale['shopDate']['deliveryDate'], \Clock::date());
 		}
 
 		// Les oublis de chaque fiche, que tous ses rangs reçoivent.
@@ -3182,22 +4389,114 @@ class SaleLib {
 				$cSaleOwed[$saleId] = $eSale;
 			}
 
-			$eSubscription['cSalePayable'] = $cSaleOwed->find(fn(\selling\Sale $eSale) => (
-				$eSale['isOwed'] and
-				$eSale['preparationStatus'] !== \selling\Sale::EXPIRED and
-				$eSale->acceptUpdatePayment()
-			));
+			self::fillPayable($eSubscription, $cSaleOwed);
 
-			// « Réglé » compte toute vente du rang : une seule qu'un envoi attend au TPE ferme le geste, et le
-			// rang le dit à sa place (`SheetUi::getSales()`), comme `doPay` le refuse.
-			$eSubscription['cSaleSent'] = $eSubscription['cSalePayable']->find(fn(\selling\Sale $eSale) => $eSale['isReaderSent']);
-			$eSubscription['amountPayable'] = round($eSubscription['cSalePayable']->sum('owed'), 2);
 			// Une vente qui ne sera pas payée n'est plus à régler, mais rien n'y est encaissé : elle ne se dit pas réglée.
 			$eSubscription['salePaid'] = (
 				$eSubscription['eSale']->notEmpty() and
 				$eSubscription['eSale']['isOwed'] === FALSE and
 				$eSubscription['eSale']['paymentStatus'] !== \selling\Sale::NEVER_PAID
 			);
+
+		}
+
+	}
+
+	/**
+	 * Ce que chaque vente de distribution doit hors de la cagnotte (`owed`, `isOwed`), et si un envoi l'attend au
+	 * TPE (`isReaderSent`), lus ensemble pour toutes.
+	 */
+	public static function fillOwedOutsideWallet(\Collection $cSale): void {
+
+		$salesSent = \payment\TerminalLib::getSalesSent($cSale);
+
+		self::fillSettledBySales($cSale);
+
+		foreach($cSale as $eSale) {
+			$eSale['owed'] = self::getOwedOutsideWallet($eSale);
+			$eSale['isOwed'] = self::isOwedOutsideWallet($eSale);
+			$eSale['isReaderSent'] = in_array($eSale['id'], $salesSent, TRUE);
+		}
+
+	}
+
+	/**
+	 * Ce qu'« Encaisser » règle d'un geste (`cSalePayable`, `amountPayable`) parmi les ventes d'un payeur
+	 * (`fillOwedOutsideWallet()`) : le rang d'une souscription sur la feuille de distribution, ou la fiche d'un
+	 * adhérent dans l'onglet Règlements.
+	 *
+	 * Le geste compte toutes ces ventes : une seule qu'un envoi attend au TPE (`cSaleSent`) le ferme, et l'écran
+	 * le dit à sa place, comme `payByPayer()` le refuse.
+	 */
+	public static function fillPayable(Subscription|\selling\Customer $e, \Collection $cSale): void {
+
+		$e['cSalePayable'] = $cSale->find(fn(\selling\Sale $eSale) => (
+			$eSale['isOwed'] and
+			self::acceptPay($eSale)
+		));
+
+		$e['cSaleSent'] = $e['cSalePayable']->find(fn(\selling\Sale $eSale) => $eSale['isReaderSent']);
+		$e['amountPayable'] = round($e['cSalePayable']->sum('owed'), 2);
+
+	}
+
+	/** « Encaisser » peut écrire un règlement sur cette vente, quoi qu'il en reste dû. */
+	private static function acceptPay(\selling\Sale $eSale): bool {
+
+		return (
+			$eSale['preparationStatus'] !== \selling\Sale::EXPIRED and
+			$eSale->acceptUpdatePayment()
+		);
+
+	}
+
+	/**
+	 * Les moyens d'« Encaisser » de chaque payeur (`cMethod`) : ceux que le producteur note à la main, bornés à ceux
+	 * que les contrats de ses ventes à régler (`fillPayable()`) acceptent, par la même source que le panneau de
+	 * règlement d'une vente (`getPaymentMethodsAcceptedBySales()`), en une requête pour tous. Les ventes d'un
+	 * payeur se règlent d'un seul geste, donc il accepte l'union de leurs moyens, comme une vente accepte l'union
+	 * de ceux de ses contrats, et une seule vente qui n'en borne aucun lui laisse tous ceux du producteur.
+	 *
+	 * Lus sans le client : le moyen « cagnotte » ne paie pas une vente réglée à la distribution. Ni l'effet de
+	 * commerce, que l'AMAP n'accepte pas.
+	 */
+	public static function fillPayableMethods(Producer $eProducer, \Collection $c): void {
+
+		if($c->empty()) {
+			return;
+		}
+
+		$cMethod = \payment\MethodLib::getForManualPayment($eProducer['producer'], new \selling\Customer())
+			->find(fn(\payment\Method $eMethod) => SubscriptionPaymentLib::isMethodAccepted($eMethod));
+
+		$cSale = new \Collection();
+
+		foreach($c as $e) {
+			foreach($e['cSalePayable'] as $eSale) {
+				$cSale[$eSale['id']] = $eSale;
+			}
+		}
+
+		$methodsBySale = self::getPaymentMethodsAcceptedBySales($cSale);
+
+		foreach($c as $e) {
+
+			$methods = [];
+
+			foreach($e['cSalePayable'] as $eSale) {
+
+				if($methodsBySale[$eSale['id']] === NULL) {
+					$methods = NULL;
+					break;
+				}
+
+				$methods = array_merge($methods, $methodsBySale[$eSale['id']]);
+
+			}
+
+			$e['cMethod'] = ($methods === NULL)
+				? $cMethod
+				: $cMethod->find(fn(\payment\Method $eMethod) => in_array($eMethod['id'], $methods, TRUE));
 
 		}
 
@@ -3293,9 +4592,70 @@ class SaleLib {
 	}
 
 	/**
-	 * Le règlement pointé depuis la feuille de distribution : chaque vente réglée aujourd'hui par ce
-	 * moyen, pour son reste dû. Le moyen est gardé par l'appelant, `doPay` (`page/sheet.p.php`), qui
-	 * refuse un moyen qui ne se pointe pas à la main.
+	 * « Encaisser » : tout ce que l'écran propose à un payeur (`fillPayable()`), réglé en une fois par le moyen
+	 * posté, à la manière d'une cotisation (`page/membership.p.php`). Le moyen est l'un de ceux du producteur, et
+	 * un moyen qui ne se pointe pas à la main est refusé, comme l'effet de commerce, qu'un adhérent ne règle
+	 * jamais. Il est aussi l'un de ceux qu'acceptent les contrats des ventes réglées (`fillPayableMethods()`),
+	 * comme dans le panneau de règlement d'une vente (`Payment::method.contract`).
+	 *
+	 * Le montant du geste compte toute vente du payeur : la régler sans celle que la carte peut encore payer
+	 * ferait encaisser deux fois ce que l'adhérent a donné pour elle. Le geste se refuse donc en entier, sans rien
+	 * écrire, et la vente se nomme par sa date, comme l'écran la montre.
+	 *
+	 * @return array{\Collection, \payment\Method} Les règlements écrits (`pay()`), et leur moyen.
+	 */
+	public static function payByPayer(Producer $eProducer, Subscription|\selling\Customer $e, array $input): array {
+
+		$fw = new \FailWatch();
+
+		if($e['cSalePayable']->empty()) {
+			SubscriptionDistribution::fail('pay.empty');
+		}
+
+		$fw->validate();
+
+		$ePayment = new \payment\Payment([
+			'structure' => $eProducer['producer'],
+			'customer' => new \selling\Customer(),
+			'source' => \payment\Payment::SALE,
+			'sale' => new \selling\Sale()
+		]);
+
+		$ePayment->build(['method'], $input);
+
+		$fw->validate();
+
+		$eMethod = $ePayment['method'];
+
+		if(
+			$eMethod->acceptManualUpdate() === FALSE or
+			SubscriptionPaymentLib::isMethodAccepted($eMethod) === FALSE
+		) {
+			SubscriptionDistribution::fail('method.manual');
+		} else if($e['cMethod']->offsetExists($eMethod['id']) === FALSE) {
+			\payment\Payment::fail('method.contract');
+		} else if($e['cSaleSent']->notEmpty()) {
+			SubscriptionDistribution::fail('pay.readerCheckoutSent', ['cSale' => $e['cSaleSent']]);
+		}
+
+		$fw->validate();
+
+		// Un envoi né entre cette lecture et le verrou de chaque vente la fait sauter par `pay()`, qui le dit.
+		$cPayment = self::pay($e['cSalePayable'], $eMethod);
+
+		$fw->validate();
+
+		return [$cPayment, $eMethod];
+
+	}
+
+	/**
+	 * Le règlement pointé par « Encaisser » : chaque vente réglée aujourd'hui par ce moyen, pour son reste
+	 * dû. Le moyen est gardé par l'appelant, `payByPayer()`, qui refuse un moyen qui ne se pointe pas à la main.
+	 *
+	 * Une vente qui mêle un contrat réglé par la cagnotte n'est encaissée que du reste de l'autre part
+	 * (`fillSettledBySales()`), toujours par le second chemin : la part de la cagnotte reste à débiter
+	 * (`debitWallet()`), et la vente n'est donc pas soldée par ce geste.
 	 *
 	 * Deux chemins, selon ce que la vente a déjà reçu :
 	 * - rien d'encaissé (`PAYMENT_DUE`) : `updateNotPaidMethod()` remplace le règlement « non payé »
@@ -3309,69 +4669,212 @@ class SaleLib {
 	 * ⚠️ Le chemin et le reste se décident sur la vente relue sous le verrou que pose
 	 * `checkNotSentByElement()`, jamais sur ce que la feuille a lu hors de cette transaction : un
 	 * encaissement passé entre les deux, par la cagnotte ou un autre écran, réglerait sinon deux fois.
-	 * Une vente qui n'est plus à régler (`isOwed()`), réglée entre-temps ou devenue un avoir, n'est
-	 * d'aucun des deux chemins : elle sort sans rien écrire, et le refus la nomme
-	 * (`SubscriptionDistribution::pay.notOwed`), comme celui d'une vente qu'un envoi attend au TPE.
+	 * Une vente qui n'est plus à régler (`isOwedOutsideWallet()`, `acceptPay()`), réglée, facturée,
+	 * clôturée ou annulée entre-temps, n'est d'aucun des deux chemins : elle sort sans rien écrire, et le
+	 * refus la nomme (`SubscriptionDistribution::pay.notOwed`), comme celui d'une vente qu'un envoi
+	 * attend au TPE.
 	 *
 	 * Une transaction par vente, pour que ce verrou en soit la première lecture : les lectures simples
 	 * qui suivent, celles du recalcul compris, voient alors tout ce qui a été commité avant lui. Dans
 	 * une transaction commune, elles liraient l'instantané pris à la première vente de la boucle, et le
 	 * statut recalculé d'une vente suivante ignorerait un règlement commité entre-temps.
+	 *
+	 * @return \Collection Les règlements écrits, que la feuille propose d'annuler tant qu'elle reste ouverte.
 	 */
-	public static function pay(\Collection $cSale, \payment\Method $eMethod): void {
+	public static function pay(\Collection $cSale, \payment\Method $eMethod): \Collection {
 
 		$cSaleNotOwed = new \Collection();
+		$cPayment = new \Collection();
 
 		foreach($cSale as $eSale) {
 
-			\selling\Sale::model()->beginTransaction();
+			$cPaymentSale = \selling\Sale::model()->playTransaction(fn(): ?\Collection => self::paySale($eSale, $eMethod));
 
-				if(\payment\TerminalLib::checkNotSentByElement($eSale) === FALSE) {
-					\selling\Sale::model()->commit();
-					continue;
-				}
+			if($cPaymentSale === NULL) {
+				$cSaleNotOwed[$eSale['id']] = $eSale;
+				continue;
+			}
 
-				// Lecture verrouillante, comme celle de `checkNotSentByElement()` : seule elle est sûre de voir le
-				// dernier état commité si un appelant a déjà ouvert une transaction autour de celle-ci.
-				$eSale->merge(
-					\selling\Sale::model()
-						->select('paymentStatus', 'paymentAmount', 'priceIncludingVat', 'priceExcludingVat', 'deliveredAt')
-						->whereId($eSale['id'])
-						->getForUpdate()
-				);
-
-				if(self::isOwed($eSale) === FALSE) {
-					\selling\Sale::model()->commit();
-					$cSaleNotOwed[$eSale['id']] = $eSale;
-					continue;
-				}
-
-				if(in_array($eSale['paymentStatus'], self::PAYMENT_DUE, TRUE)) {
-
-					\payment\PaymentTransactionLib::updateNotPaidMethod($eSale, $eMethod);
-					\payment\PaymentTransactionLib::updatePaid($eSale);
-
-				} else if($eSale['paymentStatus'] === \selling\Sale::PARTIAL_PAID) {
-
-					// Un avoir est écarté par `isOwed()`, et `recalculate()` ne pose `PARTIAL_PAID` sur une autre vente que sous son prix : le reste relu est positif.
-					\payment\PaymentTransactionLib::addCollection($eSale, new \Collection([
-						new \payment\Payment([
-							'method' => $eMethod,
-							'amountIncludingVat' => \payment\PaymentTransactionLib::getOwedByElement($eSale),
-							'status' => \payment\Payment::PAID,
-							'paidAt' => \Clock::date()
-						])
-					]));
-
-				}
-
-			\selling\Sale::model()->commit();
+			foreach($cPaymentSale as $ePayment) {
+				$cPayment[$ePayment['id']] = $ePayment;
+			}
 
 		}
 
 		if($cSaleNotOwed->notEmpty()) {
 			SubscriptionDistribution::fail('pay.notOwed', ['cSale' => $cSaleNotOwed]);
 		}
+
+		return $cPayment;
+
+	}
+
+	/**
+	 * L'encaissement d'une vente (`pay()`), dans la transaction que `playTransaction()` rejoue sur un interblocage.
+	 *
+	 * Le verrou des règlements (`WalletLib::getDebitedBySales()`) tient aussi la place où s'écrivent ceux des ventes
+	 * voisines : deux bénévoles qui encaissent au même instant peuvent s'interbloquer, et la base défait l'un des deux.
+	 * Le rejeu relit tout sous ses verrous, et une vente réglée entre-temps en sort comme n'étant plus à régler.
+	 *
+	 * @return ?\Collection Les règlements écrits, aucun pour une vente qu'un envoi attend au TPE, ou `NULL` pour une
+	 *   vente qui n'est plus à régler.
+	 */
+	private static function paySale(\selling\Sale $eSale, \payment\Method $eMethod): ?\Collection {
+
+		if(\payment\TerminalLib::checkNotSentByElement($eSale) === FALSE) {
+			return new \Collection();
+		}
+
+		// Lecture verrouillante, comme celle de `checkNotSentByElement()` : seule elle est sûre de voir le
+		// dernier état commité si un appelant a déjà ouvert une transaction autour de celle-ci.
+		$eSale->merge(
+			\selling\Sale::model()
+				->select('paymentStatus', 'paymentAmount', 'priceIncludingVat', 'priceExcludingVat', 'deliveredAt', 'preparationStatus', 'closed', 'invoice', 'secured')
+				->whereId($eSale['id'])
+				->getForUpdate()
+		);
+
+		self::fillSettledBySales(new \Collection([$eSale['id'] => $eSale]), TRUE);
+
+		if(
+			self::isOwedOutsideWallet($eSale) === FALSE or
+			self::acceptPay($eSale) === FALSE
+		) {
+			return NULL;
+		}
+
+		if(
+			$eSale['amountWallet'] === 0.0 and
+			in_array($eSale['paymentStatus'], self::PAYMENT_DUE, TRUE)
+		) {
+
+			$getPaid = fn(): \Collection => \payment\PaymentTransactionLib::getAll($eSale, index: 'id')->find(fn(\payment\Payment $ePayment) => $ePayment['status'] === \payment\Payment::PAID);
+
+			// Une vente à régler peut porter un débit de cagnotte et son retour, qui se compensent et ne sont pas de ce geste.
+			$cPaymentBefore = $getPaid();
+
+			\payment\PaymentTransactionLib::updateNotPaidMethod($eSale, $eMethod);
+			\payment\PaymentTransactionLib::updatePaid($eSale);
+
+			return $getPaid()->find(fn(\payment\Payment $ePayment) => $cPaymentBefore->offsetExists($ePayment['id']) === FALSE);
+
+		}
+
+		// Un avoir est écarté par `isOwed()`, et `recalculate()` ne pose `PARTIAL_PAID` sur une autre vente que sous son prix : le reste relu est positif.
+		$cPaymentSale = new \Collection([
+			new \payment\Payment([
+				'method' => $eMethod,
+				'amountIncludingVat' => self::getOwedOutsideWallet($eSale),
+				'status' => \payment\Payment::PAID,
+				'paidAt' => \Clock::date()
+			])
+		]);
+
+		\payment\PaymentTransactionLib::addCollection($eSale, $cPaymentSale);
+
+		return $cPaymentSale;
+
+	}
+
+	/**
+	 * La clé qui annule un encaissement de la feuille (`cancelPay()`). Un règlement ne dit pas qui l'a noté :
+	 * sans elle, l'annulation prendrait aussi celui que le producteur a noté le même jour depuis la vente. Elle
+	 * nomme la personne connectée, la fiche du rang, le jour, les règlements écrits et leur somme en centimes,
+	 * qu'une correction du montant changerait sans changer le règlement.
+	 */
+	public static function getPayKey(Subscription $eSubscription, \Collection $cPayment): string {
+		return \main\CryptLib::sign(self::getPayPrefix($eSubscription).implode('-', $cPayment->getIds()).':'.self::getPayCents($cPayment), 'payment');
+	}
+
+	private static function getPayPrefix(Subscription $eSubscription): string {
+		return 'amapSheetPay:'.\user\ConnectionLib::getOnline()['id'].':'.$eSubscription['customerProducer']['id'].':'.\Clock::date().':';
+	}
+
+	private static function getPayCents(\Collection $cPayment): int {
+		return (int)round($cPayment->sum('amountIncludingVat') * 100);
+	}
+
+	/**
+	 * Annule les règlements qu'un encaissement de la feuille a écrits, tous ou aucun, et leurs ventes redeviennent
+	 * à régler. `PaymentLib::deleteUnderLock()` n'en supprime qu'un et ne relit de la vente que son terminal : une
+	 * vente facturée ou clôturée depuis perdrait son règlement, et le refus du second laisserait le premier supprimé.
+	 *
+	 * @return \Collection Les règlements supprimés, vide sur un refus.
+	 */
+	public static function cancelPay(Producer $eProducer, Subscription $eSubscription, string $key): \Collection {
+
+		$data = \main\CryptLib::verify($key, 'payment');
+		$prefix = self::getPayPrefix($eSubscription);
+
+		if($data === NULL or str_starts_with($data, $prefix) === FALSE) {
+			SubscriptionDistribution::fail('payCancel.outdated');
+			return new \Collection();
+		}
+
+		[$payments, $cents] = explode(':', substr($data, strlen($prefix)));
+		$payments = array_map(fn(string $payment): int => (int)$payment, explode('-', $payments));
+
+		// Hors transaction, où la base de la structure ne se migre pas (`MigrateLib::live()`) : la suppression y relit
+		// le rapprochement et la facture électronique du règlement.
+		\structure\StructureLib::connectDatabase(\structure\StructureLib::getById($eProducer['producer']['id']));
+
+		$sales = \payment\Payment::model()
+			->select('sale')
+			->whereId('IN', $payments)
+			->whereSource(\payment\Payment::SALE)
+			->getCollection()
+			->getColumnCollection('sale')
+			->getIds();
+
+		\payment\Payment::model()->beginTransaction();
+
+			// Toutes les ventes se verrouillent avant d'être jugées, puis leurs règlements, dans l'ordre de `deleteUnderLock()`.
+			$cSale = \selling\Sale::model()
+				->select(\selling\SaleElement::getSelection())
+				->select(['cPayment' => \payment\PaymentTransactionLib::delegateBySale()])
+				->whereId('IN', $sales)
+				->sort(['id' => SORT_ASC])
+				->option('for-update')
+				->getCollection(index: 'id');
+
+			$cPayment = \payment\Payment::model()
+				->select(\payment\Payment::getSelection())
+				->whereId('IN', $payments)
+				->whereSource(\payment\Payment::SALE)
+				->whereStatus(\payment\Payment::PAID)
+				->sort(['id' => SORT_ASC])
+				->option('for-update')
+				->getCollection(index: 'id');
+
+			if(self::getPayCents($cPayment) !== (int)$cents) {
+				\payment\Payment::model()->commit();
+				SubscriptionDistribution::fail('payCancel.changed');
+				return new \Collection();
+			}
+
+			$cSaleRefused = $cSale->find(fn(\selling\Sale $eSale) => (
+				$eSale->acceptUpdatePayment() === FALSE or
+				$eSale->acceptPaymentDelete() === FALSE or
+				\payment\TerminalLib::isSentByElement($eSale) or
+				$cPayment->contains(fn(\payment\Payment $ePayment) => (
+					$ePayment['sale']->is($eSale) and
+					($ePayment->acceptDelete() === FALSE or $ePayment->acceptUpdate() === FALSE)
+				))
+			));
+
+			if($cSaleRefused->notEmpty()) {
+				\payment\Payment::model()->commit();
+				SubscriptionDistribution::fail('payCancel.refused', ['cSale' => $cSaleRefused]);
+				return new \Collection();
+			}
+
+			foreach($cPayment as $ePayment) {
+				\payment\PaymentLib::delete($ePayment);
+			}
+
+		\payment\Payment::model()->commit();
+
+		return $cPayment;
 
 	}
 
@@ -3577,15 +5080,34 @@ class SaleLib {
 	}
 
 	/**
-	 * Les souscriptions de ce rattachement réglées sur facture, par leur contrat ou par une
+	 * Si la vente d'une ligne se règle sur facture, à poser sur une requête de `\selling\Item` : une facture la
+	 * porte, émise ou en brouillon (l'annuler l'en détache), ou elle réunit une souscription sur facture, et attend la sienne. La
+	 * cagnotte ne débite alors aucune de ses lignes (`getSalesSettledByWallet()`).
+	 */
+	private static function getInvoicedSql(): \Sql {
+
+		$mSale = new \selling\SaleModel()
+			->where('s1.id', new \Sql('m1.sale'))
+			->where('s1.invoice', '!=', NULL);
+
+		$mItem = new \selling\ItemModel()
+			->join(new SubscriptionModel(), 'i1.subscription = i2.id')
+			->join(new ContractModel(), 'i2.contract = i3.id')
+			->where('i1.sale', new \Sql('m1.sale'))
+			->where('i1.ingredientOf', NULL)
+			->where('COALESCE(i2.paymentMode, i3.paymentMode) = '.Contract::model()->format(Contract::INVOICE));
+
+		return new \Sql('('.$mSale->existsSql().' OR '.$mItem->existsSql('i').')');
+
+	}
+
+	/**
+	 * Les souscriptions de ce rattachement réglées par un de ces modes, par leur contrat ou par une
 	 * dérogation (`SubscriptionLib::getPaymentMode()`). Les brouillons n'en sont pas, comme dans
 	 * `SubscriptionLib::getInvoicedByContract()` : une souscription résiliée ou arrivée au terme
 	 * garde ses ventes livrées, et elles restent à facturer.
-	 *
-	 * Leur existence fait paraître l'onglet Règlements, au même titre qu'un contrat réglé par la
-	 * cagnotte (`hasSubscriptionsInvoiced()`, lu par `WalletLib::fillByProducer()`).
 	 */
-	private static function getSubscriptionsInvoiced(Producer $eProducer, array $properties): \Collection {
+	private static function getSubscriptionsByModes(Producer $eProducer, array $paymentModes, array $properties): \Collection {
 
 		$eProducer->expects(['id']);
 
@@ -3610,14 +5132,17 @@ class SaleLib {
 			$eSubscription['contract']['producer'] = $eProducer;
 		}
 
-		return $cSubscription->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::INVOICE);
+		return $cSubscription->find(fn(Subscription $eSubscription) => in_array(SubscriptionLib::getPaymentMode($eSubscription)[0], $paymentModes, TRUE));
 
 	}
 
 	/**
 	 * Si ce rattachement a une souscription réglée sur facture, au sens de
-	 * `getSubscriptionsInvoiced()`, dont la condition se lit ici en SQL : la souscription porte le
+	 * `getSubscriptionsByModes()`, dont la condition se lit ici en SQL : la souscription porte le
 	 * mode facture, ou n'en porte aucun et suit celui de son contrat (`SubscriptionLib::getPaymentMode()`).
+	 * Son existence fait paraître l'onglet Règlements, au même titre qu'un contrat réglé par la
+	 * cagnotte (`WalletLib::fillByProducer()`).
+	 *
 	 * La barre d'onglets le demande sur chaque écran de l'AMAP côté producteur, d'où la seule
 	 * question d'existence.
 	 */
@@ -3645,15 +5170,20 @@ class SaleLib {
 	 * souscription et non de la vente entière, une vente pouvant mêler deux contrats, et la facture,
 	 * vide tant que les ventes ne sont pas facturées. Le montant est celui que la facture porte, toutes
 	 * taxes comprises et remise déduite (`netPriceIncludingVat`) : le prix d'une ligne ne compte pas
-	 * la remise de l'adhérent, et suit le mode de taxe de la vente. Une facture de fin de contrat couvre plusieurs
-	 * mois et revient donc sur chacun.
+	 * la remise de l'adhérent, et suit le mode de taxe de la vente. Sur une facture émise et réglée en
+	 * partie, il est la part de ces livraisons dans ce qui reste dû.
+	 *
+	 * Une souscription réglée par la cagnotte y a sa ligne tant qu'une facture demande ou demandera sa
+	 * livraison, que la cagnotte ne débite pas (`getInvoicedSql()`) : les lignes d'une facture font ainsi
+	 * la somme que l'adhérent lit (`getOwedBySubscriptions()`), et cette somme se lit à facturer avant
+	 * son émission (décision du 2026-12-24). Sa facture réglée se suit dans l'historique des règlements.
 	 *
 	 * Le mois est celui de la livraison, que la facturation mensuelle lit aussi
 	 * (`getIdsForInvoice()`).
 	 */
 	public static function getInvoicedByProducer(Producer $eProducer): array {
 
-		$cSubscription = self::getSubscriptionsInvoiced($eProducer, [
+		$cSubscription = self::getSubscriptionsByModes($eProducer, [Contract::INVOICE, Contract::WALLET], [
 			'customerProducer' => ['name']
 		]);
 
@@ -3661,22 +5191,64 @@ class SaleLib {
 			return [];
 		}
 
+		$cSubscriptionInvoice = $cSubscription->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::INVOICE);
+		$cSubscriptionWallet = $cSubscription->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET);
+		$invoicedSql = self::getInvoicedSql();
+
 		$cItem = \selling\Item::model()
 			->select([
-				'subscription', 'netPriceIncludingVat', 'deliveredAt',
+				'id', 'subscription', 'netPriceIncludingVat', 'deliveredAt',
 				'sale' => [
 					// `dueDate` range la facture en retard, `invoicing` et `profile` disent si elle se marque payée
 					// (`\selling\Invoice::acceptPayPayment()`), `paymentAmount` et `netPriceIncludingVat` chiffrent
-					// son trop-perçu (`\selling\Invoice::getOverpaid()`), `priceExcludingVat` dit une facture d'avoir, qui
-					// n'est pas à régler (`isOwed()`).
-					'invoice' => ['number', 'status', 'paymentStatus', 'paymentAmount', 'priceExcludingVat', 'netPriceIncludingVat', 'paidAt', 'dueDate', 'invoicing', 'profile']
+					// son trop-perçu (`\selling\Invoice::getOverpaid()`) et son reste, `priceExcludingVat` dit une
+					// facture d'avoir, qui n'est pas à régler (`isOwed()`). Les trois champs de la vente disent ce
+					// qu'elle a déjà reçu (`getWalletToInvoice()`).
+					'priceIncludingVat', 'paymentStatus', 'paymentAmount',
+					'invoice' => ['number', 'status', 'paymentStatus', 'paymentAmount', 'priceExcludingVat', 'netPriceIncludingVat', 'paidAt', 'date', 'dueDate', 'invoicing', 'profile']
 				]
 			])
-			->whereSubscription('IN', $cSubscription)
+			->or(
+				// Une liste vide ne désigne aucune ligne (`whereBuild()`) : sa branche ne prend rien.
+				fn() => $this->whereSubscription('IN', $cSubscriptionInvoice),
+				fn() => $this
+					->whereSubscription('IN', $cSubscriptionWallet)
+					->where($invoicedSql)
+			)
 			->whereIngredientOf(NULL)
 			->whereStatus(\selling\Sale::DELIVERED)
 			->sort(['deliveredAt' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
+
+		// Le reste d'une facture se partage d'un seul tenant entre toutes ses lignes, qui peuvent être de
+		// plusieurs contrats : partagé rang par rang, il ne retomberait pas au centime.
+		$partial = [];
+		$cItemToInvoice = new \Collection();
+
+		foreach($cItem as $eItem) {
+
+			$eInvoice = $eItem['sale']['invoice'];
+
+			if($eInvoice->empty() or in_array($eInvoice['status'], [\selling\Invoice::CONFIRMED, \selling\Invoice::GENERATED], TRUE) === FALSE) {
+
+				if($cSubscriptionWallet->offsetExists($eItem['subscription']['id'])) {
+					$cItemToInvoice[] = $eItem;
+				}
+
+			} else if($eInvoice['paymentStatus'] === \selling\Invoice::PARTIAL_PAID and self::isOwed($eInvoice)) {
+				$partial[$eInvoice['id']] ??= ['eInvoice' => $eInvoice, 'cItem' => new \Collection()];
+				$partial[$eInvoice['id']]['cItem'][] = $eItem;
+			}
+
+		}
+
+		$amounts = array_replace($cItem->getColumn('netPriceIncludingVat', 'id'), self::getWalletToInvoice($cItemToInvoice));
+
+		SubscriptionPaymentLib::fillSettledByInvoices(new \Collection(array_map(fn(array $partialInvoice) => $partialInvoice['eInvoice'], $partial)));
+
+		foreach($partial as ['eInvoice' => $eInvoice, 'cItem' => $cItemPartial]) {
+			$amounts = array_replace($amounts, SubscriptionPaymentLib::getOwedByItems($eInvoice, $cItemPartial));
+		}
 
 		$rows = [];
 		$salesCounted = [];
@@ -3685,6 +5257,17 @@ class SaleLib {
 
 			$eSubscription = $cSubscription[$eItem['subscription']['id']];
 			$eInvoice = $eItem['sale']['invoice'];
+
+			if(
+				$cSubscriptionWallet->offsetExists($eSubscription['id']) and
+				(
+					$amounts[$eItem['id']] === 0.0 or
+					($eInvoice->notEmpty() and $eInvoice['status'] !== \selling\Invoice::DRAFT and self::isOwed($eInvoice) === FALSE)
+				)
+			) {
+				continue;
+			}
+
 			$month = substr($eItem['deliveredAt'], 0, 7);
 
 			$key = $month.'-'.$eSubscription['id'].'-'.($eInvoice->empty() ? 0 : $eInvoice['id']);
@@ -3710,7 +5293,7 @@ class SaleLib {
 				$rows[$key]['baskets']++;
 			}
 
-			$rows[$key]['amount'] = round($rows[$key]['amount'] + $eItem['netPriceIncludingVat'], 2);
+			$rows[$key]['amount'] = SubscriptionLib::getAmountSum($rows[$key]['amount'], $amounts[$eItem['id']]);
 
 		}
 
@@ -3725,17 +5308,60 @@ class SaleLib {
 	 * la sélection de `selling` : elle repart dans `recalculate()`, dans `SaleLib::update()` une fois
 	 * vidée, et dans les `accept*` de `getBlocking()`.
 	 */
-	private static function selectSubscriptionItems(Subscription $eSubscription): \selling\ItemModel {
+	private static function selectSubscriptionItems(\Collection $cSubscription): \selling\ItemModel {
 
 		$select = \selling\Item::getSelection();
 		$select['sale'] = \selling\Sale::getSelection();
 
 		return \selling\Item::model()
 			->select($select)
-			->whereSubscription($eSubscription)
+			->whereSubscription('IN', $cSubscription)
 			->whereIngredientOf(NULL)
 			->whereStatus('NOT IN', [\selling\Sale::CANCELED, \selling\Sale::EXPIRED])
 			->sort('id');
+
+	}
+
+	/**
+	 * Les ventes d'une souscription et leurs lignes, comme `groupSubscriptionItems()` les range, relues
+	 * sous le verrou des ventes : la facture et le règlement s'y posent sous le même verrou
+	 * (`\selling\InvoiceLib::acceptCreateLocked()`, `\payment\PaymentTransactionLib`), et
+	 * `getBlocking()` les juge alors sur ce qu'ils ont validé, pas sur l'instantané de la transaction.
+	 *
+	 * Les ventes se verrouillent avant leurs lignes, dans l'ordre de ces gestes. Les lignes se relisent
+	 * ensuite en `for-update`, qui rend la dernière version validée : une vente née depuis la première
+	 * lecture (`createByDistribution()`) y entre, et se verrouille à son tour.
+	 *
+	 * @param \Closure $select Le modèle des lignes à lire, neuf à chaque appel (`selectSubscriptionItems()`).
+	 */
+	private static function getSubscriptionSalesForUpdate(\Closure $select): \Collection {
+
+		$lock = fn(array $saleIds) => \selling\Sale::model()
+			->select(\selling\Sale::getSelection())
+			->whereId('IN', $saleIds)
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection(NULL, NULL, 'id');
+
+		$saleIds = $select()->getCollection()->getColumnCollection('sale')->getIds();
+
+		$cSaleLocked = ($saleIds === []) ? new \Collection() : $lock($saleIds);
+
+		$cItem = $select()
+			->option('for-update')
+			->getCollection();
+
+		$saleIdsNew = array_values(array_diff($cItem->getColumnCollection('sale')->getIds(), $cSaleLocked->getIds()));
+
+		if($saleIdsNew !== []) {
+			$cSaleLocked->appendCollection($lock($saleIdsNew));
+		}
+
+		foreach($cItem as $eItem) {
+			$eItem['sale'] = $cSaleLocked[$eItem['sale']['id']];
+		}
+
+		return self::groupSubscriptionItems($cItem);
 
 	}
 
@@ -3762,11 +5388,13 @@ class SaleLib {
 	}
 
 	/**
-	 * R10, l'écriture : les lignes de `getBySubscriptionAfter()` sortent par
+	 * R10, l'écriture : les lignes de `cItemSubscription` sortent par
 	 * `\selling\ItemLib::deleteCollection()`, qui recalcule la vente une fois et rend le disponible
-	 * des offres, et une vente restée sans ligne est annulée, jamais supprimée (R2).
+	 * des offres, et une vente restée sans ligne est annulée, jamais supprimée (R2). Rend celles qui le sont.
 	 */
-	public static function deleteSubscriptionItems(\Collection $cSale): void {
+	public static function deleteSubscriptionItems(\Collection $cSale): \Collection {
+
+		$cSaleCanceled = new \Collection();
 
 		foreach($cSale as $eSale) {
 
@@ -3775,15 +5403,19 @@ class SaleLib {
 			// `recalculate()` pose sur l'élément le compte des lignes qu'il vient de relire en base.
 			if($eSale['items'] === 0) {
 				\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::CANCELED);
+				$cSaleCanceled[$eSale['id']] = $eSale;
 			}
 
 		}
+
+		return $cSaleCanceled;
 
 	}
 
 	/**
 	 * G3 : ce qu'une absence, ou son annulation, change à la ligne de vente d'une date, préparé avant
-	 * la transaction pour la même raison que `createByDistribution()`.
+	 * la transaction : un refus de `build()` lève la `FailAction` avant la moindre écriture, et un
+	 * `return` posé dans une transaction ouverte laisserait le compteur à 1 sans jamais envoyer le COMMIT.
 	 *
 	 * La ligne porte une seule quantité pour la souscription sur la date, la sienne et les reports
 	 * qu'elle reçoit (R-29), donc l'absence se retire et le report s'ajoute **sur cette quantité**, et
@@ -3826,9 +5458,9 @@ class SaleLib {
 	 * L'écriture de `prepareSubscriptionNumber()`, dans la transaction de l'appelant.
 	 *
 	 * `ItemLib::update()` sur `number` repasse par `preparePricing()`, qui ajoute `price` et fait
-	 * recalculer la vente.
+	 * recalculer la vente. Rend les ventes restées sans ligne, que `deleteSubscriptionItems()` annule.
 	 */
-	public static function updateSubscriptionItems(\Collection $cSale): void {
+	public static function updateSubscriptionItems(\Collection $cSale): \Collection {
 
 		foreach($cSale as $eSale) {
 
@@ -3838,7 +5470,7 @@ class SaleLib {
 
 		}
 
-		self::deleteSubscriptionItems($cSale->find(fn(\selling\Sale $eSale) => $eSale['cItemSubscription']->notEmpty()));
+		return self::deleteSubscriptionItems($cSale->find(fn(\selling\Sale $eSale) => $eSale['cItemSubscription']->notEmpty()));
 
 	}
 
@@ -3883,7 +5515,7 @@ class SaleLib {
 			return new \Collection();
 		}
 
-		$cSale = self::groupSubscriptionItems(self::selectSubscriptionItems($e)->getCollection());
+		$cSale = self::getSubscriptionSalesForUpdate(fn() => self::selectSubscriptionItems(new \Collection([$e])));
 
 		if($cSale->empty()) {
 			return $cSale;
@@ -3903,7 +5535,7 @@ class SaleLib {
 
 		// Les lignes refaites prennent le taux du produit, et ce produit n'en a plus
 		if($eProduct->acceptVatRate() === FALSE) {
-			Subscription::fail('product.vat');
+			Subscription::fail('product.vat', ['eStructureProducer' => $e['contract']['producer']['producer']]);
 		}
 
 		$fw->validate(onKo: fn(\FailWatch $fw) => Subscription::model()->commit());

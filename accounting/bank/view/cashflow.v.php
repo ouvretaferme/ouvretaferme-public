@@ -30,7 +30,7 @@ new AdaptativeView('/@/banque/operations', function($data, StructureTemplate $t)
 
 	$t->mainTitle = new \account\HeaderUi()->getHeader($data->eBankAccountShown, $data->cBankAccount, $data->canImportFromHeader, $data->isStart, $omnibox);
 
-	echo new \account\HeaderUi()->getAccountTabs($data->eBankAccountShown, $data->cBankAccount);
+	echo new \account\HeaderUi()->getAccountTabs($data->eBankAccountShown, $data->cBankAccount, $data->ePaymentPending->empty() ? [] : $data->omniboxFilters + $data->omniboxContext);
 
 	if($data->cBankAccount->notEmpty()) {
 		// Un compte sans opération n'a pas de relevé à télécharger
@@ -134,12 +134,20 @@ new AdaptativeView('allocate', function($data, PanelTemplate $t) {
 		$data->isCommon,
 		$data->loanDue,
 		$data->eJournalCode,
+		$data->chargeRefusal,
 	);
 
 });
 
+// L'opération n'attend plus d'écriture : son panneau, d'attribution ou de rattachement, laisse la place à la liste
+new JsonView('panelClosed', function($data, AjaxTemplate $t) {
+
+	$t->ajaxRedirect($data->url, purgeLayers: TRUE);
+
+});
+
 new AdaptativeView('updateProofStatus', function($data, PanelTemplate $t) {
-	return new \proof\ProofUi()->updateProofStatus($data->e);
+	return new \proof\ProofUi()->updateProofStatus($data->e, $data->hasVat);
 });
 
 new AdaptativeView('deAllocate', function($data, PanelTemplate $t) {
@@ -157,16 +165,23 @@ new AdaptativeView('deAllocate', function($data, PanelTemplate $t) {
 
 new JsonView('addAllocate', function($data, AjaxTemplate $t) {
 
-	$t->qs('.operation-create-several-container')->setAttribute('data-columns', $data->index + 1);
-	$t->qs('.operation-create-several-container')->setAttribute('style', '--columns-number:'.$data->index + 1);
+	$t->package('bank')->addAllocate(
+		(int)$data->index,
+		new \bank\CashflowUi()->addAllocate(
+			$data->eOperation, $data->eStructure['eFinancialYear'], $data->e, $data->index, cPaymentMethod: $data->cPaymentMethod, hasVat: $data->hasVat, restrictsIntracomGoods: $data->restrictsIntracomGoods),
+		\journal\OperationWriteUi::getCreateTabs($data->eStructure['eFinancialYear'], $data->index + 1, $data->index),
+	);
 
-	$t->qs('.operation-create[data-index="'.($data->index - 1).'"]')->insertAdjacentHtml('afterend', new \bank\CashflowUi()->addAllocate(
-		$data->eOperation, $data->eStructure['eFinancialYear'], $data->e, $data->index, cPaymentMethod: $data->cPaymentMethod, hasVat: $data->hasVat, restrictsIntracomGoods: $data->restrictsIntracomGoods));
-	$t->qs('.operation-create-tabs .tabs-item')->innerHtml(\journal\OperationWriteUi::getCreateTabs($data->eStructure['eFinancialYear'], $data->index + 1, $data->index));
-	$t->js()->eval('Operation.refreshTabs()');
-	$t->qs('#add-operation')->setAttribute('post-index', $data->index + 1);
-	$t->js()->eval('Cashflow.updateNewOperationLine('.$data->index.')');
-	$t->js()->eval('Operation.showOrHideDeleteOperation()');
+});
+
+// La case du doute se pose avant le refus, qui se rattache à sa zone (data-wrapper="writingAlert")
+new JsonView('doAllocateAlert', function($data, AjaxTemplate $t) {
+
+	$t->qs('#cashflow-allocate-alert')->innerHtml(new \bank\CashflowUi()->getAllocateAlert($data->writingAlerts));
+	$t->js()->errors($data->fw);
+
+	// Une réponse qui porte plus que des erreurs ramène le panneau en haut, et les doutes sont en bas
+	$t->qs('#cashflow-allocate-alert')->scrollTo('center');
 
 });
 
@@ -181,6 +196,8 @@ new JsonView('selectPattern', function($data, AjaxTemplate $t) {
 	foreach($data->patternRemove as $removed) {
 		$t->qsa('#operation-create-list .operation-create[data-index="'.$removed.'"]')->remove();
 	}
+
+	$t->js()->eval('JournalPattern.renumber('.$data->patternNext.', '.$data->cPatternOperation->count().')');
 
 	foreach($data->cPatternOperation as $eOperation) {
 
@@ -203,6 +220,12 @@ new JsonView('selectPattern', function($data, AjaxTemplate $t) {
 			$defaultValues, $data->isAssociate ? ['accountNumber', 'accountLabel', 'thirdParty'] : [], $data->cPaymentMethod, $data->hasVat, $data->restrictsIntracomGoods
 		));
 
+		// Comme une ligne à qui il manque un compte, celle de l'associé n'en poste pas le numéro : elle se déclare, pour que
+		// l'enregistrement ne les confonde pas
+		if($data->isAssociate) {
+			$t->qs('#operation-create-list .operation-create[data-index="'.$index.'"]')->insertAdjacentHtml('beforeend', $form->hidden('associateLine['.$index.']', 1));
+		}
+
 		$index++;
 
 	}
@@ -222,7 +245,7 @@ new JsonView('selectPattern', function($data, AjaxTemplate $t) {
 	$t->qs('#add-operation')->setAttribute('post-third-party', $thirdParty);
 
 	// Le choix remplace la grille que l'échéance d'emprunt proposée avait remplie, quel qu'il soit
-	$t->qsa('#pattern-choice-context .form-info:has(#loan-due)')->remove();
+	$t->qsa('#pattern-choice-context #pattern-help')->remove();
 
 	// La suggestion n'a plus lieu d'être une fois qu'une trame ou une opération similaire est retenue :
 	// le champ porte son nom, la ligne du dessous répéterait la même chose.
@@ -280,7 +303,7 @@ new JsonView('selectWithoutProofUpdate', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('attach', function($data, PanelTemplate $t) {
 
-	return new \bank\CashflowUi()->getAttach($data->eStructure, $data->e, $data->eThirdParty, $data->tip);
+	return new \bank\CashflowUi()->getAttach($data->eStructure, $data->e, $data->eThirdParty, $data->isLink, $data->cOperationSelected);
 
 });
 
@@ -294,18 +317,21 @@ new JsonView('calculateAttach', function($data, AjaxTemplate $t) {
 
 	} else {
 
-		// Total des écritures autres que 512
-		$cOperationOther = $data->cOperation->find(fn($e) => \account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS) === FALSE);
-		$totalOther = round($cOperationOther->sum(fn($e) => $e['type'] === \journal\Operation::CREDIT ? -1 * $e['amount'] : $e['amount']), 2);
+		if($data->isLink) {
 
-		// Total des écritures de banque
-		$cOperationBank = $data->cOperation->find(fn($e) => \account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS));
-		$totalBank = round($cOperationBank->sum(fn($e) => $e['type'] === \journal\Operation::CREDIT ? -1 * $e['amount'] : $e['amount']), 2);
+			if($data->isLinkAccepted === FALSE) {
+				$information = \main\DesignUi::getCallout('warning', s("Cette écriture ne correspond pas à l'opération bancaire. Choisissez-en une autre."));
+			} else if($data->cOperation->contains(fn($eOperation) => $eOperation->isFrozen())) {
+				$information = \journal\OperationWriteUi::getFrozenLink($data->cOperation);
+			} else {
+				$information = \main\DesignUi::getCallout('success', s("La ligne de banque de cette écriture correspond à l'opération."));
+			}
 
-		$amountCashflow = round($data->e['amount'], 2);
-		if($amountCashflow + $totalBank === (-1) * $totalOther) {
+			$t->qs('#cashflow-attach-information')->innerHtml($information);
 
-			if($totalBank === 0.0) {
+		} else if($data->isAttachBalanced) {
+
+			if($data->totalBank === 0.0) {
 
 				$t->qs('#cashflow-attach-information')->innerHtml(\main\DesignUi::getCallout('success', s("Vos écritures sont équilibrées.")));
 
@@ -326,7 +352,12 @@ new JsonView('calculateAttach', function($data, AjaxTemplate $t) {
 		}
 
 		$amount = 0;
-		foreach($data->cOperationSelected as $eOperation) {
+
+		if($data->isLink) {
+			$amount = $data->cOperation->sum(fn($eOperation) => $data->e->isBankSide($eOperation) ? $eOperation->getSignedAmount() : 0);
+		}
+
+		foreach(($data->isLink ? new Collection() : $data->cOperationSelected) as $eOperation) {
 			$amount += $eOperation['type'] === \journal\Operation::DEBIT ? -1 * $eOperation['amount'] : $eOperation['amount'];
 			foreach($eOperation['cOperationHash'] as $eOperationHash) {
 				if($eOperationHash->is($eOperation) === FALSE) {
@@ -338,7 +369,7 @@ new JsonView('calculateAttach', function($data, AjaxTemplate $t) {
 
 		$t->qs('[data-field="totalAmount"]')->innerHtml(\util\TextUi::money(abs($amount)));
 
-		$t->qs('div[data-operations]')->innerHtml(new \bank\CashflowUi()->getSelectedOperationsTableForAttachement($data->e, $data->eStructure['eFinancialYear']->isCashReceipts(), $data->cOperationSelected));
+		$t->qs('div[data-operations]')->innerHtml(new \bank\CashflowUi()->getSelectedOperationsTableForAttachement($data->e, $data->eStructure['eFinancialYear']->isCashReceipts(), $data->isLink, $data->cOperationSelected));
 
 	}
 

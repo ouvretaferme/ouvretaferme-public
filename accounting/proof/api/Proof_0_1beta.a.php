@@ -7,8 +7,8 @@ namespace proof;
  * le dépôt de cet écran (`doCreate` et `doCreateFile`), par les mêmes Libs et la même chaîne du fichier
  * (`File::properties()` : type, taille, conversion, doublon).
  *
- * Le fichier voyage en base64 dans un corps JSON, l'API ne lisant que du JSON (`Api::load()`), comme la
- * vignette d'un produit (`base/media/lib/Api.l.php`).
+ * Le fichier voyage en base64 dans un corps JSON, l'API ne lisant que du JSON (`ApiInternalData::readBody()`),
+ * comme la vignette d'un produit (`base/media/lib/Api.l.php`).
  *
  * La ressource vit dans la base de la structure de la clé, que l'appel a connectée : son modèle ne porte
  * donc pas de borne de structure.
@@ -82,7 +82,7 @@ class Proof_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPost('proof', [], function(\ApiData $data) {
 
-			$this->validateCreateReadOnly($data);
+			$this->validateCreateBody($data);
 
 			if($data->e->acceptCreate() === FALSE) {
 				throw new \ApiException('Can not create', 'accept_create', 412);
@@ -292,8 +292,8 @@ class Proof_0_1betaApi extends \ModuleApi {
 	}
 
 	/**
-	 * L'élément se charge avant la lecture du corps, et c'est ici que se refuse l'ajout d'une page au
-	 * justificatif d'un membre : dans la route, un corps invalide répondrait avant le refus, et la
+	 * L'élément se charge avant la validation des champs, et c'est ici que se refuse l'ajout d'une page au
+	 * justificatif d'un membre : dans la route, un champ invalide répondrait avant le refus, et la
 	 * différence entre ses 400 et le 404 d'un identifiant absent dirait quels identifiants existent.
 	 */
 	public function getById(\ApiData $data): Proof {

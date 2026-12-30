@@ -245,7 +245,7 @@ class DocumentFromProofTest extends ImportFixtureTest {
 
 		$header = $getHeader();
 
-		$this->assertTrue(str_contains($header, 'Depuis le justificatif <a href="'.\proof\ProofUi::url($eProof).'">Z &lt;b&gt;118&lt;/b&gt;</a>'), 'le nom, encodé, mène à la fiche du justificatif : '.$header);
+		$this->assertTrue(str_contains($header, 'Depuis le justificatif <a href="'.\proof\ProofUi::urlPreview($eProof).'">Z &lt;b&gt;118&lt;/b&gt;</a>'), 'le nom, encodé, ouvre le document du justificatif : '.$header);
 
 		$this->connectAs(accounting: \structure\Role::DENIED, selling: TRUE);
 

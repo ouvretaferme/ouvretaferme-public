@@ -17,8 +17,13 @@ class MembershipRequestUi {
 	 * l'appelant ne rend que s'il s'ouvre (`MembershipRequestLib::isOpen()`). La classe vient de l'appelant :
 	 * un `btn` seul n'est visible que dans un bloc teinté.
 	 */
-	public static function getRequestLink(\structure\Structure $eStructure, string $class): string {
-		return '<a href="'.self::urlPublic($eStructure).'" class="'.$class.'">'.s("Demander mon adhésion").'</a>';
+	public static function getRequestLink(\structure\Structure $eStructure, Configuration $eConfiguration, string $class): string {
+		return '<a href="'.self::urlPublic($eStructure).'" class="'.$class.'">'.self::getRequestLabel($eConfiguration).'</a>';
+	}
+
+	/** Le formulaire rouvert modifie la demande qui attend au lieu d'en déposer une autre (`MembershipRequestLib::fillAsk()`). */
+	public static function getRequestLabel(Configuration $eConfiguration): string {
+		return $eConfiguration['eMembershipRequestWaiting']->empty() ? s("Demander mon adhésion") : s("Modifier ma demande");
 	}
 
 	public static function urlList(\structure\Structure $eStructure, ?string $tab = NULL, bool $select = FALSE): string {
@@ -65,27 +70,23 @@ class MembershipRequestUi {
 
 			foreach($cPoint as $ePoint) {
 
-				// Le jour et le créneau manquent l'un ou l'autre : les morceaux présents se joignent seuls,
-				// sans laisser d'espace devant la virgule.
-				$when = [];
-
-				if($eConfiguration['day'] !== NULL) {
-					$when[] = s("Le {value}", mb_strtolower(\util\DateUi::getDayName(Configuration::WEEKDAYS[$eConfiguration['day']])));
-				}
-
+				$name = encode($ePoint['name']);
 				$slot = DistributionUi::getSlotLine($ePoint['slotStart'], $ePoint['slotEnd']);
 
-				if($slot !== NULL) {
-					$when[] = $slot;
+				// Le jour et le créneau manquent l'un ou l'autre. Sans le jour, le point passe devant son
+				// créneau : une ligne qui commence par « de 17:00 » se lit comme la fin d'une autre.
+				if($ePoint['weekdaysHeld'] !== []) {
+					$day = ucfirst(ConfigurationUi::getDays($ePoint['weekdaysHeld']));
+					$lines[] = ($slot === NULL ? $day : $day.' '.$slot).', '.$name;
+				} else {
+					$lines[] = ($slot === NULL) ? $name : $name.', '.$slot;
 				}
-
-				$lines[] = ($when === [] ? '' : implode(' ', $when).', ').encode($ePoint['name']);
 
 			}
 
 			$lines[] = p("{value} producteur", "{value} producteurs", $producers);
 
-			$h .= '<div class="amap-request-banner-line">'.implode(' · ', $lines).'</div>';
+			$h .= '<div class="amap-request-banner-line text-break">'.implode(' · ', $lines).'</div>';
 
 		$h .= '</div>';
 
@@ -103,6 +104,10 @@ class MembershipRequestUi {
 	 *
 	 * Le tarif coché est celui que `MembershipRequestLib::create()` retiendra si le foyer n'en choisit
 	 * pas d'autre.
+	 *
+	 * Rouvert sur la demande que le compte a déjà envoyée (`MembershipRequestLib::fillWaiting()`), le
+	 * formulaire la modifie. L'adresse ne s'y change pas : c'est elle qui désigne la demande, et une
+	 * autre adresse en ferait une seconde.
 	 */
 	public function getForm(\structure\Structure $eStructure, Configuration $eConfiguration, MembershipRequest $e): string {
 
@@ -127,13 +132,35 @@ class MembershipRequestUi {
 				$h .= new \editor\EditorUi()->value($eConfiguration['formWelcome'], attributes: ['class' => 'mb-1']);
 			}
 
-			if($e['collectiveFull']) {
-				$h .= '<div class="util-block-info">'.s("L'AMAP est complète pour le moment. Votre demande attendra qu'une place se libère, et le bureau vous répondra par e-mail.").'</div>';
+			$waiting = $e['eMembershipRequestWaiting']->notEmpty();
+
+			if($waiting) {
+
+				$h .= '<div class="util-block-info">';
+
+					$h .= '<p>'.self::getWaiting($e['eMembershipRequestWaiting']).'</p>';
+
+					if($e['collectiveFull']) {
+						$h .= '<p>'.s("L'AMAP est complète pour le moment.").'</p>';
+					}
+
+					$h .= '<p>'.s("Vous pouvez encore modifier votre demande.").'</p>';
+
+				$h .= '</div>';
+
+			} else if($e['collectiveFull']) {
+				$h .= '<div class="util-block-info">'.s("L'AMAP est complète pour le moment. Le bureau vous répondra par e-mail quand une place sera libre.").'</div>';
 			}
 
 			$h .= $form->openAjax(self::urlPublic($eStructure).'/:doCreate');
 
-				$h .= $form->dynamicGroups($e, ['firstName*', 'lastName*', 'email*', 'phone*']);
+				if($waiting) {
+					$h .= $form->hidden('waiting', $e['eMembershipRequestWaiting']);
+					$h .= $form->hidden('email', $e['email']);
+					$h .= $form->dynamicGroups($e, ['firstName*', 'lastName*', 'phone*']);
+				} else {
+					$h .= $form->dynamicGroups($e, ['firstName*', 'lastName*', 'email*', 'phone*']);
+				}
 
 				$h .= $this->getFields($form, $eStructure, $eConfiguration, $e);
 
@@ -143,10 +170,12 @@ class MembershipRequestUi {
 
 				if($e['membershipAsked']) {
 					$h .= $this->getMembership($form, $eConfiguration, $e);
+				} else {
+					$h .= $this->getMembershipKept($e);
 				}
 
 				$h .= $form->group(
-					content: $form->submit(s("Envoyer ma demande"), ['class' => 'btn btn-primary btn-lg'])
+					content: $form->submit($waiting ? s("Modifier ma demande") : s("Envoyer ma demande"), ['class' => 'btn btn-primary btn-lg'])
 				);
 
 			$h .= $form->close();
@@ -160,12 +189,10 @@ class MembershipRequestUi {
 	/**
 	 * Les champs facultatifs, ceux et seulement ceux que le collectif a ouverts.
 	 *
-	 * ⚠️ Seule la charte porte `data-wrapper="fields"`, bien que les trois vivent dans cette
-	 * propriété json : `lime.js:1150` pose le message sur **tous** les nœuds qui portent le
-	 * wrapper, et le refus de la charte s'affichait donc aussi sous l'adresse et sous le nombre de
-	 * personnes. Un fail de `fields` ne peut venir que de la charte, la normalisation ne refusant
-	 * rien ; si la charte n'est pas ouverte, plus aucun nœud ne porte le wrapper et le message
-	 * remonte au bandeau, ce qui est le bon repli.
+	 * ⚠️ Les trois vivent dans la même propriété json, et chacun porte son propre `data-wrapper`, que
+	 * nomment les étapes de `fields` (`MembershipRequest::properties()`) : `lime.js` pose un message sur
+	 * **tous** les nœuds qui portent son wrapper, et le refus de la charte s'affichait aussi sous
+	 * l'adresse et sous le nombre de personnes.
 	 */
 	public function getFields(\util\FormUi $form, \structure\Structure $eStructure, Configuration $eConfiguration, MembershipRequest $e): string {
 
@@ -179,12 +206,14 @@ class MembershipRequestUi {
 
 				MembershipRequest::FIELD_ADDRESS => $form->group(
 					s("Adresse postale"),
-					$form->textarea('fields[address]', $value, ['rows' => 2])
+					$form->textarea('fields[address]', $value, ['rows' => 2]),
+					['data-wrapper' => 'fields[address]']
 				),
 
 				MembershipRequest::FIELD_HOUSEHOLD => $form->group(
 					s("Nombre de personnes du ménage"),
-					$form->number('fields[household]', $value, ['min' => 1, 'step' => 1, 'class' => 'form-control amap-request-number'])
+					$form->number('fields[household]', $value, ['min' => 1, 'max' => MembershipRequest::HOUSEHOLD_MAX, 'step' => 1, 'class' => 'form-control amap-request-number']),
+					['data-wrapper' => 'fields[household]']
 				),
 
 				MembershipRequest::FIELD_CHARTER => $form->group(
@@ -208,7 +237,8 @@ class MembershipRequestUi {
 	 * montant est dit dans le titre, et le tarif posté sans être montré. Les moyens sont toujours des
 	 * boutons radio, le premier coché : un moyen seul s'y lit coché, et le foyer sait ainsi comment il
 	 * réglera. Plusieurs tarifs se choisissent en cartes, le premier coché, comme à la souscription
-	 * (`MembershipUi::getPriceChoices()`).
+	 * (`MembershipUi::getPriceChoices()`). Une demande rouverte coche le tarif et le moyen déjà choisis,
+	 * tant que l'AMAP les propose.
 	 *
 	 * Quand aucun tarif n'est payant, ni le moyen ni le moment du règlement ne se disent : il n'y a
 	 * rien à régler.
@@ -227,23 +257,30 @@ class MembershipRequestUi {
 			$h .= $form->hidden('price', $cMembershipPrice->first()['id']);
 		}
 
-		$h .= \main\DesignUi::getTitle('h3', s("Cotisation jusqu'au {value}", \util\DateUi::numeric($e['membershipEndAt'], \util\DateUi::DATE)), $cMembershipPrice->count() === 1 ? '<b class="font-lg">'.MembershipPriceUi::getAmount($cMembershipPrice->first()['amount']).'</b>' : '', 'mt-2');
+		$h .= \main\DesignUi::getTitle('h3', self::getMembershipTitle($e), $cMembershipPrice->count() === 1 ? '<b class="font-lg">'.MembershipPriceUi::getAmount($cMembershipPrice->first()['amount']).'</b>' : '', 'mt-2');
+
+		if($e['membershipRunningEndAt'] !== NULL) {
+			$h .= \util\FormUi::info(s("Votre adhésion court déjà jusqu'au {value}.", \util\DateUi::numeric($e['membershipRunningEndAt'], \util\DateUi::DATE)));
+		}
 
 		// Le moment du règlement vaut pour toute la cotisation : il est dit une fois, sous son titre,
 		// quels que soient les choix qui suivent.
 		if($eConfiguration->hasMembershipPricePaid()) {
 
-			$h .= \util\FormUi::info(match($eConfiguration['membershipPaidOn']) {
+			$h .= '<div class="amap-membership-when">'.\util\FormUi::info(match($eConfiguration['membershipPaidOn']) {
 				Configuration::ACCEPTED => s("Vous réglerez la cotisation une fois votre demande acceptée."),
 				Configuration::DISTRIBUTION => s("Rien n'est à régler avant que le bureau accepte votre demande. Vous réglerez la cotisation à la première distribution.")
-			});
+			}).'</div>';
 
 		}
 
 		if($cMembershipPrice->count() > 1) {
 
+			$cMembershipPriceChosen = $cMembershipPrice->find(fn(MembershipPrice $eMembershipPrice) => $eMembershipPrice['name'] === $e['priceName']);
+			$eMembershipPriceChecked = ($cMembershipPriceChosen->notEmpty() ? $cMembershipPriceChosen : $cMembershipPrice)->first();
+
 			// Le champ s'appelle `price` et son erreur `priceName` : le groupe nomme son wrapper.
-			$h .= $form->group(s("Tarif de la cotisation"), MembershipUi::getPriceChoices($form, $cMembershipPrice, $cMembershipPrice->first()), ['data-wrapper' => 'priceName']);
+			$h .= $form->group(s("Tarif de la cotisation"), MembershipUi::getPriceChoices($form, $cMembershipPrice, $eMembershipPriceChecked), ['data-wrapper' => 'priceName']);
 
 		}
 
@@ -255,9 +292,11 @@ class MembershipRequestUi {
 				$values[$eMethod['id']] = \payment\MethodUi::getName($eMethod);
 			}
 
+			$chosen = ($e['method']->notEmpty() and $cMethod->offsetExists($e['method']['id']));
+
 			// Deux colonnes et non trois : le champ est plus étroit que la ligne, et « Carte bancaire » y
 			// passait à la ligne.
-			$h .= $form->group(s("Moyen de règlement"), $form->radios('method', $values, $cMethod->first()['id'], ['required' => TRUE, 'columns' => 2]));
+			$h .= $form->group(s("Moyen de règlement"), $form->radios('method', $values, $chosen ? $e['method']['id'] : $cMethod->first()['id'], ['required' => TRUE, 'columns' => 2]), ['class' => 'amap-membership-method']);
 
 		}
 
@@ -274,8 +313,8 @@ class MembershipRequestUi {
 	 * connecté.** La page est la même qu'un compte existe ou non pour elle, qu'une demande y attende
 	 * déjà ou non : un formulaire anonyme qui répondrait autrement dirait à qui tape des adresses
 	 * lesquelles sont connues. Seul le titulaire de l'adresse, connecté à son compte vérifié, lit
-	 * « transmise », et quel que soit l'état antérieur de l'adresse : il n'apprend rien qu'il ne sache
-	 * déjà. Elle ne nomme que l'adresse que la personne vient de taper, et ne porte ni le jeton ni
+	 * « transmise », ou « modifiée » quand sa demande attendait déjà : il n'apprend rien qu'il ne sache.
+	 * Elle ne nomme que l'adresse que la personne vient de taper, et ne porte ni le jeton ni
 	 * l'identifiant de la demande.
 	 */
 	public function getSent(\structure\Structure $eStructure, MembershipRequest $e): string {
@@ -286,7 +325,13 @@ class MembershipRequestUi {
 
 		if($e['confirmedAt'] !== NULL) {
 
-			$h .= '<div class="util-block-success mb-2">'.s("Merci {value}, votre demande est transmise au bureau.", encode($e['firstName'])).'</div>';
+			if($e['eMembershipRequestWaiting']->notEmpty()) {
+				$sent = s("Merci {value}, votre demande est modifiée.", encode($e['firstName']));
+			} else {
+				$sent = s("Merci {value}, votre demande est transmise au bureau.", encode($e['firstName']));
+			}
+
+			$h .= '<div class="util-block-success mb-2">'.$sent.'</div>';
 			$h .= $this->getNextSteps($e);
 
 			$h .= '</div>';
@@ -393,7 +438,7 @@ class MembershipRequestUi {
 
 		if($e['collectiveFull']) {
 			$steps = [
-				s("1. Vous attendez une place") => s("L'AMAP est complète pour le moment. Votre demande attend qu'une place soit libre."),
+				s("1. Vous attendez une place") => s("L'AMAP est complète pour le moment."),
 				s("2. Le bureau répond") => $answer,
 				s("3. Vous souscrivez") => $subscribe,
 			];
@@ -421,28 +466,36 @@ class MembershipRequestUi {
 	 * connexion ramène sur l'entrée. L'adresse attendue ne s'y lit pas : l'e-mail d'acceptation la nomme
 	 * déjà à qui l'a reçu.
 	 */
-	public function getEnter(\structure\Structure $eStructure, MembershipRequest $eMembershipRequestWaiting, bool $formOpen): string {
+	public function getEnter(\structure\Structure $eStructure, MembershipRequest $eMembershipRequestWaiting, MembershipRequest $eMembershipRequestRefused, bool $formOpen): string {
 
 		$h = '<h2>'.s("Entrer dans l'AMAP").'</h2>';
 
 		if($eMembershipRequestWaiting->notEmpty()) {
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<p>'.s("Votre demande d'adhésion du {date} attend la réponse du bureau. Il vous répondra par e-mail à {email}, qu'il accepte votre adhésion ou non.", [
-					'date' => \util\DateUi::numeric($eMembershipRequestWaiting['createdAt'], \util\DateUi::DATE),
-					'email' => '<b>'.encode($eMembershipRequestWaiting['email']).'</b>'
-				]).'</p>';
+				$h .= '<p>'.self::getWaiting($eMembershipRequestWaiting).'</p>';
 			$h .= '</div>';
+
+		} else if($eMembershipRequestRefused->notEmpty()) {
+
+			$h .= '<div class="util-block-info">';
+				$h .= '<p>'.self::getRefusedAnswer($eMembershipRequestRefused).'</p>';
+				$h .= self::getRefusedMessage($eMembershipRequestRefused);
+			$h .= '</div>';
+
+			if($formOpen) {
+				$h .= '<p><a href="'.self::urlPublic($eStructure).'" class="btn btn-primary btn-lg">'.s("Demander à adhérer").'</a></p>';
+			}
 
 		} else if($formOpen) {
 
-			$h .= '<p>'.s("Votre compte n'est pas encore adhérent de cette AMAP. Elle prend les demandes d'adhésion en ligne, et le bureau accepte chaque demande avant que vous souscriviez aux contrats.").'</p>';
+			$h .= '<p>'.s("Vous n'êtes pas encore adhérent de cette AMAP. Le bureau accepte chaque demande d'adhésion avant que vous puissiez souscrire aux contrats.").'</p>';
 			$h .= '<p><a href="'.self::urlPublic($eStructure).'" class="btn btn-primary btn-lg">'.s("Demander à adhérer").'</a></p>';
 
 		} else {
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<p>'.s("Votre compte n'est pas adhérent de cette AMAP, et elle ne prend pas de demande d'adhésion en ligne. Son bureau vous dira comment la rejoindre.").'</p>';
+				$h .= '<p>'.s("Vous n'êtes pas adhérent de cette AMAP, et elle ne prend pas de demande d'adhésion en ligne. Contactez son bureau pour la rejoindre.").'</p>';
 			$h .= '</div>';
 
 		}
@@ -452,6 +505,16 @@ class MembershipRequestUi {
 		]).'</p>';
 
 		return $h;
+
+	}
+
+	/** La demande que le bureau n'a pas tranchée, dite de même à l'entrée de l'AMAP, au formulaire rouvert et à l'ancien adhérent. */
+	public static function getWaiting(MembershipRequest $eMembershipRequestWaiting): string {
+
+		return s("Le bureau n'a pas encore répondu à votre demande d'adhésion du {date}. Il vous répondra par e-mail à {email}, qu'il accepte votre adhésion ou non.", [
+			'date' => \util\DateUi::numeric($eMembershipRequestWaiting['createdAt'], \util\DateUi::DATE),
+			'email' => '<b>'.encode($eMembershipRequestWaiting['email']).'</b>'
+		]);
 
 	}
 
@@ -555,8 +618,9 @@ class MembershipRequestUi {
 						$h .= '</div>';
 					}
 					$h .= '<div>'.$this->getHousehold($eMembershipRequest, $ranked ? $rank : NULL).'</div>';
-					$h .= '<div data-label="'.s("Contact").'">'.$this->getContact($eMembershipRequest).'</div>';
-					$h .= '<div data-label="'.s("Reçue le").'">'.$this->getReceived($eMembershipRequest).'</div>';
+					$h .= '<div>'.$this->getContact($eMembershipRequest).'</div>';
+					// Seule date de la carte, elle se lit sans son nom ; une demande refusée en a deux.
+					$h .= '<div'.($refused ? ' data-label="'.s("Reçue le").'"' : '').'>'.$this->getReceived($eMembershipRequest).'</div>';
 					if($membership) {
 						$h .= '<div class="text-end" data-label="'.s("Cotisation").'">'.$this->getAmountValue($eMembershipRequest, $eConfiguration).'</div>';
 					}
@@ -716,9 +780,9 @@ class MembershipRequestUi {
 			$requests = '<b>'.p("{value} demande", "{value} demandes", $waiting).'</b>';
 
 			if($eConfiguration->isCollectiveFull($households)) {
-				$text .= ' '.p("{requests} attend qu'une place soit libre.", "{requests} attendent qu'une place soit libre, dans leur ordre d'arrivée.", $waiting, ['requests' => $requests]);
+				$text .= ' '.p("{requests} en attente d'une place.", "{requests} en attente d'une place, dans leur ordre d'arrivée.", $waiting, ['requests' => $requests]);
 			} else {
-				$text .= ' '.p("{requests} attend une réponse, pour {places}.", "{requests} attendent une réponse, pour {places}.", $waiting, [
+				$text .= ' '.p("{requests} en attente de réponse, pour {places}.", "{requests} en attente de réponse, pour {places}.", $waiting, [
 					'requests' => $requests,
 					'places' => p("{value} place libre", "{value} places libres", $eConfiguration['formCapacity'] - $households)
 				]);
@@ -769,6 +833,14 @@ class MembershipRequestUi {
 
 		if($e->getField(MembershipRequest::FIELD_ADDRESS) !== NULL) {
 			$h .= '<div class="util-annotation">'.\util\TextUi::multiline($e->getField(MembershipRequest::FIELD_ADDRESS)).'</div>';
+		}
+
+		// Une demande tranchée ne dit plus d'où venait la personne : l'acceptation a changé l'état de sa fiche.
+		if(
+			$e['status'] === MembershipRequest::WAITING and
+			$e['customer']->notEmpty()
+		) {
+			$h .= '<div class="font-sm">'.\Asset::icon('person').' <a href="'.CustomerUi::url($e['customer']).'">'.($e['customer']['status'] === \selling\Customer::ACTIVE ? s("Déjà dans l'AMAP") : s("Ancien adhérent")).'</a></div>';
 		}
 
 		$h .= self::getHouseholdLines(
@@ -868,12 +940,18 @@ class MembershipRequestUi {
 	}
 
 	/**
-	 * La date, et l'ancienneté dessous : c'est elle que le bureau lit.
+	 * La date, et l'ancienneté dessous : c'est elle que le bureau lit. Passé le jour même, elle compte les
+	 * jours du calendrier, et non les heures écoulées, que `DateUi::ago()` arrondit au-delà de la date écrite
+	 * au-dessus.
 	 */
 	protected function getReceived(MembershipRequest $e): string {
 
+		$days = $e->getReceivedDays();
+
+		$ago = ($days === 0) ? mb_strtolower(\util\DateUi::ago($e['createdAt'])) : p("il y a {value} jour", "il y a {value} jours", $days);
+
 		$h = \util\DateUi::numeric($e['createdAt'], \util\DateUi::DATE);
-		$h .= '<div class="util-annotation">'.mb_strtolower(\util\DateUi::ago($e['createdAt'])).'</div>';
+		$h .= '<div class="util-annotation">'.$ago.'</div>';
 
 		return $h;
 
@@ -937,7 +1015,35 @@ class MembershipRequestUi {
 
 	/** `MembershipRequestLib::refuse()` pose la date avec le statut : une demande refusée la porte toujours. */
 	protected function getRefused(MembershipRequest $e): string {
-		return \util\DateUi::numeric($e['refusedAt'], \util\DateUi::DATE);
+
+		$h = \util\DateUi::numeric($e['refusedAt'], \util\DateUi::DATE);
+
+		if($e['refusedReason'] !== NULL) {
+			$h .= '<div class="util-annotation">'.\util\TextUi::multiline($e['refusedReason']).'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/** Ce que lit la personne dont la demande est refusée. */
+	public static function getRefusedAnswer(MembershipRequest $e): string {
+		return s("Le bureau a refusé votre demande d'adhésion le {value}.", \util\DateUi::numeric($e['refusedAt'], \util\DateUi::DATE));
+	}
+
+	public static function getRefusedMessage(MembershipRequest $e): string {
+
+		if($e['refusedReason'] === NULL) {
+			return '';
+		}
+
+		$h = '<dl class="util-presentation util-presentation-1">';
+			$h .= '<dt>'.s("Message du bureau").'</dt>';
+			$h .= '<dd>'.\util\TextUi::multiline($e['refusedReason']).'</dd>';
+		$h .= '</dl>';
+
+		return $h;
+
 	}
 
 	/**
@@ -973,7 +1079,7 @@ class MembershipRequestUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Aucune demande d'adhésion"),
-			s("Les demandes envoyées par le formulaire public arrivent ici, dans l'ordre."),
+			s("Partagez l'adresse du formulaire d'adhésion pour recevoir des demandes."),
 			self::getCopyUrl($eStructure, 'btn btn-primary')
 		);
 
@@ -1054,23 +1160,48 @@ class MembershipRequestUi {
 
 		$consequences = [];
 
-		if($e['customer']->empty()) {
-			$consequences[] = ['icon' => 'person-plus', 'text' => s("{name} deviendra adhérent de {structure} et recevra une invitation à ouvrir son compte.", ['name' => $name, 'structure' => encode($e['amap']['name'])])];
+		if(self::isPresent($e)) {
+
+			if($e->isMembershipCovered()) {
+				$title = s("Garder l'adhésion en cours");
+			} else {
+				$title = $e['renewed'] ? s("Renouveler l'adhésion") : s("Enregistrer l'adhésion");
+				$consequences[] = ['icon' => 'person-check', 'text' => self::getMemberConsequence($e, $name)];
+			}
+
 		} else {
-			$consequences[] = ['icon' => 'person-check', 'text' => s("{name} a déjà une fiche, qui reste la seule.", ['name' => $name])];
+
+			$title = s("Faire entrer {name} dans l'AMAP", ['name' => encode($e['firstName'].' '.$e['lastName'])]);
+
+			$consequences[] = ['icon' => 'person-plus', 'text' => $e['customer']->empty() ?
+				s("{name} deviendra adhérent de {structure}.", ['name' => $name, 'structure' => encode($e['amap']['name'])]) :
+				s("{name} fera de nouveau partie de l'AMAP, avec sa fiche d'ancien adhérent.", ['name' => $name])];
+
+		}
+
+		if($e->getCustomerPhoneNew() !== NULL) {
+			$consequences[] = ['icon' => 'telephone', 'text' => self::getPhoneConsequence($e)];
 		}
 
 		// Le montant que `MembershipRequestLib::accept()` retiendra : aucun quand il reprend l'adhésion en
 		// cours, celui de la demande, ou celui du tarif que le bureau choisit ici quand la demande est
 		// arrivée sans cotisation.
 		if($e->isMembershipCovered()) {
-			$consequences[] = ['icon' => 'calendar-check', 'text' => s("Son adhésion court déjà jusqu'au {date}. Aucune cotisation n'est à encaisser.", ['date' => \util\DateUi::numeric($e['eMembershipCurrent']['endAt'], \util\DateUi::DATE)])];
-		} else if($e->isPriceChosenOnAccept($eConfiguration)) {
-			$consequences[] = ['icon' => 'cash-coin', 'text' => s("Son adhésion sera <b>valide</b>, au tarif choisi.")];
-		} else if($e['amount'] === NULL or $e['amount'] === 0.0) {
-			$consequences[] = ['icon' => 'calendar-check', 'text' => s("Son adhésion sera <b>valide</b>, sans montant à encaisser.")];
+			$consequences[] = ['icon' => 'calendar-check', 'text' => s("Son adhésion court déjà jusqu'au {date}, sans nouvelle cotisation à encaisser.", ['date' => \util\DateUi::numeric($e['eMembershipCurrent']['endAt'], \util\DateUi::DATE)])];
 		} else {
-			$consequences[] = ['icon' => 'cash-coin', 'text' => s("Son adhésion sera <b>valide</b>, {value} à encaisser.", ['value' => \util\TextUi::money($e['amount'])])];
+
+			$consequences[] = ['icon' => 'calendar-check', 'text' => self::getPeriodConsequence($e)];
+
+			if($e->isPriceChosenOnAccept($eConfiguration)) {
+				$consequences[] = ['icon' => 'cash-coin', 'text' => s("Sa cotisation sera celle du tarif choisi.")];
+			} else {
+				$consequences[] = ['icon' => 'cash-coin', 'text' => self::getAmountConsequence($e)];
+			}
+
+		}
+
+		if($e['membershipDropped'] > 0.0) {
+			$consequences[] = ['icon' => 'cash-coin', 'text' => self::getDroppedConsequence($e)];
 		}
 
 		foreach($cSubscriptionInvitation as $eSubscriptionInvitation) {
@@ -1087,7 +1218,7 @@ class MembershipRequestUi {
 			$consequences[] = ['icon' => 'hourglass-split', 'text' => s("{name} prendra rang aujourd'hui sur la liste d'attente de {contracts}.", ['name' => $name, 'contracts' => self::getContractNames($cContractFull)])];
 		}
 
-		$consequences[] = ['icon' => 'envelope', 'text' => s("L'adhérent recevra un courriel lui annonçant que sa demande est acceptée.")];
+		$consequences[] = ['icon' => 'envelope', 'text' => s("L'adhérent recevra un e-mail lui annonçant que sa demande est acceptée.")];
 
 		// Rien à annoncer quand le delta est nul : accepter un foyer déjà client ne fait entrer
 		// personne, et la place restante est la même après qu'avant.
@@ -1098,10 +1229,10 @@ class MembershipRequestUi {
 		$rest = [];
 
 		if($waiting > 1) {
-			$rest[] = p("L'autre demande garde sa place dans la file.", "Les {value} autres demandes gardent leur place dans la file.", $waiting - 1);
+			$rest[] = p("L'autre demande reste à sa place dans la file.", "Les {value} autres demandes restent à leur place dans la file.", $waiting - 1);
 		}
 
-		$rest[] = s("Le formulaire public continue de recevoir des demandes.");
+		$rest[] = s("Le formulaire public reste ouvert.");
 
 		$h = $form->openAjax('/amap/membershipRequest:doAccept');
 
@@ -1111,15 +1242,22 @@ class MembershipRequestUi {
 				$h .= $form->hidden('origin', $e['origin']);
 			}
 
-			// Le tarif qu'attend la construction (`MembershipRequestLib::getPropertiesAccept()`).
+			// Le tarif qu'attend la construction (`MembershipRequestLib::getPropertiesAccept()`), ou le montant
+			// annoncé plus bas, que l'acceptation n'écrit pas à une autre valeur.
 			if($e->isPriceChosenOnAccept($eConfiguration)) {
 				$h .= $form->dynamicGroup($e, 'priceName*');
+			} else if($e['amount'] !== NULL and $e->isMembershipCovered() === FALSE) {
+				$h .= $form->hidden('amount', $e['amount']);
+			}
+
+			if($e->isMembershipCovered() === FALSE) {
+				$h .= $form->hidden('period', $e->getPeriodRead());
 			}
 
 			$h .= \main\DesignUi::getWeigh(
 				'info',
 				'person-check',
-				s("Faire entrer {name} dans l'AMAP", ['name' => encode($e['firstName'].' '.$e['lastName'])]),
+				$title,
 				NULL,
 				$consequences,
 				$rest,
@@ -1141,6 +1279,119 @@ class MembershipRequestUi {
 
 	}
 
+	/** Quelqu'un que l'AMAP compte déjà parmi ses adhérents : accepter sa demande ne fait entrer personne. */
+	private static function isPresent(MembershipRequest $e): bool {
+
+		return (
+			$e['customer']->notEmpty() and
+			$e['customer']['status'] === \selling\Customer::ACTIVE
+		);
+
+	}
+
+	/** À la place de la cotisation, pour l'ancien adhérent dont l'adhésion court encore (`MembershipRequestLib::fillMembershipKept()`). */
+	public function getMembershipKept(MembershipRequest $e): string {
+
+		if($e['eMembershipKept']->empty()) {
+			return '';
+		}
+
+		return '<div class="util-block-info mt-2"><p>'.s("Votre adhésion court jusqu'au {value}. Vous n'avez pas de nouvelle cotisation à régler.", \util\DateUi::numeric($e['eMembershipKept']['endAt'], \util\DateUi::DATE)).'</p></div>';
+
+	}
+
+	/** La période que la demande paie : jusqu'à sa fin quand elle part d'aujourd'hui, en entier quand elle suit une adhésion. */
+	private static function getMembershipTitle(MembershipRequest $e): string {
+
+		$end = \util\DateUi::numeric($e['membershipEndAt'], \util\DateUi::DATE);
+
+		if($e['membershipStartAt'] === \Clock::date()) {
+			return s("Cotisation jusqu'au {value}", $end);
+		} else {
+			return s("Cotisation du {start} au {end}", ['start' => \util\DateUi::numeric($e['membershipStartAt'], \util\DateUi::DATE), 'end' => $end]);
+		}
+
+	}
+
+	/**
+	 * Ce que l'acceptation fait de la personne. Un adhérent présent n'entre pas : il renouvelle, ou il adhère quand
+	 * l'AMAP le comptait sans adhésion enregistrée (`MembershipRequestLib::fillMembershipCovered()`).
+	 */
+	private static function getMemberConsequence(MembershipRequest $e, string $name): string {
+
+		$values = [
+			'name' => $name,
+			'price' => encode((string)$e['priceName'])
+		];
+
+		if($e['renewed']) {
+			return ($e['priceName'] === NULL) ?
+				s("{name} renouvellera son adhésion.", $values) :
+				s("{name} renouvellera son adhésion au tarif « {price} ».", $values);
+		} else if(self::isPresent($e)) {
+			return ($e['priceName'] === NULL) ?
+				s("{name} adhérera.", $values) :
+				s("{name} adhérera au tarif « {price} ».", $values);
+		} else {
+			return ($e['priceName'] === NULL) ?
+				s("{name} deviendra adhérent.", $values) :
+				s("{name} deviendra adhérent au tarif « {price} ».", $values);
+		}
+
+	}
+
+	private static function getDroppedConsequence(MembershipRequest $e): string {
+		return s("Sa précédente cotisation, qui reste à régler pour {value}, ne sera plus demandée.", \util\TextUi::money($e['membershipDropped']));
+	}
+
+	/** La cotisation que l'acceptation donne à encaisser. */
+	private static function getAmountConsequence(MembershipRequest $e): string {
+
+		if($e['amount'] === NULL or $e['amount'] === 0.0) {
+			return s("Aucune cotisation n'est à encaisser.");
+		} else if($e['method']->empty()) {
+			return s("Sa cotisation de {value} est à encaisser.", \util\TextUi::money($e['amount']));
+		} else {
+			return s("Sa cotisation de {amount} est à encaisser par {method}.", [
+				'amount' => \util\TextUi::money($e['amount']),
+				'method' => \payment\MethodUi::getNameInSentence($e['method'])
+			]);
+		}
+
+	}
+
+	/** La période que l'acceptation enregistre, et la fin de l'adhésion qui court déjà (`MembershipRequestLib::fillPeriod()`). */
+	private static function getPeriodConsequence(MembershipRequest $e): string {
+
+		$values = [
+			'start' => \util\DateUi::numeric($e['membershipStartAt'], \util\DateUi::DATE),
+			'end' => \util\DateUi::numeric($e['membershipEndAt'], \util\DateUi::DATE)
+		];
+
+		if($e['membershipRunningEndAt'] === NULL) {
+			return s("Son adhésion sera valide du {start} au {end}.", $values);
+		} else {
+			return s("Son adhésion court déjà jusqu'au {date}. La nouvelle sera valide du {start} au {end}.", $values + ['date' => \util\DateUi::numeric($e['membershipRunningEndAt'], \util\DateUi::DATE)]);
+		}
+
+	}
+
+	/** Le numéro que la fiche existante reçoit de la demande, à côté de celui qu'elle perd. */
+	private static function getPhoneConsequence(MembershipRequest $e): string {
+
+		$values = [
+			'phone' => encode($e->getCustomerPhoneNew()),
+			'phoneBefore' => encode((string)$e['customer']['phone'])
+		];
+
+		if($e['customer']['phone'] === NULL) {
+			return s("Son numéro de téléphone, {phone}, sera ajouté à sa fiche.", $values);
+		} else {
+			return s("Son numéro de téléphone, {phone}, remplacera {phoneBefore} sur sa fiche.", $values);
+		}
+
+	}
+
 	/**
 	 * Le panneau d'une acceptation en lot : une ligne par personne, son tarif, ce qu'elle partage et le
 	 * rang qu'elle prend, puis ce que le lot fait ensemble. `$c` est ce que le formulaire poste, les
@@ -1155,8 +1406,17 @@ class MembershipRequestUi {
 		$consequences = [];
 		$delta = 0;
 		$created = 0;
+		$paid = 0;
 		$total = 0.0;
-		$newcomers = 0;
+
+		// La même période pour tous se dit une fois, avec le montant du lot ; sinon chacun lit la sienne.
+		$cMembershipRequestCreated = $c->find(fn(MembershipRequest $e) => $e->isMembershipCovered() === FALSE);
+
+		$periods = array_unique($cMembershipRequestCreated->makeArray(fn(MembershipRequest $e) => $e->getPeriodRead()));
+		$periodShared = (
+			count($periods) === 1 and
+			$cMembershipRequestCreated->contains(fn(MembershipRequest $e) => $e['membershipRunningEndAt'] !== NULL) === FALSE
+		);
 
 		foreach($c as $e) {
 
@@ -1164,44 +1424,40 @@ class MembershipRequestUi {
 			$delta += $this->getDelta($e);
 
 			if($e->isMembershipCovered()) {
-				$text = s("{name} garde son adhésion, qui court jusqu'au {date}, sans cotisation à encaisser.", ['name' => $name, 'date' => \util\DateUi::numeric($e['eMembershipCurrent']['endAt'], \util\DateUi::DATE)]);
+				$text = s("{name} garde son adhésion, qui court jusqu'au {date}, sans nouvelle cotisation à encaisser.", ['name' => $name, 'date' => \util\DateUi::numeric($e['eMembershipCurrent']['endAt'], \util\DateUi::DATE)]);
 			} else {
 
 				$created++;
 				$total += (float)$e['amount'];
 
-				if($e['amount'] === NULL or $e['amount'] === 0.0) {
-					$text = s("{name} deviendra adhérent, sans montant à encaisser.", ['name' => $name]);
-				} else {
-
-					$values = [
-						'name' => $name,
-						'price' => encode((string)$e['priceName']),
-						'amount' => \util\TextUi::money($e['amount']),
-						'method' => $e['method']->notEmpty() ? \payment\MethodUi::getNameInSentence($e['method']) : ''
-					];
-
-					if($e['priceName'] !== NULL and $e['method']->notEmpty()) {
-						$text = s("{name} deviendra adhérent au tarif « {price} », {amount} à encaisser par {method}.", $values);
-					} else if($e['priceName'] !== NULL) {
-						$text = s("{name} deviendra adhérent au tarif « {price} », {amount} à encaisser.", $values);
-					} else if($e['method']->notEmpty()) {
-						$text = s("{name} deviendra adhérent, {amount} à encaisser par {method}.", $values);
-					} else {
-						$text = s("{name} deviendra adhérent, {amount} à encaisser.", $values);
-					}
-
+				if((float)$e['amount'] > 0.0) {
+					$paid++;
 				}
 
+				$text = self::getMemberConsequence($e, $name).' '.self::getAmountConsequence($e);
+
 			}
 
-			if($e['customer']->empty()) {
-				$newcomers++;
-			} else {
-				$text .= ' '.s("Sa fiche existe déjà, et reste la seule.");
+			if(
+				$e['customer']->notEmpty() and
+				$e['customer']['status'] === \selling\Customer::INACTIVE
+			) {
+				$text .= ' '.s("Sa fiche d'ancien adhérent sera reprise.");
 			}
 
-			$consequences[] = ['icon' => 'person-plus', 'text' => $text];
+			if($e['membershipDropped'] > 0.0) {
+				$text .= ' '.self::getDroppedConsequence($e);
+			}
+
+			if($e->getCustomerPhoneNew() !== NULL) {
+				$text .= ' '.self::getPhoneConsequence($e);
+			}
+
+			if($periodShared === FALSE and $e->isMembershipCovered() === FALSE) {
+				$text .= ' '.self::getPeriodConsequence($e);
+			}
+
+			$consequences[] = ['icon' => self::isPresent($e) ? 'person-check' : 'person-plus', 'text' => $text];
 
 			foreach($e['cSubscriptionInvitation'] as $eSubscriptionInvitation) {
 				$consequences[] = ['icon' => 'people', 'text' => s("{name} partagera le contrat {contract} de {holder}.", [
@@ -1218,25 +1474,28 @@ class MembershipRequestUi {
 		}
 
 		if($created > 0) {
-			$consequences[] = ['icon' => 'cash-coin', 'text' => ($total > 0.0) ?
-				p("L'adhésion sera <b>valide</b>, {total} à encaisser.", "Les {value} adhésions seront <b>valides</b>, {total} à encaisser en tout.", $created, ['total' => \util\TextUi::money($total)]) :
-				p("L'adhésion sera <b>valide</b>, sans montant à encaisser.", "Les {value} adhésions seront <b>valides</b>, sans montant à encaisser.", $created)];
+
+			if($periodShared) {
+
+				$eMembershipRequestCreated = $cMembershipRequestCreated->first();
+
+				$consequences[] = ['icon' => 'calendar-check', 'text' => p("L'adhésion sera valide du {start} au {end}.", "Les {value} adhésions seront valides du {start} au {end}.", $created, [
+					'start' => \util\DateUi::numeric($eMembershipRequestCreated['membershipStartAt'], \util\DateUi::DATE),
+					'end' => \util\DateUi::numeric($eMembershipRequestCreated['membershipEndAt'], \util\DateUi::DATE)
+				])];
+
+			}
+
+			// Une seule cotisation se lit déjà sur la ligne de la personne
+			if($paid > 1) {
+				$consequences[] = ['icon' => 'cash-coin', 'text' => s("Les {value} cotisations sont à encaisser, {total} en tout.", ['value' => $paid, 'total' => \util\TextUi::money($total)])];
+			}
+
 		}
 
-		// L'invitation à ouvrir un compte part avec la fiche que l'acceptation crée.
-		if($count === 1 and $newcomers === 1) {
-			$mail = s("La personne recevra un courriel lui annonçant que sa demande est acceptée, et une invitation à ouvrir son compte.");
-		} else if($count === 1) {
-			$mail = s("La personne recevra un courriel lui annonçant que sa demande est acceptée.");
-		} else if($newcomers === $count) {
-			$mail = s("Chacun recevra un courriel lui annonçant que sa demande est acceptée, et une invitation à ouvrir son compte.");
-		} else if($newcomers === 0) {
-			$mail = s("Chacun recevra un courriel lui annonçant que sa demande est acceptée.");
-		} else {
-			$mail = p("Chacun recevra un courriel lui annonçant que sa demande est acceptée, et la personne sans fiche une invitation à ouvrir son compte.", "Chacun recevra un courriel lui annonçant que sa demande est acceptée, et les {value} personnes sans fiche une invitation à ouvrir leur compte.", $newcomers);
-		}
-
-		$consequences[] = ['icon' => 'envelope', 'text' => $mail];
+		$consequences[] = ['icon' => 'envelope', 'text' => ($count === 1) ?
+			s("La personne recevra un e-mail lui annonçant que sa demande est acceptée.") :
+			s("Chacun recevra un e-mail lui annonçant que sa demande est acceptée.")];
 
 		if($delta > 0) {
 			$consequences = [...$consequences, ...self::getCapacityConsequences($eConfiguration, $households + $delta)];
@@ -1248,28 +1507,41 @@ class MembershipRequestUi {
 		foreach($cMembershipRequestSelected as $e) {
 			if($e['status'] === MembershipRequest::WAITING and $e->isPriceChosenOnAccept($eConfiguration)) {
 				$priced++;
-				$rest[] = s("{name} reste dans la file, son tarif est à choisir depuis sa ligne.", ['name' => '<b>'.encode($e['firstName'].' '.$e['lastName']).'</b>']);
+				$rest[] = s("{name} reste dans la file, acceptez sa demande seule pour choisir son tarif.", ['name' => '<b>'.encode($e['firstName'].' '.$e['lastName']).'</b>']);
 			}
 		}
 
 		$others = $waiting - $count - $priced;
 
 		if($others > 0) {
-			$rest[] = p("L'autre demande garde sa place dans la file.", "Les {value} autres demandes gardent leur place dans la file.", $others);
+			$rest[] = p("L'autre demande reste à sa place dans la file.", "Les {value} autres demandes restent à leur place dans la file.", $others);
 		}
 
-		$rest[] = s("Le formulaire public continue de recevoir des demandes.");
+		$rest[] = s("Le formulaire public reste ouvert.");
 
 		$h = $form->openAjax('/amap/membershipRequest:doAcceptCollection');
 
 			foreach($c as $e) {
+
 				$h .= $form->hidden('ids[]', $e);
+
+				// Le montant et la période annoncés, comme l'acceptation d'une seule demande (`accept()`)
+				if($e['amount'] !== NULL and $e->isMembershipCovered() === FALSE) {
+					$h .= $form->hidden('amounts['.$e['id'].']', $e['amount']);
+				}
+
+				if($e->isMembershipCovered() === FALSE) {
+					$h .= $form->hidden('periods['.$e['id'].']', $e->getPeriodRead());
+				}
+
 			}
 
 			$h .= \main\DesignUi::getWeigh(
 				'info',
 				'person-check',
-				p("Faire entrer {value} personne dans l'AMAP", "Faire entrer {value} personnes dans l'AMAP", $count),
+				$c->contains(fn(MembershipRequest $e) => self::isPresent($e)) ?
+					p("Accepter {value} demande", "Accepter {value} demandes", $count) :
+					p("Faire entrer {value} personne dans l'AMAP", "Faire entrer {value} personnes dans l'AMAP", $count),
 				NULL,
 				$consequences,
 				$rest,
@@ -1291,8 +1563,7 @@ class MembershipRequestUi {
 	}
 
 	/**
-	 * Le panneau d'un refus en lot. Le même message part à chaque personne : un seul champ, posé sur
-	 * une demande neuve pour reprendre le describer de `refuse()`.
+	 * Le panneau d'un refus en lot. Le même message part à chaque personne, d'un seul champ.
 	 */
 	public function refuseCollection(\Collection $c, \Collection $cMembershipRequestSelected, Configuration $eConfiguration, int $households): \Panel {
 
@@ -1304,22 +1575,14 @@ class MembershipRequestUi {
 
 		foreach($c as $e) {
 
-			$values = ['name' => '<b>'.encode($e['firstName'].' '.$e['lastName']).'</b>'];
-
-			$text = $first ?
-				s("{name} recevra un courriel lui annonçant que le bureau ne peut pas donner suite à sa demande.", $values) :
-				s("{name} recevra le même courriel.", $values);
-
-			if($e->isPriceChosenOnAccept($eConfiguration)) {
-				$text .= ' '.s("Son tarif restait à choisir, le refus ne le demande pas.");
-			}
-
-			$consequences[] = ['icon' => 'envelope', 'text' => $text];
+			$consequences[] = $first ?
+				self::getRefusedConsequence($e) :
+				['icon' => 'envelope', 'text' => s("{name} recevra le même e-mail.", ['name' => '<b>'.encode($e['firstName'].' '.$e['lastName']).'</b>'])];
 			$first = FALSE;
 
 		}
 
-		$consequences[] = ['icon' => 'x-circle', 'text' => p("Sa demande passera dans les demandes refusées, sans geste pour la rouvrir.", "Leurs {value} demandes passeront dans les demandes refusées, sans geste pour les rouvrir.", $count)];
+		$consequences[] = self::getClosedConsequence($count);
 
 		$rest = self::getAnswered($cMembershipRequestSelected);
 
@@ -1336,7 +1599,7 @@ class MembershipRequestUi {
 			} else if($eConfiguration->isCollectiveFull($households)) {
 				$rest[] = s("L'AMAP reste complète, {households} pour {places}.", $values);
 			} else {
-				$rest[] = p("L'AMAP garde {value} place libre.", "L'AMAP garde {value} places libres.", $eConfiguration['formCapacity'] - $households);
+				$rest[] = p("Il reste {value} place libre.", "Il reste {value} places libres.", $eConfiguration['formCapacity'] - $households);
 			}
 
 		}
@@ -1358,10 +1621,7 @@ class MembershipRequestUi {
 				FALSE
 			);
 
-			$h .= $form->dynamicGroup(new MembershipRequest(), 'refusedReason', function(\PropertyDescriber $d) use ($count) {
-				$d->label = p("Message à la personne", "Message aux {value} personnes", $count);
-				$d->after = \util\FormUi::info(p("Le courriel porte ce message. Sans message, la personne reçoit le refus sans explication.", "Les {value} courriels portent le même message. Sans message, chaque personne reçoit le refus sans explication.", $count));
-			});
+			$h .= self::getRefusedReason($form, $count);
 
 			$h .= $form->group(content: $form->submit(p("Refuser la demande", "Refuser les {value} demandes", $count), ['class' => 'btn btn-danger']));
 
@@ -1376,6 +1636,26 @@ class MembershipRequestUi {
 
 	}
 
+	/** L'e-mail que la personne reçoit d'un refus, seul ou en lot. */
+	private static function getRefusedConsequence(MembershipRequest $e): array {
+		return ['icon' => 'envelope', 'text' => s("{name} recevra un e-mail lui annonçant que le bureau ne peut pas donner suite à sa demande.", ['name' => '<b>'.encode($e['firstName'].' '.$e['lastName']).'</b>'])];
+	}
+
+	/** Ce que deviennent les demandes refusées, qu'aucun geste ne rouvre. */
+	private static function getClosedConsequence(int $count): array {
+		return ['icon' => 'x-circle', 'text' => p("Sa demande passera dans les demandes refusées, et vous ne pourrez pas la rouvrir.", "Leurs {value} demandes passeront dans les demandes refusées, et vous ne pourrez pas les rouvrir.", $count)];
+	}
+
+	/** Le message du refus, posé sur une demande neuve : aucune n'en porte avant d'être refusée. */
+	private static function getRefusedReason(\util\FormUi $form, int $count): string {
+
+		return $form->dynamicGroup(new MembershipRequest(), 'refusedReason', function(\PropertyDescriber $d) use ($count) {
+			$d->label = p("Message à la personne", "Message aux {value} personnes", $count);
+			$d->after = \util\FormUi::info(p("La personne reçoit ce message avec le refus. Sans message, elle reçoit le refus sans explication.", "Les {value} personnes reçoivent ce message avec le refus. Sans message, chacune reçoit le refus sans explication.", $count));
+		});
+
+	}
+
 	/** Les demandes de la sélection qu'un autre membre du bureau a tranchées depuis l'affichage de la liste. */
 	protected static function getAnswered(\Collection $cMembershipRequestSelected): array {
 
@@ -1383,7 +1663,7 @@ class MembershipRequestUi {
 
 		foreach($cMembershipRequestSelected as $e) {
 			if($e['status'] !== MembershipRequest::WAITING) {
-				$rest[] = s("{name} a déjà reçu une réponse. Sa demande reste telle quelle, sans nouveau courriel.", ['name' => '<b>'.encode($e['firstName'].' '.$e['lastName']).'</b>']);
+				$rest[] = s("{name} a déjà reçu une réponse. Sa demande reste telle quelle, sans nouvel e-mail.", ['name' => '<b>'.encode($e['firstName'].' '.$e['lastName']).'</b>']);
 			}
 		}
 
@@ -1438,7 +1718,7 @@ class MembershipRequestUi {
 
 	/** Une demande sans client, ou dont le client est retiré, fait entrer un foyer de plus ; un client déjà actif, aucun. */
 	protected function getDelta(MembershipRequest $e): int {
-		return ($e['customer']->empty() or $e['customer']['status'] !== \selling\Customer::ACTIVE) ? 1 : 0;
+		return self::isPresent($e) ? 0 : 1;
 	}
 
 	public function refuse(MembershipRequest $e): \Panel {
@@ -1453,9 +1733,20 @@ class MembershipRequestUi {
 				$h .= $form->hidden('origin', $e['origin']);
 			}
 
-			$h .= $form->dynamicGroup($e, 'refusedReason');
+			$h .= \main\DesignUi::getWeigh(
+				'danger',
+				'person-x',
+				NULL,
+				NULL,
+				[self::getRefusedConsequence($e), self::getClosedConsequence(1)],
+				[],
+				// Aucun geste ne rouvre une demande refusée.
+				FALSE
+			);
 
-			$h .= $form->group(content: $form->submit(s("Refuser la demande")));
+			$h .= self::getRefusedReason($form, 1);
+
+			$h .= $form->group(content: $form->submit(s("Refuser la demande"), ['class' => 'btn btn-danger']));
 
 		$h .= $form->close();
 
@@ -1474,14 +1765,14 @@ class MembershipRequestUi {
 		$eStructure = $e['amap'];
 
 		$intro = s("Bonjour {value},", encode($e['firstName']));
-		$text = s("Pour que votre demande d'adhésion arrive au bureau de {value}, confirmez votre adresse e-mail. Le lien vaut {days} jours.", ['value' => encode($eStructure['name']), 'days' => $e['eConfiguration']['formConfirmDays']]);
+		$text = p("Pour que votre demande d'adhésion arrive au bureau de l'AMAP, confirmez votre adresse e-mail. Le lien vaut {value} jour.", "Pour que votre demande d'adhésion arrive au bureau de l'AMAP, confirmez votre adresse e-mail. Le lien vaut {value} jours.", $e['eConfiguration']['formConfirmDays']);
 		$url = self::urlConfirmAbsolute($e);
 
 		$rows = \main\MailStructureUi::getText($intro);
 		$rows .= \main\MailStructureUi::getText($text);
 		$rows .= \main\MailStructureUi::getAction(s("Confirmer mon adresse"), $url);
 
-		return \main\MailStructureUi::formatRows($eStructure, s("Confirmez votre demande d'adhésion à {value}", $eStructure['name']), $intro."\n\n".$text."\n\n".$url, $rows);
+		return \main\MailStructureUi::formatRows($eStructure, s("Confirmez votre demande d'adhésion à {value}", $eStructure['name']), \main\MailStructureUi::toText($intro."\n\n".$text)."\n\n".$url, $rows);
 
 	}
 
@@ -1528,11 +1819,11 @@ class MembershipRequestUi {
 
 		if($e['hasAccount']) {
 			$rows .= \main\MailStructureUi::getAction(s("Entrer dans l'AMAP"), $url);
-			$content = $intro."\n\n".$text."\n\n".$url;
+			$content = \main\MailStructureUi::toText($intro."\n\n".$text)."\n\n".$url;
 		} else {
 			$account = s("Vous allez recevoir un second e-mail pour créer votre compte et entrer dans l'AMAP.");
 			$rows .= \main\MailStructureUi::getText($account);
-			$content = $intro."\n\n".$text."\n\n".$account;
+			$content = \main\MailStructureUi::toText($intro."\n\n".$text."\n\n".$account);
 		}
 
 		return \main\MailStructureUi::formatRows($eStructure, s("Votre adhésion à {value} est acceptée", $eStructure['name']), $content, $rows);
@@ -1589,7 +1880,7 @@ class MembershipRequestUi {
 		return [
 			MembershipRequest::FIELD_ADDRESS => s("l'adresse postale"),
 			MembershipRequest::FIELD_HOUSEHOLD => s("le nombre de personnes du ménage"),
-			MembershipRequest::FIELD_CHARTER => s("l'accord à la charte")
+			MembershipRequest::FIELD_CHARTER => s("l'acceptation de la charte")
 		];
 
 	}

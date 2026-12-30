@@ -45,7 +45,7 @@ class ShopRegimeSentinelTest extends \Test {
 			// Ne pas la trouver est le comportement voulu : son client ne la modifie plus
 			// (`Sale::acceptUpdateByCustomer()` depuis le lot 9b), la boutique lui en propose une
 			// neuve sous le régime du jour.
-			'existsCurrentSaleForDate' => 'cherche sous le régime du jour, une commande d\'avant la bascule n\'est volontairement pas trouvée',
+			'getCurrentSaleModel' => 'cherche sous le régime du jour, une commande d\'avant la bascule n\'est volontairement pas trouvée',
 			'createForShop' => 'création : une commande neuve prend le régime du jour, il n\'y a pas d\'autre régime à peser',
 			'updateForShop' => 'borné par hasShopRegime() en tête, éprouvé par ShareShopTest::testFrozenSaleIsRefusedByUpdate()',
 			'cancelForShop' => 'borné par validate(\'acceptUpdateByCustomer\') en tête, que hasShopRegime() fait échouer',

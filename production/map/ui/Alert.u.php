@@ -12,6 +12,9 @@ class AlertUi {
 
 			'Plot::zone.check', 'Plot::zone.owned' => s("Cette parcelle n'existe pas ou ne vous appartient pas."),
 			'Plot::seasonLast.consistency' => s("Merci d'être cohérent entre la saison de début et la saison de fin."),
+			'Plot::seasonFirst.zone', 'Plot::seasonLast.zone' => s("Choisissez une saison comprise entre la première et la dernière de la parcelle."),
+			'Plot::seasonFirst.bed' => fn(Bed $eBed) => s("La planche {bed} finit en {season}, avant le début du jardin.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonLast']]),
+			'Plot::seasonLast.bed' => fn(Bed $eBed) => s("La planche {bed} commence en {season}, après la fin du jardin.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonFirst']]),
 			'Plot::area.check' => s("Veuillez indiquer la surface du jardin."),
 			'Plot::name.check' => s("Veuillez choisir un nom."),
 			'Plot::mode.check' => s("Choisissez si le jardin est en plein champ ou sous abri."),
@@ -21,40 +24,69 @@ class AlertUi {
 			'Plot::length.required' => s("Veuillez indiquer la longueur de l'abri."),
 			'Plot::width.required' => s("Veuillez indiquer la largeur de l'abri."),
 			'Plot::length.drawn' => s("Ce contour est trop étroit pour un abri, redessinez-le sur la carte."),
-			'Plot::length.openField', 'Plot::width.openField' => s("Un jardin en plein champ n'a ni longueur ni largeur, indiquez seulement sa surface."),
-			'Plot::length.contour', 'Plot::width.contour' => s("Cet abri prend les dimensions de son contour, modifiez le contour pour les changer."),
-			'Plot::area.dimensions' => s("Nous calculons la surface d'un abri sur sa longueur et sa largeur, modifiez ses dimensions pour la changer."),
-			'Plot::area.contour' => s("Ce jardin prend la surface de son contour, modifiez le contour pour la changer."),
-			'Plot::coordinates.check', 'Plot::coordinates.ring' => s("Ce contour n'a pas pu être enregistré. Il doit compter entre 3 et {value} points différents, chacun à une longitude et une latitude valides.", MapSetting::SHAPE_POINTS_MAX),
+			'Plot::length.unavailable', 'Plot::width.unavailable' => fn(Plot $ePlot) => match($ePlot['mode']) {
+				Plot::OPEN_FIELD => s("Un jardin en plein champ n'a ni longueur ni largeur, indiquez seulement sa surface."),
+				Plot::GREENHOUSE => s("Cet abri prend les dimensions de son contour, modifiez le contour pour les changer.")
+			},
+			'Plot::area.unavailable' => fn(Plot $ePlot) => match($ePlot['mode']) {
+				Plot::OPEN_FIELD => s("Ce jardin prend la surface de son contour, modifiez le contour pour la changer."),
+				Plot::GREENHOUSE => s("La surface d'un abri est calculée sur sa longueur et sa largeur, modifiez ses dimensions pour la changer.")
+			},
+			'Plot::coordinates.check', 'Plot::coordinates.ring' => s("Ce contour n'a pas pu être enregistré. Redessinez-le avec 3 à {value} points distincts.", MapSetting::SHAPE_POINTS_MAX),
 			'Plot::coordinates.drawing' => s("Dessinez le jardin sur la carte, ou choisissez de le dessiner plus tard."),
 			'Plot::coordinates.redraw' => s("Redessinez le jardin sur la carte avant d'enregistrer."),
 			'Plot::coordinates.drawingMap' => s("Dessinez le jardin sur la carte avant de le créer."),
 			'Plot::coordinates.filled' => s("Ces planches sont posées à même la parcelle, elles en suivent le contour."),
 			'Plot::placement.check', 'Plot::placement.ring' => s("La copie n'a pas pu être posée à cet endroit. Rapprochez-la du jardin d'origine."),
-			'Plot::placement.shape' => s("Seul un jardin dessiné sur la carte se pose en copie à côté de lui."),
+			'Plot::placement.shape' => s("Dessinez d'abord ce jardin sur la carte pour poser sa copie à côté."),
 			'Plot::garden.check' => s("Le plan a changé depuis l'affichage de la page, la place des jardins n'a pas été enregistrée. Rechargez la page et recommencez."),
 			'Plot::gardenLargeX.check', 'Plot::gardenLargeY.check', 'Plot::gardenDenseX.check', 'Plot::gardenDenseY.check' => s("Ce jardin est posé trop loin sur le plan. Rapprochez-le des autres."),
 			'Plot::ids.check' => s("Cette parcelle a changé depuis l'affichage de la page, l'ordre n'a pas été enregistré. Rechargez la page et recommencez."),
-			'Plot::onboarding.max' => s("Le démarrage guidé accepte au plus {value} jardins : créez les premiers ici, vous ajouterez les autres un peu plus tard.", MapSetting::$onboardingPlotsMax),
+			'Plot::onboarding.max' => s("Créez au plus {value} jardins pour commencer, vous ajouterez les autres ensuite.", MapSetting::$onboardingPlotsMax),
 			'Plot::deleteUsed' => s("Vous ne pouvez pas supprimer un jardin qui a déjà été cultivé. Vous devez soit modifier les dates d'exploitation du jardin, soit supprimer préalablement les séries qui s'y trouvent."),
 
 			'Zone::area.check' => s("Veuillez indiquer la surface de la parcelle."),
-			'Zone::area.contour' => s("Cette parcelle prend la surface de son contour, modifiez le contour pour la changer."),
+			'Zone::area.unavailable' => s("Cette parcelle prend la surface de son contour, modifiez le contour pour la changer."),
 			'Zone::coordinates.drawing' => s("Dessinez la parcelle sur la carte, ou choisissez de la dessiner plus tard."),
 			'Zone::coordinates.drawingMap' => s("Dessinez la parcelle sur la carte avant de la créer."),
 			'Zone::coordinates.redraw' => s("Redessinez la parcelle sur la carte avant d'enregistrer."),
-			'Zone::coordinates.check', 'Zone::coordinates.ring' => s("Ce contour n'a pas pu être enregistré. Il doit compter entre 3 et {value} points différents, chacun à une longitude et une latitude valides.", MapSetting::SHAPE_POINTS_MAX),
+			'Zone::coordinates.check', 'Zone::coordinates.ring' => s("Ce contour n'a pas pu être enregistré. Redessinez-le avec 3 à {value} points distincts.", MapSetting::SHAPE_POINTS_MAX),
 			'Zone::decorGrass.check' => s("Cette herbe n'est pas reconnue."),
 			'Zone::decorMeadow.check' => s("Ce pré n'est pas reconnu."),
 			'Zone::decorSoil.check' => s("Ce sol n'est pas reconnu."),
 			'Zone::name.check' => s("Veuillez choisir un nom pour votre parcelle."),
 			'Zone::seasonLast.consistency' => s("Merci d'être cohérent entre la saison de début et la saison de fin."),
+			'Zone::seasonFirst.plot' => fn(Plot $ePlot) => match($ePlot['mode']) {
+				Plot::OPEN_FIELD => s("Le jardin {plot} finit en {season}, avant le début de la parcelle.", ['plot' => encode($ePlot['name']), 'season' => $ePlot['seasonLast']]),
+				Plot::GREENHOUSE => s("L'abri {plot} finit en {season}, avant le début de la parcelle.", ['plot' => encode($ePlot['name']), 'season' => $ePlot['seasonLast']])
+			},
+			'Zone::seasonLast.plot' => fn(Plot $ePlot) => match($ePlot['mode']) {
+				Plot::OPEN_FIELD => s("Le jardin {plot} commence en {season}, après la fin de la parcelle.", ['plot' => encode($ePlot['name']), 'season' => $ePlot['seasonFirst']]),
+				Plot::GREENHOUSE => s("L'abri {plot} commence en {season}, après la fin de la parcelle.", ['plot' => encode($ePlot['name']), 'season' => $ePlot['seasonFirst']])
+			},
+			// Le nom d'une planche n'est unique que dans son jardin, qui la situe. Posée à même la parcelle, elle n'en a pas
+			'Zone::seasonFirst.bed' => fn(Bed $eBed) => $eBed['plot']['zoneFill'] ?
+				s("La planche {bed} finit en {season}, avant le début de la parcelle.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonLast']]) :
+				match($eBed['plot']['mode']) {
+					Plot::OPEN_FIELD => s("La planche {bed} du jardin {plot} finit en {season}, avant le début de la parcelle.", ['bed' => encode($eBed['name']), 'plot' => encode($eBed['plot']['name']), 'season' => $eBed['seasonLast']]),
+					Plot::GREENHOUSE => s("La planche {bed} de l'abri {plot} finit en {season}, avant le début de la parcelle.", ['bed' => encode($eBed['name']), 'plot' => encode($eBed['plot']['name']), 'season' => $eBed['seasonLast']])
+				},
+			'Zone::seasonLast.bed' => fn(Bed $eBed) => $eBed['plot']['zoneFill'] ?
+				s("La planche {bed} commence en {season}, après la fin de la parcelle.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonFirst']]) :
+				match($eBed['plot']['mode']) {
+					Plot::OPEN_FIELD => s("La planche {bed} du jardin {plot} commence en {season}, après la fin de la parcelle.", ['bed' => encode($eBed['name']), 'plot' => encode($eBed['plot']['name']), 'season' => $eBed['seasonFirst']]),
+					Plot::GREENHOUSE => s("La planche {bed} de l'abri {plot} commence en {season}, après la fin de la parcelle.", ['bed' => encode($eBed['name']), 'plot' => encode($eBed['plot']['name']), 'season' => $eBed['seasonFirst']])
+				},
 			'Zone::deleteUsed' => s("Vous ne pouvez pas supprimer une parcelle qui a déjà été cultivée. Vous devez soit modifier les dates d'exploitation de la parcelle, soit supprimer préalablement les séries qui s'y trouvent."),
+
+			'Scene::season.empty' => s("Aucune parcelle n'est cartographiée pour cette saison."),
 
 			'Bed::plot.check', 'Bed::plot.owned' => s("Ce jardin n'existe pas ou ne vous appartient pas."),
 			'Bed::plot.duplicate' => s("Une planche de ce jardin porte déjà le nom d'une des planches déplacées."),
+			'Bed::plot.seasonFirst' => fn(Bed $eBed) => s("La planche {bed} finit en {season}, avant le début de ce jardin.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonLast']]),
+			'Bed::plot.seasonLast' => fn(Bed $eBed) => s("La planche {bed} commence en {season}, après la fin de ce jardin.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonFirst']]),
 			'Bed::name.empty' => s("Veuillez donner un nom à cette planche."),
-			'Bed::name.check' => s("Le nom d'une planche doit faire entre 1 et {value} lettres.", BedUi::p('name')->range[1]),
+			'Bed::name.check' => s("Le nom d'une planche fait au plus {value} caractères.", BedUi::p('name')->range[1]),
 			'Bed::name.duplicate' => s("Ce nom est déjà utilisé par une autre planche."),
 			'Bed::names.check' => s("Vous devez donner un nom à chaque planche."),
 			'Bed::names.different' => s("Vous devez donner un nom différent à chaque planche."),
@@ -64,13 +96,20 @@ class AlertUi {
 			'Bed::width.check' => s("Veuillez indiquer la largeur des planches, en centimètres entiers."),
 			'Bed::size.empty' => s("Indiquez au moins une dimension à changer."),
 			'Bed::alleyWidth.check' => s("La largeur de passe-pied doit être un nombre entier de centimètres, ou rester vide."),
+			'Bed::season.empty' => s("Choisissez au moins une saison à changer."),
+			'Bed::seasonFirst.bed' => fn(Bed $eBed) => s("La planche {bed} finit en {season}, avant la première saison choisie.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonLast']]),
+			'Bed::seasonLast.bed' => fn(Bed $eBed) => s("La planche {bed} commence en {season}, après la dernière saison choisie.", ['bed' => encode($eBed['name']), 'season' => $eBed['seasonFirst']]),
 			'Bed::seasonLast.consistency' => s("Merci d'être cohérent entre la saison de début et la saison de fin."),
+			'Bed::seasonFirst.plot', 'Bed::seasonLast.plot' => s("Choisissez une saison pendant laquelle l'emplacement de la planche est exploité."),
 			'Bed::canNotDraw' => s("Vous ne pouvez pas dessiner ces planches car le jardin ou la parcelle ne sont pas cartographiés."),
 			'Bed::draw.invalid' => s("Le rang de planches dessiné n'a pas pu être lu, dessinez-le à nouveau."),
 
-			'Draw::corner.check', 'Draw::corner.placed', 'Draw::corner.bounded', 'Draw::angle.check', 'Draw::angle.placed' => s("Vous n'avez pas dessiné les planches sur la carte."),
+			'Draw::corner.check', 'Draw::corner.placed', 'Draw::corner.bounded', 'Draw::angle.check', 'Draw::angle.placed' => s("Dessinez les planches sur la carte."),
 			'Draw::bed.spaced' => s("Il faut au moins deux planches dessinées pour recommencer leur dessin."),
 			'Draw::bed.sized' => s("Une planche sans longueur ou sans largeur ne peut pas être dessinée, indiquez d'abord ses dimensions."),
+			'Zone::seasonFirst.structure', 'Zone::seasonLast.structure',
+			'Plot::seasonFirst.structure', 'Plot::seasonLast.structure',
+			'Bed::seasonFirst.structure', 'Bed::seasonLast.structure',
 			'Draw::season.check' => s("Cette saison n'est pas ouverte dans votre structure."),
 			'Draw::season.exploited' => s("Les planches ne sont pas exploitées pendant cette saison, leur dessin ne peut pas y être modifié."),
 
@@ -80,37 +119,37 @@ class AlertUi {
 			'Decor::default.check', 'Decor::seed.check' => s("Le décor par défaut n'a pas pu être enregistré. Rechargez la page et recommencez."),
 			'Decor::coordinates.check', 'Decor::angle.check', 'Decor::size.check', 'Decor::width.check' => s("La position de cet élément n'a pas pu être enregistrée. Rechargez la page et recommencez."),
 			'Decor::coordinates.drawn' => s("Dessinez d'abord une parcelle sur la carte pour placer le décor autour d'elle."),
-			'Decor::coordinates.near', 'Decor::trace.near' => s("Le décor se place à moins de {value} mètres de vos parcelles.", \util\TextUi::number(MapSetting::DECOR_NEAR, 0)),
+			'Decor::coordinates.near', 'Decor::trace.near' => s("Placez le décor à moins de {value} mètres de vos parcelles.", \util\TextUi::number(MapSetting::DECOR_NEAR, 0)),
 			'Decor::trace.check' => s("Ce tracé n'a pas pu être enregistré. Il doit compter entre 2 et {value} points.", \util\TextUi::number(MapSetting::DECOR_TRACE_POINTS, 0)),
 			'Decor::trace.collapsed' => s("Ce tracé n'a pas de longueur. Dessinez-le entre deux points distincts."),
-			'Decor::trace.kept' => s("Ce tracé garde au moins deux points. Pour l'effacer, retirez-le."),
-			'Decor::width.traced' => s("Une largeur se donne à un chemin ou à un cours d'eau dessiné."),
+			'Decor::trace.kept' => s("Un tracé compte au moins deux points. Pour l'enlever du plan, choisissez « Retirer »."),
+			'Decor::width.traced' => s("Seul un chemin ou un cours d'eau dessiné a une largeur."),
 			'Decor::zone.check', 'Decor::zone.owned' => s("Cette parcelle n'existe pas ou ne vous appartient pas."),
 			'Decor::plot.check', 'Decor::plot.owned' => s("Ce jardin n'existe pas ou ne vous appartient pas."),
 			'Decor::zone.outlined', 'Decor::plot.outlined' => s("Dessinez d'abord le contour de cet espace sur la carte pour pouvoir le clôturer."),
 			'Decor::zone.alone', 'Decor::plot.alone' => s("Cet espace a déjà sa clôture. Changez-la plutôt que d'en ajouter une autre."),
 			'Decor::plot.exclusive' => s("Une clôture entoure une parcelle ou un jardin, pas les deux à la fois."),
 			'Decor::model.check' => s("Ce modèle de clôture n'est pas reconnu."),
-			'Decor::model.fence', 'Decor::hedge.fence', 'Decor::gate.check', 'Decor::gate.fence' => s("Une clôture, une haie ou un portail se pose le long d'un tracé ou autour d'un espace."),
+			'Decor::model.fence', 'Decor::hedge.fence', 'Decor::gate.check', 'Decor::gate.fence' => s("Posez une clôture, une haie ou un portail le long d'un tracé ou autour d'un espace."),
 			'Decor::hedge.enclosure' => s("Choisissez une clôture, une haie, ou les deux pour entourer cet espace."),
 			'Decor::structure.limit' => s("Votre plan compte déjà {value} éléments de décor, le maximum. Retirez-en un pour en ajouter un autre.", MapSetting::DECOR_MAX),
 			'Decor::structure.triangles' => s("Votre décor est déjà aussi chargé que la scène peut le montrer. Retirez un bosquet, un verger ou un bâtiment pour en poser un autre."),
 			'Decor::trace.limit' => s("Votre décor compte trop de haies, de clôtures et d'autres tracés. Raccourcissez-en un ou retirez-en un avant d'en poser ou d'en allonger un autre."),
 			'Decor::layer.check', 'Decor::layer.owned' => s("Ce calque n'existe plus. Rechargez la page et recommencez."),
 			'Decor::kit.irrigation', 'Decor::layer.irrigation' => s("Le réseau d'irrigation n'est pas disponible."),
-			'Decor::diameter.check' => s("Le diamètre d'un tuyau se donne en millimètres, entre {min} et {max}.", ['min' => Decor::model()->getPropertyRange('diameter')[0], 'max' => Decor::model()->getPropertyRange('diameter')[1]]),
+			'Decor::diameter.check' => s("Indiquez un diamètre de tuyau entre {min} et {max} mm.", ['min' => Decor::model()->getPropertyRange('diameter')[0], 'max' => Decor::model()->getPropertyRange('diameter')[1]]),
 			'Decor::laying.check' => s("Indiquez si le tuyau est posé au sol ou enterré."),
-			'Decor::diameter.pipe', 'Decor::laying.pipe' => s("Un diamètre ou une pose se donne à un tuyau dessiné."),
+			'Decor::diameter.pipe', 'Decor::laying.pipe' => s("Seul un tuyau dessiné a un diamètre et une pose."),
 			'Decor::building.check', 'Decor::building.owned' => s("Ce bâtiment n'existe plus. Rechargez la page et recommencez."),
-			'Decor::kit.building' => s("Un bâtiment de la structure se pose depuis sa vignette, dans la rangée des bâtiments."),
+			'Decor::kit.building' => s("Posez ce bâtiment depuis sa vignette, dans la rangée des bâtiments."),
 			'Decor::object.check', 'Decor::object.owned' => s("Cet élément n'existe plus. Rechargez la page et recommencez."),
-			'Decor::kit.object' => s("Un élément importé se pose depuis sa vignette, dans sa rangée."),
+			'Decor::kit.object' => s("Posez cet élément importé depuis sa vignette, dans sa rangée."),
 			'DecorObject::structure.limit' => s("Votre plan compte déjà {value} éléments importés, le maximum. Supprimez-en un de sa rangée pour en importer un autre.", MapSetting::DECOR_OBJECT_MAX),
 			'DecorObject::name.check' => s("Donnez à l'élément un nom, de {value} caractères au plus.", DecorObject::model()->getPropertyRange('name')[1]),
 
 			'DecorBuilding::type.check' => s("Ce type de bâtiment n'est pas reconnu."),
 			'DecorBuilding::structure.triangles' => s("Votre décor est déjà aussi chargé que la scène peut le montrer. Retirez un bosquet, un verger ou un bâtiment pour personnaliser ce hangar."),
-			'DecorBuilding::type.decor' => s("Un hangar se personnalise depuis un hangar posé sur le plan."),
+			'DecorBuilding::type.decor' => s("Choisissez d'abord un hangar posé sur le plan pour le personnaliser."),
 			'DecorBuilding::name.check' => s("Donnez au bâtiment un nom, de {value} caractères au plus.", DecorBuilding::model()->getPropertyRange('name')[1]),
 			'DecorBuilding::length.check', 'DecorBuilding::length.type', 'DecorBuilding::length.bounds' => s("Indiquez une longueur que ce bâtiment admet, en mètres."),
 			'DecorBuilding::width.check', 'DecorBuilding::width.type', 'DecorBuilding::width.bounds' => s("Indiquez une largeur que ce bâtiment admet, en mètres."),
@@ -162,19 +201,19 @@ class AlertUi {
 		}
 
 		$reason = match($refusal) {
-			'format' => s("Il ne se lit pas comme un fichier .glb. Exportez votre modèle au format .glb."),
+			'format' => s("Il n'est pas au format .glb. Exportez votre modèle au format .glb."),
 			'external' => s("Il demande des fichiers ou des extensions qu'il ne contient pas. Exportez-le en un seul fichier .glb, sans extension."),
 			'texture' => s("Une texture est posée sur une pièce. Chaque pièce prend une seule couleur."),
-			'rig' => s("Il porte une armature, une animation ou des formes animées. Exportez des pièces fixes."),
+			'rig' => s("Il contient une armature, une animation ou des formes animées. Exportez des pièces fixes."),
 			'nodes' => s("Il a trop de pièces ou trop d'objets imbriqués."),
 			'piece' => $building ?
 				s("La pièce « {name} » n'est pas une pièce de bâtiment. Nommez-la parmi {pieces}.", ['name' => encode($values['name']), 'pieces' => $values['pieces']]) :
 				s("La pièce « {name} » n'est pas une pièce de cet élément. Nommez-la parmi {pieces}.", ['name' => encode($values['name']), 'pieces' => $values['pieces']]),
 			'missing' => $building ?
-				s("Aucune pièce ne s'appelle « {value} ». Le bâtiment porte au moins cette pièce.", $values['piece']) :
-				s("Aucune pièce ne s'appelle « {value} ». L'élément porte au moins cette pièce.", $values['piece']),
+				s("Aucune pièce ne s'appelle « {value} ». Le bâtiment doit compter une pièce de ce nom.", $values['piece']) :
+				s("Aucune pièce ne s'appelle « {value} ». L'élément doit compter une pièce de ce nom.", $values['piece']),
 			'triangles' => s("Il compte {count} triangles, pour {max} au plus.", ['count' => \util\TextUi::number($values['count']), 'max' => \util\TextUi::number($values['max'])]),
-			'colors' => s("Il porte {count} couleurs, pour {max} au plus.", ['count' => \util\TextUi::number($values['count']), 'max' => \util\TextUi::number($values['max'])]),
+			'colors' => s("Il compte {count} couleurs, pour {max} au plus.", ['count' => \util\TextUi::number($values['count']), 'max' => \util\TextUi::number($values['max'])]),
 			'bounds' => s("Il dépasse {length} m de long ou {width} m de large. Vérifiez son échelle : un mètre de votre logiciel vaut un mètre ici.", ['length' => \util\TextUi::number($values['length'], NULL), 'width' => \util\TextUi::number($values['width'], NULL)]),
 			'ground' => $building ?
 				s("Il ne repose pas au sol. Placez le bas des murs à la hauteur 0.") :
@@ -204,7 +243,6 @@ class AlertUi {
 			'Bed::updatedCollection' => s("Les planches ont bien été modifiées."),
 			'Bed::deletedCollection' => s("Les planches ont bien été supprimées."),
 
-			'Zone::onboarded' => s("Votre plan est prêt ! Tout se modifie d'un clic ici : renommer, ajouter des planches, dessiner sur la carte."),
 			'Zone::created' => s("La parcelle a bien été ajoutée."),
 			'Zone::updated' => s("La parcelle a bien été mise à jour."),
 			'Zone::deleted' => s("La parcelle a bien été supprimée."),

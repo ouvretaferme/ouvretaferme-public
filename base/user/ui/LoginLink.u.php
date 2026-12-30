@@ -2,10 +2,9 @@
 namespace user;
 
 /**
- * L'écran du lien de connexion reçu par e-mail (`LoginLinkLib`) : le bouton qui connecte. Il vit
- * dans le panneau de connexion, avec sa feuille `user.css` et ses classes `login-*`, comme les
- * écrans du défi (`ChallengeUi`). Un lien qui ne connecte plus personne n'a pas d'écran : la page
- * répond 404 (`user/page/log.p.php`).
+ * Les écrans du lien de connexion reçu par e-mail (`LoginLinkLib`) : le bouton qui connecte, et le
+ * lien qui ne connecte plus personne. Ils vivent dans le panneau de connexion, avec sa feuille
+ * `user.css` et ses classes `login-*`, comme les écrans du défi (`ChallengeUi`).
  */
 class LoginLinkUi {
 
@@ -41,6 +40,22 @@ class LoginLinkUi {
 				$h .= '</div>';
 
 			$h .= $form->close();
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	public function linkExpired(): string {
+
+		$h = '<div class="login-form">';
+
+			$h .= '<div class="util-block-warning">'.s("Ce lien de connexion a expiré, ou il a déjà servi.").'</div>';
+
+			$h .= '<div class="login-submit">';
+				$h .= '<a href="'.UserUi::getAccountUrl('forgotten').'" class="btn btn-primary">'.s("Recevoir un nouveau lien").'</a>';
+			$h .= '</div>';
 
 		$h .= '</div>';
 

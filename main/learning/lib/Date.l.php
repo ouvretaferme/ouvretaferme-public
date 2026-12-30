@@ -270,6 +270,19 @@ class DateLib extends DateCrud {
 	}
 
 	/**
+	 * Les dates d'une formation dans l'ordre où une personne les lit : celles où elle a sa ligne ou peut
+	 * encore s'inscrire, puis celles qui n'ont plus de geste pour elle (`Date::isClosedToUser()`), et
+	 * dans l'ordre du calendrier de chaque côté.
+	 */
+	public static function sortByOffer(\Collection $cDate): void {
+
+		$cDate->sort(fn(Date $eDateFirst, Date $eDateSecond) => (
+			[$eDateFirst->isClosedToUser(), $eDateFirst['startAt'], $eDateFirst['id']] <=> [$eDateSecond->isClosedToUser(), $eDateSecond['startAt'], $eDateSecond['id']]
+		));
+
+	}
+
+	/**
 	 * Les dates passées et tenues des formations d'une liste, la plus récente d'abord, chacune avec sa
 	 * formation reposée comme dans `getUpcomingByCourses()` : l'encadrant y retrouve les inscrits et le
 	 * questionnaire des dates qu'il a encadrées. Une date annulée ne s'est pas tenue et n'y entre pas.
@@ -653,7 +666,7 @@ class DateLib extends DateCrud {
 			->getCollection(index: 'course');
 
 		$cDateUpcoming = self::applyUpcoming(Date::model())
-			->select(['id', 'course', 'startAt', 'endAt', 'minutes', 'offer', 'priceCustom', 'priceFunded', 'price', 'funding', 'fundingNote', 'cDateSequence' => Date::getSelection()['cDateSequence']])
+			->select(['id', 'course', 'status', 'startAt', 'endAt', 'minutes', 'offer', 'priceCustom', 'priceFunded', 'price', 'funding', 'fundingNote', 'enrollmentPaused', 'cDateSequence' => Date::getSelection()['cDateSequence']])
 			->whereCourse('IN', $cCourseNetwork)
 			->sort(['startAt' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
@@ -693,7 +706,8 @@ class DateLib extends DateCrud {
 	/**
 	 * L'onglet Prochaines dates du catalogue : les dates à venir des formations d'une liste passée par
 	 * `fillUpcoming()`, une ligne par date, dans l'ordre du calendrier. Une formation en ligne n'a pas
-	 * de date et n'y paraît pas.
+	 * de date et n'y paraît pas. Une date dont les inscriptions sont en pause, par elle-même ou par sa
+	 * formation, n'y paraît pas non plus : chaque ligne de l'agenda mène à une inscription.
 	 */
 	public static function getAgenda(\Collection $cCourse): \Collection {
 
@@ -705,7 +719,7 @@ class DateLib extends DateCrud {
 				continue;
 			}
 
-			$cDate->mergeCollection($eCourse['cDateUpcoming']);
+			$cDate->mergeCollection($eCourse['cDateUpcoming']->find(fn(Date $eDate) => $eDate->isEnrollmentPaused() === FALSE));
 
 		}
 
@@ -1003,11 +1017,20 @@ class DateLib extends DateCrud {
 
 	}
 
+	/** Modifie une date depuis « Modifier la date », qui a annoncé `$attendedShown` présences (`update()`). */
+	public static function updateWithAttended(Date $e, array $properties, int $attendedShown): void {
+		self::update($e, $properties, $attendedShown);
+	}
+
 	/**
 	 * Quand les séances sont écrites, les bornes de la date le sont avec elles (`Date::properties()`
 	 * les a posées), et la marque de la formation se recalcule.
+	 *
+	 * Des séances reportées pendant l'appel effacent les présences pointées. `$attendedShown` est le nombre que
+	 * le formulaire en a annoncé, 0 quand il s'est ouvert avant l'appel : l'enregistrement se refuse quand il
+	 * n'est plus le bon. NULL chez un appelant qui n'a pas d'écran.
 	 */
-	public static function update(Date $e, array $properties): void {
+	public static function update(Date $e, array $properties, ?int $attendedShown = NULL): void {
 
 		$e->expects(['course']);
 
@@ -1040,7 +1063,7 @@ class DateLib extends DateCrud {
 			// avant l'écriture.
 			$eDateBefore = $courseLocked
 				? Date::model()
-					->select(['startAt', 'endAt', 'link'])
+					->select(['startAt', 'endAt', 'link', 'signing'])
 					->whereId($e['id'])
 					->getForUpdate()
 				: new Date();
@@ -1066,6 +1089,33 @@ class DateLib extends DateCrud {
 				Date::model()->commit();
 				Date::fail('supervisor.owned');
 				return;
+			}
+
+			if($withSequences) {
+
+				$e['signing'] = $eDateBefore['signing'];
+
+				// Les présences nées des signatures restent avec elles
+				$attended = ($e['signing'] === Date::PAPER) ? DateEnrollmentLib::countAttendedByDate($e) : 0;
+
+				if(
+					$attended > 0 and
+					$e->acceptAttend() === FALSE
+				) {
+
+					if(
+						$attendedShown !== NULL and
+						$attendedShown !== $attended
+					) {
+						Date::model()->commit();
+						Date::fail('sequences.attended');
+						return;
+					}
+
+					DateEnrollmentLib::unattendByDate($e);
+
+				}
+
 			}
 
 			// Un lien changé ou effacé n'est plus celui que les personnes confirmées ont reçu : la
@@ -1119,8 +1169,6 @@ class DateLib extends DateCrud {
 	 */
 	public static function openQuiz(Date $e): int {
 
-		LessonLib::fillQuizCounts($e['eLessonQuiz']);
-
 		$e['quizOpenedAt'] = new \Sql('NOW()');
 
 		Date::model()->beginTransaction();
@@ -1136,6 +1184,8 @@ class DateLib extends DateCrud {
 				return 0;
 			}
 
+			LessonLib::fillQuizCounts($e['eLessonQuiz']);
+
 			$mails = DateEnrollmentLib::sendQuizOpened($e);
 
 		Date::model()->commit();
@@ -1147,7 +1197,7 @@ class DateLib extends DateCrud {
 	/**
 	 * Les dates d'une liste de formations dont le questionnaire de satisfaction reste à envoyer, pour
 	 * « À faire » de l'accueil du réseau, celles qui finissent le plus tôt d'abord : non annulées, sans
-	 * envoi, de leur dernier jour jusqu'à `SURVEY_TODO_DAYS` jours après. L'envoi est permis dès le
+	 * envoi, de leur heure de fin jusqu'à `SURVEY_TODO_DAYS` jours après. L'envoi est permis dès le
 	 * premier jour (`Date::acceptSendSurvey()`), mais la ligne attend la fin de la formation, que les
 	 * stagiaires jugent entière (décidé le 2026-12-04). Ce n'est qu'un préfiltre, chaque date se juge
 	 * ensuite par `Date::assertSendSurvey()`. Sans formation, aucune requête : un `IN` vide ne doit pas partir.
@@ -1163,7 +1213,7 @@ class DateLib extends DateCrud {
 			->whereCourse('IN', $cCourse)
 			->whereStatus(Date::PLANNED)
 			->whereSurveyMailedAt(NULL)
-			->whereEndAt('<', date('Y-m-d', strtotime(\Clock::date().' + 1 DAY')))
+			->whereEndAt('<', \Clock::datetime())
 			->whereEndAt('>=', date('Y-m-d', strtotime(\Clock::date().' - '.self::SURVEY_TODO_DAYS.' DAY')))
 			->sort(['endAt' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
@@ -1171,23 +1221,35 @@ class DateLib extends DateCrud {
 	}
 
 	/**
-	 * Envoie le questionnaire de satisfaction aux personnes confirmées de la date, une fois, dans la
-	 * forme de `openQuiz()` : l'envoi se pose dans la condition de l'écriture, et un second geste,
-	 * même simultané, ne touche rien. Dans la même transaction, la date garde l'introduction du réseau
-	 * et ses questions telles qu'elles sont à l'envoi (`SurveyQuestionLib::createByDate()`), et les
-	 * e-mails sont mis en file : une chute annule le tout, et le geste se refait. Rien ne remet
-	 * l'envoi à vide. Rend le nombre d'e-mails partis.
+	 * Envoie le questionnaire de satisfaction de la date à ses destinataires
+	 * (`DateEnrollmentLib::getSurveyRecipients()`), une fois. Le verrou de la date, que le pointage prend
+	 * aussi, précède toute lecture : les destinataires se choisissent sur les présences validées, et un second
+	 * geste, même simultané, trouve l'envoi déjà parti. Dans la même transaction, la date garde
+	 * l'introduction du réseau et ses questions telles qu'elles sont à l'envoi
+	 * (`SurveyQuestionLib::createByDate()`), et les e-mails sont mis en file : une chute annule le tout, et le
+	 * geste se refait. Rien ne remet l'envoi à vide. Rend le nombre d'e-mails partis.
+	 *
+	 * `$recipientsShown` est le nombre que le panneau a annoncé : l'envoi se refuse quand il n'est plus le
+	 * bon, une première personne pointée entre-temps en priverait toutes les autres. NULL ne compare rien.
 	 */
-	public static function sendSurvey(Date $e): int {
+	public static function sendSurvey(Date $e, ?int $recipientsShown = NULL): int {
 
 		$e->expects(['startAt', 'course' => ['name', 'community']]);
 
 		$eCommunity = \structure\CommunityLib::getByStructure($e['course']['community']);
 
-		$e['surveyMailedAt'] = \Clock::datetime();
-		$e['surveyIntro'] = self::getSurveyIntro($e, $eCommunity['learningSurveyIntro']);
+		$surveyIntro = self::getSurveyIntro($e, $eCommunity['learningSurveyIntro']);
 
 		Date::model()->beginTransaction();
+
+			if(
+				Date::model()->reloadForUpdate($e, ['signing', 'endAt', 'surveyMailedAt']) === FALSE or
+				$e->isSurveyMailed()
+			) {
+				Date::model()->commit();
+				Date::fail('surveyAlreadyMailed');
+				return 0;
+			}
 
 			// Les questions se lisent dans la transaction, au plus près de leur copie.
 			$cEnrollmentQuestion = EnrollmentQuestionLib::getSurveyByCourse($e['course']);
@@ -1198,22 +1260,31 @@ class DateLib extends DateCrud {
 				return 0;
 			}
 
-			$affected = Date::model()
-				->select(['surveyMailedAt', 'surveyIntro'])
-				->whereSurveyMailedAt(NULL)
-				->update($e);
+			DateEnrollmentLib::fillAttendedByDate(new \Collection([$e]));
 
-			if($affected === 0) {
+			$cDateEnrollment = DateEnrollmentLib::getSurveyRecipients($e);
+
+			if(
+				$recipientsShown !== NULL and
+				$recipientsShown !== $cDateEnrollment->count()
+			) {
 				Date::model()->commit();
-				Date::fail('surveyAlreadyMailed');
+				Date::fail('surveyChanged');
 				return 0;
 			}
+
+			$e['surveyMailedAt'] = \Clock::datetime();
+			$e['surveyIntro'] = $surveyIntro;
+
+			Date::model()
+				->select(['surveyMailedAt', 'surveyIntro'])
+				->update($e);
 
 			SurveyQuestionLib::createByDate($e, $cEnrollmentQuestion);
 
 			$e['surveyQuestions'] = $cEnrollmentQuestion->count();
 
-			$mails = DateEnrollmentLib::sendSurvey($e);
+			$mails = DateEnrollmentLib::sendSurvey($e, $cDateEnrollment);
 
 		Date::model()->commit();
 
@@ -1387,6 +1458,126 @@ class DateLib extends DateCrud {
 	}
 
 	/**
+	 * La feuille papier ou l'émargement électronique, `$signing`, d'un geste, tant que personne n'a
+	 * signé : relue sous le verrou de la date, une première signature validée pendant l'attente retient le
+	 * changement (décidé le 2026-12-18). Les personnes confirmées reçoivent leur lien et leur code de
+	 * signature dès le passage en électronique, sans e-mail.
+	 *
+	 * Le geste nomme le mode voulu, et ne fait rien quand la date y est déjà : deux collègues qui choisissent
+	 * le même mode se défaisaient l'un l'autre.
+	 */
+	public static function switchSigning(Date $e, string $signing): void {
+
+		Date::model()->beginTransaction();
+
+			$isLocked = DateSignatureLib::lock($e);
+
+			if(
+				$isLocked and
+				$e['signing'] === $signing
+			) {
+				Date::model()->commit();
+				return;
+			}
+
+			if(
+				$isLocked === FALSE or
+				DateSignatureLib::existsByDate($e)
+			) {
+				Date::model()->commit();
+				Date::fail('signingLocked');
+				return;
+			}
+
+			// Une feuille papier déjà déposée fait foi pour la date : elle ne passe plus à l'électronique
+			if(
+				$e['signing'] === Date::PAPER and
+				DateSheet::model()->whereDate($e)->exists()
+			) {
+				Date::model()->commit();
+				Date::fail('signingSheets');
+				return;
+			}
+
+			// Une présence pointée à la main resterait à côté des signatures, qui ne la corrigent plus
+			// (`DateEnrollmentLib::attendBySignature()`)
+			if(
+				$e['signing'] === Date::PAPER and
+				DateEnrollmentLib::countAttendedByDate($e) > 0
+			) {
+				Date::model()->commit();
+				Date::fail('signingAttended');
+				return;
+			}
+
+			$e['signing'] = $signing;
+
+			self::updateSigning($e, ['signing']);
+
+			if($e['signing'] === Date::ELECTRONIC) {
+				DateEnrollmentLib::prepareSigning(DateEnrollmentLib::getConfirmedByDate($e));
+			}
+
+			DateSigningLogLib::add($e, DateSigningLog::MODE, DateSignatureLib::getUserName(\user\ConnectionLib::getOnline()), details: $e['signing']);
+
+		Date::model()->commit();
+
+	}
+
+	/**
+	 * « Tous présents » : chaque personne confirmée et pas encore pointée l'est d'un geste, sous le verrou que
+	 * prend aussi le pointage d'une seule (`DateEnrollmentLib::attend()`).
+	 */
+	public static function attendAll(Date $e): void {
+
+		Date::model()->beginTransaction();
+
+			if(
+				self::lockAttend($e) === FALSE or
+				$e->acceptAttendAll() === FALSE
+			) {
+				Date::model()->commit();
+				Date::fail('attendChanged');
+				return;
+			}
+
+			DateEnrollmentLib::attendByDate($e);
+
+		Date::model()->commit();
+
+	}
+
+	/**
+	 * Le verrou de la date, et sous lui ce qui ouvre son appel (`Date::acceptAttend()`), relu dans la
+	 * transaction de l'appelant. FALSE quand la date a disparu.
+	 */
+	public static function lockAttend(Date $e): bool {
+
+		if(Date::model()->reloadForUpdate($e, ['status', 'signing', 'endAt']) === FALSE) {
+			return FALSE;
+		}
+
+		Date::model()
+			->select(['id', 'cDateSequence' => Date::getSelectionWithoutCourse()['cDateSequence']])
+			->get($e);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Le mode et la clôture de l'émargement, seuls, sous le verrou de la date que l'appelant tient
+	 * (`DateSignatureLib::lock()`) : rien d'autre de la date ne change, ni ses séances ni son lien.
+	 */
+	public static function updateSigning(Date $e, array $properties): void {
+
+		Date::model()
+			->select($properties)
+			->update($e);
+
+	}
+
+	/**
 	 * Pose les verrous exclusifs d'InnoDB sur la formation puis sur la date, tenus jusqu'au COMMIT
 	 * de la transaction ouverte : une seconde inscription sur la même date attend là. Un `UPDATE`
 	 * qui ne change rien verrouille quand même la ligne qu'il trouve. L'écriture de `status` sur
@@ -1426,13 +1617,20 @@ class DateLib extends DateCrud {
 
 			self::update($e, ['status']);
 
-			DateEnrollmentLib::cancelByDate($e);
+			$cDateEnrollmentPayment = DateEnrollmentLib::cancelByDate($e);
 
 			VisioLib::deleteZoomMeeting($e);
 
 			CourseLib::synchronizeType($e['course']);
 
 		Date::model()->commit();
+
+		// Après le commit : retirer un lien appelle Stripe. Pas `cancelPaymentByLines()`, qui efface la
+		// vente d'une ligne partie payer : une date annulée garde ses lignes, que la purge efface, et
+		// un paiement tardif retrouve sa vente.
+		foreach($cDateEnrollmentPayment as $eDateEnrollment) {
+			CommunityLib::cancelPayment($eDateEnrollment);
+		}
 
 	}
 
@@ -1479,6 +1677,14 @@ class DateLib extends DateCrud {
 			if(DateSheet::model()->whereDate($e)->exists()) {
 				Date::model()->commit();
 				Date::fail('deleteSheets');
+				return;
+			}
+
+			// Un journal d'émargement électronique se garde six ans, même sans signature, et ne part
+			// qu'avec l'anonymisation (`DateSignatureLib::purgeAnonymized()`).
+			if(DateSigningLogLib::existsByDate($e)) {
+				Date::model()->commit();
+				Date::fail('deleteSigned');
 				return;
 			}
 

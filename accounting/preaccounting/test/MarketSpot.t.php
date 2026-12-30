@@ -33,10 +33,10 @@ class MarketSpotTest extends FecFixtureTest {
 
 			$expected = match($accountingMode) {
 				\financialYear\FinancialYear::ACCOUNTING => $hasVat
-					? ['70700000' => -11.37, '44571000' => -0.63, '51200000' => 12.00]
-					: ['70700000' => -12.00, '51200000' => 12.00],
+					? ['44571000' => -0.63, '51200000' => 12.00, '70700000' => -11.37]
+					: ['51200000' => 12.00, '70700000' => -12.00],
 				\financialYear\FinancialYear::CASH_RECEIPTS => $hasVat
-					? ['70000000' => -11.37, '44571000' => -0.63]
+					? ['44571000' => -0.63, '70000000' => -11.37]
 					: ['70000000' => -12.00],
 			};
 

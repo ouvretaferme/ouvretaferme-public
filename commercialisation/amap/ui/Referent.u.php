@@ -130,7 +130,7 @@ class ReferentUi {
 		$h = \main\DesignUi::getTitle('h3', s("Référents").' '.\main\DesignUi::getCounter($referents['referents']), '<a href="'.$url.'" class="btn btn-outline-primary">'.s("Voir les référents").'</a>', 'mt-2');
 
 		$h .= \main\DesignUi::getFiguresLine([
-			\main\DesignUi::getFiguresLineItem((string)$referents['followed'], p("producteur suivi", "producteurs suivis", $referents['followed'])),
+			\main\DesignUi::getFiguresLineItem((string)$referents['followed'], p("producteur avec référent", "producteurs avec référent", $referents['followed'])),
 			($referents['orphans'] > 0) ?
 				\main\DesignUi::getFiguresLineItem((string)$referents['orphans'], s("sans référent"), $url.'#amap-referents-orphans', 'todo') :
 				\main\DesignUi::getFiguresLineItem((string)$referents['orphans'], s("sans référent"))
@@ -166,8 +166,8 @@ class ReferentUi {
 		// Pas « ne livre encore » : un producteur retiré peut livrer ses souscriptions en cours, sans
 		// plus recevoir de référent, et l'AMAP en a peut-être déjà eu.
 		return \main\DesignUi::getBlockEmpty(
-			s("Aucun producteur à suivre"),
-			s("Chaque producteur reçoit ses référents parmi les adhérents qui ont un compte."),
+			s("Aucun producteur"),
+			s("Vous choisissez les référents de chaque producteur parmi les adhérents qui ont un compte."),
 			'<a href="'.ProducerUi::urlInvite($eStructure, $eRoleProducer, 'referent').'" class="btn btn-primary">'.s("Inviter un producteur").'</a>',
 			cta: TRUE
 		);
@@ -188,7 +188,9 @@ class ReferentUi {
 
 			foreach($cUserReferent as $eUser) {
 
-				$h .= '<div class="util-table-row">';
+				$actions = $this->getUserActions($eUser);
+
+				$h .= '<div class="util-table-row'.($actions === '' ? '' : ' util-table-row-open').'">';
 					$h .= '<div class="util-list-subject"><b>'.self::getUserName($eUser, $eUser['eCustomer']).'</b></div>';
 					$h .= '<div class="util-vignettes">';
 						// L'identifiant est ce qu'éclaire le panneau à plusieurs producteurs après l'ajout.
@@ -196,7 +198,7 @@ class ReferentUi {
 							$h .= ProducerUi::getSheetVignette($eReferent['producer'], attributes: ['id' => 'amap-referent-'.$eReferent['id']]);
 						}
 					$h .= '</div>';
-					$h .= '<div class="text-end util-table-stack-action">'.$this->getUserActions($eUser).'</div>';
+					$h .= '<div class="text-end util-table-stack-action">'.$actions.'</div>';
 				$h .= '</div>';
 
 			}
@@ -226,7 +228,7 @@ class ReferentUi {
 
 			$producer = encode($eReferent['producer']['producer']['name']);
 
-			$items .= '<a data-ajax="/amap/referent:doDelete" post-id="'.$eReferent['id'].'" class="dropdown-item" data-confirm="'.s("Retirer {user} des référents de {producer} ?", ['user' => $eUser->getName(), 'producer' => $producer]).'" data-waiter>'.$producer.'</a>';
+			$items .= '<a data-ajax="/amap/referent:doDelete" post-id="'.$eReferent['id'].'" class="dropdown-item" data-confirm="'.s("Retirer {user} des référents du producteur {producer} ?", ['user' => $eUser->getName(), 'producer' => $producer]).'" data-waiter>'.$producer.'</a>';
 
 		}
 
@@ -245,7 +247,7 @@ class ReferentUi {
 
 		}
 
-		return \main\DesignUi::getGear($items, $eUser->getName());
+		return \main\DesignUi::getGear($items, $eUser->getName(), rowMenu: TRUE);
 
 	}
 
@@ -270,7 +272,7 @@ class ReferentUi {
 
 					$h .= '<div class="util-table-row util-table-row-state util-deck-accent-todo">';
 						$h .= '<div class="util-list-subject">'.ProducerUi::getSheetVignette($eProducer, TRUE).'</div>';
-						$h .= '<div data-label="'.s("Contrat").'">';
+						$h .= '<div>';
 							foreach($eProducer['cContractUnfinished'] as $eContract) {
 								$h .= '<div>'.encode($eContract['name']).'</div>';
 							}
@@ -299,7 +301,7 @@ class ReferentUi {
 			$h .= $form->dynamicGroup($eReferent, 'user*');
 
 			$h .= $form->group(
-				content: $form->submit(s("Choisir"))
+				content: $form->submit(s("Ajouter"))
 			);
 
 		$h .= $form->close();
@@ -339,7 +341,7 @@ class ReferentUi {
 			});
 
 			$compose = '<div class="form-info hide" id="amap-referent-compose" data-and="'.encode(s("{list} et {last}", ['list' => '{list}', 'last' => '{last}'])).'">';
-				$compose .= s("Chez {value}, le référent modifie aussi les produits des contrats.", ['value' => '<span></span>']);
+				$compose .= s("Chez {value}, le référent peut aussi modifier les produits des contrats.", ['value' => '<span></span>']);
 			$compose .= '</div>';
 
 			// Une case par producteur, chacune portant ce que le script lit. La liste est lue par la page et

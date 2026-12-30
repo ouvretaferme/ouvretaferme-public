@@ -28,10 +28,19 @@ Une palette de manutention vide, posée au sol ou sur un quai, que la scène cha
 
 | Valeur | Couleur | Ce qu'elle colore |
 |---|---|---|
-| Clair | `#dcb884` | les planches du dessus, six marques sur les dés des longs côtés |
+| Plus clair | `#e5c795` | les deuxième et quatrième planches du dessus |
+| Clair | `#dcb884` | les autres planches du dessus, six marques sur les dés des longs côtés |
 | Moyen | `#c79a62` | les traverses et les semelles |
 | Sombre | `#6f4b32` | les dés |
 
 ## Modèle
 
-`palette.js`, 238 triangles, 3 couleurs. Emprise de 1,2 m, 0,144 m de haut. Généré par Blender depuis `palette.blend` (skill 3d). Rigide, sans pièce nommée, sans os ni ancre, la longueur sur X, posée à y = 0, le dessus porteur à y = 0,144.
+`palette.js`, 238 triangles, 4 couleurs. Emprise de 1,2 m, 0,144 m de haut. Généré par Blender depuis `palette.blend` (skill 3d). Rigide, sans pièce nommée, sans os ni ancre, la longueur sur X, posée à y = 0, le dessus porteur à y = 0,144.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des planches d'une seule teinte, qui se fondent vues de loin.
+- Trait retenu : deux planches sur cinq d'un bois plus clair, coins coupés aux planches du bord.
+- Couleurs : `#e5c795` en plus, les deuxième et quatrième planches du dessus.
+- Triangles 238 avant, 238 après, maximum 357.
+- Dés, passages de fourche, six marques et dessus porteur à 0,144 m inchangés.
+- Source : cette fiche, aucune photo mesurée.

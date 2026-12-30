@@ -158,13 +158,13 @@ class LinkLib extends LinkCrud {
 			->whereStatus(Link::ACTIVE)
 			->getCollection();
 
-		Link::model()->beginTransaction();
+		// Hors transaction : Stripe est appelé tout de suite (`deactivate()`), et son refus fait refuser la recharge,
+		// l'ancien lien restant actif des deux côtés. Un lien de cagnotte retiré chez nous et encore payable chez Stripe
+		// ferait payer deux recharges à un client qui n'en veut qu'une.
+		foreach($cLink as $eLink) {
+			self::delete($eLink);
+		}
 
-			foreach($cLink as $eLink) {
-				self::delete($eLink);
-			}
-
-		Link::model()->commit();
 	}
 
 	// Désactive les liens de paiement en attente de règlement
@@ -192,14 +192,17 @@ class LinkLib extends LinkCrud {
 	}
 
 	/**
-	 * Retire les liens d'une vente ou d'une facture qui demandent plus que ce qui reste à payer, après un règlement
-	 * que la structure enregistre elle-même : formulaire des règlements, « Marquer payé », API, rapprochement
-	 * bancaire, cahier de caisse. Un règlement partiel suffit, le lien demandant toujours le montant qu'il portait à
-	 * sa création. Le webhook d'un lien ne l'appelle pas : il règle la pièce pendant que son lien est encore actif.
+	 * Retire les liens d'une vente ou d'une facture qui demandent plus que ce qui reste à payer
+	 * (`PaymentTransactionLib::getRemainingByElement()`), après un règlement que la structure enregistre elle-même :
+	 * formulaire des règlements, « Marquer payé », API, rapprochement bancaire, cahier de caisse. Un règlement partiel
+	 * suffit, le lien demandant toujours le montant qu'il portait à sa création. Le webhook d'un lien ne l'appelle pas : il
+	 * règle la pièce pendant que son lien est encore actif. L'avoir d'une livraison annulée ou d'une résiliation baisse de
+	 * même ce que doit la facture finale d'un abonnement (`\pass\DeliveryLib::cancel()`, `\pass\PassLib::cancel()`). Un
+	 * lien qui demande ce reste ou moins est encore juste, et reste actif.
 	 *
-	 * Le retrait part après le commit, d'où le reste dû relu en base : Stripe et SumUp ne sont pas appelés sous le
-	 * verrou des règlements, et leur refus n'annule pas le règlement écrit. Le lien reste alors actif, et un
-	 * paiement qui arrive encore par lui s'enregistre sur la pièce (`stripe\LinkLib::getForWebhook()`).
+	 * Le retrait part après le commit, d'où le reste dû relu en base : retirer un lien n'appelle ni Stripe ni SumUp sous le
+	 * verrou des règlements, et leur refus n'annule pas ce que l'appelant a écrit, ni une lecture qui échoue. Le lien reste
+	 * alors actif, et un paiement qui arrive encore par lui s'enregistre sur la pièce (`stripe\LinkLib::getForWebhook()`).
 	 *
 	 * Un rappel après commit n'attend que la transaction de son serveur (`ModuleModel::afterCommit()`), et une base de structure
 	 * n'est pas tenue d'être sur le serveur de la base commune : l'appelant dont la transaction est ouverte sur un
@@ -215,32 +218,41 @@ class LinkLib extends LinkCrud {
 
 		$mModule->afterCommit($key, fn() => Link::model()->afterCommit($key, function() use($eElement, $isInvoice) {
 
-			$cLink = Link::model()
-				->select(Link::getSelection())
-				->whereInvoice($eElement, if: $isInvoice)
-				->whereSale($eElement, if: $isInvoice === FALSE)
-				->whereStatus(Link::ACTIVE)
-				->getCollection();
+			// Une exception qui sortirait de ce rappel ferait lever le commit, déjà fait, de l'appelant
+			try {
 
-			if($cLink->empty()) {
+				$cLink = Link::model()
+					->select(Link::getSelection())
+					->whereInvoice($eElement, if: $isInvoice)
+					->whereSale($eElement, if: $isInvoice === FALSE)
+					->whereStatus(Link::ACTIVE)
+					->getCollection();
+
+				if($cLink->empty()) {
+					return;
+				}
+
+				$eElementPaid = $isInvoice ?
+					\selling\Invoice::model()
+						->select(['id', 'netPriceIncludingVat', 'paymentAmount'])
+						->whereId($eElement)
+						->get() :
+					\selling\Sale::model()
+						->select(['id', 'priceIncludingVat', 'paymentAmount'])
+						->whereId($eElement)
+						->get();
+
+				if($eElementPaid->empty()) {
+					return;
+				}
+
+				$owed = PaymentTransactionLib::getRemainingByElement($eElementPaid);
+
+			}
+			catch(\Throwable $exception) {
+				trigger_error('Payment links of '.($isInvoice ? 'invoice' : 'sale').' #'.$eElement['id'].' left as they are, what remains due not read: '.$exception->getMessage(), E_USER_WARNING);
 				return;
 			}
-
-			$eElementPaid = $isInvoice ?
-				\selling\Invoice::model()
-					->select(['netPriceIncludingVat', 'paymentAmount'])
-					->whereId($eElement)
-					->get() :
-				\selling\Sale::model()
-					->select(['priceIncludingVat', 'paymentAmount'])
-					->whereId($eElement)
-					->get();
-
-			if($eElementPaid->empty()) {
-				return;
-			}
-
-			$owed = PaymentTransactionLib::getOwedByElement($eElementPaid);
 
 			foreach($cLink as $eLink) {
 
@@ -248,12 +260,12 @@ class LinkLib extends LinkCrud {
 					continue;
 				}
 
-				// Un appel qui lève depuis ce rappel ferait lever le commit, déjà fait, de l'appelant
+				// Attrapé lien par lien : le refus d'un prestataire n'arrête pas le retrait des liens suivants
 				try {
 					self::delete($eLink);
 				}
 				catch(\Throwable $exception) {
-					trigger_error('Payment link #'.$eLink['id'].' still active on '.$eLink['partner'].' after a payment recorded on '.$eLink['source'].' #'.$eElement['id'].': '.$exception->getMessage(), E_USER_WARNING);
+					trigger_error('Payment link #'.$eLink['id'].' still active on '.$eLink['partner'].' for more than what remains due on '.$eLink['source'].' #'.$eElement['id'].': '.$exception->getMessage(), E_USER_WARNING);
 				}
 
 			}
@@ -266,9 +278,19 @@ class LinkLib extends LinkCrud {
 		self::deactivate($e, Link::INACTIVE);
 	}
 
+	/**
+	 * L'expiration n'écrit que sur un lien encore actif : un webhook qui l'a payé depuis la lecture de `expireAll()`
+	 * le garde payé, et rien n'est retiré chez le prestataire.
+	 */
 	public static function expire(Link $e): void {
 
-		Link::model()->update($e, ['status' => Link::EXPIRED]);
+		$updated = Link::model()
+			->whereStatus(Link::ACTIVE)
+			->update($e, ['status' => Link::EXPIRED]);
+
+		if($updated === 0) {
+			return;
+		}
 
 		try {
 
@@ -296,42 +318,86 @@ class LinkLib extends LinkCrud {
 	}
 
 	/**
-	 * Le lien se désactive chez nous et chez son prestataire ensemble, sauf quand le prestataire reporte son retrait
-	 * après le commit le plus extérieur, comme SumUp. Une erreur du prestataire, autre que le refus
-	 * de la connexion (`deactivatePartner()`), laisse le lien dans son statut des deux côtés. Sous la transaction d'un
-	 * appelant, le statut se rétablit au lieu d'un retour arrière, qui emporterait aussi ce que l'appelant a écrit
-	 * (`rollBack()`, `framework/core/Module.php`).
+	 * Le prestataire n'est jamais appelé sous la transaction d'un appelant ouverte sur la base commune : un appelant
+	 * qui lève après le retrait défait le statut du lien, et le lien resterait actif chez nous alors que son
+	 * prestataire l'a retiré. Le retrait chez le prestataire attend donc le commit le plus extérieur
+	 * (`ModuleModel::afterCommit()`), et un `rollBack()` l'oublie avec le statut. Après ce commit, une erreur du
+	 * prestataire ne peut plus rien défaire : le lien reste désactivé chez nous et actif chez son prestataire, et une
+	 * erreur nomme le lien, sa structure et son prestataire. Un paiement qui arrive encore par le lien d'une vente ou
+	 * d'une facture s'enregistre sur la pièce, et celui d'une recharge crédite la cagnotte
+	 * (`stripe\LinkLib::getForWebhook()`, `sumup\LinkLib::settle()`) ; celui d'une vente supprimée ne s'enregistre pas.
+	 *
+	 * Sans transaction ouverte, le rappel part tout de suite : le prestataire est appelé avant l'écriture du statut, et
+	 * son erreur, autre que le refus de la connexion (`deactivatePartner()`), lève et laisse le lien actif des deux
+	 * côtés. La cagnotte retire donc ses liens hors transaction (`deleteWalletByCustomer()`).
+	 *
+	 * Un lien payé ne repasse pas inactif : l'appelant l'a lu actif, et un webhook a pu le payer depuis. Sous la
+	 * transaction d'un appelant, le statut se relit sous verrou avant l'écriture ; sans transaction, il se relit avant
+	 * l'appel au prestataire et l'écriture ne porte que sur un lien encore non payé.
+	 *
+	 * Le rappel n'attend que la transaction du serveur de la base commune : un appelant dont la transaction est ouverte
+	 * sur une base de structure posée sur un autre serveur voit le retrait partir tout de suite
+	 * (`deleteOverpaidByElement()`).
 	 */
 	private static function deactivate(Link $e, string $status): void {
 
-		$e->expects(['status']);
+		$e->expects(['structure', 'partner']);
 
-		$statusBefore = $e['status'];
-		$isolated = (Link::model()->inTransaction() === FALSE);
+		// `afterCommit()` seul sait si la pile est à sa base : son rappel part alors pendant l'appel, quand $immediate
+		// vaut encore TRUE, et sinon après le commit le plus extérieur
+		$immediate = TRUE;
+		$done = FALSE;
+		$paid = FALSE;
 
-		Link::model()->beginTransaction();
+		Link::model()->afterCommit('payment\LinkLib::deactivate #'.$e['id'], function() use($e, $status, &$immediate, &$done, &$paid) {
 
-		try {
+			if($immediate) {
 
-			Link::model()->update($e, ['status' => $status]);
+				$done = TRUE;
 
-			self::deactivatePartner($e);
+				if(Link::model()->whereId($e)->whereStatus('!=', Link::PAID)->exists() === FALSE) {
+					return;
+				}
 
-		}
-		catch(\Throwable $exception) {
+				self::deactivatePartner($e);
 
-			if($isolated) {
-				Link::model()->rollBack();
-				throw $exception;
-			} else {
-				Link::model()->update($e, ['status' => $statusBefore]);
-				Link::model()->commit();
-				throw $exception;
+				Link::model()
+					->whereStatus('!=', Link::PAID)
+					->update($e, ['status' => $status]);
+
+				return;
+
 			}
 
+			if($paid) {
+				return;
+			}
+
+			// Une exception qui sortirait de ce rappel ferait lever le commit, déjà fait, de l'appelant
+			try {
+				self::deactivatePartner($e);
+			}
+			catch(\Throwable $exception) {
+				trigger_error('Payment link #'.$e['id'].' of structure #'.$e['structure']['id'].' deactivated but still active on '.$e['partner'].': '.$exception->getMessage(), E_USER_WARNING);
+			}
+
+		});
+
+		$immediate = FALSE;
+
+		if($done) {
+			return;
 		}
 
-		Link::model()->commit();
+		if(
+			Link::model()->reloadForUpdate($e, ['status']) === FALSE or
+			$e['status'] === Link::PAID
+		) {
+			$paid = TRUE;
+			return;
+		}
+
+		Link::model()->update($e, ['status' => $status]);
 
 	}
 
@@ -342,7 +408,7 @@ class LinkLib extends LinkCrud {
 		}
 		catch(PartnerException $exception) {
 
-			// Le refus marqué par la connexion est validé avec cette transaction, et le lien se retire quand même
+			// Le refus est déjà marqué sur la connexion (`StripeLib::sendStripeRequest()`), et le lien se retire quand même
 			if(PartnerLib::isRefusal($exception, $e['partner']) === FALSE) {
 				throw $exception;
 			}
@@ -352,16 +418,34 @@ class LinkLib extends LinkCrud {
 	}
 
 	/**
-	 * Les liens SumUp d'une structure qui perd sa connexion, ou change de marchand, ne sont plus payables. Rien
-	 * n'est demandé à SumUp : le jeton est retiré ou celui d'un autre marchand, et l'appel peut venir du milieu
-	 * d'un import. Une page de paiement encore ouverte expire seule chez SumUp en 30 minutes.
+	 * Le prestataire refuse de désactiver un lien, et sa connexion part quand même (`\stripe\LinkLib::deactivateByStructure()`) :
+	 * le lien est désactivé en base seulement. Un avis de paiement a pu arriver pendant l'appel : le lien payé le reste.
 	 */
-	public static function deactivateSumupByStructure(\structure\Structure $eStructure): void {
+	public static function deactivateRefused(Link $e): void {
+
+		Link::model()
+			->whereStatus(Link::ACTIVE)
+			->update($e, ['status' => Link::INACTIVE]);
+
+	}
+
+	/**
+	 * Les liens encore actifs d'une structure chez un prestataire dont elle perd ou retire la connexion. Rien n'est
+	 * demandé au prestataire.
+	 *
+	 * Chez SumUp, la structure a pu aussi changer de marchand : le jeton est retiré ou celui d'un autre marchand, et l'appel
+	 * peut venir du milieu d'un import. Le lien n'est plus payable, et une page de paiement encore ouverte expire seule en
+	 * 30 minutes.
+	 *
+	 * Chez Stripe, un lien reste payable tant qu'il n'y est pas désactivé : `\stripe\StripeLib::delete()` l'a demandé avant,
+	 * lien par lien, sauf d'une connexion déjà perdue et d'un lien créé pendant la déliaison, qui restent payables.
+	 */
+	public static function deactivateByStructure(\structure\Structure $eStructure, string $partner): void {
 
 		// Écriture de masse, d'où le tableau de valeurs : aucune règle du Lib ne porte sur un lien désactivé
 		Link::model()
 			->whereStructure($eStructure)
-			->wherePartner(Link::SUMUP)
+			->wherePartner($partner)
 			->whereStatus(Link::ACTIVE)
 			->update(['status' => Link::INACTIVE]);
 
@@ -400,14 +484,17 @@ class LinkLib extends LinkCrud {
 		switch($e['source']) {
 
 			case Link::INVOICE :
-				// La finale soldée d'un abonnement n'attend plus rien, le client paierait ce que ses avoirs couvrent
-				$e['invoice']->validate('acceptPaymentLink', 'acceptUpdatePaymentUnsettled');
+				// Soldée ou à trop-perçu, la finale d'un abonnement n'attend plus rien, le client paierait ce que ses avoirs couvrent
+				$e['invoice']->validate('acceptPaymentLink', 'acceptPaymentUncovered');
 				$e['structure'] = $e['invoice']['structure'];
 				$e['customer'] = $e['invoice']['customer'];
 				break;
 
 			case Link::SALE :
-				$e['sale']->validate('acceptPaymentLink');
+				// La garde lit le mode de règlement de l'offre d'une souscription (`\selling\Sale::acceptManualPayment()`) :
+				// create() juge lui-même la vente qu'il reçoit, quelle que soit la sélection de son appelant
+				\pass\PaymentLib::fillPaymentMode(new \Collection([$e['sale']]));
+				$e['sale']->validate('acceptPaymentLink', 'acceptPaymentUncovered');
 				$e['structure'] = $e['sale']['structure'];
 				$e['customer'] = $e['sale']['customer'];
 				break;
@@ -422,16 +509,82 @@ class LinkLib extends LinkCrud {
 
 		}
 
+		// Avant le verrou aussi : le lien attendrait un débit en train de se conclure, et partirait une fois l'échéance débitée
+		if($e['source'] !== Link::WALLET) {
+			self::validateOutsideDebit($e);
+		}
+
+		$ePass = self::getPass($e);
+
 		match($e['partner']) {
 			// Un refus de Stripe se marque de nouveau sur la connexion, hors de la transaction que `createStripe()` défait
-			Link::STRIPE => PartnerLib::keepRefusal($e['structure'], Link::STRIPE, fn() => self::createStripe($e)),
-			Link::SUMUP => self::createSumup($e),
+			Link::STRIPE => PartnerLib::keepRefusal($e['structure'], Link::STRIPE, fn() => self::createStripe($e, $ePass)),
+			Link::SUMUP => self::createSumup($e, $ePass),
 		};
 
 	}
 
+	/**
+	 * L'abonnement que règle le lien, lu avant la transaction qui le verrouille (`lockPass()`). Vide pour une pièce
+	 * sans abonnement, qui le sait déjà et ne coûte aucune lecture.
+	 */
+	private static function getPass(Link $e): \pass\Pass {
+
+		$isPass = match($e['source']) {
+			Link::INVOICE => $e['invoice']['passSubscription'],
+			Link::SALE => $e['sale']->isPassSubscription(),
+			Link::WALLET => FALSE
+		};
+
+		return $isPass ? \pass\PassLib::getBySale(PaymentTransactionLib::getSaleSettled($e->getElement())) : new \pass\Pass();
+
+	}
+
+	/**
+	 * Le verrou que prennent aussi le débit de la carte pour partir (`\pass\PaymentLib::startCard()`) et tout règlement de
+	 * l'abonnement (`PaymentTransactionLib::lockPassSubscription()`). Il est la première lecture de sa transaction, donc
+	 * jamais sous celle d'un appelant : sous REPEATABLE READ, une lecture simple avant lui en fixerait l'instantané.
+	 *
+	 * La pièce se relit ensuite et se juge comme à l'envoi au TPE (`\sumup\ReaderCheckoutLib::createByElement()`) : un débit
+	 * parti, un règlement qui laisse moins que le lien ou entame une échéance, une facture créée pendant l'attente refusent
+	 * le lien avant tout appel au prestataire. Le lien garde la pièce de l'appelant.
+	 */
+	private static function lockPass(Link $e, \pass\Pass $ePass): void {
+
+		if($ePass->empty()) {
+			return;
+		}
+
+		\pass\PassLib::lock($ePass);
+
+		self::validateOutsideDebit($e);
+
+		if($e['source'] === Link::INVOICE) {
+			$eElement = \selling\InvoiceLib::getById($e['invoice']['id']);
+		} else {
+			$eElement = \selling\SaleLib::getById($e['sale']['id']);
+			\pass\PaymentLib::fillPaymentMode(new \Collection([$eElement]));
+		}
+
+		if($e['amountIncludingVat'] > PaymentTransactionLib::getRemainingByElement($eElement)) {
+			throw new \FailAction('payment\Link::amountIncludingVat.tooHigh');
+		}
+
+		// Une vente facturée ou annulée peut devoir encore, sans plus recevoir de lien
+		$eElement->validate('acceptPaymentLink');
+
+		if(PaymentTransactionLib::acceptAmountAdded($eElement, $e['amountIncludingVat']) === FALSE) {
+			throw new \FailAction('payment\Link::amountIncludingVat.passPartial');
+		}
+
+	}
+
+	private static function validateOutsideDebit(Link $e): void {
+		$e->getElement()->validate('acceptPaymentOutsideDebit', onFail: fn() => throw new \FailAction('payment\Link::cardAwaited'));
+	}
+
 	// SumUp n'ouvre sa page qu'à la visite du client (`\sumup\PartnerLib::createLink()`) : le lien se crée sans rien demander au prestataire
-	private static function createSumup(Link $e): void {
+	private static function createSumup(Link $e, \pass\Pass $ePass): void {
 
 		if(PartnerLib::isPayable($e['structure'], Link::SUMUP) === FALSE) {
 			throw new \FailAction('payment\Link::disabled');
@@ -439,11 +592,24 @@ class LinkLib extends LinkCrud {
 
 		Link::model()->beginTransaction();
 
+		try {
+
+			self::lockPass($e, $ePass);
+
 			parent::create($e);
 
 			$e['url'] = PartnerLib::createLink($e, $e->getElementName(), Link::SUMUP)['url'];
 
 			self::update($e, ['url']);
+
+		}
+		catch(\Throwable $exception) {
+
+			// Un appelant qui attrape l'exception et continue écrirait la suite dans la transaction restée ouverte
+			Link::model()->rollBack();
+			throw $exception;
+
+		}
 
 		Link::model()->commit();
 
@@ -456,7 +622,7 @@ class LinkLib extends LinkCrud {
 	 * paiement nomme une place par sa formation et sa date (`DateEnrollmentSaleUi::getStripeName()`), tout autre lien
 	 * par son élément.
 	 */
-	private static function createStripe(Link $e): void {
+	private static function createStripe(Link $e, \pass\Pass $ePass): void {
 
 		$eDateEnrollmentSale = ($e['source'] === Link::SALE) ? DateEnrollmentSaleLib::getForPublic($e['sale']) : new DateEnrollmentSale();
 
@@ -482,6 +648,8 @@ class LinkLib extends LinkCrud {
 		Link::model()->beginTransaction();
 
 		try {
+
+			self::lockPass($e, $ePass);
 
 			parent::create($e);
 
@@ -559,6 +727,82 @@ class LinkLib extends LinkCrud {
 
 	}
 
+	/**
+	 * Le lien actif de chaque vente, posé sur elle ou sur sa facture : une fois la vente facturée, le lien se crée sur la
+	 * facture (`\selling\Sale::acceptPaymentLink()`) et ne nomme plus la vente. Indexés par vente, une vente sans lien
+	 * n'y étant pas. De plusieurs liens, le plus ancien.
+	 */
+	public static function getActiveBySales(\structure\Structure $eStructure, \Collection $cSale): \Collection {
+
+		$cSale->expects(['invoice']);
+
+		$cInvoice = $cSale
+			->getColumnCollection('invoice')
+			->find(fn(\selling\Invoice $eInvoice) => $eInvoice->notEmpty());
+
+		$cLinkActive = Link::model()
+			->select(['sale', 'invoice', 'url', 'validUntil', 'amountIncludingVat'])
+			->whereStructure($eStructure)
+			->or(
+				fn() => $this->whereSale('IN', $cSale),
+				fn() => $this->whereInvoice('IN', $cInvoice)
+			)
+			->whereStatus(Link::ACTIVE)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		$cLink = new \Collection();
+
+		foreach($cSale as $eSale) {
+
+			$eLinkSale = $cLinkActive->find(fn(Link $eLink) => (
+				$eLink['sale']->is($eSale) or
+				($eLink['invoice']->notEmpty() and $eLink['invoice']->is($eSale['invoice']))
+			), limit: 1, default: new Link());
+
+			if($eLinkSale->notEmpty()) {
+				$cLink[$eSale['id']] = $eLinkSale;
+			}
+
+		}
+
+		return $cLink;
+
+	}
+
+	/**
+	 * Une recharge déjà payée l'est de nouveau, par une autre page de paiement : les deux paiements créditent la cagnotte
+	 * (décidé le 2026-12-26). Le second paiement d'une vente ou d'une facture ne s'enregistre pas.
+	 *
+	 * L'avis que le prestataire renvoie n'est pas un second paiement : sa page est déjà sur un règlement, et celui d'une
+	 * cagnotte ne se supprime pas (`PaymentLib::delete()`). La réponse ne vaut que sous le verrou du lien, deux avis du
+	 * même paiement pouvant arriver ensemble.
+	 */
+	public static function acceptSecondPayment(Link $eLink, string $checkoutId): bool {
+
+		return (
+			$eLink['source'] === Link::WALLET and
+			Payment::model()
+				->whereOnlineCheckoutId($checkoutId)
+				->exists() === FALSE
+		);
+
+	}
+
+	/**
+	 * Les structures dont une cagnotte a été rechargée par un lien de ce prestataire, `structure` sélectionnée : les seules
+	 * à avoir des remboursements de recharge à relire.
+	 */
+	public static function getWalletStructuresModel(string $partner): LinkModel {
+
+		return new LinkModel()
+			->select('structure')
+			->whereSource(Link::WALLET)
+			->wherePartner($partner)
+			->whereStatus(Link::PAID);
+
+	}
+
 	public static function paymentSucceed(Link $eLink, Payment $ePayment) {
 
 		switch($eLink['source']) {
@@ -599,6 +843,9 @@ class LinkLib extends LinkCrud {
 				break;
 
 			case Link::WALLET :
+
+				$isReopened = (WalletLib::isEnabledForUpdate($eLink['customer']) === FALSE);
+
 				$eWallet = new Wallet([
 					'source' => Wallet::IN_PAYMENT,
 					'amount' => $ePayment['amountIncludingVat'],
@@ -609,6 +856,16 @@ class LinkLib extends LinkCrud {
 				]);
 
 				\payment\WalletLib::create($eWallet);
+
+				// Le crédit rouvre la cagnotte fermée entre-temps, et la structure doit la retrouver au menu (décidé le
+				// 2026-12-24) : `WalletLib::enable()` n'y remet les cagnottes que si aucune autre n'est ouverte
+				if(
+					$isReopened and
+					$eLink['structure']->conf(\structure\Feature::class)['wallet'] === FALSE
+				) {
+					\structure\FeatureLib::updateFeature($eLink['structure'], 'wallet', TRUE);
+				}
+
 				break;
 
 		}
@@ -617,44 +874,81 @@ class LinkLib extends LinkCrud {
 
 	/**
 	 * L'e-mail à la structure d'une vente ou d'une facture réglée par un lien, après le commit : celui
-	 * d'une place quand la vente vient de la régler (`DateEnrollmentSaleLib::getPaidBySale()`), sinon
-	 * celui d'un paiement ordinaire. `postPaymentSucceed()` envoie ce contenu tel quel. Une place que
-	 * le paiement confirme dit si elle était annulée (`eDateEnrollmentOld`, lu par `paymentSucceed()`),
-	 * et si elle a été prise au-delà des places de la date.
+	 * d'une place quand la vente vient de la régler (`getDateEnrollmentPaid()`), sinon celui d'un
+	 * paiement ordinaire. `postPaymentSucceed()` envoie ce contenu tel quel.
 	 */
 	public static function getStructureEmail(Link $eLink): array {
+		return self::getStructureEmailByDateEnrollment($eLink, self::getDateEnrollmentPaid($eLink));
+	}
 
-		if($eLink['source'] === Link::SALE) {
+	private static function getStructureEmailByDateEnrollment(Link $eLink, \learning\DateEnrollment $eDateEnrollment): array {
 
-			$eDateEnrollment = DateEnrollmentSaleLib::getPaidBySale($eLink['sale']);
-
-			if($eDateEnrollment->notEmpty()) {
-
-				$eDateEnrollmentOld = $eLink['eDateEnrollmentOld'];
-
-				// Une personne retirée par l'équipe qui paie revient à confirmer, l'e-mail ne la dit pas confirmée
-				$confirmed = ($eDateEnrollment['status'] === \learning\DateEnrollment::CONFIRMED);
-
-				$reactivated = (
-					$confirmed and
-					$eDateEnrollmentOld['status'] === \learning\DateEnrollment::CANCELED
-				);
-
-				\learning\DateEnrollmentLib::fillCounts(new \Collection([$eDateEnrollment['date']]));
-
-				$over = (
-					$confirmed and
-					$eDateEnrollmentOld->isTaken() === FALSE and
-					$eDateEnrollment['date']->isOverbooked()
-				);
-
-				return DateEnrollmentSaleUi::getPaidCommunityMail($eDateEnrollment, $eLink, $reactivated, $over);
-
-			}
-
+		if($eDateEnrollment->empty()) {
+			return LinkUi::getPaymentReceivedEmail($eLink);
 		}
 
-		return LinkUi::getPaymentReceivedEmail($eLink);
+		return DateEnrollmentSaleUi::getPaidCommunityMail($eDateEnrollment, $eLink, $eDateEnrollment['reactivated'], $eDateEnrollment['over']);
+
+	}
+
+	/**
+	 * La place que le paiement du lien vient de régler (`DateEnrollmentSaleLib::getPaidBySale()`), vide
+	 * pour tout autre paiement. Une place que le paiement confirme dit si elle était annulée
+	 * (`reactivated`, d'après `eDateEnrollmentOld`, lu par `paymentSucceed()`), et si elle a été prise
+	 * au-delà des places de la date (`over`).
+	 */
+	private static function getDateEnrollmentPaid(Link $eLink): \learning\DateEnrollment {
+
+		if($eLink['source'] !== Link::SALE) {
+			return new \learning\DateEnrollment();
+		}
+
+		$eDateEnrollment = DateEnrollmentSaleLib::getPaidBySale($eLink['sale']);
+
+		if($eDateEnrollment->empty()) {
+			return $eDateEnrollment;
+		}
+
+		$eDateEnrollmentOld = $eLink['eDateEnrollmentOld'];
+
+		// Une personne retirée par l'équipe qui paie revient à confirmer, l'e-mail ne la dit pas confirmée
+		$confirmed = ($eDateEnrollment['status'] === \learning\DateEnrollment::CONFIRMED);
+
+		$eDateEnrollment['reactivated'] = (
+			$confirmed and
+			$eDateEnrollmentOld['status'] === \learning\DateEnrollment::CANCELED
+		);
+
+		\learning\DateEnrollmentLib::fillCounts(new \Collection([$eDateEnrollment['date']]));
+
+		$eDateEnrollment['over'] = (
+			$confirmed and
+			$eDateEnrollmentOld->isTaken() === FALSE and
+			$eDateEnrollment['date']->isOverbooked()
+		);
+
+		return $eDateEnrollment;
+
+	}
+
+	/**
+	 * Un réseau qui ne veut pas d'e-mail quand une place est réglée (`structure\Community::learningMailPaid`)
+	 * reçoit encore ceux qui lui demandent un geste : une place à confirmer, confirmée de nouveau ou prise
+	 * au-delà des places de la date, et un paiement qui ne règle pas de place. Le réglage se lit en base,
+	 * `community()` le gardant en cache pour tout le processus.
+	 */
+	private static function isStructureMailed(\learning\DateEnrollment $eDateEnrollment, \structure\Structure $eStructureCommunity): bool {
+
+		if(
+			$eDateEnrollment->empty() or
+			$eDateEnrollment['status'] !== \learning\DateEnrollment::CONFIRMED or
+			$eDateEnrollment['reactivated'] or
+			$eDateEnrollment['over']
+		) {
+			return TRUE;
+		}
+
+		return \structure\CommunityLib::getByStructure($eStructureCommunity)['learningMailPaid'];
 
 	}
 
@@ -672,16 +966,22 @@ class LinkLib extends LinkCrud {
 
 				self::deleteByElement($eElement);
 
-				new \mail\SendLib()
-					->setTo($eStructure['legalEmail'])
-					->setContent(...self::getStructureEmail($eLink))
-					->send();
+				// Le paiement d'une place s'annonce à son réseau, même quand une autre structure vend ses places
+				$eStructureCommunity = ($eLink['source'] === Link::SALE) ? DateEnrollmentSaleLib::getCommunityBySale($eElement) : new \structure\Structure();
+
+				$eDateEnrollment = self::getDateEnrollmentPaid($eLink);
+
+				if(self::isStructureMailed($eDateEnrollment, $eStructureCommunity)) {
+
+					new \mail\SendLib()
+						->setTo($eStructureCommunity->empty() ? $eStructure['legalEmail'] : $eStructureCommunity['legalEmail'])
+						->setContent(...self::getStructureEmailByDateEnrollment($eLink, $eDateEnrollment))
+						->send();
+
+				}
 
 				// La place d'une formation a son accusé, parti avec le paiement (`DateEnrollmentLib::synchronizePaid()`)
-				$isLearning = (
-					$eLink['source'] === Link::SALE and
-					DateEnrollmentSaleLib::isDateEnrollmentSale($eElement)
-				);
+				$isLearning = $eStructureCommunity->notEmpty();
 
 				if($isLearning) {
 					DateEnrollmentSaleLib::postPaymentSucceed($eElement);
@@ -734,6 +1034,19 @@ class LinkLib extends LinkCrud {
 				break;
 
 		}
+
+	}
+
+	/**
+	 * La structure seule est prévenue : elle seule peut rembourser l'un des deux paiements, et le client a déjà reçu la
+	 * confirmation du premier. Le débit de la cagnotte lui est annoncé, sauf si la connexion ne lit pas les remboursements.
+	 */
+	public static function postSecondPaymentSucceed(Link $eLink): void {
+
+		new \mail\SendLib()
+			->setTo($eLink['customer']['structure']['legalEmail'])
+			->setContent(...LinkUi::getWalletSecondRefillEmail($eLink, PartnerLib::acceptRefunds($eLink['structure'], $eLink['partner'])))
+			->send();
 
 	}
 

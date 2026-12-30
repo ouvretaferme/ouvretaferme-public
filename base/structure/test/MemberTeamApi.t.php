@@ -25,11 +25,6 @@ class MemberTeamApiTest extends \dev\ApiTest {
 	 */
 	private function createMemberRevoked(\user\User $eUser, Role $eRole): Member {
 
-		\hr\TeammateLib::create(new \hr\Teammate([
-			'structure' => $this->eStructure,
-			'user' => $eUser
-		]));
-
 		$eMember = new Member([
 			'structure' => $this->eStructure,
 			'user' => $eUser,
@@ -38,6 +33,12 @@ class MemberTeamApiTest extends \dev\ApiTest {
 		]);
 
 		MemberLib::create($eMember);
+
+		// L'adhésion avant la fiche d'équipe, que `hr\TeammateLib::create()` refuse à qui n'est pas membre.
+		\hr\TeammateLib::create(new \hr\Teammate([
+			'structure' => $this->eStructure,
+			'user' => $eUser
+		]));
 		// deleteInternal() et non delete() : celui-ci compare au compte connecté, qu'une ligne de commande n'a pas.
 		MemberLib::deleteInternal(MemberLib::getById($eMember['id']));
 
@@ -104,10 +105,64 @@ class MemberTeamApiTest extends \dev\ApiTest {
 		], get: ['id' => $eMember['id']]);
 
 		$this->assertEquals(412, $update['status']);
+		$this->assertEquals('no_access_not_writable', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT member/{id}']['precondition']['no_access_not_writable'], $update['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'member/{id}', get: ['id' => $eMember['id']]);
 
 		$this->assertEquals(412, $delete['status']);
+		$this->assertEquals('no_access_not_writable', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE member/{id}']['precondition']['no_access_not_writable'], $delete['body'][0]['message'] ?? NULL);
+
+	}
+
+	/**
+	 * Une adhésion sortie qui garde un rôle ordinaire passe `load()`, qui ne refuse qu'une adhésion sans rôle, et
+	 * s'arrête sur `Member::acceptDelete()`, qui ne retire que ce qui est encore `in`.
+	 */
+	public function testOutMemberWithRoleIsNotDeleted(): void {
+
+		$eUser = \user\UserLib::getByEmail(self::EMAIL_OUTSIDE);
+
+		$eRole = Role::model()
+			->select(Role::getSelection())
+			->whereStructure($this->eStructure)
+			->whereAdmin(FALSE)
+			->whereVisibility(Role::PUBLIC)
+			->get();
+
+		if($this->assertDecorPresent($eUser->notEmpty() and $eRole->notEmpty(), 'le compte '.self::EMAIL_OUTSIDE.' et un rôle public non administrateur de la structure') === FALSE) {
+			return;
+		}
+
+		$eMember = new Member([
+			'structure' => $this->eStructure,
+			'user' => $eUser,
+			'role' => $eRole,
+			'status' => Member::IN
+		]);
+
+		// Hors build(), comme le pose InviteLib::accept() : une adhésion entre par une invitation, aucun formulaire ne
+		// la construit.
+		MemberLib::create($eMember);
+
+		// L'adhésion avant la fiche d'équipe, que `hr\TeammateLib::create()` refuse à qui n'est pas membre.
+		\hr\TeammateLib::create(new \hr\Teammate([
+			'structure' => $this->eStructure,
+			'user' => $eUser
+		]));
+
+		// Par le modèle, sans `build()` : aucun formulaire ne construit `status`, et c'est l'état d'une adhésion sortie
+		// qui garde son rôle que ce cas veut poser.
+		Member::model()
+			->whereId($eMember)
+			->update(['status' => Member::OUT]);
+
+		$delete = $this->callApi('DELETE', 'member/{id}', get: ['id' => $eMember['id']]);
+
+		$this->assertEquals(412, $delete['status']);
+		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE member/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
 
 	}
 

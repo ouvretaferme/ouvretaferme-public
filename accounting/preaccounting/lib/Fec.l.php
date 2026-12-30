@@ -26,6 +26,7 @@ Class FecLib {
 	const EXTRA_FEC_COLUMN_SORT_DATE = 23; /* Colonne pour trier les écritures */
 	const EXTRA_FEC_COLUMN_ELEMENT_ID = 24; /* Colonne pour connaître l'id de l'objet de référence (payment, wallet, cashflow) */
 	const EXTRA_FEC_COLUMN_VAT_RATE = 25; /* Colonne pour connaître le taux de TVA */
+	const EXTRA_FEC_COLUMN_VAT_RULE = 26; /* Colonne pour la règle de TVA que le compte de la ligne ne dit pas, vide sinon */
 
 	const MISSING_ITEM = 'item';
 	const MISSING_CASH_ACCOUNT = 'cash-account';
@@ -49,9 +50,16 @@ Class FecLib {
 
 	protected bool $forImport = FALSE;
 	protected bool $withWaitingAccount = FALSE;
-	// Règlements écrits ailleurs que par leur document : groupé d'un marché éclaté, ou autre mode d'une
-	// vente de caisse déjà portée par le groupé de son marché (`PaymentMarketLib::getSplit()`)
+	// Règlements écrits ailleurs que par leur document : groupé d'un marché éclaté, autre mode d'une
+	// vente de caisse déjà portée par le groupé de son marché (`PaymentMarketLib::getSplit()`), ou règlement
+	// d'acompte que le cahier tient sur la vente (`getPaymentsSoldInRegister()`)
 	protected array $paymentsExcluded = [];
+
+	/**
+	 * La reprise d'une finale électronique telle qu'elle s'écrivait avant d'écarter les règlements que le cahier tient sur
+	 * la vente : FecTakeoverLib::generateExcess() en tire ce qu'elle reprenait en trop.
+	 */
+	protected bool $withPaymentsSoldInRegister = FALSE;
 	// Un règlement passé au cahier s'écrit par FecCashLib, sauf quand on régénère l'acompte qu'une finale
 	// reprend : la reprise inverse ce que l'acompte a écrit, par quelque chemin qu'il ait été réglé
 	protected bool $withCashPayments = FALSE;
@@ -62,6 +70,10 @@ Class FecLib {
 	private ?array $thirdPartyNames = NULL;
 	private ?\Collection $cConfigurationHistoryVatChargeability = NULL;
 	private ?\Collection $cFinancialYear = NULL;
+	private array $ancillaryAccounts = [];
+	private ?array $accrualImportableIds = NULL;
+	// Par facture d'acompte, sa finale, vide si elle n'en a pas, le temps d'un générateur (getDepositFinal())
+	private array $depositFinals = [\selling\Invoice::class => [], \invoicing\Invoicing::class => []];
 	private ?bool $hasDeclarationPurchase = NULL;
 	// Par facture, le temps d'un export (getVatAccruedLines(), loadVatDeducted())
 	private array $vatAccruedClosing = [];
@@ -110,6 +122,7 @@ Class FecLib {
 		?string $counterpartAccountLabel = NULL, // Engagement : le compte propre du tiers (ThirdParty::supplierAccountNumber, customerAccountNumber), qui remplace le collectif
 		array $vatDeducted = [], // Trésorerie : la taxe qu'une déclaration a déduite avant le règlement, par règlement (\vat\DeclarationPurchaseLib::getDeducted())
 		bool $isVatDeferred = FALSE, // Acompte d'un achat : la ligne porte le TTC, et la taxe attend la facture (FecPaymentLib::isAdvancePayment())
+		bool $withoutSettlements = FALSE, // Acompte que sa finale reprend : la pièce sans ses contreparties, moyen de règlement ou tiers (generateDepositTakeover())
 	) : array {
 
 		$isPurchaseDirection = ($isPurchase !== $isReversed);
@@ -289,7 +302,7 @@ Class FecLib {
 		}
 
 		// Sommer par mode de règlement
-		if($isCashReceipts === FALSE) {
+		if($isCashReceipts === FALSE and $withoutSettlements === FALSE) {
 
 			foreach($this->getCounterparts($ratios, $counterpart, $counterpartNumber, $isAccrual, $counterpartAsset, $counterpartAccountLabel) as $counterpartEntry) {
 
@@ -386,7 +399,7 @@ Class FecLib {
 		// La trésorerie suit la règle de generateFecData() : au livre des recettes, le mouvement rapproché tient lieu de ligne
 		if($eFinancialYear->isCashReceipts() === FALSE) {
 
-			$counterpartEntry = $this->getPaymentCounterpart($ePayment, $this->getThirdAccount($counterpart ?? (string)\account\AccountSetting::WAITING_ACCOUNT_SUBCLASS, NULL));
+			$counterpartEntry = $this->getPaymentAccount($ePayment, $this->getThirdAccount($counterpart ?? (string)\account\AccountSetting::WAITING_ACCOUNT_SUBCLASS, NULL));
 
 			self::mergeFecLineIntoItemData($items, self::getFecLine(
 				eAccount    : $counterpartEntry['eAccount'],
@@ -421,7 +434,21 @@ Class FecLib {
 			return FALSE;
 		}
 
-		return ($ePayment['paidAt'] === NULL or $ePayment['paidAt'] > $this->search->get('to'));
+		// La pièce porte la date du mouvement (generateAccrualPaymentData()) : noté dans la période et reçu après elle, le
+		// règlement sort avec la période de son mouvement
+		return ($ePayment['paidAt'] === NULL or self::resolvePaymentDate($ePayment) > $this->search->get('to'));
+
+	}
+
+	/**
+	 * Un règlement d'avant la période est déjà sorti avec la sienne, ou avec son document s'il le précède. Il reste à écrire
+	 * quand son document est de la période.
+	 */
+	private function isBeforePeriod(\payment\Payment $ePayment, string $documentDate): bool {
+
+		$from = $this->search->get('from');
+
+		return ($from !== NULL and $documentDate < $from and self::resolvePaymentDate($ePayment) < $from);
 
 	}
 
@@ -463,7 +490,7 @@ Class FecLib {
 
 				if($ePayment->notEmpty() and $ePayment['status'] === \payment\Payment::PAID) {
 
-					$counterparts[$ePayment['id']] ??= $this->getPaymentCounterpart($ePayment, $eAccountWaiting);
+					$counterparts[$ePayment['id']] ??= $this->getPaymentCounterpart($ePayment, $ratios, $eAccountWaiting);
 
 				} else if($eWallet->notEmpty()) {
 
@@ -659,8 +686,9 @@ Class FecLib {
 	 * Parmi des empreintes de règlements, celles d'une pièce d'acompte (FecPaymentLib::isAdvancePayment()) : le 4191
 	 * au crédit pour une vente, le 409 au débit pour un achat, dans un exercice à l'engagement. La reprise d'une finale
 	 * porte les mêmes comptes dans l'autre sens, et un exercice en trésorerie écrit ainsi le règlement d'une facture
-	 * d'acompte, que l'appelant écarte par son document (isDepositDocument()). Lues une fois par empreinte et par
-	 * structure.
+	 * d'acompte, que l'appelant écarte par son document (isDepositDocument()). La reprise d'une finale dont l'avoir seul est au
+	 * 4191 le crédite comme une avance, et s'en distingue par le produit qu'elle débite (getProductDebitedHashes()), ou par la ligne
+	 * de caisse qui l'écrit (getSettlementCashHashes()). Lues une fois par empreinte et par structure.
 	 *
 	 * @return list<string>
 	 */
@@ -695,6 +723,8 @@ Class FecLib {
 						->whereType(\journal\Operation::DEBIT),
 				)
 				->getColumn('hash');
+
+			$hashesAdvance = array_diff($hashesAdvance, self::getProductDebitedHashes($hashesAdvance), self::getSettlementCashHashes($hashesAdvance));
 
 			foreach($hashesMissing as $hash) {
 				self::$advanceByStructure[$structure][$hash] = in_array($hash, $hashesAdvance, TRUE);
@@ -749,6 +779,11 @@ Class FecLib {
 		$eDocument->expects(['accountingHash']);
 
 		if($eDocument['accountingHash'] !== NULL) {
+			return FALSE;
+		}
+
+		// Un acompte rejeté sans son contenu n'a pas de pièce à lui : son règlement ne l'attend pas
+		if($eDocument instanceof \invoicing\Invoicing and $eDocument['date'] === NULL) {
 			return FALSE;
 		}
 
@@ -838,8 +873,9 @@ Class FecLib {
 	 * La TVA qu'un règlement à l'engagement d'une facture reçue bascule depuis son compte d'attente, quand l'écriture de
 	 * clôture d'un exercice en trésorerie a constaté la facture (getVatAccruedAccount()), ligne de taxe par ligne de
 	 * taxe, et la part de cette bascule qui solde le 44585 d'une déclaration au lieu d'aller au 44566 ou au 44562. Une
-	 * déclaration déduit la taxe d'un bien avant le règlement (CGI, art. 271, I, 2 et 3 ; CGI, art. 269, 2, a), et la
-	 * taxe ne se déduit qu'une fois :
+	 * déclaration déduit la taxe d'un bien avant le règlement (CGI, art. 271, I, 2, et CGI, art. 269, 2, a ; repris au
+	 * 1er janvier 2027 par CIBS, art. L222-2, et CIBS, art. L214-2 ; CGI, art. 271, I, 3, maintenu en 2027), et la taxe ne
+	 * se déduit qu'une fois :
 	 *  - ce que la clôture a soldé au 44585 pour la facture n'est pas en attente et ne bascule pas ;
 	 *  - ce qu'elle a laissé au 44586 ou au 44589 bascule ;
 	 *  - quand la clôture n'a rien soldé au 44585, la déclaration ayant été déposée après elle, la part de la trace que
@@ -1015,6 +1051,29 @@ Class FecLib {
 	}
 
 	/**
+	 * Parmi ces ventes, à la date où chacune entrerait, celles dont la constatation court encore ce jour-là, comme
+	 * getAccruedSales() le dit des ventes d'une facture.
+	 *
+	 * @param array<int, string> $dates Par identifiant de vente
+	 */
+	public static function getAccruedSaleIds(array $dates): array {
+
+		$financialYears = array_filter(
+			array_map(fn(string $date) => self::getAccruedFinancialYear($date, new \Collection()), $dates),
+			fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear->notEmpty()
+		);
+
+		$ccAccrual = self::getAccrualBySale(array_keys($financialYears));
+
+		return array_keys(array_filter(
+			$financialYears,
+			fn(\financialYear\FinancialYear $eFinancialYear, int $sale) => $ccAccrual[$sale]->contains(fn(\financialYear\Accrual $eAccrual) => $eAccrual['financialYear']->is($eFinancialYear)),
+			ARRAY_FILTER_USE_BOTH
+		));
+
+	}
+
+	/**
 	 * L'exercice en trésorerie dont la clôture a constaté ce que le compte d'un client porte encore à
 	 * cette date : le dernier avant elle, quand tous ceux qui le suivent jusqu'à elle sont à
 	 * l'engagement. Vide sinon.
@@ -1164,7 +1223,8 @@ Class FecLib {
 
 	/**
 	 * Un règlement daté dans un exercice donné solde une pièce de tiers, et s'écrit caisse ou banque
-	 * contre tiers plutôt que contre le produit : le document est entré à l'engagement, quelle que soit
+	 * contre tiers plutôt que contre le produit, sauf au livre des recettes, où sa pièce porte la recette sans tiers
+	 * (isReceiptSettlement()) : le document est entré à l'engagement, quelle que soit
 	 * la tenue de l'exercice où l'argent arrive (D19) ; ou l'exercice est à l'engagement et le document
 	 * a été constaté à la clôture du sien (isAccruedAtClosing()). Un document antérieur à tout exercice
 	 * n'a pas de pièce à solder (D18) : son règlement porte le produit avec lui.
@@ -1176,6 +1236,247 @@ Class FecLib {
 		}
 
 		return (self::isAccrual($eFinancialYear) and self::isAccruedAtClosing($eDocument, $cFinancialYear));
+
+	}
+
+	/**
+	 * Un exercice au livre des recettes d'une structure au micro-BA : ses recettes sont les sommes encaissées dans
+	 * l'année (article 64 bis du CGI, I). La micro-entreprise n'en est pas, ses recettes étant les créances acquises
+	 * (BOI-BIC-DECLA-10-10-20 § 10).
+	 */
+	public static function isReceiptYear(\financialYear\FinancialYear $eFinancialYear): bool {
+
+		return (
+			$eFinancialYear->isCashReceipts() and
+			$eFinancialYear['taxSystem'] === \financialYear\FinancialYear::MICRO_BA
+		);
+
+	}
+
+	/**
+	 * Le règlement, daté d'un exercice au livre des recettes, d'un document entré à l'engagement dans un exercice
+	 * précédent : le livre n'a ni banque ni tiers, et la pièce porte la recette ou la charge (generateReceiptLines()) au
+	 * lieu de solder le tiers.
+	 *
+	 * Deux documents gardent la pièce de tiers : celui dont tous les comptes sont rangés dans une activité annexe, déjà
+	 * déclaré l'année de sa facture, et la facture d'acompte d'une vente, dont le livre compte la recette avec la finale
+	 * (isDepositAdvance()), quand cette finale est à venir ou datée du
+	 * livre : sa reprise l'écrira (generateDepositTakeover()). Une finale datée d'avant le livre a écrit la recette de
+	 * l'acompte avec la sienne, à l'engagement, et le règlement de l'acompte l'écrit au livre.
+	 */
+	protected function isReceiptSettlement(\selling\Invoice|\invoicing\Invoicing|\selling\Sale $eDocument, string $date): bool {
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($date, $this->getFinancialYears());
+
+		if(self::isReceiptYear($eFinancialYear) === FALSE) {
+			return FALSE;
+		}
+
+		if(
+			$eDocument instanceof \selling\Sale === FALSE and
+			self::isDepositAdvance($eDocument['profile'], $eDocument instanceof \invoicing\Invoicing and $eDocument->isBuyer(), TRUE)
+		) {
+
+			$eDocument = $this->getDepositFinal($eDocument);
+
+			if(
+				$eDocument->empty() or
+				self::getDocumentDate($eDocument) >= $eFinancialYear['startDate']
+			) {
+				return FALSE;
+			}
+
+		}
+
+		$ancillaryAccounts = $this->getAncillaryAccounts($eDocument);
+
+		if($ancillaryAccounts === []) {
+			return TRUE;
+		}
+
+		return self::getDocumentItems($eDocument)->contains(fn(\selling\Item|\invoicing\Line $eItem) => in_array((string)$eItem->getAccountNumber(), $ancillaryAccounts, TRUE) === FALSE);
+
+	}
+
+	/** Les lignes d'un document qui portent un compte : celles d'une vente, celles des ventes d'une facture, celles qu'une facture électronique comptabilise. */
+	public static function getDocumentItems(\selling\Invoice|\invoicing\Invoicing|\selling\Sale $eDocument): \Collection {
+
+		if($eDocument instanceof \invoicing\Invoicing) {
+			return $eDocument['cLine']->find(fn(\invoicing\Line $eLine) => $eLine->isAccountable());
+		}
+
+		if($eDocument instanceof \selling\Sale or $eDocument->offsetExists('cItem')) {
+			return $eDocument['cItem'];
+		}
+
+		$cItem = new \Collection();
+
+		foreach($eDocument['cSale']->getColumnCollection('cItem') as $cItemSale) {
+			$cItem->mergeCollection($cItemSale);
+		}
+
+		return $cItem;
+
+	}
+
+	/** La finale d'une facture d'acompte, avec ses lignes, vide si l'acompte n'en a pas encore. */
+	private function getDepositFinal(\selling\Invoice|\invoicing\Invoicing $eDeposit): \selling\Invoice|\invoicing\Invoicing {
+
+		if($eDeposit instanceof \invoicing\Invoicing) {
+			return $this->depositFinals[\invoicing\Invoicing::class][$eDeposit['id']] ??= self::getInvoicingFinalByDeposit($eDeposit);
+		}
+
+		if(isset($this->depositFinals[\selling\Invoice::class][$eDeposit['id']]) === FALSE) {
+			$this->loadDepositFinals([$eDeposit['id']]);
+		}
+
+		return $this->depositFinals[\selling\Invoice::class][$eDeposit['id']];
+
+	}
+
+	/**
+	 * Les finales de factures d'acompte, lues en deux requêtes pour tout un lot de règlements : sans quoi chaque
+	 * règlement d'acompte au livre des recettes lirait la sienne (isReceiptSettlement()).
+	 *
+	 * @param int[] $depositIds
+	 */
+	protected function loadDepositFinals(array $depositIds): void {
+
+		$depositIds = array_values(array_diff($depositIds, array_keys($this->depositFinals[\selling\Invoice::class])));
+
+		if($depositIds === []) {
+			return;
+		}
+
+		$cDeposit = \selling\Invoice::model()
+			->select(['id', 'depositOf'])
+			->whereStructure(\structure\Structure::getConnected())
+			->whereId('IN', $depositIds)
+			->getCollection();
+
+		$finalByDeposit = [];
+
+		foreach($cDeposit as $eDeposit) {
+			$finalByDeposit[$eDeposit['id']] = $eDeposit['depositOf']->empty() ? NULL : $eDeposit['depositOf']['id'];
+		}
+
+		$finalIds = array_values(array_unique(array_filter($finalByDeposit, fn(?int $finalId) => $finalId !== NULL)));
+
+		$cInvoiceFinal = ($finalIds === []) ? new \Collection() : \selling\Invoice::model()
+			->select(InvoiceLib::getExportSelect())
+			->whereStructure(\structure\Structure::getConnected())
+			->whereId('IN', $finalIds)
+			->whereStatus('NOT IN', [\selling\Invoice::DRAFT, \selling\Invoice::CANCELED])
+			->getCollection(NULL, NULL, 'id');
+
+		foreach($depositIds as $depositId) {
+			$finalId = $finalByDeposit[$depositId] ?? NULL;
+			$this->depositFinals[\selling\Invoice::class][$depositId] = ($finalId !== NULL and $cInvoiceFinal->offsetExists($finalId)) ? $cInvoiceFinal[$finalId] : new \selling\Invoice();
+		}
+
+	}
+
+	/** Les comptes rangés dans une activité annexe sur l'exercice du document, lus une fois par exercice et par générateur. */
+	private function getAncillaryAccounts(\selling\Invoice|\invoicing\Invoicing|\selling\Sale $eDocument): array {
+
+		if(\account\Account::isAncillaryWritable() === FALSE) {
+			return [];
+		}
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate(self::getDocumentDate($eDocument), $this->getFinancialYears());
+
+		return $this->ancillaryAccounts[$eFinancialYear['id']] ??= array_map(strval(...), array_merge(...array_values(\account\AccountLib::getClassesByIncomeCategory($eFinancialYear))));
+
+	}
+
+	/**
+	 * Les documents qu'un import à l'engagement écrirait encore dans un exercice ouvert qui précède le livre des
+	 * recettes, par classe : ceux de `getForAccrualImport()`, la règle de l'import lui-même. Le règlement d'un document
+	 * de cette liste l'attend (FecPaymentLib::isAccrualPayment()). Un document que l'import n'écrira pas, écarté par la
+	 * structure, d'un exercice clos ou d'aucun exercice, ne fait attendre personne : sans quoi son règlement resterait
+	 * bloqué. L'écran et la synthèse du mois (ResumeLib::filterReceiptReadyPayments()) lisent cette liste.
+	 *
+	 * @return array<class-string, int[]>
+	 */
+	public static function getAccrualImportableIds(\Collection $cFinancialYear): array {
+
+		$ids = [\selling\Sale::class => [], \selling\Invoice::class => [], \invoicing\Invoicing::class => []];
+
+		$receiptStarts = $cFinancialYear->find(fn(\financialYear\FinancialYear $eFinancialYear) => self::isReceiptYear($eFinancialYear))->getColumn('startDate');
+
+		if($receiptStarts === []) {
+			return $ids;
+		}
+
+		$eStructure = \structure\Structure::getConnected();
+
+		foreach($cFinancialYear as $eFinancialYear) {
+
+			if(
+				self::isAccrual($eFinancialYear) === FALSE or
+				$eFinancialYear->acceptAdd() === FALSE or
+				$eFinancialYear['endDate'] >= max($receiptStarts)
+			) {
+				continue;
+			}
+
+			[$from, $to] = [$eFinancialYear['startDate'], $eFinancialYear['endDate']];
+
+			$ids[\selling\Sale::class] = array_merge($ids[\selling\Sale::class], SaleLib::getForAccrualImport($eStructure, $from, $to, ['id'])->getIds());
+			$ids[\selling\Invoice::class] = array_merge($ids[\selling\Invoice::class], InvoiceLib::getForAccrualImport($eStructure, $from, $to, ['id'])->getIds());
+
+			foreach([\invoicing\Invoicing::OUT, \invoicing\Invoicing::IN] as $direction) {
+				$ids[\invoicing\Invoicing::class] = array_merge($ids[\invoicing\Invoicing::class], InvoicingLib::getForAccrualImport($eStructure, $from, $to, $direction, ['id', 'date', 'accountingHash'])->getIds());
+			}
+
+		}
+
+		return $ids;
+
+	}
+
+	/**
+	 * Pose sur chaque document s'il est dans getAccrualImportableIds() (`accrualImportable`), que
+	 * FecPaymentLib::isAccrualPayment() lit au livre des recettes : une lecture pour tout le lot, avant la boucle qui
+	 * juge les règlements, comme fillDelivery(). La liste se lit seulement si un document sans empreinte la demande, et
+	 * `$ids` la garde d'un appel à l'autre d'un même générateur.
+	 */
+	public static function fillAccrualImportable(\Collection $cDocument, \Collection $cFinancialYear, ?array &$ids = NULL): void {
+
+		foreach($cDocument as $eDocument) {
+
+			$eFinancialYearDocument = \financialYear\FinancialYearLib::getFinancialYearForDate(self::getDocumentDate($eDocument), $cFinancialYear);
+
+			// Seul le document sans empreinte d'un exercice à l'engagement ouvert peut être dans la liste, qui ne se lit que pour lui
+			if(
+				$eDocument['accountingHash'] !== NULL or
+				self::isAccrual($eFinancialYearDocument) === FALSE or
+				$eFinancialYearDocument->acceptAdd() === FALSE
+			) {
+				$eDocument['accrualImportable'] = FALSE;
+				continue;
+			}
+
+			$ids ??= self::getAccrualImportableIds($cFinancialYear);
+
+			$eDocument['accrualImportable'] = in_array($eDocument['id'], $ids[$eDocument::class], TRUE);
+
+		}
+
+	}
+
+	/** fillAccrualImportable() sur les documents de tiers des règlements donnés : un règlement de cagnotte n'en a pas. */
+	public static function fillAccrualImportableByPayments(\Collection $cPayment, \Collection $cFinancialYear): void {
+
+		$cDocument = new \Collection();
+
+		foreach($cPayment as $ePayment) {
+			if($ePayment['source'] !== \payment\Payment::WALLET) {
+				$cDocument[] = $ePayment->getElement();
+			}
+		}
+
+		self::fillAccrualImportable($cDocument, $cFinancialYear);
 
 	}
 
@@ -1218,9 +1519,22 @@ Class FecLib {
 
 	}
 
+	/**
+	 * La date de la pièce. Un avoir livré avant sa vente prend celle de la vente (`SaleLib::getCreditNoteDates()`), sauf à
+	 * l'export, qui lui pose la sienne (`SaleLib::getForAccounting()`). Une facture électronique sans son contenu n'a pas la
+	 * sienne, et prend celle de sa facture de vente.
+	 */
 	public static function getDocumentDate(\selling\Invoice|\invoicing\Invoicing|\selling\Sale $eDocument): string {
 
-		return ($eDocument instanceof \selling\Sale) ? $eDocument['deliveredAt'] : $eDocument['date'];
+		if($eDocument instanceof \invoicing\Invoicing and $eDocument['date'] === NULL) {
+			return $eDocument['invoice']['date'];
+		}
+
+		if($eDocument instanceof \selling\Sale === FALSE) {
+			return $eDocument['date'];
+		}
+
+		return $eDocument['documentDate'] ?? SaleLib::getCreditNoteDates(\structure\Structure::getConnected())[$eDocument['id']] ?? $eDocument['deliveredAt'];
 
 	}
 
@@ -1366,19 +1680,21 @@ Class FecLib {
 	 * toutes les deux, avec l'exercice de la facture, pour décider de la même façon.
 	 *
 	 * La TVA d'une facture d'acompte attend son paiement, quels que soient la nature annoncée et le code : pour un bien,
-	 * la taxe d'un acompte est exigible à son encaissement, à concurrence du montant encaissé (CGI, art. 269, 2, a), et
-	 * pour une prestation aussi, sauf option du fournisseur pour les débits (CGI, art. 269, 2, c). Le droit à déduction
-	 * naît à cette exigibilité (CGI, art. 271, I, 2). Sous l'option pour les débits, la taxe d'un acompte de prestation
-	 * est exigible dès le débit : OTF attend tout de même son paiement, ce qui retarde la déduction sans jamais l'avancer.
+	 * la taxe d'un acompte est exigible à son encaissement, à concurrence du montant encaissé (CGI, art. 269, 2, a ;
+	 * repris au 1er janvier 2027 par CIBS, art. L214-2), et pour une prestation aussi, sauf option du fournisseur pour les
+	 * débits (CGI, art. 269, 2, c ; repris au 1er janvier 2027 par CIBS, art. L214-6, et CIBS, art. L214-9). Le droit à
+	 * déduction naît à cette exigibilité (CGI, art. 271, I, 2 ; repris au 1er janvier 2027 par CIBS, art. L222-2). Sous
+	 * l'option pour les débits, la taxe d'un acompte de prestation est exigible dès le débit : OTF attend tout de même son
+	 * paiement, ce qui retarde la déduction sans jamais l'avancer.
 	 * Chaque règlement de l'acompte en bascule sa part au 44566. Ce qui attend encore quand la finale arrive suit la
 	 * nature de la finale (getPurchaseDepositVatLeft()) : une prestation attend le règlement de la finale, un bien passe
 	 * au 44566 à la date de la finale.
 	 *
 	 * Point qu'aucun texte ne tranche, par ses deux bouts. Pour un bien, la taxe restée en attente est exigible chez
-	 * le fournisseur à la livraison (CGI, art. 269, 2, a), qu'OTF ne connaît pas : la finale, qui doit suivre la
-	 * livraison (CGI, art. 289, I, 3), en tient lieu, et le reliquat passe au 44566 à sa date. Une commande de biens
-	 * livrée sans finale garde donc sa taxe au 44589, alors qu'elle est exigible depuis la livraison, jusqu'à la date
-	 * de la finale.
+	 * le fournisseur à la livraison (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2), qu'OTF ne
+	 * connaît pas : la finale, qui doit suivre la livraison (CGI, art. 289, I, 3 ; maintenu en 2027, à côté de
+	 * CIBS, art. L216-34), en tient lieu, et le reliquat passe au 44566 à sa date. Une commande de biens livrée sans
+	 * finale garde donc sa taxe au 44589, alors qu'elle est exigible depuis la livraison, jusqu'à la date de la finale.
 	 */
 	public static function getPurchaseVatPending(\invoicing\Invoicing $eInvoicing, \financialYear\FinancialYear $eFinancialYear): array {
 
@@ -1504,7 +1820,7 @@ Class FecLib {
 	 * règlement n'entre que rapproché, à la date du mouvement). Ce que le cahier de caisse porte n'a pas
 	 * de pièce ici, et le filtre par mode s'applique comme sur les règlements des autres régimes. Chaque
 	 * règlement reçoit son document : Payment::getAccountingGap() le lit pour juger l'écart (D9).
-	 * Comme à l'import (ResumeLib::getMonthPayments()), un règlement sort le mois de sa date, ou avec
+	 * Comme à l'import (ResumeLib::getMonthPayments()), un règlement sort le mois de sa pièce, ou avec
 	 * son document s'il le précède : ceux d'après la période cherchée attendent la leur
 	 * (generatePaymentsOfEarlierDocuments()). Avec un mode choisi, la pièce du document sort de
 	 * l'export : ce sont alors les règlements qui portent le montant de l'écran.
@@ -1535,6 +1851,8 @@ Class FecLib {
 
 		$items = [];
 
+		self::fillAccrualImportable(new \Collection([$eDocument]), $this->getFinancialYears(), $this->accrualImportableIds);
+
 		// Un acompte au journal a sa pièce, que celle du document reprend (generateAdvanceTakeover())
 		$advanceHashes = self::isDepositDocument($eDocument) ? [] : self::getAdvanceHashes(array_values(array_filter($cPayment->getColumn('accountingHash'))));
 
@@ -1549,7 +1867,8 @@ Class FecLib {
 				$ePayment['cash']->notEmpty() or
 				in_array($ePayment['id'], $this->paymentsExcluded, TRUE) or
 				($eMethod->notEmpty() and $ePayment['method']->notEmpty() and $ePayment['method']->is($eMethod) === FALSE) or
-				$this->isAfterPeriod($ePayment)
+				$this->isAfterPeriod($ePayment) or
+				$this->isBeforePeriod($ePayment, $documentDate)
 			) {
 				continue;
 			}
@@ -1583,12 +1902,14 @@ Class FecLib {
 
 			if($itemsPayment !== []) {
 
+				$isReceipt = $this->isReceiptSettlement($eDocument, self::resolvePaymentDate($ePayment));
+
 				$this->appendCommissionLines(
 					items       : $itemsPayment,
 					ePayment    : $ePayment,
-					isCashReceipts: FALSE,
+					isCashReceipts: $isReceipt,
 					date        : self::resolvePaymentDate($ePayment),
-					eJournalCode: \journal\JournalCodeLib::getBank(),
+					eJournalCode: $isReceipt ? $eJournalCode : \journal\JournalCodeLib::getBank(),
 					description : $description,
 					document    : $document,
 					documentDate: $documentDate,
@@ -1625,6 +1946,12 @@ Class FecLib {
 	 * Un règlement rapproché entre au journal de banque, qui restitue les contreparties du 512 : les
 	 * journaux de vente et d'achat ne portent que les factures. Le journal reçu ne sert qu'au règlement
 	 * sans mouvement bancaire.
+	 *
+	 * Au livre des recettes, la pièce porte la recette ou la charge au lieu du tiers, au journal reçu
+	 * (isReceiptSettlement()).
+	 *
+	 * `$isVatOnly` ne garde que la TVA qui quitte l'attente : une autre écriture a passé la banque contre le tiers
+	 * (FecPaymentLib::isVatOnly()).
 	 */
 	protected function generateAccrualPaymentData(
 		\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eDocument,
@@ -1650,6 +1977,7 @@ Class FecLib {
 		bool $isSummed = FALSE,
 		?string $vatAccruedAccount = NULL,
 		float $vatDeposit = 0.0, // La TVA que les acomptes ont écrite sans avance (getInvoicingDepositVat()), qui accompagne $itemsDeposit
+		bool $isVatOnly = FALSE,
 	): array {
 
 		$isPurchaseDirection = ($isPurchase !== $isReversed);
@@ -1657,6 +1985,11 @@ Class FecLib {
 		$paymentName = self::getPaymentName($ePayment, new \payment\Wallet());
 		$number = 0;
 		$items = [];
+
+		// L'écriture d'une année tenue au livre des recettes porte déjà la recette, avec sa taxe
+		if($isVatOnly and $this->isReceiptSettlement($eDocument, $date)) {
+			return [];
+		}
 
 		$gap = $ePayment->getAccountingGap();
 		$gapOnCashflow = $ePayment->isAccountingGapOnCashflow();
@@ -1674,6 +2007,10 @@ Class FecLib {
 
 		$assetSettled = ($counterpartAsset !== NULL) ? $this->getAssetSettled($eDocument, $itemsDeposit, $vatDeposit, $ratios, $ePayment) : 0.0;
 
+		if($isVatOnly) {
+			$ePayment['vatWaitingByPayment'] = self::getVatWaitingByPayment($ratios, $vatPendingAccount, $vatPendingServicePlan, $vatAccruedAccount);
+		}
+
 		$ratios->filter($ePayment, new \payment\Method());
 
 		$splitByPayment = [];
@@ -1684,7 +2021,91 @@ Class FecLib {
 			}
 		}
 
-		$bank = $this->getPaymentCounterpart($ePayment, new \account\Account());
+		$bank = $this->getPaymentCounterpart($ePayment, $ratios, new \account\Account());
+
+		if($this->isReceiptSettlement($eDocument, $date)) {
+
+			$items = $this->generateReceiptLines(
+				eDocument            : $eDocument,
+				ePayment             : $ePayment,
+				splitByRate          : array_map(fn(array $ratioByPayment) => $ratioByPayment['splitByAccounts'], $splitByPayment),
+				eAccountMoney        : $bank['eAccount'],
+				eAccountThird        : $this->getThirdAccount($counterpart, $counterpartAccountLabel),
+				type                 : $isPurchaseDirection ? \journal\Operation::DEBIT : \journal\Operation::CREDIT,
+				vatAccount           : $vatAccount,
+				vatPendingAccount    : $vatPendingAccount,
+				vatPendingServicePlan: $vatPendingServicePlan,
+				isPurchase           : $isPurchase,
+				date                 : $date,
+				eJournalCode         : $eJournalCode,
+				description          : $description,
+				document             : $document,
+				documentDate         : $documentDate,
+				paymentName          : $paymentName,
+				compAuxLib           : $compAuxLib,
+				origin               : $origin,
+				elementId            : $ePayment['id'],
+				nextNumber           : $nextNumber,
+			);
+
+			if($gap !== 0.0) {
+
+				// Les lignes du livre sont numérotées une à une, et l'écart suit la dernière
+				$number = max(array_map(fn(array $item) => (int)$item[self::FEC_COLUMN_NUMBER], $items) ?: [0]);
+
+				// Le livre n'a pas de banque : l'écart s'y écrit seul, même quand il tient au mouvement
+				foreach($this->generateGapLines(
+					ePayment     : $ePayment,
+					gap          : $gap,
+					gapOnCashflow: FALSE,
+					date         : $date,
+					eJournalCode : $eJournalCode,
+					description  : $description,
+					document     : $document,
+					documentDate : $documentDate,
+					paymentDate  : $date,
+					paymentName  : $paymentName,
+					compAuxLib   : $compAuxLib,
+					origin       : $origin,
+				) as $gapLine) {
+					$gapLine[self::FEC_COLUMN_NUMBER] = $this->forImport ? ++$number : $nextNumber;
+					self::mergeFecLineIntoItemData($items, $gapLine);
+				}
+
+			}
+
+			// Un écart soldé a déjà logé le trop-perçu. Sinon le livre le loge comme celui d'un document de l'année, et un
+			// pourboire rejoint le compte de la vente
+			if($isGapSettled === FALSE and $ratios->getOverpayment() !== []) {
+
+				$this->mergeOverpaymentLines(
+					items              : $items,
+					ratios             : new RatioTransactionLib(
+						$eDocument,
+						$this->cAccount,
+						TRUE,
+						cPayment: $cPayment,
+						itemsDeposit: $itemsDeposit,
+						vatDeposit: $vatDeposit,
+					)->filter($ePayment, new \payment\Method()),
+					eElement           : $eDocument,
+					isPurchaseDirection: $isPurchaseDirection,
+					date               : $date,
+					eJournalCode       : $eJournalCode,
+					description        : $description,
+					document           : $document,
+					documentDate       : $documentDate,
+					paymentDate        : $date,
+					compAuxLib         : $compAuxLib,
+					origin             : $origin,
+					elementId          : $ePayment['id'],
+				);
+
+			}
+
+			return $items;
+
+		}
 
 		if($ePayment['cashflow']->notEmpty()) {
 			$eJournalCode = \journal\JournalCodeLib::getBank();
@@ -1791,6 +2212,11 @@ Class FecLib {
 				self::mergeFecLineIntoItemData($items, $gapLine);
 			}
 
+		}
+
+		if($isVatOnly) {
+			$items = [];
+			$number = 0;
 		}
 
 		if($isPurchase and $eDocument instanceof \invoicing\Invoicing) {
@@ -1909,6 +2335,164 @@ Class FecLib {
 
 			}
 
+		}
+
+		return $items;
+
+	}
+
+	/**
+	 * La TVA que chaque règlement du document sort de l'attente, que CashflowEntryLib compare à celle que la structure a passée.
+	 * Chacune est arrondie au centime : l'erreur d'un petit règlement grossirait jusqu'à un grand au prorata de leurs montants.
+	 *
+	 * @return array<int, float>
+	 */
+	private static function getVatWaitingByPayment(RatioTransactionLib $ratios, ?string $vatPendingAccount, ?string $vatPendingServicePlan, ?string $vatAccruedAccount): array {
+
+		$vatByPayment = [];
+
+		foreach($ratios->getByVat() as $ratio) {
+			foreach($ratio['splitByPayments'] as $paymentId => $ratioByPayment) {
+				foreach($ratioByPayment['splitByAccounts'] ?? [] as $splitByAccount) {
+
+					if(self::getVatWaitingAccount($vatPendingAccount, $vatPendingServicePlan, $vatAccruedAccount, (string)$splitByAccount['account']) !== NULL) {
+						$vatByPayment[$paymentId] = round(($vatByPayment[$paymentId] ?? 0.0) + $splitByAccount['vat'], 2);
+					}
+
+				}
+			}
+		}
+
+		return $vatByPayment;
+
+	}
+
+	/**
+	 * Les lignes d'un règlement au livre des recettes, pour un document entré à l'engagement (isReceiptSettlement()) :
+	 * le 70 d'une vente ou le 60 d'un achat au hors taxes réglé, sans banque ni tiers, comme un document de l'année.
+	 *
+	 * Seule la taxe qui attendait ce règlement au 44588 ou au 44589 passe au compte de taxe, rattachée à sa ligne. La
+	 * taxe déjà exigible avant lui a été déclarée (article 269 du CGI, 2 ; repris au 1er janvier 2027 par
+	 * CIBS, art. L214-2, et CIBS, art. L214-6) et ne l'est pas de nouveau, sa base non plus : la ligne porte la règle hors
+	 * champ et aucun taux, et reste une recette de l'année.
+	 *
+	 * Ce qui revient à un compte d'activité annexe garde la pièce de tiers, la banque ou la caisse contre le client : le
+	 * document l'a déjà fait compter à sa date.
+	 *
+	 * Les montants arrivent dans le sens de `$type`, le côté du produit ou de la charge : un montant négatif passe de
+	 * l'autre.
+	 *
+	 * @param array<string|int, array> $splitByRate La ventilation du règlement par compte, pour chaque taux
+	 */
+	protected function generateReceiptLines(
+		\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eDocument,
+		\payment\Payment $ePayment,
+		array $splitByRate,
+		\account\Account|\company\GenericAccount $eAccountMoney,
+		\account\Account|\company\GenericAccount $eAccountThird,
+		string $type,
+		string $vatAccount,
+		?string $vatPendingAccount,
+		?string $vatPendingServicePlan,
+		bool $isPurchase,
+		string $date,
+		\journal\JournalCode $eJournalCode,
+		string $description,
+		string $document,
+		string $documentDate,
+		string $paymentName,
+		string $compAuxLib,
+		string $origin,
+		int $elementId,
+		?int $nextNumber,
+	): array {
+
+		$items = [];
+		$number = 0;
+
+		$add = function(\account\Account|\company\GenericAccount $eAccount, float $amount, string $type, float $vatRate, ?string $vatRule = NULL, ?int $numberLinked = NULL, bool $isSummed = TRUE) use(&$items, &$number, $date, $eJournalCode, $description, $document, $documentDate, $paymentName, $compAuxLib, $origin, $elementId, $nextNumber): int|string|null {
+
+			$fecLine = self::getFecLine(
+				eAccount    : $eAccount,
+				date        : $date,
+				eCode       : $eJournalCode,
+				ecritureLib : $description,
+				document    : $document,
+				documentDate: $documentDate,
+				paymentDate : $date,
+				amount      : $amount,
+				type        : ($amount < 0.0) ? self::getOppositeType($type) : $type,
+				payment     : $paymentName,
+				compAuxNum  : '',
+				compAuxLib  : $compAuxLib,
+				number      : $this->forImport ? ++$number : $nextNumber,
+				isSummed    : $isSummed,
+				origin      : $origin,
+				sortDate    : $date,
+				elementId   : $elementId,
+				vatRate     : $vatRate,
+				vatRule     : $vatRule,
+			);
+
+			if($this->forImport and $numberLinked !== NULL) {
+				$fecLine[self::FEC_COLUMN_NUMBER] .= '-'.$numberLinked;
+				$fecLine[self::FEC_COLUMN_OPERATION_NATURE] .= $numberLinked;
+			}
+
+			return self::mergeFecLineIntoItemData($items, $fecLine);
+
+		};
+
+		$eAccountReceipt = $this->cAccount[(string)($isPurchase ? \account\AccountSetting::CHARGE_BUY_ACCOUNT_CLASS : \account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS)] ?? new \account\Account();
+		$ancillaryAccounts = $this->getAncillaryAccounts($eDocument);
+
+		// Le reliquat de taxe des acomptes d'achat resté au 44589 sort avec ce règlement, et peut remplacer sa propre bascule
+		[$depositShares, $isDepositOverridden] = ($isPurchase and $eDocument instanceof \invoicing\Invoicing) ? $this->getPurchaseDepositVatOfPayment($eDocument, $ePayment) : [[], FALSE];
+
+		foreach($splitByRate as $vatRate => $splitByAccounts) {
+
+			foreach($splitByAccounts as $splitByAccount) {
+
+				['amountExcludingVat' => $amountExcludingVat, 'vat' => $vat] = $splitByAccount;
+				$account = (string)$splitByAccount['account'];
+
+				$isWaiting = (
+					round($vat, 2) !== 0.0 and
+					$isDepositOverridden === FALSE and
+					self::isVatPendingOnAccount($vatPendingAccount, $vatPendingServicePlan, $account)
+				);
+
+				$eAccountVat = $this->getVatAccount($account, $this->cAccount[$account] ?? new \account\Account(), $vatAccount, NULL, NULL);
+
+				if(in_array($account, $ancillaryAccounts, TRUE)) {
+
+					$amountIncludingVat = round($amountExcludingVat + $vat, 2);
+
+					$add($eAccountMoney, $amountIncludingVat, self::getOppositeType($type), 0.0, isSummed: FALSE);
+					$add($eAccountThird, $amountIncludingVat, $type, 0.0);
+
+					if($isWaiting) {
+						$add($this->cAccount[$vatPendingAccount], $vat, self::getOppositeType($type), (float)$vatRate, isSummed: FALSE);
+						$add($eAccountVat, $vat, $type, (float)$vatRate, isSummed: FALSE);
+					}
+
+					continue;
+
+				}
+
+				if($isWaiting) {
+					$numberReceipt = $add($eAccountReceipt, $amountExcludingVat, $type, (float)$vatRate);
+					$add($eAccountVat, $vat, $type, (float)$vatRate, numberLinked: $numberReceipt);
+				} else if(round($amountExcludingVat, 2) !== 0.0) {
+					$add($eAccountReceipt, $amountExcludingVat, $type, 0.0, \journal\Operation::VAT_HC);
+				}
+
+			}
+
+		}
+
+		foreach($depositShares as ['vatRate' => $vatRate, 'account' => $account, 'vat' => $vat]) {
+			$add($this->getVatAccount($account, $this->cAccount[$account] ?? new \account\Account(), $vatAccount, NULL, NULL), $vat, $type, (float)$vatRate);
 		}
 
 		return $items;
@@ -2387,17 +2971,28 @@ Class FecLib {
 
 	}
 
-	private function getPaymentCounterpart(\payment\Payment $ePayment, \account\Account|\company\GenericAccount $eAccountWaiting): array {
+	/** La contrepartie d'un règlement, au signe où `$ratios` l'a ventilé : elle équilibre les comptes de la pièce. */
+	private function getPaymentCounterpart(\payment\Payment $ePayment, RatioLib $ratios, \account\Account|\company\GenericAccount $eAccountWaiting): array {
+
+		$amount = $ratios->getPaymentSign($ePayment) * (float)$ePayment['amountIncludingVat'];
+		['eAccount' => $eAccount, 'description' => $description] = $this->getPaymentAccount($ePayment, $eAccountWaiting);
+
+		return self::makeCounterpart($eAccount, $ePayment, new \payment\Wallet(), $amount, $description);
+
+	}
+
+	/** Le compte qui reçoit un règlement, et le libellé du mouvement rapproché. Le montant et le sens sont à l'appelant. */
+	private function getPaymentAccount(\payment\Payment $ePayment, \account\Account|\company\GenericAccount $eAccountWaiting): array {
 
 		if($ePayment['cashflow']->notEmpty()) {
 
 			$accountNumber = $ePayment['cashflow']['account']['accountNumber'];
 
 			if($accountNumber === NULL) {
-				return self::makeCounterpart(new \account\Account(), $ePayment, new \payment\Wallet(), $ePayment['amountIncludingVat']);
+				return ['eAccount' => new \account\Account(), 'description' => NULL];
 			}
 
-			return self::makeCounterpart($this->cAccount[$accountNumber] ?? new \account\Account(), $ePayment, new \payment\Wallet(), $ePayment['amountIncludingVat'], $ePayment['cashflow']['memo'] ?? NULL);
+			return ['eAccount' => $this->cAccount[$accountNumber] ?? new \account\Account(), 'description' => $ePayment['cashflow']['memo'] ?? NULL];
 
 		}
 
@@ -2416,7 +3011,7 @@ Class FecLib {
 			$eAccount = $eAccountWaiting;
 		}
 
-		return self::makeCounterpart($eAccount, $ePayment, new \payment\Wallet(), $ePayment['amountIncludingVat']);
+		return ['eAccount' => $eAccount, 'description' => NULL];
 
 	}
 
@@ -2543,7 +3138,8 @@ Class FecLib {
 		$documents = [];
 		$counts = ['cash' => 0, 'sale' => 0, 'invoice' => 0, 'invoicing' => 0, 'wallet' => 0];
 		$cWallet = new \Collection();
-		$cCashMissingAccount = new \Collection();
+		$cCashExcluded = new \Collection();
+		$cPaymentExcluded = new \Collection();
 
 		$counterpart = $search->get('counterpart');
 		$eMethod = self::isMarket($search->get('method')) ? new \payment\Method() : $search->get('method');
@@ -2564,12 +3160,17 @@ Class FecLib {
 				$operations = array_merge($operations, $fecCash);
 				$counts['cash'] += $n;
 
-				// Une ligne sans compte ne sort pas du fichier : l'écran le dit, comme l'onglet d'import
-				// (`ImportLib::IGNORED_MISSING_CASH_ACCOUNT`)
-				foreach($fecCashLib->getMissingByCash() as $id => $missing) {
-					if(in_array(self::MISSING_CASH_ACCOUNT, $missing['reasons'], TRUE)) {
-						$cCashMissingAccount[$id] = $cCashMonth[$id];
-					}
+				// Une ligne qu'une cause retire du fichier ne s'y trouve pas : l'écran le dit, avec la raison de l'onglet
+				// d'import (`ImportLib::applyIgnoredReasons()`)
+				foreach($fecCashLib->getExcludedByCash() as $id => $missing) {
+
+					$eCash = $cCashMonth[$id];
+					$eCash['missing'] = $missing;
+					$eCash['operations'] = [];
+					ImportLib::applyIgnoredReasons(new \Collection([$eCash]));
+
+					$cCashExcluded[$id] = $eCash;
+
 				}
 
 			}
@@ -2577,10 +3178,24 @@ Class FecLib {
 			// Ventes non facturées
 			if($sources['sale']) {
 
-				[$fecSale, $n] = new FecSaleLib($cAccount, eStructure: $eStructure, search: $searchMonth, nextNumber: $number)->generate($counterpart, $eMethod, settleOverpayment: TRUE);
+				$fecSaleLib = new FecSaleLib($cAccount, eStructure: $eStructure, search: $searchMonth, nextNumber: $number);
+				[$fecSale, $n] = $fecSaleLib->generate($counterpart, $eMethod, settleOverpayment: TRUE);
 
 				$operations = array_merge($operations, $fecSale);
 				$counts['sale'] += $n;
+
+				// Le règlement d'une vente en autoconsommation sans contrepartie ou d'une vente à 0 €, comme une ligne de caisse écartée
+				foreach($fecSaleLib->getExcludedByPayment() as $id => ['ePayment' => $ePayment, 'eSale' => $eSale, 'missing' => $missing]) {
+
+					$ePayment = clone $ePayment;
+					$ePayment['sale'] = $eSale;
+					$ePayment['missing'] = ['reasons' => [$missing], 'cItem' => new \Collection()];
+					$ePayment['operations'] = [];
+					ImportLib::applyIgnoredReasons(new \Collection([$ePayment]));
+
+					$cPaymentExcluded[$id] = $ePayment;
+
+				}
 
 			}
 
@@ -2637,14 +3252,15 @@ Class FecLib {
 			'operations' => $operations,
 			'counts' => $counts,
 			'cWallet' => $cWallet,
-			'cCashMissingAccount' => $cCashMissingAccount,
+			'cCashExcluded' => $cCashExcluded,
+			'cPaymentExcluded' => $cPaymentExcluded,
 			'documents' => array_unique($documents),
 		];
 
 	}
 
 	/**
-	 * À l'engagement, l'export écrit un règlement à sa date, comme l'import, et non avec son document :
+	 * À l'engagement, l'export écrit un règlement à la date de sa pièce, comme l'import, et non avec son document :
 	 * le règlement d'octobre d'une facture de septembre sort en octobre, celui d'une facture de
 	 * l'exercice précédent sort dans celui-ci. Seules les pièces de règlement sortent ici, la pièce du
 	 * document appartenant à la période de sa date. Un document postérieur à la période emporte ses
@@ -2688,7 +3304,7 @@ Class FecLib {
 		if($sources['invoicing'] and $ids[\payment\Payment::INVOICING] !== []) {
 
 			$searchDocument->set('ids', $ids[\payment\Payment::INVOICING]);
-			$cInvoicing = InvoicingLib::getForExport($searchDocument)->find(fn($eInvoicing) => $eInvoicing['date'] < $from);
+			$cInvoicing = InvoicingLib::getForExport($searchDocument)->find(fn($eInvoicing) => $eInvoicing['date'] !== NULL and $eInvoicing['date'] < $from);
 
 			if($cInvoicing->notEmpty()) {
 				$generated['invoicing'] = new FecInvoicingLib($cAccount, search: $search, cInvoicing: $cInvoicing, nextNumber: $number)->generate(eMethod: $eMethod, paymentsOnly: TRUE);
@@ -2726,6 +3342,7 @@ Class FecLib {
 		unset($fecLine[self::EXTRA_FEC_COLUMN_SORT_DATE]);
 		unset($fecLine[self::EXTRA_FEC_COLUMN_ELEMENT_ID]);
 		unset($fecLine[self::EXTRA_FEC_COLUMN_VAT_RATE]);
+		unset($fecLine[self::EXTRA_FEC_COLUMN_VAT_RULE]);
 
 		return $fecLine;
 
@@ -2902,7 +3519,7 @@ Class FecLib {
 						continue;
 					}
 
-					$lines[$ePayment['id']][$property] ??= ['left' => (float)$vatDeducted[$ePayment['id']][$property], 'vat' => 0.0, 'count' => 0];
+					$lines[$ePayment['id']][$property] ??= ['left' => 0.0, 'vat' => 0.0, 'count' => 0];
 					$lines[$ePayment['id']][$property]['vat'] += $splitByAccount['vat'];
 					$lines[$ePayment['id']][$property]['count']++;
 
@@ -2917,10 +3534,14 @@ Class FecLib {
 			// Le sens de la pièce, qui oriente chaque ligne comme la part déduite (takeVatDeductedShare())
 			$sign = (array_sum(array_column($linesPayment, 'vat')) < 0.0) ? -1 : 1;
 
-			$balanced = self::balanceVatDeducted(array_map(fn(array $line) => $line['left'], $linesPayment), array_map(fn(array $line) => $sign * $line['vat'], $linesPayment));
+			// Les deux parts, même celle d'un compte sans ligne : les lignes ont pu toutes passer à l'autre depuis la trace
+			$balanced = self::balanceVatDeducted(
+				['vat' => (float)$vatDeducted[$paymentId]['vat'], 'vatAsset' => (float)$vatDeducted[$paymentId]['vatAsset']],
+				array_map(fn(array $line) => $sign * $line['vat'], $linesPayment)
+			);
 
-			foreach($balanced as $property => $left) {
-				$lines[$paymentId][$property]['left'] = $left;
+			foreach(array_keys($linesPayment) as $property) {
+				$lines[$paymentId][$property]['left'] = $balanced[$property];
 				$lines[$paymentId][$property]['sign'] = $sign;
 			}
 
@@ -3096,7 +3717,7 @@ Class FecLib {
 		\account\Account|\company\GenericAccount $eAccount, string $date, \journal\JournalCode $eCode, string $ecritureLib,
 		string $document, string $documentDate, ?string $paymentDate, float $amount, string $type, string $payment, string $compAuxNum, string $compAuxLib,
 		?int $number = NULL, ?string $for = NULL, bool $isSummed = TRUE, string $origin = '', string $sortDate = '', ?int $elementId = NULL,
-		?float $vatRate = NULL,
+		?float $vatRate = NULL, ?string $vatRule = NULL,
 	): array {
 
 		// Une classe du plan a 8 caractères au plus (Account::class.size), et la contrepartie suivie du
@@ -3140,6 +3761,7 @@ Class FecLib {
 			$sortDate,
 			$elementId,
 			$vatRate,
+			$vatRule,
 		];
 	}
 
@@ -3165,6 +3787,7 @@ Class FecLib {
 				$item[self::FEC_COLUMN_PAYMENT_METHOD] === $fecLine[self::FEC_COLUMN_PAYMENT_METHOD] and
 				$item[self::FEC_COLUMN_OPERATION_NATURE] === $fecLine[self::FEC_COLUMN_OPERATION_NATURE] and
 				$item[self::EXTRA_FEC_COLUMN_VAT_RATE] === $fecLine[self::EXTRA_FEC_COLUMN_VAT_RATE] and
+				$item[self::EXTRA_FEC_COLUMN_VAT_RULE] === $fecLine[self::EXTRA_FEC_COLUMN_VAT_RULE] and
 				($isAsset === FALSE or $item[self::FEC_COLUMN_DESCRIPTION] === $fecLine[self::FEC_COLUMN_DESCRIPTION])
 			) {
 				$item[self::FEC_COLUMN_DEBIT] = round($item[self::FEC_COLUMN_DEBIT] + $fecLine[self::FEC_COLUMN_DEBIT], 2);
@@ -3187,9 +3810,11 @@ Class FecLib {
 
 					}
 
-					$item[self::FEC_COLUMN_DEVISE_AMOUNT] = (($item[self::FEC_COLUMN_DEVISE_AMOUNT] < 0) ? -1 : 1) * max($item[self::FEC_COLUMN_DEBIT], $item[self::FEC_COLUMN_CREDIT]);
-
 				}
+
+				// Deux lignes de même sens dont une seule est au signe d'un avoir ou d'un remboursement : la somme de leurs
+				// montants n'est pas celui de la ligne
+				$item[self::FEC_COLUMN_DEVISE_AMOUNT] = (($item[self::FEC_COLUMN_DEVISE_AMOUNT] < 0) ? -1 : 1) * max($item[self::FEC_COLUMN_DEBIT], $item[self::FEC_COLUMN_CREDIT]);
 
 				return $item[self::FEC_COLUMN_NUMBER];
 
@@ -3243,25 +3868,51 @@ Class FecLib {
 
 	/**
 	 * La reprise des acomptes d'une finale s'écrit une fois, quel que soit le nombre de ses règlements, et
-	 * avec l'un d'eux : celui que l'import a déjà comptabilisé, à défaut le premier rapproché ou mis au
-	 * cahier, à défaut le premier réglé. Le choix ne bouge plus dès qu'un règlement est importé, et un
-	 * règlement que rien ne rapproche ne la retient pas.
+	 * avec l'un d'eux : celui dont la pièce l'a déjà écrite (getTakeoverWriters()), à défaut le premier qui
+	 * n'est pas encore importé, rapproché ou mis au cahier avant les autres, puis réglé le premier. Un
+	 * règlement importé sans l'avoir écrite ne la porte plus : passé de la vente à la finale avec son
+	 * empreinte (`\payment\PaymentTransactionLib::associateFinalInvoice()`), il ne repasse jamais à l'import.
+	 * Quand tous les règlements payés sont importés sans qu'aucun l'ait écrite, aucun ne la porte : la pièce
+	 * propre de la finale l'écrit (FecTakeoverLib). Un règlement que rien ne rapproche ne la retient pas.
+	 *
+	 * Un règlement d'un exercice suivant ne la porte pas tant que celui de la finale est ouvert : la reprise y entre sous sa
+	 * pièce propre, avec le produit de la vente (FecTakeoverLib::isAfterFinancialYear()).
 	 *
 	 * @param \Collection $cPayment Les règlements de la finale
+	 * @param $forImport FALSE à l'export, dont le fichier ne porte la reprise d'une finale encore due qu'avec son premier règlement
 	 */
-	protected static function isDepositTakeoverPayment(\payment\Payment $ePayment, \Collection $cPayment): bool {
+	protected static function isDepositTakeoverPayment(\payment\Payment $ePayment, \Collection $cPayment, \selling\Invoice|\invoicing\Invoicing $eDocumentFinal, bool $forImport): bool {
+
+		$cPaymentPaid = $cPayment->find(fn(\payment\Payment $ePaymentFinal) => $ePaymentFinal['status'] === \payment\Payment::PAID);
+
+		if($cPaymentPaid->empty()) {
+			return TRUE;
+		}
+
+		// La pièce propre de la finale a déjà écrit la reprise : aucun règlement ne la porte plus
+		if(FecTakeoverLib::hasPieceForPayments($cPaymentPaid)) {
+			return FALSE;
+		}
+
+		$writers = self::getTakeoverWriters($cPaymentPaid, $eDocumentFinal);
+
+		if($writers !== []) {
+			return in_array($ePayment['id'], $writers, TRUE);
+		}
 
 		$ePaymentCarrier = new \payment\Payment();
 		$keyCarrier = [];
 
-		foreach($cPayment as $ePaymentFinal) {
+		foreach($cPaymentPaid as $ePaymentFinal) {
 
-			if($ePaymentFinal['status'] !== \payment\Payment::PAID) {
+			if(
+				$ePaymentFinal['accountingHash'] !== NULL or
+				($forImport and FecTakeoverLib::isAfterFinancialYear($eDocumentFinal, $ePaymentFinal))
+			) {
 				continue;
 			}
 
 			$key = [
-				($ePaymentFinal['accountingHash'] === NULL),
 				($ePaymentFinal['cashflow']->empty() and $ePaymentFinal['cashStatus'] !== \payment\Payment::VALID),
 				$ePaymentFinal['paidAt'],
 				$ePaymentFinal['id'],
@@ -3274,17 +3925,245 @@ Class FecLib {
 
 		}
 
-		return ($ePaymentCarrier->empty() or $ePaymentCarrier->is($ePayment));
+		return $ePaymentCarrier->is($ePayment);
+
+	}
+
+	/**
+	 * La pièce du règlement par la cagnotte débite-t-elle le compte de la cagnotte ? Le livre des recettes n'écrit que la
+	 * recette, sans le compte de tiers que la cagnotte mouvemente.
+	 */
+	public static function isWalletWritten(\payment\Payment $ePayment): bool {
+
+		$ePayment->expects(['paidAt']);
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($ePayment['paidAt'], \financialYear\FinancialYearLib::getAll());
+
+		return $eFinancialYear->empty() or $eFinancialYear->isCashReceipts() === FALSE;
+
+	}
+
+	/**
+	 * Les règlements importés dont la pièce a écrit la reprise des acomptes, lus au journal : elle débite le 4191
+	 * des avances reçues, ou crédite le 409 des avances versées, que la pièce d'un règlement de finale ne mouvemente
+	 * pas autrement. Un règlement au cahier se lit aussi par ses lignes de caisse, dont la première porte la reprise
+	 * (FecCashLib::isDepositTakeoverCash()) quand le règlement garde l'empreinte de la dernière (ImportLib::importCash()).
+	 * Le compte de la cagnotte peut être un 4191 : un règlement par la cagnotte le débite de son montant, et seul
+	 * l'excédent dit la reprise.
+	 *
+	 * Un acompte mis au cahier sur la vente est écrit en vente, pas au 4191, et son avoir le débite : quand les autres acomptes
+	 * n'y laissent pas plus, la reprise crédite le 4191 et débite le produit (getAdvanceCredits()). Elle se reconnaît à
+	 * son montant, celui que ces acomptes laissent au débit (FecTakeoverLib::getCreditTakeover()) : l'annulation d'une reprise
+	 * ordinaire a les mêmes comptes dans le même sens.
+	 *
+	 * @return int[] Les identifiants de ces règlements
+	 */
+	public static function getTakeoverWriters(\Collection $cPayment, \selling\Invoice|\invoicing\Invoicing $eDocumentFinal): array {
+
+		$cPaymentImported = $cPayment->find(fn(\payment\Payment $ePayment) => $ePayment['accountingHash'] !== NULL);
+
+		if($cPaymentImported->empty()) {
+			return [];
+		}
+
+		$hashesByPayment = [];
+
+		foreach($cPaymentImported as $ePayment) {
+			$hashesByPayment[$ePayment['id']] = [$ePayment['accountingHash']];
+		}
+
+		$cCash = \cash\Cash::model()
+			->select(['payment', 'accountingHash'])
+			->wherePayment('IN', array_keys($hashesByPayment))
+			->whereAccountingHash('!=', NULL)
+			->getCollection();
+
+		foreach($cCash as $eCash) {
+			$hashesByPayment[$eCash['payment']['id']][] = $eCash['accountingHash'];
+		}
+
+		$amounts = self::getTakeoverAmounts(array_merge(...array_values($hashesByPayment)));
+
+		$walletAccount = (string)\structure\Structure::getConnected()->conf(\selling\Configuration::class)['walletCustomerAccountNumber'];
+		$isWalletAdvance = ($walletAccount !== '' and \account\AccountLabelLib::isFromClass($walletAccount, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS));
+
+		$writers = [];
+
+		foreach($hashesByPayment as $paymentId => $hashes) {
+
+			$amount = 0.0;
+
+			foreach(array_unique($hashes) as $hash) {
+				$amount = round($amount + ($amounts[$hash] ?? 0.0), 2);
+			}
+
+			$ePayment = $cPaymentImported->find(fn(\payment\Payment $e) => $e['id'] === $paymentId, limit: 1, default: new \payment\Payment());
+
+			if($isWalletAdvance and $ePayment['methodWallet']->notEmpty() and self::isWalletWritten($ePayment)) {
+				$amount = round($amount - abs((float)$ePayment['amountIncludingVat']), 2);
+			}
+
+			if($amount > 0.0) {
+				$writers[] = $paymentId;
+			}
+
+		}
+
+		if($writers !== []) {
+			return $writers;
+		}
+
+		$credits = self::getAdvanceCredits(array_merge(...array_values($hashesByPayment)));
+
+		if($credits === []) {
+			return [];
+		}
+
+		$takeover = FecTakeoverLib::getCreditTakeover($eDocumentFinal);
+
+		return ($takeover === 0.0) ? [] : array_keys(array_filter($hashesByPayment, function(array $hashes) use($credits, $takeover, $isWalletAdvance) {
+
+			$amount = 0.0;
+
+			foreach(array_unique($hashes) as $hash) {
+				$amount = round($amount + ($credits[$hash] ?? 0.0), 2);
+			}
+
+			// Un trop-perçu versé à une cagnotte tenue au 4191 s'y ajoute dans la même écriture
+			return $isWalletAdvance ? ($amount >= $takeover) : ($amount === $takeover);
+
+		}));
+
+	}
+
+	/** Parmi des empreintes, celles qui débitent un produit, ce qu'une avance ne fait jamais. */
+	private static function getProductDebitedHashes(array $hashes): array {
+
+		if($hashes === []) {
+			return [];
+		}
+
+		return \journal\Operation::model()
+			->select(['hash'])
+			->whereHash('IN', array_values(array_unique($hashes)))
+			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_ACCOUNT_CLASS.'%')
+			->whereType(\journal\Operation::DEBIT)
+			->getColumn('hash');
+
+	}
+
+	/**
+	 * Parmi des empreintes, celles d'une ligne de caisse qui règle un autre document qu'une facture d'acompte : le cahier n'écrit
+	 * pas d'avance, et le 4191 y est la reprise d'une finale. Le produit débité, qui la dit en banque, ne suffit pas ici : sans
+	 * TVA, il se perd dans celui du règlement. Le montant ne sert pas non plus, la finale n'étant pas connue de l'appelant.
+	 */
+	private static function getSettlementCashHashes(array $hashes): array {
+
+		if($hashes === []) {
+			return [];
+		}
+
+		return \cash\Cash::model()
+			->select([
+				'accountingHash',
+				'invoice' => ['profile'],
+				'invoicing' => ['profile'],
+			])
+			->whereAccountingHash('IN', array_values(array_unique($hashes)))
+			->whereSource('IN', [\cash\Cash::SELL_INVOICE, \cash\Cash::INVOICING])
+			->getCollection()
+			->find(fn(\cash\Cash $eCash) => self::isDepositDocument($eCash['invoicing']->notEmpty() ? $eCash['invoicing'] : $eCash['invoice']) === FALSE)
+			->getColumn('accountingHash');
+
+	}
+
+	/**
+	 * Ce que chaque empreinte crédite au 4191. Le produit ne s'y cherche pas : sans TVA, une ligne de caisse et la reprise
+	 * qu'elle écrit n'ont qu'une ligne de produit, le net des deux, au crédit, ou aucune quand les deux se valent.
+	 *
+	 * @return array<string, float>
+	 */
+	private static function getAdvanceCredits(array $hashes): array {
+
+		if($hashes === []) {
+			return [];
+		}
+
+		$amounts = [];
+
+		$cOperation = \journal\Operation::model()
+			->select([
+				'hash',
+				'amount' => new \Sql('SUM(amount)', 'float'),
+			])
+			->whereHash('IN', array_values(array_unique($hashes)))
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%')
+			->whereType(\journal\Operation::CREDIT)
+			->group('hash')
+			->getCollection();
+
+		foreach($cOperation as $eOperation) {
+			$amounts[$eOperation['hash']] = round((float)$eOperation['amount'], 2);
+		}
+
+		return $amounts;
+
+	}
+
+	/**
+	 * Ce que chaque empreinte débite au 4191 et crédite au 409, les deux comptes que solde une reprise d'acomptes.
+	 *
+	 * @return array<string, float>
+	 */
+	public static function getTakeoverAmounts(array $hashes): array {
+
+		if($hashes === []) {
+			return [];
+		}
+
+		$amounts = [];
+
+		$cOperation = \journal\Operation::model()
+			->select([
+				'hash',
+				'amount' => new \Sql('SUM(amount)', 'float'),
+			])
+			->whereHash('IN', array_values(array_unique($hashes)))
+			->or(
+				fn() => $this
+					->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%')
+					->whereType(\journal\Operation::DEBIT),
+				fn() => $this
+					->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEPOSIT_CLASS.'%')
+					->whereType(\journal\Operation::CREDIT),
+			)
+			->group('hash')
+			->getCollection();
+
+		foreach($cOperation as $eOperation) {
+			$amounts[$eOperation['hash']] = round((float)$eOperation['amount'], 2);
+		}
+
+		return $amounts;
 
 	}
 
 	/**
 	 * La reprise, par la pièce du document, des acomptes que ses règlements ont écrits dans un exercice antérieur
 	 * (FecPaymentLib::isAdvancePayment()), lue au journal : le 4191 reçu ou le 409 versé solde le tiers du document,
-	 * et la TVA que la vente a collectée à l'acompte (CGI, art. 269, 2, a) quitte le 44587 contre celle que la facture
-	 * collecte, au 44571 ou en attente au 44588, pour ne compter qu'une fois. Un achat n'a déduit aucune taxe sans
-	 * facture : la part que l'acompte a payée passe de l'attente au 44566 avec la facture, puisque son règlement est
-	 * déjà fait.
+	 * et la TVA que la vente a collectée à l'acompte (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par
+	 * CIBS, art. L214-2) quitte le 44587 contre celle que la facture collecte, au 44571 ou en attente au 44588, pour ne
+	 * compter qu'une fois. Un achat n'a déduit aucune taxe sans facture : la part que l'acompte a payée passe de l'attente
+	 * au 44566 avec la facture, puisque son règlement est déjà fait.
+	 *
+	 * La pièce de la facture garde sa taxe entière, que la déclaration de sa période compte. La reprise d'une vente s'y
+	 * retire donc taux par taux : le 4191 repris porte le taux de l'acompte, le 44587 le suit, et la TVA qui quitte le
+	 * 44571 se rattache au 4191. La déclaration compte ainsi la reprise en négatif, en base comme en taxe
+	 * (\vat\VatLib::getForCheck()), et la taxe de l'acompte n'est déclarée qu'au mois de son encaissement. Le 44587
+	 * prend le taux du dernier 4191 qui le précède dans la pièce de l'acompte, comme dans la déclaration
+	 * (\vat\VatLib::getDepositAdvanceVatOperations()). Un règlement n'a aucune taxe au taux qu'un
+	 * acompte réglé au cahier a soldé, mais il en a encore une part de base (RatioTransactionLib::getAdvanceShares()) : son 44587
+	 * est à 0,00 €, et la reprise garde le taux et cette ligne, sans quoi la base resterait déclarée.
 	 *
 	 * Limite : un second règlement du document passé au cahier de caisse en écarte la pièce à l'engagement
 	 * (acceptAccrualDocument()), et la reprise ne s'écrit pas. Le produit et la TVA restent justes, mais le 4191 et le
@@ -3315,25 +4194,43 @@ Class FecLib {
 		$depositClass = $isPurchase ? \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEPOSIT_CLASS : \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS;
 
 		$cOperation = \journal\Operation::model()
-			->select(['accountLabel', 'type', 'amount'])
+			->select(['hash', 'accountLabel', 'type', 'amount', 'vatRate'])
 			->whereHash('IN', $advanceHashes)
 			->or(
 				fn() => $this->whereAccountLabel('LIKE', $depositClass.'%'),
 				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS.'%'),
 			)
+			->sort(['hash' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
 
 		$deposit = 0.0;
-		$vat = 0.0;
+		$byRate = [];
+		$hash = NULL;
+		$vatRate = 0.0;
 
 		foreach($cOperation as $eOperation) {
 
 			$amount = ($eOperation['type'] === \journal\Operation::DEBIT) ? $eOperation['amount'] : -$eOperation['amount'];
 
+			if($eOperation['hash'] !== $hash) {
+				$hash = $eOperation['hash'];
+				$vatRate = 0.0;
+			}
+
 			if(\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], $depositClass)) {
+
 				$deposit = round($deposit + $amount, 2);
+				$vatRate = (float)$eOperation['vatRate'];
+
+				$byRate[(string)$vatRate] ??= ['deposit' => 0.0, 'vat' => 0.0, 'hasVat' => FALSE];
+				$byRate[(string)$vatRate]['deposit'] = round($byRate[(string)$vatRate]['deposit'] + $amount, 2);
+
 			} else {
-				$vat = round($vat + $amount, 2);
+
+				$byRate[(string)$vatRate] ??= ['deposit' => 0.0, 'vat' => 0.0, 'hasVat' => FALSE];
+				$byRate[(string)$vatRate]['vat'] = round($byRate[(string)$vatRate]['vat'] + $amount, 2);
+				$byRate[(string)$vatRate]['hasVat'] = TRUE;
+
 			}
 
 		}
@@ -3341,19 +4238,42 @@ Class FecLib {
 		// Un achat porte l'acompte au débit du 409, une vente au crédit du 4191 et sa TVA au débit du 44587
 		$deposit = $isPurchase ? $deposit : -$deposit;
 
+		// `[compte, montant, sens, taux, ligne de la reprise à laquelle la TVA se rattache]`
 		$lines = [];
 
-		if($deposit !== 0.0) {
+		if($isPurchase) {
 
-			$lines[] = [$this->cAccount[$depositClass], $deposit, $isPurchase ? \journal\Operation::CREDIT : \journal\Operation::DEBIT];
-			$lines[] = [$this->getThirdAccount($thirdAccount, $counterpartAccountLabel), $deposit, $isPurchase ? \journal\Operation::DEBIT : \journal\Operation::CREDIT];
+			if($deposit !== 0.0) {
+				$lines[] = [$this->cAccount[$depositClass], $deposit, \journal\Operation::CREDIT, 0.0, NULL];
+				$lines[] = [$this->getThirdAccount($thirdAccount, $counterpartAccountLabel), $deposit, \journal\Operation::DEBIT, 0.0, NULL];
+			}
 
-		}
+		} else {
 
-		if($isPurchase === FALSE and $vat !== 0.0) {
+			foreach($byRate as $rate => ['deposit' => $depositAmount, 'vat' => $vatAmount, 'hasVat' => $hasVat]) {
 
-			$lines[] = [$this->cAccount[\account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS], $vat, \journal\Operation::CREDIT];
-			$lines[] = [$this->cAccount[$vatPendingAccount ?? \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT], $vat, \journal\Operation::DEBIT];
+				$depositAmount = -$depositAmount;
+				$rate = $hasVat ? (float)$rate : 0.0;
+				$lineAdvance = NULL;
+
+				if($depositAmount !== 0.0) {
+					$lineAdvance = count($lines);
+					$lines[] = [$this->cAccount[$depositClass], $depositAmount, \journal\Operation::DEBIT, $rate, NULL];
+				}
+
+				if($vatAmount !== 0.0 or ($hasVat and $lineAdvance !== NULL)) {
+					$lines[] = [$this->cAccount[\account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS], $vatAmount, \journal\Operation::CREDIT, $rate, NULL];
+				}
+
+				if($vatAmount !== 0.0) {
+					$lines[] = [$this->cAccount[$vatPendingAccount ?? \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT], $vatAmount, \journal\Operation::DEBIT, $rate, $lineAdvance];
+				}
+
+			}
+
+			if($deposit !== 0.0) {
+				$lines[] = [$this->getThirdAccount($thirdAccount, $counterpartAccountLabel), $deposit, \journal\Operation::CREDIT, 0.0, NULL];
+			}
 
 		}
 
@@ -3371,8 +4291,8 @@ Class FecLib {
 			$vatPaid = round($vatPending * min(1.0, $deposit / $eDocument['priceIncludingVat']), 2);
 
 			if($vatPaid !== 0.0) {
-				$lines[] = [$this->cAccount[$vatPendingAccount], $vatPaid, \journal\Operation::CREDIT];
-				$lines[] = [$this->cAccount[\account\AccountSetting::VAT_BUY_CLASS_ACCOUNT], $vatPaid, \journal\Operation::DEBIT];
+				$lines[] = [$this->cAccount[$vatPendingAccount], $vatPaid, \journal\Operation::CREDIT, 0.0, NULL];
+				$lines[] = [$this->cAccount[\account\AccountSetting::VAT_BUY_CLASS_ACCOUNT], $vatPaid, \journal\Operation::DEBIT, 0.0, NULL];
 			}
 
 		}
@@ -3380,9 +4300,9 @@ Class FecLib {
 		$number = max([0, ...array_map(fn(array $item) => (int)$item[self::FEC_COLUMN_NUMBER], $items)]);
 		$itemsTakeover = [];
 
-		foreach($lines as [$eAccount, $amount, $type]) {
+		foreach($lines as $position => [$eAccount, $amount, $type, $vatRate, $lineAdvance]) {
 
-			$itemsTakeover[] = self::getFecLine(
+			$itemsTakeover[$position] = self::getFecLine(
 				eAccount    : $eAccount,
 				date        : $date,
 				eCode       : $eJournalCode,
@@ -3390,8 +4310,8 @@ Class FecLib {
 				document    : $document,
 				documentDate: $date,
 				paymentDate : NULL,
-				amount      : $amount,
-				type        : $type,
+				amount      : abs($amount),
+				type        : ($amount < 0.0) ? self::getOppositeType($type) : $type,
 				payment     : '',
 				compAuxNum  : '',
 				compAuxLib  : $compAuxLib,
@@ -3400,97 +4320,479 @@ Class FecLib {
 				origin      : $origin,
 				sortDate    : $date,
 				elementId   : $eDocument['id'],
-				vatRate     : 0,
+				vatRate     : $vatRate,
 			);
+
+			// La TVA de la reprise se rattache au 4191 qu'elle retire, comme celle d'une facture à son produit
+			if($this->forImport and $lineAdvance !== NULL) {
+				$itemsTakeover[$position][self::FEC_COLUMN_NUMBER] .= '-'.$itemsTakeover[$lineAdvance][self::FEC_COLUMN_NUMBER];
+			}
 
 		}
 
-		return $itemsTakeover;
+		return array_values($itemsTakeover);
+
+	}
+
+	/**
+	 * La finale d'une vente a-t-elle moins de taxe que ses factures d'acompte, avoirs déduits ? La structure reste redevable
+	 * de celle qu'elle a facturée (CGI, art. 283, 3 ; repris au 1er janvier 2027 par CIBS, art. L212-9, et CIBS,
+	 * art. L215-11), et ne la récupère qu'après avoir rectifié la facture d'acompte (BOI-TVA-DECLA-30-20-20-30, § 380). Chaque
+	 * acompte garde alors son produit et sa taxe, et le reste à payer n'a que sa part de celle de la finale (CGI, art. 269, 2).
+	 * Les taxes sont comparées au total et non taux par taux : aucun texte ne le dit, c'est un choix.
+	 *
+	 * Un net négatif n'entre pas dans cette règle : le remboursement rend la taxe au client avec le prix.
+	 *
+	 * @param array $itemsDeposit La taxe des acomptes, telle que la ventilation de la finale la lit (getDepositItemsForRatio())
+	 */
+	public static function isDepositVatKept(\selling\Invoice|\invoicing\Invoicing $eDocumentFinal, array $itemsDeposit): bool {
+
+		if((float)$eDocumentFinal['netPriceIncludingVat'] < 0.0) {
+			return FALSE;
+		}
+
+		$vatDeposit = 0.0;
+
+		foreach($itemsDeposit as $itemDeposit) {
+			if(\account\AccountLabelLib::isFromClass($itemDeposit[self::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS)) {
+				$vatDeposit -= $itemDeposit[self::FEC_COLUMN_DEVISE_AMOUNT];
+			}
+		}
+
+		$vat = array_sum(array_column($eDocumentFinal['vatByRate'], 'vat'));
+
+		// Les ventes que la clôture précédente a constatées ne sont plus dans ses montants (FecInvoiceLib::getInvoiceRemaining())
+		if($eDocumentFinal->offsetExists('vatAccrued')) {
+			$vat += $eDocumentFinal['vatAccrued'];
+		}
+
+		return (round($vatDeposit, 2) > round($vat, 2));
+
+	}
+
+	/**
+	 * Le produit de l'acompte d'une vente aux taux qu'il portait, quand il garde sa taxe (isDepositVatKept()).
+	 *
+	 * @param array $itemsAdvance les lignes de l'avance de l'acompte, inversées (reverseDepositItem())
+	 * @return array<string, float>
+	 */
+	private static function getDepositProductKept(array $itemsAdvance): array {
+		return array_map(fn(float $amount) => -$amount, self::getPurchaseDepositChargeByRate($itemsAdvance));
+	}
+
+	/**
+	 * Le produit que la reprise d'un acompte reconnait à chaque taux de la finale d'une vente : ce qui manque à la finale
+	 * pour porter le hors taxes de la vente. La finale partage son net entre ses taux au prorata de leur TTC et retire la
+	 * TVA de l'acompte au taux qu'il portait (`RatioTransactionLib::splitByVat()`). La reprise partage donc le TTC de
+	 * l'acompte au même prorata, et en retire la même TVA au même taux : elle rend au total le hors taxes de l'acompte.
+	 *
+	 * La TVA d'un taux que la finale ne porte plus reste due au 44571 (CGI, art. 283, 3 ; repris au 1er janvier 2027 par
+	 * CIBS, art. L212-9, et CIBS, art. L215-11) : elle se prend sur l'argent de l'acompte avant son partage, et diminue le
+	 * produit d'autant.
+	 *
+	 * @param array $vatByRateFinal la ventilation de TVA de la finale
+	 * @param array $itemsAdvance les lignes de l'avance de l'acompte, inversées (reverseDepositItem())
+	 * @return array<string, float> le produit par taux, négatif quand il se retire ; vide pour une finale à 0 €, que les
+	 * appelants ne reprennent pas : elle ne vend plus rien, et l'avance reste au 4191 tant qu'elle n'est pas rendue
+	 */
+	private static function getDepositProductByRate(array $vatByRateFinal, string $taxes, array $itemsAdvance): array {
+
+		$amountsIncludingVat = [];
+
+		foreach($vatByRateFinal as ['vatRate' => $vatRate, 'amount' => $amount, 'vat' => $vat]) {
+
+			[$amountExcludingVat, $amountIncludingVat] = match($taxes) {
+				\selling\Sale::EXCLUDING => [$amount, round($amount + $vat, 2)],
+				\selling\Sale::INCLUDING => [round($amount - $vat, 2), $amount],
+			};
+
+			if((float)$amountExcludingVat !== 0.0) {
+				$amountsIncludingVat[(string)(float)$vatRate] = $amountIncludingVat;
+			}
+
+		}
+
+		// Le taux le plus haut prend le reste de l'arrondi, comme dans la finale
+		ksort($amountsIncludingVat);
+
+		$totalIncludingVat = round(array_sum($amountsIncludingVat), 2);
+
+		if($totalIncludingVat === 0.0) {
+			return [];
+		}
+
+		$shared = 0.0;
+		$vatDepositByRate = [];
+
+		foreach($itemsAdvance as $itemAdvance) {
+
+			$amount = $itemAdvance[self::FEC_COLUMN_DEBIT] - $itemAdvance[self::FEC_COLUMN_CREDIT];
+
+			if(\account\AccountLabelLib::isFromClass($itemAdvance[self::FEC_COLUMN_ACCOUNT_LABEL], \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS) === FALSE) {
+				$shared += $amount;
+				continue;
+			}
+
+			$vatRate = (string)(float)$itemAdvance[self::EXTRA_FEC_COLUMN_VAT_RATE];
+
+			if(array_key_exists($vatRate, $amountsIncludingVat)) {
+				$vatDepositByRate[$vatRate] = ($vatDepositByRate[$vatRate] ?? 0.0) - $amount;
+			} else {
+				$shared += $amount;
+			}
+
+		}
+
+		$shared = round($shared, 2);
+		$left = $shared;
+		$products = [];
+		$lastVatRate = array_key_last($amountsIncludingVat);
+
+		foreach($amountsIncludingVat as $vatRate => $amountIncludingVat) {
+
+			$share = ($vatRate === $lastVatRate) ? $left : round($shared * $amountIncludingVat / $totalIncludingVat, 2);
+			$left = round($left - $share, 2);
+
+			$products[$vatRate] = round($share - ($vatDepositByRate[$vatRate] ?? 0.0), 2);
+
+		}
+
+		return $products;
+
+	}
+
+	/**
+	 * Les lignes de produit, ou de charge pour un achat, de la reprise d'un acompte : le montant de chaque taux réparti
+	 * entre les comptes que la finale y porte, le dernier prenant le reste.
+	 *
+	 * @param array<string, float> $amountsByRate
+	 * @param array<string, array<string, float>> $accountsByRate le hors taxes de la finale, par taux puis par compte
+	 */
+	private function getDepositTakeoverLines(array $amountsByRate, array $accountsByRate, string $date, string $document, \journal\JournalCode $eJournalCode, string $paymentMethod, string $origin, int $elementId, bool $isPurchase = FALSE, bool $isVatKept = FALSE): array {
+
+		$lines = [];
+
+		foreach($amountsByRate as $vatRate => $amountRate) {
+
+			if($amountRate === 0.0) {
+				continue;
+			}
+
+			$accounts = $accountsByRate[$vatRate] ?? ($isVatKept ? self::sumAccounts($accountsByRate) : []);
+			$totalAccounts = round(array_sum($accounts), 2);
+
+			// Aucun compte au taux : tout sur un compte vide, que l'export signale
+			if($totalAccounts === 0.0) {
+				$accounts = ['' => $amountRate];
+				$totalAccounts = $amountRate;
+			}
+
+			$distributed = 0.0;
+			$lastAccount = array_key_last($accounts);
+
+			foreach($accounts as $account => $amountAccount) {
+
+				if($account !== $lastAccount) {
+					$amount = round($amountRate * $amountAccount / $totalAccounts, 2);
+					$distributed = round($distributed + $amount, 2);
+				} else {
+					$amount = round($amountRate - $distributed, 2);
+				}
+
+				if($amount === 0.0) {
+					continue;
+				}
+
+				$lines[] = self::getFecLine(
+					eAccount    : $this->cAccount[$account] ?? new \account\Account(),
+					date        : $date,
+					eCode       : $eJournalCode,
+					ecritureLib : $document,
+					document    : $document,
+					documentDate: $date,
+					paymentDate : $date,
+					amount      : $amount,
+					type        : ($amount > 0.0) !== $isPurchase ? \journal\Operation::CREDIT : \journal\Operation::DEBIT,
+					payment     : $paymentMethod,
+					compAuxNum  : '',
+					compAuxLib  : '',
+					origin      : $origin,
+					sortDate    : $date,
+					elementId   : $elementId,
+					vatRate     : (float)$vatRate,
+				);
+
+			}
+
+		}
+
+		return $lines;
+
+	}
+
+	/**
+	 * Le hors taxes de la finale par compte, tous taux réunis : celui d'un acompte dont la finale n'a plus le taux.
+	 *
+	 * @param array<string, array<string, float>> $accountsByRate
+	 * @return array<string, float>
+	 */
+	private static function sumAccounts(array $accountsByRate): array {
+
+		$accounts = [];
+
+		foreach($accountsByRate as $accountsRate) {
+			foreach($accountsRate as $account => $amount) {
+				$accounts[$account] = round(($accounts[$account] ?? 0.0) + $amount, 2);
+			}
+		}
+
+		return $accounts;
 
 	}
 
 	/**
 	 * Génère les écritures de reprise des factures d'acompte liées à une facture finale :
-	 * inverse l'avance (4191) et sa TVA (44587), et reconnaît le produit (701) de la part acompte
-	 * (ventilé sur les comptes des items de la vente sous-jacente). Partagé FecInvoiceLib / FecPaymentLib.
+	 * inverse l'avance (4191) et sa TVA (44587), et reconnaît le produit (701) de la part acompte aux taux de la finale
+	 * (getDepositProductByRate()), ventilé sur les comptes de ses articles. Partagé FecInvoiceLib / FecPaymentLib.
 	 */
-	protected function generateDepositTakeover(\Collection $cInvoiceDeposit, string $date, string $document, \payment\Payment|\selling\Invoice $eElement, bool $isCashReceipts = FALSE): array {
+	protected function generateDepositTakeover(\Collection $cInvoiceDeposit, \selling\Invoice $eInvoiceFinal, string $date, string $document, \payment\Payment|\selling\Invoice $eElement, bool $isCashReceipts = FALSE): array {
 
 		$itemsTakeover = [];
 		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_SELL);
 
+		// Le hors taxes de toute la finale par taux et par compte, celui que ses propres lignes se partagent
+		$ratiosFinal = new RatioTransactionLib($eInvoiceFinal, $this->cAccount, $isCashReceipts, cPayment: new \Collection(), isAccrual: TRUE, isDepositIncluded: TRUE);
+		$accountsByRate = [];
+
+		foreach($ratiosFinal->getByVat() as $vatRate => $ratio) {
+			foreach($ratio['splitByPayments'] as $ratioByPayment) {
+				foreach($ratioByPayment['splitByAccounts'] as $splitByAccount) {
+					$accountsByRate[(string)(float)$vatRate][$splitByAccount['account']] = $splitByAccount['amountExcludingVat'];
+				}
+			}
+		}
+
+		$advances = [];
+
 		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
 
-			[$depositItems, ] = new FecInvoiceLib($this->cAccount, forImport: $this->forImport, eInvoice: $eInvoiceDeposit)->generate();
+			// Un acompte réglé au cahier se relit avec son règlement, que FecLib laisse sinon au cahier (isCarriedElsewhere()).
+			// Un règlement que le cahier tient sur la vente s'y est écrit en vente, au 70 et non au 4191 : la finale ne reprend
+			// que ce que l'acompte a écrit en avance.
+			$fecDeposit = new FecInvoiceLib($this->cAccount, forImport: $this->forImport, eInvoice: $eInvoiceDeposit, withCashPayments: TRUE);
+			$fecDeposit->paymentsExcluded = self::getPaymentsSoldInRegister($eInvoiceDeposit['cPayment']);
 
-			// 1. Reprise de l'avance : inverse 4191 / 44587
-			foreach($depositItems as $depositItem) {
+			// La reprise n'inverse que l'avance : la contrepartie d'un règlement s'écrit parfois au même compte, comme une
+			// cagnotte tenue au 4191, et l'annulerait
+			[$depositItems, ] = $fecDeposit->generate(withoutSettlements: TRUE);
 
-				$itemTakeover = self::reverseDepositItem($depositItem, $date, $document, $eElement['id']);
-				self::mergeFecLineIntoItemData($itemsTakeover, $itemTakeover);
+			$advances[] = [$eInvoiceDeposit, array_filter(array_map(fn(array $depositItem) => self::reverseDepositItem($depositItem, $date, $document, $eElement['id']), $depositItems))];
 
-			}
+		}
 
-			// 2. Reconnaissance du produit (701) : on ratiote la VENTE sous-jacente (l'acompte n'a pas d'items,
-			// son sales pointe vers la même vente que la finale), filtrée par le paiement d'acompte.
-			$eDepositPayment = $eInvoiceDeposit['cPayment']->first();
+		$isVatKept = self::isDepositVatKept($eInvoiceFinal, self::getDepositItemsForRatio(array_merge(...array_column($advances, 1)), $cInvoiceDeposit));
 
-			if($eDepositPayment->empty()) {
+		foreach($advances as [$eInvoiceDeposit, $itemsAdvance]) {
+
+			$amountsByRate = $isVatKept ?
+				self::getDepositProductKept($itemsAdvance) :
+				self::getDepositProductByRate($eInvoiceFinal['vatByRate'], $eInvoiceFinal['taxes'], $itemsAdvance);
+
+			if($amountsByRate === []) {
 				continue;
 			}
 
-			$eSale = \selling\Sale::model()
-				->select(\selling\SaleElement::getSelection() + [
-					'cItem' => \preaccounting\ResumeLib::selectSaleItems(),
-					'cPayment' => \payment\PaymentTransactionLib::delegateBySale(),
-				])
-				->whereId($eDepositPayment['sale'])
-				->get();
+			$lines = $this->getDepositTakeoverLines(
+				amountsByRate : $amountsByRate,
+				accountsByRate: $accountsByRate,
+				date          : $date,
+				document      : $document,
+				eJournalCode  : $eJournalCode,
+				paymentMethod : $eInvoiceDeposit['cPayment']->first()['methodName'] ?? '',
+				origin        : 'invoice',
+				elementId     : $eElement['id'],
+				isVatKept     : $isVatKept,
+			);
 
-			if($eSale->empty()) {
-				continue;
-			}
-
-			$byVat = new RatioTransactionLib($eSale, $this->cAccount, $isCashReceipts, cPayment: $eSale['cPayment'])->filterByPayment($eDepositPayment);
-
-			foreach($byVat as $vatRate => $ratio) {
-				foreach($ratio['splitByPayments'] as $ratioByPayment) {
-					foreach($ratioByPayment['splitByAccounts'] as $splitByAccount) {
-
-						if($splitByAccount['amountExcludingVat'] === 0.0) {
-							continue;
-						}
-
-						$eAccount = $this->cAccount[(string)$splitByAccount['account']] ?? new \account\Account();
-
-						$fecDataRevenue = self::getFecLine(
-							eAccount    : $eAccount,
-							date        : $date,
-							eCode       : $eJournalCode,
-							ecritureLib : $document,
-							document    : $document,
-							documentDate: $date,
-							paymentDate: $date,
-							amount      : $splitByAccount['amountExcludingVat'],
-							type        : \journal\Operation::CREDIT,
-							payment     : $eDepositPayment['methodName'] ?? '',
-							compAuxNum  : '',
-							compAuxLib  : '',
-							origin      : 'invoice',
-							sortDate    : $date,
-							elementId   : $eElement['id'],
-							vatRate     : $vatRate,
-						);
-
-						self::mergeFecLineIntoItemData($itemsTakeover, $fecDataRevenue);
-
-					}
-				}
+			foreach(array_merge($itemsAdvance, $lines) as $line) {
+				self::mergeFecLineIntoItemData($itemsTakeover, $line);
 			}
 
 		}
 
 		return $itemsTakeover;
+	}
+
+	/**
+	 * La taxe qu'écrirait une ligne de caisse de vente : la ventilation de la vente pour son règlement, à son taux. Une vente
+	 * modifiée depuis que la ligne est validée peut ne plus avoir ce taux : la ligne n'écrit alors aucune taxe
+	 * (FecCashLib::generateSellingLines()), et la finale n'en retire aucune.
+	 */
+	private static function getSoldVat(\cash\Cash $eCash): float {
+
+		$eSale = \selling\Sale::model()
+			->select(\selling\SaleElement::getSelection() + [
+				'cItem' => ResumeLib::selectSaleItems(),
+			])
+			->whereId($eCash['sale'])
+			->get();
+
+		$ePayment = \payment\Payment::model()
+			->select(\payment\Payment::getSelection())
+			->whereId($eCash['payment'])
+			->get();
+
+		$ratios = new RatioTransactionLib($eSale, cPayment: new \Collection([$ePayment]))->getByVat();
+
+		return $ratios[(string)$eCash['vatRate']]['splitByPayments'][$ePayment['id']]['vat'] ?? 0.0;
+
+	}
+
+	/** Les règlements que le cahier tient sur la vente (ligne de caisse `sell-sale`), et non sur la facture d'acompte. */
+	protected static function getPaymentsSoldInRegister(\Collection $cPayment): array {
+
+		if($cPayment->empty()) {
+			return [];
+		}
+
+		// Une ligne retirée du cahier ne tient plus le règlement, qui passe par la facture d'acompte
+		return \cash\Cash::model()
+			->whereSource(\cash\Cash::SELL_SALE)
+			->wherePayment('IN', $cPayment->getIds())
+			->whereStatus('!=', \cash\Cash::DELETED)
+			->getColumn('payment')
+			->getIds();
+
+	}
+
+	/**
+	 * La ventilation d'une finale lit la TVA de ses acomptes pour ne poser que celle du reste à payer
+	 * (RatioTransactionLib::splitByVat()) : celle que la reprise solde au 44587, et celle qu'un acompte réglé au cahier sur
+	 * la vente écrit en vente, au 44571, que rien ne reprend (getPaymentsSoldInRegister()). Cette seconde part entre dans
+	 * la ventilation seulement, la pièce ne l'écrit pas. Elle se lit sur l'écriture de chaque ligne de caisse importée, qui
+	 * porte un seul taux, et sur la ventilation de la vente pour son règlement tant que la ligne n'est pas importée
+	 * (getSoldVat()) : c'est ce que la ligne écrira. À l'import, la finale qui attend une ligne pouvant encore entrer en
+	 * comptabilité est écartée après sa génération (getDepositCashAwaited()) ; l'export de précomptabilité, qui n'attend
+	 * rien, l'écrit à côté de la ligne validée, et le cahier peut importer l'acompte avant la finale du même jour. Une
+	 * ligne qui n'entrera pas, hors de tout exercice, d'un exercice clos ou d'un cahier désactivé, a vu sa taxe déclarée
+	 * ailleurs ou jamais, et la finale ne déclare que le reste de même.
+	 *
+	 * @param array $itemsDeposit La reprise des acomptes (generateDepositTakeover(), generateInvoicingDepositTakeover())
+	 */
+	protected static function getDepositItemsForRatio(array $itemsDeposit, \Collection $cInvoiceDeposit): array {
+
+		$payments = [];
+
+		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
+			$payments = array_merge($payments, $eInvoiceDeposit['cPayment']->getIds());
+		}
+
+		if($payments === []) {
+			return $itemsDeposit;
+		}
+
+		$cCash = \cash\Cash::model()
+			->select(['vatRate', 'accountingHash', 'sale', 'payment'])
+			->whereSource(\cash\Cash::SELL_SALE)
+			->wherePayment('IN', $payments)
+			->whereStatus('!=', \cash\Cash::DELETED)
+			->getCollection();
+
+		if($cCash->empty()) {
+			return $itemsDeposit;
+		}
+
+		$vatByRate = [];
+		$rateByHash = [];
+
+		foreach($cCash as $eCash) {
+
+			$vatRate = (string)(float)$eCash['vatRate'];
+
+			if($eCash['accountingHash'] !== NULL) {
+				$rateByHash[$eCash['accountingHash']] = $vatRate;
+			} else {
+				// Au signe de l'écriture qu'elle passera ou aurait passée, un crédit du 44571
+				$vatByRate[$vatRate] = round(($vatByRate[$vatRate] ?? 0.0) - self::getSoldVat($eCash), 2);
+			}
+
+		}
+
+		if($rateByHash !== []) {
+
+			$cOperation = \journal\Operation::model()
+				->select(['hash', 'type', 'amount'])
+				->whereHash('IN', array_keys($rateByHash))
+				->whereAccountLabel('LIKE', \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT.'%')
+				->getCollection();
+
+			foreach($cOperation as $eOperation) {
+				$vatRate = $rateByHash[$eOperation['hash']];
+				$vatByRate[$vatRate] = round(($vatByRate[$vatRate] ?? 0.0) - (($eOperation['type'] === \journal\Operation::CREDIT) ? 1 : -1) * $eOperation['amount'], 2);
+			}
+
+		}
+
+		foreach($vatByRate as $vatRate => $vat) {
+			$itemsDeposit[] = [
+				self::FEC_COLUMN_ACCOUNT_LABEL => (string)\account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS,
+				self::EXTRA_FEC_COLUMN_VAT_RATE => $vatRate,
+				self::FEC_COLUMN_DEVISE_AMOUNT => $vat,
+			];
+		}
+
+		return $itemsDeposit;
+
+	}
+
+	/**
+	 * La ligne de caisse d'un acompte de la finale, réglé par une vente au cahier, qui n'est pas encore en comptabilité et
+	 * peut y entrer (CashLib::canEnterAccounting()). La finale l'attend (ImportLib::getIgnoredReason()) : la taxe de
+	 * l'acompte se lit alors sur l'écriture de la ligne, au journal. Une ligne qui n'y entrera pas ne la retient pas : la
+	 * finale lit la taxe de l'acompte sur la ventilation de la vente (getDepositItemsForRatio()), comme celle d'un acompte
+	 * réglé avant le premier exercice.
+	 */
+	public static function getDepositCashAwaited(\selling\Invoice $eInvoiceFinal): \cash\Cash {
+
+		// La liste de l'import lit déjà les acomptes de la facture : la plupart des factures n'en ont pas, et s'arrêtent là
+		if($eInvoiceFinal->offsetExists('deposits') === FALSE) {
+			$eInvoiceFinal = \selling\Invoice::model()
+				->select(['deposits'])
+				->whereId($eInvoiceFinal['id'])
+				->get();
+		}
+
+		if($eInvoiceFinal->empty() or $eInvoiceFinal['deposits'] === []) {
+			return new \cash\Cash();
+		}
+
+		$payments = \selling\Invoice::model()
+			->whereId('IN', $eInvoiceFinal['deposits'])
+			->where('depositPayment IS NOT NULL')
+			->getColumn('depositPayment')
+			->getIds();
+
+		if($payments === []) {
+			return new \cash\Cash();
+		}
+
+		$cCash = \cash\Cash::model()
+			->select(['id', 'date', 'status', 'position', 'register' => ['status']])
+			->whereSource(\cash\Cash::SELL_SALE)
+			->wherePayment('IN', $payments)
+			->whereStatus('IN', [\cash\Cash::DRAFT, \cash\Cash::VALID])
+			->where('accountingHash IS NULL')
+			->sort(['date' => SORT_ASC])
+			->getCollection();
+
+		foreach($cCash as $eCash) {
+			if(\cash\CashLib::canEnterAccounting($eCash)) {
+				return $eCash;
+			}
+		}
+
+		return new \cash\Cash();
+
 	}
 
 	/**
@@ -3504,6 +4806,11 @@ Class FecLib {
 		$vat = 0.0;
 
 		foreach($cInvoicingDeposit as $eInvoicingDeposit) {
+
+			// Un acompte resté papier est celui d'une vente, écrit en avance (isDepositAdvance())
+			if($eInvoicingDeposit instanceof \selling\Invoice) {
+				continue;
+			}
 
 			[$depositItems, ] = new FecInvoicingLib($this->cAccount, cInvoicing: new \Collection([$eInvoicingDeposit]), forImport: $this->forImport, withCashPayments: TRUE)->generate();
 
@@ -3854,6 +5161,23 @@ Class FecLib {
 
 		$written = round(array_sum($creditByHash), 2);
 
+		// Au livre des recettes, la pièce d'un règlement ne passe pas par le 44589 : la taxe d'acompte qu'elle fait sortir
+		// est le débit du 44566 qu'aucune charge ne porte (generateReceiptLines()), la sienne et celle de la commission
+		// étant liées à leur charge
+		$financialYearIdsReceipt = $this->getFinancialYears()->find(fn(\financialYear\FinancialYear $eFinancialYear) => self::isReceiptYear($eFinancialYear))->getIds();
+
+		if($financialYearIdsReceipt !== []) {
+
+			$written = round($written + (float)\journal\Operation::model()
+				->whereHash('IN', $hashes)
+				->whereFinancialYear('IN', $financialYearIdsReceipt)
+				->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_CLASS_ACCOUNT.'%')
+				->whereType(\journal\Operation::DEBIT)
+				->whereOperation(NULL)
+				->getValue(new \Sql('SUM(amount)', 'float')), 2);
+
+		}
+
 		if($paymentIdsFinalWritten === []) {
 			return $written;
 		}
@@ -3878,7 +5202,11 @@ Class FecLib {
 
 			foreach($ratio['splitByPayments'] as $paymentId => $splitByPayment) {
 
-				if(in_array((int)$paymentId, $paymentIdsFinalWritten, TRUE) === FALSE) {
+				// La pièce du livre n'a rien crédité au 44589 de la taxe de la finale : rien ne s'en retire
+				if(
+					in_array((int)$paymentId, $paymentIdsFinalWritten, TRUE) === FALSE or
+					self::isReceiptYear(\financialYear\FinancialYearLib::getFinancialYearForDate(FecPaymentLib::getPaymentDate($eInvoicingFinal['cPayment'][$paymentId]), $this->getFinancialYears()))
+				) {
 					continue;
 				}
 
@@ -4071,14 +5399,38 @@ Class FecLib {
 	}
 
 	/**
+	 * La charge que la reprise d'un acompte d'achat reconnait, au taux de l'acompte : le 409 versé moins sa TVA.
+	 *
+	 * @param array $itemsAdvance les lignes de l'avance de l'acompte, inversées (reverseDepositItem())
+	 * @return array<string, float>
+	 */
+	private static function getPurchaseDepositChargeByRate(array $itemsAdvance): array {
+
+		$charges = [];
+
+		foreach($itemsAdvance as $itemAdvance) {
+			$vatRate = (string)(float)$itemAdvance[self::EXTRA_FEC_COLUMN_VAT_RATE];
+			$charges[$vatRate] = round(($charges[$vatRate] ?? 0.0) + $itemAdvance[self::FEC_COLUMN_CREDIT] - $itemAdvance[self::FEC_COLUMN_DEBIT], 2);
+		}
+
+		return $charges;
+
+	}
+
+	/**
 	 * Reprise des factures électroniques d'acompte liées à une finale (invoicing) :
 	 * inverse l'avance (4191) et sa TVA à régulariser (44587), et reconnaît le produit (701) de la
-	 * part acompte, ventilé sur les comptes produits de la FINALE (les lignes d'acompte n'ont qu'un
-	 * libellé « Acompte » sans compte produit). La finale étant transcrite au montant PLEIN (norme B4),
+	 * part acompte aux taux de la finale (getDepositProductByRate()), ventilé sur les comptes produits de la
+	 * FINALE (les lignes d'acompte n'ont qu'un libellé « Acompte » sans compte produit). La finale étant transcrite au montant PLEIN (norme B4),
 	 * la finale ne book que le net (le "manque" est ignoré par RatioTransactionLib) et la reprise
 	 * complète le produit. $elementId = id du payment (import) ou de l'invoicing (document).
+	 *
+	 * Un acompte resté papier (InvoicingLib::getDeposits()) se relit par sa facture de vente, celle dont l'import l'a écrit,
+	 * et son produit va comme les autres aux comptes de la finale.
+	 *
+	 * @param \Collection<\invoicing\Invoicing|\selling\Invoice> $cDeposit
 	 */
-	protected function generateInvoicingDepositTakeover(\Collection $cInvoicingDeposit, string $date, string $document, \invoicing\Invoicing $eInvoicingFinal, int $elementId, bool $isPurchase = FALSE, bool $isCashReceipts = FALSE): array {
+	protected function generateInvoicingDepositTakeover(\Collection $cDeposit, string $date, string $document, \invoicing\Invoicing $eInvoicingFinal, int $elementId, bool $isPurchase = FALSE, bool $isCashReceipts = FALSE): array {
 
 		$itemsTakeover = [];
 		$eJournalCode = \journal\JournalCodeLib::askByCode($isPurchase ? \journal\JournalSetting::JOURNAL_CODE_BUY : \journal\JournalSetting::JOURNAL_CODE_SELL);
@@ -4114,86 +5466,66 @@ Class FecLib {
 			}
 		}
 
-		foreach($cInvoicingDeposit as $eDeposit) {
+		$advances = [];
+
+		foreach($cDeposit as $eDeposit) {
+
+			$isPaper = ($eDeposit instanceof \selling\Invoice);
 
 			// 1. Régénère le FEC de l'acompte (via FecInvoicingLib => RatioTransactionLib, LA référence de calcul)
-			// et inverse 4191 / 44587. Le HT à reprendre par taux = débit(4191) - crédit(44587) des lignes reversées.
-			[$depositItems, ] = new FecInvoicingLib($this->cAccount, cInvoicing: new \Collection([$eDeposit]), forImport: $this->forImport, withCashPayments: TRUE)->generate();
+			// et inverse 4191 / 44587. Comme pour une facture de vente (generateDepositTakeover()), un règlement que le cahier
+			// tient sur la vente s'y est écrit en vente, au 70 et non au 4191 : la finale ne reprend que ce que l'acompte a
+			// écrit en avance
+			$fecDeposit = $isPaper ?
+				new FecInvoiceLib($this->cAccount, forImport: $this->forImport, eInvoice: $eDeposit, withCashPayments: TRUE) :
+				new FecInvoicingLib($this->cAccount, cInvoicing: new \Collection([$eDeposit]), forImport: $this->forImport, withCashPayments: TRUE);
+			$fecDeposit->paymentsExcluded = ($isPurchase or ($this->withPaymentsSoldInRegister and $isPaper === FALSE)) ? [] : self::getPaymentsSoldInRegister($eDeposit['cPayment']);
 
-			$repriseHtByRate = [];
-			$paymentMethod = '';
+			// Comme generateDepositTakeover() : la contrepartie d'un règlement, une cagnotte tenue au 4191, annulerait l'avance
+			[$depositItems, ] = $fecDeposit->generate(withoutSettlements: TRUE);
 
-			foreach($depositItems as $depositItem) {
-				$itemTakeover = self::reverseDepositItem($depositItem, $date, $document, $elementId);
-				if($itemTakeover === []) {
-					continue;
-				}
-				$paymentMethod = $itemTakeover[self::FEC_COLUMN_PAYMENT_METHOD];
-				self::mergeFecLineIntoItemData($itemsTakeover, $itemTakeover);
-
-				$rate = (string)(float)$itemTakeover[self::EXTRA_FEC_COLUMN_VAT_RATE];
-				$repriseHtByRate[$rate] = round(($repriseHtByRate[$rate] ?? 0.0) + $itemTakeover[self::FEC_COLUMN_DEBIT] - $itemTakeover[self::FEC_COLUMN_CREDIT], 2);
+			// L'avoir d'un acompte que la plateforme a rendu a des totaux positifs : ses lignes sont du bon côté, et leur montant
+			// signé, que la ventilation de la finale additionne, est à l'envers
+			if($isPaper === FALSE and $eDeposit->isReversedEntry()) {
+				$depositItems = array_map(fn(array $depositItem) => array_replace($depositItem, [self::FEC_COLUMN_DEVISE_AMOUNT => -$depositItem[self::FEC_COLUMN_DEVISE_AMOUNT]]), $depositItems);
 			}
 
-			// 2. Reconnaissance du produit : HT repris (par taux) ventilé sur les comptes produits de la finale du même taux
-			foreach($repriseHtByRate as $rate => $ht) {
+			$advances[] = array_filter(array_map(fn(array $depositItem) => self::reverseDepositItem($depositItem, $date, $document, $elementId), $depositItems));
 
-				if($ht === 0.0) {
-					continue;
-				}
+		}
 
-				// débit(tiers) - crédit(44587) des lignes reversées = +HT (OUT) / -HT (IN) ; le sens vient de $isPurchase
-				$ht = abs($ht);
+		$isVatKept = ($isPurchase === FALSE and self::isDepositVatKept($eInvoicingFinal, self::getDepositItemsForRatio(array_merge(...$advances), $cDeposit)));
 
-				$accounts = $finalAccountsByRate[$rate] ?? [];
-				$totalHt = array_sum($accounts);
+		foreach($advances as $itemsAdvance) {
 
-				if($totalHt <= 0.0) { // Aucun compte produit au taux => tout sur un compte vide (compte manquant)
-					$accounts = ['' => $ht];
-					$totalHt = $ht;
-				}
+			// 2. Reconnaissance du produit, ou de la charge d'un achat
+			if($isPurchase) {
+				$amountsByRate = self::getPurchaseDepositChargeByRate($itemsAdvance);
+			} else if($isVatKept) {
+				$amountsByRate = self::getDepositProductKept($itemsAdvance);
+			} else {
+				$amountsByRate = self::getDepositProductByRate($eInvoicingFinal['vatByRate'], \selling\Sale::EXCLUDING, $itemsAdvance);
+			}
 
-				$distributed = 0.0;
-				$lastAccount = array_key_last($accounts);
+			if($amountsByRate === []) {
+				continue;
+			}
 
-				foreach($accounts as $account => $accountHt) {
+			$lines = $this->getDepositTakeoverLines(
+				amountsByRate : $amountsByRate,
+				accountsByRate: $finalAccountsByRate,
+				date          : $date,
+				document      : $document,
+				eJournalCode  : $eJournalCode,
+				paymentMethod : last($itemsAdvance)[self::FEC_COLUMN_PAYMENT_METHOD] ?? '',
+				origin        : 'invoicing',
+				elementId     : $elementId,
+				isPurchase    : $isPurchase,
+				isVatKept     : $isVatKept,
+			);
 
-					if($account !== $lastAccount) {
-						$amount = round($ht * $accountHt / $totalHt, 2);
-						$distributed = round($distributed + $amount, 2);
-					} else {
-						$amount = round($ht - $distributed, 2);
-					}
-
-					if($amount === 0.0) {
-						continue;
-					}
-
-					$eAccount = $this->cAccount[$account] ?? new \account\Account();
-
-					$fecDataRevenue = self::getFecLine(
-						eAccount    : $eAccount,
-						date        : $date,
-						eCode       : $eJournalCode,
-						ecritureLib : $document,
-						document    : $document,
-						documentDate: $date,
-						paymentDate: $date,
-						amount      : $amount,
-						type        : $isPurchase ? \journal\Operation::DEBIT : \journal\Operation::CREDIT, // reprise de produit ou de charge
-						payment     : $paymentMethod,
-						compAuxNum  : '',
-						compAuxLib  : '',
-						origin      : 'invoicing',
-						sortDate    : $date,
-						elementId   : $elementId,
-						vatRate     : (float)$rate,
-					);
-
-					self::mergeFecLineIntoItemData($itemsTakeover, $fecDataRevenue);
-
-				}
-
+			foreach(array_merge($itemsAdvance, $lines) as $line) {
+				self::mergeFecLineIntoItemData($itemsTakeover, $line);
 			}
 
 		}

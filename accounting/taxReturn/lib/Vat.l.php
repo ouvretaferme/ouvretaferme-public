@@ -28,8 +28,9 @@ class VatLib {
 	 * - CA3 (3310-CA3) : les importations des lignes I1 à I6, la ligne 15, TVA antérieurement
 	 *   déduite à reverser, et la ligne 5B, sommes à ajouter (Y6) ;
 	 * - CA12 (3517-S) : les lignes AA, AB et AC, achats d'énergie, achats auprès d'un assujetti non
-	 *   établi en France (art. 283-1 du CGI) et prestations (art. 283-2), chacune avec sa taxe. Ses
-	 *   sommes à ajouter, ligne AD, ne sont pas dans sa ligne 16 ;
+	 *   établi en France (CGI, art. 283, 1 ; repris au 1er janvier 2027 par CIBS, art. L215-5) et
+	 *   prestations (CGI, art. 283, 2 ; repris au 1er janvier 2027 par CIBS, art. L215-5), chacune avec
+	 *   sa taxe. Ses sommes à ajouter, ligne AD, ne sont pas dans sa ligne 16 ;
 	 * - CA12A (3517-AGR) : les importations, les lignes 9B et 9C, la ligne 13 des acquisitions
 	 *   intracommunautaires, la ligne 14, TVA antérieurement déduite à reverser, et la ligne 4B, sommes
 	 *   à ajouter (Y6).
@@ -65,8 +66,9 @@ class VatLib {
 	 * Les bases d'une autoliquidation dont la taxe va aux lignes par taux sans ligne « dont » qui
 	 * l'isole : une seule non nulle, et la TVA collectée de la déclaration ne se sépare plus de ce
 	 * qu'elle ne doit pas compter. Relevé sur la notice 3310-CA3 2026 : A3, prestations d'un assujetti
-	 * non établi en France (art. 283-2) ; A5, sorties de régime fiscal suspensif ; B3, achats
-	 * d'électricité et de gaz ; B4, achats auprès d'un assujetti non établi en France (art. 283-1).
+	 * non établi en France (CGI, art. 283, 2) ; A5, sorties de régime fiscal suspensif ; B3, achats
+	 * d'électricité et de gaz ; B4, achats auprès d'un assujetti non établi en France (CGI, art. 283, 1).
+	 * Le preneur doit la taxe de A3 et de B4 (CGI, art. 283 ; repris au 1er janvier 2027 par CIBS, art. L215-5).
 	 * Les deux autres formulaires donnent à chaque autoliquidation sa ligne de taxe, retirée par
 	 * EXCLUDED ; le 3517-S n'a que ses acquisitions intracommunautaires de biens pour rejoindre les
 	 * lignes par taux, repérées dans les écritures (INTRACOM_GOODS).

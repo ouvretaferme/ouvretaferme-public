@@ -37,7 +37,11 @@ namespace amap;
  * 14. une demande confirmée à son adresse sert, sans seconde demande, et l'invité le lit ;
  * 15. le bureau ne tranche qu'une fois une demande, deux décisions simultanées comprises ;
  * 16. le bandeau du lien porte les menus du lecteur, aucun pour un anonyme ni pour l'invité sans rôle,
- *    jamais ceux du titulaire.
+ *    jamais ceux du titulaire ;
+ * 17. un même compte ne crée qu'un nombre borné d'invitations en 24 heures, retraits compris : au
+ *    delà, la création est refusée avec son message, et aucune invitation n'attend ;
+ * 18. la veille de la dernière distribution l'invitation part encore, le lendemain elle est refusée,
+ *    même si le contrat court toujours.
  *
  * Décor : `SubscriptionFixtureTest`, la souscription d'Agathe reliée au compte salarié du décor ;
  * l'invité est le compte producteur, qui n'a aucun droit sur l'AMAP.
@@ -77,6 +81,13 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 		[, $text] = SubscriptionInvitationUi::getInvitationMail($eSubscriptionInvitation);
 		$this->assertTrue(str_contains($text, SubscriptionInvitationUi::urlAnswerAbsolute($eSubscriptionInvitation)), 'l\'e-mail ne porte pas le lien de l\'invitation');
 
+		$eSubscriptionInvitationNamed = clone $eSubscriptionInvitation;
+		$eSubscriptionInvitationNamed['subscription'] = clone $eSubscriptionInvitation['subscription'];
+		$eSubscriptionInvitationNamed['subscription']['customer'] = new \selling\Customer(['firstName' => 'Zoë', 'lastName' => 'D\'Or & Cie', 'name' => 'Zoë D\'Or & Cie']);
+
+		[, $text] = SubscriptionInvitationUi::getInvitationMail($eSubscriptionInvitationNamed);
+		$this->assertTrue(str_contains($text, 'Zoë D\'Or & Cie'), 'la version texte de l\'invitation porte le nom du titulaire échappé pour le HTML');
+
 		$this->assertEquals([\NotExpectedAction::class, 'acceptCreate'], $this->executePage('amap/subscriptionInvitation:doCreate', $this->invite($eSubscription)), 'une seconde invitation s\'ajoute à celle qui attend');
 
 		$holder = $this->holder($eSubscription);
@@ -91,6 +102,62 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 		$this->assertEquals([\NotExpectedAction::class, 'acceptCancel'], $this->executePage('amap/subscriptionInvitation:doCancel', ['id' => $eSubscriptionInvitation['id']]), 'une invitation retirée se retire une seconde fois');
 
 		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('amap/subscriptionInvitation:doCreate', $this->invite($eSubscription, 'zztest.autre@example.org')), 'une invitation retirée empêche d\'en envoyer une autre');
+
+	}
+
+	public function testOneAccountCreatesABoundedNumberOfInvitations(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription] = $this->invitationScene();
+
+		$this->connect($this->userEmployee);
+
+		for($i = 1; $i <= SubscriptionInvitationLib::THROTTLE_LIMIT; $i++) {
+
+			$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('amap/subscriptionInvitation:doCreate', $this->invite($eSubscription, 'zztest.plafond'.$i.'@example.org')), 'l\'invitation '.$i.' sous le plafond est refusée');
+
+			$eSubscriptionInvitation = SubscriptionInvitationLib::getRunningBySubscription($eSubscription);
+
+			$this->assertEquals(\ReloadAction::class, get_class($this->executePageAction('amap/subscriptionInvitation:doCancel', ['id' => $eSubscriptionInvitation['id']])), 'le retrait '.$i.' est refusé');
+
+		}
+
+		$this->assertEquals([\FailAction::class, 'SubscriptionInvitation::throttled'], $this->executePage('amap/subscriptionInvitation:doCreate', $this->invite($eSubscription, 'zztest.plafond0@example.org')), 'l\'invitation de trop n\'est pas refusée');
+		$this->assertTrue(AlertUi::getError('SubscriptionInvitation::throttled') !== NULL, 'le refus n\'a pas de message');
+		$this->assertTrue(SubscriptionInvitationLib::getRunningBySubscription($eSubscription)->empty(), 'l\'invitation refusée attend');
+
+	}
+
+	/** Point 18. */
+	public function testNoInvitationAfterTheLastDistribution(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$last = new \DateTimeImmutable($this->getDeliveryDate($cDistribution->last()));
+
+		$this->movePeriod($eContract, $eContract['startAt'], $last->modify('+21 days')->format('Y-m-d'));
+
+		$eCustomer = $this->customer($eStructureAmap, 'Agathe', $this->getUser($this->userEmployee));
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
+
+		$this->setClock($last->modify('+1 day')->format('Y-m-d').' 08:00:00');
+		$this->connect($this->userEmployee);
+
+		$this->assertEquals([\NotExpectedAction::class, 'acceptCreate'], $this->executePage('amap/subscriptionInvitation:doCreate', $this->invite($eSubscription)), 'une souscription sans distribution à venir se partage encore');
+		$this->assertTrue(SubscriptionInvitationLib::getRunningBySubscription($eSubscription)->empty(), 'l\'invitation refusée attend');
+
+		$this->setClock($last->modify('-1 day')->format('Y-m-d').' 08:00:00');
+
+		$this->sent($eSubscription);
 
 	}
 
@@ -496,7 +563,7 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals([$eSubscription['id']], $data->e['cSubscriptionInvitation']->makeArray(fn(SubscriptionInvitation $e) => $e['subscription']['id']), 'le bureau n\'apprend pas, en acceptant, que l\'adhérent entre dans le partage');
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'le bureau n\'accepte pas la demande');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'le bureau n\'accepte pas la demande');
 
 		$eCustomerInvited = MembershipRequestLib::getById($eMembershipRequest['id'], ['customer'])['customer'];
 		$eSubscription = SubscriptionLib::getById($eSubscription['id']);
@@ -507,6 +574,66 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 			'l\'invité accepté par le bureau n\'entre pas dans le partage'
 		);
 		$this->assertEquals([SubscriptionInvitation::ACCEPTED, $eCustomerInvited['id']], $this->stateCustomer($eSubscriptionInvitation), 'l\'invitation attend encore le bureau, ou ne nomme pas la fiche née de la demande');
+
+	}
+
+	/**
+	 * Le compte de l'invité porte un numéro qu'aucune fiche client n'admet, et la carte le prenait sans le
+	 * montrer. Le bug visé : la demande part, et le bureau ne peut pas l'accepter.
+	 */
+	public function testTheInviteeGivesThePhoneTheirAccountMisses(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		// Ce que `ask()` poste
+		$this->assertInviteePhone('+33 (0)6 39 98 11 11', TRUE, '0639980304');
+
+	}
+
+	/** Le même bug, sur un numéro lisible : le compte le porte avec des points, rien n'est redemandé. */
+	public function testTheInviteeKeepsThePhoneTheirAccountWritesWithSigns(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->assertInviteePhone('06.39.98.22.22', FALSE, '06 39 98 22 22');
+
+	}
+
+	/** De la carte de l'invité à la fiche que le bureau lui ouvre, pour un compte qui porte ce numéro. */
+	private function assertInviteePhone(string $phone, bool $asked, string $phoneExpected): void {
+
+		[$eStructureAmap, $eSubscription] = $this->invitationScene();
+
+		$this->requireMembership($eStructureAmap, Configuration::MEMBER, form: TRUE);
+
+		// Sans `UserLib` : le cas veut un numéro que le compte a reçu avant tout contrôle de sa forme.
+		\user\User::model()->update(new \user\User(['id' => $this->userProducer]), ['phone' => $phone]);
+
+		$token = $this->sent($eSubscription)['token'];
+
+		$this->connect($this->userProducer);
+
+		$data = $this->viewData('amap/'.$eStructureAmap['id'].'/partager', ['token' => $token]);
+
+		$this->assertEquals($asked, str_contains(new SubscriptionInvitationUi()->getAnswer($data->e, $data->dateFirst, $data->eMembershipRequest), 'name="phone"'), 'la carte se trompe en demandant ou en taisant le téléphone');
+
+		$eMembershipRequest = $this->asked($eStructureAmap, $token)['membershipRequest'];
+
+		$this->assertEquals($phoneExpected, $eMembershipRequest['phone'], 'la demande ne porte pas le bon numéro');
+
+		$this->connect(self::USER);
+
+		if($this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'le bureau ne peut pas accepter la demande') === FALSE) {
+			return;
+		}
+
+		$eCustomer = MembershipRequestLib::getById($eMembershipRequest['id'], ['customer'])['customer'];
+
+		$this->assertEquals($phoneExpected, $this->inStructure($eStructureAmap, fn() => \selling\CustomerLib::getById($eCustomer['id'])['phone']), 'la fiche ne porte pas le numéro de la demande');
 
 	}
 
@@ -572,7 +699,7 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 
 		$this->connect(self::USER);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eSubscriptionInvitation['membershipRequest']['id']]), 'le bureau n\'accepte pas l\'adhésion d\'une invitation retirée');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eSubscriptionInvitation['membershipRequest']['id'], 'amount' => (string)MembershipRequestLib::getById($eSubscriptionInvitation['membershipRequest']['id'])['amount']]), 'le bureau n\'accepte pas l\'adhésion d\'une invitation retirée');
 
 		$this->assertEquals([SubscriptionInvitation::CANCELED, NULL], $this->stateCustomer($eSubscriptionInvitation), 'l\'invitation retirée est rouverte par le bureau');
 		$this->assertTrue(SubscriptionLib::getById($eSubscription['id'])['customerSecond']->empty(), 'l\'adhésion fait entrer l\'invité dans une invitation retirée');
@@ -645,6 +772,37 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** La confirmation est plus courte que le formulaire, dont le bouton est en bas : l'écran remonte jusqu'à elle. */
+	public function testTheAnswerBringsTheScreenBackToTheConfirmation(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eSubscription] = $this->invitationScene();
+
+		$this->requireMembership($eStructureAmap, Configuration::MEMBER, form: TRUE);
+
+		$token = $this->sent($eSubscription)['token'];
+
+		$this->connect($this->userProducer);
+		$action = $this->executePageAction('amap/'.$eStructureAmap['id'].'/partager/:doAsk', $this->ask($eStructureAmap, $token));
+
+		$this->assertTrue($action instanceof \ViewAction, 'témoin : la demande d\'adhésion de l\'invité est refusée');
+
+		$template = new \AjaxTemplate();
+		$template->setData(new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action));
+
+		$view = $this->getView('amap/subscriptionInvitation', 'doAsk');
+		new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $template->getData(), $template);
+
+		$this->assertEquals([
+			['#amap-subscription-invitation-answer', 'outerHtml'],
+			['#amap-subscription-invitation-answer', 'scrollTo']
+		], array_map(fn(array $instruction) => [$instruction[1], $instruction[2][0][0]], $template->formatInstructions()), 'la réponse ne ramène pas l\'écran sur la confirmation');
+
+	}
+
 	public function testTheBoardAnswersOnce(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -666,7 +824,7 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 
 		$this->connect(self::USER);
 
-		MembershipRequestLib::accept($eMembershipRequest);
+		MembershipRequestLib::accept($eMembershipRequest, $eMembershipRequest['amount'], NULL);
 
 		try {
 			MembershipRequestLib::refuse($eMembershipRequestStale);
@@ -679,7 +837,7 @@ class SubscriptionInvitationTest extends SubscriptionFixtureTest {
 		$this->assertEquals([MembershipRequest::ACCEPTED, SubscriptionInvitation::ACCEPTED], [MembershipRequestLib::getById($eMembershipRequest['id'], ['status'])['status'], SubscriptionInvitationLib::getById($eSubscriptionInvitation['id'], ['status'])['status']], 'le refus tardif défait l\'acceptation');
 
 		try {
-			MembershipRequestLib::accept($eMembershipRequestStale);
+			MembershipRequestLib::accept($eMembershipRequestStale, $eMembershipRequestStale['amount'], NULL);
 			$accepted = NULL;
 		} catch(\FailAction $e) {
 			$accepted = $e;

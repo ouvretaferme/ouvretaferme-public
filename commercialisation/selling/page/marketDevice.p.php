@@ -17,22 +17,6 @@ function sellingMarketDeviceMarket(mixed $id): \selling\Sale {
 }
 
 /**
- * Les gestes de la section « Postes de caisse » des Réglages d'une caisse, qui ne porte que les postes et les ventes de
- * ce marché : chaque geste porte sur un élément chargé par son id, dont la structure porte le droit, et renvoie les
- * blocs du marché de cet élément, celui de l'écran où il est affiché.
- */
-new Page()
-	->get('ended', function($data) {
-
-		$data->eSaleMarket = sellingMarketDeviceMarket(GET('market'))->validate('canWrite', 'isMarket');
-
-		$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->eSaleMarket);
-
-		throw new ViewAction($data);
-
-	});
-
-/**
  * Les prix que la grille d'un client donne aux articles du marché, par article qui en a une, dans la forme que
  * l'appareil garde avec la vente en cours (MarketDeviceUi::getGrid()). Une vente de l'appareil est toujours au
  * particulier (MarketDeviceLib::getSaleTemplate()).
@@ -116,7 +100,8 @@ new Page()
  * sa clé et son secret, les garde, et ne lit que le service qu'il a pris. Chaque route passe par le Lib que l'API
  * appelle aussi, et rend le service par MarketDeviceLib::SESSION_PROPERTIES, qui ne porte jamais le secret.
  *
- * La prise, la grille et les encaissements se gardent par le choix de la caisse (Sale::acceptMarketDeviceSession()).
+ * La prise, la grille et les encaissements se gardent par le choix de la caisse (Sale::acceptMarketDeviceSession()),
+ * que la prise laisse juger à MarketDeviceLib::create().
  * La lecture du poste, l'envoi de sa file et son rendu ne le sont pas : un poste pris reste lisible et rendable après
  * une coupure de la caisse sur appareil, pour qu'aucune vente gardée par l'appareil ne se perde (lot L3f). Ces routes jugent le poste,
  * qu'elles chargent par sa clé, son marché et son preneur.
@@ -356,9 +341,41 @@ new Page()
 		]);
 
 	})
+	// Le dernier changement du marché, qu'un écran visible de la caisse compare au dernier qu'il a vu, et les paliers de
+	// ses relectures. La demande fait écrire les changements de la structure (`\api\LiveLib::listen()`) : sans écran qui
+	// relit, aucun ne s'écrit. Les gardes sont celles de la lecture `shared`, que l'écran relit quand le marché a changé
+	->get('changes', function($data) use($acceptLogged, $acceptWrite) {
+
+		$fw = new FailWatch();
+
+		$acceptLogged();
+
+		$fw->validate(onKo: fn() => throw new ViewAction($data, ':service'));
+
+		$data->eSaleMarket = sellingMarketDeviceMarket(GET('market'))->validate();
+
+		if($acceptWrite($data->eSaleMarket) === FALSE) {
+			throw new JsonAction(['denied' => TRUE]);
+		}
+
+		$data->eSaleMarket->validate('acceptMarketDeviceSession');
+
+		$reference = $data->eSaleMarket['structure']['id'];
+
+		\api\LiveLib::listen($reference, \selling\SellingSetting::getMarketChangesListen());
+
+		throw new JsonAction([
+			'last' => \api\LiveLib::getLast($reference, 'market', $data->eSaleMarket['id']),
+			'delay' => \selling\SellingSetting::MARKET_CHANGES_DELAY,
+			'steps' => \selling\SellingSetting::MARKET_CHANGES_STEPS,
+			'silence' => \selling\SellingSetting::MARKET_DEVICE_SILENCE,
+		]);
+
+	})
 	->post('doTake', function($data) {
 
-		$data->eSaleMarket = sellingMarketDeviceMarket(POST('market'))->validate('canWrite', 'acceptMarketDeviceSession');
+		// MarketDeviceLib::create() juge le choix de la caisse sous le verrou du marché, et le dit par son message
+		$data->eSaleMarket = sellingMarketDeviceMarket(POST('market'))->validate('canWrite');
 
 		$fw = new FailWatch();
 
@@ -667,12 +684,11 @@ new \selling\MarketDevicePage()
 
 		$data->cMarketDeviceOpen = \selling\MarketDeviceLib::getOpenNotLostByMarket($data->eSaleMarket);
 		\payment\TerminalLib::applyToMarket($data->eSaleMarket, $data->cMarketDeviceOpen);
-		$data->ended = \selling\MarketDeviceLib::countEndedByMarket($data->eSaleMarket);
-		$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->eSaleMarket, \selling\SellingSetting::MARKET_DEVICE_ENDED_FIRST);
+		$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->eSaleMarket);
 
 		throw new ViewAction($data);
 
-	}, validate: ['canDeclareLost', 'acceptDeclareLost'])
+	}, validate: ['canDeclareLost'])
 	// Le rendu par l'appareil qui tient le service, scellé sous son secret. Un service déjà rendu se rend tel quel
 	// (replayed) : un rendu dont la réponse s'est perdue se renvoie sans être refusé, d'où l'absence d'acceptReturn().
 	// L'appareil le poste de lui-même à la reprise : une session perdue répond par `disconnected` avant toute lecture,
@@ -736,12 +752,11 @@ new \selling\MarketDevicePage()
 
 		$data->cMarketDeviceOpen = \selling\MarketDeviceLib::getOpenNotLostByMarket($data->eSaleMarket);
 		\payment\TerminalLib::applyToMarket($data->eSaleMarket, $data->cMarketDeviceOpen);
-		$data->ended = \selling\MarketDeviceLib::countEndedByMarket($data->eSaleMarket);
-		$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->eSaleMarket, \selling\SellingSetting::MARKET_DEVICE_ENDED_FIRST);
+		$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->eSaleMarket);
 
 		throw new ViewAction($data);
 
-	}, validate: ['canReturn', 'acceptReturn']);
+	}, validate: ['canReturn']);
 
 /**
  * Ce que redessine une vente mise de côté reprise : elle compte parmi les ventes reçues de son poste, et les trois
@@ -757,8 +772,7 @@ $prepareResumed = function($data): void {
 	$data->cMarketDeviceOpen = \selling\MarketDeviceLib::getOpenNotLostByMarket($data->eSaleMarket);
 	\payment\TerminalLib::applyToMarket($data->eSaleMarket, $data->cMarketDeviceOpen);
 	$data->cMarketDeviceSetAside = \selling\MarketDeviceSetAsideLib::getWaitingByMarket($data->eSaleMarket);
-	$data->ended = \selling\MarketDeviceLib::countEndedByMarket($data->eSaleMarket);
-	$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->eSaleMarket, \selling\SellingSetting::MARKET_DEVICE_ENDED_FIRST);
+	$data->cMarketDeviceEnded = \selling\MarketDeviceLib::getEndedByMarket($data->eSaleMarket);
 
 	// Les cartes à vérifier citent le montant et le vendeur d'une vente mise de côté, qui ne se lisent que gérant
 	$data->cardsToVerify = $data->eSaleMarket['structure']->canManage()
@@ -772,7 +786,7 @@ new \selling\MarketDeviceSetAsidePage()
 
 		\structure\StructureLib::connectByIds(\selling\MarketDeviceSetAside::model(), [POST('id', '?int')]);
 
-		// Ce que acceptResume() et acceptResumeWithCheckouts() jugent, colonne par colonne, et la structure entière
+		// La structure entière pour juger le droit, et ce que lisent les gestes : l'état se rejuge sous verrou dans MarketDeviceSetAsideLib
 		return \selling\MarketDeviceSetAside::model()
 			->select([
 				'id', 'reason', 'status', 'content',
@@ -795,7 +809,7 @@ new \selling\MarketDeviceSetAsidePage()
 
 		throw new ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptResume'])
+	}, validate: ['canWrite'])
 	->write('doResumeWithCheckout', function($data) use ($prepareResumed) {
 
 		$fw = new FailWatch();
@@ -808,7 +822,7 @@ new \selling\MarketDeviceSetAsidePage()
 
 		throw new ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptResumeWithCheckouts'])
+	}, validate: ['canWrite'])
 	->write('doDismiss', function($data) {
 
 		$fw = new FailWatch();
@@ -830,5 +844,5 @@ new \selling\MarketDeviceSetAsidePage()
 
 		throw new ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptDismiss']);
+	}, validate: ['canWrite']);
 ?>

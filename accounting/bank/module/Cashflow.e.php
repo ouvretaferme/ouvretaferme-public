@@ -53,14 +53,6 @@ class Cashflow extends CashflowElement {
 
 	}
 
-	public function acceptCancelReconciliation(): bool {
-
-		$this->expects(['cReconciliation']);
-
-		return $this['cReconciliation']->notEmpty();
-
-	}
-
 	public function acceptCashCreate(): bool {
 
 		$this->expects(['cReconciliation']);
@@ -71,9 +63,12 @@ class Cashflow extends CashflowElement {
 
 	public function acceptReconciliate(): bool {
 
-		$this->expects(['cReconciliation']);
+		$this->expects(['cReconciliation', 'account']);
 
 		return (
+			// Une opération dont le relevé attend son compte peut encore être écartée comme doublon quand il est choisi, avec
+			// ses rapprochements (`ImportLib::update()`)
+			$this['account']->notEmpty() and
 			$this->getReconciliationMissing() !== 0.0 and
 			($this['reconciliationStatus'] === NULL or $this['reconciliationStatus'] === Cashflow::PARTIAL) and
 			$this['status'] === Cashflow::WAITING // S'il y a eu des écritures créées manuellement
@@ -93,24 +88,6 @@ class Cashflow extends CashflowElement {
 			$this->acceptReconciliate() and
 			$this['isStripePayout'] === FALSE
 		);
-
-	}
-
-	public function acceptReconciliateSale(): bool {
-
-		return $this->acceptReconciliate() and \structure\Structure::getConnected()->conf(\structure\Feature::class)['hasSales'];
-
-	}
-
-	public function acceptReconciliateInvoice(): bool {
-
-		return $this->acceptReconciliate() and \structure\Structure::getConnected()->conf(\structure\Feature::class)['hasInvoices'];
-
-	}
-
-	public function acceptReconciliateInvoicing(): bool {
-
-		return $this->acceptReconciliate() and \structure\Structure::getConnected()->conf(\structure\Feature::class)['hasPdp'];
 
 	}
 
@@ -222,17 +199,45 @@ class Cashflow extends CashflowElement {
 	}
 
 	public function acceptAllocate(): bool {
+		return ($this->notEmpty() and $this->getAllocateRefusal() === NULL);
+	}
 
-		if($this->empty()) {
-			return FALSE;
+	/**
+	 * Pourquoi l'opération n'attend plus d'écriture, NULL quand elle en attend une : la page restée ouverte pendant qu'un
+	 * autre geste la traitait le dit (`CashflowLib::validateAllocate()`).
+	 */
+	public function getAllocateRefusal(): ?string {
+
+		$this->expects(['status', 'reconciliationStatus', 'cReconciliation']);
+
+		if($this['status'] === Cashflow::DELETED) {
+			return 'deleted';
 		}
 
-		$this->expects(['cReconciliation']);
+		if($this['status'] !== Cashflow::WAITING) {
+			return 'allocated';
+		}
+
+		if(
+			in_array($this['reconciliationStatus'], [NULL, Cashflow::PARTIAL], TRUE) === FALSE or
+			$this->getReconciliationMissing() === 0.0
+		) {
+			return 'reconciliated';
+		}
+
+		return NULL;
+
+	}
+
+	/**
+	 * Le rattachement écrit la contrepartie de banque du côté de l'opération : il ne prend rien d'une opération que ses écritures
+	 * et ses rapprochements dépassent déjà.
+	 */
+	public function acceptAttach(): bool {
 
 		return (
-			$this->getReconciliationMissing() !== 0.0 and
-			($this['reconciliationStatus'] === NULL or $this['reconciliationStatus'] === Cashflow::PARTIAL) and
-			$this['status'] === Cashflow::WAITING // S'il y a eu des écritures créées manuellement
+			$this->acceptAllocate() and
+			($this['cOperationCashflow']->empty() or $this->getReconciliationMissing() * $this['amount'] > 0.0)
 		);
 
 	}
@@ -288,21 +293,23 @@ class Cashflow extends CashflowElement {
 
 	}
 
-	public function sumReconciliated(): float {
-
-		$this->expects(['cReconciliation']);
-
-		if(empty($this['cReconciliation'])) {
-			return 0.0;
-		}
-
-		return round($this['cReconciliation']->sum(fn($e) => $e['amount']) ?? 0, 2);
-
-	}
-
 	public function acceptManageAccountingGapAutomatically(): bool {
 
 		return $this['cReconciliation']->count() <= 1;
+
+	}
+
+	/**
+	 * La ligne est-elle du côté de la banque dans ce que montre le rattachement ? À l'engagement, seule celle du compte de
+	 * l'opération l'est : un virement montre la ligne de l'autre banque.
+	 */
+	public function isBankSide(\journal\Operation $eOperation): bool {
+
+		if($eOperation['financialYear']->isAccrualEnabled() and $this['account']['accountNumber'] !== NULL) {
+			return ($eOperation['accountLabel'] === \account\AccountLabelLib::pad($this['account']['accountNumber']));
+		}
+
+		return \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS);
 
 	}
 
@@ -311,12 +318,32 @@ class Cashflow extends CashflowElement {
 	 * Exclut donc du calcul :
 	 * - les rapprochements enregistrés
 	 * - les écritures (en 512) déjà créées
+	 * - les rapprochements importés au livre des recettes, dont l'écriture n'a pas de ligne de banque
+	 *
+	 * @param ?string $hashRewritten L'écriture en train d'être modifiée : sa ligne de banque est déjà retirée et va être
+	 * réécrite, son rapprochement ne prend donc rien
 	 */
-	public function getReconciliationMissing(): float {
+	public function getReconciliationMissing(?string $hashRewritten = NULL): float {
 
 		$this->expects(['type', 'cReconciliation', 'cOperationCashflow']);
 
-		$reconciliatedCollection = $this['cReconciliation']->find(fn($e) => $e['accountingHash'] === NULL);
+		$hasBankLine = [];
+
+		foreach($this['cOperationCashflow'] as $eOperationCashflow) {
+
+			$hash = $eOperationCashflow['operation']['hash'];
+
+			$hasBankLine[$hash] = (
+				($hasBankLine[$hash] ?? FALSE) or
+				\account\AccountLabelLib::isFromClass($eOperationCashflow['operation']['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS)
+			);
+
+		}
+
+		$reconciliatedCollection = $this['cReconciliation']->find(fn($e) => (
+			$e['accountingHash'] === NULL or
+			($e['accountingHash'] !== $hashRewritten and ($hasBankLine[$e['accountingHash']] ?? TRUE) === FALSE)
+		));
 		$reconciliated = $reconciliatedCollection->sum(fn($e) => $e['amount']);
 		$reconciliationHashes = array_unique($reconciliatedCollection->getColumn('accountingHash'));
 
@@ -377,6 +404,20 @@ class Cashflow extends CashflowElement {
 	}
 
 	/**
+	 * Ce que les écritures rattachées à l'opération enregistrent déjà en banque, au signe de l'opération bancaire, sans
+	 * celles du jeu `$hashExcluded`.
+	 */
+	public function getRecordedAmount(?string $hashExcluded = NULL): float {
+
+		$this->expects(['cOperationCashflow']);
+
+		$hashes = array_unique($this['cOperationCashflow']->getColumnCollection('operation')->getColumn('hash'));
+
+		return round(array_sum(array_map(fn(string $hash) => $this->getOperationAmount($hash), array_diff($hashes, [$hashExcluded]))), 2);
+
+	}
+
+	/**
 	 * Le plus gros règlement que l'opération accepte : ce qui lui manque, plus l'écart toléré par la
 	 * structure tant qu'elle ne porte aucun rapprochement, l'export ne soldant l'écart que d'un
 	 * règlement seul (`acceptManageAccountingGapAutomatically()`). Sans rapprochement l'opération est
@@ -410,11 +451,58 @@ class Cashflow extends CashflowElement {
 
 	public function getMemo(): string {
 
-		if(mb_strlen($this['memo']) <= 1) {
+		if($this['memo'] === NULL or mb_strlen($this['memo']) <= 1) {
 			return $this['name'] ?? '';
 		}
 
 		return $this['memo'];
+
+	}
+
+	/**
+	 * La ligne de banque que le groupe a déjà pour cette opération : au compte de la banque, sinon au compte 512 que lui
+	 * donnait le FEC d'un cabinet. Vide quand le groupe n'en a aucune.
+	 *
+	 * Son montant est ce que les autres groupes et les rapprochements laissent de l'opération, dont le groupe peut ne régler
+	 * qu'une partie. Il la sépare de la ligne que le même groupe écrit pour une autre banque, dans un virement interne.
+	 * Une opération comptée deux fois ne laisse rien : la ligne est alors la seule du groupe dans le sens de l'opération,
+	 * si le groupe est équilibré. Dans un groupe qui ne l'est pas, elle peut être un écart de quelques centimes, dont la
+	 * vraie ligne de banque manque.
+	 */
+	public function extractBankLine(\Collection $cOperation): \journal\Operation {
+
+		if($cOperation->empty()) {
+			return new \journal\Operation();
+		}
+
+		$amount = round($this->getReconciliationMissing() + $this->getOperationAmount($cOperation->first()['hash']), 2);
+
+		$cOperationBank = $cOperation->find(fn(\journal\Operation $eOperation) => (
+			\account\AccountLabelLib::isFromClass($eOperation['accountNumber'], \account\AccountSetting::BANK_ACCOUNT_CLASS) and
+			$eOperation['type'] === (($amount > 0) ? \journal\Operation::DEBIT : \journal\Operation::CREDIT) and
+			round($eOperation['amount'], 2) === abs($amount)
+		));
+
+		if($cOperationBank->empty()) {
+
+			if(round($cOperation->sum(fn(\journal\Operation $eOperation) => $eOperation->getSignedAmount()), 2) !== 0.0) {
+				return new \journal\Operation();
+			}
+
+			$cOperationBank = $cOperation->find(fn(\journal\Operation $eOperation) => (
+				\account\AccountLabelLib::isFromClass($eOperation['accountNumber'], \account\AccountSetting::BANK_ACCOUNT_CLASS) and
+				$eOperation['type'] === (($this['amount'] > 0) ? \journal\Operation::DEBIT : \journal\Operation::CREDIT)
+			));
+
+			return $cOperationBank->count() === 1 ? $cOperationBank->first() : new \journal\Operation();
+
+		}
+
+		return $cOperationBank->find(
+			fn(\journal\Operation $eOperation) => $eOperation['accountNumber'] === $this['account']['accountNumber'],
+			limit: 1,
+			default: $cOperationBank->first()
+		);
 
 	}
 

@@ -806,8 +806,8 @@ class ImportLotTest extends \account\AccountingTest {
 			$isRefused = TRUE;
 		}
 
-		// treatByTask() annule la transaction avant de relancer l'exception, celle du test et son décor
-		// avec : après un refus, il ne reste rien à relire.
+		// treatByTask() annule l'écriture du fichier avant de relancer l'exception : après un refus, les
+		// lignes comptées plus bas n'existent plus.
 		if($this->assertFalse($isRefused, 'la tâche écrit dans l\'exercice créé au lancement, sans le refus de OperationLib') === FALSE) {
 			return;
 		}
@@ -815,6 +815,47 @@ class ImportLotTest extends \account\AccountingTest {
 		$this->assertEquals(Import::DONE, ImportLib::getById($eImport['id'])['status'], 'le fichier est écrit');
 		$this->assertEquals(count(self::LINES), \journal\Operation::model()->whereImport($eImport)->whereFinancialYear($eFinancialYear)->count(), 'ses lignes sont dans l\'exercice créé');
 		$this->assertEquals(0, \journal\Operation::model()->whereImport($eImport)->whereJournalCode(NULL)->count(), 'et aucune n\'est écrite sans le journal créé');
+
+	}
+
+	/**
+	 * Le plan d'un exercice reste lui aussi en mémoire d'une tâche à l'autre (AccountLib::deferred()). L'utilisateur
+	 * crée un compte entre deux fichiers du même exercice, et le choisit pour le second : la file le relit
+	 * (treatImport()), sans quoi elle tient le compte pour perdu et rend le fichier avec la question déjà répondue.
+	 */
+	public function testTaskReadsAccountCreatedSinceThePreviousFile(): void {
+
+		$eImport = $this->launchOnAccountCreatedSince();
+
+		if($eImport->empty()) {
+			return;
+		}
+
+		$this->serveTask($eImport);
+
+		$this->assertEquals(Import::DONE, ImportLib::getById($eImport['id'])['status'], 'le second fichier est écrit, sans revenir à l\'utilisateur');
+		$this->assertEquals(1, \journal\Operation::model()->whereImport($eImport)->whereAccountNumber('6790')->count(), 'sa ligne est sur le compte créé');
+
+	}
+
+	/**
+	 * Un import en file sans ses règles les extrait du fichier et du plan (treatImport()) : le compte créé entre deux
+	 * fichiers y est cherché aussi.
+	 */
+	public function testTaskExtractsRulesWithAccountCreatedSinceThePreviousFile(): void {
+
+		$eImport = $this->launchOnAccountCreatedSince();
+
+		if($eImport->empty()) {
+			return;
+		}
+
+		// Sans build() : aucun formulaire ne vide les règles d'un import, état que treatImport() sait reprendre
+		Import::model()->update($eImport, ['rules' => []]);
+
+		$this->serveTask($eImport);
+
+		$this->assertEquals(Import::DONE, ImportLib::getById($eImport['id'])['status'], 'le fichier aux règles extraites par la file est écrit, sans revenir à l\'utilisateur');
 
 	}
 
@@ -1163,7 +1204,7 @@ class ImportLotTest extends \account\AccountingTest {
 
 		$eFinancialYear = $this->createWithCalculatedOpening();
 
-		$eImport = $this->deposit(lines: array_merge(self::LINES_OPENING, self::LINES));
+		$eImport = $this->deposit(lines: $this->getLinesSameOpening());
 
 		$this->launch(ImportLib::getLot(), ['openingAction' => ['2023-01-01' => Import::SKIP]]);
 
@@ -1205,7 +1246,10 @@ class ImportLotTest extends \account\AccountingTest {
 
 		$this->assertFalse(\journal\OperationLib::isOpeningDeletable($eFinancialYear), 'une ligne numérotée garde les à-nouveaux');
 
-		$eImport = $this->deposit(lines: array_merge(self::LINES_OPENING, self::LINES));
+		$problems = ImportLib::read($this->getStructure(), new Import(), 'zzImportLotAi.txt', self::HEADER."\n".implode("\n", array_merge(self::LINES_OPENING, self::LINES)));
+		$this->assertEquals(['content.opening'], array_keys($problems), 'un fichier dont les à-nouveaux diffèrent est refusé');
+
+		$eImport = $this->deposit(lines: $this->getLinesSameOpening());
 
 		$cImport = ImportLib::getLot();
 
@@ -1226,7 +1270,10 @@ class ImportLotTest extends \account\AccountingTest {
 
 		$eFinancialYear = $this->createWithCalculatedOpening(letter: \journal\JournalSetting::HASH_LETTER_FEC_IMPORT);
 
-		$eImport = $this->deposit(lines: array_merge(self::LINES_OPENING, self::LINES));
+		$problems = ImportLib::read($this->getStructure(), new Import(), 'zzImportLotAi.txt', self::HEADER."\n".implode("\n", array_merge(self::LINES_OPENING, self::LINES)));
+		$this->assertEquals(['content.opening'], array_keys($problems), 'un fichier dont les à-nouveaux diffèrent est refusé');
+
+		$eImport = $this->deposit(lines: $this->getLinesSameOpening());
 
 		$cImport = ImportLib::getLot();
 
@@ -1630,6 +1677,11 @@ class ImportLotTest extends \account\AccountingTest {
 
 	}
 
+	/** Le même fichier avec les à-nouveaux de createWithCalculatedOpening() : aucun écart à garder ceux en place. */
+	private function getLinesSameOpening(): array {
+		return array_merge(str_replace('300,00', '200,00', self::LINES_OPENING), self::LINES);
+	}
+
 	private function getAnswersOpening(): array {
 
 		return [
@@ -1840,6 +1892,77 @@ class ImportLotTest extends \account\AccountingTest {
 		$eImport['status'] = Import::CANCELLED;
 
 		ImportLib::update($eImport, ['status']);
+
+	}
+
+	/** La tâche d'un import, comme la file la sert. */
+	private function serveTask(Import $eImport): void {
+
+		try {
+
+			\queue\QueueLib::serve(new \queue\Task(['reference' => $this->eStructure['id'], 'action' => ImportLib::TREAT, 'element' => $eImport['id'], 'tries' => 0]));
+
+		} catch(\queue\TaskPostponed) {
+			// Un fichier rendu à l'utilisateur garde sa tâche en file : le cas le lit au statut de l'import
+		}
+
+	}
+
+	/**
+	 * Un second fichier de 2023, lancé sur le compte 6790 que l'utilisateur a créé après l'écriture du premier. Rend un
+	 * import vide quand le premier n'est pas écrit.
+	 *
+	 * Le test n'a qu'un processus, et AccountLib::create() vide le mémo de celui qui crée : ce que la file avait lu
+	 * pour le premier fichier y est donc remis avant qu'elle serve le second.
+	 */
+	private function launchOnAccountCreatedSince(): Import {
+
+		$this->completeNeighbour();
+
+		$eImportFirst = $this->deposit(lines: str_replace('67900002|AUTRES CHARGES EXCEPT', '60100000|ACHATS', self::LINES));
+
+		$this->launch(ImportLib::getLot(), [], $this->getAnswers());
+		$this->serveTask($eImportFirst);
+
+		if($this->assertDecorPresent(ImportLib::getById($eImportFirst['id'])['status'] === Import::DONE, 'un premier fichier écrit, dont la file a lu le plan') === FALSE) {
+			return new Import();
+		}
+
+		$eFinancialYear = $this->getImportFinancialYear($eImportFirst);
+		$cAccountRead = \account\AccountLib::deferred($this->eStructure, $eFinancialYear);
+
+		$eImport = $this->deposit(lines: str_replace('|F2|', '|F3|', self::LINES));
+
+		$this->createAccount($eFinancialYear, '6790', 'Autres charges');
+
+		$this->launch(ImportLib::getLot(), [], ['comptes' => [ImportLib::getRuleKey('67900002', 'AUTRES CHARGES EXCEPT') => '6790']] + $this->getAnswers());
+
+		$this->assertFalse($cAccountRead->offsetExists('6790'), 'contrôle du décor : la file a lu le plan avant la création du compte');
+
+		new \ReflectionProperty(\account\AccountLib::class, 'cAccountByKey')->setValue(NULL, [\account\AccountLib::getKey($this->eStructure, $eFinancialYear) => $cAccountRead]);
+
+		return $eImport;
+
+	}
+
+	private function createAccount(FinancialYear $eFinancialYear, string $class, string $description): void {
+
+		$eAccount = new \account\Account([
+			// SPECIAL(user) ne se peuple pas hors session web
+			'createdBy' => $this->getAdministrator(),
+		]);
+
+		$fw = new \FailWatch();
+
+		$eAccount->build(['financialYear', 'class', 'description'], [
+			'financialYear' => $eFinancialYear['id'],
+			'class' => $class,
+			'description' => $description,
+		]);
+
+		$this->assertTrue($fw->ok(), 'contrôle du décor : le compte '.$class.' passe les contrôles de saisie : '.json_encode($fw->get()));
+
+		\account\AccountLib::create($eAccount);
 
 	}
 

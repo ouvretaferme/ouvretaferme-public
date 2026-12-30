@@ -104,4 +104,27 @@ class CabinetReadFecTest extends \Test {
 
 	}
 
+	/** Une dépréciation (29x, 292 compris) n'est ni du brut, ni un amortissement cumulé, ni une acquisition quand elle se reprend : elle se rend à part. */
+	public function testDepreciationIsApart(): void {
+
+		$fec = $this->getFec(FALSE, $this->getOrder());
+		$expected = CabinetLib::readFec($fec, '2025-01-01');
+
+		foreach([['AN', '20250101', '29154000', '0,00', '5000,00'], ['OD', '20251231', '29154000', '1500,00', '0,00'], ['OD', '20251231', '29200000', '0,00', '800,00']] as [$journalCode, $date, $account, $debit, $credit]) {
+			$fec .= implode('|', [$journalCode, $journalCode, '9', $date, $account, 'Dépréciation', '', '', 'P9', $date, 'Dépréciation', $debit, $credit, '', '', $date, '', ''])."\n";
+		}
+
+		$read = CabinetLib::readFec($fec, '2025-01-01');
+
+		foreach(['opening', 'closing'] as $situation) {
+			foreach(['brut', 'amortization'] as $key) {
+				$this->assertEquals($expected[$situation][$key], $read[$situation][$key], $situation.' '.$key);
+			}
+		}
+
+		$this->assertEquals($expected['acquisitions'], $read['acquisitions'], 'la reprise n\'est pas une acquisition');
+		$this->assertEquals([['29154' => 5000.0], ['292' => 800.0, '29154' => 3500.0]], [$read['opening']['depreciation'], $read['closing']['depreciation']]);
+
+	}
+
 }

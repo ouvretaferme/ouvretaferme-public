@@ -239,10 +239,14 @@ div.shop-write-fqn label {
 @media (max-width: 575px) {
 
 	/* Un form-control d'input-group rétrécit sous son contenu (flex: 1, min-width: 0) : l'heure se coupait derrière un jour long */
-	#shop-date-create-collection [data-window] .input-group > input[type="time"] {
+	:is(#shop-date-create-collection, #shop-date-update-order-collection) [data-window] .input-group > input[type="time"] {
 		flex: none;
 		width: auto;
 	}
+
+}
+
+@media not all and (min-width: 768px) {
 
 	#shop-date-create-collection .date-points-days:not(.date-points-days-single) {
 		grid-template-columns: repeat(var(--date-points-days), minmax(0, 1fr));
@@ -269,6 +273,7 @@ div.shop-write-fqn label {
 
 	#shop-date-create-collection .date-points-days:not(.date-points-days-single) .util-table-row > [data-points-day] {
 		grid-row: 2;
+		flex-direction: column;
 	}
 
 }

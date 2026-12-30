@@ -87,12 +87,12 @@ class ContributeUi {
 	}
 
 	/**
-	 * Le bouton de l'étape des prix. « Continuer » tant qu'il reste des étapes à
+	 * Le bouton de l'étape des prix. « Renseigner ma ferme » tant qu'il reste des étapes à
 	 * franchir ; une réponse dont les prix sont repris n'en a plus qu'une, et son
 	 * bouton dit ce qu'il fait.
 	 */
 	protected function getPricesLabel(): string {
-		return s("Continuer");
+		return s("Renseigner ma ferme");
 	}
 
 	/**
@@ -112,12 +112,19 @@ class ContributeUi {
 
 	}
 
+	/**
+	 * Ce que l'envoi change au-delà des prix, au-dessus du bouton qui le fait.
+	 */
+	protected function getPricesNotice(): string {
+		return '';
+	}
+
 	protected function getStructureSubtitle(int $prices): string {
-		return p("Votre prix est prêt à être enregistré.", "Vos {value} prix sont prêts à être enregistrés.", $prices).'<br/>'.s("Nous avons besoin de quelques informations pour intégrer votre ferme aux données régionales.");
+		return p("Votre prix est prêt à être enregistré.", "Vos {value} prix sont prêts à être enregistrés.", $prices).'<br/>'.s("Décrivez votre ferme pour que vos prix comptent aussi dans les relevés de votre région.");
 	}
 
 	protected function getPostcodeHelp(): string {
-		return s("Il n'apparaît nulle part dans les relevés de prix : nous n'en tirons que votre département et votre région.");
+		return s("Votre code postal n'apparait dans aucun relevé de prix, seuls votre département et votre région en sont tirés.");
 	}
 
 	/**
@@ -159,7 +166,7 @@ class ContributeUi {
 		);
 
 		$h .= $form->group(
-			content: $form->submit(s("Continuer"))
+			content: $form->submit(s("Créer mon compte"))
 		);
 
 		return $h;
@@ -182,7 +189,7 @@ class ContributeUi {
 
 		$position = array_search($current, array_keys($steps), TRUE);
 
-		$h = '<div class="util-steps">';
+		$h = '<div class="util-steps mb-3">';
 
 			foreach($steps as $step => $label) {
 
@@ -262,7 +269,7 @@ class ContributeUi {
 			$h .= '</div>';
 
 			$h .= '<div class="quotation-contribute-buttons">';
-				$h .= $form->submit(s("Continuer"), ['class' => 'btn btn-lg btn-primary']);
+				$h .= $form->submit(s("Renseigner mes prix"), ['class' => 'btn btn-lg btn-primary']);
 			$h .= '</div>';
 
 		$h .= $form->close();
@@ -293,6 +300,14 @@ class ContributeUi {
 
 			$h .= $this->getPricesHidden($form, $sectors);
 
+			$cQuotationKnown = $this->getPricesKnown($cQuotation);
+			$quotationsKnown = $cQuotationKnown->getIds();
+			$cQuotationOther = $cQuotation->find(fn(Quotation $eQuotation) => in_array($eQuotation['id'], $quotationsKnown, TRUE) === FALSE);
+
+			if($cQuotationKnown->notEmpty()) {
+				$h .= $this->getPricesFold($form, s("Déjà renseignés"), $cQuotationKnown, $prices);
+			}
+
 			// Une grille par filière, sous son titre : les espèces d'une filière ne disent pas où commence la suivante,
 			// et une saisie qui passe des légumes aux aromates sans rien entre les deux se lit comme une seule liste.
 			// Une filière seule garde le sien.
@@ -300,34 +315,18 @@ class ContributeUi {
 			// Le titre replie sa filière, ouverte au chargement : une filière remplie se ferme pour atteindre la
 			// suivante sans parcourir ses cent produits. Fermée, elle garde ses champs dans le formulaire, et l'envoi
 			// les emporte avec les autres.
-			foreach($cQuotation->getColumnCollection('sector', 'sector') as $eSector) {
+			foreach($cQuotationOther->getColumnCollection('sector', 'sector') as $eSector) {
 
-				$cQuotationSector = $cQuotation->find(fn(Quotation $eQuotation) => $eQuotation['sector']->is($eSector));
+				$cQuotationSector = $cQuotationOther->find(fn(Quotation $eQuotation) => $eQuotation['sector']->is($eSector));
 
-				$h .= '<div class="quotation-sector">';
-
-					$grid = '<div class="util-table util-table-bordered util-table-stack util-list-cards util-table-plain quotation-contribute-grid">';
-
-						$grid .= '<div class="util-table-head">';
-							$grid .= '<div>'.s("Produit").'</div>';
-							$grid .= '<div>'.s("Vente directe").'<small>'.s("TTC").'</small></div>';
-							$grid .= '<div>'.s("Vente en magasin").'<small>'.s("HT").'</small></div>';
-						$grid .= '</div>';
-
-						foreach($cQuotationSector as $eQuotation) {
-							$grid .= $this->getPricesRow($form, $eQuotation, $prices);
-						}
-
-					$grid .= '</div>';
-
-					$h .= \main\DesignUi::getFold('<h2>'.\main\DesignUi::getFoldHead('<span>'.SectorUi::getLabel($eSector).' '.\main\DesignUi::getCounter($cQuotationSector->count()).'</span>').'</h2>', $grid, TRUE);
-
-				$h .= '</div>';
+				$h .= $this->getPricesFold($form, SectorUi::getLabel($eSector), $cQuotationSector, $prices);
 
 			}
 
+			$h .= $this->getPricesNotice();
+
 			$h .= '<div class="quotation-contribute-buttons">';
-				$h .= $form->submit($this->getPricesLabel(), ['class' => 'btn btn-primary btn-xl']);
+				$h .= $this->getPricesSubmit($form);
 			$h .= '</div>';
 
 		$h .= $form->close();
@@ -336,17 +335,46 @@ class ContributeUi {
 
 	}
 
+	private function getPricesFold(\util\FormUi $form, string $title, \Collection $cQuotation, array $prices): string {
+
+		$grid = '<div class="util-table util-table-bordered util-table-stack util-table-stack-compact util-list-cards util-table-plain quotation-contribute-grid">';
+
+			$grid .= '<div class="util-table-head">';
+				$grid .= '<div>'.s("Produit").'</div>';
+				$grid .= '<div>'.s("Vente directe").'<small class="quotation-head-taxes">'.s("TTC").'</small></div>';
+				$grid .= '<div>'.s("Vente en magasin").'<small class="quotation-head-taxes">'.s("HT").'</small></div>';
+			$grid .= '</div>';
+
+			foreach($cQuotation as $eQuotation) {
+				$grid .= $this->getPricesRow($form, $eQuotation, $prices);
+			}
+
+		$grid .= '</div>';
+
+		$h = '<div class="quotation-sector">';
+			$h .= \main\DesignUi::getFold('<h2>'.\main\DesignUi::getFoldHead('<span>'.$title.' '.\main\DesignUi::getCounter($cQuotation->count()).'</span>').'</h2>', $grid, TRUE);
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
 	/**
-	 * Au téléphone, chaque produit se replie sur son nom (`\main\DesignUi::getFoldRow()`) : la liste se parcourt sans
-	 * défiler sous des champs vides, et un toucher sur le nom ouvre ses deux prix. Un produit déjà chiffré
-	 * s'ouvre d'office, ses prix ne se cachent pas à qui revient les relire.
+	 * Les cotations dont un prix est déjà enregistré, que la grille rassemble en tête. Le tunnel public n'en connait aucune.
+	 */
+	protected function getPricesKnown(\Collection $cQuotation): \Collection {
+		return new \Collection();
+	}
+
+	protected function getPricesSubmit(\util\FormUi $form): string {
+		return $form->submit($this->getPricesLabel(), ['class' => 'btn btn-primary btn-xl']);
+	}
+
+	/**
+	 * Au téléphone, les deux prix d'un produit restent sous son nom, jamais repliés (décidé le 2026-12-24). Le rang garde
+	 * `\main\DesignUi::getFoldRow()` pour son script, qui rouvre la filière fermée d'un prix refusé et y place le curseur.
 	 */
 	private function getPricesRow(\util\FormUi $form, Quotation $eQuotation, array $prices): string {
-
-		$open = (
-			($prices[$eQuotation['id'].'_'.Suggestion::PRIVATE] ?? NULL) !== NULL or
-			($prices[$eQuotation['id'].'_'.Suggestion::PRO] ?? NULL) !== NULL
-		);
 
 		$subject = '<span class="util-list-subject">';
 			$subject .= encode($eQuotation['name']).' ';
@@ -375,25 +403,27 @@ class ContributeUi {
 				$attributes['onchange'] = 'QuotationSuggestion.checkPrice(this)';
 			}
 
-			$h = '<div class="quotation-price-label">'.(($type === Suggestion::PRIVATE) ? s("Vente directe") : s("Vente en magasin")).'</div>';
+			$field = $form->number('price['.$eQuotation['id'].'_'.$type.']', $prices[$eQuotation['id'].'_'.$type] ?? NULL, $attributes);
+
+			$h = SuggestionUi::getPriceLabel($form, $type, TRUE);
+
 			$h .= '<div class="quotation-price-field" data-wrapper="price['.$eQuotation['id'].'_'.$type.']">';
 				$h .= $form->inputGroup(
-					$form->number('price['.$eQuotation['id'].'_'.$type.']', $prices[$eQuotation['id'].'_'.$type] ?? NULL, $attributes).
+					$field.
 					// L'unité après l'assiette : c'est elle qui décide du montant à
 					// saisir. Un prix au kilo tapé sur une cotation à la pièce ne
 					// produit aucune erreur, il fausse la médiane en silence.
-					$form->unit('€ <small>'.$taxes.'</small> <small class="color-muted">/ '.encode($eQuotation['unit']['short'] ?? $eQuotation['unit']['singular']).'</small>')
+					$form->unit('€ <small class="util-table-stack-table-only">'.$taxes.'</small> <small class="color-muted">/ '.encode($eQuotation['unit']['short'] ?? $eQuotation['unit']['singular']).'</small>')
 				);
 			$h .= '</div>';
 
 			// Rempli par le JS, mais les deux textes viennent du serveur pour
 			// rester traduisibles. Deux et non un : « vérifiez votre saisie » ne
 			// dit pas dans quel sens regarder, et c'est la seule chose qui aide.
-			// data-fold-hold : le rang ne se replie pas sur une alerte affichée.
 			if($guard !== NULL) {
-				$h .= '<div class="quotation-guard" data-fold-hold '.
-					'data-message-low="'.encode(s("Votre prix semble anormalement bas, veuillez vérifier votre saisie")).'" '.
-					'data-message-high="'.encode(s("Votre prix semble anormalement haut, veuillez vérifier votre saisie")).'"></div>';
+				$h .= '<div class="quotation-guard" '.
+					'data-message-low="'.encode(s("Votre prix semble anormalement bas, vérifiez votre saisie.")).'" '.
+					'data-message-high="'.encode(s("Votre prix semble anormalement haut, vérifiez votre saisie.")).'"></div>';
 			}
 
 			$contents[] = $h;
@@ -403,10 +433,10 @@ class ContributeUi {
 		return \main\DesignUi::getFoldRow(
 			$head,
 			$contents,
-			open: $open,
+			open: TRUE,
 			class: 'quotation-contribute-row',
 			headClass: 'quotation-entry-name',
-			contentClass: 'quotation-price'
+			contentClass: 'quotation-price util-table-stack-field'
 		);
 
 	}
@@ -421,7 +451,7 @@ class ContributeUi {
 	 */
 	protected function getAccountNotice(): string {
 
-		$h = '<p>'.s("Connectez-vous pour saisir vos prix depuis votre ferme : vos filières y sont déjà réglées, et vos produits vous proposent leurs tarifs.").'</p>';
+		$h = '<p>'.s("Connectez-vous pour saisir vos prix depuis votre ferme. Vos filières y sont déjà réglées, et les tarifs de vos produits vous y sont proposés.").'</p>';
 		// Pas de `redirect` vers le tunnel : une fois connecté, celui-ci renvoie à
 		// l'accueil. Le lien mène donc là où la connexion mène naturellement, et les
 		// prix déjà saisis attendent sur l'écran de saisie de la ferme.
@@ -440,8 +470,8 @@ class ContributeUi {
 	 */
 	protected function getStructureInfo(): string {
 
-		$h = '<p>'.s("Des relevés de prix ne valent que si chaque prix vient d'une ferme réelle et n'y compte qu'une fois : c'est ce que garantit le SIRET, qui n'est jamais publié. Le code postal sert à vous situer car sans lui, vos prix comptent dans le prix national mais dans aucun prix de région ni de département, et vous ne pourrez pas vous comparer à vos voisins.").'</p>';
-		$h .= '<p>'.s("Ces informations sont enregistrées avec votre compte : vous ne les saisirez qu'une fois, les prochaines transmissions ne demanderont plus que vos prix.").'</p>';
+		$h = '<p>'.s("Le SIRET garantit que chaque prix vient d'une ferme réelle et ne compte qu'une fois dans les relevés. Il n'est jamais publié. Sans code postal, vos prix comptent dans le prix national mais dans aucun prix de région ni de département, et vous ne pouvez pas vous comparer à vos voisins.").'</p>';
+		$h .= '<p>'.s("Ces informations sont enregistrées avec votre compte. Vous ne les saisirez qu'une fois, et ne renseignerez ensuite que vos prix.").'</p>';
 
 		return \main\DesignUi::getAccentCard('info', NULL, s("Pourquoi ces informations ?"), $h);
 
@@ -529,19 +559,7 @@ class ContributeUi {
 				$d->after = \util\FormUi::info($this->getPostcodeHelp());
 			});
 
-			// Le mode de production sépare deux relevés de prix : un prix bio et un prix
-			// conventionnel ne se comparent pas. Demandé ici et obligatoire, parce qu'il
-			// n'y a pas de valeur neutre — répondre à la place du producteur le rangerait
-			// dans un segment qu'il n'a pas choisi.
-			$h .= $form->dynamicGroup($eStructure, 'organic*', function(\PropertyDescriber $d) {
-				$d->label = s("Êtes-vous en agriculture biologique ?");
-				// Sans `required` : c'est lui qui supprime l'option vide du select
-				// (`FormUi::select()`), et la liste s'ouvrirait alors sur « Non ». Un
-				// producteur bio qui ne touche pas au champ serait rangé en conventionnel
-				// sans l'avoir dit. La réponse reste exigée, côté serveur.
-				$d->attributes = ['placeholder' => s("< Choisissez >")];
-				$d->after = \util\FormUi::info(s("Les prix bio et conventionnels sont relevés séparément. La conversion compte comme du bio."));
-			});
+			$h .= $this->getStructureOrganic($form, $eStructure);
 
 			$h .= $this->getStructureEmail($form);
 
@@ -552,6 +570,26 @@ class ContributeUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Le mode de production sépare deux relevés de prix : un prix bio et un prix conventionnel ne se
+	 * comparent pas. Demandé et obligatoire, parce qu'il n'y a pas de valeur neutre : répondre à la place du
+	 * producteur le rangerait dans un segment qu'il n'a pas choisi. Une ferme qui a un compte y lit ce qu'elle a déclaré
+	 * sur sa fiche.
+	 */
+	protected function getStructureOrganic(\util\FormUi $form, \structure\Structure $eStructure, ?string $consequence = NULL): string {
+
+		return $form->dynamicGroup($eStructure, 'organic*', function(\PropertyDescriber $d) use ($consequence) {
+			$d->label = s("Êtes-vous en agriculture biologique ?");
+			// Sans `required` : c'est lui qui supprime l'option vide du select
+			// (`FormUi::select()`), et la liste s'ouvrirait alors sur « Non ». Un
+			// producteur bio qui ne touche pas au champ serait rangé en conventionnel
+			// sans l'avoir dit. La réponse reste exigée, côté serveur.
+			$d->attributes = ['placeholder' => s("< Choisissez >")];
+			$d->after = \util\FormUi::info(s("Les prix bio et conventionnels sont relevés séparément. La conversion compte comme du bio.").($consequence === NULL ? '' : '<br/>'.$consequence));
+		});
 
 	}
 
@@ -573,7 +611,7 @@ class ContributeUi {
 
 		$h .= $this->getHeader(
 			s("Votre compte"),
-			s("Il ne reste qu'une adresse e-mail et un mot de passe à choisir. Vos prix et votre ferme sont conservés, ils seront enregistrés dès votre première connexion !")
+			s("Il ne reste qu'une adresse e-mail et un mot de passe à choisir. Vos prix et votre ferme sont conservés, et seront enregistrés dès votre première connexion.")
 		);
 
 		// Les deux indicateurs en chiffres en ligne, comme la synthèse des relevés de prix
@@ -624,7 +662,7 @@ class ContributeUi {
 	public function getDone(): string {
 
 		$h = '<div class="util-block-success">';
-			$h .= s("Vos prix ont été enregistrés, merci ! Ils compteront dans le prochain relevé.");
+			$h .= s("Merci, vos prix sont enregistrés. Ils compteront dans le prochain relevé.");
 		$h .= '</div>';
 
 		return $h;

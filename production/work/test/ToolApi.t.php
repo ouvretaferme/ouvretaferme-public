@@ -71,6 +71,40 @@ class ToolApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Un matériel supprimé que des interventions citent garde sa ligne, et se lit encore : il ne se modifie plus. */
+	public function testDeletedToolIsNotUpdated(): void {
+
+		$body = [
+			'name' => 'Test API Tool supprimé',
+			'action' => NULL,
+			'stock' => 10,
+			'comment' => NULL,
+			'routineName' => NULL,
+			'routineValue' => NULL
+		];
+
+		$create = $this->callApi('POST', 'tool', body: $body);
+
+		$this->assertEquals(201, $create['status']);
+
+		$id = $create['body']['id'];
+
+		$update = $this->callApi('PUT', 'tool/{id}', body: ['stock' => 20] + $body, get: ['id' => $id]);
+		$this->assertEquals(200, $update['status'], 'un matériel actif se modifie : '.json_encode($update['body']));
+
+		// En direct : ToolLib::delete() ne pose ce statut que sur un matériel cité ailleurs, et la fiche refuse de le poster.
+		Tool::model()
+			->whereId($id)
+			->update(['status' => Tool::DELETED]);
+
+		$update = $this->callApi('PUT', 'tool/{id}', body: ['stock' => 30] + $body, get: ['id' => $id]);
+
+		$this->assertEquals(412, $update['status']);
+		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(20, Tool::model()->whereId($id)->getValue('stock'), 'le stock d\'un matériel supprimé est réécrit');
+
+	}
+
 	/**
 	 * Tool_0_1betaApi::getStandalonePropertiesUpdate() groupe ['routineName', 'routineValue'] : un PUT
 	 * "standalone" (body['properties'] renseigné) doit pouvoir mettre à jour un champ hors groupe seul
@@ -222,6 +256,113 @@ class ToolApiTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Un matériel sans type qui devient un produit déjà enregistré sous la même AMM rejoint ce produit et s'efface
+	 * (`ToolLib::update()`). La réponse rend le produit qui reste, tel qu'il était : relue sous l'ancien identifiant,
+	 * elle disait introuvable alors que la réunion était faite.
+	 */
+	public function testToolMergedIntoProductReturnsTheProduct(): void {
+
+		if(($decor = $this->getPhytoDecor()) === NULL) {
+			return;
+		}
+
+		[$eAction, [$amm, $ammNew]] = $decor;
+
+		$product = $this->callApi('POST', 'tool', body: ['stock' => 4, 'comment' => 'Observation du produit'] + $this->getPhytoBody('Test API produit', $eAction, $amm, 3.0));
+		$this->assertEquals([201, 4, 'Observation du produit'], [$product['status'], $product['body']['stock'] ?? NULL, $product['body']['comment'] ?? NULL], 'le produit du décor : '.json_encode($product['body']));
+
+		$cases = [
+			'PUT entier' => [200, fn(int $id, string $name) => $this->callApi('PUT', 'tool/{id}', body: ['stock' => 12, 'comment' => 'Observation envoyée'] + $this->getPhytoBody($name.' renommé', $eAction, $amm, 5.0), get: ['id' => $id])],
+			'PUT partiel' => [200, fn(int $id, string $name) => $this->callApi('PUT', 'tool/{id}', body: ['properties' => ['routineName', 'routineValue']] + array_intersect_key($this->getPhytoBody($name, $eAction, $amm, 5.0), ['routineName' => TRUE, 'routineValue' => TRUE]), get: ['id' => $id])],
+			'POST du même nom' => [201, fn(int $id, string $name) => $this->callApi('POST', 'tool', body: $this->getPhytoBody($name, $eAction, $amm, 5.0))],
+		];
+
+		foreach($cases as $label => [$status, $write]) {
+
+			$name = 'Test API '.$label;
+			$id = $this->createTool($name, $eAction);
+
+			$response = $write($id, $name);
+
+			$this->assertEquals($status, $response['status'], $label.' : '.json_encode($response['body']));
+			$this->assertEquals($product['body'], $response['body'], $label.' : le produit tel qu\'il était, son stock et son observation compris');
+			$this->assertFalse(Tool::model()->whereId($id)->exists(), $label.' : le matériel est effacé');
+
+		}
+
+		$id = $this->createTool('Test API AMM neuve', $eAction);
+
+		$response = $this->callApi('PUT', 'tool/{id}', body: $this->getPhytoBody('Test API AMM neuve', $eAction, $ammNew, 5.0), get: ['id' => $id]);
+
+		$this->assertEquals([200, $id, $ammNew], [$response['status'], $response['body']['id'] ?? NULL, $response['body']['routineValue']['amm'] ?? NULL], 'sous une AMM neuve, le matériel devient le produit et reste sous son identifiant');
+
+	}
+
+	/** Suivi au carnet d'entretien, le matériel reste en base, supprimé : la réponse rendait cette ligne, pas le produit. */
+	public function testFollowedToolMergedIntoProductReturnsTheProduct(): void {
+
+		if(($decor = $this->getPhytoDecor()) === NULL) {
+			return;
+		}
+
+		[$eAction, [$amm]] = $decor;
+
+		$product = $this->callApi('POST', 'tool', body: $this->getPhytoBody('Test API produit', $eAction, $amm, 3.0));
+		$this->assertEquals(201, $product['status'], 'le produit du décor : '.json_encode($product['body']));
+
+		$id = $this->createTool('Test API suivi', $eAction);
+
+		$equipment = $this->callApi('POST', 'equipment', body: ['tool' => $id, 'meter' => NULL, 'registration' => NULL]);
+		$this->assertEquals(201, $equipment['status'], 'le carnet suit le matériel : '.json_encode($equipment['body']));
+
+		// Le stock d'un matériel suivi au carnet ne s'écrit plus
+		$body = $this->getPhytoBody('Test API suivi', $eAction, $amm, 5.0);
+		unset($body['stock']);
+
+		$response = $this->callApi('PUT', 'tool/{id}', body: $body, get: ['id' => $id]);
+
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals($product['body'], $response['body']);
+		$this->assertEquals(Tool::DELETED, Tool::model()->whereId($id)->getValue('status'), 'le matériel suivi reste en base, supprimé');
+
+	}
+
+	/** L'action de traitement de la structure et deux AMM du catalogue qu'aucun de ses produits ne porte. */
+	private function getPhytoDecor(): ?array {
+
+		$eAction = ActionLib::getByStructure($this->eStructure, fqn: ACTION_TRAITEMENT);
+
+		$ammsTool = array_keys(ToolLib::getPhytoIdsByAmm($this->eStructure));
+
+		$amms = \reference\Phyto::model()
+			->select('amm')
+			->whereAmm('NOT IN', $ammsTool, if: $ammsTool !== [])
+			->sort(['amm' => SORT_ASC])
+			->getCollection(0, 2)
+			->getColumn('amm');
+
+		if($this->assertDecorPresent($eAction->notEmpty() and count($amms) === 2, 'l\'action de traitement de la structure et deux AMM libres') === FALSE) {
+			return NULL;
+		}
+
+		return [$eAction, $amms];
+
+	}
+
+	private function getPhytoBody(string $name, Action $eAction, string $amm, float $dose): array {
+
+		return [
+			'name' => $name,
+			'action' => $eAction['id'],
+			'stock' => NULL,
+			'comment' => NULL,
+			'routineName' => 'phyto',
+			'routineValue' => ['amm' => $amm, 'dose' => $dose, 'unit' => 'L/ha', 'water' => NULL]
+		];
+
+	}
+
 	public function testNotFound(): void {
 
 		$response = $this->callApi('GET', 'tool/{id}', get: ['id' => 999999999]);
@@ -307,11 +448,11 @@ class ToolApiTest extends \dev\ApiTest {
 
 	}
 
-	private function createTool(string $name): int {
+	private function createTool(string $name, Action $eAction = new Action()): int {
 
 		$create = $this->callApi('POST', 'tool', body: [
 			'name' => $name,
-			'action' => NULL,
+			'action' => $eAction->empty() ? NULL : $eAction['id'],
 			'stock' => NULL,
 			'comment' => NULL,
 			'routineName' => NULL,
@@ -321,6 +462,28 @@ class ToolApiTest extends \dev\ApiTest {
 		$this->assertEquals(201, $create['status']);
 
 		return $create['body']['id'];
+
+	}
+
+	/** Un nom plus long que le schéma ne l'admet se renvoie tel quel. */
+	public function testTheReadNameTooLong(): void {
+
+		$get = ['id' => $this->createTool('Test API Tool nom long')];
+		$name = str_repeat('Tracteur ', 5).'rouge';
+
+		Tool::model()->update(new Tool($get), ['name' => $name]);
+
+		$read = $this->callApi('GET', 'tool/{id}', get: $get)['body'];
+
+		$this->assertEquals($name, $read['name'], 'la base garde le nom entier');
+
+		$response = $this->callApi('PUT', 'tool/{id}', body: ['comment' => 'Relu'] + $read, get: $get);
+
+		$this->assertEquals([200, $name, 'Relu'], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['comment'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'tool/{id}', body: ['name' => $name.' et vert'] + $read, get: $get);
+
+		$this->assertEquals([400, ['Tool::name.check']], [$response['status'], array_column($response['body'], 'code')], 'un autre nom trop long');
 
 	}
 

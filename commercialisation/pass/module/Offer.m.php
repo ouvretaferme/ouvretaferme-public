@@ -19,6 +19,9 @@ abstract class OfferElement extends \Element {
 	const SUBSCRIPTION = 'subscription';
 	const WALLET = 'wallet';
 
+	const OPEN = 'open';
+	const CLOSED = 'closed';
+
 	const ACTIVE = 'active';
 	const ARCHIVED = 'archived';
 
@@ -65,6 +68,7 @@ class OfferModel extends \ModuleModel {
 			'id' => ['serial32', 'cast' => 'int'],
 			'structure' => ['element32', 'structure\Structure', 'cast' => 'element'],
 			'name' => ['text8', 'min' => 1, 'max' => 100, 'cast' => 'string'],
+			'description' => ['editor24', 'null' => TRUE, 'cast' => 'string'],
 			'type' => ['enum', [\pass\Offer::DATES, \pass\Offer::COUNT], 'cast' => 'enum'],
 			'deliveries' => ['int16', 'min' => 1, 'max' => 200, 'cast' => 'int'],
 			'frequency' => ['enum', [\pass\Offer::W1, \pass\Offer::W2, \pass\Offer::W3, \pass\Offer::W4, \pass\Offer::M1], 'null' => TRUE, 'cast' => 'enum'],
@@ -76,15 +80,18 @@ class OfferModel extends \ModuleModel {
 			'closedDates' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'price' => ['decimal', 'digits' => 8, 'decimal' => 2, 'min' => 0.01, 'max' => 999999.99, 'cast' => 'float'],
 			'paymentMode' => ['enum', [\pass\Offer::SUBSCRIPTION, \pass\Offer::WALLET], 'cast' => 'enum'],
+			'payments' => ['int8', 'min' => 1, 'max' => 12, 'cast' => 'int'],
 			'shops' => ['json', 'cast' => 'array'],
+			'key' => ['textFixed', 'min' => 30, 'max' => 30, 'charset' => 'ascii', 'null' => TRUE, 'unique' => TRUE, 'cast' => 'string'],
 			'product' => ['element32', 'product\Product', 'cast' => 'element'],
+			'sales' => ['enum', [\pass\Offer::OPEN, \pass\Offer::CLOSED], 'cast' => 'enum'],
 			'status' => ['enum', [\pass\Offer::ACTIVE, \pass\Offer::ARCHIVED], 'cast' => 'enum'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 			'createdBy' => ['element32', 'user\User', 'cast' => 'element'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'structure', 'name', 'type', 'deliveries', 'frequency', 'weekday', 'startsStartAt', 'startsEndAt', 'startsDelay', 'dates', 'closedDates', 'price', 'paymentMode', 'shops', 'product', 'status', 'createdAt', 'createdBy'
+			'id', 'structure', 'name', 'description', 'type', 'deliveries', 'frequency', 'weekday', 'startsStartAt', 'startsEndAt', 'startsDelay', 'dates', 'closedDates', 'price', 'paymentMode', 'payments', 'shops', 'key', 'product', 'sales', 'status', 'createdAt', 'createdBy'
 		]);
 
 		$this->propertiesToModule += [
@@ -98,6 +105,10 @@ class OfferModel extends \ModuleModel {
 			['product']
 		]);
 
+		$this->uniqueConstraints = array_merge($this->uniqueConstraints, [
+			['key']
+		]);
+
 	}
 
 	public function getDefaultValue(string $property) {
@@ -107,8 +118,14 @@ class OfferModel extends \ModuleModel {
 			case 'paymentMode' :
 				return Offer::SUBSCRIPTION;
 
+			case 'payments' :
+				return 1;
+
 			case 'shops' :
 				return [];
+
+			case 'sales' :
+				return Offer::OPEN;
 
 			case 'status' :
 				return Offer::ACTIVE;
@@ -147,6 +164,9 @@ class OfferModel extends \ModuleModel {
 
 			case 'shops' :
 				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
+			case 'sales' :
+				return ($value === NULL) ? NULL : (string)$value;
 
 			case 'status' :
 				return ($value === NULL) ? NULL : (string)$value;
@@ -198,6 +218,10 @@ class OfferModel extends \ModuleModel {
 		return $this->where('name', ...$data);
 	}
 
+	public function whereDescription(...$data): OfferModel {
+		return $this->where('description', ...$data);
+	}
+
 	public function whereType(...$data): OfferModel {
 		return $this->where('type', ...$data);
 	}
@@ -242,12 +266,24 @@ class OfferModel extends \ModuleModel {
 		return $this->where('paymentMode', ...$data);
 	}
 
+	public function wherePayments(...$data): OfferModel {
+		return $this->where('payments', ...$data);
+	}
+
 	public function whereShops(...$data): OfferModel {
 		return $this->where('shops', ...$data);
 	}
 
+	public function whereKey(...$data): OfferModel {
+		return $this->where('key', ...$data);
+	}
+
 	public function whereProduct(...$data): OfferModel {
 		return $this->where('product', ...$data);
+	}
+
+	public function whereSales(...$data): OfferModel {
+		return $this->where('sales', ...$data);
 	}
 
 	public function whereStatus(...$data): OfferModel {

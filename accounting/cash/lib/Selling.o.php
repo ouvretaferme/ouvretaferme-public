@@ -25,5 +25,15 @@ class SellingObserverLib {
 
 	}
 
+	// La fusion a ouvert la base de la structure avant sa transaction : l'ouverture d'ici ressort aussitôt, sans migrer
+	public static function customerMerged(\selling\Customer $eCustomerMerged, \selling\Customer $eCustomerKept): void {
+
+		if($eCustomerKept['structure']->hasAccounting()) {
+			\structure\StructureLib::connectDatabase($eCustomerKept['structure']);
+			CashLib::updateCustomer($eCustomerMerged, $eCustomerKept);
+		}
+
+	}
+
 }
 ?>

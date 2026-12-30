@@ -63,7 +63,9 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 	const EXCEPTIONS = [
 		'payment/admin/index:index' => 'ne désigne aucun élément : les règlements de toutes les structures, que l\'équipe lit par construction et que validateSuper() ferme aux autres',
-		'payment/public:/paiement' => 'jeton ou référence signée : la page de paiement sans compte désigne son lien par une référence signée (LinkLib::getByPublicReference()), puis acceptPublic ; la frontière est le secret, que tout porteur passe. Une référence chiffrée d\'avant la signature reçoit le refus d\'une référence inconnue',
+		'payment/public:/paiement' => 'jeton ou référence signée : la page de paiement sans compte désigne son lien par une référence signée (LinkLib::getByPublicReference()) ; la frontière est le secret, que tout porteur passe, et un lien qui n\'est pas payé n\'y montre que son état (LinkUi::getUnpaid()). Une référence chiffrée d\'avant la signature reçoit le refus d\'une référence inconnue',
+		'payment/public:/paiement:status' => 'référence signée, comme la page : l\'état du paiement désigne son lien par la même référence (LinkLib::getByPublicReference()) ; il ne rend rien tant que le paiement peut arriver (Link::acceptPublicPending()), puis le retour sur la page, sans rien écrire',
+		'payment/billing:/paiement/facturation' => 'jeton : l\'étape « Facturation » désigne sa place par son jeton (DateEnrollmentSaleLib::getForBilling(), puis hash_equals()) et ne montre que la fiche de la structure au nom de laquelle la place est prise ; la frontière est le secret, que tout porteur passe',
 	];
 
 	const OUTSIDE = [];
@@ -112,6 +114,9 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		];
 	}
 
+	/** La fabrique pose les éléments de B (`setOwnElement()`). */
+	private bool $billingOwn = FALSE;
+
 	public function setUp(): void {
 
 		parent::setUp();
@@ -122,17 +127,27 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** Le prestataire des tests, sous SumUp, à la place de ceux de l'installation jusqu'au `tearDown()`. */
+	/**
+	 * Le prestataire des tests, sous SumUp, à la place de ceux de l'installation jusqu'au `tearDown()`, et sous Stripe,
+	 * par qui se paie la place d'une formation (`DateEnrollmentSaleLib::getPaymentUrl()`) : le lien s'y crée sans appel.
+	 */
 	protected function installPartners(): void {
 
-		PartnerProviderFixture::install(Link::SUMUP);
+		PartnerProviderFixture::install(Link::SUMUP, Link::STRIPE);
 		PartnerLib::clearCache();
 
+	}
+
+	/** Le vendeur des places, payable par Stripe chez le prestataire des tests. */
+	protected function connectSeller(\structure\Structure $eStructureSeller): void {
+		PartnerProviderFixture::link($eStructureSeller);
 	}
 
 	public function tearDown(): void {
 
 		parent::tearDown();
+
+		\learning\LearningSetting::$sellers = \learning\LearningSetting::SELLERS;
 
 		MethodLib::deleteCache($this->eStructure);
 		MethodLib::deleteCache(\structure\StructureLib::getById(\structure\FixtureLib::F2));
@@ -311,6 +326,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 			'customerWallet' => $this->createCustomerWallet(),
 			\selling\Sale::class => $this->createSale($this->createCustomer()),
 			'structureA' => $this->eStructure,
+			'enrollmentBilling' => $this->createEnrollmentBilling(),
 		};
 
 	}
@@ -390,6 +406,109 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 		\selling\CustomerLib::create($eCustomer);
 
 		return \selling\CustomerLib::getById($eCustomer['id']);
+
+	}
+
+	/**
+	 * L'envoi de l'étape « Facturation » lit la place par le jeton de son adresse, qui seul l'ouvre : la place que le
+	 * réseau de A fait vendre par A, et celle que le réseau de B fait vendre par B.
+	 */
+	protected static function getAddressRoutes(): array {
+		return [
+			'payment/billing:/paiement/facturation:doBill' => ['enrollmentBilling', 'token', NULL],
+		];
+	}
+
+	protected function getAddress(string $key, \Element $eElement): array {
+		return ['token' => $eElement['token']];
+	}
+
+	protected function setOwnElement(bool $own): void {
+		$this->billingOwn = $own;
+	}
+
+	/**
+	 * Une place due d'une date de G3, réseau dont F1 vend les places, à son jeton : celle de B est une place de G4,
+	 * vendue par F2. Le vendeur porte le produit des places et se paie par le prestataire des tests (`connectSeller()`).
+	 * Sans `build()` sur la place et le produit, qui demanderaient les formulaires entiers : la place est le décor du
+	 * geste, et seuls comptent son prix, son jeton et son état, que les tests de `DateEnrollmentSeller` éprouvent.
+	 */
+	private function createEnrollmentBilling(): \learning\DateEnrollment {
+
+		[$community, $seller, $eUser] = $this->billingOwn
+			? [\structure\FixtureLib::G4, \structure\FixtureLib::F2, $this->eUserAttacker]
+			: [\structure\FixtureLib::G3, \structure\FixtureLib::F1, $this->eUserWitness];
+
+		$eStructureSeller = \structure\StructureLib::getById($seller);
+
+		\learning\LearningSetting::$sellers[$community] = $seller;
+
+		if(\product\Product::model()->whereStructure($eStructureSeller)->whereReference(\learning\LearningSetting::SELLER_PRODUCT)->exists() === FALSE) {
+
+			$eProduct = new \product\Product([
+				'structure' => $eStructureSeller,
+				'name' => 'Formation du banc',
+				'profile' => \product\Product::SERVICE,
+				'reference' => \learning\LearningSetting::SELLER_PRODUCT,
+				'vat' => 4,
+				'organic' => \product\Product::NO,
+				'qualities' => new \Set(),
+				'status' => \product\Product::ACTIVE,
+			]);
+
+			\product\Product::model()->insert($eProduct);
+
+		}
+
+		$this->connectSeller($eStructureSeller);
+
+		$eUserOnline = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline($eUser);
+
+		try {
+
+			$eCourse = \learning\CourseLib::getCreateElement(\structure\StructureLib::getById($community), \learning\Course::ONSITE);
+
+			$fw = new \FailWatch();
+
+			$eCourse->build(\learning\CourseLib::getPropertiesCreate(), ['name' => 'Formation du banc '.uniqid(), 'type' => \learning\Course::ONSITE], new \PropertyList('create'));
+			\learning\CourseLib::create($eCourse);
+
+			$eDate = new \learning\Date(['course' => \learning\CourseLib::getById($eCourse['id'])]);
+
+			$eDate->build(\learning\DateLib::getPropertiesCreate(), [
+				'sequences' => ['0'],
+				'startAt' => ['0' => ['date' => date('Y-m-d', \Clock::shift('+10 days')), 'time' => '09:00']],
+				'endAt' => ['0' => ['time' => '17:00']],
+				'mode' => ['0' => \learning\CourseLib::getById($eCourse['id'])->getDefaultSequence()['mode']],
+				'place' => ['0' => 'Salle du banc'],
+				'link' => 'https://visio.example.org/banc',
+				'seats' => '',
+			], new \PropertyList('create'));
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \LogicException('la date du banc est refusée : '.json_encode($fw->get())));
+
+			\learning\DateLib::create($eDate);
+
+			$eDateEnrollment = \learning\DateEnrollmentLib::getCreateElement(\learning\DateLib::getById($eDate['id']), $eUser);
+			$eDateEnrollment['structure'] = new \structure\Structure();
+			$eDateEnrollment['trainee'] = \learning\DateEnrollment::FARMER;
+			$eDateEnrollment['committedAt'] = \Clock::datetime();
+
+			\learning\DateEnrollmentLib::create($eDateEnrollment);
+
+		} finally {
+			\user\ConnectionLib::setOnline($eUserOnline);
+		}
+
+		// En direct : le prix et la confirmation se posent par les gestes de l'équipe du réseau, que le banc n'éprouve pas
+		\learning\DateEnrollment::model()->update($eDateEnrollment, [
+			'status' => \learning\DateEnrollment::CONFIRMED,
+			'price' => 20.0,
+			'token' => new \learning\DateEnrollment()->getNewToken(),
+		]);
+
+		return \learning\DateEnrollmentLib::getById($eDateEnrollment['id'], \learning\DateEnrollment::getSelection());
 
 	}
 

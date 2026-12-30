@@ -313,6 +313,9 @@ class ExcessRecoveryBoundTest extends AssetFixtureTest {
 
 			$eFinancialYearRead = $this->findFinancialYearByYear('2026');
 
+			// La création des fiches vide la mémoire des exercices : chaque mesure part du même état
+			\financialYear\FinancialYearLib::deleteCache(\structure\Structure::getConnected());
+
 			return [
 				$this->countQueries(fn() => AmortizationLib::getByFinancialYear($eFinancialYearRead, 'asset')),
 				$this->countQueries(function() use($eFinancialYearRead) {
@@ -543,7 +546,7 @@ class ExcessRecoveryBoundTest extends AssetFixtureTest {
 			'createdBy' => $this->getUser(),
 		]);
 
-		AssetLib::create($eAsset);
+		self::beforeClosing(\financialYear\FinancialYearLib::getByDate($eAsset['resumeDate']), fn() => AssetLib::create($eAsset));
 
 		$eAsset = AssetLib::getById($eAsset['id']);
 
@@ -704,7 +707,6 @@ class ExcessRecoveryBoundTest extends AssetFixtureTest {
 		$eAssetFaster = self::asset($eFinancialYear, [
 			'value' => 3000.0, 'fiscalDuration' => 36, 'isExcess' => TRUE,
 			'acquisitionDate' => '2024-01-01', 'startDate' => '2024-01-01', 'resumeDate' => '2026-01-01',
-			'economicAmortization' => 1200.0, 'excessAmortization' => 800.0,
 		]);
 
 		AssetLib::dispose(AssetLib::getById($eAssetFaster['id']), ['disposalReason' => Asset::SALE, 'endedDate' => '2026-12-31', 'amountSold' => 600.0], simulate: FALSE);
@@ -807,7 +809,6 @@ class ExcessRecoveryBoundTest extends AssetFixtureTest {
 		$eAssetResumed = self::asset($eFinancialYear2026, [
 			'value' => 3000.0, 'fiscalDuration' => 36, 'isExcess' => TRUE,
 			'acquisitionDate' => '2024-01-01', 'startDate' => '2024-01-01', 'resumeDate' => '2026-01-01',
-			'economicAmortization' => 1200.0, 'excessAmortization' => 800.0,
 		]);
 
 		AssetLib::dispose(AssetLib::getById($eAssetResumed['id']), ['disposalReason' => Asset::SALE, 'endedDate' => '2026-06-30', 'amountSold' => 600.0], simulate: FALSE);

@@ -4,7 +4,7 @@ new AdaptativeView('create', function($data, PanelTemplate $t) {
 });
 
 new AdaptativeView('createCollection', function($data, PanelTemplate $t) {
-	return new \pass\PassUi()->createCollection($data->eOffer, $data->cCustomer, $data->cCustomerSubscribed, $data->starts, $data->datesByStart, $data->priceByStart, $data->start, $data->paymentsMax, $data->cPayment, $data->cMethod, $data->walletShare);
+	return new \pass\PassUi()->createCollection($data->eOffer, $data->cCustomer, $data->cCustomerSubscribed, $data->cCustomerCollective, $data->starts, $data->datesByStart, $data->priceByStart, $data->start, $data->paymentsMax, $data->cPayment, $data->cMethod, $data->walletShare);
 });
 
 new AdaptativeView('payments', function($data, AjaxTemplate $t) {
@@ -22,11 +22,7 @@ new AdaptativeView('cancel', function($data, PanelTemplate $t) {
 });
 
 new AdaptativeView('refund', function($data, PanelTemplate $t) {
-	return new \pass\PassUi()->refund($data->e, $data->cMethod, $data->origin);
-});
-
-new AdaptativeView('cancelPayment', function($data, PanelTemplate $t) {
-	return new \pass\PassUi()->cancelPayment($data->e, $data->origin);
+	return new \pass\PassUi()->refund($data->e, $data->cMethod, $data->eMethodProposed, $data->origin);
 });
 
 new AdaptativeView('/abonnement/{id}', function($data, StructureTemplate $t) {
@@ -39,7 +35,7 @@ new AdaptativeView('/abonnement/{id}', function($data, StructureTemplate $t) {
 
 	$t->mainTitle = \pass\PassUi::getTitle($data->e, $data->back);
 
-	echo new \pass\PassUi()->getOne($data->e, $data->cPassProduct, $data->cDeliveryPlanned, $data->calendar, $data->canWrite);
+	echo new \pass\PassUi()->getOne($data->e, $data->cPassProduct, $data->cDeliveryPlanned, $data->cHistory, $data->canWrite);
 
 });
 ?>

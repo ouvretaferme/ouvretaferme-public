@@ -25,10 +25,7 @@ Class ArchiveLib extends ArchiveCrud {
 
 		Archive::model()->beginTransaction();
 
-			FinancialYear::model()
-				->select('id')
-				->whereId($e['financialYear'])
-				->getForUpdate();
+			FinancialYear::model()->lockForUpdate($e['financialYear']);
 
 			parent::create($e);
 			self::createDocuments($e, $e['documents']);

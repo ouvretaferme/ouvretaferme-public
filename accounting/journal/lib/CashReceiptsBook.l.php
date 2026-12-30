@@ -7,11 +7,25 @@ namespace journal;
  *
  * Une écriture se range par son compte, quel que soit son journal : la classe 7 entre, la classe 6 sort,
  * les comptes 20 à 24 sortent en achats d'investissement. Les apports et prélèvements (101, 108, 455),
- * les sommes reçues pour un tiers (467, dont le dépôt-vente) et les emprunts, parts, prêts et cautions (16, 26,
- * 27), qui se récupèrent ou se remboursent, ne sont ni l'un ni l'autre : ils forment une section à part, hors
- * des totaux. Une dotation, une reprise ou une variation de stock (68, 78, 603, 713) n'a pas de place. La
- * trésorerie n'est jamais lue, elle ne répète que le montant d'une recette ou d'une dépense, et la TVA est
- * celle des lignes 445 rattachées à l'écriture, le taux étant porté par l'écriture elle-même.
+ * les sommes encaissées ou payées pour un tiers (467, 468, dont le dépôt-vente) et les emprunts, parts, prêts et
+ * cautions (16, 26, 27), qui se récupèrent ou se remboursent, ne sont ni l'un ni l'autre : ils forment une
+ * section à part, hors des totaux. Une dotation, une reprise ou une variation de stock (68, 78, 603, 713)
+ * n'a pas de place. La trésorerie n'est jamais lue, elle ne répète que le montant d'une recette ou d'une
+ * dépense, et la TVA est celle des lignes 445 rattachées à l'écriture, le taux étant porté par l'écriture
+ * elle-même.
+ *
+ * Le 467 et le 468 sont les divers comptes débiteurs et créditeurs (PCG, art. 1121-1) : une opération dont
+ * le solde peut être débiteur ou créditeur s'écrit à l'un ou à l'autre (PCG, art. 1214-46). Ce que la
+ * structure encaisse ou paie pour un tiers, en mandataire, reste à un compte de tiers, et seule sa
+ * rémunération entre au résultat (PCG, art. 621-11) : au livre, la commission d'un dépôt-vente tenu en
+ * mandataire est une recette, la part du déposant ne l'est pas.
+ *
+ * Trois comptes de TVA s'écrivent au livre, et eux seuls : le 44583 pour un remboursement de crédit reçu, le 44551
+ * pour la TVA payée, le 44581 pour un acompte versé. Le résultat du micro-BA se lit sur des recettes hors taxes
+ * (CGI, art. 64 bis) : ce que la structure règle avec le Trésor est hors recettes et dépenses. Pour les limites du
+ * régime aussi, le remboursement d'un crédit de TVA « demeure sans influence sur le volume des recettes »
+ * (BOI-BA-REG-10-20-10 § 360). Les numéros sont pris au PCG par convention, le livre ne solde pas ces comptes. Une
+ * ligne à l'un d'eux n'est la TVA d'aucune écriture, et n'a pas elle-même de TVA.
  *
  * Le livre-journal annuel (`IncomeBookLib`) est un document fiscal, celui des cases de la 2042-C-PRO : il
  * ne lit que les recettes imposables (70, 74, 754, 7587, hors 747). Il diffère donc de ce qui entre ici
@@ -32,9 +46,10 @@ class CashReceiptsBookLib {
 	const CONTRIBUTIONS = 'contributions';
 	const DEPOSITS = 'deposits';
 	const LOANS = 'loans';
+	const VAT = 'vat';
 
 	/** L'ordre des groupes de la section hors recettes et dépenses. */
-	const NATURES = [self::CONTRIBUTIONS, self::DEPOSITS, self::LOANS];
+	const NATURES = [self::CONTRIBUTIONS, self::DEPOSITS, self::LOANS, self::VAT];
 
 	/** Les comptes hors recettes et dépenses, par préfixe : 4551 est compris dans 455. */
 	const OTHERS_PREFIXES = [
@@ -42,9 +57,13 @@ class CashReceiptsBookLib {
 		\account\AccountSetting::OWNER_S_ACCOUNT_CLASS => self::CONTRIBUTIONS,
 		\account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS => self::CONTRIBUTIONS,
 		\account\AccountSetting::OTHER_DEBTORS_CREDITORS_ACCOUNT_SUBCLASS => self::DEPOSITS,
+		\account\AccountSetting::OTHER_CREDITORS_ACCOUNT_SUBCLASS => self::DEPOSITS,
 		\account\AccountSetting::LOANS_CLASS => self::LOANS,
 		\account\AccountSetting::FINANCIAL_ASSETS_CLASSES[0] => self::LOANS,
 		\account\AccountSetting::FINANCIAL_ASSETS_CLASSES[1] => self::LOANS,
+		\account\AccountSetting::VAT_DEBIT_CLASS => self::VAT,
+		\account\AccountSetting::VAT_DEPOSIT_CLASS => self::VAT,
+		\account\AccountSetting::VAT_REIMBURSE_CLASS => self::VAT,
 	];
 
 	/**
@@ -91,6 +110,14 @@ class CashReceiptsBookLib {
 
 	/** Les critères de recherche que seul le livre applique : un taux ne range que ses recettes et ses dépenses. */
 	const SEARCH_ONLY = ['rate'];
+
+	/**
+	 * La règle de TVA d'une ligne du livre qu'aucun compte ne décide encore, celle de la ligne que propose
+	 * d'office une opération bancaire (`\bank\CashflowUi::getAllocate()`).
+	 */
+	public static function getDefaultVatRule(bool $hasVat): string {
+		return $hasVat ? Operation::VAT_STD_DEDUCTIBLE : Operation::VAT_0;
+	}
 
 	/** Les critères de l'omnibox que l'onglet n'applique pas, pour l'écran et pour ses suggestions. */
 	public static function getSearchExcluded(\financialYear\FinancialYear $eFinancialYear, ?string $journalCode, bool $unbalanced): array {
@@ -146,13 +173,16 @@ class CashReceiptsBookLib {
 	 * l'emportant ; `accounts` au compte exact. Sur les débits, la cession d'une immobilisation s'écrit à la
 	 * livraison contre le 462, que solde ensuite l'encaissement du prix. Depuis la banque, un versement se
 	 * rapproche au virement interne (58) ou à l'encaissement en cours (511), comme le fait un cahier Stripe.
-	 * Un apport ou un retrait de l'exploitant s'écrit au compte que porte sa forme, comme dans le cahier de
-	 * caisse (`Cash::getPrivateAccount()`) : le 108 pour une entreprise individuelle, le capital ou un compte
-	 * courant d'associé pour une société.
+	 * Un apport ou un retrait s'écrit au compte que porte la forme de l'exercice, comme dans le cahier de caisse
+	 * (`Cash::getPrivateAccount()`) : le 108 pour une entreprise individuelle (PCG, art. 1211-10), le capital ou un
+	 * compte courant d'associé pour une société de la liste (`\cash\CashSetting::SOCIETY_LEGAL_CATEGORIES`, PCG,
+	 * art. 1214-45). Une autre forme, ou une forme inconnue faute d'exercice, peut être une association, dont le 455
+	 * reçoit les fonds des partenaires et non ceux des membres (ANC 2018-06, art. 333-2) : aucun des trois n'y est
+	 * reçu.
 	 *
 	 * @return array{prefixes: string[], refused: string[], accounts: string[]}
 	 */
-	public static function getClasses(bool $vatOnDebits, bool $fromBank, bool $individual): array {
+	public static function getClasses(bool $vatOnDebits, bool $fromBank, ?int $legalCategory): array {
 
 		$prefixes = [
 			(string)\account\AccountSetting::CHARGE_ACCOUNT_CLASS,
@@ -172,11 +202,13 @@ class CashReceiptsBookLib {
 
 		$refused = array_map(strval(...), self::REFUSED_PREFIXES);
 
-		if($individual) {
+		if($legalCategory !== \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL) {
+			$refused[] = (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS;
+		}
+
+		if(in_array($legalCategory, \cash\CashSetting::SOCIETY_LEGAL_CATEGORIES, TRUE) === FALSE) {
 			$refused[] = (string)\account\AccountSetting::CAPITAL_CLASS;
 			$refused[] = \account\AccountSetting::ASSOCIATE_ACCOUNT_CLASS;
-		} else {
-			$refused[] = (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS;
 		}
 
 		return [
@@ -188,9 +220,9 @@ class CashReceiptsBookLib {
 	}
 
 	/** Un compte que le livre reçoit, selon `getClasses()`. */
-	public static function acceptAccount(string $accountNumber, bool $vatOnDebits, bool $fromBank, bool $individual): bool {
+	public static function acceptAccount(string $accountNumber, bool $vatOnDebits, bool $fromBank, ?int $legalCategory): bool {
 
-		$classes = self::getClasses($vatOnDebits, $fromBank, $individual);
+		$classes = self::getClasses($vatOnDebits, $fromBank, $legalCategory);
 
 		if(in_array($accountNumber, $classes['accounts'], TRUE)) {
 			return TRUE;
@@ -296,6 +328,10 @@ class CashReceiptsBookLib {
 		$cOperation = self::getOperations($startDate, $endDate, $cFinancialYear, $search, withThirdParty: TRUE, withActions: $withActions);
 		$vatByOperation = self::getVatByOperation($cFinancialYear, $cOperation);
 
+		if($withActions) {
+			self::fillNeedsAsset($cFinancialYear, $cOperation);
+		}
+
 		$book = [];
 
 		foreach(self::SECTIONS as $section) {
@@ -335,6 +371,27 @@ class CashReceiptsBookLib {
 		$book[self::OTHERS]['byNature'] = self::getByNature($book[self::OTHERS]['cOperation']);
 
 		return $book;
+
+	}
+
+	/**
+	 * `needsAsset` sur chaque écriture qui attend sa fiche, celles que compte l'alerte des immobilisations
+	 * (`OperationLib::getWithoutAsset()`) : la ligne du livre porte alors les gestes de la fiche, comme le journal
+	 * filtré, et le bouton de l'alerte mène à elles.
+	 */
+	private static function fillNeedsAsset(\Collection $cFinancialYear, \Collection $cOperation): void {
+
+		$operationIds = [];
+
+		foreach($cFinancialYear as $eFinancialYear) {
+			if($eFinancialYear->isCashReceipts()) {
+				$operationIds = array_merge($operationIds, OperationLib::getWithoutAsset($eFinancialYear)->getIds());
+			}
+		}
+
+		foreach($cOperation as $eOperation) {
+			$eOperation['needsAsset'] = in_array($eOperation['id'], $operationIds);
+		}
 
 	}
 
@@ -632,7 +689,7 @@ class CashReceiptsBookLib {
 
 		// La trésorerie, la cession sur les débits et les comptes de la banque ne se rangent dans aucune
 		// section : seuls les préfixes que `getSection()` range sont lus, et les refusés y sont écartés.
-		$classes = self::getClasses(FALSE, FALSE, FALSE)['prefixes'];
+		$classes = self::getClasses(FALSE, FALSE, NULL)['prefixes'];
 
 		// La roue de chaque ligne demande ce que demande celle de l'onglet Général (`JournalUi::displayActions()`)
 		if($withActions) {

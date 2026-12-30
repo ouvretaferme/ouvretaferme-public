@@ -41,33 +41,19 @@ class MediaRefusedNameTest extends \dev\TransactionTest {
 
 	public function testARefusedImageIsNamed(): void {
 
-		$eUser = \user\User::model()
-			->select(['id', 'firstName', 'lastName', 'vignette', 'visibility', 'status', 'email'])
-			->whereEmail(self::ALICE)
-			->get();
-
-		if($this->assertDecorPresent($eUser->notEmpty(), 'le compte '.self::ALICE.', monté par dev/test package=structure file=Fixture') === FALSE) {
+		if($this->logIn() === FALSE) {
 			return;
 		}
 
-		\user\ConnectionLib::setOnline($eUser);
+		\Upload::simulate('file', 'pas une image', 'zz<b>photo.png');
 
-		$file = tempnam(sys_get_temp_dir(), 'media-refused');
-		file_put_contents($file, 'pas une image');
-		$_FILES = ['file' => ['name' => 'zz<b>photo.png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file)]];
-
-		try {
-			$action = $this->runPage('media/index:put', ['type' => 'forum-photo']);
-		} finally {
-			$_FILES = [];
-			@unlink($file);
-		}
+		$action = $this->runPage('media/index:put', ['type' => 'forum-photo']);
 
 		$this->assertTrue($action instanceof \FailAction and $action->getFailWatch()->has('imageInvalid'), 'le fichier se refuse : '.get_class($action));
 
 		$messages = $action instanceof \FailAction ? array_column($action->getFailWatch()->format(), 1) : [];
 
-		$this->assertEquals([s("Ouvretaferme ne peut pas enregistrer le fichier {name} comme image.", ['name' => 'zz&lt;b&gt;photo.png'])], $messages, 'le refus nomme le fichier, échappé');
+		$this->assertEquals([s("Le fichier {name} ne peut pas être enregistré comme image.", ['name' => 'zz&lt;b&gt;photo.png'])], $messages, 'le refus nomme le fichier, échappé');
 
 		// Le navigateur reprend les messages, avec le nom à poser
 		$javascript = new AlertUi()->getJavascript();
@@ -84,7 +70,48 @@ class MediaRefusedNameTest extends \dev\TransactionTest {
 
 	}
 
-	/** Une action postée par la vraie page, ce qu'elle lève. Forme reprise de `forum\ProfileNameTest::runPage()`. */
+	/**
+	 * Un fichier posté en liste (`file[]`) n'est pas une image, et se refuse par le même message, sans nom. Un fichier
+	 * arrivé incomplet garde le code 400 que l'envoi recevait déjà.
+	 */
+	public function testAFileThatDidNotArriveIsRefused(): void {
+
+		if($this->logIn() === FALSE) {
+			return;
+		}
+
+		\Upload::simulate('file', 'pas une image', 'photo.png', 0);
+
+		$action = $this->runPage('media/index:put', ['type' => 'forum-photo']);
+
+		$this->assertTrue($action instanceof \FailAction and $action->getFailWatch()->has('imageInvalid'), 'une liste se refuse : '.get_class($action));
+
+		$_FILES = ['file' => ['name' => 'photo.png', 'type' => '', 'tmp_name' => '', 'error' => UPLOAD_ERR_INI_SIZE, 'size' => 0]];
+
+		$action = $this->runPage('media/index:put', ['type' => 'forum-photo']);
+
+		$this->assertTrue($action instanceof \StatusAction, 'un fichier trop lourd rend un code d\'erreur : '.get_class($action));
+
+	}
+
+	private function logIn(): bool {
+
+		$eUser = \user\User::model()
+			->select(['id', 'firstName', 'lastName', 'vignette', 'visibility', 'status', 'email'])
+			->whereEmail(self::ALICE)
+			->get();
+
+		if($this->assertDecorPresent($eUser->notEmpty(), 'le compte '.self::ALICE.', monté par dev/test package=structure file=Fixture') === FALSE) {
+			return FALSE;
+		}
+
+		\user\ConnectionLib::setOnline($eUser);
+
+		return TRUE;
+
+	}
+
+	/** Une action postée par la vraie page, ce qu'elle lève. */
 	private function runPage(string $page, array $post): \Throwable {
 
 		$method = new \ReflectionProperty(\Route::class, 'requestMethod');

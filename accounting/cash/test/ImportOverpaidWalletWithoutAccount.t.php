@@ -7,17 +7,14 @@ namespace cash;
  * est refusé par un message qui renvoie au réglage, et n'écrit rien. Avant, il levait une TypeError au milieu de sa
  * transaction (`SuggestionLib::getOverpaidAccountNumber()`, relevé à la relecture le 16/12).
  *
- * Le refus défait la transaction de l'import par `rollBack()`, qui remet la pile du serveur à 0 : la transaction du
- * test et son décor partent avec elle. Le cas lève en dernier et ne lit plus que ce qui aurait dû ne pas survivre,
- * d'où `CLOSED_BY_TEST` (précédent : `accounting/financialYear/test/EntryBalanceBookRollBack.t.php`).
+ * Le refus défait la transaction de l'import par `rollBack()`. La vente et son règlement, écrits avant l'import, y
+ * survivent (`openTestTransaction()`, `framework/core/Module.php`).
  *
  * Lancement : dev/test package=cash file=ImportOverpaidWalletWithoutAccount
  */
 class ImportOverpaidWalletWithoutAccountTest extends \preaccounting\FecFixtureTest {
 
 	const STRUCTURE = \structure\FixtureLib::F2;
-
-	const CLOSED_BY_TEST = TRUE;
 
 	public function testImportIsRefused(): void {
 

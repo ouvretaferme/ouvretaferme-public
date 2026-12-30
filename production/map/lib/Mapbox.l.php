@@ -35,14 +35,31 @@ class MapboxLib {
 
 	}
 
+	/**
+	 * La réponse de Mapbox, vide quand il ne répond pas. Chaque frappe dans un champ de lieu en demande une : un
+	 * délai de 6 s au lieu des 30 s de `CurlLib`, et aucune exception, pour qu'une panne de Mapbox ne tienne ni ne
+	 * fasse échouer les processus qui l'attendent.
+	 */
 	protected static function call(string $uri, array $arguments = []): array {
 
 		$arguments['access_token'] = MapSetting::$mapboxToken;
 
 		$url = 'https://api.mapbox.com'.$uri;
-		$values = new \util\CurlLib()->exec($url, $arguments);
 
-		return json_decode($values, TRUE);
+		try {
+
+			$values = new \util\CurlLib()->exec($url, $arguments, options: [
+				CURLOPT_CONNECTTIMEOUT => 5,
+				CURLOPT_TIMEOUT => 6
+			]);
+
+		} catch(\Exception) {
+			return [];
+		}
+
+		$response = json_decode($values, TRUE);
+
+		return is_array($response) ? $response : [];
 
 	}
 

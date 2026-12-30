@@ -244,7 +244,21 @@ class CsvLib {
 
 	}
 
-	public static function getExportCultivations(\structure\Structure $eStructure, int $year, &$maxVarieties, \Collection $cSeries = new \Collection()): array {
+	/**
+	 * Le plan de culture de la saison `$year`, une ligne par culture.
+	 *
+	 * Sans `$target`, c'est le fichier à télécharger : il dit ce qui a été fait quand c'est fait, et quelles séries sont
+	 * clôturées.
+	 *
+	 * `$target` est la saison où une copie l'emmène, la même ou une autre. La copie part du prévu et rend des séries
+	 * ouvertes (décidé le 2026-12-25) : les semis, les plantations et les récoltes y avancent de l'écart entre les deux
+	 * saisons, par le calcul d'une série dupliquée. Le décalage se fait ici parce que le fichier n'a que des dates, et ne
+	 * dit plus qu'une récolte était prévue au mois.
+	 */
+	public static function getExportCultivations(\structure\Structure $eStructure, int $year, &$maxVarieties, \Collection $cSeries = new \Collection(), ?int $target = NULL): array {
+
+		$seasonInterval = ($target ?? $year) - $year;
+		$taskWeek = ($target === NULL) ? 'IF(doneWeek IS NOT NULL, doneWeek, plannedWeek)' : 'plannedWeek';
 
 		$cAction = \work\Action::model()
 			->select('id', 'fqn')
@@ -262,17 +276,20 @@ class CsvLib {
 			->select(Cultivation::getSelection() + [
 				'cTask' => Task::model()
 					->select([
-						'action',
-						'min' => new \Sql('MIN(IF(doneWeek IS NOT NULL, doneWeek, plannedWeek))'),
-						'max' => new \Sql('MAX(IF(doneWeek IS NOT NULL, doneWeek, plannedWeek))'),
-						'toolList' => new \Sql('CONCAT("{", GROUP_CONCAT(CONCAT("\\"", IF(doneWeek IS NOT NULL, doneWeek, plannedWeek), "\\":", tools) SEPARATOR ","), "}")'),
+						'cultivation', 'action',
+						'min' => new \Sql('MIN('.$taskWeek.')'),
+						'max' => new \Sql('MAX('.$taskWeek.')'),
+						// JSON_ARRAYAGG et non GROUP_CONCAT, que `group_concat_max_len` coupe sans erreur à 1 024 octets
+						'toolList' => new \Sql('JSON_ARRAYAGG(JSON_ARRAY('.$taskWeek.', tools))'),
 						'toolName' => function($e) use($cTool) {
 
-							$tools = json_decode($e['toolList'], TRUE);
+							foreach(json_decode($e['toolList'], TRUE) as [$week, $tools]) {
 
-							if(empty($tools[$e['min']]) === FALSE) {
+								if($week === NULL or $week !== $e['min']) {
+									continue;
+								}
 
-								foreach($tools[$e['min']] as $tool) {
+								foreach($tools as $tool) {
 									if($cTool->offsetExists($tool)) {
 										return $cTool[$tool]['name'];
 									}
@@ -285,8 +302,9 @@ class CsvLib {
 						}
 					])
 					->whereAction('IN', $cAction)
-					->group(['cultivation', 'action'])
-					->delegateCollection('cultivation', index: 'action')
+					->group(['series', 'cultivation', 'action'])
+					// Une étape posée sur toute la série vaut pour chacune de ses cultures qui n'a pas la sienne
+					->delegateCollection('series', ['cultivation', 'action'], fn(\Collection $ccTask, Cultivation $eCultivation) => ($ccTask[$eCultivation['id']] ?? new \Collection())->appendCollection($ccTask[''] ?? new \Collection()), propertyParent: 'series')
 			])
 			->whereStructure($eStructure)
 			->whereSeason($year)
@@ -315,13 +333,13 @@ class CsvLib {
 				Cultivation::YOUNG_PLANT => $eCultivation['cTask'][$eActionSemisPepiniere['id']]['min'] ?? NULL,
 				default => NULL
 			};
-			$sowingDate = $sowingWeek ? week_date_starts($sowingWeek) : NULL;
+			$sowingDate = $sowingWeek ? week_date_starts(SeriesLib::shiftWeeks([$sowingWeek], $seasonInterval, 0)[0]) : NULL;
 
 			$plantingWeek = match($eCultivation['seedling']) {
 				Cultivation::YOUNG_PLANT, Cultivation::YOUNG_PLANT_BOUGHT => $eCultivation['cTask'][$eActionPlantation['id']]['min'] ?? NULL,
 				default => NULL,
 			};
-			$plantingDate = $plantingWeek ? week_date_starts($plantingWeek) : NULL;
+			$plantingDate = $plantingWeek ? week_date_starts(SeriesLib::shiftWeeks([$plantingWeek], $seasonInterval, 0)[0]) : NULL;
 
 			if($eCultivation['seedling'] === Cultivation::YOUNG_PLANT) {
 				$youngPlantTray = $eCultivation['cTask'][$eActionSemisPepiniere['id']]['toolName'] ?? NULL;
@@ -329,13 +347,18 @@ class CsvLib {
 				$youngPlantTray = NULL;
 			}
 
-			$harvestDates = $eCultivation['harvestWeeks'] ?? $eCultivation['harvestWeeksExpected'] ?? [];
+			if($target === NULL and $eCultivation['harvestWeeks'] !== NULL) {
+				$harvestDates = $eCultivation['harvestWeeks'];
+			} else {
+				SeriesLib::shiftHarvestExpected($eCultivation, $seasonInterval, 0);
+				$harvestDates = $eCultivation['harvestWeeksExpected'] ?? [];
+			}
 
 			$minHarvestDate = $harvestDates ? week_date_starts(min($harvestDates)) : NULL;
 			$maxHarvestDate = $harvestDates ? week_date_ends(max($harvestDates)) : NULL;
 
 			$line = [
-				$eSeries['season'],
+				$target ?? $eSeries['season'],
 				$eSeries['id'],
 				$eSeries['name'],
 				$eSeries['mode'],
@@ -356,10 +379,10 @@ class CsvLib {
 				($eSeries['use'] === Series::BED and $eCultivation['distance'] === Cultivation::DENSITY) ? $eCultivation['density'] : NULL,
 				($eSeries['use'] === Series::BED and $eCultivation['distance'] === Cultivation::SPACING) ? $eCultivation['rows'] : NULL,
 				($eSeries['use'] === Series::BED and $eCultivation['distance'] === Cultivation::SPACING) ? $eCultivation['plantSpacing'] : NULL,
-				$eSeries['status'] === Series::CLOSED ? 'yes' : 'no',
+				($target === NULL and $eSeries['status'] === Series::CLOSED) ? 'yes' : 'no',
 				$eCultivation['mainUnit'],
 				\util\TextUi::csvNumber($eCultivation['yieldExpected']),
-				\util\TextUi::csvNumber(($eCultivation['harvestedNormalized'] !== NULL and $eSeries['area'] !== NULL) ? round($eCultivation['harvestedNormalized'] / $eSeries['area'], 1) : NULL),
+				\util\TextUi::csvNumber(($eCultivation['harvestedNormalized'] !== NULL and $eSeries['area'] > 0) ? round($eCultivation['harvestedNormalized'] / $eSeries['area'], 1) : NULL),
 			];
 
 			if($eCultivation['cSlice']->notEmpty()) {
@@ -378,7 +401,9 @@ class CsvLib {
 
 					$slices[] = [
 						'variety' => $eSlice['variety']['name'],
-						'part' => $limit ? (int)($eSlice['part'.ucfirst($eCultivation['varietiesUnit'])] / $limit * 100) : NULL
+						'part' => ($eCultivation['varietiesUnit'] === Cultivation::PERCENT) ?
+							$eSlice['partPercent'] :
+							($limit ? (int)($eSlice['part'.ucfirst($eCultivation['varietiesUnit'])] / $limit * 100) : NULL)
 					];
 
 				}
@@ -387,8 +412,8 @@ class CsvLib {
 				if($eCultivation['varietiesUnit'] !== Cultivation::PERCENT) {
 
 					$required = match($eCultivation['varietiesUnit']) {
-						Cultivation::LENGTH => $limit ? (int)($eCultivation['cSlice']->sum('partLength') / $limit) : NULL,
-						Cultivation::AREA => $limit ? (int)($eCultivation['cSlice']->sum('partArea') / $limit) : NULL,
+						Cultivation::LENGTH => $limit ? (int)round($eCultivation['cSlice']->sum('partLength') / $limit * 100) : NULL,
+						Cultivation::AREA => $limit ? (int)round($eCultivation['cSlice']->sum('partArea') / $limit * 100) : NULL,
 						Cultivation::PLANT => 100,
 						Cultivation::TRAY => 100,
 					};
@@ -403,7 +428,7 @@ class CsvLib {
 
 				foreach($slices as $slice) {
 					$line[] = $slice['variety'];
-					$line[] = $slice['part'];
+					$line[] = \util\TextUi::csvNumber($slice['part'], 3);
 				}
 
 			}
@@ -529,6 +554,7 @@ class CsvLib {
 	public static function convertFromBrinjel(array $cultivations): array {
 
 		$import = [];
+		$yields = [];
 
 		$head = array_shift($cultivations);
 
@@ -566,8 +592,8 @@ class CsvLib {
 				'container_size' => ''
 			];
 
-			$sowing = \main\CsvLib::formatDateField($line['sowing_date'] ?: NULL);
-			$planting = \main\CsvLib::formatDateField($line['planting_date'] ?: NULL);
+			$sowing = self::readDate($line['sowing_date']);
+			$planting = self::readDate($line['planting_date']);
 
 			// planting_type
 			$plantingType = match($line['planting_type'] ?? NULL) {
@@ -578,29 +604,33 @@ class CsvLib {
 				default => NULL
 			};
 
+			// Sans type, les dates le disent : un semis suivi d'une plantation est un plant autoproduit, une plantation
+			// sans semis un plant acheté
 			if($plantingType === NULL) {
 
 				if($sowing !== NULL and $planting === NULL) {
 					$plantingType = Cultivation::SOWING;
 				} else if($sowing !== NULL and $planting !== NULL) {
-					$plantingType = Cultivation::YOUNG_PLANT_BOUGHT;
-				} else if($sowing === NULL and $planting !== NULL) {
 					$plantingType = Cultivation::YOUNG_PLANT;
+				} else if($sowing === NULL and $planting !== NULL) {
+					$plantingType = Cultivation::YOUNG_PLANT_BOUGHT;
 				}
 
 			}
 
-			$firstHarvestDate = \main\CsvLib::formatDateField($line['first_harvest_date'] ?: NULL);
-			$lastHarvestDate = \main\CsvLib::formatDateField($line['last_harvest_date'] ?: NULL);
+			$firstHarvestDate = self::readDate($line['first_harvest_date']);
+			$lastHarvestDate = self::readDate($line['last_harvest_date']);
 
-			$season = (int)substr($firstHarvestDate ?? $planting ?? $sowing ?? \Clock::date(), 0, 4);
-			$mode = (($line['in_greenhouse'] ?? 'false') === 'true') ? Series::GREENHOUSE : Series::OPEN_FIELD;
+			// Une date que l'import ne sait pas lire est refusée sur sa ligne et ne dit pas la saison
+			$seasonDate = array_find([$firstHarvestDate, $planting, $sowing], fn(?string $date) => $date !== NULL and \Filter::check('date', $date));
+			$season = (int)substr($seasonDate ?? \Clock::date(), 0, 4);
+			$mode = self::isTrue($line['in_greenhouse']) ? Series::GREENHOUSE : Series::OPEN_FIELD;
 
 			$harvestUnit = CsvUi::convertUnit($line['unit']);
-			$crop = $line['crop'] ?? NULL;
+			$crop = $line['crop'] ?: NULL;
 
 			$rows = (int)$line['rows'] ?: NULL;
-			$spacingPlants = round((float)$line['spacing_plants'], 2) ?: NULL;
+			$spacingPlants = \main\CsvLib::formatFloat($line['spacing_plants']) ?: NULL;
 
 			$hash = md5($season.'-'.$mode.'-'.$crop.'-'.$plantingType.'-'.$rows.'-'.$spacingPlants.'-'.$sowing.'-'.$planting.'-'.$harvestUnit.'-'.$firstHarvestDate.'-'.$lastHarvestDate);
 
@@ -612,7 +642,7 @@ class CsvLib {
 					'use' => Series::BED,
 					'bed_length' => 0,
 					'block_area' => NULL,
-					'finished' => (($line['finished'] ?? 'false') === 'true'),
+					'finished' => self::isTrue($line['finished']),
 				],
 				'cultivations' => [
 					[
@@ -623,7 +653,7 @@ class CsvLib {
 							default => $line['seeds_per_hole_seedling'] ? (int)$line['seeds_per_hole_seedling'] : NULL
 						},
 						'young_plants_tray' => $line['container_name'] ?: NULL,
-						'young_plants_tray_size' => $line['container_size'] ?: NULL,
+						'young_plants_tray_size' => (int)$line['container_size'] ?: NULL,
 						'sowing_date' => $sowing,
 						'planting_date' => $planting,
 						'first_harvest_date' => $firstHarvestDate,
@@ -636,7 +666,7 @@ class CsvLib {
 						'bed_spacing_plants' => $spacingPlants,
 						'harvest_unit' => $harvestUnit,
 						'yield_expected_area' => NULL,
-						'yield_expected_length' => (float)$line['yield_per_bed_meter'] ? \main\CsvLib::formatFloat($line['yield_per_bed_meter']) : NULL,
+						'yield_expected_length' => NULL,
 						'varieties_unit' => Cultivation::LENGTH,
 						'varieties_list' => [],
 						'varieties' => []
@@ -650,13 +680,26 @@ class CsvLib {
 
 			$import[$hash]['series']['bed_length'] += $length;
 
+			$yield = \main\CsvLib::formatFloat($line['yield_per_bed_meter']) ?: NULL;
+
+			if($yield !== NULL) {
+
+				$yields[$hash] ??= ['total' => 0, 'length' => 0, 'min' => $yield];
+				$yields[$hash]['min'] = min($yields[$hash]['min'], $yield);
+				$yields[$hash]['total'] += $yield * $length;
+				$yields[$hash]['length'] += $length;
+
+			}
+
 			if($line['variety'] !== '') {
 
-				$key = array_search($line['variety'], $import[$hash]['cultivations'][0]['varieties_list'], TRUE);
+				// Deux graphies d'une même variété sont une seule variété, sur la somme de leurs longueurs
+				$varietyFqn = toFqn($line['variety'], ' ');
+				$key = array_search($varietyFqn, $import[$hash]['cultivations'][0]['varieties_list'], TRUE);
 
 				if($key === FALSE) {
 
-					$import[$hash]['cultivations'][0]['varieties_list'][] = $line['variety'];
+					$import[$hash]['cultivations'][0]['varieties_list'][] = $varietyFqn;
 					$import[$hash]['cultivations'][0]['varieties'][] = [
 						'variety' => $line['variety'],
 						'eVariety' => new \plant\Variety(),
@@ -669,6 +712,12 @@ class CsvLib {
 
 			}
 
+		}
+
+		// Le rendement d'une série est la moyenne de ses planches qui en donnent un, pondérée par leur longueur
+		foreach($yields as $hash => ['total' => $total, 'length' => $length, 'min' => $min]) {
+			// Un rendement négatif se fondrait dans la moyenne : la série le garde, et la confirmation le refuse
+			$import[$hash]['cultivations'][0]['yield_expected_length'] = ($min < 0) ? $min : round($total / $length, 2);
 		}
 
 		// Retraitement des variétés pour passer de LENGTH à PERCENT
@@ -696,6 +745,27 @@ class CsvLib {
 		}
 
 		return $import;
+
+	}
+
+	/**
+	 * Le `true` de Brinjel et de Qrop, sans tenir compte de la casse. `vrai` est admis parce qu'un tableur français
+	 * l'écrirait à sa place en réenregistrant le fichier : déduit, pas mesuré sur un fichier d'utilisateur.
+	 */
+	private static function isTrue(string $value): bool {
+		return in_array(mb_strtolower($value), ['true', 'vrai'], TRUE);
+	}
+
+	/** Une date AAAA-MM-JJ ou jj/mm/aaaa. Celle qui n'existe pas garde le texte du fichier, refusé et montré tel quel. */
+	private static function readDate(?string $value): ?string {
+
+		if(!$value) {
+			return NULL;
+		}
+
+		$date = \main\CsvLib::formatDateField($value);
+
+		return \Filter::check('date', $date) ? $date : $value;
 
 	}
 
@@ -771,7 +841,8 @@ class CsvLib {
 
 					$varieties[] = [
 						'variety' => $cultivation[$varietyIndex],
-						'part' => (int)$cultivation[$varietyIndex + 1],
+						// L'export d'une série sans longueur ni surface laisse la part vide : elle vaut 0, que l'analyse refuse
+						'part' => \main\CsvLib::formatFloat($cultivation[$varietyIndex + 1], 3) ?? 0.0,
 						'eVariety' => new \plant\Variety()
 					];
 
@@ -798,8 +869,8 @@ class CsvLib {
 							'name' => $seriesName,
 							'mode' => $line['mode'] ?: NULL,
 							'use' => $line['use'] ?: NULL,
-							'bed_length' => (int)round((float)$line['bed_length']) ?: NULL,
-							'block_area' => (int)round((float)$line['block_area']) ?: NULL,
+							'bed_length' => (int)\main\CsvLib::formatFloat($line['bed_length'], 0) ?: NULL,
+							'block_area' => (int)\main\CsvLib::formatFloat($line['block_area'], 0) ?: NULL,
 							'finished' => (($line['finished'] ?? 'no') === 'yes'),
 						],
 						'cultivations' => []
@@ -817,8 +888,8 @@ class CsvLib {
 						'name' => $seriesName,
 						'mode' => $line['mode'] ?: NULL,
 						'use' => $line['use'] ?: NULL,
-						'bed_length' => (int)round((float)$line['bed_length']) ?: NULL,
-						'block_area' => (int)round((float)$line['block_area']) ?: NULL,
+						'bed_length' => (int)\main\CsvLib::formatFloat($line['bed_length'], 0) ?: NULL,
+						'block_area' => (int)\main\CsvLib::formatFloat($line['block_area'], 0) ?: NULL,
 						'finished' => (($line['finished'] ?? 'no') === 'yes'),
 					],
 					'cultivations' => []
@@ -827,23 +898,23 @@ class CsvLib {
 			}
 
 			$import[$index]['cultivations'][] = [
-				'species' => $line['species'] ?? NULL,
+				'species' => $line['species'] ?: NULL,
 				'planting_type' => $line['planting_type'] ?: NULL,
 				'seeds_per_hole' => $line['seeds_per_hole'] ? (int)$line['seeds_per_hole'] : NULL,
 				'young_plants_tray' => $line['young_plants_tray'] ?: NULL,
 				'young_plants_tray_size' => NULL,
-				'sowing_date' => $line['sowing_date'] ?: NULL,
-				'planting_date' => $line['planting_date'] ?: NULL,
-				'first_harvest_date' => $line['first_harvest_date'] ?: NULL,
-				'last_harvest_date' => $line['last_harvest_date'] ?: NULL,
-				'block_density' => (float)$line['block_density'] ? \main\CsvLib::formatFloat($line['block_density']) : NULL,
-				'block_spacing_rows' => (int)round((float)$line['block_spacing_rows']) ?: NULL,
+				'sowing_date' => self::readDate($line['sowing_date']),
+				'planting_date' => self::readDate($line['planting_date']),
+				'first_harvest_date' => self::readDate($line['first_harvest_date']),
+				'last_harvest_date' => self::readDate($line['last_harvest_date']),
+				'block_density' => \main\CsvLib::formatFloat($line['block_density']) ?: NULL,
+				'block_spacing_rows' => \main\CsvLib::formatFloat($line['block_spacing_rows']) ?: NULL,
 				'block_spacing_plants' => $line['block_spacing_plants'] ? \main\CsvLib::formatFloat($line['block_spacing_plants']) : NULL,
 				'bed_density' => $line['bed_density'] ? \main\CsvLib::formatFloat($line['bed_density']) : NULL,
-				'bed_rows' => (int)round((float)$line['bed_rows']) ?: NULL,
+				'bed_rows' => (int)\main\CsvLib::formatFloat($line['bed_rows'], 0) ?: NULL,
 				'bed_spacing_plants' => $line['bed_spacing_plants'] ? \main\CsvLib::formatFloat($line['bed_spacing_plants']) : NULL,
 				'harvest_unit' => $line['harvest_unit'] ?: NULL,
-				'yield_expected_area' => (float)$line['yield_expected_area'] ? \main\CsvLib::formatFloat($line['yield_expected_area']) : NULL,
+				'yield_expected_area' => \main\CsvLib::formatFloat($line['yield_expected_area']) ?: NULL,
 				'yield_expected_length' => NULL,
 				'varieties_unit' => Cultivation::PERCENT,
 				'varieties' => $varieties
@@ -855,7 +926,7 @@ class CsvLib {
 		foreach($import as $key => ['series' => $series, 'cultivations' => $cultivations]) {
 
 			if($series['name'] === NULL) {
-				$import[$key]['series']['name'] = implode(' + ', array_column($cultivations, 'species'));
+				$import[$key]['series']['name'] = implode(' + ', array_filter(array_column($cultivations, 'species'), fn(?string $species) => $species !== NULL));
 			}
 
 		}
@@ -930,6 +1001,7 @@ class CsvLib {
 							ACTION_SEMIS_PEPINIERE => $cultivation['sowing_date'] ? toWeek($cultivation['sowing_date']) : NULL,
 							ACTION_PLANTATION => $cultivation['planting_date'] ? toWeek($cultivation['planting_date']) : NULL,
 						];
+						$input['actionsTools'][$position][ACTION_SEMIS_PEPINIERE] = $cultivation['eTool']->empty() ? [] : [$cultivation['eTool']['id']];
 						break;
 
 					case Cultivation::YOUNG_PLANT_BOUGHT :
@@ -952,7 +1024,8 @@ class CsvLib {
 						if($cultivation['yield_expected_area'] !== NULL) {
 							$input['yieldExpected'][$position] = $cultivation['yield_expected_area'];
 						} else if($cultivation['yield_expected_length'] !== NULL) {
-							$input['yieldExpected'][$position] = round($cultivation['yield_expected_length'] * ($input['bedWidth'] + $input['alleyWidth'] ?? 0) / 100, 1);
+							// Un mètre de planche occupe sa largeur et celle de son allée
+							$input['yieldExpected'][$position] = round($cultivation['yield_expected_length'] * 100 / ($input['bedWidth'] + ($input['alleyWidth'] ?? 0)), 2);
 						} else {
 							$input['yieldExpected'][$position] = NULL;
 						}
@@ -1040,9 +1113,20 @@ class CsvLib {
 			return FALSE;
 		}
 
-		foreach($prepared as $prepare) {
-			\series\SeriesLib::createWithCultivations(...$prepare);
-		}
+		// Un plan s'écrit entier ou pas du tout : écrites une à une, les séries passées avant un refus restaient, et le
+		// même fichier renvoyé les recréait en double. Le refus d'une série a déjà défait toute la pile (`rollBack()`),
+		// et lève ici pour qu'aucune série suivante ne s'écrive hors de la transaction.
+		Series::model()->beginTransaction();
+
+			foreach($prepared as $prepare) {
+
+				\series\SeriesLib::createWithCultivations(...$prepare);
+
+				$fw->validate();
+
+			}
+
+		Series::model()->commit();
 
 		return TRUE;
 
@@ -1063,15 +1147,24 @@ class CsvLib {
 	 * série amputée, c'est une série vide.
 	 */
 	public static function applyImportWithoutErrors(array $import): array {
+		return self::applyImportFiltered($import, fn(array $cultivation) => ($cultivation['errors'] ?? []) === []);
+	}
+
+	/**
+	 * Ce qui s'écrit d'un fichier une fois écartées les cultures d'espèces pérennes, que l'aperçu annonce non importées : un
+	 * fichier ne dit pas le cycle de ses séries, et l'import n'en crée que des annuelles.
+	 */
+	public static function applyImportWithoutIgnored(array $import): array {
+		return self::applyImportFiltered($import, fn(array $cultivation) => $cultivation['ignore'] === FALSE);
+	}
+
+	private static function applyImportFiltered(array $import, \Closure $keep): array {
 
 		$kept = [];
 
 		foreach($import as $entry) {
 
-			$cultivations = array_values(array_filter(
-				$entry['cultivations'],
-				fn(array $cultivation) => ($cultivation['errors'] ?? []) === []
-			));
+			$cultivations = array_values(array_filter($entry['cultivations'], $keep));
 
 			if($cultivations === []) {
 				continue;
@@ -1203,7 +1296,7 @@ class CsvLib {
 	 *
 	 * `list` vide veut dire qu'il n'y a rien à proposer : ni bouton, ni promesse.
 	 */
-	public static function getPartialImport(\structure\Structure $eStructure, array $import, ?int $season = NULL, bool $fromStructure = FALSE): array {
+	public static function getPartialImport(\structure\Structure $eStructure, array $import, bool $fromStructure = FALSE): array {
 
 		$skipped = 0;
 
@@ -1221,7 +1314,7 @@ class CsvLib {
 			return ['list' => [], 'series' => 0, 'skipped' => $skipped];
 		}
 
-		$second = self::getCultivationsFromImport($eStructure, $list, $season, $fromStructure);
+		$second = self::getCultivationsFromImport($eStructure, $list, $fromStructure);
 
 		if($second['errorsCount'] > 0) {
 			return ['list' => [], 'series' => 0, 'skipped' => $skipped];
@@ -1234,6 +1327,9 @@ class CsvLib {
 	/**
 	 * Le plan d'une saison d'une ferme, dans la forme normalisée que l'analyse et l'écriture attendent.
 	 *
+	 * `$target` est la saison d'arrivée, que l'appelant demande : les séries la portent, ouvertes, et leurs dates prévues
+	 * sont décalées d'autant (`getExportCultivations()`).
+	 *
 	 * ⚠️ Le plan repasse par le format CSV de Ouvretaferme et par son convertisseur plutôt que
 	 * d'être recopié depuis les séries : c'est le même chemin que l'import d'un fichier, donc les
 	 * mêmes conflits, les mêmes rattachements d'espèces et de variétés, et un seul code à corriger
@@ -1244,15 +1340,15 @@ class CsvLib {
 	 * lignes, et `convertFromOtf()` lit la première comme l'en-tête. L'oublier fait disparaître la
 	 * première série, sans erreur.
 	 */
-	public static function getImportFromStructure(\structure\Structure $eStructureSource, int $season, \Collection $cSeries = new \Collection()): ?array {
+	public static function getImportFromStructure(\structure\Structure $eStructureSource, int $season, int $target, \Collection $cSeries = new \Collection()): ?array {
 
 		$maxVarieties = NULL;
 
 		// Les espèces et les actions de la source vivent dans sa base, et l'appelant a ouvert celle de l'arrivée.
 		$export = \structure\StructureLib::runByStructures(
 			new \Collection([$eStructureSource]),
-			function(\structure\Structure $eStructureSource) use($season, &$maxVarieties, $cSeries) {
-				return self::getExportCultivations($eStructureSource, $season, $maxVarieties, $cSeries);
+			function(\structure\Structure $eStructureSource) use($season, $target, &$maxVarieties, $cSeries) {
+				return self::getExportCultivations($eStructureSource, $season, $maxVarieties, $cSeries, $target);
 			}
 		)[$eStructureSource['id']];
 
@@ -1289,11 +1385,6 @@ class CsvLib {
 	 * Séparer cette analyse de la lecture du cache est ce qui permet à la copie de réutiliser
 	 * l'écran de conflits sans le réécrire.
 	 *
-	 * `$season` est la saison **d'arrivée**, quand l'appelant la demande. Elle remplace celle que
-	 * la source portait, et fait disparaître une famille entière de conflits : une saison absente
-	 * de la ferme d'arrivée était une erreur bloquante que rien ne savait réparer. On ne signale
-	 * plus le conflit, on demande où atterrir.
-	 *
 	 * ⚠️ `$fromStructure` dit que la source est **le produit lui-même** — le plan d'une autre
 	 * ferme — et non un fichier déposé. Le même symptôme n'a alors pas la même cause, donc pas le
 	 * même remède : une espèce inconnue dans un fichier est le plus souvent une faute de frappe,
@@ -1302,7 +1393,7 @@ class CsvLib {
 	 * désactivées — `PlantLib::duplicateForStructure()` copie tout le référentiel sur chaque ferme
 	 * à sa création. Demander d'« ajouter Chou fleur » à une ferme qui l'a déjà n'a pas de sens.
 	 */
-	public static function getCultivationsFromImport(\structure\Structure $eStructure, array $import, ?int $season = NULL, bool $fromStructure = FALSE): array {
+	public static function getCultivationsFromImport(\structure\Structure $eStructure, array $import, bool $fromStructure = FALSE): array {
 
 		$errorsCount = 0;
 		$errorsGlobal = [
@@ -1340,13 +1431,6 @@ class CsvLib {
 
 			$errorsCommon = [];
 
-			if($season !== NULL) {
-
-				$series['season'] = $season;
-				$import[$key1]['series']['season'] = $season;
-
-			}
-
 			if(in_array($series['mode'], Series::model()->getPropertyEnum('mode')) === FALSE) {
 				$errorsCommon[] = 'modeInvalid';
 			}
@@ -1369,25 +1453,77 @@ class CsvLib {
 				$errorsGlobal['seasons'][] = $series['season'];
 			}
 
-			$species = array_count_values(array_column($cultivations, 'species'));
+			// Deux graphies que la recherche de l'espèce rapproche sont la même espèce
+			$species = array_count_values(array_map(
+				fn(string $species) => toFqn($species, ' '),
+				array_filter(array_column($cultivations, 'species'), fn(?string $species) => $species !== NULL)
+			));
 
 			foreach($cultivations as $key2 => $cultivation) {
 
 				$ignore = FALSE;
 				$errors = $errorsCommon;
 
+				// trays
+				if($cultivation['young_plants_tray']) {
+
+					$tool = $cultivation['young_plants_tray'];
+					$toolFqn = toFqn($cultivation['young_plants_tray'], ' ');
+
+					if(empty($cacheTools[$toolFqn])) {
+
+						$cacheTools[$toolFqn] = \work\Tool::model()
+							->select(['id', 'name'])
+							->whereStructure($eStructure)
+							->whereStatus('!=', \work\Tool::DELETED)
+							->or(
+			                fn() => $this->whereName($tool),
+			                fn() => $this->where('REGEXP_REPLACE(REPLACE(name, "-", " "), " +", " ") = '.\work\Tool::model()->format($toolFqn))
+							)
+							->get();
+
+					}
+
+					$eTool = $cacheTools[$toolFqn];
+
+					if($eTool->empty()) {
+
+						// ⚠️ Venue d'une autre ferme, l'absence d'un plateau n'écarte pas la
+						// culture : `Cultivation.varietiesTool` est nullable, donc une culture
+						// sans plateau existe très bien. Perdre l'espèce, les dates, les
+						// densités et les rendements pour un accessoire de conduite reviendrait
+						// à ne copier que la moitié du plan — mesuré, 105 cultures sur 190.
+						// La copie passe sans le plateau et le dit.
+						//
+						// Sur un fichier, le même symptôme a une autre cause : un plateau
+						// inconnu y est le plus souvent une faute de frappe, et bloquer protège.
+						// La copie, elle, tient le plateau d'une ferme où il existe vraiment.
+						if($fromStructure) {
+							$infoGlobal['toolsMissing'][] = $cultivation['young_plants_tray'];
+						} else {
+							$errorsGlobal['tools'][] = $cultivation['young_plants_tray'];
+						}
+
+					}
+
+				} else {
+					$eTool = new \work\Tool();
+				}
+
+				$import[$key1]['cultivations'][$key2]['eTool'] = $eTool;
+
 				if($cultivation['species'] === NULL) {
 					$errors[] = 'speciesEmpty';
 					$ePlant = new \plant\Plant();
 				} else {
 
-					if($species[$cultivation['species']] >= 2) {
+					$plantFqn = toFqn($cultivation['species'], ' ');
+
+					if($species[$plantFqn] >= 2) {
 						$errors[] = 'speciesDuplicate';
 					}
 
 					// crop
-					$plantFqn = toFqn($cultivation['species'], ' ');
-
 					if(empty($cachePlants[$plantFqn])) {
 
 						$cachePlants[$plantFqn] = \plant\Plant::model()
@@ -1424,7 +1560,11 @@ class CsvLib {
 						// un conflit, c'est une conséquence.
 						$infoGlobal['speciesActivate'][] = $cultivation['species'];
 
-					} else if($cachePlants[$plantFqn]['cycle'] === \plant\Plant::PERENNIAL) {
+					} else if(
+						// Une copie ne reçoit que des séries annuelles, l'export écartant les pérennes : l'espèce n'y change rien
+						$fromStructure === FALSE and
+						$cachePlants[$plantFqn]['cycle'] === \plant\Plant::PERENNIAL
+					) {
 						$infoGlobal['speciesPerennial'][] = $cultivation['species'];
 						$ignore = TRUE;
 					}
@@ -1433,11 +1573,12 @@ class CsvLib {
 					if($ignore === FALSE) {
 
 						$varietyTotal = 0;
+						$varietiesSeen = [];
 
 						foreach($cultivation['varieties'] as $key3 => ['variety' => $variety, 'part' => $part]) {
 
 							$varietyFqn = toFqn($variety, ' ');
-							$varietyTotal += (int)$part;
+							$varietyTotal += $part;
 
 							$eVariety = new \plant\Variety();
 
@@ -1467,7 +1608,17 @@ class CsvLib {
 
 							$import[$key1]['cultivations'][$key2]['varieties'][$key3]['eVariety'] = $eVariety;
 
-							if((int)$part <= 0) {
+							// Une culture n'a qu'une part par variété : deux graphies que la recherche ci-dessus rapproche sont la
+							// même variété, y compris quand elle reste à créer
+							$varietySeen = $eVariety->empty() ? $varietyFqn : $eVariety['id'];
+
+							if(in_array($varietySeen, $varietiesSeen, TRUE)) {
+								$errors[] = 'varietyDuplicate';
+							}
+
+							$varietiesSeen[] = $varietySeen;
+
+							if($part <= 0) {
 								$errors[] = 'varietyPartZero';
 							}
 
@@ -1485,53 +1636,6 @@ class CsvLib {
 
 					}
 
-					// trays
-					if($cultivation['young_plants_tray']) {
-
-						$tool = $cultivation['young_plants_tray'];
-						$toolFqn = toFqn($cultivation['young_plants_tray'], ' ');
-
-						if(empty($cacheTools[$toolFqn])) {
-
-							$cacheTools[$toolFqn] = \work\Tool::model()
-								->select(['id', 'name'])
-								->whereStructure($eStructure)
-								->or(
-				                fn() => $this->whereName($tool),
-				                fn() => $this->where('REGEXP_REPLACE(REPLACE(name, "-", " "), " +", " ") = '.\work\Tool::model()->format($toolFqn))
-								)
-								->get();
-
-						}
-
-						$eTool = $cacheTools[$toolFqn];
-
-						if($eTool->empty()) {
-
-							// ⚠️ Venue d'une autre ferme, l'absence d'un plateau n'écarte pas la
-							// culture : `Cultivation.varietiesTool` est nullable, donc une culture
-							// sans plateau existe très bien. Perdre l'espèce, les dates, les
-							// densités et les rendements pour un accessoire de conduite reviendrait
-							// à ne copier que la moitié du plan — mesuré, 105 cultures sur 190.
-							// La copie passe sans le plateau et le dit.
-							//
-							// Sur un fichier, le même symptôme a une autre cause : un plateau
-							// inconnu y est le plus souvent une faute de frappe, et bloquer protège.
-							// La copie, elle, tient le plateau d'une ferme où il existe vraiment.
-							if($fromStructure) {
-								$infoGlobal['toolsMissing'][] = $cultivation['young_plants_tray'];
-							} else {
-								$errorsGlobal['tools'][] = $cultivation['young_plants_tray'];
-							}
-
-						}
-
-					} else {
-						$eTool = new \work\Tool();
-					}
-
-					$import[$key1]['cultivations'][$key2]['eTool'] = $eTool;
-
 					if($cultivation['planting_type'] !== NULL and in_array($cultivation['planting_type'], Cultivation::model()->getPropertyEnum('seedling')) === FALSE) {
 						$errors[] = 'seedlingInvalid';
 					}
@@ -1548,15 +1652,24 @@ class CsvLib {
 						$errors[] = 'harvestDateNull';
 					} else if(
 						$cultivation['first_harvest_date'] !== NULL and
-						$cultivation['first_harvest_date'] > $cultivation['last_harvest_date']
+						\Filter::check('date', $cultivation['first_harvest_date']) and
+						\Filter::check('date', $cultivation['last_harvest_date'])
 					) {
-						$errors[] = 'harvestDateConsistency';
-					}
 
-					if($cultivation['harvest_unit'] === NULL) {
-						$errors[] = 'harvestUnitEmpty';
-					} else if(in_array($cultivation['harvest_unit'], Cultivation::model()->getPropertyEnum('mainUnit')) === FALSE) {
-						$errorsGlobal['harvestUnit'][] = $cultivation['harvest_unit'];
+						$bounds = [toWeek($cultivation['first_harvest_date']), toWeek($cultivation['last_harvest_date'])];
+
+						if($cultivation['first_harvest_date'] > $cultivation['last_harvest_date']) {
+							$errors[] = 'harvestDateConsistency';
+						} else if(
+							// Un plan copié garde l'écart de ses récoltes à la saison, comme une série dupliquée : le juger écarterait ses cultures, sans moyen de les corriger
+							$fromStructure === FALSE and
+							CultivationLib::acceptHarvestSeason($bounds, $series['season']) === FALSE
+						) {
+							$errors[] = 'harvestDateSeason';
+						} else if(CultivationLib::acceptHarvestSpan(...$bounds) === FALSE) {
+							$errors[] = 'harvestDateSpan';
+						}
+
 					}
 
 					if($cultivation['harvest_unit'] === NULL) {
@@ -1569,7 +1682,7 @@ class CsvLib {
 						$ignore === FALSE and
 						$cultivation['varieties'] and
 						$cultivation['varieties_unit'] === Cultivation::PERCENT and
-						$varietyTotal !== 100
+						round($varietyTotal, 2) !== 100.0
 					) {
 						$errors[] = 'varietyParts';
 					}
@@ -1588,7 +1701,7 @@ class CsvLib {
 						case Series::BLOCK :
 							if(
 								$cultivation['block_density'] !== NULL and
-								($cultivation['block_spacing_rows'] !== NULL or $cultivation['block_spacing_rows'] !== NULL)
+								($cultivation['block_spacing_rows'] !== NULL or $cultivation['block_spacing_plants'] !== NULL)
 							) {
 								$errors[] = 'blockSpacing';
 							}
@@ -1625,6 +1738,7 @@ class CsvLib {
 
 		return [
 			'import' => $import,
+			'seriesCount' => count(self::applyImportWithoutIgnored($import)),
 			'errorsCount' => $errorsCount + (int)$errorsGlobal['beds'] + (int)$errorsGlobal['tools'] + count($errorsGlobal['harvestUnit']) + count($errorsGlobal['species']) + count($errorsGlobal['seasons']),
 			'errorsGlobal' => $errorsGlobal,
 			'infoGlobal' => $infoGlobal

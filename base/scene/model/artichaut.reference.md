@@ -18,3 +18,10 @@ Artichaut en production. Calé sur l'ancien module (emprise 0,90, hauteur 0,69).
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#6f9150` les têtes et les hampes · `#7d6a8e` les bractées violettes · `#8ea58a`, `#a3b7a4` les feuilles et leur côte.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les feuilles sont des losanges détachés de leur côte, et les têtes lisses et ouvertes en couronne font penser au chardon.
+- Trait retenu : trois têtes rondes couvertes d'écailles imbriquées dont la pointe s'écarte, le violet au sommet seulement ; des feuilles grises d'un seul tenant, découpées en lobes jusqu'à la côte, un gris par moitié.
+- Triangles 272 avant, 242 après, maximum 408.
+- À savoir : le violet recouvre moins de surface vu de côté que sur le modèle précédent ; vu de dessus il en recouvre autant.
+- Source : cette fiche, aucune photo mesurée.

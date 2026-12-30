@@ -2,12 +2,14 @@
 namespace learning;
 
 require_once __DIR__.'/LearningDateFixture.t.php';
+require_once __DIR__.'/../../main/test/ScriptFailureFixture.php';
 
 /**
  * Le mail de clôture d'une date que VIVEA finance (lot G194) : la lecture du PDF des certificats, le
  * contrôle de sa page 1 contre les pages qui suivent, l'appariement d'une page à une place par le nom,
  * les choix que l'envoi exige, la pièce de chaque e-mail, le second dépôt, l'effacement du PDF entier
- * et la purge de nuit, puis les droits.
+ * et la purge de nuit, les droits, puis ce que lit la personne quand VIVEA ne finance plus la date ou
+ * qu'un envoi n'aboutit pas ; enfin qui part avant le PDF et qui l'attend.
  *
  * Le PDF est fabriqué ici, de la forme de celui de VIVEA, sur des noms fictifs : une page 1 qui
  * récapitule les présents, puis une page par stagiaire. Le dépôt écrit sur le disque du stockage, que
@@ -17,6 +19,8 @@ require_once __DIR__.'/LearningDateFixture.t.php';
  * Lancement : dev/test package=learning file=DateCertificate
  */
 class DateCertificateTest extends LearningDateFixtureTest {
+
+	use \main\ScriptFailureFixture;
 
 	/** L'administrateur du réseau G7 du décor, qui écrit les formations du sien. */
 	const EMAIL_OTHER_NETWORK = 'decor.g7.admin@example.org';
@@ -528,7 +532,7 @@ class DateCertificateTest extends LearningDateFixtureTest {
 		[$eCourseFree] = $this->seedCourse(quiz: FALSE, first: FALSE);
 		$eDateFree = $this->moveDate($this->createDate($eCourseFree, 2), -2);
 
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/date:sendClosing', ['id' => (string)$eDateFree['id']], 'GET'), 'pas sur une date que VIVEA ne finance pas');
+		$this->assertEquals([\NotExpectedAction::class, NULL], $this->readOutcome('learning/date:sendClosing', ['id' => (string)$eDateFree['id']], 'http'), 'pas sur une date que VIVEA ne finance pas');
 
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doSendClosing', $post), 'l\'équipe envoie');
 
@@ -678,9 +682,9 @@ class DateCertificateTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * L'état relevé par un glaçon le 10/12 : une stagiaire présente, le replay saisi, aucun PDF déposé.
-	 * Le bouton d'envoi reste éteint, marqué sans PDF pour que le script ne le rallume pas, et l'envoi
-	 * est refusé faute de PDF : rien ne part.
+	 * L'état relevé par un glaçon le 10/12 : une stagiaire finançable présente, le replay saisi, aucun PDF
+	 * déposé. L'envoi est refusé faute de PDF : rien ne part. Le bouton du panneau est éprouvé par
+	 * `testSubmitSaysWhoLeavesAndWhoWaits()`.
 	 */
 	public function testSendWithoutFile(): void {
 
@@ -703,8 +707,7 @@ class DateCertificateTest extends LearningDateFixtureTest {
 		$this->assertEquals([$eDateEnrollment['id']], $eDatePrepared['cDateEnrollmentClosing']->getIds(), 'la présente est à servir');
 		$this->assertTrue($eDatePrepared['cDateCertificate']->empty(), 'aucun PDF déposé');
 
-		// La règle qui éteint le bouton et pose la marque que lit `LearningDateCertificate.count()` (`DateCertificateUi::getSubmit()`).
-		$this->assertFalse($eDatePrepared->acceptClosingSend(), 'sans PDF ni premier envoi, l\'envoi n\'est pas ouvert');
+		$this->assertFalse($eDatePrepared->acceptClosingSend(), 'sans PDF, l\'envoi n\'est pas ouvert');
 
 		$this->actAs($this->eUserAdmin);
 
@@ -872,7 +875,7 @@ class DateCertificateTest extends LearningDateFixtureTest {
 		};
 
 		$eDateFilled = $fill();
-		$this->assertEquals([0, 0, 1], [$eDateFilled['closingRecipientsMailed'], $eDateFilled['closingRecipients'], $eDateFilled['closingWithoutEmail']], 'avant l\'envoi et sans replay, rien à compter, une place sans adresse, l\'absente hors du compte');
+		$this->assertEquals([0, 1, 1], [$eDateFilled['closingRecipientsMailed'], $eDateFilled['closingRecipients'], $eDateFilled['closingWithoutEmail']], 'avant l\'envoi et sans replay, Aïda attend le PDF, Marc rien, une place sans adresse, l\'absente hors du compte');
 
 		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
 		$this->assertEquals(2, $this->sendAll($eDate, []), 'le certificat à Aïda, le replay à Marc');
@@ -984,7 +987,7 @@ class DateCertificateTest extends LearningDateFixtureTest {
 			];
 		};
 
-		$this->assertEquals(['withoutCertificate', 'withoutCertificate', 'withoutEmail', NULL, 0], $read(), 'avant le dépôt, aucune page ne manque encore');
+		$this->assertEquals(['awaited', 'awaited', 'withoutEmail', NULL, 0], $read(), 'avant le dépôt, Aïda et Zoé attendent le PDF, aucune page ne manque encore');
 
 		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
 
@@ -993,6 +996,61 @@ class DateCertificateTest extends LearningDateFixtureTest {
 		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda', 'DURAND Odile']));
 
 		$this->assertEquals(['awaited', 'awaited', 'withoutEmail', NULL, 0], $read(), 'une page libre peut la servir, l\'équipe choisit');
+
+	}
+
+	/**
+	 * La fiche d'une place dit où en est son certificat, sous les mots de la liste, et porte une fois l'envoi fait le
+	 * certificat à télécharger et son renvoi. Une absente et une date que VIVEA ne finance pas n'ont pas la rangée.
+	 */
+	public function testRecord(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedClosing();
+
+		$eDateEnrollmentAida = $this->enrollNamed($eDate, 'Aïda', 'Exemple-Test', DateEnrollment::FARMER);
+		$eDateEnrollmentZoe = $this->enrollNamed($eDate, 'Zoé', 'Absente', DateEnrollment::FARMER);
+		$eDateEnrollmentMarc = $this->enrollNamed($eDate, 'Marc', 'Public', DateEnrollment::PUBLIC);
+		$eDateEnrollmentAbsent = $this->enrollNamed($eDate, 'Inès', 'Garcia-Lopez', DateEnrollment::FARMER);
+
+		$people = [$eDateEnrollmentAida, $eDateEnrollmentZoe, $eDateEnrollmentMarc, $eDateEnrollmentAbsent];
+
+		$read = fn(): array => array_map(fn(DateEnrollment $eDateEnrollment) => $this->readRecord($eDateEnrollment)['Certificat VIVEA'] ?? NULL, $people);
+
+		$this->assertEquals([NULL, NULL, NULL, NULL], $read(), 'avant la fin de la date, aucune rangée');
+
+		$eDate = $this->moveDate($eDate, -2);
+		$this->attendAll([$eDateEnrollmentAida, $eDateEnrollmentZoe, $eDateEnrollmentMarc]);
+
+		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
+
+		$this->assertEquals([['Non envoyé', []], ['Page manquante', []], ['Sans certificat', []], NULL], $read(), 'le certificat d\'Aïda attend l\'envoi, la page de Zoé manque, Marc n\'en reçoit pas, Inès était absente');
+
+		// Hors de `build()`, dont `sendAll()` se passe aussi : le lien du replay que la route enregistre avant l'envoi.
+		Date::model()->update($eDate, ['replayUrl' => 'https://replay.example.org/zztest']);
+		$this->sendAll($eDate, []);
+
+		$day = \util\DateUi::textual(\Clock::date(), \util\DateUi::DAY_MONTH);
+		$resend = '/learning/dateEnrollment:doResendClosing';
+		$url = DateCertificateUi::url($this->getClosingLine($eDateEnrollmentAida)['eDateCertificate']);
+
+		$this->assertEquals([['Envoyé le '.$day, [$url, $resend]], ['Replay seul le '.$day, [$resend]], ['Replay seul le '.$day, [$resend]], NULL], $read(), 'Aïda a son certificat et son renvoi, Zoé et Marc le seul replay');
+
+		// Un second dépôt nomme Zoé : son certificat reste à envoyer, sans le jour du replay qu'elle a reçu.
+		$this->upload($eDate, $this->getVivea(['ABSENTE Zoé']));
+
+		$this->assertEquals(['Non envoyé', [$resend]], $read()[1], 'Zoé attend son certificat, et le replay se renvoie encore');
+
+		[$eCourseFree] = $this->seedCourse(quiz: FALSE, first: FALSE);
+		$eDateFree = $this->createDate($eCourseFree, 2);
+		$eDateEnrollmentFree = $this->enrollConfirmed($eDateFree, $this->createPerson());
+		$this->moveDate($eDateFree, -2);
+		$this->attendAll([$eDateEnrollmentFree]);
+
+		$this->assertFalse(array_key_exists('Certificat VIVEA', $this->readRecord($eDateEnrollmentFree)), 'sans VIVEA, aucune rangée');
 
 	}
 
@@ -1047,27 +1105,18 @@ class DateCertificateTest extends LearningDateFixtureTest {
 		$eDate = $this->moveDate($eDate, -2);
 		$this->attendAll([$eDateEnrollmentAida, $eDateEnrollmentMarc]);
 
-		// Un premier envoi, puis un second PDF déposé : la fiche porte la rangée « Fin de formation » et le panneau ses pages.
+		// Un premier envoi, puis un second PDF déposé : le suivi de la date dit l'envoi et le panneau porte ses pages.
 		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
 		$this->sendAll($eDate, []);
 		$this->upload($eDate, $this->getVivea(['PUBLIC Marc']));
 
 		$this->actAs($this->eUserAdmin);
 
-		$page = $this->executeView('formation/date/'.$eDate['id'], []);
-		$this->assertTrue($page instanceof \stdClass, 'la page de la date s\'ouvre');
+		$html = $this->renderDate($eDate);
+		$this->assertTrue(str_contains($html, 'date:sendClosing?id='.$eDate['id']), 'la page mène au panneau des documents');
 
 		$panel = $this->executeView('learning/date:sendClosing', ['id' => (string)$eDate['id']]);
 		$this->assertTrue($panel instanceof \stdClass, 'le panneau s\'ouvre');
-
-		// Ce que rend la vue de la page (`view/dateEnrollment.v.php`), puis le panneau (`view/date.v.php`).
-		$ui = new DateEnrollmentUi();
-		$gear = new DateUi()->getEnrolledGear($page->eDate, $page->publicUrl);
-
-		$html = $ui->getListTitle($page->eDate, $page->origin);
-		$html .= $ui->getDateFilter($page->eDate, $page->cDate, $gear, $page->origin);
-		$html .= $ui->getListRecord($page->eDate, $page->cDate, $page->cDateEnrollment, $gear);
-		$html .= $ui->getList($page->eDate, $page->cDateEnrollment, $page->cDateSheet, $page->publicUrl);
 
 		$panelClosing = new DateCertificateUi()->getPanel($panel->e, $panel->mail, 'list');
 		$html .= $panelClosing->header.$panelClosing->body.$panelClosing->footer;
@@ -1076,11 +1125,394 @@ class DateCertificateTest extends LearningDateFixtureTest {
 
 		$ids = [];
 
-		foreach(\Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR)->querySelectorAll('[id]') as $node) {
+		// Hors des dessins : le logo, rendu en tête et en pied de chaque page, porte son propre identifiant.
+		foreach(\Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('[id]:not(svg *)') as $node) {
 			$ids[] = $node->getAttribute('id');
 		}
 
+		$this->assertEquals([], array_diff(['learning-date-follow', 'learning-date-closing'], $ids), 'les identifiants de la page et du panneau sont lus');
 		$this->assertEquals([], array_values(array_unique(array_diff_assoc($ids, array_unique($ids)))), 'identifiants portés deux fois sur la page de la date');
+
+	}
+
+	/**
+	 * Le financement VIVEA est retiré de la formation pendant que la liste des inscrits ou le panneau est ouvert :
+	 * l'ouverture du panneau, le dépôt, l'aperçu et l'envoi le disent, et rien ne s'écrit. Le panneau ouvert par son
+	 * adresse, en page entière, reste introuvable, et le droit reste une erreur.
+	 */
+	public function testViveaRemovedMeanwhile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedClosing();
+		$eDateEnrollment = $this->enrollNamed($eDate, 'Aïda', 'Exemple-Test', DateEnrollment::FARMER);
+		$eDate = $this->moveDate($eDate, -2);
+		$this->attendAll([$eDateEnrollment]);
+
+		$this->actAs($this->eUserAdmin);
+
+		$post = ['id' => (string)$eDate['id'], 'replayUrl' => 'https://replay.example.org/zztest'];
+		$pages = ['learning/date:doUploadCertificates', 'learning/date:doClosingPreview', 'learning/date:doSendClosing'];
+
+		$panel = ['learning/date:sendClosing', ['id' => (string)$eDate['id']]];
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/date:doClosingPreview', $post), 'prémisse, la date financée a son aperçu');
+		$this->assertEquals([\ViewAction::class, NULL], $this->readOutcome(...$panel, requestedWith: 'ajax'), 'et son panneau');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
+			'id' => (string)$eDate['course']['id'],
+			'priceFunded' => '',
+			'price' => '',
+			'funding' => [],
+			'fundingNote' => '',
+		]), 'une collègue retire le financement VIVEA');
+
+		foreach($pages as $page) {
+			$this->assertEquals([\FailAction::class, 'learning\Date::viveaRemoved'], $this->executePage($page, $post), $page.' dit que VIVEA ne finance plus la date');
+		}
+
+		$this->assertEquals([\FailAction::class, 'learning\Date::viveaRemoved'], $this->readOutcome(...$panel, requestedWith: 'ajax'), 'le panneau ouvert depuis la liste le dit aussi');
+		$this->assertEquals([\NotExpectedAction::class, NULL], $this->readOutcome(...$panel, requestedWith: 'http'), 'son adresse en page entière reste introuvable');
+
+		$this->assertTrue(AlertUi::getError('Date::viveaRemoved', []) !== NULL, 'le refus a son message');
+		$this->assertEquals(NULL, DateLib::getById($eDate['id'])['replayUrl'], 'le replay ne s\'enregistre pas');
+		$this->assertEquals(NULL, $this->getClosingLine($eDateEnrollment)['closingMailedAt'], 'et rien n\'est parti');
+
+		$this->actAs($this->eUserReader);
+
+		foreach($pages as $page) {
+			$this->assertEquals([\NotAllowedAction::class, NULL], $this->executePage($page, $post), $page.' : hors de l\'équipe, une erreur de droit');
+		}
+
+		$this->assertEquals([\NotAllowedAction::class, NULL], $this->readOutcome(...$panel, requestedWith: 'ajax'), 'le panneau : hors de l\'équipe, une erreur de droit');
+
+	}
+
+	/**
+	 * Le PDF refusé par une page d'erreur le dit, l'aperçu en panne se tait parce qu'il n'enregistre rien, et le lien du
+	 * replay en cours de saisie reste à l'écran.
+	 */
+	public function testUploadFailureIsSaid(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->moveDate($this->seedClosing(), -2);
+
+		$this->actAs($this->eUserAdmin);
+
+		$data = $this->executeView('learning/date:sendClosing', ['id' => (string)$eDate['id']]);
+		$panel = new DateCertificateUi()->getPanel($data->e, $data->mail);
+
+		$this->assertEquals(
+			[
+				['/learning/date:doClosingPreview', '/learning/date:doUploadCertificates', '/learning/date:doClosingPreview'],
+				[[], ['La panne.'], ['La panne.', AlertUi::getError('Date::viveaRemoved', [])]],
+				'https://replay.example.org/zztest',
+			],
+			$this->playFailure(
+				['main/learning/static/js/learning.js'],
+				$panel->dialogOpen.$panel->body.$panel->footer.$panel->dialogClose,
+				'
+					const said = [];
+
+					const replay = get(`[name="replayUrl"]`);
+					type(replay, "https://replay.example.org/zztest");
+					leave(replay);
+					await breakDown(0);
+					said.push([...shown]);
+
+					const input = get(`[type="file"]`);
+					input.files = [new Blob(["%PDF"])];
+					leave(input);
+					await breakDown(1);
+					said.push([...shown]);
+
+					await refuse(2, "vivea");
+					said.push([...shown]);
+
+					return [requests.map(({url}) => url), said, replay.value];
+				',
+				['vivea' => 'learning\Date::viveaRemoved']
+			),
+			'l\'aperçu en panne se tait, le dépôt en panne le dit, l\'aperçu refusé aussi'
+		);
+
+	}
+
+	/**
+	 * Une date qui mêle les deux cas (décidé le 2026-12-23) : Marc, que VIVEA ne finance pas, reçoit le
+	 * replay sans attendre le PDF ; Aïda ne reçoit rien avant lui, même quand un second envoi suit celui de
+	 * Marc. Le PDF déposé, elle reçoit son certificat et le replay ensemble. Chacun a reçu un seul e-mail.
+	 */
+	public function testPublicServedBeforeFile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, $eDateEnrollmentAida, $eDateEnrollmentMarc] = $this->seedMixed();
+
+		$this->actAs($this->eUserAdmin);
+
+		$replayUrl = 'https://replay.example.org/zztest';
+		$post = ['id' => (string)$eDate['id'], 'replayUrl' => $replayUrl];
+
+		$mails = $this->recordMails([$eDateEnrollmentAida, $eDateEnrollmentMarc], function() use($eDate, $eDateEnrollmentAida, $eDateEnrollmentMarc, $post, $replayUrl) {
+
+			$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doSendClosing', $post), 'l\'envoi part sans PDF');
+			$this->assertEquals([FALSE, TRUE], $this->getServed([$eDateEnrollmentAida, $eDateEnrollmentMarc]), 'à Marc, et pas à Aïda');
+			$this->assertEquals($replayUrl, DateLib::getById($eDate['id'])['replayUrl'], 'la date garde le replay');
+
+			$this->assertEquals([\FailAction::class, 'DateCertificate::fileMissing'], $this->executePage('learning/date:doSendClosing', $post), 'un second envoi sans PDF est refusé');
+			$this->assertEquals([FALSE, TRUE], $this->getServed([$eDateEnrollmentAida, $eDateEnrollmentMarc]), 'Aïda attend encore');
+
+			$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
+
+			$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doSendClosing', $post), 'le PDF déposé, l\'envoi part');
+			$this->assertEquals([TRUE, TRUE], $this->getServed([$eDateEnrollmentAida, $eDateEnrollmentMarc]), 'à Aïda aussi');
+
+		});
+
+		$this->assertEquals([1, 1], [count($mails[$eDateEnrollmentAida['id']]), count($mails[$eDateEnrollmentMarc['id']])], 'un seul e-mail chacun');
+
+		$mailAida = $mails[$eDateEnrollmentAida['id']][0];
+		$mailMarc = $mails[$eDateEnrollmentMarc['id']][0];
+
+		$this->assertEquals([TRUE, FALSE], [$mailAida['hasAttachment'], $mailMarc['hasAttachment']], 'le certificat est joint à celui d\'Aïda, rien à celui de Marc');
+		$this->assertEquals([TRUE, TRUE], [str_contains($mailAida['html'], $replayUrl), str_contains($mailMarc['html'], $replayUrl)], 'le lien du replay est dans les deux');
+		$this->assertTrue($this->getClosingLine($eDateEnrollmentAida)['eDateCertificate']->notEmpty(), 'la page d\'Aïda lui est rattachée');
+		$this->assertTrue($this->getClosingLine($eDateEnrollmentMarc)['eDateCertificate']->empty(), 'aucune page à Marc');
+
+	}
+
+	/**
+	 * Une date dont aucun présent n'est financé par VIVEA part sans PDF. Marc, servi du replay, reçoit
+	 * encore le certificat d'un PDF qui le nomme ensuite.
+	 */
+	public function testPublicAlone(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedClosing();
+		$eDateEnrollmentMarc = $this->enrollNamed($eDate, 'Marc', 'Public', DateEnrollment::PUBLIC);
+		$eDate = $this->moveDate($eDate, -2);
+		$this->attendAll([$eDateEnrollmentMarc]);
+
+		$this->actAs($this->eUserAdmin);
+
+		$post = ['id' => (string)$eDate['id'], 'replayUrl' => 'https://replay.example.org/zztest'];
+
+		$this->assertEquals([\FailAction::class, 'learning\\DateCertificate::nothingSent'], $this->executePage('learning/date:doSendClosing', ['replayUrl' => ''] + $post), 'sans replay, il n\'a rien à recevoir, et aucun PDF n\'est demandé');
+		$this->assertEquals([FALSE], $this->getServed([$eDateEnrollmentMarc]), 'sa trace reste vide');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doSendClosing', $post), 'le replay saisi, l\'envoi part');
+		$this->assertEquals([TRUE], $this->getServed([$eDateEnrollmentMarc]), 'à Marc');
+
+		$this->upload($eDate, $this->getVivea(['PUBLIC Marc']));
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doSendClosing', $post), 'un PDF qui le nomme part ensuite');
+		$this->assertTrue($this->getClosingLine($eDateEnrollmentMarc)['eDateCertificate']->notEmpty(), 'son certificat lui est rattaché');
+
+	}
+
+	/**
+	 * Seul un statut « Non finançable » dispense d'attendre le PDF. Une personne finançable, une personne
+	 * finançable à vérifier et une personne sans statut l'attendent, même quand l'envoi posté leur choisit
+	 * le replay seul.
+	 */
+	public function testOnlyPublicSkipsFile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eDate = $this->seedClosing();
+
+		$eDateEnrollmentAida = $this->enrollNamed($eDate, 'Aïda', 'Exemple-Test', DateEnrollment::FARMER);
+		$eDateEnrollmentUnsure = $this->enrollNamed($eDate, 'Zoé', 'Absente', DateEnrollment::FARMER);
+		$eDateEnrollmentWithout = $this->enrollNamed($eDate, 'Hugo', 'Bernard', DateEnrollment::FARMER);
+		$eDateEnrollmentMarc = $this->enrollNamed($eDate, 'Marc', 'Public', DateEnrollment::PUBLIC);
+
+		// Hors de `build()` : la réponse « Je ne sais pas » vient de l'inscription publique, et le statut manque
+		// à une place inscrite avant que VIVEA finance la date. Le cas éprouve ces états, pas leur saisie.
+		DateEnrollment::model()->update($eDateEnrollmentUnsure, ['viveaUnsure' => TRUE]);
+		DateEnrollment::model()->update($eDateEnrollmentWithout, ['vivea' => NULL]);
+
+		$people = [$eDateEnrollmentAida, $eDateEnrollmentUnsure, $eDateEnrollmentWithout, $eDateEnrollmentMarc];
+
+		$eDate = $this->moveDate($eDate, -2);
+		$this->attendAll($people);
+
+		$this->actAs($this->eUserAdmin);
+
+		$post = [
+			'id' => (string)$eDate['id'],
+			'replayUrl' => 'https://replay.example.org/zztest',
+			'certificate' => array_fill_keys(array_map(fn(DateEnrollment $e) => $e['id'], $people), DateCertificateLib::REPLAY),
+		];
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doSendClosing', $post), 'l\'envoi part');
+		$this->assertEquals([FALSE, FALSE, FALSE, TRUE], $this->getServed($people), 'à la seule personne non finançable');
+
+		$this->assertEquals([\FailAction::class, 'DateCertificate::fileMissing'], $this->executePage('learning/date:doSendClosing', $post), 'le même envoi, rejoué, est refusé');
+		$this->assertEquals([FALSE, FALSE, FALSE, TRUE], $this->getServed($people), 'et ne sert personne');
+
+	}
+
+	/**
+	 * Deux fenêtres ouvertes sur la même date : Marc, servi par la première, ne reçoit rien de la seconde,
+	 * dont la lecture le croit encore à servir.
+	 */
+	public function testPublicServedOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate] = $this->seedMixed();
+
+		$eDate['replayUrl'] = 'https://replay.example.org/zztest';
+		DateLib::update($eDate, ['replayUrl']);
+
+		$eDateFirst = $this->prepareClosing($eDate);
+		$eDateSecond = $this->prepareClosing($eDate);
+
+		$this->assertEquals(1, DateCertificateLib::send($eDateFirst, DateCertificateLib::getAssignments($eDateFirst, [])), 'la première fenêtre sert Marc');
+		$this->assertEquals(0, DateCertificateLib::send($eDateSecond, DateCertificateLib::getAssignments($eDateSecond, [])), 'la seconde ne lui envoie rien');
+
+	}
+
+	/**
+	 * Le PDF déposé par quelqu'un d'autre pendant que le panneau est ouvert : l'envoi, qui ferait partir
+	 * des certificats que l'écran ne montrait pas, est refusé et ne sert personne. Le panneau rouvert, il
+	 * part.
+	 */
+	public function testFileUploadedMeanwhile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, $eDateEnrollmentAida, $eDateEnrollmentMarc] = $this->seedMixed();
+
+		$this->actAs($this->eUserAdmin);
+
+		$post = ['id' => (string)$eDate['id'], 'replayUrl' => 'https://replay.example.org/zztest'];
+
+		$uploadedAt = $this->getPosted($eDate)['uploadedAt'];
+
+		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
+
+		$this->assertEquals([\FailAction::class, 'DateCertificate::choiceWrong'], $this->executePage('learning/date:doSendClosing', ['uploadedAt' => $uploadedAt] + $post), 'le PDF a changé depuis l\'ouverture');
+		$this->assertEquals([FALSE, FALSE], $this->getServed([$eDateEnrollmentAida, $eDateEnrollmentMarc]), 'rien n\'est parti');
+		$this->assertTrue(DateLib::getById($eDate['id'])['certificateHash'] !== NULL, 'le dépôt reste');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doSendClosing', ['uploadedAt' => $this->getPosted($eDate)['uploadedAt']] + $post), 'le panneau rouvert, l\'envoi part');
+		$this->assertEquals([TRUE, TRUE], $this->getServed([$eDateEnrollmentAida, $eDateEnrollmentMarc]), 'aux deux');
+
+	}
+
+	/**
+	 * Le pied du panneau dit qui part et qui attend, le lien du replay saisi puis effacé, sans que le
+	 * script et le serveur se contredisent. Quand rien ne part, il dit pourquoi, avec le geste qui le lève.
+	 */
+	public function testSubmitSaysWhoLeavesAndWhoWaits(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, $eDateEnrollmentAida, $eDateEnrollmentMarc] = $this->seedMixed(attend: FALSE);
+
+		$this->actAs($this->eUserAdmin);
+
+		$replayUrl = 'https://replay.example.org/zztest';
+
+		$this->assertEquals(['Envoyer', TRUE, 'Pointez d\'abord les présences.'], $this->readSubmit($eDate)[0], 'personne n\'est pointé');
+
+		$this->attendAll([$eDateEnrollmentAida]);
+
+		$attends = ['Envoyer', TRUE, '1 stagiaire attend son certificat VIVEA. Déposez le PDF reçu de VIVEA.'];
+		$this->assertEquals([$attends, $attends, $attends], $this->readSubmit($eDate, $replayUrl), 'Aïda seule : le lien n\'allume pas le bouton');
+
+		$this->attendAll([$eDateEnrollmentMarc]);
+
+		$nothing = ['Envoyer', TRUE, '1 stagiaire attend son certificat VIVEA. Déposez le PDF reçu de VIVEA ou indiquez le lien du replay.'];
+		$marc = ['Envoyer à 1 stagiaire', FALSE, '1 attend son certificat VIVEA'];
+		$this->assertEquals([$nothing, $marc, $nothing], $this->readSubmit($eDate, $replayUrl), 'le lien saisi ouvre l\'envoi à Marc, effacé il le ferme');
+
+		$this->executePage('learning/date:doSendClosing', ['id' => (string)$eDate['id'], 'replayUrl' => $replayUrl]);
+		$this->assertEquals([$attends, $attends, $attends], $this->readSubmit($eDate, $replayUrl), 'Marc servi, Aïda attend seule');
+
+		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
+
+		$aida = ['Envoyer à 1 stagiaire', FALSE, 'dont 1 avec son certificat'];
+		$this->assertEquals([$aida, $aida, $aida], $this->readSubmit($eDate, $replayUrl), 'le PDF déposé, il part à Aïda');
+
+		$this->executePage('learning/date:doSendClosing', ['id' => (string)$eDate['id'], 'replayUrl' => $replayUrl]);
+		$this->assertEquals(['Envoyer', TRUE, 'Les documents de fin de formation sont déjà envoyés.'], $this->readSubmit($eDate)[0], 'tout est parti');
+
+	}
+
+	/**
+	 * L'aperçu montre un e-mail qui part : celui de Marc, jamais celui d'Aïda, qui attend le PDF, et rien
+	 * quand Aïda est seule à servir.
+	 */
+	public function testPreviewIsAMailThatLeaves(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, , $eDateEnrollmentMarc] = $this->seedMixed();
+
+		$eDate = $this->prepareClosing($eDate);
+		$this->assertEquals([], DateCertificateLib::getPreviewMail($eDate), 'sans replay, aucun e-mail ne part');
+
+		$eDate['replayUrl'] = 'https://replay.example.org/zztest';
+
+		$preview = implode(' ', DateCertificateLib::getPreviewMail($eDate));
+		$this->assertTrue(str_contains($preview, 'Marc'), 'le replay saisi, l\'aperçu s\'adresse à Marc');
+		$this->assertFalse(str_contains($preview, 'Aïda'), 'et pas à Aïda');
+
+		$eDateWithout = $this->prepareClosingWithout($eDate, $eDateEnrollmentMarc);
+		$eDateWithout['replayUrl'] = 'https://replay.example.org/zztest';
+		$this->assertEquals([1, []], [$eDateWithout['cDateEnrollmentClosing']->count(), DateCertificateLib::getPreviewMail($eDateWithout)], 'Aïda seule à servir, aucun aperçu');
+
+	}
+
+	/**
+	 * La fiche de la date compte à part la personne que le PDF de VIVEA retient : après l'envoi à Marc, un
+	 * servi sur deux, une en attente. Le PDF déposé, elle n'attend plus : il reste une personne à servir.
+	 */
+	public function testPendingIsCountedApart(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, $eDateEnrollmentAida] = $this->seedMixed();
+
+		$read = function() use($eDate, $eDateEnrollmentAida): array {
+			$eDateFilled = $this->prepareClosing($eDate);
+			return [$eDateFilled['closingRecipientsMailed'], $eDateFilled['closingRecipients'], $eDateFilled['closingPending'], $this->getClosing($eDateFilled, $eDateEnrollmentAida)->getClosingStatus($eDateFilled)];
+		};
+
+		$this->assertEquals([0, 1, 1, 'awaited'], $read(), 'avant tout envoi, Aïda attend le PDF');
+		$this->assertEquals(1, $this->sendAll($eDate, []), 'Marc est servi');
+		$this->assertEquals([1, 2, 1, 'awaited'], $read(), 'un servi sur deux, Aïda attend le PDF');
+
+		$this->upload($eDate, $this->getVivea(['EXEMPLE-TEST Aïda']));
+		$this->assertEquals([1, 2, 0, 'awaited'], $read(), 'le PDF déposé, elle est à servir');
+
+		$this->assertEquals(1, $this->sendAll($eDate, []), 'Aïda est servie');
+		$this->assertEquals([2, 2, 0], array_slice([$this->prepareClosing($eDate)['closingRecipientsMailed'], $this->prepareClosing($eDate)['closingRecipients'], $this->prepareClosing($eDate)['closingPending']], 0), 'plus rien n\'attend');
 
 	}
 
@@ -1181,6 +1613,128 @@ class DateCertificateTest extends LearningDateFixtureTest {
 		DateEnrollment::model()->update($e, ['vivea' => $vivea]);
 
 		return DateEnrollmentLib::getById($e['id'], DateEnrollment::getSelection());
+
+	}
+
+	/**
+	 * Une date passée qui mêle Aïda, finançable, et Marc, non finançable, tous deux présents.
+	 *
+	 * @return array{0: Date, 1: DateEnrollment, 2: DateEnrollment}
+	 */
+	private function seedMixed(bool $attend = TRUE): array {
+
+		$eDate = $this->seedClosing();
+
+		$eDateEnrollmentAida = $this->enrollNamed($eDate, 'Aïda', 'Exemple-Test', DateEnrollment::FARMER);
+		$eDateEnrollmentMarc = $this->enrollNamed($eDate, 'Marc', 'Public', DateEnrollment::PUBLIC);
+
+		$eDate = $this->moveDate($eDate, -2);
+
+		if($attend) {
+			$this->attendAll([$eDateEnrollmentAida, $eDateEnrollmentMarc]);
+		}
+
+		return [$eDate, $eDateEnrollmentAida, $eDateEnrollmentMarc];
+
+	}
+
+	/** @return bool[] qui a reçu le mail de clôture, dans l'ordre donné */
+	private function getServed(array $people): array {
+		return array_map(fn(DateEnrollment $e) => ($this->getLine($e['id'])['closingMailedAt'] !== NULL), $people);
+	}
+
+	/**
+	 * Les e-mails enregistrés pour chaque personne pendant `$play`. En dev, un e-mail ne s'enregistre que si
+	 * son adresse est dans la liste du poste : celles du cas, en `example.org`, y entrent le temps du geste,
+	 * et les requêtes HTTP sont fermées, si bien que le fournisseur n'est jamais appelé.
+	 *
+	 * @param DateEnrollment[] $people
+	 * @return array<int, array> les e-mails de chaque place, par son identifiant
+	 */
+	private function recordMails(array $people, \Closure $play): array {
+
+		$emails = array_map(fn(DateEnrollment $e) => mb_strtolower($e->getEmail()), $people);
+
+		$devSendOnly = \mail\MailSetting::$devSendOnly;
+		$emailDevSendOnly = \main\MainSetting::$emailDevSendOnly;
+
+		\mail\MailSetting::$devSendOnly = $emails;
+		\main\MainSetting::$emailDevSendOnly = $emails;
+		\util\CurlLib::setLocked(TRUE);
+
+		// Le refus que l'envoi signale alors est tu, et lui seul.
+		$previous = NULL;
+		$previous = set_error_handler(function(int $code, string $message, ...$context) use(&$previous): bool {
+
+			if(str_contains($message, 'HTTP requests are locked')) {
+				return TRUE;
+			}
+
+			return ($previous === NULL) ? FALSE : (bool)$previous($code, $message, ...$context);
+
+		});
+
+		try {
+			$play();
+		} finally {
+			restore_error_handler();
+			\util\CurlLib::setLocked(FALSE);
+			\mail\MailSetting::$devSendOnly = $devSendOnly;
+			\main\MainSetting::$emailDevSendOnly = $emailDevSendOnly;
+		}
+
+		$mails = [];
+
+		foreach($people as $key => $eDateEnrollment) {
+			$mails[$eDateEnrollment['id']] = \mail\Email::model()
+				->select(['id', 'html', 'hasAttachment'])
+				->whereTo($emails[$key])
+				->sort(['id' => SORT_ASC])
+				->getCollection()
+				->makeArray(fn(\mail\Email $eEmail) => ['html' => $eEmail['html'], 'hasAttachment' => $eEmail['hasAttachment']]);
+		}
+
+		return $mails;
+
+	}
+
+	/** @return array<string, string> les champs cachés que poste le formulaire du panneau, ouvert maintenant */
+	private function getPosted(Date $eDate): array {
+
+		$data = $this->executeView('learning/date:sendClosing', ['id' => (string)$eDate['id']]);
+		$posted = [];
+
+		foreach(\Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.new DateCertificateUi()->getPanel($data->e, $data->mail)->body.'</body></html>', LIBXML_NOERROR)->querySelectorAll('#learning-date-closing input[type="hidden"]') as $input) {
+			$posted[$input->getAttribute('name')] = $input->getAttribute('value') ?? '';
+		}
+
+		return $posted;
+
+	}
+
+	/**
+	 * Le pied du panneau ouvert maintenant, tel que le serveur le rend avec le lien enregistré, puis, quand
+	 * `$replayUrl` est donné, tel que le script le recompte ce lien saisi, et effacé.
+	 *
+	 * @return array<int, array{0: string, 1: bool, 2: string}> le bouton, s'il est éteint, et l'annotation
+	 */
+	private function readSubmit(Date $eDate, ?string $replayUrl = NULL): array {
+
+		$data = $this->executeView('learning/date:sendClosing', ['id' => (string)$eDate['id']]);
+		$panel = new DateCertificateUi()->getPanel($data->e, $data->mail);
+
+		return $this->playFailure(
+			['main/learning/static/js/learning.js'],
+			$panel->dialogOpen.$panel->body.$panel->footer.$panel->dialogClose,
+			'
+				const read = () => [get(`[data-closing="label"]`).textContent, get(`#learning-date-closing-submit button`).disabled, get(`[data-closing="annotation"]`).textContent];
+				const said = [read()];
+
+				'.(($replayUrl === NULL) ? '' : 'type(get(`[name="replayUrl"]`), '.json_encode($replayUrl).'); said.push(read()); type(get(`[name="replayUrl"]`), ""); said.push(read());').'
+
+				return said;
+			'
+		);
 
 	}
 

@@ -93,14 +93,16 @@ class Person extends PersonElement {
 
 	}
 
-	// Une invitation s'envoie à l'adresse de la fiche, active ou partie, d'une personne qui n'est pas membre.
+	// Une invitation s'envoie à l'adresse de la fiche, active ou partie, d'une personne qui n'est pas membre. Une
+	// fiche sans adresse en reçoit une d'abord, sauf celle d'une personne partie, qui ne s'écrit plus : l'adresse se
+	// saisit alors dans l'invitation.
 	public function acceptInvite(): bool {
 
-		$this->expects(['email', 'community' => ['status']]);
+		$this->expects(['email', 'status', 'community' => ['status']]);
 
 		return (
 			$this['community']->active() and
-			$this['email'] !== NULL and
+			($this['email'] !== NULL or $this['status'] === Person::INACTIVE) and
 			$this->isMember() === FALSE
 		);
 

@@ -59,12 +59,48 @@ class SubsidiaryLib extends SubsidiaryCrud {
 
 	}
 
+	public static function create(Subsidiary $e): void {
+
+		$e->expects(['financialYear']);
+
+		Subsidiary::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::create($e);
+
+		Subsidiary::model()->commit();
+
+	}
+
 	public static function update(Subsidiary $e, array $properties): void {
+
+		$e->expects(['financialYear']);
 
 		$e['updatedAt'] = new \Sql('NOW()');
 		$e['updatedBy'] = \user\ConnectionLib::getOnline();
 
-		parent::update($e, array_merge($properties, ['updatedAt', 'updatedBy']));
+		Subsidiary::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::update($e, array_merge($properties, ['updatedAt', 'updatedBy']));
+
+		Subsidiary::model()->commit();
+
+	}
+
+	public static function delete(Subsidiary $e): void {
+
+		$e->expects(['financialYear']);
+
+		Subsidiary::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::delete($e);
+
+		Subsidiary::model()->commit();
 
 	}
 

@@ -9,20 +9,16 @@ namespace structure;
  * `create()` crée une base `structure_<id>`, ce qu'aucune transaction n'annule : la ferme est
  * semée une fois dans `init()`, puis retrouvée par son nom, sur le modèle de `CreateOwner.t.php`.
  * Le lancement qui sème vérifie aussi que la ferme neuve est connectée, packages de structure
- * compris, au sortir de `create()` : c'est l'état dans lequel `createProduction()` écrit, et celui
- * dans lequel `DuplicateLib::duplicate()` appelle `placeDefaults()` après un `create()` sans défauts.
- * Une seconde ferme rejoue ce chemin de duplication.
+ * compris, au sortir de `create()` : c'est l'état dans lequel `createProduction()` écrit.
  *
  * Tant que les espèces vivent dans la base commune, l'ancien ordre les posait aussi : le test ne
  * départage les deux qu'une fois les espèces dans la base de la structure.
  *
  * Lancement : dev/test package=structure file=CreateProduction
  */
-class CreateProductionTest extends \Test {
+class CreateProductionTest extends \dev\TransactionTest {
 
 	const NAME = 'zzTest espèces après la base';
-
-	const NAME_DUPLICATION = 'zzTest duplication après la base';
 
 	const NAME_OWNED_IDS = 'zzTest numéros au-dessus du référentiel';
 
@@ -37,11 +33,13 @@ class CreateProductionTest extends \Test {
 
 	private Structure $eStructure;
 
-	private Structure $eStructureDuplication;
-
 	private Structure $eStructureOwnedIds;
 
 	private \user\User $eUserInitial;
+
+	protected function getTransactionModel(): \ModuleModel {
+		return new StructureModel();
+	}
 
 	public function init(): void {
 
@@ -50,9 +48,8 @@ class CreateProductionTest extends \Test {
 		// Une exception qui sort de init() interrompt le fichier sans bilan : elle se garde, et le
 		// contrôle qui dépend du semis la rend en échec nommé.
 		try {
-			$this->eStructure = StructureLib::keepConnection(fn() => $this->seed(self::NAME, TRUE));
-			$this->eStructureDuplication = StructureLib::keepConnection(fn() => $this->seed(self::NAME_DUPLICATION, FALSE));
-			$this->eStructureOwnedIds = StructureLib::keepConnection(fn() => $this->seed(self::NAME_OWNED_IDS, TRUE));
+			$this->eStructure = StructureLib::keepConnection(fn() => $this->seed(self::NAME));
+			$this->eStructureOwnedIds = StructureLib::keepConnection(fn() => $this->seed(self::NAME_OWNED_IDS));
 		} catch(\Throwable $e) {
 			$this->seedFailure = $e->getMessage().' ('.$e->getFile().':'.$e->getLine().')';
 		}
@@ -75,11 +72,21 @@ class CreateProductionTest extends \Test {
 		// Les espèces, les interventions et leurs catégories vivent dans la base de la ferme
 		StructureLib::connectDatabase($this->eStructure, migrate: FALSE);
 
-		$this->assertEquals(
-			\reference\Plant::model()->count(),
-			\plant\Plant::model()->whereStructure($this->eStructure)->whereReference('!=', NULL)->count(),
-			'une espèce par espèce de référence'
-		);
+		// La structure se garde d'un lancement à l'autre : une espèce entrée au référentiel depuis sa création lui manque
+		$createdAt = Structure::model()->whereId($this->eStructure['id'])->getValue('createdAt');
+
+		$references = \reference\Plant::model()
+			->where('createdAt', '<', substr($createdAt, 0, 10))
+			->getColumn('id');
+
+		$copied = \plant\Plant::model()
+			->whereStructure($this->eStructure)
+			->whereReference('!=', NULL)
+			->getColumn('reference')
+			->getIds();
+
+		$this->assertTrue($references !== [], 'des espèces de référence antérieures à la structure');
+		$this->assertEquals([], array_values(array_diff($references, $copied)), 'une espèce par espèce de référence');
 
 		$this->assertEquals(
 			\reference\WorkActionLib::getAll()->count(),
@@ -89,27 +96,45 @@ class CreateProductionTest extends \Test {
 
 		$this->assertTrue(\work\Category::model()->whereStructure($this->eStructure)->count() > 0, 'et leurs catégories');
 
+		$this->assertEquals(1, \map\Configuration::model()->whereStructure($this->eStructure)->count(), 'ses réglages de culture');
+
 		$this->assertConnectedAfterCreate(self::NAME);
 
 	}
 
-	public function testDuplicationDefaultsAreCopied(): void {
+	/**
+	 * La création pose les catégories de matériel de toute structure, dans l'ordre du logiciel. Elle se rejoue sur une ferme
+	 * vidée de ce qu'elle pose : la ferme retrouvée par son nom a pu recevoir ses catégories d'une migration.
+	 */
+	public function testToolCategoriesArePlaced(): void {
 
 		if($this->seedFailure !== NULL) {
 			$this->assertFail('semis de la ferme refusé : '.$this->seedFailure);
 			return;
 		}
 
-		// Les interventions vivent dans la base de la ferme
-		StructureLib::connectDatabase($this->eStructureDuplication, migrate: FALSE);
+		$this->assertToolCategoriesPlaced($this->eStructure, fn(Structure $eStructure) => new \ReflectionMethod(StructureLib::class, 'createProduction')->invoke(NULL, $eStructure), 'la création');
+
+	}
+
+	private function assertToolCategoriesPlaced(Structure $eStructure, \Closure $place, string $path): void {
+
+		StructureLib::connectDatabase($eStructure, migrate: FALSE);
+
+		// Hors du Lib : la ferme se vide pour rejouer le chemin, et la transaction du test s'annule
+		foreach([\work\ToolCategory::model(), \work\Action::model(), \work\Category::model(), \plant\Plant::model(), \animal\Species::model()] as $model) {
+			$model
+				->whereStructure($eStructure)
+				->delete();
+		}
+
+		$place($eStructure);
 
 		$this->assertEquals(
-			\reference\WorkActionLib::getAll()->count(),
-			\work\Action::model()->whereStructure($this->eStructureDuplication)->count(),
-			'placeDefaults() pose une intervention par intervention de référence'
+			\work\ToolCategoryLib::COMMON,
+			\work\ToolCategoryLib::getByStructure($eStructure)->getColumn('fqn'),
+			$path.' pose les catégories de matériel de toute structure'
 		);
-
-		$this->assertConnectedAfterCreate(self::NAME_DUPLICATION);
 
 	}
 
@@ -171,7 +196,7 @@ class CreateProductionTest extends \Test {
 	 * Rejoue `ModulePage::doCreate()` : `getPropertiesCreate()`, `build()`, `validate()`, `create()`.
 	 * La ferme se retrouve ensuite par son nom.
 	 */
-	private function seed(string $name, bool $withDefaults): Structure {
+	private function seed(string $name): Structure {
 
 		$eUser = $this->seedOwner();
 
@@ -180,7 +205,9 @@ class CreateProductionTest extends \Test {
 			->whereName($name)
 			->get();
 
+		// Une ferme semée avant une migration la reçoit avant d'être lue
 		if($eStructure->notEmpty()) {
+			StructureLib::connectDatabase($eStructure);
 			return $eStructure;
 		}
 
@@ -206,7 +233,7 @@ class CreateProductionTest extends \Test {
 
 		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('construction refusée : '.json_encode($fw->get())));
 
-		StructureLib::create($eStructure, withDefaults: $withDefaults);
+		StructureLib::create($eStructure);
 
 		$base = StructureSetting::getDatabaseName($eStructure);
 
@@ -217,12 +244,6 @@ class CreateProductionTest extends \Test {
 				fn(string $packageBase) => $packageBase !== $base
 			))
 		];
-
-		// Le chemin de DuplicateLib::duplicate(), sans la copie : les interventions par défaut d'une
-		// ferme dont la production ne se copie pas.
-		if($withDefaults === FALSE) {
-			DuplicateLib::placeDefaults($eStructure, FALSE, TRUE);
-		}
 
 		return StructureLib::getById($eStructure['id'], ['id', 'type', 'version']);
 

@@ -3,8 +3,6 @@ namespace series;
 
 class PlaceLib extends PlaceCrud {
 
-	const HELPER_EDITING = 'placeEditing';
-
 	// Les séries qu'une page de l'assolement peut envoyer à series/place:doSoilColor : 811 au plus sur une page en dev,
 	// mesuré le 2026-11-28
 	const SOIL_COLOR_SERIES = 5000;
@@ -298,6 +296,15 @@ class PlaceLib extends PlaceCrud {
 			return new \Collection();
 		}
 
+		// Leur surface devient de même Series::area, recopiée dans Cultivation::area, dont la colonne est la plus étroite
+		if(
+			$source === 'series' and
+			$cPlace->sum('area') > Series::getAreaMax()
+		) {
+			Place::fail('areaTotal');
+			return new \Collection();
+		}
+
 		return $cPlace;
 
 	}
@@ -364,9 +371,7 @@ class PlaceLib extends PlaceCrud {
 
 		self::recalculateMetadata($eSeries, $cPlace);
 
-		Place::model()
-			->whereSeries($eSeries)
-			->delete();
+		self::deleteLocked($eSeries);
 
 		self::updateMetadata($eSeries);
 
@@ -393,11 +398,14 @@ class PlaceLib extends PlaceCrud {
 
 		Series::model()->beginTransaction();
 
-		self::lock($eTask);
+		// Supprimée par une autre requête pendant l'attente du verrou : ses planches sont parties avec elle, en poser
+		// de nouvelles les laisserait sans intervention
+		if(self::lock($eTask) === FALSE) {
+			Series::model()->commit();
+			return;
+		}
 
-		Place::model()
-			->whereTask($eTask)
-			->delete();
+		self::deleteLocked($eTask);
 
 		try {
 			Place::model()->insert($cPlace);
@@ -415,23 +423,45 @@ class PlaceLib extends PlaceCrud {
 	}
 
 	/**
+	 * Retire les emplacements de la série ou de l'intervention, sous son verrou (`lock()`).
+	 *
+	 * Ils se désignent par leur numéro : quand il n'y en a aucun, un DELETE par série ou par intervention retient
+	 * l'intervalle de l'index jusqu'à la suivante, et deux séries voisines placées au même instant attendent chacune
+	 * l'autre à l'INSERT. La lecture ne verrouille rien. Un appelant qui a déjà ouvert sa transaction prend donc ce
+	 * verrou avant toute lecture, sans quoi elle rendrait les emplacements tels qu'ils étaient à la première.
+	 */
+	private static function deleteLocked(Series|Task $e): void {
+
+		$placeIds = Place::model()
+			->whereSeries($e, if: $e instanceof Series)
+			->whereTask($e, if: $e instanceof Task)
+			->getColumn('id');
+
+		if($placeIds !== []) {
+
+			Place::model()
+				->whereId('IN', $placeIds)
+				->delete();
+
+		}
+
+	}
+
+	/**
 	 * Toute écriture des emplacements commence par verrouiller la ligne de la série ou de
 	 * l'intervention, avant de lire ceux qui existent. Deux écritures simultanées sur la même série
 	 * (deux onglets, deux membres de l'équipe) se croisaient sinon en interblocage : sur une série
-	 * encore sans emplacement, le DELETE ne pose que des verrous d'intervalle, compatibles entre eux,
-	 * et chacune attendait ensuite l'autre, à l'INSERT ou à l'UPDATE de la série. Le verrou les met
-	 * en file, et la seconde relit ce que la première vient d'écrire au lieu de l'écraser.
+	 * encore sans emplacement, un DELETE par série ne pose que des verrous d'intervalle, compatibles
+	 * entre eux, et chacune attendait ensuite l'autre, à l'INSERT ou à l'UPDATE de la série. Le verrou
+	 * les met en file, et la seconde relit ce que la première vient d'écrire au lieu de l'écraser. Entre
+	 * deux séries différentes, c'est `deleteLocked()` qui évite ce croisement.
 	 */
-	protected static function lock(Series|Task $e): void {
+	protected static function lock(Series|Task $e): bool {
 
 		if($e instanceof Task) {
-			Task::model()
-				->whereId($e)
-				->getForUpdate();
+			return Task::model()->lockForUpdate($e);
 		} else {
-			Series::model()
-				->whereId($e)
-				->getForUpdate();
+			return Series::model()->lockForUpdate($e);
 		}
 
 	}
@@ -788,9 +818,16 @@ class PlaceLib extends PlaceCrud {
 
 	}
 
+	/**
+	 * Toutes les séries du geste se jugent avant le premier déplacement : la route ne refuse que la série armée, et
+	 * chaque déplacement s'écrit dans sa transaction, donc un refus au milieu laisserait les premiers écrits. Une série
+	 * clôturée ne se déplace pas plus ici que seule (décidé le 2026-12-17).
+	 */
 	public static function moveMany(\structure\Structure $eStructure, array $moves): void {
 
-		foreach($moves as $move) {
+		$cSeries = new \Collection();
+
+		foreach($moves as $index => $move) {
 
 			$eSeries = SeriesLib::getById($move['series'] ?? 0);
 
@@ -802,8 +839,17 @@ class PlaceLib extends PlaceCrud {
 				return;
 			}
 
-			self::moveBeds($eSeries, $move['from'] ?? [], $move['to'] ?? []);
+			if($eSeries->isClosed()) {
+				\Fail::log('series\Series::closed');
+				return;
+			}
 
+			$cSeries[$index] = $eSeries;
+
+		}
+
+		foreach($moves as $index => $move) {
+			self::moveBeds($cSeries[$index], $move['from'] ?? [], $move['to'] ?? []);
 		}
 
 	}
@@ -1108,17 +1154,22 @@ class PlaceLib extends PlaceCrud {
 
 	}
 
+	/**
+	 * Les familles passées sur une planche les années d'avant la saison, comptées comme dans l'onglet Rotations : à l'année
+	 * d'implantation (`Cultivation::getRotationYear()`), donc une culture de la saison plantée l'automne d'avant y entre, et
+	 * sans les espèces exclues du suivi.
+	 */
 	public static function getRotationsByBed(\map\Bed $eBed, int $season, int $seasons = 3): array {
 
 		$past = range($season - $seasons, $season - 1);
 
 		$cPlace = Place::model()
-			->select(['season', 'series'])
+			->select(['series' => ['cycle']])
 			->whereStructure($eBed['structure'])
 			->whereBed($eBed)
-			->where('season', 'IN', $past)
+			->where('season', 'IN', [...$past, $season])
 			->where('series IS NOT NULL')
-			->getCollection();
+			->getCollection(index: 'series');
 
 		$rotations = array_fill_keys($past, []);
 
@@ -1126,32 +1177,27 @@ class PlaceLib extends PlaceCrud {
 			return array_reverse($rotations, TRUE);
 		}
 
+		$rotationExclude = $eBed['structure']->conf(\map\Configuration::class)['rotationExclude'];
+
 		$cCultivation = Cultivation::model()
 			->select([
-				'series',
+				'series', 'season', 'startWeek',
 				'plant' => ['family' => ['name']]
 			])
 			->where('series', 'IN', $cPlace->getColumnCollection('series'))
+			->wherePlant('NOT IN', $rotationExclude, if: $rotationExclude)
 			->getCollection();
-
-		$families = [];
 
 		foreach($cCultivation as $eCultivation) {
 
 			$ePlantFamily = $eCultivation['plant']['family'];
+			$year = $eCultivation->getRotationYear($cPlace[$eCultivation['series']['id']]['series']);
 
-			if($ePlantFamily->notEmpty()) {
-				$families[$eCultivation['series']['id']][$ePlantFamily['id']] = $ePlantFamily['name'];
-			}
-
-		}
-
-		foreach($cPlace as $ePlace) {
-
-			$seriesId = $ePlace['series']['id'];
-
-			foreach(($families[$seriesId] ?? []) as $familyId => $name) {
-				$rotations[$ePlace['season']][$familyId] = $name;
+			if(
+				$ePlantFamily->notEmpty() and
+				array_key_exists($year, $rotations)
+			) {
+				$rotations[$year][$ePlantFamily['id']] = $ePlantFamily['name'];
 			}
 
 		}
@@ -1287,6 +1333,18 @@ class PlaceLib extends PlaceCrud {
 
 		$data->ccCultivation = CultivationLib::getForSelector($eStructure, $season, $eSeriesCards);
 
+
+	}
+
+	/**
+	 * Les planches d'une intervention hors série (`replaceForTask()`) partent avec elle : une ligne restée sans
+	 * intervention tiendrait sa zone pour occupée, et `\map\ZoneLib::delete()` la refuserait.
+	 */
+	public static function deleteByTasks(\Collection $cTask): void {
+
+		Place::model()
+			->whereTask('IN', $cTask)
+			->delete();
 
 	}
 

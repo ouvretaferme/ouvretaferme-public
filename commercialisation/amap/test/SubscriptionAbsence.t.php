@@ -26,25 +26,30 @@ namespace amap;
  *    montant et l'échéancier remontent ;
  * 9. les deux panneaux, rendus sur ce que leur page prépare ;
  * 10. le bouton « Poser une absence » de la fiche (piste B de R1) : pour qui peut poser,
- *    les jetons gardant leur lien, un panneau qui demande
+ *    les jours du calendrier gardant leur lien, un panneau qui demande
  *    d'abord la date manquée et refuse par `build()`, et qui dit pourquoi quand aucune date ne passe ;
  * 11. D1 et D2 de la contre-recette (décision du 03/10) : une date où l'adhérent est absent n'accueille
  *    jamais un report, et une date qui accueille un report refuse l'absence tant que celle d'origine
- *    tient.
+ *    tient. Deux reports se nomment tous les deux, et un report du producteur ne demande d'annuler aucune
+ *    absence.
  * 12. G10-09 : une souscription sans place au compte des absences, que le contrat n'en permette
  *    aucune ou qu'elle ait posé toutes celles qu'il permet, n'ouvre aucune pose, ni sur
- *    « Mes distributions » ni sur les jetons du producteur ; le panneau ouvert par son adresse dit
+ *    « Mes distributions » ni sur le calendrier du producteur ; le panneau ouvert par son adresse dit
  *    toujours pourquoi, et l'annulation d'une absence posée rend la place.
  * 13. deux gestes postés ensemble sur la même date, que la page a laissés passer sur la même ligne
  *    lue avant eux : le second est refusé sous le verrou de la souscription, la vente ne bouge
  *    qu'une fois, le compte des absences ne monte que d'un, et le refus referme la transaction
- *    qu'il a ouverte. Même chose pour l'annulation.
+ *    qu'il a ouverte. Même chose pour l'annulation. Les ventes se jugent sous leur verrou.
  * 14. L8 : les deux panneaux de pose lisent les permanences des fiches de la souscription aux dates de
  *    l'absence, bornées par `Volunteer::canRead()`, avec le délai et le mode d'inscription.
  * 15. le régime d'absence reste figé quand la souscription qui porte l'absence est résiliée, par le
  *    producteur dans les deux régimes ou sur un arrêt accepté, et après un changement de formule signé.
  * 16. sur une saison, le refus du compte dit le maximum d'absences du contrat, quoi qu'il reste à poser
  *    (`SubscriptionDistributionUi::getExhausted()`) ; sur une commande par date, ce qu'il reste.
+ *
+ * 17. la personne référente à qui le producteur ne laisse pas les absences avant le délai ne se voit
+ *    proposer « Absence » que lorsqu'une distribution a passé ce délai, et le panneau ouvert par son
+ *    adresse dit qui les pose d'ici là.
  *
  * Décor : `SubscriptionFixtureTest`. La saison part à trente jours, donc toutes ses dates sont à
  * venir, et le délai de prévenance se pèse en déplaçant l'horloge, jamais les dates.
@@ -753,7 +758,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 		$this->assertEquals($urlProducer, $open($this->userProducer, 'absent', $inputOther + ['origin' => Subscription::PRODUCER]), 'le producteur mène à sa fiche');
 
 		$this->connect($this->userProducer);
-		$this->assertTrue(str_contains($this->renderRoute($urlProducer), 'href="'.SubscriptionDistributionUi::urlKeep($eSubscriptionDistributionOther, Subscription::PRODUCER).'"'), 'la grille du producteur n\'emporte pas son côté dans le panneau');
+		$this->assertTrue(str_contains($this->renderRoute($urlProducer), 'href="'.encode(SubscriptionDistributionUi::urlKeep($eSubscriptionDistributionOther, Subscription::PRODUCER)).'"'), 'la grille du producteur n\'emporte pas son côté dans le panneau');
 
 		// Maëlle devient référente, et le producteur ouvre la pose aux référents avant le délai : sur la
 		// souscription de Gaspard, elle n'est que référente. Le réglage s'écrit sur sa ligne, comme
@@ -773,7 +778,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userEmployee);
 		$this->assertTrue(str_contains($this->renderRoute($urlMember), 'href="'.SubscriptionDistributionUi::urlAbsent($eSubscriptionDistributionMember).'"'), 'la grille de l\'adhérente emporte un côté dans le panneau');
-		$this->assertTrue(str_contains($this->renderRoute($urlReferentMember), 'href="'.SubscriptionDistributionUi::urlAbsent($eSubscriptionDistributionMember, Subscription::AMAP).'"'), 'la grille du collectif n\'emporte pas son côté dans le panneau');
+		$this->assertTrue(str_contains($this->renderRoute($urlReferentMember), 'href="'.encode(SubscriptionDistributionUi::urlAbsent($eSubscriptionDistributionMember, Subscription::AMAP)).'"'), 'la grille du collectif n\'emporte pas son côté dans le panneau');
 		$this->assertTrue(str_contains($this->renderRoute($urlReferentMember), 'href="'.SubscriptionDistributionUi::urlAbsentNew($eSubscriptionMember, Subscription::AMAP).'"'), 'le bouton du collectif n\'emporte pas son côté dans le panneau');
 
 	}
@@ -874,6 +879,39 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Une facture du producteur validée pendant qu'une absence se pose ou s'annule laissait vider la vente facturée. */
+	public function testTheSalesAreJudgedBehindTheirLock(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eDistributionOrigin = $this->nth($cDistribution, 1);
+		$eDistributionHost = $this->nth($cDistribution, 2);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Ulysse'), $eProduct, $ePoint, $cDistribution);
+
+		SaleLib::createByDistribution($this->producer($eContract), $eDistributionOrigin);
+		SaleLib::createByDistribution($this->producer($eContract), $eDistributionHost);
+
+		$eSubscriptionDistribution = $this->subscriptionLine($eSubscription, $eDistributionOrigin);
+
+		$this->assertSaleLockedBefore($eSubscription, $eDistributionHost, fn() => $this->absent($eSubscriptionDistribution, $eDistributionHost), SubscriptionDistribution::model(), 'l\'absence posée');
+
+		$this->assertEquals([2.0], $this->numbers($eSubscription, $eDistributionHost), 'témoin : le report n\'est pas passé dans la vente de la date d\'accueil');
+
+		$eSubscriptionDistributionAbsent = $this->subscriptionLine($eSubscription, $eDistributionOrigin);
+
+		$this->assertSaleLockedBefore($eSubscription, $eDistributionHost, fn() => $this->keep($eSubscriptionDistributionAbsent), SubscriptionDistribution::model(), 'l\'absence annulée');
+
+		$this->assertEquals([1.0], $this->numbers($eSubscription, $eDistributionHost), 'témoin : le panier reporté est resté dans la vente de la date d\'accueil');
+
+	}
+
 	public function testAKeepIsRefusedOnceTheHostIsDelivered(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -940,7 +978,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 
 		$this->assertFalse(str_contains($panel->body, '<form'), 'le panneau propose une absence que le compte refusera');
 
-		// La fiche ouvre les panneaux depuis ses jetons, et seulement là où le geste passe : les deux
+		// La fiche ouvre les panneaux depuis ses jours, et seulement là où le geste passe : les deux
 		// absences posées, plus aucune date n'ouvre la pose (G10-09), et chacune s'annule.
 		$html = $this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), FALSE);
 
@@ -1151,10 +1189,76 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 	}
 
 	/**
+	 * Point 17 : « Absence » menait la référente à un refus sur chaque rangée du contrat, motivé par un délai de zéro jour.
+	 */
+	public function testAReferentIsOfferedOnlyWhatMaySucceed(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Gaspard'), $eProduct, $ePoint, $cDistribution);
+		$this->customer($eStructureAmap, 'Maëlle', $this->getUser($this->userEmployee));
+
+		$eProducer = $this->producer($eContract);
+
+		$this->connect(self::USER);
+		$this->designate($eProducer, $this->getUser($this->userEmployee));
+
+		$first = $this->getDeliveryDate($this->nth($cDistribution, 0));
+		$before = \Clock::datetime();
+		$after = date('Y-m-d', strtotime($first.' - 2 day')).' 10:00:00';
+
+		$url = ProducerUi::urlSheet($eProducer);
+
+		$cases = [
+			// compte, absenceBy, délai de prévenance, heure, geste attendu, raison du panneau
+			'la référente avant le délai' => [$this->userEmployee, [Producer::CUSTOMER], 3, $before, FALSE, 'Le producteur et l\'adhérent posent les absences jusqu\'à 3 jours avant la distribution. Vous pourrez ensuite en poser une.'],
+			'la référente avant le délai, le producteur seul' => [$this->userEmployee, [], 3, $before, FALSE, 'Le producteur pose lui-même les absences jusqu\'à 3 jours avant la distribution. Vous pourrez ensuite en poser une.'],
+			'la référente avant un délai d\'un jour' => [$this->userEmployee, [Producer::CUSTOMER], 1, $before, FALSE, 'Le producteur et l\'adhérent posent les absences jusqu\'à la veille de la distribution. Vous pourrez en poser une le jour même.'],
+			'la référente avant un délai d\'un jour, le producteur seul' => [$this->userEmployee, [], 1, $before, FALSE, 'Le producteur pose lui-même les absences jusqu\'à la veille de la distribution. Vous pourrez en poser une le jour même.'],
+			'la référente sans délai' => [$this->userEmployee, [Producer::CUSTOMER], 0, $before, FALSE, 'Le producteur et l\'adhérent posent les absences de ce contrat.'],
+			'la référente sans délai, le producteur seul' => [$this->userEmployee, [], 0, $before, FALSE, 'Le producteur pose lui-même les absences de ce contrat.'],
+			'la référente autorisée avant le délai' => [$this->userEmployee, [Producer::REFERENT], 3, $before, TRUE, NULL],
+			'la référente après le délai' => [$this->userEmployee, [Producer::CUSTOMER], 3, $after, TRUE, NULL],
+			'le producteur avant le délai' => [$this->userProducer, [Producer::CUSTOMER], 3, $before, TRUE, NULL]
+		];
+
+		foreach($cases as $case => [$user, $absenceBy, $absenceDelay, $now, $expected, $reason]) {
+
+			$eProducer['absenceBy'] = new \Set($absenceBy);
+			Producer::model()->select(['absenceBy'])->update($eProducer);
+
+			$this->tune($eContract, ['absenceDelay' => $absenceDelay]);
+			$this->setClock($now);
+			$this->connect($user);
+
+			[$path, $side] = ($user === $this->userProducer)
+				? ['/ferme/'.$eProducer['producer']['id'].'/amap/'.$eProducer['id'], Subscription::PRODUCER]
+				: [$url, Subscription::AMAP];
+
+			$link = 'href="'.SubscriptionDistributionUi::urlAbsentNew($eSubscription, $side).'"';
+
+			$this->assertEquals($expected, str_contains($this->renderRoute($path.'/souscriptions/'.$eSubscription['id']), $link), $case.' : le bouton de la fiche');
+			$this->assertEquals($expected, str_contains($this->renderRoute($path.'/contrats/'.$eContract['id']), $link), $case.' : le geste de la rangée');
+
+			if($reason !== NULL) {
+				$this->assertTrue(str_contains(html_entity_decode($this->panelNew($eSubscription)->body, ENT_QUOTES), $reason), $case.' : le panneau ne dit pas qui pose les absences');
+			}
+
+		}
+
+	}
+
+	/**
 	 * Point 2 : chez l'adhérent, chaque date à venir ouvre la pose d'une absence, celle qui accueille
 	 * le report comprise, et l'absence posée s'annule ; une date livrée, une absence verrouillée, une
 	 * date que le réglage ferme à l'adhérent et le brouillon, qui ne livre rien, n'ouvrent aucun
-	 * geste. Chez le producteur, les jetons mènent aux mêmes gestes.
+	 * geste. Chez le producteur, les jours du calendrier mènent aux mêmes gestes.
 	 */
 	public function testTheExpectedDatesAreFilled(): void {
 
@@ -1176,25 +1280,26 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 		$this->connect($this->userEmployee);
 
 		// La fiche du producteur passe son côté aux gestes, celle de l'adhérent aucun.
-		$urlAbsent = fn(int $position, ?string $side = NULL) => 'href="'.SubscriptionDistributionUi::urlAbsent($this->subscriptionLine($eSubscription, $this->nth($cDistribution, $position)), $side).'"';
-		$urlKeep = fn(int $position, ?string $side = NULL) => 'href="'.SubscriptionDistributionUi::urlKeep($this->subscriptionLine($eSubscription, $this->nth($cDistribution, $position)), $side).'"';
+		$urlAbsent = fn(int $position, ?string $side = NULL) => 'href="'.encode(SubscriptionDistributionUi::urlAbsent($this->subscriptionLine($eSubscription, $this->nth($cDistribution, $position)), $side)).'"';
+		$urlKeep = fn(int $position, ?string $side = NULL) => 'href="'.encode(SubscriptionDistributionUi::urlKeep($this->subscriptionLine($eSubscription, $this->nth($cDistribution, $position)), $side)).'"';
 
-		// Les gestes de l'adhérent : la date à venir, celle qui accueille le report et l'absence qu'on
-		// peut annuler.
+		// Les gestes de l'adhérent : la date à venir et l'absence qu'on peut annuler. La date qui accueille le
+		// report dit pourquoi elle n'ouvre rien (`AbsenceRefusedTest`), quand le jour du calendrier du producteur mène au
+		// panneau qui le dit.
 		$html = $this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), FALSE);
 
 		$this->assertTrue(str_contains($html, $urlAbsent(1)), 'la date à venir n\'ouvre pas la pose d\'une absence');
-		$this->assertTrue(str_contains($html, $urlAbsent(3)), 'la date qui accueille le report n\'ouvre pas la pose d\'une absence');
+		$this->assertFalse(str_contains($html, $urlAbsent(3)), 'la date qui accueille le report ouvre une absence qu\'elle refuse');
 		$this->assertTrue(str_contains($html, $urlKeep(2)), 'l\'absence qu\'on peut annuler ne s\'annule pas');
 
-		// Les jetons du producteur.
+		// Le calendrier du producteur.
 		$this->connect($this->userProducer);
 
 		$html = $this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), TRUE);
 
-		$this->assertTrue(str_contains($html, $urlAbsent(1, Subscription::PRODUCER)), 'le jeton de la date à venir n\'ouvre pas la pose d\'une absence');
-		$this->assertTrue(str_contains($html, $urlAbsent(3, Subscription::PRODUCER)), 'le jeton de la date qui accueille le report n\'ouvre pas la pose d\'une absence');
-		$this->assertTrue(str_contains($html, $urlKeep(2, Subscription::PRODUCER)), 'le jeton de l\'absence qu\'on peut annuler ne s\'annule pas');
+		$this->assertTrue(str_contains($html, $urlAbsent(1, Subscription::PRODUCER)), 'le jour de la date à venir n\'ouvre pas la pose d\'une absence');
+		$this->assertTrue(str_contains($html, $urlAbsent(3, Subscription::PRODUCER)), 'le jour de la date qui accueille le report n\'ouvre pas la pose d\'une absence');
+		$this->assertTrue(str_contains($html, $urlKeep(2, Subscription::PRODUCER)), 'le jour de l\'absence qu\'on peut annuler ne s\'annule pas');
 
 		$this->connect($this->userEmployee);
 
@@ -1283,7 +1388,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 	/**
 	 * Point 12 : un contrat qui ne permet aucune absence n'en laisse aucune à poser, et la pose
 	 * se refuserait quel que soit qui la tente. La page de l'adhérent ne pose donc aucun geste
-	 * d'absence, sa liste n'a plus de « Je ne viendrai pas », les jetons du producteur ne mènent plus
+	 * d'absence, sa liste n'a plus de « Je ne viendrai pas », le calendrier du producteur ne mène plus
 	 * au panneau, et ce panneau, ouvert par son adresse, n'ouvre aucun formulaire. Une absence laissée rend le
 	 * bouton ; posée, elle le retire des autres dates, sa ligne gardant « Annuler l'absence ». Le
 	 * bouton de la fiche posté malgré tout répond par le compte (`absent.exhausted`).
@@ -1331,7 +1436,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		$this->assertFalse(str_contains($this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), TRUE), SubscriptionDistributionUi::urlAbsent($eSubscriptionDistribution)), 'les jetons du producteur mènent au panneau d\'absence');
+		$this->assertFalse(str_contains($this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), TRUE), SubscriptionDistributionUi::urlAbsent($eSubscriptionDistribution)), 'le calendrier du producteur mène au panneau d\'absence');
 
 		// Le témoin : une absence laissée rouvre le bouton sur la même ligne.
 		$this->tune($eContract, ['absencesMax' => 1]);
@@ -1354,7 +1459,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		$this->assertFalse(str_contains($this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), TRUE), SubscriptionDistributionUi::urlAbsent($eSubscriptionDistribution)), 'les jetons du producteur proposent une absence au-delà du compte');
+		$this->assertFalse(str_contains($this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), TRUE), SubscriptionDistributionUi::urlAbsent($eSubscriptionDistribution)), 'le calendrier du producteur propose une absence au-delà du compte');
 
 		// L'annuler rend la place.
 		$this->keep($this->subscriptionLine($eSubscription, $this->nth($cDistribution, 2)));
@@ -1367,7 +1472,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 
 	/**
 	 * Point 3 : le panneau du bouton demande d'abord la date manquée, sans en choisir une, et refuse
-	 * par `build()`, chaque refus avec son message. Le panneau d'un jeton, lui, a déjà sa date.
+	 * par `build()`, chaque refus avec son message. Le panneau d'un jour, lui, a déjà sa date.
 	 */
 	public function testTheButtonPanelAsksForTheMissedDateFirst(): void {
 
@@ -1415,12 +1520,12 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 		$this->assertEquals(SubscriptionDistribution::ABSENT, $eSubscriptionDistribution['status'], 'l\'absence choisie n\'est pas écrite');
 		$this->assertEquals($this->nth($cDistribution, 4)['id'], $eSubscriptionDistribution['postponedTo']['id'], 'le report n\'est pas écrit');
 
-		// Le jeton ouvre le panneau de sa date, qu'il ne redemande pas.
+		// Le jour ouvre le panneau de sa date, qu'il ne redemande pas.
 		$eSubscriptionDistribution = $this->subscriptionLine($eSubscription, $this->nth($cDistribution, 5));
 
 		$panel = $this->panel('absent', $eSubscriptionDistribution);
 
-		$this->assertFalse(str_contains($panel->body, 'name="distribution"'), 'le panneau d\'un jeton redemande sa date');
+		$this->assertFalse(str_contains($panel->body, 'name="distribution"'), 'le panneau d\'un jour redemande sa date');
 
 	}
 
@@ -1574,7 +1679,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 
 		$option = 'value="'.$eDistributionAbsent['id'].'"';
 
-		$this->assertFalse(str_contains($this->panel('absent', $this->subscriptionLine($eSubscription, $this->nth($cDistribution, 3)))->body, $option), 'le panneau d\'un jeton propose une date absente pour l\'accueil');
+		$this->assertFalse(str_contains($this->panel('absent', $this->subscriptionLine($eSubscription, $this->nth($cDistribution, 3)))->body, $option), 'le panneau d\'un jour propose une date absente pour l\'accueil');
 
 		$panel = $this->panelNew($eSubscription);
 
@@ -1593,7 +1698,7 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * D2 : une date qui accueille un report refuse l'absence tant que celle d'origine tient. Son jeton
+	 * D2 : une date qui accueille un report refuse l'absence tant que celle d'origine tient. Son jour
 	 * le dit, son panneau n'ouvre aucun formulaire, le bouton ne la propose pas, et le geste
 	 * la refuse avec son message ; l'origine annulée, l'absence passe.
 	 */
@@ -1649,12 +1754,95 @@ class SubscriptionAbsenceTest extends SubscriptionFixtureTest {
 		SubscriptionDistributionLib::fillWithYear(new \Collection([$eSubscriptionDistributionOrigin]));
 		$eSubscriptionDistributionOrigin['advanced'] = FALSE;
 
-		$this->assertDiffer(NULL, AlertUi::getError('SubscriptionDistribution::absent.hosted', [$eSubscriptionDistributionOrigin]), 'le refus part sans un mot');
+		$this->assertDiffer(NULL, AlertUi::getError('SubscriptionDistribution::absent.hosted', [new \Collection([$eSubscriptionDistributionOrigin])]), 'le refus part sans un mot');
 
 		$this->keep($this->subscriptionLine($eSubscription, $eDistributionOrigin));
 
 		$this->assertEquals(NULL, $this->refusal(fn() => $this->absent($this->subscriptionLine($eSubscription, $eDistributionHost), $this->nth($cDistribution, 4))), 'l\'origine annulée, la date d\'accueil refuse encore l\'absence');
 		$this->assertEquals(SubscriptionDistribution::ABSENT, $this->subscriptionLine($eSubscription, $eDistributionHost)['status'], 'l\'absence n\'est pas écrite');
+
+	}
+
+	/**
+	 * Deux paniers reportés à la même date : le refus nomme les deux absences à annuler, il n'en nommait
+	 * qu'une, et l'annuler ne suffisait pas.
+	 */
+	public function testAHostDateOfTwoBasketsNamesBothAbsences(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eSubscription = $this->member($eStructureAmap, $eContract, 'Jade', $this->getUser($this->userEmployee), $eProduct, $ePoint, $cDistribution);
+
+		$eDistributionHost = $this->nth($cDistribution, 3);
+
+		$this->absent($this->subscriptionLine($eSubscription, $this->nth($cDistribution, 1)), $eDistributionHost);
+		$this->absent($this->subscriptionLine($eSubscription, $this->nth($cDistribution, 2)), $eDistributionHost);
+
+		$this->connect($this->userEmployee);
+
+		$panel = $this->panel('absent', $this->subscriptionLine($eSubscription, $eDistributionHost));
+
+		$this->assertFalse(str_contains($panel->body, '<form'), 'le panneau d\'une date qui accueille deux paniers propose une absence');
+
+		$titles = $this->panelData('absent', $this->subscriptionLine($eSubscription, $eDistributionHost)['id'])->e['cSubscriptionDistributionHosted']->makeArray(fn(SubscriptionDistribution $eSubscriptionDistribution) => lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistribution['distribution'])));
+
+		$this->assertEquals([TRUE, TRUE], array_map(fn(string $title) => str_contains($panel->body, $title), array_values($titles)), 'le panneau ne nomme pas les deux paniers reportés');
+
+		$this->assertEquals('SubscriptionDistribution::absent.hosted', $this->refusal(fn() => $this->absent($this->subscriptionLine($eSubscription, $eDistributionHost), $this->nth($cDistribution, 5))), 'une date qui accueille deux paniers accepte une absence');
+
+		$this->keep($this->subscriptionLine($eSubscription, $this->nth($cDistribution, 1)));
+
+		$this->assertEquals('SubscriptionDistribution::absent.hosted', $this->refusal(fn() => $this->absent($this->subscriptionLine($eSubscription, $eDistributionHost), $this->nth($cDistribution, 5))), 'une seule des deux absences annulée ouvre la date d\'accueil');
+
+		$this->keep($this->subscriptionLine($eSubscription, $this->nth($cDistribution, 2)));
+
+		$this->assertEquals(NULL, $this->refusal(fn() => $this->absent($this->subscriptionLine($eSubscription, $eDistributionHost), $this->nth($cDistribution, 5))), 'les deux absences annulées, la date d\'accueil refuse encore');
+
+	}
+
+	/**
+	 * Un panier que le producteur a reporté n'a aucune absence à annuler : le refus ne renvoie pas vers un
+	 * geste qui n'existe pas.
+	 */
+	public function testAHostDateOfADeliveryPostponedAsksForNoCancellation(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eSubscription = $this->member($eStructureAmap, $eContract, 'Jade', $this->getUser($this->userEmployee), $eProduct, $ePoint, $cDistribution);
+
+		$eDistributionHost = $this->nth($cDistribution, 3);
+
+		$this->connect($this->userProducer);
+
+		$action = $this->executePageAction('amap/index:postponeDelivery', [
+			'id' => $this->structureFirst,
+			'producer' => $eContract['producer']['id'],
+			'distribution' => $this->nth($cDistribution, 1)['id'],
+			'postponedTo' => $eDistributionHost['id']
+		], 'GET');
+
+		DistributionHolderLib::postponeDelivery(new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->eDistributionHolder, ['postponedTo' => $eDistributionHost['id']], 'producer');
+
+		$cSubscriptionDistributionHosted = $this->panelData('absent', $this->subscriptionLine($eSubscription, $eDistributionHost)['id'])->e['cSubscriptionDistributionHosted'];
+		$eSubscriptionDistributionHosted = $cSubscriptionDistributionHosted->first();
+
+		$this->assertEquals(SubscriptionDistribution::KEPT, $eSubscriptionDistributionHosted['status'], 'témoin : le panier reporté par le producteur n\'est pas un panier retenu');
+
+		$kept = SubscriptionDistributionUi::getHosted($cSubscriptionDistributionHosted);
+		$this->assertTrue(str_contains($kept, lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionHosted['distribution']))), 'le refus ne dit pas quel panier est prévu');
+		$this->assertFalse(str_contains($kept, 'Annulez d\'abord'), 'le refus demande d\'annuler une absence que personne n\'a posée');
 
 	}
 

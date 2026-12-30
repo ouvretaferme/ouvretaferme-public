@@ -177,6 +177,29 @@ class ContractArchiveBalanceTest extends BalanceFixtureTest {
 		$this->assertEquals(2, $open['scheduledUnpaidByProducer'][0]['payments'], 'la rangée ne compte pas les deux échéances de Lea');
 		$this->assertEquals([], $open['salesUnpaidByCustomer'], 'une vente non créée avertit');
 
+		// Le chèque reçu de la première échéance n'est plus un retard : il reste à encaisser.
+		$this->connect($this->userProducer);
+
+		$eSubscriptionPaymentFirst = SubscriptionPayment::model()
+			->select('id')
+			->whereSubscription($eSubscriptionLea)
+			->sort(['dueAt' => SORT_ASC])
+			->getCollection()
+			->first();
+
+		SubscriptionPaymentLib::receiveChecks(new \Collection([SubscriptionPaymentLib::getForPay($eSubscriptionPaymentFirst['id'])]));
+
+		$this->connect(self::USER);
+
+		$open = $this->archivePanel($eContract, 'amap')['open'];
+
+		$this->assertEquals([[FALSE, 1], [TRUE, 1]], array_map(fn(array $group) => [$group['received'], $group['payments']], $open['scheduledUnpaidByProducer']), 'l\'échéance dont le chèque est reçu se lit en retard, ou ne se lit plus');
+
+		$html = new BalanceUi()->getOpenTable($eContract, $open, Contract::AMAP);
+
+		$this->assertEquals(1, substr_count($html, 'util-deck-accent-warning'), 'le chèque reçu porte l\'encre du retard');
+		$this->assertTrue(str_contains($this->flatten($html), 'd\'échéance échue, chèque reçu'), 'la rangée ne dit pas que le chèque est reçu');
+
 		$this->connect($this->userProducer);
 
 		$cSubscriptionPayment = SubscriptionPayment::model()

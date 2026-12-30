@@ -280,7 +280,6 @@ Class TrialBalanceLib {
 			// Réinitialisé à chaque tour comme $account : sans cela, un compte introuvable héritait
 			// du libellé du compte précédent, et le premier levait une notice
 			$label = NULL;
-			$labelTmp = $eOperation['label'];
 
 			$cAccountFound = $cAccount->find(fn($e) => trim($e['class'], '0') === trim($eOperation['label'], '0'));
 
@@ -302,7 +301,9 @@ Class TrialBalanceLib {
 
 			} else {
 
-				// Sinon on remonte
+				// Sinon on remonte, dans le plan de l'exercice seulement
+				$labelTmp = $eOperation['label'];
+
 				for($i = 0; $i < mb_strlen($eOperation['label']) - 1; $i++) {
 
 					if($cAccount->offsetExists($labelTmp)) {
@@ -312,6 +313,31 @@ Class TrialBalanceLib {
 					}
 
 					$labelTmp = mb_substr($labelTmp, 0, mb_strlen($labelTmp) - 1);
+
+				}
+
+				// Aucune racine au plan de l'exercice, ce que la création d'un compte permet (seul son premier chiffre
+				// est contrôlé) : un 3011 au plan général, qui n'a ni 30 ni 301. La ligne garde son numéro et prend le
+				// libellé du compte le plus proche que ce plan porte sous elle, le plus court puis le premier. Celui
+				// d'un autre plan nommerait un compte que la structure n'a pas. Sans compte sous elle, pas de libellé
+				if($account === NULL) {
+
+					$account = $eOperation['label'];
+
+					// Le plan se lit trié par numéro (`AccountLib::deferred()`) : à longueur égale, le premier reste
+					$eAccountNearest = new \account\Account();
+
+					foreach($cAccount->find(fn($e) => str_starts_with($e['class'], $eOperation['label'])) as $eAccountChild) {
+
+						if($eAccountNearest->empty() or mb_strlen($eAccountChild['class']) < mb_strlen($eAccountNearest['class'])) {
+							$eAccountNearest = $eAccountChild;
+						}
+
+					}
+
+					if($eAccountNearest->notEmpty()) {
+						$label = $eAccountNearest['description'];
+					}
 
 				}
 

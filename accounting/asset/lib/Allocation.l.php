@@ -29,12 +29,54 @@ class AllocationLib extends \asset\AllocationCrud {
 	 * zéro, et la somme des soldes dépasserait ce qui lui reste. Ce qui est réparti est le passé qu'aucune autre
 	 * affectation n'a rendu, au prorata de ce qui reste à affecter : il s'est constitué sur la part libre et
 	 * n'appartient en propre à aucun bien.
+	 *
+	 * Ce passé comprend la reprise d'une clôture en cours, qui a pu aussi solder la subvention ou finir d'amortir le
+	 * bien : l'affectation l'attend, puis se rejuge par les contrôles de `build()`.
 	 */
 	public static function create(Allocation $e): void {
 
-		$e['amountRecovered'] = self::getRecoveredOnCreate($e);
+		$fw = new \FailWatch();
 
-		parent::create($e);
+		Allocation::model()->beginTransaction();
+
+			\financialYear\FinancialYearLib::lockAll();
+
+			new Allocation()->build(self::getPropertiesCreate(), [
+				'grant' => $e['grant']['id'],
+				'asset' => $e['asset']['id'],
+				'amount' => $e['amount'],
+			]);
+
+			$fw->validate(onKo: fn() => Allocation::model()->commit());
+
+			$e['amountRecovered'] = self::getRecoveredOnCreate($e);
+
+			parent::create($e);
+
+		Allocation::model()->commit();
+
+	}
+
+	/**
+	 * Supprime un rattachement depuis l'écran, qui l'a jugé à la lecture : une clôture qui a repris la subvention au
+	 * rythme du bien depuis retire le droit de le supprimer (`Allocation::acceptDelete()`).
+	 */
+	public static function deleteUnderLock(Allocation $e): void {
+
+		Allocation::model()->beginTransaction();
+
+			\financialYear\FinancialYearLib::lockAll();
+
+			$eAllocationLocked = self::getById($e['id']);
+
+			if($eAllocationLocked->empty() or $eAllocationLocked->acceptDelete() === FALSE) {
+				Allocation::model()->commit();
+				throw new \NotExpectedAction($e, error: 'can not validate acceptDelete');
+			}
+
+			self::delete($e);
+
+		Allocation::model()->commit();
 
 	}
 
@@ -102,7 +144,9 @@ class AllocationLib extends \asset\AllocationCrud {
 
 		foreach($cAllocation as $eAllocation) {
 
-			$eAsset = AssetLib::getById($eAllocation['asset']['id']);
+			$eAsset = isset($eGrant['allocationReads'])
+				? $eGrant['allocationReads']['cAsset'][$eAllocation['asset']['id']] ?? new Asset()
+				: AssetLib::getById($eAllocation['asset']['id']);
 
 			if($eAsset->empty() or $eAllocation->isSettled()) {
 				continue;
@@ -204,28 +248,7 @@ class AllocationLib extends \asset\AllocationCrud {
 
 		$eGrant->expects(['cAmortization']);
 
-		$disposals = [];
-		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_OD);
-
-		if($eJournalCode->notEmpty()) {
-
-			$cOperation = \journal\OperationAsset::model()
-				->select(['date' => new \Sql('m2.date'), 'amount' => new \Sql('m2.amount', 'float')])
-				->join(\journal\Operation::model(), 'm1.operation = m2.id')
-				->where('m1.asset', $eGrant)
-				->where('m1.mode', \journal\OperationAsset::AMORTIZATION)
-				->where('m2.accountLabel', 'LIKE', \account\AccountSetting::INVESTMENT_GRANT_AMORTIZATION_CLASS.'%')
-				->where('m2.type', \journal\Operation::DEBIT)
-				->where('m2.journalCode', $eJournalCode)
-				->getCollection();
-
-			foreach($cOperation as $eOperation) {
-				$disposals[$eOperation['date']] ??= ['number' => 0, 'amount' => 0.0];
-				$disposals[$eOperation['date']]['number']++;
-				$disposals[$eOperation['date']]['amount'] += $eOperation['amount'];
-			}
-
-		}
+		$disposals = $eGrant['allocationReads']['disposals'] ?? self::readDisposalRecoveries([$eGrant['id']])[$eGrant['id']];
 
 		$recoveries = [];
 
@@ -244,6 +267,79 @@ class AllocationLib extends \asset\AllocationCrud {
 		}
 
 		return $closings;
+
+	}
+
+	/** Les reprises écrites par la cession d'un bien, nombre et montant par date, pour chaque subvention. */
+	private static function readDisposalRecoveries(array $ids): array {
+
+		$disposals = array_fill_keys($ids, []);
+		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_OD);
+
+		if($eJournalCode->empty()) {
+			return $disposals;
+		}
+
+		$cOperation = \journal\OperationAsset::model()
+			->select(['grant' => new \Sql('m1.asset', 'int'), 'date' => new \Sql('m2.date'), 'amount' => new \Sql('m2.amount', 'float')])
+			->join(\journal\Operation::model(), 'm1.operation = m2.id')
+			->where('m1.asset', 'IN', $ids)
+			->where('m1.mode', \journal\OperationAsset::AMORTIZATION)
+			->where('m2.accountLabel', 'LIKE', \account\AccountSetting::INVESTMENT_GRANT_AMORTIZATION_CLASS.'%')
+			->where('m2.type', \journal\Operation::DEBIT)
+			->where('m2.journalCode', $eJournalCode)
+			->getCollection();
+
+		foreach($cOperation as $eOperation) {
+			$disposals[$eOperation['grant']][$eOperation['date']] ??= ['number' => 0, 'amount' => 0.0];
+			$disposals[$eOperation['grant']][$eOperation['date']]['number']++;
+			$disposals[$eOperation['grant']][$eOperation['date']]['amount'] += $eOperation['amount'];
+		}
+
+		return $disposals;
+
+	}
+
+	/**
+	 * Ce que le plan de chaque subvention lit de ses affectations, de ses biens et de leurs cessions, lu pour toutes les
+	 * fiches en une fois : sans cela, le registre relit le tout subvention par subvention. Pour des fiches qui ne servent
+	 * qu'à lire : une affectation écrite ensuite n'y serait pas.
+	 */
+	public static function fillReads(\Collection $cAsset): void {
+
+		// `find()` clone par défaut (`framework/core/Data.php`) : les lectures seraient posées sur des copies
+		$cAssetGrant = $cAsset->find(fn($eAsset) => $eAsset->exists() and $eAsset['isGrant'], clone: FALSE);
+
+		if($cAssetGrant->empty()) {
+			return;
+		}
+
+		$ccAllocation = Allocation::model()
+			->select(Allocation::getSelection())
+			->whereGrant('IN', $cAssetGrant->getIds())
+			->sort(['id' => SORT_ASC])
+			->getCollection(NULL, NULL, ['grant', 'id']);
+
+		$idsFunded = [];
+
+		foreach($ccAllocation as $cAllocation) {
+			foreach($cAllocation as $eAllocation) {
+				$idsFunded[$eAllocation['asset']['id']] = $eAllocation['asset']['id'];
+			}
+		}
+
+		$cAssetFunded = AssetLib::getByIds($idsFunded, index: 'id');
+		AmortizationLib::fillExcessOperations($cAssetFunded);
+
+		$disposals = $ccAllocation->empty() ? [] : self::readDisposalRecoveries($cAssetGrant->getIds());
+
+		foreach($cAssetGrant as $eAssetGrant) {
+			$eAssetGrant['allocationReads'] = [
+				'cAllocation' => $ccAllocation[$eAssetGrant['id']] ?? new \Collection(),
+				'cAsset' => $cAssetFunded,
+				'disposals' => $disposals[$eAssetGrant['id']] ?? [],
+			];
+		}
 
 	}
 
@@ -438,6 +534,10 @@ class AllocationLib extends \asset\AllocationCrud {
 			return new \Collection();
 		}
 
+		if(isset($eGrant['allocationReads'])) {
+			return $eGrant['allocationReads']['cAllocation'];
+		}
+
 		return Allocation::model()
 			->select(Allocation::getSelection())
 			->whereGrant($eGrant)
@@ -486,11 +586,12 @@ class AllocationLib extends \asset\AllocationCrud {
 	}
 
 	/**
-	 * Ce qu'il reste à virer au résultat sur la part qu'aucun bien ne porte.
+	 * Ce qu'il reste à virer au résultat sur la part qu'aucun bien ne porte. `$cAllocation` réunit toutes les affectations
+	 * de la subvention (`getByGrant()`).
 	 */
 	public static function getUnallocatedBalance(Asset $eGrant, \Collection $cAllocation): float {
 
-		$unallocated = self::getRemainingAmount($eGrant);
+		$unallocated = round((float)$eGrant['value'] - $cAllocation->sum('amount'), 2);
 		$recovered = $eGrant->sumAmortizations() - array_sum(self::getRecovered($cAllocation));
 
 		return round(max(0.0, $unallocated - max(0.0, $recovered)), 2);

@@ -29,6 +29,12 @@ class ReconciliateQueueTest extends \Test {
 	const STRUCTURE_MISSING = 999999999;
 
 	/**
+	 * Les seules références que le test compte et sert : la file de la dev porte aussi les demandes des autres
+	 * structures, que rien n'y sert et qu'il ne doit ni calculer ni prendre pour les siennes.
+	 */
+	const REFERENCES = [...self::STRUCTURES, self::STRUCTURE_WITHOUT_ACCOUNTING, self::STRUCTURE_MISSING];
+
+	/**
 	 * Préfixée `queue.test.` pour que `QueueCrontabSentinel` ne lui cherche pas de ligne de
 	 * crontab : une déclaration à la file ne se retire pas, elle survit au test dans une passe
 	 * `package='*'`.
@@ -57,11 +63,12 @@ class ReconciliateQueueTest extends \Test {
 		]);
 
 		$nTask = \queue\Task::model()
+			->whereReference('IN', self::REFERENCES)
 			->whereAction('IN', [SuggestionLib::RECONCILIATE, self::ACTION_FAIL])
 			->count();
 
 		if($nTask > 0) {
-			throw new \Exception($nTask.' tâche(s) de calcul déjà en file : run() les servirait pour de bon, et les comptes du test ne voudraient plus rien dire');
+			throw new \Exception($nTask.' tâche(s) de calcul déjà en file pour les structures du test : run() les servirait pour de bon, et les comptes du test ne voudraient plus rien dire');
 		}
 
 		if(\structure\StructureLib::getById(self::STRUCTURE_WITHOUT_ACCOUNTING)->conf(\structure\Feature::class)['hasAccounting'] !== FALSE) {
@@ -115,7 +122,7 @@ class ReconciliateQueueTest extends \Test {
 
 		$cTaskDelete = \queue\Task::model()
 			->select(['id'])
-			->whereReference('IN', [...self::STRUCTURES, self::STRUCTURE_WITHOUT_ACCOUNTING, self::STRUCTURE_MISSING])
+			->whereReference('IN', self::REFERENCES)
 			->whereAction('IN', [SuggestionLib::RECONCILIATE, self::ACTION_FAIL])
 			->getCollection();
 
@@ -149,7 +156,7 @@ class ReconciliateQueueTest extends \Test {
 		SuggestionLib::queueCalculation($this->connect(self::STRUCTURES[0]));
 		SuggestionLib::queueCalculation($this->connect(self::STRUCTURES[1]));
 
-		$this->assertEquals(2, \queue\QueueLib::run(SuggestionLib::RECONCILIATE), 'deux tâches servies par un seul passage');
+		$this->assertEquals(2, \queue\QueueLib::run(SuggestionLib::RECONCILIATE, self::REFERENCES), 'deux tâches servies par un seul passage');
 
 		$this->assertEquals(\bank\Import::DONE, $this->getReconciliation(self::STRUCTURES[0], $eImportFirst), 'l\'import de la première structure est traité dans sa base');
 		$this->assertEquals(\bank\Import::DONE, $this->getReconciliation(self::STRUCTURES[1], $eImportSecond), 'l\'import de la seconde structure est traité dans sa base, et non dans celle de la première');
@@ -175,10 +182,11 @@ class ReconciliateQueueTest extends \Test {
 
 		\queue\QueueLib::push(self::STRUCTURES[0], self::ACTION_FAIL, self::STRUCTURES[0]);
 
-		\queue\QueueLib::run(self::ACTION_FAIL);
+		\queue\QueueLib::run(self::ACTION_FAIL, self::REFERENCES);
 
 		$eTask = \queue\Task::model()
 			->select(['status', 'tries'])
+			->whereReference(self::STRUCTURES[0])
 			->whereAction(self::ACTION_FAIL)
 			->get();
 
@@ -194,7 +202,7 @@ class ReconciliateQueueTest extends \Test {
 		\queue\QueueLib::push(self::STRUCTURE_WITHOUT_ACCOUNTING, SuggestionLib::RECONCILIATE, self::STRUCTURE_WITHOUT_ACCOUNTING);
 		\queue\QueueLib::push(self::STRUCTURE_MISSING, SuggestionLib::RECONCILIATE, self::STRUCTURE_MISSING);
 
-		$this->assertEquals(2, \queue\QueueLib::run(SuggestionLib::RECONCILIATE), 'les deux tâches sont servies');
+		$this->assertEquals(2, \queue\QueueLib::run(SuggestionLib::RECONCILIATE, self::REFERENCES), 'les deux tâches sont servies');
 
 		$this->assertEquals(0, $this->countTasks(SuggestionLib::RECONCILIATE), 'une structure sans comptabilité ou disparue n\'a rien à calculer : la tâche est supprimée sans essai');
 
@@ -259,6 +267,7 @@ class ReconciliateQueueTest extends \Test {
 	private function countTasks(string $action): int {
 
 		return \queue\Task::model()
+			->whereReference('IN', self::REFERENCES)
 			->whereAction($action)
 			->count();
 

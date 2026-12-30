@@ -43,3 +43,7 @@ Plant adulte en pleine saison (juillet à septembre), au potager, en fleurs et e
 ## Jugement à l'aveugle
 
 Lot 16, contre l'artichaut, le chou-fleur, le tournesol et le fenouil : 3 sur 3, dont deux sûrs. Deuxième hypothèse : mauve ou cotonnier, faute de gousse visible sur la planche.
+
+## Version 5.6, 2026-12-22
+- Trait 3 : deux fleurs, sorties du feuillage de part et d'autre de la tige, pour qu'une au moins se voie quand le pied tourne.
+- Sources : aucune consultée, traits tirés de cette fiche et de mémoire.

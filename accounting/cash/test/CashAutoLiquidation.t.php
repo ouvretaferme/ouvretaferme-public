@@ -6,10 +6,11 @@ namespace cash;
  * la poste : le montant saisi est le montant payé, hors taxes, et le taux donne la TVA due et déductible.
  *
  * Un bien acheté dans un autre pays de l'Union et ramené en France est une acquisition intracommunautaire, dont
- * l'acheteur doit la TVA (article 256 bis du CGI, I, 3°, et article 283 du CGI, 2 bis). Seule une structure
+ * l'acheteur doit la TVA (CGI, art. 256 bis, I, 3° ; repris au 1er janvier 2027 par CIBS, art. L211-5, et
+ * CIBS, art. L211-52 ; CGI, art. 283, 2 bis ; repris au 1er janvier 2027 par CIBS, art. L215-2). Seule une structure
  * redevable de la TVA à la date de l'achat la déclare : une structure en franchise ne la déduit pas
- * (article 293 E du CGI, I), et le build lui refuse la case même postée. Un achat non coché garde la règle de
- * toujours, HT et TVA faisant le TTC.
+ * (CGI, art. 293 E, I ; repris au 1er janvier 2027 par CIBS, art. L221-4, et CIBS, art. L233-21), et le build lui
+ * refuse la case même postée. Un achat non coché garde la règle de toujours, HT et TVA faisant le TTC.
  *
  * Les quatre régimes se parcourent (`eachRegime()`) : l'assujettissement décide seul, au livre des recettes
  * comme en comptabilité.
@@ -222,7 +223,8 @@ class CashAutoLiquidationTest extends RegisterFixtureTest {
 
 	/**
 	 * Une ligne cochée que l'API modifie sans poster la case la garde, et le build la rejuge : il refuse une date où la
-	 * structure n'est plus redevable, un passage sans justificatif, et juge les montants comme ceux d'une ligne cochée.
+	 * structure n'est plus redevable, un compte hors des charges, et juge les montants comme ceux d'une ligne cochée. Sans
+	 * justificatif, une charge reste autoliquidée si la structure le veut.
 	 */
 	public function testApiRejudgesTheCase(): void {
 
@@ -260,8 +262,8 @@ class CashAutoLiquidationTest extends RegisterFixtureTest {
 
 			$this->setHasVat(TRUE);
 
-			// Le passage sans justificatif se rejuge aussi. La marque « justificatif manquant » se pose sans build() : le cas
-			// éprouve le choix du traitement sur une ligne qui l'attend, pas la façon dont elle l'a reçu
+			// La marque « justificatif manquant » se pose sans build() : le cas éprouve le choix du traitement sur une ligne qui
+			// l'attend, pas la façon dont elle l'a reçu
 			Cash::model()
 				->whereId($eCash['id'])
 				->update(['proofStatus' => Cash::MISSING]);
@@ -269,10 +271,7 @@ class CashAutoLiquidationTest extends RegisterFixtureTest {
 			$eCash = CashLib::getById($eCash['id']);
 
 			$fw = $this->buildApi($eCash, ['accountNumber' => self::ACCOUNT_PURCHASE, 'isWithoutProof' => \proof\WithoutProofLib::CHARGE]);
-			$this->assertTrue($fw->has('Cash::isWithoutProof.autoLiquidation'), 'une ligne cochée ne passe pas sans justificatif, lu : '.json_encode($fw->get()));
-
-			$fw = $this->buildApi($eCash, ['accountNumber' => self::ACCOUNT_PURCHASE, 'isWithoutProof' => \proof\WithoutProofLib::NOT_CHARGE]);
-			$this->assertFalse($fw->has('Cash::isWithoutProof.autoLiquidation'), 'le refus vise le seul passage sans justificatif, lu : '.json_encode($fw->get()));
+			$this->assertTrue($fw->ok(), 'une ligne cochée passe en charge sans justificatif, lu : '.json_encode($fw->get()));
 
 			// Le compte se rejuge : une dépense qui attend son justificatif et passe hors des charges, au 108, ne déduit pas de TVA
 			$fw = $this->buildApi($eCash, ['accountNumber' => (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS]);
@@ -284,6 +283,41 @@ class CashAutoLiquidationTest extends RegisterFixtureTest {
 		} finally {
 			\structure\Structure::getConnected()->conf()['hasVat'] = $hasVatBefore;
 		}
+
+	}
+
+	/** Le taux manquant est refusé seul : la cohérence de la TVA, qui le lirait, attend un taux valide. */
+	public function testMissingRateIsRefusedAlone(): void {
+
+		$hasVatBefore = \structure\Structure::getConnected()->conf()['hasVat'];
+
+		try {
+
+			$this->setHasVat(TRUE);
+
+			foreach(['', '0'] as $vatRate) {
+
+				[, $fw] = $this->buildCash(Cash::BUY_MANUAL, ['amountIncludingVat' => 100.00, 'amountExcludingVat' => 100.00, 'vat' => 20.00, 'vatRate' => $vatRate, 'vatAutoLiquidation' => '1']);
+
+				$this->assertTrue($fw->has('Cash::vatRate.empty') or $fw->has('Cash::vatRate.autoLiquidation'), 'taux « '.$vatRate.' » : le taux est refusé, lu : '.json_encode($fw->get()));
+				$this->assertFalse($fw->has('Cash::vatConsistencyAutoLiquidation'), 'taux « '.$vatRate.' » : la TVA n\'est pas jugée sur un taux absent');
+
+			}
+
+		} finally {
+			\structure\Structure::getConnected()->conf()['hasVat'] = $hasVatBefore;
+		}
+
+	}
+
+	public function testTypeNotPosted(): void {
+
+		$eCash = new Cash(['register' => $this->getRegister(), 'source' => Cash::OTHER, 'date' => \Clock::date()]);
+
+		$fw = new \FailWatch();
+		$eCash->build(['type'], []);
+
+		$this->assertTrue($fw->has('Cash::type.check'), 'un sens non posté est refusé sur son champ, lu : '.json_encode($fw->get()));
 
 	}
 
@@ -316,7 +350,7 @@ class CashAutoLiquidationTest extends RegisterFixtureTest {
 
 		foreach([
 			'Cash::vatAutoLiquidation.accept', 'Cash::vatRate.autoLiquidation', 'Cash::amountConsistencyAutoLiquidation', 'Cash::vatConsistencyAutoLiquidation',
-			'Cash::date.autoLiquidation', 'Cash::accountNumber.autoLiquidation', 'Cash::isWithoutProof.autoLiquidation',
+			'Cash::date.autoLiquidation', 'Cash::accountNumber.autoLiquidation',
 		] as $fqn) {
 
 			$message = AlertUi::getError($fqn);

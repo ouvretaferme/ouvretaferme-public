@@ -36,7 +36,7 @@ class CreditNoteTermsTest extends PassFixtureTest {
 
 		$this->assertTrue(DeliveryLib::cancel($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 3)->first()), 'une livraison annulée');
 
-		$this->assertTerms($ePass);
+		$this->assertTerms($ePass, \Clock::date());
 
 	}
 
@@ -53,6 +53,9 @@ class CreditNoteTermsTest extends PassFixtureTest {
 
 			$eDelivery = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 1)->first();
 
+			// Réglée, la finale est à régler à sa date, sinon à la dernière échéance de l'abonnement, que la résiliation retire
+			$dueAt = ($payments === 1) ? \Clock::date() : PaymentLib::getByPass($ePass)->last()['dueAt'];
+
 			$this->assertTrue(DeliveryLib::done($eDelivery), 'une livraison faite');
 			$this->assertTrue(PassLib::cancel(new Pass([
 				'id' => $ePass['id'],
@@ -60,7 +63,7 @@ class CreditNoteTermsTest extends PassFixtureTest {
 				'cancelEnd' => $eDelivery['id'],
 			])), 'résilié');
 
-			$this->assertTerms($ePass);
+			$this->assertTerms($ePass, $dueAt);
 
 		}
 
@@ -80,7 +83,7 @@ class CreditNoteTermsTest extends PassFixtureTest {
 		}
 
 		$this->assertTrue(str_contains($this->render($eInvoiceDeposit), self::COLLECTION), 'la facture d\'acompte garde l\'indemnité');
-		$this->assertTrue(PassLib::cancelPayment($ePass, $eInvoiceDeposit['depositPayment'], NULL), 'le règlement annulé');
+		$this->cancelUndelivered($ePass);
 
 		$eInvoiceCredit = \selling\Invoice::model()
 			->select(\selling\Invoice::getSelection())
@@ -94,7 +97,7 @@ class CreditNoteTermsTest extends PassFixtureTest {
 
 	}
 
-	private function assertTerms(Pass $ePass): void {
+	private function assertTerms(Pass $ePass, string $dueAt): void {
 
 		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 		$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
@@ -106,7 +109,7 @@ class CreditNoteTermsTest extends PassFixtureTest {
 
 		$this->assertTrue($eInvoiceCredit->isCreditNote(), 'témoin : un avoir');
 		$this->assertEquals([NULL, NULL], [$eInvoiceCredit['dueDate'], $eInvoiceCredit['paymentCondition']], 'l\'avoir n\'a ni échéance ni conditions');
-		$this->assertEquals([$eInvoice['date'], '<p>Paiement du décor</p>'], [$eInvoice['dueDate'], $eInvoice['paymentCondition']], 'la finale garde les deux');
+		$this->assertEquals([$dueAt, '<p>Paiement du décor</p>'], [$eInvoice['dueDate'], $eInvoice['paymentCondition']], 'la finale garde les deux');
 
 	}
 

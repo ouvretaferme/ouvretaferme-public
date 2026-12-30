@@ -37,7 +37,7 @@ class TypedListSentinelTest extends SentinelTest {
 		'commercialisation/pass/page/pass.p.php' => 1,
 		'commercialisation/selling/page/market.p.php' => 1,
 		'connector/sumup/page/readerCheckout.p.php' => 1,
-		'main/learning/page/course.p.php' => 3,
+		'main/learning/page/course.p.php' => 1,
 		'production/map/page/decor.p.php' => 1,
 		'production/planning/page/taskDay.p.php' => 1,
 		'production/planning/page/taskWeek.p.php' => 1,

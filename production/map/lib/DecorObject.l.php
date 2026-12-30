@@ -107,7 +107,7 @@ class DecorObjectLib extends DecorObjectCrud {
 
 	/**
 	 * Un élément posé quitte aussi le plan : ses poses partent avec lui, puis ses envois, fichiers compris, dans la même
-	 * transaction. L'élément se verrouille le premier, comme le fait la pose (`DecorLib::create()`) : une pose validée
+	 * transaction. L'élément se verrouille avant ses poses, comme le fait la pose (`DecorLib::create()`) : une pose validée
 	 * entre-temps est vue et supprimée, et une pose qui attend le verrou ne trouve plus l'élément.
 	 */
 	public static function delete(DecorObject $e): void {

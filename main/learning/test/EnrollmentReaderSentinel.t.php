@@ -50,6 +50,8 @@ class EnrollmentReaderSentinelTest extends \dev\SentinelTest {
 		'main/learning/lib/NetworkHome.l.php:EnrollmentLib::getLastByCommunity' => 'les demandes et les confirmées, montrées à l\'équipe dans les dernières inscriptions, la demande avec « À confirmer »',
 		'main/learning/lib/Notification.l.php:Enrollment::model()' => 'les confirmées et les demandes, chacune annoncée seule au réseau',
 		'main/learning/lib/Progress.l.php:EnrollmentLib::getByCourseAndUsers' => 'les confirmées',
+		'main/learning/lib/Response.l.php:EnrollmentLib::acceptByQuiz' => 'une demande reçue entre-temps fait refuser l\'envoi du quiz',
+		'main/learning/lib/Response.l.php:EnrollmentLib::createByQuiz' => 'écrit une inscription confirmée, une demande étant refusée avant par `acceptByQuiz()`',
 		'main/learning/lib/Review.l.php:EnrollmentLib::getByUserAndCourse' => 'les confirmées : une demande ne donne pas d\'avis',
 		'main/learning/lib/Share.l.php:EnrollmentLib::getOpenByCourseAndUsers' => 'demandées et confirmées : une personne qui a demandé ne reçoit pas l\'annonce de l\'ouverture',
 		'main/learning/lib/Share.l.php:EnrollmentLib::getOpenByUserAndCourses' => 'demandées et confirmées : une formation où le compte est inscrit ne lui est plus proposée, celle où il a demandé porte « Demande envoyée »',
@@ -103,6 +105,7 @@ class EnrollmentReaderSentinelTest extends \dev\SentinelTest {
 		'main/learning/page/progress.p.php:EnrollmentLib::getStructuresByCourse' => 'les confirmées',
 		'main/learning/page/reading.p.php:EnrollmentLib::getByUserAndCourse' => 'les confirmées : une demande ne lit pas',
 		'main/learning/page/response.p.php:EnrollmentLib::getByUserAndCourse' => 'les confirmées : une demande ne répond pas au quiz',
+		'main/learning/page/response.p.php:EnrollmentLib::prepareByQuiz' => 'une demande qui attend ne donne pas d\'inscription, et l\'envoi du quiz se refuse',
 		'main/learning/ui/Enrollment.u.php:Enrollment::model()' => 'le describer, sans lire une inscription',
 	];
 

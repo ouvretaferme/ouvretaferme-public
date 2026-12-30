@@ -568,7 +568,9 @@ class NoteUi {
 			$foot .= $this->getTarget($eTarget, self::urlTarget($urlTab, $eTarget));
 		}
 
-		$foot .= $this->getReaders($eNote);
+		if($eNote['readers'] === Note::ADMIN) {
+			$foot .= $this->getReaders($eNote);
+		}
 
 		return $this->getCard($eNote, self::urlRead($eNote, $list), $info, $foot);
 
@@ -580,7 +582,7 @@ class NoteUi {
 		if($eNoteCreate->assertCreate()) {
 			return $this->getPoster(buttons: '<a href="'.self::urlCreate($eNoteCreate, $list).'" class="btn btn-xl btn-primary">'.\Asset::icon('plus-circle').' '.s("Nouvelle note").'</a>');
 		} else {
-			return \main\DesignUi::getBlockEmpty(s("Aucune note"), s("Les notes que les administrateurs ouvrent à toute l'équipe paraissent ici."));
+			return \main\DesignUi::getBlockEmpty(s("Aucune note"), s("Les administrateurs n'ont encore ouvert aucune note à toute l'équipe."));
 		}
 
 	}
@@ -595,7 +597,7 @@ class NoteUi {
 		$poster = \main\DesignUi::getStartPoster(
 			title: s("Ce que vous notez aujourd'hui vous servira la saison prochaine"),
 			word: s("la saison prochaine"),
-			content: '<p>'.s("Une saison apprend beaucoup et s'oublie vite. Les notes gardent ce que vous avez vu et décidé, là où vous en aurez besoin.").'</p>',
+			content: '<p>'.s("Notez ce que vous avez vu et décidé pendant la saison, pour le retrouver là où vous en aurez besoin.").'</p>',
 			buttons: $buttons,
 			friend: 'feuille-plume',
 			companion: 'papillon-jaune',
@@ -639,8 +641,8 @@ class NoteUi {
 	 * Le bloc Notes d'un écran de production (L84) : les notes liées à ce que l'écran montre, qu'on fait
 	 * défiler. Chaque carte ouvre sa note en panneau. Ses badges disent par où elle arrive, l'espèce,
 	 * l'intervention ou la planche, et se taisent sur un écran qui n'a qu'une origine (`$withTargets`).
-	 * Des lecteurs, seule la marque « Administrateurs » reste : hors de la liste, c'est la seule qui
-	 * apprend quelque chose. Sans note, rien.
+	 * Des lecteurs, seule la marque « Administrateurs » s'écrit, comme sur une carte de la liste : c'est la
+	 * seule qui apprend quelque chose. Sans note, rien.
 	 */
 	public function getLinked(\structure\Structure $eStructure, \Collection $cNote, bool $withTargets): string {
 

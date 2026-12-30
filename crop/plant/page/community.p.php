@@ -169,6 +169,98 @@ new \structure\StructurePage()
 	});
 
 /*
+ * La bibliothèque de cultures d'un réseau, onglet de sa production réservé à son équipe (décidé le 2026-12-16) : les
+ * écrans d'une ferme, sur les seules fermes du réseau qui lui partagent leur production. Rendue par `CommunityAction`,
+ * qui borne la liste des fermes au sous-groupe regardé avant de calculer la population (`prepareLibrary()`).
+ */
+new \structure\StructurePage(function($data) {
+
+		\user\ConnectionLib::checkLogged();
+
+		$data->eStructure = \structure\StructureLib::getById(GET('id'))->validate('canRead');
+
+		// Sans migrer : aucun de ses écrans ne lit la base du groupe.
+		\structure\StructureLib::connectDatabase($data->eStructure, migrate: FALSE);
+
+		// Les gardes de l'onglet Statistiques, et le réseau seul : un groupe de formation n'a pas l'onglet.
+		if(
+			$data->eStructure->acceptGroupStructure() === FALSE or
+			$data->eStructure->isNetwork() === FALSE or
+			$data->eStructure->acceptCommunityFeature('hasCommunityVegetable') === FALSE or
+			$data->eStructure->getMember()->isStaff() === FALSE
+		) {
+			throw new NotAllowedAction();
+		}
+
+	})
+	->read(['/groupe/{id}/bibliotheque', '/groupe/{id}/bibliotheque/{plant}'], function($data) {
+
+		$fqn = GET('plant', '?string');
+
+		$data->ePlant = ($fqn === NULL) ? new \reference\Plant() : \plant\CommunityLib::getPlantServed($fqn);
+
+		if($fqn !== NULL and $data->ePlant->empty()) {
+			throw new \RedirectAction(\plant\CommunityUi::urlCropPlan($data->eStructure, [], []));
+		}
+
+		// Toutes les fermes rattachées que le lecteur voit, comme l'onglet Cultures : le partage et le consentement se
+		// filtrent dans `CommunityAction::prepareLibrary()`, après que le sous-groupe a réduit la liste.
+		$data->cAffiliation = \structure\AffiliationLib::getByCommunity($data->eStructure);
+		$data->cStructure = \structure\AffiliationLib::findVisible($data->eStructure, \structure\AffiliationLib::groupByStructure($data->cAffiliation, $data->eUserOnline));
+
+		\structure\AffiliationLib::fillStructureMembers($data->cAffiliation, $data->cStructure);
+
+		$data->cStructureCommunity = $data->cStructure;
+
+		$data->sectionApply = TRUE;
+		$data->libraryApply = TRUE;
+
+		throw new CommunityAction($data);
+
+	})
+	->read('/groupe/{id}/bibliotheque/variete/{reference@int}', function($data) {
+
+		$data->ePlantVariety = \plant\CommunityLib::getVarietyReference(GET('reference', 'int'));
+
+		if($data->ePlantVariety->empty()) {
+			throw new NotExpectedAction('Variété de référence introuvable ou hors de la bibliothèque');
+		}
+
+		$data->ePlant = \plant\CommunityLib::getPlantByFqn($data->ePlantVariety['plant']['fqn']);
+
+		$population = \plant\CommunityNetworkLib::getPopulationOfPanel($data->eStructure, $data->eUserOnline, GET('reseau', '?int'), GET('section', '?string'), GET('departement', '?string'));
+		$cStructure = $population['cStructure'];
+
+		if($cStructure->empty()) {
+			throw new NotExpectedAction('Aucune ferme à lire');
+		}
+
+		$data->locked = FALSE;
+
+		$read = function() use($data) {
+
+			$filters = \plant\CommunityLib::getFilters($data->eStructure, $data->ePlant, $_GET);
+
+			return [$filters, \plant\CommunityLib::getVarietySheet($data->eStructure, $data->ePlant, $data->ePlantVariety, $filters)];
+
+		};
+
+		// Sous toute la bibliothèque (décidé le 2026-12-17), la fiche se lit sur tout le parc, sous ses planchers, comme la page.
+		[$data->filters, $page] = $population['network'] ? \plant\CommunityNetworkLib::read($cStructure, $read) : $read();
+
+		// La portée validée, que le retour à l'espèce garde.
+		$data->filters['reseau'] = $population['network'] ? 1 : NULL;
+		$data->filters['section'] = $population['section'];
+		$data->filters['departement'] = $population['departement'];
+
+		$data->sheet = $page['sheet'];
+		$data->rating = $page['rating'];
+
+		throw new \ViewAction($data);
+
+	});
+
+/*
  * Cacher le semis en pépinière suit la personne et non la structure : il vaut sur toutes les espèces et toutes ses fermes.
  */
 new \user\UserPage()

@@ -159,6 +159,94 @@ class ClosingAccrualEntryTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
+	 * Les factures d'un même client dont les numéros joints dépasseraient la colonne de la pièce : le
+	 * client reçoit plusieurs écritures, chacune citant ses factures entières dans la colonne, et
+	 * chaque facture se relit cochée au retour, sans revenir en ligne saisie. Cinq numéros de 60
+	 * caractères en font 308 joints, quatre en font 246.
+	 */
+	public function testCustomerGroupDocumentBounded(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		[, $documentMax] = \journal\Operation::model()->getPropertyRange('document');
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) use($documentMax) {
+
+			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+
+			$this->setRegime($accountingMode);
+			$this->setHasVat($hasVat);
+
+			$numbers = [];
+
+			foreach(range(1, 5) as $position) {
+
+				$eSale = $this->createSaleWithItems([[110.00, 10.0]], ['deliveredAt' => $this->dayAfterEnd(-10), 'hasVat' => $hasVat], withPayment: FALSE);
+				$eInvoice = $this->createInvoice($eSale);
+				$number = str_pad('PGL-'.$accountingMode.'-'.($hasVat ? 'T' : 'S').'-'.$position.'-', 60, 'x');
+
+				// Sans `build()` : la date d'après la clôture et le numéro de 60 caractères sont le décor, que la
+				// numérotation de la structure ne produirait pas
+				\selling\Invoice::model()->update($eInvoice, ['date' => $this->dayAfterEnd(7), 'number' => $number]);
+
+				$numbers[] = $number;
+
+			}
+
+			$eStructure = $this->getStructureAccounting();
+			$eFinancialYear = $this->getFinancialYear();
+			$cAccount = \account\AccountLib::deferred($eStructure, $eFinancialYear);
+
+			if($accountingMode === FinancialYear::CASH_RECEIPTS) {
+				$this->assertEquals([], $this->getEntryLines(), $label.' : le livre des recettes n\'a pas le point');
+				return;
+			}
+
+			$check = $this->getCheck();
+			$candidates = array_values(array_filter($check['candidates'], fn($candidate) => in_array($candidate['document'], $numbers, TRUE)));
+
+			$this->assertEquals(5, count($candidates), $label.' : les cinq factures sont proposées');
+
+			// Toutes cochées, celles d'un tour précédent comprises : le groupe passé les cite toutes
+			$selected = ClosingAccrualLib::applySelection($check['candidates'], array_column($check['candidates'], 'key'));
+			$data = ClosingAccrualLib::getEntryData($selected, $check['manualCandidates'], $check['cOperationWritten'], $cAccount, $eFinancialYear);
+
+			$this->write(['entry' => $data['entry']] + $check);
+
+			$hash = ReconciliationLib::getEntryHash(ReconciliationLib::getByCheck($eFinancialYear, ReconciliationLib::CHECK_ACCRUAL));
+			$cOperation = \journal\OperationLib::getByHash($hash);
+			$counterpartLabel = \account\AccountLabelLib::pad(\account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_TO_GET_CLASS);
+
+			$documentsByLine = [];
+
+			foreach($cOperation as $eOperation) {
+
+				$this->assertTrue(mb_strlen($eOperation['document']) <= $documentMax, $label.' : la pièce tient dans la colonne');
+
+				if($eOperation['accountLabel'] === $counterpartLabel) {
+					$documentsByLine[] = array_values(array_intersect(explode(', ', $eOperation['document']), $numbers));
+				}
+
+			}
+
+			$documentsByLine = array_values(array_filter($documentsByLine, fn($documents) => $documents !== []));
+
+			$this->assertTrue(count($documentsByLine) > 1, $label.' : le client reçoit plusieurs écritures');
+			$this->assertEquals($numbers, array_merge(...$documentsByLine), $label.' : chaque facture citée entière, une fois, dans l\'ordre');
+
+			$checkReloaded = $this->getCheck();
+			$candidatesReloaded = array_values(array_filter($checkReloaded['candidates'], fn($candidate) => in_array($candidate['document'], $numbers, TRUE)));
+
+			$this->assertEquals([[TRUE], [FALSE]], [array_values(array_unique(array_column($candidatesReloaded, 'isChecked'))), array_values(array_unique(array_column($candidatesReloaded, 'isNew')))], $label.' : relues cochées, aucune neuve');
+			$this->assertEquals([[], FALSE], [$checkReloaded['manualCandidates'], $checkReloaded['isDiverging']], $label.' : aucune ligne ne revient en saisie, et le groupe redonne ses lignes');
+
+		});
+
+	}
+
+	/**
 	 * L'enregistrement : le journal extournable créé une fois, le hash lettré, une pièce sur chaque
 	 * écriture, une seule ligne porteuse, le point relu comme passé. Puis un second clic qui remplace
 	 * le groupe, et le journal qu'on ne recrée pas.
@@ -371,7 +459,7 @@ class ClosingAccrualEntryTest extends \preaccounting\FecFixtureTest {
 		$cAccount = \account\AccountLib::deferred($eStructure, $eFinancialYear);
 		$eThirdParty = \thirdParty\ThirdPartyLib::getById($this->getThirdParty()['id'], ['id', 'name']);
 
-		$period = ['periodStartDate' => $this->dayAfterEnd(-30), 'periodEndDate' => $this->dayAfterEnd(-1), 'createdAt' => date('Y-m-d H:i:s', time() - 120)];
+		$period = ['periodStartDate' => $this->dayAfterEnd(-30), 'periodEndDate' => $this->dayAfterEnd(-1), 'createdAt' => date('Y-m-d H:i:s', \Clock::shift('-120 seconds'))];
 
 		$eInvoicingFirst = $this->createInvoicingIn(120.00, 20.0, ['date' => $this->dayAfterEnd(6)] + $period);
 		$eInvoicingSecond = $this->createInvoicingIn(60.00, 20.0, ['date' => $this->dayAfterEnd(7)] + $period);
@@ -482,7 +570,7 @@ class ClosingAccrualEntryTest extends \preaccounting\FecFixtureTest {
 		);
 
 		// Une pièce née après le groupe
-		$eInvoicingNew = $this->createInvoicingIn(240.00, 20.0, ['date' => $this->dayAfterEnd(8), 'createdAt' => date('Y-m-d H:i:s', time() + 120)] + $period);
+		$eInvoicingNew = $this->createInvoicingIn(240.00, 20.0, ['date' => $this->dayAfterEnd(8), 'createdAt' => date('Y-m-d H:i:s', \Clock::shift('+120 seconds'))] + $period);
 		$keyNew = ClosingAccrualLib::FAMILY_SUPPLIER.'-'.ClosingAccrualLib::SOURCE_INVOICING.'-'.$eInvoicingNew['id'];
 
 		$check = $this->getCheck();

@@ -30,6 +30,10 @@ class PreviewsSentinelTest extends ComponentHandWrittenSentinelTest {
 		'community/forum/ui/Post.u.php' => 2,
 		// « Retirer la photo » écrit en toutes lettres sous la photo d'une vitrine, un lien et non une croix
 		'community/forum/ui/Showcase.u.php' => 1,
+		// Mise en commun proposée, variante de getPreviewsItem() : la photo d'essai borne son lien au cadre de l'image et
+		// porte dessous la légende, la date et le bouton Modifier, là où getPreviewsItem() fait de la vignette entière le
+		// lien et ne porte qu'un libellé d'une ou deux lignes
+		'production/trial/ui/Photo.u.php' => 1,
 	];
 
 	public function testDetector(): void {

@@ -58,7 +58,7 @@ class SectorModel extends \ModuleModel {
 			'community' => ['element32', 'structure\Structure', 'null' => TRUE, 'cast' => 'element'],
 			'sector' => ['enum', [\quotation\Sector::VEGETABLE, \quotation\Sector::FRUIT, \quotation\Sector::SMALL_FRUIT, \quotation\Sector::AROMATIC, \quotation\Sector::NURSERY, \quotation\Sector::MUSHROOM], 'null' => TRUE, 'unique' => TRUE, 'cast' => 'enum'],
 			'name' => ['text8', 'min' => 1, 'max' => 100, 'collate' => 'general', 'cast' => 'string'],
-			'production' => ['text8', 'null' => TRUE, 'cast' => 'string'],
+			'production' => ['element32', 'reference\Production', 'null' => TRUE, 'cast' => 'element'],
 			'position' => ['int16', 'min' => 0, 'max' => NULL, 'cast' => 'int'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 		]);
@@ -69,6 +69,7 @@ class SectorModel extends \ModuleModel {
 
 		$this->propertiesToModule += [
 			'community' => 'structure\Structure',
+			'production' => 'reference\Production',
 		];
 
 		$this->indexConstraints = array_merge($this->indexConstraints, [

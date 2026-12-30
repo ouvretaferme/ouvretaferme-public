@@ -50,6 +50,33 @@ class Reconciliate {
 	}
 
 	/**
+	 * « Rapprocher et enregistrer » prend le compte que chaque ligne affiche au clic, qui se change sur place après la
+	 * coche : l'adresse se refait au clic, avant que le lien parte.
+	 */
+	static setAllocateAccounts(event) {
+
+		const link = event.target.closest('#batch-reconciliate [data-batch-test="accept-allocate"]');
+
+		if(link === null) {
+			return;
+		}
+
+		const values = [];
+
+		qsa('.reconciliate-list [name="batch[]"][data-batch~="accept-allocate"]:checked', field => {
+
+			const form = qs('#'+ field.dataset.batchForm);
+
+			values[values.length] = [field.dataset.batchName, field.value];
+			values[values.length] = ['account['+ field.value +']', new FormData(form).get('account') ?? ''];
+
+		});
+
+		link.setAttribute('data-ajax-query-string', JSON.stringify(values));
+
+	}
+
+	/**
 	 * Le toucher d'une carte, que son lien couvre, ouvre la feuille du rang. Une case, un bouton et un lien de la
 	 * table restent à leur geste.
 	 */
@@ -83,8 +110,8 @@ class Reconciliate {
 
 			const panel = sheet.qs('.util-sheet-panel');
 
-			panel.innerHTML = '';
-			panel.appendChild(row.qs('template').content.cloneNode(true));
+			// renderInner() lance les onrender du gabarit, dont celui qui démarre l'autocomplétion du compte
+			panel.renderInner(row.qs('template').innerHTML);
 
 			sheet.hidden = false;
 			document.body.classList.add('util-sheet-open');
@@ -173,6 +200,7 @@ class Reconciliate {
 
 // Sur `window`, avant les liens que le cadriciel écoute en capture sur `document`, qui suivraient l'adresse du lien
 window.addEventListener('click', event => Reconciliate.touch(event), true);
+window.addEventListener('click', event => Reconciliate.setAllocateAccounts(event), true);
 
 document.addEventListener('ajaxAfterFetch', event => Reconciliate.followResponse(event));
 

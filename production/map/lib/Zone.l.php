@@ -500,6 +500,14 @@ class ZoneLib extends ZoneCrud {
 
 		Zone::model()->beginTransaction();
 
+		// Lue sous verrou avant d'être remplacée : les jardins et les planches qu'elle terminait suivent la nouvelle
+		$seasonLastStored = in_array('seasonLast', $properties) ?
+			Zone::model()
+				->select('seasonLast')
+				->whereId($e)
+				->getForUpdate()['seasonLast'] :
+			NULL;
+
 		Zone::model()
 			->select($properties)
 			->update($e);
@@ -575,18 +583,16 @@ class ZoneLib extends ZoneCrud {
 					'seasonLast' => $e['seasonLast']
 				]);
 
-			if($e['seasonLast'] !== NULL) {
+			if($e['seasonLast'] !== NULL or $seasonLastStored !== NULL) {
 
-				Plot::model()
+				SeasonLib::whereFollowing(Plot::model(), $seasonLastStored, $e['seasonLast'])
 					->whereZone($e)
-					->where('seasonLast IS NULL OR seasonLast > '.$e['seasonLast'])
 					->update([
 						'seasonLast' => $e['seasonLast']
 					]);
 
-				Bed::model()
+				SeasonLib::whereFollowing(Bed::model(), $seasonLastStored, $e['seasonLast'])
 					->whereZone($e)
-					->where('seasonLast IS NULL OR seasonLast > '.$e['seasonLast'])
 					->whereStatus(Bed::ACTIVE)
 					->update([
 						'seasonLast' => $e['seasonLast']
@@ -604,15 +610,26 @@ class ZoneLib extends ZoneCrud {
 
 		$e->expects(['id', 'structure']);
 
-		if(\series\Place::model()
-				->whereStructure($e['structure'])
-				->whereZone($e)
-				->exists()) {
-			Zone::fail('deleteUsed');
+		// L'usage se lit en lecture verrouillante dans la transaction qui supprime : une série posée entre la lecture
+		// et l'écriture garderait ses planches sur une zone effacée, et une lecture simple rendrait l'instantané de la transaction de
+		// l'appelant (décidé le 2026-12-18)
+		Zone::model()->beginTransaction();
+
+		// Déjà supprimée par une autre requête : il n'y a plus rien à faire
+		if(Zone::model()->reloadForUpdate($e, ['structure']) === FALSE) {
+			Zone::model()->commit();
 			return;
 		}
 
-		Zone::model()->beginTransaction();
+		if(\series\Place::model()
+				->whereStructure($e['structure'])
+				->whereZone($e)
+				->option('for-update')
+				->exists()) {
+			Zone::model()->commit();
+			Zone::fail('deleteUsed');
+			return;
+		}
 
 		DecorLib::deleteByZone($e);
 		DrawLib::deleteByZone($e);

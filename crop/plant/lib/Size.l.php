@@ -50,11 +50,32 @@ class SizeLib extends SizeCrud {
 
 	public static function update(Size $e, array $properties): void {
 
+		Size::model()->beginTransaction();
+
+		$isYieldChanged = (
+			in_array('yield', $properties) and
+			Size::model()
+				->whereYield('!=', $e['yield'])
+				->exists($e)
+		);
+
 		try {
 			parent::update($e, $properties);
 		} catch(\DuplicateException) {
+
 			Size::fail('name.duplicate');
+
+			// L'écriture refusée n'a rien écrit, et rollBack() viderait aussi la transaction de l'appelant
+			Size::model()->commit();
+			return;
+
 		}
+
+		if($isYieldChanged) {
+			\series\TaskLib::recalculateHarvestBySize($e);
+		}
+
+		Size::model()->commit();
 
 	}
 

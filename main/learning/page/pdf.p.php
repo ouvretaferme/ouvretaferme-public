@@ -112,11 +112,30 @@ new Page()
 			throw new NotExpectedAction('Cannot generate the sheet of an unknown date');
 		}
 
-		$data->cDateEnrollment = \learning\DateEnrollmentLib::getConfirmedByDate($data->eDate);
+		$data->cDateEnrollment = \learning\DateEnrollmentLib::getSheetByDate($data->eDate);
 		$data->cStaff = \learning\StaffLib::getByCourse($data->eDate['course']);
 		$data->eStructureCommunity = \structure\StructureLib::getById($data->eDate['course']['community']);
 		$data->halfDays = \learning\DateLib::getHalfDays($data->eDate);
 		$data->issuedAt = \Clock::date();
+
+		// La feuille signée et sa vérification à l'édition, signatures et chaîne du journal, dont la dernière
+		// empreinte s'imprime pour que le journal en CSV se rapproche de la feuille.
+		$data->verified = NULL;
+		$data->eDate['signingLogLast'] = NULL;
+
+		if($data->eDate->isSigningElectronic()) {
+
+			\learning\DateSignatureLib::fillByDate($data->eDate, $data->cDateEnrollment);
+
+			$cDateSigningLog = \learning\DateSigningLogLib::getByDate($data->eDate);
+
+			$data->verified = (
+				\learning\DateSignatureLib::verify($data->eDate, \learning\DateSignatureLib::getByDate($data->eDate)) and
+				\learning\DateSigningLogLib::verify($cDateSigningLog)
+			);
+			$data->eDate['signingLogLast'] = $cDateSigningLog->empty() ? NULL : $cDateSigningLog->last()['hash'];
+
+		}
 
 		throw new ViewAction($data);
 

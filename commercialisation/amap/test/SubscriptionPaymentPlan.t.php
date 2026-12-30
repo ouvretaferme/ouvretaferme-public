@@ -103,6 +103,7 @@ class SubscriptionPaymentPlanTest extends \Test {
 				'id' => $position,
 				'dueAt' => new \DateTimeImmutable(\Clock::date())->modify((($isFixed and $past) ? '-'.(count($fixed) - $position + 1) : '+'.$position).' month')->format('Y-m-d'),
 				'postponedFrom' => NULL,
+				'wallet' => new \payment\Wallet(),
 				'checkReceivedAt' => NULL,
 				'amount' => $isFixed ? $fixed[$position - 1] : NULL,
 				'amountCalled' => $isFixed ? $fixed[$position - 1] : NULL,

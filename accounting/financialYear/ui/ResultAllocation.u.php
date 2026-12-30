@@ -153,7 +153,7 @@ class ResultAllocationUi {
 			$h .= $this->getRowTemplate($form);
 
 			$h .= '<div class="mt-2 financial-year-actions">';
-				$h .= $form->submit(s("Enregistrer l'affectation et créer les écritures"), ['class' => 'btn btn-primary btn-lg']);
+				$h .= $form->submit(s("Enregistrer l'affectation et passer les écritures"), ['class' => 'btn btn-primary btn-lg']);
 				// Le bouton ouvre la ligne vierge quand elle est repliée, et la fige quand elle porte
 				// déjà une destination. Un seul libellé pour un seul geste : ajouter une destination.
 				// Masqué quand la ligne est ouverte et vide, où il n'aurait rien à faire.
@@ -262,14 +262,14 @@ class ResultAllocationUi {
 		$h = '';
 
 		if($legalReserve['hasAccount'] === FALSE) {
-			$h .= '<p>'.s("Le compte n°{account} qui reçoit la réserve légale est à créer dans votre <link>plan de comptes</link>.", [
+			$h .= '<p>'.s("<link>Créez le compte n°{account}</link>, qui reçoit la réserve légale.", [
 				'account' => \account\AccountSetting::LEGAL_RESERVE_CLASS,
 				'link' => '<a href="'.\structure\StructureUi::urlConnected('/account/:create', $eStructure).'&class=106&financialYear='.$eFinancialYear['id'].'">',
 			]).'</p>';
 		}
 
 		if($legalReserve['capital'] === 0.0) {
-			$h .= '<p>'.s("Aucun capital n'est enregistré au compte n°101, le plafond ne peut donc pas se calculer.").'</p>';
+			$h .= '<p>'.s("Aucun capital n'est enregistré au compte n°101, le plafond de la réserve légale ne peut donc pas être calculé.").'</p>';
 		}
 
 		return $h;
@@ -288,13 +288,13 @@ class ResultAllocationUi {
 				'previous' => FinancialYearUi::getPreviousName($eFinancialYearPrevious),
 			]).'</p>';
 
-			$h .= '<p>'.s("Les écritures sont passées pour vous au premier jour de l'exercice où vos écritures ne sont pas verrouillées.").'</p>';
+			$h .= '<p>'.s("Les écritures sont passées pour vous au premier jour de l'exercice.").'</p>';
 
 			return $h;
 
 		}
 
-		return '<p>'.s("L'affectation du résultat de {previous} doit être décidée lors de votre assemblée générale. En indiquant ces informations, les écritures seront passées pour vous à la date de votre procès-verbal.", [
+		return '<p>'.s("Votre assemblée générale décide l'affectation du résultat de {previous}. Les écritures seront passées pour vous à la date de son procès-verbal.", [
 			'previous' => FinancialYearUi::getPreviousName($eFinancialYearPrevious),
 		]).'</p>';
 
@@ -311,14 +311,14 @@ class ResultAllocationUi {
 			$eAccount = $eResultAllocation['eAccount'] ?? new \account\Account();
 
 			$h .= '<td>';
-				$h .= '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$accountLabel.'">'.encode($accountLabel).'</a>';
+				$h .= '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode((string)$accountLabel).'">'.encode($accountLabel).'</a>';
 				if($eAccount->notEmpty()) {
 					$h .= '<br /><span class="color-muted">'.encode($eAccount['description']).'</span>';
 				}
 			$h .= '</td>';
 
 			$h .= '<td class="text-end td-min-content">';
-				$h .= '<div class="financial-year-amount" data-wrapper="amount['.$accountLabel.']">';
+				$h .= '<div class="financial-year-amount" data-wrapper="amount['.encode((string)$accountLabel).']">';
 					$h .= $form->inputGroup(
 						$form->number('amount['.$accountLabel.']', $eResultAllocation['amount'], [
 							'step' => '0.01',
@@ -577,7 +577,7 @@ class ResultAllocationUi {
 
 		$content = '<p>'.s("Votre compte de résultat est soldé : le résultat de {previous} a rejoint ses comptes de destination.", ['previous' => FinancialYearUi::getPreviousName($eFinancialYearPrevious)]).'</p>';
 
-		$content .= '<p>'.s("Cette affectation ne se modifie plus depuis cet écran. Pour la corriger, reprenez les écritures dans <link>votre livre journal</link>.", [
+		$content .= '<p>'.s("Pour corriger cette affectation, reprenez ses écritures dans votre <link>livre-journal</link>.", [
 			'link' => '<a href="'.$urlJournal.'">',
 		]).'</p>';
 
@@ -666,7 +666,7 @@ class ResultAllocationUi {
 						$h .= '<tr>';
 
 							$h .= '<td>';
-								$h .= '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$accountLabel.'">'.encode($accountLabel).'</a>';
+								$h .= '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode((string)$accountLabel).'">'.encode($accountLabel).'</a>';
 								if($eAccount->notEmpty()) {
 									$h .= '<br /><span class="color-muted">'.encode($eAccount['description']).'</span>';
 								}
@@ -710,8 +710,8 @@ class ResultAllocationUi {
 		$urlJournal = \structure\StructureUi::urlJournal($eStructure, $eFinancialYear);
 
 		return \main\DesignUi::getBlockEmpty(s("Rien à affecter"), [
-			s("Votre compte de résultat n'a rien reçu sur cet exercice : le résultat de {previous} n'y a pas été porté.", ['previous' => FinancialYearUi::getPreviousName($eFinancialYearPrevious)]),
-			s("Deux explications, et le <link>grand livre</link> les départage : votre bilan d'ouverture reste à faire, ou il a porté le résultat directement à sa destination. Dans les deux cas, il n'y a rien à affecter depuis cet écran.", [
+			s("Le résultat de {previous} n'a pas été porté à votre compte de résultat sur cet exercice.", ['previous' => FinancialYearUi::getPreviousName($eFinancialYearPrevious)]),
+			s("Soit votre bilan d'ouverture reste à faire, soit le résultat y a été porté directement à sa destination. Vérifiez-le dans le <link>grand livre</link>. Dans les deux cas, il n'y a rien à affecter ici.", [
 				'link' => '<a href="'.$urlJournal.'/grand-livre">',
 			]),
 		]);

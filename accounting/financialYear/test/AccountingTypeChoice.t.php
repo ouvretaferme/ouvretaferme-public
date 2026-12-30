@@ -23,7 +23,7 @@ class AccountingTypeChoiceTest extends \account\AccountingTest {
 
 	private function build(string $taxSystem, string $accountingMode, ?string $accountingType): array {
 
-		$eFinancialYear = new FinancialYear();
+		$eFinancialYear = new FinancialYear(['plan' => FinancialYear::AGRICULTURAL]);
 
 		$fw = new \FailWatch();
 

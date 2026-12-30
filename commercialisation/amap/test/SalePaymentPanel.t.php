@@ -112,6 +112,36 @@ class SalePaymentPanelTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Le geste groupé de la liste des ventes annonce un moyen, que le contrat borne comme le panneau. */
+	public function testAMethodOutsideTheContractIsRefusedInBatch(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSale] = $this->saleScene([\payment\MethodLib::CHECK]);
+
+		$announce = fn(string $method): array => $this->executePage('selling/sale:doUpdatePaymentNotPaidCollection', [
+			'ids' => [$eSale['id']],
+			'paymentMethod' => \payment\MethodLib::getByFqn($eSale['structure'], $method)['id'],
+		]);
+
+		$announced = fn(): array => \payment\Payment::model()
+			->select(['method' => ['fqn']])
+			->whereSale($eSale)
+			->whereStatus(\payment\Payment::NOT_PAID)
+			->getCollection()
+			->getColumnCollection('method')
+			->getColumn('fqn');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $announce(\payment\MethodLib::CHECK), 'témoin : le chèque du contrat est refusé');
+		$this->assertEquals([\payment\MethodLib::CHECK], $announced(), 'le chèque annoncé n\'est pas enregistré');
+
+		$this->assertEquals([\FailAction::class, 'Payment::method.contract'], $announce(\payment\MethodLib::TRANSFER), 'un virement s\'annonce sur une vente dont le contrat n\'accepte que le chèque');
+		$this->assertEquals([\payment\MethodLib::CHECK], $announced(), 'le refus a changé le moyen annoncé');
+
+	}
+
 	public function testARecordedPaymentKeepsItsMethod(): void {
 
 		if($this->assertFixtures() === FALSE) {

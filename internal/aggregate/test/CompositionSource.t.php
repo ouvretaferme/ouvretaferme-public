@@ -371,6 +371,36 @@ class CompositionSourceTest extends \Test {
 		$this->assertEquals(2.75, round($seasonality[2][2], 6), 'poids de l\'espèce 2 en février, sur les seules cases servies du mois, son total n\'étant pas écrit');
 
 	}
+	/**
+	 * Des avoirs qui annulent les ventes d'un mois ou d'une espèce laissent un total nul : la part n'a pas de poids, et les
+	 * autres gardent le leur.
+	 */
+	public function testNullTotalHasNoWeight(): void {
+
+		$this->seedSales([
+			[1, 1, 100.0],
+			[1, 2, 100.0],
+			[2, 2, 100.0],
+		]);
+
+		Sale::model()
+			->wherePlant(1)
+			->whereMonth(1)
+			->update(['amount' => 0.0]);
+
+		$seasonality = $this->invoke('getSaleSeasonality');
+
+		$this->assertEquals([2], array_keys($seasonality[1]), 'le mois dont le total est nul n\'a pas de poids');
+		$this->assertTrue($seasonality[2][2] > 0.0, 'une autre espèce garde le sien');
+
+		Sale::model()
+			->wherePlant(1)
+			->update(['amount' => 0.0]);
+
+		$this->assertEquals([2], array_keys($this->invoke('getSaleSeasonality')), 'l\'espèce dont le total est nul n\'a pas de poids');
+
+	}
+
 
 	/**
 	 * Sur la table de dev, chaque total écrit laisse un reste d'au moins le seuil de structures, et

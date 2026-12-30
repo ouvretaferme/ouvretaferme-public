@@ -590,5 +590,50 @@ class WebhookTest extends WebhookFixtureTest {
 
 	}
 
+	public function testDeleteKeepsResends(): void {
+
+		$eAccessToken = $this->createKey(self::REFERENCE);
+
+		$e = $this->createWebhook(Webhook::ACTIVE, ['token' => $eAccessToken['id']]);
+
+		$resend = function() use($e): WebhookDelivery {
+
+			$eWebhookDelivery = $this->createDelivery($e, WebhookDelivery::EVENT, ['status' => WebhookDelivery::FAILED, 'tries' => WebhookDeliveryLib::TRIES]);
+
+			$this->assertTrue(WebhookDeliveryLib::resend(WebhookDeliveryLib::getByIdAndReference($eWebhookDelivery['id'], self::REFERENCE)), 'un envoi d\'événement en échec se renvoie');
+
+			return $eWebhookDelivery;
+
+		};
+
+		$resend();
+		$eWebhookDelivery = $resend();
+
+		// Écriture directe : un renvoi daté de deux heures, que le produit ne pose qu'en laissant passer le temps
+		$eWebhookDeliveryOld = $this->createDelivery($e, WebhookDelivery::EVENT, ['status' => WebhookDelivery::FAILED, 'tries' => WebhookDeliveryLib::TRIES, 'resentAt' => date('Y-m-d H:i:s', \Clock::shift('-2 hours'))]);
+
+		$this->assertEquals(2, WebhookDeliveryLib::countChallengesByReference(self::REFERENCE), 'les deux renvois comptent au plafond horaire de la structure');
+
+		WebhookLib::delete($e);
+
+		$this->assertEquals(2, WebhookDeliveryLib::countChallengesByReference(self::REFERENCE), 'supprimer l\'abonnement ne retire pas ses renvois du plafond');
+		$this->assertFalse(WebhookDelivery::model()->whereId($eWebhookDeliveryOld['id'])->exists(), 'un renvoi de plus d\'une heure part avec l\'abonnement, le plafond ne le comptant plus');
+
+		$this->assertEquals(NULL, WebhookDeliveryLib::prepare(new \queue\Task(['reference' => self::REFERENCE, 'element' => $eWebhookDelivery['id']])), 'la file ne prépare aucun message pour un renvoi dont l\'abonnement est supprimé');
+
+		$eClosed = WebhookDelivery::model()
+			->select(['status', 'error', 'tries', 'sentAt', 'nextTryAt'])
+			->whereId($eWebhookDelivery['id'])
+			->get();
+
+		$this->assertEquals([WebhookDelivery::SKIPPED, WebhookDelivery::SUBSCRIPTION, 0, NULL, NULL], [$eClosed['status'], $eClosed['error'], $eClosed['tries'], $eClosed['sentAt'], $eClosed['nextTryAt']], 'elle le clôt sans l\'envoyer');
+		$this->assertEquals(2, WebhookDeliveryLib::countChallengesByReference(self::REFERENCE), 'clos, il compte encore au plafond');
+
+		WebhookLib::issue($this->build(['token' => $eAccessToken['id']]));
+
+		$this->assertEquals(3, WebhookDeliveryLib::countChallengesByReference(self::REFERENCE), 'recréer un abonnement ne remet pas ce compte à zéro');
+
+	}
+
 }
 ?>

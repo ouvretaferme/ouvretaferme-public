@@ -53,7 +53,7 @@ class CompanyUi {
 			['startDate*', 'endDate*', 'taxSystem*', 'plan*', 'accountingMode', 'accountingType', 'legalCategory*', 'gaecFormat', 'associates'],
 			['legalCategory*' => function($d) use($eStructure) {
 				$d->default = $eStructure['legalCategory'];
-				$d->after = \util\FormUi::info('<div class="color-warning">'.s("Attention, la forme juridique choisie est différente de <link>celle paramétrée pour votre structure</link>. Veuillez vous assurer que ces deux informations soient cohérentes.", ['link' => '<a href="/structure/structure:update?id='.$eStructure['id'].'">']).'</div>', 'hide');
+				$d->after = \util\FormUi::info('<div class="color-warning">'.s("Cette forme juridique diffère de <link>celle de votre structure</link>. Vérifiez laquelle est la bonne.", ['link' => '<a href="/structure/structure:update?id='.$eStructure['id'].'">']).'</div>', 'hide');
 				$d->attributes['onchange'] = 'FinancialYear.(this, '.$eStructure['legalCategory'].') && FinancialYear.changeLegalCategory(this)';
 			},]
 		);
@@ -100,13 +100,21 @@ class CompanyUi {
 
 	}
 
+	/**
+	 * Les pages de Paramètres, Comptabilité, que le menu rattache à son entrée (`structure\MenuUi::findCategory()`, qui
+	 * ne lit que `url` et `title`), que l'écran rend en cartes, et que « Chercher une page » propose quand `search` le
+	 * dit : la carte des journaux dépend de l'exercice vu, que la recherche ne lit pas, chaque lecture ouvrant la base de
+	 * la structure.
+	 *
+	 * @return array [nom => page], une page au format de `structure\StructureUi::getSettingsCards()`
+	 */
 	public static function getSettingsPages(\structure\Structure $eStructure): array {
 
 		return [
-			'thirdParty' => ['url' => \structure\StructureUi::urlConnected('/thirdParty/', $eStructure), 'title' => s("Les tiers")],
-			'account' => ['url' => \structure\StructureUi::urlConnected('/account/', $eStructure), 'title' => s("Le plan comptable")],
-			'journalCode' => ['url' => \structure\StructureUi::urlJournal($eStructure).'/journalCode', 'title' => s("Les journaux")],
-			'pattern' => ['url' => \structure\StructureUi::urlJournal($eStructure).'/trames', 'title' => s("Les trames")],
+			'thirdParty' => ['url' => \structure\StructureUi::urlConnected('/thirdParty/', $eStructure), 'title' => s("Les tiers"), 'icon' => 'person-rolodex', 'domain' => 'accounting', 'text' => s("Les clients et les fournisseurs, et le compte affecté à chacun")],
+			'account' => ['url' => \structure\StructureUi::urlConnected('/account/', $eStructure), 'title' => s("Le plan comptable"), 'icon' => 'list-columns-reverse', 'domain' => 'accounting', 'text' => s("Les numéros de compte utilisés dans les écritures, par exercice"), 'terms' => [s("PCG")]],
+			'journalCode' => ['url' => \structure\StructureUi::urlJournal($eStructure).'/journalCode', 'title' => s("Les journaux"), 'icon' => 'journal-bookmark', 'domain' => 'accounting', 'text' => s("Le classement des écritures par journal, par exemple achats, ventes et banque"), 'search' => FALSE],
+			'pattern' => ['url' => \structure\StructureUi::urlJournal($eStructure).'/trames', 'title' => s("Les trames"), 'icon' => 'file-earmark-ruled', 'domain' => 'accounting', 'text' => s("Les écritures pré-remplies que vous réutilisez d'un mois sur l'autre")],
 		];
 
 	}
@@ -123,13 +131,12 @@ class CompanyUi {
 					$h .= \main\DesignUi::getDeckEntry('/company/configuration:updateAncillaryActivity?id='.$eStructure['id'], 'briefcase', 'accounting', s("J'ai une activité annexe").\account\AncillaryUi::getBetaStamp(FALSE), $this->getAncillaryActivitySummary($eConfiguration), edit: TRUE);
 				}
 
-				$h .= \main\DesignUi::getDeckEntry($pages['thirdParty']['url'], 'person-rolodex', 'accounting', $pages['thirdParty']['title'], s("Les clients et les fournisseurs, et le compte affecté à chacun"));
-				$h .= \main\DesignUi::getDeckEntry($pages['account']['url'], 'list-columns-reverse', 'accounting', $pages['account']['title'], s("Les numéros de compte utilisés dans les écritures, par exercice"));
+				$h .= \structure\StructureUi::getSettingsCards([$pages['thirdParty'], $pages['account']]);
 				// Le livre des recettes range ses écritures par section, pas par journal
 				if($eStructure['eFinancialYear']->isCashReceipts() === FALSE) {
-					$h .= \main\DesignUi::getDeckEntry($pages['journalCode']['url'], 'journal-bookmark', 'accounting', $pages['journalCode']['title'], s("Les journaux qui classent les écritures comme achats, ventes, banque"));
+					$h .= \structure\StructureUi::getSettingsCards([$pages['journalCode']]);
 				}
-				$h .= \main\DesignUi::getDeckEntry($pages['pattern']['url'], 'file-earmark-ruled', 'accounting', $pages['pattern']['title'], s("Les écritures pré-remplies que vous réutilisez d'un mois sur l'autre"));
+				$h .= \structure\StructureUi::getSettingsCards([$pages['pattern']]);
 
 				if($eConfiguration->notEmpty() and $eStructure->canProof()) {
 					$h .= $this->getProofThresholdsEntry($eStructure);

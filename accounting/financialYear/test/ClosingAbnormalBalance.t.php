@@ -70,6 +70,23 @@ class ClosingAbnormalBalanceTest extends \account\AccountingTest {
 
 	}
 
+	/** Chaque solde porte le nom de son compte, lu dans la balance de l'exercice. */
+	public function testBalanceCarriesItsAccountName(): void {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$this->createEntry($eFinancialYear, self::SUPPLIER, $this->createThirdParty('Fournisseur nommé'), 90.0);
+
+		$checks = $this->getChecks($eFinancialYear, FinancialYear::ACCOUNTING, TRUE);
+		$descriptions = array_column($checks['abnormalBalance']['balances'], 'description', 'accountLabel');
+
+		$expected = \account\AccountLib::askByClass('401', $eFinancialYear)['description'];
+
+		$this->assertTrue($expected !== '', 'le plan nomme le 401');
+		$this->assertEquals($expected, $descriptions[self::SUPPLIER] ?? NULL, 'le solde du fournisseur porte le nom du 401');
+
+	}
+
 	/** Un solde sans tiers se juge sur son compte exact : l'écriture modifiable d'un tiers du même compte ne le rend pas modifiable. */
 	public function testAnEntryWithoutThirdPartyIsJudgedOnItsAccount(): void {
 
@@ -141,6 +158,40 @@ class ClosingAbnormalBalanceTest extends \account\AccountingTest {
 			$this->getState($checks['abnormalBalance']),
 			'l\'écriture validée et l\'à-nouveau modifiable : le point ne demande rien'
 		);
+
+	}
+
+	/** « Voir » mène à un écran que l'exercice ouvre : la balance des tiers n'existe qu'à l'engagement (`FinancialYear::acceptThirdPartyBalance()`). */
+	public function testTheLinkOpensAnExistingScreen(): void {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+		$eThirdParty = $this->createThirdParty('Lien');
+
+		$this->createEntry($eFinancialYear, self::SUPPLIER, $eThirdParty, 90.0);
+
+		foreach([
+			FinancialYear::ACCRUAL => ['/journal/comptes-de-tiers', FALSE],
+			FinancialYear::CASH => ['/journal/grand-livre', TRUE],
+		] as $accountingType => [$screen, $isBook]) {
+
+			$eFinancialYearType = clone $eFinancialYear;
+			$eFinancialYearType['accountingType'] = $accountingType;
+
+			$check = $this->getChecks($eFinancialYearType, FinancialYear::ACCOUNTING, TRUE)['abnormalBalance'];
+
+			// Le tableau est une méthode interne de l'écran de clôture, dont le reste ne dépend pas du cas
+			$html = new \ReflectionMethod(FinancialYearUi::class, 'closeCheckAbnormalBalance')->invoke(new FinancialYearUi(), $this->eStructure, $eFinancialYearType, $check);
+
+			$document = new \DOMDocument();
+			$document->loadHTML('<?xml encoding="utf-8"?>'.$html, LIBXML_NOERROR);
+
+			$href = new \DOMXPath($document)->evaluate('string(//tr[contains(., "'.$eThirdParty['name'].'")]//a/@href)');
+			parse_str((string)parse_url($href, PHP_URL_QUERY), $arguments);
+
+			$this->assertTrue(str_ends_with((string)parse_url($href, PHP_URL_PATH), $screen), $accountingType.' : l\'écran du lien ('.$href.')');
+			$this->assertEquals($isBook ? [self::SUPPLIER, (string)$eThirdParty['id']] : [NULL], $isBook ? [$arguments['accountLabel'] ?? NULL, $arguments['thirdParty'] ?? NULL] : [$arguments['accountLabel'] ?? NULL], $accountingType.' : le grand livre est borné au compte et au tiers');
+
+		}
 
 	}
 

@@ -70,7 +70,9 @@ new \selling\ConfigurationPage(fn($data) => \structure\StructureLib::connectById
 		$eConfiguration['structure'] = \structure\StructureLib::getById($eConfiguration['structure'])->validateVerified()->validate('acceptWalletSettings');
 
 	})
-	->doUpdateProperties('doUpdateWallet', ['walletPublic', 'walletShopNegative', 'walletShopPaymentStatus', 'walletOnline', 'walletOnlineMin', 'walletOnlineMax', 'walletOnlineDefault', 'walletHasAccounts', 'walletCustomerAccountNumber', 'walletGiftVoucherAccountNumber', 'walletShopAutoCreate'], fn() => throw new ReloadAction('selling', 'Configuration::updated'));
+	->doUpdateProperties('doUpdateWallet', ['walletPublic', 'walletShopNegative', 'walletShopPaymentStatus', 'walletOnline', 'walletOnlineMin', 'walletOnlineMax', 'walletOnlineDefault', 'walletHasAccounts', 'walletCustomerAccountNumber', 'walletGiftVoucherAccountNumber', 'walletShopAutoCreate'], fn() => throw new ReloadAction('selling', 'Configuration::updated'))
+	// Les seuls comptes, que l'import demande : une propriété de la liste que le formulaire n'envoie pas serait remise à zéro (`Element::build()`)
+	->doUpdateProperties('doUpdateWalletAccounts', ['walletHasAccounts', 'walletCustomerAccountNumber', 'walletGiftVoucherAccountNumber'], fn() => throw (\Route::getRequestedOrigin() === 'panel') ? new ReloadLayerAction('selling', 'Configuration::updated') : new ReloadAction('selling', 'Configuration::updated'));
 
 // Les trois pages des documents sont réunies dans updateDocuments, et une adresse gardée dans un favori y mène,
 // sur l'onglet de son document.

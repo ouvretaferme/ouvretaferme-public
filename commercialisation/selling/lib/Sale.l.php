@@ -33,9 +33,16 @@ class SaleLib extends SaleCrud {
 	 * La valeur de recherche des factures finales d'abonnement que leurs avoirs soldent
 	 * (`\pass\PaymentLib::applyFinalsSettled()`, `InvoiceLib::getByStructure()`), que Non payé et Payé partiellement ne
 	 * retiennent plus. La liste des ventes la propose à une structure qui tient des abonnements, et retient la
-	 * souscription dont la finale est soldée (`\pass\PaymentLib::applySubscriptionsSettled()`).
+	 * souscription soldée, facturée ou pas encore (`\pass\PaymentLib::applySubscriptionsSettled()`).
 	 */
 	const SEARCH_SETTLED = 'settled';
+
+	/**
+	 * Les colonnes de la vente que lit `Sale::acceptStatus*()` et que le verrou du lot relit
+	 * (`updatePreparationStatusCollection()`). Ces gardes lisent aussi la date de boutique, le client et les règlements
+	 * dans leurs propres tables, qu'un verrou sur la ligne de la vente ne fige pas.
+	 */
+	const STATUS_LOCKED_PROPERTIES = ['preparationStatus', 'closed', 'invoice', 'pass', 'marketSales', 'marketDevice', 'deliveredAt', 'statusAt'];
 
 	public static function getPropertiesCreate(?string $origin = NULL): \Closure {
 
@@ -128,7 +135,7 @@ class SaleLib extends SaleCrud {
 			}
 
 			if($e->acceptUpdateShopPoint()) {
-				$properties[] = 'shopPointPermissive';
+				$properties[] = ($origin === 'api') ? 'shopPoint' : 'shopPointPermissive';
 			}
 
 			if($e->acceptUpdateDeliveryAddress()) {
@@ -164,8 +171,6 @@ class SaleLib extends SaleCrud {
 		if(OTF_DEMO) {
 
 			$eSale['customer'] = new Customer([
-				'siret' => '00000000000000',
-				'vatNumber' => 'FR0000000000',
 				'invoiceStreet1' => '3 rue des pissenlits',
 				'invoiceStreet2' => '',
 				'invoiceCity' => 'Fleurville',
@@ -178,7 +183,7 @@ class SaleLib extends SaleCrud {
 		$eSale['structure'] = $eStructure;
 		$eSale['hasVat'] = $eStructure->hasVat();
 		$eSale['customer']['legalName'] = '[Nom du client]';
-		$eSale['customer']['invoiceStreet1'] = '[Addresse]';
+		$eSale['customer']['invoiceStreet1'] = '[Adresse]';
 		$eSale['customer']['invoiceStreet2'] = NULL;
 		$eSale['customer']['invoicePostcode'] = '[Code postal]';
 		$eSale['customer']['invoiceCity'] = '[Ville]';
@@ -190,6 +195,17 @@ class SaleLib extends SaleCrud {
 		$eSale['customer']['name'] = 'Julien Lepois';
 		$eSale['customer']['email'] = 'client@example.org';
 		$eSale['customer']['electronicAddress'] = NULL;
+
+		// La vente d'exemple est celle d'un client réel, et l'exemple se montre à toutes les structures : ses numéros sont
+		// inventés, et il n'a pas d'autre adresse que la sienne
+		$eSale['customer']['siret'] = ($type === Customer::PRO) ? '00000000000000' : NULL;
+		$eSale['customer']['vatNumber'] = ($type === Customer::PRO) ? 'FR0000000000' : NULL;
+		$eSale['customer']['deliveryStreet1'] = NULL;
+		$eSale['customer']['deliveryStreet2'] = NULL;
+		$eSale['customer']['deliveryPostcode'] = NULL;
+		$eSale['customer']['deliveryCity'] = NULL;
+		$eSale['customer']['deliveryCountry'] = new \user\Country();
+
 		$eSale['deliveryNoteDate'] = \Clock::date();
 		$eSale['deliveryNoteHeader'] = $eStructure->conf(Configuration::class)['deliveryNoteHeader'];
 		$eSale['deliveryNoteFooter'] = $eStructure->conf(Configuration::class)['deliveryNoteFooter'];
@@ -222,12 +238,14 @@ class SaleLib extends SaleCrud {
 		$eSale['invoice']['structureElectronicAddress'] = NULL;
 		$eSale['invoice']['deposits'] = [];
 		$eSale['invoice']['paymentStatus'] = NULL;
+		$eSale['invoice']['passSubscription'] = FALSE;
 		$eSale['invoice']['paymentAmount'] = NULL;
 		$eSale['invoice']['paymentDepositAmount'] = NULL;
 		$eSale['invoice']['paymentAmounts'] = \invoicing\UblBuilderLib::getPaymentAmounts($eSale['invoice']);
 		$eSale['invoice']['mentionArticle293'] = FALSE;
 		$eSale['invoice']['mentionArticle259'] = FALSE;
 		$eSale['invoice']['mentionArticle262'] = FALSE;
+		$eSale['invoice']['mentionArticle262Ter'] = FALSE;
 		$eSale['invoice']['mentionAutoliquidation'] = FALSE;
 		$eSale['invoice']['mentionCashChargeability'] = FALSE;
 		$eSale['invoice']['mentionDebitsOption'] = $eStructure->conf()['vatDebitsOption'];
@@ -236,6 +254,9 @@ class SaleLib extends SaleCrud {
 		$eSale['cItem'] = ItemLib::getBySale($eSale);
 		$eSale['cPayment'] = $cPayment;
 		$eSale['ccPdf'] = new \Collection();
+
+		PdfLib::fillVatNumber($eSale);
+		PdfLib::fillVatNumber($eSale['invoice']);
 
 		$position = 0;
 		foreach($eSale['cItem'] as $eItem) {
@@ -610,7 +631,9 @@ class SaleLib extends SaleCrud {
 			\pass\PaymentLib::getCreditNotesDeductedByStructure($eStructure) :
 			new \Collection();
 
-		Sale::model()->whereProfile('IN', [Sale::SALE, Sale::MARKET, Sale::PASS]);
+		// Une vente de caisse se lit d'habitude dans son marché : les ventes dont la TVA est à corriger la montrent, comme leur
+		// nombre la compte (`VatChangeLib::getToCorrect()`)
+		Sale::model()->whereProfile('IN', [Sale::SALE, Sale::MARKET, Sale::PASS], if: $search->get('vat') === NULL);
 
 		return self::getByStructure($eStructure, $position, $number, $search, $cSaleDeducted);
 
@@ -619,33 +642,43 @@ class SaleLib extends SaleCrud {
 	/**
 	 * L'état que la colonne Règlement d'une liste de ventes dit à la place de celui de la pièce (`paymentStatusShown`),
 	 * pour qu'il soit celui de la valeur de recherche qui retient la vente (`getByStructure()`), `NULL` quand la pièce
-	 * dit le sien. La pièce est la facture quand la vente est facturée, la vente sinon.
+	 * dit le sien. La pièce est la facture quand la vente est facturée, la vente sinon (`Sale::getPaymentDocument()`).
 	 * - Un avoir de livraisons d'abonnement que le trop-perçu ne rembourse pas est déduit de ce que doit la souscription
 	 *   (`\pass\PaymentLib::getCreditNotesDeducted()`) : Déduit (`Sale::DEDUCTED`), que la recherche retient sous
 	 *   Remboursé. Rien n'y est réglé ni rendu, l'état PAID d'un remboursement serait faux. Celui dont une part a déjà
-	 *   été rendue au client dit ce remboursement : Remboursé en partie, chiffré de ce qui est rendu (`refundedShown`).
+	 *   été rendue au client dit ce remboursement : Remboursé, chiffré de ce qui est rendu (`refundedShown`).
 	 * - Une vente annulée, non facturée, que ses règlements laissent créditrice : Trop-perçu, chiffré de ce que ses
-	 *   règlements gardent (`overpaidShown`), puisqu'une annulée ne doit plus rien.
+	 *   règlements gardent (`overpaidShown`), puisqu'une annulée ne doit plus rien. Celle d'un abonnement résilié sans
+	 *   avoir, qu'un règlement a atteinte ensuite, le dit aussi quand il l'a réglée en entier, comme la fiche.
 	 * - Un autre avoir qui attend son remboursement, sans règlement : À rembourser (`Sale::NOT_PAID`).
-	 * - La souscription d'un abonnement dont les avoirs soldent la finale (`\pass\PaymentLib::getFinalsSettled()`) :
-	 *   Soldée (`Sale::SETTLED`), avec le réglé, le déduit, les avoirs et le jour qui la solde (`settledShown`), posés
-	 *   aussi sur sa facture, dont la colonne Règlement d'une vente facturée dit l'état. La cliente le lit de même sur sa
-	 *   commande. La recherche des ventes la retient sous Soldée.
-	 * - La souscription dont les avoirs couvrent la finale au-delà de ce qu'elle doit : Trop-perçu, chiffré comme sur la
-	 *   fiche de l'abonnement (`overpaidShown`), posé aussi sur sa facture, que la recherche retient sous Trop-perçu.
-	 *   L'état de ses règlements dirait Payé, ou Non payé quand tout est réglé sur la vente.
+	 * - La souscription d'un abonnement que ses avoirs soldent (`\pass\PaymentLib::getCoverageBySales()`) : Soldée
+	 *   (`Sale::SETTLED`), avec le réglé, le déduit, les avoirs et le jour qui la solde (`settledShown`), posés aussi sur
+	 *   sa facture quand elle en a une, dont la colonne Règlement d'une vente facturée dit l'état. La cliente le lit de
+	 *   même sur sa commande.
+	 * - La souscription que ses avoirs couvrent au-delà de ce qu'elle doit : Trop-perçu, chiffré comme sur la fiche de
+	 *   l'abonnement (`overpaidShown`), posé aussi sur sa facture quand elle en a une. L'état de ses règlements dirait
+	 *   Payé, ou Non payé quand tout est réglé sur la vente.
+	 *
+	 * `finalCovered` dit de la facture d'une vente si elle est une finale que ses avoirs couvrent, comme dans la liste des
+	 * factures (`InvoiceLib::fillPaymentStatusShown()`), et `passCovered` la même chose de la souscription sans facture,
+	 * dont le menu et la zone de règlement n'encaissent plus rien (`Sale::acceptPaymentUncovered()`).
+	 *
+	 * `passCardAwaited` dit de la souscription sans facture qu'un débit de la carte n'a pas d'issue connue
+	 * (`Sale::acceptPaymentOutsideDebit()`) : il ferme le lien de paiement et le TPE, et ne change pas l'état.
+	 *
+	 * `refundLeftShown` dit de l'avoir d'un abonnement, et de sa facture quand il en a une, ce qui y reste à rendre au client,
+	 * 0 quand il est déduit ou déjà rendu, `NULL` pour toute autre vente : À rembourser le chiffre, et sans reste le panneau
+	 * de règlement ne s'ouvre plus que pour corriger (`\payment\Payment::acceptRefundPanel()`).
 	 */
 	public static function fillPaymentStatusShown(\Collection $cSale): void {
 
 		$awaiting = [NULL, Sale::NOT_PAID, Sale::PARTIAL_PAID, Sale::FAILED];
 
-		// Facturée, une vente se règle sur sa facture : un avoir regroupé dans une facture positive est à payer
-		$getDocument = fn(Sale $eSale) => $eSale['invoice']->notEmpty() ? $eSale['invoice'] : $eSale;
-
+		// Un avoir regroupé dans une facture positive est à payer
 		$cSaleCredit = $cSale->find(fn(Sale $eSale) => (
-			$getDocument($eSale)['priceIncludingVat'] < 0.0 and
+			$eSale->getPaymentDocument()['priceIncludingVat'] < 0.0 and
 			$eSale['preparationStatus'] !== Sale::CANCELED and
-			in_array($getDocument($eSale)['paymentStatus'], $awaiting, TRUE)
+			in_array($eSale->getPaymentDocument()['paymentStatus'], $awaiting, TRUE)
 		));
 
 		$cSaleCanceled = $cSale->find(fn(Sale $eSale) => (
@@ -653,17 +686,35 @@ class SaleLib extends SaleCrud {
 			$eSale['preparationStatus'] === Sale::CANCELED and
 			$eSale['priceIncludingVat'] !== NULL and
 			$eSale['priceIncludingVat'] >= 0.0 and
-			in_array($eSale['paymentStatus'], $awaiting, TRUE)
+			(in_array($eSale['paymentStatus'], $awaiting, TRUE) or $eSale->isPassSubscription())
 		));
 
-		$cSaleDeducted = \pass\PaymentLib::getCreditNotesDeducted($cSaleCredit->find(fn(Sale $eSale) => $eSale->hasPass()));
+		$cSaleCreditPass = $cSale->find(fn(Sale $eSale) => (
+			$eSale->isPassCreditNote() and
+			$eSale['preparationStatus'] !== Sale::CANCELED
+		));
+
+		// Un avoir rendu en entier n'a plus rien à rendre : ses parts ne se lisent pas
+		$cSaleCreditParts = \pass\PaymentLib::getCreditNotesWithParts($cSaleCreditPass->find(fn(Sale $eSale) => $eSale->getPaymentDocument()['paymentStatus'] !== Sale::PAID));
+
+		$credits = $cSaleCredit->getIds();
+		$refundLeft = $cSaleCreditParts->getColumn('refund', 'id') + array_fill_keys($cSaleCreditPass->getIds(), 0.0);
+
+		$cSaleDeducted = $cSaleCreditParts->find(fn(Sale $eSaleCredit) => (
+			in_array($eSaleCredit['id'], $credits, TRUE) and
+			\pass\PaymentLib::isDeducted($eSaleCredit)
+		));
 
 		// Une facture qui regroupe d'autres ventes attend aussi leur règlement
-		['settled' => $settled, 'overpaid' => $overpaid] = \pass\PaymentLib::getFinalsSettled($cSale->find(fn(Sale $eSale) => (
+		['covered' => $covered, 'settled' => $settled, 'overpaid' => $overpaid] = \pass\PaymentLib::getCoverageBySales($cSale->find(fn(Sale $eSale) => (
 			$eSale->isPassSubscription() and
-			$eSale['invoice']->notEmpty() and
-			count($eSale['invoice']['sales']) === 1
+			($eSale['invoice']->empty() or count($eSale['invoice']['sales']) === 1)
 		)));
+
+		$cardAwaited = \pass\PaymentLib::getSalesCardAwaited($cSale->find(fn(Sale $eSale) => (
+			$eSale->isPassSubscription() and
+			$eSale['invoice']->empty()
+		))->getIds());
 
 		$cPayment = $cSaleCanceled->empty() ? new \Collection() : \payment\Payment::model()
 			->select(['sale', 'amount' => new \Sql('SUM(amountIncludingVat)', 'float')])
@@ -672,25 +723,41 @@ class SaleLib extends SaleCrud {
 			->group('sale')
 			->getCollection(index: 'sale');
 
-		$credits = $cSaleCredit->getIds();
 		$canceled = $cSaleCanceled->getIds();
 
 		foreach($cSale as $eSale) {
 
+			$isInvoiced = $eSale['invoice']->notEmpty();
+			$isCovered = in_array($eSale['id'], $covered, TRUE);
+
 			$eSale['refundedShown'] = NULL;
+			$eSale['refundLeftShown'] = $refundLeft[$eSale['id']] ?? NULL;
 			$eSale['settledShown'] = NULL;
+			$eSale['passCovered'] = ($isCovered and $isInvoiced === FALSE);
+			$eSale['passCardAwaited'] = in_array($eSale['id'], $cardAwaited, TRUE);
+
+			if($isInvoiced) {
+				$eSale['invoice']['finalCovered'] = $isCovered;
+				$eSale['invoice']['refundLeftShown'] = $eSale['refundLeftShown'];
+			}
 
 			if(array_key_exists($eSale['id'], $settled)) {
 
 				$eSale['paymentStatusShown'] = Sale::SETTLED;
 				$eSale['settledShown'] = $settled[$eSale['id']];
-				$eSale['invoice']['settledShown'] = $settled[$eSale['id']];
+
+				if($isInvoiced) {
+					$eSale['invoice']['settledShown'] = $settled[$eSale['id']];
+				}
 
 			} else if(array_key_exists($eSale['id'], $overpaid)) {
 
 				$eSale['paymentStatusShown'] = Sale::OVERPAID;
-				$eSale['overpaidShown'] = $overpaid[$eSale['id']];
-				$eSale['invoice']['overpaidShown'] = $overpaid[$eSale['id']];
+				$eSale['overpaidShown'] = $overpaid[$eSale['id']]['overpaid'];
+
+				if($isInvoiced) {
+					$eSale['invoice']['overpaidShown'] = $overpaid[$eSale['id']]['overpaid'];
+				}
 
 			} else if($cSaleDeducted->offsetExists($eSale['id'])) {
 
@@ -702,7 +769,7 @@ class SaleLib extends SaleCrud {
 					$eSale['refundedShown'] = $refunded;
 
 					// La colonne Règlement d'une vente facturée dit l'état de sa facture, qui porte alors le chiffre
-					if($eSale['invoice']->notEmpty()) {
+					if($isInvoiced) {
 						$eSale['invoice']['refundedShown'] = $refunded;
 					}
 
@@ -719,7 +786,7 @@ class SaleLib extends SaleCrud {
 				$eSale['overpaidShown'] = round($cPayment[$eSale['id']]['amount'], 2);
 			} else if(
 				in_array($eSale['id'], $credits, TRUE) and
-				in_array($getDocument($eSale)['paymentStatus'], [NULL, Sale::NOT_PAID], TRUE)
+				in_array($eSale->getPaymentDocument()['paymentStatus'], [NULL, Sale::NOT_PAID], TRUE)
 			) {
 				$eSale['paymentStatusShown'] = Sale::NOT_PAID;
 			} else {
@@ -784,6 +851,189 @@ class SaleLib extends SaleCrud {
 	}
 
 	/**
+	 * Ne retient que les ventes dont le règlement est dans l'état demandé, comme la recherche de l'écran des ventes et comme
+	 * le filtre de l'API (`Sale_0_1betaApi::getList()`) : l'état lu est celui de la facture quand la vente en a une. Se pose
+	 * sur la requête de tête, sur la vente `m1`.
+	 *
+	 * @param \structure\Structure $eStructure Celle des ventes cherchées, que l'appelant pose sur la requête : elle dit si les abonnements y sont ouverts
+	 * @param \Collection $cSaleDeducted Voir `getByStructure()`
+	 * @param bool $withRefunded L'écran cherche un avoir remboursé sous Remboursé. L'API n'a que `paid`, sous lequel elle le rend.
+	 */
+	public static function applyPaymentStatus(SaleModel $mSale, \structure\Structure $eStructure, string $paymentStatus, \Collection $cSaleDeducted = new \Collection(), bool $withRefunded = FALSE): void {
+
+		// Un document négatif rend de l'argent au client, il n'en attend aucun : Payé et À payer ne retiennent que
+		// des ventes, Remboursé et À rembourser que des avoirs, et un avoir remboursé en partie n'est pas à payer
+		$applyPaymentStatus = function() use($paymentStatus, $withRefunded) {
+
+			if(in_array($paymentStatus, [SaleLib::SEARCH_TO_PAY, SaleLib::SEARCH_TO_REFUND], TRUE)) {
+				$this->or(
+					fn() => $this->wherePaymentStatus(NULL),
+					fn() => $this->wherePaymentStatus('IN', [Sale::NOT_PAID, Sale::PARTIAL_PAID, Sale::FAILED])
+				);
+			} else if(in_array($paymentStatus, [Sale::PAID, SaleLib::SEARCH_REFUNDED], TRUE)) {
+				$this->wherePaymentStatus(Sale::PAID);
+			} else if($paymentStatus === Sale::NOT_PAID) {
+				$this->or(
+					fn() => $this->wherePaymentStatus(NULL),
+					fn() => $this->wherePaymentStatus(Sale::NOT_PAID)
+				);
+			} else {
+				$this->wherePaymentStatus($paymentStatus);
+			}
+
+			if(
+				$paymentStatus === SaleLib::SEARCH_TO_PAY or
+				($paymentStatus === Sale::PAID and $withRefunded === FALSE)
+			) {
+				$this->or(
+					fn() => $this->wherePriceIncludingVat(NULL),
+					fn() => $this->wherePriceIncludingVat('>=', 0.0)
+				);
+			} else if(in_array($paymentStatus, [SaleLib::SEARCH_REFUNDED, SaleLib::SEARCH_TO_REFUND], TRUE)) {
+				$this->wherePriceIncludingVat('<', 0.0);
+			}
+
+		};
+
+		// Facturée, une vente se règle sur sa facture (PaymentTransactionLib::associateFinalInvoice()) et garde l'état qu'elle avait avant.
+		$wheres = [
+			fn() => $applyPaymentStatus->call($this->whereInvoice(NULL)),
+			function() use($applyPaymentStatus) {
+
+				$mInvoice = new InvoiceModel()->whereId(new \Sql('m1.invoice'));
+				$applyPaymentStatus->call($mInvoice);
+
+				$this->where($mInvoice->existsSql());
+
+			}
+		];
+
+		// Une structure sans la fonctionnalité Abonnements ne cherche une souscription que par sa facture (décidé le
+		// 2026-12-26)
+		$hasPass = \pass\PassSetting::isActive($eStructure);
+
+		// Sans facture, la souscription porte ses règlements, et dit elle-même qu'elle ne sera pas payée
+		$applySubscriptionPayment = function() {
+			$this
+				->whereInvoice(NULL)
+				->or(
+					fn() => $this->wherePaymentStatus(NULL),
+					fn() => $this->wherePaymentStatus('!=', Sale::NEVER_PAID)
+				)
+				->wherePriceIncludingVat('>', 0.0);
+		};
+
+		if($paymentStatus === SaleLib::SEARCH_REFUNDED and $cSaleDeducted->notEmpty()) {
+			$wheres[] = fn() => $this->where('m1.id', 'IN', $cSaleDeducted);
+		}
+
+		// Une vente annulée n'attend plus rien du client. Celle que ses règlements laissent créditrice, un acompte
+		// encaissé puis rendu en partie, a perçu ce qu'elle ne doit plus : un trop-perçu. Une annulée ne se facture
+		// pas, et celle qui est réglée en entier garde en base son état Payé, sous lequel elle se cherche, sauf la vente
+		// d'un abonnement résilié, que la liste dit à trop-perçu dans tous les cas (`fillPaymentStatusShown()`).
+		// La souscription d'un abonnement que ses avoirs couvrent au-delà de ce qu'elle doit est aussi à trop-perçu, quel
+		// que soit l'état de ses règlements, sauf quand elle ne sera pas payée.
+		if($paymentStatus === Sale::OVERPAID) {
+
+			$whereCanceled = [
+				fn() => $this->wherePaymentStatus(NULL),
+				fn() => $this->wherePaymentStatus('IN', [Sale::NOT_PAID, Sale::PARTIAL_PAID, Sale::FAILED])
+			];
+
+			if($hasPass) {
+
+				$whereCanceled[] = fn() => $this->wherePass('!=', NULL);
+
+				$wheres[] = function() use($eStructure, $applySubscriptionPayment) {
+					$applySubscriptionPayment->call($this);
+					\pass\PaymentLib::applySubscriptionsOverpaid($this, $eStructure);
+				};
+
+			}
+
+			$wheres[] = function() use($whereCanceled) {
+
+				$mPayment = new \payment\PaymentModel()
+					->select(['amount' => new \Sql('SUM(amountIncludingVat)', 'float')])
+					->whereSale(new \Sql('m1.id'))
+					->whereStatus(\payment\Payment::PAID);
+
+				$this
+					->whereInvoice(NULL)
+					->wherePreparationStatus(Sale::CANCELED)
+					->wherePriceIncludingVat('>=', 0.0)
+					->or(...$whereCanceled)
+					->where($mPayment->getSql().' > 0');
+
+			};
+
+			$wheres[] = function() use($eStructure) {
+
+				$mInvoice = new InvoiceModel()
+					->whereId(new \Sql('m1.invoice'))
+					->or(
+						fn() => $this->wherePaymentStatus(NULL),
+						fn() => $this->wherePaymentStatus('!=', Invoice::NEVER_PAID)
+					)
+					->wherePriceIncludingVat('>', 0.0);
+
+				// La vente sans abonnement s'écarte d'abord (`applySubscriptionsOverpaid()`), avant de lire sa facture
+				\pass\PaymentLib::applySubscriptionsOverpaid($this, $eStructure);
+				$this->where($mInvoice->existsSql());
+
+			};
+
+		}
+
+		// Soldée n'est l'état d'aucune pièce en base : la valeur ne retient que la souscription dont la finale est soldée,
+		// celle-ci attendant encore un règlement en base, comme la recherche des factures (`InvoiceLib::getByStructure()`), et
+		// celle que ses avoirs soldent avant sa facture, même payée en base
+		if($paymentStatus === SaleLib::SEARCH_SETTLED) {
+
+			$wheres = [
+				function() use($eStructure) {
+
+					$mInvoice = new InvoiceModel()
+						->whereId(new \Sql('m1.invoice'))
+						->or(
+							fn() => $this->wherePaymentStatus(NULL),
+							fn() => $this->wherePaymentStatus('IN', [Invoice::NOT_PAID, Invoice::PARTIAL_PAID, Invoice::FAILED])
+						)
+						->wherePriceIncludingVat('>', 0.0);
+
+					// La vente sans abonnement s'écarte d'abord (`applySubscriptionsSettled()`), avant de lire sa facture
+					\pass\PaymentLib::applySubscriptionsSettled($this, $eStructure);
+					$this->where($mInvoice->existsSql());
+
+				}
+			];
+
+			if($hasPass) {
+				$wheres[] = function() use($eStructure, $applySubscriptionPayment) {
+					$applySubscriptionPayment->call($this);
+					\pass\PaymentLib::applySubscriptionsSettled($this, $eStructure);
+				};
+			}
+
+		}
+
+		// La souscription que ses avoirs couvrent se dit Soldée ou Trop-perçu, jamais l'état de ses règlements : aucune
+		// valeur qui attend un règlement ne la retient, et Payé laisse celle à trop-perçu à Trop-perçu.
+		if(in_array($paymentStatus, [SaleLib::SEARCH_TO_PAY, Sale::NOT_PAID, Sale::PARTIAL_PAID, Sale::FAILED], TRUE)) {
+			\pass\PaymentLib::applySubscriptionsNotCovered($mSale, $eStructure);
+		} else if($paymentStatus === Sale::PAID) {
+			\pass\PaymentLib::applySubscriptionsNotOverpaid($mSale, $eStructure);
+		}
+
+		$mSale
+			->or(...$wheres)
+			// Un abonnement attend son règlement sur sa souscription, jamais sur la vente de chaque livraison
+			->whereProfile('!=', Sale::PASS, if: ($hasPass and in_array($paymentStatus, [SaleLib::SEARCH_TO_PAY, Sale::NOT_PAID], TRUE)))
+			->wherePreparationStatus('NOT IN', [Sale::CANCELED, Sale::EXPIRED], if: in_array($paymentStatus, [SaleLib::SEARCH_TO_PAY, SaleLib::SEARCH_TO_REFUND], TRUE))
+			->where('m1.id', 'NOT IN', $cSaleDeducted, if: ($paymentStatus === SaleLib::SEARCH_TO_REFUND and $cSaleDeducted->notEmpty()));
+	}
+
+	/**
 	 * @param \Collection $cSaleDeducted Les avoirs de livraisons d'abonnement que le trop-perçu ne rembourse pas
 	 * (`\pass\PaymentLib::getCreditNotesDeducted()`) : déduits de ce que doit la souscription, ils ne rendent rien au
 	 * client. Remboursé les retient, À rembourser les écarte.
@@ -794,9 +1044,24 @@ class SaleLib extends SaleCrud {
 			self::applyLateDelivery(Sale::model());
 		}
 
+		if($search->get('vat')) {
+			VatChangeLib::applyToCorrect(Sale::model(), $eStructure, $search->get('vat'));
+		}
+
 		if($search->get('customerName')) {
 			$cCustomer = CustomerLib::getFromQuery($search->get('customerName'), $eStructure);
 			Sale::model()->where('m1.customer', 'IN', $cCustomer);
+		}
+
+		if($search->get('group')) {
+
+			$mCustomer = new CustomerModel()
+				->select('id')
+				->whereStructure($eStructure)
+				->where('JSON_CONTAINS('.Customer::model()->field('groups').', \''.(int)$search->get('group').'\')');
+
+			Sale::model()->where('m1.customer', 'IN', $mCustomer->getSql());
+
 		}
 
 		if($search->get('invoicing')) {
@@ -807,13 +1072,17 @@ class SaleLib extends SaleCrud {
 				->wherePreparationStatus(Sale::DELIVERED);
 		}
 
-		$search->validateSort(['id', 'firstName', 'lastName', 'deliveredAt', 'items', 'priceExcludingVat', 'preparationStatus'], 'preparationStatus-');
+		$search->validateSort(['id', 'name', 'firstName', 'lastName', 'deliveredAt', 'items', 'priceExcludingVat', 'preparationStatus'], 'preparationStatus-');
 
 		$sort = 'FIELD(preparationStatus, "'.Sale::SELLING.'", "'.Sale::DRAFT.'", "'.Sale::CONFIRMED.'", "'.Sale::PREPARED.'", "'.Sale::DELIVERED.'", "'.Sale::EXPIRED.'", "'.Sale::CANCELED.'")';
 
 		$joins = 1;
 
-		if(str_starts_with($search->getSort(), 'firstName') or str_starts_with($search->getSort(), 'lastName')) {
+		if(
+			str_starts_with($search->getSort(), 'name') or
+			str_starts_with($search->getSort(), 'firstName') or
+			str_starts_with($search->getSort(), 'lastName')
+		) {
 			$joins++;
 			Sale::model()->join(Customer::model(), 'm1.customer = m'.($joins).'.id');
 		}
@@ -877,139 +1146,7 @@ class SaleLib extends SaleCrud {
 		}
 
 		if($search->get('paymentStatus')) {
-
-			$paymentStatus = $search->get('paymentStatus');
-
-			// Un document négatif rend de l'argent au client, il n'en attend aucun : Payé et À payer ne retiennent que
-			// des ventes, Remboursé et À rembourser que des avoirs, et un avoir remboursé en partie n'est pas à payer
-			$applyPaymentStatus = function() use($paymentStatus) {
-
-				if(in_array($paymentStatus, [SaleLib::SEARCH_TO_PAY, SaleLib::SEARCH_TO_REFUND], TRUE)) {
-					$this->or(
-						fn() => $this->wherePaymentStatus(NULL),
-						fn() => $this->wherePaymentStatus('IN', [Sale::NOT_PAID, Sale::PARTIAL_PAID, Sale::FAILED])
-					);
-				} else if(in_array($paymentStatus, [Sale::PAID, SaleLib::SEARCH_REFUNDED], TRUE)) {
-					$this->wherePaymentStatus(Sale::PAID);
-				} else if($paymentStatus === Sale::NOT_PAID) {
-					$this->or(
-						fn() => $this->wherePaymentStatus(NULL),
-						fn() => $this->wherePaymentStatus(Sale::NOT_PAID)
-					);
-				} else {
-					$this->wherePaymentStatus($paymentStatus);
-				}
-
-				if(in_array($paymentStatus, [Sale::PAID, SaleLib::SEARCH_TO_PAY], TRUE)) {
-					$this->or(
-						fn() => $this->wherePriceIncludingVat(NULL),
-						fn() => $this->wherePriceIncludingVat('>=', 0.0)
-					);
-				} else if(in_array($paymentStatus, [SaleLib::SEARCH_REFUNDED, SaleLib::SEARCH_TO_REFUND], TRUE)) {
-					$this->wherePriceIncludingVat('<', 0.0);
-				}
-
-			};
-
-			// Facturée, une vente se règle sur sa facture (PaymentTransactionLib::associateFinalInvoice()) et garde l'état qu'elle avait avant.
-			$wheres = [
-				fn() => $applyPaymentStatus->call($this->whereInvoice(NULL)),
-				function() use($applyPaymentStatus) {
-
-					$mInvoice = new InvoiceModel()->whereId(new \Sql('m1.invoice'));
-					$applyPaymentStatus->call($mInvoice);
-
-					$this->where($mInvoice->existsSql());
-
-				}
-			];
-
-			if($paymentStatus === SaleLib::SEARCH_REFUNDED and $cSaleDeducted->notEmpty()) {
-				$wheres[] = fn() => $this->where('m1.id', 'IN', $cSaleDeducted);
-			}
-
-			// Une vente annulée n'attend plus rien du client. Celle que ses règlements laissent créditrice, un acompte
-			// encaissé puis rendu en partie, a perçu ce qu'elle ne doit plus : un trop-perçu. Une annulée ne se facture
-			// pas, et celle qui est réglée en entier garde son état Payé.
-			// La souscription d'un abonnement dont les avoirs couvrent la finale au-delà de ce qu'elle doit est aussi à
-			// trop-perçu, quel que soit l'état des règlements de sa finale, sauf quand celle-ci ne sera pas payée.
-			if($paymentStatus === Sale::OVERPAID) {
-
-				$wheres[] = function() {
-
-					$mPayment = new \payment\PaymentModel()
-						->select(['amount' => new \Sql('SUM(amountIncludingVat)', 'float')])
-						->whereSale(new \Sql('m1.id'))
-						->whereStatus(\payment\Payment::PAID);
-
-					$this
-						->whereInvoice(NULL)
-						->wherePreparationStatus(Sale::CANCELED)
-						->wherePriceIncludingVat('>=', 0.0)
-						->or(
-							fn() => $this->wherePaymentStatus(NULL),
-							fn() => $this->wherePaymentStatus('IN', [Sale::NOT_PAID, Sale::PARTIAL_PAID, Sale::FAILED])
-						)
-						->where($mPayment->getSql().' > 0');
-
-				};
-
-				$wheres[] = function() {
-
-					$mInvoice = new InvoiceModel()
-						->whereId(new \Sql('m1.invoice'))
-						->or(
-							fn() => $this->wherePaymentStatus(NULL),
-							fn() => $this->wherePaymentStatus('!=', Invoice::NEVER_PAID)
-						)
-						->wherePriceIncludingVat('>', 0.0);
-
-					// La vente sans abonnement s'écarte d'abord (`applySubscriptionsOverpaid()`), avant de lire sa facture
-					\pass\PaymentLib::applySubscriptionsOverpaid($this);
-					$this->where($mInvoice->existsSql());
-
-				};
-
-			}
-
-			// Soldée n'est l'état d'aucune pièce en base : la valeur ne retient que la souscription dont la finale est soldée,
-			// celle-ci attendant encore un règlement en base, comme la recherche des factures (`InvoiceLib::getByStructure()`)
-			if($paymentStatus === SaleLib::SEARCH_SETTLED) {
-
-				$wheres = [
-					function() {
-
-						$mInvoice = new InvoiceModel()
-							->whereId(new \Sql('m1.invoice'))
-							->or(
-								fn() => $this->wherePaymentStatus(NULL),
-								fn() => $this->wherePaymentStatus('IN', [Invoice::NOT_PAID, Invoice::PARTIAL_PAID, Invoice::FAILED])
-							)
-							->wherePriceIncludingVat('>', 0.0);
-
-						// La vente sans abonnement s'écarte d'abord (`applySubscriptionsSettled()`), avant de lire sa facture
-						\pass\PaymentLib::applySubscriptionsSettled($this);
-						$this->where($mInvoice->existsSql());
-
-					}
-				];
-
-			}
-
-			// La souscription dont les avoirs couvrent la finale se dit Soldée ou Trop-perçu, jamais l'état des règlements
-			// de sa finale : aucune valeur qui attend un règlement ne la retient, et Payé laisse celle à trop-perçu à
-			// Trop-perçu.
-			if(in_array($paymentStatus, [SaleLib::SEARCH_TO_PAY, Sale::NOT_PAID, Sale::PARTIAL_PAID, Sale::FAILED], TRUE)) {
-				\pass\PaymentLib::applySubscriptionsNotCovered(Sale::model());
-			} else if($paymentStatus === Sale::PAID) {
-				\pass\PaymentLib::applySubscriptionsNotOverpaid(Sale::model());
-			}
-
-			Sale::model()
-				->or(...$wheres)
-				->wherePreparationStatus('!=', Sale::CANCELED, if: in_array($paymentStatus, [SaleLib::SEARCH_TO_PAY, SaleLib::SEARCH_TO_REFUND], TRUE))
-				->where('m1.id', 'NOT IN', $cSaleDeducted, if: ($paymentStatus === SaleLib::SEARCH_TO_REFUND and $cSaleDeducted->notEmpty()));
-
+			self::applyPaymentStatus(Sale::model(), $eStructure, $search->get('paymentStatus'), $cSaleDeducted);
 		}
 
 		return Sale::model()
@@ -1036,6 +1173,10 @@ class SaleLib extends SaleCrud {
 			->wherePreparationStatus('IN', [Sale::CONFIRMED, Sale::PREPARED], if: ($search->get('coming') !== NULL and $search->isFiltered('preparationStatus') === FALSE))
 			->wherePreparationStatus($search->get('preparationStatus'), if: $search->get('preparationStatus'))
 			->sort($search->buildSort([
+				'name' => fn($direction) => match($direction) {
+					SORT_ASC => new \Sql('name, m1.id'),
+					SORT_DESC => new \Sql('name DESC, m1.id DESC')
+				},
 				'firstName' => fn($direction) => match($direction) {
 					SORT_ASC => new \Sql('IF(firstName IS NULL, name, firstName), lastName, m1.id'),
 					SORT_DESC => new \Sql('IF(firstName IS NULL, name, firstName) DESC, lastName DESC, m1.id DESC')
@@ -1064,58 +1205,6 @@ class SaleLib extends SaleCrud {
 				}
 			]))
 			->getCollection($position, $number);
-
-	}
-
-	/**
-	 * Ce qu'une vente écrite ou annulée par le champ de saisie change à la première page de la liste des ventes,
-	 * d'après cette page relue après coup avec une vente de plus (`$cSaleRead`, 101 au plus) : la ligne qui entre
-	 * (`eSale`), à placer après `previous` ou avant `next`, et celle qui part (`removed`, et `eSaleRemoved` quand
-	 * elle est encore en base). Une écriture pousse hors de la page la 101e vente ; une annulation y fait remonter
-	 * la 100e. `NULL` quand la page ne change pas : la vente écrite n'y est pas ou y est déjà affichée, la vente
-	 * annulée n'y était pas affichée (`$shown`).
-	 */
-	public static function getEntryChange(\Collection $cSaleRead, string $action, int $saleId, bool $shown): ?array {
-
-		$ids = array_slice(array_values($cSaleRead->getIds()), 0, 100);
-
-		return match($action) {
-			// Une vente déjà affichée a été lue avant l'écriture qui la signale : la liste l'a déjà.
-			'write' => $shown ? NULL : self::getEntryWritten($cSaleRead, $ids, $saleId),
-			'cancel' => $shown ? self::getEntryCancelled($cSaleRead, $ids, $saleId) : NULL,
-		};
-
-	}
-
-	private static function getEntryWritten(\Collection $cSaleRead, array $ids, int $saleId): ?array {
-
-		$position = array_search($saleId, $ids, TRUE);
-
-		if($position === FALSE) {
-			return NULL;
-		}
-
-		return [
-			'eSale' => $cSaleRead->findById($saleId),
-			'previous' => ($position > 0) ? $ids[$position - 1] : NULL,
-			'next' => ($position < count($ids) - 1) ? $ids[$position + 1] : NULL,
-			'removed' => ($cSaleRead->count() > 100) ? $cSaleRead->last()['id'] : NULL,
-			'eSaleRemoved' => ($cSaleRead->count() > 100) ? $cSaleRead->last() : new Sale(),
-		];
-
-	}
-
-	private static function getEntryCancelled(\Collection $cSaleRead, array $ids, int $saleId): array {
-
-		$full = (count($ids) === 100);
-
-		return [
-			'eSale' => $full ? $cSaleRead->findById($ids[99]) : new Sale(),
-			'previous' => $full ? $ids[98] : NULL,
-			'next' => NULL,
-			'removed' => $saleId,
-			'eSaleRemoved' => new Sale(),
-		];
 
 	}
 
@@ -1313,6 +1402,7 @@ class SaleLib extends SaleCrud {
 
 		return Sale::model()
 			->select(Sale::getSelection())
+			->select(['pass' => ['offer' => ['name']]])
 			->whereInvoice($eInvoice)
 			->sort(['deliveredAt' => SORT_ASC])
 			->getCollection();
@@ -1320,9 +1410,10 @@ class SaleLib extends SaleCrud {
 	}
 
 	/**
-	 * Les ventes qu'une facture peut reprendre. Une souscription d'abonnement ne se facture que par `\pass\PassLib`,
-	 * à son règlement (`$pass`, origine `pass` du `build()` de la facture) : aucune autre voie ne la reprend.
-	 * Une vente déjà en comptabilité en fait partie, à facturer seule (`Invoice::sales.accounted`).
+	 * Les ventes qu'une facture peut reprendre. Celle d'un abonnement (`$pass`) n'en fait partie qu'à la création d'une
+	 * facture depuis la vente ou par l'API, seule dans sa facture (`Invoice::sales.passGrouped`) : ni la facturation du
+	 * mois, ni le choix des ventes d'un client ne la proposent. Une vente déjà en comptabilité en fait partie, à facturer
+	 * seule (`Invoice::sales.accounted`).
 	 */
 	public static function getAcceptedForInvoice(Customer $eCustomer, array $ids, bool $pass = FALSE): \Collection {
 
@@ -1338,7 +1429,6 @@ class SaleLib extends SaleCrud {
 			->whereProfile(Sale::SALE)
 			->wherePass(NULL, if: $pass === FALSE)
 			->whereImported(FALSE)
-			// Le trop-perçu choisi sur la vente serait écrit sur sa facture, qui ne le connaît pas (`Sale::acceptGenerateCommonInvoice()`)
 			// Le trop-perçu choisi sur la vente serait écrit sur sa facture, qui ne le connaît pas (`Sale::acceptGenerateCommonInvoice()`)
 			->whereOverpaidAllocation(NULL)
 			// Livrée, ou payée en entier avant sa livraison (`Sale::acceptGenerateInvoice()`)
@@ -1432,6 +1522,8 @@ class SaleLib extends SaleCrud {
 
 		}
 
+		PdfLib::fillVatNumber($eInvoice);
+
 	}
 
 	public static function existsWithoutInvoice(array $ids): bool {
@@ -1479,6 +1571,7 @@ class SaleLib extends SaleCrud {
 			->option('count')
 			->whereInvoice(NULL)
 			->whereProfile(Sale::SALE)
+			->wherePass(NULL)
 			->whereImported(FALSE)
 			->whereOverpaidAllocation(NULL)
 			->whereItems('>', 0)
@@ -1502,13 +1595,13 @@ class SaleLib extends SaleCrud {
 
 		$ePaymentMethod = \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::TRANSFER);
 
-		return Sale::model()
-			->join(\payment\Payment::model(), 'm1.id = m2.sale')
+		$mSale = Sale::model();
+
+		self::filterInvoiceable($mSale, $eStructure);
+
+		return $mSale
+			->where(self::getPaidByMethodSql($ePaymentMethod))
 			->option('index-force', ['structure', 'deliveredAt'])
-			->where('m2.method', $ePaymentMethod)
-			->where('m1.structure', $eStructure)
-			->whereProfile(Sale::SALE)
-			->wherePreparationStatus(Sale::DELIVERED)
 			->whereDeliveredAt('LIKE', $month.'%')
 			->where('m1.invoice', NULL)
 			->or(
@@ -1540,14 +1633,20 @@ class SaleLib extends SaleCrud {
 
 		if($type === \payment\MethodLib::TRANSFER) {
 			$eMethodTransfer = \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::TRANSFER);
-			$mSale
-				->join(\payment\Payment::model(), 'm1.id = m3.sale')
-				->where('m3.method = '.$eMethodTransfer['id']);
+			$mSale->where(self::getPaidByMethodSql($eMethodTransfer));
 		}
 
-		return $mSale
-			->getCollection()
+		return self::getInvoiceable($mSale)
 			->sort(['m1.customer' => ['name']]);
+
+	}
+
+	// En EXISTS et non en jointure : une vente répartie sur deux virements se compterait deux fois, son montant avec elle
+	private static function getPaidByMethodSql(\payment\Method $eMethod): string {
+
+		$mPayment = \payment\Payment::model();
+
+		return 'EXISTS (SELECT 1 FROM '.$mPayment->getDatabase().'.'.$mPayment->getTable().' p WHERE p.sale = m1.id AND p.method = '.$mPayment->format($eMethod).')';
 
 	}
 
@@ -1564,15 +1663,35 @@ class SaleLib extends SaleCrud {
 
 		self::applyInvoiceable($mSale, $eStructure, ['month' => $month]);
 
-		return $mSale
+		$mSale
 			->where('m1.id', 'IN', $sales)
-			->group(['m1.customer', 'taxes', 'hasVat', 'profile', $month])
-			->getCollection()
+			->group(['m1.customer', 'taxes', 'hasVat', 'profile', $month]);
+
+		return self::getInvoiceable($mSale)
 			->sort(['month' => SORT_ASC, 'm1.customer' => ['name']]);
 
 	}
 
+	private static function getInvoiceable(SaleModel $mSale): \Collection {
+
+		$cSale = $mSale->getCollection();
+
+		foreach($cSale as $eSale) {
+
+			$sales = json_decode($eSale['list'], TRUE);
+			sort($sales);
+
+			$eSale['list'] = implode(',', $sales);
+
+		}
+
+		return $cSale;
+
+	}
+
 	private static function applyInvoiceable(SaleModel $mSale, \structure\Structure $eStructure, array $properties): void {
+
+		self::filterInvoiceable($mSale, $eStructure);
 
 		$mSale
 			->select([
@@ -1581,17 +1700,31 @@ class SaleLib extends SaleCrud {
 				'priceExcludingVat' => new \Sql('SUM(priceExcludingVat)', 'float'),
 				'priceIncludingVat' => new \Sql('SUM(priceIncludingVat)', 'float'),
 				'number' => new \Sql('COUNT(*)'),
-				'list' => new \Sql('GROUP_CONCAT(m1.id ORDER BY m1.id SEPARATOR ",")')
-			] + $properties)
+				// JSON_ARRAYAGG et non GROUP_CONCAT, que `group_concat_max_len` coupe sans erreur à 1 024 octets, soit
+				// moins de 150 ventes : le dernier identifiant, coupé lui aussi, fait refuser la facture
+				'list' => new \Sql('JSON_ARRAYAGG(m1.id)')
+			] + $properties);
+
+	}
+
+	/**
+	 * Les ventes livrées et non réglées qu'une facture accepte (`getAcceptedForInvoice()`) : une seule qu'elle refuserait
+	 * ferait refuser toutes celles du même client.
+	 */
+	private static function filterInvoiceable(SaleModel $mSale, \structure\Structure $eStructure): void {
+
+		$mSale
 			->join(Customer::model(), 'm1.customer = m2.id')
 			->where('m2.destination IS NULL OR m2.destination = '.Customer::model()->format(Customer::INDIVIDUAL))
 			->where('m1.structure = '.$eStructure['id'])
 			->where('m1.invoice',NULL)
 			->where('m1.accountingHash', NULL)
 			->whereProfile(Sale::SALE)
-			// Une souscription d'abonnement ne se facture que par `\pass\PassLib` (`getAcceptedForInvoice()`)
+			// Une vente d'abonnement se facture seule, jamais avec celles du mois (`getAcceptedForInvoice()`)
 			->where('m1.pass', NULL)
 			->whereImported(FALSE)
+			->whereItems('>', 0)
+			->whereOverpaidAllocation(NULL)
 			->wherePreparationStatus(Sale::DELIVERED)
 			->or(
 				fn() => $this->wherePaymentStatus(Sale::NOT_PAID),
@@ -1952,7 +2085,10 @@ class SaleLib extends SaleCrud {
 				$eMethod->empty() and
 				$e['shop']->empty()
 			) {
-				$eMethod = \payment\MethodLib::getDefaultForCustomer($e['customer']);
+				// La vente d'un abonnement et l'avoir d'une de ses livraisons naissent avec leur offre (`\pass\PassLib`)
+				$eMethod = $e->offsetExists('eOffer') ?
+					\pass\PaymentLib::getDefaultMethod($e['eOffer'], $e['customer']) :
+					\payment\MethodLib::getDefaultForCustomer($e['customer']);
 			}
 
 			if($eMethod->notEmpty()) {
@@ -1968,7 +2104,27 @@ class SaleLib extends SaleCrud {
 
 		}
 
+		self::emitMarketChanged($e);
+
 		Sale::model()->commit();
+
+	}
+
+	/**
+	 * Une vente de caisse qui naît, disparait ou change d'état change la liste de son marché, et le marché qui se clôt
+	 * ou se rouvre change ce que tous ses écrans montrent : ce que lit `MarketLib::getSalesSignature()`, et
+	 * `Sale::isMarketSelling()` pour le marché.
+	 */
+	private static function emitMarketChanged(Sale $e): void {
+
+		$e->expects(['structure', 'profile']);
+
+		if($e->isMarket()) {
+			\api\LiveLib::emit($e['structure']['id'], ApiObserverLib::LIVE_MARKET_SALES, 'market', $e['id']);
+		} else if($e->isMarketSale()) {
+			$e->expects(['marketParent']);
+			\api\LiveLib::emit($e['structure']['id'], ApiObserverLib::LIVE_MARKET_SALES, 'market', $e['marketParent']['id']);
+		}
 
 	}
 
@@ -1977,6 +2133,10 @@ class SaleLib extends SaleCrud {
 		$e->expects([
 			'customer',
 		]);
+
+		// L'autoliquidation et l'exportation ne sont enregistrées que par un redevable (`Sale::isVatLiable()`) : la copie d'une
+		// vente ne garde pas ce régime quand la structure est sortie de la TVA
+		$e['vatApplication'] = Sale::NORMAL;
 
 		if($e->isShared()) {
 			$e['hasVat'] = FALSE;
@@ -2198,6 +2358,10 @@ class SaleLib extends SaleCrud {
 
 		$eSaleNew = self::getClone($eSale);
 
+		// Comme une vente neuve, la copie suit la TVA du jour : la structure ou le client ont pu en changer depuis la vente
+		// d'origine. Un avoir garde au contraire celle de la vente qu'il corrige.
+		self::fillVat($eSaleNew);
+
 		if($eSale->isSale() or $eSale->isMarket()) {
 			$properties = ['deliveredAt', 'preparationStatus', 'source', 'catalogs', 'productsList'];
 		} else if($eSale->isMarketSale()) {
@@ -2212,7 +2376,26 @@ class SaleLib extends SaleCrud {
 			throw new \UnsupportedException();
 		}
 
-		$eSaleNew->build($properties, $input, new \PropertyList('create'));
+		$fw = new \FailWatch();
+		$l = new \PropertyList('create');
+
+		$eSaleNew->build($properties, $input, $l);
+
+		if(
+			$fw->ok() and
+			$eSaleNew['source'] === 'sale-direct'
+		) {
+			ItemLib::duplicateUnits($eSale, $eSaleNew['cItemCreate']);
+		}
+
+		// Une commande sur une boutique partagée totalise les ventes de ses producteurs. La copie livrée le même jour y remplace la
+		// vente annulée ou rendue par un avoir ; livrée un autre jour, elle n'est plus ce que le client a commandé
+		if(
+			$l->isBuilt('deliveredAt') and
+			$eSaleNew['deliveredAt'] !== $eSale['deliveredAt']
+		) {
+			$eSaleNew['sharedParent'] = new Sale();
+		}
 
 		return $eSaleNew;
 
@@ -2225,7 +2408,12 @@ class SaleLib extends SaleCrud {
 
 		$eSale->expects(['cItemCreate']);
 
-		self::create($eSale);
+		Sale::model()->beginTransaction();
+
+			self::create($eSale);
+			self::enterSharedParent($eSale);
+
+		Sale::model()->commit();
 
 	}
 
@@ -2266,14 +2454,16 @@ class SaleLib extends SaleCrud {
 			// L'avoir reçoit la remise de la vente sur les seuls articles qu'il rend (`getCreditNoteDiscountPercent()`) : reprise
 			// telle quelle, elle porterait aussi sur un article vendu en échange, qui ne prend que la remise posée sur l'avoir
 			$eSaleNew['discountPercent'] = 0;
-			$eSaleNew['discountValue'] = 0.0;
-			$eSaleNew['discountRound'] = 0.0;
 
 			$properties = ['deliveredAt', 'productsList'];
 
 		} else {
 			throw new \UnsupportedException();
 		}
+
+		// La remise en euros de la vente revient à l'avoir au prorata de ce qu'il rend (`getCreditNoteDiscountPercent()`)
+		$eSaleNew['discountValue'] = 0.0;
+		$eSaleNew['discountRound'] = 0.0;
 
 		// La livraison ne se reprend que si la case est cochée : avant `build()`, dont `creditNoteEmpty` la lit
 		if(
@@ -2415,8 +2605,7 @@ class SaleLib extends SaleCrud {
 
 			if(
 				$eSale->isSale() and
-				$ePaymentStripe->notEmpty() and
-				$ePaymentStripe['source'] === \payment\Payment::SALE
+				$ePaymentStripe->notEmpty()
 			) {
 				\payment\OnlineRefundLib::createRefunded($eSale, $ePaymentStripe);
 			}
@@ -2431,11 +2620,15 @@ class SaleLib extends SaleCrud {
 
 	/**
 	 * Les articles de chaque vente de la facture (`cSale`), et ce qui ferme chacune à un avoir (`creditNoteRefusal`,
-	 * `getCreditNoteRefusalByInvoice()`), que le geste « Créer un avoir » de la facture lit.
+	 * `getCreditNoteRefusalByInvoice()`), que le geste « Créer un avoir » de la facture lit, avec ce qui reste à rendre
+	 * d'une facture d'acompte (`depositToCredit`) et, sur la facture d'un abonnement, les avoirs de ses livraisons créés
+	 * avant elle, tant que leur facture d'avoir manque (`cSaleCreditToInvoice`).
 	 */
 	public static function fillItemsForInvoice(Invoice $eInvoice): void {
 
 		$eInvoice->expects(['cSale']);
+
+		InvoiceLib::fillDepositToCredit($eInvoice);
 
 		$ccItem = ItemLib::getBySales($eInvoice['cSale'], index: ['sale', NULL]);
 
@@ -2443,6 +2636,13 @@ class SaleLib extends SaleCrud {
 			$eSale['cItem'] = $ccItem->offsetExists($eSale['id']) ? $ccItem[$eSale['id']] : new \Collection();
 			$eSale['creditNoteRefusal'] = self::getCreditNoteRefusalByInvoice($eInvoice, $eSale);
 		}
+
+		$eInvoice['cSaleCreditToInvoice'] = $eInvoice->isPassFinal() ?
+			self::getCreditNotes($eInvoice['cSale'])->find(fn(Sale $eSaleCredit) => (
+				$eSaleCredit['invoice']->empty() and
+				$eSaleCredit['preparationStatus'] !== Sale::CANCELED
+			)) :
+			new \Collection();
 
 	}
 
@@ -2729,17 +2929,11 @@ class SaleLib extends SaleCrud {
 	 */
 	private static function getOriginForUpdate(Sale $eSaleOrigin, \payment\Payment $ePaymentStripe = new \payment\Payment()): Sale {
 
-		Sale::model()
-			->select('id')
-			->whereId($eSaleOrigin['id'])
-			->getForUpdate();
+		Sale::model()->lockForUpdate($eSaleOrigin);
 
 		if($ePaymentStripe->notEmpty()) {
 
-			\payment\Payment::model()
-				->select('id')
-				->whereId($ePaymentStripe)
-				->getForUpdate();
+			\payment\Payment::model()->lockForUpdate($ePaymentStripe);
 
 		}
 
@@ -2750,10 +2944,7 @@ class SaleLib extends SaleCrud {
 	/** Verrouille la vente d'origine et dit si elle a déjà un avoir non annulé. */
 	private static function hasCreditNoteForUpdate(Sale $eSaleOrigin): bool {
 
-		Sale::model()
-			->select('id')
-			->whereId($eSaleOrigin['id'])
-			->getForUpdate();
+		Sale::model()->lockForUpdate($eSaleOrigin);
 
 		return self::hasCreditNote($eSaleOrigin);
 
@@ -2840,10 +3031,7 @@ class SaleLib extends SaleCrud {
 			$eSale['duplicateOf']->notEmpty()
 		) {
 
-			Sale::model()
-				->select('id')
-				->whereId($eSale['duplicateOf'])
-				->getForUpdate();
+			Sale::model()->lockForUpdate($eSale['duplicateOf']);
 
 		}
 
@@ -3058,11 +3246,18 @@ class SaleLib extends SaleCrud {
 			'secured', 'securedAt',
 			'statusAt', 'statusBy',
 			'items', 'imported',
-			'paymentAmount', 'paymentStatus', 'paymentCondition',
+			'paymentAmount', 'paymentStatus', 'paymentCondition', 'paidAt',
+			// Le choix porte sur ce que les règlements de la vente ont reçu en trop, et la copie n'en a reçu aucun
+			'overpaidAllocation', 'overpaidAllocationAmount',
+			// L'empreinte désigne les écritures de la vente d'origine, et la mise à l'écart est un geste sur elle seule :
+			// héritées, la copie et l'avoir ne seraient jamais proposés à l'import
+			'accountingHash', 'accountingIgnoredAt',
 			'priceInitial', 'priceExcludingVat', 'priceIncludingVat', 'vat', 'vatByRate',
 			'invoice', 'pass', 'orderFormValidUntil', 'orderFormPaymentCondition',
+			// Le bon de la copie et celui de l'avoir prennent la date de leur propre livraison
+			'deliveryNoteDate',
 			// On ne conserve pas les informations de boutique
-			'shop', 'shopDate', 'shopShared', 'shopUpdated', 'shopPoint', 'shopComment',
+			'shop', 'shopDate', 'shopShared', 'shopUpdated', 'shopPoint', 'shopComment', 'sharedCustomer',
 			// Un numéro de suite ne désigne qu'une vente de son appareil : la copie n'a été envoyée par aucun
 			'marketDevice', 'marketSequence', 'marketChainHash', 'marketSeal', 'marketSoldAt',
 		];
@@ -3147,6 +3342,22 @@ class SaleLib extends SaleCrud {
 
 		Sale::model()->beginTransaction();
 
+			// La garde de la page se rejuge sur la vente relue sous verrou, dans un élément à part : `build()` vient de
+			// poser la boutique demandée sur l'élément, et une autre association validée depuis la lecture l'écraserait
+			$eSaleLocked = Sale::model()
+				->select(['profile', 'preparationStatus', 'shop'])
+				->whereId($e)
+				->getForUpdate();
+
+			if(
+				$eSaleLocked->empty() or
+				$eSaleLocked->acceptAssociateShop() === FALSE
+			) {
+				Sale::model()->commit();
+				Sale::fail('shop.locked');
+				return;
+			}
+
 			self::update($e, ['shop', 'shopDate', 'shopShared']);
 
 			// Une vente déjà confirmée qui rejoint une boutique y est une commande reçue
@@ -3183,8 +3394,13 @@ class SaleLib extends SaleCrud {
 
 	}
 
-	/** `$eUser` change l'état de la vente à la place du compte connecté, quand il n'est pas vide. */
-	public static function update(Sale $e, array $properties, \user\User $eUser = new \user\User()): void {
+	/**
+	 * `$eUser` change l'état de la vente à la place du compte connecté, quand il n'est pas vide.
+	 *
+	 * `$keepLinks` laisse les liens de paiement à l'appelant quand un règlement change l'état : le lien qui vient d'être
+	 * payé est encore actif, et ceux qui demandent trop sont retirés après le règlement (`LinkLib::deleteOverpaidByElement()`).
+	 */
+	public static function update(Sale $e, array $properties, \user\User $eUser = new \user\User(), bool $keepLinks = FALSE): void {
 
 		$e->expects(['secured', 'closed']);
 
@@ -3193,7 +3409,7 @@ class SaleLib extends SaleCrud {
 		if(in_array('preparationStatus', $properties)) {
 
 			$eSaleOld = Sale::model()
-				->select('id', 'preparationStatus', 'sharedParent', 'structure', 'shop', 'profile')
+				->select('id', 'preparationStatus', 'sharedParent', 'structure', 'shop', 'profile', 'marketParent')
 				->whereId($e)
 				->get();
 
@@ -3245,14 +3461,28 @@ class SaleLib extends SaleCrud {
 			array_delete($properties, 'shopPointPermissive');
 			$e['shopPoint'] = $e['shopPointPermissive'];
 
+		}
+
+		// Seul le point que le producteur choisit, à l'écran ou par l'API, porte celui qu'il remplace : l'adresse le suit
+		if(
+			in_array('shopPoint', $properties) and
+			$e->offsetExists('oldShopPoint')
+		) {
+
 			if($e['shopPoint']->notEmpty()) {
 
 				switch($e['shopPoint']['type']) {
 
 					case \shop\Point::HOME :
 
+						// Seule une adresse envoyée avec le mode remplace celle du compte : celle que la vente portait déjà peut être
+						// périmée, ou celle d'un autre client
 						if(
 							($e['oldShopPoint']->empty() or $e['oldShopPoint']['type'] !== \shop\Point::HOME) and
+							(
+								array_intersect(['deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity'], $properties) === [] or
+								$e->hasDeliveryAddress() === FALSE
+							) and
 							$e['customer']['user']->notEmpty()
 						) {
 
@@ -3319,17 +3549,12 @@ class SaleLib extends SaleCrud {
 		}
 
 		// L'état de paiement d'avant, que la vente d'une place de formation compare au nouveau
-		// (`DateEnrollmentSaleLib::synchronize()`) : lu avant l'écriture, il ne se relit plus après. L'abonnement de
-		// la vente est lu avec lui, pour ne chercher la facture d'une souscription que sur une souscription.
+		// (`DateEnrollmentSaleLib::synchronize()`) : lu avant l'écriture, il ne se relit plus après.
 		if(in_array('paymentStatus', $properties)) {
-
-			$eSalePayment = Sale::model()
-				->select(['paymentStatus', 'pass', 'duplicateOf'])
+			$paymentStatusOld = Sale::model()
+				->select('paymentStatus')
 				->whereId($e)
-				->get();
-
-			$paymentStatusOld = $eSalePayment['paymentStatus'] ?? NULL;
-
+				->get()['paymentStatus'] ?? NULL;
 		}
 
 		// La remise en euros saisie est celle du vendeur, sans l'arrondi qu'elle portait : un arrondi automatique se
@@ -3378,14 +3603,6 @@ class SaleLib extends SaleCrud {
 
 		if(in_array('paymentStatus', $properties)) {
 			\payment\DateEnrollmentSaleLib::synchronize($e, $paymentStatusOld);
-
-			if(
-				$eSalePayment->notEmpty() and
-				$eSalePayment->isPassSubscription()
-			) {
-				\pass\PassLib::invoiceOnPayment($e);
-			}
-
 		}
 
 		if(in_array('shipping', $properties)) {
@@ -3404,6 +3621,9 @@ class SaleLib extends SaleCrud {
 			// Avant l'historique du passage : la boutique y lit le dernier fait de la commande, reçue ou annulée.
 			// Sur la vente relue en base, jamais sur celle de l'appelant, qui ne porte pas toujours sa structure
 			\shop\SaleLib::emitByStatus($eSaleOld, $e['preparationStatus']);
+
+			// Avant l'historique aussi : il dit si la fermeture de la commande avait rendu ses articles au disponible
+			\shop\SaleLib::takeAvailableBack($eSaleOld, $e['preparationStatus']);
 
 			HistoryLib::createByElement($e, 'sale-'.$e['preparationStatus'], eUser: $eUser);
 
@@ -3488,9 +3708,15 @@ class SaleLib extends SaleCrud {
 					break;
 
 				default :
-					\payment\LinkLib::deleteByElement($e);
+					if($keepLinks === FALSE) {
+						\payment\LinkLib::deleteByElement($e);
+					}
 					break;
 
+			}
+
+			if(in_array($e['oldPreparationStatus'], \shop\SaleLib::getValidStatuses()) === FALSE) {
+				self::enterSharedParent($e);
 			}
 
 			if($e->isMarketSale()) {
@@ -3521,6 +3747,10 @@ class SaleLib extends SaleCrud {
 			(in_array('discountPercent', $properties) or in_array('discountValue', $properties))
 		) {
 			\payment\PaymentMarketLib::fillMethod($e);
+		}
+
+		if($updatePreparationStatus) {
+			self::emitMarketChanged($eSaleOld);
 		}
 
 		Sale::model()->commit();
@@ -3560,7 +3790,12 @@ class SaleLib extends SaleCrud {
 				fn() => $this
 					->whereStatus(\payment\Payment::PAID)
 					->whereExternalId('!=', NULL)
-					->whereOnlineCheckoutId('!=', NULL),
+					->whereOnlineCheckoutId('!=', NULL)
+					->whereMethod('IN', \payment\Method::model()
+						->select('id')
+						->whereStructure('IN', $cSaleMarket->getColumnCollection('structure'))
+						->whereFqn(\payment\MethodLib::SUMUP_CARD)
+						->getSql()),
 				fn() => $this
 					->whereStatus(\payment\Payment::PAID)
 					->whereExternalId('!=', NULL)
@@ -3696,8 +3931,13 @@ class SaleLib extends SaleCrud {
 	/**
 	 * Rend FALSE quand une vente du lot refuse son nouvel état, le refus levé et aucune vente écrite : l'appelant
 	 * s'arrête avant d'écrire ou d'annoncer ce qui suit.
+	 *
+	 * Avec `$cSaleSkipped`, l'appelant a jugé le lot sur `Sale::acceptStatus*()` avant la transaction : chaque vente y
+	 * est rejugée sous le verrou du lot, et celle qui a changé depuis, annulée ou supprimée sur un autre appareil, garde
+	 * son état et rejoint `$cSaleSkipped`. Les autres passent. Le refus ne vient que si aucune ne passe. Une vente que
+	 * l'autre appareil a déjà mise dans l'état demandé n'est ni réécrite ni comptée comme écartée.
 	 */
-	public static function updatePreparationStatusCollection(\Collection $c, string $newStatus): bool {
+	public static function updatePreparationStatusCollection(\Collection $c, string $newStatus, ?\Collection $cSaleSkipped = NULL): bool {
 
 		if($newStatus === Sale::DELIVERED) {
 			$c->first()['structure']->validateLegalInfo();
@@ -3729,13 +3969,32 @@ class SaleLib extends SaleCrud {
 		// Tout le lot se verrouille avant la première écriture : chaque vente signée tient la chaîne de signatures de la
 		// structure jusqu'à la fin de la transaction, et une vente du lot prise après elle croiserait l'écriture de cette
 		// vente seule, qui tient la vente puis attend la chaîne. Le numéro se lit sous le même verrou : un refus nomme la
-		// vente, et aucun appelant n'a à le charger pour elle
+		// vente, et aucun appelant n'a à le charger pour elle. L'état aussi, pour l'appelant qui le fait rejuger
 		$cSaleLocked = Sale::model()
-			->select('id', 'document')
+			->select(['id', 'document', ...self::STATUS_LOCKED_PROPERTIES])
 			->whereId('IN', $c)
 			->sort(['id' => SORT_ASC])
 			->option('for-update')
 			->getCollection(index: 'id');
+
+		if($cSaleSkipped !== NULL) {
+
+			$c = self::filterAcceptedLocked($c, $cSaleLocked, $newStatus, $cSaleSkipped);
+
+			if($c->empty()) {
+
+				Sale::model()->commit();
+
+				if($cSaleSkipped->empty()) {
+					return TRUE;
+				}
+
+				Sale::fail('statusChangedCollection', [$cSaleSkipped->count()]);
+				return FALSE;
+
+			}
+
+		}
 
 		if(in_array($newStatus, [Sale::CANCELED, Sale::DRAFT])) {
 
@@ -3822,6 +4081,50 @@ class SaleLib extends SaleCrud {
 	}
 
 	/**
+	 * Rend les ventes du lot qui acceptent encore leur nouvel état, jugées sur ce que le verrou du lot a relu, et range
+	 * les autres dans `$cSaleSkipped`, sauf celles qui sont déjà dans cet état.
+	 */
+	private static function filterAcceptedLocked(\Collection $c, \Collection $cSaleLocked, string $newStatus, \Collection $cSaleSkipped): \Collection {
+
+		$cSaleAccepted = new \Collection();
+
+		foreach($c as $eSale) {
+
+			if($cSaleLocked->offsetExists($eSale['id']) === FALSE) {
+				$cSaleSkipped[$eSale['id']] = $eSale;
+				continue;
+			}
+
+			foreach(self::STATUS_LOCKED_PROPERTIES as $property) {
+				$eSale[$property] = $cSaleLocked[$eSale['id']][$property];
+			}
+
+			if($eSale['preparationStatus'] === $newStatus) {
+				continue;
+			}
+
+			$accepted = match($newStatus) {
+				Sale::DRAFT => $eSale->acceptStatusDraft(),
+				Sale::CONFIRMED => $eSale->acceptStatusConfirmed(),
+				Sale::PREPARED => $eSale->acceptStatusPrepared(),
+				Sale::DELIVERED => $eSale->acceptStatusDelivered(),
+				Sale::SELLING => $eSale->acceptStatusSelling(),
+				Sale::CANCELED => $eSale->acceptStatusCanceled(),
+			};
+
+			if($accepted) {
+				$cSaleAccepted[$eSale['id']] = $eSale;
+			} else {
+				$cSaleSkipped[$eSale['id']] = $eSale;
+			}
+
+		}
+
+		return $cSaleAccepted;
+
+	}
+
+	/**
 	 * Pose sur cette vente le lien vers le groupe d'écritures qui vient de l'importer.
 	 *
 	 * Le retour en arrière ne passe pas par ici : c'est OperationLib::replaceAccountingHash() qui
@@ -3887,6 +4190,55 @@ class SaleLib extends SaleCrud {
 	}
 
 	/**
+	 * Changer le client d'une vente depuis son écran ou l'API : la garde de la page (`Sale::acceptUpdateCustomer()`) se rejuge
+	 * sur la vente relue sous verrou, qu'une facture, une clôture ou un règlement en cagnotte ont pu changer depuis la
+	 * lecture de la page. La vente resterait sinon au nouveau client, et sa facture ou sa cagnotte à l'ancien. La fusion
+	 * de deux clients n'y passe pas : elle déplace toutes les ventes de la fiche absorbée, facturées comprises.
+	 */
+	/** `$failLocked` nomme le refus d'une vente changée entre-temps, dont le message dit le geste de son lecteur. */
+	public static function updateCustomerLocked(Sale $e, Customer $eCustomer, string $failLocked = 'customer.locked'): void {
+
+		Sale::model()->beginTransaction();
+
+			$eSaleLocked = Sale::model()
+				->select(Sale::getSelection())
+				->whereId($e)
+				->getForUpdate();
+
+			if(
+				$eSaleLocked->empty() or
+				$eSaleLocked->acceptUpdateCustomer() === FALSE
+			) {
+				Sale::model()->commit();
+				Sale::fail($failLocked);
+				return;
+			}
+
+			// L'adresse d'une commande sans livraison à domicile ne suit pas le nouveau client : elle y resterait depuis l'ancien,
+			// parfois sans être affichée, et serait reprise par une prochaine livraison à domicile.
+			// Le client se compare à celui de la vente relue : l'appelant a déjà posé le nouveau sur `$e`
+			if(
+				$eSaleLocked['shop']->notEmpty() and
+				($eSaleLocked['shopPoint']->empty() or $eSaleLocked['shopPoint']['type'] === \shop\Point::PLACE) and
+				$eSaleLocked['customer']->is($eCustomer) === FALSE
+			) {
+
+				$properties = [];
+				$e->emptyDeliveryAddress($properties);
+
+				Sale::model()
+					->select($properties)
+					->update($e);
+
+			}
+
+			self::updateCustomer($e, $eCustomer);
+
+		Sale::model()->commit();
+
+	}
+
+	/**
 	 * Changer le client d'une vente. Sur une vente scellée par un appareil, l'ancien client se trace : le client
 	 * scellé d'une telle vente est celui que nomme la plus ancienne ligne `sale-customer-dropped` ou
 	 * `sale-customer-changed` de son historique, par l'id qui suit `Customer #` ou par `Customer none` pour aucun,
@@ -3946,9 +4298,7 @@ class SaleLib extends SaleCrud {
 
 		}
 
-		Pdf::model()
-			->whereSale($e)
-			->delete();
+		PdfLib::deleteBySale($e);
 
 		Item::model()
 			->whereSale($e)
@@ -4031,7 +4381,11 @@ class SaleLib extends SaleCrud {
 					->whereSale($e)
 					->delete();
 
+				PdfLib::deleteBySale($e);
+
 				HistoryLib::deleteBySaleLinked($e);
+
+				\payment\DateEnrollmentSaleLib::deleteBySale($e);
 
 				\amap\SubscriptionPaymentLib::recalculateBySubscriptions($cSubscription);
 
@@ -4077,6 +4431,8 @@ class SaleLib extends SaleCrud {
 				}
 
 				\payment\PaymentTransactionLib::deleteAll($e, recalculate: FALSE);
+
+				self::emitMarketChanged($e);
 
 			}
 
@@ -4237,10 +4593,26 @@ class SaleLib extends SaleCrud {
 	/**
 	 * `$fillMethod` reporte l'écart sur le règlement de la caisse en ligne. Une vente envoyée entière s'en passe :
 	 * ses règlements sont ceux que l'appareil a scellés, et ils doivent solder le total arrondi tel quel.
+	 *
+	 * `$checkOpen` rejuge la vente sous son verrou : la page juge `isOpen()` avant la transaction, et une vente payée,
+	 * livrée ou clôturée entre-temps recevrait encore l'arrondi. Le refus est un fail. Une vente reçue d'un appareil
+	 * s'en passe : elle s'arrondit dans la transaction qui l'écrit, quel que soit l'état que l'appareil lui donne.
 	 */
-	public static function round(Sale $eSale, bool $fillMethod = TRUE): void {
+	public static function round(Sale $eSale, bool $fillMethod = TRUE, bool $checkOpen = FALSE): void {
 
 		Sale::model()->beginTransaction();
+
+			// Rien n'est encore écrit : `commit()` ferme la transaction, là où `rollBack()` déferait aussi celle d'un appelant
+			if(
+				$checkOpen and (
+					Sale::model()->reloadForUpdate($eSale, ['profile', 'closed', 'invoice', 'preparationStatus']) === FALSE or
+					$eSale->isOpen() === FALSE
+				)
+			) {
+				Sale::fail('market.status');
+				Sale::model()->commit();
+				return;
+			}
 
 			self::recalculateRounded($eSale);
 
@@ -4351,23 +4723,40 @@ class SaleLib extends SaleCrud {
 
 	/**
 	 * Le total que `round()` écrirait, posé sur la vente sans rien écrire : le bouton qui le propose annonce ce total, qui
-	 * finit un centime sous les dix centimes visés quand le total arrondi de chaque taux de TVA les saute.
+	 * finit un centime sous les dix centimes visés quand le total arrondi de chaque taux de TVA les saute. Comme à
+	 * l'écriture (`recalculateRounded()`), l'arrondi d'avant se retire d'abord.
 	 */
 	public static function applyRound(Sale $eSale): void {
 
-		$eSale->expects(['priceIncludingVat', 'discountValue']);
+		$eSale->expects(['priceIncludingVat', 'discountValue', 'discountRound']);
 
-		$target = floor($eSale['priceIncludingVat'] * 10) / 10;
+		$eSale['priceRounded'] = $eSale['priceIncludingVat'];
 
-		if($eSale['priceIncludingVat'] <= $target) {
-			$eSale['priceRounded'] = $eSale['priceIncludingVat'];
+		if(
+			$eSale['discountRound'] <= 0.0 and
+			$eSale['priceIncludingVat'] <= floor($eSale['priceIncludingVat'] * 10) / 10
+		) {
 			return;
 		}
 
 		$cItem = self::getItemsForRound($eSale);
 
+		if($cItem->empty()) {
+			return;
+		}
+
 		$eSaleRound = clone $eSale;
-		$eSaleRound['discountValue'] = self::getRoundDiscountValue($eSale, $cItem);
+
+		if($eSale['discountRound'] > 0.0) {
+
+			$eSaleRound['discountValue'] = max(0.0, $eSale->getDiscountValueSeller());
+
+			self::applyDiscount($eSaleRound, $cItem, TRUE);
+			self::fillTotals($eSaleRound, $cItem);
+
+		}
+
+		$eSaleRound['discountValue'] = self::getRoundDiscountValue($eSaleRound, $cItem);
 
 		self::applyDiscount($eSaleRound, $cItem, TRUE);
 		self::fillTotals($eSaleRound, $cItem);
@@ -4558,6 +4947,17 @@ class SaleLib extends SaleCrud {
 			return;
 		}
 
+		// `recalculatePayment()` tient la vente jusqu'à ce que son montant réglé soit réécrit
+		Sale::model()->beginTransaction();
+
+			self::recalculateItems($e, $forceCalculateDiscount);
+
+		Sale::model()->commit();
+
+	}
+
+	private static function recalculateItems(Sale $e, bool $forceCalculateDiscount): void {
+
 		$cItem = self::getCompositionItems($e);
 
 		if($e->isComposition()) {
@@ -4620,9 +5020,9 @@ class SaleLib extends SaleCrud {
 			}
 
 			if($eItem['nature'] === Item::GOOD) {
-				$e['nature'] = ($e['nature'] === Sale::SERVICE) ? Sale::MIXED : Sale::GOOD;
+				$e['nature'] = in_array($e['nature'], [NULL, Sale::GOOD]) ? Sale::GOOD : Sale::MIXED;
 			} else if($eItem['nature'] === Item::SERVICE) {
-				$e['nature'] = ($e['nature'] === Sale::GOOD) ? Sale::MIXED : Sale::SERVICE;
+				$e['nature'] = in_array($e['nature'], [NULL, Sale::SERVICE]) ? Sale::SERVICE : Sale::MIXED;
 			}
 
 			// On applique la remise commerciale, dont celle qu'un avoir reprend de sa vente (`getCreditNoteDiscountPercent()`)
@@ -4727,16 +5127,22 @@ class SaleLib extends SaleCrud {
 	}
 
 	/**
-	 * Les lignes d'un avoir de caisse qui rendent un article de sa vente et reçoivent sa remise (`Item::isInDiscountBase()`),
-	 * au montant négatif : une ligne au montant positif vend un article en échange. Une copie par « Dupliquer » porte
-	 * aussi `duplicateOf`, et rien ne la distingue d'un avoir : ses lignes négatives sont tenues pour rendues.
+	 * Les lignes d'un avoir qui rendent un article de sa vente et reçoivent sa remise (`Item::isInDiscountBase()`), au
+	 * montant négatif : une ligne au montant positif vend un article en échange. Une copie par « Dupliquer » porte
+	 * aussi `duplicateOf`, et rien ne la distingue d'un avoir : en caisse, ses lignes négatives sont tenues pour rendues.
+	 * Hors de la caisse, la copie garde la remise en euros de sa vente : seule une vente qui rend plus qu'elle ne vend,
+	 * où cette remise ne porte plus (`getDiscountValueMax()`), est tenue pour un avoir.
 	 */
 	private static function getItemsReturned(Sale $e, \Collection $cItem): \Collection {
 
 		if(
-			$e->isMarketSale() === FALSE or
-			$e['duplicateOf']->empty()
+			$e->isMarketSale() === FALSE and
+			($e->isSale() === FALSE or self::getDiscountBase($cItem) >= 0.0)
 		) {
+			return new \Collection();
+		}
+
+		if($e['duplicateOf']->empty()) {
 			return new \Collection();
 		}
 
@@ -4748,12 +5154,14 @@ class SaleLib extends SaleCrud {
 	}
 
 	/**
-	 * La remise d'un avoir de caisse, en pourcentage de ce qu'il rend (`$cItemReturned`) : celle qui a porté sur sa vente,
+	 * La remise d'un avoir, en pourcentage de ce qu'il rend (`$cItemReturned`) : celle qui a porté sur sa vente,
 	 * remise en euros et arrondi compris, telle que `recalculatePercentCalculated()` l'y a convertie, donc au prorata
 	 * (décidé le 2026-11-19). Elle ne va qu'aux lignes rendues, jamais à un article vendu en échange (`applyDiscount()`).
 	 * La remise en euros de l'avoir ne porte pas (`recalculate()`), et une remise en pourcentage plus forte posée sur
-	 * l'avoir l'emporte : il rend alors moins. Rend NULL pour toute autre vente, dont la remise se calcule sur ses propres
-	 * valeurs.
+	 * l'avoir l'emporte : il rend alors moins. Hors de la caisse, l'avoir garde la remise en pourcentage de sa vente, que
+	 * le vendeur peut changer : seule une vente dont la remise dépasse ce pourcentage, par des euros ou parce qu'elle est
+	 * elle-même un avoir qui en a repris, lui donne la sienne. Rend NULL pour toute autre vente, dont la remise se calcule
+	 * sur ses propres valeurs.
 	 */
 	private static function getCreditNoteDiscountPercent(Sale $e, \Collection $cItemReturned): ?float {
 
@@ -4761,11 +5169,20 @@ class SaleLib extends SaleCrud {
 			return NULL;
 		}
 
-		$discountPercentOrigin = Sale::model()
+		$eSaleOrigin = Sale::model()
+			->select(['discountPercent', 'discountPercentCalculated'])
 			->whereId($e['duplicateOf'])
-			->getValue('discountPercentCalculated');
+			->get();
 
-		return max($discountPercentOrigin, (float)$e['discountPercent']);
+		// La vente d'origine a pu être supprimée depuis
+		if(
+			$eSaleOrigin->empty() or
+			($e->isSale() and $eSaleOrigin['discountPercentCalculated'] <= $eSaleOrigin['discountPercent'])
+		) {
+			return NULL;
+		}
+
+		return max($eSaleOrigin['discountPercentCalculated'], (float)$e['discountPercent']);
 
 	}
 
@@ -4785,6 +5202,52 @@ class SaleLib extends SaleCrud {
 			$e['vat'] = round($e['vat'] + $vat, 2);
 			$e['priceIncludingVat'] = round($e['priceIncludingVat'] + $priceIncludingVat, 2);
 			$e['priceExcludingVat'] = round($e['priceExcludingVat'] + $priceExcludingVat, 2);
+		}
+
+	}
+
+	/**
+	 * Les totaux et la remise d'une vente ramenés aux seules lignes que son bon de livraison liste (`$cItem`), sans rien
+	 * écrire : le prix net de chaque ligne porte déjà sa part de la remise. Une vente dont toutes les lignes sont listées
+	 * garde ses totaux écrits.
+	 */
+	public static function fillDeliveryNoteTotals(Sale $e, \Collection $cItem): void {
+
+		$e->expects(['items', 'taxes', 'discountPercent', 'discountValue']);
+
+		if($cItem->count() === $e['items']) {
+			return;
+		}
+
+		self::fillTotals($e, $cItem);
+
+		$e['price'] = match($e['taxes']) {
+			Sale::EXCLUDING => $e['priceExcludingVat'],
+			Sale::INCLUDING => $e['priceIncludingVat'],
+		};
+
+		$e['priceInitial'] = round($cItem->sum('price'), 2);
+
+		// La part de la remise en euros est ce que la remise en pourcentage n'explique pas : les lignes « Remise » du
+		// bon s'additionnent ainsi jusqu'à son total
+		if($e['discountValue'] > 0) {
+			$discountPercentValue = self::getDiscountPercentValue($e['discountPercent'], $cItem, self::getDiscountBase($cItem));
+			$e['discountValue'] = round($e['priceInitial'] - $e['price'] - $discountPercentValue, 2);
+		}
+
+	}
+
+	/**
+	 * Une vente entre dans la commande collective, qui ne la comptait pas annulée, expirée ou au brouillon, ou qui reçoit
+	 * la copie d'une vente annulée : la commande fermée en son absence se rouvre.
+	 */
+	private static function enterSharedParent(Sale $e): void {
+
+		if(
+			$e['sharedParent']->notEmpty() and
+			in_array($e['preparationStatus'], \shop\SaleLib::getValidStatuses())
+		) {
+			\shop\SaleLib::synchronizeShared($e, reopen: TRUE);
 		}
 
 	}
@@ -4836,24 +5299,50 @@ class SaleLib extends SaleCrud {
 
 	}
 
+	/**
+	 * Le montant réglé se relit sous verrou : un règlement enregistré depuis la lecture de la vente serait sinon effacé
+	 * par l'ancien montant.
+	 */
 	protected static function recalculatePayment(Sale $e, array &$newProperties): void {
 
-		if($e['paymentAmount'] > 0) {
+		Sale::model()->reloadForUpdate($e, ['paymentStatus', 'paymentAmount', 'paidAt']);
 
-			$newProperties[] = 'paymentStatus';
+		// Une vente sans article n'a pas de total (`recalculate()`)
+		$priceIncludingVat = (float)$e['priceIncludingVat'];
 
-			// Une vente sans article n'a pas de total (`recalculate()`)
-			$priceIncludingVat = (float)$e['priceIncludingVat'];
+		// Une vente réglée pour 0 € puis complétée ne porte plus de montant réglé : revenue à zéro, ses règlements la soldent
+		if(
+			$e['paymentAmount'] === NULL and
+			$e['paymentStatus'] === Sale::NOT_PAID and
+			$priceIncludingVat === 0.0
+		) {
 
-			if($priceIncludingVat > $e['paymentAmount']) {
-				$e['paymentStatus'] = Sale::PARTIAL_PAID;
-			} else if($priceIncludingVat < $e['paymentAmount']) {
-				$e['paymentStatus'] = Sale::OVERPAID;
-			} else {
-				$e['paymentStatus'] = Sale::PAID;
+			$ePayment = \payment\Payment::model()
+				->select('paidAt')
+				->whereSale($e)
+				->whereStatus(\payment\Payment::PAID)
+				->sort(['paidAt' => SORT_DESC])
+				->get();
+
+			if($ePayment->notEmpty()) {
+				$e['paymentAmount'] = 0.0;
+				$e['paidAt'] = $ePayment['paidAt'];
 			}
 
 		}
+
+		if($e['paymentAmount'] === NULL) {
+			return;
+		}
+
+		$e['paymentStatus'] = \payment\PaymentTransactionLib::getStatusForAmount($e['paymentAmount'], $priceIncludingVat);
+
+		if($e['paymentStatus'] === Sale::NOT_PAID) {
+			$e['paymentAmount'] = NULL;
+			$e['paidAt'] = NULL;
+		}
+
+		array_push($newProperties, 'paymentStatus', 'paymentAmount', 'paidAt');
 
 	}
 
@@ -4981,8 +5470,11 @@ class SaleLib extends SaleCrud {
 
 	}
 
-	/** `$eUser` signe la clôture à la place du compte connecté, quand il n'est pas vide. */
-	public static function close(Sale $eSale, \user\User $eUser = new \user\User()): void {
+	/**
+	 * `$eUser` signe la clôture à la place du compte connecté, quand il n'est pas vide. Rend vrai si cet appel a fermé la
+	 * vente, et faux si elle l'était déjà : c'est ce qui sépare l'original d'un ticket de son duplicata.
+	 */
+	public static function close(Sale $eSale, \user\User $eUser = new \user\User()): bool {
 
 		$eSale->expects(['type', 'closed', 'secured']);
 
@@ -5011,6 +5503,8 @@ class SaleLib extends SaleCrud {
 		}
 
 		Sale::model()->commit();
+
+		return ($affected > 0);
 
 	}
 
@@ -5045,7 +5539,7 @@ class SaleLib extends SaleCrud {
 
 		$paymentMethods = [];
 
-		foreach((clone $cPayment)->sort('methodName') as $ePayment) {
+		foreach((clone $cPayment)->sort('methodName', binary: TRUE) as $ePayment) {
 			$paymentMethods[] = [
 				'amountIncludingVat' => $ePayment['amountIncludingVat'],
 				'methodName' => $ePayment['methodName'],

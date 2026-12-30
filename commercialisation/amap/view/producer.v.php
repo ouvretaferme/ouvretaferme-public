@@ -3,7 +3,7 @@
 // que les siens et pas le menu Producteurs du bureau (`MenuLib::getAmapGroupMenus()`).
 new AdaptativeView('/ferme/{id}/producteurs', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les producteurs de {value}", $data->eStructure['name']);
+	$t->title = s("Producteurs · {value}", $data->eStructure['name']);
 
 	$t->nav = $data->bureau ? 'amap-producer' : 'amap-referent-space';
 	$t->subNav = 'producer';
@@ -49,7 +49,7 @@ new AdaptativeView('archive', function($data, PanelTemplate $t) {
 });
 
 new AdaptativeView('leave', function($data, PanelTemplate $t) {
-	return \amap\HeaderUi::leave($data->e['producer'], $data->e, $data->eMember, $data->referents, $data->holds, $data->holdsFrom, $data->subscriptions, $data->notifies);
+	return \amap\HeaderUi::leave($data->e['producer'], $data->e, $data->eMember, $data->referents, $data->holds, $data->holdsFrom, $data->subscriptions, $data->notifies, $data->cContractSubscribable, $data->returnable);
 });
 
 new AdaptativeView('updateHolder', function($data, PanelTemplate $t) {
@@ -66,7 +66,7 @@ new AdaptativeView('doUpdateHolder', function($data, AjaxTemplate $t) {
 	$t->qs('#'.\amap\ContractUi::getSheetBlockId($data->e))->outerHtml(new \amap\ContractUi()->getSheetBlock($data->e, $data->cDistributionHeld));
 
 	$t->js()->closePanel('#panel-producer-held');
-	$t->js()->success('amap', 'Producer::holderUpdated');
+	$t->js()->success('amap', 'Producer::holderUpdated', $data->added);
 
 });
 

@@ -1,6 +1,7 @@
 # Ouvretaferme
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ouvretaferme/ouvretaferme-public/badge)](https://scorecard.dev/viewer/?uri=github.com/ouvretaferme/ouvretaferme-public)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18299/badge)](https://www.bestpractices.dev/projects/18299)
 
 Code source de Ouvretaferme, https://www.ouvretaferme.org. Pour l'installer, voir `INSTALL.md`.
 

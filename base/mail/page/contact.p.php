@@ -1,4 +1,8 @@
 <?php
+// L'adresse chiffrée d'un lien de désinscription suffit, avec l'ancienne empreinte, à désinscrire la personne : le
+// journal des erreurs ne la garde pas
+\dev\ErrorPhpLib::hideParameter('input');
+
 new Page(function($data) {
 
 		$data->eStructure = \structure\StructureLib::getById(INPUT('structure'))->validate('canCommunication');
@@ -16,7 +20,8 @@ new Page(function($data) {
 
 		$cContact = new Collection();
 
-		$emails = POST('emails') ? preg_split("/\r?\n+/", POST('emails')) : [];
+		// Une ligne vide, ou faite d'espaces, n'est pas une adresse
+		$emails = preg_split('/\s*\R\s*/', POST('emails'), flags: PREG_SPLIT_NO_EMPTY);
 
 		$fw = new \FailWatch();
 
@@ -36,18 +41,14 @@ new Page(function($data) {
 			throw new FailAction('mail\Contact::email.empty');
 		}
 
-		\mail\Contact::model()->beginTransaction();
+		$created = \mail\ContactLib::createCollection($cContact);
 
-			foreach($cContact as $eContact) {
-
-				\mail\ContactLib::create($eContact);
-
- 			}
-
-		\mail\Contact::model()->commit();
+		if($created === 0) {
+			throw new FailAction(($cContact->count() > 1) ? 'mail\Contact::email.duplicateCollection' : 'mail\Contact::email.duplicate');
+		}
 
 		throw new RedirectAction(
-			$cContact->count() > 1 ?
+			$created > 1 ?
 				\structure\StructureUi::urlCommunicationsContact($data->eStructure).'?success=mail\\Contact::createdCollection' :
 				\structure\StructureUi::urlCommunicationsContact($data->eStructure).'?success=mail\\Contact::created'
 		);
@@ -55,8 +56,21 @@ new Page(function($data) {
 	});
 
 new \mail\ContactPage(fn($data) => \structure\StructureLib::connectByIds(\mail\Contact::model(), [INPUT('id')]))
+	->read('get', function($data) {
+
+		\mail\ContactLib::fillCustomers($data->e);
+
+		throw new ViewAction($data);
+
+	})
 	->doUpdateProperties('doUpdateActive', ['active'], fn($data) => throw new ViewAction($data))
-	->doUpdateProperties('doUpdateNewsletter', ['newsletter'], fn($data) => throw new ViewAction($data))
+	->doUpdateProperties('doUpdateNewsletter', ['newsletter'], function($data) {
+
+		\mail\ContactLib::fillCustomers($data->e);
+
+		throw new ViewAction($data);
+
+	})
 	->doDelete(fn() => throw new ReloadAction());
 
 new Page()
@@ -64,17 +78,29 @@ new Page()
 
 		$data->eStructure = \structure\StructureLib::getById(GET('structure'))->validate();
 
-		if($data->eStructure->checkChecksum(GET('checksum')) === FALSE) {
-			throw new NotExpectedAction();
-		}
-
-		// Le formulaire renvoie l'empreinte reçue, jamais getChecksum() : tant que l'ancienne est acceptée,
-		// elle se calcule sans le secret, et la page donnerait alors la nouvelle à qui ne la connaît pas
+		// Le formulaire renvoie l'empreinte reçue, jamais getChecksum() : la page donnerait celle d'aujourd'hui à qui
+		// n'a qu'un ancien lien
 		$data->checksum = GET('checksum');
+		// Lue sans retirer d'espace : un « + » en tête de l'adresse chiffrée en est un ici (`getByUnsubscribeLink()`)
+		$data->input = GET('input', is_string(...));
+
+		// Un e-mail parti avant le 2026-10-21 porte une empreinte qui n'est plus reconnue : son lien ne permet plus que
+		// de se désinscrire. Il ne montre pas l'adresse, qu'un lien recopié sur un site donnerait à tous ses visiteurs
+		$data->isUnsubscribe = ($data->eStructure->checkChecksum($data->checksum) === FALSE);
+
+		if($data->isUnsubscribe) {
+
+			if(\mail\ContactLib::getByUnsubscribeLink($data->eStructure, $data->checksum, $data->input)->empty()) {
+				throw new NotExpectedAction();
+			}
+
+			throw new ViewAction($data);
+
+		}
 
 		$data->consent = GET('consent', 'bool', TRUE);
 
-		$data->input = GET('input', '?string');
+		$data->key = GET('key');
 		$data->email = \main\CryptLib::decrypt($data->input, 'mail');
 
 		// Un lien abîmé retombe sur le formulaire du lien générique, où l'adresse se tape
@@ -91,10 +117,10 @@ new Page()
 
 		\structure\StructureLib::connectDatabase($data->eStructure);
 
-		$search = \mail\ContactLib::getSearch($data->eStructure, $_GET);
-		$search->set('export', TRUE);
+		$data->search = \mail\ContactLib::getSearch($data->eStructure, $_GET);
+		$data->search->set('export', TRUE);
 
-		$data->cContact = \mail\ContactLib::getByStructure($data->eStructure, search: $search);
+		$data->cContact = \mail\ContactLib::getByStructure($data->eStructure, search: $data->search);
 
 		throw new ViewAction($data);
 
@@ -102,22 +128,36 @@ new Page()
 	->post('doUpdateOptInByEmail', function($data) {
 
 		$eStructure = \structure\StructureLib::getById(POST('id'))->validate();
+		$data->eStructure = $eStructure;
+
+		$data->consent = POST('consent', 'bool');
+		$data->isProven = FALSE;
 
 		// La page publique ne s'ouvre que sur son checksum : le POST le redemande, sinon n'importe qui
 		// changerait les abonnements de n'importe quelle structure sans en avoir le lien
 		if($eStructure->checkChecksum(POST('checksum')) === FALSE) {
-			throw new NotExpectedAction();
-		}
 
-		// Le lien d'un mail désigne son destinataire par l'adresse chiffrée : c'est elle qui fait foi,
-		// l'adresse en clair d'un formulaire se réécrit
-		if(post_exists('input')) {
+			$eContact = \mail\ContactLib::getByUnsubscribeLink($eStructure, POST('checksum'), POST('input', is_string(...)));
 
+			if($eContact->empty() or $data->consent) {
+				throw new NotExpectedAction();
+			}
+
+			$email = $eContact['email'];
+
+		} else if(post_exists('input')) {
+
+			// Le lien d'un mail désigne son destinataire par l'adresse chiffrée : c'est elle qui fait foi,
+			// l'adresse en clair d'un formulaire se réécrit
 			$email = \main\CryptLib::decrypt(POST('input'), 'mail');
 
 			if($email === NULL) {
 				throw new NotExpectedAction();
 			}
+
+			// L'adresse chiffrée se réécrit aussi : seule `key` prouve que le lien lui a été envoyé. Sans cette preuve, que les
+			// liens déjà partis n'ont pas, elle ne vaut pas plus qu'une adresse tapée
+			$data->isProven = hash_equals(\mail\ContactLib::getOptInKey($eStructure, $email), POST('key'));
 
 		} else {
 
@@ -135,12 +175,26 @@ new Page()
 
 		}
 
-		$data->consent = POST('consent', 'bool');
+		// Sans preuve, l'accord peut inscrire l'adresse d'un autre : il se borne comme l'infolettre. Un refus passe toujours,
+		// une personne doit pouvoir se désabonner
+		if($data->consent and $data->isProven === FALSE) {
+
+			$fw = new \FailWatch();
+
+			\mail\ContactLib::checkThrottle();
+
+			$fw->validate();
+
+		}
 
 		// Ouverte sans migration, comme pour l'infolettre : la personne qui répond n'est pas membre de la structure
 		\structure\StructureLib::connectDatabase($eStructure, migrate: FALSE);
 
-		\mail\ContactLib::updateOptInByEmail($eStructure, $email, $data->consent);
+		if($data->isProven) {
+			\mail\ContactLib::updateOptInByEmail($eStructure, $email, $data->consent);
+		} else {
+			\mail\ContactLib::registerOptIn($eStructure, $email, $data->consent);
+		}
 
 		throw new ViewAction($data);
 
@@ -177,6 +231,10 @@ new Page()
 			'structure' => $eStructure,
 		]);
 		$e->build(['email'], $_POST, new \PropertyList('create'));
+
+		$fw->validate();
+
+		\mail\ContactLib::checkThrottle();
 
 		$fw->validate();
 

@@ -1,6 +1,8 @@
 <?php
 namespace structure;
 
+require_once __DIR__.'/PageReplayFixture.php';
+
 /**
  * Dans un groupe de formation, les étudiants ne se lisent pas entre eux.
  *
@@ -23,6 +25,8 @@ namespace structure;
  */
 class EducationReadTest extends CommunityFixtureTest {
 
+	use PageReplayFixture;
+
 	const EMAIL_STUDENT_A = 'zztest.etudiant.a@example.org';
 	const EMAIL_STUDENT_B = 'zztest.etudiant.b@example.org';
 	const EMAIL_STUDENT_JOIN = 'zztest.etudiant.entrant@example.org';
@@ -38,6 +42,9 @@ class EducationReadTest extends CommunityFixtureTest {
 		$this->eUserStudentA = $this->seedStudent(self::EMAIL_STUDENT_A, 'Étudiant A');
 		$this->eUserStudentB = $this->seedStudent(self::EMAIL_STUDENT_B, 'Étudiant B');
 		$this->eUserStudentJoin = $this->seedStudent(self::EMAIL_STUDENT_JOIN, 'Étudiant entrant');
+
+		// La liste des itinéraires se lit dans la base de la ferme, qui se migre hors de la transaction du test
+		StructureLib::keepConnection(fn() => StructureLib::connectDatabase($this->getStructure($this->structureSharedWithoutProduction)));
 
 	}
 
@@ -88,6 +95,40 @@ class EducationReadTest extends CommunityFixtureTest {
 	}
 
 	/**
+	 * Le groupe lit la production d'une ferme sans ouvrir ses itinéraires (`Sequence::canRead()`) : ni la liste, ni son
+	 * entrée de menu. Qui est membre de la ferme garde les deux.
+	 */
+	public function testEducationSequences(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->placeGroup(Structure::EDUCATION);
+
+		$cases = [
+			'membre de la ferme' => [$this->eUserStudentB, TRUE],
+			'équipe du groupe' => [$this->getUserOther(), FALSE],
+		];
+
+		foreach($cases as $label => [$eUser, $opens]) {
+
+			$this->assertTrue($this->canObserveProduction($eUser, $this->structureSharedWithoutProduction), $label.', lit la production');
+
+			$categories = MenuLib::getCategories($this->getStructure($this->structureSharedWithoutProduction), 'cultivation');
+
+			$this->assertTrue(in_array('series', $categories), $label.', a le plan de culture au menu');
+			$this->assertEquals($opens, in_array('sequence', $categories), $label.', les itinéraires au menu');
+
+			$thrown = $this->replayPage('sequence/index', '/ferme/{id}/itineraires', 'GET', $eUser, ['id' => $this->structureSharedWithoutProduction]);
+
+			$this->assertTrue($opens ? $thrown instanceof \ViewAction : $thrown instanceof \NotAllowedAction, $label.', la liste des itinéraires ('.$this->describeThrown($thrown).')');
+
+		}
+
+	}
+
+	/**
 	 * Les cartes de « Fermes des étudiants » suivent le même droit : la ferme d'un autre étudiant
 	 * n'y figure plus, même atténuée.
 	 */
@@ -111,53 +152,6 @@ class EducationReadTest extends CommunityFixtureTest {
 
 		$this->assertTrue($cStructureVisible->offsetExists(self::STRUCTURE_SHARED), 'la ferme de l\'équipe reste en carte');
 		$this->assertFalse($cStructureVisible->offsetExists($this->structureSharedWithoutProduction), 'la ferme de l\'autre étudiant n\'a plus de carte');
-
-	}
-
-	/**
-	 * La duplication de la production est imposée en formation (décision du 25/09/2026) :
-	 * la ferme d'un étudiant l'accorde à l'équipe avec une colonne à zéro, ce qu'écrit désormais un
-	 * rattachement dont le formulaire ne poste plus la case. Dans une structure comptable le droit
-	 * n'existe pas, et la même ferme ne l'accorde pas même colonne remplie.
-	 */
-	public function testEducationDuplication(): void {
-
-		if($this->assertFixtures() === FALSE) {
-			return;
-		}
-
-		$cases = [
-			Structure::EDUCATION => [\Set::fromArray([]), TRUE, 'la ferme d\'un étudiant se duplique par l\'équipe, colonne à zéro'],
-			Structure::ACCOUNTING => [\Set::fromArray([Community::STAFF]), FALSE, 'une structure comptable ne duplique pas, colonne remplie'],
-		];
-
-		foreach($cases as $communityType => [$granted, $expected, $label]) {
-
-			$this->placeGroup($communityType);
-
-			Affiliation::model()
-				->whereStructureProducer($this->structureSharedWithoutProduction)
-				->whereStructureCommunity($this->communitySharing)
-				->update(['shareProductionDuplicate' => $granted]);
-
-			$this->forget();
-
-			$eUserOther = $this->getUserOther();
-
-			\user\ConnectionLib::setOnline($eUserOther);
-
-			$eStructureCommunity = $this->getStructure($this->communitySharing);
-
-			$cStructure = AffiliationLib::getStructuresByCommunity($eStructureCommunity, $eUserOther);
-
-			$this->assertTrue($cStructure->offsetExists($this->structureSharedWithoutProduction), $communityType.' : le groupe porte bien la ferme');
-			$this->assertEquals($expected, DuplicateLib::getGranted($eStructureCommunity, $cStructure[$this->structureSharedWithoutProduction])['production'], $label);
-
-			Affiliation::model()->rollBack();
-			RoleLib::deleteCache(new Structure(['id' => $this->communitySharing]));
-			Affiliation::model()->beginTransaction();
-
-		}
 
 	}
 
@@ -228,11 +222,12 @@ class EducationReadTest extends CommunityFixtureTest {
 	}
 
 	/**
-	 * Hors formation, rien ne change : la même ferme, apportée par le même membre ordinaire, se lit
-	 * par les autres membres dès qu'elle leur est ouverte. C'est ce qui prouve que le refus du cas
-	 * formation vient de la portée du type, et non du décor.
+	 * Dans un réseau, la même ferme, apportée par le même membre ordinaire, ne se lit pas non plus par
+	 * les autres membres, même quand la colonne les porte : seule l'équipe lit la production des
+	 * fermes d'un réseau (décidé le 2026-12-17). Ce refus vient du type, et non de la portée qui
+	 * refuse le cas formation.
 	 */
-	public function testNetworkUnchanged(): void {
+	public function testNetworkReadsForStaffOnly(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -245,7 +240,7 @@ class EducationReadTest extends CommunityFixtureTest {
 			->whereStructureCommunity($this->communitySharing)
 			->update(['shareProduction' => \Set::fromArray([Community::STAFF, Community::MEMBER])]);
 
-		$this->assertTrue($this->canObserveProduction($this->eUserStudentA, $this->structureSharedWithoutProduction), 'un membre lit la ferme d\'un autre membre qui la lui ouvre');
+		$this->assertFalse($this->canObserveProduction($this->eUserStudentA, $this->structureSharedWithoutProduction), 'un membre ne lit pas la ferme d\'un autre membre, bit des producteurs posé');
 
 	}
 

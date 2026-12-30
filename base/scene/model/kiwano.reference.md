@@ -17,3 +17,8 @@ Liane palissée en été, fruits mûrs. Calé sur l'ancien module (emprise 1,07,
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#b9a583` le portique · `#4f8c34`, `#2d5a24` les feuilles · `#f08a1c` les fruits.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : trois fruits au lieu de deux, plus gros, cinq cornes chacun.
+- Trait 2 : huit feuilles en cœur par liane, plus grandes.
+- Sources : aucune consultée, traits tirés de cette fiche et de mémoire.

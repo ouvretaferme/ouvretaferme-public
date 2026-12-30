@@ -5,10 +5,9 @@ namespace learning;
  * Les dernières inscriptions reçues sur les dates à venir d'un réseau et les dernières annulations,
  * chacune avec les places prises de sa date à cet instant, mêlées aux inscriptions à ses formations
  * en ligne (`NetworkHomeLib::getLastEnrollments()`) : quelques lignes sur le tableau de bord, et un
- * onglet de ses formations, à côté des prochaines dates. Le nom de la formation mène là où se fait la
- * confirmation, la liste des inscrits de la date ou le suivi de la formation en ligne. Sous 768 px,
- * chaque ligne se lit en rang qui mène entier à cette page (`util-table-stack-line`) : la personne,
- * la formation et sa date, puis le moment et les places.
+ * onglet de ses formations, à côté des prochaines dates. Une demande se confirme sur sa ligne, et le nom
+ * de la formation mène à la liste des inscrits de la date ou au suivi de la formation en ligne. Sous 768 px,
+ * chaque ligne se lit en rang qui mène entier à cette page (`util-table-stack-compact`).
  */
 class DateEnrollmentLastUi {
 
@@ -42,12 +41,13 @@ class DateEnrollmentLastUi {
 	}
 
 	/**
-	 * L'onglet des formations, que l'onglet nomme déjà.
+	 * L'onglet des formations, que l'onglet nomme déjà. Vide, il dit ce qu'il lit : une inscription à
+	 * une date passée n'y entre pas (`NetworkHomeLib::getLastEnrollments()`).
 	 */
 	public function getTab(\Collection $cEnrollmentLast): string {
 
 		if($cEnrollmentLast->empty()) {
-			return \main\DesignUi::getBlockEmpty(s("Aucune inscription"));
+			return \main\DesignUi::getBlockEmpty(s("Aucune inscription à une date à venir ou à une formation en ligne"));
 		}
 
 		return '<div class="mb-2">'.$this->getList($cEnrollmentLast).'</div>';
@@ -56,44 +56,17 @@ class DateEnrollmentLastUi {
 
 	protected function getList(\Collection $cEnrollmentLast): string {
 
-		$h = '<div class="util-table util-table-hover learning-table-last util-table-stack util-table-stack-line util-list-cards">';
+		$h = '<div class="util-table util-table-hover learning-table-last util-table-stack util-table-stack-compact util-list-cards">';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div>'.s("Stagiaire").'</div>';
 				$h .= '<div>'.s("Formation").'</div>';
-				$h .= '<div>'.s("Date").'</div>';
+				$h .= '<div>'.s("Reçue ou annulée le").'</div>';
 				$h .= '<div>'.s("Places").'</div>';
 			$h .= '</div>';
 
 			foreach($cEnrollmentLast as $eEnrollmentLast) {
-
-				if($eEnrollmentLast instanceof Enrollment) {
-					$h .= $this->getOnlineRow($eEnrollmentLast);
-					continue;
-				}
-
-				$eDateEnrollment = $eEnrollmentLast;
-				$eDate = $eDateEnrollment['date'];
-
-				$course = '<a href="'.DateEnrollmentUi::urlList($eDate).'">'.encode($eDate['course']['name']).'</a>';
-
-				$h .= '<div class="util-table-row util-table-row-open">';
-					$h .= '<div>';
-						$h .= '<b>'.$eDateEnrollment->getName().'</b>';
-						$h .= '<div class="util-annotation util-text-ellipsis">'.DateEnrollmentUi::getStructure($eDateEnrollment).'</div>';
-					$h .= '</div>';
-					$h .= '<div class="util-table-stack-line-block">';
-						$h .= $course;
-						$h .= DateUpcomingUi::getDay($eDate);
-					$h .= '</div>';
-					$h .= '<div class="util-table-stack-line-value">'.$this->getWhen($eDateEnrollment).'</div>';
-					// Le chevron est le geste propre au téléphone, sans jumeau : au bureau, le nom de la formation mène à
-					// la même liste, et le CSS ne tire pas d'un lien de cellule celui qui couvre le rang
-					// (`util-table-row-open`). Il précède la dernière cellule, où `util-table` pose son retrait.
-					$h .= '<div class="hide-md-up util-table-stack-action"><a href="'.DateEnrollmentUi::urlList($eDate).'">'.\Asset::icon('chevron-right').'</a></div>';
-					$h .= $this->getSeats($eDate);
-				$h .= '</div>';
-
+				$h .= ($eEnrollmentLast instanceof Enrollment) ? $this->getOnlineRow($eEnrollmentLast) : $this->getDateRow($eEnrollmentLast);
 			}
 
 		$h .= '</div>';
@@ -102,91 +75,144 @@ class DateEnrollmentLastUi {
 
 	}
 
-	/**
-	 * Le rang d'une inscription à une formation en ligne, aux cellules d'un rang de date : « En ligne » à
-	 * la place du jour, et une cellule vide à la place de la barre, une formation en ligne n'ayant pas
-	 * de places. La formation mène à son suivi, où se confirme une demande.
-	 */
-	protected function getOnlineRow(Enrollment $eEnrollment): string {
+	protected function getDateRow(DateEnrollment $eDateEnrollment): string {
 
-		$url = ProgressUi::urlTrack($eEnrollment['course']);
+		$eDate = $eDateEnrollment['date'];
+		$structure = DateEnrollmentUi::getStructure($eDateEnrollment);
 
-		$h = '<div class="util-table-row util-table-row-open">';
-			$h .= '<div>';
-				$h .= '<b>'.$eEnrollment['user']->getName().'</b>';
-				$h .= '<div class="util-annotation util-text-ellipsis">'.EnrollmentUi::getStructure($eEnrollment).'</div>';
-			$h .= '</div>';
-			$h .= '<div class="util-table-stack-line-block">';
-				$h .= '<a href="'.$url.'">'.encode($eEnrollment['course']['name']).'</a>';
-				$h .= '<div class="learning-dates-day"><span class="util-annotation">'.s("En ligne").'</span></div>';
-			$h .= '</div>';
-			$h .= '<div class="util-table-stack-line-value">'.$this->getOnlineWhen($eEnrollment).'</div>';
-			// Le chevron du téléphone, sans jumeau, comme celui d'un rang de date.
-			$h .= '<div class="hide-md-up util-table-stack-action"><a href="'.$url.'">'.\Asset::icon('chevron-right').'</a></div>';
-			$h .= '<div></div>';
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/**
-	 * La réception d'une inscription en ligne, suivie de « À confirmer » pour une demande, et dessous la
-	 * prise en charge qu'elle demande, comme l'annulation se dit sous son moment.
-	 */
-	protected function getOnlineWhen(Enrollment $eEnrollment): string {
-
-		$h = s("{day} à {time}", [
-			'day' => \util\DateUi::numeric($eEnrollment['createdAt'], \util\DateUi::DAY_MONTH),
-			'time' => \util\DateUi::numeric($eEnrollment['createdAt'], \util\DateUi::TIME_HOUR_MINUTE)
-		]);
-
-		if($eEnrollment['status'] === Enrollment::REQUESTED) {
-
-			$h .= ' <span class="badge badge-info">'.s("À confirmer").'</span>';
-
-			if($eEnrollment['fundingRequested'] === TRUE) {
-				$h .= '<div class="util-annotation util-annotation-inline-sm-down">'.s("Prise en charge demandée").'</div>';
-			}
-
-		}
-
-		return $h;
-
-	}
-
-	/**
-	 * Le dernier événement de la ligne, celui qui la range : « 06/11 à 15:32 » pour une inscription,
-	 * suivi de « À confirmer » pour une demande, ou le moment de l'annulation, et dessous qui l'a faite.
-	 * L'annulation n'a pas de pastille, plus haute qu'une ligne de texte, qui poussait le moment contre
-	 * la barre des places (décidé le 2026-12-05). La liste se lit en jours proches, l'heure départage
-	 * ceux d'un même jour.
-	 */
-	protected function getWhen(DateEnrollment $eDateEnrollment): string {
+		$hasStructure = (
+			$eDateEnrollment['structure']->notEmpty() or
+			$eDateEnrollment['structureName'] !== NULL
+		);
 
 		if($eDateEnrollment['status'] === DateEnrollment::CANCELED) {
 
-			$h = s("{day} à {time}", [
-				'day' => \util\DateUi::numeric($eDateEnrollment['canceledAt'], \util\DateUi::DAY_MONTH),
-				'time' => \util\DateUi::numeric($eDateEnrollment['canceledAt'], \util\DateUi::TIME_HOUR_MINUTE)
-			]);
-			$h .= '<div class="util-annotation util-annotation-inline-sm-down">'.match($eDateEnrollment['canceledBy']) {
+			// L'annulation n'a pas de pastille, plus haute qu'une ligne de texte, qui poussait le moment contre la
+			// barre des places (décidé le 2026-12-05).
+			$state = '<span class="util-annotation">'.match($eDateEnrollment['canceledBy']) {
 				DateEnrollment::USER => s("Annulée par le stagiaire"),
 				DateEnrollment::COMMUNITY => s("Annulée par l'équipe du réseau")
-			}.'</div>';
+			}.'</span>';
+			$when = self::getWhen($eDateEnrollment['canceledAt']).'<div class="util-table-stack-table-only">'.$state.'</div>';
 
-			return $h;
+		} else {
+
+			$state = ($eDateEnrollment['status'] === DateEnrollment::REQUESTED) ? self::getRequested($eDateEnrollment, '/learning/dateEnrollment:doConfirm') : '';
+			$when = self::getWhen($eDateEnrollment['requestedAt'], $state);
 
 		}
 
-		$h = s("{day} à {time}", [
-			'day' => \util\DateUi::numeric($eDateEnrollment['requestedAt'], \util\DateUi::DAY_MONTH),
-			'time' => \util\DateUi::numeric($eDateEnrollment['requestedAt'], \util\DateUi::TIME_HOUR_MINUTE)
-		]);
+		return $this->getRow(
+			$eDateEnrollment->getName(),
+			$structure,
+			DateEnrollmentUi::urlList($eDate),
+			$eDate['course'],
+			DateUpcomingUi::getDay($eDate, $hasStructure ? self::getCardStructure($structure) : '', self::getCardState($state)),
+			$when,
+			$this->getSeats($eDate)
+		);
 
-		if($eDateEnrollment['status'] === DateEnrollment::REQUESTED) {
-			$h .= ' <span class="badge badge-info">'.s("À confirmer").'</span>';
+	}
+
+	/**
+	 * Le rang d'une inscription à une formation en ligne : « En ligne » à la place du jour, et une cellule
+	 * vide à la place de la barre, une formation en ligne n'ayant pas de places. La formation mène à son
+	 * suivi.
+	 */
+	protected function getOnlineRow(Enrollment $eEnrollment): string {
+
+		$structure = EnrollmentUi::getStructure($eEnrollment);
+		$requested = ($eEnrollment['status'] === Enrollment::REQUESTED);
+		$state = $requested ? self::getRequested($eEnrollment, '/learning/enrollment:doConfirm') : '';
+
+		$day = '<div class="learning-dates-day">';
+			$day .= '<span>'.($eEnrollment['structure']->notEmpty() ? self::getCardStructure($structure).' ' : '').'<span class="util-annotation">'.s("En ligne").'</span></span>';
+			$day .= self::getCardState($state);
+		$day .= '</div>';
+
+		$when = self::getWhen($eEnrollment['createdAt'], $state);
+
+		// Dessous, la prise en charge que la demande réclame, comme l'annulation se dit sous son moment.
+		if($requested and $eEnrollment['fundingRequested'] === TRUE) {
+			$when .= '<div class="util-annotation util-table-stack-table-only">'.s("Prise en charge demandée").'</div>';
 		}
+
+		return $this->getRow(
+			$eEnrollment['user']->getName(),
+			$structure,
+			ProgressUi::urlTrack($eEnrollment['course']),
+			$eEnrollment['course'],
+			$day,
+			$when,
+			'<div class="util-table-stack-table-only"></div>'
+		);
+
+	}
+
+	/**
+	 * Un rang, aux mêmes cellules pour une date et pour une formation en ligne. Au téléphone, il tient en
+	 * trois lignes (décidé le 2026-12-24) : le nom et le jour de l'événement ; la formation, coupée au bord du
+	 * rang, que la page ouverte donne entière ; la structure et la date suivie, l'état au bout. Une personne
+	 * inscrite à titre personnel n'y a pas de structure. L'heure, la prise en charge et les places se lisent
+	 * au bureau.
+	 */
+	protected function getRow(string $name, string $structure, string $url, Course $eCourse, string $day, string $when, string $seats): string {
+
+		$h = '<div class="util-table-row util-table-row-open">';
+			$h .= '<div>';
+				$h .= '<b class="util-list-subject">'.$name.'</b>';
+				$h .= '<div class="util-annotation util-text-ellipsis util-table-stack-table-only">'.$structure.'</div>';
+			$h .= '</div>';
+			$h .= '<div class="util-table-stack-block">';
+				$h .= '<div class="learning-table-last-course"><a href="'.$url.'">'.encode($eCourse['name']).'</a></div>';
+				$h .= $day;
+			$h .= '</div>';
+			$h .= '<div class="util-table-stack-action util-table-stack-action-text">'.$when.'</div>';
+			// Le chevron est le geste propre au téléphone, sans jumeau : au bureau, le nom de la formation mène à
+			// la même page, et le CSS ne tire pas d'un lien de cellule celui qui couvre le rang
+			// (`util-table-row-open`). Il précède la dernière cellule, où `util-table` pose son retrait.
+			$h .= '<div class="hide-md-up util-table-stack-action"><a href="'.$url.'">'.\Asset::icon('chevron-right').'</a></div>';
+			$h .= $seats;
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	private static function getCardStructure(string $structure): string {
+		return '<span class="util-annotation util-table-stack-card-only">'.$structure.' ·</span>';
+	}
+
+	private static function getCardState(string $state): string {
+		return ($state === '') ? '' : '<span class="learning-table-last-state util-table-stack-card-only">'.$state.'</span>';
+	}
+
+	/**
+	 * Ce qui attend une réponse : le bouton qui confirme la demande, par la route de la liste des inscrits ou du
+	 * suivi, pour qui écrit la formation. L'encadrant, qui lit la même tuile, n'a que l'état.
+	 */
+	private static function getRequested(DateEnrollment|Enrollment $e, string $urlConfirm): string {
+
+		if(
+			$e->canManage() and
+			$e->acceptConfirm()
+		) {
+			return '<a data-ajax="'.$urlConfirm.'" post-id="'.$e['id'].'" class="btn btn-sm btn-outline-primary" data-waiter>'.s("Confirmer").'</a>';
+		}
+
+		return '<span class="badge badge-info">'.s("À confirmer").'</span>';
+
+	}
+
+	/**
+	 * Le dernier événement de la ligne, celui qui la range : « 06/11 à 15:32 » pour une inscription ou pour
+	 * une annulation. La liste se lit en jours proches, l'heure départage ceux d'un même jour. `$requested`
+	 * (`getRequested()`) suit l'heure d'une demande.
+	 */
+	private static function getWhen(string $at, string $requested = ''): string {
+
+		$h = \util\DateUi::numeric($at, \util\DateUi::DAY_MONTH);
+		$h .= '<span class="util-table-stack-table-only"> '.s("à {value}", \util\DateUi::numeric($at, \util\DateUi::TIME_HOUR_MINUTE)).($requested === '' ? '' : ' '.$requested).'</span>';
 
 		return $h;
 
@@ -201,10 +227,10 @@ class DateEnrollmentLastUi {
 	protected function getSeats(Date $eDate): string {
 
 		if($eDate['seats'] === NULL) {
-			return '<div></div>';
+			return '<div class="util-table-stack-table-only"></div>';
 		}
 
-		return '<div class="util-table-stack-line-value learning-table-last-seats"><div class="learning-table-last-gauge">'.DateUpcomingUi::getFill($eDate).'</div></div>';
+		return '<div class="util-table-stack-table-only learning-table-last-seats"><div class="learning-table-last-gauge">'.DateUpcomingUi::getFill($eDate).'</div></div>';
 
 	}
 

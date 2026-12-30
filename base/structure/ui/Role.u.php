@@ -45,8 +45,8 @@ class RoleUi {
 	protected function getIntro(Structure $eStructure): string {
 
 		$help = $eStructure->isCommunity() ?
-			s("Un rôle décide de ce que chaque membre peut faire des formations. Celui des administrateurs n'est pas modifiable, et eux seuls administrent {the}, ses membres et ses invitations. Pour le reste, un rôle que vous ajoutez voit {the} comme un producteur.", ['the' => StructureUi::getText($eStructure, 'the')]) :
-			s("Un rôle décide de ce que chaque membre de l'équipe peut faire. Celui des administrateurs ne se modifie pas, et eux seuls accèdent notamment au paramétrage de la structure, hors comptabilité, à l'équipe et aux coordonnées des clients, à l'émission des factures de vente et à la communication.");
+			s("Un rôle détermine ce que chaque membre peut faire des formations. Le rôle des administrateurs n'est pas modifiable, et seuls les administrateurs gèrent {the}, ses membres et ses invitations. Pour le reste, un membre d'un rôle que vous ajoutez voit {the} comme un producteur.", ['the' => StructureUi::getText($eStructure, 'the')]) :
+			s("Un rôle détermine ce que chaque membre de l'équipe peut faire. Le rôle des administrateurs n'est pas modifiable, et eux seuls accèdent notamment au paramétrage de la structure hors comptabilité, à l'équipe et aux coordonnées des clients, à l'émission des factures de vente et à la communication.");
 
 		$h = '<div class="util-block-info">';
 			$h .= \Asset::icon('info-circle', ['class' => 'util-block-icon']);
@@ -288,7 +288,7 @@ class RoleUi {
 			return match($value) {
 				Role::FULL => '<span class="badge badge-success">'.s("Complet").'</span>',
 				Role::LIMITED => '<span class="badge badge-success badge-outline">'.s("Encadrement").'</span>',
-				Role::DENIED => '<span class="badge badge-off">'.s("Aucun").'</span>',
+				Role::DENIED => '<span class="badge badge-off">'.s("Aucun accès").'</span>',
 			};
 		}
 
@@ -313,15 +313,15 @@ class RoleUi {
 		return match($property) {
 
 			'planning' => '<ul class="mb-0">'.
-				'<li>'.s("<u>Accès restreint</u> : consulter l'intégralité du planning et saisir uniquement son temps de travail et commenter les interventions").'</li>'.
-				'<li>'.s("<u>Accès intégral</u> : consulter et modifier l'intégralité du planning").'</li>'.
+				'<li>'.s("L'<u>accès restreint</u> permet de consulter tout le planning, de saisir son temps de travail et de commenter les interventions").'</li>'.
+				'<li>'.s("L'<u>accès intégral</u> permet de consulter et de modifier tout le planning").'</li>'.
 			'</ul>',
 			'selling' => s("Consulter les pages sur la commercialisation, gérer le stock, manipuler les bons de livraison et modifier les ventes, les boutiques en ligne et les clients"),
 			'productionObserve' => s("Consulter sans modifier les pages relatives aux cultures"),
 			'productionAnalyze' => s("Consulter les pages d'analyse de la production et le prévisionnel financier"),
 			'commercialisationAnalyze' => s("Consulter les pages d'analyse de la commercialisation à l'exception de celles mentionnant vos clients"),
-			'accountingProof' => s("Déposer des justificatifs et retrouver les siens dans « Mes justificatifs ». Accès automatique en cas de droits actifs sur la comptabilité."),
-			'accountingAnalyze' => s("Consulter la synthèse comptable et ses documents : bilan, compte de résultat, soldes intermédiaires de gestion, archives, fichier FEC et attestation, ainsi que les analyses financières. Ne donne accès ni à la saisie, ni aux déclarations de TVA, ni à la tenue des exercices."),
+			'accountingProof' => s("Déposer des justificatifs et retrouver les siens. Compris dans tout accès à la comptabilité."),
+			'accountingAnalyze' => s("Consulter la synthèse comptable et ses documents (bilan, compte de résultat, soldes intermédiaires de gestion, archives, fichier FEC et attestation) et les analyses financières, sans accès à la saisie, aux déclarations de TVA ni à la tenue des exercices."),
 			'accounting' => '<ul class="mb-0">'.
 				'<li>'.s("L'<u>accès restreint</u> permet de consulter sans les modifier les pages de la facturation électronique, la banque, les cahiers de caisse et la comptabilité").'</li>'.
 				'<li>'.s("L'<u>accès intégral</u> permet de consulter et de tenir la comptabilité, de saisir les écritures, les cahiers de caisse et les rapprochements bancaires").'</li>'.
@@ -372,7 +372,7 @@ class RoleUi {
 
 			$submit = \main\DesignUi::getActionBar(
 				$form->submit(s("Enregistrer")),
-				'<a data-ajax="/structure/role:doDelete" class="btn btn-outline-primary" post-id="'.$eRole['id'].'" data-confirm="'.s("Ce rôle sera supprimé et ne pourra plus être attribué à votre équipe, voulez-vous continuer ?").'">'.s("Supprimer ce rôle").'</a>'
+				'<a data-ajax="/structure/role:doDelete" class="btn btn-outline-primary" post-id="'.$eRole['id'].'" data-confirm="'.s("Supprimer ce rôle ? Vous ne pourrez plus l'attribuer, et les invitations à ce rôle seront supprimées.").'">'.s("Supprimer ce rôle").'</a>'
 			);
 
 			$h .= $form->group(
@@ -428,9 +428,9 @@ class RoleUi {
 
 		return match($eRole['fqn']) {
 			'admin' => s("inviter et retirer des membres, modifier le profil {of}, et tout ce que fait un conseiller", ['of' => StructureUi::getText($eStructure, 'of')]),
-			'advisor' => s("tenir l'annuaire {of} et accompagner ses structures, créer les formations et leurs dates, et gérer leurs inscriptions", ['of' => StructureUi::getText($eStructure, 'of')]),
+			'advisor' => s("tenir l'annuaire {of} et accompagner ses fermes, créer les formations et leurs dates, et gérer leurs inscriptions", ['of' => StructureUi::getText($eStructure, 'of')]),
 			'supervisor' => s("animer les formations confiées, en consulter les inscrits et pointer les présents"),
-			'member' => s("partager une structure avec {the} et retrouver les formations qu'il propose à ses membres", ['the' => StructureUi::getText($eStructure, 'the')]),
+			'member' => s("partager une ferme avec {the} et retrouver les formations qu'il propose à ses membres", ['the' => StructureUi::getText($eStructure, 'the')]),
 			default => NULL
 		};
 
@@ -475,14 +475,14 @@ class RoleUi {
 	public static function p(string $property): \PropertyDescriber {
 
 		$d = Role::model()->describer($property, [
-			'name' => s("Nom du rôle"),
+			'name' => s("Nom"),
 			'planning' => s("Planning"),
 			'selling' => s("Gestion des ventes"),
 			'productionAnalyze' => s("Analyse de la production"),
 			'productionObserve' => s("Consultation des cultures"),
 			'commercialisationAnalyze' => s("Analyse des ventes"),
 			'accounting' => s("Comptabilité"),
-			'accountingProof' => s("Dépôt de pièces justificatives"),
+			'accountingProof' => s("Dépôt de justificatifs"),
 			'accountingAnalyze' => s("Analyse comptable"),
 			'learning' => s("Formations"),
 		]);
@@ -571,7 +571,7 @@ class RoleUi {
 				$d->values = [
 					Role::FULL => \Asset::icon('check-circle').' '.s("Complet"),
 					Role::LIMITED => \Asset::icon('exclamation-circle').' '.s("Encadrement"),
-					Role::DENIED => \Asset::icon('x-circle').' '.s("Aucun")
+					Role::DENIED => \Asset::icon('x-circle').' '.s("Aucun accès")
 				];
 
 				$d->labelAfter = '<div>'.$learning.'</div>'.\util\FormUi::info(self::getDescription($property));

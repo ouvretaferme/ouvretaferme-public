@@ -2,11 +2,13 @@
 namespace quotation;
 
 require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+require_once __DIR__.'/QuotableFixture.php';
 
 /**
  * Mettre une cotation en pause, la suivre ou y rattacher un produit se fait sur les cotations de Ouvretaferme et sur
  * celles des groupes que la structure alimente. L'identifiant posté est celui d'une cotation propre à un autre groupe :
- * rien ne s'écrit, et le refus ne dit rien d'elle.
+ * rien ne s'écrit, et le refus ne dit rien d'elle. La contribution à un groupe, qui décide de ces cotations, se coupe
+ * sans consentement au partage de données ni atelier coté, et ne se rallume qu'avec les deux.
  *
  * Décor : F1 alimente G3 et n'est pas affiliée à G2. Chaque méthode pose ses cotations dans sa transaction.
  *
@@ -15,6 +17,7 @@ require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
 class SuggestionForeignTest extends \catalog\CatalogFixtureTest {
 
 	use \structure\PageReplayFixture;
+	use QuotableFixture;
 
 	const STRUCTURE = \structure\FixtureLib::F1;
 
@@ -35,7 +38,7 @@ class SuggestionForeignTest extends \catalog\CatalogFixtureTest {
 		// Sans build() : il jugerait un consentement saisi, que le décor pose
 		\structure\Structure::model()->update($this->eStructure, ['consentData' => TRUE]);
 
-		$this->setUpQuotable();
+		$this->setUpQuotable(self::STRUCTURE);
 
 	}
 
@@ -44,52 +47,7 @@ class SuggestionForeignTest extends \catalog\CatalogFixtureTest {
 		parent::tearDown();
 
 		// L'atelier posé par setUpQuotable() part avec la transaction, pas le cache de 24 h qui l'a lu
-		$this->forgetProductions();
-
-	}
-
-	/**
-	 * Les pages de `suggestion.p.php` demandent une structure qui cote (`Structure::acceptQuotation()`) : qui a une
-	 * existence juridique et un atelier coté. Le décor ne pose ni l'une ni l'autre à F1, et la copie de production
-	 * qu'est la base de dev les porte ou non : le test les pose dans la transaction quand elles manquent, comme le banc
-	 * d'attaque du paquet (`AttackBenchTest::setUpQuotable()`).
-	 */
-	private function setUpQuotable(): void {
-
-		// Relue à chaque méthode : l'élément gardé par le test porterait encore l'existence juridique posée par la précédente, que sa transaction a défaite
-		$eStructure = \structure\StructureLib::getById(self::STRUCTURE);
-
-		if($eStructure->isLegal() === FALSE) {
-			\structure\StructureLib::updateLegal($eStructure);
-		}
-
-		$this->forgetProductions();
-
-		if($eStructure->acceptQuotation() === FALSE) {
-
-			$fw = new \FailWatch();
-
-			$eProduction = new \structure\Production(['structure' => $eStructure]);
-			$eProduction->build(\structure\ProductionLib::getPropertiesCreate(), ['fqn' => 'maraichage', 'organic' => \structure\Production::NO], new \PropertyList('create'));
-
-			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('atelier de « '.$eStructure['name'].' » refusé : '.json_encode($fw->get())));
-
-			\structure\ProductionLib::create($eProduction);
-
-			$this->forgetProductions();
-
-		}
-
-		$this->assertTrue(\structure\StructureLib::getById(self::STRUCTURE)->acceptQuotation(), $eStructure['name'].' cote');
-
-	}
-
-	/** Les ateliers que `Structure::productions()` garde pour tout le processus, et le cache qui les sert. */
-	private function forgetProductions(): void {
-
-		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, []);
-
-		\structure\ProductionLib::deleteCache($this->eStructure);
+		$this->forgetProductions($this->eStructure);
 
 	}
 
@@ -112,11 +70,7 @@ class SuggestionForeignTest extends \catalog\CatalogFixtureTest {
 
 		$eQuotation = $this->createQuotation($this->eStructureNetwork, $this->getUnitKg(), $this->getPlantShared());
 
-		// Écrit sans `AffiliationLib::setContribution()`, qui laisse intact un droit que le groupe ne demande pas
-		\structure\Affiliation::model()
-			->whereStructureProducer($this->eStructure)
-			->whereStructureCommunity($this->eStructureNetwork)
-			->update(['contributesQuotation' => FALSE]);
+		\structure\AffiliationLib::setContribution($this->eStructure, $this->eStructureNetwork, FALSE);
 
 		if($this->assertDecorPresent(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure)) === FALSE, 'F1 n\'alimente plus G3') === FALSE) {
 			return;
@@ -192,6 +146,160 @@ class SuggestionForeignTest extends \catalog\CatalogFixtureTest {
 			$this->assertEquals($lines, $this->countLines($eQuotation), 'filière non suivie, '.$name.' : aucune pause, aucun suivi, aucun rattachement écrit');
 
 		}
+
+	}
+
+	/**
+	 * Une ferme qui a retiré son consentement au partage de données coupe sa contribution à un groupe sans le rendre,
+	 * mais ne la rallume qu'en le rendant : refuser la coupure la laissait inscrite dans les relevés d'un groupe dont
+	 * elle ne voulait plus (défaut M6 de l'audit du 2026-12-17). NULL vaut refus au même titre que FALSE.
+	 */
+	public function testContributionCutWithoutConsent(): void {
+
+		if($this->assertDecorPresent(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure)), 'F1 alimente G3') === FALSE) {
+			return;
+		}
+
+		foreach([FALSE, NULL] as $consent) {
+
+			$label = 'consentData à '.var_export($consent, TRUE);
+
+			\structure\AffiliationLib::setContribution($this->eStructure, $this->eStructureNetwork, TRUE);
+			\structure\StructureLib::update(new \structure\Structure(['id' => $this->eStructure['id'], 'consentData' => $consent]), ['consentData']);
+
+			$thrown = $this->replayContribution(FALSE);
+
+			$this->assertTrue($thrown instanceof \ReloadAction, $label.', couper : '.$this->describeThrown($thrown));
+			$this->assertFalse(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure), TRUE), $label.' : F1 n\'alimente plus G3');
+
+			$thrown = $this->replayContribution(TRUE);
+
+			$this->assertTrue($thrown instanceof \FailAction and $thrown->getFailWatch()->has('Suggestion::consentRequired'), $label.', allumer : '.$this->describeThrown($thrown));
+			$this->assertFalse(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure), TRUE), $label.' : F1 n\'alimente toujours pas G3');
+
+		}
+
+		\structure\StructureLib::update(new \structure\Structure(['id' => $this->eStructure['id'], 'consentData' => TRUE]), ['consentData']);
+
+		$thrown = $this->replayContribution(TRUE);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'consentement rendu, allumer : '.$this->describeThrown($thrown));
+		$this->assertTrue(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure), TRUE), 'consentement rendu : F1 alimente G3 de nouveau');
+
+	}
+
+	/**
+	 * Une ferme sans atelier coté transmet ses prix à la filière propre au réseau : elle coupe comme une autre, et ne
+	 * rallume qu'avec un atelier.
+	 */
+	public function testContributionCutWithoutProduction(): void {
+
+		if($this->assertDecorPresent(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure)), 'F1 alimente G3') === FALSE) {
+			return;
+		}
+
+		foreach(\structure\ProductionLib::getByStructure($this->eStructure) as $eProduction) {
+			\structure\ProductionLib::delete($eProduction);
+		}
+
+		$this->forgetProductions($this->eStructure);
+
+		$this->assertFalse(\structure\StructureLib::getById(self::STRUCTURE)->acceptQuotation(), 'F1 n\'a plus d\'atelier coté');
+
+		$thrown = $this->replayContribution(FALSE);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'couper : '.$this->describeThrown($thrown));
+		$this->assertFalse(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure), TRUE), 'F1 n\'alimente plus G3');
+
+		$thrown = $this->replayContribution(TRUE);
+
+		$this->assertTrue($thrown instanceof \NotExpectedAction and str_contains($this->describeThrown($thrown), 'acceptQuotation'), 'rallumer sans atelier : '.$this->describeThrown($thrown));
+		$this->assertFalse(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure), TRUE), 'F1 n\'alimente toujours pas G3');
+
+		$this->setUpQuotable(self::STRUCTURE);
+
+		$thrown = $this->replayContribution(TRUE);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'rallumer avec un atelier : '.$this->describeThrown($thrown));
+		$this->assertTrue(in_array($this->eStructureNetwork['id'], SectorLib::getCommunityIds($this->eStructure), TRUE), 'F1 alimente G3 de nouveau');
+
+	}
+
+	/**
+	 * Deux associés ont rattaché F1 à G3 : l'un coupe pour la ferme entière, sans quoi les prix partiraient encore au nom
+	 * de l'autre.
+	 */
+	public function testContributionCutReachesEveryAssociate(): void {
+
+		// Sans `AffiliationLib::create()` : elle exigerait que ce compte administre F1, ce que le décor ne pose pas
+		$eAffiliation = new \structure\Affiliation([
+			'user' => \user\UserLib::getByEmail('decor.f2.admin@example.org'),
+			'structureProducer' => $this->eStructure,
+			'structureCommunity' => $this->eStructureNetwork,
+		]);
+
+		\structure\Affiliation::model()->insert($eAffiliation);
+
+		$before = $this->getContributions();
+
+		if($this->assertDecorPresent(
+			count($before['cut']) === 2 and $before['cut'] === array_fill_keys(array_keys($before['cut']), TRUE) and
+			$before['kept'] !== [] and $before['kept'] === array_fill_keys(array_keys($before['kept']), TRUE),
+			'deux rattachements de F1 à G3, et d\'autres de F1 ou à G3, tous contributeurs'
+		) === FALSE) {
+			return;
+		}
+
+		foreach([FALSE, TRUE] as $contributes) {
+
+			$thrown = $this->replayContribution($contributes);
+
+			$label = $contributes ? 'rallumer' : 'couper';
+
+			$this->assertTrue($thrown instanceof \ReloadAction, $label.' : '.$this->describeThrown($thrown));
+
+			$after = $this->getContributions();
+
+			$this->assertEquals(array_fill_keys(array_keys($before['cut']), $contributes), $after['cut'], $label.' : les deux rattachements de F1 à G3');
+			$this->assertEquals($before['kept'], $after['kept'], $label.' : ni ceux de F1 ailleurs, ni ceux d\'une autre ferme à G3');
+
+		}
+
+	}
+
+	/** Les contributions de F1 à G3 sous `cut`, puis celles de F1 ailleurs et des autres fermes de G3 sous `kept`, par rattachement. */
+	private function getContributions(): array {
+
+		$eStructure = $this->eStructure;
+		$eStructureNetwork = $this->eStructureNetwork;
+
+		$cAffiliation = \structure\Affiliation::model()
+			->select(['id', 'structureProducer', 'structureCommunity', 'contributesQuotation'])
+			->or(
+				fn() => $this->whereStructureProducer($eStructure),
+				fn() => $this->whereStructureCommunity($eStructureNetwork)
+			)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		$contributions = ['cut' => [], 'kept' => []];
+
+		foreach($cAffiliation as $eAffiliation) {
+			$isCut = ($eAffiliation['structureProducer']->is($eStructure) and $eAffiliation['structureCommunity']->is($eStructureNetwork));
+			$contributions[$isCut ? 'cut' : 'kept'][$eAffiliation['id']] = $eAffiliation['contributesQuotation'];
+		}
+
+		return $contributions;
+
+	}
+
+	private function replayContribution(bool $contributes): \Throwable {
+
+		return $this->replayPage('quotation/suggestion', 'doUpdateContribution', 'POST', \user\UserLib::getByEmail(self::EMAIL_ADMIN), [
+			'id' => (string)$this->eStructure['id'],
+			'community' => (string)$this->eStructureNetwork['id'],
+			'contributes' => $contributes ? '1' : '0',
+		]);
 
 	}
 
@@ -274,7 +382,7 @@ class SuggestionForeignTest extends \catalog\CatalogFixtureTest {
 			'community' => $eStructureCommunity,
 			'sector' => NULL,
 			'name' => 'Filière du test '.uniqid(),
-			'production' => NULL,
+			'production' => new \reference\Production(),
 		]);
 
 		// Sans build() : il jugerait le nom saisi, que le test fixe à une valeur valide

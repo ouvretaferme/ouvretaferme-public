@@ -21,7 +21,7 @@ new AdaptativeView('importProducts', function($data, StructureTemplate $t) {
 	
 	echo '<div class="util-block-info">';
 		echo '<p>'.s("Vous pouvez importer sur {siteName} votre gamme de produits au format CSV.<br/>Le fichier que vous importez doit respecter un format qui est décrit dans la documentation.").'</p>';
-		echo \learning\HelpUi::getButton(\learning\HelpUi::url('ie-produits'));
+		echo \learning\HelpUi::getButtonLabel(\learning\HelpUi::url('ie-produits'), s("Lire l'aide sur le format"));
 	echo '</div>';
 
 	echo new \main\CsvUi()->getImportButton($data->eStructure, '/product/csv:doImportProducts');
@@ -37,7 +37,7 @@ new AdaptativeView('importProductFile', function($data, StructureTemplate $t) {
 	$t->mainTitle = \main\DesignUi::getPageHeader(
 		p("Votre fichier CSV contient {value} produit", "Votre fichier CSV contient {value} produits", count($data->data['import'])),
 		back: \structure\StructureUi::urlDataImport($data->eStructure),
-		tools: '<a href="/product/csv:importProducts?id='.$data->eStructure['id'].'&reset" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
+		tools: '<a data-ajax="/product/csv:doResetProducts" post-id="'.$data->eStructure['id'].'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('upload', s("Téléverser un autre fichier")).'</a>'
 	);
 	
 	echo new \product\CsvUi()->getProducts($data->eStructure, $data->data);

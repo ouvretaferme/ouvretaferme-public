@@ -23,7 +23,7 @@ class JournalCode {
 
 		if(count === 1) {
 			confirmText = qs('[data-warning="journal-code-overwrite"][data-singular]').innerHTML;
-		} else {
+		} else if(count > 1) {
 			confirmText = qs('[data-warning="journal-code-overwrite"][data-plural]').innerHTML;
 		}
 

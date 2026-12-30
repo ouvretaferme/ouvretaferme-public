@@ -51,5 +51,20 @@ class CheckDepositSuggestionTest extends RegisterFixtureTest {
 
 	}
 
+	/** Une remise dont le relevé attend encore son compte ne se rapproche pas : elle n'est proposée qu'une fois ce compte choisi. */
+	public function testDepositWithoutAccountIsNotSuggested(): void {
+
+		$eRegister = $this->createRegisterOpen();
+		$eCashflow = $this->createCashflow(\bank\Cashflow::CREDIT, 125.80, 'REM CHQ');
+		$eBankAccount = $eCashflow['account'];
+
+		\bank\Cashflow::model()->update($eCashflow, ['account' => new \bank\BankAccount()]);
+		$this->assertFalse($this->isSuggested($eRegister, $eCashflow), 'sans compte, la remise n\'est pas proposée');
+
+		\bank\Cashflow::model()->update($eCashflow, ['account' => $eBankAccount]);
+		$this->assertTrue($this->isSuggested($eRegister, $eCashflow), 'son compte choisi, elle l\'est');
+
+	}
+
 }
 ?>

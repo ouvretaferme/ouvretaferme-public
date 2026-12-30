@@ -65,7 +65,69 @@ new Page(function($data) {
 		throw new RedirectAction(\preaccounting\BankUi::url($data->eStructure, mb_substr($from, 0, 7)).'&success=preaccounting\\Preaccounting::imported');
 
 	})
-	// Décochée, l'opération reste dans son mois et compte à attribuer ; recochée, l'import la reprend
+	// La fenêtre de l'import : les opérations qui ont reçu un compte seront importées, les autres sont écartées du mois
+	->post('doChooseAccounts', function($data) {
+
+		$data->eStructure->validate('canManageAccounting');
+
+		if($data->eStructure['eFinancialYear']->acceptAccountingWrite() === FALSE) {
+			throw new NotExpectedAction('Financial year is closed');
+		}
+
+		$month = \preaccounting\PurchaseLib::getMonthInFinancialYear($data->eStructure['eFinancialYear'], POST('from', '?string'));
+
+		if($month === NULL) {
+			throw new NotExistsAction();
+		}
+
+		$cCashflow = \preaccounting\BankLib::getUnproposed($data->eStructure, ...$month);
+
+		[
+			'cSuggestion' => $cSuggestion,
+			'reconciliated' => $reconciliated,
+			'hasAccount' => $hasAccount,
+		] = \preaccounting\BankLib::saveAccounts($data->eStructure, $cCashflow, POST('cashflows', 'array'), POST('importAccountNumber', 'array'), POST('accountQuery', 'array'), POST('importVatRate', 'array'), POST('suggestion', 'array'));
+
+		// Une opération ou une facture a changé pendant l'enregistrement
+		if($reconciliated < $cSuggestion->count()) {
+			throw new ReloadLayerAction('preaccounting', 'Reconciliation::reconciliatePartial');
+		}
+
+		if($cSuggestion->notEmpty()) {
+
+			if(\invoicing\OutgoingEventLib::isReconciliationWaitingConnection($cSuggestion)) {
+				throw new ReloadLayerAction('preaccounting', 'Reconciliation::reconciliateSeveralWaiting');
+			}
+
+			throw new ReloadLayerAction('preaccounting', ($cSuggestion->count() === 1) ? 'Reconciliation::reconciliate' : 'Reconciliation::reconciliateSeveral');
+
+		}
+
+		// Toutes les opérations laissées sans compte : aucun numéro n'est enregistré, la fenêtre se ferme sans message
+		if($hasAccount === FALSE) {
+			throw new ReloadLayerAction();
+		}
+
+		throw new ReloadLayerAction('preaccounting', 'Preaccounting::accountsChosen');
+
+	})
+	// Les écritures d'une opération au compte choisi dans l'aperçu, dont la TVA suit le compte : rien n'est enregistré
+	->post('doTryAccount', function($data) {
+
+		$data->eStructure->validate('canManageAccounting');
+
+		$month = \preaccounting\PurchaseLib::getMonthInFinancialYear($data->eStructure['eFinancialYear'], POST('from', '?string'));
+
+		if($month === NULL) {
+			throw new NotExistsAction();
+		}
+
+		$data->eCashflow = \preaccounting\BankLib::getWithAccount($data->eStructure, ...$month, cashflowId: POST('id', 'int'), accountNumber: POST('accountNumber'));
+
+		throw new ViewAction($data);
+
+	})
+	// Décochée, l'opération sort de son mois sans être importée ; recochée, l'import la reprend
 	->post('doDecline', function($data) {
 
 		$data->eStructure->validate('canManageAccounting');

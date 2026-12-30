@@ -23,14 +23,6 @@ class AmapTemplate extends GroupTemplate implements DynamicTemplate {
 	/** L'écran est l'un des onglets de l'espace de l'adhérent, qu'un autre gabarit peut titrer autrement. */
 	public bool $spaceTab = FALSE;
 
-	/**
-	 * La bande du tableau de bord, rendue en tête du contenu, et la phrase de ses distributions, qu'un
-	 * autre gabarit peut poser dans sa propre tête à la place de la bande.
-	 */
-	public string $mainHero = '';
-
-	public string $mainHeroContext = '';
-
 	private ?array $tabs = NULL;
 
 	/**
@@ -72,10 +64,6 @@ class AmapTemplate extends GroupTemplate implements DynamicTemplate {
 
 		return parent::getMain($stream);
 
-	}
-
-	protected function getContent(string $stream): string {
-		return $this->mainHero.$stream;
 	}
 
 	protected function getBandStyle(): string {

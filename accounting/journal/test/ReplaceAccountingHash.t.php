@@ -20,8 +20,8 @@ class ReplaceAccountingHashTest extends \bank\BankFixtureTest {
 		$eStructureDecor = \structure\Structure::getConnected();
 		\structure\Structure::setConnected($eSale['structure']);
 
-		$hash = OperationLib::generateHash();
-		$hashNew = OperationLib::generateHash();
+		$hash = OperationLib::generateHash(JournalSetting::HASH_LETTER_IMPORT_SELLING);
+		$hashNew = OperationLib::generateHash(JournalSetting::HASH_LETTER_WRITE);
 
 		// Sans SaleLib : le cas pose le même hash dans deux structures, ce que le produit ne fait pas,
 		// pour éprouver la borne de structure de la réécriture

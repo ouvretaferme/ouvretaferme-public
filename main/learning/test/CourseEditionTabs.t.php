@@ -81,7 +81,7 @@ class CourseEditionTabsTest extends \Test {
 
 	/**
 	 * L'onglet « Fiche technique » : un seul geste pour la modifier, qui ouvre son panneau. Une
-	 * formation en ligne de réseau y ajoute son prix et son financement, avec leur propre geste.
+	 * formation en ligne de réseau y lit son prix et son financement, que la roue modifie.
 	 */
 	public function testDetailsEmpty(): void {
 
@@ -89,7 +89,8 @@ class CourseEditionTabsTest extends \Test {
 
 		$details = $this->getPanel(new CourseUi()->getEdition($eCourse, new \Collection(), tab: 'details'));
 
-		$this->assertEquals(1, substr_count($details, 'course:updatePrice?id=1'), 'le prix avec son geste : '.$details);
+		$this->assertTrue(str_contains($details, 'Prix et financement'), 'le prix se lit : '.$details);
+		$this->assertFalse(str_contains($details, 'course:updateParameters'), 'sans geste propre');
 		$this->assertEquals(1, substr_count($details, 'href="/learning/course:updateDetails?id=1"'), 'un seul geste');
 
 	}
@@ -133,8 +134,8 @@ class CourseEditionTabsTest extends \Test {
 		$eCourse = $this->getCourseInMemory($this->getNetworkInMemory(), Course::ONLINE);
 
 		$cStaff = new \Collection([
-			11 => new Staff(['id' => 11, 'supervisor' => new Supervisor(['id' => 21, 'name' => 'Ada <b>Martin</b>', 'description' => NULL, 'handicap' => FALSE, 'status' => Supervisor::ACTIVE]), 'role' => 'formatrice', 'contact' => TRUE]),
-			12 => new Staff(['id' => 12, 'supervisor' => new Supervisor(['id' => 22, 'name' => 'Bruno Lefèvre', 'description' => 'Maraîcher dans la Drôme.', 'handicap' => TRUE, 'status' => Supervisor::INACTIVE]), 'role' => 'maraîcher formateur', 'contact' => FALSE]),
+			11 => new Staff(['id' => 11, 'supervisor' => new Supervisor(['id' => 21, 'name' => 'Ada <b>Martin</b>', 'email' => 'ada.martin@example.org', 'description' => NULL, 'handicap' => FALSE, 'status' => Supervisor::ACTIVE, 'state' => Supervisor::STATE_OUTSIDE]), 'role' => 'formatrice', 'contact' => TRUE]),
+			12 => new Staff(['id' => 12, 'supervisor' => new Supervisor(['id' => 22, 'name' => 'Bruno Lefèvre', 'email' => NULL, 'description' => 'Maraîcher dans la Drôme.', 'handicap' => TRUE, 'status' => Supervisor::INACTIVE, 'state' => Supervisor::STATE_INACTIVE]), 'role' => 'maraîcher formateur', 'contact' => FALSE]),
 		]);
 
 		$staff = $this->getPanel(new CourseUi()->getEdition($eCourse, new \Collection(), cStaff: $cStaff, tab: 'staff'));
@@ -207,6 +208,7 @@ class CourseEditionTabsTest extends \Test {
 			'externalOnly' => FALSE,
 			'externalUrl' => NULL,
 			'priceFunded' => NULL,
+			'priceSubscribed' => NULL,
 			'price' => NULL,
 			'funding' => NULL,
 			'fundingNote' => NULL,

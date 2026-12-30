@@ -25,7 +25,7 @@ class CatalogAgendaTest extends LearningDateFixtureTest {
 
 	/**
 	 * Sans date à venir au catalogue, l'onglet ne paraît pas, ni la barre avec lui : la page est la
-	 * vue Formations, et la loupe revient dans la tête. `tab=dates` dans l'adresse n'y change rien.
+	 * vue Formations. `tab=dates` dans l'adresse n'y change rien.
 	 */
 	public function testNoDates(): void {
 
@@ -49,10 +49,6 @@ class CatalogAgendaTest extends LearningDateFixtureTest {
 
 		$this->assertFalse($data->hasAgenda, 'aucune date à venir');
 		$this->assertEquals('formations', $data->tab, 'la page reste sur les formations');
-
-		$html = $this->renderRoute('formations', ['tab' => 'dates']);
-
-		$this->assertTrue(str_contains($html, 'Lime.Search.toggle(&quot;#learning-catalog-search&quot;)'), 'la loupe dans la tête : '.$html);
 
 	}
 
@@ -95,6 +91,52 @@ class CatalogAgendaTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Une date dont les inscriptions sont en pause, par elle-même ou par sa formation, ne paraît pas
+	 * dans l'agenda, comme dans l'encart de l'accueil : chaque ligne mène à une inscription.
+	 */
+	public function testPaused(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::ACCEPTED, type: Course::REMOTE);
+		$eCoursePaused = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::ACCEPTED, type: Course::REMOTE);
+
+		$eDateOpen = $this->createDate($eCourse, 15);
+		$eDatePaused = $this->createDate($eCourse, 20);
+		$eDateCoursePaused = $this->createDate($eCoursePaused, 25);
+
+		$eDatePaused['enrollmentPaused'] = TRUE;
+		DateLib::update($eDatePaused, ['enrollmentPaused']);
+
+		$eCoursePaused['enrollmentPaused'] = TRUE;
+		CourseLib::update($eCoursePaused, ['enrollmentPaused']);
+
+		$data = $this->executeView('formations', ['tab' => 'dates']);
+
+		$dates = [];
+
+		foreach($data->ccDateMonth as $cDate) {
+			$dates = array_merge($dates, $cDate->getIds());
+		}
+
+		$this->assertEquals([$eDateOpen['id']], $dates, 'seule la date ouverte, ni '.$eDatePaused['id'].' en pause ni '.$eDateCoursePaused['id'].' de la formation en pause');
+		$this->assertEquals(1, $data->dates, 'le compteur de l\'onglet compte la seule date ouverte');
+
+		$eDateOpen['enrollmentPaused'] = TRUE;
+		DateLib::update($eDateOpen, ['enrollmentPaused']);
+
+		$data = $this->executeView('formations', ['tab' => 'dates']);
+
+		$this->assertFalse($data->hasAgenda, 'toutes les dates en pause : l\'onglet ne paraît pas');
+		$this->assertEquals('formations', $data->tab, 'la page reste sur les formations');
+
+	}
+
+	/**
 	 * L'agenda s'arrête à la fin du mois suivant, rangé par mois, puis « Voir l'autre date » l'ouvre en
 	 * entier. Quand rien ne tombe avant la borne, il montre tout plutôt qu'un onglet vide.
 	 */
@@ -124,7 +166,7 @@ class CatalogAgendaTest extends LearningDateFixtureTest {
 		$this->assertEquals(['2035-10', '2035-11'], $data->ccDateMonth->getKeys(), 'octobre et novembre, rangés par mois');
 		$this->assertEquals(1, $data->datesRemaining, 'décembre reste derrière le bouton');
 
-		$html = new CatalogUi()->getAgenda($data->ccDateMonth, $data->dates, $data->datesRemaining, $data->eThemeSelected, $data->eSubthemeSelected, $data->eLevelSelected);
+		$html = new CatalogUi()->getAgenda($data->search, $data->ccDateMonth, $data->dates, $data->datesRemaining);
 
 		$this->assertTrue(str_contains($html, 'href="/formations?tab=dates&amp;all=1"') or str_contains($html, 'href="/formations?tab=dates&all=1"'), 'le bouton ouvre l\'agenda en entier : '.$html);
 
@@ -166,8 +208,8 @@ class CatalogAgendaTest extends LearningDateFixtureTest {
 
 		$ui = new CatalogUi();
 
-		$tabs = $ui->getTabs($data->eThemeSelected, $data->eSubthemeSelected, $data->eLevelSelected, $data->tab, $data->courses, $data->dates);
-		$search = $ui->getSearch($data->cTheme, $data->cSubtheme, $data->cLevel, $data->eThemeSelected, $data->eSubthemeSelected, $data->eLevelSelected, $data->tab, $data->isFiltered);
+		$tabs = $ui->getTabs($data->search, $data->tab, $data->courses, $data->dates);
+		$search = $ui->getSearch($data->search, $data->cTheme, $data->cSubtheme, $data->cLevel);
 
 		$this->assertTrue(str_contains($tabs, 'href="/formations?level='.$eLevelOther['id'].'"'), 'l\'onglet Formations garde le filtre : '.$tabs);
 		$this->assertTrue(str_contains($tabs, 'href="/formations?tab=dates&amp;level='.$eLevelOther['id'].'"') or str_contains($tabs, 'href="/formations?tab=dates&level='.$eLevelOther['id'].'"'), 'l\'onglet ouvert aussi');

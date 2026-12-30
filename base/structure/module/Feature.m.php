@@ -52,6 +52,7 @@ class FeatureModel extends \ModuleModel {
 			'production' => ['bool', 'cast' => 'bool'],
 			'time' => ['bool', 'cast' => 'bool'],
 			'wallet' => ['bool', 'cast' => 'bool'],
+			'sequence' => ['bool', 'cast' => 'bool'],
 			'hasHr' => ['bool', 'cast' => 'bool'],
 			'hasContracts' => ['bool', 'cast' => 'bool'],
 			'hasShops' => ['bool', 'cast' => 'bool'],
@@ -75,6 +76,7 @@ class FeatureModel extends \ModuleModel {
 			'hasCommunitySchools' => ['bool', 'cast' => 'bool'],
 			'hasCommunityLearning' => ['bool', 'cast' => 'bool'],
 			'hasCommunityAid' => ['bool', 'cast' => 'bool'],
+			'hasCommunityTrial' => ['bool', 'cast' => 'bool'],
 			'hasStart' => ['bool', 'cast' => 'bool'],
 			'hasAmap' => ['bool', 'cast' => 'bool'],
 			'hasTrial' => ['bool', 'cast' => 'bool'],
@@ -83,7 +85,7 @@ class FeatureModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'structure', 'production', 'time', 'wallet', 'hasHr', 'hasContracts', 'hasShops', 'hasSales', 'hasMarket', 'hasInvoices', 'hasPurchases', 'hasCultivations', 'hasSequences', 'hasAccounting', 'hasFinancialYears', 'hasPdp', 'hasEnableBanking', 'hasWallet', 'hasStock', 'hasBaskets', 'hasQuotation', 'hasWebsite', 'hasCommunityVegetable', 'hasCommunitySections', 'hasCommunitySchools', 'hasCommunityLearning', 'hasCommunityAid', 'hasStart', 'hasAmap', 'hasTrial', 'hasToolbox', 'betaDashboard'
+			'id', 'structure', 'production', 'time', 'wallet', 'sequence', 'hasHr', 'hasContracts', 'hasShops', 'hasSales', 'hasMarket', 'hasInvoices', 'hasPurchases', 'hasCultivations', 'hasSequences', 'hasAccounting', 'hasFinancialYears', 'hasPdp', 'hasEnableBanking', 'hasWallet', 'hasStock', 'hasBaskets', 'hasQuotation', 'hasWebsite', 'hasCommunityVegetable', 'hasCommunitySections', 'hasCommunitySchools', 'hasCommunityLearning', 'hasCommunityAid', 'hasCommunityTrial', 'hasStart', 'hasAmap', 'hasTrial', 'hasToolbox', 'betaDashboard'
 		]);
 
 		$this->propertiesToModule += [
@@ -107,6 +109,9 @@ class FeatureModel extends \ModuleModel {
 				return TRUE;
 
 			case 'wallet' :
+				return FALSE;
+
+			case 'sequence' :
 				return FALSE;
 
 			case 'hasHr' :
@@ -176,6 +181,9 @@ class FeatureModel extends \ModuleModel {
 				return FALSE;
 
 			case 'hasCommunityAid' :
+				return FALSE;
+
+			case 'hasCommunityTrial' :
 				return FALSE;
 
 			case 'hasStart' :
@@ -254,6 +262,10 @@ class FeatureModel extends \ModuleModel {
 
 	public function whereWallet(...$data): FeatureModel {
 		return $this->where('wallet', ...$data);
+	}
+
+	public function whereSequence(...$data): FeatureModel {
+		return $this->where('sequence', ...$data);
 	}
 
 	public function whereHasHr(...$data): FeatureModel {
@@ -346,6 +358,10 @@ class FeatureModel extends \ModuleModel {
 
 	public function whereHasCommunityAid(...$data): FeatureModel {
 		return $this->where('hasCommunityAid', ...$data);
+	}
+
+	public function whereHasCommunityTrial(...$data): FeatureModel {
+		return $this->where('hasCommunityTrial', ...$data);
 	}
 
 	public function whereHasStart(...$data): FeatureModel {

@@ -52,5 +52,5 @@ new \asset\AllocationPage(function($data) {
 
 		throw new ReloadAction('asset', 'Allocation::deleted');
 
-	});
+	}, delete: fn(\asset\Allocation $e) => \asset\AllocationLib::deleteUnderLock($e));
 ?>

@@ -41,7 +41,7 @@ class CoverageTest extends ProofFixtureTest {
 
 		$this->assertEquals([$hash => ['covered' => 80.0, 'total' => 250.0]], CoverageLib::getPartialByHashes([$hash]), 'le groupe est couvert en partie');
 
-		$cOperation = CoverageLib::getUncoveredOperations(fn(\journal\OperationModel $mOperation) => $mOperation->whereHash($hash));
+		$cOperation = CoverageLib::getUncoveredOperations(fn(\journal\OperationModel $mOperation) => $mOperation->whereHash($hash))->sort(['accountLabel' => SORT_ASC]);
 		$this->assertEquals([102.0, 68.0], array_values($cOperation->getColumn('uncovered')), 'les 170 € non couverts se répartissent au prorata des charges');
 
 		$amounts = \journal\TrialBalanceLib::extractWithoutProofByAccounts(new \Search(['precision' => 8]), $this->getFinancialYear());

@@ -21,6 +21,12 @@ namespace preaccounting;
  * - au livre des recettes, tout achat s'écrit au compte d'achats : le partage par compte ne s'y voit pas, et le cas
  *   vérifie seulement que rien n'entre en 2154.
  *
+ * L'approbation partielle envoyée à la plateforme (`invoicing\EventLib::buildPartialApprovalReportedData()`) s'éprouve
+ * ici aussi, sur une seconde facture sans groupe, relue de la base, dont la ventilation ne se retrouve pas depuis les
+ * lignes : trois lignes de 21,00 HT à 5,5 % et trois de 10,33 HT à 20 %. Le vendeur déclare 3,46 de TVA sur 63,00, là où
+ * le calcul fait 3,465 soit 3,47, et 6,20 sur 30,99 : 66,46 et 37,19, donc 103,65 TTC. Les autres cas du calcul sont dans
+ * `invoicing\PartialApprovalTest`.
+ *
  * Lancement : dev/test package=preaccounting file=InvoicingGroupLine
  */
 class InvoicingGroupLineTest extends AssetPurchaseFixtureTest {
@@ -127,8 +133,8 @@ class InvoicingGroupLineTest extends AssetPurchaseFixtureTest {
 	/**
 	 * Une ligne de groupe n'est pas un article : le dictionnaire des natures ne l'apprend pas
 	 * (`DictionaryItemLib::prepareByInvoicing()`), et l'approbation partielle envoyée à la plateforme (MDG-43) ne
-	 * compte que le TTC des lignes de détail, 300,00 × 1,055 + 400,00 × 1,055 + 148,95 × 1,055 = 316,50 + 422,00 +
-	 * 157,14 = 895,64 à 5,5 %, et 349,51 × 1,1 + 200,00 × 1,1 = 384,46 + 220,00 = 604,46 à 10 %.
+	 * la compte ni approuvée ni refusée. L'écran ne propose que les lignes de détail : toutes cochées, elles font
+	 * 848,95 + 46,69 = 895,64 à 5,5 % et 549,51 + 54,95 = 604,46 à 10 %, sans aucun montant refusé.
 	 */
 	public function testNotAnArticle(): void {
 
@@ -156,9 +162,99 @@ class InvoicingGroupLineTest extends AssetPurchaseFixtureTest {
 				['currency_code' => 'EUR', 'amount' => 895.64, 'type_code' => \invoicing\InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT, 'value_percent' => 5.5],
 				['currency_code' => 'EUR', 'amount' => 604.46, 'type_code' => \invoicing\InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT, 'value_percent' => 10.0],
 			],
-			\invoicing\EventLib::buildPartialApprovalReportedData($eInvoicing['cLine'], $eInvoicing['cLine']->getIds()),
-			'l\'approbation de toutes les lignes compte le TTC des lignes de détail'
+			\invoicing\EventLib::buildPartialApprovalReportedData($eInvoicing, $eInvoicing['cLine']->find(fn(\invoicing\Line $eLine) => $eLine['subtype'] === \invoicing\Line::DETAIL)->getIds()),
+			'l\'approbation de toutes les lignes de détail ne laisse aucun montant refusé'
 		);
+
+	}
+
+	/** Un taux approuvé et l'autre refusé, chacun en entier : chacun a le TTC que la facture en demande. */
+	public function testApprovalOfAWholeRate(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$eInvoicing = $this->createRounded();
+
+		$this->assertEquals(
+			[
+				[\invoicing\InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT, 5.5, 66.46],
+				[\invoicing\InvoicingSetting::AMOUNT_NOT_APPROVED_INCLUDING_VAT, 20.0, 37.19],
+			],
+			$this->getReportedAmounts($eInvoicing, ['Pommes', 'Poires', 'Coings']),
+			'trois lignes de 21,00 HT à 5,5 % approuvées, les trois lignes à 20 % refusées'
+		);
+
+	}
+
+	/**
+	 * Deux taux approuvés chacun en partie : 42,00 + 2,31 = 44,31 et 10,33 + 2,07 = 12,40 approuvés, 66,46 - 44,31 = 22,15
+	 * et 37,19 - 12,40 = 24,79 refusés.
+	 */
+	public function testPartialApprovalOfTwoRates(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$eInvoicing = $this->createRounded();
+
+		$this->assertEquals(
+			[
+				[\invoicing\InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT, 5.5, 44.31],
+				[\invoicing\InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT, 20.0, 12.40],
+				[\invoicing\InvoicingSetting::AMOUNT_NOT_APPROVED_INCLUDING_VAT, 5.5, 22.15],
+				[\invoicing\InvoicingSetting::AMOUNT_NOT_APPROVED_INCLUDING_VAT, 20.0, 24.79],
+			],
+			$this->getReportedAmounts($eInvoicing, ['Pommes', 'Coings', 'Cagettes']),
+			'chaque sens et chaque taux a son montant'
+		);
+
+	}
+
+	/** Toutes les lignes approuvées font le TTC de la facture, au centime. */
+	public function testApprovalOfAllLinesIsTheInvoiceTotal(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$eInvoicing = $this->createRounded();
+
+		$reportedAmounts = $this->getReportedAmounts($eInvoicing, $eInvoicing['cLine']->getColumn('name'));
+
+		$this->assertEquals(
+			[\invoicing\InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT, \invoicing\InvoicingSetting::AMOUNT_APPROVED_INCLUDING_VAT],
+			array_column($reportedAmounts, 0),
+			'rien n\'est refusé'
+		);
+
+		$this->assertEquals(103.65, $eInvoicing['priceIncludingVat'], 'le TTC de la facture du décor');
+		$this->assertEquals($eInvoicing['priceIncludingVat'], round(array_sum(array_column($reportedAmounts, 2)), 2), 'le montant approuvé est le TTC de la facture');
+
+	}
+
+	/**
+	 * Ce que l'approbation des lignes nommées déclare, en `[sens, taux, montant]` triés : l'ordre des lignes lues en base
+	 * n'est pas une promesse. Les lignes cochées arrivent du formulaire en chaînes.
+	 *
+	 * @return list<array{0: string, 1: float, 2: float}>
+	 */
+	private function getReportedAmounts(\invoicing\Invoicing $eInvoicing, array $names): array {
+
+		$approvedLineIds = $eInvoicing['cLine']->find(fn(\invoicing\Line $eLine) => in_array($eLine['name'], $names, TRUE))->getIds();
+
+		$this->assertEquals(count($names), count($approvedLineIds), 'les lignes à approuver sont dans la facture');
+
+		$reportedAmounts = array_map(
+			fn(array $entry) => [$entry['type_code'], $entry['value_percent'], $entry['amount']],
+			\invoicing\EventLib::buildPartialApprovalReportedData($eInvoicing, array_map(strval(...), $approvedLineIds))
+		);
+
+		sort($reportedAmounts);
+
+		return $reportedAmounts;
 
 	}
 
@@ -183,10 +279,7 @@ class InvoicingGroupLineTest extends AssetPurchaseFixtureTest {
 			],
 		]);
 
-		// Les lignes que le décor pose par taux font place à celles de la facture
-		\invoicing\Line::model()->whereInvoicing($eInvoicing)->delete();
-
-		$lines = [
+		$this->replaceLines($eInvoicing, [
 			['Fruits', \invoicing\Line::GROUP, 848.95, 5.5, self::ACCOUNT_GROUP, \invoicing\Line::SERVICE],
 			['Pommes', \invoicing\Line::DETAIL, 300.00, 5.5, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
 			['Poires', \invoicing\Line::DETAIL, 400.00, 5.5, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
@@ -194,7 +287,46 @@ class InvoicingGroupLineTest extends AssetPurchaseFixtureTest {
 			['Légumes', \invoicing\Line::GROUP, 549.51, 10.0, NULL, \invoicing\Line::SERVICE],
 			['Carottes', \invoicing\Line::DETAIL, 349.51, 10.0, self::ACCOUNT_DETAIL_INTERMEDIATE, \invoicing\Line::GOOD],
 			['Poireaux', \invoicing\Line::DETAIL, 200.00, 10.0, self::ACCOUNT_DETAIL_INTERMEDIATE, \invoicing\Line::GOOD],
-		];
+		]);
+
+		$this->createPaymentOnInvoicing($eInvoicing, 1500.10, $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, 1500.10, 'Virement fournisseur du décor'));
+
+		$eInvoicing = InvoicingLib::getByIds([$eInvoicing['id']])->first();
+		InvoicingLib::attachItemsToLines(new \Collection([$eInvoicing]));
+
+		return $eInvoicing;
+
+	}
+
+	/** La facture sans groupe, aux arrondis de l'en-tête, relue de la base. */
+	private function createRounded(): \invoicing\Invoicing {
+
+		$eInvoicing = $this->createInvoicingIn(103.65, 5.5, [
+			'priceExcludingVat' => 93.99,
+			'vat' => 9.66,
+			'vatByRate' => [
+				['vatRate' => 5.5, 'amount' => 63.00, 'vat' => 3.46, 'vatCategoryCode' => 'S'],
+				['vatRate' => 20.0, 'amount' => 30.99, 'vat' => 6.20, 'vatCategoryCode' => 'S'],
+			],
+		]);
+
+		$this->replaceLines($eInvoicing, [
+			['Pommes', NULL, 21.00, 5.5, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
+			['Poires', NULL, 21.00, 5.5, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
+			['Coings', NULL, 21.00, 5.5, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
+			['Cagettes', NULL, 10.33, 20.0, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
+			['Ficelle', NULL, 10.33, 20.0, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
+			['Étiquettes', NULL, 10.33, 20.0, self::ACCOUNT_DETAIL_REDUCED, \invoicing\Line::GOOD],
+		]);
+
+		return InvoicingLib::getByIds([$eInvoicing['id']])->first();
+
+	}
+
+	/** Les lignes que le décor pose par taux font place à celles de la facture. */
+	private function replaceLines(\invoicing\Invoicing $eInvoicing, array $lines): void {
+
+		\invoicing\Line::model()->whereInvoicing($eInvoicing)->delete();
 
 		foreach($lines as $position => [$name, $subtype, $amount, $vatRate, $accountNumber, $nature]) {
 
@@ -215,13 +347,6 @@ class InvoicingGroupLineTest extends AssetPurchaseFixtureTest {
 			]));
 
 		}
-
-		$this->createPaymentOnInvoicing($eInvoicing, 1500.10, $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, 1500.10, 'Virement fournisseur du décor'));
-
-		$eInvoicing = InvoicingLib::getByIds([$eInvoicing['id']])->first();
-		InvoicingLib::attachItemsToLines(new \Collection([$eInvoicing]));
-
-		return $eInvoicing;
 
 	}
 

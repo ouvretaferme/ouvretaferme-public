@@ -28,7 +28,7 @@ class OperationMissingLib extends OperationMissingCrud {
 	/**
 	 * Ce que le panneau du motif montre du groupe : ses écritures, son montant, celui des lignes hors
 	 * des classes 4 et 5 qui portent l'étiquette (`OperationLib::fillOperations()`), à défaut ses
-	 * débits, et la TVA qu'il déduit avec l'écriture qui la porte (CL-75, Q2).
+	 * débits.
 	 */
 	public static function fillGroup(OperationMissing $e): void {
 
@@ -51,8 +51,6 @@ class OperationMissingLib extends OperationMissingCrud {
 
 		$e['cOperation'] = $cOperation;
 		$e['amount'] = round(($amount > 0.0) ? $amount : $debit, 2);
-		$e['vatDeductible'] = WithoutProofLib::getDeductibleVat($cOperation);
-		$e['eOperationVat'] = WithoutProofLib::getDeductibleVatOperation($cOperation);
 
 	}
 
@@ -132,17 +130,14 @@ class OperationMissingLib extends OperationMissingCrud {
 	}
 
 	/**
-	 * La trace de R-103 : un groupe marqué qui ne déduit aucune TVA compte ses charges sans TVA dans le
-	 * cumul, un groupe qui en déduit ou qui n'est plus marqué n'y compte pas.
+	 * La trace de R-103 : un groupe marqué compte ses charges dans le cumul, qu'il déduise ou non leur TVA,
+	 * un groupe qui n'est plus marqué n'y compte pas.
 	 */
 	public static function synchronizeTrace(string $hash): void {
 
 		\journal\OperationLib::unmarkWithoutProof($hash);
 
-		if(
-			OperationMissing::model()->whereHash($hash)->exists() and
-			WithoutProofLib::getDeductibleVat(\journal\OperationLib::getByHash($hash)) === 0.0
-		) {
+		if(OperationMissing::model()->whereHash($hash)->exists()) {
 			\journal\OperationLib::markWithoutProof($hash);
 		}
 

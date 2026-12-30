@@ -13,7 +13,7 @@ namespace amap;
  * 4. chez un producteur d'œufs et de légumes, le contrat de légumes n'est pas la suite du contrat
  *    d'œufs, même plus proche ;
  * 5. la copie d'un terminé est sa suite, même quand ses produits ont changé et qu'un autre contrat
- *    plus proche porte les siens, sauf une copie sans période ;
+ *    plus proche porte les siens, sauf une copie sans période ou sur les mêmes dates ;
  * 6. sans copie ni produit commun, le terminé n'a pas de suite et reste à reconduire ;
  * 7. les années d'une période tiennent en une année ou en deux ;
  * 8. un archivé a un bilan quand il livre une date, et lui seul : ni l'archivé sans date ni le
@@ -236,6 +236,14 @@ class ContractFinishedNextTest extends SubscriptionFixtureTest {
 		$eContractCopyWithoutPeriod = $this->contract($eProducer, $this->day(-100), $this->day(-50));
 		$this->tune($eContractCopyWithoutPeriod, ['duplicatedFrom' => $eContractAlone, 'startAt' => NULL, 'endAt' => NULL, 'subscriptionEndAt' => NULL]);
 
+		// Un contrat dupliqué sur ses propres dates : la saison suivante est encore à faire.
+		$eContractTwin = $this->contract($eProducer, $this->day(-800), $this->day(-700));
+		$this->open($eContractTwin);
+
+		$eContractTwinCopy = $this->contract($eProducer, $this->day(-800), $this->day(-700));
+		$this->open($eContractTwinCopy);
+		$this->tune($eContractTwinCopy, ['duplicatedFrom' => $eContractTwin]);
+
 		$this->connect($this->userProducer);
 
 		$data = $this->readList($eProducer, Contract::PRODUCER);
@@ -243,6 +251,8 @@ class ContractFinishedNextTest extends SubscriptionFixtureTest {
 		$this->assertTrue($eContractCloser['startAt'] < $eContractCopy['startAt'], 'témoin : le contrat qui porte le produit ne commence pas avant la copie');
 		$this->assertTrue($data->cContractFinished[$eContractFinished['id']]['eContractNext']->is($eContractCopy), 'la suite du terminé n\'est pas sa copie');
 		$this->assertTrue($data->cContractFinished[$eContractAlone['id']]['eContractNext']->empty(), 'une copie sans période est la suite du terminé');
+		$this->assertTrue($data->cContractFinished[$eContractTwin['id']]['eContractNext']->empty(), 'une copie sur les mêmes dates est la suite du terminé');
+		$this->assertTrue($data->cContractFinished[$eContractTwin['id']]['renewable'], 'le terminé dupliqué sur ses dates n\'est plus à reconduire');
 
 	}
 

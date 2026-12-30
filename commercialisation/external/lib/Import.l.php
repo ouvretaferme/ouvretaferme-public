@@ -49,9 +49,11 @@ class ImportLib {
 
 		// Écritures, toutes annulées au premier refus
 
+		$sheets = self::getSheetsSameDay($eDocument);
+
 		\selling\Sale::model()->beginTransaction();
 
-		$eDocumentLocked = self::lock($eDocument);
+		$eDocumentLocked = self::lock($eDocument, $sheets);
 
 		// Deux imports du même ticket lancés ensemble ont passé tous deux la précondition : relu sous
 		// verrou, le second trouve le ticket importé et n'écrit pas une seconde vente. De même pour un
@@ -67,6 +69,11 @@ class ImportLib {
 		if(DocumentLib::getReportImported($eDocument)->notEmpty()) {
 			\selling\Sale::model()->commit();
 			Document::fail('reportImported');
+			$fw->validate();
+		}
+
+		if(self::acceptDuplicate($eDocument, $input) === FALSE) {
+			\selling\Sale::model()->commit();
 			$fw->validate();
 		}
 
@@ -176,11 +183,22 @@ class ImportLib {
 
 		$fw = new \FailWatch();
 
+		$sheets = self::getSheetsSameDay($eDocument);
+
 		\selling\Sale::model()->beginTransaction();
 
-		if(self::lock($eDocument)->acceptImport() === FALSE) {
+		if(self::lock($eDocument, $sheets)->acceptImport() === FALSE) {
 			\selling\Sale::model()->commit();
 			Document::fail('status');
+			$fw->validate();
+		}
+
+		// Une copie de la commande, ou pour une feuille un adhérent d'une copie, importée pendant la préparation
+		if(
+			self::acceptDuplicateOrder($eDocument) === FALSE or
+			($eDocument->isSheet() and self::acceptSheetAsOne($eDocument) === FALSE)
+		) {
+			\selling\Sale::model()->commit();
 			$fw->validate();
 		}
 
@@ -227,8 +245,6 @@ class ImportLib {
 			'control' => $control,
 		] = self::checkSheet($eDocumentSheet, $eStructure);
 
-		$cMemberImported = $eDocumentSheet['cMember']->find(fn(Document $eMember) => $eMember['sheetState'] === SheetLib::TODO);
-
 		$fw = new \FailWatch();
 
 		$cSale = new \Collection();
@@ -238,11 +254,33 @@ class ImportLib {
 			$control['rates'] :
 			array_fill_keys($cLineSheet->getKeys(), NULL);
 
+		$sheets = self::getSheetsSameDay($eDocumentSheet);
+
 		\selling\Sale::model()->beginTransaction();
 
-		if(self::lock($eDocumentSheet)->acceptImport() === FALSE) {
+		if(self::lock($eDocumentSheet, $sheets)->acceptImport() === FALSE) {
 			\selling\Sale::model()->commit();
 			Document::fail('status');
+			$fw->validate();
+		}
+
+		// Relus sous le verrou, qui tient les feuilles du même jour : une copie de la feuille importée pendant la
+		// vérification a fait la vente de toute la feuille, ou celle d'adhérents qui n'en reçoivent pas une seconde
+		$eSaleSheet = SheetLib::getSaleImportedAsOne($eDocumentSheet);
+
+		if($eSaleSheet->notEmpty()) {
+			\selling\Sale::model()->commit();
+			Document::fail('duplicate', ['eSale' => $eSaleSheet]);
+			$fw->validate();
+		}
+
+		SheetLib::fillMembers($eDocumentSheet, $eStructure);
+
+		$cMemberImported = $eDocumentSheet['cMember']->find(fn(Document $eMember) => $eMember['sheetState'] === SheetLib::TODO);
+
+		if($cMemberImported->empty()) {
+			\selling\Sale::model()->commit();
+			Document::fail('sheetNothing');
 			$fw->validate();
 		}
 
@@ -439,28 +477,90 @@ class ImportLib {
 	}
 
 	/**
-	 * Le verrou de l'import, première lecture de sa transaction : la ligne du document, ou pour un
-	 * document qui porte un numéro de rapport toute la plage de sa balance et de son rapport, qui contient
-	 * la sienne. Un rapport Z et les tickets de sa période se verrouillent ainsi les uns les autres, et
-	 * un seul verrou évite que deux imports tiennent chacun sa ligne en attendant celle de l'autre.
+	 * Les feuilles AmapJ du même jour qu'une feuille, que `lock()` verrouille ensuite par leur clé primaire, et rien
+	 * pour un autre document. Lues sans verrou : verrouillée, la lecture passerait par l'index `sheet`, commun à tous
+	 * les documents qui ne sont pas la vente d'un adhérent, et les tiendrait tous jusqu'à la fin de l'import. Lues
+	 * avant la transaction : sous REPEATABLE READ, la première lecture simple d'une transaction en fige l'instantané,
+	 * et l'import relirait après l'attente du verrou un état d'avant la feuille importée pendant cette attente.
+	 *
+	 * Une feuille du même jour déposée après cette lecture n'est pas verrouillée ici, mais son import la lit et
+	 * verrouille celle-ci, déposée avant elle : deux imports de feuilles du même jour verrouillent toujours une ligne
+	 * en commun, et le second attend le premier.
 	 */
-	private static function lock(Document $eDocument): Document {
+	private static function getSheetsSameDay(Document $eDocument): array {
 
-		if($eDocument['report'] === NULL) {
-
-			return Document::model()
-				->select(['status'])
-				->whereId($eDocument['id'])
-				->getForUpdate();
-
+		if(
+			$eDocument->isSheet() === FALSE or
+			$eDocument['date'] === NULL
+		) {
+			return [];
 		}
 
-		$cDocumentLocked = Document::model()
-			->select(['id', 'status'])
-			->whereScale($eDocument['scale'])
-			->whereReport($eDocument['report'])
-			->option('for-update')
-			->getCollection(index: 'id');
+		return Document::model()
+			->whereSoftware(ReadAmapjLib::SOFTWARE)
+			->whereSheet(NULL)
+			->whereDate($eDocument['date'])
+			->getColumn('id');
+
+	}
+
+	/**
+	 * Le verrou de l'import, première lecture de sa transaction : la ligne du document et celles de ses copies,
+	 * quel que soit leur statut. Pour un document qui porte un numéro de rapport, c'est toute la plage de sa balance
+	 * et de son rapport, qui contient la sienne : un rapport Z et les tickets de sa période se verrouillent ainsi les
+	 * uns les autres. Pour une feuille AmapJ, ce sont les feuilles du même jour, dont les adhérents se retiennent
+	 * entre eux. Pour un autre document, ce qui le désigne comme copie (`DocumentLib::applyCopy()`). Deux copies
+	 * déposées ensemble s'importent ainsi l'une après l'autre, et la seconde relit le doublon qu'a fait la première.
+	 * Une seule lecture verrouillante, dans l'ordre d'un index, évite que deux imports tiennent chacun sa ligne en
+	 * attendant celle de l'autre. Les feuilles du même jour sont celles que `getSheetsSameDay()` a lues avant la
+	 * transaction, verrouillées par leur clé primaire.
+	 */
+	private static function lock(Document $eDocument, array $sheets): Document {
+
+		if($eDocument['report'] !== NULL) {
+
+			$cDocumentLocked = Document::model()
+				->select(['id', 'status'])
+				->whereScale($eDocument['scale'])
+				->whereReport($eDocument['report'])
+				->option('for-update')
+				->getCollection(index: 'id');
+
+		} else {
+
+			// Les copies se lisent par l'index de ce qui les désigne, jamais par un OR ni un tri sur l'identifiant, que
+			// MySQL servirait par la clé primaire en verrouillant chaque ligne parcourue. Le document en fait partie :
+			// deux copies importées ensemble parcourent le même index dans le même ordre, et la seconde attend la
+			// première sans la croiser
+			$mDocument = Document::model()->select(['id', 'status']);
+
+			if($eDocument->isSheet()) {
+
+				$mDocument->whereId('IN', array_values(array_unique([$eDocument['id'], ...$sheets])));
+
+			} else if(DocumentLib::applyCopy($mDocument, $eDocument) === NULL) {
+				$mDocument->whereId($eDocument['id']);
+			}
+
+			$cDocumentLocked = $mDocument
+				->option('for-update')
+				->getCollection(index: 'id');
+
+			// Un document changé depuis sa lecture ne répond plus à ses propres critères : il se verrouille par son id
+			if($cDocumentLocked->offsetExists($eDocument['id']) === FALSE) {
+
+				$eDocumentLocked = Document::model()
+					->select(['id', 'status'])
+					->whereId($eDocument['id'])
+					->getForUpdate();
+
+				if($eDocumentLocked->notEmpty()) {
+					$cDocumentLocked[$eDocumentLocked['id']] = $eDocumentLocked;
+				}
+
+			}
+
+		}
 
 		return $cDocumentLocked->offsetExists($eDocument['id']) ? $cDocumentLocked[$eDocument['id']] : new Document();
 
@@ -575,19 +675,7 @@ class ImportLib {
 		// Comparé à la date de vente validée, celle que portent les tickets déjà importés
 		$eDocument['date'] = $eSale['deliveredAt'];
 
-		$eDocumentDuplicate = DocumentLib::getDuplicate($eDocument);
-
-		if($eDocumentDuplicate->notEmpty()) {
-
-			$eSaleDuplicate = \selling\SaleLib::getById($eDocumentDuplicate['sale']);
-
-			if($eDocumentDuplicate['probable'] === FALSE) {
-				Document::fail('duplicate', ['eSale' => $eSaleDuplicate]);
-			} else if(var_filter($input['duplicate'] ?? NULL, 'bool') === FALSE) {
-				Document::fail('duplicateProbable', ['eSale' => $eSaleDuplicate]);
-			}
-
-		}
+		self::acceptDuplicate($eDocument, $input);
 
 		$payments = self::getPayments($eStructure, $eCustomer, $eDocument, $deduction['amountIncludingVat'], $input);
 
@@ -600,6 +688,69 @@ class ImportLib {
 			'control' => $control,
 			'payments' => $payments,
 		];
+
+	}
+
+	/**
+	 * Le document n'est la copie d'aucun document importé, ou d'un doublon seulement probable que l'utilisateur a
+	 * confirmé. Jugé par `prepare()`, puis de nouveau sous le verrou de l'import (`lock()`), qui tient les copies : un
+	 * refus est posé en fail et rend FALSE.
+	 */
+	private static function acceptDuplicate(Document $eDocument, array $input): bool {
+
+		$eDocumentDuplicate = DocumentLib::getDuplicate($eDocument);
+
+		if($eDocumentDuplicate->empty()) {
+			return TRUE;
+		}
+
+		$eSaleDuplicate = \selling\SaleLib::getById($eDocumentDuplicate['sale']);
+
+		if($eDocumentDuplicate['probable'] === FALSE) {
+			Document::fail('duplicate', ['eSale' => $eSaleDuplicate]);
+			return FALSE;
+		}
+
+		if(var_filter($input['duplicate'] ?? NULL, 'bool') === FALSE) {
+			Document::fail('duplicateProbable', ['eSale' => $eSaleDuplicate]);
+			return FALSE;
+		}
+
+		return TRUE;
+
+	}
+
+	// Comme `acceptDuplicate()`, pour une commande, dont la copie se reconnaît toujours à coup sûr
+	private static function acceptDuplicateOrder(Document $eDocument): bool {
+
+		$eDocumentDuplicate = DocumentLib::getDuplicate($eDocument);
+
+		if($eDocumentDuplicate->empty()) {
+			return TRUE;
+		}
+
+		Document::fail('duplicateOrder', ['eSale' => \selling\SaleLib::getById($eDocumentDuplicate['sale'])]);
+		return FALSE;
+
+	}
+
+	/**
+	 * Une feuille AmapJ dont un adhérent a déjà sa vente du jour, née d'une feuille de la même AMAP, ne fait pas en
+	 * plus une vente pour toute la feuille ; une autre commande du même client ce jour-là ne la retient pas. Jugé par
+	 * `prepareOrder()`, puis sous le verrou de l'import, qui tient les feuilles du même jour (`lock()`).
+	 */
+	private static function acceptSheetAsOne(Document $eDocumentSheet): bool {
+
+		SheetLib::fillMembers($eDocumentSheet, \structure\Structure::getConnected());
+
+		$eDocumentMember = $eDocumentSheet['cMember']->find(fn(Document $eDocumentMember) => $eDocumentMember['sheetState'] === SheetLib::IMPORTED)->first();
+
+		if($eDocumentMember !== NULL) {
+			Document::fail('sheetMembers', ['eSale' => $eDocumentMember['eSaleSheet']]);
+			return FALSE;
+		}
+
+		return TRUE;
 
 	}
 
@@ -650,26 +801,14 @@ class ImportLib {
 
 		$eDocument['date'] = $eSale['deliveredAt'];
 
-		// Une feuille AmapJ dont un adhérent a déjà sa vente du jour, née d'une feuille de la même AMAP, ne fait
-		// pas en plus une vente pour toute la feuille ; une autre commande du même client ce jour-là ne la retient pas
-		if($eDocument->isSheet()) {
-
-			SheetLib::fillMembers($eDocument, $eStructure);
-
-			$eDocumentMember = $eDocument['cMember']->find(fn(Document $eDocumentMember) => $eDocumentMember['sheetState'] === SheetLib::IMPORTED)->first();
-
-			if($eDocumentMember !== NULL) {
-				Document::fail('sheetMembers', ['eSale' => $eDocumentMember['eSaleSheet']]);
-				$fw->validate();
-			}
-
+		if(
+			$eDocument->isSheet() and
+			self::acceptSheetAsOne($eDocument) === FALSE
+		) {
+			$fw->validate();
 		}
 
-		$eDocumentDuplicate = DocumentLib::getDuplicate($eDocument);
-
-		if($eDocumentDuplicate->notEmpty()) {
-			Document::fail('duplicateOrder', ['eSale' => \selling\SaleLib::getById($eDocumentDuplicate['sale'])]);
-		}
+		self::acceptDuplicateOrder($eDocument);
 
 		$fw->validate();
 
@@ -1184,6 +1323,7 @@ class ImportLib {
 			if(
 				$eLine['quantitySale'] === NULL and
 				$eItem['packaging'] !== NULL and
+				$eLine['quantity'] > 0.0 and
 				round($eItem['packaging'], 4) === round($number / $eLine['quantity'], 4)
 			) {
 				$number = $eLine['quantity'];

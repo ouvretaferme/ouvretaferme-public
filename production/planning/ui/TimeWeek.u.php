@@ -25,16 +25,6 @@ class TimeWeekUi {
 
 	}
 
-	public function getWho(\user\User $eUser, string $size = '1.5rem'): string {
-
-		if($eUser->empty()) {
-			return '<span class="planning-week-time-who">'.\Asset::icon('people').' '.s("Équipe").'</span>';
-		}
-
-		return '<span class="planning-week-time-who">'.\user\UserUi::getVignette($eUser, $size).'<span class="planning-week-time-who-name">'.$eUser->getName().'</span></span>';
-
-	}
-
 	/**
 	 * Un jour du composant `util-days`, le même sur toutes les surfaces, rendu par `\main\DesignUi::getDay()` : la
 	 * journée en gras, puis la colonne, dont la hauteur suit la journée sur `TimeWeekLib::SCALE` et dont le bas se remplit des

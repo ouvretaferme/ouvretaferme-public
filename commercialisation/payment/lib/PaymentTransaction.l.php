@@ -7,6 +7,9 @@ class PaymentTransactionLib {
 
 	private static bool $recalculate = TRUE;
 
+	// Le recalcul en cours est celui d'une relecture après validation, qui ne s'en redemande pas une autre
+	private static bool $isRecheck = FALSE;
+
 	/**
 	 * Vérification intégrale des données car le build() ne fait pas les vérifications métier
 	 * Trop de comportements différents avec le paiement en ligne et la caisse enregistreuse
@@ -19,8 +22,13 @@ class PaymentTransactionLib {
 	 *
 	 * `$readerPosition` désigne la carte SumUp que le TPE paie. Elle ne cherche pas de transaction, puisque c'est celle
 	 * du TPE qui la paiera, et sa date est celle du paiement au TPE, que seul le rejeu connaît.
+	 *
+	 * `$isUnchanged` dit qu'une liste de l'API redit les règlements tels qu'ils sont enregistrés. Ils reviennent alors sans
+	 * être jugés : dans une liste qui change, un règlement non payé perd son montant, ou devient payé à côté d'un autre.
 	 */
-	public static function prepare(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, array $input, ?string $origin = NULL, ?int $readerPosition = NULL): \Collection {
+	public static function prepare(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, array $input, ?string $origin = NULL, ?int $readerPosition = NULL, ?bool &$isUnchanged = NULL): \Collection {
+
+		$isUnchanged = FALSE;
 
 		// L'API et le rejeu portent une liste de règlements, le formulaire un tableau par propriété indexé par position,
 		// plus une ligne vide en dernier qui sert de gabarit au navigateur.
@@ -29,6 +37,18 @@ class PaymentTransactionLib {
 			// L'état complet voulu se dit, même vide (`[]`) : un corps qui ne le porte pas effacerait tous les règlements
 			if(($input['payments'] ?? NULL) === NULL) {
 				Payment::fail('payments.missing');
+				return new \Collection();
+			}
+
+			// Un `id` mal écrit ne retrouve pas son règlement, qui serait remplacé, ou doublé s'il est figé
+			if(
+				is_array($input['payments']) === FALSE or
+				array_all($input['payments'], fn(mixed $payment): bool => (
+					is_array($payment) and
+					(($payment['id'] ?? '') === '' or \Filter::check('serial32', $payment['id']))
+				)) === FALSE
+			) {
+				Payment::fail('payments.list');
 				return new \Collection();
 			}
 
@@ -78,6 +98,11 @@ class PaymentTransactionLib {
 		$cPaymentCurrent = PaymentTransactionLib::getAll($e, index: 'id');
 		$cPaymentNew = new \Collection();
 
+		// Lu avant la boucle, qui modifie ces règlements sur place
+		$paidTotalBefore = self::sumPaid($cPaymentCurrent);
+		$amountsCurrent = $cPaymentCurrent->getColumn('amountIncludingVat', 'id');
+		$refundsBefore = self::getRefundsBefore($e, $cPaymentCurrent);
+
 		$ids = array_slice($input['payment'], 0, -1, preserve_keys: TRUE);
 
 		if(
@@ -88,9 +113,20 @@ class PaymentTransactionLib {
 			return new \Collection();
 		}
 
-		// Paiements soumis et paiement déjà enregistrés et payés
+		if($origin === 'api') {
+
+			$cPaymentReplaceable = $cPaymentCurrent->find(fn(Payment $ePayment) => $ePayment->acceptReplace());
+			$isUnchanged = self::isListUnchanged($input, $ids, $cPaymentReplaceable);
+
+			if($isUnchanged) {
+				return $cPaymentReplaceable;
+			}
+
+		}
+
+		// Les lignes que montre le panneau : celles qu'il poste, et celles qui ne se modifient plus, qu'il ne poste pas
 		$payments = count($ids) + $cPaymentCurrent
-			->find(fn($ePaymentCurrent) => $ePaymentCurrent['closed'])
+			->find(fn(Payment $ePaymentCurrent) => $ePaymentCurrent->acceptUpdate() === FALSE)
 			->count();
 
 		foreach($ids as $position => $id) {
@@ -115,6 +151,12 @@ class PaymentTransactionLib {
 			$isPaidAlready = (
 				$isExisting and
 				$ePaymentNew['status'] === Payment::PAID
+			);
+
+			// Comparé avant que la ligne ne modifie le règlement
+			$isLineUnchanged = (
+				$isExisting and
+				self::isLineUnchanged($input, $position, $ePaymentNew)
 			);
 
 			// Un règlement en échec ne le devient que par le prestataire ou par `PaymentLib::unpay()` : seul celui qui l'est
@@ -250,6 +292,16 @@ class PaymentTransactionLib {
 			// ligne neuve une valeur vide. Un autre statut se refuse : rangé non payé, il effacerait le montant
 			$status = $input['status'][$position] ?? NULL;
 
+			// Un client de l'API dit le statut de chaque règlement : oublié, il rangerait non payé un règlement seul, qui
+			// perdrait son montant et sa date
+			if(
+				$origin === 'api' and
+				($status === NULL or $status === '')
+			) {
+				Payment::fail('status.missing', ['payments['.$position.'].status'], wrapper: 'status['.$position.']');
+				return new \Collection();
+			}
+
 			if(
 				in_array($status, [NULL, '', Payment::PAID, Payment::NOT_PAID, Payment::FAILED], TRUE) === FALSE or
 				($status === Payment::FAILED and $isFailedAlready === FALSE)
@@ -293,19 +345,29 @@ class PaymentTransactionLib {
 
 			// Il doit y avoir un montant pour un règlement payé. Une ligne neuve sans montant n'est pas un
 			// règlement et saute, mais un règlement enregistré qui perd le sien serait effacé avec elle :
-			// il se refuse. Celui qu'une vente à 0 € a enregistré payé à 0 (`updatePaid()`) revient tel
-			// quel du formulaire comme de l'API, et saute comme avant.
+			// il se refuse. Celui qu'une vente à 0 € a enregistré payé à 0 (`updatePaid()`) reste s'il revient tel
+			// quel : sauté, `replaceCollection()` le supprimerait. Un client de l'API dit ce 0 : sans montant, ou avec un
+			// blanc que `var_filter()` lit 0, l'entrée se refuse, neuve comme enregistrée, au lieu de sauter derrière un 200.
 			if(
 				$amount === 0.0 and
 				$ePaymentNew['status'] === Payment::PAID
 			) {
 
 				if(
-					$isExisting and
-					($ePaymentNew['amountIncludingVat'] === NULL or round($ePaymentNew['amountIncludingVat'], 2) !== 0.0)
+					(
+						$origin === 'api' and
+						cast($amountPosted, 'string') === ''
+					) or (
+						$isExisting and
+						($ePaymentNew['amountIncludingVat'] === NULL or round($ePaymentNew['amountIncludingVat'], 2) !== 0.0)
+					)
 				) {
 					Payment::fail('amountIncludingVat.empty', wrapper: 'amountIncludingVat['.$position.']');
 					return new \Collection();
+				}
+
+				if($isPaidAlready and $isLineUnchanged) {
+					$cPaymentNew[] = $ePaymentNew;
 				}
 
 				continue;
@@ -314,8 +376,11 @@ class PaymentTransactionLib {
 
 			switch($ePaymentNew['status']) {
 
+				// Le panneau poste un montant qu'il cache tant que le règlement est non payé : seul celui déjà enregistré reste
 				case Payment::NOT_PAID :
-					$ePaymentNew['amountIncludingVat'] = NULL;
+					if($isLineUnchanged === FALSE) {
+						$ePaymentNew['amountIncludingVat'] = NULL;
+					}
 					$ePaymentNew['paidAt'] = NULL;
 					break;
 
@@ -324,6 +389,12 @@ class PaymentTransactionLib {
 						'amountIncludingVat' => $amount,
 						'paidAt'=> $paidAt
 					], $l);
+
+					// Sans montant, la ligne refusée fausserait les totaux jugés ensuite
+					if($l->isInvalid('amountIncludingVat')) {
+						return new \Collection();
+					}
+
 					break;
 
 				// Un règlement refusé garde le montant enregistré par le prestataire ou par `PaymentLib::unpay()`, sans date :
@@ -363,12 +434,34 @@ class PaymentTransactionLib {
 
 		$eSalePass = self::getPassSale($e);
 
+		// Jugé avant le total : un règlement reçu corrigé en négatif le fausse aussi, et c'est la ligne qui est à corriger
 		if(
-			$eSalePass->notEmpty() and
-			self::isPartial($eSalePass, $cPaymentNew, $cPaymentCurrent->find(fn(Payment $ePayment) => $ePayment->acceptReplace() === FALSE), self::getPaidElsewhere($e, $eSalePass))
+			in_array($origin, ['form', 'api'], TRUE) and
+			self::checkPassSaleReceived($eSalePass, $cPaymentNew, $amountsCurrent) === FALSE
 		) {
-			Payment::fail(self::getPassFail($eSalePass));
 			return new \Collection();
+		}
+
+		$paidRefused = $eSalePass->empty() ? NULL : self::getPaidRefused($eSalePass, $cPaymentNew, $cPaymentCurrent->find(fn(Payment $ePayment) => $ePayment->acceptReplace() === FALSE), $refundsBefore, self::getPaidElsewhere($e, $eSalePass));
+
+		if($paidRefused !== NULL) {
+			Payment::fail(...self::getPassRefusal($eSalePass, ...$paidRefused));
+			return new \Collection();
+		}
+
+		if(
+			$e instanceof \selling\Sale and
+			self::acceptDepositsPaid($e, $cPaymentNew, $cPaymentCurrent->find(fn(Payment $ePayment) => $ePayment->acceptReplace() === FALSE), $paidTotalBefore) === FALSE
+		) {
+
+			if($eSalePass->empty() and $e['accountingHash'] !== NULL) {
+				Payment::fail('depositAccounted');
+			} else {
+				Payment::fail('depositInvoiced', [\selling\InvoiceLib::getDepositsToCredit($e), $eSalePass]);
+			}
+
+			return new \Collection();
+
 		}
 
 		return $cPaymentNew;
@@ -376,11 +469,81 @@ class PaymentTransactionLib {
 	}
 
 	/**
-	 * La garde de la vente (`\selling\Sale::acceptPaidAmount()`) sur les règlements du formulaire, avec ceux qu'il ne
-	 * reposte pas et que `replaceCollection()` garde, faute de pouvoir les remplacer (`Payment::acceptReplace()`). Une ligne non payée compte aussi pour son montant : le rapprochement bancaire ou le
-	 * cahier de caisse la passeraient payée tel quel (`updateCashflow()`).
+	 * Un acompte facturé ne se rend que par l'avoir de sa facture, qui porte son remboursement
+	 * (`\selling\InvoiceLib::createDepositCreditNote()`) : la taxe facturée reste due sans lui (CGI, art. 272, 1, et CGI,
+	 * art. 283, 3 ; repris au 1er janvier 2027 par CIBS, art. L212-9, et CIBS, art. L215-11). Les règlements du formulaire ne
+	 * font donc pas descendre le réglé de la vente sous ses factures d'acompte, avoirs déduits. Un trop-perçu se rend, une
+	 * vente déjà dessous se corrige vers le haut, et une ligne négative non payée compte comme les autres : elle se
+	 * passerait payée ensuite sans revenir ici.
+	 *
+	 * Rien n'est à rejuger sous le verrou : une facture d'acompte ou son avoir, créés entretemps, changent l'empreinte que
+	 * `replaceCollection()` compare (`getState()`).
 	 */
-	private static function isPartial(\selling\Sale $eSale, \Collection $cPaymentNew, \Collection $cPaymentKept, float $paidElsewhere): bool {
+	private static function acceptDepositsPaid(\selling\Sale $eSale, \Collection $cPaymentNew, \Collection $cPaymentKept, float $paidBefore): bool {
+
+		$refundPlanned = $cPaymentNew->sum(fn(Payment $ePayment) => (
+			($ePayment['status'] === Payment::NOT_PAID) ? min(0.0, $ePayment['amountIncludingVat'] ?? 0.0) : 0.0
+		));
+
+		$paid = round(self::sumPaid($cPaymentNew) + self::sumPaid($cPaymentKept) + $refundPlanned, 2);
+
+		if($paid >= $paidBefore) {
+			return TRUE;
+		}
+
+		$deposits = \selling\InvoiceLib::getDepositsAmount($eSale);
+
+		// Sans acompte facturé, l'avoir d'une vente se rembourse par ce même règlement négatif
+		return ($deposits <= 0.0 or $paid >= $deposits);
+
+	}
+
+	private static function sumPaid(\Collection $cPayment): float {
+
+		return round($cPayment->sum(fn(Payment $ePayment) => ($ePayment['status'] === Payment::PAID) ? $ePayment['amountIncludingVat'] : 0.0), 2);
+
+	}
+
+	/**
+	 * Ce que des règlements rendent au client, la somme de leurs montants négatifs : `paid` par les seuls règlements payés,
+	 * `planned` avec ceux qui ne le sont pas encore. Une écriture rend de l'argent quand cette somme descend sous celle des
+	 * règlements en base, et non dès qu'un remboursement déjà noté s'y trouve.
+	 *
+	 * @return array{paid: float, planned: float}
+	 */
+	private static function sumRefunds(\Collection $cPayment): array {
+
+		$sum = fn(array $statuses) => round($cPayment->sum(fn(Payment $ePayment) => (
+			in_array($ePayment['status'], $statuses, TRUE) ? min(0.0, $ePayment['amountIncludingVat'] ?? 0.0) : 0.0
+		)), 2);
+
+		return [
+			'paid' => $sum([Payment::PAID]),
+			'planned' => $sum([Payment::PAID, Payment::NOT_PAID]),
+		];
+
+	}
+
+	/**
+	 * Ce que rendent au client les règlements en base (`sumRefunds()`), ou `NULL` sur une facture électronique, où la garde
+	 * juge toute écriture comme un remboursement et la refuse comme une échéance réglée en partie : un règlement déclaré qui
+	 * s'en retire annonce à la plateforme un encaissement négatif (`\invoicing\EventLib::uncashPayments()`).
+	 */
+	private static function getRefundsBefore(\Element $e, \Collection $cPaymentCurrent): ?array {
+		return ($e instanceof \invoicing\Invoicing) ? NULL : self::sumRefunds($cPaymentCurrent);
+	}
+
+	/**
+	 * Le réglé que la garde de la vente (`\selling\Sale::acceptPaidAmount()`) refuse sur les règlements du formulaire, avec
+	 * ceux qu'il ne reposte pas et que `replaceCollection()` garde, faute de pouvoir les remplacer
+	 * (`Payment::acceptReplace()`), ou `NULL`. Une ligne non payée compte aussi pour son montant : le rapprochement bancaire
+	 * ou le cahier de caisse la passeraient payée tel quel (`updateCashflow()`). `$refundsBefore` est ce que rendaient les
+	 * règlements en base (`getRefundsBefore()`). Avec `$withRefund`, l'avoir d'une livraison ne rend pas non plus davantage
+	 * que ce qui y reste à rendre (`\pass\PaymentLib::acceptCreditNoteRefund()`).
+	 *
+	 * @return ?array{float, ?bool} Le réglé refusé, puis si ces règlements rendent plus au client que ceux en base
+	 */
+	private static function getPaidRefused(\selling\Sale $eSale, \Collection $cPaymentNew, \Collection $cPaymentKept, ?array $refundsBefore, float $paidElsewhere, bool $withRefund = FALSE): ?array {
 
 		$paid = $paidElsewhere;
 		$planned = $paidElsewhere;
@@ -404,14 +567,32 @@ class PaymentTransactionLib {
 			}
 		}
 
-		return ($eSale->acceptPaidAmount($paid) === FALSE or $eSale->acceptPaidAmount($planned) === FALSE);
+		$isCreditNoteRefund = ($withRefund and $eSale->isPassCreditNote());
+
+		$refundsNew = self::sumRefunds($cPaymentNew);
+		$refundsKept = self::sumRefunds($cPaymentKept);
+
+		foreach(['paid' => $paid, 'planned' => $planned] as $state => $amount) {
+
+			$isRefund = ($refundsBefore === NULL) ? NULL : (round($refundsNew[$state] + $refundsKept[$state], 2) < $refundsBefore[$state]);
+
+			if(
+				$eSale->acceptPaidAmount($amount, $isRefund ?? TRUE) === FALSE or
+				($isCreditNoteRefund and \pass\PaymentLib::acceptCreditNoteRefund($eSale, $amount) === FALSE)
+			) {
+				return [$amount, $isRefund];
+			}
+
+		}
+
+		return NULL;
 
 	}
 
 	/**
 	 * La vente d'abonnement que l'élément règle, lue en base, ou une vente vide : la souscription, ou l'avoir d'une de ses
-	 * livraisons (`\pass\PassLib::refund()`), chacun gardé par `\selling\Sale::acceptPaidAmount()`. Une souscription
-	 * réglée est facturée (`\pass\PassLib`), et ses règlements passent alors sur sa facture, qui ne reprend qu'elle, puis
+	 * livraisons (`\pass\PassLib::refund()`), chacun gardé par `\selling\Sale::acceptPaidAmount()`. Une fois la facture
+	 * créée (`\selling\InvoiceLib::createFinal()`), ses règlements passent sur elle, qui ne reprend que la souscription, puis
 	 * sur sa facture électronique quand elle en a une (`\invoicing\InvoicingLib::afterCreate()`). Lue sous verrou
 	 * (`$forUpdate`), elle sérialise les écritures de règlements de l'abonnement (`lockPassSubscription()`).
 	 */
@@ -424,7 +605,7 @@ class PaymentTransactionLib {
 		}
 
 		$mSale = \selling\Sale::model()
-			->select(['id', 'structure', 'pass', 'duplicateOf', 'priceIncludingVat'])
+			->select(['id', 'structure', 'pass', 'duplicateOf', 'invoice', 'priceIncludingVat', 'paymentStatus'])
 			->whereId($eSale);
 
 		$eSale = $forUpdate ? $mSale->getForUpdate() : $mSale->get();
@@ -437,17 +618,58 @@ class PaymentTransactionLib {
 
 	}
 
-	// Le refus de la garde : la souscription est réglée par échéances entières, ou par la cagnotte à chaque livraison
-	// faite, et l'avoir d'une livraison ne rend pas plus que son montant (`\pass\PaymentLib::acceptCreditNoteAmount()`)
+	// Le refus de la garde pour le cahier de caisse, qui ne donne pas le réglé refusé
 	public static function getPassFail(\selling\Sale $eSalePass): string {
+		return self::getPassRefusal($eSalePass)[0];
+	}
+
+	/**
+	 * Le refus de la garde sur le réglé `$paid`, et les montants que son message donne. Un réglé refusé au-dessus de ce que
+	 * le client doit, livraisons annulées déduites, se dit trop haut (`\pass\PaymentLib::getOverpaidAmounts()`). En
+	 * dessous, c'est un remboursement (`$isRefund`) plus grand que ce que le client a payé, ou une échéance réglée en
+	 * partie. Une souscription réglée par la cagnotte ne reçoit que ses débits, et l'avoir d'une livraison ne rend pas plus
+	 * que son montant (`\pass\PaymentLib::acceptCreditNoteAmount()`), ni, à l'écran et par l'API, plus que ce qui y reste à
+	 * rendre (`\pass\PaymentLib::acceptCreditNoteRefund()`).
+	 *
+	 * Sans `$paid`, seul l'état de l'abonnement répond : résilié, il n'attend plus d'échéance, et un encaissement n'y est
+	 * refusé que s'il passe ce que le client doit.
+	 *
+	 * @return array{string, array}
+	 */
+	private static function getPassRefusal(\selling\Sale $eSalePass, ?float $paid = NULL, ?bool $isRefund = NULL): array {
 
 		if($eSalePass->isPassSubscription() === FALSE) {
-			return 'passCreditNote';
+			return ['passCreditNote', []];
 		}
 
 		\pass\PaymentLib::fillPaymentMode(new \Collection([$eSalePass]));
 
-		return $eSalePass->isPassWallet() ? 'method.passWallet' : 'passPartial';
+		if($eSalePass->isPassWallet()) {
+			return ['method.passWallet', []];
+		}
+
+		if($paid === NULL) {
+
+			$status = \pass\Pass::model()
+				->whereId($eSalePass['pass'])
+				->getValue('status');
+
+			return [($status === \pass\Pass::CANCELED) ? 'passTooHigh' : 'passPartial', []];
+
+		}
+
+		$overpaid = \pass\PaymentLib::getOverpaidAmounts($eSalePass, $paid);
+
+		if($overpaid !== []) {
+			return ['passTooHigh', $overpaid];
+		}
+
+		$isRefundTooHigh = (
+			$isRefund === TRUE and
+			round($paid + \pass\PaymentLib::getRefundedOnCreditNotes(\pass\PaymentLib::getCreditNotes($eSalePass)), 2) < 0.0
+		);
+
+		return [$isRefundTooHigh ? 'passRefundTooHigh' : 'passPartial', []];
 
 	}
 
@@ -525,8 +747,8 @@ class PaymentTransactionLib {
 	 * lectures de la transaction. Sous REPEATABLE READ,
 	 * la première lecture simple fixe l'instantané que liront toutes les suivantes : prise avant d'obtenir le verrou,
 	 * elle laisserait le réglé d'avant l'écriture qu'on attendait. Pour une souscription, deux écritures de règlements
-	 * simultanées, chacune une échéance, ne se jugent donc pas sur le même réglé (`acceptPaidWith()`), et la facture de
-	 * chacune (`\pass\PassLib::invoiceOnPayment()`) voit celle de l'autre. Un appelant qui ouvre sa transaction avant de
+	 * simultanées, chacune une échéance, ne se jugent donc pas sur le même réglé (`acceptPaidWith()`), et la facture que le
+	 * producteur crée (`\selling\InvoiceLib::create()`) les compte toutes. Un appelant qui ouvre sa transaction avant de
 	 * régler prend lui-même ce verrou en tête (`\bank\ReconciliationLib`, `\cash\TransactionLib::reconciliateWithElement()`),
 	 * sans quoi la lecture du lien fixe l'instantané. Ceux qui tiennent déjà la pièce, le lien ou le règlement quand ils
 	 * règlent le prennent aussi avant eux : `\sumup\ReaderCheckoutLib`, `\sumup\LinkLib::settle()` et les appelants de
@@ -544,9 +766,10 @@ class PaymentTransactionLib {
 
 	/**
 	 * La garde de la souscription (`\selling\Sale::acceptPaidAmount()`) sur ce que l'élément aurait de réglé si `$cPayment`
-	 * s'ajoutait à ses règlements, chacun remplaçant celui de même identifiant.
+	 * s'ajoutait à ses règlements, chacun remplaçant celui de même identifiant. `$paid` reçoit ce réglé et `$isRefund` si
+	 * `$cPayment` rend de l'argent au client (`getRefundsBefore()`), que le message d'un refus lit (`getPassRefusal()`).
 	 */
-	private static function acceptPaidWith(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, \Collection $cPayment): bool {
+	private static function acceptPaidWith(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, \Collection $cPayment, ?float &$paid = NULL, ?bool &$isRefund = NULL): bool {
 
 		$eSale = self::getPassSale($e);
 
@@ -577,24 +800,16 @@ class PaymentTransactionLib {
 			}
 		}
 
-		$paid = self::getPaidElsewhere($e, $eSale);
+		$cPaymentCurrent = self::getAll($e, ['id', 'status', 'amountIncludingVat']);
+		$cPaymentKept = $cPaymentCurrent->find(fn(Payment $ePayment) => in_array($ePayment['id'], $replaced, TRUE) === FALSE);
 
-		foreach(self::getAll($e, ['id', 'status', 'amountIncludingVat']) as $ePayment) {
-			if(
-				$ePayment['status'] === Payment::PAID and
-				in_array($ePayment['id'], $replaced, TRUE) === FALSE
-			) {
-				$paid += $ePayment['amountIncludingVat'];
-			}
-		}
+		$paid = round(self::getPaidElsewhere($e, $eSale) + self::sumPaid($cPaymentKept) + self::sumPaid($cPayment), 2);
 
-		foreach($cPayment as $ePayment) {
-			if($ePayment['status'] === Payment::PAID) {
-				$paid += $ePayment['amountIncludingVat'];
-			}
-		}
+		$refunds = round(self::sumRefunds($cPaymentKept)['paid'] + self::sumRefunds($cPayment)['paid'], 2);
+		$refundsBefore = self::getRefundsBefore($e, $cPaymentCurrent);
+		$isRefund = ($refundsBefore === NULL) ? NULL : ($refunds < $refundsBefore['paid']);
 
-		return $eSale->acceptPaidAmount($paid);
+		return $eSale->acceptPaidAmount($paid, $isRefund ?? TRUE);
 
 	}
 
@@ -618,9 +833,10 @@ class PaymentTransactionLib {
 
 	/**
 	 * Un règlement existant, payé à ce montant ou au sien (`$amount` NULL), que sa vente accepte (`acceptPaidWith()`) : le
-	 * rapprochement bancaire (`updateCashflow()`) et un justificatif à commission le lisent avant de l'écrire.
+	 * rapprochement bancaire (`updateCashflow()`) et un justificatif à commission le lisent avant de l'écrire. `$paid` et
+	 * `$isRefund` reçoivent ce qu'`acceptPaidWith()` a jugé.
 	 */
-	public static function acceptPaidAmount(Payment $ePayment, ?float $amount = NULL): bool {
+	public static function acceptPaidAmount(Payment $ePayment, ?float $amount = NULL, ?float &$paid = NULL, ?bool &$isRefund = NULL): bool {
 
 		$ePaymentRead = Payment::model()
 			->select(['id', 'source', 'sale', 'invoice', 'invoicing', 'method', 'status', 'amountIncludingVat'])
@@ -660,7 +876,7 @@ class PaymentTransactionLib {
 				'status' => Payment::PAID,
 				'amountIncludingVat' => $amount,
 			])
-		]));
+		]), $paid, $isRefund);
 
 	}
 
@@ -673,10 +889,9 @@ class PaymentTransactionLib {
 
 		foreach(array_values($list) as $position => $payment) {
 
-			$payment = (array)$payment;
-
 			$input['id'][$position] = $payment['id'] ?? NULL;
-			$input['payment'][$position] = $payment['id'] ?? '';
+			// En entier : le texte « 05 » ne retrouverait pas le règlement 5
+			$input['payment'][$position] = (($payment['id'] ?? '') === '') ? '' : (int)$payment['id'];
 			$input['method'][$position] = $payment['method'] ?? NULL;
 			$input['status'][$position] = $payment['status'] ?? NULL;
 			$input['amountIncludingVat'][$position] = $payment['amountIncludingVat'] ?? NULL;
@@ -689,6 +904,39 @@ class PaymentTransactionLib {
 		$input['payment'][] = '';
 
 		return $input;
+
+	}
+
+	/** La liste dit chaque règlement remplaçable, et eux seuls, tel qu'il est enregistré. */
+	private static function isListUnchanged(array $input, array $ids, \Collection $cPayment): bool {
+
+		return (
+			$ids !== [] and
+			count($ids) === $cPayment->count() and
+			array_diff($cPayment->getIds(), $ids) === [] and
+			array_all($ids, fn(int $id, int $position) => self::isLineUnchanged($input, $position, $cPayment[$id]))
+		);
+
+	}
+
+	/**
+	 * La ligne redit le règlement tel qu'il est enregistré. Un montant se compare à ce que `prepare()` en lirait, sauf un
+	 * blanc, qu'elle lit 0 et qui ne dit pas un règlement à 0.
+	 */
+	private static function isLineUnchanged(array $input, int $position, Payment $ePayment): bool {
+
+		$amount = $input['amountIncludingVat'][$position] ?? NULL;
+
+		return (
+			var_filter($input['method'][$position] ?? NULL, '?int') === ($ePayment['method']->empty() ? NULL : $ePayment['method']['id']) and
+			($input['status'][$position] ?? NULL) === $ePayment['status'] and
+			var_filter($input['paidAt'][$position] ?? NULL, '?string') === $ePayment['paidAt'] and
+			(
+				($ePayment['amountIncludingVat'] === NULL) ?
+					in_array($amount, [NULL, ''], TRUE) :
+					(var_filter($amount, '?float') === $ePayment['amountIncludingVat'] and cast($amount, 'string') !== '')
+			)
+		);
 
 	}
 
@@ -780,20 +1028,39 @@ class PaymentTransactionLib {
 	}
 
 	/**
-	 * L'empreinte des règlements d'une vente ou d'une facture, que l'appelant lit avant `prepare()` et passe à
+	 * L'empreinte des règlements d'une vente ou d'une facture, électronique comprise, que l'appelant lit avant `prepare()` et passe à
 	 * `replaceCollection()`. Deux remplacements simultanés préparent chacun le leur sur le même état : le second,
 	 * qui attend le verrou du premier, trouve l'état changé et se refuse au lieu d'effacer ce que le premier a écrit.
+	 * Le panneau des règlements la prend à son ouverture : ce qu'une autre personne ajoute tant qu'il reste ouvert se
+	 * refuse de même.
 	 * Elle porte aussi ce qui fige un règlement (`Payment::acceptReplace()`), qu'un encaissement peut changer entre-temps.
-	 * Relue dans la transaction qui écrit, l'empreinte se lit sous verrou (`$forUpdate`), pour rendre la dernière
-	 * version validée et non l'instantané de la transaction.
+	 * Relue dans la transaction qui écrit, l'empreinte se lit sous verrou (`$forUpdate`), l'élément déjà tenu, pour rendre
+	 * la dernière version validée. Les règlements se verrouillent alors par leur identifiant : par leur vente, celle qui
+	 * n'en a aucun tiendrait l'intervalle de l'index où s'insèrent ceux des ventes voisines, et deux premiers règlements
+	 * simultanés s'interbloqueraient.
+	 * Ces identifiants se lisent dans la vue de la transaction. Ouverte avant que l'élément soit tenu (`$viewBefore`), elle
+	 * ignore un règlement noté depuis, que seule la lecture verrouillante par la vente rend.
 	 */
-	public static function getState(\selling\Sale|\selling\Invoice $e, bool $forUpdate = FALSE): string {
+	public static function getState(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $forUpdate = FALSE, bool $viewBefore = FALSE): string {
+
+		$ids = ($forUpdate and $viewBefore === FALSE) ? self::getAll($e, ['id'])->getIds() : NULL;
+
+		if($e instanceof \invoicing\Invoicing) {
+			Payment::model()->whereStructure(\structure\Structure::getConnected());
+		}
 
 		Payment::model()
 			->select(['id', 'method', 'status', 'amountIncludingVat', 'paidAt', 'updatable', 'locked', 'closed', 'externalId'])
 			->whereSale($e, if: $e instanceof \selling\Sale)
 			->whereInvoice($e, if: $e instanceof \selling\Invoice)
+			->whereInvoicing($e, if: $e instanceof \invoicing\Invoicing)
 			->sort(['id' => SORT_ASC]);
+
+		if($ids !== NULL) {
+			Payment::model()
+				->whereId('IN', $ids)
+				->option('index-force', ['id']);
+		}
 
 		if($forUpdate) {
 			Payment::model()->option('for-update');
@@ -808,6 +1075,109 @@ class PaymentTransactionLib {
 		}
 
 		return hash('sha256', json_encode($state));
+
+	}
+
+	/**
+	 * Parmi des ventes que l'appelant tient, avec leur `paymentStatus` lu sous ce verrou, celles qui peuvent porter un
+	 * règlement. Elles seules se verrouillent par leur vente : une vente sans règlement tiendrait l'intervalle de l'index
+	 * où s'insèrent ceux des ventes voisines (`getState()`).
+	 *
+	 * Un règlement noté sur la vente depuis que la transaction a fixé sa vue n'y paraît pas, mais il a changé le statut de
+	 * la vente avec lui. Le statut seul ne suffit pas non plus : une vente facturée n'en a pas, quand sa facture ou elle
+	 * porte un règlement.
+	 */
+	public static function filterWithPayment(\Collection $cSale): \Collection {
+
+		$cSale->expects(['paymentStatus']);
+
+		if($cSale->empty()) {
+			return $cSale;
+		}
+
+		$salesPayment = Payment::model()
+			->select('sale')
+			->whereSale('IN', $cSale)
+			->getColumn('sale')
+			->getIds();
+
+		return $cSale->find(fn(\selling\Sale $eSale) => (
+			$eSale['paymentStatus'] !== NULL or
+			in_array($eSale['id'], $salesPayment)
+		));
+
+	}
+	/**
+	 * Le document peut-il porter un règlement ? Il est verrouillé ici, et son statut lu sous ce verrou
+	 * (`filterWithPayment()`). À demander avant de modifier ou de supprimer des règlements par leur vente ou leur facture.
+	 */
+	public static function hasPaymentForUpdate(\selling\Sale|\selling\Invoice $e): bool {
+
+		if($e instanceof \selling\Sale) {
+
+			$eSaleLocked = \selling\Sale::model()
+				->select(['id', 'paymentStatus'])
+				->whereId($e['id'])
+				->getForUpdate();
+
+			return (
+				$eSaleLocked->notEmpty() and
+				self::filterWithPayment(new \Collection([$eSaleLocked]))->notEmpty()
+			);
+
+		}
+
+		$eInvoiceLocked = \selling\Invoice::model()
+			->select(['id', 'paymentStatus'])
+			->whereId($e['id'])
+			->getForUpdate();
+
+		return (
+			$eInvoiceLocked->notEmpty() and
+			(
+				$eInvoiceLocked['paymentStatus'] !== NULL or
+				Payment::model()
+					->whereInvoice($eInvoiceLocked)
+					->exists()
+			)
+		);
+
+	}
+
+	/**
+	 * Le réglé d'une souscription d'abonnement que la cagnotte règle, sa vente tenue ici : ce que la cagnotte ne règle pas
+	 * une seconde fois (`\pass\PassLib::debitWallet()`, `WalletLib::debitSale()`), et ce dont elle rend l'excédent
+	 * (`\pass\PassLib::refundWallet()`).
+	 *
+	 * Les règlements se verrouillent par leur identifiant, comme dans `getState()` : par leur vente, la lecture tiendrait
+	 * l'intervalle de l'index où s'insèrent ceux des ventes voisines, et un débit voisin, qui tient déjà la signature que
+	 * celui-ci attend, s'interbloquerait avec lui.
+	 *
+	 * Les identifiants se lisent dans la vue de la transaction, qui ignore un règlement validé depuis qu'elle est fixée.
+	 * L'appelant tient donc la fiche du client avant sa première lecture simple : seule la cagnotte règle une telle
+	 * souscription (`acceptPaidWith()`), et elle ne le fait que sous cette fiche. Ne vaut pour aucune autre vente, que la
+	 * caisse et la banque règlent sans la tenir.
+	 */
+	public static function getPaidForUpdate(\selling\Sale $eSale): float {
+
+		if(\selling\Sale::model()->lockForUpdate($eSale) === FALSE) {
+			return 0.0;
+		}
+
+		$ids = Payment::model()
+			->whereSale($eSale)
+			->getColumn('id');
+
+		// Le statut se juge sous le verrou : la vue peut dater d'avant un règlement passé à payé
+		return round(Payment::model()
+			->select(['id', 'amountIncludingVat'])
+			->whereId('IN', $ids)
+			->whereSale($eSale)
+			->whereStatus(Payment::PAID)
+			->option('index-force', ['id'])
+			->option('for-update')
+			->getCollection()
+			->sum('amountIncludingVat'), 2);
 
 	}
 
@@ -832,7 +1202,7 @@ class PaymentTransactionLib {
 	public static function getAllByElements(\Collection $cInvoice, \Collection $cSale, \Collection $cInvoicing): \Collection {
 
 		$selection = Payment::getSelection() + [
-			'cashflow' => ['id', 'memo', 'amount', 'account' => ['accountNumber']],
+			'cashflow' => ['id', 'date', 'memo', 'amount', 'account' => ['accountNumber']],
 			'methodWallet' => ['amount', 'source'],
 		];
 
@@ -944,7 +1314,7 @@ class PaymentTransactionLib {
 	public static function delegateByInvoicing(): PaymentModel {
 
 		return Payment::model()
-			->select(Payment::getSelection())
+			->select(Payment::getSelection() + OnlineRefundLib::selectCharge() + TerminalLib::selectCheckout())
 			->whereStructure(\structure\Structure::getConnected())
 			->sort(['id' => SORT_ASC])
 			->delegateCollection('invoicing', 'id');
@@ -1032,8 +1402,11 @@ class PaymentTransactionLib {
 	/**
 	 * `$state` est l'empreinte que l'appelant a lue avant `prepare()` (`getState()`) : relue sous le verrou de l'élément,
 	 * une empreinte changée dit qu'un autre remplacement est passé entre-temps, et rien ne s'écrit.
+	 *
+	 * Des règlements que la liste redit sans les changer (`$isUnchanged`, rendu par `prepare()`) ne s'écrivent pas, et la
+	 * pièce garde son statut enregistré, même quand il ne suit plus ses règlements.
 	 */
-	public static function replaceCollection(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, \Collection $cPayment, array $updateAdditional = [], ?string $state = NULL): void {
+	public static function replaceCollection(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, \Collection $cPayment, array $updateAdditional = [], ?string $state = NULL, bool $isUnchanged = FALSE): void {
 
 		$cPayment->expects([
 			'method', 'amountIncludingVat', 'status'
@@ -1054,6 +1427,9 @@ class PaymentTransactionLib {
 
 		$ePass = \pass\PassLib::getBySale(self::getSaleSettled($e, FALSE));
 
+		// L'appelant qui a ouvert sa transaction a pu y lire avant que l'élément soit tenu (`\ApiRoute::writeRoute()`)
+		$viewBefore = Payment::model()->inCallerTransaction();
+
 		Payment::model()->beginTransaction();
 
 			self::lockPassSubscription($e, $ePass);
@@ -1068,9 +1444,17 @@ class PaymentTransactionLib {
 
 			if(
 				$state !== NULL and
-				self::getState($e, forUpdate: TRUE) !== $state
+				(
+					self::getState($e, forUpdate: TRUE, viewBefore: $viewBefore) !== $state or
+					self::checkUnderLock($e, fn($eElement) => $eElement->acceptUpdatePayment()) === FALSE
+				)
 			) {
 				Payment::fail('concurrent');
+				Payment::model()->commit();
+				return;
+			}
+
+			if($isUnchanged) {
 				Payment::model()->commit();
 				return;
 			}
@@ -1087,15 +1471,41 @@ class PaymentTransactionLib {
 			$cPaymentCurrent = PaymentTransactionLib::getAll($e, index: 'id');
 			$cPaymentToDelete = $cPaymentCurrent->find(fn($ePayment) => $ePayment->acceptReplace());
 
-			// La garde de `prepare()` rejouée sous le verrou : un appelant sans `$state` a pu la juger sur des règlements
-			// qu'un autre remplacement a changés depuis
 			$eSalePass = self::getPassSale($e);
 
-			if(
-				$eSalePass->notEmpty() and
-				self::isPartial($eSalePass, $cPayment, $cPaymentCurrent->find(fn(Payment $ePayment) => $ePayment->acceptReplace() === FALSE), self::getPaidElsewhere($e, $eSalePass))
-			) {
-				Payment::fail(self::getPassFail($eSalePass));
+			// L'écran et l'API corrigent les règlements d'un abonnement soldé et n'y ajoutent rien. Il se lit sur sa finale, ou
+			// sur sa vente et ses avoirs tant qu'il n'est pas facturé (`checkPassSaleAdded()`). Une pièce hors abonnement et une
+			// correction ne coûtent aucune lecture de plus
+			$cPaymentAdded = ($state !== NULL and $ePass->notEmpty()) ? self::getPaymentsAdded($cPayment, $cPaymentCurrent) : new \Collection();
+
+			if($cPaymentAdded->notEmpty()) {
+
+				if(
+					$e instanceof \selling\Invoice and
+					$e->acceptUpdatePaymentUnsettled() === FALSE
+				) {
+					Payment::fail('passSettled');
+					Payment::model()->commit();
+					return;
+				}
+
+				if(
+					$e instanceof \selling\Sale and
+					self::checkPassSaleAdded($e, $cPaymentAdded) === FALSE
+				) {
+					Payment::model()->commit();
+					return;
+				}
+
+			}
+
+			// La garde de `prepare()` rejouée sous le verrou : un appelant sans `$state` a pu la juger sur des règlements
+			// qu'un autre remplacement a changés depuis. Ce qui reste à rendre sur un avoir ne se juge qu'ici, à l'écran et par
+			// l'API : il change avec les règlements de l'abonnement, qui ne sont pas dans l'empreinte de l'avoir
+			$paidRefused = $eSalePass->empty() ? NULL : self::getPaidRefused($eSalePass, $cPayment, $cPaymentCurrent->find(fn(Payment $ePayment) => $ePayment->acceptReplace() === FALSE), self::getRefundsBefore($e, $cPaymentCurrent), self::getPaidElsewhere($e, $eSalePass), withRefund: $state !== NULL);
+
+			if($paidRefused !== NULL) {
+				Payment::fail(...self::getPassRefusal($eSalePass, ...$paidRefused));
 				Payment::model()->commit();
 				return;
 			}
@@ -1112,9 +1522,9 @@ class PaymentTransactionLib {
 				return;
 			}
 
-			PaymentTransactionLib::withRecalculate(FALSE);
+			self::withoutRecalculate(function() use($e, $eStructure, $cPayment, $cPaymentToDelete, $updateAdditional): void {
 
-			if($cPayment->notEmpty()) {
+				if($cPayment->notEmpty()) {
 
 					foreach($cPayment as $ePayment) {
 
@@ -1149,23 +1559,103 @@ class PaymentTransactionLib {
 
 					}
 
-			}
+				}
 
-			if($cPaymentToDelete->notEmpty()) {
+				if($cPaymentToDelete->notEmpty()) {
 
-				self::notify('paymentsRemoved', $eStructure, $e, $cPaymentToDelete);
+					self::notify('paymentsRemoved', $eStructure, $e, $cPaymentToDelete);
 
-				PaymentLib::deleteCollection($e, $cPaymentToDelete);
+					PaymentLib::deleteCollection($e, $cPaymentToDelete);
 
-			}
+				}
 
-			PaymentTransactionLib::withRecalculate(TRUE);
+			});
 
 			PaymentTransactionLib::recalculate($e);
 
 			self::notify('paymentsReplaced', $eStructure, $e);
 
 		Payment::model()->commit();
+
+	}
+
+	/**
+	 * Ce que l'écran et l'API n'ajoutent pas à la vente d'un abonnement sans facture ni à ses avoirs, que la garde des
+	 * montants accepterait (`\pass\PaymentLib::getPaidAmountAccepted()`) :
+	 * - soldé, un règlement, jusqu'au prix sur un abonnement en cours, et un remboursement sur un abonnement résilié ;
+	 * - à trop-perçu, un remboursement sur la vente : il se note sur ses avoirs, par « Noter le remboursement » de la fiche
+	 *   (`\pass\PassLib::refundOverpaid()`) ou par leurs propres règlements, qu'un administrateur seul écrit
+	 *   (`\selling\Sale::canUpdatePayment()`), ce que dit le refus.
+	 *
+	 * Un règlement négatif ne reprend donc sur la vente un chèque revenu impayé, que la comptabilité a figé, que si
+	 * l'abonnement n'est ni soldé ni à trop-perçu.
+	 */
+	private static function checkPassSaleAdded(\selling\Sale $eSale, \Collection $cPaymentAdded): bool {
+
+		['settled' => $settled, 'overpaid' => $overpaid] = \pass\PaymentLib::getCoverageBySale($eSale);
+
+		if($settled !== []) {
+			Payment::fail('passSaleSettled');
+			return FALSE;
+		}
+
+		if(
+			$overpaid === [] or
+			$eSale->isPassCreditNote() or
+			$cPaymentAdded->contains(fn(Payment $ePayment) => ($ePayment['amountIncludingVat'] ?? 0.0) < 0.0) === FALSE
+		) {
+			return TRUE;
+		}
+
+		Payment::fail('passRefundRecord');
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Un règlement reçu pour un abonnement, sur sa vente, sa facture ou sa facture électronique, ne se corrige pas en montant
+	 * négatif, à l'écran comme par l'API et quel que soit l'état de l'abonnement : il noterait un remboursement que la vente
+	 * ou la facture soldée refuse à une ligne ajoutée (`checkPassSaleAdded()`, `\selling\Invoice::acceptUpdatePaymentUnsettled()`).
+	 * Son montant se corrige à la baisse, et une ligne déjà négative se corrige encore. La garde des montants
+	 * (`\pass\PaymentLib::getPaidAmountAccepted()`) ne lit que le total, et ne voit pas une ligne changer de sens. Les
+	 * montants lus sont ceux que l'écriture trouve sous le verrou : l'empreinte des règlements (`getState()`) les porte.
+	 *
+	 * @param array<int, ?float> $amountsCurrent Le montant de chaque règlement enregistré, par identifiant
+	 */
+	private static function checkPassSaleReceived(\selling\Sale $eSalePass, \Collection $cPayment, array $amountsCurrent): bool {
+
+		if($eSalePass->empty() or $eSalePass->isPassSubscription() === FALSE) {
+			return TRUE;
+		}
+
+		foreach($cPayment as $ePayment) {
+
+			if(
+				$ePayment->exists() and
+				($amountsCurrent[$ePayment['id']] ?? 0.0) > 0.0 and
+				($ePayment['amountIncludingVat'] ?? 0.0) < 0.0
+			) {
+				Payment::fail('passReceivedNegative', wrapper: 'payment['.$ePayment['position'].']');
+				return FALSE;
+			}
+
+		}
+
+		return TRUE;
+
+	}
+
+	// Les règlements que la pièce n'a pas encore, et ceux en attente ou en échec qui deviennent payés
+	private static function getPaymentsAdded(\Collection $cPayment, \Collection $cPaymentCurrent): \Collection {
+
+		return $cPayment->find(fn(Payment $ePayment) => (
+			$ePayment->exists() === FALSE or
+			(
+				$ePayment['status'] === Payment::PAID and
+				$cPaymentCurrent[$ePayment['id']]['status'] !== Payment::PAID
+			)
+		));
 
 	}
 
@@ -1239,9 +1729,13 @@ class PaymentTransactionLib {
 
 			// Le règlement passe payé à son montant : une ligne non payée d'une souscription d'abonnement ne la règle pas
 			// en partie
-			if(self::acceptPaidAmount($ePayment) === FALSE) {
+			if(self::acceptPaidAmount($ePayment, paid: $paid, isRefund: $isRefund) === FALSE) {
+
 				Payment::model()->commit();
-				throw new \FailAction('payment\Payment::'.self::getPassFail(self::getPassSale($eElement)));
+
+				[$fail, $arguments] = self::getPassRefusal(self::getPassSale($eElement), $paid, $isRefund);
+				throw new \FailAction('payment\Payment::'.$fail, $arguments);
+
 			}
 
 			$ePayment['status'] = Payment::PAID;
@@ -1273,9 +1767,9 @@ class PaymentTransactionLib {
 	}
 
 	/**
-	 * Découpe le règlement payé d'une vente en autant de règlements du même mode que de montants, dans leur
+	 * Découpe le règlement payé d'une vente ou d'une facture en autant de règlements du même mode que de montants, dans leur
 	 * ordre : le premier reste le règlement lui-même, les suivants naissent à sa date. Leur somme est celle du
-	 * règlement, la vente reste donc réglée de même. Une vente scellée se signe de nouveau, sa signature portant
+	 * règlement, la pièce reste donc réglée de même. Une vente scellée se signe de nouveau, sa signature portant
 	 * le montant de chaque règlement (`\selling\SaleLib::getSignatureData()`).
 	 *
 	 * L'appelant a relu le règlement sous verrou et l'a trouvé libre : ni rattaché, ni clos, ni verrouillé, ni
@@ -1284,16 +1778,18 @@ class PaymentTransactionLib {
 	 * @param float[] $amounts
 	 * @return \Collection Les règlements dans l'ordre des montants
 	 */
-	public static function split(\selling\Sale $eSale, Payment $ePayment, array $amounts): \Collection {
+	public static function split(\selling\Sale|\selling\Invoice $e, Payment $ePayment, array $amounts): \Collection {
 
-		$ePayment->expects(['source', 'sale', 'method', 'amountIncludingVat', 'status', 'paidAt', 'closed', 'locked', 'accountingHash', 'partnerId']);
+		$ePayment->expects(['source', 'sale', 'invoice', 'method', 'amountIncludingVat', 'status', 'paidAt', 'closed', 'locked', 'accountingHash', 'partnerId']);
+
+		$source = ($e instanceof \selling\Sale) ? Payment::SALE : Payment::INVOICE;
 
 		if(
 			count($amounts) < 2 or
 			min($amounts) <= 0.0 or
 			round(array_sum($amounts), 2) !== round($ePayment['amountIncludingVat'], 2) or
-			$ePayment['source'] !== Payment::SALE or
-			$ePayment['sale']->is($eSale) === FALSE or
+			$ePayment['source'] !== $source or
+			$ePayment[$source]->is($e) === FALSE or
 			$ePayment['status'] !== Payment::PAID or
 			$ePayment->acceptReconciliate() === FALSE or
 			$ePayment['closed'] or
@@ -1304,11 +1800,11 @@ class PaymentTransactionLib {
 			throw new \UnsupportedException();
 		}
 
-		$cPayment = new \Collection();
-
 		Payment::model()->beginTransaction();
 
-			self::withRecalculate(FALSE);
+			$cPayment = self::withoutRecalculate(function() use($e, $ePayment, $amounts): \Collection {
+
+				$cPayment = new \Collection();
 
 				$ePayment['amountIncludingVat'] = round(array_shift($amounts), 2);
 				PaymentLib::update($ePayment, ['amountIncludingVat']);
@@ -1324,18 +1820,20 @@ class PaymentTransactionLib {
 						'paidAt' => $ePayment['paidAt'],
 					]);
 
-					self::createForTransaction($eSale, $ePaymentSplit);
+					self::createForTransaction($e, $ePaymentSplit);
 
 					$cPayment[] = $ePaymentSplit;
 
 				}
 
-			self::withRecalculate(TRUE);
+				return $cPayment;
 
-			self::recalculate($eSale);
+			});
 
-			if($eSale['secured']) {
-				\selling\SaleLib::sign(\selling\SaleLib::getById($eSale['id']));
+			self::recalculate($e);
+
+			if($e instanceof \selling\Sale and $e['secured']) {
+				\selling\SaleLib::sign(\selling\SaleLib::getById($e['id']));
 			}
 
 		Payment::model()->commit();
@@ -1345,16 +1843,18 @@ class PaymentTransactionLib {
 	}
 
 	/**
-	 * Ajoute des règlements, qui remplacent le règlement non payé de l'élément.
+	 * Ajoute des règlements, qui remplacent les règlements non payés de l'élément. Ceux d'une vente facturée sont passés à
+	 * sa facture, qui se recalcule sans eux.
 	 *
 	 * Un règlement partiel d'une souscription d'abonnement est refusé (`acceptPaidWith()`), sauf quand le prestataire a
 	 * déjà encaissé le montant de lui-même (`$collected`) : le paiement d'un lien (`LinkLib::paymentSucceed()`) et le
 	 * rejeu d'une transaction du TPE (`\sumup\ReaderCheckoutLib`). Le refuser laisserait l'argent chez le prestataire
 	 * sans règlement, et le webhook ou le rejeu reviendrait sans fin. Ces deux voies sont gardées en amont : le lien
-	 * d'une souscription porte tout le reste dû (`Link::amountIncludingVat`), et le montant envoyé au TPE aussi, par le
-	 * formulaire (`prepare()`) comme par le panneau « Encaisser au TPE » (`\sumup\ReaderCheckout::amount`). Le cahier
-	 * de caisse n'en profite pas : c'est l'utilisateur qui y attribue une transaction à un document, et la refuser la
-	 * laisse en attente (`\cash\TransactionLib::reconciliateWithElement()`).
+	 * d'une souscription porte des échéances entières ou tout le reste dû (`Link::amountIncludingVat`), et le montant
+	 * que le panneau « Encaisser au TPE » envoie aussi (`\sumup\ReaderCheckout::amount`). La part d'un débit de carte
+	 * (`\stripe\PassCardLib`) passe de même : elle existe déjà chez Stripe, au montant que `\pass\PaymentLib::lockCard()` a
+	 * lu. Le cahier de caisse n'en profite pas : c'est l'utilisateur qui y attribue une transaction à un document, et la
+	 * refuser la laisse en attente (`\cash\TransactionLib::reconciliateWithElement()`).
 	 */
 	public static function addCollection(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, \Collection $cPayment, bool $collected = FALSE): void {
 
@@ -1375,26 +1875,39 @@ class PaymentTransactionLib {
 			// Sous le verrou : deux ajouts simultanés, un lien et le cahier de caisse, se jugent chacun sur le réglé de l'autre
 			if(
 				$collected === FALSE and
-				self::acceptPaidWith($e, $cPayment) === FALSE
+				self::acceptPaidWith($e, $cPayment, $paid, $isRefund) === FALSE
 			) {
+
 				// Rien n'est écrit : `commit()` ferme ce niveau, quand `rollBack()` déferait aussi la transaction d'un appelant
 				Payment::model()->commit();
-				throw new \FailAction('payment\Payment::'.self::getPassFail(self::getPassSale($e)));
+
+				[$fail, $arguments] = self::getPassRefusal(self::getPassSale($e), $paid, $isRefund);
+				throw new \FailAction('payment\Payment::'.$fail, $arguments);
+
 			}
 
-			PaymentTransactionLib::withRecalculate(FALSE);
+			$cPaymentNotPaid = self::getAll($e)->find(fn(Payment $ePayment) => $ePayment['status'] === Payment::NOT_PAID);
 
-				$ePaymentNotPaid = self::getNotPaid($e);
+			foreach($cPaymentNotPaid as $ePaymentNotPaid) {
 
-				if($ePaymentNotPaid->notEmpty()) {
+				if(
+					$e instanceof \selling\Sale and
+					$ePaymentNotPaid['source'] !== Payment::SALE
+				) {
+					PaymentLib::delete($ePaymentNotPaid);
+				} else {
 					PaymentLib::deleteInternal($ePaymentNotPaid);
 				}
+
+			}
+
+			self::withoutRecalculate(function() use($e, $cPayment): void {
 
 				foreach($cPayment as $ePayment) {
 					self::createForTransaction($e, $ePayment);
 				}
 
-			PaymentTransactionLib::withRecalculate(TRUE);
+			});
 
 			PaymentTransactionLib::recalculate($e);
 
@@ -1408,38 +1921,50 @@ class PaymentTransactionLib {
 			throw new \UnsupportedException();
 		}
 
-		if(
-			$e['paymentStatus'] === \selling\Sale::PAID or
-			$e['paymentStatus'] === \selling\Sale::PARTIAL_PAID or
-			$e['paymentStatus'] === \selling\Sale::OVERPAID
-		) {
-			return;
-		}
+		$ePass = \pass\PassLib::getBySale(self::getSaleSettled($e, FALSE));
 
-		if($e['paymentStatus'] === \selling\Sale::NEVER_PAID) {
+		Payment::model()->beginTransaction();
 
-			self::reset($e, NULL);
+			// Les verrous de « Marquer payé » (`updatePaid()`), pris dans le même ordre : l'abonnement, sa vente, puis la
+			// vente ou la facture, dont un règlement payé entre-temps n'est pas remplacé par un règlement non payé
+			self::lockPassSubscription($e, $ePass);
 
-		} else {
+			if(
+				$e->model()->reloadForUpdate($e, ['paymentStatus']) === FALSE or
+				$e['paymentStatus'] === \selling\Sale::PAID or
+				$e['paymentStatus'] === \selling\Sale::PARTIAL_PAID or
+				$e['paymentStatus'] === \selling\Sale::OVERPAID
+			) {
+				Payment::model()->commit();
+				return;
+			}
 
-			if($eMethod->empty()) {
-				self::deleteAll($e);
+			if($e['paymentStatus'] === \selling\Sale::NEVER_PAID) {
+
+				self::reset($e, NULL);
+
 			} else {
 
-				$cPayment = new \Collection([
-					new Payment([
-						'method' => $eMethod,
-						'status' => Payment::NOT_PAID,
-						'paidAt' => NULL,
-						'amountIncludingVat' => NULL,
-					])
-				]);
+				if($eMethod->empty()) {
+					self::deleteAll($e);
+				} else {
 
-				self::replaceCollection($e, $cPayment);
+					$cPayment = new \Collection([
+						new Payment([
+							'method' => $eMethod,
+							'status' => Payment::NOT_PAID,
+							'paidAt' => NULL,
+							'amountIncludingVat' => NULL,
+						])
+					]);
+
+					self::replaceCollection($e, $cPayment);
+
+				}
 
 			}
 
-		}
+		Payment::model()->commit();
 
 	}
 
@@ -1466,11 +1991,13 @@ class PaymentTransactionLib {
 			return [];
 		}
 
+		// Une facture finale ne doit que son net, ses acomptes étant réglés sur leurs propres factures, et celle d'un
+		// abonnement que ce que dit sa fiche, les avoirs de ses livraisons déduits (`getRemainingByElement()`)
 		$e->model()
-			->select('paymentAmount', 'priceIncludingVat')
+			->select('paymentAmount', 'priceIncludingVat', ...(($e instanceof \selling\Invoice) ? ['netPriceIncludingVat'] : []))
 			->get($e);
 
-		$amount = round($e['priceIncludingVat'] - $e['paymentAmount'], 2);
+		$amount = self::getRemainingByElement($e);
 
 		if($amount <= 0.0) {
 			return [];
@@ -1500,9 +2027,11 @@ class PaymentTransactionLib {
 	/**
 	 * `$transaction` est celle que `searchPaid()` a trouvée : le règlement relu sous le verrou doit toujours en avoir le
 	 * montant, et elle ne doit pas avoir été prise entre-temps, sous le verrou du compte SumUp comme au formulaire
-	 * (`checkExternalIdsFree()`). Le règlement est daté de `$paidAt`, aujourd'hui quand il n'est pas donné.
+	 * (`checkExternalIdsFree()`). Le règlement est daté de `$paidAt`, aujourd'hui quand il n'est pas donné. `$amountSeen` est
+	 * ce que le panneau annonçait rendre sur l'avoir d'une livraison, en centimes, `NULL` pour toute autre pièce et pour un
+	 * appelant sans écran (`\pass\PassLib::isRefundChanged()`).
 	 */
-	public static function updatePaid(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, array $transaction = [], ?string $paidAt = NULL): void {
+	public static function updatePaid(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, array $transaction = [], ?string $paidAt = NULL, ?int $amountSeen = NULL): void {
 
 		$ePass = \pass\PassLib::getBySale(self::getSaleSettled($e, FALSE));
 
@@ -1534,10 +2063,35 @@ class PaymentTransactionLib {
 			if($ePayment->notEmpty()) {
 
 				$e->model()
-					->select('paymentAmount', 'priceIncludingVat')
+					->select('paymentAmount', 'priceIncludingVat', ...(($e instanceof \selling\Sale) ? [] : ['netPriceIncludingVat']), ...(($e instanceof \invoicing\Invoicing) ? ['direction', 'amountDueForPayment', 'paymentDepositAmount'] : []))
 					->get($e);
 
-				$ePayment['amountIncludingVat'] = ($e['priceIncludingVat'] - $e['paymentAmount']);
+				// Une facture de vente ne doit que son net, moins les avoirs des livraisons d'un abonnement, une facture
+				// électronique ce qui la solde, son reste dû quand elle est reçue avec acompte : la comptabilité le lit,
+				// `getRemainingByElement()` ne recevant qu'une vente ou une facture de vente
+				$amount = ($e instanceof \invoicing\Invoicing) ? \bank\Reconciliation::getAmountLeft($e) : self::getRemainingByElement($e);
+
+				// Les avoirs des livraisons d'un abonnement couvrent tout ce que sa vente ou sa facture demande encore, ou l'avoir
+				// n'a rien à rendre au client : le règlement vaudrait 0 €. Le lot l'a écarté sans verrou
+				// (`PaymentPageLib::fillFinals()`), et il se rejuge ici. Une pièce qui vaut elle-même 0 €, article offert ou remise
+				// entière, n'est dite payée que par un règlement de ce montant, et le garde
+				if(
+					$e instanceof \invoicing\Invoicing === FALSE and
+					$amount === 0.0 and
+					self::getOwedByElement($e) !== 0.0
+				) {
+					Payment::fail('passNothingOwed', [$e], wrapper: 'ids');
+					Payment::model()->commit();
+					return;
+				}
+
+				if(\pass\PassLib::isRefundChanged(-$amount, $amountSeen)) {
+					\pass\Pass::fail('refund.changed', [$e], wrapper: 'ids');
+					Payment::model()->commit();
+					return;
+				}
+
+				$ePayment['amountIncludingVat'] = $amount;
 				$ePayment['status'] = Payment::PAID;
 				$ePayment['paidAt'] = $paidAt ?? \Clock::date();
 
@@ -1580,11 +2134,43 @@ class PaymentTransactionLib {
 
 	}
 
-	public static function updateNeverPaid(\selling\Sale|\selling\Invoice $e): void {
+	/**
+	 * L'état d'une vente ou d'une facture, rejugé sur sa ligne relue sous verrou : celui que l'appelant a lu a pu changer
+	 * avant la transaction. Une facture reçue n'est pas relue ici.
+	 */
+	private static function checkUnderLock(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, \Closure $accept): bool {
+
+		if($e instanceof \invoicing\Invoicing) {
+			return TRUE;
+		}
+
+		$eElement = $e->model()
+			->select($e::getSelection())
+			->whereId($e)
+			->getForUpdate();
+
+		return ($eElement->notEmpty() and $accept($eElement));
+
+	}
+
+	/**
+	 * `$checkReplace` est demandé par l'écran et l'API : un règlement noté par une autre personne depuis que l'appelant a
+	 * lu l'élément se refuse au lieu de s'effacer.
+	 */
+	public static function updateNeverPaid(\selling\Sale|\selling\Invoice $e, bool $checkReplace = FALSE): void {
 
 		Payment::model()->beginTransaction();
 
 			if(TerminalLib::checkNotSentByElement($e) === FALSE) {
+				Payment::model()->commit();
+				return;
+			}
+
+			if(
+				$checkReplace and
+				self::checkUnderLock($e, fn($eElement) => $eElement->acceptReplacePayment()) === FALSE
+			) {
+				Payment::fail('concurrent');
 				Payment::model()->commit();
 				return;
 			}
@@ -1598,6 +2184,10 @@ class PaymentTransactionLib {
 
 	public static function updateCustomer(\selling\Sale|\selling\Invoice $e, \selling\Customer $eCustomer): void {
 
+		if(self::hasPaymentForUpdate($e) === FALSE) {
+			return;
+		}
+
 		Payment::model()
 			->whereSale($e, if: $e instanceof \selling\Sale)
 			->whereInvoice($e, if: $e instanceof \selling\Invoice)
@@ -1607,13 +2197,22 @@ class PaymentTransactionLib {
 
 	}
 
-	public static function deleteAll(\selling\Sale|\selling\Invoice $e, bool $recalculate = TRUE): void {
+	public static function deleteAll(\selling\Sale|\selling\Invoice $e, bool $recalculate = TRUE, bool $checkReplace = FALSE): void {
 
 		$e->expects(['id']);
 
 		Payment::model()->beginTransaction();
 
 			if(TerminalLib::checkNotSentByElement($e) === FALSE) {
+				Payment::model()->commit();
+				return;
+			}
+
+			if(
+				$checkReplace and
+				self::checkUnderLock($e, fn($eElement) => $eElement->acceptReplacePayment()) === FALSE
+			) {
+				Payment::fail('concurrent');
 				Payment::model()->commit();
 				return;
 			}
@@ -1626,30 +2225,30 @@ class PaymentTransactionLib {
 				return;
 			}
 
-			PaymentTransactionLib::withRecalculate(FALSE);
+			self::withoutRecalculate(function() use($e, $cPayment): void {
 
-			foreach($cPayment as $ePayment) {
+				foreach($cPayment as $ePayment) {
 
-				// Besoin de reporter les propriétés pour la suppression
-				if($e instanceof \selling\Sale) {
-					$ePayment['sale'] = $e;
-				} else if($e instanceof \selling\Invoice) {
-					$ePayment['invoice'] = $e;
+					// Besoin de reporter les propriétés pour la suppression
+					if($e instanceof \selling\Sale) {
+						$ePayment['sale'] = $e;
+					} else if($e instanceof \selling\Invoice) {
+						$ePayment['invoice'] = $e;
+					}
+
+
+					if(
+						$ePayment['status'] === Payment::NOT_PAID and
+						$ePayment['onlineCheckoutId'] !== NULL
+					) {
+						PaymentOnlineLib::closeCheckout($ePayment);
+					}
+
 				}
 
+				PaymentLib::deleteCollection($e, $cPayment);
 
-				if(
-					$ePayment['status'] === Payment::NOT_PAID and
-					$ePayment['onlineCheckoutId'] !== NULL
-				) {
-					PaymentOnlineLib::closeCheckout($ePayment);
-				}
-
-			}
-
-			PaymentLib::deleteCollection($e, $cPayment);
-
-			PaymentTransactionLib::withRecalculate(TRUE);
+			});
 
 			if($recalculate) {
 				PaymentTransactionLib::recalculate($e);
@@ -1659,28 +2258,28 @@ class PaymentTransactionLib {
 
 	}
 
+	/**
+	 * Les règlements se clôturent par leur identifiant, comme dans `getState()`. Une facture électronique est numérotée dans la base
+	 * de sa structure : par ce numéro, l'écriture tiendrait l'intervalle de l'index où les autres structures rangent les leurs.
+	 */
 	public static function closeAll(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): void {
 
 		$e->expects(['id']);
 
 		Payment::model()->beginTransaction();
 
-			PaymentTransactionLib::withRecalculate(FALSE);
+			$cPayment = self::getAll($e, ['id']);
 
-			if($e instanceof \invoicing\Invoicing) {
-				Payment::model()->whereStructure(\structure\Structure::getConnected());
+			if($cPayment->notEmpty()) {
+
+				Payment::model()
+					->whereId('IN', $cPayment)
+					->update([
+						'closed' => TRUE,
+						'closedAt' => new \Sql('NOW()'),
+					]);
+
 			}
-
-			Payment::model()
-				->whereSale($e, if: $e instanceof \selling\Sale)
-				->whereInvoice($e, if: $e instanceof \selling\Invoice)
-				->whereInvoicing($e, if: $e instanceof \invoicing\Invoicing)
-				->update([
-					'closed' => TRUE,
-					'closedAt' => new \Sql('NOW()'),
-				]);
-
-			PaymentTransactionLib::withRecalculate(TRUE);
 
 		Payment::model()->commit();
 
@@ -1780,6 +2379,10 @@ class PaymentTransactionLib {
 			'invoice'
 		]);
 
+		if(self::hasPaymentForUpdate($eInvoicing['invoice']) === FALSE) {
+			return;
+		}
+
 		Payment::model()
 			->whereInvoice($eInvoicing['invoice'])
 			->update([
@@ -1813,23 +2416,27 @@ class PaymentTransactionLib {
 			// On garde les paiements de la vente
 			if($nSale === 1) {
 
-				Payment::model()
-					->whereSale('IN', $eInvoice['sales'])
-					->whereSource(Payment::SALE)
-					->update([
-						'source' => Payment::INVOICE,
-						'invoiceProfile' => Payment::FINAL,
-						'invoice' => $eInvoice,
-						'invoiceFinal' => $eInvoice
-					]);
+				if(self::hasPaymentForUpdate($cSale->first())) {
 
-				Payment::model()
-					->whereSale('IN', $eInvoice['sales'])
-					->whereSource(Payment::INVOICE)
-					->whereInvoiceProfile(Payment::DEPOSIT)
-					->update([
-						'invoiceFinal' => $eInvoice
-					]);
+					Payment::model()
+						->whereSale('IN', $eInvoice['sales'])
+						->whereSource(Payment::SALE)
+						->update([
+							'source' => Payment::INVOICE,
+							'invoiceProfile' => Payment::FINAL,
+							'invoice' => $eInvoice,
+							'invoiceFinal' => $eInvoice
+						]);
+
+					Payment::model()
+						->whereSale('IN', $eInvoice['sales'])
+						->whereSource(Payment::INVOICE)
+						->whereInvoiceProfile(Payment::DEPOSIT)
+						->update([
+							'invoiceFinal' => $eInvoice
+						]);
+
+				}
 
 				self::recalculate($eInvoice);
 
@@ -1898,6 +2505,17 @@ class PaymentTransactionLib {
 
 			}
 
+			// Un règlement saisi sur la facture revient à la vente, qui ne l'a jamais compté : son état de paiement se
+			// refait sur ses règlements, et une vente dont la facture a effacé les siens n'en garde plus aucun
+			$cSale = \selling\Sale::model()
+				->select(\selling\Sale::getSelection())
+				->whereId('IN', $eInvoice['sales'])
+				->getCollection();
+
+			foreach($cSale as $eSale) {
+				self::recalculate($eSale);
+			}
+
 		Payment::model()->commit();
 	}
 
@@ -1948,8 +2566,62 @@ class PaymentTransactionLib {
 
 	}
 
-	public static function withRecalculate(bool $recalculate): void {
-		self::$recalculate = $recalculate;
+	/**
+	 * Le reste à payer d'une vente ou d'une facture, net de l'avoir des livraisons d'un abonnement : cet avoir a sa propre
+	 * facture, et la souscription ne doit que ce que dit sa fiche (`\pass\PaymentLib::getRemaining()`), quand
+	 * `getOwedByElement()` compte encore son prix. L'avoir, sur sa vente comme sur sa facture, ne rend, en négatif, que ce
+	 * que le trop-perçu y rembourse (`\pass\PaymentLib::getCreditNotesParts()`), et non son montant. Toute autre pièce doit le
+	 * reste de `getOwedByElement()`, que les listes lisent à chaque ligne : celui-ci relit la vente et l'abonnement en base.
+	 */
+	public static function getRemainingByElement(\selling\Sale|\selling\Invoice $eElement): float {
+
+		$eSale = self::getPassSale($eElement);
+
+		if($eSale->notEmpty()) {
+
+			if($eSale->isPassSubscription()) {
+				return \pass\PaymentLib::getRemaining($eSale);
+			}
+
+			return -(\pass\PaymentLib::getCreditNotesParts(new \Collection([$eSale]))[$eSale['id']]['refund'] ?? 0.0);
+
+		}
+
+		return self::getOwedByElement($eElement);
+
+	}
+
+	/**
+	 * Le montant à proposer au règlement d'une vente ou d'une facture : ce qui manque à l'échéance suivante d'un abonnement
+	 * (`\pass\PaymentLib::getNext()`), et le reste à payer (`getRemainingByElement()`) quand il n'y en a pas.
+	 */
+	public static function getNextByElement(\selling\Sale|\selling\Invoice $eElement): float {
+
+		$eSale = self::getPassSale($eElement);
+
+		$next = $eSale->notEmpty() ? \pass\PaymentLib::getNext($eSale) : NULL;
+
+		return $next ?? self::getRemainingByElement($eElement);
+
+	}
+
+	/**
+	 * Joue `$callback`, qui écrit plusieurs règlements d'un même élément, sans le recalculer à chacun : l'appelant le
+	 * recalcule une fois, après. Le recalcul revient à son état d'avant même si une écriture lève, sans quoi un
+	 * traitement qui passe à l'élément suivant (import du cahier, synchronisation) ne recalculerait plus rien.
+	 */
+	public static function withoutRecalculate(\Closure $callback): mixed {
+
+		$recalculate = self::$recalculate;
+
+		self::$recalculate = FALSE;
+
+		try {
+			return $callback();
+		} finally {
+			self::$recalculate = $recalculate;
+		}
+
 	}
 
 	public static function recalculate(\selling\Sale|\selling\Invoice|\payment\Wallet|\invoicing\Invoicing $e, ?\Collection $cPayment = NULL): void {
@@ -1999,6 +2671,8 @@ class PaymentTransactionLib {
 		} else {
 			return;
 		}
+
+		self::recheckAfterCommit($e);
 
 		$cPayment ??= self::getAll($e);
 
@@ -2070,24 +2744,15 @@ class PaymentTransactionLib {
 			$paidAmount = round($paidAmount, 2);
 		}
 
-		// Un avoir se règle en négatif : les montants se comparent dans le sens du document, et un avoir remboursé en
-		// partie est payé partiellement, pas trop-perçu (même sens que `\preaccounting\RatioTransactionLib::isOverpaid()`)
-		$sign = ($requiredAmount < 0.0) ? -1 : 1;
-
 		if($paid === 0) {
 			$e['paymentStatus'] = ($failed > 0) ? \selling\Sale::FAILED : \selling\Sale::NOT_PAID;
-		} else if($paidAmount === 0.0 and $requiredAmount * $sign > 0) {
-			$e['paymentStatus'] = \selling\Sale::NOT_PAID;
-			$paidAmount = NULL;
-			$paidAt = NULL;
 		} else {
 
-			if($paidAmount * $sign < $requiredAmount * $sign) {
-				$e['paymentStatus'] = \selling\Sale::PARTIAL_PAID;
-			} else if($paidAmount * $sign > $requiredAmount * $sign) {
-				$e['paymentStatus'] = \selling\Sale::OVERPAID;
-			} else {
-				$e['paymentStatus'] = \selling\Sale::PAID;
+			$e['paymentStatus'] = self::getStatusForAmount($paidAmount, (float)$requiredAmount);
+
+			if($e['paymentStatus'] === \selling\Sale::NOT_PAID) {
+				$paidAmount = NULL;
+				$paidAt = NULL;
 			}
 
 		}
@@ -2116,6 +2781,109 @@ class PaymentTransactionLib {
 			\invoicing\InvoicingLib::update($e, $properties);
 			self::recalculateInvoiceByInvoicing($e);
 		}
+
+	}
+
+	/**
+	 * Le statut d'un document dont les règlements payés font `$paidAmount`. Des règlements qui se compensent ne règlent rien :
+	 * le document n'est pas payé, et ne porte alors ni montant réglé ni date.
+	 */
+	public static function getStatusForAmount(float $paidAmount, float $requiredAmount): string {
+
+		// Un avoir se règle en négatif : les montants se comparent dans le sens du document, et un avoir remboursé en
+		// partie est payé partiellement, pas trop-perçu (même sens que `\preaccounting\RatioTransactionLib::isOverpaid()`)
+		$sign = ($requiredAmount < 0.0) ? -1 : 1;
+
+		if($paidAmount === 0.0 and $requiredAmount !== 0.0) {
+			return \selling\Sale::NOT_PAID;
+		} else if($paidAmount * $sign < $requiredAmount * $sign) {
+			return \selling\Sale::PARTIAL_PAID;
+		} else if($paidAmount * $sign > $requiredAmount * $sign) {
+			return \selling\Sale::OVERPAID;
+		} else {
+			return \selling\Sale::PAID;
+		}
+
+	}
+
+	/**
+	 * Relit le montant réglé du document une fois la transaction validée, et le recalcule quand il n'est pas la somme de ses
+	 * règlements.
+	 *
+	 * La vue de la transaction peut dater d'avant un règlement validé depuis sur le même document : la banque et la caisse
+	 * lisent avant de le verrouiller. Payé en entier, il resterait réglé en partie. Chercher ses règlements sous verrou les
+	 * montrerait tous, mais tiendrait l'intervalle de l'index où s'insèrent ceux des documents voisins (`getState()`).
+	 */
+	private static function recheckAfterCommit(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): void {
+
+		// Hors transaction, le recalcul lit déjà tout ce qui est validé
+		if(self::$isRecheck or Payment::model()->inCallerTransaction() === FALSE) {
+			return;
+		}
+
+		$module = $e->getModule();
+		$eElementCommitted = new $module(['id' => $e['id']]);
+
+		Payment::model()->afterCommit('payment-recheck-'.$module.'-'.$e['id'], function() use($eElementCommitted): void {
+
+			// Le geste est validé, une exception le dirait refusé (`Module::afterCommit()`) : le document garde le montant du geste
+			try {
+				self::recheck($eElementCommitted);
+			} catch(\Throwable $exception) {
+				trigger_error($eElementCommitted->getModule().' #'.$eElementCommitted['id'].' paid amount not checked: '.$exception->getMessage(), E_USER_WARNING);
+			}
+
+		});
+
+	}
+
+	private static function recheck(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): void {
+
+		if(self::isPaidAmountExact($e)) {
+			return;
+		}
+
+		$isRecheck = self::$isRecheck;
+
+		self::$isRecheck = TRUE;
+
+		$e::model()->beginTransaction();
+
+		try {
+
+			// Verrouillé avant toute lecture simple, le document se lit dans une vue qui date d'après le dernier geste qui l'a réglé
+			if(
+				$e::model()->lockForUpdate($e) and
+				self::isPaidAmountExact($e) === FALSE
+			) {
+				self::recalculate($e::model()
+					->select($e::getSelection())
+					->whereId($e)
+					->get());
+			}
+
+		} catch(\Throwable $exception) {
+			$e::model()->rollBack();
+			throw $exception;
+		} finally {
+			self::$isRecheck = $isRecheck;
+		}
+
+		$e::model()->commit();
+
+	}
+
+	private static function isPaidAmountExact(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): bool {
+
+		$amount = $e::model()
+			->whereId($e)
+			->getValue('paymentAmount');
+
+		$paid = self::getAll($e, ['status', 'amountIncludingVat'])
+			->find(fn($ePayment) => $ePayment['status'] === Payment::PAID)
+			->sum('amountIncludingVat');
+
+		return round($amount ?? 0.0, 2) === round($paid ?? 0.0, 2);
 
 	}
 
@@ -2177,6 +2945,11 @@ class PaymentTransactionLib {
 			$fecInvoicing = new \preaccounting\FecInvoicingLib($cAccount, cInvoicing: new \Collection([$e]));
 			$itemsDeposit = $fecInvoicing->getDepositTakeover($e);
 			$vatDeposit = $fecInvoicing->getDepositVat($e);
+		} else if($e instanceof \selling\Invoice) {
+			// La finale ventile le net de ses acomptes, comme son import (\preaccounting\FecCashLib) : son dernier règlement
+			// prend le reste de cette taxe, et non celui de toute la facture
+			$itemsDeposit = new \preaccounting\FecInvoiceLib($cAccount, eInvoice: $e)->getDepositTakeoverForRatio($e);
+			$vatDeposit = 0.0;
 		} else {
 			$itemsDeposit = [];
 			$vatDeposit = 0.0;
@@ -2206,7 +2979,7 @@ class PaymentTransactionLib {
 
 		}
 
-		// Le règlement d'une facture électronique porte le signe de ses totaux dans les deux sens : un achat
+		// Le règlement d'une facture électronique est ventilé au signe de ses totaux dans les deux sens : un achat
 		// sort de la caisse, et un avoir aux totaux positifs (type 381) rend ce que sa facture réclamait
 		$sign = ($e instanceof \invoicing\Invoicing and $e->isBuyer() !== $e->isReversedEntry()) ? -1 : 1;
 

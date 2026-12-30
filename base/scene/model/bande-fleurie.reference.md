@@ -36,4 +36,12 @@ Elle se dessine au pointeur comme une haie : `aligned` est vrai, la travée suit
 
 ## Modèle
 
-`bande-fleurie.js`, 287 triangles par tronçon de 4,2 m, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `bande-fleurie.blend` (skill 3d). Sans ancre.
+`bande-fleurie.js`, 283 triangles par tronçon de 4,2 m, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `bande-fleurie.blend` (skill 3d). Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un coussin lisse aux bouts pincés, un étranglement à chaque jonction, des étoiles collées à plat.
+- Trait retenu : une herbe à bord de brins, treize coquelicots en coupe ronde, vingt bleuets et vingt et une marguerites en étoile, à des hauteurs inégales et par taches.
+- Le plan ne peint que la face avant d'un triangle : vingt-huit touffes de brins et les vingt tiges les plus hautes ont leurs deux faces, le tapis d'herbe regarde le ciel.
+- Jonction : les coins sont rabattus dans le recouvrement des travées, la bande a la même largeur d'un bout à l'autre, dans les deux sens de pose.
+- Triangles 287 avant, 283 après, maximum 430.
+- Source : cette fiche, aucune photo mesurée.

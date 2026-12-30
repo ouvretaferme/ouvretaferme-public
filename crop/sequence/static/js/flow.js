@@ -7,17 +7,15 @@ document.delegateEventListener('click', 'a[data-action="flow-period-interval"]',
 
 	qs('#flow-period').value = 'interval';
 
-	qs('#flow-period-interval [name="weekStart"]').value = qs('#flow-period-only [name="weekOnly"]').value;
-	qs('#flow-period-interval [name="yearStart"]').value = qs('#flow-period-only [name="yearOnly"]').value;
+	Flow.copyWeek('weekOnly', 'weekStart');
+	Flow.copyYear('yearOnly', 'yearStart');
 
-	qs('#flow-period-interval [name="weekStop"]').value = '';
-	qs('#flow-period-interval [name="yearStop"]').value = qs('#flow-period-only [name="yearOnly"]').value;
+	Flow.emptyWeek('weekStop');
+	Flow.copyYear('yearOnly', 'yearStop');
 
 	qs('#flow-period-interval [name="frequency"]').value = 'w1';
 
-	qs('#flow-period-only [name="weekOnly"]').value = '';
-
-	DateField.updateWeeks(qs('#flow-period-interval [name="weekStart"]'));
+	Flow.emptyWeek('weekOnly');
 
 });
 
@@ -30,12 +28,11 @@ document.delegateEventListener('click', 'a[data-action="flow-period-only"]', fun
 
 	qs('#flow-period').value = 'only';
 
-	qs('#flow-period-only [name="weekOnly"]').value = qs('#flow-period-interval [name="weekStart"]').value;
-	qs('#flow-period-only [name="yearOnly"]').value = qs('#flow-period-interval [name="yearStart"]').value;
+	Flow.copyWeek('weekStart', 'weekOnly');
+	Flow.copyYear('yearStart', 'yearOnly');
 
-	qs('#flow-period-interval [name="weekStart"], #flow-period-interval [name="weekStop"]').value = '';
-
-	DateField.updateWeeks(qs('#flow-period-only [name="weekOnly"]'));
+	Flow.emptyWeek('weekStart');
+	Flow.emptyWeek('weekStop');
 
 });
 
@@ -80,18 +77,12 @@ document.delegateEventListener('click', 'input[data-action="flow-write-action-ch
 		form.qs('[data-wrapper="fertilizer"]', node => node.classList.add('hide'))
 	}
 
-	const body = {
-		structure: e.target.dataset.structure,
-		action: this.value
-	};
+	const body = Flow.getFieldsBody(form);
 
-	// « Modifier » poste son itinéraire : revenir à son action retrouve alors ce qui y est enregistré.
-	// `form.id` y désignerait le champ nommé `id`, d'où `getAttribute()`.
-	if(form.getAttribute('id') === 'flow-update') {
-		body.id = form.qs('[name="id"]').value;
-	}
+	WorkToolRemoval.expect(form, body);
 
 	new Ajax.Query(this)
+		.latest('flow-fields')
 		.url('/sequence/flow:getFields')
 		.body(body)
 		.fetch()
@@ -100,9 +91,55 @@ document.delegateEventListener('click', 'input[data-action="flow-write-action-ch
 			form.ref('products', wrapper => wrapper.renderInner(json.products));
 			form.ref('tools', wrapper => wrapper.renderInner(json.tools));
 			form.ref('methods', wrapper => wrapper.renderInner(json.methods));
+			WorkToolRemoval.render(form, body, json.toolsRemoved);
 
-		});
+		}, () => WorkToolRemoval.forget(form, body));
 
+});
+
+// La place de l'intervention change ce qui est en place, donc le matériel à retirer. Le calendrier écrit la semaine après
+// cette écoute (`DateField.changeFieldWeek()`), et s'ouvre parfois hors du formulaire : on y va par son champ, un temps après.
+document.delegateEventListener('click', 'a.field-week-selector-bubble[data-week]', function() {
+
+	const form = DateField.getWeekWrapper(this)?.closest('#flow-create, #flow-update') ?? null;
+
+	if(form !== null) {
+		setTimeout(() => Flow.loadRemovable(form));
+	}
+
+});
+
+document.delegateEventListener('click', ':is(#flow-create, #flow-update) :is(a[data-action^="flow-period-"], a[data-action^="flow-season-"])', function() {
+	Flow.loadRemovable(this.closest('form'));
+});
+
+document.delegateEventListener('change', ':is(#flow-create, #flow-update) :is(select[name^="year"], select[name^="season"])', function() {
+	Flow.loadRemovable(this.closest('form'));
+});
+
+document.delegateEventListener('click', 'a[data-action="flow-relative"]', function(e) {
+
+	e.preventDefault();
+
+	this.firstParent('.form-group').qs('[data-flow-relative]', relative => Flow.toggleRelative(relative, relative.qs('[data-sequence-relative]').classList.contains('hide')));
+
+});
+
+document.delegateEventListener('input', '[data-flow-relative] [data-sequence-relative]', function(e) {
+	Flow.writeRelative(this);
+});
+
+// La semaine ou l'année choisies sans passer par « Par rapport à… » le ferment : son écart ne serait plus le bon
+document.delegateEventListener('click', '.flow-write-week .field-week-line', function(e) {
+	Flow.closeRelative(this.firstParent('.flow-write-week').parentNode);
+});
+
+document.delegateEventListener('change', '.flow-write-week select', function(e) {
+	Flow.closeRelative(this.firstParent('.flow-write-week').parentNode);
+});
+
+document.delegateEventListener('click', ':is(#flow-create, #flow-update) a[data-action^="flow-period-"]', function(e) {
+	Flow.closeRelative(this.firstParent('form'));
 });
 
 // Le diagramme de l'itinéraire se manipule exactement comme celui d'une série :
@@ -146,6 +183,114 @@ document.addEventListener('contextmenu', function(e) {
 });
 
 class Flow {
+
+	// Un champ de FormUi::week() poste sa semaine dans trois champs, dont deux cachés que le serveur lit
+	static copyWeek(from, to) {
+
+		['', 'Week', 'Year'].forEach(suffix => qs('[name="'+ to + suffix +'"]').value = qs('[name="'+ from + suffix +'"]').value);
+
+		DateField.updateWeeks(qs('[name="'+ to +'"]'));
+
+	}
+
+	// Une intervention d'un itinéraire pérenne se place par sa saison, sans champ d'année
+	static copyYear(from, to) {
+		qs('[name="'+ to +'"]', year => year.value = qs('[name="'+ from +'"]').value);
+	}
+
+	static emptyWeek(name) {
+
+		['', 'Week', 'Year'].forEach(suffix => qs('[name="'+ name + suffix +'"]').value = '');
+
+		DateField.updateWeeks(qs('[name="'+ name +'"]'));
+
+	}
+
+	static toggleRelative(relative, open) {
+
+		const drawer = relative.qs('[data-sequence-relative]');
+
+		if(open === false) {
+			SequenceRelative.toggle(drawer, false);
+			return;
+		}
+
+		const field = relative.parentNode.qs('.flow-write-week');
+		const number = field.qs('[data-fallback="weekNumber"]').value;
+		const year = field.qs('select')?.value ?? 0;
+
+		relative.dataset.number = number;
+		relative.dataset.year = year;
+
+		SequenceRelative.open(drawer, (number === '') ? null : (parseInt(relative.dataset.flowRelative) + parseInt(year)) +'-W'+ number.padStart(2, '0'));
+		SequenceRelative.getWeek(drawer);
+
+	}
+
+	static closeRelative(node) {
+		node.qsa('[data-flow-relative]', relative => Flow.toggleRelative(relative, false));
+	}
+
+	// Un écart vide ou refusé rend la semaine d'avant l'ouverture, et non celle d'une saisie en cours
+	static writeRelative(drawer) {
+
+		const relative = drawer.firstParent('[data-flow-relative]');
+		const field = relative.parentNode.qs('.flow-write-week');
+		const wrapper = field.qs('.field-week-wrapper');
+
+		const week = SequenceRelative.getWeek(drawer);
+		const number = (week === null) ? relative.dataset.number : week.substring(6);
+
+		if(number === '') {
+			this.emptyWeek(wrapper.qs('input.field-week-value').name);
+		} else {
+			// Le champ garde l'année de son calendrier, qu'un itinéraire ne connait pas
+			DateField.changeFieldWeek('#'+ wrapper.id, {dataset: {week: DateField.getWeekSelector(wrapper).dataset.year +'-W'+ number.padStart(2, '0')}});
+		}
+
+		field.qs('select', year => year.value = (week === null) ? relative.dataset.year : parseInt(week) - parseInt(relative.dataset.flowRelative));
+
+		this.loadRemovable(field.closest('form'));
+
+	}
+
+	// L'action et la place de l'intervention, celle du début quand elle se répète, comme `FlowLib::getRank()`
+	static getFieldsBody(form) {
+
+		const data = new FormData(form);
+		const period = (data.get('period') === 'interval') ? 'Start' : 'Only';
+		const season = (data.get('season') === 'interval') ? 'Start' : 'Only';
+
+		const body = new FormData();
+		body.append('structure', form.qs('[data-ref="tools"]').dataset.structure);
+		body.append('action', data.get('action') ?? '');
+		body.append('season', data.get('season'+ season) ?? '');
+		body.append('year', data.get('year'+ period) ?? '');
+		body.append('week', data.get('week'+ period +'Week') ?? '');
+
+		// « Modifier » poste son intervention : revenir à son action retrouve alors ce qui y est enregistré.
+		// `form.id` y désignerait le champ nommé `id`, d'où `getAttribute()`.
+		if(form.getAttribute('id') === 'flow-update') {
+			body.append('id', data.get('id'));
+		} else {
+			body.append('sequence', data.get('sequence'));
+		}
+
+		return body;
+
+	}
+
+	static loadRemovable(form) {
+
+		const body = this.getFieldsBody(form);
+
+		if(body.get('action') === '') {
+			WorkToolRemoval.clear(form);
+		} else {
+			WorkToolRemoval.load(form, '/sequence/flow:getFields', body);
+		}
+
+	}
 
 	static createSelectCultivation(target) {
 
@@ -333,7 +478,13 @@ class Flow {
 	// jusqu'au bas de sa bande, et le nombre se centre sur le trait entier — trois
 	// mesures que le CSS ne peut pas faire, la pastille visée n'étant ni la
 	// première ni la dernière ligne de sa semaine.
+	//
+	// Toutes les mesures d'une passe avant ses écritures : une mesure après une
+	// écriture recalcule la mise en page à chaque tour. Les traits sont en
+	// position absolue, leurs hauteurs ne déplacent rien de ce qui se mesure.
 	static layoutDelays(wrapper) {
+
+		const heights = [];
 
 		wrapper.qsa('.flow-timeline-delay-end-pill[data-flow]', segment => {
 
@@ -346,7 +497,7 @@ class Flow {
 
 			const box = pill.getBoundingClientRect();
 
-			segment.style.height = (box.top + box.height / 2 - band.getBoundingClientRect().top) + 'px';
+			heights.push([segment, box.top + box.height / 2 - band.getBoundingClientRect().top]);
 
 		});
 
@@ -358,10 +509,13 @@ class Flow {
 				return;
 			}
 
-			segment.style.height = (band.getBoundingClientRect().bottom - segment.getBoundingClientRect().top) + 'px';
+			heights.push([segment, band.getBoundingClientRect().bottom - segment.getBoundingClientRect().top]);
 
 		});
 
+		heights.forEach(([segment, height]) => segment.style.height = height + 'px');
+
+		// Le trait entier se mesure une fois ses hauteurs posées
 		const groups = {};
 
 		wrapper.qsa('.flow-timeline-delay[data-delay]', segment => {
@@ -380,17 +534,11 @@ class Flow {
 
 		});
 
-		Object.values(groups).forEach(group => {
+		const tops = Object.values(groups)
+			.filter(group => group.label !== null)
+			.map(group => [group.label, (group.top + group.bottom) / 2 - group.label.parentElement.getBoundingClientRect().top]);
 
-			if(group.label === null) {
-				return;
-			}
-
-			const parent = group.label.parentElement.getBoundingClientRect();
-
-			group.label.style.top = ((group.top + group.bottom) / 2 - parent.top) + 'px';
-
-		});
+		tops.forEach(([label, top]) => label.style.top = top + 'px');
 
 	}
 
@@ -582,6 +730,10 @@ class Flow {
 				return;
 			}
 
+			// Tout se mesure avant que le premier fantôme entre dans la page, qui
+			// recalculerait sinon sa mise en page à chaque mesure suivante.
+			const bars = [];
+
 			if(withSelection === false) {
 
 				periods.forEach(period => {
@@ -595,18 +747,12 @@ class Flow {
 						return;
 					}
 
-					const box = period.node.getBoundingClientRect();
-					const top = arriving[0].getBoundingClientRect().top;
-					const bottom = arriving[arriving.length - 1].getBoundingClientRect().bottom;
-
-					const bar = document.createElement('div');
-					bar.className = 'flow-timeline-lane-ghost';
-					bar.style.color = period.node.style.color;
-					bar.style.left = (box.left + box.width / 2) + 'px';
-					bar.style.top = (top + 3) + 'px';
-					bar.style.height = Math.max(bottom - top - 6, 6) + 'px';
-					document.body.append(bar);
-					followers.push(bar);
+					bars.push({
+						period: period,
+						box: period.node.getBoundingClientRect(),
+						top: arriving[0].getBoundingClientRect().top,
+						bottom: arriving[arriving.length - 1].getBoundingClientRect().bottom
+					});
 
 				});
 
@@ -615,6 +761,7 @@ class Flow {
 			// Plusieurs pastilles sur la même bande d'arrivée s'empilent, comme elles
 			// le feront une fois posées.
 			const stacked = {};
+			const clones = [];
 
 			(withSelection ? selected : following).forEach(node => {
 
@@ -627,13 +774,35 @@ class Flow {
 				const key = arriving.dataset.season +'|'+ Flow.weekIndex(arriving);
 				stacked[key] = (stacked[key] || 0) + 1;
 
-				const box = arriving.getBoundingClientRect();
+				clones.push({
+					node: node,
+					box: arriving.getBoundingClientRect(),
+					rank: stacked[key]
+				});
+
+			});
+
+			bars.forEach(({period, box, top, bottom}) => {
+
+				const bar = document.createElement('div');
+				bar.className = 'flow-timeline-lane-ghost';
+				bar.style.color = period.node.style.color;
+				bar.style.left = (box.left + box.width / 2) + 'px';
+				bar.style.top = (top + 3) + 'px';
+				bar.style.height = Math.max(bottom - top - 6, 6) + 'px';
+				document.body.append(bar);
+				followers.push(bar);
+
+			});
+
+			clones.forEach(({node, box, rank}) => {
+
 				const clone = document.createElement('div');
 				clone.className = 'flow-timeline-pill-follower';
 				clone.textContent = node.textContent;
 				clone.style.cssText = node.getAttribute('style') || '';
 				clone.style.left = railX + 'px';
-				clone.style.top = (box.top + 6 + 12 + (stacked[key] - 1) * 30) + 'px';
+				clone.style.top = (box.top + 6 + 12 + (rank - 1) * 30) + 'px';
 				document.body.append(clone);
 				followers.push(clone);
 

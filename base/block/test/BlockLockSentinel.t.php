@@ -44,7 +44,7 @@ class BlockLockSentinelTest extends \Test {
 
 		[$found, $unlocked] = self::getTransactions(file_get_contents($files[self::FILE]));
 
-		$this->assertEquals([], $unlocked, 'Ces transactions de '.self::FILE.' ne commencent pas par self::lockObject(), à poser comme première instruction après beginTransaction() : '.implode(' ; ', $unlocked));
+		$this->assertEquals([], $unlocked, 'Ces transactions de '.self::FILE.' ne commencent pas par self::lockObject(), à poser comme première instruction après beginTransaction(), ou du geste de playTransaction() : '.implode(' ; ', $unlocked));
 
 		$undeclared = array_values(array_diff($found, array_keys(self::TRANSACTIONS)));
 		$this->assertEquals([], $undeclared, 'Ces méthodes de '.self::FILE.' ouvrent une transaction sans être déclarées dans TRANSACTIONS, à y ajouter avec ce qu\'elles écrivent : '.implode(', ', $undeclared));
@@ -57,7 +57,7 @@ class BlockLockSentinelTest extends \Test {
 	/**
 	 * Le contrôle sait-il encore trouver ? Le témoin porte une transaction verrouillée sous chacune des
 	 * trois formes admises, une méthode sans transaction, et deux transactions qui ne commencent pas par
-	 * le verrou, dont la seconde d'une méthode qui en ouvre deux.
+	 * le verrou, dont la seconde d'une méthode qui en ouvre deux. Puis `playTransaction()`, avec et sans le verrou.
 	 */
 	public function testDetectors(): void {
 
@@ -104,13 +104,26 @@ class BlockLockSentinelTest extends \Test {
 				Block::model()->commit();
 			}
 
+			public static function lockedPlayed(Block $e): void {
+				Block::model()->playTransaction(function() use($e) {
+					self::lockObject($e['owner'], $e['reference']);
+				});
+				Block::model()->playTransaction(fn() => self::lockObject($e['owner'], $e['reference']));
+			}
+
+			public static function unlockedPlayed(Block $e): void {
+				Block::model()->playTransaction(function() use($e): void {
+					Block::model()->update($e);
+				});
+			}
+
 		}
 		PHP;
 
 		[$found, $unlocked] = self::getTransactions($source);
 
-		$this->assertEquals(['locked', 'lockedIf', 'lockedAlone', 'unlocked', 'twice'], $found, 'chaque méthode qui ouvre une transaction se trouve, et seulement elle');
-		$this->assertEquals(['unlocked() : Block::model()->update($e);', 'twice() : self::touch($e);'], $unlocked, 'une transaction qui ne commence pas par le verrou se nomme, avec sa première instruction');
+		$this->assertEquals(['locked', 'lockedIf', 'lockedAlone', 'unlocked', 'twice', 'lockedPlayed', 'unlockedPlayed'], $found, 'chaque méthode qui ouvre une transaction se trouve, et seulement elle');
+		$this->assertEquals(['unlocked() : Block::model()->update($e);', 'twice() : self::touch($e);', 'unlockedPlayed() : Block::model()->update($e);'], $unlocked, 'une transaction qui ne commence pas par le verrou se nomme, avec sa première instruction');
 
 	}
 
@@ -127,7 +140,8 @@ class BlockLockSentinelTest extends \Test {
 
 		foreach(self::getMethods($source) as $method => $body) {
 
-			if(preg_match_all('/beginTransaction\(\);\s*(\S[^\n]*)/', $body, $matches) === 0) {
+			// Le geste de playTransaction() commence à l'accolade de sa closure, ou à la flèche d'un `fn()`
+			if(preg_match_all('/(?:beginTransaction\(\);|playTransaction\([^{>]*(?:\{|=>))\s*(\S[^\n]*)/', $body, $matches) === 0) {
 				continue;
 			}
 

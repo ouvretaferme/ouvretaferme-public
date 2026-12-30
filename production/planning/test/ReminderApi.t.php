@@ -103,6 +103,7 @@ class ReminderApiTest extends \series\SeriesFixtureTest {
 
 		$this->assertEquals(412, $checkAgain['status']);
 		$this->assertEquals('accept_check', $checkAgain['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH reminder/{id}/check']['precondition']['accept_check'], $checkAgain['body'][0]['message'] ?? NULL);
 
 		$uncheck = $this->callApi('PATCH', 'reminder/{id}/uncheck', get: ['id' => $eReminder['id']]);
 
@@ -115,6 +116,7 @@ class ReminderApiTest extends \series\SeriesFixtureTest {
 
 		$this->assertEquals(412, $uncheckAgain['status']);
 		$this->assertEquals('accept_uncheck', $uncheckAgain['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH reminder/{id}/uncheck']['precondition']['accept_uncheck'], $uncheckAgain['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -335,11 +337,13 @@ class ReminderApiTest extends \series\SeriesFixtureTest {
 
 		$this->assertEquals(412, $update['status']);
 		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT reminder/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'reminder/{id}', get: ['id' => $eReminder['id']]);
 
 		$this->assertEquals(412, $delete['status']);
 		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE reminder/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
 
 	}
 

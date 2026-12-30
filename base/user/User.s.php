@@ -104,6 +104,9 @@ class UserSetting extends \Settings {
 	// Number of days to cancel account closing
 	const CLOSE_TIMEOUT = 90;
 
+	// Number of years during which a person without an account keeps their name once removed from a team (décidé le 2026-12-28)
+	const CLOSED_KEEP_YEARS = 5;
+
 	// Authorized authentication
 	const AUTH = ['basic'];
 

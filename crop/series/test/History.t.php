@@ -10,7 +10,7 @@ namespace series;
  * temps que le membre porte aujourd'hui sur la structure hôte ne pèsent pas sur les totaux, et le plafond
  * de 24 h se calcule depuis ce que le jour porte déjà.
  *
- * Le refus `time.negative`, qui vide la pile de transactions et le décor avec, est dans `HistoryNegative`.
+ * Le refus `time.negative` est dans `HistoryNegative`.
  *
  * Lancement : dev/test package=series file=History
  */

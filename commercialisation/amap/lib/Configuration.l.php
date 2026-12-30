@@ -7,11 +7,11 @@ class ConfigurationLib extends ConfigurationCrud {
 
 	/** Ce que le formulaire de création de l'AMAP construit (`buildForStructure()`). */
 	public static function getPropertiesCreate(?string $origin = NULL): array {
-		return ['day'];
+		return ['days'];
 	}
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
-		return ['day'];
+		return ['days'];
 	}
 
 	/**
@@ -165,7 +165,7 @@ class ConfigurationLib extends ConfigurationCrud {
 	}
 
 	/**
-	 * Le jour de distribution, que l'AMAP choisit dans le formulaire de sa création, construit sur sa
+	 * Les jours de distribution, que l'AMAP choisit dans le formulaire de sa création, construit sur sa
 	 * configuration avant que la structure ne s'écrive : le `FailWatch` de la page arrête les deux
 	 * ensemble. `createForStructure()` l'écrit.
 	 */
@@ -181,16 +181,16 @@ class ConfigurationLib extends ConfigurationCrud {
 	}
 
 	/**
-	 * `$day` est celui que le formulaire de création a construit. Une AMAP née d'un script ou d'un test
-	 * naît sans, et le bureau le choisit dans Paramètres.
+	 * `$days` sont ceux que le formulaire de création a construits. Une AMAP née d'un script ou d'un test
+	 * naît sans, et le bureau les choisit dans Paramètres.
 	 */
-	public static function createForStructure(\structure\Structure $eStructure, ?string $day = NULL): void {
+	public static function createForStructure(\structure\Structure $eStructure, ?\Set $days = NULL): void {
 
 		Configuration::model()->beginTransaction();
 
 			$e = new Configuration([
 				'amap' => $eStructure,
-				'day' => $day,
+				'days' => $days,
 				'features' => Configuration::FEATURES_DEFAULT,
 				'featuresDefaultAt' => \Clock::datetime(),
 				// L'observateur d'amap passe avant celui de selling, les packages d'un événement tournant
@@ -307,6 +307,9 @@ class ConfigurationLib extends ConfigurationCrud {
 	public static function updateDuties(Configuration $eConfiguration, array $lines, string $fingerprint, \Collection $cPoint, \Collection $cDistribution, bool $report): void {
 
 		Configuration::model()->beginTransaction();
+
+			// L'AMAP avant sa configuration : `DutyLib::synchronizeUpcoming()` la verrouille aussi, et elle se prend avant tout autre.
+			DistributionLib::lockAmap($eConfiguration['amap']);
 
 			$eConfigurationBefore = Configuration::model()
 				->select(['duties'])
@@ -472,20 +475,29 @@ class ConfigurationLib extends ConfigurationCrud {
 	/**
 	 * Retire le PDF joint, sauf quand il porte seul la charte que le formulaire demande : le retirer
 	 * ramènerait l'état que l'interrupteur refuse, comme le texte vidé à côté de lui.
+	 *
+	 * Le texte, l'interrupteur et le fichier se relisent sous verrou : vider le texte, allumer la case
+	 * ou retirer le PDF au même instant jugerait sinon chacun sur l'état d'avant l'autre, et la case
+	 * resterait allumée sans charte à lire.
 	 */
 	public static function deleteCharterFile(Configuration $eConfiguration): void {
 
-		$eConfiguration->expects(['id', 'amap', 'charterFile', 'charter', 'formFields']);
+		$eConfiguration->expects(['id', 'amap']);
 
-		if(
-			$eConfiguration['charter'] === NULL and
-			in_array(MembershipRequest::FIELD_CHARTER, $eConfiguration['formFields'], TRUE)
-		) {
-			Configuration::fail('charterFile.required');
-			return;
-		}
+		Configuration::model()->beginTransaction();
 
-		new CharterLib()->delete($eConfiguration);
+			Configuration::model()->reloadForUpdate($eConfiguration, ['charter', 'charterFile', 'formFields']);
+
+			if(
+				$eConfiguration['charter'] === NULL and
+				in_array(MembershipRequest::FIELD_CHARTER, $eConfiguration['formFields'], TRUE)
+			) {
+				Configuration::fail('charterFile.required');
+			} else {
+				new CharterLib()->delete($eConfiguration);
+			}
+
+		Configuration::model()->commit();
 
 		self::forget($eConfiguration['amap']);
 
@@ -554,6 +566,17 @@ class ConfigurationLib extends ConfigurationCrud {
 			->select(Configuration::getSelection())
 			->whereAmap($eStructure)
 			->get();
+
+	}
+
+	/** Les jours de distribution de l'AMAP (`Configuration::getWeekdays()`), pour ce qui ne lit qu'eux. */
+	public static function getWeekdaysByStructure(\structure\Structure $eStructure): array {
+
+		return Configuration::model()
+			->select(['days'])
+			->whereAmap($eStructure)
+			->get()
+			->getWeekdays();
 
 	}
 

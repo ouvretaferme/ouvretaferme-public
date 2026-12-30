@@ -13,9 +13,13 @@ class ProductLib {
 
 		$eProduct->expects(['structure']);
 
-		$bases = \structure\StructureLib::getDatabasesWithTable(Mapping::model()->getTable());
+		// Cette seule base : relever toutes celles qui portent la table prend plusieurs secondes sur un serveur qui en a beaucoup
+		$base = \structure\StructureSetting::getDatabaseName($eProduct['structure']);
 
-		if(isset($bases[$eProduct['structure']['id']]) === FALSE) {
+		if(
+			\data\SchemaLib::hasDatabase($base) === FALSE or
+			\data\SchemaLib::hasTable($base, Mapping::model()->getTable()) === FALSE
+		) {
 			return FALSE;
 		}
 

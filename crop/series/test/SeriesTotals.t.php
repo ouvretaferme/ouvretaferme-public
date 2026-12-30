@@ -19,6 +19,11 @@ class SeriesTotalsTest extends SeriesFixtureTest {
 	const FROM = '2037-03-01';
 	const TO = '2037-03-31';
 
+	/** La saison de la période : ses récoltes sont refusées dans une série de cette année. */
+	protected function getSeason(): int {
+		return 2037;
+	}
+
 	private function requireDecor(): bool {
 
 		return (
@@ -88,6 +93,44 @@ class SeriesTotalsTest extends SeriesFixtureTest {
 		$this->createHarvest($eTaskCopy, -3.0, '2037-03-20');
 
 		$this->assertEquals([], HarvestLib::getKilosByReferences($this->eStructure, self::FROM, self::TO), 'un total nul n\'est pas rendu');
+
+	}
+
+	/** Une récolte posée sur un calibre exclu du rendement ne compte pas, une récolte sur un autre calibre ou sans calibre reste. */
+	public function testKilosWithoutTheSizesOutOfYield(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$this->setClock('2037-04-15 12:00:00');
+
+		$ePlant = $this->createPlantCopy();
+		$eCultivation = $this->createCultivation($this->createSeries(), $ePlant);
+
+		$eSizeKept = $this->createSize($ePlant);
+		$eSizeOut = $this->createSize($ePlant);
+
+		foreach([[new \plant\Size(), 10.0], [$eSizeKept, 5.0], [$eSizeOut, 80.0]] as [$eSize, $quantity]) {
+
+			$eTask = $this->createTaskHarvest($eCultivation, '2037-W10', '2037-03-05');
+
+			if($eSize->notEmpty()) {
+				$this->ventilate($eTask, ['harvestSize' => $eSize]);
+			}
+
+			$this->createHarvest($eTask, $quantity, '2037-03-05');
+
+		}
+
+		$getKilos = fn() => HarvestLib::getKilosByReferences($this->eStructure, self::FROM, self::TO)[$this->getPlantShared('tomate')['id']] ?? NULL;
+
+		$this->assertEquals(95.0, $getKilos(), 'les deux calibres comptent dans le rendement');
+
+		$eSizeOut['yield'] = FALSE;
+		\plant\SizeLib::update($eSizeOut, ['yield']);
+
+		$this->assertEquals(15.0, $getKilos(), 'le calibre exclu du rendement sort du total');
 
 	}
 

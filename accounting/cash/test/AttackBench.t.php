@@ -44,14 +44,15 @@ class AttackBenchTest extends RegisterFixtureTest {
 		'cash/register:doImportAndClose' => 'registerWithSale',
 		'cash/suggestion:doIgnoreByMethod' => 'registerWithSale',
 		'cash/suggestion:doImportByMethod' => 'registerWithSale',
+		'cash/suggestion:sale' => 'registerLinked',
+		'cash/suggestion:cashflow' => 'registerLinked',
 	];
 
 	/**
 	 * Ce que le témoin poste pour aller au bout : le dernier jour du mois fini à valider, la suggestion à importer ou à écarter, et ce qui se
 	 * rapproche d'une transaction, un règlement de vente ou un mouvement bancaire de F1 du même montant (`getInput()`).
-	 * `reconciliateTransaction` redemande le droit de lire ce règlement, qui est celui des ventes : sans les gardes de la
-	 * comptabilité, B y resterait refusé, et le banc ne verrait pas qu'elles manquent. La borne du règlement se joue à part,
-	 * sur un cahier de B (`getSecondElements()`).
+	 * `reconciliateTransaction` et `suggestion:sale` ouvrent un règlement sans demander le droit sur les ventes : la structure
+	 * de ce règlement est leur seule borne, et elle se joue à part, sur un cahier de B (`getSecondElements()`).
 	 */
 	const INPUTS = [
 		'cash/suggestion:doIgnore' => ['source' => Cash::SELL_SALE],
@@ -66,6 +67,8 @@ class AttackBenchTest extends RegisterFixtureTest {
 		'cash/transaction:doReconciliateManually' => ['payment' => 'paymentSale'],
 		'cash/transaction:reconciliateTransaction' => ['payment' => 'paymentSale'],
 		'cash/transaction:doReconciliateGroup' => ['payment' => 'paymentGroup', 'transactions' => 'transactionsGroup'],
+		'cash/suggestion:sale' => ['payment' => 'paymentSale'],
+		'cash/suggestion:cashflow' => ['cashflow' => 'cashflowPayout'],
 	];
 
 	/**
@@ -180,6 +183,7 @@ class AttackBenchTest extends RegisterFixtureTest {
 				'element#facture' => ['accounting/cash/page/transaction.p.php', '$eElement = \cash\TransactionLib::getReconciliableElement(', 3],
 			],
 			'cash/transaction:reconciliateTransaction' => ['payment' => ['accounting/cash/page/transaction.p.php', '$ePayment[\'structure\'][\'id\'] !== $data->eStructure[\'id\']', 1]],
+			'cash/suggestion:sale' => ['payment' => ['accounting/cash/page/suggestion.p.php', '$ePayment[\'structure\'][\'id\'] !== $data->eStructure[\'id\']', 1]],
 			// Le règlement proposé se choisit parmi ceux que la transaction peut solder, ceux de la structure ouverte
 			'cash/transaction:reconciliate' => ['payment' => [self::SECOND_IGNORED, TransactionLib::class.'::getReconciliablePaymentModel', '->where(\'m1.structure\', \structure\Structure::getConnected())']],
 			// Le règlement se choisit parmi ceux des ventes de caisse que les transactions du jour peuvent payer, ceux de la
@@ -200,6 +204,7 @@ class AttackBenchTest extends RegisterFixtureTest {
 		return [
 			'cash/transaction:doReconciliateManually' => ['payment', 'element', 'element#facture'],
 			'cash/transaction:reconciliateTransaction' => ['payment'],
+			'cash/suggestion:sale' => ['payment'],
 		];
 	}
 
@@ -231,6 +236,7 @@ class AttackBenchTest extends RegisterFixtureTest {
 				'element#facture' => ['id' => $this->createTransaction(), 'source' => Cash::SELL_INVOICE, 'element' => $this->createInvoiceGenerated()],
 			},
 			'cash/transaction:reconciliateTransaction' => ['id' => $this->createRegisterLinked(), 'payment' => $this->createPaymentSale()],
+			'cash/suggestion:sale' => ['id' => $this->createRegisterLinked(), 'payment' => $this->createPaymentSale()],
 			'cash/transaction:reconciliate' => ['id' => $this->createTransaction(), 'payment' => $this->createPaymentSale()],
 			'cash/transaction:reconciliateGroup' => $this->createGroupInput(FALSE),
 			'cash/transaction:doReconciliateGroup' => $this->createGroupInput(TRUE),

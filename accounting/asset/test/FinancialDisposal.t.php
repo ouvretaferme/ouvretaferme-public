@@ -516,7 +516,7 @@ class FinancialDisposalTest extends SaleFixtureTest {
 
 		// Sans build() : le formulaire de dépréciation borne le montant par la valeur à la clôture, que le décor
 		// pose lui-même, et l'exercice clos qu'il vise n'accepte plus de saisie.
-		DepreciationLib::create(new Depreciation([
+		self::depreciateBeforeClosing(new Depreciation([
 			'asset' => AssetLib::getById($eAsset['id']),
 			'financialYear' => $eFinancialYear,
 			'amount' => self::DEPRECIATION,
@@ -601,7 +601,7 @@ class FinancialDisposalTest extends SaleFixtureTest {
 			'type' => \journal\Operation::CREDIT,
 			'vatRate' => 0.0,
 			'vatRule' => \journal\Operation::VAT_0,
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_CASHFLOW),
 		]);
 
 		// Hors build() : seule la saisie construit `vatRule`, et le cas pose la ligne qu'il éprouve sans passer

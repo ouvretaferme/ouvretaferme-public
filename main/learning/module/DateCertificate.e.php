@@ -38,13 +38,5 @@ class DateCertificate extends DateCertificateElement {
 
 	}
 
-	public function isMailed(): bool {
-
-		$this->expects(['mailedAt']);
-
-		return ($this['mailedAt'] !== NULL);
-
-	}
-
 }
 ?>

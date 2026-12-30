@@ -117,6 +117,20 @@ class Configuration extends ConfigurationElement {
 
 				return TRUE;
 
+			})
+			// L'arrondi automatique n'existe qu'avec l'arrondi, et l'API écrit chaque colonne seule : couper l'arrondi en
+			// laissant l'automatique en place garderait la caisse arrondie (`getRoundMode()`). Quand l'automatique est
+			// construit avec lui, la cohérence se juge sur son étape
+			->addAfterCheck('auto', function(bool $value, \PropertyList $l): bool {
+
+				if($value or $l->hasProperty('marketRoundAuto')) {
+					return TRUE;
+				}
+
+				$this->expects(['marketRoundAuto']);
+
+				return ($this['marketRoundAuto'] === FALSE);
+
 			});
 
 		$l->property('marketRoundAuto')
@@ -128,6 +142,15 @@ class Configuration extends ConfigurationElement {
 				}
 
 				return TRUE;
+
+			})
+			// `marketRound` se construit avant lui dans les deux listes (`ConfigurationLib::PROPERTIES_MARKET`, la route de
+			// l'API) : l'élément porte donc déjà l'arrondi posté, ou celui en base quand il n'est pas envoyé
+			->addAfterCheck('round', function(bool $value): bool {
+
+				$this->expects(['marketRound']);
+
+				return ($value === FALSE or $this['marketRound']);
 
 			});
 
@@ -141,7 +164,8 @@ class Configuration extends ConfigurationElement {
 
 				$max = Invoice::model()
 					->whereStructure($this['structure'])
-					->whereNumber('LIKE', $this['invoicePrefix'].'%')
+					// Les numéros écrits portent des chiffres à la place des « # » du préfixe (`getNumber()`)
+					->whereNumber('LIKE', rtrim($this['invoicePrefix'], '#').'%')
 					->getValue(new \Sql('MAX(document)'));
 
 				$this['invoicePrefixMin'] = $max - 80;
@@ -227,9 +251,14 @@ class Configuration extends ConfigurationElement {
 
 			});
 
+		// La colonne admet NULL, que le cast laisse arriver jusqu'ici : une valeur absente se refuse comme un taux hors
+		// de la grille
 		$l->property('defaultVat')
-			->replaceCheck(function(int $vat): bool {
-				return array_key_exists($vat, \product\ProductSetting::getVatRates($this['structure']));
+			->replaceCheck(function(?int $vat): bool {
+				return (
+					$vat !== NULL and
+					array_key_exists($vat, \product\ProductSetting::getVatRates($this['structure']))
+				);
 			});
 
 		// Une livraison au taux inconnu s'écrirait sans taux : le choix vide la calcule sur les articles vendus

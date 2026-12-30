@@ -2,7 +2,7 @@
 namespace user;
 
 /**
- * Les connexions des administrateurs, lues dans `userLog` pour l'écran « Connexions admin ».
+ * Les connexions des administrateurs, lues dans `userLog` pour l'écran « Connexions des administrateurs ».
  *
  * Rien ne s'écrit ici : les traces sont posées par `LogLib::add()` depuis
  * `ConnectionLib::doLogIn()`. Une ligne `LOGIN_EXTERNAL` porte le compte emprunté dans `user` et
@@ -26,17 +26,20 @@ class ConnectionLogLib {
 	 */
 	const KNOWN_ADDRESS_IN_DAYS = 30;
 
+	/** La table n'a pas d'identifiant : à la même seconde, le compte, le geste et la session gardent chaque ligne sur une seule page. */
+	const ORDER = ['m1.createdAt' => SORT_DESC, 'm1.user' => SORT_DESC, 'm1.action' => SORT_DESC, 'm1.sid' => SORT_DESC];
+
 	public static function getAll(\Search $search, int $page): array {
 
 		self::applySearch($search);
 
 		$cLog = Log::model()
 			->select([
-				'user' => ['firstName', 'lastName'],
-				'userAction' => ['firstName', 'lastName'],
+				'user' => ['firstName', 'lastName', 'visibility'],
+				'userAction' => ['firstName', 'lastName', 'visibility'],
 				'action', 'ip', 'device', 'createdAt'
 			])
-			->sort(['createdAt' => SORT_DESC])
+			->sort(self::ORDER)
 			->option('count')
 			->getCollection($page * UserSetting::MAX_BY_PAGE, UserSetting::MAX_BY_PAGE);
 
@@ -69,12 +72,12 @@ class ConnectionLogLib {
 
 		$cLog = Log::model()
 			->select([
-				'user' => ['firstName', 'lastName'],
-				'userAction' => ['firstName', 'lastName'],
+				'user' => ['firstName', 'lastName', 'visibility'],
+				'userAction' => ['firstName', 'lastName', 'visibility'],
 				'action', 'ip', 'device', 'deviceVersion', 'createdAt'
 			])
 			->where('m1.user = '.$eUser['id'].' OR m1.userAction = '.$eUser['id'])
-			->sort(['createdAt' => SORT_DESC])
+			->sort(self::ORDER)
 			->option('count')
 			->getCollection($page * UserSetting::MAX_BY_PAGE, UserSetting::MAX_BY_PAGE);
 

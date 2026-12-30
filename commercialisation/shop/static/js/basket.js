@@ -725,7 +725,8 @@ class BasketManage {
 
 		this.deleteBasketProduct(dateId, productId);
 
-		this.loadSummary(dateId);
+		// Sans la référence de la commande en cours de modification, `loadSummary()` juge le panier incohérent et le vide.
+		this.loadSummary(dateId, null, this.getBasket(dateId).saleReference);
 
 		return false;
 
@@ -786,11 +787,29 @@ class BasketManage {
 		const shopAndDatePathname = pathname.substr(1, pathname.lastIndexOf('/') - 1);
 
 		const post = this.getFormData(dateId);
+		post.append('basketKey', this.getSentKey(dateId));
 
 		new Ajax.Query(qs('#shop-basket-delivery'))
 			.url('/'+ shopAndDatePathname +'/:doCreateSale')
 			.body(post)
 			.fetch();
+
+	}
+
+	/**
+	 * La clé tirée au premier envoi suit le panier jusqu'à l'enregistrement de sa commande : envoyé de nouveau, par un double
+	 * clic, depuis un autre onglet ou après une coupure du réseau, il mène à cette commande (`SaleLib::getSent()`).
+	 */
+	static getSentKey(dateId) {
+
+		const basket = this.getBasket(dateId);
+
+		if(basket.sentKey === undefined) {
+			basket.sentKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+			this.setBasket(dateId, basket);
+		}
+
+		return basket.sentKey;
 
 	}
 

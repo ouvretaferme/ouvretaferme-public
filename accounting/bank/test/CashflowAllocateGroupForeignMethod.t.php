@@ -22,10 +22,7 @@ class CashflowAllocateGroupForeignMethodTest extends BankFixtureTest {
 
 	const DESCRIPTION = 'Commissions du groupe au mode étranger';
 
-	/**
-	 * À l'engagement, `prepareOperations()` vide le mode d'une pièce sans compte financier (`acceptPaymentFields()`) :
-	 * il n'arriverait jamais à l'étape qui le borne, et `CashflowLib::attach()` refuse tout rattachement.
-	 */
+	/** La garde de la page ne dépend pas de la tenue : la trésorerie suffit (`CashflowAllocateGroupAccrualTest` parcourt les deux). */
 	public function setUp(): void {
 
 		parent::setUp();

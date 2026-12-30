@@ -13,7 +13,8 @@ namespace main;
  * `data-list-press` avec un rang à la case désactivée, un rang sans case et un intertitre, une liste sans
  * l'attribut, une seconde liste qui le porte, une table dont les deux `tbody` le portent sous un même
  * `data-batch`, une liste et une table util-table-stack-md-down, puis une liste qui a son propre mode de sélection
- * (`data-list-press="mode"`, le Plan de culture), avec un intertitre sans case `batch[]`. La fenêtre a une largeur, que lit `matchMedia()`,
+ * (`data-list-press="mode"`, le Plan de culture), avec un intertitre sans case `batch[]`, et deux listes dont des rangs n'ont
+ * qu'une case à plusieurs (`data-list-press-group`), sous les mêmes valeurs de groupe d'une liste à l'autre. La fenêtre a une largeur, que lit `matchMedia()`,
  * et `getComputedStyle()` rend `--util-table-stack-cards` comme la feuille du socle le pose. La case simulée fait ce que fait le navigateur à son clic : elle se
  * bascule, envoie à l'écouteur de `window` un clic à `detail` 0, revient en arrière si ce clic est empêché, puis
  * émet `input`, que la barre compte. Les minuteries sont tenues par le test.
@@ -96,6 +97,23 @@ class ListPressTest extends \Test {
 			'dans une liste qui a son mode, un appui long dans un champ du rang' => [360, ['13'], [['long', 'field-14']], [['13'], FALSE, 0, 0, 0]],
 			'dans une liste qui a son mode, le menu du navigateur au doigt dans un champ du rang' => [360, ['13'], [['menuTouch', 'field-14']], [['13'], FALSE, 0, 0, 0]],
 			'le menu du navigateur au doigt dans un champ d\'un rang' => [360, [], [['menuTouch', 'field-1']], [[], TRUE, 0, 0, 0]],
+			'un appui long sur la tête d\'un groupe' => [360, [], [['long', 'name-20']], [['20'], TRUE, 1, 1, 0]],
+			'un appui long sur une ligne d\'un groupe, puis le clic du relâchement sur son lien' => [360, [], [['long', 'name-20a']], [['20'], TRUE, 1, 1, 0]],
+			'un appui long sur une ligne d\'un groupe, sans clic au relâchement' => [360, [], [['longSilent', 'name-20b']], [['20'], FALSE, 1, 1, 0]],
+			'un toucher sur une ligne d\'un groupe, hors du mode' => [360, [], [['tap', 'name-20a']], [[], FALSE, 0, 0, 0]],
+			'dans le mode, un toucher sur une autre ligne du groupe coché' => [360, ['20', '21'], [['tap', 'name-20b']], [['21'], TRUE, 1, 0, 0]],
+			'un appui long sur une ligne, un toucher sur une autre, puis un toucher qui ouvre' => [360, [], [['long', 'name-20a'], ['tap', 'name-20b'], ['tap', 'name-20b']], [[], FALSE, 2, 1, 0]],
+			'dans le mode, un toucher sur une ligne d\'un autre groupe' => [360, ['20'], [['tap', 'name-21a']], [['20', '21'], TRUE, 1, 0, 0]],
+			'un appui long sur la tête d\'un groupe sans case, dont les deux rangs tremblent' => [360, [], [['long', 'name-22']], [[], TRUE, 0, 0, 2]],
+			'un appui long sur une ligne d\'un groupe à la case désactivée' => [360, [], [['long', 'name-23a']], [[], TRUE, 0, 0, 2]],
+			'dans le mode, un toucher sur une ligne d\'un groupe sans case' => [360, ['20'], [['tap', 'name-22a']], [['20'], TRUE, 0, 0, 2]],
+			'un appui long sur une ligne d\'un groupe de même valeur dans une autre liste' => [360, [], [['long', 'name-24a']], [['24'], TRUE, 1, 1, 0]],
+			'un appui long sur un groupe sans case, dont la valeur a une case dans une autre liste' => [360, [], [['long', 'name-25']], [[], TRUE, 0, 0, 1]],
+			'une valeur de groupe qui casserait un sélecteur' => [360, [], [['long', 'name-26a']], [['26'], TRUE, 1, 1, 0]],
+			'un rang hors de tout groupe, dans une liste qui en a' => [360, [], [['long', 'name-27']], [[], TRUE, 0, 0, 1]],
+			'le menu du navigateur au doigt sur une ligne d\'un groupe' => [360, [], [['menuTouch', 'name-20a']], [[], TRUE, 0, 0, 0]],
+			'à 768 px, un appui long sur une ligne d\'un groupe' => [768, [], [['long', 'name-20a']], [[], FALSE, 0, 0, 0]],
+			'à 768 px, une case cochée, un toucher sur une ligne d\'un groupe' => [768, ['20'], [['tap', 'name-21a']], [['20'], FALSE, 0, 0, 0]],
 		];
 
 		$results = $this->play(array_values(array_map(fn($case) => array_slice($case, 0, 3), $cases)));
@@ -385,6 +403,12 @@ class Element extends Node {
 
 	}
 
+	get dataset() {
+		return Object.fromEntries(Object.entries(this.attributes)
+			.filter(([name]) => name.startsWith('data-'))
+			.map(([name, value]) => [name.slice(5).replace(/-(\\w)/g, (match, letter) => letter.toUpperCase()), value]));
+	}
+
 	getAttribute(name) {
 		return (name === 'class') ? Array.from(this.classes).join(' ') : (this.attributes[name] ?? null);
 	}
@@ -466,7 +490,7 @@ class CustomEvent {
 }
 
 // Un rang : case présente, absente ou désactivée ; le nom et le chevron mènent à la fiche
-const row = (id, check) => E('div', {class: 'util-table-row', id: 'row-'+ id}, [
+const row = (id, check, group = null) => E('div', {class: 'util-table-row', id: 'row-'+ id, ...((group === null) ? {} : {'data-list-press-group': group})}, [
 	...((check === null) ? [] : [E('div', {}, [
 		E('label', {'data-probe': 'label-'+ id}, [E('input', {type: 'checkbox', name: 'batch[]', value: id, 'data-probe': 'check-'+ id, ...((check === 'disabled') ? {disabled: ''} : {})})])
 	])]),
@@ -485,7 +509,16 @@ const screen = () => {
 		E('table', {'data-batch': '#group'}, [E('tbody', {'data-list-press': ''}, [row('8', 'yes')]), E('tbody', {'data-list-press': ''}, [row('9', 'yes')])]),
 		E('div', {class: 'util-table-stack util-table-stack-md-down', 'data-list-press': ''}, [row('10', 'yes'), row('11', 'yes')]),
 		E('table', {class: 'util-table-stack util-table-stack-md-down'}, [E('tbody', {'data-list-press': ''}, [row('12', 'yes')])]),
-		E('div', {'data-list-press': 'mode'}, [E('div', {'data-probe': 'mode-title', class: 'series-item-title'}, [E('label', {}, [E('input', {type: 'checkbox'})])]), row('13', 'yes'), row('14', 'yes')])
+		E('div', {'data-list-press': 'mode'}, [E('div', {'data-probe': 'mode-title', class: 'series-item-title'}, [E('label', {}, [E('input', {type: 'checkbox'})])]), row('13', 'yes'), row('14', 'yes')]),
+		E('div', {'data-list-press': ''}, [
+			row('20', 'yes', 'a'), row('20a', null, 'a'), row('20b', null, 'a'),
+			row('21', 'yes', 'b'), row('21a', null, 'b'),
+			row('22', null, 'c'), row('22a', null, 'c'),
+			row('23', 'disabled', 'd'), row('23a', null, 'd'),
+			row('26', 'yes', '"]\\'e'), row('26a', null, '"]\\'e'),
+			row('27', null)
+		]),
+		E('div', {'data-list-press': ''}, [row('24', 'yes', 'a'), row('24a', null, 'a'), row('25', null, 'b')])
 	]);
 
 	body.root = true;

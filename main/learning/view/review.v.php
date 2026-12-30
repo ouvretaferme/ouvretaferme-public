@@ -3,8 +3,6 @@ new JsonView('more', function($data, AjaxTemplate $t) {
 
 	$ui = new \learning\ReviewUi();
 
-	// ⚠️ `insertAdjacentHtml` n'accepte qu'un nœud racine (`Element::renderAdjacentHTML()`, lime.js) et
-	// lève sur plusieurs : une instruction par avis, dans l'ordre du fil.
 	foreach($data->cReview as $eReview) {
 		$t->qs('#learning-reviews-thread')->insertAdjacentHtml('beforeend', $ui->getRow($data->eCourse, $eReview));
 	}

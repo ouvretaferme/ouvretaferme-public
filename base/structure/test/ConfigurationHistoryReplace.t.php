@@ -274,6 +274,45 @@ class ConfigurationHistoryReplaceTest extends \dev\TransactionTest {
 
 	}
 
+	/** Le plus ancien choix de la redevabilité reste quand le suivant dit l'inverse, et se supprime quand il dit la même chose. */
+	public function testTheOldestChoiceStaysWhileTheOppositeFollows(): void {
+
+		$this->assertEquals(['2026-01-01' => TRUE, '2025-01-01' => TRUE, '2024-07-01' => TRUE], $this->getCancelable('hasVat'), 'deux « oui » à la suite, puis un « non renseigné » qui borne un exercice');
+
+		$this->history('hasVat', FALSE, '2026-06-01');
+
+		$this->assertEquals(['2026-06-01' => TRUE, '2026-01-01' => TRUE, '2025-01-01' => TRUE, '2024-07-01' => TRUE], $this->getCancelable('hasVat'), 'le « non » du 01/06/2026 suit le second « oui », pas le premier');
+
+		ConfigurationHistoryLib::cancel($this->structure(), 'hasVat', '2024-07-01');
+
+		$this->assertEquals([['2025-01-01', TRUE], ['2026-01-01', NULL], ['2026-06-01', FALSE]], $this->entries('hasVat'), 'le premier « oui » est supprimé');
+		$this->assertEquals(['2026-06-01' => TRUE, '2026-01-01' => TRUE, '2025-01-01' => FALSE], $this->getCancelable('hasVat'), 'le second « oui » est maintenant le plus ancien, suivi du « non »');
+
+		ConfigurationHistoryLib::cancel($this->structure(), 'hasVat', '2026-06-01');
+
+		$this->assertEquals(['2026-01-01' => TRUE, '2025-01-01' => TRUE], $this->getCancelable('hasVat'), 'le « non » supprimé, plus aucun changement ne le suit');
+
+		$this->history('vatChargeability', Configuration::DEBIT, '2026-01-01');
+
+		$this->assertEquals(['2026-01-01' => TRUE, '2025-01-01' => TRUE], $this->getCancelable('vatChargeability'), 'chaque choix d\'exigibilité s\'annule');
+
+	}
+
+	public function testAnOverwrittenChoiceIsNotCancellable(): void {
+
+		$this->overwriteFrom('2024-07-01');
+
+		$changes = $this->periods('hasVat')[0]['changes'];
+
+		$this->assertEquals([['overwritten', FALSE], ['overwritten', FALSE], ['first', TRUE], ['overwritten', FALSE]], array_map(fn(array $change) => [$change['type'], $change['isCancelable']], $changes), 'seul le choix en vigueur se supprime');
+
+	}
+
+	/** Par date d'effet, si l'écran permet de supprimer le choix. */
+	private function getCancelable(string $field): array {
+		return array_column(array_map(fn(array $change) => [$change['eConfigurationHistory']['effectiveAt'], $change['isCancelable']], array_merge(...array_column($this->periods($field), 'changes'))), 1, 0);
+	}
+
 	public function testAnAntedatedChargeabilityChangeIsConfirmedToo(): void {
 
 		[, $fw] = $this->build(['vatChargeability'], ['vatChargeability' => Configuration::DEBIT, 'vatChargeabilityEffectiveAt' => '2024-01-01']);
@@ -347,6 +386,101 @@ class ConfigurationHistoryReplaceTest extends \dev\TransactionTest {
 
 		$this->assertEquals([['2024-07-01', TRUE], ['2025-02-01', FALSE]], $this->entries('hasVat'), 'le changement suit la borne');
 		$this->assertEquals([['2025-01-01', TRUE, '2025-02-01'], ['2026-01-01', NULL, '2025-02-01']], $this->overwritten('hasVat'), 'les choix écrasés désignent la nouvelle date');
+
+	}
+
+	/**
+	 * La demande de ne plus signaler les ventes d'un changement (`ConfigurationHistoryLib::ignoreSales()`) tient tant que sa
+	 * période ne s'allonge pas : annulée, déplacée ou refaite, elle signale de nouveau, et une période sans rapport garde la sienne.
+	 */
+	public function testARequestToIgnoreSalesFollowsItsPeriod(): void {
+
+		$cancel = fn(string $date) => ConfigurationHistoryLib::cancel($this->structure(), 'hasVat', $date);
+		$move = fn(string $from, string $to) => ConfigurationHistoryLib::move($this->structure(), 'hasVat', $from, $to);
+		$answer = fn(bool $value, string $from, ?string $until = NULL) => ConfigurationHistoryLib::createForPeriod($this->structure(), 'hasVat', $value, $from, $until);
+
+		$declare = function(bool|string $value, string $date, string $field = 'hasVat'): void {
+
+			[$eConfiguration, $fw] = $this->build([$field], [$field => is_bool($value) ? ($value ? '1' : '0') : $value, $field.'EffectiveAt' => $date, $field.'HistoryConfirmed' => '1']);
+			$this->assertTrue($fw->ok(), 'décor : le changement du '.$date.' est accepté, lu : '.json_encode($fw->get()));
+
+			ConfigurationLib::update($eConfiguration, [$field]);
+			$_POST = [];
+
+		};
+
+		// Deux périodes ignorées, la première sans rapport avec le geste, la seconde suivie d'un retour à la redevabilité
+		$history = ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-06-01' => TRUE];
+		$unknown = ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-06-01' => NULL];
+		$repeated = ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-03-01' => FALSE, '2026-06-01' => TRUE];
+
+		foreach([
+			'rien ne change' => [$history, fn() => NULL, ['2025-01-01' => TRUE, '2026-01-01' => TRUE, '2026-06-01' => FALSE]],
+			'l\'exigibilité change' => [$history, fn() => $declare(Configuration::DEBIT, '2026-02-01', 'vatChargeability'), ['2025-01-01' => TRUE, '2026-01-01' => TRUE, '2026-06-01' => FALSE]],
+
+			'le changement est annulé' => [$history, fn() => $cancel('2026-01-01'), ['2025-01-01' => FALSE, '2026-06-01' => FALSE]],
+			'annulé, puis refait' => [$history, function() use($cancel, $answer) {
+				$cancel('2026-01-01');
+				$answer(FALSE, '2026-01-01');
+			}, ['2025-01-01' => FALSE, '2026-01-01' => FALSE, '2026-06-01' => FALSE]],
+			'refait à la même date' => [$history, fn() => $answer(FALSE, '2026-01-01'), ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-06-01' => FALSE]],
+			'avancé' => [$history, fn() => $move('2026-01-01', '2025-12-01'), ['2025-01-01' => TRUE, '2025-12-01' => FALSE, '2026-06-01' => FALSE]],
+			'repoussé' => [$history, fn() => $move('2026-01-01', '2026-02-01'), ['2025-01-01' => FALSE, '2026-02-01' => FALSE, '2026-06-01' => FALSE]],
+			'écrasé par un changement plus ancien' => [$history, fn() => $declare(FALSE, '2025-06-01'), ['2025-01-01' => TRUE, '2025-06-01' => FALSE]],
+
+			'le changement suivant est annulé' => [$history, fn() => $cancel('2026-06-01'), ['2025-01-01' => TRUE, '2026-01-01' => FALSE]],
+			'annulé derrière un choix répété' => [$repeated, fn() => $cancel('2026-06-01'), ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-03-01' => FALSE]],
+			'le suivant est repoussé' => [$history, fn() => $move('2026-06-01', '2026-07-01'), ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-07-01' => FALSE]],
+			'le suivant est avancé' => [$history, fn() => $move('2026-06-01', '2026-05-01'), ['2025-01-01' => TRUE, '2026-01-01' => TRUE, '2026-05-01' => FALSE]],
+			'le suivant est écrasé par la même valeur' => [$history, fn() => $declare(FALSE, '2026-03-01'), ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-03-01' => FALSE]],
+			'le suivant est redit plus tôt' => [$history, fn() => $declare(TRUE, '2026-03-01'), ['2025-01-01' => TRUE, '2026-01-01' => TRUE, '2026-03-01' => FALSE]],
+
+			'l\'exercice suivant répond la même chose' => [$unknown, fn() => $answer(FALSE, '2026-06-01'), ['2025-01-01' => TRUE, '2026-01-01' => FALSE, '2026-06-01' => FALSE]],
+			'l\'exercice suivant répond l\'inverse' => [$unknown, fn() => $answer(TRUE, '2026-06-01'), ['2025-01-01' => TRUE, '2026-01-01' => TRUE, '2026-06-01' => FALSE]],
+			'un exercice redit la valeur en cours' => [$history, fn() => $answer(FALSE, '2026-03-01'), ['2025-01-01' => TRUE, '2026-01-01' => TRUE, '2026-03-01' => FALSE, '2026-06-01' => FALSE]],
+		] as $case => [$choices, $play, $expected]) {
+
+			// Écriture de masse hors Lib : chaque cas repart de son historique, dont seuls les deux premiers changements sont marqués
+			ConfigurationHistory::model()
+				->whereStructure(self::STRUCTURE)
+				->whereField('hasVat')
+				->delete();
+
+			foreach($choices as $effectiveAt => $value) {
+				$this->history('hasVat', $value, $effectiveAt);
+			}
+
+			ConfigurationHistory::model()
+				->whereStructure(self::STRUCTURE)
+				->whereField('hasVat')
+				->whereEffectiveAt('IN', ['2025-01-01', '2026-01-01'])
+				->update(['salesIgnoredAt' => '2026-10-01 10:00:00']);
+
+			Configuration::model()
+				->whereStructure(self::STRUCTURE)
+				->update(['hasVat' => array_last($choices)]);
+
+			ConfigurationLib::forget($this->structure());
+
+			$play();
+
+			$this->assertEquals($expected, $this->getIgnored(), $case);
+
+		}
+
+	}
+
+	/** Par date d'effet des choix en vigueur, si la structure a demandé de ne plus signaler leurs ventes. */
+	private function getIgnored(): array {
+
+		return array_column(ConfigurationHistory::model()
+			->select(['effectiveAt', 'salesIgnoredAt'])
+			->whereStructure(self::STRUCTURE)
+			->whereField('hasVat')
+			->whereOverwrittenBy(NULL)
+			->sort(['effectiveAt' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(ConfigurationHistory $e) => [$e['effectiveAt'], $e['salesIgnoredAt'] !== NULL]), 1, 0);
 
 	}
 

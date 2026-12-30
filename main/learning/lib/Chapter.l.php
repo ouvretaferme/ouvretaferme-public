@@ -15,6 +15,8 @@ namespace learning;
  */
 class ChapterLib extends ChapterCrud {
 
+	use \util\PositionLib;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 
 		// L'écran pose la formation sur l'élément depuis l'éditeur ; en API il n'y a que le corps de
@@ -40,6 +42,18 @@ class ChapterLib extends ChapterCrud {
 
 		return ['name', 'summary'];
 
+	}
+
+	protected static function getPositionModel(\Element $e): ChapterModel {
+		return Chapter::model()->whereCourse($e['course']);
+	}
+
+	/**
+	 * La liste se tient par ses propres lignes et non par la formation, que la création et la modification d'un module
+	 * datent après lui (`CourseLib::touch()`) : la prendre d'abord croiserait leurs verrous.
+	 */
+	protected static function getPositionLock(\Element $e): Chapter {
+		return new Chapter();
 	}
 
 	/**
@@ -86,7 +100,6 @@ class ChapterLib extends ChapterCrud {
 			$eChapter['course'] = $eCourse;
 			$eChapter['number'] = ++$chapterNumber;
 
-			$minutes = NULL;
 			$lessonNumberInChapter = 0;
 
 			foreach($eChapter['cLesson'] as $eLesson) {
@@ -96,22 +109,9 @@ class ChapterLib extends ChapterCrud {
 				$eLesson['chapterNumber'] = $eChapter['number'];
 				$eLesson['course'] = $eCourse;
 
-				if(
-					$eLesson['written'] and
-					$eLesson['minutes'] !== NULL
-				) {
-					$minutes ??= 0;
-					$minutes += $eLesson['minutes'];
-				}
-
 			}
 
-			// Une leçon vide ne se suit pas encore : sa durée ne compte pas (arbitrage H1 du
-			// 19/10), comme dans `CourseLib::fillCounts()` et `ProgressLib::fillDone()`.
-			// `NULL` et non zéro quand aucune leçon du module n'est estimée : la durée non estimée est
-			// une valeur, que `CourseUi::getDuration()` ne rend pas. Zéro dirait « ce module ne dure
-			// rien ».
-			$eChapter['minutes'] = $minutes;
+			$eChapter['minutes'] = self::sumMinutes(new \Collection([$eChapter]));
 
 		}
 
@@ -211,8 +211,11 @@ class ChapterLib extends ChapterCrud {
 	}
 
 	/**
-	 * La durée d'une formation, ou `NULL` quand aucune de ses leçons n'est estimée. `array_sum()` ne
-	 * distingue pas ce cas de la formation de zéro minute : il rend zéro pour les deux.
+	 * La durée de ces modules, ou `NULL` tant qu'une de leurs leçons écrites n'est pas estimée : le
+	 * total des autres se lirait comme la durée entière. `NULL` aussi sans leçon écrite, et non zéro,
+	 * qui dirait « ce module ne dure rien » (`CourseUi::getDuration()`). Une leçon vide ne se suit pas
+	 * encore : sa durée ne compte pas (arbitrage H1 du 19/10). `CourseLib::fillCounts()` tient la même
+	 * règle en SQL.
 	 */
 	public static function sumMinutes(\Collection $cChapter): ?int {
 
@@ -220,14 +223,55 @@ class ChapterLib extends ChapterCrud {
 
 		foreach($cChapter as $eChapter) {
 
-			if($eChapter['minutes'] !== NULL) {
+			foreach($eChapter['cLesson'] as $eLesson) {
+
+				if($eLesson['written'] === FALSE) {
+					continue;
+				}
+
+				if($eLesson['minutes'] === NULL) {
+					return NULL;
+				}
+
 				$minutes ??= 0;
-				$minutes += $eChapter['minutes'];
+				$minutes += $eLesson['minutes'];
+
 			}
 
 		}
 
 		return $minutes;
+
+	}
+
+	/**
+	 * Marque les modules qui finissent la liste sans aucune leçon écrite (`soon`) et le premier d'entre
+	 * eux (`soonFirst`), que le sommaire annonce une fois pour tous. Un module à écrire que suit un
+	 * module écrit reste hors de la marque : la même annonce vaudrait pour ceux d'après.
+	 */
+	public static function fillSoon(\Collection $cChapter): void {
+
+		$soon = [];
+
+		foreach($cChapter as $eChapter) {
+
+			$eChapter->expects(['eLessonFirst']);
+
+			$eChapter['soon'] = FALSE;
+			$eChapter['soonFirst'] = FALSE;
+
+			if($eChapter['eLessonFirst']->empty()) {
+				$soon[] = $eChapter;
+			} else {
+				$soon = [];
+			}
+
+		}
+
+		foreach($soon as $position => $eChapter) {
+			$eChapter['soon'] = TRUE;
+			$eChapter['soonFirst'] = ($position === 0);
+		}
 
 	}
 
@@ -440,37 +484,7 @@ class ChapterLib extends ChapterCrud {
 	}
 
 	public static function updatePositions(Course $eCourse, array $ids): void {
-
-		$cChapter = Chapter::model()
-			->select('id')
-			->whereCourse($eCourse)
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cChapter->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cChapter->getIds()) !== []
-		) {
-			Chapter::fail('positionsIncomplete');
-			return;
-		}
-
-		Chapter::model()->beginTransaction();
-
-			foreach($cChapter as $eChapter) {
-
-				$eChapter['position'] = $positions[$eChapter['id']];
-
-				Chapter::model()
-					->select('position')
-					->update($eChapter);
-
-			}
-
-		Chapter::model()->commit();
-
+		self::writePositions(new Chapter(['course' => $eCourse]), $ids);
 	}
 
 	/**

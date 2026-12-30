@@ -148,7 +148,7 @@ class GoodwillDepreciationTest extends SaleFixtureTest {
 		]);
 
 		// Sans build() : le formulaire de dépréciation n'accepte plus de saisie sur l'exercice clos que le décor vise.
-		DepreciationLib::create(new Depreciation([
+		self::depreciateBeforeClosing(new Depreciation([
 			'asset' => AssetLib::getById($eAsset['id']),
 			'financialYear' => $this->findFinancialYearByYear('2025'),
 			'amount' => self::DEPRECIATION_CLOSED,

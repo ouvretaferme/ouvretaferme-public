@@ -541,8 +541,9 @@ class PartialDisposalReintegratedTest extends AssetFixtureTest {
 	/**
 	 * Le registre de l'exercice de la coupe ne relit pas la fiche d'origine pour chaque part conservée : la fiche
 	 * d'origine, sortie dans l'exercice, porte la période de sortie entière. Le registre de 2027 est compté avec 0, 1
-	 * et 2 parts conservées nées dans l'exercice. La première part ajoute une requête, celle qui lit d'un coup les
-	 * fiches d'origine (`splitFrom`), que l'ORM ne fait pas quand aucune fiche n'en a ; la seconde n'en ajoute aucune.
+	 * et 2 parts conservées nées dans l'exercice. La première part ajoute deux requêtes, celle qui lit d'un coup les
+	 * fiches d'origine (`splitFrom`) et celle de leurs changements de durée, que l'ORM ne fait pas quand aucune fiche n'en
+	 * a ; la seconde n'en ajoute aucune.
 	 * Le nombre de fiches ne change rien au compte : 17 requêtes avec 2 fiches sans coupe comme avec 3, mesuré le
 	 * 2026-12-01.
 	 */
@@ -573,7 +574,7 @@ class PartialDisposalReintegratedTest extends AssetFixtureTest {
 		$queriesTwo = $count();
 
 		$this->assertEquals(
-			[$queriesNone, $queriesNone + 1, $queriesNone + 1],
+			[$queriesNone, $queriesNone + 2, $queriesNone + 2],
 			[$queriesNone, $queriesOne, $queriesTwo],
 			'requêtes du registre avec 0, 1 et 2 parts conservées dans l\'exercice de leur coupe ('.$queriesNone.', '.$queriesOne.', '.$queriesTwo.')'
 		);

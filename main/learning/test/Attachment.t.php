@@ -160,7 +160,8 @@ class AttachmentTest extends LearningFixtureTest {
 
 		$source = new \Imagick();
 		$source->readImageBlob($content);
-		$this->assertEquals('48/1,51/1,30/1', $source->getImageProperty('exif:GPSLatitude'), 'la photo déposée porte une position');
+		// ImageMagick sépare les trois valeurs par une virgule, suivie ou non d'une espace selon sa version.
+		$this->assertEquals('48/1,51/1,30/1', str_replace(' ', '', $source->getImageProperty('exif:GPSLatitude')), 'la photo déposée porte une position');
 
 		[$fails, $eAttachment] = $this->upload($eLesson, 'Photo.jpg', $content);
 		$this->assertEquals([], $fails, 'photo acceptée');
@@ -203,6 +204,47 @@ class AttachmentTest extends LearningFixtureTest {
 
 	}
 
+	/**
+	 * Un fichier validé par un autre dépôt pendant que la leçon se remplit. Il se valide avant tout dépôt du
+	 * test : le compte sous verrou de chaque dépôt tient l'index des fichiers de la leçon jusqu'à la fin de la
+	 * transaction, et la seconde connexion attendrait.
+	 */
+	public function testUploadTooManySeesAnUploadCommittedElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eLesson = $this->createLessonIn(Course::DRAFT);
+
+		// La vue de la transaction du test est posée par cette lecture.
+		$this->assertTrue(AttachmentLib::getByLesson($eLesson)->empty(), 'aucun fichier au départ');
+
+		$this->commitElsewhere(Attachment::model(), [
+			'lesson' => $eLesson['id'],
+			'course' => $eLesson['course']['id'],
+			'name' => 'Déposé ailleurs',
+			'hash' => str_repeat('0', 20),
+			'position' => 1,
+			'createdAt' => \Clock::datetime(),
+			'createdBy' => $this->eUserAdmin['id'],
+		]);
+
+		$this->assertTrue(AttachmentLib::getByLesson($eLesson)->empty(), 'la vue du test ne voit pas le fichier validé ailleurs');
+
+		for($position = 0; $position < Attachment::MAX_BY_LESSON - 1; $position++) {
+			[$fails] = $this->upload($eLesson, 'Fichier '.$position.'.pdf', $this->getPdf());
+		}
+
+		$this->assertEquals([], $fails, 'jusqu\'au plafond, le fichier validé ailleurs compris');
+
+		[$fails] = $this->upload($eLesson, 'De trop.pdf', $this->getPdf());
+		$this->assertEquals(['Attachment::tooMany'], $fails, 'le compte sous verrou voit le fichier validé ailleurs');
+
+	}
+
 	public function testPositions(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -219,9 +261,13 @@ class AttachmentTest extends LearningFixtureTest {
 			$ids[] = $this->upload($eLesson, $name.'.pdf', $this->getPdf())[1]['id'];
 		}
 
+		// Un fichier porte aussi sa formation, qui ne borne pas la liste
+		$eLessonNeighbour = $this->createLesson($this->getChapter($eLesson['chapter']['id']), 'Leçon voisine', 10);
+		$this->upload($this->getLesson($eLessonNeighbour['id']), 'Voisin.pdf', $this->getPdf());
+
 		$fw = new \FailWatch();
 		AttachmentLib::updatePositions($eLesson, array_reverse($ids));
-		$this->assertFalse($fw->ko(), 'ordre complet accepté');
+		$this->assertFalse($fw->ko(), 'ordre complet accepté, sans le fichier de la leçon voisine');
 
 		$this->assertEquals(array_reverse($ids), AttachmentLib::getByLesson($eLesson)->getIds(), 'ordre inversé');
 

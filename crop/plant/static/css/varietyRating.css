@@ -75,28 +75,25 @@
 	border-top-right-radius: var(--radius);
 }
 
-/* util-table-title porte la largeur, la hauteur, les gouttières et le filet : la
-   bande d'espèce n'ajoute que ce que le plan de culture lui donne en propre, son
-   nom en capitales (series.css, .series-item-title), et son fond sur la page des
-   variétés. Dans le panneau qui suit la clôture, l'espèce n'est qu'un intitulé
-   au-dessus de ses lignes, un tableau n'ayant pas sa place dans un bloc. */
-.variety-line-plant {
+/* La bande d'espèce a la même allure que celle du plan de culture (seriesPlan.css, .series-plan-section) :
+   util-table-title lui donne sa police, sa largeur et son filet, et elle n'ajoute que la taille du nom, la
+   hauteur et, sur la page des variétés, le fond. Dans le panneau qui suit la clôture, l'espèce n'est qu'un
+   intitulé au-dessus de ses lignes, un tableau n'ayant pas sa place dans un bloc. */
+.variety-plant > .variety-line-plant {
 	display: flex;
 	align-items: center;
+	padding-top: var(--space-xs);
+	padding-bottom: var(--space-xs);
+	font-size: 1.125rem;
+	line-height: 1;
 }
 
 #variety-rating .variety-line-plant {
-	background-color: #7771;
+	background-color: var(--background-even);
 }
 
-.variety-line-plant div.plant-vignette {
-	margin: -1.3rem 0.75rem -1rem 0;
-}
-
-/* util-table-title donne déjà la voix et la couleur d'un intertitre : le nom
-   d'espèce n'ajoute que les capitales. */
-.variety-line-plant-name {
-	text-transform: uppercase;
+.variety-line-plant .plant-vignette {
+	margin-right: 0.75rem;
 }
 
 /* Le rang aligne son texte sur la ligne de base ; ici un chevron, un nom, un

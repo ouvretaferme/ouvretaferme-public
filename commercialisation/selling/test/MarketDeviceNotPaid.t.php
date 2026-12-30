@@ -291,8 +291,8 @@ class MarketDeviceNotPaidTest extends MarketDeviceFixtureTest {
 	}
 
 	/**
-	 * Les écarts qui se voient avant d'écrire. Un total faux se voit sur la vente écrite, dans la transaction, et son
-	 * rollBack() défait aussi celle du test : il est dans `MarketDeviceAtomic`, sur un décor validé pour de bon.
+	 * Les écarts qui se voient avant d'écrire. Un total faux se voit sur la vente écrite, dans la transaction : il est
+	 * dans `MarketDeviceAtomic`, sur un décor validé pour de bon.
 	 */
 	public function testMismatchIsRefused(): void {
 
@@ -383,8 +383,7 @@ class MarketDeviceNotPaidTest extends MarketDeviceFixtureTest {
 	}
 
 	/**
-	 * La route, par le routeur : la vente créée, puis deux refus qui ne gagnent pas la transaction, dont le rollBack()
-	 * défairait aussi celle du test.
+	 * La route, par le routeur : la vente créée, puis deux refus qui tombent avant toute transaction.
 	 */
 	public function testRouteAnswersWithTheSale(): void {
 

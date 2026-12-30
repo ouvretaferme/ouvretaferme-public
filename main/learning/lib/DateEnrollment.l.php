@@ -481,13 +481,18 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	const LAST_TAB = 30;
 
 	/**
+	 * La clé de session de la ligne que ce navigateur vient d'écrire (`keepWritten()`).
+	 */
+	const SESSION_WRITTEN = 'learningEnrollmentWritten';
+
+	/**
 	 * `public` : la page publique sans compte, qui demande l'identité et la ferme en texte libre ;
 	 * `publicOnline` : la même page pour un compte connecté, dont l'identité est celle du compte et
 	 * qui s'inscrit au nom d'une de ses structures, comme sur le panneau du membre. Sinon ce panneau,
 	 * sur la fiche.
 	 *
-	 * Toujours les champs personnels, les réponses aux questions du réseau et le niveau de départ,
-	 * et le statut VIVEA seulement quand VIVEA finance la date : ailleurs il reste `NULL`, et une
+	 * Toujours les champs personnels et les réponses aux questions du réseau, et le statut VIVEA
+	 * seulement quand VIVEA finance la date : ailleurs il reste `NULL`, et une
 	 * valeur postée à la main ne s'écrit pas. Le statut VIVEA puis le statut professionnel passent
 	 * avant les champs personnels, dont ils disent ce qui se demande (`DateEnrollment::getPersonalAsked()`).
 	 */
@@ -504,7 +509,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			$e->hasViveaQuestion() ? ['vivea', 'viveaAlready', 'viveaChanged'] : [],
 			['trainee'],
 			DateEnrollmentLib::getPropertiesPersonal(),
-			['deliveryAddress', 'answers', 'levels']
+			['deliveryAddress', 'answers']
 		);
 
 	}
@@ -678,10 +683,9 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	/**
 	 * Les objectifs de la formation, dont la grille du niveau de départ demande un niveau
 	 * (`cObjective`), vide pour une formation qui n'en a pas listé, et le niveau construit
-	 * (`cObjectiveAnswer`), vide tant que `build()` ne l'a pas lu. Le niveau d'une ligne rouverte ne
-	 * se préremplit pas, comme ses réponses aux questions. Une date commencée, qui prend encore des
-	 * inscriptions jusqu'à sa fin, n'a plus de grille : le niveau de départ se donne avant le début
-	 * (`DateEnrollment::acceptLevel()`), à l'inscription comme au rattrapage.
+	 * (`cObjectiveAnswer`), vide tant que `build()` ne l'a pas lu. Une date commencée, qui prend encore
+	 * des inscriptions jusqu'à sa fin, n'a plus de grille : le niveau de départ se donne avant le début
+	 * (`DateEnrollment::acceptLevel()`), après l'inscription comme au rattrapage.
 	 */
 	public static function prepareLevels(DateEnrollment $e): void {
 
@@ -803,15 +807,221 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Après la ligne, dans sa transaction : ses réponses et son niveau de départ, qui remplacent ceux
-	 * d'une ligne rouverte, puis le compte (`updateUser()`).
+	 * Après la ligne, dans sa transaction : ses réponses, qui remplacent celles d'une ligne rouverte, dont
+	 * le niveau de départ s'efface puisqu'il se redemande une fois inscrit, puis le compte (`updateUser()`).
 	 */
 	private static function createPersonal(DateEnrollment $e): void {
 
 		EnrollmentAnswerLib::createByDateEnrollment($e, $e['cEnrollmentAnswer']);
-		ObjectiveAnswerLib::createBefore($e, $e['cObjectiveAnswer']);
+		ObjectiveAnswerLib::deleteBefore($e);
 
 		self::updateUser($e);
+
+	}
+
+	/**
+	 * Le navigateur retient la ligne que la page publique vient d'écrire, dont l'écran d'après l'envoi
+	 * demande le niveau de départ : la page ne porte ni son jeton ni son identifiant, sans quoi quiconque
+	 * tape une adresse saurait si elle était déjà inscrite. Une adresse déjà inscrite n'en laisse aucune,
+	 * sauf au navigateur qui l'a inscrite (`createPublic()`).
+	 */
+	public static function keepWritten(DateEnrollment $e): void {
+
+		if($e->exists()) {
+			\session\SessionLib::set(self::SESSION_WRITTEN, $e['id']);
+		}
+
+	}
+
+	public static function forgetWritten(): void {
+		\session\SessionLib::delete(self::SESSION_WRITTEN);
+	}
+
+	/**
+	 * La ligne que ce navigateur a écrite (`keepWritten()`), qu'il oublie en la rendant, vide s'il n'en a
+	 * écrit aucune. Elle ne porte que son identifiant : `createPublic()` la compare à celle de l'adresse.
+	 */
+	public static function takeWritten(): DateEnrollment {
+
+		if(\session\SessionLib::exists(self::SESSION_WRITTEN) === FALSE) {
+			return new DateEnrollment();
+		}
+
+		$eDateEnrollment = new DateEnrollment(['id' => \session\SessionLib::get(self::SESSION_WRITTEN)]);
+
+		self::forgetWritten();
+
+		return $eDateEnrollment;
+
+	}
+
+	/**
+	 * La ligne que ce navigateur a écrite sur la date (`keepWritten()`), vide s'il n'en a écrit aucune. La
+	 * ligne et le navigateur ont le même compte, ou n'en ont aucun : sur un ordinateur partagé, ni une
+	 * autre personne connectée depuis, ni un visiteur après une déconnexion n'atteint la ligne d'avant. Une
+	 * ligne annulée depuis vaut une absence : la refuser dirait que l'adresse n'était pas inscrite.
+	 */
+	public static function getWritten(Date $eDate): DateEnrollment {
+
+		if(\session\SessionLib::exists(self::SESSION_WRITTEN) === FALSE) {
+			return new DateEnrollment();
+		}
+
+		$eDateEnrollment = DateEnrollment::model()
+			->select(DateEnrollment::getSelection())
+			->whereId(\session\SessionLib::get(self::SESSION_WRITTEN))
+			->whereDate($eDate)
+			->get();
+
+		if(
+			$eDateEnrollment->empty() or
+			$eDateEnrollment->isOpen() === FALSE or
+			$eDateEnrollment['user']->is(\user\ConnectionLib::getOnline()) === FALSE
+		) {
+			return new DateEnrollment();
+		}
+
+		return $eDateEnrollment;
+
+	}
+
+	/**
+	 * La ligne du lien de signature, quel que soit son état : la page dit à une place annulée ou en attente
+	 * pourquoi elle ne signe rien (`DateEnrollment::getSigningRefusal()`). Le jeton n'ouvre que l'émargement,
+	 * jamais l'annulation de la ligne (`getByToken()`).
+	 */
+	public static function getBySigningToken(string $token): DateEnrollment {
+
+		if(strlen($token) !== 30 or ctype_xdigit($token) === FALSE) {
+			return new DateEnrollment();
+		}
+
+		return DateEnrollment::model()
+			->select(DateEnrollment::getSelection())
+			->whereSigningToken($token)
+			->get();
+
+	}
+
+	/**
+	 * Le lien et le code de signature des lignes qui n'en ont pas encore, posés une fois et jamais
+	 * changés : un e-mail déjà parti reste bon. Un jeton de quinze octets aléatoires ne se devine pas ;
+	 * le code de quatre chiffres ne vaut qu'avec le nom, et ses essais se comptent
+	 * (`DateSignatureLib::identify()`).
+	 */
+	public static function prepareSigning(\Collection $cDateEnrollment): void {
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+
+			if($eDateEnrollment['signingToken'] !== NULL) {
+				continue;
+			}
+
+			$eDateEnrollment['signingToken'] = $eDateEnrollment->getNewToken();
+			$eDateEnrollment['signingCode'] = sprintf('%04d', random_int(0, 9999));
+
+			$written = DateEnrollment::model()
+				->select(['signingToken', 'signingCode'])
+				->whereSigningToken(NULL)
+				->update($eDateEnrollment);
+
+			// Un jeton tiré entre la lecture et l'écriture garde sa place : la valeur en base fait foi
+			if($written === 0) {
+				DateEnrollment::model()
+					->select(['signingToken', 'signingCode'])
+					->get($eDateEnrollment);
+			}
+
+		}
+
+	}
+
+	/**
+	 * La présence pointée par une signature électronique (décidé le 2026-12-18) : à la première, l'heure
+	 * de la signature, sans personne qui pointe, et les heures des seules demi-journées signées, rapportées
+	 * à la durée de la date. Tant que l'encadrement ne contresigne pas, `attendedBy` reste vide : c'est la
+	 * marque d'un pointage né des signatures, que la clôture nomme (`attendByClosure()`). Un pointage à la
+	 * main, qui nomme qui l'a fait, l'emporte et n'est plus touché.
+	 *
+	 * @param string[] $signedKeys les cases signées par la personne, clés de `DateSignatureLib::getSlots()`
+	 */
+	public static function attendBySignature(DateEnrollment $e, Date $eDate, array $slots, array $signedKeys, string $signedAt): void {
+
+		$eDateEnrollmentLocked = DateEnrollment::model()
+			->select(['id', 'attendedAt', 'attendedBy'])
+			->whereId($e)
+			->getForUpdate();
+
+		if(
+			$eDateEnrollmentLocked->empty() or
+			$eDateEnrollmentLocked['attendedBy']->notEmpty()
+		) {
+			return;
+		}
+
+		$eDateEnrollmentLocked['attendedAt'] ??= $signedAt;
+		$eDateEnrollmentLocked['attendedMinutes'] = self::getAttendedMinutesBySignatures($eDate, $slots, $signedKeys);
+
+		self::update($eDateEnrollmentLocked, ['attendedAt', 'attendedMinutes']);
+
+	}
+
+	/**
+	 * La durée de la date, moins la part de ses séances que couvrent les demi-journées non signées ; NULL
+	 * quand toutes sont signées, la personne suivant alors la durée de la date (`getAttendedMinutes()`).
+	 */
+	public static function getAttendedMinutesBySignatures(Date $eDate, array $slots, array $signedKeys): ?int {
+
+		$unsigned = array_diff_key($slots, array_flip($signedKeys));
+
+		if($unsigned === []) {
+			return NULL;
+		}
+
+		$schedule = $eDate->getScheduleMinutes();
+
+		if($schedule === 0) {
+			return NULL;
+		}
+
+		$missing = 0;
+
+		foreach($unsigned as $slot) {
+			$missing += intdiv(strtotime($slot['endAt']) - strtotime($slot['startAt']), 60);
+		}
+
+		$minutes = (int)round($eDate->getMinutes() * max(0, $schedule - $missing) / $schedule);
+
+		return max(DateEnrollment::model()->getPropertyRange('attendedMinutes')[0], $minutes);
+
+	}
+
+	/**
+	 * À la clôture, les présences pointées par les signatures et pas encore nommées prennent le nom de
+	 * l'encadrant qui contresigne, et l'heure de la clôture : c'est lui qui atteste la présence sur la
+	 * feuille (décidé le 2026-12-18). Rend le nombre de places nommées.
+	 */
+	public static function attendByClosure(Date $eDate, \user\User $eUser, string $closedAt): int {
+
+		$cDateEnrollment = DateEnrollment::model()
+			->select(['id'])
+			->whereDate($eDate)
+			->whereStatus(DateEnrollment::CONFIRMED)
+			->whereAttendedAt('!=', NULL)
+			->whereAttendedBy(NULL)
+			->where(new DateSignatureModel()->whereDateEnrollment(new \Sql('m1.id'))->existsSql())
+			->getCollection();
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+
+			$eDateEnrollment['attendedAt'] = $closedAt;
+			$eDateEnrollment['attendedBy'] = $eUser;
+
+			self::update($eDateEnrollment, ['attendedAt', 'attendedBy']);
+
+		}
+
+		return $cDateEnrollment->count();
 
 	}
 
@@ -891,20 +1101,46 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Ce que la liste des inscrits d'une date lit sur toutes ses lignes, annulées comprises, pour que
-	 * ses colonnes ne changent pas d'un tableau à l'autre : la naissance et le code postal, qu'une date
-	 * que VIVEA finance montre toujours et une autre seulement quand une ligne les porte
-	 * (`withBirthDate`, `withPostcode`), et une ligne financée ouverte à qui il manque quelque chose
-	 * (`personalMissing`), qui garde la colonne VIVEA après la date.
+	 * Ce que la page d'une date lit sur elle et sur ses inscrits, que la réponse du pointage et celle de la
+	 * durée posent de même : chacune rend ainsi ce que rendrait la page rechargée. Les places
+	 * (`fillCounts()`) se posent avant, comme le quiz (`ProgressLib::fillDateQuiz()`) et le droit de lire le
+	 * diagnostic, que la durée ne pose pas : seule l'équipe la change, et ces deux colonnes n'y sont pas.
+	 *
+	 * `withFinancing` ouvre la colonne du financement, sur toutes les lignes, annulées comprises, pour que
+	 * les colonnes ne changent pas d'un tableau à l'autre.
 	 */
-	public static function fillPersonalColumns(Date $eDate, \Collection $cDateEnrollment): void {
+	public static function fillList(Date $eDate, \Collection $cDateEnrollment): void {
 
-		$vivea = $eDate->hasViveaFunding();
+		$cDate = new \Collection([$eDate]);
 
-		$eDate['withBirthDate'] = ($vivea or $cDateEnrollment->find(fn(DateEnrollment $e) => $e->getBirthDate() !== NULL)->notEmpty());
-		$eDate['withPostcode'] = ($vivea or $cDateEnrollment->find(fn(DateEnrollment $e) => $e['deliveryPostcode'] !== NULL)->notEmpty());
+		self::fillLinkRecipients($cDate);
+		VisioLib::fillZoomMeeting($cDate);
 
-		$eDate['personalMissing'] = $cDateEnrollment->find(fn(DateEnrollment $e) => $e->isViveaFarmer() and $e->getPersonalMissing() !== [])->notEmpty();
+		// Le bouton d'envoi du questionnaire juge qu'il a au moins une question à poser
+		$eDate['surveyQuestions'] = $eDate->isSurveyMailed() ? 0 : EnrollmentQuestionLib::getSurveyByCourse($eDate['course'])->count();
+
+		self::fillAttendedByDate($cDate);
+		self::fillAttestationRecipients($eDate, $cDateEnrollment);
+		DateCertificateLib::fillMailed($eDate, $cDateEnrollment);
+
+		self::fillLosesLessons($eDate['course'], $cDateEnrollment);
+		ObjectiveAnswerLib::fillDate($eDate, $cDateEnrollment);
+		CommunityLib::fillRefunded($cDateEnrollment);
+		CommunityLib::fillPaidSale($cDateEnrollment);
+
+		$eDate['cDateEnrollmentSigning'] = new \Collection();
+		$eDate['slots'] = [];
+		$eDate['signingFirstAt'] = NULL;
+
+		if($eDate->acceptSigning()) {
+			$eDate['cDateEnrollmentSigning'] = self::getConfirmedByDate($eDate);
+			DateSignatureLib::fillByDate($eDate, $eDate['cDateEnrollmentSigning']);
+		}
+
+		$eDate['withFinancing'] = (
+			$eDate->hasViveaFunding() and
+			$cDateEnrollment->find(fn(DateEnrollment $e) => $e->isViveaUnusual() or $e->isPaid())->notEmpty()
+		);
 
 	}
 
@@ -935,6 +1171,26 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			->select(DateEnrollment::getSelection())
 			->whereDate($eDate)
 			->whereStatus(DateEnrollment::CONFIRMED)
+			->getCollection()
+			->sort(fn(DateEnrollment $e1, DateEnrollment $e2) => (
+				$collator->compare($e1->getLastName(), $e2->getLastName()) ?:
+				$collator->compare($e1->getFirstName() ?? '', $e2->getFirstName() ?? '')
+			));
+
+	}
+
+	/**
+	 * Les personnes de la feuille d'émargement : les confirmées, et celles qui ont signé puis quitté leur
+	 * place, dont la signature reste sur la feuille signée. Rangées par nom, comme `getConfirmedByDate()`.
+	 */
+	public static function getSheetByDate(Date $eDate): \Collection {
+
+		$collator = \L::getCollator();
+
+		return DateEnrollment::model()
+			->select(DateEnrollment::getSelection())
+			->whereDate($eDate)
+			->where('m1.status = '.DateEnrollment::model()->format(DateEnrollment::CONFIRMED).' OR '.new DateSignatureModel()->whereDateEnrollment(new \Sql('m1.id'))->existsSql())
 			->getCollection()
 			->sort(fn(DateEnrollment $e1, DateEnrollment $e2) => (
 				$collator->compare($e1->getLastName(), $e2->getLastName()) ?:
@@ -1099,32 +1355,10 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Les demandes d'inscription qu'un réseau doit encore confirmer, toutes dates à venir de ses
-	 * formations confondues : les mêmes que `fillRequested()` compte par formation.
-	 */
-	public static function countRequestedByCommunity(\structure\Structure $eStructureCommunity): int {
-
-		$mCourse = new CourseModel()
-			->select('id')
-			->whereCommunity($eStructureCommunity);
-
-		$mDate = DateLib::applyUpcoming(new DateModel())
-			->select('id')
-			->whereCourse('IN', $mCourse->getSql('t'));
-
-		return DateEnrollment::model()
-			->whereStatus(DateEnrollment::REQUESTED)
-			->whereDate('IN', $mDate->getSql())
-			->count();
-
-	}
-
-	/**
 	 * Les dates à venir d'une liste de formations qui portent une demande à confirmer (`requested`)
 	 * ou une liste d'attente (`waiting`), en une requête groupée par date, la plus proche d'abord.
 	 * Chaque ligne nomme sa date (`dateId`) et sa formation (`courseId`) par leur identifiant : le
 	 * nom de la formation est déjà dans `$cCourse`, et le charger ici coûterait une requête de plus.
-	 * Les demandes sont celles que `countRequestedByCommunity()` compte, pour la liste d'un réseau.
 	 */
 	public static function getPendingByCourses(\Collection $cCourse): \Collection {
 
@@ -1190,8 +1424,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 				'structure' => ['name'],
 				'structureName',
 				'date' => [
-					'startAt', 'seats',
-					'course' => ['name']
+					'startAt', 'endAt', 'seats',
+					'course' => ['name', 'community']
 				]
 			])
 			->whereDate('IN', $mDate->getSql())
@@ -1202,6 +1436,31 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 		self::fillCounts($cDateEnrollment->getColumnCollection('date'));
 
 		return $cDateEnrollment;
+
+	}
+
+	/**
+	 * La dernière inscription qui garde l'un des diagnostics, vide quand aucune n'en garde, pour la fiche
+	 * d'un diagnostic : le sien, ou celui d'une inscription faite avec un autre diagnostic de la personne.
+	 */
+	public static function getByDiagnostics(\Collection $cDiagnostic): DateEnrollment {
+
+		if($cDiagnostic->empty()) {
+			return new DateEnrollment();
+		}
+
+		return DateEnrollment::model()
+			->select([
+				'id', 'status',
+				'diagnostic' => ['createdAt'],
+				'date' => [
+					'startAt',
+					'course' => ['name']
+				]
+			])
+			->whereDiagnostic('IN', $cDiagnostic)
+			->sort(['id' => SORT_DESC])
+			->get();
 
 	}
 
@@ -1263,12 +1522,39 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Les personnes confirmées pointées présentes sur une date (`attended`), que la ligne de durée
-	 * rapporte au nombre de confirmées. Lu par l'index de la date et de l'état.
+	 * Les personnes confirmées pointées présentes sur chaque date d'une liste (`attended`), en une requête
+	 * groupée : le titre de l'appel les rapporte aux confirmées, et le questionnaire part à elles seules
+	 * (`Date::isSurveyToAttended()`).
 	 */
-	public static function fillAttendedByDate(Date $eDate): void {
+	public static function fillAttendedByDate(\Collection $cDate): void {
 
-		$eDate['attended'] = DateEnrollment::model()
+		if($cDate->empty()) {
+			return;
+		}
+
+		$cDateEnrollmentCount = DateEnrollment::model()
+			->select([
+				'date',
+				'count' => new \Sql('COUNT(*)', 'int')
+			])
+			->whereDate('IN', $cDate)
+			->whereStatus(DateEnrollment::CONFIRMED)
+			->where('attendedAt IS NOT NULL')
+			->group('date')
+			->getCollection(index: 'date');
+
+		foreach($cDate as $eDate) {
+			$eDate['attended'] = $cDateEnrollmentCount->offsetExists($eDate['id']) ? $cDateEnrollmentCount[$eDate['id']]['count'] : 0;
+		}
+
+	}
+
+	/**
+	 * Lu par l'index de la date et de l'état.
+	 */
+	public static function countAttendedByDate(Date $eDate): int {
+
+		return DateEnrollment::model()
 			->whereDate($eDate)
 			->whereStatus(DateEnrollment::CONFIRMED)
 			->where('attendedAt IS NOT NULL')
@@ -1278,11 +1564,13 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 	/**
 	 * Les comptes qui disent où en est la clôture de chaque date d'une liste, en une requête groupée :
-	 * les places confirmées (`confirmed`), celles qui sont pointées présentes (`attended`), parmi elles
-	 * celles qui ont une adresse, celle du compte quand la place en a un comme `DateEnrollment::getEmail()`
-	 * (`attendedWithEmail`), et les places qui ont reçu le mail de clôture (`closingMailed`), comme
-	 * `DateCertificateLib::fillMailed()` les compte, quel que soit leur statut. Zéro partout sur une date
-	 * sans place.
+	 * les places confirmées (`confirmed`) et celles qui sont pointées présentes (`attended`) ; parmi ces
+	 * dernières, sur celles qui ont une adresse, celle du compte quand la place en a un comme
+	 * `DateEnrollment::getEmail()`, celles qui ne sont pas marquées non finançables, dont VIVEA doit le
+	 * certificat (`attendedVivea`), et celles que le mail de clôture n'a pas encore servies
+	 * (`closingToMail`) ; puis les places servies (`closingMailed`) et, parmi elles, celles qui ne sont pas
+	 * marquées non finançables (`closingMailedVivea`), comme `DateCertificateLib::fillMailed()` les compte,
+	 * quel que soit leur statut. Zéro partout sur une date sans place.
 	 */
 	public static function fillClosingCounts(\Collection $cDate): void {
 
@@ -1291,14 +1579,20 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 		}
 
 		$confirmed = 'm1.status = \''.DateEnrollment::CONFIRMED.'\'';
+		$recipient = $confirmed.' AND m1.attendedAt IS NOT NULL AND IF(m1.user IS NULL, m1.email, m2.email) IS NOT NULL';
+
+		// `<=>` rend faux sur un statut vide, qu'une comparaison simple ferait sortir du compte.
+		$vivea = 'NOT (m1.vivea <=> \''.DateEnrollment::PUBLIC.'\')';
 
 		$cDateEnrollmentCount = DateEnrollment::model()
 			->select([
 				'dateId' => new \Sql('m1.date', 'int'),
 				'confirmed' => new \Sql('SUM('.$confirmed.')', 'int'),
 				'attended' => new \Sql('SUM('.$confirmed.' AND m1.attendedAt IS NOT NULL)', 'int'),
-				'attendedWithEmail' => new \Sql('SUM('.$confirmed.' AND m1.attendedAt IS NOT NULL AND IF(m1.user IS NULL, m1.email, m2.email) IS NOT NULL)', 'int'),
-				'closingMailed' => new \Sql('SUM(m1.closingMailedAt IS NOT NULL)', 'int')
+				'attendedVivea' => new \Sql('SUM('.$recipient.' AND '.$vivea.')', 'int'),
+				'closingToMail' => new \Sql('SUM('.$recipient.' AND m1.closingMailedAt IS NULL)', 'int'),
+				'closingMailed' => new \Sql('SUM(m1.closingMailedAt IS NOT NULL)', 'int'),
+				'closingMailedVivea' => new \Sql('SUM(m1.closingMailedAt IS NOT NULL AND '.$vivea.')', 'int')
 			])
 			->join(\user\User::model(), 'm1.user = m2.id', 'LEFT')
 			->where('m1.date', 'IN', $cDate->getIds())
@@ -1309,7 +1603,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 			$eDateEnrollmentCount = $cDateEnrollmentCount->offsetExists($eDate['id']) ? $cDateEnrollmentCount[$eDate['id']] : NULL;
 
-			foreach(['confirmed', 'attended', 'attendedWithEmail', 'closingMailed'] as $count) {
+			foreach(['confirmed', 'attended', 'attendedVivea', 'closingToMail', 'closingMailed', 'closingMailedVivea'] as $count) {
 				$eDate[$count] = ($eDateEnrollmentCount === NULL) ? 0 : $eDateEnrollmentCount[$count];
 			}
 
@@ -1320,7 +1614,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	/**
 	 * Les places confirmées et pointées de ces comptes aux dates de la formation, dans l'ordre des
 	 * jours : ce que le relevé et l'attestation de suivi additionnent (`fillAttended()`), et ce dont
-	 * la fiche d'une formation sans leçon tire une attestation de présence par place (lot L8f).
+	 * la fiche d'une formation sans leçon tire une attestation de présence par place (lot L8f). Une date
+	 * dont l'appel vient de s'ouvrir n'y est pas encore (`Date::isAttendanceCounted()`).
 	 */
 	public static function getAttendedByCourse(Course $eCourse, \Collection $cUser): \Collection {
 
@@ -1330,7 +1625,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		return DateEnrollment::model()
 			->select([
-				'id', 'user', 'status', 'attendedAt', 'attendedMinutes',
+				'id', 'user', 'status', 'attendedAt', 'attendedMinutes', 'anonymizedAt',
 				'date' => Date::getSelection()
 			])
 			->whereUser('IN', $cUser)
@@ -1341,6 +1636,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			->whereStatus(DateEnrollment::CONFIRMED)
 			->where('attendedAt IS NOT NULL')
 			->getCollection()
+			->find(fn(DateEnrollment $e) => $e['date']->isAttendanceCounted())
 			->sort(fn(DateEnrollment $e1, DateEnrollment $e2) => strcmp($e1['date']['startAt'], $e2['date']['startAt']));
 
 	}
@@ -1393,8 +1689,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	/**
 	 * Pose sur chaque place ses heures pointées (`minutesAttended`) et les modes de sa date
 	 * (`attendedModes`) : rien sur une place qui n'est pas pointée. Seule une place confirmée se
-	 * pointe (`DateEnrollment::acceptAttend()`), et elle ne s'annule plus une fois la date passée
-	 * (`acceptCancel()`) : être pointée suffit. Une date mixte compte en entier, le pointage se
+	 * pointe (`DateEnrollment::acceptAttend()`), et l'annuler pendant l'appel lui retire son pointage
+	 * (`cancel()`) : être pointée suffit. Une date mixte compte en entier, le pointage se
 	 * faisant par date et non par séance (porte du 03/10). Une place sans compte n'a ni relevé ni
 	 * attestation de suivi : elle se lit ici seule.
 	 *
@@ -1515,8 +1811,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * formations de toutes les dates se lisent ensemble, une liste de réseau en montrant plusieurs.
 	 * Chaque ligne porte aussi `eCommunity` (`fillWaitingEnded()`), les objectifs de sa formation
 	 * (`cObjective`) et son niveau de départ (`cObjectiveAnswerBefore`), que le membre rattrape depuis
-	 * la fiche, et chaque date `zoomJoinUrl`, qui retient son lien commun à une personne inscrite
-	 * (`Date::getTraineeLink()`).
+	 * la fiche, `paidSale`, qui retient son annulation (`DateEnrollment::acceptCancelMine()`), et chaque
+	 * date `zoomJoinUrl`, qui retient son lien commun à une personne inscrite (`Date::getTraineeLink()`).
 	 */
 	public static function fillForCourse(\Collection $cDate, \user\User $eUser): void {
 
@@ -1533,7 +1829,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			->whereStatus('!=', DateEnrollment::PAYING)
 			->getCollection(index: 'date');
 
-		$cCourse = $cDate->getColumnCollection('course', 'id');
+		$cCourse = $cDate->getColumnCollection('course', 'course');
 
 		$refusals = self::getUserRefusals($cCourse, $eUser);
 		$structures = self::getStructuresByCourses($cCourse, $eUser);
@@ -1572,6 +1868,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 		}
 
 		self::fillWaitingEnded($cDateEnrollment);
+		CommunityLib::fillPaidSale($cDateEnrollment);
 
 		VisioLib::fillZoomMeeting($cDate);
 
@@ -2018,28 +2315,45 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * L'inscription par la page publique, avec ou sans compte, dans la transaction et sous le verrou
 	 * de `create()`. La page dit au visiteur une date fermée, la limite par poste et une date sans
 	 * place pour le statut posté, aucun de ces refus ne dépendant de l'adresse, et à un compte ce qui
-	 * ferme la formation à sa personne (`getUserRefusal()`), puisque c'est la sienne. Trois refus
-	 * dépendent de l'adresse, parce que la personne n'en sortirait pas sans eux : un paiement commencé
-	 * avec elle (`email.payingPending`), une inscription annulée qui a reçu un règlement, que seule
-	 * l'équipe reprend (`email.canceledPaid`), et le plafond `PUBLIC_OPEN_MAX` atteint par l'adresse
-	 * (`email.openMax`), sans quoi la personne se croirait inscrite. Ce dernier se lit avant la ligne
+	 * ferme la formation à sa personne (`getUserRefusal()`), puisque c'est la sienne. Un seul refus
+	 * dépend de l'adresse, le plafond `PUBLIC_OPEN_MAX` qu'elle a atteint (`email.openMax`), sans quoi
+	 * la personne se croirait inscrite. Il se lit avant la ligne
 	 * d'un compte à l'adresse, et compte les seules lignes sans compte : il dit la même chose qu'un
 	 * compte existe à l'adresse ou non. Il apprend en revanche à qui tape une adresse qu'elle a au
 	 * moins `PUBLIC_OPEN_MAX` inscriptions en cours auprès du réseau, ce qui est accepté (décidé le
 	 * 2026-12-05) : sans le refus, la sixième inscription se perdait sans que personne le sache. Pour
-	 * tout le reste, l'écran répond « envoyé », et c'est l'e-mail parti à l'adresse saisie qui porte le
-	 * vrai cas. Sans cela, taper une adresse suffirait à apprendre si elle est inscrite, à quelle date,
-	 * et à quel nom.
+	 * tout le reste, l'écran ne dit pas ce que la date sait de l'adresse, et c'est l'e-mail parti à
+	 * l'adresse saisie qui porte le vrai cas. Sans cela, taper une adresse suffirait à apprendre si elle
+	 * est inscrite, à quelle date, et à quel nom, ou à payer à sa place.
+	 *
+	 * Le compte connecté et le navigateur qui a écrit la ligne (`takeWritten()`) lisent la leur : l'état de
+	 * leur place, un paiement commencé qui reprend sans passer par l'e-mail, et ce qui l'empêche
+	 * (`email.payingPending`, `email.canceledPaid`). Tout autre lit l'écran qui renvoie à l'e-mail
+	 * (`$e['status']` à `PAYING`, `DatePublicUi::getSent()`) :
+	 * - pour une ligne partie payer, annulée après un règlement, ou d'un compte et fermée, quoi qu'il
+	 *   envoie : rien ne s'écrit, et personne ne doit se croire inscrit à tort ;
+	 * - pour une ligne inscrite, quand une adresse neuve partirait payer. Ailleurs, l'écran est celui
+	 *   d'une adresse neuve.
+	 *
+	 * Taper une adresse apprend encore deux choses, acceptées le 2026-12-26 : là où une place se paie en
+	 * ligne, que la date connait l'adresse, puisqu'une adresse neuve part payer ; ailleurs, qu'elle y a une
+	 * ligne qui n'est pas une inscription. L'écran ne dit pas laquelle.
 	 *
 	 * Avec un compte, la ligne est celle du compte. Sans compte, la ligne de l'adresse se relit parmi
 	 * les seules lignes sans compte : une ligne rattachée garde son adresse (`attachByUser()`), et un
 	 * inconnu qui la taperait écrirait sur l'inscription d'un compte et lirait son prénom. Selon ce
 	 * qu'on trouve :
 	 * - une ligne ouverte : rien ne s'écrit, l'accusé de réception repart avec son lien ;
-	 * - une ligne partie payer : rien ne s'écrit, le lien reprend tant qu'il vaut, sinon le refus ;
+	 * - une ligne partie payer : rien ne s'écrit, et l'e-mail porte le lien tant qu'il vaut, sinon
+	 *   le délai avant de recommencer (`sendPaying()`) ;
 	 * - une ligne annulée qui a reçu un règlement, payée (`paidAt`), ou retenue par sa vente quand elle
-	 *   repartirait payer : rien ne s'écrit ni ne part, et le refus donne l'adresse à qui écrire ;
-	 * - une ligne d'un compte à cette adresse sur la date : rien ne s'écrit ni ne part ;
+	 *   repartirait payer : rien ne s'écrit, et l'e-mail donne l'adresse à qui écrire
+	 *   (`refuseCanceledPaid()`) ;
+	 * - une ligne d'un compte à cette adresse sur la date : rien ne s'écrit, et elle reçoit le même
+	 *   e-mail qu'une ligne sans compte, ouverte, partie payer ou annulée après un règlement. Rien ne
+	 *   part quand le compte a changé d'adresse depuis : l'e-mail porte le lien de l'inscription, qui
+	 *   s'ouvre sans se connecter. Rien non plus pour une ligne annulée sans règlement, dont l'accusé
+	 *   de la réinscription tomberait sinon dans la borne d'une heure ;
 	 * - le plafond `PUBLIC_OPEN_MAX` atteint par l'adresse : rien ne s'écrit ni ne part, et le refus le
 	 *   dit ;
 	 * - sinon la ligne s'écrit, ou se rouvre en gardant son jeton, et l'accusé part.
@@ -2056,9 +2370,9 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * ne revient jamais à celui qui envoie : seul l'e-mail le porte. `$e['status']` est toujours posé,
 	 * celui de la ligne écrite, ou celui qu'aurait pris une ligne neuve : c'est ce que l'écran dit.
 	 */
-	public static function createPublic(DateEnrollment $e): void {
+	public static function createPublic(DateEnrollment $e, DateEnrollment $eDateEnrollmentWritten = new DateEnrollment()): void {
 
-		$e->expects(['date' => ['course'], 'user', 'trainee', 'committedAt', 'eStructureCommunity']);
+		$e->expects(['date' => ['course', 'offer'], 'user', 'trainee', 'committedAt', 'eStructureCommunity']);
 
 		self::preparePersonalAsked($e);
 
@@ -2075,6 +2389,12 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		$eDate = $e['date'];
 		$withUser = $e['user']->notEmpty();
+
+		// Lue avant la transaction, sous laquelle le compte n'est pas relu, et pour la seule offre que la personne paie
+		$acceptOnlinePayment = (
+			$eDate['offer'] === Date::TRAINEE and
+			CommunityLib::acceptOnlinePayment($e['eStructureCommunity'])
+		);
 
 		DateEnrollment::model()->beginTransaction();
 
@@ -2145,13 +2465,38 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			$e['priceCustom'] = FALSE;
 			$e['paidAt'] = NULL;
 
+			// Une place due part payer avant de compter : la ligne n'apparaît qu'au paiement reçu
+			// (`synchronizePaid()`). Sur une date à liste, la personne attend sans payer, et paie
+			// quand une place lui est donnée.
+			$paying = (
+				$e['status'] !== DateEnrollment::WAITING and
+				$e['price'] !== NULL and
+				$e['price'] > 0 and
+				$acceptOnlinePayment
+			);
+
+			// La ligne est à celui qui envoie : celle de son compte, ou celle que son navigateur a écrite.
+			$owned = (
+				$eDateEnrollmentExisting->notEmpty() and
+				($withUser or $eDateEnrollmentExisting->is($eDateEnrollmentWritten))
+			);
+
 			if(
 				$eDateEnrollmentExisting->notEmpty() and
 				$eDateEnrollmentExisting->isOpen()
 			) {
+
+				if($owned) {
+					// Sa place se lit telle qu'elle est, et son navigateur la garde (`keepWritten()`).
+					$e->merge($eDateEnrollmentExisting->extracts(['id', 'status', 'vivea', 'price', 'paidAt']));
+				} else if($paying) {
+					$e['status'] = DateEnrollment::PAYING;
+				}
+
 				self::sendReceived($eDateEnrollmentExisting);
 				DateEnrollment::model()->commit();
 				return;
+
 			}
 
 			// Une adresse retapée pendant un paiement commencé n'écrit rien : la première saisie fait
@@ -2161,15 +2506,18 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 				$eDateEnrollmentExisting->isPaying()
 			) {
 
-				$resume = (
-					$e['status'] !== DateEnrollment::WAITING and
-					$eDateEnrollmentExisting['price'] === $e['price'] and
-					$eDateEnrollmentExisting['requestedAt'] > date('Y-m-d H:i:s', \Clock::shift('NOW - '.LearningSetting::PAYING_LINK_DAYS.' DAYS'))
-				);
+				// L'e-mail envoyé quand quelqu'un d'autre tape l'adresse ne dépend que de la ligne et de la date : le
+				// statut VIVEA coché dans cet envoi changerait le prix comparé, et l'e-mail partirait sans son lien.
+				$price = $owned ? $e['price'] : self::getPriceForNew($eDate, $eDateEnrollmentExisting['vivea'], $eDateEnrollmentExisting['subscribedAt']);
+				$resume = self::isPayingResumable($e, $eDateEnrollmentExisting, $price);
 
 				DateEnrollment::model()->commit();
 
-				if($resume) {
+				if($owned === FALSE) {
+					self::sendPaying($e, $eDateEnrollmentExisting, $resume);
+				} else if($resume) {
+					// Le navigateur garde la ligne qu'il reprend (`keepWritten()`), et pourra la reprendre encore.
+					$e['id'] = $eDateEnrollmentExisting['id'];
 					self::preparePaymentUrl($e, $eDateEnrollmentExisting);
 				} else {
 					DateEnrollment::fail('email.payingPending');
@@ -2180,14 +2528,13 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			}
 
 			// Payée puis annulée, la ligne ne se rouvre que par l'équipe : la rouvrir ici remettrait
-			// en jeu une place déjà réglée. Le refus dit à qui écrire.
+			// en jeu une place déjà réglée. La réponse dit à qui écrire.
 			if(
 				$eDateEnrollmentExisting->notEmpty() and
 				$eDateEnrollmentExisting['paidAt'] !== NULL
 			) {
+				self::refuseCanceledPaid($e, $eDateEnrollmentExisting, $owned);
 				DateEnrollment::model()->commit();
-				$e['eSupervisorContact'] = SupervisorLib::getContactByCourse($eDate['course']);
-				DateEnrollment::fail('email.canceledPaid', [$e]);
 				return;
 			}
 
@@ -2199,35 +2546,65 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 					return;
 				}
 
-				if(self::existsWithUserByEmail($eDate, $e['email'])) {
+				$eDateEnrollmentUser = self::getWithUserByEmail($eDate, $e['email']);
+
+				if($eDateEnrollmentUser->notEmpty()) {
+
+					// Lu avant le statut de l'écran, qui change celui dont la reprise dépend
+					$resume = (
+						$eDateEnrollmentUser->isPaying() and
+						self::isPayingResumable($e, $eDateEnrollmentUser, self::getPriceForNew($eDate, $eDateEnrollmentUser['vivea'], $eDateEnrollmentUser['subscribedAt']))
+					);
+
+					if(
+						$paying or
+						$eDateEnrollmentUser->isOpen() === FALSE
+					) {
+						$e['status'] = DateEnrollment::PAYING;
+					}
+
+					$email = $eDateEnrollmentUser->getEmail();
+
+					if(
+						$email === NULL or
+						mb_strtolower($email) !== mb_strtolower($e['email'])
+					) {
+						DateEnrollment::model()->commit();
+						return;
+					}
+
+					if($eDateEnrollmentUser->isOpen()) {
+						self::sendReceived($eDateEnrollmentUser);
+					} else if(
+						$eDateEnrollmentUser->isPaying() === FALSE and
+						($eDateEnrollmentUser['paidAt'] !== NULL or ($paying and self::getPaymentState($eDateEnrollmentUser) === 'paid'))
+					) {
+						self::sendReceived($eDateEnrollmentUser, 'canceledPaid');
+					}
+
 					DateEnrollment::model()->commit();
+
+					if($eDateEnrollmentUser->isPaying()) {
+						self::sendPaying($e, $eDateEnrollmentUser, $resume);
+					}
+
 					return;
+
 				}
 
 			}
 
-			// Une place due part payer avant de compter : la ligne n'apparaît qu'au paiement reçu
-			// (`synchronizePaid()`). Sur une date à liste, la personne attend sans payer, et paie
-			// quand une place lui est donnée.
-			$paying = (
-				$e['status'] !== DateEnrollment::WAITING and
-				$e['price'] !== NULL and
-				$e['price'] > 0 and
-				CommunityLib::acceptOnlinePayment($e['eStructureCommunity'])
-			);
-
 			// Une ligne qu'une vente a déjà payée sans la payer ne repart pas payer : la vente neuve du
 			// lien la ferait payer deux fois, et une ligne partie payer qui porte un paiement ne paraît
 			// dans aucune liste ni ne s'efface (`purgePaying()`). L'équipe la reprend, comme une ligne
-			// payée puis annulée, et le refus est le même.
+			// payée puis annulée, et la réponse est la même.
 			if(
 				$paying and
 				$eDateEnrollmentExisting->notEmpty() and
 				self::getPaymentState($eDateEnrollmentExisting) === 'paid'
 			) {
+				self::refuseCanceledPaid($e, $eDateEnrollmentExisting, $owned);
 				DateEnrollment::model()->commit();
-				$e['eSupervisorContact'] = SupervisorLib::getContactByCourse($eDate['course']);
-				DateEnrollment::fail('email.canceledPaid', [$e]);
 				return;
 			}
 
@@ -2310,7 +2687,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	public static function getPropertiesCreateByCommunity(): \Closure {
 
 		return fn(DateEnrollment $e) => array_merge(
-			array_values(array_diff(DateEnrollmentLib::getPropertiesCreate('public')($e), ['committedAt', 'conditions', 'levels'])),
+			array_values(array_diff(DateEnrollmentLib::getPropertiesCreate('public')($e), ['committedAt', 'conditions'])),
 			($e['date']['offer'] === Date::TRAINEE and $e['date']->isPast() === FALSE) ? ['price'] : []
 		);
 
@@ -2342,7 +2719,6 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 		] + array_fill_keys(self::getPropertiesPersonal(), NULL));
 
 		self::preparePersonal($eDateEnrollment);
-		self::prepareLevels($eDateEnrollment);
 
 		return $eDateEnrollment;
 
@@ -2431,7 +2807,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 				->getForUpdate();
 
 			// La ligne d'un compte appartient à son titulaire : l'équipe ne la rouvre pas contre son
-			// annulation, ni ne réécrit son identité, comme la page publique (`existsWithUserByEmail()`).
+			// annulation, ni ne réécrit son identité, comme la page publique (`getWithUserByEmail()`).
 			if(
 				$eDateEnrollmentExisting->notEmpty() and
 				(
@@ -2631,6 +3007,34 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
+	 * Un membre du réseau au moins est à inscrire sur la date. Qui tient ou encadre les formations se
+	 * choisit aussi dans la recherche, mais n'est pas compté : un réseau qui n'a que son équipe n'a
+	 * personne à y chercher.
+	 */
+	public static function hasMemberFree(Date $eDate): bool {
+
+		$cRole = \structure\Role::model()
+			->select('id')
+			->whereStructure($eDate['course']['community'])
+			->whereLearning('IN', [\structure\Role::LIMITED, \structure\Role::FULL])
+			->getCollection();
+
+		$usersTeam = \structure\Member::model()
+			->select('user')
+			->whereStructure($eDate['course']['community'])
+			->whereRole('IN', $cRole)
+			->getCollection()
+			->getColumnCollection('user')
+			->getIds();
+
+		return self::getMemberCandidates($eDate)->contains(fn(DateEnrollment $e) => (
+			$e['enrolled'] === FALSE and
+			in_array($e['eUserMember']['id'], $usersTeam) === FALSE
+		));
+
+	}
+
+	/**
 	 * Le membre que l'équipe a choisi (`member`), relu dans la liste que le serveur calcule et jamais
 	 * pris de l'envoi : un identifiant qui n'y est pas, d'un autre réseau, d'un membre parti ou d'un
 	 * compte fermé, ne désigne personne et reçoit le même refus qu'un identifiant inexistant. Le
@@ -2711,11 +3115,15 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 				$cDateEnrollment[$member] = new DateEnrollment([
 					'member' => $member,
+					// Le compte que la ligne écrite ne porte pas.
+					'eUserMember' => $eUser,
 					'user' => new \user\User(),
 					'firstName' => $eUser['firstName'],
 					'lastName' => $eUser['lastName'],
 					'email' => $eUser['email'],
-					'structureName' => $eStructure->empty() ? NULL : $eStructure['name'],
+					// Le nom de la structure est plus large que la colonne de l'inscription : tronqué à sa borne, il ne
+					// refuse pas l'inscription sur un nom que personne n'a tapé ici.
+					'structureName' => $eStructure->empty() ? NULL : mb_substr($eStructure['name'], 0, DateEnrollment::model()->getPropertyRange('structureName')[1]),
 					'enrolled' => (
 						in_array($eUser['id'], $usersEnrolled) or
 						($eUser['email'] !== NULL and in_array(mb_strtolower($eUser['email']), $emailsEnrolled, TRUE))
@@ -3067,8 +3475,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 	/**
 	 * Ce que la date d'arrivée donne à la ligne : une place confirmée, comme toute place que donne
-	 * l'équipe, et les envois de la date quittée remis à vide. Le lien de la visio se lit sur la date
-	 * d'arrivée (`prepareLinkMailed()`).
+	 * l'équipe, et les envois de la date quittée remis à vide, avec la présence que l'appel y a pointée. Le
+	 * lien de la visio se lit sur la date d'arrivée (`prepareLinkMailed()`).
 	 */
 	private static function prepareMove(DateEnrollment $e): void {
 
@@ -3079,6 +3487,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 		$e['mailedAt'] = NULL;
 		$e['paymentMailedAt'] = NULL;
 
+		self::prepareUnattend($e);
 		self::prepareVivea($e);
 		self::prepareLinkMailed($e, $e['date']);
 
@@ -3212,7 +3621,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 			self::prepareMove($e);
 
-			parent::update($e, ['date', 'status', 'confirmedAt', 'vivea', 'viveaUnsure', 'viveaAlready', 'viveaChanged', 'price', 'priceCustom', 'linkMailedAt', 'remindedAt', 'mailedAt', 'paymentMailedAt']);
+			parent::update($e, ['date', 'status', 'confirmedAt', 'vivea', 'viveaUnsure', 'viveaAlready', 'viveaChanged', 'price', 'priceCustom', 'linkMailedAt', 'remindedAt', 'mailedAt', 'paymentMailedAt', 'attendedAt', 'attendedBy', 'attendedMinutes']);
 
 			$eDateEnrollmentWritten = new DateEnrollmentModel()
 				->select(DateEnrollment::getSelection())
@@ -3457,6 +3866,24 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
+	 * Ce que lit le bouton d'une place à payer (`DateEnrollmentUi::getPay()`) : ce que ses ventes ont reçu et rendu,
+	 * et ce que la personne paie, toutes taxes comprises quand un vendeur facture la place hors taxes. Chaque ligne
+	 * porte le réseau de sa formation.
+	 */
+	public static function fillPay(\Collection $cDateEnrollment): void {
+
+		if($cDateEnrollment->empty()) {
+			return;
+		}
+
+		CommunityLib::fillRefunded($cDateEnrollment);
+		CommunityLib::fillPaidSale($cDateEnrollment);
+
+		$cDateEnrollment->setColumn('paymentAmount', fn(DateEnrollment $e) => ($e['price'] === NULL) ? NULL : CommunityLib::getAmountDue($e['date']['course']['community'], (float)$e['price']));
+
+	}
+
+	/**
 	 * Ce que doit une inscription qui arrive. Seule l'offre `Date::TRAINEE` fait payer la personne :
 	 * finançable par VIVEA, elle ne paie rien en ligne ; au nom d'une structure dont l'abonnement a été
 	 * reconnu à l'inscription (`$subscribedAt`, `getSubscribedAtForNew()`), elle paie le prix abonné,
@@ -3487,7 +3914,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	/**
 	 * Ce que le formulaire public rappelle à une personne que l'envoi mènera au paiement de sa place
 	 * (`createPublic()`) : le prix « Autre public » de la date (`paymentDue`) et le prix abonné
-	 * (`paymentDueSubscribed`), chacun avec son détail au taux du réseau. NULL quand l'envoi ne mène
+	 * (`paymentDueSubscribed`), chacun avec son détail au taux de qui vend la place (`CommunityLib::getVatRate()`). NULL quand l'envoi ne mène
 	 * pas au paiement : liste d'attente, rien à payer, ou aucune connexion qui encaisse. Le rappel se
 	 * montre selon le statut VIVEA et la structure choisis (`LearningDate.changePaymentDue()`).
 	 */
@@ -3505,12 +3932,12 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			return;
 		}
 
-		$vatRate = \structure\CommunityLib::getLearningVatRate($e['eStructureCommunity']);
+		$vatRate = CommunityLib::getVatRate($e['eStructureCommunity']);
 
 		$price = self::getPriceForNew($eDate, DateEnrollment::PUBLIC, NULL);
 
 		if($price !== NULL and $price > 0.0) {
-			$e['paymentDue'] = self::getPaymentDue($price, $vatRate);
+			$e['paymentDue'] = self::getPaymentDue(CommunityLib::getAmountDue($e['eStructureCommunity'], $price), $vatRate);
 		}
 
 		// Le prix d'une inscription dont l'abonnement serait reconnu aujourd'hui, par la même règle que l'envoi.
@@ -3521,7 +3948,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			$priceSubscribed !== NULL and
 			$priceSubscribed > 0.0
 		) {
-			$e['paymentDueSubscribed'] = self::getPaymentDue($priceSubscribed, $vatRate);
+			$e['paymentDueSubscribed'] = self::getPaymentDue(CommunityLib::getAmountDue($e['eStructureCommunity'], $priceSubscribed), $vatRate);
 		}
 
 	}
@@ -3549,6 +3976,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 		$eDateEnrollment['vivea'] = $e->hasViveaQuestion() ? DateEnrollment::PUBLIC : NULL;
 		$eDateEnrollment['price'] = NULL;
 		$eDateEnrollment['priceCustom'] = FALSE;
+		$eDateEnrollment['paidAt'] = NULL;
 		$eDateEnrollment['subscribedAt'] = NULL;
 
 		$e['paymentOffline'] = $eDateEnrollment->getPriceOffline();
@@ -3630,8 +4058,11 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * L'accusé part aussi à l'adresse d'un compte existant pour une ligne sans compte, avec son lien :
 	 * la page du jeton ne s'ouvre qu'à ce compte connecté (`getUserToAttach()`), son titulaire n'ayant
 	 * rien demandé à une page où il ne s'est pas connecté (décidé le 2026-12-05).
+	 *
+	 * La réponse à une ligne annulée qui a reçu un règlement (`refuseCanceledPaid()`) tient dans la
+	 * même borne.
 	 */
-	private static function sendReceived(DateEnrollment $e): void {
+	private static function sendReceived(DateEnrollment $e, string $event = 'created'): void {
 
 		$e->expects(['user', 'email']);
 
@@ -3650,7 +4081,84 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			->update($e);
 
 		if($affected > 0) {
-			self::send(self::getMails($e, 'created'));
+			self::send(self::getMails($e, $event));
+		}
+
+	}
+
+	/**
+	 * Le lien d'une ligne partie payer vaut encore : la date a une place, le prix dû n'a pas bougé et
+	 * son délai court.
+	 */
+	private static function isPayingResumable(DateEnrollment $e, DateEnrollment $eDateEnrollmentPaying, ?float $price): bool {
+
+		return (
+			$e['status'] !== DateEnrollment::WAITING and
+			$eDateEnrollmentPaying['price'] === $price and
+			$eDateEnrollmentPaying->getPayingUntil() > \Clock::datetime()
+		);
+
+	}
+
+	/**
+	 * L'adresse d'une ligne partie payer, tapée ailleurs que dans le navigateur qui l'a écrite : le lien
+	 * de paiement part à cette adresse et ne se rend pas à celui qui l'a tapée, qui paierait la place
+	 * d'une autre personne et lirait ce qu'elle doit. Un lien que Stripe ne rend pas échoue comme pour
+	 * une adresse neuve. Sans lien à reprendre, l'e-mail dit quand recommencer.
+	 *
+	 * Un e-mail par heure au plus pour cette ligne. La borne est la date du lien envoyé
+	 * (`paymentMailedAt`), et non celle de l'accusé (`mailedAt`), qui retiendrait l'accusé de la place
+	 * une fois payée (`sendReceived()`).
+	 */
+	private static function sendPaying(DateEnrollment $e, DateEnrollment $eDateEnrollmentPaying, bool $resume): void {
+
+		$e['status'] = DateEnrollment::PAYING;
+		$eDateEnrollmentPaying['paymentUrl'] = NULL;
+
+		if($resume) {
+
+			self::preparePaymentUrl($e, $eDateEnrollmentPaying);
+
+			if($e['paymentUrl'] === NULL) {
+				return;
+			}
+
+			$eDateEnrollmentPaying['paymentUrl'] = $e['paymentUrl'];
+			$e['paymentUrl'] = NULL;
+
+		}
+
+		$eDateEnrollmentPaying['paymentMailedAt'] = \Clock::datetime();
+
+		$mailedBefore = new \Sql('NOW() - INTERVAL '.self::PAYMENT_MAIL_WINDOW.' SECOND');
+
+		$affected = DateEnrollment::model()
+			->select(['paymentMailedAt'])
+			->or(
+				fn() => $this->wherePaymentMailedAt(NULL),
+				fn() => $this->wherePaymentMailedAt('<', $mailedBefore)
+			)
+			->update($eDateEnrollmentPaying);
+
+		if($affected > 0) {
+			self::send(self::getMails($eDateEnrollmentPaying, 'paying'));
+		}
+
+	}
+
+	/**
+	 * Une ligne annulée qui a reçu un règlement ne se rouvre pas par la page publique. Son compte ou le
+	 * navigateur qui l'a écrite (`$owned`) lisent le refus ; tout autre lit l'écran qui renvoie à
+	 * l'e-mail, et le refus part à l'adresse de la ligne, dans la borne d'une heure de l'accusé.
+	 */
+	private static function refuseCanceledPaid(DateEnrollment $e, DateEnrollment $eDateEnrollmentCanceled, bool $owned): void {
+
+		if($owned) {
+			$e['eSupervisorContact'] = SupervisorLib::getContactByCourse($e['date']['course']);
+			DateEnrollment::fail('email.canceledPaid', [$e]);
+		} else {
+			$e['status'] = DateEnrollment::PAYING;
+			self::sendReceived($eDateEnrollmentCanceled, 'canceledPaid');
 		}
 
 	}
@@ -3674,17 +4182,18 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Une ligne d'un compte à cette adresse sur la date : celle qu'un compte a prise en se connectant
+	 * La ligne d'un compte à cette adresse sur la date : celle qu'un compte a prise en se connectant
 	 * (`attachByUser()`) garde l'adresse saisie, et la clé `[email, date]` refuserait une seconde
 	 * ligne.
 	 */
-	private static function existsWithUserByEmail(Date $eDate, string $email): bool {
+	private static function getWithUserByEmail(Date $eDate, string $email): DateEnrollment {
 
 		return new DateEnrollmentModel()
+			->select(DateEnrollment::getSelection())
 			->whereEmail($email)
 			->whereDate($eDate)
 			->whereUser('!=', NULL)
-			->exists();
+			->get();
 
 	}
 
@@ -3821,6 +4330,9 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * Le verrou de la date d'abord, comme dans `create()`, puis l'état relu sous lui : c'est l'état
 	 * relu qui dit si une place se libère, le réseau ayant pu donner une place à la ligne depuis que
 	 * l'écran l'a montrée. L'annulation avec la date tient déjà ce verrou (`DateLib::cancel()`).
+	 *
+	 * Une ligne annulée pendant l'appel perd son pointage, sans quoi une place rendue plus tard reviendrait
+	 * pointée. Une présence née des signatures reste, comme elles, sur la feuille signée (`getSheetByDate()`).
 	 */
 	public static function cancel(DateEnrollment $e, string $canceledBy): void {
 
@@ -3835,15 +4347,24 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			}
 
 			$eDateEnrollmentLocked = new DateEnrollmentModel()
-				->select(['status'])
+				->select(['id', 'status', 'paidAt', 'attendedAt'])
 				->whereId($e)
 				->getForUpdate();
 
-			// Rien à écrire : la ligne a changé d'état depuis que l'écran l'a montrée. L'annulation
-			// avec la date passe sur ses lignes déjà annulées sans rien en dire.
+			// Rien à écrire : la ligne a changé d'état depuis que l'écran l'a montrée, ou la personne
+			// annule une place qu'un règlement ou une présence retient depuis (`DateEnrollment::acceptCancelMine()`).
+			// L'annulation avec la date passe sur ses lignes déjà annulées sans rien en dire.
 			if(
 				$eDateEnrollmentLocked->empty() or
-				in_array($eDateEnrollmentLocked['status'], self::OPEN, TRUE) === FALSE
+				in_array($eDateEnrollmentLocked['status'], self::OPEN, TRUE) === FALSE or
+				(
+					$canceledBy === DateEnrollment::USER and
+					(
+						$eDateEnrollmentLocked->isPaid() or
+						$eDateEnrollmentLocked->isAttended() or
+						CommunityLib::hasPaidSale($eDateEnrollmentLocked)
+					)
+				)
 			) {
 
 				DateEnrollment::model()->commit();
@@ -3866,8 +4387,18 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			$e['status'] = DateEnrollment::CANCELED;
 			$e['canceledAt'] = new \Sql('NOW()');
 
+			$properties = ['status', 'canceledBy', 'canceledAt'];
+
+			if(
+				$eDateEnrollmentLocked->isAttended() and
+				DateSignatureLib::existsByDateEnrollment($e) === FALSE
+			) {
+				self::prepareUnattend($e);
+				array_push($properties, 'attendedAt', 'attendedBy', 'attendedMinutes');
+			}
+
 			DateEnrollment::model()
-				->select(['status', 'canceledBy', 'canceledAt'])
+				->select($properties)
 				->update($e);
 
 			// La date annulée emporte sa réunion Zoom, et avec elle tous les liens personnels
@@ -3889,8 +4420,11 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		DateEnrollment::model()->commit();
 
-		// Après le commit : retirer un lien appelle Stripe.
-		CommunityLib::cancelPayment($e);
+		// Après le commit : retirer un lien appelle Stripe. Avec la date, ce commit n'est qu'imbriqué
+		// dans celui de `DateLib::cancel()`, qui retire les liens après le sien (`cancelByDate()`).
+		if($canceledBy !== DateEnrollment::DATE) {
+			CommunityLib::cancelPayment($e);
+		}
 
 	}
 
@@ -4011,22 +4545,20 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * La date est annulée : toutes ses lignes encore ouvertes passent à « Annulée » avec leur date
 	 * (`DATE`), et chacun reçoit l'e-mail qui l'annonce. Une ligne déjà annulée, par la personne ou
 	 * à l'unité par le réseau, garde qui l'a annulée et quand. Appelée sous la transaction de
-	 * `DateLib::cancel()`, après l'écriture de la date, qui en tient le verrou. Rend le nombre de
-	 * lignes annulées.
+	 * `DateLib::cancel()`, après l'écriture de la date, qui en tient le verrou.
+	 *
+	 * Rend les lignes dont le lien de paiement ne se paie plus, que `DateLib::cancel()` retire après
+	 * son commit, comme `CourseLib::delete()` : retirer un lien appelle Stripe, qu'une annulation
+	 * défaite laisserait mort chez lui et actif en base. Une ligne partie payer n'a rien reçu ni rien
+	 * à annuler, et la purge l'efface.
 	 */
-	public static function cancelByDate(Date $eDate): int {
+	public static function cancelByDate(Date $eDate): \Collection {
 
-		// Une ligne partie payer n'a rien reçu ni rien à annuler : son lien ne se paie plus, et la purge
-		// l'efface.
 		$cDateEnrollmentPaying = DateEnrollment::model()
 			->select(['id', 'status'])
 			->whereDate($eDate)
 			->whereStatus(DateEnrollment::PAYING)
 			->getCollection();
-
-		foreach($cDateEnrollmentPaying as $eDateEnrollmentPaying) {
-			CommunityLib::cancelPayment($eDateEnrollmentPaying);
-		}
 
 		$cDateEnrollment = self::getOpenByDate($eDate);
 
@@ -4038,7 +4570,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		}
 
-		return $cDateEnrollment->count();
+		return $cDateEnrollmentPaying->mergeCollection($cDateEnrollment);
 
 	}
 
@@ -4335,14 +4867,29 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 	/**
 	 * Pointe la personne présente : l'heure et qui l'a pointée. Les heures ne s'écrivent pas, elles
-	 * suivent la durée de la date tant que l'équipe ne les corrige pas (`getAttendedMinutes()`).
+	 * suivent la durée de la date tant que l'équipe ne les corrige pas (`getAttendedMinutes()`). Une
+	 * personne pointée depuis l'affichage garde son pointage : rien ne se réécrit.
 	 */
 	public static function attend(DateEnrollment $e): void {
 
-		$e['attendedAt'] = \Clock::datetime();
-		$e['attendedBy'] = \user\ConnectionLib::getOnline();
+		DateEnrollment::model()->beginTransaction();
 
-		self::update($e, ['attendedAt', 'attendedBy']);
+			if(self::lockAttend($e) === FALSE) {
+				DateEnrollment::model()->commit();
+				DateEnrollment::fail('changed');
+				return;
+			}
+
+			if($e->isAttended() === FALSE) {
+
+				$e['attendedAt'] = \Clock::datetime();
+				$e['attendedBy'] = \user\ConnectionLib::getOnline();
+
+				self::update($e, ['attendedAt', 'attendedBy']);
+
+			}
+
+		DateEnrollment::model()->commit();
 
 	}
 
@@ -4352,11 +4899,84 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 */
 	public static function unattend(DateEnrollment $e): void {
 
+		DateEnrollment::model()->beginTransaction();
+
+			if(self::lockAttend($e) === FALSE) {
+				DateEnrollment::model()->commit();
+				DateEnrollment::fail('changed');
+				return;
+			}
+
+			self::prepareUnattend($e);
+			self::update($e, ['attendedAt', 'attendedBy', 'attendedMinutes']);
+
+		DateEnrollment::model()->commit();
+
+	}
+
+	/**
+	 * Les verrous d'un pointage, la date puis la ligne, dans l'ordre d'une signature
+	 * (`DateSignatureLib::lock()`) et d'une annulation, et l'état relu sous eux : une ligne annulée ou
+	 * déplacée depuis l'affichage, une date reportée ou passée à l'émargement électronique ne se pointent
+	 * plus.
+	 */
+	private static function lockAttend(DateEnrollment $e): bool {
+
+		$eDate = $e['date'];
+
+		if(
+			DateLib::lockAttend($eDate) === FALSE or
+			DateEnrollment::model()->reloadForUpdate($e, ['date', 'status', 'attendedAt']) === FALSE or
+			$e['date']->is($eDate) === FALSE
+		) {
+			return FALSE;
+		}
+
+		$e['date'] = $eDate;
+
+		return $e->acceptAttend();
+
+	}
+
+	/**
+	 * Pointe d'un geste les personnes confirmées de la date qui ne le sont pas encore, sous la transaction de
+	 * `DateLib::attendAll()`. Celles qui le sont gardent leur heure, qui les a pointées et leurs heures
+	 * corrigées.
+	 */
+	public static function attendByDate(Date $eDate): void {
+
+		// Un tableau de valeurs et non un élément : un élément porteur d'un id réduirait l'écriture à
+		// sa seule ligne (`Module::getUpdateCondition()`).
+		DateEnrollment::model()
+			->whereDate($eDate)
+			->whereStatus(DateEnrollment::CONFIRMED)
+			->where('attendedAt IS NULL')
+			->update([
+				'attendedAt' => \Clock::datetime(),
+				'attendedBy' => \user\ConnectionLib::getOnline()
+			]);
+
+	}
+
+	/**
+	 * Les séances de la date ont changé et l'appel n'y est plus ouvert : les personnes pointées ne sont pas
+	 * encore venues. Sous la transaction de `DateLib::update()`.
+	 */
+	public static function unattendByDate(Date $eDate): void {
+
+		// Un tableau de valeurs, comme dans `attendByDate()`.
+		DateEnrollment::model()
+			->whereDate($eDate)
+			->where('attendedAt IS NOT NULL')
+			->update(['attendedAt' => NULL, 'attendedBy' => new \user\User(), 'attendedMinutes' => NULL]);
+
+	}
+
+	private static function prepareUnattend(DateEnrollment $e): void {
+
 		$e['attendedAt'] = NULL;
 		$e['attendedBy'] = new \user\User();
 		$e['attendedMinutes'] = NULL;
-
-		self::update($e, ['attendedAt', 'attendedBy', 'attendedMinutes']);
 
 	}
 
@@ -4516,7 +5136,9 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * de Mes formations, où elle peut les annuler (`DateEnrollment::acceptCancel()`, la même borne).
 	 * `$withCanceled` y ajoute les annulées, qui restent dans la section jusqu'à la fin de leur date
 	 * pour dire par qui et quand (`DateEnrollmentUi::getCanceledText()`). Chacune porte le réseau de
-	 * sa formation (`eCommunity`), dont l'adresse mène à la page de l'inscription.
+	 * sa formation (`eCommunity`), dont l'adresse mène à la page de l'inscription, `paidSale`, qui
+	 * retient l'annulation (`DateEnrollment::acceptCancelMine()`), et `signingTodo`, les demi-journées
+	 * que la personne peut signer.
 	 */
 	public static function getUpcomingByUser(\user\User $eUser, bool $withCanceled = FALSE): \Collection {
 
@@ -4531,8 +5153,92 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			->getCollection();
 
 		self::fillCommunity($cDateEnrollment);
+		CommunityLib::fillPaidSale($cDateEnrollment);
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+			DateSignatureLib::fillTodo($eDateEnrollment);
+		}
 
 		return $cDateEnrollment->sort(fn(DateEnrollment $e1, DateEnrollment $e2) => strcmp($e1['date']['startAt'], $e2['date']['startAt']));
+
+	}
+
+	/**
+	 * Les places confirmées de la personne dont une séance se tient aujourd'hui ou demain et n'est pas finie, la
+	 * plus proche d'abord : l'accueil s'ouvre sur elles (`DateEnrollmentUi::getNear()`). La base ne rend que
+	 * celles-là, donc un compte qui n'en a aucune ne paie qu'une requête. La borne se lit sur les séances et non
+	 * sur la date, qui couvre aussi les jours vides entre deux séances éloignées. Chacune porte ce que lit sa
+	 * feuille (`DateEnrollmentUi::getDaySheet()`) : le réseau, les demi-journées à signer et la réunion Zoom.
+	 */
+	public static function getNearByUser(\user\User $eUser): \Collection {
+
+		$cDateEnrollment = DateEnrollment::model()
+			->select(DateEnrollment::getSelection())
+			->whereUser($eUser)
+			->whereStatus(DateEnrollment::CONFIRMED)
+			->whereDate('IN', new DateModel()
+				->select('id')
+				->whereStatus(Date::PLANNED)
+				->getSql())
+			->whereDate('IN', new DateSequenceModel()
+				->select('date')
+				->whereEndAt('>=', \Clock::datetime())
+				->whereStartAt('<', date('Y-m-d', strtotime(\Clock::date().' + 2 DAY')))
+				->getSql())
+			->getCollection();
+
+		if($cDateEnrollment->empty()) {
+			return $cDateEnrollment;
+		}
+
+		self::fillCommunity($cDateEnrollment);
+		VisioLib::fillZoomMeetingByEnrollments($cDateEnrollment);
+		self::fillPay($cDateEnrollment->find(fn(DateEnrollment $eDateEnrollment) => $eDateEnrollment->isOwing(), clone: FALSE));
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+			DateSignatureLib::fillTodo($eDateEnrollment);
+		}
+
+		return $cDateEnrollment->sort(fn(DateEnrollment $e1, DateEnrollment $e2) => strcmp($e1['date']->getSequenceAhead()['startAt'], $e2['date']->getSequenceAhead()['startAt']));
+
+	}
+
+	/**
+	 * Les dates finies que Mes formations garde à la personne, la plus récente d'abord : celles des
+	 * formations sans leçon, qu'aucune autre section ne lui montre, et toute date où une demi-journée se signe
+	 * encore (`signingTodo`), que rien ne lui proposerait plus. Chacune porte ce que sa carte juge
+	 * (`DateEnrollmentUi::getPast()`) : le réseau de sa formation, les leçons, les présences de la date et
+	 * l'avis de la personne.
+	 */
+	public static function getPastByUser(\user\User $eUser): \Collection {
+
+		$cDateEnrollment = DateEnrollment::model()
+			->select(DateEnrollment::getSelection())
+			->whereUser($eUser)
+			->whereStatus(DateEnrollment::CONFIRMED)
+			->whereDate('IN', new DateModel()
+				->select('id')
+				->whereStatus(Date::PLANNED)
+				->whereEndAt('<', \Clock::datetime())
+				->getSql())
+			->getCollection();
+
+		self::fillLessons($cDateEnrollment);
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+			DateSignatureLib::fillTodo($eDateEnrollment);
+		}
+
+		$cDateEnrollmentPast = $cDateEnrollment->find(fn(DateEnrollment $eDateEnrollment) => (
+			$eDateEnrollment['date']['course']['lessons'] === 0 or
+			$eDateEnrollment['signingTodo'] !== []
+		), clone: FALSE);
+
+		self::fillCommunity($cDateEnrollmentPast);
+		self::fillAttendedByDate($cDateEnrollmentPast->getColumnCollection('date'));
+		ReviewLib::fillByDateEnrollments($cDateEnrollmentPast, $eUser);
+
+		return $cDateEnrollmentPast->sort(fn(DateEnrollment $e1, DateEnrollment $e2) => strcmp($e2['date']['startAt'], $e1['date']['startAt']));
 
 	}
 
@@ -4546,7 +5252,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 		$cDateEnrollment = DateEnrollment::model()
 			->select(DateEnrollment::getSelection())
 			->whereUser($eUser)
-			->whereSurveyMailedAt('>', date('Y-m-d H:i:s', strtotime(\Clock::datetime().' - '.Date::SURVEY_DAYS.' DAY')))
+			->whereSurveyMailedAt('>=', date('Y-m-d', strtotime(\Clock::datetime().' - '.Date::SURVEY_DAYS.' DAY')))
 			->whereSurveyAnswered(FALSE)
 			->getCollection()
 			->find(fn(DateEnrollment $eDateEnrollment) => $eDateEnrollment->acceptAnswerSurvey());
@@ -4577,7 +5283,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * `enrolled`, une ligne ouverte à une date à venir, `followed`, la formation déjà suivie
 	 * (`getCoursesFollowedByUser()`), qui prime. Chacun s'inscrit pour lui-même (décidé le
 	 * 2026-11-01) : l'inscription d'un autre membre de la même structure ne ferme rien. Une formation
-	 * ouverte à la personne n'y figure pas. Deux requêtes au plus pour toutes les formations, aucune
+	 * ouverte à la personne n'y figure pas. Les mêmes requêtes pour une formation ou pour toutes, aucune
 	 * pour un visiteur ou hors de `Course::hasChecks()`.
 	 *
 	 * @return array [course => string]
@@ -4621,10 +5327,11 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Les formations que la personne a déjà suivies, lues par l'unique `[user, date]`. Suivie veut
-	 * dire confirmée à une date passée (décidé le 2026-10-31) : une demande, une place en liste
-	 * d'attente ou une confirmation à venir laissent la formation se proposer, et une ligne annulée
-	 * ne compte jamais. C'est la personne qui a suivi, et non sa structure (décidé le 2026-11-01).
+	 * Les formations que la personne a déjà suivies. Suivie veut dire confirmée à une date passée
+	 * (décidé le 2026-10-31), sans absence notée (`DateEnrollment::isAbsent()`, décidé le 2026-12-27) :
+	 * une demande, une place en liste d'attente ou une confirmation à venir laissent la formation se
+	 * proposer, et une ligne annulée ne compte jamais. Présente à une date et absente à une autre, la
+	 * personne l'a suivie. C'est la personne qui a suivi, et non sa structure (décidé le 2026-11-01).
 	 *
 	 * @return int[]
 	 */
@@ -4634,18 +5341,47 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			return [];
 		}
 
-		return self::applyFollowed(DateEnrollment::model())
-			->where('m1.user', $eUser)
-			->getColumn(new \Sql('DISTINCT m2.course', 'int'));
+		$cDateEnrollment = DateEnrollment::model()
+			->select([
+				'id', 'status', 'attendedAt',
+				'date' => ['course' => ['community']] + Date::getSelectionWithoutCourse()
+			])
+			->whereUser($eUser)
+			->whereStatus(DateEnrollment::CONFIRMED)
+			->whereDate('IN', new DateModel()
+				->select('id')
+				->whereEndAt('<', new \Sql('NOW()'))
+				->getSql())
+			->getCollection();
+
+		self::fillAttendedByDate($cDateEnrollment->getColumnCollection('date'));
+
+		return array_values(array_unique(
+			$cDateEnrollment
+				->find(fn(DateEnrollment $eDateEnrollment) => $eDateEnrollment->isAbsent() === FALSE)
+				->makeArray(fn(DateEnrollment $eDateEnrollment) => $eDateEnrollment['date']['course']['id'])
+		));
 
 	}
 
-	private static function applyFollowed(DateEnrollmentModel $m): DateEnrollmentModel {
+	/**
+	 * Les formations où la personne garde une place confirmée à une date passée, qu'elle y soit venue ou
+	 * non : c'est la place, et non la présence, qui lui laisse les leçons et le quiz (`hasConfirmed()`).
+	 *
+	 * @return int[]
+	 */
+	public static function getCoursesPastConfirmedByUser(\user\User $eUser): array {
 
-		return $m
+		if($eUser->empty()) {
+			return [];
+		}
+
+		return DateEnrollment::model()
 			->join(Date::model(), 'm1.date = m2.id')
+			->where('m1.user', $eUser)
 			->where('m1.status', DateEnrollment::CONFIRMED)
-			->where('m2.endAt < NOW()');
+			->where('m2.endAt < NOW()')
+			->getColumn(new \Sql('DISTINCT m2.course', 'int'));
 
 	}
 
@@ -4667,6 +5403,27 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			->where('m1.status', DateEnrollment::CONFIRMED)
 			->where('m2.course', $eCourse)
 			->exists();
+
+	}
+
+	/**
+	 * La place confirmée de la personne à une date de la formation : celle dont le réseau a ouvert le quiz
+	 * en dernier, sinon la plus récente. Vide sans place confirmée.
+	 */
+	public static function getConfirmedByUserAndCourse(\user\User $eUser, Course $eCourse): DateEnrollment {
+
+		if($eUser->empty()) {
+			return new DateEnrollment();
+		}
+
+		return DateEnrollment::model()
+			->select(['id', 'structure'])
+			->join(Date::model(), 'm1.date = m2.id')
+			->where('m1.user', $eUser)
+			->where('m1.status', DateEnrollment::CONFIRMED)
+			->where('m2.course', $eCourse)
+			->sort(new \Sql('m2.quizOpenedAt DESC, m2.startAt DESC'))
+			->get();
 
 	}
 
@@ -4778,7 +5535,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	/**
 	 * Le rappel d'avant la date, une fois par ligne : la date d'envoi se pose dans la condition de
 	 * l'écriture, et l'e-mail ne part que si la ligne a été écrite. Une ligne par transaction : une
-	 * chute n'emporte que la sienne, que le passage suivant reprend. Rend le nombre d'e-mails remis à
+	 * chute n'emporte que la sienne, que le passage suivant reprend, et les suivantes gardent leur tour
+	 * (`StructureLib::runIsolated()`), comme dans chaque passe de ce package. Rend le nombre d'e-mails remis à
 	 * `SendLib`, comme `\amap\DutyLib::remind()` : une place dont le compte est fermé est marquée
 	 * rappelée sans e-mail, et le passage suivant ne la relit pas.
 	 *
@@ -4792,27 +5550,31 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		foreach(self::getRemindable() as $eDateEnrollment) {
 
-			$eDateEnrollment['remindedAt'] = new \Sql('NOW()');
+			\structure\StructureLib::runIsolated('Rappel de l\'inscription #'.$eDateEnrollment['id'], function() use($eDateEnrollment, &$sent): void {
 
-			DateEnrollment::model()->beginTransaction();
+				$eDateEnrollment['remindedAt'] = new \Sql('NOW()');
 
-				$affected = DateEnrollment::model()
-					->select(['remindedAt'])
-					->whereRemindedAt(NULL)
-					->update($eDateEnrollment);
+				DateEnrollment::model()->beginTransaction();
 
-				if($affected === 0) {
-					DateEnrollment::model()->commit();
-					continue;
-				}
+					$affected = DateEnrollment::model()
+						->select(['remindedAt'])
+						->whereRemindedAt(NULL)
+						->update($eDateEnrollment);
 
-				$mails = self::getMails($eDateEnrollment, 'reminded');
+					if($affected === 0) {
+						DateEnrollment::model()->commit();
+						return;
+					}
 
-				self::send($mails);
+					$mails = self::getMails($eDateEnrollment, 'reminded');
 
-			DateEnrollment::model()->commit();
+					self::send($mails);
 
-			$sent += count($mails);
+				DateEnrollment::model()->commit();
+
+				$sent += count($mails);
+
+			});
 
 		}
 
@@ -4936,6 +5698,9 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * déjà son lien personnel : il se crée par un appel réseau, qui n'a pas sa place dans la
 	 * transaction de l'appelant. Sans lui, la personne l'attend, et l'envoi suivant de l'équipe le
 	 * lui crée (`DateLib::sendLink()`).
+	 *
+	 * Toute place confirmée passe par ici avant son écriture : c'est donc ici, une fois pour tous les
+	 * chemins, que se demande son lien de signature, posé au commit (`prepareSigningConfirmed()`).
 	 */
 	private static function prepareLinkMailed(DateEnrollment $e, Date $eDateLocked): void {
 
@@ -4948,6 +5713,72 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			$eDate->hasViveaFunding() === FALSE and
 			self::hasVisioLink($e, $eDate)
 		) ? \Clock::datetime() : NULL;
+
+		if($e['status'] === DateEnrollment::CONFIRMED) {
+
+			DateEnrollment::model()->afterCommit(NULL, function() use($e): void {
+
+				// Rien n'en sort en exception : la confirmation est déjà validée, et une levée ferait échouer le
+				// geste et sauter ce qui le suit, comme les suites d'un paiement reçu (`ModuleModel::afterCommit()`).
+				// La place reçoit alors son lien à l'envoi des liens (`DateSignatureLib::sendLinks()`).
+				try {
+					self::prepareSigningConfirmed($e);
+				} catch(\Throwable $throwable) {
+					// Sans le message de l'exception, qui peut citer la requête et le jeton qu'elle écrit
+					trigger_error('Signing link of learning date enrollment #'.$e['id'].' not set: '.get_class($throwable), E_USER_WARNING);
+				}
+
+			});
+
+		}
+
+	}
+
+	/**
+	 * Le lien et le code de signature d'une place confirmée après le passage de sa date en émargement
+	 * électronique (`DateLib::switchSigning()`), sans e-mail. Rien sur une date sur papier ou close.
+	 *
+	 * Après le commit de la confirmation, et non dedans : un paiement tient déjà la ligne quand il la
+	 * confirme (`synchronizePaid()`), et y attendre la date, que le passage en électronique tient avant
+	 * d'écrire les lignes, interbloquerait les deux. Ici la date se verrouille d'abord, puis la ligne se
+	 * relit : un passage validé avant se lit sur la date, un passage qui suit trouve la place confirmée.
+	 */
+	private static function prepareSigningConfirmed(DateEnrollment $e): void {
+
+		try {
+
+			DateEnrollment::model()->beginTransaction();
+
+				$eDateLocked = new DateModel()
+					->select(['signing', 'signingClosedAt'])
+					->whereId($e['date'])
+					->getForUpdate();
+
+				if(
+					$eDateLocked->notEmpty() and
+					$eDateLocked['signing'] === Date::ELECTRONIC and
+					$eDateLocked['signingClosedAt'] === NULL
+				) {
+
+					self::prepareSigning(new DateEnrollmentModel()
+						->select(['id', 'signingToken'])
+						->whereId($e)
+						->whereDate($e['date'])
+						->whereStatus(DateEnrollment::CONFIRMED)
+						->getCollection());
+
+				}
+
+			DateEnrollment::model()->commit();
+
+		} catch(\Throwable $throwable) {
+
+			// Une connexion perdue, ou jamais entrée en transaction, lève ici à son tour : la pile est déjà vidée
+			DateEnrollment::model()->rollBack();
+
+			throw $throwable;
+
+		}
 
 	}
 
@@ -5018,7 +5849,10 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 				->whereId($e)
 				->getForUpdate();
 
-			if($eDateEnrollmentLocked['date']->is($e['date']) === FALSE) {
+			if(
+				$eDateEnrollmentLocked->empty() or
+				$eDateEnrollmentLocked['date']->is($e['date']) === FALSE
+			) {
 				DateEnrollment::model()->commit();
 				DateEnrollment::fail('changed');
 				return;
@@ -5123,7 +5957,10 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 			// Une annulation passée depuis que le panneau s'est ouvert, celle de la date comprise, qui
 			// annule ses lignes : un blocage posé ici survivrait à une réouverture.
-			if($eDateEnrollmentLocked['status'] === DateEnrollment::CANCELED) {
+			if(
+				$eDateEnrollmentLocked->empty() or
+				$eDateEnrollmentLocked['status'] === DateEnrollment::CANCELED
+			) {
 				DateEnrollment::model()->commit();
 				DateEnrollment::fail('changed');
 				return;
@@ -5199,11 +6036,6 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Le prix d'une place posé par l'équipe, qui ne suit plus le statut (`priceCustom`). Le lien de
-	 * paiement déjà parti portait l'ancien montant : il se retire après le commit, l'appel à Stripe
-	 * restant hors de la transaction, et le prochain paiement en crée un au nouveau prix.
-	 */
-	/**
 	 * Un prix au-dessus de 0 se paie en ligne : sans paiement ouvert pour le réseau, le lien envoyé
 	 * mènerait à une page qui ne peut pas encaisser. L'appel lit la connexion, hors de tout verrou.
 	 */
@@ -5224,6 +6056,11 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 	}
 
+	/**
+	 * Le prix d'une place posé par l'équipe, qui ne suit plus le statut (`priceCustom`). Le lien de
+	 * paiement déjà parti portait l'ancien montant : il se retire après le commit, l'appel à Stripe
+	 * restant hors de la transaction, et le prochain paiement en crée un au nouveau prix.
+	 */
 	public static function updatePrice(DateEnrollment $e): void {
 
 		$e->expects(['date', 'price']);
@@ -5242,6 +6079,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			// Réglée ou annulée depuis que le panneau s'est ouvert : le montant d'un règlement ne se
 			// réécrit pas.
 			if(
+				$eDateEnrollmentLocked->empty() or
 				$eDateEnrollmentLocked['paidAt'] !== NULL or
 				in_array($eDateEnrollmentLocked['status'], self::OPEN, TRUE) === FALSE
 			) {
@@ -5578,10 +6416,12 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * Ce que la requête ne dit pas sans citer une troisième table : la formation au catalogue public,
 	 * une adresse où écrire (un compte fermé n'en a plus), aucun avis déjà donné par la personne,
 	 * depuis la fiche ou par une autre place, et un compte qui n'écrit pas la formation. Les deux
-	 * derniers se lisent sur l'avis à écrire par le lien, que l'invitation ouvre : elle ne mène jamais
-	 * à une page qui refuse.
+	 * derniers se lisent sur l'avis à écrire par le lien, que l'invitation ouvre, avec l'absence que l'appel
+	 * a pu noter : elle ne mène à une page qui refuse que si l'appel se fait après son envoi.
 	 */
 	private static function filterReviewable(\Collection $cDateEnrollment): \Collection {
+
+		self::fillAttendedByDate($cDateEnrollment->getColumnCollection('date'));
 
 		return $cDateEnrollment->find(function(DateEnrollment $eDateEnrollment) {
 
@@ -5596,7 +6436,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 			return (
 				$eReview['eReviewExisting']->empty() and
-				$eReview->canCreateByLink()
+				$eReview->assertCreateByLink()
 			);
 
 		});
@@ -5614,25 +6454,29 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		foreach($cDateEnrollment as $eDateEnrollment) {
 
-			$eDateEnrollment['reviewMailedAt'] = new \Sql('NOW()');
+			\structure\StructureLib::runIsolated('Invitation à donner son avis, inscription #'.$eDateEnrollment['id'], function() use($eDateEnrollment, &$invited): void {
 
-			DateEnrollment::model()->beginTransaction();
+				$eDateEnrollment['reviewMailedAt'] = new \Sql('NOW()');
 
-				$affected = DateEnrollment::model()
-					->select(['reviewMailedAt'])
-					->whereReviewMailedAt(NULL)
-					->update($eDateEnrollment);
+				DateEnrollment::model()->beginTransaction();
 
-				if($affected === 0) {
-					DateEnrollment::model()->commit();
-					continue;
-				}
+					$affected = DateEnrollment::model()
+						->select(['reviewMailedAt'])
+						->whereReviewMailedAt(NULL)
+						->update($eDateEnrollment);
 
-				self::send(self::getMails($eDateEnrollment, 'reviewInvited'));
+					if($affected === 0) {
+						DateEnrollment::model()->commit();
+						return;
+					}
 
-			DateEnrollment::model()->commit();
+					self::send(self::getMails($eDateEnrollment, 'reviewInvited'));
 
-			$invited++;
+				DateEnrollment::model()->commit();
+
+				$invited++;
+
+			});
 
 		}
 
@@ -5675,21 +6519,30 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Le questionnaire de satisfaction, à chaque personne confirmée de la date au moment de l'envoi,
-	 * qui n'en recevra pas d'autre : une personne confirmée ensuite n'en reçoit pas. Le lien porte le
+	 * À qui part le questionnaire de satisfaction de la date : l'envoi, l'aperçu et le nombre annoncé
+	 * (`Date::countSurveyRecipients()`) suivent la même règle.
+	 */
+	public static function getSurveyRecipients(Date $eDate): \Collection {
+
+		return DateEnrollment::model()
+			->select(DateEnrollment::getSelection())
+			->whereDate($eDate)
+			->whereStatus(DateEnrollment::CONFIRMED)
+			->where('attendedAt IS NOT NULL', if: $eDate->isSurveyToAttended())
+			->getCollection();
+
+	}
+
+	/**
+	 * Le questionnaire de satisfaction, à chacun de ses destinataires (`getSurveyRecipients()`), qui n'en
+	 * recevra pas d'autre : une personne confirmée ou pointée ensuite n'en reçoit pas. Le lien porte le
 	 * jeton de la ligne, tiré pour une ligne de compte qui n'en a pas, et la ligne garde le jour de
 	 * l'envoi, seule une ligne qui l'a reçu pouvant répondre. Appelée sous la transaction de
 	 * `DateLib::sendSurvey()`. Rend le nombre d'e-mails partis.
 	 */
-	public static function sendSurvey(Date $eDate): int {
+	public static function sendSurvey(Date $eDate, \Collection $cDateEnrollment): int {
 
 		$eDate->expects(['surveyMailedAt', 'surveyQuestions']);
-
-		$cDateEnrollment = DateEnrollment::model()
-			->select(DateEnrollment::getSelection())
-			->whereDate($eDate)
-			->whereStatus(DateEnrollment::CONFIRMED)
-			->getCollection();
 
 		$sent = 0;
 
@@ -5718,16 +6571,12 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	}
 
 	/**
-	 * Les personnes confirmées, comme `sendSurvey()`, avant l'envoi : `surveyQuestions` est posé par
-	 * la page.
+	 * L'e-mail que recevront les destinataires du questionnaire, avant l'envoi : `surveyQuestions` et
+	 * `attended` sont posés par la page.
 	 */
 	public static function getSurveyPreviewMail(Date $eDate): array {
 
-		$cDateEnrollment = DateEnrollment::model()
-			->select(DateEnrollment::getSelection())
-			->whereDate($eDate)
-			->whereStatus(DateEnrollment::CONFIRMED)
-			->getCollection();
+		$cDateEnrollment = self::getSurveyRecipients($eDate);
 
 		foreach($cDateEnrollment as $eDateEnrollment) {
 			$eDateEnrollment['date'] = $eDate;
@@ -6241,11 +7090,16 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * Les lignes parties payer depuis plus de `PAYING_KEEP_DAYS` sans paiement, toutes ou celles d'une
 	 * date : leur lien se retire, leurs ventes partent avec le client créé pour elles, puis la ligne
 	 * s'efface, ou redevient annulée si elle l'était avant de repartir payer. Une ligne dont une vente
-	 * porte un paiement reste, jusqu'à ce que l'équipe décide. Rend le nombre de lignes traitées.
+	 * porte un paiement reste, jusqu'à ce que l'équipe décide. Une ligne qui n'a pas pu se purger reste
+	 * aussi, et retient sa date (`DateLib::delete()`). Rend le nombre de lignes traitées.
+	 *
+	 * Les lignes plus récentes dont le lien ne se reprend plus le perdent d'abord (`cutPaying()`).
 	 */
 	public static function purgePaying(Date $eDate = new Date()): int {
 
 		$keptAfter = date('Y-m-d H:i:s', \Clock::shift('NOW - '.LearningSetting::PAYING_KEEP_DAYS.' DAYS'));
+
+		self::cutPaying($eDate, $keptAfter);
 
 		$cDateEnrollment = DateEnrollment::model()
 			->select(['id', 'status', 'date'])
@@ -6258,43 +7112,173 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		foreach($cDateEnrollment as $eDateEnrollment) {
 
-			CommunityLib::cancelPayment($eDateEnrollment, delete: TRUE);
+			\structure\StructureLib::runIsolated('Purge du paiement abandonné, inscription #'.$eDateEnrollment['id'], function() use($eDateEnrollment, $keptAfter, &$purged): void {
 
-			DateEnrollment::model()->beginTransaction();
+				CommunityLib::cancelPayment($eDateEnrollment, delete: TRUE);
 
-				$eDateEnrollmentLocked = new DateEnrollmentModel()
-					->select(['id', 'status', 'canceledAt', 'requestedAt'])
-					->whereId($eDateEnrollment)
-					->getForUpdate();
+				DateEnrollment::model()->beginTransaction();
 
-				if(
-					$eDateEnrollmentLocked->empty() or
-					$eDateEnrollmentLocked->isPaying() === FALSE or
-					$eDateEnrollmentLocked['requestedAt'] >= $keptAfter or
-					CommunityLib::hasPaidSale($eDateEnrollmentLocked)
-				) {
-					DateEnrollment::model()->commit();
-					continue;
-				}
+					$eDateEnrollmentLocked = new DateEnrollmentModel()
+						->select(['id', 'status', 'canceledAt', 'requestedAt'])
+						->whereId($eDateEnrollment)
+						->getForUpdate();
 
-				if($eDateEnrollmentLocked['canceledAt'] !== NULL) {
-					$eDateEnrollmentLocked['status'] = DateEnrollment::CANCELED;
-					DateEnrollment::model()
-						->select(['status'])
-						->update($eDateEnrollmentLocked);
-				} else {
-					EnrollmentAnswerLib::deleteByDateEnrollment($eDateEnrollmentLocked);
-					ObjectiveAnswerLib::deleteByDateEnrollment($eDateEnrollmentLocked);
-					parent::delete($eDateEnrollmentLocked);
-				}
+					if(
+						$eDateEnrollmentLocked->empty() or
+						$eDateEnrollmentLocked->isPaying() === FALSE or
+						$eDateEnrollmentLocked['requestedAt'] >= $keptAfter or
+						CommunityLib::hasPaidSale($eDateEnrollmentLocked)
+					) {
+						DateEnrollment::model()->commit();
+						return;
+					}
+
+					if($eDateEnrollmentLocked['canceledAt'] !== NULL) {
+						$eDateEnrollmentLocked['status'] = DateEnrollment::CANCELED;
+						DateEnrollment::model()
+							->select(['status'])
+							->update($eDateEnrollmentLocked);
+					} else {
+						EnrollmentAnswerLib::deleteByDateEnrollment($eDateEnrollmentLocked);
+						ObjectiveAnswerLib::deleteByDateEnrollment($eDateEnrollmentLocked);
+						parent::delete($eDateEnrollmentLocked);
+					}
+
+				DateEnrollment::model()->commit();
 
 				$purged++;
 
-			DateEnrollment::model()->commit();
+			});
 
 		}
 
 		return $purged;
+
+	}
+
+	/**
+	 * Le lien des lignes parties payer depuis plus de `PAYING_LINK_DAYS`, et pas encore à purger : l'e-mail
+	 * qui le porte (`sendPaying()`) l'ouvrirait jusqu'à la purge, et la page de paiement vit encore 24 heures
+	 * une fois ouverte. Payée après la purge, elle n'aurait plus d'inscription. La ligne et sa vente restent,
+	 * pour un paiement ouvert juste avant la coupure.
+	 */
+	private static function cutPaying(Date $eDate, string $keptAfter): void {
+
+		$cDateEnrollment = DateEnrollment::model()
+			->select(['id', 'status', 'date'])
+			->whereStatus(DateEnrollment::PAYING)
+			->whereRequestedAt('>=', $keptAfter)
+			->whereRequestedAt('<=', date('Y-m-d H:i:s', \Clock::shift('NOW - '.LearningSetting::PAYING_LINK_DAYS.' DAYS')))
+			->whereDate($eDate, if: $eDate->notEmpty())
+			->getCollection();
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+
+			\structure\StructureLib::runIsolated('Coupure du lien de paiement, inscription #'.$eDateEnrollment['id'], function() use($eDateEnrollment): void {
+				CommunityLib::cancelPayment($eDateEnrollment);
+			});
+
+		}
+
+	}
+
+	/**
+	 * Les inscriptions des dates d'un réseau de `LearningSetting::$structuresAnonymized` finies depuis plus
+	 * de `LearningSetting::ANONYMIZE_YEARS` ans, anonymisées une à une (`anonymize()`), toutes les lignes
+	 * comprises, annulées ou non. Une ligne déjà anonymisée n'est pas relue. Rend le nombre de lignes
+	 * anonymisées.
+	 */
+	public static function anonymizeAll(): int {
+
+		if(LearningSetting::$structuresAnonymized === []) {
+			return 0;
+		}
+
+		// Deux niveaux de citation : celle des formations prend le préfixe `t`, celle des dates garde `s`.
+		$cDateEnrollment = DateEnrollment::model()
+			->select('id')
+			->whereAnonymizedAt(NULL)
+			->whereDate('IN', new DateModel()
+				->select('id')
+				->whereEndAt('<', self::getAnonymizedBefore())
+				->whereCourse('IN', new CourseModel()
+					->select('id')
+					->whereCommunity('IN', LearningSetting::$structuresAnonymized)
+					->getSql('t'))
+				->getSql())
+			->getCollection();
+
+		$anonymized = 0;
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+
+			\structure\StructureLib::runIsolated('Anonymisation de l\'inscription #'.$eDateEnrollment['id'], function() use($eDateEnrollment, &$anonymized): void {
+
+				if(self::anonymize($eDateEnrollment)) {
+					$anonymized++;
+				}
+
+			});
+
+		}
+
+		return $anonymized;
+
+	}
+
+	public static function getAnonymizedBefore(): string {
+		return date('Y-m-d H:i:s', \Clock::shift('NOW - '.LearningSetting::ANONYMIZE_YEARS.' YEAR'));
+	}
+
+	/**
+	 * L'identité saisie, la ferme saisie, le téléphone, la naissance, le sexe et l'adresse quittent la
+	 * ligne, avec le compte, le jeton de la page publique et le diagnostic, et les réponses aux questions
+	 * du réseau s'effacent : une réponse libre peut nommer la personne. La date, la présence, le prix, le
+	 * paiement, la structure choisie et les statuts restent, que lisent les chiffres du réseau, la vente
+	 * et sa facture. Les niveaux de départ et d'arrivée restent aussi, une note sur une échelle fixe
+	 * qui ne dit plus de qui elle vient.
+	 *
+	 * Un diagnostic appartient toujours à un compte (`Diagnostic::user`) : il ne s'en détache pas, il
+	 * s'efface (`DiagnosticLib::deleteExpiredByUser()`). Une ligne déjà anonymisée, relue sous verrou,
+	 * ne change pas et rend FALSE.
+	 */
+	public static function anonymize(DateEnrollment $e): bool {
+
+		DateEnrollment::model()->beginTransaction();
+
+			$eDateEnrollmentLocked = new DateEnrollmentModel()
+				->select(['id', 'user', 'anonymizedAt', 'date' => ['course' => ['community']]])
+				->whereId($e)
+				->getForUpdate();
+
+			if(
+				$eDateEnrollmentLocked->empty() or
+				$eDateEnrollmentLocked['anonymizedAt'] !== NULL
+			) {
+				DateEnrollment::model()->commit();
+				return FALSE;
+			}
+
+			$eUser = $eDateEnrollmentLocked['user'];
+
+			EnrollmentAnswerLib::deleteByDateEnrollment($eDateEnrollmentLocked);
+
+			$propertiesIdentity = array_merge(['firstName', 'lastName', 'email', 'structureName', 'token', 'signingToken', 'signingCode'], self::getPropertiesPersonal());
+
+			$eDateEnrollmentLocked->merge(array_fill_keys($propertiesIdentity, NULL));
+			$eDateEnrollmentLocked['user'] = new \user\User();
+			$eDateEnrollmentLocked['diagnostic'] = new Diagnostic();
+			$eDateEnrollmentLocked['anonymizedAt'] = \Clock::datetime();
+
+			self::update($eDateEnrollmentLocked, array_merge($propertiesIdentity, ['user', 'diagnostic', 'anonymizedAt']));
+
+			if($eUser->notEmpty()) {
+				DiagnosticLib::deleteExpiredByUser($eDateEnrollmentLocked['date']['course']['community'], $eUser, self::getAnonymizedBefore());
+			}
+
+		DateEnrollment::model()->commit();
+
+		return TRUE;
 
 	}
 
@@ -6309,6 +7293,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 *   s'annule. `createPublic()` décide s'il part (`sendReceived()`). Il n'invite à créer un compte
 	 *   que sur une formation qui a des leçons (`fillLessons()`), l'invitation les promettant, et
 	 *   qu'à une adresse qui n'en a pas (`fillAccount()`) ;
+	 * - `paying`, `canceledPaid` : à l'adresse d'une ligne partie payer, ou annulée après un règlement,
+	 *   que quelqu'un retape sur la page publique (`sendPaying()`, `refuseCanceledPaid()`) ;
 	 * - `confirmed`, `seatGiven` : à la personne ;
 	 * - `paid` : à la personne d'une ligne qui tenait déjà sa place ou l'avait annulée elle-même,
 	 *   quand le paiement arrive (`synchronizePaid()`), avec le lien de la visio s'il est parti ;
@@ -6330,7 +7316,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 	 * - `quizOpened` : à la personne confirmée, quand le réseau ouvre le quiz (`sendQuizOpened()`).
 	 *   Les deux ne proposent de créer un compte qu'à une adresse qui n'en a pas (`fillAccount()`) ;
 	 * - `reviewInvited` : à la personne confirmée, le lendemain de la date (`invite()`) ;
-	 * - `surveyMailed` : à la personne confirmée, quand le réseau envoie le questionnaire de
+	 * - `surveyMailed` : à la personne confirmée ou présente, quand le réseau envoie le questionnaire de
 	 *   satisfaction (`sendSurvey()`), avec le lien à jeton de la ligne ;
 	 * - `attestationMailed` : à la personne pointée d'une formation sans leçon, quand le réseau envoie
 	 *   les attestations de présence (`sendAttestations()`), avec le lien de la sienne ;
@@ -6349,7 +7335,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 
 		$e->expects(['user', 'email', 'token', 'date' => ['course' => ['type', 'community']]]);
 
-		$ui = new DateEnrollmentUi();
+		$ui = new DateEnrollmentUi(isMail: TRUE);
 
 		// Le lien personnel d'une réunion Zoom ne part qu'à la personne : l'aperçu que l'équipe lit
 		// porte le lien de la date.
@@ -6374,10 +7360,10 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			$e['eCommunity'] = \structure\CommunityLib::getByStructure($e['date']['course']['community']);
 		}
 
-		// L'accusé et le rappel d'une ligne publique mènent à la grille du niveau de départ tant qu'elle
-		// l'attend, sous un bouton qui le dit ; la page de l'inscription est la même.
+		// L'accusé et le rappel mènent à la grille du niveau de départ tant qu'elle est vide, sous un bouton
+		// qui le dit : par la page de l'inscription pour une ligne publique, par la fiche pour un membre.
 		if(in_array($event, ['created', 'reminded'], TRUE)) {
-			$e['levelMissing'] = ($e->isPublic() and self::isLevelMissing($e));
+			$e['levelMissing'] = self::isLevelMissing($e);
 		}
 
 		// L'e-mail d'attente dit ce qui manque, que seuls les comptes savent sur une date VIVEA.
@@ -6396,7 +7382,7 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			if($e->isPublic() === FALSE) {
 
 				if($e['status'] === DateEnrollment::CONFIRMED) {
-					return $toUser($ui->getConfirmedMail($e, self::getLinkedTemplate($e)));
+					return $toUser($ui->getConfirmedMail($e, self::getLinkedTemplate($e), levelMissing: $e['levelMissing']));
 				}
 
 			}
@@ -6487,6 +7473,8 @@ class DateEnrollmentLib extends DateEnrollmentCrud {
 			'confirmed' => $toUser($ui->getConfirmedMail($e, self::getLinkedTemplate($e))),
 			'seatGiven' => $toUser($ui->getSeatGivenMail($e, self::getLinkedTemplate($e), self::isPaymentHeld($e))),
 			'seatRequested' => $toUser($ui->getSeatRequestedMail($e, self::getStructureCommunity($e), SupervisorLib::getContactByCourse($e['date']['course']), self::isPaymentHeld($e))),
+			'paying' => $toUser($ui->getPayingMail($e, self::getStructureCommunity($e), SupervisorLib::getContactByCourse($e['date']['course']))),
+			'canceledPaid' => $toUser($ui->getCanceledPaidMail($e, self::getStructureCommunity($e), SupervisorLib::getContactByCourse($e['date']['course']))),
 			'paymentMailed' => $toUser($ui->getPaymentMail($e, self::getStructureCommunity($e), SupervisorLib::getContactByCourse($e['date']['course']))),
 			'paid' => $toUser($ui->getPaidMail($e, self::getStructureCommunity($e), SupervisorLib::getContactByCourse($e['date']['course']), self::getLinkedTemplate($e))),
 			'courseDeleted' => $toUser($ui->getDateCanceledMail($e, TRUE, ...$getTemplate(DateEnrollment::CUSTOMIZE_COURSE_DELETED))),

@@ -35,6 +35,12 @@ class CommunityTemplate extends StructureTemplate implements CommunityCommonTemp
 		return (NetworkTemplate::serves($this->data->eStructure) === FALSE);
 	}
 
+	/** Le menu d'un groupe reste clair, comme celui de la communauté : le choix du compte ne vaut que dans une ferme. */
+	#[\Override]
+	protected function getNavColor(): string {
+		return \user\User::LIGHT;
+	}
+
 	protected function getSections(): array {
 		return [];
 	}
@@ -44,6 +50,11 @@ class CommunityTemplate extends StructureTemplate implements CommunityCommonTemp
 	}
 
 	protected function hasEntry(): bool {
+		return FALSE;
+	}
+
+	/** « Chercher une page » ne trouve que les écrans d'une ferme (`SearchSetting::isEnabled()`). */
+	protected function hasSearch(): bool {
 		return FALSE;
 	}
 

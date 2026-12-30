@@ -43,7 +43,7 @@ class BalanceUi {
 
 		$h = $form->group(s("Période"), $period, ['data-wrapper' => 'startAt endAt']);
 
-		$h .= \util\FormUi::info(s("Une ligne par contrat qui livre entre ces deux dates, avec le montant souscrit par ses adhérents pour tout le contrat et la part de ce montant calculée au prorata du nombre de distributions comprises entre elles."));
+		$h .= \util\FormUi::info(s("Une ligne par contrat livré sur la période, avec le montant souscrit pour tout le contrat et celui des distributions de la période."));
 
 		$h .= $form->group(content: $form->submit(\Asset::icon('download').' '.s("Exporter le bilan"), ['data-waiter' => s("Export en cours...")]));
 
@@ -61,8 +61,9 @@ class BalanceUi {
 	 * Ce qui reste ouvert sur le contrat (`BalanceLib::getOpenByContract()`), une rangée par point,
 	 * dans l'ordre où il se règle, et rien quand tout est soldé. Chaque rangée dit ce qui manque, en
 	 * gras, et qui, en annotation. Un montant dû sur ce qui est déjà livré est un retard : il prend
-	 * l'encre d'alerte, sans fond. Les ventes d'un adhérent tiennent en une rangée, et les ventes comme
-	 * les échéances portent leurs jours sous les adhérents, à la même place.
+	 * l'encre d'alerte, sans fond, que l'échéance dont le chèque est reçu ne prend pas. Les ventes d'un
+	 * adhérent tiennent en une rangée, et les ventes comme les échéances portent leurs jours sous les
+	 * adhérents, à la même place.
 	 *
 	 * Le lien de la cagnotte mène à l'écran des cagnottes du côté `$side`.
 	 */
@@ -78,7 +79,7 @@ class BalanceUi {
 		$rows = [];
 
 		foreach($open['cCustomerUnpaid'] as $eCustomer) {
-			$rows[] = self::getLate($eCustomer['unpaid'], $urlWallets).' <span class="color-muted">'.s("réglable après").'</span>'.
+			$rows[] = self::getLate($eCustomer['unpaid'], $urlWallets).' <span class="color-muted">'.s("sur la cagnotte, réglable après l'archivage").'</span>'.
 				'<div class="util-annotation">'.encode($eCustomer->getName()).'</div>';
 		}
 
@@ -89,13 +90,15 @@ class BalanceUi {
 		}
 
 		foreach($open['scheduledUnpaidByProducer'] as $group) {
-			$rows[] = p("{amount} d'échéance échue", "{amount} d'échéances échues", $group['payments'], ['amount' => self::getLate($group['amount'])]).
+			$rows[] = ($group['received']
+				? p("{amount} d'échéance échue, chèque reçu", "{amount} d'échéances échues, chèques reçus", $group['payments'], ['amount' => '<b>'.\util\TextUi::money($group['amount']).'</b>'])
+				: p("{amount} d'échéance échue", "{amount} d'échéances échues", $group['payments'], ['amount' => self::getLate($group['amount'])])).
 				self::getCustomers($group['items'], fn(array $item) => \util\TextUi::money($item['amount'])).
 				self::getDays($group['dateFirst'], $group['dateLast']);
 		}
 
 		foreach($open['notCollectedByProducer'] as $group) {
-			$rows[] = p("<b>{value}</b> livraison non retirée", "<b>{value}</b> livraisons non retirées", $group['baskets']).
+			$rows[] = p("<b>{value}</b> panier non retiré", "<b>{value}</b> paniers non retirés", $group['baskets']).
 				self::getCustomers($group['items'], fn(array $item) => $item['baskets']);
 		}
 
@@ -179,22 +182,26 @@ class BalanceUi {
 	 * cagnotte et « Ce qui reste », chacun précédé de son nom de colonne. La colonne de la cagnotte ne
 	 * paraît que pour qui lit les cagnottes (`Contract::canReadWallets()`).
 	 */
-	public function getProducerBalance(Contract $eContract, array $balance): string {
+	public function getProducerBalance(Contract $eContract, array $balance, string $side = Contract::PRODUCER): string {
 
 		$eContract->expects(['id', 'profile', 'startAt', 'endAt', 'producer' => ['amap' => ['name']]]);
 
+		$values = [
+			'amap' => encode($eContract['producer']['amap']['name']),
+			'start' => \util\DateUi::numeric($eContract['startAt'], \util\DateUi::DATE),
+			'end' => \util\DateUi::numeric($eContract['endAt'], \util\DateUi::DATE)
+		];
+
 		$h = \main\DesignUi::getTitle(
 			NULL,
-			'<div><span class="badge badge-neutral">'.s("Contrat archivé").'</span> '.s("Livré à {amap} du {start} au {end}.", [
-				'amap' => encode($eContract['producer']['amap']['name']),
-				'start' => \util\DateUi::numeric($eContract['startAt'], \util\DateUi::DATE),
-				'end' => \util\DateUi::numeric($eContract['endAt'], \util\DateUi::DATE)
-			]).'</div>',
-			$eContract->canExportBalance() ? '<a href="/amap/contract:exportBalance?id='.$eContract['id'].'" data-ajax-download data-waiter class="btn btn-outline-primary">'.\Asset::icon('download').' '.s("Exporter le bilan").'</a>' : ''
+			'<div><span class="badge badge-neutral">'.s("Contrat archivé").'</span> '.($balance['figures']['upcoming'] > 0
+				? s("Livraisons à {amap} du {start} au {end}.", $values)
+				: s("Livré à {amap} du {start} au {end}.", $values)).'</div>',
+			$eContract->canExportBalance() ? '<a href="/amap/contract:exportBalance?id='.$eContract['id'].'&origin='.$side.'" data-ajax-download data-waiter class="btn btn-outline-primary">'.\Asset::icon('download').' '.s("Exporter le bilan").'</a>' : ''
 		);
 
 		$h .= $this->getProducerFigures($eContract, $balance['figures']);
-		$h .= $this->getProducerSubscriptions($balance['cSubscription'], $balance['wallets']);
+		$h .= $this->getProducerSubscriptions($balance['cSubscription'], $balance['wallets'], $side);
 		$h .= $this->getProducerChanges($balance['cDistributionHolderPostponed'], $balance['cDistributionHolderWithdrawn']);
 
 		return $h;
@@ -216,6 +223,10 @@ class BalanceUi {
 			$items = [[$figures['delivered'], p("livraison", "livraisons", $figures['delivered'])]];
 		}
 
+		if($figures['upcoming'] > 0) {
+			$items[] = [$figures['upcoming'], p("livraison encore à faire", "livraisons encore à faire", $figures['upcoming'])];
+		}
+
 		$items[] = [\util\TextUi::money($figures['deliveredAmount']), s("livrés, sur {value} signés", \util\TextUi::money($figures['signed']))];
 
 		if($figures['unpaid'] > 0.0) {
@@ -235,7 +246,7 @@ class BalanceUi {
 
 	}
 
-	protected function getProducerSubscriptions(\Collection $cSubscription, bool $wallets): string {
+	protected function getProducerSubscriptions(\Collection $cSubscription, bool $wallets, string $side): string {
 
 		if($cSubscription->empty()) {
 			return '';
@@ -258,12 +269,12 @@ class BalanceUi {
 
 				$h .= '<div class="util-table-row">';
 					$h .= '<div>';
-						$h .= '<span class="util-list-subject">'.encode($eSubscription['customer']->getName()).'</span>';
+						$h .= '<span class="util-list-subject">'.encode($eSubscription->getCustomerNamed($side)->getName()).'</span>';
 						$h .= '<div class="util-annotation">'.($eSubscription['product']->empty() ? $delivered : encode($eSubscription['product']['name']).', '.$delivered).'</div>';
 					$h .= '</div>';
 					$h .= '<div class="text-end" data-label="'.s("Livré").'">'.\util\TextUi::money($eSubscription['deliveredAmount']).'</div>';
 					if($wallets) {
-						$h .= '<div class="text-end" data-label="'.s("Cagnotte").'">'.($eSubscription['eCustomerWallet']->empty() ? '' : \util\TextUi::money($eSubscription['eCustomerWallet']['balance'])).'</div>';
+						$h .= '<div class="text-end" data-label="'.s("Cagnotte").'">'.($eSubscription['eCustomerWallet']->empty() ? '' : \util\TextUi::money($eSubscription['eCustomerWallet']['balanceFree']).WalletUi::getReserved($eSubscription['eCustomerWallet'])).'</div>';
 						$h .= '<div data-label="'.s("Ce qui reste").'">'.self::getRemaining($eSubscription).'</div>';
 					}
 				$h .= '</div>';
@@ -277,9 +288,10 @@ class BalanceUi {
 	}
 
 	/**
-	 * « Ce qui reste » d'une ligne : ce que la cagnotte n'a pas réglé des distributions déjà livrées, ou
-	 * ce que l'adhérent doit encore au producteur hors de la cagnotte. Lu avec les cagnottes seulement :
-	 * sans elles, la colonne n'est ni dans le tableau ni dans l'export.
+	 * « Ce qui reste » d'une ligne : les livraisons encore à faire, puis ce que la cagnotte n'a pas
+	 * réglé des distributions déjà livrées, ou ce que l'adhérent doit encore au producteur hors de la
+	 * cagnotte. Lu avec les cagnottes seulement : sans elles, la colonne n'est ni dans le tableau ni
+	 * dans l'export.
 	 */
 	public static function getRemaining(Subscription $eSubscription): string {
 
@@ -308,6 +320,10 @@ class BalanceUi {
 	private static function getRemainingParts(Subscription $eSubscription): array {
 
 		$parts = [];
+
+		if($eSubscription['upcoming'] > 0) {
+			$parts[] = p("{value} livraison encore à faire", "{value} livraisons encore à faire", $eSubscription['upcoming']);
+		}
 
 		if($eSubscription['unpaid'] > 0.0) {
 			$parts[] = s("Il manque {value} pour régler les distributions déjà livrées", \util\TextUi::money($eSubscription['unpaid']));

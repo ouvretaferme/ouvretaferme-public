@@ -39,6 +39,56 @@ class VatRateTest extends \Test {
 
 	}
 
+	/** Le taux se lit avec la virgule du reste de l'écran, et un taux entier sans décimale. */
+	public function testRateIsWrittenWithAComma(): void {
+
+		$eStructure = \structure\Structure::model()
+			->select(['id', 'legalCountry', 'legalPostcode'])
+			->whereId(self::STRUCTURE)
+			->get();
+
+		$vatRates = ProductSetting::getVatRates($eStructure);
+		$reduced = array_search(5.5, $vatRates);
+		$standard = array_search(20.0, $vatRates);
+
+		if($this->assertDecorPresent($reduced !== FALSE and $standard !== FALSE, 'une grille qui porte 5,5 % et 20 %') === FALSE) {
+			return;
+		}
+
+		$this->assertEquals('5,5', strtok(ProductUi::getVatRate($eStructure, $reduced), "\u{00A0} "), 'un taux à décimale');
+		$this->assertEquals('20', strtok(ProductUi::getVatRate($eStructure, $standard), "\u{00A0} "), 'un taux entier');
+
+	}
+
+	/** Les taux proposés à la saisie disent celui de la grille, avec une virgule, dans chaque zone. */
+	public function testChoicesAreWrittenWithAComma(): void {
+
+		foreach([
+			'France' => [\user\UserSetting::FR, '63000', ['0 %', '2,1 %', '5,5 %', '10 %', '20 %']],
+			'Réunion' => [\user\UserSetting::RE, NULL, ['0 %', '1,75 %', '2,1 %', '8,5 %']],
+			'Belgique' => [\user\UserSetting::BE, NULL, ['0 %', '6 %', '12 %', '21 %']],
+		] as $case => [$country, $postcode, $expected]) {
+
+			$eStructure = new \structure\Structure([
+				'id' => 1,
+				'legalCountry' => new \user\Country(['id' => $country]),
+				'legalPostcode' => $postcode,
+			]);
+
+			$this->assertEquals($expected, array_values(ProductUi::getVat($eStructure, short: TRUE)), $case.', en court');
+
+			foreach(ProductUi::getVat($eStructure) as $vat => $label) {
+
+				$vatRate = \util\TextUi::number(ProductSetting::getVatRate($eStructure, $vat), NULL);
+
+				$this->assertEquals(str_replace("\u{00A0}", ' ', $vatRate).' %', trim(strtok($label, '-')), $case.', taux '.$vat.' : le libellé dit le taux de la grille');
+
+			}
+
+		}
+
+	}
+
 	public function testCountryWithoutGrid(): void {
 
 		// La Suisse, hors de ProductSetting::getVatAllowed()
@@ -55,7 +105,8 @@ class VatRateTest extends \Test {
 
 	/**
 	 * La grille se lit sur l'adresse déclarée : le pays d'un DOM, ou la France et le code postal
-	 * (CGI, art. 294 et 296). Le régime de Saint-Pierre-et-Miquelon, par son pays comme par son code
+	 * (CGI, art. 294 et 296 ; repris au 1er janvier 2027 par CIBS, art. L211-7 ; CIBS, art. L213-151 ;
+	 * CIBS, art. L213-152). Le régime de Saint-Pierre-et-Miquelon, par son pays comme par son code
 	 * postal, de Saint-Barthélemy et de Saint-Martin n'est pas lu : leur grille ne porte que le 0 % et
 	 * le taux inconnu.
 	 */

@@ -240,6 +240,9 @@ class SubscriptionGridTest extends SubscriptionFixtureTest {
 		[$eStructureAmap, $eContract, , $ePoint, $cDistribution] = $this->scene(3);
 		[$eProductSecond, $eCustomer] = $this->orderByDate($eStructureAmap, $eContract);
 
+		// `scene()` rend la main sous le compte du producteur : le premier envoi est celui du bureau.
+		$this->connect(self::USER);
+
 		$eStructureProducer = \structure\StructureLib::getById($eProductSecond['structure']['id']);
 
 		$this->inStructure($eProductSecond['structure'], fn() => \product\Product::model()->update($eProductSecond, ['vat' => \product\ProductSetting::VAT_UNKNOWN]));
@@ -257,6 +260,16 @@ class SubscriptionGridTest extends SubscriptionFixtureTest {
 			$this->assertTrue($this->hasFail($fails, 'SubscriptionDistributionProduct::number.vat', 'number['.$index.']'), 'une case d\'un produit sans taux n\'est pas refusée sous son champ');
 			$this->assertFalse($eSubscription->exists(), 'une case sans taux écrit une souscription');
 			$this->assertFalse($eSubscription['cContractProductOffered']->offsetExists($eProductSecond['id']), 'la grille propose le produit sans taux');
+			$this->assertEquals('Vous ne pouvez pas commander ce produit pour le moment, prévenez le producteur.', $this->messageOf($fails, 'SubscriptionDistributionProduct::number.vat'), 'le bureau ne lit pas qui prévenir');
+
+			// Le producteur est le seul à régler le taux sur la fiche du produit. Changer de compte relit
+			// ses réglages, l'assujettissement se repose.
+			$this->connect($this->userProducer);
+			$this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat'] = TRUE);
+
+			[, $fails] = $this->subscribeGrid($eStructureAmap, $eContract, $this->postGrid($eContract, $eCustomer, $ePoint, [$index => '1']));
+
+			$this->assertEquals('Indiquez le taux de TVA de ce produit pour pouvoir le commander.', $this->messageOf($fails, 'SubscriptionDistributionProduct::number.vat'), 'le producteur ne lit pas le taux à indiquer');
 
 		} finally {
 			$this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat'] = $hasVat);
@@ -395,6 +408,11 @@ class SubscriptionGridTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(0, SubscriptionDistributionProduct::model()->whereSubscriptionDistribution('IN', SubscriptionDistributionLib::getBySubscription($eSubscription))->count(), 'une saison de paniers écrit des cases de grille');
 
+	}
+
+	/** Le message du refus `$name`, ou NULL quand il n'a pas été levé. */
+	private function messageOf(array $fails, string $name): ?string {
+		return array_column($fails, 1, 0)[$name] ?? NULL;
 	}
 
 	private function hasFail(array $fails, string $name, string $wrapper): bool {

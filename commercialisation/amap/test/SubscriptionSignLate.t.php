@@ -100,6 +100,38 @@ class SubscriptionSignLateTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** « 48,00 €, soit 4 distributions », puis « 5 distributions retenues » : la livraison que le producteur annule sort du montant et restait dans la phrase. */
+	public function testThePanelDoesNotCountACanceledDelivery(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eSubscription = $this->draft($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Karine'), $eProduct, $ePoint, $cDistribution);
+
+		DistributionHolder::model()
+			->whereDistribution($this->nth($cDistribution, 3))
+			->whereProducer($eContract['producer'])
+			->update(['status' => DistributionHolder::CANCELED]);
+
+		$this->connect($this->userProducer);
+
+		$data = $this->signData($eSubscription);
+
+		$this->assertEquals([7, 7, 24.5], [$data->counts[SubscriptionDistribution::KEPT], $data->e['billedDistributions'], $data->e['amountShown']], 'aucune date passée : le panneau compte retenue la distribution annulée qu\'il ne facture pas');
+
+		$this->setClock(new \DateTimeImmutable($this->getDeliveryDate($this->nth($cDistribution, 1)))->modify('+1 day')->format('Y-m-d').' 10:00:00');
+
+		$data = $this->signData($eSubscription);
+
+		$this->assertEquals([5, 5, 17.5], [$data->counts[SubscriptionDistribution::KEPT], $data->e['billedDistributions'], $data->e['amountShown']], 'après deux distributions passées, le panneau compte retenue la distribution annulée qu\'il ne facture pas');
+
+	}
+
 	/** Témoin de la borne : le jour même, les ventes de la distribution naissent encore. */
 	public function testTheDistributionOfTheDayStaysEngaged(): void {
 

@@ -40,7 +40,7 @@ class CsvUi {
 			[
 				s("Libellé du compte"),
 				'CompteLib',
-				s("Le nom au sens du Plan Comptable du compte"),
+				s("Nom du compte dans le plan comptable"),
 				s("Vente de produits végétaux")
 			],
 		];

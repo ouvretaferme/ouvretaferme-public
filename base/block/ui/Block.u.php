@@ -172,7 +172,7 @@ class BlockUi {
 		\Asset::css('block', 'read.css');
 		\Asset::css('block', 'block.css');
 		\Asset::js('block', 'block.js');
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 
 		$h = '<div class="block-editor" data-owner="'.encode($owner).'" data-reference="'.$reference.'" onrender="BlockEditor.init(this)">';
 
@@ -1370,7 +1370,7 @@ class BlockUi {
 					BlockTypeLib::CHECK => s("Coches"),
 					BlockTypeLib::REGULAR => s("Ordinaire"),
 					BlockTypeLib::BEST => s("Meilleure réponse"),
-					BlockTypeLib::PLAIN => s("Aucune"),
+					BlockTypeLib::PLAIN => s("Volet simple"),
 					BlockTypeLib::MORE => s("Pour aller plus loin"),
 					BlockTypeLib::SETTING => s("Paramétrage"),
 					BlockTypeLib::FAQ => s("Question fréquente"),

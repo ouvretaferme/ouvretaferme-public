@@ -128,8 +128,8 @@ class VarietyRatingUi {
 		$h = '<div id="variety-plant-'.$ePlant['id'].'" class="variety-plant">';
 
 			$h .= '<div class="util-table-title variety-line-plant">';
-				$h .= PlantUi::getVignette($ePlant, '2rem');
-				$h .= '<span class="variety-line-plant-name">'.encode($ePlant['name']).'</span>';
+				$h .= PlantUi::getVignette($ePlant, '1.5rem');
+				$h .= '<span>'.encode($ePlant['name']).'</span>';
 			$h .= '</div>';
 
 			$position = 0;
@@ -304,7 +304,7 @@ class VarietyRatingUi {
 
 		$body = ['structure' => \structure\Structure::getConnected()['id'], 'id' => $eVariety['id'], 'ratingStatus' => Variety::SKIPPED];
 
-		$h = '<a data-ajax="/plant/varietyRating:doSkip" '.attrAjaxBody($body).' class="btn btn-outline-primary" data-confirm="'.s("Cette variété ne vous sera plus proposée dans cette liste. Continuer ?").'">';
+		$h = '<a data-ajax="/plant/varietyRating:doSkip" '.attrAjaxBody($body).' class="btn btn-outline-primary" data-confirm="'.s("Ignorer cette variété ? Elle ne vous sera plus proposée dans cette liste.").'">';
 			$h .= s("Ignorer cette variété");
 		$h .= '</a>';
 
@@ -582,8 +582,8 @@ class VarietyRatingUi {
 					$h .= '<div class="variety-plant">';
 
 						$h .= '<div class="util-table-title variety-line-plant">';
-							$h .= PlantUi::getVignette($ePlant, '2rem');
-							$h .= '<span class="variety-line-plant-name">'.encode($ePlant['name']).'</span>';
+							$h .= PlantUi::getVignette($ePlant, '1.5rem');
+							$h .= '<span>'.encode($ePlant['name']).'</span>';
 						$h .= '</div>';
 
 						$position = 0;
@@ -676,7 +676,7 @@ class VarietyRatingUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Aucune variété à noter"),
-			s("Les variétés se notent à partir de ce que vous cultivez : affectez des variétés à vos séries, et elles apparaîtront ici."),
+			s("Affectez des variétés à vos séries pour pouvoir les noter."),
 			'<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure).'" class="btn btn-primary">'.s("Voir mes séries").'</a>'
 		);
 

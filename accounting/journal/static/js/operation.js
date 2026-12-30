@@ -5,16 +5,16 @@ document.delegateEventListener('focus', '.operation-create [name^="amount"], .op
 });
 
 document.delegateEventListener('autocompleteBeforeQuery', '[data-third-party="bank-cashflow-allocate"]', function(e) {
-	if(e.detail.input.firstParent('form').qs('[name="id"]') === null) {
+	if(Operation.getPlace(e.detail.input, 'form').qs('[name="id"]') === null) {
 		return;
 	}
-	const cashflowId = e.detail.input.firstParent('form').qs('[name="id"]').value;
+	const cashflowId = Operation.getPlace(e.detail.input, 'form').qs('[name="id"]').value;
 	e.detail.body.append('cashflowId', cashflowId);
 });
 
 // Une saisie depuis un justificatif propose de créer le tiers qu'il nomme
 document.delegateEventListener('autocompleteBeforeQuery', '[data-third-party="journal-operation-create"]', function(e) {
-	const proof = e.detail.input.firstParent('form').qs('[name="proof"]');
+	const proof = Operation.getPlace(e.detail.input, 'form').qs('[name="proof"]');
 	if(proof === null) {
 		return;
 	}
@@ -26,17 +26,17 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-third-party="jo
 document.delegateEventListener('autocompleteBeforeQuery', '[data-description="journal-operation-create"], [data-description="journal-operation-update"], [data-description="bank-cashflow-allocate"]', function(e) {
 
 	if(
-		e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]') === null &&
-		(Operation.isCashReceipts() === false || e.detail.input.firstParent('div.operation-create').qs('[name^="accountLabel["]') === null)
+		Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]') === null &&
+		(Operation.isCashReceipts() === false || Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="accountLabel["]') === null)
 	) {
 		return;
 	}
 
-	const thirdParty = e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
+	const thirdParty = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
 	e.detail.body.append('thirdParty', thirdParty);
 
 	if(Operation.isCashReceipts() === false) {
-		const accountLabel = e.detail.input.firstParent('div.operation-create').qs('[name^="accountLabel["]').value;
+		const accountLabel = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="accountLabel["]').value;
 		e.detail.body.append('accountLabel', accountLabel);
 
 	}
@@ -45,8 +45,8 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-description="jo
 
 document.delegateEventListener('autocompleteBeforeQuery', '[data-account-number="journal-operation-create"], [data-account-number="journal-operation-update"], [data-account-number="bank-cashflow-allocate"]', function(e) {
 
-	if(e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]') !== null) {
-		const thirdParty = e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
+	if(Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]') !== null) {
+		const thirdParty = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
 		e.detail.body.append('thirdParty', thirdParty);
 	}
 
@@ -58,7 +58,7 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-account-number=
 		}
 	}
 
-	const date = e.detail.input.firstParent('div.operation-create').qs('[name^="date["]');
+	const date = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="date["]');
 	if(date !== null && date.value) {
 		e.detail.body.append('breakdownDate', date.value);
 	}
@@ -68,7 +68,7 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-account-number=
 	// Au livre des recettes, la saisie ouverte d'un onglet cherche dans ses comptes, et l'opération bancaire ouvre aux siens
 	if(Operation.isCashReceipts()) {
 
-		const form = e.detail.input.firstParent('form');
+		const form = Operation.getPlace(e.detail.input, 'form');
 
 		(form.dataset.classPrefixes || '')
 			.split(',')
@@ -88,13 +88,13 @@ document.delegateEventListener('change', '[data-payment-method="journal-operatio
 
 document.delegateEventListener('autocompleteBeforeQuery', '[data-account-label="journal-operation-create"], [data-account-label="journal-operation-update"], [data-account-label="bank-cashflow-allocate"]', function(e) {
 
-	if(e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]') !== null) {
-		const thirdParty = e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
+	if(Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]') !== null) {
+		const thirdParty = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
 		e.detail.body.append('thirdParty', thirdParty);
 	}
 
-	if(e.detail.input.firstParent('div.operation-create').qs('[name^="accountNumber["]') !== null) {
-		const accountNumber = e.detail.input.firstParent('div.operation-create').qs('[name^="accountNumber["]').getAttribute('value');
+	if(Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="accountNumber["]') !== null) {
+		const accountNumber = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="accountNumber["]').getAttribute('value');
 		e.detail.body.append('accountNumber', accountNumber);
 	}
 
@@ -102,19 +102,19 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-account-label="
 
 document.delegateEventListener('autocompleteBeforeQuery', '[data-asset="journal-operation-create"], [data-asset="journal-operation-update"], [data-asset="bank-cashflow-allocate"]', function(e) {
 
-	if(e.detail.input.firstParent('div.operation-create').qs('[name^="accountLabel["]') !== null) {
-		const accountLabel = e.detail.input.firstParent('div.operation-create').qs('[name^="accountLabel["]').getAttribute('value');
+	if(Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="accountLabel["]') !== null) {
+		const accountLabel = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="accountLabel["]').getAttribute('value');
 		e.detail.body.append('accountLabel', accountLabel);
 	}
 
-	if(e.detail.input.firstParent('div.operation-create').qs('[name^="account["]') !== null) {
-		const account = e.detail.input.firstParent('div.operation-create').qs('[name^="account["]').getAttribute('value');
+	if(Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="account["]') !== null) {
+		const account = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="account["]').getAttribute('value');
 		e.detail.body.append('account', account);
 	}
 
 	// Les cessions réglées se cherchent parmi celles du tiers de la ligne
-	if(e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]') !== null) {
-		const thirdParty = e.detail.input.firstParent('div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
+	if(Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]') !== null) {
+		const thirdParty = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="thirdParty["]').getAttribute('value');
 		e.detail.body.append('thirdParty', thirdParty);
 	}
 
@@ -123,11 +123,20 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-asset="journal-
 // Les biens proposés en frais sont ceux qui ne sont pas sortis avant la date de la ligne
 document.delegateEventListener('autocompleteBeforeQuery', '[data-expense="journal-operation-create"], [data-expense="journal-operation-update"], [data-expense="bank-cashflow-allocate"]', function(e) {
 
-	const date = e.detail.input.firstParent('div.operation-create').qs('[name^="date["]');
+	const date = Operation.getPlace(e.detail.input, 'div.operation-create').qs('[name^="date["]');
 
 	if(date !== null) {
 		e.detail.body.append('date', date.value);
 	}
+
+});
+
+// Une fiche choisie ou retirée à la main remplace le choix que la ligne gardait (`Operation.refreshAssetField()`)
+['autocompleteSelect', 'autocompleteUpdate'].forEach(name => {
+
+	document.delegateEventListener(name, '[data-asset="journal-operation-create"], [data-asset="journal-operation-update"], [data-asset="bank-cashflow-allocate"]', function() {
+		delete Operation.getPlace(this, '[data-wrapper^="asset["]').dataset.assetChosen;
+	});
 
 });
 
@@ -218,7 +227,7 @@ document.delegateEventListener('autocompleteSource', '[data-account-label="journ
 	if(e.detail.results.length === 1 && e.target.value.length === 0) {
 		const index = e.detail.input.getAttribute('data-index');
 		const inputElement = qs('input[data-wrapper="accountLabel['+ index +']"]');
-		AutocompleteField.apply(inputElement, e.detail.results[0]);
+		AutocompleteField.apply(inputElement, {...e.detail.results[0], isFilled: true});
 	}
 
 });
@@ -237,7 +246,16 @@ document.delegateEventListener('autocompleteSelect', '[data-account-number="jour
 			qsa('select[name="vatRule[' + index + ']"] option', node => node.removeAttribute('selected'));
 			qs('select[name="vatRule[' + index + ']"] option[value="' + (e.detail.vatRule ?? '') + '"]').setAttribute('selected', 'selected');
 
-		} else if(Operation.hasVat() && vatKept === undefined) {
+		} else if(Operation.hasVat() && vatKept === 'recorded' && Operation.isInvoicedAccount(index, e.detail)) {
+
+			Operation.restoreRecordedVat(index);
+			Operation.keepRecordedVat(index, e.detail);
+
+		} else if(Operation.hasVat() && (vatKept === undefined || vatKept === 'recorded')) {
+
+			if(vatKept === 'recorded') {
+				Operation.setAsideRecordedVat(index);
+			}
 
 			if(!e.detail.vatClass) {
 
@@ -250,10 +268,13 @@ document.delegateEventListener('autocompleteSelect', '[data-account-number="jour
 			// On réinitialise le choix du code TVA
 			qsa('select[name="vatRule[' + index + ']"] option', node => node.removeAttribute('selected'));
 			qs('select[name="vatRule[' + index + ']"] option[value="' + (e.detail.vatRule ?? '') + '"]').setAttribute('selected', 'selected');
+			// L'attribut ne change plus une liste dont une option a déjà été choisie
+			qs('select[name="vatRule[' + index + ']"]').value = e.detail.vatRule ?? '';
 
 			Operation.updateVAT(index, e.detail);
 			
 			OperationAmount.calculateFromVatRateAuto(index);
+			Operation.refreshVatAdded(index);
 
 		}
 
@@ -262,7 +283,22 @@ document.delegateEventListener('autocompleteSelect', '[data-account-number="jour
 		}
 
 		if(Operation.isCashReceipts() === false) {
-			qs('[data-account-label="' + this.dataset.accountNumber + '"][data-index="' + index + '"]').focus();
+
+			const label = qs('[data-account-label="' + this.dataset.accountNumber + '"][data-index="' + index + '"]');
+
+			if(label.value === '') {
+
+				// Sur un écran tactile, le curseur ouvrirait le clavier virtuel sur un champ qui se remplit seul
+				if(AutocompleteField.isFullscreen() === false) {
+					AutocompleteField.focus(label);
+				}
+
+				AccountLabel.fill(label);
+
+			} else {
+				label.focus();
+			}
+
 		}
 
 	} else {
@@ -375,6 +411,22 @@ document.delegateEventListener('change', '#operation-create-list div.operation-c
 
 });
 
+// Un champ que l'utilisateur a touché ne suit plus l'écriture #1, même remis à sa valeur d'origine. Sur un écran
+// tactile, il se tape dans la feuille plein écran, hors de la liste.
+document.delegateEventListener('input', '#operation-create-list [name], #operation-create-list [data-autocomplete-field], .autocomplete-wrapper [data-autocomplete-field]', function(e) {
+
+	if(e.isTrusted && Operation.getPlace(this, '#operation-create-list') !== null) {
+		Operation.lockDescend(this);
+	}
+
+});
+
+document.delegateEventListener('autocompleteSelect', '#operation-create-list [data-description], #operation-create-list [data-third-party]', function() {
+
+	Operation.lockDescend(this);
+
+});
+
 document.delegateEventListener('autocompleteSelect', '[data-description="journal-operation-create"][data-index="0"], [data-description="bank-cashflow-allocate"][data-index="0"]', function(e) {
 
 	Operation.descendFromFirst('description', e.detail.itemText);
@@ -434,10 +486,12 @@ document.delegateEventListener('autocompleteSelect', '#operation-create-list [da
 
 });
 
-// Un tiers effacé se lit ici, comme le tiers commun plus haut
-document.delegateEventListener('autocompleteBeforeQuery', '#operation-create-list [data-autocomplete-field^="thirdParty["]', function() {
+// Un tiers effacé se lit ici, comme le tiers commun plus haut, et aussi dans la feuille plein écran d'un écran tactile
+document.delegateEventListener('autocompleteBeforeQuery', '#operation-create-list [data-autocomplete-field^="thirdParty["], .autocomplete-wrapper [data-autocomplete-field^="thirdParty["]', function() {
 
-	Operation.refreshCommonConfirm();
+	if(Operation.getPlace(this, '#operation-create-list') !== null) {
+		Operation.refreshCommonConfirm();
+	}
 
 });
 
@@ -451,6 +505,7 @@ document.delegateEventListener('change', '[data-field="amount"]', function() {
 
 	const index = this.dataset.index;
 
+	OperationAmount.keepTypedAmount(index);
 	OperationAmount.calculateFromAmount(index);
 	OperationAmount.checkAmounts(index);
 	Operation.refreshVatFlip(this.firstParent('div.operation-create'));
@@ -462,6 +517,7 @@ document.delegateEventListener('change', '[data-field="amountIncludingVAT"]', fu
 
 	const index = this.dataset.index;
 
+	OperationAmount.forgetTypedAmount(index);
 	OperationAmount.calculateFromAmountIncludingVAT(index);
 	OperationAmount.checkAmounts(index);
 	Operation.refreshSale(this.firstParent('div.operation-create'));
@@ -472,6 +528,9 @@ document.delegateEventListener('change', '[data-field="vatRate"]', function() {
 
 	const index = this.dataset.index;
 
+	Operation.removeKeptVat(index);
+	// Un taux saisi ne vient plus du compte
+	qs('[data-vat-rate-added][data-index="' + index + '"]')?.classList.add('hide');
 	OperationAmount.calculateFromVatRate(index);
 	OperationAmount.checkAmounts(index);
 	Operation.refreshSale(this.firstParent('div.operation-create'));
@@ -492,32 +551,16 @@ document.delegateEventListener('change', '[data-field="vatRule"]', function() {
 	const index = this.dataset.index;
 
 	Operation.refreshVatRuleWarning(index);
+	OperationAmount.updateRateFromRule(index);
 
-	if(this.value === 'vat-auto-liquidation') {
-
-		if(Operation.isCashflow() === false) {
-
-			const targetAmount = qs('[name="amount[' + index + ']"');
-			const amount = CalculationField.getValue(targetAmount) || 0;
-
-			OperationAmount.updateAmount(index, 'amountIncludingVAT', amount);
-
-		} else {
-
-			const targetAmountIncludingVAT = qs('[name="amountIncludingVAT[' + index + ']"');
-			const amountIncludingVAT = CalculationField.getValue(targetAmountIncludingVAT) || 0;
-
-			OperationAmount.updateAmount(index, 'amount', amountIncludingVAT);
-
-		}
-
-	} else if(Operation.isCashflow() === false) {
+	if(OperationAmount.isFromAmount(index)) {
 		OperationAmount.calculateFromAmount(index);
 	} else {
 		OperationAmount.calculateFromAmountIncludingVAT(index);
 	}
 
 	OperationAmount.checkAmounts(index);
+	Operation.refreshSale(this.firstParent('div.operation-create'));
 
 });
 
@@ -762,7 +805,7 @@ class Operation {
 	}
 
 	static open(id) {
-		qs('a[data-view-operation="' + id + '"]').click();
+		qs('a[data-view-operation~="' + id + '"]').click();
 	}
 
 	/**
@@ -777,13 +820,72 @@ class Operation {
 			Operation.markGroup(row.dataset.hash, 'util-tr-group-selected', checkbox.checked);
 		}
 
-		Batch.changeSelection('#batch-operation', null);
+		Operation.refreshBatchSelection();
+
+	}
+
+	/**
+	 * La case de l'en-tête coche les écritures affichées qui ont une case.
+	 */
+	static selectAllBatch(all) {
+
+		CheckboxField.all(document.qs('.journal-entries'), all.checked, '[name="batch[]"]', field => {
+			field.firstParent('.util-table-row').classList.toggle('util-tr-group-selected', field.checked);
+		});
+
+		// Les lignes d'une écriture suivent sa tête : une seule passe, quand markGroup() relirait la liste pour chacune
+		let selected = false;
+
+		qsa('.journal-entries > [data-hash]', row => {
+
+			if(row.classList.contains('journal-entries-head')) {
+				selected = row.classList.contains('util-tr-group-selected');
+			} else {
+				row.classList.toggle('util-tr-group-selected', selected);
+			}
+
+		});
+
+		Operation.refreshBatchSelection();
+
+	}
+
+	static refreshBatchSelection() {
+
+		Batch.changeSelection('#batch-operation', null, selection => Operation.updateBatchMerge(selection));
+
+		const isAll = (qs('.journal-entries [name="batch[]"]:not(:checked):not(:disabled)') === null);
+
+		qsa('.journal-entries-columns .batch-all', field => field.checked = isAll);
+
+	}
+
+	/**
+	 * « Regrouper » ne paraît que si les groupes cochés, chacun déséquilibré, s'équilibrent ensemble. Le reste se juge au
+	 * serveur, qui dit pourquoi il refuse.
+	 */
+	static updateBatchMerge(selection) {
+
+		const action = qs('#batch-operation-merge');
+
+		if(action === null) {
+			return;
+		}
+
+		const gaps = Array.from(selection).map(field => Math.round(parseFloat(field.dataset.batchAmount) * 100));
+
+		action.classList.toggle('hide', (
+			gaps.length < 2 ||
+			gaps.length > parseInt(action.dataset.groupsMax) ||
+			gaps.includes(0) ||
+			gaps.reduce((total, gap) => total + gap, 0) !== 0
+		));
 
 	}
 
 	static hideBatchSelection() {
 
-		qsa('.journal-list > .util-tr-group-selected', node => node.classList.remove('util-tr-group-selected'));
+		qsa(':is(.journal-list, .journal-entries) > .util-tr-group-selected', node => node.classList.remove('util-tr-group-selected'));
 
 		Batch.hideSelection('#batch-operation');
 
@@ -791,7 +893,7 @@ class Operation {
 
 	static markGroup(hash, className, on) {
 
-		qsa('.journal-list > [data-hash="' + CSS.escape(hash) + '"]', node => node.classList.toggle(className, on));
+		qsa(':is(.journal-list, .journal-entries) > [data-hash="' + CSS.escape(hash) + '"]', node => node.classList.toggle(className, on));
 
 	}
 
@@ -842,6 +944,16 @@ class Operation {
 		return parseBool(qs('form[data-has-vat]').dataset.hasVat);
 	}
 
+	// Sur un écran tactile, le champ ouvert quitte sa colonne pour la feuille plein écran, et l'élément
+	// `<id>-placeholder` y garde sa place (`AutocompleteField.move()`)
+	static getPlace(input, selector) {
+
+		const placeholder = (input.id === '') ? null : document.getElementById(input.id +'-placeholder');
+
+		return (placeholder ?? input).firstParent(selector);
+
+	}
+
 	static isCashReceipts() {
 		return parseBool(qs('form[data-is-cash-receipts]').dataset.isCashReceipts);
 	}
@@ -852,30 +964,56 @@ class Operation {
 		return parseBool(qs('form[data-cashflow]').dataset.cashflow);
 	}
 
-	static preFillNewOperation() {
+	/* Ajoute la colonne rendue par le serveur, avec ses onglets, et dit si elle l'a été. Un second clic parti avant la
+	   réponse du premier demande le même rang : la colonne est déjà là, peut-être remplie, et sa réponse s'ignore en
+	   entier. Celle dont la colonne précédente a été retirée entre-temps n'a plus de place. */
+	static addColumn(index, column, tabs) {
+
+		const container = qs('.operation-create-several-container');
+		const previous = container.qs('.operation-create[data-index="' + (index - 1) + '"]');
+
+		if(previous === null || container.qs('.operation-create[data-index="' + index + '"]') !== null) {
+			return false;
+		}
+
+		container.setAttribute('data-columns', index + 1);
+		container.setAttribute('style', '--columns-number:' + (index + 1));
+		previous.renderAdjacentHTML('afterend', column);
+
+		qs('.operation-create-tabs .tabs-item').renderInner(tabs);
+		Operation.refreshTabs();
+
+		qs('#add-operation').setAttribute('post-index', index + 1);
+
+		return true;
+
+	}
+
+	// Seule la colonne neuve se remplit : les autres portent déjà leur saisie
+	static preFillNewOperation(index) {
 
 		Operation.getDescendFields().forEach((field) => {
 
 			const source = qs('[name="' + field + '[0]"]');
 
-			if(source === null) {
+			if(source === null || source.validity.badInput) {
 				return;
 			}
 
 			if(field === 'thirdParty') {
 
-				const index = Operation.getThirdPartySourceIndex();
-				const label = qs('[data-autocomplete-field="thirdParty[' + index + ']"]');
+				const sourceIndex = Operation.getThirdPartySourceIndex();
+				const label = qs('[data-autocomplete-field="thirdParty[' + sourceIndex + ']"]');
 
 				if(label !== null) {
-					Operation.descendThirdPartyFrom(index, qs('[name="thirdParty[' + index + ']"]').value, label.value);
+					Operation.descendThirdPartyFrom(sourceIndex, qs('[name="thirdParty[' + sourceIndex + ']"]').value, label.value, index);
 				}
 
 				return;
 
 			}
 
-			Operation.descendFromFirst(field, source.value);
+			Operation.descendFromFirst(field, source.value, index);
 
 		});
 
@@ -894,9 +1032,27 @@ class Operation {
 
 	}
 
+	static lockDescend(field) {
+		field.dataset.descendLock = '1';
+	}
+
+	// Pose un choix que l'utilisateur n'a pas fait : le champ continue de suivre s'il suivait
+	static applyDescended(field, value) {
+
+		const isLocked = (field.dataset.descendLock === '1');
+
+		AutocompleteField.apply(field, value);
+
+		if(isLocked === false) {
+			delete field.dataset.descendLock;
+		}
+
+	}
+
 	static isDescendTarget(target) {
 
-		if(target.dataset.descendLock === '1') {
+		// Une date en cours de frappe a une valeur vide
+		if(target.dataset.descendLock === '1' || target.validity.badInput) {
 			return false;
 		}
 
@@ -912,7 +1068,8 @@ class Operation {
 
 	}
 
-	static descendFromFirst(field, value) {
+	// Vers la seule colonne `onlyIndex`, ou vers toutes sans elle
+	static descendFromFirst(field, value, onlyIndex = null) {
 
 		const list = qs('#operation-create-list');
 
@@ -923,6 +1080,10 @@ class Operation {
 		list.qsa('[name^="' + field + '["]', (target) => {
 
 			if(target.getAttribute('name') === field + '[0]' || target.value === value) {
+				return;
+			}
+
+			if(onlyIndex !== null && target.getAttribute('name') !== field + '[' + onlyIndex + ']') {
 				return;
 			}
 
@@ -953,7 +1114,7 @@ class Operation {
 		return (Operation.getPayerIndex() === 0) ? 1 : 0;
 	}
 
-	static descendThirdPartyFrom(index, value, itemText) {
+	static descendThirdPartyFrom(index, value, itemText, onlyIndex = null) {
 
 		const list = qs('#operation-create-list');
 
@@ -973,11 +1134,15 @@ class Operation {
 				return;
 			}
 
+			if(onlyIndex !== null && targetIndex !== onlyIndex) {
+				return;
+			}
+
 			if(Operation.isDescendTarget(target) === false) {
 				return;
 			}
 
-			AutocompleteField.apply(target, {value: value, itemText: itemText});
+			Operation.applyDescended(target, {value: value, itemText: itemText});
 			target.dataset.descended = itemText;
 
 		});
@@ -1017,8 +1182,8 @@ class Operation {
 
 		if(pull) {
 
-			list.qs('[name="date[' + first + ']"]', field => dateField.value ||= field.value);
-			list.qs('[name="document[' + first + ']"]', field => documentField.value ||= field.value);
+			list.qs('[name="date[' + first + ']"]', field => Operation.pullCommonValue(dateField, field.value));
+			list.qs('[name="document[' + first + ']"]', field => Operation.pullCommonValue(documentField, field.value));
 
 			const firstThirdParty = list.qs('[name="thirdParty[' + first + ']"]');
 			const firstThirdPartyField = list.qs('[data-autocomplete-field="thirdParty[' + first + ']"]');
@@ -1051,7 +1216,7 @@ class Operation {
 				return;
 			}
 
-			AutocompleteField.apply(target, {value: value, itemText: (value === '') ? '' : thirdPartyField.value});
+			Operation.applyDescended(target, {value: value, itemText: (value === '') ? '' : thirdPartyField.value});
 			target.dataset.descended = target.value;
 
 		});
@@ -1061,6 +1226,15 @@ class Operation {
 	// Le tiers d'une écriture fermée ou celui de l'associé payeur ne suit pas le tiers commun, et ne le donne pas
 	static followsCommonThirdParty(field) {
 		return (field.disabled === false && field.hasAttribute('data-associate') === false);
+	}
+
+	// Une date en cours de frappe a une valeur vide, et toute affectation, même d'une valeur vide, effacerait ce qui est tapé
+	static pullCommonValue(field, value) {
+
+		if(field.value === '' && field.validity.badInput === false && value !== '') {
+			field.value = value;
+		}
+
 	}
 
 	static setCommonValue(target, value) {
@@ -1172,7 +1346,7 @@ class Operation {
 		for(let i = 0; i < columns; i++) {
 			const dropdown = qs('[data-third-party][data-index="' + i + '"]');
 			if(i !== index && dropdown.getAttribute('disabled') === '1' && dropdown.hasAttribute('data-associate') === false) {
-				AutocompleteField.apply(dropdown, detail);
+				Operation.applyDescended(dropdown, detail);
 			}
 
 		}
@@ -1303,8 +1477,148 @@ class Operation {
 			return;
 		}
 		const classValue = parseInt(accountDetail.itemText.substring(0, 1));
-		const value = [2, 4, 6].includes(classValue) ? 'debit' : 'credit';
+		// Au livre des recettes, le 44583 ne reçoit que le remboursement d'un crédit de TVA, une entrée
+		const isVatRefund = Operation.isCashReceipts() && accountDetail.itemText.startsWith('44583');
+		const value = ([2, 4, 6].includes(classValue) && isVatRefund === false) ? 'debit' : 'credit';
 		qs('[name="type[' + index + ']"][value="' + value + '"]').setAttribute('checked', true);
+
+	}
+
+	/**
+	 * Un capital, un emprunt, un salaire, une cotisation, un impôt, un compte d'associé ou un virement n'a pas de facture.
+	 *
+	 * Une dette ou une créance (401, 411) est enregistrée TTC, et son règlement la solde du même montant. Un acompte (409,
+	 * 419) a une facture, et son compte de TVA au plan le dit ; un compte de tiers divers (467) peut en avoir une. Une TVA
+	 * que la structure a enregistrée elle-même au 401 ou au 411 reste d'un compte de fournisseur ou de client à l'autre.
+	 */
+	static isInvoicedAccount(index, accountDetail) {
+
+		const accountNumber = String(accountDetail.value);
+
+		if(/^(40|41|46)/.test(accountNumber) && accountNumber.startsWith('467') === false) {
+
+			const isThirdPartyRecorded = qs('.operation-create[data-index="' + index + '"]').dataset.thirdPartyRecorded !== undefined;
+
+			return (
+				Boolean(accountDetail.vatClass || accountDetail.vatClassStd) ||
+				(isThirdPartyRecorded && /^4[01]/.test(accountNumber))
+			);
+
+		}
+
+		return /^(1|42|43|44|45|5)/.test(accountNumber) === false;
+
+	}
+
+	/** Un compte sans facture retire la TVA. Elle revient si le compte suivant en a une : le premier était une erreur. */
+	static setAsideRecordedVat(index) {
+
+		const column = qs('.operation-create[data-index="' + index + '"]');
+
+		qs('[data-vat-rate-kept][data-index="' + index + '"]').classList.add('hide');
+
+		if(column.dataset.vatRateAside !== undefined) {
+			return;
+		}
+
+		column.dataset.vatRateAside = qs('[name="vatRate[' + index + ']"]').value;
+		column.dataset.vatRuleAside = qs('select[name="vatRule[' + index + ']"]').value;
+
+	}
+
+	static restoreRecordedVat(index) {
+
+		const column = qs('.operation-create[data-index="' + index + '"]');
+
+		if(column.dataset.vatRateAside === undefined) {
+			return;
+		}
+
+		const vatRate = qs('[name="vatRate[' + index + ']"]');
+		const isTyped = parseFloat(vatRate.value) > 0;
+
+		// Un taux saisi entre-temps l'emporte, sous la règle de l'écriture si elle admet une TVA
+		if(isTyped === false || parseFloat(column.dataset.vatRateAside) > 0) {
+			qs('select[name="vatRule[' + index + ']"]').value = column.dataset.vatRuleAside;
+		}
+
+		if(isTyped === false) {
+			vatRate.value = column.dataset.vatRateAside;
+		}
+
+		OperationAmount.calculateFromVatRateAuto(index);
+
+		column.removeAttribute('data-vat-rate-aside');
+		column.removeAttribute('data-vat-rule-aside');
+
+	}
+
+	/**
+	 * Une écriture enregistrée garde son taux de TVA quand son compte change, et une règle qui décide sans le compte, comme
+	 * l'autoliquidation. Une TVA collectée ou déductible prend la règle du nouveau compte, qui envoie la taxe d'un bien au
+	 * compte des immobilisations. Un compte sans TVA ne dit pas ce sens, et la règle de l'écriture le dit à sa place.
+	 */
+	static keepRecordedVat(index, accountDetail) {
+
+		const select = qs('select[name="vatRule[' + index + ']"]');
+		const column = qs('.operation-create[data-index="' + index + '"]');
+		const rulesStandard = ['vat-std', 'vat-std-collected', 'vat-std-deductible'];
+		const isTaxed = parseFloat(qs('[name="vatRate[' + index + ']"]').value) > 0;
+
+		if(rulesStandard.includes(select.value) || (isTaxed && ['', 'vat-hc'].includes(select.value))) {
+
+			const hasVatRule = Boolean(accountDetail.vatClass) && rulesStandard.includes(accountDetail.vatRule);
+
+			const rule = hasVatRule ? accountDetail.vatRule : column.dataset.vatStandard;
+
+			// Au livre des recettes, la liste d'un avoir n'a pas la règle qui dit le sens de sa TVA (refreshVatRules()) :
+			// `vat-std` laisse le nouveau compte le dire, et la règle de l'écriture le dit quand le compte n'a pas de TVA
+			select.value = 'vat-std';
+			Operation.refreshVatRules(index);
+
+			if(hasVatRule === false || select.qs('option[value="' + rule + '"]').hidden !== true) {
+				select.value = rule;
+				Operation.refreshVatRules(index);
+			}
+
+		}
+
+		// Un compte sans TVA peut être rattaché à un compte de TVA dans le plan : sa règle seule le dit
+		const hasVat = Boolean(accountDetail.vatClass || accountDetail.vatClassStd) && ['vat-0', 'vat-hc', 'vat-hca'].includes(accountDetail.vatRule) === false;
+		const notice = qs('[data-vat-rate-kept][data-index="' + index + '"]');
+
+		notice.dataset.vatRule = accountDetail.vatRule ?? '';
+		notice.classList.toggle('hide', isTaxed === false || hasVat);
+
+	}
+
+	/** Une écriture enregistrée sans TVA en reçoit une de son nouveau compte. */
+	static refreshVatAdded(index) {
+
+		const isProposed = qs('.operation-create[data-index="' + index + '"]').dataset.vatProposed !== undefined;
+
+		qs('[data-vat-rate-added][data-index="' + index + '"]')?.classList.toggle('hide', isProposed === false || !(parseFloat(qs('[name="vatRate[' + index + ']"]').value) > 0));
+
+	}
+
+	/** La facture n'avait pas de TVA : le taux remis à 0 rend à l'écriture la règle de son compte. */
+	static removeKeptVat(index) {
+
+		const notice = qs('[data-vat-rate-kept][data-index="' + index + '"]');
+
+		if(notice === null || notice.classList.contains('hide') || parseFloat(qs('[name="vatRate[' + index + ']"]').value) > 0) {
+			return;
+		}
+
+		const column = qs('.operation-create[data-index="' + index + '"]');
+
+		qs('select[name="vatRule[' + index + ']"]').value = notice.dataset.vatRule;
+		notice.classList.add('hide');
+		column.removeAttribute('data-vat-kept');
+		column.dataset.vatProposed = '';
+
+		// Le total payé reste, et la taxe retirée passe dans le montant hors taxe
+		OperationAmount.calculateFromVatRateAuto(index);
 
 	}
 
@@ -1315,7 +1629,19 @@ class Operation {
 			return;
 		}
 
-		qs('[name="vatRate[' + index + ']"]').value = accountDetail.vatRate;
+		const vatRate = qs('[name="vatRate[' + index + ']"]');
+
+		// Un taux retiré par une règle sans TVA était celui du compte précédent
+		vatRate.firstParent('.operation-create').removeAttribute('data-vat-rate-withdrawn');
+
+		// Le taux d'une vente omise d'un cahier reste à saisir (`Operation::vatRate.empty`) : un 0 que le compte ne
+		// donne pas se lirait comme un choix
+		if(vatRate.dataset.vatRateToEnter !== undefined && !accountDetail.vatRate) {
+			vatRate.value = '';
+			return;
+		}
+
+		vatRate.value = accountDetail.vatRate;
 
 	}
 
@@ -1353,6 +1679,17 @@ class Operation {
 		const date = qs('[name="date[' + index + ']"]')?.value ?? '';
 		const id = qs('[name="id[' + index + ']"]')?.value ?? '';
 
+		/* Le choix de la ligne, enregistré ou non, vide compris, lu dans le dernier champ du nom, celui que le serveur
+		   lira. La ligne le garde quand le champ ne le montre plus : un compte sans fiche retire le champ, et une
+		   subvention n'y reste pas sur un compte de bien. */
+		const field = Array.from(wrapper.querySelectorAll('[name="asset[' + index + ']"]')).pop();
+
+		if(wrapper.dataset.assetChosen === undefined && field !== undefined) {
+			wrapper.dataset.assetChosen = field.value;
+		}
+
+		const asset = wrapper.dataset.assetChosen;
+
 		const line = wrapper.firstParent('div.operation-create');
 
 		new Ajax.Query()
@@ -1360,7 +1697,8 @@ class Operation {
 			.url('/journal/operation:assetField?structure=' + structure.value)
 			.method('post')
 			.body({
-				index, accountLabel, form, thirdParty, date, id
+				index, accountLabel, form, thirdParty, date, id,
+				...(asset !== undefined && { asset })
 			})
 			.fetch()
 			.then(() => {
@@ -1556,6 +1894,10 @@ class Operation {
 	}
 
 	static resetAmount(type, index) {
+
+		if(type === 'amount') {
+			OperationAmount.forgetTypedAmount(index);
+		}
 
 		OperationAmount.updateAmount(index, type, 0);
 		OperationAmount.checkAmounts(index);
@@ -1791,3 +2133,139 @@ class JournalOperationProof {
 	}
 
 }
+
+/**
+ * Une trame, un traitement sans justificatif et « Payé par » refont des lignes de la grille par le serveur. Un enregistrement
+ * demandé avant leur réponse écrirait les lignes d'avant : il ne part jamais (`Ajax.HeldSubmit`). La réponse peut effacer ce
+ * qui a été saisi entre-temps, et la grille reçue est relue avant qu'un autre clic l'enregistre.
+ *
+ * Un choix dont la réponse a manqué, ou qu'un choix refusé avait remplacé avant sa réponse, reste coché sans être dans la
+ * grille : l'enregistrement suivant le redemande sans partir, pour que sa ligne soit relue avant d'être enregistrée.
+ */
+class JournalOperationChoice {
+
+	// Les choix de chaque formulaire que la grille ne montre pas encore : par clé, le dernier et ceux qu'il a remplacés
+	static choices = new WeakMap();
+
+	/**
+	 * À appeler une fois la demande partie : une demande que le verrou refuse laisse celle qui la précède.
+	 *
+	 * @param retry Refait la demande sur la grille du moment
+	 * @param index La ligne que le choix pose, dont un compte choisi à la main le remplace ; `null` pour une trame, que remplace le compte de n'importe quelle ligne
+	 */
+	static follow(form, key, request, retry, index = null) {
+
+		const choices = this.choices.get(form) ?? new Map();
+		const choice = {retry: retry, index: index, isFailed: false, isReplaced: false};
+		const isLast = () => choices.get(key)?.at(-1) === choice;
+
+		this.choices.set(form, choices.set(key, [...(choices.get(key) ?? []), choice]));
+
+		Ajax.HeldSubmit.start(form, key);
+
+		request.then(json => {
+
+			if(isLast() === false) {
+				return;
+			}
+
+			if(Ajax.Instruction.isRefused(json)) {
+				this.withdraw(choices, key);
+			} else {
+				choices.delete(key);
+			}
+
+			Ajax.HeldSubmit.settle(form, key, false);
+
+		}, () => {
+
+			if(isLast() === false) {
+				return;
+			}
+
+			if(choice.isReplaced) {
+				this.withdraw(choices, key);
+			} else {
+				choice.isFailed = true;
+			}
+
+			Ajax.HeldSubmit.settle(form, key, false);
+
+		});
+
+	}
+
+	/** Le choix retiré rend la place à celui qu'il avait remplacé, dont la grille n'a pas reçu la ligne, sauf si la personne l'a remplacé à la main. */
+	static withdraw(choices, key) {
+
+		const previous = choices.get(key).slice(0, -1).filter(choice => choice.isReplaced === false);
+
+		if(previous.length === 0) {
+			choices.delete(key);
+		} else {
+			previous.at(-1).isFailed = true;
+			choices.set(key, previous);
+		}
+
+	}
+
+	/** Une demande annulée ne se conclut jamais (`Ajax.Query.latest()`). */
+	static forget(form, key) {
+
+		this.choices.get(form)?.delete(key);
+		Ajax.HeldSubmit.settle(form, key, false);
+
+	}
+
+	/** Ce que la personne choisit à la main remplace un choix échoué ou encore en attente : le redemander l'effacerait. */
+	static replace(form, index) {
+
+		const choices = this.choices.get(form) ?? new Map();
+
+		[...choices].forEach(([key, list]) => {
+
+			list.filter(choice => [null, index].includes(choice.index)).forEach(choice => choice.isReplaced = true);
+
+			if(list.at(-1).isFailed && list.at(-1).isReplaced) {
+				this.withdraw(choices, key);
+			}
+
+		});
+
+	}
+
+	/** Redemande les choix dont la réponse a manqué, et retient l'enregistrement, que leur réponse fait tomber. */
+	static askAgain(event) {
+
+		const choices = this.choices.get(event.target) ?? new Map();
+		const failed = [...choices].filter(([, list]) => list.at(-1).isFailed);
+
+		if(failed.length === 0) {
+			return;
+		}
+
+		failed.forEach(([key, list]) => {
+
+			this.withdraw(choices, key);
+
+			list.at(-1).retry();
+
+		});
+
+		Ajax.HeldSubmit.hold(event);
+
+	}
+
+}
+
+// Sur `window`, pour passer avant l'envoi des formulaires de Lime, dans un ordre quelconque avec l'écoute d'`Ajax.HeldSubmit`
+window.addEventListener('submit', event => JournalOperationChoice.askAgain(event), true);
+
+// Ni une frappe abandonnée, ni un champ vidé, ni un champ que la grille remplit seule (`isFilled`) ne choisissent un compte
+document.delegateEventListener('autocompleteSelect', '.operation-create [data-autocomplete-field^="account"]', function(e) {
+
+	if(e.detail.value !== '' && e.detail.isFilled !== true) {
+		JournalOperationChoice.replace(this.firstParent('form'), this.firstParent('.operation-create').dataset.index);
+	}
+
+});

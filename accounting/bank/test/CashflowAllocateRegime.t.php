@@ -10,9 +10,8 @@ namespace bank;
  * `CashflowFinancialYear` éprouve le choix de l'année sur des exercices en mémoire ; ce cas éprouve la route, qui
  * le fait avant `allocate`, `doAllocate` et `attach`.
  *
- * F5 porte 2026 et 2027 ouverts. Le régime et la tenue se posent sur les deux par une écriture directe : le cas
- * éprouve le choix de l'année, pas les contrôles croisés du changement de régime que `FinancialYearLib::update()`
- * ferait tourner.
+ * F5 porte 2026 et 2027 ouverts. Le régime et la tenue se posent sur les deux par `applyRegime()` : le cas éprouve le
+ * choix de l'année, pas les contrôles croisés du changement de régime que `FinancialYearLib::update()` ferait tourner.
  *
  * Lancement : dev/test package=bank file=CashflowAllocateRegime
  */
@@ -41,11 +40,6 @@ class CashflowAllocateRegimeTest extends BankFixtureTest {
 				\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::ACCOUNTING,
 			};
 
-			// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-			\structure\Configuration::model()
-				->whereStructure($this->eStructure)
-				->update(['hasVat' => $hasVat]);
-
 			// La porte de la page lit la tenue (`accountingType`), que la comptabilité complète laisse choisir
 			$accountingTypes = match($accountingMode) {
 				\financialYear\FinancialYear::ACCOUNTING => [\financialYear\FinancialYear::ACCRUAL, \financialYear\FinancialYear::CASH],
@@ -56,16 +50,13 @@ class CashflowAllocateRegimeTest extends BankFixtureTest {
 
 				$label = $accountingMode.' '.$accountingType.($hasVat ? ', assujettie' : ', non assujettie');
 
-				$this->setRegime($eFinancialYear2026, $accountingMode, $accountingType);
-				$this->setRegime($eFinancialYear2027, $accountingModeOther, match($accountingModeOther) {
-					\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-					\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-				});
+				$this->applyRegime($eFinancialYear2026, $accountingMode, $hasVat, $accountingType);
+				$this->applyRegime($eFinancialYear2027, $accountingModeOther, $hasVat);
 
-				$this->assertAllocate($label.', 2026 affiché, opération de 2027', $eFinancialYear2026, $eCashflow2027, $eFinancialYear2027, $accountingType === \financialYear\FinancialYear::CASH);
+				$this->assertAllocate($label.', 2026 affiché, opération de 2027', $eFinancialYear2026, $eCashflow2027, $eFinancialYear2027, $hasVat, $accountingType === \financialYear\FinancialYear::CASH);
 
 				// L'autre sens : 2027, affiché, est tenu à l'engagement s'il est en comptabilité complète, en trésorerie au livre
-				$this->assertAllocate($label.', 2027 affiché, opération de 2026', $eFinancialYear2027, $eCashflow2026, $eFinancialYear2026, $accountingModeOther === \financialYear\FinancialYear::CASH_RECEIPTS);
+				$this->assertAllocate($label.', 2027 affiché, opération de 2026', $eFinancialYear2027, $eCashflow2026, $eFinancialYear2026, $hasVat, $accountingModeOther === \financialYear\FinancialYear::CASH_RECEIPTS);
 
 			}
 
@@ -73,7 +64,7 @@ class CashflowAllocateRegimeTest extends BankFixtureTest {
 
 	}
 
-	private function assertAllocate(string $label, \financialYear\FinancialYear $eFinancialYearViewed, Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYearExpected, bool $refused): void {
+	private function assertAllocate(string $label, \financialYear\FinancialYear $eFinancialYearViewed, Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYearExpected, bool $hasVat, bool $refused): void {
 
 		$dataView = new \stdClass();
 		$action = $this->executeAllocate($eCashflow, $eFinancialYearViewed, $dataView);
@@ -89,23 +80,7 @@ class CashflowAllocateRegimeTest extends BankFixtureTest {
 
 		$this->assertEquals($eFinancialYearExpected['id'], $eFinancialYear['id'], $label.' : le panneau reçoit l\'année de l\'opération');
 		$this->assertEquals($eFinancialYearExpected['accountingMode'] === \financialYear\FinancialYear::CASH_RECEIPTS, $eFinancialYear->isCashReceipts(), $label.' : et en parle le régime');
-
-	}
-
-	private function setRegime(\financialYear\FinancialYear $eFinancialYear, string $accountingMode, string $accountingType): void {
-
-		// Sans build() : le cas pose le régime d'un exercice qui a déjà des écritures, ce que l'écran refuserait
-		\financialYear\FinancialYear::model()
-			->whereId($eFinancialYear['id'])
-			->update([
-				'accountingMode' => $accountingMode,
-				'accountingType' => $accountingType,
-			]);
-
-		$eFinancialYear['accountingMode'] = $accountingMode;
-		$eFinancialYear['accountingType'] = $accountingType;
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+		$this->assertEquals($hasVat, $dataView->hasVat, $label.' : la TVA ne se saisit que si la structure est assujettie');
 
 	}
 

@@ -106,7 +106,7 @@ class DurationComplementUi {
 	}
 
 	public static function getMinutesRefusal(): string {
-		return s("Les minutes se comptent jusqu'à 59.");
+		return s("Écrivez la durée comme 1h30, avec 59 minutes au plus.");
 	}
 
 	public static function getUntrackedRefusal(): string {

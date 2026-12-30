@@ -55,7 +55,7 @@ class EditorFieldApiTest extends \dev\ApiTest {
 		'POST sequence', 'PUT sequence/{id}',
 		'PATCH series/{id}/close',
 		'PUT shop/{id}', 'PUT shopDate/{id}',
-		'POST invoice', 'POST invoice/deposit',
+		'POST invoice', 'POST invoice/deposit', 'PATCH invoice/{id}/regenerate',
 		'PATCH sale/{id}/deliveryNote', 'PATCH sale/{id}/orderForm',
 		'PUT course/{id}',
 		'POST lesson', 'PUT lesson/{id}',
@@ -67,20 +67,11 @@ class EditorFieldApiTest extends \dev\ApiTest {
 	const NOT_HTML = [
 		'POST block/image content' => "Le contenu est l'image en base64, que la route dépose dans les médias sans construire de bloc.",
 		'PUT block/{id}/media content' => "Le contenu est l'image en base64, que la route dépose dans les médias sans construire le texte du bloc.",
-		'POST invoice/deposit paymentCondition' => "Une facture d'acompte ne construit pas ses conditions de paiement (InvoiceLib::getPropertiesCreate(), profil DEPOSIT) : le schéma libre du corps nomme les champs de la facture, la route ignore celui-ci.",
 		'PUT course/{id}/objectiveList objectives' => "Le corps porte la liste des objectifs, des libellés en texte brut (learning\Objective::label), et non la colonne HTML objectives de la formation, que la route n'écrit pas. Ses refus sont joués par testObjectiveList() (main/learning/test/Api.t.php).",
 	];
 
-	const SALE_DOCUMENT = "Le bon est généré par PdfLib::generateBusinessFromInput() (commercialisation/selling/lib/Pdf.l.php), qui construit la vente sans l'origine api : le texte sans balise est enregistré à NULL sans refus. Fichier du lot de la vente.";
-
 	/** Les défauts encore connus, par geste, avec leur cause. */
-	const KNOWN = [
-		'PATCH sale/{id}/deliveryNote deliveryNoteHeader texte' => self::SALE_DOCUMENT,
-		'PATCH sale/{id}/deliveryNote deliveryNoteFooter texte' => self::SALE_DOCUMENT,
-		'PATCH sale/{id}/orderForm orderFormPaymentCondition texte' => self::SALE_DOCUMENT,
-		'PATCH sale/{id}/orderForm orderFormHeader texte' => self::SALE_DOCUMENT,
-		'PATCH sale/{id}/orderForm orderFormFooter texte' => self::SALE_DOCUMENT,
-	];
+	const KNOWN = [];
 
 	private array $spec = [];
 
@@ -92,6 +83,11 @@ class EditorFieldApiTest extends \dev\ApiTest {
 		return new \learning\CourseModel();
 	}
 
+	/**
+	 * Un bon de livraison ou de commande modifié régénère son PDF (`PdfLib::generateBusinessFromInput()`), qui rend
+	 * une page vide (`\main\PdfLib::setBlank()`) : son rendu passe par une adresse de www.dev, qui ne voit pas la
+	 * vente restée dans la transaction de la méthode, et pdf.js refuse d'imprimer la page d'erreur qu'elle rend.
+	 */
 	public function setUp(): void {
 
 		parent::setUp();
@@ -99,9 +95,13 @@ class EditorFieldApiTest extends \dev\ApiTest {
 		$this->activeInitial = \learning\LearningSetting::$active;
 		\learning\LearningSetting::$active = FALSE;
 
+		\main\PdfLib::setBlank(TRUE);
+
 	}
 
 	public function tearDown(): void {
+
+		\main\PdfLib::setBlank(FALSE);
 
 		\learning\LearningSetting::$active = $this->activeInitial;
 
@@ -444,6 +444,7 @@ class EditorFieldApiTest extends \dev\ApiTest {
 
 			'POST invoice' => ['body' => $this->getInvoiceBody()],
 			'POST invoice/deposit' => ['body' => $this->getDepositBody()],
+			'PATCH invoice/{id}/regenerate' => ['get' => ['id' => $this->create('invoice', $this->getInvoiceBody())], 'body' => []],
 
 			'PATCH sale/{id}/deliveryNote', 'PATCH sale/{id}/orderForm' => ['get' => ['id' => $this->createSale(\selling\Sale::CONFIRMED, $this->createCustomer(\selling\Customer::PRO))], 'body' => []],
 

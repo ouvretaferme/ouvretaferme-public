@@ -68,7 +68,23 @@ class CommunityLib {
 	 */
 	public static function getCropPlanFilters(\structure\Structure $eStructure, \reference\Plant $ePlant, array $input): array {
 
-		return self::getFilters($eStructure, $ePlant, $input) + CommunityHomeLib::getFilters($input, $eStructure->conf(\map\Configuration::class));
+		return self::getFilters($eStructure, $ePlant, $input) + CommunityHomeLib::getFilters($input, self::getConfiguration($eStructure));
+
+	}
+
+	/**
+	 * Le plan de la structure qui lit, vide pour un réseau, qui n'a ni saison ni planche : sa bibliothèque n'ouvre
+	 * aucune saison de création et prend la largeur la plus pratiquée (décidé le 2026-12-16). Un réseau ne porte pas
+	 * le package `map`, dont la configuration ne se lit que sur une ferme.
+	 */
+	public static function getConfiguration(\structure\Structure $eStructure): \map\Configuration {
+
+		// Un lecteur sans ferme, sur la communauté, n'en a pas non plus.
+		if($eStructure->empty() or $eStructure->isCommunity()) {
+			return new \map\Configuration();
+		}
+
+		return $eStructure->conf(\map\Configuration::class);
 
 	}
 
@@ -272,7 +288,8 @@ class CommunityLib {
 	 */
 	public static function getVarietySheet(\structure\Structure $eStructure, \reference\Plant $ePlant, \reference\PlantVariety $ePlantVariety, array $filters): array {
 
-		$bedWidthStructure = $eStructure->conf(\map\Configuration::class)['defaultBedWidth'];
+		$eConfiguration = self::getConfiguration($eStructure);
+		$bedWidthStructure = $eConfiguration->empty() ? NULL : $eConfiguration['defaultBedWidth'];
 
 		$sheet = \aggregate\CultivationCropPlanLib::getVarietySheet($ePlant, $ePlantVariety, $filters, $bedWidthStructure);
 
@@ -429,7 +446,8 @@ class CommunityLib {
 	}
 
 	/**
-	 * La copie d'une espèce du référentiel chez une structure, vide quand elle ne l'a pas.
+	 * La copie d'une espèce du référentiel chez une structure, vide quand elle ne l'a pas. Quand plusieurs de ses espèces
+	 * y renvoient, celle qui en porte le `fqn`, comme dans les paniers (`toolbox\CompositionLib::getPlantsStructure()`).
 	 */
 	public static function getPlantByStructure(\structure\Structure $eStructure, \reference\Plant $ePlantReference): Plant {
 
@@ -437,6 +455,7 @@ class CommunityLib {
 			->select(Plant::getSelection())
 			->whereStructure($eStructure)
 			->whereReference($ePlantReference)
+			->sort(['fqn' => SORT_DESC, 'id' => SORT_ASC])
 			->get();
 
 	}
@@ -456,6 +475,8 @@ class CommunityLib {
 
 		$filtersHome = self::getHomeFilters($eStructure, $input);
 		$climateViewed = $filtersHome['climate'];
+
+		$eConfiguration = self::getConfiguration($eStructure);
 
 		$dominantPlant = \aggregate\CultivationLib::getDominantByPlant($ePlant);
 
@@ -518,9 +539,9 @@ class CommunityLib {
 			'plant' => $ePlant['fqn'],
 			// La saison choisie sur « Ajouter une série » va jusqu'à la création. Une saison que la
 			// structure n'a pas ouverte retombe sur celle que chaque créneau calcule.
-			'seasonCreate' => $eStructure->conf(\map\Configuration::class)->checkSeason($seasonCreate) ? $seasonCreate : NULL,
+			'seasonCreate' => ($eConfiguration->notEmpty() and $eConfiguration->checkSeason($seasonCreate)) ? $seasonCreate : NULL,
 			'tab' => in_array($input['tab'] ?? NULL, PlantSetting::COMMUNITY_TABS, TRUE) ? $input['tab'] : NULL,
-			'bedWidth' => var_filter($input['bedWidth'] ?? NULL, '?int') ?? $eStructure->conf(\map\Configuration::class)['defaultBedWidth'],
+			'bedWidth' => var_filter($input['bedWidth'] ?? NULL, '?int') ?? ($eConfiguration->empty() ? NULL : $eConfiguration['defaultBedWidth']),
 		];
 
 	}

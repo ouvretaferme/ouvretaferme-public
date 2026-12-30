@@ -92,7 +92,8 @@ class ToolTest extends \dev\TransactionTest {
 		}
 
 		ToolLib::forget($eStructure, $tools[0]);
-		$this->assertEquals([], $hasToolbox(), 'retirer un outil déjà retiré touche la liste');
+		// Un outil sorti de la Boite, comme le catalogue E-Phy, reste sur la ligne d'une structure qui l'avait ouvert.
+		$this->assertEquals([], array_values(array_intersect($hasToolbox(), $tools)), 'retirer un outil déjà retiré touche la liste');
 
 	}
 
@@ -170,7 +171,7 @@ class ToolTest extends \dev\TransactionTest {
 
 		$this->assertTrue(str_contains($rain, 'tool:doForget'), 'le geste manque à la pluviométrie, la confirmation ne se lirait pas');
 
-		$this->assertEquals('Les paniers et leurs réglages ont bien été supprimés.', AlertUi::getSuccess('Tool::forgottenBasket'), 'le message qui suit le retrait des paniers');
+		$this->assertEquals('Les paniers et leurs réglages sont supprimés.', AlertUi::getSuccess('Tool::forgottenBasket'), 'le message qui suit le retrait des paniers');
 
 	}
 

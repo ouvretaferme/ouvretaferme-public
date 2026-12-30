@@ -19,7 +19,12 @@ namespace amap;
  * 8. toutes les échéances réglées, un nombre posté que la carte grise est refusé, sans rien écrire ;
  * 9. le bureau ne change pas le nombre : posté de son côté, il est ignoré, et se nommer producteur
  *    est refusé ; un brouillon ne montre pas les cartes et ignore un nombre posté ; un producteur
- *    retiré qui a gardé la souscription est refusé.
+ *    retiré qui a gardé la souscription est refusé ;
+ * 10. le panneau s'ouvre sur une souscription dont des échéances sont réglées ;
+ * 11. le nombre d'aujourd'hui se choisit comme les autres, coché à l'ouverture, ne dit pas un montant que le
+ *     tableau dessous contredirait, et ne change rien à l'enregistrement ;
+ * 12. un nombre qui laisse l'échéancier d'aujourd'hui, les autres dates du contrat étant passées, se
+ *     proposait comme un changement : il se grise, avec sa raison, et un nombre plus petit reste offert.
  *
  * Décor : `SubscriptionFixtureTest`, douze distributions à 50 €, une échéance le jour de chacune, le
  * contrat proposant 1, 3, 5, 6 et 12 fois.
@@ -209,6 +214,55 @@ class SubscriptionPaymentCountTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testThePanelOpensOnPaidPayments(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eSubscription] = $this->countScene('Honorine', 2);
+
+		$h = new SubscriptionUi()->updatePayment($this->viewData('amap/subscription:updatePayment', ['id' => $eSubscription['id'], 'origin' => 'producer'])->e)->body;
+
+		$this->assertTrue(str_contains($h, 'name="paymentCount"'), 'le panneau d\'une souscription aux échéances réglées ne propose pas le nombre d\'échéances');
+
+	}
+
+	public function testTheCurrentCountIsAChoiceThatChangesNothing(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eSubscription] = $this->countScene('Ondine', 2);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->changeCount($eSubscription, 6), 'témoin : le passage en 6 fois est refusé');
+
+		$amounts = $this->amounts($eSubscription);
+
+		$h = new SubscriptionUi()->updatePayment($this->viewData('amap/subscription:updatePayment', ['id' => $eSubscription['id'], 'origin' => 'producer'])->e)->body;
+
+		preg_match_all('/<label class="util-choice">(.*?)<\/label>/s', $h, $cards);
+
+		$current = array_values(array_filter($cards[1], fn(string $card) => str_contains($card, 'Actuel')));
+
+		$this->assertEquals(1, count($current), 'le nombre d\'aujourd\'hui n\'est pas une carte qui se choisit');
+		$this->assertEquals('6 fois Actuel', $this->flatten($current[0] ?? ''), 'la carte du nombre d\'aujourd\'hui dit un montant');
+		$this->assertEquals([1, 1], [preg_match('/<input(?=[^>]*name="paymentCount")(?=[^>]*value="")(?=[^>]*checked)/', $current[0] ?? ''), preg_match_all('/name="paymentCount"[^>]*checked|checked[^>]*name="paymentCount"/', $h)], 'le nombre d\'aujourd\'hui n\'est pas le seul coché à l\'ouverture');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscription:doUpdatePayment', [
+			'id' => $eSubscription['id'],
+			'paymentMode' => '',
+			'invoicing' => '',
+			'paymentCount' => '',
+			'side' => Subscription::PRODUCER
+		]), 'le nombre d\'aujourd\'hui est refusé');
+
+		$this->assertEquals(6, SubscriptionLib::getById($eSubscription['id'], ['paymentCount'])['paymentCount'], 'le nombre d\'aujourd\'hui efface celui de la souscription');
+		$this->assertEquals($amounts, $this->amounts($eSubscription), 'le nombre d\'aujourd\'hui change les échéances');
+
+	}
+
 	public function testAPaymentPaidAheadAmongTheNewKeepsTheCard(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -266,6 +320,46 @@ class SubscriptionPaymentCountTest extends SubscriptionFixtureTest {
 		$this->assertEquals(3, SubscriptionLib::getById($eSubscription['id'], ['paymentCount'])['paymentCount'], 'le refus écrit le nombre');
 		$this->assertEquals(3, SubscriptionPaymentLib::getBySubscription($eSubscription)->count(), 'le refus écrit des échéances à 0 €');
 		$this->assertEquals($amounts, $this->amounts($eSubscription), 'le refus change les échéances');
+
+	}
+
+	public function testANumberThatKeepsTheScheduleIsDisabled(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(12, 50.0);
+
+		$dueDates = array_values($cDistribution->makeArray(fn(Distribution $eDistribution) => $this->getDeliveryDate($eDistribution)));
+
+		$this->tune($eContract, ['paymentMode' => Contract::SCHEDULE, 'paymentDates' => array_slice($dueDates, 0, 3), 'paymentCounts' => [1, 2, 3], 'subscriptionLate' => Contract::PRORATA]);
+
+		// Un adhérent arrivé après la première échéance du contrat : trois fois se partage sur les deux qui restent
+		$this->setClock(new \DateTimeImmutable($dueDates[0])->modify('+1 day')->format('Y-m-d').' 08:00:00');
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Odile'), $eProduct, $ePoint, $cDistribution, array_values(array_diff($cDistribution->getIds(), [$this->nth($cDistribution, 0)['id']])));
+
+		$this->assertEquals([$dueDates[1] => 275.0, $dueDates[2] => 275.0], $this->amounts($eSubscription), 'témoin : la souscription n\'a pas deux échéances de 275 €');
+
+		$changes = SubscriptionPaymentLib::getCountChanges(SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection()));
+
+		$this->assertEquals([1 => FALSE, 2 => TRUE, 3 => TRUE], array_map(fn(array $change) => $change['same'], $changes['counts']), 'les nombres qui ne changent rien ne sont pas reconnus');
+
+		$h = new SubscriptionUi()->updatePayment($this->viewData('amap/subscription:updatePayment', ['id' => $eSubscription['id'], 'origin' => 'producer'])->e)->body;
+
+		$this->assertEquals(1, substr_count($h, 'Même échéancier que l\'actuel'), 'trois fois ne dit pas pourquoi il ne se choisit pas');
+
+		$disabled = [];
+
+		foreach([1, 3] as $paymentCount) {
+			preg_match('/<input[^>]*name="paymentCount"[^>]*value="'.$paymentCount.'"[^>]*>/', $h, $match);
+			$disabled[$paymentCount] = str_contains($match[0] ?? '', 'disabled');
+		}
+
+		$this->assertEquals([1 => FALSE, 3 => TRUE], $disabled, 'un nombre sans effet se choisit, ou une seule échéance ne se choisit plus');
 
 	}
 

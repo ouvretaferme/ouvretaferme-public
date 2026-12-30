@@ -39,5 +39,15 @@ class MailTextEntitiesTest extends \Test {
 
 	}
 
+	/** Le nom d'un fait vient souvent d'une saisie, un produit ou un contrat, déjà passée par `encode()` pour la version HTML. */
+	public function testItemsLabels() {
+
+		$items = [[encode('Paniers d\'été & œufs'), encode('L\'offre "A"')], ['<b>Total</b>', '12&nbsp;€']];
+
+		$this->assertEquals(['Paniers d\'été & œufs : L\'offre "A"', "Total : 12\u{a0}€"], MailStructureUi::getItemsLines($items), 'le nom d\'un fait garde ses entités ou ses balises');
+		$this->assertEquals("Paniers d'été & œufs : L'offre \"A\"\nTotal : 12\u{a0}€\n", MailStructureUi::getItemsText($items), 'le bloc de texte garde celles du nom');
+
+	}
+
 }
 ?>

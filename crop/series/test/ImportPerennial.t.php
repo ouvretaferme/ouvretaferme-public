@@ -38,7 +38,7 @@ class ImportPerennialTest extends \planning\HarvestFixtureTest {
 
 	private function checkWindow(int $origin, int $season): void {
 
-		// Sans itinéraire : la suite ne reçoit aucune intervention, et sa culture garde sa récolte attendue
+		// Sans itinéraire : la suite ne reçoit aucune intervention, et la récolte attendue de sa culture avance d'une saison
 		$ePlantAlone = $this->createPlant();
 		$eSeriesAlone = $this->createSeriesPerennial('Zz pérenne sans itinéraire');
 		$eCultivationAlone = $this->createCultivation($eSeriesAlone, $ePlantAlone);
@@ -52,6 +52,8 @@ class ImportPerennialTest extends \planning\HarvestFixtureTest {
 			[ACTION_PLANTATION, 12, 1],
 			[ACTION_PLANTATION, 18, 2],
 			[ACTION_RECOLTE, 30, 2],
+			// Saisie après la semaine 30, elle se range avant elle dans la récolte de la suite
+			[ACTION_RECOLTE, 26, 2],
 		];
 
 		foreach($flows as [$fqn, $week, $year]) {
@@ -109,7 +111,7 @@ class ImportPerennialTest extends \planning\HarvestFixtureTest {
 
 		$this->assertEquals([[], NULL], [$shown[$eSeriesAlone['id']]['tasks'], $shown[$eSeriesAlone['id']]['startWeek']], 'sans itinéraire, la frise de la suite n\'a aucune intervention');
 		$this->assertEquals([[ACTION_PLANTATION.' '.$season.'-W18'], 18], [$shown[$eSeriesFlow['id']]['tasks'], $shown[$eSeriesFlow['id']]['startWeek']], 'avec itinéraire, la plantation de la deuxième année, à faire');
-		$this->assertEquals([$season.'-W30'], $shown[$eSeriesFlow['id']]['harvestWeeksExpected'], 'avec itinéraire, la récolte attendue de la deuxième année');
+		$this->assertEquals([$season.'-W26', $season.'-W30'], $shown[$eSeriesFlow['id']]['harvestWeeksExpected'], 'avec itinéraire, la récolte attendue de la deuxième année');
 
 		// Ce que « Continuer cette saison » écrit, relu en base : la fenêtre l'a montré à l'identique
 		foreach([$eSeriesAlone, $eSeriesFlow] as $eSeries) {

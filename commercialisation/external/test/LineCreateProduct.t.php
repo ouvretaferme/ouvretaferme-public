@@ -7,16 +7,13 @@ namespace external;
  * `ProductLib::create()` sans lever ; un profil qu'aucune ligne ne reçoit ne se voit qu'une fois le
  * produit en base. Dans les deux cas, la ligne garde ce qu'elle avait.
  *
- * ⚠️ `LineLib::createProduct()` annule par `rollBack()`, qui remet la pile du serveur à 0 quel que soit
- * l'étage (`framework/core/Module.php`) : la transaction du test et son décor sont défaits avec lui. Le
- * cas vérifie le nom du refus, que plus aucune transaction n'est ouverte et qu'aucun produit n'est resté
- * en base, d'où `CLOSED_BY_TEST` et la classe à part (précédent : `ImportRollBack.t.php`).
+ * `LineLib::createProduct()` annule par `rollBack()`, auquel la ligne du décor survit (`openTestTransaction()`,
+ * `framework/core/Module.php`). Le cas vérifie le nom du refus, que plus aucune transaction n'est ouverte,
+ * qu'aucun produit n'est resté en base et que la ligne, associée après ces refus seulement, y garde le sien.
  *
  * Lancement : dev/test package=external file=LineCreateProduct
  */
 class LineCreateProductTest extends ImportFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	public function testReferenceDuplicate(): void {
 
@@ -59,7 +56,7 @@ class LineCreateProductTest extends ImportFixtureTest {
 	}
 
 	/**
-	 * Une ligne déjà associée, pour qu'un refus qui l'écraserait se voie avant l'annulation.
+	 * Une ligne déjà associée, pour qu'un refus qui l'écraserait se voie.
 	 */
 	private function getLineAssociated(): Line {
 
@@ -120,6 +117,7 @@ class LineCreateProductTest extends ImportFixtureTest {
 		$this->assertTrue($fw->has($failExpected), 'refus inattendu : '.$fw);
 		$this->assertFalse(\product\Product::model()->inTransaction(), 'le refus n\'a pas défait la transaction');
 		$this->assertEquals($productAssociated, $eLine['product']['id'], 'la ligne a perdu son produit en mémoire');
+		$this->assertEquals($productAssociated, Line::model()->whereId($eLine['id'])->getValue('product')['id'], 'la ligne a perdu son produit en base');
 
 	}
 

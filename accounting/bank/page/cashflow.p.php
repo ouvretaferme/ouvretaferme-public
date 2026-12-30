@@ -20,7 +20,7 @@ new \bank\BankAccountPage(function($data) {
 			unset($data->omniboxFilters['proof']);
 		}
 
-		$isToJustify = (($data->omniboxFilters['proof'] ?? NULL) === 'todo');
+		$isToJustify = in_array($data->omniboxFilters['proof'] ?? NULL, ['todo', 'missing'], TRUE);
 
 		$data->eImport = \bank\ImportLib::getById($data->omniboxFilters['import'] ?? NULL);
 		$data->idsReason = GET('idsReason', [\bank\CashflowOmniboxUi::IDS_UNPROPOSED, \bank\CashflowOmniboxUi::IDS_TIES], \bank\CashflowOmniboxUi::IDS_UNPROPOSED);
@@ -87,10 +87,12 @@ new \bank\BankAccountPage(function($data) {
 		if(
 			LIME_ENV === ENV_PROD and
 			\bank\AggregatorLib::exists() and
-			$data->eStructure->conf(\structure\Feature::class)['hasEnableBanking'] and
+			$eBankAccount->notEmpty() and
+			$eBankAccount['enableBankingAccountId'] !== NULL and
 			$isEnableBankingMute === FALSE and
 			($data->eImportCurrent->empty() or
-			$data->eImportCurrent['processedAt'] < date('Y-m-d H:i:s', \Clock::shift(\Clock::datetime().' - 1 day')))
+			$data->eImportCurrent['processedAt'] < date('Y-m-d H:i:s', \Clock::shift(\Clock::datetime().' - 1 day'))) and
+			\bank\AggregatorLib::reserveRetry($data->eStructure, $eBankAccount)
 		) {
 
 			$fw = new FailWatch();
@@ -184,13 +186,13 @@ new \bank\BankAccountPage(function($data) {
 			$eBankAccount->acceptConnectEnableBanking() and
 			\bank\BankAccountLib::acceptConnection()
 		);
-		// Une structure reliée à sa banque reçoit ses opérations par la synchronisation, l'en-tête ne lui
+		// Un compte relié à sa banque reçoit ses opérations par la synchronisation, l'en-tête ne lui
 		// propose donc pas de relevé. La bande garde la règle de la route d'import : sur un compte qui
 		// n'a encore aucune opération, elle est le seul accès à l'import.
 		$data->canImportFromHeader = (
 			$data->canImport and
 			$isAllBankAccounts === FALSE and
-			$data->eStructure->conf(\structure\Feature::class)['hasEnableBanking'] === FALSE
+			$eBankAccount['enableBankingAccountId'] === NULL
 		);
 		$data->amountToJustify = $isToJustify ? \bank\CashflowLib::getAmount($search) : NULL;
 		$data->gaps = \bank\CashflowLib::getGapsByPage($eBankAccount, $data->search, $data->page, $data->nPage, $data->cCashflow);
@@ -211,7 +213,7 @@ new \bank\BankAccountPage(function($data) {
 
 		// Le mois que la précomptabilité régularise : il n'a rien à faire dans la recherche, il n'est là
 		// que pour ramener l'utilisateur d'où il vient une fois le rapprochement fait.
-		$data->month = GET('month', '?string');
+		$data->month = \preaccounting\ResumeLib::readPendingMonth(GET('month', '?string'));
 
 		$data->cImportWaiting = \bank\ImportLib::getWaitingImports();
 		if($data->eImportCurrent->notEmpty()) {
@@ -275,6 +277,25 @@ new \bank\CashflowPage(function($data) {
 
 	});
 
+// Le panneau d'une opération qui n'attend plus d'écriture laisse la place à la liste : ouvert seul, il se recharge après son
+// propre envoi. La navigation ajax y garde le message du geste, qu'une redirection perdrait en chargeant une autre page
+$validatePanel = function(\stdClass $data): void {
+
+	if($data->e->acceptAllocate()) {
+		return;
+	}
+
+	$data->url = \structure\StructureUi::urlBankOperations($data->eStructure);
+
+	if(Route::getRequestedWith() === 'ajax') {
+		throw new ViewAction($data, ':panelClosed');
+	}
+
+	// Redirection provisoire, cette adresse rouvre le panneau quand l'opération attend de nouveau une écriture
+	throw new RedirectAction($data->url, httpStatus: 'HTTP/1.1 302 Found');
+
+};
+
 new \bank\CashflowPage(function($data) {
 
 	\structure\StructureLib::load($data, accounting: TRUE);
@@ -290,7 +311,9 @@ new \bank\CashflowPage(function($data) {
 			throw new NotExistsAction();
 		}
 
-		if($e['account']['accountNumber'] === NULL) {
+		// Une opération nouvelle attend le numéro de sa banque pour s'écrire. Celle qu'un import FEC a déjà rapprochée a sa
+		// ligne de banque : le panneau qui modifie ou dissocie ses écritures passe par ces pages
+		if($e['account']['accountNumber'] === NULL and $e['status'] !== \bank\Cashflow::ALLOCATED) {
 			throw new NotExistsAction();
 		}
 
@@ -298,11 +321,9 @@ new \bank\CashflowPage(function($data) {
 
 	})
 	->quick(['suggestedThirdParty', 'suggestedMethod'])
-	->read('allocate', function($data) {
+	->read('allocate', function($data) use($validatePanel) {
 
-		if($data->e->acceptAllocate() === FALSE) {
-			throw new RedirectAction(\structure\StructureUi::urlBankOperations($data->eStructure));
-		}
+		$validatePanel($data);
 
 		if(\financialYear\HasVatLib::prepare($data, \financialYear\FinancialYearLib::getByDate($data->e['date']), 'cashflowAllocate')) {
 			throw new ViewAction($data, 'financialYear/hasVat:panel');
@@ -371,6 +392,7 @@ new \bank\CashflowPage(function($data) {
 
 		$chargeRefusal = ($data->proofWriting === NULL) ? NULL : \preaccounting\BankLib::getChargeRefusal($data->eStructure, $data->e, $data->eStructure['eFinancialYear']);
 		$data->proofWriting = \proof\WritingLib::applyChargeRefusal($data->eStructure, $data->proofWriting, $chargeRefusal, $data->e);
+		$data->chargeRefusal = NULL;
 
 		$data->cProof = $data->eStructure->canProof() ? \proof\WritingLib::getByCashflows($data->cCashflowGroup) : new Collection();
 
@@ -393,6 +415,12 @@ new \bank\CashflowPage(function($data) {
 					$data->cPatternOperation = \preaccounting\BankLib::getAllocateOperations($data->eStructure, $data->e, $data->amount, $data->eStructure['eFinancialYear']);
 				}
 
+				// Sans justificatif, aucun autre champ ne dit pourquoi l'écriture reste vide
+				if($data->proofWriting === NULL and $data->cPatternOperation->empty()) {
+					$chargeRefusal = \preaccounting\BankLib::getChargeRefusal($data->eStructure, $data->e, $data->eStructure['eFinancialYear']);
+					$data->chargeRefusal = $chargeRefusal;
+				}
+
 			} else if($data->proofWriting !== NULL and $data->proofWriting['used'] and $data->ePatternSelected->empty()) {
 				\preaccounting\BankLib::applyAllocateAccount($data->eStructure, $data->e, $data->cPatternOperation, $data->eStructure['eFinancialYear']);
 			}
@@ -402,11 +430,12 @@ new \bank\CashflowPage(function($data) {
 		// Le journal que l'enregistrement prendrait, d'où que vienne le compte de l'écriture préremplie
 		$data->eJournalCode = \journal\OperationLib::getJournalCodeByDefault($data->cPatternOperation, $data->eStructure['eFinancialYear']);
 
-		// À l'engagement, l'opération règle la facture d'achat que le justificatif porte : son journal est celui des achats, comme à la saisie de la facture
+		// Un justificatif d'achat repris, ou réglé à l'engagement par l'opération, met l'écriture au journal des achats,
+		// comme sa saisie depuis le journal (`journal/page/operation.p.php`)
 		if(
 			$data->eJournalCode->empty() and
 			$data->proofWriting !== NULL and
-			$data->proofWriting['fill'] === \proof\WritingLib::INVOICE_FIRST and
+			($data->proofWriting['fill'] === \proof\WritingLib::INVOICE_FIRST or $data->proofWriting['used']) and
 			$data->proofWriting['cProof']->count() === 1 and
 			$data->proofWriting['eProof']['direction'] === \proof\Proof::IN and
 			in_array($data->proofWriting['eProof']['nature'], [\proof\Proof::INVOICE, \proof\Proof::CREDIT_NOTE, \proof\Proof::RECEIPT, \proof\Proof::PAYMENT_SCHEDULE], TRUE)
@@ -437,13 +466,13 @@ new \bank\CashflowPage(function($data) {
 		$data->restrictsIntracomGoods = (\vat\DeclarationLib::getCerfa($data->eStructure['eFinancialYear']) === \vat\Declaration::CA12);
 
 		$data->withoutProof = ($data->cCashflowGroup->count() === 1 and $data->e->canProofStatus() and $data->e->acceptWithoutProof())
-			? \proof\WithoutProofLib::prepare($data->eStructure, $data->eStructure['eFinancialYear'], $data->amount)
+			? \proof\WithoutProofLib::prepare($data->eStructure, $data->eStructure['eFinancialYear'])
 			: NULL;
 
 		if($data->eStructure['eFinancialYear']->isCashReceipts()) {
 
 			// Les comptes que le rattachement propose d'office, un d'achat et un de vente
-			$data->cAccount = \account\AccountLib::askByClasses(array_map(strval(...), \journal\CashReceiptsBookLib::DEFAULT_ACCOUNTS));
+			$data->cAccount = \account\AccountLib::askByClasses(array_map(strval(...), \journal\CashReceiptsBookLib::DEFAULT_ACCOUNTS), $data->eStructure['eFinancialYear']);
 
 		} else {
 
@@ -608,7 +637,7 @@ new \bank\CashflowPage(function($data) {
 
 		throw new ViewAction($data);
 
-	}, addValidate: ['acceptAllocate'])
+	}, addValidate: [\bank\CashflowLib::validateAllocate(...), 'acceptAllocate'])
 	->write('selectWithoutProof', function($data) {
 
 		$treatment = POST('missingTreatment');
@@ -645,7 +674,11 @@ new \bank\CashflowPage(function($data) {
 
 			$data->eFinancialYear = $eOperationUpdated['financialYear'];
 
-			$data->eOperation = \proof\WithoutProofLib::getOperation($treatment, $accountNumber, $accountLabelSuggested, $data->e['type'], abs($data->e['amount']), $eOperationUpdated['description'], $data->e['date'], $data->eFinancialYear);
+			// L'écriture garde sa date, qui décide de sa période de TVA : celle de la banque ne sert qu'à la création
+			$data->hasVat = \structure\ConfigurationLib::getHasVatByDate($data->eStructure, $eOperationUpdated['date']);
+
+			$data->eOperation = \proof\WithoutProofLib::getOperation($treatment, $accountNumber, $accountLabelSuggested, $data->e['type'], abs($data->e['amount']), $eOperationUpdated['description'], $eOperationUpdated['date'], $data->eFinancialYear);
+			$data->eOperation['document'] = $eOperationUpdated['document'];
 			$data->eOperation['id'] = $eOperationUpdated['id'];
 			$data->eOperation['thirdParty'] = $eOperationUpdated['thirdParty'];
 			$data->eOperation['isRequested'] = TRUE;
@@ -717,7 +750,9 @@ new \bank\CashflowPage(function($data) {
 				throw new NotExpectedAction('Payer');
 			}
 
-			$associates = \proof\WritingLib::getAssociates($_POST);
+			// Une trame remplace la ligne de l'associé sans défaire ce choix, et une autre ligne prend alors son rang : le compte de
+			// l'associé ne va qu'à la ligne que la page a déclarée comme la sienne
+			$associates = array_intersect_key(\proof\WritingLib::getAssociates($_POST), POST('associateLine', 'array'));
 
 		} else {
 			\journal\OperationLib::checkAccountNumbers($_POST);
@@ -726,43 +761,26 @@ new \bank\CashflowPage(function($data) {
 		// prepareOperations() lève depuis son propre FailWatch, qui ne rend que ses erreurs : celles de la page se valident avant
 		$fw->validate();
 
-		\journal\Operation::model()->beginTransaction();
-
-		// Le premier verrou de la transaction, avant toute lecture qui en figerait l'instantané
-		\bank\CashflowLib::lockSupplierDebt($data->eStructure['eFinancialYear'], $_POST);
-
+		// La saisie d'associé réécrit la grille en écritures, et le verrou des fournisseurs comme la bascule de TVA lisent la grille postée
 		$input = $isAssociate ? \proof\WritingLib::createAssociate($_POST, $associates) : $_POST;
 
-		$cOperation = \journal\OperationLib::prepareOperations($data->eStructure, $input, eCashflow: $data->e, manualFrom: \journal\CashReceiptsBookLib::FROM_BANK);
+		// Un doute que l'enregistrement a trouvé sans choix posté se montre avec sa case, à côté du refus ; un refus de
+		// la même règle retire la case qu'un envoi précédent avait posée
+		try {
+			$cOperation = \bank\CashflowLib::allocate($data->eStructure, $data->e, $data->eStructure['eFinancialYear'], $input, $withoutProof, $_POST);
+		} catch(\FailAction $action) {
 
-		if($cOperation->empty() === TRUE) {
-			\Fail::log('Cashflow::allocate.noOperation');
-		} else if($withoutProof and POST('missingTreatment') === \proof\WithoutProofLib::CHARGE) {
+			$data->fw = $action->getFailWatch();
 
-			if(\proof\WithoutProofLib::isChargeWithoutVat($cOperation)) {
-				\journal\OperationLib::markWithoutProof($cOperation->first()['hash']);
-			} else {
-				\bank\Cashflow::fail('missingTreatment.vat', wrapper: 'missingTreatment');
+			if($data->e['writingAlerts'] === [] and \bank\WritingAlertLib::isRefused($data->fw) === FALSE) {
+				throw $action;
 			}
 
+			$data->writingAlerts = $data->e['writingAlerts'];
+
+			throw new ViewAction($data, ':doAllocateAlert');
+
 		}
-
-		\bank\CashflowLib::checkSupplierDebt($data->eStructure['eFinancialYear'], $cOperation);
-
-		if($fw->ok()) {
-			\asset\AssetLib::writeVatFlip($cOperation, $data->e, $_POST);
-		}
-
-		\financialYear\HasVatLib::checkOperations($data->eStructure, $cOperation);
-
-		if($fw->ko()) {
-			\journal\Operation::model()->rollBack();
-		} else {
-			\preaccounting\SuggestionLib::deleteBy($data->e, new \selling\Invoice());
-			\journal\Operation::model()->commit();
-		}
-
-		$fw->validate();
 
 		$ePattern = \journal\PatternLib::getById(POST('pattern', '?int'));
 
@@ -781,9 +799,9 @@ new \bank\CashflowPage(function($data) {
 			);
 		}
 
-		throw new ReloadAction('bank', 'Cashflow::allocated');
+		throw new ReloadAction('bank', \vat\SettlementLib::isRejectionUnmatched($cOperation) ? 'Cashflow::allocatedRejection' : 'Cashflow::allocated');
 
-	}, addValidate: ['acceptAllocate'])
+	}, addValidate: [\bank\CashflowLib::validateAllocate(...), 'acceptAllocate'])
 	/* Une écriture qui règle plusieurs opérations bancaires d'un coup, saisie en partant du relevé.
 	 *
 	 * Le chemin est l'exact miroir de celui du livre journal : les écritures naissent d'abord sans
@@ -811,11 +829,14 @@ new \bank\CashflowPage(function($data) {
 			\Fail::log('Cashflow::allocateGroup.paymentMethod');
 		}
 
+		\bank\CashflowLib::checkAssetSplit($cCashflow, $_POST);
+
 		$fw->validate();
 
-		// La date de règlement est celle de la dernière opération bancaire du groupe, celle qui solde
-		// la pièce. Le mode de paiement est saisi une fois pour tout le groupe, comme sur une opération
-		// seule : les deux se posent donc à la main sur chaque ligne, la grille ne les y écrivant pas.
+		// Le mode de paiement est saisi une fois pour tout le groupe, comme sur une opération seule, et la date de
+		// règlement est celle des opérations : la grille n'écrit ni l'un ni l'autre, ils se posent donc à la main sur
+		// chaque ligne. Des opérations de même date font une seule écriture, à leur date ; sinon chaque écriture
+		// reprend celle de son opération (`CashflowLib::splitGroupInput()`).
 		$input = $_POST;
 		$amounts = $input['amount'] ?? [];
 		$input['paymentDate'] = array_fill_keys(array_keys($amounts), $cCashflow->last()['date']);
@@ -828,43 +849,75 @@ new \bank\CashflowPage(function($data) {
 			// avant d'écrire, un statut relu après les insertions la croiserait
 			\bank\CashflowLib::lockSupplierDebt($data->eStructure['eFinancialYear'], $input);
 
+			$cOperation = new \Collection();
+
 			if(\bank\CashflowLib::lockWaiting($cCashflow) === FALSE) {
 				\Fail::log('Operation::cashflow.notWaiting');
-				$cOperation = new \Collection();
 			} else {
 
-				$cOperation = \journal\OperationLib::prepareOperations($data->eStructure, $input, manualFrom: \journal\CashReceiptsBookLib::FROM_BANK);
+				// Une écriture par opération quand leurs dates diffèrent, chacune à la date de son relevé. Chacune s'écrit
+				// entière avant la suivante, comme des gestes faits l'un après l'autre : le solde du fournisseur et ce que
+				// la cession laisse à basculer se lisent sur les écritures déjà écrites, jamais sur les suivantes.
+				foreach(\bank\CashflowLib::splitGroupInput($cCashflow, $input) as $part) {
 
-				if($cOperation->empty()) {
-					\Fail::log('Cashflow::allocate.noOperation');
-				} else {
+					$cOperationPart = \journal\OperationLib::prepareOperations($data->eStructure, $part['input'], manualFrom: \journal\CashReceiptsBookLib::FROM_BANK);
 
-					if(\journal\OperationLib::getAmountLeftToAttach($cOperation) !== \bank\CashflowLib::getGroupAmount($cCashflow)) {
+					if($cOperationPart->empty()) {
+						\Fail::log('Cashflow::allocate.noOperation');
+						break;
+					}
+
+					// Le partage pose sur chaque écriture le montant de son opération : un écart dit que la grille
+					// n'égale pas le total du groupe
+					if(\journal\OperationLib::getAmountLeftToAttach($cOperationPart) !== \bank\CashflowLib::getGroupAmount($part['cCashflow'])) {
 						\Fail::log('Cashflow::allocateGroup.unbalanced');
 					}
 
-					\journal\OperationLib::validateAttachBankAccount($cCashflow, \journal\OperationLib::getGroupsForAttach($cOperation->getIds()));
+					\journal\OperationLib::validateAttachBankAccount($part['cCashflow'], \journal\OperationLib::getGroupsForAttach($cOperationPart->getIds()));
+
+					\bank\CashflowLib::checkSupplierDebt($data->eStructure['eFinancialYear'], $cOperationPart);
+
+					\financialYear\HasVatLib::checkOperations($data->eStructure, $cOperationPart);
+
+					if($fw->ok()) {
+
+						\bank\CashflowLib::attachOperations(
+							$part['cCashflow'],
+							$cOperationPart->getIds(),
+							\journal\OperationLib::getThirdPartyByHashes([$cOperationPart->first()['hash']]),
+							areCreated: TRUE
+						);
+
+						// Le rattachement a donné un nouveau hash à l'écriture, en base seulement, et la bascule s'écrit
+						// sous celui que portent ses lignes
+						$cOperationPart->setColumn('hash', \journal\OperationLib::getById($cOperationPart->first()['id'])['hash']);
+
+						// La TVA d'une cession devient exigible à chaque encaissement (CGI, art. 298 bis, I, 2°) : chaque
+						// écriture bascule la part de son règlement, la dernière le reste. La bascule se rattache à la
+						// dernière opération de l'écriture et vient après ses contreparties : ses deux lignes se compensent,
+						// elles n'ont pas leur place dans le montant que chaque opération vient rattacher.
+						\asset\AssetLib::writeVatFlip($cOperationPart, $part['cCashflow']->last(), $part['input']);
+						\vat\SettlementLib::writeFlip($cOperationPart->first()['hash']);
+
+						$cOperation->mergeCollection($cOperationPart);
+
+					} else {
+						// Une écriture refusée arrête le partage : les suivantes ne s'écriraient que pour être annulées
+						break;
+					}
 
 				}
 
 			}
 
-			\bank\CashflowLib::checkSupplierDebt($data->eStructure['eFinancialYear'], $cOperation);
-
-			\financialYear\HasVatLib::checkOperations($data->eStructure, $cOperation);
+			// Le groupe règle ensemble une facture ouverte : le doute se juge au total, sur toutes ses écritures
+			$data->writingAlerts = [];
 
 			if($fw->ok()) {
+				$data->writingAlerts = \bank\WritingAlertLib::check($data->eStructure['eFinancialYear'], $cCashflow, $cOperation, abs(\bank\CashflowLib::getGroupAmount($cCashflow)), \bank\WritingAlertLib::getChosen($_POST));
+			}
 
-				\bank\CashflowLib::attachOperations(
-					$cCashflow,
-					$cOperation->getIds(),
-					\journal\OperationLib::getThirdPartyByHashes([$cOperation->first()['hash']])
-				);
-
-				// La bascule ne se rattache qu'à la dernière opération bancaire, celle qui solde la pièce et en
-				// donne la date de règlement, et après les contreparties : ses deux lignes se compensent, elles
-				// n'ont pas leur place dans le montant que chaque opération vient rattacher.
-				\asset\AssetLib::writeVatFlip($cOperation, $cCashflow->last(), $input);
+			if($fw->ok()) {
 
 				foreach($cCashflow as $eCashflow) {
 					\preaccounting\SuggestionLib::deleteBy($eCashflow, new \selling\Invoice());
@@ -876,6 +929,11 @@ new \bank\CashflowPage(function($data) {
 			\journal\Operation::model()->rollBack();
 		} else {
 			\journal\Operation::model()->commit();
+		}
+
+		if($data->writingAlerts !== [] or \bank\WritingAlertLib::isRefused($fw)) {
+			$data->fw = $fw;
+			throw new ViewAction($data, ':doAllocateAlert');
 		}
 
 		$fw->validate();
@@ -897,23 +955,29 @@ new \bank\CashflowPage(function($data) {
 			);
 		}
 
-		throw new ReloadAction('bank', 'Cashflow::allocatedGroup');
+		throw new ReloadAction('bank', \vat\SettlementLib::isRejectionUnmatched($cOperation) ? 'Cashflow::allocatedGroupRejection' : 'Cashflow::allocatedGroup');
 
-	}, addValidate: ['acceptAllocate'])
-	->read('attach', function($data) {
+	}, addValidate: [\bank\CashflowLib::validateAllocate(...), 'acceptAllocate'])
+	->read('attach', function($data) use($validatePanel) {
 
-		if($data->eStructure['eFinancialYear']->isAccrualEnabled()) {
-			throw new NotExpectedAction('Attach is closed on an accrual financial year');
+		$validatePanel($data);
+
+		$data->isLink = \journal\OperationLib::acceptLinkByDate($data->e);
+
+		if($data->isLink === FALSE and $data->eStructure['eFinancialYear']->isAccrualEnabled()) {
+			throw new NotExpectedAction('Cashflow #'.$data->e['id'].' is not dated in an accrual financial year');
 		}
 
 		$data->eThirdParty = \thirdParty\ThirdPartyLib::getById(GET('thirdParty'));
 
-		// L'astuce parle de la contrepartie en compte 512, que le livre ne montre pas
-		$data->tip = $data->eStructure['eFinancialYear']->isCashReceipts() ? NULL : \structure\TipLib::pickOne($data->eUserOnline, 'accounting-cashflow-attach');
+		// Le doute d'un doublon ouvre le panneau sur l'écriture qu'il a trouvée (`WritingAlertLib::getBankLines()`)
+		$data->cOperationSelected = $data->isLink ?
+			\journal\OperationLib::getForLinkSelected($data->e, GET('operations', 'array')) :
+			new Collection();
 
 		throw new ViewAction($data);
 
-	}, addValidate: ['acceptAllocate'])
+	})
 	->read('calculateAttach', function($data) {
 
 		$data->eThirdParty = \thirdParty\ThirdPartyLib::getById(GET('thirdParty'));
@@ -928,11 +992,24 @@ new \bank\CashflowPage(function($data) {
 		}
 		$data->cOperation = $cOperationAll;
 
+		// Le panneau montre à l'engagement chaque ligne de l'écriture choisie
+		foreach($data->cOperationSelected as $eOperation) {
+			$eOperation['cOperationLine'] = $data->cOperation->find(fn($e) => $e['hash'] === $eOperation['hash']);
+		}
+
+		$data->isLink = \journal\OperationLib::acceptLinkByDate($data->e);
+		$data->isLinkAccepted = ($data->isLink and $data->cOperation->notEmpty() and \journal\OperationLib::getLinkRefusal($data->e, $data->cOperation) === NULL);
+
 		$data->isAttachAccepted = \journal\OperationLib::acceptAttach(new Collection([$data->e]), $data->cOperation);
+
+		$getTotal = fn(Collection $cOperation): float => round($cOperation->sum(fn($e) => $e['type'] === \journal\Operation::CREDIT ? -1 * $e['amount'] : $e['amount']), 2);
+
+		$data->totalBank = $getTotal($data->cOperation->find(fn($e) => \account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS)));
+		$data->isAttachBalanced = (round($data->e['amount'] + $getTotal($data->cOperation), 2) === 0.0);
 
 		throw new ViewAction($data);
 
-	}, addValidate: ['acceptAllocate'])
+	}, addValidate: [\bank\CashflowLib::validateAttach(...), 'acceptAttach'])
 	->write('doAttach', function($data) {
 
 		\bank\CashflowLib::getImportData($data->e);
@@ -943,41 +1020,48 @@ new \bank\CashflowPage(function($data) {
 			\bank\Cashflow::fail('operationsRequiredForAttach', wrapper: 'operation');
 		}
 
+		$cOperationGroup = \journal\OperationLib::getGroupsForAttach(POST('operations', 'array'));
+
+		// À l'engagement, le rattachement n'écrit rien : ni tiers à choisir, ni exercice ouvert à exiger
+		if(\journal\OperationLib::isLinkSubmitted($data->e, $cOperationGroup)) {
+
+			if(post_exists('operations')) {
+				\journal\OperationLib::validateLink($data->e, $cOperationGroup, 'operation');
+			}
+
+			$fw->validate();
+
+			\bank\CashflowLib::link($data->e, $cOperationGroup->first(), 'operation');
+
+			// Ouvert depuis l'alerte d'un panneau sans page dessous (`CashflowAttach.setOrigin()`) : celui d'un justificatif ou
+			// d'un rapprochement, rechargé, rejouerait un formulaire que l'opération n'accepte plus
+			if(POST('origin') === 'panel') {
+				throw new RedirectAction(\bank\CashflowUi::url($data->e).'?success=bank\\Cashflow::attached');
+			}
+
+			throw new ReloadAction('bank', 'Cashflow::attached');
+
+		}
+
 		$cOperation = \journal\OperationLib::getOperationsForAttach(POST('operations', 'array'));
 
 		// Au livre, le tiers est facultatif : chaque écriture rattachée en répond par son propre exercice, jamais par
 		// l'exercice affiché ni par ce qui est posté
 		$eThirdParty = \thirdParty\ThirdPartyLib::getById(POST('thirdParty'));
-		$isCashReceipts = (
-			$cOperation->notEmpty() and
-			$cOperation->contains(fn(\journal\Operation $eOperation) => $eOperation['financialYear']->isCashReceipts() === FALSE) === FALSE
-		);
+		$isCashReceipts = \journal\OperationLib::isCashReceiptsForAttach($cOperation);
 
 		if($eThirdParty->empty() and $isCashReceipts === FALSE) {
 			\bank\Cashflow::fail('thirdPartyRequiredForAttach', wrapper: 'third-party');
 		}
 
 		if($cOperation->contains(fn(\journal\Operation $eOperation) => $eOperation['financialYear']->acceptAdd() === FALSE)) {
-			\bank\Cashflow::fail('operationsClosedForAttach', wrapper: 'operation');
+			\bank\Cashflow::fail('operationsClosedForAttach', [$isCashReceipts], wrapper: 'operation');
 		}
 
-		// L'écriture de banque prend la date du mouvement et l'exercice des écritures qu'elle solde
-		if($cOperation->contains(fn(\journal\Operation $eOperation) => \financialYear\FinancialYearLib::isDateInFinancialYear($data->e['date'], $eOperation['financialYear']) === FALSE)) {
-			\bank\Cashflow::fail('operationsFinancialYearForAttach', wrapper: 'operation');
-		}
+		$cCashflow = new Collection([$data->e]);
 
-		// Le compte d'un cahier de caisse ne reçoit que ce que le cahier écrit (`Operation::accountLabel.register`)
-		$holders = \cash\RegisterLib::getHoldersForEntries($cOperation);
-
-		if($holders !== []) {
-
-			$key = array_key_first($holders);
-
-			\bank\Cashflow::fail('operationsRegisterForAttach', [$holders[$key], $cOperation[$key]], wrapper: 'operation');
-
-		}
-
-		\journal\OperationLib::validateAttach(new Collection([$data->e]), \journal\OperationLib::getGroupsForAttach(POST('operations', 'array')));
+		\journal\OperationLib::validateAttachBankAccount($cCashflow, $cOperationGroup);
+		\journal\OperationLib::validateAttach($cCashflow, $cOperationGroup);
 
 		$fw->validate();
 
@@ -985,7 +1069,7 @@ new \bank\CashflowPage(function($data) {
 
 		throw new ReloadAction('bank', 'Cashflow::attached');
 
-	}, addValidate: ['acceptAllocate']);
+	}, addValidate: [\bank\CashflowLib::validateAttach(...), 'acceptAttach']);
 
 new \bank\CashflowPage(function($data) {
 
@@ -999,7 +1083,7 @@ new \bank\CashflowPage(function($data) {
 
 		throw new ReloadAction('bank', 'Cashflow::deleted');
 
-	})
+	}, validate: ['canDelete', 'acceptDelete'])
 	->doUpdateProperties('undoDelete', ['status'],
 		function($data) {
 
@@ -1012,9 +1096,7 @@ new \bank\CashflowPage(function($data) {
 	)
 	->read('updateProofStatus', function($data) {
 
-		$cOperation = \proof\WithoutProofLib::getOperationsByElement($data->e);
-		$data->e['vatDeductible'] = \proof\WithoutProofLib::getDeductibleVat($cOperation);
-		$data->e['eOperationVat'] = \proof\WithoutProofLib::getDeductibleVatOperation($cOperation);
+		$data->hasVat = \structure\ConfigurationLib::getHasVatByDate($data->eStructure, $data->e['date']);
 
 		throw new ViewAction($data);
 
@@ -1082,12 +1164,56 @@ new \bank\CashflowPage(function($data) {
 
 		$fw->validate();
 
+		$excessesBefore = \vat\SettlementLib::readExcesses(($action === 'delete') ? \journal\OperationLib::getHashes($cOperation) : []);
+
 		\journal\OperationLib::unlinkCashflow($data->e, $action);
+
+		$excesses = \vat\SettlementLib::getNewExcesses($excessesBefore);
 
 		// Ouvert depuis la page d'une écriture que le geste vient de supprimer : recharger l'URL courante rejouerait la
 		// page d'une écriture qui n'existe plus. Le livre journal de son exercice est le lieu qui la contenait.
 		if($action === 'delete' and POST('origin') === 'operation' and $cOperation->notEmpty()) {
-			throw new RedirectAction(\structure\StructureUi::urlFinancialYear($cOperation->first()['financialYear'], $data->eStructure).'/journal/livre-journal?success=bank\\Cashflow::deallocated.delete');
+
+			$url = \structure\StructureUi::urlFinancialYear($cOperation->first()['financialYear'], $data->eStructure).'/journal/livre-journal';
+
+			// Une adresse ne porte pas le montant ni la facture : le message suit la navigation ajax
+			if($excesses !== []) {
+
+				$t = new AjaxTemplate();
+				$t->ajaxRedirect($url, purgeLayers: TRUE);
+				$t->js()->success('journal', 'Operation::deletedVatExcess', ['excesses' => $excesses]);
+
+				throw new JsonAction($t->pushInstructions()->getOutput());
+
+			}
+
+			throw new RedirectAction($url.'?success=bank\\Cashflow::deallocated.delete');
+
+		}
+
+		// Ouvert depuis la file « À traiter » d'un cahier de caisse, dont le versement attend ce virement
+		$eRegister = (POST('origin') === 'panel') ? \cash\RegisterLib::getById(POST('register', 'int')) : new \cash\Register();
+
+		if($eRegister->notEmpty()) {
+
+			$url = \structure\StructureUi::urlCash($eRegister, $data->eStructure).'&panel=todo';
+
+			if($excesses !== []) {
+
+				$t = new AjaxTemplate();
+				$t->ajaxRedirect($url, purgeLayers: TRUE);
+				$t->js()->success('journal', 'Operation::deletedVatExcess', ['excesses' => $excesses]);
+
+				throw new JsonAction($t->pushInstructions()->getOutput());
+
+			}
+
+			throw new RedirectAction($url.'&success=bank\\Cashflow::deallocated.'.$action);
+
+		}
+
+		if($excesses !== []) {
+			throw new ReloadAction('journal', 'Operation::deletedVatExcess', ['excesses' => $excesses]);
 		}
 
 		throw new ReloadAction('bank', 'Cashflow::deallocated.'.$action);

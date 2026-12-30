@@ -45,7 +45,7 @@ class SynthesisUi {
 
 		if($baseRespondents <= QuotationSetting::SAMPLE_ALERT) {
 
-			$text = s("{value} fermes renseignent leurs prix en {base}. L'échantillon est réduit, nous vous suggérons d'interpréter ces chiffres avec prudence.", [
+			$text = p("{value} ferme renseigne ses prix en {base}. L'échantillon est réduit, lisez ces chiffres avec prudence.", "{value} fermes renseignent leurs prix en {base}. L'échantillon est réduit, lisez ces chiffres avec prudence.", $baseRespondents, [
 				'value' => \util\TextUi::number($baseRespondents),
 				'base' => encode($base),
 			]);
@@ -60,7 +60,7 @@ class SynthesisUi {
 
 		}
 
-		return \main\DesignUi::getCallout('info', s("{value} fermes renseignent leurs prix en {base}, l'échantillon reste modeste, ces écarts sont à lire avec prudence.", [
+		return \main\DesignUi::getCallout('info', s("{value} fermes renseignent leurs prix en {base}. L'échantillon reste modeste, lisez ces écarts avec prudence.", [
 			'value' => \util\TextUi::number($baseRespondents),
 			'base' => encode($base),
 		]));
@@ -158,7 +158,7 @@ class SynthesisUi {
 		$base = $this->getBaseName($filters);
 
 		$taxes = ($filters['type'] === Reference::PRO) ? s("Prix HT") : s("Prix TTC");
-		$channel = ($filters['type'] === Reference::PRO) ? s("Vente aux magasins") : s("Vente directe");
+		$channel = ($filters['type'] === Reference::PRO) ? s("Vente en magasin") : s("Vente directe");
 
 		// En pied de la carte du verdict, dont le rembourrage fait déjà la marge du bas.
 		return \main\DesignUi::getFigures([

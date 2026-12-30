@@ -23,7 +23,8 @@ class EnterStateTest extends MembershipRequestFixtureTest {
 	public function tearDown(): void {
 
 		\session\SessionLib::delete(MembershipRequestLib::getSessionKey($this->getStructure($this->amap)));
-		\session\SessionLib::delete(MembershipRequestLib::getSessionKeySubmittedAt($this->getStructure($this->amap)));
+		\session\SessionLib::delete(MembershipRequestLib::getSessionKeySentAt($this->getStructure($this->amap)));
+		\session\SessionLib::delete(MembershipRequestLib::getSessionKeyEmail($this->getStructure($this->amap)));
 
 		\user\ConnectionLib::setOnline($this->getUser(self::USER));
 

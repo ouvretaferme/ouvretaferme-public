@@ -94,11 +94,13 @@ class CashflowModel extends \ModuleModel {
 			'fingerprint' => ['text8', 'min' => 1, 'max' => NULL, 'collate' => 'general', 'null' => TRUE, 'cast' => 'string'],
 			'isSuggestedMethodEdited' => ['bool', 'cast' => 'bool'],
 			'declined' => ['bool', 'cast' => 'bool'],
+			'importAccountNumber' => ['text8', 'min' => 1, 'max' => NULL, 'null' => TRUE, 'cast' => 'string'],
+			'importVatRate' => ['decimal', 'digits' => 5, 'decimal' => 2, 'min' => 0, 'max' => 100, 'null' => TRUE, 'cast' => 'float'],
 			'apiOrder' => ['int16', 'min' => 0, 'max' => NULL, 'null' => TRUE, 'cast' => 'int'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'date', 'bookingDate', 'type', 'amount', 'fitid', 'name', 'memo', 'remittance', 'account', 'import', 'status', 'reconciliationStatus', 'isSuggestionCalculated', 'createdAt', 'updatedAt', 'createdBy', 'cashStatus', 'proofStatus', 'proofReason', 'proofReasonText', 'suggestedMethod', 'suggestedThirdParty', 'thirdPartyIban', 'transactionCode', 'fingerprint', 'isSuggestedMethodEdited', 'declined', 'apiOrder'
+			'id', 'date', 'bookingDate', 'type', 'amount', 'fitid', 'name', 'memo', 'remittance', 'account', 'import', 'status', 'reconciliationStatus', 'isSuggestionCalculated', 'createdAt', 'updatedAt', 'createdBy', 'cashStatus', 'proofStatus', 'proofReason', 'proofReasonText', 'suggestedMethod', 'suggestedThirdParty', 'thirdPartyIban', 'transactionCode', 'fingerprint', 'isSuggestedMethodEdited', 'declined', 'importAccountNumber', 'importVatRate', 'apiOrder'
 		]);
 
 		$this->propertiesToModule += [
@@ -324,6 +326,14 @@ class CashflowModel extends \ModuleModel {
 
 	public function whereDeclined(...$data): CashflowModel {
 		return $this->where('declined', ...$data);
+	}
+
+	public function whereImportAccountNumber(...$data): CashflowModel {
+		return $this->where('importAccountNumber', ...$data);
+	}
+
+	public function whereImportVatRate(...$data): CashflowModel {
+		return $this->where('importVatRate', ...$data);
 	}
 
 	public function whereApiOrder(...$data): CashflowModel {

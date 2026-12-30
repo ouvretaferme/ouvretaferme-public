@@ -16,7 +16,7 @@ Class BalanceUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Il n'y a aucune écriture comptable sur cet exercice"),
-			s("La balance se calcule automatiquement à partir des écritures comptables."),
+			s("La balance est calculée automatiquement à partir des écritures comptables."),
 			$buttons
 		);
 
@@ -97,8 +97,8 @@ Class BalanceUi {
 					'startDate' => s("À partir du {value}", \util\DateUi::numeric($value, \util\DateUi::DATE)),
 					'endDate' => s("Jusqu'au {value}", \util\DateUi::numeric($value, \util\DateUi::DATE)),
 					'precision' => self::getPrecisionLabel((int)$value),
-					'summary' => s("Avec la synthèse par compte"),
-					'proof' => s("Visualiser la part d'écritures justifiées"),
+					'summary' => s("Avec la synthèse par classe"),
+					'proof' => s("Avec le montant non justifié"),
 				};
 			}
 
@@ -123,7 +123,7 @@ Class BalanceUi {
 			// lui elle retomberait sur le dernier exercice que le membre a ouvert.
 			suggestionsBody: ['structure' => $eStructure['id'], 'financialYear' => $eFinancialYear['id']] + $filters,
 			tokens: $tokens,
-			placeholder: s("Compte, période, précision..."),
+			placeholder: s("Compte, période, précision…"),
 			clear: ($filters === []) ? NULL : self::url($eStructure, $eFinancialYear, []),
 			folded: TRUE,
 			chips: $chips,
@@ -231,13 +231,13 @@ Class BalanceUi {
 
 		}
 
-		$label = s("Avec la synthèse par compte");
+		$label = s("Avec la synthèse par classe");
 
 		if($matches($label)) {
 			$add('summary', ['summary' => '1'], $label);
 		}
 
-		$label = s("Visualiser la part d'écritures justifiées");
+		$label = s("Avec le montant non justifié");
 
 		if($hasProof and $matches($label)) {
 			$add('proof', ['proof' => '1'], $label);
@@ -321,50 +321,60 @@ Class BalanceUi {
 				if($lastClass !== NULL and $lastClass !== (int)mb_substr($class, 0, 1)) {
 					$h .= $this->displaySummary($this->getSumByClass($lastClass, $balance, $balancePrevious), $hasPrevious, $showProof);
 				}
+
+				if($lastClass !== (int)mb_substr($class, 0, 1)) {
+					$h .= $this->getClassTitle($this->getSumByClass((int)mb_substr($class, 0, 1), $balance, $balancePrevious), $hasPrevious ? $eFinancialYearPrevious->getLabel() : NULL);
+				}
 			}
 
+			// Le libellé suit le numéro : celui du plan de l'exercice qui porte la ligne, même absent (un compte sans
+			// racine ni compte sous lui dans ce plan), jamais celui d'un autre plan
 			if(isset($lineCurrent['account'])) {
 				$account = $lineCurrent['account'];
+				$accountLabel = $lineCurrent['accountLabel'];
+				$eFinancialYearLine = $eFinancialYear;
 			} else {
 				$account = $linePrevious['account'];
+				$accountLabel = $linePrevious['accountLabel'];
+				$eFinancialYearLine = $eFinancialYearPrevious;
 			}
-			$urlAccountDetail = \structure\StructureUi::urlFinancialYear($eFinancialYearPrevious).'/journal/livre-journal?accountLabel='.encode($lineCurrent['accountDetail'] ?? $linePrevious['accountDetail'] ?? '');
+			$accountDetail = $lineCurrent['accountDetail'] ?? $linePrevious['accountDetail'] ?? '';
+			$urlAccountDetail = \structure\StructureUi::urlFinancialYear($eFinancialYearLine).'/journal/livre-journal?accountLabel='.encode($accountDetail);
+			$hasNonJustified = ($showProof and $lineCurrent['isControlled'] and round($lineCurrent['nonJustified'], 2) !== 0.0);
 			$h .= '<tr>';
-				$h .= '<td class="text-end">';
+				$h .= '<td class="text-end journal-balance-number util-table-stack-ahead">';
 					if(isset($lineCurrent['account'])) {
-						$h .= new \overview\CommonUi()->getDropdownClass(\structure\Structure::getConnected(), $eFinancialYear, $account, withoutProofLabel: ($hasProof and $lineCurrent['isControlled']) ? (string)$class : NULL);
+						$h .= new \overview\CommonUi()->getDropdownClass(\structure\Structure::getConnected(), $eFinancialYear, $account, withoutProofLabel: ($hasProof and $lineCurrent['isControlled']) ? (string)$class : NULL, isBadge: TRUE);
 					} else {
-						$h .= new \overview\CommonUi()->getDropdownClass(\structure\Structure::getConnected(), $eFinancialYearPrevious, $account);
+						$h .= new \overview\CommonUi()->getDropdownClass(\structure\Structure::getConnected(), $eFinancialYearPrevious, $account, isBadge: TRUE);
 					}
 				$h .= '</td>';
-				$h .= '<td class="text-center">';
-					$h .= '<span class="color-muted font-xs"><a href="'.$urlAccountDetail.'">'.encode($lineCurrent['accountDetail'] ?? $linePrevious['accountDetail'] ?? '').'</a></span>';
-				$h .= '</td>';
-				$h .= '<td>';
-					$h .= encode($lineCurrent['accountLabel'] ?? $linePrevious['accountLabel']);
+				$h .= $this->getAccountDetail($accountDetail, $urlAccountDetail);
+				$h .= '<td class="util-list-subject">';
+					$h .= encode($accountLabel);
 					if($showProof and $lineCurrent['isAboveThreshold']) {
 						$h .= '<div class="mt-1">'.$this->getAboveThreshold().'</div>';
 					}
 				$h .= '</td>';
 
-				$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($lineCurrent['debit']).'</td>';
-				$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($lineCurrent['credit']).'</td>';
+				$h .= '<td class="text-end t-highlight hide-xs-down util-table-stack-muted util-table-stack-dot" data-label="'.s("débit").'">'.\util\TextUi::money($lineCurrent['debit']).'</td>';
+				$h .= '<td class="text-end t-highlight hide-xs-down util-table-stack-muted'.($hasNonJustified ? ' util-table-stack-dot' : '').'" data-label="'.s("crédit").'">'.\util\TextUi::money($lineCurrent['credit']).'</td>';
 
-				$h .= $this->getBalanceColumns($lineCurrent['debit'], $lineCurrent['credit']);
-				$h .= $this->getBalanceCell($lineCurrent['debit'], $lineCurrent['credit']);
+				$h .= $this->getBalanceColumns($lineCurrent['debit'], $lineCurrent['credit'], 'util-table-stack-action util-table-stack-action-text');
 
 				if($showProof) {
 					if($lineCurrent['isControlled']) {
-						$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($lineCurrent['nonJustified']).'</td>';
-						$h .= '<td class="text-end td-min-content hide-xs-down">'.\util\TextUi::pc($lineCurrent['share'], 1, fixed: TRUE).'</td>';
+						// La carte ne nomme que ce qui reste à justifier : un compte justifié en entier n'y écrit rien
+						$h .= '<td class="text-end t-highlight '.($hasNonJustified ? 'util-table-stack-dot' : 'util-table-stack-table-only').'" data-label="'.s("à justifier").'">'.\util\TextUi::money($lineCurrent['nonJustified']).'</td>';
+						$h .= '<td class="text-end td-min-content '.($hasNonJustified ? 'util-table-stack-muted' : 'util-table-stack-table-only').'">'.\util\TextUi::pc($lineCurrent['share'], 1, fixed: TRUE).'</td>';
 					} else {
-						$h .= '<td class="t-highlight hide-xs-down"></td>';
-						$h .= '<td class="hide-xs-down"></td>';
+						$h .= '<td class="t-highlight"></td>';
+						$h .= '<td></td>';
 					}
 				}
 
 				if($hasPrevious) {
-					$h .= $this->getBalanceColumns($linePrevious['debit'], $linePrevious['credit']);
+					$h .= $this->getBalanceColumns($linePrevious['debit'], $linePrevious['credit'], 'hide-xs-down util-table-stack-second-end util-table-stack-muted', $eFinancialYearPrevious->getLabel());
 				}
 			$h .= '</tr>';
 
@@ -384,20 +394,20 @@ Class BalanceUi {
 			$h .= $this->displaySummary($this->getSumByClass($lastClass, $balance, $balancePrevious), $hasPrevious, $showProof);
 		}
 
-		$h .= '<tr class="tr-bold">';
+		$h .= '<tr class="tr-bold util-table-stack-total">';
 			$h .= '<td></td>';
 			$h .= '<td></td>';
-			$h .= '<td class="text-end">'.s("Totaux").'</td>';
-			$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($totalDebitCurrent).'</td>';
-			$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($totalCreditCurrent).'</td>';
-			$h .= $this->getBalanceColumns($totalDebitCurrent, $totalCreditCurrent);
-			$h .= $this->getBalanceCell($totalDebitCurrent, $totalCreditCurrent);
+			$h .= '<td class="text-end util-list-subject">'.s("Totaux").'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-pair" data-label="'.s("Débit").'">'.\util\TextUi::money($totalDebitCurrent).'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-pair" data-label="'.s("Crédit").'">'.\util\TextUi::money($totalCreditCurrent).'</td>';
+			// Nul sur la balance entière, le solde total ne se lit au téléphone que sur une balance filtrée
+			$h .= $this->getBalanceColumns($totalDebitCurrent, $totalCreditCurrent, $this->getBalance($totalDebitCurrent, $totalCreditCurrent) === 0.0 ? 'util-table-stack-table-only' : 'util-table-stack-action util-table-stack-action-text');
 			if($showProof) {
-				$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($nonJustified).'</td>';
-				$h .= '<td class="hide-xs-down"></td>';
+				$h .= '<td class="text-end t-highlight util-table-stack-pair" data-label="'.s("À justifier").'">'.\util\TextUi::money($nonJustified).'</td>';
+				$h .= '<td></td>';
 			}
 			if($hasPrevious) {
-				$h .= $this->getBalanceColumns($totalDebitPrevious, $totalCreditPrevious);
+				$h .= $this->getBalanceColumns($totalDebitPrevious, $totalCreditPrevious, $this->getBalance($totalDebitPrevious, $totalCreditPrevious) === 0.0 ? 'util-table-stack-table-only' : 'hide-xs-down util-table-stack-second-end util-table-stack-muted', $eFinancialYearPrevious->getLabel());
 			}
 		$h .= '</tr>';
 
@@ -566,11 +576,11 @@ Class BalanceUi {
 			5 => s("Comptes financiers"),
 			6 => s("Comptes de charges"),
 			7 => s("Comptes de produits"),
-			default => s("Classe {value}", $sum['class']),
+			default => NULL,
 		};
 
 		$h = '<tr class="overview_group-total tr-bold">';
-			$h .= '<td>'.s("Classe {class} · {label}", ['class' => $sum['class'], 'label' => $label]).'</td>';
+			$h .= '<td>'.($label === NULL ? s("Classe {value}", $sum['class']) : s("Classe {class} · {label}", ['class' => $sum['class'], 'label' => $label])).'</td>';
 			$h .= '<td class="text-end">'.\util\TextUi::money($sum['totalDebit'], precision: 0).'</td>';
 			$h .= '<td class="text-end">'.\util\TextUi::money($sum['totalCredit'], precision: 0).'</td>';
 			$h .= '<td class="text-end">'.\util\TextUi::money($sum['balanceDebit'] - $sum['balanceCredit'], precision: 0).'</td>';
@@ -599,32 +609,47 @@ Class BalanceUi {
 	}
 
 	/**
-	 * Au téléphone, le solde remplace les colonnes débit et crédit, signé comme le
-	 * « Montant » du grand livre.
+	 * Le solde s'écrit en deux colonnes, débiteur puis créditeur. Un seul sens porte le montant, la colonne de l'autre sens reste
+	 * vide. Un solde nul n'a pas de sens : il s'écrit 0 une seule fois, au débit. Le sens se juge sur le solde arrondi au centime
+	 * (getBalance()), non sur la comparaison brute de deux cumuls qui laisserait un résidu de calcul choisir sa colonne.
+	 * Au téléphone, qui n'a pas de colonnes, le sens se lit devant le montant, et `$year` après lui pour un autre exercice.
 	 */
-	private function getBalanceCell(float $debit, float $credit): string {
+	private function getBalanceColumns(float $debit, float $credit, string $class = '', string $year = ''): string {
 
-		return '<td class="text-end t-highlight hide-sm-up">'.\util\TextUi::money($this->getBalance($debit, $credit)).'</td>';
+		$balance = $this->getBalance($debit, $credit);
+		$value = \util\TextUi::money(abs($balance)).($year === '' ? '' : '<span class="util-table-stack-card-only"> '.s("en {value}", $year).'</span>');
+
+		$h = '<td class="text-end t-highlight '.$class.'"'.($balance > 0.0 ? ' data-label="'.s("débiteur").'"' : '').'>'.($balance >= 0.0 ? $value : '').'</td>';
+		$h .= '<td class="text-end t-highlight '.$class.'" data-label="'.s("créditeur").'">'.($balance < 0.0 ? $value : '').'</td>';
+
+		return $h;
 
 	}
 
 	/**
-	 * Au bureau, le solde s'écrit en deux colonnes, débiteur puis créditeur. Un seul sens porte le montant, la colonne de l'autre
-	 * sens reste vide. Un solde nul n'a pas de sens : il s'écrit 0 une seule fois, au débit. Le sens se juge sur le solde arrondi
-	 * au centime (getBalance()), non sur la comparaison brute de deux cumuls qui laisserait un résidu de calcul choisir sa colonne.
+	 * Le numéro détaillé de la ligne. Au téléphone, il tient devant le libellé tant qu'il est aussi court que le badge, et passe
+	 * sous lui au-delà : deux longs numéros et un montant ne laisseraient plus la place d'un mot.
 	 */
-	private function getBalanceColumns(float $debit, float $credit): string {
+	private function getAccountDetail(string $accountDetail, string $url): string {
 
-		$balance = $this->getBalance($debit, $credit);
+		if($accountDetail === '') {
+			return '<td></td>';
+		}
 
-		$h = '<td class="text-end t-highlight hide-xs-down">'.($balance >= 0.0 ? \util\TextUi::money($balance) : '').'</td>';
-		$h .= '<td class="text-end t-highlight hide-xs-down">'.($balance < 0.0 ? \util\TextUi::money(-$balance) : '').'</td>';
+		$isShort = (mb_strlen($accountDetail) <= 3);
+
+		// La largeur commune des badges (list()) ne vaut pas pour ce second numéro
+		$h = '<td class="text-center journal-balance-number '.($isShort ? 'util-table-stack-ahead' : 'util-table-stack-block').'"'.($isShort ? ' style="--table-stack-ahead-width: 0px"' : '').'>';
+			$h .= '<span class="color-muted font-xs"><a href="'.$url.'">'.encode($accountDetail).'</a></span>';
+		$h .= '</td>';
 
 		return $h;
 
 	}
 
 	public function list(\financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearPrevious, array $balance, array $balancePrevious, \Search $search, array $searches, bool $hasProof = FALSE, bool $showProof = FALSE, float $nonJustified = 0.0): string {
+
+		\Asset::css('journal', 'balance.css');
 
 		$h = '';
 
@@ -633,23 +658,33 @@ Class BalanceUi {
 			$period = '<br /><small>'.s("(du {startDate} au {endDate})", ['startDate' => \util\DateUi::numeric($searches['current']->get('startDate')), 'endDate' => \util\DateUi::numeric($searches['current']->get('endDate'))]).'</small>';
 		}
 
-		$h .= '<div class="stick-sm">';
+		// Sans exercice d'avant, deux colonnes de moins : rien ne se resserre ni ne défile. Le tableau tient, sauf vers 1100 px
+		// avec le montant non justifié, où des montants à huit chiffres ou des comptes détaillés le dépassent de quelques pixels.
+		$frame = '';
 
-			$h .= '<table class="tr-even tr-hover">';
+		if($eFinancialYearPrevious->notEmpty()) {
+			$frame = 'journal-balance-frame'.($showProof ? ' journal-balance-frame-proof util-scroll-fade' : '');
+		}
+
+		// Au téléphone, les libellés s'alignent sur le plus long numéro : un badge à trois chiffres tient dans 3,75rem
+		$numberWidth = 3.75 + 0.5 * max([0, ...array_map(fn(array $line) => mb_strlen($line['account']) - 3, array_values($balance + $balancePrevious))]);
+
+		$h .= '<div class="journal-balance stick-sm">';
+		$h .= '<div class="'.$frame.'">';
+
+			$h .= '<table class="journal-balance-table tr-hover util-table-stack util-table-stack-headed util-table-stack-bands util-list-cards util-list-cards-surface" style="--table-stack-ahead-width: '.$numberWidth.'rem; --util-table-stack-lead: 1.75rem; --table-stack-title-align: start">';
 
 				$h .= '<thead class="thead-sticky">';
-				$h .= '<tr>';
-					$h .= '<th rowspan="2" colspan="2" class="td-vertical-align-middle td-min-content hide-xs-down">'.s("Numéro de compte").'</th>';
-					$h .= '<th rowspan="2" colspan="2" class="td-vertical-align-middle td-min-content hide-sm-up">'.s("Compte").'</th>';
+				$h .= '<tr class="util-table-stack-table-only">';
+					$h .= '<th rowspan="2" colspan="2" class="td-vertical-align-middle td-min-content">'.s("Numéro de compte").'</th>';
 					$h .= '<th rowspan="2" class="td-vertical-align-middle">'.s("Libellé").'</th>';
-					$h .= '<th colspan="2" class="text-center hide-xs-down">'.s("Totaux").'</th>';
-					$h .= '<th colspan="2" class="text-center hide-xs-down">'.s("Soldes exercice {value}", $eFinancialYear->getLabel()).$period.'</th>';
-					$h .= '<th rowspan="2" class="text-end td-vertical-align-middle hide-sm-up">'.s("Solde {value}", $eFinancialYear->getLabel()).$period.'</th>';
+					$h .= '<th colspan="2" class="text-center">'.s("Totaux").'</th>';
+					$h .= '<th colspan="2" class="text-center">'.s("Soldes exercice {value}", $eFinancialYear->getLabel()).$period.'</th>';
 					if($showProof) {
-						$h .= '<th colspan="2" class="text-center hide-xs-down">'.s("Justificatifs").'</th>';
+						$h .= '<th colspan="2" class="text-center">'.s("Justificatifs").'</th>';
 					}
 					if($eFinancialYearPrevious->notEmpty()) {
-						$h .= '<th colspan="2" class="text-center hide-xs-down">';
+						$h .= '<th colspan="2" class="text-center">';
 						$h .= s("Soldes exercice {value}", $eFinancialYearPrevious->getLabel());
 						if(array_key_exists('previous', $searches) and $searches['previous']->get('startDate') !== '' and $searches['previous']->get('endDate') !== '' ) {
 							$h .= '<br /><small>'.s("(du {startDate} au {endDate})", ['startDate' => \util\DateUi::numeric($searches['previous']->get('startDate')), 'endDate' => \util\DateUi::numeric($searches['previous']->get('endDate'))]).'</small>';
@@ -658,17 +693,19 @@ Class BalanceUi {
 					}
 				$h .= '</tr>';
 				$h .= '<tr>';
-					$h .= '<th class="text-end hide-xs-down">'.s("Débit").'</th>';
-					$h .= '<th class="text-end hide-xs-down">'.s("Crédit").'</th>';
-					$h .= '<th class="text-end hide-xs-down">'.s("Débit").'</th>';
-					$h .= '<th class="text-end hide-xs-down">'.s("Crédit").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject util-table-stack-card-only">'.s("Compte").' <span class="ml-1">'.s("Libellé").'</span></th>';
+					$h .= '<th class="text-end util-table-stack-card-only">'.s("Solde {value}", $eFinancialYear->getLabel()).$period.'</th>';
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Débit").'</th>';
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Crédit").'</th>';
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Débit").'</th>';
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Crédit").'</th>';
 					if($showProof) {
-						$h .= '<th class="text-end hide-xs-down">'.s("Non justifié").'</th>';
-						$h .= '<th class="text-end td-min-content hide-xs-down">'.s("Part").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Non justifié").'</th>';
+						$h .= '<th class="text-end td-min-content util-table-stack-table-only">'.s("Part").'</th>';
 					}
 					if($eFinancialYearPrevious->notEmpty()) {
-						$h .= '<th class="text-end hide-xs-down">'.s("Débit").'</th>';
-						$h .= '<th class="text-end hide-xs-down">'.s("Crédit").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Débit").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Crédit").'</th>';
 					}
 				$h .= '</tr>';
 				$h .= '</thead>';
@@ -682,6 +719,7 @@ Class BalanceUi {
 			$h .= '</table>';
 
 		$h .= '</div>';
+		$h .= '</div>';
 
 		return $h;
 
@@ -693,13 +731,48 @@ Class BalanceUi {
 
 	}
 
-	private function displaySummary(array $classes, bool $hasPrevious, bool $showProof): string {
+	/**
+	 * La classe ouvre ses comptes dans la carte, et les ferme dans le tableau (`displaySummary()`). Le rang s'écrit deux fois
+	 * parce que le CSS ne déplace pas un rang d'un tableau ; chaque largeur n'en montre qu'un.
+	 */
+	private function getClassTitle(array $sum, ?string $previousYear): string {
 
-		$h = '<tr class="tr-bold">';
+		$h = '<tr class="tr-title util-table-stack-title-inline util-table-stack-title-check util-table-stack-card-only">';
+			$h .= '<td class="util-table-stack-lead-cell"><span class="badge badge-reference">'.$sum['class'].'</span></td>';
+			$h .= '<td class="util-list-subject">';
+				$h .= $this->getClassLabel($sum['class']);
+				$h .= '<div class="util-annotation hide-xs-down">';
+					$h .= s("débit").' '.\util\TextUi::money($sum['totalDebit']).' · '.s("crédit").' '.\util\TextUi::money($sum['totalCredit']);
+				$h .= '</div>';
+			$h .= '</td>';
+			// Le montant au corps de celui des comptes : le nom d'une classe et sept chiffres tiennent sur une ligne à 360 px
+			$h .= '<td class="text-end util-list-subject pl-0">';
+				$h .= '<span class="font-sm">'.$this->getClassBalance($this->getBalance($sum['balanceDebit'], $sum['balanceCredit'])).'</span>';
+				if($previousYear !== NULL) {
+					$h .= '<div class="util-annotation hide-xs-down">'.$this->getClassBalance($this->getBalance($sum['balanceDebitPrevious'], $sum['balanceCreditPrevious'])).' '.s("en {value}", $previousYear).'</div>';
+				}
+			$h .= '</td>';
+		$h .= '</tr>';
 
-		$h .= '<td class="text-end">'.encode($classes['class']).'</td>';
-		$h .= '<td class="text-start" colspan="2">';
-		$h .= match($classes['class']) {
+		return $h;
+
+	}
+
+	private function getClassBalance(float $balance): string {
+
+		$sense = match($balance <=> 0.0) {
+			1 => '<span class="util-annotation">'.s("débiteur").'</span> ',
+			-1 => '<span class="util-annotation">'.s("créditeur").'</span> ',
+			0 => '',
+		};
+
+		return $sense.\util\TextUi::money(abs($balance));
+
+	}
+
+	private function getClassLabel(int $class): string {
+
+		return match($class) {
 			1 => s("Comptes de capitaux"),
 			2 => s("Comptes d'immobilisation"),
 			3 => s("Comptes de stocks et encours"),
@@ -708,14 +781,23 @@ Class BalanceUi {
 			6 => s("Comptes de charges"),
 			7 => s("Comptes de produits"),
 		};
+
+	}
+
+	private function displaySummary(array $classes, bool $hasPrevious, bool $showProof): string {
+
+		$h = '<tr class="tr-bold util-table-stack-table-only">';
+
+		$h .= '<td class="text-end">'.encode($classes['class']).'</td>';
+		$h .= '<td class="text-start" colspan="2">';
+		$h .= $this->getClassLabel($classes['class']);
 		$h .= '</td>';
-		$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($classes['totalDebit']).'</td>';
-		$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($classes['totalCredit']).'</td>';
+		$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($classes['totalDebit']).'</td>';
+		$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($classes['totalCredit']).'</td>';
 		$h .= $this->getBalanceColumns($classes['balanceDebit'], $classes['balanceCredit']);
-		$h .= $this->getBalanceCell($classes['balanceDebit'], $classes['balanceCredit']);
 		if($showProof) {
-			$h .= '<td class="t-highlight hide-xs-down"></td>';
-			$h .= '<td class="hide-xs-down"></td>';
+			$h .= '<td class="t-highlight"></td>';
+			$h .= '<td></td>';
 		}
 		if($hasPrevious) {
 			$h .= $this->getBalanceColumns($classes['balanceDebitPrevious'], $classes['balanceCreditPrevious']);

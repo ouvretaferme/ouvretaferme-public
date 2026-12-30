@@ -67,6 +67,32 @@ class ForecastApiTest extends PlantFixtureTest {
 
 	}
 
+	/**
+	 * Une ferme école n'ajoute pas d'espèce à son prévisionnel : la 412 porte la phrase que la route déclare.
+	 *
+	 * Seul l'ajout s'éprouve ici. Il lit le type sur la structure de l'appel, chargée en entier, alors que
+	 * PUT et DELETE le lisent par `Structure::producerType()`, qui le garde pour la durée du processus
+	 * (`base/structure/module/Structure.e.php:1655`) : le refus y suivrait le premier appel du processus
+	 * qui l'a lu, et l'école déborderait sur les méthodes suivantes.
+	 */
+	public function testASchoolDoesNotAddToItsForecast(): void {
+
+		$ePlant = $this->createPlant();
+
+		// Par le modèle, sans `build()` : le type de producteur ne se change pas par un formulaire, et c'est
+		// l'état d'une ferme école que ce cas veut poser.
+		\structure\Structure::model()
+			->whereId($this->eStructure)
+			->update(['producerType' => \structure\Structure::SCHOOL]);
+
+		$response = $this->callApi('POST', 'forecast', body: ['season' => $this->season, 'plant' => $ePlant['id'], 'unit' => 'kg', 'quantity' => 100, 'privatePrice' => 2.5, 'privatePart' => 70, 'proPrice' => 3.5, 'proPart' => 30]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_create', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST forecast']['precondition']['accept_create'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
 	public function testCreateReadUpdateDelete(): void {
 
 		$ePlant = $this->createPlant();
@@ -189,6 +215,24 @@ class ForecastApiTest extends PlantFixtureTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('resource_error', $response['body'][0]['type'] ?? NULL);
+
+	}
+
+	/** Une saison vide se refuse comme une saison hors du plan, au lieu de lever sur l'étape typée. */
+	public function testEmptySeasonIsRefused(): void {
+
+		$response = $this->callApi('POST', 'forecast', body: [
+			'plant' => $this->createPlant()['id'],
+			'season' => '',
+			'unit' => 'kg',
+			'quantity' => 100,
+			'privatePrice' => 2.5,
+			'privatePart' => 100,
+			'proPrice' => 3.5,
+			'proPart' => 0
+		]);
+
+		$this->assertEquals(400, $response['status'], json_encode($response['body']));
 
 	}
 

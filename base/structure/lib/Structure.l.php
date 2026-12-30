@@ -7,10 +7,6 @@ class StructureLib extends StructureCrud {
 
 	const VAT_ZONE_CHANGE = 'structureVatZoneChange';
 
-	// Les changements de zone de TVA écrits et pas encore validés en base, par structure : sous la
-	// transaction d'un appelant, le commit() d'update() ne valide rien (`depositVatZoneChange()`)
-	private static array $vatZoneChanges = [];
-
 	// Le dernier envoi à l'annuaire des entreprises du processus, sous un `$interval` (`getCompanyApiRequest()`)
 	private static float $companyApiLast = 0.0;
 
@@ -53,6 +49,12 @@ class StructureLib extends StructureCrud {
 			}
 
 			$properties = array_merge($properties, ['name', 'legalEmail']);
+
+			// Un réseau n'a pas de fiche juridique, mais il nomme l'organisme de formation qui encaisse
+			// ses places et délivre ses attestations (`Community::getLearningOrganization()`).
+			if($e->isNetwork()) {
+				$properties[] = 'legalName';
+			}
 
 			// Le téléphone ne sert qu'aux documents de vente, que seule une structure légale émet
 			if(
@@ -968,6 +970,77 @@ class StructureLib extends StructureCrud {
 
 	}
 
+	/**
+	 * Le passage d'une passe de nuit sur une structure, ouverture de sa base comprise. `connectDatabase()` migre la base,
+	 * et une migration verrouillée ailleurs ou en échec y lève : sans cette garde, la passe s'arrête à cette structure et
+	 * les suivantes ne sont pas traitées. Ce que lève `$closure` est avalé de la même façon (`runIsolated()`). Rend FALSE
+	 * quand la structure n'a pas été traitée.
+	 */
+	public static function runInPass(Structure $eStructure, string $pass, \Closure $closure, bool $migrate = TRUE): bool {
+
+		return self::runIsolated($pass.': structure '.$eStructure['id'], function() use($eStructure, $closure, $migrate): void {
+
+			self::connectDatabase($eStructure, migrate: $migrate);
+			$closure($eStructure);
+
+		});
+
+	}
+
+	/**
+	 * Le tour d'un élément dans une passe : ce qu'il lève se journalise sous `$subject`, et les suivants gardent le leur.
+	 * L'erreur de PHP est comprise : une valeur vide passée à un paramètre typé lève une `TypeError`, qui n'est pas une
+	 * `Exception`. La transaction restée ouverte est défaite, sans quoi `MigrateLib::live()` ne migrerait plus aucune des
+	 * structures suivantes et les écritures d'après resteraient dans une transaction que rien ne valide. Rend FALSE quand
+	 * l'élément n'a pas été traité.
+	 *
+	 * Sous la transaction d'un appelant, l'élément ne s'isole pas : le cadriciel n'a pas de point de sauvegarde, et le
+	 * retour en arrière emporterait aussi ce que l'appelant a écrit. L'exception lui remonte alors, et la décision avec.
+	 */
+	public static function runIsolated(string $subject, \Closure $closure): bool {
+
+		$isolated = (Structure::model()->inTransaction() === FALSE);
+
+		try {
+
+			$closure();
+
+			return TRUE;
+
+		} catch(\Throwable $e) {
+
+			if($isolated === FALSE) {
+				throw $e;
+			}
+
+			// Une connexion perdue annule seule sa transaction, et l'erreur d'origine reste à journaliser
+			try {
+				\ModuleModel::rollBackEverything();
+			} catch(\Exception) {
+			}
+
+			trigger_error($subject.': '.get_class($e).': '.$e->getMessage(), E_USER_WARNING);
+
+			return FALSE;
+
+		}
+
+	}
+
+	/**
+	 * `runInStructure()` pour une passe qui parcourt le parc : ce que lève un élément se journalise (`runInPass()`) et
+	 * les suivants gardent leur tour. Une liste relue dans le même ordre au passage suivant buterait sinon chaque fois
+	 * sur le même élément, et ceux d'après ne passeraient jamais. La connexion de départ est rendue après chacun.
+	 */
+	public static function runInStructurePass(Structure $eStructure, string $pass, bool $migrate, \Closure $closure): bool {
+
+		return self::keepConnection(fn() => self::runInPass($eStructure, $pass, $closure, $migrate));
+
+	}
+
+	/**
+	 * Le parcours du parc comptable, base par base, migration comprise, chaque structure isolée par runInPass().
+	 */
 	public static function runAccountingAll(\Closure $closure): void {
 
 		if(StructureSetting::hasAccountingApp() === FALSE) {
@@ -977,10 +1050,7 @@ class StructureLib extends StructureCrud {
 		$cStructure = \company\CompanyLib::getAccountingStructures();
 
 		foreach($cStructure as $eStructure) {
-
-			\structure\StructureLib::connectDatabase($eStructure);
-			$closure($eStructure);
-
+			self::runInPass($eStructure, 'runAccountingAll', $closure);
 		}
 
 	}
@@ -992,12 +1062,11 @@ class StructureLib extends StructureCrud {
 	 * Une mesure qui porte sur les factures doit donc passer par ici, sous peine de ne voir que les
 	 * structures qui ont fait les deux.
 	 *
-	 * Rend le nombre de structures qu'elle n'a pas pu parcourir, et c'est ce qui la distingue de
-	 * runAccountingAll() : l'ouverture de la base est couverte par la garde, pas seulement le corps du
-	 * parcours. Un appelant qui pose son propre try/catch autour du seul $closure ne protège rien,
-	 * connectDatabase() étant appelé avant lui — une base absente ferait alors tomber la passe entière
-	 * dès la première structure manquante, ce qu'un import de production partiel produit couramment en
-	 * développement.
+	 * Rend le nombre de structures qu'elle n'a pas pu parcourir. Comme dans runInPass(), l'ouverture de
+	 * la base est couverte par la garde, pas seulement le corps du parcours. Un appelant qui pose son
+	 * propre try/catch autour du seul $closure ne protège rien, connectDatabase() étant appelé avant
+	 * lui : une base absente ferait alors tomber la passe entière dès la première structure manquante,
+	 * ce qu'un import de production partiel produit couramment en développement.
 	 */
 	public static function runPdpAll(\Closure $closure): int {
 
@@ -1016,7 +1085,7 @@ class StructureLib extends StructureCrud {
 				\structure\StructureLib::connectDatabase($eStructure);
 				$closure($eStructure);
 
-			} catch(\Exception $e) {
+			} catch(\Throwable) {
 				$failed++;
 			}
 
@@ -1164,7 +1233,7 @@ class StructureLib extends StructureCrud {
 
 	}
 
-	public static function create(Structure $e, bool $withDefaults = TRUE): void {
+	public static function create(Structure $e): void {
 
 		$e->expects(['type']);
 
@@ -1202,7 +1271,7 @@ class StructureLib extends StructureCrud {
 
 			Structure::model()->insert($e);
 
-			self::createRows($e, $withDefaults);
+			self::createRows($e);
 
 		Structure::model()->commit();
 
@@ -1215,9 +1284,7 @@ class StructureLib extends StructureCrud {
 		// création de la base, et donc hors de la transaction : ils se lisent et s'écrivent dans la base de la structure.
 		\map\ConfigurationLib::createForStructure($e);
 
-		if($withDefaults) {
-			self::createProduction($e);
-		}
+		self::createProduction($e);
 
 		if(isset($e['owner'])) {
 			self::createOwnerPresence($e, $e['owner']);
@@ -1230,9 +1297,9 @@ class StructureLib extends StructureCrud {
 	 * (`createDatabase()`), donc elle s'ouvre sans migration, et aucune ligne d'ici ne s'écrit dans un package de base
 	 * de structure, que cette base absente refuserait.
 	 */
-	private static function createRows(Structure $e, bool $withDefaults): void {
+	private static function createRows(Structure $e): void {
 
-		self::runInStructure($e, migrate: FALSE, closure: function() use($e, $withDefaults) {
+		self::runInStructure($e, migrate: FALSE, closure: function() use($e) {
 
 			self::synchronizeDefaultLogo($e);
 
@@ -1247,9 +1314,7 @@ class StructureLib extends StructureCrud {
 
 			self::createOwner($e);
 
-			if($withDefaults) {
-				self::createCommercialisation($e);
-			}
+			self::createCommercialisation($e);
 
 		});
 
@@ -1259,6 +1324,8 @@ class StructureLib extends StructureCrud {
 
 		\work\ActionLib::duplicateForStructure($e);
 		\plant\PlantLib::duplicateForStructure($e);
+		\animal\SpeciesLib::duplicateMissing($e);
+		\work\ToolCategoryLib::createMissing($e, \work\ToolCategoryLib::COMMON);
 
 	}
 
@@ -1325,7 +1392,7 @@ class StructureLib extends StructureCrud {
 		self::raiseOwnedIds(StructureSetting::getDatabaseName($e));
 
 		// Les variétés réservées sont celles de toute base, quel que soit le chemin qui la crée : une ferme
-		// dupliquée ou une ferme école recopient des tranches qui les citent.
+		// école recopie des tranches qui les citent.
 		\plant\VarietyLib::createReserved();
 
 	}
@@ -1500,6 +1567,16 @@ class StructureLib extends StructureCrud {
 			\company\DictionaryItemLib::synchronizeByStructure($e);
 		}
 
+		// Une ferme qui a envoyé ses prix à son réseau avant de partager ses données entre dans les relevés de prix par
+		// cet accord, sans avoir à les envoyer de nouveau
+		if(
+			in_array('consentData', $properties) and
+			$e['consentData'] === TRUE and
+			StructureSetting::hasCommercialisationApp()
+		) {
+			\quotation\SubmissionLib::enter($e);
+		}
+
 		if(
 			in_array('legalCountry', $properties) and
 			$e->isCountryVatAllowed() === FALSE
@@ -1524,37 +1601,24 @@ class StructureLib extends StructureCrud {
 		) {
 
 			// Le taux de départ se lit une fois que la vérification du pays a pu réécrire le taux par défaut
-			self::$vatZoneChanges[$e['id']] = [
+			$vatZoneChange += [
 				'structure' => $e['id'],
 				'startVatRate' => \product\ProductSetting::getStartVatRate(\product\ProductLib::getDefaultVat($e), $vatZoneTo),
-			] + $vatZoneChange;
+			];
+
+			// Le cache et le message attendent l'écriture validée en base, par la transaction d'un appelant s'il y en a
+			// une : effacé avant, le cache peut se remplir de nouveau de l'ancienne clé, et le message annoncerait un
+			// changement annulé
+			Structure::model()->afterCommit('structure-vat-zone-'.$e['id'], function() use($e, $vatZoneChange) {
+
+				\product\ProductLib::deleteShippingCache($e);
+				\session\SessionLib::set(self::VAT_ZONE_CHANGE, $vatZoneChange);
+
+			});
 
 		}
 
 		Structure::model()->commit();
-
-		self::depositVatZoneChange($e);
-
-	}
-
-	/**
-	 * Le cache et le message attendent l'écriture validée en base : effacé avant, le cache peut se
-	 * remplir de nouveau de l'ancienne clé, et le message annoncerait un changement annulé. Tant
-	 * qu'une transaction reste ouverte, c'est l'appelant qui l'a ouverte qui dépose, après son commit.
-	 */
-	private static function depositVatZoneChange(Structure $e): void {
-
-		if(
-			Structure::model()->inTransaction() or
-			array_key_exists($e['id'], self::$vatZoneChanges) === FALSE
-		) {
-			return;
-		}
-
-		\product\ProductLib::deleteShippingCache($e);
-		\session\SessionLib::set(self::VAT_ZONE_CHANGE, self::$vatZoneChanges[$e['id']]);
-
-		unset(self::$vatZoneChanges[$e['id']]);
 
 	}
 
@@ -1589,26 +1653,36 @@ class StructureLib extends StructureCrud {
 	}
 
 	/**
-	 * Le profil du groupe écrit la structure et son adresse ensemble : un refus tardif de l'adresse
-	 * annule aussi le nom. Le profil porte aussi l'organisme certificateur, rangé dans la configuration.
+	 * Le profil du groupe écrit la structure et son adresse ensemble : refusée, l'adresse n'écrit pas
+	 * non plus le nom. Le profil porte aussi l'organisme certificateur, rangé dans la configuration.
 	 */
 	public static function updateAdministrative(Structure $e, array $properties, Community $eCommunity, array $propertiesCommunity, Configuration $eConfiguration = new Configuration(), array $propertiesConfiguration = []): void {
 
+		// Ce FailWatch ne compte que le refus de l'adresse : la transaction n'écrit alors rien d'autre, et la page
+		// le rend par le sien.
+		$fw = new \FailWatch();
+
 		Structure::model()->beginTransaction();
 
-		self::update($e, $properties);
+		// L'adresse s'écrit en premier, pour qu'un refus sur l'index unique arrive avant toute écriture. La
+		// structure se verrouille avant elle, dans l'ordre de `update()`, qui écrit aussi le groupe.
+		Structure::model()->lockForUpdate($e);
 
 		if($propertiesCommunity !== []) {
 			CommunityLib::update($eCommunity, $propertiesCommunity);
 		}
 
-		if($propertiesConfiguration !== []) {
-			ConfigurationLib::update($eConfiguration, $propertiesConfiguration);
+		if($fw->ok()) {
+
+			self::update($e, $properties);
+
+			if($propertiesConfiguration !== []) {
+				ConfigurationLib::update($eConfiguration, $propertiesConfiguration);
+			}
+
 		}
 
 		Structure::model()->commit();
-
-		self::depositVatZoneChange($e);
 
 	}
 
@@ -2239,6 +2313,23 @@ class StructureLib extends StructureCrud {
 
 	}
 
+	/**
+	 * Une structure de formation semée pour un webinaire : le package de la formation, fermé, la reconnait
+	 * par un observateur. Seule une structure de formation est lue.
+	 */
+	public static function isWebinar(Structure $eStructure): bool {
+
+		if(
+			StructureSetting::hasAccountingApp() === FALSE or
+			$eStructure->producerType() !== Structure::TRAINING
+		) {
+			return FALSE;
+		}
+
+		return in_array(TRUE, self::notify('isWebinar', $eStructure), TRUE);
+
+	}
+
 	// L'offre logiciel d'une structure se juge dans le package des abonnements. Sans lui, tout est ouvert,
 	// et les plafonds d'e-mails sont ceux de l'offre la plus haute.
 	public static function acceptSoftware(Structure $eStructure, string $software): bool {
@@ -2562,8 +2653,6 @@ class StructureLib extends StructureCrud {
 			}
 
 		Structure::model()->commit();
-
-		self::depositVatZoneChange($e);
 
 	}
 

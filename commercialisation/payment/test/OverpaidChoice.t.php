@@ -182,6 +182,410 @@ class OverpaidChoiceTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
+	 * Une partie du trop-perçu est rendue avant le choix, ou avant que le choix soit changé puis remis : la somme à rendre
+	 * couvre les 2,70 reçus en trop, et les deux remboursements la soldent. Dans chaque tenue la structure n'a vendu que
+	 * 30,00, soit 28,44 hors taxes à 5,5 %, et aucun remboursement ne revient sur la vente ni sur sa TVA, même quand le
+	 * premier rend plus que ce qui reste ensuite à choisir.
+	 */
+	public function testRefundBeforeChoiceSettlesTheDeposit(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$settled = 0;
+
+		foreach([[0.70, FALSE], [1.70, FALSE], [0.70, TRUE]] as [$first, $isChanged]) {
+
+			$this->eachTenue(function(bool $isAccrual, string $accountingMode, bool $hasVat, string $tenue) use($first, $isChanged, &$settled) {
+
+				$last = round(self::OVERPAID - $first, 2);
+				$label = \util\TextUi::money($first).($isChanged ? ' rendus, choix changé puis remis' : ' rendus avant le choix').' ('.$tenue.')';
+				$type = $isAccrual ? 'invoice' : 'sale';
+
+				[$eDocument, $ePayment] = $isAccrual ? $this->createOverpaidInvoice($hasVat) : $this->createOverpaidSale($hasVat);
+
+				if($isChanged) {
+					OverpaidLib::update($eDocument, \selling\Sale::REFUND);
+				}
+
+				$ePaymentFirst = $this->createRefund($eDocument, $first);
+
+				if($isChanged) {
+					OverpaidLib::update($this->getDocument($eDocument), \selling\Sale::TIP);
+				}
+
+				OverpaidLib::update($this->getDocument($eDocument), \selling\Sale::REFUND);
+
+				$this->assertEquals(self::OVERPAID, (float)$this->getDocument($eDocument)['overpaidAllocationAmount'], $label.' : le choix couvre les 2,70');
+				$this->assertEquals([s("À rembourser au client"), \util\TextUi::money($last)], $this->getSummaryRow($eDocument), $label.' : le reste est à rendre');
+
+				$ePaymentLast = $this->createRefund($eDocument, $last);
+
+				$this->assertEquals([s("Rendu au client"), \util\TextUi::money(self::OVERPAID)], $this->getSummaryRow($eDocument), $label.' : les 2,70 sont rendus');
+
+				$piece = $this->importPayment($ePayment, $label.', règlement', $type);
+				$pieceFirst = $this->importPayment($ePaymentFirst, $label.', premier remboursement', $type);
+				$pieceLast = $this->importPayment($ePaymentLast, $label.', second remboursement', $type);
+
+				if($piece === NULL or $pieceFirst === NULL or $pieceLast === NULL) {
+					return;
+				}
+
+				$product = (string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS;
+				$vat = \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT;
+				$deposit = \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEPOSIT_CLASS;
+
+				foreach(['premier' => $pieceFirst, 'second' => $pieceLast] as $rank => $pieceRefund) {
+					$this->assertEquals([0.0, 0.0], [$this->sumFromClass($pieceRefund, $product), $this->sumFromClass($pieceRefund, $vat)], $label.' : le '.$rank.' remboursement ne reprend ni vente ni TVA');
+				}
+
+				$pieces = [$piece, $pieceFirst, $pieceLast];
+
+				if($isAccrual) {
+					$pieces[] = $this->aggregateOperations(\selling\InvoiceLib::getById($eDocument['id'])['accountingHash']);
+				}
+
+				$sum = fn(string $class): float => round(array_sum(array_map(fn(array $piece) => $this->sumFromClass($piece, $class), $pieces)), 2);
+
+				$this->assertEquals($hasVat ? [-28.44, -1.56] : [-self::PRICE, 0.0], [$sum($product), $sum($vat)], $label.' : la recette et sa TVA sont celles de la vente');
+				$this->assertEquals([0.0, 0.0, 0.0], [$sum(\account\AccountSetting::PRODUCT_OTHER_CLASS), $sum(\account\AccountSetting::CHARGES_OTHER_CLASS), $sum((string)\account\AccountSetting::WAITING_ACCOUNT_SUBCLASS)], $label.' : aucun écart ne reste');
+				$this->assertEquals([0.0, 0.0], [$sum($deposit), $sum(\account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS)], $label.' : plus rien à rendre ni à devoir');
+
+				// À l'engagement, le client garde la somme à rendre à son crédit
+				$this->assertEquals($isAccrual ? [0.0, 0.0, 0.0] : [-self::OVERPAID, $first, $last], [$this->sumFromClass($piece, $deposit), $this->sumFromClass($pieceFirst, $deposit), $this->sumFromClass($pieceLast, $deposit)], $label.' : le 419 crédité de 2,70, puis soldé en deux fois');
+
+				$settled++;
+
+			});
+
+		}
+
+		$this->assertEquals(15, $settled, 'les cinq tenues sont lues, dans les trois ordres');
+
+	}
+
+	/**
+	 * Un remboursement noté quand la vente n'était pas trop payée ne rend aucun trop-perçu : le choix ne couvre que ce qui
+	 * dépasse le prix, et le récapitulatif demande de le rendre en entier.
+	 */
+	public function testRefundBeforeOverpaymentIsNotCovered(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([[20.00, -5.00, 17.70], [20.00, -1.00, 13.70]] as $amounts) {
+
+			$label = \util\TextUi::money(-$amounts[1]).' rendus avant le trop-perçu';
+
+			$eSale = $this->createSaleWithItems([[self::PRICE, 5.5]], withPayment: FALSE);
+
+			foreach($amounts as $amount) {
+				$this->createPayment($this->getSale($eSale), $amount, $this->getMethodCheck());
+			}
+
+			$eSale = $this->getSale($eSale);
+
+			$this->assertEquals(2.70, $eSale->getOverpaid(), $label.' : la vente de 30,00 a reçu 32,70');
+
+			OverpaidLib::update($eSale, \selling\Sale::REFUND);
+
+			$this->assertEquals(2.70, (float)$this->getSale($eSale)['overpaidAllocationAmount'], $label.' : ils ne grossissent pas la somme à rendre');
+			$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(2.70)], $this->getSummaryRow($eSale), $label.' : rien des 2,70 n\'est encore rendu');
+
+			$this->createPayment($this->getSale($eSale), -1.70, $this->getMethodCheck());
+
+			$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(1.00)], $this->getSummaryRow($eSale), $label.' : 1,70 rendu ensuite, il reste 1,00');
+
+			$this->createPayment($this->getSale($eSale), -1.00, $this->getMethodCheck());
+
+			$this->assertEquals([s("Rendu au client"), \util\TextUi::money(2.70)], $this->getSummaryRow($eSale), $label.' : les 2,70 sont rendus');
+
+		}
+
+	}
+
+	/**
+	 * Un remboursement qui passe sous le prix avant le choix, partiel ou d'un chèque rejeté puis reçu à nouveau, n'a rendu
+	 * que les 2,70 en trop : le choix les couvre avec les 2,70 reçus ensuite, qui restent à rendre.
+	 */
+	public function testRefundBelowThePriceBeforeChoice(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([5.00, self::PAID] as $amount) {
+
+			$label = \util\TextUi::money($amount).' rendus puis reçus à nouveau';
+
+			$eSale = $this->createSaleWithItems([[self::PRICE, 5.5]], withPayment: FALSE);
+
+			foreach([self::PAID, -$amount, $amount] as $amountPayment) {
+				$this->createPayment($this->getSale($eSale), $amountPayment, $this->getMethodCheck());
+			}
+
+			OverpaidLib::update($this->getSale($eSale), \selling\Sale::REFUND);
+
+			$this->assertEquals(5.40, (float)$this->getSale($eSale)['overpaidAllocationAmount'], $label.' : le choix couvre les deux trop-perçus');
+			$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(2.70)], $this->getSummaryRow($eSale), $label.' : le second reste à rendre');
+
+		}
+
+	}
+
+	/** Un règlement qui n'est pas payé ne fait pas de trop-perçu, et le remboursement qui le suit n'en rend aucun. */
+	public function testUnpaidPaymentBeforeChoiceIsIgnored(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$eSale = $this->createSaleWithItems([[self::PRICE, 5.5]], withPayment: FALSE);
+
+		foreach([[20.00, Payment::PAID], [15.00, Payment::NOT_PAID], [-5.00, Payment::PAID], [17.70, Payment::PAID]] as [$amount, $status]) {
+			PaymentTransactionLib::createForTransaction($this->getSale($eSale), new Payment([
+				'method' => $this->getMethodCheck(),
+				'status' => $status,
+				'amountIncludingVat' => $amount,
+				'paidAt' => ($status === Payment::PAID) ? \Clock::date() : NULL,
+			]));
+		}
+
+		$eSale = $this->getSale($eSale);
+
+		$this->assertEquals([4, 2.70], [$eSale['cPayment']->count(), $eSale->getOverpaid()], 'les 15,00 sont notés sur la vente sans être comptés');
+
+		OverpaidLib::update($eSale, \selling\Sale::REFUND);
+
+		$this->assertEquals(2.70, (float)$this->getSale($eSale)['overpaidAllocationAmount'], 'le choix ne couvre que les 2,70 en trop');
+		$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(2.70)], $this->getSummaryRow($eSale), 'rien des 2,70 n\'est encore rendu');
+
+	}
+
+	/**
+	 * Une vente à 5,5 et 20 %, par la banque et au cahier de caisse, dont une partie du trop-perçu est rendue avant le
+	 * choix : le règlement crédite le 419 des 2,70, les deux remboursements le soldent, et la TVA reste celle des deux
+	 * moitiés de la vente, 0,78 et 2,50.
+	 */
+	public function testRefundBeforeChoiceAtTwoRates(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$settled = 0;
+
+		$this->eachTenue(function(bool $isAccrual, string $accountingMode, bool $hasVat, string $tenue) use(&$settled) {
+
+			// À l'engagement la facture écrit seule la vente, et la somme à rendre reste au crédit du client
+			if($isAccrual) {
+				return;
+			}
+
+			foreach([FALSE, TRUE] as $isCash) {
+
+				$label = ($isCash ? 'cahier' : 'banque').', deux taux ('.$tenue.')';
+
+				if($isCash) {
+					$this->setWalletCustomerAccountNumber('4191');
+					$eSale = $this->createSaleWithItems([[self::PRICE / 2, $hasVat ? 5.5 : 0.0], [self::PRICE / 2, $hasVat ? 20.0 : 0.0]], withPayment: FALSE);
+					$ePayment = $this->createPayment($eSale, self::PAID, $this->getMethodCheck());
+				} else {
+					[$eSale, $ePayment] = $this->createOverpaidSale($hasVat, twoRates: TRUE);
+				}
+
+				$refund = fn(float $amount): Payment => $isCash ?
+					$this->createPayment($this->getSale($eSale), -$amount, $this->getMethodCheck()) :
+					$this->createRefund($eSale, $amount);
+
+				$ePaymentFirst = $refund(0.70);
+
+				OverpaidLib::update($this->getSale($eSale), \selling\Sale::REFUND);
+
+				$written = [];
+
+				foreach(['règlement' => $ePayment, 'premier remboursement' => $ePaymentFirst, 'second remboursement' => $refund(2.00)] as $name => $ePaymentImported) {
+
+					$piece = $isCash ?
+						$this->getJournalOfCash($label.', '.$name, $accountingMode, $this->importRefundInRegister($eSale, PaymentLib::getById($ePaymentImported['id']))) :
+						$this->importPayment($ePaymentImported, $label.', '.$name) ?? [];
+
+					$written[] = [
+						$this->sumFromClass($piece, (string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS),
+						$this->sumFromClass($piece, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT),
+						$this->sumFromClass($piece, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEPOSIT_CLASS),
+						round($this->sumFromClass($piece, \account\AccountSetting::PRODUCT_OTHER_CLASS) + $this->sumFromClass($piece, \account\AccountSetting::CHARGES_OTHER_CLASS) + $this->sumFromClass($piece, (string)\account\AccountSetting::WAITING_ACCOUNT_SUBCLASS), 2),
+					];
+
+				}
+
+				$this->assertEquals($hasVat ? [-26.72, -3.28, -2.70, 0.0] : [-30.00, 0.0, -2.70, 0.0], $written[0], $label.' : le règlement vend 30,00 et doit 2,70, sans écart');
+				$this->assertEquals([[0.0, 0.0, 0.70, 0.0], [0.0, 0.0, 2.00, 0.0]], array_slice($written, 1), $label.' : chaque remboursement ne débite que le 419');
+
+				$settled++;
+
+			}
+
+		});
+
+		$this->assertEquals(6, $settled, 'les trois tenues de trésorerie, par la banque et au cahier');
+
+	}
+
+	/**
+	 * Le règlement et le premier remboursement un mois, le second le mois d'après : la déclaration du premier compte la
+	 * TVA de la vente entière, 1,56, et celle du second rien, même quand le premier rend plus que ce qui reste ensuite à
+	 * choisir.
+	 */
+	public function testRefundBeforeChoiceVatPeriods(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$startDate = $this->getFinancialYear()['startDate'];
+		$settled = 0;
+
+		$this->eachTenue(function(bool $isAccrual, string $accountingMode, bool $hasVat, string $tenue) use($startDate, &$settled) {
+
+			if($isAccrual or $hasVat === FALSE) {
+				return;
+			}
+
+			$readTaxes = function() use($startDate): array {
+
+				$taxes = [];
+
+				foreach([0, 1] as $month) {
+					$this->setClock(date('Y-m-10 12:00:00', strtotime($startDate.' + '.$month.' month')));
+					$taxes[] = $this->getCollectedTax();
+				}
+
+				return $taxes;
+
+			};
+
+			$before = $readTaxes();
+
+			$this->setClock(date('Y-m-10 12:00:00', strtotime($startDate)));
+
+			[$eSale, $ePayment] = $this->createOverpaidSale(TRUE);
+			$ePaymentFirst = $this->createRefund($eSale, 1.70);
+
+			OverpaidLib::update($this->getSale($eSale), \selling\Sale::REFUND);
+
+			$this->importPayment($ePayment, $tenue.', règlement');
+			$this->importPayment($ePaymentFirst, $tenue.', premier remboursement');
+
+			$this->setClock(date('Y-m-10 12:00:00', strtotime($startDate.' + 1 month')));
+
+			$this->importPayment($this->createRefund($eSale, 1.00), $tenue.', second remboursement');
+
+			$this->assertEquals([1.56, 0.0], array_map(fn(float $after, float $amount) => round($after - $amount, 2), $readTaxes(), $before), $tenue.' : la TVA déclarée de chaque mois');
+
+			$settled++;
+
+		});
+
+		$this->assertEquals(2, $settled, 'le livre des recettes et la comptabilité complète en trésorerie');
+
+	}
+
+	/**
+	 * Un trop-perçu de décembre, rendu pour 0,70 avant le choix et pour 2,00 en janvier : au 31 décembre le 419 doit au
+	 * client les 2,00 qui restent, et janvier le solde sans produit, sans TVA et sans écart.
+	 */
+	public function testRefundBeforeChoiceAcrossYears(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$endDate = $this->getFinancialYear()['endDate'];
+		$settled = 0;
+
+		$this->eachTenue(function(bool $isAccrual, string $accountingMode, bool $hasVat, string $tenue) use($endDate, &$settled) {
+
+			if($isAccrual) {
+				return;
+			}
+
+			$this->setClock(substr($endDate, 0, 8).'20 12:00:00');
+
+			$eFinancialYear = $this->getFinancialYear();
+			$eFinancialYearNext = $this->getFinancialYearAfter($eFinancialYear);
+
+			[$eSale, $ePayment] = $this->createOverpaidSale($hasVat);
+			$ePaymentFirst = $this->createRefund($eSale, 0.70);
+
+			OverpaidLib::update($this->getSale($eSale), \selling\Sale::REFUND);
+
+			$before = $this->getDepositBalance($eFinancialYear);
+			$beforeNext = $this->getDepositBalance($eFinancialYearNext);
+
+			$this->importPayment($ePayment, $tenue.', règlement');
+			$this->importPayment($ePaymentFirst, $tenue.', premier remboursement');
+
+			$this->assertEquals(-2.00, round($this->getDepositBalance($eFinancialYear) - $before, 2), $tenue.' : au 31 décembre, 2,00 restent à rendre au client');
+
+			$this->setClock(date('Y-m-10 12:00:00', strtotime($endDate.' + 1 day')));
+
+			$piece = $this->importPayment($this->createRefund($eSale, 2.00), $tenue.', second remboursement');
+
+			$this->assertEquals([2.00, 2.00], [round($this->getDepositBalance($eFinancialYearNext) - $beforeNext, 2), $this->sumFromClass($piece ?? [], \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEPOSIT_CLASS)], $tenue.' : janvier rend les 2,00 au débit du 419');
+			$this->assertEquals([0.0, 0.0, 0.0, 0.0], array_map(fn(string $class) => $this->sumFromClass($piece ?? [], $class), [(string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT, \account\AccountSetting::PRODUCT_OTHER_CLASS, (string)\account\AccountSetting::WAITING_ACCOUNT_SUBCLASS]), $tenue.' : janvier ne reprend ni vente, ni TVA, ni écart');
+			$this->assertEquals(-2.00, round($this->getDepositBalance($eFinancialYear) - $before, 2), $tenue.' : janvier n\'écrit rien en décembre');
+
+			$settled++;
+
+		});
+
+		$this->assertEquals(3, $settled, 'les trois tenues de trésorerie');
+
+	}
+
+	/** L'exercice qui suit, avec son plan de comptes, dans la tenue du précédent : créé une fois, seule sa tenue change ensuite. */
+	private function getFinancialYearAfter(\financialYear\FinancialYear $eFinancialYear): \financialYear\FinancialYear {
+
+		$startDate = date('Y-m-d', strtotime($eFinancialYear['endDate'].' + 1 day'));
+		$accounting = $eFinancialYear->extracts(['accountingMode', 'accountingType']);
+
+		if(\financialYear\FinancialYearLib::getFinancialYearForDate($startDate, \financialYear\FinancialYearLib::getAll())->empty()) {
+
+			// Sans build() : la tenue et le régime sont recopiés de l'exercice du décor, qui l'a passé
+			\financialYear\FinancialYearLib::create(new \financialYear\FinancialYear($accounting + [
+				'startDate' => $startDate,
+				'endDate' => date('Y-m-d', strtotime($startDate.' + 1 year - 1 day')),
+				'status' => \financialYear\FinancialYear::OPEN,
+			] + $eFinancialYear->extracts(['plan', 'taxSystem', 'legalCategory'])));
+
+		} else {
+
+			\financialYear\FinancialYear::model()
+				->whereStartDate($startDate)
+				->update($accounting);
+
+		}
+
+		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+
+		return \financialYear\FinancialYearLib::getFinancialYearForDate($startDate, \financialYear\FinancialYearLib::getAll());
+
+	}
+
+	/** Le solde du 419 de l'exercice, débit moins crédit. */
+	private function getDepositBalance(\financialYear\FinancialYear $eFinancialYear): float {
+
+		return round((float)\journal\Operation::model()
+			->whereFinancialYear($eFinancialYear)
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEPOSIT_CLASS.'%')
+			->getValue(new \Sql('SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount))', 'float')), 2);
+
+	}
+
+	/**
 	 * Un virement de 32,70 rapproché d'une pièce de 30,00 sans règlement, sans choix fait ensuite (lot
 	 * trop-percu-rapprochement). Avant, le règlement s'arrêtait au reste et les 2,70 restaient sur le mouvement ;
 	 * depuis, le règlement prend tout le virement et la pièce passe en trop-perçu. Dans chaque tenue, la pièce du
@@ -323,6 +727,86 @@ class OverpaidChoiceTest extends \preaccounting\FecFixtureTest {
 		$this->assertEquals(0.0, $this->sumFromClass($pieceRefund, (string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS), 'le remboursement ne retire rien au produit');
 		$this->assertEquals(0.0, $this->sumFromClass($pieceRefund, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT), 'ni à la TVA');
 		$this->assertEquals(0.0, $this->sumFromClass($pieceRefund, \account\AccountSetting::CHARGES_OTHER_CLASS), 'ni à l\'écart');
+
+	}
+
+	/**
+	 * Le remboursement noté sur la fiche, puis rapproché du virement sortant par l'envoi du panneau. Avec « Rembourser le
+	 * client », le 419 crédité par le règlement est soldé par le remboursement ; sans choix, c'est l'écart. Dans les deux
+	 * cas la structure n'a vendu que 30,00, soit 28,44 hors taxes à 5,5 %, et à l'engagement le client ne doit plus rien.
+	 */
+	public function testNotedRefundReconciledSettlesTheOverpayment(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$settled = 0;
+
+		foreach([\selling\Sale::REFUND, NULL] as $allocation) {
+
+			$this->eachTenue(function(bool $isAccrual, string $accountingMode, bool $hasVat, string $tenue) use($allocation, &$settled) {
+
+				$label = ($allocation ?? 'sans choix').' ('.$tenue.')';
+				$type = $isAccrual ? 'invoice' : 'sale';
+
+				[$eDocument, $ePayment] = $isAccrual ? $this->createOverpaidInvoice($hasVat) : $this->createOverpaidSale($hasVat);
+
+				if($allocation !== NULL) {
+					OverpaidLib::update($eDocument, $allocation);
+				}
+
+				$ePaymentRefund = $this->createPayment($this->getDocument($eDocument), -self::OVERPAID, $this->getMethodTransfer());
+
+				$fw = new \FailWatch();
+
+				$eReconciliation = new \bank\Reconciliation(['source' => $type, 'payment' => new Payment()]);
+				$eReconciliation->build(\bank\ReconciliationLib::getPropertiesCreate(), [
+					'source' => $type,
+					'cashflow' => $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, -self::OVERPAID, 'Remboursement '.$label)['id'],
+					'payment' => $ePaymentRefund['id'],
+					'paymentMethod' => $this->getMethodTransfer()['id'],
+					'amount' => self::OVERPAID,
+				]);
+
+				if($this->assertTrue($fw->ok(), $label.' : le remboursement noté se rapproche '.json_encode($fw->get())) === FALSE) {
+					return;
+				}
+
+				\bank\ReconciliationLib::create($eReconciliation);
+
+				$piece = $this->importPayment($ePayment, $label.', règlement', $type);
+				$pieceRefund = $this->importPayment($ePaymentRefund, $label.', remboursement', $type);
+
+				if($piece === NULL or $pieceRefund === NULL) {
+					return;
+				}
+
+				$pieces = [$piece, $pieceRefund];
+
+				if($isAccrual) {
+					$pieces[] = $this->aggregateOperations(\selling\InvoiceLib::getById($eDocument['id'])['accountingHash']);
+				}
+
+				$sum = fn(string $class): float => round(array_sum(array_map(fn(array $piece) => $this->sumFromClass($piece, $class), $pieces)), 2);
+				$deposit = \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEPOSIT_CLASS;
+
+				$this->assertEquals($hasVat ? -28.44 : -self::PRICE, $sum((string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS), $label.' : la recette est le prix de la vente');
+				$this->assertEquals([0.0, 0.0, 0.0], [$sum(\account\AccountSetting::PRODUCT_OTHER_CLASS), $sum(\account\AccountSetting::CHARGES_OTHER_CLASS), $sum('471')], $label.' : aucun écart ne reste');
+				$this->assertEquals([0.0, 0.0], [$sum($deposit), $sum(\account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS)], $label.' : plus rien à rendre ni à devoir');
+
+				// À l'engagement, le client garde la somme à rendre à son crédit
+				$refund = ($allocation === \selling\Sale::REFUND and $isAccrual === FALSE) ? self::OVERPAID : 0.0;
+
+				$this->assertEquals([-$refund, $refund], [$this->sumFromClass($piece, $deposit), $this->sumFromClass($pieceRefund, $deposit)], $label.' : le 419 crédité puis soldé');
+
+				$settled++;
+
+			});
+
+		}
+
+		$this->assertEquals(10, $settled, 'les cinq tenues sont lues, avec et sans choix');
 
 	}
 
@@ -1013,6 +1497,154 @@ class OverpaidChoiceTest extends \preaccounting\FecFixtureTest {
 
 	}
 
+	/** Rien n'est encore rendu : le récapitulatif demande de rendre toute la somme choisie. */
+	public function testSummaryBeforeAnyRefund(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		[$eSale] = $this->createOverpaidSale(TRUE);
+
+		OverpaidLib::update($eSale, \selling\Sale::REFUND);
+
+		$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(2.70)], $this->getSummaryRow($eSale), 'les 2,70 sont à rendre');
+
+	}
+
+	/** Une partie est rendue : le récapitulatif ne demande plus que le reste. */
+	public function testSummaryAfterPartialRefund(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		[$eSale] = $this->createOverpaidSale(TRUE);
+
+		OverpaidLib::update($eSale, \selling\Sale::REFUND);
+
+		$this->createPayment($this->getSale($eSale), -1.70, $this->getMethodCheck());
+
+		$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(1.00)], $this->getSummaryRow($eSale), '1,70 rendu sur 2,70, il reste 1,00');
+
+	}
+
+	/** Un règlement reçu après le choix n'ajoute rien à la somme à rendre : le reste ne bouge pas. */
+	public function testLaterPaymentKeepsTheRefundLeft(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		[$eSale] = $this->createOverpaidSale(TRUE);
+
+		OverpaidLib::update($eSale, \selling\Sale::REFUND);
+
+		$this->createPayment($this->getSale($eSale), -1.70, $this->getMethodCheck());
+		$this->createPayment($this->getSale($eSale), 5.00, $this->getMethodCheck());
+
+		$this->assertEquals(6.00, $this->getSale($eSale)->getOverpaid(), 'les 5,00 de plus sont écrits');
+		$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(1.00)], $this->getSummaryRow($eSale), '1,70 rendu sur les 2,70 choisis, il reste 1,00');
+
+	}
+
+	/** Tout est rendu, en deux fois ou au-delà du choix : le récapitulatif dit rendue la somme choisie, entière. */
+	public function testSummaryAfterFullRefund(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach(['en deux fois' => [1.70, 1.00], 'au-delà du choix' => [3.00]] as $label => $amounts) {
+
+			[$eSale] = $this->createOverpaidSale(TRUE);
+
+			OverpaidLib::update($eSale, \selling\Sale::REFUND);
+
+			foreach($amounts as $amount) {
+				$this->createPayment($this->getSale($eSale), -$amount, $this->getMethodCheck());
+			}
+
+			$this->assertEquals([s("Rendu au client"), \util\TextUi::money(2.70)], $this->getSummaryRow($eSale), $label.' : les 2,70 sont rendus');
+
+		}
+
+	}
+
+	/** La facture dit le reste à rendre comme la vente, puis la somme entière une fois rendue. */
+	public function testInvoiceSummaryFollowsRefunds(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		[$eInvoice] = $this->createOverpaidInvoice(TRUE);
+
+		OverpaidLib::update($eInvoice, \selling\Sale::REFUND);
+
+		$this->createPayment($this->getDocument($eInvoice), -1.70, $this->getMethodCheck());
+
+		$this->assertEquals([s("À rembourser au client"), \util\TextUi::money(1.00)], $this->getSummaryRow($eInvoice), '1,70 rendu sur 2,70, il reste 1,00');
+
+		$this->createPayment($this->getDocument($eInvoice), -1.00, $this->getMethodCheck());
+
+		$this->assertEquals([s("Rendu au client"), \util\TextUi::money(2.70)], $this->getSummaryRow($eInvoice), 'le reste rendu, les 2,70 le sont');
+
+	}
+
+	/** Un pourboire, une cagnotte ou un écart n'ont rien à rendre : le récapitulatif dit la somme choisie. */
+	public function testSummaryOfOtherChoices(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$labels = [
+			\selling\Sale::TIP => s("Pourboire"),
+			\selling\Sale::WALLET => s("Versé dans la cagnotte"),
+			\selling\Sale::GAP => s("Écart de règlement"),
+		];
+
+		foreach($labels as $allocation => $label) {
+
+			[$eSale] = $this->createOverpaidSale(TRUE);
+
+			OverpaidLib::update($eSale, $allocation);
+
+			$this->assertEquals([$label, \util\TextUi::money(2.70)], $this->getSummaryRow($eSale), $allocation.' : les 2,70 en entier');
+
+		}
+
+	}
+
+	/** Un pourboire, une cagnotte ou un écart choisi après un premier remboursement ne prend que ce qui reste en trop. */
+	public function testRefundBeforeOtherChoicesIsNotCovered(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$labels = [
+			\selling\Sale::TIP => s("Pourboire"),
+			\selling\Sale::WALLET => s("Versé dans la cagnotte"),
+			\selling\Sale::GAP => s("Écart de règlement"),
+		];
+
+		foreach($labels as $allocation => $label) {
+
+			[$eSale] = $this->createOverpaidSale(TRUE);
+
+			$this->createPayment($this->getSale($eSale), -0.70, $this->getMethodCheck());
+
+			OverpaidLib::update($this->getSale($eSale), $allocation);
+
+			$this->assertEquals(2.00, (float)$this->getSale($eSale)['overpaidAllocationAmount'], $allocation.' : 0,70 rendu sur 2,70, le choix prend 2,00');
+			$this->assertEquals([$label, \util\TextUi::money(2.00)], $this->getSummaryRow($eSale), $allocation.' : le récapitulatif dit les 2,00');
+
+		}
+
+	}
+
 	/** L'écart automatique ne se choisit que si la structure tient sa comptabilité dans Ouvretaferme. */
 	public function testGapNeedsAccounting(): void {
 
@@ -1218,6 +1850,53 @@ class OverpaidChoiceTest extends \preaccounting\FecFixtureTest {
 
 	}
 
+	/**
+	 * Une vente de 30,00 dont l'acompte de 20,00 est facturé, puis réglée 12,70 : le choix fait sur la vente la fermerait à
+	 * la facture finale, seule à déduire l'acompte et à corriger sa taxe. Il se fait donc sur cette facture. La même vente
+	 * sans facture d'acompte garde le choix.
+	 */
+	public function testInvoicedDepositChoosesOnTheFinalInvoice(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setWalletCustomerAccountNumber('4191');
+
+		$eSaleWithout = $this->createSaleWithItems([[self::PRICE, 5.5]], withPayment: FALSE);
+		$this->createPayment($eSaleWithout, 20.00, $this->getMethodTransfer());
+		$this->createPayment($eSaleWithout, 12.70, $this->getMethodTransfer());
+
+		$this->assertTrue($this->getSale($eSaleWithout)->acceptOverpaid(), 'sans facture d\'acompte, le trop-perçu se choisit sur la vente');
+
+		$eSale = $this->createSaleWithItems([[self::PRICE, 5.5]], withPayment: FALSE);
+		$this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPayment($eSale, 20.00, $this->getMethodTransfer())));
+		$this->createPayment($eSale, 12.70, $this->getMethodTransfer());
+
+		$this->assertEquals([\selling\Sale::OVERPAID, self::OVERPAID], [$this->getSale($eSale)['paymentStatus'], $this->getSale($eSale)->getOverpaid()], 'la vente a reçu 2,70 de trop');
+		$this->assertFalse($this->getSale($eSale)->acceptOverpaid(), 'l\'acompte facturé, il ne se choisit plus sur la vente');
+
+		$fw = new \FailWatch();
+		OverpaidLib::update($this->getSale($eSale), \selling\Sale::TIP);
+
+		$this->assertEquals(['Sale::overpaidAllocation.locked'], array_column($fw->get(), 1), 'un envoi gardé d\'un autre onglet est refusé');
+		$this->assertEquals(NULL, $this->getSale($eSale)['overpaidAllocation'], 'aucun choix n\'est écrit');
+
+		$eInvoice = $this->setInvoiceGenerated($this->createInvoice($eSale));
+		$eInvoice['cPayment'] = PaymentTransactionLib::getAll($eInvoice);
+
+		$this->assertEquals(10.00, (float)$eInvoice['netPriceIncludingVat'], 'la facture finale déduit l\'acompte');
+		$this->assertEquals(self::OVERPAID, $eInvoice->getOverpaid(), 'elle porte le trop-perçu');
+		$this->assertTrue($eInvoice->acceptOverpaid(), 'et le choix se fait sur elle');
+
+		$fw = new \FailWatch();
+		OverpaidLib::update($eInvoice, \selling\Sale::TIP);
+
+		$this->assertEquals([], array_column($fw->get(), 1), 'le pourboire est accepté sur la facture');
+		$this->assertEquals(\selling\Sale::TIP, \selling\InvoiceLib::getById($eInvoice['id'])['overpaidAllocation'], 'et il y est écrit');
+
+	}
+
 	/** Deux taux : le pourboire se répartit au prorata des hors taxes, le dernier taux prenant le reste. */
 	/** Une vente qui porte un choix ne se facture plus, ni par son bouton ni par la facturation du client (l'API compris). */
 	public function testChoiceKeepsTheSaleOutOfInvoices(): void {
@@ -1407,6 +2086,25 @@ class OverpaidChoiceTest extends \preaccounting\FecFixtureTest {
 		$eDocument['cPayment'] = PaymentTransactionLib::getAll($eDocument);
 
 		return $eDocument;
+
+	}
+
+	/**
+	 * Le libellé et le montant de la ligne du trop-perçu au récapitulatif de la pièce relue, sans le bouton qui change le
+	 * choix.
+	 *
+	 * @return array<int, string>
+	 */
+	private function getSummaryRow(\selling\Sale|\selling\Invoice $eDocument): array {
+
+		$eDocument = $this->getDocument($eDocument);
+
+		OverpaidLib::fill($eDocument);
+
+		preg_match_all('#<td[^>]*>(.*?)</td>#s', preg_replace('#<a .*?</a>#s', '', OverpaidUi::getSummaryRows($eDocument)), $cells);
+
+		// Un pourboire ajoute sa TVA sous sa ligne, dans les mêmes cellules
+		return array_map(trim(...), array_slice($cells[1], 0, 2));
 
 	}
 

@@ -103,9 +103,10 @@ class InvoiceUi {
 	/**
 	 * La page d'une facture : sa fiche et ses ventes, ses gestes et ce qui s'est passé à côté. Sous 992 px,
 	 * les deux colonnes se fondent en une seule, où chaque bloc prend son rang par `order` : la fiche, ce qui
-	 * alerte sur son règlement, ses gestes, le commentaire, les ventes, ce que la facture électronique ajoute
-	 * (notes et statuts qui n'ont pas abouti) et l'historique. Le suivi de la plateforme se déplie dans la rangée « Facture
-	 * électronique » de la fiche, et ses articles ne sont pas repris, les ventes les disant déjà.
+	 * alerte sur son règlement ou sur un statut de la facture électronique qui n'a pas abouti, ses gestes, le
+	 * commentaire, les ventes, les notes de la facture électronique et l'historique. Le suivi de la plateforme
+	 * se déplie dans la rangée « Facture électronique » de la fiche, et ses articles ne sont pas repris, les
+	 * ventes les disant déjà.
 	 */
 	public function view(Invoice $eInvoice, \Collection $cHistory): string {
 
@@ -123,10 +124,11 @@ class InvoiceUi {
 			$content .= new \invoicing\InvoicingUi()->getReconciliation($eInvoicing);
 
 			// Pas la liste des événements : la rangée « Facture électronique » de la fiche en déplie les étapes
-			$content .= '<div style="order: var(--util-layout-aside-rank-next)">';
-				$content .= new \invoicing\InvoicingUi()->getNotes($eInvoicing);
-				$content .= new \invoicing\EventUi()->getAbandonedWarning($eInvoicing);
-			$content .= '</div>';
+			$notes = new \invoicing\InvoicingUi()->getNotes($eInvoicing);
+
+			if($notes !== '') {
+				$content .= '<div style="order: var(--util-layout-aside-rank-next)">'.$notes.'</div>';
+			}
 
 		}
 
@@ -134,6 +136,7 @@ class InvoiceUi {
 
 		if($eInvoicing->notEmpty()) {
 			$alerts .= new \invoicing\InvoicingUi()->getAccountingWarning($eInvoicing);
+			$alerts .= new \invoicing\EventUi()->getAbandonedWarning($eInvoicing);
 		}
 
 		$side = ($alerts !== '') ? '<div style="order: var(--util-layout-aside-rank-alert)">'.$alerts.'</div>' : '';
@@ -176,7 +179,7 @@ class InvoiceUi {
 	 * La fiche d'une facture : ce qu'elle demande, son client, ses dates, son règlement et ses envois. Un brouillon
 	 * s'ouvre sur sa rangée Proforma, qui le valide. La rangée du montant dit « Payée » ou « À régler »
 	 * quand la facture attend un règlement ou l'a reçu, et « Montant » sinon, pour un brouillon, une facture annulée,
-	 * qui ne sera pas payée ou un avoir.
+	 * qui ne sera pas payée ou un avoir. Elle dit aussi « Montant » quand ce qui reste à payer ou à rendre a sa rangée.
 	 *
 	 * Le panneau de la facture électronique (`$forInvoicing`) reprend la fiche sans ses envois, puisqu'il est l'envoi
 	 * sur la plateforme, lui ajoute le numéro, que la page dit dans son titre, et ne fait que lire le règlement :
@@ -190,7 +193,18 @@ class InvoiceUi {
 		// de net à payer. Le déjà réglé reste là où la facture a des acomptes, qu'il liste.
 		[$prepaid, $payable] = $eInvoice['paymentAmounts'];
 
+		// L'avoir d'un abonnement se déduit de ce que le client doit encore, et le net du PDF ne le sait pas : la fiche dit à sa
+		// place ce qui reste à rendre, et rien quand il ne reste rien
+		$refundLeft = $eInvoice['refundLeftShown'];
+
+		$withRefundLeft = (
+			$refundLeft !== NULL and
+			$refundLeft > 0.0 and
+			$eInvoice['paymentStatus'] !== Invoice::NEVER_PAID
+		);
+
 		$withPayable = (
+			$refundLeft === NULL and
 			$prepaid !== NULL and
 			$prepaid !== 0.0 and
 			$payable !== 0.0 and
@@ -199,17 +213,27 @@ class InvoiceUi {
 
 		$withPrepaid = ($withPayable or $eInvoice['cInvoiceDeposit']->notEmpty());
 
+		// L'avoir des livraisons annulées d'un abonnement a sa propre facture, et le net du PDF ne le déduit pas : la fiche
+		// dit à la place ce que le client doit encore, comme celle de l'abonnement
+		$owed = $eInvoice['owedShown'];
+
+		$withOwed = (
+			$owed !== NULL and
+			$owed['deducted'] > 0.0 and
+			($withPayable or $eInvoice['status'] === Invoice::GENERATED)
+		);
+
 		$h = '<ul class="util-record-list">';
 
 			// La fiche ouvre sur ce qui dit où en est la facture : la rangée d'un brouillon, ou son montant. Le numéro du
 			// panneau de la facture électronique vient après. Le premier nœud ne grossit que si le montant porte le lead,
-			// qu'une facture en retard ou réglée en partie laisse au retard et au net à payer.
+			// qu'une facture en retard ou réglée en partie laisse au retard et à ce qui reste à payer.
 			if($forInvoicing === FALSE) {
 				$h .= $this->getRecordDraft($eInvoice);
 				$h .= $this->getRecordStatus($eInvoice);
 			}
 
-			$h .= $this->getRecordAmount($eInvoice, $withPayable);
+			$h .= $this->getRecordAmount($eInvoice, withRemaining: ($withPayable or $withOwed or $withRefundLeft));
 
 			if($forInvoicing) {
 				$h .= \main\DesignUi::getRecordItem(s("Numéro"), encode($eInvoice['number']));
@@ -225,7 +249,7 @@ class InvoiceUi {
 
 					$deposits .= '<div class="util-annotation">';
 						$deposits .= '<a href="'.InvoiceUi::url($eInvoiceDeposit).'">'.encode($eInvoiceDeposit['number']).'</a> ';
-						$deposits .= s("{method} de {amount} payé le {date}", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
+						$deposits .= s("{amount} payé le {date} ({method})", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
 					$deposits .= '</div>';
 
 				}
@@ -234,8 +258,12 @@ class InvoiceUi {
 
 			}
 
-			if($withPayable) {
+			if($withOwed) {
+				$h .= \main\DesignUi::getRecordItem(s("À régler"), '<span class="util-record-lead">'.\util\TextUi::money($owed['remaining']).'</span><div class="util-annotation">'.\payment\PaymentTransactionUi::getDeductedDetail($owed).'</div>');
+			} else if($withPayable) {
 				$h .= \main\DesignUi::getRecordItem(s("Net à payer"), '<span class="util-record-lead">'.\util\TextUi::money($payable).'</span>');
+			} else if($withRefundLeft) {
+				$h .= \main\DesignUi::getRecordItem(s("À rembourser"), '<span class="util-record-lead">'.\util\TextUi::money($refundLeft).'</span>');
 			}
 
 			$h .= \main\DesignUi::getRecordItem(s("Client"), CustomerUi::link($eInvoice['customer']));
@@ -247,6 +275,17 @@ class InvoiceUi {
 				$h .= \main\DesignUi::getRecordItem(s("Facture corrigée"), $eInvoice['cInvoiceCorrected']->empty() ?
 					s("Aucune") :
 					$this->getCorrectedLinks($eInvoice['cInvoiceCorrected']));
+			}
+
+			if(
+				$forInvoicing === FALSE and
+				$eInvoice['cInvoiceCredit']->notEmpty()
+			) {
+				$h .= \main\DesignUi::getRecordItem(p("Avoir", "Avoirs", $eInvoice['cInvoiceCredit']->count()), $this->getCreditLinks($eInvoice['cInvoiceCredit']));
+			}
+
+			if($forInvoicing === FALSE) {
+				$h .= $this->getRecordCreditToInvoice($eInvoice);
 			}
 
 			$h .= \main\DesignUi::getRecordItem(s("Date de facture"), \util\DateUi::numeric($eInvoice['date'], \util\DateUi::DATE));
@@ -269,7 +308,7 @@ class InvoiceUi {
 					$eInvoice['status'] === Invoice::GENERATED and
 					($eInvoice['invoicing']->empty() or $eInvoice->isEmailed())
 				) {
-					// La même forme que l'état de la rangée « Facture électronique » (`\invoicing\InvoicingUi::getPlatformStatus()`)
+					// La pastille puis sa précision, comme la rangée « Facture électronique » (`\invoicing\InvoicingUi::getPlatformStatus()`)
 					$h .= \main\DesignUi::getRecordItem(s("Envoi"), $eInvoice->isEmailed() ?
 						'<span class="badge badge-info badge-dot">'.s("Envoyée").'</span> <span class="util-annotation">'.s("Par e-mail le {value}", \util\DateUi::numeric($eInvoice['emailedAt'], \util\DateUi::DATE)).'</span>' :
 						self::getNotSentBadge());
@@ -516,9 +555,19 @@ class InvoiceUi {
 
 	/**
 	 * L'état d'une facture que son titre ne dit pas : en cours de création, confirmée ou annulée. Le titre dit déjà
-	 * un brouillon (PROFORMA), que sa rangée Proforma suit, et une facture créée (son numéro).
+	 * un brouillon (PROFORMA), que sa rangée Proforma suit, et une facture créée (son numéro). Une création échouée
+	 * (`Invoice::isGenerationFailed()`) donne aussi l'heure de son dernier essai.
 	 */
 	protected function getRecordStatus(Invoice $eInvoice): string {
+
+		if($eInvoice->isGenerationFailed()) {
+
+			$value = '<span class="badge badge-danger badge-dot">'.s("Création échouée").'</span>';
+			$value .= '<div class="util-annotation">'.s("Dernier essai le {value}, le suivant est automatique.", \util\DateUi::numeric($eInvoice['generationAt'], \util\DateUi::DATE_HOUR_MINUTE)).'</div>';
+
+			return \main\DesignUi::getRecordItem(s("Statut"), $value);
+
+		}
 
 		$value = match($eInvoice['status']) {
 			Invoice::DRAFT, Invoice::GENERATED => NULL,
@@ -538,17 +587,17 @@ class InvoiceUi {
 
 	/**
 	 * La première rangée de la fiche, le montant TTC en grand, le HT et la TVA en précision. Quand la facture a déjà
-	 * reçu une part de son montant, ce qui reste à payer se lit dans la rangée « Net à payer » (`$withPayable`), qui
-	 * prend le montant en grand.
+	 * reçu une part de son montant, ou qu'un avoir en déduit une, ce qui reste à payer se lit plus bas, dans la rangée « Net
+	 * à payer » ou « À régler » (`$withRemaining`), qui prend le montant en grand.
 	 * Tant que la facture attend son règlement, en tout ou partie, la rangée est surlignée de la teinte des
 	 * rangées à faire ; une fois l'échéance passée, le retard le dit à l'encre d'alerte de la liste (`getLateTone()`),
 	 * sans changer ce fond.
 	 */
-	protected function getRecordAmount(Invoice $eInvoice, bool $withPayable): string {
+	protected function getRecordAmount(Invoice $eInvoice, bool $withRemaining): string {
 
 		// Une facture d'avoir est remboursée au client, et son montant se lit sans signe sous ce libellé. L'avoir d'une
-		// facture d'acompte (`creditNoteOf`) l'annule, qu'il rende l'argent à la résiliation ou non quand le règlement est
-		// annulé (`\pass\PassLib::cancelPayment()`) : il garde son montant signé, sous « Montant »
+		// facture d'acompte (`creditNoteOf`) l'annule, que l'argent soit rendu ou non : il garde son montant signé, sous
+		// « Montant »
 		$isDepositCreditNote = $eInvoice['creditNoteOf']->notEmpty();
 		$isPaid = in_array($eInvoice['paymentStatus'], [Invoice::PAID, Invoice::OVERPAID], TRUE);
 
@@ -563,7 +612,7 @@ class InvoiceUi {
 		} else if($isDepositCreditNote === FALSE and $isPaid) {
 			$label = s("Payée");
 		} else if(
-			$withPayable === FALSE and
+			$withRemaining === FALSE and
 			$eInvoice['status'] === Invoice::GENERATED and
 			$eInvoice['paymentStatus'] !== Invoice::NEVER_PAID and
 			$eInvoice['priceIncludingVat'] > 0 and
@@ -581,7 +630,7 @@ class InvoiceUi {
 		$amount = \util\TextUi::money($isRefunded ? abs($eInvoice['priceIncludingVat']) : $eInvoice['priceIncludingVat']);
 
 		// Sur un rang en retard, le chiffre du retard est la valeur qu'on vient lire et porte le seul gras
-		$value = ($withPayable or $lateDays !== NULL) ? $amount : '<span class="util-record-lead">'.$amount.'</span>';
+		$value = ($withRemaining or $lateDays !== NULL) ? $amount : '<span class="util-record-lead">'.$amount.'</span>';
 
 		if($lateDays !== NULL) {
 			$value .= ' <b class="util-text-state util-deck-accent-'.$this->getLateTone([$eInvoice]).'">'.p("{value} jour de retard", "{value} jours de retard", $lateDays).'</b>';
@@ -598,19 +647,51 @@ class InvoiceUi {
 	}
 
 	/**
-	 * L'échéance, et les relances d'une facture qui attend encore son règlement.
+	 * La variable `@dueDate` d'une relance : l'échéance que montre la page de la facture (`Invoice::getDueShown()`), écrite
+	 * `$date`. Sur un abonnement, son rang la suit quand la relance ne réclame qu'elle, ou le nombre d'échéances en retard
+	 * dont elle est la plus ancienne. Rien ne la suit quand la facture est venue après elle : la date est alors celle de la
+	 * facture.
+	 */
+	public static function getDueLabel(Invoice $eInvoice, string $date): string {
+
+		$passLate = $eInvoice->getPassLate();
+
+		if(
+			$passLate === NULL or
+			$eInvoice->getLateDate() !== $passLate['dueAt']
+		) {
+			return $date;
+		}
+
+		if($passLate['position'] !== NULL) {
+			return s("{date} ({rank} sur {value})", ['date' => $date, 'rank' => \pass\PassUi::getPaymentRank($passLate['position']), 'value' => $passLate['payments']]);
+		}
+
+		return ($passLate['count'] > 1) ? s("{date} (la plus ancienne de {value} échéances en retard)", ['date' => $date, 'value' => $passLate['count']]) : $date;
+
+	}
+
+	/**
+	 * L'échéance (`Invoice::getDueShown()`), ce qu'un abonnement a en retard (`getRecordLate()`), et les relances d'une
+	 * facture qui attend encore son règlement. Réglée en partie, seule celle d'un abonnement se relance encore.
 	 */
 	protected function getRecordDue(Invoice $eInvoice): string {
 
-		if($eInvoice['dueDate'] === NULL) {
+		$dueDate = $eInvoice->getDueShown();
+
+		if($dueDate === NULL) {
 			return s("Aucune");
 		}
 
-		$h = \util\DateUi::numeric($eInvoice['dueDate'], \util\DateUi::DATE);
+		$h = \util\DateUi::numeric($dueDate, \util\DateUi::DATE);
+		$h .= $this->getRecordLate($eInvoice);
 
 		if(
 			$eInvoice['remindedAt'] !== NULL and
-			in_array($eInvoice['paymentStatus'], [NULL, Invoice::NOT_PAID], TRUE)
+			(
+				in_array($eInvoice['paymentStatus'], [NULL, Invoice::NOT_PAID], TRUE) or
+				$eInvoice->getPassLate() !== NULL
+			)
 		) {
 
 			$h .= '<div class="util-annotation">';
@@ -626,26 +707,50 @@ class InvoiceUi {
 	}
 
 	/**
-	 * La finale d'un abonnement que ses avoirs soldent (`InvoiceLib::fillPaymentStatusShown()`, `Sale::SETTLED`). Elle
-	 * garde en base l'état de ses règlements, Payé partiellement ou Non payé, et n'attend pourtant plus rien : ni retard,
-	 * ni relance, ni encaissement.
+	 * La somme que réclame la relance d'un abonnement réglé en plusieurs fois, que le montant de la facture ne dit pas, avec
+	 * le rang de son échéance ou le nombre de celles qu'elle réunit. Vide quand rien n'est en retard, et en une fois.
 	 */
-	protected function isSettled(Invoice $eInvoice): bool {
-		return (($eInvoice['paymentStatusShown'] ?? NULL) === Sale::SETTLED);
+	protected function getRecordLate(Invoice $eInvoice): string {
+
+		$passLate = $eInvoice->getPassLate();
+
+		if(
+			$passLate === NULL or
+			$passLate['payments'] === 1 or
+			$eInvoice->getLateDate() === NULL
+		) {
+			return '';
+		}
+
+		$arguments = ['amount' => \util\TextUi::money($passLate['amount']), 'payments' => $passLate['payments']];
+
+		if($passLate['position'] !== NULL) {
+			$late = s("{amount} en retard, {rank} sur {payments}", $arguments + ['rank' => \pass\PassUi::getPaymentRank($passLate['position'])]);
+		} else {
+			$late = p("{amount} en retard", "{amount} en retard, {value} échéances sur {payments}", $passLate['count'], $arguments);
+		}
+
+		return '<div class="util-annotation">'.$late.'</div>';
+
 	}
 
 	/**
-	 * La finale d'un abonnement que ses avoirs couvrent, soldée (`isSettled()`) ou à trop-perçu
-	 * (`InvoiceLib::fillPaymentStatusShown()`) : rien n'y reste à encaisser, quel que soit l'état de ses règlements en base.
-	 * Une autre facture à trop-perçu le dit par son propre état, et ne passe pas par là.
+	 * La finale d'un abonnement que ses avoirs couvrent, soldée (`Sale::SETTLED`), à trop-perçu ou qui ne sera pas payée
+	 * (`InvoiceLib::fillPaymentStatusShown()`). Elle garde en base l'état de ses règlements, Payé partiellement ou Non payé,
+	 * et n'attend pourtant plus rien : ni retard, ni relance, ni choix d'un règlement, et le lien de paiement comme le TPE la
+	 * refusent (`Invoice::acceptPaymentUncovered()`). Un règlement qu'elle porte déjà se change encore, à trop-perçu comme
+	 * soldée. Une autre facture à trop-perçu le dit par son propre état, et ne passe pas par là.
 	 */
 	protected function isCovered(Invoice $eInvoice): bool {
-		return in_array($eInvoice['paymentStatusShown'] ?? NULL, [Sale::SETTLED, Sale::OVERPAID], TRUE);
+		return ($eInvoice['finalCovered'] ?? FALSE);
 	}
 
-	/** Sous l'état d'une finale soldée, ce qui est réglé et ce que ses avoirs déduisent ; rien pour une autre facture. */
-	protected function getSettledDetail(Invoice $eInvoice): string {
-		return $this->isSettled($eInvoice) ? '<div class="util-annotation">'.\payment\PaymentTransactionUi::getSettledDetail($eInvoice['settledShown']).'</div>' : '';
+	/**
+	 * La zone d'une facture envoyée à la plateforme dit l'état de la facture à la place de celui de la facture électronique
+	 * (`getPaymentInvoicing()`) : une finale couverte, ou l'avoir d'un abonnement (`refundLeftShown`).
+	 */
+	protected function isInvoicingStatusShown(Invoice $eInvoice): bool {
+		return ($this->isCovered($eInvoice) or ($eInvoice['refundLeftShown'] ?? NULL) !== NULL);
 	}
 
 	/** `Invoice::isAwaitingPayment()`, sauf pour une finale couverte (`isCovered()`). */
@@ -664,8 +769,8 @@ class InvoiceUi {
 	}
 
 	/**
-	 * Le règlement de la fiche quand il ne se change pas : ses moyens de paiement et leur état, ou « Aucun ». Sous
-	 * Soldée, ce qui est réglé et ce que les avoirs déduisent suit (`getSettledDetail()`).
+	 * Le règlement de la fiche quand il ne se change pas : ses moyens de paiement et leur état, ou « Aucun ». Sous l'état
+	 * d'une finale que ses avoirs couvrent, ce qu'ils déduisent suit (`\payment\PaymentTransactionUi::getCoveredDetail()`).
 	 */
 	protected function getRecordPaymentRead(Invoice $eInvoice): string {
 
@@ -676,7 +781,7 @@ class InvoiceUi {
 			return '<span class="util-empty">'.s("Aucun").'</span>';
 		}
 
-		return $method.' '.$badge.$this->getSettledDetail($eInvoice);
+		return $method.' '.$badge.\payment\PaymentTransactionUi::getCoveredDetail($eInvoice['settledShown'] ?? NULL, $eInvoice['deductedShown'] ?? NULL);
 
 	}
 
@@ -688,15 +793,18 @@ class InvoiceUi {
 
 		$ePaymentElement = $eInvoice['invoicing']->notEmpty() ? $eInvoice['invoicing'] : $eInvoice;
 
-		// La facture électronique d'une finale soldée dit l'état et le détail de sa facture (`isSettled()`)
 		$h = ($ePaymentElement instanceof \invoicing\Invoicing) ?
-			\payment\PaymentTransactionUi::getPaymentBox($ePaymentElement, optimize: TRUE, primary: ($eInvoice['priceIncludingVat'] > 0), paymentStatus: $this->isSettled($eInvoice) ? Sale::SETTLED : NULL).$this->getSettledDetail($eInvoice) :
+			$this->getPaymentInvoicing($eInvoice, optimize: TRUE, primary: ($eInvoice['priceIncludingVat'] > 0)) :
 			$this->getPayment($eInvoice, 'invoice');
 
 		if(
 			$ePaymentElement['cPayment']->empty() and
 			$ePaymentElement['paymentStatus'] !== Invoice::NEVER_PAID and
-			($ePaymentElement instanceof \invoicing\Invoicing or ($eInvoice['paymentStatusShown'] ?? NULL) === NULL) and
+			(
+				($ePaymentElement instanceof \invoicing\Invoicing) ?
+					$this->isInvoicingStatusShown($eInvoice) === FALSE :
+					($eInvoice['paymentStatusShown'] ?? NULL) === NULL
+			) and
 			($ePaymentElement->canUpdatePayment() and $ePaymentElement->acceptUpdatePayment()) === FALSE
 		) {
 			$h .= '<span class="util-empty">'.s("Aucun").'</span>';
@@ -738,11 +846,7 @@ class InvoiceUi {
 		$actions = '';
 
 		if($reminder !== NULL) {
-
-			[$route, , $confirm] = $this->getReminder($reminder);
-
-			$actions .= \main\DesignUi::getDiscLink(s("Relancer"), 'bell', ['data-ajax' => '/selling/invoice:'.$route, 'post-ids' => $eInvoice['id'], 'data-confirm' => $confirm]);
-
+			$actions .= \main\DesignUi::getDiscLink(s("Relancer"), 'bell', self::getReminderAttributes($eInvoice));
 		}
 
 		if($eInvoice->acceptSendEmail()) {
@@ -772,6 +876,7 @@ class InvoiceUi {
 
 			if(
 				$isCovered === FALSE and
+				($eInvoice['passCardAwaited'] ?? FALSE) === FALSE and
 				$eInvoice->acceptDisplayPaymentLink() and
 				$eInvoice['isReaderSent'] === FALSE
 			) {
@@ -815,6 +920,7 @@ class InvoiceUi {
 
 			if(
 				$eInvoice->acceptStatusCanceled() and
+				$eInvoice['cInvoiceCredit']->empty() and
 				$eInvoice['isReaderSent'] === FALSE
 			) {
 				$actions .= \main\DesignUi::getDiscLink(s("Annuler la facture"), 'x-lg', ['data-ajax' => '/selling/invoice:doUpdateCanceledCollection', 'post-ids' => $eInvoice['id'], 'data-confirm' => $this->getCanceledConfirm($eInvoice)]);
@@ -865,9 +971,25 @@ class InvoiceUi {
 	 * « Créer un avoir » mène à la page d'avoir d'une vente : celle de la vente quand la facture n'en a qu'une, et sinon
 	 * un menu de ses ventes. Une vente fermée à l'avoir par ce qui tient à elle seule y reste, désactivée avec sa raison
 	 * (`creditNoteRefusal`, `SaleLib::fillItemsForInvoice()`), et un avoir rangé dans la facture n'y figure pas. Sans
-	 * aucune vente ouverte à l'avoir, le geste n'est pas proposé.
+	 * aucune vente ouverte à l'avoir, le geste n'est pas proposé. Celui d'une facture d'acompte rend l'acompte
+	 * (`createDepositCreditNote()`), et non la vente, tant que la finale ne l'a pas déduit.
 	 */
 	protected function getCreditNoteAction(Invoice $eInvoice): string {
+
+		if($eInvoice->isDeposit()) {
+
+			// L'avoir d'un acompte ne se corrige pas par un avoir
+			if($eInvoice['creditNoteOf']->notEmpty()) {
+				return '';
+			}
+
+			if($eInvoice['depositOf']->empty()) {
+				return $eInvoice->assertDepositCreditNote() ?
+					\main\DesignUi::getDiscLink(s("Créer un avoir"), 'file-earmark-minus', ['href' => '/selling/invoice:createDepositCreditNote?id='.$eInvoice['id']]) :
+					'';
+			}
+
+		}
 
 		$cSale = $eInvoice['cSale']->find(fn(Sale $eSale) => in_array($eSale['creditNoteRefusal'], ['refused', 'creditNote'], TRUE) === FALSE);
 
@@ -929,7 +1051,8 @@ class InvoiceUi {
 	 * Ce que la facturation électronique attend d'une facture qui n'y est pas encore partie : `due` pour une
 	 * facture finale sans échéance, `credit-note` pour un avoir lié à aucune facture, `addresses` quand une
 	 * adresse électronique manque, `send` quand elle peut partir sur la plateforme agréée, `connect` quand la
-	 * structure n'y a pas de compte, `NULL` quand elle ne s'y envoie pas.
+	 * structure n'y a pas de compte, `NULL` quand elle ne s'y envoie pas, comme l'avoir d'un acompte refusé, ou quand
+	 * l'installation n'a pas de plateforme agréée.
 	 */
 	protected function getInvoicingCase(Invoice $eInvoice): ?string {
 
@@ -944,7 +1067,7 @@ class InvoiceUi {
 			return 'due';
 		}
 
-		if($eInvoice->acceptInvoicing() === FALSE) {
+		if($eInvoice->acceptInvoicing() === FALSE or $eInvoice->isDepositRefused()) {
 			return NULL;
 		}
 
@@ -954,8 +1077,10 @@ class InvoiceUi {
 			return 'addresses';
 		} else if($eInvoice['structure']->conf(\structure\Feature::class)['hasPdp']) {
 			return 'send';
-		} else {
+		} else if(\invoicing\PlatformUi::url($eInvoice['structure']) !== NULL) {
 			return 'connect';
+		} else {
+			return NULL;
 		}
 
 	}
@@ -971,7 +1096,8 @@ class InvoiceUi {
 
 		if($eInvoicing->notEmpty()) {
 
-			$help = $eInvoicing->isRefusedOrRejected() ? \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('fe-refus'), blank: TRUE).s("voir l'aide").'</a>' : '';
+			// L'aide dit comment reprendre un refus, ce que ne demande pas un doublon dont la première occurrence est connue
+			$help = ($eInvoicing->isRefusedOrRejected() and $eInvoicing->isDuplicateRejected() === FALSE) ? \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('fe-refus'), blank: TRUE).s("voir l'aide").'</a>' : '';
 
 			$value = \invoicing\InvoicingUi::getPlatformStatus($eInvoicing, $help);
 
@@ -994,7 +1120,7 @@ class InvoiceUi {
 
 		$value = match($case) {
 			'due' => s("Date d'échéance manquante"),
-			'credit-note' => s("Non transmissible").'<div class="util-annotation">'.s("Un avoir doit être lié à la facture qu'il corrige pour être envoyé sur une plateforme agréée, et celui-ci n'est lié à aucune facture. Pour qu'un avoir soit transmissible, créez-le depuis la vente d'origine avec « Créer un avoir », et facturez cette vente avant de générer l'avoir.").'</div>',
+			'credit-note' => s("Non transmissible").'<div class="util-annotation">'.s("Cet avoir n'est lié à aucune facture. Seul un avoir créé depuis la vente d'origine déjà facturée, avec « Créer un avoir », peut être transmis.").'</div>',
 			'addresses' => $this->getInvoicingMissing($eInvoice),
 			'send' => self::getNotSentBadge().'<div class="util-annotation">'.s("Par {value}", \invoicing\PlatformUi::name()).'</div>',
 			'connect' => s("Aucun compte de plateforme agréée"),
@@ -1011,12 +1137,13 @@ class InvoiceUi {
 	 * Le geste qu'attend une facture partie sur la plateforme agréée : compléter une facture que le client a suspendue.
 	 * Le règlement reçu se déclare en choisissant le règlement depuis sa rangée, qui l'envoie à la plateforme
 	 * (`invoicing\PaymentObserverLib::paymentReplaced()`), et les autres gestes du cycle de vie ne valent que pour une
-	 * facture reçue.
+	 * facture reçue. Une facture électronique masquée n'a pas de geste, son panneau la refuse.
 	 */
 	protected function getInvoicingSentAction(Invoice $eInvoice): string {
 
 		if(
 			$this->isUpdatable($eInvoice) === FALSE or
+			$eInvoice['invoicing']->acceptRead() === FALSE or
 			$eInvoice['invoicing']->acceptComplete() === FALSE
 		) {
 			return '';
@@ -1134,7 +1261,7 @@ class InvoiceUi {
 
 	/**
 	 * La pastille d'une facture partie sur la plateforme, posée sur le coin de sa marque : l'attente ne demande rien,
-	 * l'erreur se reprend sur la facture électronique.
+	 * l'erreur se reprend sur la facture électronique, le doublon d'une facture transmise ne demande rien.
 	 */
 	protected function getSendInvoicingStatus(Invoice $eInvoice): string {
 
@@ -1142,6 +1269,8 @@ class InvoiceUi {
 
 		if($eInvoicing->isError()) {
 			return '<span class="btn-status-fill bg-danger">'.\Asset::icon('exclamation-triangle-fill').'</span>';
+		} else if($eInvoicing->isDuplicateRejected()) {
+			return '<span class="btn-status-fill bg-muted">'.\Asset::icon('copy').'</span>';
 		} else if($eInvoicing['status'] === \invoicing\Invoicing::WAITING) {
 			return '<span class="btn-status-fill bg-muted">'.\Asset::icon('hourglass').'</span>';
 		} else {
@@ -1210,6 +1339,11 @@ class InvoiceUi {
 
 			if($eInvoice['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE) {
 
+				// Sans plateforme agréée, aucun compte à raccorder
+				if($href === NULL) {
+					return '';
+				}
+
 				$h = '<a href="'.$href.'" class="btn '.$class.' btn-outline-muted">';
 					$h .= '<span class="btn-status">';
 						$h .= \Asset::icon('gear-fill');
@@ -1268,7 +1402,7 @@ class InvoiceUi {
 		}
 
 		if($eInvoice['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE) {
-			return \structure\StructureUi::urlInvoicingOnboarding($eInvoice['structure']);
+			return (\invoicing\PlatformUi::url($eInvoice['structure']) !== NULL) ? \structure\StructureUi::urlInvoicingOnboarding($eInvoice['structure']) : NULL;
 		}
 
 		if($eInvoice->acceptSendInvoicing()) {
@@ -1300,6 +1434,31 @@ class InvoiceUi {
 
 		// Le geste est la valeur de la rangée, calé sur les montants qui suivent ; plein, puisqu'il est la seule suite d'un brouillon
 		return \main\DesignUi::getRecordItem(s("Proforma"), $this->getConfirmButton($eInvoice, 'btn-primary'), class: 'util-record-item-todo');
+
+	}
+
+	// Une rangée à faire par avoir de l'abonnement dont la facture d'avoir manque (`SaleLib::fillItemsForInvoice()`)
+	protected function getRecordCreditToInvoice(Invoice $eInvoice): string {
+
+		// Une facture d'avoir cite le numéro de la facture qu'elle corrige, qui l'attend de sa génération
+		if($eInvoice['status'] !== Invoice::GENERATED) {
+			return '';
+		}
+
+		$h = '';
+
+		foreach($eInvoice['cSaleCreditToInvoice'] as $eSaleCredit) {
+
+			$value = SaleUi::link($eSaleCredit).' '.\util\TextUi::money(abs($eSaleCredit['priceIncludingVat']));
+			$action = $eInvoice->canWrite() ?
+				'<a href="/selling/invoice:create?customer='.$eInvoice['customer']['id'].'&sale='.$eSaleCredit['id'].'" class="btn btn-sm btn-outline-primary">'.s("Créer une facture d'avoir").'</a>' :
+				'';
+
+			$h .= \main\DesignUi::getRecordItem(s("Avoir à facturer"), $value, $action, 'util-record-item-todo util-record-item-action-below');
+
+		}
+
+		return $h;
 
 	}
 
@@ -1338,7 +1497,7 @@ class InvoiceUi {
 	}
 
 	protected function getDeleteConfirm(): string {
-		return s("La suppression d'une facture est définitive. Voulez-vous continuer ?");
+		return s("Supprimer ce proforma ? La suppression est définitive.");
 	}
 
 	/**
@@ -1365,7 +1524,7 @@ class InvoiceUi {
 			Invoice::REMINDER_FIRST => s("Factures pour une 1<sup>re</sup> relance"),
 			Invoice::REMINDER_SECOND => s("Factures pour une 2<sup>e</sup> relance"),
 			Invoice::REMINDER_ANY => s("Factures à relancer"),
-			Invoice::REMINDER_NONE => s("Factures en retard, déjà relancées ou payées en partie")
+			Invoice::REMINDER_NONE => s("Factures en retard, sans relance à envoyer")
 		};
 
 	}
@@ -1513,7 +1672,7 @@ class InvoiceUi {
 	 * nombre de pages.
 	 */
 	public static function getOmniboxCriteria(): array {
-		return ['toSend', 'awaiting', 'overdue', 'reminder', 'paymentStatus', 'status', 'name', 'customer', 'amount', 'amountMin', 'amountMax', 'date', 'from', 'to', 'invoice', 'ids'];
+		return ['toSend', 'awaiting', 'overdue', 'reminder', 'paymentStatus', 'status', 'name', 'customer', 'amount', 'amountMin', 'amountMax', 'date', 'from', 'to', 'paidAt', 'invoice', 'ids'];
 	}
 
 	/**
@@ -1591,6 +1750,7 @@ class InvoiceUi {
 			// Le montant se cherche sans son signe : aucune facture ne fait moins de 0 €.
 			'amountMax' => ((self::readOmniboxNumber($value) ?? 0.0) > 0) ? self::readOmniboxNumber($value) : NULL,
 			'from', 'to' => \Filter::check('date', $value) ? $value : NULL,
+			'paidAt' => \Filter::check('month', $value) ? $value : NULL,
 			'invoice' => ctype_digit($value) ? $value : NULL,
 			'ids' => (preg_match('/^[0-9]+(,[0-9]+)*$/', $value) === 1) ? $value : NULL,
 		};
@@ -1633,8 +1793,8 @@ class InvoiceUi {
 
 	/**
 	 * Les états que la recherche propose et lit. Pas « Confirmé » : une facture confirmée se montre « Création en cours »
-	 * le temps que son PDF se génère, et un état de passage ne se cherche pas. Une adresse gardée qui le porte rend la
-	 * liste entière, comme tout critère qui ne se lit pas.
+	 * le temps que son PDF se génère, ou « Création échouée » entre deux essais, et un état de passage ne se cherche pas. Une
+	 * adresse gardée qui le porte rend la liste entière, comme tout critère qui ne se lit pas.
 	 */
 	protected static function getOmniboxStatuses(): array {
 		return array_diff_key(self::p('status')->values, [Invoice::CONFIRMED => TRUE]);
@@ -1658,6 +1818,7 @@ class InvoiceUi {
 			'date' => s("Date de facturation"),
 			'from' => s("Date de facturation"),
 			'to' => s("Date de facturation"),
+			'paidAt' => s("Date de règlement"),
 			'invoice' => s("Factures"),
 			'ids' => s("Factures"),
 		];
@@ -1678,7 +1839,7 @@ class InvoiceUi {
 				Invoice::REMINDER_FIRST => s("Pour une première relance"),
 				Invoice::REMINDER_SECOND => s("Pour une deuxième relance"),
 				Invoice::REMINDER_ANY => s("À relancer"),
-				Invoice::REMINDER_NONE => s("En retard, déjà relancées ou payées en partie"),
+				Invoice::REMINDER_NONE => s("En retard, sans relance à envoyer"),
 			},
 			'paymentStatus' => self::getOmniboxPaymentStatuses()[$value],
 			'status' => self::p('status')->values[$value],
@@ -1690,6 +1851,7 @@ class InvoiceUi {
 			'date' => self::getOmniboxDateLabel($value),
 			'from' => s("Facturées depuis le {value}", \util\DateUi::numeric($value)),
 			'to' => s("Facturées jusqu'au {value}", \util\DateUi::numeric($value)),
+			'paidAt' => s("Payées en {value}", \util\DateUi::textual($value, \util\DateUi::MONTH_YEAR)),
 			'invoice' => s("Une facture choisie"),
 			'ids' => p("{value} facture choisie", "{value} factures choisies", substr_count($value, ',') + 1),
 		};
@@ -1981,12 +2143,12 @@ class InvoiceUi {
 					$h .= '<tr class="tr-title">';
 						$h .= '<td class="td-checkbox">';
 							if($hasBatch) {
-								$h .= '<label>';
+								$h .= '<label class="util-list-press-all">';
 									$h .= '<input type="checkbox" class="batch-all" onclick="Invoice.toggleDaySelection(this)"/>';
 								$h .= '</label>';
 							}
 						$h .= '</td>';
-						$h .= '<td colspan="'.($withCustomer ? 3 : 2).'">';
+						$h .= '<td colspan="'.($withCustomer ? 3 : 2).'" class="util-list-press-title">';
 							$h .= match($date) {
 								\Clock::date() => s("Aujourd'hui"),
 								default => \util\DateUi::textual($date)
@@ -2000,11 +2162,11 @@ class InvoiceUi {
 								$h .= '<'.$tag.' class="hide-md-up">'.$commonHtml.'</'.$tag.'>'; // second rendu de la tête du groupe : la colonne Règlement part au téléphone, et aucune grille ne la ramène dans la cellule de la date
 							}
 						$h .= '</td>';
-						$h .= '<td class="hide-sm-down">'.$commonHtml.'</td>';
-						$h .= '<td class="hide-sm-down t-highlight"></td>';
-						$h .= '<td class="hide-xl-down"></td>';
-						$h .= '<td class="hide-sm-down"></td>';
-						$h .= '<td class="hide-sm-down"></td>';
+						$h .= '<td class="hide-sm-down util-list-press-title">'.$commonHtml.'</td>';
+						$h .= '<td class="hide-sm-down t-highlight util-list-press-title"></td>';
+						$h .= '<td class="hide-xl-down util-list-press-title"></td>';
+						$h .= '<td class="hide-sm-down util-list-press-title"></td>';
+						$h .= '<td class="hide-sm-down util-list-press-title"></td>';
 					$h .= '</tr>';
 				$h .= '</tbody>';
 
@@ -2038,7 +2200,7 @@ class InvoiceUi {
 			return [NULL, ''];
 		}
 
-		$dueDates = array_unique(array_map(fn(Invoice $eInvoice) => (string)$eInvoice['dueDate'], $open));
+		$dueDates = array_unique(array_map(fn(Invoice $eInvoice) => (string)$eInvoice->getDueShown(), $open));
 
 		if(count($dueDates) > 1 or $open[0]['dueDate'] === NULL) {
 			return [NULL, ''];
@@ -2050,7 +2212,7 @@ class InvoiceUi {
 			return ['late', $this->getListLate($open[0], $this->getLateTone($open))];
 		}
 
-		$waiting = array_filter($open, fn(Invoice $eInvoice) => $eInvoice['profile'] === Invoice::FINAL and $this->isAwaitingPaymentShown($eInvoice) and $this->getLateDaysShown($eInvoice) === NULL);
+		$waiting = array_filter($open, fn(Invoice $eInvoice) => $eInvoice['profile'] === Invoice::FINAL and $this->isAwaitingPaymentShown($eInvoice) and $eInvoice['dueDate'] >= \Clock::date());
 
 		if(count($waiting) === count($open)) {
 			return ['due', '<span class="util-annotation util-annotation-inline-sm-down hide-xxl-up">'.s("Échoit le {value}", \util\DateUi::numeric($open[0]['dueDate'], \util\DateUi::DATE)).'</span>']; // dès 1600 px, la colonne Échéance porte la date sur chaque rang
@@ -2086,7 +2248,12 @@ class InvoiceUi {
 			$batch[] = 'accept-replace-payment';
 		}
 
-		if($this->isCovered($eInvoice) === FALSE and $eInvoice->acceptPayPayment()) {
+		// « Payé » n'a rien à noter non plus sur un avoir déduit de ce que doit l'abonnement
+		if(
+			$this->isCovered($eInvoice) === FALSE and
+			($eInvoice['refundLeftShown'] ?? NULL) !== 0.0 and
+			$eInvoice->acceptPayPayment()
+		) {
 			$batch[] = 'accept-pay-payment';
 		}
 
@@ -2123,17 +2290,21 @@ class InvoiceUi {
 			$class .= ' util-deck-accent-danger util-table-row-state';
 		}
 
+		$check = '';
+
+		if($batch) {
+			$check .= '<label>';
+				$check .= '<input type="checkbox" name="batch[]" value="'.$eInvoice['id'].'" oninput="Invoice.changeSelection()" data-batch="'.implode(' ', $batch).'"/>';
+			$check .= '</label>';
+		}
+
+		$class .= ' '.\main\DesignUi::getListPressIdle($check);
+
 		$h = '<tr class="'.$class.'"'.($eInvoice['status'] === Invoice::CANCELED ? ' style="opacity: 0.5"' : '').'>';
 
 			// Sans geste, la cellule reste vide : le bureau lui garde la place d'une case (invoice.css), et la carte du
 			// téléphone retire une cellule vide comme elle cache la case (component.css).
-			$h .= '<td class="td-checkbox invoice-list-check">';
-				if($batch) {
-					$h .= '<label>';
-						$h .= '<input type="checkbox" name="batch[]" value="'.$eInvoice['id'].'" oninput="Invoice.changeSelection()" data-batch="'.implode(' ', $batch).'"/>';
-					$h .= '</label>';
-				}
-			$h .= '</td>';
+			$h .= '<td class="td-checkbox invoice-list-check">'.$check.'</td>';
 
 			$annotation = [];
 
@@ -2227,7 +2398,7 @@ class InvoiceUi {
 					if($eInvoice['invoicing']->notEmpty()) {
 						$eInvoice['invoicing?']($eInvoice);
 						$eInvoice['invoicing']['invoice'] = $eInvoice;
-						$state = \payment\PaymentTransactionUi::getPaymentBox($eInvoice['invoicing'], stateOnlyCard: TRUE, paymentStatus: $this->isSettled($eInvoice) ? Sale::SETTLED : NULL).$this->getSettledDetail($eInvoice).$this->getListDue($eInvoice, $common);
+						$state = $this->getPaymentInvoicing($eInvoice, stateOnlyCard: TRUE).$this->getListDue($eInvoice, $common);
 					} else {
 						$state = $this->getPayment($eInvoice, $origin, $common);
 					}
@@ -2243,8 +2414,9 @@ class InvoiceUi {
 
 			// L'échéance de toute facture qui en a une, payée comprise, là où l'écran a la place d'une colonne de plus.
 			$h .= '<td class="td-min-content invoice-list-top invoice-list-due hide-xl-down">';
-				if($eInvoice['dueDate'] !== NULL) {
-					$h .= \util\DateUi::numeric($eInvoice['dueDate'], \util\DateUi::DATE);
+				$dueDate = $eInvoice->getDueShown();
+				if($dueDate !== NULL) {
+					$h .= \util\DateUi::numeric($dueDate, \util\DateUi::DATE);
 				}
 			$h .= '</td>';
 
@@ -2325,7 +2497,7 @@ class InvoiceUi {
 	 * les boutons entiers. La carte du téléphone (`$card`) ne le porte pas : ses envois faits se lisent au bout de la
 	 * ligne du numéro (`getListSent()`), et ses gestes passent au plateau du glissé (`getListSwipe()`). Un brouillon
 	 * porte ses gestes, Valider et Supprimer ; une facture en cours de création, « Création en cours » ; une autre
-	 * facture qui n'est pas à envoyer, son état.
+	 * facture qui n'est pas à envoyer, son état. Une création échouée se lit avec le numéro (`getListNumber()`).
 	 */
 	protected function getListSend(Invoice $eInvoice, bool $card = FALSE): string {
 
@@ -2342,6 +2514,10 @@ class InvoiceUi {
 
 		if($this->isGenerating($eInvoice)) {
 			return $this->getListGeneration();
+		}
+
+		if($eInvoice->isGenerationFailed()) {
+			return '';
 		}
 
 		if($eInvoice->acceptSend() === FALSE) {
@@ -2448,7 +2624,7 @@ class InvoiceUi {
 			// L'état que la page a pu décider à la place de celui de la facture (`InvoiceLib::fillPaymentStatusShown()`)
 			$paymentStatusShown = $eInvoice['paymentStatusShown'] ?? NULL;
 
-			$h .= \payment\PaymentTransactionUi::getPaymentBoxShown($eInvoice, $paymentStatusShown, \payment\PaymentTransactionUi::getPaymentBox($eInvoice, optimize: ($origin === 'invoice'), afterStatus: $afterStatus, primary: ($origin === 'invoice' and $eInvoice['priceIncludingVat'] > 0), stateOnlyCard: ($origin !== 'invoice'), paymentStatus: $paymentStatusShown, manual: ($eInvoice['isReaderSent'] === FALSE)));
+			$h .= \payment\PaymentTransactionUi::getPaymentBoxShown($eInvoice, $paymentStatusShown, \payment\PaymentTransactionUi::getPaymentBox($eInvoice, optimize: ($origin === 'invoice'), afterStatus: $afterStatus, primary: ($origin === 'invoice' and $eInvoice['priceIncludingVat'] > 0), stateOnlyCard: ($origin !== 'invoice'), paymentStatus: $paymentStatusShown, manual: ($eInvoice['isReaderSent'] === FALSE), withChoose: ($this->isCovered($eInvoice) === FALSE)));
 			// Une finale couverte par ses avoirs n'a rien à encaisser au TPE (`isCovered()`)
 			$h .= $this->isCovered($eInvoice) ? '' : \payment\TerminalUi::getReader($eInvoice, $origin);
 
@@ -2466,6 +2642,28 @@ class InvoiceUi {
 	}
 
 	/**
+	 * La zone de règlement d'une facture envoyée à la plateforme, en liste comme sur sa page : sa facture électronique porte
+	 * les règlements et ouvre leur changement. Pour une finale que ses avoirs couvrent (`isCovered()`), elle dit l'état et le
+	 * détail de la facture, que la facture électronique ne porte pas, et ne propose pas de choisir un règlement. Pour l'avoir
+	 * d'un abonnement, elle dit aussi l'état de la facture et ce qui y reste à rendre.
+	 */
+	protected function getPaymentInvoicing(Invoice $eInvoice, bool $optimize = FALSE, bool $primary = FALSE, bool $stateOnlyCard = FALSE): string {
+
+		$isCovered = $this->isCovered($eInvoice);
+		$paymentStatusShown = $this->isInvoicingStatusShown($eInvoice) ? $eInvoice['paymentStatusShown'] : NULL;
+
+		// Les montants se lisent sur la pièce dont la zone porte la marque
+		$eInvoice['invoicing']['overpaidShown'] = $eInvoice['overpaidShown'] ?? NULL;
+		$eInvoice['invoicing']['refundLeftShown'] = $eInvoice['refundLeftShown'] ?? NULL;
+		$eInvoice['invoicing']['refundedShown'] = $eInvoice['refundedShown'] ?? NULL;
+
+		$paymentBox = \payment\PaymentTransactionUi::getPaymentBox($eInvoice['invoicing'], optimize: $optimize, primary: $primary, stateOnlyCard: $stateOnlyCard, paymentStatus: $paymentStatusShown ?? ($isCovered ? $eInvoice['paymentStatus'] : NULL), withChoose: ($isCovered === FALSE));
+
+		return \payment\PaymentTransactionUi::getPaymentBoxShown($eInvoice, $paymentStatusShown, $paymentBox);
+
+	}
+
+	/**
 	 * Le numéro d'une facture en liste : en pastille dans sa colonne, en texte sous le client quand la colonne est
 	 * masquée, ou en sujet du rang sur la page d'un client (`$inline`), toujours sans lien : le montant ouvre déjà la
 	 * facture, et un second lien vers elle ferait un second arrêt de Tab dans le rang. La pastille garde la forme d'un
@@ -2474,6 +2672,10 @@ class InvoiceUi {
 	 * nommé par `$origin`.
 	 */
 	protected function getListNumber(Invoice $eInvoice, bool $inline, string $origin): string {
+
+		if($eInvoice->isGenerationFailed()) {
+			return $this->getListFailure($eInvoice, $inline ? s("Création échouée") : s("Création<br/>échouée"), $inline);
+		}
 
 		if($eInvoice['status'] === Invoice::CONFIRMED) {
 
@@ -2486,10 +2688,18 @@ class InvoiceUi {
 
 		}
 
+		// Une génération échouée garde le numéro qu'elle a tiré (`InvoiceLib::associateDocument()`), et une facture émise
+		// le sien : il reste lisible, sinon personne ne voit à quelle facture il manque. Une facture émise reste valable
+		// avec son PDF d'avant, seule sa modification a échoué (`InvoiceLib::generateFail()`)
 		if($eInvoice['generation'] === Invoice::FAIL) {
-			return $inline ?
-				'<span class="color-danger">'.s("Validation échouée").'</span>' :
-				'<div class="invoice-item-generation color-danger">'.s("Validation<br/>échouée").'</div>';
+
+			$failed = match($eInvoice['status']) {
+				Invoice::GENERATED => $inline ? s("Modification échouée") : s("Modification<br/>échouée"),
+				default => $inline ? s("Validation échouée") : s("Validation<br/>échouée")
+			};
+
+			return $this->getListFailure($eInvoice, $failed, $inline);
+
 		}
 
 		$name = ($eInvoice['document'] === NULL ? 'PROFORMA' : encode($eInvoice['number']));
@@ -2512,11 +2722,27 @@ class InvoiceUi {
 
 	}
 
+	// Une génération échouée garde le numéro qu'elle a pu tirer, et l'échec se lit sous lui, ou à sa suite sur la même ligne
+	protected function getListFailure(Invoice $eInvoice, string $failed, bool $inline): string {
+
+		$number = ($eInvoice['document'] === NULL) ? '' : encode($eInvoice['number']);
+
+		if($inline) {
+			return ($number === '' ? '' : $number.' · ').'<span class="color-danger">'.$failed.'</span>';
+		} else {
+			return
+				($number === '' ? '' : '<span class="btn btn-sm btn-readonly btn-outline-number">'.$number.'</span>').
+				'<div class="invoice-item-generation color-danger">'.$failed.'</div>';
+		}
+
+	}
+
 	protected function isGenerating(Invoice $eInvoice): bool {
 
 		return (
 			$eInvoice['status'] === Invoice::CONFIRMED and
-			in_array($eInvoice['generation'], [Invoice::WAITING, Invoice::PROCESSING])
+			in_array($eInvoice['generation'], [Invoice::WAITING, Invoice::PROCESSING]) and
+			$eInvoice->isGenerationFailed() === FALSE
 		);
 
 	}
@@ -2596,7 +2822,8 @@ class InvoiceUi {
 		if(
 			$common !== 'due' and
 			$eInvoice['profile'] === Invoice::FINAL and
-			$this->isAwaitingPaymentShown($eInvoice)
+			$this->isAwaitingPaymentShown($eInvoice) and
+			($eInvoice['dueDate'] === NULL or $eInvoice['dueDate'] >= \Clock::date())
 		) {
 			return '<div class="util-annotation hide-xxl-up">'.( // dès 1600 px, la colonne Échéance porte la date
 				($eInvoice['dueDate'] === NULL) ?
@@ -2629,9 +2856,9 @@ class InvoiceUi {
 
 	/**
 	 * L'accent du retard de factures échues, que le rang de la liste, le titre d'un groupe et la fiche lisent :
-	 * `danger` dès que l'une a reçu sa deuxième relance ou l'attend, `warning` sinon. L'étape de relance mesure le
-	 * retard qui dure, sans seuil en jours. L'accueil teinte ses lignes de relance de la même façon
-	 * (`DashboardUi::getUnpaidRow()`).
+	 * `danger` dès que l'une a reçu sa deuxième relance ou l'attend, `warning` sinon, et de nouveau quand une nouvelle
+	 * échéance d'abonnement lui rend ses relances (`Invoice::isReminded()`). L'étape de relance mesure le retard qui dure,
+	 * sans seuil en jours. L'accueil teinte ses lignes de relance de la même façon (`DashboardUi::getUnpaidRow()`).
 	 *
 	 * @param list<Invoice> $invoices
 	 */
@@ -2640,7 +2867,7 @@ class InvoiceUi {
 		foreach($invoices as $eInvoice) {
 
 			if(
-				$eInvoice['secondRemindedAt'] !== NULL or
+				($eInvoice->isReminded() and $eInvoice['secondRemindedAt'] !== NULL) or
 				$this->getPendingReminderShown($eInvoice) === Invoice::REMINDER_SECOND
 			) {
 				return 'danger';
@@ -2653,17 +2880,36 @@ class InvoiceUi {
 	}
 
 	/**
-	 * La relance qu'attend une facture : sa route, son libellé et la question posée avant l'envoi. La fiche
-	 * et la liste lancent le même envoi.
+	 * La relance qu'attend une facture : sa route, son libellé et la question posée avant l'envoi, qu'un abonnement remplace
+	 * par la sienne (`getReminderAttributes()`). La fiche et la liste lancent le même envoi.
 	 *
 	 * @return array{0: string, 1: string, 2: string}
 	 */
-	protected function getReminder(string $reminder): array {
+	protected static function getReminder(string $reminder): array {
 
 		return match($reminder) {
 			Invoice::REMINDER_FIRST => ['doReminderFirstCollection', s("1<sup>re</sup> relance"), s("Envoyer une première relance par e-mail au client pour lui demander de régler cette facture ?")],
 			Invoice::REMINDER_SECOND => ['doReminderSecondCollection', s("2<sup>e</sup> relance"), s("Envoyer une deuxième relance par e-mail au client pour lui demander de régler cette facture ?")],
 		};
+
+	}
+
+	/**
+	 * Le lien qui envoie la relance qu'attend une facture, que la fiche de son abonnement porte aussi. Sur un abonnement,
+	 * la question dit la somme réclamée, qui peut être moindre que le reste dû affiché à côté.
+	 */
+	public static function getReminderAttributes(Invoice $eInvoice): array {
+
+		$reminder = $eInvoice->getPendingReminder();
+		$passLate = $eInvoice->getPassLate();
+
+		[$route, , $confirm] = self::getReminder($reminder);
+
+		return [
+			'data-ajax' => '/selling/invoice:'.$route,
+			'post-ids' => $eInvoice['id'],
+			'data-confirm' => ($passLate === NULL) ? $confirm : \pass\PassUi::getRemindConfirm($reminder, $eInvoice['customer'], $passLate['amount'])
+		];
 
 	}
 
@@ -2684,20 +2930,23 @@ class InvoiceUi {
 			return '';
 		}
 
-		[$route, $label, $confirm] = $this->getReminder($reminder);
+		[, $label] = self::getReminder($reminder);
 
 		$late = ($common === 'late') ? '' : $this->getListLate($eInvoice);
 
 		// La carte du téléphone ne porte pas le bouton, qui se trouve sur la facture : le retard y reste seul, et sans retard
 		// la rangée part avec le bouton.
-		return '<div class="invoice-list-remind'.($late === '' ? ' hide-sm-down' : '').'">'.$late.'<a data-ajax="/selling/invoice:'.$route.'" post-ids="'.$eInvoice['id'].'" data-confirm="'.$confirm.'" class="btn btn-sm btn-outline-primary hide-sm-down">'.\Asset::icon('bell').' <span>'.$label.'</span></a></div>'; // le libellé en un bloc, sans quoi le bouton écarte son exposant comme une pièce de plus
+		return '<div class="invoice-list-remind'.($late === '' ? ' hide-sm-down' : '').'">'.$late.'<a '.attrs(self::getReminderAttributes($eInvoice)).' class="btn btn-sm btn-outline-primary hide-sm-down">'.\Asset::icon('bell').' <span>'.$label.'</span></a></div>'; // le libellé en un bloc, sans quoi le bouton écarte son exposant comme une pièce de plus
 
 	}
 
-	/** Le nombre de relances faites, en compteur, la cloche devant lui, à côté du client. */
+	/**
+	 * Le nombre de relances faites, en compteur, la cloche devant lui, à côté du client, sauf quand une nouvelle échéance
+	 * d'abonnement a rendu à la facture ses relances (`Invoice::isReminded()`).
+	 */
 	protected function getListBell(Invoice $eInvoice): string {
 
-		if($eInvoice['remindedAt'] === NULL) {
+		if($eInvoice->isReminded() === FALSE) {
 			return '';
 		}
 
@@ -2808,6 +3057,8 @@ class InvoiceUi {
 
 		$h = $form->openAjax('/selling/invoice:createCollection', ['method' => 'get']);
 
+			$h .= $form->hidden('structure', $eStructure);
+
 			$h .= $form->group(
 				s("Client"),
 				$form->dynamicField($eInvoice, 'customer', function($d) {
@@ -2837,7 +3088,10 @@ class InvoiceUi {
 			function(\util\FormUi $form) use($eInvoice, $eSale, $cInvoiceDeposit) {
 
 				$sale = \selling\SaleUi::link($eSale);
-				if($cInvoiceDeposit->empty()) {
+				if(
+					$cInvoiceDeposit->empty() and
+					$eSale->hasPass() === FALSE
+				) {
 					$sale .= ' <a href="/selling/invoice:createCollection?customer='.$eSale['customer']['id'].'&sale='.$eSale['id'].'" class="ml-1">'.s("Ajouter d'autres ventes").'</a>';
 				}
 
@@ -2847,7 +3101,7 @@ class InvoiceUi {
 
 					$warning = $eSale['duplicateOf']->notEmpty() ?
 						s("La vente que cet avoir corrige n'a pas encore été facturée. Facturez-la d'abord, ou facturez les deux ventes ensemble.") :
-						s("Cet avoir n'a pas été créé depuis la vente d'origine avec « Créer un avoir », il ne désigne donc aucune facture.");
+						s("Cet avoir ne désigne aucune facture. Pour corriger une facture, créez l'avoir depuis la vente d'origine avec « Créer un avoir ».");
 
 					$h .= \main\DesignUi::getAccentCard(
 						'warning',
@@ -2859,7 +3113,7 @@ class InvoiceUi {
 				}
 
 				$h .= $form->group(
-					s("Vente"),
+					$eSale->isPassSubscription() ? s("Abonnement") : s("Vente"),
 					$sale
 				);
 
@@ -2897,6 +3151,7 @@ class InvoiceUi {
 			},
 			updateCustomer: FALSE,
 			creditNote: $eSale->isCreditNote(),
+			draft: $eSale->hasPass() === FALSE,
 			eElementIn: $eSale->isCreditNote() ? $eSale : $eInvoice['customer']
 		);
 
@@ -2912,6 +3167,13 @@ class InvoiceUi {
 	protected function getCorrectedLinks(\Collection $cInvoice): string {
 
 		return implode(' ', $cInvoice->makeArray(fn(Invoice $eInvoice) => self::link($eInvoice)));
+
+	}
+
+	/** Les avoirs d'une facture d'acompte, chacun par son numéro et le montant qu'il a rendu. */
+	protected function getCreditLinks(\Collection $cInvoice): string {
+
+		return implode('<br>', $cInvoice->makeArray(fn(Invoice $eInvoice) => self::link($eInvoice).' '.\util\TextUi::money(abs($eInvoice['priceIncludingVat']))));
 
 	}
 
@@ -3029,19 +3291,13 @@ class InvoiceUi {
 					$cSaleSelected->notEmpty()
 				) {
 					$badge = '<span class="badge '.SaleUi::getStatusTint(Sale::DELIVERED).' badge-dot">';
-
-					// La souscription d'un abonnement est Livré en base et dit Souscrit (`SaleUi::getPreparationStatusLabel()`)
-					if($cSaleMore->find(fn(Sale $eSale) => $eSale->isPassSubscription())->notEmpty()) {
-						$labelAfter = \util\FormUi::info(s("Vous pouvez intégrer dans une même facture les ventes du même mois avec le même régime de TVA, marquées comme <span>Livré</span> ou <span>Souscrit</span>, ou réglées en entier avant leur livraison.", ['span' => $badge]));
-					} else {
-						$labelAfter = \util\FormUi::info(s("Vous pouvez intégrer dans une même facture les ventes du même mois avec le même régime de TVA, marquées comme <span>Livré</span> ou réglées en entier avant leur livraison.", ['span' => $badge]));
-					}
+					$labelAfter = \util\FormUi::info(s("Vous pouvez intégrer dans une même facture les ventes du même mois avec le même régime de TVA, marquées comme <span>Livré</span> ou réglées en entier avant leur livraison.", ['span' => $badge]));
 				}
 
 				if($cSaleMore->notEmpty()) {
 					$content .= $this->getSales($form, $cSaleMore, FALSE);
 				} else if($cSaleSelected->notEmpty()) {
-					$content .= '<div class="util-empty">'.s("Il n'y a aucune autre vente qui puisse être ajouté à cette facture pour ce client.").'</div>';
+					$content .= '<div class="util-empty">'.s("Aucune autre vente de ce client à ajouter à cette facture.").'</div>';
 				} else {
 					$content .= '<div class="util-empty">'.s("Ce client n'a aucune vente de moins de {value} jours à facturer. Vous pouvez facturer une vente marquée comme <span>Livré</span>, ou réglée en entier avant sa livraison.", ['value' => $since, 'span' => '<span class="badge '.SaleUi::getStatusTint(Sale::DELIVERED).' badge-dot">']).'</div>';
 				}
@@ -3207,7 +3463,7 @@ class InvoiceUi {
 
 			$h .= '<div>';
 				$h .= '<a href="'.InvoiceUi::url($eInvoiceDeposit).'" class="btn btn-xs btn-outline-primary mr-1">'.$eInvoiceDeposit['number'].'</a>';
-				$h .= s("{method} de {amount} payé le {date}", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
+				$h .= s("{amount} payé le {date} ({method})", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
 			$h .= '</div>';
 
 		}
@@ -3254,6 +3510,11 @@ class InvoiceUi {
 	}
 
 	protected function getMonthlyElectronicInvoicing(\structure\Structure $eStructure, Invoice $eInvoice): string {
+
+		// Le bloc demande de configurer une adresse sur la plateforme agréée
+		if(\invoicing\PlatformUi::url($eStructure) === NULL) {
+			return '';
+		}
 
 		$link = ['link' => '<a href="'.\structure\StructureUi::urlSettingsInvoicing($eStructure).'">'];
 
@@ -3399,8 +3660,9 @@ class InvoiceUi {
 	 * qu'on ne la saisit pas.
 	 * Le brouillon des conditions de paiement d'une facture neuve se range sous `$eElementIn` : sous le client, il passe
 	 * d'une de ses factures à l'autre, et un avoir créé depuis sa vente ou une facture recréée ont le leur.
+	 * Celle d'un abonnement ne se crée pas en proforma (`$draft`), et part de sa dernière échéance (`passDueDate`).
 	 */
-	public function getGenerateBody(Invoice $eInvoice, string $page, ?\Closure $sales = NULL, bool $updateCustomer = TRUE, bool $creditNote = FALSE, \Element $eElementIn = new \AnonymousElement()): string {
+	public function getGenerateBody(Invoice $eInvoice, string $page, ?\Closure $sales = NULL, bool $updateCustomer = TRUE, bool $creditNote = FALSE, bool $draft = TRUE, \Element $eElementIn = new \AnonymousElement()): string {
 
 		$eInvoice->expects(['customer', 'structure']);
 
@@ -3480,7 +3742,15 @@ class InvoiceUi {
 
 					} else {
 
-						$h .= $form->dynamicGroup($eInvoice, $eInvoice->exists() ? 'dueDate' : 'dueDate*');
+						$h .= $form->dynamicGroup($eInvoice, $eInvoice->exists() ? 'dueDate' : 'dueDate*', function(\PropertyDescriber $d) use($eInvoice) {
+
+							if($eInvoice->offsetExists('passDueDate')) {
+								$d->labelAfter = NULL;
+								$d->default = $eInvoice['passDueDate'];
+								$d->attributes = [];
+							}
+
+						});
 
 						// Le script passe à 1 quand l'échéance est saisie : une sélection qui fait un avoir ne garde que celle-là
 						if($eInvoice->exists() === FALSE) {
@@ -3491,7 +3761,7 @@ class InvoiceUi {
 
 					if($eInvoice->exists() === FALSE) {
 						$h .= $this->getElectronicAddressesFieldset($form, $eInvoice);
-						$h .= $this->getStatusField($form, $eInvoice);
+						$h .= $this->getStatusField($form, $eInvoice, $draft);
 					}
 
 				$h .= '</div>';
@@ -3610,7 +3880,7 @@ class InvoiceUi {
 
 			$h .= '<div class="util-block-info">';
 				$h .= '<p>'.s("Vous voulez tout savoir de la facturation avec {siteName} avant de générer votre première facture ?").'</p>';
-				$h .= \learning\HelpUi::getButton(\learning\HelpUi::url('facturation-creer'), blank: TRUE);
+				$h .= \learning\HelpUi::getButtonLabel(\learning\HelpUi::url('facturation-creer'), s("Lire l'aide sur la facturation"), blank: TRUE);
 			$h .= '</div>';
 
 		}
@@ -3619,27 +3889,35 @@ class InvoiceUi {
 
 	}
 
-	protected function getStatusField(\util\FormUi $form, Invoice $eInvoice): string {
+	/**
+	 * La facture définitive ou un proforma, au choix. Sans proforma à proposer (`$withDraft`), rien n'est à choisir : l'écran
+	 * garde ce qu'entraine la facture définitive et envoie son statut.
+	 */
+	protected function getStatusField(\util\FormUi $form, Invoice $eInvoice, bool $withDraft = TRUE): string {
+
+		$effects = '';
+
+		switch($eInvoice['profile']) {
+
+			case Invoice::FINAL :
+				$effects .= '<li>'.s("Un numéro sera attribué à la facture").'</li>';
+				$effects .= '<li>'.s("La facture ne pourra pas être modifiée ni supprimée").'</li>';
+				break;
+
+			case Invoice::DEPOSIT :
+				$effects .= '<li>'.s("Un numéro sera attribué à la facture d'acompte").'</li>';
+				$effects .= '<li>'.s("La facture d'acompte ne pourra pas être modifiée ni supprimée").'</li>';
+				$effects .= '<li>'.s("La facture d'acompte sera déduite de la facture finale pour cette vente").'</li>';
+				break;
+
+		}
+
+		if($withDraft === FALSE) {
+			return $form->group(content: '<ul>'.$effects.'</ul>'.$form->hidden('status', Invoice::CONFIRMED));
+		}
 
 		$confirmed = '<span class="btn btn-sm invoice-status-'.Invoice::GENERATED.'-button">'.s("Oui, générer la facture").'</span>';
-		$confirmed .= '<ul class="mt-1">';
-
-			switch($eInvoice['profile']) {
-
-				case Invoice::FINAL :
-					$confirmed .= '<li>'.s("Un numéro sera attribué à la facture").'</li>';
-					$confirmed .= '<li>'.s("La facture ne pourra pas être modifiée ni supprimée").'</li>';
-					break;
-
-				case Invoice::DEPOSIT :
-					$confirmed .= '<li>'.s("Un numéro sera attribué à la facture d'acompte").'</li>';
-					$confirmed .= '<li>'.s("La facture d'acompte ne pourra pas être modifiée ni supprimée").'</li>';
-					$confirmed .= '<li>'.s("La facture d'acompte sera déduite de la facture finale pour cette vente").'</li>';
-					break;
-
-			}
-
-		$confirmed .= '</ul>';
+		$confirmed .= '<ul class="mt-1">'.$effects.'</ul>';
 
 		$draft = '<span class="btn btn-sm invoice-status-'.Invoice::DRAFT.'-button">'.s("Non, créer un proforma").'</span>';
 		$draft .= '<ul class="mt-1">';
@@ -3707,6 +3985,8 @@ class InvoiceUi {
 
 			}
 
+			[$label, $preparationStatus] = SaleUi::getPreparationStatusShown($eSale);
+
 			$h .= '<tr class="util-table-stack-lead" data-profile="'.$eSale['profile'].'" data-vat="'.(int)$eSale['hasVat'].'" data-taxes="'.$eSale['taxes'].'" data-month="'.substr($eSale['deliveredAt'], 0, 7).'" data-payment-status="'.$eSale->hasSuccessfulPayment().'" data-preparation-status="'.$eSale['preparationStatus'].'" data-price-excluding-vat="'.$eSale['priceExcludingVat'].'">';
 
 				$h .= '<td class="td-min-content td-checkbox">'.$form->inputCheckbox('sales[]', $eSale['id'], ['checked' => $checked, 'data-invoice-checked' => (int)$checked]).'</td>';
@@ -3714,7 +3994,7 @@ class InvoiceUi {
 					$h .= SaleUi::link($eSale, newTab: TRUE, content: 'name', size: 'btn-xs');
 				$h .= '</td>';
 				$h .= '<td>'.\util\DateUi::numeric($eSale['deliveredAt']).'</td>';
-				$h .= '<td><span class="badge '.SaleUi::getStatusTint($eSale['preparationStatus']).' badge-dot">'.SaleUi::getPreparationStatusLabel($eSale).'</span></td>';
+				$h .= '<td><span class="badge '.SaleUi::getStatusTint($preparationStatus).' badge-dot">'.$label.'</span></td>';
 				$h .= '<td>';
 					if($eSale->isPurchase() === FALSE) {
 						$h .= \payment\PaymentTransactionUi::getPaymentMethodName($eSale);
@@ -3763,11 +4043,111 @@ class InvoiceUi {
 			$h .= new \payment\PaymentTransactionUi()->getPaymentForm($eInvoice, $cInvoiceDeposit, $paymentNext, new: $paymentNew, ePassPayment: $ePassPayment);
 		}
 
+		// Ouvert depuis la fiche d'un abonnement, le panneau reprend le geste qui l'ouvre, « Noter le règlement » même quand un
+		// règlement est déjà noté : l'échéancier y note une échéance de plus
+		if(GET('origin') === 'pass') {
+			$title = GET('new', 'bool') ? s("Noter le règlement") : s("Changer le règlement");
+		} else {
+			$title = $eInvoice['cPayment']->empty() ? s("Choisir le règlement") : s("Changer le règlement");
+		}
+
 		return new \Panel(
 			id: 'panel-invoice-update',
-			title: $eInvoice['cPayment']->empty() ?
-				s("Choisir le règlement") :
-				s("Changer le règlement"),
+			title: $title,
+			body: $h
+		);
+
+	}
+
+	/**
+	 * L'avoir d'un acompte rendu, en tout ou en partie (`InvoiceLib::creditDeposit()`) : ce qu'il change, puis le montant,
+	 * le mode et la date du remboursement, le motif et le bouton. Le mode proposé est celui de l'acompte, quand il se
+	 * choisit à la main.
+	 */
+	public function createDepositCreditNote(Invoice $eInvoice, \Collection $cMethod): \Panel {
+
+		$eInvoice->expects([
+			'depositToCredit',
+			'depositPayment' => ['method', 'amountIncludingVat', 'paidAt'],
+			'depositSale' => ['document', 'preparationStatus', 'paymentStatus']
+		]);
+
+		$ePayment = $eInvoice['depositPayment'];
+		$eSale = $eInvoice['depositSale'];
+
+		$consequences = [
+			[
+				'icon' => 'dash-circle',
+				'text' => s("<b>Un avoir</b> du même montant corrige la facture d'acompte {value}.", self::getNumber($eInvoice))
+			]
+		];
+
+		if(
+			$eSale['preparationStatus'] !== Sale::CANCELED and
+			$eSale['paymentStatus'] !== Sale::OVERPAID
+		) {
+			$consequences[] = [
+				'icon' => 'bell',
+				'text' => s("Ce montant redevient à régler sur la vente n°{value}.", encode($eSale['document']))
+			];
+		}
+
+		$methods = $cMethod->getColumn('name', 'id');
+		$method = ($ePayment['method']->notEmpty() and array_key_exists($ePayment['method']['id'], $methods)) ? $ePayment['method']['id'] : NULL;
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax('/selling/invoice:doCreateDepositCreditNote');
+
+			$h .= $form->hidden('id', $eInvoice);
+			$h .= $form->hidden('depositToCredit', $eInvoice['depositToCredit']);
+
+			$arguments = [
+				'amount' => \util\TextUi::money($ePayment['amountIncludingVat']),
+				'date' => \util\DateUi::numeric($ePayment['paidAt'])
+			];
+
+			// Un premier avoir en a déjà rendu une partie : le montant proposé est ce qui reste
+			$title = ($eInvoice['depositToCredit'] < $ePayment['amountIncludingVat']) ?
+				s("Vous avez rendu au client le reste de l'acompte de {amount} reçu le {date}, ou une partie", $arguments) :
+				s("Vous avez rendu au client l'acompte de {amount} reçu le {date}, ou une partie", $arguments);
+
+			$h .= \main\DesignUi::getWeigh('info', 'file-earmark-minus', $title, NULL, $consequences, [], NULL);
+
+			$h .= $form->group(
+				s("Montant remboursé"),
+				$form->inputGroup($form->number('amount', $eInvoice['depositToCredit'], ['step' => 0.01, 'min' => 0.01, 'max' => $eInvoice['depositToCredit']]).$form->unit('€')),
+				['data-wrapper' => 'amount']
+			);
+
+			$h .= $form->group(
+				s("Remboursé par"),
+				$form->select('method', $methods, $method, ['placeholder' => '']),
+				['data-wrapper' => 'method']
+			);
+
+			$h .= $form->group(
+				s("Date du remboursement"),
+				$form->date('paidAt', \Clock::date(), ['min' => $ePayment['paidAt'], 'max' => \Clock::date()]),
+				['data-wrapper' => 'paidAt']
+			);
+
+			$h .= $form->group(
+				s("Motif"),
+				$form->text('comment', NULL, ['placeholder' => s("Facultatif")]),
+				['data-wrapper' => 'comment']
+			);
+
+			$h .= $form->group(
+				content: $form->submit(s("Créer l'avoir"))
+			);
+
+		$h .= $form->close();
+
+		return new \Panel(
+			id: 'panel-invoice-deposit-credit-note',
+			title: s("Créer un avoir"),
+			subTitle: encode($eInvoice['customer']->getName()),
 			body: $h
 		);
 

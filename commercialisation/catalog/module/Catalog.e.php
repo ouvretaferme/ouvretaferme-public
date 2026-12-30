@@ -37,6 +37,12 @@ class Catalog extends CatalogElement {
 
 	}
 
+	public function acceptAddOffer(): bool {
+
+		return ($this['status'] === Catalog::ACTIVE);
+
+	}
+
 	public function acceptDuplicate(): bool {
 
 		return ($this['status'] === Catalog::ACTIVE);
@@ -75,7 +81,8 @@ class Catalog extends CatalogElement {
 					$name === NULL or
 					str_contains($name, ',') === FALSE
 				);
-			});
+			})
+			->acceptStored(['check'], []);
 
 	}
 

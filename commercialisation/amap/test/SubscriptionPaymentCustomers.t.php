@@ -35,7 +35,10 @@ namespace amap;
  *     qui a un rang à régler, sinon sur le premier ;
  * 13. la cagnotte nomme ses contrats comme les autres modes : sur chaque rang quand ceux d'un groupe
  *     diffèrent, en tête du groupe sinon, et jamais quand le mode n'en a qu'un ;
- * 14. les gestes d'une échéance et le crédit d'une cagnotte ne s'offrent pas à qui ne peut pas les faire.
+ * 14. les gestes d'une échéance et le crédit d'une cagnotte ne s'offrent pas à qui ne peut pas les faire ;
+ * 15. réglée en partie, la vente de la prochaine distribution reste sous sa date pour ce qu'elle doit
+ *     encore, jusqu'à son dernier règlement, et la facture ne compte que son reste, partagé au centime entre
+ *     ses contrats ; une fois réglée, elle redit son montant entier.
  *
  * Décor : `SubscriptionFixtureTest`, huit jeudis et une formule à 3,50 €, soit 28,00 € pour tout
  * le contrat, passé au mode que chaque cas éprouve.
@@ -678,7 +681,7 @@ class SubscriptionPaymentCustomersTest extends SubscriptionFixtureTest {
 		$this->assertEquals([[], [$agathe[2], $bruno[2]]], [$ids($groups[2]['rows']), $ids($groups[2]['fold'])], 'la prochaine date ne replie pas ses échéances');
 		$this->assertEquals($groups[0]['rows'][0]['amount'], $groups[0]['total'], 'le total de la date compte l\'échéance réglée');
 
-		$html = new SubscriptionPaymentUi()->getForProducer($this->getStructure($this->structureFirst), $eProducer, $modes, 'scheduled');
+		$html = new SubscriptionPaymentUi()->getForProducer($this->getStructure($this->structureFirst), $eProducer, $modes, 'scheduled', SubscriptionPaymentLib::getLateByModes($modes));
 
 		$this->assertEquals(3, substr_count($html, 'name="batch[]"'), 'les cases ne sont pas sur les seules échéances arrivées à régler');
 		$this->assertTrue(str_contains($html, 'data-fold="scheduled-2"'), 'la prochaine date n\'est pas repliée');
@@ -688,7 +691,7 @@ class SubscriptionPaymentCustomersTest extends SubscriptionFixtureTest {
 		$this->addSeller();
 		$this->connect($this->userEmployee);
 
-		$html = new SubscriptionPaymentUi()->getForProducer($this->getStructure($this->structureFirst), $eProducer, $modes, 'scheduled');
+		$html = new SubscriptionPaymentUi()->getForProducer($this->getStructure($this->structureFirst), $eProducer, $modes, 'scheduled', SubscriptionPaymentLib::getLateByModes($modes));
 
 		$this->assertEquals(0, substr_count($html, 'name="batch[]"'), 'un vendeur coche des échéances à régler');
 		$this->assertFalse(str_contains($html, 'subscriptionPayment:doPay') or str_contains($html, 'subscriptionPayment:doUnpay'), 'un vendeur règle ou annule une échéance');
@@ -873,6 +876,102 @@ class SubscriptionPaymentCustomersTest extends SubscriptionFixtureTest {
 			'témoin : Bruno et Chloé ne sont pas à créditer, ou Agathe pas sans rien à régler'
 		);
 		$this->assertEquals([[TRUE, NULL], [FALSE, 'zzTest A cagnotte, zzTest B cagnotte']], array_map(fn(array $group) => [$group['withContract'], $group['contract']], $groups), 'la tête d\'un groupe aux mêmes contrats sur tous ses rangs ne les dit pas');
+
+	}
+
+	/**
+	 * Agathe donne 1,50 € d'avance sur ses 3,50 €, Bruno rien : la vente d'Agathe disparaissait de la
+	 * prochaine distribution dès ce premier règlement, et ne revenait qu'une fois livrée.
+	 */
+	public function testThePartlyPaidSaleOfTheNextDistributionIsToSettleForWhatRemains(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->modeScene(Contract::SALE, Contract::MONTHLY);
+
+		$customerPartly = $this->customerProducer($this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Agathe'), $eProduct, $ePoint, $cDistribution));
+		$customerDue = $this->customerProducer($this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Bruno'), $eProduct, $ePoint, $cDistribution));
+
+		SaleLib::createByDistribution($this->producer($eContract), $this->nth($cDistribution, 0));
+
+		$eSale = $this->salesOn($this->nth($cDistribution, 0))->find(fn(\selling\Sale $eSale) => $eSale['customer']['id'] === $customerPartly, limit: 1);
+
+		$this->settle(\selling\SaleLib::getById($eSale['id']), 1.5);
+		$this->assertEquals(\selling\Sale::PARTIAL_PAID, \selling\SaleLib::getById($eSale['id'])['paymentStatus'], 'témoin : la vente de 3,50 € réglée de 1,50 € n\'est pas réglée en partie');
+
+		$amounts = fn(array $groups) => array_map(fn(array $group) => [$group['total'], array_combine(array_map(fn(array $row) => $row['eCustomer']['id'], $group['fold']), array_column($group['fold'], 'amount'))], $groups);
+
+		$this->assertEquals([[5.5, [$customerPartly => 2.0, $customerDue => 3.5]]], $amounts($this->groups($this->producer($eContract), 'sale')), 'la prochaine distribution ne demande pas les 2,00 € qui restent et les 3,50 € de l\'autre vente');
+
+		$this->settle(\selling\SaleLib::getById($eSale['id']), 2.0);
+
+		$this->assertEquals([[3.5, [$customerDue => 3.5]]], $amounts($this->groups($this->producer($eContract), 'sale')), 'la vente réglée en deux fois reste à régler');
+
+	}
+
+	/**
+	 * Une facture de 14,00 € pour deux contrats, réglée de 3,33 € : deux rangs, qui demandaient
+	 * 14,00 €. Partagé rang par rang, le reste de 10,67 € en ferait 10,68.
+	 */
+	public function testThePartlyPaidInvoiceIsToSettleForWhatRemains(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->modeScene(Contract::INVOICE, Contract::MONTHLY);
+
+		$eContractOther = $this->contractOther($eStructureAmap, $eContract, $cDistribution, $eProduct);
+
+		// Même raison que `modeScene()`.
+		$this->tune($eContractOther, ['paymentMode' => Contract::INVOICE, 'invoicing' => Contract::MONTHLY]);
+
+		$eCustomerAmap = $this->customer($eStructureAmap, 'Agathe');
+		$customer = $this->customerProducer($this->engage($eStructureAmap, $eContract, $eCustomerAmap, $eProduct, $ePoint, $cDistribution));
+		$this->engage($eStructureAmap, $eContractOther, $eCustomerAmap, $eProduct, $ePoint, $cDistribution);
+
+		$cSale = new \Collection();
+
+		foreach([0, 1] as $position) {
+			$eSale = $this->deliver($this->producer($eContract), $this->nth($cDistribution, $position));
+			$cSale[$eSale['id']] = $eSale;
+		}
+
+		$this->setClock(new \DateTimeImmutable($this->getDeliveryDate($this->nth($cDistribution, 1)))->modify('+1 day')->format('Y-m-d').' 08:00:00');
+
+		$this->invoice($cSale, $customer);
+		$this->connect(self::USER);
+
+		$invoice = \selling\Sale::model()->select(['invoice'])->whereId($cSale->first())->get()['invoice']['id'];
+		$amounts = fn(string $rows) => array_map(fn(array $group) => [$group['type'], $group['total'], array_column($group[$rows], 'amount')], $this->groups($this->producer($eContract), 'invoice'));
+
+		$this->assertEquals([['upcoming', 14.0, [7.0, 7.0]]], $amounts('rows'), 'témoin : la facture de 14,00 € n\'a pas un rang de 7,00 € par contrat');
+
+		$this->settle(\selling\InvoiceLib::getById($invoice), 3.33);
+		$this->assertEquals(\selling\Invoice::PARTIAL_PAID, \selling\InvoiceLib::getById($invoice)['paymentStatus'], 'témoin : la facture de 14,00 € réglée de 3,33 € n\'est pas réglée en partie');
+
+		$this->assertEquals([['upcoming', 10.67, [5.34, 5.33]]], $amounts('rows'), 'la facture réglée de 3,33 € ne demande pas les 10,67 € qui restent');
+		$this->assertEquals(10.67, $this->customers($this->producer($eContract), FALSE)[$customer]['ask'], 'la ligne de l\'adhérente et les rangs de sa facture ne demandent pas la même somme');
+
+		$this->settle(\selling\InvoiceLib::getById($invoice), 10.67);
+
+		$this->assertEquals([['closed', NULL, [7.0, 7.0]]], $amounts('fold'), 'la facture réglée en deux fois ne redit pas son montant entier');
+
+	}
+
+	/** Un règlement saisi par le producteur, par le chemin de la feuille et du panneau (`addCollection()`). */
+	private function settle(\Element $eElement, float $amount): void {
+
+		\payment\PaymentTransactionLib::addCollection($eElement, new \Collection([
+			new \payment\Payment([
+				'method' => \payment\MethodLib::getByFqn($this->getStructure($this->structureFirst), \payment\MethodLib::CHECK),
+				'amountIncludingVat' => $amount,
+				'status' => \payment\Payment::PAID,
+				'paidAt' => \Clock::date()
+			])
+		]));
 
 	}
 

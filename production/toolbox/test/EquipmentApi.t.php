@@ -4,9 +4,8 @@ namespace toolbox;
 /**
  * Test bout-en-bout de la ressource toolbox\Equipment (production/toolbox/api/Equipment_0_1beta.a.php).
  *
- * Le décor se lit dans la base : un matériel de « Mon matériel » de la structure de référence que le
- * carnet n'a jamais suivi, que chaque cas met lui-même au carnet par l'API. Les cas ne dépendent
- * donc ni des matériels que la structure suit déjà, ni de leur historique.
+ * Chaque cas crée ses matériels de « Mon matériel » par l'API, dans sa transaction, et les met lui-même
+ * au carnet. Les cas ne dépendent donc ni des matériels que la structure suit déjà, ni de leur historique.
  *
  * Lancement : dev/test package=toolbox file=EquipmentApi
  */
@@ -76,19 +75,10 @@ class EquipmentApiTest extends \dev\ApiTest {
 	 */
 	public static function createEquipmentForeign(\user\User $eUser): Equipment {
 
-		$eStructureForeign = \structure\StructureLib::getById(\structure\FixtureLib::F2);
-
-		$eTool = new \work\Tool([
-			'name' => 'Matériel témoin '.uniqid(),
-			'structure' => $eStructureForeign,
-			'action' => new \work\Action(),
-		]);
-
-		// Hors `build()`, qui refuserait un outil d'une autre structure : c'est le témoin (docblock).
-		\work\Tool::model()->insert($eTool);
+		$eTool = self::createToolForeign();
 
 		$eEquipment = new Equipment([
-			'structure' => $eStructureForeign,
+			'structure' => $eTool['structure'],
 			'tool' => $eTool,
 			'meter' => Equipment::HOURS,
 			'lastMeter' => Equipment::HOURS,
@@ -99,6 +89,22 @@ class EquipmentApiTest extends \dev\ApiTest {
 		Equipment::model()->insert($eEquipment);
 
 		return $eEquipment;
+
+	}
+
+	/** Le matériel du témoin, qu'aucun carnet ne suit. */
+	private static function createToolForeign(): \work\Tool {
+
+		$eTool = new \work\Tool([
+			'name' => 'Matériel témoin '.uniqid(),
+			'structure' => \structure\StructureLib::getById(\structure\FixtureLib::F2),
+			'action' => new \work\Action(),
+		]);
+
+		// Hors `build()`, qui refuserait un outil d'une autre structure : c'est le témoin (`createEquipmentForeign()`).
+		\work\Tool::model()->insert($eTool);
+
+		return $eTool;
 
 	}
 
@@ -132,7 +138,8 @@ class EquipmentApiTest extends \dev\ApiTest {
 	public function testList(): void {
 
 		// La liste d'une structure sans matériel suivi ne prouverait rien de ses champs.
-		$this->follow(Equipment::HOURS);
+		$created = $this->follow(Equipment::HOURS);
+		$eEquipmentForeign = $this->getEquipmentForeign();
 
 		$expected = Equipment::model()
 			->whereStructure($this->eStructure)
@@ -147,9 +154,11 @@ class EquipmentApiTest extends \dev\ApiTest {
 			->whereStructure($this->eStructure)
 			->getColumn('id');
 
-		$outside = array_diff(array_column($response['body']['list'], 'id'), $ids);
+		$listed = array_column($response['body']['list'], 'id');
 
-		$this->assertEquals([], array_values($outside), 'la liste ne rend aucun matériel hors de la structure');
+		$this->assertEquals([], array_values(array_diff($listed, $ids)), 'la liste ne rend aucun matériel hors de la structure');
+		$this->assertTrue(in_array($created['body']['id'], $listed), 'elle rend le matériel que la structure suit');
+		$this->assertFalse(in_array($eEquipmentForeign['id'], $listed), 'et pas celui qu\'une autre structure suit');
 
 		$this->assertEquals(['id', 'tool', 'meter', 'registration', 'status'], array_keys($response['body']['list'][0] ?? []), 'la ressource rend exactement ces champs');
 
@@ -169,11 +178,23 @@ class EquipmentApiTest extends \dev\ApiTest {
 		$this->assertEquals(200, $response['status']);
 		$this->assertEquals([$created['body']['id']], array_column($response['body']['list'], 'id'), 'le filtre par matériel ne rend que son suivi');
 
-		$response = $this->callApi('GET', 'equipmentList', get: ['status' => Equipment::ACTIVE, 'limit' => 500]);
+		// Un second matériel, qu'on ne suit plus : sans lui, un filtre ignoré rendrait la même liste.
+		$asleep = $this->follow(Equipment::HOURS);
 
-		$statuses = array_unique(array_column($response['body']['list'], 'status'));
+		$this->callApi('PUT', 'equipment/{id}', body: ['properties' => ['status'], 'status' => Equipment::INACTIVE], get: ['id' => $asleep['body']['id']]);
 
-		$this->assertEquals([Equipment::ACTIVE], array_values($statuses), 'le filtre ne laisse passer que le statut demandé');
+		foreach([
+			[Equipment::ACTIVE, $created['body']['id'], $asleep['body']['id']],
+			[Equipment::INACTIVE, $asleep['body']['id'], $created['body']['id']],
+		] as [$status, $kept, $dropped]) {
+
+			$list = $this->callApi('GET', 'equipmentList', get: ['status' => $status, 'limit' => 500])['body']['list'];
+
+			$this->assertEquals([$status], array_values(array_unique(array_column($list, 'status'))), 'le filtre ne laisse passer que le statut demandé, '.$status);
+			$this->assertTrue(in_array($kept, array_column($list, 'id')), 'le filtre '.$status.' rend le matériel de ce statut');
+			$this->assertFalse(in_array($dropped, array_column($list, 'id')), 'le filtre '.$status.' écarte celui de l\'autre statut');
+
+		}
 
 	}
 
@@ -332,12 +353,29 @@ class EquipmentApiTest extends \dev\ApiTest {
 
 	public function testCreateToolForeign(): void {
 
-		// Un matériel d'une autre structure vit dans la base de celle-ci : son numéro est absent de la base connectée
-		$eToolForeign = new \work\Tool(['id' => \work\Tool::model()
-			->select(['id' => new \Sql('MAX(id)', 'int')])
-			->get()['id'] + 1000]);
+		$eToolForeign = self::createToolForeign();
 
 		$response = $this->callApi('POST', 'equipment', body: ['tool' => $eToolForeign['id'], 'meter' => NULL, 'registration' => NULL]);
+
+		$this->assertEquals(400, $response['status']);
+		$this->assertEquals('Equipment::tool.check', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(0, Equipment::model()->whereTool($eToolForeign)->count(), 'le matériel d\'une autre structure n\'entre pas au carnet');
+
+		// Le même matériel, rendu à la structure du jeton, se suit : seule sa structure le faisait refuser.
+		// Sans Lib : aucun ne change un matériel de structure.
+		\work\Tool::model()->update($eToolForeign, ['structure' => $this->eStructure]);
+
+		$this->assertEquals(201, $this->callApi('POST', 'equipment', body: ['tool' => $eToolForeign['id'], 'meter' => NULL, 'registration' => NULL])['status'], 'témoin : le matériel de la structure se suit');
+
+	}
+
+	public function testCreateToolAbsent(): void {
+
+		$tool = \work\Tool::model()
+			->select(['id' => new \Sql('MAX(id)', 'int')])
+			->get()['id'] + 1000;
+
+		$response = $this->callApi('POST', 'equipment', body: ['tool' => $tool, 'meter' => NULL, 'registration' => NULL]);
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Equipment::tool.check', $response['body'][0]['code'] ?? NULL);
@@ -391,11 +429,11 @@ class EquipmentApiTest extends \dev\ApiTest {
 
 	public function testRegistration(): void {
 
-		$eTool = $this->getToolFree();
-
-		if($eTool->empty()) {
+		if($this->requireTool() === FALSE) {
 			return;
 		}
+
+		$eTool = $this->getToolFree();
 
 		$created = $this->callApi('POST', 'equipment', body: ['tool' => $eTool['id'], 'meter' => Equipment::KILOMETERS, 'registration' => 'ab-123-cd']);
 
@@ -404,10 +442,10 @@ class EquipmentApiTest extends \dev\ApiTest {
 
 		$get = ['id' => $created['body']['id']];
 
-		$response = $this->callApi('PUT', 'equipment/{id}', body: ['properties' => ['registration'], 'registration' => 'EF-456-GH'], get: $get);
+		$response = $this->callApi('PUT', 'equipment/{id}', body: ['properties' => ['registration'], 'registration' => 'ef-456-gh'], get: $get);
 
 		$this->assertEquals(200, $response['status']);
-		$this->assertEquals('EF-456-GH', $response['body']['registration']);
+		$this->assertEquals('EF-456-GH', $response['body']['registration'], 'une modification la met aussi en capitales');
 		$this->assertEquals(Equipment::KILOMETERS, $response['body']['meter'], 'l\'immatriculation se modifie sans toucher au compteur');
 
 		$response = $this->callApi('PUT', 'equipment/{id}', body: ['properties' => ['registration'], 'registration' => str_repeat('A', 21)], get: $get);
@@ -480,21 +518,27 @@ class EquipmentApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $again['status']);
 		$this->assertEquals('accept_update', $again['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT equipment/{id}']['precondition']['accept_update'], $again['body'][0]['message'] ?? NULL);
 
 	}
 
-	public function testUpdateActiveRefused(): void {
+	/** Un corps relu porte le statut actif, qui laisse le suivi en place. */
+	public function testTheReadEquipmentStaysFollowed(): void {
 
 		if($this->requireTool() === FALSE) {
 			return;
 		}
 
-		$created = $this->follow(Equipment::HOURS);
+		$get = ['id' => $this->follow(Equipment::HOURS)['body']['id']];
+		$read = $this->callApi('GET', 'equipment/{id}', get: $get)['body'];
 
-		$response = $this->callApi('PUT', 'equipment/{id}', body: ['properties' => ['status'], 'status' => Equipment::ACTIVE], get: ['id' => $created['body']['id']]);
+		$response = $this->callApi('PUT', 'equipment/{id}', body: ['registration' => 'AB-123-CD'] + $read, get: $get);
 
-		$this->assertEquals(400, $response['status']);
-		$this->assertEquals('Equipment::status.deleted', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals([200, 'AB-123-CD', Equipment::ACTIVE], [$response['status'], $response['body']['registration'] ?? NULL, $response['body']['status'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'equipment/{id}', body: ['status' => Equipment::INACTIVE] + $read, get: $get);
+
+		$this->assertEquals([200, Equipment::INACTIVE], [$response['status'], $response['body']['status'] ?? NULL], 'inactive met fin au suivi : '.json_encode($response['body']));
 
 	}
 

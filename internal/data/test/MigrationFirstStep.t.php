@@ -3,9 +3,12 @@ namespace data;
 
 /**
  * Ce que `MigrationSchemaSentinel` reconnaît comme un premier temps : une colonne qu'un `ALTER TABLE`
- * ajoute à sa table, que rien ne retire, et pour un temps borné. Le cas qui a fait lier la table et
- * la colonne dans la même instruction est celui d'un script qui touche deux tables
+ * ajoute à sa table, que rien ne retire, et pour un temps borné, ou une colonne qu'il a menée au type que la base
+ * porte. Le cas qui a fait lier la table et la colonne dans la même instruction est celui d'un script qui touche deux tables
  * (`community/project/migration/2026-12-11-construire-unifie.php`).
+ *
+ * Et ce qu'elle reconnaît comme un retrait en attente : une colonne que la fiche dit « retirée du schéma » pour son
+ * entité, à condition que MySQL n'exige pas la colonne à chaque insertion.
  *
  * Lancement : dev/test package=data file=MigrationFirstStep
  */
@@ -50,6 +53,53 @@ class MigrationFirstStepTest extends \Test {
 		$this->assertFalse(MigrationSchemaSentinelTest::dropsColumn(self::CONSTANT, 'aidSourceText', 'url'), 'un ajout ne retire pas');
 		$this->assertFalse(MigrationSchemaSentinelTest::addsColumn(self::CONSTANT, 'aidSourceText', 'urlPublic'), 'un autre nom qui commence pareil');
 		$this->assertFalse(MigrationSchemaSentinelTest::addsColumn(self::CONSTANT, 'aidSourceText', 'ur'), 'un nom plus court');
+
+	}
+
+	public function testTypeDArrivee(): void {
+
+		$source = '
+			\data\SchemaLib::exec(\'ALTER TABLE `\'.$base.\'`.`quotationSector` MODIFY production int unsigned DEFAULT NULL\');
+			\data\SchemaLib::exec(\'ALTER TABLE `\'.$base.\'`.`quotationProduct` MODIFY COLUMN `production` VARCHAR(255) NULL\');
+		';
+
+		$this->assertEquals('int', MigrationSchemaSentinelTest::modifiesColumnTo($source, 'quotationSector', 'production'), 'le type sans son signe');
+		$this->assertEquals('varchar', MigrationSchemaSentinelTest::modifiesColumnTo($source, 'quotationProduct', 'production'), 'COLUMN, accents graves et capitales, sur l\'autre table du script');
+		$this->assertEquals(NULL, MigrationSchemaSentinelTest::modifiesColumnTo($source, 'quotationSector', 'product'), 'un nom plus court');
+		$this->assertEquals(NULL, MigrationSchemaSentinelTest::modifiesColumnTo(self::CONSTANT, 'aidSourceText', 'url'), 'un ajout ne change pas un type');
+
+		$twice = $source.'\data\SchemaLib::exec(\'ALTER TABLE `\'.$base.\'`.`quotationSector` MODIFY production bigint unsigned DEFAULT NULL\');';
+		$this->assertEquals('bigint', MigrationSchemaSentinelTest::modifiesColumnTo($twice, 'quotationSector', 'production'), 'la dernière instruction l\'emporte');
+
+	}
+
+	public function testRetraitDeclareParLaFiche(): void {
+
+		$note = "# 2026-12-26 · Titre\n\n- Chantier : groupe\n"
+			."- Entités : `structure\Community` (colonnes `shareSelling` et `hasSelling` de `structureCommunity`, retirées du schéma), `structure\Affiliation` (colonne `sharePrice`, retirée du schéma), `structure\Feature` (colonne `beta`, ajoutée)\n"
+			."\nLa colonne `label` de `structure\Community` (`label`, retirée du schéma) se dit ici hors de l'en-tête.\n";
+
+		$this->assertTrue(MigrationSchemaSentinelTest::declaresRemoval($note, 'structure\Community', 'shareSelling'), 'première colonne de la liste');
+		$this->assertTrue(MigrationSchemaSentinelTest::declaresRemoval($note, 'structure\Community', 'hasSelling'), 'dernière colonne de la liste');
+		$this->assertTrue(MigrationSchemaSentinelTest::declaresRemoval($note, 'structure\Affiliation', 'sharePrice'), 'une seule colonne, au singulier');
+		$this->assertFalse(MigrationSchemaSentinelTest::declaresRemoval($note, 'structure\Community', 'sharePrice'), 'la colonne d\'une autre entité de la même fiche');
+		$this->assertFalse(MigrationSchemaSentinelTest::declaresRemoval($note, 'structure\Community', 'share'), 'un nom plus court');
+		$this->assertFalse(MigrationSchemaSentinelTest::declaresRemoval($note, 'structure\Feature', 'beta'), 'une colonne ajoutée');
+		$this->assertFalse(MigrationSchemaSentinelTest::declaresRemoval($note, 'structure\Community', 'label'), 'un retrait dit hors de la ligne Entités');
+		$this->assertFalse(MigrationSchemaSentinelTest::declaresRemoval("# Titre\n\nAucun en-tête.\n", 'structure\Community', 'shareSelling'), 'une fiche sans ligne Entités');
+
+	}
+
+	public function testColonneExigeeParMySQL(): void {
+
+		$column = fn(string $nullable, ?string $default, string $extra = '') => ['IS_NULLABLE' => $nullable, 'COLUMN_DEFAULT' => $default, 'EXTRA' => $extra];
+
+		$this->assertTrue(MigrationSchemaSentinelTest::isRequired($column('NO', NULL)), 'NOT NULL sans défaut');
+		$this->assertFalse(MigrationSchemaSentinelTest::isRequired($column('NO', '0')), 'NOT NULL, défaut 0');
+		$this->assertFalse(MigrationSchemaSentinelTest::isRequired($column('NO', '')), 'NOT NULL, défaut vide');
+		$this->assertFalse(MigrationSchemaSentinelTest::isRequired($column('YES', NULL)), 'accepte NULL');
+		$this->assertFalse(MigrationSchemaSentinelTest::isRequired($column('NO', NULL, 'auto_increment')), 'numérotée par la base');
+		$this->assertFalse(MigrationSchemaSentinelTest::isRequired($column('NO', NULL, 'STORED GENERATED')), 'calculée par la base');
 
 	}
 

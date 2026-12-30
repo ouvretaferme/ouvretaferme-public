@@ -67,16 +67,25 @@ class PlantLib extends PlantCrud {
 
 	/**
 	 * Les espèces actives dont le nom ou un alias contient `$query`, celles dont le nom commence par lui d'abord, comme
-	 * la recherche d'une structure dans ses propres espèces (`\plant\PlantLib::applyWhereName()`).
+	 * la recherche d'une structure dans ses propres espèces (`\plant\PlantLib::applyWhereName()`, qui dit pourquoi l'alias
+	 * porte la collation du nom).
+	 *
+	 * Un appelant qui ne propose qu'une partie du référentiel le dit ici, sans que le référentiel sache pourquoi :
+	 * `$productions` nomme les ateliers, par leur fqn, dont l'un au moins doit être dans la liste de l'espèce,
+	 * `$excluded` les `fqn` d'espèce écartés (`trial\TrialSetting::PLANT_PRODUCTIONS`).
 	 */
-	public static function search(string $query, int $limit): \Collection {
+	public static function search(string $query, int $limit, array $productions = [], array $excluded = []): \Collection {
+
+		$productionIds = ProductionLib::getIdsByFqn($productions) ?? throw new \Exception('Unknown production in '.implode(', ', $productions));
 
 		$contains = Plant::model()->format('%'.$query.'%');
 
 		return Plant::model()
 			->select(['id', 'name', 'fqn'])
 			->whereStatus(Plant::ACTIVE)
-			->where('name LIKE '.$contains.' OR aliases LIKE '.$contains)
+			->where('name LIKE '.$contains.' OR aliases COLLATE utf8mb4_general_ci LIKE '.$contains)
+			->where('JSON_OVERLAPS(productions, '.Plant::model()->format(json_encode($productionIds)).')', if: $productions !== [])
+			->whereFqn('NOT IN', $excluded, if: $excluded !== [])
 			->sort([
 				new \Sql('IF(name LIKE '.Plant::model()->format($query.'%').', 1, 0) DESC'),
 				'name' => SORT_ASC

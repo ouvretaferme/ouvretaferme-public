@@ -15,19 +15,8 @@ namespace structure;
  * non : l'obligation de partager en formation vivait donc en dur dans `Structure::hasCommunityShare()`,
  * hors de toute déclaration, invisible à qui lisait la table. Un `if` sur `communityType` ailleurs
  * dans le produit est le signe qu'un cas manque ici, où il s'ajoute en régime.
- *
- * ⚠️ **Deux natures de droit.** Le partage de production ouvre une lecture, donc il a un public.
- * La contribution aux relevés de prix n'en ouvre aucune — les prix n'y entrent qu'agrégés, et
- * personne ne lit celui d'une ferme —, donc lui demander « qui peut voir » n'aurait pas de réponse.
- * La déclaration porte cette nature plutôt que de lui inventer un public qu'on cocherait pour rien.
  */
 class CommunityRightLib {
-
-	/** Ce droit ouvre une lecture, donc il se donne à des publics. */
-	const AUDIENCE = 'audience';
-
-	/** Ce droit n'ouvre aucune lecture : il se donne ou non, sans public. */
-	const SILENT = 'silent';
 
 	/** Ce type de groupe n'a pas ce droit : il n'apparaît nulle part, pas même barré. */
 	const ABSENT = 'absent';
@@ -39,7 +28,7 @@ class CommunityRightLib {
 	const OPTIONAL = 'optional';
 
 	/**
-	 * Les publics d'un droit qui en a, dans l'ordre où les écrans les montrent.
+	 * Les publics d'un droit, dans l'ordre où les écrans les montrent.
 	 *
 	 * L'équipe d'abord : c'est elle qui anime, et c'est le public que la ferme accorde le plus
 	 * volontiers. Les valeurs sont celles du `set` des deux tables, engendrées dans les `.m.php`.
@@ -50,9 +39,9 @@ class CommunityRightLib {
 	 * La mise en route d'un réseau ne demande la production des fermes que si Maraîchage est allumé.
 	 *
 	 * ⚠️ Parmi les entrées de `CommunityFeatureLib::FEATURES`, c'est la seule qui lit ces droits
-	 * (`CommunityAction::prepareVegetable()`). Les relevés de prix lisent `contributesQuotation`,
-	 * qui n'a pas de public et n'entre donc pas dans l'étape, et les formations ne lisent aucun
-	 * droit. L'onglet Fermes et sa comparaison (`prepareCompare()`) les lisent aussi, mais ils sont
+	 * (`CommunityAction::prepareVegetable()`). Les relevés de prix lisent `Affiliation.contributesQuotation`,
+	 * que la ferme règle depuis ses prix et qui n'est pas un droit de cette table, et les formations n'en
+	 * lisent aucun. L'onglet Fermes et sa comparaison (`prepareCompare()`) les lisent aussi, mais ils sont
 	 * le socle de tout réseau et ne sont pas une fonctionnalité qu'on allume : la question reste
 	 * posée par le paramétrage, et un réseau qui n'a allumé que ses formations n'a pas à y répondre
 	 * au démarrage (décidé le 12/10, Q2 A de la mise en route). La règle ne vaut que
@@ -64,20 +53,18 @@ class CommunityRightLib {
 	];
 
 	/**
-	 * Chaque droit, sa nature, et ce que chaque type de groupe en fait.
+	 * Chaque droit, et ce que chaque type de groupe en fait.
 	 *
 	 * ⚠️ **La clé est le nom de la colonne**, sur `structureCommunity` comme sur
 	 * `structureAffiliation`, qui la portent sous le même nom. Un second vocabulaire aurait demandé
 	 * une table d'appariement, donc un inventaire de plus à tenir juste ; c'est aussi ce qui permet
 	 * à la sentinelle de vérifier que la colonne existe encore.
 	 *
-	 * Six clés facultatives disent ce qu'un `if` sur le nom du droit dirait ailleurs, et que
+	 * Cinq clés facultatives disent ce qu'un `if` sur le nom du droit dirait ailleurs, et que
 	 * personne ne retrouverait en lisant cette table :
-	 * - `audiences` : les publics qui peuvent recevoir le droit, `AUDIENCES` sinon ;
-	 * - `requires` : le droit sans lequel celui-ci n'a pas de sens, pour le même public. L'écran de
-	 *   la ferme le verrouille tant que le parent n'est pas accordé, et retirer le parent le retire ;
-	 * - `enabledBy` : la colonne booléenne de `Community` sans laquelle le droit est absent du
-	 *   groupe, quel que soit son type ;
+	 * - `audiencesTo` : par type de groupe où le droit est au choix, les publics qu'il peut y
+	 *   recevoir, `AUDIENCES` sinon. Le groupe ne les demande, et la ferme ne les accorde,
+	 *   qu'à l'intérieur de cette liste, et un bit resté en base hors d'elle n'ouvre rien ;
 	 * - `reach` : par type de groupe, puis par public de celui qui a apporté la ferme, les publics
 	 *   que la ferme peut atteindre. Un public qui n'y figure pas atteint tous les publics
 	 *   accordés. La portée suit le rôle **courant** de l'apporteur et non celui qu'il avait au
@@ -87,7 +74,9 @@ class CommunityRightLib {
 	 *   ferme ;
 	 * - `startWith` : par type de groupe, les fonctionnalités dont l'une au moins doit être
 	 *   allumée pour que la mise en route pose ce droit. Le paramétrage le pose toujours : la clé
-	 *   dit quand la question vaut d'être posée au démarrage, pas ce que le groupe peut demander.
+	 *   dit quand la question vaut d'être posée au démarrage, pas ce que le groupe peut demander ;
+	 * - `uncheckedAtJoin` : les types de groupe où ce droit est éteint sur le formulaire d'une ferme
+	 *   qui entre, même quand le groupe le demande. Allumé sinon.
 	 */
 	const RIGHTS = [
 
@@ -95,12 +84,18 @@ class CommunityRightLib {
 		// atteint les étudiants se règle par `reach`, et non par le régime, parce que la réponse
 		// dépend de qui a apporté la ferme et pas de ce qu'elle accorde.
 		'shareProduction' => [
-			'nature' => self::AUDIENCE,
 			'types' => [
 				Structure::NETWORK => self::OPTIONAL,
 				Structure::EDUCATION => self::IMPOSED,
 				Structure::ACCOUNTING => self::ABSENT,
 			],
+			// Dans un réseau, seule l'équipe lit la production des fermes : les producteurs ne se
+			// lisent plus entre eux (décidé le 2026-12-17).
+			'audiencesTo' => [
+				Structure::NETWORK => [Community::STAFF],
+			],
+			// L'équipe d'un réseau demande l'accès, et la ferme l'ouvre elle-même (décidé le 2026-12-23).
+			'uncheckedAtJoin' => [Structure::NETWORK],
 			'startWith' => self::START_WITH_VEGETABLE,
 			// Les étudiants ne se lisent pas entre eux : une ferme apportée par un étudiant
 			// n'atteint que l'équipe, celle de l'équipe atteint tout le groupe (décidé
@@ -112,62 +107,18 @@ class CommunityRightLib {
 			],
 		],
 
-		// ⚠️ Imposé en formation, et aux seuls formateurs, comme la duplication (décidé
-		// le 27/09/2026, « shareProductionExport devrait être autorisé aux formateur au même titre
-		// que shareProductionDuplicate ») : les étudiants ne copient rien. Il y était absent depuis
-		// le 09/09/2026, et l'écran reprochait alors à chaque ferme d'étudiant de ne pas l'avoir
-		// ouvert. Le régime imposé ne lit pas la colonne, que la migration du 09/09 a éteinte.
+		// ⚠️ Imposé en formation, et aux seuls formateurs (décidé le 27/09/2026) : les étudiants ne
+		// copient rien. Le régime imposé ne lit pas la colonne, que la migration du 09/09/2026 a
+		// éteinte. Absent d'un réseau depuis le 2026-12-17, où personne ne copie plus le plan de
+		// culture d'une autre ferme.
 		'shareProductionExport' => [
-			'nature' => self::AUDIENCE,
-			'requires' => 'shareProduction',
 			'types' => [
-				Structure::NETWORK => self::OPTIONAL,
+				Structure::NETWORK => self::ABSENT,
 				Structure::EDUCATION => self::IMPOSED,
 				Structure::ACCOUNTING => self::ABSENT,
 			],
-			'startWith' => self::START_WITH_VEGETABLE,
 			'imposedTo' => [
 				Structure::EDUCATION => [Community::STAFF],
-			],
-		],
-
-		// ⚠️ Pour l'équipe seule. Le public des producteurs n'est pas refusé : il est sans objet, et
-		// les écrans rendent un tiret à sa place. Imposé en formation, comme la lecture (décidé par
-		// le 25/09/2026, « les droits de lecture du plan de culture et de duplication sont
-		// automatiquement accordés ») : la colonne des rattachements écrits depuis y vaut 0, et un
-		// retour au régime au choix les ferait toutes refuser d'un coup.
-		'shareProductionDuplicate' => [
-			'nature' => self::AUDIENCE,
-			'audiences' => [Community::STAFF],
-			'requires' => 'shareProduction',
-			'types' => [
-				Structure::NETWORK => self::OPTIONAL,
-				Structure::EDUCATION => self::IMPOSED,
-				Structure::ACCOUNTING => self::ABSENT,
-			],
-			'startWith' => self::START_WITH_VEGETABLE,
-		],
-
-		// ⚠️ Fermé partout tant que `hasSellingDuplicate` n'est pas posé en base sur le groupe :
-		// l'ouverture se décide groupe par groupe, hors de tout écran. Il ne dépend d'aucun autre
-		// droit, les produits et les ventes ne passant pas par le plan de culture.
-		'shareSellingDuplicate' => [
-			'nature' => self::AUDIENCE,
-			'audiences' => [Community::STAFF],
-			'enabledBy' => 'hasSellingDuplicate',
-			'types' => [
-				Structure::NETWORK => self::OPTIONAL,
-				Structure::EDUCATION => self::OPTIONAL,
-				Structure::ACCOUNTING => self::ABSENT,
-			],
-		],
-
-		'contributesQuotation' => [
-			'nature' => self::SILENT,
-			'types' => [
-				Structure::NETWORK => self::OPTIONAL,
-				Structure::EDUCATION => self::ABSENT,
-				Structure::ACCOUNTING => self::ABSENT,
 			],
 		],
 
@@ -192,20 +143,7 @@ class CommunityRightLib {
 			return self::ABSENT;
 		}
 
-		$regime = self::RIGHTS[$right]['types'][$eStructureCommunity['communityType']];
-
-		// ⚠️ La ligne `Community` ne se lit qu'une fois le type ouvert, et pour le seul droit qui en
-		// dépend : les autres ne coûtent aucune requête. La comparaison porte sur ce qui ouvre, pour
-		// la raison écrite sur `accepts()`.
-		if(
-			$regime !== self::ABSENT and
-			array_key_exists('enabledBy', self::RIGHTS[$right]) and
-			$eStructureCommunity->community()[self::RIGHTS[$right]['enabledBy']] !== TRUE
-		) {
-			return self::ABSENT;
-		}
-
-		return $regime;
+		return self::RIGHTS[$right]['types'][$eStructureCommunity['communityType']];
 
 	}
 
@@ -264,46 +202,7 @@ class CommunityRightLib {
 	}
 
 	/**
-	 * Le droit sans lequel celui-ci n'a pas de sens, NULL s'il n'en a pas.
-	 */
-	public static function getRequired(string $right): ?string {
-
-		return self::RIGHTS[$right]['requires'] ?? NULL;
-
-	}
-
-	/**
-	 * Les droits qui n'ont pas de sens sans celui-ci.
-	 */
-	public static function getRequiring(string $right): array {
-
-		return array_keys(array_filter(
-			self::RIGHTS,
-			fn(array $definition) => ($definition['requires'] ?? NULL) === $right
-		));
-
-	}
-
-	/**
-	 * Une ferme peut-elle accorder ce droit à ce public, compte tenu de ce qu'elle accorde déjà ?
-	 *
-	 * `$granted` rend, pour un droit, les publics que la ferme accorde aujourd'hui : la page le lit
-	 * sur la ferme telle qu'elle la voit, ce Lib n'a pas à savoir d'où.
-	 */
-	public static function acceptsGrant(string $right, int $audience, \Closure $granted): bool {
-
-		$required = self::getRequired($right);
-
-		return ($required === NULL or in_array($audience, $granted($required), TRUE));
-
-	}
-
-	/**
 	 * Ce qu'écrit une bascule de la ferme : les publics du droit touché, un public ajouté ou retiré.
-	 *
-	 * ⚠️ Les dépendants ne sont pas ici : retirer la lecture retire ses copies dans
-	 * `AffiliationLib::setRights()`, par où passent toutes les écritures d'un rattachement
-	 * existant, et non dans ce calcul que seule la bascule appelle.
 	 */
 	public static function getGrantChange(string $right, int $audience, bool $on, \Closure $granted): array {
 
@@ -316,35 +215,17 @@ class CommunityRightLib {
 	}
 
 	/**
-	 * Les publics d'un droit, réduits à ceux qui ont aussi le droit qu'il suppose.
+	 * Les publics de ce droit sur ce type de groupe : ceux que `audiencesTo` lui donne, les deux sinon.
 	 *
-	 * ⚠️ **Retirer suit, accorder ne suit pas.** Une copie perd les publics qui n'ont plus la
-	 * lecture ; accorder la lecture ne rend pas la copie, ce sont deux décisions. `$granted` lit
-	 * le droit supposé sous son régime : un groupe de formation impose la lecture sans que la
-	 * colonne la porte, et la lire nue retirerait toutes les copies de ses fermes.
+	 * ⚠️ C'est cette liste, et non `AUDIENCES`, qui dit ce qu'un écran propose et ce qu'une
+	 * bascule accepte. `AUDIENCES` reste la liste des bits que la colonne peut porter, pour
+	 * les recopies qui ne jugent rien.
 	 */
-	public static function getBoundToRequired(string $right, array $audiences, \Closure $granted): array {
+	public static function getTypeAudiences(Structure $eStructureCommunity, string $right): array {
 
-		$required = self::getRequired($right);
+		$eStructureCommunity->expects(['communityType']);
 
-		if($required === NULL) {
-			return $audiences;
-		}
-
-		return array_values(array_intersect($audiences, $granted($required)));
-
-	}
-
-	/**
-	 * Les publics de ce droit : ceux qu'il déclare, les deux sinon, aucun s'il n'ouvre aucune lecture.
-	 */
-	public static function getAudiences(string $right): array {
-
-		if(array_key_exists($right, self::RIGHTS) === FALSE) {
-			return [];
-		}
-
-		return (self::RIGHTS[$right]['nature'] === self::AUDIENCE) ? (self::RIGHTS[$right]['audiences'] ?? self::AUDIENCES) : [];
+		return self::RIGHTS[$right]['audiencesTo'][$eStructureCommunity['communityType']] ?? self::AUDIENCES;
 
 	}
 
@@ -377,7 +258,7 @@ class CommunityRightLib {
 			self::ABSENT => [],
 			self::IMPOSED => self::getImposedAudiences($eStructureCommunity, $right),
 			self::OPTIONAL => array_values(array_filter(
-				self::getAudiences($right),
+				self::getTypeAudiences($eStructureCommunity, $right),
 				fn(int $audience) => $granted->value($audience)
 			))
 
@@ -395,14 +276,6 @@ class CommunityRightLib {
 	 */
 	public static function getAsked(Structure $eStructureCommunity, string $right): array {
 
-		// ⚠️ Vide pour un droit sans public, et ce n'est pas « non demandé » : la question « à qui »
-		// n'a pas de réponse pour lui. C'est `isAsked()` qui dit s'il est demandé, et les deux
-		// méthodes existent parce que confondre les deux fait passer un booléen là où le typage
-		// attend un `Set` — vu à l'écran, pas aux tests.
-		if(self::getAudiences($right) === []) {
-			return [];
-		}
-
 		return match(self::getRegime($eStructureCommunity, $right)) {
 
 			self::ABSENT => [],
@@ -414,28 +287,36 @@ class CommunityRightLib {
 	}
 
 	/**
-	 * Les publics qui reçoivent ce droit là où le type l'impose.
+	 * Les publics allumés d'avance quand une ferme entre dans ce groupe : ceux qu'il demande, aucun pour un droit que
+	 * `uncheckedAtJoin` laisse à la ferme. `AffiliationLib::create()` les écrit quand l'appelant ne passe aucun choix.
 	 */
-	private static function getImposedAudiences(Structure $eStructureCommunity, string $right): array {
+	public static function getPrechecked(Structure $eStructureCommunity, string $right): array {
 
-		return self::RIGHTS[$right]['imposedTo'][$eStructureCommunity['communityType']] ?? self::getAudiences($right);
+		$eStructureCommunity->expects(['communityType']);
+
+		if(in_array($eStructureCommunity['communityType'], self::RIGHTS[$right]['uncheckedAtJoin'] ?? [], TRUE)) {
+			return [];
+		}
+
+		return self::getAsked($eStructureCommunity, $right);
 
 	}
 
 	/**
-	 * Ce groupe demande-t-il ce droit, quelle que soit sa nature ?
+	 * Les publics qui reçoivent ce droit là où le type l'impose.
+	 */
+	private static function getImposedAudiences(Structure $eStructureCommunity, string $right): array {
+
+		return self::RIGHTS[$right]['imposedTo'][$eStructureCommunity['communityType']] ?? self::getTypeAudiences($eStructureCommunity, $right);
+
+	}
+
+	/**
+	 * Ce groupe demande-t-il ce droit, à un public au moins ?
 	 */
 	public static function isAsked(Structure $eStructureCommunity, string $right): bool {
 
-		return match(self::getRegime($eStructureCommunity, $right)) {
-
-			self::ABSENT => FALSE,
-			self::IMPOSED => TRUE,
-			self::OPTIONAL => (self::getAudiences($right) === [])
-				? (bool)$eStructureCommunity->community()[$right]
-				: $eStructureCommunity->community()[$right]->get() > 0
-
-		};
+		return self::getAsked($eStructureCommunity, $right) !== [];
 
 	}
 
@@ -452,6 +333,22 @@ class CommunityRightLib {
 		return (
 			in_array($audience, self::getGranted($eStructureCommunity, $right, $granted), TRUE) and
 			self::reaches($eStructureCommunity, $right, $audience, $audiencesBringing)
+		);
+
+	}
+
+	/**
+	 * Ce public lit-il les ateliers, les surfaces et le système de culture de cette ferme ?
+	 *
+	 * L'équipe d'un réseau les lit toujours, que la ferme partage ou non sa production (décidé le 2026-12-24). Le plan de
+	 * culture garde sa porte, `grants()` sur `shareProduction`, que la ferme seule ouvre. Ailleurs, et pour un producteur
+	 * du réseau, les ateliers suivent ce même droit.
+	 */
+	public static function readsSystem(Structure $eStructureCommunity, \Set $granted, int $audience, array $audiencesBringing): bool {
+
+		return (
+			($eStructureCommunity->isNetwork() and $audience === Community::STAFF) or
+			self::grants($eStructureCommunity, 'shareProduction', $granted, $audience, $audiencesBringing)
 		);
 
 	}
@@ -481,24 +378,6 @@ class CommunityRightLib {
 	public static function restrictsReach(Structure $eStructureCommunity, string $right): bool {
 
 		return (self::RIGHTS[$right]['reach'][$eStructureCommunity['communityType']] ?? []) !== [];
-
-	}
-
-	/**
-	 * Les droits à public que ce groupe porte, dans l'ordre de la déclaration.
-	 *
-	 * ⚠️ **Un droit sans public ne se règle pas sur un écran de droits.** Il n'a personne à qui
-	 * s'ouvrir : la question « à qui » n'a pas de réponse, et une ligne qui la pose quand même
-	 * demande de cocher dans le vide. Il se règle là où il produit son effet — la contribution aux
-	 * relevés se décide sur les relevés. La condition se dérive de la nature déclarée, sans
-	 * attribut de plus, et un quatrième droit sans public suivra la même règle sans qu'on y pense.
-	 */
-	public static function getAudienceRights(Structure $eStructureCommunity): array {
-
-		return array_values(array_filter(
-			self::getRights($eStructureCommunity),
-			fn(string $right) => self::getAudiences($right) !== []
-		));
 
 	}
 

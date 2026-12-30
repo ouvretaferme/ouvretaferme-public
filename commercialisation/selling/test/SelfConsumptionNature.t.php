@@ -121,7 +121,7 @@ class SelfConsumptionNatureTest extends \account\AccountingTest {
 
 		$eCustomer['accountingIgnoredAt'] = Customer::model()->now();
 
-		// Sans build() : ignorer un client passe par la roue de « Règlements sans trace », que le cas n'a pas à traverser
+		// Sans build() : ignorer un client passe par la roue de « Règlements à traiter », que le cas n'a pas à traverser
 		Customer::model()->update($eCustomer, $eCustomer->extracts(['accountingIgnoredAt']));
 
 		$this->assertFalse(CustomerLib::getSelfConsumptionByStructure($this->eStructureFull)->offsetExists($eCustomer['id']), 'le client ignoré ne l\'est plus');

@@ -85,7 +85,6 @@ class AnchorSentinelTest extends SentinelTest {
 		'.claude/cas-vus/le-proprietaire-d-un-fichier-d-inventaire-n-est-pas-celui-de-ses-hunks.md' => 1,
 		'.claude/cas-vus/on-ajoute-a-une-liste-par-un-bouton-a-droite-de-son-titre.md' => 1,
 		'.claude/cas-vus/trois-facons-pour-un-temoin-de-se-taire-toutes-vues-le-meme-jour.md' => 1,
-		'.claude/cas-vus/un-cadre-de-planche-sous-la-bascule-du-rail.md' => 1,
 		'.claude/cas-vus/un-chemin-faux-rend-le-vide-sans-le-dire.md' => 1,
 		'.claude/cas-vus/un-cliquet-ne-se-verifie-jamais-depuis-le-seul-cote-qu-on-corrige.md' => 1,
 		'.claude/cas-vus/un-clone-qui-emporte-un-bouton-desactive.md' => 1,
@@ -102,7 +101,7 @@ class AnchorSentinelTest extends SentinelTest {
 		'.claude/cas-vus/une-page-de-recette-debordait-a-360-px-sans-que-la-page-deborde.md' => 1,
 		'.claude/cas-vus/une-transition-figee-dans-un-onglet-masque.md' => 1,
 		'.claude/protocole.md' => 4,
-		'.claude/rules/code.md' => 4,
+		'.claude/rules/code.md' => 3,
 		'.claude/skills/recette/SKILL.md' => 1,
 		'.claude/skills/ui/conventions.md' => 7,
 		'base/structure/CLAUDE.md' => 1,
@@ -132,19 +131,11 @@ class AnchorSentinelTest extends SentinelTest {
 		'.claude/cas-vus/figer-le-lot-suivant.md:.claude/push/coupe.py:204' => 'décalage',
 		'.claude/cas-vus/flags-e-pour-rattraper-un-modele.md:framework/dev/page/module.p.php:57' => 'décalage',
 		'.claude/cas-vus/formulaire-ajax-et-ajax-query.md:framework/util/static/js/form.js:26' => 'décalage',
-		'.claude/cas-vus/id-de-tiers-partage-entre-structures.md:accounting/thirdParty/lib/ThirdParty.l.php:669' => 'décalage',
 		'.claude/cas-vus/l-ecran-entier-pas-le-perimetre-du-diff.md:base/structure/ui/StructureCommunity.u.php:347' => 'décalage',
-		'.claude/cas-vus/la-chaine-de-build.md:Api.php:404' => 'décalage',
-		'.claude/cas-vus/la-chaine-de-build.md:commercialisation/product/module/Product.e.php:290' => 'ligne morte',
-		'.claude/cas-vus/la-chaine-de-build.md:commercialisation/shop/module/Shop.e.php:388' => 'décalage',
-		'.claude/cas-vus/la-chaine-de-build.md:framework/core/Fail.php:407' => 'décalage',
-		'.claude/cas-vus/la-chaine-de-build.md:crop/series/module/Task.e.php:447' => 'décalage',
 		'.claude/cas-vus/la-structure-neuve-et-le-volume-deux-scenes-sautees.md:base/structure/page/community.p.php:235' => 'décalage',
 		'.claude/cas-vus/le-css-d-un-package-s-accumule-en-navigation-ajax.md:journal/static/css/operation.css:170' => 'décalage',
 		'.claude/cas-vus/le-css-d-un-package-s-accumule-en-navigation-ajax.md:main/analyze/ui/France.u.php:108' => 'chemin renommé',
 		'.claude/cas-vus/le-design-system-se-cherche-par-besoin-pas-par-nom.md:reboot.css:1297' => 'décalage',
-		'.claude/cas-vus/le-droit-l-etat-et-les-deux-questions.md:base/structure/module/Structure.e.php:338' => 'décalage',
-		'.claude/cas-vus/le-droit-l-etat-et-les-deux-questions.md:commercialisation/selling/module/Sale.e.php:279' => 'décalage',
 		'.claude/cas-vus/le-droit-l-etat-et-les-deux-questions.md:framework/core/Data.php:2011' => 'décalage',
 		'.claude/cas-vus/le-droit-l-etat-et-les-deux-questions.md:framework/core/Data.php:2025' => 'décalage',
 		'.claude/cas-vus/le-proprietaire-d-un-fichier-d-inventaire-n-est-pas-celui-de-ses-hunks.md:diff-1.patch:3050' => 'artefact dérivé',
@@ -155,8 +146,6 @@ class AnchorSentinelTest extends SentinelTest {
 		'.claude/cas-vus/page-configure-en-get.md:framework/core/Page.php:435' => 'décalage',
 		'.claude/cas-vus/pieges-des-tests.md:Data.php:743' => 'décalage',
 		'.claude/cas-vus/pieges-des-tests.md:base/structure/module/Structure.e.php:164' => 'décalage',
-		'.claude/cas-vus/pieges-des-tests.md:framework/core/Test.php:20' => 'décalage',
-		'.claude/cas-vus/pieges-des-tests.md:framework/dev/lib/Test.l.php:68' => 'décalage',
 		'.claude/cas-vus/replacecheck-ou-addaftercheck.md:commercialisation/quotation/module/Pause.e.php:34' => 'décalage',
 		'.claude/cas-vus/replacecheck-ou-addaftercheck.md:framework/core/Data.php:2159' => 'décalage',
 		'.claude/cas-vus/trames-d-ecritures-ce-que-le-code-ne-dit-pas.md:lime.js:1129' => 'décalage',
@@ -186,7 +175,6 @@ class AnchorSentinelTest extends SentinelTest {
 		'.claude/cas-vus/une-mesure-juste-citee-apres-coup.md:reboot.css:1549' => 'ligne morte',
 		'.claude/cas-vus/une-mesure-juste-dont-la-regle-derivee-est-fausse.md:base/structure/static/js/communityFarms.js:28' => 'ligne morte',
 		'.claude/cas-vus/une-mesure-juste-dont-la-regle-derivee-est-fausse.md:commercialisation/amap/static/js/subscription.js:36' => 'décalage',
-		'.claude/cas-vus/une-mesure-qui-change-apres-un-geste.md:framework/core/Data.php:1481' => 'décalage',
 		'.claude/cas-vus/une-mesure-vraie-qui-repond-a-une-autre-question.md:commercialisation/selling/lib/CompositionProjection.l.php:235' => 'décalage',
 		'.claude/cas-vus/une-planche-qui-porte-31-cadratins-dont-le-relecteur-en-voit-trois.md:commun.py:344' => 'décalage',
 		'.claude/cas-vus/une-production-cassee-par-un-commit-qui-appelle-ce-qu-il-n-emporte-pas.md:main/main/page/index.p.php:57' => 'décalage',
@@ -207,7 +195,6 @@ class AnchorSentinelTest extends SentinelTest {
 		'.claude/skills/fec-importeur/SKILL.md:accounting/asset/lib/Asset.l.php:1717' => 'décalage',
 		'.claude/rules/code.md:framework/core/Asset.php:104' => 'décalage',
 		'.claude/rules/code.md:framework/core/Fail.php:399' => 'décalage',
-		'.claude/rules/code.md:framework/dev/test/ErrorSecret.t.php:73' => 'ligne morte, à tort : la ligne porte testTheBuiltErrorCarriesNoSecretInItsUrls, et le mot data-ajax-form de la phrase est celui d\'une autre parenthèse ; l\'ancre se réécrit avec le nom du test',
 		'.claude/rules/code.md:framework/util/static/js/ajax.js:27' => 'décalage',
 		'.claude/rules/code.md:journal/static/css/operation.css:182' => 'décalage',
 		'.claude/rules/code.md:lime.js:2871' => 'décalage',
@@ -220,7 +207,6 @@ class AnchorSentinelTest extends SentinelTest {
 		'.claude/skills/pull/SKILL.md:framework/dev/page/module.p.php:57' => 'décalage',
 		'.claude/skills/ui/conventions.md:product/ui/Product.u.php:746' => 'décalage',
 		'base/notification/CLAUDE.md:accounting/invoicing/lib/Notification.l.php:64' => 'décalage',
-		'base/structure/CLAUDE.md:framework/core/Module.php:6076' => 'décalage',
 		'base/structure/CLAUDE.md:structure.yml:306' => 'décalage',
 		'base/structure/CLAUDE.md:ui/Structure.u.php:501' => 'décalage',
 		'commercialisation/shop/CLAUDE.md:lib/Sale.l.php:465' => 'décalage',
@@ -249,11 +235,13 @@ class AnchorSentinelTest extends SentinelTest {
 
 	public function init(): void {
 
-		$files = SentinelLib::getGitPaths('ls-files', '--', ...self::POPULATION);
+		$tracked = SentinelLib::getGitList('tracked');
 
-		if($files === NULL) {
+		if($tracked === NULL) {
 			$this->notApplicable('git n\'a pas listé les fichiers de règles');
 		}
+
+		$files = array_filter($tracked, fn(string $file) => self::matches($file, self::POPULATION));
 
 		foreach($files as $file) {
 
@@ -371,7 +359,7 @@ MD;
 	 */
 	public function testAnchorsResolve(): void {
 
-		if(SentinelLib::getGitPaths('rev-parse', '--verify', '--quiet', SentinelLib::getUpstream()) === NULL) {
+		if(SentinelLib::getGitPaths('rev-parse', '--verify', '--quiet', SentinelLib::getUpstream().'^{commit}') === NULL) {
 			$this->notApplicable('git n\'a pas répondu sur origin/main, aucun verdict d\'amont');
 		}
 
@@ -1070,9 +1058,9 @@ MD;
 		if(array_key_exists($name, $this->lists) === FALSE) {
 
 			$paths = match($name) {
-				'present' => array_filter(SentinelLib::getGitPaths('ls-files', '--cached', '--others', '--exclude-standard') ?? [], fn(string $file) => is_file(SentinelLib::getRoot().'/'.$file)),
-				'ignored' => SentinelLib::getGitPaths('ls-files', '--others', '--ignored', '--exclude-standard') ?? [],
-				'tracked' => SentinelLib::getGitPaths('ls-files') ?? [],
+				'present' => array_filter([...SentinelLib::getGitList('tracked') ?? [], ...SentinelLib::getGitList('untracked') ?? []], fn(string $file) => is_file(SentinelLib::getRoot().'/'.$file)),
+				'ignored' => SentinelLib::getGitList('ignored') ?? [],
+				'tracked' => SentinelLib::getGitList('tracked') ?? [],
 				'upstream' => SentinelLib::getGitPaths('ls-tree', '-r', '--name-only', SentinelLib::getUpstream()) ?? [],
 			};
 

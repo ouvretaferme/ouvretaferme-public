@@ -15,16 +15,15 @@ Chicorée frisée (*Cichorium endivia* var. *crispum*, frisée de Meaux, très f
 3. Une texture dense de lanières découpées et frisées, sans aucune surface pleine.
 
 ## Confusions et ce qui sépare
-- **Laitue** : rosette plus étroite (25 à 30 cm), plus haute (rapport 0,6), feuilles larges et entières au bord ondulé, et une pomme ronde au centre. La frisée n'a pas de pomme, son centre est plat, et son contour est en dents fines.
+- **Laitue** : touffe ronde plus étroite (30 cm) et plus haute (rapport 0,75), feuilles larges au bord frisé qui se dressent vers un cœur vert jaune refermé en bouquet. La frisée est plate, son cœur blanc reste au ras du sol, et son contour est fait de lanières fines.
 - **Chicorée scarole** : même port en rosette et même cœur blanchi, mais des feuilles larges et entières, à peine dentées, plus épaisses. La frisée a des feuilles étroites découpées jusqu'à la nervure : son contour est une étoile hérissée, celui de la scarole une rosace de grands lobes.
 - **Mizuna** : touffe haute en fontaine (rapport 0,75), qui monte du centre et retombe, vert vif, pétioles blancs au pied, sans cœur jaune. La frisée est plate, son point clair est au centre et en haut, pas au pied.
 - **Persil frisé** : boule mousseuse plus petite et haute, vert sombre uniforme, sans cœur clair.
 
 ## Couleurs (quatre au plus)
-- Clair : `#efeaa6`, le cœur blanchi (jaune pâle).
-- Moyen clair : `#bcd65a`, les feuilles du cœur qui s'ouvrent (vert-jaune).
-- Moyen : `#5fae32`, la couronne extérieure (vert franc).
-- Sombre : `#3a7a24`, les feuilles du dessous, au ras du sol.
+- Clair : `#eee58a`, le cœur blanchi (jaune pâle).
+- Moyen : `#8cc23f`, la couronne (vert-jaune).
+- Sombre : `#4f8f2c`, les feuilles du dessous, au ras du sol.
 
 ## Sources
 - Bricomarché, [Chicorée de Meaux Gondian](https://www.bricomarche.com/p/chicoree-de-meaux-gondian/3182670011177) : pommes de 40 cm de diamètre, 10 à 20 cm de hauteur.
@@ -41,3 +40,9 @@ Chicorée frisée (*Cichorium endivia* var. *crispum*, frisée de Meaux, très f
 ## Jugement à l'aveugle
 
 Lot 18, contre la laitue, la scarole, l'épinard, la blette, la roquette et l'oseille. Deux juges sur trois la nomment, hésitants. Le troisième y voit la roquette. L'Opus trouve les pointes trop raides, plus proches du chardon que d'une feuille frisée et souple.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une étoile de lames raides, qui se lit agave ou chardon.
+- Trait retenu : vingt-quatre feuilles découpées en dents retournées vers le pied, retombantes, autour d'un coeur jaune pâle.
+- Triangles 112 avant, 156 après, maximum 168.
+- Source : cette fiche, aucune photo mesurée.

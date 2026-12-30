@@ -7,18 +7,6 @@ class AccessTokenLib extends AccessTokenCrud {
 
 	use \Notifiable;
 
-	public static function getByUserAndReference(\user\User $eUser, int $reference): \Collection {
-
-		return AccessToken::model()
-			->select(AccessToken::getSelection())
-			->whereUser($eUser)
-			->whereReference($reference)
-			->whereRevoked(FALSE)
-			->sort(['createdAt' => SORT_DESC])
-			->getCollection();
-
-	}
-
 	/**
 	 * Toutes les clés personnelles émises pour une référence, révoquées comprises, quel que soit leur
 	 * porteur.
@@ -215,6 +203,19 @@ class AccessTokenLib extends AccessTokenCrud {
 
 	}
 
+	/**
+	 * La personne a une clé ou une application autorisée dont l'accès à une structure est encore vivant. La connexion de
+	 * l'application officielle, qui ne porte aucune structure, n'y compte pas.
+	 */
+	public static function existsByUser(\user\User $eUser): bool {
+
+		return self::getAliveModel()
+			->whereUser($eUser)
+			->whereReference('!=', NULL)
+			->exists();
+
+	}
+
 	private static function getApplicationKey(Client $eClient, \user\User $eUser): string {
 		return $eClient['id'].'-'.$eUser['id'];
 	}
@@ -238,12 +239,15 @@ class AccessTokenLib extends AccessTokenCrud {
 				->getCollection()
 		);
 
-		AuthCode::model()
-			->whereClient($eClient)
-			->whereUser($eUser)
-			->whereReference($reference)
-			->whereRevoked(FALSE)
-			->update(['revoked' => TRUE]);
+		self::revokeAuthCodeCollection(
+			AuthCode::model()
+				->select('id')
+				->whereClient($eClient)
+				->whereUser($eUser)
+				->whereReference($reference)
+				->whereRevoked(FALSE)
+				->getCollection()
+		);
 
 		self::notify('applicationRevoke', $eClient, $eUser, $reference);
 
@@ -345,11 +349,14 @@ class AccessTokenLib extends AccessTokenCrud {
 				->getCollection()
 		);
 
-		AuthCode::model()
-			->whereUser('IN', $users)
-			->whereClient('IN', $sqlOfficial)
-			->whereRevoked(FALSE)
-			->update(['revoked' => TRUE]);
+		self::revokeAuthCodeCollection(
+			AuthCode::model()
+				->select('id')
+				->whereUser('IN', $users)
+				->whereClient('IN', $sqlOfficial)
+				->whereRevoked(FALSE)
+				->getCollection()
+		);
 
 	}
 
@@ -363,10 +370,13 @@ class AccessTokenLib extends AccessTokenCrud {
 				->getCollection()
 		);
 
-		AuthCode::model()
-			->whereClient($eClient)
-			->whereRevoked(FALSE)
-			->update(['revoked' => TRUE]);
+		self::revokeAuthCodeCollection(
+			AuthCode::model()
+				->select('id')
+				->whereClient($eClient)
+				->whereRevoked(FALSE)
+				->getCollection()
+		);
 
 	}
 
@@ -399,7 +409,7 @@ class AccessTokenLib extends AccessTokenCrud {
 	 *
 	 * Le droit se relit aussi à chaque appel, la révocation ne le remplace pas : elle retire la clé
 	 * des écrans et la rend définitivement morte, là où le contrôle à l'usage la rouvrirait si son
-	 * porteur revenait.
+	 * porteur revenait. Un code d'autorisation pas encore échangé tombe avec, qui donnerait un jeton après elle.
 	 */
 	public static function revokeByUserAndReference(\user\User $eUser, int $reference): void {
 
@@ -409,6 +419,15 @@ class AccessTokenLib extends AccessTokenCrud {
 
 		self::revokeCollection(
 			AccessToken::model()
+				->select('id')
+				->whereUser($eUser)
+				->whereReference($reference)
+				->whereRevoked(FALSE)
+				->getCollection()
+		);
+
+		self::revokeAuthCodeCollection(
+			AuthCode::model()
 				->select('id')
 				->whereUser($eUser)
 				->whereReference($reference)
@@ -430,16 +449,55 @@ class AccessTokenLib extends AccessTokenCrud {
 			->whereId('IN', $cAccessToken)
 			->update(self::getRevokeValues());
 
-		RefreshToken::model()
+		// Lus, puis écrits par leur id, comme les codes d'autorisation (`revokeAuthCodeCollection()`)
+		$cRefreshToken = RefreshToken::model()
+			->select('id')
 			->whereAccessToken('IN', $cAccessToken)
+			->whereRevoked(FALSE)
+			->getCollection();
+
+		if($cRefreshToken->empty()) {
+			return;
+		}
+
+		RefreshToken::model()
+			->whereId('IN', $cRefreshToken)
+			->update(['revoked' => TRUE]);
+
+	}
+
+	/**
+	 * Des codes d'autorisation lus, puis écrits par leur id : la table n'a d'index ni sur la personne, ni sur
+	 * l'application, ni sur la structure, et une écriture filtrée sur elles verrouillerait les codes de tout le monde
+	 * jusqu'à la fin de la transaction qui les retire.
+	 */
+	private static function revokeAuthCodeCollection(\Collection $cAuthCode): void {
+
+		if($cAuthCode->empty()) {
+			return;
+		}
+
+		AuthCode::model()
+			->whereId('IN', $cAuthCode)
+			->whereRevoked(FALSE)
 			->update(['revoked' => TRUE]);
 
 	}
 
 	public static function deleteAuthCodeByReference(int $reference): void {
 
-		AuthCode::model()
+		// Lus, puis effacés par leur id, comme dans `revokeAuthCodeCollection()`
+		$cAuthCode = AuthCode::model()
+			->select('id')
 			->whereReference($reference)
+			->getCollection();
+
+		if($cAuthCode->empty()) {
+			return;
+		}
+
+		AuthCode::model()
+			->whereId('IN', $cAuthCode)
 			->delete();
 
 	}
@@ -499,14 +557,14 @@ class AccessTokenLib extends AccessTokenCrud {
 	}
 
 	/**
-	 * Le jeton d'un appel, avec ce qui dit s'il sert une personne ou une structure (`AccessToken::isOfficial()`)
-	 * s'il est une clé créée par l'équipe d'une structure (`AccessToken::acceptWebhook()`), et s'il vient d'un client
-	 * enregistré seul (RFC 7591), que l'API refuse (`\ApiRoute::getAuthorization()`).
+	 * Le jeton d'un appel, avec ce qui dit s'il sert une personne ou une structure (`AccessToken::isOfficial()`),
+	 * s'il est une clé créée par l'équipe d'une structure (`AccessToken::acceptWebhook()`), et s'il ouvre l'API
+	 * (`AccessToken::acceptApi()`).
 	 */
 	public static function getByTokenId(string $tokenId): AccessToken {
 
 		$properties = AccessToken::getSelection();
-		$properties['client'] = ['isOfficial', 'isPersonal', 'isDynamic'];
+		$properties['client'] = ['status', 'isOfficial', 'isPersonal', 'isDynamic'];
 
 		return \api\AccessToken::model()
 			->select($properties)

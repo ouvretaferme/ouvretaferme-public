@@ -53,6 +53,37 @@ class FilterTest extends \Test {
 
 	}
 
+	/** Sans bornes au schéma, un entier se tient à la plage de sa colonne : au-delà, MySQL refuse l'écriture. */
+	public function testIntWithoutBounds(): void {
+
+		$bounds = [
+			'int8' => [-128, 127, 255],
+			'int16' => [-32768, 32767, 65535],
+			'int24' => [-8388608, 8388607, 16777215],
+			'int32' => [-2147483648, 2147483647, 4294967295],
+		];
+
+		foreach($bounds as $type => [$min, $max, $maxUnsigned]) {
+
+			$this->assertTrue(\Filter::check($type, $min), $type);
+			$this->assertFalse(\Filter::check($type, $min - 1), $type);
+			$this->assertTrue(\Filter::check($type, $max), $type);
+			$this->assertFalse(\Filter::check($type, $max + 1), $type);
+
+			$unsigned = [$type, 'min' => 0, 'max' => NULL];
+
+			$this->assertFalse(\Filter::check($unsigned, -1), $type.' depuis zéro');
+			$this->assertTrue(\Filter::check($unsigned, $maxUnsigned), $type.' depuis zéro');
+			$this->assertFalse(\Filter::check($unsigned, $maxUnsigned + 1), $type.' depuis zéro');
+
+		}
+
+		$this->assertTrue(\Filter::check('int64', 9223372036854775807));
+
+		$this->assertEquals([-2147483648, 2147483647], \Filter::getRange(['int']), 'un entier sans taille prend 32 bits');
+
+	}
+
 	private function intPositive($name, $ok) {
 
 		$this->assertTrue(\Filter::check($name, 12) === $ok);
@@ -197,6 +228,15 @@ class FilterTest extends \Test {
 		$textNull = ['text', 'null' => TRUE];
 
 		$this->assertTrue(\Filter::check($textNull, NULL));
+
+		$this->assertEquals([0, 255], \Filter::getRange(['text8']));
+		$this->assertEquals([0, 65535], \Filter::getRange(['text16']));
+		$this->assertEquals([0, 16777215], \Filter::getRange(['text24']));
+		$this->assertEquals([0, 4294967295], \Filter::getRange(['text32']));
+		$this->assertEquals([0, 4294967295], \Filter::getRange(['text']), 'un type sans taille prend 32 bits');
+		$this->assertEquals([0, 16777215], \Filter::getRange(['editor24']));
+		$this->assertEquals([0, 65535], \Filter::getRange(['binary16']));
+		$this->assertEquals([0, 9223372036854775807], \Filter::getRange(['serial64']));
 
 	}
 
@@ -360,6 +400,10 @@ class FilterTest extends \Test {
 		$this->assertTrue(\Filter::check('email', 'foo-bar-baz@bar.com'));
 		$this->assertTrue(\Filter::check('email', 'foo-bar-baz@bar-baz.com'));
 		$this->assertTrue(\Filter::check('email', 'foo-bar-baz@bar-baz-quux.com'));
+
+		// La colonne d'une adresse garde 100 caractères
+		$this->assertTrue(\Filter::check('email', str_repeat('a', 88).'@example.org'));
+		$this->assertFalse(\Filter::check('email', str_repeat('a', 89).'@example.org'));
 
 		$emailNull = ['email', 'null' => TRUE];
 
@@ -596,6 +640,17 @@ class FilterTest extends \Test {
 		$this->assertFalse(\Filter::check('point', [TRUE, TRUE]), 'un booléen n\'est pas une coordonnée');
 		$this->assertFalse(\Filter::check('point', [NULL, NULL]));
 		$this->assertFalse(\Filter::check('point', [1, 2, 3]));
+		$this->assertFalse(\Filter::check('point', [NAN, 45.6]));
+
+		$this->assertTrue(\Filter::check('point', [0.00005, 45.6]), 'un point au ras du méridien de Greenwich');
+		$this->assertTrue(\Filter::check('point', [-0.00005, 45.6]), 'et de l\'autre côté');
+
+		$this->assertTrue(\Filter::check('point', [180, 90]));
+		$this->assertTrue(\Filter::check('point', [-180, -90]));
+		$this->assertFalse(\Filter::check('point', [180.1, 45.6]), 'aucune longitude au-delà de 180');
+		$this->assertFalse(\Filter::check('point', [-180.1, 45.6]));
+		$this->assertFalse(\Filter::check('point', [3.1, 90.1]), 'aucune latitude au-delà de 90');
+		$this->assertFalse(\Filter::check('point', [3.1, '-90.1']));
 
 		$this->assertTrue(\Filter::check('polygon', [[3.0996, 45.6004], [3.1005, 45.5995]]));
 		$this->assertFalse(\Filter::check('polygon', [[3.0996, 45.6004], [[1], [2]]]), 'le polygone hérite du refus');

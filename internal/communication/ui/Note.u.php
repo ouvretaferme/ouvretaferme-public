@@ -19,8 +19,8 @@ class NoteUi {
 	public function getList(\Collection $cNote): string {
 
 		$h = \main\DesignUi::getPageHeader(
-			s("Notifications envoyées"),
-			create: \main\DesignUi::getCreateButton('/communication/admin/note:create', s("Rédiger une notification"))
+			s("Notifications"),
+			create: \main\DesignUi::getCreateButton('/communication/admin/note:create', '<span>'.s("Rédiger <more>une notification</more>", ['more' => '<span class="hide-sm-down">']).'</span>')
 		);
 
 		if($cNote->empty()) {
@@ -38,44 +38,60 @@ class NoteUi {
 
 		}
 
-		$h .= \main\DesignUi::getCallout('info', s("Une notification reste {value} jours chez ses destinataires. Cette liste garde tous les envois.", \notification\NotificationSetting::DAYS));
-
 		return $h;
 
 	}
 
 	private function getCard(Note $eNote): string {
 
-		$h = '<div class="util-deck communication-note-card mb-1">';
-			$h .= \main\DesignUi::getDeckHeadVisual(
-				'<span class="util-icon util-icon-brand">'.\Asset::svg('main', 'svg/logo-otf.svg').'</span>',
-				encode($eNote['title']),
-				more: '<div class="communication-note-content">'.new \editor\EditorUi()->value($eNote['content']).'</div>'.$this->getFigures($eNote)
-			);
-			$h .= '<div class="util-deck-band">'.$this->getCriteria($eNote).'</div>';
+		$isOver = $eNote->isOver();
+
+		$h = '<div class="util-deck mb-1 '.($isOver ? 'util-deck-accent-success' : 'util-deck-accent-info').'">';
+			$h .= '<div class="communication-note-body">';
+				$h .= '<div>';
+					$h .= '<div class="util-deck-title">'.encode($eNote['title']).'</div>';
+					$h .= '<div class="util-annotation">'.\util\DateUi::numeric($eNote['createdAt'], \util\DateUi::DATE).'</div>';
+					$h .= '<div class="communication-note-content">'.new \editor\EditorUi()->value($eNote['content']).'</div>';
+				$h .= '</div>';
+				$h .= $this->getAudience($eNote);
+			$h .= '</div>';
+			$h .= '<div class="util-deck-band util-deck-band-state">';
+				$h .= '<span class="communication-note-target">'.$this->getTarget($eNote).'</span>';
+				$until = \util\DateUi::numeric($eNote['until'], \util\DateUi::DATE);
+				$h .= '<span>'.($isOver ? \Asset::icon('check-lg').' '.s("Terminée le {value}", $until) : s("Visible jusqu'au {value}", $until)).'</span>';
+			$h .= '</div>';
 		$h .= '</div>';
 
 		return $h;
 
 	}
 
-	private function getFigures(Note $eNote): string {
+	/**
+	 * Combien d'administrateurs ont vu puis lu la note, chacun rapporté à tous ceux qui l'ont reçue.
+	 */
+	private function getAudience(Note $eNote): string {
 
-		$h = '<div class="util-deck-figures">';
-			$h .= \main\DesignUi::getDeckFigure(s("Envoyée le"), \util\DateUi::numeric($eNote['createdAt'], \util\DateUi::DATE));
-			$h .= \main\DesignUi::getDeckFigure(s("Structures"), \util\TextUi::number($eNote['structures']));
-			$h .= \main\DesignUi::getDeckFigure(s("Administrateurs"), \util\TextUi::number($eNote['users']));
-			// Une note sans bouton est lue dès qu'elle est vue : ses deux nombres sont égaux
-			if($eNote['buttonLabel'] !== NULL and $eNote['views'] !== NULL) {
-				$h .= \main\DesignUi::getDeckFigure(s("Vue par"), \util\TextUi::number($eNote['views']));
-			}
-			if($eNote['reads'] !== NULL) {
-				$h .= \main\DesignUi::getDeckFigure(s("Lue par"), \util\TextUi::number($eNote['reads']));
-			}
-			$h .= \main\DesignUi::getDeckFigure(s("Chez les membres jusqu'au"), \util\DateUi::numeric($eNote['until'], \util\DateUi::DATE));
-		$h .= '</div>';
+		$rows = '';
 
-		return $h;
+		// Une note sans bouton est lue dès qu'elle est vue : ses deux nombres sont égaux
+		if($eNote['buttonLabel'] !== NULL and $eNote['views'] !== NULL) {
+			$rows .= \main\DesignUi::getShareRow(s("Vue"), \util\TextUi::number($eNote['views']), parts: [[$eNote['views'], 'secondary']], total: $eNote['users']);
+		}
+
+		if($eNote['reads'] !== NULL) {
+			$rows .= \main\DesignUi::getShareRow(s("Lue"), \util\TextUi::number($eNote['reads']), parts: [[$eNote['reads'], 'secondary']], total: $eNote['users']);
+		}
+
+		return ($rows === '') ? '' : \main\DesignUi::getShare($rows, inline: TRUE, thin: TRUE, class: 'mb-0');
+
+	}
+
+	private function getTarget(Note $eNote): string {
+
+		$users = p("{value} administrateur", "{value} administrateurs", $eNote['users'], ['value' => \util\TextUi::number($eNote['users'])]);
+		$structures = p("de {value} structure", "de {value} structures", $eNote['structures'], ['value' => \util\TextUi::number($eNote['structures'])]);
+
+		return $users.' '.$structures.' · '.$this->getCriteria($eNote);
 
 	}
 
@@ -111,15 +127,15 @@ class NoteUi {
 	}
 
 	/**
-	 * Le formulaire de rédaction, en trois notions (N19 à N24) : à qui, le message, et l'aperçu tel que
-	 * les destinataires le liront. L'aperçu et les chiffres se recalculent à la saisie
-	 * (`CommunicationNote`), « Envoyer » ouvre la confirmation chiffrée.
+	 * Le formulaire de rédaction, à qui puis le message (N19 à N24), et à côté ce qui partira : les destinataires
+	 * comptés et l'aperçu tel qu'ils le liront. Les deux se recalculent à la saisie (`CommunicationNote`), « Envoyer »
+	 * ouvre la confirmation chiffrée.
 	 */
 	public function create(Note $eNote, \notification\Notification $eNotificationPreview, array $recipients): string {
 
-		$form = new \util\FormUi();
+		$form = new \util\FormUi(['columns' => 1]);
 
-		$h = \main\DesignUi::getPageHeader(s("Rédiger une notification"));
+		$h = \main\DesignUi::getPageHeader(s("Rédiger une notification"), back: '/communication/admin/note');
 
 		$h .= $form->openAjax('/communication/admin/note:send', [
 			'id' => 'communication-note-create',
@@ -127,29 +143,29 @@ class NoteUi {
 			'onrender' => 'CommunicationNote.init(this)'
 		]);
 
-			$h .= $form->rubricFieldset(
-				s("À qui"),
-				$form->dynamicGroup($eNote, 'structureTypes*').
-				$form->dynamicGroup($eNote, 'features').
-				$form->group(s("Destinataires"), $this->getRecipients($recipients))
-			);
+			$target = $form->dynamicGroup($eNote, 'structureTypes*');
+			$target .= $form->dynamicGroup($eNote, 'features');
 
-			$h .= $form->rubricFieldset(
-				s("Le message"),
-				$form->dynamicGroups($eNote, ['title*', 'content*', 'buttonLabel', 'buttonPath'], [
-					// Une seule page de rédaction : son brouillon n'a pas d'autre conteneur
-					'content*' => function(\PropertyDescriber $d) {
-						$d->options = ['draft' => 'communication-Note-content'] + ($d->options ?? []);
-					}
-				])
-			);
+			$message = $form->dynamicGroups($eNote, ['title*', 'content*', 'buttonLabel', 'buttonPath'], [
+				// Une seule page de rédaction : son brouillon n'a pas d'autre conteneur
+				'content*' => function(\PropertyDescriber $d) {
+					$d->options = ['draft' => 'communication-Note-content'] + ($d->options ?? []);
+				}
+			]);
 
-			$h .= $form->rubricFieldset(
-				s("Aperçu"),
-				'<div id="communication-note-preview">'.$this->getPreview($eNotificationPreview).'</div>'
-			);
+			$sending = $this->getRecipients($recipients);
+			$sending .= '<div class="util-stack">';
+				$sending .= '<div id="communication-note-preview">'.$this->getPreview($eNotificationPreview).'</div>';
+				$sending .= '<div>'.$form->submit(s("Envoyer")).'</div>';
+			$sending .= '</div>';
 
-			$h .= $form->group(content: $form->submit(s("Envoyer")));
+			// L'aperçu est une notification, dont l'heure tient à côté du titre : il lui faut plus que la colonne de côté du socle
+			$h .= \main\DesignUi::getLayoutAside(
+				\main\AdminUi::getBlock($target, s("À qui")).\main\AdminUi::getBlock($message, s("Le message")),
+				\main\AdminUi::getBlock($sending, s("Ce qui partira")),
+				NULL,
+				attributes: ['style' => '--aside-width: 24rem']
+			);
 
 		$h .= $form->close();
 
@@ -166,7 +182,7 @@ class NoteUi {
 		return \main\DesignUi::getFigures([
 			\main\DesignUi::getFigure(\util\TextUi::number($recipients['structures']), p("Structure", "Structures", $recipients['structures'])),
 			\main\DesignUi::getFigure(\util\TextUi::number($recipients['users']), p("Administrateur", "Administrateurs", $recipients['users'])),
-		], 'communication-note-recipients', id: 'communication-note-recipients');
+		], id: 'communication-note-recipients');
 
 	}
 
@@ -199,7 +215,7 @@ class NoteUi {
 		return [
 			s("Production") => ['producer-real', 'producer-installation', 'producer-test', 'producer-school', 'producer-learner', 'producer-project'],
 			s("Commercialisation") => ['shop', 'amap'],
-			s("Groupes") => ['community-education', 'community-network'],
+			s("Réseaux et groupes") => ['community-education', 'community-network'],
 		];
 
 	}

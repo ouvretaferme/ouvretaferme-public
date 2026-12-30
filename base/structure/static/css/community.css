@@ -22,6 +22,44 @@
 	margin-top: var(--space-xl);
 }
 
+div.community-map {
+	height: 26rem;
+}
+
+.community-map .mapboxgl-popup {
+	z-index: var(--community-map-popup-layer);
+}
+
+/* La liste des fermes d'un réseau (`network\ProducerUi::getList()`). La case qui compare et le plan de culture ne paraissent
+   que dans un réseau qui les demande : leurs pistes restent vides ailleurs. */
+.community-table-farms {
+	--community-farms-check: ;
+	--community-farms-production: ;
+}
+
+.community-table-farms-production {
+	--community-farms-check: auto;
+	--community-farms-production: minmax(8rem, auto);
+}
+
+@media (min-width: 768px) {
+
+	.community-table-farms {
+		grid-template-columns: var(--community-farms-check) minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) var(--community-farms-production) auto;
+	}
+
+}
+
+/* Au téléphone, les personnes suivent le lieu sur la même rangée. */
+@media not all and (min-width: 768px) {
+
+	.community-table-farms > .util-table-row > :not(.hide-sm-down) + .community-table-farms-persons::before {
+		content: "·";
+		margin-right: var(--space-sm);
+	}
+
+}
+
 /* Les tables des membres et de Gérer les fermes au téléphone : la vignette et le logo font 2rem. Une cellule
    de liste prend sa propre rangée : ce que le groupe lit d'une ferme, et les fermes d'un membre quand aucune
    section ne vient se lire à côté. */
@@ -43,11 +81,13 @@
 		column-gap: var(--space-xs);
 	}
 
-	/* Le lien d'une ferme mène à son profil, pas à la fiche du membre que le rang ouvre : il passe à l'étage
-	   des gestes, au-dessus du lien qui couvre le rang (`util-link-cover`, component.css). */
+	/* Le lien d'une ferme mène à son profil, pas à la fiche du membre que le rang ouvre, et celui d'une personne à
+	   sa fiche, pas à celle de la ferme : il passe à l'étage des gestes, au-dessus du lien qui couvre le rang
+	   (`util-link-cover`, component.css). Un rang `util-table-row-open` ne pose pas ce jeton : l'étage de ses
+	   gestes y est écrit en clair. */
 	.community-stack-farm-link {
 		position: relative;
-		z-index: var(--link-cover-gesture-layer);
+		z-index: var(--link-cover-gesture-layer, 2);
 	}
 
 	/* Les membres avant les invitations en cours (`StructureCommunityUi::getMembersManage()`). */

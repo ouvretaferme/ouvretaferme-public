@@ -447,7 +447,7 @@ class SubscriptionOrderAfterSlotTest extends SubscriptionFixtureTest {
 		$properties = [...ConfigurationLib::getPropertiesUpdate(), ...ConfigurationLib::getPropertiesWindow()];
 
 		$eConfiguration->build($properties, [
-			'day' => Configuration::THURSDAY,
+			'days' => [Configuration::THURSDAY],
 			'orderStartDays' => 3,
 			'orderStartTime' => '08:00',
 			'orderEndDays' => 0,
@@ -478,6 +478,8 @@ class SubscriptionOrderAfterSlotTest extends SubscriptionFixtureTest {
 	 * @return array{\structure\Structure, \product\Product, Subscription, Distribution, Distribution, string, string, Contract}|null
 	 */
 	private function slotScene(?string $orderEndTime, bool $slotOnPoints = FALSE): ?array {
+
+		self::lockDecor();
 
 		// La saison ne se pose pas sans fenêtre : la date sans fermeture naît avec celle de 23:00.
 		$this->orderEndTime = $orderEndTime ?? '23:00';

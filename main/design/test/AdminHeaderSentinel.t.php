@@ -5,10 +5,9 @@ namespace design;
  * Test-sentinelle : l'en-tête d'une page d'administration se pose par `\main\AdminUi::getHeader()`,
  * jamais par un `admin-navigation` écrit à la main.
  *
- * Le helper rend la seule forme de cet en-tête : la navigation de l'administration, puis ce que la
- * page y ajoute, sa sous-navigation ou sa recherche, dans une enveloppe que admin.css habille et que
- * stick-xs étend à toute la largeur de l'écran sur téléphone. Une enveloppe recopiée diverge au premier changement du helper
- * sans que rien ne le signale ailleurs qu'à l'écran.
+ * Le helper rend la seule forme de cet en-tête : la rangée des entrées de l'administration, puis celle des pages
+ * de l'entrée ouverte, que rend `\main\AdminUi::getPages()`, dans une enveloppe que admin.css habille. Une enveloppe
+ * recopiée diverge au premier changement du helper sans que rien ne le signale ailleurs qu'à l'écran.
  *
  * Le relevé lit les fichiers de présentation suivis par git, hors du fichier du helper, et prend
  * toute chaîne qui pose `admin-navigation` dans un attribut `class`, nommée par la méthode qui
@@ -98,7 +97,7 @@ class AdminHeaderSentinelTest extends \dev\SentinelTest {
 
 	public function testAdminHeader(): void {
 
-		$this->assertDeclared('adminHeaderHandWritten', self::HAND_WRITTEN, 'en-tête d\'administration écrit à la main (le code fait foi : le poser par \\main\\AdminUi::getHeader($selection, $more), $more portant la sous-navigation ou la recherche de la page, ou déclarer dans HAND_WRITTEN, avec sa raison, un en-tête d\'une autre forme que celle du helper)');
+		$this->assertDeclared('adminHeaderHandWritten', self::HAND_WRITTEN, 'en-tête d\'administration écrit à la main (le code fait foi : le poser par \\main\\AdminUi::getHeader($selection, $pages), $pages venant de \\main\\AdminUi::getPages(), ou déclarer dans HAND_WRITTEN, avec sa raison, un en-tête d\'une autre forme que celle du helper)');
 
 	}
 

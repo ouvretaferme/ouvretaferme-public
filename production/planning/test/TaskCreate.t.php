@@ -885,7 +885,7 @@ class TaskCreateTest extends HarvestFixtureTest {
 	/**
 	 * Le jour pris à l'ouverture selon le bouton (piste F de R-CreationRapide) : « + Fait » prend aujourd'hui sur la
 	 * semaine en cours et le dernier jour d'une semaine passée, aucun sur une semaine à venir, qui ne peut pas
-	 * être faite ; « + À faire » s'ouvre toujours sur « Non défini ».
+	 * être faite ; « + À faire » s'ouvre toujours sur « Sans jour ».
 	 */
 	public function testPanelDateDefault(): void {
 
@@ -917,7 +917,7 @@ class TaskCreateTest extends HarvestFixtureTest {
 
 	/**
 	 * Sans état demandé, le jour posé par l'adresse le fixe (retour 244) : un jour passé est fait, aujourd'hui,
-	 * un jour à venir et « Non défini » sont à faire. L'état part en champ caché, et seuls les champs du sien sont
+	 * un jour à venir et « Sans jour » sont à faire. L'état part en champ caché, et seuls les champs du sien sont
 	 * rendus (R-SaisieEtapes) : le temps de la personne connectée pour une intervention faite, le temps prévu et la
 	 * répétition pour une intervention à faire.
 	 */
@@ -930,7 +930,7 @@ class TaskCreateTest extends HarvestFixtureTest {
 			'mardi passé' => [week_date_day(\Clock::week(), 2), \series\Task::DONE],
 			'aujourd\'hui' => [\Clock::date(), \series\Task::TODO],
 			'vendredi à venir' => [week_date_day(\Clock::week(), 5), \series\Task::TODO],
-			'Non défini' => [NULL, \series\Task::TODO],
+			'Sans jour' => [NULL, \series\Task::TODO],
 		];
 
 		foreach($cases as $case => [$date, $status]) {
@@ -1331,6 +1331,16 @@ class TaskCreateTest extends HarvestFixtureTest {
 
 		$ePlant = $this->createPlant();
 
+		// Un traitement fait porte son produit : le produit du décor est posé tel quel, sans le formulaire du catalogue
+		// que `build()` vérifierait, puisque c'est la saisie du registre qui est éprouvée.
+		$eTool = \work\ToolLib::getNewTool($this->eStructure, 'phyto');
+		$eTool->merge([
+			'name' => 'Produit '.uniqid(),
+			'routineValue' => ['amm' => NULL, 'dose' => 2.5, 'unit' => \work\RoutineLib::PHYTO_UNITS[0], 'water' => NULL, 'functions' => NULL, 'formulation' => NULL, 'organic' => FALSE, 'readyToUse' => FALSE]
+		]);
+
+		\work\ToolLib::create($eTool);
+
 		$action = $this->executePage('toolbox/treatment:doCreate', $this->getInput([
 			'id' => $this->eStructure['id'],
 			'week' => \Clock::week(),
@@ -1339,6 +1349,7 @@ class TaskCreateTest extends HarvestFixtureTest {
 			'action' => $eAction['id'],
 			'cultivation' => ['plant:'.$ePlant['id']],
 			'day' => \Clock::date(),
+			'products' => $eTool['id'],
 			'treatment' => ['dose' => '2.5', 'unit' => \work\RoutineLib::PHYTO_UNITS[0], 'area' => '80'],
 		]), 'POST');
 

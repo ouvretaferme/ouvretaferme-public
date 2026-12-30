@@ -30,7 +30,7 @@
    base/scene/static/css/scene.css), que .scene-frame pose sur #map-scene : la scène a son propre design system, qui s'écarte
    de celui du produit (décidé le 2026-10-11). Le geste, outils, poignées et cotes,
    lit les jetons --maptool-* de reboot.css : il a la forme et la couleur de celui de la Carte. Restent ici le bois clair de
-   la scène, que MapScene lit aussi pour ce qu'elle peint elle-même (le crème, son cerne et l'encre) */
+   la scène, dont MapScene lit le crème pour le liseré qu'elle peint elle-même */
 #map-scene {
 	--map-scene-cream: #fff6e2;
 	--map-scene-ring: #c9a46a;
@@ -150,65 +150,6 @@
 	font: 400 15px/1.4 var(--scene-font);
 }
 
-/* Les jours de la frise sont des boutons du POC et non les pastilles de util-calendar : le jour de la semaine au-dessus, sa
-   date en petit dessous, et le point d'un jour travaillé sous la date */
-#map-scene .map-scene-days {
-	gap: 4px;
-}
-
-#map-scene .map-scene-days .util-day {
-	justify-content: center;
-	gap: 0;
-	min-width: var(--scene-control);
-	min-height: var(--scene-control);
-	padding: 0 4px;
-	border: 1px solid var(--scene-border);
-	border-radius: var(--scene-control-radius);
-	background-color: var(--scene-surface);
-	color: var(--map-scene-day-color, var(--scene-text));
-	font: var(--map-scene-day-weight, 400) 12px/1.1 var(--scene-font);
-}
-
-/* Le jour choisi se remplit de l'accent, comme la pastille du jour choisi dans une rangée de jours, et prend la graisse du
-   bouton principal de la scène. Son encre passe par les propriétés que lisent le jour, sa date et le point d'un jour travaillé, blanc sur l'accent. */
-#map-scene .map-scene-days .util-day:has(.util-calendar-selected) {
-	--map-scene-day-color: #fff;
-	--map-scene-day-weight: 600;
-	--map-scene-day-date: #fff;
-	--map-scene-day-busy: #fff;
-	border-color: var(--scene-accent);
-	background-color: var(--scene-accent);
-}
-
-#map-scene .map-scene-days .util-calendar {
-	flex-direction: column-reverse;
-	width: auto;
-	height: auto;
-	overflow: visible;
-	border: 0;
-	background: none;
-	box-shadow: none;
-	color: inherit;
-}
-
-/* Le nom du jour n'y prend pas le bandeau de la pastille des rangées de jours (component.css) : il reste au-dessus de la
-   date, sans fond, dans l'encre et la graisse du bouton. */
-#map-scene .map-scene-days .util-calendar-month {
-	order: 0;
-	padding-block: 0;
-	background: none;
-	color: inherit;
-	font-size: 12px;
-	font-weight: inherit;
-	letter-spacing: 0;
-}
-
-#map-scene .map-scene-days .util-calendar-day {
-	color: var(--map-scene-day-date, var(--scene-muted));
-	font-size: 10px;
-	font-weight: 400;
-}
-
 /* Le nom d'un abri, en écriteau de bois clair comme les pancartes des parcelles que la scène plante au sol. Le double sélecteur
    passe devant le style commun des noms, écrit plus bas */
 #map-scene .map-scene-label.map-scene-label-plot {
@@ -226,6 +167,18 @@
 	font-size: 0.9rem;
 	font-weight: bold;
 	white-space: nowrap;
+}
+
+/* La distance réelle entre deux lieux que l'affichage rapproche, écrite sur le fond qui les sépare (MapSceneBreak) : petite, elle y tient
+   dès que la vue s'approche */
+#map-scene .map-scene-label.map-scene-distance {
+	padding: 0 var(--space-xs);
+	border: 1.5px solid var(--map-scene-ink);
+	border-radius: 999px;
+	background-color: var(--map-scene-cream);
+	box-shadow: none;
+	color: var(--map-scene-ink);
+	font-size: max(12px, 0.85rem);
 }
 
 /* Le nom d'une planche, en bout de planche, sans ombre : une rangée de planches en aligne des dizaines */
@@ -332,19 +285,17 @@
 
 }
 
-/* La frise, sa bulle, son curseur et sa partie remplie prennent le vert du jour choisi (--day-accent, reboot.css). --above est la
-   place de la bulle au-dessus du curseur, sur laquelle la lecture et les jours se calent */
+/* La frise tient sur une ligne. Elle se règle à sa propre largeur (@container, plus bas), que le menu de la page lui prend, et son
+   curseur a le vert du jour choisi (--day-accent, reboot.css) */
 #map-scene .map-scene-timeline {
 	--timeline: var(--production);
 	--thumb: 1.75rem;
-	--above: calc(var(--space-xl) + var(--space-xs));
 	position: absolute;
 	right: var(--space-md);
 	bottom: var(--space-md);
 	left: var(--space-md);
-	display: grid;
-	gap: var(--space-xs);
-	padding: var(--space-sm) var(--space-md);
+	padding: var(--space-xs) var(--space-sm);
+	container: map-scene-timeline / inline-size;
 }
 
 /* La source du relief, posée au-dessus de la frise contre son bord gauche, comme le crédit du fond de carte du plan */
@@ -360,41 +311,47 @@
 
 #map-scene .map-scene-timeline-week {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: var(--space-sm);
 }
 
-/* Centrés sur le curseur, et non sur la frise que la bulle et les mois agrandissent de hauteurs différentes */
-#map-scene .map-scene-timeline-week > .btn,
-#map-scene .map-scene-timeline-season,
-#map-scene .map-scene-days {
-	margin-top: calc(var(--above) + (var(--thumb) - var(--scene-control)) / 2);
-}
-
-/* La saison lue, à la hauteur de la Lecture qu'elle précède */
+/* L'année d'avant, la liste des saisons et l'année d'après, en un seul bouton */
 #map-scene .map-scene-timeline-season {
 	flex: none;
 	display: flex;
-	align-items: center;
-	min-height: var(--scene-control);
-	font-weight: bold;
+}
+
+#map-scene [data-scene-season-step] {
+	width: 32px;
+	padding: 0;
+}
+
+/* La date montrée et sa semaine, à largeur fixe : la frise ne bouge pas pendant la lecture */
+#map-scene .map-scene-timeline-date {
+	flex: none;
+	display: grid;
+	width: 7rem;
+	line-height: 1.25;
+	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 
-/* La frise porte sa bulle au-dessus et ses mois dessous. --p est la position du curseur, de 0 à 1, que MapScene pose ; le centre
-   du curseur de 1.75rem court d'un demi-curseur à la largeur moins un demi-curseur. La marge du haut tient la bulle, sa flèche et
-   leur écart au curseur sous le bord de la carte */
+#map-scene .map-scene-timeline-date span {
+	color: var(--scene-muted);
+	font-size: 0.9rem;
+}
+
+/* --p est la position du curseur, de 0 à 1, que MapScene pose ; son centre court d'un demi-curseur à la largeur moins un demi-curseur */
 #map-scene .map-scene-timeline-track {
 	--p: 0;
 	position: relative;
 	flex: 1;
 	min-width: 0;
-	margin-top: var(--above);
 	padding-bottom: var(--space-md);
 	container-type: inline-size;
 }
 
-/* Le champ a la hauteur du curseur, qui déborderait sinon de la frise vers la bulle. Sans son apparence, il garderait le cadre
+/* Le champ a la hauteur du curseur. Sans son apparence, il garderait le cadre
    d'un champ de saisie autour de la frise */
 #map-scene .map-scene-timeline-track input[type="range"] {
 	display: block;
@@ -446,38 +403,6 @@
 	cursor: grab;
 }
 
-/* La bulle s'écarte du curseur de sa flèche et d'un écart. Au début de l'année, centrée sur le curseur, elle déborderait de la piste
-   sur la Lecture qui la précède : elle s'arrête au début de la piste, et sa flèche reste sur le curseur sans entrer dans son coin
-   arrondi. --thumb-x est le centre du curseur, compté en 100cqw, la largeur de la piste, puisque 100% est ici celle de la bulle */
-#map-scene .map-scene-timeline-date {
-	--arrow: 6px;
-	--thumb-x: calc(var(--thumb) / 2 + (100cqw - var(--thumb)) * var(--p));
-	--shift: max(-50%, -1 * var(--thumb-x));
-	position: absolute;
-	bottom: calc(100% + var(--arrow) + var(--space-xxs));
-	left: var(--thumb-x);
-	padding: var(--space-xxs) var(--space-xs);
-	border-radius: var(--radius);
-	background-color: var(--timeline);
-	box-shadow: var(--shadow-v2);
-	color: white;
-	font-weight: bold;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-	transform: translateX(var(--shift));
-	pointer-events: none;
-}
-
-#map-scene .map-scene-timeline-date::after {
-	content: "";
-	position: absolute;
-	top: 100%;
-	left: max(var(--radius) + var(--arrow), -1 * var(--shift));
-	margin-left: calc(-1 * var(--arrow));
-	border: var(--arrow) solid transparent;
-	border-top-color: var(--timeline);
-}
-
 #map-scene .map-scene-timeline-months {
 	position: absolute;
 	right: calc(var(--thumb) / 2);
@@ -498,7 +423,7 @@
 
 /* Les mois se comptent à la place que la frise a vraiment, que la lecture, les jours et le menu se partagent selon l'écran :
    un mois sur deux quand les douze ne tiennent plus côte à côte, avec de l'air, un sur trois quand six ne tiennent plus */
-@container (19rem < width <= 37rem) {
+@container (19rem < width <= 36rem) {
 
 	#map-scene .map-scene-timeline-months a:nth-child(even) {
 		display: none;
@@ -524,20 +449,6 @@
 	background-color: currentColor;
 }
 
-/* Un jour où l'équipe a travaillé porte un point sous sa date, comme au POC. Un jour sans travail en garde la place vide, et la
-   rangée ne bouge pas d'une semaine à l'autre */
-#map-scene .map-scene-days .util-day::after {
-	content: "";
-	width: 4px;
-	height: 4px;
-	margin-top: 2px;
-	border-radius: 50%;
-}
-
-#map-scene .map-scene-days .map-scene-day-busy::after {
-	background-color: var(--map-scene-day-busy, var(--scene-accent));
-}
-
 /* La fiche de la planche ou de la série choisie, posée à droite sous la rangée des réglages, et qui défile seule quand elle
    est plus haute que la place laissée par la frise */
 #map-scene .map-scene-sheet {
@@ -553,6 +464,7 @@
 #map-scene.map-scene-photo .map-scene-bar,
 #map-scene.map-scene-photo .map-scene-timeline,
 #map-scene.map-scene-photo .map-scene-sheet,
+#map-scene.map-scene-photo .map-scene-layers,
 #map-scene.map-scene-photo .map-scene-labels {
 	display: none;
 }
@@ -659,66 +571,158 @@
 
 }
 
-/* Deux rangées de la clé au plus, la suite défile : une structure diversifiée montre des dizaines d'espèces à la fois. La hauteur
-   est celle de toutes les espèces de la saison (MapScene.fitLegend()), pour que la lecture et le curseur ne bougent pas sous le
-   doigt quand la clé gagne ou perd une rangée. Avant sa mesure, la clé réserve ses deux rangées. Elle déborde à gauche du
-   retrait de ses entrées : leur premier point s'aligne sur la lecture et la frise */
-#map-scene .map-scene-legend {
-	--rows: calc(2 * var(--scene-control-small) + 4px);
-	height: min(var(--map-scene-legend-height, var(--rows)), var(--rows));
-	margin-left: calc(-1 * var(--space-xs));
-	align-content: flex-start;
-	gap: 4px;
-	overflow-y: auto;
-	scrollbar-width: thin;
+/* La culture choisie, ou leur nombre, à largeur fixe : la frise ne bouge ni quand on choisit, ni quand une culture entre ou sort */
+#map-scene [data-scene-species] {
+	flex: none;
+	justify-content: flex-start;
+	width: 13rem;
 }
 
-/* Une entrée de la clé est un bouton du POC, en petit et sans cadre tant qu'elle n'est pas choisie : un clic sur l'espèce la
-   cadre et cerne ses planches. Elle s'écrit à l'encre du texte, le gris atténué disant d'un élément qu'il est inactif */
-#map-scene .map-scene-legend-item {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	min-height: var(--scene-control-small);
-	padding: 0 var(--space-xs);
-	border: 1px solid transparent;
-	border-radius: var(--scene-control-radius);
-	background-color: var(--scene-surface);
-	color: var(--scene-text);
-	font: 400 0.9rem/1.4 var(--scene-font);
-	cursor: pointer;
+/* Un nom long passe à la ligne dans la hauteur du bouton */
+#map-scene [data-scene-species] .map-scene-species-name {
+	display: -webkit-box;
+	overflow: hidden;
+	line-height: 1.2;
+	text-align: left;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
 }
 
-/* La pastille ronde est celle des plants qu'elle nomme, vus d'en haut */
-#map-scene .map-scene-legend-item .util-legend-mark {
+#map-scene [data-scene-species].dropdown-toggle::after {
+	flex: none;
+	margin-left: auto;
+}
+
+/* La culture choisie prend le bois clair des écriteaux */
+#map-scene [data-scene-species].selected {
+	border-color: var(--map-scene-ring);
+	background-color: var(--map-scene-cream);
+}
+
+/* La pastille ronde est celle des plants qu'elle nomme, vus d'en haut. La liste ouverte quitte la scène pour le <body> */
+[data-scene-species] .util-legend-mark,
+.map-scene-species-list .util-legend-mark {
 	border-radius: 50%;
 }
 
-/* L'espèce choisie prend le bois clair des écriteaux, sans gras : le libellé garde sa largeur, et la clé ne se recompose pas
-   sous le doigt */
-#map-scene .map-scene-legend-item.selected {
-	border-color: var(--map-scene-ring);
-	background-color: var(--map-scene-cream);
-	color: var(--scene-text);
-}
-
-/* La vitesse de lecture tient au bout de la clé, sur sa première rangée et à la hauteur d'une de ses entrées : la frise garde
-   toute sa largeur, et ses douze mois */
-#map-scene .map-scene-legend-row {
+.map-scene-species-list .dropdown-item {
 	display: flex;
-	align-items: flex-start;
-	gap: var(--space-sm);
-	min-width: 0;
+	align-items: center;
+	gap: var(--space-xs);
 }
 
-#map-scene .map-scene-legend-row .map-scene-legend {
-	flex: 1;
-	min-width: 0;
+/* La liste laisse le haut du plan à la vue : on y cherche la culture qu'on choisit */
+.map-scene-species-list {
+	--dropdown-list-max-height: 17rem;
 }
 
-#map-scene [data-scene-speed] {
-	flex: none;
-	min-height: var(--scene-control-small);
+.map-scene-species-list.dropdown-list-4 .dropdown-item {
+	padding-block: var(--space-xs);
+}
+
+/* Quand la place manque, la lecture et la vitesse perdent leur libellé */
+@container map-scene-timeline (width < 1000px) {
+
+	#map-scene [data-scene-play],
+	#map-scene [data-scene-pause],
+	#map-scene [data-scene-speed] {
+		width: var(--scene-control);
+		min-width: 0;
+		padding: 0;
+	}
+
+	#map-scene [data-scene-play] > span,
+	#map-scene [data-scene-pause] > span,
+	#map-scene [data-scene-speed]::after,
+	#map-scene .scene-speed-label {
+		display: none;
+	}
+
+	#map-scene [data-scene-species] {
+		width: 10.75rem;
+	}
+
+}
+
+/* Sur une tablette et un téléphone, la liste des saisons suffit à changer d'année */
+@container map-scene-timeline (width < 820px) {
+
+	#map-scene [data-scene-season-step],
+	#map-scene [data-scene-seasons] > span {
+		display: none;
+	}
+
+	#map-scene [data-scene-seasons] {
+		border-radius: var(--scene-control-radius);
+	}
+
+}
+
+/* Sur un téléphone, la frise prend toute la seconde ligne, et la culture choisie s'écrit sous sa pastille */
+@container map-scene-timeline (width < 560px) {
+
+	#map-scene .map-scene-timeline-week {
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 2px 8px;
+	}
+
+	#map-scene .map-scene-timeline-track {
+		flex: 1 0 100%;
+		order: 1;
+		padding-bottom: 0;
+	}
+
+	/* Le doigt prend la frise sur toute la hauteur de ses mois, jusqu'au bord du panneau */
+	#map-scene .map-scene-timeline-track input[type="range"] {
+		box-sizing: content-box;
+		padding: 0 0 calc(var(--touch-target) - var(--thumb));
+		margin-bottom: calc(-1 * var(--space-xs));
+	}
+
+	#map-scene .map-scene-timeline-months {
+		pointer-events: none;
+	}
+
+	#map-scene [data-scene-seasons] {
+		padding: 0 6px;
+	}
+
+	#map-scene .map-scene-timeline-date {
+		width: 5.25rem;
+	}
+
+	#map-scene .map-scene-timeline-date strong {
+		font-size: 0.9rem;
+	}
+
+	/* Le bouton cède la place qui manque, jusqu'à la largeur de « Cultures » : sans cela, il passerait seul sur une troisième ligne */
+	#map-scene [data-scene-species] {
+		flex: 1 1 56px;
+		flex-direction: column;
+		justify-content: center;
+		gap: 1px;
+		max-width: calc(2 * var(--touch-target));
+		padding: 0 2px;
+	}
+
+	#map-scene [data-scene-species] > :is(.util-counter, .util-legend-mark) {
+		order: -1;
+	}
+
+	#map-scene [data-scene-species]::after {
+		display: none;
+	}
+
+	#map-scene [data-scene-species] .map-scene-species-name {
+		max-width: 100%;
+		font-size: 12px;
+		line-height: 1.1;
+		text-align: center;
+	}
+
 }
 
 /* Le catalogue du décor prend la place de la frise pendant la pose : les familles, puis les vignettes de la famille choisie en
@@ -767,11 +771,6 @@
 	column-gap: var(--space-md);
 }
 
-/* Dans le décor masqué, son nom prend la case des familles, qui y gardent leur hauteur ; un calque ajouté retire les siennes */
-#map-scene .map-scene-decor-away {
-	visibility: hidden;
-}
-
 #map-scene .map-scene-decor-layer {
 	grid-area: 1 / 1;
 	align-self: center;
@@ -795,7 +794,7 @@
 	scrollbar-width: none;
 }
 
-/* Une rangée sans image, la clé des cultures ou les familles du décor, n'a que des libellés, et le terrain nomme ses groupes à
+/* La rangée des familles du décor, sans image, n'a que des libellés, et le terrain nomme ses groupes à
    hauteur de ses images : tant qu'elle déborde, la rangée laisse à sa flèche avant la place de se poser sans en couvrir un
    (`gutter`, SceneScroll.shade()). Son bord gauche reste celui de ses voisines, la flèche arrière se pose sur l'estompe. Le
    retrait a la largeur des flèches du plan (.scene-scroll-touch) */
@@ -1059,7 +1058,7 @@
 
 /* Les poignées d'un tracé, posées par MapSceneDecor sur ses points et au milieu de ses segments : le rond du POC (.decor-pin)
    dans une cible de la taille d'un doigt, que le calque des étiquettes laisse passer. Celles d'un tracé qu'on pose ne se
-   prennent pas, le clic sur l'une d'elles y pose le point suivant */
+   prennent pas, le clic sur l'une d'elles y pose le point suivant, ou termine le tracé sur la dernière */
 #map-scene .map-scene-decor-handle {
 	display: grid;
 	place-items: center;
@@ -1095,8 +1094,10 @@
 	border-color: var(--maptool-ink);
 }
 
-/* La pastille qui retire le point choisi, que MapSceneDecor pose en diagonale de lui, hors des autres poignées */
-#map-scene .map-scene-decor-unpoint {
+/* La pastille qui retire le point choisi, que MapSceneDecor pose en diagonale de lui, hors des autres poignées, et celle qui
+   termine le tracé qu'on pose, à côté de son dernier point */
+#map-scene .map-scene-decor-unpoint,
+#map-scene .map-scene-decor-ending {
 	pointer-events: auto;
 }
 
@@ -1236,8 +1237,43 @@
 	overflow-wrap: anywhere;
 }
 
-#map-scene .map-scene-layers-gear-away {
-	visibility: hidden;
+/* Les lignes partagent leurs colonnes : une roue sur l'une d'elles pousse les interrupteurs de toutes, et sans aucune roue ils vont
+   au bord de la carte. Une ligne sans roue garde la hauteur de son texte */
+#map-scene [data-scene-layers-rows] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+#map-scene [data-scene-layers-rows] > .plan-item,
+#map-scene [data-scene-layers-rows] .plan-item-title {
+	display: grid;
+	grid-template-columns: subgrid;
+	grid-column: 1 / -1;
+	gap: 0;
+}
+
+#map-scene [data-scene-layers-rows] .plan-item-text {
+	padding-right: var(--space-xs);
+}
+
+/* Sur une fenêtre basse, la frise laisse moins de hauteur que n'en demande la carte sans calque ajouté : la carte se resserre pour
+   finir au-dessus d'elle, plutôt que de cacher ses dernières lignes sous un défilement. Un écran tactile garde ses cibles */
+@media (min-width: 768px) and (pointer: fine) {
+
+	@media not all and (min-height: 768px) {
+
+		#map-scene [data-scene-layers-card] .plan-item {
+			padding-block: var(--space-xxs);
+		}
+
+		/* La hauteur du bouton « Ajouter », que la ligne garde pour qui ne l'a pas */
+		#map-scene [data-scene-layers-card] .plan-column-title-action {
+			min-height: var(--scene-control);
+			padding-block: 0;
+		}
+
+	}
+
 }
 
 #map-scene .map-scene-layers-form {
@@ -1274,9 +1310,8 @@
 
 /* Les boutons de la carte sont ceux de la scène, que #map-scene .btn pose : la roue est carrée comme les autres boutons d'icône,
    la suppression prend la forme de l'action qui termine dans le rouge du produit, et les interrupteurs le vert de la scène */
-#map-scene .map-scene-layers [data-scene-layers-gear],
-#map-scene .map-scene-layers .map-scene-layers-gear-away {
-	flex: none;
+#map-scene .map-scene-layers [data-scene-layers-gear] {
+	margin-left: var(--space-xs);
 	width: var(--scene-control);
 	padding: 0;
 }
@@ -1344,6 +1379,7 @@
 	#map-scene [data-scene-layers],
 	#map-scene .map-scene-screen > a.btn,
 	#map-scene [data-scene-decor],
+	#map-scene [data-scene-decor-undo],
 	#map-scene [data-scene-fullscreen],
 	#map-scene [data-scene-fullscreen-exit],
 	#map-scene [data-scene-play],
@@ -1360,6 +1396,7 @@
 	#map-scene [data-scene-photo] .asset-icon,
 	#map-scene [data-scene-layers] .asset-icon,
 	#map-scene [data-scene-decor] .asset-icon,
+	#map-scene [data-scene-decor-undo] .asset-icon,
 	#map-scene [data-scene-fullscreen] .asset-icon,
 	#map-scene [data-scene-fullscreen-exit] .asset-icon,
 	#map-scene [data-scene-play] .asset-icon,
@@ -1386,13 +1423,16 @@
 		width: auto;
 	}
 
-	/* En pose, la rangée tient sur une ligne et ne garde que les calques, l'annulation et la fin de la pose, comme au POC
-	   (body.decor-mode #top) : à 360 px, le plein écran n'y entre plus et tombait seul sur une seconde ligne */
+	/* En pose, la rangée tient sur une ligne et ne garde que les calques, « Défaire », l'annulation et la fin de la pose, comme au POC
+	   (body.decor-mode #top) : à 360 px, le plein écran n'y entre plus et tombait seul sur une seconde ligne. La carte de la page
+	   publique s'ouvrirait sous la feuille de la pose, qui la couvrirait : elle attend la fin de la pose avec son bouton */
 	#map-scene.map-scene-posing .map-scene-bar {
 		flex-wrap: nowrap;
 	}
 
-	#map-scene.map-scene-posing [data-scene-fullscreen] {
+	#map-scene.map-scene-posing [data-scene-fullscreen],
+	#map-scene.map-scene-posing [data-scene-share],
+	#map-scene.map-scene-posing [data-scene-share-card] {
 		display: none;
 	}
 
@@ -1403,15 +1443,8 @@
 		height: auto;
 	}
 
-	/* La lecture, la frise, les jours, la clé et la vitesse se rangent ensemble : leurs deux conteneurs s'effacent, pour que la
-	   lecture passe à gauche de la frise et la vitesse au bout de la clé, qui défile de côté */
+	/* Sous la scène, dans le flux. La mention du relief se pose encore au-dessus de la frise, sur le bas de la scène */
 	#map-scene .map-scene-timeline {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-sm);
-		/* La mention du relief se pose encore au-dessus de la frise, sur le bas de la scène. Dans le flux, la frise ne garde pas les
-		   décalages du grand écran, qui la pousseraient hors du bord droit et sur le canevas */
 		position: relative;
 		inset: auto;
 		border-width: 1px 0 0;
@@ -1420,73 +1453,13 @@
 		box-shadow: none;
 	}
 
-	/* Sur un téléphone, deux rangées de clé ne laissent que des cibles de quinze pixels : une rangée qui défile de côté,
-	   aux entrées de la taille d'un doigt. Elle garde sous les jours l'écart serré qu'elle a sous la frise d'un grand écran */
-	#map-scene .map-scene-legend-row .map-scene-legend {
-		order: 3;
-		flex: 1;
-		min-width: 0;
-		margin-top: calc(var(--space-xs) - var(--space-sm));
-		height: auto;
-		flex-wrap: nowrap;
-		overflow-x: auto;
-		overflow-y: hidden;
-		scrollbar-width: none;
-	}
-
-	#map-scene .map-scene-legend-item {
+	:is(.map-scene-species-list, .map-scene-season-list) .dropdown-item {
 		min-height: var(--touch-target);
 	}
 
-	#map-scene .map-scene-timeline-week,
-	#map-scene .map-scene-legend-row {
-		display: contents;
-	}
-
-	/* La vitesse choisie se lit dans sa liste : le bouton n'en garde que l'icône, sans flèche. Au bout de la clé, il en suit la
-	   remontée pour partager son milieu */
-	#map-scene [data-scene-speed] {
-		order: 3;
-		min-height: var(--scene-control);
-		margin-top: calc(var(--space-xs) - var(--space-sm));
-	}
-
-	#map-scene [data-scene-speed]::after,
-	#map-scene .scene-speed-label {
-		display: none;
-	}
-
-	/* La saison, la lecture et la frise partagent la première rangée, la saison et la lecture calées sur le curseur sous la place
-	   de la bulle */
-	#map-scene .map-scene-timeline-season {
-		order: -2;
-		align-self: flex-start;
-	}
-
-	#map-scene [data-scene-play],
-	#map-scene [data-scene-pause] {
-		order: -1;
-		align-self: flex-start;
-	}
-
-	#map-scene .map-scene-timeline-track {
-		order: -1;
-		flex: 1;
-	}
-
-	/* La frise va ici jusqu'au bord de la scène, qui coupe ce qui en sort : au bout de l'année, la bulle centrée sur le curseur y
-	   perdrait sa moitié droite. Elle s'arrête alors aussi au bout de la piste, comme au début, et sa flèche reste sur le curseur sans
-	   entrer dans son coin arrondi */
-	#map-scene .map-scene-timeline-date {
-		--shift: max(-1 * var(--thumb-x), min(-50%, 100cqw - var(--thumb-x) - 100%));
-	}
-
-	#map-scene .map-scene-timeline-date::after {
-		left: clamp(var(--radius) + var(--arrow), -1 * var(--shift), 100% - var(--radius) - var(--arrow));
-	}
-
 	/* La carte prend la place de la frise sous la scène, à plat comme elle, et la frise revient à la fermeture. Elle garde son
-	   titre, qui porte l'ajout, et ses lignes en colonne */
+	   titre, qui porte l'ajout, et ses lignes en colonne. Ses marges de défilement sont les barres fixes du haut et du bas, entre
+	   lesquelles MapSceneLayer l'amène à l'écran */
 	#map-scene .map-scene-layers {
 		position: static;
 		width: auto;
@@ -1498,9 +1471,27 @@
 		border-color: var(--border-light);
 		border-radius: 0;
 		box-shadow: none;
+		scroll-margin-top: var(--mainSticky);
+		scroll-margin-bottom: calc(var(--nav-structure) + var(--space-md));
 	}
 
 	#map-scene:has(.map-scene-layers:not(.hide)) .map-scene-timeline {
+		display: none;
+	}
+
+	/* La source de l'IGN reste lue tant que le relief ou le paysage est posé : la frise se réduit alors à une ligne sans hauteur
+	   entre la scène et la carte, d'où la mention reste posée sur le bas de la scène. La photo la cache avec la carte */
+	#map-scene:not(.map-scene-photo):has(.map-scene-layers:not(.hide)) .map-scene-timeline:has(> .map-scene-attribution:not(.hide)) {
+		display: block;
+		height: 0;
+		padding: 0;
+		border: 0;
+		box-shadow: none;
+		background: none;
+		overflow: visible;
+	}
+
+	#map-scene:has(.map-scene-layers:not(.hide)) .map-scene-timeline-week {
 		display: none;
 	}
 
@@ -1516,19 +1507,6 @@
 	#map-scene .map-scene-layers .plan-item {
 		border-width: 0;
 		border-radius: 0;
-	}
-
-	/* Les jours prennent toute une rangée sous la lecture, comme au POC, et s'en partagent la largeur : un jour y descend un
-	   peu sous la cible */
-	#map-scene .map-scene-days {
-		flex: 1 0 100%;
-		order: 2;
-		margin-top: 6px;
-	}
-
-	#map-scene .map-scene-days .util-day {
-		flex: 1;
-		min-width: 0;
 	}
 
 	/* La fiche se pose sur la frise plutôt qu'au-dessus : entre les réglages et la frise, elle cacherait la planche choisie */

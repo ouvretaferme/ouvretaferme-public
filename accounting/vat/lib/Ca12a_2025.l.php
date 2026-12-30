@@ -432,7 +432,14 @@ class Ca12a_2025Lib extends CerfaLib {
 		// Cadre I - opérations non taxées
 		$values['0037'] = round(self::raw($context, 'dutyFreePurchase'), $precision); // ligne 00
 		$values['0032'] = round(self::raw($context, 'exportations'), $precision); // ligne 01
-		$values['0033'] = round(self::raw($context, 'otherNonTaxable') + self::raw($context, 'nonTaxableSubsidies'), $precision); // ligne 02, primes et aides comprises (RawLib::nonTaxableSubsidies())
+		// Ligne 02, les opérations exonérées constituant le chiffre d'affaires (notice 3517-AGR) : primes et aides comprises
+		// (RawLib::nonTaxableSubsidies()), et les ventes au taux 0 passées en TVA collectée, qu'aucune ligne de taux ne
+		// reçoit, comme en E2 de la CA3 (Ca3_2025Lib::collect()), hors la reprise d'un acompte taxé écrite au taux 0
+		// (RawLib::depositLegacyTakeover()). Ni cession ni variation de stock n'y est comptée, ni donc à retrancher
+		$unlinedSales = self::raw($context, 'zeroRatedSales') - self::raw($context, 'depositLegacyTakeover');
+
+		// Aucun montant négatif ne se déclare : des avoirs qui dépassent les ventes de la période laissent la ligne à zéro
+		$values['0033'] = max(0.0, round(self::raw($context, 'otherNonTaxable') + self::raw($context, 'nonTaxableSubsidies') + $unlinedSales, $precision));
 		$values['0034'] = round(self::raw($context, 'intracom'), $precision); // ligne 03
 
 		// Cadre I - opérations taxées par taux
@@ -447,8 +454,8 @@ class Ca12a_2025Lib extends CerfaLib {
 				- self::selfConsumptionBaseAtRate($context, $vatRate),
 				$precision
 			);
-			$values[$field.'-accounted'] = round(
-				self::accountTaxUnder($context, \account\AccountSetting::VAT_SELL_CLASS_PREFIX, [], $precision, $vatRate)
+			$values[$field.'-accounted'] = self::roundCell(
+				self::accountTaxUnder($context, \account\AccountSetting::VAT_SELL_CLASS_PREFIX, [], 2, $vatRate)
 				- self::assetDisposalTaxAtRate($context, $vatRate)
 				- self::assetWithdrawalJournalTaxAtRate($context, $vatRate)
 				- self::selfConsumptionTaxAtRate($context, $vatRate),
@@ -467,21 +474,21 @@ class Ca12a_2025Lib extends CerfaLib {
 		// assujetti non établi en France. Contrairement au 3517-S, rien ne se reporte dans la ligne
 		// du taux.
 		$values['0031-base'] = round(self::intracomBase($context, 'goods'), $precision);
-		$values['0031'] = round(self::intracomTax($context, 'goods'), $precision);
+		$values['0031'] = self::roundCell(self::intracomTax($context, 'goods'), $precision);
 
 		$values['0044-base'] = round(self::intracomBase($context, 'services'), $precision);
-		$values['0044'] = round(self::intracomTax($context, 'services'), $precision);
+		$values['0044'] = self::roundCell(self::intracomTax($context, 'services'), $precision);
 
 		// Ligne 10 - cessions d'immobilisations : celles du journal, et l'apport en société de la fiche seule
 		// d'un exercice au livre des recettes (décision 14), qu'aucune ligne de taux ne compte
 		$values['0970-base'] = round(self::assetDisposalBase($context) + self::assetInKindSheetBase($context, \asset\Asset::CONTRIBUTION), $precision);
-		$values['0970'] = round(self::assetDisposalTax($context) + self::assetInKindSheetTax($context, \asset\Asset::CONTRIBUTION), $precision);
+		$values['0970'] = self::roundCell(self::assetDisposalTax($context) + self::assetInKindSheetTax($context, \asset\Asset::CONTRIBUTION), $precision);
 
 		// Ligne 11 - livraisons à soi-même : le retrait d'un bien dans le patrimoine privé, au journal ou
 		// sur la fiche seule d'un exercice au livre des recettes, et l'autoconsommation taxée. Un
 		// préremplissage, la saisie le remplace.
 		$values['0980-base'] = round(self::assetWithdrawalBase($context) + self::selfConsumptionBase($context), $precision);
-		$values['0980'] = round(self::assetWithdrawalTax($context) + self::selfConsumptionTax($context), $precision);
+		$values['0980'] = self::roundCell(self::assetWithdrawalTax($context) + self::selfConsumptionTax($context), $precision);
 
 		// Ligne 14 - TVA antérieurement déduite à reverser, avec celle des avoirs de fournisseurs
 		$values['0600'] = self::vatReversalWithCredits($context, $precision);
@@ -491,11 +498,12 @@ class Ca12a_2025Lib extends CerfaLib {
 		$values['0602'] = round($context['cashLedgerSaleTax'], $precision);
 
 		// Les lignes 17 et 18 sont au montant des factures : la TVA des avoirs, que la ligne 14 reprend, n'en est pas
-		// retranchée (notice 3517-AGR-SD 2025, ligne 14), sans quoi elle serait comptée deux fois
+		// retranchée (notice 3517-AGR-SD 2025, ligne 14), sans quoi elle serait comptée deux fois.
+		// Leurs parts restent au centime, et la case s'arrondit une seule fois
 
 		// Ligne 17 - TVA déductible sur immobilisations
-		$values['0703'] = round(
-			self::deductibleTaxUnder($context, \account\AccountSetting::VAT_ASSET_CLASS, [], $precision)
+		$values['0703'] = self::roundCell(
+			self::deductibleTaxUnder($context, \account\AccountSetting::VAT_ASSET_CLASS, [], 2)
 			+ self::deductibleTaxCreditUnder($context, \account\AccountSetting::VAT_ASSET_CLASS, []),
 			$precision
 		);
@@ -503,8 +511,8 @@ class Ca12a_2025Lib extends CerfaLib {
 		// Ligne 18 - autres biens et services : tout le reste de la TVA déductible, TVA
 		// intracommunautaire comprise. Les deux lignes partitionnent la classe 4456, sous-comptes
 		// compris.
-		$values['0702'] = round(
-			self::deductibleTaxUnder($context, \account\AccountSetting::VAT_BUY_CLASS_PREFIX, [\account\AccountSetting::VAT_ASSET_CLASS], $precision)
+		$values['0702'] = self::roundCell(
+			self::deductibleTaxUnder($context, \account\AccountSetting::VAT_BUY_CLASS_PREFIX, [\account\AccountSetting::VAT_ASSET_CLASS], 2)
 			+ self::deductibleTaxCreditUnder($context, \account\AccountSetting::VAT_BUY_CLASS_PREFIX, [\account\AccountSetting::VAT_ASSET_CLASS]),
 			$precision
 		);

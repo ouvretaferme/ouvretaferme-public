@@ -131,7 +131,9 @@ class RangeUi {
 					$dates = [];
 
 					foreach($e['cDateAvailable'] as $eDate) {
-						$dates[$eDate['id']] = s("Livraison du {value}", \util\DateUi::numeric($eDate['deliveryDate']));
+						$dates[$eDate['id']] = ($eDate['deliveryDate'] === NULL) ?
+							s("En continu") :
+							s("Livraison du {value}", \util\DateUi::numeric($eDate['deliveryDate']));
 					}
 
 					return $form->checkboxes('datesList[]', $dates);

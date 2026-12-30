@@ -9,6 +9,7 @@ new AdaptativeView('create', function($data, PanelTemplate $t) {
 		$data->eOperation,
 		$data->eAssetInProgress,
 		$data->cAmortizationDuration,
+		classPrefix: $data->classPrefix,
 	);
 
 });
@@ -237,7 +238,7 @@ new JsonView('calculateDispose', function($data, AjaxTemplate $t) {
 	if($data->isIndemnityEntered === FALSE and $data->isCashReceipts) {
 		$infoLoss = '<p>'.s("Si l'assureur vous indemnise plus tard, enregistrez l'indemnité depuis l'opération bancaire, au compte {value} et sans TVA. Elle n'entre pas dans vos recettes.", \account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS).'</p>'.$lossVatAfter;
 	} else if($data->isIndemnityEntered === FALSE) {
-		$infoLoss = '<p>'.s("Si l'assureur vous indemnise plus tard, enregistrez l'indemnité depuis l'opération bancaire, au compte {value} et sans TVA. Elle se rattachera à cette fiche.", \account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS).'</p>'.$lossVatAfter;
+		$infoLoss = '<p>'.s("Si l'assureur vous indemnise plus tard, enregistrez l'indemnité depuis l'opération bancaire, au compte {value} et sans TVA. Elle sera rattachée à cette fiche.", \account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS).'</p>'.$lossVatAfter;
 	} else if($data->isIndemnityDateAsked) {
 		$infoLoss = '<p>'.s("L'indemnité d'assurance d'un bien détruit ou volé est hors du champ de la TVA.").'</p>'.$lossVatAfter;
 	} else if($data->isCashReceipts) {
@@ -247,7 +248,8 @@ new JsonView('calculateDispose', function($data, AjaxTemplate $t) {
 	}
 
 	// La TVA d'un apport ou d'un retrait se lit comme celle d'une vente, au nom de ce qui sort. Celle de l'apport
-	// est due au Trésor par l'apporteur, que la société bénéficiaire rembourse (article 283 du CGI).
+	// est due au Trésor par l'apporteur, que la société bénéficiaire rembourse (article 283 du CGI ; repris au
+	// 1er janvier 2027 par CIBS, art. L215-2).
 	if($data->isDisposalInKind === FALSE or $data->hasSaleVat === FALSE) {
 		$inKindVat = '';
 	} else if($data->disposalReason === \asset\Asset::CONTRIBUTION and $data->isSaleWithoutDefaultVat and $data->e['acquisitionVat'] !== FALSE) {
@@ -336,10 +338,10 @@ new JsonView('calculateDispose', function($data, AjaxTemplate $t) {
 	} else if($data->acceptSaleOperation) {
 		$infoSale = $acquisitionVat;
 	} else if($data->isSaleOnDisposal) {
-		$infoSale = s("Le produit de la vente n'est pas comptabilisé par la cession : il vous restera à l'enregistrer au livre journal, à la date de la cession, avec la créance sur l'acquéreur en contrepartie.").$acquisitionVatAfter;
+		$infoSale = s("Le produit de la vente n'est pas comptabilisé par la cession : il vous restera à l'enregistrer au livre-journal, à la date de la cession, avec la créance sur l'acquéreur en contrepartie.").$acquisitionVatAfter;
 	} else if($data->isFinancial and $data->isCashReceipts) {
 		// Le prix d'une immobilisation cédée est exclu des recettes retenues pour le micro-BA (article 64 bis du CGI, I)
-		$infoSale = s("Le prix de vente des titres ne compte pas dans vos recettes du micro-BA, et la plus-value se déclare à part.").$acquisitionVatAfter;
+		$infoSale = s("Le prix de vente des titres ne compte pas dans vos recettes du micro-BA, et vous déclarez la plus-value à part.").$acquisitionVatAfter;
 	} else {
 		$infoSale = s("Le produit de la vente n'est pas comptabilisé par la cession : il vous restera à l'enregistrer depuis l'opération bancaire, lorsqu'elle apparaîtra sur votre relevé.").$acquisitionVatAfter;
 	}

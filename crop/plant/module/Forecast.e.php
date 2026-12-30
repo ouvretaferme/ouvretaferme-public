@@ -110,11 +110,15 @@ class Forecast extends ForecastElement {
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('season')
-			->replaceCheck(function(int $season): bool {
+			// Une saison vide envoyée par une clé d'API arrive NULL, que le cast laisse passer
+			->replaceCheck(function(?int $season): bool {
 
 				$this->expects(['structure']);
 
-				return $this['structure']->conf(\map\Configuration::class)->checkSeason($season);
+				return (
+					$season !== NULL and
+					$this['structure']->conf(\map\Configuration::class)->checkSeason($season)
+				);
 
 			});
 
@@ -131,6 +135,8 @@ class Forecast extends ForecastElement {
 
 		$l->property('proPart')
 			->addAfterCheck('consistency', function(int $part, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('privatePart');
 
 				if(
 					$l->hasProperty('privatePart') and

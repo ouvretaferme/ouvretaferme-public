@@ -53,10 +53,6 @@ class MainKeypad {
 	// Si le dernier geste dans le pavé est venu du clavier : seul celui-ci montre l'anneau de focus où le pavé rend la main
 	static keyboard = false;
 
-	// Le pavé que sa page retire et repose pendant une saisie lui rend son focus, comme la saisie rapide d'une vente : ce
-	// focus-là ne sélectionne pas la valeur, que la touche suivante remplacerait
-	static restoring = false;
-
 	// Le pavé ouvert, où écrivent les touches : aucun hors d'une feuille
 	static getCurrent() {
 		return null;
@@ -122,10 +118,6 @@ class MainKeypad {
 
 			if(e.target.classList.contains('disabled') && this.isOpen()) {
 				this.getFreeField(e.target.closest('.util-keypad-fields'))?.focus({preventScroll: true});
-				return;
-			}
-
-			if(this.restoring) {
 				return;
 			}
 

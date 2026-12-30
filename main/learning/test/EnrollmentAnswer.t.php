@@ -283,7 +283,7 @@ class EnrollmentAnswerTest extends LearningDateFixtureTest {
 		$this->assertEquals([\ReloadAction::class, NULL], $this->enroll($eUserOther, $eDate, [], ['vivea' => DateEnrollment::FARMER]), 'sans VIVEA, l\'inscription passe');
 		$this->assertEquals(NULL, DateEnrollmentLib::getByDateAndUser($eDate, $eUserOther)['vivea'], 'sans écrire le statut posté');
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'priceFunded' => '',
 			'price' => '',

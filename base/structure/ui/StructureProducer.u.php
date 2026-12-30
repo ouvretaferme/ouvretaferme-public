@@ -18,6 +18,7 @@ class StructureProducerUi implements StructureCommonUi {
 		$parameters += [
 			'inviteKey' => $eStructure['inviteKey'],
 			'aidQuery' => $eStructure['aidQuery'],
+			'network' => $eStructure['eStructureNetwork']->empty() ? NULL : $eStructure['eStructureNetwork']['id'],
 		];
 
 		$query = http_build_query(array_filter($parameters, fn(?string $value) => $value !== NULL));
@@ -32,7 +33,7 @@ class StructureProducerUi implements StructureCommonUi {
 	 */
 	public function getCreateOpened(Structure $eStructure): string {
 
-		$arguments = ['structureCreate', 'producerType', 'inviteKey', 'aidQuery'];
+		$arguments = ['structureCreate', 'producerType', 'inviteKey', 'aidQuery', 'network'];
 		$remove = implode(' ', array_map(fn(string $argument) => 'history.removeArgument("'.$argument.'");', $arguments));
 
 		// Le choix du profil d'une première structure est l'accueil lui-même : seules les informations s'y
@@ -62,14 +63,14 @@ class StructureProducerUi implements StructureCommonUi {
 		\Asset::css('structure', 'structure.css');
 
 		$title = ($eStructure['firstName'] === NULL) ?
-			s("Créons votre structure sur {siteName}.") :
-			s("{firstName}, créons votre structure sur {siteName}.", ['firstName' => encode($eStructure['firstName'])]);
+			s("Créez votre structure sur {siteName}.") :
+			s("{firstName}, créez votre structure sur {siteName}.", ['firstName' => encode($eStructure['firstName'])]);
 
 		$h = '<div class="onboarding">';
 
 			$h .= '<div class="onboarding-panel onboarding-panel-plain onboarding-panel-question onboarding-narrow">';
 				$h .= '<div class="onboarding-steps">';
-					$h .= self::getCreateProgress($eStructure['aidQuery'], 1);
+					$h .= self::getCreateProgress(self::isCreateReturning($eStructure), 1);
 					$h .= '<div class="onboarding-step is-current">';
 						$h .= '<h2>'.$title.'</h2>';
 						$h .= StructureUi::getProducerTypeDecks($eStructure);
@@ -95,7 +96,7 @@ class StructureProducerUi implements StructureCommonUi {
 		\Asset::css('main', 'onboarding.css');
 		\Asset::css('structure', 'structure.css');
 
-		$progress = fn(int $current) => '<div class="mb-2">'.self::getCreateProgress($eStructure['aidQuery'], $current).'</div>';
+		$progress = fn(int $current) => '<div class="mb-2">'.self::getCreateProgress(self::isCreateReturning($eStructure), $current).'</div>';
 
 		if($eStructure['producerType'] === NULL) {
 
@@ -119,14 +120,26 @@ class StructureProducerUi implements StructureCommonUi {
 	}
 
 	/**
+	 * Commencée dans l'outil des aides ou depuis un réseau, la création y retourne au lieu d'aller à « Par quoi démarrer ».
+	 * `$e` est la structure en création, puis son système.
+	 */
+	public static function isCreateReturning(\Element $e): bool {
+
+		$e->expects(['aidQuery', 'eStructureNetwork']);
+
+		return ($e['aidQuery'] !== NULL or $e['eStructureNetwork']->notEmpty());
+
+	}
+
+	/**
 	 * Une barre sans libellé, un segment par étape jusqu'à « Par quoi démarrer » : le profil, les
-	 * informations, les ateliers. Une création venue de l'outil des aides y retourne après les
-	 * ateliers, et sa barre s'arrête à eux. La structure se crée en quittant les informations : au-delà,
+	 * informations, les ateliers. Une création qui retourne d'où elle vient (`isCreateReturning()`) s'arrête
+	 * aux ateliers, et sa barre avec elle. La structure se crée en quittant les informations : au-delà,
 	 * les segments passés disent des étapes enregistrées.
 	 */
-	public static function getCreateProgress(?string $aidQuery, int $current): string {
+	public static function getCreateProgress(bool $isReturning, int $current): string {
 
-		$steps = ($aidQuery === NULL) ? 4 : 3;
+		$steps = $isReturning ? 3 : 4;
 
 		$h = '<div class="onboarding-progress">';
 			$h .= '<div class="onboarding-stepper">';
@@ -186,6 +199,10 @@ class StructureProducerUi implements StructureCommonUi {
 
 		if($eStructure['aidQuery'] !== NULL) {
 			$h .= $form->hidden('aidQuery', $eStructure['aidQuery']);
+		}
+
+		if($eStructure['eStructureNetwork']->notEmpty()) {
+			$h .= $form->hidden('network', $eStructure['eStructureNetwork']);
 		}
 
 		$h .= $form->asteriskInfo();
@@ -266,11 +283,11 @@ class StructureProducerUi implements StructureCommonUi {
 
 		return match($text) {
 
-			'of' => s("de la ferme"),
-			'one' => s("une ferme"),
-			'the' => s("la ferme"),
-			'this' => s("cette ferme"),
-			'your' => s("votre ferme"),
+			'of' => s("de la structure"),
+			'one' => s("une structure"),
+			'the' => s("la structure"),
+			'this' => s("cette structure"),
+			'your' => s("votre structure"),
 
 			'my' => p("Ma structure", "Mes structures", $value),
 

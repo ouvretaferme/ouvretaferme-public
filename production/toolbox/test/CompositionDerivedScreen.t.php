@@ -264,7 +264,7 @@ class CompositionDerivedScreenTest extends \Test {
 		$eStructureRead = self::connect(\structure\StructureLib::getById($eStructure['id']));
 		$cCompositionFormula = CompositionFormulaLib::getByStructure($eStructureRead);
 
-		$xpath = $this->getXpath($this->render($eUser, fn() => new ToolUi()->getList($eStructureRead, [], new \Collection(), $cCompositionFormula, [], ['equipments' => 0, 'overdue' => 0])));
+		$xpath = $this->getXpath($this->render($eUser, fn() => new ToolUi()->getList($eStructureRead, [], new \Collection(), $cCompositionFormula, ['equipments' => 0, 'overdue' => 0], WaterReadingLib::getSummary($eStructureRead))));
 
 		$url = CompositionUi::url($eStructureRead);
 		$card = '//div[contains(@class, "util-deck ")][.//div[@class="util-deck-title"][text()="'.s("Paniers de l'année").'"]]';
@@ -290,9 +290,9 @@ class CompositionDerivedScreenTest extends \Test {
 
 		$this->assertEquals([TRUE, FALSE], [$eStructure->acceptProduction(), $eStructure->acceptVegetable()], 'le cas est monté : un producteur qui n\'a déclaré ni le maraichage ni les légumes');
 
-		$xpath = $this->getXpath($this->render($eUser, fn() => new ToolUi()->getList($eStructure, [], new \Collection(), new \Collection(), [], ['equipments' => 0, 'overdue' => 0])));
+		$xpath = $this->getXpath($this->render($eUser, fn() => new ToolUi()->getList($eStructure, [], new \Collection(), new \Collection(), ['equipments' => 0, 'overdue' => 0], WaterReadingLib::getSummary($eStructure))));
 
-		$card = '//div[contains(concat(" ", @class, " "), " util-deck ")][not(contains(@class, "toolbox-planned"))][.//div[@class="util-deck-title"][text()="'.s("Paniers de l'année").'"]]';
+		$card = '//div[contains(concat(" ", @class, " "), " util-deck ")][.//div[@class="util-deck-title"][text()="'.s("Paniers de l'année").'"]]';
 
 		$this->assertEquals(1, $xpath->query($card.'//a[@class="util-deck-body"][@href="'.CompositionUi::url($eStructure).'"]')->length, 'et mène à l\'outil');
 

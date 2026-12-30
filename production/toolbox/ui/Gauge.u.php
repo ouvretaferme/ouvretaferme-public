@@ -64,15 +64,19 @@ class GaugeUi {
 	 * « Il a plu ? » du pluviomètre posé.
 	 *
 	 * Quand la ferme et chaque parcelle de la saison ont déjà le leur, il n'y a rien à choisir : le
-	 * panneau le dit et mène à la cartographie, où se crée la parcelle qui recevra le pluviomètre (retour
-	 * du 02/10, « manqe un bouton pour ajouter un pluvio », quand le geste disparaissait).
+	 * panneau le dit et mène à la carte, où se crée la parcelle qui recevra le pluviomètre (retour
+	 * du 02/10, « manqe un bouton pour ajouter un pluvio », quand le geste disparaissait). Le lien ne
+	 * s'affiche qu'à qui gère la structure, seul à pouvoir créer une parcelle.
 	 */
 	public function create(Gauge $eGauge, \Collection $cZoneFree): \Panel {
 
 		if($cZoneFree->empty()) {
 
 			$h = '<p>'.s("La ferme et chacune de vos parcelles ont déjà leur pluviomètre.").'</p>';
-			$h .= '<a href="'.\map\PlanUi::url($eGauge['structure'], \Clock::year(), \map\PlanUi::VIEW_MAP).'" class="btn btn-primary">'.s("Créer une parcelle sur la cartographie").'</a>';
+			// Créer une parcelle demande de gérer la structure (`map\Zone::canWrite()`), le panneau s'ouvre dès le planning.
+			if($eGauge['structure']->canManage()) {
+				$h .= '<a href="'.\map\PlanUi::url($eGauge['structure'], \Clock::year(), \map\PlanUi::VIEW_MAP).'" class="btn btn-primary">'.s("Créer une parcelle sur la carte").'</a>';
+			}
 
 			return new \Panel(
 				id: 'panel-gauge-create',
@@ -141,6 +145,7 @@ class GaugeUi {
 	public function import(Gauge $eGauge, ?array $import): \Panel {
 
 		\Asset::css('main', 'csv.css');
+		\Asset::css('toolbox', 'toolbox.css');
 
 		$h = '<p class="color-muted">'.self::getName($eGauge).'</p>';
 
@@ -196,10 +201,12 @@ class GaugeUi {
 	/**
 	 * Ce que l'import va faire, avant de l'écrire : les jours ajoutés, ceux dont le fichier remplace le
 	 * relevé (arbitrage Q23 A), les lignes à 0 ignorées et les lignes fausses écartées (arbitrage Q24 B).
+	 *
+	 * Au téléphone, les trois quantités d'un jour se suivent sous lui, nommées une fois par une tête qui reste à l'écran,
+	 * et la raison d'une ligne écartée se lit dans la même carte.
 	 */
 	protected function getImportPreview(Gauge $eGauge, array $import): string {
 
-		$name = self::getName($eGauge);
 		$count = $import['added'] + $import['replaced'];
 
 		$consequences = [];
@@ -228,7 +235,7 @@ class GaugeUi {
 				p("Importer {value} relevé", "Importer {value} relevés", $count),
 				s("Du {first} au {last}", ['first' => \util\DateUi::numeric($import['first'], \util\DateUi::DATE), 'last' => \util\DateUi::numeric($import['last'], \util\DateUi::DATE)]),
 				$consequences,
-				[s("Les autres relevés de {value} ne changent pas", $name)],
+				[s("Les autres relevés de ce pluviomètre ne changent pas")],
 				FALSE
 			);
 
@@ -240,7 +247,7 @@ class GaugeUi {
 				s("Aucun relevé à importer"),
 				NULL,
 				$consequences,
-				[s("Les relevés de {value} ne changent pas", $name)],
+				[s("Les relevés de ce pluviomètre ne changent pas")],
 				TRUE
 			);
 
@@ -248,14 +255,19 @@ class GaugeUi {
 
 		$h .= '<div class="util-buttons">';
 			if($count > 0) {
-				$h .= '<a data-ajax="/toolbox/gauge:doImport" post-structure="'.$eGauge['structure']['id'].'" post-id="'.$eGauge['id'].'" class="btn btn-secondary" data-waiter="'.s("Importation en cours, merci de patienter...").'">'.p("Importer {value} relevé", "Importer {value} relevés", $count).'</a>';
+				$h .= '<a data-ajax="/toolbox/gauge:doImport" post-structure="'.$eGauge['structure']['id'].'" post-id="'.$eGauge['id'].'" class="btn btn-secondary" data-waiter="'.s("Importation en cours…").'">'.p("Importer {value} relevé", "Importer {value} relevés", $count).'</a>';
 			}
 			$h .= '<a href="/toolbox/gauge:import?structure='.$eGauge['structure']['id'].'&id='.$eGauge['id'].'" class="btn btn-outline-primary">'.s("Choisir un autre fichier").'</a>';
 		$h .= '</div>';
 
-		$h .= '<div class="mt-2 util-overflow-xs">';
-			$h .= '<table class="tr-even">';
-				$h .= '<thead>';
+		$h .= '<div class="mt-2">';
+			$h .= '<table class="util-table-stack util-list-cards util-table-stack-equal util-table-stack-equal-head util-table-stack-bands gauge-import-lines">';
+				$h .= '<thead class="thead-sticky">';
+					$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
+						$h .= '<th>'.s("Dans le fichier").'</th>';
+						$h .= '<th>'.s("Déjà noté").'</th>';
+						$h .= '<th>'.s("Après l'import").'</th>';
+					$h .= '</tr>';
 					$h .= '<tr>';
 						$h .= '<th>'.s("Jour").'</th>';
 						$h .= '<th class="text-end">'.s("Dans le fichier").'</th>';
@@ -277,34 +289,34 @@ class GaugeUi {
 
 							$quantity = ($line['rain'] !== NULL) ? RainUi::getMm($line['rain']) : '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($line['quantity']).'</span>';
 
-							$h .= '<tr class="csv-error">';
-								$h .= '<td>'.$day.'</td>';
-								$h .= '<td class="text-end">'.$quantity.'</td>';
-								$h .= '<td class="text-end">'.$already.'</td>';
+							$h .= '<tr class="csv-error util-table-row-fold util-fold-open gauge-import-refused">';
+								$h .= '<td class="util-list-subject">'.$day.'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Dans le fichier").'">'.$quantity.'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Déjà noté").'">'.$already.'</td>';
 								// Écartée, la ligne laisse au jour ce que l'import y écrit : pour un doublon, la ligne
 								// du même jour retenue plus haut, sinon le relevé déjà noté
-								$h .= '<td class="text-end">'.($after[$line['date']] ?? $already).'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Après l'import").'">'.($after[$line['date']] ?? $already).'</td>';
 							$h .= '</tr>';
-							$h .= '<tr>';
-								$h .= '<td colspan="4" class="color-danger">'.AlertUi::getError($line['error']).'</td>';
+							$h .= '<tr class="util-table-row-detail gauge-import-refused">';
+								$h .= '<td colspan="4" class="color-danger util-table-stack-block">'.AlertUi::getError($line['error']).'</td>';
 							$h .= '</tr>';
 
 						} else if($line['ignored']) {
 
 							$h .= '<tr class="color-muted">';
-								$h .= '<td>'.$day.'</td>';
-								$h .= '<td class="text-end">'.RainUi::getMm($line['rain']).'</td>';
-								$h .= '<td class="text-end">'.$already.'</td>';
-								$h .= '<td class="text-end">'.$already.'</td>';
+								$h .= '<td class="util-list-subject">'.$day.'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Dans le fichier").'">'.RainUi::getMm($line['rain']).'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Déjà noté").'">'.$already.'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Après l'import").'">'.$already.'</td>';
 							$h .= '</tr>';
 
 						} else {
 
 							$h .= '<tr>';
-								$h .= '<td>'.$day.'</td>';
-								$h .= '<td class="text-end">'.RainUi::getMm($line['rain']).'</td>';
-								$h .= '<td class="text-end">'.$already.'</td>';
-								$h .= '<td class="text-end"><b>'.RainUi::getMm($line['rain']).'</b></td>';
+								$h .= '<td class="util-list-subject">'.$day.'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Dans le fichier").'">'.RainUi::getMm($line['rain']).'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Déjà noté").'">'.$already.'</td>';
+								$h .= '<td class="text-end" data-label="'.s("Après l'import").'"><b>'.RainUi::getMm($line['rain']).'</b></td>';
 							$h .= '</tr>';
 
 							$after[$line['date']] = RainUi::getMm($line['rain']);

@@ -8,13 +8,15 @@
 
 .map-admin-uploads {
 	--map-admin-uploads-preview: 9rem;
-	grid-template-columns: var(--map-admin-uploads-preview) minmax(0, 1fr) minmax(0, 1fr);
+	grid-template-columns: var(--map-admin-uploads-preview) minmax(0, 1fr) minmax(0, 1fr) auto;
 }
 
-/* Centré et non sur la ligne de base : l'aperçu n'a pas de texte, sa ligne de base est son bord bas et le nom tomberait
-   au pied de la vignette */
-.map-admin-uploads > .util-table-row > * {
-	align-self: center;
+@media not all and (min-width: 768px) {
+
+	.map-admin-uploads > .util-table-stack-lead {
+		--util-table-stack-lead: 4rem;
+	}
+
 }
 
 /* Le panneau de retrait montre le modèle plus grand que la ligne, sans prendre toute la largeur */
@@ -24,13 +26,4 @@
 
 #panel-map-decor-upload-withdraw .util-preview {
 	max-width: var(--map-decor-upload-panel-preview);
-}
-
-@media (max-width: 575px) {
-
-	.map-admin-uploads {
-		--map-admin-uploads-preview: 6rem;
-		grid-template-columns: var(--map-admin-uploads-preview) minmax(0, 1fr);
-	}
-
 }

@@ -30,7 +30,7 @@ class DecorWeightSentinelTest extends \Test {
 		// `grove()` : huit arbres au plus (`GROVES`)
 		'massif' => [8, ['arbre', 'arbre.sapin', 'arbre.peuplier']],
 		// `orchard()` : deux rangs de trois fruitiers
-		'verger' => [6, ['fruitier', 'fruitier.rouge', 'fruitier.or']],
+		'verger' => [6, ['fruitier.verger', 'fruitier.verger.rouge', 'fruitier.verger.or']],
 		// `thicket()` : de cinq à neuf buissons
 		'buissons' => [9, ['buisson']],
 		// `alignment()` : quatre arbres d'une essence, `peuplier` ou `rond`

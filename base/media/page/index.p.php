@@ -72,14 +72,16 @@
 			$data->hash = NULL;
 		}
 
-		if(isset($_FILES['file'])) {
-			if(empty($_FILES['file']['tmp_name'])) {
+		$upload = \Upload::get('file');
+
+		if($upload->exists()) {
+			if($upload->ok() === FALSE) {
 				throw new StatusAction(400);
 			}
 			if($fileType === NULL) {
-				$fileType = exif_imagetype($_FILES['file']['tmp_name']) ?: NULL;
+				$fileType = exif_imagetype($upload->getPath()) ?: NULL;
 			}
-			$put = $data->libMedia->putFile($data->eElement, $data->hash, $_FILES['file']['tmp_name'], $bounds, $fileType);
+			$put = $data->libMedia->putFile($data->eElement, $data->hash, $upload->getPath(), $bounds, $fileType);
 		} else {
 			$put = FALSE;
 		}
@@ -94,8 +96,6 @@
 			throw new ViewAction($data);
 
 		} else {
-			$upload = \Upload::get('file');
-
 			throw new FailAction('media\imageInvalid', $upload->exists() ? ['name' => $upload->name] : []);
 		}
 

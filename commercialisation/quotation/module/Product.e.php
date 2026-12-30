@@ -77,7 +77,7 @@ class Product extends ProductElement {
 			});
 
 		$l->property('status')
-			->replaceCheck(function(string $status): bool {
+			->replaceCheck(function(?string $status): bool {
 
 				// SUGGESTED ne se pose pas de l'extérieur : c'est le rattachement
 				// automatique qui propose, l'utilisateur ne fait qu'accepter ou écarter.

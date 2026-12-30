@@ -12,7 +12,7 @@ new AdaptativeView('bookmarks', function($data, PanelTemplate $t) {
 });
 
 new AdaptativeView('update', function($data, PanelTemplate $t) {
-	return new \product\StockUi()->update($data->e, $data->cStock);
+	return new \product\StockUi()->update($data->e, $data->cStock, $data->sold);
 });
 
 new AdaptativeView('increment', function($data, PanelTemplate $t) {

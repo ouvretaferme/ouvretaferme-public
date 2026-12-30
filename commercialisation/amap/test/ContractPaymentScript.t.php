@@ -4,7 +4,9 @@ namespace amap;
 /**
  * Le règlement d'un contrat montre, sous les cartes des modes, les champs que le mode coché demande
  * (`AmapContractPayment.refreshMode()`), et les nombres de règlements suivent les dates d'échéance posées
- * (`AmapContractPayment.refresh()`).
+ * (`AmapContractPayment.refresh()`). L'argent qui resterait en cagnotte ne se dit que sous un autre mode
+ * qu'elle, dans les réglages du contrat comme dans le règlement propre à une souscription, qui suit son
+ * contrat ou y déroge.
  *
  * Le JavaScript livré (`contractPayment.js`) tourne sous node, sur un formulaire simulé dont chaque nœud ne
  * porte que sa classe `hide`. Chaque geste passe par le gestionnaire de `change` que le script déclare,
@@ -92,6 +94,47 @@ class ContractPaymentScriptTest extends \Test {
 			$this->getFields(['mode' => 'schedule', 'dates' => ['2027-03-01'], 'steps' => [['mode' => 'invoice']]]),
 			'passée de l\'échéancier à la facture, la page montre encore les dates ou cache le rythme'
 		);
+
+	}
+
+	public function testTheMoneyLeftIsSaidWhenTheWalletIsLeft(): void {
+
+		foreach(['schedule', 'sale', 'invoice'] as $mode) {
+
+			$this->assertEquals(['walletLeft' => TRUE], $this->getFields(['mode' => $mode], ['walletLeft'], []), 'le contrat passé au mode '.$mode.' ne dit pas l\'argent des cagnottes');
+			$this->assertEquals(['walletLeft' => FALSE], $this->getFields(['mode' => $mode, 'steps' => [['mode' => 'wallet']]], ['walletLeft'], []), 'le contrat revenu du mode '.$mode.' à la cagnotte annonce encore de l\'argent laissé');
+
+			$this->assertEquals(['walletLeft' => TRUE], $this->getFields(['contractMode' => 'wallet', 'mode' => $mode], ['walletLeft'], []), 'la souscription passée au mode '.$mode.' ne dit pas l\'argent de sa cagnotte');
+			$this->assertEquals(['walletLeft' => TRUE], $this->getFields(['contractMode' => $mode, 'mode' => ''], ['walletLeft'], []), 'la souscription qui suit un contrat au mode '.$mode.' ne dit pas l\'argent de sa cagnotte');
+
+		}
+
+		$this->assertEquals(['walletLeft' => FALSE], $this->getFields(['contractMode' => 'wallet', 'mode' => ''], ['walletLeft'], []), 'la souscription qui suit un contrat en cagnotte annonce de l\'argent laissé');
+		$this->assertEquals(['walletLeft' => FALSE], $this->getFields(['contractMode' => 'sale', 'mode' => 'wallet'], ['walletLeft'], []), 'la souscription qui garde la cagnotte annonce de l\'argent laissé');
+
+	}
+
+	/** Un échéancier sans distribution affichait « Échéances » sans ligne ni bouton : rien à y faire. */
+	public function testTheDatesWaitForADistribution(): void {
+
+		$read = fn(array $scene): bool => $this->getFields($scene, [], ['paymentDates'])['paymentDates'];
+
+		$this->assertFalse($read(['mode' => 'schedule', 'limit' => 0]), 'sans distribution ni date posée, l\'échéancier demande des dates que rien ne permet d\'ajouter');
+		$this->assertTrue($read(['mode' => 'schedule', 'limit' => 0, 'dates' => ['2027-03-01']]), 'une date déjà posée ne se voit plus, donc ne se retire plus');
+		$this->assertTrue($read(['mode' => 'schedule', 'limit' => 1]), 'avec une distribution, l\'échéancier ne demande pas sa date');
+		$this->assertFalse($read(['mode' => 'schedule', 'limit' => 0, 'dates' => ['2027-03-01'], 'steps' => [['mode' => 'wallet']]]), 'la cagnotte montre des échéances');
+
+	}
+
+	/** Une carte cochée puis cachée passait pour un moyen de recharger la cagnotte. */
+	public function testTheWalletWithoutAnyRefillSaysSo(): void {
+
+		$read = fn(array $scene): bool => $this->getFields($scene, ['methodsNone'], [])['methodsNone'];
+
+		$this->assertTrue($read(['mode' => 'wallet', 'check' => FALSE]), 'la carte cachée compte comme un moyen de recharger');
+		$this->assertFalse($read(['mode' => 'wallet']), 'le chèque ne compte pas comme un moyen de recharger');
+		$this->assertFalse($read(['mode' => 'wallet', 'check' => FALSE, 'walletOnline' => '1']), 'la carte encaissée en ligne ne compte pas');
+		$this->assertFalse($read(['mode' => 'sale', 'check' => FALSE]), 'hors cagnotte, l\'absence de moyen se dit comme une recharge impossible');
 
 	}
 
@@ -225,7 +268,8 @@ class ContractPaymentScriptTest extends \Test {
 	 * Monte le formulaire, coche le mode `mode` par le gestionnaire de `change`, joue chaque geste de
 	 * `steps` de la même façon, puis rend ce que l'écran montre : chaque groupe vu ou caché, les nombres de
 	 * règlements vus et la ligne de dates de chaque nombre en vue. Un geste coche un autre mode (`mode`),
-	 * décoche un nombre (`uncheck`), remplace les dates (`dates`) ou change le rythme (`invoicing`).
+	 * décoche un nombre (`uncheck`), remplace les dates (`dates`) ou change le rythme (`invoicing`). Avec
+	 * `contractMode`, le formulaire est celui d'une souscription, où le mode vide suit le contrat.
 	 */
 	private function runSteps(array $scene): array {
 
@@ -280,7 +324,7 @@ class ContractPaymentScriptTest extends \Test {
 				return nodes;
 			};
 
-			const modes = ["wallet", "schedule", "sale", "invoice"].map(value => new Node({name: "paymentMode", value: value, checked: value === scene.mode}));
+			const modes = ["", "wallet", "schedule", "sale", "invoice"].map(value => new Node({name: "paymentMode", value: value, checked: value === scene.mode}));
 			const invoicing = new Node({name: "invoicing", value: scene.invoicing ?? "", checked: scene.invoicing !== undefined});
 
 			const methods = [
@@ -292,19 +336,26 @@ class ContractPaymentScriptTest extends \Test {
 			const defaults = methods.map(input => labelled({name: "paymentMethodDefault", value: input.value, checked: input.value === String(scene.methodDefault ?? "")}));
 
 			const wrappers = {};
-			["invoicing", "paymentDates", "paymentCounts", "paymentMin", "walletOnline", "paymentMethodDefault", "paymentCheckOrder", "paymentIban", "paymentTransferLabel"].forEach(name => { wrappers[name] = new Node(); });
+			["invoicing", "paymentDates", "paymentCounts", "paymentMin", "walletOnline", "paymentMethodDefault", "paymentCheckOrder", "paymentIban", "paymentTransferLabel", "walletLeft"].forEach(name => { wrappers[name] = new Node(); });
 
 			const wallet = new Node();
 			const other = new Node();
+			const methodsNone = new Node();
 
 			const form = {
-				dataset: {transfer: "2", check: "3", card: "4", walletOnline: scene.walletOnline ?? ""},
+				dataset: {transfer: "2", check: "3", card: "4", walletOnline: scene.walletOnline ?? "", contractMode: scene.contractMode},
 				qs: selector => {
 					if(selector === "[name=\"paymentMode\"]:checked") {
 						return modes.find(input => input.checked) ?? null;
 					}
 					if(selector === "[name=\"invoicing\"]:checked") {
 						return invoicing.checked ? invoicing : null;
+					}
+					if(selector === "[name=\"paymentCount\"]:checked") {
+						return null;
+					}
+					if(selector === "#amap-contract-payment-add") {
+						return add;
 					}
 					const found = selector.match(/^\[name="paymentMethods\[\]"\]\[value="(\d+)"\]$/);
 					return found ? (methods.find(input => input.value === found[1]) ?? null) : unknown(selector);
@@ -318,6 +369,11 @@ class ContractPaymentScriptTest extends \Test {
 						case "[name=\"paymentMethodDefault\"]" : return defaults;
 						case ".amap-contract-payment-wallet" : return [wallet];
 						case ".amap-contract-payment-other" : return [other];
+						case ".amap-contract-payment-methods-none" : return [methodsNone];
+						case ".amap-contract-payment-line" : return dateInputs;
+						case "[name=\"paymentMethods[]\"]:checked" : return methods.filter(input => input.checked);
+						case "[data-wrapper=\"paymentCount\"], [data-wrapper=\"paymentCountSchedule\"]" : return [];
+						case "[data-payment-count]" : return [];
 					}
 					return unknown(selector);
 				})
@@ -375,9 +431,9 @@ class ContractPaymentScriptTest extends \Test {
 			vm.runInContext(fs.readFileSync('.json_encode(self::SCRIPT).', "utf8"), context);
 
 			const change = input => {
-				const handler = handlers["change form.amap-contract-payment input, form.amap-contract-payment select"];
+				const handler = handlers[(scene.contractMode === undefined) ? "change form.amap-contract-payment input, form.amap-contract-payment select" : "change form.amap-subscription-payment-form input"];
 				if(handler === undefined) {
-					throw new Error("le script ne déclare plus le gestionnaire de change du formulaire du contrat");
+					throw new Error("le script ne déclare plus le gestionnaire de change du formulaire");
 				}
 				handler({delegateTarget: input});
 			};
@@ -422,6 +478,7 @@ class ContractPaymentScriptTest extends \Test {
 			result.other = other.visible();
 			result.card = methods[2].label.visible();
 			result.add = add.visible();
+			result.methodsNone = methodsNone.visible();
 
 			result.methodsDefault = defaults.filter(input => input.label.visible()).map(input => input.value + (input.checked ? "*" : ""));
 

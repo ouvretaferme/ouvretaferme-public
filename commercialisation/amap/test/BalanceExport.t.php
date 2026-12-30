@@ -44,8 +44,8 @@ class BalanceExportTest extends BalanceFixtureTest {
 
 		$this->assertEquals($eContract['name'], $line[0], 'la ligne ne nomme pas le contrat');
 		$this->assertEquals(2, $line[2], 'les deux souscriptions ne sont pas comptées');
-		$this->assertEquals(200.0, $line[3], 'l\'engagé ne vaut pas deux fois huit paniers à 12,50 €');
-		$this->assertEquals(200.0, $line[4], 'un contrat qui tient dans la période n\'y compte pas en entier');
+		$this->assertEquals('200', $line[3], 'l\'engagé ne vaut pas deux fois huit paniers à 12,50 €');
+		$this->assertEquals('200', $line[4], 'un contrat qui tient dans la période n\'y compte pas en entier');
 
 		$this->connect($this->userProducer);
 
@@ -94,8 +94,8 @@ class BalanceExportTest extends BalanceFixtureTest {
 
 		$line = $this->export('amap/csv:exportPeriod', $this->periodOf($cDistribution))[1];
 
-		$this->assertEquals(112.5, $line[3], 'le dû n\'est pas celui du contrat entier');
-		$this->assertEquals(100.0, $line[4], 'la part de la période n\'est pas celle de ses huit dates sur neuf');
+		$this->assertEquals('112,5', $line[3], 'le dû n\'est pas celui du contrat entier');
+		$this->assertEquals('100', $line[4], 'la part de la période n\'est pas celle de ses huit dates sur neuf');
 
 	}
 
@@ -133,8 +133,8 @@ class BalanceExportTest extends BalanceFixtureTest {
 		}
 
 		$this->assertEquals(7, $lines['Camille'][3], 'Camille n\'a pas reçu sept paniers, la date annulée retirée');
-		$this->assertEquals(87.5, $lines['Camille'][4], 'le livré de Camille ne vaut pas sept paniers');
-		$this->assertEquals(17.5, $lines['Camille'][5], 'la cagnotte de Camille ne porte pas son crédit moins le panier livré');
+		$this->assertEquals('87,5', $lines['Camille'][4], 'le livré de Camille ne vaut pas sept paniers');
+		$this->assertEquals('17,5', $lines['Camille'][5], 'la cagnotte de Camille ne porte pas son crédit moins le panier livré');
 
 		$eContractRead = ContractLib::getById($eContract['id'], Contract::getSelection());
 
@@ -177,6 +177,43 @@ class BalanceExportTest extends BalanceFixtureTest {
 		$this->connect($this->userProducer);
 
 		$this->assertTrue($this->export('amap/contract:exportBalance', ['id' => $eContract['id']]) !== [], 'le producteur n\'exporte pas le bilan de son contrat');
+
+	}
+
+	/** Le bureau qui exporte sans que l'adresse dise d'où il vient lit les noms de l'AMAP, pas ceux que le producteur donne à ses clients. */
+	public function testTheBureauExportsItsOwnNamesWithoutOrigin(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->closeScene('Camille');
+
+		$this->setClock($this->after($cDistribution));
+		$this->connect(self::USER);
+
+		$this->archiveWith($eContract);
+
+		\selling\Customer::model()->update($eSubscription['customerProducer'], ['firstName' => NULL, 'lastName' => 'zzNomDuProducteur', 'name' => 'zzNomDuProducteur']);
+
+		$read = fn(array $input) => str_contains(serialize($this->export('amap/contract:exportBalance', ['id' => $eContract['id']] + $input)), 'zzNomDuProducteur');
+
+		$this->connect($this->userProducer);
+		$this->assertTrue($read([]), 'témoin : le producteur ne lit pas son client sous le nom qu\'il lui donne');
+
+		$eUserBureau = $this->createUser('zztest.audit6.bureau@example.org', 'Bureau');
+		// Sans `build()`, qui ne vérifierait que l'appartenance du rôle à la structure.
+		\structure\MemberLib::create(new \structure\Member([
+			'user' => $eUserBureau,
+			'structure' => $this->sceneAmap,
+			'role' => \structure\RoleLib::getOne($this->sceneAmap, 'admin'),
+			'status' => \structure\Member::IN
+		]));
+
+		$this->connect($eUserBureau['id']);
+
+		$this->assertFalse($read(['origin' => 'amap']), 'témoin : le bureau lit le nom que le producteur donne à son client');
+		$this->assertFalse($read([]), 'sans origine, le bureau exporte le bilan du côté du producteur');
 
 	}
 
@@ -264,7 +301,7 @@ class BalanceExportTest extends BalanceFixtureTest {
 	/** La tête de l'écran des distributions, roue comprise, sur les dates du décor. */
 	private function title(\Collection $cDistribution): string {
 
-		return new DistributionUi()->getTitle($this->sceneAmap, DistributionLib::getSummary($cDistribution), NULL, TRUE, TRUE, TRUE, FALSE);
+		return new DistributionUi()->getTitle($this->sceneAmap, NULL, TRUE, TRUE, TRUE, FALSE);
 
 	}
 

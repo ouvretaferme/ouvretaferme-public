@@ -137,6 +137,92 @@ class RequestRightTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * La préparation date l'archive, envoie l'e-mail, et la file n'efface la tâche qu'ensuite : une demande prise
+	 * entre les deux garde l'archive qui vient d'être prête, et une demande prise après en prépare une autre.
+	 */
+	public function testRequestWhileTheTaskEndsKeepsTheArchive(): void {
+
+		[$eStructure, $eUserOwner] = $this->getOwned();
+
+		if($eStructure->empty()) {
+			return;
+		}
+
+		RequestLib::request($eStructure, $eUserOwner);
+
+		$eRequest = RequestLib::getByStructure($eStructure);
+		$eTask = \queue\TaskLib::reserve(\queue\TaskLib::getByElements($eStructure['id'], PortabilitySetting::ARCHIVE, [$eRequest['id']])->first());
+
+		if($this->assertDecorPresent($eTask->notEmpty(), 'la tâche de la demande, prise par la file') === FALSE) {
+			return;
+		}
+
+		// La fin de la préparation s'écrit hors de build(), sans entrée à valider : les deux colonnes qu'elle pose
+		$eRequest['size'] = 4;
+		$eRequest['readyAt'] = \Clock::datetime();
+
+		Request::model()
+			->select(['size', 'readyAt'])
+			->update($eRequest);
+
+		RequestLib::request($eStructure, $eUserOwner);
+
+		$this->assertTrue(\queue\TaskLib::complete($eTask), 'la file efface sa tâche');
+		$this->assertEquals(Request::READY, RequestLib::getByStructure($eStructure)['status'], 'et l\'archive reste prête');
+
+		RequestLib::request($eStructure, $eUserOwner);
+
+		$this->assertEquals(1, $this->countTasks($eStructure), 'la demande suivante a sa tâche');
+		$this->assertEquals(Request::PREPARING, RequestLib::getByStructure($eStructure)['status'], 'et passe en préparation');
+
+	}
+
+	public function testLastDayIsOpenUntilMidnight(): void {
+
+		[$eStructure, $eUserOwner] = $this->getOwned();
+
+		if($eStructure->empty()) {
+			return;
+		}
+
+		$this->setClock('2026-03-11 05:02:00');
+
+		$this->assertEquals('2026-03-17', $this->getReady($eStructure, $eUserOwner)['lastDay'], 'le dernier jour annoncé précède celui de la fermeture');
+
+		$this->setClock('2026-03-17 23:59:00');
+
+		$this->assertEquals(Request::READY, RequestLib::getByStructure($eStructure)['status'], 'ce jour-là, l\'archive se télécharge jusqu\'au soir');
+
+	}
+
+	/**
+	 * Une demande prise dans une transaction plus large n'efface l'archive prête qu'à la validation : annulée,
+	 * la ligne reviendrait prête sur un fichier disparu.
+	 */
+	public function testRequestKeepsReadyFileUntilCommit(): void {
+
+		[$eStructure, $eUserOwner] = $this->getOwned();
+
+		if($eStructure->empty()) {
+			return;
+		}
+
+		$eRequest = $this->getReady($eStructure, $eUserOwner);
+		$file = RequestLib::getFile($eRequest);
+
+		Request::model()->beginTransaction();
+
+		RequestLib::request($eStructure, $eUserOwner);
+
+		$this->assertTrue(is_file($file), 'l\'archive prête reste sur le disque tant que la demande n\'est pas validée');
+
+		Request::model()->commit();
+
+		$this->assertFalse(is_file($file), 'et la quitte à la validation');
+
+	}
+
+	/**
 	 * La nuit que l'écran promet suit une demande qui attend encore : reprise après la fin du runner, elle est
 	 * préparée la nuit suivante, jamais dans une nuit passée. Celle d'un échec reste la nuit de la demande.
 	 */

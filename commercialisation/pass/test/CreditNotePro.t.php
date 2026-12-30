@@ -4,7 +4,8 @@ namespace pass;
 /**
  * Les avoirs d'abonnement d'un client professionnel, dont la vente est hors taxes. Chaque avoir a pour base son montant et
  * pour taxe celle de son cumul (`PassLib::getCreditNoteVat()`), et sa facture prend les totaux de sa vente
- * (`\selling\InvoiceLib`) : ensemble, les avoirs rendent la base et la taxe de la finale (CGI, art. 272 et 283).
+ * (`\selling\InvoiceLib`) : ensemble, les avoirs rendent la base et la taxe de la finale (CGI, art. 272 et 283 ; ce dernier
+ * repris au 1er janvier 2027 par CIBS, art. L215-11).
  *
  * Le contrat vaut 3,00 € hors taxes, trois livraisons d'un seul produit à 1,00 €, à 5,5 %. La finale porte 3,00 € et
  * 0,17 € de taxe, arrondie de 16,5 c. Annulées une à une, les livraisons donnent des cumuls de 5,5 c, 11 c et la finale :

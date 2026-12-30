@@ -36,10 +36,11 @@
 	color: var(--muted);
 }
 
-.design-pdf code,
-.design-decor code {
-	display: inline;
+.design-pdf .design-code,
+.design-decor .design-code {
 	padding: 0.1rem 0.35rem;
+	border-radius: var(--radius);
+	background-color: color-mix(in srgb, var(--text) 5%, transparent);
 	font-size: 0.9em;
 }
 
@@ -100,17 +101,21 @@ th .design-name {
 	vertical-align: top;
 }
 
-.design-finder code {
-	display: inline;
-	padding: 0;
-	background: none;
+/* Un nom de code (`DesignUi::getCode()`) : la police d'un code, sans le bloc que le socle donne à une ligne de commande.
+   Un chemin n'a pas de point de césure, il se coupe donc n'importe où. */
+.design-code {
+	font-family: monospace;
+	overflow-wrap: anywhere;
+}
+
+.design-finder .design-code {
 	color: var(--text-intermediate);
 	font-size: 0.95em;
 	text-align: right;
 	/* space-between pose à gauche un élément seul sur sa ligne, et la marge garde le nom à droite. */
 	margin-left: auto;
-	/* Un nom de classe ne se coupe pas au milieu : `code` casse n'importe où depuis reboot.css, ce qui
-	   rendait « util-welcome » en deux morceaux. Le retour reste possible entre deux noms. */
+	/* Un nom de classe ne se coupe pas au milieu, « util-welcome » en deux morceaux. Le retour reste possible entre
+	   deux noms. */
 	overflow-wrap: normal;
 }
 
@@ -199,7 +204,6 @@ th .design-name {
 }
 
 .design-sheet-frame .util-sheet:not([hidden]) {
-	position: absolute;
 	justify-content: flex-end;
 	align-items: stretch;
 }
@@ -252,15 +256,11 @@ th .design-name {
 
 /* L'en-tête collant se cale sous la barre du haut : le cadre lui donne ici un conteneur défilant. */
 .design-sticky-frame {
+	--mainSticky: 0px;
 	max-height: 14rem;
 	overflow: auto;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
-}
-
-.design-sticky-frame thead.thead-sticky,
-.design-sticky-frame .util-table-sticky > .util-table-head {
-	top: 0;
 }
 
 /* La démonstration de util-table-sticky-column : bornée en largeur, la table défile dès le grand
@@ -298,7 +298,7 @@ th .design-name {
 
 .design-sticky-grouped .util-table-title > h4 {
 	grid-column: 1 / -1;
-	margin: 0 0 0 var(--design-sticky-box);
+	margin-left: var(--design-sticky-box);
 }
 
 /* Les démonstrations vont deux par deux au large et une par une dès que la place manque : posées à
@@ -360,55 +360,19 @@ th .design-name {
 	background-color: var(--secondary);
 }
 
-/* Les tableaux de l'onglet Dev. `util-table` déclare ses colonnes en CSS et non par le balisage :
-   c'est ici, et nulle part ailleurs, qu'elles se redistribuent quand la place manque.
+/* Les colonnes des tableaux de l'onglet Dev, au bureau. Au téléphone, util-table-stack empile les cellules de chaque rang.
 
-   Les deux premières colonnes sont en `max-content` bornée : une commande (`/chef-de-produit`) et
-   un moment (« Avant le code, puis sur le diff ») ne se replient pas bien, et une piste fixe les
-   couperait sur la plus longue ou gâcherait la place sur les autres. */
-.design-dev-2 {
-	grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-}
+   Les deux premières sont en `max-content` bornée : une commande (`/chef-de-produit`) et un moment (« Avant le code, puis
+   sur le diff ») ne se replient pas bien, et une piste fixe les couperait sur la plus longue ou gâcherait la place sur
+   les autres. */
+@media (min-width: 768px) {
 
-.design-dev-3 {
-	grid-template-columns: minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr);
-}
+	.design-dev-2 {
+		grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+	}
 
-/* Sous 768px, la troisième colonne n'a plus de place : chaque rang passe sur une seule colonne et
-   l'en-tête disparaît, ses intitulés ne surmontant plus rien. Ce que la première cellule perd en
-   étiquette, elle le regagne en graisse : le balisage la rend déjà en `<b>`. */
-@media not all and (min-width: 768px) {
-
-	.design-dev-2,
 	.design-dev-3 {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.design-dev-2 > .util-table-head,
-	.design-dev-3 > .util-table-head {
-		display: none;
-	}
-
-	/* Le rang devient un bloc : ses cellules s'empilent au lieu de suivre les pistes de la grille,
-	   qui n'en a plus qu'une. Le retrait du padding haut sur la suite resserre ce qui est devenu un
-	   paragraphe sous son titre. */
-	.design-dev-2 > .util-table-row,
-	.design-dev-3 > .util-table-row {
-		display: block;
-	}
-
-	.design-dev-2 > .util-table-row > * + *,
-	.design-dev-3 > .util-table-row > * + * {
-		padding-top: 0;
-	}
-
-	/* Empilées, les cellules partagent un bord gauche : le reboot donne 1rem à la première cellule
-	   d'un rang et 0,5rem aux suivantes, un écart pensé pour des colonnes côte à côte et non pour un
-	   paragraphe sous son titre. Même spécificité que `.util-table-row > *:first-child`, gagnée par
-	   l'ordre de chargement. */
-	.design-dev-2 > .util-table-row > *,
-	.design-dev-3 > .util-table-row > * {
-		padding-left: 1rem;
+		grid-template-columns: minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr);
 	}
 
 }
@@ -656,8 +620,8 @@ th .design-name {
 }
 
 .design-motion-move .util-block {
+	--util-block-padding: var(--space-xs) var(--space-sm);
 	margin: 0 0 var(--space-xs);
-	padding: var(--space-xs) var(--space-sm);
 }
 
 /*
@@ -777,8 +741,8 @@ th .design-name {
 }
 
 .design-motion-list > .util-block {
+	--util-block-padding: var(--space-xs) var(--space-sm);
 	margin: 0 0 var(--space-xs);
-	padding: var(--space-xs) var(--space-sm);
 }
 
 .design-motion-list > .util-vanish {
@@ -974,6 +938,11 @@ th .design-name {
 	gap: var(--space-xs);
 }
 
+/* Une colonne plus étroite que l'unité qu'elle porte (« diffuseurs actifs/ha »), qui montre la coupe d'util-unit-breakable. */
+.design-unit-frame {
+	width: 6rem;
+}
+
 .design-tabs-page-frame .structure-template-main-title {
 	--masthead-tabs-height: calc(var(--structure-onglets-hauteur, 0px) * var(--structure-onglets-montes, 0));
 }
@@ -990,13 +959,6 @@ th .design-name {
 	align-items: center;
 	gap: var(--space-sm) var(--space-lg);
 	margin-bottom: var(--space-md);
-}
-
-/* Le nom de la classe se lit comme une étiquette de colonne : sans le fond de `code`, qui ferait de
-   chaque ligne un bloc plus haut que son bouton. */
-.design-buttons > code {
-	padding: 0;
-	background: none;
 }
 
 @media not all and (min-width: 576px) {
@@ -1024,14 +986,12 @@ th .design-name {
 	gap: var(--space-xxs);
 }
 
-.design-button-named > code {
-	padding: 0;
-	background: none;
+.design-button-named > .design-code {
 	font-size: 0.75rem;
 }
 
 /* Un bouton posé sur un contenu : la case porte un texte, le bouton se pose au milieu et le couvre par
-   le fond des contours. La case a le fond de la page pour que ce disque blanc se voie. */
+   le fond des contours, que son enveloppe lui passe. La case a le fond de la page pour que ce disque blanc se voie. */
 .design-button-over {
 	position: relative;
 	display: inline-flex;
@@ -1042,11 +1002,12 @@ th .design-name {
 	background-color: var(--background);
 }
 
-.design-button-over > .btn {
+.design-button-over-action {
 	--button-outline-background: var(--background-surface);
 	position: absolute;
 	top: 50%;
 	left: 50%;
+	display: flex;
 	transform: translate(-50%, -50%);
 }
 
@@ -1280,11 +1241,13 @@ th .design-name {
 }
 
 /* La démonstration d'une section rangée en fiche se sépare de la fiche suivante. Une bande brossée
-   en dernier laisse dépasser son pinceau du bas de `--util-separator-shift` hors de sa boîte. La marge
-   basse de util-start, qui compense ce débord, se fond dans celle de la démonstration, plus grande :
-   la seconde règle ajoute donc le débord elle-même. */
+   en dernier laisse dépasser son pinceau du bas de `--util-separator-shift` hors de sa boîte :
+   la seconde règle ajoute ce débord à la marge. */
+/* Une démonstration isole ses couches : l'en-tête collant d'une démonstration (Masthead) ne passe pas devant le
+   sommaire collé sous 992 px. */
 #design-summary .design-demo {
 	--design-demo-gap: 3rem;
+	isolation: isolate;
 	margin-bottom: var(--design-demo-gap);
 }
 
@@ -1314,6 +1277,114 @@ th .design-name {
 
 }
 
+/* Ce qu'une recherche retire de la page (`DesignFind`) : les entrées du sommaire qui ne répondent pas, dont la feuille
+   des onglets pose l'affichage, et de chaque famille trouvée tout sauf son titre et ses sections, le « Lequel ? » et
+   les filets disant toute la famille et non ce qui répond. */
+#design-summary .design-summary-out {
+	display: none;
+}
+
+/* La bascule et le champ, collés en tête du sommaire, sur son fond : le sommaire défile dessous. */
+#design-summary .design-summary-tools {
+	position: sticky;
+	z-index: var(--design-summary-tools-layer);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-sm);
+	background-color: color-mix(in srgb, var(--secondary-neutral) var(--secondary-track-mix), white);
+}
+
+#design-summary .design-summary-tools > :is(.design-summary-none, .design-summary-elsewhere) {
+	margin-bottom: 0;
+}
+
+/* Un composant trouvé, sous sa famille dans le sommaire : plus petit et plus pâle qu'elle, son nom entier sur
+   plusieurs lignes plutôt que coupé par la largeur du rail. */
+#design-summary .design-summary-hit {
+	padding-left: var(--space-lg);
+	color: var(--muted);
+	font-size: var(--font-size-floor);
+	line-height: 1.3;
+	white-space: normal;
+}
+
+/* Sous 992 px, le sommaire est une rangée qui défile en largeur, collée en haut de l'écran : la bascule et le champ y
+   restent à gauche, sur deux lignes, et les entrées défilent à côté d'eux, deux par colonne. */
+@media not all and (min-width: 992px) {
+
+	#design-summary .design-summary-rail {
+		position: sticky;
+		top: var(--mainSticky);
+		z-index: var(--design-summary-rail-layer);
+		display: grid;
+		grid-template-rows: auto auto;
+		grid-auto-flow: column;
+		grid-auto-columns: max-content;
+		align-items: center;
+		padding: var(--space-xs);
+		background-color: color-mix(in srgb, var(--secondary-neutral) var(--secondary-track-mix), white);
+	}
+
+	#design-summary .design-summary-tools {
+		left: 0;
+		grid-row: 1 / span 2;
+		width: 11rem;
+		padding-right: var(--space-xs);
+	}
+
+}
+
+/* Au téléphone, la bascule et le champ prennent la première ligne, et les entrées défilent sur la seconde. La première
+   ligne couvre toutes les colonnes, que le sommaire compte (`--design-summary-entries`, posé par `DesignUi::summary()`
+   puis par `DesignFind.list()` avec les composants trouvés) : collée au bord de la rangée, elle reste en place pendant
+   que la seconde défile. Le rail coule par colonnes et la première ligne est prise de bout en bout, donc chaque entrée
+   tombe d'elle-même sur la seconde. */
+@media not all and (min-width: 768px) {
+
+	/* Les deux lignes se posent sur le fond de la page, qui couvre ce qui défile dessous. */
+	#design-summary .design-summary-rail,
+	#design-summary .design-summary-tools {
+		background-color: var(--background-body);
+	}
+
+	#design-summary .design-summary-rail {
+		container-type: inline-size;
+		row-gap: var(--space-xs);
+	}
+
+	#design-summary .design-summary-tools {
+		grid-row: 1;
+		grid-column: 1 / span var(--design-summary-entries);
+		width: 100cqw;
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: center;
+		padding-right: 0;
+	}
+
+	#design-summary .design-summary-find {
+		flex: 1 1 0;
+		min-width: 0;
+	}
+
+	#design-summary .design-summary-tools > :is(.design-summary-none, .design-summary-elsewhere) {
+		flex-basis: 100%;
+	}
+
+}
+
+/* Au bureau, le sommaire défile seul dans son rail : la bascule et le champ y collent au bord haut, que le remplissage
+   du rail décale, et leur fond couvre aussi ses côtés, où passeraient les entrées qui défilent dessous. */
+@media (min-width: 992px) {
+
+	#design-summary .design-summary-tools {
+		top: calc(-1 * var(--space-sm));
+		margin: calc(-1 * var(--space-sm)) calc(-1 * var(--space-sm)) var(--space-sm);
+		padding: var(--space-sm);
+	}
+
+}
+
 @media (min-width: 992px) {
 
 	/* Dix-sept familles dépassent la hauteur d'un écran portable : collé, le sommaire défile seul. Sa
@@ -1323,6 +1394,9 @@ th .design-name {
 	   coupe ce qui dépasse de son remplissage : le sien contient l'ombre de la pastille, et sa hauteur
 	   rend l'écart que le socle laisse au-dessus du rail collé. */
 	#design-summary > .tabs-item {
+		/* Une largeur fixe, où tiennent le plus long titre de famille et le texte du champ : une recherche qui retire ou
+		   ajoute des entrées ne décale pas le contenu. */
+		width: 18rem;
 		max-height: calc(100vh - var(--mainSticky) - 2 * var(--space-md));
 		padding: var(--space-sm);
 		overflow-y: auto;

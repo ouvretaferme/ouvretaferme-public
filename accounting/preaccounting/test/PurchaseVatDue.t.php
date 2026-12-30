@@ -334,7 +334,11 @@ class PurchaseVatDueTest extends FecFixtureTest {
 		}
 
 		$this->assertEquals(NULL, \payment\PaymentLib::getById($ePayment['id'])['accountingHash'], 'son règlement attend le sien');
-		$this->assertEquals($this->aggregateFec($this->linesOf($fec, $eInvoicing['id'])), $this->aggregateOperations($documentHash), 'la pièce importée de la facture est celle de l\'export');
+
+		$documentFec = $this->aggregateFec($this->linesOf($fec, $eInvoicing['id']));
+		ksort($documentFec, SORT_STRING);
+
+		$this->assertEquals($documentFec, $this->aggregateOperations($documentHash), 'la pièce importée de la facture est celle de l\'export');
 
 		$this->import($this->getPaymentMonth());
 
@@ -346,7 +350,10 @@ class PurchaseVatDueTest extends FecFixtureTest {
 
 		$payment = $this->aggregateOperations($paymentHash);
 
-		$this->assertEquals($this->aggregateFec($this->linesOf($fec, $ePayment['id'])), $payment, 'la pièce importée du règlement est celle de l\'export');
+		$paymentFec = $this->aggregateFec($this->linesOf($fec, $ePayment['id']));
+		ksort($paymentFec, SORT_STRING);
+
+		$this->assertEquals($paymentFec, $payment, 'la pièce importée du règlement est celle de l\'export');
 		$this->assertEquals([-20.00, 20.00], [$this->sumFromClass($payment, self::PENDING), $this->sumFromClass($payment, self::DEDUCTIBLE)], 'et ne bascule que la TVA de la prestation');
 
 	}

@@ -35,7 +35,7 @@ class CollectArrestTest extends CommunityDecorTest {
 
 		$eCollect = $this->seedCollect(date('Y-m-d', \Clock::shift('+10 days')), requested: TRUE, name: 'zzTest arrêt clôture');
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 
 		CollectLib::close($eCollect);
 
@@ -72,8 +72,8 @@ class CollectArrestTest extends CommunityDecorTest {
 		$this->assertEquals([2, 1], [$userAnswers['concerned'], $userAnswers['answered']], 'le membre retrouve la ferme sortie et sa réponse sur la collecte');
 
 		// La page d'une collecte montre au membre les prix de ses fermes : une ferme sortie ne se
-		// rend qu'à qui la gère, comme sa propre page des prix, et une ferme encore rattachée reste
-		// à qui l'a rattachée.
+		// rend qu'à qui la gère, comme sa propre page des prix, et une ferme encore rattachée se rend
+		// à qui la gère, quel que soit l'associé qui l'a rattachée.
 		$cCollect = new \Collection([$eCollect['id'] => $eCollect]);
 
 		$this->seedMemberWithoutAdmin($this->eUserAdmin, $first);
@@ -83,7 +83,7 @@ class CollectArrestTest extends CommunityDecorTest {
 		$cStructureOther = CollectLib::getStructuresUser($this->eStructureNetwork, $this->eUserAdmin, $cCollect);
 
 		$this->assertFalse($cStructureOther->offsetExists($first['id']), 'un membre de la ferme sortie qui ne la gère pas n\'en lit rien');
-		$this->assertFalse($cStructureOther->offsetExists($second['id']), 'ni celui qui gère une ferme que le groupe tient encore par un autre compte');
+		$this->assertTrue($cStructureOther->offsetExists($second['id']), 'qui gère une ferme rattachée par un associé la lit');
 
 		$this->seedMember($this->eUserAdmin, $first, 'admin');
 		$this->forgetMemoization();

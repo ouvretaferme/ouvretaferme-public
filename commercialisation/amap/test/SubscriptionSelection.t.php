@@ -21,7 +21,8 @@ namespace amap;
  * 9. un contrat que le collectif ne publie pas n'a pas de section, et l'envoi est introuvable ;
  * 10. une sélection qui répète le même contrat n'en fait qu'un, et mène à son formulaire ;
  * 11. le formulaire pose l'engagement de chaque contrat, et l'adhésion trop courte se renouvelle une
- *    seule fois pour tout l'envoi ;
+ *    seule fois pour tout l'envoi, qui tient d'abord l'AMAP, comme le renouvellement en lot du bureau
+ *    (`MembershipLib::renewCollection()`) ;
  * 12. l'accueil propose les autres contrats ouverts à l'adhérente qui en tient déjà un ;
  * 13. l'envoi sans la case des conditions est refusé sous `acceptConditions.selection`, le refus qui
  *    nomme chaque contrat, et rien ne s'écrit ;
@@ -214,6 +215,31 @@ class SubscriptionSelectionTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testAClosurePassedWhileTheFormIsOpenIsSaidInItsSection(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eContractSecond, $eProductSecond, $eCustomer] = $this->selectionScene();
+
+		$this->connect($this->userProducer);
+		$this->tune($eContractSecond, ['subscriptionEndAt' => $this->day(-1)]);
+		$this->connect($this->userEmployee);
+
+		$fails = $this->fails($this->input($eStructureAmap, $ePoint, [
+			[$eContract, $eProduct, $cDistribution->getIds()],
+			[$eContractSecond, $eProductSecond, $cDistribution->getIds()]
+		]));
+
+		$this->assertTrue(in_array(['Subscription::contract.subscribable', 'contract['.$eContractSecond['id'].']'], $fails, TRUE), 'le contrat clos entretemps ne refuse pas l\'envoi sous sa section');
+		$this->assertFalse(in_array(['Subscription::contract.subscribable', 'contract['.$eContract['id'].']'], $fails, TRUE), 'le contrat resté ouvert est refusé avec l\'autre');
+
+		$this->assertTrue($this->subscriptionOf($eContract, $eCustomer)->empty(), 'le premier contrat est souscrit alors que l\'envoi est refusé');
+		$this->assertTrue($this->subscriptionOf($eContractSecond, $eCustomer)->empty(), 'le contrat clos est souscrit');
+
+	}
+
 	public function testAContractIsJudgedUnderItsOwnKeyWhateverIsPosted(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -348,9 +374,22 @@ class SubscriptionSelectionTest extends SubscriptionFixtureTest {
 			[$eContractSecond, $eProductSecond, $cDistribution->getIds()]
 		]) + $this->renewalChoice($data->eMembershipRenewal);
 
-		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('amap/subscription:doSubscribeSelection', $input), 'l\'envoi qui renouvelle l\'adhésion est refusé');
+		$result = NULL;
+
+		$queries = \Database::capture(function() use(&$result, $input) {
+			$result = $this->executePage('amap/subscription:doSubscribeSelection', $input);
+		});
+
+		$this->assertEquals([\RedirectAction::class, NULL], $result, 'l\'envoi qui renouvelle l\'adhésion est refusé');
 
 		$this->assertEquals(2, Membership::model()->whereCustomer($eCustomer)->whereStatus(Membership::VALID)->count(), 'l\'envoi de deux contrats ne renouvelle pas l\'adhésion une seule fois');
+
+		$lockAmap = $this->findLock($queries, $eStructureAmap);
+		$lockContract = $this->findLockOn($queries, Contract::model());
+
+		$this->assertTrue($lockContract !== NULL, 'témoin : l\'envoi ne verrouille plus les contrats, l\'ordre des verrous ne prouverait rien');
+		$this->assertTrue($lockAmap !== NULL, 'l\'envoi renouvelle l\'adhésion sans verrouiller l\'AMAP : le bureau qui renouvelle en lot au même moment en écrit une seconde');
+		$this->assertTrue($lockAmap !== NULL and $lockAmap < $lockContract, 'l\'envoi verrouille les contrats avant l\'AMAP, à l\'inverse des autres gestes, qui l\'attendent en croix');
 
 	}
 
@@ -638,7 +677,7 @@ class SubscriptionSelectionTest extends SubscriptionFixtureTest {
 			'number' => [],
 			'shopPoint' => [],
 			'kept' => []
-		] + $this->consent();
+		] + $this->consent(...array_column($sections, 0));
 
 		foreach($sections as [$eContract, $eProduct, $kept]) {
 

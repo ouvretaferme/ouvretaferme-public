@@ -66,6 +66,8 @@ class DashboardTest extends \Test {
 
 		$intro = fn(string $first) => DashboardLib::getCover('<main>'.$first.'<p>La phrase qui suit.</p></main>')['intro'];
 
+		$this->assertEquals('Nouveau planning', $intro('<p><b>Nouveau</b> <i>planning</i></p>'), "deux mises en forme voisines gardent leur espace");
+
 		$this->assertEquals('La phrase qui suit.', $intro('<p>Le détail complet : https://www.ouvretaferme.org/restitution/adherents</p>'), "une adresse");
 		$this->assertEquals('La phrase qui suit.', $intro('<p>Voici ce qui change :</p>'), "une amorce de liste");
 		$this->assertEquals('La phrase qui suit.', $intro('<p> <a url="https://www.ouvretaferme.org/ferme/x/plan-3d/2026">Découvrir le plan 3D</a> </p>'), "un lien seul");

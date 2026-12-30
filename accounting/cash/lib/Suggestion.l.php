@@ -3,6 +3,9 @@ namespace cash;
 
 class SuggestionLib {
 
+	/** Les origines réglées par un règlement, dans l'ordre où leurs verrous se prennent (`lockSuggestions()`). */
+	private const PAYMENT_SOURCES = [Cash::SELL_INVOICE, Cash::SELL_SALE, Cash::WALLET, Cash::INVOICING];
+
 	/**
 	 * Un cahier Stripe non relié n'accepte plus rien : ni saisie manuelle, ni import de suggestion.
 	 * Sans son compte il ne verrait jamais les frais prélevés et dériverait du solde réel.
@@ -62,6 +65,7 @@ class SuggestionLib {
 			->whereDate('>=', $registerStartDate)
 			->whereType(\bank\Cashflow::CREDIT, if: $eMethod['fqn'] !== \payment\MethodLib::CASH)
 			->or(...$memoLikeWhereFunctions)
+			->sort(['m1.date' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
 
 	}
@@ -130,7 +134,7 @@ class SuggestionLib {
 
 			$eSuggestion['cCashMatch'] = $cCash->find(fn($eCash) => (
 				$eCash['type'] === $eSuggestion['type'] and
-				abs($eCash['amountIncludingVat'] - $eSuggestion['amountIncludingVat']) < 0.01
+				TransactionLib::getAmountKey($eCash['amountIncludingVat']) === TransactionLib::getAmountKey($eSuggestion['amountIncludingVat'])
 			));
 
 		}
@@ -141,7 +145,7 @@ class SuggestionLib {
 
 		return (
 			$eCash['type'] === self::getCashType($eCashflow) and
-			abs($eCash['amountIncludingVat'] - abs($eCashflow->getReconciliationMissing())) < 0.01
+			TransactionLib::getAmountKey($eCash['amountIncludingVat']) === TransactionLib::getAmountKey(abs($eCashflow->getReconciliationMissing()))
 		);
 
 	}
@@ -155,6 +159,7 @@ class SuggestionLib {
 		return self::getWaiting(Cash::SELL_INVOICE, $registerCloseDate)
 			->where('m1.method', 'IN', RegisterLib::getPaymentMethodIds($eRegister))
 			->where('m1.paidAt', '>=', $registerStartDate)
+			->sort(['m1.paidAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
 
 	}
@@ -168,6 +173,7 @@ class SuggestionLib {
 		return self::getWaiting(Cash::INVOICING, $registerCloseDate)
 			->where('m1.method', 'IN', RegisterLib::getPaymentMethodIds($eRegister))
 			->where('m1.paidAt', '>=', $registerStartDate)
+			->sort(['m1.paidAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
 
 	}
@@ -180,6 +186,7 @@ class SuggestionLib {
 
 		$cSuggestion = self::getWaiting(Cash::SELL_SALE, $dateAfter, eRegister: $eRegister)
 			->where('m1.paidAt', '>=', $registerStartDate)
+			->sort(['m1.paidAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
 
 		self::fillMarketCustomer($cSuggestion);
@@ -349,6 +356,7 @@ class SuggestionLib {
 			->where('m1.paidAt', '>=', $registerCloseDate, if: $cashStatus === \payment\Payment::IGNORED)
 			->where('m1.paidAt', '<', $importDate)
 			->where('m1.id', 'NOT IN', $payments, if: $payments !== [])
+			->sort(['m1.paidAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
 
 		self::fillMarketCustomer($cSuggestion);
@@ -513,6 +521,8 @@ class SuggestionLib {
 			->where('m3.id IS NULL')
 			->where('NOT '.$mTransactionManual->existsSql())
 			->where('m1.type', \bank\Cashflow::CREDIT)
+			// Tant que son relevé attend un compte, elle ne se rapproche pas (`bank\Cashflow::acceptReconciliate()`)
+			->where('m1.account', '!=', NULL)
 			->where('m1.status', '!=', \bank\Cashflow::DELETED)
 			->where('m1.cashStatus', '!=', \bank\Cashflow::IGNORED)
 			->where('m1.date', '>=', $registerStartDate)
@@ -537,7 +547,71 @@ class SuggestionLib {
 		return self::getWaiting(Cash::WALLET, $registerCloseDate)
 			->whereMethod('IN', RegisterLib::getPaymentMethodIds($eRegister))
 			->where('m1.paidAt', '>=', $registerStartDate)
+			->sort(['m1.paidAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
+
+	}
+
+	/**
+	 * Dit, sous la clé `hasVatMissing`, si une facture reçue attend de savoir si la structure était redevable de la TVA
+	 * sur l'exercice de son règlement : `import()` la refuse d'ici là (`HasVatLib::check()`), et l'écran pose la
+	 * question. L'import en masse la laisse donc sous cette question et prend les autres suggestions.
+	 */
+	private static function fillHasVatMissing(\Collection $cPayment): void {
+
+		if($cPayment->empty()) {
+			return;
+		}
+
+		$eStructure = \structure\Structure::getConnected();
+		$cFinancialYear = \financialYear\FinancialYearLib::getAll();
+
+		// La réponse se lit en base : une fois par exercice, et non par facture
+		$missing = [];
+
+		foreach($cPayment as $ePayment) {
+
+			$ePayment['hasVatMissing'] = FALSE;
+
+			if($ePayment['invoicing']->isBuyer()) {
+
+				$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($ePayment['date'], $cFinancialYear);
+
+				if($eFinancialYear->notEmpty()) {
+					$missing[$eFinancialYear['id']] ??= \financialYear\FinancialYearLib::isHasVatMissing($eStructure, $eFinancialYear);
+					$ePayment['hasVatMissing'] = $missing[$eFinancialYear['id']];
+				}
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Pose, sous la clé `eDepositAwaited`, l'acompte que la facture électronique d'un règlement attend, vide sans attente :
+	 * `importCreateFromRatios()` la refuse d'ici là, et l'écran mène au règlement de l'acompte. L'import en masse et celui d'un
+	 * cahier relié (`TransactionLib::importReconciledInCash()`) la laissent donc et prennent les autres.
+	 */
+	public static function fillDepositAwaited(\Collection $cPayment): void {
+
+		$cPaymentInvoicing = $cPayment->find(fn($ePayment) => $ePayment['invoicing']->notEmpty());
+		$awaited = \preaccounting\InvoicingLib::getDepositsAwaited($cPaymentInvoicing->getColumnCollection('invoicing')->getIds());
+
+		foreach($cPayment as $ePayment) {
+			$ePayment['eDepositAwaited'] = $ePayment['invoicing']->empty() ? new \selling\Invoice() : ($awaited[$ePayment['invoicing']['id']] ?? new \selling\Invoice());
+		}
+
+	}
+
+	private static function getForPayment(string $source, Register $eRegister, string $registerStartDate, string $registerCloseDate): \Collection {
+
+		return match($source) {
+			Cash::SELL_INVOICE => self::getForInvoice($eRegister, $registerStartDate, $registerCloseDate),
+			Cash::SELL_SALE => self::getForSale($eRegister, $registerStartDate, $registerCloseDate),
+			Cash::WALLET => self::getForWallet($eRegister, $registerStartDate, $registerCloseDate),
+			Cash::INVOICING => self::getForInvoicing($eRegister, $registerStartDate, $registerCloseDate),
+		};
 
 	}
 
@@ -558,6 +632,8 @@ class SuggestionLib {
 		];
 
 		self::fillCashMatch($cSuggestionAll[Cash::BANK_CASHFLOW]);
+		self::fillHasVatMissing($cSuggestionAll[Cash::INVOICING]);
+		self::fillDepositAwaited($cSuggestionAll[Cash::INVOICING]);
 
 		return $cSuggestionAll;
 
@@ -672,6 +748,15 @@ class SuggestionLib {
 
 		$nSuggestion = 0;
 
+		// Une source disparue depuis la lecture de la liste a fait poser un verrou d'intervalle
+		// (`lockSuggestions()`), que seule la fin de la transaction de l'appelant rend : l'exception la défait.
+		// Une source dont la pièce a changé fait aussi refuser : elle attend toujours, sous une autre pièce, et
+		// seul un rechargement la montre. Une source qui existe mais n'attend plus ne refuse rien, `import()`
+		// n'écrit simplement rien pour elle.
+		if(self::lockSuggestions($cSuggestion, self::getPieces($cSuggestion))->count() !== $cSuggestion->count()) {
+			throw new \FailAction('cash\Cash::importConcurrent');
+		}
+
 		foreach($cSuggestion as $eSuggestion) {
 			if(self::import($eRegister, $eSuggestion['source'], $eSuggestion['reference'])->notEmpty()) {
 				$nSuggestion++;
@@ -764,95 +849,48 @@ class SuggestionLib {
 
 			if($cCashflow->notEmpty()) {
 
-				\bank\Cashflow::model()
+				// Écriture de masse, conditionnée à l'attente, que l'UPDATE relit à sa dernière version : la liste est un
+				// instantané, et une source importée depuis par un autre geste garde son état. Un mouvement bancaire importé
+				// se reconnaît à son rapprochement (`getModuleWaiting()`), un règlement à son `cashStatus`, dans la
+				// boucle qui suit
+				$nSuggestion += self::getModuleWaiting(Cash::BANK_CASHFLOW)
 					->whereId('IN', $cCashflow->getColumn('reference'))
 					->update([
 						'cashStatus' => \payment\Payment::IGNORED
 					]);
 
-				$nSuggestion += $cCashflow->count();
-
 			}
 
 		Cash::model()->commit();
 
-		Cash::model()->beginTransaction();
+		foreach(self::PAYMENT_SOURCES as $source) {
 
-			$cPayment = self::getForInvoice($eRegister, $registerStartDate, $registerCloseDate);
+			Cash::model()->beginTransaction();
 
-			if($filter === 'suggestions') {
-				$cPayment->filter(fn($e) => $e['isAfter'] === TRUE);
-			} else {
-				$cPayment->filter(fn($e) => $e['isAfter'] === FALSE);
-			}
+				$cPayment = self::getForPayment($source, $eRegister, $registerStartDate, $registerCloseDate);
 
-			self::filterUntil($cPayment, $until);
+				if($filter === 'suggestions') {
+					$cPayment->filter(fn($e) => $e['isAfter'] === TRUE);
+				} else {
+					$cPayment->filter(fn($e) => $e['isAfter'] === FALSE);
+				}
 
-			if($cPayment->notEmpty()) {
+				self::filterUntil($cPayment, $until);
 
-				\payment\Payment::model()
-					->whereId('IN', $cPayment->getColumn('reference'))
-					->update([
-						'cashStatus' => \payment\Payment::IGNORED
-					]);
+				if($cPayment->notEmpty()) {
 
-				$nSuggestion += $cPayment->count();
+					$nSuggestion += \payment\Payment::model()
+						->whereId('IN', $cPayment->getColumn('reference'))
+						->whereCashStatus(\payment\Payment::WAITING)
+						->update([
+							'cashStatus' => \payment\Payment::IGNORED
+						]);
 
-			}
+				}
 
-		Cash::model()->commit();
+			Cash::model()->commit();
 
-		Cash::model()->beginTransaction();
-
-			$cPayment = self::getForSale($eRegister, $registerStartDate, $registerCloseDate);
-
-			if($filter === 'suggestions') {
-				$cPayment->filter(fn($e) => $e['isAfter'] === TRUE);
-			} else {
-				$cPayment->filter(fn($e) => $e['isAfter'] === FALSE);
-			}
-
-			self::filterUntil($cPayment, $until);
-
-			if($cPayment->notEmpty()) {
-
-				\payment\Payment::model()
-					->whereId('IN', $cPayment->getColumn('reference'))
-					->update([
-						'cashStatus' => \payment\Payment::IGNORED
-					]);
-
-				$nSuggestion += $cPayment->count();
-
-			}
-
-		Cash::model()->commit();
-
-		Cash::model()->beginTransaction();
-
-			$cPayment = self::getForWallet($eRegister, $registerStartDate, $registerCloseDate);
-
-			if($filter === 'suggestions') {
-				$cPayment->filter(fn($e) => $e['isAfter'] === TRUE);
-			} else {
-				$cPayment->filter(fn($e) => $e['isAfter'] === FALSE);
-			}
-
-			self::filterUntil($cPayment, $until);
-
-			if($cPayment->notEmpty()) {
-
-				\payment\Payment::model()
-					->whereId('IN', $cPayment->getColumn('reference'))
-					->update([
-						'cashStatus' => \payment\Payment::IGNORED
-					]);
-
-				$nSuggestion += $cPayment->count();
-
-			}
-
-		Cash::model()->commit();
+		}
 
 		if($nSuggestion > 0) {
 
@@ -869,55 +907,38 @@ class SuggestionLib {
 
 		$nSuggestion = 0;
 
-		Cash::model()->beginTransaction();
+		// Chaque bloc lit ses suggestions avant d'ouvrir sa transaction, dont le verrou des sources est la première
+		// lecture : l'instantané de la transaction ne s'ouvre qu'à la lecture simple qui suit, et voit donc tout ce
+		// qu'ont validé les gestes qui tenaient ces sources (`isWaitingChanged()`)
+		$cCashflow = self::getForCashflow($eRegister, $registerStartDate, $registerCloseDate);
 
-			$cCashflow = self::getForCashflow($eRegister, $registerStartDate, $registerCloseDate);
+		if($filter === 'suggestions') {
+			$cCashflow->filter(fn($e) => $e['isAfter'] === TRUE);
+		} else {
+			$cCashflow->filter(fn($e) => $e['isAfter'] === FALSE);
+		}
 
-			if($filter === 'suggestions') {
-				$cCashflow->filter(fn($e) => $e['isAfter'] === TRUE);
-			} else {
-				$cCashflow->filter(fn($e) => $e['isAfter'] === FALSE);
+		self::filterUntil($cCashflow, $until);
+
+		// Une contrepartie déjà saisie à la main : l'importer la ferait figurer deux fois au
+		// cahier. La suggestion reste affichée, avec le rapprochement à faire.
+		self::fillCashMatch($cCashflow);
+
+		$cCashflow->filter(fn($e) => $e['cCashMatch']->empty());
+
+		$cCashflow = self::beginTransactionLocked($eRegister, $cCashflow);
+
+		foreach($cCashflow as $eCashflow) {
+			if(self::import($eRegister, Cash::BANK_CASHFLOW, $eCashflow['reference'])->notEmpty()) {
+				$nSuggestion++;
 			}
-
-			self::filterUntil($cCashflow, $until);
-
-			// Une contrepartie déjà saisie à la main : l'importer la ferait figurer deux fois au
-			// cahier. La suggestion reste affichée, avec le rapprochement à faire.
-			self::fillCashMatch($cCashflow);
-
-			$cCashflow->filter(fn($e) => $e['cCashMatch']->empty());
-
-			foreach($cCashflow as $eCashflow) {
-				if(self::import($eRegister, Cash::BANK_CASHFLOW, $eCashflow['reference'])->notEmpty()) {
-					$nSuggestion++;
-				}
-			}
+		}
 
 		Cash::model()->commit();
 
-		Cash::model()->beginTransaction();
+		foreach(self::PAYMENT_SOURCES as $source) {
 
-			$cPayment = self::getForInvoice($eRegister, $registerStartDate, $registerCloseDate);
-
-			if($filter === 'suggestions') {
-				$cPayment->filter(fn($e) => $e['isAfter'] === TRUE);
-			} else {
-				$cPayment->filter(fn($e) => $e['isAfter'] === FALSE);
-			}
-
-			self::filterUntil($cPayment, $until);
-
-			foreach($cPayment as $ePayment) {
-				if(self::import($eRegister, Cash::SELL_INVOICE, $ePayment['reference'])->notEmpty()) {
-					$nSuggestion++;
-				}
-			}
-
-		Cash::model()->commit();
-
-		Cash::model()->beginTransaction();
-
-			$cPayment = self::getForSale($eRegister, $registerStartDate, $registerCloseDate);
+			$cPayment = self::getForPayment($source, $eRegister, $registerStartDate, $registerCloseDate);
 
 			if($filter === 'suggestions') {
 				$cPayment->filter(fn($e) => $e['isAfter'] === TRUE);
@@ -927,33 +948,23 @@ class SuggestionLib {
 
 			self::filterUntil($cPayment, $until);
 
+			if($source === Cash::INVOICING) {
+				self::fillHasVatMissing($cPayment);
+				self::fillDepositAwaited($cPayment);
+				$cPayment->filter(fn($e) => $e['hasVatMissing'] === FALSE and $e['eDepositAwaited']->empty());
+			}
+
+			$cPayment = self::beginTransactionLocked($eRegister, $cPayment);
+
 			foreach($cPayment as $ePayment) {
-				if(self::import($eRegister, Cash::SELL_SALE, $ePayment['reference'])->notEmpty()) {
+				if(self::import($eRegister, $source, $ePayment['reference'])->notEmpty()) {
 					$nSuggestion++;
 				}
 			}
 
-		Cash::model()->commit();
+			Cash::model()->commit();
 
-		Cash::model()->beginTransaction();
-
-			$cPayment = self::getForWallet($eRegister, $registerStartDate, $registerCloseDate);
-
-			if($filter === 'suggestions') {
-				$cPayment->filter(fn($e) => $e['isAfter'] === TRUE);
-			} else {
-				$cPayment->filter(fn($e) => $e['isAfter'] === FALSE);
-			}
-
-			self::filterUntil($cPayment, $until);
-
-			foreach($cPayment as $ePayment) {
-				if(self::import($eRegister, Cash::WALLET, $ePayment['reference'])->notEmpty()) {
-					$nSuggestion++;
-				}
-			}
-
-		Cash::model()->commit();
+		}
 
 		if($nSuggestion > 0) {
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_SUGGESTION_IMPORT, ['register' => $eRegister, 'nSuggestion' => $nSuggestion]);
@@ -962,6 +973,17 @@ class SuggestionLib {
 	}
 
 	public static function import(Register $eRegister, string $source, int $reference, ?float $amount = NULL): Cash {
+
+		// Un champ vidé arrive à 0, et la colonne arrondit au centime : seul NULL vaut le montant de l'opération. Le refus
+		// précède toute écriture, celles du mouvement et du versement d'un cahier relié comprises.
+		if(
+			$source === Cash::BANK_CASHFLOW and
+			$amount !== NULL and
+			round($amount, 2) === 0.0
+		) {
+			\Fail::log('Cash::amountIncludingVat.check');
+			return new Cash();
+		}
 
 		// Le masquage des suggestions ne suffit pas : le POST reste contournable
 		if(self::isSuspended($eRegister)) {
@@ -1008,17 +1030,21 @@ class SuggestionLib {
 
 				$eCash = new Cash();
 
-				Cash::model()->beginTransaction();
+				// Les règlements se verrouillent tous avant la première ligne, comme dans un import en masse
+				$cSuggestion = self::beginTransactionLocked($eRegister, new \Collection(array_map(
+					fn(int $payment) => new Cash(['source' => Cash::SELL_SALE, 'reference' => $payment]),
+					self::getSalePaymentsInsteadOfGroup($ePaymentGroup)
+				)));
 
-					foreach(self::getSalePaymentsInsteadOfGroup($ePaymentGroup) as $payment) {
+				foreach($cSuggestion as $eSuggestion) {
 
-						$eCashSale = self::import($eRegister, Cash::SELL_SALE, $payment);
+					$eCashSale = self::import($eRegister, Cash::SELL_SALE, $eSuggestion['reference']);
 
-						if($eCashSale->notEmpty()) {
-							$eCash = $eCashSale;
-						}
-
+					if($eCashSale->notEmpty()) {
+						$eCash = $eCashSale;
 					}
+
+				}
 
 				Cash::model()->commit();
 
@@ -1035,34 +1061,90 @@ class SuggestionLib {
 			\bank\CashflowLib::restoreCashStatus($reference);
 		}
 
-		$eCashImport = self::getWaiting($source, $eRegister['closedAt'], $source === Cash::SELL_SALE and $eRegister->isFedByPartner(), $eRegister)
-			->where('m1.id', $reference)
-			->get();
-
-		// Source déjà consommée par une ligne de caisse, ignorée ou devenue inéligible : rien à écrire.
-		// La lecture précède l'ouverture de la transaction, sans quoi ce retour la laisserait ouverte.
-		if($eCashImport->empty()) {
-			return new Cash();
-		}
-
-		// `CashLib::create()` refuse à un cahier relié toute écriture sans transaction du partenaire
+		// Une source déjà consommée, ignorée, inéligible ou étrangère à la structure et au cahier rend vide avant tout
+		// verrou : verrouiller sa pièce, puis elle, croiserait les gestes qui prennent le règlement avant sa vente
+		// (`\payment\PaymentOnlineLib::unpayByPaymentIntentId()`). La lecture précède l'ouverture de la transaction,
+		// et le verrou de la source, plus bas, rattrape une source consommée entre-temps.
 		if(
-			$eRegister->isFedByPartner() and
-			$eCashImport->offsetExists('payment') and
-			TransactionLib::getByPayment($eRegister, $eCashImport['payment'])->empty()
-		) {
-			throw new \FailAction('cash\Cash::importWithoutTransaction');
-		}
-
-		if(
-			$source === Cash::INVOICING and
-			$eCashImport['invoicing']->isBuyer() and
-			\financialYear\HasVatLib::check(\structure\Structure::getConnected(), \financialYear\FinancialYearLib::getByDate($eCashImport['date'])) === FALSE
+			self::getWaiting($source, $eRegister['closedAt'], $source === Cash::SELL_SALE and $eRegister->isFedByPartner(), $eRegister)
+				->where('m1.id', $reference)
+				->get()
+				->empty()
 		) {
 			return new Cash();
 		}
+
+		// La pièce se lit avant la transaction : lue dedans, elle en ouvrirait l'instantané avant les verrous
+		$pieces = self::getPieces(new \Collection([new Cash(['source' => $source, 'reference' => $reference])]));
 
 		Cash::model()->beginTransaction();
+
+			self::lockRegister($eRegister);
+
+			// La vente ou la facture du règlement se verrouille avant lui, dans l'ordre de
+			// `\payment\PaymentTransactionLib::replaceCollection()` (`lockPieces()`). Disparue, elle refuse comme une
+			// pièce changée plus bas : la source lue en attente a changé sous l'import, et un retour vide se lirait
+			// comme un import réussi. Sous une transaction appelante, le refus défait aussi le verrou d'intervalle
+			// que le verrou de la pièce absente a posé, et que seule la fin de cette transaction rend.
+			if(self::lockPieces($pieces) !== array_filter($pieces, fn($piece) => $piece !== NULL)) {
+				Cash::model()->commit();
+				throw new \FailAction('cash\Cash::importConcurrent');
+			}
+
+			// Lue avant la transaction et sans verrou, la source était trouvée en attente par deux imports
+			// simultanés, qui écrivaient chacun leur ligne de cahier. Sa ligne se verrouille donc avant toute autre
+			// lecture, et le second import attend que le premier valide, puis ne la trouve plus (`lockWaiting()`).
+			// La garde est le verrou de la source, et non celui du cahier pris plus haut (`lockRegister()`), puisque
+			// plusieurs cahiers lisent le même mouvement bancaire (`RegisterLib::getForCashflow()`) ou le même
+			// règlement carte (`applyAwaiting()`).
+			//
+			// Les retours qui précèdent toute écriture referment le niveau de transaction ouvert plus haut.
+			$cSourceLocked = self::lockWaiting($source, [$reference]);
+
+			if($cSourceLocked->empty()) {
+				Cash::model()->commit();
+				return new Cash();
+			}
+
+			// L'import se calcule ensuite sur des lectures simples, justes si l'instantané de la transaction s'ouvre
+			// après ce verrou. Une transaction appelante qui a déjà lu l'ouvre avant (`RegisterLib::importAndClose()`).
+			// La pièce relue sous le verrou du règlement doit être celle qui vient d'être verrouillée (`isPieceHeld()`)
+			if(
+				self::isWaitingChanged($source, $cSourceLocked->first()) or
+				self::getPiecesByPayment(self::lockPayments(array_keys($pieces))) !== $pieces
+			) {
+				Cash::model()->commit();
+				throw new \FailAction('cash\Cash::importConcurrent');
+			}
+
+			$eCashImport = self::getWaiting($source, $eRegister['closedAt'], $source === Cash::SELL_SALE and $eRegister->isFedByPartner(), $eRegister)
+				->where('m1.id', $reference)
+				->get();
+
+			// Source ignorée par le cahier ou devenue inéligible : rien à écrire
+			if($eCashImport->empty()) {
+				Cash::model()->commit();
+				return new Cash();
+			}
+
+			// `CashLib::create()` refuse à un cahier relié toute écriture sans transaction du partenaire
+			if(
+				$eRegister->isFedByPartner() and
+				$eCashImport->offsetExists('payment') and
+				TransactionLib::getByPayment($eRegister, $eCashImport['payment'])->empty()
+			) {
+				Cash::model()->commit();
+				throw new \FailAction('cash\Cash::importWithoutTransaction');
+			}
+
+			if(
+				$source === Cash::INVOICING and
+				$eCashImport['invoicing']->isBuyer() and
+				\financialYear\HasVatLib::check(\structure\Structure::getConnected(), \financialYear\FinancialYearLib::getByDate($eCashImport['date'])) === FALSE
+			) {
+				Cash::model()->commit();
+				return new Cash();
+			}
 
 			$eCash = new Cash([
 				'register' => $eRegister,
@@ -1256,6 +1338,14 @@ class SuggestionLib {
 		$isIncoming = ($e instanceof \invoicing\Invoicing === FALSE or $e->isIncomingFlow());
 
 		\selling\Sale::model()->beginTransaction();
+
+		// Le règlement du reste attend, comme à l'import, que l'acompte rejeté sans son contenu soit payé en entier
+		// (`preaccounting\InvoicingLib::getPaperDepositIds()`) : la ligne figerait la taxe de l'acompte avec celle du reste
+		if(isset($e['eDepositAwaited'])) {
+			\selling\Sale::model()->commit();
+			Cash::model()->commit();
+			throw new \FailAction('cash\Cash::importDepositUnpaid', ['eInvoiceDeposit' => $e['eDepositAwaited']]);
+		}
 
 		// Le choix du trop-perçu se lit sous le verrou de la pièce, dans la transaction qui écrit sa ligne : la ligne le
 		// fige (`\payment\OverpaidLib::hasPaymentAccounted()`), et un choix fait entre-temps s'écrit tel qu'il est
@@ -1673,6 +1763,320 @@ class SuggestionLib {
 	}
 
 	/**
+	 * Verrouille les lignes des sources encore en attente, dans l'ordre de leur clé primaire, et les rend avec les
+	 * colonnes que `isWaitingChanged()` compare.
+	 *
+	 * La lecture ne porte que sur la table de la source, par sa clé primaire et sans jointure : elle ne verrouille
+	 * que ses lignes, sans intervalle d'index. Les rapprochements d'un mouvement ne se relisent pas ainsi : lus en
+	 * for-update par l'index `cashflow`, ils verrouilleraient aussi l'intervalle qui les suit, partagé par les
+	 * mouvements voisins, et deux imports de deux mouvements s'interbloqueraient à l'écriture de leur rapprochement.
+	 * L'attente se juge sur les colonnes que changent les gestes qui la consomment (import, rejet, rapprochement
+	 * bancaire), lues à leur dernière version.
+	 */
+	private static function lockWaiting(string $source, array $references): \Collection {
+
+		if($references === []) {
+			return new \Collection();
+		}
+
+		return self::getModuleWaiting($source)
+			->select(self::getWaitingProperties($source))
+			->whereId('IN', $references)
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
+
+	}
+
+	/**
+	 * Les colonnes d'une source que change un geste concurrent et dont l'import dépend : l'état et le
+	 * rapprochement d'un mouvement bancaire, dont se déduit le reste à rapprocher, le montant d'un règlement.
+	 */
+	private static function getWaitingProperties(string $source): array {
+
+		return match($source) {
+			Cash::BANK_CASHFLOW => ['id', 'status', 'cashStatus', 'reconciliationStatus'],
+			Cash::SELL_INVOICE, Cash::SELL_SALE, Cash::WALLET, Cash::INVOICING => ['id', 'status', 'cashStatus', 'amountIncludingVat'],
+		};
+
+	}
+
+	/**
+	 * La source relue sous verrou diffère-t-elle de l'instantané de la transaction ? Une lecture simple rend
+	 * l'instantané, ouvert à la première lecture simple de la transaction la plus externe : après le verrou dans
+	 * un import unitaire ou un bloc de `importByMethod()`, et il voit alors tout ce qu'a validé le geste qui
+	 * tenait la source. Ouvert avant le verrou par une transaction appelante, il peut ignorer un rapprochement
+	 * partiel ou un montant changé : la comparaison le voit, sauf un rapprochement partiel ajouté à un mouvement
+	 * déjà partiellement rapproché, qui ne change aucune colonne du mouvement.
+	 */
+	private static function isWaitingChanged(string $source, \Element $eSourceLocked): bool {
+
+		$properties = self::getWaitingProperties($source);
+
+		$eSourceRead = $eSourceLocked->model()
+			->select($properties)
+			->whereId($eSourceLocked)
+			->get();
+
+		return ($eSourceRead->extracts($properties) !== $eSourceLocked->extracts($properties));
+
+	}
+
+	/**
+	 * Le cahier où l'import écrit, verrouillé avant ses sources et leurs pièces : chaque ligne écrite le verrouille
+	 * (`CashLib::create()`), et « Importer et valider » le prend avant les sources (`RegisterLib::importAndClose()`).
+	 * Pris après elles, un import et une validation du même cahier s'attendraient l'un l'autre, et MySQL tuerait l'un
+	 * des deux. Ce verrou n'ordonne que les gestes d'un même cahier : celui des sources reste ce qui sépare deux cahiers
+	 * qui lisent le même mouvement. Seul l'id se lit, et non le cahier entier de `RegisterLib::lock()` : sa sélection
+	 * charge aussi les moyens de paiement de la structure (`MethodLib::ask()`) quand la requête ne les a pas encore lus,
+	 * et cette lecture simple ouvrirait alors l'instantané de la transaction avant les verrous des pièces et des sources.
+	 */
+	public static function lockRegister(Register $eRegister): void {
+
+		Register::model()
+			->select('id')
+			->whereId($eRegister)
+			->getForUpdate();
+
+	}
+
+	/**
+	 * Verrouille toutes les sources d'un import en masse avant sa première ligne. Chaque ligne de cahier se signe,
+	 * et la signature tient la fin de la chaîne de la structure jusqu'à la fin de la transaction
+	 * (`\securing\SignatureLib::sign()`) : un import en masse qui verrouillerait ses sources une à une tiendrait la
+	 * chaîne en attendant la suivante, quand l'import unitaire de celle-ci la tient en attendant la chaîne, et MySQL
+	 * tuerait l'un des deux. Verrouillées d'abord, les sources ne sont plus demandées après la chaîne. Les tables
+	 * se prennent dans l'ordre des blocs de `importByMethod()`, et chacune dans l'ordre de ses id.
+	 *
+	 * Les lignes se verrouillent sur leur seule clé primaire, qu'elles attendent encore ou non : une source prise
+	 * entre-temps par un autre geste existe toujours, `import()` la trouve sans attente et n'écrit rien. Les pièces
+	 * des règlements (`$pieces`, de `getPieces()`) se verrouillent avant eux (`lockPieces()`). Rend les suggestions
+	 * dont la source et la pièce existent encore.
+	 */
+	private static function lockSuggestions(\Collection $cSuggestion, array $pieces): \Collection {
+
+		$references = array_fill_keys([Cash::BANK_CASHFLOW, Cash::SELL_INVOICE, Cash::SELL_SALE, Cash::WALLET, Cash::INVOICING], []);
+
+		foreach($cSuggestion as $eSuggestion) {
+			$references[$eSuggestion['source']][] = $eSuggestion['reference'];
+		}
+
+		$referencesLocked = [
+			Cash::BANK_CASHFLOW => self::lockPrimaryKeys(new \bank\CashflowModel(), $references[Cash::BANK_CASHFLOW]),
+		];
+
+		$piecesLocked = self::lockPieces($pieces);
+		$piecesCurrent = [];
+
+		foreach(self::PAYMENT_SOURCES as $source) {
+
+			$cPaymentLocked = self::lockPayments($references[$source]);
+
+			$referencesLocked[$source] = $cPaymentLocked->getIds();
+			$piecesCurrent += self::getPiecesByPayment($cPaymentLocked);
+
+		}
+
+		return $cSuggestion->find(fn($eSuggestion) => (
+			in_array($eSuggestion['reference'], $referencesLocked[$eSuggestion['source']], TRUE) and
+			self::isPieceHeld($eSuggestion, $pieces, $piecesLocked, $piecesCurrent)
+		));
+
+	}
+
+	/**
+	 * La pièce d'un règlement de vente ou de facture tient-elle encore ? Elle a pu disparaître, ou changer entre la
+	 * lecture et le verrou du règlement : une facture finale ou d'acompte s'associe à un règlement de vente ou s'en
+	 * dissocie, et une facture électronique remplace sa facture (`\payment\PaymentTransactionLib`). Changée, la pièce
+	 * verrouillée n'est plus celle du règlement, et `import()` verrouillerait la nouvelle après lui : la source compte
+	 * alors comme disparue.
+	 */
+	private static function isPieceHeld(\Element $eSuggestion, array $pieces, array $piecesLocked, array $piecesCurrent): bool {
+
+		if(in_array($eSuggestion['source'], [Cash::SELL_SALE, Cash::SELL_INVOICE], TRUE) === FALSE) {
+			return TRUE;
+		}
+
+		$piece = $pieces[$eSuggestion['reference']];
+
+		return (
+			$piece === $piecesCurrent[$eSuggestion['reference']] and
+			($piece === NULL or in_array($piece, $piecesLocked, TRUE))
+		);
+
+	}
+
+	/**
+	 * La pièce de chaque règlement de vente ou de facture, indexée par le règlement, NULL pour un règlement qui n'en
+	 * a pas : la vente ou la facture que `importCreateFromRatios()` verrouille. Lue par une lecture simple, que
+	 * `lockSuggestions()` et `import()` comparent à la pièce relue sous le verrou du règlement.
+	 */
+	private static function getPieces(\Collection $cSuggestion): array {
+
+		$payments = [];
+
+		foreach($cSuggestion as $eSuggestion) {
+			if(in_array($eSuggestion['source'], [Cash::SELL_SALE, Cash::SELL_INVOICE], TRUE)) {
+				$payments[] = $eSuggestion['reference'];
+			}
+		}
+
+		if($payments === []) {
+			return [];
+		}
+
+		return self::getPiecesByPayment(\payment\Payment::model()
+			->select(['id', 'source', 'sale', 'invoice'])
+			->whereId('IN', $payments)
+			->getCollection());
+
+	}
+
+	private static function getPiecesByPayment(\Collection $cPayment): array {
+
+		$pieces = [];
+
+		foreach($cPayment as $ePayment) {
+
+			$pieces[$ePayment['id']] = match($ePayment['source']) {
+				\payment\Payment::SALE => $ePayment['sale']->empty() ? NULL : ['sale', $ePayment['sale']['id']],
+				\payment\Payment::INVOICE => $ePayment['invoice']->empty() ? NULL : ['invoice', $ePayment['invoice']['id']],
+				\payment\Payment::WALLET, \payment\Payment::INVOICING => NULL,
+			};
+
+		}
+
+		return $pieces;
+
+	}
+
+	/**
+	 * Verrouille les pièces des règlements avant les règlements, les factures puis les ventes, chacune dans l'ordre de
+	 * ses id, et rend celles qui existent encore. C'est l'ordre de `\payment\PaymentTransactionLib::replaceCollection()`,
+	 * qui prend la facture, puis la vente, puis ses règlements : verrouillé avant sa pièce, un règlement le faisait
+	 * s'interbloquer avec l'import.
+	 */
+	private static function lockPieces(array $pieces): array {
+
+		$pieces = array_filter($pieces, fn($piece) => $piece !== NULL);
+
+		$ids = ['invoice' => [], 'sale' => []];
+
+		foreach($pieces as [$type, $id]) {
+			$ids[$type][] = $id;
+		}
+
+		$idsLocked = [
+			'invoice' => self::lockPrimaryKeys(new \selling\InvoiceModel(), $ids['invoice']),
+			'sale' => self::lockPrimaryKeys(new \selling\SaleModel(), $ids['sale']),
+		];
+
+		return array_filter($pieces, fn($piece) => in_array($piece[1], $idsLocked[$piece[0]], TRUE));
+
+	}
+
+	/**
+	 * Verrouille des règlements sur leur seule clé primaire, dans l'ordre des id, et les rend avec leur pièce relue à
+	 * sa dernière version.
+	 */
+	private static function lockPayments(array $payments): \Collection {
+
+		if($payments === []) {
+			return new \Collection();
+		}
+
+		return new \payment\PaymentModel()
+			->select(['id', 'source', 'sale', 'invoice'])
+			->whereId('IN', array_values(array_unique($payments)))
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
+
+	}
+
+	/**
+	 * Verrouille les lignes de `$ids` sur leur seule clé primaire, dans l'ordre des id, et rend celles qui existent.
+	 */
+	private static function lockPrimaryKeys(\ModuleModel $m, array $ids): array {
+
+		if($ids === []) {
+			return [];
+		}
+
+		return $m
+			->select('id')
+			->whereId('IN', array_values(array_unique($ids)))
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection()
+			->getIds();
+
+	}
+
+	/**
+	 * Ouvre la transaction d'un import en masse sur ses suggestions verrouillées, et rend celles dont la source existe.
+	 *
+	 * Le verrou d'une ligne qui n'existe plus porte sur l'intervalle de la clé primaire où elle serait, et pour un
+	 * id au-delà du plus grand, sur tout ce qui le suit : chaque insertion dans la table attend alors la fin de la
+	 * transaction, et `payment` est commune à toutes les structures. Une source disparue depuis la lecture de la
+	 * liste referme donc la transaction aussitôt, et l'import repart sur les sources qui ont été verrouillées. La
+	 * liste ne fait que décroître : la boucle s'arrête. Sous une transaction déjà ouverte, comme la branche groupe
+	 * de `import()` dans un bloc de `importByMethod()`, `commit()` ne parvient pas à MySQL et ne rend pas le verrou :
+	 * l'import s'arrête sur un refus.
+	 *
+	 * Le cahier se verrouille avant les sources (`lockRegister()`).
+	 */
+	private static function beginTransactionLocked(Register $eRegister, \Collection $cSuggestion): \Collection {
+
+		$isNested = Cash::model()->inTransaction();
+
+		while(TRUE) {
+
+			// Les pièces se lisent avant la transaction : lues dedans, elles en ouvriraient l'instantané avant les verrous
+			$pieces = self::getPieces($cSuggestion);
+
+			Cash::model()->beginTransaction();
+
+			self::lockRegister($eRegister);
+
+			$cSuggestionLocked = self::lockSuggestions($cSuggestion, $pieces);
+
+			if($cSuggestionLocked->count() === $cSuggestion->count()) {
+				return $cSuggestion;
+			}
+
+			Cash::model()->commit();
+
+			if($isNested) {
+				throw new \FailAction('cash\Cash::importConcurrent');
+			}
+
+			$cSuggestion = $cSuggestionLocked;
+
+		}
+
+	}
+
+	/**
+	 * La table d'une source, bornée à ce qui attend encore le cahier sur ses propres colonnes.
+	 */
+	private static function getModuleWaiting(string $source): \ModuleModel {
+
+		return match($source) {
+			Cash::BANK_CASHFLOW => self::getModule($source)
+				->whereCashStatus('!=', \bank\Cashflow::IGNORED)
+				->or(
+					fn() => $this->whereReconciliationStatus(NULL),
+					fn() => $this->whereReconciliationStatus(\bank\Cashflow::PARTIAL),
+				)
+				->whereStatus(\bank\Cashflow::WAITING),
+			Cash::SELL_INVOICE, Cash::SELL_SALE, Cash::WALLET, Cash::INVOICING => self::getModule($source)
+				->where('m1.cashStatus', \payment\Payment::WAITING),
+		};
+
+	}
+
+	/**
 	 * Le règlement groupé de marché que ses ventes de caisse remplacent, vide quand le règlement n'en est
 	 * pas un ou se traite en entier. Deux cas : le groupé SumUp, jamais proposé, ses ventes de caisse
 	 * s'importent une à une (`getWaiting()`) ; et le groupé d'un marché déjà éclaté sur son mode
@@ -1724,6 +2128,7 @@ class SuggestionLib {
 			->where('m1.cashStatus', \payment\Payment::WAITING)
 			->where('m1.cashflow', NULL)
 			->where('m1.structure', \structure\Structure::getConnected())
+			->sort(['m1.paidAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection()
 			->getIds();
 
@@ -1791,7 +2196,7 @@ class SuggestionLib {
 			return;
 		}
 
-		\payment\Payment::model()
+		$restored = \payment\Payment::model()
 			->whereId($reference)
 			->whereStructure(\structure\Structure::getConnected())
 			->whereCashStatus(\payment\Payment::IGNORED)
@@ -1799,9 +2204,13 @@ class SuggestionLib {
 				'cashStatus' => \payment\Payment::WAITING
 			]);
 
-		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_SUGGESTION_RESTORE, [
-			'register' => $eRegister,
-		]);
+		if($restored > 0) {
+
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_SUGGESTION_RESTORE, [
+				'register' => $eRegister,
+			]);
+
+		}
 
 	}
 
@@ -1853,7 +2262,7 @@ class SuggestionLib {
 
 			case Cash::BANK_CASHFLOW :
 
-				return self::getModule($source)
+				return self::getModuleWaiting($source)
 					->select([
 						'reference' => new \Sql('m1.id', 'int'),
 						'cashflow' => fn($e) => new \bank\Cashflow(['id' => $e['reference']]),
@@ -1864,22 +2273,19 @@ class SuggestionLib {
 							\bank\Cashflow::DEBIT => Cash::CREDIT,
 						},
 						'isAfter' => fn($e) => ($registerCloseDate === NULL or $e['date'] >= $registerCloseDate),
-						'amount' => fn($e) => \bank\CashflowLib::getReconciliationMissing($e['reference']),
-						'amountIncludingVat' => fn($e) => abs(\bank\CashflowLib::getReconciliationMissing($e['reference'])),
+						// Le reste à rapprocher se calcule sur la ligne lue : relire le mouvement coûterait des requêtes par ligne
+						'amount' => fn($e) => $e->getReconciliationMissing(),
+						'amountIncludingVat' => fn($e) => abs($e['amount']),
 						'description' => new \Sql('memo'),
 						'customer' => fn() => new \selling\Customer(),
 						'method' => fn() => new \payment\Method(),
 						'cReconciliation' => new \bank\ReconciliationModel()
 							->select(\bank\Reconciliation::getSelection())
 							->delegateCollection('cashflow', propertyParent: 'reference'),
-					])
-					->whereCashStatus('!=', \bank\Cashflow::IGNORED)
-					->or(
-						fn() => $this->whereReconciliationStatus(NULL),
-						fn() => $this->whereReconciliationStatus(\bank\Cashflow::PARTIAL),
-					)
-					->whereStatus(\bank\Cashflow::WAITING)
-				;
+						'cOperationCashflow' => new \journal\OperationCashflowModel()
+							->select(['operation' => ['hash', 'accountLabel', 'type', 'amount']])
+							->delegateCollection('cashflow', propertyParent: 'reference'),
+					]);
 
 			case Cash::INVOICING :
 
@@ -1920,7 +2326,7 @@ class SuggestionLib {
 						'isAfter' => fn($e) => ($registerCloseDate === NULL or $e['date'] >= $registerCloseDate),
 						'invoicing' => \invoicing\InvoicingElement::getSelection(),
 						'source' => fn() => Cash::INVOICING,
-						'description' => fn($e) => \invoicing\InvoicingUi::getName($e['invoicing']),
+						'description' => fn($e) => \invoicing\InvoicingUi::getText($e['invoicing']),
 						'thirdParty' => fn($e) => \thirdParty\ThirdPartyLib::getById(\invoicing\InvoicingUi::getThirdPartyCounterpart($e['invoicing'])['id'])
 					])
 					->where('m1.invoicing', 'IN', $invoicingIds)
@@ -2287,6 +2693,7 @@ class SuggestionLib {
 
 			case Cash::BANK_CASHFLOW :
 				return \bank\Cashflow::model()
+					->where('m1.account', '!=', NULL)
 					->where('m1.status', '!=', \bank\Cashflow::DELETED);
 
 			case Cash::SELL_INVOICE :

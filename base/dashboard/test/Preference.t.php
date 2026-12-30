@@ -1190,6 +1190,8 @@ class PreferenceTest extends \dev\TransactionTest {
 			'structure' => $this->eStructure['id'],
 			'viewSellingSales' => \structure\Member::SALE,
 			'role' => new \structure\Role([
+				// Un rôle créé par l'écran n'a pas de nom système, que `Role::isGhost()` lit
+				'fqn' => NULL,
 				'admin' => $manager,
 				'accounting' => $manager ? \structure\Role::FULL : \structure\Role::DENIED,
 				'accountingAnalyze' => $manager,

@@ -19,11 +19,11 @@ class Archive extends ArchiveElement {
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('to')
-			->addAfterCheck('consistency', function(string $to): bool {
+			->addAfterCheck('consistency', function(string $to, \PropertyList $l): bool {
 
-				$this->expects([
-					'from'
-				]);
+				if($l->isInvalid('from')) {
+					return TRUE;
+				}
 
 				return ($to >= $this['from']);
 

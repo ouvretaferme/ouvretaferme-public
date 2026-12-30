@@ -86,6 +86,80 @@ class Package {
 	}
 
 	/**
+	 * Le service que rend le seul répondant d'un événement, vide quand aucun ne répond. Le registre n'est pas lu ici,
+	 * pour qu'un test éprouve les refus sur des déclarations qu'il construit.
+	 *
+	 * @param string $event Le nom entier de l'événement, que porte le message du refus
+	 * @param string[] $operations Les opérations que le service porte toutes, et aucune autre
+	 * @return array<string, Closure>
+	 */
+	public static function checkService(string $event, array $operations, array $declarations): array {
+
+		if($declarations === []) {
+			return [];
+		}
+
+		self::checkSingle($event, $declarations);
+
+		$service = array_first($declarations);
+
+		foreach($service as $operation => $callback) {
+
+			if(in_array($operation, $operations, TRUE) === FALSE) {
+				throw new Exception('Operation \''.$operation.'\' of \''.$event.'\' is unknown');
+			}
+
+			if($callback instanceof Closure === FALSE) {
+				throw new Exception('Operation \''.$operation.'\' of \''.$event.'\' is not a closure');
+			}
+
+		}
+
+		foreach($operations as $operation) {
+
+			if(array_key_exists($operation, $service) === FALSE) {
+				throw new Exception('Operation \''.$operation.'\' of \''.$event.'\' is missing');
+			}
+
+		}
+
+		return $service;
+
+	}
+
+	/**
+	 * La classe que rend le seul répondant d'un événement, fille de $contract. La liste est vide quand aucun ne répond,
+	 * et le registre n'est pas lu ici, pour la raison que donne `checkService()`.
+	 *
+	 * @return array<class-string> vide ou d'une seule classe
+	 */
+	public static function checkProvider(string $event, string $contract, array $declarations): array {
+
+		if($declarations === []) {
+			return [];
+		}
+
+		self::checkSingle($event, $declarations);
+
+		$class = array_first($declarations);
+
+		if(is_subclass_of($class, $contract) === FALSE) {
+			throw new Exception('Class \''.$class.'\' of \''.$event.'\' does not extend \''.$contract.'\'');
+		}
+
+		return [$class];
+
+	}
+
+	private static function checkSingle(string $event, array $declarations): void {
+
+		if(count($declarations) > 1) {
+			throw new Exception('Only one package can answer \''.$event.'\', '.count($declarations).' do');
+		}
+
+	}
+
+	/**
 	 * Get the package from a path
 	 *
 	 * @param string $path
@@ -227,25 +301,6 @@ class Package {
 
 	}
 
-	/**
-	 * Get a translation path
-	 *
-	 * @param string $file
-	 * @param string $lang Translation lang
-	 * @param string $package Package name
-	 */
-	public static function getLanguage(string $file, ?string $lang = NULL, string $package = 'main'): string {
-
-		if($lang === NULL) {
-			$lang = L::getLang();
-		}
-
-		$file = $package.'/lang/'.$lang.'/'.$file;
-
-		return self::getElement($lang.'/'.$file, $package);
-
-	}
-
 	private static $files = [];
 	private static $lastFile;
 
@@ -309,13 +364,7 @@ trait Notifiable {
 
 		$observers = Package::getObservers();
 
-		if(strpos($event, '\\') !== FALSE) {
-			list($packageEvent, $event) = explode('\\', $event);
-		} else if(strpos(__CLASS__, '\\') === FALSE) {
-			$packageEvent = 'lime';
-		} else {
-			$packageEvent = strstr(__CLASS__, '\\', TRUE);
-		}
+		[$packageEvent, $event] = explode('\\', self::qualifyEvent($event));
 
 		if(
 			substr(__CLASS__, -2) === 'Ui' or
@@ -355,6 +404,48 @@ trait Notifiable {
 		}
 
 		return $output;
+
+	}
+
+	/**
+	 * Le service du seul package qui répond à l'événement, une closure par opération, vide quand aucun ne répond.
+	 *
+	 * @param string[] $operations
+	 * @return array<string, Closure>
+	 */
+	private static function notifyService(string $event, array $operations): array {
+
+		$event = self::qualifyEvent($event);
+
+		return Package::checkService($event, $operations, self::notify($event));
+
+	}
+
+	/**
+	 * La classe du seul package qui répond à l'événement, fille de $contract. Rendue dans une liste, pour que la classe
+	 * qui la garde en mémoire distingue `[]`, aucun répondant, de `NULL`, pas encore demandé.
+	 *
+	 * @return array<class-string> vide ou d'une seule classe
+	 */
+	private static function notifyProvider(string $event, string $contract): array {
+
+		$event = self::qualifyEvent($event);
+
+		return Package::checkProvider($event, $contract, self::notify($event));
+
+	}
+
+	/**
+	 * Le nom entier d'un événement, `package\event`. Un événement sans package prend celui de la classe qui l'émet, ou
+	 * `lime` quand elle n'a pas d'espace de noms.
+	 */
+	private static function qualifyEvent(string $event): string {
+
+		if(str_contains($event, '\\')) {
+			return $event;
+		}
+
+		return (str_contains(__CLASS__, '\\') ? strstr(__CLASS__, '\\', TRUE) : 'lime').'\\'.$event;
 
 	}
 

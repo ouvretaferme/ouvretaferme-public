@@ -105,7 +105,7 @@ class MailUi {
 				heroTitle: $title,
 				heroText: $heroText,
 				facts: [s("Fichier importé") => encode($eProof['fileName'])],
-				buttonLabel: s("Voir le justificatif"),
+				buttonLabel: s("Aller au justificatif"),
 				buttonUrl: $this->getUrl($eEmail, $eProof),
 			);
 
@@ -145,11 +145,12 @@ class MailUi {
 		$name = encode($name);
 
 		return match($fail) {
-			'File::content.type' => s("{name} n'est pas importé. Ouvretaferme ne lit que les PDF et les photos en JPEG, PNG ou HEIC.", ['name' => $name]),
+			'File::content.type' => s("{name} n'est pas importé. Seuls les PDF et les photos en JPEG, PNG ou HEIC sont acceptés.", ['name' => $name]),
 			'File::content.compress' => s("{name} n'est pas importé. Même compressé, il pèse {size}, et un justificatif ne dépasse pas {max}.", ['name' => $name, 'size' => ProofUi::getSize($arguments['size']), 'max' => ProofUi::getSize(ProofSetting::MAX_SIZE)]),
 			'File::content.tooBig' => s("{name} n'est pas importé. Il pèse {size}, et un justificatif ne dépasse pas {max}.", ['name' => $name, 'size' => ProofUi::getSize($arguments['size']), 'max' => ProofUi::getSize(ProofSetting::MAX_SIZE)]),
-			'File::content.heif' => s("{name} n'est pas importé. Cette photo HEIC ne se lit pas, enregistrez-la en JPEG.", ['name' => $name]),
+			'File::content.heif' => s("{name} n'est pas importé. Cette photo HEIC ne peut pas être lue, enregistrez-la en JPEG.", ['name' => $name]),
 			'File::content.truncated' => s("{name} n'est pas importé. Le fichier est incomplet.", ['name' => $name]),
+			'File::content.dimensions' => s("{name} n'est pas importé. L'image est trop grande ({width} × {height} pixels), découpez-la ou réduisez-la.", ['name' => $name, 'width' => \util\TextUi::number($arguments['width']), 'height' => \util\TextUi::number($arguments['height'])]),
 			'File::content.locked' => s("{name} n'est pas importé. Il est protégé par un mot de passe.", ['name' => $name]),
 			'File::content.duplicate' => s("{name} n'est pas importé. Ce fichier a déjà été déposé.", ['name' => $name]),
 			'Proof::trialMax' => s("{name} n'est pas importé. Votre essai comprend {value} justificatifs, souscrivez à une offre pour en déposer d'autres.", ['name' => $name, 'value' => $arguments['max']]),

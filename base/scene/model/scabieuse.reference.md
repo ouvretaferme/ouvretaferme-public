@@ -28,8 +28,8 @@ Scabieuse des jardins, scabieuse pourpre, caprifoliacées (ex-dipsacacées). Tou
 ## Couleurs (quatre au plus)
 - Sombre : `#7b1d43`, deux têtes sur trois et le bouton, bordeaux (un peu éclairci pour tenir en jeu) : le trait qui fait reconnaître.
 - Moyen vif : `#a77fc4`, la troisième tête, mauve, pour le mélange de semis.
-- Clair : `#f1ecf2`, les épingles au sommet des pelotes : le plus fort contraste, posé sur le bordeaux.
-- Feuillage : `#6e8f58`, rosette et tiges, gris-vert.
+- Clair : `#f4eff4`, les épingles au sommet des pelotes : le plus fort contraste, posé sur le bordeaux.
+- Feuillage : `#739a58`, rosette et tiges, gris-vert.
 
 ## Sources
 - [RHS, Scabiosa atropurpurea](https://www.rhs.org.uk/plants/30525/wd/details) : annuelle à feuilles gris-vert divisées, jusqu'à 75 cm, fleurs rouge sombre parfumées sur de longues tiges raides ; hauteur et emprise 0,5 à 1 m.
@@ -45,3 +45,12 @@ Recoupement : 0,75 m de haut pour 0,3 m d'emprise tiennent si la rosette occupe 
 
 ## Jugement à l'aveugle (lot 46, r4)
 Posée en r4 : 4 dômes et 2 boutons sur un tapis de feuilles lyrées, sans collerette. Nommée par le premier juge Sonnet (« scabieuse ou œillet d'Inde ») et par le juge exigeant, chaque fois avec hésitation. Défaut relevé : des capitules en boules à facettes, sans coussin bombé ni collerette de fleurons, que n'importe quelle fleur à capitule rendrait aussi. Les trois têtes et le bouton décrits plus haut sont ceux de la t5.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les têtes sont des chiffons sombres, sans coussin ni collerette, et les épingles ne se voient pas.
+- Trait retenu : un coussin bombé pâle, clairement séparé d'une collerette de sept pétales au bord échancré ; deux têtes bordeaux à coussin mauve coiffé de blanc, une mauve à coussin blanc ; une rosette basse découpée.
+- Couleurs : aucune ne change dans le module. Le coussin n'est plus de la couleur de sa collerette : la fiche le disait d'un seul ton, ce qui le faisait disparaitre.
+- Ton : le clair et le sombre d'une même couleur viennent des normales écrites dans le module.
+- Triangles 60 avant, 90 après, maximum 90.
+- À savoir : trois têtes au lieu de quatre, sans bouton ; les épingles sont réduites à la facette blanche du sommet.
+- Source : cette fiche, aucune photo mesurée.

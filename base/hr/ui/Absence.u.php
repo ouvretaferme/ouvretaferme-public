@@ -487,7 +487,7 @@ class AbsenceUi {
 		$class = 'btn btn-outline-primary'.($class === '' ? '' : ' '.$class);
 
 		$h = '<a data-ajax="/hr/absence:doValidate" post-structure="'.$eAbsence['structure']['id'].'" post-id="'.$eAbsence['id'].'" class="'.$class.'">'.s("Valider").'</a>';
-		$h .= '<a data-ajax="/hr/absence:doRefuse" post-structure="'.$eAbsence['structure']['id'].'" post-id="'.$eAbsence['id'].'" data-confirm="'.s("Refuser la demande d'absence de {user} {dates} ?", ['user' => encode($eAbsence['user']->getName()), 'dates' => self::getDates($eAbsence)]).'" class="'.$class.'">'.s("Refuser").'</a>';
+		$h .= '<a data-ajax="/hr/absence:doRefuse" post-structure="'.$eAbsence['structure']['id'].'" post-id="'.$eAbsence['id'].'" data-confirm="'.s("Refuser la demande d'absence de {user} {dates} ?", ['user' => $eAbsence['user']->getName(), 'dates' => self::getDates($eAbsence)]).'" class="'.$class.'">'.s("Refuser").'</a>';
 
 		return $h;
 

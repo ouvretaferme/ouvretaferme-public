@@ -36,18 +36,18 @@ class DepreciationUi {
 				$h .= '<div class="util-block-info">';
 					$h .= '<p>';
 						if(($eAsset['hasAmortizationPlan'] ?? TRUE) === FALSE) {
-							$h .= s("Nous constatons la dépréciation au {date}, à la clôture de l'exercice en cours. Cette immobilisation ne s'amortit pas : la dépréciation est le seul moyen de réduire sa valeur au bilan, et elle s'y applique directement.", ['date' => $date]);
+							$h .= s("La dépréciation est constatée au {date}, à la clôture de l'exercice en cours. Cette immobilisation n'est pas amortie, et la dépréciation est le seul moyen de réduire directement sa valeur au bilan.", ['date' => $date]);
 						} else if($amortizableBase <= 0) {
-							$h .= s("Nous constatons la dépréciation au {date}, à la clôture de l'exercice en cours. Le plan d'amortissement est terminé, donc la dépréciation ne réduit que la valeur résiduelle et ne change aucune dotation.", ['date' => $date]);
+							$h .= s("La dépréciation est constatée au {date}, à la clôture de l'exercice en cours. Le plan d'amortissement est terminé, donc la dépréciation ne réduit que la valeur résiduelle et ne change aucune dotation.", ['date' => $date]);
 						} else if($residualValue > 0) {
-							$h .= s("Nous constatons la dépréciation au {date}, à la clôture de l'exercice en cours, qui garde la dotation qu'il avait prévue. À partir de l'exercice suivant, le plan d'amortissement repart de la valeur nette comptable diminuée de la dépréciation et de la valeur résiduelle.", ['date' => $date]);
+							$h .= s("La dépréciation est constatée au {date}, à la clôture de l'exercice en cours, sans changer la dotation prévue. À partir de l'exercice suivant, le plan d'amortissement repart de la valeur nette comptable diminuée de la dépréciation et de la valeur résiduelle.", ['date' => $date]);
 						} else {
-							$h .= s("Nous constatons la dépréciation au {date}, à la clôture de l'exercice en cours, qui garde la dotation qu'il avait prévue. À partir de l'exercice suivant, le plan d'amortissement repart de la valeur nette comptable diminuée de la dépréciation.", ['date' => $date]);
+							$h .= s("La dépréciation est constatée au {date}, à la clôture de l'exercice en cours, sans changer la dotation prévue. À partir de l'exercice suivant, le plan d'amortissement repart de la valeur nette comptable diminuée de la dépréciation.", ['date' => $date]);
 						}
 					$h .= '</p>';
 					if(($eAsset['hasAmortizationPlan'] ?? TRUE) and $amortizableBase > 0 and $residualValue > 0) {
 						$h .= '<p>';
-							$h .= s("Une dépréciation de plus de {base} entame la valeur résiduelle de {residual}. Nous n'amortissons pas cette part, qui réduit seulement la valeur au bilan, et le plan d'amortissement prend fin.", ['base' => \util\TextUi::money($amortizableBase), 'residual' => \util\TextUi::money($residualValue)]);
+							$h .= s("Une dépréciation de plus de {base} met fin au plan d'amortissement. Ce qui dépasse entame la valeur résiduelle de {residual} et réduit seulement la valeur au bilan.", ['base' => \util\TextUi::money($amortizableBase), 'residual' => \util\TextUi::money($residualValue)]);
 						$h .= '</p>';
 					}
 				$h .= '</div>';
@@ -139,7 +139,7 @@ class DepreciationUi {
 			case 'nonDeductible' :
 				$d->unit = s("€");
 				$d->default = 0.0;
-				$d->after = \util\FormUi::info(s("La part de la dépréciation que vous ne déduisez pas de votre bénéfice imposable. La déclaration de résultats l'ajoute au résultat fiscal de cet exercice, puis la retire au fil de ses reprises."));
+				$d->after = \util\FormUi::info(s("La part de la dépréciation que vous ne déduisez pas de votre bénéfice imposable. Elle est ajoutée au résultat fiscal de cet exercice sur la déclaration de résultats, puis retirée au fil de ses reprises."));
 				break;
 
 			case 'way' :

@@ -227,7 +227,8 @@ class FranceUi {
 	 * @param array $labels chacune ['x', 'y', 'value', 'name' => ?, 'url' => ?, 'class' => ?, 'mark' => ?], où `mark`
 	 *   est un point posé sous le texte de l'étiquette, ['r' => rayon, 'class' => ?, 'color' => ? '#rrggbb', 'halo' => ? rayon] :
 	 *   la carte le dessine et l'échappe elle-même, l'appelant ne lui passe jamais de SVG ; `valueClass` s'ajoute à
-	 *   `util-map-value` sur le chiffre seul, pour un package qui en change la taille par sa propre classe
+	 *   `util-map-value` sur le chiffre seul, pour un package qui en change la taille par sa propre classe, et `nameClass`
+	 *   à `util-map-name`, pour une carte où les noms n'ont pas la place à toutes les largeurs
 	 * @param array $options dont `links`, code département => adresse : le département entier mène à
 	 *   l'adresse. Une étiquette ne reçoit pas le clic (`.util-map-labels`, pour ne pas masquer le tracé
 	 *   qu'elle couvre), c'est donc le tracé qui porte le lien d'une donnée qui se clique. Et `titles`,
@@ -235,6 +236,8 @@ class FranceUi {
 	 *   codes des départements à cerner : leur contour se pose au-dessus de tout le tracé, faute de quoi
 	 *   le trait blanc des voisins, peints après eux, en recouvrirait la moitié. Et `regions`, code région => codes
 	 *   des départements : chaque région reçoit son contour (`getRegionOutlines()`), sous celui des départements cernés.
+	 *   Et `night`, code département => couleur CSS, la peinture d'une page qui suit l'appareil la nuit (mot `night` du
+	 *   gabarit, `AdminTemplate`) : la feuille en ligne passe après toute autre, une feuille ne la reprendrait pas.
 	 */
 	public static function getMap(array $fills, array $labels, string $legend = '', array $options = []): ?string {
 
@@ -246,28 +249,16 @@ class FranceUi {
 
 		$href = \Asset::getPath('main', 'france-trace.svg', 'image');
 
-		$centres = self::getCentres();
-
 		// Chaque département porte la même classe d'une carte à l'autre, et deux cartes sur la même page
 		// les partageraient : la seconde feuille en ligne repeindrait la première. Chaque carte borne donc
 		// ses règles par l'id de son conteneur. Mesuré sur la page du design system, qui en montre deux.
 		static $count = 0;
 		$id = 'util-map-'.(++$count);
 
-		$style = '';
+		$style = self::getFillStyle('#'.$id, $fills);
 
-		foreach($fills as $department => $fill) {
-
-			// ⚠️ Seuls les codes du tracé : une distribution porte aussi des codes postaux mal saisis
-			// (« [N », « J0 »), et `.fr-[N{…}` ouvre un sélecteur d'attribut que rien ne ferme — le
-			// parseur CSS avale alors toute la fin de la feuille, donc tous les départements écrits
-			// après lui. Mesuré le 29/08/2026.
-			if(array_key_exists($department, $centres) === FALSE) {
-				continue;
-			}
-
-			$style .= '#'.$id.' .fr-'.$department.'{fill:'.$fill.'}';
-
+		if(array_key_exists('night', $options)) {
+			$style .= '@media screen and (prefers-color-scheme: dark){'.self::getFillStyle('body[data-template~="night"] #'.$id, $options['night']).'}';
 		}
 
 		$text = '<g class="util-map-labels">';
@@ -296,7 +287,7 @@ class FranceUi {
 					}
 
 					if(($label['name'] ?? NULL) !== NULL) {
-						$text .= '<text class="util-map-name" y="'.(array_key_exists('value', $label) ? -8 : 6).'">'.encode($label['name']).'</text>';
+						$text .= '<text class="'.encode(trim('util-map-name '.($label['nameClass'] ?? ''))).'" y="'.(array_key_exists('value', $label) ? -8 : 6).'">'.encode($label['name']).'</text>';
 					}
 
 					if(array_key_exists('value', $label)) {
@@ -362,6 +353,25 @@ class FranceUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * @param array<string, string> $fills code département => couleur CSS
+	 */
+	private static function getFillStyle(string $scope, array $fills): string {
+
+		$style = '';
+
+		// ⚠️ Seuls les codes du tracé : une distribution porte aussi des codes postaux mal saisis
+		// (« [N », « J0 »), et `.fr-[N{…}` ouvre un sélecteur d'attribut que rien ne ferme : le
+		// parseur CSS avale alors toute la fin de la feuille, donc tous les départements écrits
+		// après lui. Mesuré le 29/08/2026.
+		foreach(array_intersect_key($fills, self::getCentres()) as $department => $fill) {
+			$style .= $scope.' .fr-'.$department.'{fill:'.$fill.'}';
+		}
+
+		return $style;
 
 	}
 

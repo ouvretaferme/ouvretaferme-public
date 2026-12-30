@@ -51,7 +51,10 @@ class DepositUi {
 
 	}
 
-	public function getState(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Deposit $eDepositShown, \Collection $cDeposit): string {
+	/**
+	 * @param bool $isWritable FALSE pour une liasse déposée qui se lit sans geste, hors du plan agricole (`TaxReturnLib::acceptPlan()`)
+	 */
+	public function getState(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Deposit $eDepositShown, \Collection $cDeposit, bool $isWritable = TRUE): string {
 
 		$state = $this->getStateBadge($eFinancialYear, $eDepositShown, $cDeposit);
 
@@ -62,11 +65,13 @@ class DepositUi {
 		[$label, $color] = $state;
 
 		$isCorrectable = (
+			$isWritable and
 			$eDepositShown->notEmpty() and
 			$eDepositShown->assertUpdate()
 		);
 
 		$isWithdrawable = (
+			$isWritable and
 			$eDepositShown->notEmpty() and
 			$eDepositShown->assertWithdraw()
 		);
@@ -115,12 +120,27 @@ class DepositUi {
 	 * « Marquer déposée » restant à côté (R-91) ; après un refus, elle se renvoie ; partie, elle se suit.
 	 *
 	 * @param Deposit $eDepositSend L'envoi que la liasse ferait (`DepositLib::getSend()`), vide pour un formulaire qui ne part pas
+	 * @param bool $isWritable FALSE hors du plan agricole (`TaxReturnLib::acceptPlan()`) : seul un envoi fait avant se suit
 	 */
-	public function getCreate(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Deposit $eDepositShown, Deposit $eDepositSend = new Deposit()): string {
+	public function getCreate(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Deposit $eDepositShown, Deposit $eDepositSend = new Deposit(), bool $isWritable = TRUE): string {
 
 		$isShownCurrent = ($eDepositSend->notEmpty() and ($eDepositShown->empty() or $eDepositShown->is($eDepositSend['eDepositCurrent'])));
 
 		$urlSend = \company\TeletransmissionUi::urlTaxReturnSend($eStructure, $eFinancialYear);
+
+		if($isWritable === FALSE) {
+
+			if(
+				$urlSend !== NULL and
+				$isShownCurrent and
+				($eDepositSend['hasTransmissionPending'] or $eDepositSend['hasTransmissionAccepted'] or $eDepositSend['isTransmissionRejected'])
+			) {
+				return '<a href="'.$urlSend.'" class="btn btn-outline-primary">'.\main\DesignUi::getActionLabel('send', s("Suivre l'envoi")).'</a>';
+			}
+
+			return '';
+
+		}
 
 		if($urlSend !== NULL and $isShownCurrent and $eDepositSend->assertSend()) {
 
@@ -185,7 +205,7 @@ class DepositUi {
 
 	}
 
-	public function getChanges(\financialYear\FinancialYear $eFinancialYear, Deposit $eDepositShown): string {
+	public function getChanges(\financialYear\FinancialYear $eFinancialYear, Deposit $eDepositShown, bool $isWritable = TRUE): string {
 
 		$lines = $this->getChangeLines($eDepositShown['changes'], $eDepositShown->getForm());
 
@@ -197,7 +217,7 @@ class DepositUi {
 
 		// Le dernier exercice au réel est civil (TaxSystemChangeLib::isLastReal()), le suivant porte l'année d'après
 		if($eDepositShown['isLastRealChange']) {
-			$title = s("Votre passage au micro-BA en {next} change la liasse déposée le {date}", ['next' => (int)mb_substr($eFinancialYear['endDate'], 0, 4) + 1, 'date' => \util\DateUi::numeric($eDepositShown['depositedOn'])]);
+			$title = s("Votre passage au micro-BA en {next} change le calcul de la liasse déposée le {date}", ['next' => (int)mb_substr($eFinancialYear['endDate'], 0, 4) + 1, 'date' => \util\DateUi::numeric($eDepositShown['depositedOn'])]);
 			$h .= '<p>'.p("{year} est la dernière année imposée au réel, et {value} case de sa liasse ne correspond plus au dépôt.", "{year} est la dernière année imposée au réel, et {value} cases de sa liasse ne correspondent plus au dépôt.", count($lines), ['year' => (int)mb_substr($eFinancialYear['endDate'], 0, 4)]).'</p>';
 		} else {
 			$title = s("Vos écritures ont changé depuis le dépôt du {value}", \util\DateUi::numeric($eDepositShown['depositedOn']));
@@ -237,7 +257,11 @@ class DepositUi {
 
 		$h .= '</table>';
 
-		if($eDepositShown->assertUpdate()) {
+		// Le geste nommé est « Revenir au brouillon », que refuse aussi un envoi en attente des impôts
+		if(
+			$isWritable and
+			$eDepositShown->assertWithdraw()
+		) {
 			$h .= '<p class="mb-0">'.s("La liasse déposée ne change pas. Pour déclarer ces écarts, revenez au brouillon puis déposez une rectificative.").'</p>';
 		} else {
 			$h .= '<p class="mb-0">'.s("La liasse déposée ne change pas.").'</p>';
@@ -449,8 +473,14 @@ class DepositUi {
 			$toFill !== []
 		) {
 
+			if($alerts === []) {
+				$label = p("J'ai vu la case à renseigner", "J'ai vu les cases à renseigner", count($toFill));
+			} else {
+				$label = ((count($alerts) + ($toFill !== [] ? 1 : 0)) > 1) ? s("J'ai lu ces alertes") : s("J'ai lu cette alerte");
+			}
+
 			$h .= $form->checkbox('isConfirmed', attributes: [
-				'callbackLabel' => fn($input) => $input.' '.((count($alerts) + ($toFill !== [] ? 1 : 0)) > 1 ? s("Je confirme ces alertes") : s("Je confirme cette alerte")),
+				'callbackLabel' => fn($input) => $input.' '.$label,
 				'callbackFieldAttributes' => ['class' => 'mb-2'],
 			]);
 
@@ -463,8 +493,8 @@ class DepositUi {
 			NULL,
 			[
 				['icon' => 'camera', 'text' => match($eDeposit->getForm()) {
-					TaxReturnLib::FORM_2139 => s("<b>La liasse est gardée telle qu'elle s'affiche</b>, chaque case, les associés et les alertes, et ne suit plus votre comptabilité."),
-					TaxReturnLib::FORM_2065_2033, TaxReturnLib::FORM_2143 => s("<b>La liasse est gardée telle qu'elle s'affiche</b>, chaque case et les alertes, et ne suit plus votre comptabilité."),
+					TaxReturnLib::FORM_2139 => s("<b>La liasse est gardée dans son état actuel</b>, avec chaque case, les associés et les alertes, et ne suit plus votre comptabilité."),
+					TaxReturnLib::FORM_2065_2033, TaxReturnLib::FORM_2143 => s("<b>La liasse est gardée dans son état actuel</b>, avec chaque case et les alertes, et ne suit plus votre comptabilité."),
 				}],
 				['icon' => 'arrow-left-right', 'text' => s("<b>Une écriture modifiée ensuite</b> sera signalée case par case, sans rien changer à la liasse déposée.")],
 			],

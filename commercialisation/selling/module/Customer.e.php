@@ -249,6 +249,21 @@ class Customer extends CustomerElement {
 	}
 
 	/**
+	 * En boutique, la cagnotte se dépense par le compte rattaché à la fiche, seul à prouver qui commande : une
+	 * boutique sans compte rattache la commande à une fiche par l'adresse e-mail saisie, que n'importe qui peut taper.
+	 */
+	public function canSpendWalletFromShop(): bool {
+
+		$this->expects(['user']);
+
+		return (
+			$this['user']->notEmpty() and
+			$this['user']->is(\user\ConnectionLib::getOnline())
+		);
+
+	}
+
+	/**
 	 * Un point de vente sort de la comptabilité client, dans les deux sens, et les trois accept*
 	 * ci-dessous le disent chacun pour leur compte : c'est un lieu et non quelqu'un qui emporte des
 	 * produits, il n'a ni nature à déclarer ni raison d'être écarté d'un périmètre où il n'entre pas.
@@ -490,6 +505,15 @@ class Customer extends CustomerElement {
 
 	}
 
+	/** La structure ne prend plus de commande en ligne d'un client qu'elle a désactivé (`CustomerLib::acceptShopOrder()`). */
+	public function acceptShopOrder(): bool {
+
+		$this->expects(['status']);
+
+		return $this['status'] === Customer::ACTIVE;
+
+	}
+
 	public function acceptPurchase(): bool {
 
 		return (
@@ -583,6 +607,18 @@ class Customer extends CustomerElement {
 
 	public function canRead(): bool {
 		return $this['structure']->canSelling();
+	}
+
+	/** Le champ client sert aussi à la fiche d'un tiers, que tient une personne sans rôle de vente. */
+	public function canSearch(): bool {
+
+		$this->expects(['structure']);
+
+		return (
+			$this['structure']->canSelling() or
+			$this['structure']->canAccounting()
+		);
+
 	}
 
 	public function canWrite(): bool {
@@ -860,6 +896,14 @@ class Customer extends CustomerElement {
 
 	}
 
+	public function hasWrongVatKey(): bool {
+
+		$this->expects(['vatNumber']);
+
+		return \structure\Structure::hasWrongVatKey($this['vatNumber']);
+
+	}
+
 	protected function hasAmapEmail(?string $email, \PropertyList $l, string $status): bool {
 
 		if($email === NULL) {
@@ -925,11 +969,16 @@ class Customer extends CustomerElement {
 
 		};
 
+		// Une catégorie refusée laisse au client son type d'avant, dont l'écran a masqué les noms : les trois champs qui
+		// suivent ne se jugent pas sans elle
+		//
 		// Un particulier sans compte garde au moins un prénom ou un nom. Quand une modification n'écrit que l'un des deux,
 		// c'est l'autre tel qu'il est enregistré qui compte
 		$l->property('firstName')
 			->addAfterCast('format', $format)
 			->addAfterCheck('empty', function(?string &$firstName, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('category');
 
 				$this->expects(['user']);
 
@@ -947,11 +996,16 @@ class Customer extends CustomerElement {
 					return TRUE;
 				}
 
-			});
+			})
+			->acceptStored(['empty'], ['category', 'lastName'])
+			// Un professionnel créé d'abord en particulier garde le nom de son contact
+			->keepStored(['empty'], ['category']);
 
 		$l->property('lastName')
 			->addAfterCast('format', $format)
 			->addAfterCheck('empty', function(?string &$lastName, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('category');
 
 				$this->expects(['user']);
 
@@ -971,7 +1025,25 @@ class Customer extends CustomerElement {
 					return TRUE;
 				}
 
-			});
+			})
+			// Un particulier enregistré sans prénom ni nom ne se renvoie pas : `CustomerLib::fillName()` effacerait le nom
+			// qu'il montre. L'étape `empty` le refuse, et ce refus ne tombe pas ici
+			->addAfterCheck('named', function(?string $lastName, \PropertyList $l): bool {
+
+				if(
+					$l->for === 'update' and
+					$this->getCategory() === Customer::PRIVATE and
+					$lastName === NULL and
+					$this['firstName'] === NULL
+				) {
+					throw new \FailException('selling\Customer::lastName.empty', [$this, $lastName]);
+				}
+
+				return TRUE;
+
+			})
+			->acceptStored(['empty'], ['category', 'firstName'])
+			->keepStored(['empty'], ['category']);
 
 		$l->property('email')
 			->addAfterCheck('save', function(mixed $value, \PropertyList $l): bool {
@@ -991,7 +1063,9 @@ class Customer extends CustomerElement {
 
 		$l->property('commercialName')
 			->addAfterCast('format', $format)
-			->addAfterCheck('empty', function(?string &$name): bool {
+			->addAfterCheck('empty', function(?string &$name, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('category');
 
 				if($this->getCategory() !== Customer::PRO) {
 					$name = NULL;
@@ -1061,7 +1135,9 @@ class Customer extends CustomerElement {
 						->get($eCountry)
 				);
 
-			});
+			})
+			// Le SIRET d'un client facturé hors de France s'efface : ce panneau, qui le demande, viderait la fiche
+			->addAfterCheck('france', fn(\user\Country $eCountry, \PropertyList $l): bool => ($l->for !== 'electronicAddress' or $eCountry->isFrance()));
 
 		$l->property('deliveryCountry')
 			->replaceCheck(function(\user\Country $eCountry): bool {
@@ -1072,6 +1148,27 @@ class Customer extends CustomerElement {
 						->select(\user\Country::getSelection())
 						->get($eCountry)
 				);
+
+			})
+			// Sans adresse de facturation, `CustomerLib::update()` reporte ce pays sur celui de facturation. Un client de l'API
+			// qui renvoie le pays de livraison enregistré ne le demande pas : son pays de facturation reste celui du corps
+			->addAfterCheck('invoice', function(\user\Country $eCountry, \PropertyList $l): bool {
+
+				if(
+					$l->origin === 'api' and
+					$l->for === 'update'
+				) {
+
+					$this->expects(['deliveryCountry', 'invoiceCity']);
+
+					$this['invoiceCountryKept'] = (
+						$this->hasInvoiceAddress() === FALSE and
+						$eCountry->is($this['deliveryCountry'])
+					);
+
+				}
+
+				return TRUE;
 
 			});
 
@@ -1101,6 +1198,25 @@ class Customer extends CustomerElement {
 				} else {
 					return TRUE;
 				}
+
+			})
+			// Les groupes d'un client sont de son type (`groups.owned`) : changer l'un sans écrire les autres laisserait un
+			// professionnel dans un groupe de particuliers
+			->addAfterCheck('groups', function(?string $category, \PropertyList $l): bool {
+
+				if(
+					$l->for === 'create' or
+					$l->hasProperty('groups')
+				) {
+					return TRUE;
+				}
+
+				$this->expects(['type', 'groups']);
+
+				return (
+					$category === $this['type'] or
+					$this['groups'] === []
+				);
 
 			})
 			// Si on change de catégorie, la cagnotte doit être vide
@@ -1227,11 +1343,16 @@ class Customer extends CustomerElement {
 			})
 			->addAfterCheck('associate', function(?string $class): bool {
 
-				return (
-					$this['accountingNature'] === NULL or
-					$class === NULL or
-					CustomerLib::acceptSelfConsumptionAccount($this, $class)
-				);
+				if(
+					$this['accountingNature'] !== NULL and
+					$class !== NULL and
+					CustomerLib::acceptSelfConsumptionAccount($this, $class) === FALSE
+				) {
+					// Le compte admis dépend de la forme de la structure (`CustomerLib::isSelfConsumptionCounterpart()`)
+					throw new \FailException('selling\Customer::accountingAccountNumber.associate', ['eStructure' => $this['structure']]);
+				}
+
+				return TRUE;
 
 			});
 
@@ -1296,12 +1417,10 @@ class Customer extends CustomerElement {
 				\structure\Structure::prepareSiret($this, $siret);
 
 			})
-			->replaceCheck(fn(?string &$siret) => \structure\Structure::checkSiret($siret));
+			->replaceCheck(fn(?string &$siret) => \structure\Structure::checkSiret($siret))
+			->addAfterCheck('empty', fn(?string $siret, \PropertyList $l): bool => ($l->for !== 'electronicAddress' or $siret !== NULL));
 
 		$l->property('vatNumber')
-			// Le refus du cast porterait la clé `vatNumber.check`, dont le message attend le pays que seul checkVatNumber() lui
-			// passe : un tableau est donc refusé avant lui, sous sa propre clé
-			->addBeforeCast('array', fn(mixed $value): bool => is_array($value) === FALSE)
 			->addAfterCast('type', function(?string &$vatNumber) {
 
 				if($this['type'] === \user\User::PRIVATE) {
@@ -1342,9 +1461,10 @@ class Customer extends CustomerElement {
 			})
 			->addAfterCheck('intracom', function(string $vatApplication, \PropertyList $l): bool {
 
-				$l->skipIfInvalid('vatNumber');
-
 				if($vatApplication === self::INTRACOM) {
+
+					$l->skipIfInvalid('vatNumber');
+
 					return (
 						$this->isEuropeanUnion() and
 						$this['vatNumber'] !== NULL
@@ -1388,8 +1508,7 @@ class Customer extends CustomerElement {
 					return TRUE;
 				}
 
-				// On ne peut pas vérifier : la dev n'interroge pas l'annuaire, et hier est coupé, son appel ne partirait pas
-				if($this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or \invoicing\PlatformLib::exists() === FALSE or in_array(LIME_ENV, [ENV_DEV, ENV_YESTERDAY], TRUE)) {
+				if($this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or \invoicing\PlatformLib::isAddressDirectoryOpen() === FALSE) {
 					return TRUE;
 				}
 
@@ -1416,8 +1535,7 @@ class Customer extends CustomerElement {
 					return TRUE;
 				}
 
-				// On ne peut pas vérifier : la dev n'interroge pas l'annuaire, et hier est coupé, son appel ne partirait pas
-				if($this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or \invoicing\PlatformLib::exists() === FALSE or in_array(LIME_ENV, [ENV_DEV, ENV_YESTERDAY], TRUE)) {
+				if($this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or \invoicing\PlatformLib::isAddressDirectoryOpen() === FALSE) {
 					return TRUE;
 				}
 
@@ -1470,7 +1588,8 @@ class Customer extends CustomerElement {
 					)
 				);
 
-			});
+			})
+			->acceptStored(['check'], ['category']);
 
 		// Un groupe qui n'est pas un groupe de la structure se refuse : écarté en silence, il viderait les groupes du client.
 		// Un groupe de l'autre type n'est écarté que par un changement de catégorie écrit en même temps, que le
@@ -1530,12 +1649,57 @@ class Customer extends CustomerElement {
 
 			});
 
+		// Ce que la catégorie ou le pays de facturation du client efface plus haut se refuse à un logiciel connecté. Une
+		// catégorie refusée laisse au client son type d'avant : ces champs ne se jugent pas sans elle
+		foreach(['firstName', 'lastName', 'commercialName', 'contactName', 'siret', 'vatNumber', 'vatApplication'] as $property) {
+
+			$l->property($property)
+				->refuseReplaced(function(?string $value, \PropertyList $l): ?string {
+
+					$l->skipIfInvalid('category');
+
+					return $value;
+
+				});
+
+		}
+
+		// Le nom d'un particulier ou d'un professionnel se déduit d'autres champs après la construction
+		// (CustomerLib::fillName()) : le nom envoyé se compare à celui-là, une fois ces champs acceptés
+		$l->property('name')
+			->refuseReplaced(function(?string $name, \PropertyList $l): ?string {
+
+				$l->skipIfInvalid('category');
+
+				if($this->getCategory() === Customer::COLLECTIVE) {
+					return $name;
+				}
+
+				$l->skipIfInvalid(match($this->getCategory()) {
+					Customer::PRO => ['commercialName'],
+					Customer::PRIVATE => ['firstName', 'lastName']
+				});
+
+				return CustomerLib::calculateName($this);
+
+			});
+
+		// L'annuaire complète l'adresse ou en corrige le schéma (étape `exists`) : seul son effacement est un refus
+		$l->property('electronicAddress')
+			->refuseReplaced(function(?string $electronicAddress, \PropertyList $l): ?string {
+
+				$l->skipIfInvalid('category');
+
+				return ($electronicAddress === NULL) ? NULL : (string)$l->input['electronicAddress'];
+
+			});
+
 	}
 
 	public function build(array $properties, array $input, \PropertyList $l = new \PropertyList()): void {
 
-		\user\User::propertyAddress('delivery', $properties);
-		\user\User::propertyAddress('invoice', $properties);
+		\user\User::propertyAddress('delivery', $properties, $l);
+		\user\User::propertyAddress('invoice', $properties, $l);
 
 		parent::build($properties, $input, $l);
 

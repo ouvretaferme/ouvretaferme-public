@@ -111,7 +111,7 @@ class DateEnrollmentStateMailTest extends LearningDateFixtureTest {
 		$eCommunity = \structure\CommunityLib::getByStructure($this->eStructureNetwork);
 
 		$this->assertTrue($eDateProposed->isWaitingForNew(), 'la personne suivante irait sur la liste, ce que le lien dit');
-		$this->assertTrue(str_contains(\main\TrainingUi::getEnroll($eCommunity, $eDateProposed, 'btn'), s("Liste d'attente")), 'le lien est celui de la liste d\'attente');
+		$this->assertTrue(str_contains(\main\TrainingUi::getEnroll($eCommunity, $eDateProposed, 'btn'), s("S'inscrire en liste d'attente")), 'le lien est celui de la liste d\'attente');
 
 	}
 

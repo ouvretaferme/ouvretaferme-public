@@ -183,10 +183,9 @@ class ConfigurationUi {
 				$panels .= $form->dynamicGroups($eConfiguration, ['invoiceHeader', 'invoiceFooter']);
 
 				$panels .= '<div class="util-block-info">';
-					$panels .= '<h4>'.s("Personnaliser la nomenclature des factures").'</h4>';
+					$panels .= '<h4>'.s("Numérotation des factures").'</h4>';
 					$panels .= '<p>'.s("La loi interdit de supprimer une facture et les documents comptables doivent être tenus sans altération d’aucune sorte. L’administration fiscale a besoin de vérifier la bonne continuité de votre numérotation de facturation. Un trou dans la numérotation constitue une infraction fiscale.").'</p>';
-					$panels .= '<p>'.s("Si vous intégrez dans le préfixe de numérotation des factures l'année en cours, {siteName} se chargera chaque 1<sup>er</sup>
- janvier de mettre la nouvelle année et recommencer la numérotation à 1.").'</p>';
+					$panels .= '<p>'.s("Si le préfixe contient l'année en cours, il est mis à jour chaque 1<sup>er</sup> janvier et la numérotation recommence à 1.").'</p>';
 					$panels .= $form->dynamicGroups($eConfiguration, ['invoicePrefix', 'documentInvoices']);
 				$panels .= '</div>';
 
@@ -278,7 +277,8 @@ class ConfigurationUi {
 			$h .= $form->dynamicGroups($eConfiguration, ['walletOnline']);
 			$h .= '<div class="selling-configuration-wallet-online">';
 				if($eConfiguration['amapProducer']) {
-					$h .= $form->section(content: \main\DesignUi::getCallout('info', s("Une échéance payée par carte recharge la cagnotte de l'adhérent de son montant arrondi à l'euro supérieur, au moins du minimum ci-dessous, et le surplus reste dans sa cagnotte. Une échéance qui dépasse le maximum n'est pas payable par carte.")));
+					// Premier enfant d'un conteneur que configuration.css masque, ce groupe porte lui-même sa marge, que la règle de form.css n'atteint pas
+					$h .= $form->group(attributes: ['class' => 'mt-1'], content: \main\DesignUi::getCallout('info', s("Quand un adhérent paie une échéance par carte, sa cagnotte est rechargée du montant de l'échéance arrondi à l'euro supérieur, ou du montant minimal si l'échéance est plus petite. Le surplus reste dans sa cagnotte. Une échéance plus élevée que le montant maximal ne peut pas être payée par carte.")));
 				}
 				$h .= $form->dynamicGroups($eConfiguration, ['walletOnlineDefault', 'walletOnlineMin', 'walletOnlineMax']);
 			$h .= '</div>';
@@ -351,7 +351,7 @@ class ConfigurationUi {
 					).'</div>',
 					'<div>'.
 						'<a href="/mail/customize:create?structure='.$eStructure['id'].'&type='.$customizePrivate.'" class="btn btn-outline-primary">'.s("Personnaliser l'e-mail").'</a>'.
-						($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir sur le titre et le contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
+						($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir au titre et au contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
 					'</div>'
 				);
 
@@ -382,7 +382,10 @@ class ConfigurationUi {
 						).'</div>',
 						'<div>'.
 							'<a href="/mail/customize:create?structure='.$eStructure['id'].'&type='.$customizePro.'" class="btn btn-outline-primary">'.s("Personnaliser l'e-mail").'</a>'.
-							($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.s("Revenir sur le titre et le contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
+							($eCustomize->notEmpty() ? ' <a data-ajax="/mail/customize:doDelete" post-id="'.$eCustomize['id'].'" data-confirm="'.match($type) {
+								'order-form', 'delivery-note', 'invoice', 'reminder' => s("Réinitialiser cet e-mail ? Vos clients professionnels recevront l'e-mail configuré pour les clients particuliers."),
+								'reminder-second' => s("Revenir au titre et au contenu par défaut ?"),
+							}.'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>' : '').
 						'</div>'
 					);
 
@@ -543,7 +546,7 @@ class ConfigurationUi {
 			'invoiceLateFees' => s("Mention relative aux pénalités de retard"),
 			'invoiceDiscount' => s("Mention relative à l’escompte ou à son absence"),
 			'invoiceVatArticle293' => s("Mention <i>TVA non applicable, art. 293 B du Code général des impôts</i> si vous n'êtes pas redevable de la TVA"),
-			'documentCopy' => s("Recevoir une copie sur l'adresse e-mail de la structure des documents que vous envoyez aux clients"),
+			'documentCopy' => s("Recevoir sur l'adresse e-mail de la structure une copie des documents que vous envoyez aux clients"),
 			'marketSaleClosing' => s("Clôture des ventes de la caisse"),
 			'pdfGrid' => s("Nombre de commandes par page dans les exports PDF"),
 			'pdfNaturalOrder' => s("Trier les commandes et les étiquettes exportées en PDF pour faciliter la découpe"),
@@ -569,7 +572,7 @@ class ConfigurationUi {
 		switch($property) {
 
 			case 'documentInvoices' :
-				$d->labelAfter = \util\FormUi::info(s("Si le numéro indiqué est déjà utilisé, alors le système affectera le premier numéro suivant non utilisé."));
+				$d->labelAfter = \util\FormUi::info(s("Si ce numéro est déjà utilisé, le premier numéro libre qui suit est attribué."));
 				break;
 
 			case 'defaultVat' :
@@ -592,7 +595,7 @@ class ConfigurationUi {
 					90 => s("Clôture automatique 90 jours après la vente"),
 					365 => s("Clôture automatique 1 an après la vente"),
 				];
-				$d->after = \util\FormUi::info(s("Vous avez l'obligation légale de clôturer les ventes réalisées avec la caisse enregistreuse. {siteName} le fait automatiquement avec un délai après la vente que vous choisissez."));
+				$d->after = \util\FormUi::info(s("Vous avez l'obligation légale de clôturer les ventes de la caisse enregistreuse. Elles sont clôturées automatiquement après le délai que vous choisissez."));
 				break;
 
 			case 'paymentMode' :
@@ -627,7 +630,7 @@ class ConfigurationUi {
 
 			case 'pdfNaturalOrder' :
 				$d->field = 'yesNo';
-				$d->labelAfter = \util\FormUi::info(s("Les étiquettes devront être coupées empilées après impression et déposées l'une sur l'autre du coin haut gauche au coin bas droite des feuilles pour conserver le tri"));
+				$d->labelAfter = \util\FormUi::info(s("Pour garder le tri, coupez les feuilles empilées, puis posez les piles l'une sur l'autre, de celle en haut à gauche à celle en bas à droite."));
 				break;
 
 			case 'defaultElectronicAddress' :
@@ -811,7 +814,7 @@ class ConfigurationUi {
 
 			case 'walletHasAccounts':
 				$d->field = 'yesNo';
-				$d->after = \util\FormUi::info(s("En enregistrant directement des numéros de compte pour les opérations liées aux cagnottes, vous pourrez les importer très facilement dans votre comptabilité."));
+				$d->after = \util\FormUi::info(s("Avec ces numéros de compte, vous pourrez importer les opérations des cagnottes dans votre comptabilité."));
 				break;
 
 			case 'walletCustomerAccountNumber':

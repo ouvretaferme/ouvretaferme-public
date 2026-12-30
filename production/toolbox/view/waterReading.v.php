@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/outils/eau', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_WATER;
 
 	$t->title = s("Consommation d'eau");

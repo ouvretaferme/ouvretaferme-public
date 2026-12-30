@@ -17,3 +17,16 @@
 
 ## Couleurs
 - Clair `#93cc58`, moyen `#5ea63a`, sombre `#3c7a2c`.
+
+## Reprise du 2026-12-21
+- Lu avant par les juges : jeune plante, gingembre. Cause : des tiges presque nues à quelques feuilles en lame faisaient une graminée ou un gingembre.
+- Trait qui lève la confusion : des tiges serrées garnies du pied à la pointe de longues feuilles étroites écartées.
+- Hauteur et emprise du module inchangées ; triangles 68 avant, maximum 102.
+- Source : port de l'espèce tel que les fiches botaniques le décrivent, sans photo mesurée.
+- Tour 1 : feuilles longues, lu graminée. Reprise : tiges ramifiées, feuilles courtes à plat.
+
+## Version 5.6, 2026-12-21
+- Ce qui confondait une version essayée avant celle-ci : des feuilles courtes et larges, clairsemées, lues comme une jeune plante quelconque.
+- Trait retenu : un buisson de tiges fines garnies du pied à la pointe de feuilles d'osier étroites, entières et écartées.
+- Triangles 98, maximum 102 ; hauteur et emprise du module inchangées.
+- Source : Royal Horticultural Society (feuilles étroites lancéolées de 2 à 8 cm sur 5 à 8 mm) https://www.rhs.org.uk/plants/1632/artemisia-dracunculus/details.

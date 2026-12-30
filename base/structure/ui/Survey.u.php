@@ -33,15 +33,55 @@ class SurveyUi {
 		}
 
 		return \main\DesignUi::getStartPoster(
-			title: s("Votre bilan de {siteName}"),
-			word: s("bilan"),
-			content: '<p>'.s("Cette enquête nous sert à savoir ce que vous utilisez dans le logiciel, univers par univers, ce qui vous convient et ce qui vous manque.").'</p><p>'.s("Les questions ouvertes sont celles qui nous apprennent le plus. Que ce soit un geste trop long, une erreur qui revient, un tableur que vous tenez encore à côté, tout nous intéresse !").'</p>',
-			friend: 'abeille',
+			title: s("Votre avis sur {siteName}"),
+			word: s("avis"),
+			content: '<p>'.s("L'équipe de {siteName} veut savoir ce que vous utilisez dans le logiciel, univers par univers, ce qui vous convient et ce qui vous manque.").'</p><p>'.s("Les questions ouvertes sont celles qui renseignent le plus l'équipe, qu'il s'agisse d'un geste trop long, d'une erreur qui revient ou d'un tableur que vous tenez encore à côté.").'</p>',
+			friend: 'questionnaire',
 			offer: $offer,
 			offerLast: TRUE,
 			offerFriendBesideName: TRUE,
 			friendAbove: TRUE
 		);
+
+	}
+
+	/**
+	 * Le choix de la structure pour laquelle répondre, sur les cartes de la sentinelle « x », chacune ouvrant l'enquête de
+	 * la sienne à l'adresse que la page lui a posée (`urlRequested`). Celles que leur abonnement n'y ouvre pas suivent,
+	 * sans lien, sous ce qui les en écarte, écrit une fois.
+	 */
+	public static function getStructureChoice(\Collection $cStructure): string {
+
+		$cStructureAccepted = $cStructure->find(fn(Structure $eStructure) => $eStructure['acceptSurvey']);
+		$cStructureRefused = $cStructure->find(fn(Structure $eStructure) => $eStructure['acceptSurvey'] === FALSE);
+
+		$h = '';
+
+		if($cStructureAccepted->notEmpty()) {
+
+			if($cStructureAccepted->count() > 1) {
+				$h .= '<h3>'.s("Pour quelle structure répondez-vous ?").'</h3>';
+			}
+
+			$h .= new StructureSentinelUi()->getChoice($cStructureAccepted);
+
+		}
+
+		if($cStructureRefused->notEmpty()) {
+
+			$h .= '<h3>'.s("Structures non abonnées").'</h3>';
+
+			$h .= '<div class="util-cards util-cards-3 util-cards-rows-sm-down">';
+
+				foreach($cStructureRefused as $eStructure) {
+					$h .= '<div class="util-deck">'.\main\DesignUi::getDeckHeadVisual(StructureUi::getLogo($eStructure, '4rem'), encode($eStructure['name'])).'</div>';
+				}
+
+			$h .= '</div>';
+
+		}
+
+		return $h;
 
 	}
 
@@ -68,7 +108,7 @@ class SurveyUi {
 	private static function getLockText(?string $offer, bool $trial = FALSE): string {
 
 		if($trial) {
-			return s("L'enquête n'est pas comprise dans votre essai et s'ouvre avec la souscription à l'offre {offer}.", ['offer' => $offer]);
+			return s("L'enquête n'est pas comprise dans votre essai. Souscrivez à l'offre {offer} pour y répondre.", ['offer' => $offer]);
 		}
 
 		return s("L'enquête est réservée aux abonnés.");
@@ -252,8 +292,8 @@ class SurveyUi {
 			$h .= '<div class="structure-survey-missing-rank"><span class="badge badge-primary">'.s("Priorité").'</span></div>';
 			$h .= '<div>'.$form->text('missing[]', $line, ['maxlength' => Survey::MISSING_LENGTH, 'placeholder' => s("Un besoin")]).'</div>';
 			$h .= '<div class="structure-survey-missing-actions">';
-				$h .= '<a onclick="StructureSurvey.upMissing(this)" class="btn btn-outline-primary structure-survey-missing-up">'.\Asset::icon('arrow-up').' '.s("Monter").'</a>';
-				$h .= '<a onclick="StructureSurvey.removeMissing(this)" class="btn btn-outline-secondary">'.\Asset::icon('trash').' '.s("Retirer").'</a>';
+				$h .= '<a onclick="StructureSurvey.upMissing(this)" class="btn btn-outline-primary structure-survey-missing-gesture structure-survey-missing-up">'.\Asset::icon('arrow-up').' <span class="util-icon-name-sm-down">'.s("Monter").'</span></a>';
+				$h .= '<a onclick="StructureSurvey.removeMissing(this)" class="btn btn-outline-secondary structure-survey-missing-gesture">'.\Asset::icon('trash').' <span class="util-icon-name-sm-down">'.s("Retirer").'</span></a>';
 			$h .= '</div>';
 		$h .= '</div>';
 
@@ -283,7 +323,7 @@ class SurveyUi {
 			'useful' => s("Qu'est-ce qui vous sert le plus ?"),
 			'missing' => s("Qu'est-ce qui manque le plus au logiciel aujourd'hui ?"),
 			'otherSoftware' => s("Quels outils utilisez-vous en dehors de {siteName}, et pour quoi faire ?"),
-			'comment' => s("Avez-vous autre chose à nous dire ?"),
+			'comment' => s("Avez-vous autre chose à dire à l'équipe de {siteName} ?"),
 		]);
 
 		switch($property) {
@@ -313,11 +353,11 @@ class SurveyUi {
 			case 'productionMissing' :
 			case 'commercialisationMissing' :
 			case 'accountingMissing' :
-				$d->labelAfter = \util\FormUi::info(s("Une fonctionnalité absente, un geste trop long, une erreur qui revient. Si vous avez arrêté, dites-nous pourquoi."));
+				$d->labelAfter = \util\FormUi::info(s("Une fonctionnalité absente, un geste trop long, une erreur qui revient. Si vous avez arrêté, dites pourquoi."));
 				break;
 
 			case 'missing' :
-				$d->labelAfter = \util\FormUi::info(s("Un besoin par ligne. Placez en premier celui que nous devrions développer avant tous les autres."));
+				$d->labelAfter = \util\FormUi::info(s("Un besoin par ligne, le plus important en premier."));
 				$d->field = fn(\util\FormUi $form, Survey $e) => SurveyUi::getMissing($form, $e->empty() ? [] : $e['missing']);
 				break;
 

@@ -33,6 +33,11 @@ class DateSalesApiTest extends \catalog\CatalogFixtureTest {
 	/** Une boutique collective tenue par $eStructureHost, rejointe par $eStructureJoined s'il y en a un, avec une date. */
 	private function createSharedDate(\structure\Structure $eStructureHost, \structure\Structure $eStructureJoined = new \structure\Structure()): Date {
 
+		// Les réglages des deux structures avant la boutique et l'entrée du producteur, qui allument une fonctionnalité, et
+		// F1 en tête : dans un autre ordre, deux tests s'interbloquent (`\structure\FixtureLib::lockRegimeRows()`).
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+		\structure\FixtureLib::lockRegimeRows($this->getStructureOther());
+
 		// Créée hors requête, avant que le premier appel n'ait posé l'utilisateur en ligne :
 		// createdBy resterait nul, que la colonne refuse (cf ApiData::authorized())
 		\user\ConnectionLib::setOnline(\user\UserLib::getById(\user\UserSetting::$apiUserId));

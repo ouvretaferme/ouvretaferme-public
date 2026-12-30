@@ -198,6 +198,44 @@ class HomeCommunityTest extends \Test {
 
 	}
 
+	/**
+	 * La rangée des réseaux et des groupes de l'accueil ne nomme que ce qu'elle contient.
+	 */
+	public function testTheLauncherNamesWhatItContains(): void {
+
+		$getCommunity = fn(int $id, string $communityType) => new \structure\Structure([
+			'id' => $id,
+			'name' => 'Structure '.$id,
+			'type' => \structure\Structure::COMMUNITY,
+			'communityType' => $communityType,
+			'status' => \structure\Structure::ACTIVE,
+			'logo' => NULL,
+			'defaultLogo' => NULL
+		]);
+
+		$eStructureNetwork = $getCommunity(4000000000, \structure\Structure::NETWORK);
+		$eStructureNetworkOther = $getCommunity(4000000001, \structure\Structure::NETWORK);
+		$eStructureEducation = $getCommunity(4000000002, \structure\Structure::EDUCATION);
+
+		foreach([
+			['Mes réseaux', [$eStructureNetwork, $eStructureNetworkOther]],
+			['Mon réseau', [$eStructureNetwork]],
+			['Mon groupe', [$eStructureEducation]],
+			['Mes réseaux et groupes', [$eStructureEducation, $eStructureNetwork]]
+		] as [$title, $structures]) {
+
+			$ccStructure = new \Collection([\structure\Structure::COMMUNITY => new \Collection($structures)])->setDepth(2);
+
+			$html = new HomeUi()->getStructures(new \user\User(), $ccStructure, new \structure\Structure(), new \Collection(), new \Collection(), FALSE, $ccStructure, FALSE, new \Collection(), new \Collection(), new \Collection(), 0);
+
+			preg_match_all('/<h2>(.*?)<\/h2>/', $html, $matches);
+
+			$this->assertEquals([$title], $matches[1], count($structures).' dans la rangée');
+
+		}
+
+	}
+
 	private function getUser(string $email = self::EMAIL): \user\User {
 
 		return \user\User::model()
@@ -237,15 +275,13 @@ class HomeCommunityTest extends \Test {
 		try {
 			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, 'index'), $data);
 			throw new \Exception('l\'accueil n\'a levé aucune vue');
-		} catch(\ViewAction $action) {
+		} catch(\ViewAction) {
 			// La vue que la page lève, rendue plus bas.
 		} finally {
 			$requestMethod->setValue(NULL, $requestMethodInitial);
 		}
 
-		require_once \Package::getFileFromUri('main/index', 'view');
-
-		$view = \View::get('logged', $action);
+		$view = $this->getView('main/index', 'logged');
 		$template = new \ReflectionMethod(\View::class, 'getTemplate')->invoke($view);
 		$template->setData($data);
 

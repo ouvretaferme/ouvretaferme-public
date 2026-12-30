@@ -34,7 +34,8 @@ new Page(function($data) {
 
 		$data->search = new Search([
 			'financialYearComparison' => $comparison,
-			'netOnly' => GET('netOnly', 'bool', FALSE)
+			'netOnly' => GET('netOnly', 'bool', FALSE),
+			'gross' => GET('gross', 'bool', FALSE)
 		], GET('sort'));
 
 		$data->eFinancialYearComparison = \financialYear\FinancialYearLib::getComparison($data->eStructure['eFinancialYear'], match($data->view) {
@@ -53,7 +54,9 @@ new Page(function($data) {
 			\financialYear\FinancialYearLib::prepareForVatSettings($data->eStructure, $data->eStructure['eFinancialYear']);
 		}
 
-		if($data->subscriptionClosed === FALSE and $data->eStructure->conf()['hasVat'] and $data->hasVatSettings and $data->eStructure->isLegalInfo()) {
+		$data->hasVatDeclarations = ($data->subscriptionClosed === FALSE and \overview\AnalysisLib::hasVat($data->eStructure, $data->eStructure['eFinancialYear']));
+
+		if($data->hasVatDeclarations and $data->hasVatSettings and $data->eStructure->isLegalInfo()) {
 
 			$data->allPeriods = \vat\VatLib::getAllPeriodForDeclaration($data->eStructure, $data->eStructure['eFinancialYear']);
 			$data->cDeclaration = \vat\DeclarationLib::getAll(array_column($data->allPeriods, 'from'));
@@ -180,6 +183,11 @@ new Page(function($data) {
 						$data->taxReturnForm === \taxReturn\TaxReturnLib::FORM_2065_2033 or
 						$data->eFinancialYear->isRealGeneral()
 					) and
+					// Hors du plan agricole, la carte ne mène qu'à une liasse déposée avant que la liasse s'y ferme
+					(
+						\taxReturn\TaxReturnLib::acceptPlan($data->eStructure, $data->eFinancialYear) or
+						\taxReturn\DepositLib::getCurrent($data->eFinancialYear)->notEmpty()
+					) and
 					$data->eStructure->acceptSoftware(\structure\Structure::SOFTWARE_MANAGEMENT)
 				);
 
@@ -206,6 +214,19 @@ new Page(function($data) {
 				$data->ancillaryState = \taxReturn\TaxReturnLib::ANCILLARY_NONE;
 				$data->ancillaryForm = NULL;
 
+				// Une forme que rien ne classe garde la liasse qu'elle a déposée, qui fait foi
+				$data->taxReturnDepositedForm = NULL;
+
+				if($data->hasTaxReturn and $data->eFinancialYear->isLegalFormKnown() === FALSE) {
+
+					$eDeposit = \taxReturn\DepositLib::getCurrent($data->eFinancialYear);
+
+					if($eDeposit->notEmpty()) {
+						$data->taxReturnDepositedForm = $eDeposit->getForm();
+					}
+
+				}
+
 				// La carte du réel normal suit l'impôt saisi, ou à défaut celui que propose la catégorie juridique
 				$data->taxSystemForm = $data->hasTaxSystem ?
 					\taxReturn\TaxReturnLib::getForm($data->eFinancialYear, incomeTax: $data->eFinancialYear->isCorporateTax() ? \financialYear\FinancialYear::IS : \financialYear\FinancialYear::IR) :
@@ -223,9 +244,11 @@ new Page(function($data) {
 					$data->ancillaryState = $ancillary['state'];
 					$data->ancillaryForm = \taxReturn\TaxReturnLib::getForm($data->eFinancialYear, $ancillary);
 
-					// La liasse fermée par son activité annexe le dit sur sa page, la carte n'a pas de contrôle à compter
+					// La liasse fermée par son activité annexe ou par une forme que rien ne classe le dit sur sa page, la
+					// carte n'a pas de contrôle à compter
 					if(
 						$data->hasTaxReturn and
+						$data->eFinancialYear->isLegalFormKnown() and
 						in_array($data->taxReturnForm, [\taxReturn\TaxReturnLib::FORM_2139, \taxReturn\TaxReturnLib::FORM_2143], TRUE) and
 						in_array($ancillary['state'], \taxReturn\TaxReturnLib::ANCILLARY_CLOSED, TRUE) === FALSE
 					) {
@@ -251,6 +274,7 @@ new Page(function($data) {
 
 				if(
 					$data->hasTaxReturn and
+					$data->eFinancialYear->isLegalFormKnown() and
 					$data->taxReturnForm === \taxReturn\TaxReturnLib::FORM_2065_2033
 				) {
 
@@ -281,6 +305,7 @@ new Page(function($data) {
 					$data->eFinancialYear,
 					\financialYear\FileLib::TYPE_ACCOUNTING
 				);
+				$data->eFinancialYear['isFullyImported'] = \financialYear\ImportLib::isFullyImported($data->eFinancialYear);
 
 				// La synthèse se compare d'office à l'exercice précédent : c'est la lecture attendue
 				// sur une page de résumé, le choix libre reste sur les analyses détaillées
@@ -439,6 +464,35 @@ new Page(function($data) {
 					\financialYear\DocumentLib::CLOSING_PROVISIONAL,
 				]);
 
+				// Une lecture des écritures de tiers pour le bilan, l'exercice comparé et les comptes compensés
+				$cOperationThirdParty = \overview\BalanceSheetLib::getThirdPartyOperations(
+					($data->eFinancialYearComparison->notEmpty() and $data->eFinancialYearComparison['startDate'] > $data->eStructure['eFinancialYear']['startDate']) ?
+						$data->eFinancialYearComparison :
+						$data->eStructure['eFinancialYear']
+				);
+
+				// Le bilan d'ouverture provisoire est la clôture de l'exercice précédent
+				$data->eFinancialYearOffset = $data->isProvisionalOpening ? $data->eFinancialYearPrevious : $data->eStructure['eFinancialYear'];
+				$data->isOpeningOffset = ($data->isOpening and $data->isProvisionalOpening === FALSE);
+				$data->thirdPartyOffsets = $data->eFinancialYearOffset->empty() ? [] : \overview\BalanceSheetLib::getThirdPartyOffsets(
+					$data->eFinancialYearOffset,
+					$data->isOpeningOffset,
+					$cOperationThirdParty
+				);
+				$data->hashesWithoutThirdParty = ($data->eStructure->canManageAccounting() and $data->eFinancialYearOffset->notEmpty()) ?
+					\overview\BalanceSheetLib::getHashesWithoutThirdParty(
+						$data->eFinancialYearOffset,
+						$data->isOpeningOffset,
+						array_map(strval(...), array_keys(array_filter($data->thirdPartyOffsets, fn(array $offset) => $offset['opposed'] > 0.0))),
+						$cOperationThirdParty
+					) :
+					NULL;
+				$data->hashesLocked = ($data->hashesWithoutThirdParty === NULL) ? [] : \overview\BalanceSheetLib::getHashesLocked(
+					$data->eFinancialYearOffset,
+					$data->isOpeningOffset,
+					array_diff_key(array_filter($data->thirdPartyOffsets, fn(array $offset) => $offset['opposed'] > 0.0), $data->hashesWithoutThirdParty)
+				);
+
 				[
 					'balanceSheetData' => $data->balanceSheetData,
 					'totals' => $data->totals,
@@ -449,7 +503,8 @@ new Page(function($data) {
 					$data->eStructure['eFinancialYear'],
 					$data->eFinancialYearComparison,
 					$data->currentBilanType,
-					$isDetailed
+					$isDetailed,
+					$cOperationThirdParty
 				);
 
 				if($data->sheet !== NULL and $data->sheet['debtTerm'] !== NULL) {
@@ -481,11 +536,59 @@ new Page(function($data) {
 					\journal\OperationLib::countByFinancialYear($data->eStructure['eFinancialYear'])
 				);
 
-				// Écarts registre des fiches ↔ écritures 2xx (immos au registre sans écriture, ou
-				// inversement). Hors ouverture provisoire, qui affiche la clôture de N-1 et non l'exercice courant.
-				$data->brutDiscrepancies = $data->isProvisionalOpening ? [] : \asset\AssetLib::getBrutDiscrepancies($data->eStructure['eFinancialYear'], \asset\AssetLib::getAssetsByFinancialYear($data->eStructure['eFinancialYear']));
+				// Un exercice clos ne reçoit plus d'écriture : les gestes qui en passent une mènent au premier exercice ouvert qui
+				// le suit, et non au dernier, que la structure a pu ouvrir d'avance. Les exercices ouverts sont lus du plus récent au plus ancien
+				$data->eFinancialYearOpen = $data->eStructure['eFinancialYear'];
 
-				$data->cAccount = \account\AccountLib::askByClasses(\overview\BalanceSheetLib::getAccountClasses($data->balanceSheetData));
+				if($data->eFinancialYearOpen->acceptAdd() === FALSE) {
+
+					$cFinancialYearOpen = \financialYear\FinancialYearLib::getOpenFinancialYears()->find(fn($eFinancialYear) => $eFinancialYear['startDate'] > $data->eStructure['eFinancialYear']['endDate']);
+
+					$data->eFinancialYearOpen = $cFinancialYearOpen->empty() ? new \financialYear\FinancialYear() : $cFinancialYearOpen->last();
+
+				}
+
+				// Écarts registre des fiches ↔ écritures 2xx (immos au registre sans écriture, ou
+				// inversement). Hors bilan d'ouverture : l'écart se mesure à la clôture, sur les écritures de tout l'exercice.
+				$discrepancies = [];
+				$discrepanciesOther = [];
+
+				if($data->isOpening === FALSE) {
+
+					$cAsset = \asset\AssetLib::getAssetsByFinancialYear($data->eStructure['eFinancialYear']);
+					$discrepancies = \asset\AssetLib::getBrutDiscrepancies($data->eStructure['eFinancialYear'], $cAsset);
+
+					if($data->eStructure['eFinancialYear']->acceptAdd() === FALSE) {
+						$discrepancies = \asset\AssetLib::excludeSettled($discrepancies, $data->eFinancialYearOpen);
+					}
+
+					$discrepanciesOther = \asset\AssetLib::getOtherAccount($data->eStructure['eFinancialYear'], $discrepancies, $cAsset);
+					$discrepancies = \asset\AssetLib::excludeOtherAccount($discrepancies, $discrepanciesOther);
+					$discrepancies = \asset\AssetLib::fillUpdatable($data->eStructure['eFinancialYear'], $discrepancies, $cAsset, $discrepanciesOther);
+
+				}
+
+				$data->brutDiscrepancies = \asset\AssetLib::groupBrutDiscrepancies($discrepancies, $discrepanciesOther);
+
+				foreach(['withoutAsset', 'withoutAssetInProgress'] as $group) {
+					$data->brutDiscrepancies[$group] = \asset\AssetLib::fillPurchases($data->eStructure['eFinancialYear'], $data->brutDiscrepancies[$group], $discrepanciesOther);
+				}
+
+				// Les à-nouveaux d'un exercice reprennent la clôture d'avant : tant qu'elle n'est pas faite, les biens déjà au bilan
+				// manquent à celui-ci. Un exercice séparé de lui par une année manquante ne lui donne rien, ni un livre des
+				// recettes, qui n'a pas de bilan (`FinancialYear::acceptOpen()`)
+				$data->cFinancialYearToClose = $data->eStructure['eFinancialYear']->hasOpeningBalance() ?
+					new \Collection() :
+					\financialYear\FinancialYearLib::getPreviousContiguous(
+						$data->eStructure['eFinancialYear'],
+						fn($eFinancialYear) => $eFinancialYear->isClosed() === FALSE and $eFinancialYear->isCashReceipts() === FALSE
+					);
+
+				$data->cAccount = \account\AccountLib::askByClasses(array_merge(
+					\overview\BalanceSheetLib::getAccountClasses($data->balanceSheetData),
+					array_map(strval(...), array_merge(...array_map(array_keys(...), array_values($data->brutDiscrepancies)))),
+					array_map(fn(int|string $accountLabel) => mb_substr((string)$accountLabel, 0, 3), array_keys($data->thirdPartyOffsets))
+				), $data->eStructure['eFinancialYear']);
 				$data->eStructure['loans'] = \loan\LoanSetting::acceptLinks($data->eStructure) ? \loan\LoanLib::getByAccounts() : [];
 
 				$data->eFinancialYearDocument = \financialYear\DocumentLib::getDocument(
@@ -507,7 +610,7 @@ new Page(function($data) {
 					eFinancialYearComparison: $data->eFinancialYearComparison
 				);
 
-				$data->cAccount = \account\AccountLib::askByClasses(\overview\IncomeStatementLib::getAccountClasses($data->resultData));
+				$data->cAccount = \account\AccountLib::askByClasses(\overview\IncomeStatementLib::getAccountClasses($data->resultData), $data->eStructure['eFinancialYear']);
 				$data->eStructure['loans'] = \loan\LoanSetting::acceptLinks($data->eStructure) ? \loan\LoanLib::getByAccounts() : [];
 
 				$data->eFinancialYearDocument = \financialYear\DocumentLib::getDocument(
@@ -540,6 +643,7 @@ new Page(function($data) {
 				$data->managementFile = \overview\ManagementFileLib::computePages($data->eStructure, $data->eStructure['eFinancialYear'], [$data->managementFilePage], new \loan\Loan()->canRead())[$data->managementFilePage];
 				$data->loansLink = (\loan\LoanSetting::acceptLinks($data->eStructure) and \loan\LoanLib::getWithAccount()->notEmpty());
 				$data->loanCreate = new \loan\Loan()->assertCreate();
+				$data->managementFileComparison = GET('comparison', 'int');
 
 				break;
 
@@ -580,9 +684,6 @@ new Page(function($data) {
 	 * Déposé ici plutôt qu'à la clôture : il arrive après elle — une plaquette d'exercice 2025 est
 	 * datée de mars 2026 — et c'est sur cet écran qu'on vient comparer, le bilan et le compte de
 	 * résultat calculés par l'outil étant juste à côté.
-	 *
-	 * Envoi classique et non ajax, comme le PV d'affectation : la réponse est une redirection vers
-	 * l'écran, pas des instructions ajax que personne n'interpréterait.
 	 */
 	->post('doAccountingFile', function($data) {
 
@@ -590,21 +691,15 @@ new Page(function($data) {
 
 		$fw = new FailWatch();
 
-		// urlOverview() rend un chemin sans query string : le séparateur est donc « ? » et non
-		// « & », faute de quoi le paramètre reste collé au chemin et n'est jamais lu.
-		$url = \structure\StructureUi::urlOverview($data->eStructure).'?';
-
 		\financialYear\FileLib::store(
 			$data->eStructure['eFinancialYear'],
 			\financialYear\FileLib::TYPE_ACCOUNTING,
 			$_FILES['accountingFile'] ?? []
 		);
 
-		if($fw->ko()) {
-			throw new RedirectAction($url.'error='.$fw->getLast());
-		}
+		$fw->validate();
 
-		throw new RedirectAction($url.'success=financialYear\\File::accountingStored');
+		throw new ReloadAction('financialYear', 'File::accountingStored');
 
 	})
 	->post('doDeleteAccountingFile', function($data) {

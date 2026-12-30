@@ -15,7 +15,7 @@ class Tag_0_1betaApi extends \ModuleApi {
 		$this->element(
 			'reference\PlantTag',
 			fn() => [
-				'id', 'fqn', 'usage', 'name'
+				'id', 'fqn', 'productions', 'name'
 			]
 		);
 

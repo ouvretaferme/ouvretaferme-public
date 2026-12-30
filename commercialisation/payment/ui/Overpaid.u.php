@@ -50,7 +50,7 @@ class OverpaidUi {
 		$values = [
 			\selling\Sale::TIP => \util\FormUi::radioOption($labels[\selling\Sale::TIP], annotation: s("gardé, soumis à la TVA de la vente")),
 			\selling\Sale::WALLET => \util\FormUi::radioOption($labels[\selling\Sale::WALLET], reason: $walletClosed, annotation: s("déduit d'un prochain achat")),
-			\selling\Sale::REFUND => \util\FormUi::radioOption($labels[\selling\Sale::REFUND], annotation: s("Enregistrez le remboursement de {value} avec les autres paiements de la vente quand il sera effectué, ou rapprochez-le de l'opération bancaire correspondante.", \util\TextUi::money($e['overpaid']))),
+			\selling\Sale::REFUND => \util\FormUi::radioOption($labels[\selling\Sale::REFUND], annotation: s("Enregistrez le remboursement de {value} avec les autres paiements quand il sera effectué, ou rapprochez-le de l'opération bancaire correspondante.", \util\TextUi::money($e['overpaid']))),
 			\selling\Sale::GAP => \util\FormUi::radioOption($labels[\selling\Sale::GAP], reason: $e['overpaidGap'] ? '' : self::getGapClosed($e), annotation: self::getGapAccount($e)),
 		];
 
@@ -121,7 +121,7 @@ class OverpaidUi {
 
 	/** Le libellé du bouton et le titre du panneau qu'il ouvre. */
 	private static function getTitle(float $overpaid): string {
-		return s("Traiter les {value}", \util\TextUi::money($overpaid));
+		return s("Traiter les {value} payés en trop", \util\TextUi::money($overpaid));
 	}
 
 	/**
@@ -141,24 +141,25 @@ class OverpaidUi {
 	}
 
 	/**
-	 * Les lignes du récapitulatif, sous les montants de la pièce : le pourboire avec sa TVA par taux, la cagnotte, la
-	 * somme à rendre ou l'écart.
+	 * Les lignes du récapitulatif, sous les montants de la pièce : le pourboire avec sa TVA par taux, la cagnotte, ce
+	 * qu'il reste à rendre au client ou l'écart.
 	 */
 	public static function getSummaryRows(\selling\Sale|\selling\Invoice $e): string {
 
-		$e->expects(['overpaidAllocation', 'overpaidAllocationAmount', 'overpaidAccept', 'overpaidTipByVat', 'overpaidRefunded']);
+		$e->expects(['overpaidAllocation', 'overpaidAllocationAmount', 'overpaidAccept', 'overpaidTipByVat', 'overpaidRefundLeft']);
 
 		if($e['overpaidAllocation'] === NULL) {
 			return '';
 		}
 
-		$amount = (float)$e['overpaidAllocationAmount'];
+		// Rendue en partie, la somme à rendre est ce qu'il en reste ; rendue en entier, elle ne se dit plus à rendre
+		$isRefundLeft = ($e['overpaidRefundLeft'] > 0.0);
+		$amount = $isRefundLeft ? $e['overpaidRefundLeft'] : (float)$e['overpaidAllocationAmount'];
 
 		$label = match($e['overpaidAllocation']) {
 			\selling\Sale::TIP => s("Pourboire"),
 			\selling\Sale::WALLET => s("Versé dans la cagnotte"),
-			// Rendue en entier, la somme ne se dit plus à rendre
-			\selling\Sale::REFUND => ($e['overpaidRefunded'] >= $amount) ? s("Rendu au client") : s("À rembourser au client"),
+			\selling\Sale::REFUND => $isRefundLeft ? s("À rembourser au client") : s("Rendu au client"),
 			\selling\Sale::GAP => s("Écart de règlement"),
 		};
 
@@ -167,9 +168,9 @@ class OverpaidUi {
 		}
 
 		// Dans la table des montants d'une vente, le total reste seul en avant
-		$h = '<tr'.(($e['overpaidAllocation'] === \selling\Sale::REFUND and $e['overpaidRefunded'] < $amount) ? ' class="color-warning"' : '').'>';
+		$h = '<tr'.($isRefundLeft ? ' class="color-warning"' : '').'>';
 			$h .= '<td>'.$label.'</td>';
-			$h .= '<td class="sale-summary-value">'.\util\TextUi::money($amount).'</td>';
+			$h .= '<td class="sale-summary-value td-min-content">'.\util\TextUi::money($amount).'</td>';
 		$h .= '</tr>';
 
 		if(
@@ -184,15 +185,15 @@ class OverpaidUi {
 				$excludingVat += $tip['amountExcludingVat'];
 
 				$h .= '<tr class="color-muted">';
-					$h .= '<td class="pl-2">'.s("Dont TVA {value} %", $tip['vatRate']).'</td>';
-					$h .= '<td class="sale-summary-value">'.\util\TextUi::money($tip['vat']).'</td>';
+					$h .= '<td class="pl-2">'.s("Dont TVA {value} %", \util\TextUi::number($tip['vatRate'], NULL)).'</td>';
+					$h .= '<td class="sale-summary-value td-min-content">'.\util\TextUi::money($tip['vat']).'</td>';
 				$h .= '</tr>';
 
 			}
 
 			$h .= '<tr class="color-muted">';
 				$h .= '<td class="pl-2">'.s("Dont montant HT").'</td>';
-				$h .= '<td class="sale-summary-value">'.\util\TextUi::money($excludingVat).'</td>';
+				$h .= '<td class="sale-summary-value td-min-content">'.\util\TextUi::money($excludingVat).'</td>';
 			$h .= '</tr>';
 
 		}
@@ -226,21 +227,21 @@ class OverpaidUi {
 
 			if($e['overpaidAccrual']) {
 				return $e['hasVat'] ?
-					s("Les règlements ne laissent plus {value} en trop. À son import, le remboursement débite le compte du client sans reprendre le pourboire ni sa TVA. Une écriture à la main crédite le compte du client et débite le produit et la TVA du pourboire.", $money) :
-					s("Les règlements ne laissent plus {value} en trop. À son import, le remboursement débite le compte du client sans reprendre le pourboire. Une écriture à la main crédite le compte du client et débite le produit du pourboire.", $money);
+					s("Le trop-perçu n'est plus de {value}. À l'import du remboursement en comptabilité, le compte du client est débité, mais le pourboire et sa TVA restent enregistrés. Passez une écriture à la main qui crédite le compte du client et débite le produit et la TVA du pourboire.", $money) :
+					s("Le trop-perçu n'est plus de {value}. À l'import du remboursement en comptabilité, le compte du client est débité, mais le pourboire reste enregistré. Passez une écriture à la main qui crédite le compte du client et débite le produit du pourboire.", $money);
 			} else {
 				return $e['hasVat'] ?
-					s("Les règlements ne laissent plus {value} en trop. À son import, le remboursement reprend le pourboire et sa TVA dans votre comptabilité.", $money) :
-					s("Les règlements ne laissent plus {value} en trop. À son import, le remboursement reprend le pourboire dans votre comptabilité.", $money);
+					s("Le trop-perçu n'est plus de {value}. À l'import du remboursement en comptabilité, la somme remboursée est déduite du pourboire et de sa TVA.", $money) :
+					s("Le trop-perçu n'est plus de {value}. À l'import du remboursement en comptabilité, la somme remboursée est déduite du pourboire.", $money);
 			}
 
 		}
 
 		return match($e['overpaidAllocation']) {
 			\selling\Sale::WALLET => ($e['overpaidRefunded'] > 0.0) ?
-				s("Les règlements ne laissent plus {value} en trop. Le remboursement a débité la cagnotte du client de la somme rendue.", $money) :
-				s("Les règlements ne laissent plus {value} en trop. La cagnotte du client garde le versement, et votre comptabilité son crédit.", $money),
-			\selling\Sale::REFUND => s("Les règlements ne laissent plus {value} en trop. Votre comptabilité garde la somme à rendre au compte 419, qu'une écriture à la main reprend.", $money),
+				s("Le trop-perçu n'est plus de {value}. La somme remboursée a été retirée de la cagnotte du client.", $money) :
+				s("Le trop-perçu n'est plus de {value}. La somme versée reste dans la cagnotte du client et dans votre comptabilité.", $money),
+			\selling\Sale::REFUND => s("Le trop-perçu n'est plus de {value}. La somme à rembourser au client reste au compte 419. Annulez-la par une écriture à la main.", $money),
 		};
 
 	}

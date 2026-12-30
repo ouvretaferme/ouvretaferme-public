@@ -15,7 +15,7 @@ require_once __DIR__.'/LearningDateFixture.t.php';
  */
 class DateEnrollmentRemindAheadTest extends LearningDateFixtureTest {
 
-	private const CRON = 'main/learning/page/cron/dateEnrollment.p.php';
+	private const CRON = LIME_DIRECTORY.'/main/learning/page/cron/dateEnrollment.p.php';
 
 	/**
 	 * Confirmée à midi pour dans trois jours : le passage de J-1 la prend. Confirmée à midi pour

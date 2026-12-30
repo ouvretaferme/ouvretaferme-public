@@ -12,6 +12,16 @@ div.plant-circle {
 	color: var(--muted);
 }
 
+/* Au bureau, les calibres se suivent sans les bandes de util-table-stack. */
+#panel-size-list .plant-list {
+	--background-even: var(--background-odd);
+}
+
+/* L'image d'une espèce garde au téléphone sa taille du bureau : la seconde rangée du rang part de sous le nom. */
+#plant-manage .plant-list {
+	--util-table-stack-lead: 3rem;
+}
+
 .plant-vignette {
 	display: inline-block;
 	vertical-align: middle;

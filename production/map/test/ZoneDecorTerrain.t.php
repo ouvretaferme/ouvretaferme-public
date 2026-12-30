@@ -138,8 +138,11 @@ class ZoneDecorTerrainTest extends \dev\ApiTest {
 
 	}
 
-	/** Un décor de la scène 3D n'est exposé par l'API ni en lecture ni en écriture, et l'écriture d'une parcelle par l'API garde son terrain. */
-	public function testApiIgnoresDecor(): void {
+	/**
+	 * Un décor de la scène 3D n'est exposé par l'API ni en lecture ni en écriture : une modification qui en porte un est refusée,
+	 * et une modification complète qui n'en porte pas garde le terrain de la parcelle.
+	 */
+	public function testApiRefusesDecor(): void {
 
 		$eZone = $this->createZone();
 		$fw = new \FailWatch();
@@ -163,19 +166,27 @@ class ZoneDecorTerrainTest extends \dev\ApiTest {
 		$this->assertEquals(400, $named['status'], json_encode($named['body']));
 		$this->assertEquals([Zone::DRY, Zone::SAND, Zone::FLOWERY], $this->getTerrain($eZone), 'pas en écriture');
 
-		$full = $this->callApi('PUT', 'zone/{id}', body: [
+		$body = [
 			'name' => 'Parcelle par l\'API',
 			'coordinates' => NULL,
 			'area' => 8000,
 			'seasonFirst' => NULL,
-			'seasonLast' => NULL,
-			'decorGrass' => Zone::LUSH,
-			'decorSoil' => Zone::CLAY,
-			'decorMeadow' => Zone::TUFTED
-		], get: ['id' => $eZone['id']]);
+			'seasonLast' => NULL
+		];
 
-		$this->assertEquals(200, $full['status'], json_encode($full['body']));
-		$this->assertEquals([Zone::DRY, Zone::SAND, Zone::FLOWERY], $this->getTerrain($eZone), 'PUT complet qui les nomme sans les lister');
+		foreach(['decorGrass' => Zone::LUSH, 'decorSoil' => Zone::CLAY, 'decorMeadow' => Zone::TUFTED] as $property => $value) {
+
+			$carried = $this->callApi('PUT', 'zone/{id}', body: $body + [$property => $value], get: ['id' => $eZone['id']]);
+
+			$this->assertEquals([400, ['property_not_written']], [$carried['status'], array_column($carried['body'], 'code')], $property.' : '.json_encode($carried['body']));
+			$this->assertEquals([$eZone['name'], Zone::DRY, Zone::SAND, Zone::FLOWERY], [ZoneLib::getById($eZone['id'])['name'], ...$this->getTerrain($eZone)], $property.', le refus n\'écrit rien');
+
+		}
+
+		$full = $this->callApi('PUT', 'zone/{id}', body: $body, get: ['id' => $eZone['id']]);
+
+		$this->assertEquals([200, 'Parcelle par l\'API'], [$full['status'], $full['body']['name'] ?? NULL], json_encode($full['body']));
+		$this->assertEquals([Zone::DRY, Zone::SAND, Zone::FLOWERY], $this->getTerrain($eZone), 'une modification complète garde le terrain');
 
 	}
 

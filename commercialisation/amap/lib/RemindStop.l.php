@@ -25,8 +25,8 @@ class RemindStopLib extends RemindStopCrud {
 
 	/**
 	 * La fiche qu'une clé désigne, ou une fiche vide quand la clé est fausse, que la fiche n'est pas
-	 * de cette AMAP, qu'elle n'existe plus ou qu'elle n'est plus active : une fiche absorbée par une
-	 * fusion est désactivée, et son lien ne vaut plus.
+	 * de cette AMAP, qu'elle n'existe plus ou qu'une fusion l'a absorbée. L'adhérent sorti de l'AMAP que son
+	 * contrat sert encore reçoit l'e-mail (`RemindLib::getDistributionRecipients()`), donc son lien vaut.
 	 *
 	 * L'AMAP se lit sur la fiche et se confronte à celle de l'adresse : une clé ne se porte pas d'une
 	 * AMAP à l'autre.
@@ -47,7 +47,7 @@ class RemindStopLib extends RemindStopCrud {
 			->select(['id', 'structure', 'status'])
 			->whereId((int)$customerId)
 			->whereStructure($eStructureAmap)
-			->whereStatus(\selling\Customer::ACTIVE)
+			->whereMergedTo(NULL)
 			->get();
 
 		if(

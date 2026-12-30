@@ -15,7 +15,8 @@ class Reconciliation extends ReconciliationElement {
 				],
 				'sale' => \selling\SaleElement::getSelection() + ['customer' => \selling\CustomerElement::getSelection()],
 				'cashflow' => CashflowElement::getSelection() + ['account' => ['id', 'accountNumber']],
-				'invoicing' => \invoicing\InvoicingElement::getSelection(),
+				// Sans son contenu, la facture électronique prend la date de sa facture de vente (\preaccounting\FecLib::getDocumentDate())
+				'invoicing' => \invoicing\InvoicingElement::getSelection() + ['invoice' => ['date']],
 			];
 	}
 
@@ -69,20 +70,21 @@ class Reconciliation extends ReconciliationElement {
 
 	}
 
-	public function needsCustomer(): bool {
+	/**
+	 * L'annulation supprime-t-elle le règlement (`ReconciliationLib::releasePayment()`) ? Seulement celui qu'elle a créé, et
+	 * pas celui d'un marché ou d'une vente de caisse, qui reste l'encaissement de la caisse. Un règlement verrouillé est tenu
+	 * par une ligne de cahier, qui l'écrit en comptabilité : il ne lui reste que son rattachement bancaire à défaire.
+	 */
+	public function acceptDeletePayment(): bool {
 
-		$this->expects(['source']);
+		$this->expects(['source', 'isPaymentCreated']);
 
-		return in_array($this['source'], [Reconciliation::SALE, Reconciliation::INVOICE]);
-
-	}
-
-
-	public function needsThirdParty(): bool {
-
-		$this->expects(['source']);
-
-		return in_array($this['source'], [Reconciliation::INVOICING]);
+		return (
+			$this['isPaymentCreated'] and
+			($this['source'] !== Reconciliation::SALE or in_array($this['sale']['profile'], [\selling\Sale::MARKET, \selling\Sale::SALE_MARKET], TRUE) === FALSE) and
+			$this['payment']['closed'] === FALSE and
+			$this['payment']['locked'] === FALSE
+		);
 
 	}
 
@@ -113,11 +115,35 @@ class Reconciliation extends ReconciliationElement {
 
 	}
 
+	/**
+	 * Le signe d'un règlement de vente, de facture ou de cagnotte dit seul le sens de l'argent : négatif, il rend au
+	 * client, même quand la pièce est positive. Il ne le dit pas pour une facture électronique, dont l'achat se règle en
+	 * positif et sort de la banque : le sens se lit alors sur elle (`isSameDirection()`).
+	 */
+	public function isSamePaymentDirection(\payment\Payment $ePayment): bool {
+
+		$this->expects(['cashflow' => ['type']]);
+
+		return ($ePayment['amountIncludingVat'] > 0.0) === ($this['cashflow']['type'] === Cashflow::CREDIT);
+
+	}
+
 	public function isCompensation(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eElement): bool {
 
 		$isCreditNote = ((float)$eElement['priceIncludingVat'] < 0 or ($eElement instanceof \invoicing\Invoicing and $eElement->isCreditNote()));
 
 		return ($isCreditNote and $this->isSameDirection($eElement) === FALSE);
+
+	}
+
+	/** Ce que le rapprochement règle est accepté : son document, ou le règlement d'un mouvement de cagnotte, qui n'en a pas. */
+	private function isElementBuilt(\PropertyList $l): bool {
+
+		if($l->isBuilt(['payment', 'source']) === FALSE) {
+			return FALSE;
+		}
+
+		return ($this['source'] === self::WALLET) ? $this['payment']->notEmpty() : $l->isBuilt($this['source']);
 
 	}
 
@@ -225,9 +251,26 @@ class Reconciliation extends ReconciliationElement {
 
 	}
 
+	/**
+	 * Ce que la pièce doit avant tout règlement : une facture finale ne doit que son net, ses acomptes étant réglés sur
+	 * leurs propres factures ; une vente, qui n'a pas de net, son total TTC. Même règle que
+	 * `\payment\PaymentTransactionLib::getOwedByElement()`. Une facture électronique doit ce que ses règlements
+	 * doivent atteindre pour la solder (`Invoicing::getRequiredAmount()`), contre quoi
+	 * `\payment\PaymentTransactionLib::recalculate()` juge son état : une facture reçue avec acompte, son reste dû.
+	 */
+	public static function getAmountDue(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eElement): float {
+
+		if($eElement instanceof \invoicing\Invoicing) {
+			return $eElement->getRequiredAmount();
+		}
+
+		return (float)($eElement['netPriceIncludingVat'] ?? $eElement['priceIncludingVat']);
+
+	}
+
 	public static function getAmountLeft(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eElement): float {
 
-		return round(($eElement['netPriceIncludingVat'] ?? $eElement['priceIncludingVat']) - $eElement['paymentAmount'], 2);
+		return round(self::getAmountDue($eElement) - $eElement['paymentAmount'], 2);
 
 	}
 
@@ -348,13 +391,11 @@ class Reconciliation extends ReconciliationElement {
 					return (
 						$this['source'] === Reconciliation::WALLET and
 						$ePayment->acceptReconciliateWallet() and
-						($ePayment['amountIncludingVat'] > 0.0) === ($this['cashflow']['type'] === Cashflow::CREDIT) and
+						$this->isSamePaymentDirection($ePayment) and
 						round(abs($ePayment['amountIncludingVat']), 2) <= $this['cashflow']->getReconciliationPaymentMax()
 					);
 				}
 
-				// Le règlement porte le signe de son document, non celui du mouvement : le sens de
-				// l'argent se relit sur le document pour être comparé au manquant.
 				$eElement = match($ePayment['source']) {
 					\payment\Payment::SALE => $ePayment['sale'],
 					\payment\Payment::INVOICE => $ePayment['invoice'],
@@ -365,7 +406,11 @@ class Reconciliation extends ReconciliationElement {
 					return TRUE;
 				}
 
-				return ($this->isSameDirection($eElement) and round(abs($ePayment['amountIncludingVat']), 2) <= $this['cashflow']->getReconciliationPaymentMax());
+				$isSameDirection = ($eElement instanceof \invoicing\Invoicing) ?
+					$this->isSameDirection($eElement) :
+					$this->isSamePaymentDirection($ePayment);
+
+				return ($isSameDirection and round(abs($ePayment['amountIncludingVat']), 2) <= $this['cashflow']->getReconciliationPaymentMax());
 
 			});
 
@@ -464,10 +509,28 @@ class Reconciliation extends ReconciliationElement {
 
 			});
 
+		$l->property('source')
+			// Une caisse ou une cagnotte n'a pas de reste à payer qui borne le montant : la cagnotte n'arrive ici que par son
+			// règlement, la caisse par son propre écran (`ReconciliationLib::createForCash()`)
+			->addAfterCheck('allowed', function(string $source, \PropertyList $l): bool {
+
+				if($l->isBuilt('payment') === FALSE) {
+					return TRUE;
+				}
+
+				if($this['payment']->notEmpty()) {
+					return $source === $this['payment']['source'];
+				}
+
+				return in_array($source, [self::SALE, self::INVOICE, self::INVOICING], TRUE);
+
+			});
+
 		$l->property('invoice')
 			->addAfterCheck('source', function(\selling\Invoice &$eInvoice): bool {
 
 				if($this['source'] !== self::INVOICE) {
+					$eInvoice = new \selling\Invoice();
 					return TRUE;
 				}
 
@@ -482,9 +545,14 @@ class Reconciliation extends ReconciliationElement {
 				return $eInvoice->exists();
 
 			})
-			->addAfterCheck('direction', function(\selling\Invoice $eInvoice): bool {
+			->addAfterCheck('direction', function(\selling\Invoice $eInvoice, \PropertyList $l): bool {
 
 				if($this['source'] !== self::INVOICE) {
+					return TRUE;
+				}
+
+				// Le sens d'un règlement déjà noté est jugé sur lui (étape `reconcilable`)
+				if($l->isBuilt('payment') and $this['payment']->notEmpty()) {
 					return TRUE;
 				}
 
@@ -496,6 +564,7 @@ class Reconciliation extends ReconciliationElement {
 			->addAfterCheck('source', function(\invoicing\Invoicing &$eInvoicing): bool {
 
 				if($this['source'] !== self::INVOICING) {
+					$eInvoicing = new \invoicing\Invoicing();
 					return TRUE;
 				}
 
@@ -524,6 +593,7 @@ class Reconciliation extends ReconciliationElement {
 			->addAfterCheck('source', function(\selling\Sale &$eSale): bool {
 
 				if($this['source'] !== self::SALE) {
+					$eSale = new \selling\Sale();
 					return TRUE;
 				}
 
@@ -540,9 +610,14 @@ class Reconciliation extends ReconciliationElement {
 				return $eSale->exists();
 
 			})
-			->addAfterCheck('direction', function(\selling\Sale $eSale): bool {
+			->addAfterCheck('direction', function(\selling\Sale $eSale, \PropertyList $l): bool {
 
 				if($this['source'] !== self::SALE) {
+					return TRUE;
+				}
+
+				// Le sens d'un règlement déjà noté est jugé sur lui (étape `reconcilable`)
+				if($l->isBuilt('payment') and $this['payment']->notEmpty()) {
 					return TRUE;
 				}
 
@@ -698,7 +773,7 @@ class Reconciliation extends ReconciliationElement {
 						'source' => $source,
 					], $lOther);
 
-					if($lOther->isBuilt(['cashflow', 'payment', 'paymentMethod', 'source', $source, 'amount']) === FALSE) {
+					if($lOther->isBuilt(['cashflow', 'paymentMethod', 'amount']) === FALSE or $eReconciliationOther->isElementBuilt($lOther) === FALSE) {
 						return FALSE;
 					}
 
@@ -722,7 +797,7 @@ class Reconciliation extends ReconciliationElement {
 			})
 			->addAfterCheck('duplicate', function(\Collection $cReconciliationOther, \PropertyList $l): bool {
 
-				if($cReconciliationOther->empty() or $l->isBuilt('source') === FALSE) {
+				if($cReconciliationOther->empty() or $this->isElementBuilt($l) === FALSE) {
 					return TRUE;
 				}
 
@@ -750,11 +825,16 @@ class Reconciliation extends ReconciliationElement {
 			})
 			->addAfterCheck('compensation', function(\Collection $cReconciliationOther, \PropertyList $l): bool {
 
-				if($cReconciliationOther->empty() or $l->isBuilt('source') === FALSE) {
+				if($cReconciliationOther->empty() or $this->isElementBuilt($l) === FALSE) {
 					return TRUE;
 				}
 
 				foreach([$this, ...$cReconciliationOther] as $eReconciliation) {
+
+					// Un mouvement de cagnotte n'est ni une facture ni un avoir
+					if($eReconciliation['source'] === Reconciliation::WALLET) {
+						continue;
+					}
 
 					$eElement = $eReconciliation[$eReconciliation['source']];
 
@@ -767,19 +847,20 @@ class Reconciliation extends ReconciliationElement {
 				return TRUE;
 
 			})
-			// Le virement sortant qui rend un trop-perçu ne rend que lui : la pièce le reçoit seule
+			// Le virement sortant qui rend un trop-perçu ne rend que lui : la pièce le reçoit seule. Un remboursement déjà noté a son
+			// propre montant, que l'étape `whole` demande entier
 			->addAfterCheck('refund', function(\Collection $cReconciliationOther, \PropertyList $l): bool {
 
-				if($cReconciliationOther->empty() or $l->isBuilt('source') === FALSE or in_array($this['source'], [Reconciliation::SALE, Reconciliation::INVOICE], TRUE) === FALSE) {
+				if($cReconciliationOther->empty() or $this->isElementBuilt($l) === FALSE or in_array($this['source'], [Reconciliation::SALE, Reconciliation::INVOICE], TRUE) === FALSE) {
 					return TRUE;
 				}
 
-				return ($this->isRefund($this[$this['source']]) === FALSE);
+				return ($this['payment']->notEmpty() or $this->isRefund($this[$this['source']]) === FALSE);
 
 			})
 			->addAfterCheck('whole', function(\Collection $cReconciliationOther, \PropertyList $l): bool {
 
-				if($cReconciliationOther->empty() or $l->isBuilt('amount') === FALSE) {
+				if($cReconciliationOther->empty() or $l->isBuilt('amount') === FALSE or $this->isElementBuilt($l) === FALSE) {
 					return TRUE;
 				}
 
@@ -883,7 +964,12 @@ class Reconciliation extends ReconciliationElement {
 			})
 			// Le virement sortant ne rend pas plus que ce qui reste à rendre, relu sous verrou à l'écriture
 			// (`ReconciliationLib::create()`), ni plus que ce qui manque à l'opération
-			->addAfterCast('refund', function(float $amount): bool {
+			->addAfterCast('refund', function(float $amount, \PropertyList $l): bool {
+
+				// Un remboursement déjà noté est sorti de ce qui reste à rendre : il se borne à son propre montant (étape `tooHigh`)
+				if($l->isBuilt('payment') and $this['payment']->notEmpty()) {
+					return TRUE;
+				}
 
 				$eDocument = $this->getDocumentForStructure();
 
@@ -945,7 +1031,7 @@ class Reconciliation extends ReconciliationElement {
 				}
 
 				// Borné par l'étape `refund`
-				if($this->isRefund($e)) {
+				if($this['payment']->empty() and $this->isRefund($e)) {
 					return TRUE;
 				}
 
@@ -961,15 +1047,36 @@ class Reconciliation extends ReconciliationElement {
 					return TRUE;
 				}
 
+				// Un règlement saisi sur une vente ou une facture se rapproche pour son propre montant, le reste de la pièce ne
+				// le borne pas : la structure a pu l'enregistrer au-delà du total (trop-perçu), et la pièce le compte déjà dans ce
+				// qu'elle a reçu. Une facture électronique trop payée reste refusée (`Invoicing::acceptReconciliate()`)
+				if(
+					round($creditNoteAmount, 2) === 0.0 and
+					$this['payment']->notEmpty() and
+					($e instanceof \selling\Sale or $e instanceof \selling\Invoice)
+				) {
+					return (round(abs($amount), 2) <= round(abs($this['payment']['amountIncludingVat']), 2));
+				}
+
 				$cPayment = $e['cPayment'];
 				$cPaymentPaid = $cPayment->find(fn($ePayment) => ($ePayment['cashflow']->notEmpty() or $ePayment['cash']->notEmpty() or $ePayment['wallet']->notEmpty()));
 
-				$missingAmount = round($e['priceIncludingVat'] - $cPaymentPaid->sum(fn($ePayment) => $ePayment['amountIncludingVat']), 2);
+				// Dans le sens de la pièce, négatif sur un avoir : une pièce réglée au-delà de ce qu'elle doit n'attend rien
+				$amountDue = self::getAmountDue($e);
+				$getMissing = fn(\Collection $cPaymentCounted): float => round(($amountDue < 0.0 ? -1 : 1) * ($amountDue - $cPaymentCounted->sum(fn($ePayment) => $ePayment['amountIncludingVat'])), 2);
 
-				// Les deux bornes en valeur absolue, le document comme le mouvement pouvant être
-				// négatifs sur un avoir : le sens est déjà posé par la ligne qui précède, il ne reste à
-				// comparer que des hauteurs.
-				$maximum = round($isCompensation ? abs($missingAmount) : min(abs($missingAmount), abs($this['cashflow']->getReconciliationMissing()) + $creditNoteAmount), 2);
+				$missingAmount = $getMissing($cPaymentPaid);
+
+				// Un règlement encore libre peut être celui que l'opération rapproche, et ne réduit pas ce que la pièce attend. Un
+				// remboursement encore libre, lui, le rouvre, sauf sur une facture électronique : le règlement repris s'y cherche
+				// sans son signe (`ReconciliationLib::getPaymentNotReconciliated()`), et le virement prendrait ce remboursement
+				if($e instanceof \invoicing\Invoicing === FALSE) {
+					$missingAmount = max($missingAmount, $getMissing($cPayment->find(fn($ePayment) => $ePayment['status'] === \payment\Payment::PAID)));
+				}
+
+				// Le mouvement en valeur absolue, comme le montant : ce que la pièce attend est déjà dans son sens, et il ne reste à
+				// comparer que des hauteurs
+				$maximum = round($isCompensation ? $missingAmount : min($missingAmount, abs($this['cashflow']->getReconciliationMissing()) + $creditNoteAmount), 2);
 
 				return (round(abs($amount), 2) <= $maximum);
 

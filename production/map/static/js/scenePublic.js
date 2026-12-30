@@ -1,7 +1,8 @@
 class MapScenePublic {
 
 	/**
-	 * La carte de la page publique, posée sur la scène à la place de celle des calques : les deux couvrent le même coin.
+	 * La carte de la page publique, posée sur la scène à la place de celle des calques et de la fiche d'une planche : elles
+	 * couvrent le même coin.
 	 */
 	static toggle(button) {
 
@@ -16,10 +17,18 @@ class MapScenePublic {
 		}
 
 		const layers = container.qs('[data-scene-layers]');
+		const sheet = container.qs('[data-scene-sheet]');
+
+		if(sheet.classList.contains('hide') === false) {
+			sheet.qs('[data-scene-sheet-close]').click();
+		}
 
 		if(container.qs('[data-scene-layers-card]').classList.contains('hide') === false) {
 			layers.click();
 		}
+
+		// Une fois l'autre carte fermée : ouverte, elle la pousserait plus bas
+		MapSceneLayer.reveal(card);
 
 		// La carte se relit au clic : l'interrupteur la remplace (`configuration.v.php`) pendant qu'elle est ouverte
 		layers.addEventListener('click', () => MapScenePublic.close(container), { once: true });
@@ -30,6 +39,18 @@ class MapScenePublic {
 
 		container.qs('[data-scene-share-card]').classList.add('hide');
 		container.qs('[data-scene-share]').classList.remove('btn-selected');
+
+	}
+
+	/**
+	 * La carte des calques du visiteur (`ScenePublicUi::getLayers()`), ouverte et fermée par son bouton.
+	 */
+	static layers(button) {
+
+		const card = button.firstParent('#map-scene').qs('[data-scene-public-layers-card]');
+		const open = card.classList.toggle('hide') === false;
+
+		button.classList.toggle('btn-selected', open);
 
 	}
 

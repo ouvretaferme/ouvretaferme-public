@@ -3,7 +3,7 @@ namespace learning;
 
 /**
  * Les questions du réseau qu'une formation ne pose pas. Elles s'écrivent toutes ensemble, depuis le
- * panneau des questions de la formation (`synchronizeByCourse()`).
+ * panneau des paramètres de la formation (`synchronizeByCourse()`).
  */
 class EnrollmentQuestionExclusionLib extends EnrollmentQuestionExclusionCrud {
 
@@ -20,16 +20,22 @@ class EnrollmentQuestionExclusionLib extends EnrollmentQuestionExclusionCrud {
 	}
 
 	/**
-	 * Aligne les exclusions d'une formation dans un usage sur les questions du réseau que le panneau a
-	 * laissées cochées (`$questionsPosed`). Seules les questions actives du réseau de la formation dans
-	 * cet usage s'écartent : un id d'une autre portée, posté à la main, ne s'écrit pas, et les
-	 * exclusions de l'autre usage, qu'un autre panneau écrit, ne se lisent pas.
+	 * Aligne les exclusions d'une formation dans un usage sur les questions du réseau que le formulaire
+	 * montrait (`$questionsShown`) et sur celles qu'il a laissées cochées (`$questionsPosed`). Une question
+	 * qui n'y était pas garde son état : le réseau l'a ajoutée depuis l'ouverture du formulaire, ou l'a
+	 * supprimée. Seules les questions actives du réseau de la formation dans cet usage sont concernées : un
+	 * id d'une autre portée, posté à la main, est ignoré.
 	 */
-	public static function synchronizeByCourse(Course $eCourse, string $kind, array $questionsPosed): void {
+	public static function synchronizeByCourse(Course $eCourse, string $kind, array $questionsShown, array $questionsPosed): void {
 
 		$eCourse->expects(['community']);
 
-		$questionsNetwork = EnrollmentQuestionLib::getByCommunity($eCourse['community'], $kind)->getIds();
+		$questionsNetwork = array_intersect(EnrollmentQuestionLib::getByCommunity($eCourse['community'], $kind)->getIds(), $questionsShown);
+
+		if($questionsNetwork === []) {
+			return;
+		}
+
 		$questionsExcluded = array_values(array_diff($questionsNetwork, $questionsPosed));
 
 		EnrollmentQuestionExclusion::model()->beginTransaction();
@@ -37,11 +43,7 @@ class EnrollmentQuestionExclusionLib extends EnrollmentQuestionExclusionCrud {
 			$cEnrollmentQuestionExclusion = EnrollmentQuestionExclusion::model()
 				->select(['id', 'question'])
 				->whereCourse($eCourse)
-				->whereQuestion('IN', new EnrollmentQuestionModel()
-					->select('id')
-					->whereCommunity($eCourse['community'])
-					->whereKind($kind)
-					->getSql())
+				->whereQuestion('IN', $questionsNetwork)
 				->getCollection();
 
 			foreach($cEnrollmentQuestionExclusion as $eEnrollmentQuestionExclusion) {

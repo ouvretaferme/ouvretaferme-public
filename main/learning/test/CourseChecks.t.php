@@ -132,7 +132,7 @@ class CourseChecksTest extends LearningTutorialFixtureTest {
 	 * L'inscription soumise à abonnement se règle dans « Prix et financement » (`Course::reserved`,
 	 * `CourseReserved.t.php`) : « Qui peut s'inscrire » ne la propose plus, et ne l'efface ni ne la
 	 * pose à l'enregistrement, quoi que poste le panneau. Sans le package subscription, comme dans la
-	 * copie publique du dépôt, la réservation se refuse, et il n'y a rien à garder.
+	 * copie publique du dépôt, la réservation postée s'ignore, et il n'y a rien à garder.
 	 */
 	public function testSubscriptionCheck(): void {
 
@@ -144,14 +144,15 @@ class CourseChecksTest extends LearningTutorialFixtureTest {
 
 		$eCourse = $this->createCourseDated();
 
-		$reserve = $this->executePage('learning/course:doUpdatePrice', [
+		$reserve = $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'reserved' => (string)Course::HAS_SUBSCRIPTION,
 			'paid' => '0',
 		]);
 
 		if(\structure\StructureSetting::hasSubscriptionPackage() === FALSE) {
-			$this->assertEquals([\FailAction::class, 'Course::reserved.network'], $reserve, 'sans le package subscription, la réservation se refuse');
+			$this->assertEquals([\ReloadAction::class, NULL], $reserve, 'sans le package subscription, la réservation s\'ignore');
+			$this->assertFalse($this->getCourse($eCourse['id'])->hasSubscriptionCheck(), 'et la formation n\'est pas réservée');
 			return;
 		}
 

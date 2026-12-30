@@ -5,7 +5,8 @@ namespace proof;
  * Les opérations bancaires et les lignes de caisse proposées pour un justificatif lu (`SuggestionLib`,
  * lot 2 L2c, R-13 à R-16) : le montant au centime, la fenêtre de dates, le sens d'un avoir, le tiers qui
  * départage, le rejet qui tient, la purge au rattachement, le retour au détachement, les propositions
- * uniques, le reste d'une opération couverte en partie et la recomparaison par la tâche `proof.match`.
+ * uniques, le reste d'une opération couverte en partie et la recomparaison par la tâche `proof.match`,
+ * une correction du mode de règlement pendant qu'elle calcule et un exercice créé depuis la tâche d'avant compris.
  *
  * La lecture n'est pas simulée : ses valeurs s'écrivent par `ProofLib::update()`, le chemin
  * d'une lecture comme d'une correction à la main. Les montants sont tirés au hasard parmi ceux qu'aucune
@@ -914,6 +915,34 @@ class SuggestionTest extends ProofFixtureTest {
 
 	}
 
+	/**
+	 * Un passage de la file sert ses tâches d'affilée dans le même processus, qui garde les exercices lus pour l'une
+	 * d'elles. L'exercice créé depuis dans une page compte pour la suivante : ses écritures sont proposées.
+	 */
+	public function testTheTaskReadsAFinancialYearCreatedSinceThePreviousOne(): void {
+
+		$amount = $this->getAmount();
+
+		$eProof = $this->readProof($amount);
+		$hash = $this->createOperationGroup($amount, 'Achat du nouvel exercice', '2026-10-03');
+
+		$this->assertEquals([], $this->getProposed($eProof, Suggestion::OPERATION), 'contrôle du décor : l\'écriture saisie après la lecture attend la tâche');
+
+		// Ce que la tâche d'avant a laissé : les exercices de la structure sans celui du décor, qui n'existait pas encore
+		$cFinancialYearRead = \financialYear\FinancialYearLib::getAll()->find(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear->is($this->getFinancialYear()) === FALSE);
+		new \ReflectionProperty(\financialYear\FinancialYearLib::class, 'cAllByStructure')->setValue(NULL, [$this->eStructure['id'] => $cFinancialYearRead]);
+
+		\queue\QueueLib::serve(new \queue\Task([
+			'reference' => $this->eStructure['id'],
+			'action' => MatchLib::TREAT,
+			'element' => $this->eStructure['id'],
+			'tries' => 0,
+		]));
+
+		$this->assertEquals([$hash], $this->getProposed($eProof, Suggestion::OPERATION), 'la tâche propose l\'écriture de l\'exercice créé depuis');
+
+	}
+
 	public function testTheTrashWithdrawsAndRestoreProposesAgain(): void {
 
 		$amount = $this->getAmount();
@@ -1308,6 +1337,43 @@ class SuggestionTest extends ProofFixtureTest {
 
 	}
 
+	/**
+	 * Un mode de règlement corrigé entre la répartition et son écriture : la correction a fait son propre
+	 * calcul, que la répartition d'avant ne défait pas. Le mode est corrigé une seconde fois, `edited` le
+	 * porte donc déjà et ne trahit pas la correction.
+	 */
+	public function testAPaymentMethodCorrectedDuringTheTaskRedoesIt(): void {
+
+		$amount = $this->getAmount();
+
+		$eCashflowCard = $this->createBankCashflow(\bank\Cashflow::DEBIT, -$amount, 'Achat', '2026-10-01');
+		$eCashflowTransfer = $this->createBankCashflow(\bank\Cashflow::DEBIT, -$amount, 'Achat', '2026-10-01');
+
+		$this->suggestMethod($eCashflowCard, \bank\BankFixtureTest::createMethodByFqn($this->eStructure, \payment\MethodLib::CARD, 'Carte bancaire'));
+		$this->suggestMethod($eCashflowTransfer, $this->getMethod());
+
+		$eProof = $this->readProof($amount);
+		$this->correctPaymentMethod($eProof, Proof::CARD);
+
+		$this->assertEquals([$eCashflowCard['id']], $this->getProposed($eProof, Suggestion::CASHFLOW), 'contrôle du décor : réglé par carte, le justificatif garde l\'opération par carte');
+
+		$eProofRead = $this->getCandidate($eProof);
+		$retained = new \ReflectionMethod(SuggestionLib::class, 'getRetained')->invoke(NULL, new \Collection([$eProof['id'] => $eProofRead]))[$eProof['id']];
+
+		$write = fn(): ?array => new \ReflectionMethod(SuggestionLib::class, 'write')->invoke(NULL, $eProofRead, $retained);
+
+		$this->assertEquals([], $write(), 'témoin : sans correction, l\'écriture aboutit et n\'a rien à créer');
+
+		$this->correctPaymentMethod($eProof, Proof::TRANSFER);
+
+		$this->assertEquals([$eCashflowTransfer['id']], $this->getProposed($eProof, Suggestion::CASHFLOW), 'contrôle du décor : la correction propose le virement');
+		$this->assertEquals($eProofRead['edited']->get(), $this->getCandidate($eProof)['edited']->get(), 'contrôle du décor : seul le mode a changé');
+
+		$this->assertEquals(NULL, $write(), 'l\'écriture trouve le mode changé, et demande de refaire la répartition');
+		$this->assertEquals([$eCashflowTransfer['id']], $this->getProposed($eProof, Suggestion::CASHFLOW), 'la proposition calculée sur l\'ancien mode ne s\'écrit pas');
+
+	}
+
 	/** Capture #38 : deux justificatifs et deux opérations identiques se répartissent une à une. */
 	public function testIdenticalProofsShareIdenticalOperations(): void {
 
@@ -1426,6 +1492,26 @@ class SuggestionTest extends ProofFixtureTest {
 
 		ProofLib::update($eProof, ['reading', 'nature', 'amount', 'date', 'dueDate', 'currency', 'thirdParty']);
 
+	}
+
+	/** Le mode de règlement corrigé à la main, comme sur la fiche. */
+	private function correctPaymentMethod(Proof $eProof, string $paymentMethod): void {
+
+		$fw = new \FailWatch();
+		$l = new \PropertyList('update');
+
+		$eProof = $this->reload($eProof);
+		$eProof->build(['paymentMethod'], ['paymentMethod' => $paymentMethod], $l);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('mode de règlement du décor refusé : '.json_encode($fw->get())));
+
+		ProofLib::update($eProof, $l->getBuilt());
+
+	}
+
+	/** Le moyen que la banque a reconnu sur l'opération, posé directement : son calcul n'est pas éprouvé ici. */
+	private function suggestMethod(\bank\Cashflow $eCashflow, \payment\Method $eMethod): void {
+		\bank\Cashflow::model()->update($eCashflow, ['suggestedMethod' => $eMethod]);
 	}
 
 	private function deleteTask(): void {

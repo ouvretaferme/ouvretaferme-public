@@ -278,8 +278,7 @@ class ToolboxCompositionStart extends MainOnboarding {
 			delivered: delivered.join(',')
 		});
 
-		qs('#toolbox-composition-start-preview-grown').innerHTML = texts.grown
-			.replace('__value__', this.number(delivered.length))
+		qs('#toolbox-composition-start-preview-grown').innerHTML = this.plural(texts.grown, delivered.length)
 			.replace('__total__', this.number(this.root.qsa('.toolbox-composition-species-start').length));
 
 		return pending;

@@ -19,6 +19,9 @@ class ApiDocLib {
 
 	const BASE_URL = 'https://api.ouvretaferme.org';
 
+	/** La documentation que GitBook publie depuis api-doc, où chaque ressource a sa page (cf getTagUrl()). */
+	const DOC_URL = 'https://ouvretaferme.gitbook.io/ouvretaferme';
+
 	/**
 	 * ID fixe (généré une fois, ne jamais changer) : Postman s'en sert pour reconnaître qu'un
 	 * réimport correspond à une collection déjà importée et proposer une mise à jour en place
@@ -188,7 +191,19 @@ class ApiDocLib {
 						'properties' => [
 							'type' => ['type' => 'string', 'enum' => ['authentication_error', 'resource_error', 'api_error']],
 							'code' => ['type' => 'string'],
-							'message' => ['type' => 'string']
+							'message' => ['type' => 'string'],
+							// Rendu par quelques refus seulement (`ApiException::setData()`), donc sans `required`
+							'data' => [
+								'type' => 'object',
+								'description' => "Le détail du refus, présent pour certains codes seulement. Ses propriétés dépendent du code.",
+								'properties' => [
+									'property' => ['type' => 'string', 'description' => "La propriété en cause."],
+									'max' => ['type' => 'integer', 'description' => "Le nombre maximal admis."],
+									'total' => ['type' => 'integer', 'description' => "Le nombre d'éléments envoyés, ou de refus relevés dans une réponse qui n'en rend qu'une partie."],
+									'current' => ['type' => 'object', 'additionalProperties' => TRUE, 'description' => "Les valeurs actuelles de l'élément, pour les propriétés de `expected` qui ont changé. Elles n'ont pas de forme fixe, chacune a celle de sa propriété en lecture."],
+								],
+								'additionalProperties' => TRUE
+							]
 						]
 					]
 				],
@@ -307,7 +322,7 @@ class ApiDocLib {
 
 		// Les modèles suivaient l'ordre d'exposition de package.c.php : la page Models de GitBook les
 		// déroule tels quels, et rien n'y guidait la lecture. Chaque ressource retrouve ainsi son
-		// schéma d'écriture juste après elle (Invoice, InvoiceWrite).
+		// schéma d'écriture juste après elle (Customer, CustomerWrite).
 		ksort($spec['components']['schemas']);
 
 		self::replaceDatetimeFormat($spec);
@@ -859,7 +874,7 @@ class ApiDocLib {
 		return match($schema['type']) {
 			'integer' => '1',
 			'number' => '1.5',
-			'boolean' => '0',
+			'boolean' => 'false',
 			default => ''
 		};
 
@@ -1042,9 +1057,9 @@ class ApiDocLib {
 	 * ModuleApi::update() accepts a 'properties' key in the PUT body to update only a subset of
 	 * fields instead of the full resource (ModuleApi::$allowStandalone, TRUE by default and never
 	 * disabled by any exposed module) — getStandalonePropertiesUpdate() just adds constraints on
-	 * top (groups that must travel together, properties excluded from partial update). No override
-	 * found in the repo actually reads its $data argument, so a constructor-less ApiData instance
-	 * is enough to call it here for introspection.
+	 * top (groups that must travel together, properties excluded from partial update). Overrides
+	 * that read $data->e guard it with isset(), so a constructor-less ApiData instance is enough
+	 * to call it here for introspection.
 	 *
 	 * Un module exposé n'étend pas forcément ModuleApi : \Api suffit pour une route sur mesure
 	 * (structure\Structure) ou pour un objet sans route (user\User). Sans routes CRUD, il n'y a
@@ -1108,7 +1123,11 @@ class ApiDocLib {
 			return [
 				'properties' => $properties,
 				'union' => self::getUnionKind($instance, $module, $method, $properties, $schema, $fields),
-				'gestures' => [($method === 'getPropertiesCreate') ? 'create' : 'update']
+				'gestures' => [($method === 'getPropertiesCreate') ? 'create' : 'update'],
+				// Ce que la modification complète peut taire, et que la création exige
+				'optional' => ($instance instanceof \ModuleApi and $method === 'getPropertiesUpdate')
+					? array_values(array_intersect($properties ?? [], \ModuleApi::getPropertiesUnread($module, self::getStandaloneRules($instance)['group'])))
+					: []
 			];
 
 		};
@@ -1134,8 +1153,8 @@ class ApiDocLib {
 
 		$update = $read('getPropertiesUpdate');
 
-		// Un seul corps sert alors les deux routes
-		if(self::sameProperties($create['properties'], $update['properties'])) {
+		// Un seul corps sert alors les deux routes, sauf quand la modification peut taire un champ que la création exige
+		if($update['optional'] === [] and self::sameProperties($create['properties'], $update['properties'])) {
 			$create['gestures'] = ['create', 'update'];
 			return ['write' => $create, 'update' => NULL];
 		}
@@ -1405,9 +1424,16 @@ class ApiDocLib {
 
 	}
 
-	/** Toutes les colonnes d'un module, à NULL : de quoi satisfaire expects() sans rien affirmer. */
+	/**
+	 * Toutes les colonnes d'un module, à NULL : de quoi satisfaire expects() sans rien affirmer. Une propriété déléguée
+	 * porte un élément vide, comme sur un élément lu en base : une closure l'interroge sans la tester.
+	 */
 	protected static function getBlankValues(string $class, ModuleLib $libModule): array {
-		return array_fill_keys(array_keys(self::getSchema($libModule, $class)), NULL);
+
+		$schema = self::getSchema($libModule, $class);
+
+		return array_map(fn(string $linked) => new $linked(), self::getLinkedClasses($schema)) + array_fill_keys(array_keys($schema), NULL);
+
 	}
 
 	/** Les propriétés déléguées du schéma, par champ : le module que chacune vise. */
@@ -1577,6 +1603,7 @@ class ApiDocLib {
 			'url' => ['type' => 'string', 'format' => 'uri'],
 			'color' => ['type' => 'string', 'pattern' => '^#[0-9a-fA-F]{6}$', 'description' => 'Couleur hexadécimale'],
 			'enum' => self::enumSchema($params, $class),
+			'set' => self::setSchema($params, $class),
 			// Une colonne json porte aussi bien une liste qu'un objet : son défaut est le seul indice
 			'json' => (($property['default'] ?? NULL) === 'PHP([])') ? ['type' => 'array', 'items' => new \stdClass()] : ['type' => 'object'],
 			'text', 'textFixed', 'editor', 'fqn' => self::textSchema($params),
@@ -1642,6 +1669,24 @@ class ApiDocLib {
 
 	}
 
+	/** Un `set` se rend et s'écrit en liste de ses valeurs cochées, chacune un entier (`\ApiData::exportElement()`). */
+	protected static function setSchema(mixed $params, string $class): array {
+
+		$values = array_filter(
+			array_map(fn(string $value) => self::resolveEnumValue($class, $value), is_array($params) ? $params : []),
+			fn(string $value) => is_numeric($value)
+		);
+
+		$items = ['type' => 'integer'];
+
+		if($values !== []) {
+			$items['enum'] = array_map(fn(string $value) => (int)$value, array_values($values));
+		}
+
+		return ['type' => 'array', 'items' => $items];
+
+	}
+
 	protected static function textSchema(mixed $params): array {
 
 		$schema = ['type' => 'string'];
@@ -1703,6 +1748,7 @@ class ApiDocLib {
 			'url' => 'https://example.org',
 			'color' => '#373737',
 			'json' => ($fieldSchema['type'] === 'array') ? [] : NULL,
+			'set' => array_slice($fieldSchema['items']['enum'] ?? [], 0, 1),
 			'text', 'textFixed', 'fqn' => 'exemple',
 			// Un champ editor n'accepte que du HTML : sous une clé d'API, un texte sans balise y est refusé
 			// (`XmlLib::castHtml()`), et l'exemple publié doit passer.
@@ -1811,15 +1857,25 @@ class ApiDocLib {
 
 	}
 
-	protected static function acceptsOverridden(string $class, string $method): bool {
+	/**
+	 * L'`accept*` d'une création, d'une modification ou d'une suppression peut refuser quand le module le
+	 * redéfinit, ou redéfinit ce sur quoi `Element` le fait retomber : acceptWrite(), puis acceptRead()
+	 * (framework/core/Data.php). Un module qui ne redéfinit que l'un de ces deux refuse ces trois gestes.
+	 */
+	public static function acceptsOverridden(string $class, string $method): bool {
 
-		if(method_exists($class, $method) === FALSE) {
-			return FALSE;
+		foreach([$method, 'acceptWrite', 'acceptRead'] as $accept) {
+
+			if(
+				method_exists($class, $accept) and
+				new \ReflectionMethod($class, $accept)->getDeclaringClass()->getName() !== 'Element'
+			) {
+				return TRUE;
+			}
+
 		}
 
-		$reflection = new \ReflectionMethod($class, $method);
-
-		return $reflection->getDeclaringClass()->getName() !== 'Element';
+		return FALSE;
 
 	}
 
@@ -1829,6 +1885,9 @@ class ApiDocLib {
 	 * writable field is required, nullable or not : Api::convertProperties() refuses a body that
 	 * lacks one of them (`.missing`), null being a value to send and not an absence.
 	 *
+	 * `$write['optional']` nomme les champs qu'une modification peut taire (ModuleApi::getPropertiesUnread()) : ils y sont
+	 * publiés sans être obligatoires, et leur description le dit.
+	 *
 	 * `$writable` à NULL veut dire que les champs acceptés n'ont pas pu être établis
 	 * (getWritableProperties()) : plutôt qu'un objet sans propriété, qui se lit comme « rien n'est
 	 * accepté », on publie un objet libre renvoyant à la description de la ressource.
@@ -1837,11 +1896,26 @@ class ApiDocLib {
 	 * facture d'acompte n'acceptent pas les mêmes champs) : aucun champ n'y est alors marqué
 	 * obligatoire, puisqu'aucun ne l'est dans tous les cas. À 'partial', l'union n'a pas pu être
 	 * prouvée exhaustive et l'objet reste ouvert (cf getUnionKind()).
+	 *
+	 * Un champ que la route accepte et que cette liste ne connaît pas, ou l'inverse, se déclare par `writeDoc`
+	 * (ApiUi::getFields()). La clé sort des déclarations ici, avant toute lecture, et ne passe donc dans aucun schéma.
+	 * Un champ déclaré ainsi n'est jamais obligatoire : sa description dit quand il s'envoie.
 	 */
 	protected static function buildResourceSchemas(string $module, array $fields, array $schema, array $write, array $label = [], array $fieldsDoc = []): array {
 
 		$writable = $write['properties'];
 		$union = $write['union'];
+
+		$writeDocs = array_filter(array_map(fn(array $fieldDoc): ?array => $fieldDoc['writeDoc'] ?? NULL, $fieldsDoc), is_array(...));
+		$fieldsDoc = array_filter(array_map(fn(array $fieldDoc): array => array_diff_key($fieldDoc, ['writeDoc' => NULL]), $fieldsDoc));
+
+		$isWritten = fn(array $writeDoc): bool => (array_intersect($writeDoc['gestures'], $write['gestures']) !== []);
+
+		// Un corps libre dont des champs sont décrits devient une liste ouverte de ces champs
+		if($writable === NULL and array_any($writeDocs, $isWritten)) {
+			$writable = [];
+			$union = 'partial';
+		}
 
 		$readProperties = [];
 		$writeProperties = [];
@@ -1916,6 +1990,23 @@ class ApiDocLib {
 
 		}
 
+		foreach($writeDocs as $field => $writeDoc) {
+
+			if($isWritten($writeDoc)) {
+				// Un `type` en fait un schéma entier : ce qui décrit la lecture, comme les `items` d'une liste, n'y vaut plus
+				$writeProperties[$field] = array_diff_key($writeDoc, ['gestures' => NULL]) + (isset($writeDoc['type']) ? [] : ($writeProperties[$field] ?? $readProperties[$field] ?? []));
+			} else {
+				unset($writeProperties[$field]);
+			}
+
+		}
+
+		foreach(array_intersect($write['optional'], array_keys($writeProperties)) as $field) {
+			$writeProperties[$field]['description'] = trim(($writeProperties[$field]['description'] ?? '').' '."Vous pouvez omettre ce champ à la modification, il n'est alors pas écrit.");
+		}
+
+		$required = array_values(array_diff($required, array_keys($writeDocs), $write['optional']));
+
 		$writeSchema = ['type' => 'object', 'properties' => $writeProperties];
 
 		if($union !== NULL) {
@@ -1962,7 +2053,9 @@ class ApiDocLib {
 			$sentences[] = rtrim($fieldSchema['description'], '.').'.';
 		}
 
-		$values = array_intersect_key($describer['values'], array_flip($fieldSchema['enum'] ?? []));
+		// Les éléments d'une colonne json sont décrits par un objet, sans valeurs à nommer
+		$items = is_array($fieldSchema['items'] ?? NULL) ? $fieldSchema['items'] : [];
+		$values = array_intersect_key($describer['values'], array_flip($fieldSchema['enum'] ?? $items['enum'] ?? []));
 
 		if($values !== []) {
 			$sentences[] = 'Valeurs : '.implode(', ', array_map(fn($value, $label) => '`'.$value.'` ('.$label.')', array_keys($values), $values)).'.';
@@ -2158,6 +2251,8 @@ class ApiDocLib {
 				$paths['/'.$list['requestRoute']]['get']['responses']['404'] = ['$ref' => '#/components/responses/NotFound'];
 			}
 
+			$paths['/'.$list['requestRoute']]['get']['responses'] += self::getPreconditionResponse($route, NULL);
+
 		}
 
 		if($routeInfo['read'] !== NULL) {
@@ -2166,12 +2261,12 @@ class ApiDocLib {
 				'tags' => [$tag],
 				'summary' => 'Consulter '.$article.' '.$singular,
 				'description' => self::scopeDescription($routeInfo['read']['scope']).self::readManyDescription($routeInfo['read']['requestRoute'], $routeInfo['list'], $plural),
-				'parameters' => [self::idParameter()],
+				'parameters' => [self::idParameter(), ...self::queryParameters($routeInfo['read']['arguments'], $libModule)],
 				'responses' => [
 					'200' => self::resourceResponse($name, ucfirst($singular).' demandé'.($label['gender'] === 'f' ? 'e' : '').'.'),
 					'400' => ['$ref' => '#/components/responses/ValidationError'],
 					'404' => ['$ref' => '#/components/responses/NotFound']
-				]
+				] + self::getPreconditionResponse(self::getRouteLabel($doc['routes'], 'GET', $routeInfo['read']['requestRoute']), NULL)
 			];
 
 		}
@@ -2197,9 +2292,7 @@ class ApiDocLib {
 
 			}
 
-			if(self::acceptsOverridden($class, 'acceptCreate')) {
-				$responses['412'] = self::errorResponse('Condition métier interdisant la création.');
-			}
+			$responses += self::getPreconditionResponse($route, self::acceptsOverridden($class, 'acceptCreate') ? 'Condition métier interdisant la création.' : NULL);
 
 			$paths['/'.$routeInfo['create']['requestRoute']]['post'] = [
 				'tags' => [$tag],
@@ -2223,9 +2316,10 @@ class ApiDocLib {
 				'404' => ['$ref' => '#/components/responses/NotFound']
 			];
 
-			if(self::acceptsOverridden($class, 'acceptUpdate')) {
-				$responses['412'] = self::errorResponse('Condition métier interdisant la modification.');
-			}
+			$responses += self::getPreconditionResponse(
+				self::getRouteLabel($doc['routes'], 'PUT', $routeInfo['update']['requestRoute']),
+				self::acceptsOverridden($class, 'acceptUpdate') ? 'Condition métier interdisant la modification.' : NULL
+			);
 
 			// Une modification sans identifiant refuse `expected` : l'élément ne s'y relit pas sous verrou (ModuleApi::update())
 			if($routeInfo['update']['id']) {
@@ -2267,9 +2361,10 @@ class ApiDocLib {
 				'404' => ['$ref' => '#/components/responses/NotFound']
 			];
 
-			if(self::acceptsOverridden($class, 'acceptDelete')) {
-				$responses['412'] = self::errorResponse('Condition métier interdisant la suppression.');
-			}
+			$responses += self::getPreconditionResponse(
+				self::getRouteLabel($doc['routes'], 'DELETE', $routeInfo['delete']['requestRoute']),
+				self::acceptsOverridden($class, 'acceptDelete') ? 'Condition métier interdisant la suppression.' : NULL
+			);
 
 			$paths['/'.$routeInfo['delete']['requestRoute']]['delete'] = [
 				'tags' => [$tag],
@@ -2316,14 +2411,39 @@ class ApiDocLib {
 				self::getActionResponse($route, $name, $singular, $isRead)
 			) + [
 				'400' => ['$ref' => '#/components/responses/ValidationError'],
-				'404' => ['$ref' => '#/components/responses/NotFound'],
-				// La condition que l'`accept*` de l'action juge, quand son package la déclare (`precondition`)
-				'412' => self::errorResponse($route['precondition'] ?? 'Condition métier interdisant cette action.')
-			] + self::getThrownResponses($action);
+				'404' => ['$ref' => '#/components/responses/NotFound']
+			] + self::getPreconditionResponse($route, 'Condition métier interdisant cette action.') + self::getThrownResponses($action);
 
 			$paths['/'.$action['requestRoute']][strtolower($action['requestMethod'])] = $path;
 
 		}
+
+	}
+
+	/**
+	 * La réponse 412 d'une route, lue dans sa seule déclaration (`precondition`, cf getRouteLabel()) : chaque
+	 * code qu'elle nomme avec sa raison, celle que rend aussi le refus (ApiRoute::setReason()), et aucune
+	 * réponse pour une déclaration vide, qui dit qu'aucune condition métier ne refuse la route. Sans
+	 * déclaration, `$fallback` est la phrase générique d'une route qui peut refuser, NULL pour celle qui
+	 * n'en publie pas.
+	 */
+	protected static function getPreconditionResponse(array $route, ?string $fallback): array {
+
+		if(array_key_exists('precondition', $route) === FALSE) {
+			return ($fallback === NULL) ? [] : ['412' => self::errorResponse($fallback)];
+		}
+
+		if($route['precondition'] === []) {
+			return [];
+		}
+
+		$reasons = [];
+
+		foreach($route['precondition'] as $code => $reason) {
+			$reasons[] = '- `'.$code.'` : '.$reason;
+		}
+
+		return ['412' => self::errorResponse(implode("\n", $reasons))];
 
 	}
 
@@ -2433,7 +2553,7 @@ class ApiDocLib {
 			throw new \Exception($reflection->getFileName().':'.$reflection->getStartLine().' sets httpCode from something else than a literal');
 		}
 
-		$codes = array_map('intval', $literals[1]);
+		$codes = array_map(intval(...), $literals[1]);
 
 		if(str_contains($source, 'parent::pushCreated(')) {
 
@@ -2497,15 +2617,26 @@ class ApiDocLib {
 
 	/**
 	 * Ce qu'une route déclare d'elle-même à la documentation (ApiUi::getRoutes(), rempli par les
-	 * DevObserverUi::apiRoutes() des packages) : son résumé, et pour une sous-liste le module qu'elle
-	 * rend, pour une action la condition qui la refuse en 412 (`precondition`). Une entrée qui n'est
-	 * qu'une phrase se lit comme un libellé seul.
+	 * DevObserverUi::apiRoutes() des packages) : son résumé, pour une sous-liste le module qu'elle
+	 * rend, et pour toute route les conditions qui la refusent en 412 (`precondition`), une liste
+	 * `code => raison` que le refus rend aussi (ApiRoute::setReason()), vide quand aucune ne la refuse.
+	 * Une entrée qui n'est qu'une phrase se lit comme un libellé seul.
+	 *
+	 * Une raison sans son code ne dirait pas quel refus elle explique : `precondition` en phrase lève.
 	 */
 	protected static function getRouteLabel(array $routes, string $requestMethod, string $requestRoute): array {
 
 		$route = $routes[$requestMethod.' '.$requestRoute] ?? [];
 
-		return is_array($route) ? $route : ['label' => $route];
+		if(is_array($route) === FALSE) {
+			return ['label' => $route];
+		}
+
+		if(array_key_exists('precondition', $route) and is_array($route['precondition']) === FALSE) {
+			throw new \Exception('The precondition of '.$requestMethod.' '.$requestRoute.' is a list code => reason');
+		}
+
+		return $route;
 
 	}
 
@@ -2644,20 +2775,15 @@ class ApiDocLib {
 	}
 
 	/**
-	 * Rebuild the 'Ressources disponibles' section of endpoints/README.md from the resource
-	 * schemas of the generated OpenAPI spec (title/description/x-scope) — single source of
-	 * truth shared with openapi.json, no more per-page links since the detail now lives in the
-	 * OpenAPI reference.
+	 * La section « Ressources disponibles » d'endpoints/README.md, tirée de l'arbre des tags de la spécification
+	 * comme la barre de gauche de GitBook : un bloc dépliant par domaine, les groupes en intertitres, chaque
+	 * ressource liée à sa page et suivie de ses routes, chacune liée à son ancre dans cette page.
 	 *
-	 * Un bloc dépliant par scope plutôt qu'une table unique : à plus de soixante ressources, la
-	 * table couvrait plusieurs écrans et rien n'indiquait qu'il y avait autre chose en dessous.
-	 * Les quatre scopes tiennent maintenant sur un écran, repliés (GitBook rend <details> comme
-	 * son bloc Expandable, fermé tant qu'il ne porte pas 'open'), et la colonne Scope disparaît
-	 * puisque c'est le bloc qui la porte.
-	 *
-	 * Une liste et non une table à l'intérieur : le bloc Expandable n'accepte que paragraphes,
-	 * titres, listes et images en ligne. Les descriptions restent ici — la table des pages de
-	 * scope les reprend (cf buildTagSummary), mais ce sommaire-ci se parcourt d'un seul Ctrl+F.
+	 * Un bloc dépliant par domaine plutôt qu'une table unique : à plus de soixante ressources, la table couvrait
+	 * plusieurs écrans et rien n'indiquait qu'il y avait autre chose en dessous. GitBook rend <details> comme son
+	 * bloc Expandable, fermé tant qu'il ne porte pas 'open', qui n'accepte que paragraphes, titres, listes et
+	 * images en ligne. Une ressource rangée sans groupe vient en tête de son domaine, avant le premier intertitre
+	 * qui la prendrait sinon sous lui.
 	 */
 	public static function updateReadme(string $path, array $spec): void {
 
@@ -2667,45 +2793,48 @@ class ApiDocLib {
 
 		$content = file_get_contents($path);
 
-		$scopes = self::getScopes();
-		$entriesByScope = [];
+		$tags = array_column($spec['tags'], NULL, 'name');
+		$routes = [];
 
-		foreach($spec['components']['schemas'] as $schemaName => $schema) {
-
-			// Seules les ressources portent un scope : les schémas d'écriture et Error l'ignorent
-			if(array_key_exists('x-scope', $schema) === FALSE) {
-				continue;
+		// Un résumé s'échappe pour qu'un < n'ouvre aucune balise, ni ne ferme le bloc dépliant que la régénération
+		// relit. Les apostrophes restent telles quelles : le Markdown ne les lit pas.
+		foreach($spec['paths'] as $route => $operations) {
+			foreach(['get', 'post', 'put', 'patch', 'delete'] as $method) {
+				if(isset($operations[$method])) {
+					$tag = $operations[$method]['tags'][0];
+					$routes[$tag][$route] = ($routes[$tag][$route] ?? '')."\n  * [`".strtoupper($method).' '.$route.'`]('.self::getTagUrl($tags, $tag).'#'.self::getRouteAnchor($method, $route).') '.htmlspecialchars($operations[$method]['summary'], ENT_NOQUOTES);
+				}
 			}
+		}
 
-			$title = strip_tags($schema['title'] ?? $schemaName);
+		// Les tags viennent en pré-ordre (cf buildTagTree()) : un domaine, puis ses groupes et leurs ressources
+		$entries = [];
 
-			// Le bloc porte le scope, que chaque ligne n'a donc plus à répéter. Sans filtre sur les
-			// modules exposés sans route de leur cru (ex. les dépréciations d'une immobilisation) :
-			// ils n'ont pas de page dans la référence mais se lisent dans la ressource qui les
-			// embarque, et ce sommaire-ci les annonce — le sommaire d'une page de scope, lui, ne
-			// peut lister que les pages ouvertes sous elle (cf buildTagSummary).
-			$scope = ($scopes[$schema['x-scope'] ?? ''] ?? $scopes['general'])['title'];
+		foreach($spec['tags'] as $tag) {
 
-			$entriesByScope[$scope][] = [$title, '* **'.$title.'**. '.strip_tags($schema['description'] ?? '')];
+			// La clé du domaine, posée la première, range ses ressources sans groupe avant tout intertitre. Un groupe
+			// ne porte aucune route : seule une ressource passe le second test.
+			if(isset($tag['x-parent']) === FALSE) {
+				$domain = $tag['name'];
+				$entries[$domain][$domain] = [];
+			} else if(isset($routes[$tag['name']])) {
+				ksort($routes[$tag['name']], SORT_STRING);
+				$entries[$domain][$tag['x-parent']][] = '* [**'.$tag['x-displayName'].'**]('.self::getTagUrl($tags, $tag['name']).'). '.($tag['x-page-description'] ?? '').implode('', $routes[$tag['name']]);
+			}
 
 		}
 
-		// Tri alphabétique par titre (FR-aware, accents) plutôt que par ordre d'exposition des modules
-		$collator = \L::getCollator();
 		$blocks = [];
 
-		// Les scopes dans l'ordre de getScopes(), le même que celui de la référence OpenAPI
-		foreach($scopes as $scope) {
+		foreach($entries as $domain => $entriesByGroup) {
 
-			$entries = $entriesByScope[$scope['title']] ?? [];
+			$block = "<details>\n\n<summary>".$domain."</summary>";
 
-			if($entries === []) {
-				continue;
+			foreach(array_filter($entriesByGroup) as $group => $lines) {
+				$block .= ($group === $domain ? '' : "\n\n### ".$tags[$group]['x-displayName'])."\n\n".implode("\n", $lines);
 			}
 
-			usort($entries, fn($a, $b) => $collator->compare($a[0], $b[0]));
-
-			$blocks[] = "<details>\n\n<summary>".$scope['title']."</summary>\n\n".implode("\n", array_column($entries, 1))."\n\n</details>";
+			$blocks[] = $block."\n\n</details>";
 
 		}
 
@@ -2721,6 +2850,31 @@ class ApiDocLib {
 
 		file_put_contents($path, $content);
 
+	}
+
+	/**
+	 * L'adresse de la page que GitBook ouvre pour un tag : le libellé affiché de chaque tag, du domaine jusqu'à
+	 * lui, en minuscules, sans accents ni apostrophes (/endpoints/production/boite-a-outils/compteurs-deau).
+	 */
+	public static function getTagUrl(array $tags, string $name): string {
+
+		$slugs = [];
+
+		while($name !== NULL) {
+			array_unshift($slugs, toFqn(str_replace(['\'', '’'], '', $tags[$name]['x-displayName'])));
+			$name = $tags[$name]['x-parent'] ?? NULL;
+		}
+
+		return self::DOC_URL.'/endpoints/'.implode('/', $slugs);
+
+	}
+
+	/**
+	 * L'ancre que GitBook donne à une route dans la page de sa ressource : le verbe et le chemin, en minuscules,
+	 * chaque suite de signes réduite à un tiret (#put-note-id-pinned pour PUT /note/{id}/pinned).
+	 */
+	public static function getRouteAnchor(string $method, string $route): string {
+		return toFqn($method.' '.$route);
 	}
 
 	/**

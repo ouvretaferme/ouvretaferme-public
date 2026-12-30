@@ -9,7 +9,7 @@ class ConfigurationLib extends ConfigurationCrud {
 
 	use \structure\ConfLib;
 
-	// Ce qu'une copie de structure (ferme école, duplication) reprend de sa source : la façon de saisir les
+	// Ce que la ferme école reprend de sa source : la façon de saisir les
 	// prix va avec les prix copiés. Les notes de stock sont du texte libre de la ferme réelle et restent.
 	const PROPERTIES_ALIGN = ['proPriceInput'];
 

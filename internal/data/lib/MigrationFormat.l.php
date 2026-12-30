@@ -138,6 +138,7 @@ class MigrationFormatLib {
 	const KEY = '/^- ([^:]+?) : (\S.*)$/u';
 	const VALUE_NAME = '/^[A-Za-z][A-Za-z0-9]*$/D';
 	const PLACEHOLDER = '/\{([A-Za-z][A-Za-z0-9]*)\}/';
+	const PLACEHOLDER_ALONE = '/^\'\{[A-Za-z][A-Za-z0-9]*\}\'$/D';
 	const DATE = '/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/D';
 	// L'action s'écrit comme dans une ligne de crontab (CRONTAB).
 	const ROUTE = '/^[A-Za-z][A-Za-z0-9_]*\/configure\/[A-Za-z][A-Za-z0-9_\/]*(?::[A-Za-z0-9]+)?$/D';
@@ -948,7 +949,11 @@ class MigrationFormatLib {
 			}
 
 			if($block['language'] === 'php' and $match[1] !== [] and self::isQuoted($block['code']) === FALSE) {
-				$refuse('valeur-hors-chaine', $block['line'], 'Dans un bloc php, une valeur {nom} s\'écrit dans une chaine entre apostrophes.');
+				$refuse('valeur-hors-chaine', $block['line'], 'Dans un bloc php, une valeur {nom} s\'écrit seule entre apostrophes : \'{nom}\'.');
+			}
+
+			if($block['language'] === 'sql' and $match[1] !== [] and self::isQuotedSql($block['code']) === FALSE) {
+				$refuse('valeur-hors-chaine', $block['line'], 'Dans un bloc sql, une valeur {nom} s\'écrit entre apostrophes : \'{nom}\'.');
 			}
 
 		}
@@ -1188,9 +1193,10 @@ class MigrationFormatLib {
 	}
 
 	/**
-	 * Vrai quand chaque {nom} d'un code php est écrit dans une chaine entre apostrophes. La forme d'une
+	 * Vrai quand chaque {nom} d'un code php est à lui seul une chaine entre apostrophes. La forme d'une
 	 * valeur fournie (`MigrationPlayLib::VALUE`) ne porte ni apostrophe ni barre oblique inversée : elle
-	 * ne sort pas d'une telle chaine, alors qu'ailleurs elle serait lue comme du code.
+	 * ne sort pas d'une telle chaine, alors qu'ailleurs elle serait lue comme du code. Une chaine qui porte
+	 * autre chose peut être du sql : dans `where('id = {id}')`, la valeur `id` viserait toutes les lignes.
 	 */
 	private static function isQuoted(string $code): bool {
 
@@ -1202,13 +1208,37 @@ class MigrationFormatLib {
 
 			$text = is_array($token) ? $token[1] : $token;
 
-			if(is_array($token) and $token[0] === T_CONSTANT_ENCAPSED_STRING and $text[0] === '\'') {
+			if(is_array($token) and $token[0] === T_CONSTANT_ENCAPSED_STRING and preg_match(self::PLACEHOLDER_ALONE, $text) === 1) {
 				$text = '\'\'';
 			}
 
 			$outside .= $text;
 
 		}
+
+		return (preg_match(self::PLACEHOLDER, $outside) !== 1);
+
+	}
+
+	/**
+	 * Vrai quand chaque {nom} d'un code sql est écrit dans une chaine entre apostrophes. Hors d'une chaine, une
+	 * valeur comme `0+id` ou `id` serait lue comme une expression, et `WHERE id = {id}` viserait toutes les lignes.
+	 * Le code se lit de gauche à droite comme MySQL le lit : une chaine entre apostrophes, où `''` et `\'` ne la
+	 * ferment pas, une chaine entre guillemets ou un nom entre accents graves, qui ne valent pas apostrophes, un
+	 * commentaire de ligne (`--`, `#`) ou de bloc, retiré, dont l'apostrophe n'ouvre aucune chaine. Un bloc qui s'ouvre
+	 * par `/*!` ou `/*+` reste : MySQL exécute le premier et lit le second comme indice, son contenu se lit comme du sql.
+	 */
+	private static function isQuotedSql(string $code): bool {
+
+		$outside = preg_replace_callback(
+			'/\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"|`[^`]*`|--(?=\s|$)[^\n]*|#[^\n]*|\/\*(?![!+]).*?\*\//sm',
+			fn(array $match) => match($match[0][0]) {
+				'\'' => '\'\'',
+				'"', '`' => $match[0],
+				'-', '#', '/' => ' ',
+			},
+			$code
+		);
 
 		return (preg_match(self::PLACEHOLDER, $outside) !== 1);
 

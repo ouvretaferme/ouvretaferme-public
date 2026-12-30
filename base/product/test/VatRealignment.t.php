@@ -3,7 +3,8 @@ namespace product;
 
 /**
  * Ce que deviennent les produits quand l'adresse d'une structure change sa zone de TVA : les
- * correspondances de clés confirmées le 2026-10-29 (CGI, art. 294 et 296), les taux qu'elles
+ * correspondances de clés confirmées le 2026-10-29 (CGI, art. 294 et 296 ; repris au 1er janvier
+ * 2027 par CIBS, art. L211-7 ; CIBS, art. L213-151 ; CIBS, art. L213-152), les taux qu'elles
  * changent tels que les messages les disent, le taux par défaut des ventes, puis l'écriture de
  * masse sur une structure du décor, produits supprimés compris.
  *

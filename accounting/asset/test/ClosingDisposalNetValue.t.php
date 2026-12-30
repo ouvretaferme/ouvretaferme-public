@@ -166,7 +166,8 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 
 	/**
 	 * Valeur résiduelle non nulle, plan soldé : la valeur résiduelle sort avec le bien, au 675 comme à
-	 * l'écran de clôture et sur la fiche.
+	 * l'écran de clôture et sur la fiche. La fiche entre sans cumul déclaré, comme à l'écran de création : le plan
+	 * propose le cumul et le dérogatoire.
 	 */
 	public function testResidualValueLeavesWithTheAsset(): void {
 
@@ -182,7 +183,6 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 			'acquisitionDate' => '2020-01-01',
 			'startDate' => '2020-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 1000.0,
 		]);
 
 		\user\ConnectionLib::setOnline($this->getUser());
@@ -229,7 +229,6 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 			'acquisitionDate' => '2024-01-01',
 			'startDate' => '2024-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 400.0,
 		]);
 
 		$eAssetEnded = self::asset($eFinancialYear, [
@@ -238,7 +237,6 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 			'acquisitionDate' => '2020-01-01',
 			'startDate' => '2020-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 1000.0,
 		]);
 
 		foreach([[$eAssetOngoing, 800.0, 'en cours de plan, valeur moins cumul'], [$eAssetEnded, 200.0, 'au terme du plan, la valeur résiduelle']] as [$eAsset, $expected, $message]) {
@@ -268,7 +266,6 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 			'acquisitionDate' => '2024-01-01',
 			'startDate' => '2024-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 400.0,
 		]);
 
 		\user\ConnectionLib::setOnline($this->getUser());
@@ -436,7 +433,6 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 			'acquisitionDate' => '2020-01-01',
 			'startDate' => '2020-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 1000.0,
 		]);
 
 		$cases = [
@@ -519,7 +515,6 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 			'acquisitionDate' => '2020-01-01',
 			'startDate' => '2020-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 1000.0,
 		]);
 
 		$eAssetInTool = self::asset($eFinancialYear, [
@@ -705,7 +700,7 @@ class ClosingDisposalNetValueTest extends AssetFixtureTest {
 
 		// Sans build() : le formulaire de dépréciation n'accepte plus de saisie sur l'exercice clos que le
 		// décor vise, et borne le montant par une valeur à la clôture que le décor pose lui-même.
-		DepreciationLib::create(new Depreciation([
+		self::depreciateBeforeClosing(new Depreciation([
 			'asset' => AssetLib::getById($eAsset['id']),
 			'financialYear' => $eFinancialYearClosed,
 			'amount' => $amount,

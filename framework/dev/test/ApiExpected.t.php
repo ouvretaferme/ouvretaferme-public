@@ -106,8 +106,11 @@ class ApiExpectedTest extends ApiTest {
 
 	}
 
-	/** Sans la clé, la modification se fait comme avant : pile inchangée, aucune lecture sous verrou. */
-	public function testWithoutExpectedNothingChanges(): void {
+	/**
+	 * Sans la clé, la modification se relit aussi sous verrou : son `acceptUpdate()` se juge sur une ligne qu'aucune
+	 * écriture simultanée ne peut plus changer. Seul l'instantané de la condition manque.
+	 */
+	public function testWithoutExpectedLocksToo(): void {
 
 		$product = $this->createProduct();
 
@@ -117,8 +120,94 @@ class ApiExpectedTest extends ApiTest {
 
 		$this->assertEquals(200, $response['status'], 'écrit');
 		$this->assertEquals($stacks, $this->getStacks(), 'pile inchangée');
-		$this->assertEquals([FALSE, FALSE], ApiExpectedProbeApi::$reads, 'deux lectures, aucune sous verrou');
-		$this->assertEquals([NULL], ApiExpectedProbeApi::$stacks, 'aucune transaction pendant l\'écriture');
+		$this->assertEquals([FALSE, TRUE, FALSE], ApiExpectedProbeApi::$reads, 'une seule lecture sous verrou, la relecture du load() ; ni la première ni la réponse');
+		$this->assertEquals([array_sum($stacks) + 1], ApiExpectedProbeApi::$stacks, 'l\'écriture tourne dans la transaction du verrou');
+
+	}
+
+	/** La suppression se relit sous verrou comme la modification : son `acceptDelete()` lit la ligne tenue. */
+	public function testDeleteLocks(): void {
+
+		$product = $this->createProduct();
+
+		$stacks = $this->getStacks();
+
+		$response = $this->callApi('DELETE', self::PROBE, get: ['id' => $product['id']]);
+
+		$this->assertTrue($response['status'] < 300, 'supprimé : '.json_encode($response['body']));
+		$this->assertTrue(\product\Product::model()->whereId($product['id'])->exists() === FALSE, 'plus en base');
+		$this->assertEquals($stacks, $this->getStacks(), 'pile revenue à l\'entrée');
+		$this->assertEquals([FALSE, TRUE], ApiExpectedProbeApi::$reads, 'la relecture du load() sous verrou, pas la première');
+		$this->assertEquals([array_sum($stacks) + 1], ApiExpectedProbeApi::$stacks, 'la suppression tourne dans la transaction du verrou');
+
+	}
+
+	/**
+	 * Les lignes que la ressource nomme par `getLockBefore()` se verrouillent avant l'élément, dans l'ordre de la liste,
+	 * pour une modification comme pour une suppression, dans la seule transaction du verrou.
+	 */
+	public function testLockBeforeElement(): void {
+
+		$parents = [$this->createProduct(), $this->createProduct()];
+		$product = $this->createProduct();
+
+		// Le plus récent d'abord : l'ordre des verrous est celui de la liste, pas celui des identifiants
+		$expected = [$parents[1]['id'], $parents[0]['id'], $product['id']];
+
+		ApiExpectedProbeApi::$before = fn() => [
+			new \product\Product(['id' => $parents[1]['id']]),
+			new \product\Product(['id' => $parents[0]['id']])
+		];
+
+		$stacks = $this->getStacks();
+
+		foreach(['PUT', 'DELETE'] as $method) {
+
+			ApiExpectedProbeApi::$stacks = [];
+
+			$response = NULL;
+
+			$queries = \Database::capture(function() use($method, $product, &$response) {
+				$response = ($method === 'PUT') ?
+					$this->putName(self::PROBE, $product['id'], 'Verrou avant', NULL) :
+					$this->callApi('DELETE', self::PROBE, get: ['id' => $product['id']]);
+			});
+
+			$this->assertTrue($response['status'] < 300, $method.' : '.json_encode($response['body']));
+
+			$positions = array_map(fn(int $id) => $this->findLock($queries, new \product\Product(['id' => $id])), $expected);
+			$sorted = $positions;
+			sort($sorted);
+
+			$this->assertTrue(in_array(NULL, $positions, TRUE) === FALSE, $method.', les trois lignes verrouillées : '.json_encode($positions));
+			$this->assertEquals($sorted, $positions, $method.', dans l\'ordre de la liste, l\'élément en dernier');
+			$this->assertEquals([array_sum($stacks) + 1], ApiExpectedProbeApi::$stacks, $method.', une seule transaction ouverte');
+			$this->assertEquals($stacks, $this->getStacks(), $method.', pile revenue à l\'entrée');
+
+		}
+
+	}
+
+	/** Une garde levée après les premiers verrous, avant celui de l'élément, défait la transaction qu'ils ont ouverte. */
+	public function testGuardAfterLockBeforeRestoresStack(): void {
+
+		$parent = $this->createProduct();
+		$product = $this->createProduct();
+
+		ApiExpectedProbeApi::$before = fn() => [new \product\Product(['id' => $parent['id']])];
+
+		ApiExpectedProbeApi::$guard = function(\ApiData $data) {
+
+			if($data->lockForUpdate) {
+				throw new \ApiException('Guard of the probe', 'probe_guard', 412);
+			}
+
+		};
+
+		$stacks = $this->getStacks();
+
+		$this->assertRefusal(412, 'probe_guard', $this->putName(self::PROBE, $product['id'], 'Pas écrit', NULL), 'garde au rejeu');
+		$this->assertEquals($stacks, $this->getStacks(), 'pile revenue à l\'entrée');
 
 	}
 
@@ -191,6 +280,103 @@ class ApiExpectedTest extends ApiTest {
 
 	}
 
+	/** Une colonne `set` se rend en liste de ses valeurs, que le client renvoie telle quelle : dans le corps et dans `expected`. */
+	public function testSetComparedAsList(): void {
+
+		$product = $this->createProduct();
+
+		\product\Product::model()
+			->whereId($product['id'])
+			->update(['qualities' => new \Set([\product\Product::DEMETER, \product\Product::IGP])]);
+
+		$read = $this->callApi('GET', 'product/{id}', get: ['id' => $product['id']])['body'];
+
+		$this->assertEquals([\product\Product::DEMETER, \product\Product::IGP], $read['qualities'] ?? NULL, 'la liste des valeurs cochées');
+		$this->assertEquals('[1,8]', json_encode($read['qualities'] ?? NULL), 'une liste d\'entiers en JSON, et non un objet');
+
+		$this->assertEquals(200, $this->putName('product/{id}', $product['id'], 'Labels tenus', ['qualities' => $read['qualities']])['status'], 'la valeur lue vaut condition');
+
+		$response = $this->putName('product/{id}', $product['id'], 'Pas écrit', ['qualities' => [\product\Product::IGP]]);
+
+		$this->assertRefusal(409, 'expected_mismatch', $response, 'un label de moins');
+		$this->assertEquals(['current' => ['qualities' => $read['qualities']]], $response['body'][0]['data'] ?? NULL, 'current rend la liste');
+		$this->assertEquals('Labels tenus', $this->getName($product['id']), 'rien d\'écrit par le refus');
+
+		$empty = $this->createProduct();
+
+		$this->assertEquals([], $this->callApi('GET', 'product/{id}', get: ['id' => $empty['id']])['body']['qualities'] ?? NULL, 'aucune valeur cochée, une liste vide');
+
+	}
+
+	/** Un palier de prix à 10.0 se lit `10` : la liste lue vaut condition, et un palier changé depuis la refuse. */
+	public function testNumberReadInAList(): void {
+
+		$product = $this->createProduct();
+
+		\product\Product::model()
+			->whereId($product['id'])
+			->update(['proPriceSteps' => [['from' => 10.0, 'price' => 8.0]]]);
+
+		$read = $this->callApi('GET', 'product/{id}', get: ['id' => $product['id']])['body']['proPriceSteps'] ?? NULL;
+
+		$this->assertEquals('[{"from":10,"price":8}]', json_encode($read), 'le palier tel que le client le reçoit');
+
+		$response = $this->putName('product/{id}', $product['id'], 'Palier tenu', ['proPriceSteps' => $read]);
+
+		$this->assertEquals(200, $response['status'], 'la liste lue vaut condition : '.json_encode($response['body']));
+
+		$response = $this->putName('product/{id}', $product['id'], 'Palier tenu', ['proPriceSteps' => [['price' => 8, 'from' => 10]]]);
+
+		$this->assertEquals(200, $response['status'], 'les clés d\'un objet n\'ont pas d\'ordre : '.json_encode($response['body']));
+
+		\product\Product::model()
+			->whereId($product['id'])
+			->update(['proPriceSteps' => [['from' => 10.0, 'price' => 8.5]]]);
+
+		$response = $this->putName('product/{id}', $product['id'], 'Pas écrit', ['proPriceSteps' => $read]);
+
+		$this->assertRefusal(409, 'expected_mismatch', $response, 'le prix du palier a changé');
+		$this->assertEquals('Palier tenu', $this->getName($product['id']), 'rien d\'écrit');
+
+	}
+
+	/** Une colonne en float32 vaut condition telle que lue, et un écart à la dernière décimale lue refuse. */
+	public function testFloatComparedAsRead(): void {
+
+		$product = $this->createProduct();
+
+		$setPackaging = fn(float $packaging) => \product\Product::model()
+			->whereId($product['id'])
+			->update(['proPackaging' => $packaging]);
+
+		$setPackaging(0.12345);
+
+		$read = $this->callApi('GET', 'product/{id}', get: ['id' => $product['id']])['body']['proPackaging'] ?? NULL;
+
+		$this->assertEquals(0.12345, $read, 'le colisage se lit à cinq décimales');
+
+		$response = $this->putName('product/{id}', $product['id'], 'Colisage tenu', ['proPackaging' => $read]);
+
+		$this->assertEquals(200, $response['status'], 'la valeur lue vaut condition : '.json_encode($response['body']));
+
+		$setPackaging(0.12346);
+
+		$response = $this->putName('product/{id}', $product['id'], 'Pas écrit', ['proPackaging' => $read]);
+
+		$this->assertRefusal(409, 'expected_mismatch', $response, 'un colisage changé à la cinquième décimale');
+		$this->assertEquals(['current' => ['proPackaging' => 0.12346]], $response['body'][0]['data'] ?? NULL, 'current porte le nouveau');
+		$this->assertEquals('Colisage tenu', $this->getName($product['id']), 'rien d\'écrit');
+
+	}
+
+	/** Sans arrondi, deux entiers se comparent à l'exact : au-delà de 2^53, deux voisins font le même float. */
+	public function testIntegersComparedExactly(): void {
+
+		$this->assertFalse(\ModuleApi::isSameValue([9007199254740993], [9007199254740992], NULL));
+		$this->assertTrue(\ModuleApi::isSameValue([9007199254740993], [9007199254740993], NULL));
+
+	}
+
 	/** Un champ que la lecture ne rend pas, ou qu'une closure calcule, se refuse comme un champ inconnu. */
 	public function testUnknownHiddenCorrelated(): void {
 
@@ -201,7 +387,6 @@ class ApiExpectedTest extends ApiTest {
 			'preparationDays' => 'colonne que la lecture ne rend pas',
 			'priceMode' => 'calculé par une closure, sur la ligne du principal',
 			'stockLast' => 'calculé par une closure, sur une autre table',
-			'qualities' => 'colonne set, dont la lecture rend un objet que le client ne peut pas renvoyer',
 		] as $property => $reason) {
 
 			$response = $this->putName('product/{id}', $product['id'], 'Pas écrit', ['name' => 'Autre', $property => NULL]);
@@ -257,7 +442,10 @@ class ApiExpectedTest extends ApiTest {
 
 	}
 
-	/** Un `getById()` qui ne passe pas par le socle ne verrouille rien : le développeur l'apprend, l'appelant reçoit 500. */
+	/**
+	 * Un `getById()` qui ne passe pas par le socle ne verrouille rien : le développeur l'apprend, l'appelant reçoit 500,
+	 * avec la clé comme sans elle.
+	 */
 	public function testGetByIdWithoutParentIsRefused(): void {
 
 		$product = $this->createProduct();
@@ -272,7 +460,9 @@ class ApiExpectedTest extends ApiTest {
 		$this->assertEquals('Condition API', $this->getName($product['id']), 'rien d\'écrit');
 		$this->assertEquals($stacks, $this->getStacks(), 'pile intacte');
 
-		$this->assertEquals(200, $this->putName(self::PROBE, $product['id'], 'Sans condition', NULL)['status'], 'sans la clé, la surcharge sert comme avant');
+		$this->assertRefusal(500, 'internal_error', $this->putName(self::PROBE, $product['id'], 'Pas écrit', NULL), 'sans la clé, refusée aussi');
+		$this->assertEquals('Condition API', $this->getName($product['id']), 'rien d\'écrit sans la clé');
+		$this->assertEquals($stacks, $this->getStacks(), 'pile intacte sans la clé');
 
 	}
 
@@ -294,19 +484,21 @@ class ApiExpectedTest extends ApiTest {
 	/** `category` d'un client est calculée par la sélection et non une colonne : elle ne se nomme pas dans `expected`. */
 	public function testCustomerCategoryIsNotAColumn(): void {
 
-		$eCustomer = \selling\Customer::model()
-			->select(\selling\Customer::getSelection())
-			->whereStructure($this->eStructure)
-			->whereStatus(\selling\Customer::ACTIVE)
-			->whereUser(NULL)
-			->getCollection()
-			->find(fn(\selling\Customer $e) => $e['category'] === \selling\Customer::PRIVATE)
-			->first();
+		// build() vérifierait la saisie d'un formulaire : ce test ne pose qu'un client valide, défait avec sa transaction
+		$eCustomer = new \selling\Customer([
+			'structure' => $this->eStructure,
+			'type' => \selling\Customer::PRIVATE,
+			'destination' => \selling\Customer::INDIVIDUAL,
+			'firstName' => 'zzTest',
+			'lastName' => 'Expected',
+			'name' => 'zzTest Expected',
+			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
+			'deliveryCountry' => \user\CountryLib::getByCode('FR'),
+		]);
 
-		if($eCustomer === NULL) {
-			$this->assertFail('le décor n\'a aucun client particulier actif, sans compte, sur la structure du test');
-			return;
-		}
+		\selling\CustomerLib::create($eCustomer);
+
+		$eCustomer = \selling\CustomerLib::getById($eCustomer['id']);
 
 		$response = $this->callApi('PUT', 'customer/{id}', body: ['properties' => ['phone'], 'phone' => '0199000406', 'expected' => ['category' => $eCustomer['category']]], get: ['id' => $eCustomer['id']]);
 
@@ -423,8 +615,7 @@ class ApiExpectedTest extends ApiTest {
 
 		$m = $this->getTransactionModel();
 
-		$m->setTransactionBase(0);
-		$m->rollBack();
+		$m->closeTestTransaction();
 
 		$id = NULL;
 
@@ -458,8 +649,7 @@ class ApiExpectedTest extends ApiTest {
 			// Sans build(), qui ne contrôlerait que le type d'un booléen : la valeur sort du décor, aucune saisie ne la porte
 			\structure\FeatureLib::updateFeature($this->eStructure, 'hasStock', $hasStock);
 
-			$m->beginTransaction();
-			$m->setTransactionBase(1);
+			$m->openTestTransaction();
 
 		}
 
@@ -478,7 +668,7 @@ class ApiExpectedProbeApi extends \product\Product_0_1betaApi {
 	/** `lockForUpdate` à chaque `getById()` */
 	public static array $reads = [];
 
-	/** La pile pendant `afterUpdate()`, NULL hors transaction */
+	/** La pile pendant `afterUpdate()` ou `afterDelete()`, NULL hors transaction */
 	public static array $stacks = [];
 
 	public static bool $withoutParent = FALSE;
@@ -486,9 +676,13 @@ class ApiExpectedProbeApi extends \product\Product_0_1betaApi {
 	public static ?\Closure $retouch = NULL;
 	public static ?\Closure $after = NULL;
 
+	/** Les éléments à verrouiller avant celui de la route */
+	public static ?\Closure $before = NULL;
+
 	public function __construct() {
 
 		$this->update(ApiExpectedTest::PROBE);
+		$this->delete(ApiExpectedTest::PROBE);
 
 	}
 
@@ -500,7 +694,12 @@ class ApiExpectedProbeApi extends \product\Product_0_1betaApi {
 		self::$guard = NULL;
 		self::$retouch = NULL;
 		self::$after = NULL;
+		self::$before = NULL;
 
+	}
+
+	protected function getLockBefore(\Element $e): array {
+		return (self::$before === NULL) ? [] : (self::$before)();
 	}
 
 	public function load(\ApiData $data, array $routeInfo): void {
@@ -532,6 +731,10 @@ class ApiExpectedProbeApi extends \product\Product_0_1betaApi {
 
 		return parent::getById($data);
 
+	}
+
+	public function afterDelete(\ApiData $data): void {
+		$this->afterUpdate($data, []);
 	}
 
 	public function afterUpdate(\ApiData $data, array $properties): void {

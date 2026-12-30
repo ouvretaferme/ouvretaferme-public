@@ -13,6 +13,9 @@ namespace financialYear;
  * ou moins de TVA déductible donc moins de crédit, que la comptabilité est une charge (658),
  * l'inverse un produit (758).
  *
+ * Un écart d'au moins 1,00 € n'est pas un arrondi. La carte dit alors comment rendre une TVA déduite à tort, et cette
+ * écriture est jouée par la saisie, à l'engagement et en trésorerie.
+ *
  * Les cas de la fin écrivent sur F1, exercice 2026, dans la transaction que AccountingTest annule.
  *
  * Lancement : dev/test package=financialYear file=ClosingVatRounding
@@ -274,6 +277,134 @@ class ClosingVatRoundingTest extends \account\AccountingTest {
 
 		$this->assertEquals([0.0, []], [$check['balances'][self::REPORT]['gap'], $check['rounding']], 'réenregistrée, elle s\'accorde à la déclaration');
 		$this->assertEquals(0.14, $this->sumWritten($check, self::CHARGE), 'avec un seul 658');
+
+	}
+
+	/** À l'engagement, une TVA déduite à tort est rendue sans être comptée deux fois en charge. */
+	public function testVatDeductedByMistakeAtAccrual(): void {
+		$this->playVatDeductedByMistake(FinancialYear::ACCRUAL, '411', '401');
+	}
+
+	/** En trésorerie, où l'achat et la vente sont payés par la banque, la même écriture rend la même taxe. */
+	public function testVatDeductedByMistakeInCash(): void {
+		$this->playVatDeductedByMistake(FinancialYear::CASH, '512', '512');
+	}
+
+	/**
+	 * Un achat de 120,00 €, dont 20,00 € de TVA déduits à tort sur une déclaration de 80,00 € à payer. L'écriture passe par la
+	 * saisie, aux comptes que la carte nomme : l'achat finit à 120,00 €, sa TVA à 20,00 € au débit et la TVA à rendre à 20,00 € au
+	 * crédit, que l'achat ait été corrigé ou non. L'écart, lui, ne part que si un compte de TVA de l'exercice est débité.
+	 */
+	private function playVatDeductedByMistake(string $accountingType, string $customer, string $supplier): void {
+
+		$this->setClock('2027-01-31 10:00:00');
+
+		// Une écriture saisie a pour auteur l'utilisateur connecté, que la ligne de commande n'a pas
+		\user\ConnectionLib::setOnline(\asset\AssetFixtureTest::getUserByStructure($this->eStructure));
+
+		foreach([
+			'achat encore enregistré avec sa TVA' => ['6063', FALSE, '2026-12-20', 30.0, 30.0],
+			'achat déjà corrigé' => ['6063', TRUE, '2026-12-20', 20.0, 0.0],
+			'achat déjà corrigé, écriture datée de l\'exercice suivant' => ['6063', TRUE, '2027-01-12', 20.0, 20.0],
+			'immobilisation déjà corrigée' => ['215', TRUE, '2026-12-20', 20.0, 0.0],
+		] as $case => [$class, $isCorrected, $date, $gapBefore, $gapAfter]) {
+
+			$this->tearDown();
+			$this->setUp();
+
+			$label = $accountingType.', '.$case;
+			$vatClass = ($class === '215') ? '44562' : '44566';
+			$readBalances = fn() => array_map(fn(string $balanceClass) => $this->getBalance($balanceClass), [$class, $vatClass, '44552']);
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			foreach([$eFinancialYear, $this->financialYearByYear('2027')] as $eFinancialYearPlayed) {
+				$this->applyRegime($eFinancialYearPlayed, FinancialYear::ACCOUNTING, TRUE, $accountingType);
+			}
+
+			$this->enter('2026-11-05', [[$customer, 600.0], ['7011', -500.0, 100.0]]);
+			$this->state($eFinancialYear, self::DEBT, 80.0);
+
+			if($isCorrected) {
+				$this->enter('2026-11-08', [[$class, 120.0], [$supplier, -120.0]]);
+			} else {
+				$this->enter('2026-11-08', [[$class, 100.0, 20.0], [$supplier, -120.0]]);
+				// L'achat s'accorde encore à la déclaration : l'écart vient d'une vente saisie après son envoi
+				$this->enter('2026-12-10', [[$customer, 180.0], ['7011', -150.0, 30.0]]);
+			}
+
+			[$gap, $card] = $this->readCard($eFinancialYear);
+
+			$this->assertEquals([$isCorrected ? [120.0, 0.0, 0.0] : [100.0, 20.0, 0.0], $gapBefore], [$readBalances(), $gap], $label.', avant l\'écriture : l\'achat, sa TVA et la TVA à rendre, puis l\'écart');
+
+			// Une carte qui ne nomme pas de compte de TVA fait débiter l'achat, corrigé ou non
+			preg_match('/au crédit du compte n°(\d+)/u', $card, $credit);
+			preg_match('/Si vous l\'avez déjà corrigé, mettez au débit son compte de TVA, n°(\d+), ou n°(\d+) pour une immobilisation/u', $card, $debit);
+
+			$this->enter($date, [[($isCorrected and $debit !== []) ? $debit[($class === '215') ? 2 : 1] : $class, 20.0], [$credit[1], -20.0]]);
+
+			[$gap, $card] = $this->readCard($eFinancialYear);
+
+			$this->assertEquals([[120.0, 20.0, -20.0], $gapAfter], [$readBalances(), $gap], $label.', après l\'écriture : l\'achat, sa TVA et la TVA à rendre, puis l\'écart');
+			$this->assertTrue(str_contains($card, ($gapAfter === 0.0) ? 'Votre comptabilité et votre déclaration concordent.' : 'Cet écart peut rester affiché après cette écriture.'), $label.', après l\'écriture : lu '.$card);
+
+		}
+
+	}
+
+	/** L'écart avec la déclaration et le texte de la carte. */
+	private function readCard(FinancialYear $eFinancialYear): array {
+
+		$check = $this->getChecks($eFinancialYear, FinancialYear::ACCOUNTING, TRUE)['vat'];
+
+		// getChecks() travaille sur une copie de l'exercice : l'assujettissement que la carte lit n'est posé que sur elle
+		$eFinancialYear['hasVat'] = TRUE;
+		$card = new \ReflectionMethod(FinancialYearUi::class, 'closeCheckVat')->invoke(new FinancialYearUi(), $this->eStructure, $eFinancialYear, $check);
+
+		return [$check['balances'][self::DEBT]['gap'], strip_tags($card)];
+
+	}
+
+	/** Le solde d'un compte sur 2026 et 2027, débit moins crédit. */
+	private function getBalance(string $class): float {
+
+		return round((float)\journal\Operation::model()
+			->whereAccountLabel('LIKE', $class.'%')
+			->whereDate('>=', '2026-01-01')
+			->getValue(new \Sql('SUM(IF(type = "debit", amount, -amount))', 'float')), 2);
+
+	}
+
+	/** Une écriture par la saisie du livre journal : le compte, le montant au débit ou négatif au crédit, et sa TVA à 20 % s'il en a une. */
+	private function enter(string $date, array $lines): void {
+
+		$input = ['financialYear' => $this->financialYearByYear(substr($date, 0, 4))['id']];
+
+		foreach($lines as $index => $line) {
+
+			[$class, $amount] = $line;
+			$vatValue = $line[2] ?? 0.0;
+
+			$input['date'][$index] = $date;
+			$input['accountNumber'][$index] = $class;
+			$input['accountLabel'][$index] = \account\AccountLabelLib::pad($class);
+			$input['description'][$index] = 'TVA déduite à tort';
+			$input['document'][$index] = '';
+			$input['thirdParty'][$index] = '';
+			$input['type'][$index] = ($amount > 0) ? \journal\Operation::DEBIT : \journal\Operation::CREDIT;
+			$input['amount'][$index] = abs($amount);
+			$input['vatRate'][$index] = ($vatValue === 0.0) ? 0.0 : 20.0;
+			$input['vatValue'][$index] = $vatValue;
+
+			if($vatValue !== 0.0) {
+				$input['vatRule'][$index] = \journal\Operation::VAT_STD;
+			}
+
+		}
+
+		$cOperation = \journal\OperationLib::prepareOperations($this->eStructure, $input, manualFrom: \journal\CashReceiptsBookLib::FROM_JOURNAL);
+
+		$this->assertEquals(count($lines) + count(array_filter($lines, fn(array $line) => isset($line[2]))), $cOperation->count(), 'la saisie du '.$date.' écrit ses lignes, et une de TVA par ligne taxée');
 
 	}
 

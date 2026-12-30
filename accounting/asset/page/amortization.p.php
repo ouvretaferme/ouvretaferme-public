@@ -87,11 +87,7 @@ new Page(function($data) {
 			? \asset\AmortizationLib::getCashReceiptsRegister($data->amortizations, $data->eStructure['eFinancialYear'])
 			: NULL;
 
-		if($data->eStructure['eFinancialYear']->isClosed() === FALSE) {
-			$data->nOperationMissingAsset = \journal\OperationLib::countWithoutAsset($data->eStructure['eFinancialYear']);
-		} else {
-			$data->nOperationMissingAsset = 0;
-		}
+		$data->nOperationMissingAsset = \journal\OperationLib::countWithoutAsset($data->eStructure['eFinancialYear']);
 
 		// Ce témoin ne sert qu'au lien PDF : y a-t-il de quoi imprimer. Le document couvre les
 		// immobilisations et les subventions de l'exercice, quel que soit l'onglet regardé, d'où le

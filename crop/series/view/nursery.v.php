@@ -2,7 +2,7 @@
 new AdaptativeView('nursery', function($data, StructureTemplate $t) {
 
 	$t->canonical = LIME_REQUEST;
-	$t->title = s("Pépinière de {value}", $data->eStructure['name']);
+	$t->title = s("Pépinière · {value}", $data->eStructure['name']);
 	$t->nav = 'cultivation';
 	$t->subNav = 'seedling';
 

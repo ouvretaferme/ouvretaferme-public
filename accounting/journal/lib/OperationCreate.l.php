@@ -17,12 +17,15 @@ class OperationCreateLib {
 	 * (`eProof`, `eFile`), que `ProofLib::buildDeposit()` a déjà jugé. `$hashLetter`, `$occurredAt` et `$cashLedgerAmounts`
 	 * viennent du produit, jamais de la saisie : la lettre du groupe (`OperationLib::prepareOperations()`), la date de
 	 * survenance de toutes ses lignes, quand elle précède la date d'écriture (PCG art. 1031-4), et ce que la correction
-	 * d'un cahier porte sur son compte.
+	 * d'un cahier porte sur son compte. `$writingAlerts` reçoit le doute qui a refusé le règlement par une opération
+	 * bancaire (`WritingAlertLib::checkProof()`), pour que l'écran montre sa case.
 	 *
 	 * @param array{eProof: \proof\Proof, eFile: \proof\File}|null $upload
 	 * @return array{cOperation: \Collection, hashes: string[]}
 	 */
-	public static function create(\structure\Structure $eStructure, array $input, ?array $upload = NULL, string $hashLetter = '', ?string $occurredAt = NULL, array $cashLedgerAmounts = []): array {
+	public static function create(\structure\Structure $eStructure, array $input, ?array $upload = NULL, string $hashLetter = '', ?string $occurredAt = NULL, array $cashLedgerAmounts = [], ?array &$writingAlerts = NULL): array {
+
+		$writingAlerts = [];
 
 		$fw = new \FailWatch();
 
@@ -74,7 +77,7 @@ class OperationCreateLib {
 		// parmi les écritures qui le ferment
 		if($hasProof) {
 
-			$checked = \proof\WritingLib::checkJournal($eStructure, var_filter($input['proof'], 'int'), $paidBy, $input);
+			$checked = \proof\WritingLib::checkJournal($eStructure, var_filter($input['proof'], 'int'), $paidBy, $input, forUpdate: TRUE);
 			$eCashflow = $checked['eCashflow'];
 			$isAssociateSettlement = $checked['isAssociateSettlement'];
 
@@ -141,6 +144,10 @@ class OperationCreateLib {
 					'hash' => $cOperation->first()['hash'],
 				]);
 
+			}
+
+			if($fw->ok() and $eCashflow->notEmpty() and $isCashflowGroup === FALSE) {
+				$writingAlerts = \bank\WritingAlertLib::checkProof($eStructure, new \Collection([$eCashflow['id'] => $eCashflow]), $checked['eProof'], \bank\WritingAlertLib::getChosen($input));
 			}
 
 			if($fw->ok() and $eCashflow->notEmpty() and $isCashflowGroup === FALSE) {

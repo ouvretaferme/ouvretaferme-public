@@ -438,6 +438,26 @@ class ClosingPrivateShareLib {
 
 		Reconciliation::model()->beginTransaction();
 
+		// Toutes les lignes se relisent sous verrou avant la première écriture (`ReconciliationLib::lockEntry()`) : un refus
+		// venu au milieu de la boucle laisserait les groupes déjà remplacés dans une transaction que rien ne referme. Le
+		// verrou de l'exercice se prend d'abord, même sans ligne : getEntryHolder() lirait sinon avant lui
+		FinancialYear::model()->lockForUpdate($eFinancialYear);
+
+		foreach($cReconciliation as $eReconciliation) {
+
+			$failName = ReconciliationLib::lockEntry($eFinancialYear, $eReconciliation);
+
+			if($failName !== NULL) {
+
+				// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+				Reconciliation::model()->commit();
+
+				throw new \FailAction($failName);
+
+			}
+
+		}
+
 		foreach($groups as $accountLabel => $lines) {
 
 			ReconciliationLib::writeEntry(

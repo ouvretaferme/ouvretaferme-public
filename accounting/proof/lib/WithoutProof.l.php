@@ -2,20 +2,20 @@
 namespace proof;
 
 /**
- * Les dépenses passées en charge sans justificatif, sans TVA déduite (R-63, second traitement), et
- * leur cumul par exercice, comparé au seuil de la structure (R-65, R-79).
+ * Les dépenses passées en charge sans justificatif (R-63, second traitement), et leur cumul par
+ * exercice, comparé au seuil de la structure (R-65, R-79).
  *
  * La trace est `isWithoutProof`, posée sur les écritures à leur création et portée par une ligne de
- * caisse jusqu'à son import (R-93). Le cumul ne compte qu'une charge (classe 6) sans TVA, ni taux ni
- * écriture de TVA liée, ce qui l'exclut dès qu'elle en reçoit. La trace elle-même suit les
- * modifications d'un groupe par `synchronizeTrace()`, pour que le traitement se relise à l'édition.
+ * caisse jusqu'à son import (R-93). La structure déduit ou non la TVA de la dépense, rien ne l'en empêche
+ * (décidé le 2026-12-26) : le cumul compte ce qui est en charge, donc hors la TVA qu'elle déduit. La trace
+ * suit les modifications d'un groupe par `synchronizeTrace()`, pour que le traitement se relise à l'édition.
  */
 class WithoutProofLib {
 
 	/**
 	 * Les deux traitements d'une dépense sans justificatif (R-63), postés par le champ
-	 * `missingTreatment` : hors des charges, au compte de l'exploitant ou d'un associé, ou en charge
-	 * sans TVA déduite. Aucun n'est choisi d'office.
+	 * `missingTreatment` : hors des charges, au compte de l'exploitant ou d'un associé, ou en charge.
+	 * Aucun n'est choisi d'office.
 	 */
 	const NOT_CHARGE = 'not-charge';
 	const CHARGE = 'charge';
@@ -35,13 +35,14 @@ class WithoutProofLib {
 	/**
 	 * Le cumul de l'exercice : ses écritures marquées, et les lignes de caisse marquées pas encore
 	 * importées, qui sont pour l'utilisateur des dépenses de l'année dès qu'il les a saisies. À
-	 * l'import, la ligne cède la place à ses écritures (`accountingHash` posé) : comme elle n'a pas
-	 * de TVA, son montant est celui de l'écriture qui la remplace, et le cumul ne bouge pas.
+	 * l'import, la ligne cède la place à ses écritures (`accountingHash` posé) : elle se compte à son montant
+	 * hors TVA, celui de la charge qui la remplace, et le cumul ne bouge pas.
 	 *
-	 * La dépense qu'on est en train de traiter s'en retire, pour que l'écran l'ajoute une seule fois
-	 * (R-88) : le groupe d'écritures qu'on modifie par son `hash`, la ligne de caisse par son id.
+	 * Une dépense dont la pièce est retrouvée en sort. Son écriture garde sa trace, et y revient si la pièce
+	 * est détachée. Une ligne de caisse pas encore importée la perd à l'arrivée de la pièce
+	 * (`CashLib::create()`) : détachée, elle est de nouveau à justifier.
 	 */
-	public static function getCumul(\financialYear\FinancialYear $eFinancialYear, ?string $hashExcluded = NULL, \cash\Cash $eCashExcluded = new \cash\Cash()): float {
+	public static function getCumul(\financialYear\FinancialYear $eFinancialYear): float {
 
 		$eFinancialYear->expects(['id', 'startDate', 'endDate']);
 
@@ -52,16 +53,13 @@ class WithoutProofLib {
 			->whereFinancialYear($eFinancialYear)
 			->whereIsWithoutProof(TRUE)
 			->whereAccountLabel('LIKE', \account\AccountSetting::CHARGE_ACCOUNT_CLASS.'%')
-			->whereVatRate(0.0)
-			->whereHash('!=', $hashExcluded, if: $hashExcluded !== NULL)
-			// La ligne de TVA d'une charge vit toujours dans son groupe : la borner par le hash ne perd aucune ligne et lit son index
-			->where('NOT '.new \journal\OperationModel()->whereHash(new \Sql('m1.hash'))->whereOperation(new \Sql('m1.id'))->existsSql())
+			->where('NOT '.OperationLib::getProofSql())
 			->get();
 
 		// Une opération d'un cahier désactivé qui n'est pas en comptabilité n'y entrera plus (`CashLib::whereForAccounting()`)
 		$eCash = \cash\CashLib::whereForAccounting(\cash\Cash::model())
 			->select([
-				'total' => new \Sql('COALESCE(SUM(amountIncludingVat), 0)', 'float')
+				'total' => new \Sql('COALESCE(SUM(COALESCE(m1.amountExcludingVat, m1.amountIncludingVat)), 0)', 'float')
 			])
 			->whereIsWithoutProof(TRUE)
 			->whereAccountingHash(NULL)
@@ -70,8 +68,7 @@ class WithoutProofLib {
 			->whereDate('>=', $eFinancialYear['startDate'])
 			->whereDate('<=', $eFinancialYear['endDate'])
 			->whereAccountNumber('LIKE', \account\AccountSetting::CHARGE_ACCOUNT_CLASS.'%')
-			->where('vatRate IS NULL OR vatRate = 0')
-			->whereId('!=', $eCashExcluded, if: $eCashExcluded->notEmpty())
+			->where('NOT '.CashLib::getProofSql('m1.id', 's'))
 			->get();
 
 		return round($eOperation['total'] + $eCash['total'], 2);
@@ -166,16 +163,17 @@ class WithoutProofLib {
 	}
 
 	/**
-	 * Ce dont le groupe « Sans justificatif » a besoin pour s'afficher : le cumul de l'exercice avec
-	 * la dépense en cours et sa couleur, la période nommée selon que l'exercice suit l'année civile
-	 * ou non (R-89), et les comptes du premier traitement.
+	 * Ce dont le groupe « Sans justificatif » a besoin pour s'afficher : le cumul de l'exercice tel qu'il
+	 * est enregistré et sa couleur, la période nommée selon que l'exercice suit l'année civile ou non
+	 * (R-89), et les comptes du premier traitement. La dépense en cours n'y est pas ajoutée : sa part en
+	 * charge dépend de la TVA, qui se saisit après le choix.
 	 */
-	public static function prepare(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, float $amount, ?string $hashExcluded = NULL, \cash\Cash $eCashExcluded = new \cash\Cash()): array {
+	public static function prepare(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): array {
 
 		$eFinancialYear->expects(['id', 'startDate', 'endDate', 'legalCategory']);
 
 		$threshold = $eStructure->conf(\account\Configuration::class)['proofMissingThreshold'];
-		$cumul = round(self::getCumul($eFinancialYear, $hashExcluded, $eCashExcluded) + $amount, 2);
+		$cumul = self::getCumul($eFinancialYear);
 		$kind = self::getKind($eFinancialYear);
 
 		return [
@@ -190,11 +188,11 @@ class WithoutProofLib {
 
 	/**
 	 * L'écriture que le choix d'un traitement pose dans la grille, comme une trame la poserait
-	 * (`PatternLib::toOperation()`) : la dépense entière au compte choisi, hors TVA, ou en charge
-	 * avec TVA non déductible, faute de facture qui l'ouvre à déduction (R-63). Elle est marquée
-	 * `fromPattern` pour qu'un autre choix, ou une trame, la remplace au lieu de s'y ajouter. La
-	 * charge prend le compte que la suggestion bancaire aurait proposé, et reste vide sans
-	 * suggestion : c'est à l'utilisateur de dire ce qu'il a acheté.
+	 * (`PatternLib::toOperation()`) : la dépense entière au compte choisi, hors TVA, ou en charge.
+	 * Elle est marquée `fromPattern` pour qu'un autre choix, ou une trame, la remplace au lieu de s'y
+	 * ajouter. La charge prend le compte que la suggestion bancaire aurait proposé, et reste vide sans
+	 * suggestion : c'est à l'utilisateur de dire ce qu'il a acheté. Elle porte la règle de TVA de son
+	 * compte, à 0 % : l'utilisateur qui déduit la TVA tape son taux.
 	 */
 	public static function getOperation(string $treatment, string $accountNumber, ?string $accountLabelSuggested, string $type, float $amount, string $description, string $date, \financialYear\FinancialYear $eFinancialYear): \journal\Operation {
 
@@ -217,11 +215,13 @@ class WithoutProofLib {
 
 		if($treatment === self::CHARGE) {
 
-			$eOperation['vatRule'] = \journal\Operation::VAT_NON_DEDUCTIBLE;
+			// Le compte choisi ensuite pose sa règle, et laisse le taux à celui qui est tapé
+			$eOperation['vatKept'] = \journal\Operation::VAT_KEPT_RATE;
 
 			if($accountLabelSuggested !== NULL) {
 				$eAccount = \account\AccountLib::getLongestPrefix($accountLabelSuggested, $eFinancialYear);
 				if($eAccount->notEmpty()) {
+					$eOperation['vatRule'] = \account\AccountLib::getVatRule(\structure\Structure::getConnected(), $eAccount, $eFinancialYear, $date);
 					$eOperation['account'] = $eAccount;
 					$eOperation['accountNumber'] = $eAccount['class'];
 					$eOperation['accountLabel'] = $accountLabelSuggested;
@@ -242,9 +242,37 @@ class WithoutProofLib {
 	}
 
 	/**
+	 * La règle « Avec TVA (non déductible) » que l'attribution posait d'office sur une charge sans justificatif jusqu'au
+	 * 2026-12-26, et sous laquelle l'enregistrement refuse toute TVA : à la modification, une charge sans TVA prend celle de son
+	 * compte, comme dans une grille vide. Seule la règle déductible la remplace : les autres refuseraient aussi la TVA, et
+	 * celle du 665, collectée, retirerait la charge des ventes à 0 % de la déclaration.
+	 */
+	public static function fillVatRule(\Collection $cOperation, \structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): void {
+
+		foreach($cOperation as $eOperation) {
+
+			if(
+				$eOperation['isWithoutProof'] === FALSE or
+				$eOperation['vatRule'] !== \journal\Operation::VAT_NON_DEDUCTIBLE or
+				$eOperation['vatRate'] !== 0.0
+			) {
+				continue;
+			}
+
+			$eAccount = \account\AccountLib::askByClass($eOperation['accountNumber'], $eFinancialYear);
+
+			if(\account\AccountLib::getVatRule($eStructure, $eAccount, $eFinancialYear, $eOperation['date']) === \journal\Operation::VAT_STD_DEDUCTIBLE) {
+				$eOperation['vatRule'] = \journal\Operation::VAT_STD_DEDUCTIBLE;
+			}
+
+		}
+
+	}
+
+	/**
 	 * Le traitement que porte déjà un groupe d'écritures, pour le rouvrir à l'édition (C4) ou proposer
 	 * d'y revenir quand un justificatif est retrouvé (R-98) : la charge se reconnaît à sa trace, tant
-	 * qu'elle reste une charge sans TVA ; le passage au 108 ou au 455 d'un associé ne laisse pas de
+	 * qu'elle reste une charge ; le passage au 108 ou au 455 d'un associé ne laisse pas de
 	 * trace et se reconnaît à son compte, ce qui le confond avec une dépense personnelle passée là sans
 	 * le groupe « Sans justificatif » (précision du 08/10 sous R-98).
 	 */
@@ -254,8 +282,7 @@ class WithoutProofLib {
 
 			if(
 				$eOperation['isWithoutProof'] and
-				\account\AccountLabelLib::isChargeClass($eOperation['accountLabel']) and
-				$eOperation['vatRate'] === 0.0
+				\account\AccountLabelLib::isChargeClass($eOperation['accountLabel'])
 			) {
 				return self::CHARGE;
 			}
@@ -293,16 +320,6 @@ class WithoutProofLib {
 
 	}
 
-	/**
-	 * L'écriture à modifier pour ne plus déduire la TVA (Q2) : celle qui la porte. `/journal/operation:update`
-	 * ouvre tout son groupe, ce qui désigne le bon groupe quand l'opération en a plusieurs.
-	 */
-	public static function getDeductibleVatOperation(\Collection $cOperation): \journal\Operation {
-
-		return $cOperation->find(fn(\journal\Operation $eOperation) => self::isDeductibleVat($eOperation), limit: 1, default: new \journal\Operation());
-
-	}
-
 	/** Le 44567 reporte un crédit de TVA d'une déclaration à l'autre : il ne déduit rien de la pièce. */
 	private static function isDeductibleVat(\journal\Operation $eOperation): bool {
 
@@ -310,49 +327,6 @@ class WithoutProofLib {
 			\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX) and
 			\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_CREDIT_CLASS) === FALSE
 		);
-
-	}
-
-	/**
-	 * Les écritures d'une opération bancaire ou d'une ligne de caisse déjà attribuée, dont la marque
-	 * « justificatif manquant » dit la TVA déduite sans la réécrire (planche 14, G1-8). Celles d'une
-	 * ligne de caisse ne portent que ce que le calcul de la TVA lit : la sélection complète se paierait
-	 * sur chaque écriture du groupe, pour la seule que `getDeductibleVatOperation()` retient.
-	 */
-	public static function getOperationsByElement(\bank\Cashflow|\cash\Cash $eElement): \Collection {
-
-		if($eElement instanceof \bank\Cashflow) {
-			return \journal\OperationCashflowLib::getOperationsByCashflows([$eElement['id']]);
-		}
-
-		$eElement->expects(['accountingHash']);
-
-		if($eElement['accountingHash'] === NULL) {
-			return new \Collection();
-		}
-
-		return \journal\Operation::model()
-			->select(['id', 'accountLabel', 'type', 'amount'])
-			->whereHash($eElement['accountingHash'])
-			->getCollection();
-
-	}
-
-	/** Le traitement « charge » ne déduit aucune TVA, comme la ligne de caisse le vérifie (`\cash\Cash::vatRate.withoutProof`). */
-	public static function isChargeWithoutVat(\Collection $cOperation): bool {
-
-		foreach($cOperation as $eOperation) {
-
-			if(
-				\account\AccountLabelLib::isChargeClass($eOperation['accountLabel']) and
-				$eOperation['vatRate'] > 0.0
-			) {
-				return FALSE;
-			}
-
-		}
-
-		return (self::getDeductibleVat($cOperation) === 0.0);
 
 	}
 
@@ -368,10 +342,9 @@ class WithoutProofLib {
 	/**
 	 * Repose la trace d'un groupe modifié (R-98b). La correction d'un groupe peut le supprimer puis le
 	 * recréer, et ses écritures naissent alors sans trace : elle suit le traitement choisi à l'édition,
-	 * et à défaut celle que le groupe portait avant. Seules ses charges sans TVA la reprennent, donc une
-	 * TVA ajoutée ou un compte sorti des charges la fait tomber. Un groupe marqué justificatif manquant
-	 * est saisi à la main, aucune opération bancaire ne lui offre de traitement : sa marque décide seule
-	 * (R-103, CL-71).
+	 * et à défaut celle que le groupe portait avant. Seules ses charges la reprennent, donc un compte sorti
+	 * des charges la fait tomber. Un groupe marqué justificatif manquant est saisi à la main, aucune
+	 * opération bancaire ne lui offre de traitement : sa marque décide seule (R-103, CL-71).
 	 */
 	public static function synchronizeTrace(string $hash, ?string $treatment, bool $hadTrace): void {
 
@@ -381,7 +354,7 @@ class WithoutProofLib {
 			\journal\OperationLib::unmarkWithoutProof($hash);
 		} else if($treatment === self::CHARGE or $hadTrace) {
 
-			// Une ligne réécrite en place garde sa trace : celle qui reçoit de la TVA ou quitte les charges la perd ici
+			// Une ligne réécrite en place garde sa trace : celle qui quitte les charges la perd ici
 			\journal\OperationLib::unmarkWithoutProof($hash);
 			\journal\OperationLib::markWithoutProof($hash);
 
@@ -417,7 +390,10 @@ class WithoutProofLib {
 
 		}
 
-		return $cOperation->find(fn(\journal\Operation $eOperation) => self::getTreatment(new \Collection([$eOperation])) === self::CHARGE, limit: 1, default: new \journal\Operation());
+		return $cOperation->find(fn(\journal\Operation $eOperation) => (
+			$eOperation['vatRate'] === 0.0 and
+			self::getTreatment(new \Collection([$eOperation])) === self::CHARGE
+		), limit: 1, default: new \journal\Operation());
 
 	}
 
@@ -438,7 +414,7 @@ class WithoutProofLib {
 	public static function getOperationForUpdate(\bank\Cashflow $eCashflow, int $id): \journal\Operation {
 
 		return \journal\Operation::model()
-			->select(['id', 'hash', 'description', 'thirdParty' => \thirdParty\ThirdParty::getSelection(), 'financialYear' => \financialYear\FinancialYear::getSelection()])
+			->select(['id', 'hash', 'date', 'description', 'document', 'thirdParty' => \thirdParty\ThirdParty::getSelection(), 'financialYear' => \financialYear\FinancialYear::getSelection()])
 			->whereId($id)
 			->whereHash('IN', new \journal\OperationModel()
 				->select('hash')
@@ -449,7 +425,7 @@ class WithoutProofLib {
 	}
 
 	/**
-	 * La couleur du cumul, dépense en cours comprise (R-88) : courante sous la moitié du seuil, orange
+	 * La couleur du cumul (R-88) : courante sous la moitié du seuil, orange
 	 * à partir de la moitié, rouge à partir des trois quarts. Le seuil ne bloque jamais rien (R-65), et à 0
 	 * il ne signale rien.
 	 */

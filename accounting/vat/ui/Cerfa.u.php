@@ -115,7 +115,13 @@ abstract class CerfaUi {
 
 		// La réponse décide des ventes que la déclaration peut encore régulariser, donc de ses cases
 		if($eDeclarationRefundUnanswered->notEmpty()) {
-			return $h.$this->getRefundQuestion($eDeclarationRefundUnanswered);
+
+			if($eStructure->canManageAccounting()) {
+				return $h.$this->getRefundQuestion($eDeclarationRefundUnanswered);
+			}
+
+			return $h.'<p>'.s("Le remboursement du crédit de TVA n'est pas encore indiqué comme reçu.").'</p>';
+
 		}
 
 		$h .= $this->getCaughtUpReport($caughtUp);
@@ -128,14 +134,17 @@ abstract class CerfaUi {
 			'data-expert' => $expertMode ? '1' : '0',
 			'data-readonly' => $this->isDisabled ? '1' : '0',
 			'data-collected' => json_encode($collectedData, JSON_UNESCAPED_UNICODE),
+			'data-gaps' => join(',', array_keys($rateTax['gaps'])),
 			'data-compute-url' => \structure\StructureUi::urlConnected('/vat/computeCerfa', $eStructure),
 		]);
 
 			$h .= $form->hidden('from', $vatParameters['from']);
 			$h .= $form->hidden('to', $vatParameters['to']);
+			// Le soulignement l'écarte des cases : CerfaLib::sanitizeInput() ne garde que des lettres, des chiffres et des tirets
+			$h .= $form->hidden('accounting_shown', json_encode($vatParameters['accountingShown'] ?? NULL));
 
 			$h .= $this->getExpertMode($expertMode);
-			$h .= $this->getOverridesBlock($isDeclared, $accountingChanges);
+			$h .= $this->getOverridesBlock($isDeclared, $accountingChanges, $expertMode);
 			$h .= $this->getExciseOverImputationNotice();
 			$h .= $this->getOmissionNotice($collectedData);
 			$h .= $this->getRateTaxNotice($collectedData, $rateTax);
@@ -194,16 +203,8 @@ abstract class CerfaUi {
 			return '';
 		}
 
-		$class = $this->getLibClass();
-
-		$line = match($class::getType()) {
-			Declaration::CA3 => '21',
-			Declaration::CA12 => '25',
-			Declaration::CA12A => '20',
-		};
-
-		$h = \main\DesignUi::getCallout('warning', s("La ligne {line} dépasse de <b>{value}</b> les omissions de déduction que la comptabilité connaît. Une TVA dont la déduction a été omise ne peut figurer que sur une déclaration déposée avant le 31 décembre de la deuxième année qui suit celle de l'omission, et sur une ligne distincte. Au-delà, renseignez-vous auprès de votre service des impôts des entreprises (SIE).", [
-			'line' => $line,
+		$h = \main\DesignUi::getCallout('warning', s("La ligne {line} dépasse de <b>{value}</b> les omissions de déduction relevées dans votre comptabilité. Une TVA dont la déduction a été omise ne peut figurer que sur une déclaration déposée avant le 31 décembre de la deuxième année qui suit celle de l'omission, et sur une ligne distincte. Au-delà, renseignez-vous auprès de votre service des impôts des entreprises (SIE).", [
+			'line' => $this->getOmissionLine(),
 			'value' => \util\TextUi::money($excess, precision: $this->precision),
 		]));
 
@@ -211,11 +212,23 @@ abstract class CerfaUi {
 
 	}
 
+	/** Le repère de la ligne des omissions de déduction (case 0059) sur le formulaire affiché. */
+	private function getOmissionLine(): string {
+
+		return match($this->getLibClass()::getType()) {
+			Declaration::CA3 => '21',
+			Declaration::CA12 => '25',
+			Declaration::CA12A => '20',
+		};
+
+	}
+
 	/**
 	 * Les lignes du taux dont la TVA collectée de la comptabilité s'écarte de la base multipliée par le taux, que la ligne
 	 * déclare (`CerfaLib::RATE_TAX_FIELDS`). Un excédent que la déclaration ne porte pas empêche de comptabiliser la
-	 * liquidation : l'écriture est à corriger, ou la taxe facturée à déclarer (CGI, art. 283, 3). Un manque se déclare en
-	 * base × taux, et l'écart se constate en charge à la liquidation.
+	 * liquidation : l'écriture est à corriger, ou la taxe facturée à déclarer (CGI, art. 283, 3 ; repris au 1er janvier
+	 * 2027 par CIBS, art. L212-9 ; CIBS, art. L215-11). Un manque se déclare en base × taux, et l'écart se constate en
+	 * charge à la liquidation.
 	 *
 	 * Au livre des recettes, une déclaration ne se comptabilise pas (`Declaration::acceptAccount()`) : l'écran dit l'écart
 	 * et ce qu'il faut déclarer, sans blocage ni charge à annoncer.
@@ -244,7 +257,7 @@ abstract class CerfaUi {
 				if($isCashReceipts) {
 					$sentences[] = s("En ligne {line}, la TVA collectée de votre comptabilité dépasse de <b>{value}</b> la base multipliée par le taux. Si c'est une erreur de saisie, corrigez l'écriture. Si vous avez facturé cette taxe, elle reste due, et vous devez déclarer le montant de votre comptabilité, {accounted}, en ligne {line}.", $values);
 				} else {
-					$sentences[] = s("En ligne {line}, la TVA collectée de votre comptabilité dépasse de <b>{value}</b> la base multipliée par le taux. Si c'est une erreur de saisie, corrigez l'écriture. Si vous avez facturé cette taxe, elle reste due, et vous devez déclarer le montant de votre comptabilité, {accounted}, en ligne {line}. Tant que ni l'un ni l'autre n'est fait, la déclaration ne peut pas être comptabilisée.", $values);
+					$sentences[] = s("En ligne {line}, la TVA collectée de votre comptabilité dépasse de <b>{value}</b> la base multipliée par le taux. Si c'est une erreur de saisie, corrigez l'écriture. Si vous avez facturé cette taxe, elle reste due, et vous devez déclarer le montant de votre comptabilité, {accounted}, en ligne {line}. Tant que vous n'avez fait ni l'un ni l'autre, vous ne pouvez pas comptabiliser la déclaration.", $values);
 				}
 			} else if($isCashReceipts) {
 				$sentences[] = s("En ligne {line}, la TVA collectée de votre comptabilité est inférieure de <b>{value}</b> à la base multipliée par le taux. Vous devez déclarer en ligne {line} la base multipliée par le taux. Vérifiez vos écritures de vente à ce taux.", $values);
@@ -400,11 +413,11 @@ abstract class CerfaUi {
 		$arguments = ['date' => \util\DateUi::numeric($this->eDeclaration['limit']), 'link' => '<a href="http://impots.gouv.fr">'];
 
 		if($this->eDeclaration->isLate()) {
-			return \main\DesignUi::getCallout('danger', s("Vous êtes en retard ! La date limite était le <b>{date}</b>. Pensez à effectuer votre déclaration sur <link>impots.gouv.fr</link> puis à enregistrer ce formulaire comme déclaré.", $arguments));
+			return \main\DesignUi::getCallout('danger', s("La date limite était le <b>{date}</b>. Déclarez sur <link>impots.gouv.fr</link>, puis enregistrez cette déclaration comme déposée.", $arguments));
 		}
 
 		if($this->eDeclaration->isLimitNear()) {
-			return \main\DesignUi::getCallout('todo', s("Pensez à effectuer votre déclaration sur <link>impots.gouv.fr</link> avant le <b>{date}</b> puis à enregistrer ce formulaire comme déclaré.", $arguments));
+			return \main\DesignUi::getCallout('todo', s("Déclarez sur <link>impots.gouv.fr</link> avant le <b>{date}</b>, puis enregistrez cette déclaration comme déposée.", $arguments));
 		}
 
 		return '';
@@ -429,11 +442,11 @@ abstract class CerfaUi {
 			$h .= $this->form->checkbox('expertMode', '1', [
 				'checked' => $expertMode,
 				'onclick' => 'VatCerfa.toggleExpert(this)',
-				'callbackLabel' => fn($input) => $input.' '.s("Mode expert : corriger moi-même les cases calculées"),
+				'callbackLabel' => fn($input) => $input.' '.s("Corriger moi-même les cases calculées (mode expert)"),
 			]);
 
 			if($expertMode) {
-				$h .= \main\DesignUi::getCallout('warning', s("Les cases calculées sont déverrouillées : {siteName} ne les recalcule plus et n'en vérifie plus la cohérence. Les montants enregistrés seront exactement ceux que vous saisissez."), 'mt-1');
+				$h .= \main\DesignUi::getCallout('warning', s("Les cases calculées ne sont plus recalculées ni contrôlées. Les montants enregistrés seront exactement ceux que vous saisissez."), 'mt-1');
 			}
 
 		$h .= '</div>';
@@ -451,9 +464,9 @@ abstract class CerfaUi {
 	 *    {siteName}, régularisation), donc simplement signalé, avec un retour à la valeur comptable
 	 *    tant que le formulaire est modifiable.
 	 */
-	protected function getOverridesBlock(bool $isDeclared, array $accountingChanges): string {
+	protected function getOverridesBlock(bool $isDeclared, array $accountingChanges, bool $expertMode): string {
 
-		$h = $this->getAccountingChangesReport($accountingChanges);
+		$h = $this->getAccountingChangesReport($accountingChanges, $expertMode);
 
 		if($isDeclared === FALSE) {
 			$h .= $this->getOverridesNotice();
@@ -465,12 +478,23 @@ abstract class CerfaUi {
 
 	/**
 	 * Déclaration en cours : signalement discret, avec retour possible à la valeur comptable.
-	 * Le compteur est tenu à jour par le script au fil de la saisie.
+	 * Le compteur et la phrase des factures reçues sont tenus à jour par le script au fil de la saisie (VatCerfa.showPurchases()).
 	 */
 	private function getOverridesNotice(): string {
 
+		$fieldsTaken = $this->vatParameters['fieldsTaken'] ?? [];
+
+		$notice = '<div>';
+			$notice .= '<div>'.s("<b>{count}</b> case(s) modifiée(s) par rapport à vos écritures.", ['count' => '<span class="vat-cerfa-overrides-count">0</span>']).'</div>';
+
+			if($fieldsTaken !== []) {
+				$notice .= '<div class="vat-cerfa-purchases hide" data-fields="'.encode(json_encode($fieldsTaken)).'">'.s("Les factures d'achat reçues comptées dans cette déclaration ne seront pas reprises sur la prochaine, même si vous modifiez leur TVA. Pour une TVA oubliée, utilisez la ligne {line}.", ['line' => $this->getOmissionLine()]).'</div>';
+			}
+
+		$notice .= '</div>';
+
 		$h = \main\DesignUi::getCallout('info', \main\DesignUi::getActionBar(
-			'<div>'.s("<b>{count}</b> case(s) modifiée(s) par rapport à vos écritures.", ['count' => '<span class="vat-cerfa-overrides-count">0</span>']).'</div>',
+			$notice,
 			($this->isDisabled === FALSE) ? '<a class="btn btn-outline-primary" onclick="VatCerfa.restoreCollected(this)">'.s("Rétablir").'</a>' : ''
 		), 'vat-cerfa-overrides hide');
 
@@ -479,9 +503,10 @@ abstract class CerfaUi {
 	}
 
 	/**
-	 * Le détail de ce que le journal a gagné ou perdu depuis le dernier enregistrement.
+	 * Le détail de ce que le journal a gagné ou perdu depuis que chaque case a pris la comptabilité, à un enregistrement qui
+	 * peut être antérieur au dernier (DeclarationLib::mixCollected()).
 	 */
-	private function getAccountingChangesReport(array $accountingChanges): string {
+	private function getAccountingChangesReport(array $accountingChanges, bool $expertMode): string {
 
 		if($accountingChanges === []) {
 			return '';
@@ -494,7 +519,7 @@ abstract class CerfaUi {
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th>'.s("Ligne").'</th>';
-					$h .= '<th class="text-end">'.s("À l'enregistrement").'</th>';
+					$h .= '<th class="text-end">'.s("Avant").'</th>';
 					$h .= '<th class="text-end">'.s("Aujourd'hui").'</th>';
 					$h .= '<th class="text-end">'.s("Écart").'</th>';
 				$h .= '</tr>';
@@ -520,10 +545,44 @@ abstract class CerfaUi {
 
 		$h .= '</table>';
 
-		$h .= '<p class="mb-0">'.s("Enregistrez à nouveau votre déclaration pour repartir de ces montants. Si vous l'avez déjà déposée, ces écarts peuvent appeler une régularisation sur la prochaine.").'</p>';
+		if($this->eDeclaration->acceptUpdate() and $this->eStructure->canManageAccounting()) {
+
+			$h .= '<p>'.s("Si vous avez déjà déposé cette déclaration, ces écarts peuvent appeler une régularisation sur la prochaine.").'</p>';
+
+			$h .= '<h4>'.s("Quels montants voulez-vous déclarer ?").'</h4>';
+
+			// Affiché et masqué au fil de la case du mode expert (VatCerfa.toggleExpert())
+			$h .= '<p class="vat-cerfa-expert-changes'.($expertMode ? '' : ' hide').'">'.s("En mode expert, les totaux ne sont pas recalculés. Corrigez-les avant d'enregistrer.").'</p>';
+
+			$h .= '<div class="mb-1">';
+				$h .= $this->form->button(s("Mettre à jour les cases"), [
+					'class' => 'btn btn-outline-primary',
+					'data-changes' => json_encode(array_map(fn(array $change) => $change['after'], $accountingChanges)),
+					'onclick' => 'VatCerfa.takeChanges(this)',
+				]);
+				$h .= '<div>'.p("La case du tableau prend le montant d'aujourd'hui. Il vous reste à enregistrer la déclaration.", "Les cases du tableau prennent les montants d'aujourd'hui. Il vous reste à enregistrer la déclaration.", count($accountingChanges)).'</div>';
+				// Affiché par VatCerfa.takeChanges() : les cases remplies sont plus bas dans la page
+				$h .= '<div class="vat-cerfa-changes-taken color-success hide"><b>'.s("C'est fait. Enregistrez la déclaration pour garder ces montants.").'</b></div>';
+			$h .= '</div>';
+
+			$h .= '<div>';
+				$h .= $this->form->button(s("Garder les montants enregistrés"), [
+					'class' => 'btn btn-outline-primary',
+					'data-ajax' => \structure\StructureUi::urlConnected('/vat/doKeepAmounts', $this->eStructure),
+					'post-from' => $this->eDeclaration['from'],
+					'post-to' => $this->eDeclaration['to'],
+					'post-accounting_shown' => json_encode($this->vatParameters['accountingShown'] ?? NULL),
+					'data-confirm' => s("Garder les montants enregistrés ? Ces écarts ne vous seront plus signalés, et les modifications que vous n'avez pas encore enregistrées seront perdues."),
+				]);
+				$h .= '<div>'.s("La déclaration ne change pas, et ces écarts ne vous sont plus signalés.").'</div>';
+			$h .= '</div>';
+
+		} else {
+			$h .= '<p class="mb-0">'.s("Si vous l'avez déjà déposée, ces écarts peuvent appeler une régularisation sur la prochaine.").'</p>';
+		}
 
 		// Carte à liseré plutôt que bloc plein : le tableau reste lisible sur fond blanc
-		return \main\DesignUi::getAccentCard('warning', NULL, s("Vos écritures ont changé depuis votre dernier enregistrement"), $h);
+		return \main\DesignUi::getAccentCard('warning', NULL, s("Vos écritures ont changé"), $h);
 
 	}
 
@@ -556,7 +615,7 @@ abstract class CerfaUi {
 			$title = s("Des écritures datées d'avant cette période");
 			$h .= '<p>'.s("Elles ont été saisies après le dépôt de la déclaration de leur période.").'</p>';
 		} else if(isset($natures['lost'])) {
-			$title = s("Une déduction de TVA ne peut plus être faite");
+			$title = s("TVA que vous ne pouvez plus déduire");
 		} else if(isset($natures['rectification'])) {
 			$title = array_filter($natures['rectification'], fn(array $row) => $row['reason'] !== 'threshold') === []
 				? s("Des ventes d'un exercice précédent demandent une déclaration rectificative")
@@ -661,31 +720,42 @@ abstract class CerfaUi {
 
 	/**
 	 * La mention que le cadre de correspondance de la déclaration doit porter pour les recettes omises
-	 * (BOI-TVA-DECLA-20-20-20-10, § 240), une phrase par période d'origine.
+	 * (BOI-TVA-DECLA-20-20-20-10, § 240), une phrase par période d'origine. Un taux dont les ventes s'annulent, base et
+	 * taxe nulles à l'euro, n'a rien à y dire.
 	 */
 	private function getCaughtUpMention(array $rows): string {
 
 		$byOrigin = [];
 
 		foreach($rows as $row) {
+
+			if(round($row['base']) == 0 and round($row['tax']) == 0) {
+				continue;
+			}
+
 			$byOrigin[$row['from']][] = $row;
+
+		}
+
+		if($byOrigin === []) {
+			return '';
 		}
 
 		$sentences = [];
 
 		foreach($byOrigin as $rowsOrigin) {
 
-			$amounts = array_map(fn(array $row) => s("{base} HT au taux de {rate}, soit {tax} de TVA", [
+			$amounts = array_map(fn(array $row) => s("{base} HT au taux de {rate} et {tax} de TVA", [
 				'base' => \util\TextUi::money($row['base'], precision: 0),
 				'rate' => $this->getCaughtUpRate($row['vatRate']),
 				'tax' => \util\TextUi::money($row['tax'], precision: 0),
 			]), $rowsOrigin);
 
-			$sentences[] = s("Recettes omises de {period}, opérations réalisées du {from} au {to}, ajoutées à cette déclaration.", [
+			$sentences[] = s("Recettes omises sur la période {period}, opérations réalisées du {from} au {to}, ajoutées à cette déclaration.", [
 				'period' => mb_strtolower(new VatUi()->getPeriod($this->eStructure, $rowsOrigin[0])),
 				'from' => \util\DateUi::numeric($rowsOrigin[0]['from']),
 				'to' => \util\DateUi::numeric($rowsOrigin[0]['to']),
-			]).' '.$this->getEnumeration($amounts).'.';
+			]).' '.implode(' ; ', $amounts).'.';
 
 		}
 
@@ -735,13 +805,13 @@ abstract class CerfaUi {
 			$periods = $this->getEnumeration(array_map(fn(array $row) => mb_strtolower(new VatUi()->getPeriod($this->eStructure, $row)), $rowsRange));
 
 			$h .= '<p>'.match($row['reason']) {
-				'threshold' => s("La TVA collectée rectifiée sur l'exercice {year} dépasse {threshold}, le plafond au-delà duquel le <link>BOI-TVA-DECLA-20-20-20-10, § 245</link> demande une déclaration rectificative. Ces ventes se déclarent donc par une rectificative de {periods} et ne sont pas comptées ici.", [
+				'threshold' => s("La TVA collectée rectifiée sur l'exercice {year} dépasse {threshold}, le plafond au-delà duquel le <link>BOI-TVA-DECLA-20-20-20-10, § 245</link> demande une déclaration rectificative. Déclarez donc ces ventes par une rectificative pour {periods}. Elles ne sont pas comptées dans cette déclaration.", [
 					'year' => $row['eFinancialYear']->getLabel(),
 					'threshold' => \util\TextUi::money(VatSetting::RECTIFICATION_THRESHOLD, precision: 0),
 					'link' => '<a href="'.self::RECTIFICATION_URL.'" target="_blank">',
 					'periods' => $periods,
 				]),
-				'refund' => s("Le remboursement du crédit de TVA demandé avec la déclaration de {period} a été obtenu, et le <link>BOI-TVA-DECLA-20-20-20-10, § 240</link> demande alors une déclaration rectificative pour les ventes omises avant elle. Ces ventes se déclarent donc par une rectificative de {periods} et ne sont pas comptées ici.", [
+				'refund' => s("Le remboursement du crédit de TVA demandé avec la déclaration de la période {period} a été obtenu, et le <link>BOI-TVA-DECLA-20-20-20-10, § 240</link> demande alors une déclaration rectificative pour les ventes omises avant elle. Déclarez donc ces ventes par une rectificative pour {periods}. Elles ne sont pas comptées dans cette déclaration.", [
 					'period' => mb_strtolower(new VatUi()->getPeriod($this->eStructure, ['from' => $row['eDeclaration']['from'], 'to' => $row['eDeclaration']['to']])),
 					'link' => '<a href="'.self::RECTIFICATION_URL.'" target="_blank">',
 					'periods' => $periods,
@@ -751,7 +821,7 @@ abstract class CerfaUi {
 		}
 
 		if($this->isDisabled === FALSE) {
-			$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/doMarkRectified', $this->eStructure).'" post-from="'.$this->vatParameters['from'].'" post-to="'.$this->vatParameters['to'].'" class="btn btn-sm btn-outline-primary" data-confirm="'.s("Ces ventes entreront dans cette déclaration sans y être comptées. Confirmez-vous les avoir déclarées par une rectificative ?").'">'.s("Déclaré par une rectificative").'</a>';
+			$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/vat/doMarkRectified', $this->eStructure).'" post-from="'.$this->vatParameters['from'].'" post-to="'.$this->vatParameters['to'].'" class="btn btn-sm btn-outline-primary" data-confirm="'.s("Indiquer ces ventes comme déclarées par une rectificative ? Elles entreront dans cette déclaration sans y être comptées.").'">'.s("Indiquer ces ventes comme déclarées par une rectificative").'</a>';
 		}
 
 		return $h;
@@ -766,7 +836,7 @@ abstract class CerfaUi {
 
 		$form = new \util\FormUi();
 
-		$h = '<p>'.s("Vous l'avez demandé le {date} avec la déclaration de {period}, pour {amount}. Aucune écriture ne crédite encore le compte {account}.", [
+		$h = '<p>'.s("Vous l'avez demandé le {date} avec la déclaration de la période {period}, pour {amount}. Aucune écriture ne crédite encore le compte {account}.", [
 			// Une demande faite sur le site des impôts n'a pas de date ici : elle part avec la déclaration
 			'date' => \util\DateUi::numeric($eDeclarationRefund['refundAt'] ?? $eDeclarationRefund['declaredAt'], \util\DateUi::DATE),
 			'period' => mb_strtolower(new VatUi()->getPeriod($this->eStructure, ['from' => $eDeclarationRefund['from'], 'to' => $eDeclarationRefund['to']])),
@@ -782,7 +852,7 @@ abstract class CerfaUi {
 			$h .= '<div class="mb-1" data-wrapper="refundReceived">';
 				$h .= $form->yesNo('refundReceived', NULL, ['yes' => s("Oui, il est arrivé"), 'no' => s("Pas encore")]);
 			$h .= '</div>';
-			$h .= $form->submit(s("Ouvrir la déclaration"));
+			$h .= $form->submit(s("Enregistrer la réponse"));
 
 		$h .= $form->close();
 
@@ -845,7 +915,7 @@ abstract class CerfaUi {
 			'class' => 'btn btn-outline-primary',
 			'data-ajax' => \structure\StructureUi::urlConnected('/vat/declaration:doUpdateDeclareStatus', $eStructure),
 			'post-id' => $eDeclaration['id'],
-			'data-confirm' => s("Enregistrer cette déclaration comme déposée sur le site des impôts ?"),
+			'data-confirm' => s("Enregistrer la déclaration du {from} au {to} comme déposée sur le site des impôts ?", ['from' => \util\DateUi::numeric($eDeclaration['from']), 'to' => \util\DateUi::numeric($eDeclaration['to'])]),
 		]);
 
 		$h = '<div class="mt-2">';
@@ -882,7 +952,7 @@ abstract class CerfaUi {
 					'class' => 'btn btn-outline-primary mr-2',
 					'data-ajax' => \structure\StructureUi::urlConnected('/vat/declaration:doReset', $eStructure),
 					'post-id' => $eDeclaration['id'],
-					'data-confirm' => s("En réinitialisant, votre déclaration reviendra à l'état initial, c'est-à-dire celui que {siteName} vous a proposé à partir des écritures comptables. Vous perdrez toutes vos modifications et les ajouts que vous avez faits. Voulez-vous continuer ?"),
+					'data-confirm' => s("Réinitialiser la déclaration ? Elle reprendra les montants calculés à partir de vos écritures, et vos modifications seront perdues."),
 				]);
 			}
 
@@ -891,10 +961,10 @@ abstract class CerfaUi {
 				// Une déclaration déposée ne se sauvegarde qu'en comptabilité d'engagement, et la sauvegarde la rouvre
 				// (DeclarationLib::saveCerfa())
 				$attributesSubmit = $eDeclaration->isDeclared()
-					? ['data-confirm' => s("Cette déclaration est enregistrée comme déposée. En la sauvegardant, vous la remettez en brouillon. Il faudra ensuite enregistrer le dépôt de la déclaration rectificative depuis l'onglet Général. Voulez-vous continuer ?")]
+					? ['data-confirm' => s("Enregistrer cette déclaration déposée ? Elle repassera en brouillon, et vous devrez ensuite enregistrer le dépôt de la déclaration rectificative.")]
 					: [];
 
-				$h .= $this->form->submit(s("Sauvegarder"), $attributesSubmit);
+				$h .= $this->form->submit(s("Enregistrer"), $attributesSubmit);
 
 			}
 
@@ -934,7 +1004,7 @@ abstract class CerfaUi {
 		$h = '<div class="vat-cerfa-empty">';
 			$h .= $this->form->checkbox('0010', '1', [
 				'checked' => ((int)($this->data['0010'] ?? 0) === 1),
-				'callbackLabel' => fn($input) => $input.' '.s("Si vous n'avez à remplir aucune ligne de ce formulaire, cochez cette case pour déposer une déclaration « néant »"),
+				'callbackLabel' => fn($input) => $input.' '.s("Aucune ligne à remplir, déclaration « néant »"),
 			] + $this->attributes);
 			$h .= '<span class="vat-cerfa-identifier">'.s("0010").'</span>';
 		$h .= '</div>';

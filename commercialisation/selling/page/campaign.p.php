@@ -32,8 +32,6 @@ new Page(function($data) {
 		$data->contactLimit = $data->eStructure->getContactLimit();
 		$data->limitOffers = \selling\CampaignLib::getLimitOffers($data->eStructure);
 
-		$data->tip = \structure\TipLib::pickOne($data->eUserOnline, 'mailing-campaign-help');
-
 		throw new DynamicAction($data);
 
 	});
@@ -295,12 +293,12 @@ new \selling\CampaignPage(fn($data) => \structure\StructureLib::connectByIds(\se
 	})
 	->write('doTest', function($data) {
 
-		\selling\CampaignLib::sendOne($data->e['structure'], $data->e, $data->e['structure']['legalEmail'], test: TRUE);
+		\selling\CampaignLib::sendTest($data->e, \user\ConnectionLib::getOnline());
 
-		throw new ReloadAction('selling', $data->e['structure']->isAmap() ? 'Campaign::testAmap' : 'Campaign::test');
+		throw new ReloadAction('selling', 'Campaign::test');
 
-	})
-	->doDelete(fn() => throw new ReloadAction())
+	}, addValidate: ['acceptUpdate'])
+	->doDelete(fn() => throw new ReloadAction(), lock: ['status'])
 	->update(function($data) {
 
 		$data->e['cContact'] = \mail\ContactLib::getByEmails($data->e['structure'], $data->e['to'], withCustomer: TRUE);
@@ -315,5 +313,5 @@ new \selling\CampaignPage(fn($data) => \structure\StructureLib::connectByIds(\se
 		throw new ViewAction($data);
 
 	})
-	->doUpdate(fn() => throw new ReloadAction('selling', 'Campaign::updated'));
+	->doUpdate(fn() => throw new ReloadAction('selling', 'Campaign::updated'), lock: ['status']);
 ?>

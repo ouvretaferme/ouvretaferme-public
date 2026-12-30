@@ -160,7 +160,7 @@ class PrepareLib {
 		// If we can found lang messages in an another file, then we move them to the right file
 		foreach($orphansView as $pathView => $messagesView) {
 
-			while(list($id) = each($messagesView)) {
+			foreach(array_keys($messagesView) as $id) {
 
 				// Try to find the same message in $orphansLang
 				$pathViewBad = NULL;
@@ -407,8 +407,6 @@ class PrepareLib {
 
 			$this->saveCustom($custom);
 			$this->saveOld($old);
-
-			ParserLib::resetMatchId();
 
 			return TRUE;
 

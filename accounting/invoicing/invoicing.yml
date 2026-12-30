@@ -140,7 +140,7 @@ Line:
   netPriceIncludingVat: ?decimal(10, 2)
   periodStartDate: ?date
   periodEndDate: ?date
-  packaging: ?decimal(10, 2) # BT-149 : item_price_base_quantity, non borné par la norme
+  packaging: ?decimal(14, 6) # BT-149 : item_price_base_quantity, non borné par la norme
   allowances: ?json = PHP([])
   attributes: json = PHP([])
   vatRate: ?decimal(4, 2, 0.0, 100)

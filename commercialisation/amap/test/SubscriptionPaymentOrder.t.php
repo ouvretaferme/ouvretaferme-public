@@ -119,7 +119,7 @@ class SubscriptionPaymentOrderTest extends SubscriptionFixtureTest {
 		$this->assertEquals($this->getDeliveryDate($this->nth($cDistribution, 0)), $eCustomer['uncoveredAt'], 'la cagnotte vide ne manque pas pour la première date');
 		$this->assertTrue($eCustomer['missing'] > 0.0, 'il ne manque rien à la cagnotte vide d\'une commande par date');
 
-		$html = new SubscriptionPaymentUi()->getForProducer($data->eStructure, $data->eProducer, $data->modes, 'wallet');
+		$html = new SubscriptionPaymentUi()->getForProducer($data->eStructure, $data->eProducer, $data->modes, 'wallet', $data->late);
 
 		$this->assertTrue(str_contains($html, SubscriptionUi::url($data->eStructure, $eCustomer['cSubscription']->first())), 'le producteur ne va pas de la cagnotte à la souscription');
 		$this->assertTrue(str_contains($html, WalletUi::urlCredit($data->eProducer, $eCustomer)), 'le producteur ne peut pas créditer la cagnotte');

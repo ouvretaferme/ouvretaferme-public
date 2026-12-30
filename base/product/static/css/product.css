@@ -40,10 +40,6 @@ div.product-item-label {
 	line-height: 1.4;
 }
 
-.product-item-label-distribution {
-	margin-left: 0.5rem;
-}
-
 .product-item-label-unit {
 	font-weight: bold;
 	text-transform: uppercase;
@@ -152,10 +148,6 @@ div.product-vignette-profile {
 	color: var(--muted);
 }
 
-.product-variant-card-disabled {
-	opacity: 0.5;
-}
-
 .product-variant-quick > .util-quick {
 	position: relative;
 	min-width: var(--touch-target);
@@ -169,13 +161,6 @@ div.product-vignette-profile {
 	top: 50%;
 	height: var(--touch-target);
 	translate: 0 -50%;
-}
-
-/* Sur une carte, la ligne de la référence prend la hauteur de la cible, que le ::before de .product-variant-quick
-   donne à l'enveloppe : celle-ci garde la hauteur de sa valeur, et son pointillé, visible au repos sous une
-   référence absente, reste sous le texte. */
-dd.product-variant-reference {
-	min-height: var(--touch-target);
 }
 
 /* Une valeur qui change se lit d'avant en après, sans teinte : l'ancienne passe au gris, barrée quand elle est
@@ -220,13 +205,9 @@ a.product-family-toggle::before {
 	bottom: -2px;
 }
 
-tbody.product-family .product-family-collapse,
+tbody.product-family:not(.product-family-open) .product-family-collapse,
 tbody.product-family-open .product-family-expand {
 	display: none;
-}
-
-tbody.product-family-open .product-family-collapse {
-	display: inline-block;
 }
 
 tbody.product-family td.product-item-unit,

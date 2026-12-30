@@ -26,46 +26,33 @@ class TaskLib extends TaskCrud {
 	 */
 	public static function upsert(Task $eTask): void {
 
-		// Both inserts go through the model rather than `self::create()`: the second one needs the
-		// `add-ignore` option, which `create()` does not carry, and that option is what absorbs the
-		// collision between two simultaneous pushes on the same object.
 		if($eTask['element'] === NULL) {
 
-			Task::model()->insert($eTask);
+			self::create($eTask);
 
 			return;
 
 		}
 
-		$eTaskExisting = Task::model()
-			->select(['id', 'status'])
-			->whereReference($eTask['reference'])
-			->whereAction($eTask['action'])
-			->whereElement($eTask['element'])
-			->get();
-
-		if($eTaskExisting->empty()) {
-
-			Task::model()->option('add-ignore')->insert($eTask);
-
-			return;
-
-		}
-
-		Task::model()->whereStatus('IN', [Task::PENDING, Task::FAILED])->update($eTaskExisting, [
-			'payload' => $eTask['payload'],
-			'status' => Task::PENDING,
-			'tries' => 0,
-			'runAt' => $eTask['runAt'],
-			'createdAt' => new \Sql('NOW()')
-		]);
+		self::upsertByElements($eTask['reference'], $eTask['action'], [$eTask['element']], $eTask['payload'], $eTask['runAt']);
 
 	}
 
 	/**
-	 * `upsert()` for several objects of one family, in three queries whatever their number: the
-	 * tasks already there are read at once, the missing ones inserted at once, and those waiting or
-	 * lost revived by one update. A task being served is left alone, as by `upsert()`.
+	 * `upsert()` for several objects of one family, in two to five queries whatever their number.
+	 *
+	 * ⚠️ The tasks are read without a lock, then written by id. An update by (reference, action,
+	 * element) locks the gap of every object without a task until the caller's commit, and two
+	 * transactions pushing two unrelated objects would each hold the gap the other inserts into
+	 * (« Deadlock found »).
+	 *
+	 * Nothing is settled by that read alone, a task served and deleted since or pushed since by
+	 * another connection being unknown to it: the writes say which rows they met.
+	 *
+	 * ⚠️ An insert still locks the gaps around an object whose entry it finds in the unique index, a
+	 * task pushed since the read or one already served that MySQL has not purged yet: the pushes of the
+	 * neighbouring objects wait for the caller's commit. The objects are written in ascending order, so
+	 * that two lists do not take these gaps in opposite orders and wait for each other.
 	 */
 	public static function upsertByElements(int $reference, string $action, array $elements, array $payload, string|\Sql $runAt): void {
 
@@ -73,22 +60,27 @@ class TaskLib extends TaskCrud {
 			return;
 		}
 
-		$cTaskExisting = Task::model()
-			->select(['id', 'element'])
+		$elements = array_unique($elements);
+		sort($elements);
+
+		$cTask = Task::model()
+			->select('id', 'element')
 			->whereReference($reference)
 			->whereAction($action)
 			->whereElement('IN', $elements)
-			->getCollection(index: 'element');
+			->getCollection();
 
-		$cTask = new \Collection();
+		$elementsNew = array_diff($elements, self::revive($cTask, $payload, $runAt));
 
-		foreach($elements as $element) {
+		if($elementsNew === []) {
+			return;
+		}
 
-			if($cTaskExisting->offsetExists($element)) {
-				continue;
-			}
+		$cTaskNew = new \Collection();
 
-			$cTask[] = new Task([
+		foreach($elementsNew as $element) {
+
+			$cTaskNew[] = new Task([
 				'reference' => $reference,
 				'action' => $action,
 				'element' => $element,
@@ -100,25 +92,69 @@ class TaskLib extends TaskCrud {
 
 		}
 
-		// Same option as `upsert()`, for the same collision, and for an object given twice
-		if($cTask->notEmpty()) {
-			Task::model()->option('add-ignore')->insert($cTask);
-		}
+		$inserted = Task::model()->option('add-ignore')->insert($cTaskNew);
 
-		if($cTaskExisting->notEmpty()) {
+		// The objects ignored were pushed by another connection since the read. Their row exists, so
+		// this update adds no gap to those of the insert, as long as it goes through the unique index
+		if($inserted < count($elementsNew)) {
 
 			Task::model()
-				->whereId('IN', $cTaskExisting->getIds())
+				->whereReference($reference)
+				->whereAction($action)
+				->whereElement('IN', $elementsNew)
 				->whereStatus('IN', [Task::PENDING, Task::FAILED])
-				->update([
-					'payload' => $payload,
-					'status' => Task::PENDING,
-					'tries' => 0,
-					'runAt' => $runAt,
-					'createdAt' => new \Sql('NOW()')
-				]);
+				->option('index-force', ['reference', 'action', 'element'])
+				->update(self::getRevival($payload, $runAt));
 
 		}
+
+	}
+
+	/**
+	 * Revives those of these tasks that wait or are lost, and returns the elements that still have a
+	 * task, the ones being served included.
+	 *
+	 * @return int[]
+	 */
+	private static function revive(\Collection $cTask, array $payload, string|\Sql $runAt): array {
+
+		if($cTask->empty()) {
+			return [];
+		}
+
+		$revived = Task::model()
+			->whereId('IN', $cTask)
+			->whereStatus('IN', [Task::PENDING, Task::FAILED])
+			->option('index-force', ['id'])
+			->update(self::getRevival($payload, $runAt));
+
+		if($revived === $cTask->count()) {
+			return $cTask->getColumn('element');
+		}
+
+		// The others are being served, already hold these very values, or have been served and deleted.
+		// Only a locking read tells the last ones: a plain one returns the caller's snapshot
+		return Task::model()
+			->select('element')
+			->whereId('IN', $cTask)
+			->option('index-force', ['id'])
+			->option('for-update')
+			->getColumn('element');
+
+	}
+
+	/**
+	 * What a revived task receives. `createdAt` is refreshed on purpose (`upsert()`).
+	 */
+	private static function getRevival(array $payload, string|\Sql $runAt): array {
+
+		return [
+			'payload' => $payload,
+			'status' => Task::PENDING,
+			'tries' => 0,
+			'runAt' => $runAt,
+			'createdAt' => new \Sql('NOW()')
+		];
 
 	}
 
@@ -156,7 +192,7 @@ class TaskLib extends TaskCrud {
 	public static function lockPendingByElements(int $reference, string $action, array $elements): array {
 
 		// Outside a transaction, the engine releases the lock at the end of the statement
-		if(Task::model()->inTransaction() === FALSE) {
+		if(Task::model()->inCallerTransaction() === FALSE) {
 			throw new \Exception('TaskLib::lockPendingByElements() called outside a transaction');
 		}
 
@@ -339,14 +375,6 @@ class TaskLib extends TaskCrud {
 		]);
 
 		return FALSE;
-
-	}
-
-	public static function getFailedAt(Task $eTask, array $delays): string {
-
-		$eTask->expects(['tries', 'runAt']);
-
-		return date('Y-m-d H:i:s', strtotime($eTask['runAt'].' - '.$delays[$eTask['tries'] - 1].' minutes'));
 
 	}
 

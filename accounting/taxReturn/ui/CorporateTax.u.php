@@ -22,6 +22,9 @@ class CorporateTaxUi extends DeclarationUi {
 			$h .= $uiTaxReturn->getForm($this->getMissing($eStructure, $eFinancialYear, first($corporateTax['reasons']), $isWritable));
 		} else {
 
+			// Après la clôture d'une liquidation, aucun exercice ne suit et aucun acompte n'est dû
+			$hasNext = ($corporateTax['next'] !== NULL);
+
 			$table = '<table class="vat-cerfa tax-return-amounts">';
 
 				$table .= '<thead>';
@@ -41,13 +44,20 @@ class CorporateTaxUi extends DeclarationUi {
 				$table .= $this->getChapter(s("Solde"));
 				$table .= $this->getBalance($eStructure, $eFinancialYear, $corporateTax, $toFill, $isWritable);
 
-				$table .= $this->getChapter(s("Acomptes de l'exercice {year}", ['year' => $this->getNextLabel($corporateTax)]));
-				$table .= $this->getInstalments($eFinancialYear, $corporateTax);
+				if($hasNext) {
+					$table .= $this->getChapter(s("Acomptes de l'exercice {year}", ['year' => $this->getNextLabel($corporateTax)]));
+					$table .= $this->getInstalments($eFinancialYear, $corporateTax);
+				}
 
 			$table .= '</table>';
 
 			$h .= $uiTaxReturn->getForm('<h3>'.s("Impôt sur les sociétés").'</h3>', $table);
-			$h .= \main\DesignUi::getCallout('info', s("{siteName} ne paie et ne dépose rien. Le relevé de solde 2572 et les acomptes 2571 se télédéclarent, avec leur paiement, sur votre espace professionnel impots.gouv."), 'mt-1');
+
+			if($hasNext) {
+				$h .= \main\DesignUi::getCallout('info', s("Vous télédéclarez et payez le relevé de solde 2572 et les acomptes 2571 dans votre espace professionnel impots.gouv."), 'mt-1');
+			} else {
+				$h .= \main\DesignUi::getCallout('info', s("Vous télédéclarez et payez le relevé de solde 2572 dans votre espace professionnel impots.gouv."), 'mt-1');
+			}
 
 		}
 
@@ -65,10 +75,11 @@ class CorporateTaxUi extends DeclarationUi {
 	protected function getMissing(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $reason, bool $isWritable): string {
 
 		$text = match($reason) {
-			CorporateTaxLib::CALENDAR_YEAR => s("L'exercice couvre une année civile au cours de laquelle aucun bilan n'a été établi, et l'impôt ne se calcule alors pas sur le seul exercice."),
-			CorporateTaxLib::ASSOCIATES_MISSING => s("Le taux de {rate} % dépend de la part du capital et des bénéfices que détiennent des personnes physiques. Saisissez les associés de la société au 2033-F.", ['rate' => CorporateTaxLib::REDUCED_RATE * 100]),
+			CorporateTaxLib::CALENDAR_YEAR => s("L'exercice couvre une année civile au cours de laquelle aucun bilan n'a été établi, et l'impôt ne peut alors pas être calculé sur le seul exercice."),
+			// La consigne suit le bouton « Saisir les associés », que seul voit qui modifie la liasse
+			CorporateTaxLib::ASSOCIATES_MISSING => s("Le taux de {rate} % dépend de la part du capital et des bénéfices que détiennent des personnes physiques.", ['rate' => CorporateTaxLib::REDUCED_RATE * 100]).TaxReturnUi::getGesture(s("Saisissez les associés de la société au 2033-F."), $isWritable),
 			CorporateTaxLib::SHARES_OVER => s("Les parts saisies au 2033-F dépassent 100 %. Le taux de {rate} % dépend de la part du capital et des bénéfices que détiennent des personnes physiques.", ['rate' => CorporateTaxLib::REDUCED_RATE * 100]),
-			CorporateTaxLib::SHARES_INCOMPLETE => s("Les parts saisies au 2033-F n'atteignent pas 100 % et ne disent pas encore si des personnes physiques détiennent {threshold} % du capital et des bénéfices.", ['threshold' => CorporateTaxLib::NATURAL_THRESHOLD]),
+			CorporateTaxLib::SHARES_INCOMPLETE => s("Les parts saisies au 2033-F n'atteignent pas 100 %, et ne permettent pas encore de savoir si des personnes physiques détiennent {threshold} % du capital et des bénéfices.", ['threshold' => CorporateTaxLib::NATURAL_THRESHOLD]),
 		};
 
 		$buttons = '';
@@ -80,7 +91,7 @@ class CorporateTaxUi extends DeclarationUi {
 			}.'</a>';
 		}
 
-		return \main\DesignUi::getBlockEmpty(s("L'impôt ne se calcule pas encore"), $text, $buttons, cta: TRUE);
+		return \main\DesignUi::getBlockEmpty(s("Impôt non calculé"), $text, $buttons, cta: TRUE);
 
 	}
 
@@ -121,7 +132,7 @@ class CorporateTaxUi extends DeclarationUi {
 	/**
 	 * Chaque condition du taux réduit en une phrase qui porte sa valeur, cochée quand elle est remplie. Pour un
 	 * entrepreneur individuel, la détention et la libération du capital sont réputées remplies (article 1655 sexies du
-	 * CGI) : seul le chiffre d'affaires se vérifie.
+	 * CGI), et une association n'a pas de capital (BOI-IS-LIQ-20-10, § 20) : seul le chiffre d'affaires se vérifie.
 	 *
 	 * @param int $capital Le capital social de la case 120 du 2033-A
 	 */
@@ -198,6 +209,12 @@ class CorporateTaxUi extends DeclarationUi {
 	 * impôt dû au-delà de 3 000 €, il reste dû sur l'exercice précédent alors que les trois suivants sont nuls : il se
 	 * déduira du solde, et sans bénéfice la case de minoration du relevé 2571 permet de ne pas le verser (CGI 1668,
 	 * 4 bis), deux phrases dans l'ordre arrêté le 29/10/2026.
+	 *
+	 * Les acomptes se calculent, et le seuil de 3 000 € se juge, sur l'impôt ramené à douze mois (article 359 de
+	 * l'annexe III au CGI, 1 et 3). Quand l'exercice n'en dure pas douze, cet impôt n'est pas celui que l'écran affiche
+	 * plus haut, et les phrases qui le citent disent qu'il est ramené à douze mois. La note du premier acompte le dit de
+	 * même de l'exercice précédent, sauf sur une liasse déposée avant que sa photo ne garde cette différence : elle ne
+	 * nomme alors que l'exercice.
 	 */
 	protected function getInstalments(\financialYear\FinancialYear $eFinancialYear, array $corporateTax): string {
 
@@ -205,12 +222,17 @@ class CorporateTaxUi extends DeclarationUi {
 		$year = $eFinancialYear->getLabel();
 		$next = $this->getNextLabel($corporateTax);
 		$previous = new \financialYear\FinancialYear($corporateTax['previous'])->getLabel();
+		$isTwelveMonths = ($corporateTax['months'] === 12.0);
 
 		if($instalments['isDue'] === FALSE) {
 
+			$arguments = ['next' => $next, 'year' => $year, 'threshold' => \util\TextUi::number(CorporateTaxLib::INSTALMENT_THRESHOLD, 0)];
+
 			$text = match($instalments['reason']) {
-				CorporateTaxLib::NO_PROFIT => s("Aucun acompte n'est dû pour {next}, l'exercice {year} n'ayant pas de bénéfice.", ['next' => $next, 'year' => $year]),
-				CorporateTaxLib::BELOW_THRESHOLD => s("Aucun acompte n'est dû pour {next}, l'impôt de {year} ne dépassant pas {threshold} €.", ['next' => $next, 'year' => $year, 'threshold' => \util\TextUi::number(CorporateTaxLib::INSTALMENT_THRESHOLD, 0)]),
+				CorporateTaxLib::NO_PROFIT => s("Aucun acompte n'est dû pour {next}, car l'exercice {year} n'a pas de bénéfice.", ['next' => $next, 'year' => $year]),
+				CorporateTaxLib::BELOW_THRESHOLD => $isTwelveMonths ?
+					s("Aucun acompte n'est dû pour {next}, car l'impôt de {year} ne dépasse pas {threshold} €.", $arguments) :
+					s("Aucun acompte n'est dû pour {next}, car l'impôt de {year} ramené à douze mois ne dépasse pas {threshold} €.", $arguments),
 			};
 
 			return '<tbody><tr><td>'.$text.'</td><td class="vat-cerfa-identifier"></td><td class="vat-cerfa-input text-end"></td></tr></tbody>';
@@ -224,26 +246,37 @@ class CorporateTaxUi extends DeclarationUi {
 
 			if($instalments['first'] !== NULL) {
 				$notes[0][] = match($instalments['first']) {
-					CorporateTaxLib::FIRST_PREVIOUS => s("Calculé sur l'impôt de l'exercice précédent, et régularisé avec le deuxième acompte."),
-					CorporateTaxLib::FIRST_INCOME_TAX => s("{year} étant votre premier exercice à l'impôt sur les sociétés, rien n'est dû à cette date.", ['year' => $year]),
-					CorporateTaxLib::FIRST_UNKNOWN => s("Si votre exercice {previous} était à l'impôt sur les sociétés, le premier acompte se calcule sur lui et se régularise avec le deuxième. Si {year} est votre premier exercice à l'impôt sur les sociétés, rien n'est dû à cette date.", ['previous' => $previous, 'year' => $year]),
+					CorporateTaxLib::FIRST_PREVIOUS => s("Calculé sur l'impôt de {previous}, et régularisé avec le deuxième acompte.", ['previous' => $previous]),
+					CorporateTaxLib::FIRST_PREVIOUS_PRORATED => s("Calculé sur l'impôt de {previous} ramené à douze mois, et régularisé avec le deuxième acompte.", ['previous' => $previous]),
+					CorporateTaxLib::FIRST_INCOME_TAX => s("{year} est votre premier exercice à l'impôt sur les sociétés, donc rien n'est dû à cette date.", ['year' => $year]),
+					CorporateTaxLib::FIRST_UNKNOWN => s("Si votre exercice {previous} était à l'impôt sur les sociétés, le premier acompte est calculé sur lui et régularisé avec le deuxième. Si {year} est votre premier exercice à l'impôt sur les sociétés, rien n'est dû à cette date.", ['previous' => $previous, 'year' => $year]),
 				};
+			}
+
+			if($isTwelveMonths === FALSE) {
+				$notes[0][] = ($instalments['first'] === NULL) ?
+					s("Les quatre acomptes sont calculés sur l'impôt de {year} ramené à douze mois.", ['year' => $year]) :
+					s("Les trois acomptes suivants sont calculés sur l'impôt de {year} ramené à douze mois.", ['year' => $year]);
 			}
 
 			// Le deuxième acompte régularise un premier qui ne se connaît pas : seule sa part propre s'affiche
 			if($instalments['first'] === CorporateTaxLib::FIRST_UNKNOWN) {
 				$list[1]['amount'] = $instalments['quarter'];
-				$notes[1][] = s("Plus la régularisation du premier acompte, ou {half} € en tout pour un premier exercice à l'impôt sur les sociétés, soit la moitié de l'impôt de {year}.", ['half' => \util\TextUi::number($instalments['half'], 0), 'year' => $year]);
+				$notes[1][] = s("Si {year} est votre premier exercice à l'impôt sur les sociétés, versez {amount} € en tout, soit deux acomptes de {quarter} €. Sinon, ajoutez ou déduisez la régularisation du premier acompte.", [
+					'year' => $year,
+					'amount' => \util\TextUi::number($instalments['quarter'] * 2, 0),
+					'quarter' => \util\TextUi::number($instalments['quarter'], 0),
+				]);
 			}
 
 		} else {
 
 			if($instalments['first'] === CorporateTaxLib::FIRST_UNKNOWN) {
-				$notes[0][] = s("Si votre exercice {previous} était à l'impôt sur les sociétés, le premier acompte se calcule sur lui. Si {year} est votre premier exercice à l'impôt sur les sociétés, rien n'est dû à cette date.", ['previous' => $previous, 'year' => $year]);
+				$notes[0][] = s("Si votre exercice {previous} était à l'impôt sur les sociétés, le premier acompte est calculé sur lui. Si {year} est votre premier exercice à l'impôt sur les sociétés, rien n'est dû à cette date.", ['previous' => $previous, 'year' => $year]);
 			}
 
 			if($instalments['reason'] === CorporateTaxLib::NO_PROFIT) {
-				$notes[0][] = s("Votre dernier exercice n'ayant pas de bénéfice imposable, vous pouvez ne pas verser cet acompte en remplissant la case de minoration du relevé 2571.");
+				$notes[0][] = s("Votre dernier exercice n'a pas de bénéfice imposable. Vous pouvez donc ne pas verser cet acompte en remplissant la case de minoration du relevé 2571.");
 			}
 
 			if($list[0]['amount'] !== NULL) {
@@ -251,8 +284,8 @@ class CorporateTaxUi extends DeclarationUi {
 				$arguments = ['amount' => \util\TextUi::money($list[0]['amount'], precision: 0), 'date' => \util\DateUi::numeric($list[0]['date'], \util\DateUi::DAY_MONTH)];
 
 				$notes[0][] = match($instalments['reason']) {
-					CorporateTaxLib::NO_PROFIT => s("Si vous le versez, les trois acomptes suivants étant nuls, les {amount} versés le {date} viendront en déduction du solde de l'exercice.", $arguments),
-					CorporateTaxLib::BELOW_THRESHOLD => s("Les trois acomptes suivants étant nuls, les {amount} versés le {date} viendront en déduction du solde de l'exercice.", $arguments),
+					CorporateTaxLib::NO_PROFIT => s("Si vous le versez, les {amount} versés le {date} viendront en déduction du solde de l'exercice, car les trois acomptes suivants sont nuls.", $arguments),
+					CorporateTaxLib::BELOW_THRESHOLD => s("Comme les trois acomptes suivants sont nuls, les {amount} versés le {date} viendront en déduction du solde de l'exercice.", $arguments),
 				};
 
 			}

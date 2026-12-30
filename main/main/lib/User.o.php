@@ -25,8 +25,8 @@ class UserObserverLib {
 
 	}
 
-	public static function close(\user\User $eUser) {
-		\user\EmailLib::sendClose($eUser);
+	public static function close(\user\User $eUser, bool $hasApiAccess) {
+		\user\EmailLib::sendClose($eUser, $hasApiAccess);
 	}
 
 }

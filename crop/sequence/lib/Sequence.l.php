@@ -105,6 +105,7 @@ class SequenceLib extends SequenceCrud {
 
 		$eSequence['cycle'] = Sequence::ANNUAL;
 		$eSequence['structure'] = $eSeries['structure'];
+		$eSequence['duplicateOf'] = $eSeries['sequence'];
 		$eSequence->merge($eSeries->extracts(['plants', 'use', 'bedWidth', 'alleyWidth', 'mode']));
 
 		$cCultivation = \series\CultivationLib::getBySeries($eSeries);
@@ -132,6 +133,8 @@ class SequenceLib extends SequenceCrud {
 				\series\Cultivation::TRAY => $cSliceCultivation->sum('partTray')
 			};
 
+			$cSliceCultivationCrop = new \Collection();
+
 			foreach($cSliceCultivation as $eSliceCultivation) {
 
 				$eSliceCrop = new Slice([
@@ -140,33 +143,40 @@ class SequenceLib extends SequenceCrud {
 					'structure' => $eSliceCultivation['structure'],
 					'partPercent' => ($sliceTotal > 0) ? match($eCultivation['varietiesUnit']) {
 
-						\series\Cultivation::PERCENT => (int)$eSliceCultivation['partPercent'],
-						\series\Cultivation::AREA => (int)($eSliceCultivation['partArea'] / $sliceTotal * 100),
-						\series\Cultivation::LENGTH => (int)($eSliceCultivation['partLength'] / $sliceTotal * 100),
-						\series\Cultivation::PLANT => (int)($eSliceCultivation['partPlant'] / $sliceTotal * 100),
-						\series\Cultivation::TRAY => (int)($eSliceCultivation['partTray'] / $sliceTotal * 100),
+						\series\Cultivation::PERCENT => $eSliceCultivation['partPercent'],
+						\series\Cultivation::AREA => (int)($eSliceCultivation['partArea'] * 100 / $sliceTotal),
+						\series\Cultivation::LENGTH => (int)($eSliceCultivation['partLength'] * 100 / $sliceTotal),
+						\series\Cultivation::PLANT => (int)($eSliceCultivation['partPlant'] * 100 / $sliceTotal),
+						\series\Cultivation::TRAY => (int)($eSliceCultivation['partTray'] * 100 / $sliceTotal),
 
 					} : 0
 				]);
 				$eSliceCrop->merge($eSliceCultivation->extracts(['plant', 'variety']));
 
-				$cSliceCrop[] = $eSliceCrop;
+				$cSliceCultivationCrop[] = $eSliceCrop;
 
 			}
 
-			$distribute = 100 - $cSliceCrop->sum('partPercent');
+			// Une surface, une longueur, des plants ou des plateaux donnent des pourcentages arrondis à l'entier inférieur :
+			// les premières variétés de l'espèce prennent le reste. Un pourcentage saisi se recopie tel quel.
+			if($eCultivation['varietiesUnit'] !== \series\Cultivation::PERCENT) {
 
-			foreach($cSliceCrop as $eSliceCrop) {
+				$distribute = 100 - $cSliceCultivationCrop->sum('partPercent');
 
-				if($distribute === 0) {
-					break;
+				foreach($cSliceCultivationCrop as $eSliceCrop) {
+
+					if($distribute === 0) {
+						break;
+					}
+
+					$eSliceCrop['partPercent']++;
+					$distribute--;
+
 				}
 
-				$eSliceCrop['partPercent']++;
-				$distribute--;
-
 			}
 
+			$cSliceCrop->mergeCollection($cSliceCultivationCrop);
 
 		}
 
@@ -176,16 +186,14 @@ class SequenceLib extends SequenceCrud {
 			->mergeCollection($cActionMain)
 			->mergeCollection($cAction);
 
-		$cTask = \series\TaskLib::getBySeries($eSeries, $cActionFull);
+		$cTask = \series\TaskLib::getBySeries($eSeries, $cActionFull)->find(fn(\series\Task $eTask) => $eTask['action']['fqn'] !== ACTION_RECOLTE);
 		$cFlow = new \Collection();
+
+		$usesCounted = \work\ToolLib::getUsesCounted($eSeries['structure'], $cTask);
 
 		foreach($cTask as $eTask) {
 
-			if($eTask['action']['fqn'] === ACTION_RECOLTE) {
-				continue;
-			}
-
-			$week = week_number($eTask['display']);
+			$week = Flow::getWeekNumber($eTask['display']);
 			$year = week_year($eTask['display']) - $eSeries['season'];
 
 			$eFlow = new Flow([
@@ -195,7 +203,12 @@ class SequenceLib extends SequenceCrud {
 				'yearOnly' => $year,
 				'structure' => $eTask['structure'],
 			]);
-			$eFlow->merge($eTask->extracts(['plant', 'action', 'methods', 'tools', 'products', 'description', 'fertilizer']));
+			$eFlow->merge($eTask->extracts(['plant', 'action', 'methods', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'description', 'fertilizer']));
+
+			// Chaque occurrence d'une répétition devient une intervention de l'itinéraire, comptée pour elle-même
+			if($eTask['repeat']->notEmpty()) {
+				\work\ToolLib::applyUses($eFlow, $usesCounted[$eTask['id']]);
+			}
 
 			$cFlow[] = $eFlow;
 
@@ -273,13 +286,14 @@ class SequenceLib extends SequenceCrud {
 	 * 0 à n-1 (sequence:doDuplicate). Les interventions d'implantation et de récolte se copient toujours, les autres
 	 * si leur action est dans `$actions`, des identifiants d'actions. Chaque copie se décale en mémoire avant la
 	 * première écriture : un nom refusé, un décalage de plus de SequenceSetting::SHIFT_MAX semaines ou une intervention
-	 * que le décalage sort des années de l'itinéraire n'écrit aucune copie. Toutes s'écrivent ensuite dans une
-	 * transaction, chacune recalculée une fois.
+	 * que le décalage sort des années de l'itinéraire n'écrit aucune copie. Toutes s'écrivent dans une transaction,
+	 * chacune recalculée une fois. L'original se relit sous verrou avec ses productions et ses interventions : supprimé
+	 * depuis l'affichage, il ne se copie pas.
 	 */
 	public static function duplicate(Sequence $eSequence, array $actions, array $input): \Collection {
 
-		$properties = ['name', 'description', 'cycle', 'perennialLifetime', 'structure', 'plants', 'use', 'bedWidth', 'alleyWidth', 'mode', 'comment'];
-		$eSequence->expects($properties);
+		$properties = ['name', 'description', 'cycle', 'perennialLifetime', 'plants', 'use', 'bedWidth', 'alleyWidth', 'mode', 'comment'];
+		$eSequence->expects(['id', 'structure']);
 
 		// Une copie par décalage, numérotés de 0 sans trou, chacun avec son nom : une copie retirée au milieu du
 		// formulaire ne revient pas avec un décalage nul
@@ -293,6 +307,15 @@ class SequenceLib extends SequenceCrud {
 			array_filter([...$input['shift'], ...$input['name']], fn($value) => is_scalar($value) === FALSE) !== []
 		) {
 			throw new \NotExpectedAction('Invalid copies');
+		}
+
+		Sequence::model()->beginTransaction();
+
+		// Avant toute autre lecture : lues hors du verrou, les interventions et les productions d'un original supprimé
+		// manqueraient, et la copie s'écrirait vide
+		if(Sequence::model()->reloadForUpdate($eSequence, $properties) === FALSE) {
+			Sequence::model()->commit();
+			throw new \NotExistsAction('sequence\Sequence #'.$eSequence['id']);
 		}
 
 		$cFlow = Flow::model()
@@ -314,7 +337,7 @@ class SequenceLib extends SequenceCrud {
 
 		foreach($input['shift'] as $index => $shift) {
 
-			$eSequenceNew = new Sequence($eSequence->extracts($properties));
+			$eSequenceNew = new Sequence($eSequence->extracts(['structure', ...$properties]));
 			$eSequenceNew['duplicateOf'] = $eSequence;
 			$eSequenceNew['status'] = Sequence::ACTIVE;
 
@@ -349,7 +372,8 @@ class SequenceLib extends SequenceCrud {
 
 		}
 
-		$fw->validate();
+		// Rien n'est écrit : la transaction se ferme sans `rollBack()`, qui viderait aussi celle de l'appelant
+		$fw->validate(onKo: fn() => Sequence::model()->commit());
 
 		// Les productions et les parts de l'original, lues une fois pour toutes les copies
 		$cCropOriginal = Crop::model()
@@ -370,37 +394,35 @@ class SequenceLib extends SequenceCrud {
 
 		$cSequenceNew = new \Collection();
 
-		Sequence::model()->beginTransaction();
+		foreach($copies as [$eSequenceNew, $cFlowNew]) {
 
-			foreach($copies as [$eSequenceNew, $cFlowNew]) {
+			Sequence::model()->insert($eSequenceNew);
 
-				Sequence::model()->insert($eSequenceNew);
+			$cCrop = self::duplicateCrops($cCropOriginal, $eSequenceNew);
 
-				$cCrop = self::duplicateCrops($cCropOriginal, $eSequenceNew);
+			foreach($cFlowNew as $eFlowNew) {
 
-				foreach($cFlowNew as $eFlowNew) {
+				$eFlowNew['id'] = NULL;
+				$eFlowNew['sequence'] = $eSequenceNew;
 
-					$eFlowNew['id'] = NULL;
-					$eFlowNew['sequence'] = $eSequenceNew;
-
-					if($eFlowNew['crop']->notEmpty()) {
-						$eFlowNew['crop'] = $cCrop[$eFlowNew['crop']['id']];
-					}
-
+				if($eFlowNew['crop']->notEmpty()) {
+					$eFlowNew['crop'] = $cCrop[$eFlowNew['crop']['id']];
 				}
-
-				if($cFlowNew->notEmpty()) {
-					Flow::model()->insert($cFlowNew);
-				}
-
-				self::duplicateSlices($cSliceOriginal, $eSequenceNew, $cCrop);
-
-				// La semaine de départ de chaque production suit le décalage
-				self::recalculate($eSequenceNew['structure'], $eSequenceNew);
-
-				$cSequenceNew[] = $eSequenceNew;
 
 			}
+
+			if($cFlowNew->notEmpty()) {
+				Flow::model()->insert($cFlowNew);
+			}
+
+			self::duplicateSlices($cSliceOriginal, $eSequenceNew, $cCrop);
+
+			// La semaine de départ de chaque production suit le décalage
+			self::recalculate($eSequenceNew['structure'], $eSequenceNew);
+
+			$cSequenceNew[] = $eSequenceNew;
+
+		}
 
 		Sequence::model()->commit();
 
@@ -736,8 +758,8 @@ class SequenceLib extends SequenceCrud {
 	/**
 	 * Ce que le build d'une production de la frise ne peut pas savoir : l'étape vidée (`actionsCleared`), que
 	 * CropLib::writeFlows() lit comme une intervention à supprimer, l'étape de départ, qu'une production ajoutée demande et
-	 * qu'une production ne vide pas, comme une série (\series\SeriesLib::checkStart()), et les bornes d'une annuelle, de
-	 * la semaine 40 de l'année précédente à la semaine 12 de la suivante (Flow::buildPeriodOnly()).
+	 * qu'une production ne vide pas, comme une série (\series\SeriesLib::checkStart()), et les bornes d'une annuelle,
+	 * SequenceSetting::MIN_WEEK_MINUS_1 l'année précédente et MIN_WEEK_PLUS_1 la suivante (Flow::buildPeriodOnly()).
 	 */
 	private static function checkCropWeeks(Crop $eCrop, array $posted, int $index, bool $isNew): void {
 
@@ -811,15 +833,22 @@ class SequenceLib extends SequenceCrud {
 	 * retraits partent en dernier, comme sur une série
 	 * (\series\SeriesLib::updateWithCultivations()) : l'itinéraire n'est jamais sans production, et une intervention
 	 * commune ne passe sur la production restante que s'il n'en reste qu'une (CropLib::delete()). Les interventions de
-	 * la frise s'écrivent sur celles que le formulaire a montrées, lues avant toute écriture.
+	 * la frise s'écrivent sur celles que l'itinéraire porte, lues sous son verrou et avant toute écriture.
 	 */
 	public static function updateWithCrops(Sequence $e, array $properties, \Collection $cCropUpdate, \Collection $cCropCreate, \Collection $cCropDelete): void {
 
 		$e->expects(['structure', 'cycle']);
 
-		$cFlow = FlowLib::getBySequence($e, ($e['cycle'] === Sequence::PERENNIAL) ? 1 : NULL);
-
 		Sequence::model()->beginTransaction();
+
+		// Lues avant le verrou, les interventions manqueraient celle qu'un autre enregistrement vient de créer, et elle
+		// se créerait deux fois
+		if(Sequence::model()->reloadForUpdate($e, ['plants']) === FALSE) {
+			Sequence::model()->commit();
+			return;
+		}
+
+		$cFlow = FlowLib::getBySequence($e, ($e['cycle'] === Sequence::PERENNIAL) ? 1 : NULL);
 
 		$fw = new \FailWatch();
 
@@ -921,17 +950,47 @@ class SequenceLib extends SequenceCrud {
 		self::notify('updated', $e);
 	}
 
+	/**
+	 * Les identifiants des copies directes de `$e`, tenues jusqu'à la fin de la transaction : aucune ne change ni ne naît
+	 * entre ce relevé et la suppression. Sans index sur `duplicateOf`, la lecture verrouille tous les itinéraires de la
+	 * structure, `$e` compris : le verrouiller seul avant elle ferait tenir à deux suppressions simultanées chacune le
+	 * sien, en attendant celui de l'autre.
+	 *
+	 * @return int[]
+	 */
+	public static function getCopiesForUpdate(Sequence $e): array {
+
+		$e->expects(['id', 'structure']);
+
+		return Sequence::model()
+			->whereStructure($e['structure'])
+			->whereDuplicateOf($e)
+			->option('for-update')
+			->getColumn('id');
+
+	}
+
 	public static function delete(Sequence $e): void {
 
 		$e->expects(['id', 'structure']);
 
 		Sequence::model()->beginTransaction();
 
-		Sequence::model()
-			->whereDuplicateOf($e)
-			->update([
-				'duplicateOf' => new Sequence()
-			]);
+		$copies = self::getCopiesForUpdate($e);
+
+		self::notify('deleting', $e, $copies);
+
+		// Par leurs identifiants : `duplicateOf` n'a pas d'index, et une recherche sur elle parcourrait toute la table,
+		// jusqu'à l'itinéraire qu'une autre écriture insère en attendant ces verrous
+		if($copies !== []) {
+
+			Sequence::model()
+				->whereId('IN', $copies)
+				->update([
+					'duplicateOf' => new Sequence()
+				]);
+
+		}
 
 		Crop::model()
 			->whereSequence($e)

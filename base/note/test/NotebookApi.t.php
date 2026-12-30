@@ -106,6 +106,33 @@ class NotebookApiTest extends \dev\ApiTest {
 
 	}
 
+	/** La structure se verrouille avant le carnet, dans l'ordre que suit une page qui déplace ou supprime un carnet. */
+	public function testStructureIsLockedFirst(): void {
+
+		$id = $this->callApi('POST', 'notebook', body: ['name' => 'Serres'])['body']['id'] ?? NULL;
+
+		foreach([
+			'la modification' => fn() => $this->callApi('PUT', 'notebook/{id}', body: ['name' => 'Serres froides'], get: ['id' => $id]),
+			'la suppression' => fn() => $this->callApi('DELETE', 'notebook/{id}', get: ['id' => $id])
+		] as $gesture => $write) {
+
+			$response = [];
+
+			$queries = \Database::capture(function() use($write, &$response) {
+				$response = $write();
+			});
+
+			$this->assertEquals(200, $response['status'], $gesture.' : '.json_encode($response['body']));
+
+			$structure = $this->findLock($queries, $this->eStructure);
+			$notebook = $this->findLockOn($queries, Notebook::model());
+
+			$this->assertTrue($structure !== NULL and $notebook !== NULL and $structure < $notebook, $gesture.' verrouille la structure avant le carnet');
+
+		}
+
+	}
+
 	/**
 	 * Comme pour les notes (`NoteApi.t.php`), ce qui sépare deux structures est le `whereStructure()` de
 	 * `getNewModel()`. Le carnet est posé par le Lib sur une autre structure, l'état qu'un jeton d'un autre

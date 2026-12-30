@@ -4,8 +4,8 @@ namespace pass;
 /**
  * Au stand (lot S4-a2), le producteur dit au client le même décompte que celui que le client lit sur sa commande : une
  * livraison annulée n'a pas de rang et ne compte pas dans le total, sur la fiche de l'abonnement, la liste d'une date
- * et la carte de l'espace client (`PassLib::fillNext()`). La fiche donne en tête la livraison à marquer
- * (`eDeliveryDue`), et la liste d'une date lit en une fois ce que « Remettre à livrer » demande à chaque abonnement
+ * et la carte de l'espace client (`PassLib::fillNext()`). Sur la fiche, « Marquer livrée » est sur chaque
+ * livraison dont la date est venue, et la liste d'une date lit en une fois ce que « Remettre à livrer » demande à chaque abonnement
  * (`PassLib::fillRenewedByPasses()`). « Remettre à livrer » ferme son panneau, dont la fermeture relit ce qu'il couvre.
  * Le panneau « Résilier l'abonnement » compte de même (lot S4-a3).
  *
@@ -33,8 +33,8 @@ class PassDeliveryCountTest extends PassFixtureTest {
 		$cPassNext = new \Collection([$ePass['id'] => PassLib::getById($ePass['id'])]);
 		PassLib::fillNext($cPassNext);
 
-		$this->assertEquals(3, $ePassRecord['deliveriesKept'], 'la fiche dit « sur 3 »');
-		$this->assertEquals($cPassNext[$ePass['id']]['total'], $ePassRecord['deliveriesKept'], 'la fiche et la carte du client disent le même total');
+		$this->assertEquals('3 à livrer 1 annulée', $this->readRecordItem($this->renderRecordHead($ePass)[1], s("Livraisons")), 'la fiche compte l\'annulée à part');
+		$this->assertEquals(3, $cPassNext[$ePass['id']]['total'], 'la carte du client dit le même nombre à livrer');
 		$this->assertEquals(NULL, $ePassRecord['cDelivery']->find(fn(Delivery $e) => $e['position'] === 2)->first()['rank'], 'sur la fiche, l\'annulée n\'a pas de rang');
 		$this->assertEquals(2, $ePassRecord['cDelivery']->find(fn(Delivery $e) => $e['position'] === 3)->first()['rank'], 'sur la fiche, la 3e se lit 2e');
 
@@ -147,32 +147,33 @@ class PassDeliveryCountTest extends PassFixtureTest {
 
 		$ePassRecord = $this->getRecordData($ePass);
 
-		$this->assertEquals(3, $ePassRecord['deliveriesKept'], 'la fiche du carnet dit « sur 3 »');
-		$this->assertTrue($ePassRecord['eDeliveryDue']->is($ePassRecord['eDeliveryNext']), 'un carnet donne à marquer sa prochaine livraison');
-		$this->assertEquals([2, 1], [$ePassRecord['eDeliveryDue']['position'], $ePassRecord['eDeliveryDue']['rank']], 'la 2e, la première à faire, se lit 1re');
+		$this->assertEquals('3 à livrer 1 annulée', $this->readRecordItem($this->renderRecordHead($ePass)[1], s("Livraisons")), 'la fiche du carnet compte l\'annulée à part');
+		$this->assertEquals([2, 1], [$ePassRecord['eDeliveryNext']['position'], $ePassRecord['eDeliveryNext']['rank']], 'la 2e, la première à faire, se lit 1re');
+		$this->assertEquals([$ePassRecord['eDeliveryNext']['id']], $this->getDoneIds($ePass), 'un carnet ne donne à marquer que sa prochaine livraison');
 
 	}
 
-	// La livraison à marquer est la plus ancienne dont la date est venue, et aucune avant sa date
+	// Une livraison se marque livrée dès sa date, aussi en retard, et aucune avant
 	public function testDeliveryDue(): void {
 
 		$ePass = $this->subscribeDates();
 
-		$this->assertTrue($this->getRecordData($ePass)['eDeliveryDue']->empty(), 'avant le 3 décembre, rien à marquer');
+		$this->assertEquals([], $this->getDoneIds($ePass), 'avant le 3 décembre, rien à marquer');
 
-		$this->setClock('2026-12-11');
+		$this->setClock('2026-12-10');
 
-		$ePassRecord = $this->getRecordData($ePass);
-		$eDeliveryFirst = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 1)->first();
+		$cDelivery = $this->getDeliveries($ePass);
+		$eDeliveryFirst = $cDelivery->find(fn(Delivery $e) => $e['position'] === 1)->first();
+		$eDeliverySecond = $cDelivery->find(fn(Delivery $e) => $e['position'] === 2)->first();
 
-		$this->assertTrue($ePassRecord['eDeliveryDue']->is($eDeliveryFirst), 'le 11, la livraison du 3, en retard, passe avant celle du 10');
-		$this->assertTrue($ePassRecord['eDeliveryDue']->isLate(), 'elle est en retard');
+		$this->assertEquals([$eDeliveryFirst['id'], $eDeliverySecond['id']], $this->getDoneIds($ePass), 'le 10, la livraison du 3, en retard, et celle du jour, pas celles des 17 et 24');
+
+		$rows = $this->getRecordRows($this->renderRecordHead($ePass)[1], 'deliveries');
+		$this->assertEquals([TRUE, FALSE], [str_contains($rows[0], '>'.s("En retard").'<'), str_contains($rows[1], '>'.s("En retard").'<')], 'seule celle du 3 est en retard');
 
 		$this->assertTrue(DeliveryLib::done($eDeliveryFirst));
 
-		$eDeliverySecond = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 2)->first();
-
-		$this->assertTrue($this->getRecordData($ePass)['eDeliveryDue']->is($eDeliverySecond), 'faite, la suivante prend sa place');
+		$this->assertEquals([$eDeliverySecond['id']], $this->getDoneIds($ePass), 'faite, elle n\'est plus à marquer');
 
 	}
 
@@ -188,18 +189,15 @@ class PassDeliveryCountTest extends PassFixtureTest {
 
 		$this->assertRenewedLikeOne($ePass, 'en cours');
 
-		// Il ne se renouvelle qu'à sa dernière livraison à faire (`Pass::isRunning()`)
+		// Deux livraisons de plus, pour le comparer aussi à sa dernière livraison à faire
 		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 2)->first()));
 		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 3)->first()));
 
 		$this->assertRenewedLikeOne($ePass, 'à sa dernière livraison');
 
 		// Le renouvellement, comme le panneau le poste, le jeudi qui suit la 4e livraison du 24 décembre. La route exige la
-		// fonctionnalité Abonnements, écrite sans build() comme dans `RenewTest::setUp()` : l'interrupteur refuse une
-		// structure hors de `PassSetting::STRUCTURES`, refus qui n'est pas le sujet ; la transaction de la méthode la défait.
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-		$eFeature['hasContracts'] = TRUE;
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+		// fonctionnalité Abonnements.
+		$this->setContracts();
 
 		$action = $this->runOpen(fn() => $this->runPage('pass/pass', 'doCreate', 'POST', [
 			'offer' => $eOffer['id'],
@@ -233,7 +231,7 @@ class PassDeliveryCountTest extends PassFixtureTest {
 		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 1)->first()));
 		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 2)->first()));
 
-		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', 'date', 'GET', ['structure' => (string)$this->eStructure['id'], 'date' => self::TODAY])));
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', '/ferme/{id}/abonnements/livraisons/{date}', 'GET', ['id' => (string)$this->eStructure['id'], 'date' => self::TODAY])));
 		$cDelivery = $data->cDelivery->find(fn(Delivery $e) => $e['pass']->is($ePass));
 
 		if($this->assertDecorPresent($cDelivery->count() === 2, 'les deux livraisons faites le 29 novembre') === FALSE) {
@@ -271,13 +269,22 @@ class PassDeliveryCountTest extends PassFixtureTest {
 
 		$this->subscribeDates();
 
-		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', 'date', 'GET', ['structure' => (string)$this->eStructure['id'], 'date' => self::DATE, 'search' => 'Lambert'])));
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', '/ferme/{id}/abonnements/livraisons/{date}', 'GET', ['id' => (string)$this->eStructure['id'], 'date' => self::DATE, 'search' => 'Lambert'])));
 
 		$this->assertEquals('Lambert', $data->search);
 
-		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', 'date', 'GET', ['structure' => (string)$this->eStructure['id'], 'date' => self::DATE])));
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', '/ferme/{id}/abonnements/livraisons/{date}', 'GET', ['id' => (string)$this->eStructure['id'], 'date' => self::DATE])));
 
 		$this->assertEquals('', $data->search, 'sans recherche, le champ est vide');
+
+	}
+
+	// Les livraisons dont la fiche propose « Marquer livrée », dans leur ordre
+	private function getDoneIds(Pass $ePass): array {
+
+		preg_match_all('/data-ajax="\/pass\/delivery:doDone" post-id="(\d+)"/', $this->renderRecordHead($ePass)[1], $matches);
+
+		return array_map(intval(...), $matches[1]);
 
 	}
 

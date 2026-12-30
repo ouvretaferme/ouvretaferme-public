@@ -109,7 +109,6 @@ class PageHeaderSentinelTest extends \dev\SentinelTest {
 
 	const H1 = [
 		'accounting/bank/ui/Reconciliation.u.php' => 1,
-		'accounting/cash/ui/Transaction.u.php' => 2,
 		'accounting/journal/ui/OperationWrite.u.php' => 1,
 		// La tête H2 de l'Accueil, la date en titre sans bande ni composant (chantier dashboard, L10,
 		// go du 05/10) : l'Accueil ressort de `getPageHeader()`.
@@ -123,7 +122,7 @@ class PageHeaderSentinelTest extends \dev\SentinelTest {
 		'commercialisation/amap/ui/MembershipRequest.u.php' => 1,
 		'commercialisation/payment/view/wallet.v.php' => 1,
 		'commercialisation/quotation/ui/Contribute.u.php' => 1,
-		'commercialisation/quotation/ui/Response.u.php' => 2,
+		'commercialisation/quotation/ui/Response.u.php' => 1,
 		'commercialisation/quotation/view/suggestion.v.php' => 1,
 		'commercialisation/selling/ui/Order.u.php' => 1,
 		'commercialisation/shop/ui/Basket.u.php' => 1,
@@ -134,12 +133,10 @@ class PageHeaderSentinelTest extends \dev\SentinelTest {
 		// La démonstration d'util-action-fold, que la page présente encore, dans ses deux états : gestes
 		// à droite d'un titre long, gestes passés sous un titre court.
 		'main/design/ui/Design.u.php' => 2,
-		'main/learning/ui/Catalog.u.php' => 2,
-		'main/learning/ui/Course.u.php' => 3,
+		'main/learning/ui/Catalog.u.php' => 1,
+		'main/learning/ui/Course.u.php' => 2,
 		'main/learning/ui/DatePublic.u.php' => 1,
 		'main/learning/ui/Review.u.php' => 1,
-		'main/learning/view/admin/supervisor.v.php' => 1,
-		'main/learning/view/admin/theme.v.php' => 1,
 		// Le bandeau public, déplacé à l'identique depuis presentation\FeatureUi pour que le code ouvert le garde sans le package de la présentation.
 		'main/main/ui/Public.u.php' => 1,
 		'main/main/view/account.v.php' => 1,
@@ -174,8 +171,9 @@ class PageHeaderSentinelTest extends \dev\SentinelTest {
 	const ERROR_TITLE = [
 		// La page absente de la démo est une impasse : le lien suivi mène à un hôte que la démo ne sert pas.
 		'base/sandbox/view/demo.v.php' => 1,
-		// Les pages 403, celle du bac à sable comprise, et 404 sont des impasses : rien de l'écran demandé ne s'affiche.
-		'main/main/view/error.v.php' => 3,
+		// Les pages 403, celle du bac à sable comprise, 404 et celle d'un refus sont des impasses : rien de l'écran demandé
+		// ne s'affiche.
+		'main/main/view/error.v.php' => 4,
 		// Les refus de la copie d'hier sont des impasses : sans session, rien ne s'y affiche, et le seul geste ramène à la
 		// production.
 		'internal/yesterday/ui/YesterdayLogin.u.php' => 1,
@@ -183,6 +181,8 @@ class PageHeaderSentinelTest extends \dev\SentinelTest {
 		'main/main/ui/Outside.u.php' => 1,
 		// L'adresse de retour de la caisse mobile ouverte sans l'appli est une impasse : seule l'appli sait la lire.
 		'commercialisation/selling/view/mobile.v.php' => 1,
+		// Le lien d'abonnement désactivé ou mal recopié est une impasse : la page est une 404, qui ne dit pas laquelle des deux.
+		'commercialisation/pass/view/link.v.php' => 1,
 	];
 
 	public function init() {

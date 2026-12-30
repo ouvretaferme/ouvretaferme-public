@@ -11,8 +11,8 @@ require_once __DIR__.'/QuotationBaseFixture.php';
  * fictif, simple membre, qui y a rattaché trois fermes dont une ne contribue pas. Tout est semé dans
  * `init()` hors transaction et retrouvé par son nom, parce que `StructureLib::create()` émet un
  * `CREATE DATABASE` qui validerait la transaction d'une méthode. Les adresses sont en example.org.
- * Ce que chaque méthode écrit vit dans sa transaction, annulée à la fin, y compris les cotations de base
- * qu'elle pose quand la base ne les porte pas (`QuotationBaseFixture`).
+ * Ce que chaque méthode écrit vit dans sa transaction, annulée à la fin, y compris les filières et les
+ * cotations de base qu'elle pose quand la base ne les porte pas (`QuotationBaseFixture`).
  */
 abstract class CommunityDecorTest extends \Test {
 
@@ -63,7 +63,16 @@ abstract class CommunityDecorTest extends \Test {
 
 		Collect::model()->beginTransaction();
 
+		// Redis vit hors de la transaction, et le réseau du décor est le même pour tous les lancements : sans
+		// préfixe, deux tests joués ensemble partageraient ses verrous et le compte de ses invitations.
+		\RedisCache::setPrefix($this->getRedisPrefix());
+
 		$this->forgetMemoization();
+
+		// Une collecte demande des filières et une cotation de saison. Les six filières, parce qu'une filière
+		// unique cochée seule vaudrait « toutes »
+		$this->seedSectorsBase();
+		$this->getQuotationBaseInSeason((int)\Clock::format('n'));
 
 	}
 
@@ -73,10 +82,23 @@ abstract class CommunityDecorTest extends \Test {
 			Collect::model()->rollBack();
 		}
 
+		\RedisCache::setPrefix('');
+
+		$client = \Cache::redis()->getClient();
+		$keys = $client->keys($this->getRedisPrefix().'*');
+
+		if($keys !== []) {
+			$client->del(...$keys);
+		}
+
 		$this->forgetMemoization();
 
 		\user\ConnectionLib::setOnline($this->eUserInitial);
 
+	}
+
+	private function getRedisPrefix(): string {
+		return 'quotation-community-decor-'.getmypid().':';
 	}
 
 	/**
@@ -110,6 +132,22 @@ abstract class CommunityDecorTest extends \Test {
 
 	}
 
+	/**
+	 * Le gel de la nuit, joué sous la transaction de la méthode. `CollectLib::freeze()` reprend toutes
+	 * les collectes finies de la dev et non celles du décor seules ; une qui lève fait `rollBack()`,
+	 * qui vide toute la pile, celle de `setUp()` comprise, et ce que la méthode écrit ensuite reste en
+	 * base sans aucune erreur. La méthode s'arrête donc là, en échec.
+	 */
+	protected function freezeInTransaction(): void {
+
+		CollectLib::freeze();
+
+		if($this->assertTrue(Collect::model()->inTransaction(), 'le gel a refermé la transaction du test : une collecte réelle de la dev a levé et son rollBack() a vidé la pile (voir devError)') === FALSE) {
+			throw new \Exception('méthode arrêtée après le gel, ses écritures suivantes partiraient en base hors transaction');
+		}
+
+	}
+
 	protected function sorted(array $values): array {
 		sort($values);
 		return $values;
@@ -121,6 +159,30 @@ abstract class CommunityDecorTest extends \Test {
 
 	protected function getUrl(): string {
 		return CommunityUi::url($this->eStructureNetwork);
+	}
+
+	/** Un prix de vente directe qu'une ferme donne ce jour. */
+	protected function createPrice(\structure\Structure $eStructureProducer, Quotation $eQuotation): void {
+
+		// Sans build() : il jugerait un prix saisi, que le test fixe à une valeur valide
+		SuggestionLib::create(new Suggestion([
+			'structure' => $eStructureProducer,
+			'quotation' => $eQuotation,
+			'type' => Suggestion::PRIVATE,
+			'price' => 3.0,
+			'startsAt' => \Clock::date(),
+			'endsAt' => SuggestionLib::getValidUntil(),
+		]));
+
+	}
+
+	/** La réponse d'une ferme : un prix, sans lequel qui la gère ne la lit pas répondue, puis sa confirmation. */
+	protected function answer(\structure\Structure $eStructureProducer): void {
+
+		$this->createPrice($eStructureProducer, $this->createQuotationBase('zzTest prix donné '.uniqid(), range(1, 12), Sector::VEGETABLE));
+
+		SubmissionLib::confirm($eStructureProducer, new \Collection());
+
 	}
 
 	/**
@@ -207,15 +269,6 @@ abstract class CommunityDecorTest extends \Test {
 		if($eFeature['hasQuotation'] === FALSE) {
 			$eFeature['hasQuotation'] = TRUE;
 			\structure\FeatureLib::update($eFeature, ['hasQuotation']);
-		}
-
-		// La contribution ne se règle par ferme que si le groupe la demande : `setContribution()`
-		// ignore sinon le droit, comme l'écran qui ne le montre pas.
-		$eCommunity = \structure\CommunityLib::getByStructure($this->eStructureNetwork);
-
-		if($eCommunity['contributesQuotation'] === FALSE) {
-			$eCommunity['contributesQuotation'] = TRUE;
-			\structure\CommunityLib::update($eCommunity, ['contributesQuotation']);
 		}
 
 		$this->seedMember($this->eUserMember, $this->eStructureNetwork, 'member');

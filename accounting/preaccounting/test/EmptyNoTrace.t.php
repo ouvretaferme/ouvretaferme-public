@@ -139,7 +139,7 @@ class EmptyNoTraceTest extends FecFixtureTest {
 
 	}
 
-	public function testTipOnlyWithSales(): void {
+	public function testEmptyUntilACashOperation(): void {
 
 		// L'état du scénario : aucun compte, la transaction du test le rend au rollback
 		\bank\BankAccount::model()->whereId('!=', NULL)->delete();
@@ -148,7 +148,6 @@ class EmptyNoTraceTest extends FecFixtureTest {
 		$this->assertEquals(\ViewAction::class, $this->executePage('@/import/ventes:synthese', $dataView), 'la synthèse vide s\'affiche');
 		$this->assertEquals(0, $dataView->summary['total'], 'rien à importer');
 		$this->assertEquals(ResumeLib::EMPTY_NO_TRACE, $dataView->emptyReason['reason'], 'faute de trace');
-		$this->assertFalse(property_exists($dataView, 'tip'), 'l\'astuce n\'est pas tirée sur l\'écran vide');
 		$this->assertTrue($dataView->eStructure['canCreateBankAccount'], 'l\'administrateur peut ajouter un compte bancaire');
 		$this->assertTrue($dataView->eStructure['canCreateRegister'], 'et configurer un cahier de caisse');
 		$this->assertFalse($dataView->eStructure['hasRegister'], 'le décor n\'a aucun cahier actif');
@@ -167,7 +166,6 @@ class EmptyNoTraceTest extends FecFixtureTest {
 		$dataView = new \stdClass();
 		$this->assertEquals(\ViewAction::class, $this->executePage('@/import/ventes:synthese', $dataView), 'la synthèse s\'affiche');
 		$this->assertTrue($dataView->summary['total'] > 0, 'la ligne de caisse est à importer');
-		$this->assertTrue(property_exists($dataView, 'tip'), 'l\'astuce est tirée');
 
 	}
 

@@ -607,6 +607,42 @@ class ImportSheetTest extends ImportFixtureTest {
 
 	}
 
+	/** Chaque ligne ne montre que les gestes que la feuille lui laisse : son produit, et la TVA d'une ligne sans produit. */
+	public function testShowsTheGesturesLeftByMember(): void {
+
+		$eDocumentSheet = $this->depositSheet();
+		$this->freeLine($eDocumentSheet, 'Panier à 20 €');
+
+		$eDocumentSheet['customer'] = \selling\CustomerLib::getById($eDocumentSheet['customer']);
+
+		DocumentLib::fillRead($eDocumentSheet, \structure\StructureLib::getById($this->eStructure['id']), LineLib::getByDocument($eDocumentSheet));
+
+		$html = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><body>'.new LineUi()->getTable($eDocumentSheet).'</body>', LIBXML_NOERROR);
+
+		$gestures = [];
+
+		foreach($eDocumentSheet['cLine'] as $eLine) {
+
+			$node = $html->querySelector('[data-external-row="'.$eLine['id'].'"]');
+
+			$gestures[$eLine['label']] = [
+				'product' => $node->querySelectorAll('[data-external-line]')->length,
+				'free' => $node->querySelector('[data-external-free]') !== NULL,
+				'update' => $node->querySelector('a[href^="/external/line:update?"]') !== NULL,
+				'updateVat' => $node->querySelector('a[href^="/external/line:updateVat?"]') !== NULL,
+			];
+
+		}
+
+		ksort($gestures);
+
+		$this->assertEquals([
+			'Oeufs' => ['product' => 1, 'free' => TRUE, 'update' => FALSE, 'updateVat' => FALSE],
+			'Panier à 20 €' => ['product' => 1, 'free' => FALSE, 'update' => FALSE, 'updateVat' => TRUE],
+		], $gestures);
+
+	}
+
 	public function testKeepsTheLinesOpenForTheSheet(): void {
 
 		$eDocumentSheet = $this->depositSheet();

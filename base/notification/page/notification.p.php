@@ -77,6 +77,12 @@ new Page(function($data) {
 			\structure\StructureLib::holdsFeatureOffer($data->eStructure, \structure\Structure::FEATURE_NOTIFICATIONS) === FALSE
 		);
 
+		// Le rôle d'un groupe peut ne recevoir aucun type : le menu ne mène alors pas aux réglages.
+		$data->settable = (
+			$data->featureOffer !== [] or
+			\notification\NotificationLib::getSettings($data->eStructure, $data->eStructure->getMemberReal()) !== []
+		);
+
 		$cNotification = \notification\NotificationLib::getByStructure($data->eStructure, $data->eUserOnline);
 
 		$data->unread = \notification\NotificationLib::countUnread($cNotification);

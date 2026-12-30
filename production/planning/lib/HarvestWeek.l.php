@@ -231,7 +231,7 @@ class HarvestWeekLib {
 		$entries = [];
 
 		foreach($tasksDay as $task => $units) {
-			$entries[$task] = array_filter(array_map(fn($quantity) => round($quantity, 1), $units), fn($quantity) => $quantity !== 0.0);
+			$entries[$task] = array_filter(array_map(fn($quantity) => round($quantity, \series\TaskLib::HARVEST_PRECISION), $units), fn($quantity) => $quantity !== 0.0);
 		}
 
 		foreach($times as $task => $timesTask) {
@@ -617,7 +617,7 @@ class HarvestWeekLib {
 			->whereDate($date)
 			->get()['total'];
 
-		if(round($harvested, 1) === 0.0 and $spent <= 0.0) {
+		if(round($harvested, \series\TaskLib::HARVEST_PRECISION) === 0.0 and $spent <= 0.0) {
 			throw new \NotExpectedAction('Task has no harvest on this day');
 		}
 
@@ -736,7 +736,7 @@ class HarvestWeekLib {
 
 		foreach($days as $date => $units) {
 			foreach($units as $unit => $quantity) {
-				$days[$date][$unit] = round($quantity, 1);
+				$days[$date][$unit] = round($quantity, \series\TaskLib::HARVEST_PRECISION);
 			}
 		}
 
@@ -756,7 +756,7 @@ class HarvestWeekLib {
 
 		foreach($days as $units) {
 			foreach($units as $unit => $quantity) {
-				$sum[$unit] = round(($sum[$unit] ?? 0.0) + $quantity, 1);
+				$sum[$unit] = round(($sum[$unit] ?? 0.0) + $quantity, \series\TaskLib::HARVEST_PRECISION);
 			}
 		}
 
@@ -2149,6 +2149,8 @@ class HarvestWeekLib {
 
 		\series\Task::model()->beginTransaction();
 
+			\series\TaskLib::lockHarvests($eStructure);
+
 			$totalLocked = \series\Harvest::model()
 				->select([
 					'total' => new \Sql('SUM(quantity)', 'float')
@@ -2169,15 +2171,17 @@ class HarvestWeekLib {
 
 			foreach($prepared as $entry) {
 
-				$quantity += \series\TaskLib::writePreparedHarvestForWeek($entry['harvest']);
+				$quantityEntry = \series\TaskLib::writePreparedHarvestForWeek($entry['harvest']);
 
 				foreach($entry['harvestsOther'] as $harvestOther) {
 					\series\TaskLib::writePreparedHarvestForWeek($harvestOther);
 				}
 
 				foreach($entry['harvestsSpread'] as $harvestSpread) {
-					$quantity += \series\TaskLib::writePreparedHarvestForWeek($harvestSpread);
+					$quantityEntry += \series\TaskLib::writePreparedHarvestForWeek($harvestSpread, $quantityEntry);
 				}
+
+				$quantity += $quantityEntry;
 
 			}
 
@@ -2291,7 +2295,8 @@ class HarvestWeekLib {
 	 * La baisse d'un remplacement que la récolte de la semaine ne porte pas seule (M-Methodes, décidé le
 	 * 2026-11-06). Le jour se partage entre plusieurs récoltes, une par contenant, et chacune ne peut rendre que sa
 	 * part (`Task::harvestDates.negative`) : la baisse se prend à la dernière récolte ouverte, puis remonte vers
-	 * les précédentes. Une hausse, et un jour porté par une seule récolte, ne changent rien.
+	 * les précédentes. Une hausse, et un jour que la seule récolte de la semaine porte, ne changent rien : quand la seule
+	 * récolte du jour n'est pas la sienne, l'intervention à faire n'a rien à rendre et la baisse va à celle qui le porte.
 	 *
 	 * La récolte de la semaine garde le remplacement, ramené à ce qu'elle rend (`harvestDay`, en kilos dès que la
 	 * répartition joue, d'où le poids de caisse rendu à `NULL`). Les autres rendent leur part par un ajout négatif,
@@ -2327,7 +2332,7 @@ class HarvestWeekLib {
 			->sort(['task' => SORT_DESC])
 			->getCollection();
 
-		$target = ($crateWeight === NULL) ? $eTask['harvestDay'] : round($eTask['harvestDay'] * $crateWeight, 1);
+		$target = ($crateWeight === NULL) ? round($eTask['harvestDay'], \series\TaskLib::HARVEST_PRECISION) : round($eTask['harvestDay'] * $crateWeight, 1);
 		$total = round($cHarvest->sum('total'), 3);
 
 		$shares = [];
@@ -2338,7 +2343,7 @@ class HarvestWeekLib {
 
 		$reduce = round($total - $target, 3);
 
-		if($reduce <= 0.0 or count($shares) < 2) {
+		if($reduce <= 0.0 or array_keys($shares) === [$eTask['id']]) {
 			return [$crateWeight, []];
 		}
 
@@ -2461,7 +2466,8 @@ class HarvestWeekLib {
 	}
 
 	/**
-	 * L'écriture d'une saisie préparée par `prepareEntry()`, qui ne refuse plus rien. Rend ce que rend `writeEntry()`.
+	 * L'écriture d'une saisie préparée par `prepareEntry()`, qui ne refuse plus que ce qui a changé par ailleurs depuis
+	 * (`TaskLib::writePreparedHarvestForWeek()`). Rend ce que rend `writeEntry()`.
 	 */
 	protected static function writePreparedEntry(array $entry): array {
 
@@ -2474,7 +2480,7 @@ class HarvestWeekLib {
 			}
 
 			foreach($entry['harvestsSpread'] as $harvestSpread) {
-				$quantity += \series\TaskLib::writePreparedHarvestForWeek($harvestSpread);
+				$quantity += \series\TaskLib::writePreparedHarvestForWeek($harvestSpread, $quantity);
 			}
 
 			self::writeCrate($entry['ePlantCrate'], $entry['quantityEntered']);
@@ -3160,8 +3166,8 @@ class HarvestWeekLib {
 	 * La case qu'une saisie vient de changer, que la réponse éclaire : la culture, le jour, et la part quand
 	 * la saisie vise un couple que la culture montre en sous-ligne. La case montre les quantités du jour et,
 	 * sur une structure qui suit le temps, les minutes de la récolte (`prepareTime()`). Vide quand elle montre
-	 * après la saisie ce qu'elle montrait avant, ou ne montre plus rien : la récolte se répartit au dixième sur
-	 * les interventions (`TaskLib::distribute()`), et un écart demandé peut s'y annuler (6,3 ressaisi en 6,32).
+	 * après la saisie ce qu'elle montrait avant, ou ne montre plus rien : la récolte s'écrit au centième
+	 * (`TaskLib::HARVEST_PRECISION`), et un écart demandé peut s'y annuler (6,3 ressaisi en 6,302).
 	 * La culture écrite peut aussi sortir de la semaine relue, quand la pesée compense le seul retrait qui
 	 * l'y faisait figurer.
 	 */

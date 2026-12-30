@@ -55,6 +55,9 @@ class DistributionModel extends \ModuleModel {
 			'shopDate' => ['element32', 'shop\Date', 'unique' => TRUE, 'cast' => 'element'],
 			'status' => ['enum', [\amap\Distribution::ACTIVE, \amap\Distribution::CANCELED], 'cast' => 'enum'],
 			'canceledAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
+			'cancelNotified' => ['bool', 'cast' => 'bool'],
+			'cancelMoved' => ['json', 'null' => TRUE, 'cast' => 'array'],
+			'salesResumed' => ['bool', 'cast' => 'bool'],
 			'movedFrom' => ['date', 'null' => TRUE, 'cast' => 'string'],
 			'movedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 			'slotStart' => ['time', 'null' => TRUE, 'cast' => 'string'],
@@ -67,7 +70,7 @@ class DistributionModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'amap', 'shopDate', 'status', 'canceledAt', 'movedFrom', 'movedAt', 'slotStart', 'slotEnd', 'dutyAlertEmailedAt', 'distributionEmailedAt', 'paymentEmailedAt', 'unpaidEmailedAt', 'createdAt'
+			'id', 'amap', 'shopDate', 'status', 'canceledAt', 'cancelNotified', 'cancelMoved', 'salesResumed', 'movedFrom', 'movedAt', 'slotStart', 'slotEnd', 'dutyAlertEmailedAt', 'distributionEmailedAt', 'paymentEmailedAt', 'unpaidEmailedAt', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -92,6 +95,12 @@ class DistributionModel extends \ModuleModel {
 			case 'status' :
 				return Distribution::ACTIVE;
 
+			case 'cancelNotified' :
+				return FALSE;
+
+			case 'salesResumed' :
+				return FALSE;
+
 			case 'createdAt' :
 				return new \Sql('NOW()');
 
@@ -109,8 +118,25 @@ class DistributionModel extends \ModuleModel {
 			case 'status' :
 				return ($value === NULL) ? NULL : (string)$value;
 
+			case 'cancelMoved' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
 			default :
 				return parent::encode($property, $value);
+
+		}
+
+	}
+
+	public function decode(string $property, $value) {
+
+		switch($property) {
+
+			case 'cancelMoved' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			default :
+				return parent::decode($property, $value);
 
 		}
 
@@ -142,6 +168,18 @@ class DistributionModel extends \ModuleModel {
 
 	public function whereCanceledAt(...$data): DistributionModel {
 		return $this->where('canceledAt', ...$data);
+	}
+
+	public function whereCancelNotified(...$data): DistributionModel {
+		return $this->where('cancelNotified', ...$data);
+	}
+
+	public function whereCancelMoved(...$data): DistributionModel {
+		return $this->where('cancelMoved', ...$data);
+	}
+
+	public function whereSalesResumed(...$data): DistributionModel {
+		return $this->where('salesResumed', ...$data);
 	}
 
 	public function whereMovedFrom(...$data): DistributionModel {

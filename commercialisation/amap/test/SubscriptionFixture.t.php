@@ -120,6 +120,44 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 
 	}
 
+	/**
+	 * La transaction de la méthode tient le contrat des courses, `$gesture` se joue dans un second processus, et MySQL dit la
+	 * requête qu'il arrête. Aucune durée ne se compare : une machine chargée la fausserait. Le geste n'est jamais mené au
+	 * bout, le programme s'arrête pendant qu'il attend.
+	 */
+	protected function assertWaitsForTheRaceContract(string $gesture, string $message): void {
+
+		Contract::model()
+			->select('id')
+			->whereId($this->raceContract)
+			->option('for-update')
+			->get();
+
+		$program = $this->startLime(
+			'\amap\Subscription::model()->beginTransaction();
+			fwrite(STDOUT, \amap\Subscription::model()->pdo()->query("SELECT CONNECTION_ID()")->fetchColumn()."\n");
+			'.$gesture.'
+			\amap\Subscription::model()->rollBack();'
+		);
+
+		$connection = (int)$program->readLine();
+
+		$isExpected = fn(string $query): bool => (
+			$this->isLock($query, Contract::model()) and
+			preg_match('/\b'.$this->raceContract.'\b/', $query) === 1
+		);
+
+		$query = ($connection > 0) ? $this->waitBlockedQuery(Contract::model(), $connection, isExpected: $isExpected) : NULL;
+
+		if($query === NULL) {
+			$this->assertFail($message.', rien ne l\'arrête : '.json_encode($program->finish()));
+		} else {
+			$program->stop();
+			$this->assertTrue($isExpected($query), $message.', la requête arrêtée est une autre : '.$query);
+		}
+
+	}
+
 	private function seedRaceDecor(): void {
 
 		$eUser = $this->seedUser(self::EMAIL_RACE, 'Courses');
@@ -262,6 +300,115 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 	}
 
 	/**
+	 * Un adhérent engagé sans vente sur des jeudis à venir d'un producteur, validés hors de la transaction de chaque
+	 * méthode, pour un cas qui en sort ou qu'un processus à part doit voir. Le décor des courses ne s'y prête pas : sa
+	 * souscription reste un brouillon, sans panier à servir.
+	 *
+	 * Semé une fois dans les deux structures que la classe se donne, repris aux lancements suivants. Quand il reste
+	 * au producteur moins de jeudis que `$pick` n'en choisit, il reçoit ceux-là, avec un contrat et son adhérent, et
+	 * l'AMAP pose ceux qu'elle n'a pas encore.
+	 *
+	 * @param \Closure $pick les jeudis à tenir, choisis parmi ceux d'une année qui commence dans un mois
+	 * @param array $values les réglages du contrat (`tune()`)
+	 * @return array{Producer, \Collection} le rattachement et ses dates à venir
+	 */
+	protected function seedEngaged(\user\User $eUser, \structure\Structure $eStructureAmap, \structure\Structure $eStructureProducer, \Closure $pick, array $values = []): array {
+
+		$this->seedLegal($eStructureProducer);
+
+		\structure\StructureLib::connectDatabase($eStructureAmap, migrate: FALSE);
+
+		$this->connect($eUser['id']);
+
+		$this->configure($eStructureAmap);
+
+		$eShop = $this->shop($eStructureAmap);
+		$ePoint = $this->point($eStructureAmap);
+
+		$this->catalog($eStructureAmap, $eShop, $eStructureProducer);
+
+		$eProducer = Producer::model()
+			->select(Producer::getSelection())
+			->whereAmap($eStructureAmap)
+			->whereProducer($eStructureProducer)
+			->get();
+
+		if($eProducer->empty()) {
+
+			$eProducer = new Producer([
+				'amap' => $eStructureAmap,
+				'producer' => $eStructureProducer,
+				'user' => $eUser
+			]);
+
+			$this->createProducer($eProducer, $eUser);
+
+			$eProducer = Producer::model()
+				->select(Producer::getSelection())
+				->whereId($eProducer['id'])
+				->get();
+
+		}
+
+		$periodStart = new \DateTimeImmutable(\Clock::date())->modify('+30 days')->format('Y-m-d');
+		$periodEnd = new \DateTimeImmutable($periodStart)->modify('+1 year -1 day')->format('Y-m-d');
+
+		$picked = $pick($this->thursdaysBetween($periodStart, $periodEnd));
+
+		if(DistributionHolderLib::getUpcomingByProducer($eProducer)->count() < count($picked)) {
+
+			$getPicked = fn() => DistributionLib::getUpcomingByAmap($eStructureAmap)
+				->find(fn(Distribution $eDistribution) => in_array($this->getDeliveryDate($eDistribution), $picked, TRUE));
+
+			$missing = array_values(array_diff($picked, $getPicked()->makeArray(fn(Distribution $eDistribution) => $this->getDeliveryDate($eDistribution))));
+
+			if($missing !== []) {
+
+				$fw = new \FailWatch();
+
+				$cDate = $this->prepare($eStructureAmap, $eShop, $periodStart, $periodEnd, $missing);
+
+				$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('dates refusées : '.json_encode($fw->get())));
+
+				DistributionLib::createCollection($eStructureAmap, $cDate);
+
+			}
+
+			$cDistribution = $getPicked();
+
+			DistributionHolderLib::synchronizeByProducer($eProducer, $cDistribution, $cDistribution);
+
+			$cDistribution = DistributionHolderLib::getUpcomingByProducer($eProducer);
+
+			$eContract = $this->contract(
+				$eProducer,
+				$cDistribution->first()['shopDate']['deliveryDate'],
+				$cDistribution->last()['shopDate']['deliveryDate']
+			);
+
+			$eProduct = $this->product(3.5, $eStructureProducer);
+
+			$eCatalog = $this->ownCatalog($eShop, $eStructureProducer);
+
+			$this->offer($eCatalog, $eProduct, $eStructureProducer);
+			$this->line($eContract, $eProduct, $eCatalog);
+			$this->open($eContract);
+
+			if($values !== []) {
+				$this->tune($eContract, $values);
+			}
+
+			$eContract = ContractLib::getByProducerAndId($eProducer, $eContract['id']);
+
+			$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Ventes'), $eProduct, $ePoint, $cDistribution);
+
+		}
+
+		return [$eProducer, DistributionHolderLib::getUpcomingByProducer($eProducer)];
+
+	}
+
+	/**
 	 * La charte de l'AMAP, rédigée : la signature demande alors ses deux cases, ce que les tests de la
 	 * souscription supposent. `CharterTest` éprouve la signature sans charte.
 	 */
@@ -394,8 +541,21 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 	 * de souscription signant au même envoi quand on presse « Signer » : c'est la même chaîne, et
 	 * `sign()` lit le même tableau des deux côtés.
 	 */
-	protected function consent(): array {
-		return ['acceptConditions' => '1', 'acceptCharter' => '1'];
+	protected function consent(Contract ...$contracts): array {
+		return ['acceptConditions' => '1', 'acceptCharter' => '1'] + $this->conditionsRead(...$contracts);
+	}
+
+	/** L'empreinte des conditions que le formulaire de signature montre pour chaque contrat. Sans contrat, aucune n'a été lue. */
+	protected function conditionsRead(Contract ...$contracts): array {
+
+		$read = [];
+
+		foreach($contracts as $eContract) {
+			$read[$eContract['id']] = Contract::model()->select(['id', 'conditions'])->whereId($eContract)->get()->getConditionsDigest();
+		}
+
+		return ['conditionsRead' => $read];
+
 	}
 
 	/**
@@ -431,7 +591,7 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 			$this->post($eContract, $eCustomer, $eProduct, $ePoint, $kept ?? $cDistribution->getIds())
 		);
 
-		SubscriptionLib::sign($eSubscription, $this->consent());
+		SubscriptionLib::sign($eSubscription, $this->consent($eContract));
 
 		return $eSubscription;
 
@@ -641,6 +801,31 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 
 	}
 
+	/** Les rangs de chaque groupe d'échéances d'un écran, par le titre du groupe (`SubscriptionPaymentUi::getDueGroups()`). */
+	protected function dueGroups(string $html): array {
+
+		$groups = [];
+		$title = NULL;
+
+		foreach(\Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('.amap-payment-dues > *') as $node) {
+
+			if($node->classList->contains('util-table-title')) {
+				$title = trim($node->querySelector('h3')->textContent);
+			} else {
+				$groups[$title][] = trim(preg_replace('/\s+/u', ' ', $node->textContent));
+			}
+
+		}
+
+		return $groups;
+
+	}
+
+	/** Le texte d'un écran, une espace entre deux balises, les espaces insécables ramenées aux autres. */
+	protected function flatten(string $html): string {
+		return trim(preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', html_entity_decode(strip_tags(str_replace('<', ' <', $html)), ENT_QUOTES)));
+	}
+
 	/**
 	 * La fiche d'une souscription, rendue, avec la préparation que la route `/amap/{id}/souscriptions/
 	 * {subscription}` lui pose (`$prepareFigures`, `page/subscription.p.php`).
@@ -666,6 +851,7 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 		$eSubscription['absencesLeft'] = SubscriptionLib::getAbsencesLeft($eSubscription, $counts);
 		SubscriptionDistributionLib::fillGestures($eSubscription, $cSubscriptionDistribution);
 		$eSubscription['cSubscriptionDistributionMember'] = SubscriptionDistributionLib::getForMember($eSubscription, $cSubscriptionDistribution);
+		$eSubscription['calendar'] = SubscriptionDistributionLib::getCalendar($eSubscription['cSubscriptionDistributionMember']);
 
 		if($eSubscription['contract']['profile'] === Contract::ORDER_BY_DATE) {
 			SubscriptionDistributionProductLib::prepareOrder($eSubscription, $cSubscriptionDistribution);
@@ -679,6 +865,11 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 
 		$eSubscription['scheduled'] = SubscriptionPaymentLib::isScheduled($eSubscription);
 		$eSubscription['listed'] = SubscriptionPaymentLib::isListed($eSubscription);
+		$eSubscription['checkExpected'] = SubscriptionPaymentLib::isCheckExpected($eSubscription);
+		$eSubscription['cSubscriptionPaymentToReceive'] = $eSubscription['checkExpected'] ? SubscriptionPaymentLib::getChecksToReceive($eSubscription) : new \Collection();
+		SubscriptionDistributionLib::fillPickupDates(new \Collection([$eSubscription['id'] => $eSubscription]));
+		$eSubscription['carried'] = $eSubscription['listed'] ? SubscriptionPaymentLib::getCarried($eSubscription) : 0.0;
+		$eSubscription['carriedOver'] = $eSubscription['listed'] ? SubscriptionPaymentLib::getCarriedOver($eSubscription) : 0.0;
 		$eSubscription['secondHousehold'] = SubscriptionInvitationLib::isHousehold($eSubscription);
 		// La fiche lue par son titulaire, quel que soit le compte du décor, qui n'est souvent pas le sien :
 		// la voix du second adhérent s'éprouve sur le panneau de signature (`Subscription.t.php`).
@@ -708,8 +899,8 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 	}
 
 	/**
-	 * L'en-tête de la fiche de l'adhérent sur cette souscription, pour le compte connecté, avec les
-	 * deux demandes que la route `/amap/{id}/souscriptions/{subscription}` prépare pour sa roue : le
+	 * L'en-tête de la fiche de l'adhérent sur cette souscription et ses gestes, pour le compte connecté, avec
+	 * les deux demandes que la route `/amap/{id}/souscriptions/{subscription}` prépare pour eux : le
 	 * changement de formule et l'arrêt.
 	 */
 	protected function memberHeader(\structure\Structure $eStructureAmap, Subscription $eSubscription, bool $sign = TRUE): string {
@@ -721,18 +912,13 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 		// Les places que la signature prendrait, comme `$prepareFigures` les pose pour la même route.
 		SubscriptionLib::fillPlacesForSign($eSubscription['contract'], new \Collection([$eSubscription]));
 
-		return new SubscriptionUi()->getSubscriptionHeader(
-			$eStructureAmap,
-			$eSubscription,
-			$eSubscriptionRequest,
-			$eSubscriptionRequestStop,
-			$sign
-		);
+		return new SubscriptionUi()->getSubscriptionHeader($eStructureAmap, $eSubscription, $sign).
+			SubscriptionUi::getMemberActions($eSubscription, $eSubscriptionRequest, $eSubscriptionRequestStop, new SubscriptionInvitation());
 
 	}
 
 	/**
-	 * Le changement de formule puis l'arrêt que la route de la fiche pose pour sa roue et son bloc des
+	 * Le changement de formule puis l'arrêt que la route de la fiche pose pour ses gestes et son bloc des
 	 * demandes, sur une seule préparation de la souscription.
 	 */
 	protected function memberRequests(Subscription $eSubscriptionRead): array {
@@ -746,18 +932,64 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 
 	}
 
-	/** L'en-tête de la fiche de l'adhérent connecté, préparé par sa route et rendu comme sa vue le rend. */
+	/** L'en-tête de la fiche de l'adhérent connecté et ses gestes, préparés par sa route et rendus comme sa vue les rend. */
 	protected function memberPageHeader(Subscription $eSubscription): string {
 
 		$data = $this->viewData('amap/'.$this->amap.'/souscriptions/'.$eSubscription['id']);
 
-		return new SubscriptionUi()->getSubscriptionHeader($data->eStructure, $data->eSubscription, $data->eSubscriptionRequest, $data->eSubscriptionRequestStop, sign: $data->renewal === FALSE);
+		return new SubscriptionUi()->getSubscriptionHeader($data->eStructure, $data->eSubscription, sign: $data->renewal === FALSE).$this->memberActions($data);
+
+	}
+
+	/** Les gestes de la fiche de l'adhérent, sur ce que sa route a préparé. */
+	protected function memberActions(\stdClass $data): string {
+		return SubscriptionUi::getMemberActions($data->eSubscription, $data->eSubscriptionRequest, $data->eSubscriptionRequestStop, $data->eSubscriptionInvitation);
+	}
+
+	/** Les libellés des disques qu'une fiche porte à côté d'elle, puis ceux de « Plus d'actions », son trait en « | ». */
+	protected function recordDiscs(string $html): array {
+
+		$document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+		$labels = fn(string $selector): array => array_map(fn(\Dom\Element $element): string => $element->classList->contains('dropdown-divider') ? '|' : trim($element->textContent), iterator_to_array($document->querySelectorAll($selector)));
+
+		return [
+			$labels('.util-record-actions > a.util-disc-link:not([data-dropdown])'),
+			$labels('.util-record-actions .dropdown-item, .util-record-actions .dropdown-divider')
+		];
 
 	}
 
 	/**
+	 * Les dates du calendrier d'une fiche, dans l'ordre des jours, en « 14 out » : le jour du mois et son état
+	 * (`\main\DesignUi::getCalendarSheets()`). Un jour sans date n'y est pas.
+	 */
+	protected function recordDays(string $html): array {
+
+		$document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+		$days = [];
+
+		foreach($document->querySelectorAll('.util-calendar-sheet-day') as $day) {
+
+			$state = array_find(['plain', 'out', 'postponed', 'held', 'muted', 'skipped'], fn(string $state) => $day->classList->contains('util-calendar-sheet-'.$state));
+
+			if($state !== NULL) {
+				$days[] = $day->textContent.' '.$state;
+			}
+
+		}
+
+		return $days;
+
+	}
+
+	/** Si ces gestes offrent de demander l'arrêt, l'adresse échappée comme le lien l'écrit. */
+	protected function offersStop(string $html, Subscription $eSubscription): bool {
+		return str_contains($html, 'href="'.encode(SubscriptionRequestUi::urlStop($eSubscription)).'"');
+	}
+
+	/**
 	 * Si la fiche de l'adhérent connecté lui offre d'inviter un second adhérent : l'invitation que sa
-	 * route prépare, que la fiche signée porte à côté d'elle (`SubscriptionUi::getMemberRecord()`).
+	 * route prépare, que la fiche signée porte à côté d'elle (`SubscriptionUi::getMemberActions()`).
 	 */
 	protected function memberInviteOffered(Subscription $eSubscription): bool {
 
@@ -787,7 +1019,7 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 
 		return
 			new SubscriptionRequestUi()->getMember($data->eSubscriptionRequest, $data->eSubscriptionRequestStop).
-			new SubscriptionUi()->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, eSubscriptionInvitation: $data->eSubscriptionInvitation);
+			new SubscriptionUi()->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, actions: $this->memberActions($data));
 
 	}
 
@@ -939,6 +1171,35 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 			->select(Producer::getSelection())
 			->whereId($eProducer['id'])
 			->get();
+
+	}
+
+	/**
+	 * Une ligne hors de l'AMAP, au prix voulu, sur une vente d'une distribution : le produit de la
+	 * ligne du contrat, sans souscription. Sans `build()`, qui ne vérifierait que les bornes du prix
+	 * et du nombre : la ligne est celle d'une vente que le producteur compléterait, et ce que le test
+	 * éprouve est sa part dans la facture.
+	 */
+	protected function itemOutside(\selling\Sale $eSale, float $unitPrice): void {
+
+		$eItemAmap = \selling\Item::model()
+			->select(\selling\Item::getSelection())
+			->whereSale($eSale)
+			->get();
+
+		\selling\ItemLib::create(new \selling\Item([
+			'sale' => \selling\SaleLib::getById($eSale['id']),
+			'structure' => $eItemAmap['structure'],
+			'customer' => $eItemAmap['customer'],
+			'product' => $eItemAmap['product'],
+			'name' => $eItemAmap['name'],
+			'unitPrice' => $unitPrice,
+			'unitPriceInitial' => NULL,
+			'number' => 1,
+			'vatRate' => $eItemAmap['vatRate'],
+			'locked' => \selling\Item::PRICE,
+			'packaging' => NULL
+		]));
 
 	}
 
@@ -1155,6 +1416,14 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 		$this->line($eContract, $eProduct, $eCatalog);
 
 		return $eProduct;
+
+	}
+
+	/** Le statut d'un produit, écrit hors de `build()` : le décor veut l'état, pas la fiche du produit qui le pose. */
+	protected function disable(\product\Product $eProduct, string $status = \product\Product::INACTIVE): void {
+
+		$eProduct['status'] = $status;
+		$this->inStructure($this->getStructure($this->structureFirst), fn() => \product\Product::model()->select(['status'])->update($eProduct));
 
 	}
 
@@ -1477,6 +1746,39 @@ class SubscriptionFixtureTest extends DistributionFixtureTest {
 		} finally {
 			$_SERVER['REQUEST_URI'] = $requestUri;
 		}
+
+	}
+
+	/**
+	 * Un geste qui vide ou change la vente de la souscription à cette date la lit sous son verrou avant d'écrire
+	 * dans `$m`, la table de sa première écriture : la facture ou le règlement validé pendant qu'il attend
+	 * entre alors dans son jugement (`SaleLib::getBlocking()`). Le verrou se cherche sur l'identifiant de cette
+	 * vente : le même geste en verrouille d'autres.
+	 */
+	protected function assertSaleLockedBefore(Subscription $eSubscription, Distribution $eDistribution, \Closure $play, \ModuleModel $m, string $gesture): void {
+
+		$saleId = \selling\Item::model()
+			->whereSubscription($eSubscription)
+			->whereShopDate(DistributionLib::getById($eDistribution['id'])['shopDate'])
+			->getValue('sale')['id'] ?? NULL;
+
+		if($this->assertDecorPresent($saleId !== NULL, 'la vente que '.$gesture.' doit verrouiller') === FALSE) {
+			return;
+		}
+
+		$queries = \Database::capture($play);
+
+		$lock = $this->findQuery($queries, fn(string $query) => (
+			$this->isLock($query, \selling\Sale::model()) and
+			preg_match('/\b'.$saleId.'\b/', $query) === 1
+		));
+		$write = $this->findQuery($queries, fn(string $query) => (
+			preg_match('/^\s*(INSERT|UPDATE|DELETE)\b/', $query) === 1 and
+			str_contains($query, '`'.$m->getTable().'`')
+		));
+
+		$this->assertTrue($write !== NULL, 'témoin : '.$gesture.' n\'écrit pas dans '.$m->getTable());
+		$this->assertTrue($lock !== NULL and $write !== NULL and $lock < $write, $gesture.' juge la vente sans son verrou');
 
 	}
 

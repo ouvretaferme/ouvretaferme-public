@@ -4,7 +4,7 @@ new AdaptativeView('/@/journal/registre-des-achats', function($data, StructureTe
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("Le registre des achats {year} de {name}", ['year' => $data->year, 'name' => $data->eStructure['name']]);
+	$t->title = s("Registre des achats {year} · {name}", ['year' => $data->year, 'name' => $data->eStructure['name']]);
 	$t->canonical = \journal\PurchaseBookUi::url($data->eStructure, $data->year);
 
 	$t->mainTitle = new \journal\PurchaseBookUi()->getHeader($data->eStructure, $data->eFinancialYearDocument, $data->year, $data->years, $data->book['cOperation']->notEmpty(), $data->isAncillary);

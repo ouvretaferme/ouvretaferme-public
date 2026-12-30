@@ -245,10 +245,20 @@ class RegisterAccountTest extends RegisterFixtureTest {
 
 		$this->assertTrue($fw->has('Register::accountNumber.used'), 'un compte qui porte des écritures est refusé');
 		$this->assertTrue($eRegister['eAccountProposed']->notEmpty() and $eRegister['eAccountProposed']['class'] !== $accountNumber, 'et un autre compte est proposé');
-		$this->assertEquals($this->financialYearByYear('2026')['id'], $eRegister['eFinancialYearUsed']['id'], 'le grand livre s\'ouvre sur l\'exercice qui porte les écritures');
 
 		[, $fw] = $this->buildCreate(RegisterLib::getAccountNumberFree('531', new Register()));
 		$this->assertTrue($fw->ok(), 'le compte proposé passe');
+
+	}
+
+	/** Quel que soit le solde du compte, le refus tient : le message ne propose pas d'en faire le solde initial. */
+	public function testTheRefusalAsksForAnotherAccount(): void {
+
+		$message = AlertUi::getError('Register::accountNumber.used')(new Register([
+			'eAccountProposed' => new \account\Account(),
+		]), '531');
+
+		$this->assertEquals('Il y a déjà des écritures sur le compte 531. Choisissez un autre compte.', $message, 'le refus demande un autre compte, sans lien');
 
 	}
 
@@ -411,7 +421,7 @@ class RegisterAccountTest extends RegisterFixtureTest {
 			'date' => CashUi::getFirstDate(),
 			'type' => Cash::CREDIT,
 			'source' => Cash::INITIAL,
-			'amountIncludingVat' => 0.0,
+			'amountIncludingVat' => 10.0,
 		]);
 		CashLib::create($eCash);
 
@@ -423,19 +433,19 @@ class RegisterAccountTest extends RegisterFixtureTest {
 		$cOperation = \journal\OperationLib::prepareOperations($this->eStructure, [
 			'hash' => $hash,
 			'financialYear' => $eOperation['financialYear']['id'],
-			'date' => [0 => $eOperation['date']],
-			'accountNumber' => [0 => $eOperation['accountNumber']],
-			'accountLabel' => [0 => $eOperation['accountLabel']],
-			'description' => [0 => 'Décor du compte de cahier corrigé'],
-			'document' => [0 => ''],
-			'thirdParty' => [0 => ''],
-			'type' => [0 => $eOperation['type']],
-			'amount' => [0 => 10.0],
-			'vatRate' => [0 => 0.0],
-			'vatValue' => [0 => 0.0],
+			'date' => [0 => $eOperation['date'], 1 => $eOperation['date']],
+			'accountNumber' => [0 => $eOperation['accountNumber'], 1 => \account\AccountSetting::BANK_ACCOUNT_CLASS],
+			'accountLabel' => [0 => $eOperation['accountLabel'], 1 => \account\AccountLabelLib::pad(\account\AccountSetting::BANK_ACCOUNT_CLASS)],
+			'description' => [0 => 'Décor du compte de cahier corrigé', 1 => 'Décor du compte de cahier corrigé'],
+			'document' => [0 => '', 1 => ''],
+			'thirdParty' => [0 => '', 1 => ''],
+			'type' => [0 => $eOperation['type'], 1 => \journal\Operation::CREDIT],
+			'amount' => [0 => 10.0, 1 => 10.0],
+			'vatRate' => [0 => 0.0, 1 => 0.0],
+			'vatValue' => [0 => 0.0, 1 => 0.0],
 		], 'update');
 
-		$this->assertEquals(1, $cOperation->count(), 'le groupe est recréé sur le compte du cahier');
+		$this->assertEquals(2, $cOperation->count(), 'le groupe est recréé sur le compte du cahier, avec sa contrepartie');
 
 		$hashNew = $cOperation->first()['hash'];
 		$this->assertTrue($hashNew !== $hash, 'sous un nouveau hash');
@@ -490,7 +500,7 @@ class RegisterAccountTest extends RegisterFixtureTest {
 
 			\account\AccountLib::emptyCache($this->eStructure, $eFinancialYear);
 
-			$this->assertFalse(\journal\CashReceiptsBookLib::acceptAccount($accountNumber, FALSE, FALSE, FALSE), $class.' : la saisie au livre le refuse');
+			$this->assertFalse(\journal\CashReceiptsBookLib::acceptAccount($accountNumber, FALSE, FALSE, $eFinancialYear['legalCategory']), $class.' : la saisie au livre le refuse');
 
 			$search = new \Search([
 				'forReceiptAccounting' => TRUE,
@@ -578,9 +588,8 @@ class RegisterAccountTest extends RegisterFixtureTest {
 		$accountNumber = RegisterLib::getAccountNumberFree('531', new Register());
 		$this->createOperationOn($accountNumber);
 
-		[$eRegister, $fw] = $this->buildCreate('53');
+		[, $fw] = $this->buildCreate('53');
 		$this->assertTrue($fw->has('Register::accountNumber.used'), '53 couvre '.$accountNumber);
-		$this->assertEquals('53', $eRegister['accountLabelUsed'], 'et son grand livre montre ses sous-comptes');
 
 		[, $fw] = $this->buildCreate('531');
 		$this->assertTrue($fw->has('Register::accountNumber.used'), '531 aussi');

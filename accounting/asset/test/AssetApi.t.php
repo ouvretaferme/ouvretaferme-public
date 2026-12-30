@@ -27,7 +27,6 @@ class AssetApiTest extends \dev\ApiTest {
 			'economicAmortization' => 0,
 			'fiscalMode' => Asset::WITHOUT,
 			'fiscalDuration' => NULL,
-			'isExcess' => FALSE,
 			'acquisitionDate' => date('Y-m-d'),
 			'acquisitionVat' => TRUE,
 			'startDate' => date('Y-m-d'),
@@ -199,6 +198,24 @@ class AssetApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Une immobilisation sortie de l'actif ne se modifie plus (`Asset::acceptUpdate()`), refus que le socle juge avant la route. */
+	public function testUpdateRefusedOnDisposed(): void {
+
+		$create = $this->callApi('POST', 'asset', body: $this->getBody());
+		$id = $create['body']['id'];
+
+		// Hors Lib et hors build() : la sortie passe par l'écran de cession, qui écrit ses écritures ; seul compte ici le statut qui la dit.
+		Asset::model()->update(new Asset(['id' => $id]), ['status' => Asset::SCRAPPED]);
+
+		$update = $this->callApi('PUT', 'asset/{id}', body: $this->getBody(['description' => 'TEST API après la sortie']), get: ['id' => $id]);
+
+		$this->assertEquals(412, $update['status']);
+		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT asset/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
+		$this->assertEquals('TEST API immobilisation', Asset::model()->whereId($id)->getValue('description'), 'la fiche reste telle qu\'elle était');
+
+	}
+
 	/** Un terrain dont la dépréciation est écrite au journal refuse sa modification, comme une fiche dotée (lot L21). */
 	public function testUpdateRefusedOnBookedDepreciation(): void {
 
@@ -239,6 +256,7 @@ class AssetApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $update['status']);
 		$this->assertEquals('accept_update_all', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT asset/{id}']['precondition']['accept_update_all'], $update['body'][0]['message'] ?? NULL);
 		$this->assertEquals(1200.0, AssetLib::getById($id)['value'], 'la valeur reste celle de la dépréciation écrite');
 
 	}
@@ -260,6 +278,7 @@ class AssetApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $update['status']);
 		$this->assertEquals('fiscal_amortization_before', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT asset/{id}']['precondition']['fiscal_amortization_before'], $update['body'][0]['message'] ?? NULL);
 		$this->assertEquals(1200.0, AssetLib::getById($id)['value'], 'la valeur reste sous le cumul déclaré');
 
 	}

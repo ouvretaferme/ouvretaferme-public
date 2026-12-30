@@ -2,9 +2,16 @@
 /**
  * Demo pour l'usage de OAuth
  */
+
+// Le code s'échange contre un jeton : le journal des erreurs ne le garde pas
+\dev\ErrorPhpLib::hideParameter('code');
+
 new Page(function($data) {
 
-	if(\api\ApiSetting::IS_API_ACTIVE === FALSE) {
+	if(
+		\api\ApiSetting::IS_API_ACTIVE === FALSE or
+		\api\ApiSetting::$demoOpen === FALSE
+	) {
 		throw new NotExistsAction();
 	}
 

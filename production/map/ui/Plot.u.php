@@ -552,11 +552,7 @@ class PlotUi {
 
 			$h .= $this->write($form, $ePlot);
 
-			$h .= $form->group(
-				s("Exploité"),
-				new SeasonUi()->getField($form, $ePlot),
-				['data-wrapper' => 'seasonFirst seasonLast']
-			);
+			$h .= new SeasonUi()->getField($form, $ePlot, s("Exploité"));
 
 			$drawing = ($eZone['coordinates'] !== NULL);
 
@@ -636,7 +632,7 @@ class PlotUi {
 			}
 
 			$h .= $form->group(
-				content: \main\DesignUi::getCallout('info', s("Les planches gardent leurs dimensions et leurs saisons.")).$form->submit(s("Dupliquer"))
+				content: \main\DesignUi::getCallout('info', s("Les planches sont copiées avec leurs dimensions et leurs saisons.")).$form->submit(s("Dupliquer"))
 			);
 
 		$h .= $form->close();

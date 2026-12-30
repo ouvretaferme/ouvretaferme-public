@@ -52,6 +52,24 @@ class AnalyzeLib {
 
 	}
 
+	/**
+	 * La saison que les surfaces cultivées comparent à celle qu'on lit : celle que l'adresse demande, sinon la précédente, et pour
+	 * la plus ancienne la suivante. `$seasons` va de la plus récente à la plus ancienne. NULL quand il n'y a qu'une saison.
+	 */
+	public static function getSeasonCompare(array $seasons, int $season, ?int $seasonCompare): ?int {
+
+		$seasonsOther = array_diff($seasons, [$season]);
+
+		foreach([$seasonCompare, $season - 1] as $choice) {
+			if(in_array($choice, $seasonsOther, TRUE)) {
+				return $choice;
+			}
+		}
+
+		return ($seasonsOther === []) ? NULL : last($seasonsOther);
+
+	}
+
 	public static function getArea(\structure\Structure $eStructure, array $seasons): array {
 
 		$summary = [];
@@ -218,7 +236,8 @@ class AnalyzeLib {
 				'plant' => ['name', 'fqn', 'vignette'],
 				'area' => new \Sql('SUM(m1.area)', 'int'),
 				'areaPermanent' => new \Sql('SUM(m1.areaPermanent)', 'int'),
-				'harvested' => new \Sql('CONCAT("[", GROUP_CONCAT(m1.harvestedByUnit SEPARATOR ","), "]")'),
+				// JSON_ARRAYAGG et non GROUP_CONCAT, que `group_concat_max_len` coupe sans erreur à 1 024 octets
+				'harvested' => new \Sql('JSON_ARRAYAGG(m1.harvestedByUnit)'),
 			])
 			->join(\series\Series::model(), 'm1.series = m2.id', 'LEFT')
 			->where('m1.season', 'IN', [$season, $season - 1])
@@ -232,13 +251,17 @@ class AnalyzeLib {
 
 		$ccCultivation->map(function($eCultivation) {
 
-			if($eCultivation['harvested'] === NULL) {
+			// Une culture sans récolte compte pour NULL dans la liste
+			$harvestedAll = array_filter(json_decode($eCultivation['harvested'], TRUE));
+
+			if($harvestedAll === []) {
+				$eCultivation['harvested'] = NULL;
 				return;
 			}
 
 			$harvested = [];
 
-			foreach(json_decode($eCultivation['harvested'], TRUE) as $harvestedOne) {
+			foreach($harvestedAll as $harvestedOne) {
 
 				foreach($harvestedOne as $unit => $value) {
 

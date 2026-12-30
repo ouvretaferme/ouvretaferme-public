@@ -73,13 +73,23 @@ class DemoArchiveTest extends \Test {
 		$this->exec('CREATE TABLE '.$this->table('media').' (id INT PRIMARY KEY, content BLOB NULL)');
 		$this->exec('CREATE TABLE '.$this->table('mapRelief').' (id INT PRIMARY KEY, altitudes MEDIUMBLOB NULL)');
 		$this->exec('INSERT INTO '.$this->table('mapRelief').' VALUES (1, \'abc\')');
+		$this->exec('CREATE TABLE '.$this->table('mapLandscape').' (id INT PRIMARY KEY, features LONGBLOB NULL)');
+		$this->exec('INSERT INTO '.$this->table('mapLandscape').' VALUES (1, \'abc\')');
 		$this->exec('INSERT INTO '.$this->table('media').' VALUES (1, NULL)');
 
-		$this->assertEquals([], DemoArchiveLib::checkBinaries($this->base), 'un binaire vide et les altitudes du relief passent');
+		$this->assertEquals([], DemoArchiveLib::checkBinaries($this->base), 'un binaire vide, les altitudes du relief et les objets du paysage passent');
 
 		$this->exec('UPDATE '.$this->table('media').' SET content = \'abc\'');
 
 		$this->assertEquals(1, count(DemoArchiveLib::checkBinaries($this->base)), 'un binaire rempli est refusé');
+
+	}
+
+	public function testTheSceneLeavesWithItsReliefAndItsLandscape(): void {
+
+		$this->assertTrue(DemoLib::canCopyModule(\map\Relief::model()), 'la démonstration montre le relief');
+		$this->assertTrue(DemoLib::canCopyModule(\map\Landscape::model()), 'la démonstration montre le paysage');
+		$this->assertFalse(DemoLib::canCopyModule(\map\DecorUpload::model()), 'les modèles 3D téléversés par un utilisateur ne partent pas');
 
 	}
 

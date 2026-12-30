@@ -7,7 +7,7 @@ class AnalysisUi {
 		\Asset::css('overview', 'analysis.css');
 	}
 
-	public function url(\structure\Structure $eStructure, string $view, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison): string {
+	public function url(\structure\Structure $eStructure, string $view, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, ?string $treasuryAccount = NULL): string {
 
 		// Le bourg a sa propre adresse, qui porte l'exercice comparé sans s'en servir pour le rendre aux autres onglets
 		if($view === AnalysisLib::TAB_TOWN) {
@@ -23,6 +23,10 @@ class AnalysisUi {
 			'financialYearComparison='.($eFinancialYearComparison['id'] ?? 0),
 		];
 
+		if($treasuryAccount !== NULL) {
+			$arguments[] = 'account='.urlencode($treasuryAccount);
+		}
+
 		return $url.'?'.join('&', $arguments);
 
 	}
@@ -33,7 +37,7 @@ class AnalysisUi {
 	 * exercice n'a rien à choisir, et le jeton se réduit alors à son texte. Le sélecteur de l'exercice
 	 * comparé est un outil de la bande, cf. getTitle().
 	 */
-	public function getFinancialYear(\structure\Structure $eStructure, string $view, \Collection $cFinancialYear, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison): string {
+	public function getFinancialYear(\structure\Structure $eStructure, string $view, \Collection $cFinancialYear, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, ?string $treasuryAccount = NULL): string {
 
 		if($cFinancialYear->count() === 1) {
 			return self::getFinancialYearLabel($eFinancialYear);
@@ -43,7 +47,7 @@ class AnalysisUi {
 
 		foreach($cFinancialYear as $eFinancialYearItem) {
 			$financialYears[] = [
-				'url' => $this->url($eStructure, $view, $eFinancialYearItem, $eFinancialYearComparison),
+				'url' => $this->url($eStructure, $view, $eFinancialYearItem, $eFinancialYearComparison, $treasuryAccount),
 				'label' => self::getFinancialYearLabel($eFinancialYearItem),
 				'selected' => $eFinancialYearItem->is($eFinancialYear)
 			];
@@ -62,7 +66,7 @@ class AnalysisUi {
 
 	}
 
-	public function getTitle(\structure\Structure $eStructure, string $view, \Collection $cFinancialYear, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, bool $acceptComparison): string {
+	public function getTitle(\structure\Structure $eStructure, string $view, \Collection $cFinancialYear, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, bool $acceptComparison, ?string $treasuryAccount = NULL): string {
 
 		// Pas de sélecteur là où aucun graphique ne s'en sert : il donnerait le sentiment
 		// d'une comparaison alors que rien ne bougerait
@@ -71,14 +75,14 @@ class AnalysisUi {
 				$cFinancialYear,
 				$eFinancialYear,
 				$eFinancialYearComparison,
-				fn(\financialYear\FinancialYear $e) => $this->url($eStructure, $view, $eFinancialYear, $e)
+				fn(\financialYear\FinancialYear $e) => $this->url($eStructure, $view, $eFinancialYear, $e, $treasuryAccount)
 			) :
 			'';
 
 		// Le titre nomme la page, les onglets en tête du contenu disent où l'on est
 		return \main\DesignUi::getPageHeader(
 			s("Analyses financières"),
-			season: $this->getFinancialYear($eStructure, $view, $cFinancialYear, $eFinancialYear, $eFinancialYearComparison),
+			season: $this->getFinancialYear($eStructure, $view, $cFinancialYear, $eFinancialYear, $eFinancialYearComparison, $treasuryAccount),
 			back: \structure\StructureUi::urlOverview($eStructure),
 			tools: $tools
 		);
@@ -128,8 +132,7 @@ class AnalysisUi {
 	public function getEmpty(): string {
 
 		return \main\DesignUi::getBlockEmpty(
-			s("Il n'y a aucune écriture comptable sur cet exercice"),
-			s("Les analyses s'afficheront dès que vous aurez enregistré vos premières écritures comptables.")
+			s("Il n'y a aucune écriture comptable sur cet exercice")
 		);
 
 	}
@@ -214,6 +217,41 @@ class AnalysisUi {
 	}
 
 	/**
+	 * Le nom de chaque compte de trésorerie, sous son numéro : celui de sa banque, sinon celui du plan. Dès que l'écran
+	 * montre plusieurs comptes, le numéro suit chaque nom : deux comptes peuvent porter le même, ou celui du total
+	 * affiché à côté.
+	 */
+	private function getTreasuryNames(array $accounts): array {
+
+		$names = [];
+
+		foreach($accounts as $account => $values) {
+
+			$name = $this->getTreasuryName($values);
+
+			if($name === NULL) {
+				$names[$account] = (string)$account;
+			} else {
+				$names[$account] = (count($accounts) > 1) ? $name.' ('.$account.')' : $name;
+			}
+
+		}
+
+		return $names;
+
+	}
+
+	private function getTreasuryName(array $values): ?string {
+
+		if($values['eBankAccount']->notEmpty()) {
+			return new \bank\BankAccountUi()->getName($values['eBankAccount']);
+		}
+
+		return $values['eAccount']->notEmpty() ? $values['eAccount']['description'] : NULL;
+
+	}
+
+	/**
 	 * L'usure du patrimoine : sur chaque poste, la valeur d'achat se décompose en ce qui reste et
 	 * ce qui est déjà amorti. C'est une part d'un tout, donc un empilement — pas deux barres, qui
 	 * signifieraient une comparaison entre deux exercices.
@@ -255,27 +293,22 @@ class AnalysisUi {
 
 	/**
 	 * Une rangée de chiffres bruts, sans variation : [libellé => montant]. `$links` porte, par libellé, le lien
-	 * qu'un chiffre propose sous sa valeur.
+	 * qu'un chiffre propose sous sa valeur. Un libellé est du texte, que la structure peut avoir saisi (la
+	 * description d'un compte de trésorerie) : il s'échappe ici, et le lien, du HTML écrit par le code, non.
 	 */
-	public function getFigureCards(array $figures, array $links = []): string {
+	public function getFigures(array $figures, array $links = []): string {
 
-		$h = '<div class="util-cards util-cards-'.min(count($figures), 4).' dashboard-metrics">';
+		$tiles = [];
 
-			foreach($figures as $label => $amount) {
+		foreach($figures as $label => $amount) {
+			$tiles[] = \main\DesignUi::getFigure(
+				\util\TextUi::money($amount, precision: 0),
+				encode($label),
+				more: isset($links[$label]) ? '<div class="util-mores">'.$links[$label].'</div>' : ''
+			);
+		}
 
-				$h .= '<div class="util-card">';
-					$h .= '<div class="util-figure-value">'.\util\TextUi::money($amount, precision: 0).'</div>';
-					$h .= '<div class="util-figure-label">'.$label.'</div>';
-					if(isset($links[$label])) {
-						$h .= '<div class="util-mores">'.$links[$label].'</div>';
-					}
-				$h .= '</div>';
-
-			}
-
-		$h .= '</div>';
-
-		return $h;
+		return \main\DesignUi::getFigures($tiles, 'analysis-figures');
 
 	}
 
@@ -315,8 +348,7 @@ class AnalysisUi {
 			];
 
 			$h .= '<div class="util-card">';
-				$h .= '<div class="util-card-title">'.s("Ce que la TVA du mois vous coûte ou vous rapporte").'</div>';
-				$h .= '<div class="util-card-info">'.s("Au-dessus de zéro, la TVA collectée dépasse la déductible : le solde est à décaisser. En dessous, le mois dégage un crédit de TVA.").'</div>';
+				$h .= '<div class="util-card-title">'.s("TVA à décaisser au-dessus de zéro, crédit de TVA en dessous").'</div>';
 				$h .= '<div class="dashboard-chart">';
 					$h .= '<canvas '.attr('onrender', 'AccountingAnalyze.createSignedBars(this, '.join(', ', $arguments).')').'></canvas>';
 				$h .= '</div>';
@@ -329,26 +361,62 @@ class AnalysisUi {
 	}
 
 	/**
-	 * Le solde de clôture de chaque compte, plus le total dès qu'il y en a plusieurs — c'est le
-	 * total qu'on lit ailleurs, il doit être rapprochable.
+	 * La barre de boutons qui choisit le compte à consulter. Un seul compte n'a rien à choisir.
 	 */
-	public function getTreasuryFigures(array $accounts, \Collection $cAccount): string {
+	public function getTreasuryChoice(\structure\Structure $eStructure, array $accounts, ?string $treasuryAccount, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison): string {
 
-		$figures = [];
-
-		foreach($accounts as $account => $values) {
-			$figures[$this->getAccountName($account, $cAccount)] = $values['balance'];
+		if(count($accounts) < 2) {
+			return '';
 		}
 
-		if(count($accounts) > 1) {
-			$figures[s("Trésorerie totale")] = array_sum(array_column($accounts, 'balance'));
+		$url = fn(?string $account) => $this->url($eStructure, AnalysisLib::TAB_TREASURY, $eFinancialYear, $eFinancialYearComparison, $account);
+
+		$options = [[$url(NULL), s("Tous les comptes"), $treasuryAccount === NULL]];
+
+		foreach($this->getTreasuryNames($accounts) as $account => $accountName) {
+			$options[] = [$url((string)$account), encode($accountName), (string)$account === $treasuryAccount];
 		}
 
-		return $this->getFigureCards($figures);
+		$name = ($treasuryAccount === NULL) ? NULL : $this->getTreasuryName($accounts[$treasuryAccount]);
+
+		if($treasuryAccount === NULL) {
+			$label = s("Tous les comptes");
+		} else if($name === NULL) {
+			$label = encode($treasuryAccount);
+		} else {
+			// Le numéro distingue deux comptes du même nom : l'ellipse d'un nom long ne le coupe pas
+			$label = '<span class="util-text-ellipsis">'.encode($name).'</span><span>('.encode($treasuryAccount).')</span>';
+		}
+
+		$choice = \main\DesignUi::getChipDropdown(\Asset::icon('bank').' '.$label, $options, $treasuryAccount !== NULL, title: s("Choisir un compte"), state: 'is-shrink');
+
+		return '<div class="mb-1">'.\main\DesignUi::getGesturesBar('', start: $choice).'</div>';
 
 	}
 
-	public function getTreasuryCharts(array $accounts, array $treasury, array $treasuryComparison, \Collection $cAccount, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison): string {
+	/**
+	 * Le solde de clôture de chaque compte, plus le total dès qu'il y en a plusieurs — c'est le
+	 * total qu'on lit ailleurs, il doit être rapprochable. Un compte choisi se lit seul.
+	 */
+	public function getTreasuryFigures(array $accounts, ?string $treasuryAccount): string {
+
+		$figures = [];
+
+		foreach($this->getTreasuryNames($accounts) as $account => $name) {
+			if($treasuryAccount === NULL or (string)$account === $treasuryAccount) {
+				$figures[$name] = $accounts[$account]['balance'];
+			}
+		}
+
+		if($treasuryAccount === NULL and count($accounts) > 1) {
+			$figures[s("Trésorerie totale")] = array_sum(array_column($accounts, 'balance'));
+		}
+
+		return $this->getFigures($figures);
+
+	}
+
+	public function getTreasuryCharts(array $accounts, ?string $treasuryAccount, array $treasury, array $treasuryComparison, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison): string {
 
 		\Asset::lib('main', 'chart-4.5.1.umd.min.js');
 		\Asset::js('main', 'chart.js');
@@ -357,20 +425,21 @@ class AnalysisUi {
 		$labels = array_map(fn($month) => mb_ucfirst(\util\DateUi::getMonthName((int)mb_substr($month['period'], 5, 2), type: 'short')), $treasury);
 
 		$hasComparison = ($eFinancialYearComparison->notEmpty() and $treasuryComparison);
+		$isStacked = ($treasuryAccount === NULL and count($accounts) > 1);
 
 		$h = '<div class="util-cards util-cards-1">';
 
 			// Empilé dès qu'il y a plusieurs comptes : la hauteur donne le total, les segments
 			// disent de quoi il est fait. Un seul compte n'a rien à empiler, la courbe suffit —
 			// et elle sait comparer deux exercices, ce que l'empilement ne peut pas faire.
-			if(count($accounts) > 1) {
+			if($isStacked) {
 
 				$series = [];
 
-				foreach($accounts as $account => $values) {
+				foreach($this->getTreasuryNames($accounts) as $account => $name) {
 					$series[] = [
-						'label' => $this->getAccountName($account, $cAccount),
-						'values' => $values['months'],
+						'label' => $name,
+						'values' => $accounts[$account]['months'],
 					];
 				}
 
@@ -416,6 +485,9 @@ class AnalysisUi {
 
 			$h .= '<div class="util-card">';
 				$h .= '<div class="util-card-title">'.s("Encaissements et décaissements mois par mois").'</div>';
+				if($isStacked) {
+					$h .= '<div class="util-card-info">'.s("Un virement entre deux de vos comptes compte à la fois comme un encaissement et comme un décaissement.").'</div>';
+				}
 				$h .= '<div class="dashboard-chart">';
 					$h .= '<canvas '.attr('onrender', 'AccountingAnalyze.createMonthlyFlows(this, '.join(', ', $arguments).')').'></canvas>';
 				$h .= '</div>';
@@ -440,7 +512,7 @@ class AnalysisUi {
 			$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($values['amount'], precision: 0), $this->getMetricName($metric), more: $this->getMetricVariation($values, $eFinancialYearComparison));
 		}
 
-		$h .= \main\DesignUi::getFigures($figures, 'mb-2');
+		$h .= \main\DesignUi::getFigures($figures, 'mb-2 analysis-figures');
 
 		return $h;
 
@@ -479,7 +551,8 @@ class AnalysisUi {
 			return '';
 		}
 
-		$compared = s("par rapport à {year}", ['year' => $eFinancialYearComparison->getLabel()]);
+		// La même référence pour tous les chiffres : au téléphone, analysis.css ne l'écrit que sous le premier
+		$compared = '<span class="analysis-figures-reference">'.s("par rapport à {year}", ['year' => $eFinancialYearComparison->getLabel()]).'</span>';
 
 		// getMetrics() rend les deux montants arrondis à l'euro, et -0 vaut 0
 		if($values['amount'] === $values['comparison']) {

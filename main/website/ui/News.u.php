@@ -120,7 +120,7 @@ class NewsUi {
 					News::DRAFT => News::READY,
 				},
 				'data-confirm' => match($eNews['status']) {
-					News::READY => s("L'actualité deviendra inaccessible au public, voulez-vous continuer ?"),
+					News::READY => s("Repasser l'actualité en brouillon ? Elle ne sera plus accessible au public."),
 					News::DRAFT => NULL,
 				}
 			], $eNews['status'] === News::READY, s("Prête"), s("Brouillon")).'</div>';
@@ -128,7 +128,7 @@ class NewsUi {
 			$h .= $form->hidden('id', $eNews['id']);
 			$h .= $form->dynamicGroups($eNews, ['title', 'publishedAt', 'content']);
 			$h .= $form->group(
-				content: \main\DesignUi::getActionBar($form->submit(s("Modifier l'actualité")), '<a data-ajax="/website/news:doDelete" post-structure="'.$eNews['structure']['id'].'" post-id="'.$eNews['id'].'" class="btn btn-outline-primary hide-md-up" data-confirm="'.s("L'actualité sera supprimée, êtes-vous sûr de vouloir continuer ?").'">'.s("Supprimer").'</a>')
+				content: \main\DesignUi::getActionBar($form->submit(s("Modifier l'actualité")), '<a data-ajax="/website/news:doDelete" post-structure="'.$eNews['structure']['id'].'" post-id="'.$eNews['id'].'" class="btn btn-outline-primary hide-md-up" data-confirm="'.s("Supprimer définitivement cette actualité ?").'">'.s("Supprimer").'</a>')
 			);
 		$h .= $form->close();
 

@@ -240,8 +240,13 @@ class ShortcutTest extends \Test {
 		$names = array_keys($shortcuts);
 
 		$this->assertEquals(
-			// L'outil des aides suit son package, que la copie publique n'emporte pas
-			array_map(fn(string $tool) => 'toolbox-shortcut-'.$tool, array_values(array_filter(\toolbox\ToolboxSetting::TOOLS, fn(string $tool) => $tool !== \toolbox\ToolboxSetting::TOOL_AID or \structure\StructureSetting::hasAidPackage()))),
+			// L'outil des aides suit son package, que la copie publique n'emporte pas, et le registre phytosanitaire, sorti de la
+			// Boite le 18/12/2026, puis le catalogue E-Phy, sorti le 19/12/2026, ferment la liste
+			array_map(fn(string $tool) => 'toolbox-shortcut-'.$tool, [
+				...array_values(array_filter(\toolbox\ToolboxSetting::TOOLS, fn(string $tool) => $tool !== \toolbox\ToolboxSetting::TOOL_AID or \structure\StructureSetting::hasAidPackage())),
+				\toolbox\ToolboxSetting::TOOL_TREATMENT,
+				\toolbox\ToolboxSetting::TOOL_CATALOG,
+			]),
 			array_keys($tools),
 			"une pièce par outil, paniers compris pour qui gère une structure productrice"
 		);

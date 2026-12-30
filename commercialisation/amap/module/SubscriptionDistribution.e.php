@@ -78,6 +78,25 @@ class SubscriptionDistribution extends SubscriptionDistributionElement {
 	}
 
 	/**
+	 * Le panier que son adhérent a déplacé : absent à sa date, servi à la date d'accueil qu'il a choisie. Il ne
+	 * tient plus à la date quittée, dont l'annulation ne le déduit donc pas : il reste payé et servi, comme celui
+	 * qu'une livraison reportée a envoyé ailleurs (`DistributionHolder::getInContractSql()`). L'annulation de la
+	 * date d'accueil, elle, le traite comme les siens (`SubscriptionDistributionLib::selectHosted()`).
+	 */
+	public function isMoved(): bool {
+
+		$this->expects(['status', 'postponedTo']);
+
+		return ($this['status'] === SubscriptionDistribution::ABSENT and $this['postponedTo']->notEmpty());
+
+	}
+
+	/** `isMoved()` dans une requête, sur l'alias de la ligne. */
+	public static function getMovedSql(string $alias): \Sql {
+		return new \Sql('('.$alias.'.status = '.self::model()->format(self::ABSENT).' AND '.$alias.'.postponedTo IS NOT NULL)');
+	}
+
+	/**
 	 * Ce que le producteur du contrat fait de la date de la ligne (`DistributionHolder::status`), lu
 	 * dans la même requête que la ligne : chaque porte d'une ligne en a besoin, une livraison annulée
 	 * ne laissant plus poser d'absence ni émarger, et c'est la seule façon de ne pas le demander à
@@ -238,13 +257,16 @@ class SubscriptionDistribution extends SubscriptionDistributionElement {
 	 * l'est aussi : un panier reporté déjà remis ne se reprend pas (CL-56). La vente livrée de la date
 	 * d'accueil, elle, se refuse au geste, où `SaleLib::getBlocking()` la nomme.
 	 *
+	 * Une date d'après la fin de la souscription ne se reprend plus : un changement de formule laisse à l'ancienne le
+	 * panier avancé qu'elle a servi, et sa date est à la nouvelle.
+	 *
 	 * Une date décochée à la souscription n'a pas de ligne, elle n'est pas prise (R26,
 	 * `SubscriptionDistributionLib::createBySubscription()`) et ne se reprend donc pas ici.
 	 */
 	public function acceptKeep(): bool {
 
 		$this->expects([
-			'status', 'subscription' => ['status'],
+			'status', 'subscription' => ['status', 'endAt'],
 			'distribution' => ['shopDate' => ['deliveryDate']],
 			'postponedTo'
 		]);
@@ -254,11 +276,27 @@ class SubscriptionDistribution extends SubscriptionDistributionElement {
 			$this['subscription']['status'] === Subscription::SIGNED and
 			$this['status'] === SubscriptionDistribution::ABSENT and
 			$this['distribution']['shopDate']['deliveryDate'] >= \Clock::date() and
+			$this['distribution']['shopDate']['deliveryDate'] <= $this['subscription']['endAt'] and
 			(
 				$this['postponedTo']->empty() or
 				$this['postponedTo']['shopDate']['deliveryDate'] >= \Clock::date()
 			)
 		);
+
+	}
+
+	/** Les dates dont le geste change les ventes : celle de la ligne et, reportée, celle qui accueille son panier. */
+	public function getDistributionsTouched(): \Collection {
+
+		$this->expects(['distribution', 'postponedTo']);
+
+		$cDistribution = new \Collection([$this['distribution']['id'] => $this['distribution']]);
+
+		if($this['postponedTo']->notEmpty()) {
+			$cDistribution[$this['postponedTo']['id']] = $this['postponedTo'];
+		}
+
+		return $cDistribution;
 
 	}
 
@@ -304,9 +342,9 @@ class SubscriptionDistribution extends SubscriptionDistributionElement {
 	 */
 	public function acceptRelease(): bool {
 
-		$this->expects(['eSubscriptionDistributionHosted']);
+		$this->expects(['cSubscriptionDistributionHosted']);
 
-		return $this['eSubscriptionDistributionHosted']->empty();
+		return $this['cSubscriptionDistributionHosted']->empty();
 
 	}
 
@@ -365,16 +403,19 @@ class SubscriptionDistribution extends SubscriptionDistributionElement {
 	 * La date est sortie du contrat par une annulation, du producteur ou du collectif, et non par la
 	 * seule perte de sa vente. Une date annulée après la naissance de ses ventes est aussi non servie,
 	 * et c'est l'annulation qui en est la cause : le badge de la ligne la nomme d'abord
-	 * (`SubscriptionDistributionUi::getWithdrawnBy()`).
+	 * (`SubscriptionDistributionUi::getWithdrawnBy()`). Un panier déplacé n'est plus à cette date, son
+	 * annulation ne l'en sort pas (`isMoved()`).
 	 */
 	public function isCanceled(): bool {
 
 		$this->expects(['holderStatus', 'distribution' => ['status']]);
 
 		return (
-			$this['holderStatus'] === DistributionHolder::CANCELED or (
-				$this['distribution']['status'] === Distribution::CANCELED and
-				$this['holderStatus'] !== DistributionHolder::POSTPONED
+			$this->isMoved() === FALSE and (
+				$this['holderStatus'] === DistributionHolder::CANCELED or (
+					$this['distribution']['status'] === Distribution::CANCELED and
+					$this['holderStatus'] !== DistributionHolder::POSTPONED
+				)
 			)
 		);
 
@@ -398,6 +439,27 @@ class SubscriptionDistribution extends SubscriptionDistributionElement {
 
 		return ($this['postponedTo']['shopDate']['deliveryDate'] < $this['distribution']['shopDate']['deliveryDate']);
 
+	}
+
+	/**
+	 * La distribution qui compte ce panier dans une saison qui commence ou qui finit : la sienne, ou celle qui le sert
+	 * quand il est avancé. Un panier reporté compte donc à sa date et un panier avancé à celle où il est remis : une
+	 * fin posée après l'une des deux le garde (arbitrage du 26/12). Un panier déduit n'est servi nulle part.
+	 */
+	public function getDistributionCounted(): Distribution {
+
+		$this->expects(['status', 'distribution']);
+
+		return ($this['status'] !== SubscriptionDistribution::DEDUCTED and $this->isAdvanced()) ? $this['postponedTo'] : $this['distribution'];
+
+	}
+
+	/**
+	 * Le panier compte à partir de ce jour : une fin posée la veille le retire, et une formule qui commence ce jour-là
+	 * le reprend. Les deux lisent la même règle, pour qu'un changement de formule ne perde ni ne double aucun panier.
+	 */
+	public function isCountedFrom(string $date): bool {
+		return ($this->getDistributionCounted()['shopDate']['deliveryDate'] >= $date);
 	}
 
 	/**

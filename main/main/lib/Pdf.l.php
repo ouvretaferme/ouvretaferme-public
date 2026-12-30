@@ -28,12 +28,12 @@ class PdfLib {
 	 * commande ne dirait pas le verrou : `pdf.js` refuse d'imprimer sans `--cutOff`, pour que ce contournement
 	 * échoue au lieu de rendre un document sans marque.
 	 *
-	 * Le même argument borne le Chrome de `pdf.js` au domaine du site (`main/main/nodejs/cutoff.js`), que `--domain`
-	 * lui nomme. Une instance coupée dont le domaine est inconnu ne lance rien : le filtre n'aurait rien à admettre
-	 * et le refus de `pdf.js` se lirait comme une panne d'impression.
+	 * `--domain` borne le Chrome de `pdf.js` au domaine du site (`main/main/nodejs/cutoff.js`), sur toute instance.
+	 * Une instance dont le domaine est inconnu ne lance rien : le filtre n'aurait rien à admettre, et le PDF partirait
+	 * d'un Chrome qui joint toute adresse que la page cite.
 	 *
 	 * `$arguments` porte les arguments de `pdf.js` par leur nom, sans les tirets. Rend son code de sortie,
-	 * dont chaque générateur décide, et ce qu'il a écrit dans `$output`.
+	 * dont `render()` décide, et ce qu'il a écrit dans `$output`.
 	 *
 	 * `ChromeLib::run()` porte la commande : sur une instance coupée, il plafonne le nombre de Chrome et borne la
 	 * durée du rendu.
@@ -43,8 +43,14 @@ class PdfLib {
 		$arguments['cutOff'] = (MainSetting::isCutOff() or self::$cutOff) ? '1' : '0';
 		$arguments['domain'] = (string)\Lime::getDomain();
 
-		if(MainSetting::isCutOff() and $arguments['domain'] === '') {
-			throw new \Exception('The instance is cut off and its domain is unknown, pdf.js is not launched');
+		if($arguments['domain'] === '') {
+			throw new \Exception('The domain of the instance is unknown, pdf.js is not launched');
+		}
+
+		// La dev n'a pas les fichiers des médias : la page d'un PDF y cite le logo sur ceux de la production
+		// (`PdfUi::getLogo()`), que le filtre refuserait sinon. `cutoff.js` l'ignore sur une instance coupée.
+		if(LIME_ENV === ENV_DEV) {
+			$arguments['hosts'] = 'media.ouvretaferme.org';
 		}
 
 		return ChromeLib::run(ChromeLib::PDF, $arguments, $output);
@@ -60,10 +66,6 @@ class PdfLib {
 	 */
 	public static function build($url, ?string $filename = NULL, ?string $width = NULL, ?string $footer = NULL): ?string {
 
-		if(self::$blank) {
-			return self::BLANK;
-		}
-
 		$lock = 'pdf-'.$url;
 
 		return \Cache::redis()->lock(
@@ -72,13 +74,10 @@ class PdfLib {
 
 				try {
 
-					$file = tempnam('/tmp', 'pdf-').'.pdf';
-
 					$url = \Lime::signRemote('selling', $url);
 
 					$arguments = [
 						'url' => \Lime::getUrl().$url,
-						'destination' => $file,
 						'filename' => $filename,
 					];
 
@@ -90,19 +89,7 @@ class PdfLib {
 						$arguments['footer'] = rawurlencode($footer);
 					}
 
-					$code = self::execute($arguments, $output);
-
-					// Sans fichier, file_get_contents() rend FALSE, que le type de retour convertit en chaîne vide :
-					// le document passerait pour généré.
-					if($code !== 0) {
-						throw new \Exception('PDF not generated, pdf.js exited with '.$code.': '.implode("\n", array_slice($output, 0, 5)));
-					}
-
-					$content = file_get_contents($file);
-
-					unlink($file);
-
-					return $content;
+					return self::render($arguments);
 
 				} finally {
 					\Cache::redis()->delete($lock);
@@ -112,6 +99,57 @@ class PdfLib {
 			fn() => throw new \FailAction('main\Pdf::fileLocked'),
 			\main\MainSetting::PDF_LOCK_TIMEOUT
 		);
+
+	}
+
+	/**
+	 * Imprime `$arguments` par `execute()` dans un fichier temporaire et rend son contenu. Lève quand `pdf.js` sort
+	 * en erreur : sans fichier, `file_get_contents()` rendrait FALSE, que le type de retour convertirait en chaîne
+	 * vide, et le document passerait pour généré.
+	 *
+	 * `tempnam()` crée le fichier vide qu'il nomme, et `pdf.js` écrit sous un nom voisin en `.pdf` : les deux se
+	 * retirent, rendu réussi ou non, pour ne rien laisser dans /tmp, ni fichier vide ni document d'une structure.
+	 *
+	 * `$directory` remplace le dossier temporaire du système pour un test qui vérifie que rien n'y reste : ce dossier
+	 * reçoit en même temps les rendus des autres processus.
+	 *
+	 * La page vide d'un test (`setBlank()`) se lit ici et non dans `build()` : un générateur qui signe son adresse d'une
+	 * autre clé que `'selling'` ne passe que par `render()`.
+	 */
+	public static function render(array $arguments, ?string $directory = NULL): string {
+
+		if(self::$blank) {
+			return self::BLANK;
+		}
+
+		$reserved = tempnam($directory ?? sys_get_temp_dir(), 'pdf-');
+		$file = $reserved.'.pdf';
+
+		try {
+
+			$code = self::execute(['destination' => $file] + $arguments, $output);
+
+			if($code !== 0) {
+				throw new \Exception('PDF not generated, pdf.js exited with '.$code.': '.implode("\n", array_slice($output, 0, 5)));
+			}
+
+			$content = is_file($file) ? file_get_contents($file) : FALSE;
+
+			if($content === FALSE) {
+				throw new \Exception('PDF not generated, pdf.js exited with 0 without writing '.$file);
+			}
+
+			return $content;
+
+		} finally {
+
+			foreach([$reserved, $file] as $path) {
+				if(is_file($path)) {
+					unlink($path);
+				}
+			}
+
+		}
 
 	}
 
@@ -129,8 +167,8 @@ class PdfLib {
 	private static bool $blank = FALSE;
 
 	/**
-	 * Fait rendre `BLANK` à `build()`, le temps d'un test qui laisse le produit générer une facture : le rendu passe
-	 * par une adresse de www.dev, qui ne voit pas la facture restée dans la transaction du test. Seul le lanceur de
+	 * Fait rendre `BLANK` à `render()`, le temps d'un test qui laisse le produit générer un document : le rendu passe
+	 * par une adresse de www.dev, qui ne voit pas ce qui est resté dans la transaction du test. Seul le lanceur de
 	 * tests peut la poser : en production, des factures émises sans leur contenu seraient irréparables.
 	 */
 	public static function setBlank(bool $blank): void {

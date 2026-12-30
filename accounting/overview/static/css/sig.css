@@ -23,7 +23,8 @@ table.pdf-table-bordered tfoot tr.sig-legend-row td {
 	font-style: italic;
 }
 
-.sig-hide-empty .sig-empty {
+/* Le tableau passe devant le rang de util-table-compare, qui se dispose en grille au téléphone */
+.sig-hide-empty table.overview .sig-empty {
 	display: none;
 }
 
@@ -49,14 +50,17 @@ table.pdf-table-bordered tfoot tr.sig-legend-row td {
 }
 
 /* Hiérarchie : les soldes portent la lecture, les composants sont en retrait.
-   Pas de zébrage, il découpait des blocs qui n'existent pas dans la cascade. */
-table.overview tbody tr.sig-title > td {
-	background-color: var(--background-light);
+   Pas de zébrage, il découpait des blocs qui n'existent pas dans la cascade. Deux exercices prennent le fond et le
+   filet par les jetons du socle, que la carte du téléphone pose sur le rang et non sur ses cellules. */
+table.overview tbody tr.sig-title {
+	--background-odd: var(--background-light);
+	--table-row-rule-light: 2px solid var(--border);
+}
+table.overview:not(.util-table-compare) tbody tr.sig-title > td {
 	border-top: 2px solid var(--border);
-	font-weight: bold;
 }
 
-table.overview tbody tr.sig-content > td {
+table.overview tbody tr.sig-content {
 	color: var(--text-intermediate);
 }
 
@@ -64,16 +68,10 @@ table.overview tbody tr.sig-content > td {
 	padding-left: 2rem;
 }
 
-table.overview tbody tr.sig-title > td.sig-category-name {
-	color: var(--text);
-}
-
-/* Ces couleurs doivent primer sur le gris des lignes de composant, d'où la spécificité */
 table.overview tbody tr > td.sig-favourable {
 	color: var(--success);
 }
 
-table.overview tbody tr > td.sig-unfavourable,
-table.overview tbody tr > td.sig-negative {
+table.overview tbody tr > td.sig-unfavourable {
 	color: var(--danger);
 }

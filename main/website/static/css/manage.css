@@ -55,22 +55,6 @@
 
 }
 
-.website-menu-editor-list {
-	list-style-type: none;
-	padding: 0;
-	margin: 0;
-}
-
-.website-menu-editor-item {
-	list-style-type: none;
-}
-
-/* Pas d'util-stack sur la liste : sa grille donnerait à la colonne la largeur de l'adresse insécable d'une entrée, au lieu
-   de la couper en ellipse. */
-.website-menu-editor-item + .website-menu-editor-item {
-	margin-top: var(--space-xs);
-}
-
 .website-menu-editor-target {
 	white-space: nowrap;
 	overflow: hidden;

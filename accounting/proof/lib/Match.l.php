@@ -46,9 +46,7 @@ class MatchLib {
 
 		$eProof->expects(['id', 'nature', 'thirdPartyName', 'thirdPartyNameDoubtful', 'siren', 'vatNumber']);
 
-		$vatNumberStructure = self::getVatNumberStructure($eStructure);
-
-		$siren = self::getSirenOfThirdParty($eProof, $vatNumberStructure);
+		$siren = self::getSirenOfThirdParty($eProof, $eStructure);
 
 		if($siren !== NULL) {
 
@@ -64,7 +62,7 @@ class MatchLib {
 
 		}
 
-		$vatNumber = self::getVatNumberOfThirdParty($eProof, $vatNumberStructure);
+		$vatNumber = self::getVatNumberOfThirdParty($eProof, $eStructure);
 
 		if($vatNumber !== NULL) {
 
@@ -214,9 +212,7 @@ class MatchLib {
 		$eProof->expects(['siren', 'vatNumber']);
 		$eThirdParty->expects(['id', 'siren', 'siret', 'vatNumber']);
 
-		$vatNumberStructure = self::getVatNumberStructure($eStructure);
-
-		$siren = self::getSirenOfThirdParty($eProof, $vatNumberStructure);
+		$siren = self::getSirenOfThirdParty($eProof, $eStructure);
 
 		if($siren !== NULL) {
 
@@ -230,7 +226,7 @@ class MatchLib {
 
 		}
 
-		$vatNumber = self::getVatNumberOfThirdParty($eProof, $vatNumberStructure);
+		$vatNumber = self::getVatNumberOfThirdParty($eProof, $eStructure);
 		$vatNumberThirdParty = ReadLib::getVatNumber($eThirdParty['vatNumber']);
 
 		return (
@@ -241,9 +237,36 @@ class MatchLib {
 
 	}
 
-	private static function getVatNumberStructure(\structure\Structure $eStructure): ?string {
+	/**
+	 * Les numéros de TVA qui désignent la structure : celui de sa configuration, qu'elle n'a pas toujours saisi, et celui
+	 * que donne le SIREN de son SIRET. Un SIREN est le sien quand il donne l'un des deux.
+	 *
+	 * La structure arrive d'une page, de la file ou d'un cron, chargée par leur propre sélection : le SIRET qui manque se
+	 * complète en place, et ne se relit pas au justificatif suivant.
+	 *
+	 * @return string[]
+	 */
+	private static function getVatNumbersOfStructure(\structure\Structure $eStructure): array {
 
-		return ReadLib::getVatNumber($eStructure->conf()['vatNumber']);
+		$eStructure->expects(['siret'], function(\structure\Structure $eStructure) {
+			$eStructure->add(\structure\StructureLib::getById($eStructure['id'], ['siret'])->extracts(['siret']));
+		});
+
+		$vatNumbers = [];
+
+		$vatNumber = ReadLib::getVatNumber($eStructure->conf()['vatNumber']);
+
+		if($vatNumber !== NULL) {
+			$vatNumbers[] = $vatNumber;
+		}
+
+		$siren = ReadLib::getSiren($eStructure['siret']);
+
+		if($siren !== NULL) {
+			$vatNumbers[] = ReadLib::getVatNumberBySiren($siren);
+		}
+
+		return $vatNumbers;
 
 	}
 
@@ -253,16 +276,16 @@ class MatchLib {
 	 */
 	public static function isSirenOfStructure(string $siren, \structure\Structure $eStructure): bool {
 
-		return ReadLib::getVatNumberBySiren($siren) === self::getVatNumberStructure($eStructure);
+		return in_array(ReadLib::getVatNumberBySiren($siren), self::getVatNumbersOfStructure($eStructure), TRUE);
 
 	}
 
 	/** Le SIREN sûr du justificatif, sauf celui de la structure : il ne désigne pas plus le tiers que son numéro de TVA. */
-	private static function getSirenOfThirdParty(Proof $eProof, ?string $vatNumberStructure): ?string {
+	public static function getSirenOfThirdParty(Proof $eProof, \structure\Structure $eStructure): ?string {
 
 		$siren = $eProof->getSiren();
 
-		if($siren !== NULL and ReadLib::getVatNumberBySiren($siren) === $vatNumberStructure) {
+		if($siren !== NULL and self::isSirenOfStructure($siren, $eStructure)) {
 			return NULL;
 		}
 
@@ -271,9 +294,9 @@ class MatchLib {
 	}
 
 	/** Le numéro de TVA lu, sauf celui de la structure, lu à la place de celui du tiers. */
-	private static function getVatNumberOfThirdParty(Proof $eProof, ?string $vatNumberStructure): ?string {
+	public static function getVatNumberOfThirdParty(Proof $eProof, \structure\Structure $eStructure): ?string {
 
-		if($eProof['vatNumber'] === $vatNumberStructure) {
+		if(in_array($eProof['vatNumber'], self::getVatNumbersOfStructure($eStructure), TRUE)) {
 			return NULL;
 		}
 
@@ -362,11 +385,53 @@ class MatchLib {
 
 	}
 
-	/** Le tiers dont le nom ressemble le plus au nom lu, au-dessus du seuil ; une égalité n'en rend aucun. */
+	/**
+	 * Le tiers dont le nom ressemble le plus au nom lu, au-dessus du seuil ; une égalité n'en rend aucun.
+	 *
+	 * Le tiers dont le nom est égal au nom lu l'emporte avant tout score (`getNameRank()`) : une apostrophe ou un
+	 * tiret coupe en deux mots un nom que le tiers écrit d'un seul (« Essem'bio » face à « Essembio »), ce que le
+	 * score, mot à mot, ne voit pas. Le premier rang l'emporte sur le second, et deux tiers au même rang n'en
+	 * désignent aucun, sans que le score en choisisse un troisième.
+	 *
+	 * Le score ignore les chiffres. Un mot qui en colle à des lettres (« Vrillotte63 ») s'y réduit à ses lettres,
+	 * que d'autres noms portent : il n'est retenu que si l'autre nom porte la même suite de lettres et de chiffres,
+	 * d'un seul tenant ou en mots consécutifs (`hasGluedWords()`). Un nombre séparé (« Garage Dupont 56 ») laisse les
+	 * autres mots intacts et n'est pas exigé.
+	 */
 	private static function getBestByName(\Collection $cThirdParty, ?string $name): \thirdParty\ThirdParty {
 
 		if($name === NULL) {
 			return new \thirdParty\ThirdParty();
+		}
+
+		$formsRead = self::getNameForms($name);
+
+		// Un nom sans lettre ni chiffre ne désigne personne, pas même un tiers qui n'en a pas non plus
+		if($formsRead['words'] === []) {
+			return new \thirdParty\ThirdParty();
+		}
+
+		$formsByThirdParty = [];
+		$thirdPartiesByRank = [1 => [], 2 => []];
+
+		foreach($cThirdParty as $eThirdParty) {
+
+			$formsByThirdParty[$eThirdParty['id']] = self::getNameForms($eThirdParty['name']);
+
+			$rank = self::getNameRank($formsByThirdParty[$eThirdParty['id']], $formsRead);
+
+			if($rank !== NULL) {
+				$thirdPartiesByRank[$rank][] = $eThirdParty;
+			}
+
+		}
+
+		foreach($thirdPartiesByRank as $thirdParties) {
+
+			if($thirdParties !== []) {
+				return (count($thirdParties) === 1) ? $thirdParties[0] : new \thirdParty\ThirdParty();
+			}
+
 		}
 
 		$eThirdPartyBest = new \thirdParty\ThirdParty();
@@ -377,7 +442,7 @@ class MatchLib {
 
 			$score = \thirdParty\ThirdPartyLib::scoreNameMatch($eThirdParty['name'], $name, ProofSetting::THIRD_PARTY_RATIO);
 
-			if($score === 0.0) {
+			if($score === 0.0 or self::hasGluedWords($formsByThirdParty[$eThirdParty['id']], $formsRead) === FALSE) {
 				continue;
 			}
 
@@ -396,10 +461,120 @@ class MatchLib {
 	}
 
 	/**
+	 * À quel rang le nom d'un tiers est égal au nom lu, NULL s'il ne l'est pas. Les deux formes viennent de
+	 * `getNameForms()`.
+	 *
+	 * Premier rang : les mêmes mots, chiffres et mots courts compris, collés dans le même ordre. Second rang :
+	 * les mêmes mots une fois retirés ceux que `ThirdPartyLib::normalizeName()` écarte, chiffres, mots de moins de
+	 * trois lettres et mots de ses listes, dont trois formes juridiques seulement, « sas », « sasu » et « earl » :
+	 * « Ardoiz'vrillotte SAS » y rejoint « Ardoizvrillotte », mais une autre forme lue en plus (« SARL », « GAEC »)
+	 * ne se retire pas et laisse le nom au score. L'ordre compte : « Brumail Zolmique » ne désigne pas
+	 * « Zolmiquebrumail », ce que la clé triée de `ThirdPartyLib::getNameKey()` ne distinguerait pas. Au second rang
+	 * comme au score, un mot qui colle des chiffres à des lettres doit se retrouver dans l'autre nom
+	 * (`hasGluedWords()`) : « Vrillotte63 » et « Vrillotte » y ont les mêmes lettres.
+	 */
+	private static function getNameRank(array $formsThirdParty, array $formsRead): ?int {
+
+		if($formsRead['words'] === []) {
+			return NULL;
+		}
+
+		if($formsThirdParty['key'] === $formsRead['key']) {
+			return 1;
+		}
+
+		if(
+			$formsRead['letters'] !== '' and
+			$formsThirdParty['letters'] === $formsRead['letters'] and
+			self::hasGluedWords($formsThirdParty, $formsRead)
+		) {
+			return 2;
+		}
+
+		return NULL;
+
+	}
+
+	/**
+	 * Chaque mot qui colle des chiffres à des lettres, d'un côté comme de l'autre, se retrouve-t-il dans l'autre nom,
+	 * la même suite de lettres et de chiffres, d'un seul tenant ou en mots consécutifs (`hasJoinedWord()`) ? Le tiers
+	 * « Vrillotte63 » ne reçoit pas le nom lu « Vrillotte », ni le tiers « Vrillotte » le nom lu « Vrillotte63 » ;
+	 * « Vrillotte 63 » vaut « Vrillotte63 », dans les deux sens.
+	 */
+	private static function hasGluedWords(array $formsThirdParty, array $formsRead): bool {
+
+		foreach($formsThirdParty['glued'] as $word) {
+			if(self::hasJoinedWord($word, $formsRead['words']) === FALSE) {
+				return FALSE;
+			}
+		}
+
+		foreach($formsRead['glued'] as $word) {
+			if(self::hasJoinedWord($word, $formsThirdParty['words']) === FALSE) {
+				return FALSE;
+			}
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Le mot est-il l'un des mots donnés, ou plusieurs d'entre eux qui se suivent, collés ?
+	 */
+	private static function hasJoinedWord(string $word, array $words): bool {
+
+		foreach(array_keys($words) as $start) {
+
+			$joined = '';
+
+			foreach(array_slice($words, $start) as $next) {
+
+				$joined .= $next;
+
+				if($joined === $word) {
+					return TRUE;
+				}
+
+				if(strlen($joined) >= strlen($word)) {
+					break;
+				}
+
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Les formes d'un nom que comparent `getNameRank()` et `hasGluedWords()` : tous ses mots, chiffres compris,
+	 * sans accent, casse ni ponctuation, et leur clé collée ; les lettres de ses mots retenus par
+	 * `ThirdPartyLib::normalizeName()`, collées ; ceux de ses mots qui collent des chiffres à des lettres.
+	 *
+	 * @return array{words: string[], key: string, letters: string, glued: string[]}
+	 */
+	private static function getNameForms(string $name): array {
+
+		$words = array_values(array_filter(explode(' ', toFqn($name, ' ')), fn(string $word) => $word !== ''));
+
+		return [
+			'words' => $words,
+			'key' => implode('', $words),
+			'letters' => implode('', \thirdParty\ThirdPartyLib::normalizeName($name)),
+			'glued' => array_values(preg_grep('/[a-z][0-9]|[0-9][a-z]/', $words)),
+		];
+
+	}
+
+	/**
 	 * Pose le doublon et la facture d'un justificatif qui va s'écrire avec `$properties`. Ce qu'il ne porte
 	 * pas encore se lit en base : `restore()` n'écrit que `status` et `deletedAt`, la lecture n'écrit pas le statut.
+	 *
+	 * @return bool FALSE si le justificatif n'existe plus
 	 */
-	public static function prepare(Proof $eProof, array $properties): void {
+	public static function prepare(Proof $eProof, array $properties): bool {
 
 		$eProof->expects(['id']);
 
@@ -407,6 +582,10 @@ class MatchLib {
 			->select(self::PROPERTIES)
 			->whereId($eProof)
 			->get();
+
+		if($eProofCurrent->empty()) {
+			return FALSE;
+		}
 
 		$eProofMatch = new Proof(['id' => $eProof['id']]);
 
@@ -418,6 +597,8 @@ class MatchLib {
 
 		$eProof['duplicateOf'] = $eProofMatch['duplicateOf'];
 		$eProof['invoicing'] = $eProofMatch['invoicing'];
+
+		return TRUE;
 
 	}
 
@@ -447,7 +628,7 @@ class MatchLib {
 			return;
 		}
 
-		$sellers = self::getSellers($eProof);
+		$sellers = self::getSellers($eProof, \structure\Structure::getConnected());
 
 		$eProof['invoicing'] = self::getInvoicing(
 			$eProof,
@@ -476,11 +657,13 @@ class MatchLib {
 			->getCollection();
 
 		$names = [];
+		$formsByThirdParty = [];
 		$sirens = [];
 
 		foreach($cThirdParty as $eThirdParty) {
 
 			$names[$eThirdParty['id']] = $eThirdParty['name'];
+			$formsByThirdParty[$eThirdParty['id']] = self::getNameForms($eThirdParty['name']);
 
 			if($eThirdParty->getSiren() !== NULL) {
 				$sirens[] = $eThirdParty->getSiren();
@@ -498,14 +681,29 @@ class MatchLib {
 				fn() => $this->whereVatNumber('!=', NULL),
 			)
 			->getCollection()
-			->find(fn(Proof $eProof) => (
-				$eProof['edited']->value(Proof::THIRD_PARTY) === FALSE and (
-					in_array($eProof->getSiren(), $sirens, TRUE) or (
-						$eProof['thirdPartyName'] !== NULL and
-						array_any($names, fn(string $name) => \thirdParty\ThirdPartyLib::scoreNameMatch($name, $eProof['thirdPartyName'], ProofSetting::THIRD_PARTY_RATIO) > 0.0)
-					)
-				)
-			));
+			->find(function(Proof $eProof) use($names, $formsByThirdParty, $sirens) {
+
+				if($eProof['edited']->value(Proof::THIRD_PARTY)) {
+					return FALSE;
+				}
+
+				if(in_array($eProof->getSiren(), $sirens, TRUE)) {
+					return TRUE;
+				}
+
+				if($eProof['thirdPartyName'] === NULL) {
+					return FALSE;
+				}
+
+				// Un nom égal se reconnaît sans score (`getBestByName()`), que le score soit nul ou non
+				$formsRead = self::getNameForms($eProof['thirdPartyName']);
+
+				return (
+					array_any($formsByThirdParty, fn(array $formsThirdParty) => self::getNameRank($formsThirdParty, $formsRead) !== NULL) or
+					array_any($names, fn(string $name) => \thirdParty\ThirdPartyLib::scoreNameMatch($name, $eProof['thirdPartyName'], ProofSetting::THIRD_PARTY_RATIO) > 0.0)
+				);
+
+			});
 
 		if($cProof->empty()) {
 			return;
@@ -585,8 +783,79 @@ class MatchLib {
 	 * Recalcule les justificatifs que l'écriture de `$eProof` a pu rendre doublons ou cesser de l'être :
 	 * ceux qui le désignaient, et ceux qui sont venus après lui et en sont les doublons. Un justificatif
 	 * retiré de la base ne laisse que les premiers.
+	 *
+	 * Le calcul se refait une fois l'écriture validée. Deux justificatifs écrits au même moment, par deux
+	 * lectures de la file ou par un geste à l'écran, ne se voient pas d'une transaction à l'autre, et deux
+	 * exemplaires de la même pièce resteraient tous deux sans doublon : le dernier validé, lui, voit l'autre.
+	 * Une facture électronique reçue pendant l'écriture se trouve de même.
 	 */
 	public static function matchRelated(Proof $eProof): void {
+
+		self::updateRelated($eProof);
+
+		Proof::model()->afterCommit('proof-duplicate-'.$eProof['id'], fn() => self::matchCommitted($eProof));
+
+	}
+
+	/**
+	 * L'écriture est déjà validée : une erreur ne fait échouer ni le geste ni la lecture, que la file
+	 * rejouerait. Son message peut citer les valeurs du justificatif, il ne se journalise pas. Sous une
+	 * transaction que ce calcul n'a pas ouverte, celle d'un test, l'erreur remonte sans annulation ni
+	 * rejeu : un interblocage y a défait aussi le décor, et le rejeu jugerait une base vidée.
+	 *
+	 * Un interblocage se rejoue une fois : ce calcul prend un justificatif puis ses opérations bancaires
+	 * (`CashflowLib::readCommissionByProof()`), quand un rattachement prend l'opération puis ses justificatifs.
+	 * Une attente dépassée ne se rejoue pas, elle a déjà retenu le geste.
+	 */
+	private static function matchCommitted(Proof $eProof, bool $replay = TRUE): void {
+
+		$wasInTransaction = Proof::model()->inTransaction();
+
+		try {
+
+			$eProofCurrent = Proof::model()
+				->select(array_merge(['id', 'duplicateOf', 'invoicing'], self::PROPERTIES))
+				->whereId($eProof)
+				->get();
+
+			if($eProofCurrent->notEmpty()) {
+
+				$eProofDuplicate = $eProofCurrent['duplicateOf'];
+				$eInvoicing = $eProofCurrent['invoicing'];
+
+				self::match($eProofCurrent);
+
+				if(
+					$eProofCurrent['duplicateOf']->is($eProofDuplicate) === FALSE or
+					$eProofCurrent['invoicing']->is($eInvoicing) === FALSE
+				) {
+					ProofLib::update($eProofCurrent, ['duplicateOf', 'invoicing']);
+				}
+
+			}
+
+			self::updateRelated($eProof);
+
+		} catch(\Throwable $exception) {
+
+			if($wasInTransaction) {
+				throw $exception;
+			}
+
+			Proof::model()->rollBack();
+
+			if($replay and $exception instanceof \DeadLockException) {
+				self::matchCommitted($eProof, FALSE);
+				return;
+			}
+
+			trigger_error('Duplicates not matched again for proof #'.$eProof['id'].' ('.get_class($exception).')', E_USER_WARNING);
+
+		}
+
+	}
+
+	private static function updateRelated(Proof $eProof): void {
 
 		$eProofCurrent = Proof::model()
 			->select(self::PROPERTIES)
@@ -1067,17 +1336,18 @@ class MatchLib {
 
 	/**
 	 * Les vendeurs dont une facture reçue peut porter ce justificatif : les tiers du SIREN lu, à défaut le
-	 * tiers du justificatif. `$cache` garde les tiers d'un SIREN pour la tâche, qui en lit plusieurs.
+	 * tiers du justificatif. Le SIREN de la structure ne désigne pas le vendeur, même porté par un tiers.
+	 * `$cache` garde les tiers d'un SIREN pour la tâche, qui en lit plusieurs.
 	 *
 	 * @return int[]
 	 */
-	private static function getSellers(Proof $eProof, array &$cache = []): array {
+	private static function getSellers(Proof $eProof, \structure\Structure $eStructure, array &$cache = []): array {
 
 		if($eProof['numberKey'] === NULL) {
 			return [];
 		}
 
-		if($eProof['siren'] !== NULL) {
+		if($eProof['siren'] !== NULL and self::isSirenOfStructure($eProof['siren'], $eStructure) === FALSE) {
 
 			$cache[$eProof['siren']] ??= \thirdParty\ThirdPartyLib::getBySiren($eProof['siren'])->getIds();
 
@@ -1215,7 +1485,7 @@ class MatchLib {
 		$sellers = [];
 
 		foreach($cProof as $eProof) {
-			$sellers[$eProof['id']] = self::getSellers($eProof, $cache);
+			$sellers[$eProof['id']] = self::getSellers($eProof, $eStructure, $cache);
 		}
 
 		$cInvoicing = self::getInvoicingCandidates(array_merge(...array_values($sellers)));

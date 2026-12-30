@@ -6,8 +6,8 @@ class ConfigurationLib extends ConfigurationCrud {
 	use \structure\ConfLib;
 
 	/**
-	 * Ce que la ferme école et la duplication d'une ferme alignent sur leur source : les taux de TVA
-	 * proposés par défaut, qui décrivent le système de la ferme copiée.
+	 * Ce que la ferme école aligne sur sa source : les taux de TVA proposés par défaut, qui décrivent
+	 * le système de la ferme copiée.
 	 */
 	const PROPERTIES_ALIGN = ['defaultVat', 'defaultVatShipping'];
 

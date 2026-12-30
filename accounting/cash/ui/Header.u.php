@@ -26,13 +26,22 @@ Class HeaderUi {
 	/**
 	 * Le titre du cahier, sans menu ni roue : la flèche ramène à la liste des cahiers, d'où chacun s'ouvre et où vivent
 	 * « Nouveau cahier » et l'archivage. `?liste` la garde ouverte à une structure qui n'a qu'un cahier. Ouvert depuis
-	 * la fiche d'un justificatif, `$eProofOrigin`, elle ramène à cette fiche.
+	 * la fiche d'un justificatif, `$eProofOrigin`, elle ramène à cette fiche, et depuis la synthèse d'import, à son mois
+	 * `$monthImport`.
 	 */
-	public function getHeader(Register $eRegisterCurrent, string $search, \proof\Proof $eProofOrigin = new \proof\Proof()): string {
+	public function getHeader(Register $eRegisterCurrent, string $search, \proof\Proof $eProofOrigin = new \proof\Proof(), ?string $monthImport = NULL, \financialYear\FinancialYear $eFinancialYearImport = new \financialYear\FinancialYear()): string {
+
+		if($eProofOrigin->notEmpty()) {
+			$back = \proof\ProofUi::urlOrigin($eProofOrigin);
+		} else if($monthImport !== NULL) {
+			$back = \preaccounting\PreaccountingUi::urlMonth(\structure\Structure::getConnected(), $monthImport, $eFinancialYearImport);
+		} else {
+			$back = \structure\StructureUi::urlCash().'?liste';
+		}
 
 		return \main\DesignUi::getPageHeader(
 			s("Cahier n°{value}", $eRegisterCurrent['id']),
-			back: $eProofOrigin->notEmpty() ? \proof\ProofUi::urlOrigin($eProofOrigin) : \structure\StructureUi::urlCash().'?liste',
+			back: $back,
 			search: $search
 		);
 
@@ -68,7 +77,7 @@ Class HeaderUi {
 			if($eRegister['isCashReceipts'] and $eRegister['operationsToImport'] > 0) {
 				$items .= \main\DesignUi::getRecordItem(
 					s("À importer au livre"),
-					'<a href="'.\structure\StructureUi::urlBase(new \structure\Structure()).'/import/ventes:synthese#'.new \preaccounting\PreaccountingUi()->getMonthAnchor($eRegister['monthToImport']).'">'.p("{value} opération", "{value} opérations", $eRegister['operationsToImport']).'</a>'
+					'<a href="'.\preaccounting\PreaccountingUi::urlMonth(\structure\Structure::getConnected(), $eRegister['monthToImport'], $eRegister['eFinancialYearToImport']).'">'.p("{value} opération", "{value} opérations", $eRegister['operationsToImport']).'</a>'
 				);
 			}
 
@@ -234,23 +243,24 @@ Class HeaderUi {
 			$tiles .= \main\DesignUi::getFigure(s("Écart avec le compte"), s("À régulariser"), ($closing === NULL) ? NULL : self::urlPanel($eRegister, 'validate', $month, TRUE), 'danger', self::getGapText($eRegister), labelTop: TRUE);
 		}
 
-		// Une tuile par geste de la file, tous mois compris, chacune ouvrant son panneau sans borne. Seules les lignes jusqu'à
-		// la date de validation retiennent la validation, une vente à vérifier jamais : l'annotation le dit sur la tuile
+		// Une seule tuile pour la file, tous mois compris, comme le panneau sans borne qu'elle ouvre. Elle compte les lignes
+		// qui demandent un geste, celles qui attendent n'ayant la leur que s'il ne reste qu'elles
 		if($eRegister['todo'] > 0) {
 
-			foreach($eRegister['todoGesturesAll'] as $gesture => $count) {
+			$gesture = ($eRegister['todoGesturesAll'][TodoLib::HANDLE] > 0) ? TodoLib::HANDLE : TodoLib::WAIT;
 
-				if($count === 0) {
-					continue;
-				}
+			$label = match($gesture) {
+				TodoLib::HANDLE => s("À traiter"),
+				TodoLib::WAIT => s("En attente"),
+			};
 
-				$holds = ($closeDate !== NULL and $gesture !== TodoLib::CHECK and $eRegister['todoGestures'][$gesture] > 0);
+			$holds = (
+				$closing !== NULL and
+				$closing['closeDate'] !== NULL and
+				$eRegister['todoHolding'][$gesture] > 0
+			);
 
-				$figure = ($gesture === TodoLib::WAIT) ? p("{value} versement", "{value} versements", $count) : p("{value} opération", "{value} opérations", $count);
-
-				$tiles .= \main\DesignUi::getFigure($figure, TodoUi::getTileLabel($gesture), self::urlPanel($eRegister, 'todo', $month), 'order', $holds ? $before : '', labelTop: TRUE);
-
-			}
+			$tiles .= \main\DesignUi::getFigure(p("{value} opération", "{value} opérations", $eRegister['todoGesturesAll'][$gesture]), $label, self::urlPanel($eRegister, 'todo', $month), 'order', $holds ? $before : '', labelTop: TRUE);
 
 		}
 
@@ -363,7 +373,7 @@ Class HeaderUi {
 
 	/**
 	 * L'adresse du panneau d'un geste. `$bound` le borne à la validation du mois (`?bound`, `index.p.php`) : ouvert
-	 * depuis le titre du mois ou une tuile, il montre ce que leur nombre compte.
+	 * depuis le titre du mois ou une tuile, il ne montre que ce qui la précède.
 	 */
 	public static function urlPanel(Register $eRegister, string $panel, ?string $month, bool $bound = FALSE): string {
 
@@ -427,11 +437,11 @@ Class HeaderUi {
 
 	/**
 	 * Ce qui retient la validation proposée, la première raison dans cet ordre : un solde négatif, une transaction à
-	 * traiter, un écart avec le compte, un solde que l'import ferait passer sous zéro, des opérations à importer, des
-	 * versements à rattacher. Le panneau n'offre pas « Importer et valider » à une caisse que l'import ferait passer sous
-	 * zéro (`CashUi::getClosingImport()`) : le titre du mois dit alors ce qui retient la validation, pas ce qu'elle
-	 * attend. Quand il l'offre, le solde négatif est celui d'après l'import (`CashLib::getClosingNegative()`) : le
-	 * brouillard seul ne retient rien.
+	 * traiter, un acompte à régler ou un écart avec le compte, un solde que l'import ferait passer sous zéro, des
+	 * opérations à importer, des versements à rattacher. Le panneau n'offre pas « Importer et valider » à une caisse que
+	 * l'import ferait passer sous zéro (`CashUi::getClosingImport()`) : le titre du mois dit alors ce qui retient la
+	 * validation, pas ce qu'elle attend. Quand il l'offre, le solde négatif est celui d'après l'import
+	 * (`CashLib::getClosingNegative()`) : le brouillard seul ne retient rien.
 	 */
 	public static function getClosingCase(Register $eRegister, array $closing): string {
 

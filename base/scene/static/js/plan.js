@@ -69,8 +69,9 @@ class ScenePlanGeometry {
 		// Le relief que la scène pose sous le plan, `MapSceneRelief` ; sans lui, tout est à plat
 		this.relief = null;
 
-		// Les tracés GeoJSON répètent leur premier point en dernier
-		this.land = new ScenePlanLand(plan.zones.filter(zone => zone.coordinates !== null).map(zone => ({ id: zone.id, points: zone.coordinates.slice(0, -1).map(real) })), plan.joined === true);
+		// Les tracés GeoJSON répètent leur premier point en dernier. `cut` dit que l'affichage coupe le sol entre deux lieux, comme le plan 3D
+		// (`MapSceneBreak`)
+		this.land = new ScenePlanLand(plan.zones.filter(zone => zone.coordinates !== null).map(zone => ({ id: zone.id, points: zone.coordinates.slice(0, -1).map(real) })), { joined: plan.joined === true, cut: plan.cut === true });
 
 		// Les coordonnées gardent leurs distances réelles : le décalage de l'îlot s'ajoute à la projection, et tout ce qui se dessine le suit
 		this.project = coordinates => {
@@ -822,22 +823,33 @@ class ScenePlanGeometry {
  * îlot, et quand la structure en a plusieurs, seul le vide qui les sépare se resserre. Chaque îlot garde sa forme, son orientation
  * et son échelle. Le plus grand ne bouge pas ; les autres viennent, du plus proche au plus lointain, se ranger contre l'îlot déjà
  * posé le plus proche d'eux, dans la direction réelle qui les en sépare, à `GAP` mètres entre deux plateaux qui débordent
- * chacun de `MARGIN` mètres autour de leurs zones. Un plan déjà rangé par sa propre règle se déclare `joined` : il ne forme qu'un ilot,
- * quelle que soit la distance entre ses tracés, et rien ne s'y rapproche.
+ * chacun de `MARGIN` mètres autour de leurs zones, ou à `APART_CUT` mètres entre leurs zones si l'affichage coupe le sol entre
+ * eux. Un plan déjà rangé par sa propre règle se déclare `joined` : il ne forme qu'un ilot, quelle que soit la distance entre ses
+ * tracés, et rien ne s'y rapproche.
  */
 class ScenePlanLand {
 
+	// Deux zones à moins de JOIN mètres l'une de l'autre sont au même endroit. L'affichage range deux îlots à GAP + 2 × MARGIN = 68 mètres : en
+	// deçà de JOIN il les écarterait au lieu de les rapprocher
 	static JOIN = 70;
 	static GAP = 28;
 	static MARGIN = 20;
+
+	// Les deux mêmes distances quand l'affichage coupe le sol entre deux îlots, en mètres : quarante mètres de terre au moins de chaque côté du
+	// fond qui les sépare (`MapSceneBreak`), là où son grain avance le plus. Deux zones plus proches gardent entre elles leur place exacte
+	static APART_CUT = 120;
 
 	// Jusqu'où le décor se pose autour des zones : une mare, une route ou un hangar vivent souvent hors des parcelles dessinées.
 	// À part de MARGIN, qui écarte deux îlots et ne peut pas grandir sans les éloigner à l'affichage
 	static REACH = 100;
 
-	constructor(zones, joined = false) {
+	constructor(zones, { joined = false, cut = false } = {}) {
 
 		const G = ScenePlanGeometry;
+		const join = cut ? ScenePlanLand.APART_CUT : ScenePlanLand.JOIN;
+
+		// L'écart où l'affichage range deux îlots, en mètres
+		this.apart = cut ? ScenePlanLand.APART_CUT : ScenePlanLand.GAP + ScenePlanLand.MARGIN * 2;
 
 		// Union des zones voisines, par leurs racines
 		const group = zones.map((zone, i) => i);
@@ -845,7 +857,7 @@ class ScenePlanLand {
 
 		for(let i = 0; i < zones.length; i++) {
 			for(let j = i + 1; j < zones.length; j++) {
-				if(find(i) !== find(j) && (joined || G.gap(zones[i].points, zones[j].points).distance < ScenePlanLand.JOIN)) {
+				if(find(i) !== find(j) && (joined || G.gap(zones[i].points, zones[j].points).distance < join)) {
 					group[find(i)] = find(j);
 				}
 			}
@@ -899,7 +911,7 @@ class ScenePlanLand {
 
 				if(placed.every(other => {
 					const outline = this.moved(other);
-					return G.gap(shifted, outline).distance >= ScenePlanLand.GAP + ScenePlanLand.MARGIN * 2 && G.inside(shifted[0], outline) === false && G.inside(outline[0], shifted) === false;
+					return G.gap(shifted, outline).distance >= this.apart && G.inside(shifted[0], outline) === false && G.inside(outline[0], shifted) === false;
 				})) {
 					break;
 				}
@@ -911,7 +923,7 @@ class ScenePlanLand {
 
 		}
 
-		// L'emprise d'un îlot : son enveloppe gonflée de MARGIN. Rien ne la dessine, elle borne le trait qui sépare deux îlots. Sa
+		// L'emprise d'un îlot : son enveloppe gonflée de MARGIN. Rien ne la dessine, elle borne la ligne qui sépare deux îlots. Sa
 		// portée est la même enveloppe gonflée de REACH, où le décor se pose
 		for(const island of this.islands) {
 
@@ -996,8 +1008,8 @@ class ScenePlanLand {
 	}
 
 	/**
-	 * Le trait au sol entre deux îlots rapprochés : il court sur toute la largeur des deux, s'arrête avant d'entrer dans l'emprise
-	 * d'un troisième.
+	 * La ligne qui sépare deux îlots rapprochés, dont le décor par défaut s'écarte : elle court sur toute la largeur des deux, s'arrête
+	 * avant d'entrer dans l'emprise d'un troisième.
 	 */
 	folds() {
 

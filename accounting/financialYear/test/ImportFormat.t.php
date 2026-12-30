@@ -288,6 +288,23 @@ class ImportFormatTest extends \Test {
 	}
 
 	/**
+	 * Un FEC sur un octet arrive en Windows-1252 : son apostrophe typographique (0x92) et son euro (0x80)
+	 * se lisent tels quels, et non comme des caractères de contrôle d'ISO-8859-1. Les accents, communs aux
+	 * deux, ne bougent pas.
+	 */
+	public function testWindows1252(): void {
+
+		$line = str_replace('|Vente|', '|L’abeille, 10 € été|', self::LINE_18);
+
+		$eImport = new Import();
+		ImportLib::readFormat($eImport, 'FEC.txt', mb_convert_encoding(self::HEADER_18."\n".$line, 'Windows-1252', 'UTF-8'));
+
+		$this->assertEquals(self::HEADER_18."\n".$line, $eImport['content'], 'apostrophe, euro et accents retrouvés');
+		$this->assertEquals(0, preg_match('/[\x{80}-\x{9F}]/u', $eImport['content']), 'aucun caractère de contrôle de 0x80 à 0x9F');
+
+	}
+
+	/**
 	 * LAURUX encode ses accents deux fois en UTF-8, « Ã© » pour « é », et coupe ses libellés au milieu
 	 * d'un accent. Un fichier correct reste tel quel.
 	 */

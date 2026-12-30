@@ -167,6 +167,10 @@ new \payment\WalletPage()
 			\payment\PaymentPageLib::prepareWalletPayment($data->e);
 		}
 
+		if(in_array($data->e['source'], \payment\WalletLib::REFUND_MANUAL_SOURCES, TRUE)) {
+			$data->e['refundPartners'] = \payment\WalletLib::getRefundPartners($data->e['customer']);
+		}
+
 		throw new ViewAction($data);
 
 	})

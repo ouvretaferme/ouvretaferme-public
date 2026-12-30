@@ -58,7 +58,7 @@ new AdaptativeView('/@/import/achats', function($data, StructureTemplate $t) {
 // l'import suit le compte posé (`preaccountingPurchaseRepaintImport()`).
 new AdaptativeView(['doAcceptAccount', 'doChooseAccount'], function($data, AjaxTemplate $t) {
 
-	$ui = new \preaccounting\PurchaseUi();
+	$ui = new \preaccounting\PurchaseUi()->setPanel($data->isPanel);
 
 	// La ligne touchée reste à sa place jusqu'au rechargement, avec ce qu'on vient d'y retenir. Seul le
 	// contenu des cellules se repeint : la classe et la place du rang, une ligne sortie de son groupe
@@ -110,7 +110,7 @@ new AdaptativeView(['doAcceptAccount', 'doChooseAccount'], function($data, AjaxT
 // Les lignes du groupe et sa tête se repeignent à leur place, le compte cliqué marqué en tête
 new AdaptativeView('doChooseSet', function($data, AjaxTemplate $t) {
 
-	$ui = new \preaccounting\PurchaseUi();
+	$ui = new \preaccounting\PurchaseUi()->setPanel($data->isPanel);
 
 	$selectors = [];
 
@@ -142,7 +142,7 @@ new AdaptativeView('doChooseSet', function($data, AjaxTemplate $t) {
 // donnée
 new AdaptativeView('doLeaveSet', function($data, AjaxTemplate $t) {
 
-	$ui = new \preaccounting\PurchaseUi();
+	$ui = new \preaccounting\PurchaseUi()->setPanel($data->isPanel);
 
 	$selectors = [];
 
@@ -175,7 +175,7 @@ new AdaptativeView('doLeaveSet', function($data, AjaxTemplate $t) {
 // leur a donnée, et l'aperçu de l'import avec eux, jusqu'au nombre d'opérations que l'import écrira.
 new AdaptativeView('doShareLine', function($data, AjaxTemplate $t) {
 
-	$ui = new \preaccounting\PurchaseUi();
+	$ui = new \preaccounting\PurchaseUi()->setPanel($data->isPanel);
 
 	foreach($data->cItemMissingInvoicing as $eItemMissing) {
 
@@ -225,8 +225,14 @@ new AdaptativeView('doShareLine', function($data, AjaxTemplate $t) {
  * la route aurait rechargé l'écran, donc les documents sont en 2. Une section qui change d'état se repeint
  * entière (`ImportLib::getSectionsChanged()`), sinon seuls les rangs des factures touchées, quand la section
  * montre sa liste.
+ *
+ * @param $import NULL dans une fenêtre de l'import, qui n'a pas d'aperçu
  */
-function preaccountingPurchaseRepaintImport(AjaxTemplate $t, \structure\Structure $eStructure, string $from, array $import): void {
+function preaccountingPurchaseRepaintImport(AjaxTemplate $t, \structure\Structure $eStructure, string $from, ?array $import): void {
+
+	if($import === NULL) {
+		return;
+	}
 
 	$uiSale = new \preaccounting\SaleUi();
 

@@ -32,12 +32,14 @@ abstract class MembershipDueFixtureTest extends MembershipRequestFixtureTest {
 
 		$eStructure = $this->getStructure($this->amap);
 
-		// La vente de la cotisation ne se crée que pour une structure légale, ce que le décor commun
-		// d'AMAP ne pose pas. Écrit en direct : `build()` vérifierait le formulaire de l'identité légale,
-		// que ce test n'éprouve pas, et la transaction de la méthode défait l'écriture.
-		\structure\Structure::model()->update($eStructure, ['isLegal' => TRUE]);
-
+		// La configuration de l'AMAP s'écrit la première, comme dans les autres décors : dans l'ordre inverse, deux tests
+		// s'interbloquent.
 		$this->configure($eStructure, features: ['membership', 'form'], fields: []);
+
+		// La vente de la cotisation ne se crée que pour une structure légale. Une AMAP l'est dès sa création, et
+		// l'écriture garantit que celle du décor l'est restée. Écrit en direct : `build()` vérifierait le formulaire de
+		// l'identité légale, que ce test n'éprouve pas, et la transaction de la méthode défait l'écriture.
+		\structure\Structure::model()->update($eStructure, ['isLegal' => TRUE]);
 
 		$eConfiguration = ConfigurationLib::readByStructure($eStructure);
 
@@ -62,13 +64,21 @@ abstract class MembershipDueFixtureTest extends MembershipRequestFixtureTest {
 			'membershipRenewAt' => $renewAt,
 			'membershipRenewDate' => $renewDate ?? '',
 			'membershipPaidOn' => Configuration::ACCEPTED,
-			'membershipMethods' => array_map(fn(string $fqn) => (string)\payment\MethodLib::getByFqn($eStructure, $fqn)['id'], $fqns),
+			'membershipMethods' => array_map(fn(string $fqn) => (string)\payment\MethodLib::getByFqn($eStructure, $fqn)['id'], $fqns === [] ? [\payment\MethodLib::CHECK] : $fqns),
 			'membershipCheckOrder' => self::ORDER,
 			'membershipIban' => '',
 			'membershipTransferLabel' => '',
 			'emailMembership' => '0',
 			'emailMembershipDays' => '30'
 		]), 'témoin : les réglages de la cotisation ne s\'enregistrent pas');
+
+		// Sans moyen, l'AMAP est de celles qui ont enregistré un tarif avant que le moyen soit exigé. Écrit en
+		// direct : `build()` refuse cet état (`membershipMethods.empty`), que seules les lignes d'avant portent.
+		if($fqns === []) {
+			Configuration::model()
+				->whereAmap($eStructure)
+				->update(['membershipMethods' => []]);
+		}
 
 		$this->cMembershipPrice = MembershipPriceLib::getByAmap($eStructure);
 
@@ -106,7 +116,7 @@ abstract class MembershipDueFixtureTest extends MembershipRequestFixtureTest {
 	}
 
 	/** Une seconde adhésion du même adhérent, que le bureau enregistre comme la première. */
-	protected function adhereAgain(\structure\Structure $eStructure, Membership $eMembership, string $priceName, string $startAt, string $endAt): Membership {
+	protected function adhereAgain(\structure\Structure $eStructure, Membership $eMembership, string $priceName, string $startAt, string $endAt, \payment\Method $eMethod = new \payment\Method()): Membership {
 
 		$eMembershipPrice = $this->cMembershipPrice->find(fn(MembershipPrice $e) => $e['name'] === $priceName)->first();
 
@@ -117,7 +127,7 @@ abstract class MembershipDueFixtureTest extends MembershipRequestFixtureTest {
 			'amount' => (string)$eMembershipPrice['amount'],
 			'startAt' => $startAt,
 			'endAt' => $endAt,
-			'method' => ''
+			'method' => $eMethod->empty() ? '' : (string)$eMethod['id']
 		]), 'témoin : la seconde adhésion est refusée');
 
 		return Membership::model()
@@ -125,6 +135,22 @@ abstract class MembershipDueFixtureTest extends MembershipRequestFixtureTest {
 			->whereCustomer($eMembership['customer'])
 			->sort(['id' => SORT_DESC])
 			->get();
+
+	}
+
+	/** La cotisation reçue en entier, comme le formulaire des règlements de la vente l'écrit. */
+	protected function pay(Membership $eMembership): void {
+
+		\payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($eMembership['sale']['id']), new \Collection([
+			new \payment\Payment([
+				'method' => \payment\MethodLib::getByFqn($eMembership['amap'], 'check'),
+				'amountIncludingVat' => 15.0,
+				'status' => \payment\Payment::PAID,
+				'paidAt' => \Clock::date()
+			])
+		]));
+
+		$this->assertEquals(\selling\Sale::PAID, \selling\SaleLib::getById($eMembership['sale']['id'])['paymentStatus'], 'témoin : la cotisation n\'est pas réglée');
 
 	}
 

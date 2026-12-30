@@ -114,6 +114,30 @@ class DatePointTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Couper le premier mode laisse une liste en base : un trou dans les clés s'y écrit en objet JSON, que
+	 * `PointLib::delete()` ne lit pas, et un mode encore cité par la date était alors effacé.
+	 */
+	public function testRemovedFirstKeepsAList(): void {
+
+		$eShop = $this->createShop();
+		$ePointRemoved = $this->createPoint('Marché');
+		$ePointKept = $this->createPoint('Épicerie');
+
+		$eDate = $this->createDate($eShop, [$ePointRemoved['id'], $ePointKept['id']]);
+
+		$fw = new \FailWatch();
+		DateLib::updatePoint($eDate, $ePointRemoved, FALSE, PointLib::getByStructure($this->eStructure));
+
+		$this->assertTrue($fw->ok(), (string)$fw);
+		$this->assertEquals([$ePointKept['id']], $this->getPoints($eDate), 'la date ne garde pas le seul mode restant');
+
+		PointLib::delete($ePointKept);
+
+		$this->assertEquals(Point::DELETED, PointLib::getById($ePointKept['id'])['status'] ?? NULL, 'le mode encore cité par la date a été effacé');
+
+	}
+
 	/** Couper un mode est accepté tant qu'un autre mode actif reste, et l'id supprimé reste enregistré. */
 	public function testRemovalAcceptedWithActiveLeft(): void {
 
@@ -135,6 +159,34 @@ class DatePointTest extends \dev\ApiTest {
 		sort($expected);
 
 		$this->assertEquals($expected, $this->getPoints($eDate), 'la date n\'a pas perdu le seul mode coupé');
+
+	}
+
+	/**
+	 * Deux interrupteurs basculés en même temps sur la même date : le second part de la date que sa page a lue,
+	 * avant l'écriture du premier. Le tableau se relit sous le verrou de la date, et garde les deux.
+	 */
+	public function testConcurrentToggleKeepsBoth(): void {
+
+		$eShop = $this->createShop();
+		$ePointFirst = $this->createPoint('Marché');
+		$ePointSecond = $this->createPoint('Épicerie');
+		$ePointThird = $this->createPoint('Ferme');
+
+		$eDate = $this->createDate($eShop, [$ePointFirst['id']]);
+		$eDateRead = DateLib::getById($eDate['id']);
+
+		DateLib::updatePoint(DateLib::getById($eDate['id']), $ePointSecond, TRUE, PointLib::getByStructure($this->eStructure));
+
+		$fw = new \FailWatch();
+		DateLib::updatePoint($eDateRead, $ePointThird, TRUE, PointLib::getByStructure($this->eStructure));
+
+		$this->assertTrue($fw->ok(), (string)$fw);
+
+		$expected = [$ePointFirst['id'], $ePointSecond['id'], $ePointThird['id']];
+		sort($expected);
+
+		$this->assertEquals($expected, $this->getPoints($eDate), 'le second interrupteur a effacé le mode que le premier venait d\'ouvrir');
 
 	}
 

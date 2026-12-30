@@ -15,11 +15,11 @@ namespace data;
  *   et le contrôle illisible, `ecart.md` l'écart d'une lecture non bloquante), une déclaration réussie sur un fichier posé dans `migration/` et une refusée.
  *   `format=json` ne porte pas la ligne : sa sortie reste une réponse ;
  * - **`data/upgrade`** : une lecture à blanc, un script qui n'existe pas, un script daté de 2099 posé le temps du
- *   test dans `internal/data/migration/`. La commande ne refuse rien : un mauvais argument est un échec ;
+ *   test dans `internal/data/migration/`. Un argument inconnu se refuse, en 1, comme pour les commandes voisines ;
  * - **`mycelium/deploy`**, refusé sans sha hors d'un terminal, et **l'exécutant de Mycelium** sans son `run.json`.
  *   Ses autres cas, lancement, attente sur un arrêt, échec d'un palier, refus d'un déroulé non clos, demandent un
- *   clone : `Executor.t.php` les joue, et son `executor()` vérifie la paire à chaque appel. La copie publique du
- *   dépôt n'a pas le package mycelium : ces deux cas n'y ont rien à lancer.
+ *   clone : les classes `Executor*.t.php` les jouent, et `executor()`, dans leur décor `ExecutorFixture.t.php`, vérifie
+ *   la paire à chaque appel. La copie publique du dépôt n'a pas le package mycelium : ces deux cas n'y ont rien à lancer.
  *
  * `deploy/self` de Mycelium a son jumeau, `main/data/test/CommandEnd.t.php` de Mycelium. Les routes de
  * `page/configure/` ne portent pas la ligne.
@@ -199,6 +199,36 @@ return new class extends \data\UpgradeLib {
 		}
 
 		$this->assertCase('EN ATTENTE', 2, $waiting, 'un script daté');
+
+	}
+
+	/**
+	 * Un nom d'argument mal tapé ne passe pas pour une absence : `dri=1` jouerait tout.
+	 * La sortie entière est le refus : la commande n'a rien lu ni joué.
+	 */
+	public function testAnUnknownArgumentLaunchesNothing(): void {
+
+		$status = 'php framework/lime.php -e '.LIME_ENV.' data/upgrade:status';
+		$cases = [
+			// `only=` nomme un script absent : sans la garde, la commande échoue avant de prendre le verrou que ce test tient
+			[['data/upgrade', 'only='.self::WAITING, 'list=1', 'dri=1'], 'argument inconnu, list, dri (admis dry, only, accept). Suite : '.$status],
+			[['data/upgrade:status', 'frmat=json'], 'argument inconnu, frmat (admis format). Suite : '.$status],
+			[['data/migrate', 'strucure=7'], 'argument inconnu, strucure (admis replay, structure, timeout, amont). Suite : '.$status],
+			[['data/cleanTestStructure', 'exept=1'], 'argument inconnu, exept (admis write, also, days, only, except). Suite : php framework/lime.php -e '.LIME_ENV.' data/cleanTestStructure'],
+		];
+
+		if(\Package::exists('mycelium')) {
+			$cases[] = [['mycelium/deploy', 'dri=1'], 'argument inconnu, dri (admis sha, dry, accept). Suite : php framework/lime.php -e '.LIME_ENV.' mycelium/deploy dry=1'];
+		}
+
+		foreach($cases as [$arguments, $end]) {
+
+			$refused = $this->run($arguments);
+
+			$this->assertCase('ECHEC', 1, $refused, implode(' ', $arguments));
+			$this->assertEquals(self::NOTHING.$end."\n", $refused['output'], implode(' ', $arguments).' n\'imprime que son refus');
+
+		}
 
 	}
 

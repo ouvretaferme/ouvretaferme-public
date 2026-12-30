@@ -107,6 +107,33 @@ class Distribution extends DistributionElement {
 	}
 
 	/**
+	 * Une date active à venir que personne ne livre, à qui il reste à choisir des producteurs. Celle dont
+	 * un producteur a annulé ou reporté sa livraison n'en est pas : ses badges (`DistributionUi::getHolderOff()`)
+	 * disent qui, et c'est ce que le bureau doit lire avant tout autre geste.
+	 */
+	public function isHolderNone(): bool {
+
+		$this->expects(['status', 'cDistributionHolder', 'cDistributionHolderOff', 'shopDate']);
+
+		return (
+			$this['status'] === Distribution::ACTIVE and
+			$this['cDistributionHolder']->empty() and
+			$this['cDistributionHolderOff']->empty() and
+			$this['shopDate']->isPast() === FALSE
+		);
+
+	}
+
+	/**
+	 * Une date à qui il reste à choisir des producteurs et dont le bureau peut les choisir : son jour du
+	 * calendrier, sa ligne, sa fiche et le tableau de bord mènent à « Choisir des producteurs »
+	 * (`DistributionUi::updateHolders()`), seule voie vers ce panneau pour une date que les onglets ne montrent pas.
+	 */
+	public function isHolderToChoose(): bool {
+		return ($this->isHolderNone() and $this->assertUpdateHolders());
+	}
+
+	/**
 	 * Une date annulée ne se déplace pas : ses paniers sont déduits ou reportés, plus personne n'y est
 	 * attendu, et la déplacer annoncerait aux adhérents un jour où rien ne se tient. Elle se rétablit
 	 * d'abord, puis se déplace.
@@ -118,6 +145,17 @@ class Distribution extends DistributionElement {
 
 		$this->expects(['status']);
 		return ($this['status'] === Distribution::ACTIVE);
+
+	}
+
+	/**
+	 * Un changement a quelqu'un à prévenir (`DistributionLib::fillNotifiedMoved()`) : un producteur qui a un
+	 * panier ou une commande à livrer, ou une personne de permanence, même quand rien ne se livre.
+	 */
+	public function hasNotified(): bool {
+
+		$this->expects(['cCustomerNotified', 'cProducerNotified']);
+		return ($this['cCustomerNotified']->notEmpty() or $this['cProducerNotified']->notEmpty());
 
 	}
 
@@ -149,7 +187,28 @@ class Distribution extends DistributionElement {
 	}
 
 	/**
-	 * Une date passée que livre un contrat archivé ne s'annule ni ne se rétablit plus : le bilan que
+	 * Une distribution vide se supprime au lieu de s'annuler, annulée ou non : personne n'y perd un panier.
+	 * `isEmpty` est posée par `DistributionLib::fillEmpty()`, qui dit ce qu'est une distribution vide.
+	 */
+	public function acceptDelete(): bool {
+
+		$this->expects(['isEmpty']);
+		return $this['isEmpty'];
+
+	}
+
+	/** Le bureau supprime la distribution. Le droit est celui de l'annulation, qu'elle remplace. */
+	public function assertDelete(): bool {
+		return ($this->acceptDelete() and $this->canCancel() and $this->acceptContractsOpen());
+	}
+
+	/** Un des deux gestes qui retirent la distribution, sous la même place à l'écran (`DistributionUi::getRemoveLabel()`). */
+	public function assertRemove(): bool {
+		return ($this->assertDelete() or ($this->assertCancel() and $this->acceptContractsOpen()));
+	}
+
+	/**
+	 * Une date passée que livre un contrat archivé ne s'annule, ne se supprime ni ne se rétablit plus : le bilan que
 	 * l'archivage a arrêté en dépend (chantier sans saison, lot 3). `hasContractArchived` est posée
 	 * par `BalanceLib::fillArchivedByDistributions()`.
 	 *
@@ -195,6 +254,18 @@ class Distribution extends DistributionElement {
 		$this->expects(['salesOpen']);
 
 		return ($this['salesOpen'] and $this->isSalesDeadlineAhead() === FALSE);
+
+	}
+
+	/**
+	 * Une date de contrat que son producteur livre. Celle dont il a reporté la livraison reste au contrat, et
+	 * le panier de ceux qui l'avaient est servi à une autre date, qui compte déjà.
+	 */
+	public function isServedByHolder(): bool {
+
+		$this->expects(['holderStatus']);
+
+		return ($this['holderStatus'] === DistributionHolder::ACTIVE);
 
 	}
 
@@ -311,6 +382,44 @@ class Distribution extends DistributionElement {
 	 */
 	public function hasSlotShared(): bool {
 		return (count($this->getSlots()) <= 1);
+	}
+
+	/** Les points de retrait ne sont plus ceux de `$eDistributionBefore`, la même date avant un enregistrement. */
+	public function hasPointChanged(Distribution $eDistributionBefore): bool {
+		return ($this['cPoint']->getIds() !== $eDistributionBefore['cPoint']->getIds());
+	}
+
+	/**
+	 * Les créneaux ne sont plus ceux de `$eDistributionBefore`, à la minute : une heure saisie n'a pas les
+	 * secondes que la base rend.
+	 */
+	public function hasSlotChanged(Distribution $eDistributionBefore): bool {
+
+		$getMinutes = fn(array $slot): array => [substr($slot[0], 0, 5), substr($slot[1], 0, 5)];
+
+		return (array_map($getMinutes, $this->getSlots()) !== array_map($getMinutes, $eDistributionBefore->getSlots()));
+
+	}
+
+	/**
+	 * Le point de retrait qui change d'heure, quand la distribution suit ses points avant comme après. Il se
+	 * lit point par point : celui qui rend son créneau alors que l'autre garde le même ne change rien aux
+	 * heures de la distribution, que `hasSlotChanged()` compare.
+	 */
+	public function getPointMoved(Distribution $eDistributionBefore): \shop\Point {
+
+		if($this['slotStart'] !== NULL or $eDistributionBefore['slotStart'] !== NULL or $this->hasPointChanged($eDistributionBefore)) {
+			return new \shop\Point();
+		}
+
+		$getMinutes = fn(?string $time): ?string => ($time === NULL) ? NULL : substr($time, 0, 5);
+		$getSlot = fn(\shop\Point $ePoint): array => [$getMinutes($ePoint['slotStart']), $getMinutes($ePoint['slotEnd'])];
+
+		return $this['cPoint']->find(
+			fn(\shop\Point $ePoint) => $getSlot($ePoint) !== $getSlot($eDistributionBefore['cPoint'][$ePoint['id']]),
+			limit: 1, default: new \shop\Point()
+		);
+
 	}
 
 	/**

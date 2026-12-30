@@ -6,9 +6,9 @@ namespace quotation;
  *
  * Ce qui s'y prouve :
  * 1. chaque ferme et chaque réponse qui a une adresse porte sa case, une invitation en attente
- *    n'en a pas, et les raccourcis rangent les rangées comme la colonne Réponse : une réponse sans
- *    compte sans réponse, une ferme qui a envoyé ayant répondu, une ferme à la même adresse et une
- *    ferme qui ne contribue pas ni l'un ni l'autre ;
+ *    n'en a pas, et chaque rangée est dans un groupe et un seul : une réponse sans compte parmi les
+ *    fermes sans réponse, une ferme à la même adresse avec celle qui a envoyé, une ferme qui ne
+ *    contribue pas hors de la collecte ;
  * 2. les destinataires sont les rangées cochées, dans l'ordre de l'écran, une fois par adresse, et
  *    une case qui ne nomme aucune rangée ne compte pas ;
  * 3. une ferme sortie du groupe depuis la fin d'une collecte n'a pas de case ;
@@ -42,7 +42,7 @@ class CommunityMessageTest extends CommunityDecorTest {
 
 		$eCollect = $this->seedCollect(new \DateTime(\Clock::date())->modify('+10 day')->format('Y-m-d'), TRUE, 'zzTest collecte message');
 
-		SubmissionLib::confirm($this->producers[self::NAME_PRODUCER_FIRST], new \Collection());
+		$this->answer($this->producers[self::NAME_PRODUCER_FIRST]);
 
 		InvitationLib::create(new Invitation(['community' => $this->eStructureNetwork, 'email' => self::EMAIL_INVITED]));
 
@@ -134,7 +134,7 @@ class CommunityMessageTest extends CommunityDecorTest {
 	}
 
 	/**
-	 * 1. Les cases et les raccourcis.
+	 * 1. Les cases et les groupes.
 	 */
 	public function testTargets(): void {
 
@@ -163,21 +163,16 @@ class CommunityMessageTest extends CommunityDecorTest {
 
 		$this->assertEquals(
 			[
-				self::EMAIL_INVITED => NULL,
-				self::NAME_PRODUCER_FIRST => CommunityMail::MESSAGE_ANSWERED,
-				self::NAME_PRODUCER_SECOND => NULL,
-				self::NAME_PRODUCER_SILENT => NULL,
-				self::NAME_RESPONSE => CommunityMail::MESSAGE_UNANSWERED,
+				CommunityLib::RESPONDENTS_UNANSWERED => [self::NAME_RESPONSE],
+				CommunityLib::RESPONDENTS_INVITED => [self::EMAIL_INVITED],
+				CommunityLib::RESPONDENTS_ANSWERED => [self::NAME_PRODUCER_FIRST, self::NAME_PRODUCER_SECOND],
+				CommunityLib::RESPONDENTS_OUT => [self::NAME_PRODUCER_SILENT],
 			],
-			array_map(fn(\Element $e) => $e['selectAnswer'], $rows),
-			'les raccourcis suivent la colonne Réponse, hors même adresse, ferme qui ne contribue pas et invitation sans case'
+			array_map(fn(array $group) => array_map(fn(\Element $e) => ($e instanceof Invitation) ? $e['email'] : $e['name'], $group), $data->eCollect['respondents']),
+			'chaque rangée est dans un groupe et un seul, la même adresse avec celle qui a répondu'
 		);
 
-		$this->assertEquals(
-			[['total' => 4], [CommunityMail::MESSAGE_UNANSWERED => 1, CommunityMail::MESSAGE_ANSWERED => 1]],
-			[$data->eCollect['messageTargets'], $data->eCollect['selectAnswers']],
-			'la collecte porte le nombre de cases et celui de chaque raccourci'
-		);
+		$this->assertEquals(['total' => 4], $data->eCollect['messageTargets'], 'la collecte porte le nombre de cases');
 
 	}
 

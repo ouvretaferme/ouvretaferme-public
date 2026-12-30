@@ -88,32 +88,6 @@ class ParserLib {
 
 	}
 
-	protected static $matchPackage = NULL;
-	protected static $matchDirectories = [];
-	protected static $matchMinId = 0;
-
-	/**
-	 * Check these directories to get existing IDs
-	 *
-	 * @param ReflectionPackage $package Current package
-	 * @param array $directories Répertoires où chercher des IDs déjà existants (par ordre croissant de version)
-	 * @param int $position Valeur minimale du lastId pour chercher des IDs déjà existants
-	 */
-	public static function setMatchId(\ReflectionPackage $package, array $directories, int $position) {
-		self::$matchPackage = $package;
-		self::$matchDirectories = $directories;
-		self::$matchMinId = $position;
-	}
-
-	/**
-	 * Reset directories list used to match existing IDs
-	 */
-	public static function resetMatchId() {
-		self::$matchPackage = NULL;
-		self::$matchDirectories = [];
-		self::$matchMinId = 0;
-	}
-
 	/**
 	 * Export all s() and p() string on an array with ID
 	 *
@@ -273,13 +247,7 @@ class ParserLib {
 
 					if(implode('', $currentString) !== '') {
 
-						$matchId = self::getMatchId($pathView, $currentString);
-
-						if($matchId !== NULL) {
-							$id = $matchId;
-						} else {
-							$id = IdLib::getNewId($package) * 1000;
-						}
+						$id = IdLib::getNewId($package) * 1000;
 
 						if($currentStringPlural) {
 							$messagesToTranslate[$id] = $currentString;
@@ -325,18 +293,10 @@ class ParserLib {
 			// Add translated string if there is a difference between view and its lang file
 			foreach($messagesChanged as $id => $text) {
 
-				$matchId = self::getMatchId($pathView, $text);
-
-				if($matchId !== NULL) {
-					$newId = $matchId;
+				if($id % 1000 !== 999) {
+					$newId = $id + 1;
 				} else {
-
-					if($id % 1000 !== 999) {
-						$newId = $id + 1;
-					} else {
-						$newId = IdLib::getNewId($package) * 1000;
-					}
-
+					$newId = IdLib::getNewId($package) * 1000;
 				}
 
 				$messagesToTranslate[$newId] = $text;
@@ -408,11 +368,11 @@ class ParserLib {
 						// Get string on plurial method's param
 						list($parsedId, $strings, $parsedKeys) = self::parsePlural($pathView, $tokens, $key);
 
-						if(is_array($newText) === FALSE or count($parsedKeys) !== count($newText)) {
-							throw new Exception("Expected plural form for new text");
-						}
-
 						if($parsedId === $id) {
+
+							if(is_array($newText) === FALSE or count($parsedKeys) !== count($newText)) {
+								throw new \Exception("Expected plural form for new text");
+							}
 
 							foreach($newText as $position => $newPluralText) {
 								self::formatNewText($tokens, $parsedKeys[$position], $newPluralText, $indentation);
@@ -491,45 +451,6 @@ class ParserLib {
 
 	}
 
-	protected static function getMatchId(string $pathView, string $currentString) {
-
-		if(self::$matchDirectories === []) {
-			return;
-		}
-
-		$currentString = (array)$currentString;
-
-		$directories = array_reverse(self::$matchDirectories);
-
-		$pathLang = MessageLib::pathToLang(self::$matchPackage, $pathView, \L::getDefaultLang());
-		$fileLang = substr($pathLang, strlen(self::$matchPackage->getPath()) + 1);
-
-		foreach($directories as $directory) {
-
-			$pathLangCheck = $directory.'/'.$fileLang;
-
-			$messages = ParserLib::extractFromLang($pathLangCheck);
-
-			foreach($messages as $id => $message) {
-
-				// On ne prend que les clés récentes pour éviter des conflits avec des chaines qui auraient changé de fichier
-				if($id < self::$matchMinId) {
-					continue;
-				}
-
-				if(
-					(count($currentString) === 2 and $currentString === $message) or // Plural
-					(count($currentString) === 1 and $currentString[0] === $message) // Singular
-				) {
-					return $id;
-				}
-
-			}
-
-		}
-
-	}
-
 	/**
 	 * Return all custom methods
 	 *
@@ -543,10 +464,10 @@ class ParserLib {
 	 * Register a custom method
 	 *
 	 * @param int $key
-	 * @param string $currentMethod
+	 * @param string $currentMethod NULL outside a custom method
 	 * @param array $currentMethodArguments
 	 */
-	protected static function registerCustom(int $key, string &$currentMethod, array &$currentMethodArguments) {
+	protected static function registerCustom(int $key, ?string &$currentMethod, ?array &$currentMethodArguments) {
 
 		if($currentMethod === NULL) {
 			return;
@@ -850,7 +771,62 @@ class ParserLib {
 			throw new \Exception("String '".$content."' must not contain \\\\n, \\\\r or \\\\t characters in '".$pathView."'");
 		}
 
-		return eval('return '.$content.';');
+		// Un jeton T_CONSTANT_ENCAPSED_STRING n'a ni variable ni expression : ses séquences d'échappement se lisent comme PHP les lit
+		$literal = ltrim($content, 'bB');
+		$value = substr($literal, 1, -1);
+
+		if($literal[0] === '\'') {
+			return preg_replace('/\\\\([\\\\\'])/', '$1', $value);
+		}
+
+		return preg_replace_callback('/\\\\(?:([nrtvef\\\\$"])|([0-7]{1,3})|[xX]([0-9A-Fa-f]{1,2})|u\{([0-9A-Fa-f]*)\}?)/', function(array $match): string {
+
+			if($match[1] !== NULL) {
+				return match($match[1]) {
+					'n' => "\n",
+					'r' => "\r",
+					't' => "\t",
+					'v' => "\v",
+					'e' => "\e",
+					'f' => "\f",
+					'\\', '$', '"' => $match[1],
+				};
+			} else if($match[2] !== NULL) {
+
+				if(octdec($match[2]) > 0xFF) {
+					trigger_error('Octal escape sequence overflow \\'.$match[2].' is greater than \\377', E_USER_WARNING);
+				}
+
+				return chr(octdec($match[2]) & 0xFF);
+
+			} else if($match[3] !== NULL) {
+				return chr(hexdec($match[3]));
+			} else if(str_ends_with($match[0], '}') === FALSE or $match[4] === '') {
+				throw new \ParseError('Invalid UTF-8 codepoint escape sequence');
+			} else if(strlen(ltrim($match[4], '0')) > 6 or hexdec($match[4]) > 0x10FFFF) {
+				throw new \ParseError('Invalid UTF-8 codepoint escape sequence: Codepoint too large');
+			} else {
+				return self::encodeCodePoint(hexdec($match[4]));
+			}
+
+		}, $value, flags: PREG_UNMATCHED_AS_NULL);
+
+	}
+
+	/**
+	 * Le point de code en UTF-8, comme PHP écrit `\u{…}` : un demi-codet (D800 à DFFF) s'écrit aussi, là où mb_chr() le refuse
+	 */
+	private static function encodeCodePoint(int $code): string {
+
+		if($code < 0x80) {
+			return chr($code);
+		} else if($code < 0x800) {
+			return chr(0xC0 | ($code >> 6)).chr(0x80 | ($code & 0x3F));
+		} else if($code < 0x10000) {
+			return chr(0xE0 | ($code >> 12)).chr(0x80 | (($code >> 6) & 0x3F)).chr(0x80 | ($code & 0x3F));
+		} else {
+			return chr(0xF0 | ($code >> 18)).chr(0x80 | (($code >> 12) & 0x3F)).chr(0x80 | (($code >> 6) & 0x3F)).chr(0x80 | ($code & 0x3F));
+		}
 
 	}
 
@@ -935,7 +911,19 @@ class ParserLib {
 		$content = file_get_contents($pathView);
 
 		// Getting file content with token_get_all()
-		$tokens = token_get_all($content);
+		$tokens = [];
+
+		foreach(token_get_all($content) as $token) {
+
+			// giveIds() writes \L::s() in a namespaced file, where \L is a single token for PHP: split it so that L is found in every view
+			if($token[0] === T_NAME_FULLY_QUALIFIED and $token[1] === '\\L') {
+				$tokens[] = [T_NS_SEPARATOR, '\\', $token[2]];
+				$tokens[] = [T_STRING, 'L', $token[2]];
+			} else {
+				$tokens[] = $token;
+			}
+
+		}
 
 		return $tokens;
 

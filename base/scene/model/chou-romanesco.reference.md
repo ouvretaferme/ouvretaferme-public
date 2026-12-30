@@ -42,3 +42,11 @@ Plant adulte en fin de saison, au potager, la pomme formée mais pas encore réc
 ## Jugement à l'aveugle
 
 Lot 16, contre l'artichaut, le chou-fleur, le tournesol et le fenouil : 3 sur 3, dont un sûr. Deuxième hypothèse : brocoli ou chou-fleur vert.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un ananas à piquants clairsemés.
+- Trait retenu : une pyramide de trente cônes serrés, en spirale.
+- Couleurs : inchangées.
+- Triangles 298 avant, 281 après, maximum 300.
+- Les feuilles n'ont pas de côte claire, à la différence des autres choux : les quatre couleurs sont prises.
+- Source : cette fiche, aucune photo mesurée.

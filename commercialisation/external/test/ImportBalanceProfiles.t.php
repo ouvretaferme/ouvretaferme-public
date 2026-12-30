@@ -60,11 +60,11 @@ class ImportBalanceProfilesTest extends ImportFixtureTest {
 		$eLineBalance = $cLineBalance->first();
 		$eLineInvoice = LineLib::getByDocument($eDocumentInvoice)->first();
 
-		$this->assertFalse(in_array($eProductShipping['id'], MappingLib::getFromQuery($this->eStructure, $eLineBalance, 'livraison')->getIds(), TRUE), 'la recherche d\'un ticket de balance ne rend pas la livraison');
-		$this->assertFalse(in_array($eProductBox['id'], MappingLib::getFromQuery($this->eStructure, $eLineBalance, $queryBox)->getIds(), TRUE), 'la recherche d\'un ticket de balance ne rend pas la composition');
-		$this->assertTrue(in_array($eProductShipping['id'], MappingLib::getFromQuery($this->eStructure, $eLineInvoice, 'livraison')->getIds(), TRUE), 'la recherche d\'une facture rend la livraison');
-		$this->assertTrue(in_array($eProductBox['id'], MappingLib::getFromQuery($this->eStructure, $eLineInvoice, $queryBox)->getIds(), TRUE), 'la recherche d\'une facture rend la composition');
-		$this->assertFalse(in_array($eProductService['id'], MappingLib::getFromQuery($this->eStructure, $eLineInvoice, $queryService)->getIds(), TRUE), 'la recherche d\'une facture ne rend pas le service');
+		$this->assertFalse(in_array($eProductShipping['id'], MappingLib::getFromQuery($this->eStructure, $eLineBalance, 'livraison')[0]->getIds(), TRUE), 'la recherche d\'un ticket de balance ne rend pas la livraison');
+		$this->assertFalse(in_array($eProductBox['id'], MappingLib::getFromQuery($this->eStructure, $eLineBalance, $queryBox)[0]->getIds(), TRUE), 'la recherche d\'un ticket de balance ne rend pas la composition');
+		$this->assertTrue(in_array($eProductShipping['id'], MappingLib::getFromQuery($this->eStructure, $eLineInvoice, 'livraison')[0]->getIds(), TRUE), 'la recherche d\'une facture rend la livraison');
+		$this->assertTrue(in_array($eProductBox['id'], MappingLib::getFromQuery($this->eStructure, $eLineInvoice, $queryBox)[0]->getIds(), TRUE), 'la recherche d\'une facture rend la composition');
+		$this->assertFalse(in_array($eProductService['id'], MappingLib::getFromQuery($this->eStructure, $eLineInvoice, $queryService)[0]->getIds(), TRUE), 'la recherche d\'une facture ne rend pas le service');
 
 	}
 

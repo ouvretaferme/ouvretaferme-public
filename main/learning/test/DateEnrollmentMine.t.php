@@ -6,7 +6,8 @@ require_once __DIR__.'/LearningDateFixture.t.php';
 /**
  * Ce que la personne inscrite à une date lit de sa place (G199e) : les annulées qui restent dans
  * « Mes inscriptions » jusqu'à la fin de leur date, l'annulation faite depuis cette liste qui y garde
- * la ligne, sa place que la carte d'une formation datée dit avec le jour de sa date, le prix qu'elle
+ * la ligne, la formation dont elle a suivi une date qui reste « À suivre » tant qu'elle a de quoi lire
+ * (G241), sa place que la carte d'une formation datée dit avec le jour de sa date, le prix qu'elle
  * réglera au réseau, que le formulaire rappelle avant l'envoi, et le retour vers sa demande que
  * l'écran qui suit l'envoi ne donne qu'à un compte connecté.
  *
@@ -56,6 +57,119 @@ class DateEnrollmentMineTest extends LearningDateFixtureTest {
 		$this->moveDate($eDate, -2);
 
 		$this->assertEquals([], $lines(DateEnrollmentLib::getUpcomingByUser($this->eUserReader, withCanceled: TRUE)), 'la date finie, elle quitte la liste');
+
+	}
+
+	/**
+	 * « À suivre » garde la formation dont la personne a suivi une date, qu'elle ait commencé les leçons ou
+	 * non, avec le nombre de leçons qui lui restent. N'y entrent pas une date à venir, une place annulée ou
+	 * à confirmer, une formation sans leçon écrite ou repassée en brouillon, ni la place d'une autre personne.
+	 */
+	public function testFollowedToRead(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourseFollowed] = $this->seedCourse(quiz: FALSE);
+		$eUser = $this->createPerson();
+
+		$add = function(string $status, int $offset, bool $written = TRUE, \user\User $eUserPlace = new \user\User()) use($eUser): Course {
+
+			$eCourse = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONSITE);
+
+			if($written) {
+				$this->createLessonWritten($this->createChapter($eCourse, 'zzTest module'), 'zzTest leçon', 10);
+			} else {
+				$this->createLesson($this->createChapter($eCourse, 'zzTest module'), 'zzTest leçon vide', 10);
+			}
+
+			$this->enroll($this->createDate($eCourse, $offset), $eUserPlace->empty() ? $eUser : $eUserPlace, $status);
+
+			return $eCourse;
+
+		};
+
+		$this->enroll($this->createDate($eCourseFollowed, -2), $eUser, DateEnrollment::CONFIRMED);
+
+		$eCourseDraft = $add(DateEnrollment::CONFIRMED, -2);
+		$eCourseDraft['status'] = Course::DRAFT;
+		CourseLib::update($eCourseDraft, ['status']);
+
+		$excluded = [
+			'date à venir' => $add(DateEnrollment::CONFIRMED, 5),
+			'place annulée' => $add(DateEnrollment::CANCELED, -2),
+			'place à confirmer' => $add(DateEnrollment::REQUESTED, -2),
+			'sans leçon écrite' => $add(DateEnrollment::CONFIRMED, -2, written: FALSE),
+			'repassée en brouillon' => $eCourseDraft,
+			'place d\'une autre personne' => $add(DateEnrollment::CONFIRMED, -2, eUserPlace: $this->createPerson()),
+		];
+
+		$this->actAs($eUser);
+		$data = $this->executeView('mes-formations', []);
+		$this->actAs($this->eUserAdmin);
+
+		if($this->assertDecorPresent($data instanceof \stdClass, 'Mes formations s\'ouvre ('.(is_string($data) ? $data : 'vue').')') === FALSE) {
+			return;
+		}
+
+		$this->assertEquals([$eCourseFollowed['id']], $data->cCourseRunning->getIds(), '« À suivre » garde la seule formation qui reste à lire');
+		$this->assertEquals([1, 10, FALSE], [$data->cCourseRunning->first()['remaining'], $data->cCourseRunning->first()['remainingMinutes'], $data->cCourseRunning->first()['started']], 'avec sa leçon à faire, pas commencée');
+
+		foreach($excluded as $case => $eCourse) {
+			$this->assertFalse($data->cCourseDone->offsetExists($eCourse['id']), $case.' : ni « Suivies en entier »');
+		}
+
+	}
+
+	/**
+	 * La formation suivie à une date n'y est qu'une fois quand la personne a aussi commencé les leçons, et
+	 * passe sous « Suivies en entier » la dernière leçon faite.
+	 */
+	public function testFollowedOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+		$eUser = $this->createPerson();
+
+		$this->enroll($this->createDate($eCourse, -2), $eUser, DateEnrollment::CONFIRMED);
+
+		$eEnrollment = $this->enrollReader($eCourse, $eUser);
+
+		$lists = function() use($eUser): array {
+
+			$this->actAs($eUser);
+			$data = $this->executeView('mes-formations', []);
+			$this->actAs($this->eUserAdmin);
+
+			return [$data->cCourseRunning->getIds(), $data->cCourseDone->getIds()];
+
+		};
+
+		$this->assertEquals([[$eCourse['id']], []], $lists(), 'inscrite aux leçons, une seule fois « À suivre »');
+
+		$eLesson = ChapterLib::getByCourse($eCourse)->first()['cLesson']->first();
+		ProgressLib::done($eEnrollment, $eLesson);
+
+		$this->assertEquals([[], [$eCourse['id']]], $lists(), 'la dernière leçon faite, « Suivies en entier »');
+
+	}
+
+	/**
+	 * La place de la personne à la date, dans l'état demandé.
+	 */
+	private function enroll(Date $eDate, \user\User $eUser, string $status): void {
+
+		$eDateEnrollment = ($status === DateEnrollment::REQUESTED)
+			? $this->enrollRequested($eDate, $eUser)
+			: $this->enrollConfirmed($eDate, $eUser);
+
+		if($status === DateEnrollment::CANCELED) {
+			DateEnrollmentLib::cancel($eDateEnrollment, DateEnrollment::USER);
+		}
 
 	}
 
@@ -236,6 +350,7 @@ class DateEnrollmentMineTest extends LearningDateFixtureTest {
 			DateEnrollmentLib::fillCounts(new \Collection([$eDateEnrollment['date']]));
 			DateEnrollmentLib::fillLessons(new \Collection([$eDateEnrollment]));
 			DateEnrollmentLib::fillAccount($eDateEnrollment);
+			DateEnrollmentLib::prepareLevels($eDateEnrollment);
 
 			return new DatePublicUi($eStructure, $eCommunity, FALSE)->getSent($eDateEnrollment);
 

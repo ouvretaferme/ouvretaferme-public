@@ -105,12 +105,12 @@ class UserUi {
 		}
 
 		if($eUser['roleProducer']) {
-			$start = '<p>'.s("Pour travailler avec le logiciel comme producteur, nous vous suggérons de créer un compte personnel avec vos nom et prénom.").'</p>';
-			$start .= '<p>'.s("Vous pourrez créer votre ferme ou rejoindre une ferme existante et profiter de toutes les fonctionnalités juste après !<br/>Vous pourrez également inviter autant de collègues que nécessaire dans votre équipe.").'</p>';
+			$start = '<p>'.s("Pour travailler avec le logiciel comme producteur, créez de préférence un compte personnel avec vos nom et prénom.").'</p>';
+			$start .= '<p>'.s("Vous pourrez ensuite créer votre structure ou en rejoindre une, et inviter les membres de votre équipe.").'</p>';
 		} else if($eUser['roleConsultant']) {
-			$start = '<p>'.s("Pour travailler avec le logiciel comme structure d'accompagnement, nous vous suggérons de créer un compte personnel avec vos nom et prénom.").'</p>';
+			$start = '<p>'.s("Pour travailler avec le logiciel comme structure d'accompagnement, créez de préférence un compte personnel avec vos nom et prénom.").'</p>';
 		} else if($eUser['roleTeacher']) {
-			$start = '<p>'.s("Pour travailler avec le logiciel comme organisme de formation, nous vous suggérons de créer un compte personnel avec vos nom et prénom.").'</p>';
+			$start = '<p>'.s("Pour travailler avec le logiciel comme organisme de formation, créez de préférence un compte personnel avec vos nom et prénom.").'</p>';
 		} else {
 			return '';
 		}
@@ -122,12 +122,27 @@ class UserUi {
 
 	}
 
+	/** L'inscription à ce type de compte. */
+	public static function urlSignUp(User $eUser): string {
+
+		if($eUser['roleProducer']) {
+			return '/inscription/producteur';
+		} else if($eUser['roleConsultant']) {
+			return '/inscription/accompagnement';
+		} else if($eUser['roleTeacher']) {
+			return '/inscription/formation';
+		} else {
+			return '/inscription/client';
+		}
+
+	}
+
 	/**
 	 * Groups all the social signup forms
 	 *
 	 * @return string
 	 */
-	public function signUp(string $page, User $eUser, \structure\Invite $eInvite, ?string $redirect = NULL, string $origin = ''): string {
+	public function signUp(string $page, User $eUser, \structure\Invite $eInvite, ?string $redirect = NULL, string $origin = '', ?string $source = NULL): string {
 
 		$form = new \util\FormUi([
 			'firstColumnSize' => 40
@@ -136,6 +151,11 @@ class UserUi {
 		$h = $form->openAjax($page, ['id' => 'user-signup', 'autocomplete' => 'off', 'style' => 'max-width: 768px; margin: auto']);
 
 			$h .= $form->hidden('redirect', $redirect);
+
+			// Hors de `#user-signup-fields`, que le choix du type de client remplace
+			if($source !== NULL) {
+				$h .= $form->hidden('source', $source);
+			}
 
 			$h .= '<div id="user-signup-fields">';
 				$h .= $this->getSignUpFields($eUser, $eInvite, $origin);
@@ -160,7 +180,7 @@ class UserUi {
 
 	public static function getTosLabel(): string {
 
-		return s("J'accepte les <link>conditions générales d'utilisation</link>", ['link' => '<a href="'.UserSetting::TOS_URL.'" target="_blank">']);
+		return s("J'accepte les <link>conditions générales d'utilisation</link>", ['link' => '<a href="'.\main\SiteUi::url(UserSetting::TOS_URL).'" target="_blank">']);
 
 	}
 
@@ -188,7 +208,15 @@ class UserUi {
 
 		} else {
 			$h .= $form->hidden('type', \user\User::PRIVATE);
-			$h .= $form->dynamicGroups($e, ['firstName', 'lastName', 'email', 'deliveryCountry']);
+			$h .= $form->dynamicGroups($e, ['firstName', 'lastName', 'email', 'deliveryCountry'], [
+				'email' => function(\PropertyDescriber $d) use($eInvite) {
+
+					if($eInvite->isNetworkMember() and $eInvite['email'] !== NULL) {
+						$d->after = '<div class="form-info">'.s("L'invitation est réservée à cette adresse.").'</div>';
+					}
+
+				}
+			]);
 		}
 
 		$h .= new \user\UserUi()->getPasswordFields($form);
@@ -326,7 +354,7 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 	public function updateEmail(User $eUser): string {
 
 		if($eUser['bounce'] === TRUE) {
-			$h = \main\DesignUi::getCallout('warning', s("Le dernier e-mail que nous avons tenté de vous adresser a été rejeté, car votre adresse e-mail semble incorrecte. Veuillez s'il vous plait la mettre à jour avant de continuer sur {siteName}.", self::getBrandVariables(self::getAccountBrand($eUser))));
+			$h = \main\DesignUi::getCallout('warning', s("Le dernier e-mail envoyé à votre adresse a été rejeté. Mettez-la à jour avant de continuer sur {siteName}.", self::getBrandVariables(self::getAccountBrand($eUser))));
 		} else {
 			$h = '';
 		}
@@ -400,7 +428,7 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 	/**
 	 * Change a password
 	 */
-	public function updatePassword(User $eUser, ?string $hash = NULL, ?string $email = NULL): string {
+	public function updatePassword(User $eUser, ?string $hash = NULL, ?string $email = NULL, ?string $emailHash = NULL): string {
 
 		$form = new \util\FormUi();
 
@@ -420,6 +448,7 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 
 			$h .= $form->hidden('hash', $hash);
 			$h .= $form->hidden('email', $email);
+			$h .= $form->hidden('emailHash', $emailHash);
 
 		} else if($eUser['canUpdate']['hasPassword'] === FALSE) {
 
@@ -527,7 +556,7 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 
 		$h = '<div class="util-cards util-cards-2 mb-2">';
 			$h .= '<div class="util-deck">';
-				$h .= \main\DesignUi::getDeckHead('moon-fill', 'settings', s("Menu de gauche en couleur"), s("Sur ordinateur et tablette"), aside: $this->toggleNav($eUser));
+				$h .= \main\DesignUi::getDeckHead('moon-fill', 'settings', s("Menu de gauche en couleur"), s("Dans vos structures, sur ordinateur et tablette"), aside: $this->toggleNav($eUser));
 			$h .= '</div>';
 		$h .= '</div>';
 
@@ -546,6 +575,16 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 			}
 		], $eUser['nav'] === User::DARK);
 
+	}
+
+	/** L'adresse échappée, qui passe à la ligne après « @ » plutôt qu'au milieu d'un mot quand sa colonne est étroite. */
+	public static function getBreakableEmail(string $email): string {
+		return str_replace('@', '@<wbr>', encode($email));
+	}
+
+	/** Un compte se reconnaît à son adresse, et à son nom quand il n'en a pas. */
+	public static function getEmailOrName(User $eUser): string {
+		return ($eUser['email'] === NULL) ? $eUser->getName() : self::getBreakableEmail($eUser['email']);
 	}
 
 	/**
@@ -606,9 +645,11 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 	/**
 	 * Get the subject the text and html body of the email to reset the password mail.
 	 *
+	 * `$emailHash` prouve la boite de réception (`EmailLib::computeHash()`) et ne part que dans ce courriel.
+	 *
 	 * @return [string, string, string]
 	 */
-	public static function getForgottenPasswordMail(string $hash, User $eUser, ?string $loginToken = NULL): array {
+	public static function getForgottenPasswordMail(string $hash, User $eUser, ?string $loginToken = NULL, ?string $emailHash = NULL): array {
 
 		$eUser->expects(['email']);
 
@@ -625,7 +666,7 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 				s("Réinitialiser votre mot de passe"),
 				$content,
 				buttonLabel: s("Choisir un nouveau mot de passe"),
-				buttonUrl: self::getForgottenPasswordLink($hash, $eUser),
+				buttonUrl: self::getForgottenPasswordLink($hash, $eUser, $emailHash),
 				buttonNote: s("Ce lien est valable 24 heures."),
 				asideTitle: s("Ce n'est pas vous ?"),
 				asideText: s("Ignorez ce message. Votre mot de passe reste celui que vous connaissez, et personne ne peut le changer sans ce lien."),
@@ -641,7 +682,7 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 			$content,
 			buttonLabel: s("Me connecter maintenant"),
 			buttonUrl: LoginLinkUi::getLink($loginToken, $eUser),
-			buttonNote: s("Ce lien est valable dix minutes et ne sert qu'une fois.").'<br/><br/>'.s("<link>Choisir un nouveau mot de passe</link> (valable 24 heures)", ['link' => '<a href="'.encode(self::getForgottenPasswordLink($hash, $eUser)).'" style="color: '.\main\MailSoftwareUi::ACCENT.';">']),
+			buttonNote: s("Ce lien est valable dix minutes et ne sert qu'une fois.").'<br/><br/>'.s("<link>Choisir un nouveau mot de passe</link> (valable 24 heures)", ['link' => '<a href="'.encode(self::getForgottenPasswordLink($hash, $eUser, $emailHash)).'" style="color: '.\main\MailSoftwareUi::ACCENT.';">']),
 			asideTitle: s("Ce n'est pas vous ?"),
 			asideText: s("Ignorez ce message. Sans ces liens, personne ne peut se connecter à votre place ni changer votre mot de passe."),
 			brand: $brand
@@ -649,11 +690,15 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 
 	}
 
-	public static function getForgottenPasswordLink(string $hash, User $eUser): string {
+	/**
+	 * Sans `$emailHash`, le nouveau mot de passe choisi par ce lien ne vérifie pas l'adresse : un administrateur lit le lien
+	 * à l'écran avant de le donner, et l'ouvrir ne prouve pas la boite.
+	 */
+	public static function getForgottenPasswordLink(string $hash, User $eUser, ?string $emailHash = NULL): string {
 
 		$eUser->expects(['email']);
 
-		return self::getAccountUrl('reset', $eUser).'?hash='.$hash.'&email='.urlencode($eUser['email']);
+		return self::getAccountUrl('reset', $eUser).'?hash='.$hash.'&email='.urlencode($eUser['email']).($emailHash === NULL ? '' : '&emailHash='.urlencode($emailHash));
 
 	}
 
@@ -790,13 +835,13 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 		return \main\MailSoftwareUi::format(
 			$title,
 			heroTitle: s("Votre compte est créé.<br/>Bienvenue sur {siteName}."),
-			heroText: s("Créez votre ferme, si ce n'est pas déjà fait, et toutes les fonctionnalités s'ouvriront en même temps."),
+			heroText: s("Créez votre structure, si ce n'est pas déjà fait, pour commencer à utiliser {siteName}."),
 			heroImage: \main\MailSoftwareUi::image('mascot.png'),
 			buttonLabel: s("Créer ma ferme"),
 			buttonUrl: \Lime::getUrl().'/',
 			chips: self::getSignUpChips(),
 			asideTitle: s("Vérifiez votre adresse"),
-			asideText: s("Nous devons confirmer que <b>{email}</b> est bien à vous. <link>Vérifier mon adresse e-mail</link><br/>Si vous n'avez pas créé de compte sur {siteName}, ignorez cet e-mail.", [
+			asideText: s("Confirmez que <b>{email}</b> est bien votre adresse. <link>Vérifier mon adresse e-mail</link><br/>Si vous n'avez pas créé de compte sur {siteName}, ignorez cet e-mail.", [
 				'email' => encode($eUser['email']),
 				'link' => \main\MailSoftwareUi::linkTag(self::getVerifyLink($eUser)),
 			])
@@ -826,9 +871,9 @@ Vous recevrez alors un e-mail contenant un lien vous permettant d'en choisir un 
 		$title = s("Bienvenue sur {siteName} !", $variables);
 
 		if($eUser->isMember()) {
-			$role = s("Vous pouvez désormais créer la page de votre ferme pour commencer à utiliser le service !");
+			$role = s("Vous pouvez désormais créer votre structure pour commencer à utiliser le logiciel.");
 		} else {
-			$role = s("Vous pouvez désormais commander en ligne les produits de vos producteurs locaux préférés !");
+			$role = s("Vous pouvez désormais commander en ligne auprès de vos producteurs.");
 		}
 
 		$text = s("Bonjour,
@@ -873,13 +918,21 @@ L'équipe", ['how' => self::getSignUpType($eUser, $variables), 'role' => $role, 
 		return self::getAccountUrl('verify', $eUser).'?hash='.urlencode(EmailLib::computeHash($eUser));
 	}
 
-	public static function getCloseMail(User $eUser): array {
+	/**
+	 * `$hasApiAccess` : la personne avait une clé d'API ou une application autorisée, que la demande a révoquées
+	 * (`DropLib::requestClose()`).
+	 */
+	public static function getCloseMail(User $eUser, bool $hasApiAccess): array {
 
 		$brand = self::getAccountBrand($eUser);
 		$variables = self::getBrandVariables($brand);
 
 		$content = '<p>'.s("Bonjour,").'</p>';
-		$content .= '<p>'.s("Vous avez décidé de fermer votre compte sur {siteName}. Nous avons bien enregistré votre demande.", $variables).'</p>';
+		$content .= '<p>'.s("Vous avez demandé la suppression de votre compte sur {siteName}.", $variables).'</p>';
+
+		if($hasApiAccess) {
+			$content .= '<p>'.s("Vos clés d'API et les accès des applications que vous avez autorisées sont révoqués, et le resteront si vous changez d'avis.").'</p>';
+		}
 
 		return \main\MailSoftwareUi::format(
 			s("Fermeture de votre compte {siteName}", $variables),
@@ -978,7 +1031,7 @@ L'équipe", ['how' => self::getSignUpType($eUser, $variables), 'role' => $role, 
 					User::PRO => s("Professionnel"),
 				];
 				$d->attributes = [
-					'columns' => 2,
+					'columns' => 'pair',
 					'callbackRadioAttributes' => fn() => [
 						'onclick' => 'User.changeCustomerType(this);',
 					]
@@ -1016,7 +1069,7 @@ L'équipe", ['how' => self::getSignUpType($eUser, $variables), 'role' => $role, 
 				$d->placeholder = $d->label;
 				$d->prepend = \Asset::icon('telephone');
 				// Le numéro d'un administrateur reçoit le code de sa connexion : il ne se pose que par le serveur
-				$d->attributes = fn(\util\FormUi $form, User $e) => $e->isSuperAccount() ? ['disabled' => 'disabled'] : [];
+				$d->attributes = fn(\util\FormUi $form, User $e) => ['inputmode' => 'tel'] + ($e->isSuperAccount() ? ['disabled' => 'disabled'] : []);
 				break;
 
 			case 'birthDate' :

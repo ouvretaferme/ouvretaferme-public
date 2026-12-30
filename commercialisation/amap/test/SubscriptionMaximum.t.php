@@ -281,7 +281,7 @@ class SubscriptionMaximumTest extends SubscriptionFixtureTest {
 
 		$eContract = new Contract(['profile' => Contract::SEASON_BASKET, 'absencesMin' => self::ABSENCES_MIN, 'absencesMax' => self::ABSENCES_MAX, 'distributionsMin' => NULL]);
 
-		$eSubscription = new Subscription(['contract' => $eContract, 'startAt' => $cDistribution[4]['shopDate']['deliveryDate'], 'endAt' => $cDistribution[self::WEEKS]['shopDate']['deliveryDate'], 'cDistributionContract' => $cDistribution]);
+		$eSubscription = new Subscription(['contract' => $eContract, 'startAt' => $cDistribution[4]['shopDate']['deliveryDate'], 'endAt' => $cDistribution[self::WEEKS]['shopDate']['deliveryDate'], 'cDistributionContract' => $cDistribution, 'shopDatesRefusing' => []]);
 
 		$absencesBefore = SubscriptionLib::getAbsencesBefore($eSubscription);
 		$cDistributionRemaining = SubscriptionLib::getRemaining($eSubscription);
@@ -310,7 +310,7 @@ class SubscriptionMaximumTest extends SubscriptionFixtureTest {
 
 		$eSubscriptionFrom = new Subscription(['absencesSigned' => 2, 'absencesBefore' => 1]);
 
-		$line = fn(string $status, string $date) => new SubscriptionDistribution(['status' => $status, 'distribution' => new Distribution(['shopDate' => new \shop\Date(['deliveryDate' => $date])])]);
+		$line = fn(string $status, string $date) => new SubscriptionDistribution(['status' => $status, 'postponedTo' => new Distribution(), 'distribution' => new Distribution(['shopDate' => new \shop\Date(['deliveryDate' => $date])])]);
 
 		$cSubscriptionDistribution = new \Collection([
 			$line(SubscriptionDistribution::ABSENT, '2026-06-11'),

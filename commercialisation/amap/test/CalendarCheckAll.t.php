@@ -111,8 +111,8 @@ class CalendarCheckAllTest extends DistributionFixtureTest {
 		$calendar = $this->holderCalendar($eProducer, $cDistribution, $dates[0], $dates[7]);
 
 		$this->assertEquals(
-			[8, DistributionHolder::CANCELED, 7, TRUE],
-			[$calendar['total'], $calendar['months'][substr($dates[0], 0, 7)][$cDistribution->first()['id']]['lock'], $calendar['open'], \shop\DateUi::hasCheckAll($calendar['open'])],
+			[8, TRUE, 7, TRUE],
+			[$calendar['total'], $calendar['months'][substr($dates[0], 0, 7)][$cDistribution->first()['id']]['isSkipped'], $calendar['open'], \shop\DateUi::hasCheckAll($calendar['open'])],
 			'la livraison annulée est comptée parmi celles que « Tout cocher » touche'
 		);
 

@@ -136,7 +136,7 @@ new \bank\BankAccountPage(function($data) {
 			throw new RedirectAction($urlOrigin.'&success=bank\\Import::'.$eImport['status']);
 		}
 
-		throw new RedirectAction(\structure\StructureUi::urlBankOperations($data->eStructure).'?success=bank\\Import::'.$eImport['status']);
+		throw new RedirectAction(\structure\StructureUi::urlBankOperations($data->eStructure).'?bankAccount='.$eImport['account']['id'].'&success=bank\\Import::'.$eImport['status']);
 
 	});
 

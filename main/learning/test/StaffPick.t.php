@@ -424,6 +424,38 @@ class StaffPickTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
+	 * Un encadrant ajouté se range après tous les autres, même quand des retraits ont laissé des trous
+	 * dans leurs rangs.
+	 */
+	public function testAddedAfterRemovals(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse = $this->createCourse($this->eStructureNetwork, Course::DRAFT, Course::PRIVATE);
+
+		foreach(['Ada', 'Bob', 'Cléo', 'Dan', 'Eve'] as $name) {
+			$this->pick($eCourse, $this->createSupervisor($this->eStructureNetwork, ['name' => 'zzTest '.$name])['id'], 'formatrice', FALSE);
+		}
+
+		$getNames = fn(): array => array_values(StaffLib::getByCourse($eCourse)->makeArray(fn(Staff $eStaff) => substr($eStaff['supervisor']['name'], 7)));
+
+		$this->assertEquals(['Ada', 'Bob', 'Cléo', 'Dan', 'Eve'], $getNames(), 'les cinq encadrants dans leur ordre d\'ajout');
+
+		foreach(StaffLib::getByCourse($eCourse)->slice(0, 2) as $eStaff) {
+			$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/staff:doDelete', ['id' => (string)$eStaff['id']]), 'encadrant retiré');
+		}
+
+		$this->pick($eCourse, $this->createSupervisor($this->eStructureNetwork, ['name' => 'zzTest Fay'])['id'], 'formatrice', FALSE);
+
+		$this->assertEquals(['Cléo', 'Dan', 'Eve', 'Fay'], $getNames(), 'la nouvelle après la dernière');
+
+	}
+
+	/**
 	 * Une personne par le chemin que prendra son panneau : l'élément du Lib, `build()` sur sa
 	 * liste, puis `SupervisorLib::create()`. Rendue relue.
 	 */

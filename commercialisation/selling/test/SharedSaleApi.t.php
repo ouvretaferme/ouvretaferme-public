@@ -315,12 +315,14 @@ class SharedSaleApiTest extends \catalog\CatalogFixtureTest {
 			if($item['name'] === 'Article de '.$this->eStructure['id']) {
 				$this->assertTrue(array_key_exists('accountNumber', $item), 'la ligne de l\'animateur garde son compte comptable');
 				$this->assertTrue(array_key_exists('discountable', $item), 'et sa remise');
+				$this->assertTrue(array_key_exists('locked', $item), 'et la valeur calculée, que sa modification exige');
 				$this->assertFalse(array_key_exists('structure', $item));
 			} else {
 				$this->assertEquals($eSaleOther['id'], $item['sale'] ?? NULL, 'la ligne d\'un producteur dit sa vente');
 				$this->assertEquals($eSaleOther['structure']['id'], $item['structure'] ?? NULL, 'la ligne d\'un producteur dit son producteur');
 				$this->assertFalse(array_key_exists('accountNumber', $item), 'le compte comptable du producteur ne sort pas');
 				$this->assertFalse(array_key_exists('discountable', $item), 'ni sa remise, que seule sa page de vente montre');
+				$this->assertFalse(array_key_exists('locked', $item), 'ni la valeur calculée d\'un article que l\'animateur ne modifie pas');
 			}
 
 		}

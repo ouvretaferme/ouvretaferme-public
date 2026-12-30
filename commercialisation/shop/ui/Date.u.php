@@ -60,7 +60,7 @@ class DateUi {
 
 		$h = \main\DesignUi::getTitle(
 			'h3',
-			\Asset::icon('calendar3').'&nbsp;&nbsp;'.s("Prochaines ventes"),
+			\Asset::icon('calendar3').' '.s("Prochaines ventes"),
 			$cDateDelivery->notEmpty() ? '<a '.attrs([
 				'id' => 'shop-date-all',
 				'class' => 'btn btn-outline-secondary'.($nDateHidden === 0 ? ' hide' : ''),
@@ -220,7 +220,7 @@ class DateUi {
 				'website-widget' => '📅'
 			};
 
-			$h .= '<h4>'.$calendar.'&nbsp;&nbsp;'.$title.'</h4>';
+			$h .= '<h4>'.$calendar.' '.$title.'</h4>';
 			$h .= '<div class="'.$cssPrefix.'-header-date-day">';
 				$h .= \util\DateUi::getDayName(date('N', strtotime($eDate['deliveryDate']))).' '.\util\DateUi::textual($eDate['deliveryDate']).'<br/>';
 			$h .= '</div>';
@@ -235,7 +235,7 @@ class DateUi {
 
 	protected function getEmptyPeriod(string $cssPrefix = 'shop'): string {
 
-		$h = '<h4>'.\Asset::icon('calendar3').'&nbsp;&nbsp;'.s("Prochaine vente").'</h4>';
+		$h = '<h4>'.\Asset::icon('calendar3').' '.s("Prochaine vente").'</h4>';
 
 		$h .= '<div class="'.$cssPrefix.'-header-date-content">';
 			$h .= s("Date à venir bientôt !");
@@ -256,7 +256,7 @@ class DateUi {
 				$h .= s("Commande possible jusqu'au {date}", ['date' => lcfirst(\util\DateUi::getDayName(date('N', strtotime($orderEndAt)))).' '.\util\DateUi::textual($orderEndAt, \util\DateUi::DATE_HOUR_MINUTE)]);
 			} else {
 				if($eDate['deliveryDate'] !== NULL) {
-					$h .= s("La prise de commandes sont ouvertes !");
+					$h .= s("Les commandes sont ouvertes");
 				}
 			}
 		} else if($eDate->acceptOrderSoon()) {
@@ -415,7 +415,7 @@ class DateUi {
 			$h .= $form->hidden('continuous', $e['continuous']);
 
 			if($e['continuous'] === FALSE) {
-				$h .= $this->getOrderField('create', $form, $e);
+				$h .= $this->getOrderLayout($form, $e, ['orderStartAt*', 'orderEndAt*']);
 				$h .= $form->dynamicGroup($e, 'deliveryDate*');
 			}
 
@@ -475,7 +475,7 @@ class DateUi {
 
 						$h .= $form->group(
 							self::p('catalogs')->label,
-							'<div class="util-block-info">'.s("Vos producteurs n'ont pas encore connecté de catalogue à cette boutique. Vous devez d'abord battre le rappel des troupes avant de créer une première livraison !").'</div>'
+							'<div class="util-block-info">'.s("Vos producteurs n'ont pas encore associé de catalogue à cette boutique. Invitez-les à le faire avant de créer une première livraison.").'</div>'
 						);
 
 					} else {
@@ -509,18 +509,8 @@ class DateUi {
 
 	}
 
-	protected function getOrderField(string $action, \util\FormUi $form, Date $eDate): string {
-
-		$h = $form->inputGroup(
-			$form->addon(s("Du")).
-			$form->dynamicField($eDate, 'orderStartAt').
-			$form->addon(s("au")).
-			$form->dynamicField($eDate, 'orderEndAt')
-		);
-
-		$asterisk = ($action === 'create') ? $form->asterisk() : '';
-
-		return $form->group(s("Période de prise des commandes en ligne").$asterisk, $h);
+	protected function getOrderLayout(\util\FormUi $form, Date $eDate, array $fields): string {
+		return $form->layout($eDate, [['fields' => [\util\FormUi::row($fields, s("Période de prise des commandes en ligne"), columns: 2)]]]);
 	}
 
 	public function createCollection(Date $e, array $windows, array $calendar, array $points): \Panel {
@@ -592,7 +582,7 @@ class DateUi {
 
 				$h .= $form->group(
 					self::p('catalogs')->label,
-					'<div class="util-block-info">'.s("Vos producteurs n'ont pas encore connecté de catalogue à cette boutique. Vous devez d'abord battre le rappel des troupes avant de créer une première livraison !").'</div>'
+					'<div class="util-block-info">'.s("Vos producteurs n'ont pas encore associé de catalogue à cette boutique. Invitez-les à le faire avant de créer une première livraison.").'</div>'
 				);
 
 			} else {
@@ -876,7 +866,7 @@ class DateUi {
 		} else if($occupied > 0) {
 			$aside[] = $amap ?
 				p("Une distribution existe déjà le {dates}.", "Des distributions existent déjà les {dates}.", $occupied, ['dates' => self::getDayList($calendar['datesOccupied'])]) :
-				p("Le {dates} est déjà créé.", "Les {dates} sont déjà créés.", $occupied, ['dates' => self::getDayList($calendar['datesOccupied'])]);
+				p("Une livraison existe déjà le {dates}.", "Des livraisons existent déjà les {dates}.", $occupied, ['dates' => self::getDayList($calendar['datesOccupied'])]);
 		}
 
 		if($aside !== []) {
@@ -1020,7 +1010,7 @@ class DateUi {
 
 		if($eDate['deliveryDate'] !== NULL) {
 
-			$h .= $this->getOrderField('update', $form, $eDate);
+			$h .= $this->getOrderLayout($form, $eDate, ['orderStartAt', 'orderEndAt']);
 			$h .= $form->dynamicGroup($eDate, 'deliveryDate', function(\PropertyDescriber $d) use($form, $eDate) {
 				if($eDate->acceptUpdateDeliveryDate() === FALSE) {
 					// Un champ désactivé n'est pas posté, et la livraison reste requise à l'envoi
@@ -1130,7 +1120,7 @@ class DateUi {
 			return $this->getPointsEmpty($eDate);
 		}
 
-		$class = 'util-table util-table-bordered date-points-days';
+		$class = 'util-table util-table-bordered util-table-labels-sm-down date-points-days';
 
 		if(count($days) === 1) {
 			$class .= ' date-points-days-single';
@@ -1188,7 +1178,7 @@ class DateUi {
 								]);
 							$label .= '</label>';
 
-							$h .= \main\DesignUi::getCheckbox('div', $label, in_array($day, $days) ? '' : 'hide', ['data-points-day' => $day]);
+							$h .= \main\DesignUi::getCheckbox('div', $label, in_array($day, $days) ? '' : 'hide', ['data-points-day' => $day, 'data-label' => \util\DateUi::getDayNameShort($day)]);
 
 						}
 
@@ -1284,7 +1274,14 @@ class DateUi {
 
 	protected function getDeckStages(\structure\Structure $eStructure, Shop $eShop, Date $eDate, bool $unfolded): string {
 
+		[, $label] = $this->getDeckRowState($eShop, $eDate);
+
 		$h = '';
+
+		// Sous 576 px, la tête ne loge pas la pastille à côté de sa roue : la bande porte l'état
+		if($label !== NULL) {
+			$h .= '<div class="util-deck-band util-deck-band-state hide-sm-up">'.$label.'</div>';
+		}
 
 		if($eShop->isClosedToCustomers()) {
 			$h .= '<div class="util-deck-band util-deck-band-state">'.s("Boutique fermée").'</div>';
@@ -1336,7 +1333,7 @@ class DateUi {
 			$this->getDeckDay($eDate, $mark),
 			$this->getDeckLine($eDate),
 			aside: ($batch === []) ? NULL : \main\DesignUi::getCheckbox('label', $this->getBatchCheckbox($eDate, $batch)),
-			more: $this->getDeckMore($eStructure, $eDate, $mark, TRUE)
+			more: $this->getDeckMore($eStructure, $eDate, TRUE)
 		);
 
 	}
@@ -1347,7 +1344,7 @@ class DateUi {
 
 		$h = '<div class="util-deck-title">'.$this->getDeckDay($eDate, $mark).'</div>';
 		$h .= '<p>'.$this->getDeckLine($eDate).'</p>';
-		$h .= $this->getDeckMore($eStructure, $eDate, $mark, $figures);
+		$h .= $this->getDeckMore($eStructure, $eDate, $figures);
 
 		return $h;
 
@@ -1358,13 +1355,13 @@ class DateUi {
 	}
 
 	/**
-	 * Ce qui suit la ligne d'une date : sa marque, qui passe sous la ligne au téléphone, puis ses ventes avec `$figures`.
+	 * Ce qui suit la ligne d'une date : ses ventes, avec `$figures`.
 	 */
-	protected function getDeckMore(\structure\Structure $eStructure, Date $eDate, string $mark, bool $figures): string {
+	protected function getDeckMore(\structure\Structure $eStructure, Date $eDate, bool $figures): string {
 
 		$hasVat = $eStructure->hasVat();
 
-		$h = '<div class="date-deck-mark hide-sm-up">'.$mark.'</div>';
+		$h = '';
 
 		if($figures and $eDate['sales']['countValid'] > 0) {
 
@@ -1421,7 +1418,7 @@ class DateUi {
 
 				[$name, $counter, $amount, $detail] = match($panel) {
 					Date::PANEL_PRODUCTS => [s("Produits"), $eDate['nProduct'], NULL, NULL],
-					Date::PANEL_STRUCTURES => [s("Producteurs"), $eShop['cShare']->count(), NULL, NULL],
+					Date::PANEL_STRUCTURES => [s("Producteurs"), $eDate->getShares($eShop['cShare'])->count(), NULL, NULL],
 					Date::PANEL_SALES => [s("Ventes"), $eDate['sales']['countValid'], $this->getTabSalesAmount($eStructure, $eDate), NULL],
 					Date::PANEL_POINTS => $eShop['hasPoint'] ? [s("Modes de livraison"), $eDate['nPoint'], NULL, NULL] : [s("Modes de livraison"), NULL, NULL, s("choix désactivé")],
 					Date::PANEL_SUMMARY => [s("Bilan"), NULL, NULL, NULL],
@@ -1469,7 +1466,7 @@ class DateUi {
 
 			$content = match($panel) {
 				Date::PANEL_PRODUCTS => $this->getPanelProducts($eStructure, $eShop, $eDate),
-				Date::PANEL_STRUCTURES => '<div class="util-deck-content">'.$this->getStructures($eStructure, $eShop, $eDate, $eShop['cDepartment'], $eShop['ccRange']).'</div>',
+				Date::PANEL_STRUCTURES => $this->getStructures($eStructure, $eShop, $eDate, $eShop['cDepartment'], $eShop['ccRange']),
 				Date::PANEL_SALES => '<div class="util-deck-content">'.$this->getFoldSales($eStructure, $eShop, $eDate).'</div>',
 				Date::PANEL_POINTS => '<div class="util-deck-content">'.($eShop['hasPoint'] ? new PointUi()->getByDate($eShop, $eDate, $eDate['ccPoint']) : $this->getPanelPointsInactive($eShop)).'</div>',
 				Date::PANEL_SUMMARY => $this->getPanelSummary($eStructure, $eDate),
@@ -1754,7 +1751,7 @@ class DateUi {
 
 	// Le lien garde son adresse pour un nouvel onglet ; data-ajax passe avant la navigation, dont le délégué ramènerait la page en haut
 	protected static function getTargetedLink(string $url): string {
-		return 'href="'.$url.'" data-ajax="'.$url.'" data-ajax-method="get" data-ajax-class="DateManage.Open"';
+		return attr('href', $url).' '.attr('data-ajax', $url).' data-ajax-method="get" data-ajax-class="DateManage.Open"';
 	}
 
 	// Les attributs de getTargetedLink(), pour un lien que le socle des chiffres écrit lui-même
@@ -1902,14 +1899,25 @@ class DateUi {
 
 	protected function getDeckRowMark(Shop $eShop, Date $eDate): string {
 
+		[$badge, $label] = $this->getDeckRowState($eShop, $eDate);
+
+		return '<span class="badge '.$badge.' badge-dot">'.($label ?? s("Fermées")).'</span>';
+
+	}
+
+	/**
+	 * L'état d'une livraison, la teinte de sa pastille puis son libellé, NULL quand seule la boutique la ferme.
+	 */
+	protected function getDeckRowState(Shop $eShop, Date $eDate): array {
+
 		$orderEndAt = $eDate->getOrderEndShown();
 
 		if($eDate['status'] === Date::INACTIVE) {
-			return '<span class="badge badge-neutral badge-dot">'.s("Hors ligne").'</span>';
+			return ['badge-neutral', s("Hors ligne")];
 		}
 
 		if($eDate->isPast()) {
-			return '<span class="badge badge-delivered badge-dot">'.s("Terminé").'</span>';
+			return ['badge-delivered', s("Terminé")];
 		}
 
 		$textual = fn(string $datetime) => \util\DateUi::textual(substr($datetime, 0, 10), \util\DateUi::DAY_MONTH);
@@ -1931,7 +1939,7 @@ class DateUi {
 
 			// Une boutique qui ne sert pas ses clients ne prend aucune commande, quelles que soient les bornes de la
 			// livraison : la marque ne dit pas ouvert ce que la tête de la boutique dit fermé (`HeaderUi::getShop()`).
-			$label = s("Fermées");
+			$label = NULL;
 			$badge = 'badge-neutral';
 
 		} else if($eDate->acceptOrderShown()) {
@@ -1953,7 +1961,7 @@ class DateUi {
 			$badge = 'badge-neutral';
 		}
 
-		return '<span class="badge '.$badge.' badge-dot">'.$label.'</span>';
+		return [$badge, $label];
 
 	}
 
@@ -2095,7 +2103,7 @@ class DateUi {
 		// la phrase ne dit pas ouvert ce que la marque et la bande de la livraison disent fermé (`getDeckRowMark()`).
 		$text = $eShop->isClosedToCustomers() ?
 			s("Prise de commandes du {from} au {to}", $period) :
-			s("Prise de commandes ouvertes du {from} au {to}", $period);
+			s("Prise de commandes ouverte du {from} au {to}", $period);
 
 		return \main\DesignUi::getCallout('info', $text);
 
@@ -2473,40 +2481,17 @@ class DateUi {
 		
 	}
 
+	/**
+	 * Les producteurs d'une livraison, un emplacement du deck chacun : la livraison est déjà un bloc, et n'en contient pas
+	 * d'autres.
+	 */
 	public function getStructures(\structure\Structure $eStructure, Shop $eShop, Date $eDate, \Collection $cDepartment, \Collection $ccRange): string {
 
 		$h = '';
 
-		if($eShop['cShare']->notEmpty()) {
-
-			$h .= '<table class="tr-even">';
-
-				$h .= '<thead>';
-
-					$h .= '<tr>';
-						$h .= '<th class="hide-xs-down"></th>';
-						$h .= '<th>'.s("Producteur").'</th>';
-						$h .= '<th class="date-structure-catalogs">'.s("Catalogues sur cette livraison").'</th>';
-						if($cDepartment->notEmpty()) {
-							$h .= '<th class="hide-sm-down">'.s("Rayon").'</th>';
-						}
-						$h .= '<th></th>';
-						$h .= '<th></th>';
-					$h .= '</tr>';
-
-				$h .= '</thead>';
-
-				$h .= '<tbody>';
-
-					foreach($eShop['cShare'] as $eShare) {
-						$cRange = $eDate->getRanges($eShare, $ccRange[$eShare['structure']['id']] ?? new \Collection());
-						$h .= $this->getStructure($eStructure, $eShop, $eDate, $eShare, $cRange, $cDepartment);
-					}
-
-				$h .= '</tbody>';
-
-			$h .= '</table>';
-
+		foreach($eDate->getShares($eShop['cShare']) as $eShare) {
+			$cRange = $eDate->getRanges($eShare, $ccRange[$eShare['structure']['id']] ?? new \Collection());
+			$h .= $this->getStructure($eStructure, $eShop, $eDate, $eShare, $cRange, $cDepartment);
 		}
 
 		return $h;
@@ -2518,98 +2503,121 @@ class DateUi {
 		$eStructureShare = $eShare['structure'];
 		$isStructureSelected = ($eStructure->is($eStructureShare));
 
-		$h = '<tr>';
+		$title = encode($eStructureShare['name']);
 
-			$h .= '<td class="td-min-content hide-xs-down">'.\structure\StructureUi::getLogo($eStructureShare, '2.25rem').'</td>';
-			$h .= '<td>';
-				$h .= '<b>'.encode($eStructureShare['name']).'</b>';
-				if($isStructureSelected) {
-					$h .= ' <span class="badge badge-primary">'.s("Votre structure").'</span>';
-				}
-				if($eStructureShare['legalCity'] !== NULL) {
-					$h .= '<div class="util-annotation">'.encode($eStructureShare['legalCity']).'</div>';
-				}
-			$h .= '</td>';
+		if($isStructureSelected) {
+			$title .= ' <span class="badge badge-primary">'.s("Votre structure").'</span>';
+		}
 
-			if($cRange->empty()) {
+		if($eShare->exists() === FALSE) {
+			$title .= ' <span class="badge badge-neutral">'.s("N'est plus dans la boutique").'</span>';
+		}
 
-				$h .= '<td class="td-border t-highlight date-structure-catalogs">';
-					$h .= '<span class="badge badge-info">'.s("Aucun catalogue associé").'</span>';
-					if($isStructureSelected) {
-						if($eStructure->canManage()) {
-							$h .= '<div class="font-sm"><a href="/shop/range:create?structure='.$eStructure['id'].'&shop='.$eShop['id'].'">'.s("Associer un catalogue à cette boutique").'</a></div>';
-						}
-					} else {
-						$h .= '<div class="util-annotation">'.s("Il associe ses catalogues lui-même, depuis sa propre boutique.").'</div>';
-					}
-				$h .= '</td>';
+		$text = [];
 
-				if($cDepartment->notEmpty()) {
-					$h .= '<td class="td-border t-highlight hide-sm-down"></td>';
-				}
+		if($eStructureShare['legalCity'] !== NULL) {
+			$text[] = encode($eStructureShare['legalCity']);
+		}
 
-				$h .= '<td class="td-border t-highlight"></td>';
+		$canAssociate = FALSE;
 
+		if($cRange->empty()) {
+
+			$text[] = '<span class="badge badge-info">'.s("Aucun catalogue associé").'</span>';
+
+			if($isStructureSelected) {
+				$canAssociate = ($eStructure->canManage() and new Range(['shop' => $eShop, 'structure' => $eStructure])->acceptCreate());
 			} else {
+				$text[] = s("Il associe ses catalogues lui-même, depuis sa propre boutique.");
+			}
 
-				$h .= '<td class="td-border t-highlight date-structure-catalogs">';
-					$h .= '<div class="date-structure-lines">';
-						foreach($cRange as $eRange) {
-							$h .= '<div>';
-								$h .= '<a href="/catalog/catalog:show?id='.$eRange['catalog']['id'].'">'.encode($eRange['catalog']['name']).'</a>';
-								$h .= '<small class="color-muted hide-xs-down">'.p("{value} produit", "{value} produits", $eRange['catalog']['offers']).'</small>';
-							$h .= '</div>';
-						}
-					$h .= '</div>';
-				$h .= '</td>';
+		}
 
-				if($cDepartment->notEmpty()) {
-					$h .= '<td class="td-border t-highlight hide-sm-down">';
-						$h .= '<div class="date-structure-lines">';
-							foreach($cRange as $eRange) {
-								if($eRange['department']->empty()) {
-									$h .= '<div>'.\util\TextUi::none().'</div>';
-								} else {
-									$eDepartment = $cDepartment[$eRange['department']['id']];
-									$h .= '<div>'.\product\CategoryUi::getVignette($eDepartment, '1.75rem').encode($eDepartment['name']).'</div>';
-								}
-							}
-						$h .= '</div>';
-					$h .= '</td>';
-				}
+		$hasFold = ($cRange->notEmpty() or $canAssociate);
+		$actions = $eShare->exists() ? $this->getStructureActions($eStructure, $eShop, $eShare, $cDepartment) : '';
+
+		$h = '<div class="util-deck-slot'.($hasFold ? ' util-deck-open' : '').'">';
+
+			$h .= \main\DesignUi::getDeckHeadVisual(
+				\structure\StructureUi::getLogo($eStructureShare, '2.5rem'),
+				$title,
+				$text,
+				aside: $actions,
+				attributes: ($actions === '') ? [] : ['class' => 'util-table-row-open']
+			);
+
+			if($hasFold) {
 
 				$canUpdateRange = (
-					$eDate->assertWrite() or
-					($isStructureSelected and $eStructure->canWriteSelling())
+					$eShare->exists() and
+					(
+						$eDate->assertWrite() or
+						($isStructureSelected and $eStructure->canWriteSelling())
+					)
 				);
 
-				$h .= '<td class="td-border t-highlight">';
-					$h .= '<div class="date-structure-lines">';
-						foreach($cRange as $eRange) {
+				$h .= '<div class="util-deck-fold">';
 
-							$isRangeSelected = in_array($eRange['catalog']['id'], $eDate['catalogs']);
+					foreach($cRange as $eRange) {
+						$h .= $this->getStructureRange($eStructure, $eDate, $eRange, $cDepartment, $isStructureSelected, $canUpdateRange);
+					}
 
-							$h .= '<div>';
-								$h .= \util\TextUi::switch([
-									'id' => 'catalog-switch-'.$eRange['catalog']['id'],
-									'disabled' => $canUpdateRange === FALSE,
-									'data-ajax' => $canUpdateRange ? '/shop/date:doUpdateCatalog' : NULL,
-									'post-date' => $eDate['id'],
-									'post-catalog' => $eRange['catalog']['id'],
-									'post-structure' => $eStructure['id'],
-									'post-status' => $isRangeSelected ? 0 : 1
-								], $isRangeSelected, s("Activé"), s("Désactivé"));
-							$h .= '</div>';
+					if($canAssociate) {
+						$h .= '<div class="util-deck-content">';
+							$h .= '<a href="/shop/range:create?structure='.$eStructure['id'].'&shop='.$eShop['id'].'" class="btn btn-outline-primary btn-sm">'.s("Associer un catalogue à cette boutique").'</a>';
+						$h .= '</div>';
+					}
 
-						}
-					$h .= '</div>';
-				$h .= '</td>';
+				$h .= '</div>';
 
 			}
 
-			$h .= '<td class="td-border t-highlight text-end td-min-content">'.$this->getStructureActions($eStructure, $eShop, $eShare, $cDepartment).'</td>';
+		$h .= '</div>';
 
-		$h .= '</tr>';
+		return $h;
+
+	}
+
+	protected function getStructureRange(\structure\Structure $eStructure, Date $eDate, Range $eRange, \Collection $cDepartment, bool $isStructureSelected, bool $canUpdate): string {
+
+		$eCatalog = $eRange['catalog'];
+		$isSelected = in_array($eCatalog['id'], $eDate['catalogs']);
+
+		$h = '<div class="util-deck-row">';
+
+			$h .= '<div class="util-deck-row-name">';
+
+				// Un catalogue qui n'est plus associé à la boutique ne s'ouvre qu'à sa propre structure (Catalog::canRead())
+				if($eRange->exists() or $isStructureSelected) {
+					$h .= '<a href="/catalog/catalog:show?id='.$eCatalog['id'].'">'.encode($eCatalog['name']).'</a>';
+				} else {
+					$h .= encode($eCatalog['name']);
+				}
+
+				$vignette = '';
+				$text = p("{value} produit", "{value} produits", $eCatalog['offers']);
+
+				if($cDepartment->notEmpty() and $eRange['department']->notEmpty()) {
+					$eDepartment = $cDepartment[$eRange['department']['id']];
+					$vignette = \product\CategoryUi::getVignette($eDepartment, '1.25rem');
+					$text = encode($eDepartment['name']).' · '.$text;
+				}
+
+				$h .= '<div class="util-vignettes util-annotation">'.\main\DesignUi::getVignette('span', $vignette, '<span>'.$text.'</span>').'</div>';
+
+			$h .= '</div>';
+
+			$h .= \util\TextUi::switch([
+				'id' => 'catalog-switch-'.$eCatalog['id'],
+				'disabled' => $canUpdate === FALSE,
+				'data-ajax' => $canUpdate ? '/shop/date:doUpdateCatalog' : NULL,
+				'post-date' => $eDate['id'],
+				'post-catalog' => $eCatalog['id'],
+				'post-structure' => $eStructure['id'],
+				'post-status' => $isSelected ? 0 : 1
+			], $isSelected, s("Activé"), s("Désactivé"));
+
+		$h .= '</div>';
 
 		return $h;
 
@@ -2631,10 +2639,10 @@ class DateUi {
 		if($canRemove) {
 			$items .= '<div class="dropdown-divider"></div>';
 			$items .= '<div class="dropdown-subtitle">'.\Asset::icon('exclamation-circle').'  '.s("Zone de danger").'  '.\Asset::icon('exclamation-circle').'</div>';
-			$items .= '<a data-ajax="/shop/share:doDelete" post-id="'.$eShare['id'].'" data-confirm="'.s("Le producteur n'aura plus accès à la boutique et les clients ne pourront plus commander ses produits. Voulez-vous continuer ?").'" class="dropdown-item">'.s("Retirer de la boutique").'</a>';
+			$items .= '<a data-ajax="/shop/share:doDelete" post-id="'.$eShare['id'].'" data-confirm="'.s("Retirer ce producteur de la boutique ? Il n'y aura plus accès et vos clients ne pourront plus commander ses produits.").'" class="dropdown-item">'.s("Retirer de la boutique").'</a>';
 		}
 
-		return \main\DesignUi::getGear($items, encode($eShare['structure']['name']));
+		return \main\DesignUi::getGear($items, encode($eShare['structure']['name']), rowMenu: TRUE);
 
 	}
 

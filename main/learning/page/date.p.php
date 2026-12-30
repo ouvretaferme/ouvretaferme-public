@@ -88,6 +88,8 @@ new \learning\DatePage(propertiesUpdate: fn(\learning\Date $e) => [...\learning\
 			\learning\CommunityLib::fillOnlinePayment($data->e['course']);
 		}
 
+		\learning\DateEnrollmentLib::fillAttendedByDate(new Collection([$data->e]));
+
 		throw new ViewAction($data);
 
 	})
@@ -111,7 +113,7 @@ new \learning\DatePage(propertiesUpdate: fn(\learning\Date $e) => [...\learning\
 
 		throw new ReloadAction('learning', 'Date::updated');
 
-	})
+	}, update: fn(\learning\Date $e, array $properties) => \learning\DateLib::updateWithAttended($e, $properties, POST('attended', 'int', 0)))
 	/**
 	 * La porte de l'état se pose dans le corps (`acceptUpdate()` est `acceptCancel()`) : rouvert sur
 	 * une date annulée, par le rechargement qui suit l'annulation en page entière ou par son adresse,
@@ -248,6 +250,9 @@ new \learning\DatePage()
  * le panneau mène à la liste des inscrits. La page entière seule poste l'origine, et le geste qui la
  * reçoit y mène avec son succès : recharger son adresse rouvrirait le panneau fermé. Tout autre état
  * fermé garde son refus.
+ *
+ * Le geste déjà fait par un collègue pendant que le panneau du quiz, du lien ou du questionnaire est ouvert
+ * n'est pas refusé par la page : le Lib le juge sous verrou et le dit par une phrase.
  */
 new \learning\DatePage()
 	->applyElement(function($data, \learning\Date $e) {
@@ -273,6 +278,10 @@ new \learning\DatePage()
 	}, validate: ['canWrite', 'acceptWrite'])
 	->write('doOpenQuiz', function($data) {
 
+		if($data->e->isQuizOpened() === FALSE) {
+			$data->e->validate('acceptOpenQuiz');
+		}
+
 		$fw = new FailWatch();
 
 		\learning\DateLib::openQuiz($data->e);
@@ -285,7 +294,7 @@ new \learning\DatePage()
 
 		throw new ReloadAction('learning', 'Date::quizOpened');
 
-	}, addValidate: ['acceptOpenQuiz']);
+	});
 
 /**
  * L'envoi du lien de la visio aux personnes confirmées, depuis la carte de la date dans l'éditeur
@@ -304,12 +313,7 @@ new \learning\DatePage()
 	})
 	->read('sendLink', function($data) {
 
-		if(
-			$data->e->isLinkOpen() and
-			$data->e->isLinkMailed() and
-			$data->e['linkRecipients'] === 0 and
-			$data->e['linkGuests'] === 0
-		) {
+		if($data->e->isLinkServed()) {
 			throw new RedirectAction(\learning\DateEnrollmentUi::urlList($data->e), httpStatus: 'HTTP/1.1 302 Found');
 		}
 
@@ -330,6 +334,10 @@ new \learning\DatePage()
 	}, validate: ['canRun', 'acceptWrite'])
 	->write('doSendLink', function($data) {
 
+		if($data->e->isLinkServed() === FALSE) {
+			$data->e->validate('acceptSendLink');
+		}
+
 		$fw = new FailWatch();
 
 		\learning\DateLib::sendLink($data->e, POST('dateEnrollments', 'array'));
@@ -342,7 +350,7 @@ new \learning\DatePage()
 
 		throw new ReloadAction('learning', 'Date::linkMailed');
 
-	}, validate: ['canRun', 'acceptWrite'], addValidate: ['acceptSendLink']);
+	}, validate: ['canRun', 'acceptWrite']);
 
 /**
  * Le lien de la visio et le dossier partagé d'une date, seuls, depuis la roue de la liste de ses
@@ -426,6 +434,24 @@ new \learning\DatePage()
 	}, addValidate: ['hasPresenceAttestations']);
 
 /**
+ * Le financement VIVEA retiré pendant que la liste des inscrits ou le panneau des documents de fin de formation est
+ * ouvert se dit, au lieu de la page introuvable que rendrait `validate:`. L'adresse du panneau ouverte en page
+ * entière n'a pas d'écran où poser cette phrase, et garde la page introuvable.
+ */
+$refuseVivea = function(?string $test) {
+
+	if($test === 'hasViveaFunding' and Route::getRequestedWith() !== 'http') {
+		throw new FailAction('learning\Date::viveaRemoved');
+	}
+
+	throw match($test) {
+		'hasViveaFunding', 'acceptClosing' => new NotExpectedAction(error: 'can not validate '.$test),
+		default => new NotAllowedAction(error: 'can not validate '.$test)
+	};
+
+};
+
+/**
  * Les documents de fin de formation d'une date que VIVEA finance (lot G194), depuis la liste de ses
  * inscrits, sous le droit de l'envoi des attestations : le panneau prend le PDF des certificats de
  * VIVEA et, s'il y en a un, le lien du replay, montre quelle page part à quelle place, puis l'envoi
@@ -446,7 +472,7 @@ new \learning\DatePage()
 
 		throw new ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptClosing'])
+	}, validate: ['canWrite', 'hasViveaFunding', 'acceptClosing', 'onFail' => $refuseVivea])
 	/**
 	 * Un PDF par requête, posté par `LearningDateCertificate.upload()` hors du formulaire de l'envoi : la
 	 * réponse redessine le fichier, les pages et le bouton d'envoi, jamais le lien du replay en cours de
@@ -477,7 +503,7 @@ new \learning\DatePage()
 
 		throw new ViewAction($data);
 
-	}, validate: ['canWrite', 'acceptClosing'])
+	}, validate: ['canWrite', 'hasViveaFunding', 'acceptClosing', 'onFail' => $refuseVivea])
 	/**
 	 * L'e-mail du panneau, redessiné sur le replay saisi sans rien écrire, comme le bouton d'envoi
 	 * le recompte : l'aperçu montre ce qui partira si l'équipe envoie maintenant.
@@ -494,13 +520,22 @@ new \learning\DatePage()
 
 		throw new ViewAction($data);
 
-	}, method: 'post', validate: ['canWrite', 'acceptClosing'])
+	}, method: 'post', validate: ['canWrite', 'hasViveaFunding', 'acceptClosing', 'onFail' => $refuseVivea])
 	->write('doSendClosing', function($data) {
 
 		$fw = new FailWatch();
 
 		// Le replay est facultatif : sans lui, l'envoi ne porte que les certificats du PDF.
 		$data->e->build(['replayUrl'], $_POST);
+
+		// Le PDF déposé ou remplacé depuis l'ouverture du panneau porte des pages que l'équipe n'a pas vues.
+		if(
+			post_exists('uploadedAt') and
+			POST('uploadedAt') !== ($data->e['certificateUploadedAt'] ?? '')
+		) {
+			\learning\DateCertificate::fail('choiceWrong');
+			$fw->validate();
+		}
 
 		if($data->e->acceptClosingSend() === FALSE) {
 			\learning\DateCertificate::fail('fileMissing');
@@ -525,18 +560,19 @@ new \learning\DatePage()
 
 		throw new ReloadAction('learning', 'DateCertificate::sent');
 
-	}, validate: ['canWrite', 'acceptClosing']);
+	}, validate: ['canWrite', 'hasViveaFunding', 'acceptClosing', 'onFail' => $refuseVivea]);
 
 /**
  * L'envoi du questionnaire de satisfaction d'une date, depuis la liste de ses inscrits, dans la forme
  * de l'ouverture du quiz : le geste vaut dès le premier jour et ensuite, à l'administrateur du réseau
- * et à l'encadrant de la date (`canSendSurvey()`), et non à qui écrit la formation. Le nombre de
- * confirmées et celui des questions se posent avant la validation, qui les juge.
+ * et à l'encadrant de la date (`canSendSurvey()`), et non à qui écrit la formation. Les nombres de
+ * confirmées, de présents et de questions se posent avant la validation et le panneau, qui les lisent.
  */
 new \learning\DatePage()
 	->applyElement(function($data, \learning\Date $e) {
 
 		\learning\DateEnrollmentLib::fillCounts(new Collection([$e]));
+		\learning\DateEnrollmentLib::fillAttendedByDate(new Collection([$e]));
 		$e['surveyQuestions'] = \learning\EnrollmentQuestionLib::getSurveyByCourse($e['course'])->count();
 
 	})
@@ -557,9 +593,13 @@ new \learning\DatePage()
 	}, validate: ['canSendSurvey'])
 	->write('doSendSurvey', function($data) {
 
+		if($data->e->isSurveyMailed() === FALSE) {
+			$data->e->validate('acceptSendSurvey');
+		}
+
 		$fw = new FailWatch();
 
-		\learning\DateLib::sendSurvey($data->e);
+		\learning\DateLib::sendSurvey($data->e, POST('recipients', '?int'));
 
 		$fw->validate();
 
@@ -569,7 +609,7 @@ new \learning\DatePage()
 
 		throw new ReloadAction('learning', 'Date::surveyMailed');
 
-	}, validate: ['canSendSurvey', 'acceptSendSurvey']);
+	}, validate: ['canSendSurvey']);
 
 /**
  * L'e-mail de test des panneaux qui écrivent aux inscrits d'une date, à qui le demande et jamais à
@@ -627,21 +667,10 @@ new \learning\DatePage()
 		$data->e['canReadSurvey'] = $data->e->canReadSurvey();
 
 		\learning\DateEnrollmentLib::fillCounts(new Collection([$data->e]));
-		\learning\DateEnrollmentLib::fillAttendedByDate($data->e);
 
 		$data->cDateEnrollment = \learning\DateEnrollmentLib::getByDate($data->e);
 
-		\learning\DateEnrollmentLib::fillAttestationRecipients($data->e, $data->cDateEnrollment);
-		\learning\DateCertificateLib::fillMailed($data->e, $data->cDateEnrollment);
-		\learning\CommunityLib::fillRefunded($data->cDateEnrollment);
-		\learning\CommunityLib::fillPaidSale($data->cDateEnrollment);
-		\learning\ObjectiveAnswerLib::fillDate($data->e, $data->cDateEnrollment);
-		\learning\DateEnrollmentLib::fillPersonalColumns($data->e, $data->cDateEnrollment);
-
-		if($data->e->isQuizOpened()) {
-			$data->e['eLessonQuiz'] = \learning\LessonLib::getLastQuiz($data->e['course']);
-			\learning\ProgressLib::fillDateQuiz($data->e, $data->cDateEnrollment);
-		}
+		\learning\DateEnrollmentLib::fillList($data->e, $data->cDateEnrollment);
 
 		throw new ViewAction($data, ':minutes');
 

@@ -119,7 +119,7 @@ class AttachmentUi {
 
 		$items = '<a href="/learning/attachment:update?id='.$eAttachment['id'].'" class="dropdown-item">'.s("Renommer le fichier").'</a>';
 		$items .= '<div class="dropdown-divider"></div>';
-		$items .= '<a data-ajax="/learning/attachment:doDelete" post-id="'.$eAttachment['id'].'" class="dropdown-item" data-confirm="'.s("Retirer ce fichier de la leçon ?").'" data-waiter>'.s("Supprimer le fichier").'</a>';
+		$items .= '<a data-ajax="/learning/attachment:doDelete" post-id="'.$eAttachment['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer ce fichier de la leçon ?").'" data-waiter>'.s("Supprimer le fichier").'</a>';
 
 		return \main\DesignUi::getGear($items, encode($eAttachment['name']));
 
@@ -142,7 +142,7 @@ class AttachmentUi {
 		$h .= '<div class="learning-attachments">';
 
 			foreach($eLesson['cAttachment'] as $eAttachment) {
-				$h .= '<a href="'.($eChapterModule->empty() ? self::url($eAttachment) : self::urlModule($eChapterModule, $eAttachment)).'" class="btn btn-outline-primary" data-ajax-download data-waiter>';
+				$h .= '<a href="'.($eChapterModule->empty() ? self::url($eAttachment) : self::urlModule($eChapterModule, $eAttachment)).'" class="btn btn-outline-primary btn-wrap" data-ajax-download data-waiter>';
 					$h .= self::getIcon($eAttachment).' '.encode($eAttachment['name']).' <span class="color-muted">'.self::getType($eAttachment).'</span>';
 				$h .= '</a>';
 			}

@@ -31,7 +31,7 @@ class MetricVariationTest extends \Test {
 	 * appartient à getFigureVariation().
 	 */
 	private function expected(string $text, string $tone = '', bool $compared = TRUE): string {
-		return \main\DesignUi::getFigureVariation($text, $tone, $compared ? s("par rapport à {year}", ['year' => '2025']) : '');
+		return \main\DesignUi::getFigureVariation($text, $tone, $compared ? '<span class="analysis-figures-reference">'.s("par rapport à {year}", ['year' => '2025']).'</span>' : '');
 	}
 
 	/** L'écart rendu sous le chiffre d'affaires, ou '' quand la tuile n'en porte pas. */

@@ -46,7 +46,7 @@ class ReferenceSentinelTest extends \Test {
 			$found[] = $key.' remplacé par '.implode(', ', $replacement['replacedBy']).' depuis le '.$replacement['replacedAt'].' ('.implode(', ', $replacement['files']).')';
 		}
 
-		$this->assertEquals([], $found, 'texte cité après le jour où le code doit citer son remplaçant : réécrire chaque citation d\'après le texte du remplaçant, puis porter le remplaçant au registre à la place : '.implode(' · ', $found));
+		$this->assertEquals([], $found, 'texte cité sans son remplaçant après le jour où il s\'applique : relire la règle dans le remplaçant, puis le citer à côté de l\'ancien texte, ou à sa place quand le code n\'applique plus l\'ancien : '.implode(' · ', $found));
 
 	}
 

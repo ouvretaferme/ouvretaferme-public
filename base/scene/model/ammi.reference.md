@@ -18,3 +18,10 @@ Pied en fleur, en parterre de fleurs à couper. Calé sur l'ancien module. Propo
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#5c8f3a` les tiges · `#7fb24c` les feuilles · `#f4f3e6` les rayons · `#dfe8c8` le cœur des ombelles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les rayons blancs dessinent de grandes marguerites, et les feuilles larges ne sont pas découpées.
+- Trait retenu : cinq dômes ajourés, chacun de neuf petites ombelles en étoile séparées par du jour, sur des rayons verts ; des feuilles en fils, clairsemées, dans le bas.
+- Triangles 119 avant, 148 après, maximum 178.
+- À savoir : neuf petites ombelles par dôme, quand la fiche en compte des dizaines.
+- Source : cette fiche, aucune photo mesurée.

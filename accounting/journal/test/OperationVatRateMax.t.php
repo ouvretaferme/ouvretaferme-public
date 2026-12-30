@@ -64,7 +64,8 @@ class OperationVatRateMaxTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * Le plafond se lit sur la grille de la zone, que le code postal décide aussi (CGI, art. 296).
+	 * Le plafond se lit sur la grille de la zone, que le code postal décide aussi (CGI, art. 296 ; repris au
+	 * 1er janvier 2027 par CIBS, art. L213-151).
 	 * Le régime ne se parcourt pas : l'étape `max` ne lit ni l'exercice ni l'assujettissement.
 	 */
 	public function testHighestRateFollowsTheOverseasDepartment(): void {

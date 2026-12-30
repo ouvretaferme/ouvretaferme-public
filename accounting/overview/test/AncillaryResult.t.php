@@ -260,7 +260,7 @@ class AncillaryResultTest extends \journal\MicroBookFixtureTest {
 		$html = new AncillaryResultUi()->getPdf($eStructure, $eFinancialYear, $result);
 
 		$this->assertTrue(str_contains($html, 'Part des dotations des immobilisations affectées'), 'PDF : la ligne de la part');
-		$this->assertTrue(str_contains($html, 'compté par les immobilisations affectées'), 'PDF : la mention du 681 écarté');
+		$this->assertTrue(str_contains($html, 'déjà compté dans la part des dotations des immobilisations affectées'), 'PDF : la mention du 681 écarté');
 		$this->assertTrue(str_contains($html, 'Fiche 2'), 'PDF : la table des fiches');
 		$this->assertTrue(str_contains($html, 'la part des dotations suit le plan'), 'PDF : la phrase de l\'exercice ouvert');
 

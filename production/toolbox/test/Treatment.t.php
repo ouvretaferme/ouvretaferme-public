@@ -53,11 +53,13 @@ class TreatmentTest extends \Test {
 
 	}
 
-	private static function getTask(int $id, array $products, ?int $area, ?array $treatment = NULL, ?string $doneDate = '2026-05-12', array $tools = [], ?int $areaTarget = NULL): \series\Task {
+	private static function getTask(int $id, array $products, ?int $area, ?array $treatment = NULL, ?string $doneDate = '2026-05-12', array $tools = [], ?int $areaTarget = NULL, ?array $toolsRemoved = NULL): \series\Task {
 
 		return new \series\Task([
 			'id' => $id,
 			'tools' => $tools,
+			'toolsQuantity' => NULL,
+			'toolsRemoved' => $toolsRemoved,
 			'products' => $products,
 			'treatment' => $treatment,
 			'doneDate' => $doneDate,
@@ -128,6 +130,7 @@ class TreatmentTest extends \Test {
 
 		foreach($cTask as $eTask) {
 			self::prepareExport($eTask);
+			$eTask['crops'] = $eTask['series']->empty() ? [] : [['name' => 'Espèce '.$eTask['id'], 'area' => $eTask['area']]];
 		}
 
 		$export = array_column(new TreatmentUi()->getExport(new \structure\Structure(['siret' => NULL]), $cTask), NULL, 22);
@@ -222,18 +225,17 @@ class TreatmentTest extends \Test {
 		$eTask['cTool'] = new \Collection();
 		$eTask['point'] = NULL;
 		$eTask['organic'] = NULL;
-		$eTask['cPlantCrop'] = new \Collection();
+		$eTask['crops'] = [];
 
 		if($eTask['series']->notEmpty()) {
 			$eTask['series']['name'] = 'Série '.$eTask['id'];
-			$eTask['cPlantCrop'] = new \Collection([new \plant\Plant(['id' => $eTask['id'], 'name' => 'Espèce '.$eTask['id']])]);
 		}
 
 	}
 
 	/**
 	 * Le CSV du registre (notice du ministère, partie A) : les colonnes standard, une date JJ/MM/AAAA, des nombres au point, des
-	 * unités en colonnes. Une date ou un lieu qui manque laisse sa cellule vide et se signale en tête du commentaire. La surface
+	 * unités en colonnes. Une date qui manque laisse sa cellule vide et se signale en tête du commentaire. La surface
 	 * d'une série pas encore placée reste vide : un tableur ne montrerait pas qu'elle n'est qu'un ordre de grandeur.
 	 */
 	public function testExport(): void {
@@ -252,9 +254,6 @@ class TreatmentTest extends \Test {
 			self::prepareExport($eTask);
 		}
 
-		$cTask[3]['cPlantCrop'] = new \Collection([new \plant\Plant(['id' => 5, 'name' => 'Tomate'])]);
-		$cTask[2]['cPlantCrop'] = new \Collection([new \plant\Plant(['id' => 6, 'name' => 'Poireau'])]);
-		$cTask[1]['cPlantCrop'] = new \Collection([new \plant\Plant(['id' => 7, 'name' => 'Laitue']), new \plant\Plant(['id' => 8, 'name' => 'Chicorée'])]);
 		$cTask[1]['description'] = 'Contre le mildiou';
 		$cTask[1]['cTool'] = new \Collection([new \work\Tool(['id' => 99, 'name' => 'Pulvérisateur'])]);
 		$cTask[1]['point'] = [45.663702, 3.113961];
@@ -263,6 +262,11 @@ class TreatmentTest extends \Test {
 		$cTask[2]['organic'] = FALSE;
 
 		TreatmentLib::fill($cTask, new \Collection([10 => $eToolPhyto, 11 => self::getProduct(11, 1.0)]));
+
+		// Ce que `TreatmentLib::getCrops()` rend, éprouvé à part dans `TreatmentExport` : la culture 1 porte deux types de laitue.
+		$cTask[3]['crops'] = [['name' => 'Tomate', 'area' => NULL]];
+		$cTask[2]['crops'] = [['name' => 'Poireau', 'area' => NULL]];
+		$cTask[1]['crops'] = [['name' => 'Laitue non pommée', 'area' => 600.0], ['name' => 'Laitue pommée', 'area' => 400.0]];
 
 		$eStructure = new \structure\Structure(['siret' => '12345678901234']);
 
@@ -276,25 +280,73 @@ class TreatmentTest extends \Test {
 			$this->assertEquals(count($header), count($line), 'chaque ligne porte autant de cellules que l\'en-tête');
 		}
 
-		$this->assertEquals(['', 'Tomate', 'Laitue / Chicorée', 'Poireau'], array_column($export, 22), 'tous les traitements, avec ou sans jour, dans l\'ordre inverse du carnet ; les espèces, jamais le nom de la série');
+		$this->assertEquals(['', 'Tomate', 'Laitue non pommée', 'Laitue pommée', 'Poireau'], array_column($export, 22), 'tous les traitements, avec ou sans jour, dans l\'ordre inverse du carnet ; une ligne par dénomination, jamais le nom de la série');
 
 		$this->assertEquals([
-			'1', '1', '12345678901234', '', 'Produit 10', '2100030', '12/05/2026', '', '', '',
-			'0.1235', 'kg/ha', '300', 'L/ha', '', 'Pulvérisateur', '1000', 'm2', '', '', '',
-			'45.66370 ; 3.11396', 'Laitue / Chicorée', '', 'Oui', 'Contre le mildiou'
+			'1-1', '1', '12345678901234', '', 'Produit 10', '2100030', '12/05/2026', '', '', '',
+			'0.1235', 'kg/ha', '300', 'L/ha', '', 'Pulvérisateur', '600', 'm2', '', '', '',
+			'45.66370 ; 3.11396', 'Laitue non pommée', '', 'Oui', 'Contre le mildiou'
 		], $export[2], 'dose à quatre décimales au point, date JJ/MM/AAAA, GPS latitude d\'abord');
 
-		$this->assertEquals(['', '2.5', 'L/ha', NULL, '', NULL, '', '', 'Non'], [$export[3][6], $export[3][10], $export[3][11], $export[3][12], $export[3][13], $export[3][16], $export[3][17], $export[3][21], $export[3][24]], 'sans jour ni lieu, les cellules restent vides ; surface prévue, pas de surface ; sans bouillie, pas d\'unité');
-		$this->assertEquals('Date à compléter, semaine 20. Lieu à dessiner. Pucerons', $export[3][25], 'les signalements en tête du commentaire');
+		$this->assertEquals(['1-2', '1', '400', 'Laitue pommée', 'Contre le mildiou'], [$export[3][0], $export[3][1], $export[3][16], $export[3][22], $export[3][25]], 'la seconde dénomination de l\'intervention : son rang, sa part de la surface');
+		$this->assertEquals(['3', '4'], [$export[1][0], $export[0][0]], 'une intervention d\'une seule ligne garde son id');
+
+		$this->assertEquals(['', '2.5', 'L/ha', NULL, '', NULL, '', '', 'Non'], [$export[4][6], $export[4][10], $export[4][11], $export[4][12], $export[4][13], $export[4][16], $export[4][17], $export[4][21], $export[4][24]], 'sans jour ni lieu, les cellules restent vides ; surface prévue, pas de surface ; sans bouillie, pas d\'unité');
+		$this->assertEquals('Date à compléter, semaine 20. Pucerons', $export[4][25], 'les signalements en tête du commentaire, sans le lieu, que l\'export ne laisse jamais manquer');
 
 		$this->assertEquals(['', '', NULL, '', ''], [$export[1][4], $export[1][5], $export[1][10], $export[1][11], $export[1][24]], 'sans produit ni conduite connue : ni nom, ni AMM, ni dose, ni mode de conduite');
-		$this->assertEquals('Lieu à dessiner. Produit à compléter.', $export[1][25], 'sans produit, le produit se signale, pas l\'AMM');
+		$this->assertEquals('Produit à compléter.', $export[1][25], 'sans produit, le produit se signale, pas l\'AMM');
 
 		$this->assertEquals(['Produit 11', '', ''], [$export[0][4], $export[0][5], $export[0][22]], 'un produit sans AMM, un traitement hors série sans espèce');
-		$this->assertEquals('Lieu à dessiner. Culture à compléter. AMM à compléter.', $export[0][25], 'la culture et l\'AMM manquantes se signalent comme le reste');
+		$this->assertEquals('Culture à compléter. AMM à compléter.', $export[0][25], 'la culture et l\'AMM manquantes se signalent comme le reste');
 
-		$eStructure['siret'] = NULL;
-		$this->assertEquals('', new TreatmentUi()->getExport($eStructure, $cTask)[0][2], 'sans SIRET, la colonne reste vide et l\'export sort');
+	}
+
+	/**
+	 * Ce qui manque à l'export (décidé le 2026-12-18) : le SIRET, la conduite, les parcelles à dessiner des traitements sans
+	 * point, et les traitements sans emplacement. Un seul manque suffit à refuser l'export ; une année vide ne demande rien,
+	 * pas même le SIRET.
+	 */
+	public function testMissing(): void {
+
+		// Une structure juridique établie en France, qui a donné son nom et sa ville : le SIRET est la seule information légale en jeu.
+		$legal = fn(?string $siret, bool $isLegal = TRUE, int $country = 75) => new \structure\Structure([
+			'siret' => $siret,
+			'isLegal' => $isLegal,
+			'legalName' => 'Recette',
+			'legalCity' => 'Clermont-Ferrand',
+			'legalCountry' => new \user\Country(['id' => $country]),
+		]);
+
+		$eStructure = $legal(NULL);
+
+		$missing = TreatmentLib::getMissing($eStructure, new \Collection());
+
+		$this->assertEquals([FALSE, 0, 0, 0], [$missing['siret'], $missing['organic'], $missing['cZone']->count(), $missing['cTaskUnplaced']->count()], 'une année sans traitement ne demande rien');
+		$this->assertTrue(TreatmentLib::isComplete($missing), 'et s\'exporte vide');
+
+		$task = fn(int $id, ?array $point, array $zones, ?bool $organic) => new \series\Task(['id' => $id, 'point' => $point, 'zones' => $zones, 'organic' => $organic]);
+
+		$eStructure['siret'] = '12345678901234';
+
+		$missing = TreatmentLib::getMissing($eStructure, new \Collection([1 => $task(1, [45.0, 3.0], [10], TRUE), 2 => $task(2, [45.1, 3.1], [11], FALSE)]));
+
+		$this->assertTrue(TreatmentLib::isComplete($missing), 'SIRET, conduite et point sur chaque traitement : l\'export sort');
+
+		$missing = TreatmentLib::getMissing($eStructure, new \Collection([1 => $task(1, NULL, [], TRUE), 2 => $task(2, [45.1, 3.1], [11], NULL), 3 => $task(3, NULL, [], NULL)]));
+
+		$this->assertEquals([FALSE, 2, [1, 3]], [$missing['siret'], $missing['organic'], $missing['cTaskUnplaced']->getIds()], 'la conduite inconnue se compte, les traitements sans emplacement se listent');
+		$this->assertFalse(TreatmentLib::isComplete($missing), 'l\'export attend');
+
+		$cTaskPlaced = new \Collection([1 => $task(1, [45.0, 3.0], [10], TRUE)]);
+
+		$missing = TreatmentLib::getMissing($legal(NULL), $cTaskPlaced);
+
+		$this->assertTrue($missing['siret'], 'sans SIRET, avec un traitement');
+		$this->assertFalse(TreatmentLib::isComplete($missing), 'le SIRET seul suffit à refuser l\'export');
+
+		$this->assertFalse(TreatmentLib::getMissing($legal(NULL, isLegal: FALSE), $cTaskPlaced)['siret'], 'une structure sans existence juridique n\'a pas de SIRET à donner');
+		$this->assertFalse(TreatmentLib::getMissing($legal(NULL, country: 21), $cTaskPlaced)['siret'], 'ni une structure établie hors de France');
 
 	}
 
@@ -359,8 +411,16 @@ class TreatmentTest extends \Test {
 
 	private static function getPlant(array $usages): \plant\Plant {
 
+		$fqns = array_merge(
+			in_array('usageVegetable', $usages, TRUE) ? ['maraichage', 'legume'] : [],
+			in_array('usageFruit', $usages, TRUE) ? ['arboriculture', 'vigne'] : [],
+			in_array('usageAromatic', $usages, TRUE) ? ['ppam'] : [],
+			in_array('usageMushroom', $usages, TRUE) ? ['champignon'] : [],
+		);
+
 		return new \plant\Plant([
 			'id' => 1,
+			'productions' => array_map(fn(string $fqn) => \reference\ProductionLib::getByFqn($fqn)['id'], $fqns),
 			'usageVegetable' => in_array('usageVegetable', $usages, TRUE),
 			'usageFruit' => in_array('usageFruit', $usages, TRUE),
 			'usageSmallFruit' => in_array('usageSmallFruit', $usages, TRUE),
@@ -378,7 +438,7 @@ class TreatmentTest extends \Test {
 	 */
 	public function testOrganic(): void {
 
-		$production = fn(string $fqn, string $organic, string $status = \structure\Production::ACTIVE) => new \structure\Production(['fqn' => $fqn, 'organic' => $organic, 'status' => $status]);
+		$production = fn(string $fqn, string $organic, string $status = \structure\Production::ACTIVE) => new \structure\Production(['fqn' => $fqn, 'production' => \reference\ProductionLib::getByFqn($fqn), 'organic' => $organic, 'status' => $status]);
 
 		$cProduction = new \Collection([
 			$production('maraichage', \structure\Production::YES),
@@ -453,11 +513,113 @@ class TreatmentTest extends \Test {
 			$this->assertTrue($eTaskBook->offsetExists('organic'), 'chaque traitement reçoit sa conduite');
 		}
 
+		$this->assertEquals([$eZone['id']], $cTask[$eTask['id']]['zones'], 'la parcelle de ses lieux');
+
+		// La parcelle sans contour, dans la transaction du cas : ses deux traitements perdent leur point, et elle est à dessiner.
+		\map\Zone::model()->update($eZone, ['coordinates' => NULL]);
+
+		$cTask = TreatmentLib::getBook($eStructure, $eAction, 2026, new \Search())['cTask'];
+		TreatmentLib::fillExport($eStructure, $cTask);
+
+		$this->assertEquals([NULL, NULL], [$cTask[$eTask['id']]['point'], $cTask[$decor['task']['id']]['point']], 'plus de point sans contour');
+
+		$missing = TreatmentLib::getMissing($eStructure, $cTask);
+
+		$this->assertTrue($missing['cZone']->offsetExists($eZone['id']), 'la parcelle à dessiner');
+		$this->assertEquals('Parcelle des traitements', $missing['cZone'][$eZone['id']]['name'], 'nommée pour son bouton');
+		$this->assertFalse($missing['cTaskUnplaced']->offsetExists($eTask['id']), 'un traitement placé n\'est pas sans emplacement');
+
 	}
 
 	/**
-	 * La culture d'un traitement de série sans espèce : les espèces des cultures de la série, dans l'ordre où elles ont été
-	 * ajoutées.
+	 * Le filtre « À compléter » compte aussi le jour, le produit, la dose et la surface (décidé le 2026-12-19), en plus de
+	 * ce que l'export attend : un traitement placé, noté à la semaine, avec son produit mais sans dose ni surface, y entre
+	 * par son jour, sa dose et sa surface, alors que l'export au format légal le laisse sortir.
+	 */
+	public function testExportMissingRegister(): void {
+
+		if(($decor = $this->seed()) === NULL) {
+			return;
+		}
+
+		['taskOutside' => $eTask, 'structure' => $eStructure, 'action' => $eAction] = $decor;
+
+		// Le produit se pose sans `build()`, qui contrôlerait son AMM : le cas éprouve le traitement, pas le produit.
+		$eTool = new \work\Tool([
+			'structure' => $eStructure,
+			'name' => 'Registre '.uniqid(),
+			'action' => $eAction,
+			'routineName' => 'phyto',
+			'routineValue' => ['amm' => NULL, 'dose' => 1.0, 'unit' => 'kg/ha', 'water' => NULL, 'functions' => [], 'formulation' => NULL, 'organic' => FALSE, 'readyToUse' => FALSE],
+		]);
+
+		\work\ToolLib::create($eTool);
+
+		// L'état que le carnet doit signaler, posé sans `build()`, qui refuse un traitement fait sans jour ni dose.
+		\series\Task::model()->update($eTask, ['doneDate' => NULL, 'products' => [$eTool['id']], 'treatment' => NULL]);
+
+		$eUserOnline = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline(\user\UserLib::getByEmail(\structure\FixtureLib::AUTHOR, \user\User::getSelection()));
+
+		try {
+
+			['cTask' => $cTask, 'tasksByMonth' => $tasksByMonth] = TreatmentLib::getBook($eStructure, $eAction, 2026, new \Search());
+
+			$missing = TreatmentLib::getExportMissing($eStructure, $cTask);
+
+			$this->assertTrue($missing !== NULL, 'la tuile À compléter est posée');
+
+			$taskMissing = $cTask[$eTask['id']]['exportMissing'];
+
+			$this->assertEquals(['area', 'day', 'dose'], array_values(array_intersect(['area', 'day', 'dose', 'place', 'product'], array_keys($taskMissing))), 'le jour, la dose et la surface manquent, ni le lieu ni le produit');
+
+			$filtered = TreatmentLib::filterMissing($tasksByMonth);
+			$kept = array_merge(...array_map(fn(\Collection $cTaskMonth) => $cTaskMonth->getIds(), array_values($filtered)));
+
+			$this->assertTrue(in_array($eTask['id'], $kept), 'le filtre garde le traitement');
+
+			$incomplete = TreatmentLib::getExportIncomplete($eStructure, new \Collection([$eTask['id'] => $cTask[$eTask['id']]]));
+
+			// Le jour, la dose et la surface sont ses seuls manques : rien de ce que l'export attend (SIRET, statut bio, lieu, parcelle).
+			$this->assertEquals([], array_values(array_diff(array_keys($taskMissing), ['area', 'day', 'dose'])), 'rien d\'autre ne lui manque');
+			$this->assertEquals(NULL, $incomplete, 'l\'export ne le retient pas pour autant');
+
+		} finally {
+			\user\ConnectionLib::setOnline($eUserOnline);
+		}
+
+	}
+
+	/**
+	 * Le lieu que le panneau « Compléter » du carnet propose de poser : un traitement de série est placé par sa série, un
+	 * traitement hors série par ses propres emplacements.
+	 */
+	public function testFillPlaced(): void {
+
+		if(($decor = $this->seed()) === NULL) {
+			return;
+		}
+
+		['taskOutside' => $eTaskOutside, 'task' => $eTaskSeries, 'structure' => $eStructure, 'action' => $eAction] = $decor;
+
+		$cTask = TreatmentLib::getTasksByIds($eStructure, $eAction, [$eTaskOutside['id'], $eTaskSeries['id']]);
+		TreatmentLib::fillPlaced($eStructure, $cTask);
+
+		$this->assertEquals([TRUE, TRUE], [$cTask[$eTaskOutside['id']]['placed'], $cTask[$eTaskSeries['id']]['placed']], 'le décor place les deux traitements');
+
+		// Les emplacements se retirent dans la transaction du cas, par le Lib qui les remplace.
+		\series\PlaceLib::replaceForTask($eTaskOutside, new \Collection());
+
+		$cTask = TreatmentLib::getTasksByIds($eStructure, $eAction, [$eTaskOutside['id'], $eTaskSeries['id']]);
+		TreatmentLib::fillPlaced($eStructure, $cTask);
+
+		$this->assertEquals([FALSE, TRUE], [$cTask[$eTaskOutside['id']]['placed'], $cTask[$eTaskSeries['id']]['placed']], 'sans emplacement, le traitement hors série est à placer, pas celui de la série');
+
+	}
+
+	/**
+	 * La culture d'un traitement de série sans espèce : une ligne par culture de la série, dans l'ordre où elles ont été
+	 * ajoutées, sous la dénomination du référentiel du ministère.
 	 */
 	public function testFillExportCrop(): void {
 
@@ -473,7 +635,55 @@ class TreatmentTest extends \Test {
 
 		TreatmentLib::fillExport($eStructure, $cTask);
 
-		$this->assertEquals($decor['plants'], $cTask[$eTask['id']]['cPlantCrop']->getColumn('name'), 'les espèces des cultures de la série');
+		// La carotte et le poireau portent au référentiel du ministère le nom qu'ils ont dans le décor.
+		$this->assertEquals($decor['plants'], array_column($cTask[$eTask['id']]['crops'], 'name'), 'les cultures de la série, dans l\'ordre où elles ont été ajoutées');
+
+	}
+
+	/**
+	 * Le registre signale par une seule erreur les espèces traitées dont les ateliers sont à NULL, « pas traduite », et
+	 * leur conduite suit le profil.
+	 */
+	public function testFillExportReportsPlantsWithoutProductionsOnce(): void {
+
+		if(($decor = $this->seed()) === NULL) {
+			return;
+		}
+
+		['task' => $eTask, 'taskOutside' => $eTaskOutside, 'structure' => $eStructure, 'action' => $eAction] = $decor;
+
+		$ePlantOther = \plant\Plant::model()
+			->select(['id'])
+			->whereStructure($eStructure)
+			->whereFqn('IN', ['carotte', 'poireau'])
+			->whereId('!=', $eTask['plant']['id'])
+			->get();
+
+		$plants = [$eTask['plant']['id'], $ePlantOther['id']];
+
+		// Hors de build() : l'état d'une copie que la reprise n'a pas traduite, et un traitement hors série sur la seconde espèce.
+		\plant\Plant::model()->whereId('IN', $plants)->whereStructure($eStructure)->update(['productions' => NULL]);
+		\series\Task::model()->update($eTaskOutside, ['plant' => $ePlantOther]);
+
+		$cTask = TreatmentLib::getBook($eStructure, $eAction, 2026, new \Search())['cTask'];
+
+		$saveError = \dev\ErrorPhpLib::$saveError;
+		\dev\ErrorPhpLib::saveError(FALSE);
+
+		ob_start();
+
+		try {
+			TreatmentLib::fillExport($eStructure, $cTask);
+		} finally {
+			$output = ob_get_clean();
+			\dev\ErrorPhpLib::saveError($saveError);
+		}
+
+		$this->assertEquals(1, substr_count($output, 'Plants without productions'), 'une seule erreur');
+
+		foreach($plants as $plant) {
+			$this->assertTrue(str_contains($output, $plant.' (structure '.$eStructure['id'].')'), 'qui nomme l\'espèce '.$plant);
+		}
 
 	}
 
@@ -613,6 +823,9 @@ class TreatmentTest extends \Test {
 			1 => self::getTask(1, [], 100, tools: [$eToolOnce['id'], $eToolTwice['id']]),
 			2 => self::getTask(2, [], 100, tools: [$eToolTwice['id'], $eToolOther['id']]),
 			3 => self::getTask(3, [], 100, tools: [$eToolOther['id']]),
+			// Un matériel que le traitement retire n'est pas son produit
+			4 => self::getTask(4, [], 100, tools: [$eToolOnce['id']], toolsRemoved: [$eToolOnce['id']]),
+			5 => self::getTask(5, [], 100, tools: [$eToolOnce['id']], toolsRemoved: [$eToolOnce['id']]),
 		]);
 
 		$eToolReprise = TreatmentLib::getToolReprise($eStructure, $eAction, $cTaskWithout);
@@ -1226,7 +1439,7 @@ class TreatmentTest extends \Test {
 		$search = new \Search(['plant' => new \plant\Plant(), 'tool' => new \work\Tool(), 'without' => FALSE]);
 
 		// L'écran se construit sur l'action : il se rend sans elle, et ce qu'il montre se regarde dans Chrome.
-		new TreatmentUi()->getYears($eStructure, $eAction, [\Clock::year()], \Clock::year(), $search);
+		new TreatmentUi()->getNav($eStructure, $eAction, \Clock::year(), $search);
 
 		$this->assertPass();
 
@@ -1267,6 +1480,39 @@ class TreatmentTest extends \Test {
 		}
 
 		$this->assertEquals(['', '', '48:00', ''], [$export[7], $export[8], $export[9], $export[23]], 'sans complément, la cellule reste vide');
+
+	}
+
+	/** Le registre liste le matériel employé : un voile que le traitement retire n'en est pas (décidé le 2026-12-26). */
+	public function testToolsRemovedAreNotUsed(): void {
+
+		if(($decor = $this->seed()) === NULL) {
+			return;
+		}
+
+		['task' => $eTask, 'structure' => $eStructure, 'action' => $eAction] = $decor;
+		$year = (int)substr($eTask['doneDate'] ?? $eTask['doneWeek'], 0, 4);
+
+		$eToolSprayer = $this->createTool($eStructure, new \work\Action(), 'Pulvérisateur du registre');
+		$eToolCover = $this->createTool($eStructure, new \work\Action(), 'Voile retiré');
+
+		// Sans build() : le matériel cité et celui qui se retire, que le formulaire de l'intervention accepte aussi
+		\series\Task::model()->update($eTask, [
+			'tools' => [$eToolCover['id'], $eToolSprayer['id']],
+			'toolsQuantity' => [$eToolCover['id'] => 2],
+			'toolsRemoved' => [$eToolCover['id']]
+		]);
+
+		$export = $this->getExportLine($eStructure, $eAction, $year, $eTask);
+
+		if($export === NULL) {
+			return;
+		}
+
+		$eTaskBook = TreatmentLib::getBook($eStructure, $eAction, $year, new \Search())['cTask'][$eTask['id']];
+
+		$this->assertEquals([$eToolSprayer['id']], $eTaskBook['cTool']->getIds(), 'le carnet');
+		$this->assertEquals($eToolSprayer['name'], $export[15], 'l\'export');
 
 	}
 

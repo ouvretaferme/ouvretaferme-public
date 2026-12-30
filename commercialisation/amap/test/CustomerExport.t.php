@@ -95,7 +95,7 @@ class CustomerExportTest extends DistributionFixtureTest {
 		]);
 
 		$eMembershipRequest = MembershipRequest::model()
-			->select(['id', 'token'])
+			->select(['id', 'token', 'amount'])
 			->whereAmap($eStructure)
 			->whereEmail('zztest.d6.camille@example.org')
 			->get();
@@ -106,7 +106,7 @@ class CustomerExportTest extends DistributionFixtureTest {
 
 		$this->executePage('amap/'.$this->amap.'/adherer/confirmer', ['token' => $eMembershipRequest['token']], 'GET');
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'témoin : le bureau accepte la demande');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'témoin : le bureau accepte la demande');
 
 		$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequest['id']);
 		$eMembership = MembershipLib::getById($eMembershipRequest['membership']['id']);
@@ -323,20 +323,11 @@ class CustomerExportTest extends DistributionFixtureTest {
 
 	/**
 	 * L'AMAP sans adhérent du décor (`seedAmapBlank()`), semée une fois hors transaction : en créer une ici
-	 * émettrait un `CREATE DATABASE`, qu'aucune transaction n'annule. Elle naît sans statut légal, que l'import
-	 * exige (`Structure::acceptImportExport()`).
+	 * émettrait un `CREATE DATABASE`, qu'aucune transaction n'annule.
 	 */
 	private function getAmapOther(): \structure\Structure {
 
-		$eStructure = $this->getStructure($this->amapBlank);
-
-		// Sans `build()` : le statut légal se pose au formulaire avec l'identité qu'il exige, que ce
-		// fichier n'éprouve pas ; il ne veut que la porte de l'import ouverte, le temps de la transaction.
-		\structure\Structure::model()->update($eStructure, ['isLegal' => TRUE]);
-
-		$this->forgetSeed();
-
-		return $this->getStructure($eStructure['id']);
+		return $this->getStructure($this->amapBlank);
 
 	}
 

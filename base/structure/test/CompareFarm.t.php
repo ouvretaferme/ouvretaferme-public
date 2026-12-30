@@ -49,9 +49,9 @@ class CompareFarmTest extends CommunityFixtureTest {
 	/**
 	 * Ce que l'écran de comparaison reçoit pour une adresse donnée, lu par le lecteur principal.
 	 */
-	private function runCompare(array $get, Section $eSection = new Section()): \stdClass {
+	private function runCompare(array $get, Section $eSection = new Section(), \user\User $eUser = new \user\User()): \stdClass {
 
-		\user\ConnectionLib::setOnline(\user\UserLib::getById($this->user));
+		\user\ConnectionLib::setOnline($eUser->empty() ? \user\UserLib::getById($this->user) : $eUser);
 
 		$method = new \ReflectionProperty(\Route::class, 'requestMethod');
 		$methodBefore = $method->getValue();
@@ -104,6 +104,50 @@ class CompareFarmTest extends CommunityFixtureTest {
 		return array_values($data->cStructure->getIds());
 	}
 
+	/**
+	 * Dans un réseau, seule l'équipe lit la production des fermes (décidé le 2026-12-17) : un producteur n'aurait que sa
+	 * ferme à mettre en regard, et l'écran lui est refusé comme Maraîchage. La formation garde ses deux publics.
+	 */
+	public function testNetworkProducerCannotCompare(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eUserProducer = \user\UserLib::getByEmail('decor.f1.admin@example.org');
+
+		if($this->assertDecorPresent($eUserProducer->notEmpty(), 'l\'administrateur de F1, simple membre de G4') === FALSE) {
+			return;
+		}
+
+		try {
+			$this->runCompare([], eUser: $eUserProducer);
+			$this->assertFail('le producteur du réseau ouvre l\'écran de comparaison');
+		} catch(\NotAllowedAction) {
+			$this->assertTrue(TRUE, 'le producteur du réseau est refusé');
+		}
+
+		// Les cases de la carte des fermes et leur menu Comparer ne se posent que pour qui compare
+		\user\ConnectionLib::setOnline($eUserProducer);
+		$this->assertFalse(StructureLib::getById($this->communitySharing)->canCompare(), 'le producteur du réseau ne compare pas');
+
+		\user\ConnectionLib::setOnline(\user\UserLib::getById($this->user));
+		$this->assertTrue(StructureLib::getById($this->communitySharing)->canCompare(), 'l\'équipe du réseau compare');
+		$this->assertTrue($this->runCompare([])->cStructure instanceof \Collection, 'l\'équipe du réseau ouvre l\'écran');
+
+		$eUserStudent = \user\UserLib::getByEmail('decor.g2.eleve@example.org');
+
+		if($this->assertDecorPresent($eUserStudent->notEmpty(), 'l\'étudiant de G2') === FALSE) {
+			return;
+		}
+
+		\user\ConnectionLib::setOnline($eUserStudent);
+		$this->assertTrue(StructureLib::getById(FixtureLib::G2)->canCompare(), 'l\'étudiant de la formation compare');
+
+		\user\ConnectionLib::setOnline(new \user\User());
+
+	}
+
 	public function testFarmMustShareProduction(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -153,6 +197,46 @@ class CompareFarmTest extends CommunityFixtureTest {
 
 	}
 
+	/**
+	 * L'écran qui ne compare pas toutes les fermes le dit par un compte. Sous un sous-groupe, ce compte est le sien :
+	 * la phrase ne le prête pas au réseau entier.
+	 */
+	public function testScopeCountsWithoutNamingTheNetwork(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$all = $this->runCompare([])->structures;
+		$section = $this->runCompare([], $this->createSection())->structures;
+
+		$this->assertTrue($section > 0 and $section < $all, 'le compte d\'un sous-groupe est le sien, '.$section.' sur '.$all);
+
+		$scope = new \ReflectionMethod(\series\CompareUi::class, 'getScope');
+		$text = fn(int $compared): string => strip_tags($scope->invoke(new \series\CompareUi(), $compared, 5));
+
+		$this->assertEquals('2 fermes comparées sur 5', $text(2), 'deux fermes');
+		$this->assertEquals('1 ferme comparée sur 5', $text(1), 'une ferme');
+		$this->assertEquals('', $text(5), 'toutes comparées, rien à dire');
+
+	}
+
+	/** Un sous-groupe dont le lecteur principal est le seul membre. */
+	private function createSection(): Section {
+
+		$eSection = new Section([
+			'structure' => $this->getStructure($this->communitySharing),
+			'name' => 'Promotion du lecteur principal',
+			'status' => Section::OPEN
+		]);
+
+		SectionLib::create($eSection);
+		SectionLib::associateUser($eSection, new \user\User(['id' => $this->user]));
+
+		return $eSection;
+
+	}
+
 	public function testFarmMustBeInSection(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -163,14 +247,7 @@ class CompareFarmTest extends CommunityFixtureTest {
 
 		$this->assertEquals($this->structureOtherAssociate, $data->eStructureFarm['id'] ?? NULL, 'sans sous-groupe, la ferme de l\'autre associé est retenue');
 
-		$eSection = new Section([
-			'structure' => $this->getStructure($this->communitySharing),
-			'name' => 'Promotion du lecteur principal',
-			'status' => Section::OPEN
-		]);
-
-		SectionLib::create($eSection);
-		SectionLib::associateUser($eSection, new \user\User(['id' => $this->user]));
+		$eSection = $this->createSection();
 
 		$data = $this->runCompare(['farm' => self::STRUCTURE_SHARED], $eSection);
 

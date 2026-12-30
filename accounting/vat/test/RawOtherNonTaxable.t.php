@@ -73,9 +73,9 @@ class RawOtherNonTaxableTest extends \Test {
 			'description' => 'Case 0033',
 			'amount' => $amount,
 			'type' => $type,
-			'vatRate' => 0.00,
+			'vatRate' => ($vatRule === \journal\Operation::VAT_STD) ? 5.50 : 0.00,
 			'vatRule' => $vatRule,
-			'hash' => $hash ?? \journal\OperationLib::generateHash(),
+			'hash' => $hash ?? \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 		]);
 
 		// Hors build() : seule la saisie (`OperationLib::prepareOperations()`, formulaire indexé et structure connectée) construit `vatRule`,
@@ -102,10 +102,10 @@ class RawOtherNonTaxableTest extends \Test {
 	 */
 	private function subsidyContribution(string $class, float $amount, ?string $vatRule): float {
 
-		$before = RawLib::nonTaxableSubsidies($this->search(), 2);
+		$before = RawLib::nonTaxableSubsidies($this->search(), $this->eStructure, 2);
 		$this->insert($class, $amount, $vatRule);
 
-		return round(RawLib::nonTaxableSubsidies($this->search(), 2) - $before, 2);
+		return round(RawLib::nonTaxableSubsidies($this->search(), $this->eStructure, 2) - $before, 2);
 
 	}
 
@@ -235,7 +235,7 @@ class RawOtherNonTaxableTest extends \Test {
 		if($this->ready === FALSE) { $this->assertFail('F1 ne porte pas d\'exercice 2026, que le décor (FixtureLib) pose : le cas ne peut pas être joué'); return; }
 
 		$entry = function(string $subsidy, float $amount, string $type, string $counterpart, ?string $vatRule = \journal\Operation::VAT_HC): void {
-			$hash = \journal\OperationLib::generateHash();
+			$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 			$this->insert($subsidy, $amount, $vatRule, $type, $hash);
 			$this->insert($counterpart, $amount, NULL, $type === \journal\Operation::CREDIT ? \journal\Operation::DEBIT : \journal\Operation::CREDIT, $hash);
 		};
@@ -250,7 +250,7 @@ class RawOtherNonTaxableTest extends \Test {
 		$entry(\account\AccountSetting::INVESTMENT_GRANT_TO_RESULT_CLASS.'1', 1200.00, \journal\Operation::CREDIT, \account\AccountSetting::THIRD_ACCOUNT_GRANT_TO_GET_CLASS.'00');
 		$entry('7447', 800.00, \journal\Operation::CREDIT, \account\AccountSetting::THIRD_ACCOUNT_GRANT_TO_GET_CLASS.'00', \journal\Operation::VAT_STD);
 
-		$cOperation = RawLib::getSubsidiesToReceive($this->search(), 0);
+		$cOperation = RawLib::getSubsidiesToReceive($this->search(), $this->eStructure, 0);
 		$amounts = [];
 		foreach($cOperation as $eOperation) {
 			$amounts[substr($eOperation['accountLabel'], 0, 4)] = $eOperation['amount'];
@@ -270,15 +270,15 @@ class RawOtherNonTaxableTest extends \Test {
 
 		if($this->ready === FALSE) { $this->assertFail('F1 ne porte pas d\'exercice 2026, que le décor (FixtureLib) pose : le cas ne peut pas être joué'); return; }
 
-		$this->assertEquals([], RawLib::getUnverifiedSubsidies(Declaration::CA12A, $this->search(), 0), 'aucune écriture, aucun avertissement');
+		$this->assertEquals([], RawLib::getUnverifiedSubsidies(Declaration::CA12A, $this->search(), $this->eStructure, 0), 'aucune écriture, aucun avertissement');
 
 		$this->insert('7441', 5000.00, \journal\Operation::VAT_HC);
 		$this->insert(\account\AccountSetting::INVESTMENT_GRANT_TO_RESULT_CLASS.'1', 1200.00, \journal\Operation::VAT_HC);
 		$this->insert('7442', 800.00, \journal\Operation::VAT_STD);
 
-		$this->assertEquals([747 => 1200.0], RawLib::getUnverifiedSubsidies(Declaration::CA12A, $this->search(), 0), '3517-AGR : le 747 seul, le 744 étant en ligne 02');
-		$this->assertEquals([74 => 6200.0], RawLib::getUnverifiedSubsidies(Declaration::CA3, $this->search(), 0), 'CA3 : tout le 74 hors champ, 747 compris, sans l\'aide taxée');
-		$this->assertEquals([], RawLib::getUnverifiedSubsidies(Declaration::CA12, $this->search(), 0), '3517-S : liste fermée, rien à montrer');
+		$this->assertEquals([747 => 1200.0], RawLib::getUnverifiedSubsidies(Declaration::CA12A, $this->search(), $this->eStructure, 0), '3517-AGR : le 747 seul, le 744 étant en ligne 02');
+		$this->assertEquals([74 => 6200.0], RawLib::getUnverifiedSubsidies(Declaration::CA3, $this->search(), $this->eStructure, 0), 'CA3 : tout le 74 hors champ, 747 compris, sans l\'aide taxée');
+		$this->assertEquals([], RawLib::getUnverifiedSubsidies(Declaration::CA12, $this->search(), $this->eStructure, 0), '3517-S : liste fermée, rien à montrer');
 
 	}
 

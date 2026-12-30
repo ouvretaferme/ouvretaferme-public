@@ -7,12 +7,22 @@ namespace learning;
  */
 class SubthemeLib extends SubthemeCrud {
 
+	use \util\PositionLib;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['theme', 'name'];
 	}
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name'];
+	}
+
+	protected static function getPositionModel(\Element $e): SubthemeModel {
+		return Subtheme::model()->whereTheme($e['theme']);
+	}
+
+	protected static function getPositionLock(\Element $e): Theme {
+		return $e['theme'];
 	}
 
 	public static function getByTheme(Theme $eTheme): \Collection {
@@ -58,53 +68,18 @@ class SubthemeLib extends SubthemeCrud {
 
 	public static function create(Subtheme $e): void {
 
-		$e->expects(['theme']);
-
-		$e['position'] = Subtheme::model()
-			->whereTheme($e['theme'])
-			->count();
-
-		parent::create($e);
-
-	}
-
-	/**
-	 * L'ordre posté doit nommer toutes les sous-thématiques de la thématique, et elles seules : une
-	 * liste partielle, venue d'un panneau ouvert avant un ajout, laisserait deux lignes à la même
-	 * place.
-	 */
-	public static function updatePositions(Theme $eTheme, array $ids): void {
-
-		$cSubtheme = Subtheme::model()
-			->select('id')
-			->whereTheme($eTheme)
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cSubtheme->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cSubtheme->getIds()) !== []
-		) {
-			Subtheme::fail('positionsIncomplete');
-			return;
-		}
-
 		Subtheme::model()->beginTransaction();
 
-			foreach($cSubtheme as $eSubtheme) {
+			$e['position'] = self::getPositionNext($e);
 
-				$eSubtheme['position'] = $positions[$eSubtheme['id']];
-
-				Subtheme::model()
-					->select('position')
-					->update($eSubtheme);
-
-			}
+			parent::create($e);
 
 		Subtheme::model()->commit();
 
+	}
+
+	public static function updatePositions(Theme $eTheme, array $ids): void {
+		self::writePositions(new Subtheme(['theme' => $eTheme]), $ids);
 	}
 
 	/**
@@ -115,14 +90,22 @@ class SubthemeLib extends SubthemeCrud {
 
 		$e->expects(['theme']);
 
-		// Le refus se pose avant la transaction : un `return` sous une transaction ouverte laisse le
-		// compteur à 1 et le COMMIT ne part jamais.
-		if(Course::model()->whereSubtheme($e)->exists()) {
-			Subtheme::fail('deleteUsed');
-			return;
-		}
-
 		Subtheme::model()->beginTransaction();
+
+			self::lockPositions($e);
+
+			// Lue sous verrou, la garde voit une formation validée ailleurs depuis l'instantané, et
+			// aucune ne peut prendre la sous-thématique avant le commit.
+			if(
+				Course::model()
+					->whereSubtheme($e)
+					->option('for-update')
+					->exists()
+			) {
+				Subtheme::model()->commit();
+				Subtheme::fail('deleteUsed');
+				return;
+			}
 
 			parent::delete($e);
 
@@ -150,23 +133,8 @@ class SubthemeLib extends SubthemeCrud {
 
 	}
 
-	/**
-	 * Les places renumérotées à partir de zéro dans la thématique, après un retrait : `create()`
-	 * pose la place suivante d'après le nombre de lignes, qu'un trou ferait tomber sur une place
-	 * prise.
-	 */
 	public static function reorder(Theme $eTheme): void {
-
-		$position = 0;
-
-		foreach(self::getByTheme($eTheme) as $eSubtheme) {
-
-			Subtheme::model()->update($eSubtheme, [
-				'position' => $position++
-			]);
-
-		}
-
+		self::renumberPositions(new Subtheme(['theme' => $eTheme]));
 	}
 
 }

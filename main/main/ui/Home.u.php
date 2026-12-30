@@ -43,10 +43,23 @@ class HomeUi {
 
 		return DesignUi::getWelcome(
 			s("Vous n'avez encore commandé chez aucun producteur"),
-			'<p>'.s("Vos commandes, vos factures et vos contrats AMAP apparaîtront ici dès votre première commande.").'</p>',
+			'',
 			\Asset::svg('main', 'friends/panier.svg')
 		);
 
+	}
+
+	/**
+	 * Le bandeau vit dans le site de présentation, que la version publique n'installe pas : la page ne le demande que
+	 * si `PageLib::hasAccountingTrainingLink()`.
+	 */
+	public function getAccountingTrainingLink(): string {
+		return implode('', self::notify('getAccountingTrainingLink'));
+	}
+
+	/** L'encart vit au même endroit : la page ne le demande que si `PageLib::hasAmapLink()`. */
+	public function getAmapLink(): string {
+		return implode('', self::notify('getAmapLink'));
 	}
 
 	/**
@@ -108,9 +121,13 @@ class HomeUi {
 
 			foreach($ccStructureLauncher as $type => $cStructure) {
 
-				$title = ($type === \structure\Structure::PRODUCER and $hasFavoritesShown) ?
-					s("Mes autres structures") :
-					\structure\StructureUi::getText($cStructure->first(), 'my', $cStructure->count());
+				if($type === \structure\Structure::PRODUCER and $hasFavoritesShown) {
+					$title = s("Mes autres structures");
+				} else if($type === \structure\Structure::COMMUNITY) {
+					$title = \structure\StructureUi::getCommunitiesText($cStructure, 'my');
+				} else {
+					$title = \structure\StructureUi::getText($cStructure->first(), 'my', $cStructure->count());
+				}
 
 				$h .= '<h2>'.$title.'</h2>';
 
@@ -205,6 +222,8 @@ class HomeUi {
 				$doors .= \main\DesignUi::getChip('a', $door['content'], states: ['link'], attributes: ['href' => $door['url']]);
 			}
 
+			$doors .= $this->getSearchDoor($eStructure);
+
 			$shortcuts = $this->getChips($eStructure['shortcuts'], $doors, FALSE);
 
 			if($shortcuts !== [] or $doors !== '') {
@@ -214,6 +233,20 @@ class HomeUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * « Chercher une page », dernier des raccourcis de la structure, là où sa page s'ouvre, une ferme ou une boutique.
+	 * Place décidée le 06/11/2026, nom le 30/11/2026.
+	 */
+	private function getSearchDoor(\structure\Structure $eStructure): string {
+
+		if(\search\SearchSetting::isEnabled($eStructure) === FALSE) {
+			return '';
+		}
+
+		return \main\DesignUi::getChip('a', \Asset::icon('search').' '.s("Chercher une page"), states: ['link'], attributes: ['href' => \search\SearchUi::url($eStructure)]);
 
 	}
 
@@ -315,7 +348,7 @@ class HomeUi {
 	 * Planche « groupe-g193-tous-les-reseaux » (1B, arbitrée le 07/12/2026).
 	 */
 	private function getVisitableMore(int $nStructureVisitable): string {
-		return '<a href="/autres-groupes" class="util-more">'.s("Autres groupes").' '.DesignUi::getCounter($nStructureVisitable).'</a>';
+		return '<a href="/autres-groupes" class="util-more">'.s("Autres réseaux et groupes").' '.DesignUi::getCounter($nStructureVisitable).'</a>';
 	}
 
 	/**
@@ -325,10 +358,10 @@ class HomeUi {
 	 */
 	public function getVisitable(\Collection $ccStructure): string {
 
-		$h = DesignUi::getPageHeader(s("Groupes dont vous n'êtes pas membre"));
+		$h = DesignUi::getPageHeader(s("Réseaux et groupes dont vous n'êtes pas membre"));
 
 		if($ccStructure->empty()) {
-			return $h.DesignUi::getBlockEmpty(s("Vous êtes membre de tous les groupes"));
+			return $h.DesignUi::getBlockEmpty(s("Vous êtes membre de tous les réseaux et groupes"));
 		}
 
 		$h .= '<div id="home-structures">';
@@ -395,13 +428,12 @@ class HomeUi {
 
 			$cStructureRow = $ccStructureCopyRow[$day];
 
-			$head = self::notify('getHomeCopySeriesHead', $day, $cStructure)[0];
+			// Une série dont toutes les copies sont en grand n'a rien à déplier : son titre n'est pas un bouton.
+			$head = self::notify('getHomeCopySeriesHead', $day, $cStructure, $cStructureRow->notEmpty())[0];
 
-			// Une série dont toutes les copies sont en grand n'a rien à déplier. La tête est un lien : elle porte le
-			// titre de la série, un bloc qu'un bouton ne contient pas.
 			$title = DesignUi::getTitle(
 				NULL,
-				$cStructureRow->empty() ? $head : DesignUi::getFoldHead($head, tag: 'a'),
+				'<div>'.$head.'</div>',
 				self::notify('getHomeCopySeriesClose', $day, $cStructure)[0]
 			);
 
@@ -491,6 +523,8 @@ class HomeUi {
 						$doors .= \main\DesignUi::getChip('a', $door['content'], states: ['link'], attributes: ['href' => $door['url']]);
 					}
 				}
+
+				$doors .= $this->getSearchDoor($eStructure);
 
 				$start = $this->getStructureStart($eStructure, $this->getShortcutsStart($eStructure['shortcuts']));
 				$shortcuts = $this->getChips($eStructure['shortcuts'], $doors, $start !== '');
@@ -625,64 +659,6 @@ class HomeUi {
 
 	}
 
-	public function getTraining(bool $hide = FALSE): string {
-
-		if(\Clock::date() > MainSetting::LIMIT_TRAINING) {
-			return '';
-		}
-
-		if(\user\ConnectionLib::isLogged() and $hide) {
-
-			$eUser = \user\ConnectionLib::getOnline();
-
-			$key = 'pub-2025001-'.$eUser['id'];
-			$expires = strtotime(MainSetting::LIMIT_TRAINING.' + 7 DAYS');
-
-			if(get_exists('training')) {
-				\Cache::redis()->set($key, 5);
-				return '';
-			}
-
-			if(\Cache::redis()->add($key, 0, $expires) === FALSE) {
-
-				$newValue = \Cache::redis()->get($key) + 1;
-
-				if($newValue > 3) {
-					return '';
-				}
-
-				\Cache::redis()->set($key, $newValue, $expires);
-
-			}
-
-		}
-
-		$h = '<div class="home-blog bg-training util-block stick-xs">';
-			$h .= '<div>';
-				$h .= \Asset::image('main', 'favicon.png').'';
-			$h .= '</div>';
-			$h .= '<div>';
-				$h .= '<h4 class="mb-0 color-secondary">'.s("29 janvier 2025 dans le Puy-de-Dôme (63)").'</h4>';
-				$h .= '<h2>';
-					$h .= s("Formation sur {siteName} !");
-				$h .= '</h2>';
-				$h .= '<div>';
-					$h .= '<p>'.s("Une formation à la journée finançable VIVEA est organisée pour {siteName}. Une occasion idéale pour prendre en main ou se perfectionner sur {siteName}, discuter des évolutions possibles sur le logiciel et échanger sur vos problématiques !").'</p>';
-					$urlTrainings = SiteUi::getSitePage('trainings');
-					if($urlTrainings !== NULL) {
-						$h .= '<a href="'.$urlTrainings.'" target="_blank" class="btn btn-secondary" style="margin-bottom: 0.25rem">'.\Asset::icon('chevron-right').' '.s("En savoir plus").'</a>';
-					}
-					if(\user\ConnectionLib::isLogged() and $hide) {
-						$h .= ' <a href="'.\util\HttpUi::setArgument(LIME_REQUEST, 'training', 1).'" class="btn btn-secondary" style="margin-bottom: 0.25rem">'.\Asset::icon('x-lg').' '.s("Ok, cacher ce message").'</a>';
-					}
-				$h .= '</div>';
-			$h .= '</div>';
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
 	/**
 	 * Les prochaines formations de la FRAB AuRA, sur l'accueil des producteurs : sur le fond de la page,
 	 * le logo, le titre et l'offre à l'encre de l'application, puis les cartes du catalogue
@@ -745,7 +721,7 @@ class HomeUi {
 			$rows = '';
 			foreach($cDate as $eDate) {
 				$cells = TrainingUi::getEnrollNamed($eCommunity, $eDate);
-				$cells .= '<span class="util-annotation">'.\util\DateUi::textual(substr($eDate['startAt'], 0, 10), \util\DateUi::DAY_MONTH).' · '.TrainingUi::getHours(substr($eDate['startAt'], 11, 5), substr($eDate['endAt'], 11, 5)).'</span>';
+				$cells .= '<span class="util-annotation">'.$this->getTrainingSchedule($eDate).'</span>';
 				$rows .= DesignUi::getRow('div', $cells);
 			}
 			$h .= DesignUi::getRows($rows);
@@ -799,7 +775,7 @@ class HomeUi {
 				if($eCourse->isDated()) {
 					$eDate = $eCourse['cDate']->first();
 					$link = TrainingUi::getEnrollNamed($eCourse['eCommunity'], $eDate);
-					$when = \util\DateUi::textual(substr($eDate['startAt'], 0, 10), \util\DateUi::DAY_MONTH).' · '.TrainingUi::getHours(substr($eDate['startAt'], 11, 5), substr($eDate['endAt'], 11, 5));
+					$when = $this->getTrainingSchedule($eDate);
 				} else {
 					$link = '<a href="'.\learning\CourseUi::urlProposed($eCourse).'">'.encode($eCourse['name']).'</a>';
 					$when = s("En ligne");
@@ -825,6 +801,14 @@ class HomeUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Les jours et les heures d'une date dans un rang. Le quantième du premier jour y tient la place de la feuille de
+	 * calendrier des autres écrans, à côté de laquelle `TrainingUi::getDateSchedule()` nomme les jours sans le répéter.
+	 */
+	private function getTrainingSchedule(\learning\Date $eDate): string {
+		return \util\DateUi::textual(substr($eDate['startAt'], 0, 10), \util\DateUi::DAY_MONTH).' · '.TrainingUi::getDateSchedule($eDate);
 	}
 
 	private function getTrainingOffer(bool $viveaFree = FALSE): string {
@@ -873,7 +857,7 @@ class HomeUi {
 
 		if($cNews->empty()) {
 
-			$h = '<p>'.s("Suivez le blog de {siteName} pour retrouver les annonces de nouvelles fonctionnalités, la feuille de route avec les priorités de développement pour les mois à venir et des ressources pour faciliter la prise en main du site !").'</p>';
+			$h = '<p>'.s("Suivez le blog de {siteName} pour lire les annonces de nouvelles fonctionnalités, la feuille de route des prochains mois et des ressources pour prendre en main le site.").'</p>';
 
 			$h .= '<div class="util-mores">';
 				$h .= '<a href="https://blog.ouvretaferme.org/" target="_blank" class="util-more">'.s("Découvrir le blog").'</a>';
@@ -899,7 +883,7 @@ class HomeUi {
 
 	/**
 	 * Les annonces du salon des nouveautés de la communauté (`ForumLib::getNews()`), à la place du blog et sous sa forme.
-	 * Elles s'ouvrent dans l'onglet, comme la tuile de la communauté.
+	 * Elles s'ouvrent dans l'onglet, en panneau par-dessus l'accueil (`\forum\MainObserverLib::getForumNews()`).
 	 */
 	public function getForumNews(array $forumNews): string {
 		return $this->getNewsTile($this->getNewsRows($forumNews['news'], $forumNews['url'], ''));
@@ -936,11 +920,11 @@ class HomeUi {
 
 	}
 
-	public function getCustomer(\user\User $eUser, \structure\Invite $eInvite): string {
+	public function getCustomer(\user\User $eUser, \structure\Invite $eInvite, ?string $source = NULL): string {
 
 		$class = ($eUser['roleCustomer'] ? 'selected' : '');
 
-		$h = '<a href="'.encode($this->getSignUpUrl('/inscription/client', $eInvite)).'" class="home-user-type home-user-type-'.$class.'">';
+		$h = '<a href="'.encode($this->getSignUpUrl('/inscription/client', $eInvite, $source)).'" class="home-user-type home-user-type-'.$class.'">';
 			$h .= '<div class="home-user-type-icon">👨‍🍳</div>';
 			$h .= '<div class="home-user-type-label">'.s("Je suis client / cliente").'</div>';
 		$h .= '</a>';
@@ -949,11 +933,11 @@ class HomeUi {
 
 	}
 
-	public function getProducer(\user\User $eUser, \structure\Invite $eInvite): string {
+	public function getProducer(\user\User $eUser, \structure\Invite $eInvite, ?string $source = NULL): string {
 
 		$class = ($eUser['roleProducer'] ? 'selected' : '');
 
-		$h = '<a href="'.encode($this->getSignUpUrl('/inscription/producteur', $eInvite)).'" class="home-user-type home-user-type-'.$class.'">';
+		$h = '<a href="'.encode($this->getSignUpUrl('/inscription/producteur', $eInvite, $source)).'" class="home-user-type home-user-type-'.$class.'">';
 			$h .= '<div class="home-user-type-icon">'.\user\UserSetting::EMOJI['producer'].'</div>';
 			$h .= '<div class="home-user-type-label">'.s("Je suis producteur / productrice").'</div>';
 		$h .= '</a>';
@@ -962,11 +946,11 @@ class HomeUi {
 
 	}
 
-	public function getTeacher(\user\User $eUser, \structure\Invite $eInvite): string {
+	public function getTeacher(\user\User $eUser, \structure\Invite $eInvite, ?string $source = NULL): string {
 
 		$class = ($eUser['roleTeacher'] ? 'selected' : '');
 
-		$h = '<a href="/inscription/formation'.$this->getInviteKey($eInvite).'" class="home-user-type home-user-type-'.$class.'">';
+		$h = '<a href="'.encode($this->getSignUpRoleUrl('/inscription/formation', $eInvite, $source)).'" class="home-user-type home-user-type-'.$class.'">';
 			$h .= '<div class="home-user-type-icon">'.\user\UserSetting::EMOJI['teacher'].'</div>';
 			$h .= '<div class="home-user-type-label">'.s("Je suis un organisme de formation").'</div>';
 		$h .= '</a>';
@@ -975,11 +959,11 @@ class HomeUi {
 
 	}
 
-	public function getConsultant(\user\User $eUser, \structure\Invite $eInvite): string {
+	public function getConsultant(\user\User $eUser, \structure\Invite $eInvite, ?string $source = NULL): string {
 
 		$class = ($eUser['roleConsultant'] ? 'selected' : '');
 
-		$h = '<a href="/inscription/accompagnement'.$this->getInviteKey($eInvite).'" class="home-user-type home-user-type-'.$class.'">';
+		$h = '<a href="'.encode($this->getSignUpRoleUrl('/inscription/accompagnement', $eInvite, $source)).'" class="home-user-type home-user-type-'.$class.'">';
 			$h .= '<div class="home-user-type-icon">'.\user\UserSetting::EMOJI['consultant'].'</div>';
 			$h .= '<div class="home-user-type-label" style="font-size: 1rem">'.s("Je suis une structure qui accompagne les producteurs").'</div>';
 		$h .= '</a>';
@@ -996,8 +980,24 @@ class HomeUi {
 	 * Le choix du rôle et la connexion gardent la redirection de l'inscription, que `signUp.p.php` et
 	 * `ConnectionLib::getDefaultRedirect()` bornent au site.
 	 */
-	private function getSignUpUrl(string $url, \structure\Invite $eInvite): string {
-		return $this->addRedirect($url.$this->getInviteKey($eInvite));
+	private function getSignUpUrl(string $url, \structure\Invite $eInvite, ?string $source = NULL): string {
+		return $this->addRedirect($this->getSignUpRoleUrl($url, $eInvite, $source));
+	}
+
+	/**
+	 * L'adresse d'un rôle de l'inscription, avec l'invitation et le code de campagne du lien suivi
+	 * (`User::filterSource()`), que le compte écrit à sa création.
+	 */
+	public function getSignUpRoleUrl(string $url, \structure\Invite $eInvite, ?string $source = NULL): string {
+
+		$url .= $this->getInviteKey($eInvite);
+
+		if($source !== NULL) {
+			$url = \util\HttpUi::setArgument($url, 'source', $source);
+		}
+
+		return $url;
+
 	}
 
 	public function getLogInUrl(): string {

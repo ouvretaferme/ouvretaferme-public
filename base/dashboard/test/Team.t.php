@@ -60,9 +60,6 @@ class TeamTest extends \dev\TransactionTest {
 		// Une page appelée par un cas connecte la structure qu'elle lit, et la connexion lui survit.
 		\structure\FixtureLib::connect(\structure\StructureLib::getById(self::STRUCTURE), migrate: FALSE);
 
-		// Les rôles ne se mettent pas en cache dans une transaction : lus avant elle, ils ne comptent pas dans les requêtes
-		\structure\RoleLib::deferred(new \structure\Structure(['id' => self::STRUCTURE]));
-
 		parent::setUp();
 
 		$this->avatarUploadInitial = \user\UserSetting::$avatarUpload;
@@ -110,6 +107,11 @@ class TeamTest extends \dev\TransactionTest {
 
 		\structure\FeatureLib::updateFeature($this->eStructure, 'hasHr', TRUE);
 
+	}
+
+	/** Une page trouve les rôles en cache : lus ici, ils ne comptent pas dans les requêtes. */
+	protected function fillCache(): void {
+		\structure\RoleLib::deferred(new \structure\Structure(['id' => self::STRUCTURE]));
 	}
 
 	public function tearDown(): void {
@@ -461,6 +463,11 @@ class TeamTest extends \dev\TransactionTest {
 			\hr\PresenceLib::deleteKeepingTeam($ePresence);
 		}
 
+		// La fiche d'équipe que toute période suppose, et que `PresenceLib::create()` relit sous verrou.
+		if(\hr\TeammateLib::isTeammate($this->eStructure, $this->eUserAdmin) === FALSE) {
+			\hr\TeammateLib::create(new \hr\Teammate(['structure' => $this->eStructure, 'user' => $this->eUserAdmin]));
+		}
+
 		// Hors build() : l'étape `to.present` vérifierait que la période ne chevauche aucune autre, ce que la suppression
 		// ci-dessus garantit
 		\hr\PresenceLib::create(new \hr\Presence([
@@ -677,8 +684,8 @@ class TeamTest extends \dev\TransactionTest {
 
 		$this->createAvatar($this->eUserAdmin);
 
-		// Les rôles, les drapeaux et le catalogue se gardent pour le processus : un premier passage les lit, que la
-		// mesure ne compte pas
+		// Les drapeaux et le catalogue se gardent pour le processus : un premier passage les lit, que la mesure ne compte
+		// pas
 		DashboardLib::getTeam($this->eStructure, $this->eUserAdmin, TRUE, TRUE);
 
 		$queries = $this->countQueries(fn() => DashboardLib::getTeam($this->eStructure, $this->eUserAdmin, TRUE, TRUE));
@@ -945,6 +952,11 @@ class TeamTest extends \dev\TransactionTest {
 	 * `build()` : les périodes du décor ne se chevauchent pas, ce que l'étape `to.present` vérifierait.
 	 */
 	private function createPresence(\user\User $eUser, string $from = '2025-01-01', ?string $to = NULL, int $days = \hr\Contract::MONDAY | \hr\Contract::TUESDAY | \hr\Contract::WEDNESDAY | \hr\Contract::THURSDAY | \hr\Contract::FRIDAY): void {
+
+		// La fiche d'équipe que toute période suppose, et que `PresenceLib::create()` relit sous verrou.
+		if(\hr\TeammateLib::isTeammate($this->eStructure, $eUser) === FALSE) {
+			\hr\TeammateLib::create(new \hr\Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
+		}
 
 		\hr\PresenceLib::create(new \hr\Presence([
 			'structure' => $this->eStructure,

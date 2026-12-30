@@ -105,7 +105,7 @@ new AdaptativeView('doUpdatePlotCollection', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('updateSeasonCollection', function($data, PanelTemplate $t) {
 
-	return new \map\BedUi()->updateSeasonCollection($data->season, $data->ePlot, $data->cBed, $data->origin);
+	return new \map\BedUi()->updateSeasonCollection($data->season, $data->ePlot, $data->cBed, $data->eBedSeason, $data->origin);
 
 });
 

@@ -28,11 +28,15 @@ class EmailLib extends EmailCrud {
 
 	}
 
+	/**
+	 * Sans borne de structure : une boutique collective pose ses e-mails sous la structure qui la tient, sur la fiche
+	 * du client chez le producteur (`ShopObserverLib::newSend()`). Le client borne seul, une fiche n'appartenant qu'à
+	 * une structure.
+	 */
 	public static function updateCustomer(\selling\Customer $eCustomerFrom, \selling\Customer $eCustomerTo): void {
 
 		Email::model()
 			->whereCustomer($eCustomerFrom)
-			->whereStructure($eCustomerFrom['structure'])
 			->update(['customer' => $eCustomerTo]);
 
 	}

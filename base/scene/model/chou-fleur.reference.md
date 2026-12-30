@@ -21,9 +21,9 @@ Plant adulte en milieu de saison, au potager, la pomme formée mais pas encore r
 - **Laitue, pë-tsaï** : rosette sans cœur blanc, vert tendre.
 
 ## Couleurs (quatre au plus)
-- Clair : `#f3ecd2`, la pomme (blanc crème).
-- Moyen : `#6e9c90`, les feuilles du cœur qui enveloppent la pomme (vert bleuté plus clair).
-- Sombre : `#3f6b63`, les grandes feuilles extérieures (vert bleuté sombre), pour que le plus fort contraste soit entre la pomme et le feuillage.
+- Clair : `#fbf6e4`, la pomme (blanc crème).
+- Moyen : `#8fb3a4`, les feuilles du cœur qui enveloppent la pomme (vert bleuté plus clair).
+- Sombre : `#456f68`, les grandes feuilles extérieures (vert bleuté sombre), pour que le plus fort contraste soit entre la pomme et le feuillage.
 
 ## Sources
 - Deep Green Permaculture, Cauliflower growing guide : https://deepgreenpermaculture.com/2024/05/01/cauliflower-growing-guide/
@@ -36,3 +36,7 @@ Plant adulte en milieu de saison, au potager, la pomme formée mais pas encore r
 ## Jugement à l'aveugle (version p)
 
 Au lot 25, la version p et l'ancienne sont toutes deux nommées chou-fleur par les 3 juges, tous sûrs. Le juge exigeant ne relève aucun manque sur la version p. Sur l'ancienne, il note la pomme presque lisse, un oeuf posé sur une salade, et les feuilles qui s'ouvrent au lieu de l'envelopper : les deux défauts que la reprise devait lever. La version p compte 291 triangles : une grappe de 8 bouquets ronds sur un cœur crème, dans un vase de feuilles bleutées dressées. Défaut restant : la pomme paraît un peu petite face aux feuilles dans le rang.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : la pomme est faite de grains à facettes `#fbf6e4` sur un fond crème plus sombre, `#e2d6b0`, qui creuse les intervalles.
+- Trait 2 : les feuilles du cœur passent à `#8fb3a4`, et la même couleur trace la grosse côte claire des feuilles du vase.

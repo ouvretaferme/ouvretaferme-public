@@ -532,7 +532,7 @@ class DistributionOrderEndTest extends SubscriptionFixtureTest {
 		$properties = [...ConfigurationLib::getPropertiesUpdate(), ...ConfigurationLib::getPropertiesWindow()];
 
 		$eConfiguration->build($properties, [
-			'day' => Configuration::THURSDAY,
+			'days' => [Configuration::THURSDAY],
 			'orderStartDays' => $this->orderStartDays,
 			'orderStartTime' => $this->orderStartTime,
 			'orderEndDays' => $this->orderEndDays,

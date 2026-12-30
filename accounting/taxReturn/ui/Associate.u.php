@@ -61,7 +61,7 @@ class AssociateUi {
 				$eFinancialYearCopied->notEmpty() and
 				$cAssociate->notEmpty()
 			) {
-				$header .= \main\DesignUi::getCallout('info', s("Repris de l'exercice {previous} à la première ouverture de cette liasse. Une correction ne vaut que pour l'exercice {year}.", ['previous' => $eFinancialYearCopied->getLabel(), 'year' => $eFinancialYear->getLabel()]), 'mb-1');
+				$header .= \main\DesignUi::getCallout('info', s("Associés repris de l'exercice {previous}. Vos modifications ne valent que pour l'exercice {year}.", ['previous' => $eFinancialYearCopied->getLabel(), 'year' => $eFinancialYear->getLabel()]), 'mb-1');
 			}
 
 			if($cAssociate->empty()) {
@@ -195,7 +195,7 @@ class AssociateUi {
 
 	protected function getProposals(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \Collection $cThirdParty, array $accounts): string {
 
-		$h = '<h3>'.s("Tiers proposés").' '.\main\DesignUi::getCounter($cThirdParty->count()).'</h3>';
+		$h = '<h3>'.s("Tiers avec un compte courant d'associé").' '.\main\DesignUi::getCounter($cThirdParty->count()).'</h3>';
 
 		$h .= '<table class="tr-even">';
 
@@ -304,7 +304,7 @@ class AssociateUi {
 
 	public function update(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Associate $eAssociate, array $accounts): \Panel {
 
-		return $this->getForm($eStructure, $eFinancialYear, $eAssociate, $accounts, 'doUpdateAssociate', s("Modifier un associé"), s("Enregistrer"));
+		return $this->getForm($eStructure, $eFinancialYear, $eAssociate, $accounts, 'doUpdateAssociate', s("Modifier l'associé"), s("Enregistrer"));
 
 	}
 

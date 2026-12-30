@@ -4,6 +4,16 @@
  * déclaration annuelle de TVA y mènent (CL-64), et l'écran de clôture du réel y poste. Le point est relu à
  * chaque action, jamais reçu du navigateur : les lignes, leurs clients, taux et périodes viennent de lui.
  */
+
+// Clos par quelqu'un d'autre depuis l'affichage : un message, et non une erreur
+$validateOpen = function(\stdClass $data): void {
+
+	if($data->e->isClosed()) {
+		throw new FailAction('financialYear\FinancialYear::checkClosed');
+	}
+
+};
+
 new \financialYear\FinancialYearPage(function($data) {
 
 	\structure\StructureLib::load($data, accounting: TRUE);
@@ -51,7 +61,9 @@ new \financialYear\FinancialYearPage(function($data) {
 		throw new ViewAction($data);
 
 	}, method: 'post')
-	->write('doSave', function($data) {
+	->write('doSave', function($data) use($validateOpen) {
+
+		$validateOpen($data);
 
 		$fw = new FailWatch();
 
@@ -65,8 +77,10 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new ReloadAction('financialYear', 'SelfConsumption::saved');
 
-	}, addValidate: ['acceptAccountingWrite'])
-	->write('doReversal', function($data) {
+	})
+	->write('doReversal', function($data) use($validateOpen) {
+
+		$validateOpen($data);
 
 		$fw = new FailWatch();
 
@@ -80,8 +94,10 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new ReloadAction('financialYear', 'SelfConsumptionReversal::saved');
 
-	}, addValidate: ['acceptAccountingWrite'])
-	->write('doDeleteReversal', function($data) {
+	})
+	->write('doDeleteReversal', function($data) use($validateOpen) {
+
+		$validateOpen($data);
 
 		$fw = new FailWatch();
 
@@ -95,19 +111,25 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		throw new ReloadAction('financialYear', 'SelfConsumptionReversal::deleted');
 
-	}, addValidate: ['acceptAccountingWrite'])
-	->write('doRecognizeManual', function($data) {
+	})
+	->write('doRecognizeManual', function($data) use($validateOpen) {
+
+		$validateOpen($data);
+		$data->e->validate('acceptCheck');
 
 		\financialYear\ClosingSelfConsumptionLib::recognizeManual($data->e, $data->selfConsumption['manual'], TRUE);
 
 		throw new ReloadAction('financialYear', 'SelfConsumption::manualRecognized');
 
-	}, addValidate: ['acceptCheck', 'acceptAccountingWrite'])
-	->write('doUnrecognizeManual', function($data) {
+	})
+	->write('doUnrecognizeManual', function($data) use($validateOpen) {
+
+		$validateOpen($data);
+		$data->e->validate('acceptCheck');
 
 		\financialYear\ClosingSelfConsumptionLib::recognizeManual($data->e, $data->selfConsumption['manual'], FALSE);
 
 		throw new ReloadAction('financialYear', 'SelfConsumption::manualUnrecognized');
 
-	}, addValidate: ['acceptCheck', 'acceptAccountingWrite']);
+	});
 ?>

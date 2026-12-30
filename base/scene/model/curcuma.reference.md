@@ -19,3 +19,9 @@ Curcuma en végétation, fin d’été. Calé sur l'ancien module (emprise 0,6, 
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#33782c` les feuilles du tour · `#5aa83a` les feuilles du cœur · `#a9c873` pétioles et nervures.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : sept feuilles en pagaie, larges et pointues, sur de longs pétioles réunis en faux tronc court.
+- Trait 2 : la nervure claire, qui prolonge le pétiole et se voit des deux faces.
+- Trait 3, nouveau : l'épi central à bractées blanc rosé, `#f3dfe2`.
+- Sources, pour des proportions jusque-là tenues de mémoire : JIRCAS (5 à 10 feuilles sur deux rangs, limbe jusqu'à 70 × 18 cm, épi de 20 × 8 cm à bractées blanches teintées de rose), https://www.jircas.go.jp/en/database/thaivege/041 ; Ethnobotany of Hmong (pétiole d'environ 30 cm, limbe de 50 à 60 × 10 à 20 cm), https://ethnobotanyofhmong.myspecies.info/taxonomy/term/733/descriptions

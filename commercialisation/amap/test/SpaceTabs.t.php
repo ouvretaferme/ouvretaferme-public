@@ -280,7 +280,7 @@ class SpaceTabsTest extends SubscriptionFixtureTest {
 		$eStructure = new \structure\Structure(['id' => 1]);
 
 		$this->assertTrue(str_contains(new HomeUi()->getSpaceDistribution($eStructure, new Distribution(), new \Collection()), s("Aucune distribution")), 'Distributions sans distribution reste vide');
-		$this->assertTrue(str_contains(SubscriptionPaymentUi::getSpace($eStructure, new \Collection(), new \Collection()), s("Aucune échéance")), 'Règlements sans échéance reste vide');
+		$this->assertTrue(str_contains(SubscriptionPaymentUi::getSpace($eStructure, new \Collection(), [], new \Collection(), new \Collection(), new \Collection(), new \Collection()), s("Aucune échéance")), 'Règlements sans échéance reste vide');
 
 	}
 

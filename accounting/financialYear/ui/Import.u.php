@@ -188,7 +188,7 @@ class ImportUi {
 						$h .= $this->getStepFiles($eStructure, $form, $current === 1 ? $errors : '', $lot, count($problems), $hasDone);
 
 						if(isset($steps['exercises'])) {
-							$h .= $this->getStepExercises($form, $steps, $lot, $current === $steps['exercises'] ? $errors : '');
+							$h .= $this->getStepExercises($eStructure, $form, $steps, $lot, $current === $steps['exercises'] ? $errors : '');
 						}
 
 						if(isset($steps['journals'])) {
@@ -295,7 +295,7 @@ class ImportUi {
 			'files' => [s("Qu'est-ce qu'un FEC ?"), s("Le fichier des écritures comptables d'un exercice. Votre cabinet l'exporte au format texte, un fichier par exercice.")],
 			'journals' => [s("Pourquoi faire correspondre les journaux ?"), s("Les journaux de votre ancienne comptabilité doivent correspondre à ceux qui existent sur {siteName}. Cela permet d'organiser vos écritures de la même manière qu'habituellement.")],
 			'accounts' => [s("Et si un compte manque à votre plan ?"), s("Il n'est pas créé. Ses lignes passent sur le compte que vous choisissez.")],
-			'thirdParties' => [s("Pourquoi créer des tiers ?"), s("Chaque ligne 401 ou 411 est rattachée à son fournisseur ou à son client, et le grand livre les suit un par un.")],
+			'thirdParties' => [s("Pourquoi créer des tiers ?"), s("Chaque ligne 401 ou 411 est rattachée à son fournisseur ou à son client, et vous les retrouvez un par un dans le grand livre.")],
 			'bank' => [],
 			'exercises' => $this->getTunnelTipExercises($lot),
 			'import' => [],
@@ -319,7 +319,7 @@ class ImportUi {
 	protected function getTunnelTipExercises(array $lot): array {
 
 		if($lot['hasVat'] !== [] and $lot['isHasVatWritable']) {
-			return [s("Que change la TVA à l'import ?"), s("Chaque écriture du fichier reçoit sa règle de TVA selon la redevabilité de la structure. La réponse s'ajoute à l'historique de la structure, à la date d'ouverture de l'exercice.")];
+			return [s("Que change la TVA à l'import ?"), s("Si vous répondez Non, les écritures du fichier sont enregistrées sans TVA, sauf celles où votre cabinet a passé de la TVA. Votre réponse est aussi ajoutée à l'historique de TVA de la structure, au premier jour de l'exercice.")];
 		}
 
 		if($lot['cImport']->find(fn($eImport) => $eImport['hasStatusQuestion'])->notEmpty()) {
@@ -739,7 +739,7 @@ class ImportUi {
 
 		$h = '<section class="onboarding-step" data-step="'.$steps['bank'].'">';
 
-			$h .= '<h2>'.(($lot['bankAccounts'] !== []) ? s("Les numéros de compte comptable de vos comptes bancaires") : s("Que faire de ce que votre banque et votre caisse ont déjà ?")).'</h2>';
+			$h .= '<h2>'.(($lot['bankAccounts'] !== []) ? s("Les numéros de compte comptable de vos comptes bancaires") : s("Que faire de vos opérations bancaires en attente ?")).'</h2>';
 
 			$h .= $errors;
 
@@ -764,7 +764,7 @@ class ImportUi {
 				}
 
 				$h .= $form->group(
-					s("Souhaitez-vous que Ouvretaferme tente de rapprocher les opérations bancaires des lignes {accounts} après l'import ?", ['accounts' => $classes]),
+					s("Souhaitez-vous rapprocher automatiquement les opérations bancaires des lignes {accounts} après l'import ?", ['accounts' => $classes]),
 					$form->yesNo('rapprochement', $lot['answers']['bank']),
 					['data-wrapper' => 'rapprochement']
 				);
@@ -789,7 +789,7 @@ class ImportUi {
 	 */
 	protected function getBankAccounts(\util\FormUi $form, array $bankAccounts, ?array $answers): string {
 
-		$h = '<p>'.s("Le numéro de compte comptable paramétré sur votre compte bancaire ne correspond pas à celui de votre FEC à importer. Vérifiez son paramétrage ci-dessous pour les réaligner lors de l'import.").'</p>';
+		$h = '<p>'.s("Vos FEC ne contiennent pas le numéro de compte comptable de chacun de vos comptes bancaires. Vérifiez le numéro que chacun aura après l'import.").'</p>';
 
 		$h .= '<table class="util-table-stack util-list-cards util-list-cards-rows util-list-cards-plain">';
 
@@ -824,7 +824,7 @@ class ImportUi {
 
 						$h .= '<td data-label="'.s("Compte bancaire après l'import").'">'.$accountNumber.'</td>';
 						$h .= '<td class="financial-year-import-bank-comment" data-label="'.s("Commentaire").'">'.match($bankAccount['reason']) {
-							'validated' => s("Des écritures de ce compte bancaire sont validées, son numéro ne change plus."),
+							'validated' => s("Des écritures de ce compte bancaire sont validées ou déclarées à la TVA, son numéro ne change plus."),
 							'shared' => s("Un autre compte bancaire utilise aussi le compte {value}, et leurs écritures ne peuvent pas être séparées.", $accountNumber),
 						}.'</td>';
 
@@ -929,7 +929,7 @@ class ImportUi {
 	 * Ce que l'import demande ou montre exercice par exercice : la TVA, les champs du GAEC, l'état de
 	 * l'exercice après l'import, les à-nouveaux, puis les écarts de reprise d'amortissement.
 	 */
-	protected function getStepExercises(\util\FormUi $form, array $steps, array $lot, string $errors): string {
+	protected function getStepExercises(\structure\Structure $eStructure, \util\FormUi $form, array $steps, array $lot, string $errors): string {
 
 		$cImport = $lot['cImport'];
 		$cImportQuestion = $cImport->find(fn($eImport) => $eImport['hasStatusQuestion']);
@@ -957,6 +957,11 @@ class ImportUi {
 		}
 
 		$cImportResume = $cImport->find(fn($eImport) => $eImport['resumeDiscrepancies'] !== []);
+		$cImportRefused = $cImport->find(fn($eImport) => ($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['refusal'] !== NULL));
+		$cImportMoved = $cImport->find(fn($eImport) => ($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['refusal'] === NULL and $eImport['openingGaps']['moved'] !== []));
+		$cImportOwner = $cImport->find(fn($eImport) => ($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['refusal'] === NULL and $eImport['openingGaps']['owner'] !== []));
+		$cImportShared = $cImport->find(fn($eImport) => ($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['refusal'] === NULL and $eImport['openingGaps']['shared'] !== []));
+		$cImportReversed = $cImport->find(fn($eImport) => ($eImport['openingGaps'] !== NULL and $eImport['openingGaps']['refusal'] === NULL and $eImport['openingGaps']['reversed'] !== []));
 
 		$h = '<section class="onboarding-step" data-step="'.$steps['exercises'].'">';
 
@@ -973,6 +978,8 @@ class ImportUi {
 					$h .= '<h2>'.s("Que faire des exercices après l'import ?").'</h2>';
 				} else if($openings !== []) {
 					$h .= '<h2>'.p("Que faire des à-nouveaux du fichier ?", "Que faire des à-nouveaux des fichiers ?", $lot['openingFiles']).'</h2>';
+				} else if($cImportRefused->notEmpty() or $cImportOwner->notEmpty() or $cImportMoved->notEmpty() or $cImportShared->notEmpty()) {
+					$h .= '<h2>'.s("Ouverture de l'exercice").'</h2>';
 				} else {
 					$h .= '<h2>'.p("Écart d'amortissements", "Écarts d'amortissements", $cImportResume->count()).'</h2>';
 				}
@@ -1027,6 +1034,39 @@ class ImportUi {
 
 				$h .= '</div>';
 
+			}
+
+			foreach($cImportOpening as $eImport) {
+				$h .= $this->getOpeningClosing($eImport);
+			}
+
+			foreach($cImportRefused as $eImport) {
+				$h .= $this->getOpeningRefused($eStructure, $eImport);
+			}
+
+			foreach($cImportOwner as $eImport) {
+
+				$content = '<b>'.encode($eImport['filename']).'</b><br/>'.self::getOpeningOwner($eImport['eFinancialYearTarget'], $eImport['openingGaps']['owner']);
+
+				if($eImport->acceptCancel()) {
+					$content .= ' '.s("S'il s'agit du même virement, retirez ce fichier.");
+					$content .= '<div class="mt-1">'.$this->getFileCancel($eStructure, $eImport, 'btn-outline-primary').'</div>';
+				}
+
+				$h .= \main\DesignUi::getCallout('warning', $content, 'mt-1');
+
+			}
+
+			foreach($cImportMoved as $eImport) {
+				$h .= \main\DesignUi::getCallout('warning', self::getOpeningMoved($eImport['eFinancialYearTarget'], $eImport['filename'], $eImport['openingGaps']['moved']), 'mt-1');
+			}
+
+			foreach($cImportShared as $eImport) {
+				$h .= \main\DesignUi::getCallout('warning', self::getOpeningShared($eImport['eFinancialYearTarget'], $eImport['filename'], $eImport['openingGaps']['shared']), 'mt-1');
+			}
+
+			foreach($cImportReversed as $eImport) {
+				$h .= \main\DesignUi::getCallout('warning', self::getOpeningReversed($eImport['eFinancialYearTarget'], $eImport['filename'], $eImport['openingGaps']['reversed']), 'mt-1');
 			}
 
 			if($lot['isLaunchable']) {
@@ -1141,12 +1181,241 @@ class ImportUi {
 
 	protected function getOpeningGroup(\util\FormUi $form, array $lot, string $startDate, string $year, string $label): string {
 
-		return $form->group($label, $form->select('openingAction['.$startDate.']', [
+		$actions = $lot['cImport']
+			->find(fn($eImport) => ($eImport['hasOpeningQuestion'] and $eImport['eFinancialYearTarget']['startDate'] === $startDate))
+			->first()['openingGaps']['actions'];
+
+		$values = array_intersect_key([
 			Import::REPLACE => s("Remplacer ceux de l'exercice {value}", $year),
 			Import::SKIP => s("Ne pas les importer"),
-		], $lot['answers']['openingAction'][$startDate], [
+		], array_flip($actions));
+
+		return $form->group($label, $form->select('openingAction['.$startDate.']', $values, $lot['answers']['openingAction'][$startDate], [
 			'required' => TRUE,
 		]));
+
+	}
+
+	/**
+	 * Ce que « Remplacer » change au bilan d'ouverture, quand les capitaux propres se répartissent autrement dans le
+	 * fichier que dans la clôture de l'exercice précédent.
+	 */
+	protected function getOpeningClosing(Import $eImport): string {
+
+		$gaps = $eImport['openingGaps'];
+
+		if($gaps['closing'] === [] or in_array(Import::REPLACE, $gaps['actions'], TRUE) === FALSE) {
+			return '';
+		}
+
+		$h = '<h4>'.s("Écart avec la clôture de l'exercice précédent").'</h4>';
+		$h .= '<p>'.s("Le bilan d'ouverture du fichier {value} a les mêmes totaux que cette clôture, mais les montants ne sont pas sur les mêmes comptes.", encode($eImport['filename'])).'</p>';
+		$h .= self::getOpeningGaps($gaps['closing'], s("Clôture"));
+
+		return $h;
+
+	}
+
+	/**
+	 * Un fichier du lot que l'ouverture en place refuse, parce qu'elle a changé depuis son dépôt.
+	 */
+	protected function getOpeningRefused(\structure\Structure $eStructure, Import $eImport): string {
+
+		$h = '<div class="mb-1">'.self::getProblemOpening($eImport['eFinancialYearTarget'], $eImport['openingGaps']).'</div>';
+		$h .= $this->getFileCancel($eStructure, $eImport, 'btn-outline-danger');
+
+		return \main\DesignUi::getAccentCard('danger', NULL, s("Le fichier {value} ne peut pas être importé", encode($eImport['filename'])), $h, margin: 'mt-1 mb-1');
+
+	}
+
+	/** Retire du lot un fichier qui n'est pas encore importé. */
+	protected function getFileCancel(\structure\Structure $eStructure, Import $eImport, string $class): string {
+		return '<a class="btn '.$class.'" data-ajax="'.\structure\StructureUi::urlConnected('/financialYear/fec:doCancel', $eStructure).'" post-id="'.$eImport['id'].'" post-status="'.Import::CANCELLED.'">'.s("Retirer ce fichier").'</a>';
+	}
+
+	/**
+	 * Le refus d'un fichier devant l'ouverture de son exercice (ImportLib::getOpeningGaps()) : la raison, les comptes et
+	 * leurs montants, puis ce que la structure peut faire.
+	 */
+	protected static function getProblemOpening(FinancialYear $eFinancialYear, array $gaps): string {
+
+		$year = $eFinancialYear->getLabel();
+
+		if($gaps['refusal'] === 'repeated') {
+
+			$h = s("Ce fichier n'a pas d'à-nouveaux, et ces écritures dépassent le solde du compte 12, le résultat à affecter, à leur date. On y retrouve un montant déjà affecté dans l'exercice {value}.", $year);
+			$h .= self::getOpeningEntries($gaps['repeated']);
+			$h .= ($gaps['keptBy'] === NULL) ?
+				s("Demandez à votre cabinet un FEC sans cette affectation du résultat, ou un FEC qui contient aussi les à-nouveaux.") :
+				s("Demandez à votre cabinet un FEC sans cette affectation du résultat.");
+			$h .= ' '.s("Si la première affectation a été annulée, déposez d'abord le fichier qui contient cette annulation.");
+
+			if($gaps['isShareRepeated']) {
+				$h .= ' '.s("S'il s'agit de la part d'un autre associé, demandez un FEC qui contient les deux parts, et retirez la première de l'exercice avant de le déposer.");
+			}
+
+			if($gaps['owner'] !== []) {
+				$h .= '<div class="mt-1">'.self::getOpeningOwner($eFinancialYear, $gaps['owner']).' '.s("S'il s'agit du même virement, il doit aussi être absent du nouveau FEC.").'</div>';
+			}
+
+			return $h;
+
+		}
+
+		if($gaps['refusal'] === 'closing') {
+
+			$h = s("Les à-nouveaux de ce fichier ne correspondent pas à la clôture de l'exercice précédent, et l'écart touche d'autres comptes que les capitaux propres.");
+			$h .= self::getOpeningGaps($gaps['closing'], s("Clôture"));
+			$h .= s("Le bilan d'ouverture d'un exercice doit reprendre le bilan de clôture du précédent. Demandez à votre cabinet un FEC dont les à-nouveaux sont ceux de cette clôture, ou un FEC sans à-nouveaux, sans extournes d'ouverture et sans les virements du résultat et du compte de l'exploitant de l'exercice précédent.");
+
+			return $h;
+
+		}
+
+		if($gaps['refusal'] === 'remaining') {
+
+			$h = s("L'exercice {value} a des à-nouveaux en plus de ceux calculés à son ouverture. Ils resteraient dans les comptes avec ceux de ce fichier.", $year);
+			$h .= self::getOpeningEntries($gaps['remaining']);
+			$h .= match($gaps['keptBy']) {
+				'validated' => s("Une partie de ces écritures est validée et ne peut plus être supprimée. Demandez à votre cabinet un FEC sans à-nouveaux, sans extournes d'ouverture et sans les virements du résultat et du compte de l'exploitant de l'exercice précédent."),
+				'imported' => s("Ils viennent d'un FEC déjà importé. Retirez d'abord cet import pour prendre ceux de ce fichier."),
+				'written' => s("Supprimez d'abord ces écritures pour prendre les à-nouveaux de ce fichier."),
+			};
+
+			return $h;
+
+		}
+
+		$h = s("Les à-nouveaux de ce fichier ne sont pas ceux de l'exercice {value}, affectation du résultat comprise. Importer les autres écritures du fichier laisserait cet écart dans les comptes.", $year);
+		$h .= self::getOpeningGaps($gaps['kept'], ($gaps['keptBy'] === 'file') ? s("Autre fichier") : s("Exercice {value}", $year));
+		$h .= match($gaps['keptBy']) {
+			'validated' => s("Les écritures d'ouverture de l'exercice sont validées et ne peuvent plus être remplacées. Demandez à votre cabinet un FEC sans à-nouveaux, sans extournes d'ouverture et sans les virements du résultat et du compte de l'exploitant de l'exercice précédent."),
+			'imported' => s("Les à-nouveaux de l'exercice viennent d'un FEC déjà importé. Retirez d'abord cet import pour prendre ceux de ce fichier."),
+			'written' => s("Les à-nouveaux de l'exercice ont été saisis. Supprimez d'abord ces écritures pour prendre ceux de ce fichier."),
+			'file' => s("Un autre fichier en attente d'import a déjà les à-nouveaux de cet exercice. Déposez deux fichiers qui ont les mêmes, ou un seul des deux."),
+		};
+
+		return $h;
+
+	}
+
+	/**
+	 * Un virement du 108 du montant que la clôture a déjà viré : rien ne dit s'il est le même, s'il est nouveau ou si des
+	 * mouvements manquent.
+	 */
+	protected static function getOpeningOwner(FinancialYear $eFinancialYear, array $lines): string {
+
+		$h = s("Dans ces virements du compte de l'exploitant, on retrouve le montant déjà viré à la clôture de l'exercice précédent ou à l'ouverture de l'exercice {value}.", $eFinancialYear->getLabel());
+		$h .= self::getOpeningEntries($lines);
+		$h .= s("C'est normal s'il s'agit d'un nouveau virement, ou si des mouvements de ce compte restent à importer ou à saisir.");
+
+		return $h;
+
+	}
+
+	protected static function getOpeningMoved(FinancialYear $eFinancialYear, string $filename, array $lines): string {
+
+		$h = s("Le fichier {file} n'a pas d'à-nouveaux. Dans l'exercice {year}, ces virements dépassent le solde du compte à leur date. Vérifiez-les avec votre cabinet, ils seront importés tels quels.", ['file' => encode($filename), 'year' => $eFinancialYear->getLabel()]);
+		$h .= self::getOpeningEntries($lines);
+
+		return $h;
+
+	}
+
+	protected static function getOpeningShared(FinancialYear $eFinancialYear, string $filename, array $lines): string {
+
+		$h = s("Le fichier {file} n'a pas d'à-nouveaux. Dans l'exercice {year}, il contient des affectations du résultat du même montant et sur le même compte qu'une affectation déjà passée. Vérifiez-les avec votre cabinet, elles seront importées telles quelles.", ['file' => encode($filename), 'year' => $eFinancialYear->getLabel()]);
+		$h .= self::getOpeningEntries($lines);
+
+		return $h;
+
+	}
+
+	protected static function getOpeningReversed(FinancialYear $eFinancialYear, string $filename, array $lines): string {
+
+		$h = s("Le fichier {file} n'a pas d'à-nouveaux. Au premier jour de l'exercice {year}, il contient des écritures identiques aux extournes déjà passées à l'ouverture. Vérifiez-les avec votre cabinet, elles seront importées telles quelles.", ['file' => encode($filename), 'year' => $eFinancialYear->getLabel()]);
+		$h .= self::getOpeningEntries($lines);
+
+		return $h;
+
+	}
+
+	/**
+	 * @param string $label la colonne des soldes auxquels le fichier se compare
+	 */
+	protected static function getOpeningGaps(array $gaps, string $label): string {
+
+		$h = '<table class="tr-hover util-table-stack">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Compte").'</th>';
+					$h .= '<th class="text-end">'.$label.'</th>';
+					$h .= '<th class="text-end">'.s("Fichier").'</th>';
+					$h .= '<th class="text-end">'.s("Écart").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach($gaps as $account => $gap) {
+					$h .= '<tr>';
+						$h .= '<td>'.encode($account).'</td>';
+						$h .= '<td class="text-end" data-label="'.$label.'">'.self::getOpeningBalance($gap['opening']).'</td>';
+						$h .= '<td class="text-end" data-label="'.s("Fichier").'">'.self::getOpeningBalance($gap['file']).'</td>';
+						$h .= '<td class="text-end color-danger" data-label="'.s("Écart").'">'.self::getOpeningBalance($gap['gap']).'</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	protected static function getOpeningEntries(array $lines): string {
+
+		$h = '<ul>';
+
+			foreach($lines as $line) {
+
+				$values = [
+					'number' => encode($line['number']),
+					'account' => encode($line['account']),
+					'amount' => self::getOpeningBalance($line['amount']),
+				];
+
+				$text = ($line['number'] === '') ?
+					s("Compte {account}, {amount}", $values) :
+					s("Écriture {number}, compte {account}, {amount}", $values);
+
+				if(isset($line['balance'])) {
+					$text = s("{line}, pour un solde de {balance}", ['line' => $text, 'balance' => self::getOpeningBalance($line['balance'])]);
+				}
+
+				if(isset($line['date'])) {
+					$text = s("{date} : {line}", ['date' => \util\DateUi::numeric($line['date']), 'line' => $text]);
+				}
+
+				$h .= '<li>'.$text.'</li>';
+
+			}
+
+		$h .= '</ul>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Un solde débiteur ou créditeur : un montant signé ne dirait pas de quel côté il est.
+	 */
+	protected static function getOpeningBalance(float $balance): string {
+
+		$money = '<span class="util-unit">'.\util\TextUi::money(abs($balance)).'</span>';
+
+		return match($balance <=> 0.0) {
+			1 => s("{value} au débit", $money),
+			-1 => s("{value} au crédit", $money),
+			0 => $money,
+		};
 
 	}
 
@@ -1396,8 +1665,8 @@ class ImportUi {
 					'waitingAccount' => implode('', array_map(
 						fn(string $accountLabel, float $balance) => $this->getFinishRow(
 							($balance < 0) ?
-								s("Le compte {account} garde un solde débiteur de {amount} au {date}", ['account' => encode($accountLabel), 'amount' => '<b class="util-unit">'.\util\TextUi::money(abs($balance)).'</b>', 'date' => \util\DateUi::numeric($eFinancialYear['endDate'])]) :
-								s("Le compte {account} garde un solde créditeur de {amount} au {date}", ['account' => encode($accountLabel), 'amount' => '<b class="util-unit">'.\util\TextUi::money(abs($balance)).'</b>', 'date' => \util\DateUi::numeric($eFinancialYear['endDate'])]),
+								s("Le compte {account} a encore un solde débiteur de {amount} au {date}", ['account' => encode($accountLabel), 'amount' => '<b class="util-unit">'.\util\TextUi::money(abs($balance)).'</b>', 'date' => \util\DateUi::numeric($eFinancialYear['endDate'])]) :
+								s("Le compte {account} a encore un solde créditeur de {amount} au {date}", ['account' => encode($accountLabel), 'amount' => '<b class="util-unit">'.\util\TextUi::money(abs($balance)).'</b>', 'date' => \util\DateUi::numeric($eFinancialYear['endDate'])]),
 							s("Reclassez-le dans l'exercice suivant."),
 							$urlJournal.'/grand-livre?accountLabel='.urlencode($accountLabel)
 						),
@@ -1506,7 +1775,10 @@ class ImportUi {
 
 		$h = '<div class="util-block-info mt-2">';
 
-			if(count($refusals) === 1) {
+			// La seule raison que la structure peut lever
+			if(array_keys($withdrawal['refusals']) === ['vatSettlement']) {
+				$h .= '<p>'.s("Pour retirer cet import, supprimez d'abord dans le livre-journal les écritures de TVA de ses règlements.").'</p>';
+			} else if(count($refusals) === 1) {
 				$h .= '<p>'.s("Cet import ne peut plus être retiré.").' '.$refusals[0].'</p>';
 			} else {
 				$h .= '<p>'.s("Cet import ne peut plus être retiré.").'</p>';
@@ -1527,7 +1799,7 @@ class ImportUi {
 
 		return match($code) {
 			'nextOpening' => s("L'exercice qui suit a ses à-nouveaux, qui partent du bilan de l'exercice {value}.", $eFinancialYear->getLabel()),
-			'openingReplaced' => s("L'import a remplacé les à-nouveaux que l'exercice portait, et son retrait ne les rendrait pas."),
+			'openingReplaced' => s("Les à-nouveaux de l'exercice ont été remplacés par l'import, et le retirer ne les rétablirait pas."),
 			'numberedAfter' => p("{value} écriture validée hors de l'import est numérotée après la première écriture de l'import, et le retrait romprait la suite des numéros de l'exercice.", "{value} écritures validées hors de l'import sont numérotées après la première écriture de l'import, et le retrait romprait la suite des numéros de l'exercice.", $value),
 			'numberedSince' => p("{value} écriture de l'import a été validée après sa reprise, et le retrait supprimerait une écriture validée.", "{value} écritures de l'import ont été validées après leur reprise, et le retrait supprimerait des écritures validées.", $value),
 			'asset' => p("{value} écriture de l'import est rattachée à une immobilisation.", "{value} écritures de l'import sont rattachées à une immobilisation.", $value),
@@ -1542,6 +1814,8 @@ class ImportUi {
 			'archived' => p("{value} archive des données de comptabilité de l'exercice {year} a été créée.", "{value} archives des données de comptabilité de l'exercice {year} ont été créées.", $value, ['year' => $eFinancialYear->getLabel()]),
 			'proof' => p("{value} pièce de l'import a un justificatif rattaché.", "{value} pièces de l'import ont un justificatif rattaché.", $value),
 			'accounted' => p("{value} vente, facture ou règlement renvoie à une écriture de l'import.", "{value} ventes, factures ou règlements renvoient à une écriture de l'import.", $value),
+			'vatSettlement' => s("Vous avez importé la TVA d'un règlement dont le paiement vient de ce fichier."),
+			'vatSettlementFrozen' => s("Vous avez validé ou déclaré la TVA d'un règlement dont le paiement vient de ce fichier."),
 		};
 
 	}
@@ -1593,7 +1867,7 @@ class ImportUi {
 		}
 
 		if($bank['unmatched'] > 0) {
-			$rows .= $this->getFinishRow(p("{value} opération bancaire de la période n'a pas d'écriture dans le fichier", "{value} opérations bancaires de la période n'ont pas d'écriture dans le fichier", $bank['unmatched']), url: \structure\StructureUi::urlBankOperations($eStructure), isTodo: ($state === 'todo'));
+			$rows .= $this->getFinishRow(p("{value} opération bancaire de la période n'a pas d'écriture proposée", "{value} opérations bancaires de la période n'ont pas d'écriture proposée", $bank['unmatched']), url: \structure\StructureUi::urlBankOperations($eStructure), isTodo: ($state === 'todo'));
 		}
 
 		return [
@@ -2000,7 +2274,7 @@ class ImportUi {
 
 		foreach($cImport as $eImport) {
 
-			if($eImport['warningOpening'] === FALSE) {
+			if($eImport['warningOpening'] === FALSE or $eImport['openingGaps']['refusal'] !== NULL) {
 				continue;
 			}
 
@@ -2143,8 +2417,8 @@ class ImportUi {
 			$consequences[] = [
 				'icon' => 'bank',
 				'text' => (count($years) === 1) ?
-					s("Les opérations bancaires en attente sur l'exercice {value} qui ont une ligne {accounts} du même montant, à {days} jours près, seront <b>rapprochées</b>.", ['value' => $years[0], 'accounts' => $classes, 'days' => \bank\FecAttachLib::DAYS]) :
-					s("Les opérations bancaires en attente sur les exercices {list} et {last} qui ont une ligne {accounts} du même montant, à {days} jours près, seront <b>rapprochées</b>.", ['list' => implode(', ', array_slice($years, 0, -1)), 'last' => last($years), 'accounts' => $classes, 'days' => \bank\FecAttachLib::DAYS]),
+					s("Les opérations bancaires en attente sur l'exercice {value} qui ont leur ligne {accounts} dans vos FEC, au même montant et à {days} jours près, seront <b>rapprochées</b>.", ['value' => $years[0], 'accounts' => $classes, 'days' => \bank\FecAttachLib::DAYS]) :
+					s("Les opérations bancaires en attente sur les exercices {list} et {last} qui ont leur ligne {accounts} dans vos FEC, au même montant et à {days} jours près, seront <b>rapprochées</b>.", ['list' => implode(', ', array_slice($years, 0, -1)), 'last' => last($years), 'accounts' => $classes, 'days' => \bank\FecAttachLib::DAYS]),
 			];
 
 		}
@@ -2169,8 +2443,17 @@ class ImportUi {
 			];
 		}
 
-		// Le compte qu'une banque prend entre au plan s'il n'y est pas
-		$rest = ($answers['journalsCreated'] === [] and $answers['journalsChosen'] and $lot['bankAccountsChanged'] === []) ? [s("Vos journaux et votre plan comptable ne changent pas.")] : [];
+		if($lot['subAccounts'] !== []) {
+			$consequences[] = [
+				'icon' => 'list-ol',
+				'text' => (count($lot['subAccounts']) === 1) ?
+					s("Le compte <b>{value}</b> {files} entrera dans votre plan comptable.", ['value' => encode($lot['subAccounts'][0]), 'files' => ($cImport->count() === 1) ? s("du fichier") : s("des fichiers")]) :
+					s("Les comptes <b>{list}</b> et <b>{last}</b> {files} entreront dans votre plan comptable.", ['list' => implode('</b>, <b>', array_map(encode(...), array_slice($lot['subAccounts'], 0, -1))), 'last' => encode(last($lot['subAccounts'])), 'files' => ($cImport->count() === 1) ? s("du fichier") : s("des fichiers")]),
+			];
+		}
+
+		// Le compte qu'une banque prend entre au plan s'il n'y est pas, et un exercice créé reçoit son propre plan
+		$rest = ($answers['journalsCreated'] === [] and $answers['journalsChosen'] and $lot['bankAccountsChanged'] === [] and $lot['subAccounts'] === [] and $lot['created'] === []) ? [s("Vos journaux et votre plan comptable ne changent pas.")] : [];
 
 		$h = '<div id="fec-import-weigh" class="onboarding-bound">';
 			$h .= \main\DesignUi::getWeigh('info', $cImport->count() === 1 ? 'upload' : 'files', self::getWeighTitle($cImport), NULL, $consequences, $rest, FALSE);
@@ -2262,8 +2545,8 @@ class ImportUi {
 		$sales = ['icon' => \Asset::icon('magic'), 'link' => '<a href="'.\structure\StructureUi::urlBase(\structure\Structure::getConnected()).'/import/ventes:synthese">'];
 
 		return match($code) {
-			'content.export' => s("Ce fichier est un export de {siteName}, il ne s'importe pas comme un FEC. Pour passer en comptabilité vos ventes réalisées sur {siteName}, rendez-vous sur la page <link>{icon} Import automatique</link>.", $sales),
-			'content.internal' => s("Des écritures de ce fichier correspondent à des ventes réalisées sur {siteName}, il ne s'importe pas comme un FEC. Pour passer en comptabilité vos ventes réalisées sur {siteName}, rendez-vous sur la page <link>{icon} Import automatique</link>.", $sales),
+			'content.export' => s("Ce fichier est un export de {siteName}, vous ne pouvez pas l'importer comme un FEC. Pour passer en comptabilité vos ventes réalisées sur {siteName}, rendez-vous sur la page <link>{icon} Import automatique</link>.", $sales),
+			'content.internal' => s("Des écritures de ce fichier correspondent à des ventes réalisées sur {siteName}, vous ne pouvez pas l'importer comme un FEC. Pour passer en comptabilité vos ventes réalisées sur {siteName}, rendez-vous sur la page <link>{icon} Import automatique</link>.", $sales),
 			'header.incorrect' => s("Les en-têtes de colonnes du fichier n'ont pas été reconnus."),
 			'content.delimiter' => s("Les colonnes de votre fichier FEC doivent être séparées par une tabulation ou par le caractère |."),
 			'header.column' => s("La colonne {position} de l'en-tête s'appelle « {found} » alors que la norme attend « {expected} ».", ['position' => $arguments[0], 'found' => encode($arguments[1]), 'expected' => $arguments[2]]),
@@ -2272,13 +2555,14 @@ class ImportUi {
 			'content.dateEmpty' => s("Ligne {line}, la colonne EcritureDate est vide. Chaque ligne d'un FEC a sa date d'écriture au format AAAAMMJJ.", ['line' => $arguments[0]]),
 			'content.amount' => s("Ligne {line}, le montant « {value} » de la colonne {column} doit s'écrire avec une virgule décimale et sans séparateur de milliers, par exemple 1234,56.", ['line' => $arguments[0], 'column' => $arguments[1], 'value' => encode($arguments[2])]),
 			'content.sens' => s("Ligne {line}, le sens « {value} » n'est pas autorisé. La colonne Sens vaut D ou +1 pour un débit, C ou -1 pour un crédit.", ['line' => $arguments[0], 'value' => encode($arguments[1])]),
-			'content.empty' => s("Le fichier ne porte aucune écriture datée."),
+			'content.empty' => s("Le fichier ne contient aucune écriture datée."),
 			'content.hole' => s("Le fichier commence le {value}, une date qui tombe entre deux de vos exercices et pour laquelle aucun exercice ne peut être créé.", \util\DateUi::numeric($arguments[0])),
 			'content.closed' => s("Le fichier commence dans l'exercice {value}, qui est clôturé.", $arguments[0]->getLabel()),
-			'content.duplicate' => s("Ce fichier a déjà été déposé sur cet exercice comptable, ses écritures y sont ou vont y être écrites. Pour importer une autre période, choisissez le fichier qui la couvre."),
+			'content.duplicate' => s("Ce fichier a déjà été déposé pour cet exercice. Déposez le fichier d'une autre période."),
 			'content.openingOnly' => s("Ce fichier ne contient que des à-nouveaux, et l'exercice {value} a déjà les siens, si bien que l'import n'ajouterait aucune écriture. Pour reprendre les écritures de l'exercice, déposez le FEC exporté après leur saisie.", $arguments[0]->getLabel()),
+			'content.opening' => self::getProblemOpening($arguments[0], $arguments[1]),
 			'content.unbalanced' => self::getProblemUnbalanced($arguments[0], $arguments[1], $arguments[2], $arguments[3]),
-			'content.unbalancedOpening' => s("Les à-nouveaux du {date} totalisent {debit} au débit et {credit} au crédit, soit {gap} d'écart. {siteName} importe des à-nouveaux seulement quand leurs débits et leurs crédits sont égaux.", self::getProblemTotal($arguments[0]) + ['date' => \util\DateUi::numeric($arguments[1])]),
+			'content.unbalancedOpening' => s("Les à-nouveaux du {date} totalisent {debit} au débit et {credit} au crédit, soit {gap} d'écart. Des à-nouveaux ne peuvent être importés que si leurs débits et leurs crédits sont égaux.", self::getProblemTotal($arguments[0]) + ['date' => \util\DateUi::numeric($arguments[1])]),
 			'content.outside' => p(
 				"{value} ligne de ce fichier est datée du {first}, après la fin de l'exercice {financialYear}, qui commence avec sa première écriture. Un fichier FEC ne porte qu'un exercice.",
 				"{value} lignes de ce fichier sont datées du {first} au {last}, après la fin de l'exercice {financialYear}, qui commence avec sa première écriture. Un fichier FEC ne porte qu'un exercice.",
@@ -2300,12 +2584,12 @@ class ImportUi {
 
 		$values = self::getProblemTotal($total);
 
-		$h = s("Les débits de ce fichier totalisent {debit} et ses crédits {credit}, soit {gap} d'écart. {siteName} importe un fichier seulement quand ses débits et ses crédits sont égaux.", $values);
+		$h = s("Les débits de ce fichier totalisent {debit} et ses crédits {credit}, soit {gap} d'écart. Un fichier ne peut être importé que si ses débits et ses crédits sont égaux.", $values);
 
 		if($rounding !== NULL) {
 			$h .= ' '.match($rounding) {
-				'all' => s("L'écart vient des montants écrits avec plus de deux décimales, que {siteName} arrondit au centime ligne par ligne."),
-				'some' => s("{siteName} arrondit au centime, ligne par ligne, les montants écrits avec plus de deux décimales, et l'écart est calculé sur ces montants arrondis."),
+				'all' => s("L'écart vient des montants écrits avec plus de deux décimales, arrondis au centime ligne par ligne."),
+				'some' => s("L'écart tient compte des montants écrits avec plus de deux décimales, arrondis au centime ligne par ligne."),
 			};
 		}
 
@@ -2515,7 +2799,7 @@ class ImportUi {
 
 		if($isCancellable) {
 			$h .= '<div>';
-				$h .= '<a class="btn btn-outline-primary" data-ajax="'.\structure\StructureUi::urlConnected('/financialYear/fec:doCancel', $eStructure).'" post-status="'.Import::CANCELLED.'" post-id="'.$eImport['id'].'" data-confirm="'.s("Confirmez-vous annuler cet import ?").'">'.\Asset::icon('trash').' '.s("Annuler cet import").'</a>';
+				$h .= '<a class="btn btn-outline-primary" data-ajax="'.\structure\StructureUi::urlConnected('/financialYear/fec:doCancel', $eStructure).'" post-status="'.Import::CANCELLED.'" post-id="'.$eImport['id'].'" data-confirm="'.s("Annuler cet import ?").'">'.\Asset::icon('trash').' '.s("Annuler cet import").'</a>';
 			$h .= '</div>';
 		}
 
@@ -2630,7 +2914,7 @@ class ImportUi {
 
 				$content = s("Des écritures d'à-nouveau ont été trouvées dans le fichier FEC.");
 				$content .= '<br />';
-				$content .= s("Vous avez déjà réalisé votre bilan d'ouverture site {siteName} et risquez d'avoir des écritures en doublon. Que souhaitez-vous faire ?");
+				$content .= s("Vous avez déjà réalisé votre bilan d'ouverture sur {siteName}, ces écritures risquent de faire doublon. Que souhaitez-vous faire ?");
 
 				$h .= \main\DesignUi::getCallout('warning', $content);
 

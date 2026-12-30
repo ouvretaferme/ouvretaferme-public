@@ -62,6 +62,8 @@ class Customer {
 		// Avant la requête du groupe : la bascule n'attend pas sa réponse
 		this.applyCategory(form, target.value);
 
+		Ajax.Query.cancel('customer-group');
+
 		// Un point de vente n'a pas de groupe : son champ reste caché, tel quel
 		if(
 			form.qs('#customer-group-field') !== null &&
@@ -219,12 +221,8 @@ class Customer {
 
 }
 /**
- * Le champ de groupe d'une catégorie, numéroté sur son formulaire. Deux changements de catégorie rapprochés lancent
- * deux requêtes, et la plus ancienne peut répondre la dernière : elle poserait sous la catégorie choisie le champ d'une
- * autre, sans groupe coché, et l'enregistrement viderait les groupes du client. Une réponse arrivée après une demande
- * plus récente ne fait donc rien, ni celle d'un formulaire fermé : le champ se cherche dans toute la page, et serait
- * posé dans la fiche ouverte depuis, qui a son propre numéro. Chaque demande a son verrou, sinon revenir sur une
- * catégorie dont la requête n'a pas répondu serait refusé (`LOCK_FAILED`) et laisserait le champ de la précédente.
+ * Le champ de groupe de la dernière catégorie choisie : celui d'une autre, posé sous elle sans groupe coché, viderait
+ * les groupes du client à l'enregistrement.
  */
 Customer.GroupField = class extends Ajax.Query {
 
@@ -233,28 +231,12 @@ Customer.GroupField = class extends Ajax.Query {
 		super(target);
 
 		this.form = form;
-		this.sequence = (form.groupFieldSequence ?? 0) + 1;
-
-		form.groupFieldSequence = this.sequence;
 
 		// Le message déjà sur le champ quand la demande part tombe avec lui, comme avant tout rechargement : un refus
 		// reçu pendant le vol pose un message neuf (`Lime.Alert.showErrors()` efface puis recrée), qui seul sera reporté
 		this.errorBefore = form.qs('#customer-group-field .form-error-message');
 
-		this.lockAs('group-'+ this.sequence);
-
-	}
-
-	ok(text, resolve, reject) {
-
-		if(
-			this.form.groupFieldSequence !== this.sequence ||
-			this.form.isConnected === false
-		) {
-			return;
-		}
-
-		super.ok(text, resolve, reject);
+		this.latest('customer-group');
 
 	}
 

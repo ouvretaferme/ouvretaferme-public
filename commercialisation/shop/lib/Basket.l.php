@@ -82,6 +82,10 @@ class BasketLib {
 
 		$cleanBasket = [];
 
+		if(self::countWithdrawn($products, $cOffer) > 0) {
+			$warning = TRUE;
+		}
+
 		foreach($cOffer as $eOffer) {
 
 			$eProduct = $eOffer['product'];
@@ -140,17 +144,18 @@ class BasketLib {
 				$product['number'] < $eOffer['limitMin']
 			) {
 
-				if($product['warning'] === 'number') {
-					// Ce qui reste ne suffit pas au minimum : la ligne passe à zéro et reste au panier, déjà refusé,
-					// pour que le client lise quel produit il a perdu, comme pour un taux inconnu
+				if($available !== NULL and $eOffer['limitMin'] > $available) {
+					// Ce qui reste ne suffit pas au minimum, même quand la quantité demandée y tient : la ligne passe à
+					// zéro et reste au panier, pour que le client lise quel produit il a perdu, comme pour un taux inconnu
 					$product['number'] = 0.0;
-				} else if($available !== NULL and $eOffer['limitMin'] > $available) {
-					continue;
+					$product['warning'] ??= 'number';
 				} else {
 					$product['number'] = $eOffer['limitMin'];
 					$product['warning'] = 'min';
-					$warning = TRUE;
 				}
+
+				$warning = TRUE;
+
 			}
 
 			$cleanBasket[$eProduct['id']] = $product;
@@ -158,6 +163,19 @@ class BasketLib {
 		}
 
 		return $cleanBasket;
+	}
+
+	/**
+	 * Les produits choisis sans offre à la livraison : retirés de la vente, passés hors de leurs dates ou réservés à
+	 * d'autres clients depuis que le client les a mis au panier. Ils se comptent sans se nommer : leur identifiant vient
+	 * du navigateur, et leur nom montrerait un produit que ce client n'a pas le droit de voir.
+	 */
+	public static function countWithdrawn(array $products, \Collection $cOffer): int {
+
+		$withdrawn = array_diff_key($products, array_flip($cOffer->getColumnCollection('product')->getIds()));
+
+		return count(array_filter($withdrawn, fn(mixed $product) => round((float)($product['number'] ?? 0.0), 4) > 0.0));
+
 	}
 
 	/**

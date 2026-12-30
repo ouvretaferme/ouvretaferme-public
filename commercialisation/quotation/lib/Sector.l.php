@@ -23,7 +23,7 @@ class SectorLib extends SectorCrud {
 	/**
 	 * Les filières que voit un groupe : les six de Ouvretaferme, puis les siennes.
 	 *
-	 * `withDisabled` ne sert qu'à l'onglet Filières, qui doit montrer barré ce que tous
+	 * `withDisabled` ne sert qu'à l'onglet Filières, qui doit montrer éteint ce que tous
 	 * les autres écrans doivent ignorer. Chaque élément porte `disabled` dans les deux
 	 * cas.
 	 */
@@ -251,7 +251,7 @@ class SectorLib extends SectorCrud {
 		$eSector = new Sector([
 			'community' => $eStructureCommunity,
 			'sector' => NULL,
-			'production' => NULL,
+			'production' => new \reference\Production(),
 			'position' => self::getNextPosition($eStructureCommunity),
 		]);
 
@@ -332,6 +332,10 @@ class SectorLib extends SectorCrud {
 	 * cascade : sans cette boucle, chaque ferme qui suivait la filière garderait une ligne
 	 * pointant un identifiant disparu jusqu'à son prochain enregistrement. Lus puis
 	 * supprimés un à un, comme le veut la suppression selon un critère.
+	 *
+	 * La filière se tient sous verrou jusqu'à sa suppression, et ses cotations se comptent
+	 * après le verrou : une cotation s'écrit sous le même verrou (`QuotationLib::create()`),
+	 * elle est donc ou bien comptée ici, ou bien refusée faute de filière.
 	 */
 	public static function deleteByCommunity(\structure\Structure $eStructureCommunity, Sector $eSector): void {
 
@@ -341,16 +345,28 @@ class SectorLib extends SectorCrud {
 
 		$fw = new \FailWatch();
 
+		Sector::model()->beginTransaction();
+
+		// Un autre administrateur l'a supprimée entre la lecture et le verrou : le geste est fait.
+		if(Sector::model()->reloadForUpdate($eSector, ['community']) === FALSE) {
+			Sector::model()->commit();
+			return;
+		}
+
 		$quotations = Quotation::model()
 			->whereSector($eSector)
 			->whereStatus(Quotation::ACTIVE)
 			->count();
 
 		if($quotations > 0) {
-			Sector::fail('deleteQuotations', ['quotations' => $quotations]);
-		}
 
-		$fw->validate();
+			// Rien n'est écrit avant ce point : `commit()` rend le verrou sans rien valider.
+			Sector::model()->commit();
+
+			Sector::fail('deleteQuotations', ['quotations' => $quotations]);
+			$fw->validate();
+
+		}
 
 		$cFollow = Follow::model()
 			->select(['id'])
@@ -362,6 +378,8 @@ class SectorLib extends SectorCrud {
 		}
 
 		self::delete($eSector);
+
+		Sector::model()->commit();
 
 	}
 
@@ -379,6 +397,14 @@ class SectorLib extends SectorCrud {
 			'sector' => $eSector,
 		]);
 
+		// Sous le verrou de la filière, que prend aussi l'ajout d'une cotation
+		// (`QuotationLib::create()`) : une cotation ajoutée en même temps est écrite avant
+		// la désactivation, ou refusée parce que la filière n'est plus proposée. Une filière
+		// de Ouvretaferme ne se supprime jamais : le verrou trouve toujours sa ligne.
+		Sector::model()->beginTransaction();
+
+		Sector::model()->reloadForUpdate($eSector, ['community']);
+
 		// Deux administrateurs qui désactivent la même filière voient la même liste :
 		// le doublon dit que l'autre a déjà posé la ligne, et une exclusion ne porte
 		// rien d'autre que son existence.
@@ -387,6 +413,8 @@ class SectorLib extends SectorCrud {
 		}
 		catch(\DuplicateException) {
 		}
+
+		Sector::model()->commit();
 
 	}
 

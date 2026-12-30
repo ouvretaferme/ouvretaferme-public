@@ -57,12 +57,13 @@ class ImportAdvanceNextYearTest extends FecFixtureTest {
 				return;
 			}
 
-			// La facture du décor porte sa TVA quel que soit l'assujettissement du jour, et l'acompte la suit : 100 hors taxe
+			$vat = $hasVat ? 20.00 : 0.0;
+
 			$this->assertEquals(-120.00, $this->sumFromClass($payment, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS), $label.' : l\'acompte au crédit du 4191, TTC');
 			$this->assertEquals(0.0, $this->sumFromClass($payment, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS), $label.' : aucun produit dans l\'exercice du règlement');
 			$this->assertEquals(0.0, $this->sumFromClass($payment, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS), $label.' : aucun client dans l\'exercice du règlement');
-			$this->assertEquals(20.00, $this->sumFromClass($payment, \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS), $label.' : la TVA de l\'acompte au débit du 44587');
-			$this->assertEquals(-20.00, $this->sumFromClass($payment, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT), $label.' : collectée à l\'encaissement');
+			$this->assertEquals($vat, $this->sumFromClass($payment, \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS), $label.' : la TVA de l\'acompte au débit du 44587');
+			$this->assertEquals(-$vat, $this->sumFromClass($payment, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT), $label.' : collectée à l\'encaissement');
 
 			$this->import('invoice', $this->getMonth($eInvoice['date']));
 
@@ -74,8 +75,8 @@ class ImportAdvanceNextYearTest extends FecFixtureTest {
 			$this->assertEquals(0.0, $this->sumFromClass($total, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS), $label.' : la facture reprend l\'acompte');
 			$this->assertEquals(0.0, $this->sumFromClass($total, \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS), $label.' : et sa TVA');
 			$this->assertEquals(0.0, $this->sumFromClass($total, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS), $label.' : le client est soldé');
-			$this->assertEquals(-100.00, $this->sumFromClass($total, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS), $label.' : le produit entre une fois, avec la facture');
-			$this->assertEquals(-20.00, round($this->sumFromClass($total, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT) + $this->sumFromClass($total, '44588'), 2), $label.' : la TVA n\'est collectée qu\'une fois');
+			$this->assertEquals(-120.00 + $vat, $this->sumFromClass($total, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS), $label.' : le produit entre une fois, avec la facture');
+			$this->assertEquals(-$vat, round($this->sumFromClass($total, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT) + $this->sumFromClass($total, '44588'), 2), $label.' : la TVA n\'est collectée qu\'une fois');
 
 			$this->assertEquals(0.0, $this->sumFromClass($this->aggregateOperations((string)$invoiceHash), \account\AccountSetting::PRODUCT_ACCOUNT_CLASS) - $this->sumFromClass($total, \account\AccountSetting::PRODUCT_ACCOUNT_CLASS), $label.' : le produit est dans l\'exercice de la facture');
 
@@ -86,10 +87,131 @@ class ImportAdvanceNextYearTest extends FecFixtureTest {
 	}
 
 	/**
-	 * Un acompte sur une prestation de services : sa TVA est exigible à l'encaissement (CGI, art. 269, 2, c), et sous l'option
-	 * pour les débits aussi, l'option ne pouvant retarder l'exigibilité au-delà de l'encaissement d'un acompte
-	 * (BOI-TVA-BASE-20-50-10). La taxe de l'acompte est collectée en N, et la facture de N+1 la reprend sans la collecter une
-	 * seconde fois, que sa propre taxe attende l'encaissement au 44588 ou soit collectée au 44571 dès la facture.
+	 * Les recettes d'un micro-BA comptent l'acompte l'année où il est reçu, et rien quand la facture le reprend
+	 * (`\journal\CollectedIncomeLib`) : 100,00 hors taxes sur 120,00, 120,00 sans TVA, dans l'exercice du règlement.
+	 */
+	public function testAdvanceIsCollectedWhenReceived(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		foreach([TRUE, FALSE] as $hasVat) {
+
+			$label = $hasVat ? 'assujettie' : 'non assujettie';
+
+			$this->setHasVat($hasVat);
+			$this->setAccountingMode(\financialYear\FinancialYear::ACCOUNTING);
+			$this->setYears(\financialYear\FinancialYear::ACCOUNTING);
+
+			[$eInvoice, $ePayment] = $this->createAdvance(deliveredInPrevious: FALSE, paid: 120.00);
+
+			$this->import('invoice', $this->getMonth($ePayment['paidAt']));
+			$this->import('invoice', $this->getMonth($eInvoice['date']));
+
+			$paymentHash = \payment\PaymentLib::getById($ePayment['id'])['accountingHash'];
+			$invoiceHash = \selling\InvoiceLib::getById($eInvoice['id'])['accountingHash'];
+
+			$eFinancialYearPrevious = $this->getPreviousFinancialYear();
+			$eFinancialYear = $this->getFinancialYear();
+
+			$lines = \journal\CollectedIncomeLib::getLines(new \Collection([$eFinancialYearPrevious['id'] => $eFinancialYearPrevious, $eFinancialYear['id'] => $eFinancialYear]));
+
+			$isDocument = fn(array $line) => in_array($line['eOperation']['hash'], [$paymentHash, $invoiceHash], TRUE);
+			$collected = [];
+
+			foreach(array_filter($lines['added'], $isDocument) as $line) {
+				$collected[$line['eFinancialYear']['id']] = round(($collected[$line['eFinancialYear']['id']] ?? 0.0) + $line['amount'], 2);
+			}
+
+			$this->assertEquals([$eFinancialYearPrevious['id'] => $hasVat ? 100.0 : 120.0], $collected, $label.' : l\'acompte compte une fois, dans l\'exercice où il est reçu');
+			$this->assertEquals([], array_filter($lines['toCheck'], $isDocument), $label.' : rien n\'est à vérifier');
+
+			$replacedIds = array_column($lines['replaced'], 'id');
+			$productIds = \journal\Operation::model()
+				->whereHash($invoiceHash)
+				->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_ACCOUNT_CLASS.'%')
+				->getColumn('id');
+
+			$this->assertDiffer([], $productIds, $label.' : la facture porte son produit');
+			$this->assertEquals([], array_diff($productIds, $replacedIds), $label.' : et ce produit ne compte pas à la date de la facture');
+
+		}
+
+		$this->setHasVat(TRUE);
+
+	}
+
+	/**
+	 * Un acompte de 60,00 en décembre pour une facture de 48,00 datée de janvier, et les 12,00 de trop versés à la cagnotte du
+	 * client : la vente compte l'année de l'acompte, et la cagnotte rien tant qu'elle n'a rien payé.
+	 */
+	public function testAdvanceWithAShareToTheWallet(): void {
+
+		if($this->requirePreviousFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setAccountingMode(\financialYear\FinancialYear::ACCOUNTING);
+
+		// Au compte des avances puis à un autre, avec TVA puis sans, où l'avance et la cagnotte ont le même taux
+		foreach([['4191', TRUE], ['4196', TRUE], ['4191', FALSE], ['4196', FALSE]] as [$walletAccountNumber, $hasVat]) {
+
+			$label = 'cagnotte au '.$walletAccountNumber.($hasVat ? ', avec TVA' : ', sans TVA');
+
+			$this->setHasVat($hasVat);
+			$this->setYears(\financialYear\FinancialYear::ACCOUNTING);
+
+			\selling\ConfigurationLib::updateProperty($this->eStructure, 'walletCustomerAccountNumber', $walletAccountNumber);
+			\structure\Structure::getConnected()->conf(\selling\Configuration::class)['walletCustomerAccountNumber'] = $walletAccountNumber;
+
+			[$eInvoice, $ePayment] = $this->createAdvance(deliveredInPrevious: FALSE, paid: 60.00, items: [[48.00, $hasVat ? 20.0 : 0.0]]);
+
+			// Sans build() : la facture du décor n'est pas générée, et le choix du trop-perçu lui serait refusé
+			\selling\Invoice::model()->update($eInvoice, ['status' => \selling\Invoice::GENERATED]);
+			\payment\WalletLib::enable(\selling\CustomerLib::getById($eInvoice['customer']['id']), 0.0);
+			\payment\OverpaidLib::update(\selling\InvoiceLib::getById($eInvoice['id']), \selling\Invoice::WALLET);
+
+			$this->import('invoice', $this->getMonth($ePayment['paidAt']));
+			$this->import('invoice', $this->getMonth($eInvoice['date']));
+
+			$paymentHash = \payment\PaymentLib::getById($ePayment['id'])['accountingHash'];
+			$invoiceHash = \selling\InvoiceLib::getById($eInvoice['id'])['accountingHash'];
+
+			$credited = \journal\Operation::model()
+				->whereHash($paymentHash)
+				->whereType(\journal\Operation::CREDIT)
+				->whereAccountLabel('LIKE', $walletAccountNumber.'%')
+				->getValue(new \Sql('SUM(amount)', 'float'));
+
+			if($this->assertDecorPresent($paymentHash !== NULL and $invoiceHash !== NULL and $credited === (($walletAccountNumber === '4191') ? 60.0 : 12.0), $label.' : l\'acompte est importé avec sa part de cagnotte') === FALSE) {
+				return;
+			}
+
+			$eFinancialYearPrevious = $this->getPreviousFinancialYear();
+			$eFinancialYear = $this->getFinancialYear();
+
+			$lines = \journal\CollectedIncomeLib::getLines(new \Collection([$eFinancialYearPrevious['id'] => $eFinancialYearPrevious, $eFinancialYear['id'] => $eFinancialYear]));
+
+			$isDocument = fn(array $line) => in_array($line['eOperation']['hash'], [$paymentHash, $invoiceHash], TRUE);
+			$added = array_filter($lines['added'], $isDocument);
+
+			$this->assertEquals([$eFinancialYearPrevious['id']], array_values(array_unique(array_map(fn(array $line) => $line['eFinancialYear']['id'], $added))), $label.' : tout compte l\'année de l\'acompte');
+			$this->assertEquals($hasVat ? 40.0 : 48.0, round(array_sum(array_column($added, 'amount')), 2), $label.' : la vente seule');
+			$this->assertEquals([], array_filter($lines['toCheck'], $isDocument), $label.' : rien n\'est à vérifier');
+
+		}
+
+		$this->setHasVat(TRUE);
+
+	}
+
+	/**
+	 * Un acompte sur une prestation de services : sa TVA est exigible à l'encaissement (CGI, art. 269, 2, c ; repris au
+	 * 1er janvier 2027 par CIBS, art. L214-6, et CIBS, art. L214-9), et sous l'option pour les débits aussi, l'option ne
+	 * pouvant retarder l'exigibilité au-delà de l'encaissement d'un acompte (BOI-TVA-BASE-20-50-10). La taxe de l'acompte est
+	 * collectée en N, et la facture de N+1 la reprend sans la collecter une seconde fois, que sa propre taxe attende
+	 * l'encaissement au 44588 ou soit collectée au 44571 dès la facture.
 	 */
 	public function testServiceAdvanceWithoutDebitOption(): void {
 
@@ -506,8 +628,8 @@ class ImportAdvanceNextYearTest extends FecFixtureTest {
 	}
 
 	/**
-	 * Un règlement de N rapproché d'un mouvement de N+1 entre dans N+1 : ce n'est pas un acompte, et la synthèse du mois
-	 * de son règlement dit ce que l'écran montre.
+	 * Un règlement de N rapproché d'un mouvement de N+1 entre dans N+1 : ce n'est pas un acompte, et seul le mois de son
+	 * mouvement le montre et le compte.
 	 */
 	public function testLateCashflowIsNotAnAdvance(): void {
 
@@ -526,7 +648,7 @@ class ImportAdvanceNextYearTest extends FecFixtureTest {
 		$ePayment = \payment\PaymentLib::getById($ePayment['id']);
 
 		$this->assertFalse(FecPaymentLib::isAdvancePayment($this->withDocument($ePayment, $eInvoice)), 'mouvement de N+1 : pas d\'acompte');
-		$this->assertEquals($this->getScreenPayment($ePayment)['ignoredReason'] === NULL ? 1 : 0, $this->countReadyPayments($ePayment['paidAt']), 'mouvement de N+1 : la synthèse dit ce que l\'écran montre');
+		$this->assertLateCashflow($ePayment, \invoicing\Invoicing::OUT, 'mouvement de N+1');
 
 	}
 
@@ -551,10 +673,7 @@ class ImportAdvanceNextYearTest extends FecFixtureTest {
 
 		$this->assertFalse(FecPaymentLib::isAdvancePayment($this->withDocument($ePayment, $eInvoicing)), 'facture électronique, mouvement de N+1 : pas d\'acompte');
 
-		$screen = $this->getScreenPayment($ePayment, \invoicing\Invoicing::IN);
-
-		$this->assertDiffer('absent de l\'écran', $screen['ignoredReason'], 'facture électronique, mouvement de N+1 : l\'écran montre le règlement');
-		$this->assertEquals($screen['ignoredReason'] === NULL ? 1 : 0, $this->countReadyPayments($ePayment['paidAt'], \invoicing\Invoicing::IN), 'facture électronique, mouvement de N+1 : la synthèse dit ce que l\'écran montre');
+		$this->assertLateCashflow($ePayment, \invoicing\Invoicing::IN, 'facture électronique, mouvement de N+1');
 
 	}
 
@@ -686,11 +805,22 @@ class ImportAdvanceNextYearTest extends FecFixtureTest {
 
 	}
 
-	private function getScreenPayment(\payment\Payment $ePayment, string $direction = \invoicing\Invoicing::OUT): \payment\Payment {
+	/** Le mois du mouvement, le premier de N+1, montre et compte le règlement ; celui où il est noté, ni l'un ni l'autre. */
+	private function assertLateCashflow(\payment\Payment $ePayment, string $direction, string $label): void {
+
+		$cashflowDate = $this->getFinancialYear()['startDate'];
+
+		$this->assertDiffer('absent de l\'écran', $this->getScreenPayment($ePayment, $direction, $cashflowDate)['ignoredReason'], $label.' : le mois du mouvement montre le règlement');
+		$this->assertEquals(1, $this->countReadyPayments($cashflowDate, $direction), $label.' : la synthèse de ce mois le compte prêt, sa facture étant du même mois');
+		$this->assertEquals(['absent de l\'écran', 0], [$this->getScreenPayment($ePayment, $direction)['ignoredReason'], $this->countReadyPayments($ePayment['paidAt'], $direction)], $label.' : le mois où il est noté ne le montre ni ne le compte');
+
+	}
+
+	private function getScreenPayment(\payment\Payment $ePayment, string $direction = \invoicing\Invoicing::OUT, ?string $date = NULL): \payment\Payment {
 
 		$this->setAdminOnline();
 
-		$from = $this->getMonth($ePayment['paidAt']);
+		$from = $this->getMonth($date ?? $ePayment['paidAt']);
 
 		$cPayment = ResumeLib::getPayments($this->getStructureAccounting(), 'invoice', $from, date('Y-m-t', strtotime($from)), $direction);
 

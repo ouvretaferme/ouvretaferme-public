@@ -120,6 +120,19 @@ class Collect extends CollectElement {
 
 	}
 
+	/** Tout membre du réseau lit une collecte en cours, demandée ou dont le relevé est parti, que ses fermes y aient répondu ou non. */
+	public function isListed(): bool {
+
+		$this->expects(['requestedAt', 'reportedAt']);
+
+		return (
+			$this->isOpen() or
+			$this['requestedAt'] !== NULL or
+			$this['reportedAt'] !== NULL
+		);
+
+	}
+
 	/**
 	 * La date à laquelle les prix de la collecte se lisent : le jour de sa clôture si elle a été
 	 * close avant terme, son échéance sinon.
@@ -154,6 +167,23 @@ class Collect extends CollectElement {
 
 	public function acceptInvite(): bool {
 		return $this->isOpen();
+	}
+
+	/** Ce qui empêche une collecte de demander un prix (`ResponseLib::fillMissing()`). */
+	const MISSING_SECTOR = 'sector';
+	const MISSING_QUOTATION = 'quotation';
+	const MISSING_SEASON = 'season';
+
+	/**
+	 * Une collecte n'écrit aux fermes que lorsqu'elle a au moins un prix à leur demander, pour la
+	 * demande, la relance et l'invitation.
+	 */
+	public function acceptAsk(): bool {
+
+		$this->expects(['missing']);
+
+		return ($this['missing'] === NULL);
+
 	}
 
 	/**

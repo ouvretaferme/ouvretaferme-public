@@ -5,11 +5,12 @@ namespace security;
  * La veille technique : chaque logiciel de `SoftwareLib` comparé à ce que ses éditeurs publient.
  *
  * Un constat ne dit pas qu'OTF est attaquable, il dit qu'un logiciel dont OTF dépend a une faille
- * corrigée ailleurs, une version de sécurité, une fin de support ou un retrait annoncé. Pour ne
- * pas noyer le reste, la veille ne retient que ce qui se corrige : une faille sans correctif publié
- * ne se dit que critique. Chaque constat a un niveau, de critique à bas, que l'exposition du
- * logiciel ajuste (`SoftwareLib::EXPOSED`) ; le message du jour ne porte que les constats
- * critiques et élevés apparus depuis la veille, celui du lundi les reprend tous.
+ * corrigée ailleurs, une version de sécurité, une fin de support, un retrait annoncé, ou une
+ * annonce de sécurité de son éditeur, qui peut précéder la version. Pour ne pas noyer le reste,
+ * la veille ne retient que ce qui se corrige : une faille sans correctif publié ne se dit que
+ * critique. Chaque constat a un niveau, de critique à bas, que l'exposition du logiciel ajuste
+ * (`SoftwareLib::EXPOSED`) ; le message de l'heure ne porte que les constats critiques et élevés
+ * apparus depuis la veille et pas encore partis, celui du lundi les reprend tous.
  *
  * Chaque source se lit à part : celle qui refuse est dite dans le message (`unread`), les autres
  * continuent.
@@ -27,6 +28,7 @@ class SoftwareWatchLib {
 	const REBOOT = 'reboot';
 	const POLICY = 'policy';
 	const REMOVAL = 'removal';
+	const ADVISORY = 'advisory';
 
 	const SOFTWARE = 'software';
 	const SYSTEM = 'system';
@@ -51,6 +53,12 @@ class SoftwareWatchLib {
 	 * que ça, les mises à jour qu'elles ne connaissent pas échappent à la veille.
 	 */
 	const APT_LISTS_MAX_AGE_DAYS = 3;
+
+	/**
+	 * Un constat déjà parti ne repart pas avant ce délai : la veille passe chaque heure, et un
+	 * constat reste nouveau jusqu'au lendemain de sa date (`getNew()`).
+	 */
+	const SENT_TIMEOUT = 3 * 86400;
 
 	/**
 	 * Les constats, ce qui n'a pas pu se lire et pourquoi, et le nombre d'éléments que le registre
@@ -94,8 +102,32 @@ class SoftwareWatchLib {
 			$unread['Bibliothèques'] = $e->getMessage();
 		}
 
-		// Une annonce de retrait se lit sur une semaine, le récapitulatif du lundi la reprenant.
+		// Une annonce de retrait ou de sécurité se lit sur une semaine, le récapitulatif du lundi la reprenant.
 		$since = date('Y-m-d', strtotime(\Clock::date().' - 7 days'));
+
+		foreach(SoftwareLib::ADVISORIES as $key => $advisory) {
+
+			try {
+
+				$items = ReleaseLib::getAdvisories(ReleaseLib::fetch($advisory['url']), $since, $advisory);
+
+				if(isset($advisory['product'])) {
+					$items = self::scoreAdvisories($items, $advisory);
+				}
+
+				$source = SoftwareLib::SOFTWARES[$key]['security'] ?? NULL;
+
+				if($items !== [] and $source !== NULL and $versions[$key] !== NULL) {
+					$items = self::getPendingAdvisories($items, $versions[$key], ReleaseLib::getBranchSecurityReleases($source, $versions[$key]));
+				}
+
+				$findings = [...$findings, ...self::checkAdvisories($key, $advisory, $items)];
+
+			} catch(\Throwable $e) {
+				$unread['Annonces de '.$advisory['name']] = $e->getMessage();
+			}
+
+		}
 
 		foreach(self::notify('watchServices', $since) as $result) {
 			$findings = [...$findings, ...$result['findings']];
@@ -134,6 +166,117 @@ class SoftwareWatchLib {
 			'date' => $date,
 			'vulnerabilities' => $vulnerabilities,
 		];
+
+	}
+
+	/**
+	 * Les annonces que la version installée ne règle pas encore. Une annonce est réglée quand la
+	 * version installée est, ou suit, une version de sécurité de sa branche publiée le jour de
+	 * l'annonce ou après : la pré-annonce d'une version part avec celle qui l'a suivie.
+	 *
+	 * @param array<string, string> $releases Versions de sécurité de la branche, avec leur date
+	 */
+	public static function getPendingAdvisories(array $items, string $version, array $releases): array {
+
+		$installed = array_filter($releases, fn(string $release) => version_compare($release, $version, '<='), ARRAY_FILTER_USE_KEY);
+
+		if($installed === []) {
+			return $items;
+		}
+
+		$installedAt = max($installed);
+
+		return array_values(array_filter($items, fn(array $item) => $item['date'] > $installedAt));
+
+	}
+
+	/**
+	 * Une annonce de sécurité ne dit pas quelle version la corrige : elle prévient. Critique quand
+	 * elle se dit critique ; au niveau de son score quand sa grille de risque en donne un ; sinon au
+	 * niveau de l'exposition du logiciel.
+	 */
+	public static function checkAdvisories(string $key, array $advisory, array $items): array {
+
+		$level = match($advisory['exposure']) {
+			SoftwareLib::EXPOSED => OsvLib::HIGH,
+			SoftwareLib::INTERNAL => OsvLib::MEDIUM,
+		};
+
+		$findings = [];
+
+		foreach($items as $item) {
+
+			if($item['critical']) {
+				$itemLevel = OsvLib::CRITICAL;
+			} else if(isset($item['score'])) {
+				$itemLevel = OsvLib::getLevelByScore($item['score']);
+			} else {
+				$itemLevel = $level;
+			}
+
+			$findings[] = self::finding(
+				'advisory:'.$key.':'.$item['url'],
+				self::SOFTWARE,
+				self::ADVISORY,
+				$advisory['name'],
+				$itemLevel,
+				'annonce de sécurité · '.$item['title'].(isset($item['score']) ? ' · '.$advisory['product'].' au plus '.$item['score'].' en CVSS' : ''),
+				$item['url'],
+				$item['date']
+			);
+
+		}
+
+		return $findings;
+
+	}
+
+	/**
+	 * Les annonces d'un flux de gamme qui nomment `$product` dans leur grille de risque, chacune
+	 * avec le score le plus fort qu'elle lui donne. La page d'une annonce se relit au plus une fois
+	 * par jour, la veille passant chaque heure sur la même semaine d'annonces.
+	 *
+	 * L'adresse de l'annonce est écrite par le flux, pas par le code : elle ne se lit qu'en https sur
+	 * l'hôte du flux, pour qu'un flux détourné ne fasse joindre par la veille aucune autre machine.
+	 */
+	private static function scoreAdvisories(array $items, array $advisory): array {
+
+		$product = $advisory['product'];
+		$host = parse_url($advisory['url'], PHP_URL_HOST);
+
+		$scored = [];
+
+		foreach($items as $item) {
+
+			if(parse_url($item['url'], PHP_URL_SCHEME) !== 'https' or parse_url($item['url'], PHP_URL_HOST) !== $host) {
+				throw new \Exception('annonce hors de '.$host.' : '.mb_strimwidth($item['url'], 0, 100, '…'));
+			}
+
+			$cache = 'security-watch-score-'.md5($product.' '.$item['title'].' '.$item['url']);
+			$score = \Cache::redis()->get($cache);
+
+			if($score === FALSE) {
+
+				$html = ReleaseLib::fetch($item['url']);
+
+				if(ReleaseLib::isAdvisoryPage($html, $item['title']) === FALSE) {
+					throw new \Exception('le lien de « '.$item['title'].' » mène à une autre annonce : '.$item['url']);
+				}
+
+				$score = ReleaseLib::getRiskScore($html, $product) ?? 0.0;
+				\Cache::redis()->set($cache, $score, 86400);
+			}
+
+			// Redis rend le nombre en chaîne quand il ne le sérialise pas.
+			$score = (float)$score;
+
+			if($score > 0) {
+				$scored[] = $item + ['score' => $score];
+			}
+
+		}
+
+		return $scored;
 
 	}
 
@@ -236,9 +379,11 @@ class SoftwareWatchLib {
 			$findings[] = self::finding('imagemagick-policy', self::SYSTEM, self::POLICY, 'ImageMagick', OsvLib::HIGH, 'la policy du dépôt n\'est pas en place et un SVG se lit, à reposer (migration/2026-10-21-securite-imagemagick-policy.md)', '', \Clock::date());
 		}
 
-		['packages' => $packages, 'listsAt' => $listsAt] = SoftwareLib::getSystemUpgrades();
+		['packages' => $packages, 'listsAt' => $listsAt, 'failure' => $failure] = SoftwareLib::getSystemUpgrades();
 
-		if($listsAt === NULL) {
+		if($failure !== NULL) {
+			$unread['Mises à jour du système'] = $failure;
+		} else if($listsAt === NULL) {
 			$unread['Mises à jour du système'] = 'listes d\'apt absentes';
 		} else if($listsAt < date('Y-m-d', strtotime(\Clock::date().' - '.self::APT_LISTS_MAX_AGE_DAYS.' days'))) {
 			$unread['Mises à jour du système'] = 'listes d\'apt du '.\util\DateUi::numeric($listsAt).', une mise à jour plus récente ne se voit pas';
@@ -435,7 +580,7 @@ class SoftwareWatchLib {
 		] as [$level, $title, $color]) {
 
 			$lines = array_map(
-				fn(array $finding) => '• **'.self::escape($finding['name']).'** · '.self::escape($finding['text']).(str_starts_with($finding['url'], 'https://') ? ' · [détail](<'.$finding['url'].'>)' : ''),
+				fn(array $finding) => '• **'.self::escape($finding['name']).'** · '.self::escape($finding['text']).(self::isSafeLink($finding['url']) ? ' · [détail](<'.$finding['url'].'>)' : ''),
 				array_filter($findings, fn(array $finding) => $finding['level'] === $level)
 			);
 
@@ -487,6 +632,14 @@ class SoftwareWatchLib {
 	private static function escape(string $text): string {
 		return preg_replace('/([\\\\*_~|`\[\]()<>])/', '\\\\$1', $text);
 	}
+	/**
+	 * L'adresse d'un flux entre telle quelle dans un lien du message : un chevron, une parenthèse ou un blanc y fermerait le
+	 * lien, et la suite de l'adresse s'y lirait comme du texte du salon.
+	 */
+	private static function isSafeLink(string $url): bool {
+		return (preg_match('/^https:\/\/[^\s<>()\[\]]+$/D', $url) === 1);
+	}
+
 
 	/**
 	 * Une ligne par famille : les paquets du système ensemble, les bibliothèques ensemble, chaque
@@ -542,6 +695,16 @@ class SoftwareWatchLib {
 		}
 
 		return implode("\n", $kept);
+
+	}
+
+	/**
+	 * Les constats qui ne sont pas encore partis, marqués partis du même geste : deux passages
+	 * qui se croisent n'envoient pas deux fois le même (`add()` n'écrit qu'une clé absente).
+	 */
+	public static function markSent(array $findings): array {
+
+		return array_values(array_filter($findings, fn(array $finding) => \Cache::redis()->add('security-watch-sent-'.$finding['key'], 1, self::SENT_TIMEOUT)));
 
 	}
 

@@ -18,7 +18,7 @@ abstract class SharedCardProviderLib {
 	abstract public static function createSetup(\selling\Sale $eSaleShared, \Collection $cSale): string;
 
 	// Prélève la commande avec la carte enregistrée, comme le décrit SharedCardLib::charge()
-	abstract public static function charge(Shop $eShop, Date $eDate, \selling\Sale $eSaleShared, string $setupId): array;
+	abstract public static function charge(Shop $eShop, Date $eDate, \selling\Sale $eSaleShared, string $setupId, ?array &$partsCreated): array;
 
 	// L'issue d'une tentative, une constante de SharedCardLib, sous le verrou de la commande
 	abstract public static function conclude(\Collection $cPayment, bool $close): string;

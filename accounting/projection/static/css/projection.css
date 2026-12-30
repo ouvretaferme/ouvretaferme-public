@@ -26,8 +26,10 @@
 }
 
 /* Le compte de résultat ouvert au mois (planche q6-a) : douze mois et l'année dans le flux de la page, l'en-tête collé sous la barre de l'application (util-table-sticky) ; sous 992 px, comme l'analyse du planning au mois, le tableau défile en largeur dans un util-overflow-lg, la colonne des libellés figée, et sous 1200 px dans un util-overflow-xl quand ses montants sont trop longs (ProjectionSetting::MONTHS_AMOUNT_WIDTH) */
-/* Les mois se partagent la largeur et ne descendent jamais sous leur montant. Hors du défilement, la page couperait ce qui dépasse : le plancher des libellés et le retrait des montants sont réglés pour que douze mois et l'année de six caractères tiennent jusqu'au repli de la colonne latérale, à 1100 px */
+/* Les mois se partagent la largeur et ne descendent jamais sous leur montant. Hors du défilement, la page couperait ce qui dépasse : le plancher des libellés et le retrait des montants sont réglés pour que douze mois et l'année de six caractères tiennent jusqu'au repli de la colonne latérale, à 1100 px. Le plancher des libellés est de 7rem : un plancher plus large (9 ou 10rem) fait dépasser ce tableau de sa place dès 1100 px, et les mots plus longs que lui se coupent par césure */
 #projection .projection-months{--projection-months-label:minmax(7rem,19rem);grid-template-columns:var(--projection-months-label) repeat(13,minmax(max-content,1fr));min-width:min-content}
+/* Le plancher des libellés est plus étroit qu'un mot long : sans césure, le mot sort de la cellule figée et passe sous le cache de la gouttière (l'::after de reboot.css) */
+#projection .projection-months > .util-table-row > :first-child{hyphens:auto}
 #projection .projection-months > .util-table-head > *{white-space:nowrap}
 #projection .projection-months .text-end{padding-left:var(--space-xxs)}
 /* Le premier mois passe sous la gouttière que couvre l'::after de la colonne figée (reboot.css) */
@@ -124,7 +126,9 @@
 .projection-cascade{--projection-cascade-radius:.3rem}
 .projection-cascade-head{color:var(--muted);margin-bottom:var(--space-sm)}
 .projection-cascade-step{padding:var(--space-xs) 0;border-bottom:1px solid var(--border-light)}
-.projection-cascade-label{display:flex;justify-content:space-between;gap:var(--space-md);font-weight:bold}
+/* Le libellé d'un poste ou d'un repère est sa légende, en graisse normale comme celui d'une util-share-row : le montant, ou son lien de saisie, dernier de la rangée, est seul en gras */
+.projection-cascade-label{display:flex;justify-content:space-between;gap:var(--space-md)}
+.projection-cascade-label > :last-child{font-weight:bold}
 .projection-cascade-track{position:relative;height:.9rem;margin:var(--space-xxs) 0;background:var(--background-light);border-radius:var(--projection-cascade-radius)}
 .projection-cascade-bar{position:absolute;top:0;bottom:0;border-radius:var(--projection-cascade-radius)}
 .projection-cascade-in{background:color-mix(in srgb,var(--success) 70%,var(--background-surface))}

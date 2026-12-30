@@ -41,7 +41,7 @@ class HomeRetiredTest extends SubscriptionFixtureTest {
 		$this->assertTrue($data->retired, 'l\'accueil ne dit pas au retiré qu\'il ne fait plus partie de l\'AMAP');
 		$this->assertEquals([$eSubscription['id']], $data->cSubscriptionRunning->getIds(), 'l\'accueil ne porte pas la souscription qui court encore');
 		$this->assertTrue($data->cSubscriptionRunning[$eSubscription['id']]['eSubscriptionRequestCancelWaiting']->notEmpty(), 'l\'accueil ne dit pas l\'annulation demandée au producteur');
-		$this->assertEquals(10.0, $data->eMembershipDue['remaining'], 'l\'accueil ne dit pas ce qu\'il reste à régler de la cotisation');
+		$this->assertEquals([10.0], $data->cMembershipDue->getColumn('remaining'), 'l\'accueil ne dit pas ce qu\'il reste à régler de la cotisation');
 
 		$html = $this->renderView('amap/'.$eStructureAmap['id'], 'amap/home', '/amap/{id@int}');
 
@@ -91,7 +91,7 @@ class HomeRetiredTest extends SubscriptionFixtureTest {
 		$data = $this->viewData('amap/'.$eStructureAmap['id']);
 
 		$this->assertEquals([$eSubscription['id']], $data->cSubscriptionRunning->getIds(), 'l\'accueil cache au retiré une souscription résiliée qui garde des dates');
-		$this->assertEquals(10.0, $data->eMembershipDue['remaining'], 'l\'accueil ne dit plus la cotisation due d\'une adhésion terminée par le retrait');
+		$this->assertEquals([10.0], $data->cMembershipDue->getColumn('remaining'), 'l\'accueil ne dit plus la cotisation due d\'une adhésion terminée par le retrait');
 
 	}
 

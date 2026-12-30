@@ -28,11 +28,11 @@ class MailTemplateUi {
 			return '';
 		}
 
-		[$title, , $html] = $mail;
+		[$subject, , $html] = $mail;
 
 		$h = \main\DesignUi::getTitle('h3', ($title ?? s("L'e-mail envoyé")), '<div>'.$customize.$test.'</div>', 'mt-3');
 		$h .= $note;
-		$h .= self::notify('getMailExample', $title, $html)[0];
+		$h .= self::notify('getMailExample', $subject, $html)[0];
 
 		return $h;
 
@@ -125,7 +125,7 @@ class MailTemplateUi {
 
 	/**
 	 * Les paragraphes du texte, séparés par une ligne vide. Un paragraphe qui cite une valeur vide ne
-	 * part pas : « @dossier porte le programme » se lirait amputé sur une date sans dossier.
+	 * part pas : « @dossier contient le programme » se lirait amputé sur une date sans dossier.
 	 */
 	public static function getParagraphs(?string $template, array $values): array {
 

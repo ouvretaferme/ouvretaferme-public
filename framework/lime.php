@@ -5,6 +5,14 @@ declare(strict_types = 1);
 define('LIME_PHP', '8.6');
 
 if(version_compare(PHP_VERSION, LIME_PHP, '<')) {
+
+	// En ligne de commande, un refus sort en code 2 comme les autres refus de Route : exit() d'une
+	// chaîne sort en 0, qu'un cron ou un enchaînement par && prendrait pour une réussite
+	if(PHP_SAPI === 'cli') {
+		fwrite(STDERR, 'PHP '.LIME_PHP.' or newer is required, PHP '.PHP_VERSION.' is running'."\n");
+		exit(2);
+	}
+
 	http_response_code(500);
 	exit('PHP '.LIME_PHP.' or newer is required, PHP '.PHP_VERSION.' is running');
 }
@@ -74,13 +82,6 @@ class Lime {
 	private static array $apps = [];
 
 	/**
-	 * Sibling apps for internal builds
-	 *
-	 * @var array
-	 */
-	private static array $siblings = [];
-
-	/**
 	 * Remote key value
 	 *
 	 * @var array
@@ -135,15 +136,6 @@ class Lime {
 	}
 
 	/**
-	 * Set siblings
-	 *
-	 * @param array $siblings
-	 */
-	public static function setSiblings(array $siblings): void {
-		self::$siblings = $siblings;
-	}
-
-	/**
 	 * Set remoteKey
 	 *
 	 * @param string $name
@@ -151,15 +143,6 @@ class Lime {
 	 */
 	public static function setRemoteKey(string $name, ?string $value): void {
 		self::$remoteKey[$name] = $value;
-	}
-
-	/**
-	 * Get siblings
-	 *
-	 * @return array
-	 */
-	public static function getSiblings(): array {
-		return self::$siblings;
 	}
 
 	/**

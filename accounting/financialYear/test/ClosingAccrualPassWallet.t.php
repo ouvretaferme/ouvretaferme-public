@@ -774,15 +774,28 @@ class ClosingAccrualPassWalletTest extends \preaccounting\FecFixtureTest {
 
 	}
 
-	/** `$debited` débité de la cagnotte du client de la vente, le jour posé, créditée d'autant juste avant. */
+	/**
+	 * `$debited` débité de la cagnotte du client de la vente, le jour posé, créditée d'autant juste avant. Les abonnements
+	 * sont fermés le temps du crédit, qui réglerait sinon lui-même les parts livrées (`\pass\PaymentObserverLib`) : le
+	 * montant débité est celui que le cas demande, au-delà du livré compris.
+	 */
 	private function debitWallet(\selling\Sale $eSale, float $debited): void {
 
-		\payment\WalletLib::create(new \payment\Wallet([
-			'customer' => $eSale['customer'],
-			'structure' => $this->getStructureFull(),
-			'source' => \payment\Wallet::IN_MANUAL,
-			'amount' => $debited,
-		]));
+		$structures = \pass\PassSetting::$structures;
+		\pass\PassSetting::$structures = [];
+
+		try {
+
+			\payment\WalletLib::create(new \payment\Wallet([
+				'customer' => $eSale['customer'],
+				'structure' => $this->getStructureFull(),
+				'source' => \payment\Wallet::IN_MANUAL,
+				'amount' => $debited,
+			]));
+
+		} finally {
+			\pass\PassSetting::$structures = $structures;
+		}
 
 		$this->assertTrue(\payment\WalletLib::debitSale(\selling\SaleLib::getById($eSale['id']), $debited, TRUE), 'le débit de '.$debited.' € passe');
 

@@ -17,6 +17,8 @@ class DecorResumeTest extends \Test {
 
 		$result = $this->run('
 			const before = gestures([element({ id: 12 }), element({ id: 11, p: { x: 5, n: 5 } }), element({ id: 10 })]);
+			// Un arbre du défaut que le paysage masquait à l\'adoption, sans ligne en base
+			before.journal[0].hidden = [element({ kit: "arbre", p: { x: 40, n: 0 }, root: null })];
 			const suspended = before.suspend();
 
 			// La fermeture de la scène d avant envoie ses retraits en attente (`dispose()`)
@@ -35,6 +37,7 @@ class DecorResumeTest extends \Test {
 				removals: after.removals.map(e => e.id),
 				fresh: after.journal.every(operation => (operation.type === "adopt") ? operation.elements.every(e => fresh.has(e)) : fresh.has(operation.e)),
 				types: after.journal.map(operation => operation.type),
+				hidden: after.journal[0].hidden.map(e => [e.kit, e.p.x]),
 				terrain: after.terrainOpening,
 				zoneTerrains: [...after.zoneTerrainOpening]
 			};
@@ -58,10 +61,11 @@ class DecorResumeTest extends \Test {
 		$this->assertEquals([12], $resumed['removals'] ?? NULL, "son retrait attend toujours « Terminer »");
 		$this->assertTrue($resumed['fresh'] ?? FALSE, "le journal porte les éléments de la scène relue, pas ceux d'avant");
 		$this->assertEquals(['adopt', 'create', 'update', 'delete'], $resumed['types'] ?? NULL, "le journal garde ses gestes dans leur ordre");
+		$this->assertEquals([['arbre', 40]], $resumed['hidden'] ?? NULL, "et l'adoption, les arbres qu'elle a laissés de côté");
 		$this->assertEquals(['grass' => 'mixed'], $resumed['terrain'] ?? NULL, "le terrain d'ouverture est celui de la séance, pas celui relu");
 		$this->assertEquals([[375, ['soil' => 'dark']]], $resumed['zoneTerrains'] ?? NULL, "comme celui de chaque parcelle");
 
-		$this->assertEquals([['update', 11, ['x' => 1, 'n' => 1]], ['delete', 10], ['unadopt', [12]]], $result['sent'] ?? NULL, "« Annuler » défait la séance du dernier geste au premier, sur les ids relus");
+		$this->assertEquals([['update', 11, ['x' => 1, 'n' => 1]], ['delete', 10], ['unadopt', [12], [10]]], $result['sent'] ?? NULL, "« Annuler » défait la séance du dernier geste au premier, sur les ids relus");
 		$this->assertEquals([11, 12], $result['shown'] ?? NULL, "le retiré revient, le posé s'en va");
 		$this->assertTrue($result['drawn'] ?? FALSE, "ce qui revient est dessiné");
 		$this->assertFalse($result['active'] ?? TRUE, "« Annuler » ferme la pose");
@@ -83,6 +87,35 @@ class DecorResumeTest extends \Test {
 
 		$this->assertEquals([['doDelete', ['id' => 12]]], $result['sent'] ?? NULL, "« Terminer » envoie le retrait fait avant la remontée");
 		$this->assertEquals(0, $result['pending'] ?? NULL, "plus rien n'attend");
+
+	}
+
+	public function testUndoWorksAcrossTheRemount(): void {
+
+		$result = $this->run('
+			const elements = () => [element({ id: 12, layer: 0 }), element({ id: 11, layer: 0, p: { x: 5, n: 5 } }), element({ id: 10, layer: 0 })];
+			const before = gestures(elements());
+			before.journal[0].withdrawn = [{ id: 77, root: null }];
+			before.journal.push({ type: "terrain", zone: null, before: { grass: "mixed" }, after: { grass: "meadow" } });
+
+			const after = pose(elements());
+			after.resume(JSON.parse(JSON.stringify(before.suspend())));
+
+			const chosen = [];
+			after.chooseTerrain = (terrain, journaled, undone) => { chosen.push([terrain.grass, journaled]); undone.undone = true; };
+			after.undo();
+			after.undo();
+			const returned = after.elements.map(e => e.id).sort();
+			after.undo();
+
+			emit({ chosen, returned, sent: after.sent, pending: after.removals.length, withdrawn: after.journal[0].withdrawn });
+		');
+
+		$this->assertEquals([['mixed', FALSE]], $result['chosen'] ?? NULL, "le terrain se défait dans la scène remontée");
+		$this->assertEquals([10, 11, 12], $result['returned'] ?? NULL, "puis le retrait");
+		$this->assertEquals(0, $result['pending'] ?? NULL, "que « Terminer » n'enverra plus");
+		$this->assertEquals([['update', 11, ['x' => 1, 'n' => 1]]], $result['sent'] ?? NULL, "puis le déplacement, sur l'élément relu");
+		$this->assertEquals([['id' => 77]], $result['withdrawn'] ?? NULL, "et l'adoption garde l'id des poses défaites");
 
 	}
 
@@ -208,6 +241,7 @@ class DecorResumeTest extends \Test {
 						terrainOpening: {},
 						zoneTerrainOpening: new Map(),
 						layers: {
+							active: 0,
 							suspend: () => ({ active: 0, open: true }),
 							resume: layers => { decor.layersResumed = layers; }
 						},
@@ -221,7 +255,7 @@ class DecorResumeTest extends \Test {
 						},
 						update: (e, before, after) => decor.sent.push(["update", e.id, after.p]),
 						delete: e => decor.sent.push(["delete", e.id]),
-						unadopt: adopted => decor.sent.push(["unadopt", adopted.map(e => e.id)]),
+						unadopt: ({ elements }, posed) => decor.sent.push(["unadopt", ...[elements, posed].map(list => list.map(e => e.id))]),
 						build: e => { e.root = {}; },
 						drop: e => { e.root = null; },
 						select: e => { decor.selected = e; },
@@ -252,7 +286,7 @@ class DecorResumeTest extends \Test {
 					decor.zoneTerrainOpening = new Map([[375, { soil: "dark" }]]);
 
 					decor.journal = [
-						{ type: "adopt", elements: [adopted] },
+						{ type: "adopt", elements: [adopted], withdrawn: [] },
 						{ type: "create", e: created },
 						{ type: "update", e: moved, before: { p: { x: 1, n: 1 } }, after: { p: { x: 5, n: 5 } } },
 						{ type: "delete", e: adopted, before: { p: { x: 0, n: 0 } } }
@@ -272,27 +306,15 @@ class DecorResumeTest extends \Test {
 			})().catch(error => process.stdout.write(JSON.stringify({ error: String(error.stack) })));
 		';
 
-		$process = proc_open(['node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, ['PATH' => getenv('PATH')]);
+		$result = $this->evalNode($script);
 
-		if($this->assertTrue(is_resource($process), "node ne se lance pas ici : ce test éprouve la scène sous node, l'installer sur la machine qui lance les tests") === FALSE) {
+		if($result === NULL) {
 			return [];
 		}
 
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
+		$this->assertTrue(array_key_exists('error', $result) === FALSE, 'node rend une erreur : '.($result['error'] ?? ''));
 
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		$result = json_decode($output, TRUE);
-
-		$this->assertTrue(is_array($result) and array_key_exists('error', $result) === FALSE, 'node rend son résultat : '.$output.$errors);
-
-		return $result ?? [];
+		return $result;
 
 	}
 

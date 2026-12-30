@@ -6,7 +6,7 @@ namespace cash;
  * - le chiffre d'une case de la frise, brouillard, import et file du mois, chaque ligne une fois (`fillMonthsRemaining()`) ;
  * - ce que la validation emporte avec le mois, ou la fin de l'exercice qui l'arrête (`getClosingScope()`) ;
  * - le mois qu'ouvre la flèche d'une année (`getYearMonth()`) ;
- * - le geste qu'une ligne de la file attend, lu sans enrichir la transaction (`TodoLib::getGesture()`).
+ * - les lignes de la file qui demandent un geste et celles qui attendent (`TodoLib::countByGesture()`).
  *
  * Le régime de la structure ne change aucune de ces données, qui ne lisent ni compte ni TVA : pas de boucle sur les
  * régimes. Les mois sont écrits à la main, à la forme de `CashLib::getMonthsByRegister()` : aucune base.
@@ -94,28 +94,35 @@ class CashPageMonthTest extends \Test {
 	}
 
 	/**
-	 * Le geste d'une ligne de la file se lit sur sa sorte, sa source et son sens, et chaque geste se compte une fois. Un
-	 * versement daté d'au plus `CashSetting::PAYOUT_BANK_DAYS` jours attend son mouvement bancaire, le jour de la borne
-	 * compris ; la veille, il se rattache.
+	 * La tête du cahier sépare les lignes qui demandent un geste de celles qui attendent, chacune comptée une fois. Un versement daté
+	 * d'au plus `CashSetting::PAYOUT_BANK_DAYS` jours attend son mouvement bancaire, le jour de la borne compris ; la
+	 * veille, il se rattache.
 	 */
 	public function testEachLineHasItsGesture(): void {
 
 		$this->setClock('2026-11-10 12:00:00');
 
-		$transaction = fn(string $date, ?string $source, string $type) => [$date, new Transaction(['source' => $source, 'type' => $type, 'date' => $date])];
-
 		$lines = [
-			$transaction('2026-11-02 10:00:00', NULL, Transaction::CREDIT),
-			$transaction('2026-11-03 10:00:00', NULL, Transaction::DEBIT),
-			$transaction('2026-11-04 10:00:00', Transaction::BANK_CASHFLOW, Transaction::DEBIT),
-			$transaction('2026-11-05 08:00:00', Transaction::BANK_CASHFLOW, Transaction::DEBIT),
-			$transaction('2026-11-05 10:00:00', Transaction::UNCLASSIFIED, Transaction::CREDIT),
-			['2026-11-06', new \payment\Payment()],
-			['2026-12-01', new \bank\Cashflow()],
+			['2026-11-02 10:00:00', new Transaction(), TodoLib::GROUP_CONFIRM],
+			['2026-11-02 11:00:00', new Transaction(), TodoLib::GROUP_SALE],
+			['2026-11-03 10:00:00', new Transaction(), TodoLib::GROUP_CREDIT_NOTE],
+			['2026-11-04 10:00:00', new Transaction(), TodoLib::GROUP_ATTACH],
+			['2026-11-04 11:00:00', new Transaction(), TodoLib::GROUP_TAKEN],
+			['2026-11-05 10:00:00', new Transaction(), TodoLib::GROUP_ENTER],
+			['2026-11-06', new \payment\Payment(['isGroup' => TRUE]), TodoLib::GROUP_TRANSACTIONS],
+			['2026-11-06', new \payment\Payment(['isGroup' => FALSE]), TodoLib::GROUP_PAYMENT],
+			['2026-11-06', new \payment\Payment(['isGroup' => FALSE]), TodoLib::GROUP_IGNORE],
+			['2026-12-01', new \bank\Cashflow(), TodoLib::GROUP_WAIT],
 		];
 
-		$this->assertEquals([TodoLib::RECONCILE => 2, TodoLib::ATTACH => 2, TodoLib::ENTER => 1, TodoLib::CHECK => 1, TodoLib::WAIT => 1], TodoLib::countByGesture($lines), 'paiement et remboursement à rapprocher, versement de plus de 5 jours et virement à rattacher, mouvement à saisir, vente à vérifier, versement du 05/11 en attente');
-		$this->assertEquals(['2026-11' => 6, '2026-12' => 1], TodoLib::countByMonth($lines), 'chaque ligne dans le mois de sa date');
+		$this->assertEquals(TodoLib::GROUPS, array_values(array_intersect(TodoLib::GROUPS, array_column($lines, 2))), 'le contrôle du contrôle : une ligne de chaque groupe');
+		$this->assertEquals([TodoLib::HANDLE => 9, TodoLib::WAIT => 1], TodoLib::countByGesture($lines), 'neuf à traiter, une en attente');
+		$this->assertEquals([TodoLib::HANDLE => 7, TodoLib::WAIT => 1], TodoLib::countByGesture(TodoLib::getHolding($lines)), 'la vente à corriger et celle à écarter ne retiennent pas la validation, celle que des transactions paient si');
+		$this->assertEquals(['2026-11' => 9, '2026-12' => 1], TodoLib::countByMonth($lines), 'chaque ligne dans le mois de sa date');
+
+		$payout = fn(string $date) => new Transaction(['source' => Transaction::BANK_CASHFLOW, 'type' => Transaction::DEBIT, 'date' => $date, 'cCashflowPayout' => new \Collection(), 'cCashflowTaken' => new \Collection()]);
+
+		$this->assertEquals([FALSE, TRUE], [$payout('2026-11-04 10:00:00')->isPayoutAwaited(), $payout('2026-11-05 08:00:00')->isPayoutAwaited()], 'le versement du 5 attend encore la banque, celui du 4 ne l\'attend plus');
 
 	}
 

@@ -133,5 +133,76 @@ class SequenceUpdateVarietiesTest extends \series\SeriesFixtureTest {
 
 	}
 
+	/** Une « Nouvelle variété » ne passe pas par `plant\VarietyLib::create()` : elle porte aussi les mots de son nom. */
+	public function testNewVarietyTakesTheWordsOfItsName(): void {
+
+		$eSequence = $this->createSequenceFromSeries();
+		$ePlant = $eSequence['cCrop']->first()['plant'];
+
+		$ePlantTag = new \reference\PlantTag(['fqn' => 'motdecor'.uniqid(), 'usage' => \reference\PlantTag::VEGETABLE, 'name' => 'Mot du décor']);
+		\reference\PlantTagLib::create($ePlantTag);
+
+		$name = 'Espèce commune du décor '.uniqid();
+		// Sans build() : une espèce du référentiel et ses mots ne se saisissent par aucun formulaire
+		$ePlantReference = new \reference\Plant(['name' => $name, 'fqn' => toFqn($name), 'storage' => 0, 'cycle' => \reference\Plant::ANNUAL, 'tagsAccepted' => [$ePlantTag['id']]]);
+		\reference\PlantLib::create($ePlantReference);
+
+		\plant\Plant::model()->whereId($ePlant)->update(['reference' => $ePlantReference]);
+
+		foreach([$ePlantTag['fqn'] => [$ePlantTag['id']], $ePlantTag['fqn'].' de la voisine' => []] as $varietyName => $tags) {
+
+			$this->assertTrue($this->updateSequence($this->getSequenceUpdated($eSequence), ['variety' => ['new'], 'varietyCreate' => [$varietyName], 'varietyPartPercent' => ['100']])->ok(), 'l\'enregistrement passe');
+
+			$eVariety = \plant\Variety::model()
+				->select(['id', 'tags'])
+				->whereStructure($this->eStructure)
+				->wherePlant($ePlant)
+				->whereName($varietyName)
+				->get();
+
+			$this->assertTrue($eVariety->notEmpty(), 'la variété « '.$varietyName.' » est créée');
+			$this->assertEquals($tags, $eVariety['tags'] ?? NULL, 'ses mots');
+
+		}
+
+	}
+
+	/**
+	 * Une « Nouvelle variété » nommée comme une variété partagée, sans espèce ni structure (`VARIETY_MIX`,
+	 * `VARIETY_UNKNOWN`), reprend la variété partagée : la recherche bornée par la structure ne la voyait pas et
+	 * en créait une homonyme propre à la structure.
+	 */
+	public function testNewVarietyNamedAsSharedReusesShared(): void {
+
+		$eSequence = $this->createSequenceFromSeries();
+		$eCrop = $eSequence['cCrop']->first();
+
+		$cVarietyShared = \plant\Variety::model()
+			->select('id', 'name')
+			->whereId('IN', [\plant\PlantSetting::VARIETY_MIX, \plant\PlantSetting::VARIETY_UNKNOWN])
+			->getCollection();
+
+		$this->assertEquals(2, $cVarietyShared->count(), 'la base de la structure porte les deux variétés partagées');
+
+		foreach($cVarietyShared as $eVarietyShared) {
+
+			$fw = $this->updateSequence($this->getSequenceUpdated($eSequence), ['variety' => ['new'], 'varietyCreate' => [$eVarietyShared['name']], 'varietyPartPercent' => ['100']]);
+
+			$this->assertTrue($fw->ok(), 'l\'enregistrement passe');
+
+			$cSlice = $this->getSlices($eSequence);
+			$this->assertEquals(1, $cSlice->count(), 'la variété se pose');
+			$this->assertTrue($cSlice->first()['variety']->is($eVarietyShared), 'la variété partagée '.$eVarietyShared['name'].' est reprise');
+
+			$this->assertEquals(0, \plant\Variety::model()
+				->whereName($eVarietyShared['name'])
+				->wherePlant($eCrop['plant'])
+				->whereStructure($this->eStructure)
+				->count(), 'aucune variété homonyme ne naît dans la structure');
+
+		}
+
+	}
+
 }
 ?>

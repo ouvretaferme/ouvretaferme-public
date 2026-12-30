@@ -37,6 +37,19 @@ class Feature extends FeatureElement {
 
 			});
 
+		// Les itinéraires techniques servent à créer les séries du planning : même règle que le temps de travail.
+		$l->property('sequence')
+			->addAfterCheck('production', function(bool $value): bool {
+
+				$this->expects(['structure']);
+
+				return (
+					$value === FALSE or
+					($this['structure']->acceptProduction() and $this['structure']->conf(Feature::class)['production'])
+				);
+
+			});
+
 		$l->property('hasHr')
 			->addAfterCheck('production', function(bool $value): bool {
 
@@ -87,7 +100,7 @@ class Feature extends FeatureElement {
 
 				$this->expects(['structure']);
 
-				return ($value === FALSE or \pass\PassSetting::isActive($this['structure']));
+				return ($value === FALSE or \pass\PassSetting::isProducerActive($this['structure']));
 
 			})
 			->addAfterCheck('offer', function(bool $value): bool {
@@ -95,6 +108,24 @@ class Feature extends FeatureElement {
 				$this->expects(['structure']);
 
 				return ($value === FALSE or $this['structure']->acceptFeature(Structure::FEATURE_CONTRACTS));
+
+			})
+			// Le refus dit sa raison, celle des autres écrans : une exception porte l'argument jusqu'au message
+			->addAfterCheck('accrual', function(bool $value): bool {
+
+				if($value === FALSE) {
+					return TRUE;
+				}
+
+				$this->expects(['structure']);
+
+				$saleLock = \pass\OfferLib::getSaleLock($this['structure']);
+
+				if($saleLock !== NULL) {
+					throw new \FailException('structure\Feature::hasContracts.accrual', ['saleLock' => $saleLock]);
+				}
+
+				return TRUE;
 
 			})
 			->addAfterCheck('active', function(bool $value): bool {

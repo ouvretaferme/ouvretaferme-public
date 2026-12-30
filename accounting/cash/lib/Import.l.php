@@ -134,15 +134,29 @@ class ImportLib extends ImportCrud {
 
 		}
 
-		$nReconciled = array_sum(array_intersect_key($result, array_flip(['reconciled', 'refunded', 'payoutReconciled', 'attached', 'cashed'])));
+		self::logReconciliations($e['register'], $e['partner'], $result, $e['automatic']);
+
+	}
+
+	/**
+	 * Ce que les passes du cahier ont rapproché et écrit sans rien demander, à l'import du cahier comme à celui de la banque.
+	 *
+	 * Une transaction rapprochée puis écrite au cahier compte une fois. Les écritures ne se comptent que sans rapprochement :
+	 * celle qu'un import précédent n'a pas pu faire laisse ainsi sa trace.
+	 */
+	public static function logReconciliations(Register $eRegister, string $partner, array $result, bool $automatic): void {
+
+		$count = fn(array $passes) => array_sum(array_intersect_key($result, array_flip($passes)));
+
+		$nReconciled = $count(['reconciled', 'refunded', 'payoutReconciled']) ?: $count(['attached', 'cashed']);
 
 		if($nReconciled > 0) {
 
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_IMPORT_RECONCILIATE, [
-				'register' => $e['register'],
-				'partner' => $e['partner'],
+				'register' => $eRegister,
+				'partner' => $partner,
 				'nReconciled' => $nReconciled,
-				'level' => $e['automatic'] ? \securing\Log::SYSTEM : \securing\Log::USER,
+				'level' => $automatic ? \securing\Log::SYSTEM : \securing\Log::USER,
 			]);
 
 		}

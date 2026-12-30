@@ -45,7 +45,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$eSubscription->expects(['id']);
 
 		return SubscriptionPayment::model()
-			->select(['id', 'position', 'dueAt', 'postponedFrom', 'amount', 'amountCalled', 'paidAt', 'checkReceivedAt'])
+			->select(['id', 'position', 'dueAt', 'postponedFrom', 'amount', 'amountCalled', 'paidAt', 'checkReceivedAt', 'wallet' => ['amount', 'payment' => ['method' => ['fqn']]]])
 			->whereSubscription($eSubscription)
 			->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection(NULL, NULL, 'id');
@@ -54,8 +54,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Les échéances que l'accueil de l'adhérent liste sous « Le règlement », tous contrats réunis et dans l'ordre
-	 * des dates : celles des souscriptions dont la fiche liste l'échéancier (`isListed()`), et qui demandent un
-	 * montant, comme `findDue()`, réglées ou non. Chacune porte sa souscription, qui la nomme. Le montant barré
+	 * des dates : celles des souscriptions dont la fiche liste l'échéancier (`isListed()`), et qu'elle montre,
+	 * comme `findShown()`, réglées ou non. Chacune porte sa souscription, qui la nomme. Le montant barré
 	 * d'une échéance qu'une date annulée a fait baisser reste sur la fiche de la souscription, qui dit pourquoi.
 	 */
 	public static function getDueBySubscriptions(\Collection $cSubscription): \Collection {
@@ -66,118 +66,17 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			return new \Collection();
 		}
 
-		$cSubscriptionPayment = SubscriptionPayment::model()
-			->select(['id', 'subscription', 'dueAt', 'postponedFrom', 'amount', 'paidAt', 'checkReceivedAt', 'checkReceivedBy', 'wallet' => ['payment' => ['method']]])
+		$cSubscriptionPayment = self::findShown(SubscriptionPayment::model()
+			->select(['id', 'subscription', 'dueAt', 'postponedFrom', 'amount', 'amountCalled', 'paidAt', 'checkReceivedAt', 'checkReceivedBy', 'wallet' => ['amount', 'payment' => ['method' => ['fqn']]]])
 			->whereSubscription('IN', $cSubscriptionListed)
-			->whereAmount('>', 0)
 			->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC])
-			->getCollection(NULL, NULL, 'id');
+			->getCollection(NULL, NULL, 'id'));
 
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
 			$eSubscriptionPayment['subscription'] = $cSubscriptionListed[$eSubscriptionPayment['subscription']['id']];
 		}
 
 		return $cSubscriptionPayment;
-
-	}
-
-	/**
-	 * Les rangs de « Le règlement » dans Mon espace, sur les échéances de `getDueBySubscriptions()` : chacune
-	 * avec l'état de son chèque (`fillChecks()`), et pour chaque échéance reportée et à régler, un second rang
-	 * à sa date d'origine, qui porte `postponedTo`, la date du report, et ne se compte nulle part ailleurs.
-	 * Dans l'ordre des dates que les rangs affichent.
-	 */
-	public static function getSpaceRows(\Collection $cSubscriptionPayment): \Collection {
-
-		if($cSubscriptionPayment->empty()) {
-			return new \Collection();
-		}
-
-		$cContract = Contract::model()
-			->select(['id', 'paymentMethods', 'paymentMethodDefault', 'producer' => ['producer']])
-			->whereId('IN', array_values(array_unique($cSubscriptionPayment->getColumnCollection('subscription')->getColumnCollection('contract')->getIds())))
-			->getCollection(NULL, NULL, 'id');
-
-		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-
-			$eContract = $eSubscriptionPayment['subscription']['contract'];
-
-			foreach(['paymentMethods', 'paymentMethodDefault', 'producer'] as $property) {
-				$eContract[$property] = $cContract[$eContract['id']][$property];
-			}
-
-		}
-
-		self::fillChecks($cSubscriptionPayment);
-
-		$rows = [];
-
-		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-
-			$eSubscriptionPayment['postponedTo'] = NULL;
-			$rows[] = [$eSubscriptionPayment['dueAt'], $eSubscriptionPayment];
-
-			if($eSubscriptionPayment['postponedFrom'] !== NULL and $eSubscriptionPayment['paidAt'] === NULL) {
-
-				$eSubscriptionPaymentPostponed = clone $eSubscriptionPayment;
-				$eSubscriptionPaymentPostponed['postponedTo'] = $eSubscriptionPayment['dueAt'];
-
-				$rows[] = [$eSubscriptionPayment['postponedFrom'], $eSubscriptionPaymentPostponed];
-
-			}
-
-		}
-
-		usort($rows, fn(array $row1, array $row2) => ($row1[0] <=> $row2[0]) ?: ($row1[1]['id'] <=> $row2[1]['id']));
-
-		return new \Collection(array_column($rows, 1));
-
-	}
-
-	/**
-	 * Ce que la tuile Règlements du tableau de bord dit des échéances de l'onglet (`getDueBySubscriptions()`), parmi
-	 * celles qui restent à régler : le retard, somme des échéances passées et date de la plus ancienne, sinon la
-	 * prochaine date et sa somme, puis les deux échéances qui suivent. `state` vaut `late`, `next` ou `none`.
-	 */
-	public static function getHome(\Collection $cSubscriptionPayment): array {
-
-		$today = \Clock::date();
-
-		$cSubscriptionPaymentUnpaid = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] === NULL);
-
-		$cSubscriptionPaymentLate = $cSubscriptionPaymentUnpaid->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] < $today);
-		$cSubscriptionPaymentUpcoming = $cSubscriptionPaymentUnpaid->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] >= $today);
-
-		if($cSubscriptionPaymentLate->notEmpty()) {
-
-			return [
-				'state' => 'late',
-				'amount' => $cSubscriptionPaymentLate->sum('amount'),
-				'date' => $cSubscriptionPaymentLate->first()['dueAt'],
-				'cSubscriptionPaymentAfter' => $cSubscriptionPaymentUpcoming->find(limit: 2)
-			];
-
-		}
-
-		if($cSubscriptionPaymentUpcoming->notEmpty()) {
-
-			$date = $cSubscriptionPaymentUpcoming->first()['dueAt'];
-
-			return [
-				'state' => 'next',
-				'amount' => $cSubscriptionPaymentUpcoming->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] === $date)->sum('amount'),
-				'date' => $date,
-				'cSubscriptionPaymentAfter' => $cSubscriptionPaymentUpcoming->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] > $date, limit: 2)
-			];
-
-		}
-
-		return [
-			'state' => 'none',
-			'amount' => 0.0,
-			'date' => NULL,
-			'cSubscriptionPaymentAfter' => new \Collection()
-		];
 
 	}
 
@@ -219,8 +118,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	private static function getForPaySelection(): array {
 
 		return [
-			'id', 'dueAt', 'postponedFrom', 'paidAt', 'amount', 'checkReceivedAt', 'checkReceivedBy',
-			'wallet' => ['amount', 'customer' => ['structure'], 'payment' => ['source', 'status', 'closed', 'method', 'methodName', 'externalId', 'onlineCheckoutId', 'cashflow', 'accountingHash', 'cash', 'partnerId']],
+			'id', 'dueAt', 'postponedFrom', 'paidAt', 'amount', 'amountCalled', 'checkReceivedAt', 'checkReceivedBy',
+			'wallet' => ['amount', 'customer' => ['structure'], 'payment' => ['source', 'status', 'closed', 'method' => ['fqn'], 'methodName', 'externalId', 'onlineCheckoutId', 'cashflow', 'accountingHash', 'cash', 'partnerId']],
 			'subscription' => [
 				'status', 'paymentMode', 'invoicing',
 				'customerProducer' => ['structure'],
@@ -238,15 +137,63 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 */
 	public static function getMethodsByPay(SubscriptionPayment $e): \Collection {
 
-		$e->expects(['subscription' => ['contract' => ['paymentMethods', 'producer' => ['producer']]]]);
+		$e->expects(['subscription' => ['contract' => ['producer' => ['producer']]]]);
 
-		$eContract = $e['subscription']['contract'];
-
-		return self::getMethodsByContract(self::getMethods($eContract['producer']['producer']), $eContract);
+		return self::findMethodsByPay(self::getMethods($e['subscription']['contract']['producer']['producer']), $e);
 
 	}
 
-	/** Les moyens de `$cMethod` que le contrat accepte, comme `getMethodsByPay()`. */
+	/**
+	 * Ceux de `$cMethod`, les moyens du producteur, que l'échéance accepte (`getMethodsByPay()`). À zéro, elle n'a que
+	 * son chèque à déposer (`SubscriptionPayment::isCheckToReturn()`) : aucun autre moyen n'apporterait rien.
+	 */
+	private static function findMethodsByPay(\Collection $cMethod, SubscriptionPayment $e): \Collection {
+
+		$cMethodContract = self::getMethodsByContract($cMethod, $e['subscription']['contract']);
+
+		return $e->isCheckToReturn()
+			? $cMethodContract->find(fn(\payment\Method $eMethod) => $eMethod['fqn'] === \payment\MethodLib::CHECK)
+			: $cMethodContract;
+
+	}
+
+	/**
+	 * Le moyen auquel l'échéance se note réglée sans qu'il soit demandé, parmi `$cMethod`, ceux qu'elle accepte : le
+	 * chèque quand le producteur l'a reçu, sinon le moyen par défaut du contrat
+	 * (`ContractLib::getPaymentMethodDefault()`).
+	 */
+	private static function getMethodDefault(SubscriptionPayment $e, \Collection $cMethod): \payment\Method {
+
+		$e->expects(['checkReceivedAt', 'subscription' => ['contract']]);
+
+		if($e['checkReceivedAt'] !== NULL) {
+
+			$cMethodCheck = $cMethod->find(fn(\payment\Method $eMethod) => $eMethod['fqn'] === \payment\MethodLib::CHECK);
+
+			if($cMethodCheck->notEmpty()) {
+				return $cMethodCheck->first();
+			}
+
+		}
+
+		return ContractLib::getPaymentMethodDefault($e['subscription']['contract'], $cMethod);
+
+	}
+
+	/**
+	 * Ce que l'échéance crédite à la cagnotte quand elle se règle à ce moyen : au chèque, ce que vaut celui que le
+	 * producteur a reçu, même quand l'échéance demande moins (`SubscriptionPayment::isCheckExceeding()`) ; à un autre
+	 * moyen, le montant de l'échéance.
+	 */
+	public static function getAmountByMethod(SubscriptionPayment $e, \payment\Method $eMethod): float {
+
+		return ($eMethod['fqn'] === \payment\MethodLib::CHECK and $e->isCheckExceeding())
+			? $e['amountCalled']
+			: $e['amount'];
+
+	}
+
+	/** Les moyens de `$cMethod` que le contrat accepte, tous quand il n'en nomme aucun (`getMethodsByPay()`). */
 	public static function getMethodsByContract(\Collection $cMethod, Contract $eContract): \Collection {
 
 		$eContract->expects(['paymentMethods']);
@@ -260,8 +207,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Le producteur a reçu l'échéance, au moyen `$method`, le jour `$paidAt` (aujourd'hui pour `NULL`),
-	 * que porte le règlement de la ligne de cagnotte. Sans moyen, celui que le contrat note sans
-	 * demander (`ContractLib::getPaymentMethodDefault()`) : l'interrupteur de l'onglet n'en poste pas.
+	 * que porte le règlement de la ligne de cagnotte. Sans moyen, celui qui se note sans être demandé
+	 * (`getMethodDefault()`) : l'interrupteur de l'onglet n'en poste pas.
 	 * La note garde le moment du geste et son auteur, qui ne se postent pas.
 	 */
 	public static function pay(SubscriptionPayment $e, ?int $method, ?string $paidAt = NULL): void {
@@ -270,13 +217,13 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Noter réglées des échéances de l'échéancier, au moyen `$method`, en une transaction : chacune
-	 * crédite la cagnotte de sa fiche de son montant (`WalletLib::prepareCreditBySchedule()`), et le
-	 * lot passe entier ou pas du tout.
+	 * crédite la cagnotte de sa fiche de son montant, ou de celui de son chèque (`getAmountByMethod()`), et
+	 * le lot passe entier ou pas du tout.
 	 *
 	 * Le moyen se juge pour chaque échéance (`getMethodsByPay()`) : un lot peut mêler deux contrats,
-	 * et le formulaire ne borne rien. Sous `$byDefault`, sans `$method`, chaque échéance prend le moyen
-	 * par défaut de son contrat parmi les siens, relu sous les verrous comme le reste. La date de
-	 * réception `$paidAt`, aujourd'hui pour `NULL`, se juge avec le règlement de chaque ligne
+	 * et le formulaire ne borne rien. Sous `$byDefault`, sans `$method`, chaque échéance prend le sien
+	 * (`getMethodDefault()`), relu sous les verrous comme le reste. La date de réception `$paidAt`,
+	 * aujourd'hui pour `NULL`, se juge avec le règlement de chaque ligne
 	 * (`WalletLib::prepareCreditBySchedule()`).
 	 *
 	 * ⚠️ Les fiches se verrouillent d'abord, puis les échéances, dans l'ordre des identifiants, et
@@ -314,7 +261,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				$cMethod = self::getMethodsByPay($eSubscriptionPayment);
 
 				if($byDefault and $method === NULL) {
-					$eMethod = ContractLib::getPaymentMethodDefault($eSubscriptionPayment['subscription']['contract'], $cMethod);
+					$eMethod = self::getMethodDefault($eSubscriptionPayment, $cMethod);
 				} else if($method !== NULL and $cMethod->offsetExists($method)) {
 					$eMethod = $cMethod[$method];
 				} else {
@@ -361,25 +308,35 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * écrite. Une échéance notée avant que la note crédite n'a pas de ligne, et ne perd que sa date.
 	 *
 	 * Sous les mêmes verrous que la note (`payCollection()`), `acceptUnpay()` rejugé derrière eux.
+	 *
+	 * Réglée, elle gardait le montant versé quoi que devienne le contrat (`isAmountFixed()`) : à régler, elle reprend sa
+	 * part de ce qui reste dû. Toutes les échéances de la souscription se verrouillent donc d'un coup : la sienne
+	 * d'abord et les autres au partage, le geste croiserait celui qui les prend dans l'ordre (`lockForRewrite()`).
+	 *
+	 * @return bool vrai quand un montant à régler de la souscription a changé
 	 */
-	public static function unpay(SubscriptionPayment $e): void {
+	public static function unpay(SubscriptionPayment $e): bool {
 
 		$fw = new \FailWatch();
 
+		// Lues avant la transaction, comme `$e` : une lecture simple figerait sa vue (`lockForPay()`)
+		$cSubscriptionPayment = SubscriptionPayment::model()
+			->select(self::getForPaySelection())
+			->whereSubscription($e['subscription'])
+			->getCollection(NULL, NULL, 'id');
+
 		SubscriptionPayment::model()->beginTransaction();
 
-			$cSubscriptionPaymentLocked = self::lockForPay(new \Collection([$e['id'] => $e]));
+			$eSubscriptionPaymentLocked = self::lockForPay($cSubscriptionPayment)->get($e['id'], new SubscriptionPayment());
 
 			// Comme la note : chaque refus tombe avant la première écriture.
 			if(
-				$cSubscriptionPaymentLocked->empty() or
-				$cSubscriptionPaymentLocked->first()->acceptUnpay() === FALSE
+				$eSubscriptionPaymentLocked->empty() or
+				$eSubscriptionPaymentLocked->acceptUnpay() === FALSE
 			) {
 				SubscriptionPayment::model()->commit();
 				throw new \FailAction('amap\SubscriptionPayment::unpay');
 			}
-
-			$eSubscriptionPaymentLocked = $cSubscriptionPaymentLocked->first();
 
 			$eWallet = $eSubscriptionPaymentLocked['wallet']->empty()
 				? new \payment\Wallet()
@@ -397,7 +354,11 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				WalletLib::createBySchedule($eWallet);
 			}
 
+			$changed = self::recalculateBySubscriptions(new \Collection([$eSubscriptionPaymentLocked['subscription']]));
+
 		SubscriptionPayment::model()->commit();
+
+		return ($changed > 0);
 
 	}
 
@@ -454,6 +415,10 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * Le chèque de ces échéances reçu aujourd'hui par le compte connecté, avant que le producteur le
 	 * dépose. Sous les verrous de la note (`payCollection()`), `acceptReceiveCheck()` rejugé derrière
 	 * eux : une échéance réglée entre l'affichage et le geste refuse le lot entier.
+	 *
+	 * Le chèque vaut ce que l'échéance demande ce jour-là, que `amountCalled` retient : une échéance passée, ramenée
+	 * avant la remise, gardait son montant d'appel, et un chèque juste se lirait à remplacer
+	 * (`SubscriptionPayment::isCheckExceeding()`).
 	 */
 	public static function receiveChecks(\Collection $cSubscriptionPayment): void {
 
@@ -473,8 +438,9 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 				$eSubscriptionPayment['checkReceivedAt'] = \Clock::date();
 				$eSubscriptionPayment['checkReceivedBy'] = \user\ConnectionLib::getOnline();
+				$eSubscriptionPayment['amountCalled'] = $eSubscriptionPayment['amount'];
 
-				self::update($eSubscriptionPayment, ['checkReceivedAt', 'checkReceivedBy']);
+				self::update($eSubscriptionPayment, ['checkReceivedAt', 'checkReceivedBy', 'amountCalled']);
 
 			}
 
@@ -482,6 +448,11 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	}
 
+	/**
+	 * Le chèque n'est plus chez le producteur : noté par erreur, ou rendu à l'adhérent parce que l'échéance a baissé
+	 * depuis ou s'est réglée à un autre moyen. À venir, l'échéance attend un chèque de son montant du jour. Passée ou
+	 * réglée, elle garde son montant d'appel, où elle remonte si le dû remonte (`fillAmounts()`).
+	 */
 	public static function unreceiveCheck(SubscriptionPayment $e): void {
 
 		SubscriptionPayment::model()->beginTransaction();
@@ -500,15 +471,21 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			$eSubscriptionPaymentLocked['checkReceivedAt'] = NULL;
 			$eSubscriptionPaymentLocked['checkReceivedBy'] = new \user\User();
 
-			self::update($eSubscriptionPaymentLocked, ['checkReceivedAt', 'checkReceivedBy']);
+			if(self::isAmountFixed($eSubscriptionPaymentLocked) === FALSE) {
+				$eSubscriptionPaymentLocked['amountCalled'] = $eSubscriptionPaymentLocked['amount'];
+			}
+
+			self::update($eSubscriptionPaymentLocked, ['checkReceivedAt', 'checkReceivedBy', 'amountCalled']);
 
 		SubscriptionPayment::model()->commit();
 
 	}
 
 	/**
-	 * Les échéances d'une souscription dont le chèque reste à remettre, que « Chèques reçus » note
-	 * ensemble : celles que le groupe « Chèques à remettre » compte (`getChecksByProducer()`).
+	 * Les échéances d'une souscription que « Noter les chèques reçus » note ensemble : toutes celles qui
+	 * restent à régler sans chèque reçu, dès que le contrat accepte le chèque. L'adhérent remet le plus
+	 * souvent ses chèques d'un coup, à la signature, avant que le groupe « Chèques à remettre » ne les
+	 * compte (`getExpected()`).
 	 */
 	public static function getChecksToReceive(Subscription $eSubscription): \Collection {
 
@@ -524,13 +501,14 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		self::fillChecks($cSubscriptionPayment);
 
-		return $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['checkExpected'] and $eSubscriptionPayment->acceptReceiveCheck());
+		return $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['checkAccepted'] and $eSubscriptionPayment->acceptReceiveCheck());
 
 	}
 
 	/**
 	 * L'échéance suivante à régler de la souscription, qui reçoit un report : la première après celle-ci
-	 * qui demande un montant. `NULL` sur la dernière, qui ne se reporte pas.
+	 * qui demande un montant et qui n'est pas passée. `NULL` sur la dernière, et quand les suivantes sont
+	 * toutes passées : l'échéance ne se reporte pas.
 	 */
 	public static function getPostponeAt(SubscriptionPayment $e): ?string {
 
@@ -539,6 +517,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$dates = SubscriptionPayment::model()
 			->whereSubscription($e['subscription'])
 			->whereDueAt('>', $e['dueAt'])
+			->whereDueAt('>=', \Clock::date())
 			->wherePaidAt(NULL)
 			->whereAmount('>', 0)
 			->sort(['dueAt' => SORT_ASC])
@@ -607,10 +586,10 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Pose sur chaque échéance ce que disent les états de son chèque :
-	 * - `checkExpected`, vrai quand elle attend un chèque : réglée, au chèque ; à régler, quand le
-	 *   moyen par défaut de son contrat est le chèque (`ContractLib::getPaymentMethodDefault()`), seul
-	 *   moyen qu'une échéance à régler connaisse ;
-	 * - `eMethod`, le moyen de son règlement, ou celui qu'elle attend, vide quand elle n'en a pas ;
+	 * - `checkExpected`, vrai quand elle attend un chèque : réglée, au chèque ; à régler, quand son chèque est
+	 *   reçu ou que sa souscription se règle par chèque (`getExpected()`) ;
+	 * - `eMethod`, le moyen de son règlement, ou celui qu'elle attend, vide quand rien ne le dit ;
+	 * - `checkAccepted` et `checksRemaining`, sur une échéance à régler (`getExpected()`) ;
 	 * - `checkReceivedByReferent`, vrai quand le compte qui a noté le chèque reçu est référent du
 	 *   producteur, que l'écran dit « par le référent » plutôt que « par le producteur ».
 	 * Chaque échéance porte son contrat (`paymentMethods`, `paymentMethodDefault`, `producer`).
@@ -622,6 +601,16 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$users = [];
 		$producers = [];
 
+		$cSubscriptionUnpaid = new \Collection();
+
+		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+			if($eSubscriptionPayment['paidAt'] === NULL) {
+				$cSubscriptionUnpaid[$eSubscriptionPayment['subscription']['id']] = $eSubscriptionPayment['subscription'];
+			}
+		}
+
+		$expected = self::getExpected($cSubscriptionUnpaid);
+
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
 
 			$eContract = $eSubscriptionPayment['subscription']['contract'];
@@ -630,10 +619,23 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			$cMethodByStructure[$eStructure['id']] ??= self::getMethods($eStructure);
 			$eMethodCheckByStructure[$eStructure['id']] ??= \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK);
 
+			$eSubscriptionPayment['checkAccepted'] = FALSE;
+			$eSubscriptionPayment['checksRemaining'] = 0;
+
 			if($eSubscriptionPayment['paidAt'] !== NULL) {
 				$eMethod = $eSubscriptionPayment['wallet']->empty() ? new \payment\Method() : $eSubscriptionPayment['wallet']['payment']['method'];
 			} else {
-				$eMethod = ContractLib::getPaymentMethodDefault($eContract, self::getMethodsByContract($cMethodByStructure[$eStructure['id']], $eContract));
+
+				[
+					'eMethod' => $eMethodExpected,
+					'checkAccepted' => $eSubscriptionPayment['checkAccepted'],
+					'checksRemaining' => $eSubscriptionPayment['checksRemaining']
+				] = $expected[$eSubscriptionPayment['subscription']['id']];
+
+				$eMethod = ($eSubscriptionPayment['checkReceivedAt'] === NULL)
+					? $eMethodExpected
+					: self::getMethodDefault($eSubscriptionPayment, self::getMethodsByContract($cMethodByStructure[$eStructure['id']], $eContract));
+
 			}
 
 			$eSubscriptionPayment['eMethod'] = $eMethod;
@@ -671,7 +673,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * celles de ses souscriptions qu'`acceptPay()` admet, arrivées, d'un montant, la plus ancienne en
 	 * tête. Toutes les souscriptions de l'échéancier de la fiche sont réunies, la recharge créditant
 	 * la cagnotte de la fiche et non celle d'un contrat. Une échéance à venir attend sa date : la
-	 * recharge que l'adhérent ferait pour sa cagnotte libre ne règle d'avance aucune échéance.
+	 * recharge que l'adhérent ferait pour sa cagnotte libre ne règle d'avance aucune échéance. Celle
+	 * dont le producteur a reçu le chèque n'en est pas : la carte la réglerait une seconde fois.
 	 *
 	 * Sous `$forUpdate`, la fiche verrouillée avant par l'appelant, les souscriptions de la fiche puis
 	 * leurs contrats se relisent verrouillés, et les échéances ensuite, dans l'ordre des identifiants
@@ -692,6 +695,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				->whereCustomerProducer($eCustomer)
 				->getSql())
 			->wherePaidAt(NULL)
+			->whereCheckReceivedAt(NULL)
 			->whereDueAt('<=', \Clock::date())
 			->sort(['id' => SORT_ASC]);
 
@@ -810,33 +814,69 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * échéance déjà notée y ferait compter une note qui n'a rien crédité (`WalletLib::getEnvelopesByCustomers()`).
 	 *
 	 * Sous `$forUpdate`, l'écriture du mode (`ContractLib::update()`, `SubscriptionLib::update()`) se
-	 * rejuge derrière les verrous de la note, dans son ordre : les souscriptions, puis leurs fiches,
-	 * puis leurs échéances. Une note validée entre l'affichage et l'écriture est ainsi vue.
+	 * rejuge derrière les verrous de la note et de la recharge, dans leur ordre : les fiches, puis les
+	 * souscriptions, que la recharge prend après la fiche (`getForRefillLocked()`), puis les échéances.
+	 * Une note validée entre l'affichage et l'écriture est ainsi vue.
 	 */
 	public static function hasPaidByModeChange(SubscriptionModel $mSubscription, \Closure $getPaymentMode, bool $forUpdate): bool {
 
-		$mSubscription
-			->select(['id', 'customerProducer', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']])
-			->sort(['id' => SORT_ASC]);
-
-		if($forUpdate) {
-			$mSubscription->option('for-update');
-		}
-
-		$cSubscription = $mSubscription
-			->getCollection(NULL, NULL, 'id')
+		$cSubscription = self::getSubscriptionsForModeChange($mSubscription, $forUpdate)
 			->find(fn(Subscription $eSubscription) => Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscription)[0]) !== Contract::isScheduleMode($getPaymentMode($eSubscription)));
 
-		if($cSubscription->empty()) {
-			return FALSE;
+		return self::getForModeChange($cSubscription, $forUpdate)
+			->contains(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] !== NULL);
+
+	}
+
+	/**
+	 * Les fiches, par nom, dont un changement de mode ferait perdre un chèque reçu et pas encore réglé :
+	 * le nouveau mode ne pose pas d'échéances (`Contract::createsPayments()`), et celle qui porte le
+	 * chèque se supprimerait avec sa marque (`synchronizeUpcomingBySubscription()`), le producteur
+	 * gardant un chèque dont rien ne parle plus (décidé le 2026-12-22). Un mode qui en pose garde
+	 * l'échéance marquée, et ne refuse rien.
+	 *
+	 * Mêmes souscriptions, même `$getPaymentMode` et même rejugement sous `$forUpdate` que
+	 * `hasPaidByModeChange()`, dont la réception d'un chèque prend les verrous (`receiveChecks()`).
+	 */
+	public static function getCheckReceivedByModeChange(SubscriptionModel $mSubscription, \Closure $getPaymentMode, bool $forUpdate): \Collection {
+
+		$cSubscription = self::getSubscriptionsForModeChange($mSubscription, $forUpdate)
+			->find(fn(Subscription $eSubscription) => (
+				Contract::createsPayments(SubscriptionLib::getPaymentMode($eSubscription)[0]) and
+				Contract::createsPayments($getPaymentMode($eSubscription)) === FALSE
+			));
+
+		$cSubscriptionPayment = self::getForModeChange($cSubscription, $forUpdate)
+			->find(fn(SubscriptionPayment $eSubscriptionPayment) => ($eSubscriptionPayment['checkReceivedAt'] !== NULL and $eSubscriptionPayment['paidAt'] === NULL));
+
+		if($cSubscriptionPayment->empty()) {
+			return new \Collection();
 		}
 
-		$mSubscriptionPayment = SubscriptionPayment::model()
-			->select('paidAt')
-			->whereSubscription('IN', $cSubscription)
-			->sort(['id' => SORT_ASC]);
+		return \selling\Customer::model()
+			->select(['id', 'name'])
+			->whereId('IN', array_values(array_unique($cSubscriptionPayment->makeArray(fn(SubscriptionPayment $eSubscriptionPayment) => $cSubscription[$eSubscriptionPayment['subscription']['id']]['customerProducer']['id']))))
+			->sort(['name' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(NULL, NULL, 'id');
 
-		if($forUpdate) {
+	}
+
+	/**
+	 * Les souscriptions qu'un changement de mode peut toucher, avec ce qui dit leur mode effectif. Sous
+	 * `$forUpdate`, les fiches puis les souscriptions se verrouillent (`hasPaidByModeChange()`) : les
+	 * fiches se trouvent par une première lecture sans verrou, une souscription n'en changeant pas, et
+	 * ce qui juge le mode se relit ensuite sous verrou.
+	 */
+	private static function getSubscriptionsForModeChange(SubscriptionModel $mSubscription, bool $forUpdate): \Collection {
+
+		$selection = ['id', 'customerProducer', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']];
+
+		$cSubscription = $mSubscription
+			->select($selection)
+			->sort(['id' => SORT_ASC])
+			->getCollection(NULL, NULL, 'id');
+
+		if($forUpdate and $cSubscription->notEmpty()) {
 
 			\selling\Customer::model()
 				->select('id')
@@ -845,13 +885,39 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				->option('for-update')
 				->getCollection();
 
-			$mSubscriptionPayment->option('for-update');
+			$cSubscription = Subscription::model()
+				->select($selection)
+				->whereId('IN', $cSubscription)
+				->sort(['id' => SORT_ASC])
+				->option('for-update')
+				->getCollection(NULL, NULL, 'id');
 
 		}
 
-		return $mSubscriptionPayment
-			->getCollection()
-			->contains(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] !== NULL);
+		return $cSubscription;
+
+	}
+
+	/**
+	 * Les échéances de ces souscriptions, verrouillées sous `$forUpdate` après elles : ce qu'un
+	 * changement de mode relit, une note ou un chèque reçu ayant pu s'écrire depuis l'affichage.
+	 */
+	private static function getForModeChange(\Collection $cSubscription, bool $forUpdate): \Collection {
+
+		if($cSubscription->empty()) {
+			return new \Collection();
+		}
+
+		$mSubscriptionPayment = SubscriptionPayment::model()
+			->select(['subscription', 'paidAt', 'checkReceivedAt'])
+			->whereSubscription('IN', $cSubscription)
+			->sort(['id' => SORT_ASC]);
+
+		if($forUpdate) {
+			$mSubscriptionPayment->option('for-update');
+		}
+
+		return $mSubscriptionPayment->getCollection();
 
 	}
 
@@ -870,21 +936,42 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 */
 	private static function lockForPay(\Collection $cSubscriptionPayment): \Collection {
 
-		$customers = $cSubscriptionPayment
-			->getColumnCollection('subscription')
-			->getColumnCollection('customerProducer')
-			->getIds();
-
-		\selling\Customer::model()
-			->select('id')
-			->whereId('IN', array_values(array_unique($customers)))
-			->sort(['id' => SORT_ASC])
-			->option('for-update')
-			->getCollection();
+		WalletLib::lockByCustomers($cSubscriptionPayment->getColumnCollection('subscription')->getColumnCollection('customerProducer'));
 
 		return SubscriptionPayment::model()
 			->select(self::getForPaySelection())
 			->whereId('IN', $cSubscriptionPayment)
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection(NULL, NULL, 'id');
+
+	}
+
+	/**
+	 * Les échéances de cette requête lues sous verrou, avant une repose ou un partage qui supprime ou
+	 * récrit celles qui ne sont pas réglées. La note (`payCollection()`) règle une échéance derrière
+	 * le verrou de la fiche puis de l'échéance, sans prendre ni la souscription ni le contrat ; la
+	 * recharge en ligne (`payByRefill()`) prend la fiche, puis les souscriptions et les contrats, puis
+	 * l'échéance (`getForRefillLocked()`). Lue sans verrou, une échéance réglée entre la lecture et
+	 * l'écriture serait supprimée ou repartagée comme encore due, et son crédit resterait au solde
+	 * libre. Une lecture simple rendrait aussi l'instantané de la transaction, pris avant la note.
+	 *
+	 * Les échéances seules, et non la fiche : la recharge tient la fiche puis attend la souscription
+	 * et le contrat, que le geste peut tenir déjà, et les deux s'attendraient.
+	 *
+	 * ⚠️ La lecture parcourt l'index (souscription, position) et verrouille dans cet ordre, le tri par
+	 * identifiant venant après, et en lecture répétable elle verrouille toutes les échéances de la
+	 * souscription, réglées comprises. La note verrouille par identifiant (`lockForPay()`). Les deux
+	 * ordres ne divergent que pour une note groupée sur deux échéances de la même souscription dont les
+	 * positions ne suivent pas les identifiants (une marquée passée par `moveMarkedBySubscription()`),
+	 * ou dont le geste lit l'une puis l'autre en deux temps (la borne de `deleteAfterBySubscription()`,
+	 * puis le partage) : InnoDB défait alors l'une des deux transactions. La recharge lit ses
+	 * échéances par les souscriptions de la fiche (`getForRefill()`), donc par le même index, dans le
+	 * même ordre.
+	 */
+	private static function lockForRewrite(SubscriptionPaymentModel $mSubscriptionPayment): \Collection {
+
+		return $mSubscriptionPayment
 			->sort(['id' => SORT_ASC])
 			->option('for-update')
 			->getCollection(NULL, NULL, 'id');
@@ -903,7 +990,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$selection = self::getForPaySelection();
 		$selection['wallet']['payment'][] = 'paidAt';
-		$selection['subscription']['customer'] = ['firstName', 'lastName', 'name'];
+		$selection['subscription']['customerProducer'] = ['structure', 'firstName', 'lastName', 'name'];
 		$selection['subscription']['contract'][] = 'name';
 
 		return SubscriptionPayment::model()
@@ -925,9 +1012,10 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Les échéances du rattachement à la date `$date`, pour la page de cette échéance : celles des
-	 * contrats du rattachement qui demandent un montant, réglées ou à régler (`isOnDatePage()`). Elles
-	 * se lisent avec ce que `assertPay()` et `assertUnpay()` interrogent, et la date de réception que
-	 * porte le règlement de la ligne de cagnotte (`wallet`). Celles à régler d'abord, puis par adhérent.
+	 * contrats du rattachement qui demandent un montant, réglées ou à régler, ou dont le chèque reste à
+	 * rendre (`isOnDatePage()`). Elles se lisent avec ce que `assertPay()` et `assertUnpay()` interrogent,
+	 * et la date de réception que porte le règlement de la ligne de cagnotte (`wallet`). Celles à régler
+	 * d'abord, puis par adhérent.
 	 *
 	 * Sous `$withPostponed`, aussi celles reportées depuis cette date sur une échéance suivante
 	 * (`postpone()`), que la page dit « Reportée au » sans les compter : la date du report les porte.
@@ -942,7 +1030,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$selection = self::getForPaySelection();
 		$selection['wallet']['payment'][] = 'paidAt';
-		$selection['subscription']['customer'] = ['firstName', 'lastName', 'name'];
+		$selection['subscription']['customerProducer'] = ['structure', 'firstName', 'lastName', 'name'];
 		$selection['subscription']['contract'][] = 'name';
 
 		$collator = \L::getCollator(TRUE);
@@ -956,12 +1044,11 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				fn() => $this->wherePostponedFrom($date),
 				if: $withPostponed
 			)
-			->whereAmount('>', 0)
 			->getCollection(NULL, NULL, 'id')
 			->find(fn(SubscriptionPayment $eSubscriptionPayment) => self::isOnDatePage($eSubscriptionPayment))
 			->sort(fn(SubscriptionPayment $e1, SubscriptionPayment $e2) => (
 				(($e1['paidAt'] !== NULL) <=> ($e2['paidAt'] !== NULL)) ?:
-				$collator->compare($e1['subscription']['customer']->getName(), $e2['subscription']['customer']->getName()) ?:
+				$collator->compare($e1['subscription']['customerProducer']->getName(), $e2['subscription']['customerProducer']->getName()) ?:
 				($e1['id'] <=> $e2['id'])
 			));
 
@@ -970,7 +1057,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	/**
 	 * Les dates d'échéance du rattachement, dans l'ordre, chacune avec le nombre de ses échéances
 	 * (`count`) et de celles réglées (`paid`), sur la population de la page d'une échéance
-	 * (`getByDate()`) : le menu « Voir une échéance » n'ouvre que des pages qui existent.
+	 * (`getByDate()`) : le menu « Voir une échéance » n'ouvre que des pages qui existent. Une date qui ne porte
+	 * que des chèques à rendre a sa page, et compte zéro échéance.
 	 * `withYear` dit qu'elle tombe une autre année que celle d'aujourd'hui.
 	 *
 	 * @return array<string, array{count: int, paid: int, withYear: bool}>
@@ -985,11 +1073,10 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$cSubscriptionPayment = SubscriptionPayment::model()
 			->select([
-				'dueAt', 'paidAt',
+				'dueAt', 'paidAt', 'amount', 'amountCalled', 'checkReceivedAt',
 				'subscription' => ['paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]
 			])
 			->whereSubscription('IN', $cSubscription)
-			->whereAmount('>', 0)
 			->sort(['dueAt' => SORT_ASC])
 			->getCollection()
 			->find(fn(SubscriptionPayment $eSubscriptionPayment) => self::isOnDatePage($eSubscriptionPayment));
@@ -1004,6 +1091,10 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				'paid' => 0,
 				'withYear' => DistributionLib::isOutsideYear($eSubscriptionPayment['dueAt'], $today)
 			];
+
+			if($eSubscriptionPayment->isCheckToReturn()) {
+				continue;
+			}
 
 			$dates[$eSubscriptionPayment['dueAt']]['count']++;
 
@@ -1056,13 +1147,17 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	/**
 	 * Une échéance réglée paraît sur la page de sa date quel que soit le mode, puisque l'argent a été
 	 * reçu. Une échéance à régler n'y paraît que sous l'échéancier, seul mode où elle se note réglée :
-	 * ailleurs, c'est la vente ou la facture qui reste due (`getDueByProducer()`).
+	 * ailleurs, c'est la vente ou la facture qui reste due (`getDueByProducer()`). À zéro, elle n'y paraît que pour son
+	 * chèque à rendre (`SubscriptionPayment::isShown()`).
 	 */
 	private static function isOnDatePage(SubscriptionPayment $eSubscriptionPayment): bool {
 
 		return (
-			$eSubscriptionPayment['paidAt'] !== NULL or
-			Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscriptionPayment['subscription'])[0])
+			$eSubscriptionPayment->isShown() and
+			(
+				$eSubscriptionPayment['paidAt'] !== NULL or
+				Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscriptionPayment['subscription'])[0])
+			)
 		);
 
 	}
@@ -1084,48 +1179,70 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	/**
 	 * Les chiffres de la page d'une échéance, lus sur ses échéances (`getByDate()`) : ce qui reste à
 	 * régler et ce qui est réglé, en nombre et en somme ; `late`, les jours de retard d'une date passée
-	 * qui garde une échéance à régler, zéro sinon ; `contracts`, le nombre de contrats de la date, qui
-	 * décide si le contrat se dit sous chaque adhérent.
+	 * qui attend encore un règlement ou un chèque, zéro sinon ; `contracts`, le nombre de contrats de la date, qui
+	 * décide si le contrat se dit sous chaque adhérent ; `checkOnly`, vrai quand toutes ses échéances sont au chèque,
+	 * comme pour une date de l'onglet (`getScheduledMode()`).
 	 *
 	 * Ce qui reste à régler se dit aussi par l'état du chèque, que la page lit quand elle ne montre que
 	 * les chèques : `received` et `remaining`, les chèques reçus et ceux à remettre, en somme et en nombre
 	 * (`receivedCount`, `remainingCount`), et `postponed`, les échéances reportées depuis cette date, que
 	 * les autres chiffres ne comptent pas, avec `postponedAt`, la date du report quand elles l'ont toutes.
 	 *
-	 * @return array{due: float, dueCount: int, paid: float, paidCount: int, late: int, contracts: int, received: float, receivedCount: int, remaining: float, remainingCount: int, postponed: float, postponedCount: int, postponedAt: ?string}
+	 * Un chèque reçu qui dépasse son échéance se compte à part, à ce qu'il vaut : `toReplace`, sur une échéance qui
+	 * demande encore un montant et reste donc à régler, et `toReturn`, sur une échéance à zéro, que rien d'autre ne
+	 * compte, ou réglée à un autre moyen (`toReplaceCount`, `toReturnCount`). Une fois réglées, `credited` est la somme
+	 * de ce que leurs règlements ont apporté, chèques déposés au-dessus de leur échéance compris, quand `paid` est celle
+	 * des échéances.
+	 *
+	 * @return array{due: float, dueCount: int, paid: float, paidCount: int, credited: float, late: int, contracts: int, checkOnly: bool, received: float, receivedCount: int, remaining: float, remainingCount: int, toReplace: float, toReplaceCount: int, toReturn: float, toReturnCount: int, postponed: float, postponedCount: int, postponedAt: ?string}
 	 */
 	public static function getDateFigures(\Collection $cSubscriptionPayment, string $date): array {
 
 		$cSubscriptionPaymentPostponed = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] !== $date);
 		$cSubscriptionPaymentDated = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] === $date);
 
-		[$cSubscriptionPaymentPaid, $cSubscriptionPaymentDue] = self::splitByPaid($cSubscriptionPaymentDated);
+		[$cSubscriptionPaymentPaid, $cSubscriptionPaymentUnpaid] = self::splitByPaid($cSubscriptionPaymentDated);
 
-		$cSubscriptionPaymentReceived = $cSubscriptionPaymentDue->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['checkReceivedAt'] !== NULL);
+		$cSubscriptionPaymentDue = self::findDue($cSubscriptionPaymentUnpaid);
+		$cSubscriptionPaymentToReturn = $cSubscriptionPaymentDated->find(fn(SubscriptionPayment $eSubscriptionPayment) => (
+			$eSubscriptionPayment->isCheckToReturn() or
+			$eSubscriptionPayment->isCheckKept()
+		));
+		$cSubscriptionPaymentToReplace = $cSubscriptionPaymentDue->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckExceeding());
+		$cSubscriptionPaymentReceived = $cSubscriptionPaymentDue->find(fn(SubscriptionPayment $eSubscriptionPayment) => (
+			$eSubscriptionPayment['checkReceivedAt'] !== NULL and
+			$eSubscriptionPayment->isCheckExceeding() === FALSE
+		));
 		$cSubscriptionPaymentRemaining = $cSubscriptionPaymentDue->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['checkReceivedAt'] === NULL);
 
 		$today = \Clock::date();
 
-		$late = ($cSubscriptionPaymentDue->notEmpty() and $date < $today)
+		$late = ($cSubscriptionPaymentRemaining->notEmpty() and $date < $today)
 			? (int)new \DateTime($date)->diff(new \DateTime($today))->days
 			: 0;
 
 		$contracts = $cSubscriptionPayment->getColumnCollection('subscription')->getColumnCollection('contract')->getIds();
 		$postponedAt = array_values(array_unique($cSubscriptionPaymentPostponed->getColumn('dueAt')));
 
-		$sum = fn(\Collection $c) => SubscriptionLib::getAmountSum(...array_values($c->getColumn('amount')));
+		$sum = fn(\Collection $c, string $property = 'amount') => SubscriptionLib::getAmountSum(...array_values($c->getColumn($property)));
 
 		return [
 			'due' => $sum($cSubscriptionPaymentDue),
 			'dueCount' => $cSubscriptionPaymentDue->count(),
 			'paid' => self::getAmountPaid($cSubscriptionPaymentPaid),
 			'paidCount' => $cSubscriptionPaymentPaid->count(),
+			'credited' => SubscriptionLib::getAmountSum(...array_values($cSubscriptionPaymentPaid->makeArray(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->getCredited()))),
 			'late' => $late,
 			'contracts' => count(array_unique($contracts)),
+			'checkOnly' => $cSubscriptionPaymentDated->contains(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['checkExpected'] === FALSE) === FALSE,
 			'received' => $sum($cSubscriptionPaymentReceived),
 			'receivedCount' => $cSubscriptionPaymentReceived->count(),
 			'remaining' => $sum($cSubscriptionPaymentRemaining),
 			'remainingCount' => $cSubscriptionPaymentRemaining->count(),
+			'toReplace' => $sum($cSubscriptionPaymentToReplace, 'amountCalled'),
+			'toReplaceCount' => $cSubscriptionPaymentToReplace->count(),
+			'toReturn' => $sum($cSubscriptionPaymentToReturn, 'amountCalled'),
+			'toReturnCount' => $cSubscriptionPaymentToReturn->count(),
 			'postponed' => $sum($cSubscriptionPaymentPostponed),
 			'postponedCount' => $cSubscriptionPaymentPostponed->count(),
 			'postponedAt' => (count($postponedAt) === 1) ? $postponedAt[0] : NULL
@@ -1211,9 +1328,9 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Le moyen que le panneau de « Marquer réglées » coche d'avance, parmi `$cMethod`, ceux que toutes
-	 * les échéances acceptent (`getMethodsByPayCollection()`) : le moyen par défaut de leurs contrats
-	 * (`ContractLib::getPaymentMethodDefault()`) quand il est le même pour toutes, sinon le seul moyen
-	 * proposé, sinon aucun. Deux contrats aux défauts différents laissent le producteur choisir.
+	 * les échéances acceptent (`getMethodsByPayCollection()`) : celui de chacune (`getMethodDefault()`) quand il
+	 * est le même pour toutes, sinon le seul moyen proposé, sinon aucun. Deux contrats aux défauts différents
+	 * laissent le producteur choisir.
 	 */
 	public static function getMethodDefaultByPayCollection(\Collection $cSubscriptionPayment, \Collection $cMethod): \payment\Method {
 
@@ -1221,7 +1338,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
 
-			$eMethod = ContractLib::getPaymentMethodDefault($eSubscriptionPayment['subscription']['contract'], self::getMethodsByPay($eSubscriptionPayment));
+			$eMethod = self::getMethodDefault($eSubscriptionPayment, self::getMethodsByPay($eSubscriptionPayment));
 
 			if($eMethodDefault === NULL) {
 				$eMethodDefault = $eMethod;
@@ -1240,14 +1357,119 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	}
 
 	/**
-	 * Parmi les échéances d'une souscription, celles que la fiche et le document d'engagement
-	 * montrent : celles qui demandent un montant. Une échéance que la déduction de toutes les dates a
-	 * ramenée à zéro reste en base, où elle reprend un montant si un geste fait remonter celui de la
-	 * souscription, et rien ne se demande pour zéro (arbitrage du 10/10).
+	 * Ce que donnera sur le montant et l'échéancier la formule que porte `$eSubscription` (`unitPrice`
+	 * et `number`), face à celle de la base, sans rien écrire : le même partage que
+	 * `recalculateBySubscriptions()`, échéance du reste dû comprise (`createRemaining()`). Le montant
+	 * est celui du contrat seul : ce que l'ancien produit laisse à régler ou a réglé en trop, que
+	 * l'échéancier partage aussi, est dans `carried` (`getCarried()`). Sans échéancier, la collection
+	 * est vide.
+	 *
+	 * @return array{amountBefore: float, amount: float, amountGap: float, carried: float, cSubscriptionPayment: \Collection}
+	 */
+	public static function getProductChanges(Subscription $eSubscription): array {
+
+		$eSubscription->expects(['id', 'product', 'unitPrice', 'number', 'parts']);
+
+		$id = $eSubscription['id'];
+
+		[$cSubscription, $cSubscriptionPayment, $carried] = self::getForAmounts(new \Collection([$id => $eSubscription]));
+
+		$eSubscriptionBefore = $cSubscription[$id];
+
+		$eSubscriptionAfter = clone $eSubscriptionBefore;
+		$eSubscriptionAfter['unitPrice'] = $eSubscription['unitPrice'];
+		$eSubscriptionAfter['number'] = $eSubscription['number'];
+
+		SubscriptionLib::fillAmounts($eSubscriptionAfter, $eSubscriptionAfter['keptInContract'], $eSubscriptionAfter['absentInContract']);
+
+		$amountBefore = round($eSubscriptionBefore['amount'], 2);
+		$amount = round($eSubscriptionAfter['amount'], 2);
+
+		$amountCarried = 0.0;
+		$cSubscriptionPaymentPlanned = new \Collection();
+
+		if(Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscriptionAfter)[0])) {
+
+			$amountCarried = self::getCarried($eSubscriptionBefore);
+
+			// `find()` clone chaque échéance : le partage se pose sur les copies, et les montants écrits
+			// restent sur les originaux pour la comparaison.
+			$cSubscriptionPaymentShared = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']->is($eSubscription));
+			$amountRemaining = 0.0;
+
+			// La même formule enregistrée de nouveau n'écrit rien (`SubscriptionLib::update()`) : ses
+			// échéances s'annoncent telles qu'elles sont écrites, même là où le partage du jour en
+			// rendrait d'autres.
+			if(
+				$eSubscription['product']->is($eSubscriptionBefore['product']) === FALSE or
+				$eSubscription['parts'] !== $eSubscriptionBefore['parts']
+			) {
+				$amountRemaining = self::getAmountRemaining($eSubscriptionAfter, $cSubscriptionPaymentShared, $carried[$id]);
+				self::fillAmounts($eSubscriptionAfter, $cSubscriptionPaymentShared, $carried[$id]);
+			}
+
+			foreach($cSubscriptionPaymentShared as $eSubscriptionPaymentShared) {
+
+				$eSubscriptionPaymentShared['amountBefore'] = $cSubscriptionPayment[$eSubscriptionPaymentShared['id']]['amount'];
+
+				if($eSubscriptionPaymentShared['amountBefore'] > 0 or $eSubscriptionPaymentShared['amount'] > 0) {
+					$cSubscriptionPaymentPlanned[] = $eSubscriptionPaymentShared;
+				}
+
+			}
+
+			if($amountRemaining > 0) {
+				$cSubscriptionPaymentPlanned[] = new SubscriptionPayment([
+					'dueAt' => \Clock::date(),
+					'amount' => $amountRemaining,
+					'amountCalled' => $amountRemaining,
+					'amountBefore' => $amountRemaining,
+					'paidAt' => NULL,
+					'checkReceivedAt' => NULL
+				]);
+			}
+
+			$cSubscriptionPaymentPlanned->sort(['dueAt' => SORT_ASC]);
+
+		}
+
+		return [
+			'amountBefore' => $amountBefore,
+			'amount' => $amount,
+			'amountGap' => round(SubscriptionLib::getAmountSum($amount, -$amountBefore), 2),
+			'carried' => $amountCarried,
+			'checkExpected' => self::isCheckExpected($eSubscription),
+			'cSubscriptionPayment' => $cSubscriptionPaymentPlanned
+		];
+
+	}
+
+	/**
+	 * Parmi les échéances d'une souscription, celles qui demandent un montant, que le document
+	 * d'engagement imprime. Une échéance que la déduction de toutes les dates a ramenée à zéro reste en
+	 * base, où elle reprend un montant si un geste fait remonter celui de la souscription, et rien ne se
+	 * demande pour zéro (arbitrage du 10/10).
 	 */
 	public static function findDue(\Collection $cSubscriptionPayment): \Collection {
 
 		return $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['amount'] > 0);
+
+	}
+
+	/**
+	 * Celles que la fiche et Mon espace montrent : celles qui demandent un montant (`findDue()`), et celles à zéro dont
+	 * le producteur a encore le chèque (`SubscriptionPayment::isShown()`).
+	 */
+	public static function findShown(\Collection $cSubscriptionPayment): \Collection {
+
+		return $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isShown());
+
+	}
+
+	/** Celles dont le chèque reçu est à remplacer ou à rendre (`SubscriptionPayment::isCheckExceeding()`). */
+	public static function findExceeding(\Collection $cSubscriptionPayment): \Collection {
+
+		return $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckExceeding());
 
 	}
 
@@ -1324,7 +1546,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 *   régler, en entier sans règlement, pour ce qui en reste dû réglées en partie
 	 *   (`SaleLib::getOwedBySubscriptions()`, que le bilan du contrat lit aussi) ;
 	 * - `invoice`, sur facture : les factures émises qui restent à régler, de la même façon, un brouillon
-	 *   ne se réglant pas ;
+	 *   ne se réglant pas. Une livraison par la cagnotte que porte une facture émise s'y règle aussi, la
+	 *   cagnotte ne débitant plus sa vente (décision du 2026-12-22) ;
 	 * - `scheduled`, par l'échéancier : les échéances arrivées que le producteur n'a pas notées réglées
 	 *   (`pay()`) ;
 	 * - `wallet`, par la cagnotte : ce que le solde ne couvre pas des ventes livrées impayées
@@ -1334,7 +1557,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 *
 	 * À venir, par mode (`dueAmounts`) :
 	 * - `sale` et `invoice` : ce qui reste à livrer, plus, sur facture, les livraisons qu'aucune facture
-	 *   émise ne porte encore, puisque rien ne s'encaisse avant la facture (décision du 18/10) ;
+	 *   émise ne porte encore, puisque rien ne s'encaisse avant la facture (décision du 18/10), celles d'une
+	 *   cagnotte comprises quand leur vente se facture (décision du 2026-12-24) ;
 	 * - `scheduled` : les échéances à venir ;
 	 * - `wallet`, par la cagnotte : ce qui manque au solde pour la fin de la saison (`missingSeason`,
 	 *   `WalletLib::fillCoverageByCustomers()`), moins ce qui est déjà à encaisser.
@@ -1370,7 +1594,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * par contrat et par rythme, puis `scheduledNextAt`, la prochaine échéance à venir par mode, que
 	 * `dueScheduledAt` ne garde que pour un mode qui a encore un montant. Chaque souscription porte son
 	 * mode effectif (`paymentModeEffective`, `invoicingEffective`), et `pending`, vrai quand elle a une
-	 * pièce à régler, une échéance arrivée ou une livraison à facturer.
+	 * pièce à régler, une livraison à facturer, une échéance à régler, arrivée ou à venir, ou un chèque à
+	 * remplacer ou à rendre.
 	 */
 	private static function getDueByProducer(Producer $eProducer, \selling\Customer $eCustomerOnly = new \selling\Customer()): \Collection {
 
@@ -1391,7 +1616,6 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$cCustomer = new \Collection();
 		$amounts = [];
-		$cSubscriptionDelivering = new \Collection();
 		$cSubscriptionScheduled = new \Collection();
 
 		foreach($cSubscription as $eSubscription) {
@@ -1429,10 +1653,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 			if($eSubscription['dueMode'] === 'sale' and $eSubscription['amountDistribution'] !== NULL) {
 				$eSubscription['dueAmount'] = SubscriptionLib::getAmountByDistributions($eSubscription['amountDistributionShown'], $eSubscription['billedDistributions'] - $eSubscription['delivered']);
-				$cSubscriptionDelivering[$eSubscription['id']] = $eSubscription;
 			} else if($eSubscription['dueMode'] === 'sale' or $eSubscription['dueMode'] === 'invoice') {
 				$eSubscription['dueAmount'] = SubscriptionLib::getAmountSum(self::getAmountPlanned($eSubscription['amount']), -$eSubscription['deliveredAmount']);
-				$cSubscriptionDelivering[$eSubscription['id']] = $eSubscription;
 			} else {
 				$eSubscription['dueAmount'] = 0.0;
 			}
@@ -1445,7 +1667,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		}
 
-		$cItemOwed = SaleLib::getOwedBySubscriptions($cSubscriptionDelivering);
+		$cItemOwed = SaleLib::getOwedBySubscriptions($cSubscription);
 		$salesToInvoice = self::getSalesToInvoice($eProducer, $cItemOwed);
 
 		foreach($cItemOwed as $eItem) {
@@ -1453,22 +1675,27 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			$eSubscription = $cSubscription[$eItem['subscription']['id']];
 
 			// Une ligne livrée aujourd'hui compte encore en entier dans le reste à livrer, qui s'arrête
-			// avant aujourd'hui : son prix en sort, et ce qu'elle doit se compte comme celui des autres.
-			if($eItem['deliveredAt'] === $today) {
+			// avant aujourd'hui : son prix en sort, et ce qu'elle doit se compte comme celui des autres. Par la
+			// cagnotte, ce reste se compte sur le solde de la fiche, plus bas.
+			if($eItem['deliveredAt'] === $today and $eSubscription['dueMode'] !== 'wallet') {
 				$eSubscription['dueAmount'] = SubscriptionLib::getAmountSum($eSubscription['dueAmount'], -$eItem['netPriceIncludingVat']);
 			}
 
 			// Sur facture, une livraison qu'aucune facture émise ne porte reste à venir en entier. Elle n'est
-			// à facturer que si l'écran de facturation propose sa vente (`getSalesToInvoice()`).
+			// à facturer que si l'écran de facturation propose sa vente (`getSalesToInvoice()`). Celle d'une
+			// cagnotte se facture avec le contrat qui partage sa vente, dont c'est la période.
 			if($eItem['ePayer']->empty()) {
 
-				$eSubscription['dueAmount'] = SubscriptionLib::getAmountSum($eSubscription['dueAmount'], $eItem['netPriceIncludingVat']);
+				$eSubscription['dueAmount'] = SubscriptionLib::getAmountSum($eSubscription['dueAmount'], $eItem['uninvoiced']);
 
 				if(isset($salesToInvoice[$eItem['sale']['id']])) {
 
 					$eCustomer = $cCustomer[$eSubscription['customerProducer']['id']];
-					$eCustomer['toInvoice'] = SubscriptionLib::getAmountSum($eCustomer['toInvoice'], $eItem['netPriceIncludingVat']);
-					$eCustomer['toInvoiceDates'][$eSubscription['contract']['id']][$eSubscription['invoicingEffective']][] = $eItem['deliveredAt'];
+					$eCustomer['toInvoice'] = SubscriptionLib::getAmountSum($eCustomer['toInvoice'], $eItem['uninvoiced']);
+
+					if($eSubscription['dueMode'] === 'invoice') {
+						$eCustomer['toInvoiceDates'][$eSubscription['contract']['id']][$eSubscription['invoicingEffective']][] = $eItem['deliveredAt'];
+					}
 
 					$eSubscription['pending'] = TRUE;
 
@@ -1490,14 +1717,13 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		if($cSubscriptionScheduled->notEmpty()) {
 
 			$cSubscriptionPayment = SubscriptionPayment::model()
-				->select(['id', 'subscription', 'dueAt', 'postponedFrom', 'amount', 'paidAt', 'checkReceivedAt', 'checkReceivedBy'])
+				->select(['id', 'subscription', 'dueAt', 'postponedFrom', 'amount', 'amountCalled', 'paidAt', 'checkReceivedAt', 'checkReceivedBy'])
 				->whereSubscription('IN', $cSubscriptionScheduled)
 				->wherePaidAt(NULL)
-				->whereAmount('>', 0)
 				->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC])
 				->getCollection();
 
-			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+			foreach(self::findShown($cSubscriptionPayment) as $eSubscriptionPayment) {
 
 				$eSubscription = $cSubscription[$eSubscriptionPayment['subscription']['id']];
 				$mode = $eSubscription['dueMode'];
@@ -1524,17 +1750,30 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 					$eSubscription['dueAmount'] = SubscriptionLib::getAmountSum($eSubscription['dueAmount'], $eSubscriptionPayment['amount']);
 					$eSubscriptionPayment['subscription'] = $eSubscription;
 					$cCustomer[$customer]['cSubscriptionPaymentUpcoming'][$eSubscriptionPayment['id']] = $eSubscriptionPayment;
+
+					// Une souscription résiliée reste dans l'onglet tant qu'une échéance s'y règle, comme sur la page
+					// de cette échéance (`getByDate()`), ou qu'un chèque s'y rend (`findShown()`).
+					$eSubscription['pending'] = TRUE;
+
 				}
 
-				$scheduledNextAt[$customer][$mode] ??= $eSubscriptionPayment['dueAt'];
+				if($eSubscriptionPayment['amount'] > 0.0) {
+					$scheduledNextAt[$customer][$mode] ??= $eSubscriptionPayment['dueAt'];
+				}
 
 			}
 
 		}
 
 		foreach($cSubscription as $eSubscription) {
+
 			$customer = $eSubscription['customerProducer']['id'];
-			$amounts[$customer][$eSubscription['dueMode']] = SubscriptionLib::getAmountSum($amounts[$customer][$eSubscription['dueMode']], $eSubscription['dueAmount']);
+
+			// Par la cagnotte, `dueAmount` ne porte que ce qu'une facture demandera
+			$mode = ($eSubscription['dueMode'] === 'wallet') ? 'invoice' : $eSubscription['dueMode'];
+
+			$amounts[$customer][$mode] = SubscriptionLib::getAmountSum($amounts[$customer][$mode], $eSubscription['dueAmount']);
+
 		}
 
 		foreach($eProducer['cCustomerWallet'] as $customer => $eCustomerWallet) {
@@ -1634,7 +1873,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Le menu « Marquer réglée » des échéances : les moyens du producteur (`cPaymentMethodPay`), et
-	 * sur chaque échéance ceux que son contrat accepte (`methods`), lus une fois pour toutes
+	 * sur chaque échéance ceux qu'elle accepte (`methods`), lus une fois pour toutes
 	 * (`getMethodsByPay()` les relit au geste).
 	 */
 	public static function fillMethodsByProducer(Producer $eProducer, \Collection $cSubscriptionPayment): void {
@@ -1644,7 +1883,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$eProducer['cPaymentMethodPay'] = self::getMethods($eProducer['producer']);
 
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-			$eSubscriptionPayment['methods'] = self::getMethodsByContract($eProducer['cPaymentMethodPay'], $eSubscriptionPayment['subscription']['contract'])->getIds();
+			$eSubscriptionPayment['methods'] = self::findMethodsByPay($eProducer['cPaymentMethodPay'], $eSubscriptionPayment)->getIds();
 		}
 
 	}
@@ -1657,8 +1896,9 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * (`$forCollective`), la cagnotte seule, qui ne lit ni les ventes, ni les factures, ni les échéances
 	 * du producteur. Le rattachement porte ses cagnottes (`WalletLib::fillByProducer()`).
 	 *
-	 * Chaque mode porte `late`, le nombre de ses rangs en retard que le rail compte, et `groups`, ses
-	 * groupes dans l'ordre de l'écran, chacun avec :
+	 * Chaque mode porte `late`, le nombre de ses rangs en retard que le rail compte, `lateAmounts`, ce que
+	 * ces rangs doivent, par fiche d'adhérent chez le producteur, et `groups`, ses groupes dans l'ordre de
+	 * l'écran, chacun avec :
 	 * - `type`, ce qu'il range, `alert` quand il est en retard, `lateDays` ses jours de retard quand il
 	 *   est daté, et `quiet` quand il est à venir ;
 	 * - `total`, ce qui reste à recevoir sur ses rangs, `NULL` quand il n'en dit pas ;
@@ -1670,10 +1910,10 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 */
 	public static function getModesByProducer(Producer $eProducer, bool $forCollective): array {
 
-		$eProducer->expects(['id', 'producer', 'wallet', 'invoiced', 'cCustomerWallet']);
+		$eProducer->expects(['id', 'producer', 'wallet', 'invoiced', 'cCustomerWallet', 'cCustomerRemaining']);
 
 		if($forCollective) {
-			return $eProducer['wallet'] ? ['wallet' => self::getWalletMode($eProducer)] : [];
+			return $eProducer['wallet'] ? ['wallet' => self::getWalletMode(WalletLib::sortForCollective($eProducer['cCustomerWallet']))] : [];
 		}
 
 		$cCustomer = self::getCustomersByProducer($eProducer, FALSE);
@@ -1681,13 +1921,30 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$modes = [
 			'scheduled' => self::getScheduledMode($eProducer, $cCustomer),
 			'invoice' => self::getInvoiceMode($eProducer, $cCustomer),
-			'wallet' => self::getWalletMode($eProducer),
+			'wallet' => self::getWalletMode(self::getWalletsByProducer($eProducer)),
 			'sale' => self::getSaleMode($eProducer, $cCustomer)
 		];
 
 		$modesContract = self::getModesByContracts($eProducer);
 
 		return array_filter($modes, fn(array $mode, string $name) => ($mode['groups'] !== [] or in_array($name, $modesContract, TRUE)), ARRAY_FILTER_USE_BOTH);
+
+	}
+
+	/**
+	 * Ce qui est en retard dans l'onglet, tous modes réunis : la somme de ses rangs en retard, et le nombre
+	 * d'adhérents qui la doivent.
+	 *
+	 * @return array{amount: float, customers: int}
+	 */
+	public static function getLateByModes(array $modes): array {
+
+		$amounts = array_column($modes, 'lateAmounts');
+
+		return [
+			'amount' => round(SubscriptionLib::getAmountSum(...array_merge(...array_map(array_values(...), $amounts))), 2),
+			'customers' => count(array_unique(array_merge(...array_map(array_keys(...), $amounts))))
+		];
 
 	}
 
@@ -1746,7 +2003,15 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * se replient (`getPaidByProducer()`), et la prochaine date replie aussi celles à régler. Une date
 	 * passée entièrement réglée ne fait pas de groupe. Chaque groupe porte aussi `date`, `withYear`, et
 	 * `paid`, le nombre de ses échéances réglées, et chaque échéance à régler ses moyens
-	 * (`fillMethodsByProducer()`).
+	 * (`fillMethodsByProducer()`). `checksRemaining` compte ses chèques à remettre, que sa tête dit, et `checkOnly` est
+	 * vrai quand toutes ses échéances, réglées comprises, sont au chèque : ses rangs taisent alors ce que la tête dit.
+	 *
+	 * Un chèque à remplacer ou à rendre (`SubscriptionPayment::isCheckExceeding()`) se montre dès maintenant, quelle que
+	 * soit sa date : une date à venir qui en porte un fait son groupe, et le montre au-dessus de son pli. Le chèque d'une
+	 * échéance réglée à un autre moyen (`SubscriptionPayment::isCheckKept()`) se montre de même, sous une date entièrement
+	 * réglée comprise. Un chèque reçu ne met aucune date en retard : l'adhérent l'a remis, et l'échéance garde son rang
+	 * jusqu'à ce que le producteur la note réglée. Une date montrée porte toutes ses échéances à régler, quelle que soit
+	 * la raison qui la montre.
 	 */
 	private static function getScheduledMode(Producer $eProducer, \Collection $cCustomer, ?string $dateKept = NULL): array {
 
@@ -1762,22 +2027,40 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			$cSubscriptionPaymentUpcoming->mergeCollection($eCustomer['cSubscriptionPaymentUpcoming'], reindex: FALSE);
 		}
 
-		$nextAt = $cSubscriptionPaymentUpcoming->empty() ? NULL : min($cSubscriptionPaymentUpcoming->getColumn('dueAt'));
+		$cSubscriptionPaymentPaid = self::getPaidByProducer($eProducer);
 
-		$unpaidByDate = [];
+		$datesKept = $cSubscriptionPaymentPaid
+			->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckKept())
+			->getColumn('dueAt');
+
+		if($dateKept !== NULL) {
+			$datesKept[] = $dateKept;
+		}
+
+		$datesUpcoming = [
+			...$datesKept,
+			...$cSubscriptionPaymentUpcoming
+				->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckExceeding())
+				->getColumn('dueAt')
+		];
+
+		$cSubscriptionPaymentNext = self::findDue($cSubscriptionPaymentUpcoming);
+
+		if($cSubscriptionPaymentNext->notEmpty()) {
+			$datesUpcoming[] = min($cSubscriptionPaymentNext->getColumn('dueAt'));
+		}
+
+		$cSubscriptionPaymentShown = $cSubscriptionPaymentUpcoming->find(fn(SubscriptionPayment $eSubscriptionPayment) => in_array($eSubscriptionPayment['dueAt'], $datesUpcoming, TRUE), clone: FALSE);
+
+		// Une date gardée fait son groupe même quand rien n'y reste à régler
+		$unpaidByDate = array_fill_keys($datesKept, []);
 
 		foreach($cSubscriptionPaymentDue as $eSubscriptionPayment) {
 			$unpaidByDate[$eSubscriptionPayment['dueAt']][] = $eSubscriptionPayment;
 		}
 
-		foreach($cSubscriptionPaymentUpcoming as $eSubscriptionPayment) {
-			if($eSubscriptionPayment['dueAt'] === $nextAt) {
-				$unpaidByDate[$nextAt][] = $eSubscriptionPayment;
-			}
-		}
-
-		if($dateKept !== NULL) {
-			$unpaidByDate[$dateKept] ??= [];
+		foreach($cSubscriptionPaymentShown as $eSubscriptionPayment) {
+			$unpaidByDate[$eSubscriptionPayment['dueAt']][] = $eSubscriptionPayment;
 		}
 
 		// Toutes les échéances à régler, à venir comprises : un adhérent remet souvent ses chèques de la
@@ -1786,43 +2069,54 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$cSubscriptionPaymentUnpaid->mergeCollection($cSubscriptionPaymentDue, reindex: FALSE);
 		$cSubscriptionPaymentUnpaid->mergeCollection($cSubscriptionPaymentUpcoming, reindex: FALSE);
 
-		self::fillChecks($cSubscriptionPaymentUnpaid);
+		// Les échéances réglées avec elles, pour `checkOnly`.
+		$cSubscriptionPaymentChecked = new \Collection();
+		$cSubscriptionPaymentChecked->mergeCollection($cSubscriptionPaymentUnpaid);
+		$cSubscriptionPaymentChecked->mergeCollection($cSubscriptionPaymentPaid);
+
+		self::fillChecks($cSubscriptionPaymentChecked);
 		self::fillPostponeAt($cSubscriptionPaymentUnpaid, $cSubscriptionPaymentUnpaid);
 
 		$checks = self::getChecks($cSubscriptionPaymentUnpaid);
 
 		if($unpaidByDate === []) {
-			return ['late' => 0, 'groups' => [], 'checks' => $checks];
+			return ['late' => 0, 'lateAmounts' => [], 'groups' => [], 'checks' => $checks];
 		}
 
 		ksort($unpaidByDate);
 
 		$paidByDate = [];
 
-		foreach(self::getPaidByProducer($eProducer) as $eSubscriptionPayment) {
+		foreach($cSubscriptionPaymentPaid as $eSubscriptionPayment) {
 			if(array_key_exists($eSubscriptionPayment['dueAt'], $unpaidByDate)) {
 				$paidByDate[$eSubscriptionPayment['dueAt']][] = $eSubscriptionPayment;
 			}
 		}
 
 		$collator = \L::getCollator(TRUE);
-		$sort = fn(SubscriptionPayment $e1, SubscriptionPayment $e2) => $collator->compare($e1['subscription']['customer']->getName(), $e2['subscription']['customer']->getName()) ?: ($e1['id'] <=> $e2['id']);
+		$sort = fn(SubscriptionPayment $e1, SubscriptionPayment $e2) => $collator->compare($e1['subscription']['customerProducer']->getName(), $e2['subscription']['customerProducer']->getName()) ?: ($e1['id'] <=> $e2['id']);
 
 		$groups = [];
-		$late = 0;
+		$rowsLate = [];
 
 		foreach($unpaidByDate as $date => $unpaid) {
 
 			$quiet = ($date > $today);
-			$alert = ($date < $today and $unpaid !== []);
+			$unpaidLate = array_values(array_filter($unpaid, fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isLate()));
+			$alert = ($unpaidLate !== []);
 			$paid = $paidByDate[$date] ?? [];
+			$checkOnly = array_all([...$unpaid, ...$paid], fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['checkExpected']);
 
 			usort($unpaid, $sort);
 			usort($paid, $sort);
 
-			if($alert) {
-				$late += count($unpaid);
-			}
+			$rowsLate = [...$rowsLate, ...$unpaidLate];
+
+			$kept = array_values(array_filter($paid, fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckKept()));
+			$paid = array_values(array_filter($paid, fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckKept() === FALSE));
+
+			$rows = $quiet ? array_values(array_filter($unpaid, fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckExceeding())) : $unpaid;
+			$fold = $quiet ? [...array_values(array_filter($unpaid, fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckExceeding() === FALSE)), ...$paid] : $paid;
 
 			$groups[] = [
 				'type' => 'date',
@@ -1832,17 +2126,20 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				'lateDays' => $alert ? self::getLateDays($date) : 0,
 				'quiet' => $quiet,
 				'total' => SubscriptionLib::getAmountSum(...array_map(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['amount'], $unpaid)),
-				'rows' => $quiet ? [] : $unpaid,
-				'fold' => $quiet ? [...$unpaid, ...$paid] : $paid,
-				'paid' => count($paid)
+				'rows' => [...$rows, ...$kept],
+				'fold' => $fold,
+				'paid' => count($paid),
+				'checkOnly' => $checkOnly,
+				'checksRemaining' => count(array_filter($unpaid, fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckAwaited()))
 			];
 
 		}
 
-		self::fillMethodsByProducer($eProducer, $cSubscriptionPaymentDue->appendCollection($cSubscriptionPaymentUpcoming->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] === $nextAt, clone: FALSE)));
+		self::fillMethodsByProducer($eProducer, $cSubscriptionPaymentDue->appendCollection($cSubscriptionPaymentShown));
 
 		return [
-			'late' => $late,
+			'late' => count($rowsLate),
+			'lateAmounts' => self::sumByCustomer($rowsLate, fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']['customerProducer']),
 			'groups' => self::fillContracts($groups, fn(SubscriptionPayment $eSubscriptionPayment) => [$eSubscriptionPayment['subscription']['contract']]),
 			'checks' => $checks
 		];
@@ -1937,17 +2234,22 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Pose sur chaque échéance de `$cSubscriptionPayment` `postponeAt`, la date de l'échéance suivante à
-	 * régler de sa souscription parmi `$cSubscriptionPaymentUnpaid`, que « Reporter au » nomme, `NULL` sur
-	 * la dernière. `$cSubscriptionPaymentUnpaid` porte toutes les échéances à régler de ces souscriptions,
+	 * régler de sa souscription parmi `$cSubscriptionPaymentUnpaid`, que « Reporter au » nomme, `NULL`
+	 * quand aucune ne reçoit de report. `$cSubscriptionPaymentUnpaid` porte toutes les échéances à régler de ces souscriptions,
 	 * comme le geste les relit (`getPostponeAt()`) : l'onglet les a déjà toutes, la page d'une échéance
 	 * les lit (`fillPostponeAtByDate()`).
 	 */
 	public static function fillPostponeAt(\Collection $cSubscriptionPayment, \Collection $cSubscriptionPaymentUnpaid): void {
 
 		$datesBySubscription = [];
+		$today = \Clock::date();
 
 		foreach($cSubscriptionPaymentUnpaid as $eSubscriptionPayment) {
-			if($eSubscriptionPayment['paidAt'] === NULL and $eSubscriptionPayment['amount'] > 0) {
+			if(
+				$eSubscriptionPayment['paidAt'] === NULL and
+				$eSubscriptionPayment['amount'] > 0 and
+				$eSubscriptionPayment['dueAt'] >= $today
+			) {
 				$datesBySubscription[$eSubscriptionPayment['subscription']['id']][] = $eSubscriptionPayment['dueAt'];
 			}
 		}
@@ -1976,6 +2278,109 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			->getCollection();
 
 		self::fillPostponeAt($cSubscriptionPayment, $cSubscriptionPaymentUnpaid);
+
+	}
+
+	/**
+	 * Ce qu'attendent les échéances à régler de ces souscriptions, par souscription :
+	 * - `eMethod`, le moyen que l'adhérent remettra : le seul que son contrat accepte, ou le chèque dès que le
+	 *   producteur en a noté un reçu pour elle. Vide sinon : le moyen par défaut du contrat dit comment un
+	 *   règlement se note, pas ce que l'adhérent va remettre ;
+	 * - `checkAccepted`, vrai quand le contrat accepte le chèque ;
+	 * - `checksRemaining`, sous un contrat à plusieurs moyens, le nombre d'échéances que « Noter les chèques reçus »
+	 *   noterait (`getChecksToReceive()`). Zéro sous un seul moyen, dont le groupe « Chèques à remettre » porte le geste.
+	 *
+	 * @return array<int, array{eMethod: \payment\Method, checkAccepted: bool, checksRemaining: int}>
+	 */
+	private static function getExpected(\Collection $cSubscription): array {
+
+		$methodsByContract = [];
+		$cSubscriptionSeveral = new \Collection();
+		$expected = [];
+
+		foreach($cSubscription as $eSubscription) {
+
+			$eContract = $eSubscription['contract'];
+
+			$methodsByContract[$eContract['id']] ??= self::getMethodsExpected($eContract);
+
+			[$eMethodOnly, $eMethodCheck] = $methodsByContract[$eContract['id']];
+
+			$expected[$eSubscription['id']] = [
+				'eMethod' => $eMethodOnly,
+				'checkAccepted' => $eMethodCheck->notEmpty(),
+				'checksRemaining' => 0
+			];
+
+			if($eMethodOnly->empty() and $eMethodCheck->notEmpty()) {
+				$cSubscriptionSeveral[$eSubscription['id']] = $eSubscription;
+			}
+
+		}
+
+		if($cSubscriptionSeveral->empty()) {
+			return $expected;
+		}
+
+		$cSubscriptionPayment = SubscriptionPayment::model()
+			->select([
+				'subscription',
+				'received' => new \Sql('SUM(checkReceivedAt IS NOT NULL)', 'int'),
+				'remaining' => new \Sql('SUM(paidAt IS NULL AND checkReceivedAt IS NULL AND amount > 0)', 'int')
+			])
+			->whereSubscription('IN', $cSubscriptionSeveral)
+			->group('subscription')
+			->getCollection();
+
+		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+
+			$eSubscription = $cSubscriptionSeveral[$eSubscriptionPayment['subscription']['id']];
+
+			$expected[$eSubscription['id']]['checksRemaining'] = $eSubscriptionPayment['remaining'];
+
+			if($eSubscriptionPayment['received'] > 0) {
+				$expected[$eSubscription['id']]['eMethod'] = $methodsByContract[$eSubscription['contract']['id']][1];
+			}
+
+		}
+
+		return $expected;
+
+	}
+
+	/**
+	 * Le seul moyen que ce contrat accepte sous l'échéancier, vide quand il en accepte plusieurs, puis le chèque, vide
+	 * quand il ne l'accepte pas. Les moyens sont ceux que l'adhérent lit (`ContractLib::getPaymentMethods()`), donc la
+	 * carte seulement quand le producteur l'encaisse en ligne ; un contrat qui n'en nomme aucun les accepte tous.
+	 */
+	private static function getMethodsExpected(Contract $eContract): array {
+
+		$cMethod = ($eContract['paymentMethods'] === [])
+			? self::getMethods($eContract['producer']['producer'])
+			: ContractLib::getPaymentMethods(new Contract($eContract->getArrayCopy())->merge(['paymentMode' => Contract::SCHEDULE]));
+
+		$cMethodCheck = $cMethod->find(fn(\payment\Method $eMethod) => $eMethod['fqn'] === \payment\MethodLib::CHECK);
+
+		return [
+			($cMethod->count() === 1) ? $cMethod->first() : new \payment\Method(),
+			$cMethodCheck->notEmpty() ? $cMethodCheck->first() : new \payment\Method()
+		];
+
+	}
+
+	/**
+	 * Les échéances à régler de cette souscription attendent un chèque (`getExpected()`), que sa fiche dit comme
+	 * l'onglet Règlements. Faux hors de l'échéancier, où l'échéance ne donne que la date d'une vente ou d'une facture.
+	 */
+	public static function isCheckExpected(Subscription $eSubscription): bool {
+
+		if(Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscription)[0]) === FALSE) {
+			return FALSE;
+		}
+
+		$eMethod = self::getExpected(new \Collection([$eSubscription['id'] => $eSubscription]))[$eSubscription['id']]['eMethod'];
+
+		return ($eMethod->notEmpty() and $eMethod['fqn'] === \payment\MethodLib::CHECK);
 
 	}
 
@@ -2018,7 +2423,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$rows = array_values(array_filter($rows, fn(array $row) => $row['remaining'] > 0));
 
 		$collator = \L::getCollator(TRUE);
-		usort($rows, fn(array $row1, array $row2) => $collator->compare($row1['eSubscription']['customer']->getName(), $row2['eSubscription']['customer']->getName()) ?: ($row1['eSubscription']['id'] <=> $row2['eSubscription']['id']));
+		usort($rows, fn(array $row1, array $row2) => $collator->compare($row1['eSubscription']['customerProducer']->getName(), $row2['eSubscription']['customerProducer']->getName()) ?: ($row1['eSubscription']['id'] <=> $row2['eSubscription']['id']));
 
 		return [
 			'rows' => $rows,
@@ -2030,12 +2435,14 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Sur facture, les livraisons de chaque mois par souscription et par facture
-	 * (`SaleLib::getInvoicedByProducer()`), en quatre groupes :
-	 * - `late`, les factures émises qui restent à régler après leur échéance (`dueDate`) ;
+	 * (`SaleLib::getInvoicedByProducer()`), y compris celles d'une cagnotte tant qu'une facture émise
+	 * les demande, en quatre groupes :
+	 * - `late`, les factures émises qui restent à régler après leur échéance (`dueDate`), ou après leur date sans
+	 *   échéance, comme sur la fiche de l'adhérent (`PaymentDueLib::fillLate()`) ;
 	 * - `toInvoice`, les livraisons qu'aucune facture émise ne porte, avec `periods`, les périodes à
 	 *   facturer des adhérents du groupe (`invoicePeriods` de `getCustomersByProducer()`), une fois
 	 *   chacune, vides pour qui ne peut pas facturer ;
-	 * - `upcoming`, les factures émises qui restent à régler avant leur échéance, ou sans échéance ;
+	 * - `upcoming`, les factures émises qui restent à régler avant leur échéance ;
 	 * - `closed`, repliées, les factures qui ne sont pas à régler (`SaleLib::isOwed()`), payées, qui ne
 	 *   le seront jamais ou d'avoir, et les factures annulées, avec `folded`, leur nombre par sorte :
 	 *   payées (`paid`), annulées ou jamais payées (`canceled`) et avoirs (`creditNote`).
@@ -2044,7 +2451,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	private static function getInvoiceMode(Producer $eProducer, \Collection $cCustomer): array {
 
 		$today = \Clock::date();
-		$rows = $eProducer['invoiced'] ? SaleLib::getInvoicedByProducer($eProducer) : [];
+		$rows = ($eProducer['invoiced'] or $eProducer['wallet']) ? SaleLib::getInvoicedByProducer($eProducer) : [];
 
 		// Comme `Invoice::canWrite()`, que les routes du règlement et de la facturation exigent.
 		$canWrite = $eProducer['producer']->canManage();
@@ -2062,7 +2469,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				SaleLib::isOwed($eInvoice) === FALSE
 			) {
 				$type = 'closed';
-			} else if($eInvoice['dueDate'] !== NULL and $eInvoice['dueDate'] < $today) {
+			} else if(($eInvoice['dueDate'] ?? $eInvoice['date']) < $today) {
 				$type = 'late';
 			} else {
 				$type = 'upcoming';
@@ -2128,6 +2535,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		return [
 			'late' => count($byType['late']),
+			'lateAmounts' => self::sumByCustomer($byType['late'], fn(array $row) => $row['eSubscription']['customerProducer']),
 			'groups' => self::fillContracts($groups, fn(array $row) => [$row['eSubscription']['contract']])
 		];
 
@@ -2162,41 +2570,53 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	}
 
 	/**
-	 * La cagnotte, une ligne par cagnotte du rattachement (`cCustomerWallet`), en quatre groupes :
+	 * La cagnotte, une ligne par cagnotte, en cinq groupes :
 	 * - `late`, celles dont le solde libre ne règle pas les ventes déjà livrées, la règle de `walletOwed`
-	 *   (`getDueByProducer()`), ou dont le solde est négatif ;
+	 *   (`getDueByProducer()`), ou dont le solde est négatif : ce qui manque à une distribution pas encore
+	 *   livrée n'est pas en retard, et n'entre ni dans le rang, ni dans le groupe, ni dans la tête ;
 	 * - `toCredit`, celles qui ne règlent pas leur prochaine distribution (`due`) ;
-	 * - `toReturn`, le solde positif d'un ancien adhérent ;
+	 * - `toReturn`, celles dont le producteur a une part à rendre (`WalletLib::fillByProducer()`) ;
+	 * - `unused`, celles dont aucun contrat ne se règle et qui gardent un solde, sans montant : le producteur
+	 *   peut le rendre, ou le laisser servir à sa boutique ;
 	 * - `nothing`, les autres, sans montant.
-	 * Chaque rang porte la cagnotte (`eCustomer`), `amount`, ce qui lui manque, ou ce qui reste à rendre,
-	 * `NULL` sans rien à régler, et `gauge`, la part de sa jauge que le solde remplit (`done`) et celle
-	 * qui manque (`missing`), en pourcentages, pour `late` et `toCredit` seulement : sans manque, une jauge
-	 * pleine ne dirait rien.
+	 * Chaque rang porte :
+	 * - `eCustomer`, la cagnotte ;
+	 * - `cSubscription`, les souscriptions dont il nomme les contrats, aucune quand la cagnotte n'en règle pas,
+	 *   sauf pour `toReturn`, dont l'argent vient des échéances d'un contrat ;
+	 * - `amount`, ce qui lui manque, ou ce qui reste à rendre, `NULL` sans rien à régler ;
+	 * - `gauge`, la part de sa jauge que le solde libre remplit (`done`) et celle qui manque (`missing`), en
+	 *   pourcentages, pour `late` et `toCredit` seulement : sans manque, une jauge pleine ne dirait rien.
 	 */
-	private static function getWalletMode(Producer $eProducer): array {
+	private static function getWalletMode(\Collection $cCustomerWallet): array {
 
-		$byType = array_fill_keys(['late', 'toCredit', 'toReturn', 'nothing'], []);
+		$byType = array_fill_keys(['late', 'toCredit', 'toReturn', 'unused', 'nothing'], []);
 
-		foreach($eProducer['cCustomerWallet'] as $eCustomer) {
+		foreach($cCustomerWallet as $eCustomer) {
 
-			if($eCustomer['unpaid'] > $eCustomer['balanceFree'] or $eCustomer['balance'] < 0.0) {
+			if($eCustomer['owed'] > 0.0) {
 				$type = 'late';
-				$amount = max($eCustomer['missing'], -$eCustomer['balance']);
-			} else if($eCustomer['retired'] and $eCustomer['balance'] > 0.0) {
+				$amount = $eCustomer['owed'];
+			} else if($eCustomer['toReturn'] > 0.0) {
 				$type = 'toReturn';
-				$amount = $eCustomer['balance'];
+				$amount = $eCustomer['toReturn'];
 			} else if($eCustomer['due']) {
 				$type = 'toCredit';
 				$amount = $eCustomer['missing'];
+			} else if($eCustomer['returnable'] > 0.0) {
+				$type = 'unused';
+				$amount = NULL;
 			} else {
 				$type = 'nothing';
 				$amount = NULL;
 			}
 
+			$isSettling = $eCustomer['cSubscription']->contains(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET);
+
 			$byType[$type][] = [
 				'eCustomer' => $eCustomer,
+				'cSubscription' => ($isSettling or $type === 'toReturn') ? $eCustomer['cSubscription'] : new \Collection(),
 				'amount' => $amount,
-				'gauge' => in_array($type, ['late', 'toCredit'], TRUE) ? self::getWalletGauge($eCustomer['balance'], $amount) : NULL
+				'gauge' => in_array($type, ['late', 'toCredit'], TRUE) ? self::getWalletGauge($eCustomer['balanceFree'], $amount) : NULL
 			];
 
 		}
@@ -2213,8 +2633,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				'type' => $type,
 				'alert' => ($type === 'late'),
 				'lateDays' => 0,
-				'quiet' => ($type === 'nothing'),
-				'total' => ($type === 'nothing') ? NULL : round(array_sum(array_column($rowsType, 'amount')), 2),
+				'quiet' => in_array($type, ['unused', 'nothing'], TRUE),
+				'total' => in_array($type, ['unused', 'nothing'], TRUE) ? NULL : round(array_sum(array_column($rowsType, 'amount')), 2),
 				'rows' => $rowsType,
 				'fold' => []
 			];
@@ -2223,14 +2643,15 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		return [
 			'late' => count($byType['late']),
-			'groups' => self::fillContracts($groups, fn(array $row) => $row['eCustomer']['cSubscription']->makeArray(fn(Subscription $eSubscription) => $eSubscription['contract']))
+			'lateAmounts' => self::sumByCustomer($byType['late'], fn(array $row) => $row['eCustomer']),
+			'groups' => self::fillContracts($groups, fn(array $row) => $row['cSubscription']->makeArray(fn(Subscription $eSubscription) => $eSubscription['contract']))
 		];
 
 	}
 
 	/**
-	 * La jauge d'une cagnotte : le solde en part pleine, ce qui lui manque en part hachurée. Un solde
-	 * nul ou négatif ne remplit rien, et une cagnotte vide à qui rien ne manque n'a pas de jauge.
+	 * La jauge d'une cagnotte : le solde libre en part pleine, ce qui lui manque en part hachurée. Un
+	 * solde nul ou négatif ne remplit rien, et une cagnotte vide à qui rien ne manque n'a pas de jauge.
 	 *
 	 * @return array{done: float, missing: float}|null en pourcentages de la jauge
 	 */
@@ -2255,8 +2676,14 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * Chaque groupe porte sa distribution (`eDistribution`), dont la feuille règle ses ventes, et chaque
 	 * rang l'adhérent (`eCustomer`), la souscription de la vente (`eSubscription`), la première quand
 	 * elle en réunit plusieurs, la vente
-	 * (`eSale`), ce qu'elle doit (`amount`) et `pay`, vrai quand elle se marque payée
-	 * (`\selling\Sale::acceptPayPayment()`).
+	 * (`eSale`), ce qu'elle doit (`amount`), et le geste qui la règle : `pay` quand elle se marque payée
+	 * (`\selling\Sale::acceptPayPayment()`), `paySheet` quand elle ne se règle que par la feuille de sa
+	 * distribution. C'est le cas d'une vente réglée en partie ou sans état de règlement, et de celle qui mêle un
+	 * contrat réglé par la cagnotte : « Marquer réglée » solderait aussi la part de la cagnotte, que « Réglé »
+	 * laisse à débiter (`SaleLib::pay()`).
+	 *
+	 * `several` réunit ce que doit chaque adhérent qui a plusieurs ventes livrées à régler, que les groupes
+	 * dispersent sur leurs dates, et `pay` dit s'il s'encaisse d'un geste (`SaleLib::fillPayable()`).
 	 */
 	private static function getSaleMode(Producer $eProducer, \Collection $cCustomer): array {
 
@@ -2280,7 +2707,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 					'eCustomer' => $eCustomer,
 					'eSubscription' => $eSale['cSubscriptionOwed']->first(),
 					'eSale' => $eSale,
-					'amount' => $eSale['owed']
+					'amount' => $eSale['owed'],
+					'delivered' => TRUE
 				];
 
 			}
@@ -2303,13 +2731,14 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				'eCustomer' => $cCustomer[$eSubscription['customerProducer']['id']],
 				'eSubscription' => $eSubscription,
 				'eSale' => $eSale,
-				'amount' => $amount
+				'amount' => $amount,
+				'delivered' => FALSE
 			];
 
 		}
 
 		if($byShopDate === []) {
-			return ['late' => 0, 'groups' => []];
+			return ['late' => 0, 'lateAmounts' => [], 'groups' => [], 'several' => []];
 		}
 
 		// Une distribution par date (UNIQUE) : la feuille d'une vente due se lit par sa date.
@@ -2327,9 +2756,11 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		}
 
 		$cSalePay = \selling\Sale::model()
-			->select(['id', 'profile', 'preparationStatus', 'closed', 'invoice', 'paymentStatus', 'cPayment' => \payment\PaymentTransactionLib::delegateBySale()])
+			->select(['id', 'profile', 'preparationStatus', 'closed', 'invoice', 'priceIncludingVat', 'paymentStatus', 'cPayment' => \payment\PaymentTransactionLib::delegateBySale()])
 			->whereId('IN', $sales)
 			->getCollection(NULL, NULL, 'id');
+
+		SaleLib::fillSettledBySales($cSalePay);
 
 		// Comme `Sale::canWrite()`, que la route du règlement exige.
 		$canPay = $eProducer['producer']->canWriteSelling();
@@ -2339,21 +2770,34 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$collator = \L::getCollator(TRUE);
 
 		$groups = [];
-		$late = 0;
+		$rowsLate = [];
 
 		foreach($byShopDate as $shopDate => $rowsDate) {
 
 			$alert = ($rowsDate['quiet'] === FALSE and $rowsDate['date'] < $today);
 
 			$rows = array_map(function(array $row) use($cSalePay, $canPay) {
-				$row['pay'] = ($canPay and $cSalePay->offsetExists($row['eSale']['id']) and $cSalePay[$row['eSale']['id']]->acceptPayPayment());
+
+				$row['pay'] = FALSE;
+				$row['paySheet'] = FALSE;
+
+				if($canPay and $cSalePay->offsetExists($row['eSale']['id'])) {
+
+					$eSale = $cSalePay[$row['eSale']['id']];
+
+					$row['pay'] = ($eSale['amountWallet'] <= 0.0 and $eSale->acceptPayPayment());
+					$row['paySheet'] = ($row['pay'] === FALSE and $eSale->acceptUpdatePayment());
+
+				}
+
 				return $row;
+
 			}, $rowsDate['rows']);
 
 			usort($rows, fn(array $row1, array $row2) => $collator->compare($row1['eCustomer']->getName(), $row2['eCustomer']->getName()) ?: ($row1['eSale']['id'] <=> $row2['eSale']['id']));
 
 			if($alert) {
-				$late += count($rows);
+				$rowsLate = [...$rowsLate, ...$rows];
 			}
 
 			$groups[] = [
@@ -2372,9 +2816,130 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		}
 
 		return [
-			'late' => $late,
-			'groups' => self::fillContracts($groups, fn(array $row) => [$row['eSubscription']['contract']])
+			'late' => count($rowsLate),
+			'lateAmounts' => self::sumByCustomer($rowsLate, fn(array $row) => $row['eCustomer']),
+			'groups' => self::fillContracts($groups, fn(array $row) => [$row['eSubscription']['contract']]),
+			'several' => self::fillSeveralPay($eProducer, self::getSeveralSales($groups))
 		];
+
+	}
+
+	/**
+	 * Ce que doivent ces rangs, chacun avec son `amount`, par fiche d'adhérent chez le producteur (`$getCustomer`).
+	 *
+	 * @return array<int, float>
+	 */
+	private static function sumByCustomer(array $rows, \Closure $getCustomer): array {
+
+		$amounts = [];
+
+		foreach($rows as $row) {
+			$customer = $getCustomer($row)['id'];
+			$amounts[$customer] = SubscriptionLib::getAmountSum($amounts[$customer] ?? 0.0, $row['amount']);
+		}
+
+		return $amounts;
+
+	}
+
+	/**
+	 * Les adhérents qui ont plusieurs ventes livrées à régler, par nom : combien, et leur somme. La prochaine
+	 * distribution n'y compte pas, même le jour où une de ses ventes, déjà livrée, déplie le groupe de sa date.
+	 *
+	 * @return list<array{eCustomer: \selling\Customer, eSubscription: Subscription, sales: int, amount: float}>
+	 */
+	private static function getSeveralSales(array $groups): array {
+
+		$several = [];
+
+		foreach($groups as ['rows' => $rows]) {
+
+			foreach($rows as ['eCustomer' => $eCustomer, 'eSubscription' => $eSubscription, 'amount' => $amount, 'delivered' => $delivered]) {
+
+				if($delivered === FALSE) {
+					continue;
+				}
+
+				$several[$eCustomer['id']] ??= ['eCustomer' => $eCustomer, 'eSubscription' => $eSubscription, 'sales' => 0, 'amount' => 0.0];
+				$several[$eCustomer['id']]['sales']++;
+				$several[$eCustomer['id']]['amount'] = SubscriptionLib::getAmountSum($several[$eCustomer['id']]['amount'], $amount);
+
+			}
+
+		}
+
+		$several = array_values(array_filter($several, fn(array $row) => $row['sales'] > 1));
+
+		$collator = \L::getCollator(TRUE);
+		usort($several, fn(array $row1, array $row2) => $collator->compare($row1['eCustomer']->getName(), $row2['eCustomer']->getName()) ?: ($row1['eCustomer']['id'] <=> $row2['eCustomer']['id']));
+
+		return $several;
+
+	}
+
+	/**
+	 * Pose sur ces rangs (`getSeveralSales()`) si leurs ventes s'encaissent d'un geste (`pay`), et sur chaque fiche
+	 * ce que le geste encaisse et par quels moyens. Un envoi au TPE le ferme (`cSaleSent`).
+	 */
+	private static function fillSeveralPay(Producer $eProducer, array $several): array {
+
+		if($several === []) {
+			return [];
+		}
+
+		self::fillPayable($eProducer, new \Collection(array_column($several, 'eCustomer')));
+
+		$canPay = $eProducer->assertPaySales();
+
+		return array_map(fn(array $row) => $row + ['pay' => (
+			$canPay and
+			$row['eCustomer']['cSalePayable']->notEmpty() and
+			$row['eCustomer']['cSaleSent']->empty() and
+			$row['eCustomer']['cMethod']->notEmpty()
+		)], $several);
+
+	}
+
+	/**
+	 * L'adhérent dont le producteur encaisse d'un geste toutes les ventes livrées à régler, relu par la même
+	 * lecture que l'onglet : une fiche sans souscription dans ce rattachement rend un élément vide.
+	 */
+	public static function getForPaySales(Producer $eProducer, ?int $customer): \selling\Customer {
+
+		if($customer === NULL) {
+			return new \selling\Customer();
+		}
+
+		$cCustomer = self::getDueByProducer($eProducer, new \selling\Customer(['id' => $customer]));
+
+		self::fillPayable($eProducer, $cCustomer);
+
+		return $cCustomer->get($customer, new \selling\Customer());
+
+	}
+
+	/** Ce qu'« Encaisser » règle des ventes livrées de chaque fiche (`cSaleOwed`), et par quels moyens. */
+	private static function fillPayable(Producer $eProducer, \Collection $cCustomer): void {
+
+		$sales = [];
+
+		foreach($cCustomer as $eCustomer) {
+			$sales = array_merge($sales, array_values($eCustomer['cSaleOwed']->getIds()));
+		}
+
+		$cSale = \selling\Sale::model()
+			->select(\selling\Sale::getSelection())
+			->whereId('IN', $sales)
+			->sort(['id' => SORT_ASC])
+			->getCollection(NULL, NULL, 'id');
+
+		SaleLib::fillOwedOutsideWallet($cSale);
+
+		foreach($cCustomer as $eCustomer) {
+			SaleLib::fillPayable($eCustomer, $cSale->find(fn(\selling\Sale $eSale) => $eCustomer['cSaleOwed']->offsetExists($eSale['id'])));
+		}
+
+		SaleLib::fillPayableMethods($eProducer, $cCustomer);
 
 	}
 
@@ -2382,7 +2947,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * Les contrats des rangs de chaque groupe (`$getContracts` les lit sur un rang, un seul hors de la
 	 * cagnotte, qui règle tous ceux de l'adhérent) : sur chaque rang quand les rangs du groupe n'ont pas
 	 * tous les mêmes (`withContract`), en tête du groupe quand ils les ont tous et que le mode en a
-	 * plusieurs (`contract`). Un mode dont tous les rangs ont les mêmes contrats ne les dit pas.
+	 * plusieurs (`contract`). Un mode dont tous les rangs ont les mêmes contrats ne les dit pas. Un rang
+	 * peut n'en avoir aucun (`getWalletMode()`) : il laisse sa colonne vide, et son groupe sans nom.
 	 */
 	private static function fillContracts(array $groups, \Closure $getContracts): array {
 
@@ -2407,13 +2973,13 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				}
 			}
 
-			$names += $namesByGroup[$key];
+			$names += array_filter($namesByGroup[$key], fn(string $name) => $name !== '');
 
 		}
 
 		foreach($groups as $key => $group) {
 			$groups[$key]['withContract'] = (count($namesByGroup[$key]) > 1);
-			$groups[$key]['contract'] = (count($names) > 1 and count($namesByGroup[$key]) === 1) ? current($namesByGroup[$key]) : NULL;
+			$groups[$key]['contract'] = (count($names) > 1 and count($namesByGroup[$key]) === 1 and current($namesByGroup[$key]) !== '') ? current($namesByGroup[$key]) : NULL;
 		}
 
 		return $groups;
@@ -2432,12 +2998,13 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * (`WalletLib::getProducersByAmap()`).
 	 *
 	 * Côté producteur, la population est celle de `getDueByProducer()`, gardée quand l'adhérent a une
-	 * souscription signée qui court, quelque chose à demander, à facturer ou à rendre, ou une cagnotte
-	 * du rattachement (`cCustomerWallet`). Au bureau (`$forCollective`), les cagnottes seules : il ne lit
-	 * ni les ventes, ni les factures, ni les échéances du producteur. Une exception, hors de cet onglet :
-	 * le panneau qui refuse la fermeture de l'AMAP (`CloseLib::fillProducersServing()`) lui dit, pour
-	 * chaque adhérent, ce qui la retient encore, échéances, cagnotte à recharger et montants à régler,
-	 * sans les ventes ni les factures d'un contrat qui court.
+	 * souscription signée qui court ou qui a une pièce en attente (`pending`), quelque chose à demander,
+	 * à facturer ou à rendre, ou une cagnotte du rattachement (`getWalletsByProducer()`). Au bureau
+	 * (`$forCollective`), les cagnottes seules : il ne lit ni les ventes, ni les factures, ni les échéances
+	 * du producteur. Une exception, hors de cet onglet : le panneau qui refuse la fermeture de l'AMAP
+	 * (`CloseLib::fillProducersServing()`) lui dit, pour chaque adhérent, ce qui la retient encore,
+	 * échéances, cagnotte à recharger et montants à régler, sans les ventes ni les factures d'un contrat
+	 * qui court.
 	 *
 	 * Chaque fiche porte :
 	 * - `cSubscription`, ses souscriptions qui courent ou qui ont quelque chose à régler, chacune avec
@@ -2454,15 +3021,15 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 *   laquelle la cagnotte manque, `NULL` quand ce qui manque est déjà livré ou sans manque ;
 	 * - `toInvoice`, ce que valent ses livraisons sur facture dont l'écran de facturation propose la vente, et
 	 *   `invoicePeriods`, les périodes du menu « Facturer » de leur contrat qui en contiennent une ;
-	 * - `toReturn`, le solde positif d'une cagnotte d'un ancien adhérent, et `retired`, vrai quand
-	 *   l'adhérent a quitté l'AMAP ;
+	 * - `toReturn`, ce que le producteur a à lui rendre (`WalletLib::fillByProducer()`), et `retired`, vrai
+	 *   quand l'adhérent a quitté l'AMAP ;
 	 * - `eDistributionSheet`, la feuille de sa dernière vente à régler (`getDueByProducer()`) ;
 	 * - `nextAt`, par mode de ses souscriptions, la prochaine date : la prochaine distribution à la
 	 *   distribution, la prochaine échéance à venir sous l'échéancier, `NULL` sinon.
 	 */
 	public static function getCustomersByProducer(Producer $eProducer, bool $forCollective): \Collection {
 
-		$eProducer->expects(['id', 'producer', 'cCustomerWallet']);
+		$eProducer->expects(['id', 'producer', 'cCustomerWallet', 'cCustomerRemaining']);
 
 		$cCustomer = $forCollective ? self::getCustomersForCollective($eProducer) : self::getCustomersForProducer($eProducer);
 
@@ -2474,7 +3041,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			$eCustomer['eCustomerWallet']->notEmpty() or
 			$eCustomer['ask'] > 0.0 or
 			$eCustomer['toInvoice'] > 0.0 or
-			$eCustomer['cSubscription']->contains(fn(Subscription $eSubscription) => self::isRunning($eSubscription))
+			$eCustomer['cSubscription']->contains(fn(Subscription $eSubscription) => self::isRunning($eSubscription) or $eSubscription['pending'])
 		));
 
 		$collator = \L::getCollator(TRUE);
@@ -2484,6 +3051,22 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		}
 
 		return $cCustomer->sort(fn(\selling\Customer $e1, \selling\Customer $e2) => $collator->compare($e1->getName(), $e2->getName()) ?: ($e1['id'] <=> $e2['id']));
+
+	}
+
+	/**
+	 * Les cagnottes que le producteur lit : celles de ses contrats, puis celles qui gardent un solde sans
+	 * qu'aucun contrat ne s'y règle. Aucune fiche n'est dans les deux.
+	 */
+	private static function getWalletsByProducer(Producer $eProducer): \Collection {
+
+		$cCustomerWallet = new \Collection();
+		$cCustomerWallet->mergeCollection($eProducer['cCustomerWallet'], reindex: FALSE);
+		$cCustomerWallet->mergeCollection($eProducer['cCustomerRemaining'], reindex: FALSE);
+
+		$collator = \L::getCollator(TRUE);
+
+		return $cCustomerWallet->sort(fn(\selling\Customer $e1, \selling\Customer $e2) => $collator->compare($e1->getName(), $e2->getName()) ?: ($e1['id'] <=> $e2['id']));
 
 	}
 
@@ -2499,11 +3082,12 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	private static function getCustomersForProducer(Producer $eProducer): \Collection {
 
 		$cCustomer = self::getDueByProducer($eProducer);
+		$cCustomerWallet = self::getWalletsByProducer($eProducer);
 		$cSubscriptionSale = new \Collection();
 
 		foreach($cCustomer as $customer => $eCustomer) {
 
-			$eCustomerWallet = $eProducer['cCustomerWallet']->offsetExists($customer) ? $eProducer['cCustomerWallet'][$customer] : new \selling\Customer();
+			$eCustomerWallet = $cCustomerWallet->offsetExists($customer) ? $cCustomerWallet[$customer] : new \selling\Customer();
 
 			$eCustomer['cSubscription'] = $eCustomer['cSubscription']->find(fn(Subscription $eSubscription) => (
 				self::isRunning($eSubscription) or
@@ -2595,8 +3179,9 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	}
 
 	/**
-	 * Ce qui est à demander à l'adhérent, posé sur sa fiche avec son retard et sa date, puis son solde
-	 * et ce qui reste à rendre (`getCustomersByProducer()`).
+	 * Ce qui est à demander à l'adhérent, posé sur sa fiche avec son retard et sa date, puis les deux
+	 * parts de son solde, libre et réservée aux échéances, et ce qui reste à rendre
+	 * (`getCustomersByProducer()`).
 	 */
 	private static function fillAsk(\selling\Customer $eCustomer): void {
 
@@ -2605,8 +3190,9 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$walletAsk = ($eCustomerWallet->notEmpty() and $eCustomerWallet['due']) ? $eCustomerWallet['missing'] : 0.0;
 
-		$eCustomer['balance'] = $eCustomerWallet->empty() ? NULL : $eCustomerWallet['balance'];
-		$eCustomer['toReturn'] = ($eCustomer['retired'] and $eCustomer['balance'] > 0.0) ? $eCustomer['balance'] : 0.0;
+		$eCustomer['balance'] = $eCustomerWallet->empty() ? NULL : $eCustomerWallet['balanceFree'];
+		$eCustomer['balanceReserved'] = $eCustomerWallet->empty() ? 0.0 : $eCustomerWallet['balanceReserved'];
+		$eCustomer['toReturn'] = $eCustomerWallet->empty() ? 0.0 : $eCustomerWallet['toReturn'];
 
 		$eCustomer['ask'] = SubscriptionLib::getAmountSum(
 			$walletAsk,
@@ -2622,7 +3208,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$dates = array_merge(
 			array_values($eCustomer['cSaleOwed']->getColumn('deliveredAt')),
 			array_values(array_filter($eCustomer['cInvoiceOwed']->getColumn('dueDate'), fn(?string $date) => $date !== NULL)),
-			array_values($eCustomer['cSubscriptionPaymentDue']->getColumn('dueAt'))
+			array_values($eCustomer['cSubscriptionPaymentDue']->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isRemaining())->getColumn('dueAt'))
 		);
 
 		$late = array_filter($dates, fn(string $date) => $date < $today);
@@ -2719,14 +3305,16 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * « À venir » de son historique, un rang par contrat : par la cagnotte, ce que ses dates à venir lui
 	 * prendront (`upcomingBySubscription`, `WalletLib::fillCoverageByCustomers()`), aux autres modes son
 	 * `dueAmount` (`getDueByProducer()`). Seules les souscriptions qui ont encore un montant à venir,
-	 * rangées par nom de contrat, chacune avec son contrat et son mode (`dueMode`). Le rattachement porte
-	 * ses cagnottes (`WalletLib::fillByProducer()`).
+	 * rangées par nom de contrat, chacune avec son contrat et son mode (`dueMode`). Une souscription par la
+	 * cagnotte a un second rang, à `dueMode` `invoice`, pour ses livraisons qu'une facture demandera. Le
+	 * rattachement porte ses cagnottes (`WalletLib::fillByProducer()`).
 	 *
 	 * ⚠️ Une lecture du producteur : elle rend aussi ce qui reste dû sur ses ventes, ses factures et ses
 	 * échéances, que le bureau ne lit pas (B1, comme `getCustomersByProducer()` au bureau). Un appelant du
 	 * bureau ne garde que `dueMode` à `wallet`.
 	 *
-	 * @return array<int, array{eSubscription: Subscription, amount: float}> par identifiant de souscription
+	 * @return array<int|string, array{eSubscription: Subscription, amount: float}> par identifiant de souscription,
+	 *   suivi de `-invoice` pour le second rang d'une cagnotte
 	 */
 	public static function getUpcomingByCustomer(Producer $eProducer, \selling\Customer $eCustomer): array {
 
@@ -2758,6 +3346,13 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 			if($amount > 0.0) {
 				$upcoming[$eSubscription['id']] = ['eSubscription' => $eSubscription, 'amount' => $amount];
+			}
+
+			if($eSubscription['dueMode'] === 'wallet' and $eSubscription['dueAmount'] > 0.0) {
+				$upcoming[$eSubscription['id'].'-invoice'] = [
+					'eSubscription' => (clone $eSubscription)->merge(['dueMode' => 'invoice']),
+					'amount' => $eSubscription['dueAmount']
+				];
 			}
 
 		}
@@ -2819,11 +3414,14 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Ce que chaque ligne de l'AMAP d'une vente ou d'une facture réglée en partie doit encore. La pièce
-	 * peut porter d'autres lignes que celles de l'AMAP, qui gardent leur part de ce qui reste dû
-	 * (`\payment\PaymentTransactionLib::getOwedByElement()`) : celles de l'AMAP prennent la leur au prorata de
-	 * leur montant, arrondie une fois pour toutes, puis partagée entre elles le reste d'arrondi sur la
-	 * dernière (`splitByShares()`), pour que leur somme retombe au centime. Lu par
-	 * `SaleLib::getOwedBySubscriptions()`.
+	 * peut porter d'autres lignes que celles de l'AMAP, qui gardent leur part de ce qui reste dû : celles
+	 * de l'AMAP prennent la leur au prorata de leur montant, arrondie une fois pour toutes, puis partagée
+	 * entre elles le reste d'arrondi sur la dernière (`splitByShares()`), pour que leur somme retombe au
+	 * centime. Lu par `SaleLib::getOwedBySubscriptions()`.
+	 *
+	 * La pièce (`fillSettledByInvoices()`, `SaleLib::fillSettledBySales()`) ne partage que ce qui se règle
+	 * hors de la cagnotte : les échéances et le solde demandent déjà le reste, dont les lignes ne se
+	 * passent pas ici.
 	 *
 	 * @return array<int, float> ce que chaque ligne doit encore, par identifiant de ligne
 	 */
@@ -2832,15 +3430,113 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		$amounts = $cItem->getColumn('netPriceIncludingVat', 'id');
 		$amountsTotal = SubscriptionLib::getAmountSum(...array_values($amounts));
 
-		$owed = \payment\PaymentTransactionLib::getOwedByElement($ePayer);
-		$required = round($owed + $ePayer['paymentAmount'], 2);
-
 		// Des lignes à 0 € n'ont rien à partager, et le partage au prorata diviserait par leur somme.
 		if($amountsTotal === 0.0) {
 			return array_fill_keys(array_keys($amounts), 0.0);
 		}
 
-		return self::splitByShares(round($amountsTotal * $owed / $required, 2), $amounts);
+		$amountOwed = round($amountsTotal - self::getSettledShare($ePayer, $amountsTotal, $ePayer['paymentAmount'], $ePayer['paidWallet']), 2);
+
+		return self::splitByShares($amountOwed, $amounts);
+
+	}
+
+	/**
+	 * Pose sur ces factures, indexées par identifiant, de quoi partager leurs règlements entre
+	 * l'échéancier et le reste (`getSettledShare()`) :
+	 * - `amountWallet`, ce que valent leurs lignes réglées par l'échéancier, la seule part d'une facture
+	 *   que la cagnotte demande ;
+	 * - `amountOutside`, ce que vaut le reste de la facture ;
+	 * - `paidWallet`, ce que la cagnotte leur a réglé.
+	 *
+	 * `SaleLib::fillSettledBySales()` pose les mêmes sur une vente.
+	 */
+	public static function fillSettledByInvoices(\Collection $cInvoice): void {
+
+		if($cInvoice->empty()) {
+			return;
+		}
+
+		foreach($cInvoice as $eInvoice) {
+			$eInvoice['amountWallet'] = 0.0;
+			$eInvoice['paidWallet'] = 0.0;
+		}
+
+		$cItem = \selling\Item::model()
+			->select([
+				'netPriceIncludingVat',
+				'sale' => ['invoice'],
+				'subscription' => ['paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]
+			])
+			->whereSale('IN', new \selling\SaleModel()
+				->select('id')
+				->whereInvoice('IN', $cInvoice)
+				->getSql())
+			->whereSubscription('!=', NULL)
+			->whereIngredientOf(NULL)
+			->getCollection();
+
+		foreach($cItem as $eItem) {
+
+			if(Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eItem['subscription'])[0])) {
+				$eInvoice = $cInvoice[$eItem['sale']['invoice']['id']];
+				$eInvoice['amountWallet'] = SubscriptionLib::getAmountSum($eInvoice['amountWallet'], $eItem['netPriceIncludingVat']);
+			}
+
+		}
+
+		foreach($cInvoice as $eInvoice) {
+			$eInvoice['amountOutside'] = round($eInvoice['netPriceIncludingVat'] - $eInvoice['amountWallet'], 2);
+		}
+
+		$cPayment = \payment\Payment::model()
+			->select(['invoice', 'amountIncludingVat', 'method' => ['fqn']])
+			->whereInvoice('IN', $cInvoice)
+			->whereStatus(\payment\Payment::PAID)
+			->getCollection();
+
+		foreach($cPayment as $ePayment) {
+
+			if($ePayment['method']['fqn'] === \payment\MethodLib::WALLET) {
+				$eInvoice = $cInvoice[$ePayment['invoice']['id']];
+				$eInvoice['paidWallet'] = round($eInvoice['paidWallet'] + $ePayment['amountIncludingVat'], 2);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Ce que `$paid`, encaissé sur cette vente ou cette facture, règle de la part que la cagnotte y
+	 * demande (`amountWallet`, posé par `fillSettledByInvoices()` ou `SaleLib::fillSettledBySales()`).
+	 *
+	 * La cagnotte (`$paidWallet`, compris dans `$paid`) règle d'abord sa part, les autres règlements
+	 * d'abord le reste, et chacun déborde sur l'autre part une fois la sienne soldée (décision du
+	 * 2026-12-22).
+	 */
+	public static function getSettledWallet(\Element $ePayer, float $paid, float $paidWallet): float {
+
+		$ePayer->expects(['amountWallet', 'amountOutside']);
+
+		return min($ePayer['amountWallet'], round($paidWallet + max(0.0, $paid - $paidWallet - $ePayer['amountOutside']), 2));
+
+	}
+
+	/**
+	 * Ce que `$paid`, encaissé sur cette vente ou cette facture, règle de lignes hors de la cagnotte qui
+	 * y valent `$amount`, au prorata de ce que la pièce demande hors d'elle (`getSettledWallet()` en dit
+	 * l'ordre). Sans part de la cagnotte, c'est le prorata de toute la pièce.
+	 */
+	public static function getSettledShare(\Element $ePayer, float $amount, float $paid, float $paidWallet): float {
+
+		$ePayer->expects(['amountOutside']);
+
+		// Hors de la cagnotte, il ne reste alors que des lignes à 0 €.
+		if($ePayer['amountOutside'] === 0.0) {
+			return 0.0;
+		}
+
+		return round($amount * ($paid - self::getSettledWallet($ePayer, $paid, $paidWallet)) / $ePayer['amountOutside'], 2);
 
 	}
 
@@ -2979,8 +3675,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * L'échéancier qu'une souscription signée aujourd'hui recevrait, avant qu'elle existe : ce que le
 	 * formulaire annonce sous « Mon règlement » (G10-15). Un montant par date de `getDueDates()`,
 	 * partagé à l'euro et au minimum par échéance (`splitByEuro()`), comme `fillAmounts()` le partagera
-	 * à la signature. Vide hors de l'échéancier et sur un contrat sans dates : il n'y a alors pas
-	 * d'échéancier à annoncer.
+	 * à la signature. Vide hors de l'échéancier. Un échéancier publié sans date annonce ce que la
+	 * signature écrit, tout le montant le jour même.
 	 *
 	 * `$paymentCount` est le nombre de règlements de la souscription construite
 	 * (`getDueDatesCounted()`), `NULL` pour toutes les dates.
@@ -3000,7 +3696,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$eContract->expects(['startAt', 'paymentMode', 'paymentDates']);
 
-		if($eContract->asksPaymentDates() === FALSE or $eContract['paymentDates'] === NULL) {
+		if($eContract->asksPaymentDates() === FALSE) {
 			return [];
 		}
 
@@ -3188,13 +3884,21 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * comprise, ne reçoit aucune échéance (`Contract::createsPayments()`).
 	 */
 	public static function createBySubscription(Subscription $eSubscription, Contract $eContract): void {
+		self::createBySubscriptions(new \Collection([$eSubscription]), $eContract);
+	}
 
-		$eSubscription->expects(['id', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]);
+	/**
+	 * `createBySubscription()` pour plusieurs souscriptions du même contrat : ce que les échéances lisent
+	 * et le montant de chacune se lisent en une fois, la pose reste ligne à ligne.
+	 */
+	private static function createBySubscriptions(\Collection $cSubscription, Contract $eContract): void {
+
+		$cSubscription->expects(['id', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]);
 		$eContract->expects(['startAt', 'paymentMode', 'paymentDates']);
 
-		$paymentMode = SubscriptionLib::getPaymentMode($eSubscription)[0];
+		$cSubscriptionScheduled = $cSubscription->find(fn(Subscription $eSubscription) => Contract::createsPayments(SubscriptionLib::getPaymentMode($eSubscription)[0]));
 
-		if(Contract::createsPayments($paymentMode) === FALSE) {
+		if($cSubscriptionScheduled->empty()) {
 			return;
 		}
 
@@ -3202,12 +3906,25 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		// dates s'écrivent toujours avant ses échéances. Le début se relit avec elles, pour que les
 		// échéances reposent sur une seule écriture, celle que la base tient, quel que soit le chemin
 		// qui les pose (création, signature, changement de formule, dates du contrat).
-		$eSubscriptionServed = Subscription::model()
+		$cSubscriptionServed = Subscription::model()
 			->select(['id', 'startAt', 'paymentCount'])
-			->whereId($eSubscription)
-			->get();
+			->whereId('IN', $cSubscriptionScheduled)
+			->getCollection(NULL, NULL, 'id');
 
-		SubscriptionDistributionLib::fillServedBySubscriptions(new \Collection([$eSubscriptionServed]));
+		SubscriptionDistributionLib::fillServedBySubscriptions($cSubscriptionServed);
+
+		foreach($cSubscriptionScheduled as $eSubscription) {
+			self::createMissing($eSubscription, $eContract, $cSubscriptionServed[$eSubscription['id']]);
+		}
+
+		self::recalculateBySubscriptions($cSubscriptionScheduled);
+
+	}
+
+	/** Les échéances du calendrier que la souscription ne porte pas encore, sans montant : `recalculateBySubscriptions()` le pose. */
+	private static function createMissing(Subscription $eSubscription, Contract $eContract, Subscription $eSubscriptionServed): void {
+
+		$paymentMode = SubscriptionLib::getPaymentMode($eSubscription)[0];
 
 		$cSubscriptionPaymentKept = SubscriptionPayment::model()
 			->select(['dueAt', 'position'])
@@ -3234,8 +3951,6 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			]));
 
 		}
-
-		self::recalculateBySubscriptions(new \Collection([$eSubscription]));
 
 	}
 
@@ -3268,33 +3983,90 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * échéance, et elle sort comme les autres.
 	 */
 	public static function synchronizeUpcomingBySubscription(Subscription $eSubscription, Contract $eContract): void {
+		self::synchronizeUpcomingBySubscriptions(new \Collection([$eSubscription]), $eContract);
+	}
 
-		$eSubscription->expects(['id', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]);
+	/** `synchronizeUpcomingBySubscription()` pour plusieurs souscriptions du même contrat, toutes ou aucune. */
+	private static function synchronizeUpcomingBySubscriptions(\Collection $cSubscription, Contract $eContract): void {
 
-		$keepMarked = Contract::createsPayments(SubscriptionLib::getPaymentMode($eSubscription)[0]);
+		$cSubscription->expects(['id', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]);
+
+		if($cSubscription->empty()) {
+			return;
+		}
 
 		Subscription::model()->beginTransaction();
 
-			$cSubscriptionPayment = SubscriptionPayment::model()
-				->select(['id', 'dueAt', 'postponedFrom', 'checkReceivedAt'])
-				->whereSubscription($eSubscription)
-				->wherePaidAt(NULL)
-				->whereDueAt('>=', \Clock::date())
-				->getCollection();
+			foreach($cSubscription as $eSubscription) {
 
-			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+				$keepMarked = Contract::createsPayments(SubscriptionLib::getPaymentMode($eSubscription)[0]);
 
-				if($keepMarked and self::isMarked($eSubscriptionPayment)) {
-					continue;
+				$cSubscriptionPayment = self::lockForRewrite(SubscriptionPayment::model()
+					->select(['id', 'dueAt', 'postponedFrom', 'checkReceivedAt'])
+					->whereSubscription($eSubscription)
+					->wherePaidAt(NULL)
+					->whereDueAt('>=', \Clock::date()));
+
+				foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+
+					if($keepMarked and self::isMarked($eSubscriptionPayment)) {
+						continue;
+					}
+
+					self::delete($eSubscriptionPayment);
+
 				}
-
-				self::delete($eSubscriptionPayment);
 
 			}
 
-			self::createBySubscription($eSubscription, $eContract);
+			self::createBySubscriptions($cSubscription, $eContract);
 
 		Subscription::model()->commit();
+
+	}
+
+	/**
+	 * Ce que l'échéancier d'une souscription née d'un changement de produit règle pour le produit
+	 * remplacé (`getForAmounts()`) : positif, ce qu'il laissait à régler ; négatif, ce qu'il avait réglé
+	 * au-delà de ses paniers. Sans lui, la somme des échéances ne fait pas le montant du contrat. Zéro
+	 * pour la souscription qu'un changement a remplacée : elle ne garde que ce qu'elle a réglé.
+	 */
+	public static function getCarried(Subscription $eSubscription): float {
+
+		$cSubscriptionRequest = SubscriptionRequestLib::getSignedBySubscriptions(new \Collection([$eSubscription['id'] => $eSubscription]));
+
+		if(
+			$cSubscriptionRequest->empty() or
+			$cSubscriptionRequest->contains(fn(SubscriptionRequest $eSubscriptionRequest) => $eSubscriptionRequest['subscription']->is($eSubscription))
+		) {
+			return 0.0;
+		}
+
+		[, , $carried] = self::getForAmounts(new \Collection([$eSubscription['id'] => $eSubscription]));
+
+		return $carried[$eSubscription['id']];
+
+	}
+
+	/**
+	 * Ce qu'une souscription remplacée par un changement de produit laisse encore à régler, sur les
+	 * échéances de la nouvelle : au plus ce que celles-ci attendent. Zéro pour toute autre souscription.
+	 */
+	public static function getCarriedOver(Subscription $eSubscription): float {
+
+		$eSubscriptionRequest = SubscriptionRequestLib::getReplacedBySubscription($eSubscription);
+
+		if($eSubscriptionRequest->empty()) {
+			return 0.0;
+		}
+
+		$eSubscriptionNew = $eSubscriptionRequest['subscriptionNew'];
+
+		$due = self::getBySubscription($eSubscriptionNew)
+			->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] === NULL)
+			->sum('amount');
+
+		return max(0.0, round(min(self::getCarried($eSubscriptionNew), $due), 2));
 
 	}
 
@@ -3302,16 +4074,17 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * Ce que deviendrait l'échéancier d'une souscription signée à chaque nombre de règlements que le
 	 * contrat propose (`changeCount()`), pour les cartes du panneau « Changer de règlement » :
 	 * `current`, le nombre d'échéances qui demandent un montant aujourd'hui (`findDue()`), et
-	 * `cSubscriptionPayment`, ces échéances ; `amount`, ce que la souscription doit, `paid`, ce qu'elle
-	 * a réglé, `remaining`, l'écart ; et par nombre proposé, `kept`, les échéances gardées, `keptPaid`,
+	 * `cSubscriptionPayment`, ces échéances ; `amount`, le montant du contrat, `carried`, ce que
+	 * l'échéancier règle en plus ou en moins pour le produit remplacé (`getCarried()`), `paid`, ce que la
+	 * souscription a réglé, `remaining`, ce qui reste à régler ; et par nombre proposé, `kept`, les échéances gardées, `keptPaid`,
 	 * vrai quand elles sont toutes réglées, `payments`, les échéances nouvelles qui demandent un montant,
 	 * `min` et `max`, la plus petite et la plus grande, `about`, vrai quand elles ne diffèrent que de
-	 * centimes (comme `getPlannedByCount()`), et `cSubscriptionPayment`, l'échéancier d'après, vide
-	 * quand le nombre ne laisse aucune échéance au reste dû. Vide quand la souscription ne change pas de
-	 * nombre (`Subscription::acceptUpdatePaymentCount()`), et pour celle qu'un changement de formule a
+	 * centimes (comme `getPlannedByCount()`), `same`, vrai quand le nombre laisse les échéances
+	 * d'aujourd'hui, et `cSubscriptionPayment`, l'échéancier d'après, vide quand le nombre ne laisse
+	 * aucune échéance au reste dû. Vide quand la souscription ne change pas de nombre (`Subscription::acceptUpdatePaymentCount()`), et pour celle qu'un changement de formule a
 	 * remplacée, qui ne règle plus que ce qu'elle a réglé (`getForAmounts()`).
 	 *
-	 * @return array{current: int, cSubscriptionPayment: \Collection, amount: float, paid: float, remaining: float, counts: array<int, array{kept: int, keptPaid: bool, payments: int, min: ?float, max: ?float, about: bool, cSubscriptionPayment: \Collection}>}|array{}
+	 * @return array{current: int, cSubscriptionPayment: \Collection, amount: float, carried: float, paid: float, remaining: float, counts: array<int, array{kept: int, keptPaid: bool, payments: int, min: ?float, max: ?float, about: bool, cSubscriptionPayment: \Collection}>}|array{}
 	 */
 	public static function getCountChanges(Subscription $eSubscription): array {
 
@@ -3322,10 +4095,11 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			return [];
 		}
 
-		[$cSubscriptionPayment, $amountDue, $dates] = self::getForCount($eSubscription);
+		[$cSubscriptionPayment, $amountDue, $dates, $amount, $amountCarried] = self::getForCount($eSubscription);
 
 		$cSubscriptionPaymentKept = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => self::isAmountFixed($eSubscriptionPayment));
 		$cSubscriptionPaymentPaid = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] !== NULL);
+		$cSubscriptionPaymentCurrent = self::findDue($cSubscriptionPayment);
 
 		$counts = [];
 
@@ -3337,12 +4111,14 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 			if($cSubscriptionPaymentNew->notEmpty()) {
 
-				foreach([...$cSubscriptionPaymentKept->getArrayCopy(), ...$cSubscriptionPaymentNew->getArrayCopy()] as $eSubscriptionPaymentCounted) {
-					$eSubscriptionPaymentCounted['amountBefore'] = $eSubscriptionPaymentCounted['amount'];
-					$cSubscriptionPaymentCounted[] = $eSubscriptionPaymentCounted;
-				}
+				$cSubscriptionPaymentCounted
+					->mergeCollection($cSubscriptionPaymentKept)
+					->mergeCollection($cSubscriptionPaymentNew)
+					->sort(['dueAt' => SORT_ASC]);
 
-				$cSubscriptionPaymentCounted->sort(['dueAt' => SORT_ASC]);
+				foreach($cSubscriptionPaymentCounted as $eSubscriptionPaymentCounted) {
+					$eSubscriptionPaymentCounted['amountBefore'] = $eSubscriptionPaymentCounted['amount'];
+				}
 
 			}
 
@@ -3357,12 +4133,11 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				'min' => $min,
 				'max' => $max,
 				'about' => ($min !== $max and round($max - $min, 2) < 1.0),
+				'same' => self::isSameSchedule($cSubscriptionPaymentCounted, $cSubscriptionPaymentCurrent),
 				'cSubscriptionPayment' => $cSubscriptionPaymentCounted
 			];
 
 		}
-
-		$cSubscriptionPaymentCurrent = self::findDue($cSubscriptionPayment);
 
 		foreach($cSubscriptionPaymentCurrent as $eSubscriptionPaymentCurrent) {
 			$eSubscriptionPaymentCurrent['amountBefore'] = $eSubscriptionPaymentCurrent['amount'];
@@ -3372,12 +4147,38 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		return [
 			'current' => $cSubscriptionPaymentCurrent->count(),
+			'checkExpected' => self::isCheckExpected($eSubscription),
 			'cSubscriptionPayment' => $cSubscriptionPaymentCurrent,
-			'amount' => $amountDue,
+			'amount' => $amount,
+			'carried' => $amountCarried,
 			'paid' => $amountPaid,
 			'remaining' => max(0.0, round(SubscriptionLib::getAmountSum($amountDue, -$amountPaid), 2)),
 			'counts' => $counts
 		];
+
+	}
+
+	/**
+	 * Deux échéanciers qui demandent les mêmes montants aux mêmes dates : un nombre dont les dernières
+	 * dates sont passées se partage sur celles qui restent, comme un nombre plus petit.
+	 */
+	private static function isSameSchedule(\Collection $cSubscriptionPayment1, \Collection $cSubscriptionPayment2): bool {
+
+		$getAmounts = function(\Collection $cSubscriptionPayment): array {
+
+			$amounts = [];
+
+			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+				$amounts[] = $eSubscriptionPayment['dueAt'].' '.round($eSubscriptionPayment['amount'], 2);
+			}
+
+			sort($amounts);
+
+			return $amounts;
+
+		};
+
+		return ($getAmounts($cSubscriptionPayment1) === $getAmounts($cSubscriptionPayment2));
 
 	}
 
@@ -3449,11 +4250,11 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 	/**
 	 * Ce que le changement du nombre d'échéances lit : les échéances de la souscription, rangées par
-	 * date, ce qu'elle doit, report d'un changement de formule compris (`getAmountDue()`), et les dates
+	 * date, ce qu'elle doit, report d'un changement de formule compris (`getAmountDue()`), les dates
 	 * à venir du contrat qui ne portent pas déjà une échéance gardée, celles que la pose prendrait
-	 * (`getDueDates()`).
+	 * (`getDueDates()`), puis les deux termes de ce qu'elle doit, son montant et le report.
 	 *
-	 * @return array{\Collection, float, string[]}
+	 * @return array{\Collection, float, string[], float, float}
 	 */
 	private static function getForCount(Subscription $eSubscription): array {
 
@@ -3475,7 +4276,9 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		return [
 			$cSubscriptionPayment,
 			self::getAmountDue($cSubscriptionRead[$eSubscription['id']], $carried[$eSubscription['id']]),
-			array_values(array_diff($dueDates, $datesKept))
+			array_values(array_diff($dueDates, $datesKept)),
+			round($cSubscriptionRead[$eSubscription['id']]['amount'], 2),
+			$carried[$eSubscription['id']]
 		];
 
 	}
@@ -3508,7 +4311,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 				'dueAt' => $dueAt,
 				'amount' => $amount,
 				'amountCalled' => $amount,
-				'paidAt' => NULL
+				'paidAt' => NULL,
+				'checkReceivedAt' => NULL
 			]);
 
 		}
@@ -3551,26 +4355,22 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			->where('NOT '.SubscriptionRequestLib::getReplacingSql())
 			->getCollection();
 
-		Subscription::model()->beginTransaction();
+		$cSubscriptionChanged = $cSubscription->find(function(Subscription $eSubscription) use($eContract, $eContractBefore): bool {
 
-			foreach($cSubscription as $eSubscription) {
+			$eSubscriptionBefore = new Subscription([
+				'paymentMode' => $eSubscription['paymentMode'],
+				'invoicing' => $eSubscription['invoicing'],
+				'contract' => $eContractBefore
+			]);
 
-				$eSubscriptionBefore = new Subscription([
-					'paymentMode' => $eSubscription['paymentMode'],
-					'invoicing' => $eSubscription['invoicing'],
-					'contract' => $eContractBefore
-				]);
+			$scheduleBefore = self::getSchedule($eContractBefore, SubscriptionLib::getPaymentMode($eSubscriptionBefore)[0]);
+			$schedule = self::getSchedule($eContract, SubscriptionLib::getPaymentMode($eSubscription)[0]);
 
-				$scheduleBefore = self::getSchedule($eContractBefore, SubscriptionLib::getPaymentMode($eSubscriptionBefore)[0]);
-				$schedule = self::getSchedule($eContract, SubscriptionLib::getPaymentMode($eSubscription)[0]);
+			return ($schedule !== $scheduleBefore);
 
-				if($schedule !== $scheduleBefore) {
-					self::synchronizeUpcomingBySubscription($eSubscription, $eContract);
-				}
+		});
 
-			}
-
-		Subscription::model()->commit();
+		self::synchronizeUpcomingBySubscriptions($cSubscriptionChanged, $eContract);
 
 	}
 
@@ -3600,26 +4400,34 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * marquées à la nouvelle (`moveMarkedBySubscription()`), et la résiliation à vide de toute
 	 * souscription. `$keepMarked` garde celles que le producteur a marquées (`isMarked()`), pour la
 	 * pose refaite de la nouvelle souscription qui vient de les recevoir (`synchronizeBySubscription()`).
+	 * `$keepChecks` garde celles dont le chèque est reçu, que la résiliation laisse à remplacer ou à rendre
+	 * (`deleteAfterBySubscription()`).
 	 */
-	public static function deleteUnpaidBySubscription(Subscription $eSubscription, bool $keepMarked = FALSE): void {
+	public static function deleteUnpaidBySubscription(Subscription $eSubscription, bool $keepMarked = FALSE, bool $keepChecks = FALSE): void {
 
 		$eSubscription->expects(['id']);
 
-		$cSubscriptionPayment = SubscriptionPayment::model()
-			->select(['id', 'dueAt', 'postponedFrom', 'checkReceivedAt'])
-			->whereSubscription($eSubscription)
-			->wherePaidAt(NULL)
-			->getCollection();
+		SubscriptionPayment::model()->beginTransaction();
 
-		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+			$cSubscriptionPayment = self::lockForRewrite(SubscriptionPayment::model()
+				->select(['id', 'dueAt', 'postponedFrom', 'checkReceivedAt'])
+				->whereSubscription($eSubscription)
+				->wherePaidAt(NULL));
 
-			if($keepMarked and self::isMarked($eSubscriptionPayment)) {
-				continue;
+			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+
+				if(
+					($keepMarked and self::isMarked($eSubscriptionPayment)) or
+					($keepChecks and $eSubscriptionPayment['checkReceivedAt'] !== NULL)
+				) {
+					continue;
+				}
+
+				self::delete($eSubscriptionPayment);
+
 			}
 
-			self::delete($eSubscriptionPayment);
-
-		}
+		SubscriptionPayment::model()->commit();
 
 	}
 
@@ -3636,35 +4444,40 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$eSubscriptionNew->expects(['id', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]);
 
-		$cSubscriptionPayment = SubscriptionPayment::model()
-			->select(['id', 'dueAt', 'postponedFrom', 'checkReceivedAt'])
-			->whereSubscription($eSubscriptionFrom)
-			->wherePaidAt(NULL)
-			->getCollection()
-			->find(fn(SubscriptionPayment $eSubscriptionPayment) => self::isMarked($eSubscriptionPayment));
-
 		$move = Contract::createsPayments(SubscriptionLib::getPaymentMode($eSubscriptionNew)[0]);
 
-		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+		SubscriptionPayment::model()->beginTransaction();
 
-			if($move === FALSE) {
-				self::delete($eSubscriptionPayment);
-				continue;
+			$cSubscriptionPayment = self::lockForRewrite(SubscriptionPayment::model()
+				->select(['id', 'dueAt', 'postponedFrom', 'checkReceivedAt'])
+				->whereSubscription($eSubscriptionFrom)
+				->wherePaidAt(NULL))
+				->find(fn(SubscriptionPayment $eSubscriptionPayment) => self::isMarked($eSubscriptionPayment));
+
+			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+
+				if($move === FALSE) {
+					self::delete($eSubscriptionPayment);
+					continue;
+				}
+
+				$eSubscriptionPayment['subscription'] = $eSubscriptionNew;
+				$eSubscriptionPayment['position'] = self::getPositionNext($eSubscriptionNew);
+
+				SubscriptionPayment::model()
+					->select(['subscription', 'position'])
+					->update($eSubscriptionPayment);
+
 			}
 
-			$eSubscriptionPayment['subscription'] = $eSubscriptionNew;
-			$eSubscriptionPayment['position'] = self::getPositionNext($eSubscriptionNew);
-
-			SubscriptionPayment::model()
-				->select(['subscription', 'position'])
-				->update($eSubscriptionPayment);
-
-		}
+		SubscriptionPayment::model()->commit();
 
 	}
 
 	/**
-	 * La résiliation (RB3) : les échéances après la borne sortent, sauf celles qui sont déjà réglées.
+	 * La résiliation (RB3) : les échéances après la borne sortent, sauf celles qui sont déjà réglées et
+	 * celles dont le producteur a reçu le chèque. Le recalcul écrit sur ces dernières ce qui reste dû, et le
+	 * chèque se lit à remplacer, ou à rendre quand il ne reste rien (`SubscriptionPayment::isCheckExceeding()`).
 	 * Quand aucune échéance ne reste pour porter le montant des distributions prises (`getAmountDue()`,
 	 * sur le montant recalculé après la borne), il se règle au jour même. Un montant nul n'en pose
 	 * aucune, ni une souscription d'un mode sans échéance (`Contract::createsPayments()`). Quand il ne
@@ -3679,36 +4492,143 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$eSubscription->expects(['id']);
 
+		SubscriptionPayment::model()->beginTransaction();
+
+			$cSubscriptionPayment = self::lockForRewrite(SubscriptionPayment::model()
+				->select(['id'])
+				->whereSubscription($eSubscription)
+				->whereDueAt('>', $untilAt)
+				->wherePaidAt(NULL)
+				->whereCheckReceivedAt(NULL));
+
+			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+				self::delete($eSubscriptionPayment);
+			}
+
+			[$cSubscriptionRead, $cSubscriptionPaymentRead, $carried] = self::getForAmounts(new \Collection([$eSubscription['id'] => $eSubscription]), TRUE);
+
+			$cSubscriptionPayment = $cSubscriptionPaymentRead->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']->is($eSubscription));
+
+			if(
+				Contract::createsPayments(SubscriptionLib::getPaymentMode($cSubscriptionRead[$eSubscription['id']])[0]) and
+				$cSubscriptionPayment->empty() and
+				self::getAmountDue($cSubscriptionRead[$eSubscription['id']], $carried[$eSubscription['id']]) > 0
+			) {
+
+				self::create(new SubscriptionPayment([
+					'subscription' => $eSubscription,
+					'position' => self::getPositionNext($eSubscription),
+					'dueAt' => \Clock::date()
+				]));
+
+			}
+
+			self::recalculateBySubscriptions(new \Collection([$eSubscription]));
+
+		SubscriptionPayment::model()->commit();
+
+	}
+
+	/**
+	 * Ce que la résiliation à cette date laisserait à régler, sans rien écrire : les échéances que
+	 * `SubscriptionLib::cancel()` garde, repartagées sur `$amount`, ce que la souscription doit une fois les dates
+	 * sorties (`SubscriptionDistributionLib::prepareDeductedBySubscriptions()`).
+	 *
+	 * Ce qui est posé :
+	 * - `owed`, le reste dû que ses règlements ne couvrent pas, `NULL` pour un mode dont les échéances ne se notent pas
+	 *   réglées, sous lequel les cinq suivants ne se lisent pas ;
+	 * - `carried`, ce qu'un changement de produit signé y reporte à régler ;
+	 * - `settled`, ce qui est déjà réglé : ses échéances, et ce que l'ancienne souscription a réglé de trop. Quand plus
+	 *   rien n'est dû, un chèque qui dépassait son échéance y compte ce qu'il a crédité ;
+	 * - `returned`, ce que « Rendre » a déjà rendu de ce que `settled` dépasse, `overpaid`, ce qui en reste, et
+	 *   `toReturn`, vrai quand le producteur l'aurait à rendre (`WalletLib::prepareOverpaid()`) ;
+	 * - `cSubscriptionPaymentExceeding`, les chèques reçus que la résiliation laisserait à remplacer ou à rendre
+	 *   (`SubscriptionPayment::isCheckExceeding()`).
+	 *
+	 * @return array{owed: ?float, carried: float, settled: float, returned: float, overpaid: float, toReturn: bool, cSubscriptionPaymentExceeding: \Collection}
+	 */
+	public static function prepareCancel(Subscription $eSubscription, string $endAt, float $amount): array {
+
+		$eSubscription->expects(['id', 'startAt', 'customerProducer']);
+
+		[$cSubscriptionRead, $cSubscriptionPayment, $carried] = self::getForAmounts(new \Collection([$eSubscription['id'] => $eSubscription]));
+
+		$amountCarried = $carried[$eSubscription['id']];
+
+		$eSubscriptionRead = $cSubscriptionRead[$eSubscription['id']];
+		$dueBefore = self::getAmountDue($eSubscriptionRead, max(0.0, $amountCarried));
+
+		$eSubscriptionRead['amount'] = $amount;
+		$dueAfter = self::getAmountDue($eSubscriptionRead, max(0.0, $amountCarried));
+
+		$empty = ($endAt === $eSubscription->getEndAtEmpty());
+
+		// `find()` clone chaque échéance : le partage se pose sur les copies.
+		$cSubscriptionPaymentKept = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => (
+			$eSubscriptionPayment['subscription']->is($eSubscription) and (
+				$eSubscriptionPayment['paidAt'] !== NULL or
+				$eSubscriptionPayment['checkReceivedAt'] !== NULL or
+				($empty === FALSE and $eSubscriptionPayment['dueAt'] <= $endAt)
+			)
+		));
+
+		self::fillAmounts($eSubscriptionRead, $cSubscriptionPaymentKept, $amountCarried);
+
+		$cSubscriptionPaymentPaid = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] !== NULL);
+
+		$paid = round(SubscriptionLib::getAmountSum(
+			max(0.0, -$amountCarried),
+			$cSubscriptionPaymentPaid->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']->is($eSubscription))->sum('amount')
+		), 2);
+		$credited = round($paid + self::getCheckGaps($cSubscriptionPaymentPaid), 2);
+
+		$overpaid = self::getOverpaid($paid, $credited, $dueAfter);
+		$released = round($overpaid - self::getOverpaid($paid, $credited, $dueBefore), 2);
+
+		['returned' => $returned, 'toReturn' => $toReturn] = WalletLib::prepareOverpaid($eSubscription, $overpaid, $released);
+
+		return [
+			'owed' => Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscriptionRead)[0])
+				? max(0.0, round(SubscriptionLib::getAmountSum($dueAfter, -$paid), 2))
+				: NULL,
+			'carried' => max(0.0, $amountCarried),
+			'settled' => ($paid < $dueAfter) ? $paid : $credited,
+			'returned' => $returned,
+			'overpaid' => round($overpaid - $returned, 2),
+			'toReturn' => $toReturn,
+			'cSubscriptionPaymentExceeding' => self::findExceeding($cSubscriptionPaymentKept)
+		];
+
+	}
+
+	/**
+	 * Ce que des échéances ont versé de trop, `$paid` leurs montants et `$credited` ce que leur règlement a crédité
+	 * (`SubscriptionPayment::getCredited()`) : rien tant que ces montants ne règlent pas `$due`, ce qu'un chèque déposé
+	 * valait de plus que son échéance restant alors au solde libre.
+	 */
+	public static function getOverpaid(float $paid, float $credited, float $due): float {
+		return ($paid < $due) ? 0.0 : max(0.0, round($credited - $due, 2));
+	}
+
+	/** Ce que les chèques déposés de ces échéances réglées ont crédité de plus qu'elles. */
+	private static function getCheckGaps(\Collection $cSubscriptionPaymentPaid): float {
+
+		if($cSubscriptionPaymentPaid->empty()) {
+			return 0.0;
+		}
+
+		$gap = 0.0;
+
 		$cSubscriptionPayment = SubscriptionPayment::model()
-			->select(['id'])
-			->whereSubscription($eSubscription)
-			->whereDueAt('>', $untilAt)
-			->wherePaidAt(NULL)
+			->select(['amount', 'wallet' => ['amount']])
+			->whereId('IN', $cSubscriptionPaymentPaid)
 			->getCollection();
 
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-			self::delete($eSubscriptionPayment);
+			$gap = round($gap + $eSubscriptionPayment->getCredited() - $eSubscriptionPayment['amount'], 2);
 		}
 
-		[$cSubscriptionRead, $cSubscriptionPaymentRead, $carried] = self::getForAmounts(new \Collection([$eSubscription['id'] => $eSubscription]));
-
-		$cSubscriptionPayment = $cSubscriptionPaymentRead->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']->is($eSubscription));
-
-		if(
-			Contract::createsPayments(SubscriptionLib::getPaymentMode($cSubscriptionRead[$eSubscription['id']])[0]) and
-			$cSubscriptionPayment->empty() and
-			self::getAmountDue($cSubscriptionRead[$eSubscription['id']], $carried[$eSubscription['id']]) > 0
-		) {
-
-			self::create(new SubscriptionPayment([
-				'subscription' => $eSubscription,
-				'position' => self::getPositionNext($eSubscription),
-				'dueAt' => \Clock::date()
-			]));
-
-		}
-
-		self::recalculateBySubscriptions(new \Collection([$eSubscription]));
+		return $gap;
 
 	}
 
@@ -3737,20 +4657,30 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 *
 	 * Les souscriptions qu'un changement de formule signé relie se recalculent ensemble
 	 * (`getForAmounts()`) : un geste sur l'une change ce que l'autre doit.
+	 *
+	 * @return int le nombre d'échéances dont le montant a changé
 	 */
-	public static function recalculateBySubscriptions(\Collection $cSubscription): void {
+	public static function recalculateBySubscriptions(\Collection $cSubscription): int {
 
 		if($cSubscription->empty()) {
-			return;
+			return 0;
 		}
 
-		[$cSubscription, $cSubscriptionPayment, $carried] = self::getForAmounts($cSubscription);
+		SubscriptionPayment::model()->beginTransaction();
 
-		self::createRemaining($cSubscription, $cSubscriptionPayment, $carried);
+			[$cSubscription, $cSubscriptionPayment, $carried] = self::getForAmounts($cSubscription, TRUE);
 
-		foreach(self::getChanged($cSubscription, $cSubscriptionPayment, $carried) as $eSubscriptionPayment) {
-			self::update($eSubscriptionPayment, ['amount', 'amountCalled']);
-		}
+			self::createRemaining($cSubscription, $cSubscriptionPayment, $carried);
+
+			$cSubscriptionPaymentChanged = self::getChanged($cSubscription, $cSubscriptionPayment, $carried);
+
+			foreach($cSubscriptionPaymentChanged as $eSubscriptionPayment) {
+				self::update($eSubscriptionPayment, ['amount', 'amountCalled']);
+			}
+
+		SubscriptionPayment::model()->commit();
+
+		return $cSubscriptionPaymentChanged->count();
 
 	}
 
@@ -3766,7 +4696,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * Ce qui reste se compte sur les montants d'appel des échéances passées et non sur leur montant
 	 * écrit : celles qu'une baisse du dû a ramenées remontent d'abord à leur montant d'appel
 	 * (`fillAmounts()`), et compter le montant ramené poserait une échéance pour ce qu'elles portent
-	 * déjà.
+	 * déjà. Ce que l'adhérent a versé compte en entier, chèque déposé au-dessus de son échéance compris
+	 * (`getPaidAmounts()`), et ce qui lui a été rendu se redemande (`getAmountReturned()`).
 	 *
 	 * Une souscription sans aucune échéance n'est pas de son ressort : elle n'en a jamais reçu
 	 * (cagnotte, brouillon, montant nul à la pose), ou la résiliation lui en pose une. Celle qu'un
@@ -3783,16 +4714,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 			$cSubscriptionPaymentOwn = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']->is($eSubscription));
 
-			if(
-				$cSubscriptionPaymentOwn->empty() or
-				$cSubscriptionPaymentOwn->contains(fn(SubscriptionPayment $eSubscriptionPayment) => self::isAmountFixed($eSubscriptionPayment) === FALSE)
-			) {
-				continue;
-			}
-
-			$amountFixed = $cSubscriptionPaymentOwn->sum(fn(SubscriptionPayment $eSubscriptionPayment) => ($eSubscriptionPayment['paidAt'] !== NULL) ? $eSubscriptionPayment['amount'] : $eSubscriptionPayment['amountCalled']);
-
-			$amountRemaining = round(SubscriptionLib::getAmountSum(self::getAmountDue($eSubscription, $carried[$eSubscription['id']]), -$amountFixed), 2);
+			$amountRemaining = self::getAmountRemaining($eSubscription, $cSubscriptionPaymentOwn, $carried[$eSubscription['id']]);
 
 			if($amountRemaining <= 0) {
 				continue;
@@ -3811,6 +4733,65 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			$cSubscriptionPayment[$eSubscriptionPayment['id']] = $eSubscriptionPayment;
 
 		}
+
+	}
+
+	/**
+	 * Ce qui reste dû quand aucune échéance de la souscription ne peut plus le porter, et zéro sinon
+	 * (`createRemaining()`, qui dit pourquoi le compte part des montants d'appel).
+	 */
+	private static function getAmountRemaining(Subscription $eSubscription, \Collection $cSubscriptionPayment, float $amountCarried): float {
+
+		if(
+			$cSubscriptionPayment->empty() or
+			$cSubscriptionPayment->contains(fn(SubscriptionPayment $eSubscriptionPayment) => self::isAmountFixed($eSubscriptionPayment) === FALSE)
+		) {
+			return 0.0;
+		}
+
+		$amountDue = self::getAmountDue($eSubscription, $amountCarried);
+		$amountCalled = $cSubscriptionPayment->sum(fn(SubscriptionPayment $eSubscriptionPayment) => ($eSubscriptionPayment['paidAt'] !== NULL) ? 0.0 : $eSubscriptionPayment['amountCalled']);
+
+		return round(SubscriptionLib::getAmountSum($amountDue, -$amountCalled, ...array_map(fn(float $amount) => -$amount, self::getPaidAmounts($cSubscriptionPayment, $amountDue))), 2);
+
+	}
+
+	/**
+	 * Le montant de chaque échéance réglée une fois le dû posé, par identifiant. Une échéance réglée garde son
+	 * montant, sauf celle dont le chèque déposé valait davantage (`SubscriptionPayment::getCredited()`) : quand le dû
+	 * remonte au-delà des échéances réglées et passées, elle remonte avec lui jusqu'à ce que son chèque a versé,
+	 * la dernière d'abord. Son argent est dans la cagnotte, et une échéance de plus le demanderait une seconde fois.
+	 *
+	 * @return array<int, float>
+	 */
+	private static function getPaidAmounts(\Collection $cSubscriptionPayment, float $amountDue): array {
+
+		$amounts = [];
+		$amountLeft = $amountDue;
+
+		foreach($cSubscriptionPayment as $id => $eSubscriptionPayment) {
+
+			if($eSubscriptionPayment['paidAt'] !== NULL) {
+				$amounts[$id] = $eSubscriptionPayment['amount'];
+				$amountLeft = SubscriptionLib::getAmountSum($amountLeft, -$amounts[$id]);
+			} else if(self::isAmountFixed($eSubscriptionPayment)) {
+				$amountLeft = SubscriptionLib::getAmountSum($amountLeft, -$eSubscriptionPayment['amountCalled']);
+			}
+
+		}
+
+		foreach(array_reverse(array_keys($amounts)) as $id) {
+
+			$amountRaised = min(round($amountLeft, 2), round($cSubscriptionPayment[$id]->getCredited() - $amounts[$id], 2));
+
+			if($amountRaised > 0.0) {
+				$amounts[$id] = round(SubscriptionLib::getAmountSum($amounts[$id], $amountRaised), 2);
+				$amountLeft = SubscriptionLib::getAmountSum($amountLeft, -$amountRaised);
+			}
+
+		}
+
+		return $amounts;
 
 	}
 
@@ -3874,10 +4855,13 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * (`deleteUnpaidBySubscription()`), et ne reporte que ce qu'elles ne couvrent pas. Les changements se suivent dans l'ordre
 	 * où ils ont été demandés, une nouvelle souscription pouvant être à son tour remplacée.
 	 *
+	 * Sous `$forUpdate`, pour ce qui les écrit ensuite (`recalculateBySubscriptions()`,
+	 * `deleteAfterBySubscription()`), les échéances se lisent sous verrou (`lockForRewrite()`).
+	 *
 	 * @return array{\Collection, \Collection, array<int, float>} les souscriptions, leurs échéances, et
 	 * par souscription le montant reporté
 	 */
-	private static function getForAmounts(\Collection $cSubscription): array {
+	private static function getForAmounts(\Collection $cSubscription, bool $forUpdate = FALSE): array {
 
 		$cSubscriptionRequest = SubscriptionRequestLib::getSignedBySubscriptions($cSubscription);
 
@@ -3890,7 +4874,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$cSubscription = Subscription::model()
 			->select([
-				'id', 'unitPrice', 'number', 'paymentMode', 'invoicing',
+				'id', 'customerProducer', 'product', 'unitPrice', 'number', 'parts', 'paymentMode', 'invoicing',
 				'contract' => ['profile', 'absence', 'paymentDates', 'paymentMode', 'invoicing', 'paymentMin']
 			])
 			->whereId('IN', array_unique($ids))
@@ -3898,20 +4882,40 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription);
 
-		$cSubscriptionPayment = SubscriptionPayment::model()
-			->select(['id', 'subscription', 'position', 'dueAt', 'postponedFrom', 'amount', 'amountCalled', 'paidAt', 'checkReceivedAt'])
-			->whereSubscription('IN', $cSubscription)
-			->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC])
-			->getCollection(NULL, NULL, 'id');
+		foreach(WalletLib::getReturnedBySubscriptions($cSubscription) as $id => ['returned' => $returned, 'margin' => $margin]) {
+			$cSubscription[$id]['returned'] = $returned;
+			$cSubscription[$id]['returnedMargin'] = round(SubscriptionLib::getAmountSum($margin, $cSubscription[$id]['amount']), 2);
+		}
+
+		$mSubscriptionPayment = SubscriptionPayment::model()
+			->select(['id', 'subscription', 'position', 'dueAt', 'postponedFrom', 'amount', 'amountCalled', 'paidAt', 'checkReceivedAt', 'wallet' => ['amount']])
+			->whereSubscription('IN', $cSubscription);
+
+		if($forUpdate) {
+
+			// Remises dans l'ordre des dates, que le partage suit
+			$cSubscriptionPayment = self::lockForRewrite($mSubscriptionPayment)->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC]);
+
+		} else {
+
+			// Les panneaux qui annoncent un changement affichent aussi comment chaque échéance est réglée.
+			$cSubscriptionPayment = $mSubscriptionPayment
+				->select(['wallet' => ['amount', 'payment' => ['method' => ['fqn']]]])
+				->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC])
+				->getCollection(NULL, NULL, 'id');
+
+		}
 
 		$carriedIn = [];
 		$carriedOut = [];
 		$paid = [];
+		$credited = [];
 
 		foreach($cSubscription as $id => $eSubscription) {
 			$carriedIn[$id] = 0.0;
 			$carriedOut[$id] = 0.0;
 			$paid[$id] = 0.0;
+			$credited[$id] = 0.0;
 		}
 
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
@@ -3919,6 +4923,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			if($eSubscriptionPayment['paidAt'] !== NULL) {
 				$id = $eSubscriptionPayment['subscription']['id'];
 				$paid[$id] = SubscriptionLib::getAmountSum($paid[$id], $eSubscriptionPayment['amount']);
+				$credited[$id] = SubscriptionLib::getAmountSum($credited[$id], $eSubscriptionPayment->getCredited());
 			}
 
 		}
@@ -3928,7 +4933,10 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 			$idFrom = $eSubscriptionRequest['subscription']['id'];
 			$idNew = $eSubscriptionRequest['subscriptionNew']['id'];
 
-			$carriedOut[$idFrom] = round(SubscriptionLib::getAmountSum($cSubscription[$idFrom]['amount'], $carriedIn[$idFrom], -$paid[$idFrom]), 2);
+			$amountFrom = SubscriptionLib::getAmountSum($cSubscription[$idFrom]['amount'], $carriedIn[$idFrom]);
+
+			// Un chèque déposé qui valait plus que son échéance règle d'abord l'ancienne souscription (`getPaidAmounts()`)
+			$carriedOut[$idFrom] = round(SubscriptionLib::getAmountSum($amountFrom, -max($paid[$idFrom], min($credited[$idFrom], $amountFrom))), 2);
 			$carriedIn[$idNew] += $carriedOut[$idFrom];
 
 		}
@@ -3999,7 +5007,8 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * déjà servis, qu'aucune période de la nouvelle ne compte, et rien ne désigne l'une de ses
 	 * échéances plutôt qu'une autre pour le porter.
 	 *
-	 * Une échéance réglée garde son montant, que l'adhérent a versé, et une échéance passée celui
+	 * Une échéance réglée garde son montant, que l'adhérent a versé (`getPaidAmounts()` dit quand il
+	 * remonte), et une échéance passée celui
 	 * auquel il a été appelé (`amountCalled`, `isAmountFixed()`), tant que le dû le couvre ; au-delà,
 	 * les échéances passées y sont ramenées en partant de la plus récente. La baisse se recalcule à
 	 * chaque partage depuis le montant d'appel, jamais depuis le montant déjà ramené : c'est ce qui la
@@ -4022,8 +5031,13 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 
 		$shares = array_fill_keys($cSubscriptionPayment->getIds(), 1);
 
-		$cSubscriptionPaymentPaid = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] !== NULL);
 		$cSubscriptionPaymentPast = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] === NULL and self::isAmountFixed($eSubscriptionPayment));
+
+		foreach(self::getPaidAmounts($cSubscriptionPayment, self::getAmountDue($eSubscription, $amountCarried)) as $id => $amountPaid) {
+			$cSubscriptionPayment[$id]['amount'] = $amountPaid;
+		}
+
+		$cSubscriptionPaymentPaid = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] !== NULL);
 
 		// Une échéance ne porte jamais un remboursement : quand l'adhérent a versé plus que ce qu'il doit
 		// (prix baissé ou paniers retirés après un règlement), les échéances non réglées tombent à zéro
@@ -4164,7 +5178,9 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 		self::fillAmounts($eSubscriptionBefore, $cSubscriptionPaymentBefore, round(SubscriptionLib::getAmountSum($amountCarried, $eSubscription['amountWithdrawnReplaced']), 2));
 
 		foreach($cSubscriptionPaymentBefore as $id => $eSubscriptionPaymentBefore) {
-			$cSubscriptionPayment[$id]['amountBefore'] = $eSubscriptionPaymentBefore['amount'];
+			if($eSubscriptionPaymentBefore['paidAt'] === NULL) {
+				$cSubscriptionPayment[$id]['amountBefore'] = $eSubscriptionPaymentBefore['amount'];
+			}
 		}
 
 	}
@@ -4358,7 +5374,7 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * @param array<int|string, int|float> $shares les parts, dans l'ordre
 	 * @return array<int|string, float> un montant par part, sous la même clé
 	 */
-	private static function splitByShares(float $amount, array $shares): array {
+	public static function splitByShares(float $amount, array $shares): array {
 
 		$lastKey = array_key_last($shares);
 		$sharesTotal = array_sum($shares);
@@ -4385,13 +5401,32 @@ class SubscriptionPaymentLib extends SubscriptionPaymentCrud {
 	 * Ce qui reste dû sur une souscription : son montant, plus ce qu'un changement de formule signé
 	 * lui reporte (`getForAmounts()`). Le partage (`fillAmounts()`) le répartit sur les échéances, et
 	 * la résiliation (`deleteAfterBySubscription()`) le pose au jour même quand il n'en reste aucune.
-	 * Un report négatif ne fait jamais descendre le reste sous zéro.
+	 * Un report négatif ne fait jamais descendre le reste sous zéro. S'y ajoute ce qui a été rendu à
+	 * l'adhérent et qu'elle doit de nouveau (`getAmountReturned()`).
 	 */
 	private static function getAmountDue(Subscription $eSubscription, float $amountCarried = 0.0): float {
 
 		$eSubscription->expects(['amount']);
 
-		return max(0.0, round(SubscriptionLib::getAmountSum($eSubscription['amount'], $amountCarried), 2));
+		return max(0.0, round(SubscriptionLib::getAmountSum($eSubscription['amount'], $amountCarried, self::getAmountReturned($eSubscription)), 2));
+
+	}
+
+	/**
+	 * Ce que « Rendre » a rendu à l'adhérent du trop-versé de cette souscription, et que son montant couvre de
+	 * nouveau : une distribution annulée puis rétablie redemande l'argent rendu, pas celui resté dans la cagnotte.
+	 * Compté sur le montant que l'élément porte, celui d'un changement annoncé compris. Zéro pour un élément qui ne
+	 * vient pas de `getForAmounts()`, seule à lire les remboursements.
+	 */
+	private static function getAmountReturned(Subscription $eSubscription): float {
+
+		if($eSubscription->offsetExists('returned') === FALSE) {
+			return 0.0;
+		}
+
+		$overpaid = max(0.0, SubscriptionLib::getAmountSum($eSubscription['returnedMargin'], -$eSubscription['amount']));
+
+		return max(0.0, round(SubscriptionLib::getAmountSum($eSubscription['returned'], -$overpaid), 2));
 
 	}
 

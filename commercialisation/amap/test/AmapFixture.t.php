@@ -12,9 +12,8 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
  * ne font que retrouver.
  *
  * ⚠️ Hors de toute transaction, et c'est forcé : `StructureLib::create()` émet un `CREATE DATABASE`,
- * qui valide implicitement la transaction ouverte, et `rollBack()` annule tout sans savepoint
- * (`framework/core/Module.php:1910`). Chaque méthode garde sa transaction, qui ne porte que ce
- * qu'elle écrit.
+ * qui valide implicitement la transaction ouverte. Chaque méthode garde sa transaction, qui ne
+ * porte que ce qu'elle écrit.
  *
  * Ce qui est semé, et pourquoi :
  * - l'AMAP « zzTest L'AMAP d'Été 🥬 », sous le nom que pose aussi `amap/configure/amapFixture` :
@@ -72,11 +71,14 @@ abstract class AmapFixtureTest extends \Test {
 	/** Le serveur dont `setUp()` a ouvert la transaction */
 	private string $server = '';
 
-	/** Le plus grand id d'invitation de l'AMAP au moment où `setUp()` ouvre, `NULL` sans décor */
-	private ?int $inviteMark = NULL;
+	/** L'adresse du poste avant `setUp()`, rendue par `tearDown()` */
+	private ?string $remoteAddressInitial = NULL;
 
-	/** La méthode ferme elle-même la transaction (`leaveTransaction()`, `declareTransactionClosed()`) */
-	private bool $transactionClosedByTest = FALSE;
+	/** Le plus grand id d'invitation de l'AMAP au moment où `setUp()` ouvre, `NULL` sans décor */
+	protected ?int $inviteMark = NULL;
+
+	/** Un geste a été joué hors de la transaction (`outsideTestTransaction()`), et ce qu'il a validé reste en base */
+	private bool $leftTransaction = FALSE;
 
 	public function init(): void {
 
@@ -104,19 +106,18 @@ abstract class AmapFixtureTest extends \Test {
 	/**
 	 * Chaque méthode tourne dans une transaction annulée par `tearDown()`.
 	 *
-	 * ⚠️ Un `rollBack()` du code éprouvé (un doublon refusé par `MemberLib::create()`) vide toute la
-	 * pile, et une instruction DDL valide la transaction de la connexion : ce que la méthode écrit
-	 * ensuite reste en base. `tearDown()` le dit, nommé, par le contrôle de `\dev\TransactionTest`, et
-	 * retire les invitations que la méthode a laissées dans l'AMAP du décor, que `StartTest`,
+	 * ⚠️ Une instruction DDL valide la transaction de la connexion : ce que la méthode écrit avant et
+	 * après elle reste en base. `tearDown()` le dit, nommé, par le contrôle de `\dev\TransactionTest`,
+	 * et retire les invitations que la méthode a laissées dans l'AMAP du décor, que `StartTest`,
 	 * `DashboardTest` et `ProducerInviteFinishedTest` comptent.
 	 *
-	 * ⚠️ `tearDown()` ne retire que ce qu'il voit partir : un processus tué avant lui, ou une méthode
-	 * sortie de sa transaction qui ne range pas, laisse son invitation aux lancements suivants. Chaque
-	 * méthode part donc d'une AMAP sans invitation, retirées avant la transaction (`clearInvites()`).
+	 * ⚠️ `tearDown()` ne retire que ce qu'il voit partir : un processus tué avant lui laisse ce qui était
+	 * validé. Chaque méthode part donc d'une AMAP sans invitation, retirées avant la transaction
+	 * (`clearInvites()`).
 	 */
 	public function setUp(): void {
 
-		$this->transactionClosedByTest = FALSE;
+		$this->leftTransaction = FALSE;
 
 		// Sans décor, pas d'AMAP à vider ni à marquer, et `assertFixtures()` fait échouer la méthode.
 		if($this->seedFailure === NULL) {
@@ -131,26 +132,52 @@ abstract class AmapFixtureTest extends \Test {
 			$this->inviteMark = NULL;
 		}
 
+		$this->remoteAddressInitial = $_SERVER['REMOTE_ADDR'] ?? NULL;
+		$_SERVER['REMOTE_ADDR'] = self::getTestAddress();
+
+		$this->clearThrottles();
+
 		$states = \ModuleModel::getTransactionStates();
 
-		$this->getTransactionModel()->beginTransaction();
+		$this->getTransactionModel()->openTestTransaction();
 
 		$this->server = \dev\TransactionTest::getOpenedServer($states, \ModuleModel::getTransactionStates());
 
 	}
 
+	#[\Override]
+	public function canReplay(): bool {
+		return ($this->leftTransaction === FALSE and \dev\TransactionTest::isReplayable($this->server));
+	}
+
+	#[\Override]
+	public function recoverFromDeadlock(): bool {
+
+		\dev\TransactionTest::renewTestTransaction($this->getTransactionModel(), $this->server);
+
+		return TRUE;
+
+	}
+
+	#[\Override]
+	public function checkTestTransaction(): void {
+		$this->getTransactionModel()->checkTestTransaction();
+	}
+
 	public function tearDown(): void {
+
+		// Appelé au milieu d'une méthode, il effacerait avec la transaction l'interblocage que le code éprouvé a avalé
+		$deadlock = \dev\TestLib::getSwallowedDeadlock($this);
+
+		if($deadlock !== NULL) {
+			throw $deadlock;
+		}
 
 		$refusals = ($this->server === '') ? [] : \dev\TransactionTest::getRefusals(\ModuleModel::getTransactionStates(), $this->server);
 
 		$committed = FALSE;
-		$implicitCommit = FALSE;
 
 		foreach($refusals as [$server, $refusal]) {
-
-			if($refusal === \dev\TransactionTest::CLOSED and $this->transactionClosedByTest) {
-				continue;
-			}
 
 			$text = match($refusal) {
 				\dev\TransactionTest::CLOSED => 'la transaction ouverte par setUp() est fermée, ce que la méthode a écrit ensuite reste en base',
@@ -161,33 +188,58 @@ abstract class AmapFixtureTest extends \Test {
 
 			\dev\TestLib::addWarning(static::class.'::'.$this->getTestMethod().'() sur '.$server.', '.$text);
 
-			if($refusal === \dev\TransactionTest::CLOSED) {
+			if(in_array($refusal, [\dev\TransactionTest::CLOSED, \dev\TransactionTest::IMPLICIT_COMMIT], TRUE)) {
 				$committed = TRUE;
-			} else if($refusal === \dev\TransactionTest::IMPLICIT_COMMIT) {
-				$committed = TRUE;
-				$implicitCommit = TRUE;
 			}
 
 		}
 
-		if($implicitCommit) {
+		$this->getTransactionModel()->closeTestTransaction();
 
-			// La pile est restée à 1 et la connexion n'a plus de transaction : `rollBack()` remet la pile
-			// à zéro puis lève côté PDO. Sans cet appel, le setUp() suivant n'ouvrirait rien.
-			try {
-				$this->getTransactionModel()->rollBack();
-			} catch(\PDOException) {
-			}
-
-		} else {
-			$this->getTransactionModel()->rollBack();
-		}
+		// Mémoïsées pour tout le processus : la méthode suivante, ou celle-ci rejouée après un interblocage, lirait
+		// les participations à la boutique que la transaction annulée avait changées
+		self::forgetStatics(\shop\ShareLib::class);
 
 		if($committed and $this->inviteMark !== NULL) {
 			$this->sweepInvites();
 		}
 
 		$this->server = '';
+
+		\user\ThrottleLib::clear(MembershipRequestLib::THROTTLE_SCOPE, getIp());
+
+		if($this->remoteAddressInitial === NULL) {
+			unset($_SERVER['REMOTE_ADDR']);
+		} else {
+			$_SERVER['REMOTE_ADDR'] = $this->remoteAddressInitial;
+		}
+
+	}
+
+	/**
+	 * Une adresse à la méthode, que le plafond du formulaire d'adhésion compte à part : ce compteur vit
+	 * dans Redis, hors de la transaction, et l'adresse de la ligne de commande est celle de tous les
+	 * lancements du poste. Tirée dans 198.18.0.0/15, réservé aux essais de réseau, et en IPv4, la
+	 * seule forme que les colonnes `ip` acceptent.
+	 */
+	private static function getTestAddress(): string {
+		return '198.'.random_int(18, 19).'.'.random_int(0, 255).'.'.random_int(1, 254);
+	}
+
+	/**
+	 * Le plafond des invitations remis à zéro pour les comptes que le décor a créés, sous lesquels les
+	 * méthodes du package créent leurs invitations. Il vit dans Redis, hors de la transaction : sans
+	 * remise à zéro, les lancements d'une même journée s'additionneraient jusqu'au refus.
+	 */
+	private function clearThrottles(): void {
+
+		if($this->seedFailure !== NULL) {
+			return;
+		}
+
+		foreach([$this->userProducer, $this->userEmployee] as $user) {
+			\user\ThrottleLib::clear(SubscriptionInvitationLib::THROTTLE_SCOPE, (string)$user);
+		}
 
 	}
 
@@ -209,23 +261,50 @@ abstract class AmapFixtureTest extends \Test {
 	}
 
 	/**
-	 * Sortir de la transaction ouverte par `setUp()`, pour une méthode qui écrit comme la production
-	 * et range elle-même ce qu'elle a écrit. `tearDown()` ne la signale pas et ne balaie rien.
+	 * Un geste joué hors de la transaction de la méthode, comme la page ou la tâche le joue, puis la transaction
+	 * rouverte pour la suite. Ce que la méthode a écrit avant lui est défait, et ce qu'il valide reste en base : il se
+	 * joue sur un décor semé depuis `init()`, et ne doit rien y laisser. La méthode ne se rejoue plus après un
+	 * interblocage.
 	 */
-	protected function leaveTransaction(): void {
+	protected function outsideTestTransaction(\Closure $gesture): mixed {
 
-		$this->getTransactionModel()->commit();
+		$this->checkTestTransaction();
 
-		$this->declareTransactionClosed();
+		$this->leftTransaction = TRUE;
+		$this->getTransactionModel()->closeTestTransaction();
+
+		try {
+
+			$result = $gesture();
+
+			$this->assertFalse($this->getTransactionModel()->inTransaction(), 'le geste rend la main en laissant sa transaction ouverte');
+
+			return $result;
+
+		} finally {
+			// Un geste qui lève au milieu de ses écritures laisse sa transaction ouverte
+			$this->getTransactionModel()->closeTestTransaction();
+			$this->getTransactionModel()->openTestTransaction();
+		}
 
 	}
 
-	/**
-	 * Pour une méthode dont le code éprouvé annule la transaction, parce que ce refus est ce qu'elle
-	 * vérifie, et qui ne fait plus que lire ensuite. `tearDown()` ne la signale pas et ne balaie rien.
-	 */
-	protected function declareTransactionClosed(): void {
-		$this->transactionClosedByTest = TRUE;
+	/** Un verrou que le test prend lui-même : le Lib le refuse hors de la transaction que son appelant ouvre. */
+	protected function lockAsCaller(\Closure $lock): mixed {
+
+		$this->getTransactionModel()->beginTransaction();
+
+		try {
+			$locked = $lock();
+		} catch(\Throwable $e) {
+			$this->getTransactionModel()->rollBack();
+			throw $e;
+		}
+
+		$this->getTransactionModel()->commit();
+
+		return $locked;
+
 	}
 
 	/**
@@ -234,8 +313,8 @@ abstract class AmapFixtureTest extends \Test {
 	 * Sans borne, ni par id ni par date : ce qui reste d'un lancement antérieur est sous toute marque
 	 * prise maintenant, et `setClock()` fige l'heure de création, qu'un reste peut porter dans le futur.
 	 * Rend chaque invitation retirée, par id, réduite à ce qui la nomme (`INVITE_NAMED`), et `setUp()`
-	 * en fait un avertissement : une autre session qui joue le paquet au même moment sur la même base
-	 * perd la sienne, et c'est par ce nom que son rouge s'attribue.
+	 * en fait un avertissement. Aucune méthode n'en écrit hors de sa transaction : elle vient d'un geste fait à
+	 * l'écran, d'un processus tué après une instruction DDL ou d'un retrait refusé en `tearDown()`.
 	 *
 	 * Une invitation qui reste après le passage fait échouer la méthode, nommée elle aussi : les comptes
 	 * de `StartTest`, `DashboardTest` et `ProducerInviteFinishedTest` rougiraient sinon sans la désigner.
@@ -283,10 +362,8 @@ abstract class AmapFixtureTest extends \Test {
 	 * Retire les invitations de l'AMAP écrites pour de bon au-dessus de la marque, et rend pour chacune,
 	 * par id, ce qui la nomme (`INVITE_NAMED`) et la raison d'un retrait refusé, `NULL` quand elle est partie.
 	 *
-	 * Le décor n'en laisse aucune par conception. Une autre session qui en écrirait une sur la même
-	 * AMAP la perdrait aussi : en `tearDown()` la fenêtre est celle d'une méthode déjà en défaut, en
-	 * `setUp()` elle est celle de toute la passe (`clearInvites()`). Un retrait refusé en `tearDown()`
-	 * se dit au `setUp()` suivant, qui retrouve l'invitation.
+	 * L'invitation d'une autre session part aussi : une méthode n'en écrit donc aucune hors de sa
+	 * transaction. Un retrait refusé en `tearDown()` se dit au `setUp()` suivant, qui retrouve l'invitation.
 	 */
 	private function sweepInvites(): array {
 
@@ -360,9 +437,61 @@ abstract class AmapFixtureTest extends \Test {
 	 *
 	 * La connexion est rendue telle qu'elle était : ce que le test pèse ensuite est le membre qu'il
 	 * a choisi, pas celui au nom de qui le décor s'est monté.
+	 *
+	 * L'AMAP du décor se verrouille avant, même pour un rattachement à une autre : `create()` verrouille les
+	 * producteurs de l'AMAP pour les compter, et sur une AMAP qui n'en a aucun, le verrou porte sur l'intervalle de
+	 * l'index que les AMAP voisines partagent. Deux tests le tiendraient ensemble et s'interbloqueraient à l'insertion.
 	 */
 	protected function createProducer(Producer $eProducer, \user\User $eUser): void {
+
+		self::lockDecor();
+
 		$this->runAs($eUser, fn() => ProducerLib::create($eProducer));
+
+	}
+
+	/**
+	 * Les réglages de l'AMAP du décor, puis sa fiche, pris dans la transaction du test. Les autres décors écrivent les
+	 * réglages avant que le produit ne verrouille la fiche (`DistributionLib::lockAmap()`) : dans l'ordre inverse, deux
+	 * tests s'interbloquent.
+	 *
+	 * Un test qui écrit une autre ligne de l'AMAP (un membre, un adhérent, un producteur, la boutique, un point de retrait,
+	 * le site) l'appelle avant : les autres tests écrivent ces lignes en tenant déjà les réglages.
+	 *
+	 * Sans `DistributionLib::lockAmap()`, qui refuse cette transaction (`inCallerTransaction()`). Une base où aucun test n'a
+	 * encore posé le décor n'a pas ces lignes, et rien ne s'y verrouille.
+	 */
+	public static function lockDecor(): void {
+
+		// Lue par son nom sans verrou : le nom n'a pas d'index, et le verrou prendrait toutes les structures
+		$eStructureAmap = \structure\Structure::model()
+			->select('id')
+			->whereName(self::NAME_AMAP)
+			->get();
+
+		if($eStructureAmap->notEmpty()) {
+
+			// Verrouillés par leur identifiant, comme le produit les écrit : le verrou pris par l'AMAP passe d'abord par
+			// l'index de celle-ci, et s'interbloque avec un test qui tient déjà la ligne
+			$eConfiguration = Configuration::model()
+				->select('id')
+				->whereAmap($eStructureAmap)
+				->get();
+
+			Configuration::model()
+				->select('id')
+				->whereId($eConfiguration)
+				->option('for-update')
+				->get();
+
+			\structure\Structure::model()
+				->select('id')
+				->whereId($eStructureAmap)
+				->option('for-update')
+				->get();
+
+		}
+
 	}
 
 	/** Même raison que `createProducer()` : le retour repose la participation à la boutique. */
@@ -751,6 +880,11 @@ abstract class AmapFixtureTest extends \Test {
 		$view = $this->getView(...$this->getViewName($action));
 		new \ReflectionProperty(\ViewAction::class, 'view')->setValue($action, $view);
 
+		// Le gabarit de circuitscourts.fr change le nom du site dans les textes de tout le processus, où
+		// une passe de tests continue.
+		$variables = new \ReflectionProperty(\L::class, 'variables');
+		$variablesInitial = $variables->getValue();
+
 		$level = ob_get_level();
 		ob_start();
 
@@ -766,6 +900,8 @@ abstract class AmapFixtureTest extends \Test {
 				$rendered = ob_get_clean().$rendered;
 			}
 
+			$variables->setValue(NULL, $variablesInitial);
+
 		}
 
 		// Trois arguments : l'appelant attend le gabarit.
@@ -773,15 +909,18 @@ abstract class AmapFixtureTest extends \Test {
 
 			$dataAction = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
-			$template = $this->getTemplate($action, $view);
-			$template->setData($dataAction);
-
 			ob_start();
 
 			try {
+
+				$template = $this->getTemplate($action, $view);
+				$template->setData($dataAction);
+
 				new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $dataAction, $template);
+
 			} finally {
 				ob_end_clean();
+				$variables->setValue(NULL, $variablesInitial);
 			}
 
 		}
@@ -1050,31 +1189,35 @@ abstract class AmapFixtureTest extends \Test {
 
 	}
 
-	private function spawnRace(string $code): array {
+	protected function spawnRace(string $code): array {
+
+		// Un fichier pour les erreurs : un tube plein arrêterait le programme pendant que le test lit sa sortie
+		$file = tmpfile();
 
 		$process = proc_open(
 			['php', 'framework/lime.php', '-e', 'dev', '-r', 'eval(getenv(\'AMAP_RACE\'));'],
-			[1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+			[1 => ['pipe', 'w'], 2 => $file],
 			$pipes,
 			LIME_DIRECTORY,
 			['AMAP_RACE' => $code] + getenv()
 		);
 
-		return [$process, $pipes];
+		return [$process, $pipes, $file];
 
 	}
 
-	private function finishRace(array $spawned): string {
+	protected function finishRace(array $spawned): string {
 
-		[$process, $pipes] = $spawned;
+		[$process, $pipes, $file] = $spawned;
 
-		$output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+		$output = stream_get_contents($pipes[1]);
 
 		fclose($pipes[1]);
-		fclose($pipes[2]);
 		proc_close($process);
 
-		return $output;
+		rewind($file);
+
+		return $output.stream_get_contents($file);
 
 	}
 

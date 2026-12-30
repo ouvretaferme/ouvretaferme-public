@@ -1,6 +1,8 @@
 <?php
 namespace amap;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * L'annulation que le producteur a refusée (souscription-tenue, L4), close par le refus
  * (refus-sans-suite, le 04/12) : la souscription continue, le bureau n'a rien à régler, et le
@@ -24,6 +26,8 @@ namespace amap;
  * Lancement : dev/test package=amap file=SubscriptionRefusedCancel
  */
 class SubscriptionRefusedCancelTest extends SubscriptionFixtureTest {
+
+	use \mail\RefusedMailFixture;
 
 	const string EMAIL_MEMBER = 'zztest-refus-adherent@example.org';
 
@@ -116,14 +120,13 @@ class SubscriptionRefusedCancelTest extends SubscriptionFixtureTest {
 
 		\mail\MailSetting::$devSendOnly = array_merge([self::EMAIL_MEMBER], $emailsBureau);
 		\util\CurlLib::setLocked(TRUE);
-		set_error_handler(fn(int $code, string $message): bool => str_contains($message, 'HTTP requests are locked'));
+		$this->expectRefusedMail();
 
 		$emailLast = (int)\mail\Email::model()->getValue(new \Sql('MAX(id)', 'int'));
 
 		try {
 			$this->refused(SubscriptionRequestLib::getWaitingBySubscription($eSubscription));
 		} finally {
-			restore_error_handler();
 			\util\CurlLib::setLocked(FALSE);
 		}
 

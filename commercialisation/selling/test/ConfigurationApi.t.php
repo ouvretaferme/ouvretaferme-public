@@ -151,8 +151,9 @@ class ConfigurationApiTest extends \dev\ApiTest {
 
 	/**
 	 * Les autres réglages des ventes ont leur page, et l'API ne les écrit pas : nommé dans `properties`, un réglage
-	 * hors de la caisse est refusé, et dans un corps complet, ignoré comme toute clé connue que la route n'écrit pas
-	 * (`ModuleApi::validateBodyProperties()`). Les valeurs passent par build().
+	 * hors de la caisse est refusé. Dans un corps complet, il est ignoré : la ressource redéfinit sa liste, et la garde ne
+	 * refuse une clé que la lecture ne rend pas que sur une liste fixe (`ModuleApi::validateBodyProperties()`). Les valeurs
+	 * passent par build().
 	 */
 	public function testUpdateRefusesWhatThePageRefuses(): void {
 
@@ -185,6 +186,38 @@ class ConfigurationApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(200, $response['status'], json_encode($response['body']));
 		$this->assertEquals($valuesBefore['invoicePrefix'], $this->getValues()['invoicePrefix'], 'le préfixe envoyé avec le corps complet est ignoré');
+
+	}
+
+	/**
+	 * L'arrondi automatique n'existe qu'avec l'arrondi. L'API écrit chaque colonne seule : couper l'arrondi sans
+	 * l'automatique, ou allumer l'automatique sans l'arrondi, garderait une caisse arrondie que le réglage dit coupée.
+	 * Les deux colonnes envoyées ensemble passent, comme le choix unique du formulaire.
+	 */
+	public function testRoundAutoNeedsRound(): void {
+
+		$response = $this->callApi('PUT', 'sellingConfiguration', $this->getMarketBody());
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+
+		$valuesBefore = $this->getValues();
+
+		$response = $this->callApi('PUT', 'sellingConfiguration', ['properties' => ['marketRound'], 'marketRound' => FALSE]);
+		$this->assertEquals(['Configuration::marketRound.auto'], array_column($response['body'], 'code'), 'l\'arrondi coupé seul, l\'automatique resté en place');
+		$this->assertEquals($valuesBefore, $this->getValues(), 'rien n\'est écrit');
+
+		$response = $this->callApi('PUT', 'sellingConfiguration', ['properties' => ['marketRound', 'marketRoundAuto'], 'marketRound' => FALSE, 'marketRoundAuto' => TRUE]);
+		$this->assertEquals(['Configuration::marketRoundAuto.round'], array_column($response['body'], 'code'), 'l\'automatique sans l\'arrondi, dans un même envoi');
+
+		$response = $this->callApi('PUT', 'sellingConfiguration', ['properties' => ['marketRound', 'marketRoundAuto'], 'marketRound' => FALSE, 'marketRoundAuto' => FALSE]);
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals(Configuration::ROUND_NO, $this->getConfiguration()->getRoundMode(), 'les deux coupés ensemble');
+
+		$response = $this->callApi('PUT', 'sellingConfiguration', ['properties' => ['marketRoundAuto'], 'marketRoundAuto' => TRUE]);
+		$this->assertEquals(['Configuration::marketRoundAuto.round'], array_column($response['body'], 'code'), 'l\'automatique allumé seul, l\'arrondi coupé en base');
+
+		$response = $this->callApi('PUT', 'sellingConfiguration', ['properties' => ['marketRound'], 'marketRound' => TRUE]);
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals(Configuration::ROUND_BUTTON, $this->getConfiguration()->getRoundMode(), 'l\'arrondi au bouton allumé seul');
 
 	}
 

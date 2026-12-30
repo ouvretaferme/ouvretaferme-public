@@ -126,7 +126,7 @@ class MinifyLib {
 			$version = basename($directory);
 
 			if(\Asset::getVersion() !== $version) {
-				exec('rm -rf '.$directory);
+				remove_tree($directory);
 			}
 
 		}

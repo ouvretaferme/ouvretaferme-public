@@ -2,9 +2,9 @@
 namespace amap;
 
 /**
- * Qui livre chaque date, sur les deux écrans qui le disent au bureau : l'accueil de l'AMAP, une date
- * par diapositive avec tous ses producteurs (amap-oeil-neuf, retours du 29/10, direction A), et
- * l'écran des distributions, qui les nomme sur la fiche de la distribution du moment.
+ * Qui livre chaque date, sur les deux écrans qui le disent au bureau : l'accueil de l'AMAP, où la
+ * prochaine date nomme tous ses producteurs (`DashboardMonth` tient le mois), et l'écran des
+ * distributions, qui les nomme sur la fiche de la distribution du moment.
  *
  * Ce qui s'y prouve :
  *
@@ -46,7 +46,7 @@ class DistributionHolderShownTest extends DutyFixtureTest {
 		$this->assertEquals(
 			array_map(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'], [$eDistribution1, $eDistribution2, $eDistribution3, $eDistribution4]),
 			array_column($values['distributions'], 'date'),
-			'l\'accueil ne montre pas les quatre prochaines dates dans l\'ordre'
+			'l\'accueil ne reçoit pas les quatre prochaines dates dans l\'ordre'
 		);
 		$this->assertEquals(
 			[
@@ -220,24 +220,6 @@ class DistributionHolderShownTest extends DutyFixtureTest {
 		}
 
 		DistributionHolderLib::synchronizeByProducer($eProducer, $cDistributionDesignable, $cDistribution);
-
-	}
-
-	/** Un producteur rattaché à l'AMAP du semis, comme le fait `DistributionHolderTest`. */
-	private function link(int $structure): Producer {
-
-		$eProducer = new Producer([
-			'amap' => $this->getStructure($this->amap),
-			'producer' => $this->getStructure($structure),
-			'user' => $this->getUser($this->userProducer)
-		]);
-
-		ProducerLib::create($eProducer);
-
-		return Producer::model()
-			->select(Producer::getSelection())
-			->whereId($eProducer['id'])
-			->get();
 
 	}
 

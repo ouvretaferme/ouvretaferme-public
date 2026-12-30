@@ -14,6 +14,12 @@ namespace learning;
  *
  * Le pied ne porte pas la page : elle se numérote sur chaque page par le gabarit de Puppeteer
  * (`PdfUi::getPagingFooter()`), comme le relevé.
+ *
+ * Une date en émargement électronique rend la même feuille, signée (planche du 18/12) : chaque case
+ * porte la signature de sa demi-journée et son heure, sans les lignes des non inscrits, puis la
+ * contresignature de l'encadrement, l'empreinte de la clôture et celle de la dernière ligne du journal
+ * d'audit en pied, le journal se téléchargeant à part en CSV (`DateSigningLogUi::getExport()`). Les figures du haut, libellé d'abord, horaires par demi-journée et
+ * adresse sous le nom du lieu, valent pour les deux feuilles.
  */
 class SheetUi {
 
@@ -27,9 +33,10 @@ class SheetUi {
 	 *
 	 * @param array<string, string[]> $halfDays
 	 */
-	public function get(Date $eDate, \Collection $cDateEnrollment, \Collection $cStaff, \structure\Structure $eStructureCommunity, array $halfDays, string $issuedAt): string {
+	public function get(Date $eDate, \Collection $cDateEnrollment, \Collection $cStaff, \structure\Structure $eStructureCommunity, array $halfDays, string $issuedAt, ?bool $verified = NULL): string {
 
 		$eCourse = $eDate['course'];
+		$signed = $eDate->isSigningElectronic();
 
 		$columns = array_sum(array_map(count(...), $halfDays));
 
@@ -38,7 +45,7 @@ class SheetUi {
 		$h = \main\PdfUi::getPage('15mm 18mm');
 
 		$h .= \main\PdfUi::getHeader();
-		$h .= \main\PdfUi::getStructure($eStructureCommunity, s("Feuille d'émargement"), encode($eCourse['name']));
+		$h .= \main\PdfUi::getStructure($eStructureCommunity, $signed ? s("Feuille d'émargement signée") : s("Feuille d'émargement"), encode($eCourse['name']));
 
 		// Seules les séances en présentiel se signent (lot date-mixte) : la feuille ne dit qu'elles,
 		// ses colonnes venant de `DateLib::getHalfDays()`, qui ne compte qu'elles aussi.
@@ -53,10 +60,10 @@ class SheetUi {
 			}
 
 			$days[$eDateSequence->getDay()] = TRUE;
-			$hours[DateUi::getHours($eDateSequence)] = TRUE;
+			$hours[self::getShortHours($eDateSequence)] = TRUE;
 			// Une séance reprise d'une date d'avant le lieu obligatoire peut ne pas en porter.
 			if($eDateSequence['place'] !== NULL) {
-				$places[encode($eDateSequence['place'])] = TRUE;
+				$places[$eDateSequence['place']] = TRUE;
 			}
 
 		}
@@ -65,14 +72,14 @@ class SheetUi {
 
 		$figures = [
 			[$this->getDays($days), (count($days) > 1) ? s("Dates") : s("Date")],
-			[implode(s(", puis "), array_keys($hours)), s("Horaires")],
+			[implode('<br>', array_keys($hours)), s("Horaires")],
 		];
 
 		if($places !== []) {
-			$figures[] = [implode(s(", puis "), array_keys($places)), (count($places) > 1) ? s("Lieux") : s("Lieu")];
+			$figures[] = $this->getPlaces(array_keys($places));
 		}
 
-		$h .= \main\PdfUi::getFigures($figures);
+		$h .= $this->getFigures($figures);
 
 		if($cStaff->notEmpty()) {
 			$h .= '<p class="pdf-lede">'.$this->getStaffLede($cStaff).'</p>';
@@ -92,22 +99,30 @@ class SheetUi {
 			$h .= '<tbody>';
 				$h .= $this->getGroup(s("Stagiaires"), $columns);
 				foreach($cDateEnrollment as $eDateEnrollment) {
-					$h .= $this->getLine('<b>'.$eDateEnrollment->getName().'</b><div class="util-annotation">'.DateEnrollmentUi::getStructure($eDateEnrollment).'</div>', $columns);
+					$name = '<b>'.$eDateEnrollment->getName().'</b><div class="util-annotation">'.DateEnrollmentUi::getStructure($eDateEnrollment).'</div>';
+					$h .= $signed ? $this->getSignedLine($name, $halfDays, $eDateEnrollment['signatures']) : $this->getLine($name, $columns);
 				}
 			$h .= '</tbody>';
 
 			// Un groupe que l'impression garde d'un seul tenant : son titre ne finit pas seul en bas de page.
-			$h .= '<tbody class="util-print-break-inside-avoid">';
-				$h .= $this->getGroup(s("Non inscrits"), $columns);
-				$h .= str_repeat($this->getLine('', $columns), 3);
-			$h .= '</tbody>';
+			// En électronique, personne ne signe sans être inscrit : l'équipe ajoute la personne d'abord.
+			if($signed === FALSE) {
+				$h .= '<tbody class="util-print-break-inside-avoid">';
+					$h .= $this->getGroup(s("Non inscrits"), $columns);
+					$h .= str_repeat($this->getLine('', $columns), 3);
+				$h .= '</tbody>';
+			}
 
-			if($cStaff->notEmpty()) {
+			if($cStaff->notEmpty() or $signed) {
 
 				$h .= '<tbody class="util-print-break-inside-avoid">';
 					$h .= $this->getGroup(s("Encadrants"), $columns);
 					foreach($cStaff as $eStaff) {
-						$h .= $this->getLine('<b>'.encode($eStaff['supervisor']['name']).'</b><div class="util-annotation">'.encode(mb_ucfirst($eStaff['role'])).'</div>', $columns);
+						$staff = '<b>'.encode($eStaff['supervisor']['name']).'</b><div class="util-annotation">'.encode(mb_ucfirst($eStaff['role'])).'</div>';
+						$h .= $signed ? '<tr><td>'.$staff.'</td><td colspan="'.$columns.'"></td></tr>' : $this->getLine($staff, $columns);
+					}
+					if($signed and $eDate['eDateSignatureCounter']->notEmpty()) {
+						$h .= $this->getCounterLine($eDate['eDateSignatureCounter'], $columns);
 					}
 				$h .= '</tbody>';
 
@@ -117,10 +132,153 @@ class SheetUi {
 
 		$h .= \main\PdfUi::getFooter(
 			$eStructureCommunity,
-			note: s("Feuille éditée le {date}.", ['date' => \util\DateUi::numeric($issuedAt, \util\DateUi::DATE)])
+			note: $signed ? $this->getSignedNote($eDate, $issuedAt, $verified) : s("Feuille éditée le {date}.", ['date' => \util\DateUi::numeric($issuedAt, \util\DateUi::DATE)])
 		);
 
 		return $h;
+
+	}
+
+	/**
+	 * Les figures du haut, le libellé avant la valeur et plus petites que celles des autres documents : les
+	 * horaires et l'adresse y tiennent sur plusieurs lignes.
+	 */
+	protected function getFigures(array $figures): string {
+
+		$h = '<div class="pdf-figures pdf-figures-compact">';
+
+			foreach($figures as $figure) {
+				$h .= '<div>';
+					$h .= '<div class="pdf-figure-label">'.encode($figure[1]).'</div>';
+					$h .= '<div class="pdf-figure-value">'.$figure[0].'</div>';
+					if(isset($figure[2])) {
+						$h .= '<div class="pdf-figure-annotation">'.$figure[2].'</div>';
+					}
+				$h .= '</div>';
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le lieu, son nom en valeur et son adresse en petit dessous, la partie après la première virgule de ce
+	 * que l'équipe a saisi. Plusieurs lieux se disent par leur nom seul.
+	 *
+	 * @param string[] $places
+	 */
+	protected function getPlaces(array $places): array {
+
+		if(count($places) > 1) {
+			return [implode('<br>', array_map(fn(string $place) => encode(explode(',', $place, 2)[0]), $places)), s("Lieux")];
+		}
+
+		$parts = explode(',', $places[0], 2);
+
+		return [encode(trim($parts[0])), s("Lieu"), (count($parts) === 2) ? encode(trim($parts[1])) : NULL];
+
+	}
+
+	/**
+	 * « 8h30-12h », les heures d'une séance au plus court.
+	 */
+	public static function getShortHours(DateSequence $eDateSequence): string {
+
+		$format = function(string $datetime): string {
+
+			$hour = (int)substr($datetime, 11, 2);
+			$minute = substr($datetime, 14, 2);
+
+			return $hour.'h'.(($minute === '00') ? '' : $minute);
+
+		};
+
+		return $format($eDateSequence['startAt']).'-'.$format($eDateSequence['endAt']);
+
+	}
+
+	/**
+	 * Une ligne signée : chaque case porte la signature de sa demi-journée et son heure, le rattrapage dit
+	 * comme tel, ou « Non signé ».
+	 *
+	 * @param array<string, DateSignature> $signatures par clé `DateSignature::getSlotKey()`
+	 */
+	protected function getSignedLine(string $name, array $halfDays, array $signatures): string {
+
+		$h = '<tr><td>'.$name.'</td>';
+
+			foreach($halfDays as $day => $halves) {
+
+				foreach($halves as $half) {
+
+					$eDateSignature = $signatures[DateSignature::getSlotKey($day, $half)] ?? new DateSignature();
+
+					$h .= '<td class="pdf-sheet-sign">';
+
+						if($eDateSignature->empty()) {
+							$h .= '<span class="util-annotation">'.s("Non signé").'</span>';
+						} else {
+							$h .= DateSignatureUi::getSvg($eDateSignature, 'pdf-sheet-signature');
+							$h .= '<div class="util-annotation">'.($eDateSignature['late']
+								? s("Rattrapage {date} {time}", ['date' => \util\DateUi::numeric($eDateSignature['signedAt'], \util\DateUi::DAY_MONTH), 'time' => \util\DateUi::textual($eDateSignature['signedAt'], \util\DateUi::TIME_HOUR_MINUTE)])
+								: \util\DateUi::textual($eDateSignature['signedAt'], \util\DateUi::TIME_HOUR_MINUTE)).'</div>';
+						}
+
+					$h .= '</td>';
+
+				}
+
+			}
+
+		$h .= '</tr>';
+
+		return $h;
+
+	}
+
+	protected function getCounterLine(DateSignature $eDateSignature, int $columns): string {
+
+		$h = '<tr>';
+			$h .= '<td><b>'.encode($eDateSignature['name']).'</b><div class="util-annotation">'.s("Contresigne la feuille").'</div></td>';
+			$h .= '<td colspan="'.$columns.'" class="pdf-sheet-sign">';
+				$h .= DateSignatureUi::getSvg($eDateSignature, 'pdf-sheet-signature');
+				$h .= '<div class="util-annotation">'.s("{date} {time}", ['date' => \util\DateUi::numeric($eDateSignature['signedAt'], \util\DateUi::DATE), 'time' => \util\DateUi::textual($eDateSignature['signedAt'], \util\DateUi::TIME_HOUR_MINUTE)]).'</div>';
+			$h .= '</td>';
+		$h .= '</tr>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le pied d'une feuille signée : la clôture, l'empreinte groupée par quatre caractères, et ce que la
+	 * vérification a rendu au moment de l'édition.
+	 */
+	protected function getSignedNote(Date $eDate, string $issuedAt, ?bool $verified): string {
+
+		if($eDate['signingClosedAt'] === NULL) {
+			return s("Feuille signée électroniquement dans Ouvretaferme, éditée le {date} avant sa clôture.", ['date' => \util\DateUi::numeric($issuedAt, \util\DateUi::DATE)]);
+		}
+
+		$eDate->expects(['signingLogLast']);
+
+		$note = s("Signée électroniquement dans Ouvretaferme, close le {date} à {time}. Empreinte SHA-256 de la feuille : {hash}.", [
+			'date' => \util\DateUi::numeric($eDate['signingClosedAt'], \util\DateUi::DATE),
+			'time' => \util\DateUi::textual($eDate['signingClosedAt'], \util\DateUi::TIME_HOUR_MINUTE),
+			'hash' => implode(' ', str_split($eDate['signingHash'], 4)),
+		]);
+
+		$note .= ' '.($verified
+			? s("Empreintes vérifiées le {date}.", ['date' => \util\DateUi::numeric($issuedAt, \util\DateUi::DATE)])
+			: s("La vérification du {date} a trouvé des signatures ou un journal différents de ceux de la clôture.", ['date' => \util\DateUi::numeric($issuedAt, \util\DateUi::DATE)]));
+
+		if($eDate['signingLogLast'] !== NULL) {
+			$note .= ' '.s("Empreinte de la dernière ligne du journal à l'édition : {hash}.", ['hash' => implode(' ', str_split($eDate['signingLogLast'], 4))]);
+		}
+
+		return $note;
 
 	}
 

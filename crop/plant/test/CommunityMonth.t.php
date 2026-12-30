@@ -36,7 +36,7 @@ class CommunityMonthTest extends \Test {
 
 	public function testBackReturnsToThePanelOnlyWithASeason(): void {
 
-		$eStructure = new \structure\Structure(['id' => 1]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 1]);
 
 		$this->assertEquals('/series/series:createFrom?structure=1&season=2026', CommunityMonthUi::urlBack($eStructure, ['seasonCreate' => 2026, 'month' => 3]));
 		$this->assertEquals(CommunityUi::urlHome($eStructure, ['month' => 3]), CommunityMonthUi::urlBack($eStructure, ['seasonCreate' => NULL, 'month' => 3]));
@@ -45,7 +45,7 @@ class CommunityMonthTest extends \Test {
 
 	public function testHomeKeepsTheSeasonOfThePanel(): void {
 
-		$eStructure = new \structure\Structure(['id' => 1]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 1]);
 
 		$this->assertTrue(str_contains(CommunityUi::urlHome($eStructure, ['month' => 3, 'seasonCreate' => 2027]), 'seasonCreate=2027'));
 		$this->assertFalse(str_contains(CommunityUi::urlHome($eStructure, ['month' => 3, 'seasonCreate' => NULL]), 'seasonCreate'));
@@ -143,7 +143,8 @@ class CommunityMonthTest extends \Test {
 				'type' => \structure\Structure::PRODUCER,
 				'membership' => TRUE,
 				'consentData' => TRUE,
-				'cProduction' => new \Collection([new \structure\Production(['fqn' => $production])]),
+				// `getAll()` et non `getByFqn()`, qui lirait la base dans la fenêtre où le test compte les requêtes
+				'cProduction' => new \Collection([new \structure\Production(['fqn' => $production, 'production' => \reference\ProductionLib::getAll()[$production]])]),
 			]);
 
 			$this->assertEquals([], CommunityMonthLib::getPlan($eStructure, 3));

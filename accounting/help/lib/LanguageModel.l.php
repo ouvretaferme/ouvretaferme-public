@@ -36,50 +36,7 @@ class LanguageModelLib {
 	 */
 	private static function getRelay(): array {
 
-		return self::$relay ??= self::check(self::notify('getRelay'));
-
-	}
-
-	/**
-	 * Refuse deux lectures, une opération que OPERATIONS ne connaît pas, une opération qui n'est pas une
-	 * closure et une opération manquante. Pure, pour être éprouvée sur des déclarations construites par un
-	 * test sans toucher au registre chargé.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one language model relay can be declared, '.count($declarations).' are');
-		}
-
-		$relay = first($declarations);
-
-		foreach($relay as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Language model relay operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Language model relay operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $relay) === FALSE) {
-				throw new \Exception('Language model relay operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $relay;
+		return self::$relay ??= self::notifyService('getRelay', self::OPERATIONS);
 
 	}
 

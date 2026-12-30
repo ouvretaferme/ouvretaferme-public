@@ -18,7 +18,7 @@ namespace proof;
  * - à l'engagement, le panneau refuse un règlement au 401 ou au 404 que ne couvrent ni la dette du tiers, à-nouveau
  *   sans tiers de son sous-compte compris, ni les à-nouveaux sans tiers du collectif, sauf avant la clôture d'un
  *   exercice précédent tenu en trésorerie, et « Repartir de » ne propose pas une opération qui n'était qu'un tel
- *   règlement.
+ *   règlement ; le refus nomme le fournisseur quand il est seul à découvert, avec son solde et le règlement.
  *
  * Lancement : dev/test package=proof file=WritingAttached
  */
@@ -289,6 +289,39 @@ class WritingAttachedTest extends ProofFixtureTest {
 		$this->assertEquals([$hashReported, 'REP-2', FALSE], [$eOperationReported['hash'], $eOperationReported['document'], $eOperationReported['isDocument']], $regime.' : un à-nouveau reporté avec un autre se lit à son seul montant');
 		$this->assertTrue(\preaccounting\BankLib::getOpenInvoice($eThirdPartyReported, 300.0, \journal\Operation::CREDIT, 'REP-2')['isDocument'], $regime.' : et par sa pièce');
 		$this->assertTrue(\preaccounting\BankLib::getOpenInvoice($eThirdPartyReported, 301.0, \journal\Operation::CREDIT, 'REP-2')['isDocument'], $regime.' : la pièce reconnaît la facture même à un autre montant');
+
+		// Le refus nomme le fournisseur seul à découvert, avec son solde et le règlement, dépassé par le reliquat
+		// que le décor peut porter au collectif
+		$delta = max(\journal\ThirdPartyBalanceLib::getSupplierCollectiveBalance('test'), 0.0);
+
+		$eThirdPartyNone = $this->createThirdPartyByName('Fournisseur sans facture '.uniqid());
+		$this->assertEquals([$eThirdPartyNone['id'], 0.0, round(100 + $delta, 2)], $this->getSupplierDebtArguments([[$eThirdPartyNone, 100 + $delta]]), $regime.' : sans facture, le refus nomme le fournisseur, à solde nul');
+
+		$eThirdPartyAhead = $this->createThirdPartyByName('Fournisseur déjà réglé '.uniqid());
+		$this->createGroup(30.0, 'Règlement', '2026-10-10', [
+			[self::SUPPLIER, \journal\Operation::DEBIT],
+			[\account\AccountSetting::BANK_ACCOUNT_CLASS, \journal\Operation::CREDIT],
+		], $eThirdPartyAhead);
+		$this->assertEquals([$eThirdPartyAhead['id'], -30.0, round(50 + $delta, 2)], $this->getSupplierDebtArguments([[$eThirdPartyAhead, 50 + $delta]]), $regime.' : des règlements qui dépassent ses factures, le refus dit de combien');
+
+		$eThirdPartyShort = $this->createThirdPartyByName('Fournisseur à découvert '.uniqid());
+		$this->createInvoice($eThirdPartyShort, 40.0);
+		$this->assertEquals([$eThirdPartyShort['id'], 40.0, round(100 + $delta, 2)], $this->getSupplierDebtArguments([[$eThirdPartyShort, 100 + $delta]]), $regime.' : une dette plus courte que le règlement, le refus dit ce qui reste dû');
+
+		$this->assertEquals([], $this->getSupplierDebtArguments([[new \thirdParty\ThirdParty(), 100 + $delta]]), $regime.' : une ligne sans tiers garde le refus sans montant');
+		$this->assertEquals([], $this->getSupplierDebtArguments([[$eThirdPartyNone, 100 + $delta], [$eThirdPartyShort, 100 + $delta]]), $regime.' : deux fournisseurs à découvert gardent le refus sans montant');
+		$this->assertEquals([$eThirdPartyShort['id'], 40.0, round(100 + $delta, 2)], $this->getSupplierDebtArguments([[$eThirdPartyShort, 100 + $delta], [$eThirdPartyAhead, -10.0]]), $regime.' : un fournisseur crédité dans la même saisie ne compte pas parmi ceux à découvert');
+
+		// Le compte d'acompte que le refus propose, 4091, n'est pas jugé : le règlement y passe sans facture
+		$fw = new \FailWatch();
+		\bank\CashflowLib::checkSupplierDebt($this->getFinancialYear(), new \Collection([new \journal\Operation([
+			'hash' => 'test'.uniqid(),
+			'accountLabel' => \account\AccountLabelLib::pad('4091'),
+			'thirdParty' => $eThirdPartyNone,
+			'type' => \journal\Operation::DEBIT,
+			'amount' => round(100 + $delta, 2),
+		])]));
+		$this->assertEquals([], $this->getFailNames($fw), $regime.' : l\'acompte au 4091 passe sans facture');
 
 		// L'exercice précédent ouvert et tenu en trésorerie : rien ne se juge
 		[, $eCashflowSwitch, $eThirdPartySwitch] = $this->createAttached($hasVat);
@@ -873,10 +906,7 @@ class WritingAttachedTest extends ProofFixtureTest {
 
 	}
 
-	/**
-	 * Les refus de la saisie depuis la fiche, par checkJournal(), qui la juge avant d'écrire. Pas par l'action :
-	 * son refus annule la transaction entière (`Module::rollBack()`, sans savepoint), celle du test comprise.
-	 */
+	/** Les refus de la saisie depuis la fiche, par checkJournal(), qui la juge avant d'écrire. */
 	private function checkJournal(Proof $eProof, \thirdParty\ThirdParty $eThirdParty, ?string $accountPayer, string $paidBy = self::SUPPLIER, float $amountDelta = 0.0): array {
 
 		$input = $this->getJournalInput($eProof, $eThirdParty, $accountPayer, $paidBy, $amountDelta);
@@ -886,8 +916,10 @@ class WritingAttachedTest extends ProofFixtureTest {
 
 		$fw = new \FailWatch();
 
-		// La transaction du test tient lieu de celle de doCreate, où checkJournal() pose ses verrous
-		WritingLib::checkJournal($eStructure, $eProof['id'], $paidBy, $input);
+		// La transaction de doCreate, où checkJournal() pose ses verrous
+		\journal\Operation::model()->beginTransaction();
+		WritingLib::checkJournal($eStructure, $eProof['id'], $paidBy, $input, forUpdate: TRUE);
+		\journal\Operation::model()->commit();
 
 		return $this->getFailNames($fw);
 
@@ -907,6 +939,52 @@ class WritingAttachedTest extends ProofFixtureTest {
 		])]));
 
 		return $this->getFailNames($fw);
+
+	}
+
+	/**
+	 * Ce que le refus de checkSupplierDebt() transmet à son message, sur des lignes 401 au débit (au crédit pour un
+	 * montant négatif) : l'id du fournisseur, son solde et le règlement, ou rien pour le refus générique. Le message
+	 * se rend aussi, pour qu'un argument mal typé échoue ici plutôt qu'à l'écran.
+	 */
+	private function getSupplierDebtArguments(array $lines): ?array {
+
+		$fw = new \FailWatch();
+
+		$hash = 'test'.uniqid();
+		$operations = [];
+
+		foreach($lines as [$eThirdParty, $amount]) {
+			$operations[] = new \journal\Operation([
+				'hash' => $hash,
+				'accountLabel' => \account\AccountLabelLib::pad(self::SUPPLIER),
+				'thirdParty' => $eThirdParty,
+				'type' => ($amount > 0) ? \journal\Operation::DEBIT : \journal\Operation::CREDIT,
+				'amount' => round(abs($amount), 2),
+			]);
+		}
+
+		\bank\CashflowLib::checkSupplierDebt($this->getFinancialYear(), new \Collection($operations));
+
+		$fails = $fw->get();
+
+		if($this->assertEquals(1, count($fails), 'contrôle du décor : un seul refus') === FALSE) {
+			return NULL;
+		}
+
+		[$package, $failName, $arguments] = $fails[0];
+
+		$message = $fw->getMessage($package, $failName, $arguments);
+		$this->assertTrue(is_string($message), 'contrôle du rendu : le message se compose de ces arguments');
+
+		if($arguments === []) {
+			return [];
+		}
+
+		// Le lien mène au grand livre du seul fournisseur nommé, sur la classe 401 qui porte sa dette
+		$this->assertTrue(str_contains($message, '/grand-livre?accountLabel='.self::SUPPLIER.'&thirdParty='.$arguments[0]['id'].'"'), 'le message mène au grand livre du fournisseur');
+
+		return [$arguments[0]['id'], $arguments[1], $arguments[2]];
 
 	}
 

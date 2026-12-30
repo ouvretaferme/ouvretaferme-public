@@ -173,7 +173,7 @@ Proof:
   customFolder: ?proof\Folder # Dossier libre où la structure range le justificatif, exclusif de folder (DL-2), NULL hors dossier libre
   email: ?proof\Email # Reçu par e-mail (E-6) ; NULL : déposé
   bankImport: ?bank\Import # Relevé bancaire envoyé dans les imports de la banque : l'import qu'il a fait naître, dont le statut et le refus de lecture se lisent sur lui ; NULL tant qu'il n'est pas parti
-  bankImportRefusal: ?enum(ACCOUNT, REAL_SERVICE, TEST, SIZE, FORMAT, LOCKED, UNREADABLE, PAGES, FILES, IMPORTED) # Pourquoi le relevé bancaire n'est pas parti : ACCOUNT, aucun compte actif désigné ; IMPORTED, le même fichier déjà importé sur le compte sans que son import se retrouve ; les autres, le refus de l'import au dépôt (Import::pdfRealService à Import::pdfFiles) ; NULL une fois parti
+  bankImportRefusal: ?enum(ACCOUNT, REAL_SERVICE, TEST, SIZE, FORMAT, LOCKED, UNREADABLE, PAGES, FILES, IMPORTED, IGNORED) # Pourquoi le relevé bancaire n'est pas parti : ACCOUNT, aucun compte désigné, un compte que personne n'a validé pour cet expéditeur, ou un autre IBAN du relevé qui est ignoré ; IMPORTED, le même fichier déjà importé sur le compte sans que son import se retrouve ; les autres, le refus de l'import au dépôt (Import::pdfRealService à Import::pdfFiles) ; IGNORED, une personne a choisi « Ignorer » sur ce relevé ou sur un relevé du même expéditeur et du même IBAN ; NULL une fois parti
   payer: ?enum(STRUCTURE, DEPOSITOR) # Qui a payé (Q2 B) : un moyen de paiement de la structure, ou le membre qui l'a déposé, de son argent ; NULL : sans réponse, le cas de tout dépôt depuis que le dépôt ne pose plus la question (2026-12-12) ; la fiche change une réponse sans la rendre à NULL
   deletedAt: ?datetime
   createdAt: datetime = SPECIAL(now)
@@ -195,6 +195,17 @@ Proof:
     ["email"],
     ["bankImport"],
     ["createdBy"]
+  ]
+
+# Un expéditeur et un IBAN dont les relevés bancaires ne sont plus proposés à l'import (« Ignorer »). Ni l'adresse ni
+# l'IBAN n'y sont écrits.
+StatementIgnored:
+  id: serial32
+  senderIban: textFixed(8, 8) @charset(ascii) # Début du sha256 de l'adresse en minuscules et de l'IBAN
+  createdAt: datetime = SPECIAL(now)
+  createdBy: ?user\User = SPECIAL(user)
+  UNIQUE: [
+    ["senderIban"]
   ]
 
 # Une opération bancaire, une ligne de caisse ou un groupe d'écritures saisi à la main proposé pour un

@@ -134,7 +134,7 @@ class FecReplayLib {
 
 	/**
 	 * Le compte du cahier et la date à partir de laquelle ses mouvements se reprennent : le lendemain
-	 * de sa clôture, jamais avant son solde initial.
+	 * de sa clôture, jamais avant son solde initial, dont la date vaut pour un cahier jamais clos.
 	 *
 	 * @return array{accountLabel: string, fromDate: string}
 	 */
@@ -142,7 +142,9 @@ class FecReplayLib {
 
 		return [
 			'accountLabel' => \account\AccountLabelLib::pad($eRegister['accountNumber']),
-			'fromDate' => max($eCashInitial['date'], date('Y-m-d', strtotime($eRegister['closedAt'].' + 1 DAY'))),
+			'fromDate' => ($eRegister['closedAt'] === NULL) ?
+				$eCashInitial['date'] :
+				max($eCashInitial['date'], date('Y-m-d', strtotime($eRegister['closedAt'].' + 1 DAY'))),
 		];
 
 	}

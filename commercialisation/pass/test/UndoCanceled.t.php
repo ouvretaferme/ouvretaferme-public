@@ -71,33 +71,42 @@ class UndoCanceledTest extends WalletFixtureTest {
 
 	}
 
-	// La carte arrêtée par la résiliation le reste, et la passe de nuit ne retire pas celle d'un abonnement remis
+	/**
+	 * La carte arrêtée par la résiliation le reste, et la passe de nuit ne retire pas celle d'un abonnement remis en cours,
+	 * dont une échéance reste à régler : 15 € réglés sur les 22,50 € que doivent ses trois livraisons.
+	 */
 	public function testCard(): void {
 
-		$ePass = $this->createCanceledCount(card: TRUE);
+		$ePass = $this->createCanceledCount(end: 3, card: TRUE, payments: 2);
+
+		$this->assertEquals([[15.0, TRUE], [7.5, FALSE]], $this->readPayments($ePass), 'décor : la seconde échéance, ramenée à ce qui reste dû, à régler');
 
 		$card = $this->getCard($ePass);
 		$this->assertTrue($card['cardStoppedAt'] !== NULL, 'décor : la résiliation a arrêté la carte');
 
-		$this->assertTrue($this->done($ePass, 1));
-		$this->assertTrue($this->undo($ePass, 1));
+		foreach([1, 2, 3] as $position) {
+			$this->assertTrue($this->done($ePass, $position), 'décor : livraison '.$position.' faite');
+		}
+
+		$this->assertEquals(Pass::CANCELED, PassLib::getById($ePass['id'])['status'], 'décor : la dernière clôt le résilié');
+
+		$this->assertTrue($this->undo($ePass, 3));
 		$this->assertEquals($card, $this->getCard($ePass), 'la carte telle qu\'avant le marquage');
 
-		// Une carte posée après la résiliation (`Pass::acceptCard()`), encore active : la passe de nuit l'a lue résiliée.
-		// Sans PassLib : la pose passe par le prestataire, que ce test n'appelle pas, et `build()` n'a rien à juger ici
-		Pass::model()->update($ePass, ['cardStoppedAt' => NULL]);
+		// Une carte encore active, que la passe de nuit a lue sur l'abonnement résilié
+		$this->putCardInvoiced($ePass);
 
-		$this->assertFalse(PassLib::stopCard(PassLib::getById($ePass['id'], Pass::getSelection()), ifCanceled: TRUE), 'remis en cours : rien d\'arrêté');
+		$this->assertFalse(PassLib::stopCard(PassLib::getById($ePass['id'], Pass::getSelection()), ifUnused: TRUE), 'remis en cours : rien d\'arrêté');
 		$this->assertEquals(NULL, $this->getCard($ePass)['cardStoppedAt'], 'la carte reste');
 
-		$this->assertTrue($this->done($ePass, 1), 'refaite, il redevient résilié');
-		$this->assertTrue(PassLib::stopCard(PassLib::getById($ePass['id'], Pass::getSelection()), ifCanceled: TRUE), 'témoin : résilié, la carte s\'arrête');
+		$this->assertTrue($this->done($ePass, 3), 'refaite, il redevient résilié');
+		$this->assertTrue(PassLib::stopCard(PassLib::getById($ePass['id'], Pass::getSelection()), ifUnused: TRUE), 'témoin : résilié, la carte s\'arrête, même avec une échéance à régler');
 
 	}
 
 	/**
-	 * La passe de nuit retire toujours la carte d'un abonnement en cours dont toutes les échéances sont réglées : la
-	 * relecture du statut ne vaut que pour celui qu'elle a lu résilié avec une échéance non réglée (`stopCard()`).
+	 * La passe de nuit retire la carte d'un abonnement en cours dont toutes les échéances sont réglées : seul un abonnement
+	 * qui n'est pas résilié et dont une échéance reste à régler garde la sienne (`PassLib::stopCard()`).
 	 */
 	public function testForgetCardsPaid(): void {
 
@@ -107,7 +116,7 @@ class UndoCanceledTest extends WalletFixtureTest {
 
 			$this->setClock(self::TODAY);
 
-			$ePass = $this->subscribe($this->createOffer(['type' => Offer::COUNT, 'deliveries' => 4]), ['startAt' => NULL] + $this->getPaid(self::TODAY));
+			$ePass = $this->subscribe($this->createOffer(['type' => Offer::COUNT, 'deliveries' => 4]), ['startAt' => NULL] + $this->getPaid(self::TODAY), invoiced: FALSE);
 
 			// Sans PassLib : la carte enregistrée chez le prestataire de test, sans formulaire à vérifier
 			Pass::model()->update($ePass, ['cardExternalId' => 'seti_carte'.$ePass['id']]);
@@ -224,6 +233,40 @@ class UndoCanceledTest extends WalletFixtureTest {
 	}
 
 	/**
+	 * Résilié en gardant deux livraisons, faites le même jour, la seconde d'abord : « Confirmé » de la barre ne
+	 * reprend que celle qui a clos l'abonnement. Il redevient en cours, et l'autre, qui se remettrait alors, reste livrée.
+	 */
+	public function testUndoCollectionKeepsOther(): void {
+
+		$ePass = $this->createCanceledCount(end: 2);
+
+		$this->assertTrue($this->done($ePass, 2));
+		// Sans DeliveryLib : les deux marquages datent de `NOW()`, le premier se recule entre la résiliation et le second
+		Delivery::model()->update($this->getPosition($ePass, 2), ['doneAt' => '2026-12-04 12:00:00']);
+
+		$this->assertTrue($this->done($ePass, 1));
+		$this->assertEquals(Pass::CANCELED, PassLib::getById($ePass['id'])['status'], 'décor : la seconde marquée clôt le résilié');
+
+		$input = [
+			'structure' => (string)$this->eStructure['id'],
+			'deliveries' => [self::TODAY => DeliveryLib::encodeIds([$this->getPosition($ePass, 1)['id'], $this->getPosition($ePass, 2)['id']])],
+		];
+
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', 'undoCollection', 'POST', $input)));
+		$this->assertEquals([$this->getPosition($ePass, 1)['id']], $data->cDelivery->getIds(), 'le panneau n\'annonce que celle qui a clos l\'abonnement');
+
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', 'doUpdateConfirmedCollection', 'POST', $input)));
+
+		$this->assertEquals(1, $data->done, 'le message compte une livraison');
+		$this->assertEquals(
+			[Pass::ACTIVE, Delivery::PLANNED, Delivery::DONE],
+			[PassLib::getById($ePass['id'])['status'], $this->getPosition($ePass, 1)['status'], $this->getPosition($ePass, 2)['status']],
+			'l\'abonnement reprend, et l\'autre livraison reste faite'
+		);
+
+	}
+
+	/**
 	 * Résilié sans `canceledAt`, avec des livraisons à faire : aucun chemin du produit ne l'écrit, la base de dev en
 	 * garde un reste de relecture. Le marquage d'une livraison ne le rouvre pas : seule la remise passe un résilié en
 	 * cours (`PassLib::updateStatus()`). Son annulation, fermée à un résilié avant toute écriture (`acceptCancel()`),
@@ -259,7 +302,7 @@ class UndoCanceledTest extends WalletFixtureTest {
 
 		$eDelivery = $this->getPosition($ePass, 1);
 
-		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', 'date', 'GET', ['structure' => (string)$this->eStructure['id'], 'date' => $eDelivery['date']])));
+		$data = $this->getViewData($this->runOpen(fn() => $this->runPage('pass/delivery', '/ferme/{id}/abonnements/livraisons/{date}', 'GET', ['id' => (string)$this->eStructure['id'], 'date' => $eDelivery['date']])));
 		$eDeliveryList = $data->cDelivery->find(fn(Delivery $e) => $e->is($eDelivery))->first();
 		$this->assertTrue($eDeliveryList !== NULL and $eDeliveryList->acceptUndo(), 'la liste de la date ouvre le geste');
 
@@ -295,14 +338,15 @@ class UndoCanceledTest extends WalletFixtureTest {
 
 	/**
 	 * Un carnet de quatre paniers réglé à la souscription le 1er, résilié après la livraison `$end` la veille du jour,
-	 * et qui garde ses livraisons jusqu'à elle. `$card` pose une carte avant la résiliation.
+	 * et qui garde ses livraisons jusqu'à elle. `$card` pose une carte avant la résiliation. En `$payments` échéances, seule
+	 * la première est réglée à la souscription.
 	 */
-	private function createCanceledCount(int $end = 1, bool $card = FALSE): Pass {
+	private function createCanceledCount(int $end = 1, bool $card = FALSE, int $payments = 1): Pass {
 
 		// Souscrit avant le jour du marquage : « Corriger la date » aurait une autre date à proposer
 		$this->setClock(self::SUBSCRIBED);
 
-		$ePass = $this->subscribe($this->createOffer(['type' => Offer::COUNT, 'deliveries' => 4]), ['startAt' => NULL] + $this->getPaid(self::SUBSCRIBED));
+		$ePass = $this->subscribe($this->createOffer(['type' => Offer::COUNT, 'deliveries' => 4]), ['startAt' => NULL, 'payments' => $payments] + $this->getPaid(self::SUBSCRIBED));
 
 		$this->setClock(self::TODAY);
 

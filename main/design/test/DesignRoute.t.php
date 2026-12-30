@@ -99,7 +99,7 @@ class DesignRouteTest extends \Test {
 
 		$designUi = new DesignUi();
 
-		foreach(['tableStack', 'tableDates'] as $section) {
+		foreach(['tableStack', 'tableDates', 'tableCompare'] as $section) {
 			$this->assertEquals(NavigationUi::WEB_MOBILE, $designUi->getSectionPage($section), $section.' vit sur la page Web mobile');
 		}
 

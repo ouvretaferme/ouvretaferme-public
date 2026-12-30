@@ -25,6 +25,28 @@ class CustomerInviteLib extends CustomerInviteCrud {
 
 	}
 
+	/**
+	 * La fiche de la même structure qui porte déjà le compte à qui l'invitation de `$eCustomer` s'adresse, vide s'il
+	 * n'y en a pas. Ce compte ne peut pas accepter l'invitation (`InviteLib::validateJoin()`) tant que les deux
+	 * fiches ne sont pas fusionnées.
+	 */
+	public static function getCustomerLinked(Customer $eCustomer, \structure\Invite $eInvite): Customer {
+
+		$eCustomer->expects(['structure', 'user']);
+
+		if(
+			$eCustomer['structure']->isAmap() or
+			$eInvite->empty() or
+			$eInvite['email'] === NULL or
+			$eCustomer['user']->notEmpty()
+		) {
+			return new Customer();
+		}
+
+		return CustomerLib::getByUserAndStructure(\user\UserLib::getByEmail($eInvite['email'], ['id']), $eCustomer['structure']);
+
+	}
+
 	public static function getCustomerByInvite(\structure\Invite $eInvite): Customer {
 
 		$eCustomerInvite = CustomerInvite::model()
@@ -189,6 +211,38 @@ class CustomerInviteLib extends CustomerInviteCrud {
 				)
 			) {
 				\structure\InviteLib::delete($eInvite);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une fiche qui a déjà un compte ne s'invite plus (`prepareInvite()`) : la fusion lui apporte pourtant l'invitation
+	 * en attente de la fiche absorbée. L'AMAP clôt les siennes par ses propres gestes (`amap\MembershipRequestLib::enter()`).
+	 */
+	public static function deletePendingByCustomerLinked(Customer $eCustomer): void {
+
+		$eCustomer->expects(['structure', 'user']);
+
+		if(
+			$eCustomer['user']->empty() or
+			$eCustomer['structure']->isAmap()
+		) {
+			return;
+		}
+
+		$cCustomerInvite = CustomerInvite::model()
+			->select([
+				'invite' => ['status']
+			])
+			->whereCustomer($eCustomer)
+			->getCollection();
+
+		foreach($cCustomerInvite as $eCustomerInvite) {
+
+			if($eCustomerInvite['invite']->isPending()) {
+				\structure\InviteLib::delete($eCustomerInvite['invite']);
 			}
 
 		}

@@ -50,6 +50,9 @@ class Form2033Ui extends TaxReturnUi {
 
 		if($taxReturnData['isCompany']) {
 			$labels['f'] = [s("Composition du capital"), '2033-F'];
+		}
+
+		if($taxReturnData['isIndividual'] === FALSE) {
 			$labels['g'] = [s("Filiales et participations"), '2033-G'];
 		}
 
@@ -95,11 +98,14 @@ class Form2033Ui extends TaxReturnUi {
 		$panels['d'] .= $this->getForm('<h3 class="mt-2">'.s("Cadre II · Déficits reportables").'</h3>', $this->getSimple($eStructure, $eFinancialYear, $taxReturn, $this->getDeficitRows(), $toFill, $isWritable).$this->getSimple($eStructure, $eFinancialYear, $taxReturn, $this->getTransferRows(), $toFill, $isWritable, s("Nombre")));
 		$panels['d'] .= $this->getForm('<h3 class="mt-2">'.s("Cadre III · Divers").'</h3>', $this->getSimple($eStructure, $eFinancialYear, $taxReturn, $this->getMiscRows(), $toFill, $isWritable));
 
-		$panels['e'] = $this->getValueAdded($eStructure, $eFinancialYear, $taxReturn, $taxReturnData['valueAdded'], $toFill, $isWritable);
+		$panels['e'] = $this->getValueAdded($eStructure, $eFinancialYear, $taxReturnData, $isWritable);
 
 		if($taxReturnData['isCompany']) {
 			$panels['f'] = new AssociateUi()->getList($eStructure, $eFinancialYear, TaxReturnLib::FORM_2065_2033, $taxReturnData['cAssociate'], $associates['accounts'], $associates['cThirdPartyProposed'], $associates['eFinancialYearCopied'], $isWritable);
 			$panels['f'] .= new ShareUi()->getCapital2033($taxReturnData['capital']);
+		}
+
+		if($taxReturnData['isIndividual'] === FALSE) {
 			$panels['g'] = new SubsidiaryUi()->getList($eStructure, $eFinancialYear, $taxReturnData['cSubsidiary'], $isWritable);
 		}
 
@@ -151,10 +157,16 @@ class Form2033Ui extends TaxReturnUi {
 	 * Le 2033-E : les effectifs, puis la valeur ajoutée quand le chiffre d'affaires dépasse le seuil du tableau
 	 * (Form2033_2026Lib::VALUE_ADDED_THRESHOLD). En deçà, le tableau n'est pas dû, et les effectifs restent
 	 * saisissables pour qui veut les déclarer.
+	 *
+	 * Une date corrigée à la 2065 change ce chiffre d'affaires, donc peut-être tout le feuillet : il se redessine en entier.
 	 */
-	protected function getValueAdded(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $taxReturn, array $valueAdded, array $toFill, bool $isWritable): string {
+	public function getValueAdded(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $taxReturnData, bool $isWritable): string {
 
-		$h = '';
+		$taxReturn = $taxReturnData['taxReturn'];
+		$valueAdded = $taxReturnData['valueAdded'];
+		$toFill = $taxReturnData['toFill'];
+
+		$h = '<div id="tax-return-value-added">';
 
 		if($valueAdded['isRequired'] === FALSE) {
 
@@ -171,9 +183,11 @@ class Form2033Ui extends TaxReturnUi {
 
 			$h .= $this->getForm('<h3 class="mt-2">'.s("Calcul de la valeur ajoutée").'</h3>', $this->getSimple($eStructure, $eFinancialYear, $taxReturn, $this->getValueAddedRows(), $toFill, $isWritable));
 
-			$h .= \main\DesignUi::getCallout('info', s("{siteName} ne prépare pas le cadre de la cotisation sur la valeur ajoutée des entreprises, qu'une structure qui n'a que des opérations agricoles ne remplit pas."));
+			$h .= \main\DesignUi::getCallout('info', s("Le cadre de la cotisation sur la valeur ajoutée des entreprises n'est pas préparé. Une structure qui n'a que des opérations agricoles ne le remplit pas."));
 
 		}
+
+		$h .= '</div>';
 
 		return $h;
 

@@ -38,6 +38,58 @@ class ThemeTest extends LearningFixtureTest {
 
 	}
 
+	/** Une formation passée sur la thématique par une autre connexion pendant que la fusion s'écrit. */
+	public function testMergeMovesACourseCommittedElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eTheme = $this->createTheme('zzTest thématique fusionnée');
+		$eThemeTarget = $this->createTheme('zzTest thématique qui reçoit');
+
+		// La vue de la transaction du test est posée par cette lecture.
+		$this->assertFalse(Course::model()->whereTheme($eTheme)->exists(), 'aucune formation sur la thématique au départ');
+
+		$courseId = $this->commitCourseElsewhere(['theme' => $eTheme['id']]);
+
+		$this->assertFalse(Course::model()->whereTheme($eTheme)->exists(), 'la vue du test ne voit pas la formation validée ailleurs');
+
+		$fw = new \FailWatch();
+		ThemeLib::merge($eTheme, $eThemeTarget);
+		$this->assertFalse($fw->ko());
+
+		$this->assertEquals($eThemeTarget['id'], $this->getCourse($courseId)['theme']['id'], 'les formations lues sous verrou passent toutes à la thématique qui reçoit');
+
+	}
+
+	/** Une formation passée sur la thématique par une autre connexion pendant que la suppression s'écrit. */
+	public function testDeleteSeesACourseCommittedElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eTheme = $this->createTheme('zzTest thématique supprimée');
+
+		// La vue de la transaction du test est posée par cette lecture.
+		$this->assertFalse(Course::model()->whereTheme($eTheme)->exists(), 'aucune formation sur la thématique au départ');
+
+		$this->commitCourseElsewhere(['theme' => $eTheme['id']]);
+
+		$this->assertFalse(Course::model()->whereTheme($eTheme)->exists(), 'la vue du test ne voit pas la formation validée ailleurs');
+
+		$fw = new \FailWatch();
+		ThemeLib::delete($eTheme);
+		$this->assertEquals(['Theme::deleteUsed'], array_column($fw->get(), 1), 'la garde lue sous verrou voit la formation validée ailleurs');
+		$this->assertTrue(Theme::model()->whereId($eTheme)->exists(), 'la thématique reste');
+
+	}
+
 	/**
 	 * La fusion d'un niveau, miroir de celle d'une thématique, et la sortie qu'elle ouvre à
 	 * l'écran : le geste de suppression que `assertDelete()` retire est remplacé par la fusion, il
@@ -416,6 +468,14 @@ class ThemeTest extends LearningFixtureTest {
 		$this->assertEquals($ids, ThemeLib::getAll()->getIds(), 'ordre inversé');
 
 		$ids = array_reverse(LevelLib::getAll()->getIds());
+
+		$fw = new \FailWatch();
+		LevelLib::updatePositions(array_slice($ids, 1));
+		$this->assertEquals(['Level::positionsIncomplete'], array_column($fw->get(), 1), 'un niveau manque');
+
+		$fw = new \FailWatch();
+		LevelLib::updatePositions([$ids[0], ...$ids]);
+		$this->assertEquals(['Level::positionsIncomplete'], array_column($fw->get(), 1), 'un niveau en double');
 
 		$fw = new \FailWatch();
 		LevelLib::updatePositions($ids);

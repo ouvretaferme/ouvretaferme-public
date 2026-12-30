@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/outils/densites', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_DENSITY;
 
 	$t->title = s("Densités");

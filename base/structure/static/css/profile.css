@@ -185,19 +185,6 @@
 	margin-top: 2rem;
 }
 
-.profile-tooltip {
-	padding: 0.75rem;
-	max-width: 18rem;
-	background-color: var(--background-body);
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	box-shadow: 0 0.25rem 1rem rgba(0, 0, 0, 0.12);
-}
-
-.profile-tooltip-name {
-	font-weight: 600;
-}
-
 /* La scène : le fond, le voile et les chiffres empilés dans un même cadre. */
 .profile-scene {
 	position: relative;
@@ -228,7 +215,8 @@
 	background-color: rgba(255, 255, 255, 0.88);
 	border-radius: 999px;
 	padding: 0.3rem 0.8rem;
-	font-size: 0.85rem;
+	/* Au plancher : une étiquette posée sur la carte, qui ne dispute pas la place aux chiffres du voile */
+	font-size: var(--font-size-floor);
 	font-weight: bold;
 	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
 }
@@ -255,7 +243,8 @@
 }
 
 .profile-scene-key {
-	font-size: 0.72rem;
+	/* Au plancher, comme le surtitre de la bannière : la clé légende une valeur de 1,5rem, ou de 1,05rem pour un mot, et les capitales, le gras et la couleur la tiennent derrière */
+	font-size: var(--font-size-floor);
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	font-weight: bold;
@@ -276,7 +265,8 @@
 }
 
 .profile-scene-detail {
-	font-size: 0.75rem;
+	/* Au plancher : la précision d'une valeur, sous elle */
+	font-size: var(--font-size-floor);
 	color: rgba(255, 255, 255, 0.62);
 }
 
@@ -348,7 +338,8 @@
 
 .profile-production-year {
 	margin-left: auto;
-	font-size: 0.8rem;
+	/* Au plancher : la mention de la tête d'un atelier, à droite de son titre */
+	font-size: var(--font-size-floor);
 	color: var(--text-intermediate);
 }
 

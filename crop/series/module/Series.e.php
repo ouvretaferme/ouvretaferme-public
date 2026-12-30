@@ -257,7 +257,11 @@ class Series extends SeriesElement {
 
 	// Un itinéraire technique créé depuis une série est toujours annuel (SequenceLib::createFromSeries()).
 	public function acceptCreateSequence(): bool {
-		return $this->isAnnual();
+
+		$this->expects(['structure']);
+
+		return ($this->isAnnual() and $this['structure']->acceptSequence());
+
 	}
 
 	public function acceptSeason(): bool {
@@ -340,9 +344,9 @@ class Series extends SeriesElement {
 	}
 
 	/**
-	 * Ce que jugent les objectifs, l'utilisation du sol et la longueur visée : la valeur que la liste construit avant
-	 * eux (`getPropertiesCreate()`, `getPropertiesUpdate()`), sinon celle de la série, quand seul un objectif se modifie
-	 * sur place. Une valeur refusée a déjà son message, l'objectif ne se juge pas.
+	 * Ce que jugent les objectifs et les largeurs, l'utilisation du sol et la longueur visée : la valeur que la liste
+	 * construit avant eux (`getPropertiesCreate()`, `getPropertiesUpdate()`), sinon celle de la série, quand seul un
+	 * objectif ou une largeur se modifie sur place. Une valeur refusée a déjà son message, la propriété ne se juge pas.
 	 */
 	protected function checkTargetBuilt(\PropertyList $l, string $property): void {
 
@@ -369,6 +373,14 @@ class Series extends SeriesElement {
 
 	}
 
+	/**
+	 * La surface la plus grande que porte une série : la sienne est recopiée dans Cultivation::area et
+	 * Cultivation::areaPermanent, de même plafond.
+	 */
+	public static function getAreaMax(): int {
+		return Cultivation::model()->getPropertyRange('area')[1];
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('structure')
@@ -382,7 +394,12 @@ class Series extends SeriesElement {
 			});
 
 		$l->property('season')
-			->replaceCheck(function(int $season, \PropertyList $l): bool {
+			// Une saison vide envoyée par une clé d'API arrive NULL, que le cast laisse passer
+			->replaceCheck(function(?int $season, \PropertyList $l): bool {
+
+				if($season === NULL) {
+					return FALSE;
+				}
 
 				if($l->for === 'update') {
 					$this->expects(['season']);
@@ -423,7 +440,27 @@ class Series extends SeriesElement {
 					->where('ABS(CAST(SUBSTRING('.$week.', 1, 4) AS SIGNED) - '.$season.') > 1')
 					->exists() === FALSE;
 
-			});
+			})
+			// La récolte prévue reste à ses dates, comme les interventions. Celle qui sort déjà de la règle ne retient pas la série
+			->addAfterCheck('harvest', function(int $season, \PropertyList $l): bool {
+
+				if($l->for !== 'update' or $season === $this['oldSeason']) {
+					return TRUE;
+				}
+
+				return Cultivation::model()
+					->select('harvestWeeksExpected')
+					->whereSeries($this)
+					->whereHarvestWeeksExpected('!=', NULL)
+					->getCollection()
+					->find(fn($eCultivation) => (
+						CultivationLib::acceptHarvestSeason($eCultivation['harvestWeeksExpected'], $this['oldSeason']) and
+						CultivationLib::acceptHarvestSeason($eCultivation['harvestWeeksExpected'], $season) === FALSE
+					))
+					->empty();
+
+			})
+			->acceptStored(['check'], []);
 
 		$l->property('status')
 			->addAfterCheck('accept', function(): bool {
@@ -517,7 +554,7 @@ class Series extends SeriesElement {
 		$l->property('bedWidth')
 			->addAfterCast('required', function(?int &$bedWidth, \PropertyList $l): bool {
 
-				$l->skipIfNotBuilt('use');
+				$this->checkTargetBuilt($l, 'use');
 
 				if($this['use'] === Series::BLOCK) {
 					$bedWidth = NULL;
@@ -529,12 +566,13 @@ class Series extends SeriesElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('alleyWidth')
 			->addAfterCast('use', function(?int &$alleyWidth, \PropertyList $l): bool {
 
-				$l->skipIfNotBuilt('use');
+				$this->checkTargetBuilt($l, 'use');
 
 				if($this['use'] === Series::BLOCK) {
 					$alleyWidth = NULL;
@@ -542,9 +580,28 @@ class Series extends SeriesElement {
 
 				return TRUE;
 
-			});
+			})
+			// L'allée entre dans la surface de chaque planche de la série (PlaceLib::recalculateAreaBySeries()), qui ne
+			// dépasse pas celle que porte une culture.
+			->addAfterCheck('areaTotal', function(?int $alleyWidth): bool {
+
+				if($alleyWidth === NULL or $this->exists() === FALSE) {
+					return TRUE;
+				}
+
+				$area = 0;
+
+				foreach(Place::model()->select(['length', 'width'])->whereSeries($this)->getCollection() as $ePlace) {
+					$area += $ePlace['length'] * ($ePlace['width'] + $alleyWidth) / 100;
+				}
+
+				return $area <= self::getAreaMax();
+
+			})
+			->refuseReplaced();
 
 		$l->property('perennialLifetime')
+			->acceptStored(['check'], [])
 			->addAfterCast('cycle', function(?int &$lifetime): bool {
 
 				$this->expects(['id', 'cycle']);
@@ -586,7 +643,8 @@ class Series extends SeriesElement {
 					return TRUE;
 				}
 
-			});
+			})
+			->refuseReplaced();
 
 		// L'année de la culture où commence une pérenne dupliquée (SeriesLib::duplicateCollection())
 		$l->property('perennialSeason')

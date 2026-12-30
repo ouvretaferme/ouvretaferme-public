@@ -21,11 +21,26 @@ class PresenceLib extends PresenceCrud {
 
 		Presence::model()->beginTransaction();
 
-			parent::create($e);
+			// `build()` a jugé le chevauchement hors de toute transaction : deux créations simultanées pour la même
+			// personne le jugeaient chacune sans l'autre.
+			$cPresence = self::lockByUser($e['structure'], $e['user']);
 
-			if($e['eContract']->notEmpty()) {
-				$e['eContract']['presence'] = $e;
-				ContractLib::create($e['eContract']);
+			// La ligne d'équipe, jugée par `build()` avant le verrou (`Presence::user.teammate`), se relit après les
+			// périodes, dans l'ordre où `TeammateLib::delete()` les verrouille : une sortie d'équipe validée pendant
+			// le geste ne laisse pas une période sans fiche d'équipe.
+			if(TeammateLib::isTeammate($e['structure'], $e['user'], lock: TRUE) === FALSE) {
+				Presence::fail('user.teammate');
+			} else if(self::overlaps($cPresence, $e)) {
+				Presence::fail('to.present');
+			} else {
+
+				parent::create($e);
+
+				if($e['eContract']->notEmpty()) {
+					$e['eContract']['presence'] = $e;
+					ContractLib::create($e['eContract']);
+				}
+
 			}
 
 		Presence::model()->commit();
@@ -33,16 +48,54 @@ class PresenceLib extends PresenceCrud {
 	}
 
 	/**
-	 * Un jour de départ qui avance raccourcit ou efface les absences qu'il laisse dehors, comme la sortie du planning
-	 * (décidé le 06/11, `AbsenceLib::prepareOutOfPresence()`). Le départ enregistré se relit sous verrou, et les
-	 * absences se bâtissent avant toute écriture : un refus n'écrit rien, et l'appelant le rend par son `FailWatch`.
+	 * Toutes les périodes de la personne, sous verrou, avant toute écriture de l'une d'elles : la création, la
+	 * modification et l'effacement les prennent dans le même ordre, puis la ligne d'équipe
+	 * (`TeammateLib::delete()`).
+	 */
+	private static function lockByUser(\structure\Structure $eStructure, \user\User $eUser): \Collection {
+
+		return Presence::model()
+			->select(['id', 'from', 'to'])
+			->whereStructure($eStructure)
+			->whereUser($eUser)
+			->option('for-update')
+			->getCollection();
+
+	}
+
+	/**
+	 * La règle de `isPresentBetween()`, jugée sur des périodes déjà lues sous verrou, `$e` exceptée.
+	 */
+	private static function overlaps(\Collection $cPresence, Presence $e): bool {
+
+		foreach($cPresence as $ePresence) {
+
+			if(
+				$ePresence->is($e) === FALSE and
+				($e['to'] === NULL or $ePresence['from'] <= $e['to']) and
+				($ePresence['to'] === NULL or $ePresence['to'] >= $e['from'])
+			) {
+				return TRUE;
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Un jour de départ qui avance, ou un jour d'arrivée qui recule, raccourcit ou efface les absences qu'il laisse
+	 * dehors, comme la sortie du planning (décidé le 06/11, `AbsenceLib::prepareOutOfPresence()`). La période
+	 * enregistrée se relit sous verrou, et les absences se bâtissent avant toute écriture : un refus n'écrit rien, et
+	 * l'appelant le rend par son `FailWatch`.
 	 *
-	 * Sans l'offre qui ouvre la RH, un départ qui toucherait une absence est refusé, pour la raison qui garde
+	 * Sans l'offre qui ouvre la RH, un changement qui toucherait une absence est refusé, pour la raison qui garde
 	 * l'effacement (`isKeptByHr()`). Le contrat ne suit pas la période : `update()` ne l'écrit jamais.
 	 */
 	public static function update(Presence $e, array $properties): void {
 
-		if(in_array('to', $properties) === FALSE) {
+		if(array_intersect(['from', 'to'], $properties) === []) {
 			parent::update($e, $properties);
 			return;
 		}
@@ -51,27 +104,76 @@ class PresenceLib extends PresenceCrud {
 
 		Presence::model()->beginTransaction();
 
+			// Le chevauchement jugé par `build()` se rejuge sous le verrou de toutes les périodes de la personne :
+			// deux modifications simultanées de deux de ses périodes pourraient sinon les faire se chevaucher.
+			$ePresenceOwner = Presence::model()
+				->select(['structure', 'user'])
+				->whereId($e)
+				->get();
+
+			if($ePresenceOwner->notEmpty()) {
+
+				$cPresence = self::lockByUser($ePresenceOwner['structure'], $ePresenceOwner['user']);
+
+				if(self::overlaps($cPresence, $e)) {
+					Presence::fail('to.present');
+				}
+
+			}
+
 			$ePresenceSaved = Presence::model()
-				->select(['structure', 'user', 'to'])
+				->select(['structure', 'user', 'from', 'to'])
 				->whereId($e)
 				->option('for-update')
 				->get();
 
-			// Le premier jour que la période ne couvre plus, s'il était couvert.
-			$start = ($e['to'] === NULL) ? NULL : date('Y-m-d', strtotime($e['to'].' + 1 DAY'));
+			// Les plages de jours que la période couvrait et ne couvre plus.
+			$ranges = [];
 
-			if(
-				$start !== NULL and
-				$ePresenceSaved->notEmpty() and
-				$ePresenceSaved->isOpenOn($start)
-			) {
-				[$cAbsenceKept, $cAbsenceSplit, $cAbsenceCanceled] = AbsenceLib::prepareOutOfPresence($ePresenceSaved['structure'], $ePresenceSaved['user'], $start, $ePresenceSaved['to']);
-			} else {
-				[$cAbsenceKept, $cAbsenceSplit, $cAbsenceCanceled] = [new \Collection(), new \Collection(), new \Collection()];
+			if($ePresenceSaved->notEmpty()) {
+
+				// `build()` juge l'ordre des deux jours sur le départ, donc jamais quand l'arrivée s'écrit seule : il se
+				// juge ici sur la période telle qu'elle sera enregistrée.
+				$from = in_array('from', $properties) ? $e['from'] : $ePresenceSaved['from'];
+				$to = in_array('to', $properties) ? $e['to'] : $ePresenceSaved['to'];
+
+				if($to !== NULL and $to < $from) {
+					Presence::fail('to.consistency');
+				}
+
+				if(
+					in_array('from', $properties) and
+					$e['from'] > $ePresenceSaved['from']
+				) {
+					$ranges[] = [$ePresenceSaved['from'], date('Y-m-d', strtotime($e['from'].' - 1 DAY'))];
+				}
+
+				$start = ($e['to'] === NULL) ? NULL : date('Y-m-d', strtotime($e['to'].' + 1 DAY'));
+
+				if(
+					in_array('to', $properties) and
+					$start !== NULL and
+					$ePresenceSaved->isOpenOn($start)
+				) {
+					$ranges[] = [$start, $ePresenceSaved['to']];
+				}
+
+			}
+
+			$touched = FALSE;
+
+			foreach($ranges as [$rangeStart, $rangeStop]) {
+
+				[$cAbsenceKept, , $cAbsenceCanceled] = AbsenceLib::prepareOutOfPresence($ePresenceSaved['structure'], $ePresenceSaved['user'], $rangeStart, $rangeStop);
+
+				if($cAbsenceKept->notEmpty() or $cAbsenceCanceled->notEmpty()) {
+					$touched = TRUE;
+				}
+
 			}
 
 			if(
-				($cAbsenceKept->notEmpty() or $cAbsenceCanceled->notEmpty()) and
+				$touched and
 				$ePresenceSaved['structure']->acceptHrOffer() === FALSE
 			) {
 				Presence::fail('updateHrClosed');
@@ -79,9 +181,14 @@ class PresenceLib extends PresenceCrud {
 
 			if($fw->ok()) {
 
-				parent::update($e, $properties);
+				// Chaque plage se rebâtit après l'écriture de la précédente : une absence qui déborde des deux côtés de
+				// la période se raccourcit deux fois, la seconde sur ce que la première a laissé. Les absences se
+				// jugent contre la période d'avant, qui couvre encore les jours qu'elles gardent.
+				foreach($ranges as [$rangeStart, $rangeStop]) {
+					AbsenceLib::writeOutOfPresence(...AbsenceLib::prepareOutOfPresence($ePresenceSaved['structure'], $ePresenceSaved['user'], $rangeStart, $rangeStop));
+				}
 
-				AbsenceLib::writeOutOfPresence($cAbsenceKept, $cAbsenceSplit, $cAbsenceCanceled);
+				parent::update($e, $properties);
 
 			}
 

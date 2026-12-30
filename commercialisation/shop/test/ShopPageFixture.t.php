@@ -100,8 +100,10 @@ abstract class ShopPageFixtureTest extends \dev\ApiTest {
 
 	}
 
-	/** Déplace la fenêtre de commande, en jours autour de maintenant : aucun geste du produit ne pose une fenêtre déjà ouverte. */
-	protected function createOffer(Date $eDate): void {
+	/** Une offre à 1 € de la date, sur un produit neuf, que la méthode rend. */
+	protected function createOffer(Date $eDate): \product\Product {
+
+		$eProduct = $this->createProduct();
 
 		\catalog\OfferLib::create(new \catalog\Offer([
 			'structure' => $this->eStructure,
@@ -109,10 +111,12 @@ abstract class ShopPageFixtureTest extends \dev\ApiTest {
 			'shop' => $eDate['shop'],
 			'date' => $eDate,
 			'catalog' => new \catalog\Catalog(),
-			'product' => $this->createProduct(),
+			'product' => $eProduct,
 			'price' => 1.0,
 			'priceInitial' => NULL
 		]));
+
+		return $eProduct;
 
 	}
 
@@ -175,9 +179,11 @@ abstract class ShopPageFixtureTest extends \dev\ApiTest {
 		$eSaleReference['shop'] = ShopLib::getById($eShop['id']);
 		$eSaleReference['shop']['structure'] = $eSaleReference['structure'];
 
-		// La page ne s'ouvre qu'à un client connecté, qui a donc une adresse, et la confirmation lui écrit
+		// La page ne s'ouvre qu'à un client connecté, qui a donc une adresse, et la confirmation lui écrit. Son compte
+		// est celui de la fiche, seul à pouvoir en dépenser la cagnotte (`Customer::canSpendWalletFromShop()`)
 		$eSaleReference['customer'] = \selling\CustomerLib::getById($eSale['customer']['id']);
 		$eSaleReference['customer']['email'] = 'client@example.org';
+		$eSaleReference['customer']['user'] = \user\ConnectionLib::getOnline();
 
 		return $eSaleReference;
 
@@ -242,8 +248,11 @@ abstract class ShopPageFixtureTest extends \dev\ApiTest {
 
 	}
 
-	/** Exécute une route et rend ce qu'elle prépare avec l'action qu'elle lève, NULL si elle n'en lève aucune. */
-	protected function executePage(string $path, array $get, \user\User $eUser): array {
+	/**
+	 * Exécute une route, en POST avec `$post`, et rend ce qu'elle prépare avec l'action qu'elle lève, NULL si elle n'en
+	 * lève aucune.
+	 */
+	protected function executePage(string $path, array $get, \user\User $eUser, ?array $post = NULL): array {
 
 		$this->forgetConnection();
 
@@ -251,7 +260,7 @@ abstract class ShopPageFixtureTest extends \dev\ApiTest {
 
 		$method = new \ReflectionProperty(\Route::class, 'requestMethod');
 		$methodBefore = $method->getValue();
-		$method->setValue(NULL, 'GET');
+		$method->setValue(NULL, ($post === NULL) ? 'GET' : 'POST');
 
 		if(defined('LIME_URL') === FALSE) {
 			define('LIME_URL', \Lime::getUrl());
@@ -261,9 +270,10 @@ abstract class ShopPageFixtureTest extends \dev\ApiTest {
 			define('LIME_REQUEST', '/'.$path);
 		}
 
-		$getBefore = $_GET;
-		$_GET = $get;
+		[$getBefore, $postBefore, $requestBefore] = [$_GET, $_POST, $_REQUEST];
+		[$_GET, $_POST, $_REQUEST] = [$get, $post ?? [], $get + ($post ?? [])];
 		$data = new \stdClass();
+		$data->isLogged = TRUE;
 
 		try {
 			\Page::execute(\Route::getCompatiblePages($path), $data);
@@ -271,11 +281,88 @@ abstract class ShopPageFixtureTest extends \dev\ApiTest {
 		} catch(\Action $action) {
 			return [$data, $action];
 		} finally {
-			$_GET = $getBefore;
+			[$_GET, $_POST, $_REQUEST] = [$getBefore, $postBefore, $requestBefore];
 			$method->setValue(NULL, $methodBefore);
 			// `forgetConnection()` a retiré la structure ouverte : la suite du test lit et écrit de nouveau sous la sienne
 			$this->openStructure($this->eStructure);
 		}
+
+	}
+
+	/** Le client choisit la carte sur la page de paiement, et lit ce message d'erreur, NULL quand le choix est accepté. */
+	protected function getCardPaymentError(\selling\Sale $eSale): ?string {
+
+		// Sans build() : la carte se coche dans la configuration de la boutique, et sans compte demandé la référence de la
+		// commande suffit à ouvrir sa page
+		Shop::model()->update($eSale['shop'], ['paymentCard' => TRUE, 'hasPayment' => TRUE, 'anonymous' => TRUE]);
+
+		$path = 'shop/public/'.$eSale['shop']['fqn'].'/'.$eSale['shopDate']['id'].'/:doCreatePayment';
+
+		// La page consigne l'erreur du prestataire, qui n'est pas ce que le cas éprouve
+		$saveError = \dev\ErrorPhpLib::$saveError;
+		\dev\ErrorPhpLib::saveError(FALSE);
+
+		try {
+			[, $action] = $this->executePage($path, ['reference' => SaleLib::getReference($eSale)], new \user\User(), ['payment' => \payment\MethodLib::ONLINE_CARD]);
+		} finally {
+			\dev\ErrorPhpLib::saveError($saveError);
+		}
+
+		return ($action instanceof \FailAction) ? (string)$action->getFailWatch() : NULL;
+
+	}
+
+	/**
+	 * Le client renvoie son panier modifié, `$number` du produit `$eProduct`, ou annule sa commande (`$eProduct` NULL),
+	 * par la route de la page. Rend le nom du refus qu'il lit, NULL sans refus, et l'adresse où la page l'envoie.
+	 *
+	 * @return array{0: ?string, 1: ?string}
+	 */
+	protected function executeCustomerChange(\selling\Sale $eSale, \product\Product $eProduct = new \product\Product(), int $number = 1): array {
+
+		// Sans build() : comme `getCardPaymentError()`
+		Shop::model()->update($eSale['shop'], ['paymentCard' => TRUE, 'hasPayment' => TRUE, 'anonymous' => TRUE]);
+
+		// L'annulation ne s'ouvre qu'à une commande dont la fiche porte un compte (`Sale::acceptUpdateByCustomer()`), que le
+		// décor pose ici. Sans build() : la fiche d'un client de boutique naît de son compte, que le décor n'a pas
+		if($eProduct->empty()) {
+
+			$eUser = new \user\User([
+				'type' => \user\User::PRIVATE,
+				'firstName' => 'Décor',
+				'lastName' => 'Client',
+				'email' => 'shop-page-customer-'.uniqid().'@example.org',
+				'visibility' => \user\User::PRIVATE,
+				'roleCustomer' => TRUE,
+			]);
+
+			// Sans build(), qui vérifierait le formulaire d'inscription : un compte de décor n'en remplit aucun
+			\user\UserLib::create($eUser);
+
+			\selling\Customer::model()->update($eSale['customer'], ['user' => $eUser]);
+
+		}
+
+		$path = 'shop/public/'.$eSale['shop']['fqn'].'/'.$eSale['shopDate']['id'].'/'.($eProduct->empty() ? ':doCancelCustomer' : ':doUpdateSale');
+		$post = $eProduct->empty() ? [] : ['products' => [$eProduct['id'] => ['number' => $number]], 'shopPoint' => ''];
+
+		// La page consigne l'erreur du prestataire, qui n'est pas ce que le cas éprouve
+		$saveError = \dev\ErrorPhpLib::$saveError;
+		\dev\ErrorPhpLib::saveError(FALSE);
+
+		try {
+			[$data, $action] = $this->executePage($path, ['reference' => SaleLib::getReference($eSale)], new \user\User(), $post);
+		} finally {
+			\dev\ErrorPhpLib::saveError($saveError);
+		}
+
+		if($action instanceof \FailAction) {
+			return [(string)$action->getFailWatch(), NULL];
+		}
+
+		$this->assertTrue($action instanceof \ViewAction, 'la page '.$path.' a rendu '.($action === NULL ? 'aucune action' : get_class($action)));
+
+		return [NULL, $data->url ?? NULL];
 
 	}
 

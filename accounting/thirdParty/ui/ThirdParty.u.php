@@ -20,48 +20,74 @@ class ThirdPartyUi {
 	}
 
 	/**
-	 * Le texte tapé filtre la liste par le nom, et les tiers qu'il désigne ouvrent leur fiche. Le tri
+	 * Le texte tapé filtre la liste par le nom ou par le compte, et les tiers qu'il désigne ouvrent leur fiche. Le tri
 	 * voyage avec la recherche, sauf le tri par défaut, qui ne s'écrit pas dans l'adresse.
 	 */
-	public function getOmnibox(\structure\Structure $eStructure, \Search $search, int $found): string {
+	public function getOmnibox(\structure\Structure $eStructure, \Search $search, bool $isAccountQuery, int $found): string {
 
 		$name = $search->get('name');
+		$role = $search->get('role');
+		$sort = $search->getSort();
 
 		$tokens = [];
+
+		if($role !== NULL) {
+			$tokens[] = [
+				'group' => s("Type"),
+				'value' => 'role:'.$role,
+				'label' => self::getRoles()[$role],
+				'url' => self::url($eStructure, $name, $sort),
+			];
+		}
 
 		if($name !== '') {
 			$tokens[] = [
 				'group' => s("Recherche"),
 				'value' => 'name:'.$name,
-				'label' => $name,
-				'url' => self::url($eStructure, '', $search->getSort()),
+				'label' => $isAccountQuery ? s("Compte {value}", $name) : $name,
+				'url' => self::url($eStructure, '', $sort, $role),
 			];
 		}
 
 		return \main\OmniboxUi::get(
 			suggestionsUrl: '/thirdParty/index:omnibox',
-			suggestionsBody: ['structure' => $eStructure['id'], 'sort' => $search->getSort() ?? 'name'],
+			suggestionsBody: ['structure' => $eStructure['id'], 'name' => $name, 'sort' => $sort ?? 'name'] + ($role === NULL ? [] : ['role' => $role]),
 			tokens: $tokens,
-			placeholder: s("Nom du tiers..."),
-			count: ($name === '') ? NULL : p("{value} tiers", "{value} tiers", $found),
-			clear: ($name === '') ? NULL : self::url($eStructure, '', $search->getSort()),
+			placeholder: s("Nom, compte 411..."),
+			count: ($tokens === []) ? NULL : p("{value} tiers", "{value} tiers", $found),
+			clear: ($tokens === []) ? NULL : self::url($eStructure, '', $sort),
 			folded: TRUE,
+			chips: [s("Type")],
 			familyAside: TRUE
 		);
 
 	}
 
-	public function getOmniboxSuggestions(\structure\Structure $eStructure, string $query, ?string $sort, \Collection $cThirdParty): array {
+	public function getOmniboxSuggestions(\structure\Structure $eStructure, string $query, bool $isAccountQuery, string $name, ?string $role, ?string $sort, \Collection $cThirdParty): array {
 
 		$suggestions = [];
 
+		// En premier : Entrée prend la première proposition, et « four » doit chercher ce nom avant de proposer les fournisseurs
 		if($query !== '') {
 			$suggestions[] = [
 				'group' => s("Recherche"),
 				'value' => 'name:'.$query,
-				'label' => $query,
-				'url' => self::url($eStructure, $query, $sort),
+				'label' => $isAccountQuery ? s("Compte {value}", $query) : $query,
+				'url' => self::url($eStructure, $query, $sort, $role),
 			];
+		}
+
+		foreach(self::getRoles() as $roleCurrent => $label) {
+
+			if($roleCurrent !== $role and ($query === '' or str_contains(toFqn($label), toFqn($query)))) {
+				$suggestions[] = [
+					'group' => s("Type"),
+					'value' => 'role:'.$roleCurrent,
+					'label' => $label,
+					'url' => self::url($eStructure, $name, $sort, $roleCurrent),
+				];
+			}
+
 		}
 
 		foreach($cThirdParty as $eThirdParty) {
@@ -70,16 +96,29 @@ class ThirdPartyUi {
 				'value' => 'thirdParty:'.$eThirdParty['id'],
 				'label' => $eThirdParty['name'],
 				'url' => self::viewUrl($eStructure, $eThirdParty),
-			];
+			] + (self::getAccountsFound($eThirdParty) === '' ? [] : ['sub' => self::getAccountsFound($eThirdParty)]);
 		}
 
 		return $suggestions;
 
 	}
 
-	public static function url(\structure\Structure $eStructure, string $name = '', ?string $sort = 'name'): string {
+	private static function getRoles(): array {
+
+		return [
+			'customer' => s("Clients"),
+			'supplier' => s("Fournisseurs"),
+		];
+
+	}
+
+	public static function url(\structure\Structure $eStructure, string $name = '', ?string $sort = 'name', ?string $role = NULL): string {
 
 		$query = [];
+
+		if($role !== NULL) {
+			$query['role'] = $role;
+		}
 
 		if($name !== '') {
 			$query['name'] = $name;
@@ -196,14 +235,12 @@ class ThirdPartyUi {
 	public function extractScheme(string $address): string {
 		return first(explode(':', $address));
 	}
-	public function extractValue(string $address): string {
-		return last(explode(':', $address));
-	}
 
 	/**
 	 * La page d'un tiers, sur la forme de celle d'une facture électronique (`\invoicing\InvoicingUi::view()`) : en
-	 * haut ce qui désigne le tiers et les sections qui restent à remplir, ses gestes en disques à côté, puis ses
-	 * deux sections courtes côte à côte, Identité et Comptabilité, chacune dans son bloc, et dessous ses adresses de
+	 * haut ce qui désigne le tiers et les sections qui restent à remplir, puis ses deux
+	 * sections courtes l'une sous l'autre, Identité et Comptabilité, chacune dans son bloc, ses gestes en disques à droite
+	 * des deux, ou après elles sous 992 px, et dessous ses adresses de
 	 * facturation électronique et ses clients.
 	 * Planche « planche-tiers », sections et comptes en piste B ; style des sections au tour 3,
 	 * « planche-tiers-style », piste C.
@@ -234,24 +271,16 @@ class ThirdPartyUi {
 		$record = $this->getRecord($eStructure, $eThirdParty, $missing);
 		$actions = $this->getActions($eStructure, $eThirdParty);
 
-		// Sans fiche, la colonne de côté laisserait une colonne principale vide à sa gauche : les disques passent en rangée
-		if($record === '') {
+		// Les deux sections ont le rang de la fiche, qu'elles suivent : sous 992 px, les gestes viennent après elles. L'une sous
+		// l'autre et non côte à côte : à côté des gestes, une demi-largeur couperait les valeurs.
+		$content = $record;
+		$content .= '<div style="order: var(--util-layout-aside-rank-record)">';
+			$content .= $identity;
+			$content .= $accounting;
+		$content .= '</div>';
 
-			$h = $actions;
-
-		} else {
-
-			$h = \main\DesignUi::getLayoutAside($record, $actions, 'md');
-
-		}
-
-		// Une section absente laisse l'autre seule sur la largeur (util-split > :only-child)
-		if($identity !== '' or $accounting !== '') {
-			$h .= '<div class="util-split util-split-equal mt-2">';
-				$h .= $identity;
-				$h .= $accounting;
-			$h .= '</div>';
-		}
+		// Sans le droit de modifier le tiers, il n'y a pas de geste et la fiche prend toute la largeur
+		$h = \main\DesignUi::getLayoutAside($content, $actions, 'md', optional: TRUE);
 
 		$h .= $this->getElectronicAddresses($eStructure, $eThirdParty);
 		$h .= $this->getCustomers($eStructure, $eThirdParty);
@@ -318,7 +347,7 @@ class ThirdPartyUi {
 			$h .= \main\DesignUi::getDiscLink(s("Supprimer le tiers"), 'trash', [
 				'data-ajax' => \structure\StructureUi::urlConnected('/thirdParty/:doDelete', $eStructure),
 				'post-id' => $eThirdParty['id'],
-				'data-confirm' => s("Le tiers ainsi que toutes les données seront supprimées, voulez-vous continuer ?"),
+				'data-confirm' => s("Supprimer ce tiers ?"),
 			]);
 		}
 
@@ -328,7 +357,7 @@ class ThirdPartyUi {
 
 	protected function getIdentity(\structure\Structure $eStructure, ThirdParty $eThirdParty): string {
 
-		$h = $this->getPair(s("Nom"), $eThirdParty->quick('name', encode($eThirdParty['name'])));
+		$h = \main\DesignUi::getRecordItem(s("Nom"), $eThirdParty->quick('name', encode($eThirdParty['name'])));
 
 		$missing = [];
 
@@ -343,7 +372,7 @@ class ThirdPartyUi {
 		}
 
 		if($eThirdParty['legalName'] !== NULL) {
-			$h .= $this->getPair(s("Raison sociale"), $eThirdParty->quick('legalName', encode($eThirdParty['legalName'])));
+			$h .= \main\DesignUi::getRecordItem(s("Raison sociale"), $eThirdParty->quick('legalName', encode($eThirdParty['legalName'])));
 		} else {
 			$missing[] = $eThirdParty->quick('legalName', s("Raison sociale"));
 		}
@@ -356,7 +385,7 @@ class ThirdPartyUi {
 				$value = $eThirdParty->quick('lastName', $eThirdParty['lastName'] !== NULL ? encode($eThirdParty['lastName']) : '<span class="util-empty">'.s("Non renseigné").'</span>');
 				$value .= '<div class="util-annotation">'.s("Prénoms").' '.$eThirdParty->quick('firstNames', $eThirdParty['firstNames'] !== NULL ? encode($eThirdParty['firstNames']) : '<span class="util-empty">'.s("Non renseignés").'</span>').'</div>';
 
-				$h .= $this->getPair(s("Nom de famille"), $value);
+				$h .= \main\DesignUi::getRecordItem(s("Nom de famille"), $value);
 
 			} else {
 				$missing[] = $eThirdParty->quick('lastName', s("Nom de famille"));
@@ -371,26 +400,26 @@ class ThirdPartyUi {
 			$value = $this->getAddress($eThirdParty);
 			$value .= '<div class="util-annotation">'.s("Code INSEE").' '.$eThirdParty->quick('legalCityCode', $eThirdParty['legalCityCode'] !== NULL ? encode($eThirdParty['legalCityCode']) : '<span class="util-empty">'.s("Non renseigné").'</span>').'</div>';
 
-			$h .= $this->getPair(s("Adresse"), $value);
+			$h .= \main\DesignUi::getRecordItem(s("Adresse"), $value);
 
 		} else {
 			$missing[] = $this->getUpdateLink($eThirdParty, s("Adresse"));
 		}
 
 		if($eThirdParty['profession'] !== NULL) {
-			$h .= $this->getPair(s("Profession"), $eThirdParty->quick('profession', encode($eThirdParty['profession'])));
+			$h .= \main\DesignUi::getRecordItem(s("Profession"), $eThirdParty->quick('profession', encode($eThirdParty['profession'])));
 		} else {
 			$missing[] = $eThirdParty->quick('profession', s("Profession"));
 		}
 
 		if($eThirdParty['country']->notEmpty()) {
-			$h .= $this->getPair(s("Pays"), $eThirdParty->quick('country', encode($eThirdParty['country']['name'])));
+			$h .= \main\DesignUi::getRecordItem(s("Pays"), $eThirdParty->quick('country', encode($eThirdParty['country']['name'])));
 		} else {
 			$missing[] = $eThirdParty->quick('country', s("Pays"));
 		}
 
 		if($eThirdParty['vatNumber'] !== NULL) {
-			$h .= $this->getPair(s("Numéro de TVA"), $eThirdParty->quick('vatNumber', encode($eThirdParty['vatNumber'])));
+			$h .= \main\DesignUi::getRecordItem(s("Numéro de TVA"), $eThirdParty->quick('vatNumber', encode($eThirdParty['vatNumber'])));
 		} else {
 			$missing[] = $eThirdParty->quick('vatNumber', s("Numéro de TVA"));
 		}
@@ -398,7 +427,7 @@ class ThirdPartyUi {
 		foreach(['contactName' => s("Personne à contacter"), 'contactEmail' => s("Adresse e-mail"), 'contactPhone' => s("Téléphone")] as $property => $label) {
 
 			if($eThirdParty[$property] !== NULL) {
-				$h .= $this->getPair($label, $eThirdParty->quick($property, encode($eThirdParty[$property])));
+				$h .= \main\DesignUi::getRecordItem($label, $eThirdParty->quick($property, encode($eThirdParty[$property])));
 			} else {
 				$missing[] = $eThirdParty->quick($property, $label);
 			}
@@ -440,6 +469,9 @@ class ThirdPartyUi {
 			$key = $thirdPartyBalanceKeys[$side] ?? NULL;
 			$accountNumber = $eThirdParty[$property];
 
+			// L'écart avec « Voir le compte » tient au libellé : porté par le bouton, il décalerait la marque de la rangée quand tout tient sur une ligne
+			$class = 'util-annotation'.($key === NULL ? '' : ' mb-1');
+
 			if($accountNumber === NULL and $key === NULL) {
 				$missing[] = $eThirdParty->quick($property, $label);
 				continue;
@@ -447,7 +479,7 @@ class ThirdPartyUi {
 
 			if($accountNumber !== NULL) {
 
-				$value = $eThirdParty->quick($property, encode($accountNumber));
+				$value = $eThirdParty->quick($property, $this->getAccountBadge($accountNumber));
 
 				// Seul un numéro que le plan comptable porte a un libellé à montrer
 				if($isRedundant) {
@@ -455,31 +487,32 @@ class ThirdPartyUi {
 					$eAccount = $cAccount->find(fn(\account\Account $eAccount) => $eAccount['class'] === $accountNumber)->first() ?? new \account\Account();
 
 					if($eAccount->notEmpty()) {
-						$value .= '<div class="util-annotation">'.$this->getAccountLink($eAccount, encode($eAccount['description'])).'</div>';
+						$value .= '<div class="'.$class.'">'.$this->getAccountLink($eAccount, encode($eAccount['description'])).'</div>';
 					}
 
 				}
 
 			} else {
-				$value = $eThirdParty->quick($property, ThirdParty::ACCOUNT_NUMBER_PREFIXES[$property]);
-				$value .= '<div class="util-annotation">'.$general.'</div>';
+				$value = $eThirdParty->quick($property, $this->getAccountBadge(ThirdParty::ACCOUNT_NUMBER_PREFIXES[$property]));
+				$value .= '<div class="'.$class.'">'.$general.'</div>';
 			}
 
-			$action = ($key === NULL) ? '' : '<a href="'.\journal\ThirdPartyBalanceUi::urlFiltered($eStructure, $side, \journal\ThirdPartyBalanceLib::VIEW_BALANCE, ['thirdParty' => $key], $eStructure['eFinancialYear']).'" class="btn btn-sm btn-outline-primary">'.s("Voir le compte").'</a>';
+			// Dans la valeur et non en geste de la rangée, qui au téléphone passerait sous le libellé
+			$value .= ($key === NULL) ? '' : ' <div><a href="'.\journal\ThirdPartyBalanceUi::urlFiltered($eStructure, $side, \journal\ThirdPartyBalanceLib::VIEW_BALANCE, ['thirdParty' => $key], $eStructure['eFinancialYear']).'" class="btn btn-sm btn-outline-primary">'.s("Voir le compte").'</a></div>';
 
-			$h .= $this->getPair($label, $value, $action);
+			$h .= \main\DesignUi::getRecordItem($label, $value);
 
 		}
 
-		$h .= $this->getPair(s("TVA sur les encaissements"), $eThirdParty->quick('hasSupplierVatOnPayment', $eThirdParty['hasSupplierVatOnPayment'] ? s("Oui") : s("Non")));
+		$h .= \main\DesignUi::getRecordItem(s("TVA sur les encaissements"), $eThirdParty->quick('hasSupplierVatOnPayment', $eThirdParty['hasSupplierVatOnPayment'] ? s("Oui") : s("Non")));
 
 		// Un tiers membre de la structure est rare : la rangée ne s'affiche que remplie, et le formulaire du tiers garde le champ
 		if($eThirdParty['user']->notEmpty()) {
-			$h .= $this->getPair(s("Membre de la structure"), $eThirdParty->quick('user', \user\UserUi::name($eThirdParty['user'])));
+			$h .= \main\DesignUi::getRecordItem(s("Membre de la structure"), $eThirdParty->quick('user', \user\UserUi::name($eThirdParty['user'])));
 		}
 
 		if($cAccount->notEmpty() and $isRedundant === FALSE) {
-			$h .= $this->getPair(s("Numéros de compte liés"), $this->getAccounts($eStructure, $eThirdParty));
+			$h .= \main\DesignUi::getRecordItem(s("Numéros de compte liés"), $this->getAccounts($eStructure, $eThirdParty));
 		}
 
 		return $this->getSection(s("Comptabilité"), $h, $missing);
@@ -518,29 +551,27 @@ class ThirdPartyUi {
 	}
 
 	/**
-	 * Une section courte de la fiche, son titre au-dessus de son bloc : ses paires remplies, puis « Non renseigné », qui liste les champs
-	 * vides, chacun modifiable d'un clic, sans le gras des valeurs. Une section sans aucune valeur ne s'affiche pas : le haut de la fiche la nomme.
+	 * Une section courte de la fiche, son titre au-dessus de son bloc : ses rangées remplies, puis « Non renseigné », qui liste les champs
+	 * vides, chacun modifiable d'un clic, sans le gras des valeurs mais à leur encre. Une section sans aucune valeur ne s'affiche pas : le haut de la fiche la nomme.
 	 *
 	 * @param list<string> $missing
 	 */
-	protected function getSection(string $title, string $pairs, array $missing): string {
+	protected function getSection(string $title, string $items, array $missing): string {
 
-		if($pairs === '') {
+		if($items === '') {
 			return '';
 		}
 
 		if($missing !== []) {
-			$pairs .= $this->getPair(s("Non renseigné"), '<span class="util-presentation-detail">'.implode(' · ', $missing).'</span>');
+			$items .= \main\DesignUi::getRecordItem(s("Non renseigné"), '<span class="util-empty color-text">'.implode(' · ', $missing).'</span>');
 		}
 
-		// Le titre au-dessus de son bloc, le tout dans un seul enfant de util-split
+		// Le titre au-dessus de son bloc
 		$h = '<div>';
 
 			$h .= \main\DesignUi::getTitle('h3', $title, class: 'mt-2');
 
-			$h .= '<div class="util-block">';
-				$h .= '<dl class="util-presentation util-presentation-1">'.$pairs.'</dl>';
-			$h .= '</div>';
+			$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', fit: 'wide');
 
 		$h .= '</div>';
 
@@ -548,8 +579,8 @@ class ThirdPartyUi {
 
 	}
 
-	protected function getPair(string $label, string $value, string $action = ''): string {
-		return '<dt>'.$label.'</dt><dd>'.$value.($action === '' ? '' : ' '.$action).'</dd>';
+	protected function getAccountBadge(string $accountNumber): string {
+		return '<span class="badge badge-reference">'.encode($accountNumber).'</span>';
 	}
 
 	protected function getType(ThirdParty $eThirdParty): string {
@@ -634,7 +665,7 @@ class ThirdPartyUi {
 
 		$h .= '<div class="stick-xs mb-2">';
 
-			$h .= '<table class="tr-hover tr-even">';
+			$h .= '<table class="util-table-stack util-list-cards tr-hover">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
@@ -654,37 +685,53 @@ class ThirdPartyUi {
 
 					foreach($electronicAddresses as $electronicAddress) {
 
-						$h .= '<tr>';
+						$in = $eThirdParty['cInvoicing'][$electronicAddress][\invoicing\Invoicing::IN]['count'] ?? 0;
+						$out = $eThirdParty['cInvoicing'][$electronicAddress][\invoicing\Invoicing::OUT]['count'] ?? 0;
 
-							$h .= '<td>';
+						$inUrl = \structure\StructureUi::urlInvoicingBuy($eStructure).'?sellerElectronicAddress='.urlencode($electronicAddress);
+						$outUrl = \structure\StructureUi::urlInvoicingSell($eStructure).'?buyerElectronicAddress='.urlencode($electronicAddress);
+
+						$delete = 'data-ajax="'.\structure\StructureUi::urlConnected('/thirdParty/:doDeleteAddress', $eStructure).'" post-id="'.$eThirdParty['id'].'" post-address="'.encode($electronicAddress).'" data-confirm="'.s("Cette adresse sera supprimée, voulez-vous continuer ?").'"';
+
+						$items = '';
+						$counts = [];
+
+						if($in > 0) {
+							$items .= '<a href="'.$inUrl.'" class="dropdown-item">'.s("Voir les factures d'achat").'</a>';
+							$counts[] = '<a href="'.$inUrl.'">'.p("{value} facture d'achat", "{value} factures d'achat", $in).'</a>';
+						}
+
+						if($out > 0) {
+							$items .= '<a href="'.$outUrl.'" class="dropdown-item">'.s("Voir les factures de vente").'</a>';
+							$counts[] = '<a href="'.$outUrl.'">'.p("{value} facture de vente", "{value} factures de vente", $out).'</a>';
+						}
+
+						if($canUpdate) {
+							$items .= ($items === '' ? '' : '<div class="dropdown-divider"></div>').'<a '.$delete.' class="dropdown-item">'.s("Supprimer l'adresse").'</a>';
+						}
+
+						$h .= '<tr'.($items === '' ? '' : ' class="util-table-row-open"').'>';
+
+							$h .= '<td class="util-list-subject">';
 								$h .= encode($electronicAddress);
 							$h .= '</td>';
 
-							$h .= '<td class="text-center">';
-								$in = $eThirdParty['cInvoicing'][$electronicAddress][\invoicing\Invoicing::IN]['count'] ?? 0;
-								if($in > 0) {
-									$h .= '<a href="'.\structure\StructureUi::urlInvoicingBuy($eStructure).'?sellerElectronicAddress='.urlencode($electronicAddress).'">';
-										$h .= $in;
-									$h .= '</a>';
-								} else {
-									$h .= '-';
-								}
-							$h .= '</td>';
+							// La carte range ces deux cellules sous l'adresse et au bout du rang. Elles précèdent la dernière du
+							// bureau, qui garde le retrait du bord (`tr > *:last-child`, reboot.css).
+							if($counts !== []) {
+								$h .= '<td class="util-table-stack-block util-table-stack-card-only"><div class="util-annotation">'.implode(' · ', $counts).'</div></td>';
+							}
 
-							$h .= '<td class="text-center">';
-								$out = $eThirdParty['cInvoicing'][$electronicAddress][\invoicing\Invoicing::OUT]['count'] ?? 0;
-								if($out > 0) {
-									$h .= '<a href="'.\structure\StructureUi::urlInvoicingSell($eStructure).'?buyerElectronicAddress='.urlencode($electronicAddress).'">';
-										$h .= $out;
-									$h .= '</a>';
-								} else {
-									$h .= '-';
-								}
-							$h .= '</td>';
+							if($items !== '') {
+								$h .= '<td class="util-table-stack-action util-table-stack-card-only">'.\main\DesignUi::getGear($items, encode($electronicAddress), rowMenu: TRUE).'</td>';
+							}
+
+							$h .= '<td class="text-center util-table-stack-table-only">'.($in > 0 ? '<a href="'.$inUrl.'">'.$in.'</a>' : '-').'</td>';
+							$h .= '<td class="text-center util-table-stack-table-only">'.($out > 0 ? '<a href="'.$outUrl.'">'.$out.'</a>' : '-').'</td>';
 
 							if($canUpdate) {
-								$h .= '<td class="td-min-content">';
-									$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/thirdParty/:doDeleteAddress', $eStructure).'" post-id="'.$eThirdParty['id'].'" post-address="'.encode($electronicAddress).'" class="btn btn-only-icon btn-outline-primary" data-confirm="'.s("Cette adresse sera supprimée, voulez-vous continuer ?").'">'.\Asset::icon('trash').'</a>';
+								$h .= '<td class="td-min-content util-table-stack-table-only">';
+									$h .= '<a '.$delete.' class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('trash').'</a>';
 								$h .= '</td>';
 							}
 
@@ -721,7 +768,7 @@ class ThirdPartyUi {
 
 		$h .= '<div class="stick-xs mb-2">';
 
-			$h .= '<table class="tr-hover tr-even">';
+			$h .= '<table class="util-table-stack util-list-cards tr-hover">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
@@ -737,17 +784,39 @@ class ThirdPartyUi {
 
 					foreach($cCustomer as $eCustomer) {
 
-						$h .= '<tr>';
+						// `post-third-party` et non `post-thirdParty` : l'analyseur HTML abaisse les noms d'attributs et
+						// `Element.prototype.post()` (`lime.js:591`) ne remonte en camel que ce qui suit un tiret.
+						$detach = 'data-ajax="/selling/customer:doUpdateThirdParty" post-id="'.$eCustomer['id'].'" post-third-party="" data-confirm="'.s("Le lien entre le client et le tiers sera supprimé, voulez-vous continuer ?").'"';
+
+						$h .= '<tr class="util-table-row-open">';
 							$h .= '<td class="td-min-content">';
 								$h .= \selling\CustomerUi::getBadge($eCustomer);
 							$h .= '</td>';
 
-							$h .= '<td>';
+							// Au bout du rang dans la carte, avant la dernière cellule du bureau, comme sur les adresses
+							$h .= '<td class="util-table-stack-action util-table-stack-card-only">';
 
-								$h .= '<div class="customer-item-info">';
-									$h .= '<div>';
+								if($canUpdate) {
 
-									$h .= \selling\CustomerUi::link($eCustomer);
+									$items = '<a href="'.\selling\CustomerUi::url($eCustomer).'" class="dropdown-item">'.s("Voir le client").'</a>';
+									$items .= '<div class="dropdown-divider"></div>';
+									$items .= '<a '.$detach.' class="dropdown-item">'.s("Détacher le client").'</a>';
+
+									$h .= \main\DesignUi::getGear($items, encode($eCustomer->getName()), rowMenu: TRUE);
+
+								} else {
+									$h .= '<a href="'.\selling\CustomerUi::url($eCustomer).'">'.\Asset::icon('chevron-right').'</a>';
+								}
+
+							$h .= '</td>';
+
+							// Dans la carte, le nom tient la première rangée, et la catégorie suit le numéro sur la seconde
+							$h .= '<td class="util-table-stack-parts">';
+
+								$h .= '<div class="customer-item-info util-table-stack-parts">';
+									$h .= '<div class="util-table-stack-parts">';
+
+									$h .= '<a href="'.\selling\CustomerUi::url($eCustomer).'" class="util-table-row-name util-list-subject">'.encode($eCustomer->getName()).'</a>';
 
 									$h .= '<div class="util-annotation">';
 										$h .= \selling\CustomerUi::getCategory($eCustomer);
@@ -755,16 +824,17 @@ class ThirdPartyUi {
 											$h .= ' | '.\selling\CustomerUi::getCircle($eCustomer);
 										}
 									$h .= '</div>';
+									$h .= '</div>';
 								$h .= '</div>';
 
 							$h .= '</td>';
+
 							if($canUpdate) {
-								$h .= '<td class="td-min-content">';
-									// `post-third-party` et non `post-thirdParty` : l'analyseur HTML abaisse les noms d'attributs et
-									// `Element.prototype.post()` (`lime.js:591`) ne remonte en camel que ce qui suit un tiret.
-									$h .= '<a data-ajax="/selling/customer:doUpdateThirdParty" post-id="'.$eCustomer['id'].'" post-third-party="" class="btn btn-only-icon btn-outline-primary" data-confirm="'.s("Le lien entre le client et le tiers sera supprimé, voulez-vous continuer ?").'">'.\Asset::icon('trash').'</a>';
+								$h .= '<td class="td-min-content util-table-stack-table-only">';
+									$h .= '<a '.$detach.' class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('trash').'</a>';
 								$h .= '</td>';
 							}
+
 						$h .= '</tr>';
 					}
 
@@ -803,104 +873,74 @@ class ThirdPartyUi {
 
 	}
 
+	// Le rappel du tiers en tête des deux panneaux de sa fiche : les seules valeurs renseignées, chacune modifiable. Les
+	// comptes fournisseur et client s'y lisent aussi quand ils manquent, pour se saisir sans quitter le panneau
 	public function getPresentation(\structure\Structure $eStructure, ThirdParty $eThirdParty): string {
 
 		$eThirdParty->setQuickAttribute('structure', $eStructure['id']);
 
-		$h = '<div class="util-block stick-xs mb-2">';
-			$h .= '<dl class="util-presentation util-presentation-2">';
+		$items = \main\DesignUi::getRecordItem(s("Nom"), $eThirdParty->quick('name', encode($eThirdParty['name'])));
 
-				$h .= '<dt>'.s("Nom").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('name', encode($eThirdParty['name']));
-				$h .= '</dd>';
+		if($eThirdParty['legalName'] !== NULL) {
+			$items .= \main\DesignUi::getRecordItem(s("Raison sociale"), $eThirdParty->quick('legalName', encode($eThirdParty['legalName'])));
+		}
 
-				$h .= '<dt>'.s("Raison sociale").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('legalName', $eThirdParty['legalName'] !== NULL ? encode($eThirdParty['legalName']) : '<span class="undefined">'.s("Non renseignée").'</span>');
-				$h .= '</dd>';
+		// Le SIRET contient le SIREN : une seule ligne, l'établissement sous l'entreprise, chacun modifiable
+		// à part, chacun ayant sa recherche dans l'annuaire de l'administration (`PlaceUi`)
+		$siret = ($eThirdParty['siret'] === NULL) ? '' : $eThirdParty->quick('siret', encode($eThirdParty['siret']));
 
-				// Le SIRET contient le SIREN : une seule ligne, l'établissement sous l'entreprise, chacun modifiable
-				// à part, chacun ayant sa recherche dans l'annuaire de l'administration (`PlaceUi`)
-				$h .= '<dt>'.s("SIREN").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('siren', $eThirdParty['siren'] !== NULL ? \main\DesignUi::getSiren($eThirdParty['siren']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-					$h .= '<div class="util-annotation">';
-						$h .= s("SIRET").' '.$eThirdParty->quick('siret', $eThirdParty['siret'] !== NULL ? encode($eThirdParty['siret']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-					$h .= '</div>';
-				$h .= '</dd>';
+		if($eThirdParty['siren'] !== NULL) {
+			$items .= \main\DesignUi::getRecordItem(s("SIREN"), $eThirdParty->quick('siren', \main\DesignUi::getSiren($eThirdParty['siren'])).($siret === '' ? '' : '<div class="util-annotation">'.s("SIRET").' '.$siret.'</div>'));
+		} else if($siret !== '') {
+			$items .= \main\DesignUi::getRecordItem(s("SIRET"), $siret);
+		}
 
-				$h .= '<dt>'.s("Nature").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('type', $eThirdParty['type'] !== NULL ? self::p('type')->values[$eThirdParty['type']] : '<span class="undefined">'.s("Non renseignée").'</span>');
-				$h .= '</dd>';
+		if($eThirdParty['type'] !== NULL) {
+			$items .= \main\DesignUi::getRecordItem(s("Nature"), $this->getType($eThirdParty));
+		}
 
-				// Seule une personne physique porte un nom de famille et des prénoms (ThirdParty::properties())
-				if($eThirdParty['type'] === ThirdParty::NATURAL) {
+		// Seule une personne physique porte un nom de famille et des prénoms (ThirdParty::properties())
+		if($eThirdParty['type'] === ThirdParty::NATURAL) {
 
-					$h .= '<dt>'.s("Nom de famille").'</dt>';
-					$h .= '<dd>';
-						$h .= $eThirdParty->quick('lastName', $eThirdParty['lastName'] !== NULL ? encode($eThirdParty['lastName']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-						$h .= '<div class="util-annotation">';
-							$h .= s("Prénoms").' '.$eThirdParty->quick('firstNames', $eThirdParty['firstNames'] !== NULL ? encode($eThirdParty['firstNames']) : '<span class="undefined">'.s("Non renseignés").'</span>');
-						$h .= '</div>';
-					$h .= '</dd>';
+			if($eThirdParty['lastName'] !== NULL) {
+				$items .= \main\DesignUi::getRecordItem(s("Nom de famille"), $eThirdParty->quick('lastName', encode($eThirdParty['lastName'])));
+			}
 
-				}
+			if($eThirdParty['firstNames'] !== NULL) {
+				$items .= \main\DesignUi::getRecordItem(s("Prénoms"), $eThirdParty->quick('firstNames', encode($eThirdParty['firstNames'])));
+			}
 
-				$h .= '<dt>'.s("Pays").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('country', $eThirdParty['country']->exists() ? encode($eThirdParty['country']['name']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-				$h .= '</dd>';
+		}
 
-				$h .= '<dt>'.s("Numéro de TVA intracommunautaire").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('vatNumber', $eThirdParty['vatNumber'] !== NULL ? encode($eThirdParty['vatNumber']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-				$h .= '</dd>';
+		if($eThirdParty['country']->notEmpty()) {
+			$items .= \main\DesignUi::getRecordItem(s("Pays"), $eThirdParty->quick('country', encode($eThirdParty['country']['name'])));
+		}
 
-				$h .= '<dt>'.s("TVA sur les encaissements").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('hasSupplierVatOnPayment', $eThirdParty['hasSupplierVatOnPayment'] ? s("Oui") : s("Non"));
-				$h .= '</dd>';
+		if($eThirdParty['vatNumber'] !== NULL) {
+			$items .= \main\DesignUi::getRecordItem(s("Numéro de TVA"), $eThirdParty->quick('vatNumber', encode($eThirdParty['vatNumber'])));
+		}
 
-				if($eStructure->conf(\structure\Feature::class)['hasAccounting']) {
+		$items .= \main\DesignUi::getRecordItem(s("TVA sur les encaissements"), $eThirdParty->quick('hasSupplierVatOnPayment', $eThirdParty['hasSupplierVatOnPayment'] ? s("Oui") : s("Non")));
 
-					$h .= '<dt>'.s("Compte fournisseur").'</dt>';
-					$h .= '<dd>';
-						$h .= $eThirdParty->quick('supplierAccountNumber', $eThirdParty['supplierAccountNumber'] !== NULL ? encode($eThirdParty['supplierAccountNumber']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-					$h .= '</dd>';
+		if($eStructure->conf(\structure\Feature::class)['hasAccounting']) {
 
-					$h .= '<dt>'.s("Compte client").'</dt>';
-					$h .= '<dd>';
-						$h .= $eThirdParty->quick('customerAccountNumber', $eThirdParty['customerAccountNumber'] !== NULL ? encode($eThirdParty['customerAccountNumber']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-					$h .= '</dd>';
+			foreach(['supplierAccountNumber' => s("Compte fournisseur"), 'customerAccountNumber' => s("Compte client")] as $property => $label) {
+				$items .= \main\DesignUi::getRecordItem($label, $eThirdParty->quick($property, $eThirdParty[$property] !== NULL ? encode($eThirdParty[$property]) : '<span class="util-empty">'.s("Non renseigné").'</span>'));
+			}
 
-					$h .= '<dt>'.s("Membre de la structure").'</dt>';
-					$h .= '<dd>';
-						$h .= $eThirdParty->quick('user', $eThirdParty['user']->notEmpty() ? \user\UserUi::name($eThirdParty['user']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-					$h .= '</dd>';
+			if($eThirdParty['user']->notEmpty()) {
+				$items .= \main\DesignUi::getRecordItem(s("Membre de la structure"), $eThirdParty->quick('user', \user\UserUi::name($eThirdParty['user'])));
+			}
 
-				}
+		}
 
-				$h .= '<dt>'.s("Personne à contacter").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('contactName', $eThirdParty['contactName'] !== NULL ? encode($eThirdParty['contactName']) : '<span class="undefined">'.s("Non renseignée").'</span>');
-				$h .= '</dd>';
+		foreach(['contactName' => s("Personne à contacter"), 'contactEmail' => s("Adresse e-mail"), 'contactPhone' => s("Téléphone")] as $property => $label) {
+			if($eThirdParty[$property] !== NULL) {
+				$items .= \main\DesignUi::getRecordItem($label, $eThirdParty->quick($property, encode($eThirdParty[$property])));
+			}
+		}
 
-				$h .= '<dt>'.s("Adresse e-mail").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('contactEmail', $eThirdParty['contactEmail'] !== NULL ? encode($eThirdParty['contactEmail']) : '<span class="undefined">'.s("Non renseignée").'</span>');
-				$h .= '</dd>';
-
-				$h .= '<dt>'.s("Téléphone").'</dt>';
-				$h .= '<dd>';
-					$h .= $eThirdParty->quick('contactPhone', $eThirdParty['contactPhone'] !== NULL ? encode($eThirdParty['contactPhone']) : '<span class="undefined">'.s("Non renseigné").'</span>');
-				$h .= '</dd>';
-
-			$h .= '</dl>';
-		$h .= '</div>';
-
-		return $h;
+		return \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', fit: 'wide', class: 'mb-2');
 
 	}
 
@@ -912,12 +952,22 @@ class ThirdPartyUi {
 
 		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/thirdParty/:doCreateAddress'), ['id' => 'panel-third-party-address-create', 'autocomplete' => 'off']);
 
-		if($eThirdParty['country']->empty() and $eThirdParty['siren'] === NULL) {
-			$h .= \main\DesignUi::getCallout('todo', s("Renseignez le pays du tiers ainsi que son numéro d'immatriculation SIREN (ci-dessus) pour pouvoir enregistrer une adresse de facturation électronique."));
-		} else if($eThirdParty['country']->empty()) {
-			$h .= \main\DesignUi::getCallout('todo', s("Renseignez le pays du tiers (ci-dessus) pour pouvoir enregistrer une adresse de facturation électronique."));
-		} else if($eThirdParty['siren'] === NULL) {
-			$h .= \main\DesignUi::getCallout('todo', s("Renseignez le numéro d'immatriculation SIREN (ci-dessus) pour pouvoir enregistrer une adresse de facturation électronique."));
+		// Les deux valeurs que l'enregistrement attend se saisissent depuis l'encart qui les demande
+		if($eThirdParty->acceptAddAddress() === FALSE) {
+
+			$country = $eThirdParty->quick('country', '<a>'.s("le pays").'</a>');
+			$siren = $eThirdParty->quick('siren', '<a>'.s("le numéro SIREN").'</a>');
+
+			if($eThirdParty['siren'] !== NULL) {
+				$text = s("Renseignez {value} du tiers pour enregistrer une adresse de facturation électronique.", $country);
+			} else if($eThirdParty['country']->notEmpty()) {
+				$text = s("Renseignez {value} du tiers pour enregistrer une adresse de facturation électronique.", $siren);
+			} else {
+				$text = s("Renseignez {country} et {siren} du tiers pour enregistrer une adresse de facturation électronique.", ['country' => $country, 'siren' => $siren]);
+			}
+
+			$h .= \main\DesignUi::getCallout('todo', $text);
+
 		}
 
 		$h .= $form->asteriskInfo();
@@ -929,7 +979,7 @@ class ThirdPartyUi {
 
 		$h .= $form->hidden('id', $eThirdParty['id']);
 		$h .= $form->group(
-			content: $form->submit(s("Créer le tiers"), attributes: $eThirdParty->acceptAddAddress() ? [] :  ['disabled' => 'disabled', 'class' => 'btn btn-primary disabled'])
+			content: $form->submit(s("Ajouter l'adresse"), attributes: $eThirdParty->acceptAddAddress() ? [] :  ['disabled' => 'disabled', 'class' => 'btn btn-primary disabled'])
 		);
 
 		$h .= $form->close();
@@ -986,7 +1036,7 @@ class ThirdPartyUi {
 							$h .= '</td>';
 
 							$h .= '<td>'.encode($eCustomer['siret']).'</td>';
-							$h .= '<td>'.encode($eCustomer['invoicingCountry']['name'] ?? $eCustomer['deliveryCountry']['name'] ?? '').'</td>';
+							$h .= '<td>'.encode($eCustomer->getCountry()['name']).'</td>';
 						$h .= '</tr>';
 					}
 
@@ -1038,45 +1088,61 @@ class ThirdPartyUi {
 			$financialYears[] = $eFinancialYear['id'];
 		}
 
+		$hasAccounting = $eStructure->conf(\structure\Feature::class)['hasAccounting'];
+
+		// Au téléphone, l'en-tête nomme les deux bords du rang, et le tri par numéro, qui n'y a pas de colonne, suit celui du
+		// nom. Ces intitulés vont dans sa dernière rangée, la seule que la liste garde en cartes. Comme les cellules que
+		// seule la carte montre, ils suivent la première du bureau, pour que la première et la dernière gardent le retrait des
+		// bords (`tr > *:first-child` et `tr > *:last-child`, reboot.css).
+		$cardHead = '<th class="util-table-stack-headed-subject util-table-stack-card-only">'.$search->linkSort('name', s("Nom")).' / '.$search->linkSort('id', s("Numéro")).'</th>';
+		if($hasAccounting) {
+			$cardHead .= '<th class="util-table-stack-card-only">'.s("Écritures").'</th>';
+		}
+		$cardHead .= '<th class="util-table-stack-card-only"></th>';
+
 		$h = '';
 
 		$h .= '<div class="stick-sm util-overflow-frame">';
 
-			$h .= '<table class="tr-even tr-hover">';
+			$h .= '<table class="util-table-stack util-table-stack-headed util-list-cards tr-hover">';
 
 				$h .= '<thead class="thead-sticky">';
 					$h .= '<tr>';
-						$h .= '<th rowspan="'.(count($financialYears) > 0 ? 2 : 1).'">';
+						$h .= '<th class="util-table-stack-table-only" rowspan="'.(count($financialYears) > 0 ? 2 : 1).'">';
 							$label = s("#");
 							$h .= ($search ? $search->linkSort('id', $label) : $label);
 						$h .= '</th>';
 						if(\company\CompanySetting::isInvoicingActive($eStructure)) {
-							$h .= '<th class="td-min-content" rowspan="'.(count($financialYears) > 0 ? 2 : 1).'"></th>';
+							$h .= '<th class="td-min-content util-table-stack-table-only" rowspan="'.(count($financialYears) > 0 ? 2 : 1).'"></th>';
 						}
-						$h .= '<th class="hide-xs-down" rowspan="'.(count($financialYears) > 0 ? 2 : 1).'">';
+						if($financialYears === []) {
+							$h .= $cardHead;
+						}
+						$h .= '<th class="util-table-stack-table-only" rowspan="'.(count($financialYears) > 0 ? 2 : 1).'">';
 							$label = s("Raison sociale");
 							$h .= ($search ? $search->linkSort('legalName', $label) : $label);
 						$h .= '</th>';
-						$h .= '<th rowspan="'.(count($financialYears) > 0 ? 2 : 1).'">';
+						$h .= '<th class="util-table-stack-table-only" rowspan="'.(count($financialYears) > 0 ? 2 : 1).'">';
 							$label = s("Nom");
 							$h .= ($search ? $search->linkSort('name', $label) : $label);
 						$h .= '</th>';
 
-						// Sous 576 px, seule la colonne « Tous » reste : l'en-tête se double, un colspan plus large que les colonnes affichées ouvrirait des pistes vides
-						if($eStructure->conf(\structure\Feature::class)['hasAccounting']) {
-							$h .= '<th class="text-center hide-xs-down" colspan="'.(count($financialYears) + 1).'">'.s("Écritures comptables").'</th>';
-							$h .= '<th class="text-end hide-sm-up" rowspan="'.(count($financialYears) > 0 ? 2 : 1).'">'.s("Écritures").'</th>';
+						if($hasAccounting) {
+							$h .= '<th class="text-center util-table-stack-table-only" colspan="'.(count($financialYears) + 1).'">'.s("Écritures comptables").'</th>';
 						}
 
 					$h .= '</tr>';
 
-					if(count($financialYears) > 0) {
+					if($financialYears !== []) {
 
 						$h .= '<tr>';
-							foreach($financialYears as $financialYear) {
-								$h .= '<th class="text-end hide-xs-down">'.$eStructure['cFinancialYear']->offsetGet($financialYear)->getLabel().'</th>';
+							foreach($financialYears as $index => $financialYear) {
+								$h .= '<th class="text-end util-table-stack-table-only">'.$eStructure['cFinancialYear']->offsetGet($financialYear)->getLabel().'</th>';
+								if($index === 0) {
+									$h .= $cardHead;
+								}
 							}
-							$h .= '<th class="text-end hide-xs-down">'.s("Tous").'</th>';
+							$h .= '<th class="text-end util-table-stack-table-only">'.s("Tous").'</th>';
 						$h .= '</tr>';
 
 					}
@@ -1089,28 +1155,52 @@ class ThirdPartyUi {
 
 						$eThirdParty->setQuickAttribute('structure', $eStructure['id']);
 
+						$operations = $eThirdParty['operations']['all'] ?? 0;
+						$operationsUrl = NULL;
+
+						if($operations > 0) {
+							$eFinancialYear = $eStructure['cFinancialYear']->offsetGet(last($financialYears));
+							$operationsUrl = \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?thirdParty='.$eThirdParty['id'].'&financialYearReset=0';
+						}
+
 						$h .= '<tr>';
 
-							$h .= '<td class="td-min-content">';
+							$h .= '<td class="td-min-content util-table-stack-table-only">';
 								$h .= '<a href="'.self::viewUrl($eStructure, $eThirdParty).'" class="btn btn-outline-number">'.$eThirdParty['id'].'</a>';
 							$h .= '</td>';
 
+							$h .= '<td class="util-table-stack-block util-table-stack-card-only">';
+								$h .= '<div class="util-annotation util-text-ellipsis">'.s("#{value}", $eThirdParty['id']).($eThirdParty['legalName'] === NULL ? '' : ' · '.encode($eThirdParty['legalName'])).'</div>';
+							$h .= '</td>';
+
+							if($operationsUrl !== NULL) {
+								$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('journal-text', s("Écritures"), 'secondary', attr('href', $operationsUrl)));
+							}
+
 							if(\company\CompanySetting::isInvoicingActive($eStructure)) {
-								$h .= '<td class="td-min-content">';
+								$h .= '<td class="td-min-content util-table-stack-action">';
 									if(empty($eThirdParty['electronicAddresses']) === FALSE) {
 										$h .= \Asset::image('main', 'facturation-electronique-logo.png', ['style' => 'height: 1.5rem;']);
 									}
 								$h .= '</td>';
 							}
 
-							$h .= '<td class="hide-xs-down">';
+							// Au bout de la carte, le nombre de la colonne « Tous » puis le chevron. La dernière cellule porte au bureau le
+							// retrait du bord : « Tous » y reste, et le CSS ne la placerait devant le chevron que par un rang chiffré.
+							if($operationsUrl !== NULL) {
+								$h .= '<td class="util-table-stack-action util-table-stack-action-text util-table-stack-card-only"><a href="'.$operationsUrl.'" class="btn btn-xs btn-outline-primary">'.$operations.'</a></td>';
+							}
+
+							$h .= '<td class="util-table-stack-action util-table-stack-card-only"><a href="'.self::viewUrl($eStructure, $eThirdParty).'" class="util-link-cover">'.\Asset::icon('chevron-right').'</a></td>';
+
+							$h .= '<td class="util-table-stack-table-only">';
 							$h .= $eThirdParty->quick('legalName', $eThirdParty['legalName'] !== NULL ? encode($eThirdParty['legalName']) : '<span class="undefined">'.s("Non renseignée").'</span>');
 							$h .= '</td>';
 
-							$h .= '<td>';
+							$h .= '<td class="util-list-subject">';
 								$h .= $eThirdParty->quick('name', encode($eThirdParty['name']));
-								if($eThirdParty['legalName'] !== NULL) {
-									$h .= '<div class="hide-sm-up util-annotation">'.encode($eThirdParty['legalName']).'</div>';
+								if(self::getAccountsFound($eThirdParty) !== '') {
+									$h .= '<div class="util-annotation">'.self::getAccountsFound($eThirdParty).'</div>';
 								}
 							$h .= '</td>';
 
@@ -1118,7 +1208,7 @@ class ThirdPartyUi {
 
 								$eFinancialYear = $eStructure['cFinancialYear']->offsetGet($financialYear);
 
-								$h .= '<td class="text-end t-highlight hide-xs-down">';
+								$h .= '<td class="text-end t-highlight util-table-stack-table-only">';
 
 									if(($eThirdParty['operations'][$financialYear] ?? 0) > 0) {
 										$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?thirdParty='.$eThirdParty['id'].'">'.($eThirdParty['operations'][$financialYear] ?? 0).'</a>';
@@ -1128,13 +1218,11 @@ class ThirdPartyUi {
 
 							}
 
-							if($eStructure->conf(\structure\Feature::class)['hasAccounting']) {
-								$h .= '<td class="text-end t-highlight">';
-
-									if(($eThirdParty['operations']['all'] ?? 0) > 0) {
-										$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?thirdParty='.$eThirdParty['id'].'&financialYearReset=0">'.($eThirdParty['operations']['all'] ?? 0).'</a>';
+							if($hasAccounting) {
+								$h .= '<td class="text-end t-highlight util-table-stack-table-only">';
+									if($operationsUrl !== NULL) {
+										$h .= '<a href="'.$operationsUrl.'">'.$operations.'</a>';
 									}
-
 								$h .= '</td>';
 							}
 
@@ -1157,6 +1245,22 @@ class ThirdPartyUi {
 
 	}
 
+	/** Un tiers qui réunit de nombreux clients peut avoir autant de comptes : les trois premiers suffisent à le reconnaître. */
+	private static function getAccountsFound(ThirdParty $eThirdParty): string {
+
+		$accounts = $eThirdParty['accountsFound'] ?? [];
+		$others = count($accounts) - 3;
+
+		$h = encode(implode(', ', array_slice($accounts, 0, 3)));
+
+		if($others > 0) {
+			$h .= ' '.p("et {value} autre", "et {value} autres", $others);
+		}
+
+		return $h;
+
+	}
+
 	public static function viewUrl(\structure\Structure $eStructure, ThirdParty $eThirdParty): string {
 
 		return \structure\StructureUi::urlConnected('/thirdParty/:view').'&id='.$eThirdParty['id'];
@@ -1167,10 +1271,16 @@ class ThirdPartyUi {
 
 		\Asset::css('media', 'media.css');
 
+		$itemHtml = encode($eThirdParty['name']);
+
+		if(self::getAccountsFound($eThirdParty) !== '') {
+			$itemHtml = '<div>'.$itemHtml.'<div class="util-annotation">'.self::getAccountsFound($eThirdParty).'</div></div>';
+		}
+
 		return [
 			'value' => $eThirdParty['id'],
 			'structure' => $eStructure['id'],
-			'itemHtml' => encode($eThirdParty['name']),
+			'itemHtml' => $itemHtml,
 			'itemText' => $eThirdParty['name']
 		];
 

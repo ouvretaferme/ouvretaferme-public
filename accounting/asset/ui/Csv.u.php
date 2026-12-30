@@ -3,7 +3,7 @@ namespace asset;
 
 class CsvUi {
 
-	public function getImportFile(\structure\Structure $eStructure, array $import): string {
+	public function getImportFile(\structure\Structure $eStructure, array $import, bool $isRefused = FALSE): string {
 
 		\Asset::css('main', 'csv.css');
 
@@ -15,6 +15,7 @@ class CsvUi {
 
 		$messages = [
 			'accountId' => s("Le <b>numéro de compte</b> n'a pas été retrouvé. Les immobilisations doivent porter un numéro commençant par {assetAccount} or {grantAccount}. Si le vôtre n'existe pas, vous pouvez le créer dans les <link>paramétrages des comptes</link>.", ['link' => '<a href="'.\structure\StructureUi::urlConnected('/account/').'">', 'assetAccount' => \account\AccountSetting::ASSET_GENERAL_CLASS, 'grantAccount' => \account\AccountSetting::GRANT_ASSET_CLASS]),
+			'extraCells' => s("Cette ligne contient trop de valeurs. Retirez celles en trop, ou mettez entre guillemets la valeur qui contient une virgule ou un point-virgule."),
 			'residualValue' => s("La <b>valeur résiduelle</b> n'est pas cohérente avec la valeur d'acquisition"),
 			'acquisitionDate' => s("La <b>date d'acquisition</b> n'est pas reconnue"),
 			'acquisitionDateFuture' => s("La <b>date d'acquisition</b> doit être dans le passé"),
@@ -26,8 +27,8 @@ class CsvUi {
 			'fiscalDuration' => s("La <b>durée d'amortissement fiscal</b> n'est pas reconnue"),
 			'economicAmortization' => s("Le <b>montant déjà amorti</b> n'est pas cohérent avec la valeur d'acquisition"),
 			'economicAmortizationMissing' => s("Le <b>montant déjà amorti</b> est vide ou nul, alors que ce bien est en service depuis plusieurs exercices et a donc déjà été amorti. L'importer ainsi l'amortirait une seconde fois en entier. Indiquez le montant réellement amorti à la date de reprise."),
-			'economicAmortizationEnded' => s("Le <b>montant déjà amorti</b> est inférieur à ce que le plan a amorti, alors que celui-ci est déjà achevé à la date de reprise : le reliquat ne pourrait plus jamais s'amortir. Indiquez le montant réellement amorti, ou corrigez la durée ou la date de mise en service."),
-			'economicAmortizationUnstarted' => $unstarted,
+			'economicAmortizationEnded' => s("Le <b>montant déjà amorti</b> est inférieur à la valeur à amortir, alors que la durée d'amortissement est terminée à la date de reprise. Le reste ne pourrait plus jamais être amorti. Indiquez le montant réellement amorti, ou corrigez la durée ou la date de mise en service."),
+			'asset\Asset::economicAmortization.unstarted' => $unstarted,
 			'asset\Asset::economicAmortization.unresumed' => $unstarted,
 			'asset\Asset::excessAmortization.unresumed' => s("Un bien mis en service pendant l'exercice n'a encore passé aucun amortissement dérogatoire. Laissez l'amortissement dérogatoire à zéro, ou corrigez ses dates."),
 		];
@@ -37,6 +38,21 @@ class CsvUi {
 		if(empty($assets)) {
 
 			$h .= '<div class="util-block-danger">'.s("Votre fichier n'a pu être importé. Consultez la <link>documentation sur l'import des immobilisations</link> pour vous assurer que le fichier correspond bien au modèle.", ['link' => \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('immo-importer'))]).'</div>';
+
+		} else if($import['eImportDuplicate']->notEmpty()) {
+
+			$eImportDuplicate = $import['eImportDuplicate'];
+
+			$h .= '<div class="util-block-danger">';
+
+				$h .= s("Ce fichier et ses immobilisations ont déjà été importés le {date}.", ['date' => \util\DateUi::numeric(substr($eImportDuplicate['createdAt'], 0, 10))]);
+
+				// L'aperçu resté ouvert dans un autre onglet propose encore d'importer.
+				if($isRefused) {
+					$h .= ' '.s("Rien n'a été importé.");
+				}
+
+			$h .= '</div>';
 
 		} else if($errorsCount > 0) {
 
@@ -64,206 +80,215 @@ class CsvUi {
 
 			$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/asset/csv:doCreateAssets', $eStructure).'" post-id="'.$eStructure['id'].'" post-financial-year="'.$eStructure['eFinancialYear']['id'].'" class="btn btn-secondary" data-waiter="'.s("Importation en cours, merci de patienter...").'">'.p("Importer l'immobilisation", "Importer les {value} immobilisations", count($assets)).'</a>';
 
-		}
+			if($warningsCount > 0) {
 
-		if($warningsCount > 0) {
+				$h .= '<div class="util-block-warning">';
+					$h .= p(
+						"<b>{value} immobilisation</b> a un montant déjà amorti qui s'écarte de l'amortissement théorique attendu : vérifiez la reprise. L'import reste possible.",
+						"<b>{value} immobilisations</b> ont un montant déjà amorti qui s'écarte de l'amortissement théorique attendu : vérifiez la reprise. L'import reste possible.",
+						$warningsCount
+					);
+				$h .= '</div>';
 
-			$h .= '<div class="util-block-warning">';
-				$h .= p(
-					"<b>{value} immobilisation</b> a un montant déjà amorti qui s'écarte de l'amortissement théorique attendu : vérifiez la reprise. L'import reste possible.",
-					"<b>{value} immobilisations</b> ont un montant déjà amorti qui s'écarte de l'amortissement théorique attendu : vérifiez la reprise. L'import reste possible.",
-					$warningsCount
-				);
-			$h .= '</div>';
+			}
 
-		}
+			if($nonAmortizableCount > 0) {
 
-		if($nonAmortizableCount > 0) {
+				$h .= '<div class="util-block-warning">';
+					$h .= p(
+						"<b>{value} immobilisation</b> porte un compte qui ne s'amortit pas : elle est reprise sans plan d'amortissement. L'import reste possible.",
+						"<b>{value} immobilisations</b> portent un compte qui ne s'amortit pas : elles sont reprises sans plan d'amortissement. L'import reste possible.",
+						$nonAmortizableCount
+					);
+				$h .= '</div>';
 
-			$h .= '<div class="util-block-warning">';
-				$h .= p(
-					"<b>{value} immobilisation</b> porte un compte qui ne s'amortit pas : elle est reprise sans plan d'amortissement. L'import reste possible.",
-					"<b>{value} immobilisations</b> portent un compte qui ne s'amortit pas : elles sont reprises sans plan d'amortissement. L'import reste possible.",
-					$nonAmortizableCount
-				);
-			$h .= '</div>';
+			}
 
 		}
 
 		if(empty($assets) === FALSE) {
 
-			$h .= '<div class="util-overflow-lg">';
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-bands util-table-stack-md-down util-table-stack-headed util-list-cards">';
 
-				$h .= '<table class="tr-even tr-hover">';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th class="util-table-stack-headed-subject">'.s("Immobilisation").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Numéro de compte").'</th>';
+						$h .= '<th class="text-end">'.s("Valeur").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Valeur résiduelle").'</th>';
+						$h .= '<th class="text-center util-table-stack-table-only">'.s("Date d'acquisition").'</th>';
+						$h .= '<th class="text-center util-table-stack-table-only">'.s("Date de mise en service").'</th>';
+						$h .= '<th class="text-center util-table-stack-table-only">'.s("Mode d'amortissement<br />Éco/Fiscal").'</th>';
+						$h .= '<th class="text-center util-table-stack-table-only">'.s("Durée d'amortissement<br />Éco/Fiscal (en mois)").'</th>';
+						$h .= '<th class="text-center util-table-stack-table-only">'.s("Montant déjà amorti").'</th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
 
-					$h .= '<thead>';
-						$h .= '<tr>';
-							$h .= '<th>'.s("Immobilisation").'</th>';
-							$h .= '<th>'.s("Numéro de compte").'</th>';
-							$h .= '<th class="text-end">'.s("Valeur").'</th>';
-							$h .= '<th class="text-end">'.s("Valeur résiduelle").'</th>';
-							$h .= '<th class="text-center">'.s("Date d'acquisition").'</th>';
-							$h .= '<th class="text-center">'.s("Date de mise en service").'</th>';
-							$h .= '<th class="text-center">'.s("Mode d'amortissement<br />Éco/Fiscal").'</th>';
-							$h .= '<th class="text-center">'.s("Durée d'amortissement<br />Éco/Fiscal (en mois)").'</th>';
-							$h .= '<th class="text-center">'.s("Montant déjà amorti").'</th>';
-						$h .= '</tr>';
-					$h .= '</thead>';
+				$h .= '<tbody>';
 
-					$h .= '<tbody>';
+					foreach($assets as $asset) {
 
-						foreach($assets as $asset) {
-
-							if($asset['errors']) {
-								$rowClass = 'csv-error';
-							} else if(
-								($asset['amortizationWarning'] ?? NULL) !== NULL or
-								($asset['nonAmortizableAccount'] ?? NULL) !== NULL
-							) {
-								$rowClass = 'csv-warning';
-							} else {
-								$rowClass = '';
-							}
-							$h .= '<tr class="'.$rowClass.'">';
-
-								$h .= '<td>';
-									$h .= encode($asset['description']);
-								$h .= '</td>';
-
-								$h .= '<td>';
-
-									if(in_array('accountId', $asset['errors'])) {
-										$h .= $this->displayDanger($asset['account']);
-									} else {
-										$h .= encode($asset['account']);
-									}
-
-								$h .= '</td>';
-
-								$h .= '<td class="text-end">';
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'value')) !== NULL) {
-										$h .= $this->displayDanger(encode($asset['value']));
-									} else {
-										$h .= \util\TextUi::money($asset['value']);
-									}
-								$h .= '</td>';
-
-								$h .= '<td class="text-end">';
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'residualValue')) !== NULL) {
-										$h .= $this->displayDanger(encode($asset['residualValue']));
-									} else {
-										$h .= \util\TextUi::money($asset['residualValue']);
-									}
-								$h .= '</td>';
-
-								$h .= '<td class="text-center">';
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'acquisitionDate')) !== NULL) {
-										$h .= $this->displayDanger(encode($asset['acquisitionDate']));
-									} else {
-										$h .= $this->displayDate($asset['acquisitionDate']);
-									}
-								$h .= '</td>';
-
-								$h .= '<td class="text-center">';
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'startDate')) !== NULL) {
-										$h .= $this->displayDanger(encode($asset['startDate']));
-									} else {
-										$h .= $this->displayDate($asset['startDate']);
-									}
-								$h .= '</td>';
-
-								$h .= '<td class="text-center">';
-									$economicMode = match($asset['economicMode']) {
-											AssetElement::LINEAR => s("L"),
-											AssetElement::DEGRESSIVE => s("D"),
-											AssetElement::WITHOUT => s("S"),
-											default => '?'
-										};
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'economicMode')) !== NULL) {
-										$h .= $this->displayDanger(encode($economicMode));
-									} else {
-										$h .= encode($economicMode);
-									}
-									$h .= '/';
-									$fiscalMode = match($asset['fiscalMode']) {
-											AssetElement::LINEAR => s("L"),
-											AssetElement::DEGRESSIVE => s("D"),
-											AssetElement::WITHOUT => s("S"),
-											default => '?'
-										};
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'fiscalMode')) !== NULL) {
-										$h .= $this->displayDanger(encode($fiscalMode));
-									} else {
-										$h .= encode($fiscalMode);
-									}
-								$h .= '</td>';
-
-								$h .= '<td class="text-center">';
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'economicDuration')) !== NULL) {
-										$h .= $this->displayDanger(encode($asset['economicDuration']));
-									} else {
-										$h .= encode($asset['economicDuration']);
-									}
-									$h .= '/';
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'fiscalDuration')) !== NULL) {
-										$h .= $this->displayDanger(encode($asset['fiscalDuration']));
-									} else {
-										$h .= encode($asset['fiscalDuration']);
-									}
-								$h .= '</td>';
-
-
-								$h .= '<td class="text-end">';
-									if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'economicAmortization')) !== NULL) {
-										$h .= $this->displayDanger(\util\TextUi::money($asset['economicAmortization']));
-									} else if(($asset['amortizationWarning'] ?? NULL) !== NULL) {
-										$h .= $this->displayWarning(\util\TextUi::money($asset['economicAmortization']));
-									} else {
-										$h .= \util\TextUi::money($asset['economicAmortization']);
-									}
-								$h .= '</td>';
-
-							$h .= '</tr>';
-
-							if($asset['errors']) {
-								$h .= '<tr>';
-									$h .= '<td colspan="9">';
-										$h .= '<ul>';
-											foreach($asset['errors'] as $error) {
-												$h .= '<li>';
-													if(isset($messages[$error])) {
-														$h .= $messages[$error];
-													} else {
-														$h .= \util\TextUi::error($error);
-													}
-												$h .= '</li>';
-											}
-										$h .= '</ul>';
-									$h .= '</td>';
-								$h .= '</tr>';
-							} else if(($asset['nonAmortizableAccount'] ?? NULL) !== NULL) {
-								$h .= '<tr>';
-									$h .= '<td colspan="9">';
-										$h .= '<span class="color-warning">'.s("Le compte {value} n'est pas amortissable : cette immobilisation est reprise sans plan d'amortissement, la durée de votre fichier est ignorée.", '<b>'.encode($asset['nonAmortizableAccount']).'</b>').'</span>';
-									$h .= '</td>';
-								$h .= '</tr>';
-							} else if(($asset['amortizationWarning'] ?? NULL) !== NULL) {
-								$h .= '<tr>';
-									$h .= '<td colspan="9">';
-										$h .= '<span class="color-warning">'.s("Montant déjà amorti saisi <b>{value}</b>", \util\TextUi::money($asset['economicAmortization'])).' — '.s("amortissement théorique attendu à la reprise <b>≈ {value}</b>. Vérifiez la cohérence de la reprise.", \util\TextUi::money($asset['amortizationWarning'])).'</span>';
-									$h .= '</td>';
-								$h .= '</tr>';
-							}
-
+						if($asset['errors']) {
+							$rowClass = 'csv-error';
+						} else if(
+							($asset['amortizationWarning'] ?? NULL) !== NULL or
+							($asset['nonAmortizableAccount'] ?? NULL) !== NULL
+						) {
+							$rowClass = 'csv-warning';
+						} else {
+							$rowClass = '';
 						}
 
-					$h .= '</tbody>';
-				$h .= '</table>';
+						$h .= '<tr class="'.$rowClass.'">';
 
-			$h .= '</div>';
+							$h .= '<td class="util-list-subject">';
+								$h .= encode($asset['description']);
+							$h .= '</td>';
+
+							$h .= '<td class="util-table-stack-dot">';
+
+								if(in_array('accountId', $asset['errors'])) {
+									$h .= $this->getCardWord(s("compte")).$this->displayDanger($asset['account']);
+								} else {
+									$h .= '<span class="badge badge-reference">'.encode($asset['account']).'</span>';
+								}
+
+							$h .= '</td>';
+
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">';
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'value')) !== NULL) {
+									$h .= $this->displayDanger(encode($asset['value']));
+								} else {
+									$h .= \util\TextUi::money($asset['value']);
+								}
+							$h .= '</td>';
+
+							$h .= '<td class="text-end util-table-stack-dot">';
+								$h .= $this->getCardWord(s("résiduelle"));
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'residualValue')) !== NULL) {
+									$h .= $this->displayDanger(encode($asset['residualValue']));
+								} else {
+									$h .= \util\TextUi::money($asset['residualValue']);
+								}
+							$h .= '</td>';
+
+							$h .= '<td class="text-center util-table-stack-dot'.($asset['acquisitionDate'] === NULL ? ' util-table-stack-table-only' : '').'">';
+								$h .= $this->getCardWord(s("acquis le"));
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'acquisitionDate')) !== NULL) {
+									$h .= $this->displayDanger(encode($asset['acquisitionDate']));
+								} else {
+									$h .= $this->displayDate($asset['acquisitionDate']);
+								}
+							$h .= '</td>';
+
+							$h .= '<td class="text-center util-table-stack-dot'.($asset['startDate'] === NULL ? ' util-table-stack-table-only' : '').'">';
+								$h .= $this->getCardWord(s("en service le"));
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'startDate')) !== NULL) {
+									$h .= $this->displayDanger(encode($asset['startDate']));
+								} else {
+									$h .= $this->displayDate($asset['startDate']);
+								}
+							$h .= '</td>';
+
+							$h .= '<td class="text-center util-table-stack-dot">';
+								$h .= $this->getCardWord(s("éco/fiscal"));
+								$economicMode = match($asset['economicMode']) {
+										AssetElement::LINEAR => s("L"),
+										AssetElement::DEGRESSIVE => s("D"),
+										AssetElement::WITHOUT => s("S"),
+										default => '?'
+									};
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'economicMode')) !== NULL) {
+									$h .= $this->displayDanger(encode($economicMode));
+								} else {
+									$h .= encode($economicMode);
+								}
+								$h .= '/';
+								$fiscalMode = match($asset['fiscalMode']) {
+										AssetElement::LINEAR => s("L"),
+										AssetElement::DEGRESSIVE => s("D"),
+										AssetElement::WITHOUT => s("S"),
+										default => '?'
+									};
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'fiscalMode')) !== NULL) {
+									$h .= $this->displayDanger(encode($fiscalMode));
+								} else {
+									$h .= encode($fiscalMode);
+								}
+							$h .= '</td>';
+
+							$h .= '<td class="text-center util-table-stack-dot">';
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'economicDuration')) !== NULL) {
+									$h .= $this->displayDanger(encode($asset['economicDuration']));
+								} else {
+									$h .= encode($asset['economicDuration']);
+								}
+								$h .= '/';
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'fiscalDuration')) !== NULL) {
+									$h .= $this->displayDanger(encode($asset['fiscalDuration']));
+								} else {
+									$h .= encode($asset['fiscalDuration']);
+								}
+								$h .= '<span class="util-table-stack-card-only"> '.s("mois").'</span>';
+							$h .= '</td>';
+
+							$h .= '<td class="text-end">';
+								$h .= $this->getCardWord(s("déjà amorti"));
+								if(count($asset['errors']) > 0 and array_find($asset['errors'], fn($value) => str_contains($value, 'economicAmortization')) !== NULL) {
+									$h .= $this->displayDanger(\util\TextUi::money($asset['economicAmortization']));
+								} else if(($asset['amortizationWarning'] ?? NULL) !== NULL) {
+									$h .= $this->displayWarning(\util\TextUi::money($asset['economicAmortization']));
+								} else {
+									$h .= \util\TextUi::money($asset['economicAmortization']);
+								}
+							$h .= '</td>';
+
+						$h .= '</tr>';
+
+						if($asset['errors']) {
+							$h .= '<tr>';
+								$h .= '<td colspan="9" class="util-table-stack-block">';
+									$h .= '<ul>';
+										foreach($asset['errors'] as $error) {
+											$h .= '<li>';
+												if(isset($messages[$error])) {
+													$h .= $messages[$error];
+												} else {
+													$h .= \util\TextUi::error($error);
+												}
+											$h .= '</li>';
+										}
+									$h .= '</ul>';
+								$h .= '</td>';
+							$h .= '</tr>';
+						} else if(($asset['nonAmortizableAccount'] ?? NULL) !== NULL) {
+							$h .= '<tr>';
+								$h .= '<td colspan="9" class="util-table-stack-block">';
+									$h .= '<span class="color-warning">'.s("Le compte {value} n'est pas amortissable : cette immobilisation est reprise sans plan d'amortissement, la durée de votre fichier est ignorée.", '<b>'.encode($asset['nonAmortizableAccount']).'</b>').'</span>';
+								$h .= '</td>';
+							$h .= '</tr>';
+						} else if(($asset['amortizationWarning'] ?? NULL) !== NULL) {
+							$h .= '<tr>';
+								$h .= '<td colspan="9" class="util-table-stack-block">';
+									$h .= '<span class="color-warning">'.s("Montant déjà amorti saisi <b>{value}</b>", \util\TextUi::money($asset['economicAmortization'])).' — '.s("amortissement théorique attendu à la reprise <b>≈ {value}</b>. Vérifiez la cohérence de la reprise.", \util\TextUi::money($asset['amortizationWarning'])).'</span>';
+								$h .= '</td>';
+							$h .= '</tr>';
+						}
+
+					}
+
+				$h .= '</tbody>';
+			$h .= '</table>';
 		}
 
 		return $h;
+
+	}
+
+	/** Le mot qui nomme une valeur dans la carte, où l'intitulé de sa colonne ne se voit plus. */
+	private function getCardWord(string $word): string {
+
+		return '<span class="util-table-stack-card-only">'.$word.' </span>';
 
 	}
 
@@ -328,7 +353,7 @@ class CsvUi {
 			[
 				s("Montant déjà amorti").' '.\util\FormUi::asterisk(),
 				'economic_amortization',
-				s("Ce qui a déjà été amorti jusqu'à la réintégration dans {siteName}"),
+				s("Ce qui a déjà été amorti avant la reprise dans {siteName}"),
 				1000
 			],
 			[
@@ -364,7 +389,7 @@ class CsvUi {
 			[
 				s("Solde des amortissements dérogatoires"),
 				'excess_amortization',
-				s("Le solde du compte 145 pour ce bien à la réintégration dans {siteName} : dotations dérogatoires moins reprises déjà constatées. Colonne facultative, les fichiers sans elle restent importables."),
+				s("Le solde du compte 145 pour ce bien à la reprise dans {siteName}, soit les dotations dérogatoires moins les reprises déjà constatées. Colonne facultative, les fichiers sans elle restent importables."),
 				250
 			],
 		];

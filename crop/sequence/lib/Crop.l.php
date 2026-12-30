@@ -174,7 +174,7 @@ class CropLib extends CropCrud {
 		}
 
 		if(array_delete($properties, 'actions')) {
-			self::createFlows($e);
+			self::updateActions($e);
 		}
 
 		// L'API modifie les implantations seules, et il ne reste alors aucune colonne à écrire
@@ -201,7 +201,7 @@ class CropLib extends CropCrud {
 
 	}
 
-	// `$recalculate` à FALSE pour qui recalcule ensuite l'itinéraire une seule fois (SequenceLib::updateWithCrops(), par writeFlows()).
+	// `$recalculate` à FALSE pour qui recalcule ensuite l'itinéraire une seule fois (writeActions()).
 	public static function createFlows(Crop $e, bool $recalculate = TRUE): void {
 
 		$e->expects(['actions']);
@@ -235,13 +235,57 @@ class CropLib extends CropCrud {
 	}
 
 	/**
+	 * Les étapes que l'API envoie avec une production déjà créée s'écrivent comme celles de la frise, par writeActions() :
+	 * la même demande envoyée deux fois donne le même itinéraire. Une étape sans semaine garde son intervention, que la
+	 * lecture d'une production ne rend pas. La frise n'ouvre pas une étape que plusieurs interventions portent, ou une
+	 * période : ici, elle est refusée, sauf si une intervention est déjà à la semaine demandée. La semaine envoyée n'est pas
+	 * bornée à l'itinéraire comme celle de la frise (SequenceLib::checkCropWeeks()).
+	 */
+	private static function updateActions(Crop $e): void {
+
+		$e->expects([
+			'id', 'structure', 'actions',
+			'sequence' => ['cycle']
+		]);
+
+		// Sans étape à poser, rien à recalculer : le recalcul écrit toutes les productions de l'itinéraire, et deux
+		// modifications simultanées de deux d'entre elles s'y bloqueraient
+		if($e['actions'] === []) {
+			return;
+		}
+
+		$perennial = ($e['sequence']['cycle'] === Sequence::PERENNIAL);
+
+		$cFlowCrop = FlowLib::getBySequence($e['sequence'], $perennial ? 1 : NULL)->find(fn(Flow $eFlow) => $eFlow['crop']->is($e));
+
+		foreach($e['actions'] as $fqn => [$week, $year]) {
+
+			$cFlowStep = $cFlowCrop->find(fn(Flow $eFlow) => $eFlow['action']['fqn'] === $fqn);
+
+			if(
+				FlowLib::acceptFrise($cFlowStep, harvest: FALSE) === FALSE and
+				$cFlowStep->contains(fn(Flow $eFlow) => $eFlow['weekOnly'] === $week and $eFlow['yearOnly'] === ($perennial ? NULL : $year)) === FALSE
+			) {
+				Crop::fail('actions.several', ['actions.'.$fqn]);
+				return;
+			}
+
+		}
+
+		$first = self::getBySequence($e['sequence'])->sort(self::sortByPlant())->first()->is($e);
+
+		FlowLib::shiftFollowing($e, self::writeActions($e, $cFlowCrop, $e['actions']), $first);
+
+		SequenceLib::recalculate($e['structure'], $e['sequence']);
+
+	}
+
+	/**
 	 * Les étapes de la frise d'une production (Modifier l'itinéraire) écrites sur ses interventions, comme
-	 * \series\CultivationLib::writeTasks() pour une série : une semaine changée déplace l'intervention qui la porte, et
-	 * l'implantation décale avec elle les autres interventions de sa production (FlowLib::shiftFollowing()) ; une étape
-	 * sans intervention la crée, une étape vidée la supprime. La récolte inchangée ne s'écrit pas, changée elle passe de la
-	 * première à la dernière semaine. Une étape que plusieurs interventions portent ne bouge pas (FlowLib::acceptFrise()),
-	 * un POST forgé non plus. `$cFlow` porte les interventions de l'itinéraire lues avant toute écriture, celles que le
-	 * formulaire a montrées. L'appelant recalcule et signale l'itinéraire.
+	 * \series\CultivationLib::writeTasks() pour une série (writeActions()), et l'implantation décale avec elle les autres
+	 * interventions de sa production (FlowLib::shiftFollowing()). La récolte inchangée ne s'écrit pas, changée elle passe
+	 * de la première à la dernière semaine. `$cFlow` porte les interventions de l'itinéraire lues avant toute écriture,
+	 * celles que le formulaire a montrées. L'appelant recalcule et signale l'itinéraire.
 	 */
 	public static function writeFlows(Crop $e, \Collection $cFlow, bool $first): void {
 
@@ -250,15 +294,30 @@ class CropLib extends CropCrud {
 			'sequence' => ['cycle']
 		]);
 
-		$perennial = ($e['sequence']['cycle'] === Sequence::PERENNIAL);
-
 		$cFlowCrop = $cFlow->find(fn(Flow $eFlow) => $eFlow['crop']->is($e));
+
+		// Une semaine vidée dans la frise se lit comme une semaine changée en aucune
+		$shift = self::writeActions($e, $cFlowCrop, $e['actions'] + array_fill_keys($e['actionsCleared'], NULL));
+
+		self::writeHarvest($e, $cFlowCrop->find(fn(Flow $eFlow) => $eFlow['action']['fqn'] === ACTION_RECOLTE));
+
+		FlowLib::shiftFollowing($e, $shift, $first);
+
+	}
+
+	/**
+	 * Chaque étape de `$actions` sur l'intervention de `$cFlowCrop` qui la porte : une semaine changée la déplace, une étape
+	 * sans intervention la crée, une étape vidée la supprime. Une étape que plusieurs interventions portent, ou une
+	 * période, ne bouge pas (FlowLib::acceptFrise()).
+	 *
+	 * @return int Les semaines dont l'implantation s'est déplacée.
+	 */
+	private static function writeActions(Crop $e, \Collection $cFlowCrop, array $actions): int {
+
+		$perennial = ($e['sequence']['cycle'] === Sequence::PERENNIAL);
 
 		$create = [];
 		$shift = 0;
-
-		// Une semaine vidée dans la frise se lit comme une semaine changée en aucune
-		$actions = $e['actions'] + array_fill_keys($e['actionsCleared'], NULL);
 
 		foreach($actions as $fqn => $week) {
 
@@ -312,9 +371,7 @@ class CropLib extends CropCrud {
 
 		}
 
-		self::writeHarvest($e, $cFlowCrop->find(fn(Flow $eFlow) => $eFlow['action']['fqn'] === ACTION_RECOLTE));
-
-		FlowLib::shiftFollowing($e, $shift, $first);
+		return $shift;
 
 	}
 
@@ -349,16 +406,10 @@ class CropLib extends CropCrud {
 				'action' => $cAction[ACTION_RECOLTE],
 				'sequence' => $e['sequence'],
 				'crop' => $e,
-				'seasonOnly' => $perennial ? 1 : NULL,
-				'frequency' => NULL
+				'seasonOnly' => $perennial ? 1 : NULL
 			]);
 
 			FlowLib::buildHarvest($eFlow, $weeks, $e['season'], $perennial);
-
-			// Une période a toujours une fréquence (Flow::buildPeriodInterval())
-			if($eFlow['weekOnly'] === NULL) {
-				$eFlow['frequency'] = Flow::W1;
-			}
 
 			FlowLib::create($eFlow, notify: FALSE, recalculate: FALSE);
 
@@ -367,12 +418,6 @@ class CropLib extends CropCrud {
 			$eFlow = $cFlowHarvest->first();
 
 			FlowLib::buildHarvest($eFlow, $weeks, $e['season'], $perennial);
-
-			if($eFlow['weekOnly'] === NULL) {
-				$eFlow['frequency'] ??= Flow::W1;
-			} else {
-				$eFlow['frequency'] = NULL;
-			}
 
 			FlowLib::update($eFlow, ['weekOnly', 'yearOnly', 'weekStart', 'yearStart', 'weekStop', 'yearStop', 'frequency'], notify: FALSE, recalculate: FALSE);
 
@@ -485,8 +530,10 @@ class CropLib extends CropCrud {
 
 		foreach($harvests as $plant => $list) {
 
-			$harvests[$plant] = array_unique($list);
-			natsort($harvests[$plant]);
+			$list = array_unique($list);
+			sort($list);
+
+			$harvests[$plant] = $list;
 
 		}
 
@@ -527,19 +574,73 @@ class CropLib extends CropCrud {
 
 	}
 
+	/**
+	 * La densité que l'API compare à celle qu'elle a reçue (`Property::refuseReplaced()`). Avec des écartements, c'est
+	 * `calculateDistance()` qui l'écrit : une densité envoyée sans que le calcul change se perdrait, et se refuse. Quand
+	 * l'un des deux écartements que `calculateDensity()` lit change, le corps porte encore la densité relue, que le calcul
+	 * remplace. Sans l'un des deux, il n'y a pas de densité à calculer.
+	 *
+	 * Les écartements se lisent dans le corps, la densité se construisant avant eux.
+	 */
+	public static function deriveDensity(Crop|\series\Cultivation $eCrop, Sequence|\series\Series $eSequence, ?float $density, \PropertyList $l): ?float {
+
+		if($l->isInvalid('distance') or $eCrop['distance'] !== Crop::SPACING) {
+			return $density;
+		}
+
+		$eSequence->expects(['use']);
+
+		$model = $eCrop->model();
+
+		$properties = match($eSequence['use']) {
+			Sequence::BLOCK => ['rowSpacing', 'plantSpacing'],
+			Sequence::BED => ['rows', 'plantSpacing']
+		};
+
+		$spacings = [];
+
+		foreach($properties as $property) {
+
+			$spacings[$property] = $l->input[$property] ?? NULL;
+
+			\Filter::normalize($model->getProperty($property), $spacings[$property]);
+			$model->cast($property, $spacings[$property]);
+
+		}
+
+		if(
+			in_array(NULL, $spacings, TRUE) or
+			($l->for === 'update' and \ModuleApi::isSameValue($spacings, $eCrop->extracts($properties)))
+		) {
+			return NULL;
+		}
+
+		throw new \PropertySuccess();
+
+	}
+
 	public static function delete(Crop $e, bool $notify = TRUE): void {
 
 		$e->expects(['id', 'structure', 'sequence']);
 
+		// Les cultures de l'itinéraire se comptent sous le verrou de l'itinéraire, en lecture verrouillante : deux
+		// suppressions simultanées des deux dernières cultures passeraient chacune la garde sur le compte de l'autre
+		// (décidé le 2026-12-18)
+		Crop::model()->beginTransaction();
+
 		if(
+			Sequence::model()->reloadForUpdate($e['sequence'], ['plants']) === FALSE or
 			Crop::model() // Il doit rester au moins une culture
+				->select('id')
 				->whereSequence($e['sequence'])
-				->count() === 1) {
+				->option('for-update')
+				->getCollection()
+				->count() === 1
+		) {
+			Crop::model()->commit();
 			Crop::fail('deleteOnly');
 			return;
 		}
-
-		Crop::model()->beginTransaction();
 
 			Flow::model()
 				->whereCrop($e)

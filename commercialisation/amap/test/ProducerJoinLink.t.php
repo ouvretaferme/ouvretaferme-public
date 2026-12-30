@@ -64,7 +64,7 @@ class ProducerJoinLinkTest extends DistributionFixtureTest {
 		$this->assertEquals([\FailAction::class, 'Invite::invalidKey', 'invitation'], $this->refusal('zzinconnu'), 'un code que rien ne connaît, sous le champ');
 		$this->assertEquals([\FailAction::class, 'Invite::invalidKey', 'invitation'], $this->refusal(''), 'un champ vide');
 
-		$eInviteAdmin = $this->createInviteFor(NULL, role: 'admin');
+		$eInviteAdmin = $this->createInviteFor(self::EMAIL_PRODUCER, role: 'admin');
 
 		$this->assertEquals([\FailAction::class, 'Producer::join.type', 'invitation'], $this->refusal($eInviteAdmin->getLink()), 'une invitation qui ne fait pas livrer l\'AMAP : son lien se suit tel qu\'il a été reçu');
 

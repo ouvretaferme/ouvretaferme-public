@@ -9,9 +9,6 @@
  */
 class VatCerfa {
 
-	static timer = null;
-	static delay = 300;
-
 	static init() {
 
 		qsa('.vat-cerfa-form', form => {
@@ -39,11 +36,12 @@ class VatCerfa {
 
 	/**
 	 * En mode expert, l'utilisateur écrase les cases dérivées : on ne les verrouille pas et on ne
-	 * recalcule plus, sans quoi ses valeurs seraient réécrites à chaque frappe.
+	 * recalcule plus, sans quoi ses valeurs seraient réécrites à chaque frappe. Un calcul encore en
+	 * route les réécrirait aussi : elles ne s'ouvrent qu'à sa réponse.
 	 */
 	static lockComputedFields(form) {
 
-		const expert = VatCerfa.isExpert(form);
+		const open = (VatCerfa.isExpert(form) && form.classList.contains('vat-cerfa-computing') === false);
 
 		VatCerfa.getComputedFields(form).forEach(name => {
 
@@ -53,7 +51,7 @@ class VatCerfa {
 				return;
 			}
 
-			if(expert) {
+			if(open) {
 				field.removeAttribute('readonly');
 				field.classList.remove('vat-cerfa-computed');
 			} else {
@@ -109,11 +107,29 @@ class VatCerfa {
 	}
 
 	/**
+	 * Le montant de la comptabilité pour une case : celui qui la pré-remplit, sauf sur une ligne du taux dont
+	 * l'avertissement dit l'écart (CerfaLib::getRateTaxGaps()), pré-remplie en base × taux.
+	 */
+	static getAccounted(form, name) {
+
+		const collected = VatCerfa.getCollected(form);
+		const hasGap = (form.dataset.gaps || '').split(',').includes(name);
+
+		return hasGap ? collected[name + '-accounted'] : collected[name];
+
+	}
+
+	/**
 	 * Signale les cases dont la valeur déclarée s'écarte de la comptabilité.
 	 *
 	 * Corriger une case pré-remplie est légitime (ventes réalisées hors de l'application,
 	 * régularisation), mais l'écart doit rester visible, à l'écran comme à la relecture : la valeur
 	 * comptable s'écrit sous la case.
+	 *
+	 * Une ligne du taux dont la TVA collectée s'écarte de base × taux est pré-remplie à un autre montant que celui de la
+	 * comptabilité (getAccounted()), qui s'écrit alors sous la case sans qu'on l'ait corrigée. La mettre à ce montant quand
+	 * il dépasse base × taux déclare une taxe facturée ; l'y abaisser reste une correction, la ligne se déclarant au moins
+	 * en base × taux.
 	 */
 	static markOverrides(form) {
 
@@ -129,9 +145,10 @@ class VatCerfa {
 				return;
 			}
 
-			const reference = Math.round(parseFloat(collected[name]) * 100) / 100;
+			const prefilled = Math.round(parseFloat(collected[name]) * 100) / 100;
+			const reference = Math.round(parseFloat(VatCerfa.getAccounted(form, name)) * 100) / 100;
 			const declared = Math.round(parseFloat(field.value || 0) * 100) / 100;
-			const overridden = (declared !== reference);
+			const overridden = (declared !== prefilled && (declared !== reference || reference < prefilled));
 
 			field.classList.toggle('vat-cerfa-overridden', overridden);
 
@@ -142,6 +159,10 @@ class VatCerfa {
 			}
 
 			if(overridden) {
+				count++;
+			}
+
+			if(declared !== reference) {
 
 				if(note === null) {
 					note = document.createElement('div');
@@ -150,7 +171,6 @@ class VatCerfa {
 				}
 
 				note.textContent = "En comptabilité " + money(reference, precision);
-				count++;
 
 			} else if(note !== null) {
 				note.remove();
@@ -173,10 +193,52 @@ class VatCerfa {
 		notice.qs('.vat-cerfa-overrides-count').innerHTML = count;
 		notice.classList.toggle('hide', count === 0);
 
+		VatCerfa.showPurchases(form, notice);
+
 	}
 
 	/**
-	 * Rétablit toutes les cases sur la valeur issue de la comptabilité.
+	 * Dit que la prochaine déclaration ne reprendra pas les factures d'achat reçues, dès qu'une facture comptée a une case
+	 * qui n'est pas au montant de la comptabilité. Une facture est comptée comme à l'enregistrement
+	 * (DeclarationPurchaseLib::mixTaken()) : une de ses cases a changé, ou l'enregistrement précédent la comptait dans une
+	 * case gardée. La déclaration suivante reprend les autres. Celle dont toutes les cases sont au montant du jour est
+	 * comptée aussi, sans écart à dire.
+	 */
+	static showPurchases(form, notice) {
+
+		const purchases = notice.qs('.vat-cerfa-purchases');
+
+		if(purchases === null) {
+			return;
+		}
+
+		const collected = VatCerfa.getCollected(form);
+		const taken = JSON.parse(purchases.dataset.fields);
+		const round = value => Math.round(parseFloat(value || 0) * 100) / 100;
+
+		const isAt = (name, value) => {
+			const input = form.qs('[name="' + name + '"]');
+			return (input !== null && round(input.value) === value);
+		};
+
+		const isToday = name => isAt(name, round(collected[name]));
+		const isKept = name => isAt(name, taken.saved[name]);
+
+		const isCounted = invoicing => (
+			invoicing.fields.every(isKept) === false ||
+			invoicing.before.some(name => isKept(name) && isToday(name) === false)
+		);
+
+		const isShown = taken.invoicings.some(invoicing => isCounted(invoicing) && invoicing.fields.every(isToday) === false);
+
+		purchases.classList.toggle('hide', isShown === false);
+
+	}
+
+	/**
+	 * Rétablit toutes les cases sur la valeur issue de la comptabilité. Une ligne du taux dont la TVA collectée dépasse
+	 * base × taux prend le montant de la comptabilité : la taxe facturée est due (CerfaUi::getRateTaxNotice()). Une ligne
+	 * que ses avoirs rendent négative garde son montant pré-rempli : sa taxe est déjà reportée à la ligne des régularisations.
 	 */
 	static restoreCollected(node) {
 
@@ -193,13 +255,47 @@ class VatCerfa {
 			const field = form.qs('[name="' + name + '"]');
 
 			if(field !== null && field.readOnly === false) {
-				field.value = collected[name];
+				const isCarried = (collected[name + '-credit-notes'] > 0);
+				field.value = isCarried ? collected[name] : Math.max(collected[name], VatCerfa.getAccounted(form, name));
 			}
 
 		});
 
 		VatCerfa.markOverrides(form);
 		VatCerfa.compute(form);
+
+	}
+
+	/**
+	 * Met dans le formulaire la valeur du jour des seules cases que la comptabilité a changées depuis la photo de la
+	 * déclaration : une correction faite sur une autre case reste. En mode expert, aucune case n'est verrouillée et les
+	 * totaux restent ceux de l'utilisateur.
+	 */
+	static takeChanges(node) {
+
+		const form = node.closest('.vat-cerfa-form');
+
+		if(form === null) {
+			return;
+		}
+
+		Object.entries(JSON.parse(node.dataset.changes)).forEach(([name, value]) => {
+
+			const field = form.qs('[name="' + name + '"]');
+
+			if(field !== null && field.readOnly === false) {
+				field.value = value;
+			}
+
+		});
+
+		form.qs('.vat-cerfa-changes-taken').classList.remove('hide');
+
+		VatCerfa.markOverrides(form);
+
+		if(VatCerfa.isExpert(form) === false) {
+			VatCerfa.compute(form);
+		}
 
 	}
 
@@ -238,19 +334,11 @@ class VatCerfa {
 			return;
 		}
 
-		if(VatCerfa.timer !== null) {
-			clearTimeout(VatCerfa.timer);
-		}
-
-		form.classList.add('vat-cerfa-computing');
-
-		VatCerfa.timer = setTimeout(() => VatCerfa.compute(form), VatCerfa.delay);
+		VatCerfa.compute(form, 300);
 
 	}
 
-	static compute(form) {
-
-		VatCerfa.timer = null;
+	static compute(form, delay = 0) {
 
 		const url = form.dataset.computeUrl;
 
@@ -258,28 +346,36 @@ class VatCerfa {
 			return;
 		}
 
-		// Sans nœud de contexte, délibérément : le contexte pose un verrou anti-double-envoi, et
-		// fetch() le prend de façon synchrone en levant LOCK_FAILED avant même de créer sa promesse
-		// — l'exception ne tomberait donc pas dans le catch ci-dessous. Le recalcul part à chaque
-		// saisie après 300 ms et recalcule tout le formulaire côté serveur : deux appels se
-		// chevauchent vite, et les totaux cesseraient de se mettre à jour. Le contexte désactiverait
-		// en outre le bouton d'enregistrement à chaque frappe. Le double envoi du formulaire, lui,
-		// est déjà tenu par startWaiter() sur son bouton (framework/util/static/js/form.js).
+		VatCerfa.setComputing(form, true);
+
+		// Sans nœud de contexte, délibérément : son verrou désactiverait le bouton d'enregistrement à
+		// chaque frappe. Le cadre nommé par trigger() dit à sa place qu'on a quitté la déclaration.
 		new Ajax.Query()
+			.trigger(form.qs('.vat-cerfa-frame'))
+			.latest('vat-cerfa', delay)
 			.method('post')
 			.url(url)
 			.body(new FormData(form))
 			.fetch()
 			.then(() => {
-				form.classList.remove('vat-cerfa-computing', 'vat-cerfa-stale');
+				form.classList.remove('vat-cerfa-stale');
+				VatCerfa.setComputing(form, false);
 				VatCerfa.markOverrides(form);
 			})
 			.catch(() => {
 				// Les cases dérivées affichées ne reflètent plus les saisies : on le signale plutôt
 				// que de laisser croire à un total à jour
-				form.classList.remove('vat-cerfa-computing');
 				form.classList.add('vat-cerfa-stale');
+				VatCerfa.setComputing(form, false);
 			});
+
+	}
+
+	static setComputing(form, computing) {
+
+		form.classList.toggle('vat-cerfa-computing', computing);
+
+		VatCerfa.lockComputedFields(form);
 
 	}
 
@@ -292,6 +388,8 @@ class VatCerfa {
 		}
 
 		form.dataset.expert = input.checked ? '1' : '0';
+
+		form.qsa('.vat-cerfa-expert-changes', node => node.classList.toggle('hide', input.checked === false));
 
 		VatCerfa.lockComputedFields(form);
 

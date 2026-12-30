@@ -188,6 +188,24 @@ class DutyFixtureTest extends DistributionFixtureTest {
 
 	}
 
+	/** Un producteur rattaché à l'AMAP du semis, comme le fait `DistributionHolderTest`. */
+	protected function link(int $structure): Producer {
+
+		$eProducer = new Producer([
+			'amap' => $this->getStructure($this->amap),
+			'producer' => $this->getStructure($structure),
+			'user' => $this->getUser($this->userProducer)
+		]);
+
+		ProducerLib::create($eProducer);
+
+		return Producer::model()
+			->select(Producer::getSelection())
+			->whereId($eProducer['id'])
+			->get();
+
+	}
+
 	protected function inDays(int $days): string {
 		return date('Y-m-d', strtotime(\Clock::date().' '.($days < 0 ? '- '.abs($days) : '+ '.$days).' days'));
 	}

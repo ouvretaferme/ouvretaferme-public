@@ -68,12 +68,6 @@ class SellingComposition {
 
 		const form = qs('#panel-sale-create form');
 
-		// Une date changée deux fois aussitôt refait deux fois l'écran, et seule la dernière réponse compte
-		// (`SellingStall.Latest`). La classe se pose au premier appel : stall.js peut se charger après ce fichier
-		this.DateQuery ??= class extends SellingStall.Latest {
-			static last = 0;
-		};
-
 		let url = '/selling/sale:getCompositionDate'
 			.setArgument('structure', form.qs('[name="structure"]').value)
 			.setArgument('compositionOf', form.qs('[name="compositionOf"]').value)
@@ -86,7 +80,9 @@ class SellingComposition {
 			url = url.setArgument('catalog', catalog.value);
 		}
 
-		new this.DateQuery()
+		new Ajax.Query()
+			.trigger(form.qs('[name="deliveredAt"]'))
+			.latest('sale-composition-date')
 			.url(url)
 			.method('get')
 			.fetch();

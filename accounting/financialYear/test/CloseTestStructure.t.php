@@ -5,7 +5,7 @@ namespace financialYear;
  * Une structure de test essaie le module de gestion sans clore d'exercice (décidé le 2026-11-21).
  *
  * `acceptClose()` et `acceptReClose()` la refusent : les boutons de la carte disparaissent, `doClose`,
- * `doReclose` et `:reclose` refusent par leur `addValidate`. La structure de référence est rendue de
+ * `doReclose` et `:reclose` refusent avant tout geste. La structure de référence est rendue de
  * test en mémoire, sur l'élément connecté que lit `FinancialYear->acceptClosingStructure()`, et
  * `tearDown()` lui rend son type.
  *

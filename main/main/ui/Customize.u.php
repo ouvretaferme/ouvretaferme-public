@@ -20,23 +20,23 @@ abstract class CustomizeUi {
 	const CUSTOM_FONTS = [
 		['label' => 'Cairo', 'value' => "'Cairo', sans-serif"],
 		['label' => 'DM Sans', 'value' => "'DM Sans', sans-serif"],
-		['label' => 'Figtree', 'value' => "'Figtree', serif", 'link' => "Figtree:wght@400;700"],
+		['label' => 'Figtree', 'value' => "'Figtree', serif"],
 		['label' => 'Genos', 'value' => "'Genos', sans-serif"],
 		['label' => 'Hina Mincho', 'value' => "'Hina Mincho', serif", 'adjust' => 0.42],
-		['label' => 'Kodchasan', 'value' => "'Kodchasan', sans-serif", 'link' => "Kodchasan:wght@400;700"],
+		['label' => 'Kodchasan', 'value' => "'Kodchasan', sans-serif"],
 		['label' => 'Lato', 'value' => "'Lato', sans-serif"],
-		['label' => 'Lora', 'value' => "'Lora', serif", 'link' => "Lora:wght@400;700"],
+		['label' => 'Lora', 'value' => "'Lora', serif"],
 		['label' => 'Montserrat', 'value' => "'Montserrat', sans-serif"],
 		['label' => 'Old Standard TT', 'value' => "'Old Standard TT', serif", 'adjust' => 0.5],
 		['label' => 'Open Sans', 'value' => "'Open sans', sans-serif"],
 		['label' => 'Parisienne', 'value' => "'Parisienne', cursive"],
 		['label' => 'Poiret One', 'value' => "'Poiret One', cursive"],
 		['label' => 'PT Serif', 'value' => "'PT Serif', serif"],
-		['label' => 'Quattrocento Sans', 'value' => "'Quattrocento Sans', sans-serif", 'link' => "Quattrocento Sans:wght@400;700"],
+		['label' => 'Quattrocento Sans', 'value' => "'Quattrocento Sans', sans-serif"],
 		['label' => 'Roboto', 'value' => "'Roboto', sans-serif"],
 		['label' => 'Sail', 'value' => "'Sail', cursive"],
-		['label' => 'Source Sans Pro', 'value' => "'Source Sans Pro', sans-serif", 'link' => "Source Sans Pro:wght@400;700"],
-		['label' => 'Titillium Web', 'value' => "'Titillium Web', sans-serif", 'link' => "Titillium Web:wght@400;700"],
+		['label' => 'Source Sans Pro', 'value' => "'Source Sans Pro', sans-serif"],
+		['label' => 'Titillium Web', 'value' => "'Titillium Web', sans-serif"],
 	];
 
 	const CUSTOM_TITLE_FONTS = [
@@ -46,15 +46,15 @@ abstract class CustomizeUi {
 		['label' => 'Bricolage Grotesque', 'value' => "'Bricolage Grotesque', sans-serif"],
 		['label' => 'Bungee Shade', 'value' => "'Bungee Shade', cursive"],
 		['label' => 'Butterfly Kids', 'value' => "'Butterfly Kids', serif"],
-		['label' => 'Cabin Sketch', 'value' => "'Cabin Sketch', cursive", 'link' => "Cabin Sketch:wght@400;700"],
+		['label' => 'Cabin Sketch', 'value' => "'Cabin Sketch', cursive"],
 		['label' => 'Chelsea Market', 'value' => "'Chelsea Market', serif"],
-		['label' => 'Comfortaa', 'value' => "'Comfortaa', cursive", 'link' => "Comfortaa:wght@400;700"],
+		['label' => 'Comfortaa', 'value' => "'Comfortaa', cursive"],
 		['label' => 'Dancing Script', 'value' => "'Dancing Script', cursive"],
 		['label' => 'Fredericka the Great', 'value' => "'Fredericka the Great', serif"],
 		['label' => 'Frijole', 'value' => "'Frijole', serif"],
 		['label' => 'Itim', 'value' => "'Itim', cursive"],
 		['label' => 'Kurale', 'value' => "'Kurale', serif"],
-		['label' => 'Josefin Slab', 'value' => "'Josefin Slab', serif", 'link' => "Josefin Slab:wght@400;700"],
+		['label' => 'Josefin Slab', 'value' => "'Josefin Slab', serif"],
 		['label' => 'Lobster', 'value' => "'Lobster', cursive"],
 		['label' => 'Londrina Sketch', 'value' => "'Londrina Sketch', serif"],
 		['label' => 'Mea Culpa', 'value' => "'Mea Culpa', cursive"],
@@ -151,6 +151,23 @@ abstract class CustomizeUi {
 
 	}
 
+	/**
+	 * La feuille d'une police proposée, servie par nous et nommée d'après son libellé. Une page ne charge que celles des
+	 * polices choisies : DM Sans ou Open Sans sont aussi des polices du logiciel, servies par d'autres fichiers, qu'une
+	 * feuille chargée partout remplacerait.
+	 */
+	public static function getFontPath(array $font): string {
+		return \Asset::getPath('main', 'font/'.str_replace(' ', '-', mb_strtolower($font['label'])).'.css', 'css');
+	}
+
+	public static function getFontLinks(?array ...$fonts): string {
+
+		$paths = array_unique(array_map(self::getFontPath(...), array_filter($fonts)));
+
+		return implode('', array_map(\Asset::includeCss(...), $paths));
+
+	}
+
 	public static function getFont(string $label): ?array {
 
 		$font = array_filter(
@@ -236,7 +253,7 @@ abstract class CustomizeUi {
 						$h .= '<select class="customize-select" onchange="Customize.setFont(this, \''.$property.'\')">';
 							$h .= '<option value="">'.s("Par défaut").'</option>';
 							foreach($fonts as $font) {
-								$h .= '<option value="'.encode($font['value']).'" data-family="'.encode($font['link'] ?? $font['label']).'" data-adjust="'.($font['adjust'] ?? 'none').'" '.($settings[$property] === $font['value'] ? 'selected' : '').'>'.encode($font['label']).'</option>';
+								$h .= '<option value="'.encode($font['value']).'" data-style="'.encode(self::getFontPath($font)).'" data-adjust="'.($font['adjust'] ?? 'none').'" '.($settings[$property] === $font['value'] ? 'selected' : '').'>'.encode($font['label']).'</option>';
 							}
 						$h .= '</select>';
 

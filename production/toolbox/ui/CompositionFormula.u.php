@@ -77,7 +77,7 @@ class CompositionFormulaUi {
 			return NULL;
 		}
 
-		return s("Changer le prix, l'écart, le nombre de produits ou l'appui de « {name} » recompose ses semaines.", ['name' => encode($eCompositionFormula['name'])]).' '.p(
+		return s("Si vous changez le prix, l'écart, le nombre de produits ou le panier d'appui de « {name} », ses semaines seront recomposées.", ['name' => $eCompositionFormula['name']]).' '.p(
 			"Votre correction de la semaine {weeks} reviendra à la proposition.",
 			"Vos corrections des semaines {weeks} reviendront à la proposition.",
 			count($weeks),
@@ -101,12 +101,12 @@ class CompositionFormulaUi {
 			return NULL;
 		}
 
-		$message = s("{recompose} et efface {corrections}.", [
+		$message = s("{recompose} Vous perdrez {corrections}.", [
 			'recompose' => p(
-				"Rejouer « {name} » recompose sa semaine",
-				"Rejouer « {name} » recompose ses {value} semaines",
+				"Recomposer les paniers de « {name} » ? Sa semaine sera recomposée.",
+				"Recomposer les paniers de « {name} » ? Ses {value} semaines seront recomposées.",
 				$eCompositionFormula['summary']['weeks'],
-				['name' => encode($eCompositionFormula['name'])]
+				['name' => $eCompositionFormula['name']]
 			),
 			'corrections' => p(
 				"votre correction de la semaine {weeks}",
@@ -116,7 +116,7 @@ class CompositionFormulaUi {
 			),
 		]);
 
-		return $message.self::getOthersStay($eCompositionFormula).' '.s("Voulez-vous continuer ?");
+		return $message.self::getOthersStay($eCompositionFormula);
 
 	}
 
@@ -130,8 +130,8 @@ class CompositionFormulaUi {
 	public static function getDeleteConfirm(CompositionFormula $eCompositionFormula): string {
 
 		$message = ($eCompositionFormula['weeksAmended'] === []) ?
-			s("Vous allez supprimer « {name} » et ses paniers de chaque semaine.", ['name' => $eCompositionFormula['name']]) :
-			s("Vous allez supprimer « {name} », ses paniers de chaque semaine et vos corrections.", ['name' => $eCompositionFormula['name']]);
+			s("Supprimer « {name} » et ses paniers de chaque semaine ?", ['name' => $eCompositionFormula['name']]) :
+			s("Supprimer « {name} », ses paniers de chaque semaine et vos corrections ?", ['name' => $eCompositionFormula['name']]);
 
 		$derived = $eCompositionFormula['formulasDerived'];
 
@@ -144,7 +144,7 @@ class CompositionFormulaUi {
 			);
 		}
 
-		return $message.' '.s("Vous perdrez les réglages que vous n'avez pas enregistrés. Voulez-vous continuer ?");
+		return $message.' '.s("Vous perdrez les réglages que vous n'avez pas enregistrés.");
 
 	}
 
@@ -154,7 +154,7 @@ class CompositionFormulaUi {
 	 */
 	protected static function getOthersStay(CompositionFormula $eCompositionFormula): string {
 
-		$names = array_map(fn(string $name) => s("« {name} »", ['name' => encode($name)]), $eCompositionFormula['formulasOther']);
+		$names = array_map(fn(string $name) => s("« {name} »", ['name' => $name]), $eCompositionFormula['formulasOther']);
 
 		if($names === []) {
 			return '';
@@ -261,7 +261,7 @@ class CompositionFormulaUi {
 			// (`gapAmount`), l'étendue vient du schéma.
 			case 'gap' :
 				$d->unit = s("%");
-				$d->after = fn(\util\FormUi $form, CompositionFormula $e) => \util\FormUi::info(s("De {min} à {max} %, soit {amount} autour de {price} à {gap} %.", [
+				$d->after = fn(\util\FormUi $form, CompositionFormula $e) => \util\FormUi::info(s("De {min} à {max} %. À {gap} %, un panier vaut {price} à {amount} près.", [
 					'min' => CompositionFormula::model()->getPropertyRange('gap')[0],
 					'max' => CompositionFormula::model()->getPropertyRange('gap')[1],
 					'amount' => \util\TextUi::money($e['gapAmount'], precision: 2),

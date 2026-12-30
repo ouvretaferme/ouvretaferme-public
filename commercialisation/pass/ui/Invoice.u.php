@@ -96,9 +96,10 @@ class InvoiceUi {
 
 	/**
 	 * Le nom de l'offre, sous lequel les livraisons que l'avoir retire, par la date qui était prévue : l'avoir se réfère à
-	 * la facture de façon spécifique et non équivoque (CGI, art. 289, I, 5). Une livraison déplacée, avancée ou reculée,
-	 * porte aussi sa date d'origine, la facture ayant pu s'imprimer avec l'une ou l'autre. Les dates disent ici ce que la
-	 * pièce retire, et gardent la taille et la couleur des produits (décidé le 2026-12-10).
+	 * la facture de façon spécifique et non équivoque (CGI, art. 289, I, 5 ; repris au 1er janvier 2027 par
+	 * CIBS, art. L216-25). Une livraison déplacée, avancée ou reculée, porte aussi sa date d'origine, la facture ayant pu
+	 * s'imprimer avec l'une ou l'autre. Les dates disent ici ce que la pièce retire, et gardent la taille et la couleur des
+	 * produits (décidé le 2026-12-10).
 	 */
 	public static function getContentCanceled(array $content, int $columns): string {
 
@@ -211,9 +212,8 @@ class InvoiceUi {
 	 * art. 242 nonies A, I, 11°).
 	 *
 	 * Son avoir désigne ce qu'il retire, l'acompte de la facture qu'il cite, par la date et le moyen de son règlement
-	 * (8°), en négatif. Pas par le règlement négatif de l'avoir, qui ne dit pas si de l'argent a été rendu : un chèque
-	 * revenu impayé ou une saisie fausse n'ont rien rendu (`PassLib::cancelPayment()`). « Reçu » reprend ce que la
-	 * facture d'acompte a affirmé.
+	 * (8°), en négatif. Pas par le règlement négatif de l'avoir, dont la date et le moyen sont ceux du remboursement.
+	 * « Reçu » reprend ce que la facture d'acompte a affirmé.
 	 */
 	public static function getContentDeposit(\selling\Invoice $eInvoice, array $content): string {
 
@@ -238,7 +238,7 @@ class InvoiceUi {
 		} else {
 
 			foreach($eInvoice['cPayment'] as $ePayment) {
-				$received[] = s("Reçu {method} de {amount} le {date}", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
+				$received[] = s("Reçu {amount} le {date} ({method})", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
 			}
 
 		}
@@ -345,7 +345,7 @@ class InvoiceUi {
 
 			foreach($cPayment as $ePayment) {
 				$h .= '<div class="pdf-document-deposit">';
-					$h .= s("Reçu {method} de {amount} le {date}", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
+					$h .= s("Reçu {amount} le {date} ({method})", ['method' => encode($ePayment['methodName']), 'amount' => \util\TextUi::money($ePayment['amountIncludingVat']), 'date' => \util\DateUi::numeric($ePayment['paidAt'])]);
 				$h .= '</div>';
 			}
 

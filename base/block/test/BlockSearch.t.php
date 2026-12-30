@@ -136,6 +136,35 @@ class BlockSearchTest extends \learning\LearningFixtureTest {
 	}
 
 	/**
+	 * Plusieurs textes cherchés se marquent dans l'ordre du texte, et deux occurrences qui se chevauchent ne font qu'une
+	 * marque.
+	 */
+	public function testMarksOfSeveralNeedles(): void {
+
+		$this->assertEquals([
+			['text' => 'Semis', 'mark' => TRUE],
+			['text' => ' de ', 'mark' => FALSE],
+			['text' => 'carotte', 'mark' => TRUE],
+			['text' => 's en été', 'mark' => FALSE],
+		], BlockLib::getMarks('Semis de carottes en été', ['carotte', 'semis', 'zz']), 'chaque texte, quel que soit son rang');
+
+		$this->assertEquals([
+			['text' => 'Un ', 'mark' => FALSE],
+			['text' => 'arrosage', 'mark' => TRUE],
+		], BlockLib::getMarks('Un arrosage', ['arros', 'rosage']), 'le chevauchement se marque d\'un tenant');
+
+		$this->assertEquals([['text' => 'carottes', 'mark' => TRUE]], BlockLib::getMarks('carottes', ['rott', 'carottes']), 'un texte pris dans un autre ne coupe pas sa marque');
+
+	}
+
+	/**
+	 * Un long texte replié un caractère à la fois se compare comme un court.
+	 */
+	public function testFoldLong(): void {
+		$this->assertEquals('l\'oeuvre d\'ete', BlockLib::foldLong('L’Œuvre d’Été'));
+	}
+
+	/**
 	 * En mot entier, un mot ne se trouve ni au milieu ni au début d'un mot plus long, et porte le s ou le x d'un pluriel ;
 	 * le marquage et l'extrait suivent la même règle.
 	 */

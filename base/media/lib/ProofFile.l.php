@@ -44,23 +44,6 @@ class ProofFileLib extends MediaLib {
 	}
 
 	/**
-	 * Retire le fichier d'un envoi que la transaction n'a pas gardé. `send()` l'écrit sur le disque
-	 * avant que la ligne `proofFile` ne le cite, et une annulation retire la ligne `media` sans toucher
-	 * au disque : `deleteByHash()` ne peut plus rien pour lui, puisqu'il passe par cette ligne, et
-	 * `clean()` ne retire jamais un fichier. L'appelant annule donc la transaction d'abord, et le
-	 * fichier ne part que si aucune ligne `media` ne le cite plus.
-	 */
-	public function deleteUnsaved(string $hash): void {
-
-		if(Media::model()->whereType($this->type)->whereHash($hash)->exists()) {
-			return;
-		}
-
-		MediaSetting::$mediaDriver->delete($this->type.'/'.$hash.'.'.MediaUi::getExtension($hash));
-
-	}
-
-	/**
 	 * Les hashes sont cités depuis les bases `structure_<id>`, que le nettoyage de nuit ne parcourt
 	 * pas : sans cette surcharge, `MediaLib::clean()` remettrait le type entier en ACTIVE, `field` étant
 	 * NULL, y compris les fichiers que `MediaLib::deleteByHash()` vient de passer en DELETED. Seuls les médias

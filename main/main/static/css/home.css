@@ -76,6 +76,51 @@
 	color: var(--text);
 }
 
+/* Une fois le profil choisi, les ronds deviennent au téléphone des tuiles serrées, pour que le formulaire remonte à
+   l'écran. Avant le choix, ils sont le sujet de la page et gardent leur taille. */
+@media not all and (min-width: 768px) {
+
+	:where(body[data-template~="presentation"]) .home-user-types-container:has(.home-user-type-selected) {
+		overflow: visible;
+		width: auto;
+		max-width: none;
+		margin: 0 0 var(--space-lg);
+		padding: 0;
+	}
+
+	:where(body[data-template~="presentation"]) .home-user-types-container:has(.home-user-type-selected)::before {
+		content: none;
+	}
+
+	:where(body[data-template~="presentation"]) .home-user-types:has(.home-user-type-selected) {
+		flex: 1;
+		gap: var(--space-sm);
+		margin-top: 0;
+	}
+
+	:where(body[data-template~="presentation"]) .home-user-types:has(.home-user-type-selected) > .home-user-type {
+		flex: 1 1 0;
+		min-width: 0;
+		height: auto;
+		padding: var(--space-xs);
+		border-width: 1px;
+		border-radius: var(--radius);
+		box-shadow: none;
+	}
+
+	:where(body[data-template~="presentation"]) .home-user-types:has(.home-user-type-selected) .home-user-type-icon {
+		margin-bottom: var(--space-xxs);
+		font-size: 2rem;
+		line-height: 1;
+	}
+
+	:where(body[data-template~="presentation"]) .home-user-types:has(.home-user-type-selected) .home-user-type-label {
+		font-size: 1rem;
+		line-height: 1.2;
+	}
+
+}
+
 /* L'encart des formations de la FRAB AuRA sur l'accueil connecté, servi sans le gabarit `presentation` : la
    borne de l'inscription l'éteindrait. Il se pose sur le fond de la page, à l'encre de l'application. */
 div.home-training-plain {

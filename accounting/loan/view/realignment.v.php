@@ -13,7 +13,7 @@ new AdaptativeView('update', function($data, PanelTemplate $t) {
 
 // Les champs que la date propose ne changent qu'avec elle, et pas s'ils ont été modifiés depuis : ils effaceraient sinon ce
 // qu'on vient d'y taper. Une date refusée le dit sous elle, par la même chaîne que l'envoi, et éteint les deux phrases
-// qu'elle nourrit. Seule la réponse de la dernière demande s'applique (`LoanForm.Calculate`)
+// qu'elle nourrit. Seule la réponse de la dernière demande s'applique (`LoanForm.calculate()`)
 new JsonView('calculate', function($data, AjaxTemplate $t) {
 
 	if($data->propose) {

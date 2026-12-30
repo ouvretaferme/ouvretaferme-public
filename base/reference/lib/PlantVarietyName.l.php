@@ -90,15 +90,24 @@ class PlantVarietyNameLib extends PlantVarietyNameCrud {
 	 */
 	public static function getVarietyByName(\plant\Plant $ePlant, string $name): PlantVariety {
 
-		$searchKey = self::getSearchKey($name);
-
-		if($searchKey === '') {
-			return new PlantVariety();
-		}
-
 		$ePlantReference = self::getPlantReference($ePlant);
 
 		if($ePlantReference->empty()) {
+			return new PlantVariety();
+		}
+
+		return self::getVarietyByReference($ePlantReference, $name);
+
+	}
+
+	/**
+	 * La même lecture, sur une espèce du référentiel : un essai variétal n'a pas d'espèce de structure.
+	 */
+	public static function getVarietyByReference(Plant $ePlantReference, string $name): PlantVariety {
+
+		$searchKey = self::getSearchKey($name);
+
+		if($searchKey === '') {
 			return new PlantVariety();
 		}
 
@@ -193,6 +202,15 @@ class PlantVarietyNameLib extends PlantVarietyNameCrud {
 		if($ePlantReference->empty()) {
 			return new \Collection();
 		}
+
+		return self::queryByReference($ePlantReference, $search, $limit);
+
+	}
+
+	/**
+	 * La même recherche, sur une espèce du référentiel : un essai variétal n'a pas d'espèce de structure.
+	 */
+	public static function queryByReference(Plant $ePlantReference, string $search, int $limit): \Collection {
 
 		$searchKey = self::getSearchKey($search);
 

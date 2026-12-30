@@ -32,7 +32,13 @@ Ces refus valent avant toute relecture, et la PR qui en porte un ne se relit pas
   `highlight_file`, `show_source`, `php_*`). Le rappel d'`array_map()`,
   `usort()`, `array_find()` ou `ob_start()` est une closure (`fn`, `function`, `intval(...)`), jamais une chaine
   ni une variable, et le nom d'une classe ou d'un type passé à `class_exists()`, `is_a()`, `cast()` ou `GET()`
-  s'écrit en dur. Une fonction nouvelle se propose dans Construire, avant le code (`CONTRIBUTING.md`).
+  s'écrit en dur. Une classe de PHP qui fait ce que font ces fonctions est refusée de même, nommée où que ce
+  soit (`use`, `new`, type, `instanceof`, appel statique, `extends`, `implements`, chaine…) : les extensions
+  FFI, PDO, `mysqli`, `curl`, `ftp`, `sockets`, `openssl`, `redis`, Phar, `fileinfo`, `imagick`, `dom`,
+  SimpleXML, `xmlreader`, `xmlwriter`, `xsl`, `pcntl`, `shmop`, `sysv*` et `session`, les classes de fichiers
+  de SPL (`SplFileObject`, `DirectoryIterator` et leurs voisines), `Directory`, les filtres de flux, `Io\Poll`
+  et `StreamPollHandle`, `ResourceBundle`, `ZipArchive`, `SQLite3` et `PgSql\Connection`. `methodes-php.txt`
+  en tient la liste. Une fonction nouvelle se propose dans Construire, avant le code (`CONTRIBUTING.md`).
 - **En JavaScript, lire ce que les modules ne lisent pas déjà, ou écrire hors de `Ajax.Query`.** Un nom que le
   fichier ne déclare pas, appelé ou non, est un nom du navigateur que les modules emploient, ou une classe que
   la copie déclare. `eval`, `Function` et `importScripts` sont refusés, comme `fetch`, `XMLHttpRequest` et
@@ -56,13 +62,36 @@ Ces refus valent avant toute relecture, et la PR qui en porte un ne se relit pas
   l'adresse se donne à lire.
 - **Ajouter une dépendance**, par `composer.json`, `package.json`, leurs fichiers de verrouillage, un fichier
   `*.min.js` ou un dossier `vendor/`, `node_modules/` ou `static/lib/`.
-- **Toucher l'outillage, la configuration du serveur ou ce que l'export écrit** : `.github/`, `docker/`,
-  `main/main/conf/`, un dossier `.claude/` ou un `CLAUDE.md` où qu'ils soient, `.gitattributes`, `.gitmodules`,
-  `.gitleaksignore` et `.gitleaks.toml`. Les workflows et l'installation exécutent ce qu'ils contiennent,
+- **Toucher l'outillage, la configuration du serveur ou ce que l'export écrit** : `docker/`, `main/main/conf/`, un
+  `CLAUDE.md`, un `AGENTS.md` ou un `Makefile` où qu'ils soient, et tout fichier ou dossier dont le nom commence par un
+  point (`.github/`, `.claude/`, `.mcp.json`, `.vscode/`, `.gitattributes`, `.gitmodules`, `.gitleaksignore`…), sauf
+  `.gitignore` et `.gitkeep`. Un réglage d'éditeur ou d'IA se lit chez qui ouvre le dépôt. Les workflows et l'installation exécutent ce qu'ils contiennent,
   l'export réécrit `.claude/` et les `CLAUDE.md` depuis leur source à chaque version, `.gitmodules` fait
   pointer un chemin ailleurs, et les trois autres changent ce que le diff et gitleaks montrent.
 - **Ajouter ou changer un fichier binaire, un lien symbolique, un sous-module, ou un fichier dont git cite le nom (non ASCII, `"` ou `\`)** :
   le diff n'en montre pas le contenu, ou la liste ne sait pas suivre son chemin.
+- **Nommer du code autrement qu'en `.php`, `.js`, `.mjs` ou `.css`** (`.phtml`, `.PHP`, `.inc`, `.cjs`). Tout fichier d'un
+  autre type (`.html`, `.svg`, `.md`, `.json`, `.txt`) est donné à lire en entier.
+- **Écrire un signe que l'œil ne voit pas**, dans une ligne ajoutée de n'importe quel fichier ou dans un nom de
+  fichier : les contrôles de direction (U+202A à U+202E, U+2066 à U+2069) et les signes sans largeur (U+200B à
+  U+200F, U+2060 à U+2064, U+FEFF), les caractères de commande hors tabulation, et un retour chariot ailleurs qu'en
+  fin de ligne. La ligne ne s'exécuterait pas comme elle se lit. S'il en faut un, il s'écrit par son code
+  (`"\u{200D}"`). Une césure conditionnelle (U+00AD), un autre espace que l'insécable, un U+200D qui colle deux émojis et un nom de
+  variable, de fonction ou de classe qui porte une lettre hors de l'ASCII sont donnés à lire.
+- **Ouvrir du PHP autrement que par `<?php ` ou `<?=`** : un autre `<?` dans une ligne ajoutée d'un `.php`, chaine et commentaire
+  compris, se lit comme du code ou comme du texte selon le `short_open_tag` du serveur. Une chaine s'écrit `'<'.'?xml'`, un
+  commentaire `?string[]`. Un `<?` que le fichier portait déjà est donné à lire.
+- **Porter une migration** : un fichier d'un dossier `migration/`, où qu'il soit, ou une ligne de ce qui
+  joue les migrations dans `internal/data/` (`MOTEUR_MIGRATION` de `liste_blanche.py`), dont une fonction `doNN` de
+  `internal/data/lib/Migrate.l.php`. Une migration tourne sur toutes les bases de production sans que personne la
+  lance, donc l'équipe l'écrit à la revue. Un `.yml` changé sans migration n'est pas refusé : la pull request dit ce
+  qui change dans la base et ce que deviennent les données existantes, et `CONTEXTE-IA.md`, « Changer une table »,
+  donne les commandes qui posent le changement dans une base de dev.
+- **Taire ce que l'équipe joue en production avec ses droits.** Un script de `page/configure/`, un `.yml`, une route de
+  `page/cron/`, un script du système (`.sh`, `.py`, `.sql`, `.service`…) et une ligne de crontab sont donnés à lire :
+  la pull request dit ce que chacun lit et écrit. Sont donnés à lire de même `main/package.c.php`, qui dit où chaque
+  package est rangé, la commande `data/schema`, et une ligne qui cite `MigrateLib`, `UpgradeLib`, `ModuleAdministration`
+  ou `SchemaLib::exec()`, qui changent le schéma des bases.
 - **Appeler par un nom calculé** : une fonction, une méthode ou une propriété se nomme dans le code, jamais
   par une chaine ni une variable (`.claude/rules/code.md`, « Un appel se lit sur place »). `DynamicCallSentinel` le
   refuse. La liste blanche refuse en plus tout appel du résultat d'une parenthèse, d'un indice ou d'un autre appel
@@ -74,11 +103,12 @@ Ces refus valent avant toute relecture, et la PR qui en porte un ne se relit pas
 
 1. **Essayer sa modification** : `php framework/lime.php -e dev dev/try` (skill `essayer`). Il juge
    l'arbre de travail face à `origin/main` et rend `ESSAI VERT` ou `ESSAI ROUGE : <n> refus` ; une PR ne
-   s'ouvre pas rouge. `dev/try` exécute le code essayé et celui de l'amont : `base=` ne nomme qu'un amont
+   s'ouvre pas rouge, hors le seul rouge qu'admet `CONTRIBUTING.md`, « Avant de l'ouvrir ». `dev/try` exécute le code essayé et celui de l'amont : `base=` ne nomme qu'un amont
    de confiance, jamais la branche d'un tiers.
 2. **Relire le diff avec le skill `relecteur`**, puis `ui` si le diff touche un écran et `architecte` s'il
    crée un module ou une table. Chacun rend son verdict ; une remarque non traitée se dit dans la PR.
-3. **Décrire la PR** : ce qu'elle change pour l'utilisateur, ce qui a été lancé et ce qui en est sorti.
+3. **Décrire la PR** : ce qu'elle change pour l'utilisateur, ce qui change dans la base et ce que deviennent les données
+   existantes quand un `.yml` change, ce qui a été lancé et ce qui en est sorti.
 
 Sur la PR, le workflow `Contribution` rejoue ces refus, cherche les secrets par gitleaks dans ses commits,
 puis lance `dev/try`. Il ne tourne qu'après l'accord d'un mainteneur, et son vert ne remplace pas la relecture.

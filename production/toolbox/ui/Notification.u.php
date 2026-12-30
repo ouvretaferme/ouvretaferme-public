@@ -33,8 +33,8 @@ class NotificationUi {
 
 		return match($type) {
 			NotificationLib::MAINTENANCE => s("Chaque lundi, les entretiens en retard et ceux à faire dans la semaine."),
-			NotificationLib::READING => s("Le 5 du mois, les compteurs qui n'ont pas été relevés. La fréquence se paramètre dans le <link>carnet d'entretien</link>.", ['link' => '<a href="'.EquipmentUi::url($eStructure).'">']),
-			NotificationLib::WATER_READING => s("Le 5 du mois, les compteurs d'eau qui n'ont pas été relevés. La fréquence se paramètre dans la <link>consommation d'eau</link>.", ['link' => '<a href="'.WaterReadingUi::url($eStructure).'">'])
+			NotificationLib::READING => s("Le 5 du mois, les compteurs qui n'ont pas été relevés à la fréquence choisie dans le <link>carnet d'entretien</link>.", ['link' => '<a href="'.EquipmentUi::url($eStructure).'">']),
+			NotificationLib::WATER_READING => s("Le 5 du mois, les compteurs d'eau qui n'ont pas été relevés à la fréquence choisie dans la <link>consommation d'eau</link>.", ['link' => '<a href="'.WaterReadingUi::url($eStructure).'">'])
 		};
 
 	}

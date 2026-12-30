@@ -132,12 +132,40 @@ class ExemptionTest extends \journal\MicroBookFixtureTest {
 		sort($years);
 
 		$this->assertEquals([2023], $years, 'chaque année à saisir, une fois');
+		$this->assertEquals([TRUE, TRUE], [$exemption['isStructureManager'], $exemption['canWriteStartedAt']], 'qui gère la structure renseigne l\'année de création');
 
 		\user\ConnectionLib::setOnline(new \user\User());
 
 		$exemption = ExemptionLib::applyLinks($this->getSmallBusiness(), $eStructure, new \financialYear\FinancialYear());
 
 		$this->assertEquals([[], [2023], FALSE], [$exemption['yearsWritable'], $exemption['yearsUnwritable'], $exemption['canWriteStartedAt']], 'rien à saisir sans connexion');
+		$this->assertFalse($exemption['isStructureManager'], 'et le renvoi à une personne qui gère la structure');
+
+	}
+
+	/**
+	 * Qui tient la comptabilité sans gérer la structure saisit les recettes, mais pas l'année de création. Une structure
+	 * sans présentation n'a pas cette année à écrire, même par qui la gère.
+	 */
+	public function testStartedAtIsWrittenByTheStructureManager(): void {
+
+		$this->prepare();
+
+		$eStructure = \structure\StructureLib::getById($this->eStructure['id']);
+
+		$eStructureAmap = clone $eStructure;
+		$eStructureAmap['type'] = \structure\Structure::AMAP;
+
+		$exemption = ExemptionLib::applyLinks($this->getSmallBusiness(), $eStructureAmap, new \financialYear\FinancialYear());
+
+		$this->assertEquals([TRUE, FALSE], [$exemption['isStructureManager'], $exemption['canWriteStartedAt']], 'sans présentation, qui gère n\'a rien à renseigner');
+
+		\user\ConnectionLib::setOnline($this->getAccountant());
+
+		$exemption = ExemptionLib::applyLinks($this->getSmallBusiness(), $eStructure, new \financialYear\FinancialYear());
+
+		$this->assertEquals([2022, 2023], $exemption['yearsWritable'], 'qui tient la comptabilité saisit les recettes');
+		$this->assertEquals([FALSE, FALSE], [$exemption['isStructureManager'], $exemption['canWriteStartedAt']], 'mais ne renseigne pas l\'année de création');
 
 	}
 
@@ -1034,6 +1062,20 @@ class ExemptionTest extends \journal\MicroBookFixtureTest {
 			'amounts' => $amounts,
 			'cases' => array_map(fn(float $amount) => (int)round($amount), $amounts),
 		];
+
+	}
+
+	/** Le membre du décor qui a toute la comptabilité sans être administrateur. */
+	private function getAccountant(): \user\User {
+
+		return \structure\Member::model()
+			->select(['user'])
+			->join(\structure\Role::model(), 'm1.role = m2.id AND m2.admin = 0')
+			->where('m2.accounting', \structure\Role::FULL)
+			->where('m1.structure', $this->eStructure['id'])
+			->where('m1.status', \structure\Member::IN)
+			->sort(['m1.id' => SORT_ASC])
+			->get()['user'];
 
 	}
 

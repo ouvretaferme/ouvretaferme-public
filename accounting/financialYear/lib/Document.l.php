@@ -542,53 +542,6 @@ Class DocumentLib extends DocumentCrud {
 
 	}
 
-	public static function generate(\structure\Structure $eStructure, FinancialYear $eFinancialYear, string $type): ?string {
-
-		Document::model()->beginTransaction();
-
-		$eDocument = Document::model()
-			->select(Document::getSelection())
-			->whereFinancialYear($eFinancialYear)
-			->whereType($type)
-			->get();
-
-		if($eDocument->empty()) {
-
-			$eDocument = new Document([
-				'financialYear' => $eFinancialYear,
-				'type' => $type,
-				'generation' => Document::PROCESSING,
-			]);
-			Document::model()->insert($eDocument);
-
-			$generate = TRUE;
-
-		} else {
-
-			$updated = Document::model()
-				->whereFinancialYear($eFinancialYear)
-				->whereType($type)
-				->whereGeneration('IN', [Document::SUCCESS, Document::FAIL])
-				->update($eDocument, ['generation' => Document::PROCESSING]);
-
-			$generate = ($updated === 1);
-
-		}
-
-		if($generate === FALSE) {
-			return NULL;
-		}
-
-		$ePdf = \overview\PdfLib::generate($eStructure, $eFinancialYear, $type);
-
-		self::updateDocument($eFinancialYear, $type, $ePdf);
-
-		Document::model()->commit();
-
-		return \overview\PdfLib::getContentByPdf($ePdf['content']);
-
-	}
-
 	/**
 	 * Appelé au moment de la clôture d'un exercice
 	 * => On regénère tous les documents

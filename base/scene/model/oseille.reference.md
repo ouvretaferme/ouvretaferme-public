@@ -16,3 +16,9 @@ Touffe au printemps, avant montée. Calé sur l'ancien module. Proportions tenue
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#58a13a`, `#3c7b2b` les feuilles · `#b3d27a` les pétioles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : la flèche ne se voit pas, le pied se lit pak choï.
+- Trait retenu : la posture de l'ancienne, gardée, avec la base du limbe coupée en flèche à deux oreilles, décollée du pétiole pâle.
+- Triangles 56 avant, 64 après, maximum 84.
+- Source : cette fiche, aucune photo mesurée.

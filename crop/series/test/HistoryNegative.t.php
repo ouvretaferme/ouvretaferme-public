@@ -8,17 +8,12 @@ namespace series;
  * Deux interventions reçoivent une baisse répartie à parts égales : la première a du temps et l'accepte,
  * elle écrit sa ligne de temps et sa ligne d'historique ; la seconde n'en a pas, et le refus tombe sur elle.
  *
- * ⚠️ Le `rollBack()` du refus remet la pile du serveur à 0 quel que soit l'étage (`framework/core/Module.php`),
- * donc il défait aussi la transaction du test et le décor avec elle. Ce que le cas prouve : aucune ligne
- * d'historique de la première intervention ne survit, ce qui n'arriverait pas si l'historique s'écrivait
- * hors de la transaction du geste. D'où `CLOSED_BY_TEST`, et la classe à part de `HistoryTest`
- * (précédent : `production/planning/test/TaskWeekNegative.t.php`).
+ * Le refus défait le geste et garde le décor, qui a déjà posé une ligne d'historique : le compte d'avant le geste
+ * se retrouve après lui. Une ligne de plus dirait que l'historique s'écrit hors de la transaction du geste.
  *
  * Lancement : dev/test package=series file=HistoryNegative
  */
 class HistoryNegativeTest extends SeriesFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	public function testRefusalTakesHistoryAway(): void {
 
@@ -37,17 +32,25 @@ class HistoryNegativeTest extends SeriesFixtureTest {
 			->sort(['id' => SORT_ASC])
 			->getCollection(NULL, NULL, 'id');
 
+		$history = History::model()->whereTask($eTaskWithTime)->count();
+
 		$fw = new \FailWatch();
 
-		TimesheetLib::writeByTasks($cTask, new Timesheet([
-			'structure' => $this->eStructure,
-			'user' => $this->getMember(),
-			'date' => '2024-03-04'
-		]), -0.5, 'fair');
+		try {
+			TimesheetLib::writeByTasks($cTask, new Timesheet([
+				'structure' => $this->eStructure,
+				'user' => $this->getMember(),
+				'date' => '2024-03-04'
+			]), -0.5, 'fair');
+			$raised = FALSE;
+		} catch(\FailAction) {
+			$raised = TRUE;
+		}
 
+		$this->assertTrue($raised, 'le refus rend la main à l\'appelant, qui écrit ensuite hors de toute transaction');
 		$this->assertTrue($fw->has('Timesheet::time.negative'), 'la baisse sur une intervention sans temps n\'est pas refusée par time.negative');
 		$this->assertFalse(Timesheet::model()->inTransaction(), 'le refus n\'a pas défait l\'écriture');
-		$this->assertEquals(0, History::model()->whereTask($eTaskWithTime)->count(), 'une ligne d\'historique survit au refus de l\'écriture qui l\'a posée');
+		$this->assertEquals($history, History::model()->whereTask($eTaskWithTime)->count(), 'une ligne d\'historique survit au refus de l\'écriture qui l\'a posée');
 
 	}
 

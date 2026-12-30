@@ -1,30 +1,3 @@
-DiscordAccess:
-  id: serial32
-  user: user\User
-  structure: structure\Structure
-  role: enum(ACCOUNTING)
-  status: enum(JOINED, REVOKED) = JOINED
-  discordId: text8
-  refreshToken: ?text8
-  joinedAt: datetime
-  revokedAt: ?datetime
-  UNIQUE: [
-    ["user", "role"]
-  ]
-  INDEX: [
-    ["status"]
-  ]
-
-DiscordInvitation:
-  id: serial32
-  structure: structure\Structure
-  key: text8 = PHP(bin2hex(random_bytes(6)))
-  createdAt: datetime = SPECIAL(now)
-  UNIQUE: [
-    ["structure"],
-    ["key"]
-  ]
-
 Note:
   id: serial32
   title: text8(1, 100)

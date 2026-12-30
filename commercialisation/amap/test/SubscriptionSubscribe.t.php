@@ -21,7 +21,9 @@ namespace amap;
  *    l'envoi, et sans charte non plus, l'écran n'a pas de carte d'engagement ; le champ des parts
  *    d'une formule à la pièce part de 1 et compte de 1 en 1 ;
  * 8. une formule à prix négatif ne se souscrit pas seule, et quand le contrat n'offre aucun produit
- *    à prix positif, le refus dit qu'il ne peut pas être souscrit.
+ *    à prix positif, le refus dit qu'il ne peut pas être souscrit ;
+ * 9. les souscriptions closes pendant que l'écran est ouvert se disent avec leur date, à qui souscrit,
+ *    signe ou inscrit, et rien ne s'écrit ; qui n'a pas le droit de signer n'en apprend rien.
  *
  * Décor : `SubscriptionFixtureTest`, l'horloge posée au 01/06/2026 pour une saison de 26 jeudis qui
  * commence en juillet, et une adhérente qui a son compte.
@@ -70,7 +72,7 @@ class SubscriptionSubscribeTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			[\FailAction::class, 'Subscription::acceptConditions.check'],
-			$this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $cDistribution->getIds()) + ['acceptCharter' => '1']),
+			$this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $cDistribution->getIds()) + ['acceptCharter' => '1'] + $this->conditionsRead($eContract)),
 			'« Je m\'engage » passe sans les conditions du contrat'
 		);
 
@@ -143,6 +145,67 @@ class SubscriptionSubscribeTest extends SubscriptionFixtureTest {
 		$html = $this->renderView('amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire', 'amap/subscription', '/amap/{id@int}/contrats/{contract@int}/souscrire');
 
 		$this->assertTrue(str_contains($html, 'data-ajax-form="/amap/subscription:doSubscribe"'), 'l\'écran de l\'adhérent ne poste pas l\'engagement');
+
+	}
+
+	public function testAClosurePassedWhileTheScreenIsOpenSaysItsDate(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $eCustomer] = $this->walletScene();
+
+		$input = $this->post($eContract, $eCustomer, $eProduct, $ePoint, $cDistribution->getIds());
+		$closed = [\FailAction::class, 'amap\Subscription::closedSince'];
+
+		// Le brouillon que l'adhérente signe après la clôture, posé par le producteur tant que c'est ouvert.
+		$this->connect($this->userProducer);
+
+		$eCustomerDraft = $this->customer($eStructureAmap, 'Paule', $this->getUser($this->userEmployee));
+
+		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('amap/subscription:doCreate', $this->post($eContract, $eCustomerDraft, $eProduct, $ePoint, $cDistribution->getIds()) + ['origin' => 'contract']), 'témoin : le producteur n\'inscrit pas avant la clôture');
+
+		$eSubscriptionDraft = Subscription::model()
+			->select(['id'])
+			->whereContract($eContract)
+			->get();
+
+		Subscription::model()->update($eSubscriptionDraft, ['customerSecond' => $eCustomer]);
+
+		$this->tune($eContract, ['subscriptionEndAt' => date('Y-m-d', \Clock::shift('-1 day')), 'subscriptionDelay' => NULL]);
+
+		$this->connect($this->userMember);
+
+		$this->assertEquals($closed, $this->executePage('amap/subscription:planned', $input), 'un geste dit que le contrat n\'existe pas');
+		$this->assertEquals($closed, $this->executePage('amap/subscription:doSubscribe', $input + $this->consent()), '« Je m\'engage » dit que la page est interdite');
+
+		// Le second adhérent suit le brouillon sans pouvoir le signer : son refus reste celui du droit.
+		$this->assertEquals([\NotAllowedAction::class, 'canSign'], $this->executePage('amap/subscription:sign', ['id' => $eSubscriptionDraft['id']], 'GET'), 'le second adhérent lit la clôture là où il ne signe pas');
+
+		$this->connect($this->userEmployee);
+
+		$this->assertEquals($closed, $this->executePage('amap/subscription:sign', ['id' => $eSubscriptionDraft['id']], 'GET'), 'le panneau de la signature dit que la page est interdite');
+		$this->assertEquals($closed, $this->executePage('amap/subscription:doSign', ['id' => $eSubscriptionDraft['id']] + $this->consent()), 'la signature dit que la page est interdite');
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals($closed, $this->executePage('amap/subscription:plannedEnroll', $input), 'un geste de l\'inscription chiffre ce que l\'envoi refusera');
+		$this->assertEquals($closed, $this->executePage('amap/subscription:doCreate', $input + ['origin' => 'contract']), 'l\'inscription dit que la page est interdite');
+		$this->assertEquals($closed, $this->executePage('amap/subscription:doSignCreate', $input + $this->consent() + ['origin' => 'contract']), 'l\'inscription signée dit que la page est interdite');
+
+		$this->assertEquals([Subscription::DRAFT], Subscription::model()->select(['id', 'status'])->whereContract($eContract)->getCollection()->getColumn('status'), 'un geste refusé a écrit');
+
+		$this->assertEquals('Les souscriptions sont closes depuis le 31/05/2026.', new \FailWatch()->getMessage('amap', 'Subscription::closedSince', ['2026-05-31']), 'le refus ne dit pas la date de la clôture');
+
+		// Témoin : le délai de gestion rouvre à qui inscrit, et à elle seule.
+		$this->tune($eContract, ['subscriptionDelay' => 3]);
+
+		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('amap/subscription:doCreate', $input + ['origin' => 'contract']), 'le délai du producteur ne lui rouvre pas l\'inscription');
+
+		$this->connect($this->userEmployee);
+
+		$this->assertEquals($closed, $this->executePage('amap/subscription:doSign', ['id' => $eSubscriptionDraft['id']] + $this->consent()), 'le délai du producteur rouvre la signature à l\'adhérente');
 
 	}
 

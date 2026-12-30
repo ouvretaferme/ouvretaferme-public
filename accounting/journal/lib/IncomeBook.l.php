@@ -225,18 +225,20 @@ class IncomeBookLib {
 	 * Une année dont un exercice est en micro-entreprise porte les activités de ce régime, avec leurs cases et
 	 * leurs seuils (`ThresholdLib::getMicroEntrepriseActivities()`).
 	 *
-	 * @return array{startDate: string, endDate: string, cFinancialYear: \Collection, sections: array, isAccrual: bool, isReal: bool, change: ?array, activities: array}
+	 * @return array{startDate: string, endDate: string, cFinancialYear: \Collection, sections: array, collectedLater: ?array, isAccrual: bool, isReal: bool, change: ?array, activities: array}
 	 */
 	public static function getBook(int $year): array {
 
 		$cFinancialYear = self::getFinancialYears($year);
+		$sections = self::getSections(self::getStartDate($year), self::getEndDate($year), $cFinancialYear);
 
 		return [
 			'startDate' => self::getStartDate($year),
 			'endDate' => self::getEndDate($year),
 			'cFinancialYear' => $cFinancialYear,
 			'isProvisional' => self::hasOpenFinancialYear($cFinancialYear),
-			'sections' => self::getSections(self::getStartDate($year), self::getEndDate($year), $cFinancialYear),
+			'sections' => $sections,
+			'collectedLater' => self::getCollectedLater($cFinancialYear, $sections[self::AGRICULTURAL]['cOperation'] ?? new \Collection()),
 			'isAccrual' => $cFinancialYear->contains(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear->isAccrualAccounting()),
 			'isReal' => $cFinancialYear->contains(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear['taxSystem'] !== \financialYear\FinancialYear::MICRO_BA),
 			'change' => self::getTenureChange($cFinancialYear),
@@ -244,6 +246,233 @@ class IncomeBookLib {
 				\overview\ThresholdLib::getMicroEntrepriseActivities($year) :
 				[],
 		];
+
+	}
+
+	/**
+	 * Les ventes agricoles que l'année compte à la date de leur facture, dans un exercice à l'engagement, et qu'un
+	 * exercice suivant au livre des recettes compte à leur encaissement (`\preaccounting\FecLib::isReceiptSettlement()`).
+	 * Les recettes du micro-BA sont les sommes encaissées dans l'année (article 64 bis du CGI, I) : sans ce retrait, la
+	 * même vente serait déclarée deux fois. NULL quand aucune n'est dans ce cas.
+	 *
+	 * Le montant d'un règlement est la part du produit agricole de la pièce de sa vente, au prorata de ce qu'il paie. Ce
+	 * que les règlements paient au-delà du prix ne s'y ajoute pas, et le dernier prend le reste au centime. Le règlement
+	 * d'une facture d'acompte compte avec sa finale, dont la pièce porte le produit de l'acompte (sa reprise) : ce que
+	 * la finale avait déjà reçu comprend alors ses acomptes.
+	 *
+	 * Les règlements et les documents de vente vivent dans la base commune, les écritures et les factures électroniques
+	 * dans celle de la structure : une requête par module, bornée aux encaissements des exercices au livre.
+	 *
+	 * @return ?array{payments: list<array{eOperation: Operation, paidAt: string, amount: float}>, total: float}
+	 */
+	private static function getCollectedLater(\Collection $cFinancialYear, \Collection $cOperation): ?array {
+
+		$cFinancialYearAccrual = $cFinancialYear->find(fn(\financialYear\FinancialYear $eFinancialYear) => (
+			$eFinancialYear->isAccrualAccounting() and
+			$eFinancialYear['taxSystem'] === \financialYear\FinancialYear::MICRO_BA
+		));
+
+		if($cFinancialYearAccrual->empty()) {
+			return NULL;
+		}
+
+		$startDate = min($cFinancialYearAccrual->getColumn('startDate'));
+
+		$cFinancialYearReceipt = \financialYear\FinancialYearLib::getAll()->find(fn(\financialYear\FinancialYear $eFinancialYear) => (
+			$eFinancialYear->isCashReceipts() and
+			$eFinancialYear['taxSystem'] === \financialYear\FinancialYear::MICRO_BA and
+			$eFinancialYear['startDate'] > $startDate
+		));
+
+		if($cFinancialYearReceipt->empty()) {
+			return NULL;
+		}
+
+		$cOperationByHash = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if(
+				$eOperation['hash'] !== NULL and
+				$cFinancialYearAccrual->contains(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear->is($eOperation['financialYear']))
+			) {
+				$cOperationByHash[$eOperation['hash']] ??= new \Collection();
+				$cOperationByHash[$eOperation['hash']][] = $eOperation;
+			}
+
+		}
+
+		if($cOperationByHash === []) {
+			return NULL;
+		}
+
+		$payments = [];
+
+		foreach(self::getDocumentsCollected($cFinancialYearReceipt, $startDate) as ['eDocument' => $eDocument, 'cPayment' => $cPayment, 'depositPaid' => $depositPaid]) {
+
+			$cOperationDocument = $cOperationByHash[$eDocument['accountingHash']] ?? new \Collection();
+			// Le total d'un avoir émis est positif quand ses remboursements sont négatifs
+			$getSign = fn(\payment\Payment $ePayment = new \payment\Payment()) => ($eDocument instanceof \invoicing\Invoicing) ? $eDocument->getPaymentSign($ePayment) : 1;
+			$paidBefore = $getSign() * (float)$eDocument['paymentAmount'] + $depositPaid;
+			$price = (float)$eDocument['priceIncludingVat'];
+
+			if(
+				$cOperationDocument->empty() or
+				$price === 0.0
+			) {
+				continue;
+			}
+
+			$income = round($cOperationDocument->sum('income'), 2);
+
+			// Ce qui restait à payer quand le livre a commencé, en part du prix : un trop-perçu n'y ajoute rien
+			$paid = array_sum($cPayment->makeArray(fn(\payment\Payment $ePayment) => $getSign($ePayment) * $ePayment['amountIncludingVat'])) / $price;
+			$left = 1 - ($paidBefore / $price - $paid);
+			$remaining = round($income * max(0.0, min($paid, $left)), 2);
+
+			$position = 0;
+
+			foreach($cPayment as $ePayment) {
+
+				$amount = ($position === $cPayment->count() - 1) ? $remaining : round($income * $getSign($ePayment) * $ePayment['amountIncludingVat'] / $price, 2);
+				$remaining = round($remaining - $amount, 2);
+				$position++;
+
+				$payments[] = [
+					'eOperation' => $cOperationDocument->first(),
+					'paidAt' => $ePayment['collectedAt'],
+					'amount' => $amount,
+				];
+
+			}
+
+		}
+
+		if($payments === []) {
+			return NULL;
+		}
+
+		usort($payments, fn(array $payment1, array $payment2) => $payment1['paidAt'] <=> $payment2['paidAt']);
+
+		return [
+			'payments' => $payments,
+			'total' => round(array_sum(array_column($payments, 'amount')), 2),
+		];
+
+	}
+
+	/**
+	 * Les documents de vente entrés en comptabilité et encaissés dans les exercices donnés, chacun avec ses règlements
+	 * de ces exercices, du premier au dernier. Une facture d'acompte passe sous sa finale, avec ce que ses acomptes ont
+	 * reçu (`depositPaid`).
+	 *
+	 * @return list<array{eDocument: \selling\Sale|\selling\Invoice|\invoicing\Invoicing, cPayment: \Collection, depositPaid: float}>
+	 */
+	private static function getDocumentsCollected(\Collection $cFinancialYear, string $accrualStart): array {
+
+		$eStructure = \structure\Structure::getConnected();
+
+		$cPaymentBySource = [];
+
+		foreach(\payment\Payment::model()
+			->select(['id', 'source', 'sale', 'invoice', 'invoicing', 'amountIncludingVat', 'paidAt', 'cashflow' => ['date']])
+			->whereStructure($eStructure)
+			->whereStatus(\payment\Payment::PAID)
+			->whereSource('IN', [\payment\Payment::SALE, \payment\Payment::INVOICE, \payment\Payment::INVOICING])
+			// Payé avant le livre, un règlement compte encore à la date de son mouvement bancaire, si elle tombe au livre
+			->wherePaidAt('BETWEEN', [$accrualStart, max($cFinancialYear->getColumn('endDate'))])
+			->getCollection() as $ePayment) {
+
+			// La date qui choisit l'exercice de la pièce du règlement
+			$ePayment['collectedAt'] = \preaccounting\FecPaymentLib::getPaymentDate($ePayment);
+
+			if($cFinancialYear->contains(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear['startDate'] <= $ePayment['collectedAt'] and $eFinancialYear['endDate'] >= $ePayment['collectedAt'])) {
+				$cPaymentBySource[$ePayment['source']][$ePayment[$ePayment['source']]['id']] ??= new \Collection();
+				$cPaymentBySource[$ePayment['source']][$ePayment[$ePayment['source']]['id']][] = $ePayment;
+			}
+
+		}
+
+		$documents = [];
+
+		foreach($cPaymentBySource as $source => $cPaymentByDocument) {
+
+			$model = fn() => match($source) {
+				\payment\Payment::SALE => \selling\Sale::model()->whereStructure($eStructure),
+				\payment\Payment::INVOICE => \selling\Invoice::model()->whereStructure($eStructure),
+				\payment\Payment::INVOICING => \invoicing\Invoicing::model()->whereDirection(\invoicing\Invoicing::OUT),
+			};
+
+			$select = array_merge(['id', 'accountingHash', 'priceIncludingVat', 'paymentAmount'], match($source) {
+				\payment\Payment::SALE => [],
+				\payment\Payment::INVOICE => ['profile', 'depositOf'],
+				\payment\Payment::INVOICING => ['profile', 'depositOf', 'type', 'direction', 'netPriceIncludingVat'],
+			});
+
+			$cDocument = $model()
+				->select($select)
+				->whereId('IN', array_keys($cPaymentByDocument))
+				->whereAccountingHash('!=', NULL)
+				->getCollection();
+
+			$isDeposit = fn(\Element $eDocument) => (
+				$source !== \payment\Payment::SALE and
+				in_array($eDocument['profile'], [\selling\Invoice::DEPOSIT, \invoicing\Invoicing::DEPOSIT], TRUE) and
+				$eDocument['depositOf']->notEmpty()
+			);
+
+			$finalIds = [];
+
+			foreach($cDocument as $eDocument) {
+				if($isDeposit($eDocument)) {
+					$finalIds[] = $eDocument['depositOf']['id'];
+				}
+			}
+
+			$cDocumentFinal = ($finalIds === []) ? new \Collection() : $model()
+				->select($select)
+				->whereId('IN', array_unique($finalIds))
+				->whereAccountingHash('!=', NULL)
+				->getCollection(index: 'id');
+
+			// Ce que tous les acomptes de chaque finale ont reçu, payé avant le livre ou non
+			$depositPaid = [];
+
+			if($cDocumentFinal->notEmpty()) {
+				foreach($model()
+					->select(['depositOf', 'paymentAmount'])
+					->whereDepositOf('IN', $cDocumentFinal->getIds())
+					->getCollection() as $eDeposit) {
+					$depositPaid[$eDeposit['depositOf']['id']] = ($depositPaid[$eDeposit['depositOf']['id']] ?? 0.0) + (float)$eDeposit['paymentAmount'];
+				}
+			}
+
+			$byDocument = [];
+
+			foreach($cDocument as $eDocument) {
+
+				$eDocumentCounted = $isDeposit($eDocument)
+					? ($cDocumentFinal[$eDocument['depositOf']['id']] ?? NULL)
+					: $eDocument;
+
+				// Un acompte dont la finale n'est pas au journal n'a pas encore de produit à retirer
+				if($eDocumentCounted === NULL) {
+					continue;
+				}
+
+				$byDocument[$eDocumentCounted['id']] ??= ['eDocument' => $eDocumentCounted, 'cPayment' => new \Collection(), 'depositPaid' => $depositPaid[$eDocumentCounted['id']] ?? 0.0];
+				$byDocument[$eDocumentCounted['id']]['cPayment']->mergeCollection($cPaymentByDocument[$eDocument['id']]);
+
+			}
+
+			foreach($byDocument as $document) {
+				$document['cPayment']->sort(['collectedAt' => SORT_ASC, 'id' => SORT_ASC]);
+				$documents[] = $document;
+			}
+
+		}
+
+		return $documents;
 
 	}
 
@@ -273,6 +502,20 @@ class IncomeBookLib {
 	/** Une ligne compte-t-elle dans la section agricole, ou celle d'une micro-entreprise, qui lit les mêmes comptes ? */
 	public static function isAgriculturalIncome(string $accountNumber): bool {
 		return \account\AccountLabelLib::isFromClasses($accountNumber, [self::SALES_CLASS, ...self::AGRICULTURAL_CLASSES]);
+	}
+
+	/**
+	 * La condition qui reconnaît, sur une écriture lue en `m1`, l'écart de règlement d'une recette du cahier
+	 * (`CASH_GAP_SOURCES`). Le livre et les seuils (`\overview\ThresholdLib`) la partagent, pour retenir la même somme.
+	 */
+	public static function getCashGapSql(): string {
+
+		$mCashGap = \cash\Cash::model()
+			->where('s1.accountingHash', new \Sql('m1.hash'))
+			->whereSource('IN', self::CASH_GAP_SOURCES);
+
+		return '(m1.accountNumber IN ('.implode(', ', array_map(fn(string $class) => Operation::model()->format($class), self::CASH_GAP_CLASSES)).') AND '.$mCashGap->existsSql().')';
+
 	}
 
 	/**
@@ -340,15 +583,11 @@ class IncomeBookLib {
 			$categoriesUnranged[$eFinancialYear['id']] = $eFinancialYear->acceptMicroEntreprise() ? self::MICRO_ENTREPRISE : self::AGRICULTURAL;
 		}
 
-		$mCashGap = \cash\Cash::model()
-			->where('s1.accountingHash', new \Sql('m1.hash'))
-			->whereSource('IN', self::CASH_GAP_SOURCES);
-
-		$isCashGap = '(m1.accountNumber IN ('.implode(', ', array_map(fn(string $class) => Operation::model()->format($class), self::CASH_GAP_CLASSES)).') AND '.$mCashGap->existsSql().')';
+		$isCashGap = self::getCashGapSql();
 
 		$cOperation = Operation::model()
 			->select([
-				'id', 'financialYear', 'date', 'accountNumber', 'document', 'description', 'amount', 'type', 'vatRate',
+				'id', 'financialYear', 'date', 'accountNumber', 'document', 'description', 'amount', 'type', 'vatRate', 'hash',
 				'isCashGap' => new \Sql($isCashGap, 'bool'),
 				'thirdParty' => ['name'],
 				'paymentMethod' => ['name', 'fqn'],

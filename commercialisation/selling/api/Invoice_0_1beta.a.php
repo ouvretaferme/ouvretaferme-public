@@ -49,6 +49,9 @@ class Invoice_0_1betaApi extends \ModuleApi {
 		 *
 		 * 'dueDate' n'est nullable que sur un avoir : 'dueDate.check' l'exige dès que les ventes totalisent
 		 * un montant positif, c'est-à-dire dans le cas courant.
+		 *
+		 * La vente d'un abonnement et l'avoir de ses livraisons se facturent chacun seul ('sales.passGrouped')
+		 * et confirmé ('status.pass').
 		 */
 		$this->create('invoice');
 
@@ -83,7 +86,7 @@ class Invoice_0_1betaApi extends \ModuleApi {
 
 			$fw = new \FailWatch();
 
-			InvoiceLib::updateStatus($data->e, Invoice::CONFIRMED);
+			InvoiceLib::updateStatus($data->e, Invoice::CONFIRMED, failLocked: 'status.lockedApi');
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
@@ -105,7 +108,7 @@ class Invoice_0_1betaApi extends \ModuleApi {
 
 			$fw = new \FailWatch();
 
-			InvoiceLib::updateStatus($data->e, Invoice::CANCELED);
+			InvoiceLib::updateStatus($data->e, Invoice::CANCELED, failLocked: 'status.lockedApi');
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
@@ -128,15 +131,21 @@ class Invoice_0_1betaApi extends \ModuleApi {
 
 			$fw = new \FailWatch();
 
-			$properties = ['dueDate', 'paymentCondition', 'header', 'footer'];
+			// Le formulaire « Modifier la facture » est prérempli des valeurs de la facture (invoice:regenerate) : un
+			// champ absent du corps garde la sienne, et seuls les champs envoyés se construisent
+			$properties = array_values(array_intersect(['dueDate', 'paymentCondition', 'header', 'footer'], array_keys($data->body)));
 
-			$data->e->build($properties, $this->convertProperties($data, $properties, new \PropertyList('update', 'api')), new \PropertyList('update', 'api'));
+			if($properties !== []) {
 
-			if($fw->ko()) {
-				throw new \ResourceApiException($fw);
+				$data->e->build($properties, $this->convertProperties($data, $properties, new \PropertyList('update', 'api')), new \PropertyList('update', 'api'));
+
+				if($fw->ko()) {
+					throw new \ResourceApiException($fw);
+				}
+
+				InvoiceLib::update($data->e, $properties);
+
 			}
-
-			InvoiceLib::update($data->e, $properties);
 
 			SaleLib::fillForInvoice($data->e);
 
@@ -179,16 +188,14 @@ class Invoice_0_1betaApi extends \ModuleApi {
 
 		/**
 		 * Relancer un impayé : la première relance dès le lendemain de l'échéance, puis la deuxième si la
-		 * structure la permet (invoiceSecondReminderDays). Les gardes sont celles de l'écran : acceptReminder(), et
-		 * InvoiceLib::isFinalCovered(), que InvoiceLib::reminder() pose aussi, pour la finale d'un abonnement que ses
-		 * avoirs couvrent.
+		 * structure la permet (invoiceSecondReminderDays). La garde est celle de l'écran, acceptReminder(). La finale d'un
+		 * abonnement suit ses échéances et réclame leur part en retard (InvoiceLib::fillPassLate()).
 		 */
 		$this->requestPatch('invoice/{id}/remind', [], function(\ApiData $data) {
 
-			if(
-				$data->e->acceptReminder() === FALSE or
-				InvoiceLib::isFinalCovered($data->e)
-			) {
+			InvoiceLib::fillPassLate(new \Collection([$data->e]));
+
+			if($data->e->acceptReminder() === FALSE) {
 				throw new \ApiException('Can not remind this invoice', 'accept_reminder', 412);
 			}
 
@@ -207,28 +214,33 @@ class Invoice_0_1betaApi extends \ModuleApi {
 		/**
 		 * Les règlements d'une facture, remplacés en bloc, exactement comme ceux d'une vente : les libs
 		 * de règlement travaillent indifféremment sur l'une ou l'autre. Les gardes sont celles de l'écran,
-		 * la finale soldée d'un abonnement comprise (`Invoice::acceptUpdatePaymentUnsettled()`).
+		 * la finale soldée d'un abonnement comprise : un règlement s'y corrige et ne s'y ajoute pas
+		 * (`Invoice::acceptUpdatePaymentOrCorrect()`).
 		 */
 		$this->requestPatch('invoice/{id}/payments', [], function(\ApiData $data) {
 
 			if(
 				$data->e->acceptUpdatePayment() === FALSE or
-				$data->e->acceptUpdatePaymentUnsettled() === FALSE
+				$data->e->acceptUpdatePaymentOrCorrect() === FALSE
 			) {
 				throw new \ApiException('Can not update payments of this invoice', 'accept_update_payment', 412);
 			}
 
 			$state = \payment\PaymentTransactionLib::getState($data->e);
 
+			// Lus après l'empreinte, pour qu'un règlement supprimé entre les deux réponde `unknown` : lus avant, il serait recréé
+			// sans que `replaceCollection()` le voie
+			$this->validateBodyList($data, 'payments', \payment\PaymentTransactionLib::getAll($data->e, ['id'])->getIds(), \payment\Payment::class);
+
 			$fw = new \FailWatch();
 
-			$cPayment = \payment\PaymentTransactionLib::prepare($data->e, $data->body, 'api');
+			$cPayment = \payment\PaymentTransactionLib::prepare($data->e, $data->body, 'api', isUnchanged: $isUnchanged);
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
 			}
 
-			\payment\PaymentTransactionLib::replaceCollection($data->e, $cPayment, ['externalId'], $state);
+			\payment\PaymentTransactionLib::replaceCollection($data->e, $cPayment, ['externalId'], $state, $isUnchanged);
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
@@ -251,7 +263,7 @@ class Invoice_0_1betaApi extends \ModuleApi {
 
 			$fw = new \FailWatch();
 
-			\payment\PaymentTransactionLib::updateNeverPaid($data->e);
+			\payment\PaymentTransactionLib::updateNeverPaid($data->e, checkReplace: TRUE);
 
 			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
@@ -291,7 +303,7 @@ class Invoice_0_1betaApi extends \ModuleApi {
 				'date', 'dueDate', 'paymentCondition', 'header', 'footer',
 				'taxes', 'hasVat', 'vat', 'vatByRate',
 				'priceExcludingVat', 'priceIncludingVat', 'netPriceIncludingVat',
-				'mentionAutoliquidation', 'mentionArticle293', 'mentionArticle262', 'mentionArticle259', 'mentionCashChargeability', 'mentionDebitsOption',
+				'mentionAutoliquidation', 'mentionArticle293', 'mentionArticle262', 'mentionArticle262Ter', 'mentionArticle259', 'mentionCashChargeability', 'mentionDebitsOption',
 				'nature', 'organic', 'conversion',
 				'paymentStatus', 'paymentAmount', 'paymentDepositAmount', 'paidAt',
 				'emailedAt', 'remindedAt', 'secondRemindedAt', 'closed', 'comment',
@@ -300,6 +312,8 @@ class Invoice_0_1betaApi extends \ModuleApi {
 				...($this->isList($data) ? [] : ['events', 'payments'])
 			],
 			[
+				// Sans aucun règlement, une facture n'a pas d'état en base : elle se lit sous celui où le filtre la trouve
+				'paymentStatus' => fn(\ApiData $data, Invoice $e) => $e['paymentStatus'] ?? Invoice::NOT_PAID,
 				'events' => fn(\ApiData $data, Invoice $e) => $data->exportCollection($e['cHistory']),
 				'payments' => fn(\ApiData $data, Invoice $e) => Sale_0_1betaApi::getPayments($e['cPayment']),
 			]
@@ -334,13 +348,18 @@ class Invoice_0_1betaApi extends \ModuleApi {
 
 	public function getList(\ApiData $data): InvoiceModel {
 
-		return $this->getNewModel($data)
+		$mInvoice = $this->getNewModel($data)
 			->whereCustomer(fn() => $data->get('customer'), if: $data->exists('customer'))
 			->whereProfile(fn() => $data->get('profile'), if: $data->exists('profile'))
 			->whereStatus(fn() => $data->get('status'), if: $data->exists('status'))
-			->wherePaymentStatus(fn() => $data->get('paymentStatus'), if: $data->exists('paymentStatus'))
 			->whereDate('>=', fn() => $data->get('dateFrom'), if: $data->exists('dateFrom'))
 			->whereDate('<=', fn() => $data->get('dateTo'), if: $data->exists('dateTo'));
+
+		if($data->exists('paymentStatus')) {
+			InvoiceLib::applyPaymentStatus($mInvoice, $data->get('paymentStatus'), withCreditNotes: TRUE);
+		}
+
+		return $mInvoice;
 
 	}
 
@@ -354,7 +373,7 @@ class Invoice_0_1betaApi extends \ModuleApi {
 	/**
 	 * Le client, et pour un acompte le règlement, sont chargés avant la construction : 'sales.prepare'
 	 * cherche les ventes chez le client, et InvoiceLib::createDeposit() attend la vente et le règlement
-	 * déjà posés. ModuleApi::load() appelle getNewElement() sans connaître le corps de la requête.
+	 * déjà posés.
 	 *
 	 * Une facture se lit par qui vend et ne s'écrit que par qui gère la structure (`Invoice::canWrite()`), qui ne lit
 	 * que la structure, posée par getNewElement(). `ModuleApi` jugerait la création après ce `load()` : elle se juge

@@ -5,7 +5,8 @@ namespace amap;
  * La tête de la fiche d'un adhérent, posée par `\main\DesignUi::getPageHeader()`.
  *
  * Le retour mène à la liste de son état. Un retiré n'a qu'un geste, « Réintégrer », qu'un actif ne
- * porte pas et que seul qui peut écrire se voit proposer.
+ * porte pas et que seul qui peut écrire se voit proposer. L'état du règlement y nomme la cotisation,
+ * qu'aucune colonne ne nomme à cet endroit.
  *
  * Le contrôle n'écrit rien, le titre ne lisant que le nom, l'état et la structure de l'adhérent, qui
  * se montent en mémoire. D'où l'absence de `build()`, qui n'aurait rien à valider ici.
@@ -26,14 +27,14 @@ class CustomerTitleTest extends AmapFixtureTest {
 
 		$eCustomerRetired = $this->customer($eStructure, \selling\Customer::INACTIVE);
 
-		$head = new CustomerUi()->getOneTitle($eCustomerRetired, FALSE, FALSE);
+		$head = new CustomerUi()->getOneTitle($eCustomerRetired, FALSE);
 
 		$this->assertTrue(str_contains($head, 'href="'.CustomerUi::urlListByStatus($eStructure, \selling\Customer::INACTIVE).'"'), 'le retour ne mène plus à la liste des retirés');
 		$this->assertTrue(str_contains($head, $restore), '« Réintégrer » n\'est plus proposé à un retiré');
 
 		$eCustomerActive = $this->customer($eStructure, \selling\Customer::ACTIVE);
 
-		$headActive = new CustomerUi()->getOneTitle($eCustomerActive, FALSE, FALSE);
+		$headActive = new CustomerUi()->getOneTitle($eCustomerActive, FALSE);
 
 		$this->assertTrue(str_contains($headActive, 'href="'.CustomerUi::urlListByStatus($eStructure, \selling\Customer::ACTIVE).'"'), 'le retour d\'un actif ne mène plus à la liste de l\'AMAP');
 		$this->assertFalse(str_contains($headActive, $restore), 'un actif porte le retour dans l\'AMAP');
@@ -43,9 +44,37 @@ class CustomerTitleTest extends AmapFixtureTest {
 
 		$eCustomerWithoutRight = $this->customer($this->getStructure($this->amap), \selling\Customer::INACTIVE);
 
-		$headWithoutRight = new CustomerUi()->getOneTitle($eCustomerWithoutRight, FALSE, FALSE);
+		$headWithoutRight = new CustomerUi()->getOneTitle($eCustomerWithoutRight, FALSE);
 
 		$this->assertFalse(str_contains($headWithoutRight, 'doRestore'), 'le retour est proposé à qui ne peut pas écrire');
+
+	}
+
+	public function testTheHeadNamesTheMembershipFee(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eStructure = $this->getStructure($this->amap);
+
+		$head = function(string $status, ?string $payment) use($eStructure): string {
+
+			$eCustomer = $this->customer($eStructure, $status);
+			$eCustomer['eMembership'] = new Membership(['id' => 1]);
+			$eCustomer['membershipPayment'] = $payment;
+			$eCustomer['membershipDropped'] = 0.0;
+
+			return new CustomerUi()->getOneTitle($eCustomer, TRUE);
+
+		};
+
+		$this->assertTrue(str_contains($head(\selling\Customer::ACTIVE, Membership::PAYMENT_PAID), '>'.s("Cotisation réglée").'<'), 'la fiche dit « Réglée » sans dire quoi');
+		$this->assertTrue(str_contains($head(\selling\Customer::ACTIVE, Membership::PAYMENT_DUE), '>'.s("Cotisation à régler").'<'), 'la fiche dit « À régler » sans dire quoi');
+		$this->assertTrue(str_contains($head(\selling\Customer::INACTIVE, Membership::PAYMENT_DUE), '>'.s("Cotisation à régler").'<'), 'la fiche d\'un ancien adhérent dit « À régler » sans dire quoi');
+		$this->assertTrue(str_contains($head(\selling\Customer::ACTIVE, NULL), s("Adhésion expirée")), 'témoin : une adhésion échue a perdu son état');
 
 	}
 
@@ -53,9 +82,9 @@ class CustomerTitleTest extends AmapFixtureTest {
 	 * Un adhérent monté en mémoire, avec ce que le titre et sa roue pèsent et rien de plus : `structure`
 	 * et `status`, que le titre lit lui-même ; `name`, qu'il encode ; `mergedTo`, que `acceptWrite()`
 	 * attend ; `email`, `user` et `invite`, que `CustomerUi::isInvitable()` et `isResendable()` pèsent
-	 * ensemble sur la branche active pour proposer l'invitation, la renvoyer ou ne rien proposer ; et un
-	 * `id`, parce que les gestes en font leurs adresses. Rien ne le relit, la fiche n'étant jamais
-	 * rechargée depuis la base.
+	 * ensemble sur la branche active pour proposer l'invitation, la renvoyer ou ne rien proposer ;
+	 * `dutyExempt`, que la roue lit pour la dispense des permanences ; et un `id`, parce que les gestes
+	 * en font leurs adresses. Rien ne le relit, la fiche n'étant jamais rechargée depuis la base.
 	 */
 	private function customer(\structure\Structure $eStructure, string $status): \selling\Customer {
 
@@ -68,7 +97,9 @@ class CustomerTitleTest extends AmapFixtureTest {
 			'user' => new \user\User(),
 			'invite' => new \structure\Invite(),
 			'mergedTo' => new \selling\Customer(),
-			'cContractEnroll' => new \Collection()
+			'cContractEnroll' => new \Collection(),
+			// La page le pose toujours (`customer.p.php`) : NULL, l'AMAP ne tient pas les permanences
+			'dutyExempt' => NULL
 		]);
 
 	}

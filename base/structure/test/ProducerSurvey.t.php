@@ -123,5 +123,42 @@ class ProducerSurveyTest extends \dev\TransactionTest {
 
 	}
 
+	public function testDepartmentAbroad(): void {
+
+		if($this->assertDecorPresent($this->eUser->notEmpty(), 'le compte '.self::EMAIL_USER) === FALSE) {
+			return;
+		}
+
+		$eStructure = ProducerSurveyLib::getMainStructureByUsers([$this->eUser['id']])[$this->eUser['id']] ?? new Structure();
+
+		if($this->assertDecorPresent($eStructure->notEmpty(), 'la ferme principale de '.self::EMAIL_USER) === FALSE) {
+			return;
+		}
+
+		// Le siège déménage en Belgique avec un code à cinq chiffres, et le lieu de production n'est pas connu : écrit
+		// par le modèle, que le changement de pays passe par sa propre action, dans la transaction annulée au tearDown()
+		Structure::model()->update($eStructure, [
+			'legalCountry' => new \user\Country(['id' => \user\UserSetting::COUNTRY_BELGIUM[0]]),
+			'legalPostcode' => '75001',
+		]);
+
+		System::model()
+			->whereStructure($eStructure)
+			->update(['placeDepartment' => NULL]);
+
+		$eStructureRead = ProducerSurveyLib::getMainStructureByUsers([$this->eUser['id']])[$this->eUser['id']];
+
+		$this->assertEquals(NULL, $eStructureRead['department'], 'un code postal belge ne range pas la structure dans un département français');
+
+		Structure::model()->update($eStructure, [
+			'legalCountry' => new \user\Country(),
+		]);
+
+		$eStructureRead = ProducerSurveyLib::getMainStructureByUsers([$this->eUser['id']])[$this->eUser['id']];
+
+		$this->assertEquals('75', $eStructureRead['department'], 'un pays vide reste tenu pour la France');
+
+	}
+
 }
 ?>

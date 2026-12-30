@@ -434,7 +434,9 @@ class TrackTest extends LearningFixtureTest {
 		ResponseLib::answer($eEnrollmentA2, $eLessonQuiz, $cQuestion, [$eQuestion['id'] => [$choiceRight]]);
 
 		ProgressLib::check($eCourse, $eLessonFirst, $learners['b']);
-		ResponseLib::answer(new Enrollment(['user' => $learners['b'], 'course' => $eCourse]), $eLessonQuiz, $cQuestion, [$eQuestion['id'] => [$choiceWrong]]);
+		$eEnrollmentB = $enroll($learners['b']);
+		ResponseLib::answer($eEnrollmentB, $eLessonQuiz, $cQuestion, [$eQuestion['id'] => [$choiceWrong]]);
+		EnrollmentLib::leave($eEnrollmentB);
 
 		$this->assertEquals(
 			[\CsvAction::class, NULL],
@@ -488,7 +490,7 @@ class TrackTest extends LearningFixtureTest {
 
 		$this->assertEquals(array_merge([10], array_fill(0, 10, '')), array_slice($a2[$first], 5), 'une leçon jamais touchée, à cases vides');
 
-		$this->assertEquals('', $b[$first][2], 'jamais inscrite');
+		$this->assertEquals('', $b[$first][2], 'elle a quitté la formation');
 		$this->assertEquals(['', ''], array_slice($b[$first], 7, 2), 'constatée sans être déclarée : ni état ni suivie le');
 		$this->assertTrue(preg_match($now, $b[$first][14]) === 1, 'mais constatée le : '.$b[$first][14]);
 		$this->assertEquals([s("À refaire"), '', 0, 1, 0, 1], array_slice($b[$second], 7, 6), 'le quiz en échec, sans date de suivi');

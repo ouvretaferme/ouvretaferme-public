@@ -36,7 +36,7 @@ class PartialPaymentCashTest extends FecFixtureTest {
 			$product = $hasVat ? 50.00 : 60.00;
 			$vat = $hasVat ? 10.00 : 0.0;
 
-			$this->setCashTenue($accountingMode);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat, \financialYear\FinancialYear::CASH);
 
 			[$eInvoice, $ePaymentFirst] = $this->createInvoiceReconciled($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, 60.00);
 
@@ -44,17 +44,21 @@ class PartialPaymentCashTest extends FecFixtureTest {
 
 			$this->import('invoice');
 
-			$first = $this->aggregateOperations(\payment\PaymentLib::getById($ePaymentFirst['id'])['accountingHash']);
+			$hashFirst = \payment\PaymentLib::getById($ePaymentFirst['id'])['accountingHash'];
+			$first = $this->aggregateOperations($hashFirst);
 
 			$this->assertPaymentShare($first, $accountingMode, $product, $vat, $label.', premier règlement');
+			$this->assertSaleVatRule($hashFirst, $hasVat, $label.', premier règlement');
 
 			$ePaymentSecond = $this->addPaymentReconciled($eInvoice, 60.00);
 
 			$this->import('invoice');
 
-			$second = $this->aggregateOperations(\payment\PaymentLib::getById($ePaymentSecond['id'])['accountingHash']);
+			$hashSecond = \payment\PaymentLib::getById($ePaymentSecond['id'])['accountingHash'];
+			$second = $this->aggregateOperations($hashSecond);
 
 			$this->assertPaymentShare($second, $accountingMode, $product, $vat, $label.', second règlement');
+			$this->assertSaleVatRule($hashSecond, $hasVat, $label.', second règlement');
 
 			$this->assertEquals(
 				$hasVat ? -100.00 : -120.00,
@@ -258,7 +262,7 @@ class PartialPaymentCashTest extends FecFixtureTest {
 
 	}
 
-	/** La trésorerie dans les deux modes : `setRegime()` pose la comptabilité complète à l'engagement. */
+	/** La trésorerie en comptabilité complète, que `setRegime()` poserait à l'engagement. */
 	private function setCashTenue(string $accountingMode): void {
 
 		$this->setAccountingMode($accountingMode);

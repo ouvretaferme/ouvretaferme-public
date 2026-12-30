@@ -20,7 +20,7 @@ Une poche du commerce de 50 m³ fait 10 × 5 × 1 m : les cotes se recoupent.
 ## Traits qui la font reconnaitre, classés
 
 1. Un grand coussin bas, rectangulaire aux bouts arrondis, qui gonfle sur les flancs et rentre vers un dessus plat.
-2. La toile turquoise, uniforme et lisse, sans arête.
+2. La toile turquoise, lisse et sans arête, marquée de trois lés et de fronces aux angles d'un ton plus sombre.
 3. La soudure cerclée de rouge au plus large, qui court tout autour.
 4. Pleine, bombée jusqu'aux épaules : la poche se montre remplie. Elle n'a pas de sortie (2026-10-11), la vanne et le tuyau se posent à part, par les calques d'irrigation.
 
@@ -38,7 +38,7 @@ Une poche du commerce de 50 m³ fait 10 × 5 × 1 m : les cotes se recoupent.
 |---|---|---|
 | Clair | `#3fa3b0`, hors de la palette | la toile au-dessus de la soudure, turquoise franc relevé sur la photo au jour |
 | Moyen | `gris` `#8d9499` | le bouchon d'évent |
-| Sombre | `#2c8592`, hors de la palette | le flanc sous la soudure, que le ventre de la poche ombre |
+| Sombre | `#2c8592`, hors de la palette | le flanc sous la soudure, que le ventre de la poche ombre, les lés et les fronces |
 | Trait | `rouge` `#d6452f` | la soudure |
 
 Les deux turquoises sortent de la palette : elle n'a rien d'approchant, `vitre` (`#9fd0dc`) rendait une toile pâle et `bleu` tire
@@ -46,9 +46,17 @@ vers le bleu roi.
 
 ## Modèle
 
-`poche-eau.js`, 500 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `poche-eau.blend` (skill 3d). Longueur selon X, 10 × 5 × 1,6 m. La toile est lissée
+`poche-eau.js`, 578 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `poche-eau.blend` (skill 3d). Longueur selon X, 10 × 5 × 1,6 m. La toile est lissée
 (normales partagées), en deux bandes qui se rejoignent sous la soudure. Sans ancre : la poche n'a plus de sortie.
 
 ## Ce qui reste approximatif
 
 - Le tuyau rouge qui court sur le dessus vers le cabanon, sur la vue nord, est rendu par la seule soudure rouge.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une pastille unie, sans rien qui dise la toile ni l'échelle.
+- Trait retenu : la même forme pleine, trois lés joints en travers, des fronces aux quatre angles, un évent deux fois plus large.
+- Couleurs : les quatre d'avant ; les lés et les fronces reprennent le turquoise sombre `#2c8592`.
+- Triangles 500 avant, 578 après, maximum 750.
+- Trait 2 : la toile reste lissée et sans arête, mais les lés et les fronces la marquent d'une seconde teinte. Toujours ni vanne ni tuyau.
+- Source : cette fiche, aucune photo mesurée.

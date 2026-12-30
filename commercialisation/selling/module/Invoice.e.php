@@ -13,8 +13,8 @@ class Invoice extends InvoiceElement {
 
 	/**
 	 * Les factures échues que ni l'une ni l'autre file ne prend : déjà relancées sans deuxième relance
-	 * à venir, ou réglées en partie. Elles attendent un geste à la main, que l'accueil nomme sur sa
-	 * propre ligne (`InvoiceLib::applyUnreminded()`).
+	 * à venir, ou réglées en partie, sauf celle d'un abonnement. Elles attendent un geste à la main, que
+	 * l'accueil nomme sur sa propre ligne (`InvoiceLib::applyUnreminded()`).
 	 */
 	const REMINDER_NONE = 'none';
 
@@ -130,9 +130,7 @@ class Invoice extends InvoiceElement {
 
 	/**
 	 * La facture de la souscription d'un abonnement, dont la vente porte l'abonnement, ou l'une de ses factures
-	 * d'acompte : l'abonnement et ses livraisons reposent sur elle, elle ne s'annule, ne se refait ni ne s'efface. Une
-	 * facture d'acompte annulée rendrait son règlement à la vente, qui le facturerait une seconde fois
-	 * (`\pass\PassLib::invoiceOnPayment()`).
+	 * d'acompte : l'abonnement et ses livraisons reposent sur elle, elle ne s'annule, ne se refait ni ne s'efface.
 	 */
 	public function isPassSubscription(): bool {
 
@@ -174,6 +172,33 @@ class Invoice extends InvoiceElement {
 
 	}
 
+	/**
+	 * La facture d'un abonnement dont la création échoue, que la passe retente d'elle-même (`InvoiceLib::failGeneration()`) :
+	 * la finale, un acompte ou l'avoir de livraisons annulées. L'échec se dit jusqu'à la réussite.
+	 *
+	 * `generationAt` date la dernière tentative. Remise en attente, la facture l'a donc manquée. Pendant la suivante, rien ne la
+	 * distingue d'une première sauf cette date : un échec se relève une heure après la tentative
+	 * (`InvoiceLib::generateFail()`), et `createdAt`, posé à la création et à la validation, ne change plus qu'à la réussite.
+	 *
+	 * Un premier essai se lit donc échoué, le temps de cette création, quand il commence plus d'une heure après : l'avoir qui
+	 * attend le numéro de sa facture (`InvoiceLib::isWaitingCorrected()`), ou la passe arrêtée. Accepté le 2026-12-28.
+	 */
+	public function isGenerationFailed(): bool {
+
+		$this->expects(['status', 'generation', 'generationAt', 'createdAt']);
+
+		return (
+			$this['status'] === Invoice::CONFIRMED and
+			$this['generationAt'] !== NULL and
+			$this->isPassSubscription() and
+			(
+				$this['generation'] === Invoice::WAITING or
+				strtotime($this['generationAt']) - strtotime($this['createdAt']) >= 3600
+			)
+		);
+
+	}
+
 	public function acceptRegenerate(): bool {
 		return (
 			$this->acceptUpdate() and
@@ -198,6 +223,33 @@ class Invoice extends InvoiceElement {
 			$this->isPassSubscription() === FALSE
 		);
 
+	}
+
+	/**
+	 * La facture d'acompte d'une vente que ses propres avoirs rendent (`InvoiceLib::creditDeposit()`), tant qu'il en reste à
+	 * rendre (`InvoiceLib::fillDepositToCredit()`). La finale déduit l'acompte, que l'avoir laisserait fausse : la
+	 * vente prend alors le sien. Une vente entrée en comptabilité y a repris l'acompte : elle prend sa finale, puis le
+	 * sien. L'acompte d'un abonnement se rend par sa résiliation (`\pass\PassLib::cancel()`).
+	 */
+	public function acceptDepositCreditNote(): bool {
+
+		$this->expects(['profile', 'status', 'creditNoteOf', 'depositOf', 'structure', 'depositToCredit']);
+
+		return (
+			$this->isDeposit() and
+			$this['status'] === Invoice::GENERATED and
+			$this['creditNoteOf']->empty() and
+			$this['depositOf']->empty() and
+			$this['depositToCredit'] > 0.0 and
+			$this['depositSale']['accountingHash'] === NULL and
+			$this->isPassSubscription() === FALSE and
+			$this['structure']->isCommunity() === FALSE
+		);
+
+	}
+
+	public function assertDepositCreditNote(): bool {
+		return $this->assertWrite() and $this->acceptDepositCreditNote();
 	}
 
 	public function acceptInvoicing(): bool {
@@ -338,11 +390,24 @@ class Invoice extends InvoiceElement {
 			}
 		}
 
-		if($this['structure']->conf(Configuration::class)['defaultElectronicAddress']) {
-			return $this['structure']->conf(Configuration::class)['defaultElectronicAddress'];
-		}
+		// Les réglages gardent l'adresse que la structure a saisie, même si la plateforme ne l'a pas créée
+		$electronicAddress = $this['structure']->conf(Configuration::class)['defaultElectronicAddress'];
 
-		return '';
+		return ($electronicAddress and $this->isStructureElectronicAddressProposed($electronicAddress)) ? $electronicAddress : '';
+
+	}
+
+	/**
+	 * Une structure reliée à la plateforme n'inscrit sur ses factures qu'une adresse que celle-ci a créée. Sans
+	 * plateforme, rien ne permet de le vérifier et l'adresse se garde.
+	 */
+	private function isStructureElectronicAddressProposed(string $electronicAddress): bool {
+
+		return (
+			$this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or
+			\invoicing\PlatformLib::exists() === FALSE or
+			\invoicing\PlatformLib::getAddressByIdentifier($electronicAddress) !== NULL
+		);
 
 	}
 
@@ -467,7 +532,46 @@ class Invoice extends InvoiceElement {
 
 	public function acceptSendInvoicing(): bool {
 
-		return $this->acceptDownloadInvoicing() and $this['invoicing']->empty();
+		return (
+			$this->acceptDownloadInvoicing() and
+			$this['invoicing']->empty() and
+			$this->isDepositRefused() === FALSE
+		);
+
+	}
+
+	/**
+	 * L'avoir d'une facture d'acompte refusée ou rejetée reste interne, « non transmis à la PA-E » (XP Z12-014, annexe A
+	 * V1.5, p. 25, 28 et 30) : la plateforme ne tient plus la facture qu'il corrige. De même, l'acompte non conforme
+	 * (`api:invalid`), que la plateforme a écarté à son contrôle (p. 24), et l'acompte irrecevable (`fr:501`), que sa
+	 * plateforme doit transmettre de nouveau (p. 18) : le client ne les a pas reçus, et l'avoir du second part si l'acompte
+	 * finit par arriver. Un acompte annulé (`fr:220`) l'est par une rectificative (p. 18 et 34), et son avoir se transmet,
+	 * comme celui d'un acompte rejeté pour doublon, qui poursuit son cycle par sa première occurrence
+	 * (`\invoicing\Invoicing::isDuplicateRejected()`).
+	 */
+	public function isDepositRefused(): bool {
+
+		$this->expects(['creditNoteOf']);
+
+		if($this['creditNoteOf']->empty()) {
+			return FALSE;
+		}
+
+		$eInvoiceDeposit = InvoiceLib::getById($this['creditNoteOf']);
+
+		if($eInvoiceDeposit->empty() or $eInvoiceDeposit['invoicing']->empty()) {
+			return FALSE;
+		}
+
+		$eInvoicing = $eInvoiceDeposit['invoicing?']($eInvoiceDeposit);
+
+		return (
+			(
+				$eInvoicing->isRefusedOrRejected() or
+				in_array($eInvoicing['pdpStatus'], [\invoicing\InvoicingSetting::STATUS_API_INVALID, \invoicing\InvoicingSetting::STATUS_INADMISSIBLE], TRUE)
+			) and
+			$eInvoicing->isDuplicateRejected() === FALSE
+		);
 
 	}
 
@@ -488,15 +592,20 @@ class Invoice extends InvoiceElement {
 	 * La relance qu'attend la facture, `REMINDER_FIRST` ou `REMINDER_SECOND`, ou `NULL` si elle n'en
 	 * attend aucune. C'est le critère de `InvoiceLib::applyReminder()`, lu sur une facture : les deux se
 	 * modifient ensemble, une garde appelée ligne par ligne ne pouvant pas lancer une requête par facture.
-	 * Le test `InvoiceReminder` les compare cas par cas, file par file. Seule la requête écarte la finale d'un
-	 * abonnement que ses avoirs couvrent (`\pass\PaymentLib::applyFinalsNotCovered()`), que l'élément ne voit pas :
-	 * la relance d'une facture la refuse par `InvoiceLib::isFinalCovered()`.
+	 * Le test `InvoiceReminder` les compare cas par cas, file par file. La finale d'un abonnement suit ses
+	 * échéances (`acceptReminderPass()`).
 	 */
 	public function getPendingReminder(): ?string {
 
 		$this->expects(['structure', 'status', 'paymentStatus', 'priceIncludingVat', 'dueDate', 'remindedAt', 'secondRemindedAt']);
 
-		if(
+		if($this->getPassLate() !== NULL) {
+
+			if($this->acceptReminderPass() === FALSE) {
+				return NULL;
+			}
+
+		} else if(
 			$this['status'] !== Invoice::GENERATED or
 			in_array($this['paymentStatus'], [NULL, Invoice::NOT_PAID], TRUE) === FALSE or
 			$this['priceIncludingVat'] <= 0 or
@@ -506,7 +615,7 @@ class Invoice extends InvoiceElement {
 			return NULL;
 		}
 
-		if($this['remindedAt'] === NULL) {
+		if($this->isReminded() === FALSE) {
 			return Invoice::REMINDER_FIRST;
 		}
 
@@ -521,6 +630,64 @@ class Invoice extends InvoiceElement {
 		}
 
 		return NULL;
+
+	}
+
+	/**
+	 * La finale d'un abonnement se relance dès qu'elle a une part en retard (`getPassLate()`), réglée en partie ou déduite
+	 * d'un avoir comprise, et au plus tôt le lendemain de sa date. Quand l'une des échéances en retard a été relancée avant
+	 * elle, elle attend aussi le délai de la 2e relance depuis ce jour, ou le lendemain quand ce délai est vide : le client
+	 * vient de lire une relance.
+	 */
+	private function acceptReminderPass(): bool {
+
+		$this->expects(['date']);
+
+		$passLate = $this->getPassLate();
+		$days = $this['structure']->conf(Configuration::class)['invoiceSecondReminderDays'] ?? 1;
+
+		return (
+			$passLate['amount'] > 0.0 and
+			$this['date'] < \Clock::date() and
+			($passLate['remindedAt'] === NULL or $passLate['remindedAt'] <= InvoiceLib::getSecondReminderDay($days))
+		);
+
+	}
+
+	/**
+	 * Si la 1re relance de la facture est envoyée. Sur un abonnement, une relance envoyée avant que sa dernière échéance en
+	 * retard le soit ne la réclamait pas et ne compte plus : la facture retrouve ses deux relances. Rien en retard, elle
+	 * compte encore.
+	 */
+	public function isReminded(): bool {
+
+		$this->expects(['remindedAt']);
+
+		$passLate = $this->getPassLate();
+
+		return (
+			$this['remindedAt'] !== NULL and
+			($passLate === NULL or $passLate['amount'] <= 0.0 or $this['remindedAt'] > $passLate['lastDueAt'])
+		);
+
+	}
+
+	/**
+	 * La part en retard des échéances que porte la finale d'un abonnement (`InvoiceLib::fillPassLate()`), `NULL` pour une
+	 * facture que ses propres colonnes suffisent à relancer. Une facture d'abonnement qui n'est pas passée par là lève :
+	 * elle se relancerait sur sa date d'échéance, celle de la dernière échéance.
+	 */
+	public function getPassLate(): ?array {
+
+		$this->expects(['passSubscription']);
+
+		if($this['passSubscription'] === FALSE) {
+			return NULL;
+		}
+
+		$this->expects(['passLate']);
+
+		return $this['passLate'];
 
 	}
 
@@ -544,24 +711,59 @@ class Invoice extends InvoiceElement {
 	}
 
 	/**
-	 * Le nombre de jours écoulés depuis l'échéance d'une facture qui attend son règlement, ou `NULL` si elle
-	 * n'est pas échue ou n'attend rien : un brouillon, un avoir ou une facture trop perçue n'est jamais en retard.
+	 * Le nombre de jours écoulés depuis l'échéance d'une facture qui attend son règlement (`getLateDate()`), ou `NULL` si
+	 * elle n'est pas échue ou n'attend rien : un brouillon, un avoir ou une facture trop perçue n'est jamais en retard.
 	 */
 	public function getLateDays(): ?int {
 
-		$this->expects(['profile', 'dueDate']);
+		$this->expects(['profile']);
+
+		$lateDate = $this->getLateDate();
 
 		if(
 			$this['profile'] !== Invoice::FINAL or
 			$this->isAwaitingPayment() === FALSE or
-			$this['dueDate'] === NULL or
-			$this['dueDate'] >= \Clock::date()
+			$lateDate === NULL
 		) {
 			return NULL;
 		}
 
-		return (int)round((strtotime(\Clock::date()) - strtotime($this['dueDate'])) / 86400);
+		return (int)round((strtotime(\Clock::date()) - strtotime($lateDate)) / 86400);
 
+	}
+
+	/**
+	 * Le jour passé depuis lequel la facture attend son règlement, `NULL` quand rien n'est échu : sa date d'échéance, ou,
+	 * sur un abonnement, sa plus ancienne échéance en retard, jamais avant la date de la facture, que le client n'avait pas.
+	 * Un abonnement dont un avoir ou la carte du client tient chaque échéance passée n'est pas en retard.
+	 */
+	public function getLateDate(): ?string {
+
+		$this->expects(['date', 'dueDate']);
+
+		$passLate = $this->getPassLate();
+
+		if($passLate === NULL) {
+			$lateDate = $this['dueDate'];
+		} else if($passLate['amount'] > 0.0) {
+			$lateDate = max($this['date'], $passLate['dueAt']);
+		} else {
+			$lateDate = NULL;
+		}
+
+		return (
+			$lateDate !== NULL and
+			$lateDate < \Clock::date()
+		) ? $lateDate : NULL;
+
+	}
+
+	/**
+	 * L'échéance que montrent la page de la facture, la liste et l'e-mail de relance : le jour depuis lequel le retard se
+	 * compte (`getLateDate()`), ou sans retard la date d'échéance de la facture.
+	 */
+	public function getDueShown(): ?string {
+		return $this->getLateDate() ?? $this['dueDate'];
 	}
 
 	public function acceptReminder(): bool {
@@ -569,12 +771,19 @@ class Invoice extends InvoiceElement {
 	}
 
 	// La facture d'une souscription d'abonnement naît confirmée, et une génération qui échoue la remet en attente
-	// (`InvoiceLib::generateFail()`) : elle n'est jamais au brouillon, et ne s'efface pas
+	// (`InvoiceLib::generateFail()`) : elle n'est jamais au brouillon, et ne s'efface pas. Un brouillon revenu d'une
+	// génération échouée garde le numéro qu'elle lui a donné (`InvoiceLib::associateDocument()`) : l'effacer laisserait un
+	// trou dans la numérotation, qui doit rester continue (CGI, ann. II, art. 242 nonies A, I, 7°)
 	public function acceptDelete(): bool {
+
+		$this->expects(['status', 'document']);
+
 		return (
 			$this['status'] === Invoice::DRAFT and
+			$this['document'] === NULL and
 			$this->isPassSubscription() === FALSE
 		);
+
 	}
 
 	public static function validateBatch(\Collection $cInvoice): void {
@@ -621,9 +830,11 @@ class Invoice extends InvoiceElement {
 
 	/**
 	 * La finale d'un abonnement que ses avoirs soldent (`InvoiceLib::getSettled()`) n'attend plus de règlement : elle se
-	 * dit Soldée, sans panneau de règlement, et sa page comme l'API refusent de changer ses règlements. Un règlement
-	 * attendu de plus ne s'y dirait jamais payé (`\pass\PaymentLib::getPaidAmountAccepted()`). La question coûte une
-	 * lecture, d'où une méthode à part de `acceptUpdatePayment()`, que les listes de factures posent à chaque ligne.
+	 * dit Soldée, et sa page comme l'API refusent d'y ajouter un règlement, de la dire « Ne sera pas payée » ou d'en
+	 * changer le moyen attendu. Un règlement attendu de plus ne s'y dirait jamais payé
+	 * (`\pass\PaymentLib::getPaidAmountAccepted()`). Celui qu'elle porte déjà se corrige (`acceptCorrectPayment()`). La
+	 * question coûte une lecture, d'où une méthode à part de `acceptUpdatePayment()`, que les listes de factures posent à
+	 * chaque ligne.
 	 */
 	public function acceptUpdatePaymentUnsettled(): bool {
 
@@ -634,12 +845,84 @@ class Invoice extends InvoiceElement {
 	}
 
 	/**
+	 * Si la facture porte un règlement payé qui se change encore : noté à tort sur une finale soldée, il se corrige ou se
+	 * retire. Celui qu'un tiers tient (banque, caisse, prestataire) se défait là où il est tenu, et ne rouvre pas le
+	 * panneau. Sans requête, les listes posent la question à chaque ligne.
+	 *
+	 * Le règlement d'un acompte, que la vente lit avec ceux de sa facture, n'y passe jamais : `associateDepositInvoice()`,
+	 * seul à le noter, le clôt aussitôt, et `\payment\PaymentLib::unpay()`, seul à rouvrir un règlement, le met en échec.
+	 */
+	public function acceptCorrectPayment(): bool {
+
+		$this->expects(['cPayment']);
+
+		return $this['cPayment']->contains(fn(\payment\Payment $ePayment) => (
+			$ePayment['status'] === \payment\Payment::PAID and
+			$ePayment->acceptUpdate()
+		));
+
+	}
+
+	/**
+	 * Les règlements s'enregistrent, par le panneau et par l'API, sur une facture qui n'est pas soldée, ou qui porte un
+	 * règlement à corriger. L'enregistrement refuse ensuite un règlement ajouté à une finale soldée
+	 * (`\payment\PaymentTransactionLib::replaceCollection()`).
+	 */
+	public function acceptUpdatePaymentOrCorrect(): bool {
+		return ($this->acceptCorrectPayment() or $this->acceptUpdatePaymentUnsettled());
+	}
+
+	/**
+	 * Le panneau des règlements s'ouvre sur les factures dont ils s'enregistrent (`acceptUpdatePaymentOrCorrect()`), sauf
+	 * sur la finale d'un abonnement à trop-perçu qui n'en porte aucun. La même lecture dit si elle est soldée ou à
+	 * trop-perçu.
+	 */
+	public function acceptDisplayPayment(): bool {
+
+		if($this->acceptCorrectPayment()) {
+			return TRUE;
+		}
+
+		$this->expects(['priceIncludingVat', 'sales']);
+
+		['settled' => $settled, 'overpaid' => $overpaid] = InvoiceLib::getFinalsShown(new \Collection([$this['id'] => $this]));
+
+		return (
+			$settled === [] and
+			// Sans règlement à corriger, le panneau n'y proposerait que 0 €. L'enregistrement et l'API restent ouverts : c'est
+			// par l'API seule que le remboursement du trop-perçu s'inscrit sur cette facture
+			($overpaid === [] or $this['cPayment']->notEmpty())
+		);
+
+	}
+
+	/**
+	 * La finale d'un abonnement que ses avoirs couvrent (`InvoiceLib::isFinalCovered()`), soldée ou à trop-perçu, n'attend
+	 * plus d'argent : un lien de paiement ou le TPE encaisserait ce que les avoirs ont déjà déduit. À trop-perçu,
+	 * `acceptUpdatePaymentUnsettled()` la laisse pourtant corriger un règlement noté à tort. La question coûte une lecture,
+	 * d'où une méthode à part de `acceptPaymentLink()` et de `acceptTerminalCheckout()`, que les listes lisent à chaque ligne.
+	 */
+	public function acceptPaymentUncovered(): bool {
+		return (InvoiceLib::isFinalCovered($this) === FALSE);
+	}
+
+	/**
+	 * Ni lien de paiement ni TPE sur la facture d'un abonnement dont un débit de la carte n'a pas d'issue connue, comme sur
+	 * sa vente (`Sale::acceptPaymentOutsideDebit()`). Les écrans lisent `passCardAwaited`
+	 * (`InvoiceLib::fillPaymentStatusShown()`).
+	 */
+	public function acceptPaymentOutsideDebit(): bool {
+		return (InvoiceLib::getIdsCardAwaited(new \Collection([$this['id'] => $this])) === []);
+	}
+
+	/**
 	 * Le panneau s'ouvre aussi sur une connexion à refaire pour créer des liens, pour proposer de la refaire.
 	 */
 	public function acceptDisplayPaymentLink(): bool {
 
 		return (
 			$this->acceptPaymentLinkState() and
+			\payment\PaymentTransactionLib::getOwedByElement($this) > 0.0 and
 			(
 				\payment\LinkLib::getPartners($this['structure']) !== [] or
 				\payment\LinkLib::acceptReconnect($this['structure'])
@@ -648,10 +931,14 @@ class Invoice extends InvoiceElement {
 
 	}
 
+	/**
+	 * Un lien de paiement encaisse, il lui faut donc un reste dû : ni un avoir ni un trop-perçu n'en ont.
+	 */
 	public function acceptPaymentLink(): bool {
 
 		return (
 			$this->acceptPaymentLinkState() and
+			\payment\PaymentTransactionLib::getOwedByElement($this) > 0.0 and
 			\payment\LinkLib::getPartners($this['structure']) !== []
 		);
 
@@ -755,10 +1042,6 @@ class Invoice extends InvoiceElement {
 		return \payment\OverpaidLib::isFrozen($this);
 	}
 
-	public function isOverpaidAllocationUndone(): bool {
-		return \payment\OverpaidLib::isUndone($this);
-	}
-
 	/**
 	 * Le règlement passe par le TPE tant qu'il se change encore, comme pour un lien de paiement. Le reste dû
 	 * n'y entre pas : l'envoi depuis la fiche le juge en plus (`acceptTerminalCheckout()`).
@@ -777,9 +1060,22 @@ class Invoice extends InvoiceElement {
 
 	}
 
+	/**
+	 * Un règlement déjà saisi se rapproche pour son propre montant, que la facture soit trop payée ou non : elle le compte
+	 * déjà dans ce qu'elle a reçu. Une facture annulée depuis l'affichage de sa proposition n'en rapproche plus.
+	 */
+	public function acceptReconciliatePayment(): bool {
+
+		return (
+			$this['invoicing']->empty() and
+			$this['status'] !== Invoice::CANCELED
+		);
+
+	}
+
 	public function acceptReconciliate(): bool {
 
-		if($this['invoicing']->notEmpty()) {
+		if($this->acceptReconciliatePayment() === FALSE) {
 			return FALSE;
 		}
 
@@ -861,10 +1157,28 @@ class Invoice extends InvoiceElement {
 	}
 
 	/**
+	 * La facture est celle d'un redevable de la TVA. La mention de la franchise, écrite sur elle à sa création, dit que non,
+	 * quel que soit le régime du jour. Sans la mention, ses ventes en décident : une structure en franchise a pu ne pas la
+	 * cocher.
+	 */
+	public function isVatLiable(): bool {
+
+		$this->expects(['cSale', 'mentionArticle293']);
+
+		return (
+			$this['mentionArticle293'] === FALSE and
+			VatRegimeLib::isLiable($this['cSale'], $this)
+		);
+
+	}
+
+	/**
 	 * Une facture validée dont l'envoi a été refusé ou rejeté s'annule pour être refaite sous un nouveau
 	 * numéro : la plateforme refuse de recevoir deux fois un numéro refusé. Seul le moyen de paiement choisi
 	 * est admis, sans encaissement : l'annulation d'une facture de plusieurs ventes supprime ses règlements
-	 * (cf. PaymentTransactionLib::dissociateFinalInvoice()).
+	 * (cf. PaymentTransactionLib::dissociateFinalInvoice()). Un doublon dont la structure a transmis la
+	 * première occurrence ne s'annule pas, celle-ci poursuit son cycle de vie (`\invoicing\Invoicing::isDuplicateRejected()`).
+	 * Sans première occurrence connue, la facture se réémet sous un autre numéro comme après tout rejet.
 	 */
 	public function acceptCancelRefused(): bool {
 
@@ -880,7 +1194,8 @@ class Invoice extends InvoiceElement {
 				$ePayment['accountingHash'] !== NULL
 			))->empty() and
 			$this['invoicing']->notEmpty() and
-			$this['invoicing?']($this)->isRefusedOrRejected()
+			$this['invoicing?']($this)->isRefusedOrRejected() and
+			$this['invoicing?']($this)->isDuplicateRejected() === FALSE
 		);
 
 	}
@@ -896,7 +1211,8 @@ class Invoice extends InvoiceElement {
 
 	/**
 	 * La facture annulée se recrée tant qu'une de ses ventes reste à facturer : une fois recréée, elle
-	 * n'a plus rien à proposer.
+	 * n'a plus rien à proposer. Un doublon dont la première occurrence est connue ne se recrée pas, pour la raison
+	 * d'`acceptCancelRefused()`.
 	 */
 	public function acceptRecreateRefused(): bool {
 
@@ -908,6 +1224,7 @@ class Invoice extends InvoiceElement {
 			$this->isPassSubscription() === FALSE and
 			$this['invoicing']->notEmpty() and
 			$this['invoicing?']($this)->isRefusedOrRejected() and
+			$this['invoicing?']($this)->isDuplicateRejected() === FALSE and
 			SaleLib::existsWithoutInvoice($this['sales'])
 		);
 
@@ -927,6 +1244,8 @@ class Invoice extends InvoiceElement {
 		return (
 			$this['status'] === Invoice::GENERATED and
 			$this->isPassSubscription() === FALSE and
+			// L'avoir d'un acompte porte l'argent rendu, que l'annuler laisserait sans pièce
+			$this['creditNoteOf']->empty() and
 			$this['closed'] === FALSE and
 			$this['accountingHash'] === NULL and
 			(
@@ -961,6 +1280,8 @@ class Invoice extends InvoiceElement {
 			->required();
 
 		$l->property('sales')
+			// La conversion de l'étape `accepted` ferait de « 5abc » et de 5.9 la vente 5
+			->addAfterCast('ids', fn(array $sales): bool => array_all($sales, fn(mixed $sale): bool => \Filter::check('serial32', $sale)))
 			->addAfterCast('accepted', function(array &$sales, \PropertyList $l): bool {
 
 				$this->expects(['customer']);
@@ -969,7 +1290,8 @@ class Invoice extends InvoiceElement {
 					$sales[$key] = (int)$saleId;
 				}
 
-				$this['cSale'] = SaleLib::getAcceptedForInvoice($this['customer'], $sales, pass: $l->origin === 'pass');
+				// La facturation du mois construit ses factures sans dire `create`
+				$this['cSale'] = SaleLib::getAcceptedForInvoice($this['customer'], $sales, pass: $l->for === 'create');
 
 				if($this['cSale']->empty()) {
 					return FALSE;
@@ -983,6 +1305,34 @@ class Invoice extends InvoiceElement {
 				return ($this['cSale']->count() === count($sales));
 
 			})
+			// La facture d'un abonnement ne porte que sa vente : ses échéances et ses livraisons se lisent d'elle seule
+			// (`isPassFinal()`)
+			->addAfterCheck('passGrouped', function(): bool {
+
+				$this->expects(['cSale']);
+
+				return (
+					$this['cSale']->count() < 2 or
+					$this['cSale']->contains(fn(Sale $eSale) => $eSale->hasPass()) === FALSE
+				);
+
+			})
+			// Ce qui ferme un abonnement à la facture se lit une fois pour les étapes qui suivent. La résiliation facture sous les
+			// verrous de l'abonnement, avant d'en retirer la carte (`\pass\PassLib::cancel()`)
+			->addAfterCheck('passWallet', function(array $sales, \PropertyList $l): bool {
+
+				$this->expects(['cSale']);
+
+				$this['passRefusal'] = ($l->origin === 'pass') ? NULL : \pass\PassLib::getInvoiceRefusal($this['cSale']->first());
+
+				return ($this['passRefusal'] !== 'passWallet');
+
+			})
+			->addAfterCheck('passNotInvoiced', fn(): bool => $this['passRefusal'] !== 'passNotInvoiced')
+			// Le débit d'une échéance s'écrit sur la vente : à retirer quand il s'écrira sur la facture
+			->addAfterCheck('passCard', fn(): bool => $this['passRefusal'] !== 'passCard')
+			->addAfterCheck('passCardProcessing', fn(): bool => $this['passRefusal'] !== 'passCardProcessing')
+			->addAfterCheck('passCanceled', fn(): bool => $this['passRefusal'] !== 'passCanceled')
 			// Une vente déjà en comptabilité se facture seule : la facture reprend son empreinte (`InvoiceLib::createFinal()`),
 			// et n'en porte qu'une
 			->addAfterCheck('accounted', function(): bool {
@@ -1105,8 +1455,19 @@ class Invoice extends InvoiceElement {
 		$l->property('dueDate')
 			->addAfterCast('credit', function(?string &$dueDate, \PropertyList $l): bool {
 
+				// La facturation mensuelle construit l'échéance commune sans les ventes, et la juge facture par facture. Une facture
+				// enregistrée se modifie sans ses ventes (« Modifier une facture », PATCH invoice/{id}/regenerate) : son montant
+				// dit si c'est un avoir, et une facture ordinaire garde une échéance, que le formulaire exige
 				if($l->isBuilt('sales') === FALSE) {
-					return TRUE;
+
+					if($this->exists() === FALSE) {
+						return TRUE;
+					}
+
+					$this->expects(['priceExcludingVat']);
+
+					return ($dueDate !== NULL or $this->isCreditNote());
+
 				}
 
 				// Une facture d'avoir ne demande aucun règlement au client : son échéance est facultative, et seule celle saisie
@@ -1164,6 +1525,16 @@ class Invoice extends InvoiceElement {
 
 				return in_array($status, [Invoice::DRAFT, Invoice::CONFIRMED]);
 
+			})
+			// Au brouillon, la facture fermerait la relance des échéances sans se relancer elle-même
+			->addAfterCheck('pass', function(string $status, \PropertyList $l): bool {
+
+				return (
+					$status !== Invoice::DRAFT or
+					$l->isBuilt('sales') === FALSE or
+					$this['cSale']->first()->hasPass() === FALSE
+				);
+
 			});
 
 		$l->property('customerElectronicAddress')
@@ -1195,8 +1566,8 @@ class Invoice extends InvoiceElement {
 				if($customerElectronicAddress === NULL) {
 					return TRUE; // Récupéré dans un autre test
 				}
-				// On ne peut pas vérifier : ni la dev ni la démo n'interrogent l'annuaire, et hier est coupé, son appel ne partirait pas
-				if($this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or \invoicing\PlatformLib::exists() === FALSE or in_array(LIME_ENV, [ENV_DEV, ENV_YESTERDAY], TRUE) or OTF_DEMO) {
+
+				if($this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or \invoicing\PlatformLib::isAddressDirectoryOpen() === FALSE) {
 					return TRUE;
 				}
 
@@ -1271,15 +1642,7 @@ class Invoice extends InvoiceElement {
 			})
 			->addAfterCheck('proposed', function(?string $structureElectronicAddress): bool {
 
-				if(
-					$structureElectronicAddress === NULL or
-					$this['structure']->conf(\structure\Feature::class)['hasPdp'] === FALSE or
-					\invoicing\PlatformLib::exists() === FALSE // On ne peut pas vérifier
-				) {
-					return TRUE;
-				}
-
-				return \invoicing\PlatformLib::getAddressByIdentifier($structureElectronicAddress) !== NULL;
+				return ($structureElectronicAddress === NULL or $this->isStructureElectronicAddressProposed($structureElectronicAddress));
 
 			})
 			->addAfterCheck('siret', function(?string $structureElectronicAddress): bool {

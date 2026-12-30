@@ -30,6 +30,9 @@ trait PageReplayFixture {
 	/** L'élément que le dernier rejeu a chargé (`$data->e` d'une `ModulePage`), quoi qu'il ait levé ensuite. */
 	private ?\Element $elementReplayed = NULL;
 
+	/** Le code de la `StatusAction` que le dernier rejeu a levée, NULL quand il en a levé une autre. */
+	private ?int $statusReplayed = NULL;
+
 	/**
 	 * Les routes que déclare chaque fichier de page de `$files`, telles que le routeur les voit : le fichier est
 	 * inclus, puis la liste des pages enregistrées se lit sur `Page`. Une route s'y lit par sa page, son nom, ses
@@ -169,8 +172,27 @@ trait PageReplayFixture {
 	 *
 	 * Une route qui finit sans lever d'action rend `ReplayWithoutActionException`, qui porte ce qu'elle a écrit sur la
 	 * sortie : un script servi par `echo` (`/shop/public/embed-full.js`) ne se distingue que par là d'un refus par `return`.
+	 *
+	 * `$name` à NULL, `$request` est l'adresse que demande un navigateur (`/groupe/12`, `forum/poll:doVote`) : le routeur
+	 * choisit la page sous `$method` et pose les arguments lus dans l'adresse. Ce qui suit un `?` se passe par `$input`, ou
+	 * par `$address` sous POST, et la redirection du site pour une barre finale en trop ou manquante ne se joue pas : la page
+	 * se joue directement. Comme sur le site, une adresse que rien ne sert joue la page introuvable, qui lève ici une `DataAction`.
+	 *
+	 * `$data` est l'objet que la page reçoit, complété de ce qu'une page lit toujours et que le test n'y a pas posé. Le
+	 * test y relit ensuite ce que la page a préparé. Un objet sert un seul rejeu : repris pour une autre personne, il
+	 * garderait la première.
+	 *
+	 * `$rethrow` relance ce qui n'est pas une `\Action`, page finie sans action comprise, une fois l'état du processus rendu :
+	 * une panne arrête alors le cas au lieu de se lire comme une réponse.
+	 *
+	 * `$cookies` passe devant le corps et l'adresse dans `$_REQUEST`, comme sous PHP sans `request_order`
+	 * (`variables_order`) : `StructureLib::load()` ouvre alors la structure du cookie, et une page qui relit la sienne dans
+	 * le corps (`INPUT()`) en juge une autre.
 	 */
-	protected function replayPage(string $request, string $name, string $method, \user\User $eUser, array $input, array $address = [], array $server = [], ?string $body = NULL): \Throwable {
+	protected function replayPage(
+		string $request, ?string $name, string $method, \user\User $eUser, array $input, array $address = [],
+		array $server = [], ?string $body = NULL, ?\stdClass $data = NULL, bool $rethrow = FALSE, array $cookies = []
+	): \Throwable {
 
 		if(defined('LIME_URL') === FALSE) {
 			define('LIME_URL', \Lime::getUrl());
@@ -189,7 +211,7 @@ trait PageReplayFixture {
 		$requestMethod->setValue(NULL, $method);
 
 		[$getInitial, $postInitial, $requestInitial, $serverInitial] = [$_GET, $_POST, $_REQUEST, $_SERVER];
-		[$_GET, $_POST, $_REQUEST] = ($method === 'POST') ? [$address, $input, $input + $address] : [$input + $address, [], $input + $address];
+		[$_GET, $_POST, $_REQUEST] = ($method === 'POST') ? [$address, $input, $cookies + $input + $address] : [$input + $address, [], $cookies + $input + $address];
 
 		foreach($server as $variable => $value) {
 
@@ -201,21 +223,29 @@ trait PageReplayFixture {
 
 		}
 
-		$data = new \stdClass();
-		$data->eUserOnline = $eUser;
+		$data ??= new \stdClass();
+		$data->eUserOnline ??= $eUser;
 		// Comme `main\PageLib` à l'ouverture de toute page : une route qui le lit (`ShopPublic::validateLogged()`) prendrait sinon le compte connecté pour un anonyme
-		$data->isLogged = \user\ConnectionLib::isLogged();
-		$data->logInExternal = NULL;
-		$data->browserObsolete = FALSE;
+		$data->isLogged ??= \user\ConnectionLib::isLogged();
+		$data->logInExternal ??= NULL;
+		$data->browserObsolete ??= FALSE;
 
 		Structure::resetConnected();
+
+		$this->statusReplayed = NULL;
 
 		$level = ob_get_level();
 		ob_start();
 
 		try {
 
-			$execute = fn() => \Page::execute([[$request, $name, [], NULL]], $data);
+			if($name === NULL) {
+				$pages = new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, ltrim($request, '/'));
+			} else {
+				$pages = [[$request, $name, [], NULL]];
+			}
+
+			$execute = fn() => \Page::execute($pages, $data);
 
 			if($body === NULL) {
 				$execute();
@@ -223,10 +253,17 @@ trait PageReplayFixture {
 				ReplayBodyStream::serve($body, $execute);
 			}
 
-			$thrown = new ReplayWithoutActionException($request.':'.$name.' n\'a levé aucune action', ob_get_contents());
+			$thrown = new ReplayWithoutActionException($request.($name === NULL ? '' : ':'.$name).' n\'a levé aucune action', ob_get_contents());
 
 		} catch(\Throwable $e) {
+
 			$thrown = $e;
+
+			// En ligne de commande, `StatusAction` ne garde pas son code : elle l'écrit sur la sortie (`framework/core/Action.php`)
+			if($e instanceof \StatusAction and preg_match('/([0-9]{3}) [A-Z][^\n]*\n$/', (string)ob_get_contents(), $match)) {
+				$this->statusReplayed = (int)$match[1];
+			}
+
 		} finally {
 
 			while(ob_get_level() > $level) {
@@ -250,13 +287,26 @@ trait PageReplayFixture {
 
 		}
 
+		if($rethrow and $thrown instanceof \Action === FALSE) {
+			throw $thrown;
+		}
+
 		return $thrown;
 
+	}
+
+	/** Ce que lève l'envoi de `$input` à l'adresse `$path` par la personne en ligne : voir `replayPage()`. */
+	protected function replayPost(string $path, array $input): \Throwable {
+		return $this->replayPage($path, NULL, 'POST', \user\ConnectionLib::getOnline(), $input);
 	}
 
 	/** L'élément que le dernier rejeu a chargé, NULL quand la page n'en charge pas par `ModulePage`. */
 	protected function getElementReplayed(): ?\Element {
 		return $this->elementReplayed;
+	}
+
+	protected function getStatusReplayed(): ?int {
+		return $this->statusReplayed;
 	}
 
 	/**
@@ -353,6 +403,74 @@ trait PageReplayFixture {
 		}
 
 		return NULL;
+
+	}
+
+	/**
+	 * Le corps que la vue `$view` de la page `$request` rend sur ce que `$action`, levée par un rejeu, a préparé. Le gabarit
+	 * n'est pas construit, comme dans `\pass\PassFixtureTest::renderView()` : ce que la vue y pose hors du corps ne sort pas,
+	 * sauf la tête d'une page de structure, roue comprise, que `$title` met devant le corps.
+	 */
+	protected function renderReplayed(\ViewAction $action, string $request, string $view, bool $title = FALSE): string {
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		$view = $this->getView($request, $view);
+		$template = new \ReflectionMethod(\View::class, 'getTemplate')->invoke($view);
+		$template->setData($data);
+
+		$level = ob_get_level();
+		ob_start();
+
+		try {
+			new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $data, $template);
+		} finally {
+
+			$body = '';
+
+			while(ob_get_level() > $level) {
+				$body = ob_get_clean().$body;
+			}
+
+		}
+
+		return ($title ? $template->mainTitle : '').$body;
+
+	}
+
+	/**
+	 * Les adhésions de la personne pour les pages rejouées ensuite, sans autre droit que celui de la comptabilité. Par le
+	 * cache du processus, comme `AccountingRightsTest` : aucun rôle du décor n'a la lecture seule, et l'observateur de F1
+	 * n'a aucun accès à la comptabilité. Le cas vide ce cache après le rejeu (`MemberLib::clearCache()`).
+	 *
+	 * @param array<int, string> $accountings Le droit sur la comptabilité, par structure
+	 */
+	protected function setMembers(\user\User $eUser, array $accountings): void {
+
+		$cMember = new \Collection();
+
+		foreach($accountings as $structure => $accounting) {
+
+			$cMember[$structure] = new Member([
+				'user' => $eUser,
+				'structure' => StructureLib::getById($structure),
+				'status' => Member::IN,
+				'role' => new Role([
+					'admin' => FALSE,
+					'accounting' => $accounting,
+					'accountingProof' => FALSE,
+					'planning' => Role::DENIED,
+					'selling' => FALSE,
+					'productionAnalyze' => FALSE,
+					'productionObserve' => FALSE,
+					'commercialisationAnalyze' => FALSE,
+				]),
+			]);
+
+		}
+
+		MemberLib::clearCache();
+		new \ReflectionProperty(MemberLib::class, 'cMemberOnline')->setValue(NULL, [$eUser['id'] => $cMember]);
 
 	}
 

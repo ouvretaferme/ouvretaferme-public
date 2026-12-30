@@ -57,6 +57,7 @@ class AttackBenchTest extends ProofFixtureTest {
 		'proof/proof:doAccept' => 'proofSuggested',
 		'proof/proof:doReject' => 'proofSuggested',
 		'proof/proof:doBankStatement' => 'proofBankStatement',
+		'proof/proof:doIgnoreBankStatement' => 'proofBankStatement',
 	];
 
 	/**

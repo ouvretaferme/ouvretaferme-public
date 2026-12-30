@@ -38,13 +38,19 @@ class ClosingChecksTest extends \Test {
 			'id' => 1,
 			'startDate' => '2025-01-01',
 			'endDate' => '2025-12-31',
+			// Un exercice ouvert : acceptCheck() lit le statut pour choisir entre les gestes et la lecture seule
+			'status' => FinancialYear::OPEN,
 			'accountingType' => $accountingType,
 			'accountingMode' => $accountingMode,
 			'legalCategory' => $isIndividual ? \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL : 6598,
+			'plan' => FinancialYear::AGRICULTURAL,
 			// Le nombre d'avis MSA attendus est lu sur l'exercice : sans lui, chaque assertion laissait
 			// un avertissement PHP, et un exercice réel le porte toujours.
 			'associates' => 1,
 			'hasOpeningBalance' => $hasOpeningBalance,
+			'closeDate' => NULL,
+			// Posé par ClosingLib::getChecksData(), que ces cas n'appellent pas
+			'hasVat' => TRUE,
 		]);
 
 	}
@@ -88,30 +94,59 @@ class ClosingChecksTest extends \Test {
 
 	}
 
+	/** Des groupes d'une seule écriture, que rien ne fige : la clôture attend leur correction. */
+	private function getUnbalancedGroups(int $nGroup): \Collection {
+
+		$cOperation = new \Collection();
+
+		for($position = 1; $position <= $nGroup; $position++) {
+
+			$cOperation->append(new \journal\Operation([
+				'id' => $position,
+				'hash' => 'group-'.$position.\journal\JournalSetting::HASH_LETTER_WRITE,
+				'number' => NULL,
+				'vatDeclaration' => new \vat\Declaration(),
+				'import' => new Import(),
+				'isOpening' => FALSE,
+				'financialYear' => $this->financialYear(),
+			]));
+
+		}
+
+		return $cOperation;
+
+	}
+
 	private function cleanData(): array {
 
 		return [
 			'nOperationWithoutDocument' => 0,
 			'cOperationWithoutDocument' => new \Collection(),
-			'nOperationUnbalanced' => 0,
+			'cOperationUnbalanced' => new \Collection(),
 			'nOperationUnbalancedFecImport' => 0,
 			'nOperationVatRate' => 0,
 			'fuelFullyDeducted' => [],
 			'proofMissingCumul' => 0.0,
 			'proofMissingThreshold' => 2000,
 			'membersAccount' => 0.0,
+			'endowmentAccount' => 0.0,
 			'waitingAccounts' => [],
 			'otherThirdPartyAccounts' => [],
 			'internalAccount' => [],
 			'hasCashRegister' => TRUE,
 			'nAccrualDocumentToImport' => 0,
 			'nPassWalletDebitToImport' => 0,
+			'cPaymentEntered' => new \Collection(),
 			// Un exercice qui porte des écritures : c'est ce qui distingue un oubli de saisie d'un
 			// exercice qu'on vient d'ouvrir, et le point des cotisations s'appuie dessus.
 			'nOperation' => 120,
 			'cFinancialYearPreviousOpen' => new \Collection(),
 			'cRegisterToClose' => new \Collection(),
 			'cCashToImport' => new \Collection(),
+			'cDocumentToImport' => new \Collection(),
+			'cDocumentCarriedAfter' => new \Collection(),
+			'cDocumentAccruedBefore' => new \Collection(),
+			'takeoverFrozen' => [],
 			'cCashInactive' => new \Collection(),
 			'cRegister' => new \Collection(),
 			'cashClosingBalances' => [],
@@ -123,6 +158,7 @@ class ClosingChecksTest extends \Test {
 			'trialBalanceLoanTotal' => 0.0,
 			'loanSchedule' => [],
 			'trialBalanceVat' => [],
+			'vatDeclarationEffect' => ['liquidatedAfter' => [], 'declared' => []],
 			'trialBalanceSocial' => [],
 			'trialBalanceEmployeeSocial' => [],
 			'trialBalanceSaleBreakdown' => NULL,
@@ -154,19 +190,25 @@ class ClosingChecksTest extends \Test {
 			'loanInsuranceAccount' => [],
 			'associateAccounts' => new \Collection(),
 			'overdueThirdParties' => [],
+			'previousThirdParties' => [],
+			'salesEntered' => [],
 			'accrualCandidates' => [],
-			'accrualExcluded' => [],
+			'accrualExcluded' => ['settledDocuments' => []],
 			'deferralCandidates' => [],
 			'deferralExcluded' => [],
 			'cOperationMissingAsset' => new \Collection(),
 			'cOperationPotentialAsset' => new \Collection(),
 			'cOperationManualAmortization' => new \Collection(),
+			'manualAmortization' => ['isAdded' => FALSE, 'cOperationDuplicate' => new \Collection(), 'cOperationManual' => new \Collection()],
 			'cOperationManualDepreciation' => new \Collection(),
 			'cAssetResumed' => new \Collection(),
 			'cAssetStarted' => new \Collection(),
+			'cOperationAssetLater' => new \Collection(),
 			'hasAmortizationToWrite' => TRUE,
 			'hasDepreciationToWrite' => TRUE,
+			'nDepreciationDotation' => 1,
 			'brutDiscrepancies' => [],
+			'brutDiscrepanciesOther' => [],
 			'cAssetGrant' => new \Collection(),
 			'grantDiscrepancies' => [],
 			'amortizationDiscrepancies' => [],
@@ -301,13 +343,14 @@ class ClosingChecksTest extends \Test {
 		return [
 			'nOperationWithoutDocument' => 12,
 			'cOperationWithoutDocument' => new \Collection(),
-			'nOperationUnbalanced' => 3,
+			'cOperationUnbalanced' => $this->getUnbalancedGroups(3),
 			'nOperationUnbalancedFecImport' => 0,
 			'nOperationVatRate' => 0,
 			'fuelFullyDeducted' => [],
 			'proofMissingCumul' => 2450.0,
 			'proofMissingThreshold' => 2000,
 			'membersAccount' => 0.0,
+			'endowmentAccount' => 0.0,
 			'waitingAccounts' => [
 				'47100000' => new \AnonymousElement(['accountLabel' => '47100000', 'total' => -250.0]),
 				'47200000' => new \AnonymousElement(['accountLabel' => '47200000', 'total' => 250.0]),
@@ -322,12 +365,17 @@ class ClosingChecksTest extends \Test {
 			'hasCashRegister' => TRUE,
 			'nAccrualDocumentToImport' => 0,
 			'nPassWalletDebitToImport' => 0,
+			'cPaymentEntered' => new \Collection(),
 			// Un exercice qui porte des écritures : c'est ce qui distingue un oubli de saisie d'un
 			// exercice qu'on vient d'ouvrir, et le point des cotisations s'appuie dessus.
 			'nOperation' => 120,
 			'cFinancialYearPreviousOpen' => new \Collection([9 => new FinancialYear(['id' => 9, 'startDate' => '2024-01-01', 'endDate' => '2024-12-31', 'status' => FinancialYear::OPEN])]),
 			'cRegisterToClose' => new \Collection([1 => new \AnonymousElement(['id' => 1, 'closedAt' => NULL])]),
 			'cCashToImport' => new \Collection([new \AnonymousElement(['register' => new \AnonymousElement(['id' => 1]), 'operations' => 7])]),
+			'cDocumentToImport' => new \Collection(),
+			'cDocumentCarriedAfter' => new \Collection(),
+			'cDocumentAccruedBefore' => new \Collection(),
+			'takeoverFrozen' => [],
 			'cCashInactive' => new \Collection(),
 			// Un vrai Register, et non un Element : withCashState() appelle acceptUpdateBalance(),
 			// qui n'existe que sur le module et qui lit le moyen de paiement.
@@ -350,6 +398,7 @@ class ClosingChecksTest extends \Test {
 			'trialBalanceLoanTotal' => -74470.74,
 			'loanSchedule' => [],
 			'trialBalanceVat' => $this->accountBalance('44571000', 'TVA collectée', credit: 1820.50),
+			'vatDeclarationEffect' => ['liquidatedAfter' => [], 'declared' => []],
 			'trialBalanceSocial' => $this->accountBalance('64600000', 'Cotisations sociales personnelles de l\'exploitant', debit: 8926.00),
 			'trialBalanceEmployeeSocial' => [],
 			'trialBalanceSaleBreakdown' => NULL,
@@ -381,18 +430,24 @@ class ClosingChecksTest extends \Test {
 			'loanInsuranceAccount' => [],
 			'associateAccounts' => new \Collection([new \AnonymousElement(['amount' => 500.0, 'debitMax' => 500.0, 'debitMaxDate' => '2025-12-31'])]),
 			'overdueThirdParties' => $this->overdueThirdParties(),
+			'previousThirdParties' => $this->previousThirdParties(),
+			'salesEntered' => $this->salesEntered(),
 			'accrualCandidates' => [$this->accrualCandidate()],
-			'accrualExcluded' => [],
+			'accrualExcluded' => ['settledDocuments' => []],
 			'deferralCandidates' => [$this->deferralCandidate()],
 			'deferralExcluded' => [],
 			'cOperationMissingAsset' => new \Collection([new \AnonymousElement(['id' => 1]), new \AnonymousElement(['id' => 2])]),
 			'cOperationPotentialAsset' => new \Collection([new \AnonymousElement(['id' => 3, 'amount' => 3425.0])]),
-			'cOperationManualAmortization' => new \Collection([new \AnonymousElement(['id' => 4])]),
-			'cOperationManualDepreciation' => new \Collection([new \AnonymousElement(['id' => 5])]),
+			'cOperationManualAmortization' => new \Collection([new \journal\Operation(['id' => 4, 'accountLabel' => '28154000', 'type' => \journal\Operation::CREDIT])]),
+			'manualAmortization' => ['isAdded' => FALSE, 'cOperationDuplicate' => new \Collection(), 'cOperationManual' => new \Collection()],
+			'cOperationManualDepreciation' => new \Collection([$this->manualDepreciation()]),
 			'cAssetResumed' => new \Collection([new \AnonymousElement(['id' => 6])]),
 			'cAssetStarted' => new \Collection([new \AnonymousElement(['id' => 7, 'isGrant' => FALSE])]),
+			'cOperationAssetLater' => new \Collection([new \AnonymousElement(['id' => 8, 'asset' => new \AnonymousElement(['id' => 9, 'isGrant' => FALSE])])]),
 			'hasAmortizationToWrite' => TRUE,
 			'hasDepreciationToWrite' => TRUE,
+			'nDepreciationDotation' => 1,
+			'brutDiscrepanciesOther' => [],
 			'brutDiscrepancies' => [
 				'215' => ['register' => 12000.0, 'journal' => 10000.0, 'gap' => 2000.0],
 			],
@@ -423,8 +478,8 @@ class ClosingChecksTest extends \Test {
 			'cashLedgerAccounts' => [['accountLabel' => '53100000', 'cRegister' => new \Collection([1 => new \cash\Register(['id' => 1])]), 'isShared' => FALSE, 'date' => '2026-12-31', 'registers' => [1 => 95.00], 'register' => 95.00, 'journal' => 35.00, 'pending' => 0.0, 'gap' => 60.00]],
 			'isCashLedgerOpeningFromClosing' => FALSE,
 			'abnormalBalances' => [
-				['side' => \journal\ThirdPartyBalanceLib::SUPPLIER, 'accountLabel' => '40100000', 'eThirdParty' => new \thirdParty\ThirdParty(), 'thirdPartyKey' => '40100000', 'description' => 'Fournisseurs', 'total' => 20.10, 'hasEditable' => TRUE],
-				['side' => \journal\ThirdPartyBalanceLib::CUSTOMER, 'accountLabel' => '41100000', 'eThirdParty' => new \thirdParty\ThirdParty(), 'thirdPartyKey' => '41100000', 'description' => 'Clients', 'total' => -24.00, 'hasEditable' => TRUE],
+				['side' => \journal\ThirdPartyBalanceLib::SUPPLIER, 'accountLabel' => '40100000', 'eThirdParty' => new \thirdParty\ThirdParty(), 'thirdPartyKey' => '40100000', 'description' => 'Fournisseurs', 'total' => 20.10, 'offset' => 0.0, 'hashesOffset' => [], 'withoutThirdParty' => NULL, 'hasEditable' => TRUE],
+				['side' => \journal\ThirdPartyBalanceLib::CUSTOMER, 'accountLabel' => '41100000', 'eThirdParty' => new \thirdParty\ThirdParty(), 'thirdPartyKey' => '41100000', 'description' => 'Clients', 'total' => -24.00, 'offset' => 0.0, 'hashesOffset' => [], 'withoutThirdParty' => NULL, 'hasEditable' => TRUE],
 			],
 			'abnormalFrozen' => ['suppliers' => 0, 'customers' => 0],
 			// Le capital non appelé au crédit du 1011, sans rien au 109 en face.
@@ -526,7 +581,6 @@ class ClosingChecksTest extends \Test {
 
 		$this->assertEquals(0, $summary['blocking'], 'aucun point bloquant');
 		$this->assertEquals([], $summary['watch'], 'aucun point à vérifier');
-		$this->assertEquals(NULL, $summary['heaviest'], 'aucun point le plus lourd');
 
 		// Le compte courant d'associé n'existe pas quand il n'y a pas d'associé
 		$this->assertEquals(NULL, $this->getCheck($checks, 'associateAccount'), 'pas de compte courant d\'associé');
@@ -537,6 +591,7 @@ class ClosingChecksTest extends \Test {
 		$this->assertEquals(NULL, $this->getCheck($checks, 'manualDepreciation'), 'ni sur les dépréciations manuelles');
 		$this->assertEquals(NULL, $this->getCheck($checks, 'assetResumed'), 'ni sur les reprises incomplètes');
 		$this->assertEquals(NULL, $this->getCheck($checks, 'assetStarted'), 'ni sur les fiches entrées sans historique');
+		$this->assertEquals(NULL, $this->getCheck($checks, 'assetAddedLater'), 'ni sur les écritures d\'un exercice suivant');
 		$this->assertEquals(NULL, $this->getCheck($checks, 'excessMissing'), 'ni sur le dérogatoire manquant');
 
 	}
@@ -547,7 +602,7 @@ class ClosingChecksTest extends \Test {
 		$checks = $this->getChecks($this->dirtyData());
 		$summary = ClosingLib::summarizeChecks($checks);
 
-		$blocking = ['previousFinancialYear', 'unbalancedOperations', 'waitingAccount', 'cash', 'balance', 'debtBeyondOneYear', 'internalAccount'];
+		$blocking = ['previousFinancialYear', 'unbalancedOperations', 'waitingAccount', 'cash', 'balance', 'debtBeyondOneYear', 'internalAccount', 'assetAddedLater'];
 
 		foreach($blocking as $key) {
 			$check = $this->getCheck($checks, $key);
@@ -557,7 +612,7 @@ class ClosingChecksTest extends \Test {
 
 		$this->assertEquals(count($blocking), $summary['blocking'], 'décompte des points bloquants');
 
-		$watch = ['document', 'associateAccount', 'missingAsset', 'assetBrut', 'assetAmortization', 'grantBrut', 'excessOrphan', 'excessMissing', 'hiddenAsset', 'proofMissing', 'manualAmortization', 'manualDepreciation', 'assetResumed', 'assetStarted', 'stock', 'cashHigh', 'abnormalBalance', 'capitalUncalled', 'assetInProgress', 'periodicCharge', 'previousVariation', 'assetSupplier', 'thirdPartyOther', 'cashCredit', 'cashLedger'];
+		$watch = ['document', 'associateAccount', 'missingAsset', 'assetBrut', 'assetAmortization', 'grantBrut', 'excessOrphan', 'excessMissing', 'hiddenAsset', 'proofMissing', 'manualAmortization', 'manualDepreciation', 'assetResumed', 'assetStarted', 'stock', 'cashHigh', 'abnormalBalance', 'capitalUncalled', 'assetInProgress', 'periodicCharge', 'previousVariation', 'assetSupplier', 'thirdPartyOther', 'cashCredit', 'cashLedger', 'previousThirdParty', 'saleEntered'];
 
 		foreach($watch as $key) {
 			$check = $this->getCheck($checks, $key);
@@ -611,6 +666,42 @@ class ClosingChecksTest extends \Test {
 		$this->assertEquals(ClosingLib::STATUS_OK, $check['status'] ?? NULL, 'rien à importer, le point est conforme');
 
 		$this->assertEquals(NULL, $this->getCheck($this->getChecks($data, FinancialYear::CASH), 'accrualImport'), 'en trésorerie, pas de point');
+
+	}
+
+	/**
+	 * Un règlement dont l'argent est déjà écrit et que la structure doit vérifier : le point le montre dans toutes les
+	 * tenues, sans bloquer. Sans aucun, il n'existe pas.
+	 */
+	public function testPaymentEnteredWarns(): void {
+
+		$this->assertEquals(NULL, $this->getCheck($this->getChecks($this->cleanData()), 'paymentEntered'), 'sans règlement à vérifier, pas de point');
+
+		$ePayment = new \payment\Payment([
+			'id' => 1,
+			'source' => \payment\Payment::INVOICE,
+			'paidAt' => '2025-10-31',
+			'entryDate' => '2025-11-03',
+			'amountIncludingVat' => 120.00,
+			'vatWaiting' => 20.00,
+			'vatAdvance' => NULL,
+			'entryCheck' => ['hash' => '0f', 'date' => '2025-11-05', 'eFinancialYear' => $this->financialYear()],
+		]);
+
+		$data = ['cPaymentEntered' => new \Collection([$ePayment])] + $this->cleanData();
+
+		foreach([FinancialYear::ACCRUAL, FinancialYear::CASH] as $accountingType) {
+
+			$check = $this->getCheck($this->getChecks($data, $accountingType), 'paymentEntered');
+
+			$this->assertEquals(ClosingLib::STATUS_WATCH, $check['status'] ?? NULL, $accountingType.' : le point avertit sans bloquer');
+			$this->assertEquals(120.00, $check['amount'] ?? NULL, $accountingType.' : la coche se lève quand le montant change');
+			$this->assertEquals("Vérifier 1 règlement d'une opération déjà en comptabilité", $this->title($check), $accountingType.' : le titre dit quoi vérifier');
+
+			$detail = new \ReflectionMethod(FinancialYearUi::class, 'closeCheckDetail')->invoke(new FinancialYearUi(), $this->eStructure, $this->financialYear($accountingType), $check);
+			$this->assertTrue(str_contains($detail, '<li>03/11/2025, '.\util\TextUi::money(120.00).'<br/>'), $accountingType.' : la liste donne la date de la pièce, pas celle où le règlement est noté');
+
+		}
 
 	}
 
@@ -690,19 +781,130 @@ class ClosingChecksTest extends \Test {
 	}
 
 	/**
-	 * Même règle pour les dépréciations : un 29x saisi à la main ne fait doublon que si la clôture
-	 * s'apprête à en écrire un. Sans mouvement de dépréciation sur l'exercice, il est la seule
-	 * comptabilisation de la perte de valeur, et en demander la suppression l'effacerait.
+	 * Un 29x saisi à la main est toujours montré : aucun autre point ne le compte. Il ne fait doublon que si la clôture
+	 * s'apprête à en écrire un. Sans mouvement de dépréciation sur l'exercice, il est la seule comptabilisation de la
+	 * perte de valeur, et en demander la suppression l'effacerait.
 	 */
-	public function testManualDepreciationIsSilentWhenClosingWritesNothing(): void {
+	public function testManualDepreciationIsADuplicateOnlyWhenClosingWritesOne(): void {
 
 		$data = $this->dirtyData();
+		$eFinancialYear = $this->financialYear(FinancialYear::ACCRUAL, TRUE, FinancialYear::ACCOUNTING);
 
-		$this->assertDiffer(NULL, $this->getCheck($this->getChecks($data), 'manualDepreciation'), 'quand la clôture déprécie, le point est levé');
+		foreach([[TRUE, TRUE], [FALSE, FALSE]] as [$hasDepreciationToWrite, $isDuplicate]) {
 
-		$data['hasDepreciationToWrite'] = FALSE;
+			$data['hasDepreciationToWrite'] = $hasDepreciationToWrite;
 
-		$this->assertEquals(NULL, $this->getCheck($this->getChecks($data), 'manualDepreciation'), 'quand la clôture n\'écrit rien, le point se tait');
+			$check = $this->getCheck($this->getChecks($data), 'manualDepreciation');
+
+			if($this->assertDiffer(NULL, $check, 'le point est levé') === FALSE) {
+				continue;
+			}
+
+			$this->assertEquals(ClosingLib::STATUS_WATCH, $check['status']);
+			$this->assertEquals($isDuplicate, str_contains(FinancialYearUi::getCheckTitle($check, $eFinancialYear), 'à annuler'), 'le titre demande d\'annuler');
+			$this->assertEquals($isDuplicate, str_contains(FinancialYearUi::getCheckDetail($check, $eFinancialYear), 'doublon'), 'le texte parle de doublon');
+
+		}
+
+	}
+
+	/**
+	 * Une dépréciation reprise d'un FEC ou saisie au premier jour : la constater depuis la fiche puis supprimer l'écriture
+	 * déduirait deux fois la même perte. Le texte ne propose pas de la supprimer, et annonce celles que la clôture va
+	 * enregistrer. Une seule suffit pour toute la liste.
+	 */
+	public function testKeptDepreciationIsNotToDelete(): void {
+
+		$startDate = $this->financialYear()['startDate'];
+
+		$manual = $this->manualDepreciation();
+		$first = $this->manualDepreciation(['date' => $startDate]);
+		$imported = $this->manualDepreciation(['hash' => 'abc'.\journal\JournalSetting::HASH_LETTER_FEC_IMPORT]);
+		$attached = $this->manualDepreciation(['import' => new Import(['id' => 1])]);
+
+		foreach([
+			'premier jour' => [[$first], FALSE],
+			'importée' => [[$imported], TRUE],
+			'importée puis rattachée' => [[$attached], TRUE],
+			'saisie et importée' => [[$manual, $imported], TRUE],
+			'saisie et premier jour' => [[$manual, $first], FALSE],
+		] as $label => [$operations, $isImported]) {
+
+			foreach([0 => NULL, 1 => 'Vérifiez que ce n\'est pas la même', 2 => 'Vérifiez que ce ne sont pas les mêmes'] as $nDotation => $announce) {
+
+				[$title, $detail] = $this->getManualDepreciationTexts($operations, $nDotation);
+
+				$this->assertEquals([$isImported, $isImported === FALSE], [str_contains($title, 'enregistrée'), str_contains($title, 'saisie')], $label.' : le titre');
+				$this->assertEquals(1, preg_match('#n\'empêche(nt)? pas de clôturer#', $detail), $label.' : elle n\'empêche pas de clôturer');
+
+				if($announce !== NULL) {
+					$this->assertTrue(str_contains($detail, $announce), $label.' : '.$nDotation.' à la clôture');
+				} else {
+					$this->assertFalse(str_contains($detail, 'à la clôture'), $label.' : rien à la clôture');
+				}
+
+				foreach(['supprim', 'doublon', 'constatez'] as $word) {
+					$this->assertFalse(str_contains(mb_strtolower($title.$detail), $word), $label.' : sans « '.$word.' »');
+				}
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une dépréciation saisie en cours d'exercice garde ses deux textes : à refaire depuis la fiche, ou en doublon. Une
+	 * reprise importée à côté d'elle n'en fait pas une dépréciation à garder, et ne compte pas dans le titre.
+	 */
+	public function testManualDepreciationOfTheYearIsToDelete(): void {
+
+		foreach([0 => 'constatez la dépréciation depuis la fiche du bien', 1 => 'viennent en doublon'] as $nDotation => $expected) {
+
+			foreach([
+				'seule' => [],
+				'avec une reprise importée' => [$this->manualDepreciation(['id' => 6, 'type' => \journal\Operation::DEBIT, 'hash' => 'abd'.\journal\JournalSetting::HASH_LETTER_FEC_IMPORT])],
+			] as $label => $recovery) {
+
+				[$title, $detail] = $this->getManualDepreciationTexts([$this->manualDepreciation(), ...$recovery], $nDotation);
+
+				$this->assertTrue(str_contains($title, '1 dépréciation saisie'), $label.' : lu '.$title);
+				$this->assertTrue(str_contains($detail, $expected), $label.' : '.$expected);
+				$this->assertTrue(str_contains(mb_strtolower($detail), 'supprimez'), $label.' : et l\'écriture est à supprimer');
+				$this->assertFalse(str_contains($detail, 'Vérifiez que ce'), $label.' : sans la phrase des dépréciations gardées');
+
+			}
+
+		}
+
+	}
+
+	/** Le titre et le texte du point, pour ces écritures et ce nombre de dépréciations à la clôture. */
+	private function getManualDepreciationTexts(array $operations, int $nDotation): array {
+
+		$data = $this->dirtyData();
+		$data['cOperationManualDepreciation'] = new \Collection($operations);
+		$data['hasDepreciationToWrite'] = ($nDotation > 0);
+		$data['nDepreciationDotation'] = $nDotation;
+
+		$eFinancialYear = $this->financialYear();
+		$check = $this->getCheck($this->getChecks($data), 'manualDepreciation');
+
+		return [FinancialYearUi::getCheckTitle($check, $eFinancialYear), FinancialYearUi::getCheckDetail($check, $eFinancialYear)];
+
+	}
+
+	/** Un 29x saisi à la main en fin d'exercice, sans fiche. */
+	private function manualDepreciation(array $values = []): \journal\Operation {
+
+		return new \journal\Operation($values + [
+			'id' => 5,
+			'date' => $this->financialYear()['endDate'],
+			'hash' => 'abc'.\journal\JournalSetting::HASH_LETTER_WRITE,
+			'import' => new Import(),
+			'accountLabel' => '29154000',
+			'type' => \journal\Operation::CREDIT,
+		]);
 
 	}
 
@@ -764,8 +966,7 @@ class ClosingChecksTest extends \Test {
 	/**
 	 * Le registre des immobilisations et la comptabilité peuvent diverger sans que rien ne le
 	 * signale : une fiche saisie sans écriture n'apparaît nulle part au bilan, qui est calculé sur
-	 * les écritures. Le point remonte l'écart sans bloquer la clôture, parce qu'un écart peut être
-	 * légitime : une cession de l'exercice en creuse un jusqu'à l'export des dotations.
+	 * les écritures. Le point remonte l'écart sans bloquer la clôture.
 	 */
 	public function testAssetBrutWatchesWithoutBlocking(): void {
 
@@ -793,9 +994,52 @@ class ClosingChecksTest extends \Test {
 		$this->assertDiffer(NULL, $check['url'], 'le point mène aux immobilisations');
 		$this->assertEquals(2, count($check['brutDiscrepancies']), 'les deux comptes remontent à l\'affichage');
 		$this->assertTrue(str_contains($this->title($check), '2'), 'le libellé porte le nombre de comptes');
+		$this->assertEquals(['215' => ['withoutOperation' => 2000.0], '218' => ['withoutAsset' => -3500.0]], array_map(fn(array $discrepancy) => $discrepancy['groups'], $check['brutDiscrepancies']), 'une écriture à passer, une fiche à créer');
 
-		// Sans la mise en garde, un écart légitime laissé par une cession passerait pour une erreur
-		$this->assertDiffer(NULL, $this->detail($check), 'l\'écart est présenté comme pas forcément fautif');
+		// Un même bien sur deux comptes, et une avance dont le bien n'est pas livré : ni fiche ni écriture à ajouter
+		$data['brutDiscrepancies'] = [
+			'212' => ['register' => 0.0, 'journal' => 1243.12, 'gap' => -1243.12],
+			'238' => ['register' => 0.0, 'journal' => 3510.0, 'gap' => -3510.0],
+			'246' => ['register' => 1243.12, 'journal' => 0.0, 'gap' => 1243.12],
+		];
+
+		$check = $this->getCheck($this->getChecks($data), 'assetBrut');
+
+		$this->assertEquals(
+			['212' => ['otherAccount' => -1243.12], '238' => ['advance' => -3510.0], '246' => ['otherAccount' => 1243.12]],
+			array_map(fn(array $discrepancy) => $discrepancy['groups'], $check['brutDiscrepancies']),
+			'le geste de chaque compte est celui du bilan'
+		);
+
+		// Un bien reconnu sur deux comptes à côté d'un bien sans écriture : chaque geste avec sa part de l'écart
+		$data['brutDiscrepancies'] = [
+			'213' => ['register' => 1300.0, 'journal' => 0.0, 'gap' => 1300.0],
+			'218' => ['register' => 0.0, 'journal' => 1000.0, 'gap' => -1000.0],
+		];
+		$data['brutDiscrepanciesOther'] = ['213' => ['gap' => 1000.0], '218' => ['gap' => -1000.0]];
+
+		$check = $this->getCheck($this->getChecks($data), 'assetBrut');
+
+		$this->assertEquals(
+			['213' => ['withoutOperation' => 300.0, 'otherAccount' => 1000.0], '218' => ['otherAccount' => -1000.0]],
+			array_map(fn(array $discrepancy) => $discrepancy['groups'], $check['brutDiscrepancies']),
+			'le bien reconnu, et le reste du compte'
+		);
+		$this->assertEquals([1300.0, 1000.0], [$check['brutDiscrepancies']['213']['register'], $check['brutDiscrepancies']['218']['journal']], 'les totaux que lit la signature restent ceux du compte');
+
+		// Ce qui reste se compense aussi d'un compte à l'autre : une seule part, la somme des deux
+		$data['brutDiscrepancies'] = [
+			'213' => ['register' => 1050.0, 'journal' => 0.0, 'gap' => 1050.0],
+			'218' => ['register' => 0.0, 'journal' => 1050.0, 'gap' => -1050.0],
+		];
+
+		$check = $this->getCheck($this->getChecks($data), 'assetBrut');
+
+		$this->assertEquals(
+			['213' => ['otherAccount' => 1050.0], '218' => ['otherAccount' => -1050.0]],
+			array_map(fn(array $discrepancy) => $discrepancy['groups'], $check['brutDiscrepancies']),
+			'les deux parts du même geste s\'additionnent'
+		);
 
 	}
 
@@ -1118,7 +1362,7 @@ class ClosingChecksTest extends \Test {
 		// seule faute est le déséquilibre doit pouvoir se clôturer.
 		$data = $this->cleanData();
 		$data['isBalanced'] = FALSE;
-		$data['nOperationUnbalanced'] = 90;
+		$data['cOperationUnbalanced'] = $this->getUnbalancedGroups(90);
 
 		$summary = ClosingLib::summarizeChecks($this->getChecks($data, accountingMode: FinancialYear::CASH_RECEIPTS));
 		$this->assertEquals(0, $summary['blocking'], 'le déséquilibre n\'empêche plus la clôture au livre des recettes');
@@ -1421,9 +1665,9 @@ class ClosingChecksTest extends \Test {
 	/**
 	 * missingAsset n'a pas d'état conforme, et ne doit pas en avoir.
 	 *
-	 * getWithoutAsset() ne voit que les écritures encore rattachables à la main : il écarte les
-	 * à-nouveaux, les imports FEC et tout ce qui est déjà numéroté. Il ne peut donc pas conclure
-	 * qu'aucune écriture n'attend de fiche — il l'ignore pour tout ce qu'il ne regarde pas.
+	 * getWithoutAsset() ne voit pas tout : il écarte les à-nouveaux, les imports FEC et les écritures
+	 * de la clôture, et ne peut donc pas conclure qu'aucune écriture n'attend de fiche — il l'ignore
+	 * pour tout ce qu'il ne regarde pas.
 	 *
 	 * Cas vu en vrai sur une structure : ses treize écritures 2xx sont toutes des à-nouveaux ou
 	 * des imports FEC et son registre est vide. Le point annonçait « aucune écriture n'attend d'être
@@ -2099,6 +2343,119 @@ class ClosingChecksTest extends \Test {
 
 	}
 
+	/**
+	 * Les sommes d'un exercice précédent encore dues en trésorerie : la structure peut avoir enregistré leur paiement comme
+	 * une nouvelle vente, et elle seule le sait. Le point demande donc de vérifier, sans jamais bloquer, et compte les
+	 * sommes que le tableau montre.
+	 */
+	public function testPreviousThirdPartyAsksToVerify(): void {
+
+		$data = $this->cleanData();
+		$data['previousThirdParties'] = $this->previousThirdParties();
+
+		$checks = $this->getChecks($data, FinancialYear::CASH);
+		$summary = ClosingLib::summarizeChecks($checks);
+		$check = $this->getCheck($checks, 'previousThirdParty');
+
+		$this->assertEquals(ClosingLib::STATUS_WATCH, $check['status'] ?? NULL, 'le point est à vérifier');
+		$this->assertEquals(ClosingLib::PHASE_INVENTORY, $check['phase'], 'à l\'inventaire');
+		$this->assertEquals(0, $summary['blocking'], 'rien ne bloque');
+		$this->assertEquals('Examiner 3 sommes encore dues depuis un exercice précédent', $this->title($check), 'trois sommes de deux tiers');
+		$this->assertEquals(['total' => 1797, 'lines' => 3], ClosingLib::getCheckSignature($check), 'la coche est signée sur les sommes dues, 217,17 + 80 + 1 500');
+		$this->assertEquals(
+			'Si une de ces sommes a déjà été payée et enregistrée comme une nouvelle vente ou un nouvel achat, elle est comptée deux fois.</p><p>'.
+			'Une vente qui ne sera jamais payée reste dans cette liste tant que sa perte n\'est pas enregistrée. Un achat que vous n\'aurez jamais à payer reste dans cette liste tant que la dette n\'est pas annulée.',
+			$this->detail($check),
+			'l\'explication dit le risque, puis ce qui garde une vente et un achat dans la liste ; personne ne peut cocher ici, elle ne cite pas le bouton (`ClosingPreviousThirdParty`)'
+		);
+
+		// Chaque somme mène à son écriture, et ce que la structure a saisi est échappé
+		$table = new \journal\ThirdPartyBalanceUi()->listPreviousForClosing($check);
+		preg_match_all('/href="([^"]+)"/', $table, $links);
+
+		$this->assertEquals([31, 32, 33], array_map(fn(string $link) => (int)preg_replace('/^.*[?&;]id=/', '', $link), $links[1]), 'un lien par somme : '.implode(' ', $links[1]));
+		preg_match_all('/<div class="util-annotation">(.*?)<\/div>/', $table, $details);
+
+		$this->assertEquals([
+			'01/03/2024 · FA-&lt;u&gt;118&lt;/u&gt; · Vente &lt;b&gt;D-1&lt;/b&gt;',
+			'08/11/2024 · Vente D-2',
+			'20/12/2024 · Tracteur',
+		], $details[1], 'la date, la pièce quand il y en a une et le libellé, échappés');
+		$this->assertEquals([TRUE, FALSE], [str_contains($table, 'Les Hauts &lt;i&gt;Prés&lt;/i&gt;'), str_contains($table, '<i>Prés</i>')], 'le nom aussi');
+
+		// Une seule somme
+		$data['previousThirdParties'] = array_slice($this->previousThirdParties(), 0, 1);
+		$check = $this->getCheck($this->getChecks($data, FinancialYear::CASH), 'previousThirdParty');
+
+		$this->assertEquals('Examiner une somme encore due depuis un exercice précédent', $this->title($check), 'au singulier');
+		$this->assertEquals(
+			'Si cette somme a déjà été payée et enregistrée comme une nouvelle vente ou un nouvel achat, elle est comptée deux fois.</p><p>Une vente qui ne sera jamais payée reste dans cette liste tant que sa perte n\'est pas enregistrée.',
+			$this->detail($check),
+			'et son explication, sans la phrase des achats'
+		);
+
+		$data['previousThirdParties'] = array_slice($this->previousThirdParties(), 2);
+
+		$this->assertEquals(
+			'Si cette somme a déjà été payée et enregistrée comme une nouvelle vente ou un nouvel achat, elle est comptée deux fois.</p><p>Un achat que vous n\'aurez jamais à payer reste dans cette liste tant que la dette n\'est pas annulée.',
+			$this->detail($this->getCheck($this->getChecks($data, FinancialYear::CASH), 'previousThirdParty')),
+			'une dette seule, sans la phrase des ventes'
+		);
+
+		$this->assertEquals(NULL, $this->getCheck($this->getChecks($this->cleanData(), FinancialYear::CASH), 'previousThirdParty'), 'sans somme due, pas de point');
+
+	}
+
+	/** Un FEC recopie parfois le numéro de la pièce dans le libellé : la ligne ne le dit qu'une fois, et ne le perd jamais. */
+	public function testDocumentOfADueSumIsSaidOnce(): void {
+
+		$scenes = [
+			['FA-118', 'Facture FA-118 du marché', 'Facture FA-118 du marché', 'le libellé cite la pièce'],
+			['FA-118', 'facture fa-118', 'facture fa-118', 'dans une autre casse'],
+			['118', 'Facture n°118', 'Facture n°118', 'à la suite d\'un signe'],
+			['12', 'Facture 2012', '12 · Facture 2012', 'un numéro plus long ne la cite pas'],
+			['FA-11', 'Facture FA-118', 'FA-11 · Facture FA-118', 'une autre pièce non plus'],
+			['FA-118', 'Paniers de décembre', 'FA-118 · Paniers de décembre', 'le libellé n\'en dit rien'],
+			['FA-118', '', 'FA-118', 'un FEC laisse parfois le libellé vide'],
+		];
+
+		foreach($scenes as [$document, $description, $expected, $label]) {
+
+			$row = $this->previousThirdParties()[0];
+			$row['eOperation'] = new \journal\Operation(['id' => 31, 'date' => '2024-03-01', 'document' => $document, 'description' => $description]);
+
+			preg_match('/<div class="util-annotation">(.*?)<\/div>/', new \journal\ThirdPartyBalanceUi()->listPreviousForClosing(['previousThirdParties' => [$row]]), $details);
+
+			$this->assertEquals('01/03/2024 · '.$expected, $details[1] ?? NULL, $label);
+
+		}
+
+	}
+
+	/** Une vente importée que la structure avait peut-être déjà enregistrée, réduite à ce que la signature du point lit. */
+	private function salesEntered(): array {
+
+		return [[
+			'eOperationEntered' => new \journal\Operation(['id' => 71, 'hash' => '1111111111111111111w']),
+			'eOperationImported' => new \journal\Operation(['id' => 72, 'hash' => '2222222222222222222f']),
+		]];
+
+	}
+
+	/** Trois sommes de deux tiers, telles que ThirdPartyBalanceLib::getDuePrevious() les rend : deux ventes d'un client, dont une a une pièce, puis une dette d'immobilisation sans tiers. */
+	private function previousThirdParties(): array {
+
+		$eThirdParty = new \thirdParty\ThirdParty(['id' => 17, 'name' => 'Les Hauts <i>Prés</i>']);
+		$operation = fn(int $id, string $date, ?string $document, string $description) => new \journal\Operation(['id' => $id, 'date' => $date, 'document' => $document, 'description' => $description]);
+
+		return [
+			['key' => 'thirdParty-17', 'side' => \journal\ThirdPartyBalanceLib::CUSTOMER, 'eThirdParty' => $eThirdParty, 'name' => $eThirdParty['name'], 'accounts' => ['41100000'], 'eOperation' => $operation(31, '2024-03-01', 'FA-<u>118</u>', 'Vente <b>D-1</b>'), 'total' => 217.17],
+			['key' => 'thirdParty-17', 'side' => \journal\ThirdPartyBalanceLib::CUSTOMER, 'eThirdParty' => $eThirdParty, 'name' => $eThirdParty['name'], 'accounts' => ['41100000'], 'eOperation' => $operation(32, '2024-11-08', NULL, 'Vente D-2'), 'total' => 80.00],
+			['key' => 'account-40400000', 'side' => \journal\ThirdPartyBalanceLib::SUPPLIER, 'eThirdParty' => new \thirdParty\ThirdParty(), 'name' => NULL, 'accounts' => ['40400000'], 'eOperation' => $operation(33, '2024-12-20', NULL, 'Tracteur'), 'total' => 1500.00],
+		];
+
+	}
+
 	/** Deux tiers que l'ancienneté range dans sa dernière tranche, tels que ThirdPartyBalanceLib::getOverdue() les rend : un client, puis un compte fournisseur sans tiers. */
 	private function overdueThirdParties(): array {
 
@@ -2463,28 +2820,6 @@ class ClosingChecksTest extends \Test {
 
 	}
 
-	/**
-	 * Le verdict nomme le point le plus lourd. Le poids compte des choses à faire, pas des euros :
-	 * c'est le temps que ça prendra qui intéresse l'utilisateur.
-	 */
-	public function testHeaviestIsTheHeaviest(): void {
-
-		$summary = ClosingLib::summarizeChecks($this->getChecks($this->dirtyData()));
-
-		$this->assertDiffer('document', $summary['heaviest']['key'] ?? NULL, 'les 12 pièces manquantes avertissent seulement, elles ne désignent pas le point le plus lourd');
-
-		// Le point le plus lourd change quand la matière change de place
-		$data = $this->dirtyData();
-		$data['nOperationUnbalanced'] = 40;
-
-		$summary = ClosingLib::summarizeChecks($this->getChecks($data));
-		$this->assertEquals('unbalancedOperations', $summary['heaviest']['key'] ?? NULL, '40 groupes déséquilibrés passent devant');
-
-		// Le plus lourd est toujours choisi parmi les bloquants, jamais parmi les points à vérifier
-		$this->assertEquals(ClosingLib::STATUS_BLOCKING, $summary['heaviest']['status'], 'le plus lourd est un point bloquant');
-
-	}
-
 	/** Les points à vérifier remontent leur libellé, pour que le verdict puisse les nommer. */
 	public function testWatchListsTitles(): void {
 
@@ -2750,10 +3085,26 @@ class ClosingChecksTest extends \Test {
 
 	}
 
-	private function recloseData(float $membersAccountValue, bool $isBalanced, array $waitingAccounts = [], array $internalAccount = [], ?array $debtTerm = NULL, array $loanDebitAccounts = [], bool $hasRegisterToClose = FALSE, bool $hasCashToImport = FALSE, bool $hasCashInactive = FALSE): array {
+	private function recloseData(float $membersAccountValue, bool $isBalanced, array $waitingAccounts = [], array $internalAccount = [], ?array $debtTerm = NULL, array $loanDebitAccounts = [], bool $hasRegisterToClose = FALSE, bool $hasCashToImport = FALSE, bool $hasCashInactive = FALSE, int $nCashflowWaiting = 0, array $reconciled = [], array $unbalancedGroups = []): array {
+
+		$cReconciliationWaiting = new \Collection();
+
+		foreach($reconciled as $cashflow => $sources) {
+			foreach($sources as $source) {
+				$cReconciliationWaiting[] = new \bank\Reconciliation([
+					'source' => $source,
+					'cashflow' => new \bank\Cashflow(['id' => $cashflow]),
+					'accountingHash' => NULL,
+					'payment' => new \payment\Payment(),
+					'invoice' => new \selling\Invoice(['invoicing' => new \invoicing\Invoicing()]),
+					'invoicing' => new \invoicing\Invoicing(['pdpStatus' => \invoicing\InvoicingSetting::STATUS_RECEIVED]),
+				]);
+			}
+		}
 
 		return [
 			'membersAccountValue' => $membersAccountValue,
+			'endowmentAccountValue' => 0.0,
 			'waitingAccounts' => $waitingAccounts,
 			'internalAccount' => $internalAccount,
 			'isBalanced' => $isBalanced,
@@ -2764,6 +3115,10 @@ class ClosingChecksTest extends \Test {
 			'nPassWalletDebitToImport' => 0,
 			'cRegisterToClose' => $hasRegisterToClose ? new \Collection([1 => new \AnonymousElement(['id' => 1, 'closedAt' => NULL])]) : new \Collection(),
 			'cCashToImport' => $hasCashToImport ? new \Collection([new \AnonymousElement(['register' => new \AnonymousElement(['id' => 1]), 'operations' => 7])]) : new \Collection(),
+			'cDocumentToImport' => new \Collection(),
+			'cDocumentCarriedAfter' => new \Collection(),
+			'cDocumentAccruedBefore' => new \Collection(),
+			'takeoverFrozen' => [],
 			'cCashInactive' => $hasCashInactive ? new \Collection([new \AnonymousElement(['register' => new \AnonymousElement(['id' => 2]), 'operations' => 5])]) : new \Collection(),
 			// Un vrai Register, comme à la clôture : withCashState() appelle acceptUpdateBalance()
 			'cRegister' => new \Collection([1 => new \cash\Register([
@@ -2774,6 +3129,15 @@ class ClosingChecksTest extends \Test {
 				'paymentMethod' => new \AnonymousElement(['fqn' => \payment\MethodLib::CASH]),
 			])]),
 			'cashClosingBalances' => [1 => 95.00],
+			// Une opération sans compte bancaire, la seule que le point compte sans mener à l'écran des opérations
+			'cCashflowBank' => new \Collection(($nCashflowWaiting > 0) ? [new \bank\Cashflow([
+				'account' => new \bank\BankAccount(),
+				'accountLabel' => NULL,
+				'nWaiting' => $nCashflowWaiting, 'nCredit' => 0, 'credit' => 0.0, 'nDebit' => $nCashflowWaiting, 'debit' => 84.0,
+			])] : []),
+			'cImportWaiting' => new \Collection(),
+			'cReconciliationWaiting' => $cReconciliationWaiting,
+			'unbalancedGroups' => $unbalancedGroups + ['writable' => [], 'locked' => [], 'fecImport' => []],
 		];
 
 	}
@@ -2803,19 +3167,19 @@ class ClosingChecksTest extends \Test {
 					foreach([TRUE, FALSE] as $isBalanced) {
 						foreach($debtTerms as $debtTerm) {
 							foreach([[], $loanDebit] as $loanDebitAccounts) {
-								foreach([[FALSE, FALSE], [TRUE, FALSE], [FALSE, TRUE]] as [$hasRegisterToClose, $hasCashToImport]) {
+								foreach([[FALSE, FALSE, 0, []], [TRUE, FALSE, 0, []], [FALSE, TRUE, 0, []], [FALSE, FALSE, 2, []], [FALSE, FALSE, 0, ['writable' => ['h1']]], [FALSE, FALSE, 0, ['locked' => ['h1'], 'fecImport' => ['h2']]]] as [$hasRegisterToClose, $hasCashToImport, $nCashflowWaiting, $unbalancedGroups]) {
 
-									$data = $this->recloseData($membersAccountValue, $isBalanced, $waitingAccounts, $internalAccount, $debtTerm, $loanDebitAccounts, $hasRegisterToClose, $hasCashToImport);
+									$data = $this->recloseData($membersAccountValue, $isBalanced, $waitingAccounts, $internalAccount, $debtTerm, $loanDebitAccounts, $hasRegisterToClose, $hasCashToImport, nCashflowWaiting: $nCashflowWaiting, unbalancedGroups: $unbalancedGroups);
 
 									// La condition de checkReclose(), qui décide si la page s'affiche
-									$isClean = ($membersAccountValue === 0.0 and $waitingAccounts === [] and $internalAccount === [] and $isBalanced === TRUE and \overview\BalanceSheetModelLib::isDebtTermOver($debtTerm) === FALSE and $loanDebitAccounts === [] and $hasRegisterToClose === FALSE and $hasCashToImport === FALSE);
+									$isClean = ($membersAccountValue === 0.0 and $waitingAccounts === [] and $internalAccount === [] and $isBalanced === TRUE and \overview\BalanceSheetModelLib::isDebtTermOver($debtTerm) === FALSE and $loanDebitAccounts === [] and $hasRegisterToClose === FALSE and $hasCashToImport === FALSE and $nCashflowWaiting === 0 and ($unbalancedGroups['writable'] ?? []) === []);
 
 									$summary = ClosingLib::summarizeChecks(ClosingLib::getRecloseChecks($this->eStructure, $eFinancialYear, $data));
 
 									$this->assertEquals(
 										$isClean,
 										($summary['blocking'] === 0),
-										'refermeture : '.json_encode(['exploitant' => $membersAccountValue, 'attente' => count($waitingAccounts), 'interne' => count($internalAccount), 'équilibrée' => $isBalanced, 'dettes' => $debtTerm, 'emprunt' => count($loanDebitAccounts), 'cahier' => $hasRegisterToClose, 'import' => $hasCashToImport])
+										'refermeture : '.json_encode(['exploitant' => $membersAccountValue, 'attente' => count($waitingAccounts), 'interne' => count($internalAccount), 'équilibrée' => $isBalanced, 'dettes' => $debtTerm, 'emprunt' => count($loanDebitAccounts), 'cahier' => $hasRegisterToClose, 'import' => $hasCashToImport, 'banque' => $nCashflowWaiting, 'groupes' => $unbalancedGroups])
 									);
 
 								}
@@ -2845,6 +3209,687 @@ class ClosingChecksTest extends \Test {
 		// déjà été passés à la clôture, et l'exercice porte déjà ses écritures.
 		foreach(['document', 'missingAsset', 'bank', 'accrual'] as $key) {
 			$this->assertEquals(NULL, $this->getCheck($checks, $key), 'pas de point "'.$key.'" à la refermeture');
+		}
+
+		// En société, la clôture laisse ce solde à répartir sans bloquer : la refermeture dit la même chose
+		$check = $this->getCheck(ClosingLib::getRecloseChecks($this->eStructure, $this->financialYear(isIndividual: FALSE), $this->recloseData(250.0, TRUE)), 'membersAccount');
+		$this->assertEquals([ClosingLib::STATUS_WATCH, -250.0], [$check['status'], $check['amount']], 'société : à répartir, sans bloquer');
+		$this->assertDiffer($this->title($check + ['isReclose' => TRUE], isIndividual: TRUE), $this->title(['isReclose' => TRUE] + $check, isIndividual: FALSE), 'société : un autre geste que solder le compte');
+
+	}
+
+	/**
+	 * Sur un exercice rouvert, le point de la banque dit quoi faire de l'opération, dans l'ordre qui ne compte aucun
+	 * mouvement deux fois : l'écriture d'un FEC d'abord quand l'exercice en a un, la suppression en dernier.
+	 */
+	public function testRecloseSaysHowToTreatTheBank(): void {
+
+		$finish = '/financialYear/fec:finish';
+
+		foreach([
+			'engagement' => [FinancialYear::ACCRUAL, NULL, ['Rattachez', 'Enregistrez', 'a déjà sa ligne de banque, au même montant', 'Vous pouvez supprimer l\'opération bancaire. Aucune écriture ne sera supprimée.', 'Rapprochez ensuite de l\'écriture le justificatif'], [$finish]],
+			'trésorerie' => [FinancialYear::CASH, NULL, ['Rattachez', 'Enregistrez', 'a déjà sa ligne de banque, au même montant', 'Vous pouvez supprimer l\'opération bancaire. Aucune écriture ne sera supprimée.', 'Rapprochez ensuite de l\'écriture le justificatif'], [$finish]],
+			'engagement, FEC importé' => [FinancialYear::ACCRUAL, Import::DONE, [$finish, 'Rattachez', 'Enregistrez', 'a déjà sa ligne de banque, au même montant', 'Vous pouvez supprimer l\'opération bancaire. Aucune écriture ne sera supprimée.', 'Rapprochez ensuite de l\'écriture le justificatif'], []],
+			'trésorerie, FEC importé' => [FinancialYear::CASH, Import::DONE, [$finish, 'Rattachez', 'Enregistrez', 'a déjà sa ligne de banque, au même montant', 'Vous pouvez supprimer l\'opération bancaire. Aucune écriture ne sera supprimée.', 'Rapprochez ensuite de l\'écriture le justificatif'], []],
+			'engagement, import annulé' => [FinancialYear::ACCRUAL, Import::CANCELLED, ['Rattachez', 'Enregistrez', 'a déjà sa ligne de banque, au même montant', 'Vous pouvez supprimer l\'opération bancaire. Aucune écriture ne sera supprimée.', 'Rapprochez ensuite de l\'écriture le justificatif'], [$finish]],
+		] as $label => [$accountingType, $status, $gestures, $absents]) {
+
+			$eFinancialYear = $this->financialYear($accountingType);
+			$eFinancialYear['cImport'] = new \Collection(($status === NULL) ? [] : [new Import(['id' => 1, 'status' => $status])]);
+
+			$check = $this->getCheck(ClosingLib::getRecloseChecks($this->eStructure, $eFinancialYear, $this->recloseData(0.0, TRUE, nCashflowWaiting: 2)), 'bankCashflow');
+
+			$this->assertEquals([ClosingLib::STATUS_BLOCKING, 2], [$check['status'], $check['count']], $label.' : deux opérations bloquent');
+
+			$eFinancialYear['closeDate'] = NULL;
+			$this->assertEquals('', FinancialYearUi::getBankCashflowRecloseDetail($eFinancialYear, $check), $label.' : jamais clos, aucun de ces gestes');
+
+			$eFinancialYear['closeDate'] = '2026-01-20 10:00:00';
+			$detail = FinancialYearUi::getBankCashflowRecloseDetail($eFinancialYear, $check);
+
+			$positions = array_map(fn(string $gesture) => strpos($detail, $gesture), $gestures);
+			$sorted = $positions;
+			sort($sorted);
+
+			$this->assertFalse(in_array(FALSE, $positions, TRUE), $label.' : chaque geste est dit, lu '.$detail);
+			$this->assertEquals($sorted, $positions, $label.' : dans l\'ordre');
+
+			foreach($absents as $absent) {
+				$this->assertFalse(str_contains($detail, $absent), $label.' : sans « '.$absent.' », que l\'écran n\'offre pas');
+			}
+
+			$this->assertEquals('', FinancialYearUi::getBankCashflowRecloseDetail($eFinancialYear, ['status' => ClosingLib::STATUS_OK] + $check), $label.' : point conforme, aucun geste');
+
+			$eFinancialYear['accountingMode'] = FinancialYear::CASH_RECEIPTS;
+			$this->assertEquals('', FinancialYearUi::getBankCashflowRecloseDetail($eFinancialYear, $check), $label.' : au livre des recettes, qui a ses propres phrases, aucun de ces gestes');
+
+		}
+
+	}
+
+	/**
+	 * Une opération rapprochée d'une vente ou d'une facture s'importe, et l'écran donne un cas par écriture qui existe déjà.
+	 * Celle d'un FEC est rapprochée de l'opération en trésorerie seulement, et si un rapprochement au moins peut être annulé :
+	 * sinon elle suit le cas des écritures passées avant la clôture. Les cas des autres opérations ne sont dits que s'il y en a.
+	 */
+	public function testRecloseSaysWhatToDoOfAReconciledOperation(): void {
+
+		$before = 'Elle ne peut plus être supprimée. Si elle a déjà sa ligne de banque, importez l\'opération, puis passez une seule écriture qui annule celle que vous venez d\'importer, avec sa vente ou son achat, sa TVA et sa ligne de banque.';
+		$since = ['L\'écriture a été ajoutée depuis la réouverture' => 'Supprimez-la avant d\'importer l\'opération. Si un justificatif était joint à l\'écriture, rapprochez-le ensuite de l\'opération bancaire. Une écriture rattachée à une déclaration de TVA ne peut plus être supprimée. Suivez alors le cas précédent.'];
+
+		$ordinaryCases = ['L\'écriture a été passée avant la clôture' => $before] + $since;
+		$fecCases = [
+			'L\'écriture vient de votre FEC' => 'N\'importez pas l\'opération. Annulez son rapprochement, puis rapprochez l\'opération de l\'écriture depuis la page Finir la reprise. Notez de nouveau le règlement s\'il a disparu.',
+			'L\'écriture a été saisie avant la clôture' => $before,
+		] + $since;
+
+		foreach($this->getRecloseSituations() as $label => ['reconciled' => $reconciled, 'hasOrdinary' => $hasOrdinary, 'isFecAttachable' => $isFecAttachable, 'detail' => $detail]) {
+
+			[$ordinary, $rest] = explode('<p>', $detail, 2) + [1 => ''];
+			$message = $label.' : lu '.$detail;
+
+			$this->assertEquals($hasOrdinary, array_key_exists('Aucune écriture n\'existe', $this->getRecloseCases($ordinary)), $message);
+			$this->assertEquals($reconciled !== [], str_starts_with($rest, 'Importez en comptabilité chaque opération rapprochée d\'une vente ou d\'une facture.'), $message);
+
+			if($reconciled === []) {
+				$cases = [];
+			} else {
+				$cases = $isFecAttachable ? $fecCases : $ordinaryCases;
+			}
+
+			$this->assertEquals($cases, $this->getRecloseCases($rest), $message);
+
+		}
+
+	}
+
+	/**
+	 * Une écriture passée avant la clôture est définitive (PCG, art. 1031-3) : aucun texte de la refermeture ne conseille de
+	 * la supprimer. Seules sont à supprimer une écriture ajoutée depuis la réouverture, et une opération bancaire, qui n'est
+	 * pas une écriture. À la première clôture, rien n'est encore validé et le conseil du cahier de caisse ne change pas.
+	 */
+	public function testRecloseNeverDeletesAnEntryOfBeforeTheClosing(): void {
+
+		$read = ['écriture' => 0, 'opération bancaire' => 0, 'avant la clôture' => 0];
+
+		foreach($this->getRecloseSituations() as $label => ['detail' => $detail]) {
+
+			// Tout conseil est dans un cas de la liste : hors d'elle, rien ne demande de supprimer
+			$this->assertFalse(str_contains(mb_strtolower(preg_replace('#<li>.*?</li>#s', '', $detail)), 'supprim'), $label.' : hors des cas, lu '.$detail);
+
+			foreach($this->getRecloseCases($detail) as $case => $gesture) {
+
+				// « Elle ne peut plus être supprimée » n'est pas un conseil
+				$deletions = preg_match_all('/supprime[rz]/u', mb_strtolower($gesture));
+
+				if(str_contains($gesture, 'supprimer l\'opération bancaire')) {
+
+					$this->assertTrue(str_contains($gesture, 'Aucune écriture ne sera supprimée.'), $label.', '.$case.' : seule la ligne du relevé est supprimée');
+					$this->assertEquals(1, $deletions, $label.', '.$case.' : rien d\'autre à supprimer');
+					$read['opération bancaire']++;
+
+				} else if($deletions > 0) {
+
+					$this->assertEquals('L\'écriture a été ajoutée depuis la réouverture', $case, $label.' : la seule écriture à supprimer');
+					$read['écriture']++;
+
+				} else if(str_contains($case, 'avant la clôture')) {
+					$read['avant la clôture']++;
+				}
+
+			}
+
+		}
+
+		// Les situations avec une opération sans rapprochement, puis celles avec une opération rapprochée
+		$this->assertEquals(['écriture' => 24, 'opération bancaire' => 16, 'avant la clôture' => 24], $read, 'chaque conseil a été lu');
+
+		foreach([
+			'rouvert' => ['2026-01-20 10:00:00', 'Si vous avez importé une écriture depuis la réouverture, puis l\'avez modifiée, supprimez-la et importez de nouveau l\'opération. Une écriture passée avant la clôture ou rattachée à une déclaration de TVA ne peut plus être supprimée.'],
+			'jamais clos' => [NULL, 'Si vous avez modifié une écriture importée, supprimez-la, puis importez de nouveau l\'opération. Une écriture validée ou rattachée à une déclaration de TVA ne peut plus être supprimée.'],
+		] as $label => [$closeDate, $expected]) {
+
+			$eFinancialYear = $this->financialYear();
+			$eFinancialYear['closeDate'] = $closeDate;
+
+			$detail = FinancialYearUi::getCheckDetail(['key' => 'cashLedger', 'status' => ClosingLib::STATUS_WATCH, 'isOpeningFromClosing' => TRUE], $eFinancialYear);
+
+			$this->assertTrue(str_contains($detail, $expected), $label.', cahier de caisse : lu '.$detail);
+			$this->assertEquals(1, substr_count(mb_strtolower($detail), 'supprimez'), $label.', cahier de caisse : un seul conseil de supprimer');
+
+		}
+
+	}
+
+	/**
+	 * Une écriture passée avant la clôture ne se modifie pas non plus (PCG, art. 1031-3 ; BOI-BIC-DECLA-30-10-20-40, § 140) :
+	 * sur un exercice rouvert, aucun point de contrôle ne conseille d'en changer le compte, la saisie ou l'existence, sauf
+	 * à nommer celle qui a été ajoutée depuis la réouverture ou qui reste modifiable. Les textes à deux versions sont lus
+	 * dans les deux, et la première clôture garde son conseil mot pour mot, en tête. « Passez-le du compte … au compte … »,
+	 * dit du capital non appelé, est une nouvelle écriture.
+	 */
+	public function testRecloseNeverChangesAnEntryOfBeforeTheClosing(): void {
+
+		$gesture = 'Une écriture passée avant la clôture ou rattachée à une déclaration de TVA ne peut plus être modifiée. Vous pouvez enregistrer à la place une nouvelle écriture, sans taux de TVA et avec la règle « Hors champ d\'application de la TVA », qui passe le montant du mauvais compte au bon.';
+		$editable = 'Vous pouvez modifier une écriture ajoutée depuis la réouverture. ';
+
+		$eFinancialYearOpen = $this->financialYear();
+		$eFinancialYearReopened = $this->financialYear();
+		$eFinancialYearReopened['closeDate'] = '2026-01-20 10:00:00';
+
+		$reopened = $this->getEntryAdvices($eFinancialYearReopened);
+		$open = $this->getEntryAdvices($eFinancialYearOpen);
+
+		foreach([
+			'hiddenAsset' => ['ouvrez son écriture, passez-la sur un compte d\'immobilisation, puis créez sa fiche depuis l\'écriture.', $editable.$gesture],
+			'hiddenAsset, écritures validées' => ['ouvrez son écriture, passez-la sur un compte d\'immobilisation, puis créez sa fiche depuis l\'écriture.', $gesture],
+			'exceptionalResult' => ['(règlement ANC 2022-06). Changez le compte de leurs écritures. Une cession va aux comptes', $editable.$gesture],
+			'otherResult' => ['Relisez-les et changez le compte de ceux qui n\'y ont pas leur place.', $editable.$gesture],
+			'emprunt, un compte voisin' => ['modifiez chaque remboursement de l\'exercice 2025 pour le passer du compte n°16420000 au compte n°16410000.', $editable.$gesture],
+			'emprunt, deux comptes voisins' => ['Modifiez chaque remboursement de l\'exercice 2025 pour le passer sur le compte de l\'emprunt qu\'il rembourse.', $editable.$gesture],
+			'cotisations de l\'exploitant' => ['reclassez-les en n°646.', $editable.$gesture],
+			'écart de TVA' => ['Si une TVA a été récupérée à tort, corrigez la saisie.', 'Enregistrez une écriture au crédit du compte n°44552, sans taux de TVA. Au débit, mettez le compte de l\'achat si cet achat est encore enregistré avec sa TVA. Si vous l\'avez déjà corrigé, mettez au débit son compte de TVA, n°44566, ou n°44562 pour une immobilisation. Datez l\'écriture d\'un jour de la période de cette déclaration.'],
+		] as $label => [$expectedOpen, $expectedReopened]) {
+
+			$this->assertTrue(str_contains($open[$label], $expectedOpen), $label.', jamais clos : lu '.$open[$label]);
+			$this->assertFalse(str_contains($open[$label], 'réouverture'), $label.', jamais clos : rien d\'une réouverture');
+			$this->assertTrue(str_contains($reopened[$label], $expectedReopened), $label.', rouvert : lu '.$reopened[$label]);
+
+		}
+
+		$this->assertFalse(str_contains($reopened['hiddenAsset, écritures validées'], $editable), 'aucune écriture modifiable : le cas n\'est pas proposé');
+		$this->assertFalse(str_contains($reopened['écart de TVA'], $gesture), 'une TVA récupérée à tort n\'est pas un changement de compte');
+		$this->assertEquals([TRUE, FALSE], [str_contains($open['écart de TVA'], 'déposez ensuite cette déclaration'), str_contains($reopened['écart de TVA'], 'déposez ensuite cette déclaration')], 'écart de TVA, rouvert : sans l\'ordre d\'envoi, que la première clôture donne');
+
+		// Non redevable, la structure n'a ni taux ni règle de TVA à la saisie
+		$eFinancialYearWithoutVat = clone $eFinancialYearReopened;
+		$eFinancialYearWithoutVat['hasVat'] = FALSE;
+
+		$withoutVat = $this->getEntryAdvices($eFinancialYearWithoutVat);
+
+		foreach(['hiddenAsset', 'exceptionalResult', 'otherResult', 'emprunt, un compte voisin', 'emprunt, deux comptes voisins', 'cotisations de l\'exploitant'] as $label) {
+			$this->assertTrue(str_contains($withoutVat[$label], $editable.'Une écriture passée avant la clôture ne peut plus être modifiée. Vous pouvez enregistrer à la place une nouvelle écriture, qui passe le montant du mauvais compte au bon.'), $label.', sans TVA : lu '.$withoutVat[$label]);
+			$this->assertFalse(str_contains($withoutVat[$label], 'Hors champ'), $label.', sans TVA : aucune règle de TVA');
+		}
+
+		foreach($reopened as $label => $text) {
+			foreach(preg_split('/(?<=[.:])\s+/u', $text) as $sentence) {
+
+				$isAdvice = (preg_match('/\b(modifiez|changez|reclassez|supprimez|passez-l[ae] sur|corrigez la saisie|ouvrez son écriture)\b/iu', $sentence) === 1);
+
+				$this->assertFalse($isAdvice and preg_match('/depuis la réouverture|encore modifiable/u', $sentence) === 0, $label.', rouvert : lu '.$sentence);
+
+			}
+		}
+
+	}
+
+	/**
+	 * À la première clôture, une écriture peut déjà être validée ou rattachée à une déclaration de TVA. Le conseil de la
+	 * modifier reste en tête, et la phrase suivante dit quoi faire de celle qui ne peut plus l'être, une seule fois.
+	 */
+	public function testFirstClosingTellsWhatToDoOfALockedEntry(): void {
+
+		foreach([
+			'redevable' => [TRUE, 'Une écriture validée ou rattachée à une déclaration de TVA ne peut plus être modifiée. Vous pouvez enregistrer à la place une nouvelle écriture, sans taux de TVA et avec la règle « Hors champ d\'application de la TVA », qui passe le montant du mauvais compte au bon.'],
+			'non redevable' => [FALSE, 'Une écriture validée ne peut plus être modifiée. Vous pouvez enregistrer à la place une nouvelle écriture, qui passe le montant du mauvais compte au bon.'],
+		] as $structure => [$hasVat, $gesture]) {
+
+			$eFinancialYear = $this->financialYear();
+			$eFinancialYear['hasVat'] = $hasVat;
+
+			$advices = $this->getEntryAdvices($eFinancialYear);
+
+			foreach([
+				'hiddenAsset' => ['puis créez sa fiche depuis l\'écriture. ', ' Créez ensuite la fiche du bien depuis cette nouvelle écriture, à la date de l\'achat. Un achat corrigé par une nouvelle écriture reste dans cette liste.'],
+				'hiddenAsset, écritures validées' => ['puis créez sa fiche depuis l\'écriture. ', ' Créez ensuite la fiche du bien depuis cette nouvelle écriture, à la date de l\'achat. Un achat corrigé par une nouvelle écriture reste dans cette liste.'],
+				'exceptionalResult' => ['Changez le compte de leurs écritures. Une cession va aux comptes n°657 et n°757, une quote-part de subvention d\'investissement au compte n°747, et les autres charges et produits de gestion aux comptes n°658 et n°758. Seul un événement majeur et inhabituel reste exceptionnel, aux comptes n°678 et n°778. ', ' Un compte supprimé en 2025 n\'est plus proposé à la saisie.'],
+				'otherResult' => ['changez le compte de ceux qui n\'y ont pas leur place. ', ' Un compte corrigé par une nouvelle écriture reste dans cette liste.'],
+				'emprunt, un compte voisin' => ['pour le passer du compte n°16420000 au compte n°16410000. ', ''],
+				'emprunt, deux comptes voisins' => ['pour le passer sur le compte de l\'emprunt qu\'il rembourse. ', ''],
+				'cotisations de l\'exploitant' => ['reclassez-les en n°646. ', ' Enregistrer une écriture comptable'],
+			] as $label => [$before, $after]) {
+
+				$this->assertTrue(str_contains($advices[$label], $before.$gesture.$after), $label.', '.$structure.' : lu '.$advices[$label]);
+				$this->assertEquals(1, substr_count($advices[$label], 'ne peut plus être modifiée'), $label.', '.$structure.' : dit une fois');
+
+			}
+
+			foreach($advices as $label => $text) {
+
+				$this->assertFalse(str_contains($text, 'réouverture') or str_contains($text, 'refermeture') or str_contains($text, 'passée avant la clôture'), $label.', '.$structure.' : rien d\'un exercice rouvert, lu '.$text);
+
+				if(preg_match('/\b(modifiez|changez|reclassez|supprimez|passez-l[ae] sur|corrigez la saisie|ouvrez son écriture)\b/iu', $text) === 1) {
+					$this->assertTrue(preg_match('/ne peut plus être|ne pouvez plus|encore modifiable/u', $text) === 1, $label.', '.$structure.' : une écriture peut être figée, lu '.$text);
+				}
+
+			}
+
+			$checks = array_map(fn(array $check) => $check + ['status' => ClosingLib::STATUS_WATCH, 'cOperation' => new \Collection([$this->manualDepreciation()])], [
+				'dotation' => ['key' => 'manualAmortization'],
+				'dépréciation en double' => ['key' => 'manualDepreciation', 'isDuplicate' => TRUE, 'isKept' => FALSE, 'nDotation' => 1],
+				'dépréciation sans fiche' => ['key' => 'manualDepreciation', 'isDuplicate' => FALSE, 'isKept' => FALSE, 'nDotation' => 0],
+			]);
+
+			foreach($checks as $label => $check) {
+				// Validée, l'écriture ne se supprime plus : le titre dit un geste qui vaut dans les deux cas
+				$this->assertFalse(str_contains(FinancialYearUi::getCheckTitle($check + ['isImported' => FALSE], $eFinancialYear), 'supprimer'), $label.', '.$structure.' : lu '.FinancialYearUi::getCheckTitle($check + ['isImported' => FALSE], $eFinancialYear));
+				$this->assertTrue(str_ends_with(FinancialYearUi::getCheckDetail($check, $eFinancialYear), '</p><p>Une écriture validée ne peut plus être supprimée. Passez à la place une écriture inverse, avec les mêmes comptes et les mêmes montants.'), $label.', '.$structure.' : lu '.FinancialYearUi::getCheckDetail($check, $eFinancialYear));
+			}
+
+		}
+
+		$this->assertTrue(str_contains($this->getEntryAdvices($this->financialYear())['écart de TVA'], 'Si une TVA a été récupérée à tort, corrigez la saisie. Une écriture validée ou rattachée à une déclaration de TVA ne peut plus être modifiée. La TVA récupérée à tort est alors à rendre sur la prochaine déclaration. Enregistrez une écriture au crédit du compte n°44552, sans taux de TVA. Au débit, mettez le compte de l\'achat si cet achat est encore enregistré avec sa TVA. Si vous l\'avez déjà corrigé, mettez au débit son compte de TVA, n°44566, ou n°44562 pour une immobilisation. Datez l\'écriture d\'un jour de la période de cette déclaration. Si cette période est dans l\'exercice que vous clôturez, déposez ensuite cette déclaration et enregistrez ses écritures avant de clôturer.'), 'écart de TVA');
+
+	}
+
+	/**
+	 * Le texte de chaque point de contrôle, dans chaque statut où il a une phrase, et celui des blocs que l'écran compose
+	 * à part, sans balise. Un point que `getChecks()` ou `getRecloseChecks()` gagne est lu sans rien ajouter ici.
+	 */
+	private function getEntryAdvices(FinancialYear $eFinancialYear): array {
+
+		$texts = [];
+
+		$data = $this->cleanData();
+		$checks = array_merge(
+			ClosingLib::getChecks($this->eStructure, $eFinancialYear, $data),
+			$eFinancialYear->acceptReClose() ? ClosingLib::getRecloseChecks($this->eStructure, $eFinancialYear, $this->recloseData(250.0, FALSE)) : []
+		);
+
+		foreach($checks as $check) {
+			foreach([ClosingLib::STATUS_OK, ClosingLib::STATUS_INFO, ClosingLib::STATUS_WATCH, ClosingLib::STATUS_BLOCKING] as $status) {
+				$texts[$check['key'].' '.$status] = (string)FinancialYearUi::getCheckDetail(['status' => $status] + $check, $eFinancialYear);
+			}
+		}
+
+		$getOperation = fn(?int $number) => new \journal\Operation([
+			'id' => 1,
+			'hash' => 'abcdefghijklmnopqrsw',
+			'number' => $number,
+			'vatDeclaration' => new \vat\Declaration(),
+			'isOpening' => FALSE,
+			'financialYear' => $eFinancialYear,
+			'cOperationHash' => new \Collection(),
+		]);
+
+		$texts['hiddenAsset'] = FinancialYearUi::getCheckDetail(['key' => 'hiddenAsset', 'status' => ClosingLib::STATUS_WATCH, 'hasVat' => TRUE, 'cOperation' => new \Collection([$getOperation(12), $getOperation(NULL)])], $eFinancialYear);
+		$texts['hiddenAsset, écritures validées'] = FinancialYearUi::getCheckDetail(['key' => 'hiddenAsset', 'status' => ClosingLib::STATUS_WATCH, 'hasVat' => FALSE, 'cOperation' => new \Collection([$getOperation(12)])], $eFinancialYear);
+		$texts['exceptionalResult'] = FinancialYearUi::getCheckDetail(['key' => 'exceptionalResult', 'status' => ClosingLib::STATUS_WATCH, 'hasAccountNotProposed' => TRUE], $eFinancialYear);
+		$texts['endowmentAccount'] = FinancialYearUi::getCheckDetail(['key' => 'endowmentAccount', 'status' => ClosingLib::STATUS_WATCH, 'amount' => -180.0], $eFinancialYear);
+		$texts['otherResult'] = FinancialYearUi::getCheckDetail(['key' => 'otherResult', 'status' => ClosingLib::STATUS_INFO], $eFinancialYear);
+
+		$render = fn(string $method, ...$arguments) => new \ReflectionMethod(FinancialYearUi::class, $method)->invoke(new FinancialYearUi(), ...$arguments);
+
+		$texts['emprunt, un compte voisin'] = implode(' ', $render('getLoanDebitSibling', $eFinancialYear, '16420000', '2025', ['16410000']));
+		$texts['emprunt, deux comptes voisins'] = implode(' ', $render('getLoanDebitSibling', $eFinancialYear, '16420000', '2025', ['16410000', '16430000']));
+		$texts['cotisations de l\'exploitant'] = $render('getSocialEmpty', $this->eStructure, $eFinancialYear, ['hasEmployeeCharge' => TRUE]);
+		$texts['écart de TVA'] = $render('getVatVerdict', $this->eStructure, $eFinancialYear, [
+			'balances' => [['side' => 'debit', 'stated' => 100.0, 'accounting' => 80.0, 'gap' => 20.0]],
+			'rounding' => [],
+		]);
+
+		return array_map(fn(string $text) => trim(preg_replace('/\s+/u', ' ', strip_tags(str_replace(['</p>', '</li>', '<br/>'], ' ', $text)))), $texts);
+
+	}
+
+	/**
+	 * Un compte corrigé par une nouvelle écriture reste dans sa liste, à 0,00 €, et la carte le dit aux deux clôtures. Celle
+	 * des comptes retirés en 2025 dit aussi comment écrire à un compte que la saisie ne propose plus, quand il y en a un.
+	 */
+	public function testACorrectedAccountStays(): void {
+
+		$kept = 'Un compte corrigé par une nouvelle écriture reste dans cette liste.';
+		$notProposed = 'Un compte supprimé en 2025 n\'est plus proposé à la saisie. Choisissez le compte n°67 ou n°77, puis remplacez son numéro par celui de cette liste.';
+
+		$getOperation = fn(string $accountLabel, float $total) => new \journal\Operation(['accountLabel' => $accountLabel, 'description' => '', 'operations' => 2, 'total' => $total]);
+		$getAccount = fn(string $class, string $status = \account\Account::ACTIVE, bool $visible = TRUE) => new \account\Account(['class' => $class, 'status' => $status, 'visible' => $visible]);
+
+		foreach([
+			'671 désactivé' => ['67100000', [$getAccount('67'), $getAccount('671', \account\Account::INACTIVE)], TRUE],
+			'671 masqué' => ['67100000', [$getAccount('67'), $getAccount('671', visible: FALSE)], TRUE],
+			'777 absent du plan' => ['77700000', [$getAccount('77'), $getAccount('778')], TRUE],
+			'671 actif' => ['67100000', [$getAccount('67'), $getAccount('671')], FALSE],
+			'sous-compte actif d\'un 671 désactivé' => ['67120000', [$getAccount('67'), $getAccount('671', \account\Account::INACTIVE), $getAccount('6712')], FALSE],
+		] as $label => [$accountLabel, $accounts, $isNotProposed]) {
+
+			$data = $this->cleanData();
+			$data['cOperationExceptionalClosed'] = new \Collection([$getOperation($accountLabel, 0.0)]);
+			$data['cOperationOtherResult'] = new \Collection([$getOperation('65800000', 0.0)]);
+			$data['cAccountPlan'] = new \Collection($accounts);
+
+			foreach(['rouvert' => '2026-01-20 10:00:00', 'jamais clos' => NULL] as $state => $closeDate) {
+
+				$eFinancialYear = $this->financialYear();
+				$eFinancialYear['closeDate'] = $closeDate;
+
+				$checks = array_column(ClosingLib::getChecks($this->eStructure, $eFinancialYear, $data), NULL, 'key');
+
+				$exceptional = strip_tags(FinancialYearUi::getCheckDetail($checks['exceptionalResult'], $eFinancialYear));
+				$other = strip_tags(FinancialYearUi::getCheckDetail($checks['otherResult'], $eFinancialYear));
+
+				$this->assertEquals([TRUE, TRUE], [str_contains($exceptional, $kept), str_contains($other, $kept)], $label.', '.$state.' : un compte soldé reste dans les deux listes');
+				$this->assertEquals([$isNotProposed, FALSE], [str_contains($exceptional, $notProposed), str_contains($other, $notProposed)], $label.', '.$state.' : le compte que la saisie ne propose plus');
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * La carte d'un compte ou d'un achat corrigé dit toujours qu'il reste dans la liste, et celle de la TVA que l'écart
+	 * peut rester affiché. Elles ne disent de cliquer sur « J'ai vérifié » qu'avec le bouton : il manque jusqu'au dernier jour
+	 * de l'exercice, où la clôture est une simulation, et à une personne qui lit la comptabilité sans la tenir.
+	 */
+	public function testVerifiedIsAdvisedOnlyWithItsButton(): void {
+
+		// Le décor ne connecte personne : le droit de tenir la comptabilité est donné par la structure
+		$eStructureManaged = new class($this->eStructure->getArrayCopy()) extends \structure\Structure {
+
+			public function canManageAccounting(): bool {
+				return TRUE;
+			}
+
+		};
+
+		$click = 'Cliquez sur « J\'ai vérifié » une fois la correction enregistrée.';
+
+		foreach([
+			'exercice en cours' => ['2025-12-31 10:00:00', NULL, $eStructureManaged, FALSE],
+			'exercice terminé' => ['2026-01-01 10:00:00', NULL, $eStructureManaged, TRUE],
+			'exercice rouvert' => ['2026-02-01 10:00:00', '2026-01-20 10:00:00', $eStructureManaged, TRUE],
+			'exercice terminé, en lecture' => ['2026-01-01 10:00:00', NULL, $this->eStructure, FALSE],
+		] as $state => [$now, $closeDate, $eStructure, $isAdvised]) {
+
+			$this->setClock($now);
+
+			foreach(['redevable' => TRUE, 'non redevable' => FALSE] as $regime => $hasVat) {
+
+				$eFinancialYear = $this->financialYear();
+				$eFinancialYear['closeDate'] = $closeDate;
+				$eFinancialYear['hasVat'] = $hasVat;
+
+				$data = $this->cleanData();
+				$data['hasVat'] = $hasVat;
+				$data['cOperationExceptionalClosed'] = new \Collection([new \journal\Operation(['accountLabel' => '67100000', 'description' => '', 'operations' => 2, 'total' => 0.0])]);
+				$data['cOperationOtherResult'] = new \Collection([new \journal\Operation(['accountLabel' => '65800000', 'description' => '', 'operations' => 2, 'total' => 0.0])]);
+				$data['cAccountPlan'] = new \Collection([new \account\Account(['class' => '671', 'status' => \account\Account::ACTIVE, 'visible' => TRUE])]);
+				$data['cOperationPotentialAsset'] = new \Collection([new \journal\Operation([
+					'id' => 1,
+					'hash' => 'abcdefghijklmnopqrsw',
+					'number' => 12,
+					'vatDeclaration' => new \vat\Declaration(),
+					'isOpening' => FALSE,
+					'financialYear' => $eFinancialYear,
+					'cOperationHash' => new \Collection(),
+				])]);
+
+				if($hasVat) {
+					$data['trialBalanceVat'] = $this->accountBalance('44566000', 'TVA déductible', debit: 100.00);
+				}
+
+				$checks = array_column(ClosingLib::getChecks($this->eStructure, $eFinancialYear, $data), NULL, 'key');
+
+				\structure\Structure::setConnected($eStructure);
+
+				try {
+
+					foreach([
+						'exceptionalResult' => 'Un compte corrigé par une nouvelle écriture reste dans cette liste.',
+						'otherResult' => 'Un compte corrigé par une nouvelle écriture reste dans cette liste.',
+						'hiddenAsset' => 'Un achat corrigé par une nouvelle écriture reste dans cette liste.',
+					] as $key => $kept) {
+
+						$label = $key.', '.$state.', '.$regime;
+						$detail = FinancialYearUi::getCheckDetail($checks[$key], $eFinancialYear);
+
+						$this->assertTrue(str_ends_with($detail, '</p><p>'.$kept.($isAdvised ? ' '.$click : '')), $label.' : lu '.$detail);
+						$this->assertEquals($isAdvised ? 1 : 0, substr_count($detail, $click), $label.' : le geste est dit une fois, ou pas du tout');
+						$this->assertEquals($isAdvised, str_contains(new FinancialYearUi()->closeCheckVerify($eFinancialYear, $checks[$key]), 'J\'ai vérifié'), $label.' : le bouton de la carte');
+
+					}
+
+					if($hasVat) {
+
+						$verdict = new \ReflectionMethod(FinancialYearUi::class, 'getVatVerdict')->invoke(new FinancialYearUi(), $eStructure, $eFinancialYear, [
+							'balances' => [['side' => 'debit', 'stated' => 100.0, 'accounting' => 80.0, 'gap' => 20.0]],
+							'rounding' => [],
+						]);
+
+						$this->assertTrue(str_contains($verdict, '<p>Cet écart peut rester affiché après cette écriture.'.($isAdvised ? ' '.$click : '').'</p>'), 'écart de TVA, '.$state.' : lu '.$verdict);
+						$this->assertEquals($isAdvised, str_contains(new FinancialYearUi()->closeCheckVerify($eFinancialYear, $checks['vat']), 'J\'ai vérifié'), 'écart de TVA, '.$state.' : le bouton de la carte');
+
+					}
+
+				} finally {
+					\structure\Structure::setConnected($this->eStructure);
+				}
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Les cartes qui ne disent pas qu'elles restent : l'emprunt et les cotisations n'y sont plus une fois la nouvelle
+	 * écriture passée. L'écart de TVA, lui, ne compte pas le 44552, et sa carte dit qu'il peut rester.
+	 */
+	public function testCorrectionLeavesTheOtherCards(): void {
+
+		$this->assertEquals(1, count(ClosingLib::getLoanDebitAccounts(['16420000' => ['debit' => 500.0, 'credit' => 0.0]])), 'remboursement passé au mauvais emprunt');
+		$this->assertEquals([], ClosingLib::getLoanDebitAccounts(['16420000' => ['debit' => 500.0, 'credit' => 500.0]]), 'une fois passé au bon, l\'emprunt n\'est plus débiteur');
+
+		$data = $this->cleanData();
+		$data['trialBalanceEmployeeSocial'] = $this->accountBalance('64510000', 'Cotisations URSSAF', debit: 3120.00);
+		$data['nOperation'] = 1;
+
+		foreach(['cotisations au 645' => [[], FALSE], 'cotisations passées au 646' => [$this->accountBalance('64600000', 'Cotisations sociales', debit: 3120.00), TRUE]] as $label => [$social, $expected]) {
+
+			$data['trialBalanceSocial'] = $social;
+			$checks = array_column(ClosingLib::getChecks($this->eStructure, $this->financialYear(), $data), NULL, 'key');
+
+			$this->assertEquals($expected, $checks['social']['hasCharge'], $label.' : la question n\'est posée que sans aucune cotisation');
+
+		}
+
+		$balances = $this->accountBalance('44566000', 'TVA déductible', debit: 100.00);
+		$corrected = $balances + $this->accountBalance('44552000', 'TVA à reverser', credit: 20.00);
+
+		$this->assertEquals(ClosingLib::getVatAmounts($balances)['net'], ClosingLib::getVatAmounts($corrected)['net'], 'le 44552 ne change pas ce que la clôture compare à la déclaration');
+
+	}
+
+	/** La liasse déjà déposée se dit une fois, en tête, et seulement sur un exercice rouvert qui en a une. */
+	public function testRecloseTellsTheTaxReturnOnce(): void {
+
+		foreach([
+			'rouvert au réel' => ['2026-01-20 10:00:00', FinancialYear::BA_REEL_NORMAL, 1],
+			'jamais clos' => [NULL, FinancialYear::BA_REEL_NORMAL, 0],
+			'rouvert au micro' => ['2026-01-20 10:00:00', FinancialYear::MICRO_BA, 0],
+		] as $label => [$closeDate, $taxSystem, $expected]) {
+
+			$eFinancialYear = $this->financialYear();
+			$eFinancialYear['closeDate'] = $closeDate;
+			$eFinancialYear['taxSystem'] = $taxSystem;
+
+			$h = new FinancialYearUi()->reclose($this->eStructure, $eFinancialYear, [], ClosingLib::summarizeChecks([]));
+
+			$this->assertEquals($expected, substr_count($h, 'Si votre liasse est déjà déposée, une nouvelle écriture la rend différente de vos comptes. Si votre résultat change, déposez une déclaration rectificative.'), $label);
+
+		}
+
+	}
+
+	/**
+	 * La page de refermeture dit de refermer. « Clôture » n'y nomme que la clôture déjà faite, son écran, l'archive
+	 * produite, ou ce que la refermeture n'écrit pas : `$allowed` en porte les phrases, et toute autre rougit. Jamais clos,
+	 * l'exercice garde « clôturer » dans les mêmes phrases.
+	 */
+	public function testTheReclosePageTellsToReclose(): void {
+
+		$waiting = ['47100000' => new \AnonymousElement(['accountLabel' => '47100000', 'total' => -250.0])];
+		$internal = ['58000000' => new \AnonymousElement(['accountLabel' => '58000000', 'total' => 40.0])];
+		$loanDebit = ['16400000' => new \AnonymousElement(['accountLabel' => '16400000', 'total' => -806.52])];
+
+		$allowed = [
+			'n\'enregistrera aucune écriture, contrairement à la clôture. Les écritures nécessaires à la bonne clôture de l\'exercice 2025 resteront à votre charge.',
+			'ouvrez l\'onglet « Comparer à vos documents » de la clôture.',
+			'L\'écriture a été passée avant la clôture',
+			'Une archive de clôture de l\'exercice 2025 sera produite.',
+		];
+
+		foreach([
+			'groupes importés seuls' => [TRUE, ['fecImport' => ['h1', 'h2']], ['Les 2 écritures déséquilibrées reprises de votre FEC ne bloquent pas la {closing}']],
+			'groupe figé, balance équilibrée' => [TRUE, ['locked' => ['h1']], ['Ce groupe n\'empêche pas de {close} l\'exercice.']],
+			'groupes figés, balance équilibrée' => [TRUE, ['locked' => ['h1', 'h2'], 'fecImport' => ['h3']], [
+				'Ces groupes n\'empêchent pas de {close} l\'exercice.',
+				'1 écriture déséquilibrée reprise de votre FEC ne bloque pas la {closing}.',
+			]],
+			'groupe figé, balance déséquilibrée' => [FALSE, ['locked' => ['h1']], ['Vous ne pourrez pas {close} l\'exercice tant que sa balance']],
+			'groupe à corriger et groupe figé' => [TRUE, ['writable' => ['h1'], 'locked' => ['h2']], ['mais il n\'empêche pas de {close} l\'exercice si la balance']],
+		] as $label => [$isBalanced, $unbalancedGroups, $expected]) {
+
+			foreach(['jamais clos' => [NULL, 'clôturer', 'clôture'], 'rouvert' => ['2026-01-20 10:00:00', 'refermer', 'refermeture']] as $state => [$closeDate, $close, $closing]) {
+
+				$eFinancialYear = $this->financialYear(isIndividual: FALSE);
+				$eFinancialYear['closeDate'] = $closeDate;
+				$eFinancialYear['taxSystem'] = FinancialYear::BA_REEL_NORMAL;
+				$eFinancialYear['cImport'] = new \Collection();
+
+				$checks = ClosingLib::getRecloseChecks($this->eStructure, $eFinancialYear, $this->recloseData(250.0, $isBalanced, $waiting, $internal, loanDebitAccounts: $loanDebit, nCashflowWaiting: 2, reconciled: [1 => [\bank\Reconciliation::SALE]], unbalancedGroups: $unbalancedGroups));
+				$text = html_entity_decode(strip_tags(new FinancialYearUi()->reclose($this->eStructure, $eFinancialYear, $checks, ClosingLib::summarizeChecks($checks))), ENT_QUOTES);
+
+				foreach($expected as $sentence) {
+
+					$sentence = str_replace(['{closing}', '{close}'], [$closing, $close], $sentence);
+					$this->assertTrue(str_contains($text, $sentence), $label.', '.$state.' : « '.$sentence.' »');
+
+				}
+
+				if($closeDate !== NULL) {
+					preg_match_all('#[^.]*clôtur[^.]*#iu', str_replace($allowed, '', $text), $matches);
+					$this->assertEquals([], $matches[0], $label.', '.$state.' : aucune autre phrase ne parle de clôture');
+				}
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Un point à vérifier à côté d'un point bloquant : l'écran ne dit nulle part que l'exercice peut être clos ou refermé,
+	 * et le bouton est inactif. Sans point bloquant, le même écran le propose.
+	 */
+	public function testABlockedPageDoesNotPromiseToClose(): void {
+
+		$waiting = ['47100000' => new \AnonymousElement(['accountLabel' => '47100000', 'total' => -250.0])];
+		$frozen = [['eDocument' => new \selling\Invoice(['id' => 1, 'number' => 'FA9', 'date' => '2025-12-22']), 'sold' => 90.0, 'isTwice' => FALSE]];
+
+		foreach([NULL, '2026-01-20 10:00:00'] as $closeDate) {
+			foreach([
+				'bloqué' => [$waiting, 'Il reste 1 point à traiter', TRUE],
+				'à vérifier seulement' => [[], ($closeDate === NULL) ? 'Tout est prêt pour la clôture' : 'Tout est prêt pour refermer l\'exercice', FALSE],
+			] as $label => [$waitingAccounts, $title, $isDisabled]) {
+
+				$eFinancialYear = $this->financialYear();
+				$eFinancialYear['closeDate'] = $closeDate;
+				$eFinancialYear['taxSystem'] = FinancialYear::BA_REEL_NORMAL;
+				$eFinancialYear['cImport'] = new \Collection();
+
+				$checks = ClosingLib::getRecloseChecks($this->eStructure, $eFinancialYear, ['takeoverFrozen' => $frozen] + $this->recloseData(0.0, TRUE, $waitingAccounts));
+				$h = new FinancialYearUi()->reclose($this->eStructure, $eFinancialYear, $checks, ClosingLib::summarizeChecks($checks));
+				$text = html_entity_decode(strip_tags($h), ENT_QUOTES);
+				$label .= ', '.($closeDate ?? 'jamais clos');
+
+				$this->assertTrue(str_contains($h, '<div class="financial-year-verdict-title">'.$title.'</div>'), $label.' : le titre');
+				$this->assertTrue(str_contains($text, '1 point reste à vérifier.'), $label.' : le point à vérifier est compté');
+				$this->assertTrue(str_contains($text, 'Ce point n\'empêche pas de '.(($closeDate === NULL) ? 'clôturer' : 'refermer').' l\'exercice.'), $label.' : le point à vérifier dit qu\'il ne bloque pas');
+				$this->assertEquals(0, preg_match('#vous pouvez (toujours )?(clôturer|refermer)#iu', $text), $label.' : rien ne promet que l\'exercice peut être clos');
+
+				preg_match_all('#<button[^>]*data-waiter="Refermeture[^>]*>#', $h, $buttons);
+				$this->assertDiffer([], $buttons[0], $label.' : le bouton est là');
+
+				foreach($buttons[0] as $button) {
+					$this->assertEquals($isDisabled, str_contains($button, 'disabled="disabled"'), $label.' : le bouton');
+				}
+
+			}
+		}
+
+	}
+
+	/**
+	 * Le texte du point de la banque sur un exercice rouvert dont deux opérations n'ont pas d'écriture, dans chaque tenue,
+	 * avec et sans FEC, selon ce dont ces opérations sont rapprochées.
+	 */
+	private function getRecloseSituations(): array {
+
+		$situations = [];
+
+		foreach([FinancialYear::ACCRUAL, FinancialYear::CASH] as $accountingType) {
+			foreach([NULL, Import::DONE] as $status) {
+				foreach([
+					'aucune rapprochée' => [[], TRUE, FALSE],
+					'une vente' => [[1 => [\bank\Reconciliation::SALE]], TRUE, TRUE],
+					'une opération pour deux factures' => [[1 => [\bank\Reconciliation::INVOICE, \bank\Reconciliation::INVOICE]], TRUE, TRUE],
+					'une facture électronique en cours' => [[1 => [\bank\Reconciliation::INVOICING]], TRUE, FALSE],
+					'deux ventes' => [[1 => [\bank\Reconciliation::SALE], 2 => [\bank\Reconciliation::SALE]], FALSE, TRUE],
+					'une vente et une facture électronique en cours' => [[1 => [\bank\Reconciliation::SALE], 2 => [\bank\Reconciliation::INVOICING]], FALSE, TRUE],
+					'deux factures électroniques en cours' => [[1 => [\bank\Reconciliation::INVOICING], 2 => [\bank\Reconciliation::INVOICING]], FALSE, FALSE],
+				] as $label => [$reconciled, $hasOrdinary, $hasCancellable]) {
+
+					$eFinancialYear = $this->financialYear($accountingType);
+					$eFinancialYear['cImport'] = new \Collection(($status === NULL) ? [] : [new Import(['id' => 1, 'status' => $status])]);
+					$eFinancialYear['closeDate'] = '2026-01-20 10:00:00';
+
+					$check = $this->getCheck(ClosingLib::getRecloseChecks($this->eStructure, $eFinancialYear, $this->recloseData(0.0, TRUE, nCashflowWaiting: 2, reconciled: $reconciled)), 'bankCashflow');
+
+					$situations[$accountingType.', FEC '.($status ?? 'aucun').', '.$label] = [
+						'reconciled' => $reconciled,
+						'hasOrdinary' => $hasOrdinary,
+						'isFecAttachable' => ($hasCancellable and $status !== NULL and $accountingType === FinancialYear::CASH),
+						'detail' => FinancialYearUi::getBankCashflowRecloseDetail($eFinancialYear, $check),
+					];
+
+				}
+			}
+		}
+
+		return $situations;
+
+	}
+
+	/** Les cas de la liste, le geste de chacun par ce qu'il décrit, sans balise. */
+	private function getRecloseCases(string $detail): array {
+
+		preg_match_all('#<li><b>(.*?)</b><br/>(.*?)</li>#s', $detail, $matches);
+
+		$this->assertEquals(substr_count($detail, '<li>'), count($matches[0]), 'chaque ligne dit son cas et son geste');
+
+		return array_combine($matches[1], array_map(strip_tags(...), $matches[2]));
+
+	}
+
+	/** Les groupes importés d'un FEC sont comptés à la refermeture comme à la clôture, seuls ou à côté d'un groupe à corriger. */
+	public function testRecloseCountsTheUnbalancedGroupsOfTheFec(): void {
+
+		foreach([
+			'seuls' => [[], ClosingLib::STATUS_OK, 'peuvent rester déséquilibrées si la balance de l\'exercice est équilibrée'],
+			'avec un groupe à corriger' => [['writable' => ['h1']], ClosingLib::STATUS_BLOCKING, 'Les 2 écritures déséquilibrées reprises de votre FEC ne bloquent pas'],
+		] as $label => [$groups, $status, $expected]) {
+
+			foreach([['h2', 'h3'], []] as $fecImport) {
+
+				$check = $this->getCheck(ClosingLib::getRecloseChecks($this->eStructure, $this->financialYear(), $this->recloseData(0.0, TRUE, unbalancedGroups: $groups + ['fecImport' => $fecImport])), 'unbalancedOperations');
+				$detail = (string)FinancialYearUi::getCheckDetail($check, $this->financialYear());
+
+				$this->assertEquals([$status, $fecImport !== []], [$check['status'], str_contains($detail, $expected)], $label.', '.count($fecImport).' du FEC : lu '.$detail);
+
+			}
+
 		}
 
 	}
@@ -2881,7 +3926,6 @@ class ClosingChecksTest extends \Test {
 
 		$this->assertEquals(0, $summary['blocking'], 'aucun point bloquant');
 		$this->assertEquals([], $summary['watch'], 'aucun point à vérifier');
-		$this->assertEquals(NULL, $summary['heaviest'], 'aucun point le plus lourd');
 
 		foreach(ClosingLib::PHASES as $phase) {
 			$this->assertEquals(0, $summary['phases'][$phase]['total'], 'phase "'.$phase.'" vide');

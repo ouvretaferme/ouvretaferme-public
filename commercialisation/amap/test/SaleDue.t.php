@@ -468,8 +468,8 @@ class SaleDueTest extends SubscriptionFixtureTest {
 
 		$this->at($this->opening($eDistribution, -3));
 
-		// Le refus n'arrête pas le cron, il se trace. Le message est passé parce que `assertError()`
-		// n'affirme rien sans lui (`framework/core/Test.php:209`) : sans message ni code, il ne rend pas.
+		// Le refus n'arrête pas le cron, il se trace. Le message est passé parce que
+		// `\Test::assertError()` lève sans message ni code à comparer.
 		$this->assertError(fn() => $this->run($cDistribution), FALSE, 'Ventes d\'AMAP non créées pour le rattachement #'.$eProducer['id'].' sur la distribution #'.$eDistribution['id'].', refusées par selling\\Sale::shopDate.type');
 
 		$this->assertEquals(0, $this->sales($eProducer, $eDistribution)->count(), 'un producteur retiré du partage reçoit une vente du cron');
@@ -1826,6 +1826,7 @@ class SaleDueTest extends SubscriptionFixtureTest {
 		DistributionHolderLib::fillSalesOpen($eProducer, $cDistributionDeck);
 		DistributionContentLib::fillByProducer($eProducer, $cDistributionDeck);
 		DistributionLib::fillWithYear($cDistributionDeck);
+		DistributionLib::fillOrders($cDistributionDeck, $eProducer);
 
 		DistributionLib::fillPoints(new \Collection([$eDistribution]));
 

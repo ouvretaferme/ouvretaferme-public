@@ -9,10 +9,9 @@ namespace proof;
  * L'erreur se lit sur ce que `ErrorPhpLib` écrit en ligne de commande, son enregistrement en base étant
  * coupé le temps du cas.
  *
- * Hors de toute transaction de test : le `rollBack()` du cron remet la pile à zéro et annulerait la
- * transaction du test avec lui. Rien n'est écrit, la structure en échec ne fait qu'ouvrir une
- * transaction et lever. Deux structures comptables du décor servent de parc, seule leur connexion
- * est éprouvée.
+ * Hors de toute transaction de test, comme le cron. Rien n'est écrit, la structure en échec ne fait
+ * qu'ouvrir une transaction et lever. Deux structures comptables du décor servent de parc, seule leur
+ * connexion est éprouvée.
  *
  * Lancement : dev/test package=proof file=Clean
  */

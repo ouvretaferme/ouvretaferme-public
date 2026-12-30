@@ -116,6 +116,13 @@ class Form2033ValueAddedTest extends \Test {
 		$this->assertEquals(FALSE, ValueAddedLib::isRequired(ValueAddedLib::getTurnover(['210' => 0, '214' => 228750, '218' => 0], 18)), '228 750 € sur dix-huit mois font 152 500 €');
 		$this->assertEquals(TRUE, ValueAddedLib::isRequired(ValueAddedLib::getTurnover(['210' => 0, '214' => 0, '218' => 152501], 12)), 'un euro de plus le dépasse');
 
+		// Une clôture corrigée au 15 septembre fait huit mois et demi, et non les neuf de l'exercice
+		$this->assertEquals(152471, ValueAddedLib::getTurnover(['210' => 108000, '214' => 0, '218' => 0], 8.5), '108 000 € × 12 / 8,5, sous le seuil');
+		$this->assertEquals([TRUE, FALSE], [
+			ValueAddedLib::isRequired(ValueAddedLib::getTurnover(['210' => 109000, '214' => 0, '218' => 0], 8.5)),
+			ValueAddedLib::isRequired(ValueAddedLib::getTurnover(['210' => 109000, '214' => 0, '218' => 0], 9)),
+		], '109 000 € le dépassent sur huit mois et demi, pas sur neuf');
+
 	}
 
 	private function values(array $values): array {

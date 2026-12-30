@@ -1,6 +1,8 @@
 <?php
 namespace financialYear;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Le rapprochement des points de clôture qui se confrontent à une pièce extérieure.
  *
@@ -19,12 +21,14 @@ namespace financialYear;
  * ferait proposer le contraire de ce qu'il faut écrire, sans que rien ne le signale.
  *
  * Rien n'est écrit en base par la plupart des cas : les soldes et les rapprochements sont montés en
- * mémoire, comme la page les prépare. Les deux derniers tests écrivent, dans la transaction que
- * AccountingTest annule.
+ * mémoire, comme la page les prépare. Trois tests écrivent, dans la transaction que AccountingTest
+ * annule : deux par le Lib, et `testPageRecordsTheAmounts()` par la page qui enregistre l'écran.
  *
  * Lancement : dev/test package=financialYear file=Reconciliation
  */
 class ReconciliationTest extends \account\AccountingTest {
+
+	use \structure\PageReplayFixture;
 
 	private const LOAN_ACCOUNT = '16410000';
 	private const SOCIAL_ACCOUNT = '64610000';
@@ -681,6 +685,7 @@ class ReconciliationTest extends \account\AccountingTest {
 
 		$this->assertEquals(NULL, StatementReaderLib::extractText(''), 'le vide ne donne rien');
 		$this->assertEquals(NULL, StatementReaderLib::extractText('Bonjour'), 'un texte quelconque non plus');
+		$this->assertEquals(NULL, StatementReaderLib::extractText("%PDF\n%!PS\n(zqx) print"), 'un en-tête sans tiret, que gs exécuterait en PostScript, ne lui est pas donné');
 		$this->assertEquals(NULL, StatementReaderLib::extractText(str_repeat('%PDF', 2000000)), 'et un fichier trop gros est écarté avant lecture');
 
 	}
@@ -688,7 +693,7 @@ class ReconciliationTest extends \account\AccountingTest {
 	/**
 	 * Un avis au format PDF se lit par ghostscript jusqu'au montant.
 	 *
-	 * Le chemin entier, du contenu déposé au montant, passe par `GhostscriptLib::run()` : c'est là
+	 * Le chemin entier, du contenu déposé au montant, passe par `GhostscriptLib::getText()` : c'est là
 	 * qu'une lecture sans borne de temps aurait pu retenir le worker qui reçoit le dépôt.
 	 */
 	public function testASocialStatementPdfIsRead(): void {
@@ -700,16 +705,14 @@ class ReconciliationTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * Un contenu qui se dit PDF sans en être un passe le contrôle d'en-tête, lance ghostscript, et ne
-	 * donne aucun montant. gs rend alors le code 0 et son message d'erreur sur la sortie standard, que
-	 * la recherche de la phrase écarte comme tout texte qui ne la porte pas. Ce message prouve que gs a
-	 * bien été lancé : sans lui, le test passerait sans avoir rien éprouvé.
+	 * Un contenu qui se dit PDF sans en être un passe le contrôle d'en-tête et ne donne ni texte ni montant :
+	 * gs rend le code 0 et un message d'erreur, qui n'est pas le texte du document.
 	 */
 	public function testABrokenPdfGivesNothing(): void {
 
 		$content = "%PDF-1.4\nCeci n'est pas un PDF";
 
-		$this->assertTrue(str_contains((string)StatementReaderLib::extractText($content), 'Error'), 'gs est lancé et dit son erreur');
+		$this->assertEquals(NULL, StatementReaderLib::extractText($content), 'le message de gs ne passe pas pour le texte');
 		$this->assertEquals(NULL, StatementReaderLib::readSocialAmount($content), 'un faux PDF ne donne pas de montant');
 
 	}
@@ -717,7 +720,7 @@ class ReconciliationTest extends \account\AccountingTest {
 	/**
 	 * Une lecture que gs n'a pas menée à son terme ne rend rien, même quand elle a déjà écrit du texte.
 	 *
-	 * `GhostscriptLib::run()` rend `code` à -1 quand une borne arrête gs, et `cut` quand la sortie
+	 * `GhostscriptLib::getText()` rend `code` à -1 quand une borne arrête gs, et `cut` quand la sortie
 	 * dépasse la sienne. Un gs arrêté à mi-lecture a pu écrire la phrase sans le montant.
 	 */
 	public function testAnInterruptedReadingGivesNothing(): void {
@@ -1175,7 +1178,11 @@ class ReconciliationTest extends \account\AccountingTest {
 		$plusieurs = $this->renderSocialTable(charge: 6717.00, associates: 3);
 		$seul = $this->renderSocialTable(charge: 6717.00, associates: 1);
 
-		$this->assertDiffer($seul, $plusieurs, 'la colonne paraît à plusieurs associés, et jamais pour un exploitant seul');
+		// L'en-tête et la cellule, cherchés chacun : deux rendus de la même table diffèrent toujours, par l'identifiant de leurs champs
+		$columns = fn(string $table) => [str_contains($table, '>Tiers</th>'), str_contains($table, '/account/:create')];
+
+		$this->assertEquals([TRUE, TRUE], $columns($plusieurs), 'à plusieurs associés, la colonne a son en-tête et sa cellule');
+		$this->assertEquals([FALSE, FALSE], $columns($seul), 'pour un exploitant seul, ni l\'un ni l\'autre');
 
 	}
 
@@ -1193,6 +1200,273 @@ class ReconciliationTest extends \account\AccountingTest {
 
 		$this->assertEquals(TRUE, str_contains($sansCompte, '/account/:create'), 'sans compte au plan, on propose de le créer');
 		$this->assertEquals(FALSE, str_contains($sansCompte, '/account/:update'), 'et non d\'y rattacher un tiers, qui irait au compte générique');
+
+	}
+
+	/**
+	 * Un tiers connu fait le nom de sa ligne dans la carte du téléphone, à la place de l'intitulé du compte,
+	 * et mène à sa fiche. Sans tiers, le nom est l'intitulé, qui mène aux écritures du compte.
+	 *
+	 * Les deux lignes de la paie n'ont pas de lien : leur montant additionne des sous-comptes que le grand
+	 * livre, filtré sur la racine complétée à huit chiffres, ne montrerait pas.
+	 */
+	public function testAKnownThirdPartyNamesItsLine(): void {
+
+		$social = [
+			'balances' => ClosingLib::withSocialReconciliation(
+				[
+					'64610000' => ['amount' => 2239.00, 'label' => 'Cotisations du premier associé'],
+					'64620000' => ['amount' => 1500.00, 'label' => 'Cotisations du second associé'],
+				],
+				new \Collection(),
+				new \Collection(),
+				cAccount: new \Collection([
+					'6461' => new \account\Account(['id' => 1, 'class' => '6461', 'thirdParty' => new \thirdParty\ThirdParty(['id' => 1, 'name' => 'Associée au maraîchage'])]),
+					'6462' => new \account\Account(['id' => 2, 'class' => '6462', 'thirdParty' => new \thirdParty\ThirdParty()]),
+				])
+			),
+		] + $this->socialCheck(charge: 2239.00, stated: NULL, associates: 2);
+
+		$card = $this->renderEditableCard($social);
+
+		$accountLink = fn(string $accountLabel, string $name) => '/grand-livre?accountLabel='.$accountLabel.'">'.$name.'</a></span>';
+
+		$this->assertEquals(1, substr_count($card, '<td class="util-list-subject"><a href="'.\structure\StructureUi::urlConnected('/thirdParty/:view', $this->eStructure).'&id=1">Associée au maraîchage</a></td>'), 'le tiers est le nom de sa ligne et mène à sa fiche');
+		$this->assertEquals(1, preg_match('/<span class="util-table-stack-table-only"><a href="[^"]*'.preg_quote($accountLink('64610000', 'Cotisations du premier associé'), '/').'/', $card), 'l\'intitulé de son compte ne se lit qu\'au bureau, où il mène au grand livre');
+		$this->assertEquals(1, preg_match('/<span class="util-list-subject"><a href="[^"]*'.preg_quote($accountLink('64620000', 'Cotisations du second associé'), '/').'/', $card), 'sans tiers, l\'intitulé est le nom de la ligne et mène au grand livre du compte');
+
+		$numberLink = fn(string $accountLabel, string $class) => '/<a href="[^"]*\/grand-livre\?accountLabel='.$accountLabel.'" class="'.$class.'"><span class="util-table-stack-table-only">n°<\/span>'.$accountLabel.'<\/a>/';
+
+		$this->assertEquals(1, preg_match($numberLink('64610000', 'financial-year-reconciliation-number'), $card), 'quand le nom mène au tiers, le numéro ouvre le grand livre à toutes les largeurs');
+		$this->assertEquals(1, preg_match($numberLink('64620000', 'financial-year-reconciliation-number util-table-row-name'), $card), 'sans tiers, le numéro est du texte au téléphone, l\'intitulé y mène déjà');
+
+		$payroll = [
+			'key' => ReconciliationLib::CHECK_PAYROLL,
+			'payroll' => ['current' => ['salary' => 24310.00, 'social' => 5980.60, 'rate' => 25.0], 'previous' => NULL, 'due' => [], 'advance' => []],
+			'salaryLabel' => '64100000',
+			'socialLabel' => '64500000',
+			'balances' => ClosingLib::withBalanceReconciliation(
+				ClosingLib::getPayrollBalances(['64115000' => ['debit' => 24310.00, 'credit' => 0.0], '64510000' => ['debit' => 5980.60, 'credit' => 0.0]]),
+				new \Collection(), new \Collection(), FALSE, '64100000'
+			),
+		];
+
+		$card = $this->renderEditableCard($payroll);
+
+		$this->assertEquals(2, substr_count($card, 'name="amount['), 'témoin : les deux lignes de la paie sont rendues');
+		$this->assertEquals(0, substr_count($card, '/grand-livre?accountLabel='), 'et aucune ne mène au grand livre');
+
+	}
+
+	/** Au téléphone, l'en-tête de la colonne n'est pas affiché : le champ de la MSA dit seul de quelle année sont les cotisations. */
+	public function testTheSocialFieldNamesItsContributions(): void {
+
+		$card = $this->renderEditableCard($this->socialCheck(charge: 2239.00, stated: NULL));
+
+		preg_match_all('/<label [^>]*util-table-stack-card-only">(.*?)<\/label>/', $card, $labels);
+
+		$this->assertEquals(['Cotisations au titre de 2026'], $labels[1], 'le libellé du champ');
+		$this->assertEquals(1, substr_count($card, 'Cotisations appelées au titre de 2026'), 'l\'en-tête du bureau ne change pas');
+
+	}
+
+	/** Une cotisation prélevée peut être passée directement en charge : un compte de la caisse sans débit ne dit pas que rien n'a été versé. */
+	public function testAnUntouchedDebtDoesNotTellAnAmountPaid(): void {
+
+		$unpaid = $this->renderEditableCard($this->socialCheck(charge: 2239.00, stated: NULL, debt: 500.00));
+		$paid = $this->renderEditableCard($this->socialCheck(charge: 2239.00, stated: NULL, debt: 500.00, paid: 1739.00));
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($unpaid, 'Aucun règlement n\'est enregistré au compte n°43100000 '), str_contains($unpaid, 'avaient été versés')], 'sans règlement, la phrase le dit au lieu de compter 0,00 €');
+		$this->assertEquals([FALSE, TRUE], [str_contains($paid, 'Aucun règlement'), str_contains($paid, 'avaient été versés')], 'avec un règlement, son montant est donné');
+
+		// Sur un sous-compte, le numéro lu est celui de la balance, et non la racine de la caisse
+		$subAccount = $this->renderEditableCard(['debtAccountLabel' => '43110000'] + $this->socialCheck(charge: 2239.00, stated: NULL, debt: 500.00));
+
+		$this->assertEquals(TRUE, str_contains($subAccount, 'n\'est enregistré au compte n°43110000 '), 'le compte nommé est celui que la structure mouvemente');
+
+	}
+
+	/** Un compte de la caisse débiteur ne dit pas ce qui reste à régler, et encore moins un montant négatif. */
+	public function testADebitDebtTellsTheExcessOfPayments(): void {
+
+		$card = $this->renderEditableCard($this->socialCheck(charge: 2239.00, stated: NULL, debt: -200.00, paid: 2439.00));
+
+		$this->assertEquals(1, substr_count($card, 'vos règlements à la MSA dépassaient de <b>'.\util\TextUi::money(200.00).'</b> les cotisations enregistrées au compte n°431.'), 'l\'excédent est donné sans signe');
+		$this->assertEquals([FALSE, FALSE], [str_contains($card, 'il restait'), str_contains($card, 'avaient été versés')], 'et rien d\'autre n\'est dit du même solde');
+
+	}
+
+	/** L'exercice précédent de la paie, à cheval sur deux années ou non. */
+	public function testThePreviousPayrollNamesItsYear(): void {
+
+		$render = fn(string $startDate, string $endDate) => $this->renderEditableCard([
+			'key' => ReconciliationLib::CHECK_PAYROLL,
+			'payroll' => [
+				'current' => ['salary' => 24310.00, 'social' => 5980.60, 'rate' => 25.0],
+				'previous' => ['salary' => 21870.00, 'social' => 5249.80, 'rate' => 24.0],
+				'eFinancialYearPrevious' => new FinancialYear(['id' => 1, 'startDate' => $startDate, 'endDate' => $endDate]),
+				'due' => [], 'advance' => [],
+			],
+			'salaryLabel' => '64100000',
+			'socialLabel' => '64500000',
+			'balances' => ClosingLib::withBalanceReconciliation(
+				ClosingLib::getPayrollBalances(['64115000' => ['debit' => 24310.00, 'credit' => 0.0], '64510000' => ['debit' => 5980.60, 'credit' => 0.0]]),
+				new \Collection(), new \Collection(), FALSE, '64100000'
+			),
+		]);
+
+		$this->assertEquals(3, substr_count($render('2025-01-01', '2025-12-31'), '<div class="util-table-stack-card-only">en 2025</div>'), 'une année civile, sur les trois lignes');
+		$this->assertEquals(3, substr_count($render('2024-07-01', '2025-06-30'), "<div class=\"util-table-stack-card-only\">dans l'exercice 2024\u{A0}-\u{A0}2025</div>"), 'un exercice à cheval sur deux années');
+
+	}
+
+	/** Le total des intérêts additionne tous les tableaux. */
+	public function testTheInterestTotalCountsItsSchedules(): void {
+
+		$render = function(array $accounts, ?float $stated = 200.00): string {
+
+			$balances = [];
+
+			foreach($accounts as $account) {
+				$balances[$account] = ['accountDetail' => '', 'accountLabel' => 'Emprunt', 'stated' => $stated === NULL ? NULL : 100.00, 'eFile' => new File(), 'eReconciliation' => new Reconciliation(), 'gap' => NULL, 'entry' => []];
+			}
+
+			return $this->renderEditableCard(['key' => ReconciliationLib::CHECK_LOAN_INTEREST, 'balances' => $balances, 'total' => 200.00, 'stated' => $stated, 'gap' => $stated === NULL ? NULL : 0.0, 'loanSchedule' => []]);
+
+		};
+
+		$label = fn(string $text) => 'util-table-stack-card-only">'.$text.'</div><div class="text-end">'.\util\TextUi::money(200.00);
+
+		$this->assertEquals([1, 0], [substr_count($render(['16410000']), $label('Intérêts sur le tableau')), substr_count($render(['16410000']), $label('Intérêts sur les tableaux'))], 'un emprunt, un tableau');
+		$this->assertEquals(1, substr_count($render(['16410000', '16420000']), $label('Intérêts sur les tableaux')), 'deux emprunts, le total porte sur les tableaux');
+
+		$empty = $render(['16410000', '16420000'], NULL);
+
+		$this->assertEquals(1, substr_count($empty, '<td class="text-end util-table-stack-table-only">'.\util\TextUi::none().'</td>'), 'sans total, le tiret reste au bureau');
+		$this->assertFalse(str_contains($empty, 'Intérêts sur les tableaux'), 'sans total, aucun libellé au téléphone');
+
+	}
+
+	/** À l'engagement, le report d'un compte entier a pour libellé son nom et sa pièce, déjà lus dans la carte du téléphone. */
+	public function testTheOpeningCardDoesNotRepeatTheEntry(): void {
+
+		$operation = fn(string $description, string $document) => new \journal\Operation([
+			'accountLabel' => '10100000', 'thirdParty' => new \thirdParty\ThirdParty(), 'document' => $document, 'documentDate' => '2026-01-01',
+			'type' => \journal\Operation::CREDIT, 'amount' => 6000.00, 'description' => $description,
+		]);
+
+		$table = new \ReflectionMethod(FinancialYearUi::class, 'openingTable')->invoke(
+			new FinancialYearUi(),
+			new \Collection([$operation('Capital - À nouveau exercice 2025', 'À nouveau exercice 2025'), $operation('Graines du printemps', '2025-12-884')]),
+			$this->financialYear(),
+			fn($eOperation) => 'Capital',
+			fn($eOperation) => $eOperation['description'],
+			TRUE
+		);
+
+		$this->assertEquals(1, substr_count($table, '<td class="util-table-stack-table-only">Capital - À nouveau exercice 2025</td>'), 'le libellé qui répète le nom et la pièce reste au bureau');
+		$this->assertEquals(1, substr_count($table, '<td class="util-table-stack-block">Graines du printemps</td>'), 'celui d\'une écriture reprise est gardé');
+
+	}
+
+	/** Au bilan d'entrée, une créance sans tiers se reconnait à ce que sa pièce ou son écriture en dit, au bureau comme au téléphone. */
+	public function testAnUnnamedReceivableShowsItsEntry(): void {
+
+		$subject = fn(?string $name, ?string $description) => new EntryBalanceUi()->getSubject(new \journal\Operation([
+			'entryRule' => EntryBalanceLib::RULE_RECEIVABLE, 'thirdParty' => new \thirdParty\ThirdParty(), 'entryName' => $name, 'description' => $description,
+		]), $this->financialYear(), FALSE);
+
+		$this->assertEquals('Paniers de décembre', $subject(NULL, 'Paniers de décembre'), 'le libellé de l\'écriture');
+		$this->assertEquals('Épicerie du bourg', $subject('Épicerie du bourg', 'À nouveau exercice 2025'), 'le nom lu sur la pièce passe devant');
+		$this->assertEquals(\util\TextUi::none(), $subject('', NULL), 'ni nom ni libellé, le tiret');
+
+	}
+
+	/** Le solde de TVA compte l'écriture proposée : l'en-tête ne le dit en comptabilité qu'une fois cette écriture passée. */
+	public function testTheVatHeadTellsAProposedEntry(): void {
+
+		$head = function(float $before, bool $isWritten, array $rounding = []): array {
+
+			$card = $this->renderEditableCard([
+				'key' => ReconciliationLib::CHECK_VAT,
+				'accounts' => [['accountDetail' => '44551000', 'description' => 'TVA à décaisser', 'before' => $before, 'after' => -1552.00, 'moved' => TRUE, 'accountLabel' => '44551000', 'toClear' => FALSE]],
+				'balances' => ['44551000' => ['side' => 'debit', 'accounting' => 1552.00, 'stated' => NULL, 'gap' => NULL, 'eFile' => new File(), 'eReconciliation' => new Reconciliation()]],
+				'lines' => [], 'net' => 0.0, 'rounding' => $rounding, 'entry' => [], 'written' => [], 'writtenHash' => NULL, 'isWritten' => $isWritten, 'isLiquidatedAfter' => FALSE,
+			]);
+
+			preg_match('/<th class="text-end"><span class="util-table-stack-table-only">(.*?)<\/span><span class="util-table-stack-card-only">(.*?)<\/span><\/th>/', $card, $match);
+
+			return array_slice($match, 1);
+
+		};
+
+		$this->assertEquals(['Après les écritures proposées', 'Après les écritures proposées'], $head(0.0, FALSE), 'écriture proposée, au bureau et au téléphone');
+		$this->assertEquals(['En comptabilité', 'En comptabilité'], $head(0.0, TRUE), 'écriture passée');
+		$this->assertEquals(['En comptabilité', 'En comptabilité'], $head(-1552.00, FALSE), 'rien à écrire');
+		$this->assertEquals(['Après les écritures, avant arrondi', 'Après les écritures, avant arrondi'], $head(0.0, FALSE, [['eAccount' => new \account\Account(['class' => '6580', 'description' => 'Arrondis']), 'amount' => 0.14]]), 'écriture proposée avec un arrondi');
+
+	}
+
+	/** Le solde du 145 vient en crédit moins débit, à l'inverse des autres points : son sens est celui du compte. */
+	public function testTheOrphanExcessTellsTheSideOfItsAccount(): void {
+
+		$side = fn(float $amount) => new \ReflectionMethod(FinancialYearUi::class, 'getCheckAmountLabel')->invoke(new FinancialYearUi(), ['key' => 'excessOrphan', 'amount' => $amount]);
+
+		$this->assertEquals('créditeur', $side(3275.00), 'un 145 au crédit');
+		$this->assertEquals('débiteur', $side(-3275.00), 'un 145 au débit');
+
+	}
+
+	/** Au téléphone, « Voir » n'est pas affiché : le numéro d'un compte courant est alors le seul chemin vers ses écritures. */
+	public function testTheAssociateNumberOpensTheLedger(): void {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+		$associateAccounts = new \Collection();
+
+		foreach(['45510001' => new \thirdParty\ThirdParty(['id' => 1, 'name' => 'Associée au maraîchage']), '45510002' => new \thirdParty\ThirdParty()] as $accountLabel => $eThirdParty) {
+			$associateAccounts[$accountLabel] = new \journal\Operation([
+				'accountLabel' => (string)$accountLabel,
+				'account' => new \account\Account(['id' => 1, 'class' => '4551', 'description' => 'Compte courant', 'thirdParty' => $eThirdParty]),
+				'amount' => -850.00,
+				'debitMax' => 0.0,
+				'associateBars' => ClosingLib::getAssociateBars($eFinancialYear, ['2026-01' => -850.00], ['2026-01' => -850.00]),
+			]);
+		}
+
+		$balances = ClosingLib::withBalanceReconciliation(
+			['45510001' => ['debit' => 0.0, 'credit' => 850.00], '45510002' => ['debit' => 0.0, 'credit' => 850.00]],
+			new \Collection(), new \Collection(), TRUE
+		);
+
+		$card = $this->renderEditableCard([
+			'key' => ReconciliationLib::CHECK_ASSOCIATE_ACCOUNT,
+			'hasDebtor' => FALSE,
+			'amount' => -1700.00,
+			'associateAccounts' => $associateAccounts,
+			'balances' => array_map(fn(array $balance) => $balance + ['comparable' => TRUE], $balances),
+		]);
+
+		$ledgerLink = fn(string $accountLabel, string $class, string $text) => '/<a href="[^"]*\/grand-livre\?accountLabel='.$accountLabel.'" class="'.$class.'">'.$text.'<\/a>/';
+
+		$this->assertEquals(1, preg_match($ledgerLink('45510001', 'financial-year-reconciliation-number util-table-stack-card-only', '45510001'), $card), 'le nom mène au tiers, le numéro au grand livre');
+		$this->assertEquals(1, preg_match($ledgerLink('45510002', 'util-table-stack-card-only', 'Compte courant'), $card), 'sans tiers, l\'intitulé mène au grand livre');
+		$this->assertEquals(0, preg_match($ledgerLink('45510002', '[^"]*', '45510002'), $card), 'et le numéro n\'y mène pas une seconde fois');
+
+	}
+
+	/** La carte d'un point telle que l'écran la rend à qui gère la comptabilité, sur un exercice terminé et ouvert. */
+	private function renderEditableCard(array $check): string {
+
+		$this->setClock('2027-01-15 10:00:00');
+
+		$eUserInitial = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline(\user\User::model()->select(\user\User::getSelection())->whereEmail(\structure\FixtureLib::AUTHOR)->get());
+
+		try {
+			return new \ReflectionMethod(FinancialYearUi::class, 'closeCheck')->invoke(new FinancialYearUi(), $this->eStructure, $this->financialYearByYear('2026'), $check + ['status' => ClosingLib::STATUS_INFO, 'weigh' => []]);
+		} finally {
+			\user\ConnectionLib::setOnline($eUserInitial);
+		}
 
 	}
 
@@ -1310,6 +1584,102 @@ class ReconciliationTest extends \account\AccountingTest {
 	}
 
 	/**
+	 * L'écran des emprunts enregistré par sa page (`financialYear/index:doReconcile`), avec deux emprunts au bilan : le
+	 * montant saisi s'écrit au centime, le champ vide n'écrit rien et n'efface rien, et un montant refusé sur les deux
+	 * laisse l'autre comme il était. Le montant que l'exercice suivant porte sur le même compte ne bouge jamais.
+	 */
+	public function testPageRecordsTheAmounts(): void {
+
+		$this->setClock('2027-01-15 10:00:00');
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get();
+
+		\user\ConnectionLib::setOnline($eUser);
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$this->borrow($eFinancialYear, self::LOAN_ACCOUNT, 20000.00);
+		$this->borrow($eFinancialYear, self::LOAN_OTHER_ACCOUNT, 8000.00);
+
+		ReconciliationLib::recordExtracted($this->financialYearByYear('2027'), 'loan', self::LOAN_ACCOUNT, 15000.00);
+
+		$next = '2027-01-01 16410000 15000 extracted';
+
+		$this->assertEquals([$next], $this->getLoanAmounts(), 'rien n\'est encore saisi sur 2026');
+
+		$post = fn(array $amounts) => $this->replayPage('financialYear/index', 'doReconcile', 'POST', $eUser, [
+			'structure' => (string)static::STRUCTURE,
+			'id' => (string)$eFinancialYear['id'],
+			'checkKey' => 'loan',
+			'amount' => $amounts,
+		]);
+
+		$thrown = $post([self::LOAN_ACCOUNT => '18432.17', self::LOAN_OTHER_ACCOUNT => '']);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'un champ vide n\'empêche pas d\'enregistrer l\'autre ('.$this->describeThrown($thrown).')');
+		$this->assertEquals(['2026-01-01 16410000 18432.17 manual', $next], $this->getLoanAmounts(), 'le montant saisi au centime, rien pour le champ vide');
+
+		$thrown = $post([self::LOAN_ACCOUNT => '', self::LOAN_OTHER_ACCOUNT => '7650.4']);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'le second emprunt s\'enregistre à son tour ('.$this->describeThrown($thrown).')');
+		$this->assertEquals(['2026-01-01 16410000 18432.17 manual', '2026-01-01 16420000 7650.4 manual', $next], $this->getLoanAmounts(), 'vider le premier champ n\'efface pas son montant');
+
+		$thrown = $post([self::LOAN_ACCOUNT => '17000', self::LOAN_OTHER_ACCOUNT => '-5']);
+
+		$this->assertTrue($thrown instanceof \FailAction, 'un capital négatif est refusé ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([['Reconciliation::amount.positive', 'amount[16420000]']], array_map(fn(array $fail) => [$fail[1], $fail[3]], $thrown->getFailWatch()->get()), 'sur le champ de son emprunt');
+		$this->assertEquals(['2026-01-01 16410000 18432.17 manual', '2026-01-01 16420000 7650.4 manual', $next], $this->getLoanAmounts(), 'et l\'autre montant du même envoi n\'est pas enregistré');
+
+	}
+
+	/** Un emprunt encaissé dans l'exercice, pour que son compte soit au bilan. */
+	private function borrow(FinancialYear $eFinancialYear, string $accountLabel, float $amount): void {
+
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
+
+		foreach([['51200000', \journal\Operation::DEBIT], [$accountLabel, \journal\Operation::CREDIT]] as [$label, $type]) {
+
+			\journal\OperationLib::createFromValues([
+				'financialYear' => $eFinancialYear['id'],
+				'journalCode' => \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_OD)['id'],
+				'hash' => $hash,
+				'accountNumber' => substr($label, 0, 3),
+				'accountLabel' => $label,
+				'date' => $eFinancialYear['startDate'],
+				'paymentDate' => NULL,
+				'description' => 'Emprunt',
+				'document' => 'EMPRUNT',
+				'amount' => $amount,
+				'type' => $type,
+				'vatRate' => 0,
+			]);
+
+		}
+
+	}
+
+	/** Les montants saisis sur les emprunts de tous les exercices, relus en base. */
+	private function getLoanAmounts(): array {
+
+		$amounts = Reconciliation::model()
+			->select([
+				'financialYear' => ['startDate'],
+				'accountLabel', 'amount', 'source',
+			])
+			->whereCheckKey('loan')
+			->getCollection()
+			->makeArray(fn(Reconciliation $eReconciliation) => $eReconciliation['financialYear']['startDate'].' '.$eReconciliation['accountLabel'].' '.$eReconciliation['amount'].' '.$eReconciliation['source']);
+
+		sort($amounts);
+
+		return $amounts;
+
+	}
+
+	/**
 	 * Sur un exercice qui ne se saisit plus — une simulation de clôture, ou un compte sans droit
 	 * d'écriture — le rapprochement se lit et ne s'édite pas.
 	 *
@@ -1320,11 +1690,13 @@ class ReconciliationTest extends \account\AccountingTest {
 	public function testAClosedYearShowsTheAmountWithoutAField(): void {
 
 		$rendered = new TestReconciliationAiUi()->readOnly([
-			'16410000' => ['label' => 'n°16410000 Emprunt', 'stated' => 18432.17],
-			'16420000' => ['label' => 'n°16420000 Emprunt', 'stated' => NULL],
+			'16410000' => ['number' => '16410000', 'name' => 'Emprunt', 'stated' => 18432.17, 'reference' => '16410000', 'eFile' => new File()],
+			'16420000' => ['number' => '16420000', 'name' => 'Emprunt', 'stated' => NULL, 'reference' => '16420000', 'eFile' => new File()],
 		]);
 
 		$this->assertEquals(FALSE, str_contains($rendered, '<input'), 'aucun champ n\'est proposé');
+		$this->assertEquals(1, substr_count($rendered, '<dt>n°16410000 Emprunt</dt><dd>'.\util\TextUi::money(18432.17).'</dd>'), 'le montant saisi se lit sous le numéro et l\'intitulé de son compte');
+		$this->assertEquals(1, substr_count($rendered, '<dt>n°16420000 Emprunt</dt><dd><span class="color-muted">non comparé</span></dd>'), 'et un compte sans montant se dit non comparé');
 
 	}
 
@@ -1527,8 +1899,9 @@ class ReconciliationTest extends \account\AccountingTest {
 
 		foreach($check['balances'] as $accountLabel => $balance) {
 			$fields[$accountLabel] = [
-				'label' => 'n°'.$accountLabel,
+				'number' => (string)$accountLabel,
 				'name' => 'Emprunt',
+				'url' => '/grand-livre?accountLabel='.$accountLabel,
 				'notes' => [\util\TextUi::money(round($balance['debit'], 2)).' remboursés dans l\'exercice'],
 				'stated' => $balance['stated'],
 				'accounting' => $balance['capital'],
@@ -1641,9 +2014,11 @@ class ReconciliationTest extends \account\AccountingTest {
 
 		foreach($check['balances'] as $accountLabel => $balance) {
 			$fields[$accountLabel] = [
-				'label' => 'n°'.$accountLabel,
+				'number' => (string)$accountLabel,
 				'name' => $balance['accountLabel'],
+				'url' => '/grand-livre?accountLabel='.$accountLabel,
 				'notes' => [],
+				'isThirdPartyNamed' => FALSE,
 				'thirdParty' => new TestReconciliationAiUi()->thirdParty($this->eStructure, $balance),
 				'stated' => $balance['stated'],
 				'accounting' => $balance['charge'],
@@ -1765,7 +2140,7 @@ class TestReconciliationAiUi extends \financialYear\FinancialYearUi {
 
 	public function readOnly(array $fields): string {
 
-		return $this->getReconciliationReadOnly($fields);
+		return $this->getReconciliationReadOnly(new \structure\Structure(['id' => 1]), new FinancialYear(['id' => 1]), ['key' => ReconciliationLib::CHECK_LOAN], $fields);
 
 	}
 

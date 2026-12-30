@@ -51,9 +51,9 @@ class Sale_0_1betaApi extends \ModuleApi {
 
 		/**
 		 * Changer le client d'une vente. Si 'customer' est absent de getPropertiesUpdate(), ce n'est pas
-		 * un oubli : SaleLib::updateCustomer() reporte le client sur les lignes et sur les règlements,
-		 * jette les documents déjà émis et rouvre la TVA — bien plus que l'écriture d'un champ. La route
-		 * existe donc à part, comme l'écran web (sale.p.php, doUpdateCustomer).
+		 * un oubli : SaleLib::updateCustomer() reporte le client sur les lignes, sur les règlements et en
+		 * caisse, et jette les documents déjà émis. La route existe donc à part, comme l'écran web
+		 * (sale.p.php, doUpdateCustomer). Un client d'un autre type ou d'un autre régime de TVA se refuse.
 		 */
 		$this->requestPatch('sale/{id}/customer', [], function(\ApiData $data) {
 
@@ -75,7 +75,9 @@ class Sale_0_1betaApi extends \ModuleApi {
 				throw new \ResourceApiException($fw);
 			}
 
-			SaleLib::updateCustomer($data->e, $data->e['customer']);
+			SaleLib::updateCustomerLocked($data->e, $data->e['customer'], 'customer.lockedApi');
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
 			$data->pushObject(NULL, $this->getById($data));
 
@@ -131,7 +133,8 @@ class Sale_0_1betaApi extends \ModuleApi {
 		/**
 		 * Les règlements d'une vente, remplacés en bloc : le corps porte l'état complet voulu, et ce qui
 		 * n'y figure plus est supprimé (PaymentTransactionLib::replaceCollection(), comme l'écran des
-		 * règlements). Un règlement existant se reconnaît à son id ; sans id, il est créé. Une carte SumUp
+		 * règlements). Un règlement existant se reconnaît à son id ; sans id, il est créé, et un id que la vente
+		 * ne porte pas est refusé : il ajouterait un second règlement à celui que le client croit modifier. Une carte SumUp
 		 * payée se rattache à son paiement SumUp comme au formulaire, `transaction` le désignant parmi plusieurs.
 		 */
 		$this->requestPatch('sale/{id}/payments', [], function(\ApiData $data) {
@@ -142,15 +145,19 @@ class Sale_0_1betaApi extends \ModuleApi {
 
 			$state = \payment\PaymentTransactionLib::getState($data->e);
 
+			// Lus après l'empreinte, pour qu'un règlement supprimé entre les deux réponde `unknown` : lus avant, il serait recréé
+			// sans que `replaceCollection()` le voie
+			$this->validateBodyList($data, 'payments', \payment\PaymentTransactionLib::getAll($data->e, ['id'])->getIds(), \payment\Payment::class);
+
 			$fw = new \FailWatch();
 
-			$cPayment = \payment\PaymentTransactionLib::prepare($data->e, $data->body, 'api');
+			$cPayment = \payment\PaymentTransactionLib::prepare($data->e, $data->body, 'api', isUnchanged: $isUnchanged);
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
 			}
 
-			\payment\PaymentTransactionLib::replaceCollection($data->e, $cPayment, ['externalId'], $state);
+			\payment\PaymentTransactionLib::replaceCollection($data->e, $cPayment, ['externalId'], $state, $isUnchanged);
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
@@ -160,7 +167,7 @@ class Sale_0_1betaApi extends \ModuleApi {
 
 			$data->pushObject(NULL, $this->getById($data));
 
-		});
+		}, addValidate: ['canUpdatePayment']);
 
 		/**
 		 * Classer une vente en « jamais réglée » : les règlements posés sont effacés et le montant réglé
@@ -170,15 +177,25 @@ class Sale_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPatch('sale/{id}/neverPaid', [], function(\ApiData $data) {
 
-			if($data->e->acceptNeverPaid() === FALSE) {
+			// Un abonnement réglé par la cagnotte se règle à chaque livraison faite : la structure n'y décide d'aucun règlement
+			\pass\PaymentLib::fillPaymentMode(new \Collection([$data->e]));
+
+			if(
+				$data->e->acceptNeverPaid() === FALSE or
+				$data->e->acceptManualPayment() === FALSE
+			) {
 				throw new \ApiException('Can not mark this sale as never paid', 'accept_never_paid', 412);
 			}
 
-			\payment\PaymentTransactionLib::updateNeverPaid($data->e);
+			$fw = new \FailWatch();
+
+			\payment\PaymentTransactionLib::updateNeverPaid($data->e, checkReplace: TRUE);
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
 			$data->pushObject(NULL, $this->getById($data));
 
-		});
+		}, addValidate: ['canUpdatePayment']);
 
 		/**
 		 * Les deux documents commerciaux d'une vente. Leurs propriétés sont construites comme dans le
@@ -213,7 +230,7 @@ class Sale_0_1betaApi extends \ModuleApi {
 
 				$fw = new \FailWatch();
 
-				$ePdf = PdfLib::generateBusinessFromInput($type, $data->e, $data->body);
+				$ePdf = PdfLib::generateBusinessFromInput($type, $data->e, $data->body, new \PropertyList('update', 'api'));
 
 				if($fw->ko()) {
 					throw new \ResourceApiException($fw);
@@ -278,7 +295,7 @@ class Sale_0_1betaApi extends \ModuleApi {
 				throw new \ResourceApiException($fw);
 			}
 
-			ItemLib::createCollection($data->e, $cItem);
+			ItemLib::writeUnderLock($data->e, fn() => $data->e->acceptCreateItems(), fn() => ItemLib::createCollection($data->e, $cItem), 'saleLockedApi');
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
@@ -326,6 +343,7 @@ class Sale_0_1betaApi extends \ModuleApi {
 				// celui de la ressource saleItem, et le compteur est renommé pour leur laisser la place.
 				'itemsCount' => fn(\ApiData $data, Sale $e) => $e['items'],
 				'items' => fn(\ApiData $data, Sale $e) => $data->exportCollection($e['cItem']),
+				'paymentStatus' => fn(\ApiData $data, Sale $e) => $e->getPaymentStatusSearched(),
 				'events' => fn(\ApiData $data, Sale $e) => $data->exportCollection($e['cHistory']),
 				// Le nom du producteur d'une vente fille, que l'animateur lit sur la page de la date et
 				// qu'aucune route ne lui rend autrement.
@@ -392,14 +410,19 @@ class Sale_0_1betaApi extends \ModuleApi {
 
 	public function getList(\ApiData $data): SaleModel {
 
-		return $this->getNewModel($data)
+		$mSale = $this->getNewModel($data)
 			->whereCustomer(fn() => $data->get('customer'), if: $data->exists('customer'))
 			->whereType(fn() => $data->get('type'), if: $data->exists('type'))
 			->wherePreparationStatus(fn() => $data->get('preparationStatus'), if: $data->exists('preparationStatus'))
-			->wherePaymentStatus(fn() => $data->get('paymentStatus'), if: $data->exists('paymentStatus'))
 			->whereSharedParent(fn() => $data->get('sharedParent'), if: $data->exists('sharedParent'))
 			->whereDeliveredAt('>=', fn() => $data->get('deliveredAtFrom'), if: $data->exists('deliveredAtFrom'))
 			->whereDeliveredAt('<=', fn() => $data->get('deliveredAtTo'), if: $data->exists('deliveredAtTo'));
+
+		if($data->exists('paymentStatus')) {
+			SaleLib::applyPaymentStatus($mSale, $data->eStructure, $data->get('paymentStatus'), withRefunded: TRUE);
+		}
+
+		return $mSale;
 
 	}
 
@@ -416,8 +439,7 @@ class Sale_0_1betaApi extends \ModuleApi {
 	}
 
 	/**
-	 * 'source' vaut sale-direct dès la construction : le corps de la requête n'est pas encore lu ici, et de
-	 * toute façon l'API ne crée pas de vente sur catalogue.
+	 * 'source' vaut sale-direct dès la construction : l'API ne crée pas de vente sur catalogue.
 	 * 'shop' et 'shopDate' sont attendus vides par les callbacks de date et par ItemLib::prepareCreate().
 	 */
 	public function getNewElement(\ApiData $data): Sale {
@@ -430,6 +452,15 @@ class Sale_0_1betaApi extends \ModuleApi {
 			'shopDate' => new \shop\Date()
 		]);
 
+	}
+
+	/**
+	 * `shopPointPermissive` est le nom que l'écran donne au mode de livraison, qu'une vente lue rend sous `shopPoint`. `source`
+	 * et `catalogs` garnissent un marché : une vente ordinaire les perdrait derrière un succès.
+	 */
+	#[\Override]
+	protected function getPropertiesKnown(\ApiData $data): array {
+		return array_diff(parent::getPropertiesKnown($data), ['shopPointPermissive', 'source', 'catalogs']);
 	}
 
 }

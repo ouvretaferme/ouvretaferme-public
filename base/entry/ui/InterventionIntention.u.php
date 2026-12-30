@@ -2,10 +2,10 @@
 namespace entry;
 
 /**
- * Ce que l'intervention dit à l'écran : ses actions, ses questions d'espèce et de série, que le temps pose de
- * même (`TimeIntentionUi`), puis son récapitulatif en puces, à la manière de la vente (`SaleIntentionUi`) :
- * l'état, le jour d'une intervention faite ou la semaine d'une intervention à faire, le temps passé ou prévu,
- * les méthodes de travail et le matériel de l'action, la description, et le bouton qui écrit.
+ * Ce que l'intervention dit à l'écran : ses actions, ses questions d'espèce et de série, que le temps pose de même
+ * (`TimeIntentionUi`), puis son récapitulatif en puces : l'état, le jour d'une intervention faite ou la semaine
+ * d'une intervention à faire, le temps passé ou prévu, les méthodes de travail et le matériel de l'action, la
+ * description, et le bouton qui écrit.
  *
  * Les mots que les puces de semaine posent en jeton ne se traduisent pas : la phrase se relit avec eux
  * (`WeekComplementLib`). « Cette semaine » se dit aussi en jeton, bien qu'elle soit la semaine par défaut : la
@@ -375,10 +375,10 @@ class InterventionIntentionUi extends IntentionUi {
 		return match($refusal['reason']) {
 			'plant' => s("Tapez le nom de l'espèce."),
 			'unclaimed' => s("Un mot de la saisie n'est pas compris."),
-			'future' => s("Une intervention faite ne se saisit pas à l'avance. Choisissez « À faire » pour la planifier."),
-			'past' => s("Au-delà de {value} jours, une intervention faite se saisit depuis le planning.", $refusal['days']),
-			'doneWeek' => s("Une intervention faite se date d'un jour, hier ou lundi par exemple."),
-			'plannedPast' => s("Une intervention à faire se planifie à un jour à venir, ou à une semaine, semaine 46 par exemple."),
+			'future' => s("Vous ne pouvez pas saisir à l'avance une intervention faite. Choisissez « À faire » pour la planifier."),
+			'past' => s("Cette intervention date de plus de {value} jours. Saisissez-la depuis le planning.", $refusal['days']),
+			'doneWeek' => s("Indiquez le jour de l'intervention faite, hier ou lundi par exemple."),
+			'plannedPast' => s("Indiquez un jour ou une semaine à venir, semaine 46 par exemple."),
 			default => NULL,
 		};
 

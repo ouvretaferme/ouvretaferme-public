@@ -95,6 +95,7 @@ class InvoiceModel extends \ModuleModel {
 			'mentionAutoliquidation' => ['bool', 'cast' => 'bool'],
 			'mentionArticle293' => ['bool', 'cast' => 'bool'],
 			'mentionArticle262' => ['bool', 'cast' => 'bool'],
+			'mentionArticle262Ter' => ['bool', 'cast' => 'bool'],
 			'mentionArticle259' => ['bool', 'cast' => 'bool'],
 			'mentionCashChargeability' => ['bool', 'cast' => 'bool'],
 			'mentionDebitsOption' => ['bool', 'cast' => 'bool'],
@@ -138,7 +139,7 @@ class InvoiceModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'document', 'number', 'customer', 'customerElectronicAddress', 'profile', 'structureElectronicAddress', 'invoicing', 'sales', 'deposits', 'taxes', 'nature', 'mentionAutoliquidation', 'mentionArticle293', 'mentionArticle262', 'mentionArticle259', 'mentionCashChargeability', 'mentionDebitsOption', 'organic', 'conversion', 'comment', 'content', 'structure', 'hasVat', 'vatByRate', 'vat', 'priceExcludingVat', 'priceIncludingVat', 'netPriceIncludingVat', 'date', 'dueDate', 'depositOf', 'depositSale', 'depositPayment', 'creditNoteOf', 'paymentStatus', 'paymentAmount', 'paymentDepositAmount', 'overpaidAllocation', 'overpaidAllocationAmount', 'accountingHash', 'paymentCondition', 'header', 'footer', 'status', 'generation', 'generationAt', 'closed', 'closedAt', 'closedBy', 'emailedAt', 'paidAt', 'remindedAt', 'secondRemindedAt', 'createdAt'
+			'id', 'document', 'number', 'customer', 'customerElectronicAddress', 'profile', 'structureElectronicAddress', 'invoicing', 'sales', 'deposits', 'taxes', 'nature', 'mentionAutoliquidation', 'mentionArticle293', 'mentionArticle262', 'mentionArticle262Ter', 'mentionArticle259', 'mentionCashChargeability', 'mentionDebitsOption', 'organic', 'conversion', 'comment', 'content', 'structure', 'hasVat', 'vatByRate', 'vat', 'priceExcludingVat', 'priceIncludingVat', 'netPriceIncludingVat', 'date', 'dueDate', 'depositOf', 'depositSale', 'depositPayment', 'creditNoteOf', 'paymentStatus', 'paymentAmount', 'paymentDepositAmount', 'overpaidAllocation', 'overpaidAllocationAmount', 'accountingHash', 'paymentCondition', 'header', 'footer', 'status', 'generation', 'generationAt', 'closed', 'closedAt', 'closedBy', 'emailedAt', 'paidAt', 'remindedAt', 'secondRemindedAt', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -189,6 +190,9 @@ class InvoiceModel extends \ModuleModel {
 				return FALSE;
 
 			case 'mentionArticle262' :
+				return FALSE;
+
+			case 'mentionArticle262Ter' :
 				return FALSE;
 
 			case 'mentionArticle259' :
@@ -346,6 +350,10 @@ class InvoiceModel extends \ModuleModel {
 
 	public function whereMentionArticle262(...$data): InvoiceModel {
 		return $this->where('mentionArticle262', ...$data);
+	}
+
+	public function whereMentionArticle262Ter(...$data): InvoiceModel {
+		return $this->where('mentionArticle262Ter', ...$data);
 	}
 
 	public function whereMentionArticle259(...$data): InvoiceModel {

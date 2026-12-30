@@ -131,6 +131,56 @@ class HarvestEntryTest extends HarvestFixtureTest {
 	}
 
 	/**
+	 * Une intervention faite porte seule la récolte du jour, et une autre reste à faire dans la semaine : le remplacement
+	 * en baisse retire à la première, sans toucher à la seconde.
+	 */
+	public function testReplaceLowerBesideTodo(): void {
+
+		$eCultivation = $this->createCultivation();
+		$today = \Clock::date();
+
+		$eTaskDone = $this->createTaskHarvest($eCultivation, \Clock::week(), $today);
+		$this->createHarvest($eTaskDone, 1.03, $today);
+
+		$eTaskTodo = $this->createTask($eCultivation, ACTION_RECOLTE, \series\Task::TODO, \Clock::week());
+
+		foreach(['0.93' => [[$today => ['kg' => 0.93]], 0.93], '0' => [[$today => []], 0.0]] as $day => [$harvested, $left]) {
+
+			$action = $this->post($eCultivation, ['mode' => 'replace', 'harvestDay' => (string)$day]);
+			$this->assertTrue($action instanceof \ViewAction, 'le remplacement à '.$day.' est refusé : '.implode(', ', $this->getFails($action)));
+
+			$cTask = $this->getTasks($eCultivation);
+
+			$this->assertEquals($harvested, $this->getHarvested($eCultivation), 'le jour ne vaut pas '.$day);
+			$this->assertEquals($left, (float)$cTask[$eTaskDone['id']]['harvest'], 'l\'intervention faite ne rend pas la baisse à '.$day);
+			$this->assertEquals([\series\Task::TODO, NULL], [$cTask[$eTaskTodo['id']]['status'], $cTask[$eTaskTodo['id']]['harvest']], 'l\'intervention à faire est touchée à '.$day);
+
+		}
+
+	}
+
+	/** La hausse va à l'intervention à faire de la semaine et la termine. */
+	public function testReplaceHigherBesideTodo(): void {
+
+		$eCultivation = $this->createCultivation();
+		$today = \Clock::date();
+
+		$eTaskDone = $this->createTaskHarvest($eCultivation, \Clock::week(), $today);
+		$this->createHarvest($eTaskDone, 1.03, $today);
+
+		$eTaskTodo = $this->createTask($eCultivation, ACTION_RECOLTE, \series\Task::TODO, \Clock::week());
+
+		$action = $this->post($eCultivation, ['mode' => 'replace', 'harvestDay' => '1.23']);
+		$this->assertTrue($action instanceof \ViewAction, 'la hausse est refusée : '.implode(', ', $this->getFails($action)));
+
+		$cTask = $this->getTasks($eCultivation);
+
+		$this->assertEquals([$today => ['kg' => 1.23]], $this->getHarvested($eCultivation));
+		$this->assertEquals([1.03, 0.2, \series\Task::DONE], [(float)$cTask[$eTaskDone['id']]['harvest'], (float)$cTask[$eTaskTodo['id']]['harvest'], $cTask[$eTaskTodo['id']]['status']]);
+
+	}
+
+	/**
 	 * Une case du jour, qui ne porte aucune marque « terminée », termine l'intervention à faire de la semaine
 	 * dès sa première quantité, comme la maquette. Faite, l'intervention continue d'accepter les jours
 	 * suivants de la même semaine : « faite » dit qu'on a récolté, pas qu'on ne récoltera plus
@@ -1971,7 +2021,7 @@ class HarvestEntryTest extends HarvestFixtureTest {
 
 	/**
 	 * Rien ne s'éclaire quand la case montre après la saisie ce qu'elle montrait avant : un remplacement par la
-	 * même quantité, et un écart que l'arrondi au dixième annule. Un temps qui change éclaire la case, qui le dit
+	 * même quantité, et un écart que l'arrondi au centième annule. Un temps qui change éclaire la case, qui le dit
 	 * sous sa quantité (`HarvestTimeGridTest::testWriteLightsCase()`).
 	 */
 	public function testWrittenNone(): void {
@@ -1981,7 +2031,7 @@ class HarvestEntryTest extends HarvestFixtureTest {
 
 		$cases = [
 			'remplacement par la même quantité' => ['mode' => 'replace', 'harvestDay' => '2'],
-			'écart que l\'arrondi annule' => ['mode' => 'replace', 'harvestDay' => '2.02'],
+			'écart que l\'arrondi annule' => ['mode' => 'replace', 'harvestDay' => '2.002'],
 		];
 
 		foreach($cases as $case => $input) {

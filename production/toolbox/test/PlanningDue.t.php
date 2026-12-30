@@ -309,6 +309,66 @@ class PlanningDueTest extends MaintenanceTaskFixtureTest {
 	}
 
 	/**
+	 * Deux gestes simultanés lisent chacun l'échéance absente et la créent chacun. Le recalcul suivant n'en garde
+	 * qu'une, et aucune ne reste quand l'entretien n'est plus dû.
+	 */
+	public function testTwinLinesAreCleared(): void {
+
+		$this->setClock('2026-06-15 10:00:00');
+
+		$eStructure = $this->getStructure();
+		$eMaintenance = $this->createMaintenance($eStructure, '2026-07-01');
+		$eMaintenanceOther = $this->createMaintenance($eStructure, '2026-07-01');
+
+		$eDue = $this->getDue($eMaintenance);
+
+		$this->createTwin($eStructure, $eDue);
+		$this->createTwin($eStructure, $eDue);
+
+		$this->assertEquals(3, $this->countDue($eStructure, $eDue), 'l\'échéance est écrite trois fois');
+
+		\planning\DueLib::refresh($eStructure, 'toolbox');
+
+		$this->assertEquals(1, $this->countDue($eStructure, $eDue), 'une seule reste');
+		$this->assertTrue($this->getDue($eMaintenanceOther)->notEmpty(), 'l\'entretien du même jour garde la sienne');
+
+		$this->createTwin($eStructure, $eDue);
+
+		$eMaintenance['status'] = Maintenance::DELETED;
+		MaintenanceLib::update($eMaintenance, ['status']);
+
+		$this->assertEquals(0, $this->countDue($eStructure, $eDue), 'l\'entretien supprimé n\'en laisse aucune');
+		$this->assertTrue($this->getDue($eMaintenanceOther)->notEmpty(), 'l\'autre entretien reste dû');
+
+	}
+
+	/** La ligne que le second geste écrit, hors de `DueLib::refresh()`, qui l'aurait vue. */
+	protected function createTwin(\structure\Structure $eStructure, \planning\Due $eDue): void {
+
+		$eDueTwin = new \planning\Due([
+			'structure' => $eStructure,
+			'source' => 'toolbox',
+			'type' => $eDue['type'],
+			'reference' => $eDue['reference'],
+			'dueDate' => $eDue['dueDate'],
+		]);
+
+		\planning\Due::model()->insert($eDueTwin);
+
+	}
+
+	protected function countDue(\structure\Structure $eStructure, \planning\Due $eDue): int {
+
+		return \planning\Due::model()
+			->whereStructure($eStructure)
+			->whereSource('toolbox')
+			->whereType($eDue['type'])
+			->whereReference($eDue['reference'])
+			->count();
+
+	}
+
+	/**
 	 * Un carnet que la structure ne suit plus ne dit plus rien au planning : ses échéances partent avec
 	 * l'outil, et la passe hebdomadaire ne les reprend pas.
 	 */

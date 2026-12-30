@@ -969,8 +969,8 @@ class BackupLib {
 
 	public static function cleanStorage(): void {
 
-		// Du jour à J-3 seulement (décidé le 2026-11-24 pour J-4, ramené à J-3 le 2026-12-16) : une archive du storage pèse 27 Go et le serveur de sauvegarde ne tenait plus la nuit
-		self::doClean(self::STORAGE_FOLDER, duration: 3);
+		// Du jour à J-2 seulement : une archive du storage pèse 33 Go, et le serveur qui la reçoit en restaure une chaque nuit, ce qui lui demande la même place encore libre
+		self::doClean(self::STORAGE_FOLDER, duration: 2);
 
 	}
 
@@ -1201,6 +1201,19 @@ class BackupLib {
 
 	}
 
+	/**
+	 * Les archives à effacer parmi les noms que liste le serveur de sauvegarde. Un nom que la sauvegarde ne donne pas
+	 * reste en place : il passerait tel quel au shell.
+	 */
+	public static function getExpired(array $files, string $today, int $duration = self::DURATION_BACKUP_IN_DAYS): array {
+
+		return array_values(array_filter($files, fn(string $file) => (
+			preg_match('/^\d{4}-\d{2}-\d{2}[A-Za-z0-9._-]*$/D', $file) === 1 and
+			self::isKept($file, $today, $duration) === FALSE
+		)));
+
+	}
+
 	private static function doClean(string $name, int $duration = self::DURATION_BACKUP_IN_DAYS): void {
 
 		[$serverUser, $serverHostname, $serverDirectory] = self::getHostData();
@@ -1213,11 +1226,7 @@ class BackupLib {
 
 		$files = self::exec($command);
 
-		foreach($files as $file) {
-
-			if(self::isKept($file, $today, $duration)) {
-				continue;
-			}
+		foreach(self::getExpired($files, $today, $duration) as $file) {
 
 			$command = 'ssh '.$serverUser.'@'.$serverHostname.' "rm '.$folder.'/'.$file.'"';
 			self::exec($command);

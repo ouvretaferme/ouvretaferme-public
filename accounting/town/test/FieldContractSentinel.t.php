@@ -23,7 +23,7 @@ class FieldContractSentinelTest extends \Test {
 	 * membre (une signature de méthode, ou l'affectation d'une propriété dans la classe), et ce que le bourg en fait.
 	 */
 	const array CONTRACT = [
-		'new' => ['production/map/static/js/scene.js', 'MapSceneField', 'constructor({ socle, plan, geometry, parent, gradientMap, gradientMapCrops = gradientMap, wind, soil, soilGreenhouse, shelter, arches, spacing, diameterLabel, changed, avatars = null, crew = true, zoneSoil = false, light = false })', "le champ monté sous le repère du plan, à l'écart des pieds et aux variantes réglés par TownField.fit(), sans l'équipe du planning"],
+		'new' => ['production/map/static/js/scene.js', 'MapSceneField', 'constructor({ socle, plan, geometry, parent, gradientMap, gradientMapCrops = gradientMap, wind, soil, soilGreenhouse, shelter, arches, spacing, diameterLabel, changed, avatars = null, crew = true, zoneSoil = false, light = false, calm = null })', "le champ monté sous le repère du plan, à l'écart des pieds et aux variantes réglés par TownField.fit(), sans l'équipe du planning"],
 		'dispose' => ['production/map/static/js/scene.js', 'MapSceneField', 'dispose()', "le retrait d'une saison"],
 		'pieces' => ['production/map/static/js/scene.js', 'MapSceneField', 'this.pieces =', "la terre des planches, masquée sous le champ dessiné"],
 		'crops.render' => ['production/map/static/js/scene.js', 'MapSceneCrops', 'render(date, zone, species, playing, selected = null)', "les cultures au jour montré d'un mois, sans zone ni espèce mise en avant, à l'arrêt"],

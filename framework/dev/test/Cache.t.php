@@ -167,7 +167,7 @@ abstract class CacheTest extends \Test {
 	}
 
 	/**
-	 * Flush test
+	 * flush() vide le cache : les classes filles le jouent là où il ne touche que leurs clés
 	 */
 	public function testFlush() {
 

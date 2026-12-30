@@ -311,6 +311,25 @@ class ClosingAccrualPreviousTest extends \preaccounting\FecFixtureTest {
 
 		$this->assertEquals([$this->getYear('2025-12-31')['id'], 1], [$excluded['eFinancialYearReprise']['id'] ?? NULL, $excluded['repriseCount']], 'l\'écran compte la facture de 2025, sous l\'exercice repris');
 
+		// Une simulation ne saisit rien : le constat seul. 2027 terminé, la ligne s'ajoute et la phrase le demande.
+		// Clos, 2027 garde la liste que sa clôture a eue, et ne dit rien de 2025.
+		$request = 'ajoutez-la comme dette';
+
+		$html = $this->renderAccrual();
+		$this->assertEquals([TRUE, FALSE], [str_contains($html, '<b>1 pièce</b> datée de 2025'), str_contains($html, $request)], '2027 en cours : la facture de 2025 est dite, aucune ligne à ajouter');
+
+		$this->setClock('2028-01-02 10:00:00');
+
+		$html = $this->renderAccrual();
+		$this->assertEquals([TRUE, TRUE], [str_contains($html, '<b>1 pièce</b> datée de 2025'), str_contains($html, $request)], '2027 terminé : la facture de 2025 est dite, et la ligne à ajouter');
+
+		// Écriture directe : seul l'état de l'exercice compte ici, et la vraie clôture exigerait un exercice prêt à clore
+		FinancialYear::model()->update($this->getYear('2027-12-31'), ['status' => FinancialYear::CLOSE, 'closeDate' => '2028-01-02']);
+		FinancialYearLib::deleteCache($this->eStructure);
+
+		$html = $this->renderAccrual();
+		$this->assertEquals([FALSE, FALSE], [str_contains($html, 'datée de 2025'), str_contains($html, $request)], '2027 clos : rien de 2025, aucune ligne à ajouter');
+
 	}
 
 	/**
@@ -1515,6 +1534,21 @@ class ClosingAccrualPreviousTest extends \preaccounting\FecFixtureTest {
 		$eFinancialYear = $this->getFinancialYear();
 
 		return ClosingAccrualLib::getCandidates($eStructure, $eFinancialYear, \account\AccountLib::deferred($eStructure, $eFinancialYear));
+
+	}
+
+	/** Le point des factures non parvenues de 2027, tel que l'écran de clôture le rend. */
+	private function renderAccrual(): string {
+
+		$eFinancialYear = $this->getYear('2027-12-31');
+
+		$eStructure = $this->getStructureAccounting();
+		$eStructure['eFinancialYear'] = $eFinancialYear;
+
+		$checks = ClosingLib::getScreenChecks($eStructure, $eFinancialYear, ClosingLib::getChecksData($eStructure, $eFinancialYear));
+		$check = array_values(array_filter($checks, fn(array $check) => $check['key'] === ReconciliationLib::CHECK_ACCRUAL))[0];
+
+		return new ClosingAccrualUi()->closeCheckDetail($eStructure, $eFinancialYear, $check);
 
 	}
 

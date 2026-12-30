@@ -154,6 +154,45 @@ class CashflowOmniboxTest extends BankFixtureTest {
 	}
 
 	/**
+	 * L'étiquette d'un montant tapé sans centimes n'en montre pas, elle laisserait croire à une recherche au centime. La
+	 * recherche, elle, trouve à 1 € près, des deux côtés et dans les deux sens.
+	 */
+	public function testARoundAmountIsShownWithoutCents(): void {
+
+		$ui = new CashflowOmniboxUi();
+
+		foreach([
+			'2357' => ['2357', 0],
+			'2357,00' => ['2357', 0],
+			'2357,45' => ['2357.45', 2],
+			'25,5' => ['25.5', 2],
+		] as $query => [$value, $precision]) {
+
+			$label = \util\TextUi::money((float)$value, precision: $precision);
+
+			$this->assertEquals($label, $ui->getSuggestions($this->eStructure, [], [], [], (string)$query)[0]['label'] ?? NULL, 'la suggestion de « '.$query.' »');
+
+			$html = $ui->get($this->eStructure, [], ['amount' => $value], $this->getBankAccount(), new Cashflow(), new Import(), 1, CashflowOmniboxUi::IDS_UNPROPOSED);
+			$this->assertTrue(str_contains($html, s("Montant : {value}", $label)), 'le jeton de « '.$query.' »');
+
+		}
+
+		$this->assertFalse(str_contains(\util\TextUi::money(2357.0, precision: 0), ','), 'sans centimes, l\'étiquette n\'a pas de virgule');
+
+		$found = array_map(fn(float $amount) => $this->createBankCashflow(($amount < 0) ? Cashflow::DEBIT : Cashflow::CREDIT, $amount, 'Omnibox montant')['id'], [2356.20, 2357.83, -2357.10]);
+		$apart = array_map(fn(float $amount) => $this->createBankCashflow(Cashflow::CREDIT, $amount, 'Omnibox montant')['id'], [2355.90, 2358.10]);
+
+		$ids = CashflowLib::applySearch(CashflowLib::getSearch(['amount' => '2357'], $this->getBankAccount(), new \financialYear\FinancialYear(), new Import(), margin: 1.0))
+			->select('id')
+			->getCollection()
+			->getIds();
+
+		$this->assertEquals([], array_values(array_diff($found, $ids)), 'de 2 356 à 2 358 €, au crédit comme au débit, tout est trouvé');
+		$this->assertEquals([], array_values(array_intersect($apart, $ids)), 'au-delà, rien');
+
+	}
+
+	/**
 	 * Les mois proposés sont ceux où le compte porte des opérations, du plus récent au plus ancien,
 	 * sans les opérations supprimées : un mois qui ne rendrait rien n'est pas proposé.
 	 */

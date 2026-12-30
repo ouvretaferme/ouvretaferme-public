@@ -11,21 +11,60 @@
  * Un seul onglet partage à la fois (le verrou du partage) : deux onglets qui reçoivent la même vente n'en créent
  * qu'une, et la base de l'appareil le garantit encore (SellingMarketDeviceStore.receiveDraft()).
  *
- * La comparaison seule ne sert qu'à un écran qu'on regarde : un onglet caché ne relit rien et relit dès qu'il revient,
- * et la relecture d'un onglet vaut pour les autres onglets du même poste, qui repoussent la leur. Le partage d'un poste
- * ouvert continue onglet caché, il porte son signe de vie.
+ * Un écran visible demande au serveur si le marché a changé (`marketDevice:changes`), souvent après un geste ou un
+ * changement reçu, puis de plus en plus rarement, et plus du tout au-delà du dernier palier, jusqu'au geste ou au retour
+ * suivant (`SellingSetting::MARKET_CHANGES_STEPS`). Quand le marché a changé, le poste ouvert partage aussitôt, et un écran
+ * sans poste relit ce que les autres partagent. Un onglet caché ne relit rien et relit tout dès qu'il revient, et la
+ * relecture d'un onglet vaut pour les autres onglets du même poste, qui repoussent la leur. Le partage d'un poste ouvert
+ * continue onglet caché, il porte son signe de vie.
  */
 class SellingMarketDeviceShare {
 
 	// Le partage suit le dernier geste de ce délai, que les gestes rapprochés repoussent
 	static SHARE_DELAY = 3000;
 
-	// Le partage suivant, sans geste, et la relecture des ventes des autres postes sur un écran sans poste ouvert
+	// Le partage suivant d'un poste ouvert, sans geste
 	static WATCH_DELAY = 15000;
 
-	// Ce que l'onglet qui reçoit la relecture d'un autre attend de plus que lui : l'onglet qui a relu repart avant, et
-	// sa diffusion repousse les autres à chaque tour, donc un seul onglet relit tant qu'il vit
+	// Ce que l'onglet qui reçoit la relecture des changements d'un autre attend de plus que lui : l'onglet qui a relu
+	// repart avant, et sa diffusion repousse les autres à chaque tour, donc un seul onglet relit tant qu'il vit
 	static WATCH_MARGIN = 5000;
+
+	// La relecture des changements du marché : son minuteur, l'heure à laquelle il part, et la requête en cours, pendant
+	// laquelle aucun autre minuteur ne se pose. `changesMarket` est le marché qu'elle suit, null quand elle s'est arrêtée
+	// hors de la caisse
+	static changesTimer = null;
+	static changesAt = 0;
+	static changesReading = false;
+	static changesMarket = null;
+
+	// Le dernier changement vu, que chaque réponse compare par différence : il peut reculer (`\api\LiveLib::getLast()`).
+	// Null, la relecture suivante relit tout
+	static last = null;
+
+	// L'heure du dernier geste ou du dernier changement reçu, d'où se lit le palier
+	static activeAt = 0;
+
+	// Les relectures arrêtées au-delà du dernier palier, jusqu'au geste ou au retour suivant
+	static stopped = false;
+
+	// Les échecs de suite, dont chacun double l'intervalle jusqu'au plafond
+	static errors = 0;
+
+	// Le refus déjà dit à l'écran, jusqu'à la relecture suivante qui aboutit
+	static refused = false;
+
+	// Ce que le serveur rend à chaque relecture, en secondes : l'intervalle plancher, les paliers et le silence d'un poste.
+	// Les paliers et le plancher valent dès le chargement ceux du serveur (`SellingSetting::MARKET_CHANGES_STEPS`), que
+	// la première réponse remplace : un écran dont aucune relecture n'aboutit s'espace et s'arrête comme les autres
+	static delay = 3;
+	static steps = [[60, 3], [300, 10], [1800, 30], [7200, 60]];
+	static silence = null;
+
+	// La dernière relecture des autres postes sur un écran sans poste ouvert, d'où se lit le silence d'un poste
+	static watchedAt = 0;
+
+	static listening = false;
 
 	static timer = null;
 
@@ -69,9 +108,9 @@ class SellingMarketDeviceShare {
 	}
 
 	/**
-	 * Le partage suivant posé : bientôt après un geste sur un poste ouvert, plus tard sinon. Appelé à chaque rendu de la
-	 * caisse, il ne lève jamais. Le retour sur l'onglet redessine la caisse (SellingMarketDevice.resume()), donc passe
-	 * ici, et relit tout de suite ce qu'un onglet caché n'a pas relu.
+	 * Le partage suivant posé sur un poste ouvert, bientôt après un geste, et la relecture des changements du marché.
+	 * Appelé à chaque rendu de la caisse, il ne lève jamais. Le retour sur l'onglet redessine la caisse
+	 * (SellingMarketDevice.resume()), donc passe ici, et relit tout de suite ce qu'un onglet caché n'a pas relu.
 	 */
 	static schedule(context, entry) {
 
@@ -79,6 +118,7 @@ class SellingMarketDeviceShare {
 		this.timer = null;
 
 		if(this.getLimit() === null) {
+			this.stopChanges();
 			return;
 		}
 
@@ -87,19 +127,271 @@ class SellingMarketDeviceShare {
 		this.watching = (open === false);
 
 		// L'onglet écoute les relectures des autres avant sa première, qu'il n'a alors plus à faire
-		if(this.watching) {
-			this.getChannel();
+		this.getChannel();
+		this.listen();
+
+		if(open) {
+			this.timer = setTimeout(() => this.run(context), this.getDelay(open));
 		}
 
-		if(this.watching && document.visibilityState === 'hidden') {
+		if(document.visibilityState === 'hidden') {
 			this.paused = true;
+			this.stopChanges();
 			return;
 		}
 
-		const delay = (this.paused && open === false) ? 0 : this.getDelay(open);
+		// Au retour sur l'onglet ou à l'arrivée sur la caisse, tout se relit, puis au plus court
+		if(this.paused || this.changesMarket !== context.market) {
 
-		this.paused = false;
-		this.timer = setTimeout(() => this.run(context), delay);
+			this.paused = false;
+			this.changesMarket = context.market;
+			this.restartChanges(context);
+
+		}
+
+	}
+
+	/** Les gestes dans la caisse, qui ramènent les relectures au plus court. */
+	static listen() {
+
+		if(this.listening) {
+			return;
+		}
+
+		this.listening = true;
+
+		const touch = () => {
+
+			const context = SellingMarketDevice.getContext();
+
+			if(context !== null && this.getLimit() !== null) {
+				this.touch(context);
+			}
+
+		};
+
+		document.addEventListener('pointerdown', touch, true);
+		document.addEventListener('keydown', touch, true);
+		window.addEventListener('focus', touch);
+
+		// L'onglet caché arrête les relectures, même quand aucun minuteur ne part pendant qu'il l'est : son retour
+		// redessine la caisse, qui reprend tout au plus court (schedule())
+		document.addEventListener('visibilitychange', () => {
+
+			if(document.visibilityState === 'hidden') {
+				this.paused = true;
+				this.stopChanges();
+			}
+
+		});
+
+	}
+
+	/**
+	 * Un geste : la relecture suivante revient au plus court, sans repousser celle qui part plus tôt, et après l'arrêt,
+	 * tout se relit.
+	 */
+	static touch(context) {
+
+		if(this.paused || this.changesMarket !== context.market) {
+			return;
+		}
+
+		if(this.stopped) {
+			this.restartChanges(context);
+			return;
+		}
+
+		this.activeAt = Date.now();
+
+		if(this.changesReading) {
+			return;
+		}
+
+		const delay = this.getChangesDelay();
+
+		if(delay !== null && (this.changesTimer === null || this.changesAt > Date.now() + delay)) {
+			this.planChanges(context, delay);
+		}
+
+	}
+
+	/** Les relectures reprises de zéro : la première relit tout, les suivantes au plus court. */
+	static restartChanges(context) {
+
+		this.last = null;
+		this.errors = 0;
+		this.stopped = false;
+		this.activeAt = Date.now();
+
+		if(this.changesReading === false) {
+			this.planChanges(context, 0);
+		}
+
+	}
+
+	static stopChanges() {
+
+		clearTimeout(this.changesTimer);
+		this.changesTimer = null;
+
+	}
+
+	static planChanges(context, delay) {
+
+		clearTimeout(this.changesTimer);
+
+		this.changesAt = Date.now() + delay;
+		this.changesTimer = setTimeout(() => this.readChanges(context), delay);
+
+	}
+
+	/** L'intervalle de la relecture suivante, en millisecondes, null au-delà du dernier palier. */
+	static getChangesDelay() {
+
+		const idle = (Date.now() - this.activeAt) / 1000;
+		const step = this.steps.find(([until]) => idle < until);
+
+		if(step === undefined) {
+			return null;
+		}
+
+		const ceiling = this.steps[this.steps.length - 1][1];
+
+		return Math.max(Math.min(step[1] * 2 ** this.errors, ceiling), this.delay) * 1000;
+
+	}
+
+	/**
+	 * Le dernier changement du marché, comparé à celui que l'écran a vu : quand il diffère, le poste ouvert partage et un
+	 * écran sans poste relit les autres. Un écran sans poste relit aussi les autres quand un poste dont la liste montre une
+	 * vente a pu se taire depuis la relecture précédente : son silence se lit à l'heure, aucun changement ne le dit.
+	 */
+	static readChanges(context) {
+
+		this.changesTimer = null;
+
+		if(this.getLimit() === null || SellingMarketDevice.getContext()?.market !== context.market) {
+			this.changesMarket = null;
+			return Promise.resolve();
+		}
+
+		if(document.visibilityState === 'hidden') {
+			this.paused = true;
+			return Promise.resolve();
+		}
+
+		this.changesReading = true;
+
+		const network = SellingMarketDeviceSend.network;
+		const query = SellingMarketDeviceSend.query();
+
+		return query
+			.method('get')
+			.url('/selling/marketDevice:changes?market='+ context.market)
+			.fetch()
+			.then(json => {
+
+				SellingMarketDeviceSend.setNetwork(true);
+
+				// Une session perdue ou un rôle retiré : la relecture des autres postes, ou le partage, le dit à l'écran, une
+				// fois, et les relectures suivantes s'espacent jusqu'à l'arrêt sans le redire
+				if(typeof json.last !== 'number') {
+
+					this.errors++;
+
+					if(this.refused === false) {
+						this.refused = true;
+						return this.rerun(context);
+					}
+
+					return;
+
+				}
+
+				this.errors = 0;
+				this.refused = false;
+				this.delay = json.delay;
+				this.steps = json.steps;
+				this.silence = json.silence;
+
+				const changed = (json.last !== this.last);
+
+				this.last = json.last;
+
+				this.getChannel().postMessage({
+					structure: context.structure,
+					market: context.market,
+					user: context.user,
+					last: json.last
+				});
+
+				if(changed) {
+					this.activeAt = Date.now();
+					return this.rerun(context);
+				}
+
+				if(
+					this.watching &&
+					Date.now() - this.watchedAt >= this.silence * 1000 &&
+					this.isShowingOthers()
+				) {
+					return this.rerun(context);
+				}
+
+			}, () => {
+
+				this.errors++;
+
+				SellingMarketDeviceSend.setNetwork(SellingMarketDeviceSend.isUnanswered(query) === false);
+
+				if(SellingMarketDeviceSend.network !== network) {
+					return SellingMarketDevice.render(context);
+				}
+
+			})
+			.catch(() => null)
+			.then(() => {
+
+				this.changesReading = false;
+
+				if(
+					this.changesTimer !== null ||
+					this.paused ||
+					this.changesMarket !== context.market
+				) {
+					return;
+				}
+
+				const delay = this.getChangesDelay();
+
+				this.stopped = (delay === null);
+
+				if(delay !== null) {
+					this.planChanges(context, delay);
+				}
+
+			});
+
+	}
+
+	/** Le partage du poste ouvert, ou la relecture des autres postes, tout de suite et à la place de celui qui attendait. */
+	static rerun(context) {
+
+		clearTimeout(this.timer);
+		this.timer = null;
+
+		return this.run(context);
+
+	}
+
+	/** Vrai quand la liste montre une vente en cours d'un autre poste. */
+	static isShowingOthers() {
+
+		const own = SellingMarketDevice.id;
+
+		return Array.from(document.querySelectorAll('[data-market-device-shared]'))
+			.some(node => parseInt(node.dataset.marketDeviceShared) !== own);
 
 	}
 
@@ -117,10 +409,13 @@ class SellingMarketDeviceShare {
 
 		this.timer = null;
 
+		let taken = false;
+
 		return navigator.locks.request(SellingMarketDeviceSend.getLockName('selling-market-device-share-', context), {ifAvailable: true}, lock => {
 
 			// Un autre onglet partage déjà le poste : il en lit la réponse pour tous
 			if(lock === null) {
+				taken = true;
 				return null;
 			}
 
@@ -144,8 +439,20 @@ class SellingMarketDeviceShare {
 			.catch(() => null)
 			.then(() => {
 
-				// Un rendu fait pendant le partage a déjà posé le suivant, et un onglet caché attend son retour pour relire
-				if(this.timer === null && this.paused === false) {
+				// Un rendu fait pendant le partage a déjà posé le suivant
+				if(this.timer !== null) {
+					return;
+				}
+
+				// Le partage de l'autre onglet a pu partir avant le changement qui a fait relancer celui-ci, que personne ne
+				// relancerait : il repart bientôt, comme après un geste
+				if(taken) {
+					this.timer = setTimeout(() => this.run(context), this.getDelay(true));
+					return;
+				}
+
+				// Un écran sans poste ne relit les autres qu'au changement suivant (readChanges())
+				if(this.watching === false) {
 					this.timer = setTimeout(() => this.run(context), this.getDelay(false));
 				}
 
@@ -384,6 +691,8 @@ class SellingMarketDeviceShare {
 					return;
 				}
 
+				this.watchedAt = Date.now();
+
 				SellingMarketDeviceSend.setSelling(context.market, json.selling);
 
 				this.compare(context, json.others, json.sales);
@@ -419,8 +728,9 @@ class SellingMarketDeviceShare {
 	}
 
 	/**
-	 * La relecture faite par un autre onglet du même poste, qui vaut pour celui-ci : il compare et repousse la sienne. Un
-	 * onglet caché l'ignore, il relit à son retour, et un onglet qui partage un poste ouvert garde son minuteur.
+	 * La relecture faite par un autre onglet du même poste, qui vaut pour celui-ci : un changement lu repousse la sienne,
+	 * et un écran sans poste compare les autres postes relus. Un onglet caché l'ignore, il relit à son retour, et un
+	 * onglet qui partage un poste ouvert garde le minuteur de son partage.
 	 */
 	static onWatched(data) {
 
@@ -428,18 +738,39 @@ class SellingMarketDeviceShare {
 
 		if(
 			SellingMarketDeviceQueue.isMessage(data, context) === false ||
-			Array.isArray(data.others) === false ||
-			this.watching === false ||
-			this.timer === null ||
 			document.visibilityState === 'hidden'
 		) {
 			return;
 		}
 
-		this.compare(context, data.others, data.sales);
+		if(typeof data.last === 'number') {
 
-		clearTimeout(this.timer);
-		this.timer = setTimeout(() => this.run(context), this.WATCH_DELAY + this.WATCH_MARGIN);
+			if(data.last !== this.last) {
+				this.activeAt = Date.now();
+			}
+
+			this.last = data.last;
+
+			const delay = this.getChangesDelay();
+
+			if(this.changesTimer !== null && delay !== null) {
+				this.planChanges(context, delay + this.WATCH_MARGIN);
+			}
+
+			return;
+
+		}
+
+		if(
+			Array.isArray(data.others) === false ||
+			this.watching === false
+		) {
+			return;
+		}
+
+		this.watchedAt = Date.now();
+
+		this.compare(context, data.others, data.sales);
 
 	}
 

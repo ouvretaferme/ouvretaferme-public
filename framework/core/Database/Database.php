@@ -51,25 +51,37 @@ class Database extends PDO {
 	private static $debug = FALSE; // Display each query
 	private static bool $serverTiming = FALSE;
 
+	private static ?array $captured = NULL;
+
 	private static int $duplicates = 0;
 	private static array $hashes = [];
 	private static array $statements = [];
 	private static bool $journal = FALSE;
 
 	/**
-	 * Option to reconnect in case of failure.
-	 * Set as string so in order to avoid overriding some PDO constants.
-	 * This affects $this->maxReconnections and $this->reconnections
+	 * Sans effet : rien ne se rejoue (exec()). Une configuration de serveur peut encore la passer en
+	 * option, et la retirer ferait lever ce fichier de configuration.
 	 */
 	const MAX_RECONNECTIONS = "Max number of reconnections";
 
-	private $maxReconnections;
-	private $reconnections = 0;
+	/**
+	 * Un interblocage, et les deux façons de MySQL de dire une connexion perdue : 1213 « Deadlock found when trying to get
+	 * lock », 2006 « MySQL server has gone away », 2013 « Lost connection to MySQL server during query ».
+	 */
+	private const ERROR_DEADLOCK = 1213;
+	private const ERRORS_LOST = [2006, 2013];
+	private const ERRORS_TRANSACTION = [self::ERROR_DEADLOCK, ...self::ERRORS_LOST];
 
 	/**
 	 * L'erreur MySQL qui a défait la transaction de cette connexion, NULL tant qu'elle tient.
 	 */
-	private ?string $transactionLost = NULL;
+	private ?Throwable $transactionLost = NULL;
+
+	/**
+	 * Vrai depuis une connexion perdue que rien n'a pu rouvrir : PDO n'en a plus aucune et répond 2014 à tout, le serveur
+	 * revenu ou non. Ce qui suit retente donc d'abord l'ouverture.
+	 */
+	private bool $isDisconnected = FALSE;
 
 	private string $package;
 	private array $options;
@@ -129,7 +141,8 @@ class Database extends PDO {
 			];
 		}
 
-		$this->maxReconnections = $options[self::MAX_RECONNECTIONS] ?? 3; // 3 is default.
+		// Toute erreur de requête lève : handleFailure() ne se lit que dans un catch, jamais sur un FALSE rendu
+		$options[PDO::ATTR_ERRMODE] = PDO::ERRMODE_EXCEPTION;
 
 		try {
 
@@ -159,6 +172,8 @@ class Database extends PDO {
 			throw new ConnectionDatabaseException($message, 9990000 + $code);
 
 		}
+
+		$this->isDisconnected = FALSE;
 
 		if(Clock::isSet()) {
 			$this->exec('SET timestamp = '.Clock::timestamp());
@@ -225,18 +240,6 @@ class Database extends PDO {
 	}
 
 	/**
-	 * Link packages to bases
-	 *
-	 * [
-	 *		'Cache' => 'cache',
-	 *	]
-	 *
-	 */
-	public static function addPackages(array $packages): void {
-		self::$packages += $packages;
-	}
-
-	/**
 	 * Link package to base
 	 */
 	public static function setPackage(string $package, string $base): void {
@@ -262,13 +265,6 @@ class Database extends PDO {
 	 */
 	public static function getPackages(): array {
 		return self::$packages;
-	}
-
-	/**
-	 * Reset package configuration
-	 */
-	public static function resetPackages() {
-		self::$packages = [];
 	}
 
 	/**
@@ -369,9 +365,12 @@ class Database extends PDO {
 	 * Execute a SQL query
 	 *
 	 * $hasRows must be set to TRUE for queries that return rows, such as OPTIMIZE, ALTER...
+	 *
+	 * Rien ne se rejoue : un interblocage ou une connexion perdue défait la transaction entière, et
+	 * l'instruction rejouée seule partirait hors d'elle (handleFailure()).
 	 */
 	#[\Override]
-	public function exec($statement, bool $hasRows = FALSE): int|false {
+	public function exec($statement, bool $hasRows = FALSE): int {
 
 		$this->checkTransaction();
 
@@ -381,40 +380,20 @@ class Database extends PDO {
 
 			if($hasRows) {
 				$result = $this->query($statement);
-				if($result !== FALSE) {
-					$result->closeCursor();
-				}
+				$affected = $result->rowCount();
+				$result->closeCursor();
 			} else {
-				$result = parent::exec($statement);
+				$affected = parent::exec($statement);
 			}
-
-			$this->untrace($trace, $statement, __FUNCTION__);
 
 		} catch(PDOException $e) {
 			$this->untrace($trace, $statement, __FUNCTION__);
-			$this->handleFailure($statement, $e->errorInfo);
+			$this->handleFailure($statement, $e);
 		}
 
+		$this->untrace($trace, $statement, __FUNCTION__);
 
-		try {
-			$return = $this->handleResult($statement, $result);
-			$this->reconnections = 0;
-			return $return;
-
-		}
-		catch(LostServerException $e) {
-
-			if($this->reconnections < $this->maxReconnections) {
-				$this->reconnections++;
-				return $this->exec($statement); // replay.
-			}
-			throw $e;
-		}
-		catch(DeadLockException $e) {
-
-			return $this->exec($statement);
-
-		}
+		return $affected;
 
 	}
 
@@ -432,37 +411,15 @@ class Database extends PDO {
 			$options = [PDO::FETCH_ASSOC];
 		}
 
-		// Une lecture reçoit l'exception de PDO, que ses appelants lisent par `errorInfo` : elle ressort
-		// telle quelle, une fois noté ce qui a défait la transaction (une lecture verrouillante
-		// interbloquée, une connexion perdue).
 		try {
 			$result = $this->query($statement, ...$options);
 		} catch(PDOException $e) {
-
-			if($this->losesTransaction((int)($e->errorInfo[1] ?? 0))) {
-				$this->transactionLost = $e->getMessage();
-			}
-
-			throw $e;
-
+			$this->handleTransactionFailure($statement, $e);
 		}
 
 		$this->untrace($trace, $statement, __FUNCTION__);
 
-		try {
-			$return = $this->handleResult($statement, $result);
-			$this->reconnections = 0;
-			return $return;
-
-		}
-		catch(LostServerException $e) {
-
-			if($this->reconnections < $this->maxReconnections) {
-				$this->reconnections++;
-				return $this->select($statement); // replay.
-			}
-			throw $e;
-		}
+		return $result;
 
 	}
 
@@ -481,57 +438,80 @@ class Database extends PDO {
 
 	}
 
-	/**
-	 * Handle SQL errors
-	 *
-	 */
-	protected function handleResult($statement, $result) {
+	protected function handleFailure(string $statement, PDOException $e): void {
 
-		if($result !== FALSE) {
-			return $result;
-		} else {
-			$this->handleFailure($statement, $this->errorInfo());
-		}
-
-	}
-
-	protected function handleFailure(string $statement, array $errorInfo): void {
-
-		list($sqlCode, $sqlSpecificCode, $sqlError) = $errorInfo;
+		list($sqlCode, $sqlSpecificCode, $sqlError) = $e->errorInfo;
 
 		$sqlSpecificCode = (int)$sqlSpecificCode;
 
 		// Lu avant la reconnexion, qui remplace la connexion par une autre sans transaction ouverte.
 		$losesTransaction = $this->losesTransaction($sqlSpecificCode);
 
-		// 2006: "MySQL Server has gone away". 2013: "Lost connection to MySQL server during query"
-		if($sqlSpecificCode === 2006 or $sqlSpecificCode === 2013) {
+		if(in_array($sqlSpecificCode, self::ERRORS_LOST, TRUE)) {
 
-			$this->__construct($this->package, $this->options); // reconnect
+			$exception = new LostServerException($sqlError, previous: $e);
 
-			// Noté après la reconnexion, dont le `SET timestamp` d'une horloge réglée serait refusé.
-			if($losesTransaction) {
-				$this->transactionLost = $sqlError;
+			try {
+				$this->reconnect();
+			} finally {
+
+				// Noté après la reconnexion, dont le `SET timestamp` d'une horloge réglée serait refusé, et
+				// même quand elle échoue : la transaction est perdue dans les deux cas.
+				if($losesTransaction) {
+					$this->transactionLost = $exception;
+				}
+
 			}
 
-			throw new LostServerException($sqlError);
+			throw $exception;
 
 		}
 
-		// 1213: "Deadlock found when trying to get lock; try restarting transaction"
-		if($sqlSpecificCode === 1213) {
+		if($sqlSpecificCode === self::ERROR_DEADLOCK) {
+
+			$exception = new DeadLockException($sqlError, previous: $e);
 
 			if($losesTransaction) {
-				$this->transactionLost = $sqlError;
+				$this->transactionLost = $exception;
 			}
 
-			throw new DeadLockException($sqlError);
+			throw $exception;
 
 		}
 
 		throw new QueryDatabaseException(
 			$sqlError." - Full SQL query: ".$statement, (int)$sqlSpecificCode
 		);
+
+	}
+
+	/**
+	 * Un interblocage et une connexion perdue sortent d'une lecture, d'une ouverture et d'une fermeture de
+	 * transaction comme d'une écriture. Toute autre erreur y garde l'exception de PDO, que ses appelants lisent par
+	 * `errorInfo`.
+	 */
+	private function handleTransactionFailure(string $statement, PDOException $e): never {
+
+		if(in_array((int)($e->errorInfo[1] ?? 0), self::ERRORS_TRANSACTION, TRUE)) {
+			$this->handleFailure($statement, $e);
+		}
+
+		throw $e;
+
+	}
+
+	private function ensureConnected(): void {
+
+		if($this->isDisconnected) {
+			$this->reconnect();
+		}
+
+	}
+
+	private function reconnect(): void {
+
+		$this->isDisconnected = TRUE;
+		$this->__construct($this->package, $this->options);
 
 	}
 
@@ -547,7 +527,7 @@ class Database extends PDO {
 	private function losesTransaction(int $sqlSpecificCode): bool {
 
 		return (
-			in_array($sqlSpecificCode, [1213, 2006, 2013], TRUE) and
+			in_array($sqlSpecificCode, self::ERRORS_TRANSACTION, TRUE) and
 			parent::inTransaction()
 		);
 
@@ -556,15 +536,45 @@ class Database extends PDO {
 	private function checkTransaction(): void {
 
 		if($this->transactionLost !== NULL) {
-			throw new TransactionAbortedException('Transaction rolled back by MySQL, rollBack() expected before any query: '.$this->transactionLost);
+			throw new TransactionAbortedException('Transaction rolled back by MySQL, rollBack() expected before any query: '.$this->transactionLost->getMessage(), previous: $this->transactionLost);
 		}
+
+		$this->ensureConnected();
+
+	}
+
+	/**
+	 * query() et quote() se jouent aussi sans select() ni exec(). Sur une connexion que rien n'a pu rouvrir, PDO répond
+	 * 2014 au premier et fait tomber le processus sur le second.
+	 */
+	#[\Override]
+	public function query(string $query, ?int $fetchMode = NULL, mixed ...$fetchModeArgs): PDOStatement|false {
+
+		$this->ensureConnected();
+
+		return parent::query($query, $fetchMode, ...$fetchModeArgs);
+
+	}
+
+	#[\Override]
+	public function quote(string $string, int $type = PDO::PARAM_STR): string|false {
+
+		$this->ensureConnected();
+
+		return parent::quote($string, $type);
 
 	}
 
 	#[\Override]
 	public function beginTransaction(): bool {
 
-		$begun = parent::beginTransaction();
+		$this->ensureConnected();
+
+		try {
+			$begun = parent::beginTransaction();
+		} catch(PDOException $e) {
+			$this->handleTransactionFailure('START TRANSACTION', $e);
+		}
 
 		$this->transactionLost = NULL;
 
@@ -577,15 +587,35 @@ class Database extends PDO {
 
 		if($this->transactionLost !== NULL) {
 
-			$sqlError = $this->transactionLost;
+			$transactionLost = $this->transactionLost;
 
 			$this->rollBack();
 
-			throw new TransactionAbortedException('Transaction rolled back by MySQL, nothing to commit: '.$sqlError);
+			throw new TransactionAbortedException('Transaction rolled back by MySQL, nothing to commit: '.$transactionLost->getMessage(), previous: $transactionLost);
 
 		}
 
-		return parent::commit();
+		return $this->closeTransaction('COMMIT', fn() => parent::commit());
+
+	}
+
+	/**
+	 * Perdue à sa fermeture, la transaction n'attend plus de rollBack() : la pile de `ModuleModel` est déjà vide, et
+	 * celui de l'appelant n'atteindrait pas la connexion.
+	 */
+	private function closeTransaction(string $statement, Closure $close): bool {
+
+		try {
+			return $close();
+		} catch(PDOException $e) {
+
+			try {
+				$this->handleTransactionFailure($statement, $e);
+			} finally {
+				$this->transactionLost = NULL;
+			}
+
+		}
 
 	}
 
@@ -606,8 +636,122 @@ class Database extends PDO {
 			return TRUE;
 		}
 
-		return parent::rollBack();
+		return $this->closeTransaction('ROLLBACK', fn() => parent::rollBack());
 
+	}
+
+	/**
+	 * Annule ce que la connexion porte encore, sans lever quand une instruction DDL ou une reconnexion
+	 * n'y a rien laissé
+	 */
+	public function rollBackIfOpened(): void {
+
+		if(
+			$this->transactionLost !== NULL or
+			parent::inTransaction()
+		) {
+			$this->rollBack();
+		}
+
+	}
+
+	/**
+	 * Point de reprise que le code éprouvé ouvre à la place de sa transaction, sous celle d'un test
+	 * (`ModuleModel::openTestTransaction()`). Il ne se compte pas parmi les requêtes, la production ne le
+	 * jouant pas.
+	 */
+	const SAVEPOINT = 'limeTest';
+
+	public function beginSavepoint(): bool {
+
+		// Une transaction défaite par MySQL refuse la requête suivante : c'est elle qui le dira
+		if($this->transactionLost === NULL) {
+			parent::exec('SAVEPOINT '.self::SAVEPOINT);
+		}
+
+		return TRUE;
+
+	}
+
+	public function commitSavepoint(): bool {
+
+		$this->checkTestTransaction();
+
+		return TRUE;
+
+	}
+
+	public function rollBackSavepoint(): bool {
+
+		$this->checkTestTransaction();
+
+		// Une instruction DDL a validé la transaction et emporté le point de reprise : PDO le dit en levant
+		if(parent::inTransaction() === FALSE) {
+			return parent::rollBack();
+		}
+
+		parent::exec('ROLLBACK TO SAVEPOINT '.self::SAVEPOINT);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Point de reprise que le test pose lui-même (`ModuleModel::keepTestTransaction()`). Il porte un autre nom que
+	 * celui du code éprouvé, qui se repose à chaque transaction : MySQL remplace un point du même nom.
+	 */
+	const SAVEPOINT_KEPT = 'limeKept';
+
+	public function keepSavepoint(): void {
+
+		$this->checkTestTransaction();
+
+		// Hors d'une transaction, MySQL accepte l'instruction et ne garde rien
+		if(parent::inTransaction() === FALSE) {
+			throw new Exception('Transaction of the test committed by a DDL statement, with everything written before: nothing to keep');
+		}
+
+		parent::exec('SAVEPOINT '.self::SAVEPOINT_KEPT);
+
+	}
+
+	/** Rend FALSE quand le point a disparu avec sa transaction : défaite par MySQL, ou validée par une instruction DDL. */
+	public function rewindSavepoint(): bool {
+
+		if(
+			$this->transactionLost !== NULL or
+			parent::inTransaction() === FALSE
+		) {
+			return FALSE;
+		}
+
+		parent::exec('ROLLBACK TO SAVEPOINT '.self::SAVEPOINT_KEPT);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Une transaction que MySQL a défaite emporte aussi le décor du test, que la production n'a pas : le
+	 * cas s'arrête ici plutôt que de juger une base vidée. La connexion refuse encore toute requête après
+	 * cette levée, qu'un `catch` du code éprouvé peut avaler : rien ne s'écrit ni ne se lit avant
+	 * `ModuleModel::closeTestTransaction()`, et la perte reste connue du test.
+	 */
+	public function checkTestTransaction(): void {
+
+		if($this->transactionLost !== NULL) {
+			throw new TransactionAbortedException('Transaction of the test rolled back by MySQL, with everything written before: '.$this->transactionLost->getMessage(), previous: $this->transactionLost);
+		}
+
+	}
+
+	/**
+	 * Une transaction défaite par MySQL et que personne n'a encore annulée. Une requête brute (`query()`), que rien ne
+	 * refuse après la perte, la fait dire fermée par PDO, comme après un commit implicite : la perte les distingue, n'étant
+	 * notée que sur une transaction ouverte.
+	 */
+	public function isTransactionLost(): bool {
+		return $this->transactionLost !== NULL;
 	}
 
 
@@ -621,6 +765,10 @@ class Database extends PDO {
 
 		self::$count++;
 		self::$time += $time;
+
+		if(self::$captured !== NULL) {
+			self::$captured[] = trim(preg_replace("/[ \n\r\t]+/s", " ", $sql));
+		}
 
 		if(self::$serverTiming) {
 
@@ -792,6 +940,26 @@ class Database extends PDO {
 		return self::$count;
 	}
 
+	/**
+	 * Joue `$run` et rend les requêtes qu'il envoie, dans l'ordre, sans rien afficher. Une capture ouverte
+	 * autour de celle-ci reçoit aussi ses requêtes.
+	 */
+	public static function capture(\Closure $run): array {
+
+		$capturedBefore = self::$captured;
+		self::$captured = [];
+
+		try {
+			$run();
+			$queries = self::$captured;
+		} finally {
+			self::$captured = ($capturedBefore === NULL) ? NULL : array_merge($capturedBefore, self::$captured);
+		}
+
+		return $queries;
+
+	}
+
 	public static function getQueryTime(): float {
 		return self::$time;
 	}
@@ -844,19 +1012,21 @@ class QueryDatabaseException extends Exception {
 	const ERROR_SYNTAX = 1149;
 	const ERROR_DUPLICATE_ENTRY = 1062;
 	const ERROR_CRASH = 1194;
+	const ERROR_LOCK_WAIT_TIMEOUT = 1205;
 
 }
 
 /**
- * Exception thrown if a server connection is lost. This can happen when
- * several processes try to access the same resource in parallel, or when
- * a network or server timeout occurs. In that case, the query is re-run.
+ * Exception thrown by a read as by a write when the server connection is lost (network or server
+ * timeout, server restart). The connection is opened again, the query is not re-run. The PDOException
+ * is the previous one. Lost during a COMMIT, the transaction may have been committed: unlike a dead lock,
+ * the gesture cannot be replayed without reading what was written.
  */
 class LostServerException extends Exception {}
 
 /**
- * Exception thrown if a dead lock occurs.
- * In that case, the query is re-run
+ * Exception thrown by a read as by a write when a dead lock occurs. The whole transaction is rolled back
+ * by MySQL and nothing is re-run. The PDOException is the previous one.
  */
 class DeadLockException extends Exception {}
 
@@ -869,13 +1039,5 @@ class TransactionAbortedException extends Exception {}
 /**
  * Exception thrown if the connection to the database fails
  */
-class ConnectionDatabaseException extends Exception {
-
-	const ERROR_DENIED = 1044;
-
-	public function handle() {
-		$this->write();
-	}
-
-}
+class ConnectionDatabaseException extends Exception {}
 ?>

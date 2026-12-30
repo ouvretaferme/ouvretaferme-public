@@ -24,19 +24,13 @@ class CommunityTabDefaultTest extends \dev\TransactionTest {
 		return \aggregate\Cultivation::model();
 	}
 
-	/**
-	 * Sous préfixe, le décor de la transaction n'atteint pas les clés Redis que lit toute la dev.
-	 */
 	public function setUp(): void {
 
 		parent::setUp();
 
-		\RedisCache::setPrefix($this->getRedisPrefix());
-
 		// La bibliothèque ne sert que le maraîchage et le légume de plein champ (Structure::acceptIntelligenceCropPlan()), et le
-		// décor n'a aucune production. Posée dans la mémoïsation de Structure::productions() et non en base, elle n'atteint pas
-		// le cache Redis des productions, qui survivrait à la transaction.
-		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage'])])]);
+		// décor n'a aucune production. Elle se pose dans la mémoïsation de Structure::productions(), sans rien écrire en base.
+		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage', 'production' => \reference\ProductionLib::getByFqn('maraichage')])])]);
 
 	}
 
@@ -44,21 +38,8 @@ class CommunityTabDefaultTest extends \dev\TransactionTest {
 
 		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, []);
 
-		\RedisCache::setPrefix('');
-
-		$client = \Cache::redis()->getClient();
-		$keys = $client->keys($this->getRedisPrefix().'*');
-
-		if($keys !== []) {
-			$client->del(...$keys);
-		}
-
 		parent::tearDown();
 
-	}
-
-	private function getRedisPrefix(): string {
-		return 'plant-community-tab-default-test-'.getmypid().':';
 	}
 
 	/**

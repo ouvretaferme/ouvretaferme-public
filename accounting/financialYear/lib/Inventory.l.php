@@ -288,9 +288,31 @@ Class InventoryLib extends InventoryCrud {
 
 		Inventory::model()->beginTransaction();
 
-		foreach($cInventoryPosted as $eInventoryPosted) {
+		if(self::lockFinancialYear($eFinancialYear) === FALSE) {
 
-			if(($eInventoryPosted['hash'] ?? NULL) !== NULL) {
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			Inventory::model()->commit();
+
+			throw new \FailAction('financialYear\Inventory::financialYearClosed');
+
+		}
+
+		// Le groupe à remplacer est celui que la ligne porte sous le verrou, et non celui que la page a lu : un
+		// enregistrement concurrent a pu le remplacer, ou créer la ligne d'un compte ajouté, entre-temps
+		$cInventoryLocked = self::getByFinancialYear($eFinancialYear);
+
+		foreach($cInventoryPosted as $accountLabel => $eInventoryPosted) {
+
+			if($cInventoryLocked->offsetExists($accountLabel)) {
+				$eInventoryPosted['id'] = $cInventoryLocked[$accountLabel]['id'];
+				$eInventoryPosted['hash'] = $cInventoryLocked[$accountLabel]['hash'];
+			} else {
+				// Retirée depuis la lecture de la page : la ligne se recrée, sinon ses écritures resteraient sans ligne qui les porte
+				$eInventoryPosted['id'] = NULL;
+				$eInventoryPosted['hash'] = NULL;
+			}
+
+			if($eInventoryPosted['hash'] !== NULL) {
 				\journal\OperationLib::deleteByHash($eInventoryPosted['hash']);
 			}
 
@@ -359,6 +381,22 @@ Class InventoryLib extends InventoryCrud {
 
 		Inventory::model()->beginTransaction();
 
+		if(self::lockFinancialYear($e['financialYear']) === FALSE) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			Inventory::model()->commit();
+
+			throw new \FailAction('financialYear\Inventory::financialYearClosed');
+
+		}
+
+		// Le groupe à retirer est celui que la ligne porte sous le verrou : un enregistrement concurrent a pu le remplacer
+		// depuis la lecture de la page, et ses écritures resteraient sinon sans ligne qui les rattrape
+		if(Inventory::model()->reloadForUpdate($e, ['hash']) === FALSE) {
+			Inventory::model()->commit();
+			return;
+		}
+
 		if($e['hash'] !== NULL) {
 			\journal\OperationLib::deleteByHash($e['hash']);
 		}
@@ -371,6 +409,35 @@ Class InventoryLib extends InventoryCrud {
 			'financialYear' => $e['financialYear'],
 			'accountLabel' => $e['accountLabel'],
 		]);
+
+	}
+
+	/**
+	 * Les lignes d'inventaire d'un exercice supprimé. À la différence de delete(), leurs écritures ne sont pas retirées :
+	 * un exercice qui a des écritures ne se supprime pas.
+	 */
+	public static function deleteByFinancialYear(FinancialYear $eFinancialYear): void {
+
+		Inventory::model()
+			->whereFinancialYear($eFinancialYear)
+			->delete();
+
+	}
+
+	/**
+	 * Sérialise les gestes qui remplacent les écritures d'inventaire d'un exercice, sur la ligne de l'exercice : deux
+	 * enregistrements simultanés supprimeraient chacun le même ancien groupe pour écrire le leur, et le stock serait
+	 * compté deux fois. La ligne d'inventaire ne suffit pas, celle d'un compte ajouté n'existant pas encore. Pris en
+	 * première lecture de la transaction, le verrou fait lire ensuite ce que le geste concurrent a validé.
+	 *
+	 * Le statut se relit dans ce verrou, que la clôture prend aussi : un exercice clos pendant l'attente ne reçoit
+	 * plus d'écriture de stock. Rend FALSE quand l'exercice n'en accepte plus (`FinancialYear::acceptAdd()`).
+	 */
+	private static function lockFinancialYear(FinancialYear $eFinancialYear): bool {
+
+		FinancialYear::model()->reloadForUpdate($eFinancialYear, ['status']);
+
+		return $eFinancialYear->acceptAdd();
 
 	}
 
@@ -468,7 +535,7 @@ Class InventoryLib extends InventoryCrud {
 			'date' => $eFinancialYear['endDate'],
 			'document' => $document,
 			'documentDate' => $eFinancialYear['endDate'],
-			'description' => $description,
+			'description' => \journal\OperationLib::cutDescription($description),
 			'amount' => $amount,
 			// Écriture d'inventaire : aucun règlement ne lui correspond.
 			'paymentDate' => NULL,

@@ -2,10 +2,10 @@
 namespace pass;
 
 /**
- * Réglée en entier depuis son panneau, une souscription d'abonnement est facturée (`PassLib::invoiceOnPayment()`), et le
- * panneau de règlement de la vente ne s'ouvre plus (`\selling\Sale::acceptUpdatePayment()`). La réponse ouvre donc la
- * vente au lieu de recharger : un panneau rendu seul (adresse directe, F5) se recharge comme une couche (`ajax.js`,
- * `ajaxReload`), et sa page aurait été refusée en « can not validate acceptUpdatePayment ».
+ * Réglée en entier depuis son panneau, une souscription d'abonnement n'est pas facturée, et le panneau de règlement de la
+ * vente s'ouvre encore (`\selling\Sale::acceptUpdatePayment()`) : la réponse le recharge, comme pour une vente
+ * ordinaire. Un panneau rendu seul (adresse directe, F5) se recharge comme une couche (`ajax.js`, `ajaxReload`), et sa
+ * page serait refusée en « can not validate acceptUpdatePayment » si la vente ne l'acceptait plus.
  *
  * Lancement : dev/test package=pass file=PaymentPanel
  */
@@ -31,22 +31,58 @@ class PaymentPanelTest extends PassFixtureTest {
 
 	}
 
-	public function testPaidOpensSale(): void {
+	public function testPaidReloads(): void {
 
 		$eSale = \selling\SaleLib::getById($this->subscribe($this->createOffer())['sale']['id']);
 
 		$action = $this->post($eSale, 10.0);
 
 		$this->assertTrue($action instanceof \FailAction, 'le règlement partiel est refusé');
-		$this->assertTrue(\selling\SaleLib::getById($eSale['id'])['invoice']->empty(), 'refusée, la souscription reste sans facture');
+		$this->assertTrue(\payment\PaymentTransactionLib::getAll($eSale)->empty(), 'et n\'est pas écrit');
 
 		$action = $this->post($eSale, $eSale['priceIncludingVat']);
 
-		$this->assertTrue(\selling\SaleLib::getById($eSale['id'])['invoice']->notEmpty(), 'réglée, la souscription est facturée');
-		$this->assertTrue($action instanceof \RedirectAction, 'la réponse ouvre la vente au lieu de recharger le panneau');
-		// Une réponse d'une autre classe n'a pas d'adresse à lire : le rouge de la ligne au-dessus suffit à la dire
-		$url = ($action instanceof \RedirectAction) ? new \ReflectionProperty($action, 'url')->getValue($action) : NULL;
-		$this->assertEquals(\selling\SaleUi::url($eSale).'?success=selling\\Sale::updatedPayment', $url, 'la réponse ouvre la vente elle-même');
+		$eSale = \selling\SaleLib::getById($eSale['id']);
+
+		$this->assertEquals([\selling\Sale::PAID, TRUE], [$eSale['paymentStatus'], $eSale['invoice']->empty()], 'réglée, la souscription n\'est pas facturée');
+		$this->assertEquals([\ReloadAction::class, 'Sale::updatedPayment'], $this->describeAction($action), 'le panneau se recharge');
+
+		$eSale['cPayment'] = \payment\PaymentTransactionLib::getAll($eSale);
+		$this->assertTrue($eSale->acceptUpdatePayment(), 'et s\'ouvre encore sur la vente réglée');
+
+	}
+
+	/** Ouvert depuis une fenêtre de l'import en comptabilité, le règlement y ramène au lieu de recharger le panneau. */
+	public function testPaidFromImportGoesBack(): void {
+
+		$eSale = \selling\SaleLib::getById($this->subscribe($this->createOffer())['sale']['id']);
+
+		$action = $this->post($eSale, $eSale['priceIncludingVat'], 'import');
+
+		$this->assertTrue($action instanceof \BackAction, 'le règlement rend la main à la fenêtre');
+		$this->assertEquals(\selling\Sale::PAID, \selling\SaleLib::getById($eSale['id'])['paymentStatus'], 'et la souscription est réglée');
+
+	}
+
+	/**
+	 * Le panneau ouvert par-dessus une fenêtre de l'import poste l'origine de son lien, et son envoi tel quel rend la main à
+	 * la fenêtre. Ouvert de la même façon sans origine, il n'en poste aucune et se recharge.
+	 */
+	public function testPanelPostsImportOrigin(): void {
+
+		$pay = function(array $get): array {
+
+			$eSale = \selling\SaleLib::getById($this->subscribe($this->createOffer())['sale']['id']);
+
+			$input = $this->readPanelForm($this->renderPanel('selling/sale', 'updatePayment', ['id' => (string)$eSale['id']] + $get, 'ajax'));
+			$action = $this->postSalePanel($this->payFirstLine($input, $eSale['priceIncludingVat']));
+
+			return [$input['origin'], $action::class, \selling\SaleLib::getById($eSale['id'])['paymentStatus']];
+
+		};
+
+		$this->assertEquals(['import', \BackAction::class, \selling\Sale::PAID], $pay(['origin' => 'import']), 'depuis l\'import, la main revient à la fenêtre');
+		$this->assertEquals(['', \ReloadAction::class, \selling\Sale::PAID], $pay([]), 'depuis la vente, le panneau se recharge');
 
 	}
 
@@ -71,7 +107,7 @@ class PaymentPanelTest extends PassFixtureTest {
 	}
 
 	// Le formulaire des règlements tel qu'il se poste, une ligne payée, joué par l'action de la page
-	private function post(\selling\Sale $eSale, float $amount): \Action {
+	private function post(\selling\Sale $eSale, float $amount, string $origin = ''): \Action {
 
 		$eMethod = \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer())->first();
 
@@ -83,6 +119,7 @@ class PaymentPanelTest extends PassFixtureTest {
 			'status' => [\payment\Payment::PAID],
 			'amountIncludingVat' => [$amount],
 			'paidAt' => [\Clock::date()],
+			'origin' => $origin,
 		];
 
 		$data = new \stdClass();

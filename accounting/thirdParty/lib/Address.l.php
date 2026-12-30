@@ -17,36 +17,21 @@ class AddressLib {
 
 	}
 
-	public static function isAddressUsed(string $electronicAddress): bool {
-
-		return (\selling\Invoice::model()
-			->or(
-				fn() => $this->whereCustomerElectronicAddress($electronicAddress),
-				fn() => $this->whereStructureElectronicAddress($electronicAddress),
-			)
-      ->count() > 0 or
-		\invoicing\Invoicing::model()
-			->or(
-				fn() => $this->whereBuyerElectronicAddress($electronicAddress),
-				fn() => $this->whereSellerElectronicAddress($electronicAddress),
-			)
-			->count() > 0 or
-		\selling\Customer::model()
-			->whereElectronicAddress($electronicAddress)
-			->count() > 0);
-
-
-	}
-
-	public static function areAdressesUsed(array $addresses): bool {
+	/**
+	 * Une adresse sert tant qu'une facture ou un client de la structure la porte, ou une facture électronique
+	 * de sa base. Les factures et les clients vivent dans la base commune, avec ceux de toutes les structures :
+	 * seule la borne écarte l'adresse qu'une autre structure a posée sur ses propres clients.
+	 */
+	public static function areAddressesUsed(\structure\Structure $eStructure, array $addresses): bool {
 
 		return (
 			\selling\Invoice::model()
+				->whereStructure($eStructure)
 				->or(
 					fn() => $this->whereCustomerElectronicAddress('IN', $addresses),
 					fn() => $this->whereStructureElectronicAddress('IN', $addresses),
 				)
-        ->count() > 0 or
+				->count() > 0 or
 			\invoicing\Invoicing::model()
 				->or(
 					fn() => $this->whereBuyerElectronicAddress('IN', $addresses),
@@ -54,6 +39,7 @@ class AddressLib {
 				)
 				->count() > 0 or
 			\selling\Customer::model()
+				->whereStructure($eStructure)
 				->whereElectronicAddress('IN', $addresses)
 				->count() > 0
 		);

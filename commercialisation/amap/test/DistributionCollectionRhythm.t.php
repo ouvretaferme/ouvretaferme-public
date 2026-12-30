@@ -30,21 +30,21 @@ class DistributionCollectionRhythmTest extends DistributionFixtureTest {
 			return;
 		}
 
-		$this->assertEquals(Producer::W1, DistributionLib::getCollectionFrequency($eStructure, NULL), 'sans date posée, le panneau s\'ouvre sur chaque semaine');
+		$this->assertEquals(Producer::W1, DistributionLib::getCollectionFrequency($eStructure, ConfigurationLib::readByStructure($eStructure), NULL), 'sans date posée, le panneau s\'ouvre sur chaque semaine');
 
 		$this->pose($eStructure, ['2027-02-04']);
 
-		$this->assertEquals(Producer::W1, DistributionLib::getCollectionFrequency($eStructure, '2027-02-04'), 'une seule date, sans écart à lire, ouvre sur chaque semaine');
+		$this->assertEquals(Producer::W1, DistributionLib::getCollectionFrequency($eStructure, ConfigurationLib::readByStructure($eStructure), '2027-02-04'), 'une seule date, sans écart à lire, ouvre sur chaque semaine');
 
 		$this->pose($eStructure, ['2027-02-11', '2027-02-18', '2027-02-25']);
 
-		$this->assertEquals(Producer::W1, DistributionLib::getCollectionFrequency($eStructure, DistributionLib::getLastDate($eStructure)), 'quatre jeudis de suite ouvrent sur chaque semaine');
+		$this->assertEquals(Producer::W1, DistributionLib::getCollectionFrequency($eStructure, ConfigurationLib::readByStructure($eStructure), DistributionLib::getLastDate($eStructure)), 'quatre jeudis de suite ouvrent sur chaque semaine');
 
 		// Plus d'un an après : seuls les jeudis un sur deux comptent. Lus avec les premiers, ni l'un ni
 		// l'autre rythme n'aurait la majorité des écarts (`ContractLib::getFrequency()`).
 		$this->pose($eStructure, ['2028-06-01', '2028-06-15', '2028-06-29', '2028-07-13']);
 
-		$this->assertEquals(Producer::W2, DistributionLib::getCollectionFrequency($eStructure, DistributionLib::getLastDate($eStructure)), 'l\'année qui finit à la dernière date ouvre sur toutes les 2 semaines');
+		$this->assertEquals(Producer::W2, DistributionLib::getCollectionFrequency($eStructure, ConfigurationLib::readByStructure($eStructure), DistributionLib::getLastDate($eStructure)), 'l\'année qui finit à la dernière date ouvre sur toutes les 2 semaines');
 
 		$action = $this->executePageAction('amap/distribution:createCollection', ['amap' => $eStructure['id']], 'GET');
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);

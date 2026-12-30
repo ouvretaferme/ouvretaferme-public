@@ -45,7 +45,17 @@ class SchoolPlaceTest extends \dev\TransactionTest {
 
 		// Le jardin et la planche qu'il crée prennent leur auteur dans la connexion
 		\user\ConnectionLib::setOnline(new \user\User(['id' => 1]));
-		$eZone = new Zone(['id' => 1, 'structure' => $eStructure]);
+		$eZone = new Zone([
+			'structure' => $eStructure,
+			'name' => 'Parcelle recentrée',
+			'area' => 10000,
+			'coordinates' => NULL,
+			'seasonFirst' => NULL,
+			'seasonLast' => NULL
+		]);
+
+		// Sans build(), qui vérifierait une saisie : place() ne lit que la géométrie
+		ZoneLib::create($eZone);
 
 		$ePlot = new Plot([
 			'zone' => $eZone,
@@ -55,7 +65,7 @@ class SchoolPlaceTest extends \dev\TransactionTest {
 			'coordinates' => self::CONTOUR
 		]);
 
-		// Sans build(), qui refuserait une parcelle d'une autre structure (`zone.owned`) : le décor ne porte pas de parcelle réelle, place() ne lit que la géométrie
+		// Sans build(), pour la même raison
 		PlotLib::create($ePlot);
 
 		$eDrawBed = new Draw([
@@ -68,7 +78,7 @@ class SchoolPlaceTest extends \dev\TransactionTest {
 			'angle' => 0.5
 		]);
 
-		// Sans build(), qui vérifierait la saison du jardin, pour la même raison
+		// Sans build(), qui vérifierait la saison du jardin
 		DrawLib::create($eDrawBed);
 
 		$result = \structure\SchoolLib::place($structure);

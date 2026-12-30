@@ -906,6 +906,22 @@
             {
                 "code": "valeur-sans-echo",
                 "line": 94
+            },
+            {
+                "code": "valeur-hors-chaine",
+                "line": 115
+            },
+            {
+                "code": "valeur-hors-chaine",
+                "line": 130
+            },
+            {
+                "code": "valeur-hors-chaine",
+                "line": 146
+            },
+            {
+                "code": "valeur-hors-chaine",
+                "line": 158
             }
         ],
         "refus-arguments": [

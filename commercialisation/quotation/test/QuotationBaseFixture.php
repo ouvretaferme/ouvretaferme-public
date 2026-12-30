@@ -108,7 +108,7 @@ trait QuotationBaseFixture {
 			'community' => new \structure\Structure(),
 			'sector' => $sector,
 			'name' => $name,
-			'production' => $production,
+			'production' => \reference\ProductionLib::getByFqn($production),
 			'position' => array_search($sector, array_keys(self::getSectorsBase()), TRUE),
 		]);
 

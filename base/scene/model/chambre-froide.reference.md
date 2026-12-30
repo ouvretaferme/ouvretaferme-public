@@ -36,4 +36,12 @@ Source : aucune photo. Les chambres froides préfabriquées des fromageries ferm
 
 ## Modèle
 
-`chambre-froide.js`, engendré par le skill `3d-batiment` depuis la fiche qu'il embarque : il se retouche par elle, jamais à la main. 292 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 5,87 m avec ce qui est posé autour, 3,13 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+`chambre-froide.js`, généré par Blender depuis `chambre-froide.blend` (skill 3d). 386 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 5,87 m avec ce qui est posé autour, 3,13 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une boite presque nue, une porte grise sans poignée ni cadre, aucun joint de panneau, un groupe froid sans contour, des caisses en blocs pleins.
+- Trait retenu : les joints des panneaux isolants et les cornières de tôle, la porte isotherme en saillie de 16 cm avec bâti, deux pentures, bas de tôle et poignée noire, le groupe froid cerné de gris avec une hélice à quatre pales, les caisses à claire-voie, posées de bout contre l'angle, à 80 cm du bâti de la porte.
+- Couleurs : les six d'avant. La porte passe du gris au blanc, dans un bâti gris.
+- Triangles 292 avant, 386 après, maximum 438.
+- Le toit est nervuré, sous un bandeau gris.
+- Source : cette fiche, aucune photo.

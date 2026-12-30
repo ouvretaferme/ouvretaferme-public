@@ -20,8 +20,9 @@ class TeamChannelLib {
 	const SECURITY = 'security';
 	const LAW = 'law';
 	const AID = 'aid';
+	const TRAINING = 'training';
 
-	const CHANNELS = [self::TEAM, self::MIGRATION, self::SECURITY, self::LAW, self::AID];
+	const CHANNELS = [self::TEAM, self::MIGRATION, self::SECURITY, self::LAW, self::AID, self::TRAINING];
 
 	// La longueur d'une description de bloc enrichi que le porteur accepte, en caractères.
 	const DESCRIPTION_LENGTH = 4096;
@@ -29,7 +30,7 @@ class TeamChannelLib {
 	private static ?\Closure $sender = NULL;
 
 	/**
-	 * Le porteur reçoit le contenu, les blocs et le salon, et rend TRUE quand le message est parti.
+	 * Le porteur reçoit le contenu, les blocs, le salon et l'attente, et rend TRUE quand le message est parti.
 	 */
 	public static function setSender(?\Closure $sender): void {
 		self::$sender = $sender;
@@ -41,9 +42,10 @@ class TeamChannelLib {
 
 	/**
 	 * @param array $embeds Blocs enrichis (titre, champs, couleur…)
-	 * @param string $channel Salon visé, TEAM, MIGRATION, SECURITY, LAW ou AID
+	 * @param string $channel Salon visé, TEAM, MIGRATION, SECURITY, LAW, AID ou TRAINING
+	 * @param ?int $timeout Secondes au plus pour l'envoi, quand une réponse l'attend. NULL laisse celle du porteur
 	 */
-	public static function send(string $content, array $embeds = [], string $channel = self::TEAM): bool {
+	public static function send(string $content, array $embeds = [], string $channel = self::TEAM, ?int $timeout = NULL): bool {
 
 		if(in_array($channel, self::CHANNELS, TRUE) === FALSE) {
 			throw new \Exception('Unknown team channel \''.$channel.'\'');
@@ -67,7 +69,7 @@ class TeamChannelLib {
 
 		}
 
-		return $sender($content, $embeds, $channel);
+		return $sender($content, $embeds, $channel, $timeout);
 
 	}
 

@@ -69,9 +69,8 @@ class AssetFormBodyApiTest extends \dev\ApiTest {
 			'economicAmortization' => 0,
 			'fiscalMode' => Asset::WITHOUT,
 			'fiscalDuration' => NULL,
-			'isExcess' => FALSE,
 			'acquisitionDate' => \Clock::date(),
-			'acquisitionVat' => TRUE,
+			'acquisitionVat' => FALSE,
 			'startDate' => \Clock::date(),
 			'resumeDate' => NULL,
 		]);

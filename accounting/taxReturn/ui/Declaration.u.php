@@ -379,10 +379,12 @@ class DeclarationUi {
 
 		$id = 'tax-return-box-'.$code;
 
-		$links = '';
+		$help = $this->getHelp($eFinancialYear, $code);
+
+		$links = ($help === NULL) ? '' : \main\QuickInlineUi::linked($id, $help, 'div', 'util-annotation');
 
 		if($case['isManual']) {
-			$links = \main\QuickInlineUi::linked($id, implode(' · ', [
+			$links .= \main\QuickInlineUi::linked($id, implode(' · ', [
 				s("Calcul {value}", ['value' => $this->getValue($code, $case['computed'], '0')]),
 				'<a data-ajax="'.ResultUi::urlUpdateCase($eStructure, $eFinancialYear).'" post-code="'.$code.'" post-value="">'.s("Revenir au calcul").'</a>',
 			]), 'div', 'font-sm');
@@ -431,6 +433,22 @@ class DeclarationUi {
 		];
 
 		return \util\TextUi::switch($attributes, $isOn, s("Oui"), s("Non"));
+
+	}
+
+	/**
+	 * L'aide d'une case, sous son libellé pendant sa saisie : le jour qu'attend chaque date de l'exercice, aux trois
+	 * formulaires, que rien dans la structure ne donne. L'ouverture porte sa condition : sans exercice précédent dans
+	 * Ouvretaferme, la structure a pu commencer des années plus tôt. La clôture n'a d'aide que pour une société : une
+	 * entreprise individuelle n'a ni associés ni liquidateur.
+	 */
+	protected function getHelp(\financialYear\FinancialYear $eFinancialYear, string $code): ?string {
+
+		return match($code) {
+			DeclarationLib::START, Form2065_2026Lib::START, Form2143_2026Lib::DECLARATION_START => s("Si votre activité a commencé pendant ce mois, indiquez le jour."),
+			DeclarationLib::END, Form2065_2026Lib::END, Form2143_2026Lib::DECLARATION_END => $eFinancialYear->isCompany() ? s("En cas de liquidation, indiquez le jour où les associés ont approuvé les comptes du liquidateur.") : NULL,
+			default => NULL,
+		};
 
 	}
 
@@ -584,7 +602,7 @@ class DeclarationUi {
 			DeclarationLib::DEP => s("Déjà déduite en FR de la 2139-B, elle ne compte pas dans le total de la colonne 2"),
 			DeclarationLib::LONG_EXEMPT => ($declaration['exemption'] === []) ? s("Retirée de la plus-value imposable.").' '.new ExemptionUi()->getConditions() : new ExemptionUi()->getNote($declaration['exemption']),
 			DeclarationLib::SHORT_EXEMPT => ($declaration['exemption'] === []) ? s("Déduite en FR de la 2139-B") : s("Au même taux, déduite en FR de la 2139-B"),
-			DeclarationLib::FOREIGN_ACCOUNTS => s("Ils se déclarent sur l'imprimé 3916, joint à la liasse"),
+			DeclarationLib::FOREIGN_ACCOUNTS => s("Déclarez-les sur l'imprimé 3916, à joindre à la liasse"),
 			DeclarationLib::GIFTS, DeclarationLib::RECEPTIONS => $this->getGeneralExpensesNote($code, $declaration['generalExpenses'][$code], $declaration['generalExpensesThresholds'][$code]),
 			DeclarationLib::SHORT_GAIN => ($unclassified > 0) ? p("Incomplet, sans la cession à classer", "Incomplet, sans les {value} cessions à classer", $unclassified) : NULL,
 			DeclarationLib::LONG_GAIN => ($unclassified > 0) ?

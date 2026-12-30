@@ -47,8 +47,8 @@ class ReadInterruptedTest extends TransactionTest {
 	/**
 	 * Le même modèle relit après un `break`, la première lecture encore ouverte, puis après une exception
 	 * levée dans la boucle de l'appelant. En lecture tamponnée sur les tâches du décor ; en lecture non
-	 * tamponnée sur les comptes, validés en base, que la connexion à part de `dbInstance()` voit hors de la
-	 * transaction du test.
+	 * tamponnée sur les comptes, validés en base, que la connexion à part d'une telle lecture voit hors de
+	 * la transaction du test.
 	 */
 	public function testReadAgainAfterBreakOrRaise(): void {
 
@@ -92,6 +92,40 @@ class ReadInterruptedTest extends TransactionTest {
 			}
 
 			$this->assertEquals(3, count(iterator_to_array($read($mModule), FALSE)), $case.' : le même modèle relit après une exception dans la boucle');
+
+		}
+
+	}
+
+	/**
+	 * Une lecture non tamponnée reçoit ses lignes une à une : la mémoire prise à la première ne dépend pas de leur nombre.
+	 */
+	public function testAnUnbufferedReadDoesNotHoldTheNextRows(): void {
+
+		// Les usages phytosanitaires du référentiel, une table que toute installation a remplie
+		if($this->assertDecorPresent(\reference\PhytoUsage::model()->count() >= 2000, '2 000 lignes à lire') === FALSE) {
+			return;
+		}
+
+		$weigh = function(bool $buffered, int $number): int {
+
+			$elements = new \reference\PhytoUsageModel()->select(['id'])->sort('id')->recordset($buffered)->getCollection(0, $number);
+			$before = memory_get_usage();
+
+			foreach($elements as $eElement) {
+				return memory_get_usage() - $before;
+			}
+
+		};
+
+		foreach(['tamponnée' => TRUE, 'non tamponnée' => FALSE] as $case => $buffered) {
+
+			// La première lecture charge aussi les classes
+			$weigh($buffered, 10);
+
+			$held = $weigh($buffered, 2000) - $weigh($buffered, 10);
+
+			$this->assertEquals($buffered, $held > 20000, $case.' : '.$held.' octets de plus à la première ligne quand la lecture en compte 2 000 au lieu de 10');
 
 		}
 

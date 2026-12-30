@@ -31,6 +31,8 @@ Flow:
   action: work\Action
   methods: json = PHP([])
   tools: json = PHP([])
+  toolsQuantity: ?json # Nombre par matériel de `tools`, {id: nombre}. Vide : aucun nombre saisi.
+  toolsRemoved: ?json # Matériel de `tools` que l'intervention retire au lieu de le poser, [id]. Sans nombre : tout. Vide : aucun retrait.
   products: json = PHP([])
   description: ?text16(1, null)
   fertilizer: ?json

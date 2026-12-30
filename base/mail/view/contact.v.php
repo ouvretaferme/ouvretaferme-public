@@ -4,7 +4,7 @@ new AdaptativeView('createCollection', function($data, PanelTemplate $t) {
 });
 
 new JsonView('export', function($data, AjaxTemplate $t) {
-	$t->qs('#contact-export')->innerHtml(new \mail\ContactUi()->getExport($data->eStructure, $data->cContact));
+	$t->qs('#contact-export')->innerHtml(new \mail\ContactUi()->getExport($data->eStructure, $data->cContact, $data->search));
 	$t->qs('#contact-export-link')->hide();
 });
 
@@ -12,8 +12,28 @@ new AdaptativeView('/optIn/{structure}/{checksum}', function($data, BaseTemplate
 
 	$form = new \util\FormUi();
 
-	$t->title = s("Recevoir les communications par e-mail d'un producteur");
+	$t->title = $data->isUnsubscribe ?
+		s("Ne plus recevoir ces e-mails") :
+		s("Recevoir les communications par e-mail d'un producteur");
 	$t->header = '<h1 id="contact-optin-title" class="text-center">'.$t->title.'</h1>';
+
+	if($data->isUnsubscribe) {
+
+		$h = $form->openAjax('/mail/contact:doUpdateOptInByEmail', ['id' => 'contact-optin', 'class' => 'util-page-public text-center']);
+			$h .= $form->hidden('id', $data->eStructure['id']);
+			$h .= $form->hidden('checksum', $data->checksum);
+			$h .= $form->hidden('input', $data->input);
+			$h .= $form->hidden('consent', 0);
+			$h .= '<h3>'.\structure\StructureUi::getRealLogo($data->eStructure, '3rem').'  '.encode($data->eStructure['name']).'</h3>';
+			$h .= '<p>'.s("Seule l'adresse qui a reçu l'e-mail sera désinscrite.").'</p>';
+			$h .= $form->submit(s("Me désinscrire"));
+		$h .= $form->close();
+
+		echo $h;
+
+		return;
+
+	}
 
 	$h = $form->openAjax('/mail/contact:doUpdateOptInByEmail', ['id' => 'contact-optin']);
 		$h .= $form->hidden('id', $data->eStructure['id']);
@@ -27,6 +47,7 @@ new AdaptativeView('/optIn/{structure}/{checksum}', function($data, BaseTemplate
 		$h .= '</div>';
 		if($data->input !== NULL) {
 			$h .= $form->hidden('input', $data->input);
+			$h .= $form->hidden('key', $data->key);
 			$h .= $form->group(
 				s("Votre adresse e-mail"),
 				encode($data->email)
@@ -57,12 +78,17 @@ new AdaptativeView('doUpdateOptInByEmail', function($data, AjaxTemplate $t) {
 
 	$h = '<div>';
 		$h .= '<div class="text-center">';
-			if($data->consent) {
+			if($data->consent and $data->isProven) {
 				$title = s("Votre abonnement a bien été enregistré !");
-				$h .= '<h3>'.s("Vous recevrez désormais les communications par e-mail de ce producteur.").'</h3>';
+				$h .= '<h3>'.s("{structure} vous enverra désormais ses communications par e-mail.", ['structure' => encode($data->eStructure['name'])]).'</h3>';
+			} else if($data->consent) {
+				// Le même texte que l'adresse ait refusé ou non, pour ne pas apprendre qui s'est désabonné
+				$title = s("Votre demande est enregistrée");
+				$h .= '<h3>'.s("{structure} vous enverra ses communications par e-mail, sauf si vous vous en êtes déjà désabonné.", ['structure' => encode($data->eStructure['name'])]).'</h3>';
+				$h .= '<p>'.s("Dans ce cas, réabonnez-vous depuis <link>les préférences de votre compte</link>.", ['link' => '<a href="/mail/contact:updateOptIn">']).'</p>';
 			} else {
 				$title = s("Votre désabonnement a bien été enregistré !");
-				$h .= '<h3>'.s("Vous ne recevrez plus de communication par e-mail de la part de ce producteur.").'</h3>';
+				$h .= '<h3>'.s("{structure} ne vous enverra plus de communication par e-mail.", ['structure' => encode($data->eStructure['name'])]).'</h3>';
 			}
 			$h .= '<br/><br/>';
 		$h .= '</div>';
@@ -74,12 +100,25 @@ new AdaptativeView('doUpdateOptInByEmail', function($data, AjaxTemplate $t) {
 
 });
 
+new AdaptativeView('get', function($data, PanelTemplate $t) {
+	return new \mail\ContactUi()->getPanel(\structure\Structure::getConnected(), $data->e);
+});
+
 new JsonView('doUpdateActive', function($data, AjaxTemplate $t) {
-	$t->qs('#contact-active-switch-'.$data->e['id'])->toggleSwitch('post-active', [TRUE, FALSE]);
+
+	// L'interrupteur est à la fois dans le tableau, que le téléphone masque, et dans la fiche ouverte par-dessus
+	$t->qsa('[data-reference="contact-active-switch-'.$data->e['id'].'"]')->toggleSwitch('post-active', [TRUE, FALSE]);
+
+	// La carte de la liste, au téléphone. Une cellule se remplit et ne se remplace pas : un `<td>` analysé hors de sa table
+	// se perdrait.
+	$t->qs('#contact-state-'.$data->e['id'])->innerHtml(\mail\ContactUi::getState(\structure\Structure::getConnected(), $data->e));
+	$t->qs('#contact-'.$data->e['id'].' > .util-list-swipe')->innerHtml(new \mail\ContactUi()->getSwipe($data->e));
+
 });
 
 new JsonView('doUpdateNewsletter', function($data, AjaxTemplate $t) {
-	$t->qs('#contact-newsletter-switch-'.$data->e['id'])->toggleSwitch('post-newsletter', [TRUE, FALSE]);
+	$t->qsa('[data-reference="contact-newsletter-switch-'.$data->e['id'].'"]')->toggleSwitch('post-newsletter', [TRUE, FALSE]);
+	$t->qs('#contact-details-'.$data->e['id'])->innerHtml(new \mail\ContactUi()->getDetails($data->e));
 });
 
 new AdaptativeView('updateOptIn', function($data, PanelTemplate $t) {

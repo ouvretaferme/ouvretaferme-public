@@ -26,6 +26,10 @@ class CustomerUi {
 		return '/amap/customer:retire?id='.$eCustomer['id'].'&origin='.$origin;
 	}
 
+	public static function urlRestore(\selling\Customer $eCustomer, string $origin): string {
+		return '/amap/customer:restore?id='.$eCustomer['id'].'&origin='.$origin;
+	}
+
 	public static function urlInvite(\selling\Customer $eCustomer): string {
 		return '/selling/customerInvite:create?customer='.$eCustomer['id'];
 	}
@@ -44,7 +48,7 @@ class CustomerUi {
 	 * (`$customersFound`), jetons et nom cherché compris. La page ne le pose pas (`NULL`) quand l'onglet
 	 * « Dans l'AMAP » dit déjà le même nombre.
 	 */
-	public function getTitle(\structure\Structure $eStructure, array $counts, ?int $customersFound, string $status, array $months, string $monthCurrent, int $level = 1, bool $help = FALSE): string {
+	public function getTitle(\structure\Structure $eStructure, array $counts, ?int $customersFound, string $status, array $months, string $monthCurrent, int $level = 1, bool $help = FALSE, string $omnibox = ''): string {
 
 		$title = s("Adhérents");
 
@@ -53,10 +57,6 @@ class CustomerUi {
 		}
 
 		$tools = HelpUi::getButton('customers', $help);
-
-		if($status === \selling\Customer::ACTIVE) {
-			$tools .= self::getSearchButton();
-		}
 
 		// La garde est celle des routes d'export (`page/csv.p.php`) : un lien offert à qui la route
 		// refuse ne mènerait qu'à un refus.
@@ -79,6 +79,7 @@ class CustomerUi {
 			$title.(($customersFound !== NULL) ? ' '.\main\DesignUi::getCounter($customersFound) : ''),
 			tools: $tools,
 			create: new \selling\Customer(['structure' => $eStructure])->acceptAmapCreate() ? \main\DesignUi::getCreateButton(self::urlCreate($eStructure), s("Ajouter un adhérent"), 'person-plus') : '',
+			search: $omnibox,
 			level: $level
 		);
 
@@ -88,19 +89,27 @@ class CustomerUi {
 	 * Ce qui reste à encaisser sur les cotisations dues de l'AMAP (`MembershipLib::getDueAmountByAmap()`),
 	 * que la vue pose dans la tête (`mainFigures`). Il ouvre le jeton « Cotisation à régler », dont la
 	 * colonne Reste dû fait la somme, et le dit choisi sous lui ; les autres jetons choisis restent posés.
-	 * Rien sans la fonctionnalité des adhésions (`NULL`).
+	 * Ce que doivent les anciens adhérents (`$amountRetired`) y est compris : il se dit à côté, et ouvre
+	 * leur onglet, où cette part se lit. Rien sans la fonctionnalité des adhésions (`NULL`), ni quand
+	 * tout est encaissé.
 	 */
-	public function getFigures(\structure\Structure $eStructure, ?float $amount, \Search $search): string {
+	public function getFigures(\structure\Structure $eStructure, ?float $amount, float $amountRetired, \Search $search): string {
 
-		if($amount === NULL) {
+		if($amount === NULL or $amount === 0.0) {
 			return '';
 		}
 
 		$selected = $search->get('membershipDue');
 
-		return \main\DesignUi::getFiguresLine([
-			\main\DesignUi::getFiguresLineItem(\util\TextUi::money($amount), s("à encaisser"), self::urlWithout($eStructure, $search, 'membershipDue'), $selected ? 'selected' : '')
-		], layout: 'card');
+		$figures = [
+			\main\DesignUi::getFiguresLineItem(\util\TextUi::money($amount), s("de cotisations à encaisser"), self::urlWithout($eStructure, $search, 'membershipDue'), $selected ? 'selected' : '')
+		];
+
+		if($amountRetired > 0.0) {
+			$figures[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($amountRetired), s("dont anciens adhérents"), self::urlListByStatus($eStructure, \selling\Customer::INACTIVE));
+		}
+
+		return \main\DesignUi::getFiguresLine($figures, layout: 'card');
 
 	}
 
@@ -124,17 +133,12 @@ class CustomerUi {
 
 	}
 
-	/** La loupe du titre, qui ouvre le formulaire de recherche (`getSearch()`). */
-	public static function getSearchButton(): string {
-		return '<a '.attr('onclick', 'Lime.Search.toggle("#amap-customer-search")').' class="btn btn-only-icon btn-outline-secondary">'.\Asset::icon('search').'</a>';
-	}
-
 	/**
-	 * Le formulaire de recherche de « Dans l'AMAP », forme de `selling\CustomerUi::getSearch()`. Replié
-	 * tant qu'aucun nom n'est cherché, la loupe du titre l'ouvre. Les jetons choisis (`getWithout()`)
-	 * restent posés sous le nom cherché, y compris quand on l'efface.
+	 * La recherche de « Dans l'AMAP », dans la tête, sur la forme de la liste des clients
+	 * (`selling\CustomerUi::getOmnibox()`). Les jetons choisis (`getWithout()`) restent posés sous le nom
+	 * cherché, y compris quand on l'efface : l'adresse de la liste les porte.
 	 */
-	public function getSearch(\structure\Structure $eStructure, array $counts, string $status, \Search $search): string {
+	public function getOmnibox(\structure\Structure $eStructure, array $counts, string $status, \Search $search): string {
 
 		if(
 			$status === \selling\Customer::INACTIVE or
@@ -143,27 +147,14 @@ class CustomerUi {
 			return '';
 		}
 
-		$form = new \util\FormUi();
-
-		$url = \structure\StructureUi::urlAmapCustomers($eStructure);
-
-		$h = '<div id="amap-customer-search" class="util-block-search '.($search->empty(['status', ...CustomerLib::WITHOUT]) ? 'hide' : '').'">';
-
-			$h .= $form->openAjax($url, ['method' => 'get', 'class' => 'util-search']);
-				$h .= $form->searchField($form->text('name', $search->get('name'), ['placeholder' => s("Nom de l'adhérent")]), s("Nom"));
-				$query = [];
-				foreach(CustomerLib::WITHOUT as $filter) {
-					if($search->get($filter)) {
-						$h .= $form->hidden($filter, 1);
-						$query[$filter] = 1;
-					}
-				}
-				$h .= $form->searchSubmit($url.($query === [] ? '' : '?'.http_build_query($query)), TRUE);
-			$h .= $form->close();
-
-		$h .= '</div>';
-
-		return $h;
+		return \main\OmniboxUi::getFromSearch(
+			new \Search(['name' => $search->get('name')]),
+			[
+				['name' => 'name', 'group' => s("Nom"), 'text' => s("Adhérents nommés {value}", '{value}')]
+			],
+			self::urlFilters($eStructure, $search),
+			placeholder: s("Nom")
+		);
 
 	}
 
@@ -175,7 +166,11 @@ class CustomerUi {
 	 * même adhérent peut manquer de deux choses, donc les nombres se recoupent et la rangée n'a pas de
 	 * total. Les jetons se cumulent : un clic ajoute ou retire le sien, sans toucher aux autres ni au
 	 * nom cherché, et le nombre d'un jeton reste celui de son filtre seul ; la liste dit dans son titre
-	 * combien d'adhérents elle montre. « Tout afficher » retire tout, nom compris.
+	 * combien d'adhérents elle montre. Les jetons choisis passent en tête : au téléphone, la rangée glisse, et
+	 * un jeton choisi hors de l'écran laisserait la liste filtrée sans que rien ne le dise. « Tout afficher »
+	 * retire tout, nom compris. Un jeton qui ne trouve
+	 * personne reste caché tant qu'il n'est pas choisi : la réponse d'une adresse écrite dans la liste le
+	 * montre ou le cache avec son nombre (`doUpdateEmail`).
 	 */
 	public function getWithout(\structure\Structure $eStructure, array $counts, string $status, \Search $search, array $without): string {
 
@@ -194,17 +189,30 @@ class CustomerUi {
 			'withoutEmail' => s("Sans adresse e-mail")
 		];
 
-		$h = '<span class="util-annotation">'.p("Parmi {value} adhérent", "Parmi les {value} adhérents", $counts[\selling\Customer::ACTIVE]).'</span>';
+		$withoutShown = array_filter($without, fn(int $count, string $filter) => ($count > 0 or $search->get($filter)), ARRAY_FILTER_USE_BOTH);
 
-		foreach(array_keys($without) as $filter) {
-			$h .= \main\DesignUi::getChip('a', $labels[$filter].' '.\main\DesignUi::getCounter($without[$filter]), $search->get($filter), ['link'], attributes: ['href' => self::urlWithout($eStructure, $search, $filter), 'id' => self::getWithoutId($filter)]);
+		$h = ($withoutShown === []) ? '' : '<span class="util-annotation hide-md-down">'.p("Parmi {value} adhérent", "Parmi les {value} adhérents", $counts[\selling\Customer::ACTIVE]).'</span>';
+
+		$selected = array_filter(array_keys($without), fn(string $filter) => $search->get($filter));
+
+		foreach([...$selected, ...array_diff(array_keys($without), $selected)] as $filter) {
+			$h .= \main\DesignUi::getChip('a', $labels[$filter].' '.\main\DesignUi::getCounter($without[$filter]), $search->get($filter), ['link'], class: array_key_exists($filter, $withoutShown) ? '' : 'hide', attributes: ['href' => self::urlWithout($eStructure, $search, $filter), 'id' => self::getWithoutId($filter)]);
 		}
 
 		if($search->empty(['name', 'status']) === FALSE) {
 			$h .= '<a href="'.\structure\StructureUi::urlAmapCustomers($eStructure).'">'.s("Tout afficher").'</a>';
 		}
 
-		return \main\DesignUi::getChips($h, class: 'mb-1');
+		return \main\DesignUi::getChips($h, layout: 'scroll', class: 'mb-1');
+
+	}
+
+	/** L'adresse de la liste sous les seuls jetons choisis, sans le nom cherché. */
+	private static function urlFilters(\structure\Structure $eStructure, \Search $search): string {
+
+		$query = array_fill_keys(array_filter(CustomerLib::WITHOUT, fn(string $filter) => $search->get($filter)), 1);
+
+		return \structure\StructureUi::urlAmapCustomers($eStructure).($query === [] ? '' : '?'.http_build_query($query));
 
 	}
 
@@ -270,8 +278,9 @@ class CustomerUi {
 	 * dû se lit en face du nom, la période, l'état et le moyen sur la seconde rangée, et chaque repère
 	 * qui a une valeur sur sa propre rangée dessous (`util-table-stack-block`).
 	 *
-	 * Les anciens adhérents ont la même liste, sans colonne facultative : leur nom, et « Réintégrer »
-	 * à la place de la roue. Au téléphone, la carte ouvre la fiche, où « Réintégrer » est le geste de tête.
+	 * Les anciens adhérents ont la même liste, sans autre colonne facultative que celles du règlement
+	 * quand l'un d'eux doit encore sa cotisation : leur nom, et « Réintégrer » à côté des gestes de
+	 * règlement. Au téléphone, la carte ouvre la fiche, où « Réintégrer » est le geste de tête.
 	 *
 	 * `$membershipCreate` ouvre aussi le renouvellement : renouveler et enregistrer sont deux gestes
 	 * d'une même permission (`MembershipLib::isCreatable()`).
@@ -365,7 +374,7 @@ class CustomerUi {
 					$h .= '<div>'.s("Permanence").'</div>';
 				}
 				if($has('absences')) {
-					$h .= '<div>'.s("Absences à venir").'</div>';
+					$h .= '<div class="amap-customers-absent">'.s("Absences à venir").'</div>';
 				}
 				$h .= '<div></div>';
 			$h .= '</div>';
@@ -373,6 +382,11 @@ class CustomerUi {
 			foreach($cCustomer as $key => $eCustomer) {
 
 				$batch = $batches[$key];
+
+				// La cotisation réglée et son moyen sont l'état attendu : au téléphone ils se lisent sur la fiche, et le
+				// rang ne dit que ce qui reste à faire (skill ui, règle 4).
+				$pending = ($has('payment') and ($eCustomer['membershipPayment'] === Membership::PAYMENT_DUE or $eCustomer['membershipOverpaid'] !== NULL));
+				$settled = $pending ? '' : ' class="hide-sm-down"';
 
 				$h .= '<div class="util-table-row util-table-row-open">';
 					if($select) {
@@ -386,26 +400,38 @@ class CustomerUi {
 						$h .= '<div>'.self::getPeriod($eCustomer['eMembership'], $eCustomer['eMembershipNext']).'</div>';
 					}
 					if($has('payment')) {
-						$h .= '<div>'.self::getPayment($eCustomer['membershipPayment']).'</div>';
+						$h .= '<div'.$settled.'>';
+							$h .= self::getPayment($eCustomer['membershipPayment']);
+							if($eCustomer['membershipOverpaid'] !== NULL) {
+								$h .= '<div class="util-annotation">'.s("{value} de trop", \util\TextUi::money($eCustomer['membershipOverpaid'])).'</div>';
+							}
+						$h .= '</div>';
 					}
 					if($has('method')) {
-						$h .= '<div>'.encode(\payment\MethodUi::getName($eCustomer['membershipMethod']) ?? '').'</div>';
+						$h .= '<div'.$settled.'>'.implode(', ', $eCustomer['cMembershipMethod']->makeArray(fn(\payment\Method $eMethod) => \payment\MethodUi::getName($eMethod))).'</div>';
 					}
 					// Le reste dû se lit en face du nom au téléphone (`util-table-stack-action`).
 					if($has('remaining')) {
 						$h .= '<div class="text-end util-table-stack-action">'.self::getRemaining($eCustomer).'</div>';
 					}
 					// Avec le règlement, chaque repère qui a une valeur prend sa propre rangée au téléphone, sous la
-					// période et l'état (`util-table-stack-block`) ; un repère vide n'en prend pas.
-					$landmark = fn(string $value, string $label = '') => '<div'.(($has('payment') and $value !== '') ? ' class="util-table-stack-block"' : '').($label !== '' ? ' data-label="'.$label.'"' : '').'>'.$value.'</div>';
+					// période et l'état (`util-table-stack-block`) ; un repère vide n'en prend pas. Les contrats suivent
+					// la période sur sa rangée quand rien n'y dit le règlement.
+					$landmark = function(string $value, string $label = '', bool $block = TRUE, string $class = '') use($has): string {
+
+						$classes = array_filter([($block and $has('payment') and $value !== '') ? 'util-table-stack-block' : '', $class]);
+
+						return '<div'.($classes === [] ? '' : ' class="'.implode(' ', $classes).'"').($label === '' ? '' : ' data-label="'.$label.'"').'>'.$value.'</div>';
+
+					};
 					if($has('contracts')) {
-						$h .= $landmark($this->getContracts($eCustomer['cProducer'], $eCustomer['contracts']));
+						$h .= $landmark($this->getContracts($eCustomer['cProducer'], $eCustomer['contracts']), block: $pending);
 					}
 					if($has('duties')) {
 						$h .= $landmark($this->getVolunteerNext($eCustomer['eVolunteerNext']), s("Permanence"));
 					}
 					if($has('absences')) {
-						$h .= $landmark($this->getAbsentDates($eCustomer['cDistributionAbsent']), s("Absent"));
+						$h .= $landmark($this->getAbsentDates($eCustomer['cDistributionAbsent']), s("Absent"), class: 'amap-customers-absent');
 					}
 					// Le chevron n'a pas de jumeau : au bureau, le nom ouvre la même fiche. Le CSS ne peut pas le tirer de ce lien,
 					// `util-table-row-open` couvre le rang depuis `.util-table-stack-action > a`, et un `a` ne peut pas envelopper la case.
@@ -414,11 +440,13 @@ class CustomerUi {
 					$h .= '<div class="hide-md-up util-table-stack-action'.($has('remaining') ? ' util-table-stack-action-below' : '').'"><a href="'.self::url($eCustomer).'">'.\Asset::icon('chevron-right').'</a></div>';
 					$h .= '<div class="text-end hide-sm-down">';
 						if($retired === FALSE) {
-							$h .= $this->getUpdate($eCustomer, $membershipCreate, withInvite: TRUE, origin: 'list', eConfiguration: $payment ? $eConfiguration : new Configuration());
+							$h .= $this->getUpdate($eCustomer, $membershipCreate, $payment ? $eConfiguration : new Configuration());
 						} else if($eCustomer->assertUpdate() and $eCustomer->acceptAmapRestore()) {
-							$h .= $this->getRestore($eCustomer, 'list', 'btn-outline-primary');
+							$h .= $this->getRestore($eCustomer, 'list', 'btn-outline-primary', $eConfiguration->empty() ? 0.0 : $eCustomer['membershipDropped']);
+							$h .= $eConfiguration->empty() ? '' : ' '.$this->getUpdateRetired($eCustomer, $eConfiguration);
 						}
 					$h .= '</div>';
+					$h .= \main\DesignUi::getListSwipe($this->getSwipe($eCustomer, $eConfiguration->notEmpty()), 'div');
 				$h .= '</div>';
 
 			}
@@ -464,8 +492,8 @@ class CustomerUi {
 	}
 
 	/**
-	 * L'état du règlement, celui de la colonne Règlement et de la tête de la fiche. Une cotisation à
-	 * régler attend le bureau et reste une pastille ; une cotisation réglée se lit en texte au téléphone.
+	 * L'état du règlement, celui de la colonne Règlement. Une cotisation à régler attend le bureau et reste
+	 * une pastille ; une cotisation réglée se lit en texte au téléphone.
 	 */
 	private static function getPayment(?string $payment): string {
 
@@ -474,6 +502,17 @@ class CustomerUi {
 			Membership::PAYMENT_PAID => '<span class="badge badge-dot badge-success badge-text-sm-down">'.s("Réglée").'</span>',
 			Membership::PAYMENT_NONE => '<span class="color-muted">'.s("Sans cotisation").'</span>',
 			NULL => ''
+		};
+
+	}
+
+	/** Le même état en tête de la fiche, où aucune colonne ne dit que c'est celui de la cotisation. */
+	private static function getPaymentNamed(string $payment): string {
+
+		return match($payment) {
+			Membership::PAYMENT_DUE => '<span class="badge badge-dot badge-warning">'.s("Cotisation à régler").'</span>',
+			Membership::PAYMENT_PAID => '<span class="badge badge-dot badge-success badge-text-sm-down">'.s("Cotisation réglée").'</span>',
+			Membership::PAYMENT_NONE => self::getPayment($payment)
 		};
 
 	}
@@ -598,6 +637,10 @@ class CustomerUi {
 			$batch[] = 'accept-pay';
 		}
 
+		if($payment and self::asksMembershipMethod($eCustomer)) {
+			$batch[] = 'ask-method';
+		}
+
 		if($payment and self::acceptMembershipMethod($eCustomer)) {
 			$batch[] = 'accept-method';
 		}
@@ -617,15 +660,31 @@ class CustomerUi {
 
 	/**
 	 * « Marquer réglées » sur un adhérent : chacune de ses cotisations dues se marque réglée d'ici
-	 * (`Membership::acceptPay()`), sinon l'écriture refuserait le lot. Lu sur ce que la liste a préparé
+	 * (`Membership::acceptPay()`), ou le fait avec un moyen à choisir (`Membership::acceptPayMethod()`), sinon l'écriture refuserait le lot. Lu sur ce que la liste a préparé
 	 * (`MembershipLib::fillPaymentForCustomers()`), que seule la liste « Dans l'AMAP » lit.
 	 */
 	private static function acceptMembershipPay(\selling\Customer $eCustomer): bool {
 
 		return (
 			$eCustomer['cMembershipDue']->notEmpty() and
-			$eCustomer['cMembershipDue']->contains(fn(Membership $eMembership) => $eMembership->acceptPay() === FALSE) === FALSE
+			$eCustomer['cMembershipDue']->contains(fn(Membership $eMembership) => (
+				$eMembership->acceptPay() === FALSE and
+				($eMembership->acceptPayMethod() === FALSE or $eMembership['eConfiguration']->getMethodsPay()->empty())
+			)) === FALSE
 		);
+
+	}
+
+	/**
+	 * L'adhérent doit une cotisation sans moyen connu : « Marquer réglée » le demande, ou, dans une AMAP qui n'en
+	 * accepte aucun, laisse la place au chemin de ses réglages.
+	 */
+	private static function asksMembershipMethod(\selling\Customer $eCustomer): bool {
+
+		return $eCustomer['cMembershipDue']->contains(fn(Membership $eMembership) => (
+			$eMembership->acceptPayMethod() and
+			(self::acceptMembershipPay($eCustomer) or $eMembership['eConfiguration']->hasMethodManual() === FALSE)
+		));
 
 	}
 
@@ -663,13 +722,13 @@ class CustomerUi {
 
 		$menu .= $list ? $this->getBatchEmail($eStructure, $count('accept-email')) : '';
 
-		$menu .= '<a data-ajax="/amap/customer:doInviteCollection" data-confirm="'.s("Les adhérents sélectionnés recevront l'e-mail qui les invite à créer leur compte. Voulez-vous continuer ?").'" data-batch-test="accept-invite" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
+		$menu .= '<a data-ajax="/amap/customer:doInviteCollection" data-confirm="'.s("Envoyer l'invitation aux adhérents sélectionnés ? Chacun reçoit un e-mail pour créer son compte.").'" data-batch-test="accept-invite" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
 			$menu .= \Asset::icon('envelope');
 			$menu .= self::getBatchLabel(s("Envoyer l'invitation"), $count('accept-invite'));
 		$menu .= '</a>';
 
 		if($membershipCreate) {
-			$menu .= '<a data-ajax="/amap/customer:doRenewCollection" data-confirm="'.s("Vous allez enregistrer une nouvelle adhésion pour les adhérents sélectionnés, à la suite de celle qui arrive à son terme et au tarif de leur adhésion précédente, avec sa cotisation à régler. Voulez-vous continuer ?").'" data-batch-test="accept-renew" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
+			$menu .= '<a data-ajax="/amap/customer:doRenewCollection" data-confirm="'.s("Renouveler l'adhésion des adhérents sélectionnés ? Chacun aura une cotisation à régler, au tarif de sa précédente adhésion.").'" data-batch-test="accept-renew" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
 				$menu .= \Asset::icon('arrow-repeat');
 				$menu .= self::getBatchLabel(s("Renouveler l'adhésion"), $count('accept-renew'));
 			$menu .= '</a>';
@@ -689,15 +748,41 @@ class CustomerUi {
 
 	/**
 	 * Les gestes de règlement de la barre. « Marquer réglées » règle aujourd'hui toutes les cotisations
-	 * dues des adhérents cochés, sous le moyen que chaque ligne montre (`Membership::getPayMethod()`).
+	 * dues des adhérents cochés, sous le moyen que chaque ligne montre (`Membership::getPayMethod()`). Dès
+	 * qu'une cotisation cochée n'en a pas, le même geste s'ouvre sur les moyens à choisir
+	 * (`AmapCustomer.changeSelection()` montre une forme ou l'autre), et une AMAP qui n'en accepte aucun lit le
+	 * chemin de ses réglages.
 	 * « Changer le moyen de règlement » n'a rien à proposer sans un moyen qui se pose à la main.
 	 */
 	private function getBatchPay(Configuration $eConfiguration, \Closure $count): string {
 
-		$h = '<a data-ajax="/amap/customer:doPayMembershipCollection" data-confirm="'.s("Vous notez réglées aujourd'hui les cotisations des adhérents sélectionnés, avec le moyen de règlement que montre la liste. Voulez-vous continuer ?").'" data-batch-test="accept-pay" data-batch-contains="post" data-batch-not-contains="hide" class="batch-item">';
+		$h = '<a data-ajax="/amap/customer:doPayMembershipCollection" data-confirm="'.s("Marquer réglées aujourd'hui les cotisations des adhérents sélectionnés, chacune avec son moyen de règlement ?").'" data-batch-test="accept-pay" data-batch-contains="post" data-batch-not-contains="hide" data-pay-method="known" class="batch-item">';
 			$h .= \Asset::icon('check-lg');
 			$h .= self::getBatchLabel(s("Marquer réglées"), $count('accept-pay'));
 		$h .= '</a>';
+
+		if($eConfiguration->hasMethodManual() === FALSE) {
+
+			$h .= '<a href="'.ConfigurationUi::urlMembership($eConfiguration['amap']).'" data-batch-test="ask-method" data-batch-not-contains="hide" class="batch-item">';
+				$h .= \Asset::icon('gear-fill');
+				$h .= '<span>'.s("Choisir les moyens de règlement acceptés").'</span>';
+			$h .= '</a>';
+
+		} else {
+
+			$h .= '<a data-dropdown="top-start" data-batch-test="accept-pay" data-batch-not-contains="hide" data-pay-method="ask" class="batch-item">';
+				$h .= \Asset::icon('check-lg');
+				$h .= self::getBatchLabel(s("Marquer réglées"), $count('accept-pay'));
+			$h .= '</a>';
+
+			$h .= '<div class="dropdown-list">';
+				$h .= '<div class="dropdown-title">'.s("Moyen de règlement reçu").'</div>';
+				foreach($eConfiguration->getMethodsPay() as $eMethod) {
+					$h .= '<a data-ajax="/amap/customer:doPayMembershipCollection" data-batch-test="accept-pay" data-batch-contains="post" post-method="'.$eMethod['id'].'" data-confirm="'.s("Marquer réglées aujourd'hui les cotisations des adhérents sélectionnés ? Celles qui ont déjà un moyen de règlement le gardent.").'" class="dropdown-item">'.\payment\MethodUi::getName($eMethod).'</a>';
+				}
+			$h .= '</div>';
+
+		}
 
 		if($eConfiguration->hasMethodManual()) {
 
@@ -892,7 +977,7 @@ class CustomerUi {
 				? \main\QuickInlineUi::action(s("Ajouter une adresse e-mail"))
 				: \main\QuickInlineUi::open('<span class="text-break">'.encode($eCustomer['email']).'</span>');
 		} else {
-			$view = \main\QuickInlineUi::action(s("sans adresse e-mail"));
+			$view = \main\QuickInlineUi::action(s("Ajouter une adresse e-mail"));
 		}
 
 		return \main\QuickInlineUi::get(
@@ -934,15 +1019,30 @@ class CustomerUi {
 	/**
 	 * `origin` dit à l'action d'où part le geste : réintégrer le dernier retiré depuis l'onglet des
 	 * retirés mène à la liste, depuis la fiche la recharge.
+	 *
+	 * Avec une adresse e-mail, le geste passe par le panneau qui demande s'il faut prévenir l'adhérent (`restore()`).
+	 * Sans adresse, il ne se confirme que s'il abandonne une cotisation (`$dropped`) : le montant quitte « à encaisser »
+	 * avec lui, et plus aucun écran ne le demande.
 	 */
-	protected function getRestore(\selling\Customer $eCustomer, string $origin, string $btn): string {
-		return '<a data-ajax="/amap/customer:doRestore" post-id="'.$eCustomer['id'].'" post-origin="'.$origin.'" class="btn '.$btn.'">'.s("Réintégrer").'</a>';
+	protected function getRestore(\selling\Customer $eCustomer, string $origin, string $btn, float $dropped): string {
+
+		if($eCustomer['email'] !== NULL) {
+			return '<a href="'.self::urlRestore($eCustomer, $origin).'" class="btn '.$btn.'">'.s("Réintégrer").'</a>';
+		}
+
+		$confirm = ($dropped > 0.0) ? ' data-confirm="'.s("Réintégrer {name} ? Sa cotisation, qui reste à régler pour {amount}, ne sera plus demandée.", [
+			'name' => encode($eCustomer->getName()),
+			'amount' => \util\TextUi::money($dropped)
+		]).'"' : '';
+
+		return '<a data-ajax="/amap/customer:doRestore" post-id="'.$eCustomer['id'].'" post-origin="'.$origin.'"'.$confirm.' class="btn '.$btn.'">'.s("Réintégrer").'</a>';
+
 	}
 
 	/**
 	 * L'état du compte sur la fiche : l'invitation de la liste (`getInviteBadge()`), avec sa date, et son
 	 * adresse quand elle n'est plus celle de la fiche. Le compte rattaché, la liste le dit par le disque
-	 * qui suit le nom (`getName()`), la fiche par « Compte créé ». Une invitation expirée se lit sur la
+	 * qui suit le nom (`getName()`), la fiche par « Rattaché ». Une invitation expirée se lit sur la
 	 * fiche, et « Inviter » revient avec elle dans la roue.
 	 *
 	 * Rien ne dit « sans compte » : le bureau ne sait pas si l'adresse a déjà un compte, et ne doit pas
@@ -951,7 +1051,7 @@ class CustomerUi {
 	protected function getAccount(\selling\Customer $eCustomer): string {
 
 		if($eCustomer['user']->notEmpty()) {
-			return s("Compte créé");
+			return s("Rattaché");
 		}
 
 		$eInvite = $eCustomer['invite'];
@@ -1035,41 +1135,70 @@ class CustomerUi {
 	}
 
 	/**
-	 * La roue, de la ligne comme de la fiche, forme de `selling\CustomerUi::getUpdate()`. Ses entrées
-	 * ouvrent des actions gardées comme la modification de la fiche. L'invitation y est, sur la ligne
-	 * comme sur la fiche, quand l'adhérent peut la recevoir ; plusieurs adhérents s'invitent depuis la
-	 * barre de sélection. `$origin` nomme l'écran où mène la sortie de l'AMAP ouverte en page entière.
+	 * Le plateau du glissé, au téléphone, où la roue est cachée : les deux gestes que la liste sert à relancer,
+	 * la cotisation notée réglée quand son moyen est connu et l'invitation à ouvrir le compte, sous les gardes
+	 * de la roue. Les autres restent sur la fiche. Un ancien adhérent garde le premier tant qu'il doit sa
+	 * cotisation (`getUpdateRetired()`), et `isInvitable()` lui ferme le second.
+	 */
+	private function getSwipe(\selling\Customer $eCustomer, bool $payment): string {
+
+		if($eCustomer->assertUpdate() === FALSE) {
+			return '';
+		}
+
+		$h = '';
+
+		if($payment and self::asksMembershipMethod($eCustomer) === FALSE and self::acceptMembershipPay($eCustomer)) {
+			$h .= \main\DesignUi::getListSwipeAction('check-lg', s("Marquer réglée"), 'success', self::getPayAttributes($eCustomer));
+		}
+
+		if(self::isInvitable($eCustomer)) {
+			$h .= \main\DesignUi::getListSwipeAction('envelope', s("Inviter"), 'secondary', attr('href', self::urlInvite($eCustomer)));
+		} else if(self::isResendable($eCustomer)) {
+			$h .= \main\DesignUi::getListSwipeAction('envelope', s("Renvoyer l'invitation"), 'secondary', attr('href', self::urlInvite($eCustomer)));
+		}
+
+		return $h;
+
+	}
+
+	/** « Marquer réglée » sur les cotisations dues d'un adhérent dont le moyen est connu, à la date du jour. */
+	private static function getPayAttributes(\selling\Customer $eCustomer): string {
+
+		$confirm = p("Noter la cotisation réglée aujourd'hui ?", "Noter les {value} cotisations réglées aujourd'hui ?", $eCustomer['cMembershipDue']->count());
+
+		return 'data-ajax="/amap/customer:doPayMembershipCollection" post-ids="'.$eCustomer['id'].'" data-confirm="'.$confirm.'"';
+
+	}
+
+	/**
+	 * La roue d'une ligne, forme de `selling\CustomerUi::getUpdate()` ; la fiche a les mêmes gestes en disques
+	 * (`getActions()`). Ses entrées ouvrent des actions gardées comme la modification de la fiche.
+	 * L'invitation y est quand l'adhérent peut la recevoir ; plusieurs adhérents s'invitent depuis la barre
+	 * de sélection.
 	 *
-	 * Sur la liste, qui a lu le règlement, `$eConfiguration` (`MembershipLib::getPayConfiguration()`)
+	 * Quand la liste a lu le règlement, `$eConfiguration` (`MembershipLib::getPayConfiguration()`)
 	 * ouvre les gestes de l'adhésion retenue : marquer réglées ses cotisations dues, en changer le moyen,
 	 * modifier ou supprimer l'adhésion. Un geste fermé par l'état de l'adhésion reste une entrée
 	 * désactivée qui dit pourquoi, comme sur la roue de chaque adhésion de la fiche
 	 * (`MembershipUi::getHistory()`).
 	 */
-	protected function getUpdate(\selling\Customer $eCustomer, bool $membershipCreate, bool $withInvite, string $origin, Configuration $eConfiguration = new Configuration()): string {
+	protected function getUpdate(\selling\Customer $eCustomer, bool $membershipCreate, Configuration $eConfiguration): string {
 
 		if($eCustomer->assertUpdate() === FALSE) {
 			return '';
 		}
 
 		$items = '<a href="'.self::urlUpdate($eCustomer).'" class="dropdown-item">'.s("Modifier ses coordonnées").'</a>';
-		if($withInvite) {
-			if(self::isInvitable($eCustomer)) {
-				$items .= '<a href="'.self::urlInvite($eCustomer).'" class="dropdown-item">'.s("Inviter à rejoindre l'AMAP").'</a>';
-			} else if(self::isResendable($eCustomer)) {
-				$items .= '<a href="'.self::urlInvite($eCustomer).'" class="dropdown-item">'.s("Renvoyer l'invitation").'</a>';
-			}
+		if(self::isInvitable($eCustomer)) {
+			$items .= '<a href="'.self::urlInvite($eCustomer).'" class="dropdown-item">'.s("Inviter à ouvrir son compte").'</a>';
+		} else if(self::isResendable($eCustomer)) {
+			$items .= '<a href="'.self::urlInvite($eCustomer).'" class="dropdown-item">'.s("Renvoyer l'invitation").'</a>';
 		}
 		if($membershipCreate) {
 			$items .= '<a href="'.MembershipUi::urlCreateForCustomer($eCustomer).'" class="dropdown-item">'.s("Enregistrer une adhésion").'</a>';
 		}
-		// `dutyExempt` est NULL quand l'AMAP ne tient pas les permanences : rien à dispenser. La roue ne se rend
-		// que sur une fiche active : une fiche retirée ou absorbée n'en a pas.
-		if($eCustomer['dutyExempt'] !== NULL) {
-			$items .= $eCustomer['dutyExempt']
-				? '<a data-ajax="/amap/customer:doUnexemptDuties" post-id="'.$eCustomer['id'].'" class="dropdown-item">'.s("Retirer la dispense des permanences").'</a>'
-				: '<a data-ajax="/amap/customer:doExemptDuties" post-id="'.$eCustomer['id'].'" class="dropdown-item">'.s("Dispenser des permanences").'</a>';
-		}
+		$items .= self::getDutyItem($eCustomer);
 
 		$payment = $eConfiguration->notEmpty();
 
@@ -1084,18 +1213,67 @@ class CustomerUi {
 			$eCustomer['eMembership']->notEmpty() and
 			$eCustomer['eMembership']->canUpdate()
 		) {
-			$items .= MembershipUi::getDeleteItem($eCustomer['eMembership']);
+			$items .= MembershipUi::getDeleteItem($eCustomer['eMembership'], $eCustomer, self::hasSeveralMemberships($eCustomer));
 		}
-		$items .= '<a href="'.self::urlRetire($eCustomer, $origin).'" class="dropdown-item">'.s("Sortir de l'AMAP").'</a>';
+		$items .= '<a href="'.self::urlRetire($eCustomer, 'list').'" class="dropdown-item">'.s("Sortir de l'AMAP").'</a>';
 
 		return \main\DesignUi::getGear($items, encode($eCustomer->getName()));
 
 	}
 
 	/**
-	 * Les gestes de règlement de la roue d'une ligne : « Marquer réglée » sur toutes les cotisations
-	 * dues de l'adhérent, confirmé comme le règlement d'une échéance (`SubscriptionPaymentUi`), la
-	 * modification de l'adhésion retenue, puis les moyens à poser sur les cotisations dues, sous leur titre.
+	 * Les gestes de la fiche, en disques, sur la forme de la fiche d'un client
+	 * (`selling\CustomerUi::getActions()`) et sous les gardes de la roue d'une ligne (`getUpdate()`). Rien sur
+	 * une fiche retirée, qui n'a que son retour, en tête.
+	 */
+	protected function getActions(\selling\Customer $eCustomer, bool $membershipCreate): string {
+
+		if(
+			$eCustomer['status'] === \selling\Customer::INACTIVE or
+			$eCustomer->assertUpdate() === FALSE
+		) {
+			return '';
+		}
+
+		$h = \main\DesignUi::getDiscLink(s("Modifier ses coordonnées"), 'pencil', ['href' => self::urlUpdate($eCustomer)]);
+
+		if(self::isInvitable($eCustomer)) {
+			$h .= \main\DesignUi::getDiscLink(s("Inviter à ouvrir son compte"), 'envelope', ['href' => self::urlInvite($eCustomer)]);
+		} else if(self::isResendable($eCustomer)) {
+			$h .= \main\DesignUi::getDiscLink(s("Renvoyer l'invitation"), 'envelope', ['href' => self::urlInvite($eCustomer)]);
+		}
+
+		if($membershipCreate) {
+			$h .= \main\DesignUi::getDiscLink(s("Enregistrer une adhésion"), 'person-vcard', ['href' => MembershipUi::urlCreateForCustomer($eCustomer)]);
+		}
+
+		$h .= \main\DesignUi::getDiscMore(
+			self::getDutyItem($eCustomer),
+			'<a href="'.self::urlRetire($eCustomer, 'customer').'" class="dropdown-item">'.s("Sortir de l'AMAP").'</a>'
+		);
+
+		return '<div class="util-record-actions util-discs">'.$h.'</div>';
+
+	}
+
+	/**
+	 * « Dispenser des permanences » ou son retour. `dutyExempt` est NULL quand l'AMAP ne tient pas les
+	 * permanences : rien à dispenser.
+	 */
+	private static function getDutyItem(\selling\Customer $eCustomer): string {
+
+		return match($eCustomer['dutyExempt']) {
+			NULL => '',
+			TRUE => '<a data-ajax="/amap/customer:doUnexemptDuties" post-id="'.$eCustomer['id'].'" class="dropdown-item">'.s("Retirer la dispense des permanences").'</a>',
+			FALSE => '<a data-ajax="/amap/customer:doExemptDuties" post-id="'.$eCustomer['id'].'" class="dropdown-item">'.s("Dispenser des permanences").'</a>'
+		};
+
+	}
+
+	/**
+	 * Les gestes de règlement de la roue d'une ligne : la modification de l'adhésion retenue, « Marquer
+	 * réglée » sur toutes les cotisations dues de l'adhérent, confirmé comme le règlement d'une échéance
+	 * (`SubscriptionPaymentUi`), puis les moyens à poser sur les cotisations dues, sous leur titre.
 	 */
 	private function getUpdatePayment(\selling\Customer $eCustomer, Configuration $eConfiguration): string {
 
@@ -1103,29 +1281,114 @@ class CustomerUi {
 
 		$h = '';
 
-		if(self::acceptMembershipPay($eCustomer)) {
-			$confirm = p("Noter la cotisation réglée aujourd'hui ?", "Noter les {value} cotisations réglées aujourd'hui ?", $eCustomer['cMembershipDue']->count());
-			$h .= '<a data-ajax="/amap/customer:doPayMembershipCollection" post-ids="'.$eCustomer['id'].'" data-confirm="'.$confirm.'" class="dropdown-item">'.s("Marquer réglée").'</a>';
-		}
-
 		if(
 			$eMembership->notEmpty() and
 			$eMembership->canUpdate()
 		) {
-			$h .= MembershipUi::getUpdateItem($eMembership);
+			$h .= MembershipUi::getUpdateItem($eMembership, self::hasSeveralMemberships($eCustomer));
 		}
 
-		if(
-			$eConfiguration->hasMethodManual() and
-			self::acceptMembershipMethod($eCustomer)
-		) {
-			$h .= '<div class="dropdown-subtitle">'.s("Changer le moyen de règlement").'</div>';
-			foreach($eConfiguration['cMethodAccepted'] as $eMethod) {
-				$h .= '<a data-ajax="/amap/customer:doUpdateMembershipMethodCollection" post-ids="'.$eCustomer['id'].'" post-method="'.$eMethod['id'].'" class="dropdown-item">'.\payment\MethodUi::getName($eMethod).'</a>';
-			}
-		}
+		$h .= $this->getPayItem($eCustomer, $eConfiguration);
+		$h .= $this->getMethodItems($eCustomer, $eConfiguration);
 
 		return ($h === '') ? '' : '<div class="dropdown-divider"></div>'.$h;
+
+	}
+
+	/**
+	 * L'adhérent a-t-il une autre adhésion que celle de sa ligne, à venir ou encore due : les gestes de la roue ne
+	 * touchent alors pas tous la même, et chacun dit sa période.
+	 */
+	private static function hasSeveralMemberships(\selling\Customer $eCustomer): bool {
+
+		return (
+			$eCustomer['eMembershipNext']->notEmpty() or
+			$eCustomer['cMembershipDue']->contains(fn(Membership $eMembership) => $eMembership->is($eCustomer['eMembership']) === FALSE)
+		);
+
+	}
+
+	/** Le titre des moyens d'un geste de la roue et, dessous, les périodes qu'il touche. */
+	private static function getMethodTitle(string $label, \selling\Customer $eCustomer): string {
+
+		$periods = self::getDuePeriods($eCustomer);
+
+		$h = '<div class="dropdown-subtitle">'.$label;
+			if($periods !== '') {
+				$h .= '<div class="util-item-more amap-customers-period">'.$periods.'</div>';
+			}
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** La période de chaque cotisation que l'adhérent doit, que « Marquer réglée » et le changement de moyen touchent ensemble. */
+	private static function getDuePeriods(\selling\Customer $eCustomer): string {
+
+		if(self::hasSeveralMemberships($eCustomer) === FALSE) {
+			return '';
+		}
+
+		return implode('<br/>', $eCustomer['cMembershipDue']->makeArray(fn(Membership $eMembership) => MembershipUi::getPeriod($eMembership)));
+
+	}
+
+	/** La roue d'un ancien adhérent, qui n'a que les gestes de la cotisation qu'il doit encore. */
+	private function getUpdateRetired(\selling\Customer $eCustomer, Configuration $eConfiguration): string {
+
+		$items = $this->getPayItem($eCustomer, $eConfiguration).$this->getMethodItems($eCustomer, $eConfiguration);
+
+		return ($items === '') ? '' : \main\DesignUi::getGear($items, encode($eCustomer->getName()));
+
+	}
+
+	private function getPayItem(\selling\Customer $eCustomer, Configuration $eConfiguration): string {
+
+		$ask = self::asksMembershipMethod($eCustomer);
+
+		if($ask and $eConfiguration->hasMethodManual() === FALSE) {
+			return '<a href="'.ConfigurationUi::urlMembership($eConfiguration['amap']).'" class="dropdown-item">'.s("Choisir les moyens de règlement acceptés").'</a>';
+		}
+
+		if(self::acceptMembershipPay($eCustomer) === FALSE) {
+			return '';
+		}
+
+		if($ask === FALSE) {
+			return '<a '.self::getPayAttributes($eCustomer).' class="dropdown-item">'.MembershipUi::getItem(s("Marquer réglée"), self::getDuePeriods($eCustomer)).'</a>';
+		}
+
+		$count = $eCustomer['cMembershipDue']->count();
+
+		$h = self::getMethodTitle(s("Marquer réglée avec"), $eCustomer);
+		foreach($eConfiguration->getMethodsPay() as $eMethod) {
+
+			$confirm = p("Noter la cotisation réglée aujourd'hui par {method} ?", "Noter les {value} cotisations réglées aujourd'hui par {method} ?", $count, ['method' => \payment\MethodUi::getNameInSentence($eMethod)]);
+
+			$h .= '<a data-ajax="/amap/customer:doPayMembershipCollection" post-ids="'.$eCustomer['id'].'" post-method="'.$eMethod['id'].'" post-replace="1" data-confirm="'.$confirm.'" class="dropdown-item">'.\payment\MethodUi::getName($eMethod).'</a>';
+
+		}
+
+		return $h;
+
+	}
+
+	private function getMethodItems(\selling\Customer $eCustomer, Configuration $eConfiguration): string {
+
+		if(
+			$eConfiguration->hasMethodManual() === FALSE or
+			self::acceptMembershipMethod($eCustomer) === FALSE
+		) {
+			return '';
+		}
+
+		$h = self::getMethodTitle(s("Changer le moyen de règlement"), $eCustomer);
+		foreach($eConfiguration['cMethodAccepted'] as $eMethod) {
+			$h .= '<a data-ajax="/amap/customer:doUpdateMembershipMethodCollection" post-ids="'.$eCustomer['id'].'" post-method="'.$eMethod['id'].'" class="dropdown-item">'.\payment\MethodUi::getName($eMethod).'</a>';
+		}
+
+		return $h;
 
 	}
 
@@ -1229,38 +1492,40 @@ class CustomerUi {
 	/**
 	 * La tête de la fiche ramène à la liste d'où l'adhérent se lit, celle de son état. Un retiré n'a
 	 * qu'un geste, le réintégrer ; un adhérent s'inscrit à un contrat ouvert, et ses autres gestes
-	 * sont dans la roue.
+	 * sont les disques de la fiche (`getActions()`).
 	 *
 	 * L'adhésion n'y porte que son état, en entier : rien autour ne dit qu'il s'agit d'elle. Ses dates
-	 * sont la période de « Son adhésion », sur le même écran (`MembershipUi::getHistory()`), et ne se
+	 * sont la période de « Adhésions », sur le même écran (`MembershipUi::getHistory()`), et ne se
 	 * lisent pas deux fois.
 	 */
-	public function getOneTitle(\selling\Customer $eCustomer, bool $membership, bool $membershipCreate, int $level = 1): string {
+	public function getOneTitle(\selling\Customer $eCustomer, bool $membership, int $level = 1): string {
 
 		$retired = ($eCustomer['status'] === \selling\Customer::INACTIVE);
 
 		$create = '';
-		$settings = '';
 
 		if($retired) {
 			if($eCustomer->assertUpdate() and $eCustomer->acceptAmapRestore()) {
-				$create = $this->getRestore($eCustomer, 'customer', 'btn-secondary');
+				$create = $this->getRestore($eCustomer, 'customer', 'btn-secondary', $membership ? $eCustomer['membershipDropped'] : 0.0);
 			}
 		} else {
 			$create = $this->getEnroll($eCustomer);
-			$settings = $this->getUpdate($eCustomer, $membershipCreate, withInvite: TRUE, origin: 'customer');
 		}
 
 		// L'état de l'adhésion est celui de la colonne Règlement de la liste, et une adhésion échue, que la
-		// liste dit dans sa période, le dit ici en pastille.
+		// liste dit dans sa période, le dit ici en pastille. Un ancien adhérent n'en a un que tant qu'il doit
+		// sa cotisation.
 		if($retired) {
-			$state = '<span class="badge badge-neutral">'.s("ancien adhérent").'</span>';
+			$state = self::getRetiredBadge();
+			if($membership and $eCustomer['membershipPayment'] !== NULL) {
+				$state .= ' '.self::getPaymentNamed($eCustomer['membershipPayment']);
+			}
 		} else if($membership === FALSE or $eCustomer['eMembership']->empty()) {
 			$state = '';
 		} else if($eCustomer['membershipPayment'] === NULL) {
 			$state = '<span class="badge badge-neutral">'.s("Adhésion expirée").'</span>';
 		} else {
-			$state = self::getPayment($eCustomer['membershipPayment']);
+			$state = self::getPaymentNamed($eCustomer['membershipPayment']);
 		}
 
 		return \main\DesignUi::getPageHeader(
@@ -1268,7 +1533,6 @@ class CustomerUi {
 			state: $state,
 			back: self::urlListByStatus($eCustomer['structure'], $eCustomer['status']),
 			create: $create,
-			settings: $settings,
 			backLabel: s("Adhérents"),
 			level: $level
 		);
@@ -1308,23 +1572,31 @@ class CustomerUi {
 	 *
 	 * L'adresse et le téléphone d'un adhérent que le bureau peut modifier sont toujours là, saisis ou à
 	 * ajouter, et s'écrivent sur place ; ailleurs, ils ne paraissent que saisis.
+	 *
+	 * Ses gestes (`getActions()`) sont dans la colonne de côté, sous la fiche quand l'écran est étroit. Sans aucun
+	 * geste, la fiche prend toute la largeur.
 	 */
-	public function getOne(\selling\Customer $eCustomer, bool $duties): string {
+	public function getOne(\selling\Customer $eCustomer, bool $duties, bool $membershipCreate): string {
 
 		$pair = fn(string $label, string $value) => \main\DesignUi::getRecordItem($label, $value);
 
 		$h = '';
 
 		if($eCustomer['status'] === \selling\Customer::INACTIVE) {
-			$h .= \main\DesignUi::getCallout('info', s("{value} n'apparait plus parmi les adhérents. Sa fiche et ses coordonnées restent.", encode($eCustomer->getName())));
+			$h .= \main\DesignUi::getCallout('info', s("{value} ne fait plus partie de l'AMAP. Sa fiche et ses coordonnées restent.", encode($eCustomer->getName())));
 		} else if($eCustomer['email'] === NULL) {
-			$h .= \main\DesignUi::getCallout('todo', '<p><b>'.s("Pas d'adresse e-mail.").'</b> '.s("Sans elle, cet adhérent ne peut pas être invité à ouvrir son compte.").'</p>');
+			$h .= \main\DesignUi::getCallout('todo', '<p><b>'.s("Aucune adresse e-mail.").'</b> '.s("Sans elle, vous ne pouvez pas inviter cet adhérent à ouvrir son compte.").'</p>');
 		}
 
 		$items = '';
 
 		if($eCustomer['status'] === \selling\Customer::ACTIVE) {
 			$items .= $pair(s("Contrats en cours"), $eCustomer['running']);
+		}
+		if($eCustomer['late'] > 0.0) {
+			$items .= $pair(s("En retard"), '<span class="color-warning">'.\util\TextUi::money($eCustomer['late']).'</span>');
+		}
+		if($eCustomer['status'] === \selling\Customer::ACTIVE) {
 			if($duties) {
 				$items .= $pair(s("Permanences"), $this->getDuties($eCustomer));
 			}
@@ -1352,9 +1624,14 @@ class CustomerUi {
 			\selling\Customer::INACTIVE => s("Ajouté à l'AMAP le")
 		}, \util\DateUi::numeric($eCustomer['createdAt'], \util\DateUi::DATE));
 
-		$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', class: 'mb-2');
+		$record = \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>');
+		$actions = $this->getActions($eCustomer, $membershipCreate);
 
-		return $h;
+		if($actions === '') {
+			return $h.'<div class="mb-2">'.$record.'</div>';
+		}
+
+		return $h.\main\DesignUi::getLayoutAside($record, $actions, 'md', attributes: ['class' => 'mb-2']);
 
 	}
 
@@ -1444,6 +1721,22 @@ class CustomerUi {
 
 	}
 
+	/** La cellule « En retard » d'une souscription (`PaymentDueLib::fillLate()`), vide quand rien ne l'est. */
+	protected function getSubscriptionLate(Subscription $eSubscription): string {
+
+		if($eSubscription['late'] === NULL) {
+			return '<div></div>';
+		}
+
+		$h = '<div class="amap-customer-subscriptions-late util-table-stack-block" data-label="'.s("En retard").'">';
+			$h .= '<b class="color-warning">'.\util\TextUi::money($eSubscription['late']['amount']).'</b> ';
+			$h .= '<span class="util-annotation amap-customer-subscriptions-since">'.s("depuis le {value}", \util\DateUi::textual($eSubscription['late']['since'], $eSubscription['late']['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH)).'</span>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
 	/**
 	 * Les paniers non retirés se disent sous ceux livrés, sur la ligne du contrat dont le producteur
 	 * les a gardés, et seulement quand il y en a (arbitrage, direction B).
@@ -1453,10 +1746,12 @@ class CustomerUi {
 		$cSubscription = $eCustomer['cSubscription'];
 
 		if($cSubscription->empty()) {
-			return \main\DesignUi::getBlockEmpty(s("Aucune souscription dans l'AMAP"));
+			return \main\DesignUi::getBlockEmpty(s("Aucune souscription"));
 		}
 
-		$h = '<div class="util-table util-table-even util-table-middle amap-customer-subscriptions util-table-stack util-list-cards">';
+		$withLate = ($eCustomer['late'] > 0.0);
+
+		$h = '<div class="util-table util-table-middle amap-customer-subscriptions '.($withLate ? 'is-late ' : '').'util-table-stack util-table-stack-md-down util-table-stack-compact util-list-cards">';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div>'.s("Contrat").'</div>';
@@ -1464,34 +1759,47 @@ class CustomerUi {
 				$h .= '<div>'.s("Période").'</div>';
 				$h .= '<div>'.s("Règlement").'</div>';
 				$h .= '<div>'.s("Livré").'</div>';
+				if($withLate) {
+					$h .= '<div>'.s("En retard").'</div>';
+				}
 				$h .= '<div>'.s("État").'</div>';
 			$h .= '</div>';
 
 			foreach($cSubscription as $eSubscription) {
 
 				$formula = $this->getSubscriptionFormula($eSubscription);
-				$period = s("du {start} au {end}", [
-					'start' => \util\DateUi::numeric($eSubscription['startAt'], \util\DateUi::DAY_MONTH),
-					'end' => \util\DateUi::numeric($eSubscription['endAt'], \util\DateUi::DATE)
-				]);
+				$period = $eSubscription->isCanceledBeforeStart()
+					? s("Résiliée le {value}", \util\DateUi::numeric($eSubscription['canceledAt'], \util\DateUi::DATE))
+					: s("du {start} au {end}", [
+						'start' => \util\DateUi::numeric($eSubscription['startAt'], \util\DateUi::DAY_MONTH),
+						'end' => \util\DateUi::numeric($eSubscription['endAt'], \util\DateUi::DATE)
+					]);
 				$payment = $this->getSubscriptionPayment($eSubscription);
 				$delivered = $this->getSubscriptionDelivered($eSubscription);
 				$notCollected = ($eSubscription['notCollected'] > 0) ? p("dont {value} non retiré", "dont {value} non retirés", $eSubscription['notCollected']) : NULL;
 
-				$h .= '<div class="util-table-row">';
+				$h .= '<div class="util-table-row util-table-row-open">';
 					$h .= '<div>';
 						$h .= $this->getContract($eCustomer, $eSubscription, '<div class="util-annotation">'.encode($eSubscription['contract']['producer']['producer']['name']).'</div>');
 					$h .= '</div>';
-					$h .= '<div data-label="'.s("Produit").'">'.$formula.'</div>';
-					$h .= '<div data-label="'.s("Période").'">'.$period.'</div>';
-					$h .= '<div data-label="'.s("Règlement").'">'.$payment.'</div>';
-					$h .= '<div data-label="'.s("Livré").'">';
+					$h .= '<div>'.$formula.'</div>';
+					$h .= '<div>'.$period.'</div>';
+					// Le mode de règlement est celui du contrat : au téléphone, il se lit sur la fiche de la souscription.
+					$h .= '<div class="hide-sm-down">'.$payment.'</div>';
+					$h .= '<div>';
 						$h .= $delivered;
 						if($notCollected !== NULL) {
 							$h .= '<div class="util-annotation">'.$notCollected.'</div>';
 						}
 					$h .= '</div>';
-					$h .= '<div class="util-table-stack-action">'.SubscriptionUi::getStatusBadge($eSubscription, withProducer: FALSE).'</div>';
+					if($withLate) {
+						$h .= $this->getSubscriptionLate($eSubscription);
+					}
+					// « Signée » est l'état attendu : en carte, seuls les autres se lisent (skill ui, règle 4).
+					$expected = ($eSubscription['status'] === Subscription::SIGNED and SubscriptionUi::isCancelWaiting($eSubscription) === FALSE);
+					$h .= '<div class="'.($expected ? 'hide-md-down' : 'util-table-stack-action').'">'.SubscriptionUi::getStatusBadge($eSubscription, withProducer: FALSE).'</div>';
+					// Le chevron n'a pas de jumeau : au bureau, le nom du contrat ouvre la même fiche (`getList()`).
+					$h .= '<div class="hide-lg-up util-table-stack-action'.($expected ? '' : ' util-table-stack-action-below').'"><a href="'.SubscriptionUi::urlCollectiveForCustomer($eSubscription, $eCustomer).'">'.\Asset::icon('chevron-right').'</a></div>';
 				$h .= '</div>';
 
 			}
@@ -1500,6 +1808,11 @@ class CustomerUi {
 
 		return $h;
 
+	}
+
+	/** La pastille d'une personne qui a quitté l'AMAP, à côté de son nom. */
+	public static function getRetiredBadge(): string {
+		return '<span class="badge badge-neutral">'.s("ancien adhérent").'</span>';
 	}
 
 	/**
@@ -1685,23 +1998,26 @@ class CustomerUi {
 	 * l'autre côté : quelqu'un sort de l'AMAP. La réintégration défait la sortie
 	 * (`CustomerLib::restore()`), d'où `reversible`.
 	 */
-	public function retire(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer, int $referents = 0): \Panel {
+	public function retire(\selling\Customer $eCustomer, int $referents = 0): \Panel {
 
 		\Asset::css('amap', 'customer.css');
 
 		$name = encode($eCustomer->getName());
-		$amap = encode($eStructureAmap['name']);
 
 		$eMembership = $eCustomer['eMembershipCurrent'];
 		$cVolunteerUpcoming = $eCustomer['cVolunteerUpcoming'];
 		$cSubscriptionRunning = $eCustomer['cSubscriptionRunning'];
 
 		$goes = [
-			s("<b>{name}</b> n'apparaitra plus parmi les adhérents de {amap}, et ne pourra plus y souscrire de contrat.", ['name' => $name, 'amap' => $amap])
+			s("<b>{name}</b> ne fera plus partie de l'AMAP, et ne pourra plus y souscrire de contrat.", ['name' => $name])
 		];
 
 		if($eMembership->notEmpty()) {
-			$goes[] = s("Son adhésion se terminera aujourd'hui.");
+			$goes[] = s("Son adhésion prendra fin aujourd'hui.");
+		}
+
+		foreach($eCustomer['cMembershipDelete'] as $eMembershipDelete) {
+			$goes[] = s("Son adhésion du {startAt} au {endAt}, qui n'est pas réglée, sera supprimée.", self::getRetirePeriod($eMembershipDelete));
 		}
 
 		if($cVolunteerUpcoming->notEmpty()) {
@@ -1710,13 +2026,29 @@ class CustomerUi {
 		}
 
 		if($referents > 0) {
-			$goes[] = p("{name} ne suivra plus {value} producteur.", "{name} ne suivra plus {value} producteurs.", $referents, ['name' => $name]);
+			$goes[] = p("{name} ne sera plus la personne référente de {value} producteur.", "{name} ne sera plus la personne référente de {value} producteurs.", $referents, ['name' => $name]);
 		}
 
 		$stays = [s("Sa fiche reste parmi les anciens adhérents, avec ses coordonnées.")];
 
 		if($eCustomer['user']->notEmpty()) {
 			$stays[] = s("Son compte reste ouvert.");
+		}
+
+		foreach($eCustomer['cMembershipKeep'] as $eMembershipKeep) {
+			$stays[] = s("Son adhésion du {startAt} au {endAt} reste enregistrée.", self::getRetirePeriod($eMembershipKeep));
+		}
+
+		if($eCustomer['membershipRemaining'] > 0.0) {
+			$stays[] = s("Sa cotisation reste à régler à l'AMAP, pour {value}.", '<b>'.\util\TextUi::money($eCustomer['membershipRemaining']).'</b>');
+		}
+
+		foreach($eCustomer['cCustomerWallet'] as $eCustomerWallet) {
+			if($eCustomerWallet['balanceFree'] > 0.0) {
+				$stays[] = s("Il reste {value} sur sa cagnotte chez {producer}.", ['value' => '<b>'.\util\TextUi::money($eCustomerWallet['balanceFree']).'</b>', 'producer' => encode($eCustomerWallet['structure']['name'])]);
+			} else if($eCustomerWallet['balanceFree'] < 0.0) {
+				$stays[] = s("Il manque {value} sur sa cagnotte chez {producer}.", ['value' => '<b>'.\util\TextUi::money(abs($eCustomerWallet['balanceFree'])).'</b>', 'producer' => encode($eCustomerWallet['structure']['name'])]);
+			}
 		}
 
 		if($cSubscriptionRunning->notEmpty()) {
@@ -1763,7 +2095,7 @@ class CustomerUi {
 			}
 
 			$h .= $form->group(
-				content: $form->submit(s("Sortir de l'AMAP"), ['class' => 'btn btn-danger', 'data-confirm' => s("Sortir {customer} de {amap} ?", ['customer' => $eCustomer->getName(), 'amap' => $eStructureAmap['name']])])
+				content: $form->submit(s("Sortir de l'AMAP"), ['class' => 'btn btn-danger', 'data-confirm' => s("Sortir {customer} de l'AMAP ?", ['customer' => $eCustomer->getName()])])
 			);
 
 		$h .= $form->close();
@@ -1783,6 +2115,49 @@ class CustomerUi {
 	}
 
 	/**
+	 * La réintégration d'un adhérent qui a une adresse e-mail : la question de sa sortie (`retire()`), avec la même
+	 * réponse d'avance, et la cotisation abandonnée. `$alone` dit la page entière, qui ne recouvre aucun écran à recharger.
+	 */
+	public function restore(\selling\Customer $eCustomer, string $origin, bool $alone): \Panel {
+
+		$name = encode($eCustomer->getName());
+
+		$form = new \util\FormUi(['columns' => ($eCustomer['email'] === NULL) ? 1 : 2]);
+
+		$h = $form->openAjax('/amap/customer:doRestore');
+
+			$h .= $form->hidden('id', $eCustomer);
+			$h .= $form->hidden('origin', $origin);
+
+			if($alone) {
+				$h .= $form->hidden('alone', TRUE);
+			}
+
+			if($eCustomer['membershipDropped'] > 0.0) {
+				$h .= '<p>'.s("Sa cotisation, qui reste à régler pour {value}, ne sera plus demandée.", \util\TextUi::money($eCustomer['membershipDropped'])).'</p>';
+			}
+
+			if($eCustomer['email'] !== NULL) {
+				$h .= $form->group(
+					s("Prévenir {value} par e-mail", $name),
+					$form->yesNo('notify', TRUE)
+				);
+			}
+
+			$h .= $form->group(content: $form->submit(s("Réintégrer")));
+
+		$h .= $form->close();
+
+		return new \Panel(
+			id: 'panel-amap-customer-restore',
+			title: s("Réintégrer dans l'AMAP"),
+			subTitle: $name,
+			body: $h
+		);
+
+	}
+
+	/**
 	 * La sortie de plusieurs adhérents, depuis la barre de sélection de la liste. Ceux qui n'ont aucun
 	 * contrat en cours sortent (`$cCustomerRetire`, préparés par `CustomerLib::prepareRetireCollection()`) ;
 	 * les autres restent (`$cCustomerStay`), et sortent depuis leur fiche, où chaque souscription se garde
@@ -1793,11 +2168,9 @@ class CustomerUi {
 	 * Une liste de noms ou de permanences s'écrit sous sa ligne jusqu'à cinq, et se replie au-delà sous
 	 * la ligne qui les compte : le bouton reste à l'écran quelle que soit la sélection.
 	 */
-	public function retireCollection(\structure\Structure $eStructureAmap, \Collection $cCustomerRetire, \Collection $cCustomerStay, array $referents): \Panel {
+	public function retireCollection(\Collection $cCustomerRetire, \Collection $cCustomerStay, array $referents): \Panel {
 
 		\Asset::css('amap', 'customer.css');
-
-		$amap = encode($eStructureAmap['name']);
 
 		$retire = $cCustomerRetire->count();
 		$selected = $retire + $cCustomerStay->count();
@@ -1846,13 +2219,19 @@ class CustomerUi {
 		usort($volunteers, fn(array $a, array $b) => strcmp($a['date'], $b['date']));
 
 		$consequences = [
-			$line('x-lg', p("<b>{value} adhérent</b> n'apparaitra plus parmi les adhérents de {amap}, et ne pourra plus y souscrire de contrat.", "<b>{value} adhérents</b> n'apparaitront plus parmi les adhérents de {amap}, et ne pourront plus y souscrire de contrat.", $retire, ['amap' => $amap]), $cCustomerRetire)
+			$line('x-lg', p("<b>{value} adhérent</b> ne fera plus partie de l'AMAP, et ne pourra plus y souscrire de contrat.", "<b>{value} adhérents</b> ne feront plus partie de l'AMAP, et ne pourront plus y souscrire de contrat.", $retire), $cCustomerRetire)
 		];
 
 		if($cCustomerMembership->count() === $retire) {
 			$consequences[] = $line('x-lg', p("Son adhésion prendra fin aujourd'hui.", "Leur adhésion prendra fin aujourd'hui.", $retire));
 		} else if($cCustomerMembership->notEmpty()) {
 			$consequences[] = $line('x-lg', p("<b>{value} adhésion</b> prendra fin aujourd'hui.", "<b>{value} adhésions</b> prendront fin aujourd'hui.", $cCustomerMembership->count()), $cCustomerMembership);
+		}
+
+		$cCustomerDelete = $cCustomerRetire->find(fn(\selling\Customer $eCustomer) => $eCustomer['cMembershipDelete']->notEmpty());
+
+		if($cCustomerDelete->notEmpty()) {
+			$consequences[] = $line('x-lg', p("<b>{value} adhésion</b> à venir, qui n'est pas réglée, sera supprimée.", "<b>{value} adhésions</b> à venir, qui ne sont pas réglées, seront supprimées.", $cCustomerDelete->sum(fn(\selling\Customer $eCustomer) => $eCustomer['cMembershipDelete']->count())), $cCustomerDelete);
 		}
 
 		if($volunteers !== []) {
@@ -1877,11 +2256,17 @@ class CustomerUi {
 			$consequences[] = $line('check-lg', p("{value} compte reste ouvert.", "{value} comptes restent ouverts.", $accounts), same: TRUE);
 		}
 
+		$cCustomerRemaining = $cCustomerRetire->find(fn(\selling\Customer $eCustomer) => $eCustomer['membershipRemaining'] > 0.0);
+
+		if($cCustomerRemaining->notEmpty()) {
+			$consequences[] = $line('check-lg', p("<b>{value} adhérent</b> doit encore sa cotisation à l'AMAP, pour {amount}.", "<b>{value} adhérents</b> doivent encore leur cotisation à l'AMAP, pour {amount}.", $cCustomerRemaining->count(), ['amount' => \util\TextUi::money($cCustomerRemaining->sum('membershipRemaining'))]), $cCustomerRemaining, same: TRUE);
+		}
+
 		if($cCustomerStay->notEmpty()) {
 			$consequences[] = $line('check-lg', p("<b>{value} adhérent</b> reste dans l'AMAP, il a un contrat en cours.", "<b>{value} adhérents</b> restent dans l'AMAP, ils ont un contrat en cours.", $cCustomerStay->count()), $cCustomerStay, same: TRUE);
 		}
 
-		$intro = p("Il pourra être réintégré par la suite, depuis les anciens adhérents.", "Chacun pourra être réintégré par la suite, un par un, depuis les anciens adhérents.", $retire);
+		$intro = p("Vous pourrez le réintégrer par la suite.", "Vous pourrez réintégrer chacun par la suite, un par un.", $retire);
 
 		if($cCustomerMembership->notEmpty() and $volunteers !== []) {
 			$intro .= ' '.s("Une réintégration ne rend ni l'adhésion ni la permanence.");
@@ -1925,7 +2310,7 @@ class CustomerUi {
 			$h .= $form->group(
 				content: $form->submit(p("Sortir {value} adhérent de l'AMAP", "Sortir {value} adhérents de l'AMAP", $retire), [
 					'class' => 'btn btn-danger',
-					'data-confirm' => p("Sortir cet adhérent de {amap} ?", "Sortir ces {value} adhérents de {amap} ?", $retire, ['amap' => $eStructureAmap['name']])
+					'data-confirm' => p("Sortir cet adhérent de l'AMAP ?", "Sortir ces {value} adhérents de l'AMAP ?", $retire)
 				])
 			);
 
@@ -1972,6 +2357,14 @@ class CustomerUi {
 		return s("Un adhérent qui a un contrat en cours sort depuis sa fiche, où vous gardez ou annulez chacun de ses contrats.");
 	}
 
+	/** La période d'une adhésion à venir, telle que la fenêtre de sortie la nomme. */
+	private static function getRetirePeriod(Membership $eMembership): array {
+		return [
+			'startAt' => \util\DateUi::numeric($eMembership['startAt'], \util\DateUi::DATE),
+			'endAt' => \util\DateUi::numeric($eMembership['endAt'], \util\DateUi::DATE)
+		];
+	}
+
 	/**
 	 * Une souscription du retrait : son compte au jour du retrait, les paniers ou les dates livrés,
 	 * puis ce qu'elle devient.
@@ -2007,6 +2400,14 @@ class CustomerUi {
 				$h .= '<div class="text-end">'.\util\TextUi::money($eSubscription['deliveredAmount']).'</div>';
 			$h .= '</div>';
 
+			if($eSubscription['cSubscriptionPaymentDue']->notEmpty()) {
+				$h .= '<div class="util-table-row">';
+					$h .= '<div>'.p("{value} échéance à régler", "{value} échéances à régler", $eSubscription['cSubscriptionPaymentDue']->count()).'</div>';
+					$h .= '<div></div>';
+					$h .= '<div class="text-end">'.\util\TextUi::money($eSubscription['cSubscriptionPaymentDue']->sum('amount')).'</div>';
+				$h .= '</div>';
+			}
+
 		$h .= '</div>';
 
 		$h .= $form->dynamicField($eSubscription, 'leave['.$eSubscription['id'].']');
@@ -2021,14 +2422,22 @@ class CustomerUi {
 
 	/**
 	 * L'accueil d'un adhérent qui vient d'accepter son invitation : il entre désormais dans l'AMAP.
+	 * Sans adhésion, il l'apprend ici, dans les mots du bloc qui l'attend à la place de « Souscrire »
+	 * (`SubscriptionUi::getMembershipMissing()`).
 	 */
-	public function getInviteWelcome(\structure\Structure $eStructureAmap): string {
+	public function getInviteWelcome(\structure\Structure $eStructureAmap, bool $membershipMissing): string {
+
+		$lines = [s("Vous y retrouverez vos contrats et vos distributions.")];
+
+		if($membershipMissing) {
+			$lines[] = s("Votre adhésion n'est pas encore enregistrée.").' '.s("Demandez-la au bureau pour souscrire.");
+		}
 
 		return \structure\InviteUi::getCard(
 			$eStructureAmap,
 			encode($eStructureAmap['name']),
 			s("Vous avez rejoint l'AMAP."),
-			[s("Vous y retrouvez vos contrats et vos distributions.")],
+			$lines,
 			'<a href="'.HomeUi::url($eStructureAmap).'" class="btn btn-primary btn-lg">'.s("Entrer dans l'AMAP").'</a>',
 			celebrate: TRUE
 		);
@@ -2043,7 +2452,7 @@ class CustomerUi {
 
 		$content = '<p>'.s("Bonjour,").'</p>';
 		$content .= '<p>'.s("Vous avez rejoint <b>{structure}</b> sur {siteName}.", ['structure' => encode($eStructureAmap['name'])]).'</p>';
-		$content .= '<p>'.s("Vous y retrouvez vos contrats et vos distributions.").'</p>';
+		$content .= '<p>'.s("Vous y retrouverez vos contrats et vos distributions.").'</p>';
 
 		return \main\MailSoftwareUi::format(
 			s("Vous avez rejoint {value}", $eStructureAmap['name']),

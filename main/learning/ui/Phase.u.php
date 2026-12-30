@@ -23,7 +23,8 @@ class PhaseUi {
 	}
 
 	/**
-	 * Le nom de l'univers d'une phase, à sa teinte. Une phase neutre n'en a pas.
+	 * Le nom de l'univers d'une phase, à sa teinte. Une phase neutre n'en a pas, et celle qui porte le
+	 * nom de son univers ne l'écrit qu'une fois au téléphone.
 	 */
 	public static function getBadge(Phase $ePhase): string {
 
@@ -31,7 +32,9 @@ class PhaseUi {
 			return '';
 		}
 
-		return '<span class="badge badge-tint">'.self::p('color')->values[$ePhase['color']].'</span>';
+		$universe = self::p('color')->values[$ePhase['color']];
+
+		return '<span class="badge badge-tint'.($universe === $ePhase['name'] ? ' hide-sm-down' : '').'">'.$universe.'</span>';
 
 	}
 

@@ -27,11 +27,19 @@ class CustomerLib {
 	 * Ce que le panneau du retrait montre et que le retrait écrit, posé sur l'adhérent :
 	 * - `eMembershipCurrent`, l'adhésion valide qui couvre aujourd'hui, que le retrait termine ce
 	 *   jour, vide quand il n'y en a pas ;
+	 * - `cMembershipDelete`, les adhésions à venir qui n'engagent encore aucun argent
+	 *   (`Membership::acceptDelete()`), que le retrait supprime : laissées, elles s'empilent devant
+	 *   celle que la personne prend à son retour ;
+	 * - `cMembershipKeep`, les autres adhésions à venir, réglées ou facturées, que le retrait garde ;
+	 * - `membershipRemaining`, ce qu'il devra encore à l'AMAP une fois sorti
+	 *   (`MembershipLib::getRemainingAfterRetire()`) ;
 	 * - `cVolunteerUpcoming`, les permanences à venir où il est inscrit, la plus proche en tête, que
 	 *   le retrait libère toutes, les permanences passées restant comptées ;
 	 * - `cSubscriptionRunning`, les souscriptions signées qui courent et dont il est le titulaire,
 	 *   chacune avec son compte au jour du retrait et l'annulation qu'elle demanderait
-	 *   (`SubscriptionLib::prepareLeave()`).
+	 *   (`SubscriptionLib::prepareLeave()`), et ses échéances encore à régler (`cSubscriptionPaymentDue`) ;
+	 * - `cCustomerWallet`, ses cagnottes chez les producteurs, telles qu'il les lit dans Mon espace
+	 *   (`WalletLib::getForHome()`).
 	 *
 	 * Une souscription qu'un changement signé a remplacée court jusqu'à la veille de la nouvelle, qui
 	 * porte seule la suite du contrat.
@@ -40,13 +48,21 @@ class CustomerLib {
 
 		$today = \Clock::date();
 
-		$cMembershipCurrent = MembershipLib::getByCustomer($eCustomer)->find(fn(Membership $eMembership) => (
+		$cMembership = MembershipLib::getByCustomer($eCustomer);
+
+		$cMembershipCurrent = $cMembership->find(fn(Membership $eMembership) => (
 			$eMembership['status'] === Membership::VALID and
 			$eMembership['startAt'] <= $today and
 			$eMembership['endAt'] >= $today
 		));
 
 		$eCustomer['eMembershipCurrent'] = $cMembershipCurrent->empty() ? new Membership() : $cMembershipCurrent->first();
+
+		$cMembershipUpcoming = $cMembership->find(fn(Membership $eMembership) => $eMembership['startAt'] > $today);
+
+		$eCustomer['cMembershipDelete'] = $cMembershipUpcoming->find(fn(Membership $eMembership) => $eMembership->acceptDelete());
+		$eCustomer['cMembershipKeep'] = $cMembershipUpcoming->find(fn(Membership $eMembership) => $eMembership->acceptDelete() === FALSE);
+		$eCustomer['membershipRemaining'] = MembershipLib::getRemainingAfterRetire($eCustomer, $eCustomer['cMembershipDelete']);
 
 		$eCustomer['cVolunteerUpcoming'] = VolunteerLib::getUpcomingByCustomer($eStructureAmap, $eCustomer);
 
@@ -68,15 +84,28 @@ class CustomerLib {
 
 		SubscriptionLib::prepareLeave($cSubscriptionRunning);
 
+		$cSubscriptionPayment = PaymentDueLib::getScheduled($cSubscriptionRunning)->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isRemaining());
+
+		foreach($cSubscriptionRunning as $eSubscription) {
+			$eSubscription['cSubscriptionPaymentDue'] = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']->is($eSubscription));
+		}
+
 		$eCustomer['cSubscriptionRunning'] = $cSubscriptionRunning;
+
+		$eCustomer['cCustomerWallet'] = WalletLib::getForHome(
+			$cSubscriptionRunning, $eCustomer, new \selling\Customer(),
+			$cSubscription->find(fn(Subscription $eSubscription) => $eSubscription->isEngaged() and $cSubscriptionRunning->offsetExists($eSubscription['id']) === FALSE),
+			withRemaining: TRUE
+		);
 
 	}
 
 	/**
 	 * Le retrait, sur ce que `prepareRetire()` a posé : le choix de chaque souscription se construit
-	 * depuis le formulaire (`leave[<souscription>]`), et l'adhésion se termine aujourd'hui par son
-	 * propre `build()`. Tout s'écrit en une transaction, et les courriels partent après elle : la
-	 * demande d'annulation au producteur toujours, puisqu'il doit y répondre, une annonce par
+	 * depuis le formulaire (`leave[<souscription>]`), l'adhésion se termine aujourd'hui par son
+	 * propre `build()`, et une adhésion à venir que personne n'a payée est supprimée
+	 * (`MembershipLib::deleteUnpaid()`). Tout s'écrit en une transaction, et les courriels partent après
+	 * elle : la demande d'annulation au producteur toujours, puisqu'il doit y répondre, une annonce par
 	 * permanence libérée, chacune selon sa propre règle (`VolunteerLib::notifyWithdrawal()`), et le
 	 * courriel à l'adhérent quand le bureau le demande.
 	 *
@@ -86,11 +115,28 @@ class CustomerLib {
 	 * toutes avant la première écriture : une annulation refusée arrête le retrait sans rien avoir
 	 * écrit, et le fail qu'elle lève arrête l'appelant.
 	 *
-	 * Rend `FALSE` quand rien n'a été écrit, la fiche déjà sortie ou une annulation refusée.
+	 * Rend `FALSE` quand rien n'a été écrit, la fiche déjà sortie (`retire.retired`) ou une annulation refusée.
 	 */
 	public static function retire(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer, array $input, bool $notify): bool {
 
-		$eCustomer->expects(['eMembershipCurrent', 'cVolunteerUpcoming', 'cSubscriptionRunning']);
+		$fw = new \FailWatch();
+
+		if(self::writeRetire($eStructureAmap, $eCustomer, $input, $notify)) {
+			return TRUE;
+		}
+
+		if($fw->ok()) {
+			\Fail::log('amap\Customer::retire.retired');
+		}
+
+		return FALSE;
+
+	}
+
+	/** L'écriture du retrait, qui rend `FALSE` sans refus quand un autre geste a déjà sorti l'adhérent. */
+	private static function writeRetire(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer, array $input, bool $notify): bool {
+
+		$eCustomer->expects(['eMembershipCurrent', 'cMembershipDelete', 'cVolunteerUpcoming', 'cSubscriptionRunning']);
 
 		$fw = new \FailWatch();
 
@@ -149,12 +195,14 @@ class CustomerLib {
 			}
 
 			foreach($cSubscriptionRequestCancel as $eSubscriptionRequest) {
-				SubscriptionRequestLib::createCancel($eSubscriptionRequest);
+				SubscriptionRequestLib::createCancel($eSubscriptionRequest, SubscriptionRequest::CUSTOMER);
 			}
 
 			if($eMembership->notEmpty()) {
 				MembershipLib::update($eMembership, ['endAt']);
 			}
+
+			MembershipLib::deleteUnpaid($eCustomer['cMembershipDelete']);
 
 			foreach($cVolunteer as $eVolunteer) {
 				VolunteerLib::delete($eVolunteer);
@@ -224,7 +272,7 @@ class CustomerLib {
 
 	/**
 	 * La sortie de plusieurs adhérents, sur les sortants de `prepareRetireCollection()` relus au POST :
-	 * chacun sort comme un seul (`retire()`), sans souscription à trancher, donc sans rien lire du
+	 * chacun sort comme un seul (`writeRetire()`), sans souscription à trancher, donc sans rien lire du
 	 * formulaire. Rend le nombre d'adhérents sortis, sans ceux qu'un autre geste a sortis entre-temps.
 	 */
 	public static function retireCollection(\structure\Structure $eStructureAmap, \Collection $cCustomerRetire, bool $notify): int {
@@ -233,7 +281,7 @@ class CustomerLib {
 
 		foreach($cCustomerRetire as $eCustomer) {
 
-			if(self::retire($eStructureAmap, $eCustomer, [], $notify)) {
+			if(self::writeRetire($eStructureAmap, $eCustomer, [], $notify)) {
 				$retired++;
 			}
 
@@ -253,11 +301,14 @@ class CustomerLib {
 	 * le bureau a déduites, ne se défont pas, et leurs souscriptions restent résiliées. Rend le nombre
 	 * de souscriptions résiliées sur un contrat qui court encore, que le message de la page dit.
 	 *
+	 * Le bureau choisit de prévenir l'adhérent (`$notify`), comme à sa sortie. Une fiche qu'un autre geste a réintégrée
+	 * entre-temps ne change pas, et personne n'est prévenu une seconde fois.
+	 *
 	 * L'AMAP se verrouille d'abord (`DistributionLib::lockAmap()`), comme pour l'accord du producteur :
 	 * un accord envoyé en même temps passe après le retrait, et trouve la demande retirée
 	 * (`SubscriptionRequestLib::lockForAnswer()`).
 	 */
-	public static function restore(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer): int {
+	public static function restore(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer, bool $notify): int {
 
 		$fw = new \FailWatch();
 
@@ -265,11 +316,21 @@ class CustomerLib {
 
 		$fw->validate();
 
-		$today = \Clock::date();
+		$eCustomer['notified'] = 0;
 
 		\selling\Customer::model()->beginTransaction();
 
 			DistributionLib::lockAmap($eStructureAmap);
+
+			$eCustomerLocked = \selling\Customer::model()
+				->select(['status'])
+				->whereId($eCustomer['id'])
+				->getForUpdate();
+
+			if($eCustomerLocked['status'] !== \selling\Customer::INACTIVE) {
+				\selling\Customer::model()->commit();
+				return 0;
+			}
 
 			$cSubscription = SubscriptionLib::getByAmapAndCustomer($eStructureAmap, $eCustomer)->find(fn(Subscription $eSubscription) => $eSubscription['customer']->is($eCustomer));
 
@@ -279,10 +340,100 @@ class CustomerLib {
 
 		\selling\Customer::model()->commit();
 
-		return $cSubscription->find(fn(Subscription $eSubscription) => (
+		self::fillRestored($eCustomer, $cSubscription);
+
+		if($notify) {
+			$eCustomer['notified'] = self::notifyRestored($eStructureAmap, $eCustomer);
+		}
+
+		return $eCustomer['cSubscriptionCanceled']->count();
+
+	}
+
+	/** Ce que le panneau de la réintégration dit de la cotisation abandonnée (`membershipDropped`, `MembershipLib::fillPaymentForCustomers()`). */
+	public static function prepareRestore(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer): void {
+
+		$eConfiguration = $eStructureAmap->conf(Configuration::class);
+
+		if($eConfiguration->hasFeature('membership')) {
+			$cCustomer = new \Collection([$eCustomer['id'] => $eCustomer]);
+			MembershipLib::fillForCustomers($eStructureAmap, $cCustomer);
+			MembershipLib::fillPaymentForCustomers($eStructureAmap, $cCustomer, $eConfiguration);
+		} else {
+			$eCustomer['membershipDropped'] = 0.0;
+		}
+
+	}
+
+	/**
+	 * Les souscriptions que l'adhérent réintégré garde (`cSubscriptionContinued`) et celles qu'une résiliation a
+	 * arrêtées sur un contrat qui court encore (`cSubscriptionCanceled`), dont les derniers paniers peuvent être à venir
+	 * (`stillServed`). Un contrat qu'une autre de ses souscriptions porte encore n'est pas arrêté, et celle qu'un
+	 * changement signé a remplacée n'est pas gardée, comme au retrait (`prepareRetire()`).
+	 */
+	private static function fillRestored(\selling\Customer $eCustomer, \Collection $cSubscription): void {
+
+		$subscriptionsReplaced = SubscriptionRequestLib::getSubscriptionsReplaced($cSubscription);
+
+		$eCustomer['cSubscriptionContinued'] = $cSubscription->find(fn(Subscription $eSubscription) => (
+			$eSubscription['status'] === Subscription::SIGNED and
+			SubscriptionLib::isRunning($eSubscription) and
+			in_array($eSubscription['id'], $subscriptionsReplaced, TRUE) === FALSE
+		));
+
+		$contracts = $eCustomer['cSubscriptionContinued']->getColumnCollection('contract')->getIds();
+
+		$eCustomer['cSubscriptionCanceled'] = $cSubscription->find(fn(Subscription $eSubscription) => (
 			$eSubscription['status'] === Subscription::CANCELED and
-			$eSubscription['contract']['endAt'] >= $today
-		))->count();
+			$eSubscription['contract']['endAt'] >= \Clock::date() and
+			in_array($eSubscription['contract']['id'], $contracts, TRUE) === FALSE
+		));
+
+		foreach($eCustomer['cSubscriptionCanceled'] as $eSubscription) {
+			$eSubscription['stillServed'] = SubscriptionLib::isRunning($eSubscription);
+		}
+
+	}
+
+	/** La fiche d'un producteur que porte une souscription, quel qu'en soit l'état. */
+	public static function hasContractAsProducer(\selling\Customer $eCustomer): bool {
+
+		return Subscription::model()
+			->whereCustomerProducer($eCustomer)
+			->exists();
+
+	}
+
+	/**
+	 * La fiche d'un adhérent que nomme une ligne de l'AMAP, passée ou en cours. Une dispense de
+	 * permanence, un rappel coupé ou un lien vers la fiche d'un producteur n'en sont pas : ce sont des
+	 * réglages de la fiche, sans objet une fois qu'elle n'existe plus.
+	 */
+	public static function hasHistory(\selling\Customer $eCustomer): bool {
+
+		return (
+			Membership::model()
+				->whereCustomer($eCustomer)
+				->exists() or
+			Subscription::model()
+				->whereCustomer($eCustomer)
+				->exists() or
+			Subscription::model()
+				->whereCustomerSecond($eCustomer)
+				->exists() or
+			SubscriptionInvitation::model()
+				->whereCustomer($eCustomer)
+				->exists() or
+			MembershipRequest::model()
+				->whereCustomer($eCustomer)
+				->exists() or
+			ContractWaiting::model()
+				->whereCustomer($eCustomer)
+				->exists() or
+			Volunteer::model()
+				->whereCustomer($eCustomer)
+				->exists()
+		);
 
 	}
 
@@ -590,19 +741,7 @@ class CustomerLib {
 		}
 
 		if($payment) {
-
-			if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['membershipPayment'] !== NULL)) {
-				$columns[] = 'payment';
-			}
-
-			if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['membershipMethod']->notEmpty())) {
-				$columns[] = 'method';
-			}
-
-			if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['cMembershipDue']->notEmpty())) {
-				$columns[] = 'remaining';
-			}
-
+			array_push($columns, ...self::getColumnsPayment($cCustomer));
 		}
 
 		if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['contracts'] > 0)) {
@@ -618,6 +757,30 @@ class CustomerLib {
 
 		if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['cDistributionAbsent']->notEmpty())) {
 			$columns[] = 'absences';
+		}
+
+		return $columns;
+
+	}
+
+	/**
+	 * Les colonnes du règlement que la page remplit, les seules de l'onglet « Anciens adhérents » : elles
+	 * n'y paraissent que pour qui doit encore une cotisation (`MembershipLib::fillPaymentForCustomers()`).
+	 */
+	public static function getColumnsPayment(\Collection $cCustomer): array {
+
+		$columns = [];
+
+		if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['membershipPayment'] !== NULL)) {
+			$columns[] = 'payment';
+		}
+
+		if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['cMembershipMethod']->notEmpty())) {
+			$columns[] = 'method';
+		}
+
+		if($cCustomer->contains(fn(\selling\Customer $eCustomer) => $eCustomer['cMembershipDue']->notEmpty())) {
+			$columns[] = 'remaining';
 		}
 
 		return $columns;
@@ -686,6 +849,15 @@ class CustomerLib {
 	 * comme `SubscriptionRequestLib::notifyCreated()`.
 	 */
 	private static function notifyRetired(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer): int {
+		return self::notify($eStructureAmap, $eCustomer, fn() => MailUi::getCustomerRetiredMail($eStructureAmap, $eCustomer));
+	}
+
+	/** Le courriel à l'adhérent réintégré, de la même façon : ses souscriptions qui continuent et celles qui restent arrêtées. */
+	private static function notifyRestored(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer): int {
+		return self::notify($eStructureAmap, $eCustomer, fn() => MailUi::getCustomerRestoredMail($eStructureAmap, $eCustomer));
+	}
+
+	private static function notify(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer, \Closure $content): int {
 
 		if($eCustomer['email'] === NULL) {
 			return 0;
@@ -697,7 +869,7 @@ class CustomerLib {
 			->setFromName($eStructureAmap['name'])
 			->setTo($eCustomer['email'])
 			->setReplyTo($eStructureAmap['legalEmail'])
-			->setContent(...MailUi::getCustomerRetiredMail($eStructureAmap, $eCustomer))
+			->setContent(...$content())
 			->send();
 
 		return 1;

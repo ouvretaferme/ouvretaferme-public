@@ -197,6 +197,30 @@ new Page(function($data) {
 
 		$data->reviewsNew = \learning\ReviewLib::countNewByStructure($data->eStructure);
 		$data->datesUpcoming = \learning\DateLib::countUpcomingByCommunity($data->eStructure);
+		$data->withDiagnostics = \learning\DiagnosticLib::getCoursesByCommunity($data->eStructure)->notEmpty();
+
+		throw new CommunityAction($data);
+
+	})
+	/**
+	 * Les diagnostics de positionnement qu'aucune inscription ne garde, en onglet des formations d'un
+	 * réseau qui propose le diagnostic : ceux des personnes qui ne se sont pas inscrites, ou pas
+	 * encore. Ils nomment des personnes : la page est dans le bloc de l'équipe, et chaque fiche se juge
+	 * par `Diagnostic::canManage()`.
+	 */
+	->get('/groupe/{id}/formations/diagnostics', function($data) {
+
+		if(
+			$data->eStructure->isNetwork() === FALSE or
+			\learning\DiagnosticLib::getCoursesByCommunity($data->eStructure)->empty()
+		) {
+			throw new NotExistsAction();
+		}
+
+		$data->cDiagnostic = \learning\DiagnosticLib::getUnattachedByCommunity($data->eStructure);
+
+		$data->reviewsNew = \learning\ReviewLib::countNewByStructure($data->eStructure);
+		$data->datesUpcoming = \learning\DateLib::countUpcomingByCommunity($data->eStructure);
 
 		throw new CommunityAction($data);
 
@@ -351,6 +375,7 @@ new Page(function($data) {
 		$data->cCourse = $cCourse;
 		$data->reviewsNew = \learning\ReviewLib::countNewByStructure($data->eStructure);
 		$data->datesUpcoming = $data->eStructure->isNetwork() ? \learning\DateLib::countUpcomingByCommunity($data->eStructure) : 0;
+		$data->withDiagnostics = ($data->eStructure->isNetwork() and \learning\DiagnosticLib::getCoursesByCommunity($data->eStructure)->notEmpty());
 
 		throw new CommunityAction($data);
 
@@ -386,6 +411,7 @@ new Page(function($data) {
 		} else if($data->isTeam) {
 
 			$data->cDate = \learning\DateLib::getUpcomingByCourses(\learning\CourseLib::getByCommunity($data->eStructure));
+			$data->withDiagnostics = \learning\DiagnosticLib::getCoursesByCommunity($data->eStructure)->notEmpty();
 
 			\learning\DateEnrollmentLib::fillCounts($data->cDate);
 
@@ -445,7 +471,8 @@ new Page(function($data) {
 
 				}
 
-				$data->ccDateRun = \learning\DateLib::groupByMonth(\learning\DateLib::getUpcomingByCourses($cCourseRun));
+				$cDateRun = \learning\DateLib::getUpcomingByCourses($cCourseRun);
+				$data->ccDateRun = \learning\DateLib::groupByMonth($cDateRun);
 
 				// Les formations qu'il encadre ouvrent la page, chacune vers sa fiche, avec sa prochaine date.
 				// Une fiche du réseau à son adresse, saisie avant sa connexion, attend qu'il la rejoigne
@@ -473,6 +500,8 @@ new Page(function($data) {
 			// et n'est pas un retour (`DateUpcomingUi::getTitle()`).
 			$data->hasLearningShared = $cCourse->notEmpty();
 
+			\learning\StaffLib::fillSupervised($eUser, $cCourse);
+
 			// La lecture d'une formation datée coûte une requête (`Course::isConfirmedTrainee()`) : elle se
 			// pose une fois par formation, que ses dates partagent (`DateLib::getUpcomingByCourses()`).
 			foreach($cCourse as $eCourse) {
@@ -490,6 +519,21 @@ new Page(function($data) {
 
 			foreach($data->cDate as $eDate) {
 				$eDate['eCommunity'] = $data->eCommunity;
+			}
+
+			$data->datesUpcoming = $data->cDate->count();
+
+			// L'encadrement lit toutes les dates du réseau dans sa première liste, que la tête compte : celles
+			// qu'il encadre ne reviennent dans la seconde que s'il y a sa place.
+			if($data->isRun) {
+
+				$data->datesUpcoming = $cDateRun->count();
+
+				$data->cDate = $data->cDate->find(fn(\learning\Date $eDate) => (
+					$eDate['course']['supervised'] === FALSE or
+					$eDate['eDateEnrollment']->isOpen()
+				), clone: FALSE);
+
 			}
 
 			$data->ccDate = \learning\DateLib::groupByMonth($data->cDate);

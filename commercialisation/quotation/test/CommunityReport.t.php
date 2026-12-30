@@ -15,7 +15,8 @@ namespace quotation;
  * 4. une ligne d'envoi du relevé n'est ni une demande ni une relance, et n'entre pas dans la frise ;
  * 5. un relevé qui ne publie rien ne part pas, et un envoi en cours refuse le second clic ;
  * 6. le mot dans le pied de la fiche selon le droit et l'état, et le geste qui porte l'envoi ;
- * 7. le mot, sa date, son auteur, et sa fermeture une fois le relevé parti ;
+ * 7. le mot, sa date, son auteur, et sa fermeture une fois le relevé parti, jugée sous le verrou de
+ *    l'envoi sur la ligne relue et sur les messages partis ;
  * 8. la région, bornée aux régions lues, et les noms des documents ;
  * 9. les circuits que propose le téléchargement d'une collecte ;
  * 10. les routes du lot selon le droit ;
@@ -526,7 +527,7 @@ class CommunityReportTest extends CommunityDecorTest {
 		$this->assertTrue(str_contains($html, encode($this->eStructureNetwork['name'])), 'le témoin : le relevé est bien adressé au nom du réseau');
 		$this->assertFalse(str_contains($html, '<a '), 'aucun lien dans l\'e-mail');
 		$this->assertFalse(str_contains($html.$text, s("Mettre à jour mes prix")), 'ni le bouton qui menait aux prix de la ferme');
-		$this->assertFalse(str_contains($html.$text, 'ci-dessous'), 'ni la phrase qui l\'annonçait');
+		$this->assertFalse(str_contains($html.$text, 'Ce lien vous est personnel'), 'ni la phrase qui l\'annonçait');
 
 	}
 
@@ -618,35 +619,37 @@ class CommunityReportTest extends CommunityDecorTest {
 
 		CollectLib::fillPublished($eCollect);
 
-		$reportPending = ['remaining' => 3, 'sent' => 0, 'sentAt' => NULL];
-		$reportDone = ['remaining' => 0, 'sent' => 3, 'sentAt' => '2026-09-12 10:00:00'];
+		$eCollect['report'] = ['remaining' => 3, 'sent' => 0, 'sentAt' => NULL];
 
-		$eCollect['report'] = $reportPending;
+		$url = 'href="/quotation/community:updateWord?id='.$this->eStructureNetwork['id'].'&collect='.$eCollect['id'].'"';
 
-		$this->assertEquals('', $ui->getWord($eCollect, $reportPending), 'sans mot, le pied ne porte rien de plus');
-
-		$discs = $ui->getSettingsDiscs($this->eStructureNetwork, $eCollect);
-
-		$this->assertTrue(str_contains($discs, encode('community:updateWord?id='.$this->eStructureNetwork['id'].'&collect='.$eCollect['id'])), 'c\'est le geste qui porte alors le mot, et son lien porte la collecte');
+		$this->assertTrue(str_contains($ui->getWord($this->eStructureNetwork, $eCollect), $url), 'sans mot, le geste qui en joint un, et son lien porte la collecte');
 
 		$eCollect['word'] = "Bonne saison\n<à tous>";
 		$eCollect['wordAt'] = '2026-09-11 09:00:00';
 		$eCollect['wordBy'] = $this->eUserAdmin;
 
-		$h = $ui->getWord($eCollect, $reportPending);
+		$h = $ui->getWord($this->eStructureNetwork, $eCollect);
 
 		$this->assertTrue(str_contains($h, 'Bonne saison<br />') and str_contains($h, '&lt;à tous&gt;'), 'le mot s\'y lit, échappé');
 		$this->assertFalse(str_contains(implode('', $ui->getPageDoors($this->eStructureNetwork, $eCollect)), 'updateWord'), 'le geste n\'est pas dans la rangée de la tête');
 
-		$this->assertTrue(str_contains($ui->getSettingsDiscs($this->eStructureNetwork, $eCollect), 'community:updateWord'), 'un mot écrit se modifie');
+		$this->assertTrue(str_contains($h, $url), 'un mot écrit se modifie');
 
 		$eCollect['reportedAt'] = '2026-09-12 10:00:00';
 
-		$this->assertFalse(str_contains($ui->getSettingsDiscs($this->eStructureNetwork, $eCollect), 'updateWord'), 'une fois le relevé parti, le mot ne se corrige plus');
+		$h = $ui->getWord($this->eStructureNetwork, $eCollect);
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($h, 'Bonne saison'), str_contains($h, 'updateWord')], 'une fois le relevé parti, le mot se lit et ne se corrige plus');
+
+		$eCollect['word'] = NULL;
+
+		$this->assertEquals('', $ui->getWord($this->eStructureNetwork, $eCollect), 'parti sans mot, il n\'y a rien à montrer');
 
 		// Le geste d'envoi vit dans les portes de la page, et non dans les disques de la fiche.
 		$eCollectOpen = $this->seedCollect(new \DateTime(\Clock::date())->modify('+1 day')->format('Y-m-d'), TRUE, 'zzTest collecte ouverte');
 		$eCollectOpen['remindable'] = 0;
+		$eCollectOpen['counts'] = ['answered' => 0, 'pending' => 1, 'requests' => 0];
 		$eCollectOpen['report'] = CommunityLib::getReport($this->eStructureNetwork, $eCollectOpen);
 		CollectLib::fillPublished($eCollectOpen);
 
@@ -744,6 +747,101 @@ class CommunityReportTest extends CommunityDecorTest {
 	}
 
 	/**
+	 * 7. Le mot se juge sous le verrou de l'envoi, sur la collecte relue et sur les messages partis :
+	 * la page l'a lue avant qu'un envoi ne commence, et l'élément qu'elle passe croit le relevé
+	 * encore à envoyer. Une écriture faite par le modèle sans toucher l'élément joue l'envoi qui part
+	 * entre la lecture de la page et le geste. La clé du verrou est celle d'une collecte du test.
+	 */
+	public function testWordLocked(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$eCollect = $this->seedClosedCollect();
+
+		$this->freeze($eCollect);
+
+		CollectLib::fillPublished($eCollect);
+
+		$word = function(string $value) use($eCollect): ?string {
+
+			\user\ConnectionLib::setOnline($this->eUserAdmin);
+
+			try {
+				CollectLib::updateWord($eCollect, ['word' => $value]);
+				return NULL;
+			} catch(\FailAction $action) {
+				return $this->getFailName($action);
+			} finally {
+				\user\ConnectionLib::setOnline($this->eUserInitial);
+			}
+
+		};
+
+		$readWord = fn() => CollectLib::getByIdForCommunity($this->eStructureNetwork, $eCollect['id'])['word'];
+
+		\Cache::redis()->add($this->getLock($eCollect), 1, 60);
+
+		try {
+			$this->assertEquals('Collect::wordLocked', $word('Pendant l\'envoi'), 'un envoi en cours refuse le mot');
+			$this->assertEquals(NULL, $readWord(), 'sans l\'écrire');
+		} finally {
+			\Cache::redis()->delete($this->getLock($eCollect));
+		}
+
+		// `reportedAt` n'est dans aucune liste de `build()` : seul `markReported()` l'écrit, et il
+		// poserait la date sur l'élément de la page, que le test veut garder périmé.
+		Collect::model()->update(new Collect(['id' => $eCollect['id']]), ['reportedAt' => \Clock::datetime()]);
+
+		$this->assertTrue($eCollect->acceptWord(), 'l\'élément de la page croit le relevé à envoyer');
+		$this->assertEquals('Collect::wordSent', $word('Après l\'envoi'), 'la ligne relue sous le verrou le dit parti');
+		$this->assertEquals(NULL, $readWord(), 'et le mot ne s\'écrit pas');
+
+		Collect::model()->update(new Collect(['id' => $eCollect['id']]), ['reportedAt' => NULL]);
+		$eCollect['reportedAt'] = NULL;
+
+		$this->seedMail(CommunityMail::REPORT, $this->email('premier'), $eCollect);
+
+		$this->assertEquals('Collect::wordSent', $word('Envoi commencé'), 'un envoi interrompu a déjà emporté le mot');
+		$this->assertEquals(NULL, $readWord(), 'qui ne change plus');
+		$this->assertFalse(\Cache::redis()->get($this->getLock($eCollect)), 'le verrou est rendu après un refus');
+
+	}
+
+	/**
+	 * 7. L'envoi relit le mot sous son verrou : un mot enregistré entre la lecture de la page et le
+	 * verrou part avec le relevé. Le mot s'écrit par le modèle sans toucher l'élément de la page, qui
+	 * garde l'ancien. L'e-mail se construit sur cet élément (`MailUi::getCommunityReportMail()`) et
+	 * ne s'enregistre pas en dev pour une adresse en example.org : c'est donc l'élément que l'on lit.
+	 */
+	public function testSendRereadsTheWord(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$eCollect = $this->seedClosedCollect();
+
+		$this->freeze($eCollect);
+
+		$this->seedResponse('mot');
+
+		CollectLib::fillPublished($eCollect);
+
+		$this->assertEquals(NULL, $eCollect['word'], 'la page a lu la collecte sans mot');
+
+		// `updateWord()` poserait le mot sur l'élément de la page, que le test veut garder périmé.
+		// `build()` n'y vérifierait que la longueur, que ce mot court respecte.
+		Collect::model()->update(new Collect(['id' => $eCollect['id']]), ['word' => 'Mot enregistré entre-temps']);
+
+		$this->assertEquals(NULL, $this->send($eCollect), 'le relevé part');
+		$this->assertEquals('Mot enregistré entre-temps', $eCollect['word'], 'avec le mot enregistré, relu sous le verrou');
+		$this->assertEquals([$this->email('mot'), self::EMAIL_PRODUCER], $this->getReportEmails(), 'aux deux boites');
+
+	}
+
+	/**
 	 * 8. La région et les documents.
 	 */
 	public function testRegion(): void {
@@ -777,36 +875,19 @@ class CommunityReportTest extends CommunityDecorTest {
 		}
 
 		$eCommunity = \structure\CommunityLib::getByStructure($this->eStructureNetwork);
-		$eCommunity['quotationRegion'] = NULL;
-
-		foreach([PdfLib::REGION, 'autre'] as $scope) {
-
-			$refused = FALSE;
-
-			try {
-				PdfLib::getCommunityQuotations($this->eStructureNetwork, $eCommunity, $this->getDate(), $scope);
-			} catch(\NotExpectedAction) {
-				$refused = TRUE;
-			}
-
-			$this->assertTrue($refused, 'la portée « '.$scope.' » est refusée à un groupe sans région');
-
-		}
-
 		$eCommunity['fqn'] = 'zztest-diffusion';
 		$eCommunity['quotationRegion'] = 'RHA';
 
-		$this->assertEquals('releves-de-prix-2026-09-10-zztest-diffusion.pdf', PdfLib::getCommunityFilename($eCommunity, '2026-09-10', PdfLib::COMMUNITY), 'le document du groupe porte son adresse');
-		$this->assertEquals('releves-de-prix-2026-09-10-zztest-diffusion-rha.pdf', PdfLib::getCommunityFilename($eCommunity, '2026-09-10', PdfLib::REGION), 'celui de la région, la région en plus');
+		$this->assertEquals('releves-de-prix-2026-09-10-zztest-diffusion.pdf', PdfLib::getCommunityFilename($eCommunity, '2026-09-10'), 'le document du groupe porte son adresse, et pas la région qu\'il compare');
 		$this->assertEquals('releves-de-prix-2026-09-10.pdf', PdfLib::getFilename('2026-09-10'), 'le relevé national garde son nom');
 
 	}
 
 	/**
-	 * 8 bis. Le document de la région retire toutes les cotations masquées par le groupe, y compris
-	 * deux voisines : un retrait pendant le parcours d'une collection saute l'élément suivant.
+	 * 8 bis. Le document du réseau retire toutes les cotations qu'il masque, y compris deux voisines : un
+	 * retrait pendant le parcours d'une collection saute l'élément suivant.
 	 */
-	public function testRegionExclusions(): void {
+	public function testExclusions(): void {
 
 		if($this->assertSeed() === FALSE) {
 			return;
@@ -815,10 +896,14 @@ class CommunityReportTest extends CommunityDecorTest {
 		$date = ReferenceLib::getLastDate();
 		$month = (int)date('n', strtotime($date));
 
-		// Trois cotations de saison au mois de l'arrêté, que le relevé de la région liste même sans prix.
+		// Trois cotations de saison au mois de l'arrêté, que le relevé du réseau liste même sans prix.
 		$this->getQuotationsBaseActive(3, fn(Quotation $eQuotation) => in_array($month, (array)$eQuotation['seasonMonths'], TRUE));
 
-		$ids = array_keys(ResultLib::getByDate($date, ['area' => 'RHA', 'organic' => Reference::ALL])->getArrayCopy());
+		$ids = array_keys(PdfLib::getCommunityQuotations($this->eStructureNetwork, $date)->getArrayCopy());
+
+		if($this->assertDecorPresent(count($ids) >= 3, 'trois cotations au moins dans le relevé du réseau') === FALSE) {
+			return;
+		}
 
 		// Voisines dans l'ordre du document, que `SuggestionLib::sortByPlant()` donne et qui n'est pas celui des
 		// identifiants : les masques se lisent triés
@@ -834,13 +919,9 @@ class CommunityReportTest extends CommunityDecorTest {
 
 		$this->assertEquals($excluded, $this->sorted(array_keys(CommunityLib::getExclusions($this->eStructureNetwork))), 'les deux cotations voisines sont masquées');
 
-		$eCommunity = \structure\CommunityLib::getByStructure($this->eStructureNetwork);
-		$eCommunity['quotationRegion'] = 'RHA';
+		$kept = array_keys(PdfLib::getCommunityQuotations($this->eStructureNetwork, $date)->getArrayCopy());
 
-		$kept = array_keys(PdfLib::getCommunityQuotations($this->eStructureNetwork, $eCommunity, $date, PdfLib::REGION)->getArrayCopy());
-
-		$this->assertEquals([], array_values(array_intersect($excluded, $kept)), 'aucune des deux n\'est dans le document');
-		$this->assertEquals(array_slice($ids, 2), $kept, 'et toutes les autres y restent, dans leur ordre');
+		$this->assertEquals(array_slice($ids, 2), $kept, 'aucune des deux n\'est dans le document, et toutes les autres y restent dans leur ordre');
 
 	}
 
@@ -855,19 +936,18 @@ class CommunityReportTest extends CommunityDecorTest {
 			return;
 		}
 
-		$eCommunity = \structure\CommunityLib::getByStructure($this->eStructureNetwork);
 		$eCollect = $this->seedClosedCollect();
 
 		$this->assertEquals([], PdfLib::getCollectCircuits(CollectPriceLib::getByCollect($eCollect)), 'rien de gelé, rien à proposer');
-		$this->assertEquals('', PdfUi::getCommunityLink($this->eStructureNetwork, $eCommunity, [], $eCollect), 'et pas de bouton sans circuit');
+		$this->assertEquals('', PdfUi::getCollectLink($this->eStructureNetwork, [], $eCollect), 'et pas de bouton sans circuit');
 
 		$this->freeze($eCollect);
 
 		$circuits = PdfLib::getCollectCircuits(CollectPriceLib::getByCollect($eCollect));
 
-		$this->assertEquals([PdfLib::COMMUNITY => [Reference::PRIVATE]], $circuits, 'la vente directe seule, et jamais la portée régionale');
+		$this->assertEquals([Reference::PRIVATE], $circuits, 'la vente directe seule');
 
-		$h = PdfUi::getCommunityLink($this->eStructureNetwork, $eCommunity, $circuits, $eCollect);
+		$h = PdfUi::getCollectLink($this->eStructureNetwork, $circuits, $eCollect);
 
 		$this->assertEquals(1, substr_count($h, 'community:downloadCollect?id='.$this->eStructureNetwork['id'].'&collect='.$eCollect['id']), 'le menu d\'une collecte mène au panneau, et ce lien est son seul chemin vers le PDF');
 		$this->assertEquals(0, substr_count($h, '/export'), 'sans lien direct vers un circuit');
@@ -878,7 +958,7 @@ class CommunityReportTest extends CommunityDecorTest {
 
 		$circuits = PdfLib::getCollectCircuits(CollectPriceLib::getByCollect($eCollectBoth));
 
-		$this->assertEquals([PdfLib::COMMUNITY => [Reference::PRIVATE, Reference::PRO]], $circuits, 'les deux circuits gelés se proposent tous les deux');
+		$this->assertEquals([Reference::PRIVATE, Reference::PRO], $circuits, 'les deux circuits gelés se proposent tous les deux');
 
 	}
 
@@ -955,7 +1035,6 @@ class CommunityReportTest extends CommunityDecorTest {
 
 		$dataDocument = $this->callDocument([
 			'id' => $this->eStructureNetwork['id'],
-			'scope' => PdfLib::COMMUNITY,
 			'date' => $date,
 			'type' => Reference::PRIVATE,
 		]);
@@ -963,6 +1042,15 @@ class CommunityReportTest extends CommunityDecorTest {
 		$this->assertEquals(\ViewAction::class, $dataDocument->action, 'le document de la vente directe se prépare');
 
 		$this->assertEquals(4, $dataDocument->zones[0]['respondents'], 'le document compte les quatre producteurs de la vente directe');
+
+		$dataDocument = $this->callDocument([
+			'id' => $this->eStructureNetwork['id'],
+			'scope' => 'region',
+			'date' => $date,
+			'type' => Reference::PRIVATE,
+		]);
+
+		$this->assertEquals([\ViewAction::class, 4], [$dataDocument->action, $dataDocument->zones[0]['respondents'] ?? NULL], 'une adresse gardée du temps où le document s\'élargissait à la région rend celui du réseau');
 
 	}
 
@@ -977,7 +1065,6 @@ class CommunityReportTest extends CommunityDecorTest {
 		$data = $this->callDocument([
 			'id' => $this->eStructureNetwork['id'],
 			'date' => $eCollect->getValuationDate(),
-			'scope' => PdfLib::COMMUNITY,
 			'collect' => $eCollect['id'],
 			'both' => 1,
 		]);
@@ -1084,7 +1171,7 @@ class CommunityReportTest extends CommunityDecorTest {
 		$this->assertEquals([$network, $region, $cantal, $hauteLoire, $puyDeDome], CollectPriceLib::getAreasByCollect($eCollect), 'le réseau, ses régions puis ses départements');
 
 		$path = $this->getPath().'/export';
-		$query = ['scope' => PdfLib::COMMUNITY, 'collect' => $eCollect['id'], 'type' => Reference::PRIVATE];
+		$query = ['collect' => $eCollect['id'], 'type' => Reference::PRIVATE];
 
 		foreach([
 			'cinq zones' => $query + ['areas' => [$network, $puyDeDome, $region, $cantal, $hauteLoire]],
@@ -1092,9 +1179,8 @@ class CommunityReportTest extends CommunityDecorTest {
 			'« Les deux » à deux zones' => ['type' => PdfLib::BOTH] + $query + ['areas' => [$network, $puyDeDome]],
 			'la fourchette à une zone' => $query + ['areas' => [$network], 'range' => 1],
 			'la fourchette sans zone' => $query + ['range' => 1],
-			'la fourchette sans collecte' => ['scope' => PdfLib::COMMUNITY, 'type' => Reference::PRIVATE, 'range' => 1],
-			'des zones sans collecte' => ['scope' => PdfLib::COMMUNITY, 'type' => Reference::PRIVATE, 'areas' => [$network]],
-			'des zones en portée régionale' => ['scope' => PdfLib::REGION] + $query + ['areas' => [$network]],
+			'la fourchette sans collecte' => ['type' => Reference::PRIVATE, 'range' => 1],
+			'des zones sans collecte' => ['type' => Reference::PRIVATE, 'areas' => [$network]],
 			'un élément tableau' => $query + ['areas' => [[$network]]],
 		] as $case => $get) {
 
@@ -1172,7 +1258,7 @@ class CommunityReportTest extends CommunityDecorTest {
 
 		$eCollect = CollectLib::getByIdForCommunity($this->eStructureNetwork, $eCollect['id']);
 
-		$query = ['id' => $this->eStructureNetwork['id'], 'collect' => $eCollect['id'], 'scope' => PdfLib::COMMUNITY, 'type' => Reference::PRIVATE];
+		$query = ['id' => $this->eStructureNetwork['id'], 'collect' => $eCollect['id'], 'type' => Reference::PRIVATE];
 		$preview = fn(\user\User $eUser, array $get) => $this->callCollectRead($eUser, $get, 'previewCollect');
 
 		$this->callDocument(['id' => $this->eStructureNetwork['id'], 'date' => $eCollect->getValuationDate()] + $query + ['areas' => [$network]]);
@@ -1194,9 +1280,9 @@ class CommunityReportTest extends CommunityDecorTest {
 			'et elle montre ce que rend le document signé'
 		);
 
-		$dataForged = $preview($this->eUserAdmin, $query + ['areas' => [$network], 'date' => '2001-01-01', 'scope' => PdfLib::REGION, 'outside' => 1]);
+		$dataForged = $preview($this->eUserAdmin, $query + ['areas' => [$network], 'date' => '2001-01-01', 'outside' => 1]);
 
-		$this->assertEquals([\ViewAction::class, $eCollect->getValuationDate(), PdfLib::COMMUNITY], [$dataForged->action, $dataForged->date, $dataForged->scope], 'la date, la portée et la variante ne se lisent pas dans l\'adresse');
+		$this->assertEquals([\ViewAction::class, $eCollect->getValuationDate()], [$dataForged->action, $dataForged->date], 'la date et la variante ne se lisent pas dans l\'adresse');
 
 		foreach([
 			'cinq zones' => $query + ['areas' => [$network, $puyDeDome, $region, $cantal, $hauteLoire]],
@@ -1233,7 +1319,7 @@ class CommunityReportTest extends CommunityDecorTest {
 		$data->eCollect['word'] = '<script>mot</script>';
 		$data->eCollect['wordBy'] = new \user\User(['id' => 1, 'firstName' => '<i>prenom', 'lastName' => 'nom', 'visibility' => \user\User::PUBLIC]);
 
-		$html = new PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $cSectorHostile, $data->scope, $data->type, $data->date, $data->zones, $data->range);
+		$html = new PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $cSectorHostile, $data->type, $data->date, $data->zones, $data->range);
 
 		$this->assertFalse(str_contains($html, '<img src=x'), 'le nom d\'une cotation sort encodé');
 		$this->assertFalse(str_contains($html, '<b>filiere'), 'celui d\'une filière aussi');
@@ -1313,11 +1399,11 @@ class CommunityReportTest extends CommunityDecorTest {
 
 			$this->assertEquals(\ViewAction::class, $data->action, 'le relevé se prépare ('.http_build_query($get).')');
 
-			return new PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $data->cSector, $data->scope, $data->type, $data->date, $data->zones, $data->range);
+			return new PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $data->cSector, $data->type, $data->date, $data->zones, $data->range);
 
 		};
 
-		$query = ['scope' => PdfLib::COMMUNITY, 'collect' => $eCollect['id'], 'date' => $eCollect->getValuationDate()];
+		$query = ['collect' => $eCollect['id'], 'date' => $eCollect->getValuationDate()];
 
 		$dataBoth = $this->callDocument(['id' => $this->eStructureNetwork['id']] + $query + ['both' => 1]);
 
@@ -1380,19 +1466,19 @@ class CommunityReportTest extends CommunityDecorTest {
 		$this->assertEquals([\CommunityAction::class, FALSE], [$data->action, $data->manage], 'un membre ouvre la page d\'une collecte demandée, sans gestion');
 		$this->assertFalse(isset($data->eCollect['report']), 'et sans l\'état d\'envoi, qui appartient à l\'administrateur');
 
-		$data = $this->callRoute($this->eUserMember, $this->getPath().'/export', ['scope' => PdfLib::COMMUNITY]);
+		$data = $this->callRoute($this->eUserMember, $this->getPath().'/export', ['type' => Reference::PRIVATE]);
 
 		$this->assertTrue(in_array($data->action, ['aucune action', \PdfAction::class], TRUE) === FALSE, 'le téléchargement est refusé à un membre ('.$data->action.')');
 
-		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['scope' => PdfLib::REGION]);
+		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['scope' => 'region', 'type' => Reference::PRIVATE]);
 
-		$this->assertEquals(\NotExpectedAction::class, $data->action, 'le document de la région est refusé à un réseau sans région');
+		$this->assertEquals(\NotExistsAction::class, $data->action, 'une adresse gardée avec la région demande le relevé du réseau, qui ne publie rien ici');
 
-		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['scope' => PdfLib::COMMUNITY, 'collect' => 0]);
+		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['collect' => 0]);
 
 		$this->assertEquals(\NotExpectedAction::class, $data->action, 'une collecte qui n\'est pas celle du réseau est refusée');
 
-		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['scope' => PdfLib::COMMUNITY, 'collect' => $eCollect['id'], 'type' => Reference::PRO]);
+		$data = $this->callRoute($this->eUserAdmin, $this->getPath().'/export', ['collect' => $eCollect['id'], 'type' => Reference::PRO]);
 
 		$this->assertEquals(\FailAction::class, $data->action, 'un lien forgé vers un circuit sans prix répond par un refus lisible');
 

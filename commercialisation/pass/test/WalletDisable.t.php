@@ -265,25 +265,6 @@ class WalletDisableTest extends WalletFixtureTest {
 
 	}
 
-	private function createCustomer(): \selling\Customer {
-
-		$eCustomer = new \selling\Customer([
-			'structure' => $this->eStructure,
-			'type' => \selling\Customer::PRIVATE,
-			'destination' => \selling\Customer::INDIVIDUAL,
-			'firstName' => 'Mathis',
-			'lastName' => 'Lac',
-			'email' => 'pass-wallet-disable-'.uniqid().'@example.org',
-			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
-			'deliveryCountry' => \user\CountryLib::getByCode('FR'),
-		]);
-
-		\selling\CustomerLib::create($eCustomer);
-
-		return \selling\CustomerLib::getById($eCustomer['id']);
-
-	}
-
 	// Les listes ne s'indexent pas par client : la ligne se cherche, et son absence échoue en la nommant
 	private function listed(\Collection $cCustomer, \selling\Customer $eCustomer): \selling\Customer {
 

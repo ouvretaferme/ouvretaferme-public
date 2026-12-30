@@ -11,11 +11,17 @@ namespace main;
  * ou un emplacement renommé ferait échouer cette lecture sans aucune erreur, et les gestes resteraient
  * dans la tête au lieu de passer dans la barre. Le test fixe donc l'arbre rendu.
  *
+ * Le contexte tient dans la même case que son titre dès que la tête porte des gestes : au téléphone, un
+ * geste qui passe à la ligne se poserait sinon entre les deux. Une tête à retour nommé range elle-même ses
+ * morceaux et ne reçoit pas cette case, qui la romprait.
+ *
  * Lancement : dev/test package=main file=PageMasthead
  */
 class PageMastheadTest extends \Test {
 
 	const string TITLE = 'Collecte de mars';
+	const string CONTEXT = 'Exercice 2026';
+	const string LOGO = '<img src="logo.png"/>';
 	const string TOOLS = '<a class="btn btn-outline-secondary tools-gesture">Envoyer</a>';
 	const string CREATE = '<a class="btn btn-secondary create-gesture">Terminer</a>';
 	const string SETTINGS = '<a class="btn btn-outline-secondary settings-gesture">Réglages</a>';
@@ -68,6 +74,38 @@ class PageMastheadTest extends \Test {
 
 	}
 
+	public function testFiguresFollowTheTitleBesideGestures(): void {
+
+		$figures = '<div class="own-figures"><div>30,00 €</div></div>';
+
+		// Les chiffres passent sous le titre avant que les gestes ne quittent sa ligne : ils partagent donc la bande du
+		// titre, et les gestes restent à côté d'elle.
+		foreach([
+			'sans contexte' => DesignUi::getPageHeader(self::TITLE, tools: self::TOOLS, create: self::CREATE),
+			'à contexte' => DesignUi::getPageHeader(self::TITLE, context: 'Exercice 2026', tools: self::TOOLS, create: self::CREATE),
+			'à logo' => DesignUi::getPageHeader(self::TITLE, logo: '<img src="logo.png"/>', tools: self::TOOLS, create: self::CREATE),
+			'à retour nommé' => DesignUi::getPageHeader(self::TITLE, back: '/retour', tools: self::TOOLS, create: self::CREATE, backLabel: 'Aides'),
+		] as $case => $header) {
+
+			$masthead = $this->parseMasthead(DesignUi::getPageMasthead($header, 'house-fill', figures: $figures));
+
+			$this->assertEquals(1, $masthead->querySelectorAll('.util-masthead-head > .util-page-band > .util-page-header + .util-masthead-figures > .own-figures')->length, 'dans une tête '.$case.', les chiffres ne suivent pas le titre dans sa bande');
+			$this->assertEquals(1, $masthead->querySelectorAll('.own-figures')->length, 'une tête '.$case.' pose deux fois ses chiffres');
+			$this->assertEquals(1, $masthead->querySelectorAll('.util-masthead-head > .util-page-band + .util-masthead-actions:last-child .create-gesture')->length, 'dans une tête '.$case.', les gestes ne ferment pas la rangée');
+
+		}
+
+	}
+
+	public function testFiguresCloseARowWithoutGestures(): void {
+
+		$figures = '<div class="own-figures"><div>30,00 €</div></div>';
+		$masthead = $this->parseMasthead(DesignUi::getPageMasthead(DesignUi::getPageHeader(self::TITLE, context: 'Exercice 2026'), figures: $figures));
+
+		$this->assertEquals(1, $masthead->querySelectorAll('.util-masthead-head > .util-page-band + .util-masthead-figures:last-child > .own-figures')->length, 'sans geste, les chiffres ne se posent plus à côté de la bande');
+
+	}
+
 	public function testElementIsNotTheBand(): void {
 
 		$masthead = $this->parseMasthead(DesignUi::getMasthead(DesignUi::getPageHeader(self::TITLE)));
@@ -110,6 +148,163 @@ class PageMastheadTest extends \Test {
 
 			$this->assertEquals(1, $masthead->querySelectorAll('.util-page-header-main > '.$tag.'.util-page-header-back + .util-page-header-kicker + h1')->length, 'la ligne au-dessus du titre ne suit pas un retour nommé en '.$tag);
 
+		}
+
+	}
+
+	public function testContextStaysWithItsTitle(): void {
+
+		$header = $this->parseMasthead(DesignUi::getPageHeader(self::TITLE, context: self::CONTEXT, back: '/retour', tools: self::TOOLS, create: self::CREATE));
+
+		$this->assertEquals(1, $header->querySelectorAll('.util-page-header > .util-page-header-lead > .util-page-header-main + .util-page-header-context')->length, 'le contexte n\'est pas dans la case de son titre, après lui');
+		$this->assertEquals(1, $header->querySelectorAll('.util-page-header > .util-page-header-lead + .util-page-header-aside')->length, 'les gestes ne suivent pas la case du titre et de son contexte');
+
+		$masthead = $this->parseMasthead(DesignUi::getMasthead(DesignUi::getPageHeader(self::TITLE, context: self::CONTEXT, back: '/retour', tools: self::TOOLS, create: self::CREATE)));
+
+		$this->assertEquals(1, $masthead->querySelectorAll('.util-page-header-lead > .util-page-header-main + .util-page-header-context')->length, 'la tête d\'un groupe sépare le contexte de son titre');
+		$this->assertEquals(1, $masthead->querySelectorAll('.util-page-band + .util-masthead-actions > .util-masthead-bar + .create-gesture')->length, 'les gestes d\'un groupe ne sortent plus de la tête quand elle porte un contexte');
+
+	}
+
+	public function testNamedBackPlacesItsOwnContext(): void {
+
+		foreach([TRUE, FALSE] as $withGestures) {
+
+			$masthead = $this->parseMasthead(DesignUi::getMasthead(DesignUi::getPageHeader(self::TITLE, context: self::CONTEXT, back: '/retour', tools: self::TOOLS, backLabel: 'Aides'), withGestures: $withGestures));
+
+			$this->assertEquals(1, $masthead->querySelectorAll('.util-page-band > .util-page-header > .util-page-header-main + .util-page-header-context')->length, 'sous un retour nommé, une case s\'intercale entre la tête et son titre, gestes '.($withGestures ? 'sortis' : 'gardés'));
+			$this->assertEquals(1, $masthead->querySelectorAll($withGestures ? '.util-masthead-head > .util-page-band + .util-masthead-actions .tools-gesture' : '.util-page-header > .util-page-header-context + .util-page-header-aside > .tools-gesture')->length, 'sous un retour nommé, les gestes '.($withGestures ? 'sortis ne suivent pas la bande' : 'gardés ne suivent pas le contexte dans la tête'));
+
+		}
+
+	}
+
+	public function testHeaderWithoutContextOrGesturesKeepsItsTree(): void {
+
+		foreach([
+			'sans contexte' => DesignUi::getPageHeader(self::TITLE, tools: self::TOOLS),
+			'sans geste' => DesignUi::getPageHeader(self::TITLE, context: self::CONTEXT),
+			'à logo' => DesignUi::getPageHeader(self::TITLE, context: self::CONTEXT, logo: self::LOGO, tools: self::TOOLS),
+		] as $case => $html) {
+			$this->assertEquals(1, $this->parseMasthead($html)->querySelectorAll('.util-page-header > .util-page-header-main')->length, 'le titre d\'une tête '.$case.' n\'est plus posé dans la tête elle-même');
+		}
+
+	}
+
+	/** La boîte d'une tête et la barre qu'en tire `pullGesturesBar()`, la première dans l'ordre du document. */
+	private function parsePulled(string $header): array {
+
+		[$bare, $bar] = DesignUi::pullGesturesBar($header);
+
+		return [$bare, $bar, \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$bar.'</body></html>', LIBXML_NOERROR)->body];
+
+	}
+
+	public function testPulledGesturesLeaveAHeaderWithoutThem(): void {
+
+		$gestures = ['tools' => self::TOOLS, 'create' => self::CREATE, 'settings' => self::SETTINGS, 'search' => '<div class="own-search"></div>'];
+
+		// La tête rendue est celle d'un écran qui n'a jamais eu ces gestes, à l'octet : un reste de boîte, de commentaire
+		// ou de case lui garderait la mise en page d'une tête à gestes.
+		foreach([
+			'sans contexte' => [],
+			'à contexte' => ['context' => self::CONTEXT],
+			'à logo' => ['logo' => self::LOGO, 'context' => self::CONTEXT],
+			'à retour nommé' => ['back' => '/retour', 'backLabel' => 'Aides', 'context' => self::CONTEXT],
+			'à ligne au-dessus' => ['kicker' => '<span>Contrat</span>', 'context' => self::CONTEXT],
+			'à saison et pages voisines' => ['season' => '<a>Saison 2026</a>', 'pages' => '<div class="own-pages"></div>', 'state' => '<span>Brouillon</span>'],
+		] as $case => $arguments) {
+
+			foreach([
+				'tous ses gestes' => $gestures,
+				'la recherche seule' => ['search' => $gestures['search']],
+				'la création seule' => ['create' => self::CREATE],
+			] as $kept => $given) {
+
+				[$bare, $bar] = DesignUi::pullGesturesBar(DesignUi::getPageHeader(self::TITLE, ...$arguments, ...$given));
+
+				$this->assertEquals(DesignUi::getPageHeader(self::TITLE, ...$arguments), $bare, 'une tête '.$case.' qui portait '.$kept.' n\'est pas celle d\'un écran qui n\'en a pas');
+				$this->assertTrue($bar !== '', 'une tête '.$case.' perd '.$kept);
+
+			}
+
+		}
+
+	}
+
+	public function testPulledBarKeepsTheOrder(): void {
+
+		$help = '<span class="util-help own-help">?</span>';
+
+		[, , $body] = $this->parsePulled(DesignUi::getPageHeader(self::TITLE, tools: self::TOOLS, create: self::CREATE, settings: self::SETTINGS.$help, search: '<div class="own-search"></div>'));
+
+		$order = [];
+
+		foreach($body->querySelectorAll('.util-page-gestures > .util-gestures-bar :is(.create-gesture, .tools-gesture, .own-search, .settings-gesture, .own-help)') as $gesture) {
+			$order[] = array_first(array_intersect(iterator_to_array($gesture->classList), ['create-gesture', 'tools-gesture', 'own-search', 'settings-gesture', 'own-help']));
+		}
+
+		$this->assertEquals(['create-gesture', 'tools-gesture', 'own-search', 'settings-gesture', 'own-help'], $order, 'la barre ne suit pas l\'ordre création, outils, recherche, roue et aide');
+		$this->assertEquals(1, $body->querySelectorAll('.util-gestures-bar-start > .create-gesture')->length, 'la création n\'ouvre pas la barre au bord gauche');
+
+	}
+
+	public function testHeaderWithoutGesturesHasNoBar(): void {
+
+		$header = DesignUi::getPageHeader(self::TITLE, context: self::CONTEXT, season: '<a>Saison 2026</a>');
+
+		$this->assertEquals([$header, ''], DesignUi::pullGesturesBar($header), 'une tête sans geste ni recherche ouvre une barre vide');
+
+		// Une seconde lecture ne trouve plus rien : la barre ne se pose pas deux fois.
+		[$bare] = DesignUi::pullGesturesBar(DesignUi::getPageHeader(self::TITLE, create: self::CREATE));
+
+		$this->assertEquals([$bare, ''], DesignUi::pullGesturesBar($bare), 'la tête dont les gestes sont sortis rend une seconde barre');
+
+	}
+
+	public function testRedrawnHeaderKeepsItsGestures(): void {
+
+		// Une action remplace cette tête par son id : ses gestes, sortis d'elle, ne seraient plus redessinés avec elle.
+		$header = '<div id="own-header">'.DesignUi::getPageHeader(self::TITLE, create: self::CREATE, search: '<div class="own-search"></div>').'</div>';
+
+		$this->assertEquals([$header, ''], DesignUi::pullGesturesBar($header), 'une tête qu\'une action redessine perd ses gestes');
+
+	}
+
+	/**
+	 * PCRE s'arrête sur une tête trop grande pour ses limites et rend NULL. La tête reste alors entière, gestes et
+	 * recherche compris, sous l'écran d'une structure comme sous celui d'un groupe : l'écran lèverait sinon une erreur.
+	 */
+	public function testAHeaderBeyondPcreStaysWhole(): void {
+
+		$gestures = ['tools' => self::TOOLS.str_repeat('<i></i>', 2000), 'create' => self::CREATE];
+		$pull = DesignUi::pullGesturesBar(...);
+		$group = new \ReflectionMethod(DesignUi::class, 'getMastheadGestures')->getClosure();
+
+		foreach([
+			'tête à gestes' => [DesignUi::getPageHeader(self::TITLE, ...$gestures), $pull],
+			'tête à recherche seule' => [DesignUi::getPageHeader(self::TITLE, search: '<div class="own-search">'.str_repeat('<i></i>', 2000).'</div>'), $pull],
+			'tête à gestes et à grande recherche' => [DesignUi::getPageHeader(self::TITLE, create: self::CREATE, search: '<div class="own-search">'.str_repeat('<i></i>', 2000).'</div>'), $pull],
+			'tête d\'un groupe' => [DesignUi::getPageHeader(self::TITLE, ...$gestures), $group],
+		] as $case => [$header, $extract]) {
+
+			$this->assertTrue($extract($header)[1] !== '', 'sous les limites ordinaires, la '.$case.' garde ses gestes, le cas n\'éprouve plus rien');
+			$this->assertEquals([$header, ''], $this->withPcreLimit(fn() => $extract($header)), 'au-delà des limites, la '.$case.' n\'est plus entière');
+
+		}
+
+	}
+
+	private function withPcreLimit(\Closure $callback): mixed {
+
+		$jit = ini_set('pcre.jit', '0');
+		$limit = ini_set('pcre.backtrack_limit', '1000');
+
+		try {
+			return $callback();
+		} finally {
+			ini_set('pcre.jit', $jit);
+			ini_set('pcre.backtrack_limit', $limit);
 		}
 
 	}

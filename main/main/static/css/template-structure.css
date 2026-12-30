@@ -32,8 +32,8 @@ body[data-template~="structure"] > main {
 /* L'univers de l'écran, à toutes les largeurs : le fond clair de la colonne, des barres du haut et du
    bas en part, comme l'entrée choisie. Chaque nœud qui pose `--domain` pose aussi `--domain-light`, sa
    couleur claire, d'où se tirent le cadre et tout ce qui en reprend la teinte (`--frame-shade`,
-   `reboot.css`). Le gris des pages sans univers n'a pas de couleur claire et se reprend tel quel. Sur
-   `<body>` s'ajoute `--domain-dark`, le fond du menu sombre. */
+   `reboot.css`). Le gris des pages sans univers n'a pas de couleur claire et se reprend tel quel. Sur le
+   `<body>` d'une ferme s'ajoute `--domain-dark`, le fond du menu sombre. */
 body[data-template~="structure"] {
 	--domain: var(--primary);
 	--domain-light: var(--primary);
@@ -74,7 +74,6 @@ body[data-template~="structure"][data-template~="structure-settings"] {
 body[data-template~="structure"][data-template~="community"] {
 	--domain: color-mix(in srgb, var(--community), black var(--selection-shade));
 	--domain-light: var(--community);
-	--domain-dark: color-mix(in srgb, var(--community), black 45%);
 	--secondary: var(--domain);
 	--secondary-light: var(--domain-light);
 	--util-chip-caret-secondary: var(--util-chip-caret);
@@ -289,6 +288,24 @@ body > nav .nav-item {
 .structure-nav-title-farm > .badge {
 	max-width: 100%;
 	color: var(--structure-nav-ink);
+}
+
+/* Un nom long passe à la ligne dans son propre bloc, élément de la rangée : la flèche reste à sa droite,
+   et non sous le dernier mot, et se pose avec l'étoile sur la première ligne du nom. Le nom se coupe à
+   deux lignes, que la barre de la tablette et du téléphone tient ; la colonne lui en laisse trois. La
+   coupe s'écrit ici et non par `util-text-clamp-2`, dont le nombre de lignes vaudrait aussi pour la
+   colonne. */
+.structure-nav-identity > :last-child {
+	display: flex;
+	align-items: baseline;
+	min-width: 0;
+}
+
+.structure-nav-name {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
 }
 
 /* À gauche de la cloche, le même retrait à tous les paliers ; sa droite dépend de ce qui la suit,
@@ -520,8 +537,8 @@ a.structure-tab-complement:hover {
 	margin-bottom: -0.125rem;
 }
 
-/* Les espaces que le HTML laisse entre l'avatar et le chevron ne comptent pas dans une rangée
-   flexible : l'écart est celui du compte au pied de la colonne. */
+/* L'écart entre l'avatar et le chevron est celui du compte
+   au pied de la colonne. */
 .structure-nav-actions a.nav-user {
 	column-gap: var(--space-xs);
 	color: inherit;
@@ -712,17 +729,17 @@ body[data-template~="structure"] .container {
 /* La feuille porte ses tableaux à toutes les largeurs, comme elle porte son fond : ceux d'`util-paper`
    (`component.css`, où se lit leur raison), dans le même ordre. Les règles d'une util-table sont en
    `:where()` pour la même raison que là-bas. */
-body[data-template~="structure"] > main table:is(.tr-even, :where(.util-table-stack:not(.tbody-even))) tr.tr-title {
+body[data-template~="structure"] > main table:is(.tr-even, :where(.util-table-stack:not(.tbody-even, .util-table-stack-bare))) tr.tr-title {
 	border-bottom: 1px solid var(--domain, var(--primary));
 }
 
-body[data-template~="structure"] > main table:is(.tr-even, :where(.util-table-stack:not(.tbody-even))) tr.tr-title > td {
+body[data-template~="structure"] > main table:is(.tr-even, :where(.util-table-stack:not(.tbody-even, .util-table-stack-bare))) tr.tr-title > td {
 	background-color: transparent;
 	padding-top: var(--space-lg);
 }
 
 /* Un titre collant passe au-dessus des rangs en défilant : sans fond, ils se liraient au travers. */
-body[data-template~="structure"] > main table:is(.tr-even, :where(.util-table-stack:not(.tbody-even))) tr.tr-title.util-stick-main > td {
+body[data-template~="structure"] > main table:is(.tr-even, :where(.util-table-stack:not(.tbody-even, .util-table-stack-bare))) tr.tr-title.util-stick-main > td {
 	background-color: var(--background-paper);
 }
 
@@ -974,6 +991,11 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		display: none;
 	}
 
+	/* La colonne porte « Chercher une page » à son pied : la loupe n'est que pour la tablette et le téléphone. */
+	.structure-nav-actions > .structure-nav-search {
+		display: none;
+	}
+
 	/* Le « + » est dans la tête (`StructureTemplate::getNavEntry()`) : celui de la rangée ne garde que l'éventail
 	   et le champ qu'il ouvre. Son jeton reste celui que lit l'éventail (`EntryCreate.getHeart()`), sans
 	   le rond des univers. */
@@ -1013,23 +1035,10 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		display: none;
 	}
 
-	/* Un nom long passe à la ligne dans son propre bloc, élément de la rangée : la flèche reste à sa
-	   droite, et non sous le dernier mot. L'étoile et la flèche se posent sur la première ligne du
-	   nom, comme dans le texte. Au-delà de trois lignes le nom se coupe : la tête de la colonne a une
-	   hauteur fixe, dont une quatrième sortirait. La coupe s'écrit ici et non par `util-text-clamp`,
-	   qui ferait du nom un bloc dans les barres de la tablette et du téléphone, où il reste dans la
-	   ligne avec sa flèche. */
-	.structure-nav-identity > :last-child {
-		display: flex;
-		align-items: baseline;
-		min-width: 0;
-	}
-
+	/* La tête de la colonne laisse au nom une troisième ligne, et sa hauteur fixe n'en tiendrait pas une
+	   quatrième. */
 	.structure-nav-name {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 3;
-		overflow: hidden;
 	}
 
 	.structure-nav-switch-icon {
@@ -1519,6 +1528,39 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		border-top: 1px solid var(--structure-cadre-filet);
 	}
 
+	/* « Chercher une page » prend toute la largeur du pied, au-dessus de Paramètres et du compte. */
+	.structure-nav-foot:has(> .structure-nav-find) {
+		flex-wrap: wrap;
+		row-gap: var(--space-xs);
+	}
+
+	.structure-nav-foot > .structure-nav-find {
+		flex: 0 0 100%;
+	}
+
+	/* La feuille de « Chercher une page » se pose à droite de la colonne, sur toute la hauteur, sans voile : la
+	   colonne reste lisible, et son champ tient la feuille, dont le champ n'est pas rendu, pas plus que celui de la
+	   page rechargée. */
+	.search-panel {
+		--backdrop: transparent;
+		left: var(--nav-width);
+		right: 0;
+		width: auto;
+	}
+
+	.search-panel > .search-panel-dialog {
+		width: 100%;
+		max-width: none;
+		min-height: 100%;
+		margin: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+
+	:is(.search-panel, body[data-template~="structure"] > main) .search-field {
+		display: none;
+	}
+
 	/* Sans compte, l'inscription et la connexion sont deux blocs : seul le premier se cale à droite. */
 	.structure-nav-foot > div.structure-nav-account:first-of-type {
 		margin-left: auto;
@@ -1532,6 +1574,15 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		padding: 0 var(--space-xs);
 		border-radius: var(--radius);
 		color: inherit;
+	}
+
+	/* Sans compte, l'inscription et la connexion prennent le corps et la graisse des Règles de la communauté,
+	   leur voisin, pour tenir avec lui sur une ligne dans la colonne la plus étroite. Ces 0.9rem et 500 sont
+	   ceux de `a.structure-nav-settings`, plus bas dans cette feuille : les deux règles changent ensemble.
+	   Le bloc du compte d'un membre porte `nav-account`, ceux d'un visiteur non. */
+	.structure-nav-foot > div.structure-nav-account:not(.nav-account) > a.nav-item {
+		font-size: 0.9rem;
+		font-weight: 500;
 	}
 
 	/* Le chevron de Paramètres prend la taille de celui du compte, son voisin, que le corps réduit du
@@ -1652,6 +1703,43 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		padding: 0 var(--space-xs);
 	}
 
+	/* Les tailles dont dépend l'égalité des espaces entre la loupe, la cloche et le compte : celle des icônes, que la
+	   loupe et la cloche lisent (`notification.css`), et celle du rond du compte, que `RootTemplate::getUserButton()`
+	   écrit aussi en dur, faute de pouvoir lire une propriété pour choisir la taille de la photo. */
+	.structure-nav-actions {
+		--nav-icon-size: 1.25rem;
+		--nav-vignette-size: 1.75rem;
+	}
+
+	/* La loupe devant la cloche, à la même cible : elle prend la place du chevron du compte, dont le rond ouvre
+	   déjà le menu. */
+	.structure-nav-actions > .structure-nav-search > a.nav-item {
+		justify-content: center;
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		font-size: var(--nav-icon-size);
+		color: inherit;
+	}
+
+	.structure-nav-search ~ .structure-nav-account a.nav-user > .asset-icon-chevron-down {
+		display: none;
+	}
+
+	/* Le même espace entre la cloche et le rond du compte qu'entre la loupe et la cloche, cibles de 44 px
+	   contiguës : le compte prend la même cible, et son rond commence là où commencerait une icône de la barre
+	   centrée dans la sienne. Une photo est grossie de 1,3 (`root.css`) et déborde de 0,15 fois sa taille, que le
+	   retrait compense. */
+	.structure-nav-search ~ .structure-nav-account a.nav-user {
+		box-sizing: border-box;
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		padding-left: calc((var(--touch-target) - var(--nav-icon-size)) / 2);
+	}
+
+	.structure-nav-search ~ .structure-nav-account a.nav-user:has(> .media-vignette-image) {
+		padding-left: calc((var(--touch-target) - var(--nav-icon-size)) / 2 + var(--nav-vignette-size) * 0.15);
+	}
+
 	.structure-nav-foot {
 		display: none;
 	}
@@ -1671,9 +1759,18 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		margin-bottom: calc(var(--space-md) * (1 - var(--structure-onglets-ouvrent, 0)));
 	}
 
-	/* Une tête collante est déjà positionnée, et son décalage ne doit pas changer. */
+	/* Une tête collante est déjà positionnée, et son décalage ne doit pas changer. Une tête fixe
+	   (`util-masthead-sticky`, component.css) ne colle pas non plus ici, et le haut qu'elle portait pour coller sous la
+	   barre la décalerait d'autant sur ce qui la suit. */
 	body[data-template~="structure"]:not([data-touch="no"]) > main .structure-template-main-title {
 		position: relative;
+		top: auto;
+	}
+
+	/* La tête fixe ainsi remise à sa place ne colle plus : ce qui colle sous elle (`util-masthead-sticky ~ *`,
+	   component.css) se pose sous la barre et non à la hauteur de la tête, qui laisserait le contenu défiler entre les deux. */
+	body[data-template~="structure"]:not([data-touch="no"]) > main > .util-masthead-sticky ~ * {
+		--mainSticky: var(--util-masthead-sticky-top);
 	}
 
 	body[data-touch="no"][data-template~="structure"] > main .structure-template-main-title {
@@ -1759,21 +1856,25 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		grid-area: analyze;
 	}
 
+	.structure-nav-farm {
+		grid-area: farm;
+	}
+
 	.structure-section-production {
 		display: grid;
 		align-items: start;
 		grid-template:
 			"planning planning" auto
-			"cultivation analyze" auto
-			"cultivation ." 1fr / 1fr 1fr;
+			"cultivation farm" auto
+			"cultivation analyze" 1fr / 1fr 1fr;
 	}
 
 	.structure-section-production:has(.structure-nav-join) {
 		grid-template:
 			"join join" auto
 			"planning planning" auto
-			"cultivation analyze" auto
-			"cultivation ." 1fr / 1fr 1fr;
+			"cultivation farm" auto
+			"cultivation analyze" 1fr / 1fr 1fr;
 	}
 
 	.structure-nav-selling {
@@ -2190,11 +2291,9 @@ body[data-template~="structure"] > main .structure-template-main-title {
 		display: grid;
 		align-items: center;
 		grid-template-columns: max-content 1fr;
-		padding-left: var(--container-padding);
 		padding-right: var(--container-padding);
 		color: var(--text);
 		letter-spacing: -0.1px;
-		position: relative;
 	}
 
 	.structure-breadcrumbs-link {
@@ -2242,25 +2341,18 @@ body[data-template~="structure"] > main .structure-template-main-title {
 	#structure-breadcrumbs-section {
 		background-color: var(--background-surface);
 		color: var(--domain);
-		position: absolute;
-		left: 0;
-		top: 0;
-		bottom: 0;
+		align-self: stretch;
 		display: flex;
 		align-items: center;
 		padding-left: max(1rem, var(--container-padding));
-		z-index: 2;
 	}
 
+	/* La rangée défile à côté de l'icône de l'univers et non sous elle : son bord gauche reste en vue, et avec lui
+	   le fondu qui dit une suite de ce côté (`util-scroll-fade-md-down`). */
 	.structure-breadcrumbs-categories {
 		display: flex;
-		padding-left: 4rem;
 		overflow-x: auto;
 		white-space: nowrap;
-		position: absolute;
-		left: 0;
-		right: var(--container-padding);
-		z-index: 1;
 	}
 
 	.structure-breadcrumbs-categories {
@@ -3246,7 +3338,8 @@ a.structure-nav-switch:hover {
 
 }
 
-/* Le menu sombre, choisi sur Mon compte (`User::nav`) : la colonne du bureau, la rangée des univers et le
+/* Le menu sombre, choisi sur Mon compte (`User::nav`) pour ses fermes, la communauté et les groupes gardant
+   le menu clair (`RootTemplate::getNavColor()`) : la colonne du bureau, la rangée des univers et le
    fil de la tablette reprennent le fond plein de l'univers et l'encre blanche qu'ils avaient avant le
    menu clair, sans que rien change de place. Le téléphone et une fenêtre basse gardent leur barre du
    bas, leur feuille et leur fil clairs pour tout le monde (décidé le 2026-10-15), leur barre de la
@@ -3389,14 +3482,6 @@ a.structure-nav-switch:hover {
 
 		body[data-nav="dark"] #structure-nav .structure-tabs {
 			color: var(--text);
-		}
-
-		/* La rangée des rubriques d'un groupe prend l'encre blanche du menu sombre, éclaircie pour les
-		   rubriques qui ne sont pas ouvertes. */
-		body[data-nav="dark"][data-template~="community"] #structure-nav .structure-tabs-fold {
-			color: white;
-			--text-intermediate: color-mix(in srgb, currentColor 70%, transparent);
-			--tab-active-color: currentColor;
 		}
 
 	}

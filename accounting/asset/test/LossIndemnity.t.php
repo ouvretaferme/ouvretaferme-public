@@ -67,8 +67,7 @@ class LossIndemnityTest extends SaleFixtureTest {
 			return;
 		}
 
-		// `dispose()` seul : le refus tombe avant sa transaction, alors que le rollBack() de `disposeFromInput()`
-		// fermerait celle du test.
+		// `dispose()` seul : c'est elle qui refuse, avant toute transaction et toute écriture.
 		$this->assertEquals(
 			'asset\\Asset::indemnityDate.required',
 			$this->getRefusal(fn() => AssetLib::dispose($this->createAsset(), $this->lossInput(), simulate: FALSE)),
@@ -429,7 +428,7 @@ class LossIndemnityTest extends SaleFixtureTest {
 			'type' => \journal\Operation::CREDIT,
 			'vatRate' => 0.0,
 			'vatRule' => \journal\Operation::VAT_HC,
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_CASHFLOW),
 		]);
 
 		// Hors build() : seule la saisie construit `vatRule`, et le cas pose la ligne qu'il éprouve sans passer

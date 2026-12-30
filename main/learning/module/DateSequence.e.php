@@ -63,7 +63,7 @@ class DateSequence extends DateSequenceElement {
 		 * construit. Une chaîne passe telle quelle, pour les tests et une écriture par l'API. Le
 		 * navigateur poste l'heure sans secondes, que le contrôle du schéma exige.
 		 */
-		$assemble = function(mixed &$value, ?string $date): void {
+		$assemble = function(mixed &$value, mixed $date): void {
 
 			$time = $value['time'] ?? '';
 

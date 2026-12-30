@@ -137,7 +137,7 @@ class DistributionTest extends DistributionFixtureTest {
 		$this->assertDiffer([], DistributionLib::prepareCollection($eConfiguration, $eShop, $cPoint, $input), 'la saison se construit');
 		$this->assertFalse($fw->ko(), 'sans rien lever');
 
-		$eConfiguration['day'] = NULL;
+		$eConfiguration['days'] = NULL;
 
 		$fw = new \FailWatch();
 

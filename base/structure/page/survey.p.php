@@ -1,4 +1,12 @@
 <?php
+/**
+ * L'abonnement peut prendre fin pendant que la réponse se rédige : le refus le dit, et la saisie reste à l'écran.
+ */
+$refuseUnsubscribed = fn(?string $test) => throw match($test) {
+	'acceptCreate', 'acceptUpdate' => new FailAction('structure\Survey::structure.subscribed'),
+	default => new NotAllowedAction(error: 'can not validate '.$test)
+};
+
 new \structure\SurveyPage(function($data) {
 
 
@@ -30,6 +38,7 @@ new \structure\SurveyPage(function($data) {
 
 			foreach($data->cStructure as $eStructure) {
 				$eStructure['acceptSurvey'] = $eStructure->acceptSurvey();
+				$eStructure['urlRequested'] = '/structure/survey?structure='.$eStructure['id'];
 			}
 
 			// Un seul pied d'offres, celui de la première structure refusée (décidé le 2026-11-15)
@@ -60,10 +69,10 @@ new \structure\SurveyPage(function($data) {
 
 		throw new RedirectAction('/structure/survey?structure='.$data->e['structure']['id']);
 
-	})
+	}, validate: ['canCreate', 'acceptCreate', 'onFail' => $refuseUnsubscribed])
 	->doUpdate(function($data) {
 
 		throw new RedirectAction('/structure/survey?structure='.$data->e['structure']['id']);
 
-	});
+	}, validate: ['canUpdate', 'acceptUpdate', 'onFail' => $refuseUnsubscribed]);
 ?>

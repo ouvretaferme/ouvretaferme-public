@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/permanences', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les permanences de {value}", $data->eStructure['name']);
+	$t->title = s("Permanences · {value}", $data->eStructure['name']);
 
 	$t->nav = 'amap-customer';
 	$t->subNav = 'duty';

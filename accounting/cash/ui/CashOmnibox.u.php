@@ -10,11 +10,11 @@ namespace cash;
 class CashOmniboxUi {
 
 	/**
-	 * @param bool $isMember Les apports se nomment ceux d'un membre : le cahier se lit d'abord au mois du jour, dont
-	 * l'exercice suit le plan des associations (`CashUi::isMemberDate()`).
+	 * @param string $privateHolder Qui fait les apports, à la date du jour où le cahier se lit d'abord
+	 * (`CashUi::getPrivateHolder()`) : l'exploitant, un associé ou un membre.
 	 */
 	public function __construct(
-		private bool $isMember = FALSE
+		private string $privateHolder = CashSetting::PRIVATE_OWNER
 	) {
 	}
 
@@ -111,7 +111,11 @@ class CashOmniboxUi {
 			'sell' => s("Ventes à un client"),
 			'buy' => s("Achats à un fournisseur"),
 			'bank' => s("Retraits et dépôts à la banque"),
-			'private' => $this->isMember ? s("Apports et sorties des membres") : s("Apports et prélèvements de l'exploitant"),
+			'private' => match($this->privateHolder) {
+				CashSetting::PRIVATE_MEMBER => s("Apports et sorties des membres"),
+				CashSetting::PRIVATE_ASSOCIATE => s("Apports et retraits des associés"),
+				CashSetting::PRIVATE_OWNER => s("Apports et prélèvements de l'exploitant"),
+			},
 			'wallet' => s("Cagnotte"),
 			'balance' => s("Écarts de caisse"),
 			'initialCorrection' => s("Corrections du solde initial"),

@@ -20,14 +20,26 @@ class ProofWriting {
 		// autres payeurs, une date tapée à la main reste
 		const paidAt = container.qs('[name="paidAt"]');
 
-		if(isAssociate) {
+		const hasPaidAt = ProofWriting.hasPaidAt(paidAt);
+
+		if(isAssociate && hasPaidAt) {
 			ProofWriting.applyPaidAt(paidAt);
-		} else if(wasAssociate) {
+		} else if(wasAssociate && hasPaidAt) {
 			paidAt.value = paidAt.defaultValue;
 			ProofWriting.resetDates(paidAt);
 		}
 
-		new Ajax.Query(container)
+		ProofWriting.refreshBounds();
+
+		// Le pied compte comme l'opération bancaire tant qu'elle paie (`OperationWriteUi::getCreateBalance()`)
+		OperationAmount.refreshBalance();
+
+		// Le compte de l'associé choisi juste avant s'écrirait sur la ligne du nouveau payeur
+		Ajax.Query.cancel('proof-associate-'+ container.dataset.index);
+
+		const request = new Ajax.Query(container)
+			.latest('proof-paid-by')
+			.showFailure()
 			.url(container.dataset.url)
 			.method('post')
 			.body({
@@ -38,6 +50,8 @@ class ProofWriting {
 				associate: container.qs('[name="associate['+ container.dataset.index +']"]')?.value ?? '',
 			})
 			.fetch();
+
+		JournalOperationChoice.follow(input.firstParent('form'), 'proof-paid-by', request, () => ProofWriting.changePayer(input), container.dataset.index);
 
 	}
 
@@ -57,6 +71,7 @@ class ProofWriting {
 		AutocompleteField.apply(qs('[data-third-party][data-associate][data-index="'+ index +'"]'), detail);
 
 		new Ajax.Query(group)
+			.latest('proof-associate-'+ index)
 			.url(group.dataset.url)
 			.method('post')
 			.body({
@@ -71,30 +86,95 @@ class ProofWriting {
 	// En trésorerie, la charge payée par l'associé est datée du paiement : les lignes de la grille suivent « Payé le ».
 	// À l'engagement, la grille reste à la date du justificatif, et seul le règlement prend « Payé le ».
 	static applyPaidAt(input) {
+		ProofWriting.setDates(input, input.value, input.value);
+	}
 
-		if(input.firstParent('#proof-paid-by').dataset.datesFollow === undefined) {
-			return;
-		}
+	// Ouvert vide et pas encore rempli, « Payé le » n'a daté aucune ligne : une date tapée dans la grille reste
+	static hasPaidAt(input) {
+		return (input.value !== '' || input.defaultValue !== '');
+	}
 
-		input.firstParent('form').qsa('#operation-create-list [name^="date["]', field => field.value = input.value);
+	// Une ligne ajoutée n'a reçu aucune date du serveur : celle de la ligne du payeur vaut pour toutes. La date de paiement redevient vide, comme le serveur la rend
+	static resetDates(input) {
+
+		const {index} = input.firstParent('#proof-paid-by').dataset;
+
+		ProofWriting.setDates(input, qs('#operation-create-list [name="date['+ index +']"]')?.defaultValue ?? '', '');
 
 	}
 
-	static resetDates(input) {
+	static setDates(input, date, paymentDate) {
 
 		if(input.firstParent('#proof-paid-by').dataset.datesFollow === undefined) {
 			return;
 		}
 
-		input.firstParent('form').qsa('#operation-create-list [name^="date["]', field => field.value = field.defaultValue);
+		const form = input.firstParent('form');
+
+		// Décochée, « Même date » cache la date commune, que le navigateur juge encore à l'envoi
+		form.qsa('[name="commonDate"], #operation-create-list [name^="date["]', field => Operation.setCommonValue(field, date));
+		form.qsa('#operation-create-list [name^="paymentDate["]', field => ProofWriting.setPaymentDate(field, paymentDate));
+
+	}
+
+	// Un champ que personne n'a rempli affiche son attribut, et suit encore la date de sa ligne (`Operation.copyDate()`)
+	static setPaymentDate(field, value) {
+
+		field.setAttribute('value', value);
+
+		if(field.value !== value) {
+			field.value = value;
+		}
+
+	}
+
+	// L'associé peut payer dans un autre exercice que celui du justificatif, et le serveur en juge : les dates n'ont alors plus
+	// de bornes. Tant que « Payé le » est dans l'exercice du justificatif, elles les gardent, et une date de paiement d'un autre
+	// exercice est arrêtée. Ces bornes sont celles de la date commune : une ligne ajoutée reçoit celles de l'exercice affiché.
+	static refreshBounds() {
+
+		const container = qs('#proof-paid-by[data-dates-follow]');
+
+		if(container === null) {
+			return;
+		}
+
+		const form = container.firstParent('form');
+		const isAssociate = (container.qs('.proof-paid-at').classList.contains('hide') === false);
+		const paidAtField = container.qs('[name="paidAt"]');
+		const paidAt = paidAtField.value;
+		const hasPaidAt = ProofWriting.hasPaidAt(paidAtField);
+		const commonDate = form.qs('[name="commonDate"]');
+
+		['min', 'max'].forEach(name => commonDate.dataset[name] ??= commonDate.getAttribute(name));
+
+		const {min, max} = commonDate.dataset;
+		const isOutside = (isAssociate && paidAt !== '' && (paidAt < min || paidAt > max));
+
+		form.qsa('[name="commonDate"], #operation-create-list [name^="date["], #operation-create-list [name^="paymentDate["]', field => {
+
+			['min', 'max'].forEach(name => isOutside ? field.removeAttribute(name) : field.setAttribute(name, commonDate.dataset[name]));
+
+			// Une ligne que le serveur vient de rendre a la date du justificatif ; une date tapée à la main reste
+			if(isAssociate && hasPaidAt && field.dataset.paidAt === undefined && field.value === field.defaultValue) {
+				field.name.startsWith('paymentDate[') ? ProofWriting.setPaymentDate(field, paidAt) : Operation.setCommonValue(field, paidAt);
+			}
+
+			field.dataset.paidAt = '';
+
+		});
 
 	}
 
 }
 
+// Une trame, une ligne ajoutée ou un payeur changé rendent des lignes neuves
+document.addEventListener('ajaxAfterFetch', () => ProofWriting.refreshBounds());
+
 document.delegateEventListener('change', '#proof-paid-by [name="paidAt"]', function() {
 
 	ProofWriting.applyPaidAt(this);
+	ProofWriting.refreshBounds();
 
 });
 

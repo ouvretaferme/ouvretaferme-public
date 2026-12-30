@@ -23,7 +23,7 @@ class SaleUi {
 		$h = '<a href="'.self::url($eSale).'" class="btn '.$size.' btn-outline-number" '.($newTab ? 'target="_blank"' : '').'>';
 			$h .= match($content) {
 				'id' => $eSale['document'],
-				'name' => self::getName($eSale)
+				'name' => self::getTitle($eSale)
 			};
 		$h .= '</a>';
 
@@ -81,6 +81,33 @@ class SaleUi {
 				return s("Vente n°{value}", $eSale['document']);
 			}
 		}
+
+	}
+
+	/**
+	 * Le nom d'une vente sur un écran. Un avoir s'y nomme par son propre numéro, et par celui de la vente qu'il corrige
+	 * quand `$eSaleOrigin` le donne, un abonnement ayant le numéro de sa vente (`ePassCredited`). `getName()` garde
+	 * « Avoir sur vente » suivi du numéro de l'avoir : c'est le libellé des écritures comptables (`FecPayment`, `FecCash`,
+	 * `SuggestionLib`), qui ne change pas.
+	 */
+	public static function getTitle(Sale $eSale, Sale $eSaleOrigin = new Sale()): string {
+
+		if(
+			$eSale->isComposition() or
+			$eSale['priceExcludingVat'] >= 0
+		) {
+			return self::getName($eSale);
+		}
+
+		if($eSaleOrigin->empty()) {
+			return s("Avoir n°{value}", $eSale['document']);
+		}
+
+		$values = ['value' => $eSale['document'], 'sale' => $eSaleOrigin['document']];
+
+		return $eSale['ePassCredited']->empty() ?
+			s("Avoir n°{value} de la vente n°{sale}", $values) :
+			s("Avoir n°{value} de l'abonnement n°{sale}", $values);
 
 	}
 
@@ -144,7 +171,7 @@ class SaleUi {
 
 	public static function getPanelHeader(Sale $eSale): string {
 
-		return self::getName($eSale);
+		return self::getTitle($eSale);
 
 	}
 
@@ -152,11 +179,11 @@ class SaleUi {
 	 * La recherche de la liste des ventes, dans sa tête. Ses critères sont les paramètres que les liens de l'accueil
 	 * posent aussi (`coming`, `delivered`, `deliveredAt`), relus tels quels.
 	 */
-	public function getSalesOmnibox(\structure\Structure $eStructure, \Search $search, \Collection $cPaymentMethod, bool $hasContracts, string $url, int $count): string {
+	public function getSalesOmnibox(\structure\Structure $eStructure, \Search $search, \Collection $cPaymentMethod, bool $hasContracts, string $url, int $count, \Collection $cCustomerGroup = new \Collection()): string {
 
 		return \main\OmniboxUi::getFromSearch(
 			$search,
-			self::getSalesSearchFields($eStructure, $search, $cPaymentMethod, $hasContracts),
+			self::getSalesSearchFields($eStructure, $search, $cPaymentMethod, $hasContracts, $cCustomerGroup),
 			$url,
 			placeholder: s("Numéro, client, état, date..."),
 			count: p("{value} vente", "{value} ventes", $count)
@@ -167,8 +194,9 @@ class SaleUi {
 	/**
 	 * `$hasContracts` dit que la structure tient des abonnements : la recherche propose alors Soldée, la souscription que
 	 * ses avoirs soldent (`SaleLib::SEARCH_SETTLED`), juste après Payé comme dans la liste des factures.
+	 * `$cCustomerGroup` porte les groupes de clients de la structure, proposés quand elle en a.
 	 */
-	public static function getSalesSearchFields(\structure\Structure $eStructure, \Search $search, \Collection $cPaymentMethod, bool $hasContracts): array {
+	public static function getSalesSearchFields(\structure\Structure $eStructure, \Search $search, \Collection $cPaymentMethod, bool $hasContracts, \Collection $cCustomerGroup = new \Collection()): array {
 
 		$statuses = SaleUi::p('preparationStatus')->values;
 		unset($statuses[Sale::BASKET], $statuses[Sale::SELLING]);
@@ -225,10 +253,58 @@ class SaleUi {
 			sort($deliveredDays);
 		}
 
-		return [
+		$fields = [
 			// Le numéro d'abord : un nombre tapé cherche une vente plus souvent qu'un client, et Entrée prend la première ligne.
 			['name' => 'document', 'group' => s("Numéro"), 'text' => s("Vente n° {value}", '{value}'), 'pattern' => '^[0-9]+$'],
 			['name' => 'customerName', 'group' => s("Client"), 'text' => s("Clients nommés {value}", '{value}')],
+		];
+
+		if($cCustomerGroup->notEmpty()) {
+
+			$groups = $cCustomerGroup->makeArray(function(CustomerGroup $eCustomerGroup, &$key) {
+				$key = $eCustomerGroup['id'];
+				return $eCustomerGroup['name'];
+			});
+
+			// Les groupes en puces à la couleur de leur marque, comme dans la liste des clients.
+			$fields[] = [
+				'name' => 'group',
+				'group' => s("Groupe de clients"),
+				'values' => $groups,
+				'tokens' => array_map(fn(string $name) => s("Clients du groupe {value}", $name), $groups),
+				'chips' => TRUE,
+				'colors' => $cCustomerGroup->makeArray(function(CustomerGroup $eCustomerGroup, &$key) {
+					$key = $eCustomerGroup['id'];
+					return $eCustomerGroup['color'];
+				}),
+			];
+
+		}
+
+		// La correction de TVA vient d'un lien (`VatChangeUi::getToCorrect()`) : la recherche la nomme sans la proposer
+		if($search->get('vat') !== NULL) {
+
+			[$direction, $type] = explode('-', $search->get('vat'));
+
+			$fields[] = [
+				'name' => 'vat',
+				'group' => s("TVA à corriger"),
+				'values' => [
+					$search->get('vat') => match($direction.'-'.$type) {
+						'excess-free' => s("TVA en trop, sans facture"),
+						'excess-invoiced' => s("TVA en trop, avec facture"),
+						'excess-accounted' => s("TVA en trop, à corriger en comptabilité"),
+						'missing-free' => s("TVA manquante, sans facture"),
+						'missing-invoiced' => s("TVA manquante, avec facture"),
+						'missing-accounted' => s("TVA manquante, à corriger en comptabilité"),
+					},
+				],
+				'chips' => TRUE,
+			];
+
+		}
+
+		return array_merge($fields, [
 			[
 				'name' => 'preparationStatus',
 				'group' => s("État"),
@@ -287,7 +363,7 @@ class SaleUi {
 				'chips' => TRUE,
 				'rail' => TRUE,
 			],
-		];
+		]);
 
 	}
 
@@ -456,7 +532,7 @@ class SaleUi {
 			return '';
 		}
 
-		$layout = $this->getListSalesLayout($eStructure, $cSale, $search, $hide, $show, $page, $group, $salesFound, $origin, $salesCorrected);
+		$layout = $this->getListSalesLayout($eStructure, $cSale, $search, $hide, $show, $group, $salesFound, $origin, $salesCorrected);
 
 		[
 			'hasGroup' => $hasGroup,
@@ -469,7 +545,7 @@ class SaleUi {
 			'columns' => $columns,
 		] = $layout;
 
-		$h = '<div class="util-overflow '.($hasFloor ? 'util-overflow-lg ' : '').'stick-xs" data-layout="'.self::getListSalesSignature($layout).'">';
+		$h = '<div class="util-overflow '.($hasFloor ? 'util-overflow-lg util-overflow-lg-content ' : '').'stick-xs">';
 
 		$h .= '<table class="tr-even" data-batch="#batch-sale">';
 
@@ -626,11 +702,9 @@ class SaleUi {
 
 	/**
 	 * Ce que la liste des ventes affiche, d'après les ventes qu'elle porte : le regroupement, les colonnes
-	 * facultatives, leur nombre pour les intertitres, et le nombre de pages. `getListSalesSignature()` en
-	 * fait l'empreinte que le bloc porte, pour qu'une réponse ciblée sache si une ligne s'y insère telle
-	 * quelle (`SaleUi::getListSalesRow()`).
+	 * facultatives et leur nombre pour les intertitres, que chaque ligne lit (`SaleUi::getListSalesRow()`).
 	 */
-	public function getListSalesLayout(\structure\Structure $eStructure, \Collection $cSale, ?\Search $search = NULL, array $hide = [], array $show = [], ?int $page = NULL, ?string $group = 'date', array $salesFound = [], string $origin = 'list', array $salesCorrected = []): array {
+	public function getListSalesLayout(\structure\Structure $eStructure, \Collection $cSale, ?\Search $search = NULL, array $hide = [], array $show = [], ?string $group = 'date', array $salesFound = [], string $origin = 'list', array $salesCorrected = []): array {
 
 		if($group === 'date') {
 			$hasGroup = (
@@ -663,7 +737,6 @@ class SaleUi {
 		$columns += ($hasDocuments and in_array('paymentMethod', $hide) === FALSE) ? 1 : 0;
 
 		return [
-			'group' => $group,
 			'hasGroup' => $hasGroup,
 			'hasVat' => $hasVat,
 			'hasBatch' => (in_array('batch', $hide) === FALSE),
@@ -671,7 +744,7 @@ class SaleUi {
 			'hasDocuments' => $hasDocuments,
 			'isMarket' => in_array('market', $show),
 			// Le client et le règlement passent sur plusieurs lignes dès que la place manque, ce qui double la hauteur
-			// des lignes : avec l'une d'elles, la liste défile au-dessus d'une largeur plancher, sans elles elle tient dans l'écran
+			// des lignes : avec l'une d'elles, la liste prend la largeur de ses colonnes sur une ligne, bornée par le plancher du bureau, et défile du seul surplus (util-overflow-lg-content), sans elles elle tient dans l'écran
 			'hasFloor' => (
 				in_array('customer', $hide) === FALSE or
 				($hasDocuments and in_array('paymentMethod', $hide) === FALSE)
@@ -681,7 +754,6 @@ class SaleUi {
 			// `stripeCharge` est le nom que le PDF du marché donne au masquage, et il couvre les badges de remboursement des deux prestataires de carte
 			'hasRefundBadges' => (in_array('stripeCharge', $hide) === FALSE),
 			'columns' => $columns,
-			'pages' => ($cSale->getFound() !== NULL and $page !== NULL) ? (int)ceil($cSale->getFound() / 100) : NULL,
 			'hide' => $hide,
 			'show' => $show,
 			'salesFound' => $salesFound,
@@ -700,41 +772,6 @@ class SaleUi {
 			'date' => ($eSale['preparationStatus'] === Sale::DRAFT) ? Sale::DRAFT : $eSale['deliveredAt'],
 			'month' => substr($eSale['deliveredAt'], 1, 7),
 		};
-
-	}
-
-	/**
-	 * La liste de `/ferme/{id}/ventes`, dans le bloc que la réponse ciblée d'une saisie par le champ retrouve
-	 * (`SellingSaleEntry`, sale.js) : la structure et le type de la page, et la disposition affichée.
-	 */
-	public function getSalesPageList(\structure\Structure $eStructure, \Collection $cSale, \Search $search, int $page, ?string $type, \Collection $cPaymentMethod): string {
-
-		$h = '<div id="sale-list" data-structure="'.$eStructure['id'].'" data-type="'.encode($type ?? '').'">';
-			$h .= $this->getListSales($eStructure, $cSale, $search, ...self::getSalesPageOptions(), page: $page, cPaymentMethod: $cPaymentMethod);
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	public function getSalesPageLayout(\structure\Structure $eStructure, \Collection $cSale, \Search $search, int $page): array {
-		return $this->getListSalesLayout($eStructure, $cSale, $search, ...self::getSalesPageOptions(), page: $page);
-	}
-
-	private static function getSalesPageOptions(): array {
-		return ['hide' => ['items'], 'show' => ['readerCheckout']];
-	}
-
-	public static function getListSalesSignature(array $layout): string {
-
-		return implode('-', [
-			(int)$layout['hasGroup'],
-			(int)$layout['hasVat'],
-			(int)$layout['hasAverage'],
-			(int)$layout['hasDocuments'],
-			$layout['columns'],
-			$layout['pages'] ?? 0,
-		]);
 
 	}
 
@@ -758,7 +795,7 @@ class SaleUi {
 			'origin' => $origin,
 		] = $layout;
 
-		$h = '<tr data-sale="'.$eSale['id'].'"'.($layout['hasGroup'] ? ' data-group="'.encode(self::getListSalesGroup($eSale, $layout['group'])).'"' : '');
+		$h = '<tr';
 			if(in_array($eSale['id'], $salesCorrected, TRUE)) {
 				$h .= ' class="market-sale-correct-pair"';
 			}
@@ -864,7 +901,7 @@ class SaleUi {
 						foreach($eSale['vatByRate'] as $rate) {
 
 							$h .= '<div>';
-								$h .= s("{rate} % → {value}", ['rate' => $rate['vatRate'], 'value' => \util\TextUi::money($rate['vat'])]);
+								$h .= s("{rate} % → {value}", ['rate' => \util\TextUi::number($rate['vatRate'], NULL), 'value' => \util\TextUi::money($rate['vat'])]);
 							$h .= '</div>';
 
 						}
@@ -920,6 +957,13 @@ class SaleUi {
 						$h .= \pass\DeliveryUi::getSalePayment($eSale['ePassSource']);
 
 					} else if(
+						$eSale->offsetExists('ePassSource') and
+						$eSale['ePassSource']->notEmpty()
+					) {
+
+						$h .= $this->getPassPayment($eSale, $hasReaderCheckout ? $origin : NULL, $hasRefundBadges);
+
+					} else if(
 						$eSale['invoice']->empty() and
 						$hasReaderCheckout
 					) {
@@ -928,7 +972,8 @@ class SaleUi {
 
 					} else if($eSale['invoice']->empty()) {
 
-						$afterStatus = in_array($eSale['id'], $salesFound, TRUE) ? ' '.\payment\TerminalUi::getFound() : '';
+						$stateMark = in_array($eSale['id'], $salesFound, TRUE) ? ' '.\payment\TerminalUi::getFound() : '';
+						$afterStatus = '';
 
 						if($hasRefundBadges) {
 							$afterStatus .= \payment\OnlineRefundUi::getBadge($eSale);
@@ -937,7 +982,7 @@ class SaleUi {
 
 						$paymentStatusShown = $eSale['paymentStatusShown'] ?? NULL;
 
-						$h .= \payment\PaymentTransactionUi::getPaymentBoxShown($eSale, $paymentStatusShown, \payment\PaymentTransactionUi::getPaymentBox($eSale, afterStatus: $afterStatus, paymentStatus: $paymentStatusShown, manual: $eSale->acceptManualPayment(), methodAwaited: $eSale['eMethodAwaited'] ?? new \payment\Method()));
+						$h .= \payment\PaymentTransactionUi::getPaymentBoxShown($eSale, $paymentStatusShown, \payment\PaymentTransactionUi::getPaymentBox($eSale, afterStatus: $afterStatus, paymentStatus: $paymentStatusShown, manual: $eSale->acceptManualPayment(), methodAwaited: $eSale['eMethodAwaited'] ?? new \payment\Method(), stateMark: $stateMark));
 
 					} else if($eSale['invoice']['invoicing']->notEmpty()) {
 
@@ -946,21 +991,24 @@ class SaleUi {
 
 						$eInvoicing = $eSale['invoice']['invoicing'];
 
-						// La facture électronique d'une finale soldée dit l'état et le détail de sa facture, sans ouvrir le
-						// panneau qu'elle refuse (`\invoicing\Invoicing::acceptUpdatePaymentUnsettled()`). Sans règlement,
-						// la zone n'a pas de marque, et Soldée s'y ajoute, comme sous `getPaymentBoxShown()`
-						$isSettled = (($eSale['paymentStatusShown'] ?? NULL) === Sale::SETTLED);
+						// La facture électronique de l'avoir d'un abonnement dit l'état de sa facture, comme sur la page de la facture
+						// (`InvoiceUi::getPaymentInvoicing()`), et n'ouvre pas le panneau qu'elle refuse
+						// (`\payment\Payment::acceptRefundPanel()`). Sans règlement, la zone n'a pas de marque : l'état s'y ajoute, comme
+						// sous `getPaymentBoxShown()`
+						$refundLeft = $eSale['refundLeftShown'] ?? NULL;
+						$paymentStatusShown = ($refundLeft !== NULL) ? ($eSale['paymentStatusShown'] ?? NULL) : NULL;
 
-						$h .= \payment\PaymentTransactionUi::getPaymentBox($eInvoicing, paymentStatus: $isSettled ? Sale::SETTLED : NULL);
+						// Les montants se lisent sur la pièce dont la zone porte la marque
+						$eInvoicing['refundLeftShown'] = $refundLeft;
+						$eInvoicing['refundedShown'] = $eSale['refundedShown'] ?? NULL;
 
-						if($isSettled) {
+						$h .= \payment\PaymentTransactionUi::getPaymentBox($eInvoicing, isGrouped: count($eSale['invoice']['sales']) > 1, paymentStatus: $paymentStatusShown, withRefundBadge: $hasRefundBadges);
 
-							if($eInvoicing['cPayment']->empty()) {
-								$h .= '<div class="btn-lines-state">'.\payment\PaymentTransactionUi::getPaymentStatusBadge($eInvoicing, paymentStatus: Sale::SETTLED).'</div>';
-							}
-
-							$h .= '<div class="util-annotation">'.\payment\PaymentTransactionUi::getSettledDetail($eSale['settledShown']).'</div>';
-
+						if(
+							$paymentStatusShown !== NULL and
+							$eInvoicing['cPayment']->empty()
+						) {
+							$h .= '<div class="btn-lines-state">'.\payment\PaymentTransactionUi::getPaymentStatusBadge($eInvoicing, withOverpaid: TRUE, paymentStatus: $paymentStatusShown).'</div>';
 						}
 
 					} else if($eSale['invoice']->notEmpty()) {
@@ -994,12 +1042,24 @@ class SaleUi {
 
 		$h = '';
 
-		// L'abonnement d'une vente de liste (`\pass\PassLib::fillBySales()`), que la vente le souscrive ou le livre
+		// L'abonnement d'une vente de liste (`\pass\PassLib::fillBySales()`), que la vente le souscrive, le livre ou en soit
+		// l'avoir. L'offre seule est celle d'une livraison
 		if(
 			$eSale->offsetExists('ePassSource') and
 			$eSale['ePassSource']->notEmpty()
 		) {
-			return '<a href="'.\pass\PassUi::url($eSale['ePassSource']).'">'.encode($eSale['ePassSource']['offer']['name']).'</a>';
+
+			$name = encode($eSale['ePassSource']['offer']['name']);
+
+			return '<a href="'.\pass\PassUi::url($eSale['ePassSource']).'">'.($eSale->isPass() ? $name : s("Abonnement {value}", $name)).'</a>';
+
+		}
+
+		if(
+			$eSale->offsetExists('ePassCredited') and
+			$eSale['ePassCredited']->notEmpty()
+		) {
+			return '<a href="'.\pass\PassUi::url($eSale['ePassCredited']).'">'.s("Avoir {value}", encode($eSale['ePassCredited']['offer']['name'])).'</a>';
 		}
 
 		if($eSale['shop']->notEmpty()) {
@@ -1153,10 +1213,10 @@ class SaleUi {
 
 
 										if($eSaleFirst['sharedCustomer']->notEmpty()) {
-											$h .= $eSaleFirst['sharedCustomer']->getName();
+											$h .= encode($eSaleFirst['sharedCustomer']->getName());
 											$h .= '<span class="util-annotation"> / 	'.CustomerUi::getCategory($eSaleFirst['sharedCustomer']).'</span>';
 										} else {
-											$h .= \Asset::icon('exclamation-circle').'  '.s("Non client sur la boutique collective");
+											$h .= \Asset::icon('exclamation-circle').'  '.s("Client sans fiche dans la boutique collective");
 										}
 
 									}
@@ -1267,9 +1327,9 @@ class SaleUi {
 
 				$h .= '<td class="sale-item-payment-type">';
 					if($eSale['invoice']->empty()) {
-						$h .= \payment\PaymentTransactionUi::getPaymentBox($eSale, afterStatus: \payment\OnlineRefundUi::getBadge($eSale), manual: $eSale->acceptManualPayment());
+						$h .= \payment\PaymentTransactionUi::getPaymentBox($eSale, afterStatus: \payment\OnlineRefundUi::getBadge($eSale).\payment\TerminalUi::getBadge($eSale), manual: $eSale->acceptManualPayment());
 					} else {
-						$h .= \payment\PaymentTransactionUi::getPaymentBox($eSale['invoice'], afterStatus: \payment\OnlineRefundUi::getBadge($eSale['invoice']), isGrouped: count($eSale['invoice']['sales']) > 1);
+						$h .= \payment\PaymentTransactionUi::getPaymentBox($eSale['invoice'], afterStatus: \payment\OnlineRefundUi::getBadge($eSale['invoice']).\payment\TerminalUi::getBadge($eSale['invoice']), isGrouped: count($eSale['invoice']['sales']) > 1);
 					}
 				$h .= '</td>';
 
@@ -1325,12 +1385,21 @@ class SaleUi {
 				$batch[] = 'accept-delete';
 			}
 
-			if($eSale->acceptReplacePayment()) {
-				$batch[] = 'accept-replace-payment';
-			}
+			// Comme sur la page de la vente, dont le menu ne change pas le règlement d'un abonnement réglé par la cagnotte
+			if(
+				$eSale->canUpdatePayment() and
+				$eSale->acceptManualPayment() and
+				$this->isCovered($eSale) === FALSE
+			) {
 
-			if($eSale->acceptPayPayment()) {
-				$batch[] = 'accept-pay-payment';
+				if($eSale->acceptReplacePayment()) {
+					$batch[] = 'accept-replace-payment';
+				}
+
+				if($eSale->acceptPayPayment()) {
+					$batch[] = 'accept-pay-payment';
+				}
+
 			}
 
 		}
@@ -1587,6 +1656,16 @@ class SaleUi {
 
 			$eInvoice = $eSale['invoice'];
 
+			// Sans numéro, la facture d'un abonnement ou de son avoir n'est pas encore une pièce à donner : la page de la vente en
+			// dit l'état
+			if(
+				$origin === 'list' and
+				$eSale->hasPass() and
+				$eInvoice['number'] === NULL
+			) {
+				return NULL;
+			}
+
 			$label = PdfUi::getName(Pdf::INVOICE, $eInvoice);
 			if($eInvoice['number'] !== NULL) {
 				$label .= ' '.encode($eInvoice['number']);
@@ -1658,7 +1737,7 @@ class SaleUi {
 		}
 
 		$document = '<div style="margin-top: 0.5rem">';
-			$document .= '<a href="/selling/invoice:create?customer='.$eSale['customer']['id'].'&sale='.$eSale['id'].'&origin=sales" data-dropdown="bottom-center" class="btn btn-sm btn-outline-primary dropdown-toggle">';
+			$document .= '<a data-dropdown="bottom-center" class="btn btn-sm btn-outline-primary dropdown-toggle">';
 				$document .= \Asset::icon('plus-circle').' '.s("Facturer un acompte");
 			$document .= '</a>';
 			$document .= '<div class="dropdown-list">';
@@ -1903,14 +1982,13 @@ class SaleUi {
 	 */
 	public function getPreparationStatusForUpdate(Sale $eSale): string {
 
-		$label = self::getPreparationStatusLabel($eSale);
-		$badge = 'btn btn-badge btn-sm badge badge-'.$eSale['preparationStatus'];
+		[$label, $preparationStatus] = self::getPreparationStatusShown($eSale);
 
 		if(
 			$eSale->assertWrite() === FALSE or
 			$eSale->isMarketSale()
 		) {
-			return '<span class="'.$badge.' btn-readonly badge-dot">'.$label.'</span>';
+			return self::getPreparationStatusReadonly($preparationStatus, $label);
 		}
 
 		if($eSale['closed']) {
@@ -1918,7 +1996,7 @@ class SaleUi {
 		}
 
 		if($eSale->acceptUpdatePreparationStatus() === FALSE) {
-			return '<span class="'.$badge.' btn-readonly">'.$label.'  '.\Asset::icon('lock-fill').'</span>';
+			return self::getPreparationStatusLocked($preparationStatus, $label);
 		}
 
 		$button = function(string $preparationStatus, ?string $confirm = NULL) use ($eSale) {
@@ -1926,35 +2004,16 @@ class SaleUi {
 			// Livrer est refusé tant que la structure n'a pas ses informations légales (SaleLib::updatePreparationStatusCollection()) :
 			// le geste mène au formulaire qui les demande plutôt qu'à ce refus
 			if($preparationStatus === Sale::DELIVERED and $eSale['structure']->isLegalInfo() === FALSE) {
-				$h = '<a href="/structure/structure:updateLegal?id='.$eSale['structure']['id'].'" class="dropdown-item">';
+				$attributes = 'href="/structure/structure:updateLegal?id='.$eSale['structure']['id'].'" class="dropdown-item"';
 			} else {
-				$h = '<a data-ajax="/selling/sale:doUpdate'.ucfirst($preparationStatus).'Collection" post-ids="'.$eSale['id'].'" class="dropdown-item" '.($confirm ? attr('data-confirm', $confirm) : '').'>';
+				$attributes = 'data-ajax="/selling/sale:doUpdate'.ucfirst($preparationStatus).'Collection" post-ids="'.$eSale['id'].'" class="dropdown-item" '.($confirm ? attr('data-confirm', $confirm) : '');
 			}
-				$h .= \Asset::icon('arrow-right').'  <span class="badge badge-'.$preparationStatus.'">'.self::p('preparationStatus')->values[$preparationStatus].'</span>';
-			$h .= '</a>';
 
-			return $h;
+			return self::getPreparationStatusEntry($preparationStatus, $attributes);
 
 		};
 
-		$link = function(string $to) use ($eSale, $badge, $label) {
-
-			if($to) {
-
-				$h = '<a data-dropdown="bottom-start" data-dropdown-id="sale-dropdown-'.$eSale['id'].'" data-dropdown-hover="true" class="'.$badge.' dropdown-toggle">'.$label.'</a>';
-				$h .= '<div data-dropdown-id="sale-dropdown-'.$eSale['id'].'-list" class="dropdown-list">';
-					$h .= $to;
-				$h .= '</div>';
-
-			} else {
-
-				$h = '<span class="'.$badge.' btn-readonly badge-dot">'.$label.'</span>';
-
-			}
-
-			return $h;
-
-		};
+		$link = fn(string $to): string => self::getPreparationStatusMenu('sale-dropdown-'.$eSale['id'], $preparationStatus, $label, $to);
 
 		$h = '';
 
@@ -1977,7 +2036,7 @@ class SaleUi {
 				case Sale::CONFIRMED :
 					$to = '';
 					if($eSale->acceptStatusSelling()) {
-						$to .= $button(Sale::SELLING, s("Vous allez commencer votre vente avec la caisse enregistreuse ! Les quantités des produits que vous avez saisies pour préparer cette vente seront remises à zéro et vous pourrez commencer à enregistrer les commandes des clients. C'est parti ?"));
+						$to .= $button(Sale::SELLING, s("Ouvrir le marché ? Les quantités saisies pour préparer la vente seront remises à zéro, et vous pourrez enregistrer les commandes des clients."));
 					}
 					if($eSale->acceptStatusSelling() and $eSale->acceptStatusCanceled()) {
 						$to .= '<div class="dropdown-divider"></div>';
@@ -1989,7 +2048,7 @@ class SaleUi {
 					break;
 
 				case Sale::SELLING :
-					$h = '<a href="'.SaleUi::urlMarketPage($eSale).'" class="'.$badge.'">'.s("En vente").'  '.\Asset::icon('cash-register').'</a>';
+					$h = '<a href="'.SaleUi::urlMarketPage($eSale).'" class="'.self::getPreparationStatusClass($preparationStatus).'">'.s("En vente").'  '.\Asset::icon('cash-register').'</a>';
 					break;
 
 			};
@@ -2000,6 +2059,9 @@ class SaleUi {
 			// page de la vente l'attache et le menu lit si son exercice est clos et si sa date est venue ; les listes ne la
 			// chargent pas, et la livraison refuse alors le geste en le disant. Une livraison sans date, d'une offre à la
 			// demande, reçoit celle du jour au geste.
+			//
+			// Ses deux entrées ne passent pas par `getPreparationStatusEntry()` : deux espaces ordinaires y suivent la flèche,
+			// insécables dans la méthode, et le menu de ces ventes en serait changé.
 			$to = '';
 			$ePassDelivery = $eSale->offsetExists('ePassDelivery') ? $eSale['ePassDelivery'] : new \pass\Delivery();
 
@@ -2068,9 +2130,85 @@ class SaleUi {
 
 	}
 
+	/**
+	 * Le bouton d'un état, qui ouvre ses entrées (`getPreparationStatusEntry()`), ou l'état seul quand il n'y en a aucune. Le
+	 * menu des livraisons d'un abonnement est le même (`\pass\DeliveryUi`), sur une vente qui n'est pas toujours créée.
+	 *
+	 * @param string $id Ce qui désigne ce menu dans la page
+	 */
+	public static function getPreparationStatusMenu(string $id, string $preparationStatus, string $label, string $entries): string {
+
+		if($entries === '') {
+			return self::getPreparationStatusReadonly($preparationStatus, $label);
+		}
+
+		$h = '<a data-dropdown="bottom-start" data-dropdown-id="'.$id.'" data-dropdown-hover="true" class="'.self::getPreparationStatusClass($preparationStatus).' dropdown-toggle">'.$label.'</a>';
+		$h .= '<div data-dropdown-id="'.$id.'-list" class="dropdown-list">';
+			$h .= $entries;
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** L'état où mène une entrée du menu. `$attributes` dit ce qu'elle fait, et porte sa classe. */
+	public static function getPreparationStatusEntry(string $preparationStatus, string $attributes): string {
+
+		$h = '<a '.$attributes.'>';
+			$h .= \Asset::icon('arrow-right').'  <span class="badge badge-'.$preparationStatus.'">'.self::p('preparationStatus')->values[$preparationStatus].'</span>';
+		$h .= '</a>';
+
+		return $h;
+
+	}
+
+	/** L'état qui ne se change pas ici, ou pas par ce lecteur */
+	public static function getPreparationStatusReadonly(string $preparationStatus, string $label): string {
+		return '<span class="'.self::getPreparationStatusClass($preparationStatus).' btn-readonly badge-dot">'.$label.'</span>';
+	}
+
+	/** L'état que plus rien ne change */
+	public static function getPreparationStatusLocked(string $preparationStatus, string $label): string {
+		return '<span class="'.self::getPreparationStatusClass($preparationStatus).' btn-readonly">'.$label.'  '.\Asset::icon('lock-fill').'</span>';
+	}
+
+	private static function getPreparationStatusClass(string $preparationStatus): string {
+		return 'btn btn-badge btn-sm badge badge-'.$preparationStatus;
+	}
+
 	public static function getStatusBadge(Sale $eSale): string {
 
-		return '<span class="badge '.self::getStatusTint($eSale['preparationStatus']).'">'.self::getPreparationStatusLabel($eSale).'</span>';
+		[$label, $preparationStatus] = self::getPreparationStatusShown($eSale);
+
+		return '<span class="badge '.self::getStatusTint($preparationStatus).'">'.$label.'</span>';
+
+	}
+
+	/**
+	 * L'état que le vendeur lit sur la fiche et dans les listes, et le client dans ses commandes : son nom, et l'état dont il
+	 * prend la teinte. Souscrit seul ferait croire entière une souscription que ses avoirs corrigent ou annulent : l'état le
+	 * dit, et celle qu'ils annulent en entier prend la teinte d'une vente annulée. L'historique garde Souscrit, l'état du
+	 * jour de la souscription (`HistoryUi::getSaleEventName()`), et les exports le nom de l'état en base
+	 * (`getPreparationStatusLabel()`).
+	 */
+	public static function getPreparationStatusShown(Sale $eSale): array {
+
+		if(
+			$eSale['preparationStatus'] === Sale::DELIVERED and
+			$eSale->isPassSubscription()
+		) {
+
+			$eSale->expects(['credited']);
+
+			if($eSale['credited'] > 0.0) {
+				return ($eSale->getCreditNoteRemaining() <= 0.0) ?
+					[s("Annulé par un avoir"), Sale::CANCELED] :
+					[s("Corrigé par un avoir"), Sale::DELIVERED];
+			}
+
+		}
+
+		return [self::getPreparationStatusLabel($eSale), $eSale['preparationStatus']];
 
 	}
 
@@ -2127,9 +2265,10 @@ class SaleUi {
 	 * qui partage avec elle la colonne de « Toutes mes commandes ». Une commande livrée ou annulée prend le ton de l'abonnement actif
 	 * ou terminé. Le client ne suit pas la préparation : toute autre commande passée se dit Confirmé, dans la teinte de cet
 	 * état, et un panier garde la sienne, l'orange de badge-warning disant une alerte. Il se dit Non confirmée, le mot du client,
-	 * là où le describer, écrit pour le producteur, dit Panier.
+	 * là où le describer, écrit pour le producteur, dit Panier. `$class` s'ajoute à la pastille d'un état, comme
+	 * badge-text-sm-down dans une liste du téléphone, et jamais à « Avoir », qui n'en est pas un.
 	 */
-	public static function getPreparationStatusForCustomer(Sale $eSale): string {
+	public static function getPreparationStatusForCustomer(Sale $eSale, string $class = ''): string {
 
 		// Un avoir ne se livre pas : « Avoir » dit ce qu'est la vente, pas un état, d'où la pastille sans point. Annulé,
 		// il le dit, comme toute vente annulée
@@ -2140,33 +2279,36 @@ class SaleUi {
 			return '<span class="badge badge-neutral">'.s("Avoir").'</span>';
 		}
 
-		[$color, $label] = match($eSale['preparationStatus']) {
-			Sale::DELIVERED => ['badge-success', self::getPreparationStatusLabel($eSale)],
-			Sale::CANCELED => ['badge-neutral', self::getPreparationStatusLabel($eSale)],
+		[$label, $preparationStatus] = self::getPreparationStatusShown($eSale);
+
+		[$color, $label] = match($preparationStatus) {
+			Sale::DELIVERED => ['badge-success', $label],
+			Sale::CANCELED => ['badge-neutral', $label],
 			Sale::BASKET => ['badge-basket', s("Non confirmée")],
 			default => ['badge-confirmed', self::p('preparationStatus')->values[Sale::CONFIRMED]],
 		};
 
-		return '<span class="badge '.$color.' badge-dot">'.$label.'</span>';
+		return '<span class="badge '.$color.' badge-dot'.($class === '' ? '' : ' '.$class).'">'.$label.'</span>';
 
 	}
 
+	/**
+	 * L'état du paiement que lit le client, et la structure sur l'étiquette de la vente. Vide quand la vente ne sera pas
+	 * payée : il n'y a rien à y lire, et l'appelant n'écrit pas la ligne.
+	 */
 	public static function getPaymentStatusForCustomer(Sale $eSale, bool $withColors = FALSE): string {
 
-		switch($eSale['paymentStatus']) {
+		$paymentStatus = $eSale->getPaymentStatusShown();
 
-			case Sale::PARTIAL_PAID :
-			case Sale::NOT_PAID :
-				$class = 'color-text';
-				$text = s("Non payé");
-				break;
+		if($paymentStatus === Sale::NEVER_PAID) {
+			return '';
+		}
 
-			case Sale::PAID :
-			case Sale::OVERPAID :
-				$class = 'color-success';
-				$text = \Asset::icon('check').' '.s("Payé");
-				break;
-
+		[$class, $text] = match($paymentStatus) {
+			NULL, Sale::NOT_PAID, Sale::FAILED => ['color-text', s("Non payé")],
+			Sale::PARTIAL_PAID => ['color-text', \payment\PaymentTransactionUi::getPaymentStatusLabel($paymentStatus, $eSale->getPaymentDocument()->isCreditNote())],
+			Sale::PAID, Sale::OVERPAID => ['color-success', \Asset::icon('check').' '.\payment\PaymentTransactionUi::getPaymentStatusLabel(Sale::PAID, $eSale->getPaymentDocument()->isCreditNote())],
+			Sale::SETTLED, Sale::DEDUCTED => ['color-success', s("Rien à régler")],
 		};
 
 		if($withColors) {
@@ -2187,53 +2329,66 @@ class SaleUi {
 
 			$h .= \main\DesignUi::getCallout('info', s("Les étiquettes de colisage incluent uniquement les produits d'origine végétale pour remplir vos obligations légales en matière d'étiquetage."));
 
+			\Asset::js('main', 'basketBar.js');
+
 			$form = new \util\FormUi();
 
-			$h .= $form->open(NULL, ['action' => '/selling/sale:downloadLabels']);
+			$h .= $form->open(NULL, ['action' => '/selling/sale:downloadLabels', 'onrender' => 'Sale.countLabels(this)', 'onchange' => 'Sale.countLabels(this)']);
 
 				$h .= $form->hidden('id', $eStructure['id']);
 				$h .= $form->hidden('checkSales', TRUE);
 
-				$h .= '<div class="util-overflow-xs">';
-					$h .= '<table class="tr-even">';
-						$h .= '<thead>';
-							$h .= '<tr>';
-								$h .= '<th></th>';
-								$h .= '<th class="text-center">'.s("Vente").'</th>';
-								$h .= '<th>'.s("Client").'</th>';
-								$h .= '<th class="text-center">'.s("Date").'</th>';
-								$h .= '<th class="text-end">'.s("Montant").'</th>';
-								$h .= '<th class="text-end hide-sm-down">'.s("Articles").'</th>';
+				$h .= '<table class="util-table-stack util-list-cards selling-label-list">';
+					$h .= '<thead>';
+						$h .= '<tr>';
+							$h .= '<th></th>';
+							$h .= '<th class="text-center">'.s("Vente").'</th>';
+							$h .= '<th>'.s("Client").'</th>';
+							$h .= '<th class="text-center">'.s("Date").'</th>';
+							$h .= '<th class="text-end">'.s("Montant").'</th>';
+							$h .= '<th class="text-end">'.s("Articles").'</th>';
+						$h .= '</tr>';
+					$h .= '</thead>';
+
+					$h .= '<tbody>';
+
+						foreach($cSale as $eSale) {
+
+							$id = 'selling-label-'.$eSale['id'];
+
+							$details = [
+								s("n° {number}", ['number' => $eSale['document']]),
+								p("{value} article", "{value} articles", $eSale['items']),
+							];
+
+							$h .= '<tr class="util-table-stack-lead">';
+								$h .= '<td class="td-min-content selling-label-checkbox util-table-stack-lead-cell">'.$form->inputCheckbox('sales[]', $eSale['id'], ['id' => $id]).'</td>';
+								$h .= '<td class="td-min-content util-table-stack-table-only">'.SaleUi::link($eSale).'</td>';
+								$h .= '<td class="util-list-subject">';
+									// Au téléphone, le nom ne s'ouvre pas : le toucher coche la vente
+									$h .= '<label for="'.$id.'">'.CustomerUi::getCircle($eSale['customer']).' <a href="'.CustomerUi::url($eSale['customer']).'" class="util-table-row-name">'.encode($eSale['customer']->getName()).'</a></label>';
+								$h .= '</td>';
+								$h .= '<td class="text-center util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($eSale['deliveredAt']).'</td>';
+								$h .= '<td class="text-end util-table-stack-muted">';
+									$h .= '<span class="util-table-stack-card-only">'.implode(' · ', array_map(\util\TextUi::nonBreaking(...), $details)).'</span>';
+									if($eSale['priceExcludingVat'] !== NULL) {
+										$h .= '<span class="util-table-stack-card-only"> · </span>'.\util\TextUi::money($eSale['priceExcludingVat']).' '.$eSale->getTaxes();
+									}
+								$h .= '</td>';
+								$h .= '<td class="text-end util-table-stack-table-only">'.$eSale['items'].'</td>';
 							$h .= '</tr>';
-						$h .= '</thead>';
 
-						$h .= '<tbody>';
-
-							foreach($cSale as $eSale) {
-
-								$h .= '<tr>';
-									$h .= '<td class="td-min-content selling-label-checkbox">'.$form->inputCheckbox('sales[]', $eSale['id']).'</td>';
-									$h .= '<td class="td-min-content">'.SaleUi::link($eSale).'</td>';
-									$h .= '<td>';
-										$h .= CustomerUi::getCircle($eSale['customer']).' '.CustomerUi::link($eSale['customer']);
-									$h .= '</td>';
-									$h .= '<td class="text-center">'.\util\DateUi::numeric($eSale['deliveredAt']).'</td>';
-									$h .= '<td class="text-end">';
-										if($eSale['priceExcludingVat'] !== NULL) {
-											$h .= \util\TextUi::money($eSale['priceExcludingVat']).' '.$eSale->getTaxes();
-										}
-									$h .= '</td>';
-									$h .= '<td class="text-end hide-sm-down">'.$eSale['items'].'</td>';
-								$h .= '</tr>';
-
-							}
+						}
 
 					$h .= '</tbody>';
 
 				$h .= '</table>';
-			$h .= '</div>';
 
-			$h .= $form->submit(s("Générer les étiquettes"));
+				// Au téléphone, le bouton reste en vue avec le compte des ventes cochées
+				$h .= '<div class="util-basket-bar util-basket-bar-sm-down" onrender="MainBasketBar.hold(this)">';
+					$h .= '<b data-count="checked" '.attr('data-singular', s("{value} vente cochée", ['value' => '{value}'])).' '.attr('data-plural', s("{value} ventes cochées", ['value' => '{value}'])).'></b>';
+					$h .= $form->submit(s("Générer les étiquettes"));
+				$h .= '</div>';
 
 			$h .= $form->close();
 
@@ -2273,7 +2428,7 @@ class SaleUi {
 		}
 
 		return \main\DesignUi::getPageHeader(
-			SaleUi::getName($eSale),
+			self::getTitle($eSale, $eSale['eSaleOrigin']),
 			state: $this->getPreparationStatusForUpdate($eSale),
 			settings: $this->getUpdate($eSale, 'btn-color-primary', $eSale->isSale() ? 'sale' : NULL)
 		);
@@ -2348,7 +2503,7 @@ class SaleUi {
 						));
 
 					} else {
-						$payment = \payment\PaymentTransactionUi::getPaymentBoxShown($eSale['invoice'], $paymentStatusShown, \payment\PaymentTransactionUi::getPaymentBox($eSale['invoice'], optimize: TRUE, afterStatus: \payment\OnlineRefundUi::getBadge($eSale['invoice']), isGrouped: count($eSale['invoice']['sales']) > 1, paymentStatus: $paymentStatusShown));
+						$payment = \payment\PaymentTransactionUi::getPaymentBoxShown($eSale['invoice'], $paymentStatusShown, \payment\PaymentTransactionUi::getPaymentBox($eSale['invoice'], optimize: TRUE, afterStatus: \payment\OnlineRefundUi::getBadge($eSale['invoice']).\payment\TerminalUi::getBadge($eSale['invoice']), isGrouped: count($eSale['invoice']['sales']) > 1, paymentStatus: $paymentStatusShown, manual: $this->isInvoicePaymentOpen($eSale['invoice'])));
 					}
 
 					$payment .= $this->getDepositDocument($eSale);
@@ -2458,8 +2613,8 @@ class SaleUi {
 				if($eSale['deliveredAt'] > \Clock::date()) {
 
 					$h .= '<div class="util-block color-white bg-selling mb-2">';
-						$h .= '<h4>'.s("Votre vente aura lieu le {value}", \util\DateUi::numeric($eSale['deliveredAt'])).'</h4>';
-						$h .= '<p>'.s("Vous pourrez accéder au logiciel de caisse à partir de ce jour là, mais vous pouvez toujours paraméter les produits disponibles dans la caisse.").'</p>';
+						$h .= '<h4>'.s("Votre marché aura lieu le {value}", \util\DateUi::numeric($eSale['deliveredAt'])).'</h4>';
+						$h .= '<p>'.s("Vous pourrez ouvrir la caisse à partir de ce jour-là. D'ici là, vous pouvez déjà paramétrer les produits de la caisse.").'</p>';
 					$h .= '</div>';
 
 				} else {
@@ -2523,25 +2678,25 @@ class SaleUi {
 
 		$device = $selling ?
 			'href="'.SaleUi::urlMarketDevice($eSale).'" data-ajax-navigation="never"' :
-			'data-ajax="/selling/sale:doUpdateSellingCollection" post-ids="'.$eSale['id'].'" post-device="1" data-confirm="'.s("C'est parti ?").'"';
+			'data-ajax="/selling/sale:doUpdateSellingCollection" post-ids="'.$eSale['id'].'" post-device="1" data-confirm="'.s("Ouvrir le marché ? Les quantités saisies pour préparer la vente seront remises à zéro.").'"';
 
 		$online = $selling ?
 			'href="'.SaleUi::urlMarket($eSale).'"' :
-			'data-ajax="/selling/sale:doUpdateSellingCollection" post-ids="'.$eSale['id'].'" post-device="0" data-confirm="'.s("C'est parti ?").'"';
+			'data-ajax="/selling/sale:doUpdateSellingCollection" post-ids="'.$eSale['id'].'" post-device="0" data-confirm="'.s("Ouvrir le marché ? Les quantités saisies pour préparer la vente seront remises à zéro.").'"';
 
 		// Une caisse fermée pour ce marché ne propose plus son bouton, et dit ce qui la rouvre
 		if($eSale->acceptMarketDeviceSession()) {
 			$deviceFoot = '<a '.$device.' class="btn btn-xl btn-secondary sale-market-choice-open">'.\Asset::icon('cash-register').' '.s("Ouvrir la nouvelle version").'</a>';
 		} else {
-			$deviceFoot = '<p class="sale-market-choice-reason">'.s("Ce marché a une vente créée avec l'ancienne caisse, il s'encaisse avec elle jusqu'à sa clôture.").'</p>';
+			$deviceFoot = '<p class="sale-market-choice-reason">'.s("Ce marché a déjà une vente dans l'ancienne caisse. Gardez cette caisse jusqu'à la clôture.").'</p>';
 		}
 
 		if($eSale->acceptCreateMarketSaleOnline()) {
 			$onlineFoot = '<a '.$online.' class="btn btn-xl btn-outline-primary sale-market-choice-open">'.s("Ouvrir l'ancienne caisse").'</a>';
 		} else if($eSale['marketDeviceSold']) {
-			$onlineFoot = '<p class="sale-market-choice-reason">'.s("Ce marché a une vente encaissée avec la nouvelle version, il s'encaisse avec elle jusqu'à sa clôture.").'</p>';
+			$onlineFoot = '<p class="sale-market-choice-reason">'.s("Ce marché a déjà une vente dans la nouvelle version. Gardez cette version jusqu'à la clôture.").'</p>';
 		} else {
-			$onlineFoot = '<p class="sale-market-choice-reason">'.s("Un poste de caisse est en service sur ce marché. Rendez-le pour rouvrir l'ancienne caisse.").'</p>';
+			$onlineFoot = '<p class="sale-market-choice-reason">'.s("Un poste de caisse est ouvert sur ce marché. Fermez-le pour rouvrir l'ancienne caisse.").'</p>';
 		}
 
 		$h = '<div class="sale-market-start">';
@@ -2559,7 +2714,7 @@ class SaleUi {
 				$h .= '<div class="util-card util-card-gap sale-market-choice '.($eSale->acceptCreateMarketSaleOnline() ? '' : 'sale-market-choice-closed').'">';
 					$h .= '<h3 class="util-card-title">'.s("Ancienne caisse").'</h3>';
 					$h .= '<ul class="sale-market-choice-list">';
-						$h .= '<li class="sale-market-choice-item">'.\Asset::icon('hourglass-split').' <span>'.s("Chaque vente attend le réseau pour s'enregistrer").'</span></li>';
+						$h .= '<li class="sale-market-choice-item">'.\Asset::icon('hourglass-split').' <span>'.s("Le réseau est nécessaire à chaque vente").'</span></li>';
 						$h .= '<li class="sale-market-choice-item">'.\Asset::icon('wifi-off').' <span>'.s("Sans réseau, la caisse s'arrête").'</span></li>';
 					$h .= '</ul>';
 					$h .= '<div class="util-card-foot">'.$onlineFoot.'</div>';
@@ -2593,7 +2748,7 @@ class SaleUi {
 
 		$h = '<h3>'.p("Catalogue", "Catalogues", count($eSale['catalogs'])).'</h3>';
 
-		$h .= '<p class="util-annotation">'.p("Cette vente a été initialisée à partir d'un catalogue en date du {date}.", "Cette vente a été initialisée à partir de plusieurs catalogues en date du {date}.", count($eSale['catalogs']), ['date' => \util\DateUi::numeric($eSale['createdAt'], \util\DateUi::DATE)]).'</p>';
+		$h .= '<p class="util-annotation">'.p("Cette vente a été créée le {date} à partir d'un catalogue.", "Cette vente a été créée le {date} à partir de plusieurs catalogues.", count($eSale['catalogs']), ['date' => \util\DateUi::numeric($eSale['createdAt'], \util\DateUi::DATE)]).'</p>';
 
 		$catalogs = [];
 
@@ -2795,7 +2950,7 @@ class SaleUi {
 				$import = '';
 
 				foreach($cRegisterMethod as $eRegister) {
-					$import .= ' <a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doImport').'" post-id="'.$eRegister['id'].'" post-source="'.\cash\Cash::SELL_SALE.'" post-reference="'.$ePaymentGroup['id'].'" class="btn btn-xs btn-outline-primary" data-confirm="'.p("Confirmez l'import de la vente de caisse ({amount}) dans ce cahier de caisse ?", "Confirmez l'import des {value} ventes de caisse ({amount}) dans ce cahier de caisse ?", $summary['waiting'], ['amount' => \util\TextUi::money($summary['waitingAmount'])]).'">'.\cash\RegisterUi::getName($eRegister).'</a>';
+					$import .= ' <a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doImport').'" post-id="'.$eRegister['id'].'" post-source="'.\cash\Cash::SELL_SALE.'" post-reference="'.$ePaymentGroup['id'].'" class="btn btn-xs btn-outline-primary" data-confirm="'.p("Importer la vente de caisse ({amount}) dans ce cahier de caisse ?", "Importer les {value} ventes de caisse ({amount}) dans ce cahier de caisse ?", $summary['waiting'], ['amount' => \util\TextUi::money($summary['waitingAmount'])]).'">'.\cash\RegisterUi::getName($eRegister).'</a>';
 				}
 
 				$parts[] = $summary['split'] ?
@@ -2883,7 +3038,7 @@ class SaleUi {
 						foreach($eSale['vatByRate'] as $rate) {
 
 							$h .= '<tr class="color-muted">';
-								$h .= '<td class="pl-2">'.s("Dont TVA {value} %", $rate['vatRate']).'</td>';
+								$h .= '<td class="pl-2">'.s("Dont TVA {value} %", \util\TextUi::number($rate['vatRate'], NULL)).'</td>';
 								$h .= '<td class="sale-summary-value">'.\util\TextUi::money($rate['vat'] ?? 0).'</td>';
 							$h .= '</tr>';
 
@@ -2906,7 +3061,7 @@ class SaleUi {
 						foreach($eSale['vatByRate'] as $rate) {
 
 							$h .= '<tr class="color-muted">';
-								$h .= '<td class="pl-2">'.s("TVA {value} %", $rate['vatRate']).'</td>';
+								$h .= '<td class="pl-2">'.s("TVA {value} %", \util\TextUi::number($rate['vatRate'], NULL)).'</td>';
 								$h .= '<td class="sale-summary-value">'.\util\TextUi::money($rate['vat'] ?? 0).'</td>';
 							$h .= '</tr>';
 
@@ -2939,12 +3094,45 @@ class SaleUi {
 	}
 
 	/**
+	 * Si la page d'une vente facturée ouvre le panneau de règlement de sa facture. Une liste ne le demande pas : la ligne d'une
+	 * souscription dit le règlement de sa fiche (`\pass\PassUi::getSalePayment()`). La finale d'un abonnement que ses avoirs
+	 * couvrent (`finalCovered`, `SaleLib::fillPaymentStatusShown()`) n'attend plus de règlement, comme sur la page de la
+	 * facture (`InvoiceUi::isCovered()`), et ne s'ouvre que sur un règlement à elle. La vente lit aussi ceux des acomptes
+	 * (`\payment\PaymentTransactionLib::delegateByFinalInvoice()`), que le panneau de la finale n'a pas.
+	 */
+	protected function isInvoicePaymentOpen(Invoice $eInvoice): bool {
+
+		return (
+			($eInvoice['finalCovered'] ?? FALSE) === FALSE or
+			$eInvoice['cPayment']->contains(fn(\payment\Payment $ePayment) => $ePayment['invoiceProfile'] === \payment\Payment::FINAL)
+		);
+
+	}
+
+	/**
+	 * La souscription d'un abonnement sans facture que ses avoirs couvrent (`passCovered`,
+	 * `SaleLib::fillPaymentStatusShown()`) : ni lien de paiement, ni TPE, ni règlement par lot, comme la finale
+	 * (`InvoiceUi::isCovered()`).
+	 */
+	protected function isCovered(Sale $eSale): bool {
+		return ($eSale['passCovered'] ?? FALSE);
+	}
+
+	/**
 	 * La zone de règlement d'une vente et le suivi de son envoi au TPE, que la réponse d'un geste au TPE remplace
 	 * seule (`#payment-box-sale-<id>`). La page a posé sur la vente de quoi l'encaisser au TPE
 	 * (`TerminalLib::applyToElements()`). Sans rien à dire ni à faire sur le règlement, la zone n'est pas posée : une
-	 * vente qui part au TPE se règle à la main (`acceptTerminalCheckout()`), donc sa zone propose toujours un geste.
+	 * vente qui part au TPE se règle à la main (`acceptTerminalCheckout()`), donc sa zone propose toujours un geste. Sur la
+	 * ligne d'une liste, un abonnement a la sienne (`getPassPayment()`).
 	 */
 	public function getPayment(Sale $eSale, string $origin): string {
+
+		if(
+			in_array($origin, ['list', 'customer'], TRUE) and
+			$eSale->isPassSubscription()
+		) {
+			return $this->getPassPayment($eSale, $origin);
+		}
 
 		// L'état que la page a pu décider à la place de celui de la vente (`SaleLib::fillPaymentStatusShown()`)
 		$paymentStatusShown = $eSale['paymentStatusShown'] ?? NULL;
@@ -2976,7 +3164,7 @@ class SaleUi {
 			),
 		});
 
-		$payment .= \payment\TerminalUi::getReader($eSale, $origin);
+		$payment .= $this->isCovered($eSale) ? '' : \payment\TerminalUi::getReader($eSale, $origin);
 
 		// La fiche seule pose le trop-perçu (`\payment\OverpaidLib::fill()`), celle d'une vente de marché ne le choisit pas
 		if(
@@ -2992,6 +3180,33 @@ class SaleUi {
 		}
 
 		return '<div id="payment-box-sale-'.$eSale['id'].'">'.$payment.'</div>';
+
+	}
+
+	/**
+	 * Le règlement d'un abonnement sur la ligne de sa souscription (`\pass\PassLib::fillBySales()`) : la phrase de sa fiche, la
+	 * pastille d'une contestation, qui a un délai de réponse, puis, tant que la carte est attendue au TPE, son suivi. Les
+	 * paiements déjà encaissés au TPE n'y ont pas de rangée, la phrase les compte. `$origin` comme dans `getPayment()`, NULL sur
+	 * une liste qui ne suit pas le TPE.
+	 */
+	protected function getPassPayment(Sale $eSale, ?string $origin, bool $hasRefundBadges = TRUE): string {
+
+		$refund = $hasRefundBadges ? \payment\OnlineRefundUi::getBadge($eSale['invoice']->empty() ? $eSale : $eSale['invoice']) : '';
+
+		$h = '<div id="payment-box-sale-'.$eSale['id'].'">';
+
+			$h .= \pass\PassUi::getSalePayment($eSale['ePassSource'], $refund);
+
+			if(
+				$origin !== NULL and
+				$eSale['isReaderSent']
+			) {
+				$h .= \payment\TerminalUi::getReader((clone $eSale)->merge(['cPayment' => new \Collection()]), $origin);
+			}
+
+		$h .= '</div>';
+
+		return $h;
 
 	}
 
@@ -3026,7 +3241,9 @@ class SaleUi {
 	/**
 	 * Pendant qu'un envoi attend au TPE, le menu ne propose rien qui change le règlement, les articles ni le statut de
 	 * la vente, comme la caisse : la carte paierait ce que le règlement était au moment de l'envoi. Le menu se rend
-	 * donc de nouveau avec la zone de règlement, à chaque geste au TPE, et porte son titre pour se rendre entier.
+	 * donc de nouveau avec la zone de règlement, à chaque geste au TPE, et porte son titre pour se rendre entier. Celui d'un
+	 * abonnement garde son commentaire, qui ne touche à rien de tout cela : vide, il ne poserait pas la roue où la réponse
+	 * d'un geste le rend, et elle ne reviendrait qu'au rechargement de la page.
 	 */
 	public function getUpdateList(Sale $eSale, ?string $origin): string {
 
@@ -3039,9 +3256,13 @@ class SaleUi {
 
 		$primaryList = '';
 
-		if($isReaderSent === FALSE) {
+		if(
+			$isReaderSent === FALSE or
+			$eSale->isPassSubscription()
+		) {
 			$primaryList .= '<a href="/selling/sale:update?id='.$eSale['id'].'" class="dropdown-item">';
-				$primaryList .= match($eSale['profile']) {
+				// Le panneau d'un abonnement ne reçoit que le commentaire (`SaleLib::getPropertiesUpdate()`)
+				$primaryList .= $eSale->isPassSubscription() ? s("Commenter l'abonnement") : match($eSale['profile']) {
 					Sale::COMPOSITION => s("Modifier la composition"),
 					Sale::PURCHASE => s("Modifier l'achat"),
 					default => ($eSale['closed'] or $eSale->isOnlineRefundSent()) ? s("Commenter la vente") : s("Modifier la vente"),
@@ -3049,9 +3270,13 @@ class SaleUi {
 			$primaryList .= '</a>';
 		}
 
+		// L'avoir d'un abonnement sans rien à rendre ni à corriger : son panneau se refuse, et la zone de règlement ne l'ouvre pas
+		// non plus
 		if(
+			$eSale->canUpdatePayment() and
 			$eSale->acceptUpdatePayment() and
 			$eSale->acceptManualPayment() and
+			\payment\Payment::acceptRefundPanel($eSale) and
 			$isReaderSent === FALSE
 		) {
 			$primaryList .= '<a href="/selling/sale:updatePayment?id='.$eSale['id'].'" class="dropdown-item">';
@@ -3093,6 +3318,8 @@ class SaleUi {
 
 		if(
 			$eSale->acceptDisplayPaymentLink() and
+			$this->isCovered($eSale) === FALSE and
+			($eSale['passCardAwaited'] ?? FALSE) === FALSE and
 			$isReaderSent === FALSE
 		) {
 			$primaryList .= '<a href="/payment/link:create?sale='.$eSale['id'].'" class="dropdown-item">';
@@ -3100,9 +3327,12 @@ class SaleUi {
 			$primaryList .= '</a>';
 		}
 
+		// La ligne d'un abonnement montre l'attente d'un envoi (`getListSalesRow()`), qui part de sa page
 		if(
 			$origin !== NULL and
-			$eSale->acceptTerminalCheckout()
+			($eSale->isPassSubscription() === FALSE or $origin === 'sale') and
+			$eSale->acceptTerminalCheckout() and
+			$this->isCovered($eSale) === FALSE
 		) {
 			$primaryList .= \payment\TerminalUi::getSendItems($eSale, $origin);
 		}
@@ -3176,7 +3406,9 @@ class SaleUi {
 			return '';
 		}
 
-		return '<div class="dropdown-title">'.self::getName($eSale).'</div>'.$h;
+		$title = $eSale->isPassSubscription() ? s("Abonnement n°{value}", $eSale['document']) : self::getTitle($eSale);
+
+		return '<div class="dropdown-title">'.$title.'</div>'.$h;
 
 	}
 
@@ -3225,6 +3457,55 @@ class SaleUi {
 
 	}
 
+	/**
+	 * La question de la TVA, à la place du formulaire de vente tant que la structure n'y a pas répondu.
+	 * Seule une personne qui gère la structure y répond, les autres lisent ce qui manque.
+	 */
+	public function createVat(Sale $eSale): \Panel {
+
+		$eStructure = $eSale['structure'];
+
+		if($eStructure->conf()->canWrite()) {
+
+			$h = '<h3>'.match($eSale['profile']) {
+				Sale::PURCHASE => s("Renseignez la TVA de votre structure pour saisir un achat"),
+				Sale::COMPOSITION => s("Renseignez la TVA de votre structure pour composer un panier"),
+				default => s("Renseignez la TVA de votre structure pour saisir une vente")
+			}.'</h3>';
+			$h .= new \structure\ConfigurationUi()->updateVat($eStructure, new \Collection());
+
+		} else {
+
+			$h = '<div class="util-block-info">';
+				$h .= '<p>'.match($eSale['profile']) {
+					Sale::PURCHASE => s("Il manque la TVA de votre structure pour saisir un achat."),
+					Sale::COMPOSITION => s("Il manque la TVA de votre structure pour composer un panier."),
+					default => s("Il manque la TVA de votre structure pour saisir une vente.")
+				}.'</p>';
+				$h .= '<p>'.s("Seule une personne qui gère la structure peut la renseigner.").'</p>';
+			$h .= '</div>';
+
+		}
+
+		return new \Panel(
+			id: 'panel-sale-create',
+			title: $this->getCreateTitle($eSale),
+			body: $h
+		);
+
+	}
+
+	protected function getCreateTitle(Sale $eSale): string {
+
+		return match($eSale['profile']) {
+			Sale::MARKET => s("Nouvelle vente avec la caisse enregistreuse"),
+			Sale::PURCHASE => s("Nouvel achat"),
+			Sale::COMPOSITION => s("Composer un panier"),
+			default => s("Nouvelle vente")
+		};
+
+	}
+
 	public function createComposition(Sale $eSale): \Panel {
 
 		$eSale->expects(['structure', 'eCatalog']);
@@ -3248,6 +3529,13 @@ class SaleUi {
 			} else {
 				$h .= $form->hidden('catalogs[]', '', ['disabled' => 'disabled']);
 			}
+			// La distribution d'AMAP où ramène l'enregistrement, et le contrat d'où elle a été ouverte
+			if(get_exists('origin')) {
+				$h .= $form->hidden('origin', GET('origin', 'int'));
+			}
+			if(get_exists('originContract')) {
+				$h .= $form->hidden('originContract', GET('originContract', 'int'));
+			}
 		}
 
 		$h .= $form->dynamicGroup($eSale, 'deliveredAt');
@@ -3264,7 +3552,7 @@ class SaleUi {
 
 			$h .= \main\DesignUi::getCallout(
 				'info',
-				s("Les prix unitaires et les montants des produits sont indiqués à titre informatif pour vous aider à composer votre {product} qui sera toujours vendu à {price}.", $arguments).' '.match($eSale['compositionOf']['compositionVisibility']) {
+				s("Les prix unitaires et les montants des produits sont indiqués à titre informatif pour vous aider à composer votre {product}, dont le prix de vente reste {price}.", $arguments).' '.match($eSale['compositionOf']['compositionVisibility']) {
 					\product\Product::PUBLIC => s("Seules les quantités sont communiquées à vos clients."),
 					\product\Product::PRIVATE => s("Aucune information sur la composition n'est communiquée à vos clients.")
 				}
@@ -3412,7 +3700,7 @@ class SaleUi {
 					$eSale['offers'] and
 					$eSale['cProduct']->contains(fn($eProduct) => $eProduct['offer']['available'] !== NULL)
 				) {
-					$products .= \main\DesignUi::getCallout('info', s("La création de cette vente n'imputera pas les quantités disponibles à la vente des produits proposés en quantités limitées."));
+					$products .= \main\DesignUi::getCallout('info', s("Cette vente ne sera pas déduite des quantités disponibles des produits proposés en quantités limitées."));
 				}
 
 				$products .= $form->dynamicField($eSale, 'productsList');
@@ -3463,11 +3751,7 @@ class SaleUi {
 
 		return new \Panel(
 			id: 'panel-sale-create',
-			title: match($eSale['profile']) {
-				Sale::MARKET => s("Nouvelle vente avec la caisse enregistreuse"),
-				Sale::PURCHASE => s("Nouvel achat"),
-				default => s("Nouvelle vente")
-			},
+			title: $this->getCreateTitle($eSale),
 			dialogOpen: $form->openAjax('/selling/sale:doCreate', ['id' => 'sale-create', 'class' => 'panel-dialog']),
 			dialogClose: $form->close(),
 			body: $h,
@@ -3481,13 +3765,13 @@ class SaleUi {
 
 		$h = '<div class="util-block-side mt-2">';
 			$h .= '<h3>'.s("Vous souhaitez créer des ventes pour tester {siteName} ?").'</h3>';
-			$h .= '<p>'.s("N'utilisez pas votre compte principal, car vous ne pouvez pas librement supprimer les ventes que vous renseignez dans le logiciel en raison de contraintes réglementaires. Si vous souhaitez tester les fonctionnalités de commercialisation de {siteName}, nous vous suggérons de :").'</p>';
+			$h .= '<p>'.s("N'essayez pas les ventes dans cette structure, car la réglementation ne permet pas de supprimer librement une vente saisie. Préférez l'une de ces solutions.").'</p>';
 			$h .= '<ul>';
 				$h .= '<li>'.s("Créer une ferme fictive sur votre compte").'</li>';
 				$h .= '<li>'.s("Utiliser la ferme de démonstration").'</li>';
 			$h .= '</ul>';
 			$h .= '<p>';
-				$h .= '<a href="/demarrer/ferme" target="_blank" class="btn btn-secondary">'.s("Créer une autre ferme").'</a> ';
+				$h .= '<a href="/demarrer/ferme" target="_blank" class="btn btn-secondary">'.s("Créer une autre structure").'</a> ';
 				$h .= '<a href="'.\structure\Structure::DEMO_URL.'/ventes" target="_blank" class="btn btn-secondary">'.s("Utiliser la démo").'</a>';
 			$h .= '</p>';
 			if($temporary) {
@@ -3514,7 +3798,7 @@ class SaleUi {
 		$h = '';
 
 		if(GET('register')) {
-			$h .= '<p class="util-block-optional">'.s("Vous allez créer une nouvelle vente à importer dans votre cahier de caisse. Pour pouvoir l'importer dans le cahier de caisse, n'oubliez pas d'indiquer qu'elle a bien été <b>livrée</b> et <b>payée</b>.").'</p>';
+			$h .= '<p class="util-block-optional">'.s("Pour importer cette vente dans votre cahier de caisse, indiquez qu'elle est <b>livrée</b> et <b>payée</b>.").'</p>';
 		}
 
 		$h .= $form->asteriskInfo();
@@ -3628,7 +3912,7 @@ class SaleUi {
 	public function getBasketReplacement(\util\FormUi $form, ?array $replacement, string $date, int $customers, bool $checked = FALSE): string {
 
 		if($replacement === NULL) {
-			$label = s("Ce panier n'a pas de composition le {value}, nous ne pouvons donc pas le remplacer par ses articles.", \util\DateUi::numeric($date));
+			$label = s("Ce panier n'a pas de composition le {value}, vous ne pouvez donc pas le remplacer par ses articles.", \util\DateUi::numeric($date));
 			$attributes = '';
 		} else {
 
@@ -3693,7 +3977,7 @@ class SaleUi {
 		if($shopDates !== []) {
 			$options .= $form->dynamicGroup($eSale, 'shopDate', function(\PropertyDescriber $d) use($shopDates) {
 				$d->label = s("Associer à une boutique");
-				$d->field = fn(\util\FormUi $form) => $form->select('shopDate', $shopDates, attributes: ['group' => TRUE, 'placeholder' => s("Aucune")]);
+				$d->field = fn(\util\FormUi $form) => $form->select('shopDate', $shopDates, attributes: ['group' => TRUE, 'placeholder' => s("Ne pas associer de boutique")]);
 			});
 		}
 
@@ -3741,7 +4025,7 @@ class SaleUi {
 			$h .= '<a class="dropdown-toggle" data-dropdown="bottom-end">'.s("Nouvelle vente pour un groupe de clients").'</a>';
 			$h .= '<div class="dropdown-list">';
 			foreach($cCustomerGroup as $eCustomerGroup) {
-				$h .= '<a href="/selling/sale:createCollection'.\util\HttpUi::setArgument(LIME_REQUEST_ARGS, 'group', $eCustomerGroup['id']).'" class="dropdown-item">';
+				$h .= '<a '.attr('href', '/selling/sale:createCollection'.\util\HttpUi::setArgument(LIME_REQUEST_ARGS, 'group', $eCustomerGroup['id'])).' class="dropdown-item">';
 					$h .= '<span class="badge" style="'.\util\ColorUi::getBadgeStyle($eCustomerGroup['color']).'">'.encode($eCustomerGroup['name']).'</span>';
 				$h .= '</a>';
 			}
@@ -3794,7 +4078,7 @@ class SaleUi {
 		if($eSale->isMarket() === FALSE) {
 
 			if($eSale['cPayment']->notEmpty()) {
-				$consequences[] = ['icon' => 'credit-card', 'text' => s("<b>Les modes de règlement</b> ne seront pas copiés, et la nouvelle vente prendra celui du client par défaut s'il en a un.")];
+				$consequences[] = ['icon' => 'credit-card', 'text' => s("<b>Les modes de règlement</b> ne seront pas copiés. La nouvelle vente prendra le mode de règlement par défaut du client, s'il en a un.")];
 			}
 
 			if($eSale['shop']->notEmpty()) {
@@ -3803,7 +4087,7 @@ class SaleUi {
 
 			// La copie repart des compositions du jour choisi : un panier personnalisé y perd ses changements (glaçon toxique du 2026-12-05)
 			if($eSale['hasCustomized']) {
-				$consequences[] = ['icon' => 'basket2', 'text' => s("<b>Les paniers personnalisés</b> repartent de leur composition.")];
+				$consequences[] = ['icon' => 'basket2', 'text' => s("<b>Les paniers personnalisés</b> sont copiés sans vos changements, avec la composition du jour choisi.")];
 			}
 
 			if($eSale['shipping'] !== NULL) {
@@ -3892,6 +4176,7 @@ class SaleUi {
 
 		$isRefund = $ePaymentRefund->notEmpty();
 		$hasShipping = ($eSale['shipping'] > 0.0);
+		$withoutCreditNote = ($eTransaction !== NULL and $eTransaction->notEmpty()) ? \cash\TransactionUi::getWithoutCreditNote($eTransaction) : '';
 
 		if(
 			$eSale['cItem']->empty() and
@@ -3903,6 +4188,7 @@ class SaleUi {
 			$h .= '</div>';
 
 			$h .= '<div class="flex-buttons">';
+				$h .= $withoutCreditNote;
 				$h .= '<a onclick="Lime.Panel.closeLast()" class="btn btn-outline-primary">'.s("Fermer").'</a>';
 			$h .= '</div>';
 
@@ -3938,7 +4224,7 @@ class SaleUi {
 			};
 
 			$title = s("Créer un avoir suite à un remboursement émis via {partner}", ['partner' => $partner]);
-			$content = s("Un remboursement de {amount} a été émis depuis votre compte {partner} et nécessite la création de l'avoir correspondant.", ['partner' => $partner, 'amount' => '<b>'.\util\TextUi::money($eTransaction['amount']).'</b>']);
+			$content = s("Un remboursement de {amount} a été émis depuis votre compte {partner}. Créez l'avoir correspondant.", ['partner' => $partner, 'amount' => '<b>'.\util\TextUi::money($eTransaction['amount']).'</b>']);
 			$h .= \main\DesignUi::getAccentCard('info', NULL, $title, $content);
 
 			$eSale['deliveredAt'] = date('Y-m-d', strtotime($eTransaction['date']));
@@ -3996,14 +4282,17 @@ class SaleUi {
 		// Un refus du total (`Sale::creditNote.*`) ou d'un avoir sans article (`Sale::productsList.creditNoteEmpty`)
 		// s'affiche près du bouton, que le pied du panneau garde à l'écran sous une longue liste d'articles. « Rembourser »
 		// le montre sous la liste, hors de ses champs : son calcul a le corps du panneau pour contexte
-		// (`SellingSaleRefund.Calculate`, sale.js), qui ne voit pas le pied.
+		// (`SellingSaleRefund.calculate()`, sale.js), qui ne voit pas le pied.
 		if($isRefund) {
 			$submit = '<div class="flex-buttons">';
 				$submit .= $form->submit(s("Rembourser"), ['data-confirm' => '', 'data-waiter' => s("Envoi..."), 'disabled' => TRUE, 'data-refund-submit' => '']);
 				$submit .= $this->getCreditNoteWithoutRefund($eSale);
 			$submit .= '</div>';
 		} else {
-			$submit = '<div data-wrapper="creditNote productsList">'.$form->submit(s("Créer un avoir à partir de cette vente")).'</div>';
+			$submit = '<div class="flex-buttons">';
+				$submit .= '<div data-wrapper="creditNote productsList">'.$form->submit(s("Créer un avoir à partir de cette vente")).'</div>';
+				$submit .= $withoutCreditNote;
+			$submit .= '</div>';
 		}
 
 		$consequences = [];
@@ -4161,7 +4450,7 @@ class SaleUi {
 
 		return new \Panel(
 			id: 'panel-sale-update',
-			title: match($eSale['profile']) {
+			title: $eSale->isPassSubscription() ? s("Commenter l'abonnement") : match($eSale['profile']) {
 				Sale::COMPOSITION => s("Modifier une composition"),
 				Sale::PURCHASE => s("Modifier un achat"),
 				default => s("Modifier une vente"),
@@ -4187,12 +4476,20 @@ class SaleUi {
 			$h .= new \payment\PaymentTransactionUi()->getPaymentForm($eSale, $cInvoiceDeposit, $paymentNext, $paymentSteps, $paymentNew, $ePassPayment);
 		}
 
+		// Ouvert depuis la fiche d'un abonnement, le panneau reprend le geste qui l'ouvre, « Noter le règlement » même quand un
+		// règlement est déjà noté : l'échéancier y note une échéance de plus
+		if(GET('origin') === 'pass') {
+			$title = GET('new', 'bool') ? s("Noter le règlement") : s("Changer le règlement");
+		} else {
+			$title = $eSale['cPayment']->empty() ? s("Choisir le règlement") : s("Changer le règlement");
+		}
+
 		return new \Panel(
 			id: 'panel-sale-update',
-			title: $eSale['cPayment']->empty() ?
-				s("Choisir le règlement") :
-				s("Changer le règlement"),
-			body: $h
+			title: $title,
+			subTitle: self::getPanelHeader($eSale),
+			body: $h,
+			close: (GET('origin') === 'import') ? 'reloadOnHistory' : 'passthrough'
 		);
 
 	}
@@ -4591,7 +4888,7 @@ class SaleUi {
 					// création comme à chaque modification (retour du 2026-12-06)
 					if($e->isComposition()) {
 						return \util\FormUi::info(
-							s("Chaque {product} déjà vendu à partir de cette date, et jusqu'à la composition suivante, prend ce contenu. Un panier que vous avez personnalisé ou déjà facturé ne change pas.", ['product' => '<u>'.encode($e['compositionOf']['name']).'</u>'])
+							s("Les paniers {product} déjà vendus à partir de cette date, et jusqu'à la composition suivante, prennent ce contenu. Un panier que vous avez personnalisé ou déjà facturé ne change pas.", ['product' => '<u>'.encode($e['compositionOf']['name']).'</u>'])
 						);
 					}
 
@@ -4634,7 +4931,8 @@ class SaleUi {
 					$values = [];
 
 					foreach(\product\ProductUi::getVat($e['structure']) as $position => $text) {
-						$rate = \product\ProductSetting::getVatRate($e['structure'], $position);
+						// Les taux de la grille : une vente avec TVA les garde quand la structure n'est plus redevable
+						$rate = \product\ProductSetting::getVatRates($e['structure'])[$position];
 						$values[(string)$rate] = s("Personnalisé - {value}", $text);
 					}
 
@@ -4696,7 +4994,7 @@ class SaleUi {
 				break;
 
 			case 'catalogs' :
-				$d->labelAfter = \util\FormUi::info(s("les modifications réalisées sur les catalogues sélectionnés postérieurement à la création de la vente ne seront pas répercutées dans la caisse enregistreuse."));
+				$d->labelAfter = \util\FormUi::info(s("Les modifications des catalogues après la création de la vente ne seront pas reprises dans la caisse."));
 				$d->field = fn(\util\FormUi $form, Sale $eSale) => new \catalog\CatalogUi()->getField($form, $eSale);
 				break;
 

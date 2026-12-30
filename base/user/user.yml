@@ -166,6 +166,7 @@ User:
   visibility: enum(PUBLIC, PRIVATE) = PUBLIC
   status: enum(ACTIVE, SUSPENDED, CLOSED) = ACTIVE
   referer: ?user\User
+  source: ?text8(1, 30) @charset(ascii) # Le code de campagne du lien de création du compte (`/inscription?source=`), lettres, chiffres et tirets en minuscules (`User::filterSource()`), écrit à la création et jamais ensuite ; NULL sans code
   seen: int32(0, null) = 0
   seniority: int16(0, null) = 1
   roleCustomer: bool = FALSE

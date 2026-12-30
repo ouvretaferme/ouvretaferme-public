@@ -57,7 +57,7 @@ class CompositionPdfUi {
 
 		return \main\PdfUi::getFigures([
 			[count($eCompositionPlan['weeks']), s("Semaines de paniers")],
-			[$eCompositionPlan['species'], s("Produits au fil de l'année")],
+			[$eCompositionPlan['species'], s("Espèces dans les paniers")],
 			[\util\TextUi::nonBreaking($price), $priceLabel],
 		]);
 
@@ -96,7 +96,7 @@ class CompositionPdfUi {
 
 							$h .= '<span class="toolbox-pdf-week-plant">';
 								$h .= \plant\PlantUi::getVignette($row['species']->getPlant(), '1rem');
-								$h .= '<span>'.encode($row['species']->getLabel()).'</span>';
+								$h .= '<span class="toolbox-pdf-week-plant-name">'.encode($row['species']->getLabel()).'</span>';
 							$h .= '</span>';
 
 							foreach($row['formulas'] as $quantity) {

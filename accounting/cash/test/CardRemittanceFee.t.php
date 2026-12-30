@@ -60,26 +60,7 @@ class CardRemittanceFeeTest extends RegisterFixtureTest {
 	}
 
 	private function setRegime(string $accountingMode, bool $hasVat): void {
-
-		// Sans build() : le test éprouve les quatre régimes sur le même exercice, dont l'écran refuserait
-		// de changer la tenue dès qu'il porte des écritures
-		\financialYear\FinancialYear::model()
-			->where('startDate', '<=', \Clock::date())
-			->where('endDate', '>=', \Clock::date())
-			->update([
-				'accountingMode' => $accountingMode,
-				'accountingType' => match($accountingMode) {
-					\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-					\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-				},
-			]);
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
-
+		$this->applyRegime(\financialYear\FinancialYearLib::getFinancialYearForDate(\Clock::date(), \financialYear\FinancialYearLib::getAll()), $accountingMode, $hasVat);
 	}
 
 	public function testFeeOnExactRemittance(): void {
@@ -112,6 +93,7 @@ class CardRemittanceFeeTest extends RegisterFixtureTest {
 			$this->assertEquals(Cash::DEBIT, $eCashFee['type'], $label.'en sortie');
 			$this->assertEquals(0.0, $eCashFee['vat'], $label.'sans TVA');
 			$this->assertEquals(0.28, $eCashFee['amountExcludingVat'], $label.'HT égal au TTC');
+			$this->assertEquals($hasVat, $eCashFee['hasVat'], $label.'enregistrée avec l\'assujettissement de la structure');
 			$this->assertEquals($cCash[Cash::BANK_CASHFLOW]['date'], $eCashFee['date'], $label.'à la date de la remise');
 			$this->assertTrue($eCashFee['cashflow']->empty(), $label.'sans opération bancaire, que seule la remise porte');
 			$this->assertTrue($eCashFee['transaction']->empty(), $label.'sans transaction de partenaire');

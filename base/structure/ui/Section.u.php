@@ -11,7 +11,8 @@ namespace structure;
  *
  * Rien n'est calculé ici : les effectifs et les listes arrivent posés sur les éléments par
  * `page/section.p.php`, sous `cUser` pour les personnes rangées dans le sous-groupe et
- * `cMemberStructure` pour les adhésions du groupe entier, dont la composition tire ses libellés.
+ * `cMemberStructure` pour les adhésions du groupe entier, dont la composition tire ses libellés,
+ * `ccStructure` pour les fermes de chacune.
  */
 class SectionUi {
 
@@ -97,58 +98,78 @@ class SectionUi {
 	 */
 	protected function getList(Structure $eStructure, \Collection $cSection, \Collection $cSectionClosed, Role $eRole): string {
 
-		$h = '<div class="util-overflow">';
-			$h .= '<table class="tr-even section-list">';
+		$h = '<table class="util-table-stack util-list-cards util-list-cards-subject-md-up section-list">';
 
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Nom").'</th>';
-						$h .= '<th class="text-center">'.s("Membres").'</th>';
-						$h .= '<th class="td-min-content"></th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Nom").'</th>';
+					$h .= '<th class="text-center">'.s("Membres").'</th>';
+					$h .= '<th class="td-min-content"></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-				foreach([$cSection, $cSectionClosed] as $cSectionPart) {
+			foreach([$cSection, $cSectionClosed] as $cSectionPart) {
 
-					if($cSectionPart->empty()) {
-						continue;
-					}
-
-					$h .= '<tbody>';
-
-						foreach($cSectionPart as $eSection) {
-							$h .= $this->getLine($eStructure, $eSection, $eRole);
-						}
-
-					$h .= '</tbody>';
-
+				if($cSectionPart->empty()) {
+					continue;
 				}
 
-			$h .= '</table>';
-		$h .= '</div>';
+				$h .= '<tbody>';
+
+					foreach($cSectionPart as $eSection) {
+						$h .= $this->getLine($eStructure, $eSection, $eRole);
+					}
+
+				$h .= '</tbody>';
+
+			}
+
+		$h .= '</table>';
 
 		return $h;
 
 	}
 
+	/**
+	 * Un sous-groupe n'a pas de fiche : au téléphone, le rang entier ouvre le menu de sa roue, où entrent aussi les
+	 * deux gestes que le bureau garde sur le rang, renommer par le nom et inviter par le bouton.
+	 */
 	protected function getLine(Structure $eStructure, Section $eSection, Role $eRole): string {
 
 		$members = $eSection['cUser']->count();
 
-		$h = '<tr'.($eSection->isClosed() ? ' class="color-muted"' : '').'>';
+		// L'invitation entre directement dans ce sous-groupe, avec le rôle qu'il borne.
+		$role = $eRole->notEmpty() ? '&memberRole='.$eRole['id'] : '';
 
-			$h .= '<td class="section-line-name">';
-				$h .= '<a href="/structure/section:update?id='.$eSection['id'].'">'.encode($eSection['name']).'</a>';
+		$urlUpdate = '/structure/section:update?id='.$eSection['id'];
+		$urlInvite = '/structure/invite:createMember?structure='.$eStructure['id'].$role.$eSection->getInviteArgument();
+		$urlCompose = '/structure/section:compose?id='.$eSection['id'];
+
+		$invite = StructureUi::getText($eStructure, 'membersInvite');
+
+		// Clore n'empêche que d'inviter : l'invitation partirait sans ce sous-groupe, et la personne n'y serait pas rangée.
+		$withInvite = ($eSection->isClosed() === FALSE);
+
+		$h = '<tr class="util-table-row-open'.($eSection->isClosed() ? ' color-muted' : '').'">';
+
+			$h .= '<td class="util-list-subject section-line-name">';
+				$h .= '<a href="'.$urlUpdate.'" class="util-table-row-name">'.encode($eSection['name']).'</a>';
 				if($eSection->isClosed()) {
 					$h .= ' '.StructureCommunityUi::getSectionClosed();
 				}
 			$h .= '</td>';
 
-			$h .= '<td class="text-center">';
-				$h .= \main\DesignUi::getCounter($members);
+			$h .= '<td class="text-center util-table-stack-action util-table-stack-action-text">';
+				$h .= '<div class="util-table-stack-table-only">'.\main\DesignUi::getCounter($members).'</div>';
+				$h .= '<div class="util-table-stack-card-only">'.p("{value} membre", "{value} membres", $members).'</div>';
 			$h .= '</td>';
 
-			$h .= '<td class="td-min-content">';
+			$h .= \main\DesignUi::getListSwipe(
+				\main\DesignUi::getListSwipeAction('people-fill', s("Composer"), 'secondary', 'href="'.$urlCompose.'"').
+				($withInvite ? \main\DesignUi::getListSwipeAction('person-plus-fill', s("Inviter"), 'secondary', 'href="'.$urlInvite.'"') : '')
+			);
+
+			$h .= '<td class="td-min-content util-table-stack-action">';
 				$h .= '<div class="section-line-actions">';
 
 					// ⚠️ Le mot du type et jamais « promotion » écrit en dur : ce fichier sert
@@ -158,17 +179,20 @@ class SectionUi {
 
 					// Inviter passe devant composer : une promotion se peuple d'abord de gens qui
 					// n'ont pas encore de compte, et composer ne range que ceux qui sont déjà là.
-					// L'invitation entre directement dans cette ligne-là, avec le rôle que le
-					// sous-groupe borne.
-					$role = $eRole->notEmpty() ? '&memberRole='.$eRole['id'] : '';
-
-					$h .= '<a href="/structure/invite:createMember?structure='.$eStructure['id'].$role.$eSection->getInviteArgument().'" class="btn btn-outline-primary">'.StructureUi::getText($eStructure, 'membersInvite').'</a>';
+					if($withInvite) {
+						$h .= '<div class="util-table-stack-table-only"><a href="'.$urlInvite.'" class="btn btn-outline-primary">'.$invite.'</a></div>';
+					}
 
 					$h .= '<div>';
-						$items = '<a href="/structure/section:compose?id='.$eSection['id'].'" class="dropdown-item">'.s("Composer {value}", $the).'</a>';
+
+						$items = '<a href="'.$urlUpdate.'" class="dropdown-item hide-md-up">'.s("Renommer {value}", $the).'</a>'; // le CSS ne fait pas du nom du rang une entrée de sa roue
+						if($withInvite) {
+							$items .= '<a href="'.$urlInvite.'" class="dropdown-item hide-md-up">'.$invite.'</a>'; // ni d'un bouton du rang
+						}
+						$items .= '<a href="'.$urlCompose.'" class="dropdown-item">'.s("Composer {value}", $the).'</a>';
 
 						$items .= '<a data-ajax="/structure/section:doUpdateStatus" post-id="'.$eSection['id'].'" post-status="'.($eSection->isClosed() ? Section::OPEN : Section::CLOSED).'" class="dropdown-item">';
-							$items .= $eSection->isClosed() ? s("Réouvrir {value}", $the) : s("Clôturer {value}", $the);
+							$items .= $eSection->isClosed() ? s("Rouvrir {value}", $the) : s("Clôturer {value}", $the);
 						$items .= '</a>';
 
 						$items .= '<div class="dropdown-divider"></div>';
@@ -179,13 +203,14 @@ class SectionUi {
 						// Un sous-groupe vide ne perd personne, et l'annoncer serait faux.
 						$confirm = ($members > 0)
 							? StructureUi::getText($eStructure, 'sectionDeleteWarning', $members)
-							: s("Voulez-vous vraiment supprimer {value} ?", StructureUi::getText($eStructure, 'sectionThis'));
+							: s("Supprimer {value} ?", StructureUi::getText($eStructure, 'sectionThis'));
 
 						$items .= '<a data-ajax="/structure/section:doDelete" post-id="'.$eSection['id'].'" class="dropdown-item" data-confirm="'.$confirm.'">';
 							$items .= s("Supprimer {value}", $the);
 						$items .= '</a>';
 
-						$h .= \main\DesignUi::getGear($items);
+						$h .= \main\DesignUi::getGear($items, encode($eSection['name']), rowMenu: TRUE);
+
 					$h .= '</div>';
 
 				$h .= '</div>';
@@ -269,7 +294,7 @@ class SectionUi {
 					'users[]',
 					// SectionUi:: et non self:: : Closure::call() rebinde la portée du callback
 					// sur PropertyDescriber (Form.u.php:522), où self ne désigne plus cette classe.
-					SectionUi::getUserValues($e['cMemberStructure']),
+					SectionUi::getUserValues($e['cMemberStructure'], $e['ccStructure']),
 					$e['cUser'],
 					['columns' => 1]
 				);
@@ -293,20 +318,29 @@ class SectionUi {
 
 	/**
 	 * Les cases de la composition, indexées par id d'utilisateur : c'est ce que la colonne range.
-	 * Les libellés viennent des adhésions, qui seules portent le rôle dans ce groupe.
+	 * Les libellés viennent des adhésions, qui seules portent le rôle dans ce groupe. `$ccStructure` porte les fermes
+	 * rattachées au groupe, indexées par compte : c'est par sa ferme qu'une personne se reconnait.
 	 */
-	public static function getUserValues(\Collection $cMember): array {
+	public static function getUserValues(\Collection $cMember, \Collection $ccStructure): array {
 
 		$values = [];
 
 		foreach($cMember as $eMember) {
 
+			$userId = $eMember['user']['id'];
+			$cStructure = $ccStructure->offsetExists($userId) ? $ccStructure[$userId] : new \Collection();
+
 			$h = '<div class="section-compose-member">';
-				$h .= '<span>'.encode($eMember['user']['firstName'].' '.$eMember['user']['lastName']).'</span>';
+				$h .= '<span>';
+					$h .= encode($eMember['user']['firstName'].' '.$eMember['user']['lastName']);
+					if($cStructure->notEmpty()) {
+						$h .= ' <span class="util-annotation">'.encode(implode(', ', $cStructure->getColumn('name'))).'</span>';
+					}
+				$h .= '</span>';
 				$h .= '<span class="color-muted">'.encode($eMember['role']['name']).'</span>';
 			$h .= '</div>';
 
-			$values[$eMember['user']['id']] = $h;
+			$values[$userId] = $h;
 
 		}
 

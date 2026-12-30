@@ -14,6 +14,13 @@ class PanelTemplate extends RootTemplate {
 
 		self::buildAssets();
 
+		// Un panneau de l'administration ouvert par son adresse garde les couleurs qu'il a depuis sa liste, nuit comprise : les
+		// mots d'`AdminTemplate`, et les fichiers qui les lisent, que charge `AdminUi`.
+		if(str_contains('/'.\Page::getRequest(), '/admin/')) {
+			$this->template = 'panel admin night';
+			new \main\AdminUi();
+		}
+
 	}
 
 	/**

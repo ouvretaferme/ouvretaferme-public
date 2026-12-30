@@ -34,11 +34,12 @@ class DevObserverLib {
 	 *
 	 * Du cas n°30, l'alerte cherche à savoir si des factures B7 ou S7 arrivent avec un reste à payer (BT-115).
 	 * Aucun des textes lus ne dit si l'e-reporting qui les précède vaut exigibilité de la part encore impayée : la
-	 * taxe d'une livraison de biens est exigible à la livraison (CGI, art. 269, 2, a), celle d'une prestation à
-	 * l'encaissement (art. 269, 2, c), comme celle des ventes de biens d'un vendeur au régime simplifié agricole
-	 * (art. 298 bis, I, 2°), et la déduction naît de l'exigibilité (art. 271, I, 2). La question ne se pose
-	 * pour une B7 que chez ce vendeur, mais l'alerte ne fait que compter : elle les compte toutes, sans lire le
-	 * régime du fournisseur (choix du 2026-12-13). La règle de déduction reste celle de
+	 * taxe d'une livraison de biens est exigible à la livraison (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par
+	 * CIBS, art. L214-2), celle d'une prestation à l'encaissement (CGI, art. 269, 2, c ; CIBS, art. L214-6),
+	 * comme celle des ventes de biens d'un vendeur au régime simplifié agricole (art. 298 bis, I, 2°), et la
+	 * déduction naît de l'exigibilité (art. 271, I, 2). La question ne se pose pour une B7 que chez ce vendeur, mais
+	 * l'alerte ne fait que compter : elle les compte toutes, sans lire le régime du fournisseur (choix du
+	 * 2026-12-13). La règle de déduction reste celle de
 	 * `\vat\DeclarationPurchaseLib::getRightByRule()`. Une facture soldée n'est pas comptée, elle est lue comme
 	 * payée (`Invoicing::isPrepaid()`).
 	 */

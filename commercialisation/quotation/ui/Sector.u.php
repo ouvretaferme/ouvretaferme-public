@@ -29,7 +29,7 @@ class SectorUi {
 	 */
 	public static function getFollowLabel(): string {
 
-		return s("Vos productions").\util\FormUi::info(s("Nous ne vous demanderons que les prix des productions que vous cochez. Vous pourrez en ajouter ou en retirer quand vous voulez."));
+		return s("Vos productions").\util\FormUi::info(s("Seuls les prix des productions cochées vous sont demandés. Vous pouvez en ajouter ou en retirer à tout moment."));
 
 	}
 
@@ -61,13 +61,9 @@ class SectorUi {
 
 	}
 
-	/** Le titre des filières dans les réglages, qui porte leur ajout comme celui du rayonnage d'une boutique. */
-	public function getSectorsTitle(\structure\Structure $eStructureCommunity): string {
-
-		$h = \main\DesignUi::getTitle('h2', s("Filières"), '<div><a href="/quotation/community:createSector?id='.$eStructureCommunity['id'].'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Nouvelle filière").'</a></div>');
-
-		return $h;
-
+	/** Le geste des filières, dans la bande, comme l'ajout d'une cotation sur son onglet. */
+	public function getCreate(\structure\Structure $eStructureCommunity): string {
+		return '<a href="/quotation/community:createSector?id='.$eStructureCommunity['id'].'" class="btn btn-secondary">'.s("Ajouter une filière").'</a>';
 	}
 
 	/**
@@ -79,36 +75,36 @@ class SectorUi {
 	 */
 	public function getTab(\structure\Structure $eStructureCommunity, \Collection $cSector, array $quotations): string {
 
-		$h = \main\DesignUi::getCallout('info', s("Une filière désactivée disparaît des écrans de saisie de prix de votre groupe."));
+		$h = \main\DesignUi::getTitle('h2', s("Filières"));
+
+		$h .= \main\DesignUi::getCallout('info', s("Une filière désactivée n'est plus proposée à l'ajout d'une cotation ni à l'ouverture d'une collecte du réseau."));
 
 		$h .= '<table class="tr-even">';
 			$h .= '<thead><tr>';
 				$h .= '<th>'.s("Filière").'</th>';
 				$h .= '<th class="text-end">'.s("Cotations").'</th>';
+				$h .= '<th class="text-center">'.s("Active").'</th>';
 				$h .= '<th></th>';
 			$h .= '</tr></thead>';
 			$h .= '<tbody>';
 
 			foreach($cSector as $eSector) {
 
-				$h .= '<tr>';
+				$h .= $eSector['community']->notEmpty() ? '<tr class="util-table-row-open">' : '<tr>';
 
 					$h .= '<td>';
 
-						$h .= $eSector['disabled'] ?
-							'<s class="color-muted">'.self::getLabel($eSector).'</s>' :
-							self::getLabel($eSector);
+						$h .= self::getLabel($eSector);
 
-						// La marque derrière le nom et non dans sa propre colonne : elle
-						// qualifie ce nom-là, et une colonne à elle la posait à 781 px de lui.
-						if($eSector['community']->empty()) {
-							$h .= ' <span class="badge">'.s("Ouvretaferme").'</span>';
+						if($eSector['community']->notEmpty()) {
+							$h .= ' <span class="badge">'.s("Réseau").'</span>';
 						}
 
 					$h .= '</td>';
 
 					$h .= '<td class="text-end">'.$quotations[$eSector['id']].'</td>';
 
+					$h .= '<td class="td-min-content text-center">'.$this->getSwitch($eStructureCommunity, $eSector).'</td>';
 					$h .= '<td class="td-min-content">'.$this->getAction($eStructureCommunity, $eSector).'</td>';
 
 				$h .= '</tr>';
@@ -122,23 +118,32 @@ class SectorUi {
 
 	}
 
-	/**
-	 * Ce qu'un groupe peut faire d'une filière : retirer la sienne, éteindre celle de
-	 * Ouvretaferme.
-	 */
-	private function getAction(\structure\Structure $eStructureCommunity, Sector $eSector): string {
+	/** Une filière de Ouvretaferme s'éteint pour le groupe, la sienne se supprime. */
+	private function getSwitch(\structure\Structure $eStructureCommunity, Sector $eSector): string {
 
 		if($eSector['community']->notEmpty()) {
-
-			return '<a data-ajax="/quotation/community:doDeleteSector" post-id="'.$eStructureCommunity['id'].'" post-sector="'.$eSector['id'].'" class="btn btn-only-icon btn-outline-primary" data-confirm="'.s("Cette filière ne sera plus proposée aux fermes du groupe. Confirmez-vous ?").'">'.\Asset::icon('trash').'</a>';
-
+			return '';
 		}
 
-		if($eSector['disabled']) {
-			return '<a data-ajax="/quotation/community:doEnableSector" post-id="'.$eStructureCommunity['id'].'" post-sector="'.$eSector['id'].'" class="btn btn-outline-primary">'.s("Réactiver").'</a>';
+		return \util\TextUi::switch([
+			'data-ajax' => '/quotation/community:doUpdateSectorExclusion',
+			'post-id' => $eStructureCommunity['id'],
+			'post-sector' => $eSector['id'],
+			'post-active' => $eSector['disabled'] ? 1 : 0,
+			'title' => s("Active"),
+		], $eSector['disabled'] === FALSE);
+
+	}
+
+	private function getAction(\structure\Structure $eStructureCommunity, Sector $eSector): string {
+
+		if($eSector['community']->empty()) {
+			return '';
 		}
 
-		return '<a data-ajax="/quotation/community:doDisableSector" post-id="'.$eStructureCommunity['id'].'" post-sector="'.$eSector['id'].'" class="btn btn-outline-primary">'.s("Désactiver").'</a>';
+		$items = '<a data-ajax="/quotation/community:doDeleteSector" post-id="'.$eStructureCommunity['id'].'" post-sector="'.$eSector['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cette filière ? Elle ne sera plus proposée aux fermes du réseau.").'">'.s("Supprimer la filière").'</a>';
+
+		return \main\DesignUi::getGear($items, self::getLabel($eSector), rowMenu: TRUE);
 
 	}
 

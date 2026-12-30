@@ -910,22 +910,42 @@ new Page(function($data) {
 			->validate('canWrite', 'isTodo')
 			->validateProperty('structure', $data->eStructure);
 
-		// Un traitement que la semaine laisserait sans jour demande d'abord son jour, dans la bulle ou la feuille de
-		// la coche, sans rien écrire ; la grille n'a pas de bulle et refuse.
+		// La case de la grille garde l'état cliqué jusqu'à la réponse : un refus la rend décochée avec son message.
+		$onKoGrid = function(\FailWatch $fw) use($data, $eTask) {
+			$data->eTask = $eTask;
+			$data->fw = $fw;
+			throw new ViewAction($data, ':doDoneRefused');
+		};
+
 		$doneDate = \series\TaskLib::checkDoneDate(POST('date'), $data->week);
 
+		\series\TaskLib::validateDoneSeason(new Collection([$eTask]), $data->week, $doneDate, onKo: $data->grid ? $onKoGrid : NULL);
+
+		// Un traitement incomplet se complète d'abord dans le panneau « Traitement fait », sans rien écrire ici : le panneau
+		// recoche la carte une fois enregistré (`toolbox/treatment:doComplete`). La grille n'a pas de panneau et refuse.
+		if(\series\TaskLib::getDoneIncomplete(new Collection([$eTask]))->notEmpty()) {
+
+			if($data->grid) {
+				\series\TaskLib::validateDoneComplete(new Collection([$eTask]), onKo: $onKoGrid);
+			}
+
+			\series\TaskLib::validateDoneWeekPast($data->week);
+
+			$data->eTask = $eTask;
+
+			throw new ViewAction($data, ':doComplete');
+
+		}
+
+		// Un traitement que la semaine laisserait sans jour demande d'abord son jour, dans la bulle ou la feuille de
+		// la coche, sans rien écrire ; la grille n'a pas de bulle et refuse.
 		if(
 			$doneDate === NULL and
 			\series\TaskLib::getDoneDayMissing(new Collection([$eTask]), $data->week)->notEmpty()
 		) {
 
-			// La case de la grille garde l'état cliqué jusqu'à la réponse : le refus la rend décochée avec son message.
 			if($data->grid) {
-				\series\TaskLib::validateDoneDay(new Collection([$eTask]), $data->week, onKo: function(\FailWatch $fw) use($data, $eTask) {
-					$data->eTask = $eTask;
-					$data->fw = $fw;
-					throw new ViewAction($data, ':doDoneRefused');
-				});
+				\series\TaskLib::validateDoneDay(new Collection([$eTask]), $data->week, onKo: $onKoGrid);
 			}
 
 			\series\TaskLib::validateDoneWeekPast($data->week);
@@ -997,7 +1017,14 @@ new Page(function($data) {
 
 		$before = planningTaskWeekBefore($data, new Collection([$eTask]));
 
-		\series\TaskLib::updateTodoCollection(new Collection([$eTask]));
+		// La case de la grille garde l'état cliqué jusqu'à la réponse : un refus la rend cochée avec son message.
+		$onKoGrid = function(\FailWatch $fw) use($data, $eTask) {
+			$data->eTask = $eTask;
+			$data->fw = $fw;
+			throw new ViewAction($data, ':doDoneRefused');
+		};
+
+		\series\TaskLib::updateTodoCollection(new Collection([$eTask]), onKo: $data->grid ? $onKoGrid : NULL);
 
 		$data->gesture = 'todo';
 
@@ -1522,7 +1549,7 @@ new Page(function($data) {
 	/**
 	 * « Nouvelle intervention » (L5d, `TaskCreateUi`) : « + À faire » et « + Fait » de la rangée des outils ou
 	 * d'une colonne des Colonnes, ou le « + » d'un bloc, qui pose son action. Fait s'ouvre aujourd'hui sur la semaine en cours, sur son dernier jour sur une semaine
-	 * passée, et À faire sur « Non défini » (`TaskCreateLib::getDateDefault()`). La semaine de l'intervention
+	 * passée, et À faire sur « Sans jour » (`TaskCreateLib::getDateDefault()`). La semaine de l'intervention
 	 * (`when`) est d'abord celle de l'écran.
 	 * Ouvert depuis la fiche d'une série du plan d'assolement (`origin`, GM) ou depuis la page d'une série
 	 * (R-FicheSerie), il part rempli de ses cultures et poste sur la fiche, qui se redessine.
@@ -1594,7 +1621,11 @@ new Page(function($data) {
 		$data->status = \planning\TaskCreateLib::getStatus($data->days, $data->date, $status ?? \series\Task::DONE);
 		$data->when = $data->week;
 		$data->weeks = \planning\TaskCreateLib::getWeeks($data->eStructure, $data->status);
-		$data->cActionShortcut = \planning\TaskCreateLib::getShortcuts($data->eStructure, $data->eTask);
+
+		if($data->status === \series\Task::TODO and $data->eTask['series']->notEmpty()) {
+			$data->eTask['cTaskImplantation'] = \series\TaskLib::getImplantations($data->eTask['series']);
+		}
+
 		$data->post = [
 			'view' => $data->view,
 		];
@@ -1611,6 +1642,9 @@ new Page(function($data) {
 		} else if($origin === 'cultures') {
 			\planning\TaskCreateLib::chooseCultivation($data->eStructure, $data->eTask, $data->week, GET('cultivation', 'int'));
 		}
+
+		// Après le choix de la série ou de l'espèce, qui écarte les actions qu'elle refuse
+		$data->cActionShortcut = \planning\TaskCreateLib::getShortcuts($data->eStructure, $data->eTask);
 
 		throw new ViewAction($data, 'planning/taskDay:create');
 
@@ -1642,6 +1676,8 @@ new Page(function($data) {
 		$cTask = \planning\TaskBatchLib::getByIds($data->eStructure, POST('ids', 'array'));
 		$cTask->validate('isTodo', 'canWrite');
 
+		\series\TaskLib::validateDoneSeason($cTask, $data->week);
+		\series\TaskLib::validateDoneComplete($cTask);
 		\series\TaskLib::validateDoneDay($cTask, $data->week);
 
 		$before = planningTaskWeekBefore($data, $cTask);
@@ -1670,7 +1706,7 @@ new Page(function($data) {
 
 		$before = planningTaskWeekBefore($data, $cTask);
 
-		\series\TaskLib::updatePlannedDateCollection($cTask, \planning\TaskBatchLib::getPlanned('plannedDate', $_POST));
+		\series\TaskLib::updatePlannedDateCollection($cTask, \planning\TaskBatchLib::getPlanned($cTask, 'plannedDate', $_POST));
 
 		planningTaskWeekBatch($data, $cTask, 'batch', $before);
 
@@ -1682,7 +1718,7 @@ new Page(function($data) {
 
 		$before = planningTaskWeekBefore($data, $cTask);
 
-		\series\TaskLib::updatePlannedCollection($cTask, \planning\TaskBatchLib::getPlanned('plannedWeek', $_POST));
+		\series\TaskLib::updatePlannedCollection($cTask, \planning\TaskBatchLib::getPlanned($cTask, 'plannedWeek', $_POST));
 
 		planningTaskWeekBatch($data, $cTask, 'batch', $before);
 
@@ -1714,7 +1750,11 @@ new Page(function($data) {
 
 		$before = planningTaskWeekBefore($data, $cTask);
 
+		$fw = new FailWatch();
+
 		\series\TaskLib::postponePlannedCollection($cTask, \planning\TaskDayLib::getNextWeek($data->week));
+
+		$fw->validate();
 
 		planningTaskWeekBatch($data, $cTask, 'batch', $before);
 

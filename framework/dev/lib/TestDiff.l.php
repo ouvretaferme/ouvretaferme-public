@@ -23,7 +23,7 @@ class TestDiffLib {
 	 * Ce dont dépend le verdict de toutes les sentinelles : leur classe de base, leurs outils et le
 	 * lanceur.
 	 */
-	const BASE = ['framework/core/Test.php', 'framework/dev/lib/', 'framework/dev/page/test.p.php', 'framework/dev/test/Sentinel.t.php'];
+	const BASE = ['framework/core/Test.php', 'framework/core/TestProgram.php', 'framework/dev/lib/', 'framework/dev/page/test.p.php', 'framework/dev/test/Sentinel.t.php'];
 
 	/**
 	 * Les chemins que désigne `diff=`, depuis la racine du dépôt, ou NULL quand une entrée ne désigne

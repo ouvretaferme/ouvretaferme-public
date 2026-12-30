@@ -29,7 +29,7 @@ class ImportExtractLinesTest extends \Test {
 	public function testDebitCreditIsReadAsWritten(): void {
 
 		$lines = $this->extract(self::HEADER_DEBIT_CREDIT, [
-			'HA|Achats|2|20250314|21540000|Outil|||P2|20250314|Outil|2500,00|0,00|||20250314||',
+			'HA|Achats|2|20250314|21540000|Outil|FOURN|Fournisseur|P2|20250314|Outil|2500,00|0,00|||20250314||',
 			'',
 			'HA|Achats|2|20250314|40400000|Fournisseur|||P2|20250314|Outil|0,00|2500,00|||20250314||',
 		]);
@@ -41,6 +41,7 @@ class ImportExtractLinesTest extends \Test {
 			\preaccounting\FecLib::FEC_COLUMN_NUMBER => '2',
 			\preaccounting\FecLib::FEC_COLUMN_DATE => '20250314',
 			\preaccounting\FecLib::FEC_COLUMN_ACCOUNT_LABEL => '21540000',
+			ImportLib::COLUMN_ANCILLARY => 'FOURN',
 			\preaccounting\FecLib::FEC_COLUMN_DESCRIPTION => 'Outil',
 			\preaccounting\FecLib::FEC_COLUMN_DEBIT => 2500.0,
 			\preaccounting\FecLib::FEC_COLUMN_CREDIT => 0.0,

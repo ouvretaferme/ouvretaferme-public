@@ -9,7 +9,7 @@
 - Tiges et pétioles : lisses, cylindriques, **rouge sombre**.
 - Feuilles : alternes, limbe de 8 à 15 cm sur 6 à 14 cm, pétiole de 4 à 12 cm. Celles du bas et du milieu sont **découpées en trois à cinq lobes étroits** presque jusqu'à l'attache, celles du haut parfois simples. Feuillage clair, qui laisse voir les tiges.
 - Recoupement : une branche qui s'écarte de 20 cm de l'axe, un pétiole de 8 cm et un limbe de 15 cm donnent 0,4 m de rayon, ce qui tient avec 0,8 m d'emprise.
-- Fleurs : solitaires à l'aisselle des feuilles, en entonnoir, 8 à 10 cm, **jaune pâle à cœur pourpre**, un jour chacune. Deux ou trois ouvertes à la fois en vrai ; le modèle en porte cinq, grossies, parce que deux juges sur trois ne nommaient pas l'espèce sans elles.
+- Fleurs : solitaires à l'aisselle des feuilles, en entonnoir, 8 à 10 cm, **jaune pâle à cœur pourpre**, un jour chacune. Deux ou trois ouvertes à la fois en vrai ; le modèle en porte trois, grossies, parce que deux juges sur trois ne nommaient pas l'espèce sans elles.
 - Calices (socle) : charnus, rouge vif, en toupie pointue, 3 à 3,5 cm de large à maturité, un par aisselle, serrés le long des tiges sur les deux tiers hauts.
 
 ## Traits qui font reconnaître, dans l'ordre
@@ -46,3 +46,11 @@
 ## Jugement à l'aveugle (lot 52, r3 au banc avec ses calices)
 
 3 juges sur 3 nomment la roselle (deux sûrs, un hésitant avec le ricin). Tiges rouges, calices rouges charnus en chapelet, fleurs crème à cœur pourpre et feuilles palmées lobées se lisent de loin. La t3 (lot 50) était à 1 sur 3, lue comme un groseillier ou un piment. Sans les calices du socle, la silhouette du plant seul ne dit pas l'espèce.
+
+## Version 5.6, 2026-12-22
+- Port, changé : trois zones qui se suivent, le feuillage en bas, les fleurs à la jointure, les calices en haut. Aucune fleur ni feuille ne se mêle plus au haut de la masse rouge.
+- Trait 3, précisé : six feuilles en patte à cinq lobes soudés au pied, puis trois petites à trois lobes sous les premiers calices.
+- Trait 4, changé : trois fleurs au lieu de cinq, ouvertes vers le dehors, le coeur pourpre visible.
+- Tiges : à la place que `fruit.js` suppose (`hibiscus.wood`), sans étirement en largeur.
+- Triangles 116 avant, 135 après, maximum 174.
+- Source : cette fiche, aucune photo mesurée.

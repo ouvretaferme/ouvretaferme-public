@@ -425,13 +425,15 @@ class VarietyLib extends VarietyCrud {
 	}
 
 
+	// `oepp` reste hors de l'API, dont un corps porte toutes les propriétés de la liste : l'ajouter changerait le contrat
+	// de chaque client, et se décide avec la documentation de la ressource.
 	public static function getPropertiesCreate(?string $origin = NULL): array {
-		return ['plant', 'name', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram'];
+		return array_merge(['plant', 'name'], ($origin !== 'api') ? ['oepp'] : [], ['supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram']);
 	}
 
 	// unit vient avant stock : c'est elle qui dit dans quelle unité lire la quantité saisie.
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
-		return ['name', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram', 'unit', 'stock'];
+		return array_merge(['name'], ($origin !== 'api') ? ['oepp'] : [], ['supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram', 'unit', 'stock']);
 	}
 
 	public static function query(\structure\Structure $eStructure, Plant $ePlant, ?string $search = NULL): \Collection {
@@ -463,11 +465,82 @@ class VarietyLib extends VarietyCrud {
 	}
 
 	/**
+	 * La culture au référentiel du ministère (`\reference\OeppLib::CULTURES`) que le référentiel donne à chaque espèce et à
+	 * chaque variété, par id : `plant` celle de l'espèce du référentiel, `variety` celle de la variété du référentiel, NULL
+	 * hors référentiel. Le choix d'une structure (`Variety.oepp`) passe avant celle de sa variété du référentiel, qui passe
+	 * avant celle de l'espèce. Les espèces portent `reference`, les variétés aussi : deux lectures de la base commune, que
+	 * rien ne joint à celle de la structure.
+	 *
+	 * @return array{plant: array<int, ?int>, variety: array<int, ?int>}
+	 */
+	public static function getOeppReference(\Collection $cPlant, \Collection $cVariety): array {
+
+		$oeppByPlant = self::getOeppByReference(\reference\Plant::model(), $cPlant);
+		$oeppByVariety = self::getOeppByReference(\reference\PlantVariety::model(), $cVariety);
+
+		$oepp = [
+			'plant' => [],
+			'variety' => [],
+		];
+
+		foreach($cPlant as $ePlant) {
+			$oepp['plant'][$ePlant['id']] = $ePlant['reference']->empty() ? NULL : ($oeppByPlant[$ePlant['reference']['id']] ?? NULL);
+		}
+
+		foreach($cVariety as $eVariety) {
+			$oepp['variety'][$eVariety['id']] = $eVariety['reference']->empty() ? NULL : ($oeppByVariety[$eVariety['reference']['id']] ?? NULL);
+		}
+
+		return $oepp;
+
+	}
+
+	private static function getOeppByReference(\ModuleModel $mReference, \Collection $c): array {
+
+		$references = [];
+
+		foreach($c as $e) {
+			if($e['reference']->notEmpty()) {
+				$references[] = $e['reference']['id'];
+			}
+		}
+
+		if($references === []) {
+			return [];
+		}
+
+		return $mReference
+			->select('id', 'oepp')
+			->whereId('IN', array_unique($references))
+			->getCollection()
+			->getColumn('oepp', 'id');
+
+	}
+
+	/**
+	 * La culture que le registre donne à une variété qui n'en choisit pas : celle de sa variété du référentiel, sinon celle
+	 * de l'espèce du référentiel, NULL hors référentiel. Une variété en création n'a pas encore de variété du référentiel.
+	 */
+	public static function getOeppInherited(Variety $eVariety, Plant $ePlant): ?int {
+
+		$ePlant->expects(['id', 'reference']);
+
+		if($eVariety->exists()) {
+			$eVariety->expects(['reference']);
+		}
+
+		$oepp = self::getOeppReference(new \Collection([$ePlant]), $eVariety->exists() ? new \Collection([$eVariety]) : new \Collection());
+
+		return ($eVariety->exists() ? $oepp['variety'][$eVariety['id']] : NULL) ?? $oepp['plant'][$ePlant['id']];
+
+	}
+
+	/**
 	 * Rattache une variété à sa variété de référence, si son nom la désigne.
 	 *
 	 * Posé sur l'élément et non à l'insertion : le sélecteur du plan de culture
 	 * construit ses éléments puis les insère en lot par le modèle, sans passer par
-	 * create(). Les deux chemins appellent donc ceci.
+	 * create(). Les deux chemins passent par prepareCreate(), qui appelle ceci, comme update() quand le nom change.
 	 */
 	public static function setReference(Variety $e): void {
 
@@ -488,6 +561,22 @@ class VarietyLib extends VarietyCrud {
 
 		$e['fqn'] = $eVarietyReference['fqn'];
 		$e['reference'] = $eVarietyReference;
+
+	}
+
+	/**
+	 * Ce qu'une variété neuve tient de son nom : sa variété du référentiel, et ses mots.
+	 *
+	 * Les mots ne se posent pas dans setReference(), qui sort aussitôt quand la variété du référentiel est déjà choisie.
+	 */
+	public static function prepareCreate(Variety $e): void {
+
+		self::setReference($e);
+
+		// Les variétés réservées n'ont ni structure ni espèce
+		if($e['structure']->notEmpty()) {
+			[$e['tags']] = VarietyTagLib::getByPlant($e['plant'], [$e['name']]);
+		}
 
 	}
 
@@ -566,7 +655,7 @@ class VarietyLib extends VarietyCrud {
 
 		$e->expects(['structure', 'plant']);
 
-		self::setReference($e);
+		self::prepareCreate($e);
 
 		try {
 			parent::create($e);
@@ -597,6 +686,36 @@ class VarietyLib extends VarietyCrud {
 
 		}
 
+		// Une variété renommée prend la référence de son nouveau nom, ou n'en a plus. L'avis recopié porte la référence
+		if(in_array('name', $properties, TRUE)) {
+
+			$eVarietyBefore = self::getBeforeRename($e);
+
+			if(self::isRenamed($eVarietyBefore, $e)) {
+
+				$e['fqn'] = NULL;
+				$e['reference'] = new \reference\PlantVariety();
+
+				self::setReference($e);
+
+				$properties = array_merge($properties, ['fqn', 'reference']);
+				$rating = TRUE;
+
+				if(VarietyRatingLib::isUndecided($eVarietyBefore)) {
+
+					[$tagsBefore, $tags] = VarietyTagLib::getByPlant($eVarietyBefore['plant'], [$eVarietyBefore['name'], $e['name']]);
+
+					if(self::hasTagsOfName($eVarietyBefore, $tagsBefore)) {
+						$e['tags'] = $tags;
+						$properties[] = 'tags';
+					}
+
+				}
+
+			}
+
+		}
+
 		if($properties) {
 
 			try {
@@ -615,30 +734,117 @@ class VarietyLib extends VarietyCrud {
 
 	}
 
+	/**
+	 * Une autre graphie du même nom (casse, accents, ponctuation) désigne la même variété : elle garde sa référence, même
+	 * quand le référentiel ne connait plus ce nom.
+	 */
+	private static function isRenamed(Variety $eVarietyBefore, Variety $e): bool {
+
+		return (
+			$eVarietyBefore->notEmpty() and
+			\reference\PlantVarietyNameLib::getSearchKey($eVarietyBefore['name']) !== \reference\PlantVarietyNameLib::getSearchKey($e['name'])
+		);
+
+	}
+
+	/**
+	 * Relue sous verrou : la structure a pu se prononcer depuis que l'élément a été lu.
+	 */
+	private static function getBeforeRename(Variety $e): Variety {
+
+		$e->expects(['id', 'structure', 'name']);
+
+		return Variety::model()
+			->select(['id', 'name', 'plant', 'tags', 'ratingStatus', 'ratingOverall', 'ratingComment'])
+			->whereStructure($e['structure'])
+			->whereId($e)
+			->getForUpdate();
+
+	}
+
+	/**
+	 * Les mots en place sont ceux que le nom a donnés, `$tagsOfName`, aucun compris : ils suivent le nouveau nom. Un mot
+	 * choisi ou retiré reste, même quand l'avis donné avec lui a été supprimé.
+	 */
+	private static function hasTagsOfName(Variety $eVarietyBefore, array $tagsOfName): bool {
+
+		$tags = $eVarietyBefore['tags'];
+
+		sort($tags);
+		sort($tagsOfName);
+
+		return $tags === $tagsOfName;
+
+	}
+
+	/**
+	 * Écrit la même liste de mots sur plusieurs variétés de la structure, et rend le nombre de celles qui changent. Rien
+	 * d'autre ne suit : les votes communs ne recopient pas les mots.
+	 */
+	public static function updateTags(\structure\Structure $eStructure, array $ids, array $tags): int {
+
+		return Variety::model()
+			->whereStructure($eStructure)
+			->whereId('IN', $ids)
+			->update(['tags' => $tags]);
+
+	}
+
 	public static function delete(Variety $e): void {
 
 		$e->expects(['id', 'structure']);
 
+		// L'usage se lit en lecture verrouillante dans la transaction qui supprime : lu avant, une culture posée
+		// entre-temps garderait la variété supprimée (décidé le 2026-12-18)
+		Variety::model()->beginTransaction();
+
 		// Une variété ne vaut que dans sa structure : un même numéro désigne une autre variété ailleurs
-		if(\series\Slice::model()
+		if(
+			Variety::model()->reloadForUpdate($e, ['structure']) === FALSE or
+			\series\Slice::model()
 				->whereStructure($e['structure'])
 				->whereVariety($e)
+				->option('for-update')
 				->exists() or
-			\sequence\Slice::model()
+			// Une intervention garde sa variété quand la culture en change : la variété retirée de la culture reste
+			// celle de ses récoltes
+			\series\Task::model()
 				->whereStructure($e['structure'])
 				->whereVariety($e)
-				->exists()) {
+				->option('for-update')
+				->exists() or
+			\series\Repeat::model()
+				->whereStructure($e['structure'])
+				->whereVariety($e)
+				->option('for-update')
+				->exists()
+		) {
+			Variety::model()->commit();
 			Variety::fail('deleteUsed');
 			return;
 		}
 
-		Variety::model()->beginTransaction();
+		// Après les usages des séries, dont le refus passe avant celui-ci : un seul refus part par suppression
+		if(
+			\sequence\Slice::model()
+				->whereStructure($e['structure'])
+				->whereVariety($e)
+				->option('for-update')
+				->exists()
+		) {
+			Variety::model()->commit();
+			Variety::fail($e['structure']->acceptSequence() ? 'deleteUsedSequence' : 'deleteUsedSequenceDisabled');
+			return;
+		}
 
-			Variety::model()->delete($e);
+		Variety::model()->delete($e);
 
-			VarietyRatingLib::deleteByVariety($e);
+		// Le produit de stock retenu pour les récoltes de la variété : sans récolte qui la porte, plus rien ne le relit
+		\product\StockBookmarkLib::deleteByVariety($e);
 
-			\aggregate\VarietyRatingLib::deleteByVariety($e);
+		VarietyRatingLib::deleteByVariety($e);
+
+		\aggregate\VarietyRatingLib::deleteByVariety($e);
 
 		Variety::model()->commit();
 

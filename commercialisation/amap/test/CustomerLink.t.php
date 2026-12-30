@@ -64,6 +64,10 @@ class CustomerLinkTest extends AmapFixtureTest {
 			return;
 		}
 
+		// L'AMAP se verrouille avant les fiches de ses producteurs, comme dans les autres décors : dans l'ordre inverse, deux
+		// tests s'interbloquent.
+		self::lockDecor();
+
 		$this->joinAmap($this->userProducer, 'admin');
 		$this->connect($this->userProducer);
 
@@ -164,6 +168,8 @@ class CustomerLinkTest extends AmapFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->joinAmap($this->userProducer, 'admin');
 
 		$this->link($this->structureFirst);
@@ -233,6 +239,8 @@ class CustomerLinkTest extends AmapFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->joinAmap($this->userProducer, 'admin');
 
 		$this->link($this->structureFirst);
@@ -293,6 +301,8 @@ class CustomerLinkTest extends AmapFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->joinAmap($this->userProducer, 'admin');
 
 		$this->createSource($this->structureFirst, 'Anouk', 'Zztest', 'anouk.zztest@example.org');
@@ -340,6 +350,8 @@ class CustomerLinkTest extends AmapFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$this->joinAmap($this->userProducer, 'admin');
 
 		$eCustomer = $this->createSource($this->structureFirst, 'Anouk', 'Zztest', 'anouk.zztest@example.org');
@@ -369,6 +381,8 @@ class CustomerLinkTest extends AmapFixtureTest {
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
+
+		self::lockDecor();
 
 		$eCustomer = $this->createSource($this->producer, 'Anouk', 'Zztest', 'anouk.zztest@example.org');
 

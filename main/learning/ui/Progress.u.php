@@ -104,7 +104,7 @@ class ProgressUi {
 
 		$h = '<a class="btn btn-badge btn-xs badge badge-success dropdown-toggle" data-dropdown="bottom-start">'.$label.'</a>';
 		$h .= '<div class="dropdown-list">';
-			$h .= '<a data-ajax="/learning/lesson:doUndo" post-id="'.$eLesson['id'].'" class="dropdown-item">'.s("Retirer").'</a>';
+			$h .= '<a data-ajax="/learning/lesson:doUndo" post-id="'.$eLesson['id'].'" class="dropdown-item">'.s("Marquer comme non suivie").'</a>';
 		$h .= '</div>';
 
 		return $h;
@@ -143,7 +143,8 @@ class ProgressUi {
 	 * Sous un quiz, le bouton plein envoie les réponses : il est dans le formulaire du quiz
 	 * (`QuizUi::get()`), qui ne rend ce bloc qu'avant une tentative. « Commencer la formation »
 	 * emporte la leçon lue, où l'inscription ramène le lecteur (`ChapterLib::getLanding()`), sur
-	 * son quiz quand elle en a un (`QuizUi::url()`).
+	 * son quiz quand elle en a un (`QuizUi::url()`). La personne confirmée à une date n'en a pas besoin
+	 * sous un quiz : l'envoi l'inscrit (`Lesson::isEnrolledByQuiz()`).
 	 *
 	 * Le lecteur d'une formation qu'il lit sans inscription (Q-C1, le catalogue public) et dont la
 	 * demande attend le réseau trouve la marque de la fiche à la place de « Commencer la formation » :
@@ -163,7 +164,10 @@ class ProgressUi {
 
 		$h = '<div class="flex-buttons learning-follow mt-2">';
 
-			if($eEnrollment->empty()) {
+			if(
+				$eEnrollment->empty() and
+				$eLesson->isEnrolledByQuiz() === FALSE
+			) {
 
 				$h .= $eLesson['course']['eEnrollmentRequest']->notEmpty()
 					? new EnrollmentUi()->getRequest($eLesson['course']['eEnrollmentRequest'])
@@ -352,7 +356,7 @@ class ProgressUi {
 			if($eCourse['shares'] > 0) {
 				return \main\DesignUi::getBlockEmpty(
 					s("Cette formation n'est ouverte à aucune de vos promotions"),
-					s("Elle est partagée à des promotions dont vous n'encadrez pas les stagiaires.")
+					s("Elle est ouverte à des promotions dont vous n'encadrez pas les stagiaires.")
 				);
 			}
 
@@ -363,8 +367,7 @@ class ProgressUi {
 
 			return \main\DesignUi::getBlockEmpty(
 				s("Cette formation n'est ouverte à aucune promotion"),
-				s("Ses stagiaires paraîtront ici dès qu'elle sera partagée à une promotion."),
-				$buttons
+				buttons: $buttons
 			);
 
 		}
@@ -373,8 +376,7 @@ class ProgressUi {
 
 			return \main\DesignUi::getBlockEmpty(
 				s("Cette formation n'a pas encore de leçon"),
-				s("Le suivi montrera une colonne par leçon dès la première écrite."),
-				$readOnly ? '' : '<a href="'.CourseUi::urlEdition($eCourse).'" class="btn btn-primary">'.s("Écrire la formation").'</a>'
+				buttons: $readOnly ? '' : '<a href="'.CourseUi::urlEdition($eCourse).'" class="btn btn-primary">'.s("Écrire la formation").'</a>'
 			);
 
 		}
@@ -398,13 +400,12 @@ class ProgressUi {
 
 			if($isNetwork) {
 				$h .= \main\DesignUi::getBlockEmpty(
-					s("Aucun stagiaire inscrit"),
-					s("Les comptes qui s'inscrivent y paraissent avec ce qu'ils ont suivi.")
+					s("Aucun stagiaire inscrit")
 				);
 			} else {
 				$h .= \main\DesignUi::getBlockEmpty(
 					$eSection->empty() ? s("Aucun stagiaire dans ces promotions") : s("Aucun stagiaire dans cette promotion"),
-					s("Les membres du groupe rangés dans une promotion y paraissent avec ce qu'ils ont suivi.")
+					s("Les stagiaires sont les membres du groupe inscrits dans une promotion.")
 				);
 			}
 
@@ -435,7 +436,7 @@ class ProgressUi {
 			return '';
 		}
 
-		$h = \main\DesignUi::getTitle('h3', s("Ont quitté la formation").' '.\main\DesignUi::getCounter($cUser->count()), class: 'mt-2');
+		$h = \main\DesignUi::getTitle('h3', s("Stagiaires qui ont quitté la formation").' '.\main\DesignUi::getCounter($cUser->count()), class: 'mt-2');
 
 		return $h.$this->getTrackTable($eCourse, $cChapter, $cUser, left: TRUE);
 
@@ -450,7 +451,7 @@ class ProgressUi {
 		$h = '<div class="util-overflow">';
 			$h .= '<div class="util-table util-table-even util-table-sticky-column util-table-stack util-table-stack-line util-list-cards learning-table-suivi" style="--learning-lessons: '.$eCourse['lessons'].'">';
 
-				$h .= $this->getTrackTableHead($cChapter, $left ? s("Parti le") : s("Dernière<br/>activité"));
+				$h .= $this->getTrackTableHead($cChapter, $left ? s("Départ") : s("Dernière<br/>activité"));
 
 				foreach($cUser as $eUser) {
 					$h .= $this->getTrackRow($eCourse, $cChapter, $eUser, $readOnly, $left);
@@ -538,8 +539,8 @@ class ProgressUi {
 	 * de la dernière activité, et ne s'ouvre pas : le journal ne lit que les inscrits.
 	 *
 	 * Une leçon ni commencée ni constatée porte le tiret de sa cellule (`getTrackCell()`), une dernière
-	 * activité sans date celui de `none()`. La date garde son libellé, qui nomme le tiret dans la phrase
-	 * du rang au téléphone.
+	 * activité sans date celui de `none()`. Au téléphone, la date porte son mot, et rien ne se lit à la place
+	 * du tiret.
 	 */
 	public function getTrackRow(Course $eCourse, \Collection $cChapter, \user\User $eUser, bool $readOnly = FALSE, bool $left = FALSE): string {
 
@@ -547,7 +548,7 @@ class ProgressUi {
 
 		$readOnly = ($readOnly or $left);
 
-		[$date, $label] = $left ? [$eUser['leftAt'], s("Parti le")] : [$eUser['lastSeenAt'], s("Dernière activité")];
+		[$date, $word] = $left ? [$eUser['leftAt'], s("départ le")] : [$eUser['lastSeenAt'], s("activité le")];
 
 		$cells = [];
 
@@ -559,7 +560,11 @@ class ProgressUi {
 		$person .= '</div>';
 		$cells[] = $person;
 
-		$cells[] = '<div class="util-table-stack-line-value" data-label="'.$label.'">'.(($date === NULL) ? \util\TextUi::none() : \util\DateUi::numeric($date, \util\DateUi::DAY_MONTH)).'</div>';
+		if($date === NULL) {
+			$cells[] = '<div class="util-table-stack-table-only">'.\util\TextUi::none().'</div>';
+		} else {
+			$cells[] = '<div class="util-table-stack-line-value"><span class="util-table-stack-card-only">'.$word.' </span>'.\util\DateUi::numeric($date, \util\DateUi::DAY_MONTH).'</div>';
+		}
 
 		foreach($cChapter as $eChapter) {
 
@@ -743,6 +748,29 @@ class ProgressUi {
 			ProgressLib::TRACK_PASSED => '<span class="badge badge-success badge-dot">'.s("Réussie").'</span>',
 			ProgressLib::TRACK_FAILED => '<span class="badge badge-draft badge-outline badge-dot">'.s("À refaire").'</span>',
 		};
+
+	}
+
+	/**
+	 * Le résultat au quiz d'une date dans la fiche d'une inscription, en une ligne : la même cellule du suivi, dont l'état
+	 * s'accorde ici avec le quiz et non avec la leçon.
+	 */
+	public function getQuizResult(array $track): string {
+
+		$annotation = fn(string $text): string => ' <span class="util-annotation">'.$text.'</span>';
+
+		$h = match($track['state']) {
+			ProgressLib::TRACK_NONE => $track['checked'] ? '' : '<span class="util-empty">'.s("Pas encore passé").'</span>',
+			ProgressLib::TRACK_DECLARED => '<span class="badge badge-info badge-dot">'.s("Déclaré").'</span>',
+			ProgressLib::TRACK_PASSED => '<span class="badge badge-success badge-dot">'.s("Réussi").'</span>'.$annotation($this->getTrackScore($track)),
+			ProgressLib::TRACK_FAILED => $this->getTrackState($track).$annotation($this->getTrackScore($track).', '.p("{value} tentative", "{value} tentatives", $track['attempts']))
+		};
+
+		if($track['checked']) {
+			$h .= $annotation(s("Constaté"));
+		}
+
+		return $h;
 
 	}
 

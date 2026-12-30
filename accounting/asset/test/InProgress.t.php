@@ -161,6 +161,87 @@ class InProgressTest extends AssetFixtureTest {
 	}
 
 	/**
+	 * Deux dissociations de la même écriture lancées ensemble passent toutes deux la page, qui lit le lien avant la
+	 * transaction. Rejouées l'une après l'autre sur une connexion : la seconde ne corrige pas la valeur une fois de plus.
+	 */
+	public function testUnattachTwice(): void {
+
+		$eFinancialYear = $this->eOpenFinancialYear();
+		if($this->requireFinancialYear($eFinancialYear, 'un exercice ouvert') === FALSE) { return; }
+
+		$inProgressClass = $this->accountClass($eFinancialYear, \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS);
+		if($this->requireAccountClass($inProgressClass, \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS) === FALSE) { return; }
+
+		$eAsset = $this->createInProgress(5000.0, $inProgressClass);
+		$eOperation = $this->createOperation(\journal\Operation::DEBIT, 1000.0, $eFinancialYear['startDate'], $eFinancialYear, $inProgressClass);
+		$this->attach($eOperation, AssetLib::getById($eAsset['id']), 1000.0);
+
+		$this->assertEquals(6000.0, AssetLib::getById($eAsset['id'])['value'], 'rattachée');
+
+		AssetLib::unattach($eOperation, AssetLib::getById($eAsset['id']));
+
+		$this->assertEquals(5000.0, AssetLib::getById($eAsset['id'])['value'], 'dissociée');
+
+		$refusal = NULL;
+
+		try {
+			AssetLib::unattach($eOperation, AssetLib::getById($eAsset['id']));
+		} catch(\FailAction $e) {
+			$refusal = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($e);
+		}
+
+		$this->assertEquals('asset\\Asset::unattach.already', $refusal, 'la seconde est refusée');
+		$this->assertEquals(5000.0, AssetLib::getById($eAsset['id'])['value'], 'et la valeur ne bouge plus');
+
+	}
+
+	/**
+	 * Ce qui empêche la double correction à deux connexions : la fiche est verrouillée, puis le lien est relu sous verrou,
+	 * avant toute écriture. Une lecture simple du lien rendrait celui que l'autre dissociation vient d'effacer.
+	 */
+	public function testUnattachLocksBeforeWriting(): void {
+
+		$eFinancialYear = $this->eOpenFinancialYear();
+		if($this->requireFinancialYear($eFinancialYear, 'un exercice ouvert') === FALSE) { return; }
+
+		$inProgressClass = $this->accountClass($eFinancialYear, \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS);
+		if($this->requireAccountClass($inProgressClass, \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS) === FALSE) { return; }
+
+		$eAsset = $this->createInProgress(5000.0, $inProgressClass);
+		$eOperation = $this->createOperation(\journal\Operation::DEBIT, 1000.0, $eFinancialYear['startDate'], $eFinancialYear, $inProgressClass);
+		$this->attach($eOperation, AssetLib::getById($eAsset['id']), 1000.0);
+
+		$eAsset = AssetLib::getById($eAsset['id']);
+
+		$queries = \Database::capture(fn() => AssetLib::unattach($eOperation, $eAsset));
+
+		$lockAsset = $this->findLock($queries, $eAsset);
+		$lockLink = $this->findLockOn($queries, \journal\OperationAsset::model());
+		$write = $this->findQuery($queries, fn(string $query) => preg_match('/^\s*(UPDATE|DELETE)\b/i', $query) === 1);
+
+		$this->assertTrue($lockAsset !== NULL and $lockLink !== NULL and $write !== NULL, 'deux verrous et une écriture : '.implode(' | ', $queries));
+		$this->assertTrue($lockAsset < $lockLink, 'la fiche avant le lien');
+		$this->assertTrue($lockLink < $write, 'le lien avant l\'écriture');
+		$this->assertEquals(5000.0, AssetLib::getById($eAsset['id'])['value'], 'la valeur perd le montant du lien');
+
+	}
+
+	/** L'autocomplétion d'une fiche déjà rattachée compte les amortissements d'avant la reprise dans le cumul affiché. */
+	public function testAutocompleteCountsTheResumedAmortization(): void {
+
+		$eAsset = new Asset(['id' => 1, 'accountLabel' => '21540000', 'description' => 'Tracteur', 'acquisitionDate' => '2023-01-01', 'endedDate' => NULL, 'value' => 10000.0, 'residualValue' => 0.0, 'isGrant' => FALSE, 'economicAmortization' => 3000.0, 'resumeDate' => '2026-01-01', 'cAmortization' => new \Collection()]);
+
+		$this->assertTrue(str_contains(AssetUi::getAutocomplete($this->eStructure, $eAsset)['itemHtml'], \util\TextUi::money(3000.0)), 'le cumul repris est compté');
+
+		$selection = \journal\OperationAsset::getSelection()['asset'];
+
+		foreach(['economicAmortization', 'resumeDate'] as $property) {
+			$this->assertTrue(in_array($property, $selection, TRUE), $property.' est lu avec la fiche rattachée');
+		}
+
+	}
+
+	/**
 	 * Rattachement à une immo en cours : un débit AUGMENTE la valeur, un crédit la DIMINUE,
 	 * et unattach() inverse exactement (symétrie).
 	 */

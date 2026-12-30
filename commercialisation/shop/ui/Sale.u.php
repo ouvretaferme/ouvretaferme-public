@@ -102,6 +102,20 @@ class SaleUi {
 	 * L'id se lit sur la vente et non sur la clé de la collection : une commande collective créée
 	 * à la volée arrive sous la clé 0 (`SaleLib::getCurrentSalesForDateShared()`).
 	 */
+	/**
+	 * Le refus d'une commande par une structure qui a désactivé le client. Il ne dit pas la cause, qui se règle entre le
+	 * client et le producteur.
+	 */
+	public static function getCustomerRefused(Shop $eShop, \structure\Structure $eStructure): string {
+
+		if($eStructure->is($eShop['structure'])) {
+			return s("Vous ne pouvez pas passer commande en ligne dans cette boutique. Contactez {value} pour commander.", encode($eStructure['name']));
+		} else {
+			return s("Vous ne pouvez pas commander en ligne les produits du producteur {value}. Retirez-les de votre panier, ou contactez ce producteur pour les commander.", encode($eStructure['name']));
+		}
+
+	}
+
 	public function getCurrentMainId(\Collection $cSale): ?int {
 
 		if($cSale->count() === 1) {

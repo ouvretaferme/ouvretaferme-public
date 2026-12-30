@@ -63,8 +63,8 @@ class PassFiguresTest extends PassFixtureTest {
 		$ePass = $this->subscribeThursdays(2);
 
 		$eDeliverySecond = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 2)->first();
-		// Écrit sans build() : le décalage d'une livraison (`DeliveryLib::move()`) accepte une date qui porte déjà une
-		// livraison de l'abonnement, son panneau la signale sans la refuser ; seul compte ici l'état qu'il laisse
+		// Écrit sans build() : sur un rythme, le décalage d'une livraison (`DeliveryLib::move()`) refuse une date qui porte
+		// déjà une livraison de l'abonnement ; seul compte ici l'état, qu'une date fermée laisse sur une offre à liste
 		Delivery::model()->update($eDeliverySecond, ['date' => self::DATE]);
 
 		$this->assertEquals([

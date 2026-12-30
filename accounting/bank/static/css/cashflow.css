@@ -340,3 +340,28 @@
 	}
 
 }
+
+/* Au bureau, la ligne d'une opération se lit comme celle d'une écriture, d'un justificatif, d'une facture ou d'une
+   opération de caisse : le nom au corps et au poids du texte, la ligne grise au corps des annotations, et le nom d'une
+   opération qui s'ouvre dans la couleur des liens, sans quoi seuls le pointeur et le fond au survol diraient que le
+   rang s'ouvre. Le motif qui suit le nom reste à l'encre du texte. Au téléphone, la carte finit sur son chevron. */
+@media (min-width: 768px) {
+	.bank-cashflow-list-grid > .util-table-row .cashflow-item-description {
+		font-size: 1rem;
+	}
+	.bank-cashflow-list-grid > .util-table-row .bank-cashflow-list-memo-title {
+		font-weight: 400;
+	}
+	.bank-cashflow-list-grid > .util-table-row-open .bank-cashflow-list-memo-title {
+		color: var(--secondary-on-light, var(--secondary));
+	}
+	.bank-cashflow-list-grid > .util-table-row-open .bank-cashflow-list-memo-motif {
+		color: var(--text);
+	}
+	/* Le titre de jour de la carte, caché au bureau, sépare la première opération d'un jour de la précédente : le filet
+	   que le socle trace entre deux rangs qui se suivent lui manquerait. Celle qui suit le titre du mois n'en prend
+	   pas, le titre porte le sien. */
+	.bank-cashflow-list-grid > .util-table-row + .bank-cashflow-list-day + .bank-cashflow-list-operation {
+		border-top: var(--table-open-top-cell, var(--table-row-rule-light));
+	}
+}

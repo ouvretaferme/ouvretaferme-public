@@ -6,7 +6,10 @@ class ClientRequestUi {
 	/* Les formations sont le domaine le moins demandé par une application : il attend un clic, les autres se lisent dépliés. */
 	const DOMAINS_FOLDED = ['learning'];
 
-	private static function getHero(): string {
+	/**
+	 * La tête de la page, que Construire pose aussi, teintée à sa couleur.
+	 */
+	public static function getHero(): string {
 
 		return \main\DesignUi::getPageHero(
 			s("Demander un accès à l'API pour votre application"),
@@ -37,6 +40,13 @@ class ClientRequestUi {
 	 * La porte de la facturation électronique (`connector/pdp/ui/Pdp.u.php`) : les réponses de l'équipe sont signalées à l'adresse du compte.
 	 */
 	public function getUnverified(\user\User $eUser): string {
+		return self::getHero().\main\DesignUi::getBand($this->getUnverifiedPoster($eUser));
+	}
+
+	/**
+	 * La porte seule, sans la tête de la page, pour une page qui pose la sienne (Construire).
+	 */
+	public function getUnverifiedPoster(\user\User $eUser): string {
 
 		$start = '<p>'.s("Vérifiez votre adresse e-mail pour accéder à cette fonctionnalité.").'</p>';
 		$start .= '<p>'.s("Vous avez indiqué l'adresse e-mail {value} pour vous connecter sur {siteName}.", '<b>'.encode($eUser['email']).'</b>').'</p>';
@@ -44,15 +54,12 @@ class ClientRequestUi {
 		$buttons = '<a data-ajax="/user/verify:doSend" class="btn btn-primary">'.s("Vérifier mon adresse e-mail maintenant").'</a>';
 		$buttons .= '<a href="/user/settings:updateEmail" class="btn btn-outline-primary">'.s("Modifier mon e-mail").'</a>';
 
-		$h = self::getHero();
-		$h .= \main\DesignUi::getBand(\main\DesignUi::getStartPoster(
+		return \main\DesignUi::getStartPoster(
 			title: s("Votre adresse e-mail"),
 			content: $start,
 			buttons: $buttons,
 			friend: 'enveloppe'
-		));
-
-		return $h;
+		);
 
 	}
 
@@ -63,16 +70,30 @@ class ClientRequestUi {
 	 * @param array<string, array<string, string[]>> $usagesByDomain
 	 */
 	public function create(ClientRequest $e, array $usagesByDomain): string {
+		return self::getHero().\main\DesignUi::getBand($this->getForm($e, $usagesByDomain));
+	}
+
+	/**
+	 * Le formulaire seul, sans la tête de la page, pour une page qui pose la sienne (Construire). `$origin` nomme
+	 * cette page, et l'envoi ramène à ses demandes dans la page qu'un package donne pour elle
+	 * (`ClientRequestLib::getRequestPage()`).
+	 *
+	 * @param array<string, array<string, string[]>> $usagesByDomain
+	 */
+	public function getForm(ClientRequest $e, array $usagesByDomain, ?string $origin = NULL): string {
 
 		$e->expects(['user' => ['firstName', 'lastName', 'email']]);
 
+		\Asset::css('api', 'request.css');
 		\Asset::js('api', 'request.js');
 
 		$form = new \util\FormUi();
 
-		$h = self::getHero();
-
 		$content = $form->openAjax('/api/request:doCreate', ['id' => 'api-request-create', 'class' => 'util-layout-aside']);
+
+			if($origin !== NULL) {
+				$content .= $form->hidden('origin', $origin);
+			}
 
 			$content .= '<div>';
 				$content .= '<div class="util-cards util-cards-1 mb-2">';
@@ -87,8 +108,12 @@ class ClientRequestUi {
 			$content .= '<div class="util-layout-aside-side">';
 				$content .= '<div class="util-card">';
 					$content .= \main\DesignUi::getTitle('h3', s("Votre demande"));
-					$cells = '<span>'.s("Envoyée par").'</span><span>'.\user\UserUi::name($e['user']).'<div class="util-annotation">'.encode($e['user']['email']).'</div></span>';
-					$content .= \main\DesignUi::getRows(\main\DesignUi::getRow('div', $cells), class: 'mt-0');
+					// L'adresse a la largeur de la carte : à côté du libellé, elle l'écraserait dans une colonne étroite
+					$sender = '<div>';
+						$sender .= '<div class="flex-justify-space-between"><span>'.s("Envoyée par").'</span><span class="text-break text-end">'.\user\UserUi::name($e['user']).'</span></div>';
+						$sender .= '<div class="util-annotation text-break text-end">'.encode($e['user']['email']).'</div>';
+					$sender .= '</div>';
+					$content .= \main\DesignUi::getRows(\main\DesignUi::getRow('div', $sender), class: 'mt-0');
 					$content .= '<h4 class="mt-1">'.s("Droits demandés").'</h4>';
 					$content .= $this->getSummary($usagesByDomain);
 					$content .= '<div class="mt-1">'.$form->submit(s("Envoyer la demande")).'</div>';
@@ -97,9 +122,7 @@ class ClientRequestUi {
 
 		$content .= $form->close();
 
-		$h .= \main\DesignUi::getBand($content);
-
-		return $h;
+		return $content;
 
 	}
 
@@ -116,14 +139,14 @@ class ClientRequestUi {
 
 	private function getFoldHead(string $title): string {
 
-		return \main\DesignUi::getFoldHead($title, class: 'mb-0', tag: 'a');
+		return \main\DesignUi::getFoldHead($title, class: 'mb-0');
 
 	}
 
 	/**
 	 * Les cases du tableau « Détail des accès » de l'admin, un pli par domaine. Sous chaque usage, la phrase de
 	 * consentement de sa lecture : celle que les structures liront, sans le nom de l'application qui n'est pas
-	 * encore choisi.
+	 * encore choisi. Au téléphone, elle se déplie sous l'usage ; la raison du demandeur, elle, se lit toujours.
 	 */
 	private function getScopes(\util\FormUi $form, array $usagesByDomain, array $reasons = []): string {
 
@@ -146,13 +169,18 @@ class ClientRequestUi {
 
 				[$domainLabel, $domainIcon] = $oauth->getDomainLabel($domain);
 
-				$fold = '<table class="table-unstyled tr-bordered">';
+				$fold = '<table class="table-unstyled '.($granted ? 'tr-bordered' : 'util-table-stack util-table-stack-headed api-request-scopes').'">';
 
 					$fold .= '<thead>';
 						$fold .= '<tr>';
-							$fold .= '<th>'.s("Droit").'</th>';
+							$fold .= $granted ? '<th>' : '<th class="util-table-stack-headed-subject">';
+								$fold .= s("Droit");
+							$fold .= '</th>';
 							$fold .= '<th class="text-center td-min-content">'.s("Lecture").'</th>';
 							$fold .= '<th class="text-center td-min-content">'.s("Écriture").'</th>';
+							if($granted === FALSE) {
+								$fold .= '<th class="util-table-stack-card-only"></th>';
+							}
 						$fold .= '</tr>';
 					$fold .= '</thead>';
 
@@ -162,30 +190,47 @@ class ClientRequestUi {
 
 							[$label, ] = $oauth->getDomainLabel($usage);
 
-							$fold .= '<tr>';
-								$fold .= '<td>';
+							$fold .= $granted ? '<tr>' : '<tr class="util-fold util-table-row-open util-table-row-fold api-request-scope">';
+								$fold .= $granted ? '<td>' : '<td class="util-list-subject">';
 									$fold .= '<div><b>'.$label.'</b></div>';
 									if($granted) {
 										$fold .= '<div class="util-annotation">'.\Asset::icon('chat-quote').' '.encode($reasons[$usage]).'</div>';
 									} else {
-										$fold .= '<div class="util-annotation">'.$oauth->getConsequence($usage.':read', '').'</div>';
+										$fold .= '<div class="util-annotation util-table-row-detail api-request-scope-consequence">'.$oauth->getConsequence($usage.':read', '').'</div>';
 									}
 								$fold .= '</td>';
 
 								foreach(['read', 'write'] as $right) {
 
-									$fold .= '<td class="text-center td-min-content td-vertical-align-middle">';
+									$fold .= '<td class="text-center td-min-content td-vertical-align-middle'.($granted ? '' : ' util-table-stack-action util-table-stack-action-text').'">';
 
 										if(in_array($right, $rights, TRUE)) {
-											$fold .= \main\DesignUi::getCheckbox('label', $form->inputCheckbox($name.'[]', $usage.':'.$right, [
+
+											$checkbox = $form->inputCheckbox($name.'[]', $usage.':'.$right, [
 												'data-usage' => $usage,
 												'data-right' => $right,
 												'checked' => $granted,
-											]));
+											]);
+											$checkbox .= '<span class="util-icon-name">'.match($right) {
+												'read' => s("Lecture, {value}", $label),
+												'write' => s("Écriture, {value}", $label),
+											}.'</span>';
+
+											$fold .= \main\DesignUi::getCheckbox('label', $checkbox, $granted ? '' : 'api-request-scope-check');
+
+										} else if($granted === FALSE) {
+											// La carte du téléphone retire une cellule vide, et la case de lecture passerait sous « Écriture »
+											$fold .= \main\DesignUi::getCheckbox('div', '');
 										}
 
 									$fold .= '</td>';
 
+								}
+
+								if($granted === FALSE) {
+									$fold .= '<td class="util-table-stack-action util-table-stack-card-only">';
+										$fold .= \main\DesignUi::getFoldHead('<span class="util-icon-name">'.s("Montrer ou masquer la description du droit {value}", $label).'</span>');
+									$fold .= '</td>';
 								}
 
 							$fold .= '</tr>';
@@ -196,7 +241,7 @@ class ClientRequestUi {
 
 				$fold .= '</table>';
 
-				$h .= \main\DesignUi::getFold($this->getFoldHead('<div class="util-subtitle">'.\Asset::icon($domainIcon).' '.$domainLabel.'</div>'), $fold, in_array($domain, self::DOMAINS_FOLDED, TRUE) === FALSE);
+				$h .= \main\DesignUi::getFold($this->getFoldHead('<span class="util-subtitle">'.\Asset::icon($domainIcon).' '.$domainLabel.'</span>'), $fold, in_array($domain, self::DOMAINS_FOLDED, TRUE) === FALSE);
 
 			}
 
@@ -255,11 +300,9 @@ class ClientRequestUi {
 
 			}
 
-			$h .= \main\DesignUi::getFold($this->getFoldHead('<div class="util-subtitle">'.\Asset::icon($domainIcon).' '.$domainLabel.'</div>'), $fold, TRUE, 'hide', ['data-api-request-domain'], 'util-rows mt-0 mb-1');
+			$h .= \main\DesignUi::getFold($this->getFoldHead('<span class="util-subtitle">'.\Asset::icon($domainIcon).' '.$domainLabel.'</span>'), $fold, TRUE, 'hide', ['data-api-request-domain'], 'util-rows mt-0 mb-1');
 
 		}
-
-		$h .= '</div>';
 
 		return $h;
 
@@ -332,9 +375,10 @@ class ClientRequestUi {
 
 	/**
 	 * Un onglet par application, du plus récent au plus ancien, qui porte seul le nombre des messages non lus.
-	 * Une seule demande n'a pas d'onglet : le nom de l'application est le titre de la page et porte l'état.
+	 * Une seule demande n'a pas d'onglet : le nom de l'application est le titre de la page et porte l'état. `$url` est
+	 * l'adresse de la page, où mènent les onglets : celle de Construire y garde le demandeur.
 	 */
-	public function getList(\Collection $cClientRequest, ClientRequest $eClientRequestSelected): string {
+	public function getList(\Collection $cClientRequest, ClientRequest $eClientRequestSelected, string $url = '/api/demandes'): string {
 
 		if($cClientRequest->empty()) {
 			return '<p class="util-empty">'.s("Vous n'avez encore fait aucune demande d'accès à l'API.").'</p>';
@@ -358,7 +402,7 @@ class ClientRequestUi {
 			$h .= '<div class="tabs-item">';
 				foreach($cClientRequest as $eClientRequest) {
 					$unread = ($eClientRequest['unread'] > 0) ? ' '.\main\DesignUi::getCounter($eClientRequest['unread']) : '';
-					$h .= '<a class="tab-item'.($eClientRequest->is($eClientRequestSelected) ? ' selected' : '').'" '.attr('data-tab', $eClientRequest['id']).' href="'.self::url($eClientRequest).'">'.encode($eClientRequest['appName']).$unread.'</a>';
+					$h .= '<a class="tab-item'.($eClientRequest->is($eClientRequestSelected) ? ' selected' : '').'" '.attr('data-tab', $eClientRequest['id']).' href="'.self::url($eClientRequest, $url).'">'.encode($eClientRequest['appName']).$unread.'</a>';
 				}
 			$h .= '</div>';
 
@@ -431,6 +475,8 @@ class ClientRequestUi {
 
 			$h .= \main\DesignUi::getRecordItem(s("Application"), $application);
 
+		} else if($eClientRequest['client']->notEmpty() and $eClientRequest['client']['status'] === Client::DISABLED) {
+			$h .= \main\DesignUi::getRecordItem(s("Application"), ClientUi::getDisabledBadge());
 		}
 
 		if($eClientRequest['client']->notEmpty()) {
@@ -549,7 +595,7 @@ class ClientRequestUi {
 				$fold .= \main\DesignUi::getRow('div', $cells);
 			}
 
-			$h .= \main\DesignUi::getFold($this->getFoldHead('<div class="util-subtitle">'.\Asset::icon($icon).' '.$label.' <span class="util-annotation">'.$summary.'</span></div>'), $fold, $rights['open'], contentClass: 'util-rows mt-0 mb-1');
+			$h .= \main\DesignUi::getFold($this->getFoldHead('<span class="util-subtitle">'.\Asset::icon($icon).' '.$label.' <span class="util-annotation">'.$summary.'</span></span>'), $fold, $rights['open'], contentClass: 'util-rows mt-0 mb-1');
 
 		}
 
@@ -567,15 +613,19 @@ class ClientRequestUi {
 
 	}
 
-	public static function url(ClientRequest $eClientRequest): string {
-		return '/api/demandes?request='.$eClientRequest['id'];
+	public static function url(ClientRequest $eClientRequest, string $url = '/api/demandes'): string {
+		return $url.(str_contains($url, '?') ? '&' : '?').'request='.$eClientRequest['id'];
 	}
 
 	public static function urlClient(Client $eClient): string {
 		return '/api/admin/:update?id='.$eClient['id'];
 	}
 
-	public static function getStatusBadge(ClientRequest $eClientRequest): string {
+	private static function urlDecide(ClientRequest $eClientRequest): string {
+		return '/api/admin/request:decide?id='.$eClientRequest['id'];
+	}
+
+	public static function getStatusBadge(ClientRequest $eClientRequest, string $modifier = ''): string {
 
 		$class = match($eClientRequest['status']) {
 			ClientRequest::WAITING => 'badge-info',
@@ -583,7 +633,7 @@ class ClientRequestUi {
 			ClientRequest::REFUSED => 'badge-danger',
 		};
 
-		return '<span class="badge '.$class.' badge-dot">'.self::getStatusLabel($eClientRequest).'</span>';
+		return '<span class="badge '.$class.' badge-dot'.$modifier.'">'.self::getStatusLabel($eClientRequest).'</span>';
 
 	}
 
@@ -599,44 +649,42 @@ class ClientRequestUi {
 		$cClientRequestWaiting = $cClientRequest->find(fn(ClientRequest $eClientRequest) => $eClientRequest['status'] === ClientRequest::WAITING);
 		$cClientRequestDecided = $cClientRequest->find(fn(ClientRequest $eClientRequest) => $eClientRequest['status'] !== ClientRequest::WAITING);
 
-		$h = \main\DesignUi::getTitle('h3', s("À décider"));
-
 		if($cClientRequestWaiting->empty()) {
-			$h .= '<div class="util-empty">'.s("Aucune demande n'attend de décision.").'</div>';
+			$waiting = \main\DesignUi::getEmpty(s("Aucune demande n'attend de décision."));
 		} else {
-			$h .= $this->getTable($cClientRequestWaiting);
+			$waiting = $this->getTable($cClientRequestWaiting);
 		}
-
-		$h .= \main\DesignUi::getTitle('h3', s("Décidées"), '<div>'.\util\TextUi::switch(['href' => '/api/admin/?tab=requests'.($withRefused ? '' : '&refused=1')], $withRefused, s("Demandes refusées"), s("Demandes refusées")).'</div>', 'mt-2');
 
 		if($cClientRequestDecided->empty()) {
-			$h .= '<div class="util-empty">'.s("Aucune demande n'a encore été décidée.").'</div>';
+			$decided = \main\DesignUi::getEmpty(s("Aucune demande n'a encore été décidée."));
 		} else {
-			$h .= $this->getTable($cClientRequestDecided);
+			$decided = $this->getTable($cClientRequestDecided);
 		}
 
-		return $h;
+		$switch = '<div>'.\util\TextUi::switch(['href' => '/api/admin/?tab=requests'.($withRefused ? '' : '&refused=1')], $withRefused, s("Demandes refusées"), s("Demandes refusées")).'</div>';
+
+		return \main\AdminUi::getBlock($waiting, s("À décider")).\main\AdminUi::getBlock($decided, s("Décidées"), $switch);
 
 	}
 
 	/**
-	 * Une demande que l'équipe n'a pas lue se lit en gras. Une demande accordée mène à son application.
+	 * Un rang ouvre sa demande. En carte, il dit l'application et la date du dépôt, qui la demande et son état ; la demande
+	 * mène à l'application accordée et porte les échanges.
 	 */
 	private function getTable(\Collection $cClientRequest): string {
 
-		$h = '<div class="util-table util-table-even util-table-stack api-requests">';
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-md-down util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list api-requests">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Application").'</div>';
-				$h .= '<div>'.s("Demandée par").'</div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Application").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Demandée par").'</div>';
 				$h .= '<div class="text-center">'.s("Déposée le").'</div>';
-				$h .= '<div>'.s("Dernier échange").'</div>';
-				$h .= '<div class="text-center">'.s("État").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Dernier échange").'</div>';
+				$h .= '<div class="text-center util-table-stack-table-only">'.s("État").'</div>';
+				$h .= '<div></div>';
 			$h .= '</div>';
 
 			foreach($cClientRequest as $eClientRequest) {
-
-				$strong = fn(string $value): string => $eClientRequest['teamUnread'] ? '<b>'.$value.'</b>' : $value;
 
 				$last = match($eClientRequest['lastSide']) {
 					NULL => '',
@@ -644,22 +692,32 @@ class ClientRequestUi {
 					ClientRequestMessage::TEAM => s("Message de l'équipe, {date}", ['date' => \util\DateUi::numeric($eClientRequest['lastAt'], \util\DateUi::DAY_MONTH)]),
 				};
 
-				$h .= '<div class="util-table-row">';
-					$h .= '<div><a href="/api/admin/request/'.$eClientRequest['id'].'">'.$strong(encode($eClientRequest['appName'])).'</a></div>';
-					$h .= '<div data-label="'.s("Demandée par").'">';
-						$h .= $strong(\user\UserUi::name($eClientRequest['user']));
+				$h .= '<div class="util-table-row util-table-row-open'.($eClientRequest['teamUnread'] ? ' util-table-row-unread' : '').'">';
+
+					$h .= '<div class="util-list-subject">'.encode($eClientRequest['appName']).'</div>';
+
+					$h .= '<div class="util-table-stack-muted">';
+						$h .= \user\UserUi::name($eClientRequest['user']);
 						if($eClientRequest['organization'] !== NULL) {
 							$h .= '<div class="util-annotation">'.encode($eClientRequest['organization']).'</div>';
 						}
 					$h .= '</div>';
-					$h .= '<div class="text-center" data-label="'.s("Déposée le").'">'.$strong(\util\DateUi::numeric($eClientRequest['createdAt'], \util\DateUi::DATE_HOUR_MINUTE)).'</div>';
-					$h .= '<div data-label="'.s("Dernier échange").'">'.($last === '' ? '' : $strong($last)).'</div>';
-					$h .= '<div class="text-center util-table-stack-action">';
-						$h .= self::getStatusBadge($eClientRequest);
+
+					$h .= '<div class="text-center util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($eClientRequest['createdAt'], \util\DateUi::DATE_HOUR_MINUTE).'</div>';
+
+					$h .= '<div class="util-table-stack-table-only">'.$last.'</div>';
+
+					$h .= '<div class="text-center util-list-state">';
+						$h .= self::getStatusBadge($eClientRequest, ' badge-text-sm-down');
 						if($eClientRequest['client']->notEmpty()) {
-							$h .= '<div class="util-annotation"><a href="'.self::urlClient($eClientRequest['client']).'">'.s("Voir l'application").'</a></div>';
+							$h .= '<div class="util-annotation util-table-stack-table-only"><a href="'.self::urlClient($eClientRequest['client']).'">'.s("Voir l'application").'</a></div>';
 						}
 					$h .= '</div>';
+
+					$h .= \main\DesignUi::getListSwipe($this->getSwipe($eClientRequest), 'div');
+
+					$h .= '<div class="util-table-stack-action"><a href="/api/admin/request/'.$eClientRequest['id'].'">'.\Asset::icon('chevron-right').'</a></div>';
+
 				$h .= '</div>';
 
 			}
@@ -670,6 +728,21 @@ class ClientRequestUi {
 
 	}
 
+	/** Une demande en attente se décide, une demande accordée mène à son application. */
+	private function getSwipe(ClientRequest $eClientRequest): string {
+
+		if($eClientRequest->acceptDecide()) {
+			return \main\DesignUi::getListSwipeAction('check2-square', s("Décider"), 'secondary', attr('href', self::urlDecide($eClientRequest)));
+		}
+
+		if($eClientRequest['client']->notEmpty()) {
+			return \main\DesignUi::getListSwipeAction('plug-fill', s("Application"), 'secondary', attr('href', self::urlClient($eClientRequest['client'])));
+		}
+
+		return '';
+
+	}
+
 	public static function getAdminHeader(ClientRequest $eClientRequest): string {
 
 		return \main\DesignUi::getPageHeader(
@@ -677,7 +750,7 @@ class ClientRequestUi {
 			state: self::getStatusBadge($eClientRequest),
 			back: '/api/admin/?tab=requests',
 			backLabel: s("Demandes d'accès"),
-			create: $eClientRequest->acceptDecide() ? '<a href="/api/admin/request:decide?id='.$eClientRequest['id'].'" class="btn btn-primary">'.\Asset::icon('check2-square').' '.s("Décider").'</a>' : ''
+			create: $eClientRequest->acceptDecide() ? '<a href="'.self::urlDecide($eClientRequest).'" class="btn btn-primary">'.\Asset::icon('check2-square').' '.s("Décider").'</a>' : ''
 		);
 
 	}
@@ -696,11 +769,12 @@ class ClientRequestUi {
 	/**
 	 * Le panneau de la décision : accorder ou refuser, et un message au demandeur, qui est le motif d'un refus. Les
 	 * deux décisions sont écrites, et `ApiClient.toggleDecision()` montre celle qui est choisie. Les lignes de la
-	 * pesée qui dépendent des cases sont toutes écrites aussi, cachées : le JS ne porte aucun texte.
+	 * pesée qui dépendent des cases sont toutes écrites aussi, cachées : le JS ne porte aucun texte. Une personne bannie ou
+	 * partie ne laisse que le refus : c'est alors l'accord qui s'écrit caché.
 	 */
 	public function decide(ClientRequest $e): \Panel {
 
-		$e->expects(['id', 'appName', 'user', 'organization', 'website', 'usagesRequested', 'reasons', 'redirectUrisForeign', 'siteHost', 'cClientPrevious']);
+		$e->expects(['id', 'appName', 'user', 'organization', 'website', 'usagesRequested', 'reasons', 'redirectUrisForeign', 'siteHost', 'cClientPrevious', 'requesterGone']);
 
 		\Asset::js('api', 'admin.js');
 
@@ -708,18 +782,28 @@ class ClientRequestUi {
 
 		$requester = \user\UserUi::name($e['user']);
 
+		$decisions = [
+			'accept' => s("Accorder"),
+			'refuse' => s("Refuser"),
+		];
+
 		$h = $form->openAjax('/api/admin/request:doDecide?id='.$e['id'], ['class' => 'api-request-decide']);
+
+			if($e['requesterGone']) {
+				unset($decisions['accept']);
+				$h .= \main\DesignUi::getCallout('warning', AlertUi::getError('ClientRequest::requesterGone', []).'.');
+			}
+
+			$decisionInitial = array_key_first($decisions);
+			$hide = fn(string $decision) => ($decision === $decisionInitial) ? '' : ' class="hide"';
 
 			$h .= $form->group(
 				s("Votre décision"),
-				$form->radios('decision', [
-					'accept' => s("Accorder"),
-					'refuse' => s("Refuser"),
-				], 'accept', ['columns' => 2, 'required' => TRUE]),
+				$form->radios('decision', $decisions, $decisionInitial, ['columns' => 'pair', 'required' => TRUE]),
 				['data-wrapper' => 'decision']
 			);
 
-			$h .= '<div data-decision="accept">';
+			$h .= '<div data-decision="accept"'.$hide('accept').'>';
 
 				$h .= $form->group(s("Droits accordés"), $this->getScopes($form, $e['usagesRequested'], $e['reasons']));
 
@@ -742,27 +826,31 @@ class ClientRequestUi {
 			$h .= '</div>';
 
 			$h .= $form->group(
-				'<span data-decision="accept">'.s("Votre message au demandeur").'</span><span data-decision="refuse" class="hide">'.s("Motif du refus").\util\FormUi::asterisk().'</span>',
+				'<span data-decision="accept"'.$hide('accept').'>'.s("Votre message au demandeur").'</span><span data-decision="refuse"'.$hide('refuse').'>'.s("Motif du refus").\util\FormUi::asterisk().'</span>',
 				$form->textarea('content', NULL, ['rows' => 3]),
 				['data-wrapper' => 'content']
 			);
 
-			$h .= '<div data-decision="accept">';
+			$h .= '<div data-decision="accept"'.$hide('accept').'>';
 				$h .= $form->group(content: $this->getWeighAccept($e, $requester));
 				$h .= $form->group(content: $form->submit(s("Accorder l'accès")));
 			$h .= '</div>';
 
-			$h .= '<div data-decision="refuse" class="hide">';
+			$consequences = [['icon' => 'chat-left-text', 'text' => s("Votre motif entre dans les échanges de la demande, qui se ferment.")]];
+
+			// Un compte fermé n'a plus d'adresse
+			if($e['user']['email'] !== NULL) {
+				array_unshift($consequences, ['icon' => 'envelope', 'text' => s("{user} reçoit un e-mail avec votre motif.", ['user' => '<b>'.$requester.'</b>'])]);
+			}
+
+			$h .= '<div data-decision="refuse"'.$hide('refuse').'>';
 				$h .= $form->group(content: \main\DesignUi::getWeigh(
 					'info',
 					'x-circle',
 					NULL,
 					NULL,
-					[
-						['icon' => 'envelope', 'text' => s("{user} reçoit un e-mail avec votre motif.", ['user' => '<b>'.$requester.'</b>'])],
-						['icon' => 'chat-left-text', 'text' => s("Votre motif entre dans les échanges de la demande, qui se ferment.")],
-					],
-					[s("Le demandeur peut faire une nouvelle demande.")],
+					$consequences,
+					$e['requesterGone'] ? [] : [s("Le demandeur peut faire une nouvelle demande.")],
 					NULL
 				));
 				$h .= $form->group(content: $form->submit(s("Refuser l'accès")));

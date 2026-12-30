@@ -89,6 +89,34 @@ class BlockSplitTest extends \learning\LearningFixtureTest {
 
 	}
 
+	/**
+	 * Un texte rangé dans une section après la lecture de la page ne se coupe plus : la coupe se juge
+	 * sur le parent relu sous le verrou, et rien n'est écrit.
+	 */
+	public function testSplitRefusedOnceMovedUnderASection(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eLesson = $this->createLessonEmpty();
+
+		$eBlockSection = new Block(['owner' => self::OWNER, 'reference' => $eLesson['id'], 'type' => BlockTypeLib::SECTION, 'title' => 'Partie', 'content' => NULL]);
+		BlockLib::create($eBlockSection);
+
+		$eBlockA = $this->addText($eLesson, 'Un Deux');
+		$eBlockRead = $this->reload($eBlockA);
+
+		BlockLib::updateTree(self::OWNER, $eLesson['id'], [[$eBlockSection['id'], NULL], [$eBlockA['id'], $eBlockSection['id']]], \learning\BlockOwnerLib::getTypes(self::OWNER));
+
+		$fw = new \FailWatch();
+
+		$this->assertTrue(BlockLib::split($this->getBefore($eBlockRead, '<p>Un</p>'), $this->getRest($eBlockA, '<p>Deux</p>')) === FALSE, 'la coupe est refusée');
+		$this->assertEquals(['Block::parent.place'], array_map(fn(array $fail) => $fail[1], $fw->get()), 'sur le parent relu');
+		$this->assertEquals(['Un Deux'], array_values(BlockLib::getWithChildren($eBlockSection['id'])['cBlock']->makeArray(fn(Block $eBlock) => strip_tags((string)$eBlock['content']))), 'rien n\'est écrit, le texte reste entier sous la section');
+
+	}
+
 	public function testSplitPage(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -156,16 +184,6 @@ class BlockSplitTest extends \learning\LearningFixtureTest {
 	}
 
 	/**
-	 * La mise à jour du bloc coupé et la création du reste s'écrivent dans la même transaction. Le
-	 * reste est mis en échec par son rang, hors de `int16` non signé en mode strict : aucune donnée postée ne
-	 * peut le faire échouer, `build()` les ayant toutes jugées avant.
-	 *
-	 * La transaction du décor est annulée d'abord, comme dans `BlockTest::testCompositeCreateIsAtomic()`,
-	 * et le bloc de départ est écrit hors transaction, donc réellement : il est retiré à la fin quoi
-	 * qu'il arrive. Son rang est posé sans le Lib, qui n'en poserait jamais un pareil : c'est le
-	 * rang du reste qui doit échouer. La référence est factice, et l'échec survient avant `touch()`.
-	 */
-	/**
 	 * Le « / » ne s'ouvre que dans un texte de premier niveau qui existe : il le coupe. Un bloc à écrire
 	 * n'a rien à couper, et le texte d'un encadré garde son « / ».
 	 */
@@ -206,46 +224,41 @@ class BlockSplitTest extends \learning\LearningFixtureTest {
 
 	}
 
+	/**
+	 * La mise à jour du bloc coupé et la création du reste s'écrivent dans la même transaction. Le
+	 * reste est mis en échec par son rang, hors de `int16` non signé en mode strict : aucune donnée postée ne
+	 * peut le faire échouer, `build()` les ayant toutes jugées avant. La référence est factice, et l'échec
+	 * survient avant `touch()`.
+	 */
 	public function testSplitIsAtomic(): void {
 
 		$reference = 2147480001;
 
-		\learning\Course::model()->rollBack();
+		$eBlock = new Block([
+			'owner' => self::OWNER,
+			'reference' => $reference,
+			'type' => BlockTypeLib::TEXT,
+			'content' => '<main><p>Un Deux</p></main>',
+			'position' => 65535,
+		]);
+
+		// Écrit hors de `build()` et du Lib : `build()` aurait jugé le type contre l'usage et le texte
+		// par le cast de l'éditeur, et `BlockLib::create()` aurait recalculé le rang à partir des
+		// voisins, qui n'en donnent jamais un pareil. Or c'est le rang 65535 qui fait échouer le
+		// reste, rangé juste après : le type et le texte, eux, sont ceux qu'un formulaire poste.
+		Block::model()->insert($eBlock);
 
 		try {
-
-			$eBlock = new Block([
-				'owner' => self::OWNER,
-				'reference' => $reference,
-				'type' => BlockTypeLib::TEXT,
-				'content' => '<main><p>Un Deux</p></main>',
-				'position' => 65535,
-			]);
-
-			// Écrit hors de `build()` et du Lib : `build()` aurait jugé le type contre l'usage et le texte
-			// par le cast de l'éditeur, et `BlockLib::create()` aurait recalculé le rang à partir des
-			// voisins, qui n'en donnent jamais un pareil. Or c'est le rang 65535 qui fait échouer le
-			// reste, rangé juste après : le type et le texte, eux, sont ceux qu'un formulaire poste.
-			Block::model()->insert($eBlock);
-
-			try {
-				BlockLib::split($this->getBefore(BlockLib::getById($eBlock['id']), '<p>Un</p>'), $this->getRest($eBlock, '<p>Deux</p>'));
-				$this->assertFail('l\'écriture du reste aurait dû échouer');
-			} catch(\Exception) {
-			}
-
-			Block::model()->rollBack();
-
-			$this->assertEquals('Un Deux', strip_tags(BlockLib::getById($eBlock['id'])['content']), 'le bloc coupé n\'a pas changé');
-			$this->assertEquals(1, Block::model()->whereOwner(self::OWNER)->whereReference($reference)->count(), 'aucun reste écrit');
-
-		} finally {
-
-			Block::model()->whereOwner(self::OWNER)->whereReference($reference)->delete();
-
-			\learning\Course::model()->beginTransaction();
-
+			BlockLib::split($this->getBefore(BlockLib::getById($eBlock['id']), '<p>Un</p>'), $this->getRest($eBlock, '<p>Deux</p>'));
+			$this->assertFail('l\'écriture du reste aurait dû échouer');
+		} catch(\Exception) {
 		}
+
+		// Comme la page, qui annule tout quand l'exception lui arrive
+		\ModuleModel::rollBackEverything();
+
+		$this->assertEquals('Un Deux', strip_tags(BlockLib::getById($eBlock['id'])['content']), 'le bloc coupé n\'a pas changé');
+		$this->assertEquals(1, Block::model()->whereOwner(self::OWNER)->whereReference($reference)->count(), 'aucun reste écrit');
 
 	}
 

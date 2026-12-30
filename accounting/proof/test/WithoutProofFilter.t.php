@@ -180,6 +180,51 @@ class WithoutProofFilterTest extends ProofFixtureTest {
 
 	}
 
+	/** Le filtre « Sans justificatif » ne compte pas le numéro de pièce, qui ne vaut pas pièce (décidé le 2026-12-19). */
+	public function testCashflowWithoutProof(): void {
+
+		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -64.0, 'Débit du décor numéroté');
+		$hash = $this->createPurchaseGroup(64.0);
+		$this->linkCashflow($eCashflow, $hash);
+
+		$this->assertTrue($this->isWithoutProof($eCashflow), 'un débit sans pièce est sans justificatif');
+
+		$this->setDocument($hash, \account\AccountSetting::BANK_ACCOUNT_CLASS, 'Relevé bancaire');
+
+		$this->assertFalse($this->isToJustify($eCashflow), 'numéroté, il sort de la liste à justifier');
+		$this->assertTrue($this->isWithoutProof($eCashflow), 'numéroté, il reste sans justificatif');
+
+		$this->assertTrue($this->attachCashflow($this->depositOk(), $eCashflow)->ok(), 'le justificatif se rattache à l\'opération');
+		$this->assertFalse($this->isWithoutProof($eCashflow), 'un justificatif le sort');
+
+		$eCashflowNotReceived = $this->createBankCashflow(\bank\Cashflow::DEBIT, -65.0, 'Débit du décor en attente');
+
+		$this->assertTrue($this->markMissing($eCashflowNotReceived, \bank\Cashflow::NOT_RECEIVED)->ok(), 'l\'opération se marque « pas reçu »');
+		$this->assertTrue($this->isWithoutProof($eCashflowNotReceived), 'la marque d\'attente la laisse sans justificatif');
+
+		$this->assertTrue($this->markCashflow($eCashflowNotReceived, \bank\Cashflow::NOT_REQUIRED)->ok(), 'l\'opération se marque « sans justificatif requis »');
+		$this->assertFalse($this->isWithoutProof($eCashflowNotReceived), 'la marque « sans justificatif requis » la sort');
+
+		$eCashflowCredit = $this->createBankCashflow(\bank\Cashflow::CREDIT, 66.0, 'Crédit du décor');
+
+		$this->assertFalse($this->isWithoutProof($eCashflowCredit), 'un crédit n\'en fait jamais partie');
+
+	}
+
+	/** Chaque choix du filtre « Justificatif » des opérations bancaires se propose dans l'omnibox, avec sa marque. */
+	public function testEveryProofChoiceIsSuggested(): void {
+
+		$eStructure = \structure\Structure::getConnected();
+
+		$this->assertTrue($eStructure->canProof(), 'la structure du décor gère les justificatifs');
+
+		$suggestions = new \bank\CashflowOmniboxUi()->getSuggestions($eStructure, [], [], [], '');
+		$proof = array_column(array_filter($suggestions, fn($suggestion) => str_starts_with($suggestion['value'], 'proof:')), 'value');
+
+		$this->assertEquals(['proof:todo', 'proof:done', 'proof:missing'], array_values($proof), 'les trois choix sont proposés');
+
+	}
+
 	public function testNumberedCashLineIsJustified(): void {
 
 		$eRegister = $this->createRegisterOpen(100.0, hasAccounts: TRUE);
@@ -461,6 +506,14 @@ class WithoutProofFilterTest extends ProofFixtureTest {
 	private function isToJustify(\bank\Cashflow $eCashflow): bool {
 
 		return CashflowLib::applyToJustify(new \bank\CashflowModel())
+			->whereId($eCashflow)
+			->exists();
+
+	}
+
+	private function isWithoutProof(\bank\Cashflow $eCashflow): bool {
+
+		return CashflowLib::applyWithoutProof(new \bank\CashflowModel())
 			->whereId($eCashflow)
 			->exists();
 

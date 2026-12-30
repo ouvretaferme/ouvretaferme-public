@@ -41,7 +41,7 @@ class ClosingCashReceiptsAncillaryTest extends \journal\MicroBookFixtureTest {
 	private function getClosingArchives(FinancialYear $eFinancialYear): \Collection {
 
 		return Archive::model()
-			->select(['id', 'cArchiveDocument' => ArchiveDocument::model()->select(['id', 'type', 'sha256'])->delegateCollection('archive')])
+			->select(['id', 'cArchiveDocument' => ArchiveDocument::model()->select(['id', 'type', 'sha256'])->sort(['id' => SORT_ASC])->delegateCollection('archive')])
 			->whereFinancialYear($eFinancialYear)
 			->whereReason(Archive::CLOSING)
 			->sort(['id' => SORT_ASC])

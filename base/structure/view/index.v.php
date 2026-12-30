@@ -29,7 +29,7 @@ new AdaptativeView('/ferme/{id}/configuration/adherents', function($data, AmapTe
 
 	$t->nav = 'settings';
 
-	$t->title = s("Les adhérents de {value}", $data->eStructure['name']);
+	$t->title = s("Adhérents · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlDataCustomers($data->eStructure);
 
 	$t->mainTitle = \main\DesignUi::getPageHeader(s("Adhérents"), back: \structure\StructureUi::urlAmapSettings($data->eStructure), backLabel: s("Paramètres"), level: $t->getTitleLevel());

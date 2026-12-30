@@ -3,7 +3,7 @@ namespace amap;
 
 /**
  * La fermeture d'une AMAP et sa fin. Le bureau ne ferme l'AMAP que lorsque plus aucun de ses
- * producteurs n'y doit un panier ni n'y attend un règlement (`ProducerLib::getServingSql()`) : le
+ * producteurs n'y doit une livraison ni n'y attend un règlement (`ProducerLib::getServingSql()`) : le
  * panneau dit ce qui retient (`fillProducersServing()`), d'après ce que la page lit
  * (`Structure::acceptCloseIdle()`), et la fermeture le relit sous verrou (`lockForClose()`). Fermée,
  * elle est finie dans le même geste : ses producteurs la quittent, son équipe perd l'accès, et plus
@@ -90,15 +90,36 @@ class CloseLib {
 	 * que la fonctionnalité allume (`shop`), le domaine de son site (`domain`) et la connexion à Stripe
 	 * (`stripe`). La boutique qui porte ses contrats est supprimée aussi, mais le bureau ne la connaît
 	 * pas sous ce nom : la pesée n'en parle que si la fonctionnalité est allumée.
+	 *
+	 * Puis ce que le bureau laisse derrière lui, l'AMAP quittant son espace dans le même geste : les
+	 * cotisations encore dues (`memberships`) et leur montant (`membershipsAmount`), les demandes d'adhésion
+	 * sans réponse (`requests`), et les campagnes programmées qui partiraient encore si elle restait ouverte
+	 * (`campaigns`). Rien de cela ne retient l'AMAP.
 	 */
 	public static function fillRemoves(\structure\Structure $eStructureAmap): void {
 
 		$eWebsite = \website\WebsiteLib::getByStructure($eStructureAmap);
 
+		$campaignsUpcoming = \selling\Campaign::model()
+			->whereStructure($eStructureAmap)
+			->whereStatus(\selling\Campaign::CONFIRMED)
+			->whereScheduledAt('>', \Clock::datetime())
+			->count();
+
+		// Celles dont l'heure est venue et que la passe d'envoi n'a pas encore prises, sans celles qu'elle a
+		// laissé passer
+		$campaignsDue = \selling\CampaignLib::getToSend()
+			->find(fn(\selling\Campaign $eCampaign) => $eCampaign['structure']->is($eStructureAmap))
+			->count();
+
 		$eStructureAmap['amapCloseRemoves'] = [
 			'shop' => $eStructureAmap->conf(Configuration::class)->hasShop(),
 			'domain' => ($eWebsite->notEmpty() and $eWebsite['eWebsiteDomain']['domain'] !== NULL),
-			'stripe' => \payment\PartnerLib::isLinked($eStructureAmap, \payment\Link::STRIPE)
+			'stripe' => \payment\PartnerLib::isLinked($eStructureAmap, \payment\Link::STRIPE),
+			'memberships' => MembershipLib::countMembershipsDueByAmap($eStructureAmap),
+			'membershipsAmount' => MembershipLib::getDueAmountByAmap($eStructureAmap),
+			'requests' => MembershipRequestLib::countByAmap($eStructureAmap, MembershipRequest::WAITING),
+			'campaigns' => $campaignsUpcoming + $campaignsDue
 		];
 
 	}
@@ -110,11 +131,7 @@ class CloseLib {
 	 */
 	public static function fillServing(\structure\Structure $eStructureAmap): void {
 
-		$eStructureAmap['amapServing'] = ProducerLib::getServingByAmaps(new \Collection([$eStructureAmap['id'] => $eStructureAmap]))[$eStructureAmap['id']] ?? [
-			'subscriptions' => 0,
-			'until' => NULL,
-			'unpaid' => FALSE
-		];
+		$eStructureAmap['amapServing'] = ProducerLib::getServingByAmaps(new \Collection([$eStructureAmap['id'] => $eStructureAmap]))[$eStructureAmap['id']] ?? ProducerLib::SERVING_NONE;
 
 	}
 
@@ -127,13 +144,17 @@ class CloseLib {
 	 * - retiré, ses souscriptions qui ont encore des paniers à livrer (`cSubscriptionServing`), chacune
 	 *   avec le jour de son dernier panier, que le bureau peut résilier : la page de ses contrats ne lui
 	 *   est plus ouverte ;
+	 * - le nombre de ces souscriptions (`subscriptionsServing`) et le jour de leur dernier panier
+	 *   (`subscriptionsUntil`), NULL sans aucune ;
+	 * - ses commandes de la boutique à livrer (`ProducerLib::fillOrdersDue()`) ;
 	 * - si un règlement y attend (`unpaid`, `ProducerLib::hasUnpaid()`), ce que doit chaque adhérent
-	 *   sur ses contrats (`unpaidByCustomer`, `BalanceLib::getUnpaidByContract()`).
+	 *   sur ses contrats (`unpaidByCustomer`, `BalanceLib::getUnpaidByContract()`), ce qu'ils doivent en
+	 *   tout (`unpaidAmount`) et ce qui n'est pas encore facturé (`unpaidUninvoiced`).
 	 *
 	 * Le panneau ne s'ouvre qu'au bureau (`Structure::canManage()`), qui lit déjà chacun de ces contrats
 	 * (`Contract::canRead()`) : `getUnpaidByContract()` ne regarde pas qui lit.
 	 *
-	 * Le jour où l'AMAP pourra être fermée, le lendemain de son dernier panier (`amapClosableFrom`), se
+	 * Le jour où l'AMAP pourra être fermée, le lendemain de sa dernière livraison (`amapClosableFrom`), se
 	 * lit sur ce que `fillServing()` a posé.
 	 */
 	public static function fillProducersServing(\structure\Structure $eStructureAmap): void {
@@ -155,6 +176,8 @@ class CloseLib {
 		if($cProducer->empty()) {
 			return;
 		}
+
+		ProducerLib::fillOrdersDue($cProducer);
 
 		$deliveringUntil = ProducerLib::getDeliveringUntilByAmap($eStructureAmap);
 
@@ -178,12 +201,17 @@ class CloseLib {
 
 			$eProducer['cContractServing'] = new \Collection();
 			$eProducer['cSubscriptionServing'] = new \Collection();
+			$eProducer['subscriptionsServing'] = 0;
+			$eProducer['subscriptionsUntil'] = NULL;
 
 			foreach($deliveringUntil as $subscription => ['producer' => $producer, 'contract' => $contract, 'until' => $until]) {
 
 				if($producer !== $eProducer['id']) {
 					continue;
 				}
+
+				$eProducer['subscriptionsServing']++;
+				$eProducer['subscriptionsUntil'] = max($eProducer['subscriptionsUntil'], $until);
 
 				if($eProducer['status'] === Producer::ACTIVE) {
 
@@ -215,19 +243,22 @@ class CloseLib {
 
 			$eProducer['unpaid'] = ProducerLib::hasUnpaid($eProducer);
 			$eProducer['unpaidByCustomer'] = $eProducer['unpaid'] ? self::getUnpaidByCustomer($cContract->find(fn(Contract $eContract) => $eContract['producer']->is($eProducer))) : [];
+			$eProducer['unpaidAmount'] = SubscriptionLib::getAmountSum(...array_column($eProducer['unpaidByCustomer'], 'amount'));
+			$eProducer['unpaidUninvoiced'] = SubscriptionLib::getAmountSum(...array_column($eProducer['unpaidByCustomer'], 'uninvoiced'));
 
 		}
 
 	}
 
 	/**
-	 * Ce que doit chaque adhérent sur ces contrats d'un même rattachement, rangé par nom, pour un
-	 * groupe du panneau par adhérent : ses échéances échues non notées réglées
-	 * (`cSubscriptionPayment`), ce que sa cagnotte n'a pas réglé des distributions déjà livrées
-	 * (`wallet`), et ce que doit chacune de ses souscriptions sur ses ventes et ses factures (`owed`,
-	 * une entrée par souscription, une vente pouvant en régler plusieurs).
+	 * Ce que doit chaque adhérent sur ces contrats d'un même rattachement, rangé par le nom de sa fiche
+	 * dans l'AMAP, que le bureau lit, pour une ligne du panneau par adhérent : ses échéances échues non
+	 * notées réglées (`cSubscriptionPayment`) et leur somme (`scheduled`), ce que sa cagnotte n'a pas
+	 * réglé des distributions déjà livrées (`wallet`), ce que doit chacune de ses souscriptions sur ses
+	 * ventes et ses factures (`owed`, une entrée par souscription, une vente pouvant en régler
+	 * plusieurs), ce qu'il doit en tout (`amount`), et ce qui n'est pas encore facturé (`uninvoiced`).
 	 *
-	 * @return list<array{eCustomer: \selling\Customer, cSubscriptionPayment: \Collection, wallet: float, owed: list<array>}>
+	 * @return list<array{eCustomer: \selling\Customer, cSubscriptionPayment: \Collection, scheduled: float, wallet: float, owed: list<array>, amount: float, uninvoiced: float}>
 	 */
 	private static function getUnpaidByCustomer(\Collection $cContract): array {
 
@@ -239,9 +270,9 @@ class CloseLib {
 
 			foreach($cSubscription as $eSubscription) {
 
-				$customer = $eSubscription['customerProducer']['id'];
+				$customer = $eSubscription['customer']['id'];
 
-				$unpaid[$customer] ??= ['eCustomer' => $eSubscription['customerProducer'], 'cSubscriptionPayment' => new \Collection(), 'wallet' => 0.0, 'owed' => []];
+				$unpaid[$customer] ??= ['eCustomer' => $eSubscription['customer'], 'cSubscriptionPayment' => new \Collection(), 'wallet' => 0.0, 'owed' => []];
 
 				foreach($eSubscription['cSubscriptionPayment'] as $eSubscriptionPayment) {
 					$unpaid[$customer]['cSubscriptionPayment'][$eSubscriptionPayment['id']] = $eSubscriptionPayment;
@@ -253,17 +284,27 @@ class CloseLib {
 
 			}
 
-			foreach($cCustomerUnpaid as $eCustomer) {
+			foreach($cCustomerUnpaid as $eCustomerProducer) {
+
+				$eCustomer = $eCustomerProducer['cSubscription']->first()['customer'];
 
 				$unpaid[$eCustomer['id']] ??= ['eCustomer' => $eCustomer, 'cSubscriptionPayment' => new \Collection(), 'wallet' => 0.0, 'owed' => []];
-				$unpaid[$eCustomer['id']]['wallet'] = SubscriptionLib::getAmountSum($unpaid[$eCustomer['id']]['wallet'], $eCustomer['unpaid']);
+				$unpaid[$eCustomer['id']]['wallet'] = SubscriptionLib::getAmountSum($unpaid[$eCustomer['id']]['wallet'], $eCustomerProducer['unpaid']);
 
 			}
 
 		}
 
-		foreach($unpaid as ['cSubscriptionPayment' => $cSubscriptionPayment]) {
+		foreach($unpaid as $customer => ['cSubscriptionPayment' => $cSubscriptionPayment, 'wallet' => $wallet, 'owed' => $owed]) {
+
 			$cSubscriptionPayment->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC]);
+
+			$scheduled = SubscriptionLib::getAmountSum(...$cSubscriptionPayment->getColumn('amount'));
+
+			$unpaid[$customer]['scheduled'] = $scheduled;
+			$unpaid[$customer]['amount'] = SubscriptionLib::getAmountSum($scheduled, $wallet, ...array_column($owed, 'sale'), ...array_column($owed, 'invoice'));
+			$unpaid[$customer]['uninvoiced'] = SubscriptionLib::getAmountSum(...array_column($owed, 'uninvoiced'));
+
 		}
 
 		$collator = \L::getCollator(TRUE);
@@ -514,9 +555,6 @@ class CloseLib {
 	/**
 	 * La connexion à Stripe, après la transaction : Stripe est appelé avant que la ligne ne s'efface
 	 * (`StripeLib::delete()`), et une transaction annulée ne rappellerait pas un compte délié.
-	 *
-	 * Un compte que porte aussi une autre structure n'est pas délié : sa déliaison couperait cette
-	 * autre structure. L'AMAP garde sa ligne, et l'écart est consigné chaque nuit.
 	 */
 	private static function finishStripe(\structure\Structure $eStructure): void {
 
@@ -525,11 +563,6 @@ class CloseLib {
 			\payment\ConnectedAccountLib::clearCache();
 
 			if(\payment\PartnerLib::isLinked($eStructure, \payment\Link::STRIPE) === FALSE) {
-				return;
-			}
-
-			if(\payment\ConnectedAccountLib::countShared($eStructure) > 0) {
-				trigger_error('AMAP #'.$eStructure['id'].' finished but its Stripe account is shared with another structure', E_USER_WARNING);
 				return;
 			}
 

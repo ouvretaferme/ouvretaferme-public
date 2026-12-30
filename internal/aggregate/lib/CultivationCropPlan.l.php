@@ -74,7 +74,7 @@ class CultivationCropPlanLib {
 	 */
 	private static function isClimateFallback(int $structures, bool $hasSlots): bool {
 
-		return ($structures < CultivationSetting::VARIETY_STRUCTURES_MIN or $hasSlots === FALSE);
+		return ($structures < CultivationFloorLib::get()->varietyStructures or $hasSlots === FALSE);
 
 	}
 
@@ -309,8 +309,8 @@ class CultivationCropPlanLib {
 	private static function isHomeMonthShown(int $structures, int $structuresTotal): bool {
 
 		return (
-			$structuresTotal >= CultivationSetting::VARIETY_STRUCTURES_MIN and
-			$structures >= CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN
+			$structuresTotal >= CultivationFloorLib::get()->varietyStructures and
+			$structures >= CultivationFloorLib::get()->varietyMonthStructures
 		);
 
 	}
@@ -318,8 +318,8 @@ class CultivationCropPlanLib {
 	private static function isSlotShown(int $structures, int $structuresTotal): bool {
 
 		return (
-			$structures >= CultivationSetting::SLOT_STRUCTURES_MIN and
-			$structures / $structuresTotal * 100 >= CultivationSetting::SLOT_STRUCTURES_SHARE_MIN
+			$structures >= CultivationFloorLib::get()->slotStructures and
+			$structures / $structuresTotal * 100 >= CultivationFloorLib::get()->slotStructuresShare
 		);
 
 	}
@@ -387,7 +387,7 @@ class CultivationCropPlanLib {
 		// Une courbe redonne les effectifs de son échantillon. Un filtre, l'itinéraire le moins
 		// pratiqué, ou une espèce peu cultivée peuvent le réduire à une seule structure.
 		$isNarrow = (
-			count($structures) < CultivationSetting::VARIETY_STRUCTURES_MIN or
+			count($structures) < CultivationFloorLib::get()->varietyStructures or
 			$filters['altitude'] !== NULL or
 			$filters['climate'] !== NULL or
 			$filters['mode'] !== NULL or
@@ -409,7 +409,7 @@ class CultivationCropPlanLib {
 
 			// La pépinière n'est que celle des fermes en plant autoproduit, qui peuvent n'être qu'une
 			// poignée parmi celles qui achètent leur plant : sous le seuil de l'espèce, elle se tait.
-			if($slots['structuresSeedling'] < CultivationSetting::VARIETY_STRUCTURES_MIN) {
+			if($slots['structuresSeedling'] < CultivationFloorLib::get()->varietyStructures) {
 				$series['seedling'] = ['total' => $slots['totals']['seedling']] + self::getEmptySerie();
 			}
 
@@ -603,7 +603,7 @@ class CultivationCropPlanLib {
 
 			}
 
-			if(count($structures) < CultivationSetting::VARIETY_STRUCTURES_MIN) {
+			if(count($structures) < CultivationFloorLib::get()->varietyStructures) {
 				$under++;
 				continue;
 			}
@@ -612,7 +612,7 @@ class CultivationCropPlanLib {
 
 			foreach($structuresByMonth as $month => $structuresMonth) {
 
-				if(count($structuresMonth) >= CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN) {
+				if(count($structuresMonth) >= CultivationFloorLib::get()->varietyMonthStructures) {
 					$months[$month] = count($structuresMonth);
 				}
 
@@ -636,6 +636,8 @@ class CultivationCropPlanLib {
 		return [
 			'rows' => $rows,
 			'under' => $under,
+			// Le seuil que `under` compte, que la liste écrit sous elle.
+			'floor' => CultivationFloorLib::get()->varietyStructures,
 			'structuresPeak' => ($rows === []) ? 0 : max(array_column($rows, 'structures')),
 			// Dès qu'une variété affiche sa part sous abri, la liste lui réserve sa colonne.
 			'hasGreenhouse' => self::hasGreenhouse($rows),
@@ -695,8 +697,8 @@ class CultivationCropPlanLib {
 
 		$timings = self::findByGapFloor(self::getTimings($cCultivation, $filters['action']));
 
-		if(self::countStructures($timings) < CultivationSetting::VARIETY_STRUCTURES_MIN) {
-			return ['shown' => FALSE];
+		if(self::countStructures($timings) < CultivationFloorLib::get()->varietyStructures) {
+			return ['shown' => FALSE, 'floor' => CultivationFloorLib::get()->varietyStructures, 'isFloorLifted' => CultivationFloorLib::get()->isLifted()];
 		}
 
 		$structures = self::countStructures($timings);
@@ -708,6 +710,7 @@ class CultivationCropPlanLib {
 		] + self::getSheetCalendar($timings, NULL) + [
 			'conduct' => CultivationConductLib::getVarietyConduct($cCultivation, $bedWidth, $bedWidthStructure),
 			'bedWidths' => CultivationConductLib::getBedWidthGroup($bedWidth),
+			'isFloorLifted' => CultivationFloorLib::get()->isLifted(),
 		];
 
 	}
@@ -728,7 +731,7 @@ class CultivationCropPlanLib {
 
 		foreach(self::getTimingsByMonth($timings) as $month => $cTiming) {
 
-			if(self::countStructures($cTiming) < CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN) {
+			if(self::countStructures($cTiming) < CultivationFloorLib::get()->varietyMonthStructures) {
 				continue;
 			}
 
@@ -790,7 +793,7 @@ class CultivationCropPlanLib {
 			$structures = self::countStructures($cTiming);
 			$month = CultivationProjectionLib::getMonth($week);
 
-			if($structures < CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN) {
+			if($structures < CultivationFloorLib::get()->varietyMonthStructures) {
 				continue;
 			}
 
@@ -822,7 +825,7 @@ class CultivationCropPlanLib {
 
 		$cTimingHarvest = self::findByCeiling($cTiming, 'delay');
 
-		$isDated = (self::countStructures($cTimingHarvest) >= CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN);
+		$isDated = (self::countStructures($cTimingHarvest) >= CultivationFloorLib::get()->varietyMonthStructures);
 
 		$modes = [];
 
@@ -832,7 +835,7 @@ class CultivationCropPlanLib {
 
 		$cTimingSeedling = self::findByCeiling($cTiming, 'seedlingGap');
 
-		$isSeedling = (self::countStructures($cTimingSeedling) >= CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN);
+		$isSeedling = (self::countStructures($cTimingSeedling) >= CultivationFloorLib::get()->varietyMonthStructures);
 
 		$medianStart = self::getPercentile(array_column($cTiming, 'startWeek'), 0.5);
 		$medianHarvestFrom = $isDated ? self::getPercentile(array_column($cTimingHarvest, 'harvestFrom'), 0.5) : NULL;
@@ -875,7 +878,7 @@ class CultivationCropPlanLib {
 			'harvest' => self::getEmptySerie(),
 		];
 
-		if(self::countStructures($cultivations) < CultivationSetting::VARIETY_STRUCTURES_MIN) {
+		if(self::countStructures($cultivations) < CultivationFloorLib::get()->varietyStructures) {
 			return $series;
 		}
 
@@ -886,7 +889,7 @@ class CultivationCropPlanLib {
 
 		foreach($grouped as $cTiming) {
 
-			if(self::countStructures($cTiming) < CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN) {
+			if(self::countStructures($cTiming) < CultivationFloorLib::get()->varietyMonthStructures) {
 				continue;
 			}
 
@@ -902,7 +905,7 @@ class CultivationCropPlanLib {
 			// La forme d'une récolte vient des seules cultures datées, celles déclarées au
 			// mois s'y répartissent : c'est donc sur elles que le seuil se compte.
 			if(
-				self::countStructures($cTimingHarvest) >= CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN and
+				self::countStructures($cTimingHarvest) >= CultivationFloorLib::get()->varietyMonthStructures and
 				array_sum($curves['harvest']) > 0
 			) {
 
@@ -977,7 +980,7 @@ class CultivationCropPlanLib {
 
 		foreach($counts as $week => $count) {
 
-			if(count($structuresByWeek[$week] ?? []) < CultivationSetting::VARIETY_WEEK_STRUCTURES_MIN) {
+			if(count($structuresByWeek[$week] ?? []) < CultivationFloorLib::get()->varietyWeekStructures) {
 				$counts[$week] = 0;
 			}
 
@@ -1328,7 +1331,7 @@ class CultivationCropPlanLib {
 
 			}
 
-			$months = array_filter($months, fn(array $timingsMonth) => self::countStructures($timingsMonth) >= CultivationSetting::SLOT_STRUCTURES_MIN);
+			$months = array_filter($months, fn(array $timingsMonth) => self::countStructures($timingsMonth) >= CultivationFloorLib::get()->slotStructures);
 
 			foreach(self::getMonthModes(array_merge(...array_values($months))) as $month => $shares) {
 				$seasons[$month] = ($shares[\series\Series::GREENHOUSE] >= CultivationSetting::SEASON_GREENHOUSE_SHARE_MIN) ? \series\Series::GREENHOUSE : \series\Series::OPEN_FIELD;
@@ -1480,7 +1483,7 @@ class CultivationCropPlanLib {
 			// autoproduit portent un semis : le créneau le tait sous le seuil d'un mois de variété, sans
 			// quoi le semis d'un créneau de trente fermes pourrait n'être que celui d'une ou deux d'entre
 			// elles. La courbe de l'espèce le garde, sous sa propre garde (getCropPlanOn(), getSeriesNarrow()).
-			$isSeedlingShown = (self::countStructures($cTimingSeedling) >= CultivationSetting::VARIETY_MONTH_STRUCTURES_MIN);
+			$isSeedlingShown = (self::countStructures($cTimingSeedling) >= CultivationFloorLib::get()->varietyMonthStructures);
 
 			$cTimingMonth = self::findByMonthHarvest($cTiming);
 
@@ -2022,7 +2025,7 @@ class CultivationCropPlanLib {
 
 		foreach($cohorts as $week => $cohort) {
 
-			if(count($cohort['structureIds']) < CultivationSetting::COHORT_STRUCTURES_MIN) {
+			if(count($cohort['structureIds']) < CultivationFloorLib::get()->cohortStructures) {
 				$kept[$week] = ['status' => self::COHORT_FEW];
 				continue;
 			}
@@ -2109,7 +2112,7 @@ class CultivationCropPlanLib {
 
 			foreach($totals as $reference => $total) {
 
-				if($total < CultivationSetting::SLOT_VARIETY_STRUCTURES_MIN) {
+				if($total < CultivationFloorLib::get()->slotVarietyStructures) {
 					break;
 				}
 

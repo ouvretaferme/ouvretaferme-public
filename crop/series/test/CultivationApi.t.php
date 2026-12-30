@@ -185,6 +185,60 @@ class CultivationApiTest extends \dev\ApiTest {
 	}
 
 	/**
+	 * Une culture ajoutée à une série ne crée pas ses interventions d'implantation : `actions`, que `POST series` et
+	 * `POST sequenceCrop` lisent, est refusée à la création et à la modification. Elle passait derrière un 2xx, sans
+	 * intervention (relevé le 2026-12-26).
+	 */
+	public function testActionsAreRefused(): void {
+
+		// L'espèce d'abord : elle se crée par l'API, qui connecte l'auteur que la série enregistre
+		$ePlant = $this->createPlant();
+		$eSeries = $this->createSeries();
+		$actions = [ACTION_SEMIS_DIRECT => $this->season.'-W12'];
+
+		$body = [
+			'series' => $eSeries['id'],
+			'plant' => $ePlant['id'],
+			'distance' => Cultivation::SPACING,
+			'density' => NULL,
+			'rows' => NULL,
+			'plantSpacing' => NULL,
+			'rowSpacing' => NULL,
+			'seedling' => Cultivation::SOWING,
+			'seedlingSeeds' => 1,
+			'yieldExpected' => NULL,
+			'mainUnit' => Cultivation::KG,
+			'harvestPeriodExpected' => Cultivation::MONTH,
+			'harvestMonthsExpected' => NULL,
+			'harvestWeeksExpected' => NULL,
+			'varietiesUnit' => Cultivation::PERCENT,
+			'varietiesTool' => NULL,
+			'varieties' => [['variety' => NULL, 'partPercent' => 100]]
+		];
+
+		$count = fn(): array => [Cultivation::model()->whereSeries($eSeries)->count(), Task::model()->whereSeries($eSeries)->count()];
+
+		$refused = $this->callApi('POST', 'seriesCultivation', body: $body + ['actions' => $actions]);
+
+		$this->assertEquals([400, ['property_not_written']], [$refused['status'], array_column($refused['body'], 'code')], json_encode($refused['body']));
+		$this->assertTrue(str_contains($refused['body'][0]['message'] ?? '', 'actions'), 'le refus nomme la clé');
+		$this->assertEquals([0, 0], $count(), 'ni culture ni intervention');
+
+		$create = $this->callApi('POST', 'seriesCultivation', body: $body);
+
+		$this->assertEquals([201, [1, 0]], [$create['status'], $count()], json_encode($create['body']));
+
+		$get = ['id' => $create['body']['id']];
+
+		$refused = $this->callApi('PUT', 'seriesCultivation/{id}', body: ['properties' => ['yieldExpected', 'mainUnit'], 'yieldExpected' => 3, 'mainUnit' => Cultivation::KG, 'actions' => $actions], get: $get);
+
+		$this->assertEquals([400, ['property_not_written']], [$refused['status'], array_column($refused['body'], 'code')], json_encode($refused['body']));
+		$this->assertTrue(str_contains($refused['body'][0]['message'] ?? '', 'actions'), 'le refus nomme la clé');
+		$this->assertEquals([[1, 0], NULL], [$count(), $this->callApi('GET', 'seriesCultivation/{id}', get: $get)['body']['yieldExpected']], 'rien n\'est écrit');
+
+	}
+
+	/**
 	 * La série se charge avant la construction, bornée à la structure, et la construction la refuse
 	 * encore close (Cultivation::properties(), `series.open`). Une série absente ou inconnue de la
 	 * structure est refusée sous les clés de la construction, `series.missing` et `series.check`, et
@@ -330,8 +384,9 @@ class CultivationApiTest extends \dev\ApiTest {
 	/**
 	 * Une répartition qui n'est pas un tableau est refusée. Relevé par le tour des routes d'écriture
 	 * (dev\ApiWriteTourTest) : l'étape de varieties déclarait un tableau, et une chaîne faisait
-	 * lever PHP. Une variété ou une part d'un autre type reçoit le refus de la forme de la culture,
-	 * `Cultivation::varieties.type`, et non celui d'une répartition vide d'un itinéraire.
+	 * lever PHP. Ce qui n'est pas une liste reçoit `Crop::varieties.list`, comme sur l'espèce d'un itinéraire. Une variété
+	 * ou une part d'un autre type reçoit le refus de la forme de la culture, `Cultivation::varieties.type`, et non celui
+	 * d'une répartition vide d'un itinéraire.
 	 */
 	public function testUpdateRejectsWrongShapes(): void {
 
@@ -346,7 +401,7 @@ class CultivationApiTest extends \dev\ApiTest {
 		], get: ['id' => $eCultivation['id']]);
 
 		$this->assertEquals(400, $update['status'], json_encode($update['body']));
-		$this->assertEquals('Cultivation::varieties.type', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals('Crop::varieties.list', $update['body'][0]['code'] ?? NULL);
 
 		$warnings = \dev\ErrorPhpLib::countErrors();
 
@@ -381,6 +436,39 @@ class CultivationApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Une espèce nulle est refusée, au lieu de laisser l'espèce de la culture derrière un 200. */
+	public function testUpdateRefusesNullPlant(): void {
+
+		$eCultivation = $this->createCultivation($this->createPlant());
+
+		$update = $this->callApi('PUT', 'seriesCultivation/{id}', body: [
+			'properties' => ['plant', 'varietiesUnit', 'varietiesTool', 'varieties'],
+			'plant' => NULL,
+			'varietiesUnit' => Cultivation::PERCENT,
+			'varietiesTool' => NULL,
+			'varieties' => []
+		], get: ['id' => $eCultivation['id']]);
+
+		$this->assertEquals(400, $update['status'], json_encode($update['body']));
+		$this->assertEquals('Cultivation::plant.owned', $update['body'][0]['code'] ?? NULL);
+		$this->assertTrue(($update['body'][0]['message'] ?? '') !== '', 'le refus a un message');
+
+	}
+
+	/** Le formulaire ne poste pas l'espèce : elle reste celle de la culture. */
+	public function testFormKeepsPlant(): void {
+
+		$ePlant = $this->createPlant();
+		$eCultivation = CultivationLib::getById($this->createCultivation($ePlant)['id']);
+
+		$fw = new \FailWatch();
+		$eCultivation->build(['plant'], [], new \PropertyList('update', 'page'));
+
+		$this->assertTrue($fw->ok());
+		$this->assertEquals($ePlant['id'], $eCultivation['plant']['id']);
+
+	}
+
 	/**
 	 * Cultivation_0_1betaApi::getStandalonePropertiesUpdate() déclare 3 groupes, dont
 	 * ['plant', 'varietiesUnit', 'varietiesTool', 'varieties'] : un champ hors de ces groupes (ici
@@ -397,6 +485,27 @@ class CultivationApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(200, $update['status']);
 		$this->assertEquals(12.5, $update['body']['yieldExpected'] ?? NULL);
+
+	}
+
+	/** La culture d'une série clôturée ne se modifie plus (Cultivation::acceptUpdate()), et le refus rend la raison déclarée. */
+	public function testUpdateOnClosedSeriesIsRefused(): void {
+
+		$eSeries = $this->createSeries();
+		$eCultivation = $this->createCultivation($this->createPlant(), $eSeries);
+
+		// Le geste `doUpdateStatus` de l'écran, sans build() : le test veut une série clôturée telle quelle
+		$eSeries['status'] = Series::CLOSED;
+		SeriesLib::update($eSeries, ['status']);
+
+		$update = $this->callApi('PUT', 'seriesCultivation/{id}', body: [
+			'properties' => ['yieldExpected'],
+			'yieldExpected' => 12.5
+		], get: ['id' => $eCultivation['id']]);
+
+		$this->assertEquals(412, $update['status']);
+		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT seriesCultivation/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
 
 	}
 

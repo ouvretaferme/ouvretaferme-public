@@ -29,8 +29,13 @@ new JsonView('doUpdate', function($data, AjaxTemplate $t) {
 
 new JsonView('doDelete', function($data, AjaxTemplate $t) {
 
+	if(Route::getRequestedOrigin() === 'panel') {
+		$t->js()->moveHistory(-1);
+	} else {
+		$t->ajaxReloadLayer();
+	}
+
 	$t->js()->success('plant', 'Size::deleted');
-	$t->ajaxReloadLayer();
 
 });
 ?>

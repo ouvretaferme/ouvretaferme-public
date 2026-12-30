@@ -122,6 +122,47 @@ class SetNumbersTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * Valide depuis une autre connexion la copie d'une ligne du décor, à ce numéro ou sans, et rend son hash. La ligne se
+	 * lit depuis la transaction du test, la seule qui la voie, et s'insère telle quelle : un INSERT ... SELECT de l'autre
+	 * connexion lirait en verrouillant, et buterait sur les lignes que le test tient encore. Hors du Lib : la copie reprend
+	 * une ligne que build() a déjà validée, seuls son hash et son numéro changent, et un Lib écrirait dans la transaction
+	 * du test au lieu de valider ailleurs.
+	 */
+	protected function commitConcurrently(Operation $eOperation, ?int $number): string {
+
+		$mOperation = Operation::model();
+		$table = '`'.$mOperation->getDatabase().'`.`'.$mOperation->getTable().'`';
+
+		$row = $mOperation->pdo()->select('SELECT * FROM '.$table.' WHERE id = '.(int)$eOperation['id'])->fetch(\PDO::FETCH_ASSOC);
+
+		$database = new \Database('journal');
+		$database->exec('SET SESSION innodb_lock_wait_timeout = 1');
+
+		unset($row['id']);
+		$row['number'] = $number;
+		$row['hash'] = OperationLib::generateHash(JournalSetting::HASH_LETTER_WRITE);
+		$row['description'] = self::DESCRIPTION_COMMITTED;
+
+		$columns = array_map(fn(string $column) => '`'.$column.'`', array_keys($row));
+		$values = array_map(fn($value) => ($value === NULL) ? 'NULL' : $database->quote((string)$value), array_values($row));
+
+		$database->beginTransaction();
+
+		try {
+
+			$database->exec('INSERT INTO '.$table.' ('.implode(', ', $columns).') VALUES ('.implode(', ', $values).')');
+			$database->commit();
+
+		} catch(\Throwable $e) {
+			$database->rollBack();
+			throw $e;
+		}
+
+		return $row['hash'];
+
+	}
+
 	public function testNewOperationTakesTheNumberRightAfterTheLastOne(): void {
 
 		$eFinancialYear = \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
@@ -334,45 +375,40 @@ class SetNumbersTest extends \account\AccountingTest {
 		// Une lecture simple fige l'instantané du test, comme la clôture et la déclaration de TVA le font avant de numéroter.
 		$number = OperationLib::getLastValidationNumber($eFinancialYear);
 
-		// Une autre connexion valide entre-temps le numéro N + 5, sur la copie d'une ligne du décor. La ligne se lit
-		// depuis la transaction du test, la seule qui la voie, et s'insère telle quelle : un INSERT ... SELECT de
-		// l'autre connexion lirait en verrouillant, et buterait sur les lignes que le test tient encore. Hors du Lib :
-		// la copie reprend une ligne que build() a déjà validée, seuls son hash et son numéro changent, et un Lib
-		// écrirait dans la transaction du test au lieu de valider ailleurs.
-		$mOperation = Operation::model();
-		$table = '`'.$mOperation->getDatabase().'`.`'.$mOperation->getTable().'`';
-
-		$row = $mOperation->pdo()->select('SELECT * FROM '.$table.' WHERE id = '.(int)$cOperation->first()['id'])->fetch(\PDO::FETCH_ASSOC);
-
-		$database = new \Database('journal');
-		$database->exec('SET SESSION innodb_lock_wait_timeout = 1');
-
-		unset($row['id']);
-		$row['number'] = $number + 5;
-		$row['hash'] = OperationLib::generateHash(JournalSetting::HASH_LETTER_WRITE);
-		$row['description'] = self::DESCRIPTION_COMMITTED;
-
-		$columns = array_map(fn(string $column) => '`'.$column.'`', array_keys($row));
-		$values = array_map(fn($value) => ($value === NULL) ? 'NULL' : $database->quote((string)$value), array_values($row));
-
-		$database->beginTransaction();
-
-		try {
-
-			$database->exec('INSERT INTO '.$table.' ('.implode(', ', $columns).') VALUES ('.implode(', ', $values).')');
-			$database->commit();
-
-		} catch(\Throwable $e) {
-			$database->rollBack();
-			throw $e;
-		}
-
+		// Une autre connexion valide entre-temps le numéro N + 5
+		$this->commitConcurrently($cOperation->first(), $number + 5);
 
 		$this->assertEquals($number, OperationLib::getLastValidationNumber($eFinancialYear), 'l\'instantané du test ne voit pas le numéro validé par l\'autre connexion');
 
 		OperationLib::setNumbers($eFinancialYear);
 
 		$this->assertEquals($number + 6, $this->getNumber($hash), 'la numérotation part du dernier numéro validé, et non de l\'instantané');
+
+	}
+
+	/**
+	 * Une écriture validée par une autre connexion pendant les contrôles de la clôture : leur première lecture simple a
+	 * figé l'instantané, et l'écriture resterait sans numéro dans un exercice clos.
+	 */
+	public function testAnEntryCommittedMeanwhileIsNumbered(): void {
+
+		$eFinancialYear = $this->getFinancialYear();
+
+		$cOperation = HistoryFixtureTest::operations($eFinancialYear, [
+			['607', Operation::DEBIT, 35.0],
+			['401', Operation::CREDIT, 35.0],
+		]);
+
+		// Une lecture simple fige l'instantané du test, comme les contrôles de la clôture avant de numéroter
+		$number = OperationLib::getLastValidationNumber($eFinancialYear);
+
+		$hash = $this->commitConcurrently($cOperation->first(), NULL);
+
+		$this->assertEquals(0, Operation::model()->whereHash($hash)->count(), 'contrôle du décor, l\'instantané du test ne voit pas l\'écriture de l\'autre connexion');
+
+		OperationLib::setNumbers($eFinancialYear);
+
+		$this->assertEquals([$number + 1, $number + 2], [$this->getNumber($cOperation->first()['hash']), $this->getNumber($hash)], 'l\'écriture du décor prend le numéro suivant, puis celle de l\'autre connexion, enregistrée après elle');
 
 	}
 

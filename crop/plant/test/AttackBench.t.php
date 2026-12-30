@@ -74,8 +74,8 @@ class AttackBenchTest extends PlantFixtureTest {
 		$this->setUpAttackers();
 
 		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [
-			\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage'])]),
-			\structure\FixtureLib::F2 => new \Collection([new \structure\Production(['fqn' => 'maraichage'])]),
+			\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage', 'production' => \reference\ProductionLib::getByFqn('maraichage')])]),
+			\structure\FixtureLib::F2 => new \Collection([new \structure\Production(['fqn' => 'maraichage', 'production' => \reference\ProductionLib::getByFqn('maraichage')])]),
 		]);
 
 	}

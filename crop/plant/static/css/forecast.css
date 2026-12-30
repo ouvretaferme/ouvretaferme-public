@@ -15,7 +15,7 @@
 	font-size: 1rem;
 }
 
-/* Le nombre de séries ouvre le panneau des séries, pas celui de l'espèce que la ligne ouvre (util-link-cover-wide) :
+/* Le nombre de séries mène aux séries, pas à l'espèce que la ligne ouvre (util-link-cover-wide) :
    il passe à l'étage des gestes, comme le badge voisin. */
 .forecast-list .forecast-series-link {
 	position: relative;
@@ -98,13 +98,32 @@
 	column-gap: var(--space-xs);
 }
 
-/* Dans la carte du téléphone, la pastille suit le montant sans piste réservée : un montant sans pastille garde la
-   largeur de son tiers de carte. */
+/* Dans la carte du téléphone, les ventes sont au bout de la première rangée, après la courbe qui y mène, réduite pour
+   laisser sa place au nom de l'espèce. La pastille suit le montant sans piste réservée : un montant sans pastille finit
+   au bord de la carte. */
 @media not all and (min-width: 768px) {
 
+	.forecast-list .forecast-sold-curve {
+		--curve-width: 3.5rem;
+		--curve-height: 1.25rem;
+	}
+
 	.forecast-list .forecast-sold {
-		grid-template-columns: auto auto;
-		justify-content: start;
+		display: flex;
+	}
+
+	.forecast-list .forecast-sold-figure {
+		font-weight: normal;
+	}
+
+}
+
+/* Un prévu ou un prix de l'onglet Réalisé a le corps des ventes au bureau. Au téléphone il garde celui du texte, pour
+   que les ventes soient le seul premier plan de la carte. */
+@media (min-width: 768px) {
+
+	.forecast-list .forecast-sold-figure {
+		font-size: 110%;
 	}
 
 }
@@ -315,6 +334,12 @@
 		display: inline;
 		margin-top: 0;
 		margin-left: var(--space-xxs);
+	}
+
+	/* La valeur actuelle, sous un champ de la reprise du plan de paniers, n'y prend pas de retrait : il pousserait le
+	   tableau hors du panneau. */
+	#forecast-composition-form .forecast-composition-current {
+		margin-left: 0;
 	}
 
 }

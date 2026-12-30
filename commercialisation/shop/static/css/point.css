@@ -90,15 +90,6 @@ div.point-name > div:last-child {
 	gap: 0.5rem;
 }
 
-@media (max-width: 575px) {
-
-	div.point-name > div:last-child {
-		align-items: end;
-		flex-direction: column-reverse;
-	}
-
-}
-
 div.point-name-used {
 	color: var(--success);
 	font-size: 0.8rem;

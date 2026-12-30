@@ -1,6 +1,8 @@
 <?php
 namespace shop;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * La référence qui ouvre une commande de boutique depuis un courriel.
  *
@@ -20,6 +22,8 @@ namespace shop;
  * Lancement : dev/test package=shop file=SaleReference
  */
 class SaleReferenceTest extends \catalog\CatalogFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new DateModel();
@@ -152,6 +156,114 @@ class SaleReferenceTest extends \catalog\CatalogFixtureTest {
 		$this->assertRefused(\main\CryptLib::encrypt($eSale['id'], 'user'), 'une référence chiffrée, comme celles des courriels déjà envoyés, reçoit le même refus');
 
 		$this->assertEquals($eSale['id'], $this->read(SaleLib::getReference($eSale))['id'], 'la référence signée de la même commande l\'ouvre');
+
+	}
+
+	/**
+	 * Le lien d'un e-mail trop ancien, ou forgé, mène à la page de la boutique qui dit qu'aucune commande n'est retrouvée,
+	 * sans rien dire de la commande qu'il visait. Le lien signé ouvre la commande.
+	 */
+	public function testConfirmationSaysNoOrderForAnUnreadableReference(): void {
+
+		$eSale = $this->createFixture();
+
+		$open = fn(array $input) => $this->replayPage('shop/public', '/shop/public/{fqn}/{date}/confirmation', 'GET', new \user\User(), [
+			'fqn' => $this->eShopFixture['fqn'],
+			'date' => (string)$this->eDateFixture['id'],
+		] + $input);
+
+		$getPath = fn(?\Throwable $thrown) => ($thrown instanceof \ViewAction) ? new \ReflectionProperty(\ViewAction::class, 'path')->getValue($thrown) : $this->describeThrown($thrown);
+
+		foreach($this->getUnreadable($eSale) as $reference) {
+			$this->assertEquals(':confirmationEmpty', $getPath($open(['reference' => $reference])), 'aucune commande retrouvée');
+		}
+
+		$thrown = $open(['reference' => SaleLib::getReference($eSale)]);
+
+		$this->assertTrue($thrown instanceof \ViewAction and $getPath($thrown) !== ':confirmationEmpty', 'la référence signée ouvre la commande ('.$this->describeThrown($thrown).')');
+
+	}
+
+	/** Des références que la boutique n'a pas signées : inventée, chiffrée comme celle d'un ancien e-mail, signée pour un autre usage. */
+	private function getUnreadable(\selling\Sale $eSale): array {
+		return ['nimportequoi', \main\CryptLib::encrypt($eSale['id'], 'user'), \user\EmailLib::computeHash($this->getUser())];
+	}
+
+	/** Le même lien, posé sur la page de la boutique, l'ouvre sans la commande qu'il visait. Le lien signé la reprend. */
+	public function testShopOpensWithoutAnUnreadableReference(): void {
+
+		$eSale = $this->createFixture();
+
+		$input = ['fqn' => $this->eShopFixture['fqn'], 'date' => (string)$this->eDateFixture['id']];
+
+		$open = function(string $name, string $reference) use($input): array {
+
+			$data = new \stdClass();
+			$thrown = $this->replayPage('shop/public', $name, 'GET', new \user\User(), $input + ['reference' => $reference], data: $data);
+
+			$this->assertTrue($thrown instanceof \ViewAction, $name.' s\'ouvre ('.$this->describeThrown($thrown).')');
+
+			return [$data->saleReference ?? NULL, ($data->eSaleWriteReference ?? new \selling\Sale())['id'] ?? NULL];
+
+		};
+
+		foreach(['/shop/public/{fqn}', '/shop/public/{fqn}/{date}'] as $name) {
+
+			foreach($this->getUnreadable($eSale) as $reference) {
+				$this->assertEquals([NULL, NULL], $open($name, $reference), 'la boutique s\'ouvre sans commande à modifier');
+			}
+
+			$signed = SaleLib::getReference($eSale);
+
+			$this->assertEquals([$signed, $eSale['id']], $open($name, $signed), 'la référence signée reprend la commande');
+
+		}
+
+	}
+
+	/**
+	 * Au panier, une référence illisible ramène à la boutique et n'écrit rien : lue comme absente, elle ferait passer une
+	 * seconde commande au client qui croit modifier la sienne.
+	 */
+	public function testBasketComesBackToTheShop(): void {
+
+		$eSale = $this->createFixture();
+
+		$input = ['fqn' => $this->eShopFixture['fqn'], 'date' => (string)$this->eDateFixture['id']];
+
+		$getUrl = function(string $method, string $page, string $reference) use($input): ?string {
+
+			$thrown = ($method === 'GET') ?
+				$this->replayPage('shop/public', '/shop/public/{fqn}/{date}/'.$page, 'GET', new \user\User(), $input + ['reference' => $reference]) :
+				$this->replayPage('shop/public', '/shop/public/{fqn}/{date}/'.$page, 'POST', new \user\User(), ['products' => []], $input + ['reference' => $reference]);
+
+			return ($thrown instanceof \RedirectAction) ? new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($thrown) : $this->describeThrown($thrown);
+
+		};
+
+		$shop = ShopUi::dateUrl($this->eShopFixture, $this->eDateFixture);
+
+		$getSales = fn() => \selling\Sale::model()
+			->select('id', 'preparationStatus')
+			->whereShopDate($this->eDateFixture)
+			->getCollection()
+			->makeArray(fn($eSale) => [$eSale['id'], $eSale['preparationStatus']]);
+
+		$sales = $getSales();
+
+		$this->assertEquals([[$eSale['id'], \selling\Sale::CONFIRMED]], $sales, 'le décor porte la commande du client');
+
+		foreach([['GET', 'panier'], ['POST', ':getBasket'], ['POST', ':doCreateSale'], ['POST', ':doUpdateSale'], ['POST', ':doCancelCustomer']] as [$method, $page]) {
+
+			foreach($this->getUnreadable($eSale) as $reference) {
+				$this->assertEquals($shop, $getUrl($method, $page, $reference), $page.' ramène à la boutique');
+			}
+
+		}
+
+		$this->assertEquals($sales, $getSales(), 'aucune commande créée, modifiée ni annulée');
+
+		$this->assertDiffer($shop, $getUrl('GET', 'panier', SaleLib::getReference($eSale)), 'la référence signée garde le panier ouvert');
 
 	}
 

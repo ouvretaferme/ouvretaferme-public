@@ -209,6 +209,16 @@ abstract class TerminalProviderLib {
 	abstract public static function readSealed(\selling\MarketDevice $eMarketDevice, int $checkout, string $setAsideAt): string;
 
 	/**
+	 * @return int[]
+	 */
+	abstract public static function getSalesToJudge(\Collection $cSale, string $since): array;
+
+	/**
+	 * Un des `TerminalLib::VERDICTS`.
+	 */
+	abstract public static function getVerdictBySale(\selling\Sale $eSale, string $since): string;
+
+	/**
 	 * Rejuge sous verrou chaque paire de `$checkouts`, carte scellée en clé, carte de remplacement en valeur, créée
 	 * strictement entre `$createdAfter` et `$createdBefore`. FALSE au premier écart.
 	 */
@@ -270,6 +280,12 @@ abstract class TerminalProviderLib {
 	 * dans la cagnotte avant. Le TPE se lit dans la structure du client, et un refus se consigne en échec.
 	 */
 	abstract public static function createByCustomer(\selling\Customer $eCustomer, float $amount, ?string $description): \Element;
+
+	/**
+	 * La valeur de `Link.partner` du prestataire quand une carte passée au TPE a crédité la cagnotte du client, dans la
+	 * structure de sa fiche ; NULL sinon.
+	 */
+	abstract public static function getWalletPartner(\selling\Customer $eCustomer): ?string;
 
 	/**
 	 * Rend le panneau de crédit de la cagnotte après l'envoi.

@@ -15,7 +15,9 @@ namespace amap;
  *    « Aucun rythme » ne coche que les dates en plus ;
  * 4. la marche, des deux côtés, dit où rejouer le calendrier, et le rejeu suit la période et le rythme
  *    passés dans l'adresse, ne garde des cases que les dates tenues, ignore un rythme inconnu, avec la
- *    porte de la marche.
+ *    porte de la marche ;
+ * 5. une période sans date tenue dit ce que le contrat attend, une distribution que l'AMAP n'a pas
+ *    encore prévue ou une date à choisir, dans la teinte d'un état à compléter.
  *
  * Les trois premiers points se jouent en mémoire, sans décor : la collection est celle que
  * `DistributionHolderLib::getUpcomingByProducer()` rend, triée sur la date de livraison.
@@ -61,6 +63,7 @@ class ContractCalendarTest extends SubscriptionFixtureTest {
 	private function calendar(array $dates, ?string $startAt = NULL, ?string $endAt = NULL, ?string $frequency = Producer::W1, array $unchecked = [], array $extra = []): array {
 
 		$eContract = new Contract([
+			'producer' => new Producer(['amap' => $this->getStructure($this->amap)]),
 			'startAt' => $startAt ?? $dates[0],
 			'endAt' => $endAt ?? $dates[count($dates) - 1]
 		]);
@@ -167,6 +170,131 @@ class ContractCalendarTest extends SubscriptionFixtureTest {
 		$calendar = $this->calendar($dates, frequency: NULL, extra: ['2026-10-22', '2027-01-07']);
 
 		$this->assertEquals(['2026-10-22', '2027-01-07'], $this->days($calendar, checked: TRUE), 'sans rythme, une date autre que les dates en plus est cochée');
+
+	}
+
+	/**
+	 * La marche « La période » disait que l'AMAP n'avait rien prévu, et celle de la publication invitait à choisir ses dates.
+	 */
+	public function testThePublicationTellsTheTwoEmptyPeriodsApart(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[, $eContract] = $this->scene();
+
+		$eProducer = $this->producer($eContract);
+
+		$last = DistributionHolderLib::getUpcomingByProducer($eProducer)->last();
+		$dateLast = $this->getDeliveryDate($last);
+
+		// Une date de l'AMAP que le producteur ne livre pas.
+		DistributionHolder::model()
+			->whereProducer($eProducer)
+			->whereDistribution($last)
+			->delete();
+
+		$producer = [$this->userProducer, 'ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/contrats/'.$eContract['id'], 'Choisir mes dates'];
+		$amap = [self::USER, 'ferme/'.$this->amap.'/producteurs/'.$eProducer['id'].'/contrats/'.$eContract['id'], 'Choisir les dates'];
+
+		$pages = [
+			'la publication' => [$producer, '/publier'],
+			'la fiche du producteur' => [$producer, ''],
+			'les distributions du producteur' => [$producer, '/distributions'],
+			'la fiche du bureau' => [$amap, ''],
+			'les distributions du bureau' => [$amap, '/distributions']
+		];
+
+		foreach([$dateLast => TRUE, date('Y-m-d', strtotime($dateLast.' + 30 day')) => FALSE] as $startAt => $isPlanned) {
+
+			$this->connect(self::USER);
+			$this->tune($eContract, ['status' => Contract::DRAFT, 'startAt' => $startAt, 'endAt' => date('Y-m-d', strtotime($startAt.' + 60 day'))]);
+
+			foreach($pages as $page => [[$user, $path, $button], $tab]) {
+
+				$this->connect($user);
+
+				$html = $this->flatten($this->renderRoute($path.$tab));
+
+				$this->assertEquals(
+					[$isPlanned, $isPlanned === FALSE],
+					[str_contains($html, $button), (str_contains($html, 'L\'AMAP n\'a pas encore prévu de distribution') or str_contains($html, 'L\'AMAP n\'en a pas encore prévu.'))],
+					$page.' ne sépare pas les deux périodes vides ('.($isPlanned ? 'le producteur ne livre pas' : 'rien n\'est prévu').')'
+				);
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une période sans date tenue se lisait en vert, et le contrat ne se découvrait impubliable qu'à la dernière marche.
+	 */
+	public function testAPeriodWithoutDatesSaysWhyTheContractWaits(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[, $eContract] = $this->scene();
+
+		$eProducer = $this->producer($eContract);
+
+		$last = DistributionHolderLib::getUpcomingByProducer($eProducer)->last();
+		$dateLast = $this->getDeliveryDate($last);
+
+		// Une date de l'AMAP que le producteur ne livre pas.
+		DistributionHolder::model()
+			->whereProducer($eProducer)
+			->whereDistribution($last)
+			->delete();
+
+		$cases = [
+			'une période que l\'AMAP n\'a pas encore ouverte' => [
+				date('Y-m-d', strtotime($dateLast.' + 30 day')),
+				[
+					Contract::PRODUCER => 'L\'AMAP n\'en a pas encore prévu. Vous pouvez déjà préparer le contrat, et le publier quand les distributions seront prévues.',
+					Contract::AMAP => 'L\'AMAP n\'en a pas encore prévu. Vous pouvez déjà préparer le contrat, et le publier quand les distributions seront prévues.'
+				]
+			],
+			'une date de l\'AMAP que le producteur ne livre pas' => [
+				$dateLast,
+				[
+					Contract::PRODUCER => 'Vous ne livrez aucune des distributions de l\'AMAP dans cette période. Choisissez vos dates avant de publier ce contrat.',
+					Contract::AMAP => 'Le producteur ne livre aucune des distributions de l\'AMAP dans cette période. Vous pourrez publier le contrat dès qu\'il en livrera une.'
+				]
+			]
+		];
+
+		$sides = [
+			Contract::PRODUCER => [$this->userProducer, 'ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/contrats/creer/calendrier'],
+			Contract::AMAP => [self::USER, 'ferme/'.$this->amap.'/producteurs/'.$eProducer['id'].'/contrats/creer/calendrier']
+		];
+
+		foreach($cases as $case => [$startAt, $texts]) {
+
+			foreach($sides as $side => [$user, $path]) {
+
+				$this->connect($user);
+
+				$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction($path, ['startAt' => $startAt, 'endAt' => date('Y-m-d', strtotime($startAt.' + 60 day'))], 'GET'));
+
+				$this->assertEquals([], $data->calendar['months'], 'témoin : '.$case.' ('.$side.')');
+
+				$h = html_entity_decode(new ContractUi()->getTunnelCalendar($data->calendar, $data->side), ENT_QUOTES);
+
+				$this->assertTrue(str_contains($h, $texts[$side]), $case.' ne dit pas ce que le contrat attend ('.$side.') : '.strip_tags($h));
+				$this->assertTrue(str_contains($h, 'util-block-todo') and str_contains($h, 'util-block-empty') === FALSE, $case.' se lit comme un état normal ('.$side.')');
+
+			}
+
+		}
 
 	}
 

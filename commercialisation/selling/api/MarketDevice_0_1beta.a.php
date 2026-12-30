@@ -5,9 +5,9 @@ namespace selling;
  * Le service d'un appareil de caisse sur un marché : selling\MarketDevice. Une ligne par service, prise avant le
  * premier envoi et rendue quand l'appareil n'a plus rien à envoyer. La clé est propre au service.
  *
- * La ressource n'expose que ce qu'elle écrit elle-même, la prise, le rendu, la lecture et le remplacement du mode
- * d'un règlement sous le service : aucune création, modification ni suppression de ModuleApi. L'état du service, sa
- * séquence et son heure de rendu ne s'écrivent que par MarketDeviceLib, et sont signés.
+ * La ressource n'expose que ce qu'elle écrit elle-même, la prise, le rendu, la déclaration de perte, la lecture, le
+ * remplacement du mode d'un règlement et l'acte d'un ticket sous le service : aucune création, modification ni suppression de ModuleApi.
+ * L'état du service, sa séquence et son heure de rendu ne s'écrivent que par MarketDeviceLib, et sont signés.
  *
  * Le service porte le compte du porteur du jeton qui l'a pris, seul à pouvoir envoyer sous lui. Le rendu suit la
  * règle de l'écran (`MarketDevice::canReturnBy()`) : le preneur, ou un administrateur.
@@ -185,11 +185,12 @@ class MarketDevice_0_1betaApi extends \ModuleApi {
 		 * par son mode d'avant (`from`), et prend le mode d'après (`to`), à l'heure du geste sur l'appareil
 		 * (`replacedAt`, `AAAA-MM-JJ HH:MM:SS`, ramenée à l'heure du serveur si elle la dépasse).
 		 *
-		 * La vente se désigne de deux façons, exactement une par appel. Par `sequence`, le numéro qu'a donné ce service
-		 * à une vente qu'il a envoyée, y compris après le rendu du service. Par `sale`, l'id d'une vente du marché que
-		 * l'appareil montre sans l'avoir encaissée, sous un service encore ouvert. Le sceau (`replaceSeal`) est le
-		 * HMAC-SHA256, sous le secret du service, de la forme scellée de l'acte (MarketDeviceLib::getCanonicalReplace()
-		 * par le numéro, getCanonicalReplaceSale() par l'id). Les identifiants et le numéro sont des entiers json.
+		 * La vente se désigne de deux façons, exactement une par appel, l'autre absente ou nulle. Par `sequence`, le numéro
+		 * qu'a donné ce service à une vente qu'il a envoyée, y compris après le rendu du service. Par `sale`, l'id d'une
+		 * vente du marché que l'appareil montre sans l'avoir encaissée, sous un service encore ouvert. Le sceau
+		 * (`replaceSeal`) est le HMAC-SHA256, sous le secret du service, de la forme scellée de l'acte
+		 * (MarketDeviceLib::getCanonicalReplace() par le numéro, getCanonicalReplaceSale() par l'id). Les identifiants et
+		 * le numéro sont des entiers json.
 		 *
 		 * Seul le preneur du service remplace sous lui, et l'historique de la vente garde le mode remplacé au nom de la
 		 * personne du jeton et du service. La cagnotte n'est pas un mode d'après : comme sur `marketSale/{id}/payment`,
@@ -205,7 +206,7 @@ class MarketDevice_0_1betaApi extends \ModuleApi {
 			$body = $data->body;
 
 			if(
-				array_key_exists('sale', $body) === array_key_exists('sequence', $body) or
+				isset($body['sale']) === isset($body['sequence']) or
 				is_int($body['sale'] ?? $body['sequence'] ?? NULL) === FALSE or
 				is_int($body['from'] ?? NULL) === FALSE or
 				is_int($body['to'] ?? NULL) === FALSE
@@ -271,6 +272,71 @@ class MarketDevice_0_1betaApi extends \ModuleApi {
 				->whereStructure($data->eStructure)
 				->whereId($eSale)
 				->get());
+
+		});
+
+		/**
+		 * Dire que le ticket d'une vente envoyée par ce service est sorti de l'appareil, comme le fait la caisse du site
+		 * (`doTicket` de selling/marketDevice, MarketLib::ticketFromMarketDevice()) : la vente se ferme, au nom de la
+		 * personne du jeton, et tout ticket suivant est un duplicata. L'acte joint à l'envoi de la vente (`ticketSeal` de
+		 * `POST marketSale`) dispense de celui-ci. Un marché clos ou un service rendu l'acceptent.
+		 *
+		 * `ticketSeal` est le HMAC-SHA256, sous le secret du service, de la forme scellée de l'acte
+		 * (MarketDeviceLib::getCanonicalTicket()). Le même acte renvoyé rend la même réponse, sans rien écrire de plus.
+		 *
+		 * L'appareil n'oublie l'acte qu'après un 200 ou l'un des trois refus définitifs, `unknown_sale`, `ticket_seal` et
+		 * `ticket_corrected` : le journal de la structure garde alors la seule trace d'un original que le serveur ignore
+		 * (MarketDeviceLib::logTicketRefused()). Tout autre refus se renvoie.
+		 */
+		$this->requestPatch('marketDevice/{id}/ticket', [], function(\ApiData $data) {
+
+			$sequence = $data->body['sequence'] ?? NULL;
+			$ticketSeal = $data->body['ticketSeal'] ?? NULL;
+
+			$fw = new \FailWatch();
+
+			if(
+				is_int($sequence) === FALSE or
+				is_string($ticketSeal) === FALSE
+			) {
+				MarketDevice::fail('ticketInput');
+				throw new \ResourceApiException($fw);
+			}
+
+			$eSaleMarket = new SaleModel()
+				->select(Sale::getSelection())
+				->whereStructure($data->eStructure)
+				->whereId($data->e['market'])
+				->get();
+
+			$ticket = FALSE;
+
+			self::writeOrRetry(function() use($data, $eSaleMarket, $sequence, $ticketSeal, &$ticket) {
+
+				// Le service est la clé : le Lib la relit sous le marché, et juge le preneur sur la personne du jeton
+				$ticket = MarketLib::ticketFromMarketDevice($eSaleMarket, [
+					'key' => $data->e['key'],
+					'sequence' => $sequence,
+					'ticketSeal' => $ticketSeal,
+				], $data->eAccessToken['user']);
+
+			});
+
+			$fw->validate(onKo: function(\FailWatch $fw) use($data, $eSaleMarket, $sequence, $ticket) {
+
+				// Un numéro hors de ses bornes n'est celui d'aucun ticket sorti
+				if(
+					MarketDeviceLib::getTicketVerdict($fw, $ticket) === 'refused' and
+					$fw->has('Sale::marketSequence.check') === FALSE
+				) {
+					MarketDeviceLib::logTicketRefused($eSaleMarket, $data->e['key'], $sequence, $fw);
+				}
+
+				throw self::getTicketRefusal($fw);
+
+			});
+
+			$data->pushObject(NULL, $this->getById($data));
 
 		});
 
@@ -362,6 +428,29 @@ class MarketDevice_0_1betaApi extends \ModuleApi {
 
 		if($fw->has('Payment::method.replaceSumup')) {
 			return new \ApiException('This payment can not be switched to SumUp', 'replace_sumup', 412);
+		}
+
+		return new \ResourceApiException($fw);
+
+	}
+
+	/** Le refus de l'acte d'un ticket, sous le code que l'appareil traduit. */
+	private static function getTicketRefusal(\FailWatch $fw): \ApiException {
+
+		if($fw->has('MarketDevice::owner')) {
+			return new \ApiException('This service has been taken by another user', 'market_device_not_owner', 403);
+		}
+
+		if($fw->has('MarketDevice::ticketSeal')) {
+			return new \ApiException('The seal does not match the ticket', 'ticket_seal', 412);
+		}
+
+		if($fw->has('MarketDevice::ticketUnknown')) {
+			return new \ApiException('Unknown sale', 'unknown_sale', 404);
+		}
+
+		if($fw->has('Sale::marketCorrected')) {
+			return new \ApiException('This sale has a credit note', 'ticket_corrected', 412);
 		}
 
 		return new \ResourceApiException($fw);

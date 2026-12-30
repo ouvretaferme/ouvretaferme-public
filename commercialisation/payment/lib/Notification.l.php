@@ -270,16 +270,21 @@ class NotificationLib {
 	}
 
 	/**
-	 * Où mène un clic : la vente, la facture, la fiche du client dont la cagnotte est créditée, ou la
+	 * Où mène un clic : la vente, la facture, la fiche du client dont la cagnotte est créditée (celle de l'adhérent
+	 * pour une AMAP, qui n'a ni page de vente ni fiche client), ou la
 	 * page du paiement par carte, construite depuis la structure qui reçoit et non la structure
 	 * connectée, le clic se traitant sur une route du moteur.
 	 */
 	public static function getUrl(\notification\Notification $eNotification): string {
 
 		return match($eNotification['type']) {
-			self::SALE => \selling\SaleUi::url(new \selling\Sale(['id' => $eNotification['reference']])),
+			self::SALE => $eNotification['eStructure']->isAmap() ?
+				\amap\SaleLib::getNotificationUrl($eNotification) :
+				\selling\SaleUi::url(new \selling\Sale(['id' => $eNotification['reference']])),
 			self::INVOICE => \selling\InvoiceUi::url(new \selling\Invoice(['id' => $eNotification['reference']])),
-			self::WALLET => \selling\CustomerUi::url(new \selling\Customer(['id' => $eNotification['content']['customerId']])),
+			self::WALLET => $eNotification['eStructure']->isAmap() ?
+				\amap\CustomerUi::url(new \selling\Customer(['id' => $eNotification['content']['customerId']])) :
+				\selling\CustomerUi::url(new \selling\Customer(['id' => $eNotification['content']['customerId']])),
 			self::STRIPE => PartnerUi::url(new \structure\Structure(['id' => $eNotification['eStructure']['id']]), Link::STRIPE)
 		};
 

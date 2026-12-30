@@ -1,5 +1,7 @@
 class OperationAmount {
 
+	static RULES_WITHOUT_VAT = ['vat-0', 'vat-0-export', 'vat-0-intracom', 'vat-hc', 'vat-hca'];
+
 	// Le compte de la saisie, dans le pied (OperationWriteUi::getCreateBalance()), qui n'en a pas au livre
 	// des recettes hors banque : débit et crédit au journal, montant affecté depuis une opération bancaire.
 	static refreshBalance() {
@@ -30,12 +32,29 @@ class OperationAmount {
 
 			let state;
 			let gap;
+			let cashflow = null;
 
+			// Depuis l'opération bancaire, ou depuis un justificatif qu'elle paie en trésorerie, la ligne de banque
+			// s'écrit hors de la grille : la saisie s'affecte au montant de l'opération
 			if(Operation.isCashflow()) {
+				cashflow = {
+					type: form.qs('input[type="hidden"][name="type"]').value,
+					total: Math.abs(parseFloat(form.qs('span[name="cashflow-amount"]').innerHTML))
+				};
+			} else if(balance.dataset.cashflowTotal !== undefined && form.qs('[name="paidBy"]:checked')?.value === 'cashflow') {
+				cashflow = {
+					type: balance.dataset.cashflowType,
+					total: parseFloat(balance.dataset.cashflowTotal)
+				};
+			}
+
+			const mode = (cashflow === null) ? 'journal' : 'cashflow';
+
+			if(cashflow !== null) {
 
 				// Une opération au crédit s'affecte par des écritures au crédit
-				const allocated = round(form.qs('input[type="hidden"][name="type"]').value === 'credit' ? credit - debit : debit - credit);
-				const total = Math.abs(parseFloat(form.qs('span[name="cashflow-amount"]').innerHTML));
+				const allocated = round(cashflow.type === 'credit' ? credit - debit : debit - credit);
+				const total = cashflow.total;
 
 				gap = round(total - allocated);
 				state = (gap === 0) ? 'balanced' : (gap > 0 ? 'missing' : 'tooMuch');
@@ -62,8 +81,11 @@ class OperationAmount {
 
 			balance.qsa('[data-balance-value="gap"]', node => node.innerHTML = money(Math.abs(gap)));
 
+			// Le pied double d'un justificatif payé par une opération bancaire ne montre que le compte du payeur choisi
+			balance.qsa('[data-balance-mode]:not([data-balance-state])', node => node.classList.toggle('hide', node.dataset.balanceMode !== mode));
+
 			balance.qsa('[data-balance-state]', node => {
-				node.classList.toggle('hide', node.dataset.balanceState !== state);
+				node.classList.toggle('hide', node.dataset.balanceState !== state || (node.dataset.balanceMode !== undefined && node.dataset.balanceMode !== mode));
 				node.classList.remove('badge-danger');
 			});
 
@@ -108,16 +130,20 @@ class OperationAmount {
 	// quand les autres écritures dépassent déjà ce qu'elles doivent totaliser.
 	static fillLine(index, missing) {
 
+		OperationAmount.forgetTypedAmount(index);
+
 		if(Operation.hasVat()) {
 			CalculationField.setValue(qs('[name="amountIncludingVAT[' + index + ']"]'), Math.abs(missing));
 		}
 
 		const vatRate = Operation.hasVat() ? qs('[name="vatRate[' + index + ']"]').valueAsNumber || 0 : 0;
-		const missingAmount = round(missing / (1 + vatRate / 100));
+		const isAutoLiquidation = Operation.hasVat() && OperationAmount.isAutoLiquidation(index);
+		const missingAmount = isAutoLiquidation ? missing : round(missing / (1 + vatRate / 100));
+		const missingVat = isAutoLiquidation ? round(missing * vatRate / 100) : round(missing - missingAmount);
 		CalculationField.setValue(qs('[name="amount[' + index + ']"]'), Math.abs(missingAmount));
 
 		if(Operation.hasVat()) {
-			CalculationField.setValue(qs('[name="vatValue[' + index + ']"]'), Math.abs(round(missing - missingAmount)));
+			CalculationField.setValue(qs('[name="vatValue[' + index + ']"]'), Math.abs(missingVat));
 		}
 
 		// .checked et non setAttribute('checked') : l'attribut porte l'état par défaut et non l'état
@@ -127,17 +153,14 @@ class OperationAmount {
 	}
 
 	// Une écriture ajoutée hors d'une opération bancaire prend ce qui manque à l'équilibre de la grille,
-	// comme Cashflow.fillIndexAccordingly() le fait contre l'opération. `data-counterpart` porte, débit
-	// positif, ce que l'enregistrement écrit hors de la grille : la banque d'un justificatif payé par
-	// l'opération en trésorerie.
+	// comme Cashflow.fillIndexAccordingly() le fait contre l'opération.
 	static fillRemainder(index) {
 
 		if(Operation.isCashflow() || qs('#operation-create-balance') === null) {
 			return;
 		}
 
-		const counterpart = parseFloat(qs('[data-counterpart]')?.dataset.counterpart ?? 0);
-		const missing = round(OperationAmount.sumOthers(index) - counterpart);
+		const missing = OperationAmount.getMissing(index);
 
 		if(missing === 0) {
 			return;
@@ -152,6 +175,24 @@ class OperationAmount {
 	static refuseBalance(form) {
 
 		form.qsa('#operation-create-balance [data-balance-state]:not([data-balance-state="balanced"])', node => node.classList.add('badge-danger'));
+
+	}
+
+	// `data-counterpart` porte, débit positif, ce que l'enregistrement écrit hors de la grille : la banque d'un
+	// justificatif payé par l'opération en trésorerie.
+	static getMissing(index) {
+
+		const counterpart = parseFloat(qs('[data-counterpart]')?.dataset.counterpart ?? 0);
+
+		return round(OperationAmount.sumOthers(index) - counterpart);
+
+	}
+
+	// La baguette, hors d'une opération bancaire : elle vide aussi une écriture en trop, quand les autres s'équilibrent
+	static recalculate(index) {
+
+		OperationAmount.fillLine(index, OperationAmount.getMissing(index));
+		OperationAmount.checkAmounts(index);
 
 	}
 
@@ -174,6 +215,37 @@ class OperationAmount {
 	static isAutoLiquidation(index) {
 
 		return qs('[name="vatRule[' + index + ']"]').value === 'vat-auto-liquidation';
+
+	}
+
+	/**
+	 * Une règle sans TVA met le taux à 0. Le taux retiré revient avec une règle qui en admet un, tant qu'aucun autre n'est saisi.
+	 * Le mode manuel laisse chaque montant à l'utilisateur, taux compris.
+	 */
+	static updateRateFromRule(index) {
+
+		if(OperationAmount.areAmountsCorrected(index) === false) {
+			return;
+		}
+
+		const vatRate = qs('[name="vatRate[' + index + ']"]');
+		const column = vatRate.firstParent('.operation-create');
+		const isWithoutVat = OperationAmount.RULES_WITHOUT_VAT.includes(qs('[name="vatRule[' + index + ']"]').value);
+
+		if(isWithoutVat && vatRate.valueAsNumber > 0) {
+
+			column.dataset.vatRateWithdrawn = vatRate.value;
+			vatRate.value = 0;
+
+		} else if(isWithoutVat === false && column.dataset.vatRateWithdrawn !== undefined) {
+
+			if(!(vatRate.valueAsNumber > 0)) {
+				vatRate.value = column.dataset.vatRateWithdrawn;
+			}
+
+			column.removeAttribute('data-vat-rate-withdrawn');
+
+		}
 
 	}
 
@@ -279,10 +351,39 @@ class OperationAmount {
 		}
 	}
 
+	static isSingleCashflow() {
+		return (Operation.isCashflow() && parseInt(qs('[data-columns]').dataset.columns) === 1);
+	}
+
+	// Gardé sur l'écriture, dont le rang peut changer
+	static keepTypedAmount(index) {
+
+		const targetAmount = qs('[name="amount[' + index + ']"]');
+		targetAmount.firstParent('.operation-create').dataset.amountTyped = CalculationField.getValue(targetAmount);
+
+	}
+
+	static forgetTypedAmount(index) {
+		delete qs('.operation-create[data-index="' + index + '"]').dataset.amountTyped;
+	}
+
+	/**
+	 * Une écriture se calcule depuis le TTC, le total payé, sauf quand le HT est le dernier des deux que l'utilisateur a
+	 * tapé et qu'il est resté tel quel, ou quand le TTC est vide.
+	 */
+	static isFromAmount(index) {
+
+		const amount = CalculationField.getValue(qs('[name="amount[' + index + ']"]'));
+		const amountTyped = parseFloat(qs('.operation-create[data-index="' + index + '"]').dataset.amountTyped);
+
+		return (amount === amountTyped || !CalculationField.getValue(qs('[name="amountIncludingVAT[' + index + ']"]')));
+
+	}
+
 	/*
 	Taux de TVA rempli automatiquement (via le choix de la classe)
 	=> Si TTC présent, recalcule HT + TVA à partir de TTC
-	=> Sinon, si HT présent, recalcule TTC + TVA à partir de HT
+	=> Sinon, ou si le HT est tapé (isFromAmount), recalcule TTC + TVA à partir de HT
 	 */
 	static calculateFromVatRateAuto(index) {
 
@@ -294,7 +395,7 @@ class OperationAmount {
 
 		const vatRate = parseFloat(qs('[name="vatRate[' + index + ']"').valueAsNumber || 0);
 
-		if(amountIncludingVAT) {
+		if(amountIncludingVAT && OperationAmount.isFromAmount(index) === false) {
 
 			const amountNew = OperationAmount.isAutoLiquidation(index) ? amountIncludingVAT : Math.round(amountIncludingVAT / (1 + vatRate / 100) * 100) / 100;
 			const vatValue = OperationAmount.isAutoLiquidation(index) ? Math.round(amountNew * vatRate) / 100 : Math.round((amountIncludingVAT - amountNew) * 100) / 100;
@@ -363,10 +464,22 @@ class OperationAmount {
 
 	/**
 	 * Saisie du taux de TVA
-	 * => Si HT saisi, recalcul de TVA
-	 * => Si TTC saisi, recalcul de TVA
+	 * => Recalcul depuis le TTC, ou depuis le HT s'il est tapé (isFromAmount)
+	 * => En mode manuel, si HT saisi, recalcul de la TVA, et du TTC hors de la seule écriture d'une opération bancaire
 	 */
 	static calculateFromVatRate(index) {
+
+		if(OperationAmount.areAmountsCorrected(index)) {
+
+			if(OperationAmount.isFromAmount(index)) {
+				OperationAmount.calculateFromAmount(index);
+			} else {
+				OperationAmount.calculateFromAmountIncludingVAT(index);
+			}
+
+			return;
+
+		}
 
 		const vatRate = parseFloat(qs('[name="vatRate[' + index + ']"').valueAsNumber || 0);
 
@@ -380,7 +493,7 @@ class OperationAmount {
 		const vatValue = Math.round(amount * vatRate) / 100;
 		OperationAmount.updateAmount(index, 'vatValue', vatValue);
 
-		if(Operation.isCashflow() === false || parseInt(qs('[data-columns]').dataset.columns) > 1) {
+		if(OperationAmount.isSingleCashflow() === false) {
 
 			const amountIncludingVAT = OperationAmount.isAutoLiquidation(index) ? amount : Math.round((amount + vatValue) * 100) / 100;
 			const targetAmountIncludingVAT = qs('[name="amountIncludingVAT[' + index + ']"');

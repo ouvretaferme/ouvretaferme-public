@@ -18,10 +18,14 @@ class ShopObserverLib {
 			($eSale['shop']->isShared() and $group)
 		) {
 
-			self::newSend($eSale)
-				->setTo($eSale['customer']['email'])
-				->setContent(...MailUi::getSaleConfirmed($eSale, $cItem, $group, self::getTemplate($eSale)))
-				->send();
+			if($eSale['customer']['email'] !== NULL) {
+
+				self::newSend($eSale)
+					->setTo($eSale['customer']['email'])
+					->setContent(...MailUi::getSaleConfirmed($eSale, $cItem, $group, self::getTemplate($eSale)))
+					->send();
+
+			}
 
 		}
 
@@ -53,10 +57,14 @@ class ShopObserverLib {
 			($eSale['shop']->isShared() and $group)
 		) {
 
-			self::newSend($eSale)
-				->setTo($eSale['customer']['email'])
-				->setContent(...MailUi::getSaleUpdated($eSale, $cItem, $group, self::getTemplate($eSale)))
-				->send();
+			if($eSale['customer']['email'] !== NULL) {
+
+				self::newSend($eSale)
+					->setTo($eSale['customer']['email'])
+					->setContent(...MailUi::getSaleUpdated($eSale, $cItem, $group, self::getTemplate($eSale)))
+					->send();
+
+			}
 
 		}
 
@@ -95,10 +103,14 @@ class ShopObserverLib {
 
 		$eSale['shopPoint'] = PointLib::getById($eSale['shopPoint']);
 
-		self::newSend($eSale)
-			->setTo($eSale['customer']['email'])
-			->setContent(...MailUi::getSaleConfirmed($eSale, $cItem, FALSE, self::getTemplate($eSale)))
-			->send();
+		if($eSale['customer']['email'] !== NULL) {
+
+			self::newSend($eSale)
+				->setTo($eSale['customer']['email'])
+				->setContent(...MailUi::getSaleConfirmed($eSale, $cItem, FALSE, self::getTemplate($eSale)))
+				->send();
+
+		}
 
 		if($eSale['shop']['emailNewSale']) {
 
@@ -118,32 +130,6 @@ class ShopObserverLib {
 			Point::PLACE => \mail\Customize::SHOP_CONFIRMED_PLACE,
 			Point::HOME => \mail\Customize::SHOP_CONFIRMED_HOME,
 		} : \mail\Customize::SHOP_CONFIRMED_NONE);
-
-	}
-
-	public static function saleFailed(?string $paymentType, \selling\Sale $eSale): void {
-
-		if($paymentType !== 'shop' or $paymentType === NULL) { // TODO clean (supprimer $source === NULL le 31 mars 2026)
-			return;
-		}
-
-		$eSale->expects([
-			'shop' => [
-				'email',
-				'structure' => ['name']
-			],
-			'structure' => ['name'],
-			'customer' => ['user']
-		]);
-
-		if($eSale->isPaymentOnline()) {
-
-				self::newSend($eSale)
-					->setTo($eSale['customer']['email'])
-					->setContent(...MailUi::getCardSaleFailed($eSale))
-					->send();
-
-		}
 
 	}
 

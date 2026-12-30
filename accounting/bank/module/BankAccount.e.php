@@ -48,10 +48,10 @@ class BankAccount extends BankAccountElement {
 	}
 
 	/**
-	 * Le numéro d'une banque change tant qu'aucune des écritures qu'il emporte n'est validée : elles le suivent sur
+	 * Le numéro d'une banque change tant qu'aucune des écritures qu'il emporte n'est figée : elles le suivent sur
 	 * le nouveau compte (`BankAccountLib::getOperationsMoved()`), et le solde de la banque reste sur un seul compte.
-	 * Une écriture validée ne se modifie plus, et la laisser sur l'ancien compte couperait ce solde en deux. Une
-	 * banque encore sans numéro peut toujours en recevoir un.
+	 * Une écriture figée ne se modifie plus (`BankAccountLib::hasOperationLocked()`), et la laisser sur l'ancien
+	 * compte couperait ce solde en deux. Une banque encore sans numéro peut toujours en recevoir un.
 	 */
 	public function acceptUpdateAccountNumber(): bool {
 
@@ -64,7 +64,7 @@ class BankAccount extends BankAccountElement {
 
 		return (
 			$this['accountNumber'] === NULL or
-			BankAccountLib::getOperationsMoved($this, $this['accountNumber'])->find(fn(\journal\Operation $eOperation) => $eOperation['validatedAt'] !== NULL)->empty()
+			BankAccountLib::hasOperationLocked(BankAccountLib::getOperationsMoved($this, $this['accountNumber'])) === FALSE
 		);
 
 	}
@@ -306,10 +306,12 @@ class BankAccount extends BankAccountElement {
 
 			})
 			// Un relevé reçu par e-mail rejoint le compte actif dont l'IBAN s'imprime sur lui : deux comptes qui le
-			// portent, saisi ou repris de leur connexion, ne se départageraient pas (`\proof\BankStatementLib::getBankAccount()`)
-			->addAfterCheck('duplicate', function(?string $iban): bool {
+			// portent, saisi ou repris de leur connexion, ne se départageraient pas (`\proof\BankStatementLib::getBankAccount()`).
+			// Un IBAN jugé avant la création de sa structure (`beforeStructure`) n'a aucun compte à qui se comparer : ceux de
+			// la base connectée, s'il y en a une, sont ceux d'une autre structure
+			->addAfterCheck('duplicate', function(?string $iban, \PropertyList $l): bool {
 
-				if($iban === NULL) {
+				if($iban === NULL or $l->for === 'beforeStructure') {
 					return TRUE;
 				}
 

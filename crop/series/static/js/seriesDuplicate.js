@@ -36,23 +36,6 @@ class SeriesDuplicate {
 
 	}
 
-	// Un nom prend la hauteur de ce qu'il porte par field-sizing (series.css), que Firefox ignore
-	static sizeNames(form) {
-
-		if(CSS.supports('field-sizing', 'content')) {
-			return;
-		}
-
-		const names = Array.from(form.qsa('textarea[data-series-duplicate-field="name"]'));
-
-		names.forEach(name => name.style.height = 'auto');
-
-		const heights = names.map(name => name.scrollHeight + name.offsetHeight - name.clientHeight);
-
-		names.forEach((name, position) => name.style.height = heights[position] +'px');
-
-	}
-
 	static clamp(form, value) {
 		const interval = JSON.parse(form.dataset.interval);
 		return Math.max(interval.min, Math.min(interval.max, value));
@@ -182,14 +165,8 @@ class SeriesDuplicate {
 
 	}
 
-	// Un nom tapé ne suit plus son numéro ; vidé, il le suit de nouveau. Collé, il reste d'une seule ligne.
+	// Un nom tapé ne suit plus son numéro ; vidé, il le suit de nouveau
 	static edit(name) {
-
-		if(/[\r\n]/.test(name.value)) {
-			name.value = name.value.replace(/\s*[\r\n]+\s*/g, ' ');
-		}
-
-		this.sizeNames(name.firstParent('form'));
 
 		if(name.value.trim() === '') {
 			delete name.dataset.edited;
@@ -277,7 +254,7 @@ class SeriesDuplicate {
 		form.qsa('[data-series-duplicate-add]', button => button.classList.toggle('hide', copies.length >= parseInt(form.dataset.copies)));
 
 		// Après les croix, dont la venue resserre la colonne du nom au téléphone
-		this.sizeNames(form);
+		MainFieldWrap.size(...form.qsa('textarea[data-series-duplicate-field="name"]'));
 
 		this.renderWindow(form, Math.max(0, from), Math.min(weeks - 1, to));
 
@@ -448,27 +425,4 @@ document.delegateEventListener('click', '#series-duplicate .field-radio-group-ac
 
 document.delegateEventListener('input', '#series-duplicate textarea[data-series-duplicate-field="name"]', function() {
 	SeriesDuplicate.edit(this);
-});
-
-// Entrée dans un nom le garde, sans envoyer le formulaire
-document.delegateEventListener('keydown', '#series-duplicate textarea[data-series-duplicate-field="name"]', function(e) {
-	if(e.key === 'Enter') {
-		e.preventDefault();
-	}
-});
-
-// Un décalage refusé se dit sous sa rangée, que l'envoi depuis le pied a pu laisser hors de la vue. Son data-wrapper est en
-// display: contents (series.css) : sans boîte, Lime.Alert.revealError() ne peut pas l'y ramener.
-document.addEventListener('ajaxAfterFetch', e => {
-
-	if(e.detail.failed === false) {
-		return;
-	}
-
-	const wrapper = e.detail.trigger?.closest('#series-duplicate')?.querySelector('.form-error-wrapper');
-
-	if(wrapper?.matches('.series-duplicate-shift')) {
-		wrapper.qs('.series-duplicate-refusal').scrollIntoView({block: 'center'});
-	}
-
 });

@@ -49,17 +49,7 @@ class JsEvalInputSentinelTest extends \dev\SentinelTest {
 	 * Opérandes relevés par fichier, chacun avec sa raison. Une ligne de plus échoue en nommant ses
 	 * lignes, une de moins demande de baisser.
 	 */
-	const JS_EVAL_INPUTS = [
-		// `$data->index = POST('index')` dans l'action `addAllocate` de cashflow.p.php, collé dans
-		// `Cashflow.updateNewOperationLine()`. Exploitable par la personne connectée seule : le POST
-		// forgé d'un autre site part sans cookie (`SameSite=Lax`) ou se refuse sur son origine
-		// (`SessionLib::checkOrigin()`). À lire en `'int'`, comme l'action `assetField` d'operation.p.php.
-		'accounting/bank/view/cashflow.v.php' => 1,
-		// `$data->index = POST('index')` dans l'action `addOperation` d'operation.p.php, collé dans
-		// `Operation.preFillNewOperation()` et `OperationAmount.fillRemainder()`. Même exposition, même
-		// correction.
-		'accounting/journal/view/operation.v.php' => 2,
-	];
+	const JS_EVAL_INPUTS = [];
 
 	public function init() {
 

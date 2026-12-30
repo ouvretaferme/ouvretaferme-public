@@ -6,8 +6,9 @@ namespace toolbox;
  * 29/09). Une barre de recherche en jetons, une famille par critère, puis la liste des produits
  * rangés par substance active.
  *
- * Le même écran a deux entrées : la boîte à outils d'une structure, et la rubrique Outils de la
- * communauté (lot L5b de communaute), qui le sert sans structure. `$page` est la page qui répond aux
+ * Le même écran a deux entrées : l'onglet Produits du registre phytosanitaire d'une structure, sous la liste de ses
+ * produits (demande du 19/12/2026), et la rubrique Outils de la communauté (lot L5b de communaute), qui le sert sans
+ * structure. `$page` est la page qui répond aux
  * suggestions et à la fiche, `$home` l'adresse de la liste quand elle n'est pas celle d'une structure,
  * et `$add` dit si la fiche propose d'ajouter le produit à ceux de la structure : la communauté
  * n'écrit rien, même pour un compte qui gère sa ferme.
@@ -23,14 +24,31 @@ class CatalogUi {
 		\Asset::css('work', 'routine.css');
 	}
 
+	/**
+	 * Le catalogue d'une structure s'ouvre dans l'onglet Produits du registre pour qui gère ses produits
+	 * (`work\ToolUi::urlManage()`). Un autre membre garde l'ancienne adresse, qui le sert seul : l'onglet lui est fermé.
+	 */
 	public static function url(\structure\Structure $eStructure, array $filters = [], array $changes = []): string {
 
-		$url = ToolUi::url($eStructure).'/produits';
+		$url = $eStructure->canManage() ? \work\ToolUi::urlManage($eStructure, 'phyto') : self::urlAlone($eStructure);
 
-		$query = self::getQuery($filters, $changes);
+		return self::addQuery($url, self::getQuery($filters, $changes));
 
-		return ($query === []) ? $url : $url.'?'.http_build_query($query);
+	}
 
+	/**
+	 * L'onglet Produits, avec les paramètres d'une adresse du catalogue tels qu'ils sont arrivés.
+	 */
+	public static function urlManage(\structure\Structure $eStructure, array $query): string {
+		return self::addQuery(\work\ToolUi::urlManage($eStructure, 'phyto'), $query);
+	}
+
+	protected static function urlAlone(\structure\Structure $eStructure): string {
+		return ToolUi::url($eStructure).'/produits';
+	}
+
+	protected static function addQuery(string $url, array $query): string {
+		return ($query === []) ? $url : $url.(str_contains($url, '?') ? '&' : '?').http_build_query($query);
 	}
 
 	/**
@@ -42,9 +60,7 @@ class CatalogUi {
 			return self::url($eStructure, $filters, $changes);
 		}
 
-		$query = self::getQuery($filters, $changes);
-
-		return ($query === []) ? $this->home : $this->home.'?'.http_build_query($query);
+		return self::addQuery($this->home, self::getQuery($filters, $changes));
 
 	}
 
@@ -87,11 +103,12 @@ class CatalogUi {
 	}
 
 	/**
-	 * La roue ne porte que ce que `ToolUi` donne à tout outil : la recherche n'a ni réglage ni ajout.
+	 * Le catalogue servi seul, à qui l'onglet Produits du registre est fermé : sorti de la Boite à outils, il n'a plus
+	 * d'étoile à épingler.
 	 */
-	public function getHeader(\structure\Structure $eStructure, array $toolsFavorite): string {
+	public function getHeader(): string {
 
-		return new ToolUi()->getHeader($eStructure, ToolboxSetting::TOOL_CATALOG, $toolsFavorite, menu: '');
+		return \main\DesignUi::getPageHeader(s("Catalogue E-Phy"));
 
 	}
 
@@ -105,8 +122,8 @@ class CatalogUi {
 			title: s("Le catalogue E-Phy"),
 			word: s("catalogue E-Phy"),
 			content: '<p>'.s("Cherchez dans le catalogue des produits phytosanitaires autorisés en France ceux qui conviennent à vos cultures.").'</p>',
-			buttons: '<a href="'.self::url($eStructure).'?open" class="btn btn-primary btn-xl">'.s("Ouvrir la recherche").'</a>',
-			friend: 'grenouille-verte',
+			buttons: '<a href="'.self::urlAlone($eStructure).'?open" class="btn btn-primary btn-xl">'.s("Ouvrir la recherche").'</a>',
+			friend: 'flacon-loupe',
 			tools: [
 				['flower1', s("Par espèce et par cible"), s("les produits autorisés contre une maladie ou un ravageur"), 'production'],
 				['capsule', s("Par produit ou par substance"), s("les doses et le délai avant récolte"), 'production'],
@@ -117,13 +134,25 @@ class CatalogUi {
 
 	}
 
-	public function get(\structure\Structure $eStructure, array $filters, array $products, int $page): string {
+	/**
+	 * `$titled` pose le catalogue sous un titre, dans l'onglet Produits du registre, à la suite des produits de la
+	 * structure : le nombre de produits trouvés passe alors un niveau en dessous. La recherche et le filtre bio forment
+	 * la barre de boutons de l'écran, comme la recherche et les téléchargements du carnet (`TreatmentUi::getNav()`). Le
+	 * filtre, plus large qu'un geste, laisserait le champ à son plancher sous le plafond de la recherche, vide comme
+	 * rempli : la barre est large (`wide`) et le filtre tient le bord droit du tableau, comme celle des Interventions du
+	 * planning.
+	 */
+	public function get(\structure\Structure $eStructure, array $filters, array $products, int $page, bool $titled = FALSE): string {
 
 		$h = '<div id="catalog">';
 
-			$h .= \main\DesignUi::getChips($this->getSearch($eStructure, $filters).$this->getOrganicFilter($eStructure, $filters));
+			if($titled) {
+				$h .= '<h2>'.s("Catalogue E-Phy").'</h2>';
+			}
 
-			$h .= $this->getProducts($eStructure, $filters, $products, $page);
+			$h .= \main\DesignUi::getGesturesBar('', $this->getSearch($eStructure, $filters), $this->getOrganicFilter($eStructure, $filters), wide: TRUE);
+
+			$h .= $this->getProducts($eStructure, $filters, $products, $page, $titled);
 
 		$h .= '</div>';
 
@@ -182,7 +211,7 @@ class CatalogUi {
 			tokens: $tokens,
 			placeholder: ($tokens === []) ? s("Espèce, cible, produit...") : '',
 			clear: $this->urlList($eStructure, $filters, ['plant' => NULL, 'target' => NULL, 'function' => NULL, 'product' => NULL]),
-			class: 'util-omnibox-md',
+			class: 'util-omnibox-lg',
 			singleByGroup: TRUE
 		);
 
@@ -206,24 +235,28 @@ class CatalogUi {
 	 * deux substances paraît dans les deux groupes ; le titre, lui, le compte une fois. La colonne du
 	 * logo AB reste là quand le filtre bio est posé, où elle est pleine : c'est avec « Tous les
 	 * produits » qu'elle distingue, et un tableau qui perd une colonne selon un filtre se relit mal.
-	 * Sous 576 px, les usages passent sous le nom du produit plutôt que de disparaître.
+	 * Sous 768 px, chaque ligne devient une carte (`util-table-stack`) de deux rangées : le nom du produit, avec le logo AB
+	 * et la zone non traitée à son bout, puis l'usage, la dose et le délai, sous leurs intitulés, que la tête garde une fois
+	 * pour toute la liste.
 	 */
-	protected function getProducts(\structure\Structure $eStructure, array $filters, array $products, int $page): string {
+	protected function getProducts(\structure\Structure $eStructure, array $filters, array $products, int $page, bool $titled): string {
 
 		if($products['count'] === 0) {
 			return $this->getEmpty($eStructure, $filters);
 		}
 
-		$h = '<h2 class="mt-2">'.p("{value} produit", "{value} produits", $products['count']).'</h2>';
+		$level = $titled ? 'h3' : 'h2';
 
-		$h .= '<div class="util-table util-table-hover catalog-products">';
+		$h = '<'.$level.' class="mt-2">'.p("{value} produit", "{value} produits", $products['count']).'</'.$level.'>';
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Produit").'</div>';
-				$h .= '<div></div>';
-				$h .= '<div class="hide-xs-down">'.s("Usage").'</div>';
-				$h .= '<div class="text-end">'.s("Dose").'</div>';
-				$h .= '<div class="text-end">'.s("Avant récolte").'</div>';
+		$h .= '<div class="util-table util-table-hover util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up catalog-products">';
+
+			$h .= '<div class="util-table-head catalog-products-head">';
+				$h .= '<div class="util-table-stack-headed-subject catalog-products-name">'.s("Produit").'</div>';
+				$h .= '<div class="util-table-stack-table-only"></div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Usage").'</div>';
+				$h .= '<div class="text-end catalog-products-dose">'.s("Dose").'</div>';
+				$h .= '<div class="text-end catalog-products-delay">'.s("Avant récolte").'</div>';
 			$h .= '</div>';
 
 			foreach($products['groups'] as $group) {
@@ -283,7 +316,7 @@ class CatalogUi {
 			'plant' => $ePlant->empty() ? NULL : s("Tous les produits sur {value}", encode(self::lowerFirst($ePlant['name']))),
 			'target' => ($target === NULL) ? NULL : s("Tous les produits contre {value}", encode($target)),
 			'function' => ($filters['function'] === NULL) ? NULL : s("Tous les produits de la fonction {value}", encode(self::lowerFirst($filters['function']))),
-			'product' => $filters['product']->empty() ? NULL : s("Tous les usages de {value}", encode($filters['product']->getDisplayName())),
+			'product' => $filters['product']->empty() ? NULL : s("Tous les usages du produit {value}", encode($filters['product']->getDisplayName())),
 		];
 
 		$alone = array_filter($alone, fn($label) => $label !== NULL);
@@ -320,65 +353,101 @@ class CatalogUi {
 	protected function getProductRows(\structure\Structure $eStructure, array $filters, \reference\Phyto $ePhyto): string {
 
 		$rows = [];
+		$other = $ePhyto['cropsOther'];
 
-		// Une zone non traitée commune à tous les usages se dit une fois, sous le nom du produit.
-		$zntWater = fn(array $values) => ($ePhyto['zntWaterShared'] === NULL) ? self::getZntWater($values) : NULL;
+		// La zone non traitée se dit une fois, sous le nom du produit : celle que tous ses usages partagent, ou celle de son
+		// seul rang, en plage quand elle varie. Elle passe sur les rangs quand il y en a plusieurs et que les usages n'ont pas
+		// tous la même, un usage sans zone comptant pour différent.
+		if($ePhyto['zntWaterShared'] !== NULL) {
+			$zntWaters = [$ePhyto['zntWaterShared'], $ePhyto['zntWaterShared']];
+		} else if($ePhyto['crops'] === []) {
+			$zntWaters = $other['zntWaters'];
+		} else if(count($ePhyto['crops']) === 1 and $other['names'] === []) {
+			$zntWaters = $ePhyto['crops'][0]['zntWaters'];
+		} else {
+			$zntWaters = NULL;
+		}
+
+		$zntWater = fn(array $values) => ($zntWaters === NULL) ? self::getZntWater($values) : NULL;
 
 		foreach($ePhyto['crops'] as $crop) {
+
+			$targets = self::getCropTargets($filters, $crop);
+
 			$rows[] = [
-				'usage' => self::getCrop($filters, $crop),
-				'targets' => self::getCropTargets($filters, $crop),
+				'image' => self::getCropVignette($filters, $crop),
+				// Le premier rang a le nom du produit : un suivant sans cible ne dirait plus de quelle culture est sa dose.
+				'usage' => self::getCrop($filters, $crop, isNamed: ($rows !== [] and $targets === NULL)),
+				'targets' => $targets,
 				'muted' => FALSE,
 				'secondary' => self::getCropSecondary($filters, $crop, $zntWater($crop['zntWaters'])),
 				'dose' => self::getDoses($crop['doses']),
 				'harvestDelay' => self::getHarvestDelays($crop['harvestDelays']),
 			];
-		}
 
-		$other = $ePhyto['cropsOther'];
+		}
 
 		if($other['names'] !== []) {
 
 			$names = implode(' · ', array_map(fn($name) => encode(mb_strtolower(mb_substr($name, 0, 1)).mb_substr($name, 1)), $other['names']));
 
 			$rows[] = [
+				'image' => NULL,
 				'usage' => ($rows === []) ? s("Sur {crops}", ['crops' => $names]) : s("Aussi sur {crops}", ['crops' => $names]),
 				'targets' => NULL,
 				'muted' => TRUE,
 				'secondary' => $zntWater($other['zntWaters']),
-				'dose' => '<span class="util-annotation">'.self::getDoses($other['doses']).'</span>',
-				'harvestDelay' => '<span class="util-annotation">'.self::getHarvestDelays($other['harvestDelays']).'</span>',
+				'dose' => ($other['doses'] === []) ? '' : '<span class="util-annotation">'.self::getDoses($other['doses']).'</span>',
+				'harvestDelay' => ($other['harvestDelays'] === []) ? '' : '<span class="util-annotation">'.self::getHarvestDelays($other['harvestDelays']).'</span>',
 			];
 
 		}
 
+		$url = $this->urlProduct($eStructure, $ePhyto, $filters);
+
 		$h = '';
+
+		// Chaque ligne du produit est le lien de sa fiche, comme les rangs des sujets suivis (FollowUi::getList()) : dans
+		// une grille, le socle ne donne survol au bureau et chevron en carte qu'à un rang qui est lui-même un lien, et non
+		// à un rang couvert par util-link-cover. Seule la première se prend au clavier, pour ne pas y faire passer
+		// plusieurs fois le même produit. Les lignes d'un même produit forment un groupe, tenu par sa bande.
+		$count = count($rows);
 
 		foreach($rows as $position => $row) {
 
-			$h .= '<div class="util-table-row">';
-				$h .= '<div>';
+			if($count === 1) {
+				$group = '';
+			} else if($position === 0) {
+				$group = ' util-table-group';
+			} else {
+				$group = ' util-table-group-sub';
+			}
+
+			$organic = ($position === 0 and $ePhyto['organic']) ? \structure\StructureUi::getOrganicLogo(\structure\Structure::YES, '1.25rem') : '';
+
+			$h .= '<a href="'.$url.'" class="util-table-row catalog-products-row'.$group.'"'.(($position === 0) ? '' : ' tabindex="-1"').'>';
+				$h .= '<div class="util-list-subject catalog-products-name">';
 					if($position === 0) {
-						$h .= '<a href="'.$this->urlProduct($eStructure, $ePhyto, $filters).'">'.encode($ePhyto->getDisplayName()).'</a>';
-						if($ePhyto['biocontrol']) {
-							$h .= ' <span class="badge badge-outline badge-success">'.s("Biocontrôle").'</span>';
-						}
-						if($ePhyto['tool'] !== NULL) {
-							$h .= ' <span class="badge badge-neutral">'.s("Dans vos produits").'</span>';
-						}
-						if($ePhyto['zntWaterShared'] !== NULL) {
-							$h .= self::getAnnotation(self::getZntWater([$ePhyto['zntWaterShared'], $ePhyto['zntWaterShared']]));
+						$h .= '<span>';
+							$h .= encode($ePhyto->getDisplayName());
+							if($ePhyto['biocontrol']) {
+								$h .= ' <span class="badge badge-outline badge-success">'.s("Biocontrôle").'</span>';
+							}
+							if($ePhyto['tool'] !== NULL) {
+								$h .= ' <span class="badge badge-neutral">'.s("Dans vos produits").'</span>';
+							}
+						$h .= '</span>';
+						$h .= '<span class="catalog-products-mark util-table-stack-card-only">'.$organic.'</span>';
+						if($zntWaters !== NULL) {
+							$h .= self::getAnnotation(self::getZntWater($zntWaters), 'catalog-products-znt');
 						}
 					}
-					// Sous 576 px, l'usage passe sous le nom en texte discret : ce qu'il porte d'atténué y
-					// reste à la même taille, sans annotation dans l'annotation.
-					$h .= '<div class="util-annotation hide-sm-up">'.$row['usage'].(($row['targets'] === NULL) ? '' : ' '.$row['targets']).(($row['secondary'] === NULL) ? '' : '<div>'.$row['secondary'].'</div>').'</div>';
 				$h .= '</div>';
-				$h .= '<div>'.(($position === 0 and $ePhyto['organic']) ? \structure\StructureUi::getOrganicLogo(\structure\Structure::YES, '1.25rem') : '').'</div>';
-				$h .= '<div class="hide-xs-down">'.($row['muted'] ? self::getAnnotation($row['usage'].(($row['secondary'] === NULL) ? '' : '<div>'.$row['secondary'].'</div>')) : $row['usage'].(($row['targets'] === NULL) ? '' : ' <span class="util-annotation">'.$row['targets'].'</span>').self::getAnnotation($row['secondary'])).'</div>';
-				$h .= '<div class="text-end">'.$row['dose'].'</div>';
-				$h .= '<div class="text-end">'.$row['harvestDelay'].'</div>';
-			$h .= '</div>';
+				$h .= '<div class="util-table-stack-table-only">'.$organic.'</div>';
+				$h .= '<div class="catalog-products-usage">'.($row['muted'] ? self::getAnnotation($row['usage'].(($row['secondary'] === NULL) ? '' : '<div>'.$row['secondary'].'</div>')) : self::getCropLine($filters, $row['image'], $row['usage'].(($row['targets'] === NULL) ? '' : ' <span class="util-annotation catalog-products-targets">'.$row['targets'].'</span>').self::getAnnotation($row['secondary']))).'</div>';
+				$h .= '<div class="text-end catalog-products-dose">'.$row['dose'].'</div>';
+				$h .= '<div class="text-end catalog-products-delay">'.$row['harvestDelay'].'</div>';
+			$h .= '</a>';
 
 		}
 
@@ -387,19 +456,23 @@ class CatalogUi {
 	}
 
 	/**
-	 * Une culture de la structure, vignette en tête ; getCropTargets() écrit ses cibles, que la ligne
-	 * atténue à sa suite : « contre » sans cible posée, « aussi contre » avec, la cible posée ne se
-	 * répétant pas. Quand une espèce est cherchée, c'est elle que la ligne nomme, et la culture E-Phy
-	 * qui la couvre passe dessous (« mais du tout pourquoi on a pas le picto de l'ail ? », le 29/09),
-	 * sauf si elle la nomme déjà ; getCropSecondary() l'écrit.
+	 * Le nom d'une culture de la structure ; getCropVignette() écrit sa vignette, que getCropLine() pose devant la ligne
+	 * entière. getCropTargets() écrit ses cibles, que la ligne atténue à sa suite : « contre » sans cible posée,
+	 * « aussi contre » avec, la cible posée ne se répétant pas. Quand une espèce est cherchée, c'est elle que la ligne
+	 * nomme, et la culture E-Phy qui la couvre passe dessous (« mais du tout pourquoi on a pas le picto de l'ail ? »,
+	 * le 29/09), sauf si elle la nomme déjà ; getCropSecondary() l'écrit. Au téléphone, l'espèce cherchée ne se répète pas à
+	 * chaque rang : la recherche, au-dessus de la liste, la nomme. `$isNamed` la garde sur un rang dont la dose ne se
+	 * lirait pas sans elle.
 	 */
-	protected static function getCrop(array $filters, array $crop): string {
+	protected static function getCrop(array $filters, array $crop, bool $isNamed): string {
 
 		$ePlant = $filters['plant'];
 
-		return $ePlant->notEmpty() ?
-			self::getCropVignette($ePlant['fqn']).encode($ePlant['name']) :
-			self::getCropVignette($crop['plant']).encode($crop['name']);
+		if($ePlant->empty()) {
+			return encode($crop['name']);
+		}
+
+		return $isNamed ? encode($ePlant['name']) : '<span class="util-table-stack-table-only">'.encode($ePlant['name']).'</span>';
 
 	}
 
@@ -434,16 +507,34 @@ class CatalogUi {
 	}
 
 	/**
-	 * La vignette de l'espèce devant le nom de sa culture. Une culture sans dessin en garde la place,
-	 * pour que les noms s'alignent d'une ligne à l'autre de la colonne.
+	 * La vignette de l'espèce que nomme la ligne. Une culture sans dessin en garde la place, pour que les noms
+	 * s'alignent d'une ligne à l'autre de la colonne.
 	 */
-	protected static function getCropVignette(?string $plant): string {
+	protected static function getCropVignette(array $filters, array $crop): string {
+
+		$ePlant = $filters['plant'];
+		$plant = $ePlant->notEmpty() ? $ePlant['fqn'] : $crop['plant'];
 
 		if(\plant\PlantUi::hasVignette($plant) === FALSE) {
-			return '<span class="catalog-vignette-place"></span> ';
+			return '<span class="catalog-vignette-place"></span>';
 		}
 
-		return \plant\PlantUi::getVignette(new \plant\Plant(['fqn' => $plant]), '1.25rem').' ';
+		return \plant\PlantUi::getVignette(new \plant\Plant(['fqn' => $plant]), '1.25rem');
+
+	}
+
+	/**
+	 * Une ligne d'usage : sa vignette, quand elle en a une, et son texte dans une seule colonne à côté d'elle.
+	 * Le texte seul pour la ligne des autres cultures. `catalog-products-searched` retire au téléphone la vignette de
+	 * l'espèce cherchée, avec son nom (getCrop()).
+	 */
+	protected static function getCropLine(array $filters, ?string $image, string $content): string {
+
+		if($image === NULL) {
+			return $content;
+		}
+
+		return \main\DesignUi::getVignette('div', $image, '<div>'.$content.'</div>', class: $filters['plant']->notEmpty() ? 'catalog-products-searched' : '');
 
 	}
 
@@ -463,9 +554,8 @@ class CatalogUi {
 
 		$values = [];
 
-		// L'unité ne se coupe pas, comme dans la fiche (RoutineUi::getDose()).
 		foreach($doses as $unit => [$min, $max]) {
-			$values[] = self::getRange($min, $max, '', ($unit === '') ? '' : ' '.\work\RoutineUi::getDoseUnit($unit));
+			$values[] = self::getRange($min, $max, \work\RoutineUi::getDose($max, $unit));
 		}
 
 		return implode('<br/>', $values);
@@ -484,15 +574,16 @@ class CatalogUi {
 
 		[$min, $max] = $values;
 
-		return s("ZNT aquatique {value}", ['value' => self::getRange($min, $max, ' m')]);
+		return s("ZNT aquatique {value}", ['value' => self::getRange($min, $max, '<span class="util-unit">'.s("{value} m", \util\TextUi::number($max, NULL)).'</span>')]);
 
 	}
 
 	// Un complément en texte discret, sous la valeur qu'il complète.
-	protected static function getAnnotation(?string $value): string {
-		return ($value === NULL) ? '' : '<div class="util-annotation">'.$value.'</div>';
+	protected static function getAnnotation(?string $value, string $class = ''): string {
+		return ($value === NULL) ? '' : '<div class="util-annotation '.$class.'">'.$value.'</div>';
 	}
 
+	// Un délai ne se coupe pas : « 35 à » seul au-dessus de « 56 jours » se lirait comme une valeur manquante.
 	protected static function getHarvestDelays(array $delays): string {
 
 		if($delays === []) {
@@ -501,26 +592,21 @@ class CatalogUi {
 
 		[$min, $max] = $delays;
 
-		return self::getRange($min, $max, ' '.p("jour", "jours", $max));
+		return '<span class="util-unit">'.self::getRange($min, $max, p("{value} jour", "{value} jours", $max)).'</span>';
 
 	}
 
 	/**
-	 * La dernière valeur ne se sépare pas de `$bound`, le début de son unité ; `$free` la suit sans
-	 * contrainte. Une plage peut passer à la ligne après « à » (« 3,3 à » puis « 12,5 L/ha »), sans
-	 * quoi la colonne déborde à 360 px.
+	 * Une plage, ou sa seule valeur quand elle n'en a qu'une. `$last` est `$max` avec son unité, d'un seul tenant : la
+	 * plage ne passe à la ligne qu'après « à » (« 3,3 à », puis « 12,5 L/ha »).
 	 */
-	protected static function getRange(float $min, float $max, string $bound, string $free = ''): string {
-
-		$last = ($bound === '') ?
-			\util\TextUi::number($max, NULL).$free :
-			'<span class="util-unit">'.\util\TextUi::number($max, NULL).$bound.'</span>'.$free;
+	protected static function getRange(float $min, float $max, string $last): string {
 
 		if($min === $max) {
 			return $last;
 		}
 
-		return s("{min} à {max}", ['min' => \util\TextUi::number($min, NULL), 'max' => $last]);
+		return s("{min} à {max}", ['min' => \work\RoutineUi::getDoseNumber($min), 'max' => $last]);
 
 	}
 
@@ -603,7 +689,8 @@ class CatalogUi {
 
 			// Un produit est un matériel, que seul `work\Tool::canWrite()` crée.
 			$h .= '<div class="mb-2">';
-				$h .= '<a href="/work/tool:create?'.http_build_query(['structure' => $eStructure['id'], 'routineName' => 'phyto', 'amm' => $ePhyto['amm']]).'" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter à mes produits").'</a>';
+				// Coloré comme « Nouveau produit » de l'onglet Produits, où la fiche s'ouvre (`DesignUi::getCreateButton()`).
+				$h .= \main\DesignUi::getCreateButton('/work/tool:create?'.http_build_query(['structure' => $eStructure['id'], 'routineName' => 'phyto', 'amm' => $ePhyto['amm']]), s("Ajouter à mes produits"));
 			$h .= '</div>';
 
 		}
@@ -645,9 +732,8 @@ class CatalogUi {
 			}
 
 			if($ePhyto['zntShared']->notEmpty()) {
-				$znt = \work\RoutineUi::getZnt($ePhyto['zntShared'], prefix: FALSE);
 				$h .= '<dt>'.s("Zones non traitées").'</dt>';
-				$h .= '<dd>'.mb_strtoupper(mb_substr($znt, 0, 1)).mb_substr($znt, 1).'</dd>';
+				$h .= '<dd>'.\work\RoutineUi::getZnt($ePhyto['zntShared'], prefix: FALSE).'</dd>';
 			}
 
 			if($ePhyto['applicationsShared']->notEmpty()) {

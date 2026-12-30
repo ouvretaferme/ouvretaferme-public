@@ -30,6 +30,8 @@ class AggregatorLib {
 		'importForAccount',
 	];
 
+	private const RETRY_TIMEOUT = 86400;
+
 	private static ?array $aggregator = NULL;
 
 	/**
@@ -37,50 +39,7 @@ class AggregatorLib {
 	 */
 	public static function getAggregator(): array {
 
-		return self::$aggregator ??= self::check(self::notify('getAggregator'));
-
-	}
-
-	/**
-	 * Refuse deux services, une opération que OPERATIONS ne connaît pas et une opération manquante.
-	 * Pure, pour être éprouvée sur des déclarations construites par un test sans toucher au registre
-	 * chargé.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one bank aggregator can be declared, '.count($declarations).' are');
-		}
-
-		$aggregator = first($declarations);
-
-		foreach($aggregator as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Bank aggregator operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Bank aggregator operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $aggregator) === FALSE) {
-				throw new \Exception('Bank aggregator operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $aggregator;
+		return self::$aggregator ??= self::notifyService('getAggregator', self::OPERATIONS);
 
 	}
 
@@ -100,6 +59,23 @@ class AggregatorLib {
 		$aggregator = self::getAggregator();
 
 		return $aggregator === [] ? [] : $aggregator['getAspspNames']($country);
+
+	}
+
+	/**
+	 * Réserve la relance d'un compte à l'affichage de ses opérations, une par jour, qu'elle aboutisse ou non : un import
+	 * en échec ou sans opération n'en laisse aucune trace, et chaque affichage attendrait la banque. « Actualiser »
+	 * reste ouvert.
+	 */
+	public static function reserveRetry(\structure\Structure $eStructure, BankAccount $eBankAccount): bool {
+
+		return \Cache::redis()->add(self::getRetryKey($eStructure, $eBankAccount), 1, self::RETRY_TIMEOUT);
+
+	}
+
+	public static function getRetryKey(\structure\Structure $eStructure, BankAccount $eBankAccount): string {
+
+		return 'bank-aggregator-retry-'.$eStructure['id'].'-'.$eBankAccount['id'];
 
 	}
 

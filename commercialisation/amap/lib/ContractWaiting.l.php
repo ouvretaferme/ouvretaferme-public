@@ -5,9 +5,22 @@ class ContractWaitingLib extends ContractWaitingCrud {
 
 	/**
 	 * Ce que `countByContract()` lit d'une ligne : de quoi dire si une offre court, et du contrat ce qui
-	 * compte ses places. La liste des AMAP du producteur ne dit qu'un nombre, pas qui attend.
+	 * compte ses places et dit si elles se proposent encore. La liste des AMAP du producteur ne dit qu'un
+	 * nombre, pas qui attend.
 	 */
-	private const COUNT_SELECTION = ['id', 'status', 'offeredUntil', 'contract' => ['name', 'producer', 'places']];
+	private static function getCountSelection(): array {
+
+		return [
+			'id', 'status', 'offeredUntil',
+			'contract' => [
+				'name', 'producer', 'places',
+				'startAt', 'endAt',
+				'subscriptionEndAt', 'subscriptionEndClosesOrder', 'subscriptionDelay', 'subscriptionLate',
+				'productsDisabled' => ContractProductLib::delegateDisabled()
+			]
+		];
+
+	}
 
 	/**
 	 * Rien ne se poste : le contrat vient de la porte, l'adhérent du compte connecté, et la date
@@ -87,9 +100,7 @@ class ContractWaitingLib extends ContractWaitingCrud {
 
 		ContractWaiting::model()->beginTransaction();
 
-			Contract::model()
-				->whereId($e['contract'])
-				->getForUpdate();
+			Contract::model()->lockForUpdate($e['contract']);
 
 			// Pas de `return` avant le `commit()` : il laisserait le compteur de transactions à 1 et le
 			// COMMIT ne partirait jamais.
@@ -112,9 +123,9 @@ class ContractWaitingLib extends ContractWaitingCrud {
 	 * souscrit : il est écarté comme la carte de l'adhérent l'écarterait, par `acceptCreate()`.
 	 *
 	 * À appeler dans la transaction de l'acceptation, après l'adhésion : sans elle, la porte refuse
-	 * tout (`membershipMissing`). Cette transaction a pris le verrou des contrats demandés en
-	 * première instruction (`MembershipRequestLib::accept()`), donc la ligne active que la porte relit
-	 * est celle d'après toute inscription concurrente.
+	 * tout (`membershipMissing`). Cette transaction a pris, avant toute lecture, le verrou de l'AMAP
+	 * puis celui des contrats demandés (`MembershipRequestLib::accept()`), donc la ligne active que la
+	 * porte relit est celle d'après toute inscription concurrente.
 	 */
 	public static function createByMembershipRequest(MembershipRequest $eMembershipRequest, \selling\Customer $eCustomer): void {
 
@@ -208,9 +219,7 @@ class ContractWaitingLib extends ContractWaitingCrud {
 
 		return self::applyActive(ContractWaiting::model())
 			->select(ContractWaiting::getSelection())
-			->whereContract('IN', new ContractModel()
-				->select('id')
-				->whereStatus(Contract::OPEN)
+			->whereContract('IN', self::applyContract(new ContractModel())
 				->whereProducer('IN', new ProducerModel()
 					->select('id')
 					->whereAmap($eStructureAmap)
@@ -234,9 +243,7 @@ class ContractWaitingLib extends ContractWaitingCrud {
 
 		return self::applyActive(ContractWaiting::model())
 			->select($properties ?: ContractWaiting::getSelection())
-			->whereContract('IN', new ContractModel()
-				->select('id')
-				->whereStatus(Contract::OPEN)
+			->whereContract('IN', self::applyContract(new ContractModel())
 				->whereProducer('IN', $cProducer)
 				->getSql())
 			->sort(['listedAt' => SORT_ASC, 'id' => SORT_ASC])
@@ -330,8 +337,10 @@ class ContractWaitingLib extends ContractWaitingCrud {
 	/**
 	 * Le socle de `getPlaces()`, ce qui se compte sans dater ni nommer : par contrat de ces listes,
 	 * dans leur ordre de passage, ses places libres (`placesLeft`), ceux qui attendent sans offre
-	 * (`listed`) et les offres en cours (`offered`). Il ne lit de chaque ligne que son statut, son
-	 * échéance et son contrat (`COUNT_SELECTION`), et `eContract` sert à `getPlaces()` pour dater la place.
+	 * (`listed`) et les offres en cours (`offered`). Une place qui ne peut plus se proposer
+	 * (`Contract::getOfferClosed()`) n'attend aucun geste et ne se compte pas. Il ne lit de chaque ligne que
+	 * son statut, son échéance et son contrat (`getCountSelection()`), et `eContract` sert à `getPlaces()` pour
+	 * dater la place.
 	 */
 	private static function countByContract(\Collection $cContractWaiting): array {
 
@@ -360,7 +369,9 @@ class ContractWaitingLib extends ContractWaitingCrud {
 		}
 
 		foreach($contracts as $contractId => $contract) {
-			$contracts[$contractId]['placesLeft'] = SubscriptionLib::getPlacesLeft($contract['eContract']);
+			$contracts[$contractId]['placesLeft'] = ($contract['eContract']->getOfferClosed() === NULL)
+				? SubscriptionLib::getPlacesLeft($contract['eContract'])
+				: 0;
 		}
 
 		return $contracts;
@@ -393,7 +404,7 @@ class ContractWaitingLib extends ContractWaitingCrud {
 			$eProducer['placesToOffer'] = 0;
 		}
 
-		foreach(self::filterOfferable(self::countByContract(self::getActiveByProducers($cProducer, self::COUNT_SELECTION))) as $contract) {
+		foreach(self::filterOfferable(self::countByContract(self::getActiveByProducers($cProducer, self::getCountSelection()))) as $contract) {
 			$cProducer[$contract['producer']]['placesToOffer'] += $contract['offerable'];
 		}
 
@@ -422,7 +433,9 @@ class ContractWaitingLib extends ContractWaitingCrud {
 	public static function countActiveByContract(Contract $eContract): int {
 
 		return self::applyActive(ContractWaiting::model())
-			->whereContract($eContract)
+			->whereContract('IN', self::applyContract(new ContractModel())
+				->whereId($eContract)
+				->getSql())
 			->count();
 
 	}
@@ -437,6 +450,37 @@ class ContractWaitingLib extends ContractWaitingCrud {
 			->whereContract($eContract)
 			->whereCustomer('NOT IN', $cCustomerHolder, if: $cCustomerHolder->notEmpty())
 			->count();
+
+	}
+
+	/**
+	 * `countOffersByContract()` pour chacun de ces contrats, sans client à écarter : zéro pour un contrat
+	 * sans offre en cours.
+	 *
+	 * @return array<int, int>
+	 */
+	public static function countOffersByContracts(\Collection $cContract): array {
+
+		$offers = array_fill_keys($cContract->getIds(), 0);
+
+		if($offers === []) {
+			return $offers;
+		}
+
+		$cContractWaiting = ContractWaiting::whereOfferRunning(ContractWaiting::model())
+			->select([
+				'contract',
+				'offers' => new \Sql('COUNT(*)', 'int')
+			])
+			->whereContract('IN', $cContract)
+			->group('contract')
+			->getCollection();
+
+		foreach($cContractWaiting as $eContractWaiting) {
+			$offers[$eContractWaiting['contract']['id']] = $eContractWaiting['offers'];
+		}
+
+		return $offers;
 
 	}
 
@@ -475,6 +519,7 @@ class ContractWaitingLib extends ContractWaitingCrud {
 		$cContractWaiting = self::applyActive(ContractWaiting::model())
 			->select(ContractWaiting::getSelection())
 			->whereCustomer($eCustomer)
+			->whereContract('IN', self::applyContract(new ContractModel())->getSql())
 			->sort(['listedAt' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection(NULL, NULL, 'id');
 
@@ -556,19 +601,60 @@ class ContractWaitingLib extends ContractWaitingCrud {
 	/**
 	 * Quitter la liste : la ligne reste, pour l'historique, et les suivants avancent d'un rang. Quitter
 	 * pendant qu'une place est proposée la rend, comme la refuser.
+	 *
+	 * L'écriture n'atteint que la ligne encore dans l'état lu, comme `offer()` et `expire()` : une offre,
+	 * une échéance ou une signature passée entre la lecture et l'écriture garde sa sortie, et la place
+	 * ne s'annonce pas deux fois.
+	 *
+	 * @return bool la ligne a-t-elle quitté la liste par cet appel
 	 */
-	public static function leave(ContractWaiting $e): void {
+	public static function leave(ContractWaiting $e): bool {
 
 		$offered = $e->isOfferRunning();
+
+		$mContractWaiting = ContractWaiting::model()->select(['status', 'leftAt']);
+
+		if($offered) {
+			ContractWaiting::whereOfferRunning($mContractWaiting);
+		} else {
+			$mContractWaiting->whereStatus(ContractWaiting::LISTED);
+		}
 
 		$e['status'] = ContractWaiting::LEFT;
 		$e['leftAt'] = \Clock::datetime();
 
-		self::update($e, ['status', 'leftAt']);
+		$left = ($mContractWaiting->update($e) > 0);
 
-		if($offered) {
+		if($left and $offered) {
 			self::notifyPlace($e['contract']);
 		}
+
+		return $left;
+
+	}
+
+	/**
+	 * Les contrats de cette AMAP dont une place est proposée à la personne connectée. Elle y souscrit jusqu'au soir
+	 * de son offre, même les souscriptions closes (`Subscription::canSubscribe()`).
+	 */
+	public static function getContractsOffered(\structure\Structure $eStructureAmap): array {
+
+		$eUser = \user\ConnectionLib::getOnline();
+
+		if($eUser->empty()) {
+			return [];
+		}
+
+		return ContractWaiting::whereOfferRunning(ContractWaiting::model())
+			->select('contract')
+			->whereCustomer('IN', new \selling\CustomerModel()
+				->select('id')
+				->whereStructure($eStructureAmap)
+				->whereUser($eUser)
+				->getSql())
+			->getCollection()
+			->getColumnCollection('contract')
+			->getIds();
 
 	}
 
@@ -580,8 +666,8 @@ class ContractWaitingLib extends ContractWaitingCrud {
 	}
 
 	/**
-	 * Proposer la place : elle se prend jusqu'au soir du septième jour (H4), et l'adhérent l'apprend
-	 * par e-mail en même temps que sa carte change.
+	 * Proposer la place : elle se prend jusqu'au soir que dit `ContractWaiting::getUntilOffer()`, et
+	 * l'adhérent l'apprend par e-mail en même temps que sa carte change.
 	 */
 	public static function offer(ContractWaiting $e): void {
 
@@ -598,7 +684,7 @@ class ContractWaitingLib extends ContractWaitingCrud {
 			} else {
 
 				$e['status'] = ContractWaiting::OFFERED;
-				$e['offeredUntil'] = date('Y-m-d', \Clock::shift('+'.ContractWaiting::OFFER_DAYS.' days'));
+				$e['offeredUntil'] = $e->getUntilOffer();
 
 				// L'écriture n'atteint qu'une ligne encore inscrite : l'adhérent a pu quitter la liste depuis
 				// la porte, ou une seconde offre la viser en même temps. Le nombre de lignes écrites dit
@@ -623,15 +709,26 @@ class ContractWaitingLib extends ContractWaitingCrud {
 
 	}
 
-	/** Je ne la prends pas : l'adhérent sort de la liste, et la place revient au bureau (H5). */
-	public static function decline(ContractWaiting $e): void {
+	/**
+	 * Je ne la prends pas : l'adhérent sort de la liste, et la place revient au bureau (H5). Seule une
+	 * offre encore en cours se refuse, pour la raison que donne `leave()`.
+	 *
+	 * @return bool l'offre a-t-elle été refusée par cet appel
+	 */
+	public static function decline(ContractWaiting $e): bool {
 
 		$e['status'] = ContractWaiting::DECLINED;
 		$e['leftAt'] = \Clock::datetime();
 
-		self::update($e, ['status', 'leftAt']);
+		$declined = (ContractWaiting::whereOfferRunning(ContractWaiting::model())
+			->select(['status', 'leftAt'])
+			->update($e) > 0);
 
-		self::notifyPlace($e['contract']);
+		if($declined) {
+			self::notifyPlace($e['contract']);
+		}
+
+		return $declined;
 
 	}
 
@@ -648,12 +745,12 @@ class ContractWaitingLib extends ContractWaitingCrud {
 	public static function expire(): int {
 
 		$cContractWaiting = ContractWaiting::model()
-			->select(['id', 'status', 'contract'])
+			->select(['id', 'status', 'contract' => ['id', 'producer' => ['amap' => \structure\StructureElement::getSelection()]]])
 			->whereStatus(ContractWaiting::OFFERED)
 			->whereOfferedUntil('<', \Clock::date())
 			->getCollection();
 
-		$cContract = new \Collection();
+		$cContractExpired = new \Collection();
 		$expiredCount = 0;
 
 		foreach($cContractWaiting as $eContractWaiting) {
@@ -667,14 +764,15 @@ class ContractWaitingLib extends ContractWaitingCrud {
 				->update($eContractWaiting) === 1);
 
 			if($expired) {
-				$cContract[$eContractWaiting['contract']['id']] = $eContractWaiting['contract'];
+				$cContractExpired[$eContractWaiting['contract']['id']] = $eContractWaiting['contract'];
 				$expiredCount++;
 			}
 
 		}
 
-		foreach($cContract as $eContract) {
-			self::notifyPlace($eContract);
+		// Les offres sont déjà sorties de la liste : aucun passage suivant ne préviendrait les contrats restants
+		foreach($cContractExpired as $eContract) {
+			\structure\StructureLib::runInStructurePass($eContract['producer']['amap'], 'amap/cron/waiting:expire', migrate: FALSE, closure: fn() => self::notifyPlace($eContract));
 		}
 
 		return $expiredCount;
@@ -696,8 +794,11 @@ class ContractWaitingLib extends ContractWaitingCrud {
 	public static function notifyPlace(Contract $eContract): int {
 
 		$eContract = ContractLib::getById($eContract['id'], [
-			'id', 'name', 'status', 'places',
+			'id', 'name', 'status', 'startAt', 'endAt', 'places',
+			'subscriptionEndAt', 'subscriptionEndClosesOrder', 'subscriptionDelay', 'subscriptionLate',
+			'productsDisabled' => ContractProductLib::delegateDisabled(),
 			'producer' => [
+				'status',
 				'amap' => \structure\StructureElement::getSelection(),
 				'producer' => \structure\StructureElement::getSelection()
 			]
@@ -738,7 +839,14 @@ class ContractWaitingLib extends ContractWaitingCrud {
 			->getCollection();
 
 		foreach($cReferent as $eReferent) {
+
+			// Un compte fermé garde sa désignation et n'a plus d'adresse (`\user\DropLib`).
+			if($eReferent['user']['email'] === NULL) {
+				continue;
+			}
+
 			$recipients[$eReferent['user']['email']] ??= $eStructureAmap;
+
 		}
 
 		foreach($recipients as $email => $eStructureView) {
@@ -759,20 +867,39 @@ class ContractWaitingLib extends ContractWaitingCrud {
 
 	/**
 	 * La souscription signée sort son titulaire de la liste du contrat, qu'une place lui ait été
-	 * proposée ou qu'il en ait trouvé une libre sans attendre son tour.
+	 * proposée ou qu'il en ait trouvé une libre sans attendre son tour. L'écriture n'atteint que la
+	 * ligne encore dans l'état lu, pour la raison que donne `leave()` : une sortie, un refus ou une
+	 * échéance écrits entre-temps gardent leur issue, et la signature, elle, reste.
+	 *
+	 * @return bool la ligne a-t-elle été prise par cet appel
 	 */
-	public static function take(Contract $eContract, \selling\Customer $eCustomer): void {
+	public static function take(Contract $eContract, \selling\Customer $eCustomer): bool {
 
 		$eContractWaiting = self::getActiveByContractAndCustomer($eContract, $eCustomer);
 
 		if($eContractWaiting->empty()) {
-			return;
+			return FALSE;
 		}
 
-		$eContractWaiting['status'] = ContractWaiting::TAKEN;
-		$eContractWaiting['leftAt'] = \Clock::datetime();
+		return self::takeWaiting($eContractWaiting);
 
-		self::update($eContractWaiting, ['status', 'leftAt']);
+	}
+
+	/** La ligne lue par `take()`, prise si elle est encore dans l'état lu. */
+	public static function takeWaiting(ContractWaiting $e): bool {
+
+		$mContractWaiting = ContractWaiting::model()->select(['status', 'leftAt']);
+
+		if($e->isOfferRunning()) {
+			ContractWaiting::whereOfferRunning($mContractWaiting);
+		} else {
+			$mContractWaiting->whereStatus(ContractWaiting::LISTED);
+		}
+
+		$e['status'] = ContractWaiting::TAKEN;
+		$e['leftAt'] = \Clock::datetime();
+
+		return ($mContractWaiting->update($e) > 0);
 
 	}
 
@@ -786,6 +913,27 @@ class ContractWaitingLib extends ContractWaitingCrud {
 			fn() => $this->whereStatus(ContractWaiting::LISTED),
 			fn() => ContractWaiting::whereOfferRunning($this)
 		);
+
+	}
+
+	/**
+	 * Les contrats dont la liste vit encore, la règle de `Contract::hasWaitingList()`. Les lignes d'une liste
+	 * finie gardent leur état : la place qu'on y attendait, ou qu'on s'y voyait proposer, ne viendra plus.
+	 */
+	private static function applyContract(ContractModel $mContract): ContractModel {
+
+		return $mContract
+			->select('id')
+			->whereStatus(Contract::OPEN)
+			->whereEndAt('>=', \Clock::date())
+			->whereProducer('IN', new ProducerModel()
+				->select('id')
+				->whereStatus(Producer::ACTIVE)
+				->where(new \structure\StructureModel()
+					->whereId(new \Sql('v1.amap'))
+					->whereStatus(\structure\Structure::ACTIVE)
+					->existsSql('u'))
+				->getSql('v'));
 
 	}
 

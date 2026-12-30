@@ -310,7 +310,7 @@ class AttestationUi {
 
 			$text = ($eUser['checked'] === 0)
 				? s("Cette attestation constate les leçons que {user} a suivies depuis son compte sur Ouvretaferme, et les heures de {modes} pointées par l'équipe du réseau.", $values)
-				: p("Cette attestation constate les leçons que {user} a suivies depuis son compte sur Ouvretaferme, dont {value} constatée par l'équipe du réseau, et les heures de {modes} qu'elle a pointées.", "Cette attestation constate les leçons que {user} a suivies depuis son compte sur Ouvretaferme, dont {value} constatées par l'équipe du réseau, et les heures de {modes} qu'elle a pointées.", $eUser['checked'], $values);
+				: p("Cette attestation constate les leçons que {user} a suivies depuis son compte sur Ouvretaferme, dont {value} constatée par l'équipe du réseau, et les heures de {modes} pointées par cette équipe.", "Cette attestation constate les leçons que {user} a suivies depuis son compte sur Ouvretaferme, dont {value} constatées par l'équipe du réseau, et les heures de {modes} pointées par cette équipe.", $eUser['checked'], $values);
 
 		} else if($eUser['checked'] === 0) {
 			$text = s("Cette attestation constate les leçons que {user} a suivies depuis son compte sur Ouvretaferme.", $values);
@@ -370,10 +370,15 @@ class AttestationUi {
 		$h .= $this->getSequences($eDate);
 		$h .= $this->getMentions($eCourse);
 
-		$note = s("La présence a été constatée par l'équipe du réseau {community} le {date}.", [
-			'community' => encode($eStructureCommunity['name']),
+		$values = [
+			'community' => encode(\structure\Community::getLearningOrganization($eStructureCommunity)),
 			'date' => \util\DateUi::numeric($eDateEnrollment['attendedAt'], \util\DateUi::DATE),
-		]);
+		];
+
+		// Un organisme de formation qui porte un autre nom que le réseau se nomme sans le mot réseau.
+		$note = ($eStructureCommunity['legalName'] === NULL)
+			? s("La présence a été constatée par l'équipe du réseau {community} le {date}.", $values)
+			: s("{community} a constaté la présence le {date}.", $values);
 
 		if($partial) {
 			$note .= ' '.s("Elle porte sur {attended} des {minutes} de la formation.", ['attended' => CourseUi::getDuration($attended), 'minutes' => CourseUi::getDuration($minutes)]);
@@ -402,7 +407,7 @@ class AttestationUi {
 		$values = [
 			'user' => '<b>'.$eDateEnrollment->getName().'</b>',
 			'course' => '<b>'.encode($eDate['course']['name']).'</b>',
-			'community' => encode($eStructureCommunity['name']),
+			'community' => encode(\structure\Community::getLearningOrganization($eStructureCommunity)),
 			'day' => ($eDate->countDays() === 1) ? s("le {value}", $days) : $days,
 		];
 
@@ -411,7 +416,9 @@ class AttestationUi {
 			$values['user'] = s("{user}, de la ferme {structure},", $values);
 		}
 
-		return s("{user} a assisté à la formation {course} organisée par le réseau {community}, {day}.", $values);
+		return ($eStructureCommunity['legalName'] === NULL)
+			? s("{user} a assisté à la formation {course} organisée par le réseau {community}, {day}.", $values)
+			: s("{user} a assisté à la formation {course} organisée par {community}, {day}.", $values);
 
 	}
 

@@ -25,6 +25,23 @@ class Producer extends ProducerElement {
 
 	}
 
+	/**
+	 * La fiche s'ouvre à l'équipe du réseau et, sans ce que l'équipe seule lit, aux autres membres du réseau quand la
+	 * ferme est rattachée et leur ouvre son profil.
+	 */
+	public function canReadProfile(): bool {
+
+		return (
+			$this->canRead() or (
+				$this['community']->isNetwork() and
+				$this['community']->canRead() and
+				$this->isLinked() and
+				$this['structureProducer']->canReadProfile()
+			)
+		);
+
+	}
+
 	// Héritage coupé : une fiche neuve n'a pas encore d'état, seul celui du réseau compte.
 	public function acceptCreate(): bool {
 
@@ -72,6 +89,61 @@ class Producer extends ProducerElement {
 	public function acceptUpdateStatus(): bool {
 
 		return $this->acceptUpdate();
+
+	}
+
+	// Une ferme rattachée sort du réseau par la main de qui l'administre (`structure/community:doExcludeStructure`), une
+	// ferme que le réseau tient lui-même par toute l'équipe (`acceptUpdateStatus()`).
+	public function canExclude(): bool {
+
+		return (
+			$this->canRead() and
+			$this['community']->canManage()
+		);
+
+	}
+
+	public function acceptExclude(): bool {
+
+		return (
+			$this->acceptWrite() and
+			$this->isLinked()
+		);
+
+	}
+
+	// L'invitation à partager les données de production part au nom du réseau chez les administrateurs de la ferme :
+	// seuls ceux qui règlent ce que le réseau demande l'envoient.
+	public function canInviteProduction(): bool {
+
+		return (
+			$this->canRead() and
+			$this['community']->canManage()
+		);
+
+	}
+
+	/**
+	 * Une ferme rattachée qui ne partage pas ses données de production, dans un réseau qui les demande. L'invitation
+	 * elle-même attend son délai (`acceptInviteProduction()`) : entre deux, le geste reste à l'écran sans s'ouvrir.
+	 */
+	public function isProductionInvitable(): bool {
+
+		return (
+			$this->acceptWrite() and
+			$this->isLinked() and
+			$this['sharesProduction'] === FALSE and
+			$this['community']->askedCommunityAudiences('shareProduction') !== []
+		);
+
+	}
+
+	public function acceptInviteProduction(): bool {
+
+		return (
+			$this->isProductionInvitable() and
+			\structure\Affiliation::acceptProductionInvitation($this['productionInvitedAt'])
+		);
 
 	}
 

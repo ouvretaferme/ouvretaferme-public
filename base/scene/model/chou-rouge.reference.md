@@ -19,3 +19,7 @@ Chou rouge pommé à maturité. Calé sur l'ancien module (emprise 0,5, hauteur 
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#7a2f7e` la pomme · `#8f5a9a` les feuilles d’enveloppe · `#6c6f9c` les feuilles extérieures.
+
+## Version 5.6, 2026-12-22
+- La pomme porte une couture qui tourne, comme celle du chou blanc.
+- Une côte rose, `#c9a3c4`, court sur chaque feuille bleu-violet.

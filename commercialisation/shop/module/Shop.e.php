@@ -53,7 +53,10 @@ class Shop extends ShopElement {
 			$this->empty() or
 			$this['shared'] === FALSE
 		) {
-			return $this->$validatePersonal();
+			return match($validatePersonal) {
+				'canRead' => $this->canRead(),
+				'canWrite' => $this->canWrite(),
+			};
 		} else {
 
 			$this->expects(['shared']);
@@ -571,7 +574,8 @@ class Shop extends ShopElement {
 					return TRUE;
 				}
 
-			});
+			})
+			->acceptStored(['empty'], []);
 
 		$l->property('terms')
 			->addAfterCheck('content', function(?string $terms) {
@@ -607,7 +611,8 @@ class Shop extends ShopElement {
 					$caption = NULL;
 				}
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('payment')
 			->replaceCheck(function() {
@@ -703,10 +708,10 @@ class Shop extends ShopElement {
 		}
 
 		$l->property('limitCustomers')
-			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, FALSE));
+			->addAfterCast('collection', fn(mixed &$customers) => \selling\CustomerLib::buildCollection($this, $customers, FALSE, $this['limitCustomers'] ?? []));
 
 		$l->property('limitGroups')
-			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, TRUE));
+			->addAfterCast('collection', fn(mixed &$groups) => \selling\CustomerGroupLib::buildCollection($this, $groups, TRUE, $this['limitGroups'] ?? []));
 
 		$l->property('customColor')
 			->addAfterCheck('contrast', function(?string $color): bool {
@@ -749,11 +754,6 @@ class Shop extends ShopElement {
 		$l->property('customTitleFont')
 			->replaceCheck(function(?string $customFont): bool {
 				return $customFont === NULL or \main\CustomizeUi::isCustomFont($customFont, \main\CustomizeUi::CUSTOM_TITLE_FONTS);
-			});
-
-		$l->property('shopShare')
-			->addAfterCheck('empty', function(?string $value): bool {
-				return ($value !== NULL);
 			});
 
 		$l->property('shared')

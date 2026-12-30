@@ -1,3 +1,29 @@
+AnimalBreed:
+  id: serial32
+  name: text8(1, 50) @collate(general)
+  fqn: fqn
+  species: reference\AnimalSpecies
+  createdAt: date = SPECIAL(now)
+  UNIQUE: [
+    ["species", "name"]
+  ]
+
+AnimalSpecies:
+  # Les espèces animales du référentiel, que chaque structure recopie (`animal\SpeciesLib::duplicateMissing()`)
+  # et que `animal\Species.reference` cite. Ids propres, sans espace partagé avec `animal\Species`.
+  id: serial32
+  name: text8(1, 50) @collate(general)
+  fqn: fqn
+  color: color = PHP('#373737')
+  # Un atelier du domaine ANIMAL de `reference\Production`.
+  production: ?reference\Production
+  status: enum(ACTIVE, INACTIVE) = ACTIVE
+  createdAt: date = SPECIAL(now)
+  UNIQUE: [
+    ["fqn"],
+    ["name"]
+  ]
+
 MapDecorUpload:
   # File commune de modération des modèles 3D importés : l'envoi vit dans la base de sa structure, cette ligne dit où le trouver.
   id: serial32
@@ -85,6 +111,9 @@ Plant:
   name: text8(1, null) @collate(general)
   fqn: fqn
   aliases: ?text8(0, null)
+  # La culture au référentiel du ministère pour le registre phytosanitaire : son code culture à 5 chiffres
+  # (xlsx 156212), dont `\reference\OeppLib::CULTURES` donne la dénomination et le code OEPP. NULL = hors référentiel.
+  oepp: ?int32(10000, 99999)
   tagsAccepted: json = PHP([])
   color: color = PHP('#373737')
   family: ?reference\PlantFamily
@@ -101,6 +130,8 @@ Plant:
   usageAromatic: bool = FALSE
   usageMushroom: bool = FALSE
   usageField: bool = FALSE
+  # Les ids de reference\Production que les usage* désignent, écrits avec eux. Vide : aucun atelier désigné. NULL : pas traduite.
+  productions: ?json
   status: enum(ACTIVE, INACTIVE) = ACTIVE
   # Le classement communautaire des critères, du plus répandu au moins répandu
   # (`PlantCriterionLib::synchronizeReference()`).
@@ -146,6 +177,8 @@ PlantTag:
   id: serial32
   fqn: fqn
   usage: enum(VEGETABLE, FRUIT, SMALL_FRUIT, FLOWER, AROMATIC, MUSHROOM, FIELD)
+  # Les ids de reference\Production que usage désigne. NULL : pas traduite.
+  productions: ?json
   name: text8(1, null)
 
 PlantVariety:
@@ -154,6 +187,9 @@ PlantVariety:
   fqn: fqn
   plant: reference\Plant
   tags: json = PHP([])
+  # La culture au référentiel du ministère quand la variété en change (une laitue pommée, une courge musquée).
+  # NULL = celle de l'espèce.
+  oepp: ?int32(10000, 99999)
   # Nombre de structures installées qui tiennent une variété rattachée, compté chaque nuit.
   structures: int32(0, null) = 0
   createdAt: date = SPECIAL(now)
@@ -175,6 +211,21 @@ PlantVarietyName:
     ["variety"],
     ["plant", "searchKey"],
     ["plant", "sortKey"]
+  ]
+
+Production:
+  # Les ateliers qu'une structure peut déclarer (`structure\Production.fqn`), lus par `reference\ProductionLib::getAll()`
+  # en cache. Une ligne ne s'ajoute que par un script de `migration/`, avec son `logo/<fqn>.svg`, et ce script
+  # efface la clé `reference-production-all`, sans quoi la ligne reste invisible et refusée jusqu'à 3600 s.
+  # `name` est un texte de confiance : les statistiques de l'admin le rendent sans encode(), parce qu'il sert aussi au
+  # JSON de leurs graphiques (`main/admin/ui/Statistic.u.php`).
+  id: serial32
+  fqn: fqn
+  domain: enum(CROP, ANIMAL, CRAFT, OTHER)
+  name: text8(1, 50)
+  position: int8(0, null)
+  UNIQUE: [
+    ["fqn"]
   ]
 
 # Le référentiel du calculateur des besoins en fertilisation : une ligne par espèce partagée dont une

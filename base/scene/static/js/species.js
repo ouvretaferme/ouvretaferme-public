@@ -10,8 +10,9 @@ export function sceneCreateSpecies({ species, alias }) {
 	const bySlug = new Map(species.map(entry => [entry.slug, entry]));
 
 	// Un alias qui porte ses propres couleurs (color, leaf, accent) devient une espèce dérivée : même module, même emprise, et
-	// les pièces du module peintes à la couleur de l'espèce empruntée repeintes à la sienne (crop.js). Son slug garde celui de
-	// la cible devant le tilde, ce qui laisse lire l'espèce d'origine sans table de plus
+	// les pièces du module peintes à la couleur de l'espèce empruntée repeintes à la sienne (crop.js). Une pièce peinte autrement se
+	// nomme par sa couleur dans repaint, ancienne vers nouvelle. Son slug garde celui de la cible devant le tilde, ce qui laisse lire
+	// l'espèce d'origine sans table de plus
 	const derived = [];
 	for(const [name, [slug, , tints]] of Object.entries(alias)) {
 		const base = tints ? bySlug.get(slug) : undefined;
@@ -29,9 +30,10 @@ export function sceneCreateSpecies({ species, alias }) {
 
 	const list = [...species, ...derived];
 
-	// Le fqn d'une plante égale le slug de son entrée, sauf pour l'entrée qui déclare le sien. Une espèce dérivée n'en a pas :
-	// elle vient d'un nom saisi, et hériterait sinon du fqn de l'espèce qu'elle emprunte
-	const byFqn = new Map(species.map(entry => [entry.fqn ?? entry.slug, entry]));
+	// Le fqn d'une plante égale le slug de son entrée, sauf pour l'entrée qui déclare le sien. Une espèce dérivée ne répond qu'à
+	// son propre slug, celui que le serveur donne d'une culture dont il lit la sorte (`SceneLib::getKind()`) : elle copie son
+	// entrée d'emprunt, et répondrait sinon à sa place
+	const byFqn = new Map([...species.map(entry => [entry.fqn ?? entry.slug, entry]), ...derived.map(entry => [entry.slug, entry])]);
 
 	const byName = new Map();
 	for(const entry of list) {

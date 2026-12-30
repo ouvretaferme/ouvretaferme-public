@@ -1,0 +1,78 @@
+/* Le montant non justifié n'efface son bord (util-scroll-fade) que là où le tableau défile : ailleurs, le masque resté posé
+   rognerait ce qui dépasse. */
+@media not all and (min-width: 992px) {
+
+	.journal-balance > .journal-balance-frame-proof {
+		mask-image: none;
+		animation: none;
+	}
+
+}
+
+/* Ouvert, le menu de gauche laisse à la balance moins de place que ses montants n'en demandent, et le crédit de l'exercice
+   d'avant sortait de l'écran. Le seuil se lit sur le cadre et non sur l'écran, le corps du texte, donc la largeur du
+   tableau, changeant avec la taille de la racine (reboot.css). Avec le montant non justifié, deux colonnes de plus, le
+   tableau se resserre plus tôt. */
+@media (min-width: 992px) {
+
+	.journal-balance {
+		container: journal-balance / inline-size;
+	}
+
+	@container journal-balance (width < 68rem) {
+
+		.journal-balance-frame {
+			--journal-balance-size: var(--font-size-floor);
+			--journal-balance-cell: var(--space-xxs);
+		}
+
+	}
+
+	@container journal-balance (width < 78rem) {
+
+		.journal-balance-frame-proof {
+			--journal-balance-size: var(--font-size-floor);
+			--journal-balance-cell: var(--space-xxs);
+		}
+
+	}
+
+	.journal-balance-table {
+		font-size: var(--journal-balance-size, 1rem);
+	}
+
+	/* Le numéro du compte est déjà plus petit que le texte : il garde sa taille au lieu de passer sous le plancher. */
+	.journal-balance-number {
+		font-size: 1rem;
+	}
+
+	/* Sur les cellules : chaque rang vide ces jetons (reboot.css). Les deux bords du tableau gardent leur retrait. */
+	.journal-balance-table tr > :not(:first-child) {
+		--table-cell-start: var(--journal-balance-cell);
+	}
+
+	.journal-balance-table tr > :not(:last-child) {
+		--table-cell-end: var(--journal-balance-cell);
+	}
+
+	/* Même resserré, le tableau du montant non justifié ne tient plus : il défile, et sa tête, qui collerait à ce cadre,
+	   se cale en haut de lui. */
+	@container journal-balance (width < 68rem) {
+
+		.journal-balance-frame-proof {
+			--mainSticky: 0px;
+			overflow-x: auto;
+		}
+
+	}
+
+	@container journal-balance (width >= 68rem) {
+
+		.journal-balance > .journal-balance-frame-proof {
+			mask-image: none;
+			animation: none;
+		}
+
+	}
+
+}

@@ -429,6 +429,106 @@ class RecapTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * Ce que la synthèse de l'équipe montre au téléphone et au bureau, juin 2026, vingt-deux jours ouvrés sans férié. Au
+	 * téléphone, la tête nomme une fois les jours et les heures, le rang d'une personne n'y ajoute que ses absences et ses
+	 * jours non saisis, et la ligne de l'équipe, qui n'a pas de panneau, dit tout le reste. Le bureau garde chaque valeur
+	 * dans sa colonne.
+	 */
+	public function testTeamTable(): void {
+
+		$this->setClock(self::CLOCK);
+
+		// 45 heures sur une semaine de 35, dont 2 au-delà de 43, puis deux jours d'absence.
+		$eUserFull = $this->createUser('Complète');
+		$this->createPresence($eUserFull, '2026-01-01', NULL, 35.0);
+		$this->createDays($eUserFull, ['2026-06-01' => 9.0, '2026-06-02' => 9.0, '2026-06-03' => 9.0, '2026-06-04' => 9.0, '2026-06-05' => 9.0]);
+		$this->createAbsence($eUserFull, '2026-06-08 00:00:00', '2026-06-09 23:59:59', 2.0);
+
+		// 24 heures sur une semaine de 20.
+		$eUserPartial = $this->createUser('Partielle');
+		$this->createPresence($eUserPartial, '2026-01-01', NULL, 20.0);
+		$this->createDays($eUserPartial, ['2026-06-01' => 8.0, '2026-06-02' => 8.0, '2026-06-03' => 8.0]);
+
+		$eUserEmpty = $this->createUser('Sans saisie');
+		$this->createPresence($eUserEmpty, '2026-01-01', NULL, 35.0);
+
+		$this->asUser($this->getUser('decor.f1.admin@example.org'), function() use($eUserFull, $eUserPartial, $eUserEmpty) {
+
+			$action = $this->executePage($this->getPath(), ['id' => $this->eStructure['id'], 'month' => '2026-06'], 'GET');
+			$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+			// Les trois personnes du test, parmi celles du décor.
+			$cUser = new \Collection();
+
+			foreach([$eUserFull, $eUserPartial, $eUserEmpty] as $eUser) {
+				$cUser[$eUser['id']] = $data->cUser[$eUser['id']];
+			}
+
+			$html = new RecapUi()->getTeam($this->eStructure, $data->month, $data->navigation, $cUser, RecapLib::getTotal($cUser), RecapLib::getColumns($cUser), $data->holidays);
+
+			$this->assertEquals([
+				['Personne', 'Jours travaillés', 'Heures'],
+				['Récapitulatif Complète 15 jours non saisis', '5 j', '45h00', 'congés payés 2 j'],
+				['Récapitulatif Partielle 19 jours non saisis', '3 j', '24h00'],
+				['Récapitulatif Sans saisie 22 jours non saisis', '0 j', '0h00'],
+				['Équipe 56 jours non saisis', '8 j', '69h00', 'Supplémentaires 10h00 dont 2h00 au-delà de 43 h', 'Complémentaires 4h00', 'Absences : congés payés 2 j']
+			], $this->getTableRows($html, phone: TRUE), 'au téléphone');
+
+			$this->assertEquals([
+				['Personne', 'Jours travaillés', 'Heures', 'Supplémentaires', 'Complémentaires', 'Absences'],
+				['Récapitulatif Complète 15 jours non saisis', '5 j', '45h00', '10h00 dont 2h00 au-delà de 43 h', 'congés payés 2 j'],
+				['Récapitulatif Partielle 19 jours non saisis', '3 j', '24h00', '0h00', '4h00', '0 j'],
+				['Récapitulatif Sans saisie 22 jours non saisis', '0 j', '0h00', '0h00', '0 j'],
+				['Équipe 56 jours non saisis', '8 j', '69h00', '10h00 dont 2h00 au-delà de 43 h', '4h00', 'congés payés 2 j']
+			], $this->getTableRows($html, phone: FALSE), 'au bureau');
+
+		});
+
+	}
+
+	/**
+	 * Les cellules remplies de chaque ligne du tableau de l'équipe, sans la vignette : au bureau toutes, au téléphone
+	 * celles qui y restent, précédées du nom de colonne que la carte y imprime. La tête n'y est que si le tableau la garde.
+	 */
+	private function getTableRows(string $html, bool $phone): array {
+
+		$document = \Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR);
+		$table = $document->querySelector('table');
+
+		if($phone and $table->classList->contains('util-table-stack-headed') === FALSE) {
+			$table->querySelector('thead')->remove();
+		}
+
+		foreach(iterator_to_array($table->querySelectorAll('tbody td:first-child'.($phone ? ', .util-table-stack-table-only' : '')), FALSE) as $hidden) {
+			$hidden->remove();
+		}
+
+		$rows = [];
+
+		foreach($table->querySelectorAll('tr') as $row) {
+
+			$cells = [];
+
+			foreach($row->children as $cell) {
+
+				$text = implode(' ', array_map(fn(\Dom\Node $node) => $node->textContent, iterator_to_array($cell->childNodes, FALSE)));
+				$text = trim(preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', (($phone and $cell->hasAttribute('data-label')) ? $cell->getAttribute('data-label').' ' : '').$text));
+
+				if($text !== '') {
+					$cells[] = $text;
+				}
+
+			}
+
+			$rows[] = $cells;
+
+		}
+
+		return $rows;
+
+	}
+
+	/**
 	 * Le rappel d'une personne : ses périodes de présence qui touchent le mois, la plus récente d'abord, chacune avec
 	 * son contrat, sans celle qui finit avant le mois. Le panneau les rend.
 	 */
@@ -453,7 +553,7 @@ class RecapTest extends \dev\TransactionTest {
 			[$data] = $this->runView('user', $action, 'recap', 'hr');
 
 			$this->assertEquals(2, $data->cPresence->count(), 'le panneau ne reçoit pas les périodes du mois');
-			$this->assertTrue($data->eMember->empty(), 'une personne sans accès à la structure a un rôle');
+			$this->assertEquals(\structure\Member::OUT, $data->eMember['status'], 'une personne sans accès à la structure y a accès');
 
 		});
 
@@ -943,7 +1043,7 @@ class RecapTest extends \dev\TransactionTest {
 	 */
 	protected function createEmployee(string $lastName): \user\User {
 
-		$eUser = $this->createUser($lastName);
+		$eUser = $this->createUser($lastName, teammate: FALSE);
 
 		$eRole = \structure\Role::model()
 			->select(['id', 'admin', 'planning', 'fqn'])
@@ -964,13 +1064,16 @@ class RecapTest extends \dev\TransactionTest {
 			'status' => \structure\Member::IN
 		]));
 
+		// Hors build() : la fiche d'équipe que toute période suppose, ce que le panneau poserait aussi.
+		TeammateLib::create(new Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
+
 		$this->createPresence($eUser, '2026-01-01', NULL, 35.0);
 
 		return $eUser;
 
 	}
 
-	protected function createUser(string $lastName, string $firstName = 'Récapitulatif'): \user\User {
+	protected function createUser(string $lastName, string $firstName = 'Récapitulatif', bool $teammate = TRUE): \user\User {
 
 		$eUser = new \user\User([
 			'firstName' => $firstName,
@@ -985,7 +1088,12 @@ class RecapTest extends \dev\TransactionTest {
 
 		// Hors build() : le domaine réservé et uniqid() assurent ce que build() vérifierait de l'adresse, et le test
 		// veut un prénom qui commence comme une formule, que le formulaire ne refuserait pas plus.
-		\user\UserLib::create($eUser);
+		if($teammate) {
+			// Le compte naît dans l'équipe, sans identifiants ni accès, avec la fiche que toute période suppose.
+			TeammateLib::create(new Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
+		} else {
+			\user\UserLib::create($eUser);
+		}
 
 		return $eUser;
 

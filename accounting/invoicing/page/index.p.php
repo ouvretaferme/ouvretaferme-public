@@ -22,6 +22,7 @@ new Page(function($data) {
 			'address' => GET('address', '?string'),
 			'number' => GET('number', '?string'),
 			'date' => GET('date', '?string'),
+			'paidAt' => GET('paidAt', fn($value) => \Filter::check('month', $value)),
 			'state' => in_array($state, \invoicing\InvoicingLib::getStates($direction), TRUE) ? $state : NULL,
 		]);
 
@@ -30,6 +31,12 @@ new Page(function($data) {
 		$data->synchronization = \invoicing\PlatformLib::getSynchronization();
 
 		if($data->eStructure->conf(\structure\Feature::class)['hasPdp'] === FALSE) {
+
+			// Sans plateforme agréée, il n'y a pas de raccordement à proposer
+			if(\invoicing\PlatformLib::exists() === FALSE) {
+				throw new NotExistsAction('Invoicing platform');
+			}
+
 			throw new RedirectAction(\structure\StructureUi::urlInvoicingOnboarding($data->eStructure));
 		}
 		[$data->cInvoicing, $data->nInvoicing] = \invoicing\InvoicingLib::getAll($data->search, $data->page);
@@ -46,8 +53,8 @@ new Page(function($data) {
 		$data->addressValues = \invoicing\PlatformLib::getAddressValues();
 		$data->figures = \invoicing\InvoicingLib::getFigures($direction);
 		$data->searchCriteria = \invoicing\InvoicingLib::getSearchCriteria($data->search->get('direction'));
-		$data->nCashedWaitingConnection = ($direction === \invoicing\Invoicing::OUT) ? \invoicing\OutgoingEventLib::countCashedWaitingConnection() : 0;
-		$data->nCashedRetrying = ($direction === \invoicing\Invoicing::OUT) ? \invoicing\OutgoingEventLib::countCashedRetrying() : 0;
+		$data->waitingConnection = \invoicing\OutgoingEventLib::getWaitingConnection($data->eStructure);
+		$data->retrying = ($direction === \invoicing\Invoicing::OUT) ? \invoicing\OutgoingEventLib::getRetrying($data->eStructure) : NULL;
 
 		throw new ViewAction($data, ':'.$data->__page['name']);
 

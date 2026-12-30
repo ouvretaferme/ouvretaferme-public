@@ -3,8 +3,8 @@ namespace map;
 
 /**
  * Un calque du décor : les éléments qu'une structure range ensemble pour les montrer ou les masquer
- * d'un geste, et qui apportent leur catalogue (l'irrigation d'abord). Le calque de base « Décor »
- * n'a pas de ligne : un décor sans calque lui appartient.
+ * d'un geste, et qui apportent leur catalogue (l'irrigation d'abord). Le calque de base n'est pas
+ * enregistré : un décor sans calque lui appartient, et reste toujours affiché.
  */
 class DecorLayer extends DecorLayerElement {
 

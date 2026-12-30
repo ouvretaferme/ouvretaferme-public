@@ -201,7 +201,9 @@ class Grid extends GridElement {
 			});
 
 		$l->property('priceInitial')
-			->addAfterCheck('value', function(?float $priceInitial): bool {
+			->addAfterCheck('value', function(?float $priceInitial, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('price');
 
 				return (
 					$priceInitial === NULL or

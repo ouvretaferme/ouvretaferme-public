@@ -6,8 +6,8 @@ namespace series;
  *
  * Les interventions qui préparent le sol ne se chargent qu'à la demande (`PlotLib::putFromZoneWithSeries()`, paramètre
  * `withTaskWeeks`), et se rangent sur `cTaskSoil` de chaque emplacement d'une série, une par action avec sa couleur, même
- * quand deux de ces actions n'ont pas de fqn. Le rendu n'en marque rien quand le membre les masque, et sur une série
- * annuelle, il ne marque une intervention qui prépare le sol que si sa semaine ouvre ou ferme le bloc. La route du réglage
+ * quand deux de ces actions n'ont pas de fqn, avec chacune de ses semaines. Le rendu n'en marque rien quand le membre les
+ * masque, et sur une série annuelle, il marque chaque semaine d'une intervention qui prépare le sol. La route du réglage
  * n'écrit que sur l'adhésion de la personne connectée.
  *
  * Décor : le plan de `SeriesFixtureTest`, posé dans la transaction de la méthode, et deux actions de préparation du sol
@@ -77,8 +77,8 @@ class PlaceSoilTaskWeeksTest extends SeriesFixtureTest {
 				continue;
 			}
 
-			$this->assertEquals([$season.'-W05', $season.'-W07', self::COLOR_TILLAGE], [$cTaskSoil[$eActionTillage['id']]['minWeek'], $cTaskSoil[$eActionTillage['id']]['maxWeek'], $cTaskSoil[$eActionTillage['id']]['action']['color']], 'planche '.$bed.' : le travail du sol, de sa première à sa dernière semaine, à sa couleur');
-			$this->assertEquals([$season.'-W06', $season.'-W06', self::COLOR_COVER], [$cTaskSoil[$eActionCover['id']]['minWeek'], $cTaskSoil[$eActionCover['id']]['maxWeek'], $cTaskSoil[$eActionCover['id']]['action']['color']], 'planche '.$bed.' : l\'occultation, à sa couleur');
+			$this->assertEquals([[$season.'-W05', $season.'-W07'], self::COLOR_TILLAGE], [$cTaskSoil[$eActionTillage['id']]['weeks'], $cTaskSoil[$eActionTillage['id']]['action']['color']], 'planche '.$bed.' : le travail du sol, à chacune de ses semaines dans leur ordre, une fois chacune, à sa couleur');
+			$this->assertEquals([[$season.'-W06'], self::COLOR_COVER], [$cTaskSoil[$eActionCover['id']]['weeks'], $cTaskSoil[$eActionCover['id']]['action']['color']], 'planche '.$bed.' : l\'occultation, à sa couleur');
 
 		}
 
@@ -91,38 +91,33 @@ class PlaceSoilTaskWeeksTest extends SeriesFixtureTest {
 		$eSeries = $this->buildSeriesSoil($season, Series::ANNUAL);
 
 		$this->setTaskWeeks(FALSE);
-		$this->assertEquals([], $this->getSoilActions($eSeries, $season.'-W05', $season.'-W20'), 'masqué, aucun trait');
+		$this->assertEquals([], $this->getSoilActions($eSeries), 'masqué, aucun trait');
 
 		$this->setTaskWeeks(TRUE);
-		$this->assertTrue($this->getSoilActions($eSeries, $season.'-W05', $season.'-W20') !== [], 'affiché, des traits');
+		$this->assertTrue($this->getSoilActions($eSeries) !== [], 'affiché, des traits');
 
 	}
 
-	public function testSoilTaskMarkedOnlyAtTheBlockBounds(): void {
+	public function testSoilTaskMarkedEachWeek(): void {
 
 		$season = $this->getSeason();
 
 		$this->setTaskWeeks(TRUE);
 
-		$eSeries = $this->buildSeriesSoil($season, Series::ANNUAL);
-
-		// Le travail du sol court de W05 à W07, l'occultation tient en W06 : seule la première semaine du travail du sol
-		// ouvre le bloc
+		// Le travail du sol en W05, W07 et W09, l'occultation en W06 : un trait d'une semaine à chacune, celles d'entre la
+		// première et la dernière comprises
 		$this->assertEquals(
-			[[self::COLOR_TILLAGE, $season.'-W05', $season.'-W05']],
-			$this->getSoilActions($eSeries, $season.'-W05', $season.'-W20'),
-			'seul ce qui ouvre le bloc se marque'
+			[
+				[self::COLOR_TILLAGE, $season.'-W05', $season.'-W05'],
+				[self::COLOR_TILLAGE, $season.'-W07', $season.'-W07'],
+				[self::COLOR_TILLAGE, $season.'-W09', $season.'-W09'],
+				[self::COLOR_COVER, $season.'-W06', $season.'-W06'],
+			],
+			$this->getSoilActions($this->buildSeriesSoil($season, Series::ANNUAL)),
+			'chaque semaine de chaque intervention se marque'
 		);
 
-		$this->assertEquals(
-			[[self::COLOR_TILLAGE, $season.'-W07', $season.'-W07']],
-			$this->getSoilActions($eSeries, $season.'-W01', $season.'-W07'),
-			'seul ce qui ferme le bloc se marque'
-		);
-
-		$this->assertEquals([], $this->getSoilActions($eSeries, $season.'-W01', $season.'-W20'), 'rien au milieu du bloc');
-
-		$this->assertEquals([], $this->getSoilActions($this->buildSeriesSoil($season, Series::PERENNIAL), $season.'-W05', $season.'-W07'), 'une pérenne ne marque pas la préparation du sol');
+		$this->assertEquals([], $this->getSoilActions($this->buildSeriesSoil($season, Series::PERENNIAL)), 'une pérenne ne marque pas la préparation du sol');
 
 	}
 
@@ -167,6 +162,8 @@ class PlaceSoilTaskWeeksTest extends SeriesFixtureTest {
 
 		$eCultivation = $this->createCultivation($eSeries);
 
+		// Créées hors de l'ordre des semaines, W07 deux fois : la répartition les range et n'en garde qu'une de chaque
+		$this->createTaskSoil($eCultivation, $eActionTillage, $season.'-W07');
 		$this->createTaskSoil($eCultivation, $eActionTillage, $season.'-W05');
 		$this->createTaskSoil($eCultivation, $eActionTillage, $season.'-W07');
 		$this->createTaskSoil($eCultivation, $eActionCover, $season.'-W06');
@@ -247,24 +244,24 @@ class PlaceSoilTaskWeeksTest extends SeriesFixtureTest {
 
 	}
 
-	/** Une série montée à la main, sans culture, qui porte le travail du sol de W05 à W07 et l'occultation en W06. */
+	/** Une série montée à la main, sans culture, qui porte le travail du sol en W05, W07 et W09 et l'occultation en W06. */
 	private function buildSeriesSoil(int $season, string $cycle): Series {
 
 		return new Series([
 			'cycle' => $cycle,
 			'cTaskSoil' => new \Collection([
-				1 => new Task(['action' => new \work\Action(['color' => self::COLOR_TILLAGE]), 'minWeek' => $season.'-W05', 'maxWeek' => $season.'-W07']),
-				2 => new Task(['action' => new \work\Action(['color' => self::COLOR_COVER]), 'minWeek' => $season.'-W06', 'maxWeek' => $season.'-W06']),
+				1 => new Task(['action' => new \work\Action(['color' => self::COLOR_TILLAGE]), 'weeks' => [$season.'-W05', $season.'-W07', $season.'-W09']]),
+				2 => new Task(['action' => new \work\Action(['color' => self::COLOR_COVER]), 'weeks' => [$season.'-W06']]),
 			]),
 		]);
 
 	}
 
-	private function getSoilActions(Series $eSeries, string $minWeek, string $maxWeek): array {
+	private function getSoilActions(Series $eSeries): array {
 
 		\work\ActionLib::getMainByStructure($this->eStructure);
 
-		$actions = new \ReflectionMethod(PlaceUi::class, 'getSoilActions')->invoke(NULL, $this->eStructure, $eSeries, new \Collection(), $minWeek, $maxWeek);
+		$actions = new \ReflectionMethod(PlaceUi::class, 'getSoilActions')->invoke(NULL, $this->eStructure, $eSeries, new \Collection());
 
 		return array_map(fn(array $action) => [$action['color'], $action['weekStart'], $action['weekStop']], $actions);
 

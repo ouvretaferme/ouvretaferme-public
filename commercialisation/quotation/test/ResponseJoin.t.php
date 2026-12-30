@@ -31,10 +31,6 @@ class ResponseJoinTest extends ResponseRouteTest {
 	/** Administrateur de F1, déjà membre de G3. */
 	const MEMBER = 'decor.f1.admin@example.org';
 
-	private function getFarm(): \structure\Structure {
-		return new \structure\Structure(['id' => \structure\FixtureLib::F4]);
-	}
-
 	private function countLinks(): int {
 
 		return \structure\Invite::model()
@@ -52,7 +48,7 @@ class ResponseJoinTest extends ResponseRouteTest {
 
 		parent::tearDown();
 
-		\structure\ProductionLib::deleteCache($this->getFarm());
+		\structure\ProductionLib::deleteCache($this->getFarm(\structure\FixtureLib::F4));
 
 		$this->forgetMemoization();
 
@@ -213,10 +209,12 @@ class ResponseJoinTest extends ResponseRouteTest {
 
 	/**
 	 * L'adhésion venue des relevés mène à la page de relevés de la ferme quand elle y a accès, et à
-	 * l'accueil habituel sinon. La ferme rejointe compte ensuite parmi les membres dont les prix
+	 * l'accueil du réseau sinon. La ferme rejointe compte ensuite parmi les membres dont les prix
 	 * nourrissent la collecte, et sa confirmation la dit répondue.
 	 */
 	public function testJoinLeadsToTheFarmQuotation(): void {
+
+		$this->seedGrid();
 
 		$eUser = $this->getUser(self::ADMIN);
 
@@ -224,18 +222,9 @@ class ResponseJoinTest extends ResponseRouteTest {
 
 		$eInvite = \structure\InviteLib::getLinkByStructure($this->getNetwork());
 
-		$fw = new \FailWatch();
-
-		$eProduction = new \structure\Production(['structure' => $this->getFarm()]);
-		$eProduction->build(\structure\ProductionLib::getPropertiesCreate(), ['fqn' => 'maraichage', 'organic' => \structure\Production::NO], new \PropertyList('create'));
-
-		if($this->assertTrue($fw->ok(), 'l\'atelier de maraîchage se construit') === FALSE) {
+		if($this->addProduction(\structure\FixtureLib::F4) === FALSE) {
 			return;
 		}
-
-		\structure\ProductionLib::create($eProduction);
-
-		$this->forgetMemoization();
 
 		[$action, $url] = $this->callRoute('POST', 'structure/invite:doJoin', $eUser, [], [
 			'key' => $eInvite['key'],
@@ -253,17 +242,18 @@ class ResponseJoinTest extends ResponseRouteTest {
 		$cCollect = new \Collection([$this->eCollect['id'] => CollectLib::getByIdForCommunity($this->getNetwork(), $this->eCollect['id'])]);
 
 		\user\ConnectionLib::setOnline($eUser);
-		SubmissionLib::confirm($this->getFarm(), new \Collection());
+		SuggestionLib::updateGrid($this->getFarm(\structure\FixtureLib::F4), $this->getGrid(), ['price' => [$this->getGrid()->first()['id'].'_'.Suggestion::PRIVATE => '3.5']], 1);
+		SubmissionLib::confirm($this->getFarm(\structure\FixtureLib::F4), new \Collection());
 		\user\ConnectionLib::setOnline(new \user\User());
 
 		CollectLib::fillAnswersUser($cCollect, CollectLib::getStructuresUser($this->getNetwork(), $eUser));
 
 		$this->assertEquals([\structure\FixtureLib::F4], $cCollect->first()['cStructureConcerned']->getIds(), 'la collecte l\'attend');
-		$this->assertEquals(1, $cCollect->first()['userAnswers']['answered'], 'et sa confirmation la dit répondue');
+		$this->assertEquals(1, $cCollect->first()['userAnswers']['answered'], 'et son prix confirmé la dit répondue');
 
 	}
 
-	public function testJoinWithoutQuotationAccessKeepsTheWelcome(): void {
+	public function testJoinWithoutQuotationAccessLeadsToTheNetwork(): void {
 
 		$eUser = $this->getUser(self::ADMIN);
 
@@ -280,7 +270,7 @@ class ResponseJoinTest extends ResponseRouteTest {
 			'charter' => 1,
 		]);
 
-		$this->assertEquals([\RedirectAction::class, '/structure/invite:welcome?key='.$eInvite['key']], [$action, $url], 'sans production cotée, l\'accueil habituel');
+		$this->assertEquals([\RedirectAction::class, \structure\StructureUi::url($this->getNetwork()).'?success=structure\\Invite::joinedNetwork'], [$action, $url], 'sans production cotée, l\'accueil du réseau');
 
 	}
 

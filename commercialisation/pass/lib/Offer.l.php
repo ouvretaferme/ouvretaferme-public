@@ -3,24 +3,28 @@ namespace pass;
 
 class OfferLib extends OfferCrud {
 
+	// Ce que `getSaleLock()` a lu, par structure et par date
+	private static array $saleLockByStructure = [];
+
 	/**
 	 * Le nombre avant les dates, que l'étape `dates.count` compare, le type avant le rythme, qu'il efface sur un
-	 * nombre de livraisons, et la période et le délai après les dates, que `startsDelay.open` lit par `getStarts()`.
+	 * nombre de livraisons, et la période et le délai après les dates, que `startsDelay.open` lit par `getStarts()`. Le
+	 * nombre d'échéances après les livraisons, le prix et le mode de règlement, qui le bornent.
 	 */
 	public static function getPropertiesCreate(?string $origin = NULL): array {
-		return ['name', 'type', 'deliveries', 'frequency', 'weekday', 'dates', 'startsStartAt', 'startsEndAt', 'startsDelay', 'price', 'paymentMode', 'shops'];
+		return ['name', 'description', 'type', 'deliveries', 'frequency', 'weekday', 'dates', 'startsStartAt', 'startsEndAt', 'startsDelay', 'price', 'paymentMode', 'payments', 'shops'];
 	}
 
 	/**
-	 * « Modifier l'abonnement », dans l'ordre de la création : les abonnés en cours gardent leur prix et leur contenu,
-	 * figés à la souscription, et les livraisons comme le mode de règlement ne changent que sur une offre jamais
-	 * souscrite (`Offer::acceptUpdateDeliveries()`, `Offer::acceptUpdatePaymentMode()`).
+	 * « Modifier l'offre », dans l'ordre de la création : les abonnés en cours gardent leur prix, leur contenu et leurs
+	 * échéances, figés à la souscription, et les livraisons comme le mode de règlement ne changent que sur une offre
+	 * jamais souscrite (`Offer::acceptUpdateDeliveries()`, `Offer::acceptUpdatePaymentMode()`).
 	 */
 	public static function getPropertiesUpdate(?string $origin = NULL): \Closure {
 
 		return function(Offer $e): array {
 
-			$properties = ['name'];
+			$properties = ['name', 'description'];
 
 			if($e->acceptUpdateDeliveries()) {
 				$properties = array_merge($properties, ['type', 'deliveries', 'frequency', 'weekday', 'dates']);
@@ -32,18 +36,17 @@ class OfferLib extends OfferCrud {
 				$properties[] = 'paymentMode';
 			}
 
-			// Après le mode de règlement, que l'étape `shops.wallet` lit
-			$properties[] = 'shops';
-
-			return $properties;
+			// Après le mode de règlement, que `payments.form` et `shops.wallet` lisent
+			return array_merge($properties, ['payments', 'shops']);
 
 		};
 
 	}
 
 	/**
-	 * `subscribed` : un abonnement de l'offre existe, résilié ou terminé compris ; `passesActive` : le nombre
-	 * d'abonnés en cours, que le panneau et la confirmation d'« Archiver » disent.
+	 * `subscribed` : un abonnement de l'offre existe, résilié ou terminé compris ; `customersActive` : le nombre
+	 * d'abonnés en cours, que le panneau et la confirmation d'« Archiver » disent. Un client qui a pris l'abonnement
+	 * suivant avant la fin du sien n'est qu'un abonné.
 	 */
 	public static function fillPasses(Offer $e): void {
 
@@ -51,21 +54,111 @@ class OfferLib extends OfferCrud {
 			->whereOffer($e)
 			->exists();
 
-		$e['passesActive'] = Pass::model()
+		$e['customersActive'] = Pass::model()
 			->whereOffer($e)
 			->whereStatus(Pass::ACTIVE)
-			->count();
+			->getValue(new \Sql('COUNT(DISTINCT customer)', 'int'));
+
+	}
+
+	/**
+	 * Pourquoi la structure ne peut pas vendre d'abonnement à cette date, ou NULL quand elle le peut : à l'engagement, avec un
+	 * cahier actif, la comptabilité ne prend pas encore en charge un abonnement (`readSaleLock()`, décidé le 2026-12-29).
+	 *
+	 * Seules la création d'une offre et la souscription le lisent (`\structure\Structure::acceptContracts()`) : un abonnement en
+	 * cours se sert, se règle, se facture et se résilie sans lui, et `Offer.sales` ne change pas.
+	 */
+	public static function getSaleLock(\structure\Structure $eStructure, ?string $date = NULL): ?string {
+
+		$date ??= \Clock::date();
+
+		if(array_key_exists($date, self::$saleLockByStructure[$eStructure['id']] ?? []) === FALSE) {
+			\structure\ConfigurationLib::addForget(self::class, self::forgetSaleLocks(...));
+			self::$saleLockByStructure[$eStructure['id']][$date] = self::readSaleLock($eStructure, $date);
+		}
+
+		return self::$saleLockByStructure[$eStructure['id']][$date];
+
+	}
+
+	public static function forgetSaleLocks(): void {
+		self::$saleLockByStructure = [];
+	}
+
+	/**
+	 * L'exercice de la vente ou le suivant est tenu à l'engagement et un cahier est actif, de tout type : une facture dont un
+	 * règlement a sa ligne au cahier n'entre plus en entier au journal (`PassSetting::$isAccrualRegisterClosed`). Hors de l'engagement
+	 * (`Structure::acceptAccrual()`), une structure tient en trésorerie, quoi que dise son exercice.
+	 *
+	 * Le lien d'abonnement et le script d'une offre jugent l'offre sans que rien ait ouvert la base de la structure : elle
+	 * s'ouvre alors le temps de la lecture. Quand elle ne s'ouvre pas, ce que le journal garde, l'offre ne se propose pas, sans
+	 * erreur pour le client ni pour le site qui porte le script.
+	 */
+	private static function readSaleLock(\structure\Structure $eStructure, string $date): ?string {
+
+		if(
+			PassSetting::$isAccrualRegisterClosed === FALSE or
+			$eStructure->hasAccounting() === FALSE or
+			$eStructure->acceptAccrual() === FALSE
+		) {
+			return NULL;
+		}
+
+		if(\structure\Structure::isConnected($eStructure)) {
+			return self::isAccrualWithRegister($date) ? Offer::LOCK_ACCRUAL : NULL;
+		}
+
+		$saleLock = Offer::LOCK_UNREAD;
+
+		\structure\StructureLib::runIsolated('pass: structure '.$eStructure['id'], function() use($eStructure, $date, &$saleLock): void {
+			$saleLock = \structure\StructureLib::runInStructure($eStructure, TRUE, fn() => self::isAccrualWithRegister($date)) ? Offer::LOCK_ACCRUAL : NULL;
+		});
+
+		return $saleLock;
+
+	}
+
+	// Dans la base de la structure
+	private static function isAccrualWithRegister(string $date): bool {
+
+		return (
+			self::getSaleFinancialYears(\financialYear\FinancialYearLib::getAll(), $date)->contains(fn(\financialYear\FinancialYear $e) => $e->isAccrualAccounting()) and
+			\cash\Register::model()
+				->whereStatus(\cash\Register::ACTIVE)
+				->exists()
+		);
+
+	}
+
+	/**
+	 * Les exercices qu'une vente de cette date concerne : le sien (`\selling\InvoiceLib::getFinancialYearForVat()`) et le
+	 * suivant quand il est créé, où l'abonnement se livre et se règle encore. Avant le premier exercice, le premier à venir.
+	 */
+	private static function getSaleFinancialYears(\Collection $cFinancialYear, string $date): \Collection {
+
+		$eFinancialYear = \selling\InvoiceLib::getFinancialYearForVat($date, $cFinancialYear);
+
+		$cFinancialYearNext = $cFinancialYear->find(fn(\financialYear\FinancialYear $e) => $e['startDate'] > ($eFinancialYear->empty() ? $date : $eFinancialYear['startDate']));
+
+		$cFinancialYearSale = new \Collection();
+
+		if($eFinancialYear->notEmpty()) {
+			$cFinancialYearSale[] = $eFinancialYear;
+		}
+
+		// Du plus récent au plus ancien (`FinancialYearLib::getAll()`) : le dernier est le premier à venir
+		if($cFinancialYearNext->notEmpty()) {
+			$cFinancialYearSale[] = $cFinancialYearNext->last();
+		}
+
+		return $cFinancialYearSale;
 
 	}
 
 	public static function getByStructure(\structure\Structure $eStructure): \Collection {
 
 		return Offer::model()
-			->select(Offer::getSelection() + [
-				'cOfferProduct' => OfferProduct::model()
-					->select(OfferProduct::getSelection())
-					->delegateCollection('offer')
-			])
+			->select(Offer::getSelection())
 			->whereStructure($eStructure)
 			->whereStatus(Offer::ACTIVE)
 			->sort(['createdAt' => SORT_ASC])
@@ -74,14 +167,31 @@ class OfferLib extends OfferCrud {
 	}
 
 	/**
+	 * Pose sur l'offre ce que le choix du règlement dit de la recharge par carte de la cagnotte : `walletOnline` quand le
+	 * client peut recharger la sienne, sous les conditions de `\selling\Customer::acceptPublicWalletOnline()`, et
+	 * `walletPartnerMissing` quand la structure a ouvert la recharge sans prestataire pour l'encaisser.
+	 */
+	public static function fillWalletOnline(Offer $e): void {
+
+		$e->expects(['structure']);
+
+		$open = $e['structure']->conf(\selling\Configuration::class)['walletOnline'];
+
+		$e['walletOnline'] = ($open and \payment\LinkLib::getWalletPartner($e['structure']) !== NULL);
+		$e['walletPartnerMissing'] = ($open and $e['walletOnline'] === FALSE);
+
+	}
+
+	/**
 	 * Les boutiques où une offre de la structure peut se vendre en ligne : ses boutiques pour particuliers, hors
-	 * boutiques collectives, où le client ne paie qu'une structure. `passRefused` dit pourquoi une boutique ne le peut
-	 * pas : sans la carte, ou une carte encaissée par SumUp, que l'abonnement ne sait pas payer.
+	 * boutiques collectives, où le client ne paie qu'une structure. `passPayments` dit par quels modes elle fait régler un
+	 * abonnement (`getShopPayments()`), et `passRefused` pourquoi elle n'en a aucun : une carte sans prestataire, une
+	 * carte encaissée par SumUp, que l'abonnement ne sait pas payer, la cagnotte seule, ou aucun mode coché.
 	 */
 	public static function getShops(\structure\Structure $eStructure): \Collection {
 
 		$cShop = \shop\Shop::model()
-			->select(['id', 'name', 'fqn', 'paymentCard'])
+			->select(['id', 'name', 'fqn', 'hasPayment', 'paymentCard', 'paymentTransfer', 'paymentOffline', 'paymentWallet'])
 			->whereStructure($eStructure)
 			->whereType(\shop\Shop::PRIVATE)
 			->whereShared(FALSE)
@@ -93,17 +203,52 @@ class OfferLib extends OfferCrud {
 
 		foreach($cShop as $eShop) {
 
-			if($eShop['paymentCard'] === FALSE or $cardPartner === NULL) {
-				$eShop['passRefused'] = Offer::REFUSED_CARD;
-			} else if($cardPartner !== \payment\Configuration::STRIPE) {
-				$eShop['passRefused'] = Offer::REFUSED_PARTNER;
-			} else {
+			$eShop['passPayments'] = self::getShopPayments($eShop, $cardPartner);
+
+			if($eShop['passPayments'] !== []) {
 				$eShop['passRefused'] = NULL;
+			} else if($eShop['paymentCard']) {
+				$eShop['passRefused'] = ($cardPartner === NULL) ? Offer::REFUSED_CARD : Offer::REFUSED_PARTNER;
+			} else if($eShop['paymentWallet']) {
+				$eShop['passRefused'] = Offer::REFUSED_WALLET;
+			} else {
+				$eShop['passRefused'] = Offer::REFUSED_METHOD;
 			}
 
 		}
 
 		return $cShop;
+
+	}
+
+	/**
+	 * Les modes par lesquels la boutique fait régler un abonnement, avant qu'un client ou un point les change
+	 * (`PassLib::getShopPayments()`) : la carte de Stripe seule, et jamais la cagnotte. Une boutique qui ne demande pas le
+	 * règlement à la commande laisse le client régler le producteur.
+	 */
+	private static function getShopPayments(\shop\Shop $eShop, ?string $cardPartner): array {
+
+		$eShop->expects(['hasPayment', 'paymentCard', 'paymentTransfer', 'paymentOffline']);
+
+		if($eShop['hasPayment'] === FALSE) {
+			return [Offer::DIRECT];
+		}
+
+		$payments = [];
+
+		if($eShop['paymentOffline']) {
+			$payments[] = Offer::DIRECT;
+		}
+
+		if($eShop['paymentTransfer']) {
+			$payments[] = \payment\MethodLib::TRANSFER;
+		}
+
+		if($eShop['paymentCard'] and $cardPartner === \payment\Configuration::STRIPE) {
+			$payments[] = \payment\MethodLib::ONLINE_CARD;
+		}
+
+		return $payments;
 
 	}
 
@@ -131,6 +276,7 @@ class OfferLib extends OfferCrud {
 			])
 			->whereStructure($eShop['structure'])
 			->whereStatus(Offer::ACTIVE)
+			->whereSales(Offer::OPEN)
 			->wherePaymentMode(Offer::SUBSCRIPTION)
 			->where(fn() => 'JSON_CONTAINS(shops, \''.(int)$eShop['id'].'\')')
 			->sort(['createdAt' => SORT_ASC])
@@ -146,15 +292,22 @@ class OfferLib extends OfferCrud {
 
 	/**
 	 * Les offres que la boutique vend en ligne, chacune avec ce que la souscription propose (`fillPublic()`), sans celles
-	 * qui n'ont plus de livraison à proposer. Rien quand la boutique ne peut pas les faire payer : la liste de
-	 * l'offre l'en écarte à l'écriture, et la boutique a pu perdre la carte depuis.
+	 * qui n'ont plus de livraison à proposer. Rien quand la boutique n'a aucun mode pour les faire régler : la liste de
+	 * l'offre l'en écarte à l'écriture, et la boutique a pu perdre les siens depuis. `publicPayments` dit ceux qu'elle a.
 	 */
 	public static function getPublicByShop(\shop\Shop $eShop): \Collection {
 
 		$eShop->expects(['id', 'structure']);
 
-		if(PassSetting::isActive($eShop['structure']) === FALSE) {
+		if(PassSetting::isProducerActive($eShop['structure']) === FALSE) {
 			return new \Collection();
+		}
+
+		$cOffer = self::getByShop($eShop);
+
+		// La page de chaque boutique passe ici, presque toujours sans offre : ce qui suit ne se lit pas pour elle
+		if($cOffer->empty()) {
+			return $cOffer;
 		}
 
 		// Les boutiques pour particuliers, non partagées : une autre n'en fait pas partie
@@ -167,10 +320,9 @@ class OfferLib extends OfferCrud {
 			return new \Collection();
 		}
 
-		$cOffer = self::getByShop($eShop);
-
 		foreach($cOffer as $eOffer) {
 			self::fillPublic($eOffer);
+			$eOffer['publicPayments'] = $cShop[$eShop['id']]['passPayments'];
 		}
 
 		return $cOffer->find(fn(Offer $eOffer) => $eOffer['publicDeliveries'] > 0);
@@ -178,11 +330,13 @@ class OfferLib extends OfferCrud {
 	}
 
 	/**
-	 * Ce que la souscription en ligne propose de l'offre : ses premières livraisons possibles (`getStarts()`), chacune
-	 * avec le nombre de livraisons qui en suivent, la dernière et le prix au prorata (`getProratedPrice()`), puis ce que
-	 * donne la première (`publicStart`). Un carnet n'a pas de date : ses livraisons et son prix sont ceux de l'offre.
+	 * Ce que la souscription en ligne propose de l'offre : les `PassSetting::STARTS_NEXT` prochaines de ses premières
+	 * livraisons possibles (`getPublicStarts()`), chacune étant une tuile de la page, avec le nombre de livraisons qui en
+	 * suivent, la dernière, le prix au prorata (`getProratedPrice()`) et le nombre d'échéances (`PaymentLib::getNumber()`),
+	 * puis ce que donne la première (`publicStart`). Un carnet n'a pas de date : ses livraisons et son prix sont ceux de
+	 * l'offre. `$after` est la dernière livraison d'un client que l'offre a déjà abonné (`PassLib::fillPublicByCustomer()`).
 	 */
-	public static function fillPublic(Offer $e): void {
+	public static function fillPublic(Offer $e, ?string $after = NULL): void {
 
 		$e['publicStarts'] = [];
 		$e['publicStart'] = NULL;
@@ -191,19 +345,22 @@ class OfferLib extends OfferCrud {
 
 			$e['publicDeliveries'] = $e['deliveries'];
 			$e['publicPrice'] = $e['price'];
+			$e['publicNumber'] = PaymentLib::getNumber($e, $e['deliveries'], $e['price']);
 			$e['publicDates'] = [];
 
 			return;
 
 		}
 
-		foreach(self::getStarts($e) as $start) {
+		foreach(array_slice(self::getPublicStarts($e, $after), 0, PassSetting::STARTS_NEXT) as $start) {
 
 			$dates = self::getDates($e, $start);
+			$price = self::getProratedPrice($e, count($dates));
 
 			$e['publicStarts'][$start] = [
 				'dates' => $dates,
-				'price' => self::getProratedPrice($e, count($dates)),
+				'price' => $price,
+				'number' => PaymentLib::getNumber($e, count($dates), $price),
 			];
 
 		}
@@ -214,8 +371,9 @@ class OfferLib extends OfferCrud {
 
 	/**
 	 * La première livraison que la page de souscription coche, avec ses livraisons et son prix : `$start`, celle du
-	 * panier que le client revient modifier (`PassLib::createBasket()` la garde dans `deliveredAt`), tant que l'offre la
-	 * propose encore, et la première proposée sinon. Un carnet n'a pas de date : il garde ce que `fillPublic()` a posé.
+	 * panier que le client revient modifier (`PassLib::createBasket()` la garde dans `deliveredAt`) ou celle que porte
+	 * l'adresse d'un lien, tant que l'offre la propose encore, et la première proposée sinon. Un carnet n'a pas de date :
+	 * il garde ce que `fillPublic()` a posé.
 	 */
 	public static function fillPublicStart(Offer $e, ?string $start): void {
 
@@ -236,6 +394,125 @@ class OfferLib extends OfferCrud {
 		$e['publicDates'] = ($start === NULL) ? [] : $e['publicStarts'][$start]['dates'];
 		$e['publicDeliveries'] = count($e['publicDates']);
 		$e['publicPrice'] = ($start === NULL) ? $e['price'] : $e['publicStarts'][$start]['price'];
+		$e['publicNumber'] = ($start === NULL) ? 1 : $e['publicStarts'][$start]['number'];
+
+	}
+
+	/**
+	 * L'offre qu'ouvre un lien d'abonnement, avec son contenu et ce que la souscription en propose (`fillPublic()`), ou une
+	 * offre vide. Un lien se règle avec le producteur, sans prestataire.
+	 */
+	public static function getByKey(string $key): Offer {
+
+		$eOffer = self::getUnjudgedByKey($key);
+
+		if($eOffer->empty() or $eOffer->acceptLink() === FALSE) {
+			return new Offer();
+		}
+
+		$eOffer['cOfferProduct'] = OfferProductLib::getByOffer($eOffer);
+
+		self::fillPublic($eOffer);
+		$eOffer['publicPayments'] = [Offer::DIRECT];
+
+		return $eOffer;
+
+	}
+
+	/**
+	 * L'offre qui porte ce jeton, que son lien s'ouvre encore au client ou non : la confirmation d'un abonnement souscrit
+	 * survit aux ventes. Un jeton qui n'a pas la forme de `Offer::getNewKey()` ne va pas jusqu'à la base.
+	 */
+	public static function getUnjudgedByKey(string $key): Offer {
+
+		if(strlen($key) !== 30 or ctype_xdigit($key) === FALSE) {
+			return new Offer();
+		}
+
+		return Offer::model()
+			->select([...Offer::getSelection(), 'key'])
+			->whereKey($key)
+			->get();
+
+	}
+
+	/**
+	 * Parmi les offres `$ids` de la structure, celles dont le lien s'ouvre, avec ce que `getByKey()` lit de chacune pour le
+	 * bloc d'un site internet. Leur nombre ne change pas celui des lectures.
+	 */
+	public static function getLinkedByIds(\structure\Structure $eStructure, array $ids): \Collection {
+
+		if($ids === []) {
+			return new \Collection();
+		}
+
+		$cOffer = Offer::model()
+			->select([...Offer::getSelection(), 'key'])
+			->whereId('IN', $ids)
+			->whereStructure($eStructure)
+			->getCollection(index: 'id')
+			->find(fn(Offer $eOffer) => $eOffer->acceptLink());
+
+		OfferProductLib::fillByOffers($cOffer);
+
+		foreach($cOffer as $eOffer) {
+			self::fillPublic($eOffer);
+		}
+
+		return $cOffer;
+
+	}
+
+	// Le jeton que la sélection des offres ne lit pas (`Offer::getSelection()`), pour le panneau du producteur
+	public static function fillKey(Offer $e): void {
+
+		$e['key'] = Offer::model()
+			->whereId($e)
+			->getValue('key');
+
+	}
+
+	// L'offre a un lien, et il s'ouvre au client. L'offre et sa structure se relisent : un geste vient de changer l'offre
+	public static function isShared(Offer $e): bool {
+
+		$eOffer = self::getById($e['id']);
+		self::fillKey($eOffer);
+
+		return $eOffer->acceptLink();
+
+	}
+
+	/**
+	 * Le lien se crée sous le verrou de l'offre : de deux créations croisées, la seconde reprend le jeton que la première a
+	 * peut-être déjà donné au lieu de le remplacer, et une offre archivée, passée à la cagnotte ou aux ventes fermées
+	 * entretemps n'en reçoit pas.
+	 *
+	 * @return bool TRUE si le lien vient d'être créé
+	 */
+	public static function createKey(Offer $e): bool {
+
+		Offer::model()->beginTransaction();
+
+			Offer::model()->reloadForUpdate($e, ['status', 'sales', 'paymentMode', 'closedDates', 'key']);
+
+			$create = ($e['key'] === NULL and $e->assertShare());
+
+			if($create) {
+				$e['key'] = Offer::getNewKey();
+				parent::update($e, ['key']);
+			}
+
+		Offer::model()->commit();
+
+		return $create;
+
+	}
+
+	public static function deleteKey(Offer $e): void {
+
+		$e['key'] = NULL;
+
+		parent::update($e, ['key']);
 
 	}
 
@@ -325,6 +602,29 @@ class OfferLib extends OfferCrud {
 
 	}
 
+	// La structure a au moins une offre, en cours ou archivée. Une offre ne se supprime pas : sans elle, aucun abonnement non plus
+	public static function hasAny(\structure\Structure $eStructure): bool {
+
+		return Offer::model()
+			->whereStructure($eStructure)
+			->exists();
+
+	}
+
+	/**
+	 * L'offre de Ouvretaferme à prendre pour ouvrir les abonnements, vide quand la structure la tient déjà : il ne lui reste
+	 * qu'à les activer.
+	 */
+	public static function getFeatureOffer(\structure\Structure $eStructure): array {
+
+		if($eStructure->acceptFeature(\structure\Structure::FEATURE_CONTRACTS)) {
+			return [];
+		}
+
+		return \structure\StructureLib::getFeatureOffer($eStructure, \structure\Structure::FEATURE_CONTRACTS);
+
+	}
+
 	// Le produit d'une offre, celui du contenu d'une offre et celui figé dans un abonnement
 	public static function isProductUsed(\product\Product $eProduct): bool {
 
@@ -342,14 +642,15 @@ class OfferLib extends OfferCrud {
 
 	}
 
-	// Un bien que la structure vend aux particuliers à un prix : ni service, ni frais de livraison, ni abonnement.
+	// Un bien que la structure vend aux particuliers à un prix : ni service, ni frais de livraison, ni abonnement. La même
+	// règle que `Offer::acceptProduct()`, sur un produit déjà lu.
 	public static function filterProducts(\product\ProductModel $mProduct, \structure\Structure $eStructure): \product\ProductModel {
 
 		return $mProduct
 			->whereStructure($eStructure)
 			->whereStatus(\product\Product::ACTIVE)
 			->whereVariants(0)
-			->whereProfile('NOT IN', [\product\Product::SERVICE, \product\Product::SHIPPING, \product\Product::PASS])
+			->whereProfile('NOT IN', Offer::PROFILES_EXCLUDED)
 			->wherePrivate(TRUE)
 			->wherePrivatePrice('!=', NULL);
 
@@ -448,26 +749,53 @@ class OfferLib extends OfferCrud {
 
 		$content = array_delete($properties, 'cOfferProduct');
 
-		// Une offre jamais souscrite dont les livraisons changent ne garde que les dates fermées qui restent des dates
-		// de livraison : la console nommerait les autres sous l'offre
-		if(in_array('type', $properties, TRUE)) {
+		Offer::model()->beginTransaction();
 
-			$e->expects(['closedDates']);
+			// Le verrou que prend la souscription (`PassLib::subscribe()`) : un abonnement souscrit pendant la saisie
+			// se relit après lui, et les livraisons comme le mode de règlement d'une offre souscrite ne changent plus
+			$eOfferLocked = Offer::model()
+				->select(['id', 'closedDates'])
+				->whereId($e['id'])
+				->getForUpdate();
 
-			if($e->isCount()) {
-				$closedDates = [];
-			} else if($e->isList()) {
-				$closedDates = array_values(array_intersect($e->getClosedDates(), $e['dates']));
-			} else {
-				$closedDates = array_values(array_filter($e->getClosedDates(), fn(string $date) => ((int)date('N', strtotime($date)) === $e['weekday'])));
+			if(array_intersect($properties, ['type', 'deliveries', 'frequency', 'weekday', 'dates', 'paymentMode']) !== []) {
+
+				self::fillPasses($e);
+
+				if($e['subscribed']) {
+					Offer::model()->commit();
+					Offer::fail('subscribed');
+					return;
+				}
+
 			}
 
-			$e['closedDates'] = ($closedDates === []) ? NULL : $closedDates;
-			$properties[] = 'closedDates';
+			// Une offre jamais souscrite dont les livraisons changent ne garde que les dates fermées qui restent des dates
+			// de livraison : la console nommerait les autres sous l'offre. Celles que lit le verrou, une date ayant pu se
+			// fermer pendant la saisie (`DeliveryLib::closeDate()`)
+			if(in_array('type', $properties, TRUE)) {
 
-		}
+				$closedDates = $eOfferLocked->getClosedDates();
 
-		Offer::model()->beginTransaction();
+				if($e->isCount()) {
+					$closedDates = [];
+				} else if($e->isList()) {
+					$closedDates = array_values(array_intersect($closedDates, $e['dates']));
+				} else {
+					$closedDates = array_values(array_filter($closedDates, fn(string $date) => ((int)date('N', strtotime($date)) === $e['weekday'])));
+				}
+
+				$e['closedDates'] = ($closedDates === []) ? NULL : $closedDates;
+				$properties[] = 'closedDates';
+
+			}
+
+			// Une offre réglée par la cagnotte perd son lien : rendue aux échéances, elle redeviendrait partageable, et l'ancien
+			// lien s'ouvrirait sans que personne l'ait voulu
+			if(in_array('paymentMode', $properties, TRUE) and $e->isWallet()) {
+				$e['key'] = NULL;
+				$properties[] = 'key';
+			}
 
 			parent::update($e, $properties);
 
@@ -507,10 +835,11 @@ class OfferLib extends OfferCrud {
 	}
 
 	/**
-	 * Les dates d'un rythme à partir de `$from`, `$number` au plus : le premier jour de la semaine de l'offre, puis
-	 * le rythme de la boutique (`\shop\DateLib::isOnRhythm()`), dont les fréquences sont celles de l'offre.
+	 * Les dates d'un rythme à partir de `$from`, `$number` au plus et aucune après `$end`, l'une des deux bornes au moins :
+	 * le premier jour de la semaine de l'offre, puis le rythme de la boutique (`\shop\DateLib::isOnRhythm()`), dont les
+	 * fréquences sont celles de l'offre.
 	 */
-	public static function getRhythmDates(Offer $e, string $from, int $number): array {
+	public static function getRhythmDates(Offer $e, string $from, ?int $number, ?string $end = NULL): array {
 
 		$e->expects(['frequency', 'weekday']);
 
@@ -522,7 +851,12 @@ class OfferLib extends OfferCrud {
 
 		$dates = [];
 
-		for($day = $dayFirst; count($dates) < $number; $day = $day->modify('+7 days')) {
+		for(
+			$day = $dayFirst;
+			($number === NULL or count($dates) < $number) and
+			($end === NULL or $day->format('Y-m-d') <= $end);
+			$day = $day->modify('+7 days')
+		) {
 
 			if(\shop\DateLib::isOnRhythm($dayFirst, $day, $e['frequency'])) {
 				$dates[] = $day->format('Y-m-d');
@@ -592,7 +926,7 @@ class OfferLib extends OfferCrud {
 	}
 
 	/**
-	 * Les dates qu'on peut fermer, chacune avec le nombre d'abonnés qui ont une livraison à faire ce jour-là : celles
+	 * Les dates qu'on peut fermer, chacune avec le nombre de clients qui ont une livraison à faire ce jour-là : celles
 	 * d'une livraison à faire, passées comprises, puis le jour de l'offre chaque semaine pendant six mois, ou les dates
 	 * à venir de sa liste. Un rythme de plusieurs semaines se compte depuis la première livraison de chaque abonné,
 	 * d'où chaque semaine. Une date fermée ne l'est pas deux fois, et une date d'une liste reste ouverte quand aucune
@@ -611,7 +945,8 @@ class OfferLib extends OfferCrud {
 		$cDelivery = Delivery::model()
 			->select([
 				'date',
-				'passes' => new \Sql('COUNT(DISTINCT m1.pass)', 'int'),
+				// Un client qui se réabonne avant sa dernière livraison a deux abonnements à livrer le même jour : il compte une fois
+				'customers' => new \Sql('COUNT(DISTINCT m2.customer)', 'int'),
 			])
 			->join(Pass::model(), 'm1.pass = m2.id')
 			->where('m1.structure', $e['structure'])
@@ -626,7 +961,7 @@ class OfferLib extends OfferCrud {
 		$dates = [];
 
 		foreach($cDelivery as $eDelivery) {
-			$dates[$eDelivery['date']] = $eDelivery['passes'];
+			$dates[$eDelivery['date']] = $eDelivery['customers'];
 		}
 
 		if($e->isList()) {
@@ -655,10 +990,14 @@ class OfferLib extends OfferCrud {
 	}
 
 	/**
-	 * Les premières livraisons qu'un abonné neuf peut choisir, quatre au plus, à partir d'aujourd'hui. Sur un rythme,
-	 * le délai les repousse et la période les borne : la première au plus tôt aujourd'hui plus le délai et au plus tôt
-	 * le début, aucune après la fin. Une date fermée n'est jamais proposée. Le renouvellement d'un abonnement passe
-	 * `$after`, sa dernière livraison : le carnet neuf commence après elle.
+	 * Les premières livraisons qu'un abonné neuf peut choisir, à partir d'aujourd'hui. Sur un rythme, le délai les
+	 * repousse et la période les borne : la première au plus tôt aujourd'hui plus le délai et au plus tôt le début,
+	 * aucune après la fin. Une date fermée n'est jamais proposée. Le renouvellement d'un abonnement passe `$after`, sa
+	 * dernière livraison : le carnet neuf commence après elle.
+	 *
+	 * Une offre qui a une date de fin les propose toutes, dans les `PassSetting::STARTS_MONTHS` mois qui suivent ce
+	 * premier jour possible : la période que sa fiche annonce est celle où l'on choisit. Sans date de fin, comme sur une
+	 * liste de dates, les `PassSetting::STARTS_NEXT` prochaines.
 	 */
 	public static function getStarts(Offer $e, ?string $after = NULL): array {
 
@@ -670,7 +1009,7 @@ class OfferLib extends OfferCrud {
 			return array_slice(self::filterOpen($e, array_filter($e['dates'], fn(string $date) => (
 				$date >= \Clock::date() and
 				($after === NULL or $date > $after)
-			))), 0, 4);
+			))), 0, PassSetting::STARTS_NEXT);
 		} else {
 
 			$from = date('Y-m-d', strtotime(\Clock::date().' + '.($e['startsDelay'] ?? 0).' days'));
@@ -683,13 +1022,28 @@ class OfferLib extends OfferCrud {
 				$from = date('Y-m-d', strtotime($after.' + 1 day'));
 			}
 
-			return array_slice(array_values(array_filter(
-				self::filterOpen($e, self::getRhythmDates($e, $from, 4 + count($e->getClosedDates()))),
-				fn(string $date) => ($e['startsEndAt'] === NULL or $date <= $e['startsEndAt'])
-			)), 0, 4);
+			if($e['startsEndAt'] === NULL) {
+				return array_slice(self::filterOpen($e, self::getRhythmDates($e, $from, PassSetting::STARTS_NEXT + count($e->getClosedDates()))), 0, PassSetting::STARTS_NEXT);
+			}
+
+			$end = min($e['startsEndAt'], date('Y-m-d', strtotime($from.' + '.PassSetting::STARTS_MONTHS.' months')));
+
+			return self::filterOpen($e, self::getRhythmDates($e, $from, NULL, $end));
 
 		}
 
+	}
+
+	/**
+	 * Les premières livraisons qu'un client peut choisir sur une boutique : au plus tôt le lendemain, la livraison du jour
+	 * se préparant déjà (décidé le 2026-12-24). La page de l'offre, l'envoi, l'ouverture de la page de carte et la
+	 * confirmation lisent toutes cette liste. Le producteur garde le jour même dans son panneau (`getStarts()`).
+	 *
+	 * Un client déjà abonné à l'offre commence après `$after`, sa dernière livraison (`PassLib::getLastDateByCustomer()`),
+	 * comme au renouvellement (décidé le 2026-12-28).
+	 */
+	public static function getPublicStarts(Offer $e, ?string $after = NULL): array {
+		return self::getStarts($e, max(\Clock::date(), $after));
 	}
 
 	/**
@@ -705,19 +1059,6 @@ class OfferLib extends OfferCrud {
 		}
 
 		return (float)round($e['price'] * $deliveries / $e['deliveries']);
-
-	}
-
-	// La valeur du contenu d'une livraison, aux prix particuliers d'aujourd'hui.
-	public static function getContentValue(\Collection $cOfferProduct): float {
-
-		$value = 0.0;
-
-		foreach($cOfferProduct as $eOfferProduct) {
-			$value += $eOfferProduct['product']['privatePrice'] * $eOfferProduct['number'];
-		}
-
-		return round($value, 2);
 
 	}
 

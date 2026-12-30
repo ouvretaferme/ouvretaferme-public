@@ -17,7 +17,8 @@ namespace dev;
  * Ce qui est relevé, dans les fichiers PHP et `.yml` de la partie portable : un nom de classe
  * qualifié dont le premier segment est un paquet hors de `PORTABLE`, et le premier argument
  * littéral de `\Asset::…()` et de `\Package::…()`. Ce qui ne l'est pas : un nom de classe assemblé
- * dans une chaîne, et un nom relatif résolu dans l'espace de noms du fichier.
+ * dans une chaîne, un nom relatif résolu dans l'espace de noms du fichier, et le premier argument
+ * de `\Asset::icon()`, qui est un nom d'icône et non un paquet.
  *
  * Lancement : dev/test package=dev file=FrameworkPortableSentinel
  */
@@ -73,7 +74,7 @@ class FrameworkPortableSentinelTest extends SentinelTest {
 	 */
 	const FRAMEWORK = [
 		// Ne se charge que par `ApiRoute`, qu'aucune page de la copie ne déclare
-		'framework/core/Api.php' => 70,
+		'framework/core/Api.php' => 68,
 		// Ne s'emprunte que pour une propriété de type editor, qu'aucun module de la copie ne déclare
 		'framework/core/Data.php' => 1,
 		'framework/util/ui/Form.u.php' => 2,
@@ -219,6 +220,7 @@ class FrameworkPortableSentinelTest extends SentinelTest {
 			if(
 				in_array(ltrim($text, '\\'), ['Asset', 'Package'], TRUE) and
 				($tokens[$position + 1][0] ?? NULL) === T_DOUBLE_COLON and
+				($tokens[$position + 2][1] ?? NULL) !== 'icon' and
 				($tokens[$position + 3][1] ?? NULL) === '(' and
 				($tokens[$position + 4][0] ?? NULL) === T_CONSTANT_ENCAPSED_STRING
 			) {

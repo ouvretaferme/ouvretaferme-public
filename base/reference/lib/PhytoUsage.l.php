@@ -11,6 +11,13 @@ class PhytoUsageLib extends PhytoUsageCrud {
 	 * fruitières et légumières, petits fruits) y sont les espèces qui portaient cet usage le 29/09/2026,
 	 * et les onze fruits entrés au référentiel le 30/11/2026 pour les cultures fruitières. Les agrumes et les fruits
 	 * à coque prennent les espèces que le catalogue national des usages range sous eux.
+	 * De même pour huit des dix espèces entrées le 28/12/2026. La chayotte n'y est que l'une des « autres cucurbitacées »,
+	 * sans qu'il dise si sa peau est comestible : elle ne prend que les cultures légumières, qui réunissent les deux. Il ne
+	 * nomme ni la caseille ni la pensée, qui n'ont que « Traitements généraux ».
+	 * Des 45 espèces entrées le 29/12/2026, six prennent les cultures où il les nomme, et celles qui réunissent ces cultures :
+	 * l'angélique, le houblon, la lentille, le mélilot (« toutes espèces de légumineuses » fourragères), le persil tubéreux
+	 * et le tabac. Les autres n'ont que « Traitements généraux ». Il nomme le carthame sous le pavot, laissé hors du
+	 * référentiel : les deux y sont des fleurs à couper.
 	 * « Traitements généraux » vaut pour toutes les espèces : E-Phy y range ce qui ne vise aucune culture
 	 * en particulier, les limaces sous un anti-limaces ou le désherbage avant mise en culture.
 	 * La table se lit à l'import (`getPlantsByCrop()`), jamais à l'affichage : après une modification,
@@ -19,10 +26,11 @@ class PhytoUsageLib extends PhytoUsageCrud {
 	const CROPS = [
 		'agrumes' => ['citron', 'clementine', 'kumquat', 'mandarine', 'orange', 'pomelo'],
 		'amandier' => ['amande'],
+		'arachide' => ['arachide'],
 		'artichaut' => ['artichaut', 'cardon'],
 		'asperge' => ['asperge'],
 		'betterave potagère' => ['betterave'],
-		'carotte' => ['carotte', 'panais'],
+		'carotte' => ['carotte', 'panais', 'persil-tubereux', 'salsifis', 'scorsonere'],
 		'cassissier' => ['cassis'],
 		'cerisier' => ['cerise'],
 		'champignons' => ['champignon-de-paris', 'pleurote', 'shiitake'],
@@ -37,29 +45,34 @@ class PhytoUsageLib extends PhytoUsageCrud {
 		'cresson de fontaine' => ['cresson'],
 		'cucurbitacées à peau comestible' => ['concombre', 'cornichon', 'courgette', 'patisson'],
 		'cucurbitacées à peau non comestible' => ['courge', 'melon', 'pasteque', 'kiwano'],
-		'cultures fruitières' => ['abricot', 'amande', 'cerise', 'citron', 'clementine', 'coing', 'figue', 'grenade', 'jujube', 'kaki', 'kiwi', 'kumquat', 'mandarine', 'mirabelle', 'noix', 'orange', 'peche', 'pistache', 'poire', 'pomelo', 'pomme', 'prune', 'vigne'],
-		'cultures légumières' => ['ail', 'arroche', 'artichaut', 'asperge', 'aubergine', 'betterave', 'blette', 'cardon', 'carotte', 'celeri-couper', 'celeri-branche', 'celeri-rave', 'chicoree-frisee', 'chicoree-sauvage', 'chicoree-scarole', 'chou-blanc', 'chou-brocoli', 'chou-de-bruxelles', 'chou-de-milan', 'chou-fleur', 'chou-kale', 'chou-pak-choi', 'chou-pe-tsai', 'chou-pointu', 'chou-rave', 'chou-romanesco', 'chou-rouge', 'ciboule-de-chine', 'claytone-cuba', 'concombre', 'cornichon', 'courge', 'courgette', 'cresson', 'echalote', 'endive', 'epinard', 'fenouil', 'feve', 'gingembre', 'gombo', 'haricot', 'kiwano', 'laitue', 'mache', 'mais', 'melon', 'mizuna', 'navet', 'oca-du-perou', 'oignon', 'oseille', 'panais', 'pasteque', 'patate-douce', 'patisson', 'physalis', 'piment', 'poire-de-terre', 'poireau', 'pois', 'poivron', 'pomme-de-terre', 'radis-botte', 'radis-rave', 'raifort', 'rhubarbe', 'roquette-cultivee', 'rutabaga', 'tomate', 'topinambour'],
+		'cultures fruitières' => ['abricot', 'amande', 'cerise', 'citron', 'clementine', 'coing', 'figue', 'grenade', 'jujube', 'kaki', 'kiwi', 'kumquat', 'mandarine', 'mirabelle', 'noisette', 'noix', 'orange', 'peche', 'pistache', 'poire', 'pomelo', 'pomme', 'prune', 'vigne'],
+		'cultures légumières' => ['ail', 'arroche', 'artichaut', 'asperge', 'aubergine', 'betterave', 'blette', 'cardon', 'carotte', 'celeri-couper', 'celeri-branche', 'celeri-rave', 'chayotte', 'chicoree-frisee', 'chicoree-sauvage', 'chicoree-scarole', 'chou-blanc', 'chou-brocoli', 'chou-de-bruxelles', 'chou-de-milan', 'chou-fleur', 'chou-kale', 'chou-pak-choi', 'chou-pe-tsai', 'chou-pointu', 'chou-rave', 'chou-romanesco', 'chou-rouge', 'ciboule-de-chine', 'claytone-cuba', 'concombre', 'cornichon', 'courge', 'courgette', 'cresson', 'echalote', 'endive', 'epinard', 'fenouil', 'feve', 'gingembre', 'gombo', 'haricot', 'kiwano', 'laitue', 'lentille', 'mache', 'mais', 'melon', 'mizuna', 'navet', 'oca-du-perou', 'oignon', 'oseille', 'panais', 'pasteque', 'patate-douce', 'patisson', 'persil-tubereux', 'physalis', 'piment', 'poire-de-terre', 'poireau', 'pois', 'pois-chiche', 'poivron', 'pomme-de-terre', 'pourpier', 'radis-botte', 'radis-rave', 'raifort', 'rhubarbe', 'roquette-cultivee', 'rutabaga', 'salsifis', 'scorsonere', 'tomate', 'topinambour'],
 		'céleri-branche' => ['celeri-branche', 'celeri-couper'],
 		'céleris' => ['celeri-branche', 'celeri-couper', 'celeri-rave'],
-		'epinard' => ['epinard', 'blette', 'arroche'],
+		'epinard' => ['epinard', 'blette', 'arroche', 'pourpier'],
 		'figuier' => ['figue'],
-		'fines herbes' => ['achillee-millefeuille', 'agastache', 'aneth', 'basilic', 'bourrache', 'celeri-couper', 'cerfeuil', 'chanvre', 'ciboule-de-chine', 'ciboulette', 'consoude', 'coriandre', 'curcuma', 'digitale', 'estragon', 'eucalyptus', 'fenouil', 'gingembre', 'hibiscus', 'hysope', 'lavande', 'liveche', 'marjolaine', 'melisse', 'menthe', 'monarde', 'nigelle', 'origan', 'oseille', 'perilla', 'persil', 'raifort', 'romarin', 'safran', 'sarriette', 'sauge', 'calendula', 'sureau', 'thym', 'verveine-officinale'],
+		'fines herbes' => ['achillee-millefeuille', 'agastache', 'aneth', 'angelique', 'basilic', 'bourrache', 'celeri-couper', 'cerfeuil', 'chanvre', 'ciboule-de-chine', 'ciboulette', 'consoude', 'coriandre', 'curcuma', 'digitale', 'estragon', 'eucalyptus', 'fenouil', 'gingembre', 'hibiscus', 'hysope', 'lavande', 'liveche', 'marjolaine', 'melisse', 'menthe', 'monarde', 'nigelle', 'origan', 'oseille', 'perilla', 'persil', 'raifort', 'romarin', 'safran', 'sarriette', 'sauge', 'calendula', 'sureau', 'thym', 'verveine-officinale'],
 		'fraisier' => ['fraise'],
 		'framboisier' => ['framboise', 'mure'],
-		// Le catalogue national des usages fait des fruits à coque la culture de référence de l'amandier, du noyer et
-		// du pistachier : un usage autorisé sur elle vaut pour chacun.
-		'fruits à coque' => ['amande', 'noix', 'pistache'],
+		// Le catalogue national des usages fait des fruits à coque la culture de référence de l'amandier, du
+		// noisetier, du noyer et du pistachier : un usage autorisé sur elle vaut pour chacun.
+		'fruits à coque' => ['amande', 'noisette', 'noix', 'pistache'],
 		'fruits à noyau' => ['abricot', 'cerise', 'mirabelle', 'peche', 'prune'],
 		'fruits à pépins' => ['pomme', 'poire', 'coing'],
+		'grandes cultures' => ['arachide', 'houblon', 'melilot', 'tabac', 'trefle'],
 		'grenadier' => ['grenade'],
 		'haricots' => ['haricot'],
 		'haricots et pois non écossés frais' => ['haricot', 'pois'],
 		'haricots et pois écossés frais' => ['haricot', 'pois', 'feve'],
+		'houblon' => ['houblon'],
 		'kaki' => ['kaki'],
 		'kiwi' => ['kiwi'],
 		'laitue' => ['laitue', 'chicoree-frisee', 'chicoree-scarole', 'mache', 'mesclun', 'roquette-cultivee', 'mizuna'],
+		'légumineuses fourragères' => ['melilot', 'trefle'],
+		'légumineuses potagères (sèches)' => ['lentille', 'pois-chiche'],
 		'maïs doux' => ['mais'],
 		'navet' => ['navet', 'radis-botte', 'radis-rave', 'rutabaga', 'raifort'],
+		'noisetier' => ['noisette'],
 		'noyer' => ['noix'],
 		'oignon' => ['oignon', 'ail', 'echalote'],
 		'petit fruits' => ['cassis', 'fraise', 'framboise', 'groseille', 'mure', 'myrtille', 'sureau'],
@@ -71,6 +84,9 @@ class PhytoUsageLib extends PhytoUsageCrud {
 		'pomme de terre' => ['pomme-de-terre'],
 		'prunier' => ['prune', 'mirabelle'],
 		'pêcher, abricotier' => ['peche', 'abricot'],
+		'rosier' => ['rose'],
+		'salsifis' => ['salsifis', 'scorsonere'],
+		'tabac' => ['tabac'],
 		'tomate, aubergine' => ['tomate', 'aubergine'],
 		'traitements généraux' => 'all',
 		'vigne' => ['vigne'],
@@ -81,7 +97,7 @@ class PhytoUsageLib extends PhytoUsageCrud {
 	 * d'espèce de référence (`getCropPlant()`), la première de leur liste n'y étant qu'un ordre
 	 * alphabétique.
 	 */
-	const CROPS_GROUPS = ['agrumes', 'champignons', 'cultures fruitières', 'cultures légumières', 'fines herbes', 'fruits à coque', 'petit fruits', 'petits fruits'];
+	const CROPS_GROUPS = ['agrumes', 'champignons', 'cultures fruitières', 'cultures légumières', 'fines herbes', 'fruits à coque', 'grandes cultures', 'légumineuses fourragères', 'légumineuses potagères (sèches)', 'petit fruits', 'petits fruits'];
 
 	/**
 	 * Les cultures du catalogue qu'aucune espèce du référentiel partagé ne reprend, avec leur raison.
@@ -89,7 +105,6 @@ class PhytoUsageLib extends PhytoUsageCrud {
 	 */
 	const CROPS_OUTSIDE = [
 		'ananas' => 'culture tropicale',
-		'arachide' => 'grande culture',
 		'arbres et arbustes' => 'ornement',
 		'avocatier' => 'culture tropicale',
 		'avoine' => 'grande culture',
@@ -116,8 +131,6 @@ class PhytoUsageLib extends PhytoUsageCrud {
 		'goyavier' => 'culture tropicale',
 		'graines protéagineuses' => 'grande culture',
 		'graminées fourragères' => 'grande culture',
-		'grandes cultures' => 'grande culture',
-		'houblon' => 'grande culture',
 		'infusions' => 'plantes à parfum, aromatiques et médicinales, hors des fines herbes',
 		'jachères et cultures intermédiaires' => 'grande culture',
 		'jardin d\'amateur' => 'usages réservés aux jardiniers amateurs',
@@ -126,11 +139,8 @@ class PhytoUsageLib extends PhytoUsageCrud {
 		'lin' => 'grande culture',
 		'litchi' => 'culture tropicale',
 		'légumes racines et tubercules tropicaux' => 'culture tropicale',
-		'légumineuses fourragères' => 'grande culture',
-		'légumineuses potagères (sèches)' => 'légumes secs, récoltés en grain',
 		'manguier' => 'culture tropicale',
 		'maïs' => 'grande culture, le maïs doux a sa propre culture',
-		'noisetier' => 'arboriculture sans espèce au référentiel',
 		'olivier' => 'arboriculture sans espèce au référentiel',
 		'orge' => 'grande culture',
 		'palmiers alimentaires' => 'culture tropicale',
@@ -148,13 +158,10 @@ class PhytoUsageLib extends PhytoUsageCrud {
 		'ppamc' => 'plantes à parfum, aromatiques et médicinales, hors des fines herbes',
 		'prairies' => 'grande culture',
 		'riz' => 'grande culture',
-		'rosier' => 'ornement',
-		'salsifis' => 'aucune espèce au référentiel',
 		'sarrasin' => 'grande culture',
 		'seigle' => 'grande culture',
 		'soja' => 'grande culture',
 		'sorgho' => 'grande culture',
-		'tabac' => 'grande culture',
 		'tournesol' => 'grande culture',
 	];
 

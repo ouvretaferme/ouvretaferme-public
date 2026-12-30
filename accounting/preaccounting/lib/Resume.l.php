@@ -26,6 +26,14 @@ Class ResumeLib {
 	const MONTH_DONE = 'done';
 	const MONTH_NONE = 'none';
 
+	// Les colonnes de la grille des mois, dans l'ordre où elles sont lues
+	const GRID_SOURCES = ['invoice', 'sale', self::SOURCE_PURCHASE, 'cash', 'wallet', 'bank'];
+
+	// Ce qui empêche d'importer, quel que soit le mois
+	const REFUSAL_CLOSED = 'closed';
+	const REFUSAL_RIGHT = 'right';
+	const REFUSAL_VAT = 'vat';
+
 	// Pourquoi l'écran d'import n'a rien à importer. Une constante par écran rendu, pour que la
 	// situation se décide ici et nulle part ailleurs.
 	const EMPTY_NO_ACTIVITY = 'no-activity';
@@ -46,10 +54,9 @@ Class ResumeLib {
 	 * tout le reste : elles s'arrêtent à la première refusée (`BankLib::import()`), et un refus n'empêche
 	 * ainsi aucune autre source d'entrer.
 	 *
-	 * `todo` compte ce que le bouton importe ; `remaining` compte en plus les opérations bancaires désactivées, qui
-	 * demandent un geste à l'écran de la banque. C'est `remaining` qui dit si un mois, ou l'exercice, est fini. Les
-	 * opérations bancaires non proposées, sans écriture, sont comptées à part (`unproposed`) à titre d'information :
-	 * elles ne retiennent pas le mois.
+	 * `todo` compte ce que le bouton importe ; `remaining` compte en plus les opérations bancaires non proposées
+	 * (`unproposed`), qui attendent un compte. C'est `remaining` qui dit si un mois, ou l'exercice, est fini. Les
+	 * opérations bancaires que la structure a écartées (`declined`) ne retiennent plus le mois.
 	 */
 	public static function getImportSummary(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear = new \financialYear\FinancialYear()): array {
 
@@ -65,33 +72,42 @@ Class ResumeLib {
 		$firstDate = first($dates).'-01';
 		$lastDate = self::getLastDate($dates);
 
-		$saleExclusions = self::getSaleExclusions($eStructure, $firstDate, $lastDate);
+		// Les règlements que l'import écrit à une autre date que la leur, comptés au mois de cette date
+		$entryDates = PaymentLib::getEntryDates($eStructure);
+
+		$saleExclusions = self::getSaleExclusions($eStructure, $firstDate, $lastDate, $entryDates);
+
+		// Au livre des recettes, les documents que l'import à l'engagement écrira encore, que chaque comptage écarte
+		$receiptIds = FecLib::isReceiptYear($eFinancialYear) ? FecLib::getAccrualImportableIds(\financialYear\FinancialYearLib::getAll()) : NULL;
+
+		// Les règlements que l'import n'écrira pas, un exercice clos ou une écriture déjà passée, que chaque comptage écarte
+		$cashflowsClosed = self::getExcluded($eStructure, $firstDate, $lastDate, $entryDates);
 
 		// Une seule ligne pour les factures de vente : le type `invoice` compte les deux stades
 		// depuis la fusion, et un règlement n'en occupe qu'un — `payment.source` est un enum à
 		// valeur unique, donc rien à dédoublonner ici.
-		$cPaymentInvoice = self::countNotImportedPayments($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, accrual: $isAccrual, saleExclusions: $saleExclusions);
-		$cPaymentInvoiceImported = self::countImportedPayments($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions);
+		$cPaymentInvoice = self::countNotImportedPayments($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, accrual: $isAccrual, saleExclusions: $saleExclusions, receiptIds: $receiptIds, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates);
+		$cPaymentInvoiceImported = self::countImportedPayments($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions, entryDates: $entryDates);
 
-		$cPaymentSale = self::countNotImportedPayments($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, accrual: $isAccrual, saleExclusions: $saleExclusions);
-		$cPaymentSaleImported = self::countImportedPayments($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions);
+		$cPaymentSale = self::countNotImportedPayments($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, accrual: $isAccrual, saleExclusions: $saleExclusions, receiptIds: $receiptIds, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates);
+		$cPaymentSaleImported = self::countImportedPayments($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions, entryDates: $entryDates);
 
 		// Une facture reçue est une facture électronique dans l'autre sens : `invoicing` y garde son sens
 		// de stade, et les exclusions de vente ne la concernent pas
-		$cPaymentPurchase = self::countNotImportedPayments($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN, accrual: $isAccrual);
-		$cPaymentPurchaseImported = self::countImportedPayments($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN);
+		$cPaymentPurchase = self::countNotImportedPayments($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN, accrual: $isAccrual, receiptIds: $receiptIds, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates);
+		$cPaymentPurchaseImported = self::countImportedPayments($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN, entryDates: $entryDates);
 
 		// À l'engagement, une source compte aussi ses documents, et parmi ses règlements ceux qui
 		// attendent encore leur pièce de tiers
 		if($isAccrual) {
 
-			$cPaymentInvoiceAll = self::countNotImportedPayments($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions);
-			$cPaymentSaleAll = self::countNotImportedPayments($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions);
-			$cPaymentPurchaseAll = self::countNotImportedPayments($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN);
+			$cPaymentInvoiceAll = self::countNotImportedPayments($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates);
+			$cPaymentSaleAll = self::countNotImportedPayments($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates);
+			$cPaymentPurchaseAll = self::countNotImportedPayments($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates);
 
-			$waitingInvoice = self::getWaitingDocumentMonths($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, $cPaymentInvoice, $cPaymentInvoiceAll, $saleExclusions);
-			$waitingSale = self::getWaitingDocumentMonths($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, $cPaymentSale, $cPaymentSaleAll, $saleExclusions);
-			$waitingPurchase = self::getWaitingDocumentMonths($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN, $cPaymentPurchase, $cPaymentPurchaseAll);
+			$waitingInvoice = self::getWaitingDocumentMonths($eStructure, $dates, 'invoice', \invoicing\Invoicing::OUT, $cPaymentInvoice, $cPaymentInvoiceAll, $saleExclusions, $cashflowsClosed, $entryDates);
+			$waitingSale = self::getWaitingDocumentMonths($eStructure, $dates, 'sale', \invoicing\Invoicing::OUT, $cPaymentSale, $cPaymentSaleAll, $saleExclusions, $cashflowsClosed, $entryDates);
+			$waitingPurchase = self::getWaitingDocumentMonths($eStructure, $dates, 'invoicing', \invoicing\Invoicing::IN, $cPaymentPurchase, $cPaymentPurchaseAll, [], $cashflowsClosed, $entryDates);
 
 			$cInvoice = InvoiceLib::countForAccrualImport($eStructure, $dates, imported: FALSE);
 			$cInvoiceImported = InvoiceLib::countForAccrualImport($eStructure, $dates, imported: TRUE);
@@ -107,9 +123,9 @@ Class ResumeLib {
 			$documents = self::getAccrualDocuments($eStructure, $firstDate, $lastDate);
 
 			$advancePayments = [
-				'invoice' => self::getAdvancePaymentsByMonth($eStructure, $firstDate, $lastDate, 'invoice', \invoicing\Invoicing::OUT, $documents['invoice'], $saleExclusions),
-				'sale' => self::getAdvancePaymentsByMonth($eStructure, $firstDate, $lastDate, 'sale', \invoicing\Invoicing::OUT, $documents['sale'], $saleExclusions),
-				self::SOURCE_PURCHASE => self::getAdvancePaymentsByMonth($eStructure, $firstDate, $lastDate, 'invoicing', \invoicing\Invoicing::IN, $documents[self::SOURCE_PURCHASE]),
+				'invoice' => self::getAdvancePaymentsByMonth($eStructure, $firstDate, $lastDate, 'invoice', \invoicing\Invoicing::OUT, $documents['invoice'], $saleExclusions, $cashflowsClosed, $entryDates),
+				'sale' => self::getAdvancePaymentsByMonth($eStructure, $firstDate, $lastDate, 'sale', \invoicing\Invoicing::OUT, $documents['sale'], $saleExclusions, $cashflowsClosed, $entryDates),
+				self::SOURCE_PURCHASE => self::getAdvancePaymentsByMonth($eStructure, $firstDate, $lastDate, 'invoicing', \invoicing\Invoicing::IN, $documents[self::SOURCE_PURCHASE], [], $cashflowsClosed, $entryDates),
 			];
 
 		} else {
@@ -129,6 +145,10 @@ Class ResumeLib {
 			in_array($eRegister['id'], $cCashImported->getColumnCollection('register')->getIds())
 		));
 
+		foreach($cRegister as $eRegister) {
+			$eRegister['importBehindFrom'] = \cash\RegisterLib::getImportBehindFrom($eRegister);
+		}
+
 		// Les cagnottes se comptent en deux fois : les opérations de wallet et les paiements par wallet
 		// Le mois de chaque cagnotte, celui où l'écran et l'import la prennent
 		$walletMonths = WalletLib::getMonthsForPeriod($eStructure, $firstDate, $lastDate);
@@ -136,8 +156,8 @@ Class ResumeLib {
 		$cWallet = self::countNotImportedWallet($eStructure, $walletMonths);
 		$cWalletImported = self::countImportedWallet($eStructure, $walletMonths);
 
-		self::addImportCounts($cWallet, self::countNotImportedPayments($eStructure, $dates, 'wallet', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions));
-		self::addImportCounts($cWalletImported, self::countImportedPayments($eStructure, $dates, 'wallet', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions));
+		self::addImportCounts($cWallet, self::countNotImportedPayments($eStructure, $dates, 'wallet', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions, receiptIds: $receiptIds, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates));
+		self::addImportCounts($cWalletImported, self::countImportedPayments($eStructure, $dates, 'wallet', \invoicing\Invoicing::OUT, saleExclusions: $saleExclusions, entryDates: $entryDates));
 
 		// Les ventes livrées sans règlement, à régulariser
 		$cSaleUnpaid = self::countUnpaidSales($eStructure, $dates);
@@ -152,8 +172,29 @@ Class ResumeLib {
 
 		// Paiements sans aucun chemin vers le livre journal
 		$cPaymentPending = self::countPendingPayments($eStructure, $dates, $saleExclusions);
+		$registersPending = ($cPaymentPending->empty() or $eFinancialYear->isClosed()) ? [] : self::getPendingRegisters($eStructure, $dates, $cRegisterActive, $saleExclusions);
 
-		$incomplete = self::countIncomplete($eStructure, $dates, $isAccrual, $saleExclusions, $documents, $advancePayments, $walletMonths);
+		$incomplete = self::countIncomplete($eStructure, $dates, $isAccrual, $saleExclusions, $documents, $advancePayments, $walletMonths, $cashflowsClosed, $entryDates);
+
+		// Les biens importés qui attendent leur fiche, au mois de leur écriture
+		$operationsWithoutAsset = [];
+
+		foreach(PurchaseLib::getAssetsByMonth($eStructure, $eFinancialYear, $firstDate, $lastDate) as $eOperation) {
+			$operationsWithoutAsset[substr($eOperation['date'], 0, 7)][] = $eOperation;
+		}
+
+		// La reprise des acomptes d'une finale qu'aucun règlement ne porte s'importe seule, au mois de la finale
+		$takeovers = FecTakeoverLib::countByMonth($eStructure, $eFinancialYear);
+
+		foreach($takeovers as $source => $takeoversByMonth) {
+			foreach($takeoversByMonth as $date => $takeover) {
+				if($takeover['incomplete'] > 0) {
+					$incomplete[$source][$date] ??= ['documents' => 0, 'operations' => 0, 'payments' => 0];
+					$incomplete[$source][$date]['documents'] += $takeover['incomplete'];
+					$incomplete[$source][$date]['operations'] += $takeover['incomplete'];
+				}
+			}
+		}
 
 		$months = [];
 		$todo = 0;
@@ -170,12 +211,14 @@ Class ResumeLib {
 		foreach($dates as $date) {
 
 			$sources = [];
+			$takeover = $takeovers['invoice'][$date] ?? ['todo' => 0, 'imported' => 0];
+			$takeoverPurchase = $takeovers[self::SOURCE_PURCHASE][$date] ?? ['todo' => 0, 'imported' => 0];
 
 			if($isAccrual) {
 
 				$sources[] = self::buildAccrualImportSource(
 					'invoice',
-					documents: ['todo' => ($cInvoice[$date]['count'] ?? 0) + $invoicings[$date], 'imported' => ($cInvoiceImported[$date]['count'] ?? 0) + $invoicingsImported[$date]],
+					documents: ['todo' => ($cInvoice[$date]['count'] ?? 0) + $invoicings[$date] + $takeover['todo'], 'imported' => ($cInvoiceImported[$date]['count'] ?? 0) + $invoicingsImported[$date] + $takeover['imported']],
 					payments: self::buildAccrualPayments($cPaymentInvoice[$date]['count'] ?? 0, count($advancePayments['invoice'][$date] ?? []), $cPaymentInvoiceAll[$date]['count'] ?? 0, $cPaymentInvoiceImported[$date]['count'] ?? 0, $waitingInvoice[$date] ?? []),
 				);
 
@@ -192,7 +235,7 @@ Class ResumeLib {
 
 			} else {
 
-				$sources[] = self::buildImportSource('invoice', $cPaymentInvoice[$date]['count'] ?? 0, $cPaymentInvoiceImported[$date]['count'] ?? 0);
+				$sources[] = self::buildImportSource('invoice', ($cPaymentInvoice[$date]['count'] ?? 0) + $takeover['todo'], ($cPaymentInvoiceImported[$date]['count'] ?? 0) + $takeover['imported']);
 				$sources[] = self::buildImportSource('sale', $cPaymentSale[$date]['count'] ?? 0, $cPaymentSaleImported[$date]['count'] ?? 0);
 
 			}
@@ -202,6 +245,14 @@ Class ResumeLib {
 				$source = self::buildImportSource('cash', $cCash[$eRegister['id']][$date]['count'] ?? 0, $cCashImported[$eRegister['id']][$date]['count'] ?? 0);
 				$source['eRegister'] = $eRegister;
 				$source['blocked'] = self::getRegisterBlocked($eRegister, $source['todo'], $isCashReceipts, $firstDate);
+
+				// Le cahier montre-t-il son panneau de validation pour ce mois, que ses opérations rendent toujours bon à valider
+				// (`CashLib::isClosingEmpty()`) sauf quand l'import du partenaire ne l'atteint pas ?
+				$source['isClosable'] = (
+					$source['blocked'] === self::BLOCKED_NOT_CLOSED and
+					$eRegister->acceptClose() and
+					\cash\CashLib::isImportBehindAt($eRegister, date('Y-m-t', strtotime($date.'-01'))) === FALSE
+				);
 
 				$sources[] = $source;
 
@@ -215,21 +266,22 @@ Class ResumeLib {
 
 				$sourcePurchase = self::buildAccrualImportSource(
 					self::SOURCE_PURCHASE,
-					documents: ['todo' => $invoicingsPurchase[$date], 'imported' => $invoicingsPurchaseImported[$date]],
+					documents: ['todo' => $invoicingsPurchase[$date] + $takeoverPurchase['todo'], 'imported' => $invoicingsPurchaseImported[$date] + $takeoverPurchase['imported']],
 					payments: self::buildAccrualPayments($cPaymentPurchase[$date]['count'] ?? 0, count($advancePayments[self::SOURCE_PURCHASE][$date] ?? []), $cPaymentPurchaseAll[$date]['count'] ?? 0, $cPaymentPurchaseImported[$date]['count'] ?? 0, $waitingPurchase[$date] ?? []),
 				);
 
 			} else {
-				$sourcePurchase = self::buildImportSource(self::SOURCE_PURCHASE, $cPaymentPurchase[$date]['count'] ?? 0, $cPaymentPurchaseImported[$date]['count'] ?? 0);
+				$sourcePurchase = self::buildImportSource(self::SOURCE_PURCHASE, ($cPaymentPurchase[$date]['count'] ?? 0) + $takeoverPurchase['todo'], ($cPaymentPurchaseImported[$date]['count'] ?? 0) + $takeoverPurchase['imported']);
 			}
 
 			$sources[] = $sourcePurchase;
 
-			// La source ne compte à importer que les opérations prêtes : une désactivée ou une non proposée attend
-			// un geste à l'écran de la banque, que le bouton du mois ne fait pas
+			// La source ne compte à importer que les opérations prêtes : une non proposée attend un compte, ou la réponse à la
+			// facture suggérée, et une écartée n'est plus à importer
 			$sourceBank = self::buildImportSource('bank', $bankCounts[$date]['ready'] ?? 0, $bankCounts[$date]['imported'] ?? 0);
 			$sourceBank['declined'] = $bankCounts[$date]['declined'] ?? 0;
-			$sourceBank['unproposed'] = $bankCounts[$date]['unproposed'] ?? 0;
+			$sourceBank['suggested'] = $bankCounts[$date]['suggested'] ?? 0;
+			$sourceBank['unproposed'] = ($bankCounts[$date]['unproposed'] ?? 0) + $sourceBank['suggested'];
 			$sourceBank['unproposedIds'] = $bankCounts[$date]['unproposedIds'] ?? [];
 
 			if($hasBank) {
@@ -241,7 +293,7 @@ Class ResumeLib {
 			// dit son blocage, qui arrête toutes ses opérations, et non ce qui manque à chacune
 			foreach($sources as $key => $source) {
 				$incompleteSource = ($source['type'] === 'cash') ? ($incomplete['cash'][$source['eRegister']['id']] ?? []) : ($incomplete[$source['type']] ?? []);
-				$sources[$key]['incomplete'] = ($source['blocked'] === NULL and array_key_exists($date, $incompleteSource)) ? $incompleteSource[$date] : ['documents' => 0, 'operations' => 0, 'payments' => 0];
+				$sources[$key]['incomplete'] = ($source['blocked'] === NULL and array_key_exists($date, $incompleteSource)) ? $incompleteSource[$date] : ['documents' => 0, 'documentsPaid' => 0, 'operations' => 0, 'payments' => 0];
 				$sources[$key]['ready'] = ($source['blocked'] === NULL) ? $source['todo'] - $sources[$key]['incomplete']['operations'] : 0;
 			}
 
@@ -254,13 +306,13 @@ Class ResumeLib {
 			$monthReady = array_sum(array_column($sources, 'ready'));
 			$monthDeclined = array_sum(array_column($sources, 'declined'));
 			$monthUnproposed = array_sum(array_column($sources, 'unproposed'));
-			$monthRemaining = $monthTodo + $monthDeclined;
+			$monthRemaining = $monthTodo + $monthUnproposed;
 
 			// Un mois en cours a le droit d'avoir des ventes pas encore réglées ni passées en caisse
 			if($date < \Clock::month()) {
-				$monthPending = self::buildPending($date, $cPaymentPending, $cSaleUnpaid);
+				$monthPending = self::buildPending($date, $cPaymentPending, $cSaleUnpaid, $registersPending[$date] ?? []);
 			} else {
-				$monthPending = ['cases' => [], 'count' => 0];
+				$monthPending = self::buildPending($date, new \Collection(), new \Collection(), []);
 			}
 
 			$months[$date] = [
@@ -287,6 +339,7 @@ Class ResumeLib {
 				'unproposed' => $monthUnproposed,
 				'unproposedIds' => $sourceBank['unproposedIds'],
 				'pending' => $monthPending,
+				'operationsWithoutAsset' => $operationsWithoutAsset[$date] ?? [],
 				'accrual' => $isAccrual,
 			];
 
@@ -321,23 +374,156 @@ Class ResumeLib {
 	}
 
 	/**
-	 * Les comptes ne servent qu'à importer : une structure qui a tout importé et n'attend aucun règlement
-	 * n'a rien à paramétrer. Les factures reçues et les opérations bancaires n'y comptent pas, les comptes
-	 * des catégories de produits ne les touchent pas.
+	 * Les mois de la synthèse, du plus récent au plus ancien, avec ce qui est à débloquer, prêt et importé par type de
+	 * source. Un mois à venir n'y est que s'il a déjà quelque chose.
+	 *
+	 * Dans un exercice clos, rien n'est importé ni débloqué : seul se compte ce qui y est entré.
+	 *
+	 * @param array $summary getImportSummary()
+	 * @return array{months: array<string, array>, toFix: int, ready: int, monthsToFix: string[], monthsReady: string[]}
+	 *   `monthsToFix` et `monthsReady` dans l'ordre du calendrier
 	 */
-	public static function hasSaleToImport(array $summary): bool {
+	public static function getImportGrid(array $summary, bool $isClosed): array {
 
-		return ($summary['todoSale'] > 0 or $summary['pendingCount'] > 0);
+		$months = [];
+
+		foreach(array_reverse($summary['months'], TRUE) as $date => $month) {
+
+			$cells = self::getImportCells($month, $isClosed);
+
+			if($month['future'] and $cells === [] and $month['unproposed'] === 0) {
+				continue;
+			}
+
+			$months[$date] = [
+				'cells' => $cells,
+				'toFix' => array_sum(array_column($cells, 'toFix')),
+				'ready' => array_sum(array_column($cells, 'ready')),
+			];
+
+		}
+
+		return [
+			'months' => $months,
+			'toFix' => array_sum(array_column($months, 'toFix')),
+			'ready' => array_sum(array_column($months, 'ready')),
+			'monthsToFix' => array_reverse(array_keys(array_filter($months, fn($month) => $month['toFix'] > 0))),
+			'monthsReady' => array_reverse(array_keys(array_filter($months, fn($month) => $month['ready'] > 0))),
+		];
 
 	}
 
-	// Ce qu'un mois porte à régulariser : les paiements sans trace et les ventes sans règlement
-	private static function buildPending(string $date, \Collection $cPaymentPending, \Collection $cSaleUnpaid): array {
+	/**
+	 * Les cases d'un mois, par type de source : les cahiers de caisse n'en font qu'une. Une opération bancaire sans
+	 * compte n'est pas comptée dans `toFix`, l'écran la lit dans `unproposed`.
+	 *
+	 * @return array<string, array{toFix: int, ready: int, imported: int, isWaiting: bool}>
+	 */
+	private static function getImportCells(array $month, bool $isClosed): array {
 
-		$count = ($cPaymentPending[$date]['count'] ?? 0) + ($cSaleUnpaid[$date]['count'] ?? 0);
+		$cells = array_fill_keys(self::GRID_SOURCES, ['toFix' => 0, 'ready' => 0, 'imported' => 0, 'isWaiting' => FALSE]);
+
+		foreach($month['sources'] as $source) {
+
+			$type = $source['type'];
+
+			$cells[$type]['imported'] += $source['imported'];
+
+			if($isClosed) {
+				continue;
+			}
+
+			// Ce qui n'est pas prêt est bloqué par le cahier ou incomplet
+			$cells[$type]['toFix'] += $source['todo'] - $source['ready'] + $source['declined'];
+			$cells[$type]['ready'] += $source['ready'];
+
+			if($source['later'] > 0 or ($source['payments'] !== NULL and $source['payments']['waiting'] > 0)) {
+				$cells[$type]['isWaiting'] = TRUE;
+			}
+
+		}
+
+		if($isClosed === FALSE) {
+
+			foreach($month['pending']['payments'] as $type => $count) {
+				$cells[$type]['toFix'] += $count;
+			}
+
+			$cells['sale']['toFix'] += $month['pending']['sales'];
+
+		}
+
+		return array_filter($cells, fn($cell) => $cell['toFix'] > 0 or $cell['ready'] > 0 or $cell['imported'] > 0 or $cell['isWaiting']);
+
+	}
+
+	/**
+	 * Ce qui empêche d'importer quel que soit le mois, ou NULL : l'écran le dit à la place du bouton.
+	 */
+	public static function getImportRefusal(\structure\Structure $eStructure, bool $hasVatGate): ?string {
+
+		if($eStructure['eFinancialYear']->acceptAccountingWrite() === FALSE) {
+			return self::REFUSAL_CLOSED;
+		}
+
+		if($eStructure->canManageAccounting() === FALSE) {
+			return self::REFUSAL_RIGHT;
+		}
+
+		return $hasVatGate ? self::REFUSAL_VAT : NULL;
+
+	}
+
+	/**
+	 * Un article vendu attend-il un compte, dans l'un des mois ? Les factures reçues et les opérations bancaires n'y
+	 * comptent pas, les comptes des catégories de produits ne les touchent pas.
+	 */
+	public static function hasItemMissingAccount(array $summary): bool {
+
+		foreach($summary['months'] as $month) {
+
+			foreach($month['sources'] as $source) {
+
+				// Une cagnotte ou un cahier a aussi des opérations sans article, qui n'ont pas de document réglé
+				$documents = match($source['type']) {
+					'invoice', 'sale' => $source['incomplete']['documents'],
+					'wallet', 'cash' => $source['incomplete']['documentsPaid'],
+					default => 0,
+				};
+
+				if($documents > 0) {
+					return TRUE;
+				}
+
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Ce qu'un mois porte à régulariser : les paiements sans trace, par source comme dans la synthèse, et les
+	 * ventes sans règlement. `count` est la somme des deux, et `registers` dit lesquels de ces paiements se
+	 * traitent dans un cahier de caisse (`getPendingRegisters()`).
+	 */
+	private static function buildPending(string $date, \Collection $cPaymentPending, \Collection $cSaleUnpaid, array $registers): array {
+
+		$count = $cPaymentPending[$date]['count'] ?? 0;
+		$countSale = $cPaymentPending[$date]['countSale'] ?? 0;
+		$countWallet = $cPaymentPending[$date]['countWallet'] ?? 0;
+		$sales = $cSaleUnpaid[$date]['count'] ?? 0;
 
 		return [
-			'count' => $count,
+			'count' => $count + $sales,
+			'payments' => [
+				'invoice' => $count - $countSale - $countWallet,
+				'sale' => $countSale,
+				'wallet' => $countWallet,
+			],
+			'sales' => $sales,
+			'registers' => $registers,
 		];
 
 	}
@@ -499,8 +685,8 @@ Class ResumeLib {
 
 	/**
 	 * Ce qu'un rang de la liste des comptes manquants porte au-delà de la ligne elle-même : le tiers
-	 * en face, les factures où le couple apparaît, les lignes que son geste écrira, et la règle
-	 * déjà apprise.
+	 * en face, les factures et les ventes où le couple apparaît, les lignes que son geste écrira, et la
+	 * règle déjà apprise.
 	 *
 	 * Posé ici pour la liste comme pour le rang seul relu après un geste : deux constructeurs pour la
 	 * même forme de rang divergeraient.
@@ -510,7 +696,7 @@ Class ResumeLib {
 	 * là. Sans ce tri, l'ordre affiché serait celui de l'itération des paiements, qui n'a aucun sens
 	 * pour un lecteur.
 	 */
-	private static function applyMissingAccountRow(\Element $eRow, array $cInvoicing, array $cInvoice, array $cLineCouple): void {
+	private static function applyMissingAccountRow(\Element $eRow, array $cInvoicing, array $cInvoice, array $cLineCouple, array $cSale = []): void {
 
 		// Le tiers en face, et non le vendeur : sur une vente le vendeur est la structure elle-même, et
 		// un rang qui l'afficherait nommerait le lecteur au lieu de son client. La règle du rôle vit
@@ -543,7 +729,27 @@ Class ResumeLib {
 		// ⚠️ Les deux index sont clés par `getReferentKey()` à l'accumulation, donc le `+` ne peut pas
 		// en perdre un : sous des identifiants nus, une facture et une facture électronique de même id
 		// se seraient écrasées **avant** que applyReferents() ne les sépare.
-		self::applyReferents($eRow, $cInvoicing + $cInvoice);
+		self::applyReferents($eRow, $cInvoicing + $cInvoice + $cSale);
+
+	}
+
+	/**
+	 * L'ordre d'affichage est une propriété de la liste, pas de son rendu : tiers, puis facture,
+	 * puis article — c'est ce qui permet à l'écran de grouper par un filet plutôt que par un
+	 * intertitre. Collection::sort() repose sur uasort et préserve les clés, donc les couples.
+	 *
+	 * ⚠️ La présence d'un tiers vient en premier, avant son nom : un rang de facture classique, de vente
+	 * ou de cahier n'en a pas, et les regrouper sur un nom vide les mêlerait à un tiers réel sans libellé.
+	 * FALSE trie avant TRUE, donc ces rangs forment un bloc contigu en tête, ce dont
+	 * groupConsecutive() a besoin pour n'en faire qu'un seul groupe.
+	 */
+	private static function sortMissingAccounts(\Collection $cItemMissing): void {
+
+		$cItemMissing->sort(fn($eItemFirst, $eItemSecond) => [
+			$eItemFirst['eThirdParty']->notEmpty(), $eItemFirst['eThirdParty']->getInvoiceName(), $eItemFirst['cInvoicing']->first()['date'] ?? '', $eItemFirst['name'],
+		] <=> [
+			$eItemSecond['eThirdParty']->notEmpty(), $eItemSecond['eThirdParty']->getInvoiceName(), $eItemSecond['cInvoicing']->first()['date'] ?? '', $eItemSecond['name'],
+		]);
 
 	}
 
@@ -616,6 +822,21 @@ Class ResumeLib {
 	public static function getReferentKey(\Element $eElement): string {
 
 		return self::getReferentSpecies($eElement).'-'.$eElement['id'];
+
+	}
+
+	/** Combien de documents des rangs réunissent, un document à deux articles n'en faisant qu'un. */
+	public static function countReferents(\Collection $cElement): int {
+
+		$keys = [];
+
+		foreach($cElement as $eElement) {
+			foreach($eElement['cReferent'] as $eReferent) {
+				$keys[self::getReferentKey($eReferent)] = TRUE;
+			}
+		}
+
+		return count($keys);
 
 	}
 
@@ -900,9 +1121,10 @@ Class ResumeLib {
 	 *
 	 * C'est la liste à examiner dans la base de la structure avant de filtrer les règlements : elle
 	 * est bornée par la période de l'écran, là où lire les factures à écarter depuis leur table
-	 * chargerait tout l'historique des achats ou des ventes.
+	 * chargerait tout l'historique des achats ou des ventes. Les règlements de `$entryDates`
+	 * (PaymentLib::getEntryDates()) y sont tous, la période les prenant à une autre date que la leur.
 	 */
-	private static function getCarriedInvoicingIds(\structure\Structure $eStructure, ?string $from, ?string $to): array {
+	private static function getCarriedInvoicingIds(\structure\Structure $eStructure, ?string $from, ?string $to, array $entryDates = []): array {
 
 		$mPayment = new \payment\PaymentModel();
 
@@ -911,7 +1133,7 @@ Class ResumeLib {
 			->whereSource(\payment\Payment::INVOICING)
 			->whereStatus(\payment\Payment::PAID)
 			->whereInvoicing('!=', NULL)
-			->where(fn() => 'paidAt BETWEEN '.$mPayment->format($from).' AND '.$mPayment->format($to), if: $from !== NULL and $to !== NULL)
+			->where(fn() => 'paidAt BETWEEN '.$mPayment->format($from).' AND '.$mPayment->format($to).($entryDates === [] ? '' : ' OR id IN ('.implode(', ', array_keys($entryDates)).')'), if: $from !== NULL and $to !== NULL)
 			->getColumn('invoicing')
 			->getIds();
 
@@ -926,9 +1148,9 @@ Class ResumeLib {
 	 *
 	 * @return array{invoicingsCarried: int[], invoicingsExcluded: int[], split: array{groups: int[], remaining: int[]}}
 	 */
-	private static function getSaleExclusions(\structure\Structure $eStructure, string $from, string $to): array {
+	private static function getSaleExclusions(\structure\Structure $eStructure, string $from, string $to, array $entryDates): array {
 
-		$invoicingsCarried = self::getCarriedInvoicingIds($eStructure, $from, $to);
+		$invoicingsCarried = self::getCarriedInvoicingIds($eStructure, $from, $to, $entryDates);
 
 		return [
 			'invoicingsCarried' => $invoicingsCarried,
@@ -958,6 +1180,7 @@ Class ResumeLib {
 			->join(new \selling\SaleModel(), 'm2.marketParent = m3.id', 'LEFT')
 			->join(\selling\Customer::model(), 'COALESCE(m2.customer, m3.customer, m1.customer) = m4.id AND m4.accountingIgnoredAt IS NOT NULL', 'LEFT')
 			->join(new \payment\MethodModel(), 'm1.method = m5.id AND m5.fqn = '.\payment\Method::model()->format(\payment\MethodLib::WALLET), 'LEFT')
+			->join(\selling\Invoice::model(), 'm1.invoice = m6.id AND m6.status IN ("'.join('", "', [\selling\Invoice::CONFIRMED, \selling\Invoice::GENERATED]).'")', 'LEFT')
 			// La ligne « Cagnotte » d'un marché additionne les règlements par cagnotte de ses ventes, qui
 			// portent seuls le lien vers la cagnotte et passent en comptabilité par elle : elle ne
 			// dit aucun encaissement, et aucun cahier ni relevé ne pourrait la reprendre.
@@ -975,7 +1198,9 @@ Class ResumeLib {
 			->where('m1.methodWallet IS NULL')
 			->where('m1.cashStatus != "'.\payment\Payment::IGNORED.'"')
 			->where('m1.accountingIgnoredAt IS NULL')
-			->where('m2.id IS NULL OR (m2.invoice IS NULL AND (m2.profile != "'.\selling\Sale::SALE_MARKET.'"'.($split['remaining'] === [] ? '' : ' OR m1.id IN ('.implode(', ', $split['remaining']).')').'))')
+			// Le règlement d'une facture d'une seule vente porte aussi cette vente, qui est alors facturée : seul le règlement
+			// noté sur une vente s'écarte quand une facture l'a reprise
+			->where('m2.id IS NULL OR m6.id IS NOT NULL OR (m2.invoice IS NULL AND (m2.profile != "'.\selling\Sale::SALE_MARKET.'"'.($split['remaining'] === [] ? '' : ' OR m1.id IN ('.implode(', ', $split['remaining']).')').'))')
 			// Les statuts de filterPayments() : le règlement d'une vente annulée n'entre ni au journal ni au
 			// cahier (`CashSetting::SALE_STATUSES`), l'écran ne proposerait qu'un import qui ne trouve rien
 			->where('m2.id IS NULL OR m2.preparationStatus IN ("'.join('", "', [\selling\Sale::CONFIRMED, \selling\Sale::SELLING, \selling\Sale::PREPARED, \selling\Sale::DELIVERED]).'")')
@@ -1031,6 +1256,16 @@ Class ResumeLib {
 
 	}
 
+	/**
+	 * Le mois des règlements sans trace qu'un lien ou un formulaire fait traverser la banque pour y ramener
+	 * l'utilisateur : il repart dans des adresses, donc seul un mois au format AAAA-MM passe, le reste vaut NULL.
+	 */
+	public static function readPendingMonth(?string $month): ?string {
+
+		return ($month !== NULL and preg_match('/^[0-9]{4}-[0-9]{2}$/', $month) === 1) ? $month : NULL;
+
+	}
+
 	// La période de l'écran des règlements sans trace : toujours un mois échu de l'exercice
 	public static function getPendingPeriod(?string $month, array $summary): array {
 
@@ -1054,14 +1289,27 @@ Class ResumeLib {
 
 	}
 
-	public static function getPendingPayments(\structure\Structure $eStructure, string $from, string $to): \Collection {
+	/**
+	 * @param $type ceux d'une seule ligne de la grille, compris comme buildPending() les compte : `sale` et `wallet` par
+	 * leur source, `invoice` pour tout le reste, factures électroniques comprises
+	 */
+	public static function getPendingPayments(\structure\Structure $eStructure, string $from, string $to, ?string $type = NULL): \Collection {
+
+		$sourcesOutsideInvoice = \payment\Payment::model()->format(\payment\Payment::SALE).', '.\payment\Payment::model()->format(\payment\Payment::WALLET);
 
 		return self::filterPendingPayments($eStructure, $from, $to)
+			->where('m1.source = '.\payment\Payment::model()->format(\payment\Payment::SALE), if: $type === 'sale')
+			->where('m1.source = '.\payment\Payment::model()->format(\payment\Payment::WALLET), if: $type === 'wallet')
+			->where('m1.source NOT IN ('.$sourcesOutsideInvoice.')', if: $type === 'invoice')
 			->select([
 				// `methodName` avec `method` : l'instantané que le règlement porte survit au retrait de la
 				// méthode chez la structure, ce que l'élément délégué ne fait pas.
-				// `structure`, `status`, `cashflow` et `cash` : le lien de rapprochement de la ligne les lit (`Payment::canWrite()`, `acceptReconciliateSplit()`)
-				'id', 'structure', 'source', 'status', 'paidAt', 'amountIncludingVat', 'methodName', 'cashflow', 'cash',
+				// `structure`, `invoiceProfile`, `status`, `cashflow` et `cash` : le lien de rapprochement de la ligne les lit (`Payment::canWrite()`, `acceptReconciliateSplit()`)
+				'id', 'structure', 'source', 'invoiceProfile', 'status', 'paidAt', 'amountIncludingVat', 'methodName', 'cashflow', 'cash',
+				// Ce qui interdit d'ignorer le règlement (`Payment::acceptAccountingIgnore()`)
+				'methodWallet', 'accountingIgnoredAt',
+				// Ce qui interdit de découper le règlement (`PaymentTaskLib::isSplittable()`)
+				'closed', 'locked', 'accountingHash', 'partnerId',
 				'method' => ['id', 'name', 'fqn'],
 				'sale' => [
 					'id', 'document', 'deliveredAt', 'profile',
@@ -1100,8 +1348,8 @@ Class ResumeLib {
 
 		return \payment\Payment::model()
 			->select([
-				// `structure`, `source`, `cashflow`, `cash` et `wallet` : le lien de rapprochement de la ligne les lit (`Payment::canWrite()`, `acceptReconciliateSplit()`)
-				'id', 'structure', 'source', 'sale', 'status', 'paidAt', 'amountIncludingVat', 'methodName', 'cashflow', 'cash', 'wallet',
+				// `structure`, `source`, `invoiceProfile`, `cashflow`, `cash` et `wallet` : le lien de rapprochement de la ligne les lit (`Payment::canWrite()`, `acceptReconciliateSplit()`)
+				'id', 'structure', 'source', 'invoiceProfile', 'sale', 'status', 'paidAt', 'amountIncludingVat', 'methodName', 'cashflow', 'cash', 'wallet',
 				'method' => ['id', 'name', 'fqn'],
 			])
 			->whereSale('IN', $cSale)
@@ -1119,7 +1367,11 @@ Class ResumeLib {
 				'id', 'document', 'deliveredAt', 'priceIncludingVat', 'paymentStatus', 'preparationStatus', 'invoice', 'accountingIgnoredAt',
 				// Le libellé de l'état d'une souscription d'abonnement (`SaleUi::getPreparationStatusLabel()`)
 				'pass', 'duplicateOf',
-				'customer' => ['id', 'name', 'type', 'destination', 'accountingIgnoredAt'],
+				// Le choix du moyen de paiement lit le client, sa cagnotte comprise (`MethodLib::getForManualPayment()`)
+				'customer' => \selling\CustomerElement::getSelection(),
+				// Le geste de la ligne les lit (`Sale::canWrite()`, `Sale::acceptUpdatePayment()`)
+				'structure', 'profile', 'closed',
+				'cPayment' => \payment\PaymentTransactionLib::delegateBySale(),
 			])
 			->sort(['m1_deliveredAt' => SORT_ASC, 'm1_id' => SORT_ASC])
 			->getCollection();
@@ -1133,13 +1385,65 @@ Class ResumeLib {
 
 		return self::filterPendingPayments($eStructure, first($dates).'-01', self::getLastDate($dates), $saleExclusions)
 			->select([
-				// Même mois que la liste : une vente de caisse restante appartient à la période de son marché
-				'month' => new \Sql('SUBSTRING(IF(m2.profile = '.\selling\Sale::model()->format(\selling\Sale::SALE_MARKET).', m3.deliveredAt, m1.paidAt), 1, 7)', 'string'),
+				'month' => new \Sql(self::getPendingMonthSql(), 'string'),
 				'count' => new \Sql('COUNT(*)', 'int'),
+				'countSale' => new \Sql('SUM(m1.source = '.\payment\Payment::model()->format(\payment\Payment::SALE).')', 'int'),
+				'countWallet' => new \Sql('SUM(m1.source = '.\payment\Payment::model()->format(\payment\Payment::WALLET).')', 'int'),
 			])
 			->group(['m1_month'])
 			->getCollection(index: ['month']);
 
+	}
+
+	/**
+	 * Les paiements sans trace qu'aucun relevé bancaire ne montrera, par mois et par moyen de paiement : le cahier de
+	 * caisse qui les attend, ou un cahier vide quand il reste à créer.
+	 *
+	 * @return array<string, list<array{eMethod: \payment\Method, eRegister: \cash\Register, payments: array<string, int>}>>
+	 */
+	private static function getPendingRegisters(\structure\Structure $eStructure, array $dates, \Collection $cRegister, array $saleExclusions): array {
+
+		$source = 'IF(m1.source IN ('.\payment\Payment::model()->format(\payment\Payment::SALE).', '.\payment\Payment::model()->format(\payment\Payment::WALLET).'), m1.source, '.\payment\Payment::model()->format(\payment\Payment::INVOICE).')';
+
+		$cPayment = self::filterPendingPayments($eStructure, first($dates).'-01', self::getLastDate($dates), $saleExclusions)
+			->select([
+				'month' => new \Sql(self::getPendingMonthSql(), 'string'),
+				'type' => new \Sql($source, 'string'),
+				'method' => ['name', 'fqn'],
+				'count' => new \Sql('COUNT(*)', 'int'),
+			])
+			->group(new \Sql('m1_month, m1_type, m1_method'))
+			->getCollection();
+
+		$registersByMethod = PaymentTaskLib::getRegistersByMethod($cRegister);
+		$cMethodCreatable = \cash\RegisterLib::getPaymentMethods($eStructure);
+
+		$registers = [];
+
+		foreach($cPayment as $ePayment) {
+
+			$eMethod = $ePayment['method'];
+
+			if(PaymentTaskLib::isRegisterMethod($eMethod, $registersByMethod, $cMethodCreatable) === FALSE) {
+				continue;
+			}
+
+			$registers[$ePayment['month']][$eMethod['id']] ??= [
+				'eMethod' => $eMethod,
+				'eRegister' => $registersByMethod[$eMethod['id']] ?? new \cash\Register(),
+				'payments' => ['invoice' => 0, 'sale' => 0, 'wallet' => 0],
+			];
+			$registers[$ePayment['month']][$eMethod['id']]['payments'][$ePayment['type']] += $ePayment['count'];
+
+		}
+
+		return $registers;
+
+	}
+
+	// Même mois que la liste : une vente de caisse restante appartient à la période de son marché
+	private static function getPendingMonthSql(): string {
+		return 'SUBSTRING(IF(m2.profile = '.\selling\Sale::model()->format(\selling\Sale::SALE_MARKET).', m3.deliveredAt, m1.paidAt), 1, 7)';
 	}
 
 	// Les ventes livrées sans règlement de la synthèse, par mois
@@ -1229,10 +1533,42 @@ Class ResumeLib {
 				array_filter($fec, fn($line) => $line[FecLib::EXTRA_FEC_COLUMN_ELEMENT_ID] === $eDocument['id'])
 			);
 			$eDocument['missing'] = ['reasons' => [], 'cItem' => new \Collection()];
+			$eDocument['takeover'] = NULL;
 
 		}
 
 		return $cDocument;
+
+	}
+
+	/**
+	 * Ajoute à une source du mois les reprises d'acomptes que son import écrira seules : à l'engagement parmi ses documents,
+	 * où la pièce de la finale porterait la reprise, sinon parmi ses opérations. L'import ne les lit pas ici, il écrit
+	 * celles qui manquent encore après les règlements du mois (ImportLib::do()).
+	 */
+	public static function addTakeovers(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $type, \Collection $cDocument, \Collection $cOperation, string $from, string $to, string $direction): void {
+
+		$cDocumentTakeover = self::getTakeovers($eStructure, $eFinancialYear, $type, $from, $to, $direction);
+
+		if($eFinancialYear->isAccrualEnabled()) {
+			$cDocument->mergeCollection($cDocumentTakeover);
+		} else {
+			$cOperation->mergeCollection($cDocumentTakeover);
+		}
+
+	}
+
+	/** Les finales d'une source du mois dont l'import écrira la reprise des acomptes (FecTakeoverLib::getForImport()). */
+	public static function getTakeovers(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $type, string $from, string $to, string $direction): \Collection {
+
+		if($eFinancialYear->acceptAdd() === FALSE or in_array($type, ['invoice', 'invoicing'], TRUE) === FALSE) {
+			return new \Collection();
+		}
+
+		$source = ($direction === \invoicing\Invoicing::IN) ? self::SOURCE_PURCHASE : 'invoice';
+
+		return FecTakeoverLib::getForImport($eStructure, max($from, $eFinancialYear['startDate']), min($to, $eFinancialYear['endDate']))
+			->find(fn(\selling\Invoice|\invoicing\Invoicing $eDocument) => FecTakeoverLib::getImportSource($eDocument) === $source);
 
 	}
 
@@ -1245,11 +1581,13 @@ Class ResumeLib {
 			'imported' => $imported,
 			'total' => $todo + $imported,
 			'blocked' => NULL,
+			'isClosable' => FALSE,
 			'documents' => NULL,
 			'payments' => NULL,
 			'later' => 0,
 			'declined' => 0,
 			'unproposed' => 0,
+			'suggested' => 0,
 		];
 
 	}
@@ -1287,13 +1625,13 @@ Class ResumeLib {
 	}
 
 	/**
-	 * À l'engagement, par mois de règlement, les mois des documents que ses règlements attendent : ceux
+	 * À l'engagement, par mois de pièce, les mois des documents que ses règlements attendent : ceux
 	 * que countNotImportedPayments() compte sans le filtre des règlements prêts, moins ceux qu'il compte
 	 * avec. Deux comptes égaux disent qu'aucun n'attend, sans relire les règlements.
 	 *
 	 * @return array<string, string[]>
 	 */
-	private static function getWaitingDocumentMonths(\structure\Structure $eStructure, array $dates, string $type, string $direction, \Collection $cPaymentReady, \Collection $cPaymentAll, array $saleExclusions = []): array {
+	private static function getWaitingDocumentMonths(\structure\Structure $eStructure, array $dates, string $type, string $direction, \Collection $cPaymentReady, \Collection $cPaymentAll, array $saleExclusions, array $cashflowsClosed, array $entryDates): array {
 
 		if($cPaymentReady->sum('count') === $cPaymentAll->sum('count')) {
 			return [];
@@ -1301,18 +1639,18 @@ Class ResumeLib {
 
 		$from = first($dates).'-01';
 		$to = self::getLastDate($dates);
-		$period = 'm1.paidAt BETWEEN '.\payment\Payment::model()->format($from).' AND '.\payment\Payment::model()->format($to);
+		$period = self::getEntryPeriodSql($entryDates, $from, $to);
 
-		$ready = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, TRUE, $saleExclusions)
+		$ready = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, TRUE, $saleExclusions, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates)
 			->option('index-ignore', ['accountingHash'])
 			->select(['id'])
 			->where($period)
 			->getColumn('id');
 
-		$cPayment = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, FALSE, $saleExclusions)
+		$cPayment = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, FALSE, $saleExclusions, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates)
 			->option('index-ignore', ['accountingHash'])
 			->select([
-				'source', 'paidAt',
+				'id', 'source', 'paidAt',
 				'invoice' => ['date'],
 				'invoicing' => ['date'],
 				'sale' => ['deliveredAt'],
@@ -1328,10 +1666,10 @@ Class ResumeLib {
 			$date = match($ePayment['source']) {
 				\payment\Payment::INVOICE => $ePayment['invoice']['date'],
 				\payment\Payment::INVOICING => $ePayment['invoicing']['date'],
-				\payment\Payment::SALE => $ePayment['sale']['deliveredAt'],
+				\payment\Payment::SALE => FecLib::getDocumentDate($ePayment['sale']),
 			};
 
-			$months[substr($ePayment['paidAt'], 0, 7)][substr($date, 0, 7)] = TRUE;
+			$months[substr($entryDates[$ePayment['id']] ?? $ePayment['paidAt'], 0, 7)][substr($date, 0, 7)] = TRUE;
 
 		}
 
@@ -1354,12 +1692,13 @@ Class ResumeLib {
 	private static function getAccrualDocuments(\structure\Structure $eStructure, string $from, string $to): array {
 
 		$documents = [
-			'invoice' => InvoiceLib::getForAccrualImport($eStructure, $from, $to, ['id', 'date']),
+			'invoice' => InvoiceLib::getForAccrualImport($eStructure, $from, $to, ['id', 'date', 'profile']),
 			'sale' => SaleLib::getForAccrualImport($eStructure, $from, $to, ['id', 'deliveredAt']),
 			self::SOURCE_PURCHASE => InvoicingLib::getForAccrualImport($eStructure, $from, $to, \invoicing\Invoicing::IN, ['id', 'date', 'accountingHash']),
 		];
 
-		$documents['invoice']->mergeCollection(InvoicingLib::getForAccrualImport($eStructure, $from, $to, \invoicing\Invoicing::OUT, ['id', 'date', 'accountingHash']));
+		// Le profil, le type et le sens, que getAdvancePaymentsByMonth() lit (FecLib::isDepositDocument(), Invoicing::isSeller())
+		$documents['invoice']->mergeCollection(InvoicingLib::getForAccrualImport($eStructure, $from, $to, \invoicing\Invoicing::OUT, ['id', 'date', 'accountingHash', 'profile', 'type', 'direction']));
 
 		return $documents;
 
@@ -1608,6 +1947,7 @@ Class ResumeLib {
 		$cItemMissing = new \Collection();
 
 		$cSaleByName = [];
+		$couplesByName = [];
 
 		foreach($cCash as $eCash) {
 
@@ -1627,6 +1967,7 @@ Class ResumeLib {
 
 				$cItemMissing->offsetSet($eItem['name'], $eItem);
 
+				$couplesByName[$eItem['name']][self::getCoupleKey($eItem)] = $eItem;
 				$cSaleByName[$eItem['name']] ??= [];
 
 				foreach($cSale as $eSale) {
@@ -1638,8 +1979,10 @@ Class ResumeLib {
 		}
 
 		foreach($cItemMissing as $name => $eItem) {
-			self::applyReferents($eItem, $cSaleByName[$name]);
+			self::applyMissingAccountRow($eItem, [], [], $couplesByName[$name], $cSaleByName[$name]);
 		}
+
+		self::sortMissingAccounts($cItemMissing);
 
 		return $cItemMissing;
 
@@ -1660,25 +2003,266 @@ Class ResumeLib {
 	/**
 	 * @param $accrual Ne compter que les règlements prêts à s'importer à l'engagement (filterAccrualReadyPayments())
 	 * @param $saleExclusions Les lectures de getSaleExclusions() sur la même période, si l'appelant les a déjà faites
+	 * @param $receiptIds La lecture de FecLib::getAccrualImportableIds(), si l'appelant l'a déjà faite
+	 * @param $cashflowsClosed La lecture de getExcluded() sur la même période, si l'appelant l'a déjà faite
+	 * @param $entryDates La lecture de PaymentLib::getEntryDates(), si l'appelant l'a déjà faite
 	 */
-	public static function countNotImportedPayments(\structure\Structure $eStructure, array $dates, string $type, ?string $direction, bool $accrual = FALSE, array $saleExclusions = []): \Collection {
+	public static function countNotImportedPayments(\structure\Structure $eStructure, array $dates, string $type, ?string $direction, bool $accrual = FALSE, array $saleExclusions = [], ?array $receiptIds = NULL, ?array $cashflowsClosed = NULL, ?array $entryDates = NULL): \Collection {
 
 		$from = first($dates).'-01';
 		$to = self::getLastDate($dates);
+		$entryDates ??= PaymentLib::getEntryDates($eStructure);
 
-		return self::countPaymentsByMonth(self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, $accrual, $saleExclusions), $dates, $from, $to);
+		return self::countPaymentsByMonth(self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, $accrual, $saleExclusions, $receiptIds, $cashflowsClosed, $entryDates), $dates, $from, $to, $entryDates);
 
 	}
 
-	private static function filterNotImportedPayments(\structure\Structure $eStructure, string $from, string $to, string $type, ?string $direction, bool $accrual, array $saleExclusions): \payment\PaymentModel {
+	private static function filterNotImportedPayments(\structure\Structure $eStructure, string $from, string $to, string $type, ?string $direction, bool $accrual, array $saleExclusions, ?array $receiptIds = NULL, ?array $cashflowsClosed = NULL, array $entryDates = []): \payment\PaymentModel {
 
-		$mPayment = self::filterPayments($eStructure, $type, FALSE, $direction, $from, $to, $saleExclusions);
+		// Lue avant que la requête des règlements ne s'écrive : la lecture des documents passe aussi par Payment::model()
+		if($accrual === FALSE and FecLib::isReceiptYear(\financialYear\FinancialYearLib::getFinancialYearForDate($from, new \Collection()))) {
+			$receiptIds ??= FecLib::getAccrualImportableIds(\financialYear\FinancialYearLib::getAll());
+		} else {
+			$receiptIds = NULL;
+		}
+
+		// Un règlement dont le mouvement bancaire attend dans un exercice clos ne s'importe pas
+		// (ImportLib::IGNORED_FINANCIAL_YEAR_CLOSED) : la synthèse ne le compte ni prêt ni parmi les règlements à
+		// importer, et c'est l'écran du mois qui dit la correction à passer. Lu avant filterPayments(), qui pose ses
+		// conditions sur le modèle partagé des règlements
+		$cashflowsClosed ??= self::getExcluded($eStructure, $from, $to, $entryDates);
+
+		$mPayment = self::filterPayments($eStructure, $type, FALSE, $direction, $from, $to, $saleExclusions, $entryDates);
+
+		if($cashflowsClosed['cashflow'] !== []) {
+			$mPayment->where('m1.cashflow IS NULL OR m1.cashflow NOT IN ('.implode(', ', $cashflowsClosed['cashflow']).')');
+		}
+
+		$mPayment->where('m1.id', 'NOT IN', $cashflowsClosed['id'], if: $cashflowsClosed['id'] !== []);
 
 		if($accrual) {
-			self::filterAccrualReadyPayments($eStructure, $type, $from, $to, $saleExclusions);
+			self::filterAccrualReadyPayments($eStructure, $type, $from, $to, $saleExclusions, $entryDates);
+		} else if($receiptIds !== NULL) {
+			self::filterReceiptReadyPayments($receiptIds);
 		}
 
 		return $mPayment;
+
+	}
+
+	/**
+	 * Ce que la synthèse ne compte pas à importer, l'écran du mois disant pourquoi : les règlements dont le mouvement
+	 * bancaire attend dans un exercice clos, et ceux dont une écriture enregistre déjà l'opération bancaire.
+	 *
+	 * @return array{cashflow: list<int>, id: list<int>} Par colonne du règlement
+	 */
+	private static function getExcluded(\structure\Structure $eStructure, string $from, string $to, array $entryDates): array {
+
+		return [
+			'cashflow' => self::getClosedCashflowIds($eStructure, $from, $to),
+			'id' => self::getEnteredPaymentIds($eStructure, $from, $to, $entryDates),
+		];
+
+	}
+
+	/**
+	 * Les règlements dont une écriture enregistre déjà l'opération bancaire, au mois de leur pièce : la règle de
+	 * ImportLib::getIgnoredReason() pour IGNORED_ALREADY_ENTERED, règlement par règlement, celui à qui la TVA reste à
+	 * écrire étant encore à importer.
+	 *
+	 * @return list<int>
+	 */
+	private static function getEnteredPaymentIds(\structure\Structure $eStructure, string $from, string $to, array $entryDates): array {
+
+		return self::getEnteredPayments($eStructure, $from, $to, $entryDates)
+			->find(fn(\payment\Payment $ePayment) => CashflowEntryLib::isIgnored($ePayment))
+			->getIds();
+
+	}
+
+	/**
+	 * Les règlements d'un exercice dont une écriture enregistre déjà l'opération bancaire, ceux dont l'import n'a écrit que
+	 * la TVA compris, et que la structure vérifie avant la clôture (CashflowEntryLib::fillState()). Ceux dont la TVA reste à
+	 * importer en sont : l'exercice clos, elle ne sortira plus de l'attente. Un règlement dont le document reste à importer
+	 * n'en est pas pour sa TVA, la clôture comptant déjà le document (countAccrualDocumentsToImport()).
+	 */
+	public static function getEnteredToClose(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): \Collection {
+
+		$cPayment = self::getEnteredPayments($eStructure, $eFinancialYear['startDate'], $eFinancialYear['endDate'], PaymentLib::getEntryDates($eStructure), withImported: TRUE);
+
+		foreach($cPayment as $ePayment) {
+			if($ePayment['vatWaiting'] !== NULL) {
+				$ePayment['entryCheck'] ??= $ePayment['cashflowEntry']['pieces'][0];
+			}
+		}
+
+		return $cPayment
+			->find(fn(\payment\Payment $ePayment) => $ePayment['entryCheck'] !== NULL)
+			->mergeCollection(self::getVatWaitingClosed($eStructure, ['sale', 'invoice'], $eFinancialYear['startDate'], $eFinancialYear['endDate']));
+
+	}
+
+	/**
+	 * Les règlements reçus dans un exercice clos avant celui de leur document, dont la TVA attend depuis que ce document est
+	 * importé : l'import n'écrit plus dans l'exercice clos, et rien d'autre ne le dirait. L'exercice qui reçoit la correction
+	 * (ImportLib::getCorrectionDate()) les montre, à son premier mois et à sa clôture.
+	 *
+	 * @param $types Les sources de vente à lire
+	 */
+	private static function getVatWaitingClosed(\structure\Structure $eStructure, array $types, string $from, string $to): \Collection {
+
+		$cFinancialYear = \financialYear\FinancialYearLib::getAll()->find(function(\financialYear\FinancialYear $eFinancialYear) use($from, $to) {
+
+			if($eFinancialYear['status'] === \financialYear\FinancialYear::OPEN or $eFinancialYear->isAccrualEnabled() === FALSE) {
+				return FALSE;
+			}
+
+			$date = ImportLib::getCorrectionDate($eFinancialYear);
+
+			return ($date >= $from and $date <= $to);
+
+		});
+
+		if($cFinancialYear->empty()) {
+			return new \Collection();
+		}
+
+		// Une facture électronique est dans la base de la structure, et sa date ne se compare pas ici : datée de l'exercice clos,
+		// que sa clôture a déjà montrée, elle est lue aussi
+		$paymentIds = new \payment\PaymentModel()
+			->join(new \selling\InvoiceModel(), 'm1.invoice = m2.id', 'LEFT')
+			->join(new \selling\SaleModel(), 'm1.sale = m3.id', 'LEFT')
+			->select(['id'])
+			->where('m1.structure = '.$eStructure['id'])
+			->where('m1.status = "'.\payment\Payment::PAID.'"')
+			->where('m1.cashflow IS NOT NULL')
+			->where('m1.accountingHash IS NULL')
+			->or(...$cFinancialYear->makeArray(fn(\financialYear\FinancialYear $eFinancialYear) => fn() => $this
+				->where('m1.paidAt', '<=', $eFinancialYear['endDate'])
+				->where('(m1.source = "'.\payment\Payment::INVOICING.'" OR COALESCE(m2.date, m3.deliveredAt) > "'.$eFinancialYear['endDate'].'")')
+			))
+			->getCollection()
+			->getIds();
+
+		$cPayment = new \Collection();
+
+		if($paymentIds === []) {
+			return $cPayment;
+		}
+
+		foreach($types as $type) {
+			$cPayment->mergeCollection(self::selectPayments($eStructure, $type, min($cFinancialYear->getColumn('startDate')), max($cFinancialYear->getColumn('endDate')), \invoicing\Invoicing::OUT, 'm1.id IN ('.implode(', ', $paymentIds).')'));
+		}
+
+		return $cPayment->find(fn(\payment\Payment $ePayment) => $ePayment['vatWaiting'] !== NULL);
+
+	}
+
+	/**
+	 * Les règlements à importer dont une écriture enregistre déjà l'opération bancaire, et ce qu'il en reste à faire
+	 * (CashflowEntryLib::fillState()). Les écritures ne se génèrent que pour eux, en général aucun.
+	 *
+	 * @param $entryDates PaymentLib::getEntryDates() : la période prend un règlement à la date de sa pièce
+	 * @param $withImported Aussi ceux que l'import a déjà lus, sauf quand il a écrit leur banque
+	 */
+	private static function getEnteredPayments(\structure\Structure $eStructure, string $from, string $to, array $entryDates, bool $withImported = FALSE): \Collection {
+
+		$cPayment = new \payment\PaymentModel()
+			->select(['id', 'source', 'cashflow', 'amountIncludingVat', 'accountingHash'])
+			->whereStructure($eStructure)
+			->whereStatus(\payment\Payment::PAID)
+			->whereCashflow('!=', NULL)
+			->whereCash(NULL)
+			// Une recharge de cagnotte s'importe par sa cagnotte, et n'a pas de document à lire
+			->whereSource('!=', \payment\Payment::WALLET)
+			->whereAccountingHash(NULL, if: $withImported === FALSE)
+			->where(self::getEntryPeriodSql($entryDates, $from, $to))
+			->getCollection();
+
+		CashflowEntryLib::fill($cPayment);
+
+		$entries = [];
+
+		foreach($cPayment as $ePayment) {
+			if($ePayment['cashflowEntry'] !== NULL and in_array($ePayment['accountingHash'], $ePayment['cashflowEntry']['hashesBank'], TRUE) === FALSE) {
+				$entries[$ePayment['id']] = $ePayment['cashflowEntry'];
+			}
+		}
+
+		if($entries === []) {
+			return new \Collection();
+		}
+
+		$eStructure->expects(['eFinancialYear']);
+
+		$cPaymentEntered = new \payment\PaymentModel()
+			->join(new \selling\InvoiceModel(), 'm1.invoice = m2.id', 'LEFT')
+			->join(new \selling\SaleModel(), 'm1.sale = m3.id', 'LEFT')
+			->select(self::getPaymentSelection())
+			->where('m1.structure = '.$eStructure['id'])
+			->where('m1.id', 'IN', array_keys($entries))
+			// Déjà importé, le règlement est au journal, quel que soit l'état de son document
+			->where('m1.accountingHash IS NOT NULL OR ('.self::getDocumentStateSql('m2', 'm3').')')
+			->sort(['m1_paidAt' => SORT_ASC, 'm1_id' => SORT_ASC])
+			->getCollection();
+
+		if($cPaymentEntered->empty()) {
+			return $cPaymentEntered;
+		}
+
+		foreach($cPaymentEntered as $ePayment) {
+			$ePayment['cashflowEntry'] = $entries[$ePayment['id']];
+			$ePayment['entryDate'] = $entryDates[$ePayment['id']] ?? $ePayment['paidAt'];
+		}
+
+		[$fec, ] = new FecPaymentLib(\account\AccountLib::deferred($eStructure, $eStructure['eFinancialYear']), $cPaymentEntered)->generate();
+
+		foreach($cPaymentEntered as $ePayment) {
+			$ePayment['operations'] = self::filterOperations($fec, $ePayment);
+		}
+
+		CashflowEntryLib::fillState($cPaymentEntered);
+
+		return $cPaymentEntered;
+
+	}
+
+	/**
+	 * Les mouvements bancaires en attente, datés d'un exercice clos, des règlements payés entre `$from` et `$to` : la
+	 * règle de ImportLib::getIgnoredReason() pour IGNORED_FINANCIAL_YEAR_CLOSED. Le mouvement vit dans la base de la
+	 * structure, le règlement dans la base commune : deux requêtes, la seconde seulement quand la structure a un
+	 * exercice clos. Les exercices sont ceux de la structure (`cFinancialYear`), ou à défaut ceux de la structure
+	 * connectée (FinancialYearLib::getAll()), dont la base porte aussi les mouvements.
+	 *
+	 * @return list<int>
+	 */
+	private static function getClosedCashflowIds(\structure\Structure $eStructure, string $from, string $to): array {
+
+		$cFinancialYear = $eStructure->offsetExists('cFinancialYear') ? $eStructure['cFinancialYear'] : \financialYear\FinancialYearLib::getAll();
+
+		$cFinancialYearClosed = $cFinancialYear->find(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear['status'] !== \financialYear\FinancialYear::OPEN);
+
+		if($cFinancialYearClosed->empty()) {
+			return [];
+		}
+
+		$cashflowIds = new \payment\PaymentModel()
+			->select(['cashflow'])
+			->whereStructure($eStructure)
+			->whereCashflow('!=', NULL)
+			->wherePaidAt('BETWEEN', [$from, $to])
+			->getColumn('cashflow')
+			->getIds();
+
+		if($cashflowIds === []) {
+			return [];
+		}
+
+		return array_map(intval(...), \bank\Cashflow::model()
+			->whereId('IN', $cashflowIds)
+			->whereStatus(\bank\Cashflow::WAITING)
+			->or(...$cFinancialYearClosed->makeArray(fn(\financialYear\FinancialYear $eFinancialYear) => fn() => $this->whereDate('BETWEEN', [$eFinancialYear['startDate'], $eFinancialYear['endDate']])))
+			->getColumn('id'));
 
 	}
 
@@ -1700,9 +2284,11 @@ Class ResumeLib {
 	 * @param $documents getAccrualDocuments(), vide en trésorerie
 	 * @param $advancePayments par source, getAdvancePaymentsByMonth(), vide en trésorerie
 	 * @param $walletMonths WalletLib::getMonthsForPeriod() sur la période
+	 * @param $cashflowsClosed getExcluded() sur la période
+	 * @param $entryDates PaymentLib::getEntryDates()
 	 * @return array<string, array> par source puis par mois, et pour les cahiers par cahier puis par mois
 	 */
-	private static function countIncomplete(\structure\Structure $eStructure, array $dates, bool $isAccrual, array $saleExclusions, array $documents, array $advancePayments, array $walletMonths): array {
+	private static function countIncomplete(\structure\Structure $eStructure, array $dates, bool $isAccrual, array $saleExclusions, array $documents, array $advancePayments, array $walletMonths, array $cashflowsClosed, array $entryDates): array {
 
 		$from = first($dates).'-01';
 		$to = self::getLastDate($dates);
@@ -1711,7 +2297,7 @@ Class ResumeLib {
 		$operations = [];
 
 		// Un exercice tenu au livre des recettes range toute opération au même compte : rien n'y manque. Un
-		// règlement y entre par l'exercice de sa date de paiement (FecPaymentLib::getReferenceDate())
+		// règlement y entre par l'exercice de sa pièce (FecPaymentLib::getEntryDate())
 		$cFinancialYearCashReceipts = $eStructure['cFinancialYear']->find(fn($eFinancialYear) => $eFinancialYear->isCashReceipts());
 
 		// Les filtres de la synthèse, source par source : les cagnottes s'y comptent sans le filtre des
@@ -1725,21 +2311,23 @@ Class ResumeLib {
 
 		foreach($payments as $source => [$type, $direction, $accrual, $exclusions]) {
 
-			$cPayment = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, $accrual, $exclusions)
+			$cPayment = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, $accrual, $exclusions, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates)
 				->option('index-ignore', ['accountingHash'])
-				->select(['source', 'sale', 'invoice', 'invoicing', 'paidAt'])
-				->where('m1.paidAt BETWEEN '.\payment\Payment::model()->format($from).' AND '.\payment\Payment::model()->format($to))
+				->select(['id', 'source', 'sale', 'invoice', 'invoicing', 'paidAt'])
+				->where(self::getEntryPeriodSql($entryDates, $from, $to))
 				->getCollection();
 
 			foreach($cPayment as $ePayment) {
 
-				if($cFinancialYearCashReceipts->find(fn($eFinancialYear) => $ePayment['paidAt'] >= $eFinancialYear['startDate'] and $ePayment['paidAt'] <= $eFinancialYear['endDate'])->notEmpty()) {
+				$entryDate = $entryDates[$ePayment['id']] ?? $ePayment['paidAt'];
+
+				if($cFinancialYearCashReceipts->find(fn($eFinancialYear) => $entryDate >= $eFinancialYear['startDate'] and $entryDate <= $eFinancialYear['endDate'])->notEmpty()) {
 					continue;
 				}
 
 				$operations[] = [
 					'source' => $source,
-					'month' => substr($ePayment['paidAt'], 0, 7),
+					'month' => substr($entryDate, 0, 7),
 					'document' => self::getReferentKey(self::getPaymentDocument($ePayment)),
 					'isPayment' => TRUE,
 				];
@@ -1822,6 +2410,13 @@ Class ResumeLib {
 			->getColumnCollection('sale')
 			->getIds());
 
+		// Un règlement par cagnotte s'écrit au compte des cagnottes, facultatif dans les réglages de la structure
+		// (FecLib::getPaymentCounterpart()) : sans lui, il manque un compte à chacun
+		$isWalletMissing = (
+			array_any($operations, fn($operation) => $operation['source'] === 'wallet') and
+			\account\AccountLib::deferred($eStructure, $eStructure['eFinancialYear'])->offsetExists($eStructure->conf(\selling\Configuration::class)['walletCustomerAccountNumber'] ?? '') === FALSE
+		);
+
 		$counts = [];
 
 		foreach($operations as $operation) {
@@ -1829,24 +2424,34 @@ Class ResumeLib {
 			$document = $operation['document'];
 
 			if(array_key_exists($document, $documentsMissing) === FALSE) {
+
+				// Sans compter de règlement : ce qui manque est le compte des cagnottes, pas celui d'un article
+				if($operation['source'] === 'wallet' and $isWalletMissing) {
+					$counts['wallet'][$operation['month']] ??= ['documents' => [], 'documentsPaid' => [], 'operations' => 0, 'payments' => 0];
+					$counts['wallet'][$operation['month']]['documents'][$document] = TRUE;
+					$counts['wallet'][$operation['month']]['operations']++;
+				}
+
 				continue;
+
 			}
 
 			if($isAccrual and $operation['isPayment'] and $operation['source'] !== 'wallet' and $documentsMissing[$document]) {
 				continue;
 			}
 
-			$counts[$operation['source']][$operation['month']] ??= ['documents' => [], 'operations' => 0, 'payments' => 0];
+			$counts[$operation['source']][$operation['month']] ??= ['documents' => [], 'documentsPaid' => [], 'operations' => 0, 'payments' => 0];
 			$counts[$operation['source']][$operation['month']]['documents'][$document] = TRUE;
 			$counts[$operation['source']][$operation['month']]['operations']++;
 
 			if($operation['isPayment']) {
+				$counts[$operation['source']][$operation['month']]['documentsPaid'][$document] = TRUE;
 				$counts[$operation['source']][$operation['month']]['payments']++;
 			}
 
 		}
 
-		$counts = array_map(fn($months) => array_map(fn($count) => ['documents' => count($count['documents'])] + $count, $months), $counts);
+		$counts = array_map(fn($months) => array_map(fn($count) => ['documents' => count($count['documents']), 'documentsPaid' => count($count['documentsPaid'])] + $count, $months), $counts);
 
 		// L'import écrit une opération de cagnotte sur le compte des réglages de la structure, jamais sur ceux
 		// des articles : son refus vient de l'écriture que l'import générera, comme à l'écran de la source, au
@@ -1856,7 +2461,7 @@ Class ResumeLib {
 			$month = $walletMonths[$eWallet['id']];
 
 			if(in_array($month, $dates, TRUE) and ImportLib::getIgnoredReason($eWallet) === ImportLib::IGNORED_MISSING_ACCOUNT) {
-				$counts['wallet'][$month] ??= ['documents' => 0, 'operations' => 0, 'payments' => 0];
+				$counts['wallet'][$month] ??= ['documents' => 0, 'documentsPaid' => 0, 'operations' => 0, 'payments' => 0];
 				$counts['wallet'][$month]['documents']++;
 				$counts['wallet'][$month]['operations']++;
 			}
@@ -1884,8 +2489,9 @@ Class ResumeLib {
 
 			if($isMissing) {
 				$month = substr($eCash['date'], 0, 7);
-				$counts['cash'][$eCash['register']['id']][$month] ??= ['documents' => 0, 'operations' => 0, 'payments' => 0];
+				$counts['cash'][$eCash['register']['id']][$month] ??= ['documents' => 0, 'documentsPaid' => 0, 'operations' => 0, 'payments' => 0];
 				$counts['cash'][$eCash['register']['id']][$month]['documents']++;
+				$counts['cash'][$eCash['register']['id']][$month]['documentsPaid'] += (int)array_key_exists($eCash['id'], $cashDocuments);
 				$counts['cash'][$eCash['register']['id']][$month]['operations']++;
 			}
 
@@ -1897,7 +2503,7 @@ Class ResumeLib {
 
 	// Le document dont un règlement écrit les articles : sa source le désigne, sauf pour une cagnotte, qui
 	// le lit dans le même ordre que getMissingAccounts()
-	private static function getPaymentDocument(\payment\Payment $ePayment): \selling\Invoice|\invoicing\Invoicing|\selling\Sale {
+	public static function getPaymentDocument(\payment\Payment $ePayment): \selling\Invoice|\invoicing\Invoicing|\selling\Sale {
 
 		if($ePayment['source'] === \payment\Payment::WALLET) {
 
@@ -2105,15 +2711,69 @@ Class ResumeLib {
 	 * (rang 5, `payment_index_5` en base) plutôt qu'imposer `[structure, paidAt]` (rang 7,
 	 * `payment_index_8` en base).
 	 */
-	private static function countPaymentsByMonth(\payment\PaymentModel $mPayment, array $dates, string $from, string $to): \Collection {
+	private static function countPaymentsByMonth(\payment\PaymentModel $mPayment, array $dates, string $from, string $to, array $entryDates): \Collection {
 
 		return $mPayment
 			->option('index-ignore', ['accountingHash'])
-			->select(['month' => new \Sql('SUBSTRING(m1.paidAt, 1, 7)', 'string'), 'count' => new \Sql('COUNT(*)', 'int')])
-			->where('m1.paidAt BETWEEN '.$mPayment->format($from).' AND '.$mPayment->format($to))
+			->select(['month' => new \Sql('SUBSTRING('.self::getEntryDateSql($entryDates).', 1, 7)', 'string'), 'count' => new \Sql('COUNT(*)', 'int')])
+			->where(self::getEntryPeriodSql($entryDates, $from, $to))
 			->group(['m1_month'])
 			->having('m1_month LIKE "'.join('%" OR m1_month LIKE "', $dates).'%"')
 			->getCollection(index: ['month']);
+
+	}
+
+	/**
+	 * La date de la pièce d'un règlement en SQL : la sienne, sauf pour ceux de `$entryDates` (PaymentLib::getEntryDates()).
+	 * Le mouvement qui la donne vit dans la base de la structure et le règlement dans la base commune : elle se pose par
+	 * identifiant, jamais par jointure.
+	 */
+	private static function getEntryDateSql(array $entryDates): string {
+
+		if($entryDates === []) {
+			return 'm1.paidAt';
+		}
+
+		$mPayment = new \payment\PaymentModel();
+
+		return 'CASE m1.id '.implode(' ', array_map(fn(int $id, string $date) => 'WHEN '.$id.' THEN '.$mPayment->format($date), array_keys($entryDates), $entryDates)).' ELSE m1.paidAt END';
+
+	}
+
+	/** Les règlements dont la pièce est datée de la période, qui garde l'index de paidAt au lieu de comparer getEntryDateSql() */
+	private static function getEntryPeriodSql(array $entryDates, string $from, string $to): string {
+
+		$mPayment = new \payment\PaymentModel();
+		$period = 'm1.paidAt BETWEEN '.$mPayment->format($from).' AND '.$mPayment->format($to);
+
+		if($entryDates === []) {
+			return $period;
+		}
+
+		$ids = array_keys(array_filter($entryDates, fn(string $date) => $date >= $from and $date <= $to));
+
+		return '('.$period.' AND m1.id NOT IN ('.implode(', ', array_keys($entryDates)).'))'.($ids === [] ? '' : ' OR m1.id IN ('.implode(', ', $ids).')');
+
+	}
+
+	/**
+	 * Au livre des recettes du micro-BA, le règlement d'un document que l'import à l'engagement écrira encore l'attend
+	 * (FecPaymentLib::isAccrualPayment()) : la synthèse ne le compte pas, comme l'écran l'écarte. Même liste que lui,
+	 * FecLib::getAccrualImportableIds(), lue dans la base commune et dans celle de la structure, posée par identifiants.
+	 */
+	private static function filterReceiptReadyPayments(array $ids): void {
+
+		foreach([
+			\selling\Sale::class => [\payment\Payment::SALE, 'sale'],
+			\selling\Invoice::class => [\payment\Payment::INVOICE, 'invoice'],
+			\invoicing\Invoicing::class => [\payment\Payment::INVOICING, 'invoicing'],
+		] as $class => [$source, $property]) {
+
+			if($ids[$class] !== []) {
+				\payment\Payment::model()->where('NOT (m1.source = "'.$source.'" AND m1.'.$property.' IN ('.implode(', ', $ids[$class]).'))');
+			}
+
+		}
 
 	}
 
@@ -2129,7 +2789,7 @@ Class ResumeLib {
 	 * électronique vit dans la base de la structure : ce qu'elle attend se pose par liste
 	 * d'identifiants, jamais par jointure.
 	 */
-	private static function filterAccrualReadyPayments(\structure\Structure $eStructure, string $type, string $from, string $to, array $saleExclusions = []): void {
+	private static function filterAccrualReadyPayments(\structure\Structure $eStructure, string $type, string $from, string $to, array $saleExclusions, array $entryDates): void {
 
 		$eStructure->expects(['cFinancialYear']);
 
@@ -2139,7 +2799,7 @@ Class ResumeLib {
 			return;
 		}
 
-		$month = 'SUBSTRING(m1.paidAt, 1, 7)';
+		$month = 'SUBSTRING('.self::getEntryDateSql($entryDates).', 1, 7)';
 		$startFormatted = \payment\Payment::model()->format($start);
 
 		$periods = FecPaymentLib::getAwaitedClosingPeriods($eStructure['cFinancialYear']);
@@ -2152,6 +2812,14 @@ Class ResumeLib {
 		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($to, $eStructure['cFinancialYear']);
 		$advanceEnd = ($eFinancialYear->notEmpty() and $eFinancialYear->isAccrualEnabled() and $eFinancialYear->acceptAdd()) ? $eFinancialYear['endDate'] : NULL;
 		$advanceEndFormatted = ($advanceEnd === NULL) ? NULL : \payment\Payment::model()->format($advanceEnd);
+
+		// Aux débits, le règlement d'un document d'un mois suivant du même exercice en est l'acompte et n'attend pas son
+		// document (FecPaymentLib::isDebitAdvancePayment()), hors cagnotte. Le mois se lit sur la date du règlement, et non
+		// sur celle de son mouvement bancaire
+		$debitAdvance = ($advanceEnd !== NULL and FecPaymentLib::acceptDebitAdvance($eStructure, max($from, $eFinancialYear['startDate']), $to, $advanceEnd));
+		$debitAdvanceSql = fn(string $date) => $debitAdvance
+			? ' AND m1.paidAt >= '.\payment\Payment::model()->format($eFinancialYear['startDate']).' AND m1.methodWallet IS NULL AND SUBSTRING('.$date.', 1, 7) > '.$month.' AND '.$date.' <= '.$advanceEndFormatted
+			: '';
 
 		// Un règlement entre dans l'exercice de son mouvement bancaire (FecPaymentLib::getPaymentDate()) : rapproché d'un
 		// mouvement daté après l'exercice, il n'en est pas l'acompte. Le mouvement vit dans la base de la structure, le
@@ -2186,18 +2854,23 @@ Class ResumeLib {
 
 		// La dernière livraison d'une facture tombe après l'exercice, ou aucune de ses ventes n'est livrée (FecPaymentLib::fillInvoicesDelivery())
 		$invoiceDelivery = '('.new \selling\SaleModel()->where('s1.invoice = m3.id')->whereDeliveredAt('>', $advanceEnd)->existsSql().' OR NOT '.new \selling\SaleModel()->where('s1.invoice = m3.id')->whereDeliveredAt('!=', NULL)->existsSql().')';
-		$invoiceAdvance = ($advanceEnd === NULL) ? '' : ' OR (m3.accountingHash IS NULL AND m3.profile = "'.\selling\Invoice::FINAL.'" AND m3.date > '.$advanceEndFormatted.$advanceOutside('m3.date').$advanceCashflow.' AND '.$invoiceDelivery.')';
-		$saleAdvance = ($advanceEnd === NULL) ? '' : ' OR (m4.accountingHash IS NULL AND m4.profile NOT IN ("'.\selling\Sale::MARKET.'", "'.\selling\Sale::SALE_MARKET.'") AND m4.deliveredAt > '.$advanceEndFormatted.$advanceOutside('m4.deliveredAt').$advanceCashflow.')';
+		$invoiceAdvance = ($advanceEnd === NULL) ? '' : ' OR (m3.accountingHash IS NULL AND m3.profile = "'.\selling\Invoice::FINAL.'" AND m3.date > '.$advanceEndFormatted.$advanceOutside('m3.date').$advanceCashflow.' AND '.$invoiceDelivery.')'.(
+			$debitAdvance ? ' OR (m3.accountingHash IS NULL AND m3.profile = "'.\selling\Invoice::FINAL.'"'.$debitAdvanceSql('m3.date').')' : ''
+		);
+		$saleDate = SaleLib::getAccrualDateSql($eStructure, 'm4');
+		$saleAdvance = ($advanceEnd === NULL) ? '' : ' OR (m4.accountingHash IS NULL AND m4.profile NOT IN ("'.\selling\Sale::MARKET.'", "'.\selling\Sale::SALE_MARKET.'") AND m4.deliveredAt > '.$advanceEndFormatted.$advanceOutside($saleDate).$advanceCashflow.')'.(
+			$debitAdvance ? ' OR (m4.accountingHash IS NULL AND m4.profile NOT IN ("'.\selling\Sale::MARKET.'", "'.\selling\Sale::SALE_MARKET.'")'.$debitAdvanceSql($saleDate).')' : ''
+		);
 
 		$invoiceReady = fn() => 'm1.source = "'.\payment\Payment::INVOICE.'" AND (m3.accountingHash IS NOT NULL OR SUBSTRING(m3.date, 1, 7) = '.$month.' OR (m3.date < '.$startFormatted.$notAwaited('m3.date').')'.$invoiceAdvance.')';
 
 		// Une vente d'un mois non échu ne s'écrit pas encore (D6). Un marché n'attend aucune pièce
 		// (FecLib::isSpotSale()).
-		$saleReady = fn() => 'm1.source = "'.\payment\Payment::SALE.'" AND (m4.profile IN ("'.\selling\Sale::MARKET.'", "'.\selling\Sale::SALE_MARKET.'") OR m4.accountingHash IS NOT NULL OR (SUBSTRING(m4.deliveredAt, 1, 7) = '.$month.' AND m4.deliveredAt < '.\payment\Payment::model()->format(SaleLib::getAccrualImportLimit()).') OR (m4.deliveredAt < '.$startFormatted.$notAwaited('m4.deliveredAt').')'.$saleAdvance.')';
+		$saleReady = fn() => 'm1.source = "'.\payment\Payment::SALE.'" AND (m4.profile IN ("'.\selling\Sale::MARKET.'", "'.\selling\Sale::SALE_MARKET.'") OR m4.accountingHash IS NOT NULL OR (SUBSTRING('.$saleDate.', 1, 7) = '.$month.' AND '.$saleDate.' < '.\payment\Payment::model()->format(SaleLib::getAccrualImportLimit()).') OR ('.$saleDate.' < '.$startFormatted.$notAwaited($saleDate).')'.$saleAdvance.')';
 
-		$invoicingReady = function() use ($eStructure, $from, $to, $saleExclusions, $month, $start, $periods, $advanceEnd, $cashflowsLate) {
+		$invoicingReady = function() use ($eStructure, $from, $to, $saleExclusions, $entryDates, $month, $start, $periods, $advanceEnd, $cashflowsLate, $debitAdvance, $eFinancialYear) {
 
-			$invoicingsCarried = ($saleExclusions === []) ? self::getCarriedInvoicingIds($eStructure, $from, $to) : $saleExclusions['invoicingsCarried'];
+			$invoicingsCarried = ($saleExclusions === []) ? self::getCarriedInvoicingIds($eStructure, $from, $to, $entryDates) : $saleExclusions['invoicingsCarried'];
 			$idsAdvance = ($advanceEnd === NULL) ? [] : InvoicingLib::getAdvanceIds($invoicingsCarried, $advanceEnd, $eStructure['cFinancialYear']);
 			$idsByMonth = InvoicingLib::getNotImportedIdsByMonth(array_values(array_diff($invoicingsCarried, $idsAdvance)), $start);
 			$idsAwaiting = InvoicingLib::getAwaitingClosingIds(array_values(array_diff($invoicingsCarried, $idsAdvance)), $periods);
@@ -2220,6 +2893,13 @@ Class ResumeLib {
 				$conditions[] = '('.$month.' = "'.$invoicingMonth.'" AND m1.invoicing IN ('.implode(', ', $ids).'))';
 			}
 
+			// Aux débits, le règlement d'une facture émise d'un mois suivant du même exercice en est l'acompte
+			$idsDebitAdvance = $debitAdvance ? InvoicingLib::getDebitAdvanceIdsByMonth(array_merge(...array_values($idsByMonth)), $eFinancialYear['startDate'], $advanceEnd) : [];
+
+			foreach($idsDebitAdvance as $invoicingMonth => $ids) {
+				$conditions[] = '('.$month.' < "'.$invoicingMonth.'" AND m1.paidAt >= '.\payment\Payment::model()->format($eFinancialYear['startDate']).' AND m1.methodWallet IS NULL AND m1.invoicing IN ('.implode(', ', $ids).'))';
+			}
+
 			return $source.' AND ('.implode(' OR ', $conditions).')';
 
 		};
@@ -2234,13 +2914,15 @@ Class ResumeLib {
 
 	/**
 	 * @param $saleExclusions Les lectures de getSaleExclusions() sur la même période, si l'appelant les a déjà faites
+	 * @param $entryDates La lecture de PaymentLib::getEntryDates(), si l'appelant l'a déjà faite
 	 */
-	public static function countImportedPayments(\structure\Structure $eStructure, array $dates, string $type, ?string $direction, array $saleExclusions = []): \Collection {
+	public static function countImportedPayments(\structure\Structure $eStructure, array $dates, string $type, ?string $direction, array $saleExclusions = [], ?array $entryDates = NULL): \Collection {
 
 		$from = first($dates).'-01';
 		$to = self::getLastDate($dates);
+		$entryDates ??= PaymentLib::getEntryDates($eStructure);
 
-		return self::countPaymentsByMonth(self::filterPayments($eStructure, $type, TRUE, $direction, $from, $to, $saleExclusions), $dates, $from, $to);
+		return self::countPaymentsByMonth(self::filterPayments($eStructure, $type, TRUE, $direction, $from, $to, $saleExclusions, $entryDates), $dates, $from, $to, $entryDates);
 
 	}
 
@@ -2298,9 +2980,11 @@ Class ResumeLib {
 
 		}
 
-		$cPayment = self::filterPayments($eStructure, $type, FALSE, $direction, $from, $to)
+		$entryDates = PaymentLib::getEntryDates($eStructure);
+
+		$cPayment = self::filterPayments($eStructure, $type, FALSE, $direction, $from, $to, entryDates: $entryDates)
 			->select($properties)
-			->where('m1.paidAt BETWEEN '.\payment\Payment::model()->format($from).' AND '.\payment\Payment::model()->format($to))
+			->where(self::getEntryPeriodSql($entryDates, $from, $to))
 			->getCollection();
 
 		// À l'engagement, le mois écrit ses documents avant leurs règlements, et leurs articles demandent
@@ -2308,6 +2992,11 @@ Class ResumeLib {
 		// porterait, elle ne lit d'un règlement que sa source et son document.
 		if($eStructure['eFinancialYear']->isAccrualEnabled()) {
 			$cPayment->mergeCollection(self::getDocumentsAsPayments($eStructure, $type, $from, $to, $direction));
+		}
+
+		// La reprise des acomptes d'une finale va aux comptes de ses articles
+		if($direction !== NULL) {
+			$cPayment->mergeCollection(self::getTakeoversAsPayments($eStructure, $type, $from, $to, $direction));
 		}
 
 		if($cPayment->empty()) {
@@ -2382,6 +3071,9 @@ Class ResumeLib {
 					if($eItem->hasAccountNumber() === FALSE) {
 						$eItem['isPurchase'] = FALSE;
 						$key = self::getRowKey($eItem, $eItem['name']);
+
+						$couplesByKey[$key] ??= [];
+						$couplesByKey[$key][self::getCoupleKey($eItem)] = $eItem;
 
 						$cSaleByKey[$key] ??= [];
 						$cSaleByKey[$key][self::getReferentKey($ePayment['sale'])] = $ePayment['sale'];
@@ -2541,27 +3233,17 @@ Class ResumeLib {
 
 			$cItemMissing = $cItemMissingRow;
 
-			// L'ordre d'affichage est une propriété de la liste, pas de son rendu : tiers, puis facture,
-			// puis article — c'est ce qui permet à l'écran de grouper par un filet plutôt que par un
-			// intertitre. Collection::sort() repose sur uasort et préserve les clés, donc les couples.
-			//
-			// ⚠️ La présence d'un tiers vient en premier, avant son nom : un rang de facture classique
-			// n'en a pas, et les regrouper sur un nom vide les mêlerait à un tiers réel sans libellé.
-			// FALSE trie avant TRUE, donc ces rangs forment un bloc contigu en tête, ce dont
-			// groupConsecutive() a besoin pour n'en faire qu'un seul groupe.
-			$cItemMissing->sort(fn($eItemFirst, $eItemSecond) => [
-				$eItemFirst['eThirdParty']->notEmpty(), $eItemFirst['eThirdParty']->getInvoiceName(), $eItemFirst['cInvoicing']->first()['date'] ?? '', $eItemFirst['name'],
-			] <=> [
-				$eItemSecond['eThirdParty']->notEmpty(), $eItemSecond['eThirdParty']->getInvoiceName(), $eItemSecond['cInvoicing']->first()['date'] ?? '', $eItemSecond['name'],
-			]);
+			self::sortMissingAccounts($cItemMissing);
 
 		}
 
 		if($type === 'sale' or $type === 'wallet') {
 
 			foreach($cItemMissing as $key => $eRow) {
-				self::applyReferents($eRow, $cSaleByKey[$key] + $cInvoiceByKey[$key]);
+				self::applyMissingAccountRow($eRow, $cInvoicingByKey[$key], $cInvoiceByKey[$key], $couplesByKey[$key], $cSaleByKey[$key]);
 			}
+
+			self::sortMissingAccounts($cItemMissing);
 
 		}
 
@@ -2569,6 +3251,7 @@ Class ResumeLib {
 
 	}
 
+	/** Les règlements d'un mois : ceux dont la pièce est datée du mois. */
 	public static function getPayments(\structure\Structure $eStructure, string $type, string $from, string $to, ?string $direction): \Collection {
 
 		return self::selectPayments($eStructure, $type, $from, $to, $direction);
@@ -2577,12 +3260,15 @@ Class ResumeLib {
 
 	/**
 	 * Les règlements que l'import d'un mois écrit : ceux du mois, précédés à l'engagement des règlements
-	 * antérieurs de ses documents, qui attendaient leur pièce de tiers (ImportLib::IGNORED_DOCUMENT_NOT_IMPORTED).
+	 * antérieurs de ses documents, qui attendaient leur pièce de tiers (ImportLib::IGNORED_DOCUMENT_NOT_IMPORTED). Ceux dont
+	 * l'exercice est clos et la TVA encore en attente les suivent (getVatWaitingClosed()).
 	 */
 	public static function getMonthPayments(\structure\Structure $eStructure, string $type, \Collection $cDocument, string $from, string $to, ?string $direction): \Collection {
 
-		return self::getAdvancePayments($eStructure, $type, $cDocument, $from, $direction)
+		$cPayment = self::getAdvancePayments($eStructure, $type, $cDocument, $from, $direction)
 			->mergeCollection(self::getPayments($eStructure, $type, $from, $to, $direction));
+
+		return ($direction === \invoicing\Invoicing::OUT) ? $cPayment->mergeCollection(self::getVatWaitingClosed($eStructure, [$type], $from, $to)) : $cPayment;
 
 	}
 
@@ -2606,11 +3292,13 @@ Class ResumeLib {
 	 * À l'engagement, par mois de document, les règlements que l'import de ce mois reprend avec leur document
 	 * (getAdvancePayments()) : la synthèse les compte là, et non au mois de leur règlement, où ils attendent.
 	 * Les documents sont ceux que les lots des mois de l'exercice écrivent (getAccrualDocuments()), et chaque
-	 * règlement se lit par la même condition que l'écran, puis se garde s'il précède le mois de son document.
+	 * règlement se lit par la même condition que l'écran, puis se garde s'il précède le mois de son document. Aux
+	 * débits, le règlement d'une vente du même exercice n'attend pas son document : il entre en acompte au mois de son
+	 * règlement (FecPaymentLib::isDebitAdvancePayment()), où filterAccrualReadyPayments() le compte déjà.
 	 *
 	 * @return array<string, list<\payment\Payment>>
 	 */
-	private static function getAdvancePaymentsByMonth(\structure\Structure $eStructure, string $from, string $to, string $type, string $direction, \Collection $cDocument, array $saleExclusions = []): array {
+	private static function getAdvancePaymentsByMonth(\structure\Structure $eStructure, string $from, string $to, string $type, string $direction, \Collection $cDocument, array $saleExclusions, array $cashflowsClosed, array $entryDates): array {
 
 		$condition = self::getDocumentPaymentCondition($cDocument);
 
@@ -2618,28 +3306,61 @@ Class ResumeLib {
 			return [];
 		}
 
-		$cPayment = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, FALSE, $saleExclusions)
+		$cPayment = self::filterNotImportedPayments($eStructure, $from, $to, $type, $direction, FALSE, $saleExclusions, cashflowsClosed: $cashflowsClosed, entryDates: $entryDates)
 			->option('index-ignore', ['accountingHash'])
-			->select(['source', 'sale', 'invoice', 'invoicing', 'paidAt'])
-			->where('m1.paidAt', 'BETWEEN', [$from, $to])
+			->select(['id', 'source', 'sale', 'invoice', 'invoicing', 'paidAt', 'methodWallet'])
+			->where(self::getEntryPeriodSql($entryDates, $from, $to))
 			->where($condition)
 			->getCollection();
 
 		$documentMonths = [];
+		$documentDebitAdvance = [];
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($to, $eStructure['cFinancialYear']);
+
+		// Un achat n'est jamais un acompte aux débits : ses documents ne lisent ni profil, ni type, ni sens
+		$debitAdvance = (
+			$direction === \invoicing\Invoicing::OUT and
+			$eFinancialYear->notEmpty() and $eFinancialYear->isAccrualEnabled() and $eFinancialYear->acceptAdd() and
+			FecPaymentLib::acceptDebitAdvance($eStructure, max($from, $eFinancialYear['startDate']), $to, $eFinancialYear['endDate'])
+		);
 
 		foreach($cDocument as $eDocument) {
-			$documentMonths[self::getReferentKey($eDocument)] = substr(FecLib::getDocumentDate($eDocument), 0, 7);
+
+			$key = self::getReferentKey($eDocument);
+			$documentDate = FecLib::getDocumentDate($eDocument);
+
+			$documentMonths[$key] = substr($documentDate, 0, 7);
+			$documentDebitAdvance[$key] = (
+				$debitAdvance and
+				$documentDate <= $eFinancialYear['endDate'] and
+				FecLib::isDepositDocument($eDocument) === FALSE and
+				($eDocument instanceof \invoicing\Invoicing === FALSE or $eDocument->isSeller())
+			);
+
 		}
 
 		$months = [];
 
 		foreach($cPayment as $ePayment) {
 
-			$month = $documentMonths[self::getReferentKey(self::getPaymentDocument($ePayment))];
+			$key = self::getReferentKey(self::getPaymentDocument($ePayment));
+			$month = $documentMonths[$key];
+			$entryDate = $entryDates[$ePayment['id']] ?? $ePayment['paidAt'];
 
-			if($ePayment['paidAt'] < $month.'-01') {
-				$months[$month][] = $ePayment;
+			if($entryDate >= $month.'-01') {
+				continue;
 			}
+
+			if(
+				$documentDebitAdvance[$key] and
+				$ePayment['methodWallet']->empty() and
+				$entryDate >= $eFinancialYear['startDate']
+			) {
+				continue;
+			}
+
+			$months[$month][] = $ePayment;
 
 		}
 
@@ -2680,10 +3401,10 @@ Class ResumeLib {
 		];
 
 		$properties['invoice'] = \selling\InvoiceElement::getSelection() + [
-			'customer' => ['legalName', 'name', 'type', 'destination', 'thirdParty'],
+			'customer' => ['legalName', 'name', 'siret', 'type', 'destination', 'thirdParty'],
 			'cSale' => \selling\Sale::model()
 				->select([
-					'id', 'shipping', 'shippingVatRate', 'structure',
+					'id', 'document', 'shipping', 'shippingVatRate', 'structure',
 					'cItem' => self::selectSaleItems()
 				])
 				->delegateCollection('invoice'),
@@ -2694,8 +3415,8 @@ Class ResumeLib {
 		$properties['invoicing'] = \invoicing\Invoicing::getSelection();
 		$properties['sale'] = \selling\SaleElement::getSelection() + [
 			// Les colonnes de la nature comptable : le règlement d'une vente en autoconsommation crédite sa contrepartie
-			'customer' => ['legalName', 'name', 'type', 'destination', 'document', 'thirdParty', 'accountingNature', 'accountingIgnoredAt', 'accountingAccountNumber'],
-			'marketParent' => ['customer' => ['name', 'type', 'destination', 'document', 'thirdParty']],
+			'customer' => ['legalName', 'name', 'siret', 'type', 'destination', 'document', 'thirdParty', 'accountingNature', 'accountingIgnoredAt', 'accountingAccountNumber'],
+			'marketParent' => ['customer' => ['name', 'siret', 'type', 'destination', 'document', 'thirdParty']],
 			'cItem' => self::selectSaleItems(),
 			'cPayment' => new \payment\PaymentModel()
 				->select(\payment\Payment::getSelection())
@@ -2714,9 +3435,11 @@ Class ResumeLib {
 
 		$properties = self::getPaymentSelection();
 
-		$cPayment = self::filterPayments($eStructure, $type, FALSE, $direction, $from, $to)
+		$entryDates = PaymentLib::getEntryDates($eStructure);
+
+		$cPayment = self::filterPayments($eStructure, $type, FALSE, $direction, $from, $to, entryDates: $entryDates)
 			->select($properties)
-			->where('m1.paidAt BETWEEN '.\payment\Payment::model()->format($from).' AND '.\payment\Payment::model()->format($to))
+			->where(self::getEntryPeriodSql($entryDates, $from, $to))
 			->where($documentCondition, if: $documentCondition !== NULL)
 			->sort(['m1_paidAt' => SORT_ASC])
 			->getCollection();
@@ -2724,6 +3447,8 @@ Class ResumeLib {
 		if($cPayment->empty()) {
 			return new \Collection();
 		}
+
+		CashflowEntryLib::fill($cPayment);
 
 		$fecPaymentLib = new FecPaymentLib($cAccount, $cPayment);
 
@@ -2735,6 +3460,7 @@ Class ResumeLib {
 		// Rattacher les opérations
 		foreach($cPayment as $ePayment) {
 
+			$ePayment['entryDate'] = $entryDates[$ePayment['id']] ?? $ePayment['paidAt'];
 			$ePayment['operations'] = self::filterOperations($fec, $ePayment);
 			$ePayment['missing'] = [
 				'reasons' => array_key_exists($ePayment['id'], $missingByPayment) ? [$missingByPayment[$ePayment['id']]] : [],
@@ -2746,15 +3472,19 @@ Class ResumeLib {
 				? \financialYear\FinancialYearLib::getFinancialYearForDate(FecPaymentLib::getPaymentDate($ePayment), $eStructure['cFinancialYear'])['endDate']
 				: NULL;
 			$ePayment['advanceDocumentDate'] = ($ePayment['advanceEndDate'] === NULL) ? NULL : FecLib::getDocumentDate($ePayment->getElement());
-			// Sans écart à écrire, le tiers porte ce qui reste dû, et l'écran le dit (D9) ; un acompte ne doit rien à un tiers
-			$ePayment['remaining'] = ($isAccrual and $ePayment['accountingGap'] === 0.0 and $ePayment['advanceEndDate'] === NULL) ? $ePayment->getAccountingRemaining() : 0.0;
+			// Le tiers porte ce qui reste dû, sauf quand l'écart écrit le solde, et l'écran le dit (D9) : celui du règlement
+			// avec son mouvement bancaire ne solde rien du document. Un acompte ne doit rien à un tiers
+			$isRemaining = ($ePayment['accountingGap'] === 0.0 or $ePayment->isAccountingGapOnCashflow());
+			$ePayment['remaining'] = ($isAccrual and $isRemaining and $ePayment['advanceEndDate'] === NULL) ? $ePayment->getAccountingRemaining() : 0.0;
 			// Partiel quand le document attend encore, tous ses règlements comptés : une vente payée moitié en
 			// espèces, moitié par carte, est soldée, même si chacun de ses règlements n'en porte qu'une part
 			$ePayment['partial'] = ($ePayment->getAccountingRemaining() > 0.0);
 
 		}
 
-		return $cPayment;
+		CashflowEntryLib::fillState($cPayment);
+
+		return $cPayment->find(fn(\payment\Payment $ePayment) => CashflowEntryLib::isSettled($ePayment) === FALSE);
 
 	}
 
@@ -2770,8 +3500,9 @@ Class ResumeLib {
 	 *                   des factures électroniques, sans elle c'est tout l'historique qui est lu.
 	 * @param $saleExclusions Les lectures de getSaleExclusions() sur la même période, qui écartent les factures
 	 *                    électroniques des ventes : elles ne se passent qu'avec `$direction` à OUT.
+	 * @param $entryDates PaymentLib::getEntryDates(), dont les règlements entrent dans la période à une autre date que la leur.
 	 */
-	private static function filterPayments(\structure\Structure $eStructure, string $type, bool $imported, ?string $direction, ?string $from = NULL, ?string $to = NULL, array $saleExclusions = []): \payment\PaymentModel {
+	private static function filterPayments(\structure\Structure $eStructure, string $type, bool $imported, ?string $direction, ?string $from = NULL, ?string $to = NULL, array $saleExclusions = [], array $entryDates = []): \payment\PaymentModel {
 
 		switch($type) {
 
@@ -2846,7 +3577,7 @@ Class ResumeLib {
 		//
 		// La facture électronique vit dans la base de la structure et le règlement dans la base
 		// commune : elle s'écarte par liste d'identifiants, jamais par jointure.
-		$invoicingsExcluded = ($saleExclusions === []) ? InvoicingLib::getExcludedIds(self::getCarriedInvoicingIds($eStructure, $from, $to), $direction, TRUE) : $saleExclusions['invoicingsExcluded'];
+		$invoicingsExcluded = ($saleExclusions === []) ? InvoicingLib::getExcludedIds(self::getCarriedInvoicingIds($eStructure, $from, $to, $entryDates), $direction, TRUE) : $saleExclusions['invoicingsExcluded'];
 
 		if($direction === \invoicing\Invoicing::IN) {
 
@@ -2871,15 +3602,29 @@ Class ResumeLib {
 			->join(\selling\Sale::model(), 'm1.sale = m4.id', 'LEFT')
 			->join(\payment\Wallet::model(), 'm1.methodWallet = m5.id', 'LEFT')
 			->join(\payment\Wallet::model(), 'm1.wallet = m6.id', 'LEFT')
-			->where('m3.id IS NOT NULL OR m4.invoice IS NULL') // Soit c'est une facture, soit c'est une vente non rattachée à une facture
 			->where('m1.structure = '.$eStructure['id'])
-			->where('m3.id IS NULL OR m3.status IN ("'.join('", "', [\selling\Invoice::CONFIRMED, \selling\Invoice::GENERATED]).'")')
-			->where('m4.id IS NULL OR m4.preparationStatus IN ("'.join('", "', [\selling\Sale::CONFIRMED, \selling\Sale::SELLING, \selling\Sale::PREPARED, \selling\Sale::DELIVERED]).'")')
+			->where(self::getDocumentStateSql('m3', 'm4'))
 			->where('m1.status = '.\payment\Payment::model()->format(\payment\Payment::PAID))
 			->where('m1.cash IS NULL')
 			->where('m1.accountingHash IS NOT NULL', if: $imported)
 			->where('m1.accountingHash IS NULL', if: $imported === FALSE)
 		;
+
+	}
+
+	/**
+	 * Les documents dont l'import prend les règlements, pour l'écran du mois comme pour la clôture (getEnteredPayments()) :
+	 * une facture, ou une vente qui n'est pas rattachée à une facture, ni annulées ni en brouillon.
+	 *
+	 * @param $invoice, $sale L'alias de chaque table dans la jointure de l'appelant
+	 */
+	private static function getDocumentStateSql(string $invoice, string $sale): string {
+
+		return implode(' AND ', [
+			'('.$invoice.'.id IS NOT NULL OR '.$sale.'.invoice IS NULL)',
+			'('.$invoice.'.id IS NULL OR '.$invoice.'.status IN ("'.join('", "', [\selling\Invoice::CONFIRMED, \selling\Invoice::GENERATED]).'"))',
+			'('.$sale.'.id IS NULL OR '.$sale.'.preparationStatus IN ("'.join('", "', [\selling\Sale::CONFIRMED, \selling\Sale::SELLING, \selling\Sale::PREPARED, \selling\Sale::DELIVERED]).'"))',
+		]);
 
 	}
 
@@ -2938,8 +3683,14 @@ Class ResumeLib {
 	/** Des paiements rapprochés restent à importer sur cet exercice. */
 	public static function hasImportablePayments(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): bool {
 
-		return self::filterPayments($eStructure, 'cashflow', imported: FALSE, direction: NULL, from: $eFinancialYear['startDate'], to: $eFinancialYear['endDate'])
-			->where('m1.paidAt BETWEEN "'.$eFinancialYear['startDate'].'" AND "'.$eFinancialYear['endDate'].' 23:59:59"')
+		$entryDates = PaymentLib::getEntryDates($eStructure, $eFinancialYear);
+
+		// Lus avant filterPayments(), qui pose ses conditions sur le modèle partagé des règlements
+		$paymentsEntered = self::getEnteredPaymentIds($eStructure, $eFinancialYear['startDate'], $eFinancialYear['endDate'], $entryDates);
+
+		return self::filterPayments($eStructure, 'cashflow', imported: FALSE, direction: NULL, from: $eFinancialYear['startDate'], to: $eFinancialYear['endDate'], entryDates: $entryDates)
+			->where(self::getEntryPeriodSql($entryDates, $eFinancialYear['startDate'], $eFinancialYear['endDate']))
+			->where('m1.id', 'NOT IN', $paymentsEntered, if: $paymentsEntered !== [])
 			->exists();
 
 	}
@@ -2984,18 +3735,10 @@ Class ResumeLib {
 
 		$cPayment = new \Collection();
 
-		// Le document à gauche : `+` garde la clé de gauche, et le délégué vide ne doit pas l'emporter
-		$build = fn(string $source, array $properties) => $cPayment[] = new \payment\Payment($properties + [
-			'source' => $source,
-			'invoice' => new \selling\Invoice(),
-			'invoicing' => new \invoicing\Invoicing(),
-			'sale' => new \selling\Sale(),
-		]);
-
 		if($type === 'invoice') {
 
 			foreach(InvoiceLib::getForAccrualImport($eStructure, $from, $to, self::selectReferentInvoice()) as $eInvoice) {
-				$build(\payment\Payment::INVOICE, ['invoice' => $eInvoice]);
+				$cPayment[] = self::buildDocumentPayment(\payment\Payment::INVOICE, ['invoice' => $eInvoice]);
 			}
 
 		}
@@ -3005,7 +3748,7 @@ Class ResumeLib {
 			// La sélection référente sert sous un règlement, où la clé étrangère porte l'identifiant ;
 			// en tête de requête, sa collection de lignes le demande
 			foreach(InvoicingLib::getForAccrualImport($eStructure, $from, $to, $direction, ['id', ...self::selectReferentInvoicing()]) as $eInvoicing) {
-				$build(\payment\Payment::INVOICING, ['invoicing' => $eInvoicing]);
+				$cPayment[] = self::buildDocumentPayment(\payment\Payment::INVOICING, ['invoicing' => $eInvoicing]);
 			}
 
 		}
@@ -3013,12 +3756,43 @@ Class ResumeLib {
 		if($type === 'sale') {
 
 			foreach(SaleLib::getForAccrualImport($eStructure, $from, $to, self::selectReferentSale()) as $eSale) {
-				$build(\payment\Payment::SALE, ['sale' => $eSale]);
+				$cPayment[] = self::buildDocumentPayment(\payment\Payment::SALE, ['sale' => $eSale]);
 			}
 
 		}
 
 		return $cPayment;
+
+	}
+
+	/** getDocumentsAsPayments() pour les finales dont la reprise des acomptes s'importe seule (addTakeovers()). */
+	private static function getTakeoversAsPayments(\structure\Structure $eStructure, string $type, string $from, string $to, string $direction): \Collection {
+
+		$cPayment = new \Collection();
+
+		foreach(self::getTakeovers($eStructure, $eStructure['eFinancialYear'], $type, $from, $to, $direction) as $eDocument) {
+
+			if($eDocument instanceof \selling\Invoice) {
+				$cPayment[] = self::buildDocumentPayment(\payment\Payment::INVOICE, ['invoice' => \selling\Invoice::model()->select(self::selectReferentInvoice())->whereId($eDocument)->get()]);
+			} else {
+				$cPayment[] = self::buildDocumentPayment(\payment\Payment::INVOICING, ['invoicing' => \invoicing\Invoicing::model()->select(['id', ...self::selectReferentInvoicing()])->whereId($eDocument)->get()]);
+			}
+
+		}
+
+		return $cPayment;
+
+	}
+
+	private static function buildDocumentPayment(string $source, array $properties): \payment\Payment {
+
+		// Le document à gauche : `+` garde la clé de gauche, et le délégué vide ne doit pas l'emporter
+		return new \payment\Payment($properties + [
+			'source' => $source,
+			'invoice' => new \selling\Invoice(),
+			'invoicing' => new \invoicing\Invoicing(),
+			'sale' => new \selling\Sale(),
+		]);
 
 	}
 

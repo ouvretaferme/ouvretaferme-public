@@ -65,7 +65,8 @@ class CsvLib {
 	 */
 	public function importCsv(string $lang, string $pathCsv): array {
 
-		$charsetCheck = exec('file -i '.$pathCsv);
+		// La libmagic que PHP embarque, une autre copie que celle de `file -i`, qui en lit le jeu de caractères
+		$charsetCheck = new \finfo(FILEINFO_MIME)->file($pathCsv);
 
 		if(preg_match("/charset=([a-z0-9\-]+)/si", $charsetCheck, $match)) {
 
@@ -172,7 +173,7 @@ class CsvLib {
 		foreach($lines as $position => $line) {
 
 			if(count($line) !== 3 and count($line) !== 6) {
-				throw new Exception("Wrong number of columns on line ".$position." in file ".$pathCsv, self::WRONG_COLUMN_NUMBER);
+				throw new \Exception("Wrong number of columns on line ".$position." in file ".$pathCsv, self::WRONG_COLUMN_NUMBER);
 			}
 
 			$key = trim($line[0]);
@@ -199,7 +200,7 @@ class CsvLib {
 					break;
 
 				default :
-					throw new Exception("First column is corrupted on line ".$position." in file ".$pathCsv, self::LINE_CORRUPTED);
+					throw new \Exception("First column is corrupted on line ".$position." in file ".$pathCsv, self::LINE_CORRUPTED);
 
 			}
 

@@ -130,7 +130,10 @@ class SubscriptionAmapClosedTest extends SubscriptionFixtureTest {
 		$this->setStatus($eStructureAmap, \structure\Structure::CLOSED);
 
 		$this->assertFalse(str_contains($this->renderSubscriptions($urlContract), '/inscrire'), 'le bouton d\'inscription reste sur le contrat d\'un collectif fermé');
-		$this->assertEquals(\NotAllowedAction::class, $this->executePage($urlEnroll, [], 'GET')[0], 'l\'écran d\'inscription s\'ouvre sur un collectif fermé');
+
+		$html = $this->renderRoute($urlEnroll);
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($this->flatten($html), 'Ce contrat ne prend plus de souscription L\'AMAP est fermée. Vous livrez les souscriptions déjà signées'), str_contains($html, 'amap/subscription:doCreate')], 'l\'écran d\'inscription d\'un collectif fermé tait sa raison, ou garde son formulaire');
 
 	}
 
@@ -380,7 +383,7 @@ class SubscriptionAmapClosedTest extends SubscriptionFixtureTest {
 	/**
 	 * Une place libérée sur un contrat complet, Lison en tête de la liste d'attente : la proposer
 	 * l'inviterait à souscrire, ce que le collectif fermé refuse. Le geste ne part pas, n'écrit rien,
-	 * et le bouton quitte l'onglet. Ce qui prouve qu'aucun courriel ne part est que la ligne reste
+	 * et l'onglet renvoie au contrat. Ce qui prouve qu'aucun courriel ne part est que la ligne reste
 	 * inscrite sans échéance : `ContractWaitingLib::offer()` l'écrit avant d'envoyer.
 	 */
 	public function testAFreePlaceIsNoLongerOfferedInAClosedCollective(): void {
@@ -415,7 +418,7 @@ class SubscriptionAmapClosedTest extends SubscriptionFixtureTest {
 
 		$this->setStatus($eStructureAmap, \structure\Structure::CLOSED);
 
-		$this->assertFalse(str_contains($this->waitingTab($eContract), 'contractWaiting:doOffer'), 'l\'onglet offre « Proposer la place » sur un collectif fermé');
+		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage(self::waitingPath($this->structureFirst, $eContract), [], 'GET'), 'l\'onglet de la liste d\'attente s\'ouvre sur un collectif fermé');
 
 		[$action, $writes] = $this->writing(fn() => $this->executePage('amap/contractWaiting:doOffer', ['id' => $eContractWaiting['id']])[0]);
 
@@ -793,7 +796,7 @@ class SubscriptionAmapClosedTest extends SubscriptionFixtureTest {
 
 		// Le corps n'est que le bloc du refus : ni le détail du brouillon, ni ses demandes, ni le
 		// partage, que la fiche d'un brouillon signable porte sous lui.
-		$this->assertEquals(new SubscriptionUi()->getDraftClosed($eStructureAmap), $this->renderView($path, 'amap/subscription', $name, title: FALSE), 'la fiche du brouillon seul porte encore autre chose que le refus');
+		$this->assertEquals(new SubscriptionUi()->getDraftClosed($eStructureAmap, SubscriptionLib::REFUSED_COLLECTIVE_CLOSED), $this->renderView($path, 'amap/subscription', $name, title: FALSE), 'la fiche du brouillon seul porte encore autre chose que le refus');
 
 	}
 
@@ -1264,11 +1267,15 @@ class SubscriptionAmapClosedTest extends SubscriptionFixtureTest {
 		return new SubscriptionRequestUi()->getProducer(SubscriptionRequestLib::getWaitingByProducer(ProducerLib::getById($eContract['producer']['id'], Producer::getSelection())));
 	}
 
+	private static function waitingPath(int $structureId, Contract $eContract): string {
+		return 'ferme/'.$structureId.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/attente';
+	}
+
 	/** L'onglet Liste d'attente du contrat, que le producteur connecté ouvre. */
 	private function waitingTab(Contract $eContract): string {
 
 		return $this->renderView(
-			'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/attente',
+			self::waitingPath($this->structureFirst, $eContract),
 			'amap/contract',
 			'/ferme/{id}/amap/{amap}/contrats/{contract@int}/attente'
 		);

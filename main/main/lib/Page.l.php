@@ -34,6 +34,38 @@ class PageLib {
 	}
 
 	/**
+	 * La page des formations pour tenir sa comptabilité vit dans le site de présentation, que la version publique
+	 * n'installe pas. L'accueil n'y mène que si elle propose au moins une date.
+	 */
+	public static function hasAccountingTrainingLink(): bool {
+
+		if(\structure\StructureSetting::hasPresentationPackage()) {
+			return self::notify('hasAccountingTrainingLink')[0];
+		} else {
+			return FALSE;
+		}
+
+	}
+
+	/**
+	 * L'encart qui propose une AMAP s'adresse à qui en ouvrirait une : un producteur installé, sans AMAP à lui. Être
+	 * membre d'une ferme qui livre une AMAP ne l'écarte pas. Le parcours de création d'une première structure passe avant
+	 * lui. Son dessin vit dans le site de présentation, que la version publique n'installe pas.
+	 */
+	public static function hasAmapLink(\user\User $eUser, \Collection $ccStructureUser, bool $isStructureCreate): bool {
+
+		return (
+			$isStructureCreate === FALSE and
+			\structure\StructureSetting::hasPresentationPackage() and
+			$eUser->isProducer() and
+			$ccStructureUser->notEmpty() and
+			$ccStructureUser->offsetExists(\structure\Structure::AMAP) === FALSE and
+			$eUser->acceptCreateAmap()
+		);
+
+	}
+
+	/**
 	 * L'import des anciens exercices vit dans la comptabilité, que la version publique n'installe pas.
 	 * /import-comptabilite le propose d'abord pour une ferme possédée qui n'a pas encore d'historique
 	 * comptable, la première trouvée, puisque son bouton mène à la demande de cette ferme.
@@ -346,7 +378,22 @@ class PageLib {
 
 	}
 
+	/**
+	 * Une tâche permanente rejoue sa page pendant une heure dans un seul processus (`\Page::executeCron()`). Un réglage ou
+	 * un mode de règlement que le producteur change entre deux passages n'y est lu que si rien n'en reste en mémoire.
+	 */
+	private static function forgetMemorized(): void {
+
+		\structure\ConfigurationLib::forgetEverywhere();
+		\payment\MethodLib::forgetAll();
+
+	}
+
 	public static function common(\stdClass $data): void {
+
+		if($data->__page['type'] === 'cron') {
+			self::forgetMemorized();
+		}
 
 		$data->tos = NULL;
 		$data->isTab = FALSE;

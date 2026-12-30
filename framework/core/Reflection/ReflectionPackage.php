@@ -132,7 +132,25 @@ class ReflectionPackage {
 		$dependencies = [];
 
 		$files = [];
-		exec('find '.$this->path.'/page/ '.$this->path.'/lib/ '.$this->path.'/view/ '.$this->path.'/conf/ '.$this->path.'/ui/ -name "*.php" 2> /dev/null', $files);
+
+		foreach(['page/', 'lib/', 'view/', 'conf/', 'ui/'] as $directory) {
+
+			// L'ordre et les chemins de `find`, qui passe un dossier illisible, celui de départ compris
+			if(is_dir($this->path.'/'.$directory) === FALSE or is_readable($this->path.'/'.$directory) === FALSE) {
+				continue;
+			}
+
+			$iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->path.'/'.$directory, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::SELF_FIRST, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+
+			foreach($iterator as $file) {
+
+				if(str_ends_with($file->getFilename(), '.php')) {
+					$files[] = $file->getPathname();
+				}
+
+			}
+
+		}
 
 		foreach($files as $file) {
 
@@ -166,9 +184,9 @@ class ReflectionPackage {
 	 *
 	 * @param mixed $directories Browse this directory in the application (ie: media/)
 	 * @param mixed $extensions Filter files with this extension (set NULL to disable this feature)
-	 * @param callable $callback Callback function for each file
+	 * @param \Closure $callback Callback function for each file
 	 */
-	public function browse($directories, $extensions, callable $callback) {
+	public function browse($directories, $extensions, \Closure $callback) {
 
 		$directories = (array)$directories;
 		$extensions = (array)$extensions;

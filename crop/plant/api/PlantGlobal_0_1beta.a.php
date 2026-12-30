@@ -16,7 +16,7 @@ class PlantGlobal_0_1betaApi extends \ModuleApi {
 
 		$this->element(
 			'reference\Plant',
-			fn() => ['id', 'fqn', 'name', 'cycle', 'color', 'family', 'usageVegetable', 'usageFruit', 'usageSmallFruit', 'usageFlower', 'usageAromatic', 'usageMushroom', 'usageField']
+			fn() => ['id', 'fqn', 'name', 'cycle', 'color', 'family', 'productions']
 		);
 
 	}

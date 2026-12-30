@@ -70,31 +70,28 @@ class CollectUi {
 	 * Les collectes en cours, une carte par collecte.
 	 *
 	 * Un réseau en tient plusieurs à la fois, et ce qui les distingue est leur périmètre : chacune
-	 * porte le sien, son échéance, son décompte et ses gestes. Un membre y lit ce que la collecte
-	 * attend de ses fermes, et n'a de geste que la saisie.
+	 * porte le sien, son échéance, son décompte et ses gestes.
 	 *
 	 * Sans `$withButton`, l'ouverture d'une collecte ne se répète pas à côté du titre : l'onglet des
 	 * collectes la porte dans la bande de l'écran, qui ne la montre que lorsque des collectes sont en
 	 * cours (`quotation/view/community.v.php`). Sans collecte en cours, l'état vide garde la sienne.
 	 */
-	public function getOpen(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, bool $manage, bool $withButton = TRUE): string {
+	public function getOpen(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, bool $withButton = TRUE, bool $hasSector = TRUE): string {
 
 		if($cCollectOpen->empty()) {
-			return $manage ? $this->getOpenEmpty($eStructureCommunity) : '';
+			return $this->getOpenEmpty($eStructureCommunity, $hasSector);
 		}
 
 		$h = \main\DesignUi::getTitle(
 			'h3',
 			s("Collectes en cours").' '.\main\DesignUi::getCounter($cCollectOpen->count()),
-			($manage and $withButton) ? '<div class="flex-buttons">'.$this->getOpenButton($eStructureCommunity, 'btn-outline-primary').'</div>' : ''
+			$withButton ? '<div class="flex-buttons">'.$this->getOpenButton($eStructureCommunity, 'btn-outline-primary', $hasSector).'</div>' : ''
 		);
 
 		$h .= '<div class="util-cards util-cards-1 mb-2">';
 
 			foreach($cCollectOpen as $eCollect) {
-				$h .= $manage ?
-					$this->getOpenDeck($eStructureCommunity, $eCollect) :
-					$this->getOpenDeckMember($eStructureCommunity, $eCollect);
+				$h .= $this->getOpenDeck($eStructureCommunity, $eCollect);
 			}
 
 		$h .= '</div>';
@@ -105,13 +102,13 @@ class CollectUi {
 
 	/**
 	 * La tuile du tableau de bord du réseau. L'équipe y lit chaque collecte en cours et ses réponses,
-	 * le membre seulement celles qui attendent encore les prix de l'une de ses fermes, avec la porte
-	 * de chaque saisie : une collecte à laquelle il a répondu n'a plus rien à lui demander.
+	 * le membre seulement celles qui attendent encore quelque chose de lui (`CollectLib::fillToFill()`), avec la
+	 * porte de la saisie : une collecte à laquelle il a répondu n'a plus rien à lui demander.
 	 */
 	public function getDashboard(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, bool $manage): string {
 
 		if($manage === FALSE) {
-			$cCollectOpen = $cCollectOpen->find(fn(Collect $eCollect) => $eCollect['cStructureAwaited']->notEmpty());
+			$cCollectOpen = $cCollectOpen->find(fn(Collect $eCollect) => $eCollect['toFill']);
 		}
 
 		if($cCollectOpen->empty()) {
@@ -131,10 +128,8 @@ class CollectUi {
 				$cells .= '<a href="'.self::url($eStructureCommunity, $eCollect).'">'.encode($eCollect['name']).'</a>';
 				$cells .= '<div class="util-annotation">'.s("Jusqu'au {value}", \util\DateUi::numeric($eCollect['endsAt'], \util\DateUi::DAY_MONTH)).'</div>';
 
-				// Sous le nom et non dans la seconde cellule : une porte porte le nom de sa
-				// ferme, et deux ne tiennent pas côte à côte dans une tuile.
 				if($manage === FALSE) {
-					$cells .= '<div class="flex-buttons mt-1">'.implode('', $this->getInputLinks($eCollect, 'btn-sm btn-outline-primary')).'</div>';
+					$cells .= '<div class="flex-buttons mt-1">'.$this->getInputLink($eStructureCommunity, $eCollect, 'btn-outline-primary').'</div>';
 				}
 
 			$cells .= '</div>';
@@ -151,7 +146,7 @@ class CollectUi {
 
 		$h .= \main\DesignUi::getRows($rows, attributes: ['style' => '--util-row-wrap: nowrap']);
 
-		$h .= \structure\StructureCommunityUi::getDashboardMore(CommunityUi::url($eStructureCommunity), $manage ? s("Toutes les collectes") : s("Tous mes relevés"));
+		$h .= \structure\StructureCommunityUi::getDashboardMore(CommunityUi::url($eStructureCommunity), $manage ? s("Toutes les collectes") : s("Tous les relevés"));
 
 		return \structure\StructureCommunityUi::getDashboardTile('quotation', s("Relevés de prix"), $h);
 
@@ -160,12 +155,12 @@ class CollectUi {
 	/**
 	 * Un réseau entre deux collectes, qui est son état ordinaire dès qu'une collecte se termine.
 	 */
-	private function getOpenEmpty(\structure\Structure $eStructureCommunity): string {
+	private function getOpenEmpty(\structure\Structure $eStructureCommunity, bool $hasSector): string {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Aucune collecte en cours"),
-			s("Les fermes ne peuvent saisir leurs prix que pendant une collecte."),
-			$this->getOpenButton($eStructureCommunity, 'btn-primary'),
+			$hasSector ? s("Les fermes sans compte ne saisissent leurs prix que pendant une collecte.") : self::getSectorsDisabledLink($eStructureCommunity),
+			$this->getOpenButton($eStructureCommunity, 'btn-primary', $hasSector),
 			attributes: ['class' => 'mb-2']
 		);
 
@@ -201,9 +196,16 @@ class CollectUi {
 			$h .= \main\DesignUi::getDeckHeadVisual('', $title, self::getScopeLabel($eStructureCommunity, $eCollect), 'chevron-right');
 
 			// Un décompte sur zéro ne dit rien : une collecte sans ferme n'a pas de bande d'état, comme
-			// son titre n'a pas de compteur (décidé le 14/10/2026).
+			// son titre n'a pas de compteur (décidé le 14/10/2026). Elle n'a pas non plus d'e-mail à envoyer.
 			if($eCollect['answers']['total'] > 0) {
-				$h .= '<div class="util-deck-band util-deck-band-state">'.self::getAnsweredLabel($eCollect['answers']).'</div>';
+
+				$h .= '<div class="util-deck-band util-deck-band-state">';
+					$h .= self::getAnsweredLabel($eCollect['answers']);
+					if($eCollect->isRequested() === FALSE) {
+						$h .= ' <span class="badge badge-warning">'.s("E-mail pas encore envoyé").'</span>';
+					}
+				$h .= '</div>';
+
 			}
 
 		$h .= '</a>';
@@ -219,10 +221,10 @@ class CollectUi {
 	private static function getAnsweredLabel(array $answers): string {
 
 		if($answers['automatic'] > 0) {
-			return p("{answered} sur {total} ferme a répondu, dont {automatic} automatiquement", "{answered} sur {total} fermes ont répondu, dont {automatic} automatiquement", $answers['total'], $answers);
+			return p("{answered} ferme sur {total} a répondu automatiquement", "{answered} fermes sur {total} ont répondu, dont {automatic} automatiquement", $answers['answered'], $answers);
 		}
 
-		return p("{answered} sur {total} ferme a répondu", "{answered} sur {total} fermes ont répondu", $answers['total'], $answers);
+		return p("{answered} ferme sur {total} a répondu", "{answered} fermes sur {total} ont répondu", $answers['answered'], $answers);
 
 	}
 
@@ -242,206 +244,24 @@ class CollectUi {
 
 	}
 
+	/**
+	 * Une collecte à remplir, dont la porte mène à la page qui recueille ses prix.
+	 */
 	private function getOpenDeckMember(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
 
+		$title = '<a href="'.self::url($eStructureCommunity, $eCollect).'">'.encode($eCollect['name']).'</a> <span class="badge badge-info">'.s("Jusqu'au {value}", \util\DateUi::numeric($eCollect['endsAt'], \util\DateUi::DAY_MONTH)).'</span>';
+
 		$h = '<div class="util-deck util-deck-accent-info">';
-
-			$title = '<a href="'.self::url($eStructureCommunity, $eCollect).'">'.encode($eCollect['name']).'</a> <span class="badge badge-info">'.s("Jusqu'au {value}", \util\DateUi::numeric($eCollect['endsAt'], \util\DateUi::DAY_MONTH)).'</span>';
-
-			$h .= \main\DesignUi::getDeckHeadVisual('', $title, self::getScopeLabel($eStructureCommunity, $eCollect));
-
-			$state = $this->getUserState($eCollect);
-
-			if($state !== '') {
-				$h .= '<div class="util-deck-band util-deck-band-state">'.$state.'</div>';
-			}
-
-			// Une porte par saisie attendue, et non un aside : chacune mène à la page d'une ferme, et
-			// un libellé qui porte le nom de la ferme ne tient pas dans un aside au téléphone.
-			$links = [
-				...$this->getInputLinks($eCollect, 'btn-sm btn-commercialisation-light'),
-				...$this->getDeclareLinks($eCollect, 'btn-sm btn-commercialisation-light'),
-			];
-
-			if($links !== []) {
-				$h .= '<div class="util-deck-band util-deck-band-doors util-deck-band-doors-1">'.implode('', $links).'</div>';
-			}
-
+			$h .= \main\DesignUi::getDeckHeadVisual('', $title, self::getScopeMember($eCollect));
+			$h .= '<div class="util-deck-band util-deck-band-doors util-deck-band-doors-1">'.$this->getInputLink($eStructureCommunity, $eCollect, 'btn-commercialisation-light').'</div>';
 		$h .= '</div>';
 
 		return $h;
 
 	}
 
-	/**
-	 * Ce que la collecte attend des fermes du lecteur, en une phrase.
-	 */
-	private function getUserState(Collect $eCollect): string {
-
-		$cStructureUser = $eCollect['cStructureUser'];
-		$answers = $eCollect['userAnswers'];
-
-		if($cStructureUser->empty()) {
-			return '';
-		}
-
-		if($answers['concerned'] > 1) {
-
-			if($answers['automatic'] > 0) {
-				return p("{answered} de vos {concerned} fermes a répondu automatiquement", "{answered} de vos {concerned} fermes ont répondu, dont {automatic} automatiquement", $answers['answered'], $answers);
-			}
-
-			return p("{answered} de vos {concerned} fermes a répondu", "{answered} de vos {concerned} fermes ont répondu", $answers['answered'], $answers);
-
-		}
-
-		if($answers['concerned'] === 1) {
-
-			$eStructureProducer = $eCollect['cStructureConcerned']->first();
-
-			if($eStructureProducer['answered'] === FALSE) {
-				return s("Vous n'avez pas encore répondu");
-			}
-
-			return $eStructureProducer['answeredAutomatic'] ?
-				s("Votre ferme a répondu automatiquement") :
-				s("Vous avez répondu le {value}", \util\DateUi::numeric($eStructureProducer['answeredAt'], \util\DateUi::DAY_MONTH));
-
-		}
-
-		if($answers['scoped'] === 0) {
-
-			// Retirée par le réseau, la ferme était dans le périmètre : le lui dire autrement la tromperait
-			// sur ce qui la sépare de la collecte.
-			if($cStructureUser->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['excluded'])->count() === $cStructureUser->count()) {
-				return p("Le réseau a retiré votre ferme de cette collecte", "Le réseau a retiré vos fermes de cette collecte", $cStructureUser->count());
-			}
-
-			return p("Votre ferme n'est pas dans ce périmètre", "Vos fermes ne sont pas dans ce périmètre", $cStructureUser->count());
-
-		}
-
-		// Le même fait que la marque « Aucune production à relever » du gestionnaire, dit avec ce que
-		// la ferme peut déclarer pour le lever (`Structure::acceptQuotation()`).
-		if($answers['unquotable'] === $answers['scoped']) {
-			return p("Votre ferme n'a déclaré aucune production de légumes, fruits, PPAM ou champignons", "Vos fermes n'ont déclaré aucune production de légumes, fruits, PPAM ou champignons", $answers['scoped']);
-		}
-
-		return p("Votre ferme ne transmet pas ses prix", "Vos fermes ne transmettent pas leurs prix", $cStructureUser->count());
-
-	}
-
-	/**
-	 * La saisie des prix que la collecte attend des fermes du lecteur, un lien par ferme attendue.
-	 * Plusieurs saisies sont des choix égaux, qu'aucune ne précède, et prennent la même forme `$btn`.
-	 */
-	private function getInputLinks(Collect $eCollect, string $btn): array {
-
-		$cStructureAwaited = $eCollect['cStructureAwaited'];
-
-		if($cStructureAwaited->count() === 1) {
-
-			$eStructureProducer = $cStructureAwaited->first();
-
-			$label = ($eCollect['cStructureConcerned']->count() === 1) ?
-				s("Saisir mes prix") :
-				s("Saisir les prix de {value}", encode($eStructureProducer['name']));
-
-			return ['<a href="'.QuotationUi::url($eStructureProducer).'" class="btn '.$btn.'">'.\Asset::icon('pencil-fill').' '.$label.'</a>'];
-
-		}
-
-		$links = [];
-
-		foreach($cStructureAwaited as $eStructureProducer) {
-			$links[] = '<a href="'.QuotationUi::url($eStructureProducer).'" class="btn '.$btn.'">'.\Asset::icon('pencil-fill').' '.s("Saisir les prix de {value}", encode($eStructureProducer['name'])).'</a>';
-		}
-
-		return $links;
-
-	}
-
-	/**
-	 * La déclaration de production qui manque aux fermes du lecteur pour que la collecte les attende,
-	 * un lien par ferme qu'il gère (`CollectLib::fillAnswersUser()`) : la page de production se
-	 * règle par qui gère la ferme (`Structure::canManage()`).
-	 */
-	private function getDeclareLinks(Collect $eCollect, string $btn): array {
-
-		$single = ($eCollect['cStructureUndeclared']->count() === 1);
-		$links = [];
-
-		foreach($eCollect['cStructureDeclarable'] as $eStructureProducer) {
-
-			$label = $single ?
-				s("Déclarer ma production") :
-				s("Déclarer la production de {value}", encode($eStructureProducer['name']));
-
-			$links[] = '<a href="'.\structure\StructureUi::urlSettingsProduction($eStructureProducer).'" class="btn '.$btn.'">'.\Asset::icon('plus-circle').' '.$label.'</a>';
-
-		}
-
-		return $links;
-
-	}
-
-	/**
-	 * La saisie attendue dans la tête de la collecte d'un membre : un seul geste, comme dans celle
-	 * du gestionnaire, et plusieurs fermes attendues s'ouvrent d'un même bouton. Un bouton par
-	 * ferme ne passerait pas à la ligne et pousserait la tête hors de l'écran du téléphone.
-	 *
-	 * Le libellé reste à toutes les largeurs, sans le repli en icône de `getCreateButton()` : le
-	 * crayon seul se lit comme la modification de la collecte, qui n'est pas un geste du membre.
-	 * Il ne nomme pas la ferme, même quand une seule est attendue parmi plusieurs, un nom long
-	 * poussant la tête hors de l'écran de la même façon.
-	 *
-	 * Quand aucune ferme n'est attendue faute de production, la tête porte à sa place la
-	 * déclaration que propose la carte (`getDeclareLinks()`), sous la même forme.
-	 */
-	private function getInputGesture(Collect $eCollect): string {
-
-		$cStructureAwaited = $eCollect['cStructureAwaited'];
-
-		if($cStructureAwaited->empty()) {
-			return $this->getDeclareGesture($eCollect);
-		}
-
-		if($cStructureAwaited->count() === 1) {
-			return '<a href="'.QuotationUi::url($cStructureAwaited->first()).'" class="btn btn-secondary">'.\Asset::icon('pencil-fill').' '.s("Saisir mes prix").'</a>';
-		}
-
-		$h = '<a data-dropdown="bottom-end" class="btn btn-secondary dropdown-toggle">'.\Asset::icon('pencil-fill').' '.s("Saisir mes prix").'</a>';
-		$h .= '<div class="dropdown-list">';
-			foreach($cStructureAwaited as $eStructureProducer) {
-				$h .= '<a href="'.QuotationUi::url($eStructureProducer).'" class="dropdown-item">'.encode($eStructureProducer['name']).'</a>';
-			}
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	private function getDeclareGesture(Collect $eCollect): string {
-
-		$cStructureDeclarable = $eCollect['cStructureDeclarable'];
-
-		if($cStructureDeclarable->empty()) {
-			return '';
-		}
-
-		if($cStructureDeclarable->count() === 1) {
-			return '<a href="'.\structure\StructureUi::urlSettingsProduction($cStructureDeclarable->first()).'" class="btn btn-secondary">'.\Asset::icon('plus-circle').' '.s("Déclarer ma production").'</a>';
-		}
-
-		$h = '<a data-dropdown="bottom-end" class="btn btn-secondary dropdown-toggle">'.\Asset::icon('plus-circle').' '.s("Déclarer ma production").'</a>';
-		$h .= '<div class="dropdown-list">';
-			foreach($cStructureDeclarable as $eStructureProducer) {
-				$h .= '<a href="'.\structure\StructureUi::urlSettingsProduction($eStructureProducer).'" class="dropdown-item">'.encode($eStructureProducer['name']).'</a>';
-			}
-		$h .= '</div>';
-
-		return $h;
-
+	private function getInputLink(\structure\Structure $eStructureCommunity, Collect $eCollect, string $btn): string {
+		return '<a href="'.self::url($eStructureCommunity, $eCollect).'" class="btn btn-sm '.$btn.'">'.\Asset::icon('pencil-fill').' '.s("Saisir mes prix").'</a>';
 	}
 
 	/**
@@ -450,15 +270,22 @@ class CollectUi {
 	 * La plus récente d'abord, l'inverse des cartes en cours, parce qu'un historique se lit du
 	 * dernier au premier.
 	 */
-	public function getClosed(\structure\Structure $eStructureCommunity, \Collection $cCollectClosed, bool $manage): string {
+	public function getClosed(\structure\Structure $eStructureCommunity, \Collection $cCollectClosed): string {
+		return $this->getRows($eStructureCommunity, $cCollectClosed, s("Collectes terminées"), TRUE);
+	}
 
-		if($cCollectClosed->empty()) {
+	/**
+	 * Un membre lit d'une collecte ce qu'elle demande et sa réponse, que la collecte soit terminée ou non.
+	 */
+	private function getRows(\structure\Structure $eStructureCommunity, \Collection $cCollect, string $title, bool $manage): string {
+
+		if($cCollect->empty()) {
 			return '';
 		}
 
-		$h = \main\DesignUi::getTitle('h3', s("Collectes terminées").' '.\main\DesignUi::getCounter($cCollectClosed->count()), class: 'mt-2');
+		$h = \main\DesignUi::getTitle('h3', $title.' '.\main\DesignUi::getCounter($cCollect->count()), class: 'mt-2');
 
-		$h .= '<div class="util-table util-table-even util-table-stack util-table-stack-compact util-list-cards quotation-collects mb-2">';
+		$h .= '<div class="util-table util-table-even util-table-stack util-table-stack-compact util-list-cards quotation-collects'.($manage ? '' : ' quotation-collects-member').' mb-2">';
 
 			$h .= '<div class="util-table-head hide-sm-down">';
 				$h .= '<div>'.s("Collecte").'</div>';
@@ -468,7 +295,7 @@ class CollectUi {
 				$h .= '<div></div>';
 			$h .= '</div>';
 
-			foreach($cCollectClosed as $eCollect) {
+			foreach($cCollect as $eCollect) {
 				$h .= $this->getRow($eStructureCommunity, $eCollect, $manage);
 			}
 
@@ -480,9 +307,10 @@ class CollectUi {
 
 	/**
 	 * Au téléphone, le rang s'ouvre entier sur la collecte et finit sur son chevron. La roue n'y
-	 * paraît pas : ses gestes, une nouvelle collecte à partir de celle-ci et la suppression, sont
-	 * aussi dans la roue de la fiche (`getPageTitle()`), et une roue à côté d'un chevron prêterait à
-	 * confusion.
+	 * paraît pas : ses gestes sont dans celle de la fiche (`getPageTitle()`), et une roue à côté d'un chevron
+	 * prêterait à confusion. Refaire la collecte, le plus courant, se découvre aussi en glissant le rang ; la
+	 * supprimer non, un geste qui détruit ne se posant pas sous le doigt. Le rang d'un membre ne glisse pas : il n'a
+	 * qu'à lire la collecte.
 	 */
 	private function getRow(\structure\Structure $eStructureCommunity, Collect $eCollect, bool $manage): string {
 
@@ -494,13 +322,17 @@ class CollectUi {
 				$h .= '<a href="'.$url.'"><b>'.encode($eCollect['name']).'</b></a>';
 			$h .= '</div>';
 
-			$h .= '<div class="quotation-collects-scope">'.self::getScopeLabel($eStructureCommunity, $eCollect).'</div>';
-			$h .= '<div class="quotation-collects-period">'.self::getName($eCollect).'</div>';
+			$h .= '<div class="quotation-collects-scope'.($manage ? '' : ' util-table-stack-muted').'">'.($manage ? self::getScopeLabel($eStructureCommunity, $eCollect) : self::getScopeMember($eCollect)).'</div>';
+			$h .= '<div class="quotation-collects-period util-table-stack-muted">'.($eCollect->isOpen() ? s("Jusqu'au {value}", \util\DateUi::numeric($eCollect['endsAt'], \util\DateUi::DAY_MONTH)) : self::getName($eCollect)).'</div>';
 
 			if($manage) {
-				$h .= '<div class="quotation-collects-answers text-end" data-label="'.s("Réponses").'">'.$this->getAnswers($eCollect).'</div>';
+				$h .= '<div class="quotation-collects-answers text-end">'.$this->getAnswers($eCollect).'</div>';
 			} else {
-				$h .= '<div class="quotation-collects-answers text-end">'.$this->getUserAnswer($eCollect).'</div>';
+				$h .= '<div class="quotation-collects-answers util-table-stack-action text-end">'.$this->getUserAnswer($eCollect).'</div>';
+			}
+
+			if($manage) {
+				$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('arrow-repeat', s("Refaire"), 'secondary', 'href="'.self::urlAgain($eStructureCommunity, $eCollect).'"'), 'div');
 			}
 
 			// Le chevron du rang, sans jumeau : au bureau, le nom ouvre la même collecte, et le CSS ne tire
@@ -516,7 +348,8 @@ class CollectUi {
 
 	/**
 	 * Le décompte d'une collecte terminée, pour le réseau. Une collecte qui n'attendait aucune
-	 * ferme n'en a pas : « 0 sur 0 » ne dit rien (décidé le 14/10/2026).
+	 * ferme n'en a pas : « 0 sur 0 » ne dit rien (décidé le 14/10/2026). L'unité suit le seul décompte, avant ce
+	 * que la dernière ligne en précise.
 	 */
 	private function getAnswers(Collect $eCollect): string {
 
@@ -524,42 +357,63 @@ class CollectUi {
 			return '';
 		}
 
-		return s("{answered} sur {total}", $eCollect['answers']).self::getAutomaticHelper($eCollect['answers']['automatic']);
+		return '<span class="util-table-unit" data-unit="'.p("réponse", "réponses", $eCollect['answers']['total']).'">'.s("{answered} sur {total}", $eCollect['answers']).'</span>'.self::getAutomaticHelper($eCollect['answers']['automatic']);
 
 	}
 
 	/**
-	 * La réponse des fermes du lecteur à une collecte terminée. Une ferme que la collecte
-	 * n'attendait pas est hors de sa population, qu'elle soit hors du périmètre ou qu'elle ne
-	 * transmette pas ses prix.
+	 * La réponse du lecteur à une collecte, celle de ses fermes ou celle qu'il a laissée sans ferme. Une ferme du périmètre
+	 * qui a arrêté de transmettre ses prix peut encore répondre tant que la collecte est ouverte ; terminée, elle est hors
+	 * collecte, comme une ferme que le périmètre écarte.
 	 */
 	private function getUserAnswer(Collect $eCollect): string {
 
 		$answers = $eCollect['userAnswers'];
+
+		if($eCollect['cStructureUser']->empty() and $eCollect['answeredByEmail']) {
+			return '<span class="badge badge-success badge-text-sm-down">'.s("Répondu").'</span>';
+		}
+
+		// Une collecte ouverte qui ne demande aucun prix n'attend rien de personne (`ResponseLib::fillMissing()`)
+		if($eCollect->isOpen() and $eCollect['missing'] !== NULL and $answers['answered'] === 0) {
+			return '<span class="color-muted">'.s("Rien à remplir").'</span>';
+		}
 
 		if($eCollect['cStructureUser']->empty()) {
 			return '';
 		}
 
 		if($answers['concerned'] === 0) {
-			return '<span class="badge badge-outline">'.s("Hors périmètre").'</span>';
+			return '<span class="color-muted">'.(($eCollect->isOpen() and $answers['stopped'] > 0) ? s("Transmission arrêtée") : s("Hors collecte")).'</span>';
 		}
 
 		if($answers['answered'] === 0) {
-			return '<span class="badge badge-outline">'.s("Pas de réponse").'</span>';
+			return '<span class="color-muted">'.s("Pas de réponse").'</span>';
 		}
 
 		if($answers['concerned'] === 1) {
-			return '<span class="badge badge-success">'.(($answers['automatic'] === 1) ? s("Répondu automatiquement") : s("Répondu")).'</span>';
+			return '<span class="badge badge-success badge-text-sm-down">'.(($answers['automatic'] === 1) ? s("Répondu automatiquement") : s("Répondu")).'</span>';
 		}
 
-		return '<span class="badge badge-success">'.s("{answered} sur {concerned}", $answers).'</span>'.self::getAutomaticHelper($answers['automatic']);
+		return '<span class="badge badge-success badge-text-sm-down">'.s("{answered} sur {concerned}", $answers).'</span>'.self::getAutomaticHelper($answers['automatic']);
 
 	}
 
 	private static function getScopeLabel(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
 
 		return self::getTargetLabel($eStructureCommunity, $eCollect).' · '.self::getSectorLabel($eCollect, s("toutes filières"));
+
+	}
+
+	/**
+	 * Le périmètre pour un membre, qui n'y lit que ce qui borne la collecte : « tout le réseau » ne lui apprend rien.
+	 */
+	private static function getScopeMember(Collect $eCollect): string {
+
+		$targets = self::getTargets($eCollect);
+		$targets[] = self::getSectorLabel($eCollect, ($targets === []) ? s("Toutes filières") : s("toutes filières"));
+
+		return implode(' · ', $targets);
 
 	}
 
@@ -572,6 +426,13 @@ class CollectUi {
 	 * la suite, et seulement quand il borne la collecte.
 	 */
 	public static function getTargetLabel(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+		return implode(' · ', self::getTargets($eCollect, \structure\StructureUi::getText($eStructureCommunity, 'sectionAll')));
+	}
+
+	/**
+	 * Les destinataires un à un. `$all` nomme l'absence des deux listes, que rien ne nomme sans lui.
+	 */
+	private static function getTargets(Collect $eCollect, ?string $all = NULL): array {
 
 		$parts = [];
 
@@ -583,15 +444,15 @@ class CollectUi {
 			$parts[] = p("Département {value}", "Départements {value}", count($eCollect['departments']), ['value' => implode(', ', $eCollect['departments'])]);
 		}
 
-		if($parts === []) {
-			$parts[] = \structure\StructureUi::getText($eStructureCommunity, 'sectionAll');
+		if($parts === [] and $all !== NULL) {
+			$parts[] = $all;
 		}
 
 		if($eCollect['organic'] === Collect::YES) {
-			$parts[] = s("fermes en agriculture biologique");
+			$parts[] = ($parts === []) ? s("Fermes en agriculture biologique") : s("fermes en agriculture biologique");
 		}
 
-		return implode(' · ', $parts);
+		return $parts;
 
 	}
 
@@ -610,11 +471,20 @@ class CollectUi {
 
 	private function getRowActions(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
 
-		$items = '<a href="/quotation/community:openCollect?id='.$eStructureCommunity['id'].'&from='.$eCollect['id'].'" class="dropdown-item">'.s("Nouvelle collecte à partir de celle-ci").'</a>';
+		$items = $this->getAgainItem($eStructureCommunity, $eCollect);
 		$items .= $this->getDeleteItem($eStructureCommunity, $eCollect);
 
 		return $this->getGear($eStructureCommunity, $eCollect, $items);
 
+	}
+
+	/** Une nouvelle collecte qui part de celle-ci, du même mot que le glissé de son rang (`getRow()`). */
+	private function getAgainItem(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+		return '<a href="'.self::urlAgain($eStructureCommunity, $eCollect).'" class="dropdown-item">'.s("Refaire la collecte").'</a>';
+	}
+
+	private static function urlAgain(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+		return '/quotation/community:openCollect?id='.$eStructureCommunity['id'].'&from='.$eCollect['id'];
 	}
 
 	/**
@@ -645,8 +515,67 @@ class CollectUi {
 
 	}
 
-	public function getOpenButton(\structure\Structure $eStructureCommunity, string $btn): string {
+	/**
+	 * Le bouton reste en place, éteint, quand le réseau n'a plus de filière active : l'écran dit alors ce
+	 * qui manque (`getSectorsDisabledLink()`).
+	 */
+	public function getOpenButton(\structure\Structure $eStructureCommunity, string $btn, bool $hasSector): string {
+
+		if($hasSector === FALSE) {
+			return '<a class="btn '.$btn.' disabled">'.s("Ouvrir une collecte").'</a>';
+		}
+
 		return '<a href="/quotation/community:openCollect?id='.$eStructureCommunity['id'].'" class="btn '.$btn.'">'.s("Ouvrir une collecte").'</a>';
+
+	}
+
+	public static function getSectorsDisabled(): string {
+		return s("Toutes les filières sont désactivées. Réactivez-en au moins une pour ouvrir une collecte.");
+	}
+
+	public static function getSectorsDisabledLink(\structure\Structure $eStructureCommunity): string {
+		return self::getSectorsDisabled().' '.self::getSectorsLink($eStructureCommunity);
+	}
+
+	private static function getSectorsLink(\structure\Structure $eStructureCommunity): string {
+		return '<a href="'.CommunityUi::urlTab($eStructureCommunity, 'sectors').'">'.s("Voir les filières").'</a>';
+	}
+
+	/**
+	 * Ce qui empêche la collecte de demander un prix aux fermes (`ResponseLib::fillMissing()`), la même
+	 * phrase en tête de sa page et dans le refus d'un envoi.
+	 */
+	public static function getMissing(Collect $eCollect): string {
+
+		return match($eCollect['missing']) {
+			Collect::MISSING_SECTOR => s("Toutes les filières sont désactivées. Réactivez-en au moins une pour demander des prix aux fermes."),
+			Collect::MISSING_QUOTATION => s("Aucune cotation n'est active dans cette collecte. Activez ou ajoutez une cotation pour demander des prix aux fermes."),
+			Collect::MISSING_SEASON => s("Aucune cotation de cette collecte n'est de saison avant {value}. Vous ne pouvez pas demander de prix aux fermes d'ici là.", \util\DateUi::getMonthName($eCollect['missingUntil'])),
+		};
+
+	}
+
+	/**
+	 * La même chose pour un membre, à la place de la grille : il n'y peut rien, la phrase dit l'état.
+	 */
+	public function getMissingMember(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+
+		return \main\DesignUi::getBlockEmpty(s("Aucun prix à renseigner"), match($eCollect['missing']) {
+			Collect::MISSING_SECTOR => s("{value} ne demande de prix dans aucune filière pour l'instant.", encode($eStructureCommunity['name'])),
+			Collect::MISSING_QUOTATION => s("{value} n'a choisi aucun produit pour cette collecte.", encode($eStructureCommunity['name'])),
+			Collect::MISSING_SEASON => s("Les produits de cette collecte ne sont pas de saison avant {value}.", \util\DateUi::getMonthName($eCollect['missingUntil'])),
+		});
+
+	}
+
+	private static function getMissingLink(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+
+		$link = ($eCollect['missing'] === Collect::MISSING_SECTOR) ?
+			self::getSectorsLink($eStructureCommunity) :
+			'<a href="'.CommunityUi::urlTab($eStructureCommunity, 'quotations').'">'.s("Voir les cotations").'</a>';
+
+		return self::getMissing($eCollect).' '.$link;
+
 	}
 
 	/**
@@ -676,7 +605,7 @@ class CollectUi {
 			$h .= $form->hidden('id', $eStructureCommunity);
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<p>'.s("Une collecte demande leurs prix de vente aux fermes de votre réseau, jusqu'à la date de fin que vous choisissez. Chaque ferme reçoit un e-mail avec son lien de saisie. Vous pourrez aussi partager le lien de la collecte à qui vous voulez, et toute ferme qui l'ouvre pourra donner ses prix sans créer de compte.").'</p>';
+				$h .= '<p>'.s("Pendant une collecte, les fermes de votre réseau saisissent leurs prix de vente jusqu'à la date de fin que vous choisissez. Vous pouvez leur envoyer un e-mail avec leur lien de saisie, et donner le lien de la collecte à qui vous voulez : toute ferme qui l'ouvre peut saisir ses prix sans créer de compte.").'</p>';
 			$h .= '</div>';
 
 			$h .= $form->dynamicGroup($eCollect, 'name*');
@@ -786,7 +715,7 @@ class CollectUi {
 		return $form->group(
 			s("Départements"),
 			'<p class="util-empty mb-0">'.s("Votre réseau n'a indiqué aucun département dans son <link>périmètre d'intervention</link>.", [
-				'link' => '<a href="'.\structure\StructureUi::urlStructureGeneral($eStructureCommunity).'&tab=structure-administrative#community-departments">',
+				'link' => '<a href="'.\structure\StructureUi::urlStructureGeneral($eStructureCommunity).'&tab=structure-administrative#community-departments" target="_blank">',
 			]).'</p>'
 		);
 
@@ -873,10 +802,10 @@ class CollectUi {
 	 * Le titre, ses gestes et ses onglets sont dans la bande de l'écran (`getPageTitle()`,
 	 * `getReadingTabs()`) ; ce que la collecte est ouvre le contenu (`getFacts()`).
 	 */
-	public function getPage(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, Collect $eCollect, \Collection $cMember, \Collection $cResponse, \Collection $cInvitationPending): string {
+	public function getPage(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, Collect $eCollect): string {
 
-		$h = $this->getFactsRecord($eStructureCommunity, $eCollect, TRUE, $eCollect->isOpen() ? $this->getAddressItem($eCommunity, $eCollect) : '');
-		$h .= new CommunityUi()->getRespondents($eStructureCommunity, $cMember, $cResponse, $cInvitationPending, $eCollect, $eCollect['respondentsTotal'], $eCollect['respondentsScoped']);
+		$h = $this->getFactsRecord($eCollect, TRUE, $eCollect->isOpen() ? $this->getRequestedItem($eCollect).$this->getAddressItem($eCommunity, $eCollect) : '');
+		$h .= new CommunityUi()->getRespondents($eStructureCommunity, $eCollect);
 
 		if($eCollect->isOpen()) {
 			$h .= $this->getPricesTitle().$this->getPricesLater($eCollect);
@@ -887,13 +816,13 @@ class CollectUi {
 	}
 
 	/**
-	 * Les Résultats d'une collecte terminée : les réglages avec lesquels ses prix sont calculés, puis
-	 * les prix, qui se jugent sous les réglages.
+	 * Les Résultats d'une collecte terminée : ses prix, avec sous leur titre les fermes et les réglages qui les ont
+	 * calculés, puis le mot qui part avec eux.
 	 */
 	public function getResults(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, Collect $eCollect): string {
 
-		return $this->getSettings($eStructureCommunity, $eCollect).
-			$this->getPrices($eStructureCommunity, $eCommunity, $eCollect);
+		return $this->getPrices($eStructureCommunity, $eCommunity, $eCollect, $this->getPricesReading($eStructureCommunity, $eCollect)).
+			$this->getWord($eStructureCommunity, $eCollect);
 
 	}
 
@@ -933,13 +862,13 @@ class CollectUi {
 	 */
 	public function getPageTitle(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
 
-		$items = $eCollect->isOpen() ?
-			'<a href="/quotation/community:updateCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="dropdown-item">'.s("Modifier la description").'</a>' :
-			'<a href="/quotation/community:openCollect?id='.$eStructureCommunity['id'].'&from='.$eCollect['id'].'" class="dropdown-item">'.s("Nouvelle collecte à partir de celle-ci").'</a>';
+		[$create, $tools, $items] = $this->getPageDoors($eStructureCommunity, $eCollect);
+
+		$items .= $eCollect->isOpen() ?
+			'<a href="/quotation/community:updateCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="dropdown-item">'.s("Modifier le nom et la description").'</a>' :
+			$this->getAgainItem($eStructureCommunity, $eCollect);
 
 		$items .= $this->getDeleteItem($eStructureCommunity, $eCollect);
-
-		[$create, $tools] = $this->getPageDoors($eStructureCommunity, $eCollect);
 
 		return $this->getPageHead(
 			$eStructureCommunity,
@@ -947,14 +876,33 @@ class CollectUi {
 			state: $this->getPageState($eCollect, TRUE),
 			tools: $tools,
 			create: $create,
-			settings: $this->getGear($eStructureCommunity, $eCollect, $items)
+			settings: $this->getGear($eStructureCommunity, $eCollect, $items),
+			context: ($eCollect->isOpen() and $eCollect->acceptAsk() === FALSE) ? self::getMissingLink($eStructureCommunity, $eCollect) : ''
 		);
 
 	}
 
-	public function getPageMemberTitle(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+	/**
+	 * `$eStructureProducer` est la ferme qui répond à une collecte ouverte, sa réponse prenant la place de l'échéance.
+	 */
+	public function getPageMemberTitle(\structure\Structure $eStructureCommunity, Collect $eCollect, \structure\Structure $eStructureProducer = new \structure\Structure()): string {
 
-		return $this->getPageHead($eStructureCommunity, $eCollect, $this->getPageState($eCollect, FALSE), create: $this->getInputGesture($eCollect));
+		$answeredAt = $eStructureProducer->empty() ? NULL : $eStructureProducer['answeredAt'];
+
+		return $this->getPageHead($eStructureCommunity, $eCollect, $this->getAnswerState($eCollect, $answeredAt));
+
+	}
+
+	/**
+	 * La marque d'état de la collecte pour qui y répond : la date de sa réponse, sinon la période de la collecte.
+	 */
+	public function getAnswerState(Collect $eCollect, ?string $answeredAt): string {
+
+		if($answeredAt !== NULL) {
+			return '<span class="badge badge-success">'.s("Vous avez répondu le {value}", \util\DateUi::numeric($answeredAt, \util\DateUi::DAY_MONTH)).'</span>';
+		}
+
+		return $this->getPageState($eCollect, FALSE);
 
 	}
 
@@ -976,10 +924,11 @@ class CollectUi {
 
 	}
 
-	private function getPageHead(\structure\Structure $eStructureCommunity, Collect $eCollect, string $state, string $tools = '', string $create = '', string $settings = ''): string {
+	private function getPageHead(\structure\Structure $eStructureCommunity, Collect $eCollect, string $state, string $tools = '', string $create = '', string $settings = '', string $context = ''): string {
 
 		return \main\DesignUi::getPageHeader(
 			encode($eCollect['name']),
+			context: $context,
 			state: $state,
 			back: CommunityUi::url($eStructureCommunity),
 			tools: $tools,
@@ -992,18 +941,26 @@ class CollectUi {
 
 	/**
 	 * Ce que la collecte est, en premiers rangs de la fiche qui ouvre son contenu : sa période, son
-	 * périmètre, ses filières, et pour le réseau qui la gère (`$manage`) ses réponses.
+	 * périmètre et ses filières quand le réseau les a restreints, et pour lui (`$manage`) ses réponses.
 	 *
 	 * Le décompte vient de `counts` tant que la collecte est ouverte et de `answers` une fois
 	 * qu'elle est terminée : les réponses d'une collecte close sont figées, les relire les ferait
 	 * varier avec les rattachements qui changent après coup. Une collecte qui n'attendait aucune
 	 * ferme n'a pas de décompte, « 0 sur 0 » ne disant rien.
 	 */
-	private function getFacts(\structure\Structure $eStructureCommunity, Collect $eCollect, bool $manage): string {
+	private function getFacts(Collect $eCollect, bool $manage): string {
 
 		$h = \main\DesignUi::getRecordItem(s("Période"), self::getName($eCollect));
-		$h .= \main\DesignUi::getRecordItem(s("Périmètre"), self::getTargetLabel($eStructureCommunity, $eCollect));
-		$h .= \main\DesignUi::getRecordItem(s("Filières"), self::getSectorLabel($eCollect, s("Toutes")));
+
+		$targets = self::getTargets($eCollect);
+
+		if($targets !== []) {
+			$h .= \main\DesignUi::getRecordItem(s("Périmètre"), implode(' · ', $targets));
+		}
+
+		if($eCollect['cSector']->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(s("Filières"), self::getSectorLabel($eCollect, ''));
+		}
 
 		if($manage) {
 
@@ -1020,14 +977,22 @@ class CollectUi {
 	}
 
 	/**
-	 * La fiche de ce que la collecte est, seule, sur un écran qui n'en a pas d'autre : la collecte
-	 * ouverte, ses Régions et la page d'un membre. Terminée, la page du réseau la met en tête de
-	 * ses réglages (`getSettings()`). `$items` ferme la liste sur les rangées propres à un écran,
-	 * comme l'adresse d'une collecte ouverte (`getAddressItem()`).
+	 * La fiche de ce que la collecte est, en tête de ses écrans : la collecte ouverte, l'onglet Collecte
+	 * d'une collecte terminée, ses Régions et la page d'un membre. `$items` ferme la liste sur les
+	 * rangées propres à un écran, comme l'adresse d'une collecte ouverte (`getAddressItem()`).
 	 */
-	public function getFactsRecord(\structure\Structure $eStructureCommunity, Collect $eCollect, bool $manage, string $items = ''): string {
+	public function getFactsRecord(Collect $eCollect, bool $manage, string $items = ''): string {
 
-		return \main\DesignUi::getRecord('<ul class="util-record-list">'.$this->getFacts($eStructureCommunity, $eCollect, $manage).$items.'</ul>', class: 'mb-2');
+		return \main\DesignUi::getRecord('<ul class="util-record-list">'.$this->getFacts($eCollect, $manage).$items.'</ul>', class: 'mb-2');
+
+	}
+
+	/** Si les fermes ont reçu l'e-mail d'une collecte ouverte, et quand : sans lui, elles ne savent pas qu'elle l'est. */
+	private function getRequestedItem(Collect $eCollect): string {
+
+		return \main\DesignUi::getRecordItem(s("E-mail aux fermes"), $eCollect->isRequested() ?
+			s("Envoyé le {value}", \util\DateUi::numeric($eCollect['requestedAt'], \util\DateUi::DAY_MONTH)) :
+			'<b class="color-warning">'.s("Pas encore envoyé").'</b>');
 
 	}
 
@@ -1055,20 +1020,59 @@ class CollectUi {
 	}
 
 	/**
-	 * La page d'une collecte pour un membre du réseau : ses prix une fois qu'elle est terminée,
-	 * et la place de sa ferme parmi eux. Une collecte en cours ne montre aucun prix, les réponses
-	 * qui arrivent les déplaceraient jusqu'à la fin. Son titre est dans la bande de l'écran
+	 * La page d'une collecte terminée pour un membre du réseau : ses prix, la place de sa ferme parmi eux, et les prix que
+	 * ses fermes y avaient. En cours, la page recueille leurs prix (`AnswerUi`). Son titre est dans la bande de l'écran
 	 * (`getPageMemberTitle()`).
 	 */
 	public function getPageMember(\structure\Structure $eStructureCommunity, Collect $eCollect, bool $contributor, int $minimum): string {
 
-		$h = $this->getFactsRecord($eStructureCommunity, $eCollect, FALSE);
+		$h = $this->getFactsRecord($eCollect, FALSE);
+		$h .= $this->getPricesMember($eStructureCommunity, $eCollect, $contributor, $minimum);
 
-		if($eCollect->isOpen()) {
-			return $h.$this->getPricesLater($eCollect);
+		foreach($eCollect['cStructurePriced'] as $eStructureProducer) {
+			$h .= $this->getPricesOwn($eStructureProducer);
 		}
 
-		return $h.$this->getPricesMember($eStructureCommunity, $eCollect, $contributor, $minimum);
+		return $h;
+
+	}
+
+	/**
+	 * Les prix d'une ferme à la date d'une collecte terminée (`ResultLib::getPricedByCollect()`), sans champ : la collecte ne
+	 * prend plus de correction.
+	 */
+	private function getPricesOwn(\structure\Structure $eStructureProducer): string {
+
+		$cQuotation = $eStructureProducer['cQuotationOwn'];
+
+		$h = \main\DesignUi::getTitle('h3', s("Vos prix · {value}", encode($eStructureProducer['name'])).' '.\main\DesignUi::getCounter($cQuotation->count()), class: 'mt-2');
+
+		$h .= '<div class="util-table util-table-bordered quotation-contribute-read mb-2">';
+
+			$h .= '<div class="util-table-head">';
+				$h .= '<div>'.s("Produit").'</div>';
+				$h .= '<div class="text-end">'.s("Vente directe").'<small class="quotation-head-taxes">'.s("TTC").'</small></div>';
+				$h .= '<div class="text-end">'.s("Vente en magasin").'<small class="quotation-head-taxes">'.s("HT").'</small></div>';
+			$h .= '</div>';
+
+			foreach($cQuotation as $eQuotation) {
+
+				$subject = '<span class="util-list-subject">'.encode($eQuotation['name']).' <small class="quotation-entry-unit">'.s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]).'</small></span>';
+
+				$h .= '<div class="util-table-row">';
+					$h .= '<div>'.TableUi::getVignette($eQuotation, $subject, 'span').'</div>';
+
+					foreach(['ownPrivate', 'ownPro'] as $property) {
+						$h .= '<div class="text-end">'.(($eQuotation[$property] === NULL) ? \util\TextUi::none() : \util\TextUi::money($eQuotation[$property])).'</div>';
+					}
+
+				$h .= '</div>';
+
+			}
+
+		$h .= '</div>';
+
+		return $h;
 
 	}
 
@@ -1079,7 +1083,7 @@ class CollectUi {
 	private function getPricesMember(\structure\Structure $eStructureCommunity, Collect $eCollect, bool $contributor, int $minimum): string {
 
 		$cQuotation = $eCollect['cQuotationPublished'];
-		$types = $eCollect['circuits'][PdfLib::COMMUNITY] ?? [];
+		$types = $eCollect['circuits'];
 
 		$h = \main\DesignUi::getTitle(
 			NULL,
@@ -1087,7 +1091,7 @@ class CollectUi {
 				($cQuotation->empty() ?
 					'<h3>'.s("Prix").'</h3>' :
 					'<h3'.$this->getPricesTitleTaxes($eCollect['type']).'>'.s("Prix").' '.\main\DesignUi::getCounter($cQuotation->count()).'</h3>').
-				(($eCollect['eStructureOwn']->notEmpty() and $eCollect['cStructureUser']->count() > 1) ? '<div class="color-muted">'.s("Position et écart de {value}", encode($eCollect['eStructureOwn']['name'])).'</div>' : '').
+				(($eCollect['eStructureOwn']->notEmpty() and $eCollect['cStructureUser']->count() > 1) ? '<div class="color-muted">'.s("Position et écart de la ferme {value}", encode($eCollect['eStructureOwn']['name'])).'</div>' : '').
 			'</div>',
 			count($types) > 1 ? '<div>'.$this->getPriceChip($eStructureCommunity, $eCollect, $types, (string)$eStructureCommunity['id']).'</div>' : '',
 			'mt-2'
@@ -1131,13 +1135,37 @@ class CollectUi {
 
 	}
 
+	/**
+	 * Les collectes du réseau pour un membre : celles qui attendent quelque chose de lui (`CollectLib::fillToFill()`), puis
+	 * toutes les autres, en cours ou terminées, avec sa réponse.
+	 */
 	public function getListMember(\structure\Structure $eStructureCommunity, \Collection $cCollectOpen, \Collection $cCollectClosed): string {
 
 		if($cCollectOpen->empty() and $cCollectClosed->empty()) {
 			return $this->getEmptyMember();
 		}
 
-		return $this->getOpen($eStructureCommunity, $cCollectOpen, FALSE).$this->getClosed($eStructureCommunity, $cCollectClosed, FALSE);
+		$cCollectToFill = $cCollectOpen->find(fn(Collect $eCollect) => $eCollect['toFill']);
+
+		$cCollectOther = $cCollectOpen
+			->find(fn(Collect $eCollect) => $eCollect['toFill'] === FALSE)
+			->mergeCollection($cCollectClosed, reindex: FALSE);
+
+		if($cCollectToFill->empty()) {
+			return $this->getRows($eStructureCommunity, $cCollectOther, s("Collectes"), FALSE);
+		}
+
+		$h = \main\DesignUi::getTitle('h3', s("Collectes à remplir").' '.\main\DesignUi::getCounter($cCollectToFill->count()));
+
+		$h .= '<div class="util-cards util-cards-1 mb-2">';
+
+			foreach($cCollectToFill as $eCollect) {
+				$h .= $this->getOpenDeckMember($eStructureCommunity, $eCollect);
+			}
+
+		$h .= '</div>';
+
+		return $h.$this->getRows($eStructureCommunity, $cCollectOther, s("Autres collectes"), FALSE);
 
 	}
 
@@ -1148,9 +1176,10 @@ class CollectUi {
 	/**
 	 * Les gestes de la page, dans l'ordre de ce qu'elle attend.
 	 *
-	 * Le plein suit l'état et ne reste pas sur le même bouton : tant que la demande n'est pas
-	 * partie, c'est elle qui fait avancer la collecte ; ensuite c'est la clôture, relancer ne
-	 * faisant que répéter un envoi. Une collecte terminée n'a plus qu'un geste plein, envoyer son
+	 * Le bouton plein est le geste qui fait avancer la collecte, et il n'y en a pas quand rien ne presse (décidé le
+	 * 2026-12-24) : demander leurs prix aux fermes tant qu'aucun e-mail n'est parti, relancer celles qu'un e-mail peut
+	 * encore toucher, terminer quand toutes ont répondu. Terminer reste toujours possible, en bouton de contour au bureau et
+	 * dans la roue au téléphone, où il garde son nom. Une collecte terminée n'a plus qu'un geste plein, envoyer son
 	 * relevé, que la clôture ne porte pas (décidé le 2026-10-02, « Elle ferme la saisie, l'envoi est
 	 * à part »). Ses réglages et le mot qui l'accompagne se modifient depuis leur fiche, au-dessus
 	 * des prix.
@@ -1159,46 +1188,44 @@ class CollectUi {
 	 * chacun écrit aux fermes ou leur ferme la saisie, et le `confirm()` ne sait dire ni ce qui
 	 * part, ni à combien, ni ce qui reste possible après.
 	 *
+	 * La demande et la relance restent en place, éteintes, quand la collecte n'a aucun prix à demander :
+	 * la tête de la page dit pourquoi (`getMissing()`).
+	 *
 	 * Rendus pour la tête de la page : le geste plein à son bout (`create`), les autres dans la
-	 * barre (`tools`), en `[$create, $tools]`.
+	 * barre (`tools`), et ce que la roue en reprend au téléphone, en `[$create, $tools, $items]`.
 	 */
 	public function getPageDoors(\structure\Structure $eStructureCommunity, Collect $eCollect): array {
 
-		$create = '';
-		$tools = '';
+		if($eCollect->acceptClose() === FALSE) {
 
-		// Une demande sans destinataire ne part pas : l'action qui fait avancer la collecte est
-		// alors « Inviter des fermes », et « Terminer la collecte » garde son contour.
+			// Un envoi interrompu se reprend vers les adresses qui n'ont rien reçu.
+			$create = ($eCollect->acceptReport() and $eCollect->acceptSendReport() and $eCollect['report']['remaining'] > 0) ?
+				\main\DesignUi::getActionButton(s("Envoyer le relevé aux fermes"), 'send', ['href' => '/quotation/community:sendReport?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id']]) :
+				'';
+
+			return [$create, '', ''];
+
+		}
+
+		$urlClose = '/quotation/community:closeCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'];
+		$getAsk = fn(string $label, string $icon, string $url): string => \main\DesignUi::getActionButton($label, $icon, $eCollect->acceptAsk() ? ['href' => $url] : ['class' => 'disabled']);
+
+		// Une demande sans destinataire ne part pas : l'action qui fait avancer la collecte est alors « Inviter des fermes ».
 		if($eCollect->acceptRequest() and $eCollect['counts']['requests'] > 0) {
-			$create = \main\DesignUi::getActionButton(s("Envoyer un e-mail aux fermes"), 'send', ['href' => '/quotation/community:requestCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id']]);
+			$create = $getAsk(s("Envoyer un e-mail aux fermes"), 'send', self::urlRequest($eStructureCommunity, $eCollect));
+		} else if($eCollect->acceptRemind() and $eCollect['remindable'] > 0) {
+			$create = $getAsk(self::getRemindLabel($eCollect['remindable']), 'arrow-repeat', self::urlRemind($eStructureCommunity, $eCollect));
+		} else if($eCollect['counts']['answered'] > 0 and $eCollect['counts']['pending'] === 0) {
+			return [\main\DesignUi::getActionButton(s("Terminer la collecte"), 'check-lg', ['href' => $urlClose]), '', ''];
+		} else {
+			$create = '';
 		}
 
-		if($eCollect->acceptRemind() and $eCollect['remindable'] > 0) {
-			$tools .= '<a href="/quotation/community:remindCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('arrow-repeat', p("Relancer une ferme", "Relancer {value} fermes", $eCollect['remindable'])).'</a>';
-		}
-
-		if($eCollect->acceptClose()) {
-
-			$url = '/quotation/community:closeCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'];
-
-			if($eCollect->acceptRequest()) {
-				$tools .= '<a href="'.$url.'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('check-lg', s("Terminer la collecte")).'</a>';
-			} else {
-				$create = \main\DesignUi::getActionButton(s("Terminer la collecte"), 'check-lg', ['href' => $url]);
-			}
-
-		}
-
-		if($eCollect->acceptReport() === FALSE) {
-			return [$create, $tools];
-		}
-
-		// Un envoi interrompu se reprend vers les adresses qui n'ont rien reçu.
-		if($eCollect->acceptSendReport() and $eCollect['report']['remaining'] > 0) {
-			$create = \main\DesignUi::getActionButton(s("Envoyer le relevé aux fermes"), 'send', ['href' => '/quotation/community:sendReport?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id']]);
-		}
-
-		return [$create, $tools];
+		return [
+			$create,
+			'<a href="'.$urlClose.'" class="btn btn-outline-secondary hide-sm-down">'.\main\DesignUi::getGestureLabel('check-lg', s("Terminer la collecte")).'</a>',
+			'<a href="'.$urlClose.'" class="dropdown-item hide-md-up">'.s("Terminer la collecte").'</a>'
+		];
 
 	}
 
@@ -1231,8 +1258,8 @@ class CollectUi {
 				NULL,
 				NULL,
 				[
-					['icon' => 'envelope', 'text' => p("<b>Une ferme</b> recevra un e-mail qui lui demande ses prix, avec son lien de saisie.", "<b>{value} fermes</b> recevront un e-mail qui leur demande leurs prix, avec leur lien de saisie.", $targets)],
-					['icon' => 'calendar-check', 'text' => s("<b>Leur lien</b> restera ouvert jusqu'au {value}.", \util\DateUi::numeric($eCollect['endsAt'], \util\DateUi::DATE))],
+					['icon' => 'envelope', 'text' => p("<b>Une ferme</b> recevra un e-mail pour lui demander ses prix, avec son lien de saisie.", "<b>{value} fermes</b> recevront un e-mail pour leur demander leurs prix, avec leur lien de saisie.", $targets)],
+					['icon' => 'calendar-check', 'text' => s("<b>Le lien de saisie</b> restera ouvert jusqu'au {value}.", \util\DateUi::numeric($eCollect['endsAt'], \util\DateUi::DATE))],
 				],
 				[
 					s("Vous relancez ensuite les fermes qui ne répondent pas."),
@@ -1245,33 +1272,90 @@ class CollectUi {
 
 	}
 
-	public function closeCollect(\structure\Structure $eStructureCommunity, Collect $eCollect, array $answers): \Panel {
+	/**
+	 * La fin d'une collecte se pèse sur ce qu'elle donnera. `$covered` est le nombre de fermes du produit le mieux couvert
+	 * (`ReferenceLib::countBestCovered()`) : sous le seuil du réseau, `$minimum`, aucun prix ne sera publié, et le panneau
+	 * propose d'abord l'e-mail qui peut encore partir, comme la tête de la page (`getPageDoors()`), la demande si les
+	 * fermes ne l'ont pas reçue, sinon la relance de `$remindable` fermes.
+	 */
+	public function closeCollect(\structure\Structure $eStructureCommunity, Collect $eCollect, array $answers, int $covered, int $minimum, int $remindable): \Panel {
 
-		$counted = ($answers['automatic'] > 0) ?
-			p("<b>Le décompte</b> sera figé sur la réponse reçue, envoyée automatiquement.", "<b>Le décompte</b> sera figé sur les {answered} réponses reçues, dont {automatic} automatiquement.", $answers['answered'], $answers) :
-			p("<b>Le décompte</b> sera figé sur la réponse reçue.", "<b>Le décompte</b> sera figé sur les {value} réponses reçues.", $answers['answered']);
+		$isShort = ($covered < $minimum);
+		$consequences = [];
+
+		if($isShort) {
+			$consequences[] = [
+				'icon' => 'exclamation-triangle',
+				'alert' => TRUE,
+				'text' => ($covered === 0) ?
+					s("<b>Aucun prix</b> ne pourra être publié. Il faut les prix de {minimum} fermes sur un même produit, et aucune ferme n'a de prix dans cette collecte.", ['minimum' => $minimum]) :
+					s("<b>Aucun prix</b> ne pourra être publié. Il faut les prix de {minimum} fermes sur un même produit, et aucun produit n'en a plus de {value}.", ['minimum' => $minimum, 'value' => $covered])
+			];
+		}
+
+		$consequences[] = [
+			'icon' => 'lock',
+			'text' => ($answers['pending'] > 0) ?
+				p("<b>La ferme sans réponse</b> ne pourra plus envoyer de prix.", "<b>Les {value} fermes sans réponse</b> ne pourront plus envoyer de prix.", $answers['pending']) :
+				s("<b>Les fermes</b> ne pourront plus corriger leurs prix.")
+		];
+
+		if($isShort === FALSE) {
+
+			$priced = $answers['answered'] + $answers['reused'];
+
+			$consequences[] = [
+				'icon' => 'list-check',
+				'text' => ($answers['reused'] > 0) ?
+					p("<b>Le relevé</b> sera calculé avec une ferme, par des prix donnés avant la collecte.", "<b>Le relevé</b> sera calculé avec {value} fermes, dont {reused} par des prix donnés avant la collecte.", $priced, ['reused' => $answers['reused']]) :
+					p("<b>Le relevé</b> sera calculé avec une ferme.", "<b>Le relevé</b> sera calculé avec {value} fermes.", $priced)
+			];
+
+		}
+
+		$close = fn(string $label, string $class): string => '<a data-ajax="/quotation/community:doCloseCollect" post-id="'.$eStructureCommunity['id'].'" post-collect="'.$eCollect['id'].'" class="btn '.$class.'">'.$label.'</a>';
+
+		$mail = '';
+
+		if($isShort and $eCollect->acceptAsk()) {
+
+			if($eCollect->acceptRequest() and $answers['requests'] > 0) {
+				$mail = '<a href="'.self::urlRequest($eStructureCommunity, $eCollect).'" class="btn btn-primary">'.s("Envoyer un e-mail aux fermes").'</a>';
+			} else if($remindable > 0) {
+				$mail = '<a href="'.self::urlRemind($eStructureCommunity, $eCollect).'" class="btn btn-primary">'.self::getRemindLabel($remindable).'</a>';
+			}
+
+		}
+
+		$actions = $mail.$close($isShort ? s("Terminer sans prix") : s("Terminer"), ($mail === '') ? 'btn-primary' : 'btn-outline-primary');
 
 		return new \Panel(
 			id: 'panel-quotation-collect-close',
 			title: s("Terminer la collecte ?"),
 			subTitle: encode($eCollect['name']),
 			body: \main\DesignUi::getWeigh(
-				'info',
+				$isShort ? 'warning' : 'info',
 				'check-lg',
 				NULL,
 				NULL,
-				[
-					['icon' => 'lock', 'text' => s("<b>Les fermes</b> ne pourront plus envoyer de prix.")],
-					['icon' => 'list-check', 'text' => $counted],
-				],
-				[
-					s("Aucun e-mail ne part."),
-					s("Le relevé reste à régler, puis à envoyer aux fermes."),
-				],
+				$consequences,
+				$isShort ? [s("Aucun e-mail ne part.")] : [s("Aucun e-mail ne part."), s("Vous réglez le relevé avant de l'envoyer aux fermes.")],
 				FALSE
-			).self::getWeighButtons('<a data-ajax="/quotation/community:doCloseCollect" post-id="'.$eStructureCommunity['id'].'" post-collect="'.$eCollect['id'].'" class="btn btn-primary">'.s("Terminer").'</a>')
+			).self::getWeighButtons($actions)
 		);
 
+	}
+
+	private static function urlRequest(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+		return '/quotation/community:requestCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'];
+	}
+
+	private static function urlRemind(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+		return '/quotation/community:remindCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'];
+	}
+
+	private static function getRemindLabel(int $remindable): string {
+		return p("Relancer une ferme", "Relancer {value} fermes", $remindable);
 	}
 
 	/**
@@ -1290,7 +1374,7 @@ class CollectUi {
 		}
 
 		if($eCollect['word'] !== NULL) {
-			$consequences[] = ['icon' => 'x-lg', 'text' => s("<b>Le mot du réseau</b> sera effacé.")];
+			$consequences[] = ['icon' => 'x-lg', 'text' => s("<b>Le mot joint au relevé</b> sera effacé.")];
 		}
 
 		return new \Panel(
@@ -1333,7 +1417,7 @@ class CollectUi {
 				],
 				[
 					s("Les fermes qui ont déjà répondu ne reçoivent rien."),
-					s("Celles qu'un message a touchées depuis moins de {value} jours non plus.", QuotationSetting::REMINDER_DELAY),
+					s("Celles qui ont reçu la demande ou une relance il y a moins de {value} jours non plus.", QuotationSetting::REMINDER_DELAY),
 					s("La collecte reste ouverte jusqu'au {value}.", \util\DateUi::numeric($eCollect['endsAt'], \util\DateUi::DATE)),
 				],
 				NULL
@@ -1388,11 +1472,11 @@ class CollectUi {
 						NULL,
 						[
 							['icon' => 'envelope', 'title' => p("<b>Une ferme</b> recevra cet e-mail, sans son lien de saisie.", "<b>{value} fermes</b> recevront cet e-mail, sans leur lien de saisie.", $count), 'text' => $list],
-							['icon' => 'reply', 'text' => s("Il part au nom de <b>{network}</b>, et leurs réponses arriveront à {email}.", ['network' => encode($eStructureCommunity['name']), 'email' => encode($eStructureCommunity['legalEmail'])])],
+							['icon' => 'reply', 'text' => s("Il part au nom de <b>{network}</b>, et les réponses arriveront à {email}.", ['network' => encode($eStructureCommunity['name']), 'email' => encode($eStructureCommunity['legalEmail'])])],
 						],
 						[
 							$eCollect->isOpen() ?
-								s("Le délai de {value} jours de la relance ne change pas.", QuotationSetting::REMINDER_DELAY) :
+								s("Cet e-mail ne repousse pas la prochaine relance.") :
 								s("La collecte reste terminée, et son relevé ne change pas."),
 						],
 						NULL,
@@ -1430,7 +1514,13 @@ class CollectUi {
 	 * fiche de la collecte (`getAddressItem()`).
 	 */
 	public function getRespondentsActions(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+
+		if($eCollect->acceptAsk() === FALSE) {
+			return '<a class="btn btn-outline-primary disabled">'.s("Inviter des fermes").'</a>';
+		}
+
 		return '<a href="/quotation/community:inviteCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="btn btn-outline-primary">'.s("Inviter des fermes").'</a>';
+
 	}
 
 	public function inviteCollect(\structure\Structure $eStructureCommunity, Collect $eCollect, \mail\Customize $eCustomize): \Panel {
@@ -1443,7 +1533,7 @@ class CollectUi {
 			$h .= $form->hidden('collect', $eCollect);
 
 			$h .= $form->group(
-				s("Adresses e-mail des fermes").\util\FormUi::info(s("Une adresse par ligne")),
+				s("Adresses e-mail des fermes").\util\FormUi::info(s("Une adresse par ligne, ou plusieurs séparées par des virgules")),
 				$form->textarea('emails', NULL, ['rows' => 8]),
 				['data-wrapper' => 'emails']
 			);
@@ -1471,20 +1561,19 @@ class CollectUi {
 	 * La zone lue (`PdfLib::getCollectResultZone()`) range sous ses prix, repliées, les cotations que
 	 * le réseau publie et qu'elle tait ; une zone muette sur ce circuit garde son titre sans compteur
 	 * et ses puces, d'où l'on choisit une autre zone. « Sans écrêtage » ne se lit que sur le réseau.
+	 * `$reading` se pose sous le titre, que la collecte ait des prix ou non.
 	 */
-	public function getPrices(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, Collect $eCollect): string {
-
-		$circuits = $eCollect['circuits'];
+	public function getPrices(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, Collect $eCollect, string $reading = ''): string {
 
 		if($eCollect['cQuotationPublished']->empty()) {
-			return $this->getPricesTitle().$this->getPricesEmpty($eStructureCommunity, $eCollect, $eCollect->getMinimum($eCommunity));
+			return $this->getPricesTitle().$reading.$this->getPricesEmpty($eStructureCommunity, $eCollect, $eCollect->getMinimum($eCommunity));
 		}
 
 		$zone = $eCollect['zone'];
 		$cQuotation = $zone['cQuotation'];
 		$network = ($zone['area'] === (string)$eStructureCommunity['id']);
 
-		$types = $circuits[PdfLib::COMMUNITY];
+		$types = $eCollect['circuits'];
 
 		$h = \main\DesignUi::getTitle(
 			NULL,
@@ -1492,12 +1581,12 @@ class CollectUi {
 			'<div class="flex-buttons quotation-prices-actions">'.
 				(count($eCollect['zones']) > 1 ? $this->getPriceZoneChip($eStructureCommunity, $eCollect, $zone['area']) : '').
 				(count($types) > 1 ? $this->getPriceChip($eStructureCommunity, $eCollect, $types, $zone['area']) : '').
-				PdfUi::getCommunityLink($eStructureCommunity, $eCommunity, $circuits, $eCollect, self::urlReading($eStructureCommunity, $eCollect, 'spreadsheet')).
+				PdfUi::getCollectLink($eStructureCommunity, $types, $eCollect, self::urlReading($eStructureCommunity, $eCollect, 'spreadsheet')).
 			'</div>',
 			'mt-2'
 		);
 
-		return $h.$this->getPriceTable($cQuotation, $eCollect['type'], extremes: $network, cQuotationBelow: $zone['cQuotationBelow'], minimum: $eCollect->getMinimum($eCommunity));
+		return $h.$reading.$this->getPriceTable($cQuotation, $eCollect['type'], extremes: $network, cQuotationBelow: $zone['cQuotationBelow'], minimum: $eCollect->getMinimum($eCommunity));
 
 	}
 
@@ -1601,13 +1690,13 @@ class CollectUi {
 		return \main\DesignUi::getBlockEmpty(s("Les prix seront calculés au plus tard le {value}", \util\DateUi::numeric($eCollect->getPricesDate(), \util\DateUi::DAY_MONTH)));
 	}
 
-	/** Le choix du circuit lu, quand la collecte en publie deux. La zone lue ne change pas. */
+	/** Le choix du circuit lu, quand la collecte en publie deux. La zone lue ne change pas, ni la place dans la page. */
 	private function getPriceChip(\structure\Structure $eStructureCommunity, Collect $eCollect, array $types, string $area): string {
 
 		$options = [];
 
 		foreach($types as $type) {
-			$options[] = [self::urlPrices($eStructureCommunity, $eCollect, $type, $area), $this->getPriceCircuit($type), $type === $eCollect['type']];
+			$options[] = [self::urlPrices($eStructureCommunity, $eCollect, $type, $area), $this->getPriceCircuit($type), $type === $eCollect['type'], NULL, ['data-ajax-keep-scroll']];
 		}
 
 		return new ResultUi()->getChip($this->getPriceCircuit($eCollect['type']), 'is-active', $options, s("Circuit"));
@@ -1617,7 +1706,7 @@ class CollectUi {
 	/**
 	 * Le choix de la zone lue, comme la zone de la fiche d'une cotation (`ResultUi::getAreaChip()`) :
 	 * le réseau, ses régions, ses départements, chacun avec ses producteurs sur le circuit lu. Le
-	 * circuit lu ne change pas.
+	 * circuit lu ne change pas, ni la place dans la page.
 	 */
 	private function getPriceZoneChip(\structure\Structure $eStructureCommunity, Collect $eCollect, string $areaSelected): string {
 
@@ -1633,7 +1722,7 @@ class CollectUi {
 				$label .= ' <span class="opacity-75">'.p("{value} ferme", "{value} fermes", $zone['respondents']).'</span>';
 			}
 
-			$options[] = [self::urlPrices($eStructureCommunity, $eCollect, $eCollect['type'], $zone['area']), $label, $zone['area'] === $areaSelected];
+			$options[] = [self::urlPrices($eStructureCommunity, $eCollect, $eCollect['type'], $zone['area']), $label, $zone['area'] === $areaSelected, NULL, ['data-ajax-keep-scroll']];
 
 		}
 
@@ -1707,9 +1796,9 @@ class CollectUi {
 	 * mercuriale pour cette colonne, et c'est le même objet.
 	 *
 	 * Sous 768 px, chaque cotation est un rang (`util-table-stack-compact`) : le nom et le prix
-	 * sur la première rangée, les repères annoncés par leur `data-label` dessous. La tête part
-	 * avec les colonnes qu'elle nomme, et le titre de chaque filière, que le bureau n'a pas, dit
-	 * où l'on est dans une liste qui ne se parcourt plus d'un coup d'œil.
+	 * sur la première rangée, les repères dessous, que la tête nomme une fois pour toute la liste
+	 * (`util-table-stack-headed`). Le titre de chaque filière, que le bureau n'a pas, dit où l'on est
+	 * dans une liste qui ne se parcourt plus d'un coup d'œil.
 	 *
 	 * Les cotations qu'une zone tait (`$cQuotationBelow`) suivent ses prix dans un groupe replié, sous
 	 * le seuil du relevé, sans filière : elles n'ont qu'un nom et le tiret de la mercuriale.
@@ -1720,26 +1809,35 @@ class CollectUi {
 
 		$tableUi = new TableUi();
 
-		$h = '<div class="util-table util-table-even util-table-hover util-table-sticky util-table-stack util-table-stack-compact util-list-cards quotation-table is-collect'.($own ? ' is-collect-own' : '').($extremes ? ' is-collect-untrimmed' : '').' mb-2">';
+		$h = '<div class="util-table util-table-even util-table-hover util-table-sticky util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards quotation-table is-collect'.($own ? ' is-collect-own' : '').($extremes ? ' is-collect-untrimmed' : '').' mb-2">';
 
 			// Une zone qui ne publie rien sur ce circuit n'a que le groupe replié, dont les rangs n'ont qu'un nom et
 			// le tiret : une tête y nommerait des colonnes qu'aucun rang ne remplit.
 			if($cQuotation->notEmpty()) {
 
-				$h .= '<div class="util-table-head hide-sm-down">';
-					$h .= '<div class="quotation-table-plant">'.s("Produit").'</div>';
-					$h .= '<div class="quotation-table-price text-end">'.s("Prix").'<div class="quotation-table-taxes">'.$taxes.'</div></div>';
-					$h .= '<div class="quotation-table-range text-end">'.s("Fourchette").'</div>';
+				// Au bout de la seconde rangée du téléphone, sous le prix
+				if($extremes) {
+					$belowEnd = s("Sans écrêtage");
+				} else if($own and $contributor) {
+					$belowEnd = s("Votre écart");
+				} else {
+					$belowEnd = '';
+				}
+
+				$h .= '<div class="util-table-head">';
+					$h .= '<div class="quotation-table-plant util-table-stack-headed-subject">'.s("Produit").\main\DesignUi::getHeadBelow($contributor ? s("Fourchette") : '').'</div>';
+					$h .= '<div class="quotation-table-price text-end">'.s("Prix").'<div class="quotation-table-taxes util-table-stack-table-only">'.$taxes.'</div>'.\main\DesignUi::getHeadBelow($belowEnd).'</div>';
+					$h .= '<div class="quotation-table-range util-table-stack-table-only text-end">'.s("Fourchette").'</div>';
 
 					if($extremes) {
-						$h .= '<div class="quotation-table-range quotation-table-untrimmed text-end">'.s("Sans écrêtage").'</div>';
+						$h .= '<div class="quotation-table-range quotation-table-untrimmed util-table-stack-table-only text-end">'.s("Sans écrêtage").'</div>';
 					}
 
-					$h .= '<div class="quotation-table-structures text-end">'.s("Producteurs").'</div>';
+					$h .= '<div class="quotation-table-structures util-table-stack-table-only text-end">'.s("Producteurs").'</div>';
 
 					if($own) {
-						$h .= '<div class="quotation-table-position text-end">'.s("Votre position").'</div>';
-						$h .= '<div class="quotation-table-deviation text-end">'.s("Votre écart").'</div>';
+						$h .= '<div class="quotation-table-position util-table-stack-table-only text-end">'.s("Votre position").'</div>';
+						$h .= '<div class="quotation-table-deviation util-table-stack-table-only text-end">'.s("Votre écart").'</div>';
 					}
 
 				$h .= '</div>';
@@ -1752,8 +1850,8 @@ class CollectUi {
 				$cQuotationSector = $cQuotation->find(fn(Quotation $eQuotation) => $eQuotation['sector']->is($eSector));
 
 				// Le titre de la filière, sans jumeau : le bureau garde sa disposition, sa tête de colonnes et ses rangs
-				// dans l'ordre des filières (décidé le 2026-11-10) ; au téléphone la tête part, et le nom de la filière,
-				// qui change à chaque groupe et occupe un rang à lui, ne se tire d'aucun attribut d'un rang de prix.
+				// dans l'ordre des filières (décidé le 2026-11-10) ; au téléphone, le nom de la filière, qui change à
+				// chaque groupe et occupe un rang à lui, ne se tire d'aucun attribut d'un rang de prix.
 				$h .= '<div class="util-table-title hide-md-up">'.SectorUi::getLabel($eSector).' '.\main\DesignUi::getCounter($cQuotationSector->count()).'</div>';
 
 				foreach($cQuotationSector as $eQuotation) {
@@ -1831,21 +1929,21 @@ class CollectUi {
 			if($contributor === FALSE) {
 				$h .= '<div class="quotation-table-range text-end color-muted hide-sm-down">'.new PanelUi()->getVeil().'</div>';
 			} else if(self::hasPriceRange($result)) {
-				$h .= '<div class="quotation-table-range text-end color-muted" data-label="'.s("Fourchette").'">';
+				$h .= '<div class="quotation-table-range text-end color-muted">';
 					$h .= s("{from} à {to}", [
 						'from' => \util\TextUi::money($result['min'], precision: 2),
 						'to' => \util\TextUi::money($result['max'], precision: 2),
 					]);
 				$h .= '</div>';
 			} else {
-				$h .= '<div class="quotation-table-range text-end color-muted" data-label="'.s("Fourchette").'">'.self::getPriceRangeEmpty().'</div>';
+				$h .= '<div class="quotation-table-range text-end color-muted">'.self::getPriceRangeEmpty().'</div>';
 			}
 
 			if($extremes) {
 				$h .= $this->getPriceUntrimmed($result);
 			}
 
-			$h .= '<div class="quotation-table-structures text-end" data-label="'.s("Producteurs").'">'.$result['n'].'</div>';
+			$h .= '<div class="quotation-table-structures util-table-unit text-end" data-unit="'.p("producteur", "producteurs", $result['n']).'">'.$result['n'].'</div>';
 
 			if($own) {
 				$h .= $tableUi->getPositionCell($eQuotation, $contributor, stack: TRUE);
@@ -1891,7 +1989,7 @@ class CollectUi {
 			$value = self::getPriceRangeEmpty();
 		}
 
-		return '<div class="quotation-table-range quotation-table-untrimmed text-end color-muted" data-label="'.s("Sans écrêtage").'">'.$value.'</div>';
+		return '<div class="quotation-table-range quotation-table-untrimmed util-table-stack-action util-table-stack-action-below text-end color-muted">'.$value.'</div>';
 
 	}
 
@@ -1920,7 +2018,7 @@ class CollectUi {
 		if($eCollect->isPricesPending()) {
 
 			if($eCollect['aggregated'] === FALSE) {
-				return [s("Pas encore de prix"), s("Aucun arrêté n'a encore été calculé.")];
+				return [s("Pas encore de prix"), ''];
 			}
 
 			return [s("Pas encore de prix"), $eCollect->isPricesLate() ?
@@ -1938,7 +2036,7 @@ class CollectUi {
 			return [s("Pas de prix"), s("Trop peu de fermes ont répondu. Il en faut {minimum} sur un même produit pour publier un prix.", ['minimum' => $minimum])];
 		}
 
-		return [s("Pas de prix"), s("Il faut {minimum} fermes {of} sur un même produit pour publier un prix.", [
+		return [s("Pas de prix"), s("Il faut {minimum} fermes {of} sur une même cotation pour publier un prix.", [
 			'minimum' => $minimum,
 			'of' => \structure\StructureUi::getText($eStructureCommunity, 'of'),
 		])];
@@ -1946,135 +2044,112 @@ class CollectUi {
 	}
 
 	/**
-	 * Les réglages du relevé d'une collecte terminée, au-dessus de ses prix : la page ne montre
-	 * jamais un prix calculé avec d'autres réglages que ceux qu'elle affiche, puisqu'ils ne changent
-	 * qu'en reconstruisant le relevé. Un réglage changé se lit barré face à celui du réseau.
+	 * Sous le titre des prix, ce qui les a calculés : les fermes, puis les réglages, et le geste qui change les
+	 * réglages tant que le relevé n'est pas parti.
 	 *
-	 * Ce que la collecte est (`getFacts()`) ouvre la même fiche : une seule fiche décrit la
-	 * collecte, sans titre, la tête de l'écran la nommant déjà.
+	 * Une collecte gelée avant que ses réponses ne soient conservées n'a pas gardé ses réglages : ceux du réseau
+	 * ne disent pas avec quoi ses prix ont été calculés, et ne se montrent donc pas. Sans prix publié, les réglages n'ont
+	 * rien à expliquer, et `getPricesEmptyTexts()` dit déjà le seuil ; les changer peut encore en publier.
 	 */
-	public function getSettings(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+	private function getPricesReading(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
+
+		$sentences = $eCollect->isFrozen() ? $this->getPricesCount($eCollect) : '';
+		$settings = ($eCollect->isRebuildable() and $eCollect['cQuotationPublished']->notEmpty()) ? $this->getPricesSettings($eCollect) : '';
+
+		if($sentences === '' and $eCollect->acceptRebuild() === FALSE) {
+			return '';
+		}
+
+		$h = '<div class="flex-justify-space-between flex-align-center flex-wrap util-annotation mb-1">';
+
+			$h .= '<div>';
+				$h .= '<div>'.$sentences.'</div>';
+				$h .= '<div>'.$settings.'</div>';
+			$h .= '</div>';
+
+			if($eCollect->acceptRebuild()) {
+				$h .= '<a href="/quotation/community:rebuildCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="btn btn-sm btn-outline-primary">'.s("Modifier les réglages").'</a>';
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les fermes que les prix comptent, puis la date de leur calcul, ou celle de l'envoi qui les fige. Sans copie de
+	 * ses réponses, une collecte ne sait dire que combien de fermes ont répondu.
+	 */
+	private function getPricesCount(Collect $eCollect): string {
+
+		$sentences = [];
+
+		if($eCollect->isRebuildable()) {
+
+			['priced' => $priced, 'reused' => $reused] = $eCollect['contributors'];
+
+			if($reused > 0) {
+				$sentences[] = ($reused === $priced) ?
+					p("Une ferme comptée, par des prix donnés avant la collecte.", "{value} fermes comptées, toutes par des prix donnés avant la collecte.", $priced) :
+					s("{priced} fermes comptées, dont {reused} par des prix donnés avant la collecte.", ['priced' => $priced, 'reused' => $reused]);
+			} else if($priced > 0) {
+				$sentences[] = p("Une ferme comptée.", "{value} fermes comptées.", $priced);
+			}
+
+		} else if($eCollect['answers']['answered'] > 0) {
+			$sentences[] = p("Une ferme a répondu.", "{value} fermes ont répondu.", $eCollect['answers']['answered']);
+		}
+
+		if($eCollect['cQuotationPublished']->notEmpty()) {
+
+			if($eCollect->isReportStarted()) {
+
+				// Le gel date du premier message parti : un envoi repris un autre jour ne le déplace pas.
+				$reportedAt = $eCollect->isReported() ? $eCollect['reportedAt'] : $eCollect['report']['sentAt'];
+				$sentences[] = \Asset::icon('lock').' '.s("Prix figés par l'envoi du {value}.", \util\DateUi::numeric($reportedAt, \util\DateUi::DATE));
+
+			} else if($eCollect->isRebuilt()) {
+				$sentences[] = s("Prix recalculés le {value}.", \util\DateUi::numeric($eCollect['builtAt'], \util\DateUi::DATE));
+			} else if($eCollect->isRebuildable()) {
+				$sentences[] = s("Prix calculés le {value}.", \util\DateUi::numeric($eCollect['builtAt'], \util\DateUi::DATE));
+			} else {
+				$sentences[] = s("Prix calculés le {value}, sans recalcul possible.", \util\DateUi::numeric($eCollect['builtAt'], \util\DateUi::DATE));
+			}
+
+		}
+
+		return implode(' ', $sentences);
+
+	}
+
+	/**
+	 * Les réglages en phrases : le seuil et les prix écartés de chaque côté, puis les prix très éloignés quand la collecte
+	 * les règle, et les fermes de la mercuriale générale, que `CollectLib::countContributors()` ne compte pas.
+	 */
+	private function getPricesSettings(Collect $eCollect): string {
 
 		$settings = $eCollect['settings'];
 
-		$items = $this->getFacts($eStructureCommunity, $eCollect, TRUE);
+		$sentences = [s("Il faut au moins {value} fermes pour publier un prix.", $settings['minimum'])];
 
-		$items .= \main\DesignUi::getRecordItem(s("Prix publié"), $this->getSetting($settings['minimum'], fn(int $minimum) => p("À partir d'une ferme", "À partir de {value} fermes", $minimum)));
-
-		$items .= \main\DesignUi::getRecordItem(s("Écrêtage"), s("{low} en bas, {high} en haut", [
-			'low' => $this->getSetting($settings['trimLow'], fn(int $share) => s("{value} %", $share)),
-			'high' => $this->getSetting($settings['trimHigh'], fn(int $share) => s("{value} %", $share)),
-		]));
-
-		if($settings['ratioHigh']['value'] !== NULL or $settings['ratioHigh']['changed']) {
-			$items .= \main\DesignUi::getRecordItem(s("Prix très éloignés"), $this->getSettingRatio($settings));
+		if($settings['trimLow'] > 0 and $settings['trimHigh'] > 0) {
+			$sentences[] = s("Les {low} % de prix les plus bas et les {high} % les plus hauts sont écartés.", ['low' => $settings['trimLow'], 'high' => $settings['trimHigh']]);
+		} else if($settings['trimLow'] > 0) {
+			$sentences[] = s("Les {value} % de prix les plus bas sont écartés.", $settings['trimLow']);
+		} else if($settings['trimHigh'] > 0) {
+			$sentences[] = s("Les {value} % de prix les plus hauts sont écartés.", $settings['trimHigh']);
 		}
 
-		$items .= \main\DesignUi::getRecordItem(s("Fermes de la mercuriale générale"), $this->getSetting($settings['outside'], fn(?bool $outside) => ($outside === TRUE) ? s("Incluses") : s("Non incluses")));
-
-		$record = \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>'.$this->getSettingsNote($eCollect), class: 'quotation-collect-settings-network');
-
-		$discs = $this->getSettingsDiscs($eStructureCommunity, $eCollect);
-
-		// Sans geste, la fiche prend toute la largeur : util-record-side réserve sinon la colonne
-		// des gestes, qui resterait vide.
-		if($discs !== '') {
-
-			$h = '<div class="util-record-side mb-2">';
-				$h .= $record;
-				$h .= '<div class="util-record-actions util-discs">'.$discs.'</div>';
-			$h .= '</div>';
-
-		} else {
-			$h = '<div class="mb-2">'.$record.'</div>';
+		if($settings['ratioHigh'] !== NULL) {
+			$sentences[] = s("Les prix au-dessus de {high} fois la moyenne, ou en dessous de la moyenne divisée par {low}, sont écartés.", ['high' => \util\TextUi::number($settings['ratioHigh'], 2), 'low' => \util\TextUi::number($settings['ratioLow'], 2)]);
 		}
 
-		return $h;
-
-	}
-
-	/**
-	 * Les gestes à côté de la fiche : refaire le calcul, écrire le mot. Chacun a sa propre garde, une
-	 * collecte qui ne se recalcule plus pouvant encore recevoir un mot.
-	 */
-	public function getSettingsDiscs(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
-
-		$h = '';
-
-		if($eCollect->acceptRebuild()) {
-			$h .= \main\DesignUi::getDiscLink(s("Modifier les réglages"), 'sliders', ['href' => '/quotation/community:rebuildCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id']]);
+		if($settings['outside'] and $eCollect['outsideStructures'] > 0) {
+			$sentences[] = p("Une ferme de la mercuriale générale compte en plus.", "{value} fermes de la mercuriale générale comptent en plus.", $eCollect['outsideStructures']);
 		}
 
-		if($eCollect->acceptWord()) {
-			$h .= \main\DesignUi::getDiscLink(($eCollect['word'] === NULL) ? s("Joindre un mot au relevé") : s("Modifier le mot joint"), 'chat-left-text', ['href' => '/quotation/community:updateWord?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id']]);
-		}
-
-		return $h;
-
-	}
-
-	private function getSetting(array $setting, \Closure $format): string {
-
-		if($setting['changed']) {
-			return '<s class="color-muted">'.$format($setting['network']).'</s> '.$format($setting['value']);
-		}
-
-		return $format($setting['value']);
-
-	}
-
-	private function getSettingRatio(array $settings): string {
-
-		$format = fn(?float $high, ?float $low) => ($high === NULL) ?
-			s("Non écartés") :
-			s("Au-dessus de {high} × ou en dessous de {low} ÷ la moyenne", ['high' => \util\TextUi::number($high, 2), 'low' => \util\TextUi::number($low, 2)]);
-
-		$changed = ($settings['ratioHigh']['changed'] or $settings['ratioLow']['changed']);
-
-		$value = $format($settings['ratioHigh']['value'], $settings['ratioLow']['value']);
-
-		if($changed) {
-			return '<s class="color-muted">'.$format($settings['ratioHigh']['network'], $settings['ratioLow']['network']).'</s> '.$value;
-		}
-
-		return $value;
-
-	}
-
-	/**
-	 * Le pied de la fiche : quand les prix ont été calculés avec ces réglages, ou le seront, et le
-	 * mot qui les accompagne. Le relevé parti les fige, ce que le pied dit par un cadenas.
-	 */
-	private function getSettingsNote(Collect $eCollect): string {
-
-		if($eCollect->isReportStarted()) {
-
-			// Le gel date du premier message parti : un envoi repris un autre jour ne le déplace pas.
-			$reportedAt = $eCollect->isReported() ? $eCollect['reportedAt'] : $eCollect['report']['sentAt'];
-			$note = \Asset::icon('lock').' '.s("Prix figés par l'envoi du {value}", \util\DateUi::numeric($reportedAt, \util\DateUi::DATE));
-
-		} else if($eCollect->isFrozen() === FALSE) {
-
-			// Un gel qui a manqué sa date n'a encore rien calculé, et la date passée ne le dirait pas.
-			$note = $eCollect->isPricesLate() ?
-				s("Prix calculés dans les prochains jours") :
-				s("Prix calculés le {value}", \util\DateUi::numeric($eCollect->getPricesDate(), \util\DateUi::DATE));
-
-		} else if($eCollect->isRebuildable() === FALSE) {
-
-			// Une collecte gelée avant que les réponses ne soient conservées et qui n'a publié aucun
-			// prix n'a pas de date de construction : la reprise la tire de ses prix figés.
-			$note = ($eCollect['builtAt'] === NULL) ?
-				s("Prix calculés avant que les réponses ne soient conservées, ils ne se recalculent pas") :
-				s("Prix calculés le {value}, avant que les réponses ne soient conservées, ils ne se recalculent pas", \util\DateUi::numeric($eCollect['builtAt'], \util\DateUi::DATE));
-
-		} else if($eCollect->isRebuilt()) {
-			$note = s("Prix recalculés le {value}", \util\DateUi::numeric($eCollect['builtAt'], \util\DateUi::DATE));
-		} else {
-			$note = s("Prix calculés le {value}, à la clôture de la collecte", \util\DateUi::numeric($eCollect['builtAt'], \util\DateUi::DATE));
-		}
-
-		return '<div class="util-record-foot"><span>'.$note.'</span>'.$this->getWord($eCollect, $eCollect['report']).'</div>';
+		return implode(' ', $sentences);
 
 	}
 
@@ -2214,13 +2289,13 @@ class CollectUi {
 
 				$h .= '<p class="color-muted">'.s("Sur la vente directe, tous modes de production confondus.").'</p>';
 
-				$h .= '<div class="util-table util-table-even util-table-stack util-table-stack-compact quotation-preview quotation-preview-short">';
+				$h .= '<div class="util-table util-table-even util-table-stack util-table-stack-compact util-table-stack-headed quotation-preview quotation-preview-short">';
 
-					$h .= '<div class="util-table-head hide-sm-down">';
-						$h .= '<div>'.s("Cotation").'</div>';
-						$h .= '<div class="text-end">'.s("Fermes").'</div>';
-						$h .= '<div class="text-end">'.s("Publié").'</div>';
-						$h .= '<div class="text-end">'.s("Après").'</div>';
+					$h .= '<div class="util-table-head">';
+						$h .= '<div class="util-table-stack-headed-subject">'.s("Cotation").'</div>';
+						$h .= '<div class="util-table-stack-table-only text-end">'.s("Fermes").'</div>';
+						$h .= '<div class="util-table-stack-table-only text-end">'.s("Publié").'</div>';
+						$h .= '<div class="text-end">'.s("Après").\main\DesignUi::getHeadBelow(s("Publié")).'</div>';
 					$h .= '</div>';
 
 					foreach(array_merge($shownMoved, $shownOther) as $row) {
@@ -2249,18 +2324,22 @@ class CollectUi {
 
 			$h .= '<div>'.encode($eQuotation['name']).' <span class="color-muted">'.s("par {value}", encode($eQuotation['unit']['singular'])).'</span></div>';
 
-			$h .= '<div class="text-end" data-label="'.s("Fermes").'">';
-				if($row['structuresBefore'] !== NULL and $row['structuresBefore'] !== $row['structuresAfter']) {
-					$h .= '<span class="color-muted">'.$row['structuresBefore'].' →</span> ';
+			$h .= '<div class="util-table-stack-muted text-end">';
+				if($row['structuresAfter'] === NULL) {
+					$h .= '<span class="color-muted">'.self::getStructuresUnit($row['structuresBefore']).' →</span> '.\util\TextUi::none();
+				} else {
+					if($row['structuresBefore'] !== NULL and $row['structuresBefore'] !== $row['structuresAfter']) {
+						$h .= '<span class="color-muted">'.$row['structuresBefore'].' →</span> ';
+					}
+					$h .= self::getStructuresUnit($row['structuresAfter']);
 				}
-				$h .= ($row['structuresAfter'] === NULL) ? \util\TextUi::none() : $row['structuresAfter'];
 			$h .= '</div>';
 
-			$h .= '<div class="text-end" data-label="'.s("Publié").'">';
+			$h .= '<div class="util-table-stack-action util-table-stack-action-below util-table-stack-muted text-end">';
 				$h .= ($row['before'] === NULL) ? \util\TextUi::none() : \util\TextUi::money($row['before'], precision: 2);
 			$h .= '</div>';
 
-			$h .= '<div class="text-end" data-label="'.s("Après").'">';
+			$h .= '<div class="util-table-stack-action text-end">';
 				if($row['after'] === NULL) {
 					$h .= \util\TextUi::none().' <span class="badge badge-info">'.s("Retiré").'</span>';
 				} else {
@@ -2273,6 +2352,11 @@ class CollectUi {
 
 		return $h;
 
+	}
+
+	/** Un nombre de fermes, que le téléphone suit de son unité : la colonne du bureau la dit déjà. */
+	public static function getStructuresUnit(int $structures): string {
+		return '<span class="util-table-unit" data-unit="'.p("ferme", "fermes", $structures).'">'.$structures.'</span>';
 	}
 
 	private function getChangeChip(array $row): string {
@@ -2292,24 +2376,29 @@ class CollectUi {
 	}
 
 	/**
-	 * Le mot que le réseau adresse aux fermes avec le relevé de cette collecte.
-	 *
-	 * Il se lit dans le pied de la fiche, et le geste qui l'écrit est un disque à côté d'elle
-	 * (`getSettingsDiscs()`), présent tant que le relevé n'est pas parti.
+	 * Le mot que le réseau adresse aux fermes avec le relevé de cette collecte, sous ses prix, et le geste qui l'écrit
+	 * tant que le relevé n'est pas parti.
 	 */
-	public function getWord(Collect $eCollect, array $report): string {
+	public function getWord(\structure\Structure $eStructureCommunity, Collect $eCollect): string {
 
-		if($eCollect['word'] === NULL) {
+		if($eCollect['word'] === NULL and $eCollect->acceptWord() === FALSE) {
 			return '';
 		}
 
-		$h = '<div class="quotation-collect-word mt-1">';
+		$update = $eCollect->acceptWord() ?
+			'<a href="/quotation/community:updateWord?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="btn btn-outline-primary">'.(($eCollect['word'] === NULL) ? s("Joindre un mot") : s("Modifier le mot")).'</a>' :
+			'';
 
-		$h .= '<div class="util-record-label">'.s("Mot joint au relevé").'</div>';
-		$h .= '<div>'.self::getWordHtml($eCollect['word']).'</div>';
+		$h = \main\DesignUi::getTitle('h3', s("Mot joint au relevé"), $update, 'mt-2');
 
-		$signature = ($report['sent'] > 0)
-			? p("Écrit par {author} le {date}, envoyé à une ferme avec le relevé.", "Écrit par {author} le {date}, envoyé à {value} fermes avec le relevé.", $report['sent'], [
+		if($eCollect['word'] === NULL) {
+			return $h;
+		}
+
+		$sent = $eCollect['report']['sent'];
+
+		$signature = ($sent > 0)
+			? p("Écrit par {author} le {date}, envoyé à une ferme avec le relevé.", "Écrit par {author} le {date}, envoyé à {value} fermes avec le relevé.", $sent, [
 				'author' => \user\UserUi::name($eCollect['wordBy']),
 				'date' => \util\DateUi::numeric($eCollect['wordAt'], \util\DateUi::DATE),
 			])
@@ -2318,8 +2407,9 @@ class CollectUi {
 				'date' => \util\DateUi::numeric($eCollect['wordAt'], \util\DateUi::DATE),
 			]);
 
-		$h .= '<div class="util-annotation">'.$signature.'</div>';
-
+		$h .= '<div class="util-block quotation-collect-word">';
+			$h .= '<div>'.self::getWordHtml($eCollect['word']).'</div>';
+			$h .= '<div class="util-annotation mt-1">'.$signature.'</div>';
 		$h .= '</div>';
 
 		return $h;
@@ -2352,7 +2442,7 @@ class CollectUi {
 	public function sendReport(\structure\Structure $eStructureCommunity, Collect $eCollect, int $recipients, \mail\Customize $eCustomize): \Panel {
 
 		$consequences = [
-			['icon' => 'envelope-paper', 'text' => p("<b>Une ferme</b> recevra un e-mail portant le relevé de la collecte en PDF.", "<b>{value} fermes</b> recevront un e-mail portant le relevé de la collecte en PDF.", $recipients)],
+			['icon' => 'envelope-paper', 'text' => p("<b>Une ferme</b> recevra par e-mail le relevé de la collecte en PDF.", "<b>{value} fermes</b> recevront par e-mail le relevé de la collecte en PDF.", $recipients)],
 		];
 
 		if($eCollect['word'] !== NULL) {
@@ -2415,7 +2505,7 @@ class CollectUi {
 
 			case 'description' :
 				$d->field = 'textarea';
-				$d->after = \util\FormUi::info(s("Les fermes lisent ce texte en haut du formulaire où elles saisissent leurs prix, à la place du mot d'accueil du réseau."));
+				$d->after = \util\FormUi::info(s("Ce texte remplace le mot d'accueil du réseau sur le formulaire de saisie des prix."));
 				break;
 
 			case 'endsAt' :
@@ -2425,7 +2515,7 @@ class CollectUi {
 			case 'word' :
 				$d->field = 'textarea';
 				$d->attributes['rows'] = 5;
-				$d->after = \util\FormUi::info(s("Ce texte s'affiche en haut du relevé en PDF et du message envoyé aux fermes."));
+				$d->after = \util\FormUi::info(s("Ce texte est affiché en haut du relevé en PDF et du message envoyé aux fermes."));
 				break;
 
 			case 'minimum' :

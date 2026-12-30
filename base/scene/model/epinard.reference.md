@@ -17,11 +17,11 @@ Plant au potager pendant l'essentiel de sa saison, de la rosette formée à la r
 ## Confusions et ce qui sépare
 - **Mâche** : rosette trois fois plus petite, plus claire, feuilles en cuillère. L'épinard est plus grand, plus sombre, ses feuilles sont pointues et larges.
 - **Blette** : plant haut et dressé, côtes épaisses blanches ou colorées. L'épinard reste bas et n'a pas de côte visible.
-- **Laitue** : vert tendre et clair, bord ondulé, cœur pommé plus clair. L'épinard est vert très sombre, luisant, ouvert, sans cœur.
+- **Laitue** : touffe ronde plus haute, vert franc, feuilles au bord frisé, cœur vert jaune refermé en bouquet. L'épinard est vert très sombre, luisant, plat et ouvert, sans cœur, ses feuilles pointues à bord lisse.
 
 ## Couleurs (quatre au plus)
 - Sombre : `#1c5530`, les trois feuilles du tour, les plus couchées.
-- Moyen : `#3a8a4a`, les trois feuilles intermédiaires, dont la plus haute.
+- Moyen : `#2f7440`, les trois feuilles intermédiaires, dont la plus haute.
 - Clair : `#86b25e`, les deux feuilles du cœur, les plus dressées.
 
 ## Sources
@@ -41,4 +41,11 @@ Lot 17, contre l'ancien module, la mâche et la laitue : la version e est nommé
 
 ## Modèle
 
-`epinard.js`, 56 triangles, 3 couleurs, d 0,32, h 0,183 (rapport hauteur sur emprise 0,57). Généré par Blender depuis `epinard.blend` (skill 3d). Huit feuilles de 7 triangles, d'une seule couleur chacune, longues de 17 à 22 cm et larges de 10 à 13 cm : trois au tour relevées de 40°, trois intermédiaires de 57°, deux au cœur de 68°. Ce module remplace la version e, le jugement ci-dessus ne porte pas sur lui.
+`epinard.js`, 56 triangles, 3 couleurs, d 0,32, h 0,183 (rapport hauteur sur emprise 0,57). Généré par Blender depuis `epinard.blend` (skill 3d).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des palettes à pans, dont deux au coeur en vert olive : il se lit chou.
+- Trait retenu : huit feuilles en fer de lance à deux oreilles, une moitié sombre et l'autre qui prend la lumière, sur un pétiole pâle ; plus de coeur clair.
+- Couleurs : `#3a8a4a` devient `#2f7440`, la moitié claire du limbe ; `#86b25e` passe du coeur aux pétioles.
+- Triangles 56 avant, 56 après, maximum 84.
+- Source : cette fiche, aucune photo mesurée.

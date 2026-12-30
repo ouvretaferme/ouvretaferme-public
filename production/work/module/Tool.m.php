@@ -56,6 +56,7 @@ class ToolModel extends \ModuleModel {
 			'structure' => ['element32', 'structure\Structure', 'cast' => 'element'],
 			'action' => ['element32', 'work\Action', 'null' => TRUE, 'cast' => 'element'],
 			'vignette' => ['textFixed', 'min' => 30, 'max' => 30, 'charset' => 'ascii', 'null' => TRUE, 'cast' => 'string'],
+			'category' => ['element32', 'work\ToolCategory', 'null' => TRUE, 'cast' => 'element'],
 			'stock' => ['int16', 'min' => 0, 'max' => NULL, 'null' => TRUE, 'cast' => 'int'],
 			'routineName' => ['text8', 'null' => TRUE, 'cast' => 'string'],
 			'routineValue' => ['json', 'null' => TRUE, 'cast' => 'array'],
@@ -66,13 +67,18 @@ class ToolModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'name', 'structure', 'action', 'vignette', 'stock', 'routineName', 'routineValue', 'phytoRefused', 'comment', 'status', 'createdAt'
+			'id', 'name', 'structure', 'action', 'vignette', 'category', 'stock', 'routineName', 'routineValue', 'phytoRefused', 'comment', 'status', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
 			'structure' => 'structure\Structure',
 			'action' => 'work\Action',
+			'category' => 'work\ToolCategory',
 		];
+
+		$this->indexConstraints = array_merge($this->indexConstraints, [
+			['category']
+		]);
 
 		$this->uniqueConstraints = array_merge($this->uniqueConstraints, [
 			['structure', 'name', 'status']
@@ -157,6 +163,10 @@ class ToolModel extends \ModuleModel {
 
 	public function whereVignette(...$data): ToolModel {
 		return $this->where('vignette', ...$data);
+	}
+
+	public function whereCategory(...$data): ToolModel {
+		return $this->where('category', ...$data);
 	}
 
 	public function whereStock(...$data): ToolModel {

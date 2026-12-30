@@ -39,6 +39,7 @@ class Menu extends MenuElement {
 				return (
 					Webpage::model()
 						->select('structure', 'status')
+						->whereWebsite($this['website'])
 						->get($eWebpage) and
 					$eWebpage->canWrite()
 				);

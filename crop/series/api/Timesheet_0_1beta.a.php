@@ -90,16 +90,32 @@ class Timesheet_0_1betaApi extends \ModuleApi {
 
 			$distribution = $data->body['distribution'] ?? 'fair';
 
+			$tasks = (array)$data->body['tasks'];
+
+			// Les mêmes refus que les autres écritures en lot, `Task_0_1betaApi::getBatch()`
+			$fw = new \FailWatch();
+
+			if($tasks === []) {
+				Task::fail('tasks.check');
+			} else if(count($tasks) > SeriesSetting::TASK_BATCH_LIMIT) {
+				Task::fail('tasks.tooMany');
+			}
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
 			// La sélection complète : writeByTasks() lit la série, la mise en culture et l'espèce de
 			// chaque intervention pour les reporter sur la ligne, et les clés de répartition pèsent sur
 			// la surface de la série.
 			$cTask = new TaskModel()
 				->select(Task::getSelection())
 				->whereStructure($data->eStructure)
-				->whereId('IN', (array)$data->body['tasks'])
+				->whereId('IN', $tasks)
 				->getCollection();
 
-			if($cTask->count() !== count((array)$data->body['tasks'])) {
+			$ids = $cTask->getIds();
+
+			// Une intervention envoyée deux fois reçoit une seule part : chaque valeur se juge seule, sans compter celles trouvées
+			if(array_any($tasks, fn(mixed $task): bool => (Task::model()->check('id', $task) === FALSE or in_array((int)$task, $ids, TRUE) === FALSE))) {
 				throw new \ApiException('Unknown task', 'unknown_task', 404);
 			}
 

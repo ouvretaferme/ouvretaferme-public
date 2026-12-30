@@ -67,6 +67,8 @@ Cashflow:
   fingerprint: ?text8(1, null) @collate(general) # Empreinte du libellé, cf. \thirdParty\ThirdPartyLib::fingerprint()
   isSuggestedMethodEdited: bool = FALSE # Le moyen suggéré a été choisi à la main : la déduction ne le remplace plus
   declined: bool = FALSE # Décochée à l'import du mois : l'écriture que l'historique propose n'est pas passée, l'opération reste à attribuer
+  importAccountNumber: ?text8(1, null) # Le compte choisi avant l'import du mois, à la place de celui de l'historique
+  importVatRate: ?decimal(5, 2, 0, 100) # Le taux de TVA choisi avec ce compte. NULL = celui du libellé, ou du compte
   apiOrder: ?int16(0, null)
   UNIQUE: [
     ["account", "fitid"]

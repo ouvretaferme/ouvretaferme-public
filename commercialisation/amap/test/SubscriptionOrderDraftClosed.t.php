@@ -114,7 +114,7 @@ class SubscriptionOrderDraftClosedTest extends SubscriptionFixtureTest {
 
 		$action = $this->executePageAction('amap/subscription:doUpdateOrder', $post + ['origin' => Contract::PRODUCER]);
 
-		$this->assertTrue($action instanceof \ViewAction, 'le producteur n\'enregistre pas la grille du brouillon pendant son délai ('.($action === NULL ? 'aucune action' : get_class($action)).')');
+		$this->assertTrue($action instanceof \ReloadAction, 'le producteur n\'enregistre pas la grille du brouillon pendant son délai ('.($action === NULL ? 'aucune action' : get_class($action)).')');
 		$this->assertEquals([
 			$eDistributionFirst['id'] => [$eProduct['id'] => 1.0],
 			$eDistributionSecond['id'] => [$eProduct['id'] => 3.0]

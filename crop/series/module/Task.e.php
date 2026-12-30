@@ -9,12 +9,13 @@ class Task extends TaskElement {
 			'plant' => ['name', 'fqn', 'vignette', 'seedsSafetyMargin', 'plantsSafetyMargin'],
 			'structure' => ['name'],
 			'cultivation' => ['startWeek', 'startAction', 'mainUnit', 'density', 'bunchWeight', 'unitWeight'],
+			'toolsUses' => fn(Task $e) => \work\ToolLib::getUses($e),
 			'cTool?' => fn($e) => fn() => \work\ToolLib::askCollection($e['tools'], $e['structure']),
 			'cProduct?' => fn($e) => fn() => \work\ToolLib::askCollection($e['products'], $e['structure']),
 			'cMethod?' => fn($e) => fn() => \work\MethodLib::askCollection($e['methods'], $e['structure']),
 			'variety' => ['name'],
 			'category' => ['fqn', 'name'],
-			'series' => ['name', 'structure', 'cycle', 'mode', 'season', 'status', 'area', 'areaTarget', 'length', 'lengthTarget', 'bedWidth', 'alleyWidth', 'use'],
+			'series' => ['name', 'structure', 'cycle', 'perennialStatus', 'mode', 'season', 'status', 'area', 'areaTarget', 'length', 'lengthTarget', 'bedWidth', 'alleyWidth', 'use'],
 			'action' => \work\ActionElement::getSelection(),
 			'repeat' => ['frequency', 'current', 'stop', 'completed'],
 			'delayed' => function(Task $e): bool {
@@ -115,16 +116,8 @@ class Task extends TaskElement {
 
 	}
 
-	public function notInSeries(): bool {
-		return $this['series']->empty();
-	}
-
 	public function isTodo(): bool {
 		return ($this['status'] === Task::TODO);
-	}
-
-	public function neverDone(): bool {
-		return ($this['doneWeek'] === NULL);
 	}
 
 	public function isDone(): bool {
@@ -273,20 +266,196 @@ class Task extends TaskElement {
 	}
 
 	/**
-	 * Le registre phytosanitaire date chaque application d'un produit au jour : un traitement qui en porte un
-	 * ne se fait pas à la semaine seule. Les autres interventions, et un traitement sans produit, si.
+	 * Une intervention faite d'une série clôturée reste faite tant que la série n'est pas rouverte : remise à faire,
+	 * elle sortirait du planning (`TaskLib::applyOpenSeries()`) sans que rien le dise (décidé le 2026-12-27).
+	 */
+	public function acceptTodo(): bool {
+
+		$this->expects(['series']);
+
+		return (
+			$this->isDone() and
+			($this['series']->empty() or $this['series']->isOpen())
+		);
+
+	}
+
+	/**
+	 * Le registre phytosanitaire date chaque application d'un produit au jour : un traitement ne se fait pas à la
+	 * semaine seule, puisqu'il ne se fait pas sans produit (`getDoneMissing()`). Les autres interventions, si.
 	 */
 	public function acceptDoneWithoutDay(): bool {
 
 		$this->expects([
 			'action' => ['fqn'],
-			'products',
 		]);
 
-		return (
-			$this['action']['fqn'] !== ACTION_TRAITEMENT or
-			$this['products'] === []
-		);
+		return $this['action']['fqn'] !== ACTION_TRAITEMENT;
+
+	}
+
+	/**
+	 * Ce qui manque à un traitement pour passer à fait, parmi `product`, `dose` et `area` : le registre
+	 * phytosanitaire exporte chaque application avec son produit, sa dose et sa surface traitée. La dose est celle
+	 * de l'intervention, la seule que l'export lit. La surface est celle de la série, placée : une série qui n'a que
+	 * sa surface prévue sort de l'export sans surface. Hors série, c'est celle que le traitement porte. Vide pour une
+	 * autre intervention. Le produit est un produit de traitement de la structure, un outil de routine `phyto`
+	 * (`\work\RoutineLib::list()`) : un engrais seul n'en est pas un.
+	 */
+	public function getDoneMissing(): array {
+
+		$this->expects([
+			'structure',
+			'action' => ['fqn'],
+			'products', 'treatment', 'series',
+		]);
+
+		if($this['action']['fqn'] !== ACTION_TRAITEMENT) {
+			return [];
+		}
+
+		$missing = [];
+
+		if(
+			$this['products'] === [] or
+			\work\ToolLib::filterProducts($this['structure'], 'phyto', $this['products']) === []
+		) {
+			$missing[] = 'product';
+		}
+
+		if($this['treatment'] === NULL or $this['treatment']['dose'] === NULL) {
+			$missing[] = 'dose';
+		}
+
+		if($this['series']->empty()) {
+			$area = $this->getTreatmentArea();
+		} else {
+			$this['series']->expects(['area']);
+			$area = $this['series']['area'];
+		}
+
+		if($area === NULL) {
+			$missing[] = 'area';
+		}
+
+		return $missing;
+
+	}
+
+	/**
+	 * Un traitement dont l'action est construite sans erreur : les étapes de `done` qui ne jugent qu'un traitement
+	 * le demandent, et laissent l'erreur de l'action dire la sienne.
+	 */
+	private function isTreatmentToCheck(\PropertyList $l): bool {
+
+		if($l->hasProperty('action')) {
+
+			if($l->isInvalid('action')) {
+				return FALSE;
+			}
+
+			$l->expectsBuilt('action');
+
+		} else {
+			$this->expects(['action' => ['fqn']]);
+		}
+
+		return $this['action']['fqn'] === ACTION_TRAITEMENT;
+
+	}
+
+	/**
+	 * Refuse un traitement fait à qui il manque ce que le registre phytosanitaire exporte (`getDoneMissing()`), sauf ce qui lui
+	 * manquait déjà en base.
+	 */
+	private function checkDoneComplete(\PropertyList $l): void {
+
+		$this->expects(['series']);
+
+		// La surface est celle de la série au moment de la coche, que l'élément a pu lire avant qu'elle change.
+		$eTaskChecked = new Task([
+			'structure' => $this['structure'],
+			'action' => $this['action'],
+			'products' => $this['products'],
+			'treatment' => $this['treatment'],
+			'series' => $this['series']->empty() ?
+				new Series() :
+				Series::model()
+					->select(['area'])
+					->whereId($this['series'])
+					->get()
+		]);
+
+		$missing = $eTaskChecked->getDoneMissing();
+
+		// Un produit choisi dans le catalogue, ou créé depuis la recherche, n'entre dans `products` qu'à
+		// l'enregistrement (étape `action` de `products`) : il compte déjà comme un produit appliqué.
+		if($l->hasProperty('products') and ($this['ePhytoNew']->notEmpty() or $this['eToolNew']->notEmpty())) {
+			$missing = array_values(array_diff($missing, ['product']));
+		}
+
+		if($missing === []) {
+			return;
+		}
+
+		// Un traitement déjà fait à cette semaine garde ce qu'il était : sa retouche passe tant qu'elle ne lui fait
+		// rien perdre. Une semaine changée demande tout, comme le jour.
+		$eTaskStored = $this->getDoneStored();
+
+		if($eTaskStored->notEmpty()) {
+
+			$missing = array_values(array_diff($missing, $eTaskStored->getDoneMissing()));
+
+			if($missing === []) {
+				return;
+			}
+
+		}
+
+		// Le refus se dit sur chaque rangée qui manque, le produit sous Produit, la dose et la surface sous
+		// Traitement, et non sous le jour qui fait du traitement une intervention faite.
+		$missingByWrapper = array_filter([
+			'products' => array_values(array_intersect($missing, ['product'])),
+			'treatment' => array_values(array_intersect($missing, ['dose', 'area'])),
+		]);
+
+		$wrapperLast = array_key_last($missingByWrapper);
+
+		foreach($missingByWrapper as $wrapper => $missingWrapper) {
+
+			$arguments = [$missingWrapper, $this['series']->notEmpty()];
+
+			if($wrapper === $wrapperLast) {
+				throw new \FailException('series\Task::done.treatmentIncomplete', $arguments, $wrapper);
+			}
+
+			Task::fail('done.treatmentIncomplete', $arguments, wrapper: $wrapper);
+
+		}
+
+	}
+
+	/**
+	 * L'intervention telle qu'elle est en base quand elle y est déjà faite à la semaine construite, vide sinon : ce
+	 * qu'elle était avant la retouche.
+	 */
+	private function getDoneStored(): Task {
+
+		if($this->exists() === FALSE) {
+			return new Task();
+		}
+
+		return new TaskModel()
+			->select([
+				'structure', 'doneDate',
+				'action' => ['fqn'],
+				'products', 'treatment',
+				'series' => ['area'],
+			])
+			->whereId($this['id'])
+			->whereStatus(Task::DONE)
+			->whereDoneWeek($this['doneWeek'])
+			->get();
 
 	}
 
@@ -298,6 +467,67 @@ class Task extends TaskElement {
 			$this->isTodo() and
 			$this['plannedWeek'] !== NULL and
 			($this['series']->empty() or $this['series']->isOpen())
+		);
+
+	}
+
+	/**
+	 * Un décalage mène à une semaine que la saison admet (`acceptSeason()`). Une intervention qui en est déjà sortie se
+	 * ramène en plusieurs décalages : chacun passe s'il va vers sa saison sans la dépasser.
+	 */
+	public function acceptIncrementSeason(string $week): bool {
+
+		$this->expects(['season', 'plannedWeek']);
+
+		return (
+			$this->acceptSeason($week) or
+			((week_year($week) < $this['season']) ? ($week >= $this['plannedWeek']) : ($week <= $this['plannedWeek']))
+		);
+
+	}
+
+	/**
+	 * Cochée à sa semaine prévue, comme dans la page de sa série, l'intervention serait faite cette semaine-là
+	 * (`TaskLib::getDoneSql()`) et sa saison l'admet.
+	 */
+	public function acceptDonePlanned(): bool {
+
+		$this->expects(['season', 'plannedWeek', 'timesheetStop']);
+
+		return (
+			$this['plannedWeek'] !== NULL and
+			$this['plannedWeek'] <= \Clock::week() and
+			($this['timesheetStop'] === NULL or toWeek($this['timesheetStop']) <= $this['plannedWeek']) and
+			$this->acceptSeason($this['plannedWeek'])
+		);
+
+	}
+
+	/**
+	 * La règle d'une série, que l'intervention soit prévue, faite ou récoltée : l'année de sa saison, la précédente ou la
+	 * suivante.
+	 */
+	public function acceptSeason(string $week): bool {
+
+		return (
+			$this['season'] === NULL or
+			abs(week_year($week) - $this['season']) <= 1
+		);
+
+	}
+
+	/**
+	 * La règle hors série, où aucune saison ne borne l'intervention : pas plus de cinq ans d'écart avec aujourd'hui.
+	 */
+	public function acceptInterval(string $week): bool {
+
+		$interval = 86400 * 365 * 5;
+
+		return (
+			$this['season'] !== NULL or (
+				$week > toDate(\Clock::timestamp() - $interval) and
+				$week < toDate(\Clock::timestamp() + $interval)
+			)
 		);
 
 	}
@@ -369,8 +599,18 @@ class Task extends TaskElement {
 	 * défaut la donnerait au `(float)` de PHP, qui lit « 6,5 » comme 6, « 1 000 » comme 1, « 1e400 » comme
 	 * INF, sans échec et avant le contrôle du schéma. `Filter::check('float')` refuserait « .5 » et « 6. »,
 	 * qu'un champ `number` poste.
+	 * L'écran poste la quantité en texte, un corps d'API en nombre JSON : rien d'autre n'est une quantité.
 	 */
-	private static function castDecimal(string &$value): bool {
+	private static function castDecimal(mixed &$value): bool {
+
+		if(is_int($value) or is_float($value)) {
+			$value = (float)$value;
+			return is_finite($value);
+		}
+
+		if(is_string($value) === FALSE) {
+			return FALSE;
+		}
 
 		$value = str_replace(',', '.', $value);
 
@@ -431,32 +671,10 @@ class Task extends TaskElement {
 
 			})
 			->addAfterCheck('season', function(): bool {
-
-				if($this['season'] === NULL) {
-					return TRUE;
-				}
-
-				return (
-					$this['plannedWeek'] === NULL or
-					abs(week_year($this['plannedWeek']) - $this['season']) <= 1
-				);
-
+				return ($this['plannedWeek'] === NULL or $this->acceptSeason($this['plannedWeek']));
 			})
 			->addAfterCheck('interval', function(): bool {
-
-				if($this['season'] !== NULL) {
-					return TRUE;
-				}
-
-				$interval = 86400 * 365 * 5;
-
-				return (
-					$this['plannedWeek'] === NULL or (
-						$this['plannedWeek'] > toDate(\Clock::timestamp() - $interval) and
-						$this['plannedWeek'] < toDate(\Clock::timestamp() + $interval)
-					)
-				);
-
+				return ($this['plannedWeek'] === NULL or $this->acceptInterval($this['plannedWeek']));
 			});
 
 		$l->property('done')
@@ -500,12 +718,33 @@ class Task extends TaskElement {
 
 			})
 			->addAfterCheck('season', function(): bool {
+				return $this->acceptSeason($this['doneWeek']);
+			})
+			->addAfterCheck('treatmentIncomplete', function(?array $done, \PropertyList $l): bool {
 
-				if($this['season'] === NULL) {
+				if($this->isTreatmentToCheck($l) === FALSE) {
 					return TRUE;
 				}
 
-				return abs(week_year($this['doneWeek']) - $this['season']) <= 1;
+				foreach(['products', 'treatment'] as $property) {
+
+					if($l->hasProperty($property)) {
+
+						if($l->isInvalid($property)) { // La propriété génère déjà une erreur
+							return TRUE;
+						}
+
+						$l->expectsBuilt($property);
+
+					} else {
+						$this->expects([$property]);
+					}
+
+				}
+
+				$this->checkDoneComplete($l);
+
+				return TRUE;
 
 			})
 			->addAfterCheck('treatmentDay', function(?array $done, \PropertyList $l): bool {
@@ -514,73 +753,22 @@ class Task extends TaskElement {
 					return TRUE;
 				}
 
-				if($l->hasProperty('action')) {
-					if($l->isInvalid('action')) { // L'action génère déjà une erreur
-						return TRUE;
-					}
-					$l->expectsBuilt('action');
-				} else {
-					$this->expects(['action' => ['fqn']]);
-				}
-
-				if($this['action']['fqn'] !== ACTION_TRAITEMENT) {
+				if($this->isTreatmentToCheck($l) === FALSE) {
 					return TRUE;
 				}
 
 				// Le formulaire de modification reposte la semaine à chaque enregistrement : un traitement déjà fait à cette
 				// semaine sans jour garde ce qu'il était, et le jour ne se demande que si l'on change sa semaine.
-				if($this->exists()) {
+				$eTaskStored = $this->getDoneStored();
 
-					$eTaskStored = new TaskModel()
-						->select(['doneWeek', 'doneDate'])
-						->whereId($this['id'])
-						->whereStatus(Task::DONE)
-						->get();
-
-					if(
-						$eTaskStored->notEmpty() and
-						$eTaskStored['doneDate'] === NULL and
-						$eTaskStored['doneWeek'] === $this['doneWeek']
-					) {
-						return TRUE;
-					}
-
-				}
-
-				// Un produit choisi dans le catalogue, ou créé depuis la recherche, n'entre dans `products` qu'à
-				// l'enregistrement (étape `action` de `products`) : il compte déjà comme un produit appliqué.
-				if($l->hasProperty('products')) {
-
-					if($l->isInvalid('products')) {
-						return TRUE;
-					}
-
-					$l->expectsBuilt('products');
-
-					if($this['ePhytoNew']->notEmpty() or $this['eToolNew']->notEmpty()) {
-						return FALSE;
-					}
-
-				} else {
-					$this->expects(['products']);
-				}
-
-				return $this->acceptDoneWithoutDay();
+				return (
+					$eTaskStored->notEmpty() and
+					$eTaskStored['doneDate'] === NULL
+				);
 
 			})
 			->addAfterCheck('interval', function(): bool {
-
-				if($this['season'] !== NULL) {
-					return TRUE;
-				}
-
-				$interval = 86400 * 365 * 5;
-
-				return (
-					$this['doneWeek'] > toDate(\Clock::timestamp() - $interval) and
-					$this['doneWeek'] < toDate(\Clock::timestamp() + $interval)
-				);
-
+				return $this->acceptInterval($this['doneWeek']);
 			});
 
 		$l->property('timeExpected')
@@ -597,14 +785,20 @@ class Task extends TaskElement {
 			});
 
 		$l->property('action')
+			->acceptStored(['usable'], [])
+			// À part de `usable`, dont la dispense laisserait passer une action non chargée, que la suite lit
+			->addAfterCheck('owned', function(\work\Action $eAction): bool {
+
+				$this->expects(['structure']);
+
+				return \work\ActionLib::canUse($eAction, $this['structure']);
+
+			})
 			->addAfterCheck('usable', function(\work\Action $eAction): bool {
 
-				$this->expects(['structure', 'category']);
+				$this->expects(['category']);
 
-				return (
-					\work\ActionLib::canUse($eAction, $this['structure']) and
-					in_array($this['category']['id'], $eAction['categories'])
-				);
+				return in_array($this['category']['id'], $eAction['categories']);
 
 			})
 			->addAfterCheck('harvest', function(\work\Action $eAction, \PropertyList $l): bool {
@@ -741,12 +935,13 @@ class Task extends TaskElement {
 						->exists($eSize)
 				);
 
-			});
+			})
+			->refuseReplaced();
 
 		// La ligne de récolte du panneau d'une intervention (liste `detail`) n'écrit qu'une quantité : nulle, ce
 		// que le cast fait aussi d'une valeur vide ou d'un champ non posté, elle n'ajouterait rien sans le dire.
 		$l->property('harvestMore')
-			->replaceCast(function(?string &$harvest): bool {
+			->replaceCast(function(mixed &$harvest): bool {
 
 				if($harvest === NULL or $harvest === '') {
 					$harvest = 0.0;
@@ -757,7 +952,14 @@ class Task extends TaskElement {
 
 			})
 			->addAfterCast('missing', function(float $harvest, \PropertyList $l): bool {
-				return ($l->for !== 'detail' or $harvest !== 0.0);
+
+				// Une récolte s'écrit au centième : un retrait plus petit ne retirerait rien. La saisie de la semaine peut
+				// compter en caisses, et ne s'arrondit qu'une fois en kilos.
+				return (
+					($l->for !== 'detail' or round($harvest, TaskLib::HARVEST_PRECISION) !== 0.0) and
+					($l->for === 'week' or $harvest >= 0.0 or round($harvest, TaskLib::HARVEST_PRECISION) < 0.0)
+				);
+
 			})
 			->addAfterCheck('negative', function(?float $harvest, \PropertyList $l): bool {
 
@@ -774,9 +976,11 @@ class Task extends TaskElement {
 					'harvest',
 				]);
 
+				$harvestExact = $this->exists() ? (TaskLib::getHarvestsExact(new \Collection([$this]))[$this['id']] ?? 0.0) : 0.0;
+
 				if(
 					$this['action']['fqn'] === ACTION_RECOLTE and
-					$this['harvest'] + $harvest >= 0
+					round($harvestExact + $harvest, TaskLib::HARVEST_PRECISION) >= 0.0
 				) {
 					$this['harvestMore'] = $harvest;
 					return TRUE;
@@ -787,7 +991,7 @@ class Task extends TaskElement {
 			});
 
 		$l->property('harvestDay')
-			->replaceCast(function(?string &$harvest): bool {
+			->replaceCast(function(mixed &$harvest): bool {
 
 				if($harvest === NULL or $harvest === '') {
 					$harvest = NULL;
@@ -831,7 +1035,8 @@ class Task extends TaskElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced(fn(?array $fertilizer, \PropertyList $l): array => \work\RoutineLib::filterFertilizer($l->input['fertilizer'], $fertilizer));
 
 		$l->property('treatment')
 			// Une valeur d'un autre type est refusée même hors d'un traitement, qui l'efface, sous la clé que
@@ -885,7 +1090,56 @@ class Task extends TaskElement {
 
 				return ($treatment['dose'] ?? NULL) !== NULL and ($treatment['unit'] ?? NULL) !== NULL;
 
+			})
+			->refuseReplaced(function(?array $treatment, \PropertyList $l): array {
+
+				if($l->isInvalid('action')) { // L'action génère déjà une erreur
+					throw new \PropertySuccess();
+				}
+
+				$isTreatment = ($this['action']['fqn'] === ACTION_TRAITEMENT);
+				$keys = ['dose', 'unit', 'water', $this['series']->empty() ? 'area' : 'part'];
+
+				// La route complète le corps d'un traitement qui change de produit : une clé vide, ou relue, reste admise
+				// quand l'intervention quitte cette action dans la même écriture.
+				return array_filter($l->input['treatment'], fn(mixed $value, int|string $key): bool => (
+					$value === '' or
+					($isTreatment and in_array($key, $keys, TRUE)) or
+					($this->exists() and \ModuleApi::isSameValue($value, $this['treatment'][$key] ?? NULL))
+				), ARRAY_FILTER_USE_BOTH);
+
 			});
+
+		// L'API modifie un traitement fait sans renvoyer `done`, dont l'étape `treatmentIncomplete` le juge. La dernière construite de
+		// ces trois propriétés le juge alors, sa valeur posée ; si l'une a été refusée, aucune ne juge.
+		foreach(['action', 'products', 'treatment'] as $property) {
+
+			$l->property($property)
+				->replaceEnd(function(mixed $value, \PropertyList $l): void {
+
+					if(
+						$l->origin !== 'api' or
+						$l->for !== 'update' or
+						$l->hasProperty('done') or
+						$this->isDone() === FALSE
+					) {
+						return;
+					}
+
+					// Une dose envoyée dont il ne reste rien a déjà son refus (`RoutineLib::checkTreatment()`)
+					if(($l->input['treatment']['dose'] ?? '') !== '' and $this['treatment'] === NULL) {
+						return;
+					}
+
+					$left = array_filter(['action', 'products', 'treatment'], fn(string $name): bool => $l->hasProperty($name) and $l->isBuilt($name) === FALSE);
+
+					if(count($left) === 1) {
+						$this->checkDoneComplete($l);
+					}
+
+				});
+
+		}
 
 		// Les compléments du registre phytosanitaire ne décrivent qu'un traitement.
 		foreach(['treatmentStart', 'treatmentStop', 'treatmentReentry', 'treatmentBbch'] as $property) {
@@ -909,7 +1163,8 @@ class Task extends TaskElement {
 
 					return TRUE;
 
-				});
+				})
+				->refuseReplaced();
 
 		}
 
@@ -994,6 +1249,9 @@ class Task extends TaskElement {
 
 							$this->expects(['doneWeek', 'plannedWeek']);
 
+							// Une récolte sans semaine prévue ni faite n'a que celle de ses quantités : la saison ne l'écarte pas
+							$week = $this['doneWeek'] ?? $this['plannedWeek'];
+
 							if(
 								$this['action']['fqn'] === ACTION_RECOLTE and
 								$eCultivation->notEmpty() and
@@ -1003,7 +1261,7 @@ class Task extends TaskElement {
 									->wherePlant($this['plant'])
 									->get($eCultivation) and
 								$eCultivation['series']->isOpen() and
-								abs(week_year($this['doneWeek'] ?? $this['plannedWeek']) - $eCultivation['series']['season']) <= 1
+								($week === NULL or abs(week_year($week) - $eCultivation['series']['season']) <= 1)
 							) {
 								$this['oldCultivation'] = $this['cultivation'];
 								return TRUE;
@@ -1079,6 +1337,15 @@ class Task extends TaskElement {
 
 			});
 
+		// Une seule référence écartée par l'étape `action` fait refuser la liste. Le corps se compare à lui-même sans cette
+		// référence, et non à la liste filtrée : un autre ordre, un doublon ou une ligne vide ne perdent rien.
+		foreach(['methods', 'tools'] as $property) {
+
+			$l->property($property)
+				->refuseReplaced(fn(array $references, \PropertyList $l): array => array_intersect((array)$l->input[$property], [...$references, '']));
+
+		}
+
 		$l->property('methods')
 			->addBeforeCast('type', fn(mixed $methods): bool => \sequence\FlowLib::isReferences($methods))
 			->addAfterCast('action', function(mixed &$methods, \PropertyList $l): bool {
@@ -1130,6 +1397,49 @@ class Task extends TaskElement {
 				}
 
 				return TRUE;
+
+			});
+
+		// Le retrait entre dans `tools`, et ne se construit donc jamais sans lui. Une intervention hors série n'a rien à
+		// retirer : rien ne dit ce qui y est en place.
+		$l->property('toolsRemoved')
+			->addBeforeCast('type', fn(mixed $toolsRemoved): bool => \sequence\FlowLib::isReferences($toolsRemoved))
+			->addAfterCast('series', function(?array &$toolsRemoved, \PropertyList $l): bool {
+
+				$l->skipIfNotBuilt('tools');
+
+				$this->expects(['structure', 'series']);
+
+				// Une intervention qui change de culture n'en prend la série qu'à l'écriture (TaskLib::prepareUpdate())
+				$eSeries = ($l->for === 'update' and $l->isBuilt('cultivation') and $this['cultivation']->notEmpty()) ?
+					$this['cultivation']['series'] :
+					$this['series'];
+
+				$toolsRemoved = $eSeries->empty() ? NULL : \work\ToolLib::applyRemoval($this, $eSeries, $toolsRemoved);
+
+				return TRUE;
+
+			});
+
+		$l->property('toolsQuantity')
+			->addBeforeCast('type', fn(mixed $toolsQuantity): bool => \work\ToolLib::isQuantities($toolsQuantity))
+			->addAfterCast('tools', function(?array &$toolsQuantity, \PropertyList $l): bool {
+
+				$l->skipIfNotBuilt('toolsRemoved');
+
+				$toolsQuantity = \work\ToolLib::filterQuantities($toolsQuantity, $this['tools']);
+
+				return TRUE;
+
+			})
+			->addAfterCheck('removed', function(?array $toolsQuantity): bool {
+
+				if(array_filter($this['toolsRemoved'] ?? [], fn(int $tool) => ($toolsQuantity[$tool] ?? NULL) === 0) === []) {
+					return TRUE;
+				}
+
+				// Le nombre refusé est celui d'un matériel à retirer, saisi dans son propre bloc
+				throw new \FailException('series\Task::toolsQuantity.removed', wrapper: 'toolsRemoved');
 
 			});
 
@@ -1212,6 +1522,26 @@ class Task extends TaskElement {
 
 				return TRUE;
 
+			})
+			->refuseReplaced(function(array $products, \PropertyList $l): array {
+
+				if($l->isInvalid('action')) { // L'action génère déjà une erreur
+					throw new \PropertySuccess();
+				}
+
+				$values = (array)$l->input['products'];
+				$value = array_first(array_diff($values, [''])) ?? '';
+
+				// Un produit du catalogue ou à créer se désigne sans identifiant, et l'étape `action` a déjà refusé une AMM inconnue
+				if(
+					\work\RoutineLib::getProductByAction($this['action']) === 'phyto' and
+					($value === 'new' or str_starts_with($value, 'amm-'))
+				) {
+					$products = [$value];
+				}
+
+				return array_intersect($values, [...$products, '']);
+
 			});
 
 		$l->property('plant')
@@ -1261,7 +1591,7 @@ class Task extends TaskElement {
 			});
 
 		$l->property('status')
-			->replaceCheck(function(string $status): bool {
+			->replaceCheck(function(?string $status): bool {
 
 				$this->expects(['status']);
 

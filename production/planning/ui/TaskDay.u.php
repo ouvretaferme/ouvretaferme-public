@@ -87,7 +87,7 @@ class TaskDayUi {
 					$uiTab->getSearch($eMember, cUser: $cUser),
 					$uiTab->getTaskDisplay($eMember).new TaskBatchUi()->getSelectButton().TaskCreateUi::getButton($eStructure, 'taskDay', $week, $canCreateByStatus),
 					start: $period,
-					searchWithStart: TRUE
+					searchWithStart: TRUE, wide: TRUE
 				));
 
 				$h .= $uiTab->getSearchEmpty();
@@ -131,7 +131,7 @@ class TaskDayUi {
 	 * par-dessus eux (maquette navigable, `centrerJourApresAssigner()`) : la flèche le referme.
 	 *
 	 * Sur un écran sans aucune intervention (`$empty`), le corps se tait : l'état vide de l'écran est le seul
-	 * message, et huit états vides de même poids en dessous le noieraient, « Tout est posé sur un jour » le
+	 * message, et huit états vides de même poids en dessous le noieraient, « Toutes les interventions ont un jour » le
 	 * contredisant même (R-Retours-0410, point 18, décision). La tête reste, avec « J'ai aussi
 	 * fait » sur un jour passé. « Sans jour » reste aussi, vide : `PlanningTaskDay.size()` lit sa largeur.
 	 *
@@ -152,7 +152,7 @@ class TaskDayUi {
 
 				if($date === NULL) {
 
-					$title .= '<h4>'.s("Non défini").' '.\main\DesignUi::getCounter($column['todo'], class: 'planning-day-none-count').'</h4>';
+					$title .= '<h4>'.s("Sans jour").' '.\main\DesignUi::getCounter($column['todo'], class: 'planning-day-none-count').'</h4>';
 					$title .= '<div class="util-annotation">'.s("Semaine {value}", week_number($week)).'</div>';
 
 				} else {
@@ -333,14 +333,14 @@ class TaskDayUi {
 	protected function getEmpty(array $column, bool $past): string {
 
 		if($column['hidden']) {
-			return s("Rien ne reste à montrer");
+			return s("Les interventions faites sont masquées");
 		}
 
 		if($column['date'] === NULL) {
-			return s("Tout est posé sur un jour");
+			return s("Toutes les interventions ont un jour");
 		}
 
-		return $past ? s("Rien ce jour-là") : s("Rien de posé");
+		return $past ? s("Aucune intervention") : s("Rien de prévu");
 
 	}
 

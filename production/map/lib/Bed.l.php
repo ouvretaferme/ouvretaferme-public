@@ -3,6 +3,9 @@ namespace map;
 
 class BedLib extends BedCrud {
 
+	/** Dans « Modifier des planches », la saison laissée à chacune quand elles n'ont pas la même. */
+	const string SEASON_MIXED = 'mixed';
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['plot', 'name', 'length', 'width', 'alleyWidth'];
 	}
@@ -38,18 +41,66 @@ class BedLib extends BedCrud {
 	}
 
 	/**
-	 * Les dimensions communes aux planches, qui préremplissent « Modifier des planches » : une dimension qui diffère d'une planche à
-	 * l'autre reste vide et se nomme dans `propertiesMixed`, et la surface n'est commune que si la longueur et la largeur le sont.
+	 * Les saisons que « Modifier des planches » change : celles qui s'écartent de l'ouverture du formulaire. Une saison laissée telle
+	 * quelle garde la valeur de chaque planche, et changer le début ne touche pas la fin. Rien de modifié, rien à enregistrer.
+	 */
+	public static function getPropertiesUpdateSeason(Bed $eBedSeason, array $input): array {
+
+		$eBedSeason->expects(['seasonFirst', 'seasonLast', 'propertiesMixed']);
+
+		$properties = array_values(array_filter(['seasonFirst', 'seasonLast'], function(string $property) use($eBedSeason, $input) {
+
+			$opened = in_array($property, $eBedSeason['propertiesMixed']) ? self::SEASON_MIXED : (string)$eBedSeason[$property];
+
+			return ($input[$property] ?? $opened) !== $opened;
+
+		}));
+
+		if($properties === []) {
+			Bed::fail('season.empty');
+		}
+
+		return $properties;
+
+	}
+
+	/** Les saisons communes aux planches, qui préremplissent « Modifier des planches » comme les dimensions (`getSizeCommon()`). */
+	public static function getSeasonCommon(Plot $ePlot, \Collection $cBed): Bed {
+
+		$ePlot->expects(['structure', 'zone']);
+
+		return self::getCommon($cBed, ['seasonFirst', 'seasonLast'])->merge([
+			'plot' => $ePlot,
+			'zone' => $ePlot['zone'],
+			'structure' => $ePlot['structure']
+		]);
+
+	}
+
+	/**
+	 * Les dimensions communes aux planches, qui préremplissent « Modifier des planches » : la surface n'est commune que si la
+	 * longueur et la largeur le sont.
 	 */
 	public static function getSizeCommon(\Collection $cBed): Bed {
+
+		$eBed = self::getCommon($cBed, ['length', 'width', 'alleyWidth']);
+
+		$eBed['area'] = ($eBed['length'] !== NULL and $eBed['width'] !== NULL) ? $eBed['length'] * $eBed['width'] / 100 : 0;
+
+		return $eBed;
+
+	}
+
+	/** Les valeurs communes aux planches : celle qui diffère d'une planche à l'autre reste vide et se nomme dans `propertiesMixed`. */
+	private static function getCommon(\Collection $cBed, array $properties): Bed {
 
 		$eBed = new Bed([
 			'propertiesMixed' => []
 		]);
 
-		foreach(['length', 'width', 'alleyWidth'] as $property) {
+		foreach($properties as $property) {
 
-			// getColumn() saute les valeurs nulles, alors qu'une dimension vide sur une seule planche les distingue des autres
+			// getColumn() saute les valeurs nulles, alors qu'une valeur vide sur une seule planche les distingue des autres
 			$values = [];
 
 			foreach($cBed as $eBedSelected) {
@@ -66,8 +117,6 @@ class BedLib extends BedCrud {
 			}
 
 		}
-
-		$eBed['area'] = ($eBed['length'] !== NULL and $eBed['width'] !== NULL) ? $eBed['length'] * $eBed['width'] / 100 : 0;
 
 		return $eBed;
 
@@ -224,7 +273,7 @@ class BedLib extends BedCrud {
 		// On vérifie que toutes les planches appartiennent bien au jardin, et qu'aucune n'est la planche de remplissage d'un jardin ou
 		// d'une parcelle : elle n'a pas de dimensions, et aucune liste ne la propose
 		Bed::model()
-			->select(['structure', 'plot', 'name', 'length', 'width', 'alleyWidth'])
+			->select(['structure', 'plot', 'name', 'length', 'width', 'alleyWidth', 'seasonFirst', 'seasonLast'])
 			->whereStatus(Bed::ACTIVE)
 			->whereZoneFill(FALSE)
 			->wherePlotFill(FALSE)
@@ -277,6 +326,22 @@ class BedLib extends BedCrud {
 			->whereStatus(Bed::ACTIVE)
 			->getCollection(index: 'id')
 			->sort('name', natural: TRUE);
+
+	}
+
+	/**
+	 * La planche que cette première ou cette dernière saison de la parcelle ou du jardin laisserait hors d'eux, comme
+	 * PlotLib::getOutside(). Celle qui remplit son jardin ne compte pas, elle en suit les saisons.
+	 */
+	public static function getOutside(Zone|Plot $eElementParent, string $property, int $season): Bed {
+
+		return SeasonLib::whereOutside(Bed::model(), $property, $season, $eElementParent['seasonFirst'])
+			->select(['id', 'name', 'seasonFirst', 'seasonLast', 'plot' => ['name', 'mode', 'zoneFill']])
+			->whereZone($eElementParent, if: $eElementParent instanceof Zone)
+			->wherePlot($eElementParent, if: $eElementParent instanceof Plot)
+			->wherePlotFill(FALSE)
+			->whereStatus(Bed::ACTIVE)
+			->get();
 
 	}
 
@@ -371,6 +436,86 @@ class BedLib extends BedCrud {
 		$e['zone'] = $e['plot']['zone'];
 		$e['structure'] = $e['plot']['structure'];
 
+		$e->add([
+			'seasonFirst' => NULL,
+			'seasonLast' => NULL
+		]);
+
+		SeasonLib::bound($e, self::getPlotSeasons($e['plot']));
+
+	}
+
+	// Relues en base quand le jardin de l'appelant ne les porte pas : celui qui vient d'être créé les porte déjà en base
+	private static function getPlotSeasons(Plot $ePlot): Plot {
+
+		if($ePlot->offsetExists('seasonFirst') and $ePlot->offsetExists('seasonLast')) {
+			return $ePlot;
+		}
+
+		return Plot::model()
+			->select(['seasonFirst', 'seasonLast'])
+			->whereId($ePlot)
+			->get();
+
+	}
+
+	// Après un changement de jardin ou de saisons, chaque planche reprend les bornes de son jardin
+	private static function boundToPlot(\Collection $c): void {
+
+		$cBed = Bed::model()
+			->select(['id', 'seasonFirst', 'seasonLast', 'plot' => ['seasonFirst', 'seasonLast']])
+			->whereId('IN', $c)
+			->getCollection();
+
+		foreach($cBed as $eBed) {
+
+			$values = SeasonLib::bound($eBed, $eBed['plot']);
+
+			if($values !== []) {
+				Bed::model()->update($eBed, $values);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une planche qui change de jardin garde au moins une saison dans le nouveau, sans quoi elle ne serait plus sur aucun plan. Jugé
+	 * ici, où passent « Déplacer » et l'API, qui peuvent n'envoyer que le jardin. Des saisons envoyées avec lui remplacent celles de
+	 * la planche, et Bed::properties() les a jugées.
+	 */
+	private static function acceptPlot(\Collection $c, \Element $e, array $properties): bool {
+
+		if(
+			in_array('plot', $properties) === FALSE or
+			array_intersect(['seasonFirst', 'seasonLast'], $properties) !== []
+		) {
+			return TRUE;
+		}
+
+		$ePlot = self::getPlotSeasons($e['plot']);
+
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+
+			if($ePlot[$property] === NULL) {
+				continue;
+			}
+
+			$eBed = SeasonLib::whereOutside(Bed::model(), $property, $ePlot[$property], NULL)
+				->select(['name', 'seasonFirst', 'seasonLast'])
+				->whereId('IN', $c)
+				->wherePlot('!=', $e['plot'])
+				->get();
+
+			if($eBed->notEmpty()) {
+				Bed::fail('plot.'.$property, ['eBed' => $eBed]);
+				return FALSE;
+			}
+
+		}
+
+		return TRUE;
+
 	}
 
 	public static function updatePlotCollection(\Collection $c, Bed $e): void {
@@ -396,13 +541,47 @@ class BedLib extends BedCrud {
 
 	}
 
+	/**
+	 * La saison changée se juge avec l'autre saison de chaque planche, qui peut différer de l'une à l'autre : une planche qui
+	 * finirait avant de commencer ne serait plus sur aucun plan.
+	 */
+	public static function updateSeasonCollection(\Collection $c, Bed $e, array $properties): void {
+
+		foreach($c as $eBed) {
+
+			$seasonFirst = in_array('seasonFirst', $properties) ? $e['seasonFirst'] : $eBed['seasonFirst'];
+			$seasonLast = in_array('seasonLast', $properties) ? $e['seasonLast'] : $eBed['seasonLast'];
+
+			if(
+				$seasonFirst !== NULL and
+				$seasonLast !== NULL and
+				$seasonFirst > $seasonLast
+			) {
+				Bed::fail(in_array('seasonFirst', $properties) ? 'seasonFirst.bed' : 'seasonLast.bed', ['eBed' => $eBed]);
+				return;
+			}
+
+		}
+
+		self::updateCollection($c, $e, $properties);
+
+	}
+
 	public static function updateCollection(\Collection $c, \Element $e, array $properties): void {
+
+		if(self::acceptPlot($c, $e, $properties) === FALSE) {
+			return;
+		}
 
 		self::prepareUpdate($e, $properties);
 
 		Bed::model()->beginTransaction();
 
 		parent::updateCollection($c, $e, $properties);
+
+		if(array_intersect(['plot', 'seasonFirst', 'seasonLast'], $properties) !== []) {
+			self::boundToPlot($c);
+		}
 
 		if(in_array('plot', $properties)) {
 
@@ -424,11 +603,19 @@ class BedLib extends BedCrud {
 
 	public static function update(Bed $e, array $properties = []): void {
 
+		if(self::acceptPlot(new \Collection([$e]), $e, $properties) === FALSE) {
+			return;
+		}
+
 		self::prepareUpdate($e, $properties);
 
 		Bed::model()->beginTransaction();
 
 		parent::update($e, $properties);
+
+		if(array_intersect(['plot', 'seasonFirst', 'seasonLast'], $properties) !== []) {
+			self::boundToPlot(new \Collection([$e]));
+		}
 
 		if(in_array('plot', $properties)) {
 
@@ -485,9 +672,20 @@ class BedLib extends BedCrud {
 
 		$e->expects(['id', 'structure']);
 
+		// L'usage se lit en lecture verrouillante dans la transaction qui supprime : une série posée entre la lecture
+		// et l'écriture garderait sa place sur une planche effacée, et une lecture simple rendrait l'instantané de la transaction de
+		// l'appelant (décidé le 2026-12-18)
+		Bed::model()->beginTransaction();
+
+		if(Bed::model()->reloadForUpdate($e, ['structure']) === FALSE) {
+			Bed::model()->commit();
+			return;
+		}
+
 		if(\series\Place::model()
 				->whereStructure($e['structure'])
 				->whereBed($e)
+				->option('for-update')
 				->exists()) {
 
 			Bed::model()->update($e, [
@@ -496,17 +694,15 @@ class BedLib extends BedCrud {
 
 		} else {
 
-			Bed::model()->beginTransaction();
-
 			DrawLib::deleteByBed($e);
 
 			Bed::model()
 				->wherePlotFill(FALSE)
 				->delete($e);
 
-			Bed::model()->commit();
-
 		}
+
+		Bed::model()->commit();
 
 	}
 
@@ -670,6 +866,114 @@ class BedLib extends BedCrud {
 
 		\series\Place::model()->beginTransaction();
 
+		// L'échange emporte tous les emplacements des deux planches, et l'assolement d'une série clôturée ne se modifie
+		// plus (décidé le 2026-12-17). La garde vit ici, seul écrivain de l'échange, que deux routes appellent
+		// (`series/place:doSwapBed`, `map/bed:doSwapSeries`), et se lit sous verrou : une clôture concurrente attend
+		$closed = \series\Place::model()
+			->join(\series\Series::model(), 'm1.series = m2.id')
+			->where('m1.structure', $e1['structure'])
+			->where('m1.season', $season)
+			->where('m1.bed', 'IN', [$e1['id'], $e2['id']])
+			->where('m2.status', \series\Series::CLOSED)
+			->option('for-update')
+			->exists();
+
+		if($closed) {
+
+			// Rien n'est écrit : la transaction se ferme sans rollBack(), qui viderait aussi celle de l'appelant
+			\series\Place::model()->commit();
+
+			\Fail::log('series\Series::closed');
+			return;
+
+		}
+
+		// Une planche supprimée sort du plan (`PlotLib`, planches actives) : les séries qu'elle recevrait ne se
+		// reprendraient plus par l'écran. Le statut se lit sous verrou, comme `delete()` le pose
+		$cBedActive = Bed::model()
+			->select(['id', 'name', 'length', 'width', 'area'])
+			->whereId('IN', [$e1['id'], $e2['id']])
+			->whereStructure($e1['structure'])
+			->whereStatus(Bed::ACTIVE)
+			->option('for-update')
+			->getCollection(index: 'id');
+
+		if($cBedActive->count() !== 2) {
+
+			\series\Place::model()->commit();
+
+			\Fail::log('series\Place::bedsCheck');
+			return;
+
+		}
+
+		// Une série en planches garde sa longueur et prend la largeur de la planche qu'elle reçoit, une série en surface
+		// libre garde sa surface. L'échange respecte donc les bornes que `PlaceLib::buildFromBeds()` pose au choix des
+		// planches : au-delà, le plan compterait plus que la planche ne porte
+		$cPlace = \series\Place::model()
+			->select([
+				'id', 'bed', 'length', 'width', 'area',
+				'series' => ['name', 'use', 'alleyWidth', 'area']
+			])
+			->whereStructure($e1['structure'])
+			->whereSeason($season)
+			->whereBed('IN', [$e1['id'], $e2['id']])
+			->whereSeries('!=', NULL)
+			->getCollection();
+
+		$cPlaceResized = new \Collection();
+		$cSeriesResized = new \Collection();
+
+		// La surface que l'échange donne à chaque série, dont une peut occuper les deux planches
+		$areas = [];
+
+		foreach($cPlace as $ePlace) {
+
+			$eBedTarget = $cBedActive[$ePlace['bed']->is($e1) ? $e2['id'] : $e1['id']];
+
+			$isExceeded = match($ePlace['series']['use']) {
+				\series\Series::BED => ($eBedTarget['length'] !== NULL and $ePlace['length'] > $eBedTarget['length']),
+				\series\Series::BLOCK => ($eBedTarget['area'] !== NULL and $ePlace['area'] > $eBedTarget['area'])
+			};
+
+			if($isExceeded) {
+
+				\series\Place::model()->commit();
+
+				\Fail::log('series\Place::bedsSwap', [$ePlace['series'], $eBedTarget]);
+				return;
+
+			}
+
+			$eSeries = $ePlace['series'];
+
+			if(
+				$eSeries['use'] === \series\Series::BED and
+				$eBedTarget['width'] !== NULL and
+				$ePlace['width'] !== $eBedTarget['width']
+			) {
+
+				$areas[$eSeries['id']] ??= $eSeries['area'];
+				$areas[$eSeries['id']] += $ePlace['length'] * ($eBedTarget['width'] - $ePlace['width']) / 100;
+
+				$ePlace['width'] = $eBedTarget['width'];
+
+				$cPlaceResized[] = $ePlace;
+				$cSeriesResized[$eSeries['id']] = $eSeries;
+
+			}
+
+		}
+
+		if($areas !== [] and max($areas) > \series\Series::getAreaMax()) {
+
+			\series\Place::model()->commit();
+
+			\Fail::log('series\Place::areaTotal');
+			return;
+
+		}
+
 		$affectedTmp = \series\Place::model()
 			->whereStructure($e1['structure'])
 			->whereSeason($season)
@@ -700,6 +1004,14 @@ class BedLib extends BedCrud {
 					'zone' => $e2['zone']
 				]);
 
+		}
+
+		foreach($cPlaceResized as $ePlace) {
+			\series\PlaceLib::update($ePlace, ['width']);
+		}
+
+		foreach($cSeriesResized as $eSeries) {
+			\series\PlaceLib::recalculateAreaBySeries($eSeries);
 		}
 
 		\series\Place::model()->commit();

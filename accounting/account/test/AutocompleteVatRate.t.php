@@ -94,6 +94,51 @@ class AutocompleteVatRateTest extends AccountingTest {
 
 	}
 
+	/**
+	 * Une amende et un gain de change ne sont le prix d'aucune opération (article 256 du CGI, I) : reliés à un compte de
+	 * TVA, comme au plan des associations, ils ne proposent plus son taux. Le 658 voisin, lui, le propose toujours.
+	 */
+	public function testPenaltyAndExchangeGainProposeNoVat(): void {
+
+		foreach(['6582' => '44566', '766' => '44571'] as $class => $vatClass) {
+
+			$autocomplete = $this->autocomplete((string)$class, $vatClass, 20.0);
+
+			$this->assertEquals(\journal\Operation::VAT_HC, $autocomplete['vatRule'], $class.' propose « Hors champ »');
+			$this->assertEquals(0.0, (float)$autocomplete['vatRate'], $class.' ne propose pas le taux de son compte de TVA');
+
+		}
+
+		$autocomplete = $this->autocomplete('6581', '44566', 20.0);
+
+		$this->assertEquals(\journal\Operation::VAT_STD_DEDUCTIBLE, $autocomplete['vatRule'], '6581 reste « Avec TVA (déductible) »');
+		$this->assertEquals(20.0, (float)$autocomplete['vatRate'], 'et garde son taux');
+
+	}
+
+	/**
+	 * Une redevance perçue est taxable (article 256 du CGI, IV, 1°), la location d'un coffre aussi
+	 * (BOI-TVA-SECT-50-10-20) : chacune sort de la règle de sa racine, que ses voisins gardent.
+	 */
+	public function testRoyaltyAndSafeRentalProposeVat(): void {
+
+		foreach([
+			['751', '44571', \journal\Operation::VAT_STD_COLLECTED, 20.0],
+			['7511', '44571', \journal\Operation::VAT_STD_COLLECTED, 20.0],
+			['758', '44571', \journal\Operation::VAT_HC, 0.0],
+			['6276', '44566', \journal\Operation::VAT_STD_DEDUCTIBLE, 20.0],
+			['6278', '44566', \journal\Operation::VAT_0, 0.0],
+		] as [$class, $vatClass, $vatRule, $vatRate]) {
+
+			$autocomplete = $this->autocomplete($class, $vatClass, 20.0);
+
+			$this->assertEquals($vatRule, $autocomplete['vatRule'], $class.' : la règle proposée');
+			$this->assertEquals($vatRate, (float)$autocomplete['vatRate'], $class.' : le taux proposé');
+
+		}
+
+	}
+
 	public function testVatAccountRateIsUnchanged(): void {
 
 		$autocomplete = $this->autocomplete('6063', '44566', 5.5);

@@ -14,8 +14,7 @@ namespace amap;
  * en plus l'annonce de la boutique (`shop-share`), qui n'est pas celle que ce test tient.
  *
  * Décor : `AmapFixtureTest`, invitation fabriquée comme dans `Producer.t.php`. Isolation : une
- * transaction par méthode, annulée en `tearDown()` ; l'acceptation réussit, donc aucun `rollBack()`
- * interne n'emporte celle du test.
+ * transaction par méthode, annulée en `tearDown()`.
  *
  * Lancement : dev/test package=amap file=NotificationMemberJoined
  */
@@ -69,6 +68,8 @@ class NotificationMemberJoinedTest extends AmapFixtureTest {
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
+
+		self::lockDecor();
 
 		$eStructureAmap = $this->getStructure($this->amap);
 

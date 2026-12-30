@@ -1,7 +1,7 @@
 /**
- * Le calque « Parcelles et jardins » de la scène : le contour de chaque parcelle en trait continu, celui de chaque jardin
- * tracé en tirets plus pâles, posés sur le sol et drapés sur le relief. Un jardin sans tracé occupe sa parcelle et n'a pas de trait
- * à lui. Ce sont des lignes, que la scène dessine sans aucun triangle : le calque ne pèse rien sur le plafond du décor.
+ * Le calque « Parcelles et jardins » de la scène : le contour de chaque parcelle en trait continu, celui de chaque jardin tracé en
+ * tirets plus fins, posés sur le sol et drapés sur le relief (`MapSceneStroke`). Un jardin sans tracé occupe sa parcelle et n'a pas de
+ * trait à lui, et un jardin tracé au bord de sa parcelle lui laisse ce bord.
  *
  * Le calque est éteint tant que l'utilisateur ne l'a pas allumé sur cette structure. Le montrer ou le masquer ne remonte pas la
  * scène, à la différence du relief : la semaine montrée reste.
@@ -10,48 +10,26 @@ class MapSceneLimits {
 
 	static STORAGE = 'map-scene-limits-shown-';
 
-	// Au-dessus du dessus des planches (`MapScene.BED_BASE` + `MapScene.BED_HEIGHT`), qui couvriraient le trait d'un jardin à leur bord
-	static LIFT = .06;
-
-	static DASH = 1;
-	static GAP = .5;
-
 	/**
 	 * `ground(positions, a, b, lift)` pose une droite du plan sur le sol, coupée aux triangles du relief (`MapSceneDecor.groundLine()`).
 	 */
 	constructor({ THREE, geometry, ground, parent }) {
 
 		this.THREE = THREE;
-		this.geometry = geometry;
 		this.ground = ground;
 		this.toggle = null;
+		this.stale = true;
 
-		this.outlines = {
-			zone: [...geometry.zones.values()],
-			plot: [...geometry.plots.values()].filter(({ drawn }) => drawn).map(({ points }) => points)
-		};
+		this.rings = [
+			...[...geometry.zones.values()].map(points => ({ look: MapSceneStroke.ZONE, points })),
+			...[...geometry.plots.values()].filter(({ drawn }) => drawn).map(({ points }) => ({ look: MapSceneStroke.PLOT, points }))
+		];
 
-		this.materials = {
-			zone: new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: .9, depthWrite: false }),
-			plot: new THREE.LineDashedMaterial({ color: '#ffffff', transparent: true, opacity: .8, depthWrite: false, dashSize: MapSceneLimits.DASH, gapSize: MapSceneLimits.GAP })
-		};
+		this.material = MapSceneStroke.material(THREE, MapSceneStroke.LIGHT, MapSceneStroke.DARK);
+		this.mesh = MapSceneStroke.mesh(THREE, this.material, 4);
+		this.mesh.visible = false;
 
-		this.lines = {
-			zone: new THREE.LineSegments(new THREE.BufferGeometry(), this.materials.zone),
-			plot: new THREE.LineSegments(new THREE.BufferGeometry(), this.materials.plot)
-		};
-
-		this.group = new THREE.Group();
-		this.group.visible = false;
-
-		Object.values(this.lines).forEach(line => {
-			line.frustumCulled = false;
-			this.group.add(line);
-		});
-
-		parent.add(this.group);
-
-		this.draw();
+		parent.add(this.mesh);
 
 	}
 
@@ -89,7 +67,7 @@ class MapSceneLimits {
 	}
 
 	/**
-	 * La ligne de la carte des calques, toute la ligne valant interrupteur, comme celle des séries.
+	 * La ligne de la carte des calques, toute la ligne valant interrupteur, comme celle du relief.
 	 */
 	attach(container) {
 
@@ -99,7 +77,7 @@ class MapSceneLimits {
 		this.show(MapSceneLimits.shown(container));
 
 		row.addEventListener('click', () => {
-			const shown = (this.group.visible === false);
+			const shown = (this.mesh.visible === false);
 			MapSceneLimits.remember(container, shown);
 			this.show(shown);
 		});
@@ -108,45 +86,35 @@ class MapSceneLimits {
 
 	show(shown) {
 
-		this.group.visible = shown;
+		this.mesh.visible = shown;
+
+		if(shown && this.stale) {
+			this.draw();
+		}
+
 		this.toggle.classList.toggle('field-switch-on', shown);
 		this.toggle.classList.toggle('field-switch-off', shown === false);
 
 	}
 
 	/**
-	 * Le tracé, refait en entier quand un creux de mare change le sol (`MapSceneRelief.carve()`) : quelques centaines de segments,
-	 * moins que ce que coûterait de trouver ceux que le creux touche.
+	 * Le tracé, refait en entier quand un creux de mare change le sol (`MapSceneRelief.carve()`). Éteint, il attend d'être allumé : un
+	 * calque qu'on ne regarde pas ne coute rien.
 	 */
 	draw() {
 
-		for(const [kind, outlines] of Object.entries(this.outlines)) {
+		this.stale = (this.mesh.visible === false);
 
-			const positions = [];
-
-			for(const points of outlines) {
-				points.forEach((a, i) => this.ground(positions, a, points[(i + 1) % points.length], MapSceneLimits.LIFT));
-			}
-
-			const line = this.lines[kind];
-
-			line.geometry.dispose();
-			line.geometry = MapSceneDecor.lineGeometry(this.THREE, positions);
-
-			// Les tirets se comptent le long de chaque segment, d'où un pas qui repart à chaque coupe du relief : sans coupe, le
-			// côté d'un jardin garde un tiret régulier
-			if(kind === 'plot') {
-				line.computeLineDistances();
-			}
-
+		if(this.stale === false) {
+			MapSceneStroke.draw(this.THREE, this.mesh, this.rings, this.ground);
 		}
 
 	}
 
 	dispose() {
 
-		Object.values(this.lines).forEach(line => line.geometry.dispose());
-		Object.values(this.materials).forEach(material => material.dispose());
+		this.mesh.geometry.dispose();
+		this.material.dispose();
 
 	}
 

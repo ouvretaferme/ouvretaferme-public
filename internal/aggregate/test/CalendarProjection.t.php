@@ -269,6 +269,50 @@ class CalendarProjectionTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * Des aromatiques du référentiel que personne ne met dans un panier n'entrent pas au calendrier, bien que leur usage
+	 * les y ferait entrer. Le basilic, du même usage, y entre.
+	 */
+	public function testPlantsLeftOut(): void {
+
+		$fqns = ['alchemille', 'armoise', 'echinacee', 'guimauve', 'mauve', 'millepertuis'];
+
+		$fqnsAromatic = \reference\Plant::model()
+			->whereFqn('IN', [...$fqns, 'basilic'])
+			->whereUsageAromatic(TRUE)
+			->getColumn('fqn');
+
+		sort($fqnsAromatic);
+
+		if($this->assertDecorPresent($fqnsAromatic === ['alchemille', 'armoise', 'basilic', 'echinacee', 'guimauve', 'mauve', 'millepertuis'], 'les six aromatiques écartées et le basilic au référentiel') === FALSE) {
+			return;
+		}
+
+		$fqnsRead = $this->invoke('getPlants')->getColumn('fqn');
+
+		$this->assertTrue(in_array('basilic', $fqnsRead, TRUE), 'le basilic entre');
+		$this->assertEquals([], array_values(array_intersect($fqns, $fqnsRead)), 'aucune des six n\'entre');
+
+	}
+
+	/** Parmi les espèces du 2026-12-29, celles qu'un panier livre entrent, et ni les fleurs, ni le tabac, ni les douze que le calendrier écarte. */
+	public function testThePlantsOfTheLastBatch(): void {
+
+		$script = require LIME_DIRECTORY.'/migration/2026-12-29-bibliotheque-especes-suite.php';
+
+		// Le script peut ne pas être joué sur cette base
+		\plant\PlantReferenceLib::createFamilies($script::FAMILIES, TRUE);
+		\plant\PlantReferenceLib::createPlants(\plant\PlantReferenceLib::SPECIES_MORE, TRUE);
+
+		$fqns = array_intersect($this->invoke('getPlants')->getColumn('fqn'), array_keys(\plant\PlantReferenceLib::SPECIES_MORE));
+		sort($fqns);
+
+		$this->assertEquals([
+			'ail-des-ours', 'amelanchier', 'baselle', 'citronnelle', 'crosne', 'laurier', 'lentille', 'persil-tubereux', 'tetragone', 'verveine-citronnee',
+		], $fqns);
+
+	}
+
+	/**
 	 * Une base qui ne se lit pas n'arrête pas la nuit : ses semaines manquent, un avertissement la nomme, et la
 	 * structure suivante se lit. La structure qui lève n'a pas de base de structure : elle se pose dans
 	 * la transaction, par le modèle et non par `StructureLib::create()`, qui ouvrirait sa base par un DDL validant la

@@ -6,7 +6,8 @@ namespace town;
  * sous node sur les fichiers servis et sur les deux paires cuites, avec three : le geste qu'un clic arme et que la première
  * image qui suit date, la fin de chaque geste là où il a commencé, le clic de la scène qui joue un geste sans ouvrir de fiche
  * sauf pour le cochon, rien qui bouge sous `prefers-reduced-motion`, les hirondelles d'avril à septembre, la grenouille qui
- * attend sa mare, et le cochon qui saute sans sa racine.
+ * attend sa mare, le cochon qui saute sans sa racine, et ce qui porte chaque animal : des poules qui courent sur leurs pattes,
+ * des corbeaux qui ne tournent que la tête, une grenouille qui revient d'un bond.
  *
  * `Date` n'y est servi qu'avec un argument, et `Date.now()`, `performance.now()` et `Math.random()` lèvent : un geste suit
  * l'horloge que `TownScene.frame()` passe, jamais celle de la machine, et les animaux sont les mêmes à chaque ouverture.
@@ -242,6 +243,231 @@ class AnimalsTest extends \Test {
 		$this->assertEquals(array_slice($ends['before']['frog'], 0, 3), [$x, $y, $z], 'la grenouille revient sur sa berge');
 		$this->assertTrue($visible, 'la grenouille reparait');
 		$this->assertEquals($ends['scale'], $scale, 'la grenouille reprend sa taille');
+
+	}
+
+	/**
+	 * Une poule qui fuit court et revient sur ses pattes : le pied qui touche le sol n'en bouge pas, elle se retourne en marchant,
+	 * et ses pattes restent d'une pièce de la hanche au pied. Un pied se juge aux points de sa plante qui touchent le sol : le talon
+	 * levé, il ne reste que le bout des doigts.
+	 */
+	public function testHensRunOnTheirLegs(): void {
+
+		$hens = $this->run('
+			const { animals } = create();
+			const S = TownAnimals.SCALE;
+			animals.update(1000, "2025-06-15");
+
+			const sides = ["g", "d"];
+			const world = (bone, x = 0, y = 0, z = 0) => bone.localToWorld(new THREE.Vector3(x, y, z));
+			const pose = hen => sides.flatMap(side => ["cuisse-", "tarse-", "pied-"].flatMap(name => [...hen.bones[name + side].position.toArray(), ...hen.bones[name + side].rotation.toArray().slice(0, 3)]));
+
+			const followed = animals.hens.map(hen => {
+
+				const feet = sides.map(side => {
+
+					const [thigh, shank, foot] = ["cuisse-", "tarse-", "pied-"].map(name => hen.bones[name + side]);
+					const sole = [];
+
+					foot.traverse(object => {
+						if(object.isMesh) {
+							const { position } = object.geometry.attributes;
+							const low = Math.min(...Array.from({ length: position.count }, (_, index) => position.getY(index)));
+							for(let index = 0; index < position.count; index++) {
+								if(position.getY(index) < low + .01) {
+									sole.push([object, new THREE.Vector3().fromBufferAttribute(position, index)]);
+								}
+							}
+						}
+					});
+
+					return { thigh, shank, foot, sole, knee: shank.position.clone().sub(thigh.position), ankle: foot.position.clone().sub(shank.position), down: false, slip: 0, points: [] };
+
+				});
+
+				return { hen, feet, rest: pose(hen), last: null, way: 0, carried: 0, slips: [], pivot: 0, low: 0, apart: 0 };
+
+			});
+
+			animals.hens[0].root.userData.gesture();
+
+			for(let time = 2000; time < 9000; time += 10) {
+
+				animals.update(time, "2025-06-15");
+
+				for(const seen of followed) {
+
+					const { root } = seen.hen;
+					root.updateMatrixWorld(true);
+
+					const now = { x: root.position.x, z: root.position.z, turn: root.rotation.y };
+					const step = (seen.last === null) ? 0 : Math.hypot(now.x - seen.last.x, now.z - seen.last.z);
+					let held = false;
+
+					for(const foot of seen.feet) {
+
+						const points = foot.sole.map(([mesh, point]) => mesh.localToWorld(point.clone()));
+						const y = Math.min(...points.map(point => point.y));
+						const touching = points.map((point, index) => [point, foot.points[index]]).filter(pair => pair.every(point => point !== undefined && point.y < .01 * S));
+
+						if(touching.length > 0) {
+							const slip = touching.reduce((sum, [point, before]) => sum + Math.hypot(point.x - before.x, point.z - before.z), 0) / touching.length;
+							foot.slip += slip;
+							foot.down = true;
+							held = held || slip < .05 * step;
+						} else if(foot.down) {
+							seen.slips.push(foot.slip);
+							Object.assign(foot, { slip: 0, down: false });
+						}
+
+						foot.points = points;
+						seen.low = Math.min(seen.low, y);
+
+						// Le bas de la cuisse est au haut du tarse, et le bas du tarse à la cheville
+						seen.apart = Math.max(seen.apart, world(foot.thigh, ...foot.knee.toArray()).distanceTo(world(foot.shank)), world(foot.shank, ...foot.ankle.toArray()).distanceTo(world(foot.foot)));
+
+					}
+
+					if(seen.last !== null) {
+						const turn = now.turn - seen.last.turn;
+						seen.way += step;
+						seen.carried += held ? step : 0;
+						seen.pivot = Math.max(seen.pivot, Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))));
+					}
+
+					seen.last = now;
+
+				}
+
+			}
+
+			emit(followed.map(({ hen, rest, way, carried, slips, pivot, low, apart }) => ({
+				way, carried: carried / way, stances: slips.length, slip: Math.max(...slips), pivot: pivot * 180 / Math.PI, low, apart,
+				rest: pose(hen).every((value, index) => Math.abs(value - rest[index]) < 1e-9)
+			})));
+		');
+
+		$this->assertEquals(3, count($hens), 'les trois poules sont suivies');
+
+		foreach($hens as $index => $hen) {
+			$this->assertTrue($hen['way'] > 6 and $hen['stances'] > 15, 'la poule '.$index.' s\'éloigne et revient : '.round($hen['way'], 1).' m en '.$hen['stances'].' appuis');
+			$this->assertTrue($hen['slip'] < .017, 'le pied posé de la poule '.$index.' ne glisse pas : au pire '.round(100 * $hen['slip'], 1).' cm pendant un appui, pour une foulée de 85 cm');
+			$this->assertTrue($hen['carried'] > .9, 'un pied immobile au sol la porte, hors des temps de vol de sa course : '.round(100 * $hen['carried']).' % de son chemin');
+			$this->assertTrue($hen['pivot'] < 5, 'elle se retourne en marchant : au plus '.round($hen['pivot'], 1).'° en un centième de seconde');
+			$this->assertTrue($hen['low'] > -.01, 'ses pieds ne s\'enfoncent pas dans le sol : au plus bas '.round(100 * $hen['low'], 1).' cm');
+			$this->assertTrue($hen['apart'] < .001, 'ses pattes restent d\'une pièce, du jarret à la cheville : '.round(100 * $hen['apart'], 2).' cm d\'écart');
+			$this->assertTrue($hen['rest'], 'revenue à sa place, elle se tient comme avant le clic');
+		}
+
+	}
+
+	/**
+	 * Posé, un corbeau regarde autour de lui sans bouger ni les pattes ni le corps. En s'envolant, il ne prend le cap de son tour
+	 * qu'une fois en l'air, et il en change peu à peu, de l'envol à son retour.
+	 */
+	public function testPerchedCrowTurnsOnlyItsHead(): void {
+
+		$crows = $this->run('
+			const { animals } = create();
+			const seen = animals.crows.map(() => ({ bodies: new Set(), heads: [], turned: 0, pivot: 0, last: null }));
+
+			for(let time = 1000; time < 21000; time += 40) {
+				animals.update(time, "2025-06-15");
+				for(const [index, crow] of animals.crows.entries()) {
+					seen[index].bodies.add([...crow.root.position.toArray(), ...crow.root.rotation.toArray().slice(0, 3)].join());
+					seen[index].heads.push(crow.bones.tete.rotation.y);
+				}
+			}
+
+			animals.crows[0].root.userData.gesture();
+
+			for(let time = 21000; time < 21000 + TownAnimals.FLIGHT * 1000 + 200; time += 10) {
+				animals.update(time, "2025-06-15");
+				for(const [index, crow] of animals.crows.entries()) {
+					const heading = crow.root.rotation.y;
+					const away = from => Math.abs(Math.atan2(Math.sin(heading - from), Math.cos(heading - from)));
+					if(crow.root.position.y - crow.perch.y < .02) {
+						seen[index].turned = Math.max(seen[index].turned, away(crow.turn));
+					}
+					seen[index].pivot = Math.max(seen[index].pivot, away(seen[index].last ?? heading));
+					seen[index].last = heading;
+				}
+			}
+
+			emit(seen.map(({ bodies, heads, turned, pivot }) => ({ bodies: bodies.size, left: Math.min(...heads), right: Math.max(...heads), turned, pivot: pivot * 180 / Math.PI })));
+		');
+
+		$this->assertTrue(count($crows) > 0, 'des corbeaux sont perchés');
+
+		foreach($crows as $index => $crow) {
+			$this->assertEquals(1, $crow['bodies'], 'en vingt secondes, le corps du corbeau '.$index.' ne bouge pas de son perchoir');
+			$this->assertTrue($crow['left'] < -.5 and $crow['right'] > .5, 'sa tête regarde d\'un côté puis de l\'autre');
+			$this->assertTrue($crow['turned'] < .05, 'à l\'envol et à l\'arrivée, il ne pivote pas sur ses pattes : '.round($crow['turned'], 3).' radian à moins de 2 cm de son perchoir');
+			$this->assertTrue($crow['pivot'] > 0 and $crow['pivot'] < 15, 'en vol, il ne change pas de cap d\'un coup : au plus '.round($crow['pivot'], 1).'° en un centième de seconde');
+		}
+
+	}
+
+	/**
+	 * La grenouille sort de l'eau comme elle y est entrée, d'un bond, à sa taille, le museau devant, puis se retourne en sautant.
+	 */
+	public function testFrogLeapsBackOntoTheBank(): void {
+
+		$frog = $this->run('
+			const { animals } = create();
+			const { root, bank, middle } = animals.frog;
+			animals.update(1000, "2025-06-15");
+			root.userData.gesture();
+
+			const sizes = new Set();
+			let last = null;
+			let back = null;
+			let step = 0;
+			let grounded = 0;
+			let ahead = 1;
+			const advanced = { out: 0, home: 0 };
+
+			for(let time = 2000; time < 8000; time += 10) {
+
+				animals.update(time, "2025-06-15");
+
+				if(root.visible === false) {
+					last = null;
+					continue;
+				}
+
+				sizes.add([root.scale.x, root.scale.z].map(value => Math.round(value * 1e6) / 1e6).join());
+
+				const now = { x: root.position.x, y: root.position.y, z: root.position.z, turn: root.rotation.y };
+
+				if(last === null && time > 2000) {
+					back = { shore: Math.hypot(now.x - middle.x, now.z - middle.z) / Math.hypot(bank.x - middle.x, bank.z - middle.z), y: now.y };
+				}
+
+				if(last !== null) {
+					const turn = now.turn - last.turn;
+					step = Math.max(step, Math.hypot(now.x - last.x, now.y - last.y, now.z - last.z));
+					// Le museau du modèle est vers +Z : de 1 quand elle avance droit devant elle à -1 à reculons
+					const way = Math.hypot(now.x - last.x, now.z - last.z);
+					ahead = (way > 1e-6) ? Math.min(ahead, ((now.x - last.x) * Math.sin(now.turn) + (now.z - last.z) * Math.cos(now.turn)) / way) : ahead;
+					advanced[(back === null) ? "out" : "home"] += way;
+					grounded += (now.y < 1e-6 && last.y < 1e-6) ? Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) : 0;
+				}
+
+				last = now;
+
+			}
+
+			emit({ sizes: [...sizes], scale: TownAnimals.SCALE, back, step, grounded, ahead, advanced, home: Math.hypot(last.x - bank.x, last.z - bank.z), top: TownAnimals.LEAP });
+		');
+
+		$this->assertEquals([$frog['scale'].','.$frog['scale']], $frog['sizes'], 'elle garde sa taille du plongeon au retour');
+		$this->assertTrue(($frog['back']['shore'] ?? 1) < .05 and ($frog['back']['y'] ?? 1) <= 0, 'elle reparait au milieu de la mare, sous la surface : à '.round(100 * ($frog['back']['shore'] ?? 1)).' % du chemin de la berge');
+		$this->assertTrue($frog['step'] < .2, 'elle revient d\'un bond, sans sauter une image : au plus '.round($frog['step'], 2).' m en un centième de seconde');
+		$this->assertTrue(($frog['advanced']['out'] ?? 0) > 1 and ($frog['advanced']['home'] ?? 0) > 1, 'l\'aller et le retour sont suivis');
+		$this->assertTrue($frog['ahead'] > .99, 'elle avance le museau devant, à l\'aller comme au retour : '.round($frog['ahead'], 2).', où -1 est à reculons');
+		$this->assertEquals(0.0, round($frog['home'], 3), 'jusqu\'à sa place');
+		$this->assertTrue($frog['grounded'] < 1e-6, 'et ne se tourne vers l\'eau qu\'en l\'air : '.round($frog['grounded'], 3).' radian au sol');
 
 	}
 
@@ -601,7 +827,7 @@ class AnimalsTest extends \Test {
 				const common = pair("base/scene/static/model");
 				const town = pair("accounting/town/static/model");
 
-				const files = ["crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "accounting/town/static/js/town.js", "accounting/town/static/js/townVehicles.js", "accounting/town/static/js/townCurves.js", "accounting/town/static/js/townField.js", "accounting/town/static/js/townSeason.js", "accounting/town/static/js/townAnimals.js"];
+				const files = ["crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneGait.js", "accounting/town/static/js/town.js", "accounting/town/static/js/townVehicles.js", "accounting/town/static/js/townCurves.js", "accounting/town/static/js/townField.js", "accounting/town/static/js/townSeason.js", "accounting/town/static/js/townAnimals.js"];
 				const source = files.map(file => load(file).toString("utf8")).join("\n");
 				// L\'étiquette du cochon est un élément de la page, dont le saut ne lit que les deux enfants
 				const element = () => ({ firstChild: { textContent: "" }, lastChild: { textContent: "" }, classList: { toggle() {} } });

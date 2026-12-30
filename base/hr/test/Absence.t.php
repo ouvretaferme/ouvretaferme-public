@@ -475,8 +475,9 @@ class AbsenceTest extends \dev\TransactionTest {
 			'to' => '2026-07-31'
 		]);
 
-		// Hors build() : le décor pose la période sans fiche d'équipier, que l'étape `teammate` du formulaire demande
-		// et dont le cas n'a pas besoin.
+		// Hors build() : la fiche d'équipe que toute période suppose, et que `PresenceLib::create()` relit sous verrou.
+		TeammateLib::create(new Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
+
 		PresenceLib::create($ePresence);
 
 		$fw = new \FailWatch();

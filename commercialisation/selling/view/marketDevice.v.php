@@ -1,10 +1,4 @@
 <?php
-new AdaptativeView('ended', function($data, AjaxTemplate $t) {
-
-	$t->qs('#market-devices-ended')->outerHtml(new \selling\MarketDeviceUi()->getEnded($data->eSaleMarket, $data->cMarketDeviceEnded, $data->cMarketDeviceEnded->count(), TRUE));
-
-});
-
 new AdaptativeView('marketCancel', function($data, AjaxTemplate $t) {
 
 	$t->qs('#market-device-cancel')->outerHtml(new \selling\MarketDeviceUi()->getMarketCancel($data->eSaleMarket, $data->ccSale, $data->cMarketDevice, $data->cUserMarketDevice));
@@ -19,7 +13,7 @@ new AdaptativeView('doDeclareLost', function($data, AjaxTemplate $t) {
 	$t->js()->success('selling', 'MarketDevice::lost');
 
 	$t->qs('#market-devices-open')->outerHtml(new \selling\MarketDeviceUi()->getOpen($data->eSaleMarket, $data->cMarketDeviceOpen));
-	$t->qs('#market-devices-ended')->outerHtml(new \selling\MarketDeviceUi()->getEnded($data->eSaleMarket, $data->cMarketDeviceEnded, $data->ended, FALSE), highlight: TRUE);
+	$t->qs('#market-devices-ended')->outerHtml(new \selling\MarketDeviceUi()->getEnded($data->cMarketDeviceEnded), highlight: TRUE);
 
 });
 
@@ -64,7 +58,7 @@ new AdaptativeView('doDeclareReturned', function($data, AjaxTemplate $t) {
 		$t->ajaxReloadLayer();
 	} else {
 		$t->qs('#market-devices-open')->outerHtml(new \selling\MarketDeviceUi()->getOpen($data->eSaleMarket, $data->cMarketDeviceOpen));
-		$t->qs('#market-devices-ended')->outerHtml(new \selling\MarketDeviceUi()->getEnded($data->eSaleMarket, $data->cMarketDeviceEnded, $data->ended, FALSE), highlight: TRUE);
+		$t->qs('#market-devices-ended')->outerHtml(new \selling\MarketDeviceUi()->getEnded($data->cMarketDeviceEnded), highlight: TRUE);
 	}
 
 });
@@ -209,7 +203,7 @@ new AdaptativeView('doResume', function($data, AjaxTemplate $t) {
 
 	$t->js()->success('selling', 'MarketDeviceSetAside::resumed');
 
-	$t->qs('#market-devices')->outerHtml(new \selling\MarketDeviceUi()->getSection($data->eSaleMarket, $data->cMarketDeviceOpen, $data->cMarketDeviceSetAside, $data->cMarketDeviceEnded, $data->ended, $data->cardsToVerify));
+	$t->qs('#market-devices')->outerHtml(new \selling\MarketDeviceUi()->getSection($data->eSaleMarket, $data->cMarketDeviceOpen, $data->cMarketDeviceSetAside, $data->cMarketDeviceEnded, $data->cardsToVerify));
 
 });
 
@@ -217,7 +211,7 @@ new AdaptativeView('doResumeWithCheckout', function($data, AjaxTemplate $t) {
 
 	$t->js()->success('selling', 'MarketDeviceSetAside::resumed');
 
-	$t->qs('#market-devices')->outerHtml(new \selling\MarketDeviceUi()->getSection($data->eSaleMarket, $data->cMarketDeviceOpen, $data->cMarketDeviceSetAside, $data->cMarketDeviceEnded, $data->ended, $data->cardsToVerify));
+	$t->qs('#market-devices')->outerHtml(new \selling\MarketDeviceUi()->getSection($data->eSaleMarket, $data->cMarketDeviceOpen, $data->cMarketDeviceSetAside, $data->cMarketDeviceEnded, $data->cardsToVerify));
 
 });
 

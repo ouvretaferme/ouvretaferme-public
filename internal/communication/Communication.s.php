@@ -3,17 +3,6 @@ namespace communication;
 
 class CommunicationSetting extends \Settings {
 
-	// Active la fonctionnalité d'invitation personnelle sur Discord
-	const DISCORD_INVITATION = (LIME_ENV === ENV_DEV);
-
-	// Le rôle Discord que pose main/subscription/page/discord.p.php. Fermé sur hier
-	// par son bloc de main/Lime.s.php (décidé le 2026-11-26) : le rôle se pose par un appel à Discord, que l'instance
-	// coupée ne laisse pas partir. Une propriété et non une constante : un test la ferme pour jouer le refus.
-	public static bool $discordOpen = TRUE;
-
-	// Durée de vie du `state` du retour d'autorisation, sur le modèle de PaymentSetting::OAUTH_STATE_LIFETIME.
-	const DISCORD_STATE_LIFETIME = 3600;
-
 	const IS_WEBINAIRE_ACTIVATED = TRUE;
 	const WEBINAIRE_MAX_SUBSCRIPTIONS = 40;
 	const WEBINAIRE_DATES = [
@@ -46,15 +35,6 @@ class CommunicationSetting extends \Settings {
 	// Les colonnes de `structure\Feature` propres à un groupe, et `production`, ne disent rien de ce
 	// qu'une structure utilise.
 	const NOTE_FEATURES = ['hasCultivations', 'hasSales', 'hasShops', 'hasInvoices', 'hasStock', 'hasWallet', 'hasQuotation', 'hasPurchases', 'hasAccounting', 'hasFinancialYears', 'hasPdp', 'hasEnableBanking'];
-
-	public static $discord = [
-		'clientId' => '',
-		'clientSecret' => '',
-		'botToken' => '',
-		'guildId' => '',
-		'roleId' => '',
-		'roleIdAccounting' => '',
-	];
 
 }
 

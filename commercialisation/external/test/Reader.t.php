@@ -2,8 +2,8 @@
 namespace external;
 
 /**
- * La façade de la lecture des documents de vente (`ReaderLib`) : ce qu'une lecture doit déclarer, et ce
- * que devient un document déposé quand aucune ne l'est.
+ * La façade de la lecture des documents de vente (`ReaderLib`) : ce que devient un document déposé quand aucune
+ * lecture n'est déclarée.
  *
  * Lancement : dev/test package=external file=Reader
  */
@@ -14,37 +14,6 @@ class ReaderTest extends ImportFixtureTest {
 		parent::setUp();
 
 		$this->setClock(self::NOW);
-
-	}
-
-	private function getReader(): array {
-		return array_fill_keys(ReaderLib::OPERATIONS, fn() => NULL);
-	}
-
-	public function testCheckRefusesAnIncompleteDeclaration(): void {
-
-		$reader = $this->getReader();
-
-		$this->assertEquals($reader, ReaderLib::check([$reader]));
-		$this->assertEquals([], ReaderLib::check([]), 'aucune lecture');
-
-		$declarations = [
-			'deux lectures' => [$reader, $reader],
-			'une opération inconnue' => [['autre' => fn() => NULL] + $reader],
-			'une opération manquante' => [array_diff_key($reader, ['readWhole' => TRUE])],
-			'une opération qui n\'est pas une closure' => [['read' => TRUE] + $reader],
-		];
-
-		foreach($declarations as $case => $declaration) {
-
-			try {
-				ReaderLib::check($declaration);
-				$this->assertTrue(FALSE, $case);
-			} catch(\Exception) {
-				$this->assertTrue(TRUE, $case);
-			}
-
-		}
 
 	}
 

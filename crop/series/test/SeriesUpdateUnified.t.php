@@ -192,9 +192,7 @@ class SeriesUpdateUnifiedTest extends SeriesFixtureTest {
 
 		$seasonNew = $this->getSeason() + 1;
 
-		if($this->assertDecorPresent($this->eStructure->conf(\map\Configuration::class)->checkSeason($seasonNew), 'la saison '.$seasonNew.' est ouverte sur la structure '.static::STRUCTURE) === FALSE) {
-			return;
-		}
+		$this->openSeason($seasonNew);
 
 		$eCultivation = $this->getCultivation();
 		$eSeries = $this->getSeriesForUpdate($eCultivation['series']);

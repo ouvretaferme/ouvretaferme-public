@@ -58,6 +58,11 @@ class ProofSetting extends \Settings {
 	// node le lit en moins de 200 ms, un PDF qui le retient au-delà ne donne pas de période.
 	const FACTURX_PERIOD_TIMEOUT = 3; // Secondes de lecture
 
+	// L'IBAN d'un relevé, lu à chaque affichage de sa fiche pour présélectionner son compte (`BankStatementLib::fillProof()`).
+	// Le PDF peut venir d'un inconnu, par e-mail : la borne de la file (`BankSetting::IMPORT_PDF_TEXT_TIMEOUT`) retiendrait
+	// la page une minute. Au-delà de celle-ci, la personne choisit le compte elle-même.
+	const STATEMENT_IBAN_TIMEOUT = 3; // Secondes de calcul
+
 	/**
 	 * Jours passés dans la corbeille avant l'effacement définitif (CL-56). La corbeille n'existe que
 	 * pour une structure dont l'offre conserve les fichiers : sans elle, la suppression est immédiate.
@@ -94,6 +99,14 @@ class ProofSetting extends \Settings {
 	 */
 	const PHOTO_SIZE = 2500;
 
+	/**
+	 * Petit côté, en pixels, sous lequel une photo n'est pas réduite : une longue capture ou un ticket déroulé
+	 * garde un grand côté au-delà de `PHOTO_SIZE` et reste lisible. Il est sous le petit côté d'une photo au
+	 * format 16:9 réduite (1 406 pixels), que cette borne ne change donc pas. Mesuré le 2026-12-24 : à 1 400
+	 * pixels, une page entière de 2 880 x 16 000 garde 214 de ses 218 montants, et aucun à 450.
+	 */
+	const PHOTO_SIDE = 1400;
+
 	/** Qualité du JPEG tiré d'une photo réduite ou d'un HEIC (déduit : le défaut courant d'une photo de téléphone). */
 	const PHOTO_QUALITY = 85;
 
@@ -108,6 +121,12 @@ class ProofSetting extends \Settings {
 	const PROPERTIES_CORRECT = ['direction', 'nature', 'thirdParty', 'siren', 'date', 'number', 'dueDate', 'amount', 'amountDueForPayment', 'currency', 'vatAutoLiquidation', 'vatByRate', 'paymentMethod', 'payer'];
 
 	const PROOFS_PER_PAGE = 100;
+
+	/**
+	 * Mois avant la date d'une pièce où l'achat du même numéro et du même tiers est le sien
+	 * (`WritingLib::getWrittenSql()`, décidé le 2026-12-22).
+	 */
+	const WRITTEN_BEFORE_MONTHS = 2;
 
 	/**
 	 * Justificatifs, ou biens, qu'une carte de l'étagère des dossiers montre : elle est un aperçu, son
@@ -180,8 +199,10 @@ class ProofSetting extends \Settings {
 	const EMAIL_PER_DAY = 50;
 
 	/**
-	 * Note de spam de Brevo au-delà de laquelle un e-mail n'est ni importé ni répondu (décidé le 2026-10-27) :
-	 * répondre confirmerait l'adresse à celui qui l'a envoyé.
+	 * Note de spam de Brevo au-delà de laquelle l'e-mail d'un inconnu n'est ni importé ni répondu (décidé le
+	 * 2026-10-27) : répondre lui confirmerait l'adresse. Elle n'arrête pas un expéditeur que la structure connaît, membre
+	 * ou adresse déjà acceptée (`EmailLib::isSenderKnown()`, décidé le 2026-12-26), dont le relevé bancaire attend alors
+	 * qu'une personne l'importe (`BankStatementLib::isSenderValidated()`).
 	 */
 	const EMAIL_SPAM_SCORE = 5;
 

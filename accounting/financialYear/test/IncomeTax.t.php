@@ -14,7 +14,7 @@ class IncomeTaxTest extends \account\AccountingTest {
 
 	private function build(string $taxSystem, ?string $incomeTax): array {
 
-		$eFinancialYear = new FinancialYear();
+		$eFinancialYear = new FinancialYear(['plan' => FinancialYear::AGRICULTURAL]);
 
 		$fw = new \FailWatch();
 

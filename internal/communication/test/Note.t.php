@@ -509,6 +509,66 @@ class NoteTest extends \notification\NotificationFixtureTest {
 
 	}
 
+	/**
+	 * Une note se voit jusqu'au dernier jour choisi, celui-ci compris
+	 */
+	public function testIsOverTheDayAfterItsLastDay(): void {
+
+		$eNote = new Note(['until' => '2026-10-14']);
+
+		$this->setClock('2026-10-13 23:59:59');
+		$this->assertFalse($eNote->isOver(), 'la veille');
+
+		$this->setClock('2026-10-14 23:59:59');
+		$this->assertFalse($eNote->isOver(), 'le dernier jour, jusqu\'au soir');
+
+		$this->setClock('2026-10-15 00:00:00');
+		$this->assertTrue($eNote->isOver(), 'le lendemain');
+
+	}
+
+	/**
+	 * La carte dit jusqu'à quand la note se voit, puis depuis quand elle est terminée
+	 */
+	public function testCardKeepsTheLastDay(): void {
+
+		$eNote = new Note([
+			'title' => self::TITLE, 'content' => '<p>zzTest</p>', 'createdAt' => '2026-09-14 10:00:00', 'until' => '2026-10-14',
+			'buttonLabel' => NULL, 'views' => 1, 'reads' => 1, 'users' => 2, 'structures' => 1, 'structureTypes' => ['producer-real'], 'features' => []
+		]);
+
+		$getState = function() use($eNote): string {
+
+			preg_match_all('/<span>(.*?)<\/span>/s', \Closure::bind(fn() => new NoteUi()->getCard($eNote), NULL, NoteUi::class)(), $matches);
+
+			return trim(html_entity_decode(strip_tags(array_last($matches[1])), ENT_QUOTES));
+
+		};
+
+		$this->setClock('2026-10-14 12:00:00');
+		$this->assertEquals('Visible jusqu\'au 14/10/2026', $getState(), 'le dernier jour');
+
+		$this->setClock('2026-10-15 12:00:00');
+		$this->assertEquals('Terminée le 14/10/2026', $getState(), 'le lendemain, la date reste');
+
+	}
+
+	/**
+	 * Voir une note sans bouton la lit : ses deux nombres sont égaux, un seul se montre
+	 */
+	public function testAudienceShowsTheViewsOfANoteWithAButton(): void {
+
+		$getAudience = fn(?string $buttonLabel) => html_entity_decode(strip_tags(\Closure::bind(
+			fn() => new NoteUi()->getAudience(new Note(['buttonLabel' => $buttonLabel, 'views' => 1230, 'reads' => 870, 'users' => 2000])),
+			NULL,
+			NoteUi::class
+		)()));
+
+		$this->assertEquals(1, preg_match('/^Vue\s*1.230\s*Lue\s*870$/u', $getAudience('Voir')), 'une note à bouton dit qui l\'a vue et qui l\'a lue');
+		$this->assertEquals(1, preg_match('/^Lue\s*870$/u', $getAudience(NULL)), 'une note sans bouton ne dit que qui l\'a lue');
+
+	}
+
 	private function getCounts(Note $eNote): array {
 
 		$eNoteListed = NoteLib::getList()->find(fn(Note $eNoteListed) => $eNoteListed->is($eNote))->first();

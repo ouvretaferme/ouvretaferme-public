@@ -25,14 +25,14 @@ class QuantityComplementTest extends \Test {
 	}
 
 	/**
-	 * La récolte s'écrit au dixième : la lecture arrondit de même, pour que la confirmation dise ce qui
+	 * La récolte s'écrit au centième : la lecture arrondit de même, pour que la confirmation dise ce qui
 	 * sera écrit.
 	 */
-	public function testTenth(): void {
+	public function testHundredth(): void {
 
-		$this->assertEquals([12.2, ['courgette']], $this->read('courgette 12,24 '));
-		$this->assertEquals([12.3, ['courgette']], $this->read('courgette 12,25 '));
-		$this->assertEquals([0.0, ['courgette']], $this->read('courgette 0,04 '));
+		$this->assertEquals([12.24, ['courgette']], $this->read('courgette 12,244 '));
+		$this->assertEquals([12.25, ['courgette']], $this->read('courgette 12,245 '));
+		$this->assertEquals([0.0, ['courgette']], $this->read('courgette 0,004 '));
 
 	}
 

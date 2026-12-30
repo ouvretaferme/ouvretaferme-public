@@ -4,32 +4,25 @@ namespace payment;
 Class AdminUi {
 
 	public function __construct() {
-		\Asset::css('structure', 'admin.css');
+		\Asset::css('payment', 'admin.css');
 	}
 
-	/**
-	 * Display form with default conditions
-	 *
-	 */
-	public function getSearch(\Search $search, \Collection $cMethod, int $count) {
+	public function getSearch(\Search $search, \Collection $cMethod, int $count): string {
 
-		$form = new \util\FormUi();
+		$methods = $cMethod->makeArray(function(Method $eMethod, &$key) {
+			$key = $eMethod['fqn'];
+			return $eMethod['name'];
+		});
+		$methods[AdminLib::METHOD_CUSTOM] = s("Moyen personnalisé");
 
-		$h = $form->openAjax('/payment/admin/', ['method' => 'get', 'class' => 'util-search']);
+		// Le tri de l'adresse, que `AdminLib::getPayments()` a remplacé quand la liste ne le connait pas
+		$sort = GET('sort');
+		$url = '/payment/admin/'.($sort === $search->getSort() ? '?'.http_build_query(['sort' => $sort]) : '');
 
-			$h .= $form->searchField($form->text('name', $search->get('name'), ['placeholder' => s("Nom de la structure")]));
-			$values = $cMethod->makeArray(function(Method $eMethod, &$key) {
-				$key = $eMethod['fqn'];
-				return $eMethod['name'];
-			});
-			$values[AdminLib::METHOD_CUSTOM] = s("Moyen personnalisé");
-			$h .= $form->searchField($form->select('method', $values, $search->get('method'), ['placeholder' => s("Tous les moyens de paiement")]));
-
-			$h .= $form->searchSubmit('/payment/admin/', $search->notEmpty(), $count);
-
-		$h .= $form->close();
-
-		return $h;
+		return \main\AdminUi::getSearch($search, [
+			['name' => 'name', 'group' => s("Structure"), 'text' => s("Structure contenant {value}", '{value}'), 'pattern' => \main\AdminUi::TEXT],
+			['name' => 'method', 'group' => s("Moyen de paiement"), 'values' => $methods, 'chips' => TRUE],
+		], $url, s("Structure, moyen de paiement"), $count);
 
 	}
 
@@ -39,79 +32,79 @@ Class AdminUi {
 			return \main\DesignUi::getBlockEmpty(s("Il n'y a aucun paiement à afficher"));
 		}
 
-		$h = '<div class="util-overflow-xs stick-sm">';
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-md-down util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list payment-admin-payments">';
 
-			$h .= '<table class="tr-hover">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th class="text-center">'.$search->linkSort('m1_id', '#', SORT_DESC).'</th>';
-						$h .= '<th>'.s("Structure").'</th>';
-						$h .= '<th>'.s("Client").'</th>';
-						$h .= '<th>'.s("Source").'</th>';
-						$h .= '<th class="text-end">'.s("Montant").'</th>';
-						$h .= '<th>'.s("Moyen de paiement").'</th>';
-						$h .= '<th>'.s("Statut").'</th>';
-						$h .= '<th>'.$search->linkSort('m1_paidAt', s("Date de paiement")).'</th>';
-						$h .= '<th>'.$search->linkSort('m1_createdAt', s("Date de création")).'</th>';
-						$h .= '<th></th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="text-center util-table-stack-table-only">'.$search->linkSort('m1_id', '#', SORT_DESC).'</div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Structure").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Client").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Source").'</div>';
+				$h .= '<div class="text-end">';
+					$h .= s("Montant");
+					// En carte, les dates n'ont pas de colonne : leurs tris suivent le montant. Celui du numéro part, il range comme
+					// la création, l'ordre d'arrivée de la page
+					$h .= '<span class="util-table-stack-card-only"> / '.$search->linkSort('m1_paidAt', s("Payé le")).' / '.$search->linkSort('m1_createdAt', s("Créé le")).'</span>';
+				$h .= '</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Moyen de paiement").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Statut").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.$search->linkSort('m1_paidAt', s("Date de paiement")).'</div>';
+				$h .= '<div class="util-table-stack-table-only util-table-edge-end">'.$search->linkSort('m1_createdAt', s("Date de création")).'</div>';
+				$h .= '<div class="util-table-stack-card-only"></div>';
+			$h .= '</div>';
 
-				$h .= '<tbody>';
-				foreach($cPayment as $ePayment) {
+			foreach($cPayment as $ePayment) {
 
-					$h .= '<tr class="payment-admin-status-'.$ePayment['status'].'" style="border-bottom: 1px solid var(--border);">';
-						$h .= '<td class="text-center">'.$ePayment['id'].'</td>';
-						$h .= '<td>';
-							$h .= '<a href="/structure/admin/?id='.$ePayment['structure']['id'].'">';
-								$h .= \structure\StructureUi::getAdminName($ePayment['structure']);
-							$h .= '</a>';
-						$h .= '</td>';
-						$h .= '<td>'.encode($ePayment['customer']->getName()).'</td>';
-						$h .= '<td>';
-							switch($ePayment['source']) {
-								case Payment::SALE:
-									$h .= s("Vente n°{value}", $ePayment['sale']['document']);
-									break;
+				$paid = ($ePayment['status'] === Payment::PAID);
 
-								case Payment::INVOICE:
-									$h .= s("Facture {value}", $ePayment['invoice']['number']);
-									break;
+				$h .= '<div class="util-table-row util-table-row-open">';
 
-								case Payment::INVOICING:
-									$h .= s("Facture électronique");
-									break;
+					$h .= '<div class="text-center util-table-stack-table-only">'.$ePayment['id'].'</div>';
+					$h .= '<div class="util-list-subject payment-admin-structure"><a href="/structure/admin/?id='.$ePayment['structure']['id'].'" class="util-table-row-name">'.\structure\StructureUi::getAdminName($ePayment['structure']).'</a></div>';
 
-								case Payment::WALLET:
-									$h .= s("Cagnotte");
-									break;
-							};
-						$h .= '</td>';
-						$h .= '<td class="text-end">';
-							if($ePayment['amountIncludingVat'] !== NULL) {
-								$h .= \util\TextUi::money($ePayment['amountIncludingVat']);
-							}
-						$h .= '</td>';
-						$h .= '<td>'.encode($ePayment['methodName']).'</td>';
-						$h .= '<td>'.PaymentUi::p('status')->values[$ePayment['status']].'</td>';
-						$h .= '<td>';
+					// Les espaces laissent la carte passer à la ligne entre deux valeurs
+					$h .= '<div class="payment-admin-origin">';
+						$h .= '<div>'.encode($ePayment['customer']->getName()).'</div> ';
+						$h .= '<div class="util-table-stack-muted">'.$this->getSource($ePayment).'</div> ';
+						$h .= '<div class="util-table-stack-muted">'.encode($ePayment['methodName']).'</div>';
+					$h .= '</div>';
+
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">';
+						if($ePayment['amountIncludingVat'] !== NULL) {
+							$h .= \util\TextUi::money($ePayment['amountIncludingVat']);
+						}
+					$h .= '</div>';
+
+					$h .= '<div class="util-list-state payment-admin-outcome">';
+						$h .= '<div'.($paid ? ' class="hide-sm-down"' : '').'><span class="badge '.PaymentTransactionUi::getPaymentStatusTint($ePayment['status']).' badge-dot '.($paid ? 'badge-text-md-down' : 'badge-long').'">'.PaymentUi::p('status')->values[$ePayment['status']].'</span></div>';
+						$h .= '<div>';
 							if($ePayment['paidAt'] !== NULL) {
 								$h .= \util\DateUi::numeric($ePayment['paidAt']);
 							}
-						$h .= '</td>';
-						$h .= '<td>'.\util\DateUi::numeric($ePayment['createdAt']).'</td>';
-						$h .= '<td>';
-						$h .= '</td>';
-					$h .= '</tr>';
-				}
-				$h .= '</tbody>';
-			$h .= '</table>';
+						$h .= '</div>';
+					$h .= '</div>';
+
+					$h .= '<div class="util-table-stack-table-only util-table-edge-end payment-admin-created util-unit">'.\util\DateUi::numeric($ePayment['createdAt'], \util\DateUi::DATE_HOUR_MINUTE).'</div>';
+					$h .= '<div class="util-table-stack-action util-table-stack-card-only"><a href="/structure/admin/:get?id='.$ePayment['structure']['id'].'">'.\Asset::icon('chevron-right').'</a></div>';
+
+				$h .= '</div>';
+
+			}
 
 		$h .= '</div>';
 
-		$h .= \util\TextUi::pagination($page, $nPayment / 100);
+		return \main\AdminUi::getBlock($h).\util\TextUi::pagination($page, $nPayment / 100);
 
-		return $h;
+	}
+
+	protected function getSource(Payment $ePayment): string {
+
+		return match($ePayment['source']) {
+			Payment::SALE => s("Vente n°{value}", $ePayment['sale']['document']),
+			Payment::INVOICE => ($ePayment['invoice']['number'] === NULL) ? s("Facture") : s("Facture {value}", encode($ePayment['invoice']['number'])),
+			Payment::INVOICING => s("Facture électronique"),
+			Payment::WALLET => s("Cagnotte")
+		};
+
 	}
 
 }

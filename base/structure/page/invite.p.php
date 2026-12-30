@@ -39,6 +39,15 @@ new \structure\InvitePage(function($data) {
 			$email = NULL;
 		}
 
+		// Un réseau invite d'abord des producteurs, et son panneau montre le lien de chaque choix (`InviteUi::createNetworkMember()`).
+		if($data->eStructure->isNetwork()) {
+			$eRoleDefault = \structure\RoleLib::getOne($data->eStructure, 'member');
+			$cInviteLink = \structure\InviteLib::getLinksByStructure($data->eStructure);
+		} else {
+			$eRoleDefault = new \structure\Role();
+			$cInviteLink = new Collection();
+		}
+
 		return new \structure\Invite([
 			'structure' => $data->eStructure,
 			'member' => $eMember,
@@ -46,10 +55,11 @@ new \structure\InvitePage(function($data) {
 			'email' => $email,
 			'type' => \structure\Invite::MEMBER,
 			'cRole' => $cRole,
+			'cInviteLink' => $cInviteLink,
 
 			// Le rôle arrive posé quand le lien le porte, relu dans `cRole` et jamais dans la
 			// requête : la liste des choix légitimes sert de filtre, comme pour le sous-groupe.
-			'memberRole' => $cRole[GET('memberRole', '?int') ?? ''] ?? new \structure\Role(),
+			'memberRole' => $cRole[GET('memberRole', '?int') ?? ''] ?? $eRoleDefault,
 			'cSection' => $cSection,
 
 			// La destination arrive posée quand le lien la porte — le bandeau d'accueil nomme le
@@ -78,7 +88,8 @@ new \structure\InvitePage(function($data) {
 			$url = \structure\StructureUi::urlMembers($data->eStructure);
 		}
 
-		throw new RedirectAction(\util\HttpUi::setArgument($url, 'success', 'structure\\Invite::created'));
+		// Sans adresse, aucun e-mail ne part.
+		throw new RedirectAction(\util\HttpUi::setArgument($url, 'success', ($data->e['email'] === NULL) ? 'structure\\Invite::createdLink' : 'structure\\Invite::created'));
 
 	}, page: 'doCreateMember');
 
@@ -88,6 +99,12 @@ new \structure\InvitePage()
 	->applyElement(function($data, \structure\Invite $e) {
 
 		$e['cRole'] = \structure\RoleLib::getByStructure($e['structure']);
+
+		// Le lien d'un réseau ne propose pas les rôles qui demandent une adresse.
+		if($e->isNetworkMember() and $e['email'] === NULL) {
+			$e['cRole'] = $e['cRole']->find(fn(\structure\Role $eRole) => $e->requiresEmail($eRole) === FALSE);
+		}
+
 		$e['cSection'] = \structure\SectionLib::getByStructure($e['structure'], onlyOpen: TRUE);
 
 	})
@@ -96,9 +113,22 @@ new \structure\InvitePage()
 	// lui, et sa fermeture recharge ce qu'il recouvrait (`InviteUi::updateRole()`).
 	->doUpdateProperties('doUpdateRole', ['memberRole', 'memberSection'], fn() => throw new BackAction('structure', 'Invite::updatedRole'), validate: ['canUpdate', 'acceptUpdateRole']);
 
+// La durée et le nombre d'usages du lien d'un réseau
+$validateLimits = ['canUpdate', 'acceptUpdateLimits'];
+
+new \structure\InvitePage()
+	->update(page: 'updateLimits', validate: $validateLimits)
+	->doUpdateProperties('doUpdateLimits', ['expiresAt', 'limit'], fn() => throw new BackAction('structure', 'Invite::updatedLimits'), validate: $validateLimits);
+
 // Le panneau d'une invitation porte les gestes de sa roue : il s'ouvre à qui la roue se montre (`InviteUi::getActions()`).
 new \structure\InvitePage()
-	->read('show', fn($data) => throw new ViewAction($data), validate: ['canUpdate', 'acceptShow']);
+	->read('show', function($data) {
+
+		\structure\InviteLib::fillMember(new Collection([$data->e]));
+
+		throw new ViewAction($data);
+
+	}, validate: ['canUpdate', 'acceptShow']);
 
 new \structure\InvitePage()
 	->doUpdateProperties('doUpdateNotifyEmail', ['notifyEmail'], function($data) {
@@ -113,12 +143,25 @@ new \structure\InvitePage()
 	})
 	->write('doResend', function($data) {
 
+		if(\user\ThrottleLib::acceptMailResend('invite-'.$data->e['id']) === FALSE) {
+			throw new \FailAction('structure\Invite::resendThrottled');
+		}
+
 		\structure\InviteLib::resend($data->e);
 
 		throw new ReloadAction('structure', 'Invite::resent');
 
 	}, validate: ['canWrite', 'acceptResend'])
-	->doDelete(fn() => throw new ReloadAction());
+	->doDelete(function($data) {
+
+		// Refusée depuis sa propre page, l'invitation n'a plus rien à y montrer.
+		if(POST('origin') === 'invitation') {
+			throw new RedirectAction(\Lime::getHostUrl().'?success=structure\\Invite::refused');
+		}
+
+		throw new ReloadAction();
+
+	});
 
 new Page(function($data) {
 		\user\ConnectionLib::checkLogged();
@@ -245,6 +288,10 @@ new Page(function($data) {
 					throw new RedirectAction(\quotation\QuotationUi::url($eStructureProducer));
 				}
 
+				if($data->eInvite->isNetworkMember()) {
+					throw new RedirectAction(\structure\StructureUi::url($data->eInvite['structure']).'?success=structure\\Invite::joinedNetwork');
+				}
+
 				throw new RedirectAction('/structure/invite:welcome?key='.$data->eInvite['key'].$arguments);
 
 			} else {
@@ -273,6 +320,11 @@ new Page(function($data) {
 			$data->eInvite['structure']->isMember() === FALSE
 		) {
 			throw new NotExpectedAction();
+		}
+
+		// L'accueil d'un réseau dit ce qu'il attend de la personne : rien ne s'intercale entre l'invitation et lui.
+		if($data->eInvite->isNetworkMember()) {
+			throw new RedirectAction(\structure\StructureUi::url($data->eInvite['structure']));
 		}
 
 		$data->eStructureProducer = new \structure\Structure();
@@ -314,38 +366,73 @@ new Page()
 
 		$data->eInvite = \structure\InviteLib::getByKey(GET('key'));
 
+		if(
+			$data->eUserOnline->notEmpty() and
+			$data->eInvite->isNetworkMember() and
+			$data->eInvite->isJoined()
+		) {
+			throw new RedirectAction(\structure\StructureUi::url($data->eInvite['structure']).'?success=structure\\Invite::alreadyMember');
+		}
+
+		\structure\InviteLib::prepareCustomer($data->eInvite, $data->eUserOnline);
 		\structure\InviteLib::prepareShare($data->eInvite);
 		\structure\InviteLib::prepareTos($data->eInvite, $data->eUserOnline);
+
+		// La ferme créée depuis l'invitation y revient cochée. L'adresse n'en porte que l'identifiant : elle se relit parmi
+		// celles que ce compte peut partager.
+		if(
+			$data->eInvite->isNetworkMember() and
+			$data->eInvite['cStructureShareable']->offsetExists(GET('structureProducer', 'int'))
+		) {
+			$data->eInvite['eStructureProducer'] = $data->eInvite['cStructureShareable'][GET('structureProducer', 'int')];
+		}
 
 		throw new ViewAction($data);
 
 	});
 
-// Les invitations de la mise en route d'une AMAP, une par adresse : le bureau et les producteurs
-// (`amap\StartUi::getProcedure()`). Le rôle se lit chez la structure, d'après le public posté.
+// Des invitations par e-mail, une par adresse, à un même rôle. La mise en route d'une AMAP poste son public, le bureau ou
+// les producteurs (`amap\StartUi::getProcedure()`), et le panneau d'un réseau un de ses rôles, avec un de ses sous-groupes
+// (`InviteUi::createNetworkMember()`).
 new Page(function($data) {
 
-		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canManage', 'isAmap');
+		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canManage');
+
+		if(
+			$data->eStructure->isAmap() === FALSE and
+			$data->eStructure->isNetwork() === FALSE
+		) {
+			throw new NotExpectedAction('Seuls une AMAP et un réseau invitent plusieurs personnes à la fois');
+		}
 
 	})
 	->post('doCreateCollection', function($data) {
 
-		$fqn = match(POST('audience')) {
-			'admin' => 'admin',
-			'producer' => 'producer',
-			default => throw new NotExpectedAction('Public inconnu')
-		};
+		if($data->eStructure->isNetwork()) {
 
-		$eRole = \structure\RoleLib::getOne($data->eStructure, $fqn);
+			$eRole = \structure\RoleLib::getByStructure($data->eStructure)[POST('memberRole', 'int')] ?? throw new NotExpectedAction('Rôle absent de ce réseau');
+			$eSection = POST('memberSection', 'structure\Section');
+
+		} else {
+
+			$eRole = \structure\RoleLib::getOne($data->eStructure, match(POST('audience')) {
+				'admin' => 'admin',
+				'producer' => 'producer',
+				default => throw new NotExpectedAction('Public inconnu')
+			});
+
+			$eSection = new \structure\Section();
+
+		}
 
 		$fw = new FailWatch();
 
-		$cInvite = \structure\InviteLib::prepareCollection($data->eStructure, $eRole, POST('emails', 'string', ''), $_POST);
+		$cInvite = \structure\InviteLib::prepareCollection($data->eStructure, $eRole, POST('emails', 'string', ''), $_POST, $eSection);
 
 		$fw->validate();
 
-		// L'étape n'a pas d'autre champ : l'envoyer vide ne ferait rien. Un groupe, lui, peut finir
-		// son parcours sans inviter personne.
+		// Sans adresse, l'envoi ne ferait rien. La mise en route d'un groupe, elle, peut finir
+		// sans inviter personne.
 		if($cInvite->empty()) {
 			\structure\Invite::fail('emails.empty');
 			$fw->validate();
@@ -353,7 +440,27 @@ new Page(function($data) {
 
 		\structure\InviteLib::createCollection($cInvite);
 
+		if($data->eStructure->isNetwork()) {
+			throw new RedirectAction(\util\HttpUi::setArgument(\structure\StructureUi::urlMembers($data->eStructure), 'success', 'structure\\Invite::createdCollection'));
+		}
+
 		throw new ReloadAction('structure', 'Invite::createdCollection');
+
+	});
+
+// Le lien d'un réseau pour un rôle et un sous-groupe, créé quand l'équipe le copie et jamais à l'affichage.
+new Page(function($data) {
+
+		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canManage', 'isNetwork');
+
+	})
+	->post('doCreateLink', function($data) {
+
+		$eRole = \structure\RoleLib::getByStructure($data->eStructure)[POST('memberRole', 'int')] ?? throw new NotExpectedAction('Rôle absent de ce réseau');
+
+		$data->eInviteLink = \structure\InviteLib::createLinkByStructure($data->eStructure, $eRole, POST('memberSection', 'structure\Section'));
+
+		throw new ViewAction($data);
 
 	});
 ?>

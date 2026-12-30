@@ -77,6 +77,63 @@ class DisposalClosedYearTest extends SaleFixtureTest {
 
 	}
 
+	/**
+	 * L'exercice 2026 clos pendant que la sortie attendait, le bien n'y étant pas doté : enregistré pendant les contrôles de
+	 * la clôture, elle ne l'a pas vu. La page avait lu l'exercice ouvert, et la sortie datée de 2027 y écrirait sa dotation.
+	 */
+	public function testDisposalAfterAConcurrentClosingWritesNothingInTheClosedYear(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eFinancialYearNext = $this->findFinancialYearByYear('2027');
+
+		if($this->assertDecorPresent($eFinancialYearNext->notEmpty(), 'l\'exercice 2027 sur la structure '.static::STRUCTURE) === FALSE) {
+			return;
+		}
+
+		$this->setClock('2027-02-01 12:00:00');
+
+		$eFinancialYear = $this->eFinancialYear();
+		$eAsset = $this->createAsset();
+		$input = $this->scrapInput();
+		$input['endedDate'] = '2027-01-20';
+
+		// Les deux listes que la page garde en mémoire : celle où la sortie cherche les exercices à doter, et celle où une écriture
+		// vérifie que le sien est ouvert
+		$isOpen = fn() => (
+			\financialYear\FinancialYearLib::getAll()->find(fn(\financialYear\FinancialYear $e) => $e->is($eFinancialYear), limit: 1)->hasClosed() === FALSE and
+			in_array($eFinancialYear['id'], \financialYear\FinancialYearLib::getOpenFinancialYears()->getIds())
+		);
+
+		$this->assertTrue($isOpen(), 'contrôle du décor, la page a lu 2026 ouvert');
+
+		// La clôture concurrente, sans le Lib, qui viderait la mémoire de ce processus : seul compte ici l'exercice validé
+		\financialYear\FinancialYear::model()->update($eFinancialYear, ['status' => \financialYear\FinancialYear::CLOSE, 'closeDate' => self::CLOSE_DATE]);
+
+		$this->assertTrue($isOpen(), 'contrôle du décor, la mémoire le dit encore ouvert');
+
+		$this->assertEquals(NULL, $this->getRefusal(fn() => AssetLib::disposeFromInput($eAsset, $input, sale: FALSE)), 'la sortie passe');
+
+		$financialYears = Amortization::model()
+			->select('financialYear')
+			->whereAsset($eAsset)
+			->whereType(Amortization::ECONOMIC)
+			->getColumn('financialYear')
+			->getIds();
+
+		$this->assertTrue(in_array($eFinancialYearNext['id'], $financialYears), 'la sortie dote le bien sur l\'exercice de sa date');
+		$this->assertFalse(in_array($eFinancialYear['id'], $financialYears), 'et pas sur l\'exercice clos');
+
+		$this->assertEquals(0, \journal\Operation::model()
+			->join(\journal\OperationAsset::model(), 'm1.id = m2.operation')
+			->where('m2.asset', $eAsset)
+			->where('m1.financialYear', $eFinancialYear)
+			->count(), 'dont le journal ne reçoit aucune ligne');
+
+	}
+
 	public function testDisposalInAPreviousYearNeverClosedPasses(): void {
 
 		if($this->requireDecor() === FALSE) {

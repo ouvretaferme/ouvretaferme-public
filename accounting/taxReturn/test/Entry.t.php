@@ -129,6 +129,105 @@ class EntryTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * Une saisie enregistrée deux fois disparaît tout entière quand elle est remise au calcul, et rien d'autre avec elle :
+	 * ni une autre case, ni la même case d'un autre exercice, ni les autres lignes de son groupe.
+	 */
+	public function testResetRemovesDuplicates(): void {
+
+		$eFinancialYear = $this->financialYearByYear(self::YEAR);
+		$eFinancialYearOther = $this->financialYearByYear('2026');
+
+		$this->saveCase($eFinancialYear, 'FM', 1200, 1000);
+		$this->saveCase($eFinancialYear, 'FN', 450, NULL);
+		$this->saveCase($eFinancialYearOther, 'FM', 1200, 1000);
+		$this->insertDuplicate($eFinancialYear, 'FM', NULL, NULL, 1250);
+
+		$this->assertEquals(2, $this->countEntries($eFinancialYear, 'FM'), 'la case est en double');
+
+		EntryLib::reset($eFinancialYear, 'FM');
+
+		$this->assertEquals(
+			[0, 1, 1],
+			[$this->countEntries($eFinancialYear, 'FM'), $this->countEntries($eFinancialYear, 'FN'), $this->countEntries($eFinancialYearOther, 'FM')],
+			'la case revient au calcul, FN et la FM de 2026 restent'
+		);
+
+		$this->insertDuplicate($eFinancialYear, 'FP', ResultLib::LONG_LOSS, NULL, 100);
+		$this->insertDuplicate($eFinancialYear, 'FP', ResultLib::LONG_LOSS, NULL, 200);
+		$this->insertDuplicate($eFinancialYear, 'FP', ResultLib::DEP_REPORTED, NULL, 250);
+		$this->insertDuplicate($eFinancialYear, 'FP', NULL, 'Amendes', 300);
+
+		EntryLib::reset($eFinancialYear, 'FP', ResultLib::LONG_LOSS);
+
+		$this->assertEquals([[ResultLib::DEP_REPORTED, NULL], [NULL, 'Amendes']], array_map(fn(array $line) => [$line['key'], $line['label']], EntryLib::getByFinancialYear($eFinancialYear)['lines']['FP']), 'la ligne pré-calculée est rendue au calcul, l\'autre ligne pré-calculée et la ligne libre du groupe restent');
+
+	}
+
+	/** Saisir une case enregistrée deux fois n'en laisse qu'une, avec la nouvelle valeur. */
+	public function testSaveRemovesDuplicates(): void {
+
+		$eFinancialYear = $this->financialYearByYear(self::YEAR);
+
+		$this->saveCase($eFinancialYear, 'FM', 1200, 1000);
+		$this->insertDuplicate($eFinancialYear, 'FM', NULL, NULL, 1250);
+		$this->insertDuplicate($eFinancialYear, 'FM', NULL, NULL, 1260);
+		$this->insertDuplicate($eFinancialYear, 'FN', NULL, NULL, 450);
+
+		$this->saveCase($eFinancialYear, 'FM', 1300, 1000);
+
+		$this->assertEquals([1, 1], [$this->countEntries($eFinancialYear, 'FM'), $this->countEntries($eFinancialYear, 'FN')], 'une seule FM, et FN reste');
+		$this->assertEquals(1300, EntryLib::getByFinancialYear($eFinancialYear)['entries']['FM']['value'], 'avec la valeur saisie');
+
+	}
+
+	/**
+	 * Une saisie et une remise au calcul tiennent l'exercice avant de chercher la ligne de la case : deux envois
+	 * simultanés passent l'un après l'autre, et le second trouve ce que le premier a écrit.
+	 */
+	public function testWritesHoldTheFinancialYear(): void {
+
+		$eFinancialYear = $this->financialYearByYear(self::YEAR);
+		$table = '`'.Entry::model()->getTable().'`';
+
+		$writes = [
+			'saisie' => fn() => $this->saveCase($eFinancialYear, 'FM', 1200, 1000),
+			'remise au calcul' => fn() => EntryLib::reset($eFinancialYear, 'FM'),
+		];
+
+		foreach($writes as $name => $write) {
+
+			$queries = \Database::capture($write);
+
+			$lock = $this->findLock($queries, $eFinancialYear);
+			$read = $this->findQuery($queries, fn(string $query) => str_contains($query, $table));
+
+			$this->assertTrue($read !== NULL, $name.' : la ligne de la case est cherchée');
+			$this->assertTrue($lock !== NULL and $lock < $read, $name.' : l\'exercice est verrouillé avant');
+
+		}
+
+	}
+
+	/**
+	 * Écrit sans build() ni EntryLib, qui n'enregistrent qu'une ligne par case : le cas a besoin de l'état que deux
+	 * envois simultanés ont pu laisser en base.
+	 */
+	private function insertDuplicate(\financialYear\FinancialYear $eFinancialYear, string $code, ?string $key, ?string $label, int $value): void {
+
+		$eEntry = new Entry([
+			'financialYear' => $eFinancialYear,
+			'code' => $code,
+			'key' => $key,
+			'associate' => new Associate(),
+			'label' => $label,
+			'value' => $value,
+		]);
+
+		Entry::model()->insert($eEntry);
+
+	}
+
 	/** R58, R67 : une ligne libre et une ligne pré-calculée saisie manuellement vivent côte à côte dans FP, sans toucher la case FP. */
 	public function testLinesOfAGroup(): void {
 
@@ -401,12 +500,12 @@ class EntryTest extends \account\AccountingTest {
 	public function testDeclarationValidation(): void {
 
 		$this->assertRefused(['code', 'value'], ['code' => DeclarationLib::DISPENSATION, 'value' => '5'], 'Entry::value.boolean', 'une case à cocher vaut 0 ou 1');
-		$this->assertRefused(['code', 'text'], ['code' => DeclarationLib::START, 'text' => '2025-13-40'], 'Entry::text.date', 'une date invalide');
+		$this->assertRefused(['code', 'text'], ['code' => DeclarationLib::CESSATION_DATE, 'text' => '2025-13-40'], 'Entry::text.date', 'une date invalide');
 		$this->assertRefused(['code', 'text'], ['code' => DeclarationLib::ACTIVITY, 'text' => str_repeat('a', 256)], 'Entry::text.check', 'un texte plus long que la colonne');
 		$this->assertRefused(['code', 'label', 'value'], ['code' => 'FR', 'label' => 'Indemnités journalières', 'value' => ''], 'Entry::value.empty', 'une ligne libre sans montant');
 
 		$this->assertAccepted(['code', 'value'], ['code' => DeclarationLib::DISPENSATION, 'value' => '0'], 'une case décochée');
-		$this->assertAccepted(['code', 'text'], ['code' => DeclarationLib::START, 'text' => '2025-02-01'], 'une date valide');
+		$this->assertAccepted(['code', 'text'], ['code' => DeclarationLib::CESSATION_DATE, 'text' => '2025-02-01'], 'une date valide');
 		$this->assertAccepted(['code', 'text'], ['code' => DeclarationLib::ACTIVITY, 'text' => str_repeat('a', 255)], 'un texte de la longueur de la colonne');
 		$this->assertRefused(['code', 'value'], ['code' => DeclarationLib::CESSATION, 'value' => '3'], 'Entry::value.choice', 'Y18 : un motif hors de la liste');
 		$this->assertRefused(['code', 'value'], ['code' => DeclarationLib::CESSATION, 'value' => '0'], 'Entry::value.choice', 'Y18 : zéro n\'est pas un motif');

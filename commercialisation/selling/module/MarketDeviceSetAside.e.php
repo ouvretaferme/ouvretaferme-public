@@ -51,7 +51,9 @@ class MarketDeviceSetAside extends MarketDeviceSetAsideElement {
 	 * jamais, avec des règlements qui ne font pas le total que le vendeur a vu, ou réglée par une cagnotte qui n'a pas été
 	 * débitée. Le gérant la laisse alors hors du marché. Une vente renvoyée sous un
 	 * poste après que sa déclaration a été ajoutée ou laissée hors du marché (UNSEALED_DONE) ne se reprend pas : elle
-	 * compterait deux fois. La vente reprise entre dans les totaux, donc sur un marché qui vend.
+	 * compterait deux fois. Seule exception à l'écart de calcul : la vente qu'il refusait pour une quantité négative,
+	 * que la caisse accepte depuis le 2026-12-18 (isNegativeNumberMismatch()). La vente reprise entre dans les
+	 * totaux, donc sur un marché qui vend.
 	 */
 	public function acceptResume(): bool {
 
@@ -59,7 +61,10 @@ class MarketDeviceSetAside extends MarketDeviceSetAsideElement {
 
 		return (
 			$this->isWaiting() and
-			in_array($this['reason'], [MarketDeviceSetAside::SERVICE_RETURNED, MarketDeviceSetAside::AFTER_CLOSE, MarketDeviceSetAside::SEQUENCE_REUSED, MarketDeviceSetAside::REFUSED, MarketDeviceSetAside::CARD_UNREADABLE, ...MarketDeviceSetAside::DECLARED]) and
+			(
+				in_array($this['reason'], [MarketDeviceSetAside::SERVICE_RETURNED, MarketDeviceSetAside::AFTER_CLOSE, MarketDeviceSetAside::SEQUENCE_REUSED, MarketDeviceSetAside::REFUSED, MarketDeviceSetAside::CARD_UNREADABLE, ...MarketDeviceSetAside::DECLARED]) or
+				$this->isNegativeNumberMismatch()
+			) and
 			$this->isDeclaredWithoutPayment() === FALSE and
 			$this->isDeclaredTotalMismatch() === FALSE and
 			$this->isDeclaredWithWallet() === FALSE and
@@ -88,9 +93,31 @@ class MarketDeviceSetAside extends MarketDeviceSetAsideElement {
 	}
 
 	/**
+	 * Une vente mise de côté sous MISMATCH, avant le 2026-12-18, pour une ligne à quantité négative, un article repris
+	 * que le pavé laissait saisir, et que la règle des signes accepte aujourd'hui (MarketLib::acceptMarketDeviceSigns()).
+	 * Ni avoir, ni carte du TPE, que leurs propres chemins reprennent. La reprise rejoue tous les contrôles de l'envoi :
+	 * une vente refusée aussi pour un autre écart y reste refusée.
+	 */
+	public function isNegativeNumberMismatch(): bool {
+
+		$this->expects(['reason', 'content']);
+
+		return (
+			$this->isWaiting() and
+			$this['reason'] === MarketDeviceSetAside::MISMATCH and
+			MarketDeviceSetAsideLib::isHeaderOnly($this['content']) === FALSE and
+			MarketDeviceLib::isCorrection($this['content']) === FALSE and
+			MarketDeviceLib::getCheckoutPositions($this['content']) === [] and
+			array_filter(array_column($this['content']['items'], 'number'), fn(int $value): bool => $value < 0) !== [] and
+			MarketLib::acceptMarketDeviceSigns($this['content'])
+		);
+
+	}
+
+	/**
 	 * Une vente que la règle des signes d'avant le 2026-11-19 mettait de côté sous MISMATCH parce qu'elle portait une
 	 * ligne à prix unitaire négatif, une consigne reprise, et que la règle d'aujourd'hui accepte
-	 * (MarketLib::acceptMarketDeviceSigns()) : hors d'un avoir, aucune quantité négative, et des règlements tous du
+	 * (MarketLib::acceptMarketDeviceSigns()) : hors d'un avoir, aucune quantité négative à l'époque, et des règlements tous du
 	 * signe du total, négatif pour une consigne reprise seule, que l'appareil règle en rendant l'argent. Aucun ne
 	 * recrédite une cagnotte, ce que seul un avoir fait (MarketLib::acceptMarketDeviceWallet()). Le motif garde le
 	 * sceau : MISMATCH n'est posé qu'après sa vérification, que la reprise ne refait pas. Une vente réglée par une
@@ -111,7 +138,10 @@ class MarketDeviceSetAside extends MarketDeviceSetAsideElement {
 			MarketDeviceSetAsideLib::isHeaderOnly($this['content']) or
 			MarketDeviceLib::isCorrection($this['content']) or
 			MarketDeviceLib::getCheckoutPositions($this['content']) !== [] or
-			MarketLib::acceptMarketDeviceSigns($this['content']) === FALSE
+			MarketLib::acceptMarketDeviceSigns($this['content']) === FALSE or
+			// La règle de ces scripts refusait toute quantité négative, que la caisse accepte depuis le 2026-12-18 : les
+			// ventes qu'ils visaient n'en portent pas, et leur vérification ne doit pas compter celles d'après
+			array_filter(array_column($this['content']['items'], 'number'), fn(int $value): bool => $value < 0) !== []
 		) {
 			return FALSE;
 		}

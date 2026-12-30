@@ -36,7 +36,7 @@
 ## Couleurs (quatre au plus)
 - Sombre : `#2f5a2a`, les feuilles basses et intérieures, le fond de la haie où le rouge des fruits ressort.
 - Moyen : `#5f9640`, les feuilles du dehors et du haut, vert franc.
-- Clair : `#bfcaa6`, le revers argenté des folioles retournées sur les pointes.
+- Clair : `#c9cfbd`, le revers argenté des folioles retournées sur les pointes.
 - Accent : `#8a4636`, les cannes brun rouge. Le rouge majeur de l'objet est celui des fruits du socle, `#c8213e`.
 
 ## Contraintes du chantier
@@ -58,3 +58,11 @@
 
 ## Jugement à l'aveugle (lot 41, r6 au banc)
 Nommée par les trois juges, deux fois sûre. Défauts relevés : les fruits sont des cônes lisses sans grain, et le feuillage du bas est plus sombre et massif que celui du haut. Témoins du lot (tomate, groseille, cassis, mûre) tous à 3 sur 3.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des feuilles en parapluies empilés, façon érable, et des cannes qui ne se voient qu'au pied.
+- Trait retenu : sept cannes brun rouge dressées et presque parallèles, visibles du pied à la pointe, des feuilles à trois folioles tout le long, le revers pâle de celles du haut.
+- Chaque framboise que la scène pose pend au bout d'un court rameau parti de la canne la plus proche.
+- Les deux fils gardent leur nom (`fil`) et leur place.
+- Triangles 294 avant, 295 après, maximum 441.
+- Source : cette fiche, aucune photo mesurée.

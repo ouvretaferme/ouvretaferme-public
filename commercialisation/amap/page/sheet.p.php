@@ -140,7 +140,28 @@ $readRow = function($data, string $gesture) use($load, $authorize): void {
 	$data->eProducerRow = $data->cProducer->get(INPUT('producer', '?int'), new \amap\Producer())->validate();
 	$data->success = NULL;
 	$data->panel = NULL;
-	$data->eSubscription = \amap\SheetLib::getRow($data->eDistribution, $data->eProducerRow, INPUT('subscription', 'int'))->validate();
+	$data->paid = NULL;
+	$data->eSubscription = \amap\SheetLib::getRow($data->eDistribution, $data->eProducerRow, INPUT('subscription', 'int'), payments: $gesture !== 'collect')->validate();
+
+};
+
+/** La personne du rang et son point, relus après un émargement sur toute la feuille, dont les comptes changent aussi. */
+$readPickup = function($data): void {
+
+	\amap\SheetLib::fillCollect($data->eDistribution, $data->cProducer);
+
+	[$data->ePoint, $data->cSubscriptionPickup] = \amap\SheetLib::getPickup($data->eDistribution, $data->eSubscription['id']);
+
+};
+
+/** Les rangs de la fiche chez ce producteur, relus après un règlement : ils partagent sa vente ou sa cagnotte. */
+$readCustomerRows = function($data): void {
+
+	$data->cSubscriptionChanged = \amap\SheetLib::getRows(
+		$data->eDistribution,
+		$data->eProducerRow,
+		$data->eProducerRow['cSubscription']->find(fn(\amap\Subscription $eSubscription) => $eSubscription['customerProducer']->is($data->eSubscription['customerProducer']))->getIds()
+	);
 
 };
 
@@ -151,20 +172,24 @@ new \structure\StructurePage()
 		$load($data, 'amap', NULL, GET('distribution', '?int'));
 		$authorize($data);
 
-		\amap\SheetLib::fill($data->eDistribution, $data->cProducer);
+		\amap\SheetLib::fill($data->eDistribution, $data->cProducer, $data->origin);
+		\amap\DistributionHolderLib::fillDistributions($data->eStructure, new Collection([$data->eDistribution['id'] => $data->eDistribution]));
 
 		$data->help = \amap\StartLib::hasHelp($data->eStructure);
 
-		// La roue annule et le bloc d'une date annulée rétablit, comme les disques de la date dépliée sur la
-		// page des distributions : un contrat archivé qui livre la date les ferme, et l'annulation choisit
-		// entre sa confirmation et son panneau sur les souscriptions engagées et les permanences retirées.
+		// La roue annule la date, ou la supprime quand elle est vide, et le bloc d'une date annulée rétablit, comme
+		// les disques de la date dépliée sur la page des distributions : un contrat archivé qui livre la date les ferme, et l'annulation choisit
+		// entre sa confirmation et son panneau sur les souscriptions engagées, les commandes de la boutique
+		// et les permanences retirées.
 		$cDistribution = new Collection([$data->eDistribution['id'] => $data->eDistribution]);
 
 		\amap\BalanceLib::fillArchivedByDistributions($cDistribution);
+		\amap\DistributionLib::fillEmpty($cDistribution);
 
-		if($data->eDistribution->assertCancel()) {
+		if($data->eDistribution->assertRemove()) {
 			\amap\SubscriptionDistributionLib::fillEngagedByDistributions($cDistribution);
 			\amap\DutyLib::fillWithdrawn($data->eDistribution);
+			\amap\DistributionLib::fillOrders($cDistribution);
 		}
 
 		// Ceux dont le bureau peut imprimer la feuille seule : un producteur qui ne sert personne n'a pas
@@ -184,7 +209,7 @@ new \structure\StructurePage()
 		$load($data, 'producer', GET('amap', '?int'), GET('distribution', '?int'));
 		$authorize($data);
 
-		\amap\SheetLib::fill($data->eDistribution, $data->cProducer);
+		\amap\SheetLib::fill($data->eDistribution, $data->cProducer, $data->origin);
 
 		$data->help = \amap\StartLib::hasHelp($data->eProducer['amap']);
 		$data->cProducerServing = new Collection();
@@ -237,11 +262,7 @@ new \structure\StructurePage()
 		$load($data, ($producerId === NULL) ? 'amap' : 'producer', $producerId, GET('distribution', '?int'));
 		$selectDocument($data);
 
-		\amap\SheetLib::fill($data->eDistribution, $data->cProducer);
-
-		if($data->signing) {
-			\amap\SheetLib::fillPointsPickup($data->eDistribution, $data->cProducer);
-		}
+		\amap\SheetLib::fill($data->eDistribution, $data->cProducer, $data->origin);
 
 		// La charte des documents imprime la raison sociale d'une structure, à défaut son nom, en tête et
 		// en pied (`\main\PdfUi::getStructure()`, `getFooter()`) : la page d'un producteur ne titre son
@@ -254,26 +275,36 @@ new \structure\StructurePage()
 		throw new ViewAction($data);
 
 	})
-	->write('doCollect', function($data) use($readRow) {
+	// `all` émarge tout ce qui reste à la personne du rang, chez les seuls producteurs que la feuille montre. Sans
+	// lui, le rang émarge ce qui lui reste : un panier avancé à une date déjà émargée s'ajoute à celui déjà pris.
+	->write('doCollect', function($data) use($readRow, $readPickup) {
 
 		$readRow($data, 'collect');
 
-		\amap\SubscriptionDistributionLib::collect($data->eSubscription['cSubscriptionDistributionServed']);
+		if(POST('all', 'bool')) {
+			\amap\SheetLib::fillCollect($data->eDistribution, $data->cProducer);
+			$cSubscriptionDistribution = \amap\SheetLib::getCollectable($data->eDistribution, $data->eSubscription['id']);
+		} else {
+			$cSubscriptionDistribution = $data->eSubscription['cSubscriptionDistributionServed']->find(fn(\amap\SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->acceptCollect());
+		}
 
-		$data->cSubscriptionChanged = \amap\SheetLib::getRows($data->eDistribution, $data->eProducerRow, [$data->eSubscription['id']]);
+		// Plus rien à émarger : le refus se lit sur le rang entier.
+		\amap\SubscriptionDistributionLib::collect($cSubscriptionDistribution->notEmpty() ? $cSubscriptionDistribution : $data->eSubscription['cSubscriptionDistributionServed']);
 
-		throw new ViewAction($data, ':doRows');
+		$readPickup($data);
+
+		throw new ViewAction($data, ':doCollect');
 
 	})
-	->write('doCollectCancel', function($data) use($readRow) {
+	->write('doCollectCancel', function($data) use($readRow, $readPickup) {
 
 		$readRow($data, 'collect');
 
 		\amap\SubscriptionDistributionLib::collectCancel($data->eSubscription['cSubscriptionDistributionServed']);
 
-		$data->cSubscriptionChanged = \amap\SheetLib::getRows($data->eDistribution, $data->eProducerRow, [$data->eSubscription['id']]);
+		$readPickup($data);
 
-		throw new ViewAction($data, ':doRows');
+		throw new ViewAction($data, ':doCollect');
 
 	})
 	/**
@@ -294,7 +325,7 @@ new \structure\StructurePage()
 		throw new ViewAction($data);
 
 	}, validate: ['canRead'])
-	->write('doCredit', function($data) use($readRow) {
+	->write('doCredit', function($data) use($readRow, $readCustomerRows) {
 
 		$readRow($data, 'credit');
 
@@ -304,11 +335,8 @@ new \structure\StructurePage()
 
 		\amap\WalletLib::credit($data->eProducerRow, $eCustomer, $_POST);
 
-		$data->cSubscriptionChanged = \amap\SheetLib::getRows(
-			$data->eDistribution,
-			$data->eProducerRow,
-			$data->eProducerRow['cSubscription']->find(fn(\amap\Subscription $eSubscription) => $eSubscription['customerProducer']->is($eCustomer))->getIds()
-		);
+		$readCustomerRows($data);
+
 		$data->panel = '#panel-amap-wallet-credit';
 		$data->success = ['Producer::credited'];
 
@@ -317,75 +345,48 @@ new \structure\StructurePage()
 	})
 	/**
 	 * Le règlement du jour et ce qui reste dû des distributions passées, réglés en une fois par le
-	 * moyen choisi, à la manière d'une cotisation (`page/membership.p.php`) : le moyen est l'un de ceux
-	 * du producteur, et un moyen qui ne se pointe pas à la main est refusé, comme l'effet de commerce,
-	 * qu'un adhérent ne règle jamais. Le moyen est aussi l'un de ceux qu'acceptent les contrats des
-	 * ventes réglées, comme dans le panneau de règlement d'une vente (`Payment::method.contract`). Une
-	 * vente dont un règlement attend au TPE refuse le geste entier, comme elle refuse l'annulation. Une
-	 * vente réunit les contrats d'un même adhérent chez ce producteur : tous ses rangs du bloc se
-	 * redessinent.
+	 * moyen choisi (`SaleLib::payByPayer()`). Une vente réunit les contrats d'un même adhérent chez ce
+	 * producteur : tous ses rangs du bloc se redessinent, et celui du geste dit ce qu'il a reçu, avec la
+	 * clé qui l'annule.
 	 */
-	->write('doPay', function($data) use($readRow) {
+	->write('doPay', function($data) use($readRow, $readCustomerRows) {
 
 		$readRow($data, 'pay');
 
-		$cSale = $data->eSubscription['cSalePayable'];
+		[$cPayment, $eMethod] = \amap\SaleLib::payByPayer($data->eProducerRow, $data->eSubscription, $_POST);
 
-		if($cSale->empty()) {
-			throw new FailAction('amap\SubscriptionDistribution::pay.empty');
-		}
+		$data->paid = [
+			'cPayment' => $cPayment,
+			'key' => \amap\SaleLib::getPayKey($data->eSubscription, $cPayment)
+		];
+
+		$readCustomerRows($data);
+
+		$eCustomer = $data->eSubscription['eCustomerHolder']->empty() ? $data->eSubscription['cCustomerPickup']->first() : $data->eSubscription['eCustomerHolder'];
+
+		$data->success = ['SubscriptionDistribution::paid', [
+			'eCustomer' => $data->eSubscription->getCustomerNamed(($data->origin === 'producer') ? \amap\Contract::PRODUCER : \amap\Contract::AMAP, $eCustomer),
+			'amount' => $cPayment->sum('amountIncludingVat'),
+			'eMethod' => $eMethod
+		]];
+
+		throw new ViewAction($data, ':doRows');
+
+	})
+	/** Le règlement que ce rang vient de recevoir, repris par la clé de sa réponse : aucun autre ne s'annule d'ici. */
+	->write('doPayCancel', function($data) use($readRow, $readCustomerRows) {
+
+		$readRow($data, 'pay');
 
 		$fw = new FailWatch();
 
-		$ePayment = new \payment\Payment([
-			'structure' => $data->eProducerRow['producer'],
-			'customer' => new \selling\Customer(),
-			'source' => \payment\Payment::SALE,
-			'sale' => new \selling\Sale()
-		]);
-
-		$ePayment->build(['method'], $_POST);
+		$cPayment = \amap\SaleLib::cancelPay($data->eProducerRow, $data->eSubscription, POST('key'));
 
 		$fw->validate();
 
-		if(
-			$ePayment['method']->acceptManualUpdate() === FALSE or
-			\amap\SubscriptionPaymentLib::isMethodAccepted($ePayment['method']) === FALSE
-		) {
-			\amap\SubscriptionDistribution::fail('method.manual');
-		}
+		$readCustomerRows($data);
 
-		$fw->validate();
-
-		if($data->eSubscription['cMethod']->offsetExists($ePayment['method']['id']) === FALSE) {
-			\payment\Payment::fail('method.contract');
-		}
-
-		$fw->validate();
-
-		// Le montant de « Réglé » compte toute vente du rang : la régler sans celle que la carte peut encore
-		// payer ferait encaisser deux fois ce que l'adhérent a donné pour elle. Le geste se refuse donc en
-		// entier, sans rien écrire, et la vente se nomme par sa date, comme la feuille la montre. Les ventes
-		// qu'un envoi attend sont celles que le rang dit à la place de « Réglé » (`SaleLib::fillSheetSales()`).
-		if($data->eSubscription['cSaleSent']->notEmpty()) {
-			\amap\SubscriptionDistribution::fail('pay.readerCheckoutSent', ['cSale' => $data->eSubscription['cSaleSent']]);
-		}
-
-		$fw->validate();
-
-		// Un envoi né entre cette lecture et le verrou de chaque vente la fait sauter par `pay()`, qui le dit.
-		\amap\SaleLib::pay($cSale, $ePayment['method']);
-
-		$fw->validate();
-
-		$customerId = $data->eSubscription['customerProducer']['id'];
-
-		$data->cSubscriptionChanged = \amap\SheetLib::getRows(
-			$data->eDistribution,
-			$data->eProducerRow,
-			$data->eProducerRow['cSubscription']->find(fn(\amap\Subscription $eSubscription) => $eSubscription['customerProducer']['id'] === $customerId)->getIds()
-		);
-		$data->success = ['SubscriptionDistribution::paid'];
+		$data->success = ['SubscriptionDistribution::payCanceled', ['amount' => $cPayment->sum('amountIncludingVat')]];
 
 		throw new ViewAction($data, ':doRows');
 

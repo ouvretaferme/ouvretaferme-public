@@ -11,7 +11,7 @@ class SignatureUi {
 		$text = s("EMPREINTE")."\n\n";
 		$text .= s("L'empreinte SHA-256 du fichier, calculée à sa création, est la suivante.")."\n";
 		$text .= $sha256."\n\n";
-		$text .= s("Elle se recalcule par la commande {macos} sur macOS et Linux, ou {windows} sous Windows. Une empreinte différente signifie que le fichier a été modifié.", [
+		$text .= s("Vous pouvez la recalculer par la commande {macos} sur macOS et Linux, ou {windows} sous Windows. Une empreinte différente signifie que le fichier a été modifié.", [
 			'macos' => 'shasum -a 256 '.$file,
 			'windows' => 'certutil -hashfile '.$file.' SHA256',
 		])."\n\n";

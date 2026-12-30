@@ -6,7 +6,7 @@ Plant adulte au potager, de juillet à octobre : une haie de tiges serrées qui 
 - Hauteur : 1 à 3 m selon les flores [1][2], « environ 2,5 m » [3], « plus de deux mètres » au potager [4]. On retient **h = 2,4 m**, capitules compris.
 - Tiges : de section ronde, robustes, rudes au toucher, vertes parfois teintées de brun [3][5], dressées, ramifiées seulement dans le haut, où les rameaux portent les capitules [1]. Aucune source ne donne de compte : on retient **3 tiges par pied**, déduit d'un tubercule planté qui fait plusieurs yeux, et parce que des pieds plantés tous les 30 à 40 cm [4][6] forment une haie continue. Elles s'écartent peu de la verticale (5° au plus) : c'est une colonne, pas un vase.
 - Feuilles : opposées en bas, alternes en haut [1][2][5]. Limbe ovale à ovale-lancéolé, à pointe aiguë, 10 à 25 cm de long et 6 à 15 cm de large [1], bord irrégulièrement denté, dessus rude (scabre) [1][3], revers blanchâtre [5]. Pétiole court et ailé, 2 à 8 cm. Elles sont portées sur toute la hauteur de la tige, sans dégarnir le bas comme le tournesol, à 40-70° de la verticale, la pointe un peu tombante. Les basses sont les plus grandes, les hautes rapetissent jusqu'à 8-10 cm.
-- Capitules : jaunes en entier, ligules et disque [3][5], de 4 à 8 cm de diamètre [5] (5 à 10 cm [2], 3,5 à 8 cm [7]), 8 à 20 ligules, en panicule lâche de 2 à 6 au bout des rameaux supérieurs [7]. Retenu : 8 à 10 par pied, au-dessus du dernier étage de feuilles, grossis à 14 cm pour se lire en jeu, soit le quart du capitule du tournesol du jeu (56 cm).
+- Capitules : jaunes en entier, ligules et disque [3][5], de 4 à 8 cm de diamètre [5] (5 à 10 cm [2], 3,5 à 8 cm [7]), 8 à 20 ligules, en panicule lâche de 2 à 6 au bout des rameaux supérieurs [7]. Retenu : 7 par pied, au-dessus du dernier étage de feuilles, grossis à 14 cm pour se lire en jeu, soit le quart du capitule du tournesol du jeu (56 cm).
 - Emprise : feuille et pétiole de chaque côté, 0,25 à 0,3 m, plus l'écart des trois tiges : **d = 0,6 m**. Rapport hauteur sur emprise ≈ 4, plus élancé que le tournesol (≈ 3).
 - Recoupement : neuf feuilles par tige sur 2 m font un nœud tous les 22 cm, moins que la longueur d'une feuille basse : les étages se recouvrent et la colonne paraît pleine, ce qui est l'aspect de la culture [4]. Trois tiges de 2 m dans un cercle de 10 cm, plus des feuilles de 25 cm, donnent les 0,6 m retenus.
 
@@ -16,7 +16,7 @@ Plant adulte au potager, de juillet à octobre : une haie de tiges serrées qui 
 3. Des feuilles ovales pointues, vert sombre et ternes, assez petites par rapport à la hauteur, alternes et étagées.
 
 ## Confusions et ce qui sépare
-- **Tournesol** : une seule tige, nue dans le bas, quelques grandes feuilles en cœur qui pendent, et un seul grand disque jaune à cœur brun très sombre. Le topinambour est une colonne de trois tiges, pleine de bas en haut, et porte dix petites fleurs jaunes sans cœur sombre, au quart de la taille.
+- **Tournesol** : une seule tige, nue dans le bas, quelques grandes feuilles en cœur qui pendent, et un seul grand disque jaune à cœur brun très sombre. Le topinambour est une colonne de trois tiges, pleine de bas en haut, et porte sept petites fleurs jaunes sans cœur sombre, au quart de la taille.
 - **Maïs** : une tige, de longs rubans arqués qui retombent, un plumeau pâle au sommet et un épi à mi-hauteur. Le topinambour a des feuilles courtes et ovales, aucun ruban, et ses fleurs sont jaune vif et rondes.
 - **Poire de terre** : touffe en vase, plus basse (1,6 m) et plus large (d 1,2 m et plus), grandes feuilles triangulaires opposées tenues à plat, tiges pourpres, pas de fleur en saison. Le topinambour est plus haut, plus étroit et plus raide, ses feuilles sont plus petites et ovales.
 - **Haricot à rames** : colonne étroite sur tuteurs, petites feuilles trifoliées, pas de fleur jaune. Le topinambour n'a pas de tuteur, monte plus haut et fleurit jaune.
@@ -44,3 +44,10 @@ Plant adulte au potager, de juillet à octobre : une haie de tiges serrées qui 
 ## Jugement à l'aveugle
 
 Lot 16, contre l'artichaut, le chou-fleur, le tournesol et le fenouil : 3 sur 3, hésitants. Deuxième hypothèse : tournesol ramifié.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une colonne trouée où l'on voit les trois tiges, sous des fleurs rondes à gros disque.
+- Trait retenu : une colonne feuillue du pied à la tête, à feuilles en fer de lance qui cassent et pendent, coiffée de petits soleils à sept rayons pointus et petit disque.
+- Triangles 284 avant, 295 après, maximum 426.
+- Sept fleurs au lieu de dix. Les triangles gagnés vont aux feuilles.
+- Source : cette fiche, aucune photo mesurée.

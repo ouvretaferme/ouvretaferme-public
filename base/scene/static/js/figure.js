@@ -29,6 +29,13 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 	const TOOL_PITCH = .35;
 	const TOOL_OUT = .15;
 
+	// Au travail, les deux poings sont sur le manche et le fer frappe la terre (wield()). Un couple va du coup, fer à terre, au fer levé.
+	// Le poing gauche tient le haut du manche devant l'épaule, à `down` sous elle, `out` de côté et `ahead` en avant dans le repère du
+	// buste ; le droit serre le manche `apart` plus bas. Le manche se couche de `lift` radians quand le fer se lève, et passe de `turn`
+	// en travers du corps, qui se penche de `bend` et s'ouvre de `twist` : ces corps ont les bras courts pour leur buste, et bien en
+	// face, la main basse n'atteindrait pas le manche. Les coudes s'écartent vers `elbow`, celui de gauche par symétrie
+	const WIELD = { bend: [.69, .3], twist: .47, down: [.05, .08], out: .185, ahead: .245, apart: .42, turn: -.57, lift: -.49, elbow: [-1.9, -1, -.4] };
+
 	// Assis, la cuisse est à l'horizontale et le tibia d'aplomb, les angles de la pose `assis` du corps commun (POSES,
 	// model/paysan-a.js)
 	const SEAT = Math.PI / 2;
@@ -37,6 +44,13 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 	// avant, les avant-bras pliés devant et les mains de part et d'autre de la caisse, à hauteur du ventre. `out` est l'angle du
 	// bras droit autour de z, le gauche prend l'opposé
 	const BENT = { arm: -.45, out: .06, elbow: -1.1 };
+
+	// Cueillir un genou à terre, celui du côté de la planche : `down` couche le tibia derrière la cuisse d'aplomb, sur la pointe du
+	// pied, et `up` garde l'autre pied à plat, `[cuisse, genou]` en radians. Le buste reste presque droit au-dessus d'une caisse, pour
+	// qu'elle passe sur la cuisse levée, et se penche sans elle (`bend`). Un bras va et vient, à `pace` radians par seconde, de la planche
+	// à côté du corps (`plant`) au-dessus de ce qu'il remplit devant lui (`fill`), `[en avant, en dehors]` ; l'autre reste à `rest`, sur
+	// le genou levé, quand il ne tient pas de caisse
+	const PICK = { down: [.05, 1.81], up: [-1.57, 1.57], bend: [.04, .3], pace: 2.2, plant: [-.55, .5], fill: [-1.6, -.2], rest: [-.85, .1] };
 
 	// L'attente (idle()), en radians, en mètres du modèle et en radians par seconde : la tête qui cherche, `[amplitude,
 	// pulsation]`, le souffle, `[buste, bras, pulsation]`, le poids porté d'une jambe sur l'autre par le buste penché de côté,
@@ -149,8 +163,11 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 			legs,
 			arms,
 			fists,
-			// L'outil monté à part, { mesh, quaternion, position } : sa place portée en marche, dans le repère du bras
+			// L'outil monté à part, { mesh, quaternion, position, along, top } : sa place portée en marche, dans le repère du bras, la direction
+			// de son manche depuis le fer et le haut de ce manche
 			tool: carried,
+			// Vrai quand wield() a plié ses coudes
+			wielding: false,
 			// Le genou et le coude sont des options du contrat : un corps sans tibias garde ses jambes d'un bloc, un corps sans
 			// avant-bras ses bras
 			knees: pair(bones, 'tibiaD', 'tibiaG'),
@@ -251,7 +268,7 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 		const iron = centroid(points.filter(point => point.y < middle.y));
 		const top = centroid(points.filter(point => point.y >= middle.y));
 		const grip = iron.clone().lerp(top, TOOL_GRIP);
-		const along = top.sub(iron).normalize();
+		const along = top.clone().sub(iron).normalize();
 
 		const flat = new THREE.Vector3(1, 0, 0);
 		const basis = u => {
@@ -262,7 +279,7 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 		const carried = new THREE.Vector3(TOOL_OUT, Math.sin(TOOL_PITCH), -Math.cos(TOOL_PITCH)).normalize();
 		const quaternion = new THREE.Quaternion().setFromRotationMatrix(basis(carried).multiply(basis(along).transpose()));
 
-		return { quaternion, position: fist.clone().sub(grip.applyQuaternion(quaternion)) };
+		return { quaternion, position: fist.clone().sub(grip.applyQuaternion(quaternion)), along, top };
 
 	}
 
@@ -363,9 +380,14 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 	 * lift }`, la prise rendue par hold() et la levée, de 0 (portée bas, bras tombants) à 1 (dessus à hauteur d'épaule). La caisse,
 	 * que l'appelant a mise dans le buste, y est placée, et chaque bras pose sa main contre un de ses grands côtés. `push` tient les
 	 * poignées d'une brouette en `walk` : `{ grips, bend }`, l'angle de chaque bras en avant et en dehors, dans l'ordre de `arms`,
-	 * et la pente du buste. `hoe` et `crouch` ignorent l'un et l'autre. `depth` plie l'accroupi en part de la pose entière, de 0
+	 * et la pente du buste. `hoe` et `crouch` ignorent l'un et l'autre. `pick`, en `crouch`, fait cueillir, un genou à terre : le rang
+	 * dans `arms` du bras qui va de la planche, à côté du corps, à la caisse que `carry` tient alors serrée devant lui, ou à ce que
+	 * l'appelant y a posé. Sans lui, les deux mains vont au rang devant le corps. `depth` plie l'accroupi en part de la pose entière, de 0
 	 * (debout) à 1, cuisses, genoux et buste ensemble, pour qui ne descend qu'à demi. L'outil d'un personnage monté avec le sien
-	 * se porte en `walk` et en `stand`, et revient à la place que le module lui donne pour travailler. Rend de combien le corps
+	 * se porte en `walk` et en `stand`, et revient à la place que le module lui donne pour travailler. `soil`, en `hoe`, est la hauteur
+	 * de la terre que frappe le fer au-dessus du sol des pieds, en mètres du modèle : un corps à coudes tient alors son outil des
+	 * deux mains, et le fer touche cette terre au bas de chaque coup. L'outil porte ses prises, `{ high, along, tip }`, le point
+	 * du manche sous le poing gauche, la direction du manche depuis le fer et le bas du fer, dans son repère. Rend de combien le corps
 	 * descend sous ses pieds, en mètres du modèle, que l'appelant ajoute à la racine. En marchant et en binant, c'est de combien
 	 * le plus bas des talons et des pointes est monté : le pied d'appui reste au sol, et en marchant le corps est au plus haut
 	 * quand les jambes se croisent, au plus bas au bout du pas.
@@ -376,7 +398,7 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 	 * (la pose « porte » de la maquette), dépliés sinon. Sans l'option, les coudes restent où ils sont, et un corps à coudes se
 	 * pose comme un corps sans.
 	 */
-	function pose(figure, name, { phase = 0, time = 0, carry = null, push = null, depth = 1, height = 0, elbows = false } = {}) {
+	function pose(figure, name, { phase = 0, time = 0, carry = null, push = null, pick = null, depth = 1, height = 0, elbows = false, soil = null } = {}) {
 
 		const { torso, legs, arms, knees } = figure;
 		const step = Math.sin(phase);
@@ -431,9 +453,10 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 
 		} else if(name === 'crouch') {
 
-			const pick = Math.sin(time * 4 + phase) * .25;
+			const reach = Math.sin(time * 4 + phase) * .25;
 
-			bend = .55 * depth;
+			bend = ((pick === null) ? .55 : PICK.bend[carry === null ? 1 : 0]) * depth;
+			held = (pick !== null && carry !== null);
 
 			if(knees !== null) {
 
@@ -442,15 +465,19 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 				// sol devant les pointes
 				legR = legL = -1.5 * depth;
 				kneeR = kneeL = 1.5 * depth;
-				armR = -1.2 + pick;
-				armL = -1.2 - pick;
+				armR = -1.2 + reach;
+				armL = -1.2 - reach;
+
+				if(pick !== null) {
+					[[legR, kneeR], [legL, kneeL]] = [0, 1].map(k => (k === pick) ? PICK.down : PICK.up);
+				}
 
 			} else {
 
 				drop = -.22 * depth;
 				legR = legL = -1.05 * depth;
-				armR = -.7 + pick;
-				armL = -.7 - pick;
+				armR = -.7 + reach;
+				armL = -.7 - reach;
 
 			}
 
@@ -482,6 +509,9 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 
 		const bent = (elbows && figure.elbows !== null);
 
+		// Bras, coudes et outil se posent alors dans wield(), et rien d'autre ne les écrit
+		const wields = (name === 'hoe' && soil !== null);
+
 		if(held && bent) {
 
 			// La mi-hauteur de ses grands côtés entre les mains, son long côté dans l'axe du buste
@@ -508,16 +538,34 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 			crate.rotation.y = Math.PI / 2;
 			crate.position.set(0, level - hold.height / 2, hold.depth);
 
-		} else {
+		} else if(wields === false) {
 			arms[0].rotation.set(armR, 0, outR);
 			arms[1].rotation.set(armL, 0, outL);
 		}
 
-		if(bent && held === false) {
-			figure.elbows.forEach(elbow => elbow.rotation.set(0, 0, 0));
+		if(name === 'crouch' && pick !== null) {
+
+			// La main monte au-dessus du bord avant de rentrer vers le milieu : elle ne traverse pas le côté de la caisse
+			const k = .5 - .5 * Math.cos(time * PICK.pace + phase);
+			const arm = arms[pick];
+			const other = arms[1 - pick];
+			const [plant, fill] = [PICK.plant, PICK.fill];
+
+			arm.rotation.set(plant[0] + (fill[0] - plant[0]) * k, 0, Math.sign(arm.position.x) * (plant[1] + (fill[1] - plant[1]) * k * k));
+
+			if(held === false) {
+				other.rotation.set(PICK.rest[0], 0, Math.sign(other.position.x) * PICK.rest[1]);
+			}
+
 		}
 
-		if(figure.tool !== null) {
+		// L'outil des deux mains a plié les coudes d'un corps que l'appelant pose bras tendus
+		if(wields === false && ((bent && held === false) || figure.wielding)) {
+			figure.elbows.forEach(elbow => elbow.rotation.set(0, 0, 0));
+			figure.wielding = false;
+		}
+
+		if(figure.tool !== null && wields === false) {
 
 			const { mesh, quaternion, position } = figure.tool;
 
@@ -545,7 +593,84 @@ export function sceneCreateFigure(THREE, addons, geometry, sceneBuildModel) {
 			sink = height - underside(figure);
 		}
 
+		// Le bas du coup est celui du balancement, `swing` à 1
+		if(wields) {
+			wield(figure, (1 - Math.sin(time * 3.2 + phase)) / 2, soil - sink);
+		}
+
 		return drop + sink;
+
+	}
+
+	const RIGHT = new THREE.Vector3(1, 0, 0);
+	const UP = new THREE.Vector3(0, 1, 0);
+
+	// Ce que wield() et grasp() écrivent à chaque image, gardé d'un appel à l'autre
+	const [high, low, reached, side] = [0, 1, 2, 3].map(() => new THREE.Vector3());
+	const [upper, fore, toElbow, toFist] = [0, 1, 2, 3].map(() => new THREE.Vector3());
+	const [hafted, turned] = [new THREE.Quaternion(), new THREE.Quaternion()];
+
+	/**
+	 * Les deux poings sur le manche de l'outil, `lift` de 0, le fer à la hauteur `soil` au-dessus du pied de la racine, à 1, le fer levé.
+	 * La hauteur du poing gauche au bas du coup donne la pente du manche qui amène le fer à cette hauteur, quels que soient la taille du
+	 * corps et le relief ; le reste s'en déduit, et le poing droit va où est le manche.
+	 */
+	function wield(figure, lift, soil) {
+
+		const { torso, arms, tool: { mesh, haft } } = figure;
+		const mix = ([down, up]) => down + (up - down) * lift;
+		const shoulder = arms[1].position.y;
+
+		// La hauteur du poing gauche quand le fer touche terre, dans la posture du bas du coup
+		const depth = WIELD.ahead * Math.cos(WIELD.twist) - WIELD.out * Math.sin(WIELD.twist);
+		const level = torso.position.y + (shoulder - WIELD.down[0]) * Math.cos(WIELD.bend[0]) - depth * Math.sin(WIELD.bend[0]);
+
+		// Du poing au bas du fer, l'outil tourné de `slope` autour de x descend de `level - soil`, le fer vers l'avant
+		side.subVectors(haft.tip, haft.high);
+		const length = Math.hypot(side.y, side.z);
+		const slope = Math.acos(Math.max(-1, Math.min(1, (soil - level) / length))) - Math.atan2(side.z, side.y);
+
+		torso.rotation.set(mix(WIELD.bend), WIELD.twist, torso.rotation.z);
+
+		// L'outil dans le repère du buste
+		hafted.setFromAxisAngle(UP, WIELD.turn).multiply(turned.setFromAxisAngle(RIGHT, slope + WIELD.lift * lift)).premultiply(turned.copy(torso.quaternion).invert());
+		high.set(WIELD.out, shoulder - mix(WIELD.down), WIELD.ahead);
+		low.copy(haft.along).multiplyScalar(-WIELD.apart).applyQuaternion(hafted).add(high);
+
+		grasp(figure, 0, low);
+		grasp(figure, 1, high);
+		figure.wielding = true;
+
+		// Il pend au bras gauche
+		turned.copy(arms[1].quaternion).invert();
+		mesh.position.copy(haft.high).applyQuaternion(hafted).negate().add(high).sub(arms[1].position).applyQuaternion(turned);
+		mesh.quaternion.multiplyQuaternions(turned, hafted);
+
+	}
+
+	// Plie le bras `k` pour que son poing aille en `target`, dans le repère du buste, ou aussi loin que le bras tendu le porte
+	function grasp({ arms, elbows, fists }, k, target) {
+
+		const [arm, elbow] = [arms[k], elbows[k]];
+
+		upper.copy(elbow.position);
+		fore.subVectors(fists[k], upper);
+		reached.subVectors(target, arm.position);
+
+		const [a, b] = [upper.length(), fore.length()];
+		const far = Math.min(reached.length(), a + b);
+		const along = (a * a + far * far - b * b) / (2 * a * far);
+
+		reached.normalize();
+		side.fromArray(WIELD.elbow);
+		side.x *= -Math.sign(arm.position.x);
+		side.addScaledVector(reached, -side.dot(reached)).normalize();
+
+		toElbow.copy(reached).multiplyScalar(a * along).addScaledVector(side, a * Math.sqrt(Math.max(0, 1 - along * along)));
+		toFist.copy(reached).multiplyScalar(far).sub(toElbow);
+
+		arm.quaternion.setFromUnitVectors(upper.normalize(), toElbow.normalize());
+		elbow.quaternion.setFromUnitVectors(fore.normalize(), toFist.applyQuaternion(turned.copy(arm.quaternion).invert()).normalize());
 
 	}
 

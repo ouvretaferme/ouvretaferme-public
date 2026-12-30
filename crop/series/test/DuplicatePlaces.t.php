@@ -110,5 +110,54 @@ class DuplicatePlacesTest extends \planning\HarvestFixtureTest {
 
 	}
 
+	/**
+	 * Une planche supprimée qui porte la série garde son emplacement pour l'historique (`BedLib::delete()`) : la copie
+	 * ne le reprend pas, et sa longueur ne compte que la planche restée au plan.
+	 */
+	public function testPlacesOnDeletedBedAreNotCopied(): void {
+
+		$eSeries = $this->createSeriesBed('Série sur une planche supprimée');
+		$this->createCultivation($eSeries);
+
+		$eBedKept = $this->createBed();
+		$ePlaceKept = $this->createPlace($eSeries, $eBedKept, 10);
+
+		$eBedDeleted = $this->createBed();
+		$this->createPlace($eSeries, $eBedDeleted, 15);
+
+		\map\BedLib::delete($eBedDeleted);
+
+		$this->assertEquals(\map\Bed::DELETED, \map\Bed::model()->select(['status'])->whereId($eBedDeleted['id'])->get()['status'], 'la planche portant une série passe supprimée');
+
+		$action = $this->executePage('series/series:doDuplicate', [
+			'structure' => $this->eStructure['id'],
+			'ids' => [$eSeries['id']],
+			'season' => $this->getSeason(),
+			'name' => [$eSeries['id'] => [$eSeries['name'].' (copie)']],
+			'taskInterval' => [$eSeries['id'] => [0]],
+			'copyPlaces' => 1,
+		], 'POST');
+
+		$this->assertFalse($action instanceof \NotExpectedAction or $action instanceof \FailAction, 'la duplication avec l\'assolement passe');
+
+		$eSeriesNew = Series::model()
+			->select(['id', 'length'])
+			->whereDuplicateOf($eSeries)
+			->get();
+
+		if($this->assertTrue($eSeriesNew->notEmpty(), 'la série a sa copie') === FALSE) {
+			return;
+		}
+
+		$beds = Place::model()
+			->whereSeries($eSeriesNew)
+			->getColumn('bed')
+			->getIds();
+
+		$this->assertEquals([$eBedKept['id']], $beds, 'la copie ne prend que la planche restée au plan');
+		$this->assertEquals($ePlaceKept['length'], $eSeriesNew['length'], 'la longueur de la copie ne compte pas la planche supprimée');
+
+	}
+
 }
 ?>

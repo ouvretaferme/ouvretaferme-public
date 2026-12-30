@@ -12,45 +12,32 @@ class ProofRegisterUi {
 
 	public function getSearchForm(\Search $search, array $counts): string {
 
-		$form = new \util\FormUi();
+		$corrected = [];
 
-		$h = $form->openAjax(self::URL, ['method' => 'get', 'class' => 'util-search']);
+		foreach(array_keys($counts['corrected']) as $field) {
+			$corrected[$field] = self::getFieldName($field);
+		}
 
-			$h .= $form->searchField($form->number('id', $search->get('id'), ['placeholder' => s("ID")]));
-
-			$h .= $form->searchField($form->text('name', $search->get('name'), ['placeholder' => s("Nom de structure")]));
-
-			$h .= $form->searchField($form->select('reading', [
+		return \main\AdminUi::getSearch($search, [
+			['name' => 'id', 'group' => s("Structure"), 'text' => s("Structure n° {value}", '{value}'), 'pattern' => \main\AdminUi::NUMBER],
+			['name' => 'name', 'group' => s("Structure"), 'text' => s("Structure contenant {value}", '{value}'), 'pattern' => \main\AdminUi::TEXT],
+			// Sans compte : ceux de la lecture sont pris sous le critère lui-même, et diraient zéro devant les autres choix
+			['name' => 'reading', 'group' => s("Lecture"), 'chips' => TRUE, 'values' => [
 				'read' => s("Lu"),
 				'reading' => s("En lecture"),
 				'unreadable' => s("Illisible"),
 				'never' => s("Jamais lu"),
-			], $search->get('reading'), ['placeholder' => s("Toutes les lectures")]));
-
-			$outcomes = [];
-			foreach($counts['outcomes'] as $outcome => $count) {
-				$outcomes[$outcome] = s("{outcome} · {value}", ['outcome' => self::p('outcome')->values[$outcome], 'value' => \util\TextUi::number($count)]);
-			}
-
-			$h .= $form->searchField($form->select('outcome', $outcomes, $search->get('outcome'), ['placeholder' => s("Rapprochés ou non")]));
-
-			$h .= $form->searchField($form->select('attachment', [
-				'suggestion' => s("Suggestion acceptée · {value}", \util\TextUi::number($counts['attachments']['suggestion'])),
-				'manual' => s("Rapprochement à la main · {value}", \util\TextUi::number($counts['attachments']['manual'])),
-			], $search->get('attachment'), ['placeholder' => s("Toutes les origines")]));
-
-			$fields = [];
-			foreach($counts['corrected'] as $field => $count) {
-				$fields[$field] = s("{field} · {value}", ['field' => self::getFieldName($field), 'value' => \util\TextUi::number($count)]);
-			}
-
-			$h .= $form->searchField($form->select('corrected', $fields, $search->get('corrected'), ['placeholder' => s("Tous les champs")]));
-
-			$h .= $form->searchSubmit(self::URL, $search->notEmpty(), $counts['total']);
-
-		$h .= $form->close();
-
-		return $h;
+			]],
+			['name' => 'outcome', 'group' => s("Suite"), 'values' => self::p('outcome')->values, 'details' => array_map(\util\TextUi::number(...), $counts['outcomes']), 'chips' => TRUE],
+			['name' => 'attachment', 'group' => s("Origine"), 'chips' => TRUE, 'values' => [
+				'suggestion' => s("Suggestion acceptée"),
+				'manual' => s("Rapprochement à la main"),
+			], 'details' => array_map(\util\TextUi::number(...), $counts['attachments'])],
+			[
+				'name' => 'corrected', 'group' => s("Champ corrigé"), 'values' => $corrected, 'details' => array_map(\util\TextUi::number(...), $counts['corrected']), 'chips' => TRUE,
+				'tokens' => array_map(fn(string $field) => s("Champ {value} corrigé", $field), $corrected),
+			],
+		], self::URL, s("Structure, lecture, suite..."), $counts['total']);
 
 	}
 
@@ -70,7 +57,7 @@ class ProofRegisterUi {
 			return $h;
 		}
 
-		$h .= $this->getList($cProofRegister);
+		$h .= \main\AdminUi::getBlock($this->getList($cProofRegister));
 		$h .= \util\TextUi::pagination($page, $counts['total'] / ProofRegisterLib::PER_PAGE);
 
 		return $h;
@@ -100,13 +87,13 @@ class ProofRegisterUi {
 				'unreadable' => ['danger', p("{value} illisible", "{value} illisibles", $counts['unreadable'], ['value' => \util\TextUi::number($counts['unreadable'])])],
 			];
 
-			$h .= \main\DesignUi::getProgress(array_map(fn(string $part) => [$counts['percents'][$part], $parts[$part][0]], array_keys($parts)));
+			$h .= \main\DesignUi::getProgress(array_map(fn(string $part) => [$counts['percents'][$part], $parts[$part][0]], array_keys($parts)), strong: TRUE);
 
 			$entries = [];
 			foreach($parts as [$color, $label]) {
 				$entries[] = \main\DesignUi::getLegendItem($label, \main\DesignUi::getLegendMark('bg-'.$color));
 			}
-			$entries[] = \main\DesignUi::getLegendItem(p("{value} jamais lu", "{value} jamais lus", $counts['never'], ['value' => \util\TextUi::number($counts['never'])]), \main\DesignUi::getLegendMark('bg-background-even'));
+			$entries[] = \main\DesignUi::getLegendItem(p("{value} jamais lu", "{value} jamais lus", $counts['never'], ['value' => \util\TextUi::number($counts['never'])]), \main\DesignUi::getLegendMark('util-progress-strong'));
 			$h .= \main\DesignUi::getLegend($entries, class: 'mt-1');
 
 		$h .= '</div>';
@@ -120,26 +107,28 @@ class ProofRegisterUi {
 	}
 
 	/**
-	 * Sans `util-overflow-*`, qui sortirait « Ouvrir » du champ sur un téléphone : les colonnes masquées
-	 * suffisent, et la date avec ce qui en est fait passent sous la structure.
+	 * Un rang ouvre la fiche de son justificatif. En carte, il dit la structure et la date du dépôt, le montant et ce qui en
+	 * est fait, et la lecture quand elle n'a pas abouti ; la fiche donne le reste, dont le lien vers la structure, que le
+	 * tableau porte sur son numéro. Elle laisse déduire le délai de lecture de ses deux dates, et ne dit pas la nature d'un
+	 * mouvement d'espèces ou de chèques. Quand le justificatif n'est plus dans la base de la structure, ou que cette base ne se
+	 * lit pas, elle n'a que le résumé, sans tiers ni champs corrigés.
 	 */
 	protected function getList(\Collection $cProofRegister): string {
 
 		\Asset::css('company', 'company.css');
 
-		$h = '<table class="company-proof-register tr-even tr-hover">';
+		$h = '<table class="company-proof-register util-table-stack util-table-stack-md-down util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list">';
 
-			$h .= '<thead>';
+			$h .= '<thead class="thead-sticky">';
 				$h .= '<tr>';
-					$h .= '<th class="hide-sm-down">'.s("Déposé le").'</th>';
-					$h .= '<th>'.s("Structure").'</th>';
-					$h .= '<th class="hide-md-down">'.s("Par").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Fichier").'</th>';
-					$h .= '<th>'.s("Lecture").'</th>';
-					$h .= '<th class="hide-md-down">'.s("Tiers").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Structure et date du dépôt").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Par").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Justificatif").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.self::p('reading')->label.'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Tiers").'</th>';
 					$h .= '<th class="text-end">'.s("Montant").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Corrigés à la main").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Ce qui en est fait").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Corrigés à la main").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.self::p('outcome')->label.'</th>';
 					$h .= '<th></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -148,61 +137,67 @@ class ProofRegisterUi {
 
 				foreach($cProofRegister as $eProofRegister) {
 
-					$depositedAt = \util\DateUi::numeric($eProofRegister['depositedAt'], \util\DateUi::DATE_HOUR_MINUTE);
-					$outcome = self::p('outcome')->values[$eProofRegister['outcome']];
+					$h .= '<tr class="util-table-row-open'.($eProofRegister['outcome'] === ProofRegister::DELETED ? ' tr-muted tr-struck' : '').'">';
 
-					$h .= '<tr'.($eProofRegister['outcome'] === ProofRegister::DELETED ? ' class="company-proof-register-deleted"' : '').'>';
-
-						$h .= '<td class="td-min-content hide-sm-down">'.$depositedAt.'</td>';
-
-						$h .= '<td>';
-							$h .= '<a href="/structure/admin/?id='.$eProofRegister['structure']['id'].'"><b>'.\structure\StructureUi::getAdminName($eProofRegister['structure']).'</b></a>';
-							$h .= '<div class="util-annotation">'.s("#{structure} · justificatif {value}", ['structure' => $eProofRegister['structure']['id'], 'value' => $eProofRegister['proof']]).'</div>';
-							$h .= '<div class="util-annotation hide-md-up">'.$depositedAt.' · '.$outcome.'</div>';
-						$h .= '</td>';
-
-						$h .= '<td class="td-min-content hide-md-down">'.($eProofRegister['depositedBy']->empty() ? \util\TextUi::none() : \user\UserUi::name($eProofRegister['depositedBy'])).'</td>';
-
-						$h .= '<td class="td-min-content hide-sm-down">';
-							$h .= \Asset::icon(\proof\ProofUi::getIconName($eProofRegister['type'], $eProofRegister['files'])).' '.self::p('type')->values[$eProofRegister['type']];
-							$h .= '<div class="util-annotation">';
-								$h .= ($eProofRegister['erasedAt'] === NULL) ? \proof\ProofUi::getWeight($eProofRegister['size']) : s("fichier effacé le {value}", \util\DateUi::numeric($eProofRegister['erasedAt'], \util\DateUi::DATE));
+						$h .= '<td class="util-list-subject">';
+							$h .= \structure\StructureUi::getAdminName($eProofRegister['structure']);
+							$h .= '<div class="util-annotation util-unit">';
+								$h .= '<span class="util-table-stack-table-only">'.s("<link>#{value}</link>", ['link' => '<a href="/structure/admin/?id='.$eProofRegister['structure']['id'].'">', 'value' => $eProofRegister['structure']['id']]).' · </span>';
+								$h .= \util\DateUi::numeric($eProofRegister['depositedAt'], \util\DateUi::DATE_HOUR_MINUTE);
 							$h .= '</div>';
 						$h .= '</td>';
 
-						$h .= '<td>';
-							$h .= $this->getReading($eProofRegister);
+						$h .= '<td class="util-table-stack-table-only">'.($eProofRegister['depositedBy']->empty() ? \util\TextUi::none() : \user\UserUi::name($eProofRegister['depositedBy'])).'</td>';
+
+						$h .= '<td class="td-min-content util-table-stack-table-only">';
+							$h .= s("n°{value}", $eProofRegister['proof']);
+							$h .= '<div class="util-annotation">';
+								$h .= \Asset::icon(\proof\ProofUi::getIconName($eProofRegister['type'], $eProofRegister['files'])).' '.self::p('type')->values[$eProofRegister['type']].' · ';
+								$h .= ($eProofRegister['erasedAt'] === NULL) ? \proof\ProofUi::getWeight($eProofRegister['size']) : s("effacé le {value}", \util\DateUi::numeric($eProofRegister['erasedAt'], \util\DateUi::DATE));
+							$h .= '</div>';
 						$h .= '</td>';
 
-						$h .= '<td class="hide-md-down">';
+						$h .= '<td'.($eProofRegister['reading'] === ProofRegister::READ ? ' class="util-table-stack-table-only"' : '').'>';
+							$h .= $this->getReading($eProofRegister, ' badge-text-sm-down');
+							// Le délai le plus courant ne se redit pas à chaque rang
+							if($eProofRegister['readDelay'] >= 60) {
+								$h .= $this->getReadDelay($eProofRegister);
+							}
+						$h .= '</td>';
+
+						// Un tiers que la lecture n'a pas trouvé laisse sa place vide
+						$h .= '<td class="util-table-stack-table-only">';
 							if($eProofRegister->isCashMovement()) {
 								$h .= \proof\ProofUi::p('nature')->values[$eProofRegister['nature']];
-							} else if($eProofRegister['thirdPartyName'] === NULL) {
-								$h .= '<span class="color-muted">'.s("Tiers non identifié").'</span>';
-							} else {
+							} else if($eProofRegister['thirdPartyName'] !== NULL) {
 								$h .= encode($eProofRegister['thirdPartyName']);
 							}
 						$h .= '</td>';
 
-						$h .= '<td class="text-end td-min-content">';
+						$h .= '<td class="text-end td-min-content util-table-stack-action util-table-stack-action-text">';
 							if($eProofRegister['amount'] !== NULL) {
 								$h .= \util\TextUi::money($eProofRegister['amount'], $eProofRegister->getCurrency());
-							} else if($eProofRegister['reading'] !== ProofRegister::READING) {
+							} else if($eProofRegister['reading'] === ProofRegister::READING) {
+								// La carte retire une case vide, et l'état glisserait sous le chevron
+								$h .= '&nbsp;';
+							} else {
 								$h .= \util\TextUi::none();
 							}
 						$h .= '</td>';
 
-						$h .= '<td class="font-sm hide-sm-down">'.$this->getCorrected($eProofRegister['corrected']).'</td>';
-						$h .= '<td class="td-min-content hide-sm-down">';
-							$h .= $outcome;
+						$h .= '<td class="font-sm util-table-stack-table-only">'.$this->getCorrected($eProofRegister['corrected']).'</td>';
+
+						// Ce qui n'est rattaché à rien attend un geste de la structure
+						$waiting = in_array($eProofRegister['outcome'], [ProofRegister::TO_ATTACH, ProofRegister::SUGGESTED, ProofRegister::SUGGESTION_REJECTED], TRUE);
+
+						$h .= '<td class="util-list-state'.($waiting ? '' : ' util-table-stack-muted').'">';
+							$h .= self::p('outcome')->values[$eProofRegister['outcome']];
 							if($eProofRegister['suggestionAccepted']) {
-								$h .= '<div class="util-annotation">'.s("suggestion acceptée").'</div>';
+								$h .= '<div class="util-annotation util-table-stack-table-only">'.s("suggestion acceptée").'</div>';
 							}
 						$h .= '</td>';
 
-						$h .= '<td class="td-min-content">';
-							$h .= '<a href="'.self::urlProof($eProofRegister).'" class="btn btn-xs btn-outline-primary">'.s("Ouvrir").'</a>';
-						$h .= '</td>';
+						$h .= '<td class="util-table-stack-action"><a href="'.self::urlProof($eProofRegister).'">'.\Asset::icon('chevron-right').'</a></td>';
 
 					$h .= '</tr>';
 
@@ -216,24 +211,30 @@ class ProofRegisterUi {
 
 	}
 
-	protected function getReading(ProofRegister $eProofRegister): string {
+	protected function getReading(ProofRegister $eProofRegister, string $class = ''): string {
 
-		$h = match($eProofRegister['reading']) {
-			ProofRegister::READ => '<span class="badge badge-success">'.s("Lu").'</span>',
-			ProofRegister::READING => '<span class="badge badge-info">'.s("En lecture").'</span>',
-			ProofRegister::UNREADABLE => '<span class="badge badge-danger">'.s("Illisible").'</span>',
-			NULL => '<span class="badge badge-neutral">'.s("Jamais lu").'</span>',
+		return match($eProofRegister['reading']) {
+			ProofRegister::READ => '<span class="badge badge-success'.$class.'">'.s("Lu").'</span>',
+			ProofRegister::READING => '<span class="badge badge-info'.$class.'">'.s("En lecture").'</span>',
+			ProofRegister::UNREADABLE => '<span class="badge badge-danger'.$class.'">'.s("Illisible").'</span>',
+			NULL => '<span class="badge badge-neutral'.$class.'">'.s("Jamais lu").'</span>',
 		};
 
+	}
+
+	protected function getReadDelay(ProofRegister $eProofRegister): string {
+
 		if(
-			$eProofRegister['reading'] === ProofRegister::READ and
-			$eProofRegister['readDelay'] !== NULL and
-			$eProofRegister['readDelay'] >= 0
+			$eProofRegister['reading'] !== ProofRegister::READ or
+			$eProofRegister['readDelay'] === NULL or
+			$eProofRegister['readDelay'] < 0
 		) {
-			$h .= '<div class="util-annotation">';
-				$h .= ($eProofRegister['readDelay'] < 60) ? s("en moins d'une minute") : s("en {value}", \util\DateUi::secondToDuration($eProofRegister['readDelay'], \util\DateUi::SHORT, 'HM'));
-			$h .= '</div>';
+			return '';
 		}
+
+		$h = '<div class="util-annotation">';
+			$h .= ($eProofRegister['readDelay'] < 60) ? s("en moins d'une minute") : s("en {value}", \util\DateUi::secondToDuration($eProofRegister['readDelay'], \util\DateUi::SHORT, 'HM'));
+		$h .= '</div>';
 
 		return $h;
 
@@ -291,7 +292,7 @@ class ProofRegisterUi {
 
 		$h = \main\DesignUi::getPageHeader(
 			title: \structure\StructureUi::getAdminName($eProofRegister['structure']),
-			context: s("#{structure} · justificatif {value}", ['structure' => $eProofRegister['structure']['id'], 'value' => $eProofRegister['proof']]),
+			context: s("<link>#{structure}</link> · justificatif {value}", ['link' => '<a href="/structure/admin/?id='.$eProofRegister['structure']['id'].'">', 'structure' => $eProofRegister['structure']['id'], 'value' => $eProofRegister['proof']]),
 			back: $origin,
 			tools: ($eProof->notEmpty() and $readAgainRefusal === NULL) ? '<a data-ajax="'.self::URL_PROOF.':doReadAgain" post-id="'.$eProofRegister['id'].'" class="btn btn-primary" data-confirm="'.s("Relancer la lecture de ce justificatif ?").'">'.\Asset::icon('arrow-repeat').' '.s("Relancer la lecture").'</a>' : ''
 		);
@@ -300,15 +301,15 @@ class ProofRegisterUi {
 
 			$h .= '<div class="util-block-info">';
 				$h .= $readable ?
-					s("Ce justificatif n'existe plus dans la base de la structure. Le registre n'en garde que ce résumé.") :
-					s("La base de {value} n'est pas à jour, le détail ne peut pas s'y lire. Le registre n'en garde que ce résumé.", encode($eProofRegister['structure']['name']));
+					s("Ce justificatif n'existe plus dans la base de la structure. Seul ce résumé reste dans le registre.") :
+					\main\AdminUi::getBaseOutdated();
 			$h .= '</div>';
 
 			$h .= '<dl class="util-presentation util-presentation-1">';
 				$h .= '<dt>'.self::p('type')->label.'</dt>';
 				$h .= '<dd>'.\Asset::icon(\proof\ProofUi::getIconName($eProofRegister['type'], $eProofRegister['files'])).' '.s("{type}, {weight}", ['type' => self::p('type')->values[$eProofRegister['type']], 'weight' => \proof\ProofUi::getWeight($eProofRegister['size'])]).'</dd>';
 				$h .= '<dt>'.self::p('reading')->label.'</dt>';
-				$h .= '<dd>'.$this->getReading($eProofRegister).'</dd>';
+				$h .= '<dd>'.$this->getReading($eProofRegister).$this->getReadDelay($eProofRegister).'</dd>';
 				$h .= $this->getDates($eProofRegister, $eProof);
 			$h .= '</dl>';
 
@@ -372,8 +373,8 @@ class ProofRegisterUi {
 						$h .= '<td>'.self::getProofFieldName($property).'</td>';
 						// `<s>` et non util-strikethrough : la TVA lue tient sur une ligne par taux (getVat()), et le
 						// trait unique du composant passerait entre elles.
-						$h .= '<td>'.($changed ? '<s class="color-muted">'.$read.'</s>' : $read).'</td>';
-						$h .= '<td>';
+						$h .= '<td class="text-break">'.($changed ? '<s class="color-muted">'.$read.'</s>' : $read).'</td>';
+						$h .= '<td class="text-break">';
 							$h .= $changed ? '<b>'.$current.'</b>' : $current;
 							if($value['edited']) {
 								$h .= '<div class="util-annotation">'.s("corrigé à la main").'</div>';
@@ -466,7 +467,7 @@ class ProofRegisterUi {
 
 		}
 
-		$getBadge = fn(string $target): ?string => in_array($target, $accepted, TRUE) ? '<span class="badge badge-success">'.s("Acceptée").'</span>' : ($state ? '' : NULL);
+		$getBadge = fn(string $target): ?string => in_array($target, $accepted, TRUE) ? '<span class="badge badge-success badge-text-sm-down">'.s("Acceptée").'</span>' : ($state ? '' : NULL);
 
 		$rows = '';
 
@@ -524,10 +525,10 @@ class ProofRegisterUi {
 			return $h;
 		}
 
-		$h .= '<table class="tr-even">';
+		$h .= '<table class="util-table-stack util-list-cards util-list-cards-subject-md-up">';
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th class="hide-sm-down">'.s("Date").'</th>';
+					$h .= '<th>'.s("Date").'</th>';
 					$h .= '<th>'.s("Opération").'</th>';
 					$h .= '<th class="text-end">'.s("Montant").'</th>';
 					if($state) {
@@ -541,9 +542,9 @@ class ProofRegisterUi {
 
 				if($eProof['amountLinked'] !== NULL) {
 					$h .= '<tr class="tr-bold">';
-						$h .= '<td class="hide-sm-down"></td>';
-						$h .= '<td class="text-end">'.($eProof['cProofOperation']->empty() ? s("Total") : s("Total hors écritures")).'</td>';
-						$h .= '<td class="text-end td-min-content">'.\util\TextUi::money($eProof['amountLinked']).'</td>';
+						$h .= '<td></td>';
+						$h .= '<td class="util-list-subject text-end">'.($eProof['cProofOperation']->empty() ? s("Total") : s("Total hors écritures")).'</td>';
+						$h .= '<td class="text-end td-min-content util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($eProof['amountLinked']).'</td>';
 						if($state) {
 							$h .= '<td></td>';
 						}
@@ -562,19 +563,12 @@ class ProofRegisterUi {
 	 */
 	protected function getLinkRow(?string $date, string $icon, string $label, ?float $amount, ?string $state): string {
 
-		$date = ($date === NULL) ? '' : \util\DateUi::numeric($date, \util\DateUi::DATE);
-
 		$h = '<tr>';
-			$h .= '<td class="td-min-content hide-sm-down">'.$date.'</td>';
-			$h .= '<td>';
-				$h .= '<span class="badge badge-accounting">'.\Asset::icon($icon).'</span> '.$label;
-				if($date !== '') {
-					$h .= '<div class="util-annotation hide-md-up">'.$date.'</div>';
-				}
-			$h .= '</td>';
-			$h .= '<td class="text-end td-min-content">'.(($amount === NULL) ? '' : \util\TextUi::money($amount)).'</td>';
+			$h .= '<td class="td-min-content util-table-stack-muted">'.(($date === NULL) ? '' : \util\DateUi::numeric($date, \util\DateUi::DATE)).'</td>';
+			$h .= '<td class="util-list-subject"><span class="badge badge-accounting">'.\Asset::icon($icon).'</span> '.$label.'</td>';
+			$h .= '<td class="text-end td-min-content util-table-stack-action util-table-stack-action-text">'.(($amount === NULL) ? '' : \util\TextUi::money($amount)).'</td>';
 			if($state !== NULL) {
-				$h .= '<td class="td-min-content">'.$state.'</td>';
+				$h .= '<td class="td-min-content util-list-state">'.$state.'</td>';
 			}
 		$h .= '</tr>';
 

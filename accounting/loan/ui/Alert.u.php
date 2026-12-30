@@ -25,7 +25,7 @@ class AlertUi {
 			'Loan::releasedAt.realignment' => fn(Loan $e) => s("L'emprunt doit être débloqué avant son premier recalage, le {value}", \util\DateUi::numeric($e['firstRealignedAt'], \util\DateUi::DATE)),
 			'Loan::releasedAt.settlement' => fn(Loan $e) => s("L'emprunt doit être débloqué avant son solde du {value}", \util\DateUi::numeric($e['endedAt'], \util\DateUi::DATE)),
 			'Loan::rate.check' => s("Le taux annuel doit être compris entre 0 et {value} %", Loan::model()->getPropertyRange('rate')[1]),
-			'Loan::deferral.check' => s("Le différé se compte en nombre d'échéances"),
+			'Loan::deferral.check' => s("Indiquez le différé en nombre d'échéances"),
 			'Loan::deferral.belowDues' => s("Le différé doit laisser au moins une échéance pour rembourser le capital"),
 			'Loan::deferralType.required' => s("Choisissez un différé partiel ou total"),
 			'Loan::insurance.check' => s("L'assurance doit être un montant positif"),
@@ -41,8 +41,8 @@ class AlertUi {
 			'Loan::endedAt.afterRealignment' => s("Le solde doit tomber après le dernier recalage de l'emprunt"),
 
 			'Reading::documentMissing' => s("Choisissez le document à envoyer"),
-			'Reading::documentRealService' => s("Une structure de formation saisit ses emprunts manuellement"),
-			'Reading::documentTest' => s("Une structure de test saisit ses emprunts manuellement"),
+			'Reading::documentRealService' => s("Dans une structure de formation, saisissez vos emprunts à la main."),
+			'Reading::documentTest' => s("Dans une structure de test, saisissez vos emprunts à la main."),
 			// Le poids au dixième supérieur : arrondi au plus proche, un document à peine trop lourd se dirait du poids de la limite.
 			// Le texte que reçoit le navigateur porte `{size}`, qu'il remplace par le poids du fichier qu'il refuse
 			'Reading::documentSize' => fn(int|string $size) => s("Ce document pèse {size}, au-delà des {max} acceptés", ['size' => \util\TextUi::size(is_int($size) ? \util\TextUi::number(ceil($size / 1024 / 1024 * 10) / 10, NULL) : $size), 'max' => \util\TextUi::size(LoanSetting::DOCUMENT_SIZE_MAX)]),
@@ -57,7 +57,7 @@ class AlertUi {
 			'Realignment::date.afterLast' => fn(Realignment $e) => s("Le recalage ne peut être daté qu'après le précédent recalage du {value}", \util\DateUi::numeric($e['lastRealignedAt'], \util\DateUi::DATE)),
 			'Realignment::date.taken' => s("L'emprunt est déjà recalé à cette date"),
 			'Realignment::capital.check' => s("Indiquez le capital restant dû"),
-			'Realignment::capital.settled' => s("Un emprunt qui ne doit plus rien se solde"),
+			'Realignment::capital.settled' => s("Soldez l'emprunt plutôt que de le recaler à zéro"),
 			'Realignment::rate.check' => s("Le taux annuel doit être compris entre 0 et {value} %", Realignment::model()->getPropertyRange('rate')[1]),
 			'Realignment::dues.check' => s("Indiquez le nombre d'échéances qui restent après cette date"),
 			'Realignment::dues.amortized' => s("Avec si peu d'échéances, le capital ne serait pas remboursé à la dernière"),

@@ -1,13 +1,18 @@
 <?php
 namespace asset;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Les frais imputés à un bien (lot frais-immo, F-01 à F-12) : ce qu'une ligne de charge peut recevoir, le
- * plafond de la ligne, le sens d'un avoir, et ce que les suppressions emportent.
+ * plafond de la ligne, le sens d'un avoir, et ce que les suppressions emportent, celle d'un frais par sa page
+ * (`asset/expense:doDelete`) comprise.
  *
  * Lancement : dev/test package=asset file=Expense
  */
 class ExpenseTest extends AssetFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	private function eFinancialYear(): \financialYear\FinancialYear {
 
@@ -402,6 +407,51 @@ class ExpenseTest extends AssetFixtureTest {
 
 	}
 
+	/** Un frais retiré depuis la fiche : ni l'autre frais du bien, ni la part que la même ligne porte ailleurs ne partent. */
+	public function testPageDeletesOneExpense(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		$eFinancialYear = $this->eFinancialYear();
+		$eAsset = self::asset($eFinancialYear);
+		$eAssetOther = self::asset($eFinancialYear);
+
+		$eOperation = $this->createOperation('6155', 100.0);
+		$eOperationOther = $this->createOperation('60614', 50.4);
+
+		$this->impute($eAsset, $eOperation, 60.1);
+		$this->impute($eAssetOther, $eOperation, 39.9);
+		$this->impute($eAsset, $eOperationOther, 50.4);
+
+		$this->assertEquals(110.5, ExpenseLib::getSumByFinancialYear($eAsset, $eFinancialYear), 'les deux frais du bien');
+
+		$eExpense = Expense::model()
+			->select(['id'])
+			->whereAsset($eAsset)
+			->whereOperation($eOperation)
+			->get();
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get();
+
+		$thrown = $this->replayPage('asset/expense', 'doDelete', 'POST', $eUser, [
+			'structure' => (string)static::STRUCTURE,
+			'id' => (string)$eExpense['id'],
+		]);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'le frais se retire ('.$this->describeThrown($thrown).')');
+		$this->assertEquals(NULL, $this->getAmount($eOperation, $eAsset), 'il n\'est plus en base');
+		$this->assertEquals(50.4, $this->getAmount($eOperationOther, $eAsset), 'l\'autre frais du bien reste');
+		$this->assertEquals(39.9, $this->getAmount($eOperation, $eAssetOther), 'la part imputée à l\'autre bien aussi');
+		$this->assertEquals(50.4, ExpenseLib::getSumByFinancialYear($eAsset, $eFinancialYear), 'le bien ne porte plus que l\'autre');
+		$this->assertTrue(\journal\Operation::model()->whereId($eOperation)->exists(), 'et l\'écriture reste');
+
+	}
+
 	public function testWholeExpenseFollowsLine(): void {
 
 		if($this->requireUser() === FALSE) {
@@ -652,6 +702,21 @@ class ExpenseTest extends AssetFixtureTest {
 		$this->assertEquals(89.5, $cost['expenses'], 'les frais de l\'exercice se somment, avoir déduit');
 		$this->assertEquals(AmortizationLib::getPeriodAmortization(AssetLib::getById($eAsset['id']), $eFinancialYear), $cost['amortization'], 'la dotation est celle du plan pour l\'exercice (F-10)');
 		$this->assertTrue($cost['amortization'] > 0.0, 'et le bien en porte une');
+
+	}
+
+	/** Un nombre trop grand pour un flottant ne casse pas la recherche : il ne trouve rien, comme un montant absent. */
+	public function testSearchWithAnInfiniteAmount(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		$eAsset = self::asset($this->eFinancialYear());
+
+		$this->connect();
+
+		$this->assertEquals(0, ExpenseLib::getOperationsForQuery($eAsset, str_repeat('9', 309))->count());
 
 	}
 

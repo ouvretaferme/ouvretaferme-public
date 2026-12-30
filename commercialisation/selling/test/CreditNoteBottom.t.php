@@ -7,7 +7,8 @@ namespace selling;
  * - les blocs d'un avoir et d'une facture, pour un particulier et pour un professionnel, avec et sans l'option pour les
  *   débits ;
  * - le type est celui du client, et non celui de la vente ;
- * - le bon de commande et le bon de livraison.
+ * - le bon de commande et le bon de livraison ;
+ * - la mention d'exonération d'une livraison de biens dans l'Union européenne et celle d'autoliquidation d'un service.
  *
  * Les factures sont construites en mémoire, la configuration dans la transaction de la méthode, annulée en tearDown().
  * Ce que la création range dans une facture d'avoir est dans `CreditNoteInvoiceHistoryTest`.
@@ -17,6 +18,7 @@ namespace selling;
 class CreditNoteBottomTest extends \catalog\CatalogFixtureTest {
 
 	const VAT = 'Autoliquidation.';
+	const VAT_GOODS = 'Exonération de TVA, art. 262 ter, I du CGI.';
 	const DEBITS = 'Option pour le paiement de la TVA d’après les débits.';
 
 	const TEXTS = [
@@ -32,6 +34,10 @@ class CreditNoteBottomTest extends \catalog\CatalogFixtureTest {
 	public function setUp(): void {
 
 		parent::setUp();
+
+		// Avant la configuration des ventes, que les autres tests prennent après celle de la structure : dans l'ordre inverse,
+		// deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
 
 		foreach(self::TEXTS as $property => $text) {
 			ConfigurationLib::updateProperty($this->eStructure, $property, $text);
@@ -102,6 +108,25 @@ class CreditNoteBottomTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** L'avoir d'un particulier n'imprime que ses mentions de TVA : chacune seule, puis les deux. */
+	public function testVatMentionsInTheUnion(): void {
+
+		foreach([
+			'biens' => [TRUE, FALSE, [self::VAT_GOODS]],
+			'services' => [FALSE, TRUE, [self::VAT]],
+			'biens et services' => [TRUE, TRUE, [self::VAT_GOODS, self::VAT]],
+		] as $case => [$article262Ter, $autoliquidation, $expected]) {
+
+			$eInvoice = $this->getInvoice(-10.0, Customer::PRIVATE);
+			$eInvoice['mentionArticle262Ter'] = $article262Ter;
+			$eInvoice['mentionAutoliquidation'] = $autoliquidation;
+
+			$this->assertEquals($expected, $this->getTexts($this->getBottom(Pdf::INVOICE, $eInvoice, NULL)), $case);
+
+		}
+
+	}
+
 	// Une vente négative a aussi ses bons, que la règle de l'avoir ne touche pas
 	public function testOtherDocuments(): void {
 
@@ -135,6 +160,7 @@ class CreditNoteBottomTest extends \catalog\CatalogFixtureTest {
 			'cSale' => new \Collection([new Sale(['type' => $saleType ?? $type])]),
 			'mentionArticle293' => FALSE,
 			'mentionArticle262' => FALSE,
+			'mentionArticle262Ter' => FALSE,
 			'mentionArticle259' => FALSE,
 			'mentionAutoliquidation' => TRUE,
 			'mentionCashChargeability' => FALSE,

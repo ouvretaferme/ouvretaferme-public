@@ -103,7 +103,7 @@ class AutoLiquidationTest extends \Test {
 		if($this->ready === FALSE) { $this->assertFail('F1 ne porte pas d\'exercice 2026, que le décor (FixtureLib) pose : le cas ne peut pas être joué'); return; }
 
 		$eFy = $this->financialYear();
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		// Charge HT (base de l'acquisition intracom)
 		$eBase = $this->insertOperation($eFy, '604', self::HT, \journal\Operation::DEBIT, 20.00, $hash);
@@ -179,7 +179,7 @@ class AutoLiquidationTest extends \Test {
 		if($this->ready === FALSE) { $this->assertFail('F1 ne porte pas d\'exercice 2026, que le décor (FixtureLib) pose : le cas ne peut pas être joué'); return; }
 
 		$eFy = $this->financialYear();
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		$eBase = $this->insertOperation($eFy, '604', self::HT, \journal\Operation::DEBIT, 20.00, $hash);
 		$this->insertOperation($eFy, \account\AccountSetting::VAT_DEDUCTIBLE_INTRACOM_CLASS, self::VAT, \journal\Operation::DEBIT, 0.00, $hash, $eBase);
@@ -244,7 +244,7 @@ class AutoLiquidationTest extends \Test {
 		if($this->ready === FALSE) { $this->assertFail('F1 ne porte pas d\'exercice 2026, que le décor (FixtureLib) pose : le cas ne peut pas être joué'); return; }
 
 		$eFy = $this->financialYear();
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		// 613 - charges externes : une prestation, donc la ligne A3 et non la ligne B2
 		$eBase = $this->insertOperation($eFy, '613', self::HT, \journal\Operation::DEBIT, 20.00, $hash);
@@ -303,7 +303,7 @@ class AutoLiquidationTest extends \Test {
 		if($this->ready === FALSE) { $this->assertFail('F1 ne porte pas d\'exercice 2026, que le décor (FixtureLib) pose : le cas ne peut pas être joué'); return; }
 
 		$eFy = $this->financialYear();
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		$eBase = $this->insertOperation($eFy, '604', self::HT, \journal\Operation::DEBIT, 20.00, $hash);
 		$this->insertOperation($eFy, \account\AccountSetting::VAT_DEDUCTIBLE_INTRACOM_CLASS, self::VAT, \journal\Operation::DEBIT, 0.00, $hash, $eBase);
@@ -404,7 +404,7 @@ class AutoLiquidationTest extends \Test {
 		if($this->ready === FALSE) { $this->assertFail('F1 ne porte pas d\'exercice 2026, que le décor (FixtureLib) pose : le cas ne peut pas être joué'); return; }
 
 		$eFy = $this->financialYear();
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		$this->setVatSettings(\financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, \financialYear\FinancialYear::QUARTERLY);
 
@@ -458,7 +458,7 @@ class AutoLiquidationTest extends \Test {
 		$this->setVatSettings(\financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, \financialYear\FinancialYear::QUARTERLY);
 
 		$eFy = $this->financialYear();
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$search = new \Search(['minDate' => self::DATE, 'maxDate' => self::DATE, 'financialYear' => new \financialYear\FinancialYear()]);
 
 		// Sans écriture, aucun formulaire n'est en défaut

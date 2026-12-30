@@ -3,6 +3,9 @@ namespace journal;
 
 class OperationWriteUi {
 
+	/** Les fiches nommées sous une écriture reliée à plusieurs, un import pouvant en relier des dizaines. */
+	const ASSETS_SHOWN = 5;
+
 	public function __construct() {
 		\Asset::css('company', 'company.css');
 		\Asset::css('journal', 'journal.css');
@@ -37,8 +40,10 @@ class OperationWriteUi {
 	 * Le récapitulatif n'est pas décoratif. La sélection se fait sur une ligne par groupe, la
 	 * modification porte sur le groupe entier : c'est ici que l'utilisateur voit les écritures
 	 * qu'il n'a pas cochées et qui vont changer avec les autres.
+	 *
+	 * `$unlettered` compte ce qu'un nouveau tiers délettrerait (OperationLib::countUnlettered()).
 	 */
-	public function updatePropertyCollection(\structure\Structure $eStructure, array $properties, \Collection $cOperation, \Collection $cJournalCode, Operation $eOperationCommon): \Panel {
+	public function updatePropertyCollection(\structure\Structure $eStructure, array $properties, \Collection $cOperation, \Collection $cJournalCode, Operation $eOperationCommon, array $unlettered = ['nHash' => 0, 'nHashLeft' => 0]): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -51,13 +56,16 @@ class OperationWriteUi {
 		);
 
 		$property = first($properties);
+		$eFinancialYear = $cOperation->first()['financialYear'];
+		$isCashReceipts = $eFinancialYear->isCashReceipts();
+		$nHash = count(array_unique($cOperation->getColumn('hash')));
 
 		$h = '';
 
 		if($property === 'document') {
-			$h .= \main\DesignUi::getCallout('info', $eStructure['eFinancialYear']->isCashReceipts() ?
+			$h .= \main\DesignUi::getCallout('info', $isCashReceipts ?
 				s("Le numéro de la facture ou du ticket relie vos écritures à leur justificatif.") :
-				s("La pièce comptable est l'identifiant de la pièce justificative de vos écritures. Cette identification vous permet de faire plus facilement le lien entre vos écritures comptables et le justificatif."));
+				s("La pièce comptable relie vos écritures à leur justificatif."));
 		}
 
 		// La sélection ne désigne qu'une écriture par groupe, la modification porte sur le groupe
@@ -66,23 +74,52 @@ class OperationWriteUi {
 		if($cOperation->count() > 1) {
 
 			$h .= '<div class="util-block-warning">';
-				$h .= match($property) {
-					'journalCode' => s("Attention, le nouveau journal s'appliquera aux {value} écritures ci-dessous. Si vous souhaitez modifier une seule écriture, rendez-vous sur sa fiche pour le modifier.", $cOperation->count()),
-					'document' => s("Attention, la nouvelle pièce comptable s'appliquera aux {value} écritures ci-dessous. Si vous souhaitez modifier une seule écriture, rendez-vous sur sa fiche pour la modifier.", $cOperation->count()),
-					'thirdParty' => s("Attention, le nouveau tiers s'appliquera aux {value} écritures ci-dessous. Si vous souhaitez modifier une seule écriture, rendez-vous sur sa fiche pour le modifier.", $cOperation->count()),
-					'description' => s("Attention, le nouveau libellé s'appliquera aux {value} écritures ci-dessous. Si vous souhaitez modifier une seule écriture, rendez-vous sur sa fiche pour le modifier.", $cOperation->count()),
-				};
+				if($isCashReceipts) {
+					$h .= match($property) {
+						'journalCode' => s("Le nouveau journal vaudra pour ces {value} écritures.", $cOperation->count()),
+						'document' => s("Le nouveau n° de facture ou de ticket vaudra pour ces {value} écritures. Pour en modifier une seule, ouvrez sa fiche.", $cOperation->count()),
+						'thirdParty' => s("Le nouveau tiers vaudra pour ces {value} écritures. Pour en modifier une seule, ouvrez sa fiche.", $cOperation->count()),
+						'description' => s("Le nouveau libellé vaudra pour ces {value} écritures. Pour en modifier une seule, ouvrez sa fiche.", $cOperation->count()),
+					};
+				} else {
+					$h .= match($property) {
+						'journalCode' => p("Le nouveau journal vaudra pour toutes les lignes de l'écriture, y compris celles de TVA et de banque.", "Le nouveau journal vaudra pour toutes les lignes de ces {value} écritures, y compris celles de TVA et de banque.", $nHash),
+						'document' => p("La nouvelle pièce comptable vaudra pour toutes les lignes de l'écriture, y compris celles de TVA et de banque.", "La nouvelle pièce comptable vaudra pour toutes les lignes de ces {value} écritures, y compris celles de TVA et de banque.", $nHash),
+						'thirdParty' => p("Le nouveau tiers vaudra pour toutes les lignes de l'écriture, y compris celles de TVA et de banque.", "Le nouveau tiers vaudra pour toutes les lignes de ces {value} écritures, y compris celles de TVA et de banque.", $nHash),
+						'description' => p("Le nouveau libellé vaudra pour toutes les lignes de l'écriture, y compris celles de TVA et de banque.", "Le nouveau libellé vaudra pour toutes les lignes de ces {value} écritures, y compris celles de TVA et de banque.", $nHash),
+					};
+				}
 			$h .= '</div>';
 
 		}
 
-		$h .= '<h3>'.s("Récapitulatif des écritures concernées").'</h3>';
+		if($unlettered['nHash'] > 0) {
 
-		$h .= new JournalUi()->list($eStructure, NULL, $cOperation, eFinancialYearSelected: $eStructure['eFinancialYear'], readonly: TRUE, columnsSelected: ($property === 'document' ? ['document'] : []));
+			$warning = p(
+				"Si vous changez le tiers, {value} écriture ne sera peut-être plus lettrée.",
+				"Si vous changez le tiers, jusqu'à {value} écritures ne seront plus lettrées.",
+				$unlettered['nHash']
+			);
+
+			if($unlettered['nHashLeft'] > 0) {
+				$warning .= ' '.p(
+					"Une écriture que vous n'avez pas sélectionnée peut perdre son lettrage.",
+					"{value} écritures que vous n'avez pas sélectionnées peuvent perdre leur lettrage.",
+					$unlettered['nHashLeft']
+				);
+			}
+
+			$h .= \main\DesignUi::getCallout('warning', $warning);
+
+		}
+
+		$h .= '<h3>'.($isCashReceipts ? s("Écritures concernées") : p("Écriture concernée", "Écritures concernées", $nHash)).'</h3>';
+
+		$h .= new JournalUi()->list($eStructure, NULL, $cOperation, eFinancialYearSelected: $eFinancialYear, readonly: TRUE, columnsSelected: ($property === 'document' ? ['document'] : []));
 
 		$h .= '<h3>'.match($property) {
 			'journalCode' => s("Nouveau journal"),
-			'document' => $eStructure['eFinancialYear']->isCashReceipts() ? s("Nouveau n° de facture ou de ticket") : s("Nouvelle pièce comptable"),
+			'document' => $isCashReceipts ? s("Nouveau n° de facture ou de ticket") : s("Nouvelle pièce comptable"),
 			'thirdParty' => s("Nouveau tiers"),
 			'description' => s("Nouveau libellé"),
 		}.'</h3>';
@@ -104,6 +141,10 @@ class OperationWriteUi {
 			$h .= $form->hidden('ids[]', $eOperationSelected['id']);
 		}
 
+		if(GET('common', 'bool')) {
+			$h .= $form->hidden('common', 1);
+		}
+
 		$dialogClose = $form->close();
 		$footer = $form->submit(s("Enregistrer"));
 
@@ -111,7 +152,7 @@ class OperationWriteUi {
 			id: 'panel-journal-operations-property',
 			title: match($property) {
 				'journalCode' => s("Modifier le journal"),
-				'document' => $eStructure['eFinancialYear']->isCashReceipts() ? s("Modifier le n° de facture ou de ticket") : s("Modifier la pièce comptable"),
+				'document' => $isCashReceipts ? s("Modifier le n° de facture ou de ticket") : s("Modifier la pièce comptable"),
 				'thirdParty' => s("Modifier le tiers"),
 				'description' => s("Modifier le libellé"),
 			},
@@ -131,12 +172,10 @@ class OperationWriteUi {
 
 		\Asset::css('bank', 'cashflow.css');
 
-		// Au livre, la saisie entière, TVA comprise, est une écriture : aucun libellé du panneau ne compte les lignes du groupe
+		// Au livre, la saisie entière, TVA comprise, est une écriture : aucun libellé du panneau ne compte ses lignes
 		$isCashReceipts = $eStructure['eFinancialYear']->isCashReceipts();
 
-		$title = $isCashReceipts ?
-			s("Supprimer une écriture") :
-			p("Supprimer une écriture comptable", "Supprimer un groupe d'écritures comptables", $cOperation->count());
+		$title = s("Supprimer l'écriture");
 
 		if($assetAcquisitions !== []) {
 			$refusal = OperationUi::getAssetAcquisitionRefusal($assetAcquisitions['assets'], $assetAcquisitions['acceptUnattach']);
@@ -162,21 +201,19 @@ class OperationWriteUi {
 		$consequences = [
 			['icon' => 'trash', 'text' => $isCashReceipts ?
 				s("<b>L'écriture ci-dessus</b> sera supprimée.") :
-				p("<b>L'écriture comptable ci-dessus</b> sera supprimée.", "<b>Les {value} écritures comptables ci-dessus</b> seront supprimées.", $cOperation->count())]
+				p("<b>L'écriture ci-dessus</b> sera supprimée.", "<b>L'écriture ci-dessus et ses {value} lignes</b> seront supprimées.", $cOperation->count())]
 		];
 
 		if($eOperation['cash']->notEmpty()) {
 			$consequences[] = ['icon' => 'cash-coin', 'text' => $isCashReceipts ?
-				s("<b>L'opération du cahier de caisse</b> à l'origine de cette écriture sortira du livre des recettes, et devra être réimportée.") :
-				p("<b>L'opération du cahier de caisse</b> à l'origine de cette écriture sortira de la comptabilité, et devra être réimportée.", "<b>L'opération du cahier de caisse</b> à l'origine de ces écritures sortira de la comptabilité, et devra être réimportée.", $cOperation->count())];
+				s("<b>L'opération du cahier de caisse</b> à l'origine de cette écriture sortira du livre des recettes, et vous devrez la réimporter.") :
+				s("<b>L'opération du cahier de caisse</b> à l'origine de cette écriture sortira de la comptabilité, et vous devrez la réimporter.")];
 		}
 
 		$h .= \main\DesignUi::getWeigh(
 			'danger',
 			'trash',
-			$isCashReceipts ?
-				s("Supprimer l'écriture") :
-				p("Supprimer l'écriture comptable", "Supprimer les {value} écritures comptables", $cOperation->count()),
+			$title,
 			NULL,
 			$consequences,
 			[],
@@ -191,9 +228,7 @@ class OperationWriteUi {
 			body       : $h,
 			header     : '<h1>'.$title.'</h1>',
 			footer     : $form->submit(
-				$isCashReceipts ?
-					s("Supprimer l'écriture") :
-					p("Supprimer l'écriture comptable", "Supprimer les {value} écritures comptables", $cOperation->count()),
+				$title,
 				[
 					'id' => 'submit-delete-operation',
 					'class' => 'btn btn-danger',
@@ -240,19 +275,16 @@ class OperationWriteUi {
 
 		$linkedOperationIds = array_merge($linkedOperationIds, $cOperationVatLinked->getIds());
 
+		// La ligne de banque ne se saisit pas : l'enregistrement la recrée au compte qu'elle avait
+		$eOperationBank = $eCashflow->empty() ? new Operation() : $eCashflow->extractBankLine($cOperation);
+
+		if($eOperationBank->notEmpty()) {
+			$linkedOperationIds[] = $eOperationBank['id'];
+		}
+
 		foreach($cOperation as $eOperation) {
 
 			if(in_array($eOperation['id'], $linkedOperationIds)) {
-				continue;
-			}
-
-			// L'opération de banque est automatiquement gérée
-			if(
-				$eCashflow->notEmpty() and
-				abs($eOperation['amount']) === abs($eCashflow['amount']) and
-				$eOperation['accountNumber'] === $eCashflow['account']['accountNumber']
-			) {
-				$linkedOperationIds[] = $eOperation['id'];
 				continue;
 			}
 
@@ -263,6 +295,12 @@ class OperationWriteUi {
 				$eOperationVAT = $cOperationVAT->first();
 				$eOperation['vatAmount'] = $eOperationVAT['amount'];
 				$eOperation['vatOperation'] = $eOperationVAT;
+
+			} else if($eOperation->isVatAccount() and ($eOperation['vatRate'] ?? 0.0) > 0.0) {
+
+				// Le taux d'une ligne de TVA passée seule dit celui de la taxe : son montant n'est pas une base, et n'en porte pas d'autre
+				$eOperation['vatAmount'] = 0.0;
+
 			}
 
 			$cOperationFormatted->append($eOperation);
@@ -341,8 +379,8 @@ class OperationWriteUi {
 					'checked' => $isCommon,
 					'data-common-toggle' => TRUE,
 					'data-confirm-text' => $eFinancialYear->isCashReceipts() ?
-						s("Les lignes n'ont pas toutes la même date, le même n° ou le même tiers : ceux de la ligne 1 s'appliqueront à toutes. Continuer ?") :
-						s("Les écritures n'ont pas toutes la même date, la même pièce ou le même tiers : celles de l'écriture #1 s'appliqueront à toutes. Continuer ?"),
+						s("Les lignes n'ont pas toutes la même date, le même n° ou le même tiers. Reprendre ceux de la ligne 1 pour toutes ?") :
+						s("Les écritures n'ont pas toutes la même date, la même pièce ou le même tiers. Reprendre ceux de l'écriture #1 pour toutes ?"),
 					'callbackLabel' => fn($input) => $input.' '.($eFinancialYear->isCashReceipts() ? s("Même date, même n° et même tiers pour toutes les lignes") : s("Même date, même pièce et même tiers pour toutes les écritures")),
 				]);
 			$h .= '</div>';
@@ -453,7 +491,7 @@ class OperationWriteUi {
 
 	}
 
-	public function getUpdate(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \Collection $cOperation, \Collection $cPaymentMethod, \Collection $cJournalCode, \bank\Cashflow $eCashflow, Operation $eOperationBase, bool $hasVat, bool $restrictsIntracomGoods = FALSE, ?array $withoutProof = NULL, ?string $withoutProofFound = NULL, bool $proofUpload = FALSE, Operation $eOperationBearer = new Operation(), \proof\Operation $eProofOperationRemovable = new \proof\Operation()): \Panel {
+	public function getUpdate(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \Collection $cOperation, \Collection $cPaymentMethod, \Collection $cJournalCode, \bank\Cashflow $eCashflow, Operation $eOperationBase, bool $hasVat, bool $restrictsIntracomGoods = FALSE, ?array $withoutProof = NULL, ?string $withoutProofFound = NULL, bool $proofUpload = FALSE, Operation $eOperationBearer = new Operation(), \proof\Operation $eProofOperationRemovable = new \proof\Operation(), bool $tosFeature = FALSE): \Panel {
 
 		\Asset::css('journal', 'operation.css');
 		\Asset::js('journal', 'operation.js');
@@ -466,6 +504,18 @@ class OperationWriteUi {
 		}
 
 		$cOperationFormatted = $this->formatOperationForUpdate($eCashflow, $cOperation);
+
+		foreach($cOperationFormatted as $eOperation) {
+
+			// La TVA est celle de la facture (article 271 du CGI, II, 1, a), que le compte ne connait pas : changer le compte
+			// d'une écriture enregistrée ne la change pas.
+			if($eOperation->hasInvoiceVat()) {
+				$eOperation['vatKept'] = Operation::VAT_KEPT_RECORDED;
+			} else {
+				$eOperation['vatProposed'] = TRUE;
+			}
+
+		}
 
 		$form = new \util\FormUi();
 
@@ -518,7 +568,7 @@ class OperationWriteUi {
 			\Asset::js('proof', 'withoutProof.js');
 
 			$h .= '<div id="proof-without" data-url="'.\structure\StructureUi::urlConnected('/bank/cashflow:selectWithoutProof').'&id='.$eCashflow['id'].'&for=update">';
-				$h .= new \proof\ProofUi()->getWithoutProofTreatmentField($form, $eCashflow, $withoutProof, $withoutProof['treatment']);
+				$h .= new \proof\ProofUi()->getWithoutProofTreatmentField($form, $eCashflow, $withoutProof, $hasVat, $withoutProof['treatment']);
 				$h .= new \proof\ProofUi()->getWithoutProofAccountField($form, $withoutProof, $withoutProof['treatment'] === \proof\WithoutProofLib::NOT_CHARGE, selected: $withoutProof['account']);
 			$h .= '</div>';
 
@@ -558,8 +608,6 @@ class OperationWriteUi {
 				'id' => 'submit-save-operation',
 				'data-text-singular' => s("Modifier l'écriture"),
 				'data-text-plural' => s(("Modifier les écritures")),
-				'data-confirm-text-singular' => s("Il y a une incohérence de valeur de TVA, voulez-vous quand même enregistrer ?"),
-				'data-confirm-text-plural' => s("Il y a plusieurs incohérences de valeur de TVA, voulez-vous quand même enregistrer ?"),
 			],
 		);
 
@@ -568,7 +616,7 @@ class OperationWriteUi {
 		$footer = '<div class="operation-create-button-add" onrender="Operation.showOrHideDeleteOperation();">'.$saveButton.self::getCreateBalance($eFinancialYear, $eCashflow->notEmpty()).$addButton.'</div>';
 
 		if($proofUpload and $eOperationBearer->notEmpty()) {
-			$footer = $this->getProofFieldUpdate($form, $eOperationBearer, $eProofOperationRemovable).$footer;
+			$footer = $this->getProofFieldUpdate($form, $eOperationBearer, $eProofOperationRemovable, $tosFeature).$footer;
 		}
 
 		if($eCashflow->empty()) {
@@ -599,10 +647,15 @@ class OperationWriteUi {
 			['icon' => 'lock', 'text' => s("<b>Les écritures jusqu'au {value}</b> ne pourront plus être modifiées ni supprimées.", $date)]
 		];
 
+		// La validation numérote l'écriture sur toutes ses lignes (OperationLib::numberHashes()), même datées après
+		if($eOperation['cOperationHash']->contains(fn(Operation $eOperationHash) => $eOperationHash['date'] > $eOperation['date'])) {
+			$consequences[] = ['icon' => 'journal-text', 'text' => s("<b>L'écriture choisie</b> sera validée en entier, avec ses lignes datées après le {value}.", $date)];
+		}
+
 		if($cRegister->count() === 1) {
 
 			if($cRegister->first()['closedAt'] !== NULL and $cRegister->first()['closedAt'] < $eOperation['date']) {
-				$consequences[] = ['icon' => 'cash-coin', 'text' => s("<b>Les opérations du {name} entre le {dateOperation} et le {dateRegister}</b> ne pourront plus être importées en comptabilité.", [
+				$consequences[] = ['icon' => 'cash-coin', 'text' => s("<b>Les opérations du {name} entre le {dateRegister} et le {dateOperation}</b> ne pourront plus être importées en comptabilité.", [
 					'name' => \cash\RegisterUi::getName($cRegister->first()),
 					'dateOperation' => \util\DateUi::numeric($eOperation['date']),
 					'dateRegister' => \util\DateUi::numeric($cRegister->first()['closedAt']),
@@ -646,7 +699,7 @@ class OperationWriteUi {
 		);
 	}
 
-	public function create(\structure\Structure $eStructure, Operation $eOperation, \financialYear\FinancialYear $eFinancialYear, \Collection $cPaymentMethod, \Collection $cJournalCode, bool $hasVat, ?int $nextDocument, bool $restrictsIntracomGoods = FALSE, Pattern $ePatternSelected = new Pattern(), \Collection $cPatternOperation = new \Collection(), ?array $proofWriting = NULL, bool $isCommon = TRUE, bool $proofUpload = FALSE, ?array $correction = NULL): \Panel {
+	public function create(\structure\Structure $eStructure, Operation $eOperation, \financialYear\FinancialYear $eFinancialYear, \Collection $cPaymentMethod, \Collection $cJournalCode, bool $hasVat, ?int $nextDocument, bool $restrictsIntracomGoods = FALSE, Pattern $ePatternSelected = new Pattern(), \Collection $cPatternOperation = new \Collection(), ?array $proofWriting = NULL, bool $isCommon = TRUE, bool $proofUpload = FALSE, ?array $correction = NULL, bool $tosFeature = FALSE): \Panel {
 
 		\Asset::css('journal', 'operation.css');
 		\Asset::js('journal', 'operation.js');
@@ -768,6 +821,8 @@ class OperationWriteUi {
 
 		$h .= '</div>';
 
+		$h .= '<div id="journal-operation-alert" data-wrapper="writingAlert"></div>'; // Posé par la réponse de doCreate
+
 		$addButton = '<a id="add-operation" data-ajax="'.\structure\StructureUi::urlConnected('/journal/operation:addOperation').'" post-index="'.($index + 1).'" post-financial-year="'.$eFinancialYear['id'].'" class="btn btn-outline-primary">';
 			$addButton .= \Asset::icon('plus-circle').'&nbsp;'.($eFinancialYear->isCashReceipts() ? s("Ajouter une autre ligne") : s("Ajouter une autre écriture"));
 		$addButton .= '</a>';
@@ -786,17 +841,18 @@ class OperationWriteUi {
 				'id' => 'submit-save-operation',
 				'data-text-singular' => $saveSingular,
 				'data-text-plural' => $savePlural,
-				'data-confirm-text-singular' => s("Il y a une incohérence de valeur de TVA, voulez-vous quand même enregistrer ?"),
-				'data-confirm-text-plural' => s("Il y a plusieurs incohérences de valeur de TVA, voulez-vous quand même enregistrer ?"),
 			],
 		);
 
 		$dialogClose = $form->close();
 
-		$footer = '<div class="operation-create-button-add" onrender="Operation.showOrHideDeleteOperation();">'.$saveButton.self::getCreateBalance($eFinancialYear, FALSE).$addButton.'</div>';
+		// En trésorerie, l'opération bancaire qui paie le justificatif écrit la ligne de banque à l'enregistrement ; à l'engagement, la grille porte déjà le 401 et s'équilibre seule
+		$eCashflowPayer = ($proofWriting !== NULL and $proofWriting['accrual'] === FALSE) ? $proofWriting['eCashflowPayment'] : new \bank\Cashflow();
+
+		$footer = '<div class="operation-create-button-add" onrender="Operation.showOrHideDeleteOperation();">'.$saveButton.self::getCreateBalance($eFinancialYear, FALSE, $eCashflowPayer).$addButton.'</div>';
 
 		if($proofUpload) {
-			$footer = $this->getProofField($form).$footer;
+			$footer = $this->getProofField($form, tosFeature: $tosFeature).$footer;
 		}
 
 		// Au livre, le titre ne suit pas le nombre de lignes, pas plus que le bouton d'enregistrement.
@@ -818,8 +874,9 @@ class OperationWriteUi {
 	 * La pièce de l'écriture, en tête du pied du panneau, qui est dans le formulaire : le fichier part
 	 * avec l'écriture. Son choix passe d'abord par `checkProof`, qui refuse un doublon sans rien écrire.
 	 * `$linked` est l'étiquette de la pièce déjà rattachée, que le choix d'un fichier remplace.
+	 * `$tosFeature` ajoute la ligne des CGU de la lecture, où part le fichier joint (`ProofLib::createByHash()`).
 	 */
-	protected function getProofField(\util\FormUi $form, string $linked = ''): string {
+	protected function getProofField(\util\FormUi $form, string $linked = '', bool $tosFeature = FALSE): string {
 
 		// L'étiquette du fichier choisi est celle des justificatifs, et le panneau s'ouvre aussi hors du livre journal
 		\Asset::css('proof', 'proof.css');
@@ -843,6 +900,11 @@ class OperationWriteUi {
 
 		$h .= '</div>';
 		$h .= '</div>';
+
+		if($tosFeature) {
+			$h .= new \user\TosUi()->getFeature(\user\Tos::PROOF);
+		}
+
 		$h .= '</div>';
 
 		return $h;
@@ -854,10 +916,10 @@ class OperationWriteUi {
 	 * retire ou se remplace. Plusieurs pièces, ou celle de son opération bancaire, se montrent sans
 	 * geste, et c'est leur fiche qui les détache.
 	 */
-	protected function getProofFieldUpdate(\util\FormUi $form, Operation $eOperationBearer, \proof\Operation $eProofOperationRemovable): string {
+	protected function getProofFieldUpdate(\util\FormUi $form, Operation $eOperationBearer, \proof\Operation $eProofOperationRemovable, bool $tosFeature = FALSE): string {
 
 		if($eProofOperationRemovable->notEmpty()) {
-			return $this->getProofField($form, new \proof\ProofUi()->getTagRemovable($eProofOperationRemovable, 'journal-operation-proof-input'));
+			return $this->getProofField($form, new \proof\ProofUi()->getTagRemovable($eProofOperationRemovable, 'journal-operation-proof-input'), $tosFeature);
 		}
 
 		if(
@@ -869,7 +931,7 @@ class OperationWriteUi {
 		}
 
 		if($eOperationBearer['isAttachable']) {
-			return $this->getProofField($form);
+			return $this->getProofField($form, tosFeature: $tosFeature);
 		}
 
 		return '';
@@ -976,6 +1038,13 @@ class OperationWriteUi {
 			return $eOperation->acceptExpenseField($eFinancialYear) ? self::getExpenseField($form, $eOperation, $suffix, $index) : '';
 		}
 
+		// Une ligne qui n'est pas encore écrite n'a aucune fiche : seule une ligne enregistrée porte les siennes
+		$cOperationAsset = $eOperation->exists() ? $eOperation['cOperationAsset'] : new \Collection();
+
+		if($cOperationAsset->count() > 1) {
+			return self::getAssetsLinked($cOperationAsset);
+		}
+
 		$eStructure = \structure\Structure::getConnected();
 
 		$isSettlement = $eOperation->isAssetSettlement();
@@ -995,9 +1064,13 @@ class OperationWriteUi {
 			$placeholder = s("Commencez à saisir l'immobilisation...");
 		}
 
+		// Un champ sans fiche choisie ne poste rien, et son texte effacé au clavier retire le choix : la fiche resterait
+		// reliée en base sans que l'écran la montre. Une fiche choisie est postée après, et l'emporte
+		$h = $eOperation->exists() ? $form->hidden('asset'.$suffix, '') : '';
+
 		// Pas de form->group() : la grille pose le libellé dans sa propre colonne, une cellule qui en
 		// porterait un second se retrouverait hors des lignes déclarées et masquée.
-		$h = $form->dynamicField(new OperationAsset(), 'asset'.$suffix, function($d) use($form, $index, $eOperation, $eStructure, $placeholder, $isSettlement, $isSaleFromCashflow, $cAssetSettleable, $date) {
+		$h .= $form->dynamicField(new OperationAsset(), 'asset'.$suffix, function($d) use($form, $index, $eOperation, $cOperationAsset, $eStructure, $placeholder, $isSettlement, $isSaleFromCashflow, $cAssetSettleable, $date) {
 
 			$d->autocompleteDispatch = '[data-asset="'.$form->getId().'"][data-index="'.$index.'"]';
 			$d->attributes['data-asset'] = $form->getId();
@@ -1008,11 +1081,8 @@ class OperationWriteUi {
 			// La fiche déjà rattachée, à la modification : le champ la rappelle au lieu de s'ouvrir
 			// vide sur une écriture qui est pourtant liée. Les liens que le produit pose lui-même
 			// (dotation, sortie du bilan) n'ont pas de champ, leur compte ne l'appelant pas.
-			$eOperationAssetLinked = ($eOperation['cOperationAsset'] ?? new \Collection())
-				->find(fn($e) => $e['asset']->notEmpty(), limit: 1);
-
-			if($eOperationAssetLinked->notEmpty()) {
-				$d->autocompleteDefault = $eOperationAssetLinked['asset'];
+			if($cOperationAsset->notEmpty()) {
+				$d->autocompleteDefault = $cOperationAsset->first()['asset'];
 			}
 
 			// Sans eOperation : l'écriture n'est pas encore enregistrée, la passer n'ajouterait qu'un
@@ -1052,6 +1122,29 @@ class OperationWriteUi {
 				$h .= \util\FormUi::info(\asset\AssetUi::p('indemnityDate')->label);
 			$h .= '</div>';
 
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Les fiches d'une écriture reliée à plusieurs, sans champ, comme les biens d'une charge partagée : le champ n'en
+	 * montrerait qu'une, et l'enregistrement détacherait les autres. Chacune est dissociée depuis sa fiche.
+	 */
+	private static function getAssetsLinked(\Collection $cOperationAsset): string {
+
+		$cOperationAssetShown = $cOperationAsset->slice(0, min($cOperationAsset->count(), self::ASSETS_SHOWN));
+		$others = $cOperationAsset->count() - $cOperationAssetShown->count();
+
+		$h = '';
+
+		foreach($cOperationAssetShown as $eOperationAsset) {
+			$h .= '<div class="util-annotation">'.s("{value} rattachés à {asset}", ['value' => \util\TextUi::money($eOperationAsset['amount']), 'asset' => encode($eOperationAsset['asset']['description'])]).'</div>';
+		}
+
+		if($others > 0) {
+			$h .= '<div class="util-annotation">'.p("{value} autre fiche", "{value} autres fiches", $others).'</div>';
 		}
 
 		return $h;
@@ -1125,7 +1218,7 @@ class OperationWriteUi {
 		$index = ($suffix !== NULL) ? mb_substr($suffix, 1, mb_strlen($suffix) - 2) : NULL;
 		$isFromCashflow = $eCashflow->notEmpty();
 
-		$h = '<div class="operation-create'.(($eOperation['isRequested'] ?? FALSE) ? ' operation-update-selected' : '').'" data-index="'.$index.'"'.(($eOperation['fromPattern'] ?? FALSE) ? ' data-pattern' : '').(($eOperation['vatKept'] ?? NULL) === NULL ? '' : ' data-vat-kept="'.$eOperation['vatKept'].'"').' data-tab="'.$index.'" data-waiting-block>';
+		$h = '<div class="operation-create'.(($eOperation['isRequested'] ?? FALSE) ? ' operation-update-selected' : '').'" data-index="'.$index.'"'.(($eOperation['fromPattern'] ?? FALSE) ? ' data-pattern' : '').(($eOperation['vatKept'] ?? NULL) === NULL ? '' : ' data-vat-kept="'.$eOperation['vatKept'].'"').(($eOperation['vatKept'] ?? NULL) === Operation::VAT_KEPT_RECORDED ? ' data-vat-standard="'.$eOperation->getStandardVatRule().'"'.($eOperation->isThirdPartyWithoutVat() ? ' data-third-party-recorded' : '') : '').(($eOperation['vatProposed'] ?? FALSE) ? ' data-vat-proposed' : '').' data-tab="'.$index.'" data-waiting-block>';
 
 			if(($eOperation['id'] ?? NULL) !== NULL) {
 				$h .= $form->hidden('id['.$index.']', $eOperation['id']);
@@ -1291,13 +1384,14 @@ class OperationWriteUi {
 						$h .= '<a class="btn btn-sm btn-outline-primary" data-index="'.$index.'" data-check-amount="1" onclick="Operation.toggleCorrect('.$index.')">';
 							$h .= '<span data-check-amount-icon="ok">'.\Asset::icon('check-lg').'</span>';
 							$h .= '<span data-check-amount-icon="ko" class="hide">'.\Asset::icon('exclamation-triangle').'</span>';
-							$h .= '<span class="operation-amount-check-legend" data-index="'.$index.'" data-check-amount-legend-ok="'.s("Mode automatique").'" data-check-amount-legend-ko="'.s("Incohérence détectée ").'">';
+							$h .= '<span class="operation-amount-check-legend" data-index="'.$index.'" data-check-amount-legend-ok="'.s("Mode automatique").'" data-check-amount-legend-ko="'.s("Montants incohérents").'">';
 								$h .= s("Mode automatique");
 							$h .= '</span>';
 						$h .= '</a>';
 
-						if($isFromCashflow === TRUE) {
-							$h .= '<a data-index="'.$index.'" data-magic onclick="Cashflow.recalculate('.$index.')" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('magic').'</a>';
+						// Une saisie du livre des recettes hors banque ne s'équilibre pas (getCreateBalance())
+						if($isFromCashflow or $eFinancialYear->isCashReceipts() === FALSE) {
+							$h .= '<a data-index="'.$index.'" data-magic onclick="'.($isFromCashflow ? 'Cashflow' : 'OperationAmount').'.recalculate('.$index.')" class="operation-create-magic btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('magic').'</a>';
 						}
 					$h .= '</div>';
 
@@ -1332,6 +1426,10 @@ class OperationWriteUi {
 					if(isset($eOperation['vatRate'])) { // Cas d'un update ou d'une copie
 
 						$vatRateDefault = $eOperation['vatRate'];
+
+					} else if($eOperation['vatRateToEnter'] ?? FALSE) { // Vente omise d'un cahier : un 0 prérempli se lirait comme un choix
+
+						$vatRateDefault = NULL;
 
 					} else if(
 						$eOperation->exists() and
@@ -1390,12 +1488,20 @@ class OperationWriteUi {
 						$form->number(
 							'vatRate'.$suffix,
 							$vatRateDefault,
-							['data-index' => $index, 'data-field' => 'vatRate', 'data-vat-rate' => $form->getId(), 'min' => 0, 'step' => 0.01, 'tabindex' => -1],
+							['data-index' => $index, 'data-field' => 'vatRate', 'data-vat-rate' => $form->getId(), 'data-vat-rate-to-enter' => ($eOperation['vatRateToEnter'] ?? FALSE) ? '1' : NULL, 'min' => 0, 'step' => 0.01, 'tabindex' => -1],
 						).$form->unit(s("%"))
 					);
 
+					$vatRateField .= '<div data-vat-rate-kept class="hide" data-index="'.$index.'">';
+						$vatRateField .= \util\FormUi::info(s("Ce compte est habituellement sans TVA. Vérifiez le taux sur la facture."));
+					$vatRateField .= '</div>';
+
+					$vatRateField .= '<div data-vat-rate-added class="hide" data-index="'.$index.'">';
+						$vatRateField .= \util\FormUi::info(s("La TVA de ce compte a été ajoutée à l'écriture. Vérifiez qu'elle figure sur la facture."));
+					$vatRateField .= '</div>';
+
 					if($eOperation['patternVatUnknown'] ?? FALSE) {
-						$vatRateField .= \util\FormUi::info(s("La trame déduit une part de cette TVA, mais son compte ne donne aucun taux. Indiquez-le pour que la déduction se calcule."));
+						$vatRateField .= \util\FormUi::info(s("Indiquez le taux de TVA pour calculer la part déductible prévue par la trame. Le compte de cette écriture n'a pas de taux."));
 					}
 
 				$vatRateField .= '</fieldset>';
@@ -1588,15 +1694,21 @@ class OperationWriteUi {
 	/**
 	 * Au livre, le 512 n'a aucune section : sur une banque qui a sa subdivision, il désigne aussi la banque, et la
 	 * saisie le refuse (`OperationLib::validateBankAccount()`).
+	 *
+	 * Rien pour une banque sans numéro : aucun compte saisi n'est le sien.
 	 */
 	private static function getBankAccountWarning(Operation $eOperation, \bank\Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear, int $index): string {
 
 		$accountNumber = $eCashflow['account']['accountNumber'];
+
+		if($accountNumber === NULL) {
+			return '';
+		}
+
 		$accountNumbers = [$accountNumber];
 
 		if(
 			$eFinancialYear->isCashReceipts() and
-			$accountNumber !== NULL and
 			$accountNumber !== \account\AccountSetting::BANK_ACCOUNT_CLASS
 		) {
 			$accountNumbers[] = \account\AccountSetting::BANK_ACCOUNT_CLASS;
@@ -1616,27 +1728,39 @@ class OperationWriteUi {
 	 * Le compte de la saisie, dans le pied du panneau : débit et crédit au journal, montant affecté depuis
 	 * une opération bancaire, et le badge de l'écart. OperationAmount.refreshBalance() le tient à jour.
 	 * Rien au livre des recettes hors banque, où une recette ou une dépense ne s'équilibre pas.
+	 *
+	 * Un justificatif saisi au journal et payé par une opération bancaire en trésorerie écrit sa ligne de banque à
+	 * l'enregistrement, hors de la grille : le pied compte alors comme depuis l'opération (`$eCashflowPayer`), tant
+	 * que « Payé par » la désigne, et comme au journal sinon.
 	 */
-	public static function getCreateBalance(\financialYear\FinancialYear $eFinancialYear, bool $isFromCashflow): string {
+	public static function getCreateBalance(\financialYear\FinancialYear $eFinancialYear, bool $isFromCashflow, \bank\Cashflow $eCashflowPayer = new \bank\Cashflow()): string {
 
 		if($isFromCashflow === FALSE and $eFinancialYear->isCashReceipts()) {
 			return '';
 		}
 
-		$h = '<div id="operation-create-balance" class="operation-create-balance">';
+		$attributes = $eCashflowPayer->empty() ? '' : ' data-cashflow-total="'.abs($eCashflowPayer['amount']).'" data-cashflow-type="'.$eCashflowPayer['type'].'"';
 
-			if($isFromCashflow) {
+		$h = '<div id="operation-create-balance" class="operation-create-balance"'.$attributes.'>';
 
-				$h .= '<span>'.s("Affecté {allocated} sur {total}", ['allocated' => '<b data-balance-value="allocated"></b>', 'total' => '<b data-balance-value="total"></b>']).'</span>';
-				$h .= '<span class="badge badge-success hide" data-balance-state="balanced">'.s("Tout est affecté").'</span>';
-				$h .= '<span class="badge badge-neutral hide" data-balance-state="missing">'.s("Manque {value}", ['value' => '<span data-balance-value="gap"></span>']).'</span>';
-				$h .= '<span class="badge badge-neutral hide" data-balance-state="tooMuch">'.s("{value} en trop", ['value' => '<span data-balance-value="gap"></span>']).'</span>';
+			if($isFromCashflow or $eCashflowPayer->notEmpty()) {
 
-			} else {
+				$mode = $eCashflowPayer->notEmpty() ? ' data-balance-mode="cashflow"' : '';
 
-				$h .= '<span>'.s("Débit {debit} · Crédit {credit}", ['debit' => '<b data-balance-value="debit"></b>', 'credit' => '<b data-balance-value="credit"></b>']).'</span>';
-				$h .= '<span class="badge badge-success hide" data-balance-state="balanced">'.s("Équilibré").'</span>';
-				$h .= '<span class="badge badge-neutral hide" data-balance-state="gap">'.s("Écart de {value}", ['value' => '<span data-balance-value="gap"></span>']).'</span>';
+				$h .= '<span'.$mode.'>'.s("Affecté {allocated} sur {total}", ['allocated' => '<b data-balance-value="allocated"></b>', 'total' => '<b data-balance-value="total"></b>']).'</span>';
+				$h .= '<span class="badge badge-success hide" data-balance-state="balanced"'.$mode.'>'.s("Tout est affecté").'</span>';
+				$h .= '<span class="badge badge-neutral hide" data-balance-state="missing"'.$mode.'>'.s("Manque {value}", ['value' => '<span data-balance-value="gap"></span>']).'</span>';
+				$h .= '<span class="badge badge-neutral hide" data-balance-state="tooMuch"'.$mode.'>'.s("{value} en trop", ['value' => '<span data-balance-value="gap"></span>']).'</span>';
+
+			}
+
+			if($isFromCashflow === FALSE) {
+
+				$mode = $eCashflowPayer->notEmpty() ? ' data-balance-mode="journal"' : '';
+
+				$h .= '<span'.$mode.'>'.s("Débit {debit} · Crédit {credit}", ['debit' => '<b data-balance-value="debit"></b>', 'credit' => '<b data-balance-value="credit"></b>']).'</span>';
+				$h .= '<span class="badge badge-success hide" data-balance-state="balanced"'.$mode.'>'.s("Équilibré").'</span>';
+				$h .= '<span class="badge badge-neutral hide" data-balance-state="gap"'.$mode.'>'.s("Écart de {value}", ['value' => '<span data-balance-value="gap"></span>']).'</span>';
 
 			}
 
@@ -1824,28 +1948,219 @@ class OperationWriteUi {
 
 	}
 
-	public function getAttach(\structure\Structure $eStructure, \Collection $cOperation, \Collection $cOperationHash, \Collection $cCashflow, float $amountLeft, string $query, ?string $tip): \Panel {
+	/** L'entrée des menus d'une écriture, qui ouvre `getAttach()`. */
+	public static function getAttachLink(Operation $eOperation): string {
+
+		return '<a href="'.\structure\StructureUi::urlConnected('/journal/operations:attach').'&ids[]='.$eOperation['id'].'" class="dropdown-item">'.s("Rattacher à une opération bancaire").'</a>';
+
+	}
+
+	/** La validation va jusqu'à la date de cette ligne, que le geste nomme. */
+	public static function getLockLink(Operation $eOperation): string {
+
+		return '<a href="'.\structure\StructureUi::urlConnected('/journal/operation:lock').'&id='.$eOperation['id'].'" class="dropdown-item">'.\Asset::icon('lock-fill').' '.s("Valider les écritures jusqu'au {value}", \util\DateUi::numeric($eOperation['date'])).'</a>';
+
+	}
+
+	/**
+	 * Le panneau qui supprime une écriture, une chaine vide quand elle ne se supprime pas : liée à une immobilisation ou à une
+	 * subvention (`$isFoundingAsset`), elle se dissocie d'abord. Née d'une opération bancaire, elle se supprime par le panneau de
+	 * l'opération, qui dit ce que le geste détache. `$origin` dit d'où part le geste, quand la page n'a plus d'écriture à
+	 * montrer après lui.
+	 */
+	public static function getDeleteUrl(Operation $eOperation, bool $isFoundingAsset, string $origin = ''): string {
+
+		if($isFoundingAsset) {
+			return '';
+		}
+
+		$query = ($origin === '') ? '' : '&origin='.$origin;
+
+		if($eOperation['cOperationCashflow']->empty() or $eOperation->acceptDeleteFromReconciliation()) {
+			return \structure\StructureUi::urlConnected('/journal/operation:delete').'&id='.$eOperation['id'].$query;
+		}
+
+		$eCashflow = $eOperation->getCashflowToDelete();
+
+		if($eCashflow->empty()) {
+			return '';
+		}
+
+		return \structure\StructureUi::urlConnected('/bank/cashflow:deAllocate').'&id='.$eCashflow['id'].'&action=delete'.$query;
+
+	}
+
+	/** Avant le rattachement à l'engagement, ce que l'écriture choisie a de définitif. Rien si elle peut encore être modifiée. */
+	public static function getFrozenLink(\Collection $cOperation): string {
+
+		$eOperationFrozen = $cOperation->find(fn(Operation $eOperation) => $eOperation->isFrozen(), limit: 1, default: new Operation());
+
+		if($eOperationFrozen->empty()) {
+			return '';
+		}
+
+		return \main\DesignUi::getCallout('warning', match($eOperationFrozen->getFrozenReason()) {
+			'financialYear' => s("Cette écriture est dans l'exercice {value}, qui est clos. Vérifiez que c'est la bonne, vous ne pourrez pas défaire ce rattachement.", $eOperationFrozen['financialYear']->getLabel()),
+			'number' => s("Cette écriture est validée. Vérifiez que c'est la bonne, vous ne pourrez pas défaire ce rattachement."),
+			'vatDeclaration' => s("Cette écriture est dans une déclaration de TVA. Vérifiez que c'est la bonne, vous ne pourrez pas défaire ce rattachement."),
+		});
+
+	}
+
+	/**
+	 * La question posée avant de réunir deux groupes : leur somme nulle ne dit pas qu'ils correspondent à la même opération.
+	 * `$cJournalCode` porte les journaux possibles du groupe réuni (`OperationMergeLib::getJournalCodes()`).
+	 */
+	public function getMerge(\structure\Structure $eStructure, \Collection $cOperation, \Collection $cJournalCode, array $dateChange, string $fingerprint): \Panel {
+
+		$form = new \util\FormUi();
+
+		$dialogOpen = $form->openAjax(\structure\StructureUi::urlConnected('/journal/operations:doMerge'), ['id' => 'operations-doMerge', 'class' => 'panel-dialog']);
+
+		$h = '';
+
+		foreach(array_unique($cOperation->getColumn('hash')) as $hash) {
+			$h .= $form->hidden('hashes[]', $hash);
+		}
+
+		$h .= $form->hidden('fingerprint', $fingerprint);
+
+		$h .= '<div class="bg-background">';
+			$h .= new JournalUi()->list($eStructure, NULL, $cOperation, $eStructure['eFinancialYear'], readonly: TRUE, displayTotal: TRUE, columnsSelected: ['document', 'journalCode']);
+		$h .= '</div>';
+
+		$h .= '<h3>'.s("Ces deux groupes d'écritures correspondent-ils à la même opération ?").'</h3>';
+		$h .= '<p>'.s("Si oui, vous pouvez en faire un seul groupe. Le compte, le montant, le numéro de pièce, le libellé et le tiers de chaque écriture ne changent pas.").'</p>';
+
+		if($dateChange !== []) {
+			$h .= $this->getMergeDate($dateChange);
+		}
+
+		if($cJournalCode->count() > 1) {
+
+			$h .= '<p>'.s("Ces écritures sont dans {value} journaux. Choisissez celui du groupe, toutes ses écritures y passeront.", $cJournalCode->count()).'</p>';
+			$h .= $form->group(
+				s("Journal du groupe"),
+				$form->radios('journalCode', $cJournalCode, attributes: ['required' => TRUE])
+			);
+
+		} else if($cJournalCode->notEmpty()) {
+			$h .= $this->getMergeJournal($cOperation, $cJournalCode->first());
+		}
+
+		$h .= $form->submit(s("Oui, les regrouper"));
+
+		return new \Panel(
+			id: 'panel-operation-merge',
+			title: s("Regrouper ces écritures"),
+			dialogOpen: $dialogOpen,
+			dialogClose: $form->close(),
+			body: $h,
+		);
+
+	}
+
+	/** Ce que le regroupement change à la date de l'achat ou de la vente (`OperationMergeDateLib::getChange()`). */
+	private function getMergeDate(array $dateChange): string {
+
+		$operations = $this->getMergeDescriptions($dateChange['cOperation']);
+		$arguments = ['operations' => implode(', ', $operations), 'date' => \util\DateUi::numeric($dateChange['date']), 'dateNew' => '<b>'.\util\DateUi::numeric($dateChange['dateNew']).'</b>'];
+
+		if($dateChange['paymentDate'] === $dateChange['dateNew']) {
+			$sentences = [p("La date change pour {operations}, qui passe du {date} au {dateNew}, jour du règlement.", "La date change pour {operations}, qui passent du {date} au {dateNew}, jour du règlement.", count($operations), $arguments)];
+		} else {
+			$sentences = [
+				p("La date change pour {operations}, qui passe du {date} au {dateNew}, date de l'écriture de banque ou de caisse.", "La date change pour {operations}, qui passent du {date} au {dateNew}, date de l'écriture de banque ou de caisse.", count($operations), $arguments),
+				p("Sa date de paiement sera le {paymentDate}.", "Leur date de paiement sera le {paymentDate}.", count($operations), ['paymentDate' => \util\DateUi::numeric($dateChange['paymentDate'])]),
+			];
+		}
+
+		if($dateChange['documentDate'] === NULL) {
+			$sentences[] = p("Ses dates de pièce ne changent pas.", "Leurs dates de pièce ne changent pas.", count($operations));
+		} else if($dateChange['isDocumentDateMissing']) {
+			$sentences[] = p("Sa date de pièce sera le {documentDate}.", "Leur date de pièce sera le {documentDate}.", count($operations), ['documentDate' => \util\DateUi::numeric($dateChange['documentDate'])]);
+		} else {
+			$sentences[] = p("Sa date de pièce reste le {documentDate}.", "Leur date de pièce reste le {documentDate}.", count($operations), ['documentDate' => \util\DateUi::numeric($dateChange['documentDate'])]);
+		}
+
+		$h = '<p>'.implode(' ', $sentences).'</p>';
+
+		if($dateChange['vat'] !== []) {
+
+			[$from, $to] = $dateChange['vat']['period'];
+			[$paymentFrom, $paymentTo] = $dateChange['vat']['paymentPeriod'];
+
+			$h .= '<p>'.p("Sa TVA déductible de {amount} passe de la déclaration du {from} au {to} à celle du {paymentFrom} au {paymentTo}.", "Leur TVA déductible de {amount} passe de la déclaration du {from} au {to} à celle du {paymentFrom} au {paymentTo}.", count($operations), [
+				'amount' => \util\TextUi::money($dateChange['vat']['amount']),
+				'from' => \util\DateUi::numeric($from),
+				'to' => \util\DateUi::numeric($to),
+				'paymentFrom' => \util\DateUi::numeric($paymentFrom),
+				'paymentTo' => \util\DateUi::numeric($paymentTo),
+			]).'</p>';
+
+		}
+
+		return $h;
+
+	}
+
+	/** Chaque libellé de ces écritures, une fois. */
+	private function getMergeDescriptions(\Collection $cOperation): array {
+		return array_map(fn(string $description) => s("« {value} »", encode($description)), array_values(array_unique($cOperation->getColumn('description'))));
+	}
+
+	/** Les écritures qui changent de journal quand le groupe réuni prend `$eJournalCode`, chacune par son libellé. */
+	private function getMergeJournal(\Collection $cOperation, JournalCode $eJournalCode): string {
+
+		$cOperationChanged = $cOperation->find(fn(Operation $eOperation) => $eOperation['journalCode']->is($eJournalCode) === FALSE);
+
+		if($cOperationChanged->empty()) {
+			return '';
+		}
+
+		$operations = $this->getMergeDescriptions($cOperationChanged);
+
+		return '<p>'.p(
+			"Le journal change pour {operations}, qui passe au journal {journalCode}.",
+			"Le journal change pour {operations}, qui passent au journal {journalCode}.",
+			count($operations),
+			['operations' => implode(', ', $operations), 'journalCode' => '<b>'.encode($eJournalCode['name']).'</b>']
+		).'</p>';
+
+	}
+
+	public function getAttach(\structure\Structure $eStructure, \Collection $cOperation, \Collection $cOperationHash, \Collection $cCashflow, float $amountLeft, string $query, bool $isLink, bool $isCashReceipts): \Panel {
 
 		\Asset::css('journal', 'operation.css');
 		\Asset::js('journal', 'operation.js');
 
 		$h = '';
 
-		if($tip) {
-			$h .= new \structure\TipUi()->getTip($eStructure, $tip);
+		// À l'engagement, le rattachement ne prend qu'une opération et n'écrit rien
+		if($isLink === FALSE) {
+			$h .= '<div class="util-block-info">';
+				$h .= '<h4>'.s("Rattacher à plusieurs opérations bancaires").'</h4>';
+				$h .= '<p>';
+					$h .= s("Vous pouvez rattacher une écriture à plusieurs opérations, des frais du mois réglés en plusieurs prélèvements par exemple.");
+					// Le livre des recettes ne montre pas la contrepartie
+					if($isCashReceipts === FALSE) {
+						$h .= ' '.s("Chaque opération choisie reçoit sa contrepartie en compte {value}.", '<b>'.\account\AccountSetting::BANK_ACCOUNT_CLASS.'</b>');
+					}
+				$h .= '</p>';
+			$h .= '</div>';
 		}
 
 		$h .= '<h3>';
-			$h .= p("Écriture à rattacher", "Groupe d'écritures à rattacher", $cOperationHash->count());
+			$h .= $isLink ? s("Écriture à rattacher") : p("Écriture à rattacher", "Groupe d'écritures à rattacher", $cOperationHash->count());
 		$h .= '</h3>';
 
 		$h .= '<div class="bg-background">';
 			$h .= new JournalUi()->list($eStructure, NULL, $cOperationHash, $eStructure['eFinancialYear'], readonly: TRUE, displayTotal: TRUE);
 		$h .= '</div>';
 
-		if($cOperation->contains(fn($e) => \account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS))) {
+		if($isLink === FALSE and $cOperation->contains(fn($e) => \account\AccountLabelLib::isFromClass($e['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS))) {
 			$h .= '<div class="color-warning">';
-				$h .= s("Attention, dans les écritures que vous avez sélectionnées, il y a déjà des écritures en compte de banques <b>{bankAccount}</b>.", ['bankAccount' => \account\AccountSetting::BANK_ACCOUNT_CLASS]);
+				$h .= s("Certaines écritures sélectionnées sont déjà au compte de banque <b>{bankAccount}</b>, alors que le rattachement ajoute la ligne de la banque.", ['bankAccount' => \account\AccountSetting::BANK_ACCOUNT_CLASS]);
 			$h .= '</div>';
 		}
 
@@ -1858,6 +2173,31 @@ class OperationWriteUi {
 
 		foreach($cOperation as $eOperation) {
 			$h .= $form->hidden('operations[]', $eOperation['id']);
+		}
+
+		// À l'engagement, le rattachement n'écrit rien : la pièce garde son tiers, et les opérations proposées sont toutes
+		// au montant de sa ligne de banque
+		if($isLink) {
+
+			$h .= $form->group(
+				s("Opération bancaire").($cCashflow->empty() ? '' : \util\FormUi::asterisk()),
+				self::getAttachCashflowList($eStructure, $cCashflow, [], $query, isLink: TRUE),
+				['data-wrapper' => 'cashflow']
+			);
+
+			if($cCashflow->notEmpty()) {
+				$h .= self::getFrozenLink($cOperationHash);
+			}
+
+			return new \Panel(
+				id: 'panel-operation-attach',
+				title: s("Rattacher l'écriture à une opération bancaire"),
+				body: $h,
+				footer: $cCashflow->empty() ? NULL : $form->submit(s("Rattacher"), ['class' => 'btn btn-secondary']),
+				dialogOpen : $dialogOpen,
+				dialogClose: $form->close(),
+			);
+
 		}
 
 		$eThidParty = $cOperation->first()['thirdParty'];
@@ -1911,7 +2251,7 @@ class OperationWriteUi {
 				$footer .= '<div data-field="cashflowRemaining"';
 					$footer .= ' data-text-remaining-label="'.s("Solde restant").'"';
 					$footer .= ' data-text-over-label="'.s("Dépassement").'"';
-					$footer .= ' data-text-balanced="'.s("Intégralement rattachée").'"';
+					$footer .= ' data-text-balanced="'.s("Tout est rattaché").'"';
 				$footer .= '></div>';
 
 			$footer .= '</div>';
@@ -1931,7 +2271,7 @@ class OperationWriteUi {
 
 	}
 
-	public static function getAttachCashflowList(\structure\Structure $eStructure, \Collection $cCashflow, array $selectedIds, string $query): string {
+	public static function getAttachCashflowList(\structure\Structure $eStructure, \Collection $cCashflow, array $selectedIds, string $query, bool $isLink = FALSE): string {
 
 		$form = new \util\FormUi();
 
@@ -1939,10 +2279,12 @@ class OperationWriteUi {
 
 			$h = '<div class="util-block-info">';
 
-				if(trim($query) === '') {
+				if($isLink) {
+					$h .= s("Aucune <link>opération bancaire en attente</link> n'a le montant, le sens et le compte de la ligne de banque de cette écriture.", ['link' => '<a href="'.\structure\StructureUi::urlBankOperations($eStructure).'?status=waiting'.'">']);
+				} else if(trim($query) === '') {
 					$h .= s("Recherchez une opération bancaire par son libellé pour commencer, par exemple <b>{example}</b>.", ['example' => s("Commission")]);
 				} else {
-					$h .= s("Aucune opération bancaire en attente d'écritures ne correspond à cette recherche sur cet exercice. Tentez l'action dans l'autre sens en <link>partant des opérations bancaires</link> pour y rattacher vos écritures !", ['link' => '<a href="'.\structure\StructureUi::urlBankOperations($eStructure).'?status=waiting'.'">']);
+					$h .= s("Aucune opération bancaire en attente d'écritures ne correspond à cette recherche sur cet exercice. Vous pouvez aussi rattacher vos écritures depuis les <link>opérations bancaires en attente</link>.", ['link' => '<a href="'.\structure\StructureUi::urlBankOperations($eStructure).'?status=waiting'.'">']);
 				}
 
 			$h .= '</div>';
@@ -1951,9 +2293,7 @@ class OperationWriteUi {
 
 		}
 
-		$h = '<div class="util-overflow-sm">';
-
-		$h .= '<table class="tr-hover tr-even bg-background">';
+		$h = '<table class="tr-hover bg-background util-table-stack util-list-cards util-list-cards-check">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
@@ -1969,28 +2309,35 @@ class OperationWriteUi {
 
 				foreach($cCashflow as $eCashflow) {
 
-					$h .= '<tr>';
+					// Rapprochée en partie, une opération ne se rattache que pour ce qui lui reste
+					$amount = $eCashflow->getReconciliationMissing();
+
+					$h .= '<tr class="util-table-stack-lead">';
 						$h .= '<td class="td-checkbox">';
-							$h .= $form->checkbox('cashflow[]', $eCashflow['id'], [
-								'checked' => in_array($eCashflow['id'], $selectedIds),
-								'data-amount' => $eCashflow['amount'],
-								'onclick' => 'JournalOperationAttach.updateTotal()',
-							]);
+							if($isLink) {
+								$h .= '<label>'.$form->inputRadio('cashflow[]', $eCashflow['id'], selectedValue: ($cCashflow->count() === 1) ? $eCashflow['id'] : NULL).'</label>';
+							} else {
+								$h .= $form->checkbox('cashflow[]', $eCashflow['id'], [
+									'checked' => in_array($eCashflow['id'], $selectedIds),
+									'data-amount' => $amount,
+									'onclick' => 'JournalOperationAttach.updateTotal()',
+								]);
+							}
 						$h .= '</td>';
 						$h .= '<td>';
 							$h .= \util\DateUi::numeric($eCashflow['date']);
 						$h .= '</td>';
-						$h .= '<td>';
+						$h .= '<td class="util-list-subject">';
 							$h .= encode($eCashflow->getMemo());
 						$h .= '</td>';
-						$h .= '<td class="text-end t-highlight td-min-content">';
-							if($eCashflow['amount'] < 0) {
-								$h .= \util\TextUi::money($eCashflow['amount']);
+						$h .= '<td class="text-end t-highlight td-min-content util-table-stack-action util-table-stack-action-text" data-label="'.s("Débit").'">';
+							if($amount < 0) {
+								$h .= \util\TextUi::money($amount);
 							}
 						$h .= '</td>';
-						$h .= '<td class="text-end t-highlight td-min-content">';
-							if($eCashflow['amount'] >= 0) {
-								$h .= \util\TextUi::money($eCashflow['amount']);
+						$h .= '<td class="text-end t-highlight td-min-content util-table-stack-action util-table-stack-action-text" data-label="'.s("Crédit").'">';
+							if($amount >= 0) {
+								$h .= \util\TextUi::money($amount);
 							}
 						$h .= '</td>';
 					$h .= '</tr>';
@@ -2000,7 +2347,9 @@ class OperationWriteUi {
 			$h .= '</tbody>';
 		$h .= '</table>';
 
-		$h .= '</div>';
+		if($isLink) {
+			return $h;
+		}
 
 		$h .= '<div class="util-annotation">';
 
@@ -2041,7 +2390,7 @@ class OperationWriteUi {
 			CashReceiptsBookLib::RECEIPTS => s("Recette de {amount}", ['amount' => $amountText]),
 			CashReceiptsBookLib::PURCHASES => s("Dépense de {amount}", ['amount' => $amountText]),
 			CashReceiptsBookLib::ASSETS => s("Investissement de {amount}", ['amount' => $amountText]),
-			CashReceiptsBookLib::CONTRIBUTIONS, CashReceiptsBookLib::DEPOSITS, CashReceiptsBookLib::LOANS => $amountText,
+			CashReceiptsBookLib::CONTRIBUTIONS, CashReceiptsBookLib::DEPOSITS, CashReceiptsBookLib::LOANS, CashReceiptsBookLib::VAT => $amountText,
 		};
 
 		$annotations = [];
@@ -2062,7 +2411,7 @@ class OperationWriteUi {
 
 	}
 
-	public static function getAutocomplete(\bank\Cashflow $eCashflow, Operation $eOperation): array {
+	public static function getAutocomplete(\bank\Cashflow $eCashflow, Operation $eOperation, bool $isLink = FALSE): array {
 
 		\Asset::css('media', 'media.css');
 
@@ -2072,14 +2421,14 @@ class OperationWriteUi {
 			$document = '';
 		}
 
-		$tableRow = \bank\CashflowUi::getOperationLineForAttachment($eCashflow, $eOperation);
+		$tableRow = \bank\CashflowUi::getOperationLineForAttachment($eCashflow, $eOperation, $eOperation['financialYear']->isCashReceipts(), $isLink);
 
 		$amountExcludingVat = 0;
 		$amountIncludingVat = 0;
 
 		foreach($eOperation['cOperationHash'] as $eOperationHash) {
 
-			if(\account\AccountLabelLib::isFromClass($eOperationHash['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS)) {
+			if($eCashflow->isBankSide($eOperationHash)) {
 				continue;
 			}
 
@@ -2100,7 +2449,17 @@ class OperationWriteUi {
 				$itemHtml .= \util\DateUi::numeric($eOperation['date']);
 			$itemHtml .= '</div>';
 			$itemHtml .= '<div>';
-				if($eOperation['cashReceiptsNature'] !== NULL) {
+				if($isLink) {
+
+					$eOperationBank = $eOperation['cOperationLine']->find(fn(Operation $eOperationLine) => $eCashflow->isBankSide($eOperationLine), limit: 1);
+					$arguments = ['value' => \util\TextUi::money($eOperationBank['amount']), 'account' => encode($eOperationBank['accountLabel'])];
+
+					$itemHtml .= encode($eOperation['description']).'<br />'.match($eOperationBank['type']) { // Derrière un tiret, le montant se lirait négatif
+						Operation::DEBIT => s("{value} au débit du compte {account}", $arguments),
+						Operation::CREDIT => s("{value} au crédit du compte {account}", $arguments),
+					};
+
+				} else if($eOperation['cashReceiptsNature'] !== NULL) {
 					$itemHtml .= self::getAutocompleteCashReceipts($eOperation, $eOperation['cOperationHash']->notEmpty() ? abs($amountIncludingVat) : $eOperation['amount']);
 				} else if($eOperation['cOperationHash']->notEmpty()) {
 					$itemHtml .= encode($eOperation['description']).' - '.s("Opération de {amount} <small>HT</small> ({amountIncludingVat} <small>TTC</small>)", [
@@ -2142,7 +2501,7 @@ class OperationWriteUi {
 		$d->prepend = \Asset::icon('journal-bookmark');
 		$d->field = 'autocomplete';
 
-		$d->placeholder ??= s("Écriture...");
+		$d->placeholder ??= s("Libellé, n° de compte ou pièce…");
 		$d->multiple = $multiple;
 
 		$d->autocompleteUrl = \structure\StructureUi::urlConnected('/journal/operation:query', $eStructure);
@@ -2199,7 +2558,7 @@ class OperationWriteUi {
 		$d->prepend = \Asset::icon('journal-bookmark');
 		$d->field = 'autocomplete';
 
-		$d->placeholder ??= s("Écriture...");
+		$d->placeholder ??= s("Libellé, n° de compte ou pièce…");
 		$d->multiple = $multiple;
 
 		$d->autocompleteUrl = \structure\StructureUi::urlConnected('/journal/operation:queryForDeferral', $eStructure);
@@ -2214,7 +2573,6 @@ class OperationWriteUi {
 		$d->prepend = \Asset::icon('pencil-fill');
 		$d->field = 'autocomplete';
 
-		$d->placeholder ??= s("Libellé...");
 		$d->multiple = $multiple;
 
 		$d->autocompleteUrl = \structure\StructureUi::urlConnected('/journal/operation:queryDescription', $eStructure);

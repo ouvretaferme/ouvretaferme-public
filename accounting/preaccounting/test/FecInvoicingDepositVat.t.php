@@ -4,17 +4,19 @@ namespace preaccounting;
 /**
  * La TVA d'un acompte d'achat à l'engagement. La TVA d'une facture d'acompte attend son paiement, quels que soient la
  * nature annoncée et le code : pour un bien, la taxe d'un acompte est exigible à son encaissement, à concurrence du
- * montant encaissé (CGI, art. 269, 2, a), et pour une prestation aussi, sauf option du fournisseur pour les débits
- * (CGI, art. 269, 2, c). Le droit à déduction naît à cette exigibilité (CGI, art. 271, I, 2). Sous l'option pour les
- * débits, la taxe d'un acompte de prestation est exigible dès le débit : OTF attend tout de même son paiement, ce qui
- * retarde la déduction sans jamais l'avancer. L'import de l'acompte met donc sa TVA en attente au 44589, et chaque
- * règlement en bascule sa part au 44566 dans le mois du règlement.
+ * montant encaissé (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2), et pour une prestation
+ * aussi, sauf option du fournisseur pour les débits (CGI, art. 269, 2, c ; repris au 1er janvier 2027 par
+ * CIBS, art. L214-6, et CIBS, art. L214-9). Le droit à déduction naît à cette exigibilité (CGI, art. 271, I, 2 ; repris
+ * au 1er janvier 2027 par CIBS, art. L222-2). Sous l'option pour les débits, la taxe d'un acompte de prestation est
+ * exigible dès le débit : OTF attend tout de même son paiement, ce qui retarde la déduction sans jamais l'avancer.
+ * L'import de l'acompte met donc sa TVA en attente au 44589, et chaque règlement en bascule sa part au 44566 dans le
+ * mois du règlement.
  *
  * Ce qui attend encore quand la finale arrive suit la nature de la finale (`FecLib::getPurchaseDepositVatLeft()`) : un
- * bien passe au 44566 à la date de la finale, qui tient lieu de livraison (CGI, art. 289, I, 3), et son transport le
- * suit ; une prestation passe avec le règlement de la finale, au prorata de ce qu'il paie. La TVA d'un acompte passée
- * au 44566 ne dépasse jamais sa TVA, même réglé après sa finale, et quel que soit l'ordre dans lequel les pièces
- * entrent au journal.
+ * bien passe au 44566 à la date de la finale, qui tient lieu de livraison (CGI, art. 289, I, 3 ; maintenu en 2027, à
+ * côté de CIBS, art. L216-34), et son transport le suit ; une prestation passe avec le règlement de la finale, au
+ * prorata de ce qu'il paie. La TVA d'un acompte passée au 44566 ne dépasse jamais sa TVA, même réglé après sa finale,
+ * et quel que soit l'ordre dans lequel les pièces entrent au journal.
  *
  * Chaque cas passe par l'import de l'écran de précomptabilité, mois par mois, et lit le journal. Les montants sont
  * posés à la main : un acompte de 100,00 HT et 20,00 de TVA à 20 %, 120,00 TTC ; une finale de 200,00 HT et 40,00 de

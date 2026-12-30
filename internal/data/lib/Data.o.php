@@ -2,8 +2,8 @@
 namespace data;
 
 /**
- * Ce que `MigrationPlayLib` demande des scripts de `data/upgrade`. Elle ne nomme ni `UpgradeLib` ni sa
- * route : elle se copie à l'octet dans une installation qui porte le paquet `data` sans ses scripts, et
+ * Ce que `MigrationPlayLib` demande des scripts de `data/upgrade` et des bases des structures. Elle ne nomme ni
+ * `UpgradeLib` ni sa route : elle se copie à l'octet dans une installation qui porte le paquet `data` sans ses scripts, et
  * celle-ci ne répond pas à ces événements.
  */
 class DataObserverLib {
@@ -58,6 +58,23 @@ class DataObserverLib {
 		$scripts = UpgradeLib::getScripts($directories ?? UpgradeLib::getDirectories());
 
 		return array_key_exists($name, $scripts) ? $scripts[$name]->check() : NULL;
+
+	}
+
+	public static function countBasesLate(): int {
+		return UpgradeLib::countStructures()['late'];
+	}
+
+	/**
+	 * Sans le délai de la lecture à distance, comme `data/upgrade:status` : la ligne de commande attend.
+	 *
+	 * @return list<string>
+	 */
+	public static function getScriptsLeft(): array {
+
+		$states = UpgradeLib::getStates(UpgradeLib::getDirectories(), seconds: 3600);
+
+		return array_keys(array_diff($states, [UpgradeLib::STATE_DONE]));
 
 	}
 

@@ -82,7 +82,9 @@ new Page(function($data) {
 
 		$fw->validate(onKo: fn() => $fw->has('Item::createEmpty') ? NULL : \selling\Item::fail('createCollectionError'));
 
-		\selling\ItemLib::createCollection($data->eSale, $data->cItem);
+		\selling\ItemLib::createCollectionUnderLock($data->eSale, $data->cItem);
+
+		$fw->validate(onKo: fn() => $fw->has('Item::saleLocked') ? NULL : \selling\Item::fail('createCollectionError'));
 
 		throw new ReloadAction('selling', 'Item::created');
 
@@ -103,7 +105,12 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 
 		$fw->validate();
 
-		\selling\ItemLib::updateSaleCollection($data->e, $cItemSale);
+		// Chaque ligne se juge sur la vente relue
+		$cItemSale->map(fn(\selling\Item $eItem) => $eItem['sale'] = $data->e);
+
+		\selling\ItemLib::writeUnderLock($data->e, fn() => $cItemSale->find(fn(\selling\Item $eItem) => $eItem->acceptWrite() === FALSE)->empty(), fn() => \selling\ItemLib::updateSaleCollection($data->e, $cItemSale));
+
+		$fw->validate();
 
 		throw new ReloadLayerAction();
 
@@ -136,11 +143,11 @@ new \selling\ItemPage(function($data) {
 		}
 
 	})
-	->quick(['packaging', 'number', 'unitPrice' => ['unitPriceInput', 'unitPrice', 'locked'], 'vatRate', 'price', 'additional'])
+	->quick(['packaging', 'number', 'unitPrice' => ['unitPriceInput', 'unitPrice', 'locked'], 'vatRate', 'price', 'additional'], update: fn(\selling\Item $e, array $properties) => \selling\ItemLib::updateUnderLock($e, $properties))
 	->update(fn($data) => throw new ViewAction($data))
 	->doUpdate(function($data) {
 		throw new ReloadAction('selling', 'Item::updated');
-	})
+	}, update: fn(\selling\Item $e, array $properties) => \selling\ItemLib::updateUnderLock($e, $properties))
 	->doUpdateProperties('doUpdatePrepared', ['prepared'], function($data) {
 
 		$data->remaining = \selling\PreparationLib::getRemaining($data->e['sale']);
@@ -176,7 +183,7 @@ new \selling\ItemPage(function($data) {
 
 		$fw = new FailWatch();
 
-		\selling\ItemLib::createIngredient($data->e, $eProduct, $quantity);
+		\selling\ItemLib::writeUnderLock($data->e['sale'], fn() => $data->e->acceptCustomize(), fn() => \selling\ItemLib::createIngredient($data->e, $eProduct, $quantity));
 
 		$fw->validate();
 
@@ -200,7 +207,11 @@ new \selling\ItemPage(function($data) {
 
 		$quantity = \selling\ItemLib::buildIngredientQuantity($data->e, $_POST);
 
-		\selling\ItemLib::updateIngredientNumber($data->e, $eItemIngredient, $quantity);
+		$fw = new FailWatch();
+
+		\selling\ItemLib::writeUnderLock($data->e['sale'], fn() => $data->e->acceptCustomize(), fn() => \selling\ItemLib::updateIngredientNumber($data->e, $eItemIngredient, $quantity));
+
+		$fw->validate();
 
 		throw new ReloadAction();
 
@@ -213,7 +224,7 @@ new \selling\ItemPage(function($data) {
 
 		$fw = new FailWatch();
 
-		\selling\ItemLib::deleteIngredient($data->e, $eItemIngredient);
+		\selling\ItemLib::writeUnderLock($data->e['sale'], fn() => $data->e->acceptCustomize(), fn() => \selling\ItemLib::deleteIngredient($data->e, $eItemIngredient));
 
 		$fw->validate();
 
@@ -226,7 +237,11 @@ new \selling\ItemPage(function($data) {
 			throw new NotExpectedAction('Not customized');
 		}
 
-		\selling\ItemLib::uncustomize($data->e);
+		$fw = new FailWatch();
+
+		\selling\ItemLib::writeUnderLock($data->e['sale'], fn() => $data->e->acceptCustomize(), fn() => \selling\ItemLib::uncustomize($data->e));
+
+		$fw->validate();
 
 		throw new ReloadLayerAction();
 
@@ -271,7 +286,7 @@ new \selling\ItemPage(function($data) {
 
 		}
 
-	}, onEmpty: fn($data) => throw new ReloadLayerAction());
+	}, onEmpty: fn($data) => throw new ReloadLayerAction(), delete: fn(\selling\Item $e) => \selling\ItemLib::deleteUnderLock($e));
 
 new \selling\ItemPage(fn($data) => \structure\StructureLib::connectByIds(\selling\Item::model(), POST('ids', 'array')))
 	->applyCollection(function($data, Collection $c) {
@@ -291,7 +306,10 @@ new \selling\ItemPage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 
 		$fw = new FailWatch();
 
-		\selling\ItemLib::deleteCollection($eSale, $data->c, addAvailable: FALSE);
+		// Chaque ligne se juge sur la vente relue
+		$data->c->map(fn(\selling\Item $eItem) => $eItem['sale'] = $eSale);
+
+		\selling\ItemLib::writeUnderLock($eSale, fn() => $data->c->find(fn(\selling\Item $eItem) => $eItem->acceptDelete() === FALSE)->empty(), fn() => \selling\ItemLib::deleteCollection($eSale, $data->c, addAvailable: FALSE));
 
 		$fw->validate();
 
@@ -326,6 +344,9 @@ new Page()
 			throw new NotExpectedAction('Invalid parameters');
 		}
 
+		// Le même ordre que l'onglet « Par vente » (`ItemLib::getBySalesForSummary()`)
+		$data->cSale->sort(['customer' => ['name'], 'id'], natural: TRUE);
+
 		\external\DocumentLib::fillSales($data->eStructure, $data->cSale);
 
 		// Le badge d'un marché en vente mène à sa caisse (SaleUi::urlMarketPage())
@@ -333,6 +354,13 @@ new Page()
 
 		// Le menu d'une vente ne propose de changer ses règlements que hors de la cagnotte d'un abonnement
 		\pass\PaymentLib::fillPaymentMode($data->cSale);
+
+		// « Facture + » ne s'y propose pas à un abonnement que la facture refuserait
+		\pass\PassLib::fillInvoiceRefusals($data->cSale);
+
+		// Ce menu n'ouvre pas non plus le panneau de l'avoir d'un abonnement qui n'a rien à rendre, qui se refuse, et n'encaisse
+		// pas une souscription que ses avoirs couvrent
+		\selling\SaleLib::fillPaymentStatusShown($data->cSale);
 
 		// Un lien peut choisir la vue des compositions pour cette page seule (« Total à récolter », `CompositionUi::getActions()`)
 		$data->display = GET('composition', [\structure\Member::COMPOSITION, \structure\Member::INGREDIENT], NULL);

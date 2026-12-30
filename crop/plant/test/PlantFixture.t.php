@@ -78,6 +78,18 @@ abstract class PlantFixtureTest extends \dev\ApiTest {
 
 	}
 
+	/** Les ids des ateliers du référentiel que nomment ces fqn, dans leur ordre. */
+	protected function getProductionIds(array $fqns): array {
+
+		$ids = \reference\Production::model()
+			->select(['id', 'fqn'])
+			->getCollection()
+			->getColumn('id', 'fqn');
+
+		return array_map(fn(string $fqn): int => $ids[$fqn], $fqns);
+
+	}
+
 	/** L2 · Une espèce propre à la structure, pour que rien du référentiel partagé ne pèse sur les cas. */
 	protected function createPlant(): Plant {
 

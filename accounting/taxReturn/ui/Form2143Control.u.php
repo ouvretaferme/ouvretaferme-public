@@ -13,7 +13,7 @@ class Form2143ControlUi extends ControlUi {
 		return match($control['code']) {
 			'excess' => ['m', '#tax-return-excess'],
 			'unpriced', 'undated', 'disposals', 'disposalNature', 'disposalDeferred', 'disposalStartReal', 'disposalIndemnityDeposited' => ['v', '#tax-return-disposals2152'],
-			'priceIncrease', 'cowsReduction', 'cowsCeiling', 'cowsClosed', 'cowsDeduction', 'titleProvisions' => $this->getCaseAnchor($control['case'], $control['key']),
+			'priceIncrease', 'cowsReduction', 'cowsCeiling', 'cowsUnchecked', 'cowsClosed', 'cowsDeduction', 'titleProvisions' => $this->getCaseAnchor($control['case'], $control['key']),
 			'subsidiaryMissing' => ['f', '#tax-return-subsidiaries'],
 			'associate', 'associateSiren', 'associateSirenMissing', 'sharesProfitShare', 'sharesCapitalShare', 'sharesGaec', 'sharesYoungFarmerExcess' => ['d', '#tax-return-associates'],
 			'sharesResult', 'sharesCompensation', 'sharesCorporateTax' => ['d', '#tax-return-shares'],
@@ -175,73 +175,57 @@ class Form2143ControlUi extends ControlUi {
 		$gap = $control['gap'];
 
 		return match($control['code']) {
-			'result' => s("Aucun résultat n'est déclaré, ni bénéfice en XB ni déficit en XC."),
-			'cropAdvances' => s("Des variations d'avances aux cultures (comptes 3114 ou 3115) sont passées au compte 603 sur cet exercice, et comptées en GA. La 2146 les attend en production stockée, case FT, au compte 7135. Extournez ces écritures, puis passez-les de nouveau au compte 7135."),
+			'result' => s("Aucun résultat n'est déclaré, ni bénéfice en XB ni déficit en XC.").$this->getGesture(s("Saisissez le bénéfice en XB ou le déficit en XC.")),
+			'cropAdvances' => s("Des variations d'avances aux cultures (comptes 3114 ou 3115) sont passées au compte 603 sur cet exercice, et comptées en GA. Sur la 2146, elles vont en production stockée, case FT, au compte 7135.").$this->getGesture(s("Extournez ces écritures, puis passez-les de nouveau au compte 7135.")),
 			'titleProvisions' => $this->getTitleProvisionText($control['key'], $gap),
-			'disposalIndemnityDeposited' => s("L'indemnité du sinistre de {description}, survenu le {lossDate}, a été accordée par l'assureur le {date}. La liasse déposée de l'exercice de la sortie porte déjà une cession pour ce bien, alors que la cession entière se constate à l'accord. Elle figure donc dans cette liasse, et la liasse de l'exercice de la sortie est à rectifier pour ne plus porter que la valeur nette du bien.", [
+			'disposalIndemnityDeposited' => s("L'assureur a accordé le {date} l'indemnité du sinistre survenu le {lossDate} sur le bien {description}. La cession entière est constatée à cet accord et figure donc dans cette liasse, alors que la liasse déposée pour l'exercice de la sortie compte déjà une cession pour ce bien.", [
 				'description' => encode($gap['description']),
 				'date' => \util\DateUi::numeric($gap['date'], \util\DateUi::DATE),
 				'lossDate' => \util\DateUi::numeric($gap['lossDate'], \util\DateUi::DATE),
-			]),
-			'compensationCredit' => p(
-				"Le solde du compte {accounts} est créditeur. Une réintégration ne peut pas être négative, WB est donc portée à 0. Vérifiez les écritures de ce compte.",
-				"Le solde des comptes {accounts}, pris ensemble, est créditeur. Une réintégration ne peut pas être négative, WB est donc portée à 0. Vérifiez les écritures de ces comptes.",
+			]).$this->getGesture(s("Rectifiez la liasse de l'exercice de la sortie pour n'y déclarer que la valeur nette du bien.")),
+			'compensationCredit' => p("Le solde du compte {accounts} est créditeur. Une réintégration ne peut pas être négative, WB est donc portée à 0.", "Le solde des comptes {accounts}, pris ensemble, est créditeur. Une réintégration ne peut pas être négative, WB est donc portée à 0.",
 				count($gap['accounts']),
 				['accounts' => $this->getAccounts(array_keys($gap['accounts']), $descriptions)]
-			),
-			'replacementIncome' => p(
-				"{amount} de produits sont enregistrés sur le compte {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ils s'ajoutent en SB.",
-				"{amount} de produits sont enregistrés sur les comptes {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ils s'ajoutent en SB.",
+			).$this->getGesture(p("Vérifiez les écritures de ce compte.", "Vérifiez les écritures de ces comptes.", count($gap['accounts']))),
+			'replacementIncome' => p("{amount} de produits sont enregistrés sur le compte {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ajoutez-les en SB.", "{amount} de produits sont enregistrés sur les comptes {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ajoutez-les en SB.",
 				count($gap['accounts']),
 				['accounts' => $this->getAccounts(array_keys($gap['accounts']), $descriptions), 'amount' => \util\TextUi::money($gap['amount'], precision: 0)]
 			),
-			'subsidiaryMissing' => p(
-				"Le compte de titres {accounts} a un solde et aucune filiale n'est saisie. Si la structure détient au moins 10 % du capital d'une société, déclarez-la à la 2154.",
-				"Les comptes de titres {accounts} ont un solde et aucune filiale n'est saisie. Si la structure détient au moins 10 % du capital d'une société, déclarez-la à la 2154.",
+			'subsidiaryMissing' => p("Vous avez des titres au compte {accounts}, mais aucune filiale n'est saisie.", "Vous avez des titres aux comptes {accounts}, mais aucune filiale n'est saisie.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
-			'sales' => s("Des ventes ou des rabais sont restés aux comptes 701 ou 709 et n'entrent dans aucune case de FC à FL. Ils sont comptés dans FR, qui ne se retrouve donc pas en additionnant les cases affichées. Ventilez-les entre 7011 et 7014."),
-			'bondPremium' => p(
-				"Un solde reste au compte {accounts}. Les primes de remboursement des emprunts n'ont aucune case au 2144. Demandez à votre service des impôts des entreprises où les déclarer.",
-				"Un solde reste aux comptes {accounts}. Les primes de remboursement des emprunts n'ont aucune case au 2144. Demandez à votre service des impôts des entreprises où les déclarer.",
+			).$this->getGesture(s("Si la structure détient au moins 10 % du capital d'une société, déclarez-la à la 2154.")),
+			'sales' => s("Des ventes ou des rabais sont restés aux comptes 701 ou 709 et n'entrent dans aucune case de FC à FL. Ils sont comptés dans FR, qui est donc différent de la somme des cases affichées.").$this->getGesture(s("Ventilez-les entre 7011 et 7014.")),
+			'bondPremium' => p("Le compte {accounts} n'est pas soldé. Les primes de remboursement des emprunts n'ont aucune case au 2144.", "Les comptes {accounts} ne sont pas soldés. Les primes de remboursement des emprunts n'ont aucune case au 2144.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
-			'corporateTax' => p(
-				"Un solde reste au compte {accounts}, alors que l'exercice est à l'impôt sur le revenu. Ce compte n'a aucune case sur la 2143, et le bilan de la liasse ne peut pas s'équilibrer.",
-				"Un solde reste aux comptes {accounts}, alors que l'exercice est à l'impôt sur le revenu. Ces comptes n'ont aucune case sur la 2143, et le bilan de la liasse ne peut pas s'équilibrer.",
+			).$this->getGesture(s("Demandez à votre service des impôts des entreprises où les déclarer.")),
+			'corporateTax' => p("Le compte {accounts} n'est pas soldé, alors que l'exercice est à l'impôt sur le revenu. Ce compte n'a aucune case sur la 2143, et le bilan de la liasse ne peut pas être équilibré.", "Les comptes {accounts} ne sont pas soldés, alors que l'exercice est à l'impôt sur le revenu. Ces comptes n'ont aucune case sur la 2143, et le bilan de la liasse ne peut pas être équilibré.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
+			).$this->getGesture(p("Soldez-le, ou vérifiez l'impôt choisi pour l'exercice.", "Soldez-les, ou vérifiez l'impôt choisi pour l'exercice.", count($gap))),
 			'bare' => $this->getBareText($control['case'], $gap),
-			'liaison' => p(
-				"Un solde reste au compte de liaison {accounts}, compté en DR avec les autres dettes financières. Un compte de liaison se solde avant les comptes annuels.",
-				"Un solde reste aux comptes de liaison {accounts}, compté en DR avec les autres dettes financières. Un compte de liaison se solde avant les comptes annuels.",
+			'liaison' => p("Le compte de liaison {accounts} n'est pas soldé, et son solde est compté en DR avec les autres dettes financières.", "Les comptes de liaison {accounts} ne sont pas soldés, et leur solde est compté en DR avec les autres dettes financières.",
 				count($gap),
 				['accounts' => $this->getList(array_map(strval(...), array_keys($gap)))]
-			),
+			).$this->getGesture(p("Soldez ce compte avant d'établir les comptes annuels.", "Soldez ces comptes avant d'établir les comptes annuels.", count($gap))),
 			'parts' => s("{part} ({value}) dépasse {line} ({lineValue}), dont elle n'est qu'une partie.", [
 				'part' => TaxReturnUi::getCode($control['case']),
 				'value' => \util\TextUi::money($gap['value'], precision: 0),
 				'line' => TaxReturnUi::getCode($gap['line']),
 				'lineValue' => \util\TextUi::money($gap['lineValue'], precision: 0),
 			]),
-			'breedingPurchases' => p(
-				"Des achats d'animaux reproducteurs sont saisis au compte {accounts} et comptés en GB avec les achats d'animaux du stock. Ce n'est juste que si les animaux reproducteurs sont suivis selon la méthode simplifiée, leur variation d'inventaire allant alors en FS. Sinon, un animal reproducteur acheté s'immobilise au compte 241.",
-				"Des achats d'animaux reproducteurs sont saisis aux comptes {accounts} et comptés en GB avec les achats d'animaux du stock. Ce n'est juste que si les animaux reproducteurs sont suivis selon la méthode simplifiée, leur variation d'inventaire allant alors en FS. Sinon, un animal reproducteur acheté s'immobilise au compte 241.",
+			'breedingPurchases' => p("Des achats d'animaux reproducteurs sont saisis au compte {accounts} et comptés en GB avec les achats d'animaux du stock. Ce n'est juste que si les animaux reproducteurs sont suivis selon la méthode simplifiée, leur variation d'inventaire allant alors en FS.", "Des achats d'animaux reproducteurs sont saisis aux comptes {accounts} et comptés en GB avec les achats d'animaux du stock. Ce n'est juste que si les animaux reproducteurs sont suivis selon la méthode simplifiée, leur variation d'inventaire allant alors en FS.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
-			'cashAccounting' => s("Vous tenez cette comptabilité en trésorerie, vos créances et vos dettes ne seront donc constatées qu'à la clôture. D'ici là, les cases des clients (BZ), des fournisseurs (DT) et des autres créances et dettes ne sont pas justes, et la liasse ne se dépose pas."),
+			).$this->getGesture(s("Sinon, immobilisez au compte 241 les animaux reproducteurs achetés.")),
+			'cashAccounting' => s("Vous tenez cette comptabilité en trésorerie, et vous saisirez vos créances et vos dettes à la date de clôture. D'ici là, les cases des clients (BZ), des fournisseurs (DT) et des autres créances et dettes ne sont pas justes, et vous ne pouvez pas déposer la liasse."),
 			'cashAccountingUnclosed' => s("Vous tenez cette comptabilité en trésorerie et l'exercice n'est pas clos. Avant de déposer, saisissez vos créances et vos dettes à la date de clôture, sans lesquelles les cases des clients (BZ), des fournisseurs (DT) et des autres créances et dettes ne sont pas justes."),
-			'breedingUnpriced' => p(
-				"La cession de {assets} n'a pas de prix au registre des immobilisations. Elle reste comptée en GZ et en GL, mais pas dans HP ni dans HQ, qui détaillent les cessions d'animaux reproducteurs. Saisissez son prix sur sa fiche.",
-				"Les cessions de {assets} n'ont pas de prix au registre des immobilisations. Elles restent comptées en GZ et en GL, mais pas dans HP ni dans HQ, qui détaillent les cessions d'animaux reproducteurs. Saisissez leur prix sur leurs fiches.",
+			'breedingUnpriced' => p("La cession de {assets} n'a pas de prix au registre des immobilisations. Elle reste comptée en GZ et en GL, mais pas dans HP ni dans HQ, qui détaillent les cessions d'animaux reproducteurs.", "Les cessions de {assets} n'ont pas de prix au registre des immobilisations. Elles restent comptées en GZ et en GL, mais pas dans HP ni dans HQ, qui détaillent les cessions d'animaux reproducteurs.",
 				count($gap),
 				['assets' => $this->getList(array_map(fn(array $disposal) => encode($disposal['description']), $gap))]
-			),
-			'breedingShort' => s("Le registre des immobilisations donne {registry} en {case} pour les cessions d'animaux reproducteurs, mais {from} n'en compte que {moved} dans l'exercice. Le produit ou la charge de la cession est passé sur un autre compte ou un autre exercice, et seuls {moved} sont déplacés vers {to}.", [
+			).$this->getGesture(p("Saisissez son prix sur sa fiche.", "Saisissez leur prix sur leurs fiches.", count($gap))),
+			'breedingShort' => s("Le registre des immobilisations donne {registry} en {case} pour les cessions d'animaux reproducteurs, mais {from} n'en compte que {moved} sur l'exercice, seul montant reporté en {to}. Vérifiez sur quel compte et quel exercice le produit ou la charge de la cession a été passé.", [
 				'registry' => \util\TextUi::money($gap['registry'], precision: 0),
 				'case' => $control['case'],
 				'from' => Form2143_2026Lib::TRANSFERS[$control['case']][0],
@@ -255,13 +239,13 @@ class Form2143ControlUi extends ControlUi {
 				'total' => \util\TextUi::money($gap['total'], precision: 0),
 			]),
 			'fixedAssetsExceeds' => match($gap['type']) {
-				'revaluation' => s("La réévaluation saisie sur la ligne « {line} » ({value}) dépasse les acquisitions de l'exercice dont elle se retire ({available}), et la case {case} devient négative.", [
+				'revaluation' => s("La réévaluation saisie sur la ligne « {line} » ({value}) dépasse les acquisitions de l'exercice dont elle est déduite ({available}), et la case {case} devient négative.", [
 					'line' => new Form2143Ui()->getLineLabel($control['case']),
 					'value' => \util\TextUi::money($gap['entered'], precision: 0),
 					'available' => \util\TextUi::money($gap['available'], precision: 0),
 					'case' => $control['case'],
 				]),
-				'transfer' => s("Le virement saisi sur la ligne « {line} » ({value}) dépasse les sorties de l'exercice dont il se retire ({available}), et la case {case} devient négative.", [
+				'transfer' => s("Le virement saisi sur la ligne « {line} » ({value}) dépasse les sorties de l'exercice dont il est déduit ({available}), et la case {case} devient négative.", [
 					'line' => new Form2143Ui()->getLineLabel($control['case']),
 					'value' => \util\TextUi::money($gap['entered'], precision: 0),
 					'available' => \util\TextUi::money($gap['available'], precision: 0),
@@ -274,19 +258,19 @@ class Form2143ControlUi extends ControlUi {
 				'gross' => $gap['gross'],
 				'balanceSheet' => \util\TextUi::money($gap['balanceSheet'], precision: 0),
 			]),
-			'amortizationsClosing' => s("Les amortissements de la case {case} du bilan actif ({balanceSheet}) diffèrent de la fin d'exercice des lignes du 2148 qui s'y reportent ({amortizations}). Le 2148 compte toute la comptabilité, alors que le bilan déclare l'activité annexe à part, et un compte 28 sans case au bilan fait aussi l'écart.", [
+			'amortizationsClosing' => s("Les amortissements de la case {case} du bilan actif ({balanceSheet}) diffèrent de la fin d'exercice des lignes du 2148 qui y sont reportées ({amortizations}). Le 2148 compte toute la comptabilité, alors que le bilan déclare l'activité annexe à part. L'écart peut aussi venir d'un compte 28 sans case au bilan.", [
 				'case' => $control['case'],
 				'amortizations' => \util\TextUi::money($gap['amortizations'], precision: 0),
 				'balanceSheet' => \util\TextUi::money($gap['balanceSheet'], precision: 0),
 			]),
 			'penalties' => $this->getPenaltiesText($gap, $descriptions, 'WK'),
-			'amortizationUnmatched' => s("L'amortissement de la ligne « {line} » à la fin de l'exercice diffère de {value} de celui du début, augmenté des dotations et diminué des sorties et reprises. Un virement d'un compte d'amortissement à un autre, ou une correction passée sans dotation, n'a aucune colonne au cadre A du 2148, et la différence s'explique dans l'annexe.", [
+			'amortizationUnmatched' => s("L'amortissement de la ligne « {line} » à la fin de l'exercice diffère de {value} de celui du début, augmenté des dotations et diminué des sorties et reprises. Un virement d'un compte d'amortissement à un autre, ou une correction passée sans dotation, n'a aucune colonne au cadre A du 2148.", [
 				'line' => new Form2143Ui()->getLineLabel($control['case']),
 				'value' => \util\TextUi::money(abs($gap), precision: 0),
-			]),
+			]).$this->getGesture(s("Expliquez alors la différence dans l'annexe.")),
 			'improvementsAmortized' => p(
-				"Le compte {accounts} a un solde ou des écritures, alors que les améliorations du fonds ne s'amortissent pas. Il est compté en {case} avec les amortissements des autres immobilisations corporelles.",
-				"Les comptes {accounts} ont un solde ou des écritures, alors que les améliorations du fonds ne s'amortissent pas. Ils sont comptés en {case} avec les amortissements des autres immobilisations corporelles.",
+				"Le compte {accounts} n'est pas soldé ou a des écritures, alors que les améliorations du fonds ne sont pas amortissables. Il est compté en {case} avec les amortissements des autres immobilisations corporelles.",
+				"Les comptes {accounts} ne sont pas soldés ou ont des écritures, alors que les améliorations du fonds ne sont pas amortissables. Ils sont comptés en {case} avec les amortissements des autres immobilisations corporelles.",
 				count($gap),
 				['accounts' => $this->getAccounts($gap, $descriptions), 'case' => TaxReturnUi::getCode($control['case'])]
 			),
@@ -296,13 +280,13 @@ class Form2143ControlUi extends ControlUi {
 				$gap
 			),
 			'undated' => p(
-				"{value} cession du registre n'a ni date d'acquisition ni date de mise en service. Sa durée de détention ne se calcule pas, et sa plus-value ou sa moins-value n'est donc pas qualifiée au 2152.",
-				"{value} cessions du registre n'ont ni date d'acquisition ni date de mise en service. Leur durée de détention ne se calcule pas, et leur plus-value ou leur moins-value n'est donc pas qualifiée au 2152.",
+				"{value} cession du registre n'a ni date d'acquisition ni date de mise en service. Sa durée de détention ne peut pas être calculée, et sa plus-value ou sa moins-value n'est donc pas qualifiée au 2152.",
+				"{value} cessions du registre n'ont ni date d'acquisition ni date de mise en service. Leur durée de détention ne peut pas être calculée, et leur plus-value ou leur moins-value n'est donc pas qualifiée au 2152.",
 				$gap
 			),
 			'disposals' => p(
-				"{value} cession de l'exercice, au compte {accounts}, n'a pas de fiche au registre des immobilisations, sa plus-value ou sa moins-value n'est donc pas calculée au 2152.",
-				"{value} cessions de l'exercice, au compte {accounts}, n'ont pas de fiche au registre des immobilisations, leur plus-value ou leur moins-value n'est donc pas calculée au 2152.",
+				"{value} cession de l'exercice, écrite en {accounts}, n'a pas de fiche au registre des immobilisations, sa plus-value ou sa moins-value n'est donc pas calculée au 2152.",
+				"{value} cessions de l'exercice, écrites en {accounts}, n'ont pas de fiche au registre des immobilisations, leur plus-value ou leur moins-value n'est donc pas calculée au 2152.",
 				$gap['count'],
 				['accounts' => $this->getList($gap['accounts'])]
 			),
@@ -312,40 +296,40 @@ class Form2143ControlUi extends ControlUi {
 				count($gap),
 				['accounts' => $this->getList($gap)]
 			),
-			'provisionsExceeds' => s("Les provisions saisies se retirent de la ligne « {line} », mais elles dépassent le solde de ses comptes ({value} contre {available}), et la case {case} devient négative. Une provision s'écrit en comptabilité avant de se déclarer.", [
+			'provisionsExceeds' => s("Les provisions saisies sont retirées de la ligne « {line} », mais elles dépassent le solde de ses comptes ({value} contre {available}), et la case {case} devient négative.", [
 				'line' => new Form2143Ui()->getLineLabel($control['case']),
 				'value' => \util\TextUi::money($gap['entered'], precision: 0),
 				'available' => \util\TextUi::money($gap['available'], precision: 0),
 				'case' => $control['case'],
-			]),
+			]).$this->getGesture(s("Passez la provision en comptabilité avant de la déclarer.")),
 			'debtsExceeds' => ($gap['covered'] === 0) ?
-				s("Les parts saisies au-delà d'un an de la ligne « {line} » dépassent son montant brut ({value} contre {gross}), et sa part à un an au plus devient négative.", [
+				s("Vous avez saisi {value} à plus d'un an sur la ligne « {line} », alors que son montant brut est de {gross}. Sa part à un an au plus devient négative.", [
 					'line' => new Form2143Ui()->getLineLabel($control['case']),
 					'value' => \util\TextUi::money($gap['beyond'], precision: 0),
 					'gross' => \util\TextUi::money($gap['gross'], precision: 0),
 				]) :
-				s("Les parts saisies au-delà d'un an de la ligne « {line} » dépassent ce que ses fiches d'emprunt ne couvrent pas ({value} contre {uncovered}). Elles répartissent seulement ce reste, la part des fiches étant déjà comptée.", [
+				s("Vous avez saisi {value} à plus d'un an sur la ligne « {line} », alors que ses dettes sans fiche d'emprunt sont de {uncovered}. La part des fiches d'emprunt est déjà comptée, ne saisissez que celle des dettes sans fiche.", [
 					'line' => new Form2143Ui()->getLineLabel($control['case']),
 					'value' => \util\TextUi::money($gap['beyond'], precision: 0),
 					'uncovered' => \util\TextUi::money($gap['gross'] - $gap['covered'], precision: 0),
 				]),
-			'loanExceeds' => s("Les emprunts rattachés au compte {account} doivent encore {remaining} à la clôture d'après leur tableau d'amortissement, plus que le solde du compte ({balance}). Il manque un remboursement en comptabilité, ou le tableau est à revoir.", [
+			'loanExceeds' => s("Il reste {remaining} à rembourser à la clôture sur les emprunts rattachés au compte {account}, d'après leur tableau d'amortissement, soit plus que le solde du compte ({balance}). Il manque un remboursement en comptabilité, ou le tableau est à revoir.", [
 				'account' => encode($gap['account']),
 				'remaining' => \util\TextUi::money($gap['remaining'], precision: 0),
 				'balance' => \util\TextUi::money($gap['balance'], precision: 0),
 			]),
-			'debtsBeyondGap' => s("Les dettes à plus d'un an font {computed} à la 2150 et {entered} au bilan, où leur part a été saisie. Revoyez les échéances de la 2150 ou la saisie du bilan.", [
+			'debtsBeyondGap' => s("Les dettes à plus d'un an sont de {computed} à la 2150 et de {entered} au bilan, où leur part a été saisie.", [
 				'computed' => \util\TextUi::money($gap['computed'], precision: 0),
 				'entered' => \util\TextUi::money($gap['entered'], precision: 0),
-			]),
+			]).$this->getGesture(s("Revoyez les échéances de la 2150 ou la saisie du bilan.")),
 			'longGainExceeds' => ($gap['gain'] === NULL) ?
-				s("Des plus-values sont imputées en WU ou WV ou exonérées en A2, pour {parts}, alors que le 2152 ne dégage aucune plus-value nette à long terme. Revoyez ces cases, qui se déduisent quand même du résultat fiscal en XA.", [
+				s("Des plus-values sont imputées en WU ou WV ou exonérées en A2, pour {parts}, alors que le 2152 ne dégage aucune plus-value nette à long terme.", [
 					'parts' => \util\TextUi::money($gap['parts'], precision: 0),
-				]) :
-				s("Les plus-values imputées en WU et WV et exonérées en A2 font {parts}, plus que la plus-value nette à long terme du 2152 ({gain}). Revoyez ces cases, qui rendent WT négative.", [
+				]).$this->getGesture(s("Revoyez ces cases, qui sont quand même déduites du résultat fiscal en XA.")) :
+				s("Les plus-values imputées en WU et WV et exonérées en A2 sont de {parts}, plus que la plus-value nette à long terme du 2152 ({gain}).", [
 					'parts' => \util\TextUi::money($gap['parts'], precision: 0),
 					'gain' => \util\TextUi::money($gap['gain'], precision: 0),
-				]),
+				]).$this->getGesture(s("Revoyez ces cases, qui rendent WT négative.")),
 			'exceptionalExceeds' => s("La déduction exceptionnelle en faveur de l'investissement saisie en A5 ({value}) dépasse WZ ({line}), dont elle n'est qu'une partie.", [
 				'value' => \util\TextUi::money((int)$gap['value'], precision: 0),
 				'line' => \util\TextUi::money((int)$gap['line'], precision: 0),
@@ -354,11 +338,10 @@ class Form2143ControlUi extends ControlUi {
 				'case' => $gap['line'],
 				'value' => \util\TextUi::money((int)$gap['value'], precision: 0),
 			]),
-			'detailsOthers' => s("En {case}, les comptes que la 2151-ter ne détaille pas sont créditeurs de {value}. Vérifiez les comptes de {total} au détail du 2146.", [
+			'detailsOthers' => s("En {case}, les comptes que la 2151-ter ne détaille pas sont créditeurs de {value}.", [
 				'case' => TaxReturnUi::getCode($control['case']),
 				'value' => \util\TextUi::money(-$gap['value'], precision: 0),
-				'total' => $gap['total'],
-			]),
+			]).$this->getGesture(s("Vérifiez les comptes de {total} au détail du 2146.", ['total' => $gap['total']])),
 			'detailsWorkforce' => s("Les {label} ({value}) dépassent l'effectif moyen du personnel UR ({line}), dont ils ne sont qu'une partie.", [
 				'label' => match($control['case']) {
 					Form2143_2026Lib::DETAILS_WORKFORCE_PARTS[0] => s("apprentis"),
@@ -379,7 +362,7 @@ class Form2143ControlUi extends ControlUi {
 				'value' => \util\TextUi::money($gap['value'], precision: 0),
 				'line' => \util\TextUi::money($gap['line'], precision: 0),
 			]),
-			'detailsAreas' => s("La superficie totale UT ({total}) ne vaut pas la somme de UU, UV, UW et UX ({sum}).", [
+			'detailsAreas' => s("La superficie totale UT ({total}) est différente de la somme de UU, UV, UW et UX ({sum}).", [
 				'total' => new ResultUi()->getValue(Form2143_2026Lib::DETAILS_AREA_TOTAL, $gap['total']),
 				'sum' => new ResultUi()->getValue(Form2143_2026Lib::DETAILS_AREA_TOTAL, $gap['sum']),
 			]),
@@ -393,12 +376,12 @@ class Form2143ControlUi extends ControlUi {
 				'value' => \util\TextUi::money((int)$gap['value'], precision: 0),
 				'computed' => \util\TextUi::money((int)$gap['computed'], precision: 0),
 			]),
-			'travelExpenses' => s("Les voyages et missions des comptes 6251 et 6256 ({travels}) et les frais de réception du compte 6257 ({receptions}) dépassent ensemble le seuil de {threshold}. La part de ces voyages et missions qui relève de réceptions se reporte dans la case des frais de réception du cadre D.", [
+			'travelExpenses' => s("Les voyages et missions des comptes 6251 et 6256 ({travels}) et les frais de réception du compte 6257 ({receptions}) dépassent ensemble le seuil de {threshold}.", [
 				'travels' => \util\TextUi::money($gap['travels'], precision: 0),
 				'receptions' => \util\TextUi::money($gap['receptions'], precision: 0),
 				'threshold' => \util\TextUi::money($gap['threshold'], precision: 0),
-			]),
-			'sharesInterest' => s("Les intérêts statutaires des associés font {interests}, et aucune ligne libre n'est saisie en WO. S'ils sont passés en charge, ils se réintègrent en WO sur une ligne libre.", ['interests' => \util\TextUi::money($gap['interests'], precision: 0)]),
+			]).$this->getGesture(s("Reportez la part de ces voyages et missions qui relève de réceptions dans la case des frais de réception du cadre D.")),
+			'sharesInterest' => s("Les intérêts statutaires des associés sont de {interests}, et aucune ligne libre n'est saisie en WO.", ['interests' => \util\TextUi::money($gap['interests'], precision: 0)]).$this->getGesture(s("S'ils sont passés en charge, réintégrez-les en WO sur une ligne libre.")),
 			// Le titre du deck dit déjà que la case est à renseigner
 			'toFill' => ($control['case'] === Form2143_2026Lib::DETAILS_SPLIT[0]) ?
 				s("Répartition de la superficie de l'exploitation") :
@@ -426,8 +409,8 @@ class Form2143ControlUi extends ControlUi {
 		];
 
 		return match($key) {
-			FixedAssetLib::PROVISION_DOTATION => s("Les dotations pour dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 6866 ({account}) diffèrent.", $arguments).' '.s("Le 2152 compte la dotation d'un titre dès que sa fiche l'inscrit, le compte de résultat seulement quand la clôture l'écrit. La moins-value à long terme du 2152 et la charge financière de GU se répondront une fois la clôture faite."),
-			FixedAssetLib::PROVISION_RECOVERY => s("Les reprises de dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 7866 ({account}) diffèrent.", $arguments).' '.s("Le 2152 compte la reprise d'un titre dès que sa fiche l'inscrit, le compte de résultat seulement quand la clôture l'écrit. La plus-value à long terme du 2152 et le produit financier de GR se répondront une fois la clôture faite."),
+			FixedAssetLib::PROVISION_DOTATION => s("Les dotations pour dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 6866 ({account}) diffèrent.", $arguments).' '.s("L'écart disparaîtra une fois la clôture faite, quand la dotation sera passée au compte 6866. La dotation sera alors comptée à la fois dans la moins-value à long terme du 2152 et dans les charges financières de GU."),
+			FixedAssetLib::PROVISION_RECOVERY => s("Les reprises de dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 7866 ({account}) diffèrent.", $arguments).' '.s("L'écart disparaîtra une fois la clôture faite, quand la reprise sera passée au compte 7866. La reprise sera alors comptée à la fois dans la plus-value à long terme du 2152 et dans les produits financiers de GR."),
 		};
 
 	}
@@ -456,9 +439,9 @@ class Form2143ControlUi extends ControlUi {
 		if($gap['compensations'] === 0) {
 			return s("Les appointements statutaires des associés ne sont pas saisis, alors que WB réintègre {wb}.", $arguments);
 		} else if($gap['fm'] === 0) {
-			return s("Les appointements statutaires des associés font {compensations}, alors que WB ne réintègre rien.", $arguments);
+			return s("Les appointements statutaires des associés sont de {compensations}, alors que WB ne réintègre rien.", $arguments);
 		} else {
-			return s("Les appointements statutaires des associés font {compensations}, alors que WB réintègre {wb}.", $arguments);
+			return s("Les appointements statutaires des associés sont de {compensations}, alors que WB réintègre {wb}.", $arguments);
 		}
 
 	}
@@ -471,30 +454,22 @@ class Form2143ControlUi extends ControlUi {
 		$arguments = ['accounts' => $this->getList($accounts), 'case' => $case];
 
 		return match($case) {
-			'AS' => p(
-				"Le compte {accounts} n'est pas ventilé par nature de bien, son solde est donc compté en {case} avec les amortissements des autres immobilisations corporelles. Ventilez-le pour que chaque montant aille à la case de son bien.",
-				"Les comptes {accounts} ne sont pas ventilés par nature de bien, leur solde est donc compté en {case} avec les amortissements des autres immobilisations corporelles. Ventilez-les pour que chaque montant aille à la case de son bien.",
+			'AS' => p("Le compte {accounts} n'est pas ventilé par nature de bien, son solde est donc compté en {case} avec les amortissements des autres immobilisations corporelles.", "Les comptes {accounts} ne sont pas ventilés par nature de bien, leur solde est donc compté en {case} avec les amortissements des autres immobilisations corporelles.",
 				count($accounts),
 				$arguments
-			),
-			'BL', 'BM' => p(
-				"Le compte {accounts} ne dit pas la nature de son stock, son solde est donc compté en {case} avec les approvisionnements et marchandises. Ventilez-le pour que les animaux, les végétaux en terre et les produits aillent à leur case.",
-				"Les comptes {accounts} ne disent pas la nature de leur stock, leur solde est donc compté en {case} avec les approvisionnements et marchandises. Ventilez-les pour que les animaux, les végétaux en terre et les produits aillent à leur case.",
+			).$this->getGesture(p("Ventilez-le pour que chaque montant aille à la case de son bien.", "Ventilez-les pour que chaque montant aille à la case de son bien.", count($accounts))),
+			'BL', 'BM' => p("Le compte {accounts} ne précise pas de quel stock il s'agit, son solde est donc compté en {case} avec les approvisionnements et marchandises.", "Les comptes {accounts} ne précisent pas de quel stock il s'agit, leur solde est donc compté en {case} avec les approvisionnements et marchandises.",
 				count($accounts),
 				$arguments
-			),
-			'BT' => p(
-				"Le compte {accounts} ne dit pas le cycle de ses en-cours, son solde est donc compté en {case}, en cycle court. Ventilez-le pour que les en-cours de cycle long aillent en BP.",
-				"Les comptes {accounts} ne disent pas le cycle de leurs en-cours, leur solde est donc compté en {case}, en cycle court. Ventilez-les pour que les en-cours de cycle long aillent en BP.",
+			).$this->getGesture(p("Ventilez-le pour que les animaux, les végétaux en terre et les produits aillent à leur case.", "Ventilez-les pour que les animaux, les végétaux en terre et les produits aillent à leur case.", count($accounts))),
+			'BT' => p("Le compte {accounts} ne précise pas si ses en-cours sont à cycle court ou long, son solde est donc compté en {case}, en cycle court.", "Les comptes {accounts} ne précisent pas si leurs en-cours sont à cycle court ou long, leur solde est donc compté en {case}, en cycle court.",
 				count($accounts),
 				$arguments
-			),
-			'GS', 'GW' => p(
-				"Le compte {accounts} n'est pas subdivisé, son solde est donc compté en {case} avec les cessions de valeurs mobilières de placement. Ventilez-le pour que la cession d'un autre élément financier n'y soit pas comptée.",
-				"Les comptes {accounts} ne sont pas subdivisés, leur solde est donc compté en {case} avec les cessions de valeurs mobilières de placement. Ventilez-les pour que la cession d'un autre élément financier n'y soit pas comptée.",
+			).$this->getGesture(p("Ventilez-le pour que les en-cours de cycle long aillent en BP.", "Ventilez-les pour que les en-cours de cycle long aillent en BP.", count($accounts))),
+			'GS', 'GW' => p("Le compte {accounts} n'est pas subdivisé, son solde est donc compté en {case} avec les cessions de valeurs mobilières de placement.", "Les comptes {accounts} ne sont pas subdivisés, leur solde est donc compté en {case} avec les cessions de valeurs mobilières de placement.",
 				count($accounts),
 				$arguments
-			),
+			).$this->getGesture(p("Ventilez-le pour que la cession d'un autre élément financier n'y soit pas comptée.", "Ventilez-les pour que la cession d'un autre élément financier n'y soit pas comptée.", count($accounts))),
 		};
 
 	}

@@ -51,9 +51,9 @@ class UnitComplementUi {
 	public static function getWhole(string $unit): string {
 
 		return match($unit) {
-			\series\Task::UNIT => s("Les pièces se comptent en nombre entier."),
-			\series\Task::BUNCH => s("Les bottes se comptent en nombre entier."),
-			UnitComplementLib::CRATE => s("Les caisses se comptent en nombre entier."),
+			\series\Task::UNIT => s("Indiquez un nombre entier de pièces."),
+			\series\Task::BUNCH => s("Indiquez un nombre entier de bottes."),
+			UnitComplementLib::CRATE => s("Indiquez un nombre entier de caisses."),
 		};
 
 	}

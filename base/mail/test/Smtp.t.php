@@ -15,7 +15,9 @@ namespace mail;
  *    sous un autre code, sans que le message reprenne l'identifiant ;
  * 4. un retour à la ligne dans une valeur d'en-tête est refusé sur la valeur brute, et un sujet long, que
  *    l'encodage replie, passe ;
- * 5. un réglage inconnu, dont un réglage qui couperait la vérification du certificat, est refusé.
+ * 5. un réglage inconnu, dont un réglage qui couperait la vérification du certificat, est refusé ;
+ * 6. aucune connexion n'est ouverte quand le réseau est fermé, par le verrou qu'un test pose ou par la seule
+ *    fermeture que dev/test pose avant chaque méthode.
  *
  * Le serveur est un processus PHP lancé sans shell, par `proc_open()` en tableau, sur 127.0.0.1 et un port que le
  * système choisit, arrêté par `proc_terminate()` en sortie. L'autorité et la clé du serveur sont générées au
@@ -33,7 +35,8 @@ class SmtpTest extends \Test {
 	 * Le serveur de test. Il annonce son port sur sa première ligne, tient une seule connexion, puis écrit en
 	 * json chaque commande reçue (avec l'état du chiffrement à ce moment) et le message reçu après DATA.
 	 * Les scénarios : `starttls`, `tls` (chiffré dès la connexion), `plain` (sans STARTTLS), `inject` (une réponse
-	 * glissée en clair derrière l'accord à STARTTLS), `rcpt` (destinataire refusé), `auth` (identifiant refusé).
+	 * glissée en clair derrière l'accord à STARTTLS), `rcpt` (destinataire refusé),
+	 * `busy` (destinataire remis à plus tard), `auth` (identifiant refusé).
 	 */
 	const SERVER = <<<'PHP'
 [, $scenario, $cert, $key] = $argv;
@@ -76,7 +79,11 @@ while(($line = fgets($client)) !== FALSE) {
 	} else if(str_starts_with($line, 'MAIL FROM:')) {
 		fwrite($client, "250 ok\r\n");
 	} else if(str_starts_with($line, 'RCPT TO:')) {
-		fwrite($client, ($scenario === 'rcpt') ? "550 5.1.1 unknown\r\n" : "250 ok\r\n");
+		fwrite($client, match($scenario) {
+			'rcpt' => "550 5.1.1 unknown\r\n",
+			'busy' => "451 4.7.1 try again later\r\n",
+			default => "250 ok\r\n"
+		});
 	} else if($verb === 'DATA') {
 		fwrite($client, "354 go\r\n");
 		$data = '';
@@ -222,12 +229,74 @@ PHP;
 
 	}
 
+	public function testATemporaryRefusalCanBeSentAgain(): void {
+
+		[$error, $received] = $this->send('busy', $this->getEmail());
+
+		$this->assertEquals(['SMTP recipient refused (451)', 503], [$error?->getMessage(), $error?->getCode()], 'un destinataire remis à plus tard lève sous 503, que l\'envoi reprend');
+		$this->assertEquals(NULL, $received['data'], 'le message ne part pas');
+
+	}
+
 	public function testARefusedAuthenticationIsAnAlert(): void {
 
 		[$error] = $this->send('auth', $this->getEmail());
 
 		$this->assertEquals(['SMTP authentication refused (535)', 0], [$error?->getMessage(), $error?->getCode()], 'un identifiant refusé demande une alerte');
 		$this->assertFalse(str_contains($error->getMessage(), base64_encode("\0".self::USERNAME."\0".self::PASSWORD)), 'le message ne reprend pas l\'identifiant');
+
+	}
+
+	/**
+	 * Le verrou du réseau ferme aussi la connexion SMTP, sans la fermeture de dev/test, levée ici.
+	 */
+	public function testALockedNetworkOpensNoConnection(): void {
+
+		\util\CurlLib::setClosed(FALSE);
+		\util\CurlLib::setLocked(TRUE);
+
+		try {
+			$this->assertNoConnection();
+		} finally {
+			\util\CurlLib::setLocked(FALSE);
+		}
+
+	}
+
+	/**
+	 * La fermeture que dev/test pose avant chaque méthode suffit : rien n'est écrit ici pour fermer le réseau.
+	 */
+	public function testAClosedNetworkOpensNoConnection(): void {
+		$this->assertNoConnection();
+	}
+
+	/**
+	 * L'écoute est tenue ici : une connexion ouverte malgré la fermeture y attendrait d'être acceptée.
+	 */
+	private function assertNoConnection(): void {
+
+		$server = stream_socket_server('tcp://127.0.0.1:0');
+		$port = (int)substr(strrchr(stream_socket_get_name($server, FALSE), ':'), 1);
+
+		MailSetting::$smtp = ['host' => '127.0.0.1', 'port' => $port, 'encryption' => SmtpLib::STARTTLS];
+
+		$error = NULL;
+
+		try {
+			SmtpLib::send($this->getEmail());
+		} catch(\Exception $e) {
+			$error = $e;
+		}
+
+		$this->assertEquals(['HTTP requests are locked, 127.0.0.1 cannot be reached', 0], [$error?->getMessage(), $error?->getCode()], 'le refus nomme le serveur, sous un code qui ne remet pas l\'e-mail à plus tard');
+		$this->assertFalse(@stream_socket_accept($server, 0), 'aucune connexion n\'est ouverte');
+
+		$client = fsockopen('127.0.0.1', $port);
+
+		$this->assertTrue(is_resource(@stream_socket_accept($server, 1)), 'contrôle du décor : l\'écoute entend une connexion');
+
+		fclose($client);
+		fclose($server);
 
 	}
 
@@ -309,9 +378,12 @@ PHP;
 	 */
 	private function send(string $scenario, Email $eEmail, bool $cafile = TRUE): array {
 
+		// L'envoi joint pour de vrai le serveur de la machine, et dev/test ferme le réseau avant chaque méthode
+		\util\CurlLib::setClosed(FALSE);
+
 		$process = proc_open(
 			[PHP_BINARY, '-r', self::SERVER, '--', $scenario, $this->directory.'/server.pem', $this->directory.'/server.key'],
-			[0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+			[0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
 			$pipes
 		);
 
@@ -347,7 +419,6 @@ PHP;
 
 			proc_terminate($process);
 			fclose($pipes[1]);
-			fclose($pipes[2]);
 			proc_close($process);
 
 		}

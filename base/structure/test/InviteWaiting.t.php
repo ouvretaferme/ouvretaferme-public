@@ -104,6 +104,45 @@ class InviteWaitingTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * « À faire » d'un réseau n'attend une invitation que sept jours après son envoi, ou son dernier renvoi
+	 * (décidé le 2026-12-27).
+	 */
+	public function testLateAfterSevenDays(): void {
+
+		$eStructure = $this->getAmap();
+
+		if($eStructure->empty()) {
+			return;
+		}
+
+		$this->setClock('2026-11-18 12:00:00');
+
+		$before = InviteLib::getWaitingAddressedByStructure($eStructure)->getIds();
+
+		$read = fn(bool $onlyLate): array => array_values(InviteLib::getWaitingAddressedByStructure($eStructure, $onlyLate)
+			->find(fn(Invite $eInvite) => in_array($eInvite['id'], $before, TRUE) === FALSE)
+			->makeArray(fn(Invite $eInvite) => $eInvite['email']));
+
+		foreach([
+			'zztest.invitation.huit@example.org' => '2026-11-10 09:00:00',
+			'zztest.invitation.sept@example.org' => '2026-11-11 23:59:59',
+			'zztest.invitation.six@example.org' => '2026-11-12 00:00:00',
+		] as $email => $createdAt) {
+			$this->createInvite($eStructure, 'admin', email: $email, createdAt: $createdAt);
+		}
+
+		$this->assertEquals(['zztest.invitation.huit@example.org', 'zztest.invitation.sept@example.org', 'zztest.invitation.six@example.org'], $read(FALSE), 'le témoin : les trois attendent');
+		$this->assertEquals(['zztest.invitation.huit@example.org', 'zztest.invitation.sept@example.org'], $read(TRUE), 'seules celles d\'il y a sept jours et plus sont à relancer');
+
+		$eInvite = InviteLib::getWaitingAddressedByStructure($eStructure)->find(fn(Invite $eInvite) => $eInvite['email'] === 'zztest.invitation.huit@example.org')->first();
+
+		InviteLib::resend($eInvite);
+
+		$this->assertEquals(['zztest.invitation.sept@example.org'], $read(TRUE), 'renvoyée, elle repart pour sept jours');
+
+	}
+
+	/**
 	 * Chaque cas ajoute une invitation au rôle `$fqn` et dit de combien le compte avance.
 	 */
 	private function assertWaiting(Structure $eStructure, string $fqn, \Closure $count): void {

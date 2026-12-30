@@ -44,7 +44,8 @@ class CultivationConductLib {
 	 * - `summary` : par mode, la densité des cartes et l'objectif de rendement des conduites retenues (`getSummary()`) ;
 	 * - `map` : les rangs et écartements rencontrés, et toutes les conduites ;
 	 * - `peak` : l'effectif de la conduite la plus pratiquée, qui fixe les tailles ;
-	 * - `yieldUnit` : l'unité des objectifs de rendement (`getYieldUnit()`).
+	 * - `yieldUnit` : l'unité des objectifs de rendement (`getYieldUnit()`) ;
+	 * - `floor` et `isFloorLifted` : le seuil de structures d'une conduite, et s'il est levé (CultivationFloorLib).
 	 */
 	public static function getConducts(\Collection $cCultivation, ?int $bedWidth): array {
 
@@ -98,6 +99,9 @@ class CultivationConductLib {
 			'map' => self::getMap($conducts),
 			'peak' => ($conducts === []) ? 0 : max(array_column($conducts, 'structures')),
 			'yieldUnit' => $yieldUnit,
+			// Le seuil appliqué, que l'écran écrit sous les conduites, et que la population d'un réseau lève.
+			'floor' => CultivationFloorLib::get()->conductStructures,
+			'isFloorLifted' => CultivationFloorLib::get()->isLifted(),
 		];
 
 	}
@@ -131,7 +135,7 @@ class CultivationConductLib {
 
 		$width = self::resolveBedWidth($bedWidth, $widths);
 
-		if($width === NULL or $widths[$width]['structures'] < CultivationSetting::CONDUCT_STRUCTURES_MIN) {
+		if($width === NULL or $widths[$width]['structures'] < CultivationFloorLib::get()->conductStructures) {
 			return NULL;
 		}
 
@@ -573,7 +577,7 @@ class CultivationConductLib {
 
 		foreach($buckets as $bucket) {
 
-			if(count($bucket['structures']) < CultivationSetting::CONDUCT_STRUCTURES_MIN) {
+			if(count($bucket['structures']) < CultivationFloorLib::get()->conductStructures) {
 				continue;
 			}
 
@@ -626,7 +630,7 @@ class CultivationConductLib {
 
 		return (
 			$yieldCultivations >= CultivationSetting::CONDUCT_YIELD_CULTIVATIONS_MIN and
-			$yieldStructures >= CultivationSetting::CONDUCT_STRUCTURES_MIN
+			$yieldStructures >= CultivationFloorLib::get()->conductStructures
 		);
 
 	}

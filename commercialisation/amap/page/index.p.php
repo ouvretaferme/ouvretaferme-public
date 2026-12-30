@@ -132,7 +132,7 @@ $readPostpone = function($data, ?int $producerId, ?int $distributionId, ?int $po
 	$data->eDistributionHolder = \amap\DistributionHolderLib::getByProducerAndDistribution($data->eProducer, $distributionId)->validate();
 	$data->eDistributionHolder->validate('acceptCancel', onFail: $onClosed ?? fn() => throw new FailAction('amap\DistributionHolder::'.$data->eDistributionHolder->getCancelRefusal('postpone.changed')));
 
-	\amap\DistributionHolderLib::fillPostpone($data->eDistributionHolder, $postponedTo);
+	\amap\DistributionHolderLib::fillPostpone($data->eDistributionHolder, $postponedTo, \amap\Contract::PRODUCER);
 
 };
 
@@ -275,10 +275,26 @@ new \structure\StructurePage()
 		$data->cDistributionHeld = \amap\DistributionHolderLib::getUpcomingByProducer($data->eProducer);
 		\amap\DistributionLib::fillWithYear($data->cDistributionHeld);
 
+		// Ses livraisons passées, d'où il rouvre leur feuille : celles du mois en cours, et toutes avec « Mois passés »
+		// ou quand il n'en a plus à venir, comme sur l'écran du bureau. Une date annulée y reste barrée.
+		$cDistributionCalendar = \amap\DistributionHolderLib::getInContractByProducer($data->eProducer);
+		$cDistributionCalendar->mergeCollection(\amap\DistributionHolderLib::getCanceledPassedByProducer($data->eProducer));
+		$summary = \amap\DistributionLib::getSummary($cDistributionCalendar);
+
+		$data->past = GET('past', 'bool');
+		$data->hasPast = \amap\DistributionLib::hasBeforeMonth($cDistributionCalendar, $summary);
+
+		$cDistributionPassed = \amap\DistributionLib::getShown($cDistributionCalendar, $summary, $data->past)
+			->find(fn(\amap\Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] < $summary['today'], clone: FALSE);
+		\amap\DistributionLib::fillWithYear($cDistributionPassed);
+
+		$cDistributionDelivered = $cDistributionPassed->find(fn(\amap\Distribution $eDistribution) => ($eDistribution['status'] === \amap\Distribution::ACTIVE and $eDistribution->isServedByHolder()), clone: FALSE);
+		$data->eDistributionLast = $cDistributionDelivered->empty() ? new \amap\Distribution() : $cDistributionDelivered->last();
+
 		// Un seul calendrier porte ses dates et celles que le bureau lui a annulées, à leur jour, à la
 		// suite ; les distributions qu'il peut choisir disent si « Choisir mes dates » s'offre. La fiche
 		// du producteur vue du collectif le prépare de même.
-		[$data->months, $data->cDistributionCanceled, $data->cDistributionDesignable] = \amap\DistributionLib::getHeldMonthsByProducer($data->eProducer, $data->cDistributionHeld);
+		[$data->months, $data->cDistributionCanceled, $data->cDistributionDesignable] = \amap\DistributionLib::getHeldMonthsByProducer($data->eProducer, $data->cDistributionHeld, $cDistributionPassed);
 		$data->eProducer['distributionsDesignable'] = $data->cDistributionDesignable->count();
 
 		// Ce qui attend sa réponse, en tête de l'écran : les demandes de changement de formule, et les
@@ -303,7 +319,7 @@ new \structure\StructurePage()
 		} else {
 
 			$data->eDistributionNext = $data->cDistributionHeld->first();
-			$data->cDistributionAdded = \amap\DistributionLib::getAdded($data->cDistributionDesignable, \amap\DistributionHolderLib::getLastDateByProducers(new Collection([$data->eProducer['id'] => $data->eProducer])));
+			$data->cDistributionAdded = \amap\DistributionLib::getAdded($data->cDistributionDesignable, $data->eProducer);
 
 			\amap\DistributionHolderLib::fillDistributions($data->eProducer['amap'], $data->cDistributionHeld);
 			\amap\DistributionHolderLib::fillSalesOpen($data->eProducer, $data->cDistributionHeld);
@@ -312,8 +328,8 @@ new \structure\StructurePage()
 			// Les ventes de la prochaine date, et elle seule : la fiche n'en montre qu'une, et les autres
 			// s'y ouvrent à la demande (`heldDeck`).
 			\amap\SaleLib::fillSales($data->eProducer, $data->eDistributionNext);
-
-			\amap\DistributionLib::fillPoints($data->cDistributionHeld);
+			\amap\DistributionLib::fillOrders(new Collection([$data->eDistributionNext]), $data->eProducer);
+			\amap\DistributionHolderLib::fillOrdered($data->eProducer, new Collection([$data->eDistributionNext]));
 
 		}
 
@@ -342,6 +358,10 @@ new \structure\StructurePage()
 		\amap\WalletLib::fillByProducer($data->eProducer);
 		\amap\ContractLib::fillCurrentByProducer($data->eProducer);
 
+		if($data->eProducer['status'] === \amap\Producer::ARCHIVED) {
+			\amap\ProducerLib::fillDeliveringUntil(new \Collection([$data->eProducer]));
+		}
+
 		throw new ViewAction($data);
 
 	}, validate: ['canSelling'])
@@ -369,6 +389,7 @@ new \structure\StructurePage()
 		\amap\ContractLib::fillCurrentByProducer($data->eProducer);
 
 		$data->modes = \amap\SubscriptionPaymentLib::getModesByProducer($data->eProducer, FALSE);
+		$data->late = \amap\SubscriptionPaymentLib::getLateByModes($data->modes);
 		$data->mode = \amap\SubscriptionPaymentLib::getModeFilter(GET('mode'), $data->modes);
 		$data->dates = \amap\SubscriptionPaymentLib::getDatesByProducer($data->eProducer);
 		$data->pdfDate = \amap\SubscriptionPaymentLib::getPdfDate($data->dates);
@@ -421,16 +442,19 @@ new \structure\StructurePage()
 
 		$readSalesOpen($data, POST('producer', '?int'), POST('distribution', '?int'), POST('contract', '?int'));
 
-		// `build()` ne juge que l'état de la date, pour que le cron la traverse sans membre :
-		// le droit du producteur connecté de vendre sur la boutique du collectif se vérifie donc ici.
-		\selling\SaleLib::getShopDateForCreate($data->eStructure, $data->eDistribution['shopDate']['id']);
+		// La boutique où la structure vend, et non `\shop\Date::canCreateSale()` : un producteur sorti de l'AMAP ne saisit
+		// plus de vente, et crée encore celles des paniers qu'il doit.
+		$eShop = \shop\ShopLib::getById($data->eDistribution['shopDate']['shop']);
+
+		if(\shop\ShareLib::getStructureIdsByShopJoined($eShop) === []) {
+			throw new NotExpectedAction('Date out of the shops of the structure');
+		}
 
 		$fw = new \FailWatch();
 
 		// Le geste n'annonce pas la fin des commandes : la tâche est seule à en poser la marque, au
 		// passage horaire qui suit la fermeture du producteur (`SaleLib::announceEndedByProducers()`).
-		$data->skipped = [];
-		\amap\SaleLib::createByDistribution($data->eProducer, $data->eDistribution, $data->skipped);
+		$data->cSale = \amap\SaleLib::createByDistribution($data->eProducer, $data->eDistribution);
 
 		$fw->validate();
 
@@ -454,6 +478,8 @@ new \structure\StructurePage()
 	->read('cancelDelivery', function($data) use($readCancel) {
 
 		$readCancel($data, GET('producer', '?int'), GET('distribution', '?int'), fn() => throw new RedirectAction(\amap\ListUi::urlAmap($data->eStructure, $data->eProducer), httpStatus: 'HTTP/1.1 302 Found'));
+
+		\amap\DistributionHolderLib::fillNamed($data->eDistributionHolder);
 
 		$data->help = \amap\StartLib::hasHelp($data->eProducer['amap']);
 
@@ -483,6 +509,8 @@ new \structure\StructurePage()
 	->read('postponeDelivery', function($data) use($readPostpone) {
 
 		$readPostpone($data, GET('producer', '?int'), GET('distribution', '?int'), GET('postponedTo', '?int'), fn() => throw new RedirectAction(\amap\ListUi::urlAmap($data->eStructure, $data->eProducer), httpStatus: 'HTTP/1.1 302 Found'));
+
+		\amap\DistributionHolderLib::fillNamed($data->eDistributionHolder);
 
 		$data->help = \amap\StartLib::hasHelp($data->eProducer['amap']);
 

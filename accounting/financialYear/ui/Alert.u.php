@@ -26,9 +26,10 @@ class AlertUi {
 			'Income::amountTaxableIncludingVat.includingVat' => s("Les recettes soumises à la TVA sont comprises dans les recettes TTC, et ne peuvent pas les dépasser."),
 			'Income::amountSubsidy.excludingVat' => s("Les aides et subventions sont comprises dans les recettes HT, et ne peuvent pas les dépasser."),
 
-			'Inventory::accountLabel.check', 'Inventory::accountLabel.stock' => s("Ce compte n'est pas un compte de stock : seuls les comptes de classe 3 s'inventorient."),
+			'Inventory::accountLabel.check', 'Inventory::accountLabel.stock' => s("Ce compte n'est pas un compte de stock. Choisissez un compte de classe 3."),
 			'Inventory::newAccountLabel.check' => s("Ce compte ne peut pas être inventorié : choisissez un compte de stock de votre plan comptable."),
 			'Inventory::nothingToRecord' => s("Indiquez ce que vous avez compté."),
+			'Inventory::financialYearClosed' => s("Quelqu'un vient de clôturer cet exercice. Votre inventaire n'est pas modifié."),
 			'Inventory::valueMissing' => s("Indiquez le montant compté, sinon la contrepartie choisie ne sera pas enregistrée."),
 			'Inventory::addedValueMissing' => s("Indiquez le montant compté pour ce compte, ou retirez-le de la liste."),
 			'Inventory::variationAccountLabel.check', 'Inventory::variationAccountLabel.variation' => s("La contrepartie doit être un compte de variation de stocks : {supplies} pour ce que vous achetez, {products} pour ce que vous produisez.", ['supplies' => \account\AccountSetting::STOCK_VARIATION_SUPPLIES_CLASS, 'products' => \account\AccountSetting::STOCK_VARIATION_PRODUCTS_CLASS]),
@@ -37,33 +38,37 @@ class AlertUi {
 			'ResultAllocation::amount.check', 'ResultAllocation::amount.positive' => s("Indiquez une part supérieure à zéro, ou retirez cette ligne."),
 			'ResultAllocation::remaining' => s("La somme des parts doit être égale au résultat à affecter."),
 			'ResultAllocation::entryValidated' => s("Les écritures de cette affectation sont validées et ne peuvent plus être remplacées. Passez la correction dans une nouvelle écriture."),
+			'ResultAllocation::financialYearClosed' => s("Quelqu'un vient de clôturer cet exercice. Votre affectation n'est pas enregistrée."),
+			'ResultAllocation::fileFinancialYearClosed' => s("Quelqu'un vient de clôturer cet exercice. Votre procès-verbal n'est pas enregistré."),
 			'ResultAllocation::allocationDate' => s("La date est nécessaire pour créer les écritures comptables."),
 
 			'File::fileInvalid' => s("Ce fichier n'a pas pu être reçu. Vérifiez qu'il n'est pas vide et réessayez."),
 			'File::fileTooBig' => s("Ce fichier dépasse {value} Mo.", FileLib::MAX_SIZE / 1024 / 1024),
 
 			'Reconciliation::amount.check', 'Reconciliation::amount.positive' => s("Indiquez un montant positif, ou laissez le champ vide si vous n'avez pas encore votre document."),
-			'Reconciliation::amountNotComparable' => s("Ce compte courant est débiteur et ne se compare pas au relevé de l'associé."),
+			'Reconciliation::amountNotComparable' => s("Ce compte courant est débiteur et ne peut pas être comparé au relevé de l'associé."),
 			'Reconciliation::nothingToRecord' => s("Indiquez au moins un montant relevé sur votre document."),
-			'Reconciliation::checkKey.check' => s("Ce point de clôture ne se compare à aucun document."),
-			'Reconciliation::checkNotReconcilable' => s("Ce point de clôture ne se compare à aucun document, ou ne concerne pas cet exercice."),
+			'Reconciliation::checkKey.check' => s("Ce point de clôture ne peut être comparé à aucun document."),
+			'Reconciliation::checkNotReconcilable' => s("Ce point de clôture ne peut être comparé à aucun document, ou ne concerne pas cet exercice."),
 			'Reconciliation::accountNotReconcilable' => s("Ce compte n'est pas mouvementé sur cet exercice."),
-			'Reconciliation::fileNotExpected' => s("Ce compte ne reçoit pas de pièce."),
-			'Reconciliation::noEntryToWrite' => s("Cet écart ne se régularise pas par une écriture automatique : sa cause n'est pas certaine, et il faut la chercher dans les écritures de l'exercice."),
+			'Reconciliation::fileNotExpected' => s("Aucune pièce n'est attendue pour ce compte."),
+			'Reconciliation::noEntryToWrite' => s("Cet écart ne peut pas être régularisé automatiquement. Cherchez sa cause dans les écritures de l'exercice."),
 			'Reconciliation::entryValidated' => s("Ces écritures de clôture sont validées et ne peuvent plus être remplacées. Passez la correction dans une nouvelle écriture."),
+			'Reconciliation::financialYearClosed' => s("Quelqu'un vient de clôturer cet exercice. Votre saisie n'est pas enregistrée."),
+			'Reconciliation::entryStale' => s("Quelqu'un vient d'enregistrer ce point de clôture, et votre saisie n'est pas enregistrée. Rechargez la page pour voir ce qui a été enregistré."),
 			'Reconciliation::noAccrualToWrite' => s("Aucune facture non parvenue ni facture à établir à constater sur cet exercice."),
 			'Reconciliation::proofAccountCharge' => s("Choisissez un compte de charge (classe 6)."),
 			'Reconciliation::candidateAccountMissing' => s("Une pièce cochée n'a pas de numéro de compte. Définissez-le avant de la constater."),
 			'Reconciliation::manualAccount' => s("Choisissez un compte."),
 			'Reconciliation::manualAmountNegative' => s("Le montant HT ne peut pas être négatif."),
-			'Reconciliation::manualFamily' => s("Cette ligne ne dit pas si elle est une facture non parvenue ou une facture à établir."),
+			'Reconciliation::manualFamily' => s("Le type de cette ligne, facture non parvenue ou facture à établir, n'est pas renseigné."),
 			'Reconciliation::manualDocumentProposed' => s("Cette pièce figure déjà dans la liste, cochez-la plutôt que de la saisir."),
 			'Reconciliation::noDeferralToWrite' => s("Aucune charge ni produit constaté d'avance à reporter sur cet exercice."),
 			'Reconciliation::noSaleBreakdownToWrite' => s("Aucune vente de produits finis à ventiler sur cet exercice."),
 			'Reconciliation::saleBreakdownRemaining' => s("Répartissez la totalité des ventes à ventiler entre les comptes de 7011 à 7014 avant de passer l'écriture."),
 			'Reconciliation::privateShareOver' => s("La part privée d'une charge ne peut pas dépasser 100 % ni être négative."),
 			'Reconciliation::noPrivateShareToWrite' => s("Indiquez la part privée d'au moins une charge avant de passer les écritures."),
-			'Reconciliation::deferralFamily' => s("Cette ligne ne dit pas si elle est une charge ou un produit constaté d'avance."),
+			'Reconciliation::deferralFamily' => s("Le type de cette ligne, charge ou produit constaté d'avance, n'est pas renseigné."),
 			'Reconciliation::deferralOperationProposed' => s("La pièce cochée dans la liste reporte déjà toute cette écriture. Décochez-la pour reporter une autre part."),
 			'Reconciliation::deferralAmountLeft' => s("La part dépasse ce que la pièce cochée dans la liste laisse sur cette écriture. Décochez-la pour reporter toute la part."),
 			'Reconciliation::deferralOperationTaken' => s("La ligne au-dessus reporte déjà tout ce qui reste de cette écriture. Réduisez sa part pour en laisser à cette ligne."),
@@ -77,19 +82,44 @@ class AlertUi {
 			'FinancialYear::hasVatMissing' => fn(FinancialYear $e) => $e->isCashReceipts() ?
 				s("Indiquez d'abord si la structure était redevable de la TVA sur cette année.") :
 				s("Indiquez d'abord si la structure était redevable de la TVA sur cet exercice."),
-			'FinancialYear::debtBeyondOneYear.check' => s("La part des dettes à plus d'un an est un montant positif."),
+			'FinancialYear::debtBeyondOneYear.check' => s("Indiquez un montant positif pour la part des dettes à plus d'un an."),
 			'FinancialYear::debtBeyondOneYear.limit' => s("La part des dettes à plus d'un an ne peut pas dépasser {value}, le total des dettes hors avances et acomptes reçus sur commandes.", \util\TextUi::money($options[0]['debtLimit'])),
 			'FinancialYear::incomeTax.micro' => s("Un exercice au micro n'a pas d'impôt sur les bénéfices à indiquer."),
 			'FinancialYear::accountingType.check' => s("Choisissez entre la comptabilité de trésorerie et la comptabilité à l'engagement."),
+			// Le second argument est la valeur que l'exercice prendrait
+			'FinancialYear::accountingType.unavailable' => fn(FinancialYear $eFinancialYear, string $accountingType) => match($accountingType) {
+				FinancialYear::ACCRUAL => s("Le réel normal impose la comptabilité à l'engagement. Envoyez accrual."),
+				FinancialYear::CASH => s("Le livre des recettes impose la comptabilité de trésorerie. Envoyez cash."),
+			},
+			'FinancialYear::accountingMode.unavailable' => s("Un régime réel impose une comptabilité complète. Envoyez accounting."),
+			'FinancialYear::plan.unavailable' => s("Dans Ouvretaferme, une micro-entreprise utilise le plan comptable général. Envoyez general."),
 			'FinancialYear::taxSystem.accrual' => s("Le réel normal impose la comptabilité à l'engagement, choisissez-la avec lui."),
 			'FinancialYear::taxSystem.accrualFrozen' => s("Le réel normal impose la comptabilité à l'engagement, que cet exercice ne peut plus prendre puisqu'il a déjà des écritures. Choisissez le réel normal pour l'exercice suivant."),
 			'FinancialYear::accountingMode.accountingType' => s("Le livre des recettes impose la comptabilité de trésorerie, choisissez-la avec lui."),
-			'FinancialYear::taxSystem.check', 'FinancialYear::taxSystem.cashReceipts', 'FinancialYear::accountingMode.micro' => s("Un livre des recettes ne se tient qu'au micro-BA ou en micro-entreprise. Un régime réel impose une comptabilité complète : créez un exercice au plan comptable agricole pour y passer."),
-			'FinancialYear::operationsRecorded' => s("Une écriture vient d'être enregistrée sur l'exercice, qui ne se modifie plus de la même façon. Rechargez la page pour reprendre."),
+			'FinancialYear::taxSystem.check', 'FinancialYear::taxSystem.cashReceipts', 'FinancialYear::accountingMode.micro' => s("Un livre des recettes n'est possible qu'au micro-BA ou en micro-entreprise. Un régime réel impose une comptabilité complète. Pour y passer, créez un exercice au plan comptable agricole."),
+			'FinancialYear::operationsRecorded' => s("Une écriture vient d'être enregistrée sur l'exercice, et votre modification n'est pas prise en compte. Rechargez la page pour reprendre."),
 			'FinancialYear::taxSystem.required' => s("Choisissez le régime fiscal de l'exercice."),
 			'FinancialYear::taxSystem.general' => s("Ce régime fiscal n'est pas disponible pour votre structure."),
 			'FinancialYear::taxSystem.deposited' => s("La liasse de cet exercice est déposée. Revenez au brouillon de la liasse pour corriger le régime."),
 			'FinancialYear::taxSystem.operations' => s("Le régime fiscal ne change plus une fois des écritures enregistrées sur l'exercice."),
+			'FinancialYear::taxSystem.association' => s("Une association ne relève pas du micro-BA. Choisissez le réel simplifié ou le réel normal."),
+			'FinancialYear::incomeTax.association' => s("Une association ne relève pas de l'impôt sur le revenu. Choisissez l'impôt sur les sociétés."),
+			// Une année enregistrée au livre des recettes n'offre que les micros (`FinancialYearUi::update()`) : le message
+			// n'y nomme pas les réels, la tenue lue sur sa copie d'avant l'envoi même si l'envoi la change. À la création,
+			// la tenue envoyée décide : au livre des recettes, le refus seul, un réel y faisant passer la tenue en
+			// comptabilité (`accountingMode.micro`). Hors livre des recettes, le message nomme les deux réels
+			'FinancialYear::taxSystem.legalCategory' => fn(FinancialYear $e) => $isCashReceipts($e['eOld'] ?? $e) ?
+				s("Votre forme juridique exclut la micro-entreprise.") :
+				s("Votre forme juridique exclut la micro-entreprise. Choisissez le réel simplifié ou le réel normal."),
+			'FinancialYear::taxSystem.legalCategoryOther' => fn(FinancialYear $e) => ($isCashReceipts($e['eOld'] ?? $e) ?
+				s("Votre forme juridique exclut la micro-entreprise.") :
+				s("Votre forme juridique exclut la micro-entreprise. Choisissez le réel simplifié ou le réel normal.")
+			).' '.s("Pour un fonds de commerce indivis entre époux, choisissez plutôt la forme <b>{value}</b> : l'époux immatriculé l'exploite alors en personne.", \structure\StructureUi::p('legalCategory')->values[\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL]),
+			// Levé pendant une saisie ou une reprise, hors du formulaire de l'année : la tenue se lit sur l'année affichée
+			'FinancialYear::taxSystem.neighbour' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("Votre structure ne peut plus garder le régime de l'année précédente. Créez l'année suivante et choisissez son régime avant d'enregistrer des écritures.") :
+				s("Votre structure ne peut plus garder le régime de l'exercice le plus proche. Créez l'exercice de ces écritures et choisissez son régime avant de les enregistrer."),
+			'FinancialYear::incomeTax.neighbour' => s("Une association ne relève pas de l'impôt sur le revenu, choisi pour l'exercice le plus proche. Créez l'exercice de ces écritures et choisissez-y l'impôt sur les sociétés avant de les enregistrer."),
 			'FinancialYear::vatSystem.check', 'FinancialYear::vatSystem.allowed' => s("Ce régime de TVA ne correspond pas au régime fiscal de votre exercice."),
 			'FinancialYear::vatSystem.abolished' => s("Le régime simplifié de TVA est supprimé pour les exercices ouverts après le {date}. Choisissez le réel normal.", ['date' => \util\DateUi::numeric(\vat\VatSetting::SIMPLIFIED_END)]),
 			'FinancialYear::vatFrequency.check', 'FinancialYear::vatFrequency.allowed' => s("Cette fréquence de déclaration n'est pas possible avec le régime de TVA choisi."),
@@ -105,26 +135,27 @@ class AlertUi {
 			'FinancialYear::vatOptionFinancialYear.quarter' => s("L'exercice précédent est trimestriel et celui-ci s'ouvre en cours de trimestre : la déclaration selon l'exercice n'est pas possible ici."),
 			'FinancialYear::vatOptionDate.early', 'FinancialYear::vatOptionDate.ended' => self::getVatOptionDateRangeError($options[0], $options[1]),
 			'FinancialYear::vatOptionDate.late' => self::getVatOptionDateRangeError($options[0], $options[1]).' '.s("Une option notifiée à partir du 5 mai ne prend effet qu'au 1er janvier suivant : choisissez le mensuel au début du prochain exercice."),
-			'FinancialYear::startDate.check', 'FinancialYear::startDate.overlap' => fn(FinancialYear $e) => $isCashReceipts($e) ?
+			'FinancialYear::openLimit' => fn(FinancialYear $e) => $isCashReceipts($e) ?
+				s("Vous avez déjà {value} années ouvertes. Clôturez la plus ancienne pour pouvoir en créer une autre.", FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN) :
+				s("Vous avez déjà {value} exercices ouverts. Clôturez le plus ancien pour pouvoir en créer un autre.", FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN),
+			'FinancialYear::startDate.check' => s("Indiquez une date de début."),
+			'FinancialYear::startDate.overlap' => fn(FinancialYear $e) => $isCashReceipts($e) ?
 				s("Cette date est incluse dans une autre année.") :
 				s("Cette date est incluse dans un autre exercice."),
-			'FinancialYear::endDate.check', 'FinancialYear::endDate.overlap' => fn(FinancialYear $e) => $isCashReceipts($e) ?
+			'FinancialYear::endDate.check' => s("Indiquez une date de fin."),
+			'FinancialYear::endDate.overlap' => fn(FinancialYear $e) => $isCashReceipts($e) ?
 				s("Cette date est incluse dans une autre année.") :
 				s("Cette date est incluse dans un autre exercice."),
 			'FinancialYear::startDate.loseOperations' => fn(FinancialYear $e) => $isCashReceipts($e) ?
-				s("En modifiant cette date, certaines écritures ne seront plus rattachées à une année existante.") :
-				s("En modifiant cette date, certaines écritures ne seront plus rattachées à un exercice existant."),
-			'FinancialYear::startDate.date' => fn(FinancialYear $e) => $isCashReceipts($e) ?
-				s("{siteName} ne prend pas en charge les années qui débutent en cours de mois") :
-				s("{siteName} ne prend pas en charge les exercices qui débutent en cours de mois"),
-			'FinancialYear::endDate.date' => fn(FinancialYear $e) => $isCashReceipts($e) ?
-				s("{siteName} ne prend pas en charge les années qui se terminent en cours de mois") :
-				s("{siteName} ne prend pas en charge les exercices qui se terminent en cours de mois"),
+				s("Avec cette date, certaines écritures ne seraient plus rattachées à une année.") :
+				s("Avec cette date, certaines écritures ne seraient plus rattachées à un exercice."),
+			'FinancialYear::startDate.date' => s("Choisissez le premier jour d'un mois."),
+			'FinancialYear::endDate.date' => s("Choisissez le dernier jour d'un mois."),
 			'FinancialYear::endDate.loseOperations' => fn(FinancialYear $e) => $isCashReceipts($e) ?
-				s("En modifiant cette date, certaines écritures ne seront plus rattachées à une année existante.") :
-				s("En modifiant cette date, certaines écritures ne seront plus rattachées à un exercice existant."),
-			'FinancialYear::endDate.after' => s("La date de fin de votre exercice comptable doit être après la date de début"),
-			'FinancialYear::endDate.intervalMin' => s("L'exercice comptable doit durer au minimum 1 mois"),
+				s("Avec cette date, certaines écritures ne seraient plus rattachées à une année.") :
+				s("Avec cette date, certaines écritures ne seraient plus rattachées à un exercice."),
+			'FinancialYear::endDate.after' => s("La date de fin doit être après la date de début."),
+			'FinancialYear::endDate.intervalMin' => s("L'exercice comptable doit durer au minimum 1 mois."),
 			'FinancialYear::endDate.intervalMax' => s("L'exercice comptable ne peut pas durer plus de 24 mois."),
 			'FinancialYear::endDate.cover' => fn(FinancialYear $e) => $isCashReceipts($e) ?
 				s("Une autre année est comprise entre ces deux dates.") :
@@ -144,6 +175,9 @@ class AlertUi {
 			'FinancialYear::notClosed' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
 				s("L'année n'a pas pu être clôturée. Vérifiez les points listés sur la page de clôture.") :
 				s("L'exercice comptable n'a pas pu être clôturé. Veuillez vérifier les points listés sur la page de clôture."),
+			'FinancialYear::notClosedChanged' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("L'année n'a pas été clôturée, parce qu'elle a changé depuis l'affichage de la page. Rechargez la page pour voir ce qui empêche de la clôturer.") :
+				s("L'exercice n'a pas été clôturé, parce qu'il a changé depuis l'affichage de la page. Rechargez la page pour voir ce qui empêche de le clôturer."),
 
 			'FinancialYear::notClosedPreviousFinancialYear' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
 				s("L'année n'a pas été clôturée, parce qu'une année précédente est encore ouverte.") :
@@ -151,12 +185,20 @@ class AlertUi {
 			'FinancialYear::notClosedInternalAccount' => s("L'exercice n'a pas été clôturé : des comptes de virement interne {value} ne sont pas soldés.", \account\AccountSetting::FINANCIAL_INTERNAL_TRANSFER_CLASS),
 			'FinancialYear::notClosedWaitingAccount' => s("L'exercice n'a pas été clôturé, car des comptes d'attente 470 à 473 ne sont pas soldés. Chaque compte doit l'être pour lui-même, deux comptes qui se compensent ne suffisent pas."),
 			'FinancialYear::notClosedBalance' => s("L'exercice n'a pas été clôturé : sa balance n'est pas équilibrée."),
+			'FinancialYear::notClosedUnbalancedOperations' => s("L'exercice n'a pas été clôturé, parce que des groupes d'écritures sont déséquilibrés. Corrigez-les depuis la page de clôture."),
 			'FinancialYear::notClosedCashRegister' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
 				s("L'année n'a pas été clôturée, parce que des cahiers de caisse ne sont pas validés.") :
 				s("L'exercice n'a pas été clôturé, parce que des cahiers de caisse ne sont pas validés."),
 			'FinancialYear::notClosedCashImport' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
 				s("L'année n'a pas été clôturée, parce que des opérations de caisse n'ont pas été importées dans le livre.") :
 				s("L'exercice n'a pas été clôturé : des opérations de caisse n'ont pas été importées en comptabilité."),
+			'FinancialYear::notClosedTakeoverImport' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("L'année n'a pas été clôturée, parce que la reprise des acomptes d'une facture n'a pas été importée dans le livre.") :
+				s("L'exercice n'a pas été clôturé, parce que la reprise des acomptes d'une facture n'a pas été importée en comptabilité."),
+			'FinancialYear::notClosedTakeoverPayment' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("L'année n'a pas été clôturée, parce que les acomptes d'une facture sont importés avec un règlement de l'année suivante.") :
+				s("L'exercice n'a pas été clôturé, parce que les acomptes d'une facture sont importés avec un règlement de l'exercice suivant."),
+			'FinancialYear::notClosedAccrualTakeover' => s("L'exercice n'a pas été clôturé, parce que la créance d'une facture dépasse son reste dû. Reprenez les écritures de vos dettes et créances."),
 			'FinancialYear::notClosedCashDraft' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
 				s("L'année n'a pas été clôturée, parce que des opérations de caisse de l'année sont encore à valider.") :
 				s("L'exercice n'a pas été clôturé, parce que des opérations de caisse de l'exercice sont encore à valider."),
@@ -166,14 +208,32 @@ class AlertUi {
 			'FinancialYear::notClosedBankCashflow' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
 				s("L'année n'a pas été clôturée, parce que des opérations bancaires de l'année n'ont pas encore d'écriture.") :
 				s("L'exercice n'a pas été clôturé, parce que des opérations bancaires de l'exercice n'ont pas encore d'écriture."),
+			'FinancialYear::notClosedAssetAddedLater' => s("L'exercice n'a pas été clôturé, parce que des écritures d'un exercice suivant changent déjà la valeur d'une immobilisation ou d'une subvention. Dissociez-les de leur fiche."),
 			'FinancialYear::allocationDate.check' => s("Veuillez indiquer une date valide."),
 			'FinancialYear::allocationDate.range' => s("La date doit tomber dans l'exercice comptable en cours."),
 
-			'FinancialYear::legalCategory.check' => s("Veuillez choisir la forme juridique de votre exploitation."),
-			'FinancialYear::gaecFormat.check', 'FinancialYear::gaecFormat.gaec' => s("Veuillez indiquer si votre GAEC est total ou partiel."),
-			'FinancialYear::associates.check', 'FinancialYear::associates.gaec' => s("Veuillez indiquer le nombre d'associé·e·s de votre GAEC."),
-			'FinancialYear::reclose.check' => s("Un problème est survenu lors de la refermeture de l'exercice."),
+			'FinancialYear::legalCategory.check' => s("Choisissez la forme juridique de votre structure."),
+			'FinancialYear::gaecFormat.check', 'FinancialYear::gaecFormat.gaec' => s("Indiquez si votre GAEC est total ou partiel."),
+			'FinancialYear::associates.check', 'FinancialYear::associates.gaec' => s("Indiquez le nombre d'associés de votre GAEC."),
+			'FinancialYear::checkClosed' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("Quelqu'un vient de clôturer cette année. Votre modification n'est pas enregistrée.") :
+				s("Quelqu'un vient de clôturer cet exercice. Votre modification n'est pas enregistrée."),
+			'FinancialYear::reclose.check' => s("L'exercice n'a pas été refermé, parce qu'il a changé depuis l'affichage de la page. Rechargez la page pour voir ce qui empêche de le refermer."),
 			'FinancialYear::opening.check' => s("Le bilan d'ouverture n'est pas équilibré, l'exercice n'a pas été ouvert. Vérifiez la balance de l'exercice précédent."),
+			'FinancialYear::opened' => s("Quelqu'un vient d'ouvrir cet exercice. Rechargez la page pour voir son bilan d'ouverture."),
+			'FinancialYear::closedConcurrent' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("Quelqu'un vient de clôturer cette année.") :
+				s("Quelqu'un vient de clôturer cet exercice."),
+			'FinancialYear::closeReopened' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("Cette année a été rouverte après sa clôture. Rechargez la page pour la refermer.") :
+				s("Cet exercice a été rouvert après sa clôture. Rechargez la page pour le refermer."),
+			'FinancialYear::alreadyClosed' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("Cette année est déjà clôturée.") :
+				s("Cet exercice est déjà clôturé."),
+			'FinancialYear::reclosedConcurrent' => \structure\Structure::getConnected()['eFinancialYear']->isCashReceipts() ?
+				s("Quelqu'un vient de refermer cette année. Rechargez la page pour voir où elle en est.") :
+				s("Quelqu'un vient de refermer cet exercice. Rechargez la page pour voir où il en est."),
+			'OpeningReversal::kept.empty' => s("Choisissez une réponse pour cette écriture."),
 			'EntryBalance::amount.negative' => s("Saisissez un montant positif."),
 			'EntryBalance::amount.receivableAbove' => s("Une créance ne peut pas être retenue au-delà de ce que le client doit."),
 			'EntryBalance::amount.bankMissing' => s("Saisissez le solde de ce compte bancaire au dernier jour du livre des recettes."),
@@ -188,6 +248,8 @@ class AlertUi {
 			'Import::filename.notFound' => s("Veuillez choisir un fichier"),
 			'Import::financialYearStatus.check' => s("Que fait-on après l'import du fichier ?"),
 			'Import::openingAction.check' => s("Que faire des à-nouveaux du fichier ?"),
+			'Import::openingAction.gap' => s("Ce choix laisserait un écart dans les comptes. Choisissez une des réponses proposées."),
+			'Import::opening.refused' => fn(string $filename) => s("Le fichier {value} ne peut pas être importé sur l'ouverture de cet exercice. Retirez-le de l'import.", ['value' => encode($filename)]),
 			'Import::status.check' => s("Un import ne peut qu'être annulé."),
 			'Import::status.running' => s("Le traitement de cet import a commencé, il ne peut plus être annulé."),
 			'Import::status.notCancellable' => s("Cet import vient d'être traité, il ne peut plus être annulé."),
@@ -231,8 +293,8 @@ class AlertUi {
 			'SelfConsumptionReversal::date.check', 'SelfConsumptionReversal::date.empty', 'SelfConsumptionReversal::date.financialYear' => s("Choisissez une date de l'exercice."),
 			'SelfConsumptionReversal::written' => s("Ce montant est déjà écrit au journal. Pour le corriger, supprimez d'abord ses écritures."),
 			'SelfConsumptionReversal::vatAccount' => s("Le compte 44552 est absent ou désactivé dans votre plan comptable. Activez-le pour écrire ce montant."),
-			'SelfConsumption::validated' => s("Les écritures de cette valeur sont validées au journal, la valeur ne se modifie plus."),
-			'SelfConsumptionReversal::validated' => s("L'écriture de ce montant est validée au journal, le montant ne se modifie plus."),
+			'SelfConsumption::validated' => s("Les écritures de cette valeur sont validées au journal, la valeur ne peut plus être modifiée."),
+			'SelfConsumptionReversal::validated' => s("L'écriture de ce montant est validée au journal, le montant ne peut plus être modifié."),
 			'SelfConsumptionReversal::notDue' => s("Votre structure n'a pas de TVA à rendre sur son autoconsommation de cet exercice."),
 			'SelfConsumptionReversal::ownerAccount' => s("Le compte de l'exploitant, compte n°108, est absent ou désactivé dans votre plan comptable. Activez-le, ou choisissez un autre compte dans « Plus d'options »."),
 			'SelfConsumptionReversal::account.check' => s("Choisissez un compte actif de votre plan comptable, en dehors des comptes de TVA."),
@@ -255,7 +317,7 @@ class AlertUi {
 		// que l'option vaille cette année (BOI-TVA-SECT-80-30-60-20 § 130)
 		return $eFinancialYear['eFinancialYearVatGoverning']->empty()
 			? s("Une option notifiée à partir du 5 mai ne prend effet qu'au 1er janvier suivant : choisissez le mensuel au début du prochain exercice.")
-			: s("La date d'option se pose sur l'exercice {label}, qui porte les déclarations de {year}.", $arguments);
+			: s("Indiquez la date d'option sur l'exercice {label}, celui des déclarations de {year}.", $arguments);
 
 	}
 
@@ -288,7 +350,7 @@ class AlertUi {
 
 			'Archive::created' => s("Les documents d'archive ont bien été générés."),
 
-			'Income::saved' => s("Les recettes de l'année ont bien été enregistrées."),
+			'Income::saved' => s("Les recettes de l'année sont enregistrées."),
 
 			'SelfConsumption::saved' => s("Les valeurs de votre autoconsommation ont bien été enregistrées."),
 			'SelfConsumption::manualRecognized' => s("Ces écritures sont retenues comme la valeur de votre autoconsommation."),
@@ -302,7 +364,7 @@ class AlertUi {
 			'FinancialYear::updated' => s("L'exercice comptable a bien été mis à jour."),
 			'FinancialYear::updatedCashReceipts' => s("L'année a bien été mise à jour."),
 			'FinancialYear::taxSystemSaved' => s("Le régime fiscal de l'exercice est enregistré."),
-			'FinancialYear::vatUpdated' => s("Les paramètres de déclaration de TVA ont bien été enregistrés."),
+			'FinancialYear::vatUpdated' => s("Les paramètres de déclaration de TVA sont enregistrés."),
 			'FinancialYear::checked' => s("C'est noté !"),
 			'FinancialYear::closed' => s("L'exercice comptable a bien été clôturé."),
 			'FinancialYear::closedCashReceipts' => s("L'année a bien été clôturée."),

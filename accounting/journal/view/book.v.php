@@ -4,7 +4,7 @@ new AdaptativeView('/@/journal/grand-livre', function($data, StructureTemplate $
 	$t->nav = 'accounting';
 	$t->subNav = 'book';
 
-	$t->title = s("Le grand livre de {value}", $data->eStructure['name']);
+	$t->title = s("Grand livre · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/grand-livre';
 
 	$omnibox = $data->isBookEmpty ? '' : new \journal\BookUi()->getOmnibox($data->eStructure, $data->eStructure['eFinancialYear'], $data->filters, $data->eThirdParty, $data->cOperation->count());

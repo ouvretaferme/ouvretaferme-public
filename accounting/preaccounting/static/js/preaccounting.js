@@ -26,6 +26,11 @@ document.delegateEventListener('autocompleteUpdate', '#preaccounting-payment-cus
 
 document.delegateEventListener('autocompleteSelect', 'input[data-preaccounting-account]', function(e) {
 
+	// Une fenêtre de l'import et l'aperçu d'un mois enregistrent tous leurs comptes par leur bouton
+	if(this.closest('.import-task-accounts, .preaccounting-import-account') !== null) {
+		return;
+	}
+
 	// Seul un compte que l'écran vient de poser se retire en vidant le champ
 	if(e.detail.value === '' && this.dataset.preaccountingAccount !== 'removable') {
 		return;
@@ -48,9 +53,273 @@ document.delegateEventListener('autocompleteSelect', 'input[data-preaccounting-a
 
 	this.dispatchEvent(new CustomEvent('submit'));
 
+	// Le compte choisi est parti dans l'écriture qui s'ouvre : gardé ici, il se lirait comme retenu par l'opération
+	if(this.dataset.preaccountingAccount === 'opening') {
+		AutocompleteField.apply(this, {value: '', itemText: ''});
+	}
+
 });
 
+document.delegateEventListener('autocompleteSelect', '.import-task-accounts input[data-autocomplete-field]', function(e) {
+	Preaccounting.offerTaskAccount(this, e.detail);
+});
+
+document.delegateEventListener('autocompleteSelect', '#configuration-update-wallet input[data-autocomplete-field]', function() {
+	this.closest('[data-wrapper]').querySelectorAll('.import-task-proposed').forEach(node => node.remove());
+});
+
+document.addEventListener('navigation.wakeup', () => Preaccounting.wakeImportGrid());
+
 class Preaccounting {
+
+	/** Le compte choisi pour un article est proposé aux autres, tant qu'il en reste au moins deux sans compte. */
+	static offerTaskAccount(input, choice) {
+
+		const form = input.closest('.import-task-accounts');
+
+		input.closest('td').querySelectorAll('.import-task-proposed').forEach(node => node.remove());
+		// La phrase garde sa place : les lignes suivantes et le bouton ne bougent pas sous le curseur
+		input.closest('td').querySelectorAll('.import-task-ignored').forEach(node => node.style.visibility = (choice.value === '') ? '' : 'hidden');
+		input.closest('td').querySelectorAll('.import-task-chosen').forEach(node => node.style.visibility = (choice.value === '') ? 'hidden' : '');
+		input.closest('td').querySelectorAll('.import-task-vat-rate').forEach(select => Preaccounting.changeTaskVatRate(select, choice));
+
+		const same = form.querySelector('.import-task-same');
+
+		if(same === null) {
+			return;
+		}
+
+		const count = Preaccounting.getTaskFieldsEmpty(form, input).length;
+
+		same.hidden = (choice.value === '' || count < 2);
+
+		if(same.hidden) {
+			return;
+		}
+
+		same.dataset.value = choice.value;
+		same.dataset.text = input.value;
+		same.qs('.import-task-same-account').textContent = choice.value;
+		same.qs('.import-task-same-count').textContent = count;
+
+		input.closest('td').append(same);
+
+	}
+
+	/** Le taux du libellé ou du justificatif passe avant celui du compte, comme à l'import (BankLib::getChosenHistory()). */
+	static changeTaskVatRate(select, choice) {
+
+		const isWithoutVat = ['vat-0', 'vat-hc', 'vat-hca'].includes(choice.vatRule);
+		const isAsked = (choice.value !== '' && Boolean(choice.vatRule) && (isWithoutVat === false || /^[67]/.test(choice.value)));
+
+		select.disabled = (isAsked === false);
+		select.style.visibility = isAsked ? '' : 'hidden';
+
+		if(isAsked === false) {
+			return;
+		}
+
+		const vatRate = isWithoutVat ? 0 : parseFloat(select.dataset.vatRate ?? choice.vatRate);
+		const option = Array.from(select.options).find(node => parseFloat(node.value) === vatRate);
+
+		// Un compte du plan peut avoir un taux qui n'est pas de ceux de la zone
+		if(option === undefined) {
+			select.add(new Option(select.dataset.text.replace('#', String(vatRate).replace('.', ',')), vatRate));
+		}
+
+		select.value = (option === undefined) ? vatRate : option.value;
+
+	}
+
+	static copyTaskAccount(link) {
+
+		const form = link.closest('.import-task-accounts');
+		const choice = {value: link.parentElement.dataset.value, itemText: link.parentElement.dataset.text};
+
+		Preaccounting.getTaskFieldsEmpty(form, link).forEach(input => AutocompleteField.apply(input, {...choice}));
+
+		form.qs('button[type="submit"]').focus();
+
+	}
+
+	/** Les champs encore vides de même nature que celui de `node` : un achat en espèces ne prend pas le compte d'une vente. */
+	static getTaskFieldsEmpty(form, node) {
+
+		const source = node.closest('td').dataset.source;
+
+		return Array.from(form.querySelectorAll('input[data-autocomplete-field]')).filter(input => input.value === '' && input.closest('td').dataset.source === source);
+
+	}
+
+	static changeTaskCashflow(select) {
+
+		select.closest('td').querySelectorAll('.import-task-proposed').forEach(node => node.remove());
+
+		Preaccounting.refreshTaskPayments(select.closest('.import-task-payments'));
+
+	}
+
+	static addTaskCashflow(link) {
+
+		const cell = link.closest('td');
+		const fields = cell.querySelectorAll('.import-task-cashflow');
+		const field = fields[0].cloneNode(true);
+
+		field.qs('select').removeAttribute('id');
+		field.qs('select').value = '';
+		fields[fields.length - 1].after(field);
+
+		Preaccounting.refreshTaskPayments(cell.closest('.import-task-payments'));
+
+		field.qs('select').focus();
+
+	}
+
+	/** Une opération choisie pour un règlement n'est plus à choisir pour un autre, et chaque ligne dit ce qu'il lui reste. */
+	static refreshTaskPayments(form) {
+
+		const selects = Array.from(form.querySelectorAll('.import-task-cashflow select'));
+		const chosen = selects.map(select => select.value).filter(value => value !== '');
+
+		selects.forEach(select => {
+			Array.from(select.options).forEach(option => {
+				option.hidden = (option.value !== '' && option.value !== select.value && chosen.includes(option.value));
+				option.disabled = option.hidden;
+			});
+		});
+
+		form.querySelectorAll('tr[data-payment]').forEach(row => {
+
+			const selectsRow = Array.from(row.querySelectorAll('.import-task-cashflow select'));
+
+			if(selectsRow.length === 0) {
+				return;
+			}
+
+			const cents = value => Math.round(parseFloat(value) * 100);
+			const amount = cents(row.dataset.amount);
+			const chosenRow = selectsRow.filter(select => select.value !== '');
+			const left = amount - chosenRow.reduce((sum, select) => sum + cents(select.selectedOptions[0].dataset.amount), 0);
+
+			const same = Array.from(selectsRow[0].options).filter(option => option.value !== '' && option.hidden === false && cents(option.dataset.amount) === amount).length;
+			const several = row.qs('.import-task-several');
+
+			several.hidden = (chosenRow.length > 0 || same < 2);
+			several.qs('span').textContent = same;
+
+			const nodeLeft = row.qs('.import-task-left');
+
+			if(nodeLeft !== null) {
+
+				nodeLeft.hidden = (chosenRow.length === 0 || left <= 0);
+				nodeLeft.qs('span').textContent = (left / 100).toLocaleString('fr-FR', {style: 'currency', currency: 'EUR'});
+				nodeLeft.qs('a').hidden = (chosenRow.length < selectsRow.length || Array.from(selectsRow[0].options).every(option => option.value === '' || chosen.includes(option.value)));
+
+			}
+
+		});
+
+	}
+
+	/** Le cahier validé ne se rappelle que pour un règlement reçu avant sa validation. */
+	static changeTaskMethod(field) {
+
+		const part = field.closest('.import-task-part');
+		const closed = part.nextElementSibling;
+		const register = part.qs('select').selectedOptions[0].dataset;
+		const paidAt = part.qs('input[type="date"]').value;
+		const text = (paidAt !== '' && register.closedAt !== undefined && register.closedAt >= paidAt) ? register.closed : '';
+
+		closed.textContent = text;
+		closed.hidden = (text === '');
+
+	}
+
+	static changeTaskAmount(input) {
+
+		const row = input.closest('tr[data-payment]');
+		const left = Math.round(parseFloat(row.dataset.amount) * 100) - Math.round(parseFloat(input.value) * 100);
+
+		row.qs('.import-task-rest').textContent = (left > 0) ? (left / 100).toLocaleString('fr-FR', {style: 'currency', currency: 'EUR'}) : '';
+
+	}
+
+	/** Un champ masqué ne part pas avec le formulaire : la vente n'a alors qu'un règlement. */
+	static splitTaskPayment(item) {
+
+		const cell = document.qs('.import-task-payments tr[data-payment="'+ item.dataset.payment +'"] [data-wrapper]');
+
+		if(cell.qs('[data-split]') === null) {
+			return;
+		}
+
+		Lime.Alert.hideErrors(cell);
+
+		const isSplit = cell.qs('[data-split]').hidden;
+
+		cell.querySelectorAll('[data-split]').forEach(node => {
+			node.hidden = (isSplit === false);
+			node.querySelectorAll('input, select').forEach(field => {
+				field.disabled = (isSplit === false);
+				field.value = (field.type === 'date') ? field.defaultValue : '';
+			});
+		});
+
+		cell.qs('.import-task-rest').textContent = '';
+		cell.querySelectorAll('.import-task-part select').forEach(select => Preaccounting.changeTaskMethod(select));
+
+		[item.textContent, item.dataset.text] = [item.dataset.text, item.textContent];
+
+		if(isSplit) {
+			cell.qs('input').focus();
+		}
+
+	}
+
+	/** Chaque partie de la cellule se montre pour les réponses que nomme `data-answer`, séparées d'une espace. */
+	static answerTaskSuggestion(button, answer) {
+
+		const cell = button.closest('.import-task-suggestion');
+
+		Lime.Alert.hideErrors(cell);
+
+		cell.qs('input[name^="suggestion["]').value = answer;
+
+		cell.querySelectorAll('[data-answer]').forEach(node => {
+			node.hidden = (node.dataset.answer.split(' ').includes(answer) === false);
+			node.disabled = node.hidden;
+		});
+
+	}
+
+	/** La roue prépare le geste, qui remplace le champ jusqu'à « Annuler ». */
+	static ignoreTaskPayment(item) {
+
+		const form = document.qs('.import-task-payments');
+		const cell = form.qs('tr[data-payment="'+ item.dataset.payment +'"] [data-wrapper]');
+		const content = document.createDocumentFragment();
+
+		Lime.Alert.hideErrors(cell);
+
+		content.append(...cell.childNodes);
+
+		const input = document.createElement('input');
+		input.type = 'hidden';
+		input.name = 'ignore['+ item.dataset.payment +']';
+		input.value = item.dataset.ignore;
+
+		const cancel = document.createElement('a');
+		cancel.textContent = form.dataset.cancel;
+		cancel.addEventListener('click', () => {
+			cell.replaceChildren(content);
+			Preaccounting.refreshTaskPayments(form);
+		});
+
+		cell.append(input, item.dataset.text +' ', cancel);
+
+		Preaccounting.refreshTaskPayments(form);
+
+	}
 
 	static choosePurchaseSet(pill) {
 
@@ -399,7 +668,27 @@ class Preaccounting {
 	}
 
 	/**
-	 * Amène sur un mois de la synthèse d'import, le déplie et le signale quelques secondes.
+	 * L'arrivée sur la synthèse d'import : le mois que l'adresse demande est amené à l'écran. Au réveil de la navigation et
+	 * non au rendu, que le retour en haut de la page suit quand un lien y mène (ajax.js, renderOk()).
+	 */
+	static wakeImportGrid() {
+
+		qs('#preaccounting-import', node => {
+
+			// Le compte rendu d'un import ne vaut que pour l'arrivée, un rechargement ne doit pas le redire
+			history.removeArgument('imported');
+
+			// Le bouton Retour du navigateur rend la page où la personne l'a laissée
+			if(node.dataset.month !== undefined && Lime.History.returned !== true) {
+				this.goToImportMonth(node.dataset.month);
+			}
+
+		});
+
+	}
+
+	/**
+	 * Amène sur un mois de la synthèse d'import et le signale quelques secondes.
 	 * Un href="#ancre" ne conviendrait pas, la balise <base> du site le résout vers l'accueil.
 	 */
 	static goToImportMonth(anchor) {
@@ -410,7 +699,6 @@ class Preaccounting {
 			return;
 		}
 
-		month.classList.add('util-deck-open');
 		month.classList.remove('preaccounting-import-month-target');
 
 		// Laisse le navigateur reprendre l'animation à zéro si le mois était déjà signalé

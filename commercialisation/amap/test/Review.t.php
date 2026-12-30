@@ -12,6 +12,7 @@ namespace amap;
  *    que s'il est parti avant la dernière, une date sans commande servie comptant parmi celles de l'AMAP ; arrivé
  *    puis parti, il porte les deux, et sa seule date aux deux bornes s'il n'en a tenu qu'une, qu'elle soit
  *    la première de l'AMAP, la dernière ou entre les deux ;
+ * 2 bis. sous les barres, douze noms de mois au plus, chacun sous la sienne ;
  * 3. le montant est celui de l'export du bilan, la part de la période d'un contrat qui déborde ;
  * 4. sans la fonction Adhésions, les arrivées viennent de la première souscription et les départs ne
  *    se comptent pas ; avec elle, l'adhésion date l'arrivée, le départ et l'ancienneté ;
@@ -20,7 +21,10 @@ namespace amap;
  * 7. les tranches de l'ancienneté et des contrats par adhérent, à leurs bornes ;
  * 7 bis. le compteur des adhérents compte ceux de la période, servis ou non, par leur adhésion avec la fonction
  *    Adhésions et par leur souscription sans elle, et l'ancienneté comme les contrats par adhérent tombent sur lui ;
- * 8. la page ne s'ouvre qu'au bureau, et une adresse aux bornes fausses se refuse.
+ *    qui a résilié avant sa première distribution n'est ni adhérent ni nouveau ;
+ * 8. la page ne s'ouvre qu'au bureau, et une adresse aux bornes fausses se refuse ;
+ * 9. une page du PDF, à la hauteur fixe, ne porte que ce qui y tient : la suite passe à la page suivante, chaque
+ *    producteur et chaque contrat une seule fois.
  *
  * Décor : `BalanceFixtureTest`, la saison de huit semaines à 12,50 € réglée par la cagnotte.
  *
@@ -81,6 +85,39 @@ class ReviewTest extends BalanceFixtureTest {
 		$this->assertEquals(NULL, $review['duties'], 'les permanences se comptent sans la fonction');
 		$this->assertEquals(0, $review['shared'], 'une commande se dit partagée sans second adhérent');
 		$this->assertEquals(0, $review['waiting'], 'une liste d\'attente vide compte quelqu\'un');
+
+	}
+
+	/** Point 2 bis. */
+	public function testTheMonthNamesNeverOverlap(): void {
+
+		$names = function(string $startAt, string $endAt): array {
+
+			$months = ReviewLib::getMonths($startAt, $endAt);
+
+			$html = ReviewUi::getBars(array_fill_keys($months, 1), array_fill_keys($months, TRUE), '4rem');
+			$document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+			$names = [];
+
+			foreach($document->querySelectorAll('.util-bars-axis > span') as $span) {
+				$names[] = $span->innerHTML;
+			}
+
+			return $names;
+
+		};
+
+		$year = array_map(fn(int $month) => \util\DateUi::monthShort($month), range(1, 12));
+
+		$this->assertEquals($year, $names('2025-01-01', '2025-12-31'), 'une année ne nomme plus chacun de ses mois');
+		$this->assertEquals(
+			array_map(fn(int $position) => ($position % 2 === 0) ? $year[$position % 12] : '', range(0, 23)),
+			$names('2025-01-01', '2026-12-31'),
+			'deux années nomment tous leurs mois, qui se chevauchent, ou un nom n\'est plus sous sa barre'
+		);
+		$this->assertEquals(7, count(array_filter($names('2025-01-01', '2026-01-31'))), 'treize mois nomment plus de douze mois');
+		$this->assertEquals(12, count(array_filter($names('2024-01-01', '2026-12-31'))), 'trois années nomment plus de douze mois');
 
 	}
 
@@ -478,10 +515,55 @@ class ReviewTest extends BalanceFixtureTest {
 		$review = ReviewLib::get($this->sceneAmap, $startAt, $endAt);
 
 		$this->assertEquals(1, $review['customers'], 'avec Adhésions, les servis ne sont plus Camille seule');
-		$this->assertEquals(['held' => 1, 'required' => 1, 'fulfilled' => 1, 'exempt' => 0, 'liable' => 4], $review['duties'], 'la permanence de Rose, adhérente sans commande, ne compte pas parmi celles des adhérents de la période');
+
+		// La charte se compte sur une année. Le bilan s'arrête à hier, après la dernière distribution.
+		$reviewYear = ReviewLib::get($this->sceneAmap, ...$this->yearFrom($cDistribution));
+
+		$this->assertEquals(['held' => 1, 'required' => 1, 'fulfilled' => 1, 'exempt' => 0, 'liable' => 4], $reviewYear['duties'], 'la permanence de Rose, adhérente sans commande, ne compte pas parmi celles des adhérents de la période');
+
 		$this->assertEquals(4, $review['members'], 'avec Adhésions, Camille, Léa, Noé et Rose ne font pas quatre adhérents, ou Hugo en fait un');
 		$this->assertEquals([3, 0, 0, 1], $review['contractsByCustomer'], 'Rose, adhérente sans contrat, ne tombe pas dans la tranche « Aucun contrat »');
 		$this->assertMembersBound($review, 'avec Adhésions');
+
+	}
+
+	/** Noé résilie avant la première distribution : le bilan de la saison le comptait adhérent et nouveau, l'export non. */
+	public function testAMemberGoneBeforeTheFirstDistributionIsNotCounted(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, , $cDistribution] = $this->closeScene('Camille');
+
+		$eSubscriptionNoe = $this->engageOther($eContract, $cDistribution, 'Noe');
+		$this->features($this->sceneAmap, []);
+
+		$startAt = new \DateTimeImmutable($eContract['startAt'])->modify('-1 month')->format('Y-m-d');
+		$endAt = $eContract['endAt'];
+
+		$this->assertEquals([2, 2, [2, 0, 0, 0]], $this->membersOf($startAt, $endAt, $cDistribution), 'témoin : Camille et Noé ne sont pas deux adhérents nouveaux');
+
+		$eSubscriptionRead = SubscriptionLib::getById($eSubscriptionNoe['id'], Subscription::getSelection());
+
+		$this->connect($this->userProducer);
+		SubscriptionLib::cancel($eSubscriptionRead, ['endAt' => $eSubscriptionRead->getEndAtEmpty(), 'canceledReason' => 'zzTest bilan', 'canceledBy' => Subscription::PRODUCER, 'notify' => '0']);
+		$this->connect(self::USER);
+
+		$this->assertEquals([1, 1, [1, 0, 0, 0]], $this->membersOf($startAt, $endAt, $cDistribution), 'qui a résilié avant sa première distribution compte encore');
+
+	}
+
+	/** Les adhérents, les nouveaux et les contrats par adhérent d'une période, lus une fois la saison finie. */
+	private function membersOf(string $startAt, string $endAt, \Collection $cDistribution): array {
+
+		$now = \Clock::datetime();
+
+		$this->setClock($this->after($cDistribution));
+		$review = ReviewLib::get($this->sceneAmap, $startAt, $endAt);
+		$this->setClock($now);
+
+		return [$review['members'], $review['customersNew'], $review['contractsByCustomer']];
 
 	}
 
@@ -545,15 +627,26 @@ class ReviewTest extends BalanceFixtureTest {
 
 		$this->setClock($this->after($cDistribution));
 
-		[$startAt, $endAt] = $this->bounds($cDistribution);
+		[$startAt, $endAt] = $this->yearFrom($cDistribution);
 		$review = ReviewLib::get($this->sceneAmap, $startAt, $endAt);
 
 		$this->assertEquals(['held' => 3, 'required' => 2, 'fulfilled' => 1, 'exempt' => 0, 'liable' => 2], $review['duties'], 'les permanences ou celles de la charte ne se comptent pas');
 
 		// Une période qui s'arrête avant la seconde permanence de Camille ne la compte pas.
-		$review = ReviewLib::get($this->sceneAmap, $startAt, $this->getDeliveryDate($this->nth($cDistribution, 2)));
+		$thirdAt = $this->getDeliveryDate($this->nth($cDistribution, 2));
+		$review = ReviewLib::get($this->sceneAmap, date('Y-m-d', strtotime($thirdAt.' -1 year +1 day')), $thirdAt);
 
 		$this->assertEquals(['held' => 1, 'required' => 2, 'fulfilled' => 0, 'exempt' => 0, 'liable' => 2], $review['duties'], 'les permanences se comptent hors de la période');
+
+		// La charte demande deux permanences par an : le bilan de quelques semaines ne les compte pas.
+		$review = ReviewLib::get($this->sceneAmap, ...$this->bounds($cDistribution));
+
+		$this->assertEquals(['held' => 3, 'required' => NULL, 'fulfilled' => 0, 'exempt' => 0, 'liable' => 2], $review['duties'], 'la charte se compte sur moins d\'une année');
+
+		// Ni sur deux ans, où deux permanences par an en feraient quatre.
+		$review = ReviewLib::get($this->sceneAmap, $startAt, date('Y-m-d', strtotime($startAt.' +2 years -1 day')));
+
+		$this->assertEquals(['held' => 3, 'required' => NULL, 'fulfilled' => 0, 'exempt' => 0, 'liable' => 2], $review['duties'], 'la charte d\'une année se compte sur deux');
 
 		// La part due est un engagement de la charte : éteinte par son interrupteur, le bilan compte les
 		// permanences tenues sans part due ; rallumée, la même part revient.
@@ -572,6 +665,46 @@ class ReviewTest extends BalanceFixtureTest {
 		$review = ReviewLib::get($this->sceneAmap, $startAt, $endAt);
 
 		$this->assertEquals(['held' => 3, 'required' => 2, 'fulfilled' => 1, 'exempt' => 0, 'liable' => 2], $review['duties'], 'charte rallumée, le bilan ne retrouve pas la part due');
+
+	}
+
+	/**
+	 * Une année en cours se compte jusqu'à hier et reste celle que le bureau a choisie : son PDF et « Changer la
+	 * période », ouverts depuis l'écran, en portent la fin. Bornés à hier, ils rendaient une période sans charte.
+	 */
+	public function testTheLinksOfTheCurrentYearKeepItsEnd(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, $cDistribution] = $this->closeScene('Camille');
+		$this->features($this->sceneAmap, ['duties', 'charter']);
+
+		$eConfiguration = ConfigurationLib::readByStructure($this->sceneAmap);
+		$eConfiguration['dutiesRequired'] = 1;
+		ConfigurationLib::update($eConfiguration, ['dutiesRequired']);
+		$this->forgetSeed();
+
+		$this->volunteer($this->nth($cDistribution, 0), $eSubscription['customer']);
+		$this->setClock($this->after($cDistribution));
+		$this->connect(self::USER);
+
+		[$startAt, $endAt] = $this->yearFrom($cDistribution);
+
+		$screen = $this->renderRoute(substr(ReviewUi::url($this->sceneAmap, $startAt, $endAt), 1));
+
+		$yesterday = new \DateTimeImmutable(\Clock::date())->modify('-1 day')->format('Y-m-d');
+
+		$this->assertTrue(str_contains($screen, ReviewUi::getPeriodLabel($startAt, $yesterday)), 'le sous-titre ne dit pas les jours que le bilan compte');
+		$this->assertTrue(str_contains($this->flatten($screen), 'les permanences de la charte'), 'témoin : l\'écran ne compte pas la charte sur l\'année');
+		$this->assertEquals([$startAt, $endAt], $this->linkBounds($screen, 'review:period'), '« Changer la période » perd la fin de l\'année');
+		$this->assertEquals([$startAt, $endAt], $this->linkBounds($screen, 'review:pdf'), 'le lien du PDF perd la fin de l\'année');
+
+		$pdf = $this->flatten($this->reviewPdf(...$this->linkBounds($screen, 'review:pdf')));
+
+		$this->assertTrue(str_contains($pdf, s("Bilan de l'année")), 'le PDF de l\'année ouverte à l\'écran s\'intitule autrement');
+		$this->assertTrue(str_contains($pdf, 'les permanences de la charte'), 'le PDF de l\'année ouverte à l\'écran ne compte pas la charte');
 
 	}
 
@@ -601,7 +734,7 @@ class ReviewTest extends BalanceFixtureTest {
 
 		$this->setClock($this->after($cDistribution));
 
-		[$startAt, $endAt] = $this->bounds($cDistribution);
+		[$startAt, $endAt] = $this->yearFrom($cDistribution);
 
 		DutyExemptionLib::exempt($eSubscriptionLea['customer']);
 
@@ -655,6 +788,57 @@ class ReviewTest extends BalanceFixtureTest {
 		$this->assertEquals(1, $review['shared'], 'la commande partagée entre deux adhérents n\'est pas comptée');
 		$this->assertEquals(1, $review['customers'], 'le second adhérent compte comme un adhérent servi');
 		$this->assertEquals(2, $review['waiting'], 'la liste d\'attente au dernier jour ne compte pas Inès et Rose');
+
+	}
+
+	/** Vingt producteurs s'imprimaient par-dessus la page suivante, et six producteurs avec leurs contrats aussi. */
+	public function testAPdfPageHoldsWhatItCarries(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, , $cDistribution] = $this->closeScene('Camille');
+
+		$this->setClock($this->after($cDistribution));
+		$this->connect(self::USER);
+
+		$review = ReviewLib::get($this->sceneAmap, ...$this->bounds($cDistribution));
+
+		$this->assertEquals([1, 1], [$review['cProducer']->count(), count($review['customersByContract'])], 'témoin : la scène ne porte pas un producteur et un contrat');
+
+		$read = function(int $producers, int $contracts) use($review): array {
+
+			$eProducerScene = $review['cProducer']->first();
+			$review['cProducer'] = new \Collection();
+
+			for($position = 1; $position <= $producers; $position++) {
+				$review['cProducer'][$position] = clone $eProducerScene;
+			}
+
+			$review['customersByContract'] = array_map(fn(int $position) => ['zzContrat '.$position, $position], range(1, $contracts));
+
+			$pages = explode('<div class="pdf-page">', new ReviewUi()->getPdf($this->sceneAmap, $review));
+			array_shift($pages);
+
+			$count = count($pages);
+
+			foreach($pages as $position => $page) {
+				$this->assertTrue(str_contains($page, ($position + 1).' / '.$count), 'la page '.($position + 1).' ne dit pas sa place sur '.$count);
+			}
+
+			return array_map(fn(string $page) => [
+				substr_count($page, 'amap-review-pdf-name"'),
+				substr_count($page, 'amap-review-producer"'),
+				substr_count($page, 'zzContrat ')
+			], $pages);
+
+		};
+
+		$this->assertEquals([[4, 0, 0], [0, 4, 5]], $read(4, 5), 'quatre producteurs et cinq contrats ne tiennent plus sur deux pages');
+		$this->assertEquals([[6, 0, 0], [0, 6, 0], [0, 0, 8]], $read(6, 8), 'six producteurs et huit contrats débordent de leur page');
+		$this->assertEquals([[4, 0, 0], [0, 4, 0], [0, 0, 6]], $read(4, 6), 'six contrats débordent sous quatre producteurs');
+		$this->assertEquals([[12, 0, 0], [8, 0, 0], [0, 12, 0], [0, 8, 0], [0, 0, 20], [0, 0, 5]], $read(20, 25), 'vingt producteurs et vingt-cinq contrats débordent de leur page, ou en perdent');
 
 	}
 
@@ -785,6 +969,46 @@ class ReviewTest extends BalanceFixtureTest {
 			$this->getDeliveryDate($this->nth($cDistribution, 0)),
 			$this->getDeliveryDate($this->nth($cDistribution, $cDistribution->count() - 1))
 		];
+	}
+	/** @return list<?string> la période que porte le lien de l'écran vers cette page */
+	private function linkBounds(string $html, string $page): array {
+
+		preg_match('/href="\/amap\/'.preg_quote($page, '/').'\?([^"]*)"/', $html, $matches);
+		parse_str(html_entity_decode($matches[1] ?? ''), $parameters);
+
+		return [$parameters['startAt'] ?? NULL, $parameters['endAt'] ?? NULL];
+
+	}
+
+	/** Le document par la route que `PdfLib::build()` signe. */
+	private function reviewPdf(string $startAt, string $endAt): string {
+
+		$url = \Lime::signRemote('selling', '/amap/review:getPdf?'.http_build_query(['id' => $this->sceneAmap['id'], 'startAt' => $startAt, 'endAt' => $endAt]));
+
+		$get = [];
+		parse_str(parse_url($url, PHP_URL_QUERY), $get);
+
+		$requestUri = $_SERVER['REQUEST_URI'] ?? NULL;
+		$_SERVER['REQUEST_URI'] = $url;
+
+		try {
+			$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction('amap/review:getPdf', $get, 'GET'));
+		} finally {
+			$_SERVER['REQUEST_URI'] = $requestUri;
+		}
+
+		return new ReviewUi()->getPdf($data->eStructure, $data->review);
+
+	}
+
+
+	/** L'année qui commence à la première distribution. */
+	private function yearFrom(\Collection $cDistribution): array {
+
+		$startAt = $this->getDeliveryDate($this->nth($cDistribution, 0));
+
+		return [$startAt, date('Y-m-d', strtotime($startAt.' +1 year -1 day'))];
+
 	}
 
 	/** Les fonctionnalités de l'AMAP, posées sans l'interrupteur, comme `DutyFixtureTest::features()`. */

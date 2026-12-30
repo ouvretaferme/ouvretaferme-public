@@ -121,7 +121,7 @@ class OnboardingPlotTest extends \dev\ApiTest {
 
 	/**
 	 * Les deux refus qui suivent construisent l'abri comme `create()`, par sa liste (`OnboardingLib::getPropertiesPlot()`), sans
-	 * passer par lui : son échec annulerait toutes les transactions ouvertes, celle du test comprise.
+	 * passer par lui : ils jugent le refus, non l'écriture.
 	 */
 	private function buildShelter(Zone $eZone, bool $zoneDrawn, array $coordinates): array {
 

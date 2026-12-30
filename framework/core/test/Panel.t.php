@@ -3,7 +3,8 @@ namespace core;
 
 /**
  * La largeur qu'un panneau déclare à sa construction (`new \Panel(width: …)`) et l'attribut qui la porte au client,
- * `data-panel-width`, que lime.css lit pour borner la fenêtre au bureau.
+ * `data-panel-width`, que lime.css lit pour borner la fenêtre au bureau, et le plein écran qu'il admet
+ * (`new \Panel(expandable: TRUE)`), porté par `data-panel-expand-label`.
  */
 class PanelTest extends \Test {
 
@@ -31,9 +32,22 @@ class PanelTest extends \Test {
 
 	}
 
+	public function testExpandable() {
+
+		$this->assertFalse(array_key_exists('data-panel-expand-label', $this->getAttributes(new \Panel(id: 'panel-test'))), 'pas de plein écran par défaut');
+		$this->assertTrue(($this->getAttributes(new \Panel(id: 'panel-test', expandable: TRUE))['data-panel-expand-label'] ?? '') !== '', 'le plein écran porte le nom de son bouton');
+
+	}
+
+	private function getAttributes(\Panel $panel): array {
+
+		return $panel->export()[1][0][1][0]['attributes'];
+
+	}
+
 	private function getWidth(\Panel $panel): string {
 
-		return $panel->export()[1][0][1][0]['attributes']['data-panel-width'];
+		return $this->getAttributes($panel)['data-panel-width'];
 
 	}
 

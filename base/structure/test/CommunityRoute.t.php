@@ -39,6 +39,40 @@ abstract class CommunityRouteTest extends CommunityFixtureTest {
 	}
 
 	/**
+	 * G3 en mise en route, administré par le lecteur principal.
+	 *
+	 * ⚠️ G3 est le seul réseau du décor et n'a pas d'administrateur : son parcours ne s'ouvre pour
+	 * personne. Le lecteur principal y devient administrateur dans la transaction, que
+	 * `tearDown()` annule ; aucune ligne semée ne servirait mieux, puisque c'est le type de G3 que
+	 * le cas éprouve. L'appelant remet `communitySharing` en partant.
+	 */
+	protected function startNetwork(): bool {
+
+		$this->communitySharing = FixtureLib::G3;
+
+		$eStructure = $this->getStructure($this->communitySharing);
+		$eRole = RoleLib::getOne($eStructure, 'admin');
+
+		if($this->assertDecorPresent($eStructure->isNetwork() and $eRole->notEmpty(), 'le réseau G3 du décor et son rôle d\'administrateur') === FALSE) {
+			return FALSE;
+		}
+
+		// Hors build(), dispense des .t.php : son étape known refuserait un rôle d'une autre structure, et $eRole est lu sur G3 juste au-dessus
+		MemberLib::create(new Member([
+			'user' => new \user\User(['id' => $this->user]),
+			'structure' => $eStructure,
+			'role' => $eRole,
+			'status' => Member::IN
+		]));
+
+		FeatureLib::updateFeature($eStructure, 'hasStart', TRUE);
+		$this->forgetStatics();
+
+		return TRUE;
+
+	}
+
+	/**
 	 * Ce que la route rend pour ce lecteur : les données passées à la vue, ou la classe de l'action
 	 * qui a interrompu la page. Un chemin vide est l'accueil du groupe.
 	 */
@@ -91,6 +125,50 @@ abstract class CommunityRouteTest extends CommunityFixtureTest {
 		}
 
 		return $result;
+
+	}
+
+	/**
+	 * L'action jouée comme un formulaire, sous le compte `$user` : la classe de l'action levée, l'adresse
+	 * d'une redirection, et pour un refus chaque échec avec son message et le champ qui le porte.
+	 */
+	protected function postAs(string $path, int $user, array $input): array {
+
+		$eUser = \user\UserLib::getById($user, \user\User::getSelection());
+		\user\ConnectionLib::setOnline($eUser);
+
+		$method = new \ReflectionProperty(\Route::class, 'requestMethod');
+		$methodBefore = $method->getValue();
+		$method->setValue(NULL, 'POST');
+
+		if(defined('LIME_URL') === FALSE) {
+			define('LIME_URL', \Lime::getUrl());
+		}
+
+		[$getBefore, $postBefore, $requestBefore] = [$_GET, $_POST, $_REQUEST];
+		[$_GET, $_POST, $_REQUEST] = [[], $input, $input];
+
+		// Ce que le démarrage de l'application pose avant toute page (`main/Lime.s.php`), et que
+		// `Page::execute()` ne rejoue pas : `doJoin` lit le compte en ligne sur `$data`.
+		$data = new \stdClass();
+		$data->eUserOnline = $eUser;
+
+		try {
+			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, $path), $data);
+			return ['aucune action', NULL];
+		} catch(\RedirectAction $action) {
+			return [\RedirectAction::class, new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action)];
+		} catch(\FailAction $action) {
+			$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
+			return [\FailAction::class, is_string($fail) ? [[$fail, NULL, NULL]] : $fail->format()];
+		} catch(\Action $action) {
+			return [get_class($action), NULL];
+		} finally {
+			[$_GET, $_POST, $_REQUEST] = [$getBefore, $postBefore, $requestBefore];
+			$method->setValue(NULL, $methodBefore);
+			\user\ConnectionLib::setOnline(new \user\User());
+			$this->forgetStatics();
+		}
 
 	}
 

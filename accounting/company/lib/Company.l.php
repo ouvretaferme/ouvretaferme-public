@@ -192,10 +192,10 @@ class CompanyLib {
 
 	}
 
-	public static function getAccountingStructures(?int $id = NULL): \Collection {
+	public static function getAccountingStructures(?int $id = NULL, array $properties = ['id', 'version', 'producerType']): \Collection {
 
 		return \structure\Feature::model()
-			->select(['structure' => ['id', 'version', 'producerType']])
+			->select(['structure' => $properties])
 			->whereHasAccounting(TRUE)
 			->whereStructure($id, if: $id !== NULL)
 			->getCollection()

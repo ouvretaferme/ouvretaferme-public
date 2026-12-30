@@ -74,22 +74,21 @@ class PdfUi {
 
 	protected function getTotal(Invoicing $eInvoicing): string {
 
-		$goods = $eInvoicing['cLine']->find(fn($e) => $e['nature'] === Line::GOOD)->count();
-		$services = $eInvoicing['cLine']->find(fn($e) => $e['nature'] === Line::SERVICE)->count();
+		// L'émetteur dit la nature des opérations (article 242 nonies A de l'annexe II au CGI, I, 8° bis), et ce PDF ne fait que
+		// rendre sa facture : la mention se lit sur son cadre de facturation, jamais sur les lignes, et manque quand il n'en donne pas
+		$nature = match(mb_substr($eInvoicing->getBusinessProcess() ?? '', 0, 1)) {
+			'B' => s("Cette facture est constituée de livraison de biens."),
+			'S' => s("Cette facture est constituée de prestations de services."),
+			'M' => s("Cette facture est constituée de livraison de biens et de prestations de services."),
+			default => NULL,
+		};
 
 		$h = '<tr class="pdf-document-item-total">';
 			$h .= '<td class="pdf-document-item-quality" colspan="2">';
 
-				$h .= '<div class="pdf-document-nature">';
-					if($goods > 0 and $services > 0) {
-						$h .= s("Cette facture est constituée de livraison de biens et de prestations de services.");
-					} else if($goods > 0) {
-						$h .= s("Cette facture est constituée de livraison de biens.");
-					} else if($services > 0) {
-						$h .= s("Cette facture est constituée de prestations de services.");
-					}
-
-				$h .= '</div>';
+				if($nature !== NULL) {
+					$h .= '<div class="pdf-document-nature">'.$nature.'</div>';
+				}
 
 				$h .= $this->getVatDistribution($eInvoicing);
 
@@ -408,7 +407,7 @@ class PdfUi {
 					$label = TranslationUi::notes($matches[1]);
 					$message = ($matches[1] === 'BAR') ? TranslationUi::noteProcessing($matches[2]) : $matches[2];
 
-					$h .= ($label === '' ? '' : '<b>'.encode($label).' :</b> ').$message.'<br />';
+					$h .= ($label === '' ? '' : '<b>'.encode($label).' :</b> ').encode($message).'<br />';
 
 				}
 
@@ -454,7 +453,7 @@ class PdfUi {
 
 		// C'est dans ces attributs qu'on devrait retrouver les mentions bio des articles (textuelles)
 		foreach($eLine['attributes'] as $attribute) {
-			$more[] = '<span><u>'.s("{name} {value}", ['name' => $attribute['name'], 'value' => encode($attribute['value'])]).'</u></span>';
+			$more[] = '<span><u>'.s("{name} {value}", ['name' => encode($attribute['name']), 'value' => encode($attribute['value'])]).'</u></span>';
 		}
 
 		return $more;
@@ -464,10 +463,8 @@ class PdfUi {
 
 		$last = ($isLast ? 'pdf-document-item-last' : '');
 
-		$details = $this->getLineDetails($eLine);
-		if($eLine['packaging'] and $eLine['packaging'] > 1) {
-			$details[] = s("Colis de {value}", $eLine['packaging'].' '.new UnitUi()->getTextByCode($eLine['numberCode'], $eLine['packaging']));
-		}
+		$unit = LineUi::getFqnFromCode($eLine['unitCodeQuantity']);
+		$details = [...LineUi::getDescriptions($eLine, $unit), ...$this->getLineDetails($eLine)];
 
 		$h = '<tr class="pdf-document-item '.$last.'">';
 			$h .= '<td class=" pdf-document-product">';
@@ -479,17 +476,17 @@ class PdfUi {
 				}
 			$h .= '</td>';
 			$h .= '<td class="pdf-document-number">';
-				$h .= $eLine['number'];
+				$h .= LineUi::getNumber($eLine, $unit);
 			$h .= '</td>';
 			$h .= '<td class="pdf-document-unit-price">';
-				$h .= LineUi::getUnitPrice($eLine);
+				$h .= LineUi::getUnitPrice($eLine).LineUi::getPriceBase($eLine, $unit);
 			$h .= '</td>';
 			$h .= '<td class="pdf-document-price">';
 				$h .= ($eLine['netPriceExcludingVat'] === NULL ? '' : \util\TextUi::money($eLine['netPriceExcludingVat']));
 			$h .= '</td>';
 			if($eInvoicing['hasVat']) {
 				$h .= '<td class="pdf-document-vat">';
-					$h .= s('{value} %', $eLine['vatRate']);
+					$h .= ($eLine['vatRate'] === NULL ? '' : \util\TextUi::pc($eLine['vatRate'], 2));
 				$h .= '</td>';
 			}
 		$h .= '</tr>';

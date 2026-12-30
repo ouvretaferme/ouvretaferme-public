@@ -250,8 +250,69 @@ class NetworkHomeTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Le questionnaire de satisfaction à envoyer, une ligne par date (`cDateSurvey`) : du dernier jour
-	 * de la date, l'envoi étant permis dès le premier (`Date::acceptSendSurvey()`), jusqu'au cinquième
+	 * Les demandes se comptent une fois sur l'accueil rendu, dans « À faire », celles des dates et celles des formations en
+	 * ligne ensemble : la tuile des dates ne les redit pas.
+	 */
+	public function testRequestedOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$read = function(): array {
+
+			$html = $this->renderRoute('groupe/'.$this->eStructureNetwork['id']);
+
+			$document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html>'.$html, LIBXML_NOERROR);
+
+			$lines = [];
+
+			foreach($document->querySelectorAll('.dashboard-queue-item') as $item) {
+				if(preg_match('#demandes? d\'inscription à confirmer#', $item->textContent) === 1) {
+					$lines[] = [(int)$item->querySelector('.dashboard-queue-count')->textContent, $item->querySelector('a')->getAttribute('href')];
+				}
+			}
+
+			return [$lines, preg_match_all('#demandes? d\'inscription à confirmer#', $document->querySelector('#dashboard')->textContent)];
+
+		};
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+		$eDate = $this->createDate($eCourse, 5);
+
+		if($this->assertDecorPresent($read() === [[], 0], 'le réseau '.self::COMMUNITY_NETWORK.' part sans demande') === FALSE) {
+			return;
+		}
+
+		$this->enrollRequested($eDate, $this->createPerson());
+		$this->enrollRequested($eDate, $this->createPerson());
+
+		$this->assertEquals([[[2, DateEnrollmentUi::urlList($eDate)]], 1], $read(), 'deux demandes sur une date, dites une fois, mènent à ses inscrits');
+
+		$eCourseOnline = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONLINE);
+
+		$eEnrollment = new Enrollment([
+			'user' => $this->createPerson(),
+			'course' => $eCourseOnline,
+			'structure' => new \structure\Structure(),
+			'status' => Enrollment::REQUESTED,
+			'fundingRequested' => FALSE,
+			'createdAt' => \Clock::datetime(),
+		]);
+
+		// Hors build() et hors de la Lib : `EnrollmentLib::create()` lit le réglage d'inscription du réseau
+		// et annonce la demande à l'équipe, et le décor ne veut que la demande en attente.
+		Enrollment::model()->insert($eEnrollment);
+
+		$this->assertEquals([[[3, DateEnrollmentLastUi::url($this->eStructureNetwork)]], 1], $read(), 'une demande en ligne de plus, comptée, et le lien mène où les deux se trouvent');
+
+	}
+
+	/**
+	 * Le questionnaire de satisfaction à envoyer, une ligne par date (`cDateSurvey`) : de l'heure de
+	 * fin de la date, l'envoi étant permis dès le premier jour (`Date::acceptSendSurvey()`), jusqu'au cinquième
 	 * jour après sa fin (`DateLib::SURVEY_TODO_DAYS`), tant qu'il n'est pas parti, que la formation a
 	 * des questions et que la date n'est pas annulée.
 	 */
@@ -264,7 +325,7 @@ class NetworkHomeTest extends LearningDateFixtureTest {
 		[$eCourse] = $this->seedCourse(quiz: FALSE);
 
 		$eDate = $this->createDate($eCourse, 2);
-		$this->enrollConfirmed($eDate, $this->createPerson());
+		$eDateEnrollment = $this->enrollConfirmed($eDate, $this->createPerson());
 		$this->enrollConfirmed($eDate, $this->createPerson());
 
 		// Sur deux jours, pour que son premier jour, où l'envoi est déjà permis, n'ait pas encore de ligne.
@@ -274,6 +335,7 @@ class NetworkHomeTest extends LearningDateFixtureTest {
 		// sur une date passée refuserait.
 		$eDateSent = $this->createDate($eCourse, 3);
 		$this->enrollConfirmed($eDateSent, $this->createPerson());
+		$this->enrollConfirmed($eDateSent, $this->createPerson());
 
 		$startedAt = $this->day(2);
 
@@ -282,20 +344,22 @@ class NetworkHomeTest extends LearningDateFixtureTest {
 		$eUserManager = $this->createPerson();
 		$this->join($eUserManager, $this->eStructureNetwork);
 
-		$survey = function(string $day, \user\User $eUser = new \user\User()) use($eUserManager): array {
+		$getSurvey = function(string $day, \user\User $eUser = new \user\User(), string $time = '23:30:00') use($eUserManager): \Collection {
 
 			$eUserOnline = \user\ConnectionLib::getOnline();
 
-			$this->setClock($day.' 12:00:00');
+			$this->setClock($day.' '.$time);
 			$this->actAs($eUser->empty() ? $eUserManager : $eUser);
 
 			$todo = NetworkHomeLib::getTodo(CourseLib::getByCommunity($this->eStructureNetwork), new \Collection(), 0, TRUE);
 
 			$this->actAs($eUserOnline);
 
-			return $todo['cDateSurvey']->getColumn('id');
+			return $todo['cDateSurvey'];
 
 		};
+
+		$survey = fn(...$arguments): array => $getSurvey(...$arguments)->getColumn('id');
 
 		if($this->assertDecorPresent(EnrollmentQuestionLib::getSurveyByCourse($eCourse)->empty(), 'le réseau '.self::COMMUNITY_NETWORK.' part sans question de satisfaction') === FALSE) {
 			return;
@@ -309,10 +373,20 @@ class NetworkHomeTest extends LearningDateFixtureTest {
 
 		$this->assertEquals([], $survey($shift(-1)), 'la veille de la date, l\'envoi n\'est pas encore permis');
 		$this->assertEquals([], $survey($startedAt), 'le premier jour, l\'envoi est permis mais la formation n\'est pas finie');
-		$this->assertEquals([$eDate['id'], $eDateSent['id']], $survey($shift(1)), 'le dernier jour, la ligne vient, la première date finie d\'abord');
+		// La première date finit à 17:00 (`extendDate()`), la seconde à 23:00 (`moveDate()`).
+		$this->assertEquals([], $survey($shift(1), time: '12:00:00'), 'le dernier jour à midi, la formation n\'est pas finie');
+		$this->assertEquals([], $survey($shift(1), time: '17:00:00'), 'à l\'heure de fin pile, pas encore');
+		$this->assertEquals([$eDate['id']], $survey($shift(1), time: '17:00:01'), 'l\'heure de fin passée, la ligne vient, sans celle de la date qui finit le soir');
+		$this->assertEquals([$eDate['id'], $eDateSent['id']], $survey($shift(1)), 'les deux finies, la première date finie d\'abord');
 		$this->assertEquals([$eDate['id'], $eDateSent['id']], $survey($shift(6)), 'le cinquième jour après la fin, la ligne reste');
 		$this->assertEquals([], $survey($shift(7)), 'le sixième jour après la fin, elle part');
 		$this->assertEquals([], $survey($shift(1), $this->eUserAdmin), 'un conseiller du réseau, qui ne peut pas l\'envoyer, n\'a pas de ligne');
+
+		$countRecipients = fn(): array => $getSurvey($shift(1))->makeArray(fn(Date $e) => $e->countSurveyRecipients());
+
+		$this->assertEquals([2, 2], array_values($countRecipients()), 'personne n\'est pointé, chaque ligne compte ses confirmées');
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollment['id']]), 'décor : une personne sur deux est pointée');
+		$this->assertEquals([1, 2], array_values($countRecipients()), 'la ligne ne compte plus que la personne présente, sans toucher l\'autre date');
 
 		DateLib::sendSurvey($this->prepareDate($eDateSent));
 
@@ -513,6 +587,66 @@ class NetworkHomeTest extends LearningDateFixtureTest {
 		Date::model()->update(DateLib::getById($dates[2]), ['certificateHash' => str_repeat('z', 20)]);
 
 		$this->assertEquals([$dates[2], $dates[0], $dates[1], $dates[3]], $this->readClosing()['cDateCertificate'], 'le PDF déposé passe la date en tête');
+
+	}
+
+	/**
+	 * L'envoi parti avant le PDF à la seule personne que VIVEA ne finance pas ne ferme pas la date : la
+	 * ligne qui rappelle de déposer le PDF reste, et compte les seules personnes qui l'attendent. Le PDF
+	 * déposé, elle compte celles qui restent à servir, et le premier certificat parti l'efface.
+	 */
+	public function testClosingWaitsForCertificates(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->setClock(date('Y-m-d', strtotime(LearningSetting::CLOSING_TODO_FROM.' + 5 DAY')).' 12:00:00');
+
+		if($this->assertDecorPresent($this->readClosing()['cDateCertificate'] === [], 'le réseau '.self::COMMUNITY_NETWORK.' part sans date à clôturer') === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+		$this->fundByVivea($eCourse);
+
+		$eDate = $this->createDate($eCourse, 2);
+
+		// Hors de `build()` : le statut se pose par le suivi de l'équipe, que le cas n'éprouve pas.
+		$people = [];
+
+		foreach([DateEnrollment::FARMER, NULL, DateEnrollment::PUBLIC] as $vivea) {
+			$eDateEnrollment = $this->enrollConfirmed($eDate, $this->createPerson());
+			DateEnrollment::model()->update($eDateEnrollment, ['vivea' => $vivea]);
+			$people[] = $eDateEnrollment;
+		}
+
+		[$eDateEnrollmentFarmer, , $eDateEnrollmentPublic] = $people;
+
+		$this->moveDate($eDate, -2);
+
+		DateEnrollmentLib::attend($this->getLine($eDateEnrollmentPublic['id']));
+		$this->assertEquals(['cDateAttendance' => [], 'cDateCertificate' => [], 'certificateGrouped' => FALSE], $this->readClosing(), 'une personne non finançable seule présente n\'attend aucun certificat');
+
+		DateEnrollmentLib::attend($this->getLine($eDateEnrollmentFarmer['id']));
+		DateEnrollmentLib::attend($this->getLine($people[1]['id']));
+
+		$read = function() use($eDate): array {
+			$cDate = $this->getClosingDates();
+			return $cDate->offsetExists($eDate['id']) ? [$cDate[$eDate['id']]['attendedVivea'], $cDate[$eDate['id']]['closingToMail']] : [];
+		};
+
+		$this->assertEquals([2, 3], $read(), 'deux attendent leur certificat sur trois présents');
+
+		// Les traces posées sans envoyer, comme dans testClosingTodo().
+		DateEnrollment::model()->update($this->getLine($eDateEnrollmentPublic['id']), ['closingMailedAt' => \Clock::datetime()]);
+		$this->assertEquals([2, 2], $read(), 'la personne non finançable servie, la ligne reste');
+
+		Date::model()->update(DateLib::getById($eDate['id']), ['certificateHash' => str_repeat('z', 20)]);
+		$this->assertEquals([2, 2], $read(), 'le PDF déposé, deux restent à servir');
+
+		DateEnrollment::model()->update($this->getLine($eDateEnrollmentFarmer['id']), ['closingMailedAt' => \Clock::datetime()]);
+		$this->assertEquals([], $read(), 'le premier certificat parti efface la ligne');
 
 	}
 

@@ -197,10 +197,16 @@ class RoleGuardApiTest extends SeriesFixtureTest {
 			\sequence\Sequence_0_1betaApi::class => $eSequence['id'],
 			\sequence\Crop_0_1betaApi::class => $this->getCrops($eSequence)->first()['id'],
 			\sequence\Flow_0_1betaApi::class => $this->createFlow($eSequence, $this->getCrops($eSequence)->first())['id'],
+			\plant\Plant_0_1betaApi::class => $this->createPlant()['id'],
 			\plant\Variety_0_1betaApi::class => $this->createVariety()['id'],
 			\plant\Size_0_1betaApi::class => $this->createSize($this->getPlant())['id'],
 			\plant\Forecast_0_1betaApi::class => $this->createByApi('forecast', ['season' => $this->getSeason(), 'plant' => $this->getPlant()['id'], 'unit' => 'kg', 'quantity' => 100, 'privatePrice' => 2.5, 'privatePart' => 70, 'proPrice' => 3.5, 'proPart' => 30]),
 			\planning\Reminder_0_1betaApi::class => $this->createByApi('reminder', ['week' => toWeek(\Clock::date()), 'date' => NULL, 'text' => 'Rappel du décor']),
+			\map\Zone_0_1betaApi::class => $this->createZone()['id'],
+			\map\Plot_0_1betaApi::class => $this->createPlot()['id'],
+			\map\Bed_0_1betaApi::class => $this->createBed()['id'],
+			\work\Category_0_1betaApi::class => $this->createByApi('actionCategory', ['name' => 'Catégorie du décor '.uniqid()]),
+			\work\Action_0_1betaApi::class => $this->createByApi('action', ['name' => 'Action du décor '.uniqid(), 'categories' => [$this->getCategoryCulture()['id']], 'color' => '#112233']),
 			\work\Tool_0_1betaApi::class => $this->createTool(),
 			\work\Supplier_0_1betaApi::class => $this->createByApi('supplier', ['name' => 'Fournisseur du décor '.uniqid()]),
 			\work\Method_0_1betaApi::class => $this->createByApi('actionMethod', ['name' => 'Méthode du décor '.uniqid(), 'action' => $this->getAction(ACTION_PLANTATION)['id']]),
@@ -212,6 +218,7 @@ class RoleGuardApiTest extends SeriesFixtureTest {
 			\toolbox\Rain_0_1betaApi::class => $this->createByApi('rain', ['gauge' => $this->createGauge(), 'date' => \Clock::date(), 'rain' => 5]),
 			\toolbox\WaterMeter_0_1betaApi::class => $this->createWaterMeter(),
 			\toolbox\WaterReading_0_1betaApi::class => $this->createByApi('waterReading', ['meter' => $this->createWaterMeter(), 'date' => \Clock::date(), 'value' => 10]),
+			default => throw new \Exception('F1 n\'a aucun élément de '.$class.', que le test ne sait pas poser : ajoute sa branche à createElement()')
 		};
 
 	}
@@ -221,9 +228,14 @@ class RoleGuardApiTest extends SeriesFixtureTest {
 
 		$response = $this->callApi('POST', $route, $body);
 
-		$this->assertEquals(TRUE, in_array($response['status'], [200, 201], TRUE), 'prémisse : POST '.$route.' crée l\'élément du cas : '.json_encode($response['body']));
+		$id = $response['body']['id'] ?? NULL;
 
-		return $response['body']['id'] ?? 0;
+		// Un identifiant absent rendrait 404, que getRefusal() lirait comme une garde passée
+		if(in_array($response['status'], [200, 201], TRUE) === FALSE or $id === NULL) {
+			throw new \Exception('POST '.$route.' ne crée pas l\'élément du cas : '.$response['status'].' '.json_encode($response['body'], JSON_UNESCAPED_UNICODE));
+		}
+
+		return $id;
 
 	}
 
@@ -609,6 +621,7 @@ class RoleGuardApiTest extends SeriesFixtureTest {
 
 		$this->assertEquals(412, $untracked['status'], 'DELETE timesheet/{id} : refusée sans suivi du temps');
 		$this->assertEquals('accept_delete', $untracked['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE timesheet/{id}']['precondition']['accept_delete'], $untracked['body'][0]['message'] ?? NULL);
 		$this->assertEquals(TRUE, Timesheet::model()->whereId($eTimesheet['id'])->exists(), 'le temps reste en base');
 
 		$tracked = $this->callAsThirdParty('DELETE', 'timesheet/{id}', get: ['id' => $eTimesheet['id']]);

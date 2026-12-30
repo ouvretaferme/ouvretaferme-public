@@ -11,9 +11,14 @@ namespace series;
  * la durée médiane que les cultures de la même espèce y ont passée sur les saisons précédentes, ou DEFAULT_WEEKS
  * semaines sans cet historique.
  *
- * Ses plateaux sont ceux du premier outil plateau de ce semis, dans l'ordre où l'intervention porte ses outils : les
- * suivants sont des plateaux possibles, pas des plateaux de plus. Leur nombre est celui du planning de la semaine
- * (\planning\TaskWeekLib::fillSeedling()), arrondi au plateau entier une fois par culture. Une culture sans outil
+ * Chaque semis en pépinière suivant de la culture, dans l'ordre des semaines, change son contenant (décidé le
+ * 2026-12-17) : un repiquage de la plaque de semis vers une plaque de mottes. La culture passe ainsi par des étapes,
+ * chacune comptée de la semaine de son semis à celle du suivant, la dernière jusqu'à la sortie. Un semis daté à la
+ * sortie ou après n'ouvre pas d'étape.
+ *
+ * Les plateaux d'une étape sont ceux du premier outil plateau de son semis, dans l'ordre où l'intervention porte ses
+ * outils : les suivants sont des plateaux possibles, pas des plateaux de plus. Leur nombre est celui du planning de la
+ * semaine (\planning\TaskWeekLib::fillSeedling()), arrondi au plateau entier une fois par étape. Une étape sans outil
  * plateau, ou dont aucune tranche ne connaît son nombre de plants, est comptée sans plateau.
  */
 class NurseryLib {
@@ -26,9 +31,10 @@ class NurseryLib {
 	/**
 	 * `weeks` ne porte que les semaines occupées de l'année `$year`, dans l'ordre : par semaine, les plateaux par outil,
 	 * le nombre de cultures présentes et celui des cultures sans plateau. `cCultivation` porte les cultures en
-	 * pépinière au moins une semaine de l'année, chacune
-	 * avec son entrée, sa sortie et ce qui la date, le semis lu (`eTaskSeedling`), son outil plateau, ses plateaux et sa
-	 * prochaine intervention à faire en pépinière (`eTaskNext`), vide quand il n'y en a plus. `cTool` porte les plateaux
+	 * pépinière au moins une semaine de l'année, chacune avec son entrée, sa sortie et ce qui la date, ses étapes
+	 * (`nurseryStages`, une par semis), ce que dit la première (setWeek() pose celle d'une autre semaine) : le semis lu
+	 * (`eTaskSeedling`), son outil plateau et ses plateaux, et sa prochaine intervention à faire en pépinière
+	 * (`eTaskNext`), vide quand il n'y en a plus. `cTool` porte les plateaux
 	 * de l'année, `cToolUnused` les autres plateaux actifs de la structure, et `cToolChoice` ceux qu'un semis en
 	 * pépinière peut recevoir.
 	 */
@@ -72,25 +78,23 @@ class NurseryLib {
 			->whereCultivation('!=', NULL)
 			->getCollection();
 
-		$cTaskFirst = self::getFirstSeedlings($cTask->find(fn(Task $eTask) => $eTask['cultivation']['seedling'] === Cultivation::YOUNG_PLANT));
+		$seedlings = self::getSeedlings($cTask->find(fn(Task $eTask) => $eTask['cultivation']['seedling'] === Cultivation::YOUNG_PLANT));
 
-		if($cTaskFirst->empty()) {
+		if($seedlings === []) {
 			return $empty;
 		}
 
-		$plantations = self::getPlantations($eStructure, $eActionPlantation, $cTaskFirst->getKeys());
-		$cTaskPlantationTodo = self::getPlantationsTodo($eStructure, $eActionPlantation, $cTaskFirst->getKeys());
+		$plantations = self::getPlantations($eStructure, $eActionPlantation, array_keys($seedlings));
+		$cTaskPlantationTodo = self::getPlantationsTodo($eStructure, $eActionPlantation, array_keys($seedlings));
 
 		$cToolTray = \work\ToolLib::getTraysByStructure($eStructure);
 
 		$cCultivation = new \Collection();
 		$weeks = [];
 
-		foreach($cTaskFirst as $cultivationId => $eTask) {
+		foreach($seedlings as $cultivationId => $tasks) {
 
-			\planning\TaskWeekLib::fillSeedling($eTask);
-
-			$eCultivation = $eTask['cCultivation'][$cultivationId];
+			$eTask = $tasks[0];
 
 			$start = $eTask['doneWeek'] ?? $eTask['plannedWeek'];
 			$plantation = $plantations[$cultivationId] ?? NULL;
@@ -111,55 +115,60 @@ class NurseryLib {
 				continue;
 			}
 
-			$cToolTrayTask = $eTask['cTool?']()->find(fn(\work\Tool $eTool) => $eTool['routineName'] === 'tray');
-			$eToolTray = $cToolTrayTask->first() ?? new \work\Tool();
+			$stages = self::getStages($cultivationId, $tasks, $end);
 
-			$trays = NULL;
-			$youngPlants = NULL;
+			$eCultivation = $eTask['cCultivation'][$cultivationId];
 
-			foreach($eCultivation['cSlice'] as $eSlice) {
+			// La prochaine intervention à faire de la culture en pépinière : ses semis d'avant la sortie dans l'ordre, celui
+			// qu'un autre de la même semaine remplace compris, puis sa plantation
+			$eTaskNext = $cTaskPlantationTodo[$cultivationId] ?? new Task();
 
-				if($eSlice['youngPlants'] !== NULL) {
-					$youngPlants = ($youngPlants ?? 0) + $eSlice['youngPlants'];
+			foreach($tasks as $position => $eTaskSeedling) {
+
+				if($position > 0 and strcmp($eTaskSeedling['doneWeek'] ?? $eTaskSeedling['plannedWeek'], $end) >= 0) {
+					break;
 				}
 
-				if($eToolTray->notEmpty() and $eSlice['trays'][$eToolTray['id']] !== NULL) {
-					$trays = ($trays ?? 0) + $eSlice['trays'][$eToolTray['id']];
+				if($eTaskSeedling->isTodo()) {
+					$eTaskNext = $eTaskSeedling;
+					break;
 				}
 
 			}
-
-			// La somme de dixièmes de plateau n'est pas exacte en flottant : 2,1 + 0,9 rend 3,0000000000000004
-			$trays = ($trays === NULL) ? NULL : (int)ceil(round($trays, 1));
 
 			$eCultivation->merge([
 				'nurseryStart' => $start,
 				'nurseryEnd' => $end,
 				'nurseryEndKind' => $endKind,
-				'eTaskSeedling' => $eTask,
-				'eToolTray' => $eToolTray,
-				'cToolTrayOther' => $cToolTrayTask->find(fn(\work\Tool $eTool) => $eTool->is($eToolTray) === FALSE),
-				'trays' => $trays,
-				'youngPlants' => $youngPlants,
-				// La prochaine intervention à faire de la culture en pépinière : son semis, puis sa plantation
-				'eTaskNext' => $eTask->isTodo() ? $eTask : ($cTaskPlantationTodo[$cultivationId] ?? new Task())
+				'nurseryStages' => $stages,
+				'youngPlants' => $stages[0]['youngPlants'],
+				'eTaskNext' => $eTaskNext
 			]);
+
+			self::applyStage($eCultivation, 0);
 
 			$cCultivation[$cultivationId] = $eCultivation;
 
-			for($week = $start; strcmp($week, $end) < 0; $week = self::addWeeks($week, 1)) {
+			foreach($stages as $position => $stage) {
 
-				if(week_year($week) !== $year) {
-					continue;
-				}
+				$stageEnd = $stages[$position + 1]['week'] ?? $end;
 
-				$weeks[$week] ??= ['trays' => [], 'cultivations' => 0, 'without' => 0];
-				$weeks[$week]['cultivations']++;
+				for($week = $stage['week']; strcmp($week, $stageEnd) < 0; $week = self::addWeeks($week, 1)) {
 
-				if($trays === NULL) {
-					$weeks[$week]['without']++;
-				} else {
-					$weeks[$week]['trays'][$eToolTray['id']] = ($weeks[$week]['trays'][$eToolTray['id']] ?? 0) + $trays;
+					if(week_year($week) !== $year) {
+						continue;
+					}
+
+					$weeks[$week] ??= ['trays' => [], 'cultivations' => 0, 'without' => 0];
+					$weeks[$week]['cultivations']++;
+
+					if($stage['trays'] === NULL) {
+						$weeks[$week]['without']++;
+					} else {
+						$toolId = $stage['eToolTray']['id'];
+						$weeks[$week]['trays'][$toolId] = ($weeks[$week]['trays'][$toolId] ?? 0) + $stage['trays'];
+					}
+
 				}
 
 			}
@@ -187,17 +196,27 @@ class NurseryLib {
 	 * La place que les plateaux de `getWeeks()` prennent dans la pépinière en m², sans relire les séries : chaque
 	 * plateau a sa taille (`Tool::getTrayArea()`). La semaine la plus chargée (`busiest`) est celle qui prend le plus
 	 * de place, la plus tôt à égalité, et `short` porte les semaines où la place dépasse la surface de la pépinière.
-	 * Chaque culture reçoit la place de ses plateaux (`area`, NULL sans plateau compté).
+	 * Chaque étape d'une culture reçoit la place de ses plateaux (`area`, NULL sans plateau compté), et la culture
+	 * celle de l'étape qu'elle montre.
 	 */
 	public static function getPlace(array $nursery, ?int $area): array {
 
 		foreach($nursery['cCultivation'] as $eCultivation) {
 
-			$eTool = $eCultivation['eToolTray'];
+			$stages = $eCultivation['nurseryStages'];
 
-			$eCultivation['area'] = ($eCultivation['trays'] !== NULL and $nursery['cTool']->offsetExists($eTool['id'])) ?
-				round($eCultivation['trays'] * $nursery['cTool'][$eTool['id']]->getTrayArea(), 2) :
-				NULL;
+			foreach($stages as $position => $stage) {
+
+				$eTool = $stage['eToolTray'];
+
+				$stages[$position]['area'] = ($stage['trays'] !== NULL and $nursery['cTool']->offsetExists($eTool['id'])) ?
+					round($stage['trays'] * $nursery['cTool'][$eTool['id']]->getTrayArea(), 2) :
+					NULL;
+
+			}
+
+			$eCultivation['nurseryStages'] = $stages;
+			$eCultivation['area'] = $stages[$eCultivation['nurseryStage']]['area'];
 
 		}
 
@@ -239,6 +258,113 @@ class NurseryLib {
 			'short' => $short,
 			'runs' => self::getRuns($short)
 		];
+
+	}
+
+	/**
+	 * Pose sur chaque culture l'étape en pépinière de la semaine `$week` : la dernière qui commence au plus tard cette
+	 * semaine, la première quand la culture n'y est pas encore entrée. La liste de la semaine choisie montre ainsi le
+	 * contenant que les plants occupent cette semaine.
+	 */
+	public static function setWeek(\Collection $cCultivation, string $week): void {
+
+		foreach($cCultivation as $eCultivation) {
+
+			$current = 0;
+
+			foreach($eCultivation['nurseryStages'] as $position => $stage) {
+				if(strcmp($stage['week'], $week) <= 0) {
+					$current = $position;
+				}
+			}
+
+			self::applyStage($eCultivation, $current);
+
+		}
+
+	}
+
+	/**
+	 * Ce que la culture montre de son étape `$position` : son semis, son outil plateau, ses autres plateaux, son nombre
+	 * de plateaux et leur place, et les semaines où son contenant change, celle de l'étape quand ce n'est pas la
+	 * première (`nurseryRepotted`) et celle de l'étape suivante (`nurseryRepotting`).
+	 */
+	private static function applyStage(Cultivation $eCultivation, int $position): void {
+
+		$stages = $eCultivation['nurseryStages'];
+		$stage = $stages[$position];
+
+		$eCultivation->merge([
+			'nurseryStage' => $position,
+			'nurseryRepotted' => ($position > 0) ? $stage['week'] : NULL,
+			'nurseryRepotting' => $stages[$position + 1]['week'] ?? NULL,
+			'eTaskSeedling' => $stage['eTask'],
+			'eToolTray' => $stage['eToolTray'],
+			'cToolTrayOther' => $stage['cToolTrayOther'],
+			'trays' => $stage['trays'],
+			'area' => $stage['area']
+		]);
+
+	}
+
+	/**
+	 * Les étapes d'une culture en pépinière, une par semis daté avant la sortie `$end`, dans l'ordre de `getSeedlings()`.
+	 * Deux semis de la même semaine n'en ouvrent qu'une, celle du dernier : l'autre ne compterait aucune semaine.
+	 */
+	private static function getStages(int $cultivationId, array $tasks, string $end): array {
+
+		$stages = [];
+
+		foreach($tasks as $eTask) {
+
+			$week = $eTask['doneWeek'] ?? $eTask['plannedWeek'];
+
+			if($stages !== [] and strcmp($week, $end) >= 0) {
+				break;
+			}
+
+			// Chaque semis lit ses plateaux sur son propre matériel ; ils se relèvent aussitôt, avant le semis suivant
+			\planning\TaskWeekLib::fillSeedling($eTask);
+
+			$cToolTrayTask = $eTask['cTool?']()->find(fn(\work\Tool $eTool) => $eTool['routineName'] === 'tray');
+			$eToolTray = $cToolTrayTask->first() ?? new \work\Tool();
+
+			$trays = NULL;
+			$youngPlants = NULL;
+
+			foreach($eTask['cCultivation'][$cultivationId]['cSlice'] as $eSlice) {
+
+				if($eSlice['youngPlants'] !== NULL) {
+					$youngPlants = ($youngPlants ?? 0) + $eSlice['youngPlants'];
+				}
+
+				if($eToolTray->notEmpty() and $eSlice['trays'][$eToolTray['id']] !== NULL) {
+					$trays = ($trays ?? 0) + $eSlice['trays'][$eToolTray['id']];
+				}
+
+			}
+
+			$stage = [
+				'week' => $week,
+				'eTask' => $eTask,
+				'eToolTray' => $eToolTray,
+				'cToolTrayOther' => $cToolTrayTask->find(fn(\work\Tool $eTool) => $eTool->is($eToolTray) === FALSE),
+				// La somme de dixièmes de plateau n'est pas exacte en flottant : 2,1 + 0,9 rend 3,0000000000000004
+				'trays' => ($trays === NULL) ? NULL : (int)ceil(round($trays, 1)),
+				'youngPlants' => $youngPlants,
+				// La place des plateaux, que getPlace() calcule sur les plaques de l'année
+				'area' => NULL
+			];
+
+			if($stages !== [] and $stages[count($stages) - 1]['week'] === $week) {
+				$stages[count($stages) - 1] = $stage;
+			} else {
+				$stages[] = $stage;
+			}
+
+		}
+
+		return $stages;
 
 	}
 
@@ -397,29 +523,40 @@ class NurseryLib {
 	}
 
 	/**
+	 * Les semis datés de chaque culture, indexés par culture, dans l'ordre de leur semaine, faite sinon prévue, puis de
+	 * leur identifiant : l'ordre des dates, et non celui de la saisie, dit lequel remplace l'autre.
+	 */
+	private static function getSeedlings(\Collection $cTask): array {
+
+		$seedlings = [];
+
+		foreach($cTask as $eTask) {
+			if(($eTask['doneWeek'] ?? $eTask['plannedWeek']) !== NULL) {
+				$seedlings[$eTask['cultivation']['id']][] = $eTask;
+			}
+		}
+
+		foreach($seedlings as $cultivationId => $tasks) {
+
+			usort($tasks, fn(Task $e1, Task $e2): int => strcmp($e1['doneWeek'] ?? $e1['plannedWeek'], $e2['doneWeek'] ?? $e2['plannedWeek']) ?: $e1['id'] <=> $e2['id']);
+
+			$seedlings[$cultivationId] = $tasks;
+
+		}
+
+		return $seedlings;
+
+	}
+
+	/**
 	 * Le premier semis de chaque culture, indexé par culture.
 	 */
 	private static function getFirstSeedlings(\Collection $cTask): \Collection {
 
 		$cTaskFirst = new \Collection();
 
-		foreach($cTask as $eTask) {
-
-			$week = $eTask['doneWeek'] ?? $eTask['plannedWeek'];
-
-			if($week === NULL) {
-				continue;
-			}
-
-			$cultivationId = $eTask['cultivation']['id'];
-
-			if(
-				$cTaskFirst->offsetExists($cultivationId) === FALSE or
-				strcmp($week, $cTaskFirst[$cultivationId]['doneWeek'] ?? $cTaskFirst[$cultivationId]['plannedWeek']) < 0
-			) {
-				$cTaskFirst[$cultivationId] = $eTask;
-			}
-
+		foreach(self::getSeedlings($cTask) as $cultivationId => $tasks) {
+			$cTaskFirst[$cultivationId] = $tasks[0];
 		}
 
 		return $cTaskFirst;
@@ -510,7 +647,7 @@ class NurseryLib {
 	private static function getMedians(\structure\Structure $eStructure, int $season, \work\Action $eActionSeedling, \work\Action $eActionPlantation): array {
 
 		$cTask = Task::model()
-			->select(['cultivation', 'plant', 'plannedWeek', 'doneWeek'])
+			->select(['id', 'cultivation', 'plant', 'plannedWeek', 'doneWeek'])
 			->whereStructure($eStructure)
 			->whereAction($eActionSeedling)
 			->whereSeason('IN', range($season - self::HISTORY_SEASONS, $season))

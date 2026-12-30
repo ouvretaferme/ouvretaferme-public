@@ -32,6 +32,9 @@ namespace plant;
  *       les variétés de structure qui portent ce nom ne sont plus rattachées à
  *       cette référence, et ne doivent plus l'être
  *
+ *   ['mots', 'courge', 'courge-red-kuri', 'potimarron orange']
+ *       cette référence porte ces mots et aucun autre ; une liste vide les retire
+ *
  * C'est ce qui rend le journal rejouable sans registre : appliquer deux fois la
  * même ligne ne fait rien la seconde fois, et personne n'a à tenir la liste de ce
  * qui a déjà tourné.
@@ -47,6 +50,7 @@ class VarietyJournalLib {
 	const FUSION = 'fusion';
 	const RETRAIT = 'retrait';
 	const DETACHEMENT = 'detachement';
+	const MOTS = 'mots';
 
 	private static array $cPlantReference = [];
 
@@ -86,7 +90,7 @@ class VarietyJournalLib {
 		// structures — ce n'est pas du contenu de tenant —, une mémoïsation simple
 		// est donc sans risque ici.
 		self::$cPlantReference[$plantFqn] ??= \reference\Plant::model()
-			->select(['id', 'fqn', 'name'])
+			->select(['id', 'fqn', 'name', 'tagsAccepted'])
 			->whereFqn($plantFqn)
 			->get();
 
@@ -97,10 +101,139 @@ class VarietyJournalLib {
 	public static function getVarietyReference(\reference\Plant $ePlantReference, string $varietyFqn): \reference\PlantVariety {
 
 		return \reference\PlantVariety::model()
-			->select(['id', 'fqn', 'name'])
+			->select(['id', 'fqn', 'name', 'tags'])
 			->wherePlant($ePlantReference)
 			->whereFqn($varietyFqn)
 			->get();
+
+	}
+
+	/**
+	 * La dernière ligne 'mots' de chaque variété : elle dit la liste entière, donc
+	 * les précédentes ne comptent plus.
+	 */
+	public static function getLatestTags(array $journal): array {
+
+		$latest = [];
+
+		foreach($journal as $entry) {
+
+			if($entry[0] === self::MOTS) {
+				$latest[$entry[1].' '.$entry[2]] = $entry;
+			}
+
+		}
+
+		return $latest;
+
+	}
+
+	/**
+	 * Ce qui sépare la base des mots que décrivent ces lignes du journal :
+	 *
+	 *   cPlantVariety  les variétés à écrire, `tags` portant déjà la liste voulue
+	 *   absent         les fqn des variétés que la base n'a pas
+	 *   refused        par fqn de variété, les mots que son espèce n'accepte pas
+	 *
+	 * Un mot refusé ne retient pas les autres mots de sa ligne : ils s'écrivent, et
+	 * la variété n'est plus à écrire ensuite. Une variété réunie à une autre ne
+	 * reçoit plus de mots, et sa ligne ne la dit pas absente une fois supprimée.
+	 */
+	public static function getPendingTags(array $journal): array {
+
+		$pending = [
+			'cPlantVariety' => new \Collection(),
+			'absent' => [],
+			'refused' => [],
+		];
+
+		$tagsByPlant = [];
+		$fusions = array_column(array_filter($journal, fn(array $entry) => $entry[0] === self::FUSION), 3, 2);
+
+		foreach(self::getLatestTags($journal) as [, $plantFqn, $varietyFqn, $value]) {
+
+			if(isset($fusions[$varietyFqn])) {
+				continue;
+			}
+
+			$ePlantReference = self::getPlantReference($plantFqn);
+			$ePlantVariety = $ePlantReference->empty() ? new \reference\PlantVariety() : self::getVarietyReference($ePlantReference, $varietyFqn);
+
+			if($ePlantVariety->empty()) {
+				$pending['absent'][] = $varietyFqn;
+				continue;
+			}
+
+			$tagsByPlant[$plantFqn] ??= self::getTagsAccepted($ePlantReference);
+
+			$words = ($value === '') ? [] : explode(' ', $value);
+			$refused = array_values(array_diff($words, array_keys($tagsByPlant[$plantFqn])));
+
+			if($refused !== []) {
+				$pending['refused'][$varietyFqn] = $refused;
+			}
+
+			$tags = array_values(array_intersect_key($tagsByPlant[$plantFqn], array_flip($words)));
+
+			if($tags !== $ePlantVariety['tags']) {
+				$ePlantVariety['tags'] = $tags;
+				$pending['cPlantVariety'][$ePlantVariety['id']] = $ePlantVariety;
+			}
+
+		}
+
+		return $pending;
+
+	}
+
+	/**
+	 * Porte en base les mots que décrivent ces lignes, et rend ce qui l'en séparait.
+	 *
+	 * Sans `build()` : ces mots viennent du journal arbitré, pas d'une saisie, et
+	 * `getPendingTags()` a écarté ceux que l'espèce n'accepte pas.
+	 */
+	public static function applyTags(array $journal, bool $write): array {
+
+		$pending = self::getPendingTags($journal);
+
+		if($write) {
+
+			foreach($pending['cPlantVariety'] as $ePlantVariety) {
+				\reference\PlantVarietyLib::update($ePlantVariety, ['tags']);
+			}
+
+		}
+
+		return $pending;
+
+	}
+
+	/**
+	 * Les mots qu'une espèce accepte, `[fqn => id]`, dans l'ordre de `tagsAccepted`,
+	 * du plus structurant au plus anecdotique.
+	 */
+	private static function getTagsAccepted(\reference\Plant $ePlantReference): array {
+
+		if($ePlantReference['tagsAccepted'] === []) {
+			return [];
+		}
+
+		$cPlantTag = \reference\PlantTag::model()
+			->select(['id', 'fqn'])
+			->whereId('IN', $ePlantReference['tagsAccepted'])
+			->getCollection(index: 'id');
+
+		$tags = [];
+
+		foreach($ePlantReference['tagsAccepted'] as $tag) {
+
+			if($cPlantTag->offsetExists($tag)) {
+				$tags[$cPlantTag[$tag]['fqn']] = $tag;
+			}
+
+		}
+
+		return $tags;
 
 	}
 
@@ -111,6 +244,10 @@ class VarietyJournalLib {
 	 * d'une seconde revue n'a pas à figurer deux fois. Deux lignes qui portent sur
 	 * la même cible sans être identiques restent toutes les deux — c'est un
 	 * changement d'avis, et l'ordre dit lequel gagne.
+	 *
+	 * Une ligne 'mots' se compare à la dernière de sa variété seulement : revenir à
+	 * une liste d'avant est un nouvel avis, qui doit passer après celui qu'il
+	 * remplace.
 	 */
 	public static function append(array $entries): int {
 
@@ -119,6 +256,22 @@ class VarietyJournalLib {
 		}
 
 		$journal = self::get();
+		$added = self::getAdded($journal, $entries);
+
+		if($added === []) {
+			return 0;
+		}
+
+		self::write(array_merge($journal, $added));
+
+		return count($added);
+
+	}
+
+	/**
+	 * Parmi ces lignes, celles que le journal ne porte pas encore.
+	 */
+	public static function getAdded(array $journal, array $entries): array {
 
 		$known = [];
 
@@ -126,9 +279,23 @@ class VarietyJournalLib {
 			$known[implode("\0", $entry)] = TRUE;
 		}
 
+		$tagsLatest = self::getLatestTags($journal);
 		$added = [];
 
 		foreach($entries as $entry) {
+
+			if($entry[0] === self::MOTS) {
+
+				$variety = $entry[1].' '.$entry[2];
+
+				if(($tagsLatest[$variety] ?? NULL) !== $entry) {
+					$tagsLatest[$variety] = $entry;
+					$added[] = $entry;
+				}
+
+				continue;
+
+			}
 
 			$key = implode("\0", $entry);
 
@@ -141,13 +308,7 @@ class VarietyJournalLib {
 
 		}
 
-		if($added === []) {
-			return 0;
-		}
-
-		self::write(array_merge($journal, $added));
-
-		return count($added);
+		return $added;
 
 	}
 
@@ -249,6 +410,7 @@ class VarietyJournalLib {
 		$h .= " *   fusion     <espèce> <fqn abandonné>    <fqn qui le remplace>\n";
 		$h .= " *   retrait    <espèce> <fqn>              <nom saisi qui ne lui revient plus>\n";
 		$h .= " *   detachement <espèce> <fqn>             <nom saisi à ne plus rattacher>\n";
+		$h .= " *   mots       <espèce> <fqn>              <tous ses mots, séparés par une espace>\n";
 		$h .= " */\n";
 
 		return $h;

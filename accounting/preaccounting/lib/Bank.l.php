@@ -36,6 +36,7 @@ class BankLib {
 	const REASON_HISTORY = 'history';
 	const REASON_ACCOUNTS = 'accounts';
 	const REASON_RATES = 'rates';
+	const REASON_AUTO_LIQUIDATION = 'auto-liquidation';
 	const REASON_PROOF_SEVERAL = 'proof-several';
 	const REASON_PROOF_SHARED = 'proof-shared';
 	const REASON_PROOF_UNREAD = 'proof-unread';
@@ -45,6 +46,7 @@ class BankLib {
 	const REASON_PROOF_THIRD_PARTY_MISSING = 'proof-third-party-missing';
 	const REASON_PROOF_THIRD_PARTY = 'proof-third-party';
 	const REASON_PROOF_AMOUNT = 'proof-amount';
+	const REASON_PROOF_AUTO_LIQUIDATION = 'proof-auto-liquidation';
 	const REASON_PROOF_VAT_NONE = 'proof-vat-none';
 	const REASON_PROOF_VAT_RATES = 'proof-vat-rates';
 	const REASON_PROOF_VAT_TOTAL = 'proof-vat-total';
@@ -80,6 +82,14 @@ class BankLib {
 	// Hors de classify() : l'opération règle une facture ouverte (getChargeRefusal())
 	const REASON_SETTLEMENT = 'settlement';
 
+	// Hors de classify() : une écriture déjà au journal porte peut-être l'opération (getCandidates())
+	const REASON_BANK_LINE = 'bank-line';
+
+	// Hors de classify() aussi, un compte de produit que seul le panneau accepte : la cession naît à sa date, au débit
+	// du 462, et la subvention à recevoir est déjà un produit, au débit du 441 (PCG, art. 1214-46 et 1214-44)
+	const REASON_ACCRUAL_DISPOSAL = 'accrual-disposal';
+	const REASON_ACCRUAL_GRANT = 'accrual-grant';
+
 	// Les raisons que seul l'engagement pose (classify())
 	const ACCRUAL = [
 		self::REASON_INVOICE_PAYMENTS,
@@ -90,6 +100,15 @@ class BankLib {
 		self::REASON_PROOF_SCHEDULE,
 		self::REASON_ACCRUAL_ACCOUNT,
 	];
+
+	// Les raisons qu'un compte choisi suffit à lever : l'historique du libellé n'en désigne aucun
+	const WITHOUT_ACCOUNT = [
+		self::REASON_HISTORY,
+		self::REASON_ACCOUNTS,
+		self::REASON_RATES,
+	];
+
+	private const COUNT_EMPTY = ['ready' => 0, 'declined' => 0, 'unproposed' => 0, 'unproposedIds' => [], 'suggested' => 0, 'imported' => 0];
 
 	/**
 	 * La clé qui rapproche deux libellés : sans chiffres, espaces réduits, en minuscules. La même règle que la
@@ -109,9 +128,10 @@ class BankLib {
 	 * L'historique des attributions, par libellé normalisé : combien d'opérations le portent, et pour chacune
 	 * le compte de sa seule ligne hors banque et TVA, ou une clé vide quand elle en a plusieurs ou un compte
 	 * d'une autre classe. Une seule opération qui ne se ramène pas à un compte suffit à ce que le libellé ne propose
-	 * rien : l'utilisateur a déjà fait autre chose de ce libellé.
+	 * rien : l'utilisateur a déjà fait autre chose de ce libellé. `hasVatDue` dit qu'une au moins porte au 4452 la TVA
+	 * d'un achat autoliquidé, que la ligne de charge ne dit pas toujours.
 	 *
-	 * @return array<string, array{count: int, accounts: array<string, int>, rates: array<string, array{vatRate: float, vatRule: ?string}>}>
+	 * @return array<string, array{count: int, accounts: array<string, int>, rates: array<string, array{vatRate: float, vatRule: ?string}>, hasVatDue: bool}>
 	 */
 	public static function getHistory(): array {
 
@@ -127,10 +147,15 @@ class BankLib {
 			->getCollection();
 
 		$lines = [];
+		$vatDue = [];
 
 		foreach($cOperationCashflow as $eOperationCashflow) {
 
 			$eOperation = $eOperationCashflow['operation'];
+
+			if(\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_TO_PAY_INTRACOM_CLASS)) {
+				$vatDue[$eOperationCashflow['cashflow']['id']] = TRUE;
+			}
 
 			if(\account\AccountLabelLib::isFromClasses($eOperation['accountLabel'], [\account\AccountSetting::BANK_ACCOUNT_CLASS, (string)\account\AccountSetting::VAT_CLASS])) {
 				continue;
@@ -160,8 +185,9 @@ class BankLib {
 				continue;
 			}
 
-			$history[$memo] ??= ['count' => 0, 'accounts' => [], 'rates' => []];
+			$history[$memo] ??= ['count' => 0, 'accounts' => [], 'rates' => [], 'hasVatDue' => FALSE];
 			$history[$memo]['count']++;
+			$history[$memo]['hasVatDue'] = ($history[$memo]['hasVatDue'] or isset($vatDue[$eCashflow['id']]));
 
 			$operations = $lines[$eCashflow['id']];
 			$eOperation = first($operations);
@@ -189,7 +215,8 @@ class BankLib {
 
 	/**
 	 * Les opérations bancaires de la période que la source prend, chacune avec `proposal` (le compte et le taux
-	 * de son écriture) ou `reason` (pourquoi elle reste à attribuer). Une opération dont la banque attend autre
+	 * de son écriture) ou `reason` (pourquoi elle reste à attribuer), et les deux quand seule une écriture déjà au journal
+	 * la retient (`REASON_BANK_LINE`). Une opération dont la banque attend autre
 	 * chose n'est pas de la source, ni prête ni à attribuer : une suggestion de rapprochement, un rapprochement
 	 * ou une écriture déjà rattachée disent qu'elle se règle ailleurs. Une opération sans compte bancaire, d'un
 	 * import de relevé que la structure n'a pas fini, n'en est pas non plus : son écriture n'aurait pas de
@@ -197,15 +224,7 @@ class BankLib {
 	 */
 	public static function getCandidates(\structure\Structure $eStructure, string $from, string $to, array $history): \Collection {
 
-		$cCashflow = \bank\Cashflow::model()
-			->select(\bank\Cashflow::getSelection())
-			->whereAccount('!=', NULL)
-			->whereStatus(\bank\Cashflow::WAITING)
-			->whereReconciliationStatus(NULL)
-			->whereType('IN', [\bank\Cashflow::DEBIT, \bank\Cashflow::CREDIT])
-			->whereDate('BETWEEN', new \Sql(\bank\Cashflow::model()->format($from).' AND '.\bank\Cashflow::model()->format($to)))
-			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
-			->getCollection(index: 'id');
+		$cCashflow = self::getWaiting($from, $to);
 
 		if($cCashflow->empty()) {
 			return $cCashflow;
@@ -217,21 +236,439 @@ class BankLib {
 			->getColumn('cashflow')
 			->getIds();
 
-		$cCashflow = $cCashflow->find(fn($eCashflow) => (
-			$eCashflow['cReconciliation']->empty() and
-			$eCashflow['cOperationCashflow']->empty() and
-			in_array($eCashflow['id'], $suggested) === FALSE
-		));
+		return self::classifyAll($eStructure, $cCashflow->find(fn($eCashflow) => in_array($eCashflow['id'], $suggested) === FALSE), $history);
+
+	}
+
+	private static function getWaiting(string $from, string $to): \Collection {
+
+		return \bank\Cashflow::model()
+			->select(\bank\Cashflow::getSelection())
+			->whereAccount('!=', NULL)
+			->whereStatus(\bank\Cashflow::WAITING)
+			->whereReconciliationStatus(NULL)
+			->whereType('IN', [\bank\Cashflow::DEBIT, \bank\Cashflow::CREDIT])
+			->whereDate('BETWEEN', new \Sql(\bank\Cashflow::model()->format($from).' AND '.\bank\Cashflow::model()->format($to)))
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(index: 'id')
+			->find(fn($eCashflow) => $eCashflow['cReconciliation']->empty() and $eCashflow['cOperationCashflow']->empty());
+
+	}
+
+	/**
+	 * Les opérations de la période dont une facture est peut-être le règlement, chacune avec `eSuggestion`. Celle que la
+	 * structure a écartée du mois n'en est pas. Une facture n'est proposée qu'à une opération, choisie sur toute la
+	 * structure comme à la page des rapprochements : l'autre attend la réponse de la première.
+	 */
+	public static function getSuggested(string $from, string $to): \Collection {
+
+		$cCashflow = self::getWaiting($from, $to)->find(fn($eCashflow) => $eCashflow['declined'] === FALSE);
+
+		if($cCashflow->empty()) {
+			return $cCashflow;
+		}
+
+		$cSuggestion = Suggestion::model()
+			->select(['id', 'cashflow', 'invoice', 'invoicing', 'source', 'payment' => ['invoice']])
+			->whereStatus(Suggestion::WAITING)
+			->sort(['confidence' => SORT_DESC, 'weight' => SORT_DESC, 'cashflow' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		$documents = [];
+		$suggestionIds = [];
+
+		foreach($cSuggestion as $eSuggestion) {
+
+			$document = SuggestionLib::getDocumentKey($eSuggestion);
+			$cashflowId = $eSuggestion['cashflow']['id'];
+
+			if(isset($suggestionIds[$cashflowId]) or isset($documents[$document])) {
+				continue;
+			}
+
+			$documents[$document] = TRUE;
+			$suggestionIds[$cashflowId] = $eSuggestion['id'];
+
+		}
+
+		$cCashflow = $cCashflow->find(fn($eCashflow) => isset($suggestionIds[$eCashflow['id']]));
+
+		if($cCashflow->empty()) {
+			return $cCashflow;
+		}
+
+		$cSuggestion = Suggestion::model()
+			->select(Suggestion::getSelection())
+			->whereId('IN', array_intersect_key($suggestionIds, array_flip($cCashflow->getIds())))
+			->getCollection(index: 'cashflow');
+
+		foreach($cCashflow as $eCashflow) {
+			$eCashflow['eSuggestion'] = $cSuggestion[$eCashflow['id']];
+		}
+
+		return $cCashflow;
+
+	}
+
+	private static function classifyAll(\structure\Structure $eStructure, \Collection $cCashflow, array $history): \Collection {
+
+		if($cCashflow->empty()) {
+			return $cCashflow;
+		}
+
+		$cRegisterActive = \cash\RegisterLib::getActive();
+		$proofs = self::getProofs($cCashflow);
+		$invoices = self::getOpenInvoices($cCashflow, $proofs);
+		$cConfigurationHistory = \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
+
+		foreach($cCashflow as $eCashflow) {
+			self::classify($eStructure, $eCashflow, $cConfigurationHistory, $history, $cRegisterActive, $proofs[$eCashflow['id']], $invoices);
+		}
+
+		// L'import n'a pas de case à cocher : l'opération reste à attribuer, et son panneau pose la question. Lu en une fois,
+		// sur les seules opérations que l'import écrirait
+		foreach(\bank\WritingAlertLib::getBankLines($cCashflow->find(fn($eCashflow) => $eCashflow['reason'] === NULL)) as $writingAlert) {
+			$cCashflow[$writingAlert['eCashflow']['id']]['reason'] = self::REASON_BANK_LINE;
+		}
+
+		return $cCashflow;
+
+	}
+
+	/**
+	 * Les opérations de la période que l'import ne prend pas, et que la structure n'a pas écartées. `isAccountChoosable`
+	 * quand un compte choisi suffit à les importer ; les autres se traitent sur leur panneau. `proposal` ne reste que si
+	 * l'import l'écrirait, une fois acceptée. `importVat` est ce que la fenêtre propose comme taux de TVA (getImportVat()).
+	 * `eSuggestion` est la facture dont l'opération est peut-être le règlement,
+	 * vide sinon : le compte ne se choisit qu'une fois cette facture écartée.
+	 */
+	public static function getUnproposed(\structure\Structure $eStructure, string $from, string $to): \Collection {
+
+		$history = self::getHistory();
+
+		$cCashflow = self::getCandidates($eStructure, $from, $to, $history)->find(fn($eCashflow) => self::isProposed($eCashflow) === FALSE);
+
+		foreach($cCashflow as $eCashflow) {
+			$eCashflow['eSuggestion'] = new Suggestion();
+		}
+
+		$cCashflowSuggested = self::classifyAll($eStructure, self::getSuggested($from, $to), $history);
+
+		if($cCashflowSuggested->notEmpty()) {
+
+			$cSuggestion = $cCashflowSuggested->getColumnCollection('eSuggestion');
+
+			SuggestionLib::preparePaymentRecorded($cSuggestion);
+
+			foreach($cSuggestion as $eSuggestion) {
+				$eSuggestion['reconciliateAmount'] = ReconciliateLib::getSuggestionAmount($eSuggestion);
+			}
+
+			$cCashflow->mergeCollection($cCashflowSuggested, reindex: FALSE);
+			$cCashflow->sort(['date' => SORT_ASC, 'id' => SORT_ASC]);
+
+		}
+
+		if($cCashflow->empty()) {
+			return $cCashflow;
+		}
 
 		$cRegisterActive = \cash\RegisterLib::getActive();
 		$proofs = self::getProofs($cCashflow);
 		$invoices = self::getOpenInvoices($cCashflow, $proofs);
 
 		foreach($cCashflow as $eCashflow) {
-			self::classify($eStructure, $eCashflow, $history, $cRegisterActive, $proofs[$eCashflow['id']], $invoices);
+
+			$eCashflow['isAccountChoosable'] = (
+				($eCashflow['reason'] === NULL or in_array($eCashflow['reason'], self::WITHOUT_ACCOUNT, TRUE)) and
+				self::hasOtherReason($eStructure, $eCashflow, $proofs[$eCashflow['id']]) === FALSE
+			);
+
+			if(
+				$eCashflow['proposal'] !== NULL and
+				($eCashflow['isAccountChoosable'] === FALSE or self::getAccountRefusal($eStructure, $eCashflow, $eCashflow['proposal']['accountNumber'], $history, $cRegisterActive, $proofs[$eCashflow['id']], $invoices) !== NULL)
+			) {
+				$eCashflow['proposal'] = NULL;
+			}
+
+			$eCashflow['importVat'] = $eCashflow['isAccountChoosable'] ? self::getImportVat($eStructure, $eCashflow, $history, $proofs[$eCashflow['id']]) : NULL;
+
+		}
+
+		// Hors de classify(), comme dans getCandidates() : l'opération est peut-être déjà au journal, et son panneau pose la question
+		foreach(\bank\WritingAlertLib::getBankLines($cCashflow->find(fn($eCashflow) => $eCashflow['isAccountChoosable'])) as $writingAlert) {
+			$cCashflow[$writingAlert['eCashflow']['id']]['isAccountChoosable'] = FALSE;
+			$cCashflow[$writingAlert['eCashflow']['id']]['proposal'] = NULL;
 		}
 
 		return $cCashflow;
+
+	}
+
+	/**
+	 * Les taux de TVA entre lesquels choisir, et celui qui passe avant le taux du compte : le taux lu sur le justificatif,
+	 * alors le seul possible, sinon celui des opérations de même libellé. NULL sans TVA à la date de l'opération.
+	 *
+	 * @return array{rates: list<float>, rate: ?float}|null
+	 */
+	private static function getImportVat(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, array $history, \Collection $cProof): ?array {
+
+		if(self::getHasVat($eStructure, $eCashflow) !== TRUE) {
+			return NULL;
+		}
+
+		$rate = self::getProofRate($cProof);
+
+		if($rate !== NULL) {
+			return ['rates' => [$rate], 'rate' => $rate];
+		}
+
+		$rate = self::getHistoryVatRate($eCashflow, $history);
+
+		$rates = array_map(floatval(...), array_filter(\product\ProductSetting::getVatRates($eStructure), fn(int|float|null $vatRate) => $vatRate !== NULL));
+
+		if($rate !== NULL and in_array($rate, $rates, TRUE) === FALSE) {
+			$rates[] = $rate;
+		}
+
+		sort($rates);
+
+		return ['rates' => $rates, 'rate' => $rate];
+
+	}
+
+	// Ce qui retiendrait l'opération quel que soit son compte. Le taux du justificatif, lui, se juge avec le compte
+	private static function hasOtherReason(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \Collection $cProof): bool {
+
+		$eFinancialYear = self::getFinancialYear($eCashflow);
+
+		return (
+			$eFinancialYear->empty() or
+			self::getPanelReason($eStructure, $eCashflow, $eFinancialYear) !== NULL or
+			($cProof->notEmpty() and in_array(self::getProofReason($eStructure, $eCashflow, $cProof, []), [NULL, self::REASON_PROOF_VAT_RATE], TRUE) === FALSE)
+		);
+
+	}
+
+	/** Pourquoi l'import n'écrirait pas l'opération à ce compte, ou NULL quand il la prendrait. */
+	private static function getAccountRefusal(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, string $accountNumber, array $history, \Collection $cRegisterActive, \Collection $cProof, array $invoices): ?string {
+
+		$eCashflowChosen = clone $eCashflow;
+		$eCashflowChosen['declined'] = FALSE;
+		$eCashflowChosen['importAccountNumber'] = $accountNumber;
+
+		self::classify($eStructure, $eCashflowChosen, $eCashflow['cConfigurationHistory'], $history, $cRegisterActive, $cProof, $invoices);
+
+		return $eCashflowChosen['reason'];
+
+	}
+
+	private static function failAccountRefusal(\bank\Cashflow $eCashflow, ?string $reason): void {
+
+		if($reason === NULL) {
+			return;
+		}
+
+		\Fail::log('preaccounting\Cashflow::importAccountNumber.'.match($reason) {
+			self::REASON_ACCOUNT => 'notExists',
+			self::REASON_BREAKDOWN => 'breakdown',
+			// Un produit financier ou une subvention ne naît pas d'une facture
+			self::REASON_ACCRUAL_ACCOUNT => \account\AccountLabelLib::isFromClasses($eCashflow['importAccountNumber'], [(string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS, (string)\account\AccountSetting::ASSET_GENERAL_CLASS]) ? 'accrual' : 'check',
+			self::REASON_AUTO_LIQUIDATION => 'autoLiquidation',
+			default => 'check',
+		}, wrapper: 'importAccountNumber['.$eCashflow['id'].']');
+
+	}
+
+	/**
+	 * L'opération et ses écritures comme l'import les ferait à ce compte, sans rien enregistrer : l'aperçu d'un mois les
+	 * montre avant qu'il soit importé. `accountNumberChosen` est le compte que l'aperçu renverra pour l'enregistrer.
+	 */
+	public static function getWithAccount(\structure\Structure $eStructure, string $from, string $to, int $cashflowId, string $accountNumber): \bank\Cashflow {
+
+		$history = self::getHistory();
+
+		$fw = new \FailWatch();
+
+		$cCashflow = self::getCandidates($eStructure, $from, $to, $history)->find(fn($eCashflow) => $eCashflow['id'] === $cashflowId and $eCashflow['reason'] === NULL);
+
+		if($cCashflow->empty()) {
+			\Fail::log('preaccounting\Import::accountGone');
+		}
+
+		$fw->validate();
+
+		$eCashflow = $cCashflow->first();
+		$eCashflow['importVatRate'] = NULL;
+		$eCashflow->buildIndex(['importAccountNumber'], ['importAccountNumber' => [$cashflowId => $accountNumber]], $cashflowId);
+
+		$fw->validate();
+
+		$proofs = self::getProofs($cCashflow);
+		$invoices = self::getOpenInvoices($cCashflow, $proofs);
+
+		self::classify($eStructure, $eCashflow, $eCashflow['cConfigurationHistory'], $history, \cash\RegisterLib::getActive(), $proofs[$cashflowId], $invoices);
+		self::failAccountRefusal($eCashflow, $eCashflow['reason']);
+
+		$fw->validate();
+
+		self::prepareList($eStructure, $cCashflow, FALSE);
+
+		$eCashflow = $cCashflow->first();
+		$eCashflow['accountTargets'] = ImportAccountLib::getElementTargets($eStructure, $eCashflow, \invoicing\Invoicing::IN);
+		$eCashflow['accountNumberChosen'] = $eCashflow['importAccountNumber'];
+
+		return $eCashflow;
+
+	}
+
+	/**
+	 * Enregistre la fenêtre des opérations bancaires : celles qui ont reçu un compte seront importées à ce compte, les autres
+	 * sont écartées du mois. Une opération dont une facture est peut-être le règlement attend d'abord la réponse : rapprochée
+	 * si c'est le cas, traitée comme les autres sinon, et laissée telle quelle sans réponse. Un seul refus n'enregistre rien.
+	 *
+	 * @param \Collection $cCashflow Les opérations du mois encore sans compte (getUnproposed())
+	 * @param array $cashflowIds Celles que la fenêtre montrait
+	 * @param array $accountNumbers Les comptes choisis, par opération
+	 * @param array $accountQueries Le texte des champs de compte, par opération : sans compte choisi, il est refusé
+	 * @param array $vatRates Les taux de TVA choisis avec eux, par opération
+	 * @param array $suggestions Les réponses données, `reconciliate` ou `ignore`, par suggestion
+	 * @return array{cSuggestion: \Collection, reconciliated: int, hasAccount: bool} les factures à rapprocher et le nombre de celles qui l'ont été
+	 */
+	public static function saveAccounts(\structure\Structure $eStructure, \Collection $cCashflow, array $cashflowIds, array $accountNumbers, array $accountQueries, array $vatRates, array $suggestions): array {
+
+		$cashflowIds = array_map(intval(...), $cashflowIds);
+
+		// Une opération arrivée de la banque depuis l'ouverture de la fenêtre n'a été vue de personne : elle reste à traiter
+		$cCashflow = $cCashflow->find(fn($eCashflow) => in_array($eCashflow['id'], $cashflowIds, TRUE));
+
+		$accountNumbers = array_filter($accountNumbers, fn($accountNumber) => $accountNumber !== '');
+
+		$fw = new \FailWatch();
+
+		// Une opération sortie de la fenêtre depuis son ouverture a été attribuée, importée ou écartée ailleurs
+		foreach(array_keys($accountNumbers) as $cashflowId) {
+			if($cCashflow->offsetExists($cashflowId) === FALSE or $cCashflow[$cashflowId]['isAccountChoosable'] === FALSE) {
+				\Fail::log('bank\Cashflow::allocate.allocated');
+			}
+		}
+
+		$suggestions = array_filter($suggestions, fn($answer) => in_array($answer, ['reconciliate', 'ignore'], TRUE));
+		$cSuggestion = $cCashflow->find(fn($eCashflow) => $eCashflow['eSuggestion']->notEmpty())->getColumnCollection('eSuggestion');
+
+		// La facture a été rapprochée ou écartée depuis l'ouverture de la fenêtre
+		if(array_diff_key($suggestions, array_flip($cSuggestion->getIds())) !== []) {
+			\Fail::log('preaccounting\Suggestion::suggestions.check');
+		}
+
+		$fw->validate();
+
+		$cSuggestion = $cSuggestion->find(fn($eSuggestion) => ($suggestions[$eSuggestion['id']] ?? '') === 'reconciliate');
+
+		self::checkSuggestions($cSuggestion);
+
+		$cCashflow = $cCashflow->find(fn($eCashflow) => $eCashflow['eSuggestion']->empty() or ($suggestions[$eCashflow['eSuggestion']['id']] ?? '') === 'ignore');
+
+		$history = self::getHistory();
+		$cRegisterActive = \cash\RegisterLib::getActive();
+		$proofs = self::getProofs($cCashflow);
+		$invoices = self::getOpenInvoices($cCashflow, $proofs);
+
+		$accountNumbersBefore = [];
+
+		foreach($cCashflow as $eCashflow) {
+
+			$accountNumbersBefore[$eCashflow['id']] = $eCashflow['importAccountNumber'];
+			$eCashflow['declined'] = (array_key_exists($eCashflow['id'], $accountNumbers) === FALSE);
+			$eCashflow['importVatRate'] = NULL;
+
+			if($eCashflow['declined']) {
+
+				if(($accountQueries[$eCashflow['id']] ?? '') !== '') {
+					\Fail::log('preaccounting\Cashflow::importAccountNumber.empty', wrapper: 'importAccountNumber['.$eCashflow['id'].']');
+				}
+
+				$eCashflow['importAccountNumber'] = NULL;
+				continue;
+
+			}
+
+			$eCashflow->buildIndex(['importAccountNumber'], ['importAccountNumber' => $accountNumbers], $eCashflow['id']);
+
+			// Le champ du taux n'est pas envoyé quand l'opération n'en demande pas
+			if($eCashflow['importVat'] !== NULL and array_key_exists($eCashflow['id'], $vatRates)) {
+				$eCashflow->buildIndex(['importVatRate'], ['importVatRate' => $vatRates], $eCashflow['id']);
+			}
+
+			if($eCashflow['importAccountNumber'] === NULL) {
+				continue;
+			}
+
+			self::failAccountRefusal($eCashflow, self::getAccountRefusal($eStructure, $eCashflow, $eCashflow['importAccountNumber'], $history, $cRegisterActive, $proofs[$eCashflow['id']], $invoices));
+
+		}
+
+		$fw->validate();
+
+		\bank\Cashflow::model()->beginTransaction();
+
+		foreach($cCashflow as $eCashflow) {
+
+			$eCashflowLocked = \bank\Cashflow::model()
+				->select('status', 'declined', 'importAccountNumber')
+				->whereId($eCashflow['id'])
+				->option('for-update')
+				->get();
+
+			// Un autre geste a répondu pour l'opération depuis la lecture de la fenêtre : sa réponse reste
+			if($eCashflowLocked['status'] !== \bank\Cashflow::WAITING or $eCashflowLocked['declined'] or $eCashflowLocked['importAccountNumber'] !== $accountNumbersBefore[$eCashflow['id']]) {
+				continue;
+			}
+
+			\bank\CashflowLib::update($eCashflow, ['declined', 'importAccountNumber', 'importVatRate']);
+
+			// Un compte, ou l'opération laissée de côté, répond pour toutes les factures qui lui étaient proposées
+			if($eCashflow['eSuggestion']->notEmpty()) {
+				SuggestionLib::ignoreByCashflow($eCashflow);
+			}
+
+		}
+
+		$reconciliated = SuggestionLib::reconciliateCollection($cSuggestion);
+
+		\bank\Cashflow::model()->commit();
+
+		return [
+			'cSuggestion' => $cSuggestion,
+			'reconciliated' => $reconciliated,
+			'hasAccount' => $cCashflow->contains(fn($eCashflow) => $eCashflow['importAccountNumber'] !== NULL),
+		];
+
+	}
+
+	/** Ce qui retient un rapprochement, sous l'opération concernée. */
+	private static function checkSuggestions(\Collection $cSuggestion): void {
+
+		if($cSuggestion->empty()) {
+			return;
+		}
+
+		foreach($cSuggestion as $eSuggestion) {
+			if($eSuggestion->acceptReconciliate() === FALSE) {
+				\Fail::log('preaccounting\Suggestion::paymentMethod.'.($eSuggestion->isPurchase() ? 'purchase' : 'sale'), wrapper: 'suggestion['.$eSuggestion['id'].']');
+			}
+		}
+
+		$suggestions = [];
+
+		foreach($cSuggestion as $eSuggestion) {
+			$suggestions[$eSuggestion['cashflow']['id']] = $eSuggestion;
+		}
+
+		foreach(\bank\WritingAlertLib::getBankLines($cSuggestion->getColumnCollection('cashflow')) as $writingAlert) {
+			$eSuggestion = $suggestions[$writingAlert['eCashflow']['id']];
+			\Fail::log('preaccounting\Suggestion::bankLine', [$eSuggestion, $writingAlert['eOperation']], 'suggestion['.$eSuggestion['id'].']');
+		}
 
 	}
 
@@ -689,7 +1126,7 @@ class BankLib {
 			->select([
 				'cashflow',
 				'proof' => [
-					'reading', 'edited', 'direction', 'nature', 'number', 'amount', 'vatByRate', 'installments', 'currency', 'siren', 'vatNumber',
+					'reading', 'edited', 'direction', 'nature', 'number', 'amount', 'vatAutoLiquidation', 'vatByRate', 'installments', 'currency', 'siren', 'vatNumber', 'erasedAt',
 					'thirdParty' => \thirdParty\ThirdPartyElement::getSelection()
 				]
 			])
@@ -726,21 +1163,23 @@ class BankLib {
 	 * le panneau fait en plus d'écrire : demander un moyen de paiement, un traitement pour un justificatif
 	 * manquant, la fiche d'une immobilisation ou sa cession, et partager une échéance d'emprunt. Le justificatif
 	 * rattaché se juge après l'historique, qui seul désigne le compte (getProofReason()).
+	 *
+	 * Le panneau (`$isAllocate`) s'ouvre aussi sur une opération décochée ou sans son justificatif : ces deux raisons
+	 * n'arrêtent que l'import, et lui cacheraient celle de l'engagement qui arrête la charge directe.
+	 *
+	 * @param \Collection $cConfigurationHistory L'historique de la redevabilité de la TVA, lu une fois pour toutes les
+	 *                                          opérations : chacune le garde pour getHasVat()
 	 */
-	private static function classify(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, array $history, \Collection $cRegisterActive, \Collection $cProof, array $invoices): void {
+	private static function classify(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \Collection $cConfigurationHistory, array $history, \Collection $cRegisterActive, \Collection $cProof, array $invoices, bool $isAllocate = FALSE): void {
 
 		$eCashflow['proposal'] = NULL;
 		$eCashflow['reason'] = NULL;
+		$eCashflow['isVatDueUnknown'] = FALSE;
 		$eCashflow['installmentTaken'] = NULL;
 		$eCashflow['installmentRejected'] = FALSE;
+		$eCashflow['cConfigurationHistory'] = $cConfigurationHistory;
 
-		// La liste des exercices ouverts est gardée par structure : une page de plusieurs centaines d'opérations
-		// ne la relit pas à chacune
-		$eFinancialYear = \financialYear\FinancialYearLib::getOpenFinancialYears()->find(
-			fn($e) => $eCashflow['date'] >= $e['startDate'] and $eCashflow['date'] <= $e['endDate'],
-			limit: 1,
-			default: new \financialYear\FinancialYear()
-		);
+		$eFinancialYear = self::getFinancialYear($eCashflow);
 
 		$isAccrual = ($eFinancialYear->notEmpty() and $eFinancialYear->isAccrualEnabled());
 
@@ -765,15 +1204,20 @@ class BankLib {
 		}
 
 		$memo = self::normalizeMemo($eCashflow['memo']);
-		$historyMemo = $history[$memo] ?? ['count' => 0, 'accounts' => [], 'rates' => []];
+		$historyMemo = ($eCashflow['importAccountNumber'] === NULL) ?
+			($history[$memo] ?? ['count' => 0, 'accounts' => [], 'rates' => [], 'hasVatDue' => FALSE]) :
+			self::getChosenHistory($eStructure, $eCashflow, $eFinancialYear, $cProof, $history);
+
+		// Un justificatif rattaché dit lui-même si l'achat est autoliquidé
+		$eCashflow['isVatDueUnknown'] = ($cProof->empty() and self::isVatDueUnknown($eStructure, $eCashflow, $historyMemo, $eFinancialYear));
 
 		$reason = NULL;
 
-		if($eCashflow['declined']) {
+		if($eCashflow['declined'] and $isAllocate === FALSE) {
 			$reason = self::REASON_DECLINED;
 		} else if($settlement !== NULL) {
 			$reason = $settlement['reason'];
-		} else if($eCashflow['type'] === \bank\Cashflow::DEBIT and $eCashflow['proofStatus'] === \bank\Cashflow::MISSING) {
+		} else if($eCashflow['type'] === \bank\Cashflow::DEBIT and $eCashflow['proofStatus'] === \bank\Cashflow::MISSING and $isAllocate === FALSE) {
 			$reason = self::REASON_PROOF;
 		} else if($isAccrual and self::hasInvoiceProof($cProof)) {
 			// Sans facture ouverte à régler, une facture rattachée ferait de la charge directe un doublon de celle
@@ -790,6 +1234,9 @@ class BankLib {
 			$reason = self::REASON_PROOF_SCHEDULE_REJECTION;
 		} else if($isAccrual and self::hasInvoicedThirdParty($eCashflow, $cProof, $invoices)) {
 			$reason = self::REASON_THIRD_PARTY_INVOICE;
+		} else if($eCashflow['importAccountNumber'] !== NULL) {
+			// Un compte choisi répond à la place de l'historique, sauf sur la TVA due que l'import ne peut pas calculer
+			$reason = $eCashflow['isVatDueUnknown'] ? self::REASON_AUTO_LIQUIDATION : NULL;
 		} else if($memo === '') {
 			$reason = self::REASON_HISTORY;
 		} else if(count($historyMemo['accounts']) > 1 or array_key_exists('', $historyMemo['accounts'])) {
@@ -801,6 +1248,8 @@ class BankLib {
 		} else if(count($historyMemo['rates']) > 1 and $cProof->empty()) {
 			// Un justificatif rattaché tranche entre les taux de l'historique
 			$reason = self::REASON_RATES;
+		} else if($eCashflow['isVatDueUnknown']) {
+			$reason = self::REASON_AUTO_LIQUIDATION;
 		}
 
 		// Le compte que l'historique désigne, montré même quand une raison l'arrête : le panneau d'attribution le
@@ -832,7 +1281,7 @@ class BankLib {
 				$eCashflow['proposal']['eProof'] = $eProof;
 				$eCashflow['proposal']['eThirdParty'] = $eProof['thirdParty'];
 
-				if(\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eCashflow['date'])) {
+				if(self::getHasVat($eStructure, $eCashflow)) {
 					$eCashflow['proposal'] = self::getProofRates($eProof, $historyMemo['rates'])[0] + $eCashflow['proposal'];
 				}
 
@@ -865,20 +1314,140 @@ class BankLib {
 				$reason = self::REASON_REGISTER;
 			} else if(\account\SaleBreakdownLib::isRefusedForJournal($eCashflow['proposal']['eFinancialYear'], $eCashflow['proposal']['accountNumber'])) {
 				$reason = self::REASON_BREAKDOWN;
-			} else if($eCashflow['suggestedMethod']->empty()) {
-				$reason = self::REASON_METHOD;
-			} else if(
-				\loan\LoanSetting::isActive($eStructure) and
-				\loan\DueLib::getByCashflow($eCashflow, abs($eCashflow['amount']), $eCashflow['proposal']['eFinancialYear']) !== []
-			) {
-				// En dernier parce que c'est la seule garde qui lit la base : une échéance reconnue se partage entre
-				// capital, intérêts et assurance au panneau, quel que soit le compte que l'historique a retenu
-				$reason = self::REASON_LOAN;
+			} else {
+				$reason = self::getPanelReason($eStructure, $eCashflow, $eCashflow['proposal']['eFinancialYear']);
 			}
 
 		}
 
 		$eCashflow['reason'] = $reason;
+
+	}
+
+	// La liste des exercices ouverts est gardée par structure : une page de plusieurs centaines d'opérations ne la relit
+	// pas à chacune
+	private static function getFinancialYear(\bank\Cashflow $eCashflow): \financialYear\FinancialYear {
+
+		return \financialYear\FinancialYearLib::getOpenFinancialYears()->find(
+			fn($e) => $eCashflow['date'] >= $e['startDate'] and $eCashflow['date'] <= $e['endDate'],
+			limit: 1,
+			default: new \financialYear\FinancialYear()
+		);
+
+	}
+
+	/** Ce que seul le panneau d'attribution sait demander, quel que soit le compte. */
+	private static function getPanelReason(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear): ?string {
+
+		if($eCashflow['suggestedMethod']->empty()) {
+			return self::REASON_METHOD;
+		}
+
+		// En dernier parce que c'est la seule garde qui lit la base : une échéance reconnue se partage entre
+		// capital, intérêts et assurance au panneau, quel que soit le compte retenu
+		if(
+			\loan\LoanSetting::isActive($eStructure) and
+			\loan\DueLib::getByCashflow($eCashflow, abs($eCashflow['amount']), $eFinancialYear) !== []
+		) {
+			return self::REASON_LOAN;
+		}
+
+		return NULL;
+
+	}
+
+	/**
+	 * Le compte choisi avant l'import, au format de l'historique d'un libellé dont il prend la place : aucune opération
+	 * ne l'a encore utilisé, et un seul taux. Le taux lu sur le justificatif vaut mieux que celui du compte, quand la règle
+	 * de TVA du compte en admet un ; sans justificatif, le taux choisi avec le compte l'emporte.
+	 *
+	 * @return array{count: int, accounts: array<string, int>, rates: array<string, array{vatRate: float, vatRule: ?string}>}
+	 */
+	private static function getChosenHistory(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear, \Collection $cProof, array $history): array {
+
+		$accountNumber = $eCashflow['importAccountNumber'];
+		$eAccount = $eFinancialYear->empty() ? new \account\Account() : \account\AccountLib::askByClass($accountNumber, $eFinancialYear);
+
+		[$vatRate, $vatRule] = $eAccount->empty() ? [0.0, NULL] : self::getChosenVat($eStructure, $eCashflow, $eAccount, $eFinancialYear, $history);
+
+		$vatRateProof = self::getProofRate($cProof);
+		$isTaxFree = FALSE;
+
+		if($vatRateProof !== NULL) {
+
+			if($vatRule !== NULL and $vatRule !== \journal\Operation::VAT_AUTO_LIQUIDATION and self::isWithoutVat($vatRule) === FALSE) {
+				$vatRate = $vatRateProof;
+			}
+
+		} else if($vatRule !== NULL and $eCashflow['importVatRate'] !== NULL) {
+
+			// Le fournisseur n'a pas facturé la TVA, que la structure doit : sans taux, elle ne serait pas déclarée
+			$isTaxFree = ($vatRule === \journal\Operation::VAT_AUTO_LIQUIDATION and $eCashflow['importVatRate'] === 0.0);
+
+			if($isTaxFree) {
+				$vatRule = \journal\Operation::VAT_STD_DEDUCTIBLE;
+			}
+
+			// Un compte sans TVA d'habitude, comme une assurance, en reçoit une quand la structure a choisi un taux
+			if($eCashflow['importVatRate'] > 0.0 and self::isWithoutVat($vatRule)) {
+				$vatRule = self::getVatRuleWithVat($accountNumber);
+			}
+
+			if($vatRule !== NULL and self::isWithoutVat($vatRule) === FALSE) {
+				$vatRate = $eCashflow['importVatRate'];
+			}
+
+		}
+
+		return [
+			'count' => 0,
+			'accounts' => [$accountNumber => 0],
+			'rates' => ['chosen' => ['vatRate' => $vatRate, 'vatRule' => $vatRule]],
+			'hasVatDue' => ($isTaxFree or (($history[self::normalizeMemo($eCashflow['memo'])]['hasVatDue'] ?? FALSE) and self::isPurchaseAccount($accountNumber))),
+		];
+
+	}
+
+	/** Le taux du justificatif rattaché, quand il est seul et n'en a qu'un. */
+	private static function getProofRate(\Collection $cProof): ?float {
+
+		if($cProof->count() !== 1 or $cProof->first()['vatByRate'] === NULL or count($cProof->first()['vatByRate']) !== 1) {
+			return NULL;
+		}
+
+		return (float)first($cProof->first()['vatByRate'])['rate'];
+
+	}
+
+	/** La règle d'une TVA choisie sur un compte qui n'en a pas d'habitude. Seuls un achat et une vente en ont une. */
+	private static function getVatRuleWithVat(string $accountNumber): ?string {
+
+		if(\account\AccountLabelLib::isFromClass($accountNumber, (string)\account\AccountSetting::PRODUCT_ACCOUNT_CLASS)) {
+			return \journal\Operation::VAT_STD_COLLECTED;
+		}
+
+		return self::isPurchaseAccount($accountNumber) ? \journal\Operation::VAT_STD_DEDUCTIBLE : NULL;
+
+	}
+
+	/**
+	 * L'historique du libellé contient de la TVA due que l'import ne peut pas calculer : en franchise, ou quand la TVA ne
+	 * se déduit qu'en partie, la charge la comprend et aucune ligne n'en garde le taux. Le livre des recettes en franchise
+	 * n'inscrit que le montant payé.
+	 *
+	 * @param array{rates: array<array{vatRule: ?string}>, hasVatDue: bool} $historyMemo
+	 */
+	private static function isVatDueUnknown(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, array $historyMemo, \financialYear\FinancialYear $eFinancialYear): bool {
+
+		if($historyMemo['hasVatDue'] === FALSE) {
+			return FALSE;
+		}
+
+		if(self::getHasVat($eStructure, $eCashflow)) {
+			return array_column($historyMemo['rates'], 'vatRule') !== [\journal\Operation::VAT_AUTO_LIQUIDATION];
+		}
+
+		return $eFinancialYear->isCashReceipts() === FALSE;
 
 	}
 
@@ -1059,9 +1628,12 @@ class BankLib {
 	 * sauf les à-nouveaux : une ouverture reporte toutes les factures ouvertes sous un seul `hash`, une par
 	 * ligne.
 	 *
-	 * Celle dont la pièce est `$document` passe avant les autres, quel que soit son montant, et porte
-	 * `isDocument` : c'est la même facture, peut-être saisie autrement. Une autre, du seul montant, n'est
-	 * qu'un doute, qu'il revient à l'utilisateur de lever.
+	 * Celle dont la pièce est `$document`, à la casse près, passe avant les autres, quel que soit son montant, et porte
+	 * `isDocument` : c'est la même facture, peut-être saisie autrement. Elle se cherche aussi dans un groupe de
+	 * lettrage partiel (`LetteringLib::isPartial()`), qu'un premier règlement laisse ouvert : le solde payé sous le
+	 * même numéro est encore la même facture. Une autre, du seul montant, n'est qu'un doute, qu'il revient à
+	 * l'utilisateur de lever, et ne se cherche que hors lettrage : ce qui reste dû sur un groupe partiel n'est pas
+	 * le montant de sa facture (limite admise le 2026-12-20).
 	 *
 	 * @param string $type le sens de la dette : crédit pour une facture, débit pour un avoir
 	 * @param bool $lock lecture verrouillante, dans la transaction qui écrit la facture
@@ -1077,10 +1649,9 @@ class BankLib {
 		$eThirdParty->expects(['supplierAccountNumber']);
 
 		$mOperation = \journal\ThirdPartyBalanceLib::applySupplierLines(\journal\Operation::model(), $eThirdParty, [], $cFinancialYear)
-			->select(['id', 'hash', 'date', 'document', 'amount', 'financialYear', 'isOpening'])
+			->select(['id', 'hash', 'date', 'document', 'type', 'amount', 'financialYear', 'isOpening', 'lettering'])
 			->whereType($type)
 			->whereLetteredAt(NULL)
-			->whereLettering(NULL)
 			->sort(['date' => SORT_DESC, 'id' => SORT_DESC]);
 
 		if($lock) {
@@ -1093,8 +1664,9 @@ class BankLib {
 
 			$key = $eOperation['isOpening'] ? 'opening-'.$eOperation['id'] : $eOperation['hash'];
 
-			$invoices[$key] ??= ['eOperation' => $eOperation, 'cents' => 0];
+			$invoices[$key] ??= ['eOperation' => $eOperation, 'cents' => 0, 'isLettered' => FALSE];
 			$invoices[$key]['cents'] += self::getCents($eOperation['amount']);
+			$invoices[$key]['isLettered'] = ($invoices[$key]['isLettered'] or $eOperation['lettering'] !== NULL);
 
 		}
 
@@ -1103,12 +1675,13 @@ class BankLib {
 
 		foreach($invoices as $invoice) {
 
-			if($document !== NULL and $invoice['eOperation']['document'] === $document) {
+			// Une pièce se recopie d'une saisie à l'autre sans souci de la casse : F-2 et f-2 sont la même facture
+			if($document !== NULL and $invoice['eOperation']['document'] !== NULL and mb_strtolower($invoice['eOperation']['document']) === mb_strtolower($document)) {
 				$invoice['eOperation']['isDocument'] = TRUE;
 				return $invoice['eOperation'];
 			}
 
-			if($invoice['cents'] === $cents and $eOperationAmount->empty()) {
+			if($invoice['isLettered'] === FALSE and $invoice['cents'] === $cents and $eOperationAmount->empty()) {
 				$eOperationAmount = $invoice['eOperation'];
 				$eOperationAmount['isDocument'] = FALSE;
 			}
@@ -1141,7 +1714,7 @@ class BankLib {
 	 * l'opération, en euros, avec un tiers reconnu qui est celui de l'opération quand elle en a un, au même TTC
 	 * au centime près, et sur un seul taux dont la base et la TVA font ce TTC. Pour une structure redevable de
 	 * la TVA, ce taux doit être l'un de ceux de l'historique ; sinon l'écriture porte le TTC et le taux ne se
-	 * compare à rien.
+	 * compare à rien. Une pièce autoliquidée reste à attribuer, sauf au livre des recettes en franchise.
 	 *
 	 * @param array<string, array{vatRate: float, vatRule: ?string}> $rates les taux de l'historique du libellé
 	 */
@@ -1201,7 +1774,17 @@ class BankLib {
 			return self::REASON_PROOF_AMOUNT;
 		}
 
-		$hasVat = \structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eCashflow['date']);
+		$hasVat = self::getHasVat($eStructure, $eCashflow);
+
+		// La structure doit la TVA d'une pièce autoliquidée, même en franchise, et le panneau d'attribution la calcule depuis
+		// la pièce. Au livre des recettes en franchise, il n'inscrit que le montant payé, comme l'import. Les textes sont
+		// cités par `proof\WritingLib::getOperationsAutoLiquidation()`
+		if(
+			$eProof->isAutoLiquidated() and
+			($hasVat or $eCashflow['proposal']['eFinancialYear']->isCashReceipts() === FALSE)
+		) {
+			return self::REASON_PROOF_AUTO_LIQUIDATION;
+		}
 
 		// Sans TVA à la date de l'opération, tout le TTC va au compte : le TTC lu, égal à celui de l'opération,
 		// confirme seul, comme le ticket d'un fournisseur en franchise
@@ -1250,7 +1833,7 @@ class BankLib {
 
 	/**
 	 * Les taux de l'historique égaux à celui du justificatif. Un seul désigne la règle de TVA à écrire ; deux
-	 * règles pour le même taux sont un doute.
+	 * règles pour le même taux sont un doute. L'autoliquidation n'est pas la règle d'un justificatif qui facture sa TVA.
 	 *
 	 * @param array<string, array{vatRate: float, vatRule: ?string}> $rates
 	 * @return list<array{vatRate: float, vatRule: ?string}>
@@ -1259,7 +1842,7 @@ class BankLib {
 
 		$rate = first($eProof['vatByRate']);
 
-		return array_values(array_filter($rates, fn(array $rateHistory) => self::getCents($rateHistory['vatRate']) === self::getCents($rate['rate'])));
+		return array_values(array_filter($rates, fn(array $rateHistory) => $rateHistory['vatRule'] !== \journal\Operation::VAT_AUTO_LIQUIDATION and self::getCents($rateHistory['vatRate']) === self::getCents($rate['rate'])));
 
 	}
 
@@ -1285,7 +1868,7 @@ class BankLib {
 
 		// Sans justificatif : le panneau reprend lui-même ceux de l'opération (proof\WritingLib::prepareCashflow()),
 		// et seule la facture rattachée, qui arrête la liste à l'engagement, est relue ici
-		self::classify($eStructure, $eCashflow, self::getHistory(), \cash\RegisterLib::getActive(), new \Collection(), $invoices);
+		self::classify($eStructure, $eCashflow, \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat'), self::getHistory(), \cash\RegisterLib::getActive(), new \Collection(), $invoices, isAllocate: TRUE);
 
 		if($eCashflow['reason'] === self::REASON_PROOF_SCHEDULE_REJECTION) {
 			return self::getRejectionOperations($eCashflow, $invoices['installmentRejection'][$eCashflow['id']], $amount, $eFinancialYear);
@@ -1293,7 +1876,9 @@ class BankLib {
 
 		if(
 			$eCashflow['proposal'] === NULL or
-			self::getChargeRefusalClassified($eCashflow, $eFinancialYear, $proofs[$eCashflow['id']]) !== NULL
+			// Le compte seul, sur le montant payé, présenterait une charge sans la TVA due, sur une opération désactivée aussi
+			$eCashflow['isVatDueUnknown'] or
+			self::getChargeRefusalClassified($eCashflow, $eFinancialYear, $proofs[$eCashflow['id']], $eCashflow['proposal']['accountNumber']) !== NULL
 		) {
 			return new \Collection();
 		}
@@ -1305,7 +1890,7 @@ class BankLib {
 		}
 
 		[$vatRate, $vatRule] = self::getVat($eStructure, $eCashflow);
-		$base = round($amount / (1 + $vatRate / 100), 2);
+		[$base, $vatAmount] = self::splitAmount($amount, $vatRate, $vatRule);
 
 		return new \Collection([
 			new \journal\Operation([
@@ -1322,11 +1907,90 @@ class BankLib {
 				'financialYear' => $eFinancialYear,
 				'thirdParty' => $eCashflow['suggestedThirdParty'],
 				'vatRate' => $vatRate,
-				'vatAmount' => round($amount - $base, 2),
+				'vatAmount' => $vatAmount,
 				'vatKept' => \journal\Operation::VAT_KEPT_RATE,
 				'vatRule' => $vatRule,
 			])
 		]);
+
+	}
+
+	/**
+	 * Le taux et la règle de TVA d'un compte choisi à la place de celui de l'historique. La facture seule dit la taxe (CGI 271, II, 1, a), et le taux des opérations de même
+	 * libellé, donc souvent du même fournisseur, l'approche mieux que celui du compte : il reste quand il est seul. Le
+	 * compte donne la règle, sauf pour un achat à un fournisseur en autoliquidation, dont la somme payée ne contient
+	 * aucune TVA (CGI 283, 2).
+	 *
+	 * @return array{0: float, 1: ?string}
+	 */
+	private static function getChosenVat(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \account\Account $eAccount, \financialYear\FinancialYear $eFinancialYear, array $history): array {
+
+		if(\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eCashflow['date']) === FALSE) {
+			return [0.0, NULL];
+		}
+
+		$vatRule = \account\AccountLib::getVatRule($eStructure, $eAccount, $eFinancialYear, $eCashflow['date']);
+
+		// Sans règle proposée (emprunt, associé, cession), le taux de l'historique découperait une TVA que rien n'annonce
+		if($vatRule === NULL or self::isWithoutVat($vatRule)) {
+			return [0.0, $vatRule];
+		}
+
+		$rates = $history[self::normalizeMemo($eCashflow['memo'])]['rates'] ?? [];
+		$vatRate = self::getHistoryVatRate($eCashflow, $history);
+
+		// Avant le nombre de taux : à plusieurs taux, la somme payée ne contient toujours aucune TVA
+		if(
+			array_unique(array_column($rates, 'vatRule')) === [\journal\Operation::VAT_AUTO_LIQUIDATION] and
+			self::isPurchaseAccount($eAccount['class'])
+		) {
+			$vatRule = \journal\Operation::VAT_AUTO_LIQUIDATION;
+		}
+
+		if($vatRate === NULL) {
+			return [\journal\PatternLine::getAccountVatRate($eAccount['class']) ?? 0.0, $vatRule];
+		}
+
+		return [$vatRate, $vatRule];
+
+	}
+
+	/** Le taux des opérations de même libellé, quand elles n'en ont qu'un. */
+	private static function getHistoryVatRate(\bank\Cashflow $eCashflow, array $history): ?float {
+
+		$rates = $history[self::normalizeMemo($eCashflow['memo'])]['rates'] ?? [];
+
+		if(count(array_unique(array_map(fn(array $rate) => self::getCents($rate['vatRate']), $rates))) !== 1) {
+			return NULL;
+		}
+
+		return first($rates)['vatRate'];
+
+	}
+
+	private static function isPurchaseAccount(string $accountNumber): bool {
+		return \account\AccountLabelLib::isFromClasses($accountNumber, [(string)\account\AccountSetting::CHARGE_ACCOUNT_CLASS, (string)\account\AccountSetting::ASSET_GENERAL_CLASS]);
+	}
+
+	private static function isWithoutVat(?string $vatRule): bool {
+		return in_array($vatRule, [\journal\Operation::VAT_0, \journal\Operation::VAT_HC, \journal\Operation::VAT_HCA], TRUE);
+	}
+
+	/**
+	 * Le hors taxes et la TVA d'une somme payée. En autoliquidation, le fournisseur n'a pas facturé la TVA : la somme
+	 * est le hors taxes, et la TVA s'y ajoute.
+	 *
+	 * @return array{0: float, 1: float}
+	 */
+	private static function splitAmount(float $amount, float $vatRate, ?string $vatRule): array {
+
+		if($vatRule === \journal\Operation::VAT_AUTO_LIQUIDATION) {
+			return [$amount, round($amount * $vatRate / 100, 2)];
+		}
+
+		$amountExcludingVat = round($amount / (1 + $vatRate / 100), 2);
+
+		return [$amountExcludingVat, round($amount - $amountExcludingVat, 2)];
 
 	}
 
@@ -1385,20 +2049,43 @@ class BankLib {
 		$cCashflow = new \Collection([$eCashflow['id'] => $eCashflow]);
 		$proofs = self::getProofs($cCashflow);
 
-		self::classify($eStructure, $eCashflow, self::getHistory(), \cash\RegisterLib::getActive(), $proofs[$eCashflow['id']], self::getOpenInvoices($cCashflow, $proofs));
+		self::classify($eStructure, $eCashflow, \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat'), self::getHistory(), \cash\RegisterLib::getActive(), $proofs[$eCashflow['id']], self::getOpenInvoices($cCashflow, $proofs), isAllocate: TRUE);
 
 		return self::getChargeRefusalClassified($eCashflow, $eFinancialYear, $proofs[$eCashflow['id']]);
 
 	}
 
-	private static function getChargeRefusalClassified(\bank\Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear, \Collection $cProof): ?string {
+	private static function getChargeRefusalClassified(\bank\Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear, \Collection $cProof, ?string $accountNumber = NULL): ?string {
 
 		if($eCashflow['proposal'] !== NULL and $eCashflow['proposal']['eOperationInvoice']->notEmpty()) {
 			return self::REASON_SETTLEMENT;
-		} else if(in_array($eCashflow['reason'], self::ACCRUAL, TRUE)) {
+		} else if(in_array($eCashflow['reason'], self::ACCRUAL, TRUE) and $eCashflow['reason'] !== self::REASON_ACCRUAL_ACCOUNT) {
 			return $eCashflow['reason'];
 		} else if($eFinancialYear->isAccrualEnabled() and self::hasInvoiceProof($cProof)) {
 			return self::REASON_PROOF_INVOICE;
+		}
+
+		// Un justificatif rattaché donne lui-même l'écriture : le compte de l'historique n'y entre que s'il confirme la ligne
+		if($cProof->empty() or $eCashflow['reason'] === self::REASON_ACCRUAL_ACCOUNT) {
+			$accountNumber ??= $eCashflow['proposal']['accountNumber'] ?? NULL;
+		}
+
+		if($accountNumber === NULL or $eFinancialYear->isAccrualEnabled() === FALSE) {
+			return NULL;
+		}
+
+		// L'import n'écrit seul que des charges. Au panneau, un produit n'est refusé que s'il naît avant son encaissement :
+		// un produit financier passe
+		if(\account\AccountLabelLib::isFromClasses($accountNumber, [(string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS, (string)\account\AccountSetting::ASSET_GENERAL_CLASS])) {
+			return self::REASON_ACCRUAL_ACCOUNT;
+		} else if(\asset\AssetLib::isDisposalProduct($accountNumber)) {
+			return self::REASON_ACCRUAL_DISPOSAL;
+		} else if(
+			$eCashflow['type'] === \bank\Cashflow::CREDIT and
+			\account\AccountLabelLib::isFromClasses($accountNumber, [(string)\account\AccountSetting::PRODUCT_SUBVENTION_ACCOUNT_CLASS, \account\AccountSetting::GRANT_ASSET_CLASS]) and
+			\journal\ThirdPartyBalanceLib::getGrantReceivable($eCashflow['date']) > 0.0
+		) {
+			return self::REASON_ACCRUAL_GRANT;
 		} else {
 			return NULL;
 		}
@@ -1416,7 +2103,7 @@ class BankLib {
 		$cCashflow = new \Collection([$eCashflow['id'] => $eCashflow]);
 		$proofs = self::getProofs($cCashflow);
 
-		self::classify($eStructure, $eCashflow, self::getHistory(), \cash\RegisterLib::getActive(), $proofs[$eCashflow['id']], self::getOpenInvoices($cCashflow, $proofs));
+		self::classify($eStructure, $eCashflow, \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat'), self::getHistory(), \cash\RegisterLib::getActive(), $proofs[$eCashflow['id']], self::getOpenInvoices($cCashflow, $proofs));
 
 		if($eCashflow['proposal'] === NULL or $eCashflow['proposal']['eProof']->empty()) {
 			return;
@@ -1452,10 +2139,11 @@ class BankLib {
 			$eCashflow['isDeclinable'] = $isDeclinable;
 			$eCashflow['ignoredReason'] = NULL;
 
-			// Décochée, une opération n'a passé que la première garde : son compte peut manquer au plan
+			// Décochée, une opération n'a passé que la première garde : son compte peut manquer au plan, ou sa TVA due être inconnue
 			$hasAccount = (
 				$eCashflow['proposal'] !== NULL and
-				$eCashflow['proposal']['eAccount']->notEmpty()
+				$eCashflow['proposal']['eAccount']->notEmpty() and
+				$eCashflow['isVatDueUnknown'] === FALSE
 			);
 
 			$eCashflow['operations'] = self::getEntries($eStructure, $eCashflow, $hasAccount);
@@ -1518,7 +2206,7 @@ class BankLib {
 		};
 
 		$hasVatAccount = (
-			\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eCashflow['date']) and
+			self::getHasVat($eStructure, $eCashflow) and
 			$vatClass !== NULL and
 			($vatValue !== 0.0 or $eAccount['vatRate'] === 0.0)
 		);
@@ -1564,18 +2252,14 @@ class BankLib {
 	private static function getAmounts(\structure\Structure $eStructure, \bank\Cashflow $eCashflow): array {
 
 		$amount = abs($eCashflow['amount']);
-		$hasVat = \structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eCashflow['date']);
+		$hasVat = self::getHasVat($eStructure, $eCashflow);
 
 		if($hasVat and $eCashflow['proposal']['eProof']->notEmpty()) {
 			$rate = first($eCashflow['proposal']['eProof']['vatByRate']);
 			return [abs($rate['base']), abs($rate['amount'])];
 		}
 
-		[$vatRate] = self::getVat($eStructure, $eCashflow);
-
-		$amountExcludingVat = round($amount / (1 + $vatRate / 100), 2);
-
-		return [$amountExcludingVat, round($amount - $amountExcludingVat, 2)];
+		return self::splitAmount($amount, ...self::getVat($eStructure, $eCashflow));
 
 	}
 
@@ -1585,12 +2269,19 @@ class BankLib {
 	 */
 	private static function getVat(\structure\Structure $eStructure, \bank\Cashflow $eCashflow): array {
 
-		if(\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $eCashflow['date'])) {
+		if(self::getHasVat($eStructure, $eCashflow)) {
 			return [$eCashflow['proposal']['vatRate'], $eCashflow['proposal']['vatRule']];
 		} else {
 			return [0.0, NULL];
 		}
 
+	}
+
+	/**
+	 * La redevabilité de la TVA à la date de l'opération, dans l'historique que classify() lui a donné.
+	 */
+	private static function getHasVat(\structure\Structure $eStructure, \bank\Cashflow $eCashflow): ?bool {
+		return \structure\ConfigurationLib::getHasVatByHistory($eStructure, $eCashflow['cConfigurationHistory'], [$eCashflow['date']])[$eCashflow['date']];
 	}
 
 	/**
@@ -1605,8 +2296,8 @@ class BankLib {
 	}
 
 	/**
-	 * Une opération que l'import écrirait, activée ou désactivée : une désactivée a passé toutes les gardes de
-	 * classify() avant la sienne, c'est elle qu'on réactive.
+	 * Une opération que l'import écrirait, activée ou désactivée. Une désactivée s'arrête à la première garde de
+	 * classify().
 	 */
 	public static function isProposed(\bank\Cashflow $eCashflow): bool {
 
@@ -1628,11 +2319,12 @@ class BankLib {
 
 	/**
 	 * Par mois de la période : les opérations prêtes, celles que la liste montre désactivées, celles qu'elle ne
-	 * montre pas (isProposed()), et celles que cet import a déjà écrites. Une opération attribuée à la main sort
-	 * de la source sans y compter. Les non proposées sont aussi données par leurs identifiants, auxquels la carte
+	 * montre pas (isProposed()), celles dont une facture est peut-être le règlement, et celles que cet import a déjà
+	 * écrites. Une opération attribuée à la main sort
+	 * de la source sans y compter. Les non proposées sont aussi données par leurs identifiants, auxquels la synthèse
 	 * du mois renvoie.
 	 *
-	 * @return array<string, array{ready: int, declined: int, unproposed: int, unproposedIds: int[], imported: int}>
+	 * @return array<string, array{ready: int, declined: int, unproposed: int, unproposedIds: int[], suggested: int, imported: int}>
 	 */
 	public static function countByMonth(\structure\Structure $eStructure, string $from, string $to): array {
 
@@ -1643,7 +2335,7 @@ class BankLib {
 		foreach($cCashflow as $eCashflow) {
 
 			$month = substr($eCashflow['date'], 0, 7);
-			$counts[$month] ??= ['ready' => 0, 'declined' => 0, 'unproposed' => 0, 'unproposedIds' => [], 'imported' => 0];
+			$counts[$month] ??= self::COUNT_EMPTY;
 
 			if($eCashflow['reason'] === NULL) {
 				$counts[$month]['ready']++;
@@ -1656,8 +2348,16 @@ class BankLib {
 
 		}
 
+		foreach(self::getSuggested($from, $to) as $eCashflow) {
+
+			$month = substr($eCashflow['date'], 0, 7);
+			$counts[$month] ??= self::COUNT_EMPTY;
+			$counts[$month]['suggested']++;
+
+		}
+
 		$cCashflowImported = \bank\Cashflow::model()
-			->select(['id', 'date'])
+			->select(['id', 'date', 'account'])
 			->whereStatus(\bank\Cashflow::ALLOCATED)
 			->whereDate('BETWEEN', new \Sql(\bank\Cashflow::model()->format($from).' AND '.\bank\Cashflow::model()->format($to)))
 			->where(
@@ -1666,12 +2366,13 @@ class BankLib {
 					->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_BANK_HISTORY)
 					->existsSql()
 			)
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
 
 		foreach($cCashflowImported as $eCashflow) {
 
 			$month = substr($eCashflow['date'], 0, 7);
-			$counts[$month] ??= ['ready' => 0, 'declined' => 0, 'unproposed' => 0, 'unproposedIds' => [], 'imported' => 0];
+			$counts[$month] ??= self::COUNT_EMPTY;
 			$counts[$month]['imported']++;
 
 		}
@@ -1725,13 +2426,18 @@ class BankLib {
 		// Les candidates sont lues hors de la transaction : deux imports du même mois, ou un import et le panneau,
 		// les prendraient tous deux, et seule la relecture sous verrou voit l'écriture de l'autre
 		$eCashflowLocked = \bank\Cashflow::model()
-			->select('status', 'declined')
+			->select('status', 'declined', 'importAccountNumber', 'importVatRate')
 			->whereId($eCashflow['id'])
 			->option('for-update')
 			->get();
 
 		// Rien n'est écrit : commit() dépile seulement, là où rollBack() emporterait la transaction d'un appelant
-		if($eCashflowLocked['status'] !== \bank\Cashflow::WAITING or $eCashflowLocked['declined']) {
+		if(
+			$eCashflowLocked['status'] !== \bank\Cashflow::WAITING or
+			$eCashflowLocked['declined'] or
+			$eCashflowLocked['importAccountNumber'] !== $eCashflow['importAccountNumber'] or
+			$eCashflowLocked['importVatRate'] !== $eCashflow['importVatRate']
+		) {
 			\journal\Operation::model()->commit();
 			return FALSE;
 		}
@@ -1739,7 +2445,7 @@ class BankLib {
 		if($eOperationInvoice->notEmpty()) {
 
 			try {
-				$cOperation = self::createSettlement($eStructure, $eCashflow, $eOperationInvoice, $eOperationInvoice['invoiceHash'], $proposal['eFinancialYear'], \journal\JournalSetting::HASH_LETTER_BANK_HISTORY);
+				$cOperation = self::createSettlement($eStructure, $eCashflow, $eOperationInvoice, $eOperationInvoice['invoiceHash'], $proposal['eFinancialYear'], \journal\JournalSetting::HASH_LETTER_BANK_HISTORY, $eCashflow['cConfigurationHistory']);
 			} catch(\FailAction) {
 				// prepareOperations() valide ses lignes une à une et lève sur la première refusée : l'échec reste posé
 				$cOperation = new \Collection();
@@ -1775,7 +2481,7 @@ class BankLib {
 			];
 
 			try {
-				$cOperation = \journal\OperationLib::prepareOperations($eStructure, $input, eCashflow: $eCashflow, hashLetter: \journal\JournalSetting::HASH_LETTER_BANK_HISTORY);
+				$cOperation = \journal\OperationLib::prepareOperations($eStructure, $input, eCashflow: $eCashflow, hashLetter: \journal\JournalSetting::HASH_LETTER_BANK_HISTORY, cConfigurationHistory: $eCashflow['cConfigurationHistory']);
 			} catch(\FailAction) {
 				$cOperation = new \Collection();
 			}
@@ -1803,7 +2509,7 @@ class BankLib {
 	 * être réglée entre-temps, et le lettrage ne rapprocherait plus le règlement d'elle. `$hashInvoice` est le
 	 * groupe à lettrer, celui d'origine pour un à-nouveau.
 	 */
-	public static function createSettlement(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \journal\Operation $eOperationInvoice, string $hashInvoice, \financialYear\FinancialYear $eFinancialYear, string $hashLetter): \Collection {
+	public static function createSettlement(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \journal\Operation $eOperationInvoice, string $hashInvoice, \financialYear\FinancialYear $eFinancialYear, string $hashLetter, ?\Collection $cConfigurationHistory = NULL): \Collection {
 
 		$eOperationInvoiceLocked = \journal\Operation::model()
 			->select('amount', 'type', 'thirdParty', 'accountNumber', 'accountLabel', 'document')
@@ -1841,10 +2547,11 @@ class BankLib {
 			'vatRule' => [NULL],
 		];
 
-		$cOperation = \journal\OperationLib::prepareOperations($eStructure, $input, eCashflow: $eCashflow, hashLetter: $hashLetter);
+		$cOperation = \journal\OperationLib::prepareOperations($eStructure, $input, eCashflow: $eCashflow, hashLetter: $hashLetter, cConfigurationHistory: $cConfigurationHistory);
 
 		if($cOperation->notEmpty()) {
 			\journal\LetteringLib::letterSettled($eFinancialYear, [$hashInvoice, $cOperation->first()['hash']]);
+			\vat\SettlementLib::writeFlip($cOperation->first()['hash'], $hashInvoice);
 		}
 
 		return $cOperation;

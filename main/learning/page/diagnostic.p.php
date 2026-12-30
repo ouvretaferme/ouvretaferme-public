@@ -40,6 +40,7 @@ $start = function($data) {
 	if(
 		$data->eStructureCommunity->empty() or
 		$data->eStructureCommunity->isNetwork() === FALSE or
+		$data->eStructureCommunity->active() === FALSE or
 		$data->eStructureCommunity->acceptLearning() === FALSE
 	) {
 		throw learningDiagnosticNotFound($data);
@@ -161,7 +162,9 @@ new Page($start)
 
 		\learning\DiagnosticLib::fill($data->e);
 		$data->eCourse = $data->cCourse[$data->e->getLevel()];
-		$data->cDate = \learning\DateLib::getPublicByCourse($data->eCourse);
+		// Une date dont les inscriptions sont en pause, par elle-même ou par sa formation, n'est pas proposée : le
+		// résultat ne mène qu'à une inscription.
+		$data->cDate = \learning\DateLib::getPublicByCourse($data->eCourse)->find(fn(\learning\Date $eDate) => $eDate->isEnrollmentPaused() === FALSE);
 
 		throw new ViewAction($data);
 
@@ -203,7 +206,37 @@ new Page($start)
 
 		\learning\DiagnosticLib::call($data->e);
 
+		$fw->validate();
+
 		throw new RedirectAction(\learning\DiagnosticUi::urlResult($data->eCommunity).'?success=learning\\Diagnostic::called');
 
 	});
+
+/**
+ * La fiche d'un diagnostic en panneau, pour l'équipe du réseau (`Diagnostic::canManage()`), ouverte depuis
+ * l'onglet de ses diagnostics et depuis la liste des inscrits d'une date : la personne, l'inscription qui le garde
+ * et ses autres diagnostics pour le réseau.
+ */
+new \learning\DiagnosticPage(function($data) {
+
+		\user\ConnectionLib::checkLogged();
+
+	})
+	->read('get', function($data) {
+
+		$data->e['user'] = \user\UserLib::getById($data->e['user'], ['id', 'firstName', 'lastName', 'email']);
+		$data->e['cDiagnosticOther'] = \learning\DiagnosticLib::getOthers($data->e);
+
+		// L'inscription qui garde ce diagnostic, ou celle que la personne a faite avec un autre.
+		$data->e['eDateEnrollment'] = \learning\DateEnrollmentLib::getByDiagnostics(new Collection([$data->e]));
+
+		if($data->e['eDateEnrollment']->empty()) {
+			$data->e['eDateEnrollment'] = \learning\DateEnrollmentLib::getByDiagnostics($data->e['cDiagnosticOther']);
+		}
+
+		\learning\DiagnosticLib::fill($data->e);
+
+		throw new ViewAction($data);
+
+	}, validate: ['canManage']);
 ?>

@@ -41,7 +41,7 @@ class InviteUi {
 
 			$h = '<div class="util-block text-center">';
 				$h .= '<br/><br/>';
-				$h .= '<h2>'.($eStructure->isAmap() ? s("Le lien que vous avez utilisé pour activer votre compte a expiré !") : s("Le lien que vous avez utilisé pour activer votre compte client a expiré !")).'</h2>';
+				$h .= '<h2>'.($eStructure->isAmap() ? s("Le lien que vous avez utilisé pour rejoindre l'AMAP n'est plus valable") : s("Le lien que vous avez utilisé pour activer votre compte client n'est plus valable")).'</h2>';
 				$h .= '<h4>'.s("Merci de demander à {structure} de vous envoyer un nouveau lien.", ['structure' => '<b>'.encode($eStructure['name']).'</b>']).'</h4>';
 				$h .= '<br/><br/>';
 			$h .= '</div>';
@@ -56,7 +56,7 @@ class InviteUi {
 
 			$h = '<div class="util-block text-center">';
 				$h .= '<br/><br/>';
-				$h .= '<h2>'.s("Vous n'êtes pas connecté sur {siteName} !").'</h2>';
+				$h .= '<h2>'.s("Vous n'êtes pas connecté sur {siteName}").'</h2>';
 
 				if($eInvite['email'] !== NULL) {
 
@@ -65,7 +65,7 @@ class InviteUi {
 					if($eStructure->isAmap()) {
 						$h .= '<h4>'.s("Pour rejoindre {structure} comme adhérent, connectez-vous sur {siteName} avec l'adresse e-mail {emailCurrent}, ou créez un compte si vous n'en avez pas.", $arguments).'</h4>';
 					} else {
-						$h .= '<h4>'.s("Pour créer votre compte client {structure}, veuillez vous connecter sur {siteName} avec l'adresse e-mail {emailCurrent} ou créer un compte si vous n'en disposez pas.", $arguments).'</h4>';
+						$h .= '<h4>'.s("Pour créer votre compte client {structure}, connectez-vous sur {siteName} avec l'adresse e-mail {emailCurrent}, ou créez un compte si vous n'en avez pas.", $arguments).'</h4>';
 					}
 
 				} else {
@@ -75,7 +75,7 @@ class InviteUi {
 					if($eStructure->isAmap()) {
 						$h .= '<h4>'.s("Pour rejoindre {structure} comme adhérent, connectez-vous sur {siteName}, ou créez un compte si vous n'en avez pas.", $arguments).'</h4>';
 					} else {
-						$h .= '<h4>'.s("Pour créer votre compte client {structure}, veuillez vous connecter sur {siteName} ou créer un compte si vous n'en disposez pas.", $arguments).'</h4>';
+						$h .= '<h4>'.s("Pour créer votre compte client {structure}, connectez-vous sur {siteName}, ou créez un compte si vous n'en avez pas.", $arguments).'</h4>';
 					}
 
 				}
@@ -99,9 +99,9 @@ class InviteUi {
 				$arguments = ['emailExpected' => '<b>'.encode($eInvite['email']).'</b>', 'emailCurrent' => encode($eUser['email'])];
 
 				if($eStructure->isAmap()) {
-					$h .= '<h2>'.s("Vous devez être connecté sur {siteName} avec {emailExpected} pour activer votre compte ! Vous êtes actuellement connecté avec l'adresse e-mail {emailCurrent}.", $arguments).'</h2>';
+					$h .= '<h2>'.s("Vous devez être connecté sur {siteName} avec {emailExpected} pour rejoindre l'AMAP. Vous êtes connecté avec l'adresse e-mail {emailCurrent}.", $arguments).'</h2>';
 				} else {
-					$h .= '<h2>'.s("Vous devez être connecté sur {siteName} avec {emailExpected} pour activer votre compte client ! Vous êtes actuellement connecté avec l'adresse e-mail {emailCurrent}.", $arguments).'</h2>';
+					$h .= '<h2>'.s("Vous devez être connecté sur {siteName} avec {emailExpected} pour activer votre compte client. Vous êtes connecté avec l'adresse e-mail {emailCurrent}.", $arguments).'</h2>';
 				}
 
 				$h .= '<h4>'.s("Merci de vous déconnecter de {siteName} et de vous reconnecter avec la bonne adresse e-mail, ou bien de demander à {structure} de vous envoyer un lien sur {emailCurrent}.", ['structure' => '<b>'.encode($eStructure['name']).'</b>', 'emailCurrent' => encode($eUser['email'])]).'</h4>';
@@ -112,33 +112,47 @@ class InviteUi {
 
 		}
 
+		if(
+			$eStructure->isAmap() === FALSE and
+			$eInvite['customerLinked']
+		) {
+			return $this->getCustomerLinked($eStructure);
+		}
+
 		return $this->checkDefault($eInvite);
 
 	}
 
-	protected function getExpired(): string {
+	protected function getExpired(Structure $eStructure): string {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Cette invitation a expiré"),
-			s("Demandez-en une nouvelle à la structure qui vous l'a envoyée.")
+			$eStructure->isNetwork() ? s("Demandez-en une nouvelle au réseau qui vous l'a envoyée.") : s("Demandez-en une nouvelle à la structure qui vous l'a envoyée.")
 		);
 
 	}
 
-	protected function getAmapClosed(): string {
+	protected function getClosed(Structure $eStructure): string {
 
-		return \main\DesignUi::getBlockEmpty(
-			s("L'AMAP est fermée"),
-			s("Cette invitation ne peut plus être acceptée.")
-		);
+		if($eStructure->isAmap()) {
+			$title = s("L'AMAP est fermée");
+		} else if($eStructure->isNetwork()) {
+			$title = s("Ce réseau est fermé");
+		} else {
+			$title = s("Cette structure est fermée");
+		}
+
+		return \main\DesignUi::getBlockEmpty($title, s("Cette invitation ne peut plus être acceptée."));
 
 	}
 
-	protected function getUsed(): string {
+	protected function getUsed(Structure $eStructure): string {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Cette invitation a déjà servi"),
-			s("Si vous venez de l'accepter, il n'y a plus rien à faire. Sinon, demandez-en une nouvelle à la structure qui vous l'a envoyée.")
+			$eStructure->isNetwork()
+				? s("Si vous venez de l'accepter, il n'y a plus rien à faire. Sinon, demandez-en une nouvelle au réseau qui vous l'a envoyée.")
+				: s("Si vous venez de l'accepter, il n'y a plus rien à faire. Sinon, demandez-en une nouvelle à la structure qui vous l'a envoyée.")
 		);
 
 	}
@@ -151,8 +165,21 @@ class InviteUi {
 	protected function getJoined(Structure $eStructure): string {
 
 		return \main\DesignUi::getBlockEmpty(
-			s("Vous êtes déjà membre de {value}", encode($eStructure['name'])),
+			s("Vous êtes déjà membre {of} {value}", ['of' => StructureUi::getText($eStructure, 'of'), 'value' => encode($eStructure['name'])]),
 			buttons: '<a href="'.StructureUi::url($eStructure).'" class="btn btn-primary">'.s("Ouvrir {value}", StructureUi::getText($eStructure, 'the')).'</a>'
+		);
+
+	}
+
+	/**
+	 * Le compte connecté est déjà celui d'une autre fiche de la structure. Les deux fiches sont l'affaire de la
+	 * structure, que sa fiche client prévient (`CustomerUi::getRecordAccount()`) : le client n'en lit rien.
+	 */
+	protected function getCustomerLinked(Structure $eStructure): string {
+
+		return \main\DesignUi::getBlockEmpty(
+			s("Vous retrouvez déjà vos commandes chez {value} dans votre compte", encode($eStructure['name'])),
+			buttons: '<a href="/mes-commandes" class="btn btn-primary">'.s("Consulter mon compte client").'</a>'
 		);
 
 	}
@@ -161,7 +188,7 @@ class InviteUi {
 
 		$h = '<div class="util-block text-center">';
 			$h .= '<br/><br/>';
-			$h .= '<h2>'.s("Vous n'êtes pas connecté sur {siteName} !").'</h2>';
+			$h .= '<h2>'.s("Vous n'êtes pas connecté sur {siteName}").'</h2>';
 			$h .= '<h4>'.$text.'</h4>';
 
 			$h .= '<div>';
@@ -186,21 +213,22 @@ class InviteUi {
 			$eInvite->acceptExpired() and
 			$eInvite->acceptLimit() === FALSE
 		) {
-			return $this->getUsed();
+			return $this->getUsed($eStructure);
 		}
 
-		if(
-			$eInvite->isValid() === FALSE or
-			$eInvite->acceptExpired() === FALSE
-		) {
-			return $this->getExpired();
+		if($eInvite->isValid() === FALSE) {
+			return $this->getExpired($eStructure);
 		}
 
-		if($eInvite->acceptAmapActive() === FALSE) {
-			return $this->getAmapClosed();
+		if($eInvite->acceptStructureActive() === FALSE) {
+			return $this->getClosed($eStructure);
 		}
 
 		$eUser = \user\ConnectionLib::getOnline();
+
+		if($eInvite->isNetworkMember()) {
+			return $this->getNetwork($eInvite, $eUser);
+		}
 
 		if($eUser->empty()) {
 
@@ -211,8 +239,8 @@ class InviteUi {
 			];
 
 			$text = ($eInvite['email'] !== NULL) ?
-				s("Pour rejoindre {type} {structure}, veuillez vous connecter sur {siteName} avec l'adresse e-mail {emailCurrent} ou créer un compte si vous n'en disposez pas.", $arguments) :
-				s("Pour rejoindre {type} {structure}, veuillez vous connecter sur {siteName} ou créer un compte si vous n'en disposez pas.", $arguments);
+				s("Pour rejoindre {type} {structure}, connectez-vous sur {siteName} avec l'adresse e-mail {emailCurrent}, ou créez un compte si vous n'en avez pas.", $arguments) :
+				s("Pour rejoindre {type} {structure}, connectez-vous sur {siteName}, ou créez un compte si vous n'en avez pas.", $arguments);
 
 			return $this->getNotConnected($eInvite, $text);
 
@@ -243,6 +271,222 @@ class InviteUi {
 
 	}
 
+	/**
+	 * L'invitation d'un réseau : le réseau et ce qu'on y trouve d'un côté, la décision de l'autre, qui le suit au téléphone.
+	 *
+	 * Ce qu'on y trouve suit ce que le réseau a activé, jamais la liste de ce qu'un réseau peut proposer.
+	 */
+	protected function getNetwork(Invite $eInvite, \user\User $eUser): string {
+
+		$eStructure = $eInvite['structure'];
+
+		if($eUser->empty()) {
+			$decision = $this->getNetworkAnonymous($eInvite);
+		} else if($eInvite->acceptEmail($eUser['email']) === FALSE) {
+			$decision = $this->getNetworkOther($eInvite, $eUser);
+		} else {
+			$decision = $this->getNetworkJoin($eInvite);
+		}
+
+		$contents = [];
+
+		if($eStructure->acceptLearning()) {
+			$contents[] = s("Des formations");
+		}
+
+		if($eStructure->acceptGroupQuotation()) {
+			$contents[] = s("Des relevés de prix, pour situer les vôtres");
+		}
+
+		if($eStructure->acceptCommunityFeature('hasCommunityTrial')) {
+			$contents[] = s("Des essais variétaux");
+		}
+
+		$contents[] = s("L'annuaire des membres et la carte des fermes");
+
+		$body = ($eStructure['description'] === NULL) ? '' : new \editor\EditorUi()->value($eStructure['description']);
+		$body .= '<div><b>'.s("Ce que vous y trouverez").'</b>'.\main\DesignUi::getCheckList($contents).'</div>';
+
+		$card = self::getCard(
+			$eStructure,
+			encode($eStructure['name']),
+			s("Vous êtes invité à rejoindre ce réseau"),
+			$eInvite->invitesProducer() ? [] : [self::getRoleLine($eStructure, $eInvite['memberRole'])],
+			$body
+		);
+
+		return \main\DesignUi::getLayoutAsideStart($card, '<div class="util-block mb-0">'.$decision.'</div>', 'minmax(0, 1fr)');
+
+	}
+
+	protected function getNetworkAnonymous(Invite $eInvite): string {
+
+		$h = '<h3>'.s("Rejoignez ce réseau avec un compte {siteName}").'</h3>';
+
+		if($eInvite['email'] !== NULL) {
+			$h .= '<p>'.s("Cette invitation est réservée à l'adresse {value}.", '<b>'.encode($eInvite['email']).'</b>').'</p>';
+		}
+
+		$h .= '<div class="util-stack mt-1">';
+			$h .= '<a href="/inscription?invite='.$eInvite['key'].'" class="btn btn-lg btn-primary">'.s("Créer mon compte").'</a>';
+			$h .= '<a href="/user/log:form?invite='.$eInvite['key'].'" class="btn btn-lg btn-outline-primary">'.s("J'ai déjà un compte").'</a>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected function getNetworkOther(Invite $eInvite, \user\User $eUser): string {
+
+		$h = '<h3>'.s("Cette invitation est réservée à une autre adresse").'</h3>';
+		$h .= '<p>'.s("Elle a été envoyée à {email}. Vous êtes connecté avec {online}.", ['email' => '<b>'.encode($eInvite['email']).'</b>', 'online' => '<b>'.encode($eUser['email']).'</b>']).'</p>';
+
+		$h .= '<div class="util-stack mt-1">';
+			$h .= '<a data-ajax="/user/log:out" post-redirect="'.encode($eInvite->getLink()).'" class="btn btn-lg btn-primary">'.s("Changer de compte").'</a>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Un producteur sans ferme crée la sienne et retrouve l'invitation, ou entre sans elle. Créer une ferme vaut acceptation
+	 * des conditions (`TosLib::acceptOnStructure()`), d'où la case sous ce premier bouton. L'équipe d'un réseau entre sans
+	 * qu'une ferme lui soit demandée.
+	 */
+	protected function getNetworkJoin(Invite $eInvite): string {
+
+		$hasShareable = $eInvite['cStructureShareable']->notEmpty();
+		$isWithoutFarm = ($hasShareable === FALSE and $eInvite['hasProducer'] === FALSE and $eInvite->invitesProducer());
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax('/structure/invite:doJoin');
+
+			$h .= $form->hidden('key', $eInvite['key']);
+			$h .= $form->hidden('do', TRUE);
+			$h .= $form->hidden('origin', GET('origin'));
+
+			if($hasShareable) {
+				$h .= $this->getNetworkShare($form, $eInvite);
+			} else if($isWithoutFarm) {
+
+				$h .= '<h3>'.s("Vous n'avez pas encore de ferme sur {siteName}").'</h3>';
+				$h .= '<p>'.s("Créez-la pour pouvoir la partager. Vous retrouverez ensuite cette invitation.").'</p>';
+				$h .= '<div class="util-stack mt-1">';
+					$h .= '<a href="/demarrer/ferme?inviteKey='.urlencode($eInvite['key']).'" class="btn btn-lg btn-primary">'.s("Créer ma ferme").'</a>';
+				$h .= '</div>';
+
+			} else if($eInvite['hasProducer']) {
+				$h .= '<h3>'.s("Vous rejoignez ce réseau sans partager de ferme").'</h3>';
+				$h .= '<p>'.s("Seul un administrateur d'une ferme peut la partager.").'</p>';
+			}
+
+			if($eInvite['tosRequired']) {
+				$h .= '<div class="mt-2" data-wrapper="tos">'.self::getTos($form).'</div>';
+			}
+
+			$h .= '<div class="util-stack mt-1">';
+
+				if($isWithoutFarm) {
+					$h .= $form->submit(s("Rejoindre sans ferme"), ['class' => 'btn btn-lg btn-outline-primary', 'data-waiter' => s("En cours...")]);
+				} else {
+					$h .= $form->submit(s("Rejoindre le réseau"), ['class' => 'btn btn-lg btn-primary', 'data-waiter' => s("En cours...")]);
+				}
+
+				// Un lien n'a personne à qui être refusé : il reste ouvert à qui d'autre l'a reçu.
+				if($eInvite['email'] !== NULL) {
+					$h .= '<a data-ajax="/structure/invite:doDelete" post-id="'.$eInvite['id'].'" post-origin="invitation" class="btn btn-lg btn-outline-primary" data-confirm="'.s("Refuser définitivement cette invitation ?").'">'.s("Refuser l'invitation").'</a>';
+				}
+
+			$h .= '</div>';
+
+		$h .= $form->close();
+
+		return $h;
+
+	}
+
+	/**
+	 * Une seule ferme à partager est cochée d'avance, comme celle qui vient d'être créée depuis l'invitation. À plusieurs,
+	 * la personne choisit.
+	 */
+	protected function getNetworkShare(\util\FormUi $form, Invite $eInvite): string {
+
+		$eStructure = $eInvite['structure'];
+		$cStructure = $eInvite['cStructureShareable'];
+
+		$values = [];
+
+		foreach($cStructure as $eStructureShareable) {
+			$values[$eStructureShareable['id']] = self::getShareableLabel($eStructureShareable);
+		}
+
+		$values[0] = s("Je ne partage pas de ferme pour le moment");
+
+		if($eInvite['eStructureProducer']->notEmpty()) {
+			$eStructureSelected = $eInvite['eStructureProducer'];
+		} else {
+			$eStructureSelected = ($cStructure->count() === 1) ? $cStructure->first() : NULL;
+		}
+
+		$h = '<h3>'.s("Quelle ferme partagez-vous avec ce réseau ?").'</h3>';
+
+		$h .= '<div data-wrapper="structureProducer">';
+			$h .= $form->radios('structureProducer', $values, $eStructureSelected, [
+				'required' => TRUE,
+				'onrender' => 'StructureInvite.watchPlace(this); StructureInvite.watchRights(this); StructureInvite.watchShare(this);',
+				'callbackRadioAttributes' => fn($option, $key) => ($key === 0 or $cStructure[$key]['isPlaced']) ? [] : ['data-place-missing' => '1']
+			]);
+		$h .= '</div>';
+
+		if($eInvite['eSystemPlace']->notEmpty()) {
+			$h .= $this->getPlace($form, $eStructure, $eInvite['eSystemPlace'], TRUE);
+		}
+
+		$h .= '<div data-rights-question>';
+			$h .= $this->getNetworkShareText($eStructure, $cStructure);
+			$h .= StructureNetworkUi::getAccessQuestion($form, $eStructure);
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Ce que le réseau lira de la ferme cochée, une phrase par réponse possible : seule celle de la ferme cochée se montre
+	 * (`StructureInvite.watchShare()`).
+	 */
+	protected function getNetworkShareText(Structure $eStructure, \Collection $cStructure): string {
+
+		$texts = [];
+
+		foreach($cStructure as $eStructureShareable) {
+			$texts[StructureNetworkUi::getShareText($eStructure, $eStructureShareable)][] = $eStructureShareable['id'];
+		}
+
+		$h = '';
+
+		foreach($texts as $text => $structures) {
+			$h .= '<p class="util-annotation mt-1" data-share="'.implode(' ', $structures).'">'.$text.'</p>';
+		}
+
+		return $h;
+
+	}
+
+	protected static function getShareableLabel(Structure $eStructure): string {
+
+		$h = '<b>'.encode($eStructure['name']).'</b>';
+
+		if($eStructure['legalCity']) {
+			$h .= '<br/><span class="util-annotation">'.encode($eStructure['legalCity']).'</span>';
+		}
+
+		return $h;
+
+	}
+
 	protected function getShare(\util\FormUi $form, Invite $eInvite): string {
 
 		$cStructure = $eInvite['cStructureShareable'] ?? new \Collection();
@@ -250,7 +494,7 @@ class InviteUi {
 		if($cStructure->empty()) {
 
 			if($eInvite['hasProducer'] ?? FALSE) {
-				return '<div class="util-block-info"><p>'.s("Vous rejoignez ce groupe sans partager de ferme. Seul un administrateur peut partager une ferme, et vous n'en administrez aucune.").'</p></div>';
+				return '<div class="util-block-info"><p>'.s("Vous rejoignez {this} sans partager de ferme. Seul un administrateur d'une ferme peut la partager.", ['this' => StructureUi::getText($eInvite['structure'], 'this')]).'</p></div>';
 			}
 
 			return '';
@@ -275,15 +519,7 @@ class InviteUi {
 			$values = [];
 
 			foreach($cStructure as $eStructureShareable) {
-
-				$label = '<b>'.encode($eStructureShareable['name']).'</b>';
-
-				if($eStructureShareable['legalCity']) {
-					$label .= '<br/><span class="util-annotation">'.encode($eStructureShareable['legalCity']).'</span>';
-				}
-
-				$values[$eStructureShareable['id']] = $label;
-
+				$values[$eStructureShareable['id']] = self::getShareableLabel($eStructureShareable);
 			}
 
 			if($eStructure->acceptJoinWithoutFarm()) {
@@ -296,7 +532,7 @@ class InviteUi {
 			}
 
 			$h = $form->group(
-				s("Quelle ferme partagez-vous avec ce groupe ?"),
+				s("Quelle ferme partagez-vous avec {this} ?", ['this' => StructureUi::getText($eStructure, 'this')]),
 				$form->radios('structureProducer', $values, $selected, [
 					'required' => TRUE,
 					'onrender' => $onrender,
@@ -385,11 +621,8 @@ class InviteUi {
 		$eStructure = $eInvite['structure'];
 		$eShop = $eInvite['eShop'];
 
-		if(
-			$eInvite->isValid() === FALSE or
-			$eInvite->acceptExpired() === FALSE
-		) {
-			return $this->getExpired();
+		if($eInvite->isValid() === FALSE) {
+			return $this->getExpired($eStructure);
 		}
 
 		$eUser = $eInvite['eUser'];
@@ -403,8 +636,8 @@ class InviteUi {
 			];
 
 			$text = ($eInvite['email'] !== NULL) ?
-				s("Pour vendre sur la boutique {shop} de {owner}, veuillez vous connecter sur {siteName} avec l'adresse e-mail {emailCurrent} ou créer un compte si vous n'en disposez pas.", $arguments) :
-				s("Pour vendre sur la boutique {shop} de {owner}, veuillez vous connecter sur {siteName} ou créer un compte si vous n'en disposez pas.", $arguments);
+				s("Pour vendre sur la boutique {shop}, proposée par {owner}, connectez-vous sur {siteName} avec l'adresse e-mail {emailCurrent}, ou créez un compte si vous n'en avez pas.", $arguments) :
+				s("Pour vendre sur la boutique {shop}, proposée par {owner}, connectez-vous sur {siteName}, ou créez un compte si vous n'en avez pas.", $arguments);
 
 			return $this->getNotConnected($eInvite, $text);
 
@@ -414,8 +647,8 @@ class InviteUi {
 
 			$h = '<div class="util-block text-center">';
 				$h .= '<br/><br/>';
-				$h .= '<h2>'.s("Cette invitation a été envoyée à {emailExpected} !", ['emailExpected' => '<b>'.encode($eInvite['email']).'</b>']).'</h2>';
-				$h .= '<h4>'.s("Vous êtes connecté avec {emailCurrent}. Merci de vous reconnecter avec la bonne adresse e-mail, ou de demander à {owner} de vous envoyer un lien sur {emailCurrent}.", ['owner' => '<b>'.encode($eStructure['name']).'</b>', 'emailCurrent' => '<b>'.encode($eUser['email']).'</b>']).'</h4>';
+				$h .= '<h2>'.s("Cette invitation a été envoyée à {emailExpected}", ['emailExpected' => '<b>'.encode($eInvite['email']).'</b>']).'</h2>';
+				$h .= '<h4>'.s("Vous êtes connecté avec {emailCurrent}. Reconnectez-vous avec la bonne adresse e-mail, ou demandez à {owner} de vous envoyer un lien sur {emailCurrent}.", ['owner' => '<b>'.encode($eStructure['name']).'</b>', 'emailCurrent' => '<b>'.encode($eUser['email']).'</b>']).'</h4>';
 				$h .= '<br/><br/>';
 			$h .= '</div>';
 
@@ -428,13 +661,11 @@ class InviteUi {
 		if($cStructure->empty()) {
 
 			$text = $eInvite['hasProducer']
-				? s("{owner} vous invite à vendre sur sa boutique {shop}. Vous administrez déjà une structure, mais elle vend déjà sur cette boutique : rien à rattacher ici.", ['owner' => encode($eStructure['name']), 'shop' => encode($eShop['name'])])
+				? s("{owner} vous invite à vendre sur sa boutique {shop}. Vos structures l'ont déjà rejointe, ou vous n'en êtes pas administrateur. Pour en ajouter une, demandez à {owner} d'inviter son administrateur.", ['owner' => encode($eStructure['name']), 'shop' => encode($eShop['name'])])
 				: s("{owner} vous invite à vendre sur sa boutique {shop}. Créez d'abord votre structure : c'est depuis elle que vous y associerez vos catalogues.", ['owner' => encode($eStructure['name']), 'shop' => encode($eShop['name'])]);
 
-			$text .= ' '.s("Vous retrouverez cette invitation sur votre accueil.");
-
 			if($eInvite['expiresAt'] !== NULL) {
-				$text .= ' '.s("Elle reste valable jusqu'au {value}.", \util\DateUi::textual($eInvite['expiresAt'], \util\DateUi::DATE));
+				$text .= ' '.s("Cette invitation reste valable jusqu'au {value}.", \util\DateUi::textual($eInvite['expiresAt'], \util\DateUi::DATE));
 			}
 
 			$buttons = $eInvite['hasProducer']
@@ -442,7 +673,7 @@ class InviteUi {
 				: '<a href="/demarrer/ferme" class="btn btn-primary btn-lg">'.s("Créer ma structure").'</a>';
 
 			return \main\DesignUi::getWelcome(
-				s("Bienvenue, {value} !", encode($eUser['firstName'])),
+				s("Bienvenue, {value}", encode($eUser['firstName'])),
 				'<p>'.$text.'</p>',
 				\Asset::svg('main', 'friends/'.StructureUi::getClass($eStructure)::getWelcomeMascot().'.svg'),
 				$buttons
@@ -459,7 +690,7 @@ class InviteUi {
 
 			$title = s("Vous êtes invité à vendre sur cette boutique");
 			$lines = [
-				s("Vos produits y seront proposés à côté de ceux de <b>{owner}</b>, et vous préparerez vous-même les commandes qui vous reviennent.", ['owner' => encode($eStructure['name'])])
+				s("Vos produits y seront proposés à côté de ceux de la structure <b>{owner}</b>, et vous préparerez vous-même les commandes qui vous reviennent.", ['owner' => encode($eStructure['name'])])
 			];
 
 			if($cStructure->count() === 1) {
@@ -496,15 +727,7 @@ class InviteUi {
 		$values = [];
 
 		foreach($cStructure as $eStructureProducer) {
-
-			$label = '<b>'.encode($eStructureProducer['name']).'</b>';
-
-			if($eStructureProducer['legalCity']) {
-				$label .= '<br/><span class="util-annotation">'.encode($eStructureProducer['legalCity']).'</span>';
-			}
-
-			$values[$eStructureProducer['id']] = $label;
-
+			$values[$eStructureProducer['id']] = self::getShareableLabel($eStructureProducer);
 		}
 
 		return $form->group(
@@ -539,7 +762,7 @@ class InviteUi {
 					} else if($eInvite['memberRole']->empty()) {
 						$lines = [];
 					} else if($eInvite->isAmapAdmin()) {
-						$lines = [s("Vous y serez <b>{role}</b>, pour gérer les adhérents, les adhésions, les producteurs, les distributions et les permanences.", ['role' => encode($eInvite['memberRole']['name'])])];
+						$lines = [s("Vous y serez <b>{role}</b>, pour gérer l'AMAP.", ['role' => encode($eInvite['memberRole']['name'])])];
 					} else {
 						$lines = [s("Vous y serez <b>{role}</b>.", ['role' => encode($eInvite['memberRole']['name'])])];
 					}
@@ -551,10 +774,11 @@ class InviteUi {
 
 					// Le bureau d'une AMAP ne sait pas si l'adresse invitée a déjà un compte : l'invitation
 					// fait rejoindre l'AMAP avec le compte connecté, sans promettre d'en créer un.
-					$title = $eStructure->isAmap() ? s("Vous êtes invité à rejoindre {thisStructure} comme adhérent", ['thisStructure' => StructureUi::getText($eStructure, 'this')]) : s("Vous êtes invité à créer un compte client");
+					// Hors AMAP, la personne connectée a déjà un compte : l'invitation y rattache sa fiche client.
+					$title = $eStructure->isAmap() ? s("Vous êtes invité à rejoindre {thisStructure} comme adhérent", ['thisStructure' => StructureUi::getText($eStructure, 'this')]) : s("{structure} vous invite à retrouver vos commandes dans votre compte", ['structure' => encode($eStructure['name'])]);
 					$lines = [];
 					$fields = '';
-					$submit = $eStructure->isAmap() ? s("Rejoindre l'AMAP") : s("Créer un compte client");
+					$submit = $eStructure->isAmap() ? s("Rejoindre l'AMAP") : s("Accepter l'invitation");
 					break;
 
 			}
@@ -573,7 +797,7 @@ class InviteUi {
 				$side = '<div class="util-block">';
 
 					if($eStructureShared->notEmpty()) {
-						$side .= '<p>'.s("Vous partagez <b>{name}</b> avec ce groupe.", ['name' => encode($eStructureShared['name'])]).'</p>';
+						$side .= '<p>'.s("Vous partagez <b>{name}</b> avec {this}.", ['name' => encode($eStructureShared['name']), 'this' => StructureUi::getText($eStructure, 'this')]).'</p>';
 					}
 
 					$side .= self::getGestureSide($form, $eInvite, $submit);
@@ -717,7 +941,7 @@ class InviteUi {
 				$eInvite['type'] === Invite::CUSTOMER and
 				$eStructure->isAmap()
 			) {
-				return new \amap\CustomerUi()->getInviteWelcome($eStructure);
+				return new \amap\CustomerUi()->getInviteWelcome($eStructure, $eInvite['membershipMissing']);
 			}
 
 		}
@@ -727,8 +951,8 @@ class InviteUi {
 			Invite::CUSTOMER => self::getCard(
 				$eStructure,
 				encode($eStructure['name']),
-				s("Votre compte client est activé !"),
-				[s("Vous avez désormais accès à l'ensemble des fonctionnalités.")],
+				s("Vous avez accepté l'invitation"),
+				[],
 				'<a href="/" class="btn btn-primary btn-lg">'.s("Consulter mon compte client").'</a>',
 				celebrate: TRUE
 			),
@@ -736,8 +960,8 @@ class InviteUi {
 			Invite::MEMBER => self::getCard(
 				$eStructure,
 				encode($eStructure['name']),
-				s("Vous avez rejoint {thisStructure} !", ['thisStructure' => StructureUi::getText($eStructure, 'this')]),
-				[self::getRoleWelcome($eStructure, $eInvite['memberRole'])],
+				s("Vous avez rejoint {thisStructure}", ['thisStructure' => StructureUi::getText($eStructure, 'this')]),
+				[s("Ce que vous pouvez y faire dépend du rôle que l'équipe vous a donné.")],
 				'<a href="'.($eStructure->isCommunity() ? StructureUi::url($eStructure) : '/').'" class="btn btn-primary btn-lg">'.s("Découvrir {value}", ['value' => StructureUi::getText($eStructure, 'the')]).'</a>',
 				celebrate: TRUE
 			),
@@ -763,20 +987,6 @@ class InviteUi {
 	}
 
 	/**
-	 * Le rôle sur l'accueil qui suit l'acceptation, avec la phrase de la page de l'invitation
-	 * (`getRoleLine()`). Un rôle sans phrase renvoie à l'équipe qui l'a donné.
-	 */
-	private static function getRoleWelcome(Structure $eStructure, Role $eRole): string {
-
-		$purpose = RoleUi::getNetworkPurpose($eStructure, $eRole);
-
-		return ($purpose === NULL)
-			? s("Ce que vous pouvez y faire dépend du rôle que l'équipe vous a donné.")
-			: s("Vous y êtes <b>{role}</b>, pour {purpose}.", ['role' => encode($eRole['name']), 'purpose' => $purpose]);
-
-	}
-
-	/**
 	 * Le seul geste qui compte après l'acceptation : associer un catalogue. Sans lui, la structure
 	 * participe à la boutique sans rien y proposer.
 	 */
@@ -787,8 +997,8 @@ class InviteUi {
 		return self::getCard(
 			$eInvite['structure'],
 			encode($eShop['name']),
-			s("Vous vendez désormais sur cette boutique !"),
-			[s("Associez un catalogue de <b>{structure}</b> pour y proposer vos produits.", ['structure' => encode($eStructureProducer['name'])])],
+			s("Vous vendez désormais sur cette boutique"),
+			[s("Associez un catalogue de votre structure <b>{structure}</b> pour y proposer vos produits.", ['structure' => encode($eStructureProducer['name'])])],
 			'<a href="/shop/range:create?structure='.$eStructureProducer['id'].'&shop='.$eShop['id'].'" class="btn btn-primary btn-lg">'.s("Associer un catalogue").'</a>',
 			celebrate: TRUE
 		);
@@ -801,12 +1011,12 @@ class InviteUi {
 
 		$h = $form->openAjax('/invitation', ['method' => 'get']);
 
-			$h .= \main\DesignUi::getCallout('info', s("Si vous avez été invité à rejoindre une ferme ou un groupe, saisissez ci-dessous le code d'invitation que vous avez reçu !"));
+			$h .= \main\DesignUi::getCallout('info', s("Saisissez le code d'invitation que vous avez reçu pour rejoindre une structure, un réseau ou un groupe."));
 
 			$h .= $form->inputGroup(
 				$form->addon(s("Code d'invitation")).
 				$form->text('key').
-				$form->submit(s("Valider"))
+				$form->submit(s("Voir l'invitation"))
 			);
 
 		$h .= $form->close();
@@ -818,6 +1028,10 @@ class InviteUi {
 	public function createMember(Invite $eInvite): \Panel {
 
 		$eStructure = $eInvite['structure'];
+
+		if($eStructure->isNetwork()) {
+			return $this->createNetworkMember($eInvite);
+		}
 
 		$form = new \util\FormUi();
 
@@ -841,27 +1055,23 @@ class InviteUi {
 
 				$h .= $form->group(
 					s("Personne"),
-					'<b>'.encode($eMember['user']->getName()).'</b>',
+					'<b>'.$eMember['user']->getName().'</b>',
 					['data-wrapper' => 'member']
 				);
 
-				$h .= $form->group(content: '<div class="util-block-info">'.s("En acceptant l'invitation, {value} retrouvera avec son compte son temps de travail, ses présences, ses absences et ses interventions.", encode($eMember['user']->getName())).'</div>');
+				$h .= $form->group(content: '<div class="util-block-info">'.s("En acceptant l'invitation, {value} retrouvera avec son compte son temps de travail, ses présences, ses absences et ses interventions.", $eMember['user']->getName()).'</div>');
 
 			} else if($eInvite['eMemberRevoked']->notEmpty()) {
 
 				$h .= $form->group(
 					s("Personne"),
-					'<b>'.encode($eInvite['eMemberRevoked']['user']->getName()).'</b>'
+					'<b>'.$eInvite['eMemberRevoked']['user']->getName().'</b>'
 				);
 
-			} else if(
-				$isAdminImposed === FALSE and
-				$eStructure->isNetwork() === FALSE
-			) {
+			} else if($isAdminImposed === FALSE) {
 
 				// L'administrateur d'une AMAP s'invite à une adresse, sans lien à partager ni réglage à
-				// vérifier : l'encart ne lui dirait rien de ce qu'il fait. Un réseau s'en passe depuis le
-				// 2026-12-05 : l'encart redisait le titre du panneau et son bouton.
+				// vérifier : l'encart ne lui dirait rien de ce qu'il fait.
 
 				$description = '<div class="util-block-info">';
 					if($isAmapRoleImposed and $eRole->isProducer()) {
@@ -869,7 +1079,7 @@ class InviteUi {
 					} else {
 						$description .= '<p>'.s("Vous allez créer un lien d'invitation que vous pourrez partager avec la ou les personnes que vous souhaitez inviter dans {value}.", StructureUi::getText($eStructure, 'your')).'</p>';
 					}
-					$description .= '<p>'.s("Avant de créer l'invitation, nous vous conseillons de vérifier rigoureusement son paramétrage afin de n'inviter que des tiers de confiance.").'</p>';
+					$description .= '<p>'.s("Vérifiez le paramétrage de l'invitation avant de la créer, pour n'inviter que des personnes de confiance.").'</p>';
 				$description .= '</div>';
 
 				$h .= $form->group(content: $description);
@@ -922,6 +1132,152 @@ class InviteUi {
 	}
 
 	/**
+	 * Inviter dans un réseau, par un lien qui vaut pour un rôle et un sous-groupe, ou par e-mail, une invitation par
+	 * adresse. Un rôle qui demande une adresse (`Invite::requiresEmail()`) ne laisse que l'e-mail. `invite.css` montre ce que
+	 * les choix cochés demandent, et `StructureInvite.watchLink()` le lien qui leur correspond.
+	 */
+	protected function createNetworkMember(Invite $eInvite): \Panel {
+
+		$eStructure = $eInvite['structure'];
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax('/structure/invite:doCreateCollection', ['id' => 'invite-network']);
+
+			$h .= $form->hidden('structure', $eStructure);
+
+			$h .= $form->dynamicGroup($eInvite, 'memberRole');
+
+			if($eInvite['cSection']->notEmpty()) {
+				$h .= $form->dynamicGroup($eInvite, 'memberSection');
+			}
+
+			$h .= $form->group(
+				s("Comment les inviter ?"),
+				$form->radios('channel', [
+					'link' => s("Par un lien à partager"),
+					'email' => s("Par e-mail")
+				], ($eInvite['email'] === NULL) ? 'link' : 'email', ['columns' => 2, 'required' => TRUE]),
+				['data-wrapper' => 'channel', 'class' => 'invite-network-channel']
+			);
+
+			$h .= '<div class="invite-network-link" onrender="StructureInvite.watchLink(this)">';
+				$h .= $form->group(
+					s("Lien d'invitation"),
+					implode('', $eInvite['cInviteLink']->makeArray(fn(Invite $eInviteLink) => $this->getNetworkLink($eInviteLink))).$this->getNetworkLinkNew(),
+					['data-wrapper' => 'link']
+				);
+			$h .= '</div>';
+
+			$h .= '<div class="invite-network-email">';
+				$h .= $form->group(
+					s("Adresses e-mail"),
+					$form->textarea('emails', $eInvite['email'], ['rows' => 3]).\util\FormUi::info(s("Une adresse par ligne.")),
+					['data-wrapper' => 'emails']
+				);
+				$h .= $form->group(content: '<div class="util-block-warning">'.StructureUi::getText($eStructure, 'inviteAdmin').'</div>', attributes: ['class' => 'invite-network-admin']);
+				$h .= $form->group(content: $form->submit(s("Envoyer les invitations")));
+			$h .= '</div>';
+
+		$h .= $form->close();
+
+		return new \Panel(
+			id: 'panel-invite-network',
+			title: s("Inviter des membres"),
+			subTitle: StructureUi::getPanelHeader($eStructure),
+			body: $h
+		);
+
+	}
+
+	/**
+	 * Le lien d'un rôle et d'un sous-groupe d'un réseau. Celui qui vient d'être créé se copie dès qu'il s'affiche
+	 * (`$created`), le geste qui l'a demandé étant « Copier ».
+	 */
+	public function getNetworkLink(Invite $eInvite, bool $created = FALSE): string {
+
+		$h = '<div class="hide" data-link="'.$eInvite->getCombination().'"'.($created ? ' onrender="StructureInvite.copyLink(this)"' : '').'>';
+			$h .= CommunityStartUi::getLinkBox(new \util\FormUi(), 'invite-network-link-'.$eInvite['id'], $eInvite->getLink(), 'btn btn-primary');
+			$h .= $this->getNetworkLinkInfo(self::getNetworkState($eInvite).'.'.(($eInvite['expiresAt'] === NULL) ? '' : ' '.self::getNetworkExpiration($eInvite).'.'));
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** La place d'un lien qui n'existe pas encore : l'ouvrir ou changer de rôle n'en crée aucun. */
+	protected function getNetworkLinkNew(): string {
+
+		$h = '<div class="hide" data-link-new>';
+			$h .= new \util\FormUi()->inputGroup(
+				'<div class="form-control color-muted">'.s("Le lien sera créé quand vous le copierez.").'</div>'.
+				'<a data-ajax-submit="/structure/invite:doCreateLink" class="btn btn-primary">'.\Asset::icon('clipboard').' '.s("Copier").'</a>'
+			);
+			$h .= $this->getNetworkLinkInfo();
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected function getNetworkLinkInfo(string $state = ''): string {
+		return \util\FormUi::info(($state === '' ? '' : $state.' ').s("Toute personne qui l'ouvre peut rejoindre le réseau."));
+	}
+
+	/** Où en est une invitation dans un réseau, en une phrase sans point : la liste, le panneau et le lien la lisent. */
+	protected static function getNetworkState(Invite $eInvite): string {
+
+		if($eInvite['email'] === NULL) {
+
+			if($eInvite['limit'] !== NULL) {
+				return p("{value} personne arrivée sur {limit}", "{value} personnes arrivées sur {limit}", $eInvite['used'], ['limit' => $eInvite['limit']]);
+			}
+
+			return ($eInvite['used'] === 0)
+				? s("Personne n'est encore arrivé")
+				: p("{value} personne arrivée", "{value} personnes arrivées", $eInvite['used']);
+
+		}
+
+		return $eInvite['isMember']
+			? s("Déjà membre")
+			: s("Envoyée le {value}", \util\DateUi::textual($eInvite['createdAt'], \util\DateUi::DATE));
+
+	}
+
+	/** L'état d'une invitation et, dessous, sa date quand elle en a une, pour une cellule de la liste et pour le panneau. */
+	protected static function getNetworkStatus(Invite $eInvite): string {
+
+		$h = self::getNetworkState($eInvite);
+
+		if($eInvite['expiresAt'] !== NULL) {
+			$h .= '<div class="util-annotation">'.self::getNetworkExpiration($eInvite).'</div>';
+		}
+
+		return $h;
+
+	}
+
+	protected static function getNetworkExpiration(Invite $eInvite): string {
+
+		$date = \util\DateUi::textual($eInvite['expiresAt'], \util\DateUi::DATE);
+
+		return $eInvite->acceptExpired() ? s("Valable jusqu'au {value}", $date) : s("Expirée depuis le {value}", $date);
+
+	}
+
+	/** Le nom d'une invitation : qui elle attend dans un réseau, et partout ailleurs son code. */
+	protected static function getName(Invite $eInvite): string {
+
+		if($eInvite->isNetworkMember() === FALSE) {
+			return s("Invitation &laquo; {value} &raquo;", encode($eInvite['key']));
+		}
+
+		return ($eInvite['email'] === NULL) ? s("Lien à partager") : encode($eInvite['email']);
+
+	}
+
+	/**
 	 * Une personne sans compte invitée le dit sur sa ligne d'équipe et sur sa fiche, à la place du bouton
 	 * qui l'inviterait une seconde fois.
 	 */
@@ -961,6 +1317,28 @@ class InviteUi {
 
 	}
 
+	public function updateLimits(Invite $eInvite): \Panel {
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax('/structure/invite:doUpdateLimits', ['id' => 'invite-update-limits']);
+
+			$h .= $form->hidden('id', $eInvite);
+			$h .= $form->dynamicGroups($eInvite, ['expiresAt', 'limit']);
+			$h .= $form->group(content: $form->submit(s("Enregistrer")));
+
+		$h .= $form->close();
+
+		return new \Panel(
+			id: 'panel-invite-update-limits',
+			title: s("Modifier la durée et le nombre d'utilisations"),
+			subTitle: StructureUi::getPanelHeader($eInvite['structure']),
+			body: $h,
+			close: 'reload'
+		);
+
+	}
+
 	/**
 	 * Les invitations qui attendent la réponse de l'utilisateur, sur son accueil, dans une tuile à la
 	 * teinte du compte. `$items` porte les invitations que le code fermé y ajoute à partir de ce que
@@ -969,7 +1347,19 @@ class InviteUi {
 	 */
 	public function getPending(\Collection $cInvite, string $items): string {
 
-		$h = '<div class="util-tile util-tile-account">';
+		$h = '';
+
+		foreach($cInvite->find(fn(Invite $eInvite) => $eInvite->isNetworkMember()) as $eInvite) {
+			$h .= $this->getPendingNetwork($eInvite);
+		}
+
+		$cInvite = $cInvite->find(fn(Invite $eInvite) => $eInvite->isNetworkMember() === FALSE);
+
+		if($cInvite->empty() and $items === '') {
+			return $h;
+		}
+
+		$h .= '<div class="util-tile util-tile-account">';
 
 			$h .= '<h2 class="util-tile-title"><span class="util-icon util-icon-sm util-icon-round util-icon-muted">'.\Asset::icon('envelope').'</span>'.s("Invitations en attente").'</h2>';
 
@@ -996,6 +1386,47 @@ class InviteUi {
 
 			$h .= \main\DesignUi::getRows($rows);
 
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * L'invitation d'un réseau, dans sa propre tuile : elle s'ouvre avant de se décider, et se refuse depuis sa page
+	 * (`getNetworkJoin()`).
+	 */
+	protected function getPendingNetwork(Invite $eInvite): string {
+
+		$eStructure = $eInvite['structure'];
+
+		$h = '<div class="util-tile util-tile-account">';
+			$h .= \main\DesignUi::getActionBar(
+				\main\DesignUi::getVignette(
+					'div',
+					StructureUi::getLogo($eStructure, '3rem', 'util-icon-round'),
+					'<div><h2 class="mb-0">'.encode($eStructure['name']).'</h2>'.s("Vous êtes invité à rejoindre ce réseau").'</div>'
+				),
+				'<a href="/invitation?key='.$eInvite['key'].'" class="btn btn-primary invite-network-open">'.s("Voir l'invitation").'</a>',
+				class: 'invite-network-pending'
+			);
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Le réseau qui invite, en tête de l'inscription : le compte créé revient sur son invitation (`signUp.p.php`). */
+	public function getSignUpNetwork(Invite $eInvite): string {
+
+		$eStructure = $eInvite['structure'];
+
+		$h = '<div class="util-deck invite-network-signup">';
+			$h .= \main\DesignUi::getDeckHeadVisual(
+				StructureUi::getLogo($eStructure, '3rem', 'util-icon-round'),
+				s("{value} vous invite", encode($eStructure['name'])),
+				s("Créez votre compte pour ouvrir l'invitation.")
+			);
 		$h .= '</div>';
 
 		return $h;
@@ -1035,6 +1466,76 @@ class InviteUi {
 	}
 
 	/**
+	 * Les invitations d'un réseau : qui chacune attend, ce qu'elle donne et où elle en est. Au téléphone, le rang ouvre le
+	 * panneau de l'invitation, comme dans `getManage()`.
+	 */
+	public function getNetworkManage(\Collection $cInvite): string {
+
+		$h = '<div class="mb-2">';
+			$h .= '<table class="util-table-stack util-list-cards">';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th>'.s("Invitation").'</th>';
+						$h .= '<th>'.s("Rôle").'</th>';
+						$h .= '<th>'.s("État").'</th>';
+						$h .= '<th></th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
+				$h .= '<tbody>';
+
+					foreach($cInvite as $eInvite) {
+
+						$h .= '<tr>';
+							$h .= '<td class="util-list-subject"><b>'.self::getName($eInvite).'</b></td>';
+							$h .= '<td>'.self::getNetworkRole($eInvite).'</td>';
+							$h .= '<td>'.self::getNetworkStatus($eInvite).'</td>';
+							$h .= $this->getManageActions($eInvite);
+						$h .= '</tr>';
+
+					}
+
+				$h .= '</tbody>';
+			$h .= '</table>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected static function getNetworkRole(Invite $eInvite): string {
+
+		$h = encode($eInvite['memberRole']['name']);
+
+		if($eInvite['memberSection']->notEmpty()) {
+			$h .= '<div class="util-annotation">'.encode($eInvite['memberSection']['name']).'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * La roue au bureau, le chevron au téléphone. Ils partagent la dernière cellule : le bord du tableau se pose sur
+	 * `:last-child` (`reboot.css`), qu'une cellule du seul téléphone prendrait à la roue au bureau.
+	 */
+	protected function getManageActions(Invite $eInvite): string {
+
+		$h = '<td class="text-end util-table-stack-action">';
+
+			if($eInvite->assertUpdate()) {
+				$h .= '<div class="hide-sm-down">'.$this->getActions($eInvite).'</div>';
+				// Le chevron du téléphone, sans jumeau : la roue du bureau porte les gestes dans un menu, dont aucun
+				// lien n'ouvre le rang entier, et le CSS ne peut pas tirer de la roue le lien qui couvre le rang.
+				$h .= '<a href="/structure/invite:show?id='.$eInvite['id'].'" class="util-link-cover hide-md-up">'.\Asset::icon('chevron-right').'</a>';
+			}
+
+		$h .= '</td>';
+
+		return $h;
+
+	}
+
+	/**
 	 * `$section` nomme la colonne des sous-groupes, là où la structure en a : c'est la même colonne
 	 * que la table des membres rendue en dessous.
 	 */
@@ -1063,7 +1564,7 @@ class InviteUi {
 							$h .= '<td class="util-list-subject">';
 								$h .= $this->getCode($eInvite);
 								if($eInvite->acceptLimit() === FALSE) {
-									$h .= ' <span class="badge badge-success">'.s("Terminé").'</span>';
+									$h .= ' <span class="badge badge-success">'.s("Terminée").'</span>';
 								}
 								if($eInvite['email'] !== NULL) {
 									$h .= '<div class="util-annotation">'.encode($eInvite['email']).'</div>';
@@ -1106,16 +1607,7 @@ class InviteUi {
 									$h .= $eInvite['used'];
 								}
 							$h .= '</td>';
-							// La roue et le chevron partagent la dernière cellule : le bord du tableau se pose sur `:last-child`
-							// (`reboot.css`), qu'une cellule du seul téléphone prendrait à la roue au bureau.
-							$h .= '<td class="text-end util-table-stack-action">';
-								if($eInvite->assertUpdate()) {
-									$h .= '<div class="hide-sm-down">'.$this->getActions($eInvite).'</div>';
-									// Le chevron du téléphone, sans jumeau : la roue du bureau porte les gestes dans un menu, dont aucun
-									// lien n'ouvre le rang entier, et le CSS ne peut pas tirer de la roue le lien qui couvre le rang.
-									$h .= '<a href="/structure/invite:show?id='.$eInvite['id'].'" class="util-link-cover hide-md-up">'.\Asset::icon('chevron-right').'</a>';
-								}
-							$h .= '</td>';
+							$h .= $this->getManageActions($eInvite);
 						$h .= '</tr>';
 
 					}
@@ -1157,7 +1649,7 @@ class InviteUi {
 			$sections[] = ($subtitle === NULL ? '' : '<div class="dropdown-subtitle">'.$subtitle.'</div>').implode('', $gestures);
 		}
 
-		$h .= \main\DesignUi::getGear(implode('<div class="dropdown-divider"></div>', $sections), s("Invitation &laquo; {value} &raquo;", $eInvite['key']));
+		$h .= \main\DesignUi::getGear(implode('<div class="dropdown-divider"></div>', $sections), self::getName($eInvite));
 
 		return $h;
 
@@ -1173,18 +1665,30 @@ class InviteUi {
 
 		$h .= '<dl class="util-presentation util-presentation-2">';
 
-			$h .= '<dt>'.s("Code").'</dt>';
-			$h .= '<dd>'.$this->getCode($eInvite, '-panel', 'mt-0').'</dd>';
+			if($eInvite->isNetworkMember()) {
 
-			$h .= '<dt>'.s("Rôle").'</dt>';
-			$h .= '<dd>'.encode($eInvite['memberRole']['name']).'</dd>';
+				$h .= '<dt>'.s("Rôle").'</dt>';
+				$h .= '<dd>'.self::getNetworkRole($eInvite).'</dd>';
 
-			$h .= '<dt>'.($eInvite['email'] === NULL ? s("Créée le") : s("Envoyée le")).'</dt>';
-			$h .= '<dd>'.\util\DateUi::numeric($eInvite['createdAt'], \util\DateUi::DATE).'</dd>';
+				$h .= '<dt>'.s("État").'</dt>';
+				$h .= '<dd>'.self::getNetworkStatus($eInvite).'</dd>';
 
-			if($eInvite['expiresAt'] !== NULL) {
-				$h .= '<dt>'.s("Expire le").'</dt>';
-				$h .= '<dd>'.\util\DateUi::numeric($eInvite['expiresAt']).'</dd>';
+			} else {
+
+				$h .= '<dt>'.s("Code").'</dt>';
+				$h .= '<dd>'.$this->getCode($eInvite, '-panel', 'mt-0').'</dd>';
+
+				$h .= '<dt>'.s("Rôle").'</dt>';
+				$h .= '<dd>'.encode($eInvite['memberRole']['name']).'</dd>';
+
+				$h .= '<dt>'.($eInvite['email'] === NULL ? s("Créée le") : s("Envoyée le")).'</dt>';
+				$h .= '<dd>'.\util\DateUi::numeric($eInvite['createdAt'], \util\DateUi::DATE).'</dd>';
+
+				if($eInvite['expiresAt'] !== NULL) {
+					$h .= '<dt>'.s("Expire le").'</dt>';
+					$h .= '<dd>'.\util\DateUi::numeric($eInvite['expiresAt']).'</dd>';
+				}
+
 			}
 
 		$h .= '</dl>';
@@ -1202,7 +1706,7 @@ class InviteUi {
 		return new \Panel(
 			id: 'panel-invite-show',
 			// Le panneau se nomme comme le rang qui l'ouvre (`hr\TeammateUi::getInvites()`), par l'adresse invitée.
-			title: ($eInvite['email'] === NULL) ? s("Invitation &laquo; {value} &raquo;", encode($eInvite['key'])) : encode($eInvite['email']),
+			title: ($eInvite['email'] === NULL) ? self::getName($eInvite) : encode($eInvite['email']),
 			subTitle: StructureUi::getPanelHeader($eInvite['structure']),
 			body: $h,
 			// La bascule et le changement de rôle rechargent le panneau, pas la liste qu'il recouvre : fermé,
@@ -1214,16 +1718,30 @@ class InviteUi {
 
 	/**
 	 * Les gestes d'une invitation, en sections que la roue sépare d'un filet, chacun de la classe `$class`. Une
-	 * section peut s'ouvrir sur un intertitre, l'état des notifications. Le lien que le premier geste copie est posé
+	 * section peut s'ouvrir sur un intertitre, l'état des notifications. Le lien que le geste copie est posé
 	 * par l'appelant, sous l'id que `$idSuffix` distingue. `$origin` part avec la bascule des notifications, que le
 	 * panneau recharge sans se fermer (`invite:doUpdateNotifyEmail`).
 	 */
 	protected function getGestures(Invite $eInvite, string $idSuffix, string $class, string $origin): array {
 
-		$gestures = [\util\TextUi::copy('#invite-link-'.$eInvite['id'].$idSuffix, s("Lien copié"), s("Copier un lien d'invitation"), $class, icon: FALSE)];
+		$gestures = [];
+
+		// Une personne déjà entrée dans le réseau n'a plus de réponse à donner.
+		if(
+			$eInvite->acceptResend() and
+			($eInvite->isNetworkMember() and $eInvite['isMember']) === FALSE
+		) {
+			$gestures[] = '<a data-ajax="/structure/invite:doResend" post-id="'.$eInvite['id'].'" class="'.$class.'">'.s("Renvoyer l'invitation").'</a>';
+		}
+
+		$gestures[] = \util\TextUi::copy('#invite-link-'.$eInvite['id'].$idSuffix, s("Lien copié"), s("Copier le lien de l'invitation"), $class, icon: FALSE);
 
 		if($eInvite->acceptUpdateRole()) {
 			$gestures[] = '<a href="/structure/invite:updateRole?id='.$eInvite['id'].'" class="'.$class.'">'.s("Modifier le rôle").'</a>';
+		}
+
+		if($eInvite->acceptUpdateLimits()) {
+			$gestures[] = '<a href="/structure/invite:updateLimits?id='.$eInvite['id'].'" class="'.$class.'">'.s("Modifier la durée et le nombre d'utilisations").'</a>';
 		}
 
 		$sections = [['subtitle' => NULL, 'gestures' => $gestures]];
@@ -1237,12 +1755,12 @@ class InviteUi {
 			if($eInvite['notifyEmail']) {
 				$sections[] = [
 					'subtitle' => \Asset::icon('check-circle-fill').'  '.s("Notifications par e-mail activées"),
-					'gestures' => ['<a data-ajax="/structure/invite:doUpdateNotifyEmail" post-id="'.$eInvite['id'].'" post-notify-email="0" post-origin="'.$origin.'" class="'.$class.'">'.s("Ne plus recevoir d'e-mail lorsque cette invitation est utilisée").'</a>']
+					'gestures' => ['<a data-ajax="/structure/invite:doUpdateNotifyEmail" post-id="'.$eInvite['id'].'" post-notify-email="0" post-origin="'.$origin.'" class="'.$class.'">'.s("Ne plus prévenir les administrateurs par e-mail quand cette invitation est utilisée").'</a>']
 				];
 			} else {
 				$sections[] = [
 					'subtitle' => \Asset::icon('x-circle-fill').'  '.s("Notifications par e-mail désactivées"),
-					'gestures' => ['<a data-ajax="/structure/invite:doUpdateNotifyEmail" post-id="'.$eInvite['id'].'" post-notify-email="1" post-origin="'.$origin.'" class="'.$class.'">'.s("Recevoir un e-mail lorsque cette invitation est utilisée").'</a>']
+					'gestures' => ['<a data-ajax="/structure/invite:doUpdateNotifyEmail" post-id="'.$eInvite['id'].'" post-notify-email="1" post-origin="'.$origin.'" class="'.$class.'">'.s("Prévenir les administrateurs par e-mail quand cette invitation est utilisée").'</a>']
 				];
 			}
 
@@ -1250,7 +1768,7 @@ class InviteUi {
 
 		$sections[] = [
 			'subtitle' => NULL,
-			'gestures' => ['<a data-ajax="/structure/invite:doDelete" post-id="'.$eInvite['id'].'" class="'.$class.'" data-confirm="'.s("Voulez-vous réellement supprimer cette invitation ?").'">'.s("Supprimer l'invitation").'</a>']
+			'gestures' => ['<a data-ajax="/structure/invite:doDelete" post-id="'.$eInvite['id'].'" class="'.$class.'" data-confirm="'.s("Supprimer cette invitation ? Son lien ne fonctionnera plus.").'">'.s("Supprimer l'invitation").'</a>']
 		];
 
 		return $sections;
@@ -1317,7 +1835,7 @@ class InviteUi {
 		}
 
 		$content = '<p>'.s("Bonjour,").'</p>';
-		$content .= '<p>'.s("{siteName} est le logiciel qui permet aux producteurs et productrices de gérer toute leur ferme au même endroit : les cultures, les ventes, la facturation et la comptabilité.").'</p>';
+		$content .= '<p>'.s("{siteName} est le logiciel qui permet aux producteurs et productrices de gérer leurs cultures, leurs ventes, leur facturation et leur comptabilité.").'</p>';
 
 		return \main\MailSoftwareUi::format(
 			s("{value} vous invite à rejoindre son équipe", $e['structure']['name']),
@@ -1424,9 +1942,9 @@ class InviteUi {
 	}
 
 	/**
-	 * Invitation à créer son compte
+	 * Invitation de client acceptée, par un compte créé pour l'occasion (`$signedUp`) ou par un compte déjà inscrit
 	 */
-	public static function getAcceptCustomerMail(Invite $e, \user\User $eUser): array {
+	public static function getAcceptCustomerMail(Invite $e, \user\User $eUser, bool $signedUp = FALSE): array {
 
 		// L'adhérent d'une AMAP reçoit le courriel de l'AMAP, qui le mène à son accueil
 		if(
@@ -1437,11 +1955,19 @@ class InviteUi {
 		}
 
 		$content = '<p>'.s("Bonjour,").'</p>';
-		$content .= '<p>'.s("Vous avez accepté l'invitation à créer votre compte client <b>{structure}</b> sur {siteName}.", ['structure' => encode($e['structure']['name'])]).'</p>';
+
+		if($signedUp) {
+			$content .= '<p>'.s("Vous avez accepté l'invitation à créer votre compte client <b>{structure}</b> sur {siteName}.", ['structure' => encode($e['structure']['name'])]).'</p>';
+			$title = s("Votre compte client {value} a été créé", $e['structure']['name']);
+		} else {
+			$content .= '<p>'.s("Vous avez accepté l'invitation de <b>{structure}</b> sur {siteName}.", ['structure' => encode($e['structure']['name'])]).'</p>';
+			$title = s("Vous retrouvez vos commandes chez {structure} dans votre compte", ['structure' => $e['structure']['name']]);
+		}
+
 		$content .= '<p>'.s("Vous y retrouvez toutes les informations vous concernant.").'</p>';
 
 		return \main\MailSoftwareUi::format(
-			s("Votre compte client {value} a été créé", $e['structure']['name']),
+			$title,
 			$content,
 			buttonLabel: s("Accéder à mon compte"),
 			buttonUrl: \Lime::getUrl(),
@@ -1456,10 +1982,10 @@ class InviteUi {
 		$content .= '<p>'.s("Un nouveau membre a rejoint <b>{structure}</b>.", ['structure' => encode($e['structure']['name'])]).'</p>';
 
 		return \main\MailSoftwareUi::format(
-			s("{name} a rejoint {structure}", ['name' => $eUser->getName(), 'structure' => $e['structure']['name']]),
+			s("{name} a rejoint {structure}", ['name' => decode($eUser->getName()), 'structure' => $e['structure']['name']]),
 			$content,
 			facts: [
-				s("Nom") => encode($eUser->getName()),
+				s("Nom") => $eUser->getName(),
 				s("Adresse e-mail") => encode($eUser['email']),
 				s("Rôle") => encode($e['memberRole']['name']),
 			],
@@ -1538,11 +2064,6 @@ class InviteUi {
 
 		}
 
-		// Sur un réseau, le libellé du champ dit lui-même que l'adresse est obligatoire (`getEmailMemberLabel()`).
-		if($eInvite['structure']->isNetwork()) {
-			return '<div class="util-block-warning hide mt-1 invite-email-admin">'.StructureUi::getText($eInvite['structure'], 'inviteAdmin').'</div>';
-		}
-
 		if($eInvite['structure']->isCommunity()) {
 			return '<div class="util-block-info hide mt-1 invite-email-admin">'.StructureUi::getText($eInvite['structure'], 'inviteAdminEmail').'</div>'.
 				'<div class="util-block-warning hide mt-1 invite-email-admin">'.StructureUi::getText($eInvite['structure'], 'inviteAdmin').'</div>';
@@ -1550,27 +2071,7 @@ class InviteUi {
 
 		$h = '<div class="util-block-info hide mt-1 invite-email-admin">'.s("Lorsque vous créez un lien pour inviter un administrateur, vous devez obligatoirement indiquer une adresse e-mail pour des raisons de sécurité.").'</div>';
 
-		return $h.'<div class="util-block-warning hide mt-1 invite-email-admin"><p>'.s("En partageant votre compte avec des droits d'administrateur, vous donnez un accès intégral à votre compte. La personne à qui vous partagez cet accès pourrait supprimer définitivement votre ferme et toutes vos données. Elle pourrait récupérer la liste de vos clients. Elle pourrait aussi vous exclure de la liste des administrateurs et vous interdire définitivement l'accès à cette structure.").'</p><p>'.s("<b>N'OUVREZ JAMAIS CET ACCÈS À D'AUTRES PERSONNES QUE LES RESPONSABLES LÉGAUX DE VOTRE STRUCTURE. <u>EN CAS DE LITIGE, VOUS SEREZ SEUL RESPONSABLE SI VOUS AVEZ CHOISI D'OUVRIR VOTRE STRUCTURE À DES TIERS, Y COMPRIS DEVANT L'ADMINISTRATION FISCALE.</u></b>").'</p></div>';
-
-	}
-
-	/**
-	 * Sur un réseau, le libellé suit le rôle coché, comme le texte indicatif : `invite.css` montre
-	 * « Adresse e-mail » et son astérisque quand l'administrateur est coché, puisqu'il ne s'invite
-	 * qu'à une adresse (`email.admin`).
-	 */
-	protected static function getEmailMemberLabel(Invite $eInvite): string {
-
-		if($eInvite->isAmapAdmin() or $eInvite->designatesMember()) {
-			return s("Adresse e-mail");
-		}
-
-		if($eInvite['structure']->isNetwork()) {
-			return '<span class="invite-email-label">'.s("Réserver l'invitation à une adresse e-mail").'</span>'.
-				'<span class="invite-email-label-admin">'.s("Adresse e-mail").\util\FormUi::asterisk().'</span>';
-		}
-
-		return s("Réserver l'invitation à une adresse e-mail");
+		return $h.'<div class="util-block-warning hide mt-1 invite-email-admin"><p>'.s("En invitant un administrateur, vous lui donnez un accès complet à votre structure. Cette personne pourrait supprimer définitivement votre structure et toutes vos données. Elle pourrait récupérer la liste de vos clients. Elle pourrait aussi vous exclure de la liste des administrateurs et vous interdire définitivement l'accès à cette structure.").'</p><p>'.s("<b>N'OUVREZ JAMAIS CET ACCÈS À D'AUTRES PERSONNES QUE LES RESPONSABLES LÉGAUX DE VOTRE STRUCTURE. <u>EN CAS DE LITIGE, VOUS SEREZ SEUL RESPONSABLE SI VOUS AVEZ CHOISI D'OUVRIR VOTRE STRUCTURE À DES TIERS, Y COMPRIS DEVANT L'ADMINISTRATION FISCALE.</u></b>").'</p></div>';
 
 	}
 
@@ -1591,7 +2092,7 @@ class InviteUi {
 
 		$d = Invite::model()->describer($property, [
 			'email' => fn(Invite $eInvite) => match($eInvite['type']) {
-				Invite::MEMBER => self::getEmailMemberLabel($eInvite),
+				Invite::MEMBER => ($eInvite->isAmapAdmin() or $eInvite->designatesMember()) ? s("Adresse e-mail") : s("Réserver l'invitation à une adresse e-mail"),
 				Invite::PRODUCER => s("Réserver l'invitation à une adresse e-mail"),
 				Invite::CUSTOMER => $eInvite['structure']->isAmap() ? s("Adresse e-mail") : s("Adresse e-mail du client")
 			},
@@ -1611,20 +2112,35 @@ class InviteUi {
 				$d->required = TRUE;
 				$d->values = function(Invite $e) {
 
-					$e->expects(['cRole']);
+					$e->expects(['cRole', 'cSection']);
 
 					$values = [];
 
 					foreach($e['cRole'] as $eRole) {
+
+						// Un rôle borné à ses sous-groupes ne s'invite pas tant qu'aucun n'est ouvert
+						// (`Invite::memberSection.required`) : son option mène à la création du premier.
+						$isClosed = (
+							$eRole['sections'] === Role::OWN and
+							$e['cSection']->empty()
+						);
+
+						$reason = ($isClosed and $e['structure']->acceptCommunityFeature('hasCommunitySections'))
+							? '<a href="/structure/section:create?structure='.$e['structure']['id'].'">'.StructureUi::getText($e['structure'], 'sectionStartButton').'</a>'
+							: '';
 
 						// Le rôle fixe d'un réseau dit en gris ce qu'il permet, pour que l'équipe choisisse autre chose qu'un nom
 						$purpose = RoleUi::getNetworkPurpose($e['structure'], $eRole);
 
 						$values[] = [
 							'value' => $eRole['id'],
-							'label' => ($purpose === NULL) ? encode($eRole['name']) : \util\FormUi::radioOption(encode($eRole['name']), annotation: mb_ucfirst($purpose).'.'),
+							'label' => ($purpose === NULL and $reason === '') ?
+								encode($eRole['name']) :
+								\util\FormUi::radioOption(encode($eRole['name']), $reason, annotation: ($purpose === NULL) ? '' : mb_ucfirst($purpose).'.'),
 							'attributes' => [
+								'disabled' => $isClosed ? 'disabled' : NULL,
 								'data-admin' => (int)$eRole['admin'],
+								'data-email' => (int)$e->requiresEmail($eRole),
 								// La portée du rôle voyage jusqu'au client : c'est elle qui décide
 								// si l'invitation peut entrer sans sous-groupe.
 								'data-sections' => $eRole['sections'],
@@ -1711,7 +2227,7 @@ class InviteUi {
 				$d->prepend = s("Maximum");
 				$d->unit = s("utilisation(s)");
 				$d->placeholder = s("Illimité");
-				$d->after = \util\FormUi::info(s("Laisser vide pour illimité, sinon l'invitation expirera une fois que le nombre sera atteint."));
+				$d->after = \util\FormUi::info(s("Vide, sans limite. Une fois la limite atteinte, l'invitation ne peut plus être utilisée."));
 				break;
 
 		}

@@ -76,6 +76,38 @@ class TagApiTest extends PlantFixtureTest {
 
 	}
 
+	/** Les ateliers sortent en ids, à la liste comme à la lecture : liste, liste vide et absence de liste restent distinctes. */
+	public function testProductions(): void {
+
+		$productions = [
+			'remplie' => \reference\ProductionLib::getIdsByFqn(['maraichage', 'legume']),
+			'vide' => [],
+			'inconnue' => NULL,
+		];
+		$this->assertEquals(2, count($productions['remplie']), 'le référentiel des ateliers porte les deux du décor');
+
+		foreach($productions as $case => $value) {
+
+			$ePlantTag = $this->createTag();
+
+			// Sans build() : la saisie n'écrit pas cette colonne, et le cas veut exactement ces trois états
+			$ePlantTag['productions'] = $value;
+			\reference\PlantTag::model()->select(['productions'])->update($ePlantTag);
+
+			$list = $this->callApi('GET', 'plantTagList', get: ['ids' => [$ePlantTag['id']]]);
+			$read = $this->callApi('GET', 'plantTag/{id}', get: ['id' => $ePlantTag['id']]);
+
+			foreach(['liste' => $list['body']['list'][0] ?? [], 'lecture' => $read['body'] ?? []] as $route => $body) {
+
+				$this->assertEquals(['id', 'fqn', 'productions', 'name'], array_keys($body), 'les champs rendus, sans usage, '.$route.', liste '.$case);
+				$this->assertEquals($value, array_key_exists('productions', $body) ? $body['productions'] : 'champ absent', $route.', liste '.$case);
+
+			}
+
+		}
+
+	}
+
 	public function testListByIds(): void {
 
 		$ids = $this->getTagIds();

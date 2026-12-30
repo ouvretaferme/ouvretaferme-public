@@ -81,14 +81,6 @@ td.wallet-item-name {
 	line-height: 1.3;
 }
 
-@media (max-width: 767px) {
-
-	td.wallet-item-name {
-		max-width: 8rem;
-	}
-
-}
-
 td.wallet-item-value {
 	text-align: right;
 	font-size: 1.33rem;
@@ -152,7 +144,6 @@ a.wallet-item-button:hover {
 
 .wallet-refill-field {
 	max-width: 40rem;
-	margin-top: 1rem;
 	display: flex;
 	flex-wrap: wrap;
 	gap: 1rem;

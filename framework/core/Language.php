@@ -27,11 +27,11 @@ class L {
 	 */
 	protected static array $files = [];
 
+	private const DEFAULT_LANG = 'fr_FR';
+
 	protected static ?string $currentLang;
-	protected static string $defaultLang = 'fr_FR';
 
 	private static bool $debug = FALSE;
-	private static array $debugList = [];
 
 	private static $lastId;
 
@@ -70,21 +70,13 @@ class L {
 	 * @return string
 	 */
 	public static function getDefaultLang(): string {
-		return self::$defaultLang;
-	}
-
-	/**
-	 * Change default package lang
-	 *
-	 * @param string $lang The lang
-	 */
-	public static function setDefaultLang(string $lang) {
-		self::$defaultLang = $lang;
+		return self::DEFAULT_LANG;
 	}
 
 	public static function getCollator(bool $natural = FALSE): Collator {
 
-		$lang = self::getLang();
+		// Lue sans getLang(), qui lève tant que l'application n'a pas posé sa langue
+		$lang = self::$currentLang ?? self::DEFAULT_LANG;
 		$numeric = $natural ? Collator::ON : Collator::OFF;
 
 		// Un appelant garde le collateur rendu le temps de son tri, et ce qu'il appelle entre-temps peut en demander
@@ -102,9 +94,9 @@ class L {
 	 * Set the translation for a file
 	 *
 	 * @param string $file
-	 * @param string $data
+	 * @param array $data
 	 */
-	public static function add(string $file, string $data) {
+	public static function add(string $file, array $data) {
 
 		if(isset(self::$languages[self::$currentLang]) === FALSE) {
 			self::$languages[self::$currentLang] = [];
@@ -129,14 +121,15 @@ class L {
 	 *
 	 * @param string $files
 	 */
-	public static function get(string $file): string {
+	public static function get(string $file): array {
 
 		self::debug(TRUE);
 
 		// Handle opcache.revalidate_freq > 0
 		opcache_invalidate($file);
 
-		require_once $file;
+		// The same file is read again after it has been rewritten
+		require $file;
 
 		self::debug(FALSE);
 
@@ -208,7 +201,7 @@ class L {
 		self::$lastId = $id;
 
 		// If text that we want is different than default lang, just get translation from current lang file
-		if(self::$defaultLang !== self::$currentLang) {
+		if(self::DEFAULT_LANG !== self::$currentLang) {
 
 			$getId = FALSE;
 			if(isset(self::$languages[self::$currentLang]) === FALSE) {
@@ -250,45 +243,8 @@ class L {
 		// If there is var to put on string
 		$language = self::applyVariables($language, $args);
 
-		if(self::$debug) {
-
-			if($id !== NULL)  {
-
-				$backTrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
-
-				list($file, $package) = self::getLanguageFile($backTrace);
-				$file = substr($file, strlen(Package::getPath($package)) + strlen('/lang/'));
-
-				if(isset(self::$debugList[$id]) === FALSE and self::hasErrorMessages($backTrace) === FALSE) {
-
-					self::$debugList[$id] = [
-						$file,
-						$id,
-						$package,
-						$args,
-					];
-
-				}
-			}
-
-		}
-
 		return $language;
 
-	}
-
-	protected static function hasErrorMessages(array $backTrace): bool {
-
-		foreach($backTrace as $traceElement) {
-			if(
-				strpos($traceElement['function'], 'getError') !== FALSE or
-				strpos($traceElement['function'], 'getMessage') !== FALSE
-			) {
-				return TRUE;
-			}
-		}
-
-		return FALSE;
 	}
 
 	private static function getLanguageFile(array $backtrace): array {
@@ -507,14 +463,6 @@ class L {
 		$id = self::$lastId;
 		self::$lastId = NULL;
 		return $id;
-	}
-
-	public static function getDebugList(): array {
-		return self::$debugList;
-	}
-
-	public static function resetFiles() {
-		self::$files = [];
 	}
 
 }

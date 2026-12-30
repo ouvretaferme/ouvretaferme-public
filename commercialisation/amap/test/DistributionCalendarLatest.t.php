@@ -4,10 +4,9 @@ namespace amap;
 /**
  * L'aperçu de « Poser les dates » se recompte à chaque changement de la période, donc à chaque chiffre tapé
  * dans une date. La date encore incomplète, que `shop\DateLib::checkPeriod()` refuse, peut répondre après la date
- * entière : avant `AmapDistribution.Calendar`, sa réponse effaçait les refus du formulaire et posait le sien
- * par-dessus le calendrier juste, que l'écran ne montrait plus. La réponse la plus récente l'emporte, quel que
- * soit l'ordre d'arrivée. Le recompte ne pose aucun verrou : une réponse dépassée le lèverait avant d'être écartée,
- * et rendrait actif le bouton qu'une période refusée tapée en dernier vient de couper.
+ * entière : sa réponse effacerait les refus du formulaire et poserait le sien par-dessus le calendrier juste. La
+ * dernière demande l'emporte (`Ajax.Query.latest()`), quel que soit l'ordre d'arrivée. Le recompte ne pose aucun
+ * verrou, qui couperait le bouton d'envoi le temps de chaque réponse.
  *
  * Le JavaScript livré tourne sous node (`ajax.js` et `distribution.js`), sur un formulaire simulé et un
  * `fetch()` qui répond à chaque période après le délai que la scène lui donne. Les instructions rendues ne sont
@@ -15,7 +14,8 @@ namespace amap;
  *
  * Le même banc rejoue les gestes du bureau à travers un recompte : une date décochée le reste, une date cochée
  * en plus ne survit qu'à un changement de période, et le relevé fait à l'arrivée de la réponse ne rend pas au
- * formulaire ce que le recompte venait de lui retirer.
+ * formulaire ce que le recompte venait de lui retirer. « Tout décocher » recommence le choix : le rythme choisi
+ * ensuite coche toutes ses dates, chez le bureau comme chez le producteur.
  *
  * Lancement : dev/test package=amap file=DistributionCalendarLatest
  */
@@ -57,6 +57,16 @@ class DistributionCalendarLatestTest extends \Test {
 
 	}
 
+	public function testTheButtonStaysOpenDuringARecount(): void {
+
+		$this->assertEquals(
+			['refused' => NULL, 'hidden' => FALSE, 'calendar' => [self::ENTIRE], 'counts' => [], 'submitDisabled' => FALSE, 'lockFailed' => FALSE],
+			$this->runSteps([['change', self::ENTIRE], ['answer', self::ENTIRE], ['change', self::STARTED]]),
+			'pendant le recompte de la seconde période, un clic sur le bouton de création n\'est pas perdu'
+		);
+
+	}
+
 	/**
 	 * Une date cochée en plus ne survit qu'à un changement de période, une date décochée survit à tout
 	 * (`collectGestures()`), y compris quand la réponse arrive sur le calendrier où les gestes ont été relevés.
@@ -88,6 +98,30 @@ class DistributionCalendarLatestTest extends \Test {
 			$this->runGestures(keepExtra: FALSE, uncheckedInFlight: '2027-03-04'),
 			'une date décochée pendant que la requête est en vol reste décochée dans le calendrier qui arrive'
 		);
+
+	}
+
+	public function testARhythmAfterClearingChecksEveryDate(): void {
+
+		$this->assertEquals(
+			['datesExtra' => [], 'datesUnchecked' => [], 'checked' => ['2027-03-04', '2027-03-18']],
+			$this->runGestures(keepExtra: FALSE, uncheckedInFlight: NULL, cleared: TRUE),
+			'le rythme choisi après « Tout décocher » laisse des dates décochées'
+		);
+
+		$this->assertEquals(
+			['2027-03-04', '2027-03-18'],
+			$this->runGestures(keepExtra: TRUE, uncheckedInFlight: NULL, cleared: TRUE)['datesUnchecked'],
+			'un changement de période recoche ce que le bureau vient de décocher'
+		);
+
+	}
+
+	public function testAProducerRhythmAfterClearingChecksEveryDate(): void {
+
+		$this->assertEquals([], $this->runHolder(['2027-03-04' => FALSE, '2027-03-18' => FALSE], keepExtra: FALSE), 'le rythme choisi après « Tout décocher » laisse des dates décochées');
+		$this->assertEquals(['2027-03-18'], $this->runHolder(['2027-03-04' => TRUE, '2027-03-18' => FALSE], keepExtra: FALSE), 'une date décochée seule revient avec le rythme suivant');
+		$this->assertEquals(['2027-03-04', '2027-03-18'], $this->runHolder(['2027-03-04' => FALSE, '2027-03-18' => FALSE], keepExtra: TRUE), 'un changement de période recoche ce que le producteur vient de décocher');
 
 	}
 
@@ -238,10 +272,11 @@ class DistributionCalendarLatestTest extends \Test {
 	 * Rejoue les gestes du bureau sur trois jeudis dont le rythme coche le premier et le dernier : le 11 est
 	 * coché en plus, le 18 décoché, puis le calendrier se recompte, sur un changement de période quand
 	 * `$keepExtra` est vrai, de rythme sinon. `$uncheckedInFlight` est une date décochée pendant que la requête
-	 * est en vol. Le serveur simulé coche les dates du rythme moins les décochées, et les dates en plus, comme
-	 * `DistributionLib::getCollectionCalendar()`. Rend les gestes envoyés et les dates cochées à la fin.
+	 * est en vol, et `$cleared` décoche tout avant le recompte. Le serveur simulé coche les dates du rythme moins les
+	 * décochées, et les dates en plus, comme `DistributionLib::getCollectionCalendar()`. Rend les gestes envoyés et
+	 * les dates cochées à la fin.
 	 */
-	private function runGestures(bool $keepExtra, ?string $uncheckedInFlight): array {
+	private function runGestures(bool $keepExtra, ?string $uncheckedInFlight, bool $cleared = FALSE): array {
 
 		$script = '
 			const vm = require("vm");
@@ -256,6 +291,10 @@ class DistributionCalendarLatestTest extends \Test {
 			let boxes = [box("2027-03-04", true), box("2027-03-11", false), box("2027-03-18", true)];
 			boxes[1].checked = true;
 			boxes[2].checked = false;
+
+			if('.json_encode($cleared).') {
+				boxes.forEach(node => { node.checked = false; });
+			}
 
 			const calendar = {
 				classList: {toggle: () => {}},
@@ -282,6 +321,7 @@ class DistributionCalendarLatestTest extends \Test {
 						case "[name=\"periodStart\"]" : return field("2027-03-01");
 						case "[name=\"periodEnd\"]" : return field("2027-03-31");
 						case "[name=\"datesFrequency\"]" : return field("w2");
+						case "[name=\"dates[]\"]:checked:not(:disabled)" : return boxes.find(node => node.checked) ?? null;
 						case "#amap-distribution-calendar" : return calendar;
 					}
 					return null;
@@ -338,6 +378,41 @@ class DistributionCalendarLatestTest extends \Test {
 		';
 
 		return $this->evalNode($script) ?? [];
+
+	}
+
+	/**
+	 * « Choisir les dates » d'un producteur : recompte le calendrier sur des dates du rythme dans l'état de
+	 * `$checked`, et rend les dates décochées que le formulaire envoie.
+	 */
+	private function runHolder(array $checked, bool $keepExtra): array {
+
+		return $this->evalNode('
+			const vm = require("vm");
+			const fs = require("fs");
+
+			const field = value => ({value: value});
+			const boxes = Object.entries('.json_encode($checked).').map(([value, checked]) => ({value: value, checked: checked, disabled: false, dataset: {rhythm: "1"}}));
+
+			const form = {
+				isConnected: true,
+				getAttribute: () => null,
+				hasAttribute: () => false,
+				setAttribute: () => {},
+				dispatchEvent: () => {},
+				qsa: (selector, callback) => (selector.includes("distributions[]") ? boxes : []).forEach(callback),
+				qs: selector => (selector === "[name=\"distributions[]\"]:checked:not(:disabled)") ? (boxes.find(node => node.checked) ?? null) : field("1")
+			};
+
+			const fakeFetch = url => {
+				process.stdout.write(JSON.stringify(new URLSearchParams(url.split("?")[1]).getAll("distributionsUnchecked[]")));
+				process.exit(0);
+			};
+
+			'.$this->load('() => {}').'
+
+			context.AmapDistribution.refreshHolderCalendar(form, '.json_encode($keepExtra).');
+		') ?? ['sans réponse'];
 
 	}
 

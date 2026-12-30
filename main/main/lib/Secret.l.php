@@ -17,7 +17,7 @@ class SecretLib {
 	 * Les secrets de `MainSetting::$crypt` que lit le code, celui de l'équipe compris : `YesterdaySecretSentinelTest`
 	 * vérifie, hors de la copie publique où il ne part pas (`main/main/Main.s.php`), que chaque nom lu par `CryptLib` y est.
 	 */
-	const CRYPT = ['discord', 'enablebanking', 'mail', 'payment', 'structure', 'superpdp', 'user', 'webhook'];
+	const CRYPT = ['enablebanking', 'mail', 'payment', 'structure', 'superpdp', 'user', 'webhook'];
 
 	/**
 	 * Les clés des routes `->remote()`, qui rendent les PDF des ventes, des factures et de la comptabilité, et

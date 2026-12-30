@@ -19,6 +19,21 @@ class CommunitySlotCreateTest extends \series\SeriesFixtureTest {
 
 	}
 
+	/**
+	 * F1 consentante, comme le décor la déclare, et maraîchère, ce qu'il ne déclare pas : sans légumes, la bibliothèque
+	 * se ferme avant de lire l'espèce. La production se pose sur l'élément, que Structure::productions() lit avant sa
+	 * mémoïsation par id.
+	 */
+	private function getStructureVegetable(): \structure\Structure {
+
+		$eStructure = clone $this->eStructure;
+		$eStructure['consentData'] = TRUE;
+		$eStructure['cProduction'] = new \Collection([new \structure\Production(['fqn' => 'maraichage', 'production' => \reference\ProductionLib::getByFqn('maraichage')])]);
+
+		return $eStructure;
+
+	}
+
 	private function getCropPlan(array $varieties = []): array {
 
 		return [
@@ -342,14 +357,25 @@ class CommunitySlotCreateTest extends \series\SeriesFixtureTest {
 	 */
 	public function testPlantWithoutReferencePreparesNothing(): void {
 
-		$eCultivation = new \series\Cultivation();
-		$eSeries = new \series\Series(['bedWidth' => 80]);
+		$ePlantReference = CommunityLib::getPlantReference()->first();
 
-		$eStructure = clone $this->eStructure;
-		$eStructure['consentData'] = TRUE;
+		if($this->assertDecorPresent($ePlantReference !== NULL, 'une espèce annuelle du référentiel') === FALSE) {
+			return;
+		}
 
-		$this->assertEquals([], CommunityLib::prepareCreateFromSlot($eStructure, $this->createPlant(), $eSeries, $eCultivation, ['month' => '3']));
-		$this->assertFalse($eCultivation->offsetExists('actions'));
+		$this->seedSlotMarch($ePlantReference);
+
+		$eStructure = $this->getStructureVegetable();
+		$eSeries = new \series\Series(['structure' => $eStructure, 'season' => $this->getSeason(), 'use' => \series\Series::BED, 'mode' => \series\Series::OPEN_FIELD, 'bedWidth' => 80, 'alleyWidth' => 40]);
+		$eCultivation = new \series\Cultivation(['season' => $this->getSeason(), 'cSlice' => new \Collection()]);
+
+		$ePlantCopy = $this->createPlant();
+		$ePlantCopy['reference'] = $ePlantReference;
+
+		$this->assertDiffer([], CommunityLib::prepareCreateFromSlot($eStructure, $ePlantCopy, clone $eSeries, clone $eCultivation, ['month' => '3']), 'le témoin : une espèce du référentiel reprend le créneau de mars');
+
+		$this->assertEquals([], CommunityLib::prepareCreateFromSlot($eStructure, $this->createPlant(), $eSeries, $eCultivation, ['month' => '3']), 'une espèce créée par la structure ne reprend aucun créneau');
+		$this->assertFalse($eCultivation->offsetExists('actions'), 'la culture ne reçoit rien du créneau');
 
 	}
 
@@ -510,9 +536,8 @@ class CommunitySlotCreateTest extends \series\SeriesFixtureTest {
 		$ePlant = $this->createPlant();
 		$ePlant['reference'] = $ePlantReference;
 
-		$eStructure = clone $this->eStructure;
+		$eStructure = $this->getStructureVegetable();
 		$eStructure['consentData'] = FALSE;
-		$eStructure['cProduction'] = new \Collection([new \structure\Production(['fqn' => 'maraichage'])]);
 
 		$this->assertFalse($eStructure->acceptIntelligenceCropPlan(), 'la bibliothèque reste fermée');
 
@@ -524,8 +549,9 @@ class CommunitySlotCreateTest extends \series\SeriesFixtureTest {
 
 	public function testPlantWithoutReferenceGivesNoDensity(): void {
 
-		$eStructure = clone $this->eStructure;
-		$eStructure['consentData'] = TRUE;
+		$eStructure = $this->getStructureVegetable();
+
+		$this->assertTrue($eStructure->acceptIntelligenceCropData(), 'prémisse : la bibliothèque est ouverte au formulaire');
 
 		$eSeries = new \series\Series(['structure' => $eStructure, 'use' => \series\Series::BED, 'mode' => \series\Series::OPEN_FIELD, 'bedWidth' => 80, 'alleyWidth' => 40]);
 
@@ -551,19 +577,15 @@ class CommunitySlotCreateTest extends \series\SeriesFixtureTest {
 		$ePlant = $this->createPlant();
 		$ePlant['reference'] = $ePlantReference;
 
-		$eStructure = clone $this->eStructure;
-		$eStructure['consentData'] = TRUE;
+		$eStructure = $this->getStructureVegetable();
 
 		$eSeries = new \series\Series(['structure' => $eStructure, 'season' => $this->getSeason(), 'use' => \series\Series::BED, 'mode' => \series\Series::OPEN_FIELD, 'bedWidth' => 80, 'alleyWidth' => 40]);
-
-		// Les productions se posent sur l'élément, que Structure::productions() lit avant sa mémoïsation par id.
-		$eStructure['cProduction'] = new \Collection([new \structure\Production(['fqn' => 'maraichage'])]);
 
 		$this->assertTrue($eStructure->acceptIntelligenceCropPlan());
 		$this->assertDiffer([], CommunityLib::getDensitiesBySeries($eStructure, $ePlant, $eSeries, []), 'une structure maraîchère reçoit le menu');
 
 		$eStructureOther = clone $eStructure;
-		$eStructureOther['cProduction'] = new \Collection([new \structure\Production(['fqn' => 'arboriculture'])]);
+		$eStructureOther['cProduction'] = new \Collection([new \structure\Production(['fqn' => 'arboriculture', 'production' => \reference\ProductionLib::getByFqn('arboriculture')])]);
 
 		$this->assertFalse($eStructureOther->acceptIntelligenceCropData());
 		$this->assertEquals([], CommunityLib::getDensitiesBySeries($eStructureOther, $ePlant, $eSeries, []), 'le menu se refuse sans rien demander au décor');

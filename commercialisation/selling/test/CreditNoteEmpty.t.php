@@ -87,7 +87,7 @@ class CreditNoteEmptyTest extends \catalog\CatalogFixtureTest {
 		$eSale = $this->createSaleWithItem(['shipping' => 0.0]);
 
 		$fw = new \FailWatch();
-		SaleLib::buildCreditNote($eSale, $this->getInput());
+		SaleLib::buildCreditNote($eSale, $this->getInput(['creditShipping' => '1']));
 
 		$this->assertTrue($fw->has(self::FAIL), 'des frais de livraison à 0 € ne suffisent pas à remplir l\'avoir');
 
@@ -98,9 +98,10 @@ class CreditNoteEmptyTest extends \catalog\CatalogFixtureTest {
 		$eSale = $this->createSaleWithItem(['shipping' => 6.0]);
 
 		$fw = new \FailWatch();
-		SaleLib::buildCreditNote($eSale, $this->getInput(['creditShipping' => '1']));
+		$eSaleCreditNote = SaleLib::buildCreditNote($eSale, $this->getInput(['creditShipping' => '1']));
 
-		$this->assertFalse($fw->has(self::FAIL), 'un avoir sans article reprend les frais de livraison, il n\'est pas vide');
+		$this->assertTrue($fw->ok(), 'un avoir sans article reprend les frais de livraison, il n\'est pas vide : '.json_encode($fw->get()));
+		$this->assertEquals(6.0, $eSaleCreditNote['shipping'], 'les 6 € de livraison de la vente');
 
 	}
 
@@ -134,7 +135,7 @@ class CreditNoteEmptyTest extends \catalog\CatalogFixtureTest {
 		$fw = new \FailWatch();
 		SaleLib::buildDuplicate($eSale, $this->getInput(['source' => 'sale-direct']));
 
-		$this->assertFalse($fw->has(self::FAIL), 'la duplication d\'une vente ne passe pas par le refus de l\'avoir');
+		$this->assertTrue($fw->ok(), 'la duplication d\'une vente ne passe pas par le refus de l\'avoir : '.json_encode($fw->get()));
 
 	}
 

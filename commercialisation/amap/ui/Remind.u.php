@@ -73,7 +73,7 @@ class RemindUi {
 			$h .= $form->hidden('key', $key);
 
 			$h .= '<p>'.$state.'</p>';
-			$h .= '<p class="util-annotation">'.s("Vos autres produits ne changent pas.").'</p>';
+			$h .= '<p class="util-annotation">'.s("Les rappels de vos autres produits ne changent pas.").'</p>';
 
 			$h .= $form->submit($submit);
 
@@ -102,11 +102,11 @@ class RemindUi {
 	public function getStopState(\structure\Structure $eStructureAmap, bool $stopped, string $key): string {
 
 		if($stopped) {
-			$state = s("Vous ne recevez plus l'e-mail de la distribution. Votre espace montre toujours ce qui vous attend à chaque distribution.");
+			$state = s("Vous ne recevez plus l'e-mail de la distribution.");
 			$action = '/amap/subscription:doResumeDistribution';
 			$submit = s("Recevoir de nouveau cet e-mail");
 		} else {
-			$state = s("Vous recevez l'e-mail de la distribution, envoyé avant chaque distribution où un panier vous attend, ou où vous pouvez encore commander.");
+			$state = s("Vous recevez l'e-mail de la distribution avant chaque distribution où vous avez un panier ou pouvez encore commander.");
 			$action = '/amap/subscription:doStopDistribution';
 			$submit = s("Ne plus recevoir cet e-mail");
 		}
@@ -146,19 +146,19 @@ class RemindUi {
 		$rows = '';
 
 		if($eConfiguration->hasFeature('remind') and $eConfiguration['remindDistributionDays'] !== NULL) {
-			$rows .= $this->getSpaceRow($eStructureAmap, s("Avant chaque distribution"), $stopped === FALSE, 'doUpdateRemindDistribution', []);
+			$rows .= $this->getSpaceRow($eStructureAmap, s("Avant chaque distribution"), $stopped === FALSE, '/amap/home:doUpdateRemindDistribution', []);
 		}
 
 		if($eConfiguration->hasFeature('remind') and $eConfiguration['remindPaymentDays'] !== NULL) {
 
 			foreach($cSubscriptionRemind as $eSubscription) {
-				$rows .= $this->getSpaceRow($eStructureAmap, s("Reste à régler · {contract}", ['contract' => encode($eSubscription['contract']['name'])]), $eSubscription['remindPayment'], 'doUpdateRemindPayment', ['subscription' => $eSubscription['id']]);
+				$rows .= $this->getSpaceRow($eStructureAmap, s("Reste à régler · {contract}", ['contract' => encode($eSubscription['contract']['name'])]), $eSubscription['remindPayment'], '/amap/home:doUpdateRemindPayment', ['subscription' => $eSubscription['id']]);
 			}
 
 		}
 
 		if($optIn !== NULL) {
-			$rows .= $this->getSpaceRow($eStructureAmap, s("Messages du bureau"), $optIn, 'doUpdateOptIn', [], 'opt-in');
+			$rows .= $this->getSpaceRow($eStructureAmap, s("Messages du bureau"), $optIn, '/amap/home:doUpdateOptIn', [], 'opt-in');
 		}
 
 		if($rows === '') {
@@ -174,10 +174,10 @@ class RemindUi {
 
 	}
 
-	private function getSpaceRow(\structure\Structure $eStructureAmap, string $label, bool $receives, string $action, array $posts, string $field = 'remind'): string {
+	private function getSpaceRow(\structure\Structure $eStructureAmap, string $label, bool $receives, string $url, array $posts, string $field = 'remind'): string {
 
 		$attributes = [
-			'data-ajax' => '/amap/home:'.$action,
+			'data-ajax' => $url,
 			'post-id' => $eStructureAmap['id'],
 			'post-'.$field => $receives ? 0 : 1
 		];

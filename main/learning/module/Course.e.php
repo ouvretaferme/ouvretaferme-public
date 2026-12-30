@@ -31,12 +31,13 @@ class Course extends CourseElement {
 	 * La formation que ses fils chargent avec eux : ses colonnes et son groupe, que les droits et
 	 * l'état lisent. La thématique, la sous-thématique et le niveau restent des éléments à id seul :
 	 * une formation lue à travers un fils ne montre son classement que sur la page qui le charge
-	 * (`CourseLib::fillClassification()`).
+	 * (`CourseLib::fillClassification()`). La raison sociale du groupe nomme l'organisme à qui se
+	 * règle une place (`\structure\Community::getLearningOrganization()`).
 	 */
 	public static function getSelectionWithCommunity(): array {
 
 		return parent::getSelection() + [
-			'community' => ['name', 'type', 'communityType', 'legalEmail'],
+			'community' => ['name', 'legalName', 'type', 'communityType', 'legalEmail'],
 		];
 
 	}
@@ -229,8 +230,8 @@ class Course extends CourseElement {
 	}
 
 	/**
-	 * Le panneau de l'inscription vit dans l'onglet Organisation, qui n'existe que pour une formation
-	 * datée : le POST est tenu de même.
+	 * L'inscription se règle dans « Modifier les paramètres » pour une formation datée seulement, comme
+	 * sa section de l'onglet Organisation : le POST est tenu de même.
 	 */
 	public function acceptUpdateExternal(): bool {
 
@@ -741,6 +742,30 @@ class Course extends CourseElement {
 	}
 
 	/**
+	 * Le choix des questions du réseau, dans « Modifier les paramètres ». Il vaut aussi quand les
+	 * inscriptions se font chez l'organisme : le formulaire porte alors les listes, masquées, pour que
+	 * revenir sur Ouvretaferme les montre aussitôt.
+	 */
+	public function acceptUpdateEnrollmentQuestions(): bool {
+
+		return (
+			$this->acceptWrite() and
+			$this->isNetwork()
+		);
+
+	}
+
+	/** Même règle pour le questionnaire de satisfaction, qu'une formation à dates est seule à envoyer. */
+	public function acceptUpdateSurveyQuestions(): bool {
+
+		return (
+			$this->acceptUpdateEnrollmentQuestions() and
+			$this->isDated()
+		);
+
+	}
+
+	/**
 	 * Une formation de réseau pose les questions de son réseau et les siennes, sauf quand ses
 	 * inscriptions se font chez l'organisme : elle n'en reçoit aucune ici
 	 * (`EnrollmentQuestionLib::getByCourse()`).
@@ -748,8 +773,7 @@ class Course extends CourseElement {
 	public function acceptEnrollmentQuestions(): bool {
 
 		return (
-			$this->acceptWrite() and
-			$this->isNetwork() and
+			$this->acceptUpdateEnrollmentQuestions() and
 			$this->isExternal() === FALSE
 		);
 
@@ -757,8 +781,9 @@ class Course extends CourseElement {
 
 	/**
 	 * Le questionnaire de satisfaction part aux personnes confirmées d'une date : seule une formation
-	 * de réseau qui se tient à des dates et dont les inscriptions se font ici en a un
-	 * (`EnrollmentQuestionLib::getSurveyByCourse()`).
+	 * de réseau qui se tient à des dates et dont les inscriptions se font ici en envoie un
+	 * (`EnrollmentQuestionLib::getSurveyByCourse()`). Les réponses déjà reçues se lisent sans cette
+	 * condition (`survey.p.php`, `SurveyResponseLib::getByCommunity()`).
 	 */
 	public function acceptSurvey(): bool {
 
@@ -784,6 +809,45 @@ class Course extends CourseElement {
 			$this->acceptSurvey()
 		);
 
+	}
+
+	/**
+	 * La formation répond-elle à la recherche du catalogue : par son nom et celui de son réseau, ou par une de ses dates
+	 * à venir (`Date::isFound()`), dont le lieu se cherche aussi. Une formation mixte se tient en présentiel et en visio.
+	 *
+	 * @param string[] $words Les mots cherchés (`CourseLib::getSearchWords()`)
+	 * @param ?string $type Le mode retenu, une clé de `CourseLib::SEARCH_TYPES`
+	 */
+	public function isFound(array $words, ?string $type): bool {
+
+		$this->expects(['name', 'type', 'community']);
+
+		$isHeld = (
+			$type === NULL or
+			in_array($this['type'], CourseLib::SEARCH_TYPES[$type], TRUE)
+		);
+
+		if(
+			$isHeld and
+			CourseLib::hasSearchWords($words, $this->getSearchTexts())
+		) {
+			return TRUE;
+		}
+
+		return (
+			$this->isDated() and
+			$this['cDateUpcoming']->contains(fn(Date $eDate) => $eDate->isFound($words, $type))
+		);
+
+	}
+
+	/**
+	 * Ce que la recherche du catalogue lit d'une formation, avant le lieu de ses dates.
+	 *
+	 * @return string[]
+	 */
+	public function getSearchTexts(): array {
+		return $this->isTeam() ? [$this['name']] : [$this['name'], $this['community']['name']];
 	}
 
 	/**
@@ -1128,6 +1192,16 @@ class Course extends CourseElement {
 	}
 
 	/**
+	 * « Modifier les paramètres » réunit l'inscription, le prix, la formation en ligne et les questions,
+	 * chaque bloc sous sa propre garde (`CourseLib::getPropertiesParameters()`). Le prix vaut sur toute
+	 * formation de réseau, et le formulaire ne s'ouvre qu'au réseau, comme lui : une formation de groupe
+	 * ou de l'équipe n'a aucun de ces blocs.
+	 */
+	public function acceptUpdateParameters(): bool {
+		return $this->acceptUpdatePrice();
+	}
+
+	/**
 	 * Le prix avec un abonnement Gestion ou Pilotage (`priceSubscribed`) se règle sur une formation
 	 * datée du seul réseau de `LearningSetting::$structureSubscription`, et seulement là où les
 	 * abonnements existent. Une formation en ligne n'a pas de prix d'inscription.
@@ -1317,7 +1391,7 @@ class Course extends CourseElement {
 	}
 
 	/**
-	 * La réponse que le panneau du prix coche à son ouverture : NULL sans aucun montant, oui dès qu'un
+	 * La réponse que « Modifier les paramètres » coche à son ouverture : NULL sans aucun montant, oui dès qu'un
 	 * montant n'est pas nul.
 	 */
 	public function isPaid(): ?bool {
@@ -1590,11 +1664,12 @@ class Course extends CourseElement {
 			));
 
 		/**
-		 * « Formation payante » oui / non (choix 3 A du lot glacons-parcours), pseudo-propriété que le
-		 * panneau du prix construit avant les quatre champs qu'elle gouverne. Sur non, leurs étapes
+		 * « Formation payante » oui / non (choix 3 A du lot glacons-parcours), pseudo-propriété que
+		 * « Modifier les paramètres » construit avant les quatre champs qu'elle gouverne. Sur non, leurs étapes
 		 * `free` posent 0, 0, NULL et NULL quoi que postent les champs masqués par `field-toggle` : la
 		 * règle vaut pour tout appelant qui la poste : l'API construit à leur tour ceux que son corps
-		 * ne nomme pas (`Course_0_1betaApi`), et `CourseLib::update()` les écrit tous. Non postée (le
+		 * ne nomme pas (`Course_0_1betaApi`), et `CourseLib::update()` les écrit tous. Un montant envoyé
+		 * par l'API avec non se refuse (`unavailable`), sauf celui de la base. Non postée (le
 		 * panneau sous paiement en ligne par le stagiaire, qui ne pose pas la question, ou un client de
 		 * l'API qui ne l'envoie pas), elle reste NULL et ne change rien.
 		 *
@@ -1604,8 +1679,15 @@ class Course extends CourseElement {
 		 */
 		$l->property('paid')
 			->replaceCast(function(mixed &$paid): bool {
+
+				if(\Filter::check('?bool', $paid) === FALSE) {
+					return FALSE;
+				}
+
 				$paid = ($paid === NULL or $paid === '') ? NULL : (bool)$paid;
+
 				return TRUE;
+
 			})
 			->addAfterCast('trainee', fn(?bool $paid): bool => (
 				$paid !== FALSE or
@@ -1619,12 +1701,13 @@ class Course extends CourseElement {
 			});
 
 		/**
-		 * « Inscription soumise à abonnement », pseudo-propriété que le panneau du prix construit avant
+		 * « Inscription soumise à abonnement », pseudo-propriété que « Modifier les paramètres » construit avant
 		 * `paid` : la valeur postée est le bit de `checks` qui réserve la formation, ou 0 pour non
 		 * (`getSubscriptionCheck()`). Elle pose ce bit et retire l'autre, deux bits que « Qui peut
-		 * s'inscrire » ne poste pas et garde (`checks.default`). Absente du panneau, elle ne poste rien
-		 * et vaut non. Réservée, la formation n'a pas de prix abonné (`priceSubscribed.reserved`) :
-		 * toutes les structures admises sont abonnées.
+		 * s'inscrire » ne poste pas et garde (`checks.default`). Absente de l'envoi, elle vaut non. Elle
+		 * n'est construite que là où le formulaire la montre, et seulement changée
+		 * (`CourseLib::getPropertiesParameters()`). Réservée, la formation n'a pas de prix abonné
+		 * (`priceSubscribed.reserved`) : toutes les structures admises sont abonnées.
 		 */
 		$l->property('reserved')
 			->replaceCast(function(mixed &$reserved): bool {
@@ -1664,7 +1747,7 @@ class Course extends CourseElement {
 		foreach(['priceFunded' => 0.0, 'price' => 0.0, 'funding' => NULL, 'fundingNote' => NULL] as $property => $free) {
 
 			$l->property($property)
-				->addBeforeCast('free', function(mixed &$value, \PropertyList $l) use($free): bool {
+				->addAfterCast('free', function(mixed &$value, \PropertyList $l) use($free): bool {
 
 					if($l->isInvalid('paid')) {
 						throw new \PropertySkip();
@@ -1683,6 +1766,9 @@ class Course extends CourseElement {
 
 		}
 
+		$l->property('priceFunded')
+			->refuseReplaced();
+
 		/**
 		 * Oui demande au moins un montant ; `priceFunded` est construit avant `price` et se lit déjà à
 		 * sa nouvelle valeur.
@@ -1697,6 +1783,7 @@ class Course extends CourseElement {
 				$l->isBuilt('paid') === FALSE or
 				$this['paid'] !== TRUE or
 				$price !== NULL or
+				$l->isInvalid('priceFunded') or
 				$this['priceFunded'] !== NULL
 			))
 			->addAfterCheck('trainee', function(?float $price): bool {
@@ -1713,7 +1800,8 @@ class Course extends CourseElement {
 					DateLib::existsTraineeInheriting($this) === FALSE
 				);
 
-			});
+			})
+			->refuseReplaced();
 
 		/**
 		 * Le champ ne se montre qu'au réseau qui en décide (`acceptPriceSubscribed()`) : vide ou absent
@@ -2017,7 +2105,8 @@ class Course extends CourseElement {
 				$this->isNetwork() === FALSE or
 				$this['priceFunded'] !== NULL or
 				$this['price'] !== NULL
-			));
+			))
+			->acceptStored(['priced'], ['paid', 'priceFunded', 'price']);
 
 		/**
 		 * L'aide de Ouvretaferme est un tutoriel, que `/aide` lit dans le réseau des tutoriels

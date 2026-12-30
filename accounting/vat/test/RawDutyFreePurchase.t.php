@@ -6,9 +6,9 @@ namespace vat;
  * 3517-AGR).
  *
  * La case ramène les achats de classe 60 en règle VAT_0 (`RawLib::dutyFreePurchase()`). Une dépense
- * passée sans justificatif n'est pas un achat en franchise : elle n'a pas de facture qui ouvre la TVA
- * à déduction, et le geste « Sans justificatif » la pose en règle VAT_NON_DEDUCTIBLE, que la case ne
- * lit pas (R-63). Ce test prend la règle dans le geste lui-même, pour qu'un retour à VAT_0 s'y voie.
+ * passée sans justificatif n'est pas un achat en franchise : le geste « Sans justificatif » la pose à
+ * 0 % sous la règle de son compte, que la case ne lit pas. Ce test prend la règle dans le geste
+ * lui-même, pour qu'un passage à VAT_0 s'y voie.
  *
  * On mesure un écart plutôt qu'un total : l'exercice de la structure porte déjà ses propres
  * écritures, et c'est la contribution des nôtres qui nous intéresse.
@@ -49,7 +49,7 @@ class RawDutyFreePurchaseTest extends \account\AccountingTest {
 			'type' => \journal\Operation::DEBIT,
 			'vatRate' => 0.00,
 			'vatRule' => $vatRule,
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 		]);
 
 		// Hors build() : seule la saisie (`OperationLib::prepareOperations()`, formulaire indexé et structure connectée) construit `vatRule`,
@@ -71,13 +71,13 @@ class RawDutyFreePurchaseTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * La dépense passée sans justificatif garde sa TVA dans la charge, sans entrer dans la case.
+	 * La dépense passée sans justificatif, proposée à 0 %, n'entre pas dans la case.
 	 */
 	public function testPurchaseWithoutProofStaysOut(): void {
 
-		$eOperation = \proof\WithoutProofLib::getOperation(\proof\WithoutProofLib::CHARGE, '', NULL, \journal\Operation::DEBIT, 100.00, 'Case 0037', self::DATE, $this->financialYearByYear('2026'));
+		$eOperation = \proof\WithoutProofLib::getOperation(\proof\WithoutProofLib::CHARGE, '', '60710000', \journal\Operation::DEBIT, 100.00, 'Case 0037', self::DATE, $this->financialYearByYear('2026'));
 
-		$this->assertEquals(\journal\Operation::VAT_NON_DEDUCTIBLE, $eOperation['vatRule'], 'le geste « Sans justificatif » pose la TVA non déductible');
+		$this->assertEquals([\journal\Operation::VAT_STD_DEDUCTIBLE, 0.0], [$eOperation['vatRule'], $eOperation['vatRate']], 'le geste « Sans justificatif » pose la règle du compte, à 0 %');
 		$this->assertEquals(0.0, $this->contribution(100.00, $eOperation['vatRule']), 'achat de classe 60 passé sans justificatif');
 
 	}

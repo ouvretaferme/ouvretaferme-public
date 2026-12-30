@@ -167,6 +167,8 @@ class DateEnrollmentContactTest extends LearningDateFixtureTest {
 
 		$e = $this->getLine($eDateEnrollment['id']);
 		$e['date'] = $this->prepareDate($eDate);
+		// La formation du décor n'a pas de quiz, et l'e-mail mène à sa leçon : elle existe donc, seuls ses comptes sont posés.
+		$e['date']['eLessonQuiz'] = $this->createLesson($this->createChapter($e['date']['course'], 'zzTest module du quiz'), 'zzTest quiz', 5);
 		$e['date']['eLessonQuiz']['questions'] = 2;
 		$e['date']['eLessonQuiz']['needed'] = 1;
 		$mails['l\'ouverture du quiz'] = DateEnrollmentLib::getMails($e, 'quizOpened');

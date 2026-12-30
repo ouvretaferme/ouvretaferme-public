@@ -16,6 +16,8 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 	const REGISTER_CLOSE = '2026-10-12';
 	const LATER_DAY = '2026-10-13';
 	const BALANCE_DAY = '2026-10-20';
+	const YEAR_END = '2026-12-31';
+	const YEAR_NEXT = '2027-01-02';
 
 	private int $device = 0;
 	private array $market = [];
@@ -28,16 +30,7 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
-			\financialYear\FinancialYear::model()
-				->where('startDate', '<=', self::MARKET_DAY)
-				->where('endDate', '>=', self::MARKET_DAY)
-				->update(['accountingMode' => $accountingMode]);
-
-			\structure\Configuration::model()
-				->whereStructure($this->eStructure)
-				->update(['hasVat' => $hasVat]);
-
-			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+			$this->applyRegime(\financialYear\FinancialYearLib::getFinancialYearForDate(self::MARKET_DAY, \financialYear\FinancialYearLib::getAll()), $accountingMode, $hasVat);
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
@@ -47,6 +40,10 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 			$this->playSplitOnBankMethod($label);
 			$this->playSeveralDaysGrouped($label);
 			$this->playSeveralDaysSplit($label);
+			$this->playReplacementAfterTheClose($label);
+			$this->playYearEnd($label);
+
+			$this->assertEquals($hasVat, \selling\SaleLib::getById($this->market['eSaleMarket']['id'])['hasVat'], $label.' : le marché s\'enregistre avec l\'assujettissement de la structure');
 
 		});
 
@@ -241,6 +238,67 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 
 	}
 
+	/**
+	 * Le marché clôturé entre l'avoir et la vente neuve : l'avoir compte, la vente neuve est gardée hors du marché et du
+	 * cahier. Le groupé vaut l'autre vente, seule.
+	 */
+	protected function playReplacementAfterTheClose(string $regime): void {
+
+		$label = $regime.', neuve après la clôture';
+
+		$eMethod = $this->createMethod();
+		$eRegister = $this->createRegister(self::REGISTER_START, 0.0, $eMethod);
+
+		$this->openMarket($eMethod, $label);
+		$this->sell(1200, self::MARKET_DAY.' 09:00:00', $label);
+		$this->sell(2000, self::MARKET_DAY.' 09:10:00', $label);
+		$eSaleCorrection = $this->correct(0, self::MARKET_DAY.' 09:30:00', $label);
+
+		$this->closeMarket();
+
+		$fw = new \FailWatch();
+
+		$eSale = $this->post(1500, self::MARKET_DAY.' 09:31:00', [
+			'creditNote' => ['sequence' => 3, 'seal' => \selling\Sale::model()->whereId($eSaleCorrection)->getValue('marketSeal')],
+		]);
+
+		$this->assertTrue($fw->ok(), $label.' : '.$fw);
+		$this->assertEquals([FALSE, \selling\MarketDeviceSetAside::AFTER_CLOSE], [$eSale->exists(), $eSale['eMarketDeviceSetAside']['reason'] ?? NULL], $label.' : gardée hors du marché');
+
+		$ePaymentGroup = $this->getGroup();
+
+		$this->assertEquals(20.0, $ePaymentGroup['amountIncludingVat'], $label.' : le groupé vaut 20 €');
+		$this->assertEquals([$ePaymentGroup['id']], $this->getSuggestions($eRegister), $label.' : une seule suggestion');
+
+		SuggestionLib::import($eRegister, Cash::SELL_SALE, $ePaymentGroup['id']);
+
+		$this->assertEquals(20.0, $this->getBalance($eRegister), $label.' : solde de 20 €');
+
+	}
+
+	/** Un marché du 31 décembre, corrigé le jour même et clôturé le 2 janvier : la recette est de l'année du marché. */
+	protected function playYearEnd(string $regime): void {
+
+		$label = $regime.', fin d\'année';
+
+		$eMethod = $this->createMethod();
+		$eRegister = $this->createRegister(self::REGISTER_START, 0.0, $eMethod);
+
+		$this->openMarket($eMethod, $label, self::YEAR_END);
+		$this->sell(1200, self::YEAR_END.' 09:00:00', $label);
+		$this->correct(0, self::YEAR_END.' 09:30:00', $label);
+		$this->sell(1500, self::YEAR_END.' 09:31:00', $label);
+
+		$this->setClock(self::YEAR_NEXT.' 10:00:00');
+		$this->closeMarket();
+
+		$ePaymentGroup = $this->getGroup();
+		$eCash = SuggestionLib::import(RegisterLib::getById($eRegister['id']), Cash::SELL_SALE, $ePaymentGroup['id']);
+
+		$this->assertEquals([self::YEAR_END, Cash::CREDIT, 15.0], [substr($eCash['date'], 0, 10), $eCash['type'], $eCash['amountIncludingVat']], $label.' : la recette de 15 € est du 31 décembre');
+
+	}
+
 	protected function assertClosedBalanceIsKept(Register $eRegister, \payment\Payment $ePayment, float $amount, string $label): void {
 
 		$eRegisterClosed = RegisterLib::getById($eRegister['id']);
@@ -261,9 +319,9 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 	}
 
 	/** Un marché du samedi garni d'un article, le service pris sur un appareil, sa suite de ventes à zéro. */
-	protected function openMarket(\payment\Method $eMethod, string $label): void {
+	protected function openMarket(\payment\Method $eMethod, string $label, string $day = self::MARKET_DAY): void {
 
-		$this->setClock(self::MARKET_DAY.' 08:00:00');
+		$this->setClock($day.' 08:00:00');
 		$this->setAdminOnline();
 
 		$eSaleMarket = new \selling\Sale([
@@ -272,7 +330,7 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 			'customer' => $this->getCustomerCollective(),
 			'type' => \selling\Customer::PRIVATE,
 			'taxes' => \selling\Sale::INCLUDING,
-			'deliveredAt' => self::MARKET_DAY,
+			'deliveredAt' => $day,
 			'preparationStatus' => \selling\Sale::CONFIRMED,
 			'shop' => new \shop\Shop(),
 			'shopDate' => new \shop\Date(),
@@ -302,7 +360,7 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 
 		$this->assertTrue($fw->ok(), $label.' : le service est pris : '.json_encode($fw->get()));
 
-		$this->setClock(self::MARKET_DAY.' 11:00:00');
+		$this->setClock($day.' 11:00:00');
 
 		$this->market = [
 			'eSaleMarket' => $eSaleMarket,
@@ -315,13 +373,13 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 
 	}
 
-	/** Une vente au montant entier en centimes, ou l'opposé de `$corrects`, envoyée scellée comme l'appareil l'envoie. */
-	protected function send(int $price, string $soldAt, string $label, array $corrects = []): \selling\Sale {
+	/** L'envoi d'une vente au montant entier en centimes, ou de l'opposé de `$link`, scellé comme l'appareil le scelle. */
+	private function post(int $price, string $soldAt, array $link = []): \selling\Sale {
 
 		$sequence = count($this->market['cSale']) + 1;
 		$number = ($price < 0) ? -10000 : 10000;
 
-		$input = $corrects + [
+		$input = $link + [
 			'key' => $this->market['key'],
 			'pending' => 0,
 			'marketSequence' => $sequence,
@@ -353,11 +411,18 @@ class MarketDeviceCorrectTest extends RegisterFixtureTest {
 			'chainHash' => NULL,
 		] + $input);
 
+		return \selling\MarketLib::sendFromMarketDevice($eSaleMarket, $input, \user\ConnectionLib::getOnline(), new \selling\MarketDevice());
+
+	}
+
+	/** Une vente reçue, gardée dans la suite du poste. */
+	protected function send(int $price, string $soldAt, string $label, array $corrects = []): \selling\Sale {
+
 		$fw = new \FailWatch();
 
-		$eSale = \selling\MarketLib::sendFromMarketDevice($eSaleMarket, $input, \user\ConnectionLib::getOnline(), new \selling\MarketDevice());
+		$eSale = $this->post($price, $soldAt, $corrects);
 
-		$this->assertTrue($fw->ok() and $eSale->exists(), $label.' : la vente '.$sequence.' est reçue : '.json_encode($fw->get()));
+		$this->assertTrue($fw->ok() and $eSale->exists(), $label.' : la vente '.(count($this->market['cSale']) + 1).' est reçue : '.json_encode($fw->get()));
 
 		$this->market['cSale'][] = \selling\SaleLib::getById($eSale['id']);
 

@@ -3,14 +3,27 @@
    ailleurs. */
 body {
 	--place-floor: 0px;
-	--place-bars: var(--place-pose-height, 0px);
-	--place-bars-all: calc(var(--place-bars) + var(--place-hidden-height, 0px));
+}
+
+/* La hauteur de la barre de pose et celle de la bande des blocs à l'arrière-plan, écrites par SeriesPlace.setBarHeight()
+   (place.js) sur chaque élément qui les lit. Non héritées : posées sur #zone-container, elles recalculeraient sinon le
+   style de chaque nœud du plan. Un navigateur qui ignore @property prend le repli écrit dans chaque calc(). */
+@property --place-pose-height {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+@property --place-hidden-height {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
 }
 
 /* Le pied de page réserve sous lui, en plus de la barre de la frise, les bandes sur lesquelles elle se pose : la
    navigation, il la réserve déjà. */
-body.place-plan-shown {
-	--util-basket-bar-under: var(--place-bars);
+body.place-plan-shown > footer {
+	--util-basket-bar-under: var(--place-pose-height);
 }
 
 @media not all and (min-width: 768px) and (min-height: 600px) {
@@ -330,7 +343,7 @@ body.bed-updating .bed-item-grid-plan {
 
 	/* La barre de pose couvre le bas du plan : il défile au-dessus d'elle */
 	body[data-place-editing="1"] #zone-container {
-		padding-bottom: calc(var(--place-bars) + var(--space-md));
+		padding-bottom: calc(var(--place-pose-height, 0px) + var(--space-md));
 	}
 
 	/* Les sauts vers les planches et le compte d'une sélection flottent au-dessus du plan (1020, plus bas) : le tiroir
@@ -914,7 +927,7 @@ body.bed-updating div.series-grid {
 	position: fixed;
 	z-index: 1020;
 	left: 50%;
-	bottom: calc(var(--place-floor) + var(--place-bars-all) + 1rem);
+	bottom: calc(var(--place-floor) + var(--place-pose-height, 0px) + var(--place-hidden-height, 0px) + 1rem);
 	transform: translateX(-50%);
 	display: flex;
 	align-items: center;
@@ -975,7 +988,7 @@ body.bed-updating div.series-grid {
 	position: fixed;
 	z-index: 1020;
 	left: 1rem;
-	bottom: calc(var(--place-floor) + var(--place-bars) + 1rem);
+	bottom: calc(var(--place-floor) + var(--place-pose-height, 0px) + 1rem);
 	display: flex;
 	align-items: center;
 	gap: 1.25rem;
@@ -1225,7 +1238,18 @@ body.bed-resizing .place-fill {
 	cursor: pointer;
 }
 
-.place-search {
+/* La barre du bas du panneau d'assolement : ce qui est assolé, puis les parcelles au bord droit, comme dans la barre du
+   bas de l'assolement (.zone-soil-bar-place). Le bouton des parcelles y suit les règles de .zone-soil-bar (plus bas). */
+.place-update-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-xs) var(--space-md);
+}
+
+/* Les filtres de la carte d'une série armée, dans le bac des séries : un jeton par rangée, sur toute la largeur de la
+   carte. Dans le panneau, ce sont les gestes de sa barre (PlaceUi::getPlaceSearch()). */
+.place-context .place-search {
 	margin-top: 0.625rem;
 }
 
@@ -1240,19 +1264,9 @@ body.bed-resizing .place-fill {
 	min-width: 0;
 }
 
-.place-search-inline .place-search-form {
-	flex-direction: row;
-	flex-wrap: wrap;
-}
-
-.place-search-inline .place-search-filter {
-	flex: 1 1 14rem;
-}
-
-a.util-chip.place-chip {
+.place-search-filter > a.util-chip.place-chip {
 	display: flex;
 	width: 100%;
-	border-color: #c9c9cf;
 }
 
 .place-chip-label {
@@ -1263,31 +1277,27 @@ a.util-chip.place-chip {
 
 .place-chip-value {
 	overflow: hidden;
-	font-weight: 600;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-a.util-chip.place-chip-on,
-a.util-chip.place-chip-on:hover {
-	border-color: var(--production);
-	background-color: var(--production);
-}
+/* Au téléphone, les jetons de la barre du panneau tiennent sur une rangée sous les onglets collants. Au repos, un jeton
+   dit sa question, comme ceux de la mercuriale (ResultUi::getChip()) : sa valeur ne retient rien, et le menu la montre
+   cochée. Armé, il garde sa question, ses valeurs (« Oui », « 3 ans ») ne disant pas seules ce qu'elles filtrent. Le
+   mode, dont les valeurs se nomment seules, ne garde que sa réponse, comme la mercuriale. */
+@media not all and (min-width: 576px) {
 
-a.util-chip.place-chip-on .place-chip-label,
-a.util-chip.place-chip-on:hover .place-chip-label {
-	color: #ffffffcc;
-}
+	.util-gestures-bar > .place-chip:not(.is-active) > .place-chip-value,
+	.util-gestures-bar > .place-chip-named.is-active > .place-chip-label {
+		display: none;
+	}
 
-a.util-chip.place-chip-on .place-chip-value,
-a.util-chip.place-chip-on:hover .place-chip-value {
-	color: white;
 }
 
 .place-jump {
 	position: fixed;
 	right: 1.125rem;
-	bottom: calc(var(--place-floor) + var(--place-bars-all) + var(--zone-soil-bar-height, 0px) + 1.125rem);
+	bottom: calc(var(--place-floor) + var(--place-pose-height, 0px) + var(--place-hidden-height, 0px) + var(--zone-soil-bar-height, 0px) + 1.125rem);
 	max-width: calc(100% - 2.25rem);
 	z-index: 1020;
 	display: inline-flex;
@@ -1504,13 +1514,14 @@ a.util-chip.place-chip-on:hover .place-chip-value {
 }
 
 /* La dernière saison où la famille de la série est passée sur la planche. Un cadre trop court la laisse déborder à la
-   suite de « + Ajouter ». */
+   suite de « + Ajouter ». Elle est à 0.8rem, sous le plancher de --font-size-floor : c'est une exception décidée le
+   2026-12-19 pour l'année de rotation des cadres de planche, au Plan comme à la Liste. */
 .place-pose-rotation {
 	display: flex;
 	align-items: center;
 	gap: var(--space-xxs);
 	color: var(--dark);
-	font-size: 0.9rem;
+	font-size: 0.8rem;
 	font-weight: 600;
 }
 
@@ -1530,6 +1541,31 @@ a.util-chip.place-chip-on:hover .place-chip-value {
 .place-pose-timeline {
 	top: calc(50% - 1.875rem / 2);
 	height: 1.875rem;
+	container: place-pose-timeline / inline-size;
+}
+
+/* Un cadre trop étroit pour « Ajouter », celui d'une intervention, qui n'a que la largeur de sa semaine, ou celui d'une
+   série courte : le mot y débordait sur les séries de la planche. Le cadre n'y montre que le +, centré sur toute sa
+   largeur, retrait compris, et le mot reste lu par le lecteur d'écran, comme le Plan en Dense (placeGarden.css). 4rem
+   est la largeur de « + Ajouter » entier, 3,7rem mesurés. Le masquage reprend les déclarations de .util-icon-name
+   (component.css), qui masque sans condition et ne peut pas servir ici. */
+@container place-pose-timeline (width < 4rem) {
+
+	.place-pose-timeline .place-pose-label {
+		flex: 1;
+		margin-inline: calc(var(--space-xs) * -1);
+		text-align: center;
+	}
+
+	.place-pose-timeline .place-pose-name {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
 }
 
 #zone-content .bed-item-grid[data-hide="1"]:not(.selected):not(.place-hidden-unfolded) {
@@ -2067,24 +2103,8 @@ a.util-chip.place-chip-on:hover .place-chip-value {
 		gap: var(--space-xs);
 	}
 
-	.zone-corner {
-		display: contents;
-	}
-
-	/* Le bouton des parcelles prend la largeur de son nom, coupé d'une ellipse au-delà de sa largeur maximale (zone.css) */
-	.zone-button {
-		width: auto;
-	}
-
-	/* Tous les gestes de la barre ont la hauteur d'un .btn : le nom de la parcelle garde l'interligne du bouton */
-	.zone-dropdown {
-		line-height: inherit;
-		white-space: nowrap;
-		text-overflow: ellipsis;
-	}
-
 	/* Au téléphone, la barre tient sur une rangée : la frise, sans ses chevrons d'année, puis l'icône des
-	   parcelles à sa droite. « Aujourd'hui » n'y est pas, décidé le 2026-11-30. */
+	   parcelles à sa droite (règle commune plus bas). « Aujourd'hui » n'y est pas, décidé le 2026-11-30. */
 	@media not all and (min-width: 576px) {
 
 		/* La frise prend la largeur que la barre ne garde plus sur ses bords : à 360 px, la fenêtre de l'année
@@ -2106,6 +2126,32 @@ a.util-chip.place-chip-on:hover .place-chip-value {
 			display: none;
 		}
 
+	}
+
+}
+
+/* Le bouton des parcelles dans une barre du bas : celle de l'assolement et le pied du panneau d'assolement d'une série */
+:is(.zone-soil-bar, .place-update-foot) {
+
+	.zone-corner {
+		display: contents;
+	}
+
+	/* Le bouton des parcelles prend la largeur de son nom, coupé d'une ellipse au-delà de sa largeur maximale (zone.css) */
+	.zone-button {
+		width: auto;
+	}
+
+	/* Tous les gestes de la barre ont la hauteur d'un .btn : le nom de la parcelle garde l'interligne du bouton */
+	.zone-dropdown {
+		line-height: inherit;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	/* Au téléphone, l'icône des parcelles seule */
+	@media not all and (min-width: 576px) {
+
 		.zone-dropdown {
 			display: none;
 		}
@@ -2118,13 +2164,12 @@ a.util-chip.place-chip-on:hover .place-chip-value {
 
 }
 
-/* Fixée au bas de la fenêtre (util-basket-bar-fixed), posée sur la bande de la loupe et la barre de pose quand elles
-   sont ouvertes, au lieu de passer dessous, et au-dessus de la colonne collée des planches et des noms de séries par le
-   z-index de la loupe. Son plancher ne compte que ces deux bandes, sans --place-floor, puisque le socle ajoute lui-même
-   la barre des univers du téléphone (--util-basket-bar-nav, template-structure.css). Les sauts vers une série
-   (.place-jump) montent de sa hauteur, que soilWindow.js tient dans --zone-soil-bar-height */
+/* Fixée au bas de la fenêtre (util-basket-bar-fixed), posée sur la barre de pose quand elle est ouverte, au lieu
+   de passer dessous. Son plancher ne compte que cette barre, sans --place-floor, puisque le socle ajoute lui-même la barre
+   des univers du téléphone (--util-basket-bar-nav, template-structure.css). Les sauts vers une série (.place-jump) montent
+   de sa hauteur, que soilWindow.js tient dans --zone-soil-bar-height */
 #zone-soil-bar {
-	--util-basket-bar-floor: var(--place-bars);
+	--util-basket-bar-floor: var(--place-pose-height);
 }
 
 /* Le saut vers une série se centre sur la barre (classe posée par soilWindow.js, lift()), que util-basket-bar-fixed tend
@@ -2254,6 +2299,8 @@ div.place-grid-series-timeline-harvest {
 	min-height: 42px;
 	padding: 0 0.625rem;
 	border-radius: 0.5rem;
+	/* L'étiquette déborde sur les planches voisines : traversée, elle leur passait le clic, qui y posait la série */
+	pointer-events: auto;
 }
 
 .place-selected-pill {
@@ -2361,18 +2408,30 @@ body.place-update-open #zone-container .place-grid-series-timeline-task:not(.pla
 	opacity: 0.4;
 }
 
+/* Dans la Liste, le bloc d'une semaine ne loge pas le nom d'une autre intervention : il le montre sous la souris, en
+   s'ouvrant comme une série courte, et reprend alors son plein contraste. Son clic reste inerte (placeBlockForeign(),
+   place.js), et le cadre « + » d'une planche passe toujours devant lui (.place-pose). */
+body.place-update-open #zone-container .place-grid-series-timeline.place-grid-series-timeline-task:not(.place-current):not(.place-selected-series):not(.place-hidden) {
+	pointer-events: auto;
+}
+
+body.place-update-open #zone-container .place-grid-series-timeline-task:not(.place-current):hover {
+	opacity: 1;
+}
+
+/* Au doigt, sans survol, toucher le bloc d'une autre intervention le nomme dans la barre de pose
+   (SeriesPlace.paintForeignBar()) : il reprend son plein contraste le temps qu'elle est ouverte. La barre passe
+   au-dessus du panneau (place.js) ; le Plan et le bas de l'écran sont réglés en fin de feuille. */
+body.place-update-open #zone-container :is(.place-garden-block-task, .place-grid-series-timeline-task).place-front:not(.place-current) {
+	opacity: 1;
+}
+
 body:is(.bed-updating, .panel-open).series-selector-present #zone-container.place-posing .place-garden-block.place-selected:not(.place-hidden),
 body:is(.bed-updating, .panel-open).series-selector-present #zone-container.place-posing .place-grid-series-timeline.place-selected:not(.place-hidden) {
 	opacity: 1;
 }
 
 .series-selector-cultivation.selected .place-context .btn-secondary {
-	background-color: var(--primary);
-	border-color: var(--primary);
-}
-
-.series-selector-cultivation.selected .place-context a.util-chip.place-chip-on,
-.series-selector-cultivation.selected .place-context a.util-chip.place-chip-on:hover {
 	background-color: var(--primary);
 	border-color: var(--primary);
 }
@@ -2625,11 +2684,32 @@ body[data-place-editing="1"] .place-grid-series-timeline[data-locked="1"] {
 	font-weight: 700;
 }
 
+/* Le nom se coupe de points de suspension, comme celui d'une série (.plot-card .place-grid-series-timeline-name), et
+   s'ouvre en entier sous la souris avec le bloc. Il reste un bloc : text-overflow ne vaut pas pour un conteneur
+   flexible, que la règle de la série en fait. Et un élément flexible ne descend pas sous sa largeur de contenu sans
+   min-width : le bloc le rognait alors sans les points. */
 .place-grid-series-timeline.place-grid-series-timeline-task .place-grid-series-timeline-name {
+	display: block;
+	min-width: 0;
 	padding: 0 0.25rem;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+
+/* Sous 2,5rem, le bloc d'une semaine ne loge plus que la première lettre, que les points de suspension ne suivent pas
+   (2,4rem mesurés pour « Tra… »). Le nom s'y masque comme « Ajouter » dans le cadre étroit (.place-pose-timeline) et
+   se lit sous la souris : le bloc y cesse d'être un conteneur et s'ouvre à sa largeur, comme une série courte. */
+@container soil-block (width < 2.5rem) {
+
+	.place-grid-series-timeline.place-grid-series-timeline-task .place-grid-series-timeline-name {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		clip-path: inset(50%);
+	}
+
 }
 
 /* Sur le papier, les noms des interventions d'une planche, que leur repère d'une semaine ne peut pas porter, sous la
@@ -2643,17 +2723,22 @@ body[data-place-editing="1"] .place-grid-series-timeline[data-locked="1"] {
 	overflow-wrap: anywhere;
 }
 
-#place-helper-tip {
-	max-width: 24rem;
-	font-size: 1rem;
-	line-height: 1.5;
-}
-
 @media not all and (min-width: 1100px) and (min-height: 600px) {
 
 	/* Placée avant la règle du curseur « main » de la fiche, elle la passe par le body */
 	body #zone-container .place-sheet-selected.place-grid-series-timeline-season:not([data-locked="1"]) {
 		cursor: pointer;
+	}
+
+	/* Au Plan, le bloc d'une autre intervention reçoit le toucher qui le nomme dans la barre du bas */
+	body.place-update-open #zone-container .place-garden-block.place-garden-block-task:not(.place-current):not(.place-selected-series):not(.place-hidden) {
+		pointer-events: auto;
+	}
+
+	/* Le panneau couvre l'écran, barre de navigation comprise : la barre qui nomme l'autre intervention se pose à son pied */
+	body.place-update-open #place-pose-bar[data-foreign] {
+		bottom: 0;
+		left: 0;
 	}
 
 }

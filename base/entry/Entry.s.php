@@ -66,17 +66,10 @@ class EntrySetting extends \Settings {
 
 	/**
 	 * La longueur de phrase que le champ lit, en caractères. Chaque frappe relit la phrase entière : sans borne,
-	 * un texte collé occuperait le serveur à chaque touche. La plus longue phrase utile, une vente de cent
-	 * articles, tient en deçà ; au-delà, la fin ne se lit pas.
+	 * un texte collé occuperait le serveur à chaque touche. Une phrase utile tient bien en deçà ; au-delà, la fin ne
+	 * se lit pas.
 	 */
 	const int TEXT_MAX = 8000;
-
-	/**
-	 * Combien le champ vide propose, au plus, de ce qu'une intention cherche en plus de ses objets
-	 * (`EntryLib::search()`) : les produits de la vente, qu'une lettre trouve par dizaines dans un grand catalogue.
-	 * Autant que de clients (`SaleIntentionLib::LISTED`).
-	 */
-	const int SEARCHED = 20;
 
 	/**
 	 * L'ordre des vignettes du « + » (`EntryUi::getCreate()`), par univers de l'écran : le justificatif en tête

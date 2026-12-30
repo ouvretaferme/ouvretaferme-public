@@ -11,7 +11,7 @@ namespace selling;
  * reçue (`invoicing\Line.number`), qui les porte déjà.
  *
  * Le contrôle porte sur les trois chemins qui écrivent la quantité : celui qu'on saisit, celui que
- * le verrou déduit du prix, et celui que l'écran affiche.
+ * le verrou déduit du prix, et celui que l'écran affiche. Le poids du colis se saisit de même.
  *
  * Lancement : dev/test package=selling file=ItemQuantityDecimal
  */
@@ -41,6 +41,26 @@ class ItemQuantityDecimalTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(self::NUMBER, $eItem['number'], 'la quantité saisie au dix-millième revient intacte de la base');
 		$this->assertEquals(77.36, $eItem['price'], 'le montant vaut 12,40 × 6,2385 arrondi au centime, et non 12,40 × 6,24');
+
+	}
+
+	/** Le poids d'un colis se garde de même, et le montant se calcule sur le nombre de colis et ce poids. */
+	public function testPackagingKeepsFourDecimals(): void {
+
+		$eItem = $this->createItemWithNumber(3.0);
+
+		$fw = new \FailWatch();
+
+		$eItem->build(['packaging'], ['packaging' => 1.2345], new \PropertyList('update'));
+
+		$this->assertTrue($fw->ok(), 'le colis se modifie : '.json_encode($fw->get()));
+
+		ItemLib::update($eItem, ['packaging']);
+
+		$eItem = ItemLib::getById($eItem['id']);
+
+		$this->assertEquals(1.2345, $eItem['packaging'], 'le poids du colis au dix-millième revient intact de la base');
+		$this->assertEquals(45.92, $eItem['price'], 'le montant vaut 3 × 1,2345 × 12,40 arrondi au centime, et non 3 × 1,23 × 12,40');
 
 	}
 
@@ -76,7 +96,7 @@ class ItemQuantityDecimalTest extends \catalog\CatalogFixtureTest {
 	public function testDisplayShowsFourDecimals(): void {
 
 		$this->assertTrue(str_contains(\product\UnitUi::getValue(self::NUMBER, 'kg'), '6,2385'), 'la quantité affichée porte ses quatre décimales');
-		$this->assertTrue(str_contains(\product\UnitUi::getValue(2.5, 'kg'), '2,5'), 'une quantité courte ne gagne pas de zéros');
+		$this->assertEquals("2,5\u{A0}kg", \product\UnitUi::getValue(2.5, 'kg'), 'une quantité courte ne gagne pas de zéros');
 
 	}
 

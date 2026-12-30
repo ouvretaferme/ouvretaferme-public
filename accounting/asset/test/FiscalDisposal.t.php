@@ -62,6 +62,7 @@ class FiscalDisposalTest extends SaleFixtureTest {
 		$this->assertFalse(str_contains($h, s("Plus-value à long terme")), 'et aucune pour une part nulle');
 		$this->assertFalse(str_contains($h, s("Valeur nette fiscale")), 'ni valeur nette fiscale');
 
+		AssetLib::prepareValueVat($this->getStructure(), $eAssetSold);
 		$h = AssetUi::getSummary($this->getStructure(), $eAssetSold);
 
 		$this->assertTrue(
@@ -298,6 +299,7 @@ class FiscalDisposalTest extends SaleFixtureTest {
 		$this->assertEquals(-self::NET_VALUE, $eAssetScrapped['disposalResult'], 'la fiche dit aussi sa moins-value comptable, qu\'elle ne montrait que pour une vente');
 
 		$this->assertTrue(str_contains(new AssetUi()->getFiscalDisposal($this->getStructure(), $eAssetScrapped, []), '<h3 class="mt-2">'.s("Moins-value fiscale").'</h3>'), 'sous le titre de la moins-value');
+		AssetLib::prepareValueVat($this->getStructure(), $eAssetScrapped);
 		$h = AssetUi::getSummary($this->getStructure(), $eAssetScrapped);
 
 		$this->assertTrue(str_contains($h, '<dt>'.s("Moins-value de cession").'</dt><dd>'.\util\TextUi::money(self::NET_VALUE).'</dd>'), 'et au résumé');
@@ -326,6 +328,7 @@ class FiscalDisposalTest extends SaleFixtureTest {
 		$this->assertEquals($this->amounts(shortGain: 419.33), $eAssetLost['disposalFiscal']['amounts'], 'l\'indemnité moins la valeur nette');
 		$this->assertEquals(419.33, $eAssetLost['disposalResult'], 'le résultat de cession compte la même indemnité');
 
+		AssetLib::prepareValueVat($this->getStructure(), $eAssetLost);
 		$h = AssetUi::getSummary($this->getStructure(), $eAssetLost);
 
 		$this->assertTrue(str_contains($h, '<dt>'.AssetUi::p('amountSold')->label.'</dt><dd>'.\util\TextUi::money(1500.0).'</dd>'), 'le résumé montre l\'indemnité dont part le résultat');

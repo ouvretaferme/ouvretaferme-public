@@ -86,8 +86,8 @@ class PlantUi {
 	 *
 	 * Un <use> qui vise un symbole absent ne rend rien et ne signale rien : le trou se
 	 * voit à l'écran et jamais dans les journaux. La liste ne dépend pas de la structure
-	 * connectée, un statique simple suffit ; le fichier fait 1,2 Mo et son balayage
-	 * 1,7 ms, fait une fois par requête.
+	 * connectée, un statique simple suffit ; le fichier fait 0,9 Mo et son balayage
+	 * 0,3 ms, fait une fois par requête.
 	 */
 	private static ?array $vignettes = NULL;
 
@@ -124,9 +124,19 @@ class PlantUi {
 
 	}
 
-	// L'adresse du symbole d'une espèce, à donner tel quel à un <use>.
+	private static ?string $vignettesVersion = NULL;
+
+	/**
+	 * L'adresse du symbole d'une espèce, à donner telle quelle à un <use>. Elle porte l'empreinte du contenu du sprite, comme
+	 * \Asset::getSpritePath() : la version des assets, qui change avec le moindre script, ferait retélécharger tous les dessins.
+	 * Elle ne se compose qu'ici, le navigateur gardant un fichier par adresse.
+	 */
 	public static function getVignetteHref(string $fqn): string {
-		return \Asset::getPath('plant', 'plants.svg', 'image').'#'.strtolower($fqn);
+
+		self::$vignettesVersion ??= hash_file('crc32b', \Package::getPath('plant').'/static/image/plants.svg');
+
+		return \Asset::getPath('plant', 'plants.svg', 'image', withVersion: FALSE).'?'.self::$vignettesVersion.'#'.strtolower($fqn);
+
 	}
 
 	public static function getVignette(Plant|\reference\Plant $ePlant, string $size): string {
@@ -139,9 +149,9 @@ class PlantUi {
 
 		if($ePlant['fqn'] !== NULL) {
 
-			$h = '<div class="plant-vignette" style="'.$ui->getSquareCss($size).'">';
-				$h .= '<svg width="'.$size.'" height="'.$size.'"><use xlink:href="'.\Asset::getPath('plant', 'plants.svg', 'image').'#'.strtolower($ePlant['fqn']).'"/></svg>';
-			$h .= '</div>';
+			$h = '<span class="plant-vignette" style="'.$ui->getSquareCss($size).'">';
+				$h .= '<svg width="'.$size.'" height="'.$size.'"><use xlink:href="'.self::getVignetteHref($ePlant['fqn']).'"/></svg>';
+			$h .= '</span>';
 
 			return $h;
 
@@ -166,7 +176,7 @@ class PlantUi {
 
 			}
 
-			return '<div class="'.$class.'" style="'.$ui->getSquareCss($size).'; '.$style.'">'.encode($content).'</div>';
+			return '<span class="'.$class.'" style="'.$ui->getSquareCss($size).'; '.$style.'">'.encode($content).'</span>';
 
 		}
 
@@ -317,124 +327,172 @@ class PlantUi {
 
 		$hasSafety = $cPlant->match(fn($ePlant) => $ePlant['plantsSafetyMargin'] !== NULL or $ePlant['seedsSafetyMargin'] !== NULL);
 
-		$h = '<div class="util-overflow-xs stick-xs">';
+		$h = '<table class="util-table-stack util-list-cards util-table-stack-bands plant-list">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th></th>';
+					$h .= '<th>'.s("Nom").'</th>';
+					$h .= '<th class="text-center">'.s("Variétés").'</th>';
+					$h .= '<th class="text-center">'.s("Calibres").'</th>';
+					if($hasSafety) {
+						$h .= '<th>'.s("Marges de sécurité").'</th>';
+					}
+					$h .= '<th>'.s("Famille").'</th>';
+					$h .= '<th>'.s("Activé").'</th>';
+					$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-			$h .= '<table class="tr-even">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th></th>';
-						$h .= '<th>'.s("Nom").'</th>';
-						$h .= '<th class="text-center">'.s("Variétés").'</th>';
-						$h .= '<th class="text-center">'.s("Calibres").'</th>';
-						if($hasSafety) {
-							$h .= '<th>'.s("Marges de sécurité").'</th>';
+			$h .= '<tbody>';
+
+			foreach($cPlant as $ePlant) {
+
+				$line = self::getManageLine($ePlant);
+
+				$h .= '<tr class="util-table-row-open util-table-stack-lead">';
+					$h .= '<td class="td-min-content">';
+						if($ePlant['fqn'] === NULL) {
+							$h .= new \media\PlantVignetteUi()->getCamera($ePlant, size: '3rem');
+						} else {
+							$h .= PlantUi::getVignette($ePlant, size: '3rem');
 						}
-						$h .= '<th class="hide-xs-down">'.s("Famille").'</th>';
-						$h .= '<th>'.s("Activé").'</th>';
-						$h .= '<th></th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
+					$h .= '</td>';
+					$h .= '<td class="util-list-subject">';
+						$h .= self::getCircle($ePlant);
+						$h .= '<a href="'.self::url($ePlant).'" class="util-table-row-name">'.encode($ePlant['name']).'</a>';
+						if($ePlant->isOwner() === FALSE) {
+							$h .= ' '.\Asset::icon('lock-fill', ['class' => 'plant-manage-locked']);
+						}
+					$h .= '</td>';
+					if($line !== '') {
+						$h .= '<td class="util-table-stack-block util-table-stack-card-only util-annotation">'.$line.'</td>';
+					}
+					$h .= '<td class="text-center util-table-stack-table-only">';
+						$h .= '<a href="/plant/variety?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="btn btn-outline-primary opacity-'.($ePlant['varieties'] ? '100' : '25').'">'.($ePlant['varieties'] ?? '0').'</a>';
+					$h .= '</td>';
+					$h .= '<td class="text-center util-table-stack-table-only">';
+						$h .= '<a href="/plant/size?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="btn btn-outline-primary opacity-'.($ePlant['sizes'] ? '100' : '25').'">'.($ePlant['sizes'] ?? '0').'</a>';
+					$h .= '</td>';
 
-				$h .= '<tbody>';
+					if($hasSafety) {
 
-				foreach($cPlant as $ePlant) {
+						$h .= '<td class="util-table-stack-table-only">';
 
-					$h .= '<tr>';
-						$h .= '<td class="td-min-content">';
-							if($ePlant['fqn'] === NULL) {
-								$h .= new \media\PlantVignetteUi()->getCamera($ePlant, size: '3rem');
+							$list = [];
+
+							if($ePlant['plantsSafetyMargin'] !== NULL) {
+								$list[] = '<div>'.s("Plants <muted>{value} %</muted>", ['value' => $ePlant['plantsSafetyMargin'], 'muted' => '<span class="color-muted">']).'</div>';
+							}
+
+							if($ePlant['seedsSafetyMargin'] !== NULL) {
+								$list[] = '<div>'.s("Semences <muted>{value} %</muted>", ['value' => $ePlant['seedsSafetyMargin'], 'muted' => '<span class="color-muted">']).'</div>';
+							}
+
+							if($list) {
+								$h .= implode('', $list);
 							} else {
-								$h .= PlantUi::getVignette($ePlant, size: '3rem');
-							}
-						$h .= '</td>';
-						$h .= '<td>';
-							$h .= self::getCircle($ePlant);
-							$h .= self::link($ePlant);
-							if($ePlant->isOwner() === FALSE) {
-								$h .= ' <span class="plant-manage-locked">'.\Asset::icon('lock-fill').'</span>';
-							}
-						$h .= '</td>';
-						$h .= '<td class="text-center">';
-							$h .= '<a href="/plant/variety?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="btn btn-outline-primary opacity-'.($ePlant['varieties'] ? '100' : '25').'">'.($ePlant['varieties'] ?? '0').'</a>';
-						$h .= '</td>';
-						$h .= '<td class="text-center">';
-							$h .= '<a href="/plant/size?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="btn btn-outline-primary opacity-'.($ePlant['sizes'] ? '100' : '25').'">'.($ePlant['sizes'] ?? '0').'</a>';
-						$h .= '</td>';
-
-						if($hasSafety) {
-
-							$h .= '<td>';
-
-								$list = [];
-
-								if($ePlant['plantsSafetyMargin'] !== NULL) {
-									$list[] = '<div>'.s("Plants <muted>{value} %</muted>", ['value' => $ePlant['plantsSafetyMargin'], 'muted' => '<span class="color-muted">']).'</div>';
-								}
-
-								if($ePlant['seedsSafetyMargin'] !== NULL) {
-									$list[] = '<div>'.s("Semences <muted>{value} %</muted>", ['value' => $ePlant['seedsSafetyMargin'], 'muted' => '<span class="color-muted">']).'</div>';
-								}
-
-								if($list) {
-									$h .= implode('', $list);
-								} else {
-									$h .= '-';
-								}
-
-							$h .= '</td>';
-
-						}
-
-						$h .= '<td class="hide-xs-down">';
-							if($ePlant['family']->empty()) {
 								$h .= '-';
-							} else {
-								$h .= encode($ePlant['family']['name']);
 							}
-						$h .= '</td>';
-						$h .= '<td class="text-center td-min-content">';
-							$h .= \util\TextUi::switch([
-								'id' => 'plant-switch-'.$ePlant['id'],
-								'data-ajax' => '/plant/plant:doUpdateStatus',
-								'post-structure' => $eStructure['id'],
-								'post-id' => $ePlant['id'],
-								'post-status' => ($ePlant['status'] === Plant::ACTIVE) ? Plant::INACTIVE : Plant::ACTIVE
-							], $ePlant['status'] === Plant::ACTIVE);
-						$h .= '</td>';
-						$h .= '<td class="text-end">';
 
-							if($eStructure->canManage()) {
+						$h .= '</td>';
 
-								$items = '<a href="/plant/plant:update?structure='.$eStructure['id'].'&id='.$ePlant['id'].'" class="dropdown-item">';
-									$items .= s("Modifier l'espèce");
+					}
+
+					$h .= '<td class="util-table-stack-table-only">';
+						if($ePlant['family']->empty()) {
+							$h .= '-';
+						} else {
+							$h .= encode($ePlant['family']['name']);
+						}
+					$h .= '</td>';
+					$h .= '<td class="text-center td-min-content util-table-stack-action util-table-stack-action-text">';
+						$h .= \util\TextUi::switch([
+							'id' => 'plant-switch-'.$ePlant['id'],
+							'data-ajax' => '/plant/plant:doUpdateStatus',
+							'post-structure' => $eStructure['id'],
+							'post-id' => $ePlant['id'],
+							'post-status' => ($ePlant['status'] === Plant::ACTIVE) ? Plant::INACTIVE : Plant::ACTIVE
+						], $ePlant['status'] === Plant::ACTIVE);
+					$h .= '</td>';
+					$h .= '<td class="text-end util-table-stack-action">';
+
+						// Au téléphone, le rang entier ouvre ce menu, dont la première entrée mène où le nom mène au bureau
+						$items = '<a href="'.self::url($ePlant).'" class="dropdown-item hide-md-up">'.s("Voir l'espèce").'</a>'; // le CSS ne fait pas du nom du rang une entrée de sa roue
+
+						if($eStructure->canManage()) {
+
+							$items .= '<a href="/plant/plant:update?structure='.$eStructure['id'].'&id='.$ePlant['id'].'" class="dropdown-item">';
+								$items .= s("Modifier l'espèce");
+							$items .= '</a>';
+							$items .= '<a href="/plant/variety?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="dropdown-item">'.s("Gérer les variétés").'</a>';
+							$items .= '<a href="/plant/size?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="dropdown-item">'.s("Gérer les calibres").'</a>';
+							$items .= new \note\NoteUi()->getCreateItem($ePlant['eNoteCreate'], \note\NoteUi::ORIGIN_PLANT);
+
+							if($ePlant->assertDelete()) {
+
+								$items .= '<div class="dropdown-divider"></div>';
+
+								$items .= '<a data-ajax="/plant/plant:doDelete" data-confirm="'.s("Supprimer cette espèce ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$ePlant['id'].'" class="dropdown-item">';
+									$items .= s("Supprimer l'espèce");
 								$items .= '</a>';
-								$items .= '<a href="/plant/variety?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="dropdown-item">'.s("Gérer les variétés").'</a>';
-								$items .= '<a href="/plant/size?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="dropdown-item">'.s("Gérer les calibres").'</a>';
-								$items .= new \note\NoteUi()->getCreateItem($ePlant['eNoteCreate'], \note\NoteUi::ORIGIN_PLANT);
-
-								if($ePlant->assertDelete()) {
-
-									$items .= '<div class="dropdown-divider"></div>';
-
-									$items .= '<a data-ajax="/plant/plant:doDelete" data-confirm="'.s("Supprimer cette espèce ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$ePlant['id'].'" class="dropdown-item">';
-										$items .= s("Supprimer l'espèce");
-									$items .= '</a>';
-
-								}
-
-								$h .= \main\DesignUi::getGear($items, encode($ePlant['name']));
 
 							}
 
-						$h .= '</td>';
-					$h .= '</tr>';
-				}
-				$h .= '</tbody>';
-			$h .= '</table>';
+						} else {
+							$items .= '<a href="/plant/variety?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="dropdown-item">'.s("Voir les variétés").'</a>';
+							$items .= '<a href="/plant/size?id='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="dropdown-item">'.s("Voir les calibres").'</a>';
+						}
 
-		$h .= '</div>';
+						// Au bureau, qui ne gère pas la ferme n'a pas de roue : le nom et les deux nombres sont ses liens
+						$h .= \main\DesignUi::getGear($items, encode($ePlant['name']), class: $eStructure->canManage() ? '' : 'util-table-stack-card-only', rowMenu: TRUE);
+
+					$h .= '</td>';
+				$h .= '</tr>';
+			}
+			$h .= '</tbody>';
+		$h .= '</table>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Ce qu'une espèce montre sous son nom au téléphone, à la place des colonnes du bureau : ses variétés, ses calibres et
+	 * ses marges de sécurité, sans rien dire de ce qu'elle n'a pas. Deux marges égales ne font qu'une valeur. La phrase
+	 * passe à la ligne entre deux valeurs. La famille se lit dans la fiche de l'espèce.
+	 */
+	protected static function getManageLine(Plant $ePlant): string {
+
+		$line = [];
+
+		if($ePlant['varieties']) {
+			$line[] = p("{value} variété", "{value} variétés", $ePlant['varieties']);
+		}
+
+		if($ePlant['sizes']) {
+			$line[] = p("{value} calibre", "{value} calibres", $ePlant['sizes']);
+		}
+
+		$plants = $ePlant['plantsSafetyMargin'];
+		$seeds = $ePlant['seedsSafetyMargin'];
+
+		if(
+			$plants and
+			$plants === $seeds
+		) {
+			$line[] = s("marge de sécurité de {value} %", $plants);
+		} else if(
+			$plants and
+			$seeds
+		) {
+			$line[] = s("marge {plants} % plants, {seeds} % semences", ['plants' => $plants, 'seeds' => $seeds]);
+		} else if($plants) {
+			$line[] = s("marge de {value} % en plants", $plants);
+		} else if($seeds) {
+			$line[] = s("marge de {value} % en semences", $seeds);
+		}
+
+		return implode(' · ', array_map(\util\TextUi::nonBreaking(...), $line));
 
 	}
 
@@ -514,7 +572,7 @@ class PlantUi {
 				\Asset::js('plant', 'criterion.js');
 
 				$h .= '<br/>';
-				$h .= $form->group(content: '<h3>'.s("Ce qui m'intéresse pour cette espèce").'</h3>');
+				$h .= $form->group(content: '<h3>'.s("Critères de notation").'</h3>');
 				$h .= $form->group(
 					content: $form->dynamicField($ePlant, 'criteria', function(\PropertyDescriber $d) {
 
@@ -584,7 +642,7 @@ class PlantUi {
 
 			$h = '<div class="util-block-info">';
 				$h .= \Asset::icon('calendar3', ['class' => 'util-block-icon']);
-				$h .= '<p>'.s("Les critères se choisissent espèce par espèce, à partir de ce que vous cultivez : créez vos premières séries dans le plan de culture et vos espèces à évaluer apparaîtront ici.").'</p>';
+				$h .= '<p>'.s("Créez vos premières séries dans le plan de culture pour choisir les critères de chaque espèce que vous cultivez.").'</p>';
 				$h .= '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure).'" class="btn btn-primary">'.s("Créer une série").'</a>';
 			$h .= '</div>';
 

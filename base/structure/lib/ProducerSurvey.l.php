@@ -147,7 +147,7 @@ class ProducerSurveyLib extends ProducerSurveyCrud {
 		}
 
 		$cStructure = Structure::model()
-			->select(['id', 'name', 'type', 'logo', 'defaultLogo', 'organic', 'qualities', 'membership', 'legalPostcode'])
+			->select(['id', 'name', 'type', 'logo', 'defaultLogo', 'organic', 'qualities', 'membership', 'legalPostcode', 'legalCountry'])
 			->whereId('IN', array_unique($structureByUser))
 			->getCollection(NULL, NULL, 'id');
 
@@ -161,7 +161,10 @@ class ProducerSurveyLib extends ProducerSurveyCrud {
 			// Le lieu de production fonde le territoire ; le code postal du siège ne vient qu'à défaut
 			$placeDepartment = $cSystem->offsetExists($eStructure['id']) ? $cSystem[$eStructure['id']]['placeDepartment'] : NULL;
 
-			$eStructure['department'] = $placeDepartment ?? SchoolLib::getDepartment($eStructure['legalPostcode']);
+			// Un code postal étranger a souvent la forme d'un code français ; un pays vide reste tenu pour la France
+			$isAbroad = ($eStructure['legalCountry']->notEmpty() and $eStructure->isFrance() === FALSE);
+
+			$eStructure['department'] = $placeDepartment ?? ($isAbroad ? NULL : SchoolLib::getDepartment($eStructure['legalPostcode']));
 
 		}
 

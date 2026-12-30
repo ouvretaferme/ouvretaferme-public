@@ -12,14 +12,18 @@ class AccountUi {
 	 * Sur une formation où l'on s'inscrit avant de lire (`$enrollFirst`, posé par la page), le compte
 	 * créé revient à la fiche, inscrit, et commence quand il veut : le bouton ne promet que
 	 * l'inscription.
+	 *
+	 * Ouvert depuis une leçon de la fiche (`$eLessonOrigin`), le panneau y ramène, compte créé ou
+	 * déjà connu.
 	 */
-	public function create(\user\User $eUser, Course $eCourse, bool $enrollFirst): \Panel {
+	public function create(\user\User $eUser, Course $eCourse, bool $enrollFirst, Lesson $eLessonOrigin = new Lesson()): \Panel {
 
 		return new \Panel(
 			id: 'panel-learning-account',
 			title: s("Créer votre compte"),
 			subTitle: CourseUi::getTypeBadge($eCourse).encode($eCourse['name']),
-			body: $this->getForm($eUser, $eCourse, $enrollFirst ? s("S'inscrire") : s("S'inscrire et commencer"), CourseUi::url($eCourse))
+			body: $this->getForm($eUser, $eCourse, $enrollFirst ? s("S'inscrire") : s("S'inscrire et commencer"), $eLessonOrigin->empty() ? CourseUi::url($eCourse) : LessonUi::url($eLessonOrigin), $eLessonOrigin),
+			width: \Panel::SHORT
 		);
 
 	}
@@ -30,7 +34,7 @@ class AccountUi {
 
 	}
 
-	private function getForm(\user\User $eUser, Course $eCourse, string $submit, string $redirect): string {
+	private function getForm(\user\User $eUser, Course $eCourse, string $submit, string $redirect, Lesson $eLessonOrigin = new Lesson()): string {
 
 		$form = new \util\FormUi();
 
@@ -38,6 +42,10 @@ class AccountUi {
 
 			if($eCourse->notEmpty()) {
 				$h .= $form->hidden('course', $eCourse);
+			}
+
+			if($eLessonOrigin->notEmpty()) {
+				$h .= $form->hidden('origin', $eLessonOrigin);
 			}
 
 			$h .= $form->hidden('type', \user\User::PRIVATE);
@@ -80,9 +88,10 @@ class AccountUi {
 
 		return new \Panel(
 			id: 'panel-learning-account',
-			title: s("Connectez-vous !"),
+			title: s("Connectez-vous"),
 			subTitle: $eCourse->empty() ? NULL : CourseUi::getTypeBadge($eCourse).encode($eCourse['name']),
-			body: new \user\UserUi()->logInBasic($email)
+			body: new \user\UserUi()->logInBasic($email),
+			width: \Panel::SHORT
 		);
 
 	}
@@ -103,7 +112,7 @@ class AccountUi {
 		$url = \Lime::getUrl();
 
 		$asideTitle = s("Vérifiez votre adresse");
-		$asideText = s("Nous devons confirmer que <b>{email}</b> est bien à vous. <link>Vérifier mon adresse e-mail</link><br/>Si vous n'avez pas créé de compte sur {siteName}, ignorez cet e-mail.", [
+		$asideText = s("Confirmez que <b>{email}</b> est bien votre adresse. <link>Vérifier mon adresse e-mail</link><br/>Si vous n'avez pas créé de compte sur {siteName}, ignorez cet e-mail.", [
 			'email' => encode($eUser['email']),
 			'link' => \main\MailSoftwareUi::linkTag(\user\UserUi::getVerifyLink($eUser)),
 		]);
@@ -117,10 +126,10 @@ class AccountUi {
 				content: ($eCourse['summary'] === NULL) ? '' : '<p>'.encode($eCourse['summary']).'</p>',
 				heroTitle: encode($eCourse['name']),
 				heroText: s("Votre compte est créé. Votre avancement dans la formation y reste enregistré, d'un appareil à l'autre."),
-				facts: ($volume === NULL) ? NULL : [s("Durée") => $volume],
+				facts: ($volume === NULL) ? NULL : [($eCourse->isDated() ? s("Programme") : s("Durée")) => $volume],
 				buttonLabel: s("Retrouver la formation"),
 				buttonUrl: $url.CourseUi::url($eCourse),
-				buttonNote: s("Elle se retrouve aussi dans <link>Mes formations</link>", [
+				buttonNote: s("Vous la retrouvez aussi dans <link>Mes formations</link>", [
 					'link' => \main\MailSoftwareUi::linkTag($url.'/mes-formations'),
 				]),
 				asideTitle: $asideTitle,
@@ -149,7 +158,7 @@ class AccountUi {
 		return \main\MailSoftwareUi::format(
 			$title,
 			heroTitle: s("Votre compte est créé"),
-			heroText: s("Il vous ouvre les <catalog>formations du catalogue</catalog>. Celles que vous commencez se retrouvent dans <mine>Mes formations</mine>.", [
+			heroText: s("Vous avez accès aux <catalog>formations du catalogue</catalog>, et vous retrouvez celles que vous commencez dans <mine>Mes formations</mine>.", [
 				'catalog' => \main\MailSoftwareUi::linkTag($url.'/formations'),
 				'mine' => \main\MailSoftwareUi::linkTag($url.'/mes-formations'),
 			]),

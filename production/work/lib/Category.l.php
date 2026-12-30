@@ -3,12 +3,26 @@ namespace work;
 
 class CategoryLib extends CategoryCrud {
 
+	use \util\PositionLib;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['name'];
 	}
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name'];
+	}
+
+	protected static function getPositionModel(\Element $e): CategoryModel {
+		return Category::model()->whereStructure($e['structure']);
+	}
+
+	protected static function getPositionLock(\Element $e): \structure\Structure {
+		return $e['structure'];
+	}
+
+	protected static function getPositionFirst(): int {
+		return 1;
 	}
 
 	public static function duplicateForStructure(\structure\Structure $eStructure): \Collection {
@@ -51,7 +65,7 @@ class CategoryLib extends CategoryCrud {
 		Category::model()
 			->select(Category::getSelection())
 			->whereStructure($eStructure)
-			->sort(['position' => SORT_ASC]);
+			->sort(['position' => SORT_ASC, 'id' => SORT_ASC]);
 
 		if($expects === 'element') {
 			return Category::model()->get();
@@ -97,15 +111,23 @@ class CategoryLib extends CategoryCrud {
 
 		Category::model()->beginTransaction();
 
+		// Deux créations simultanées se comptent l'une après l'autre, sous la limite et pour la position, en lecture
+		// verrouillante qui voit la dernière validée. Le verrou de la structure les range avant : sur un compte seul,
+		// les deux lectures tiendraient le même trou de l'index et s'y attendraient à l'insertion (décidé le
+		// 2026-12-18).
+		self::lockPositions($e);
+
 		$categories = Category::model()
 			->whereStructure($e['structure'])
+			->option('for-update')
 			->count();
 
+		// Rien n'est écrit avant le refus : la transaction se valide, un `rollBack()` défaisant toute la pile de l'appelant
 		if($categories === WorkSetting::CATEGORIES_LIMIT) {
 
-			Category::fail('limitReached');
+			Category::model()->commit();
 
-			Category::model()->rollBack();
+			Category::fail('limitReached');
 
 			return;
 
@@ -119,49 +141,8 @@ class CategoryLib extends CategoryCrud {
 
 	}
 
-	/**
-	 * Échange la catégorie avec l'élément voisin du dessus (`-1`) ou du dessous (`1`), le plus proche dans ce sens :
-	 * une position laissée vide par une suppression ne l'arrête pas. Sans voisin, la catégorie est déjà en tête
-	 * ou en dernier, et rien ne bouge. La page se recharge après chaque clic, et un clic répété sur une flèche
-	 * arrive quand le bord est déjà atteint.
-	 */
 	public static function incrementPosition(Category $e, int $increment): void {
-
-		$e->expects(['structure']);
-
-		if($increment !== -1 and $increment !== 1) {
-			return;
-		}
-
-		$eStructure = $e['structure'];
-
-		Category::model()->beginTransaction();
-
-		$position = Category::model()
-			->whereId($e)
-			->getValue('position');
-
-		$eCategoryNeighbour = Category::model()
-			->select(['id', 'position'])
-			->whereStructure($eStructure)
-			->wherePosition(($increment === -1) ? '<' : '>', $position)
-			->sort(['position' => ($increment === -1) ? SORT_DESC : SORT_ASC])
-			->get();
-
-		if($eCategoryNeighbour->notEmpty()) {
-
-			Category::model()->update($eCategoryNeighbour, [
-				'position' => $position
-			]);
-
-			Category::model()->update($e, [
-				'position' => $eCategoryNeighbour['position']
-			]);
-
-		}
-
-		Category::model()->commit();
-
+		self::swapPosition($e, $increment);
 	}
 
 	public static function delete(Category $e): void {
@@ -173,21 +154,41 @@ class CategoryLib extends CategoryCrud {
 			return;
 		}
 
+		Category::model()->beginTransaction();
+
+		self::lockPositions($e);
+
+		$cRepeat = \series\Repeat::model()
+			->select(['id', 'completed'])
+			->whereStructure($e['structure'])
+			->whereCategory($e)
+			->option('for-update')
+			->getCollection();
+
+		// L'usage se lit en lecture verrouillante dans la transaction qui supprime : une action ou une intervention
+		// rattachée entre la lecture et l'écriture garderait une catégorie supprimée (décidé le 2026-12-18)
 		if(
 			Action::model()
 				->whereStructure($e['structure'])
 				->where('JSON_CONTAINS(categories, \''.$e['id'].'\')')
+				->option('for-update')
 				->exists() or
 			\series\Task::model()
 				->whereStructure($e['structure'])
 				->whereCategory($e)
-				->exists()
+				->option('for-update')
+				->exists() or
+			\series\RepeatLib::areUsed($cRepeat)
 		) {
+			Category::model()->commit();
 			Category::fail('deleteUsed');
 			return;
 		}
 
-		Category::model()->beginTransaction();
+		// Terminée et sans intervention, une répétition cite encore sa catégorie
+		foreach($cRepeat as $eRepeat) {
+			\series\RepeatLib::delete($eRepeat);
+		}
 
 		parent::delete($e);
 
@@ -198,19 +199,7 @@ class CategoryLib extends CategoryCrud {
 	}
 
 	public static function reorder(\structure\Structure $eStructure): void {
-
-		$cCategory = self::getByStructure($eStructure);
-
-		$position = 1;
-
-		foreach($cCategory as $eCategory) {
-
-			Category::model()->update($eCategory, [
-				'position' => $position++
-			]);
-
-		}
-
+		self::renumberPositions(new Category(['structure' => $eStructure]));
 	}
 
 }

@@ -70,7 +70,7 @@ class Import extends ImportElement {
 	}
 
 	public function acceptPending(): bool {
-		return $this['source'] === Import::PDF and $this->hasPending();
+		return in_array($this['source'], [Import::PDF, Import::OFX], TRUE) and $this->hasPending();
 	}
 
 	/** Les mouvements du jour frontière qu'un candidat de même montant rend peut-être déjà importés (CL-25). */
@@ -111,7 +111,8 @@ class Import extends ImportElement {
 			return [];
 		}
 
-		foreach($this['result']['coveredBy'] as $covered) {
+		// Un OFX compte ses mouvements écartés sans leur période
+		foreach($this['result']['coveredBy'] ?? [] as $covered) {
 
 			if(isset($pendingBy[$covered['import']])) {
 				$pendingBy[$covered['import']]['from'] = min($pendingBy[$covered['import']]['from'], $covered['from']);

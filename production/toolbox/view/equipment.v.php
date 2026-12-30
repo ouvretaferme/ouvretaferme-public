@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/outils/materiel', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_MAINTENANCE;
 
 	$t->title = s("Carnet d'entretien du matériel");

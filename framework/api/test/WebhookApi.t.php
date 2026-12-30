@@ -216,8 +216,7 @@ class WebhookApiTest extends \dev\ApiTest {
 
 	/**
 	 * La création : 201, l'abonnement et son secret, qui ne sort plus ensuite, ni de la fiche ni du journal des
-	 * appels. L'abonnement est porté par la clé qui appelle, jamais par celle que le corps nomme, même une autre clé
-	 * de la même structure.
+	 * appels. L'abonnement est porté par la clé qui appelle.
 	 */
 	public function testCreate(): void {
 
@@ -225,12 +224,9 @@ class WebhookApiTest extends \dev\ApiTest {
 			return;
 		}
 
-		$eAccessTokenOther = $this->createKey($this->eStructure['id']);
-
 		$response = $this->callApi('POST', 'webhook', [
 			'url' => self::URL,
-			'types' => $this->types,
-			'token' => $eAccessTokenOther['id']
+			'types' => $this->types
 		]);
 
 		$this->assertEquals(201, $response['status'], json_encode($response['body']));
@@ -249,9 +245,34 @@ class WebhookApiTest extends \dev\ApiTest {
 			->whereId($response['body']['id'] ?? 0)
 			->get();
 
-		$this->assertTrue($eWebhook['token']->is($this->eAccessToken), 'l\'abonnement est porté par la clé qui appelle, pas par celle que le corps nomme');
+		$this->assertTrue($eWebhook['token']->is($this->eAccessToken), 'l\'abonnement est porté par la clé qui appelle');
 
 		$this->assertEquals(self::FIELDS, array_keys($this->callApi('GET', 'webhook/{id}', get: ['id' => $eWebhook['id']])['body']), 'la fiche ne rend plus le secret');
+
+	}
+
+	/** Une clé nommée par le corps, même une autre clé de la même structure, est refusée : l'abonnement est celui de la clé qui appelle. */
+	public function testCreateRefusesToken(): void {
+		$this->assertCreateRefusesKey('token', $this->createKey($this->eStructure['id'])['id'], 'property_not_written');
+	}
+
+	/** Une clé que la ressource ne connait pas est refusée : elle passait derrière un 201 sans être écrite. */
+	public function testCreateRefusesUnknownKey(): void {
+		$this->assertCreateRefusesKey('type', 'sale.created', 'property_unknown');
+	}
+
+	private function assertCreateRefusesKey(string $key, mixed $value, string $code): void {
+
+		if($this->assertDecorPresent(count($this->types) === 2, 'le catalogue des webhooks déclare au moins deux types') === FALSE) {
+			return;
+		}
+
+		$count = Webhook::model()->count();
+
+		$response = $this->callApi('POST', 'webhook', ['url' => self::URL, 'types' => $this->types, $key => $value]);
+
+		$this->assertEquals([400, $code], [$response['status'], $response['body'][0]['code'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals($count, Webhook::model()->count(), 'le refus n\'enregistre rien');
 
 	}
 

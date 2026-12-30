@@ -53,8 +53,8 @@ class ResultUi {
 		}
 
 		return $unlock.\main\DesignUi::getBlockEmpty(
-			s("Aucune cotation n'atteint le seuil sur cette zone"),
-			s("Le seuil est de {minimum} producteurs pour la France, et de {minimumLocal} pour une région ou un département.", [
+			s("Aucune cotation n'a assez de producteurs pour être publiée sur cette zone"),
+			s("Une cotation est publiée à partir de {minimum} producteurs pour la France, et de {minimumLocal} pour une région.", [
 				'minimum' => ReferenceLib::MINIMUM,
 				'minimumLocal' => ReferenceLib::MINIMUM_LOCAL,
 			])
@@ -158,7 +158,7 @@ class ResultUi {
 				'structure' => $eStructure['id'],
 			] + array_filter($filters, fn($value) => is_scalar($value)),
 			tokens: $tokens,
-			placeholder: s("Chercher un produit, une filière..."),
+			placeholder: s("Produit, filière…"),
 			count: $count,
 			clear: $url(['sector' => NULL, 'search' => NULL]),
 			class: 'util-omnibox-md'
@@ -285,11 +285,9 @@ class ResultUi {
 	 * région : ici il n'y a qu'une courbe et qu'une dispersion, elles portent
 	 * forcément sur une zone, et c'est celle-là qu'on choisit.
 	 */
-	private function getAreaChip(\structure\Structure $eStructure, array $filters): string {
+	private function getAreaChip(\structure\Structure $eStructure, array $filters, string $country): string {
 
 		$url = fn(array $changes) => self::url($eStructure, $filters, $changes);
-
-		$country = QuotationSetting::getCountry($eStructure['legalCountry']['code'] ?? NULL) ?? QuotationSetting::COUNTRY_SPLIT;
 
 		$options = [
 			[$url(['area' => $country]), QuotationSetting::getAreaName($country), $filters['area'] === $country],
@@ -376,7 +374,7 @@ class ResultUi {
 	 * répartissent autour, ce que change le bio, ce que change la région, à quelle
 	 * autre cotation il ressemble, et le détail chiffré pour qui veut vérifier.
 	 */
-	public function getProduct(\structure\Structure $eStructure, Quotation $eQuotation, array $filters, string $date): string {
+	public function getProduct(\structure\Structure $eStructure, Quotation $eQuotation, array $filters, string $date, string $country): string {
 
 		// Les propriétés que la page garantit. Sans cette ligne, chacune se
 		// lit en `?? défaut` — et un renommage incomplet ou un oubli côté page ne
@@ -401,7 +399,7 @@ class ResultUi {
 		// prix affiché juste dessous ne veut rien dire. Sous le titre et non au-dessus :
 		// ce qu'on regarde d'abord, c'est la cotation.
 		$chips = $this->getTypeChip($eStructure, $filters);
-		$chips .= $this->getAreaChip($eStructure, $filters);
+		$chips .= $this->getAreaChip($eStructure, $filters, $country);
 		// Le mode de production comme sur la liste : la fiche montre un bloc « bio et
 		// conventionnel », mais tout le reste — courbe, dispersion, régions — reste sur
 		// « tous » tant qu'on ne peut pas le changer d'ici.
@@ -430,7 +428,7 @@ class ResultUi {
 			// de dire combien de producteurs l'ont publié. L'historique se voit juste
 			// dessous, la phrase n'a pas à l'annoncer.
 			$h .= '<div class="util-empty">'.(($last === NULL) ?
-				s("Cette cotation n'est pas publiée sur cette zone au {date}, pas assez de fermes y ont déclaré un prix. L'historique ci-dessous reste consultable.", [
+				s("Cette cotation n'est pas publiée sur cette zone au {date}, pas assez de fermes y ont déclaré un prix.", [
 					'date' => \util\DateUi::numeric($date),
 				]) :
 				s("Le relevé du {date} tombe hors de la saison de cette cotation.", [
@@ -461,7 +459,7 @@ class ResultUi {
 				'<a href="'.self::url($eStructure, $filters, ['previous' => $previous ? '0' : '1'] + $state).'" class="quotation-toggle">'.
 					($previous ? s("Masquer {year}", ['year' => $years['year'] - 1]) : s("Comparer à {year}", ['year' => $years['year'] - 1])).
 				'</a>',
-				'<div class="quotation-chart">'.$chart->getYears($years, $scale, $previous).'</div>'.
+				$this->getChart(fn(bool $phone) => $chart->getYears($years, $scale, $previous, $phone)).
 				$chart->getClipped($scale['clipped']['previous'] ?? NULL, (string)($years['year'] - 1))
 			);
 
@@ -484,7 +482,7 @@ class ResultUi {
 					$h .= self::getBlock(
 						s("Dispersion des prix pratiqués"),
 						'',
-						'<div class="quotation-chart">'.$chart->getDistribution($eQuotation['bins'] ?? NULL, $result, $own).'</div>'
+						$this->getChart(fn(bool $phone) => $chart->getDistribution($eQuotation['bins'], $result, $own, $phone))
 					);
 
 				}
@@ -617,10 +615,8 @@ class ResultUi {
 
 		} else if($last !== NULL) {
 
-			// Sans « votre prix » : le prix déclaré est celui d'aujourd'hui, la référence
-			// celle d'un autre relevé, et leur écart comparerait deux dates. Son relevé
-			// en annotation et non en tuile : la date du relevé du jour est dans le
-			// message qui suit, et deux dates au même poids ne disent pas laquelle compte.
+			// Son relevé en annotation et non en tuile : la date du relevé du jour est dans
+			// le message qui suit, et deux dates au même poids ne disent pas laquelle compte.
 			$cards[] = [
 				s("dernier prix de référence"),
 				\util\TextUi::money($last['price'], precision: 2).$unit,
@@ -628,6 +624,29 @@ class ResultUi {
 					p("relevé du {date}, sur {value} producteur", "relevé du {date}, sur {value} producteurs", $last['n'], ['date' => \util\DateUi::numeric($last['date'])]) :
 					s("relevé du {date}, d'après les ventes constatées", ['date' => \util\DateUi::numeric($last['date'])]),
 			];
+
+			// Le prix déclaré est celui d'aujourd'hui, la référence celle d'un autre relevé :
+			// l'écart nomme la date de ce relevé, et la ligne repliée de la liste compare
+			// elle aussi au dernier prix (décidé le 2026-12-21). « La référence » seule renverrait
+			// au relevé du jour, qui ne publie pas la cotation.
+			$own = $eQuotation['own'.$channel] ?? NULL;
+
+			if($own !== NULL) {
+
+				$deviation = $last['deviation'];
+
+				$cards[] = [
+					s("votre prix"),
+					\util\TextUi::money($own, precision: 2),
+					($deviation === NULL) ?
+						'' :
+						s("{value} par rapport au prix du {date}", [
+							'value' => (($deviation >= 0) ? '+' : '-').\util\TextUi::number(abs($deviation) * 100, precision: 1).' %',
+							'date' => \util\DateUi::numeric($last['date']),
+						]),
+				];
+
+			}
 
 		}
 
@@ -666,10 +685,11 @@ class ResultUi {
 
 		}
 
-		// Le relevé seul, le dernier prix seul, ou le relevé avec le prix de référence
-		// et celui du producteur.
+		// Le relevé seul, le dernier prix seul ou avec le prix du producteur, ou le relevé
+		// avec le prix de référence et celui du producteur.
 		$layout = match(count($cards)) {
 			1 => '',
+			2 => '2',
 			3 => '3',
 		};
 
@@ -699,6 +719,19 @@ class ResultUi {
 			back: self::url($eStructure, $filters, ['quotation' => NULL]),
 			settings: ($eStructure['consentData'] === TRUE) ? new SuggestionUi()->getActions($eStructure) : ''
 		);
+
+	}
+
+	/**
+	 * Un graphique de la fiche, dessiné pour le bureau puis pour le téléphone. Le texte d'un SVG rétrécit avec
+	 * sa largeur, et une feuille de style ne change ni son cadre ni le nombre de ses graduations.
+	 */
+	private function getChart(\Closure $draw): string {
+
+		$h = '<div class="quotation-chart hide-sm-down">'.$draw(FALSE).'</div>';
+		$h .= '<div class="quotation-chart hide-md-up">'.$draw(TRUE).'</div>';
+
+		return $h;
 
 	}
 

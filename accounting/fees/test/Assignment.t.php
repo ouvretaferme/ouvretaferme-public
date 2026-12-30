@@ -169,8 +169,9 @@ class AssignmentTest extends \account\AccountingTest {
 		$this->assertFalse(\thirdParty\ThirdPartyLib::getById($eThirdPartyDeleted['id'])->acceptDelete(), 'un tiers compté dans une déclaration ne se supprime pas depuis sa fiche');
 		$this->assertTrue(\thirdParty\ThirdPartyLib::getById($eThirdParty['id'])->acceptDelete(), 'un tiers sans écriture ni affectation se supprime');
 
-		// Hors de la fiche, le Lib supprime le tiers sans relire acceptDelete() : la ligne restée sur l'écriture est périmée
-		\thirdParty\ThirdPartyLib::delete($eThirdPartyDeleted);
+		// Le Lib refuse cette suppression (acceptDelete() rejoué sous verrou), mais une affectation posée pendant
+		// une suppression lui échappe : le décor pose sans le Lib la ligne périmée qu'elle laisse.
+		\thirdParty\ThirdParty::model()->delete($eThirdPartyDeleted);
 
 		$report = BeneficiaryLib::getByYear(2031);
 

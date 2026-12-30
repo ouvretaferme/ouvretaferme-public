@@ -34,4 +34,11 @@ treuil sur deux montants et petit toit de tuile.
 
 ## Modèle
 
-`puits.js`, 336 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `puits.blend` (skill 3d). Emprise de 1,64 m, toit compris, 2,81 m de haut. Sans ancre.
+`puits.js`, 377 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `puits.blend` (skill 3d). Emprise de 1,64 m, toit compris, 2,81 m de haut. Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une margelle en cylindre lisse, un toit en deux plaques.
+- Trait retenu : trois assises à joints croisés sous une couronne de dalles, un treuil à corde enroulée et manivelle, des tuiles en rangs.
+- Couleurs inchangées.
+- Triangles 336 avant, 377 après.
+- Source : cette fiche, aucune photo mesurée.

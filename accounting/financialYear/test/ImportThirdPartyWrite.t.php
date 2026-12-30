@@ -350,6 +350,13 @@ class ImportThirdPartyWriteTest extends \account\AccountingTest {
 
 		\structure\Structure::getConnected()->conf()['hasVat'] = $hasVat;
 
+		// Les à-nouveaux du tour précédent s'effacent : un exercice n'en reçoit pas deux fois (ImportLib::getOpeningGaps())
+		\journal\Operation::model()
+			->whereFinancialYear($this->financialYearByYear('2026'))
+			->whereIsOpening(TRUE)
+			->whereDescription('LIKE', 'zzWriteAi%')
+			->delete();
+
 		FinancialYearLib::deleteCache($this->eStructure);
 
 		return $accountingMode.' / '.$accountingType.' / '.($hasVat ? 'TVA' : 'sans TVA');

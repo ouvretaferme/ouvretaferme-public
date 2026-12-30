@@ -69,6 +69,85 @@ class RuinsTest extends \Test {
 
 	}
 
+	/**
+	 * L'eau d'une mare ou d'un ruisseau range dans son ancre sa demi-largeur et son courant. Transformée comme une place, elle rendait des
+	 * morceaux de ruine d'une demi-largeur de 65 mètres, au courant sept fois trop rapide.
+	 */
+	public function testTheWaterOfARuinKeepsItsCurrent(): void {
+
+		$result = $this->run('
+			const { SEASON_WATER, SEASON_BANK, SEASON_LEAF } = MapSceneDecor, kinds = [SEASON_WATER, SEASON_BANK, SEASON_LEAF];
+
+			// Trois nappes, l\'eau, la berge et un feuillage, dans un élément posé loin de l\'origine et tourné
+			const piece = new THREE.PlaneGeometry(4, 2).rotateX(-Math.PI / 2).toNonIndexed(), count = piece.attributes.position.count;
+			const flat = pick => kinds.flatMap(kind => Array.from({ length: count }, (_, i) => pick(kind, i)).flat());
+			const geometry = new THREE.BufferGeometry(), set = (name, list) => geometry.setAttribute(name, new THREE.Float32BufferAttribute(list, 3));
+			set("position", kinds.flatMap(() => [...piece.attributes.position.array]));
+			set("season", flat(kind => [kind, 7, .5]));
+			set("anchor", flat(() => [1, .9, 0]));
+			const root = new THREE.Group();
+			root.add(new THREE.Mesh(geometry, new THREE.MeshToonMaterial()));
+			root.position.set(-65, 2, 40);
+			root.rotation.y = 1;
+			root.updateMatrixWorld(true);
+
+			const decor = { material: new THREE.MeshToonMaterial(), depthMaterial: null, mask: () => {}, layers: { isShown: () => true } };
+			const ruins = new MapSceneRuins({ THREE, parent: new THREE.Group(), gradientMap: null, shadow: () => {}, still: false }), e = { root };
+			ruins.prepare(MapSceneRuins.measure(THREE, { floor: () => 0, ...MapScene.prototype.decorRuin.call({ decor }, e) }));
+
+			const { mesh, chunks } = ruins.prepared.get(e), { season, anchor, chunk } = mesh.geometry.attributes, spot = root.localToWorld(new THREE.Vector3(1, .9, 0));
+			const read = kind => Array.from({ length: season.count }, (_, i) => i).filter(i => season.getX(i) === kind).map(i => [anchor.getX(i), anchor.getY(i), anchor.getZ(i)]);
+			const kept = list => list.every(([x, y, z]) => Math.abs(x - 1) + Math.abs(y - .9) + Math.abs(z) < 1e-5);
+			// L\'écart entre l\'attache d\'un sommet de feuillage, rendue au monde par le centre de son morceau, et celle de l\'original
+			const astray = Array.from({ length: season.count }, (_, i) => i).filter(i => season.getX(i) === SEASON_LEAF).map(i => new THREE.Vector3().fromBufferAttribute(anchor, i).add(chunks[chunk.getX(i)].center).distanceTo(spot));
+			emit({ counted: kinds.map(kind => read(kind).length), water: kept(read(SEASON_WATER)), bank: kept(read(SEASON_BANK)), astray: Math.max(...astray) });
+		');
+
+		$this->assertTrue(min($result['counted']) >= 6, 'les trois nappes sont dans la ruine : '.json_encode($result['counted']));
+		$this->assertEquals([TRUE, TRUE], [$result['water'], $result['bank']], 'l\'eau et sa berge gardent la demi-largeur et le courant de l\'original');
+		$this->assertTrue($result['astray'] < .001, 'l\'attache d\'un feuillage, elle, reste à sa place dans le monde : '.$result['astray'].' m');
+
+	}
+
+	/**
+	 * Les rides d'une mare se lisent à sa place au sol. Sa ruine les lisait dans le modèle de la mare : elles sautaient de place, et
+	 * d'échelle pour une mare agrandie. Celles d'un cours d'eau suivent la place le long de son courant, que la ruine garde.
+	 */
+	public function testTheRipplesOfARuinedPondStayInPlace(): void {
+
+		$result = $this->run('
+			// Une nappe d\'eau de `pace` de courant, loin de l\'origine, tournée et trois fois plus grande que son modèle, puis ses morceaux
+			const wreck = pace => {
+				const geometry = new THREE.PlaneGeometry(4, 2).rotateX(-Math.PI / 2).toNonIndexed(), { position } = geometry.attributes, each = pick => new THREE.Float32BufferAttribute(Array.from({ length: position.count }, (_, i) => pick(i)).flat(), 3);
+				geometry.setAttribute("season", each(i => [MapSceneDecor.SEASON_WATER, position.getX(i), position.getZ(i)]));
+				geometry.setAttribute("anchor", each(() => [.5, pace, 0]));
+				const root = new THREE.Group();
+				root.add(new THREE.Mesh(geometry, new THREE.MeshToonMaterial()));
+				root.position.set(-65, 2, 40);
+				root.rotation.y = 1;
+				root.scale.setScalar(3);
+				root.updateMatrixWorld(true);
+
+				const decor = { material: new THREE.MeshToonMaterial(), depthMaterial: null, mask: () => {}, layers: { isShown: () => true } };
+				const ruins = new MapSceneRuins({ THREE, parent: new THREE.Group(), gradientMap: null, shadow: () => {}, still: false }), e = { root };
+				ruins.prepare(MapSceneRuins.measure(THREE, { floor: () => 0, ...MapScene.prototype.decorRuin.call({ decor }, e) }));
+
+				const { mesh, chunks } = ruins.prepared.get(e), { season, chunk, position: broken } = mesh.geometry.attributes;
+				return Array.from({ length: season.count }, (_, i) => {
+					const spot = new THREE.Vector3().fromBufferAttribute(broken, i).add(chunks[chunk.getX(i)].center), model = root.worldToLocal(spot.clone());
+					return { kind: season.getX(i), ground: Math.hypot(season.getY(i) - spot.x, season.getZ(i) - spot.z), model: Math.hypot(season.getY(i) - model.x, season.getZ(i) - model.z) };
+				});
+			};
+			const pond = wreck(0), stream = wreck(.9);
+			emit({ counted: [pond.length, stream.length], kinds: new Set([...pond, ...stream].map(({ kind }) => kind)).size, pond: Math.max(...pond.map(({ ground }) => ground)), stream: Math.max(...stream.map(({ model }) => model)) });
+		');
+
+		$this->assertTrue(min($result['counted'] ?? [0]) >= 6 and $result['kinds'] === 1, 'les deux nappes sont dans leur ruine, et y restent de l\'eau : '.json_encode($result));
+		$this->assertTrue(($result['pond'] ?? 1) < .001, 'l\'eau de la mare se lit à sa place au sol : '.($result['pond'] ?? 'rien').' m d\'écart');
+		$this->assertTrue(($result['stream'] ?? 1) < .001, 'celle du cours d\'eau garde sa place le long du courant : '.($result['stream'] ?? 'rien').' m d\'écart');
+
+	}
+
 	public function testGround(): void {
 
 		$result = $this->run('
@@ -222,7 +301,9 @@ class RuinsTest extends \Test {
 				layers: { active: null, isShown: layer => layers.has(layer) },
 				elements: [e, other],
 				ruined: new Set(),
+				covered: new Set(),
 				active: false,
+				geometry: { relief: null },
 				changed: () => {}
 			});
 
@@ -275,7 +356,7 @@ class RuinsTest extends \Test {
 				// Les fichiers tels que la page les charge, l’un après l’autre dans la même portée ; la page n’y est qu’esquissée
 				const source = ["base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneDecor.js"].map(file => readFileSync(directory + "/" + file, "utf8")).join("\n");
 				const context = vm.createContext({ window: {}, document: { addEventListener: () => {} }, console });
-				const { MapSceneRuins, MapSceneHold, MapSceneDecor } = vm.runInContext(source + "\n;({ MapSceneRuins, MapSceneHold, MapSceneDecor })", context);
+				const { MapScene, MapSceneRuins, MapSceneHold, MapSceneDecor } = vm.runInContext(source + "\n;({ MapScene, MapSceneRuins, MapSceneHold, MapSceneDecor })", context);
 
 				'.$scenario.'
 			})();

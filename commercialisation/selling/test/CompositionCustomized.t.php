@@ -115,8 +115,8 @@ class CompositionCustomizedTest extends \dev\ApiTest {
 
 	/**
 	 * Deux envois du même ajout, de deux onglets ou deux appareils : le second attend le verrou de la ligne du panier, puis
-	 * lit sous ce verrou le produit que le premier a écrit, et il est refusé. Le relevé des requêtes (`Database::getStatements()`)
-	 * ne garde que les requêtes rejouées : le verrou posé par chacun des deux envois s'y trouve, avant la garde verrouillée.
+	 * lit sous ce verrou le produit que le premier a écrit, et il est refusé. Les requêtes de chacun des deux envois
+	 * (`\Database::capture()`) portent le verrou de la ligne du panier.
 	 */
 	public function testCreateIngredientTwiceUnderLock(): void {
 
@@ -127,31 +127,16 @@ class CompositionCustomizedTest extends \dev\ApiTest {
 		$eItem = $this->orderComposition($eProductComposition, $day);
 		$eProductAdded = \product\ProductLib::getById($this->createProduct('Test ingrédient ajouté', \product\Product::OTHER)['id']);
 
-		\Database::setServerTiming(TRUE);
+		$queriesFirst = \Database::capture(fn() => ItemLib::createIngredient($this->getItem($eItem), $eProductAdded, 2.0));
 
-		try {
+		$fw = new \FailWatch();
 
-			ItemLib::createIngredient($this->getItem($eItem), $eProductAdded, 2.0);
-
-			$fw = new \FailWatch();
-
-			ItemLib::createIngredient($this->getItem($eItem), $eProductAdded, 2.0);
-
-			$statements = \Database::getStatements();
-
-		} finally {
-			\Database::setServerTiming(FALSE);
-		}
+		$queriesSecond = \Database::capture(fn() => ItemLib::createIngredient($this->getItem($eItem), $eProductAdded, 2.0));
 
 		$this->assertTrue($fw->has('Item::ingredientDuplicate'), 'Le second ajout est refusé');
 		$this->assertEquals(4, $this->getIngredients($eItem)->count(), 'Le produit n\'est pas doublé');
 
-		$locks = array_filter($statements, fn(array $statement) => (
-			preg_match('/sellingItem.*`id` = '.$eItem['id'].'\b.*FOR UPDATE/s', $statement['statement']) === 1 and
-			$statement['executions'] >= 2
-		));
-
-		$this->assertEquals(1, count($locks), 'Les deux envois verrouillent la ligne du panier : '.json_encode(array_column($statements, 'statement')));
+		$this->assertTrue($this->findLock($queriesFirst, $eItem) !== NULL and $this->findLock($queriesSecond, $eItem) !== NULL, 'Les deux envois verrouillent la ligne du panier : '.json_encode([$queriesFirst, $queriesSecond]));
 
 	}
 
@@ -697,7 +682,7 @@ class CompositionCustomizedTest extends \dev\ApiTest {
 			'unit' => NULL, 'name' => $name, 'category' => NULL, 'profile' => $profile,
 			'reference' => NULL, 'compositionVisibility' => $compositionVisibility, 'plant' => NULL,
 			'variety' => NULL, 'packaging' => NULL, 'ingredients' => NULL,
-			'frozen' => NULL, 'allergens' => NULL, 'distribution' => 'production', 'origin' => NULL,
+			'frozen' => NULL, 'allergens' => NULL, 'distribution' => (in_array($profile, \product\Product::COMPOSED, TRUE) ? NULL : 'production'), 'origin' => NULL,
 			'additional' => NULL, 'description' => NULL, 'organic' => 'no', 'qualities' => [],
 			'duplicateOf' => NULL, 'pro' => FALSE, 'private' => TRUE, 'proOrPrivate' => NULL,
 			'proPrice' => NULL, 'proPriceDiscount' => NULL, 'proPackaging' => NULL, 'privatePrice' => $privatePrice,

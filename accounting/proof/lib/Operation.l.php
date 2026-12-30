@@ -1269,12 +1269,23 @@ class OperationLib extends OperationCrud {
 
 		Operation::model()->beginTransaction();
 
+			// Les autres justificatifs du groupe se lisent sous verrou, avant le détachement, comme ceux d'une ligne
+			// de caisse (`CashLib::delete()`) : deux détachements simultanés ne se voient plus l'un l'autre rattachés
+			$cProofRemaining = $deleteCopiedDocument ?
+				Operation::model()
+					->select('proof')
+					->whereHash($e['hash'])
+					->whereId('!=', $e['id'])
+					->option('for-update')
+					->getColumn('proof') :
+				new \Collection();
+
 			parent::delete($e);
 
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_PROOF_DETACH, $e);
 
 			if($deleteCopiedDocument) {
-				WritingLib::deleteCopiedDocument($e['proof'], [$e['hash']], Operation::model()->select('proof')->whereHash($e['hash'])->getColumn('proof'));
+				WritingLib::deleteCopiedDocument($e['proof'], [$e['hash']], $cProofRemaining);
 			}
 
 			SuggestionLib::rejectLink(new Suggestion([

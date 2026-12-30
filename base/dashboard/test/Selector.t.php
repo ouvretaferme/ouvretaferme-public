@@ -10,7 +10,7 @@ namespace dashboard;
  *
  * Cinq promesses, chacune sur un compte du décor dont le nombre de structures la met en jeu :
  * - la page ne porte qu'une coquille ;
- * - un compte d'une seule structure n'a rien à ouvrir ;
+ * - un compte d'une seule structure n'a rien à ouvrir, sauf la communauté quand elle lui est ouverte ;
  * - avec plusieurs structures, le nom ouvre une seule liste, rendue une fois ;
  * - hors du point d'arrivée, le nom ouvre la même liste ;
  * - depuis 7A (B2, décision du 2026-10-03), la page ne rend plus qu'une coquille vide, que
@@ -69,16 +69,40 @@ class SelectorTest extends \Test {
 
 	}
 
-	/** Une seule structure : ni liste ni déclencheur. */
+	/** Une seule structure et la communauté fermée : ni liste ni déclencheur. */
 	public function testASingleStructureOpensNothing(): void {
+		$this->assertEquals(0, substr_count($this->getNavSingle(FALSE), 'structure-selector'), "rien ne s'ouvre");
+	}
 
-		$template = $this->getTemplate(self::SINGLE);
+	/** Une seule structure et la communauté ouverte : le nom ouvre la liste, qui y mène. */
+	public function testASingleStructureOpensTheListTowardsTheCommunity(): void {
 
-		$this->assertEquals(1, $template->getData()->nStructureUser, "le compte n'a qu'une structure");
+		// Sans le package forum, la communauté reste fermée, réglage ouvert ou non.
+		$expected = \structure\StructureSetting::hasForumPackage() ? 1 : 0;
 
-		$nav = $this->invoke($template, 'getNav');
+		$nav = $this->getNavSingle(TRUE);
 
-		$this->assertEquals(0, substr_count($nav, 'structure-selector'), "rien ne s'ouvre");
+		$this->assertEquals($expected, substr_count($nav, 'data-dropdown-id="structure-selector"'), "le nom ouvre la liste");
+		$this->assertEquals($expected, substr_count($nav, 'data-dropdown-id="structure-selector-list"'), "une seule liste");
+
+	}
+
+	private function getNavSingle(bool $forumOpen): string {
+
+		$openBefore = \main\MainSetting::$forumOpen;
+		\main\MainSetting::$forumOpen = fn(\user\User $eUser): bool => $forumOpen;
+
+		try {
+
+			$template = $this->getTemplate(self::SINGLE);
+
+			$this->assertEquals(1, $template->getData()->nStructureUser, "le compte n'a qu'une structure");
+
+			return $this->invoke($template, 'getNav');
+
+		} finally {
+			\main\MainSetting::$forumOpen = $openBefore;
+		}
 
 	}
 

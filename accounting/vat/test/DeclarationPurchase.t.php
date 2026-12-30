@@ -277,9 +277,10 @@ class DeclarationPurchaseTest extends \preaccounting\FecFixtureTest {
 
 
 	/**
-	 * Garde-fou daté : le délai de l'article 208, I de l'annexe II au CGI n'est pas contrôlé sur le règlement d'une facture
-	 * perdue ou laissée à son règlement (DeclarationPurchaseLib::isOmitted()). Rouge six mois avant le premier règlement
-	 * qu'il peut atteindre, pour que le contrôle s'écrive à temps.
+	 * Le calendrier du garde-fou daté : le délai de l'article 208, I de l'annexe II au CGI n'est pas contrôlé sur le
+	 * règlement d'une facture perdue ou laissée à son règlement (DeclarationPurchaseLib::isOmitted()), et le préavis
+	 * commence six mois avant le premier règlement qu'il peut atteindre. Le rappel lui-même, rouge dès ce préavis, est dans
+	 * DeclarationPurchaseDeadline : l'horloge de cette classe est figée, il n'y viendrait jamais.
 	 */
 	public function testDeadlineUncheckedUntil(): void {
 
@@ -289,11 +290,6 @@ class DeclarationPurchaseTest extends \preaccounting\FecFixtureTest {
 		$this->assertFalse(DeclarationPurchaseLib::isDeadlineCheckDue(date('Y-m-d', strtotime($notice.' - 1 day'))), 'la veille du préavis : rien');
 		$this->assertTrue(DeclarationPurchaseLib::isDeadlineCheckDue($notice), 'au début du préavis : dû');
 		$this->assertTrue(DeclarationPurchaseLib::isDeadlineCheckDue($limit), 'à la limite : dû');
-
-		$this->assertFalse(
-			DeclarationPurchaseLib::isDeadlineCheckDue(),
-			'écrire avant le '.$limit.' le contrôle du délai de l\'article 208, I de l\'annexe II au CGI, qui agit au calcul de la déclaration : une facture laissée à son règlement dont le droit est né en 2025 est prise par une déclaration déposée à partir de cette date'
-		);
 
 	}
 

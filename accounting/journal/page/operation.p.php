@@ -11,9 +11,40 @@ new \journal\OperationPage(function($data) {
 
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_OPERATION_QUICK, ['operation' => $data->e, 'property' => POST('property')]);
 
+		if($data->e['vatExcesses'] !== []) {
+			throw new ReloadLayerAction('journal', 'Operation::updatedVatExcess', ['excesses' => $data->e['vatExcesses']]);
+		}
+
 		throw new ReloadLayerAction();
 
-	}, validate: ['canUpdate', 'acceptUpdateQuick'])
+	}, validate: ['canUpdate', 'acceptUpdateQuick'], update: function(\journal\Operation $e, array $properties) {
+
+		$excessesBefore = \vat\SettlementLib::readExcesses(array_filter([$e['hash']]));
+
+		\journal\Operation::model()->beginTransaction();
+
+			// Le tiers et la pièce d'un règlement désignent ce qu'il paie, donc la TVA qu'il a fait basculer
+			$settledBefore = ($e['hash'] === NULL) ? NULL : \vat\SettlementLib::getSettled($e['hash']);
+
+			\journal\OperationLib::update($e, $properties);
+
+			$refusal = \vat\SettlementLib::updateFlips([$e['hash'] => $settledBefore]);
+
+			if($refusal !== NULL) {
+
+				\journal\Operation::model()->rollBack();
+
+				$fw = new \FailWatch();
+				\journal\Operation::fail('updateVatFlip', $refusal);
+				$fw->validate();
+
+			}
+
+		\journal\Operation::model()->commit();
+
+		$e['vatExcesses'] = \vat\SettlementLib::getNewExcesses($excessesBefore);
+
+	})
 	->read(['/@/journal/operation/{id}', '/journal/operation/'], function($data) {
 
 		$cOperation = \journal\OperationLib::getByHash($data->e['hash']);
@@ -36,7 +67,7 @@ new \journal\OperationPage(function($data) {
 
 		// Même filtre que le livre journal : la ligne demandée reste celle que l'URL désigne, seul le
 		// détail du groupe se réduit.
-		$data->e['cOperationHash'] = \journal\OperationLib::withoutTreasuryLines($cOperation, $data->eStructure['eFinancialYear']);
+		$data->e['cOperationHash'] = \journal\OperationLib::withoutTreasuryLines($cOperation, $data->e['financialYear']);
 
 		$data->e['eOperationBearer'] = new \journal\Operation();
 
@@ -49,6 +80,9 @@ new \journal\OperationPage(function($data) {
 		}
 
 		$data->eStructure['loans'] = \loan\LoanSetting::acceptLinks($data->eStructure) ? \loan\LoanLib::getByAccounts() : [];
+
+		// Le livre des recettes n'est pas tenu en partie double : sa fiche montre une ligne, et non l'écriture entière
+		$data->entry = $data->e['financialYear']->isCashReceipts() ? [] : \journal\OperationLib::getEntryWithLines($cOperation);
 
 		throw new ViewAction($data);
 	})
@@ -72,9 +106,15 @@ new \journal\OperationPage(function($data) {
 		// Les frais de chaque ligne, que le champ « Immobilisation » d'une charge rappelle
 		$cExpenseByOperation = \asset\ExpenseLib::getByOperations($data->cOperation);
 
+		$hasProof = (\proof\OperationLib::getHashesWithProof([$data->e['hash']]) !== []);
+		$isCashWithoutDocument = \cash\CashLib::isEnteredWithoutDocument($data->e['hash']);
+
 		foreach($data->cOperation as $eOperation) {
 
 			$eOperation->validate('isNotLinkedToAssetValue');
+
+			$eOperation['hasProof'] = $hasProof;
+			$eOperation['isCashWithoutDocument'] = $isCashWithoutDocument;
 
 			$eOperation['cExpense'] = $cExpenseByOperation[$eOperation['id']] ?? new Collection();
 
@@ -113,6 +153,12 @@ new \journal\OperationPage(function($data) {
 
 		// La pièce du groupe, au pied du formulaire, sur les lignes que le livre journal affiche
 		$data->proofUpload = ($data->eStructure->canProof() and new \proof\Proof()->assertCreate());
+		// Le fichier joint part à la lecture (`ProofLib::createByHash()`) : sans l'offre qui la donne, la ligne des CGU ne s'affiche pas
+		$data->tosFeature = (
+			$data->proofUpload and
+			$data->eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ) and
+			\user\TosLib::isPendingForFeature(\user\ConnectionLib::getOnline())
+		);
 		$data->eOperationBearer = new \journal\Operation();
 		$data->eProofOperationRemovable = new \proof\Operation();
 
@@ -137,6 +183,10 @@ new \journal\OperationPage(function($data) {
 
 		if($data->eCashflow->notEmpty() and $data->eCashflow->canProofStatus()) {
 
+			if($data->eCashflow->acceptWithoutProof()) {
+				\proof\WithoutProofLib::fillVatRule($data->cOperation, $data->eStructure, $data->eFinancialYear);
+			}
+
 			$treatment = \proof\WithoutProofLib::getTreatment($data->cOperation);
 
 			$cOperationMain = $data->cOperation->find(fn($eOperation) => (
@@ -146,7 +196,7 @@ new \journal\OperationPage(function($data) {
 
 			if($data->eCashflow->acceptWithoutProof() and $treatment !== NULL and $cOperationMain->count() === 1) {
 
-				$data->withoutProof = \proof\WithoutProofLib::prepare($data->eStructure, $data->eFinancialYear, abs($data->eCashflow['amount']), $data->e['hash']) + [
+				$data->withoutProof = \proof\WithoutProofLib::prepare($data->eStructure, $data->eFinancialYear) + [
 					'treatment' => $treatment,
 					'account' => ($treatment === \proof\WithoutProofLib::NOT_CHARGE) ? $cOperationMain->first()['accountNumber'] : NULL,
 				];
@@ -154,6 +204,8 @@ new \journal\OperationPage(function($data) {
 			} else if(
 				$data->eCashflow['proofStatus'] !== \bank\Cashflow::MISSING and
 				$treatment !== NULL and
+				// Une charge qui déduit déjà sa TVA n'a rien à reprendre
+				($treatment === \proof\WithoutProofLib::NOT_CHARGE or \proof\WithoutProofLib::getDeductibleVat($data->cOperation) === 0.0) and
 				\proof\WithoutProofLib::isProofFound($data->eCashflow, $data->e['hash'])
 			) {
 				$data->withoutProofFound = $treatment;
@@ -231,6 +283,8 @@ new \journal\OperationPage(function($data) {
 		$fw->validate();
 
 		$hadTrace = \proof\WithoutProofLib::hasTrace(POST('hash'));
+		$settledBefore = \vat\SettlementLib::getSettled(POST('hash'));
+		$excessesBefore = \vat\SettlementLib::readExcesses([POST('hash')]);
 
 		\journal\Operation::model()->beginTransaction();
 
@@ -245,18 +299,21 @@ new \journal\OperationPage(function($data) {
 
 			$hash = $cOperation->first()['hash'];
 
-			if(
-				$treatment === \proof\WithoutProofLib::CHARGE and
-				\proof\WithoutProofLib::isChargeWithoutVat($cOperation) === FALSE
-			) {
-				\bank\Cashflow::fail('missingTreatment.vat', wrapper: 'missingTreatment');
-			}
-
 			\proof\WithoutProofLib::synchronizeTrace($hash, $treatment, $hadTrace);
 
 		}
 
 		\financialYear\HasVatLib::checkOperations($data->eStructure, $cOperation);
+
+		if($cOperation->notEmpty() and $fw->ok()) {
+
+			$refusal = \vat\SettlementLib::updateFlips([$cOperation->first()['hash'] => $settledBefore]);
+
+			if($refusal !== NULL) {
+				\journal\Operation::fail('updateVatFlip', $refusal);
+			}
+
+		}
 
 		// Sur le hash du groupe recréé par prepareOperations(), et en dernier : ses refus tombent dans le FailWatch de la page, que rollBack() défait
 		if($proofName !== NULL and $cOperation->notEmpty() and $fw->ok()) {
@@ -271,6 +328,17 @@ new \journal\OperationPage(function($data) {
 
 		$fw->validate();
 
+		// Le fichier joint part à la lecture, sous la ligne des CGU que le pied du formulaire affichait, sauf le
+		// justificatif rendu qui garde un dossier fixe (`ProofLib::create()`)
+		if(
+			$proofName !== NULL and
+			$cOperation->notEmpty() and
+			$eProofUploaded['folder'] === NULL and
+			$data->eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ)
+		) {
+			\user\TosLib::acceptOnFeature(\user\ConnectionLib::getOnline(), \user\Tos::PROOF);
+		}
+
 		// Le fichier du justificatif retiré ne s'efface qu'une fois le retrait validé
 		\media\ProofFileLib::deleteFiles();
 
@@ -279,10 +347,11 @@ new \journal\OperationPage(function($data) {
 		if(\journal\OperationLib::containsWithoutAsset($cOperation)) {
 			$data->url = \structure\StructureUi::urlFinancialYear($cOperation->first()['financialYear']).'/journal/livre-journal?hash='.$cOperation->first()['hash'].'&needsAsset=1&success=journal\\'.$success.'CreateAsset';
 		} else {
-			$data->url = \structure\StructureUi::urlFinancialYear($cOperation->first()['financialYear']).'/journal/livre-journal?hash='.$cOperation->first()['hash'].'&success=journal\\'.$success;
+			$data->url = \structure\StructureUi::urlFinancialYear($cOperation->first()['financialYear']).'/journal/livre-journal?hash='.$cOperation->first()['hash'].'&success=journal\\'.(\vat\SettlementLib::getCreditAlert($cOperation) ?? $success);
 		}
 
 		$data->cOperation = $cOperation;
+		$data->vatExcesses = \vat\SettlementLib::getNewExcesses($excessesBefore);
 
 		throw new ViewAction($data);
 
@@ -300,16 +369,37 @@ new \journal\OperationPage(function($data) {
 
 	->doDelete(function($data) {
 
+		$excesses = $data->e['vatExcesses'];
+
 		// Supprimée depuis son propre écran, l'écriture n'a plus d'écran où revenir : recharger l'URL
 		// courante rejouerait la page d'une écriture qui n'existe plus. Le livre journal de son exercice
 		// est le lieu qui la contenait.
 		if(POST('origin') === 'operation') {
-			throw new RedirectAction(\structure\StructureUi::urlFinancialYear($data->e['financialYear'], $data->eStructure).'/journal/livre-journal?success=journal\\Operation::deleted');
+
+			$url = \structure\StructureUi::urlFinancialYear($data->e['financialYear'], $data->eStructure).'/journal/livre-journal';
+
+			// Une adresse ne porte pas le montant ni la facture : le message suit la navigation ajax
+			if($excesses !== []) {
+
+				$t = new AjaxTemplate();
+				$t->ajaxRedirect($url, purgeLayers: TRUE);
+				$t->js()->success('journal', 'Operation::deletedVatExcess', ['excesses' => $excesses]);
+
+				throw new JsonAction($t->pushInstructions()->getOutput());
+
+			}
+
+			throw new RedirectAction($url.'?success=journal\\Operation::deleted');
+
+		}
+
+		if($excesses !== []) {
+			throw new ReloadAction('journal', 'Operation::deletedVatExcess', ['excesses' => $excesses]);
 		}
 
 		throw new ReloadAction('journal', 'Operation::deleted');
 
-	})
+	}, delete: fn(\journal\Operation $e) => \journal\OperationLib::deleteWithVatExcesses($e))
 ;
 
 new \journal\OperationPage(function($data) {
@@ -541,6 +631,12 @@ new \journal\OperationPage(function($data) {
 			$data->eStructure->canProof() and
 			new \proof\Proof()->assertCreate()
 		);
+		// Le fichier joint part à la lecture (`ProofLib::createByHash()`) : sans l'offre qui la donne, la ligne des CGU ne s'affiche pas
+		$data->tosFeature = (
+			$data->proofUpload and
+			$data->eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ) and
+			\user\TosLib::isPendingForFeature(\user\ConnectionLib::getOnline())
+		);
 
 		// Le compte d'une écriture sur un 16 ou un 661 renvoie à ses emprunts, ou à leur saisie. L'échéancier
 		// d'emprunt relève de la comptabilité complète, le livre des recettes n'y renvoie pas.
@@ -576,6 +672,9 @@ new \journal\OperationPage(function($data) {
 		if($eOperationWritten->exists()) {
 			$data->eOperation->merge($eOperationWritten);
 			$data->eOperation['cExpense'] = \asset\ExpenseLib::getByOperation($data->eOperation);
+
+			// La fiche que l'écran montrait reste dans le champ, choix en cours compris
+			$data->eOperation['cOperationAsset'] = \journal\OperationAssetLib::getSelectedByOperation($data->eOperation, post_exists('asset') ? POST('asset') : NULL);
 		}
 
 		// La date de la ligne, dont dépend le taux proposé à la vente d'une fiche (`OperationWriteUi::getAssetField()`)
@@ -821,14 +920,40 @@ new \journal\OperationPage(function($data) {
 
 		}
 
-		['cOperation' => $cOperation, 'hashes' => $hashes] = \journal\OperationCreateLib::create(
-			$data->eStructure,
-			$input,
-			($proofName !== NULL) ? ['eProof' => $eProofUploaded, 'eFile' => $eFileUploaded] : NULL,
-			($correction === NULL) ? '' : \journal\JournalSetting::HASH_LETTER_CASH_LEDGER,
-			($correction === NULL) ? NULL : $correction['occurredAt'],
-			($correction === NULL) ? [] : [$correction['accountLabel'] => $correction['amount']],
-		);
+		$data->writingAlerts = NULL;
+
+		// Le doute sur l'opération bancaire qui paie le justificatif se montre avec sa case, à côté du refus
+		try {
+			['cOperation' => $cOperation, 'hashes' => $hashes] = \journal\OperationCreateLib::create(
+				$data->eStructure,
+				$input,
+				($proofName !== NULL) ? ['eProof' => $eProofUploaded, 'eFile' => $eFileUploaded] : NULL,
+				($correction === NULL) ? '' : \journal\JournalSetting::HASH_LETTER_CASH_LEDGER,
+				($correction === NULL) ? NULL : $correction['occurredAt'],
+				($correction === NULL) ? [] : [$correction['accountLabel'] => $correction['amount']],
+				$data->writingAlerts,
+			);
+		} catch(\FailAction $action) {
+
+			if($data->writingAlerts === []) {
+				throw $action;
+			}
+
+			$data->fw = $action->getFailWatch();
+
+			throw new ViewAction($data, ':doCreateAlert');
+
+		}
+
+		// Le fichier joint part à la lecture, sous la ligne des CGU que le pied du formulaire affichait, sauf le
+		// justificatif rendu qui garde un dossier fixe (`ProofLib::create()`)
+		if(
+			$proofName !== NULL and
+			$eProofUploaded['folder'] === NULL and
+			$data->eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ)
+		) {
+			\user\TosLib::acceptOnFeature(\user\ConnectionLib::getOnline(), \user\Tos::PROOF);
+		}
 
 		// La correction ramène au cahier, où la rangée « Solde » dit ce qu'il reste de l'écart
 		if($correction !== NULL) {
@@ -871,7 +996,7 @@ new \journal\OperationPage(function($data) {
 			$journal .= '?';
 		}
 
-		throw new RedirectAction($journal.'hash='.\journal\OperationLib::joinHashes($hashes).'&success=journal\\'.$success);
+		throw new RedirectAction($journal.'hash='.\journal\OperationLib::joinHashes($hashes).'&success=journal\\'.(\vat\SettlementLib::getCreditAlert($cOperation) ?? $success));
 
 	});
 
@@ -900,7 +1025,17 @@ new \journal\OperationPage(function($data) {
 
 		\journal\Operation::validateBatch($data->cOperation);
 
+		if(GET('common', 'bool') and \journal\OperationLib::acceptUpdateCommon($data->cOperation, $data->properties) === FALSE) {
+
+			$fw = new FailWatch();
+			\journal\Operation::fail('changed');
+			$fw->validate();
+
+		}
+
 		$data->eOperationCommon = \journal\OperationLib::getCommonValues($data->cOperation, $data->properties);
+
+		$data->unlettered = in_array('thirdParty', $data->properties, TRUE) ? \journal\OperationLib::countUnlettered($data->cOperation) : ['nHash' => 0, 'nHashLeft' => 0];
 
 		// Restreint aux journaux que le livre-journal propose en onglet : basculer un groupe vers un
 		// journal de bilan le ferait disparaître de l'onglet Banque, qui les écarte (getAllForBankJournal).
@@ -921,9 +1056,17 @@ new \journal\OperationPage(function($data) {
 
 		$fw = new FailWatch();
 
+		$excessesBefore = \vat\SettlementLib::readExcesses(\journal\OperationLib::getHashes($cOperation));
+
 		\journal\OperationLib::updateByHash($cOperation, $properties, $_POST);
 
 		$fw->validate();
+
+		$excesses = \vat\SettlementLib::getNewExcesses($excessesBefore);
+
+		if($excesses !== []) {
+			throw new ReloadAction('journal', 'Operations::updatedVatExcess', ['excesses' => $excesses]);
+		}
 
 		throw new ReloadAction('journal', 'Operations::updated');
 
@@ -964,6 +1107,7 @@ new Page(function($data) {
 			'excludedPrefix' => explode(',', POST('excludedPrefix')),
 		]);
 		$data->eCashflow = $search->get('cashflow');
+		$data->isLink = ($data->eCashflow->notEmpty() and \journal\OperationLib::acceptLinkByDate($data->eCashflow));
 
 		$data->cOperation = \journal\OperationLib::getForAttachQuery($data->eCashflow, $search);
 		\journal\CashReceiptsBookLib::fillAttachNature($data->cOperation, $data->eStructure['eFinancialYear']->isCashReceipts());

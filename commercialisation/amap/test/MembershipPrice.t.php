@@ -17,7 +17,9 @@ namespace amap;
  * 5. le formulaire public poste le tarif, le premier coché quand il y en a plusieurs, et sa phrase
  *    suit le réglage « Se règle » ;
  * 6. la demande fige le nom du tarif, son montant et le moyen choisis, refuse un tarif ou un moyen
- *    qui n'est pas proposé, et l'adhésion les reprend à l'acceptation.
+ *    qui n'est pas proposé, et l'adhésion les reprend à l'acceptation ;
+ * 7. la cotisation éteinte garde ses tarifs sans les demander : ni le formulaire public, ni une demande
+ *    arrivée quand elle était allumée, que le bureau relit avant de l'accepter sans rien à encaisser.
  *
  * Décor : `MembershipRequestFixtureTest`. Isolation : une transaction par méthode, annulée en
  * tearDown().
@@ -260,7 +262,7 @@ class MembershipPriceTest extends MembershipRequestFixtureTest {
 		$this->assertFalse($eMembershipRequestScreen->isMembershipCovered(), 'aucune adhésion en cours ne la couvre');
 		$this->assertFalse($eMembershipRequestScreen->isPriceChosenOnAccept(ConfigurationLib::readByStructure($eStructure)), 'et son tarif n\'est pas à choisir à l\'acceptation');
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'le bureau accepte');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'le bureau accepte');
 
 		$eMembership = MembershipLib::getById(MembershipRequestLib::getById($eMembershipRequest['id'])['membership']['id']);
 
@@ -311,7 +313,7 @@ class MembershipPriceTest extends MembershipRequestFixtureTest {
 
 		$eMethodCheck = \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK);
 
-		$this->configure($eStructure, fields: []);
+		$this->configure($eStructure, features: ['form', 'membership'], fields: []);
 
 		foreach([Configuration::DISTRIBUTION, Configuration::ACCEPTED] as $paidOn) {
 
@@ -405,6 +407,74 @@ class MembershipPriceTest extends MembershipRequestFixtureTest {
 
 	}
 
+	public function testAContributionTurnedOffIsNoLongerAsked(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		$this->configure($eStructure, fields: [], amount: 25.0);
+
+		$eMembershipRequestBefore = $this->receive($eStructure, ['email' => 'zztest.eteinte-avant@example.org']);
+		$this->assertEquals(25.0, $eMembershipRequestBefore['amount'], 'témoin : la demande reçue cotisation allumée ne porte pas son tarif');
+
+		$this->configure($eStructure, features: ['form'], fields: [], amount: 25.0);
+
+		$this->assertEquals(1, MembershipPriceLib::getByAmap($eStructure)->count(), 'témoin : l\'AMAP éteint la cotisation sans perdre son tarif');
+		$this->assertFalse(str_contains($this->form(), 'name="price"'), 'le formulaire public demande une cotisation éteinte');
+
+		$eMembershipRequestAfter = $this->receive($eStructure, ['email' => 'zztest.eteinte-apres@example.org']);
+		$this->assertEquals([NULL, NULL], [$eMembershipRequestAfter['amount'], $eMembershipRequestAfter['priceName']], 'la demande reçue fige une cotisation éteinte');
+
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+
+		$shown = $this->screenData()->cMembershipRequest->find(fn(MembershipRequest $e) => $e->is($eMembershipRequestBefore))->first();
+		$this->assertEquals([NULL, NULL], [$shown['amount'], $shown['priceName']], 'la liste du bureau annonce une cotisation qui n\'est plus demandée');
+
+		$this->assertEquals([\FailAction::class, 'MembershipRequest::amount.changed'], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequestBefore['id'], 'amount' => '25']), 'un panneau ouvert avant l\'extinction fait encaisser la cotisation qu\'il annonçait');
+
+		foreach([$eMembershipRequestBefore, $eMembershipRequestAfter] as $eMembershipRequest) {
+
+			$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => '']), 'le bureau n\'accepte pas la demande');
+
+			$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequest['id']);
+
+			$this->assertEquals([MembershipRequest::ACCEPTED, NULL, NULL], [$eMembershipRequest['status'], $eMembershipRequest['amount'], $eMembershipRequest['priceName']], 'la demande acceptée garde une cotisation que personne n\'a demandée');
+
+			$eMembership = MembershipLib::getByCustomer($eMembershipRequest['customer'])->first();
+
+			$this->assertEquals(Membership::VALID, $eMembership['status'], 'le foyer entre sans adhésion valide');
+			$this->assertTrue($eMembership['amount'] === NULL and $eMembership['sale']->empty(), 'l\'acceptation crée la vente d\'une cotisation éteinte');
+
+		}
+
+	}
+
+	/** Éteinte puis rallumée avant la réponse du bureau, la cotisation reste celle que le foyer a choisie. */
+	public function testAContributionTurnedOnAgainKeepsTheAnnouncedPrice(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		$this->configure($eStructure, fields: [], amount: 25.0);
+		$eMembershipRequest = $this->receive($eStructure);
+
+		$this->configure($eStructure, features: ['form'], fields: [], amount: 25.0);
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+		$this->screenData();
+
+		$this->configure($eStructure, fields: [], amount: 30.0);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => '25']), 'le tarif annoncé au foyer est perdu');
+		$this->assertEquals(25.0, MembershipLib::getByCustomer(MembershipRequestLib::getById($eMembershipRequest['id'])['customer'])->first()['amount'], 'l\'adhésion ne reprend pas le tarif annoncé');
+
+	}
+
 	public function testTheRequestFreezesThePriceAndTheMethodAndTheMembershipKeepsThem(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -417,7 +487,7 @@ class MembershipPriceTest extends MembershipRequestFixtureTest {
 		$eMethodCash = \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CASH);
 		$eMethodTransfer = \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::TRANSFER);
 
-		$this->configure($eStructure, fields: []);
+		$this->configure($eStructure, features: ['form', 'membership'], fields: []);
 		$this->setPrices($eStructure, ['Tarif normal' => 15.0, 'Tarif réduit' => 8.0], [$eMethodCheck['id'], $eMethodCash['id']], Configuration::DISTRIBUTION);
 
 		$cMembershipPrice = MembershipPriceLib::getByAmap($eStructure);
@@ -439,7 +509,7 @@ class MembershipPriceTest extends MembershipRequestFixtureTest {
 
 		$this->setPrices($eStructure, ['Tarif normal' => 18.0, 'Tarif réduit' => 10.0], [$eMethodCheck['id']], Configuration::DISTRIBUTION);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'le bureau accepte');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'le bureau accepte');
 
 		$eMembership = MembershipLib::getById(MembershipRequestLib::getById($eMembershipRequest['id'])['membership']['id']);
 
@@ -460,7 +530,7 @@ class MembershipPriceTest extends MembershipRequestFixtureTest {
 			'membershipRenewAt' => Configuration::ANNIVERSARY,
 			'membershipRenewDate' => '',
 			'membershipPaidOn' => Configuration::DISTRIBUTION,
-			'membershipMethods' => [],
+			'membershipMethods' => [\payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK)['id']],
 			'membershipCheckOrder' => '',
 			'membershipIban' => '',
 			'membershipTransferLabel' => '',

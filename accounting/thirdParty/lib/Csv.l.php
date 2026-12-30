@@ -205,8 +205,9 @@ class CsvLib {
 			$eThirdParty->build(ThirdPartyLib::getPropertiesCreate('import'), [
 				'name' => $row['name'],
 				'legalName' => $row['legal_name'],
-				'siret' => $row['siret'],
-				'siren' => $row['siren'],
+				// Un numéro déjà en erreur ne se présente pas à la fiche, qui le refuserait une seconde fois
+				'siret' => in_array('siretFormat', $row['errors'], TRUE) ? NULL : $row['siret'],
+				'siren' => in_array('sirenFormat', $row['errors'], TRUE) ? NULL : $row['siren'],
 				'vatNumber' => $row['vat_number'],
 				'country' => $row['eCountry']->empty() ? NULL : $row['eCountry']['id'],
 				'legalStreet1' => $row['street_1'],

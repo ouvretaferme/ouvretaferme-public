@@ -20,7 +20,7 @@ class Production_0_1betaApi extends \ModuleApi {
 		$this->element(
 			'structure\Production',
 			fn() => [
-				'id', 'fqn',
+				'id', 'fqn', 'production',
 				'area', 'areaGreenhouse', 'mechanisation',
 				'organic', 'startedAt', 'description',
 				'status'

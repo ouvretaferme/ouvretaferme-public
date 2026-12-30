@@ -64,46 +64,59 @@ class SupplierUi {
 
 		if($cSupplier->empty()) {
 
-			$h = \main\DesignUi::getCallout('info', s("Vous n'avez pas encore ajouté de fournisseur de semences et plants. Ajouter des fournisseurs peut être très utile pour faciliter vos commandes !"));
+			$h = \main\DesignUi::getCallout('info', s("Vous n'avez pas encore ajouté de fournisseur de semences et plants."));
 
 		} else {
 
-			$h = '<div class="util-overflow-sm">';
+			$h = '<table class="util-table-stack util-list-cards">';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th>'.s("Nom").'</th>';
+						$h .= '<th></th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
 
-				$h .= '<table class="tr-even">';
-					$h .= '<thead>';
-						$h .= '<tr>';
-							$h .= '<th>'.s("Nom").'</th>';
-							$h .= '<th></th>';
-						$h .= '</tr>';
-					$h .= '</thead>';
+				$h .= '<tbody>';
 
-					$h .= '<tbody>';
+				foreach($cSupplier as $eSupplier) {
 
-					foreach($cSupplier as $eSupplier) {
+					$urlUpdate = '/work/supplier:update?structure='.$eStructure['id'].'&id='.$eSupplier['id'];
+					$delete = 'data-ajax="/work/supplier:doDelete" data-confirm="'.s("Supprimer ce fournisseur ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eSupplier['id'].'"';
 
-						$h .= '<tr>';
-							$h .= '<td>';
-								Supplier::setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
-								$h .= $eSupplier->quick('name', encode($eSupplier['name']));
-							$h .= '</td>';
-							$h .= '<td class="text-end">';
+					$h .= '<tr class="util-table-row-open">';
+						$h .= '<td class="util-list-subject">';
+							Supplier::setQuickAttribute('structure', \structure\Structure::getConnected()['id']);
+							$h .= $eSupplier->quick('name', encode($eSupplier['name']));
+						$h .= '</td>';
 
-								$h .= '<a href="/work/supplier:update?structure='.$eStructure['id'].'&id='.$eSupplier['id'].'" class="btn btn-only-icon btn-color-primary">';
-									$h .= \Asset::icon('gear-fill');
-								$h .= '</a> ';
+						$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('pencil', s("Modifier"), 'secondary', 'href="'.$urlUpdate.'"'));
 
-								$h .= '<a data-ajax="/work/supplier:doDelete" data-confirm="'.s("Supprimer ce matériel ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eSupplier['id'].'" class="btn btn-only-icon btn-outline-primary">';
-									$h .= \Asset::icon('trash-fill');
-								$h .= '</a>';
+						// Les gestes de la ligne, dans le menu que le rang ouvre au téléphone. La cellule précède la dernière du
+						// bureau, qui garde le retrait du bord (`tr > *:last-child`, reboot.css).
+						$h .= '<td class="util-table-stack-action util-table-stack-card-only">';
 
-							$h .= '</td>';
-						$h .= '</tr>';
-					}
-					$h .= '</tbody>';
-				$h .= '</table>';
+							$items = '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Modifier le fournisseur").'</a>';
+							$items .= '<div class="dropdown-divider"></div>';
+							$items .= '<a '.$delete.' class="dropdown-item">'.s("Supprimer le fournisseur").'</a>';
 
-			$h .= '</div>';
+							$h .= \main\DesignUi::getGear($items, encode($eSupplier['name']), rowMenu: TRUE);
+
+						$h .= '</td>';
+						$h .= '<td class="text-end util-table-stack-table-only">';
+
+							$h .= '<a href="'.$urlUpdate.'" class="btn btn-only-icon btn-color-primary">';
+								$h .= \Asset::icon('gear-fill');
+							$h .= '</a> ';
+
+							$h .= '<a '.$delete.' class="btn btn-only-icon btn-outline-primary">';
+								$h .= \Asset::icon('trash-fill');
+							$h .= '</a>';
+
+						$h .= '</td>';
+					$h .= '</tr>';
+				}
+				$h .= '</tbody>';
+			$h .= '</table>';
 
 		}
 

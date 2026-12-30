@@ -57,12 +57,10 @@ class ProvisionLib {
 	 * La provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes
 	 * (article 73 A du CGI) : le début, la dotation et la reprise se saisissent, la fin s'en déduit.
 	 * Elle ne peut excéder 15 000 € par exercice, plafond que multiplie le nombre d'associés
-	 * exploitants d'un GAEC ou d'une EARL, dans la limite de quatre.
+	 * exploitants d'un GAEC ou d'une EARL, dans la limite de quatre (getCowsCeiling()).
 	 */
 	const COWS_COLUMNS = ['start', 'dotation', 'recovery'];
 	const COWS_CEILING = 15000;
-	const COWS_ASSOCIATES = 4;
-	const COWS_MULTIPLIED = [\structure\StructureSetting::CATEGORIE_GAEC, 6598];
 
 	/**
 	 * La minoration de la provision et de son plafond, en pour cent, par année de clôture, quand l'exploitant n'est
@@ -236,17 +234,18 @@ class ProvisionLib {
 	}
 
 	/**
-	 * Le plafond de la provision de l'article 73 A pour l'exercice. Le nombre d'associés exploitants
-	 * n'est pas connu : celui des associés personnes physiques le majore, et une dotation qui dépasse
-	 * ce plafond-là dépasse à coup sûr celui du texte.
+	 * Le plafond de la provision de l'article 73 A pour l'exercice, avant minoration. Le texte multiplie le plafond d'un
+	 * GAEC ou d'une EARL par le nombre d'associés exploitants, quatre au plus, dans les mêmes termes que celui de la DEP
+	 * (CGI 73 A, I, troisième alinéa ; CGI 73 I-1) : le nombre est celui que l'exercice porte pour la DEP
+	 * (DeclarationLib::getDepAssociates()), et non le compte des fiches d'associés, qui ne disent pas qui exploite.
+	 * NULL pour un GAEC ou une EARL dont l'exercice n'a pas ce nombre, comme le plafond de la DEP : compté pour un seul
+	 * associé, il annoncerait un dépassement à tort à une société qui en a plusieurs.
 	 */
-	public static function getCowsCeiling(?int $legalCategory, int $associates): int {
+	public static function getCowsCeiling(\financialYear\FinancialYear $eFinancialYear): ?int {
 
-		if(in_array($legalCategory, self::COWS_MULTIPLIED, TRUE) === FALSE) {
-			return self::COWS_CEILING;
-		}
+		$associates = DeclarationLib::getDepAssociates($eFinancialYear);
 
-		return self::COWS_CEILING * max(1, min($associates, self::COWS_ASSOCIATES));
+		return ($associates === NULL) ? NULL : self::COWS_CEILING * $associates;
 
 	}
 
@@ -276,24 +275,28 @@ class ProvisionLib {
 	 *   le plafond minoré, et la provision que donnerait la dotation si elle était la hausse de valeur avant minoration,
 	 *   bornée au plafond. La case porte la provision pratiquée, donc déjà minorée sans engagement contractuel
 	 *   pluriannuel de vente ; que l'exploitant y soit partie, et ce que la dotation saisie compte, seul le déclarant le
-	 *   sait, et aucune case ne le dit ;
+	 *   sait, et aucune case ne le dit. Sans plafond calculé, le plafond minoré vaut NULL et rien ne borne la provision ;
 	 * - `cowsCeiling` : la dotation, le plafond et le plafond minoré, quand elle dépasse le plafond minoré. Sans
 	 *   engagement, c'est lui qui s'applique (CGI, art. 73 A, I, quatrième alinéa) ;
+	 * - `cowsUnchecked` : la dotation, quand le plafond ne se calcule pas et qu'elle dépasse le plafond minoré d'un seul
+	 *   associé exploitant. En dessous, elle respecte celui de la société, que chaque associé de plus ne fait
+	 *   qu'augmenter ;
 	 * - `cowsClosed` : la dotation et l'année de clôture, quand une dotation est saisie sur un exercice clos hors des
 	 *   années que la provision ouvre (COWS_YEARS). Ni minoration ni plafond ne se disent alors ;
 	 * - `cowsDeduction` : la dotation et l'année de clôture, quand une dotation est saisie sur un exercice clos en
 	 *   COWS_DEDUCTION_YEAR. Que l'exploitant ait pratiqué la déduction de l'article 70 de la loi de finances pour 2024,
 	 *   seul le déclarant le sait : le dépôt ne la connaît pas.
 	 *
-	 * @param int $ceiling Le plafond de l'exercice, avant minoration (getCowsCeiling())
+	 * @param ?int $ceiling Le plafond de l'exercice, avant minoration, ou NULL sans nombre d'associés (getCowsCeiling())
 	 * @param string $endDate La clôture de l'exercice, dont l'année ouvre la provision et fixe la minoration (getCowsReduction())
 	 */
-	public static function getCowsGaps(array $provisions, int $ceiling, string $endDate): array {
+	public static function getCowsGaps(array $provisions, ?int $ceiling, string $endDate): array {
 
 		$gaps = [
 			'cows' => [],
 			'cowsReduction' => [],
 			'cowsCeiling' => [],
+			'cowsUnchecked' => [],
 			'cowsClosed' => [],
 			'cowsDeduction' => [],
 		];
@@ -328,7 +331,7 @@ class ProvisionLib {
 		}
 
 		$reduction = self::getCowsReduction($endDate);
-		$reducedCeiling = self::reduceCows($ceiling, $reduction);
+		$reducedCeiling = ($ceiling === NULL) ? NULL : self::reduceCows($ceiling, $reduction);
 
 		if($dotation > 0 and $reduction > 0) {
 			$gaps['cowsReduction'] = [
@@ -336,11 +339,19 @@ class ProvisionLib {
 				'reduction' => $reduction,
 				'year' => $year,
 				'reducedCeiling' => $reducedCeiling,
-				'reduced' => self::reduceCows(min($dotation, $ceiling), $reduction),
+				'reduced' => self::reduceCows(($ceiling === NULL) ? $dotation : min($dotation, $ceiling), $reduction),
 			];
 		}
 
-		if($dotation > $reducedCeiling) {
+		if($ceiling === NULL) {
+
+			if($dotation > self::reduceCows(self::COWS_CEILING, $reduction)) {
+				$gaps['cowsUnchecked'] = [
+					'dotation' => $dotation,
+				];
+			}
+
+		} else if($dotation > $reducedCeiling) {
 			$gaps['cowsCeiling'] = [
 				'dotation' => $dotation,
 				'ceiling' => $ceiling,

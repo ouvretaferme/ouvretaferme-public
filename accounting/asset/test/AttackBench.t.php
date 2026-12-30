@@ -39,8 +39,8 @@ class AttackBenchTest extends SaleFixtureTest {
 	];
 
 	/**
-	 * Une cession que la sortie accepte : sans elle, son refus annule la transaction du test avec la sienne. Le
-	 * détachement poste l'écriture rattachée à la fiche de la route (`getInput()`).
+	 * Une cession que la sortie accepte. Le détachement poste l'écriture rattachée à la fiche de la route
+	 * (`getInput()`).
 	 */
 	const INPUTS = [
 		'asset/index:doDispose' => ['disposalReason' => Asset::SALE, 'endedDate' => self::ENDED_DATE, 'amountSold' => '2000', 'vatRate' => '20'],
@@ -65,6 +65,7 @@ class AttackBenchTest extends SaleFixtureTest {
 		'asset/index:calculateSaleFromCashflow' => ['cashflow', 'id'],
 		'asset/index:calculateVatFlip' => ['thirdParty', 'thirdParty[]'],
 		'asset/index:query' => [Asset::class, 'grant'],
+		'asset/csv:doResetAssets' => [\structure\Structure::class, 'structure'],
 		'asset/csv:doImportAssets' => [\structure\Structure::class, 'structure'],
 		'asset/csv:doCreateAssets' => [\structure\Structure::class, 'structure'],
 	];
@@ -74,6 +75,7 @@ class AttackBenchTest extends SaleFixtureTest {
 	 * Des pages de lecture de la structure postée y figurent aussi : avec `structure` à B, B lirait la sienne.
 	 */
 	const ATTACK_A_ONLY = [
+		'asset/csv:doResetAssets' => 'le fichier effacé est celui de la structure postée, que la garde du constructeur borne (canManageAccounting)',
 		'asset/csv:doImportAssets' => 'l\'import se fait dans la structure postée, que la garde du constructeur borne (canManageAccounting)',
 		'asset/csv:doCreateAssets' => 'les fiches se créent dans la structure postée, que la garde du constructeur borne (canManageAccounting)',
 		'asset/index:doCreate' => 'la fiche se crée dans la structure postée, que canCreate borne',
@@ -81,7 +83,7 @@ class AttackBenchTest extends SaleFixtureTest {
 		'asset/amortization:/@/immobilisations/acquisitions' => 'la page ne désigne que la structure postée, les acquisitions de l\'exercice ouvert de la structure, bornées par la garde du constructeur (canAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 		'asset/amortization:/@/immobilisations/simulation' => 'la page ne désigne que la structure postée, la simulation des amortissements de l\'exercice ouvert de la structure, bornée par la garde du constructeur (canAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 		'asset/csv:index' => 'la page ne désigne que la structure postée, la page d\'import d\'immobilisations de la structure ouverte, bornée par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
-		'asset/csv:importAssets' => 'la page ne désigne que la structure postée, le fichier d\'immobilisations déposé par la structure ouverte, qu\'un reset dans l\'adresse efface, bornés à elle par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'asset/csv:importAssets' => 'la page ne désigne que la structure postée, le fichier d\'immobilisations déposé par la structure ouverte, borné à elle par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 	];
 
 	const EXCEPTIONS = [];

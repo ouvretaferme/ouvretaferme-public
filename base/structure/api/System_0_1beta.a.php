@@ -60,7 +60,7 @@ class System_0_1betaApi extends \ModuleApi {
 				// La répartition doit faire 100 % : la vérifier sur une seule des trois valeurs
 				// reviendrait à la comparer aux deux autres telles qu'elles sont en base.
 				['sellingDirect', 'sellingSemi', 'sellingLong'],
-				// placeLngLat.check exige place, et le vide quand place est nul.
+				// Une position ne vaut qu'avec le lieu qu'elle situe : l'étape `place` de placeLngLat lit les deux.
 				['place', 'placeLngLat'],
 			]
 		] + parent::getStandalonePropertiesUpdate($data);

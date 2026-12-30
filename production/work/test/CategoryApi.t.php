@@ -58,6 +58,33 @@ class CategoryApiTest extends \dev\ApiTest {
 
 	}
 
+	/** La structure se verrouille avant la catégorie, dans l'ordre que suit une page qui déplace ou supprime une catégorie. */
+	public function testStructureIsLockedFirst(): void {
+
+		$id = $this->callApi('POST', 'actionCategory', body: ['name' => 'Test API Category'])['body']['id'] ?? NULL;
+
+		foreach([
+			'la modification' => fn() => $this->callApi('PUT', 'actionCategory/{id}', body: ['name' => 'Test API Category 2'], get: ['id' => $id]),
+			'la suppression' => fn() => $this->callApi('DELETE', 'actionCategory/{id}', get: ['id' => $id])
+		] as $gesture => $write) {
+
+			$response = [];
+
+			$queries = \Database::capture(function() use($write, &$response) {
+				$response = $write();
+			});
+
+			$this->assertEquals(200, $response['status'], $gesture.' : '.json_encode($response['body']));
+
+			$structure = $this->findLock($queries, $this->eStructure);
+			$category = $this->findLockOn($queries, Category::model());
+
+			$this->assertTrue($structure !== NULL and $category !== NULL and $structure < $category, $gesture.' verrouille la structure avant la catégorie');
+
+		}
+
+	}
+
 	public function testNotFound(): void {
 
 		$response = $this->callApi('GET', 'actionCategory/{id}', get: ['id' => 999999999]);

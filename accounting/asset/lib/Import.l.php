@@ -41,6 +41,50 @@ class ImportLib extends \asset\ImportCrud {
 
 	}
 
+	/**
+	 * Le dernier import dont le fichier est identique octet pour octet, sur tout exercice, tant qu'une
+	 * de ses fiches est encore au registre : redéposé, le même fichier créerait chaque fiche une seconde
+	 * fois, comme un FEC réimporté, que \financialYear\ImportLib::isDuplicate() refuse. Une fiche ne
+	 * garde pas l'import qui l'a créée : elle se reconnaît à sa désignation, sa valeur et sa date
+	 * d'acquisition. Un fichier dont les fiches ont toutes été supprimées, ou un fichier modifié même
+	 * d'un caractère, reste importable.
+	 *
+	 * @param list<array{description: string, value: mixed, acquisitionDate: mixed}> $assets les lignes du fichier
+	 */
+	public static function getDuplicate(string $content, array $assets): Import {
+
+		if($content === '') {
+			return new Import();
+		}
+
+		$eImport = Import::model()
+			->select(self::getSelection())
+			->whereContent($content)
+			->sort(['createdAt' => SORT_DESC])
+			->get();
+
+		if($eImport->empty()) {
+			return new Import();
+		}
+
+		foreach($assets as $asset) {
+
+			$exists = Asset::model()
+				->whereDescription($asset['description'])
+				->whereValue($asset['value'])
+				->whereAcquisitionDate($asset['acquisitionDate'])
+				->exists();
+
+			if($exists) {
+				return $eImport;
+			}
+
+		}
+
+		return new Import();
+
+	}
+
 	public static function getContent(Import $eImport): ?string {
 
 		if($eImport->exists() === FALSE) {

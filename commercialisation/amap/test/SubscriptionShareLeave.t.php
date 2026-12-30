@@ -2,11 +2,11 @@
 namespace amap;
 
 /**
- * Le second adhérent quitte le partage d'une souscription par la roue de sa fiche, et le titulaire
+ * Le second adhérent quitte le partage d'une souscription depuis sa fiche, et le titulaire
  * l'apprend à l'écran, sur la sienne (arbitrage sur G10-11, piste B).
  *
  * Ce qui s'y prouve :
- * 1. la roue du second adhérent lui offre de quitter le partage, avec une confirmation, et ne lui
+ * 1. la fiche du second adhérent lui offre de quitter le partage, avec une confirmation, et ne lui
  *    offre ni l'arrêt ni l'invitation, qui sont au titulaire ;
  * 2. le départ rend la souscription au seul titulaire, garde le nom de celui qui part et le jour, et
  *    le renvoie à ses contrats, où le succès se dit ; il ne lit plus la souscription ;
@@ -25,7 +25,7 @@ namespace amap;
  */
 class SubscriptionShareLeaveTest extends SubscriptionFixtureTest {
 
-	public function testTheSecondMemberLeavesByTheGear(): void {
+	public function testTheSecondMemberLeavesFromItsRecord(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -37,8 +37,9 @@ class SubscriptionShareLeaveTest extends SubscriptionFixtureTest {
 
 		$header = $this->memberPageHeader($eSubscription);
 
-		$this->assertTrue(str_contains($header, '<a data-ajax="/amap/subscription:doLeaveShare" post-id="'.$eSubscription['id'].'" data-confirm="'), 'la roue du second adhérent ne lui offre pas de quitter le partage, ou sans confirmation');
-		$this->assertFalse(str_contains($header, SubscriptionRequestUi::urlStop($eSubscription)), 'la roue du second adhérent offre l\'arrêt');
+		$this->assertTrue(str_contains($header, '<a data-ajax="/amap/subscription:doLeaveShare" post-id="'.$eSubscription['id'].'" data-confirm="'), 'la fiche du second adhérent ne lui offre pas de quitter le partage, ou sans confirmation');
+		$this->assertFalse($this->offersStop($header, $eSubscription), 'la fiche du second adhérent offre l\'arrêt');
+		$this->assertEquals([['Mon engagement en PDF', 'Quitter le partage'], []], $this->recordDiscs($header), 'les gestes du second adhérent ne sont plus en disques à côté de sa fiche');
 		$this->assertFalse($this->memberInviteOffered($eSubscription), 'la fiche du second adhérent offre d\'inviter');
 
 		$this->setClock($this->day(3).' 10:00:00');
@@ -85,7 +86,7 @@ class SubscriptionShareLeaveTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userEmployee);
 
-		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), 'doLeaveShare'), 'la roue du titulaire lui offre de quitter son partage');
+		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), 'doLeaveShare'), 'la fiche du titulaire lui offre de quitter son partage');
 		$this->assertEquals($eCustomerSecond['id'], $this->read($eSubscription)['customerSecond']['id'], 'un départ refusé a retiré le second adhérent');
 
 		// Sans second adhérent, il n'y a pas de partage à quitter, ni d'annonce à fermer.
@@ -114,7 +115,7 @@ class SubscriptionShareLeaveTest extends SubscriptionFixtureTest {
 		$this->assertTrue($this->read($eSubscription)->canLeaveShare(), 'témoin : le second adhérent n\'a plus le droit de partir');
 		$this->assertEquals([\NotExpectedAction::class, 'acceptLeaveShare'], $this->executePage('amap/subscription:doLeaveShare', ['id' => $eSubscription['id']]), 'le second adhérent quitte le partage d\'un contrat archivé');
 		$this->assertEquals($eCustomerSecond['id'], $this->read($eSubscription)['customerSecond']['id'], 'un départ refusé a retiré le second adhérent');
-		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), 'doLeaveShare'), 'la roue offre de quitter le partage d\'un contrat archivé');
+		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), 'doLeaveShare'), 'la fiche offre de quitter le partage d\'un contrat archivé');
 
 	}
 

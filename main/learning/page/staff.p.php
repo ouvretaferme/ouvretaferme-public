@@ -93,7 +93,7 @@ new \learning\StaffPage()
 			$invite = (
 				$eSupervisorMember->empty() and
 				$eSupervisor['email'] !== NULL and
-				$eStaff['course']['community']->isNetwork()
+				$eStaff['course']->isNetwork()
 			);
 
 			// Une ancienne du réseau ne revient que par son administrateur : saisie par quelqu'un

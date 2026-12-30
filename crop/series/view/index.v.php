@@ -2,7 +2,7 @@
 new AdaptativeView('series', function($data, StructureTemplate $t) {
 
 	$t->canonical = \structure\StructureUi::urlCultivationSeries($data->eStructure, $data->view, season: $data->season);
-	$t->title = s("Plan de culture de {value}", $data->eStructure['name']);
+	$t->title = s("Plan de culture · {value}", $data->eStructure['name']);
 
 	$t->nav = 'cultivation';
 	$t->subNav = 'series';
@@ -20,8 +20,8 @@ new AdaptativeView('series', function($data, StructureTemplate $t) {
 
 	if(OTF_DEMO and $data->view === \structure\Member::AREA) {
 		echo '<div class="util-block bg-secondary color-white">';
-			echo '<h4>'.s("Bienvenue sur la démo !").'</h4>';
-			echo '<p>'.s("Cette ferme est en libre service partagé entre tous les utilisateurs de {siteName} pour vous aider à découvrir les fonctionnalités de notre site. N'hésitez pas à parcourir toutes les pages et faire toutes sortes d'actions ! Les données de cette ferme sont automatiquement remises à zéro toutes les nuits.").'</p>';
+			echo '<h4>'.s("Bienvenue sur la démo").'</h4>';
+			echo '<p>'.s("Cette ferme de démonstration est partagée entre tous les utilisateurs de {siteName}. Parcourez les pages et essayez les fonctionnalités. Ses données sont remises à zéro chaque nuit.").'</p>';
 		echo '</div>';
 	}
 
@@ -84,10 +84,11 @@ new AdaptativeView('series', function($data, StructureTemplate $t) {
 	}
 
 });
+
 new AdaptativeView('scene', function($data, StructureTemplate $t) {
 
 	$t->canonical = \structure\StructureUi::urlCultivationScene($data->eStructure, $data->season);
-	$t->title = s("Plan de culture de {value}", $data->eStructure['name']);
+	$t->title = s("Plan de culture · {value}", $data->eStructure['name']);
 
 	$t->nav = 'cultivation';
 	$t->subNav = 'series';
@@ -95,13 +96,21 @@ new AdaptativeView('scene', function($data, StructureTemplate $t) {
 	$t->mainTitle = \series\HeaderUi::getSeries($data->eStructure, $data->season, \map\PlanUi::VIEW_SCENE);
 
 	echo \series\HeaderUi::getSeriesTabs($data->eStructure, $data->season, \map\PlanUi::VIEW_SCENE);
-	echo new \map\SceneUi()->get($data->eStructure, $data->eUserOnline, $data->season, $data->scene, $data->zones, $data->bake, $data->week, $data->day, $data->weeks, $data->decor, $data->bedsUndrawn);
+	echo new \map\SceneUi()->get($data->eStructure, $data->eUserOnline, $data->season, $data->scene, $data->zones, $data->bake, $data->week, $data->day, $data->weeks, $data->decor, $data->bedsUndrawn, fn(int $season) => \structure\StructureUi::urlCultivationScene($data->eStructure, $season));
+
+});
+// La même page pour une autre saison, comme celle du plan de la ferme (`scene.v.php` de `map`)
+new JsonView('sceneSeason', function($data, AjaxTemplate $t) {
+
+	$t->push('title', \series\HeaderUi::getSeries($data->eStructure, $data->season, \map\PlanUi::VIEW_SCENE));
+	$t->push('views', \series\HeaderUi::getSeriesTabs($data->eStructure, $data->season, \map\PlanUi::VIEW_SCENE));
+	$t->push('scene', new \map\SceneUi()->get($data->eStructure, $data->eUserOnline, $data->season, $data->scene, $data->zones, $data->bake, $data->week, $data->day, $data->weeks, $data->decor, $data->bedsUndrawn, fn(int $season) => \structure\StructureUi::urlCultivationScene($data->eStructure, $season)));
 
 });
 new AdaptativeView('seedling', function($data, StructureTemplate $t) {
 
 	$t->canonical = LIME_REQUEST;
-	$t->title = s("Semences et plants de {value}", $data->eStructure['name']);
+	$t->title = s("Semences et plants · {value}", $data->eStructure['name']);
 	$t->nav = 'cultivation';
 	$t->subNav = 'seedling';
 
@@ -120,7 +129,7 @@ new AdaptativeView('seedling', function($data, StructureTemplate $t) {
 new AdaptativeView('forecast', function($data, StructureTemplate $t) {
 
 	$t->canonical = \structure\StructureUi::urlCultivationForecast($data->eStructure, season: $data->season);
-	$t->title = s("Prévisionnel financier de {value}", $data->eStructure['name']);
+	$t->title = s("Prévisionnel financier · {value}", $data->eStructure['name']);
 	$t->nav = 'cultivation';
 	$t->subNav = 'forecast';
 
@@ -129,26 +138,27 @@ new AdaptativeView('forecast', function($data, StructureTemplate $t) {
 
 	$t->mainTitle = \series\HeaderUi::getForecast($data->eStructure, $data->season, $data->ccForecast->notEmpty());
 
-	// Les onglets ouvrent le contenu pour monter dans la tête, et l'astuce du prévisionnel les suit
-	echo \series\HeaderUi::getForecastViews($data->eStructure, $data->season, 'input');
+	// Les onglets ouvrent le contenu pour monter dans la tête, et l'astuce du prévisionnel les suit. Une saison vide n'a
+	// rien à comparer au réalisé : son affiche se passe des onglets, comme celle de « Semences et plants »
+	if($data->forecastEmpty === FALSE) {
+		echo \series\HeaderUi::getForecastViews($data->eStructure, $data->season, 'input');
+	}
 
 	if($data->forecastTip !== NULL) {
 		echo new \structure\TipUi()->getTip($data->eStructure, $data->forecastTip);
 	}
 
-	// Une saison vide montre la page du prévisionnel à qui peut la remplir, par une ligne ou par une série. Le lecteur
-	// sans l'un ni l'autre droit n'y aurait aucun geste : il lit l'état du prévisionnel. Une saison dont toutes les lignes
-	// sont retirées garde de quoi les remettre.
+	// Une saison vide montre l'affiche du prévisionnel à qui peut la remplir, par une ligne ou par une série. Le lecteur
+	// sans l'un ni l'autre droit n'y aurait aucun geste : il lit l'état du prévisionnel.
 	if(
-		$data->ccForecast->empty() and
-		$data->ccForecastHidden->empty() and
+		$data->forecastEmpty and
 		new \plant\Forecast(['structure' => $data->eStructure])->canCreate() === FALSE and
 		new \series\Series(['structure' => $data->eStructure])->canCreate() === FALSE
 	) {
 
 		echo \main\DesignUi::getEmptyRead(
 			$data->eStructure,
-			s("Le prévisionnel financier de cette saison est vide : il se remplit avec les séries, et seul un responsable de la structure peut en créer."),
+			s("Le prévisionnel financier de cette saison est vide."),
 			s("Cette ferme n'a pas encore de prévisionnel financier pour cette saison.")
 		);
 
@@ -169,7 +179,7 @@ new AdaptativeView('forecast', function($data, StructureTemplate $t) {
 new AdaptativeView('soil', function($data, StructureTemplate $t) {
 
 	$t->canonical = \structure\StructureUi::urlCultivationSoil($data->eStructure, season: $data->season);
-	$t->title = s("Plan d'assolement de {value}", $data->eStructure['name']);
+	$t->title = s("Plan d'assolement · {value}", $data->eStructure['name']);
 
 	$t->nav = 'cultivation';
 	$t->subNav = 'soil';
@@ -190,7 +200,6 @@ new AdaptativeView('soil', function($data, StructureTemplate $t) {
 
 		if(in_array($view, [\structure\Member::PLAN, \structure\Member::GARDEN], TRUE)) {
 			echo \series\PlaceUi::getLabels($data->eStructure);
-			echo \series\PlaceUi::getEditingTip($data->placeHelper);
 		}
 
 		echo \map\ZoneUi::getPathLabels();
@@ -241,13 +250,13 @@ new AdaptativeView('soil', function($data, StructureTemplate $t) {
 		// lit l'état de la ferme, et rien d'autre.
 		if($data->eStructure->canManage()) {
 
-			$start = '<p>'.s("Vous pourrez consulter votre plan d'assolement dès lors que vous aurez configuré le plan de votre ferme.").'</p>';
+			$start = '<p>'.s("Configurez le plan des parcelles pour voir votre plan d'assolement.").'</p>';
 
 			echo \main\DesignUi::getStartPoster(
 				title: s("Le plan d'assolement de votre ferme"),
 				word: s("plan d'assolement"),
 				content: $start,
-				buttons: '<a href="'.\map\PlanUi::url($data->eStructure, $data->season).'" class="btn btn-xl btn-primary">'.s("Configurer le plan de la ferme").'</a>',
+				buttons: '<a href="'.\map\PlanUi::url($data->eStructure, $data->season).'" class="btn btn-xl btn-primary">'.s("Configurer le plan des parcelles").'</a>',
 				friend: 'planches-tracees',
 				friendAbove: TRUE
 			);
@@ -256,8 +265,8 @@ new AdaptativeView('soil', function($data, StructureTemplate $t) {
 
 			echo \main\DesignUi::getEmptyRead(
 				$data->eStructure,
-				s("Le plan d'assolement demande que le plan de la ferme soit configuré, et seul un responsable de la structure peut le faire."),
-				s("Cette ferme n'a pas encore configuré son plan, son assolement n'est donc pas consultable.")
+				s("Le plan d'assolement demande que le plan des parcelles soit configuré, et seul un responsable de la structure peut le faire."),
+				s("Cette ferme n'a pas encore de plan d'assolement.")
 			);
 
 		}
@@ -271,32 +280,19 @@ new AdaptativeView('analyzeWorkingTime', function($data, StructureTemplate $t) {
 	$t->nav = 'analyze-production';
 	$t->subNav = 'working-time';
 
-	$t->title = s("Analyse du planning de {value}", $data->eStructure['name']);
+	$t->title = s("Analyse du planning · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlAnalyzeWorkingTime($data->eStructure, $data->year, $data->category);
 
-	if($data->years === []) {
+	$t->mainTitle = \series\HeaderUi::getAnalyzeWorkingTime($data->eStructure, $data->years, $data->year, $data->month, $data->week, $data->category, $data->eActionAsked);
 
-		$t->mainTitle = \main\DesignUi::getPageHeader(s("Analyse du planning"));
-		echo '<div class="util-block-info">';
-			echo '<h4>'.s("Vous n'avez pas encore renseigné de temps de travail").'</h4>';
-			echo '<p>'.s("L'analyse du planning sera disponible lorsque votre ferme aura démarré son activité !").'</p>';
-		echo '</div>';
+	$uiAnalyze = new \series\AnalyzeUi();
 
-	} else {
-
-		$t->mainTitle = \series\HeaderUi::getAnalyzeWorkingTime($data->eStructure, $data->years, $data->year, $data->month, $data->week, $data->category);
-
-		$uiAnalyze = new \series\AnalyzeUi();
-
-		echo match($data->category) {
-			\structure\Member::TIME => $uiAnalyze->getBestActions($data->eStructure, $data->year, $data->month, $data->week, $data->globalTime, $data->cTimesheetAction, $data->cccTimesheetActionMonthly, $data->cTimesheetCategory, $data->ccTimesheetCategoryMonthly, $data->cTimesheetPlant, $data->ccTimesheetPlantMonthly, $data->cTimesheetSeries, $data->ccTimesheetSeriesMonthly, $data->monthly),
-			\structure\Member::TEAM => $uiAnalyze->getWorkingTime($data->eStructure, $data->year, $data->month, $data->week, $data->ccWorkingTimeMonthly, $data->workingTimeWeekly, $data->ccTimesheetAction, $data->ccTimesheetCategory),
-			\structure\Member::PACE => $uiAnalyze->getPace($data->eStructure, $data->years, $data->year, $data->cAction, $data->ccPlant, $data->ccPlantCompare, $data->yearCompare),
-			\structure\Member::PERIOD => $uiAnalyze->getPeriod($data->year, $data->cWorkingTimeMonth, $data->cWorkingTimeMonthBefore, $data->cWorkingTimeWeek, $data->cWorkingTimeWeekBefore),
-		};
-
-	}
-
+	echo match($data->category) {
+		\structure\Member::TIME => $uiAnalyze->getBestActions($data->eStructure, $data->year, $data->month, $data->week, $data->globalTime, $data->cTimesheetAction, $data->cccTimesheetActionMonthly, $data->cTimesheetCategory, $data->ccTimesheetCategoryMonthly, $data->cTimesheetPlant, $data->ccTimesheetPlantMonthly, $data->cTimesheetSeries, $data->ccTimesheetSeriesMonthly, $data->monthly),
+		\structure\Member::TEAM => $uiAnalyze->getWorkingTime($data->eStructure, $data->year, $data->month, $data->week, $data->ccWorkingTimeMonthly, $data->workingTimeWeekly, $data->ccTimesheetAction, $data->ccTimesheetCategory),
+		\structure\Member::PACE => $uiAnalyze->getPace($data->eStructure, $data->years, $data->year, $data->cAction, $data->eActionPace, $data->ccPlant, $data->ccPlantCompare, $data->yearCompare),
+		\structure\Member::PERIOD => $uiAnalyze->getPeriod($data->year, $data->cWorkingTimeMonth, $data->cWorkingTimeMonthBefore, $data->cWorkingTimeWeek, $data->cWorkingTimeWeekBefore),
+	};
 
 });
 new AdaptativeView('analyzeCultivation', function($data, StructureTemplate $t) {
@@ -304,17 +300,18 @@ new AdaptativeView('analyzeCultivation', function($data, StructureTemplate $t) {
 	$t->nav = 'analyze-production';
 	$t->subNav = 'cultivation';
 
-	$t->title = s("Analyse des cultures de {value}", $data->eStructure['name']);
+	$t->title = s("Analyse des cultures · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlAnalyzeCultivation($data->eStructure, $data->season, $data->category);
 
-	$t->js()->replaceHistory($t->canonical);
+	// La saison comparée, que le téléphone choisit, reste dans l'adresse qu'un rechargement relit
+	$t->js()->replaceHistory($t->canonical.($data->seasonCompareAsked === NULL ? '' : '?compare='.$data->seasonCompareAsked));
 
 	$uiAnalyze = new \plant\AnalyzeUi();
 
 	$t->mainTitle = \series\HeaderUi::getAnalyzeCultivation($data->eStructure, $data->seasons, $data->season, $data->category);
 
 	echo match($data->category) {
-		\structure\Member::AREA => $uiAnalyze->getArea($data->seasons, $data->season, $data->area, $data->areaByGreenhouse),
+		\structure\Member::AREA => $uiAnalyze->getArea($data->eStructure, $data->seasons, $data->season, $data->seasonCompare, $data->area, $data->areaByGreenhouse),
 		\structure\Member::PLANT => $uiAnalyze->getPlant($data->season, $data->ccCultivationPlant, $data->search),
 		\structure\Member::FAMILY => $uiAnalyze->getFamily($data->season, $data->area, $data->ccCultivationFamily, $data->search),
 		\structure\Member::ROTATION => $uiAnalyze->getRotation($data->eStructure, $data->selectedSeasons, $data->area, $data->cPlantFamily, $data->cBed, $data->rotations),

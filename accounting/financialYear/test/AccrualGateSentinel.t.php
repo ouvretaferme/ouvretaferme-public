@@ -49,6 +49,7 @@ class AccrualGateSentinelTest extends \dev\SentinelTest {
 		'accounting/company/page/configure/vatPendingAccount.p.php' => 'pose les comptes d\'attente dans les plans de toutes les structures (D2), que l\'engagement soit ouvert ou non',
 		'accounting/journal/module/Operation.m.php' => 'module généré, déclare les colonnes lettering et letteredAt',
 		'accounting/financialYear/lib/Fec.l.php' => 'restitue aux colonnes EcritureLet et DateLet ce que les écritures portent : un FEC dit la base telle qu\'elle est, et une lettre posée porte ouverte ne disparaît pas du fichier parce que la porte s\'est refermée',
+		'accounting/financialYear/lib/RepriseVatRule.l.php' => 'laisse à part, quel que soit l\'exercice, une écriture importée dont la taxe est au compte d\'attente : elle vient du FEC du cabinet et non de OTF, donc elle y est porte close aussi',
 		'accounting/financialYear/ui/Import.u.php' => 'écrit la phrase du refus de retrait que ImportLib::getWithdrawRefusals() calcule sans consulter la porte : une lettre posée porte ouverte reste sur la ligne quand la porte se referme, et retirer l\'import déferait le lettrage de sa contrepartie',
 		'accounting/journal/ui/ThirdPartyBalance.u.php' => 'affiche la lettre que ThirdPartyBalanceLib::getOperations() lui prépare : la porte est consultée dans ce Lib, qui ne rend aucune écriture porte close, et la page refuse l\'adresse',
 		'accounting/bank/ui/Statement.u.php' => 'imprime dans le relevé bancaire les lettres que StatementLib::attachAccounting() lui prépare : la porte est consultée dans ce Lib, qui ne pose aucune lettre porte close',
@@ -60,6 +61,8 @@ class AccrualGateSentinelTest extends \dev\SentinelTest {
 		'accounting/vat/lib/Raw.l.php' => 'écarte de la base des cessions le produit dont la TVA attend au compte d\'attente, même périmètre que VatLib::getTurnoverOperations() dont les formulaires retranchent ce total',
 		'internal/securing/ui/Log.u.php' => 'rédige la trace d\'un lettrage ou d\'un délettrage déjà fait : le journal des actions dit ce qui a eu lieu, que la porte soit close ensuite ou non',
 		'accounting/financialYear/lib/Reprise.l.php' => 'duplicate() refuse de retirer une écriture lettrée : une lettre posée porte ouverte reste sur la ligne quand la porte se referme, et la supprimer déferait le lettrage de sa contrepartie',
+		'accounting/financialYear/page/configure/reprendreTvaImport.p.php' => 'relit la lettre de chaque ligne avant et après pour prouver que la reprise ne la change pas : une lettre posée porte ouverte reste sur la ligne quand la porte se referme',
+		'accounting/journal/lib/CollectedIncome.l.php' => 'compte les recettes d\'un micro-BA à leur encaissement, règle de droit qui vaut en trésorerie comme à l\'engagement, porte ouverte ou close : une lettre posée ou une TVA en attente dit seulement quelle vente un règlement paie et pour quel hors taxes, et la recette se compte aussi sans elles',
 		'accounting/journal/lib/Data.o.php' => 'déclare la règle d\'anonymisation de la colonne lettering, qu\'une copie des sauvegardes garde telle quelle : ne lit ni n\'écrit aucune écriture',
 		'accounting/journal/page/book.p.php' => 'passe le filtre de lettrage de l\'adresse à BookLib::readFilters(), qui consulte la porte et ne le retient pas porte close',
 		'accounting/journal/page/pdf/book.p.php' => 'passe le filtre de lettrage de l\'adresse à BookLib::readFilters(), qui consulte la porte et ne le retient pas porte close',
@@ -71,9 +74,9 @@ class AccrualGateSentinelTest extends \dev\SentinelTest {
 		'accounting/proof/lib/Cashflow.l.php' => 'tient pour justifié le paiement lettré avec un achat justifié (getLetteredWithProofSql()) : la requête couvre les opérations de tous les exercices ouverts, donc la porte se lit par exercice, en SQL sur l\'accountingType, et par structure sur acceptAccrual(), isAccrualEnabled() ne répondant que pour un exercice donné',
 		'connector/lawWatch/lib/Obligation.l.php' => 'nomme Lettering.t.php parmi les preuves du registre de conformité : un chemin de test, qui ne lit ni n\'écrit aucune écriture',
 		'accounting/account/lib/AncillaryMove.l.php' => 'refuse de déplacer une écriture lettrée (Operation::getAncillaryMoveRefusal()) : une lettre posée porte ouverte reste sur la ligne quand la porte se referme, et déplacer l\'écriture déferait le lettrage de sa contrepartie',
+		'accounting/cash/page/configure/registerAccount.p.php' => 'refuse de porter sur un autre compte une écriture de cahier lettrée : une lettre posée porte ouverte reste sur la ligne quand la porte se referme, et changer le compte de la ligne la sortirait du compte où son lettrage se solde',
 		'accounting/fees/lib/Payment.l.php' => 'lit le lettrage des comptes fournisseurs pour dater le paiement d\'une charge : BeneficiaryLib ne l\'appelle que sur des exercices dont isAccrualEnabled() répond oui (readAccrual(), getOpenFromAccrual())',
 		'accounting/financialYear/lib/FecVerify.l.php' => 'compte les lignes lettrées du FEC et de la base pour le contrôle de reprise en ligne de commande : la section est retirée de la page « Finir la reprise » (SECTIONS_FINISH_EXCLUDED), et elle constate ce que la base porte face au fichier, quel que soit le régime, sans poser aucune lettre',
-		'accounting/bank/ui/Cashflow.u.php' => 'affiche les lettrages que la page lui fait descendre : ThirdPartyBalanceLib::attachLetterings() ne les lit que sur un exercice dont isAccrualEnabled() répond oui',
 	];
 
 	/**

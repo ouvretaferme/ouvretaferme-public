@@ -190,8 +190,11 @@ class FileLib extends FileCrud {
 
 	}
 
+	/**
+	 * Le tiret compte : sans lui, ghostscript ne reconnaît pas un PDF et exécute le fichier comme un programme PostScript.
+	 */
 	public static function isPdf(?string $content): bool {
-		return ($content !== NULL and str_starts_with($content, '%PDF'));
+		return ($content !== NULL and str_starts_with($content, '%PDF-'));
 	}
 
 	/**

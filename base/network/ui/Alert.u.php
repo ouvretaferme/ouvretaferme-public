@@ -42,6 +42,7 @@ class AlertUi {
 			'Producer::restored' => s("{name} fait de nouveau partie des fermes du réseau.", ['name' => encode($options['name'])]),
 			'Producer::updated' => s("La fiche de la ferme a bien été enregistrée."),
 			'Producer::retired' => s("Cette ferme ne fait plus partie des fermes du réseau."),
+			'Producer::productionInvited' => s("Invitation envoyée."),
 
 			'ProducerPerson::created' => s("La ferme a bien été ajoutée à la personne."),
 

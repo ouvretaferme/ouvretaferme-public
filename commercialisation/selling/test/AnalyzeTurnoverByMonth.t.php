@@ -120,6 +120,34 @@ class AnalyzeTurnoverByMonthTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * Dans la saisonnalité d'une année, la part des particuliers et celle des professionnels somment le chiffre du
+	 * mois : un achat se retranche de la part de son type comme du total.
+	 */
+	public function testThePartsSumTheMonth(): void {
+
+		if($this->assertDecorPresent($this->hasNoSales(), 'F1 sans aucune vente livrée') === FALSE) {
+			return;
+		}
+
+		$this->deliver('2025-11-10', 100.0);
+		$this->deliver('2025-11-12', 400.0, type: Sale::PRO);
+		$this->deliver('2025-11-20', 150.0, Sale::PURCHASE, Sale::PRO);
+		$this->deliver('2025-12-03', 80.0);
+		$this->deliver('2025-12-04', 30.0, Sale::PURCHASE);
+
+		$cItemMonth = AnalyzeLib::getStructureMonths($this->eStructure, 2025, new \Search());
+
+		$parts = [];
+
+		foreach($cItemMonth as $month => $eItemMonth) {
+			$parts[$month] = [$eItemMonth['turnover'], $eItemMonth['turnoverPrivate'], $eItemMonth['turnoverPro']];
+		}
+
+		$this->assertEquals([12 => [50.0, 50.0, 0.0], 11 => [350.0, 100.0, 250.0]], $parts, 'chaque mois : le total, les particuliers, les professionnels');
+
+	}
+
 	private function hasNoSales(): bool {
 		return AnalyzeLib::getStructureTurnoverBetween($this->eStructure, '2000-01-01', '2099-12-31') === NULL;
 	}
@@ -131,13 +159,13 @@ class AnalyzeTurnoverByMonthTest extends \dev\TransactionTest {
 	 * d'une commande, dont le formulaire vérifie des bornes sans rapport avec ce que le chiffre somme.
 	 * Le test veut exactement le statut, le profil, la date de livraison et le prix net hors taxes.
 	 */
-	private function deliver(string $deliveredAt, float $price, string $profile = Sale::SALE): void {
+	private function deliver(string $deliveredAt, float $price, string $profile = Sale::SALE, string $type = Sale::PRIVATE): void {
 
 		$eSale = new Sale([
 			'structure' => $this->eStructure,
 			'customer' => $this->eCustomer,
 			'profile' => $profile,
-			'type' => Sale::PRIVATE,
+			'type' => $type,
 			'taxes' => Sale::EXCLUDING,
 			'hasVat' => FALSE,
 			'items' => 1,
@@ -153,7 +181,7 @@ class AnalyzeTurnoverByMonthTest extends \dev\TransactionTest {
 			'sale' => $eSale,
 			'customer' => $this->eCustomer,
 			'structure' => $this->eStructure,
-			'type' => Sale::PRIVATE,
+			'type' => $type,
 			'profile' => $profile,
 			'name' => 'Article du mois',
 			'number' => 1.0,

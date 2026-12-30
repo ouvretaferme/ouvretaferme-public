@@ -55,4 +55,9 @@ Au lot 24, jugé au banc avec les cloches du socle, la version p est nommée poi
 
 ## Modèle
 
-`poivron.js`, 298 triangles, 4 couleurs, d 0,48, h 0,416. Généré par Blender depuis `poivron.blend` (skill 3d). La charpente `#5f8f3a` compte 98 triangles : un tronc de 6 triangles jusqu'à 10 cm, trois branches de 4 triangles ouvertes à 25° de la verticale, de 9 à 36 cm, et quarante pétioles de 2 triangles. Quarante feuilles de 5 triangles, d'une seule couleur chacune, longues de 11 à 16 cm et larges de 6 à 9 cm : dix-neuf `#1f6b2a`, dont sept sous 10 cm, la plus basse touchant le sol, quatorze `#2f8f34` et sept `#6fc75a`, dont six au sommet entre 37 et 42 cm. Ce module remplace la version p, dont il garde le compte de triangles et les quatre couleurs : le jugement ci-dessus ne porte pas sur lui.
+`poivron.js`, 238 triangles, 4 couleurs, d 0,48, h 0,416. Généré par Blender depuis `poivron.blend` (skill 3d).
+
+## Version 5.6, 2026-12-22
+- Trait 1 : les feuilles entières et pointues pendent de leur pétiole au lieu d'être portées à l'horizontale, en dôme au-dessus des cloches.
+- La fourche en trois reste, plus basse et couverte.
+- Sources : aucune consultée, traits tirés de cette fiche et de mémoire.

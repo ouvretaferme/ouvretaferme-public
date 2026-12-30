@@ -696,8 +696,9 @@ class ShareLib extends ShareCrud {
 	}
 
 	/**
-	 * Pose sur chaque formation qu'un réseau ouvre au compte ce que sa carte dit de lui : proposée
-	 * tant qu'il n'y est pas inscrit (`proposed`), sa demande quand elle attend
+	 * Pose sur chaque formation qu'un réseau ouvre au compte ce que sa carte dit de lui : encadrée par
+	 * lui sans qu'il y ait de place ni de demande (`supervised`), proposée tant qu'il n'y est pas inscrit
+	 * et ne l'encadre pas (`proposed`), sa demande quand elle attend
 	 * (`eEnrollmentRequest` en ligne, `eDateEnrollmentRequest` à une date, vides sinon), et pour une
 	 * formation datée son réseau (`eCommunity`), dont la page publique reçoit l'inscription à une
 	 * date. Une demande en attente garde la formation proposée : elle ne se lit pas encore. Une
@@ -710,6 +711,8 @@ class ShareLib extends ShareCrud {
 		$cEnrollment = EnrollmentLib::getOpenByUserAndCourses($eUser, $cCourse);
 		$cDateEnrollment = DateEnrollmentLib::getOpenByUserAndCourses($eUser, $cCourse->find(fn(Course $eCourse) => $eCourse->isDated(), clone: FALSE));
 
+		StaffLib::fillSupervised($eUser, $cCourse);
+
 		$cCommunity = new \Collection();
 
 		foreach($cCourse as $eCourse) {
@@ -717,7 +720,14 @@ class ShareLib extends ShareCrud {
 			$eEnrollment = $cEnrollment->offsetExists($eCourse['id']) ? $cEnrollment[$eCourse['id']] : new Enrollment();
 			$eDateEnrollment = $cDateEnrollment->offsetExists($eCourse['id']) ? $cDateEnrollment[$eCourse['id']] : new DateEnrollment();
 
+			$eCourse['supervised'] = (
+				$eCourse['supervised'] and
+				$eEnrollment->empty() and
+				$eDateEnrollment->empty()
+			);
+
 			$eCourse['proposed'] = (
+				$eCourse['supervised'] === FALSE and
 				($eEnrollment->empty() or $eEnrollment['status'] === Enrollment::REQUESTED) and
 				($eDateEnrollment->empty() or $eDateEnrollment['status'] !== DateEnrollment::CONFIRMED)
 			);
@@ -764,9 +774,22 @@ class ShareLib extends ShareCrud {
 
 		Share::model()->beginTransaction();
 
+			// La formation verrouillée range les enregistrements simultanés l'un après l'autre :
+			// l'ouverture aux membres n'a pas de promotion, et l'unicité (course, section) ne
+			// départage pas deux lignes à section vide. Relue sous verrou, elle voit celle qu'un autre
+			// enregistrement vient de valider.
+			Course::model()
+				->select('id')
+				->whereId($eCourse)
+				->getForUpdate();
+
 			$cShareExisting = self::getByCourse($eCourse);
 
-			$eShareMembers = self::getMembersByCourse($eCourse);
+			$eShareMembers = Share::model()
+				->select(Share::getSelection())
+				->whereCourse($eCourse)
+				->whereAudience(Share::MEMBERS)
+				->getForUpdate();
 
 			if($eShareMembers->notEmpty()) {
 				$cShareExisting[] = $eShareMembers;
@@ -784,6 +807,13 @@ class ShareLib extends ShareCrud {
 
 				if($eShare->exists()) {
 					self::update($eShare, ['opensAt', 'dueAt']);
+				} else if(
+					$eShare['audience'] === Share::MEMBERS and
+					$eShareMembers->notEmpty()
+				) {
+					// Le panneau l'a construite neuve avant qu'un autre enregistrement l'ouvre : elle
+					// l'est déjà, et garde la date qui a réglé son annonce.
+					continue;
 				} else {
 					self::create($eShare);
 				}
@@ -841,14 +871,19 @@ class ShareLib extends ShareCrud {
 
 	/**
 	 * Le cron : annonce chaque formation que `getCoursesToAnnounce()` rend, et rend le nombre
-	 * d'e-mails partis. Ne se lance jamais depuis un test : il envoie.
+	 * d'e-mails partis. Il envoie : un test ne le lance qu'à une horloge antérieure à tout partage de la
+	 * base, sur un réseau sans membre (`PassIsolatedTest`).
 	 */
 	public static function announceOpened(): int {
 
 		$sent = 0;
 
 		foreach(self::getCoursesToAnnounce() as $eCourse) {
-			$sent += self::announce($eCourse);
+
+			\structure\StructureLib::runIsolated('Annonce de la formation #'.$eCourse['id'], function() use($eCourse, &$sent): void {
+				$sent += self::announce($eCourse);
+			});
+
 		}
 
 		return $sent;
@@ -861,10 +896,28 @@ class ShareLib extends ShareCrud {
 	 * s'ouvre le jour même, et par le cron pour ce qui s'ouvre ensuite.
 	 */
 	public static function announce(Course $eCourse): int {
+		return self::sendClaimed($eCourse, fn() => self::claimAnnounce($eCourse));
+	}
 
-		$mails = self::claimAnnounce($eCourse);
+	/**
+	 * Met en file les e-mails que `$claim` réclame, dans la transaction de ses marques : une mise en
+	 * file qui échoue défait les marques, et le passage suivant du cron prévient tout le monde.
+	 */
+	private static function sendClaimed(Course $eCourse, \Closure $claim): int {
 
-		self::send($mails);
+		// Les stagiaires se lisent avec leur rôle, et une transaction ne met pas les rôles en cache : lus avant elle, ils ne
+		// font pas une requête par membre du groupe
+		if($eCourse['community']->isNetwork() === FALSE) {
+			\structure\RoleLib::deferred($eCourse['community']);
+		}
+
+		Share::model()->beginTransaction();
+
+			$mails = $claim();
+
+			self::send($mails);
+
+		Share::model()->commit();
 
 		return count($mails);
 
@@ -908,12 +961,6 @@ class ShareLib extends ShareCrud {
 
 		if($cShare->empty()) {
 			return [];
-		}
-
-		// Les stagiaires se lisent avec leur rôle, et une transaction ne met pas les rôles en cache : lus avant elle, ils ne
-		// font pas une requête par membre du groupe
-		if($eCourse['community']->isNetwork() === FALSE) {
-			\structure\RoleLib::deferred($eCourse['community']);
 		}
 
 		Share::model()->beginTransaction();
@@ -984,11 +1031,7 @@ class ShareLib extends ShareCrud {
 
 	public static function announceMembers(Course $eCourse): int {
 
-		$mails = self::claimAnnounceMembers($eCourse);
-
-		self::send($mails);
-
-		return count($mails);
+		return self::sendClaimed($eCourse, fn() => self::claimAnnounceMembers($eCourse));
 
 	}
 

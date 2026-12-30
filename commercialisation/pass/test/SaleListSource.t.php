@@ -4,8 +4,12 @@ namespace pass;
 /**
  * L'abonnement des ventes de la liste des ventes (`PassLib::fillBySales()`), sous `ePassSource` : celui qu'une
  * livraison livre et celui qu'une souscription souscrit, avec son offre et ce que la souscription a réglé
- * (`PaymentLib::fillSettledByPasses()`). Les abonnements livrés et souscrits se lisent en une fois : le nombre de
- * requêtes ne grandit ni avec les livraisons de la liste, ni avec la souscription qui y figure à côté d'elles.
+ * (`PaymentLib::fillSettledByPasses()`). Les abonnements livrés et souscrits se lisent en une fois, et ce qui ferme chaque
+ * souscription à la facture en une autre : le nombre de requêtes ne grandit ni avec les livraisons de la liste, ni avec ses
+ * souscriptions, ni avec leurs avoirs. Le solde de la cagnotte ne se lit que pour un abonnement qu'elle règle.
+ *
+ * L'abonnement d'un avoir est à part, sous `ePassCredited` : l'avoir a son propre règlement, que celui de l'abonnement ne
+ * remplace pas.
  *
  * Isolation : la transaction de la méthode, annulée en tearDown().
  *
@@ -36,6 +40,7 @@ class SaleListSourceTest extends PassFixtureTest {
 			$this->assertEquals($ePassExpected['paid'], $ePassSource['paid'], $label.' : réglé');
 			$this->assertEquals($ePassExpected['due'], $ePassSource['due'], $label.' : dû');
 			$this->assertEquals($ePassExpected['overpaid'], $ePassSource['overpaid'], $label.' : trop-perçu');
+			$this->assertTrue($eSale['ePassCredited']->empty(), $label.' n\'est pas un avoir');
 
 		}
 
@@ -44,22 +49,86 @@ class SaleListSourceTest extends PassFixtureTest {
 
 	}
 
+	/**
+	 * L'avoir de la dernière livraison annulée : il nomme son abonnement et son offre, sans se lire comme une livraison ni
+	 * comme la souscription, et la liste n'en lit pas une requête de plus.
+	 */
+	public function testSourceOfCreditNote(): void {
+
+		[$ePass] = $this->createDeliverySales();
+
+		$this->assertTrue(DeliveryLib::cancel($this->getDeliveries($ePass)->last()), 'décor : la dernière livraison annulée');
+
+		$eSaleCredit = PaymentLib::getCreditNotes(\selling\SaleLib::getById($ePass['sale']['id']))->first();
+
+		$cSale = $this->getSales([$eSaleCredit['id']]);
+		$eSale = $cSale->first();
+
+		$this->assertTrue($eSale->isPassCreditNote(), 'témoin : un avoir de l\'abonnement');
+
+		PassLib::fillBySales($cSale);
+
+		$this->assertTrue($eSale['ePassCredited']->is($ePass), 'l\'avoir porte son abonnement');
+		$this->assertEquals(['Panier du décor', $ePass['sale']['document']], [$eSale['ePassCredited']['offer']['name'], $eSale['ePassCredited']['sale']['document']], 'avec le nom de son offre et le numéro de sa souscription');
+		$this->assertTrue($eSale['ePassSource']->empty(), 'sans être lu comme une livraison ni une souscription');
+
+		$cSaleSubscription = $this->getSales([$ePass['sale']['id']]);
+		$cSaleBoth = $this->getSales([$ePass['sale']['id'], $eSaleCredit['id']]);
+
+		$this->assertEquals(
+			$this->countQueries(fn() => PassLib::fillBySales($cSaleSubscription)),
+			$this->countQueries(fn() => PassLib::fillBySales($cSaleBoth)),
+			'la souscription et son avoir lisent autant que la souscription seule'
+		);
+
+	}
+
 	public function testQueriesDoNotGrowWithTheList(): void {
 
 		[$ePass, $sales] = $this->createDeliverySales();
 
-		$cSaleOne = $this->getSales([$sales[0]]);
-		$cSaleAll = $this->getSales([$ePass['sale']['id'], ...$sales]);
+		$subscriptions = [$ePass['sale']['id']];
+
+		foreach(['Panier de saison', 'Panier de fruits'] as $name) {
+			$subscriptions[] = $this->subscribe($this->createOffer(['name' => $name]))['sale']['id'];
+		}
+
+		$cSaleDelivery = $this->getSales([$sales[0]]);
+		$cSaleDeliveries = $this->getSales($sales);
+		$cSaleOne = $this->getSales([$subscriptions[0], $sales[0]]);
+		$cSaleAll = $this->getSales([...$subscriptions, ...$sales]);
 		$cSaleOrdinary = $this->getSales([$this->createSale()['id']]);
+
+		$this->assertEquals(
+			$this->countQueries(fn() => PassLib::fillBySales($cSaleDelivery)),
+			$this->countQueries(fn() => PassLib::fillBySales($cSaleDeliveries)),
+			'deux livraisons lisent autant qu\'une seule'
+		);
 
 		$one = $this->countQueries(fn() => PassLib::fillBySales($cSaleOne));
 		$all = $this->countQueries(fn() => PassLib::fillBySales($cSaleAll));
 
-		$this->assertEquals($one, $all, 'deux livraisons et la souscription lisent autant qu\'une livraison seule');
+		$this->assertEquals($one, $all, 'trois souscriptions et deux livraisons lisent autant qu\'une de chaque');
 
 		$none = $this->countQueries(fn() => PassLib::fillBySales($cSaleOrdinary));
 
 		$this->assertEquals(0, $none, 'aucune requête sans vente d\'abonnement');
+
+	}
+
+	public function testWalletReadOnlyWhenItPays(): void {
+
+		[, $sales] = $this->createDeliverySales();
+
+		$ePassWallet = $this->runOpen(fn() => $this->subscribe($this->createOffer(['type' => Offer::COUNT, 'paymentMode' => Offer::WALLET]), ['startAt' => NULL]));
+
+		$cSale = $this->getSales([$sales[0], $ePassWallet['sale']['id']]);
+		PassLib::fillBySales($cSale);
+
+		$hasWallet = fn(int $id) => $cSale[$id]['ePassSource']['customer']->offsetExists('wallet');
+
+		$this->assertTrue($hasWallet($ePassWallet['sale']['id']), 'témoin : le solde du client réglé par la cagnotte est lu');
+		$this->assertFalse($hasWallet($sales[0]), 'celui du client réglé à la souscription ne l\'est pas');
 
 	}
 

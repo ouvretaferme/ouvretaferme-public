@@ -2,15 +2,16 @@
 /**
  * Les fonctions qu'un code PHP appelle, lues dans ses jetons (lot 7b du chantier open-source).
  *
- * Lancé par `liste_blanche.py`, avec le php de l'hôte et sans le cadriciel : seuls les jetons comptent, aucun
- * fichier lu n'est exécuté ni inclus. Il lit son entrée dans le fichier JSON nommé en premier argument et
+ * Lancé par `liste_blanche.py`, avec le php que choisit sa fonction `php()` et sans le cadriciel : seuls les jetons
+ * comptent, aucun fichier lu n'est exécuté ni inclus. Il lit son entrée dans le fichier JSON nommé en premier argument et
  * écrit sa sortie, en JSON, sur la sortie standard.
  *
  * Entrée : `{"racine": "<dossier>", "fichiers": {"<chemin>": [<ligne>, …] | true}}`, chemins relatifs à la
  * racine. `true` relève tout le fichier, c'est la forme de l'inventaire ; une liste ne relève que les appels
  * qui commencent sur ces lignes, c'est la forme du jugement d'un patch.
  * Sortie : `{"appels": [<appel>, …], "declarees": [<nom>, …], "fragments": [<fragment>, …], "litteraux": [<littéral>, …],
- * "erreurs": [<texte>, …]}`, où un appel est
+ * "identifiants": [<identifiant>, …], "erreurs": [<texte>, …]}`, où un identifiant est `{"nom", "fichier", "ligne"}`, un nom
+ * du code (variable, fonction, classe, membre) qui porte un signe hors de l'ASCII, et où un appel est
  * `{"nom": "<fonction en minuscules>", "forme": "fonction" | "variable" | "eval" | "commande" | "inclusion",
  * "fichier": "<chemin>", "ligne": <n>}`, et un appel de fonction porte aussi `"arguments": [<sorte>, …]`, la
  * sorte de chaque argument (`fonctionsArguments()`). Les formes "indirect",
@@ -19,8 +20,9 @@
  * `fragmentsRelever()`.
  *
  * Les rappels (lot L2d du chantier contributing) : l'entrée peut porter `"methodes": [<nom>, …]`, les noms de méthode
- * qui prennent un rappel, `"constructeurs": [<classe>, …]`, les classes dont le constructeur en prend un, et
- * `"reservees": [<classe>, …]`, en minuscules et sans espace de noms. Un appel `->nom(`, `?->nom(` ou `::nom(` d'un
+ * qui prennent un rappel, `"constructeurs": [<classe>, …]`, les classes dont le constructeur en prend un, en minuscules
+ * et sans espace de noms, et `"reservees": [<classe>, …]`, les classes et interfaces réservées (lot L2e), par leur nom
+ * qualifié tel que PHP le déclare (`Dom\Element`). Un appel `->nom(`, `?->nom(` ou `::nom(` d'un
  * nom de `methodes` est relevé en forme "methode", avec `arguments`. `rappels` porte, pour chaque fonction ou
  * méthode que les fichiers déclarent, tests et cadriciel compris, les rangs de ses paramètres typés `callable` :
  * `{"methodes": {"<nom>": [<rang>, …]}, "fonctions": {"<nom>": [<rang>, …]}}`, quelles que soient les lignes retenues.
@@ -32,8 +34,9 @@
  *
  * Lancé par `fonctions.php --methodes <extension> …`, il écrit les méthodes des classes de PHP que l'hôte charge,
  * toutes extensions comprises, dont un paramètre se type `callable` : `{"version", "methodes": [[<classe>,
- * <extension>, <méthode>, <rang>], …], "classes": [<classe>, …]}`, en minuscules, `classes` portant celles que déclarent
- * les extensions nommées.
+ * <extension>, <méthode>, <rang>], …], "classes": [[<classe>, <extension>], …], "internes": [<classe>, …]}`, `methodes` en
+ * minuscules, `classes` portant les classes et interfaces que déclarent les extensions nommées et `internes` toutes
+ * celles de l'hôte, à la casse de leur déclaration, et `absentes` les extensions nommées que ce PHP ne charge pas.
  *
  * Une fonction se reconnait à un nom suivi de `(` qui n'est ni une méthode (`->`, `?->`, `::`), ni une
  * classe (`new`), ni une déclaration (`function`, `function &`), ni un attribut (`#[`). PHP ignore la casse des noms de
@@ -61,13 +64,23 @@ if($argv[1] === '--methodes') {
 	exit;
 }
 
-$entree = json_decode(file_get_contents($argv[1]), TRUE);
-$sortie = ['appels' => [], 'declarees' => [], 'rappels' => ['methodes' => [], 'fonctions' => []], 'fragments' => [], 'litteraux' => [], 'erreurs' => []];
+$entree = json_decode((string)@file_get_contents($argv[1]), TRUE);
+
+// Un relevé vide se lirait comme un code sans appel.
+if(is_array($entree['fichiers'] ?? NULL) === FALSE) {
+	fwrite(STDERR, 'entrée illisible : '.$argv[1]."\n");
+	exit(1);
+}
+
+$sortie = ['appels' => [], 'declarees' => [], 'rappels' => ['methodes' => [], 'fonctions' => []], 'fragments' => [], 'litteraux' => [], 'identifiants' => [], 'erreurs' => []];
 $methodes = array_flip($entree['methodes'] ?? []);
 $constructeurs = array_flip($entree['constructeurs'] ?? []);
-$reservees = array_flip($entree['reservees'] ?? []);
+$reservees = $entree['reservees'] ?? [];
 
 foreach($entree['fichiers'] as $chemin => $lignes) {
+
+	// La mémoire épuisée tue PHP sans qu'il finisse : `lancer()` lit ici le fichier qui l'a arrêté.
+	fwrite(STDERR, 'lecture de '.$chemin."\n");
 
 	$source = @file_get_contents($entree['racine'].'/'.$chemin);
 
@@ -76,10 +89,20 @@ foreach($entree['fichiers'] as $chemin => $lignes) {
 		continue;
 	}
 
+	error_clear_last();
+
 	try {
 		$jetons = token_get_all($source, TOKEN_PARSE);
-	} catch(ParseError $erreur) {
+	} catch(CompileError $erreur) {
 		$sortie['erreurs'][] = $chemin.':'.$erreur->getLine().' ne se lit pas en PHP ('.$erreur->getMessage().')';
+		continue;
+	}
+
+	// `declare(encoding=…)` n'arrête pas la lecture, mais PHP dit qu'il ne lit pas le fichier comme celui-ci le demande.
+	$avertissement = error_get_last();
+
+	if($avertissement !== NULL and ($avertissement['type'] & (E_DEPRECATED | E_USER_DEPRECATED)) === 0) {
+		$sortie['erreurs'][] = $chemin.':'.$avertissement['line'].' se lit en PHP avec un avertissement ('.$avertissement['message'].')';
 		continue;
 	}
 
@@ -88,7 +111,10 @@ foreach($entree['fichiers'] as $chemin => $lignes) {
 	$profondeur = 0;
 	// Les profondeurs d'accolade où s'ouvre le corps d'une classe : une fonction déclarée dedans est une méthode.
 	$classes = [];
-	$classeAttendue = FALSE;
+	// Les profondeurs de parenthèses des mots `class` dont on attend le corps : les arguments d'une classe anonyme
+	// (`new class(function() {}) {`, `new class(new class {}) {`) peuvent ouvrir une accolade avant lui.
+	$attendues = [];
+	$parentheses = 0;
 	$precedent = NULL;
 	$avantPrecedent = NULL;
 	// Une commande entre accents graves s'ouvre et se ferme par le même jeton.
@@ -107,16 +133,22 @@ foreach($entree['fichiers'] as $chemin => $lignes) {
 
 		$suivant = fonctionsSuivant($jetons, $position);
 		$retenue = ($retenues === NULL or isset($retenues[$ligne]));
+		$parentheses += match($type) { '(' => 1, ')' => -1, default => 0 };
+
+		// PHP accepte dans un nom tout octet au-delà de l'ASCII, une espace insécable comprise.
+		if($retenue and in_array($type, [T_VARIABLE, T_STRING_VARNAME, ...FONCTIONS_NOMS], TRUE) and preg_match('/[\x80-\xff]/', $texte)) {
+			$sortie['identifiants'][] = ['nom' => $texte, 'fichier' => $chemin, 'ligne' => $ligne];
+		}
 
 		if($type === T_NAMESPACE and in_array(fonctionsType($suivant), [T_STRING, T_NAME_QUALIFIED], TRUE)) {
 			$espace = strtolower(fonctionsTexte($suivant)).'\\';
 		} else if(in_array($type, FONCTIONS_CLASSES, TRUE) and fonctionsType($precedent) !== T_DOUBLE_COLON) {
-			$classeAttendue = TRUE;
+			$attendues[] = $parentheses;
 		} else if($type === '{' or $type === T_CURLY_OPEN or $type === T_DOLLAR_OPEN_CURLY_BRACES) {
 			$profondeur++;
-			if($type === '{' and $classeAttendue) {
+			if($type === '{' and $attendues !== [] and end($attendues) === $parentheses) {
 				$classes[] = $profondeur;
-				$classeAttendue = FALSE;
+				array_pop($attendues);
 			}
 		} else if($type === '}') {
 			if(end($classes) === $profondeur) {
@@ -205,7 +237,7 @@ function fonctionsInternes(array $extensions): array {
  */
 function fonctionsMethodes(array $extensions): array {
 
-	$sortie = ['version' => PHP_VERSION, 'methodes' => [], 'classes' => []];
+	$sortie = ['version' => PHP_VERSION, 'methodes' => [], 'classes' => [], 'internes' => [], 'absentes' => []];
 
 	foreach(get_declared_classes() as $classe) {
 
@@ -227,7 +259,17 @@ function fonctionsMethodes(array $extensions): array {
 
 	foreach($extensions as $extension) {
 		if(extension_loaded($extension)) {
-			array_push($sortie['classes'], ...array_map(strtolower(...), new ReflectionExtension($extension)->getClassNames()));
+			foreach(new ReflectionExtension($extension)->getClassNames() as $classe) {
+				$sortie['classes'][] = [$classe, $extension];
+			}
+		} else {
+			$sortie['absentes'][] = $extension;
+		}
+	}
+
+	foreach([...get_declared_classes(), ...get_declared_interfaces()] as $classe) {
+		if(new ReflectionClass($classe)->isInternal()) {
+			$sortie['internes'][] = $classe;
 		}
 	}
 
@@ -456,9 +498,12 @@ function fonctionsSorte(array $types, array $textes, array $permis): string {
  *   `closure` vrai quand un argument contient `Closure` (`'Closure::fromCallable'`).
  * - "classe" : `new $x`, et "statique" : `$x::m(`, une méthode d'une classe que porte une valeur.
  * - "constructeur" : `new <classe>(` d'une classe de `$constructeurs`, avec `arguments`.
- * - "reservee" : une classe de `$reservees` nommée où que ce soit.
- * `texte` porte le nom tel que PHP l'écrit, pour les messages. Une classe se reconnait à son nom court, quel que
- * soit l'espace de noms qui la précède : un `use` peut la ramener à un nom global.
+ * - "reservee" : une classe de `$reservees` nommée où que ce soit, reconnue à son nom résolu par l'espace de noms et
+ *   les `use` du fichier (`fonctionsResoudre()`), ou une chaîne écrite en dur qui égale son nom à la casse de sa
+ *   déclaration, ou qui l'écrit en toute casse devant `::` (`indirectsChaineReservee()`). `nom` porte le nom
+ *   qualifié en minuscules.
+ * `texte` porte le nom tel que PHP l'écrit, pour les messages. Hors des classes réservées, une classe se reconnait à
+ * son nom court, quel que soit l'espace de noms qui la précède : un `use` peut la ramener à un nom global.
  * Une `(` qui suit le `)` d'une condition (`if($a) ('a'.'b')();`) ouvre un groupe : seul le second `(` appelle.
  */
 function indirectsRelever(array $jetons, string $chemin, ?array $retenues, array &$sortie, array $constructeurs = [], array $reservees = []): void {
@@ -474,6 +519,9 @@ function indirectsRelever(array $jetons, string $chemin, ?array $retenues, array
 	}
 
 	$type = fn(int $k) => fonctionsType(isset($s[$k]) ? $jetons[$s[$k]] : NULL);
+	$resolus = fonctionsResoudre($jetons, $s);
+	// Les classes réservées, par leur nom qualifié en minuscules, et par leur nom à la casse de leur déclaration.
+	$exactes = array_combine(array_map(strtolower(...), $reservees), $reservees);
 	// Pour chaque `)`, le rang du jeton qui précède sa `(`, -1 en tête de fichier.
 	$ouvreurs = [];
 	$pile = [];
@@ -529,8 +577,8 @@ function indirectsRelever(array $jetons, string $chemin, ?array $retenues, array
 			$appel = ['nom' => $nom, 'forme' => 'indirect'];
 		} else if($t === T_STRING and strtolower($jetons[$position][1]) === 'fromcallable' and $apres === '(' and in_array($avant, $methodes, TRUE)) {
 			$appel = ['nom' => 'fromCallable()', 'forme' => 'indirect'];
-		} else if($court !== NULL and isset($reservees[$court])) {
-			$appel = ['nom' => $court, 'texte' => indirectsCasse($court), 'forme' => 'reservee'];
+		} else if($court !== NULL and isset($exactes[$resolus[$position] ?? ''])) {
+			$appel = ['nom' => $resolus[$position], 'texte' => $exactes[$resolus[$position]], 'forme' => 'reservee'];
 		} else if($t === T_NEW and in_array($apres, FONCTIONS_NOMS, TRUE) and isset($constructeurs[indirectsCourt($jetons[$s[$k + 1]][1])]) and $type($k + 2) === '(') {
 			$nom = indirectsCourt($jetons[$s[$k + 1]][1]);
 			$appel = ['nom' => $nom, 'texte' => indirectsCasse($nom), 'forme' => 'constructeur', 'arguments' => fonctionsArguments($jetons, $s[$k + 2])];
@@ -556,6 +604,8 @@ function indirectsRelever(array $jetons, string $chemin, ?array $retenues, array
 			$appel = ['nom' => indirectsCasse($court).' hors de new', 'forme' => 'indirect', 'sorte' => 'nom'];
 		} else if($t === T_CONSTANT_ENCAPSED_STRING and indirectsChaineNomme(trim($jetons[$position][1], '\'"'), $constructeurs)) {
 			$appel = ['nom' => 'chaîne '.$jetons[$position][1], 'forme' => 'indirect', 'sorte' => 'chaine'];
+		} else if($t === T_CONSTANT_ENCAPSED_STRING and ($nom = indirectsChaineReservee($jetons[$position][1], $exactes)) !== NULL) {
+			$appel = ['nom' => strtolower($nom), 'texte' => 'chaîne '.$jetons[$position][1], 'forme' => 'reservee'];
 		}
 
 		if($appel !== NULL) {
@@ -563,6 +613,165 @@ function indirectsRelever(array $jetons, string $chemin, ?array $retenues, array
 		}
 
 	}
+
+}
+
+/**
+ * Le nom qualifié, en minuscules, de la classe que nomme chaque jeton de nom du fichier, rangé par position : ce que
+ * PHP en fait pour une classe, par l'espace de noms courant et les `use` de classe du fichier, alias et groupes
+ * compris. Un nom pleinement qualifié se prend tel quel, `namespace\A` vaut l'espace courant, un nom qualifié passe
+ * par l'alias de son premier segment, sinon par l'espace courant, et un nom simple par son alias, sinon par l'espace
+ * courant : PHP ne retombe pas sur la classe globale. Dans un `use`, le nom importé se lit depuis la racine, et
+ * l'alias, le préfixe d'un groupe, un `use function` ou `use const` et le nom d'un `namespace` valent NULL. Un `use`
+ * dans le corps d'une classe importe un trait et n'ajoute pas d'alias, et `use (` est celui d'une closure.
+ */
+function fonctionsResoudre(array $jetons, array $s): array {
+
+	$type = fn(int $k) => fonctionsType(isset($s[$k]) ? $jetons[$s[$k]] : NULL);
+	$texte = fn(int $k) => strtolower(fonctionsTexte($jetons[$s[$k]]));
+	$resolus = [];
+	$espace = '';
+	$alias = [];
+	$profondeur = 0;
+	$classes = [];
+	// Comme dans la boucle des noms : le corps d'une classe anonyme suit ses arguments, à la profondeur de `class`.
+	$attendues = [];
+	$parentheses = 0;
+	$k = 0;
+
+	while($k < count($s)) {
+
+		$t = $type($k);
+		$avant = ($k > 0) ? $type($k - 1) : NULL;
+		$parentheses += match($t) { '(' => 1, ')' => -1, default => 0 };
+
+		// `namespace a;`, `namespace a {` ou `namespace {` : un nouvel espace, sans les alias du précédent.
+		if($t === T_NAMESPACE and in_array($type($k + 1), [T_STRING, T_NAME_QUALIFIED, '{'], TRUE)) {
+			$espace = ($type($k + 1) === '{') ? '' : $texte($k + 1).'\\';
+			$alias = [];
+			if($type($k + 1) !== '{') {
+				$resolus[$s[$k + 1]] = NULL;
+				$k++;
+			}
+			$k++;
+			continue;
+		}
+
+		if($t === T_USE and $classes === [] and $type($k + 1) !== '(') {
+			$k = fonctionsResoudreUse($jetons, $s, $k + 1, $alias, $resolus);
+			continue;
+		}
+
+		if(in_array($t, FONCTIONS_CLASSES, TRUE) and $avant !== T_DOUBLE_COLON) {
+			$attendues[] = $parentheses;
+		} else if($t === '{' or $t === T_CURLY_OPEN or $t === T_DOLLAR_OPEN_CURLY_BRACES) {
+			$profondeur++;
+			if($t === '{' and $attendues !== [] and end($attendues) === $parentheses) {
+				$classes[] = $profondeur;
+				array_pop($attendues);
+			}
+		} else if($t === '}') {
+			if(end($classes) === $profondeur) {
+				array_pop($classes);
+			}
+			$profondeur--;
+		} else if($t === T_NAME_FULLY_QUALIFIED) {
+			$resolus[$s[$k]] = substr($texte($k), 1);
+		} else if($t === T_NAME_RELATIVE) {
+			$resolus[$s[$k]] = $espace.substr($texte($k), strlen('namespace\\'));
+		} else if($t === T_NAME_QUALIFIED) {
+			$premier = strstr($texte($k), '\\', TRUE);
+			$resolus[$s[$k]] = isset($alias[$premier]) ? $alias[$premier].substr($texte($k), strlen($premier)) : $espace.$texte($k);
+		} else if($t === T_STRING) {
+			$resolus[$s[$k]] = $alias[$texte($k)] ?? $espace.$texte($k);
+		}
+
+		$k++;
+
+	}
+
+	return $resolus;
+
+}
+
+/**
+ * Lit la clause `use` qui commence au rang `$k` (après `use`) jusqu'à son `;`, ajoute ses alias de classe à `$alias`
+ * et ses noms à `$resolus`, et rend le rang qui suit le `;`.
+ */
+function fonctionsResoudreUse(array $jetons, array $s, int $k, array &$alias, array &$resolus): int {
+
+	$type = fn(int $k) => fonctionsType(isset($s[$k]) ? $jetons[$s[$k]] : NULL);
+	$texte = fn(int $k) => strtolower(fonctionsTexte($jetons[$s[$k]]));
+	// `use function` et `use const` n'importent pas de classe, pour toute la clause ou pour un membre du groupe.
+	$clause = in_array($type($k), [T_FUNCTION, T_CONST], TRUE) ? 'autre' : 'classe';
+	$prefixe = '';
+	$membre = NULL;
+	$sorte = $clause;
+
+	for(; $k < count($s) and $type($k) !== ';'; $k++) {
+
+		$t = $type($k);
+
+		if(in_array($t, [T_FUNCTION, T_CONST], TRUE)) {
+			$sorte = 'autre';
+		} else if(in_array($t, [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], TRUE) and $type($k - 1) === T_AS) {
+			$resolus[$s[$k]] = NULL;
+			if($membre !== NULL) {
+				$membre['alias'] = $texte($k);
+			}
+		} else if(in_array($t, [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], TRUE) and $type($k + 1) === T_NS_SEPARATOR) {
+			// `Dom\{Element, Node}` : le préfixe du groupe ne nomme pas de classe.
+			$prefixe = ltrim($texte($k), '\\').'\\';
+			$resolus[$s[$k]] = NULL;
+		} else if(in_array($t, [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], TRUE)) {
+			$qualifie = $prefixe.ltrim($texte($k), '\\');
+			$resolus[$s[$k]] = ($sorte === 'classe') ? $qualifie : NULL;
+			$membre = ($sorte === 'classe') ? ['qualifie' => $qualifie, 'alias' => NULL] : NULL;
+		} else if($t === ',' or $t === '}') {
+			fonctionsResoudreAlias($membre, $alias);
+			$membre = NULL;
+			$sorte = $clause;
+			$prefixe = ($t === '}') ? '' : $prefixe;
+		}
+
+	}
+
+	fonctionsResoudreAlias($membre, $alias);
+
+	return $k + 1;
+
+}
+
+/**
+ * Ajoute à `$alias` le nom sous lequel le membre d'un `use` importe sa classe : son alias, sinon son dernier segment.
+ */
+function fonctionsResoudreAlias(?array $membre, array &$alias): void {
+
+	if($membre !== NULL) {
+		$alias[$membre['alias'] ?? substr($membre['qualifie'], strrpos('\\'.$membre['qualifie'], '\\'))] = $membre['qualifie'];
+	}
+
+}
+
+/**
+ * La classe réservée qu'une chaîne écrite en dur nomme, par son nom tel que PHP le déclare, ou NULL. `$exactes` porte
+ * ce nom sous ses minuscules. Une chaîne qui n'est qu'un nom de classe se compare à la casse de la déclaration :
+ * `'Directory'` et `'\\PDO'` nomment une classe, `'directory'` non, qu'une chaîne de configuration écrit sans y
+ * penser, et qui ne devient classe que par `new $x` ou `new Reflection…`, que la revue donne à lire. Une chaîne
+ * `Classe::méthode` n'est plus un mot courant et se compare sans casse, comme PHP la lit dans un rappel ou une
+ * réflexion : `'ffi::cdef'` nomme `FFI`.
+ */
+function indirectsChaineReservee(string $litteral, array $exactes): ?string {
+
+	$nom = ltrim(str_replace('\\\\', '\\', substr($litteral, 1, -1)), '\\');
+	$parties = explode('::', $nom, 2);
+	$declaree = $exactes[strtolower($parties[0])] ?? NULL;
+
+	if($declaree === NULL or (count($parties) === 1 and $declaree !== $nom)) {
+		return NULL;
+	}
+
+	return $declaree;
 
 }
 

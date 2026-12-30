@@ -12,6 +12,7 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
  *    refusé, les contacts désactivés et ceux dont tous les clients sont désactivés ;
  * 2. elle ne retient aucun contact d'une autre structure ;
  * 3. elle compte dans la limite d'envoi de la semaine, comme le choix manuel.
+ * 4. un destinataire que l'export écarte est refusé, et le message nomme les adresses en cause, elles seules et échappées.
  *
  * Décor : F1 et F2, dont ce fichier n'exige que d'exister. Tout se joue en transaction annulée par tearDown(), la base de
  * dev étant partagée.
@@ -122,6 +123,53 @@ class CampaignAllTest extends \dev\TransactionTest {
 
 		$this->assertTrue(in_array($subscribed, $emailsNewsletter, TRUE), 'newsletter : le contact inscrit est retenu');
 		$this->assertFalse(in_array($consenting, $emailsNewsletter, TRUE), 'newsletter : le contact non inscrit est écarté');
+
+	}
+
+	public function testRefusedRecipientsAreNamed(): void {
+
+		if($this->assertDecor() === FALSE) {
+			return;
+		}
+
+		$consenting = $this->createContact(self::STRUCTURE, 'consenting', TRUE);
+		$capital = $this->createContact(self::STRUCTURE, 'Capital', TRUE);
+		$refused = $this->createContact(self::STRUCTURE, 'refused', FALSE);
+		$inactive = $this->createContact(self::STRUCTURE, 'inactive', TRUE, active: FALSE);
+		$other = $this->inStructure($this->cStructure[self::STRUCTURE_OTHER], fn() => $this->createContact(self::STRUCTURE_OTHER, 'other', TRUE));
+		$markup = '<i>zzcampaignall</i>@example.org';
+
+		$message = $this->getRefusal([$consenting, $capital, $refused, $inactive, $other, $markup]);
+
+		foreach([$refused, $inactive, $other] as $email) {
+			$this->assertTrue(str_contains($message, $email), $email.' est nommé : '.$message);
+		}
+
+		foreach([$consenting, mb_strtolower($capital)] as $email) {
+			$this->assertFalse(str_contains(mb_strtolower($message), $email), $email.' est accepté, il n\'est pas nommé : '.$message);
+		}
+
+		$this->assertTrue(str_contains($message, encode($markup)), 'une adresse saisie est nommée échappée : '.$message);
+		$this->assertFalse(str_contains($message, $markup), 'une adresse saisie passe telle quelle dans le message');
+
+		$this->assertEquals('', $this->getRefusal([$consenting, $capital]), 'les adresses en cause retirées, le même envoi est accepté');
+
+	}
+
+	/** Le message du refus des destinataires, vide quand ils sont acceptés. */
+	private function getRefusal(array $to): string {
+
+		$eCampaign = new Campaign([
+			'structure' => $this->cStructure[self::STRUCTURE],
+			'source' => Campaign::ALL,
+			'scheduledAt' => \Clock::datetime()
+		]);
+
+		$fw = new \FailWatch();
+
+		$eCampaign->build(['to'], ['to' => $to]);
+
+		return implode('', array_column(array_filter($fw->format(), fn(array $fail) => $fail[0] === 'Campaign::to.contacts'), 1));
 
 	}
 

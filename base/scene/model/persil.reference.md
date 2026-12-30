@@ -54,4 +54,11 @@ Au lot 25, la version p et l'ancienne sont toutes deux nommées persil par les 3
 
 ## Modèle
 
-`persil.js`, 208 triangles, 4 couleurs, d 0,376, h 0,324 (rapport hauteur sur emprise 0,86 : la touffe servie est un peu plus large que haute, à l'inverse du 1,15 retenu plus haut). Généré par Blender depuis `persil.blend` (skill 3d). Vingt pétioles de 2 triangles, longs de 22 à 28 cm, dressés de 66 à 85° ; vingt-huit folioles plates de 6 triangles, d'une seule couleur chacune, longues de 11 à 14 cm et larges de 9 à 12 cm, portées entre 17 et 32 cm du sol. Ce module remplace la version p, le jugement ci-dessus ne porte pas sur lui.
+`persil.js`, 208 triangles, 4 couleurs, d 0,376, h 0,324 (rapport hauteur sur emprise 0,86 : la touffe servie est un peu plus large que haute, à l'inverse du 1,15 retenu plus haut). Généré par Blender depuis `persil.blend` (skill 3d).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un parasol porté par une botte de côtes épaisses, proche du céleri.
+- Trait retenu : seize feuilles à trois folioles dentées, étagées du bord au coeur, sur des pétioles fins et séparés. Le vert profond et la tête plus claire du précédent sont gardés.
+- Triangles 208 avant, 208 après, maximum 300.
+- Ce qui reste faible : la feuille rappelle un peu le lierre ; vue de dessus, le coeur laisse voir la terre, comme le précédent. La fiche veut une touffe plus haute que large, l'emprise du contrat donne l'inverse, comme le précédent.
+- Source : cette fiche, aucune photo mesurée.

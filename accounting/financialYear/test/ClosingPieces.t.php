@@ -236,7 +236,9 @@ class ClosingPiecesTest extends \preaccounting\FecFixtureTest {
 
 		$this->connectAuthor();
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) use ($render) {
+		$datetime = \Clock::datetime();
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) use ($render, $datetime) {
 
 			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
 
@@ -273,7 +275,7 @@ class ClosingPiecesTest extends \preaccounting\FecFixtureTest {
 
 			}
 
-			\Clock::reset();
+			$this->setClock($datetime);
 
 		});
 
@@ -303,12 +305,13 @@ class ClosingPiecesTest extends \preaccounting\FecFixtureTest {
 
 		$render = new \ReflectionMethod(FinancialYearUi::class, 'closeCheck');
 		$htmls = [];
+		$datetime = \Clock::datetime();
 
 		$this->setAccountingMode(FinancialYear::ACCOUNTING);
 
 		foreach([FinancialYear::ACCRUAL, FinancialYear::CASH] as $accountingType) {
 
-			\Clock::reset();
+			$this->setClock($datetime);
 			$this->setAccountingType($accountingType);
 
 			// Lu avant d'avancer l'horloge, qui fait passer le décor à l'exercice suivant : terminé, il se saisit.

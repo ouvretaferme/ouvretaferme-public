@@ -10,15 +10,30 @@ class LineLib extends LineCrud {
 	const UNIT_SELECTION = ['fqn', 'type', 'singular', 'plural', 'short'];
 
 	/**
-	 * Un prix unitaire lu plus de trois fois au-dessus ou en dessous de son prix habituel désigne une
-	 * quantité mal lue (0,76 € le kg d'échalote pour 6 €), quand un prix de saison reste dans ces bornes.
+	 * Un prix unitaire lu plus de deux fois au-dessus ou en dessous de son prix habituel désigne une
+	 * ligne mal lue : une quantité de travers (0,76 € le kg d'échalote pour 6 €), ou le montant de
+	 * l'article voisin sous le numéro et le libellé d'un autre (14,00 € le kg de fenouil, le prix de la
+	 * mâche). Mesuré sur les tickets d'une structure (décidé le 2026-12-17) : un ticket bien lu reste à
+	 * 1,09 fois au plus du prix habituel de chaque article, un changement de prix de saison à 1,5 fois,
+	 * quand chaque ticket décalé porte au moins une ligne à 2,4 fois.
 	 */
-	const PRICE_GAP_MAX = 3;
+	const PRICE_GAP_MAX = 2;
 
 	/**
 	 * Les rapports importés dont le prix habituel se tire, les plus récents.
 	 */
 	const PRICES_DOCUMENTS = 10;
+
+	/**
+	 * Un article n'a de prix habituel que sur au moins deux rapports importés : deux prix à moins de 10 %
+	 * l'un de l'autre, ou, à partir de trois, plus de la moitié à moins de 10 % de leur médiane. Un prix
+	 * libre, un comptage libre ou une pesée au prix saisi varient d'un ticket à l'autre, et rien ne dit
+	 * alors qu'un prix lu est inhabituel. Deux rapports suffisent pour qu'une structure qui commence voie
+	 * déjà une ligne décalée sur ses premiers tickets.
+	 */
+	const PRICES_MINIMUM = 2;
+
+	const PRICES_SPREAD = 0.1;
 
 	/**
 	 * Les propriétés d'une ligne que l'écran de vérification construit : sa correction (c2) et son ajout
@@ -49,15 +64,68 @@ class LineLib extends LineCrud {
 	 * La ligne telle que le contrôle du document la compte (`DocumentLib::getControl()`), relue comme
 	 * l'écran la lit : sa TVA calculée au taux de son produit, ou du produit suggéré, quand elle ne
 	 * l'imprime pas (`DocumentLib::getLinesVatProduct()`), et ce taux dans `rateProduct`. C'est la TVA
-	 * que « Modifier la ligne » montre, et celle à laquelle `update()` compare la TVA postée.
+	 * que « Modifier la ligne » montre, et celle à laquelle `update()` compare la TVA postée. `eProductShown` est le
+	 * produit que le même formulaire montre, celui de la ligne ou celui qu'on lui suggère. `gap` est
+	 * l'écart à la base imprimée (`ReadLib::getOutOfBase()`), `outOfBase` dit de la ligne qu'elle en est hors, et
+	 * `outOfBaseCandidate` qu'elle peut l'être sans que rien ne la désigne. `cLineDocument` sont les lignes lues.
+	 * `vatShown` est la TVA que le formulaire montre : vide quand l'import l'attend, la ligne n'ayant aucun taux et la
+	 * répartition que rejoue la correction ne lui en donnant pas, et vide aussi à la place de la part d'une ligne qui peut
+	 * être hors de la base. Une TVA saisie s'y reconnaît ainsi toujours, qu'elle soit nulle ou égale à la part.
 	 */
 	public static function getControlled(\structure\Structure $eStructure, Document $eDocument, Line $e): Line {
 
-		$cLine = self::getByDocument($eDocument)->find(fn(Line $eLine) => $eLine->is($e));
+		$cLineDocument = self::getByDocument($eDocument);
+		$cLine = $cLineDocument->find(fn(Line $eLine) => $eLine->is($e));
 
 		$suggestions = MappingLib::getSuggestions($eStructure, $cLine);
 
-		return DocumentLib::getLinesVatProduct($eStructure, $eDocument, $cLine, $suggestions)->first();
+		$eLineControlled = DocumentLib::getLinesVatProduct($eStructure, $eDocument, $cLine, $suggestions)->first();
+
+		$eLineControlled['eProductShown'] = $eLineControlled['product']->notEmpty() ?
+			$eLineControlled['product'] :
+			$suggestions[$eLineControlled['position']] ?? new \product\Product();
+
+		$gap = ReadLib::getOutOfBaseByDocument($eDocument, $cLineDocument);
+
+		$eLineControlled['cLineDocument'] = $cLineDocument;
+		$eLineControlled['gap'] = $gap;
+		$eLineControlled['outOfBase'] = in_array($eLineControlled['position'], $gap['keys'] ?? [], TRUE);
+		$eLineControlled['outOfBaseCandidate'] = in_array($eLineControlled['position'], $gap['candidates'] ?? [], TRUE);
+
+		$isVatAwaited = (
+			$eStructure->hasVat() and
+			DocumentLib::isVatUnprinted($eLineControlled) and
+			$eLineControlled['rateProduct'] === NULL and
+			self::shareVatPrinted($eDocument, ReadLib::getLinesPrinted($cLineDocument, $eDocument['taxes']))[$eLineControlled['position']]['rate'] === NULL
+		);
+
+		$isVatShared = ($eLineControlled['outOfBaseCandidate'] and $eLineControlled['vatDeduced']);
+
+		$eLineControlled['vatShown'] = ($isVatAwaited or $isVatShared) ? NULL : $eLineControlled['vatAmount'];
+
+		return $eLineControlled;
+
+	}
+
+	/**
+	 * La ligne corrigée garde le produit qu'on lui suggérait avant la correction (`$eLineControlled`, `getControlled()`).
+	 * Son libellé, son numéro et son unité sont ce dont la suggestion se tire (`MappingLib::getSuggestions()`) : que l'un
+	 * d'eux change, et elle désignerait un autre produit que celui que la personne avait sous les yeux. Un produit qui ne
+	 * se vend pas dans la nouvelle unité n'est pas gardé : l'association en serait refusée, et la recherche d'un autre
+	 * suit l'unité déjà enregistrée.
+	 */
+	public static function isSuggestionKept(Line $e, Line $eLineControlled): bool {
+
+		return (
+			$eLineControlled['product']->empty() and
+			$eLineControlled['eProductShown']->notEmpty() and
+			(
+				$e['label'] !== $eLineControlled['label'] or
+				$e['number'] !== $eLineControlled['number'] or
+				$e['unit']->is($eLineControlled['unit']) === FALSE
+			) and
+			$e->acceptProduct($eLineControlled['eProductShown'])
+		);
 
 	}
 
@@ -169,13 +237,27 @@ class LineLib extends LineCrud {
 	/**
 	 * La ligne qu'ouvre « Ajouter un article » (R-08). Le formulaire propose le numéro d'article sur une
 	 * ligne qui en porte un ou sur un ticket de balance, donc la ligne neuve dit qu'elle n'en a pas.
+	 * `vatOptional` dit que sa TVA peut rester vide (`acceptCreateWithoutVat()`), au montant qui manque au total du
+	 * document. Avec un seul taux imprimé, un autre montant prendrait ce taux : `vatOptionalAmount` donne alors le seul
+	 * montant accepté sans TVA, et vaut NULL quand tous le sont. `cLineControlled` sont les lignes du document, que
+	 * `fillRemainder()` reprend.
 	 */
 	public static function getCreateElement(Document $eDocument): Line {
+
+		$eStructure = \structure\Structure::getConnected();
+
+		$cLine = self::getLinesControlled($eStructure, $eDocument);
+		$amount = self::getAmountRemaining($eDocument, $cLine);
+
+		$isVatOptional = self::isVatOptional($eStructure, $eDocument, $cLine, $amount);
 
 		return new Line([
 			'document' => $eDocument,
 			'number' => NULL,
-			'unit' => new \product\Unit()
+			'unit' => new \product\Unit(),
+			'cLineControlled' => $cLine,
+			'vatOptional' => $isVatOptional,
+			'vatOptionalAmount' => ($isVatOptional and count(ReadLib::getVatRatesUsed($eDocument['vatRates'] ?? [])) === 1) ? $amount : NULL
 		]);
 
 	}
@@ -183,9 +265,11 @@ class LineLib extends LineCrud {
 	/**
 	 * L'article qui comble le manque du document à son total, proposé sous l'écart quand la lecture n'a
 	 * pas pu le compléter seule (`ReadLib::getLinesRemainder()`). Sa TVA reprend celle qui manque quand
-	 * le document en imprime une, et reste à saisir sinon : la deviner la fausserait.
+	 * le document en imprime une, et reste à saisir sinon : la deviner la fausserait. Elle le reste aussi quand les
+	 * lignes portent déjà toute la TVA imprimée (`isVatCovered()`). Celle des autres lignes se compte comme au
+	 * contrôle (`DocumentLib::getLinesVatProduct()`), dont le panneau reprend l'écart.
 	 */
-	public static function fillRemainder(Line $eLine): void {
+	public static function fillRemainder(\structure\Structure $eStructure, Line $eLine): void {
 
 		$eDocument = $eLine['document'];
 
@@ -193,14 +277,123 @@ class LineLib extends LineCrud {
 			return;
 		}
 
+		$eLine['cLineControlled'] ??= self::getLinesControlled($eStructure, $eDocument);
+
+		$cLine = $eLine['cLineControlled'];
+
+		$eLine['quantity'] = 1.0;
+		$eLine['amountIncludingVat'] = self::getAmountRemaining($eDocument, $cLine);
+
+		// La TVA des lignes, calculée ligne à ligne, peut dépasser de quelques centimes celle qui est imprimée : un reste
+		// négatif s'y propose à 0
+		if($eDocument['vat'] === NULL or self::isVatCovered($eStructure, $eDocument, $cLine)) {
+			$eLine['vatAmount'] = NULL;
+		} else {
+			$eLine['vatAmount'] = max(0.0, round($eDocument['vat'] - self::getLinesInBase($eDocument, $cLine)->sum('vatAmount'), 2));
+		}
+
+	}
+
+	/**
+	 * Ce qui manque aux lignes pour atteindre le total du document. L'ajout s'ouvre aussi sur un document en excédent, ou
+	 * dont le total n'est pas lu : il ne manque alors rien.
+	 */
+	private static function getAmountRemaining(Document $eDocument, \Collection $cLine): float {
+
+		if($eDocument['amountIncludingVat'] === NULL) {
+			return 0.0;
+		}
+
+		return max(0.0, round($eDocument['amountIncludingVat'] - $cLine->sum('amountIncludingVat'), 2));
+
+	}
+
+	/**
+	 * Les lignes portent déjà toute la base et toute la TVA que le document imprime : un article de plus n'y est pas
+	 * compris, et une TVA nulle proposée d'office le dirait exonéré.
+	 *
+	 * @param \Collection $cLine les lignes du contrôle, celles de `getLinesControlled()`
+	 */
+	private static function isVatCovered(\structure\Structure $eStructure, Document $eDocument, \Collection $cLine): bool {
+
+		if(
+			$eStructure->hasVat() === FALSE or
+			$eDocument->isOrder() or
+			$eDocument['amountIncludingVat'] === NULL or
+			$eDocument['vat'] === NULL or
+			$eDocument['vatRates'] === NULL or
+			in_array(NULL, array_column($eDocument['vatRates'], 'base'), TRUE)
+		) {
+			return FALSE;
+		}
+
+		$cLineInBase = self::getLinesInBase($eDocument, $cLine);
+
+		$amountPrinted = array_sum(array_column($eDocument['vatRates'], 'base')) + array_sum(array_column($eDocument['vatRates'], 'vat'));
+
+		return (
+			round($amountPrinted - $cLineInBase->sum('amountIncludingVat'), 2) <= ReadLib::getRounding($cLineInBase->count()) and
+			round($eDocument['vat'] - $cLineInBase->sum('vatAmount'), 2) <= 0.0
+		);
+
+	}
+
+	private static function getLinesInBase(Document $eDocument, \Collection $cLine): \Collection {
+
+		$positions = ReadLib::getOutOfBaseByDocument($eDocument, $cLine)['keys'] ?? [];
+
+		return $cLine->find(fn(Line $eLine) => in_array($eLine['position'], $positions, TRUE) === FALSE);
+
+	}
+
+	/**
+	 * Une ligne neuve s'ajoute sans sa TVA quand le document n'en imprime pas à y relire : la structure saisirait 0,
+	 * qui vaut un taux nul et passe avant celui du produit. La ligne prend le taux de son produit comme une ligne lue,
+	 * ou attend sa TVA, et l'import avec elle (R-22). Un document qui imprime sa TVA l'accepte aussi quand les autres
+	 * lignes la portent déjà toute et que la répartition ne donnerait aucun taux à celle-ci.
+	 */
+	public static function acceptCreateWithoutVat(Line $e): bool {
+
+		$eStructure = \structure\Structure::getConnected();
+
+		return self::isVatOptional($eStructure, $e['document'], self::getLinesControlled($eStructure, $e['document']), $e['amountIncludingVat']);
+
+	}
+
+	/**
+	 * @param \Collection $cLine les autres lignes du document, celles de `getLinesControlled()`
+	 */
+	private static function isVatOptional(\structure\Structure $eStructure, Document $eDocument, \Collection $cLine, float $amountIncludingVat): bool {
+
+		if($eDocument['vatPrinted'] === FALSE) {
+			return TRUE;
+		}
+
+		if(self::isVatCovered($eStructure, $eDocument, $cLine) === FALSE) {
+			return FALSE;
+		}
+
+		$lines = array_values(ReadLib::getLinesPrinted($cLine, $eDocument['taxes']));
+		$lines[] = ['amount' => $amountIncludingVat, 'vat' => NULL, 'rate' => NULL];
+
+		return (array_last(self::shareVatPrinted($eDocument, $lines))['rate'] === NULL);
+
+	}
+
+	private static function getLinesControlled(\structure\Structure $eStructure, Document $eDocument): \Collection {
+
 		$cLine = self::getByDocument($eDocument);
 
-		// L'adresse s'ouvre aussi à la main sur un document en excédent, et la TVA des lignes, calculée ligne à
-		// ligne, peut dépasser de quelques centimes celle qui est imprimée : un reste négatif s'y propose à 0
-		$eLine['quantity'] = 1.0;
-		$eLine['amountIncludingVat'] = max(0.0, round($eDocument['amountIncludingVat'] - $cLine->sum('amountIncludingVat'), 2));
-		$eLine['vatAmount'] = ($eDocument['vat'] === NULL) ? NULL : max(0.0, round($eDocument['vat'] - $cLine->sum('vatAmount'), 2));
+		return DocumentLib::getLinesVatProduct($eStructure, $eDocument, $cLine, MappingLib::getSuggestions($eStructure, $cLine));
 
+	}
+
+	/**
+	 * @param array[] $lines
+	 * @return array[]
+	 */
+	private static function shareVatPrinted(Document $eDocument, array $lines): array {
+		return ReadLib::shareVat($lines, $eDocument['taxes'], $eDocument['vatRates'] ?? [], $eDocument['amountIncludingVat'], $eDocument['vat']);
 	}
 
 	/**
@@ -295,19 +488,8 @@ class LineLib extends LineCrud {
 			self::isPassagesPriced($eLine) === FALSE
 		) {
 			$figures['quantity'] = ['doubt' => 'passages'];
-		} else {
-
-			$priceRead = self::getPrice($eLine);
-			$priceUsual = $pricesUsual[self::getPriceKey($eLine)] ?? NULL;
-
-			if(
-				$priceRead !== NULL and
-				$priceUsual !== NULL and
-				($priceRead > $priceUsual * self::PRICE_GAP_MAX or $priceRead < $priceUsual / self::PRICE_GAP_MAX)
-			) {
-				$figures['quantity'] = ['doubt' => 'price'];
-			}
-
+		} else if(self::isPriceUnusual($eLine, $pricesUsual)) {
+			$figures['quantity'] = ['doubt' => 'price', 'price' => round(self::getPrice($eLine), 2)] + self::getPriceDeparted($eLine, $pricesUsual);
 		}
 
 		if(array_key_exists('numbers', $doubts) and $doubts['numbers']['position'] === $eLine['position']) {
@@ -465,20 +647,20 @@ class LineLib extends LineCrud {
 
 	/**
 	 * Le prix unitaire habituel de chaque article d'un rapport de balance : la médiane de son prix TTC sur
-	 * les dix derniers rapports importés de la même balance, par numéro d'article et par unité. Un numéro
-	 * n'a de sens que sur sa balance, et un rapport lu mais pas importé n'a été vérifié par personne. Les
-	 * rapports se lisent avant leurs lignes, MySQL refusant un `LIMIT` dans un `IN (sous-requête)`.
+	 * les dix derniers rapports importés de la même balance ou dont la balance n'est pas lue, de tous quand
+	 * le rapport ne dit pas sa balance, par produit associé et par numéro d'article. Un numéro n'a de sens
+	 * que sur sa balance, que les rapports ne disent pas toujours, et un rapport lu mais pas importé n'a
+	 * été vérifié par personne. Une ligne sans numéro, « Divers » compris, n'en donne pas (`isPriced()`),
+	 * et un article dont les prix varient n'en a pas (`PRICES_MINIMUM`, `PRICES_SPREAD`). Les rapports se
+	 * lisent avant leurs lignes, MySQL refusant un `LIMIT` dans un `IN (sous-requête)`.
 	 *
-	 * @return float[] indexés par `getPriceKey()`
+	 * @return float[] indexés par `getPriceKeys()`
 	 */
 	public static function getPricesUsualByDocument(Document $eDocument, \Collection $cLine): array {
 
-		$numbers = array_values(array_unique(array_filter($cLine->getColumn('number'), fn(?string $number) => $number !== NULL)));
-
 		if(
 			$eDocument['type'] !== Document::BALANCE or
-			$eDocument['scale'] === NULL or
-			$numbers === []
+			$cLine->contains(fn(Line $eLine) => self::isPriced($eLine)) === FALSE
 		) {
 			return [];
 		}
@@ -487,7 +669,11 @@ class LineLib extends LineCrud {
 			->select('id')
 			->whereType(Document::BALANCE)
 			->whereStatus(Document::IMPORTED)
-			->whereScale($eDocument['scale'])
+			->or(
+				fn() => $this->whereScale($eDocument['scale']),
+				fn() => $this->whereScale(NULL),
+				if: $eDocument['scale'] !== NULL
+			)
 			->whereId('!=', $eDocument['id'])
 			->sort(['documentDate' => SORT_DESC, 'id' => SORT_DESC])
 			->getCollection(0, self::PRICES_DOCUMENTS);
@@ -497,30 +683,115 @@ class LineLib extends LineCrud {
 		}
 
 		$cLineUsual = Line::model()
-			->select(['number', 'unit', 'quantity', 'amountIncludingVat'])
+			->select(['number', 'product', 'quantity', 'amountIncludingVat'])
 			->whereDocument('IN', $cDocument)
-			->whereNumber('IN', $numbers)
+			->whereNumber('!=', NULL)
 			->getCollection();
 
 		$prices = [];
 
+		// Une ligne importée compte pour son produit et pour son numéro, comme la ligne lue se compare aux
+		// deux (`getPriceKeys()`)
 		foreach($cLineUsual as $eLineUsual) {
 
 			$price = self::getPrice($eLineUsual);
 
-			if($price !== NULL) {
-				$prices[self::getPriceKey($eLineUsual)][] = $price;
+			if($price === NULL) {
+				continue;
+			}
+
+			if($eLineUsual['product']->notEmpty()) {
+				$prices['product '.$eLineUsual['product']['id']][] = $price;
+			}
+
+			$prices['number '.$eLineUsual['number']][] = $price;
+
+		}
+
+		$pricesUsual = [];
+
+		foreach($prices as $key => $values) {
+
+			$priceUsual = self::getPriceStable($values);
+
+			if($priceUsual !== NULL) {
+				$pricesUsual[$key] = $priceUsual;
 			}
 
 		}
 
-		return array_map(fn(array $values) => self::getMedian($values), $prices);
+		return $pricesUsual;
 
+	}
+
+	/**
+	 * Le nombre de lignes dont le prix unitaire s'écarte du prix habituel de leur article
+	 * (`isPriceUnusual()`), que la lecture compare entre deux lectures d'un même ticket (`ReadLib`).
+	 */
+	public static function countPricesUnusual(Document $eDocument, \Collection $cLine): int {
+
+		$pricesUsual = self::getPricesUsualByDocument($eDocument, $cLine);
+
+		return $cLine->find(fn(Line $eLine) => self::isPriceUnusual($eLine, $pricesUsual))->count();
+
+	}
+
+	/**
+	 * Un prix unitaire lu plus de deux fois au-dessus ou en dessous du prix habituel de son produit
+	 * associé ou de son numéro (`PRICE_GAP_MAX`). Les deux se regardent : un ticket décalé donne à une
+	 * ligne le montant de l'article voisin sous son numéro, ou le produit de l'article voisin par la
+	 * mémoire des correspondances, qui lit le libellé. Un prix lu à zéro sur une quantité est inhabituel
+	 * aussi : un article de balance ne se vend pas pour rien.
+	 *
+	 * @param float[] $pricesUsual ceux de `getPricesUsualByDocument()`
+	 */
+	public static function isPriceUnusual(Line $eLine, array $pricesUsual): bool {
+		return (self::getPriceDeparted($eLine, $pricesUsual) !== []);
+	}
+
+	/**
+	 * Le prix habituel dont le prix lu s'écarte (`usual`), et ce qui le donne (`by`, `product` ou
+	 * `number`), le produit d'abord ; vide quand le prix lu reste dans les bornes ou qu'aucun ne le donne.
+	 *
+	 * @return array{usual?: float, by?: string}
+	 */
+	private static function getPriceDeparted(Line $eLine, array $pricesUsual): array {
+
+		if(self::isPriced($eLine) === FALSE) {
+			return [];
+		}
+
+		$priceRead = self::getPrice($eLine);
+
+		if($priceRead === NULL) {
+			return [];
+		}
+
+		foreach(self::getPriceKeys($eLine) as $by => $key) {
+
+			$priceUsual = $pricesUsual[$key] ?? NULL;
+
+			if(
+				$priceUsual !== NULL and
+				($priceRead > $priceUsual * self::PRICE_GAP_MAX or $priceRead < $priceUsual / self::PRICE_GAP_MAX)
+			) {
+				return ['usual' => round($priceUsual, 2), 'by' => $by];
+			}
+
+		}
+
+		return [];
+
+	}
+
+	// Une ligne sans numéro, « Divers » compris, ne désigne aucun article de la balance
+	private static function isPriced(Line $eLine): bool {
+		return ($eLine['number'] !== NULL);
 	}
 
 	private static function getPrice(Line $eLine): ?float {
 
-		if($eLine['amountIncludingVat'] === NULL or $eLine['quantity'] <= 0.0) {
+		if($eLine['amountIncludingVat'] === NULL or $eLine['quantity'] === NULL or $eLine['quantity'] <= 0.0) {
 			return NULL;
 		}
 
@@ -528,16 +799,55 @@ class LineLib extends LineCrud {
 
 	}
 
-	private static function getPriceKey(Line $eLine): string {
-		return $eLine['number'].' '.($eLine['unit']->empty() ? '' : $eLine['unit']['id']);
+	/**
+	 * Les clés de `getPricesUsualByDocument()` qui désignent l'article d'une ligne : son produit associé,
+	 * puis son numéro sur la balance.
+	 *
+	 * @return array{product?: string, number: string}
+	 */
+	private static function getPriceKeys(Line $eLine): array {
+
+		$keys = [];
+
+		if($eLine['product']->notEmpty()) {
+			$keys['product'] = 'product '.$eLine['product']['id'];
+		}
+
+		$keys['number'] = 'number '.$eLine['number'];
+
+		return $keys;
+
 	}
 
-	private static function getMedian(array $values): float {
+	/**
+	 * La médiane des prix d'un article, quand ils sont assez nombreux et assez proches (`PRICES_MINIMUM`,
+	 * `PRICES_SPREAD`), NULL sinon. Deux prix n'ont pas de majorité : ils doivent s'accorder entre eux.
+	 */
+	private static function getPriceStable(array $values): ?float {
+
+		if(count($values) < self::PRICES_MINIMUM) {
+			return NULL;
+		}
 
 		sort($values);
 		$middle = intdiv(count($values), 2);
 
-		return (count($values) % 2 === 1) ? $values[$middle] : ($values[$middle - 1] + $values[$middle]) / 2;
+		$median = (count($values) % 2 === 1) ? $values[$middle] : ($values[$middle - 1] + $values[$middle]) / 2;
+
+		if($median <= 0.0) {
+			return NULL;
+		}
+
+		if(count($values) === 2) {
+			return ($values[1] <= $values[0] * (1 + self::PRICES_SPREAD)) ? $median : NULL;
+		}
+
+		$close = array_filter($values, fn(float $value) => (
+			$value <= $median * (1 + self::PRICES_SPREAD) and
+			$value >= $median / (1 + self::PRICES_SPREAD)
+		));
+
+		return (count($close) * 2 > count($values)) ? $median : NULL;
 
 	}
 
@@ -630,9 +940,30 @@ class LineLib extends LineCrud {
 
 			$eDocument = self::lockDocument($e);
 
+			if(self::acceptLocked($eDocument) === FALSE) {
+				Line::model()->commit();
+				return;
+			}
+
 			$e['position'] = Line::model()
 				->whereDocument($e['document'])
 				->getValue(new \Sql('IFNULL(MAX(position) + 1, 0)', 'int'));
+
+			if($eDocument->isOrder() === FALSE) {
+
+				$eStructure = \structure\Structure::getConnected();
+
+				// Ajoutée sans sa TVA (`acceptCreateWithoutVat()`), elle est dans l'état d'une ligne lue sans taux. Avec une TVA
+				// au taux du document tant que les autres lignes ne couvrent pas sa base, elle y est comprise : sans ce taux,
+				// elle passerait pour désignée hors de la base
+				if($e['vatAmount'] === NULL) {
+					$e['vatAmount'] = 0.0;
+					$e['vatDeduced'] = TRUE;
+				} else if(self::isVatCovered($eStructure, $eDocument, self::getLinesControlled($eStructure, $eDocument)) === FALSE) {
+					$e['vatRate'] = ReadLib::getRateSingleFromVat($e['amountIncludingVat'], $e['vatAmount'], Document::INCLUDING, $eDocument['vatRates'] ?? []);
+				}
+
+			}
 
 			parent::create($e);
 
@@ -651,9 +982,13 @@ class LineLib extends LineCrud {
 	 * quelle, elle laisse la ligne déduite et ne s'écrit pas, pour que la TVA calculée au taux du
 	 * produit continue de suivre le produit et le montant. Différente, elle devient celle de la ligne,
 	 * que ni la répartition ni le calcul ne touchent plus, et sur un document hors taxes qui porte une
-	 * TVA, elle garde le HT imprimé et fait monter le TTC, sauf si le TTC a été tapé avec elle. Vidée,
+	 * TVA, elle garde le HT imprimé et fait monter le TTC, sauf si le TTC a été tapé avec elle ou si l'article
+	 * est hors de la base imprimée : le total payé le compte sans TVA en plus, et sa TVA en fait partie. Vidée,
 	 * elle revient au calcul : la ligne redevient déduite, et la répartition ou le taux du produit lui
-	 * rendent sa TVA. Associer un produit ne la rend pas au calcul (décidé le 2026-11-10).
+	 * rendent sa TVA. Saisie sur une ligne qui peut être hors de la base (`chooseOutOfBase()`), elle l'en
+	 * désigne : la ligne perd le taux que la lecture lui a donné. Vidée ensuite, elle le reçoit de la répartition, sauf
+	 * si elle est la seule du montant de l'écart, qui la désigne alors sans TVA.
+	 * Associer un produit ne la rend pas au calcul (décidé le 2026-11-10).
 	 */
 	public static function update(Line $e, array $properties): void {
 
@@ -675,6 +1010,11 @@ class LineLib extends LineCrud {
 
 			$eDocument = self::lockDocument($e);
 
+			if(self::acceptLocked($eDocument) === FALSE) {
+				Line::model()->commit();
+				return;
+			}
+
 			$properties = self::prepareQuantity($e, $properties);
 
 			if(in_array('vatAmount', $properties) and $e['vatAmount'] === NULL and $eDocument->isOrder() === FALSE) {
@@ -682,11 +1022,14 @@ class LineLib extends LineCrud {
 				// Le formulaire montre le TTC, et `shareVat()` relit le HT d'un document hors taxes par la TVA
 				// en base : sans la TVA montrée retirée ici, le HT de la ligne prendrait l'ancienne TVA. Sans TVA
 				// au document, le montant posté est celui que le contrôle rapproche du total lu, comme plus bas
+				$eLineControlled = self::getControlled(\structure\Structure::getConnected(), $eDocument, $e);
+
 				if(
 					$eDocument['taxes'] === Document::EXCLUDING and
-					$eDocument['vat'] !== NULL
+					$eDocument['vat'] !== NULL and
+					$eLineControlled['outOfBase'] === FALSE
 				) {
-					$e['amountIncludingVat'] = round($e['amountIncludingVat'] - self::getControlled(\structure\Structure::getConnected(), $eDocument, $e)['vatAmount'], 2);
+					$e['amountIncludingVat'] = round($e['amountIncludingVat'] - $eLineControlled['vatAmount'], 2);
 					$properties = array_values(array_unique([...$properties, 'amountIncludingVat']));
 				}
 
@@ -700,13 +1043,19 @@ class LineLib extends LineCrud {
 
 				if($eLineControlled['vatDeduced']) {
 
-					if($eLineControlled['vatAmount'] === $e['vatAmount']) {
+					if($eLineControlled['vatShown'] === $e['vatAmount']) {
 						$properties = array_values(array_diff($properties, ['vatAmount']));
 					} else {
 						$e['vatDeduced'] = FALSE;
 						$properties[] = 'vatDeduced';
 					}
 
+				}
+
+				$isChosen = self::chooseOutOfBase($eDocument, $e, $eLineControlled);
+
+				if($isChosen) {
+					$properties = array_values(array_unique([...$properties, 'amountIncludingVat', 'vatRate']));
 				}
 
 				// Un document hors taxes imprime le HT de la ligne, et le formulaire reposte le TTC qu'il montrait
@@ -717,6 +1066,8 @@ class LineLib extends LineCrud {
 				if(
 					$eDocument['taxes'] === Document::EXCLUDING and
 					$eDocument['vat'] !== NULL and
+					$eLineControlled['outOfBase'] === FALSE and
+					$isChosen === FALSE and
 					$eLineControlled['vatAmount'] !== $e['vatAmount'] and
 					$eLineControlled['amountIncludingVat'] === $e['amountIncludingVat']
 				) {
@@ -739,6 +1090,52 @@ class LineLib extends LineCrud {
 	}
 
 	/**
+	 * La TVA saisie désigne la ligne comme hors de la base imprimée, si son montant tient dans ce qui reste de l'écart.
+	 * Une ligne qui n'imprime pas sa TVA est désignée jusqu'au montant de l'écart, même quand d'autres ont pris ce reste : retirer sa TVA à celles de
+	 * la base la perdrait, et l'écran dit que l'écart est dépassé.
+	 * Rend FALSE quand la saisie ne la désigne pas, ou qu'elle l'est déjà.
+	 */
+	private static function chooseOutOfBase(Document $eDocument, Line $e, Line $eLineControlled): bool {
+
+		$gap = $eLineControlled['gap'];
+
+		if(
+			$gap === NULL or
+			($eLineControlled['outOfBase'] and $eLineControlled['vatDeduced'] === FALSE) or
+			in_array($eLineControlled['vatRate'], [NULL, $gap['rate']], TRUE) === FALSE or
+			$eLineControlled['vatShown'] === $e['vatAmount']
+		) {
+			return FALSE;
+		}
+
+		// Le total d'un document hors taxes compte l'article sans TVA en plus : la part que la répartition avait
+		// ajoutée au TTC montré s'en retire
+		$amountIncludingVat = (
+			$eDocument['taxes'] === Document::EXCLUDING and
+			$eLineControlled['vatDeduced'] and
+			$eLineControlled['amountIncludingVat'] === $e['amountIncludingVat']
+		) ? round($e['amountIncludingVat'] - $eLineControlled['vatAmount'], 2) : $e['amountIncludingVat'];
+
+		$rounding = ReadLib::getRounding($eLineControlled['cLineDocument']->count());
+
+		$amountMax = $eLineControlled['vatDeduced'] ? $gap['amount'] : $gap['remaining'];
+
+		if(
+			$amountMax === 0.0 or
+			$amountIncludingVat <= 0.0 or
+			$amountIncludingVat > round($amountMax + $rounding, 2)
+		) {
+			return FALSE;
+		}
+
+		$e['amountIncludingVat'] = $amountIncludingVat;
+		$e['vatRate'] = NULL;
+
+		return TRUE;
+
+	}
+
+	/**
 	 * La TVA saisie sur une ligne sans produit d'une feuille importée par adhérent, dont le montant ne bouge
 	 * pas. Vidée, elle redevient celle que la feuille n'imprime pas, et 0 est un taux nul : `update()`, qui
 	 * lit l'un et l'autre autrement sur une commande, donnerait 0 % à toutes les ventes de la feuille.
@@ -748,7 +1145,16 @@ class LineLib extends LineCrud {
 		$e['vatDeduced'] = ($e['vatAmount'] === NULL);
 		$e['vatAmount'] ??= 0.0;
 
-		parent::update($e, ['vatAmount', 'vatDeduced']);
+		Line::model()->beginTransaction();
+
+			if(self::acceptLocked(self::lockDocument($e)) === FALSE) {
+				Line::model()->commit();
+				return;
+			}
+
+			parent::update($e, ['vatAmount', 'vatDeduced']);
+
+		Line::model()->commit();
 
 	}
 
@@ -808,6 +1214,11 @@ class LineLib extends LineCrud {
 
 			$eDocument = self::lockDocument($e);
 
+			if(self::acceptLocked($eDocument) === FALSE) {
+				Line::model()->commit();
+				return;
+			}
+
 			parent::delete($e);
 
 			self::shareVat($eDocument);
@@ -820,13 +1231,21 @@ class LineLib extends LineCrud {
 
 	/**
 	 * Une ligne ajoutée, retirée ou corrigée dans ce que le registre en garde change la comparaison avec
-	 * la lecture (`ExternalRegisterLib::getFingerprints()`). L'association à un produit n'y entre pas.
+	 * la lecture (`ExternalRegisterLib::getFingerprints()`). L'association à un produit n'y entre pas. Le registre
+	 * s'écrit après la transaction la plus haute, comme dans `DocumentLib::create()` : `updateAssociated()` appelle
+	 * `update()` dans la sienne, et un interblocage avalé par le registre y aurait défait la ligne.
 	 */
 	private static function synchronizeRegister(Line $e): void {
 
 		$e->expects(['document']);
 
-		\selling\ExternalRegisterLib::synchronizeDocument(\structure\Structure::getConnected(), $e['document']['id']);
+		$eStructure = \structure\Structure::getConnected();
+		$documentId = $e['document']['id'];
+
+		Line::model()->afterCommit(
+			'external-register-'.$eStructure['id'].'-'.$documentId,
+			fn() => \selling\ExternalRegisterLib::synchronizeDocument($eStructure, $documentId)
+		);
 
 	}
 
@@ -839,9 +1258,24 @@ class LineLib extends LineCrud {
 	private static function lockDocument(Line $e): Document {
 
 		return Document::model()
-			->select(['id', 'type', 'taxes', 'vat', 'vatRates'])
+			->select(['id', 'type', 'status', 'sheet', 'taxes', 'amountIncludingVat', 'vat', 'vatRates', 'vatPrinted'])
 			->whereId($e['document'])
 			->getForUpdate();
+
+	}
+
+	/**
+	 * Le document verrouillé reçoit encore une écriture de ligne : la page l'a jugé avant la transaction, et un import,
+	 * un abandon ou une suppression a pu le fermer depuis. Un refus est posé en fail.
+	 */
+	private static function acceptLocked(Document $eDocument): bool {
+
+		if($eDocument->notEmpty() and $eDocument->acceptImportAlone()) {
+			return TRUE;
+		}
+
+		Document::fail('status');
+		return FALSE;
 
 	}
 
@@ -850,7 +1284,9 @@ class LineLib extends LineCrud {
 	 * somme des lignes retombe sur la ventilation imprimée après une ligne supprimée, ajoutée ou corrigée.
 	 * Le montant qui ne bouge pas est celui que le document imprime par ligne : le TTC d'un document TTC,
 	 * le HT d'un document hors taxes, dont le TTC suit alors la TVA répartie (R-45). Seules les lignes dont
-	 * la TVA change s'écrivent, et par le CRUD du module : `update()` rejouerait la répartition.
+	 * la TVA ou le taux change s'écrivent, et par le CRUD du module : `update()` rejouerait la répartition.
+	 * Le taux s'écrit avec la TVA : sans lui, une ligne lue sans taux passerait encore pour une ligne dont
+	 * la TVA n'est pas imprimée (`DocumentLib::isVatUnprinted()`).
 	 */
 	private static function shareVat(Document $eDocument): void {
 
@@ -866,33 +1302,27 @@ class LineLib extends LineCrud {
 
 		$excluding = ($eDocument['taxes'] === Document::EXCLUDING);
 
-		$lines = [];
-
-		foreach($cLine as $eLine) {
-			$lines[$eLine['id']] = [
-				'amount' => $excluding ? round($eLine['amountIncludingVat'] - $eLine['vatAmount'], 2) : $eLine['amountIncludingVat'],
-				'vat' => $eLine['vatDeduced'] ? NULL : $eLine['vatAmount'],
-				'rate' => $eLine['vatRate'],
-			];
-		}
-
-		$lines = ReadLib::shareVat($lines, $eDocument['taxes'], $eDocument['vatRates'] ?? []);
+		$lines = self::shareVatPrinted($eDocument, ReadLib::getLinesPrinted($cLine, $eDocument['taxes']));
 
 		foreach($cLine as $eLine) {
 
 			$line = $lines[$eLine['id']];
 
-			if($eLine['vatDeduced'] === FALSE or $line['vat'] === $eLine['vatAmount']) {
+			if(
+				$eLine['vatDeduced'] === FALSE or
+				($line['vat'] === $eLine['vatAmount'] and $line['rate'] === $eLine['vatRate'])
+			) {
 				continue;
 			}
 
 			$eLine['vatAmount'] = $line['vat'];
+			$eLine['vatRate'] = $line['rate'];
 
 			if($excluding) {
 				$eLine['amountIncludingVat'] = round($line['amount'] + $line['vat'], 2);
-				parent::update($eLine, ['vatAmount', 'amountIncludingVat']);
+				parent::update($eLine, ['vatAmount', 'vatRate', 'amountIncludingVat']);
 			} else {
-				parent::update($eLine, ['vatAmount']);
+				parent::update($eLine, ['vatAmount', 'vatRate']);
 			}
 
 		}
@@ -917,7 +1347,39 @@ class LineLib extends LineCrud {
 		$e['unitPrice'] = NULL;
 		$e['quantitySale'] = NULL;
 
-		self::update($e, ['product', 'free', 'unitPrice', 'quantitySale']);
+		// Le verrou est ici et non dans le chemin court d'`update()`, que l'import emprunte sur un document qu'il vient
+		// de passer importé
+		Line::model()->beginTransaction();
+
+			if(self::acceptLocked(self::lockDocument($e)) === FALSE) {
+				Line::model()->commit();
+				return;
+			}
+
+			self::update($e, ['product', 'free', 'unitPrice', 'quantitySale']);
+
+		Line::model()->commit();
+
+	}
+
+	/**
+	 * La correction d'une ligne qui change aussi son produit. La TVA postée se compare d'abord à celle que le formulaire a
+	 * montrée, calculée au taux du produit d'avant : associée la première, la ligne prendrait cette TVA pour une saisie.
+	 */
+	public static function updateAssociated(Line $e, string $origin): void {
+
+		Line::model()->beginTransaction();
+
+			// Le même verrou que les deux écritures qui suivent, pour qu'un document fermé entre-temps ne se dise qu'une fois
+			if(self::acceptLocked(self::lockDocument($e)) === FALSE) {
+				Line::model()->commit();
+				return;
+			}
+
+			self::update($e, self::getPropertiesUpdate());
+			self::associate($e, $origin);
+
+		Line::model()->commit();
 
 	}
 
@@ -925,7 +1387,14 @@ class LineLib extends LineCrud {
 
 		$values = $e->extracts(['unitPrice', 'quantitySale']);
 
+		$fw = new \FailWatch();
+
 		Line::model()->beginTransaction();
+
+			if(self::acceptLocked(self::lockDocument($e)) === FALSE) {
+				Line::model()->commit();
+				$fw->validate();
+			}
 
 			if($e['product']->empty() and $eProductSuggested->notEmpty()) {
 				$e['product'] = $eProductSuggested;
@@ -954,6 +1423,13 @@ class LineLib extends LineCrud {
 		$fw = new \FailWatch();
 
 		\product\Product::model()->beginTransaction();
+
+			// Le document se verrouille avant le produit, comme dans toute écriture d'une ligne : fermé entre-temps
+			// par un import, il ne reçoit ni le produit ni l'association
+			if(self::acceptLocked(self::lockDocument($e)) === FALSE) {
+				\product\Product::model()->commit();
+				$fw->validate();
+			}
 
 			\product\ProductLib::create($eProduct);
 

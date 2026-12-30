@@ -24,5 +24,34 @@ class CitationLettersTest extends \Test {
 
 	}
 
+	/** Un article réglementaire à étoile (« R*196-1 ») se range sous la même clé que sa forme sans étoile. */
+	public function testStarredArticle(): void {
+
+		foreach(['LPF, art. R*196-1', 'LPF, art. R* 196-1', 'LPF, art. R.* 196-1', 'LPF, art. R. *196-1', 'LPF, art. R196-1', 'l\'article R*196-1 du LPF'] as $citation) {
+			$this->assertEquals(['LPF R196-1'], CitationLib::extract($citation), $citation);
+		}
+
+	}
+
+	/** Une citation que le commentaire coupe après le nom du code se lit entière, et la veille la montre à sa première ligne. */
+	public function testCitationOverTwoLines(): void {
+
+		foreach(["\t * repris par CIBS,\n\t * art. L222-2).\n", "\t\t// repris par CIBS,\n\t\t// art. L222-2)\n"] as $content) {
+
+			$this->assertEquals(['CIBS L222-2'], CitationLib::extract($content), $content);
+
+			$path = tempnam(sys_get_temp_dir(), 'citation');
+			file_put_contents($path, "<?php\n".$content);
+
+			$this->assertEquals([2], array_keys(CitationLib::getLines($path, 'CIBS L222-2')), 'ligne de '.$content);
+
+			unlink($path);
+
+		}
+
+		$this->assertEquals(['CCOM L123-28', 'CGI 50-0'], CitationLib::extract("\t * (article 50-0, 5 du CGI,\n\t * article L123-28 du code de commerce)"), 'un code ne prend pas l\'article de la ligne suivante, qui a le sien');
+
+	}
+
 }
 ?>

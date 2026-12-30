@@ -449,7 +449,7 @@ class LoanLib extends LoanCrud {
 
 		// Sans les justificatifs, leurs tables manquent : un document qui y est passé ne s'ouvre plus
 		if($proofIds !== [] and LoanSetting::acceptProof(\structure\Structure::getConnected())) {
-			$cProof = \proof\ProofLib::getByIds($proofIds, ['id', 'status', 'erasedAt', ...\proof\Proof::getNameSelection()], index: 'id');
+			$cProof = \proof\ProofLib::getByIds($proofIds, ['id', 'status', ...\proof\Proof::getNameSelection()], index: 'id');
 		} else {
 			$cProof = new \Collection();
 		}

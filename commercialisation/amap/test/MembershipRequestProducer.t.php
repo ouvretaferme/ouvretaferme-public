@@ -29,8 +29,8 @@ class MembershipRequestProducerTest extends MembershipRequestFixtureTest {
 
 		$eStructureAmap = $this->getStructure($this->amap);
 
-		$this->link($this->structureFirst);
 		$this->configure($eStructureAmap);
+		$this->link($this->structureFirst);
 
 		$eProducer = $this->getProducer($this->structureFirst);
 
@@ -63,8 +63,8 @@ class MembershipRequestProducerTest extends MembershipRequestFixtureTest {
 
 		$eStructureAmap = $this->getStructure($this->amap);
 
-		$this->link($this->structureFirst);
 		$this->configure($eStructureAmap);
+		$this->link($this->structureFirst);
 
 		$eProducer = $this->getProducer($this->structureFirst);
 		$path = 'ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'];
@@ -107,13 +107,16 @@ class MembershipRequestProducerTest extends MembershipRequestFixtureTest {
 
 		$eStructureAmap = $this->getStructure($this->amap);
 
+		// La configuration de l'AMAP s'écrit la première, comme dans les autres décors : dans l'ordre inverse, deux tests
+		// s'interbloquent.
+		$this->configure($eStructureAmap);
+
 		// Sans `build()` : le nom porte un balisage que la campagne doit échapper, et le test pèse
 		// l'échappement, pas ce que le formulaire de la structure accepte.
 		\structure\Structure::model()->update($eStructureAmap, ['name' => self::NAME_AMAP.' <b>gras</b>']);
 
 		$this->link($this->structureFirst);
 		$this->link($this->structureSecond);
-		$this->configure($eStructureAmap);
 
 		$eProducer = $this->getProducer($this->structureFirst);
 		$eProducerSecond = $this->getProducer($this->structureSecond);

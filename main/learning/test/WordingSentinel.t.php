@@ -33,9 +33,8 @@ class WordingSentinelTest extends \dev\SentinelTest {
 	 */
 	const FORMS = [
 		'/Ouvretaferme/u' => 'la marque, un nom propre',
-		'/Fermées/u' => 'le verbe fermer : le badge de la pause des inscriptions sur une date de l\'éditeur, décidé le 2026-11-05',
-		'/Inscriptions fermées/u' => 'le verbe fermer : la pastille de la pause sur la page d\'une date, sous le mot de l\'éditeur (lot G198a, maquette validée le 2026-12-10)',
-		'/Fermé pour le moment/u' => 'le verbe fermer : la pause des inscriptions (lot T13), formulation F1 décidée le 19/10, sur la fiche, la carte et la page publique',
+		'/Inscriptions fermées/u' => 'le verbe fermer : la pause des inscriptions, dite à la personne qui s\'inscrit (« Inscriptions fermées pour le moment »)',
+		'/Fermée pour le moment/u' => 'le verbe fermer : la pause des inscriptions (lot T13), sur le chiffre « Inscription » de la fiche, accordé le 19/12',
 		'/lui restent fermés/u' => 'le verbe fermer : les autres modules, que le lien d\'un module n\'ouvre pas (lot G154), phrase du panneau retenue sur la planche le 18/11',
 		'/les inscriptions (ferment|ont fermé) le/u' => 'le verbe fermer : l\'instant où la prochaine date ferme ses inscriptions, dans l\'aide de la clôture (lot G172), phrase retenue sur la planche le 25/11',
 	];
@@ -60,11 +59,29 @@ class WordingSentinelTest extends \dev\SentinelTest {
 		'ui/Attestation.u.php' => [
 			'{user}, de la ferme {structure},' => 2,
 		],
+		// L'export des inscrits et l'adresse reprise à l'inscription nomment de même la ferme de la
+		// personne (liste de textes du lot texte 5, validée le 2026-12-19).
 		'ui/DateEnrollment.u.php' => [
-			'Ferme' => 1,
+			'Ferme' => 2,
+			'C\'est l\'adresse de la ferme {value}. Modifiez-la si besoin.' => 1,
 		],
 		'ui/DatePublic.u.php' => [
 			'Formations et relevés de prix des fermes du réseau' => 1,
+			'Formations, relevés de prix des fermes du réseau et essais variétaux' => 1,
+			'Relevés de prix des fermes du réseau et essais variétaux' => 1,
+			'Relevés de prix des fermes du réseau' => 1,
+		],
+		// L'accueil d'un producteur dans un réseau (lot G284) : les fermes qu'il y partage, ou le geste qui lui en donne une.
+		'ui/NetworkHome.u.php' => [
+			'Créer ma ferme' => 1,
+			'Créez une ferme pour pouvoir la partager avec ce réseau.' => 1,
+			'Décrire ma ferme' => 1,
+			'Ma ferme' => 2,
+			'Mes fermes' => 1,
+			'Mes fermes dans ce réseau' => 1,
+			'Partager une ferme' => 1,
+			'Seul un administrateur d\'une ferme peut la partager.' => 1,
+			'Vous n\'avez pas partagé de ferme avec ce réseau.' => 1,
 		],
 		'ui/Progress.u.php' => [
 			'Toutes les fermes' => 1,

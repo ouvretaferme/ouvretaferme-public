@@ -37,6 +37,9 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 	const ACCOUNT_SALE = '707';
 	const ACCOUNT_PURCHASE = '607';
 
+	/** L'écart entre un règlement et son document, que les documents suivants du cas ne comblent pas. */
+	const PAYMENT_ID_GAP = 50;
+
 	/**
 	 * La tenue que supposent tous les cas d'un fichier, posée sur l'exercice du jour avant chacun, ou NULL
 	 * pour celle du décor. Un cas en trésorerie ventile les règlements d'une pièce et la contrepartie
@@ -44,6 +47,9 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 	 * `isAccrual`) : écrit pour l'un, il ne lit rien de ce qu'il cherche sous l'autre.
 	 */
 	const ACCOUNTING_TYPE = NULL;
+
+	/** L'administrateur de `STRUCTURE`, sous qui executePageAction() joue une page : une classe qui la change le change avec elle. */
+	const AUTHOR = \structure\FixtureLib::AUTHOR;
 
 	/**
 	 * `AccountingTest` connecte la structure par son identifiant et sa version seulement, quand
@@ -64,10 +70,15 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 	 * 44589, et `FecLib` lit ces comptes sans repli : leur absence lève une `TypeError` dans
 	 * `getFecLine()`. Le décor les pose au plan de l'exercice du jour de F1 (`FixtureLib`), et
 	 * son relevé nomme celui qui manque.
+	 *
+	 * Le jour est posé en fin d'exercice : les cas séparent le mois d'une pièce, au début de l'exercice, de
+	 * celui de son règlement, le jour même, et ces deux mois se confondent en janvier.
 	 */
 	public function setUp(): void {
 
 		parent::setUp();
+
+		$this->setClock('2026-12-20 10:00:00');
 
 		if(static::ACCOUNTING_TYPE !== NULL) {
 			$this->setAccountingType(static::ACCOUNTING_TYPE);
@@ -448,9 +459,38 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 			'paidAt' => \Clock::date(),
 		]);
 
-		\payment\PaymentTransactionLib::createForTransaction($eDocument, $ePayment);
+		$this->createPaymentForDocument($eDocument, $ePayment);
 
 		return \payment\PaymentLib::getById($ePayment['id']);
+
+	}
+
+	/**
+	 * L'export désigne la pièce d'un document et celle d'un règlement par leur seul identifiant
+	 * (`FecLib::EXTRA_FEC_COLUMN_ELEMENT_ID`). Sur une base neuve, les deux suites partent de 1 et se croisent : un cas qui
+	 * lit une pièce y trouve les lignes d'une autre. Le règlement prend donc un identifiant éloigné de celui de son document.
+	 */
+	protected function createPaymentForDocument(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eDocument, \payment\Payment $ePayment): void {
+
+		$ePaymentSkipped = new \payment\Payment([
+			'source' => \payment\Payment::SALE,
+			'structure' => $this->eStructure,
+			'method' => $ePayment['method'],
+			'methodName' => $ePayment['method']['name'],
+			'status' => \payment\Payment::NOT_PAID,
+		]);
+
+		// Un identifiant effacé n'est pas redonné : la suite avance sans qu'un numéro soit écrit à la main
+		do {
+
+			$ePaymentSkipped->offsetUnset('id');
+
+			\payment\Payment::model()->insert($ePaymentSkipped);
+			\payment\Payment::model()->delete($ePaymentSkipped);
+
+		} while(abs($ePaymentSkipped['id'] - $eDocument['id']) < self::PAYMENT_ID_GAP);
+
+		\payment\PaymentTransactionLib::createForTransaction($eDocument, $ePayment);
 
 	}
 
@@ -659,6 +699,77 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 	}
 
 	/**
+	 * L'avoir d'une facture de vente passé par la plateforme, tel que la synchronisation l'écrit
+	 * (`\pdp\SuperpdpBuilderLib::buildInvoice()`). La norme réserve le type 381 à l'avoir et lui fait porter des totaux
+	 * positifs, quand son net reste celui de la facture de vente, négatif : ses règlements le sont donc aussi. Chaque
+	 * ligne nomme l'article dont elle vient, dont l'export lit le compte.
+	 */
+	protected function createInvoicingCreditNote(\selling\Invoice $eInvoice): \invoicing\Invoicing {
+
+		$eInvoicing = $this->createInvoicing($eInvoice);
+
+		// Sans build() : la synchronisation écrit ce que rend la plateforme, aucun formulaire ne le saisit
+		\invoicing\Invoicing::model()->update($eInvoicing, [
+			'type' => 381,
+			'buyer' => $this->getThirdParty(),
+			'priceExcludingVat' => -1 * $eInvoice['priceExcludingVat'],
+			'priceIncludingVat' => -1 * $eInvoice['priceIncludingVat'],
+			'vat' => -1 * $eInvoice['vat'],
+			// La plateforme rend la base HT de chaque taux (BT-116), quand la facture d'un particulier garde son TTC
+			'vatByRate' => array_map(fn(array $vatByRate) => [
+				'vatRate' => (float)$vatByRate['vatRate'],
+				'amount' => round(-1 * ($vatByRate['amount'] - (($eInvoice['taxes'] === \selling\Invoice::INCLUDING) ? $vatByRate['vat'] : 0.0)), 2),
+				'vat' => -1 * $vatByRate['vat'],
+			], $eInvoice['vatByRate']),
+		]);
+
+		\invoicing\Line::model()->whereInvoicing($eInvoicing)->delete();
+
+		foreach($eInvoice['sales'] as $saleId) {
+
+			foreach(\selling\ItemLib::getBySale(new \selling\Sale(['id' => $saleId])) as $eItem) {
+
+				// Sans build(), comme la pièce : la ligne est celle que rend la plateforme
+				\invoicing\LineLib::createIgnore(new \invoicing\Line([
+					'invoicing' => $eInvoicing,
+					'identifier' => (string)$eItem['id'],
+					'name' => $eItem['name'],
+					'description' => '',
+					'netPriceExcludingVat' => -1 * $eItem['netPriceExcludingVat'],
+					'netPriceIncludingVat' => round(-1 * $eItem['netPriceExcludingVat'] * (1 + $eItem['vatRate'] / 100), 2),
+					'vatRate' => $eItem['vatRate'],
+					'accountNumber' => NULL,
+				]));
+
+			}
+
+		}
+
+		return \invoicing\InvoicingLib::getById($eInvoicing['id']);
+
+	}
+
+	/**
+	 * Le remboursement d'un avoir émis par un virement du jour, par le geste du produit : c'est le rapprochement qui
+	 * crée le règlement et lui donne son signe (`\bank\ReconciliationLib::create()`).
+	 */
+	protected function refundInvoicing(\invoicing\Invoicing $eInvoicing, float $amount, string $date = ''): \payment\Payment {
+
+		$eReconciliation = new \bank\Reconciliation([
+			'source' => \bank\Reconciliation::INVOICING,
+			'cashflow' => $this->createCashflowOnBankAccount(\bank\Cashflow::DEBIT, -1 * $amount, 'Remboursement du décor FEC', $date),
+			'invoicing' => \invoicing\InvoicingLib::getById($eInvoicing['id']),
+			'paymentMethod' => $this->getMethodTransfer(),
+			'amount' => -1 * $amount,
+		]);
+
+		\bank\ReconciliationLib::create($eReconciliation);
+
+		return \payment\PaymentLib::getById($eReconciliation['payment']['id']);
+
+	}
+
+	/**
 	 * Une facture reçue dont l'émetteur dit sa TVA exigible à l'encaissement (BT-8 à 432) : sa TVA attend
 	 * le paiement quel que soit le compte de ses lignes. Sans ce code, le compte d'achat du décor étant
 	 * un bien, la TVA se déduit dès la facture (D15).
@@ -757,7 +868,7 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 			'cashflow' => $eCashflow,
 		]);
 
-		\payment\PaymentTransactionLib::createForTransaction($eInvoicing, $ePayment);
+		$this->createPaymentForDocument($eInvoicing, $ePayment);
 
 		return \payment\PaymentLib::getById($ePayment['id']);
 
@@ -788,6 +899,31 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 		\selling\InvoiceLib::associateDocument($eInvoice);
 
 		return \selling\InvoiceLib::getById($eInvoice['id']);
+
+	}
+
+	/**
+	 * L'avoir qui rend `$amount` d'un acompte, par le chemin du produit : une facture d'acompte ne prend pas un règlement
+	 * négatif (`Payment::acceptDeposit()`).
+	 *
+	 * @return array{\selling\Invoice, \payment\Payment} l'avoir et son remboursement
+	 */
+	protected function createDepositCreditNote(\selling\Invoice $eInvoiceDeposit, float $amount): array {
+
+		$eInvoice = \selling\InvoiceLib::createDepositCreditNote($eInvoiceDeposit, new \payment\Payment([
+			'method' => $this->getMethodTransfer(),
+			'paidAt' => \Clock::date(),
+		]), \Clock::date(), amount: $amount);
+
+		$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
+
+		// Le numéro que `createInvoiceDeposit()` pose aussi : la pièce d'une facture à l'engagement se libelle par lui
+		\selling\InvoiceLib::associateDocument($eInvoice);
+
+		return [
+			$this->setInvoiceGenerated(\selling\InvoiceLib::getById($eInvoice['id'])),
+			\payment\PaymentLib::getById($eInvoice['depositPayment']['id']),
+		];
 
 	}
 
@@ -1111,6 +1247,26 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 
 	}
 
+	/** La facture telle que la confirmation la laisse, avant la passe de génération : `createInvoice()` sans `associateDocument()`. */
+	protected function createInvoiceUnnumbered(\selling\Sale $eSale): \selling\Invoice {
+
+		$eSale = \selling\SaleLib::getById($eSale['id']);
+
+		$eInvoice = \selling\InvoiceLib::getNew($this->getStructureFull(), \selling\Invoice::FINAL);
+
+		$eInvoice->merge([
+			'customer' => $eSale['customer'],
+			'status' => \selling\Invoice::CONFIRMED,
+			'cSale' => new \Collection([$eSale]),
+			'sales' => [$eSale['id']],
+		]);
+
+		\selling\InvoiceLib::create($eInvoice);
+
+		return \selling\InvoiceLib::getById($eInvoice['id']);
+
+	}
+
 	/**
 	 * Un règlement de plus sur la facture, par virement, rapproché d'un mouvement du jour de son montant.
 	 * Le règlement naît dans la limite de ce que la facture attend encore, et n'est porté au-delà qu'une
@@ -1364,7 +1520,12 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 
 	}
 
-	/** Les écritures du journal de même hash, agrégées par libellé de compte, en solde signé. */
+	/**
+	 * Les écritures du journal de même hash, agrégées par libellé de compte, en solde signé, rangées par compte : la
+	 * lecture ne demande aucun ordre, et ces soldes n'en dépendent pas. L'ordre des lignes d'une pièce ne se juge donc pas
+	 * ici. Celui dont la TVA dépend, le 44587 derrière son 4191, est éprouvé par
+	 * `DepositTakeoverDeclarationTest::testTwoPeriods()`.
+	 */
 	protected function aggregateOperations(string $hash): array {
 
 		$aggregated = [];
@@ -1379,7 +1540,37 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 			$aggregated[$eOperation['accountLabel']] = round(($aggregated[$eOperation['accountLabel']] ?? 0) + $signed, 2);
 		}
 
+		ksort($aggregated, SORT_STRING);
+
 		return array_filter($aggregated, fn($amount) => abs($amount) > 0.0001);
+
+	}
+
+	/**
+	 * La règle de TVA des ventes d'une pièce. Le montant ne la dit pas : une structure assujettie vend aussi au taux 0. Une
+	 * structure en franchise est dispensée du paiement de la taxe sur ses ventes (CGI, art. 293 B, I), et sa pièce ne
+	 * porte que la règle « sans TVA », que la déclaration compte à part des ventes taxées.
+	 */
+	protected function assertSaleVatRule(string $hash, bool $hasVat, string $label): void {
+
+		$vatRules = [];
+
+		$cOperation = \journal\Operation::model()
+			->select(['accountLabel', 'vatRule'])
+			->whereHash($hash)
+			->getCollection();
+
+		foreach($cOperation as $eOperation) {
+			if(\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], (string)\account\AccountSetting::PRODUCT_ACCOUNT_CLASS)) {
+				$vatRules[] = $eOperation['vatRule'];
+			}
+		}
+
+		$this->assertEquals(
+			[$hasVat ? \journal\Operation::VAT_STD_COLLECTED : \journal\Operation::VAT_0],
+			array_values(array_unique($vatRules)),
+			$label.' : la vente est écrite sous la règle de TVA de la structure'
+		);
 
 	}
 
@@ -1407,25 +1598,43 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 
 	}
 
+	/** L'adresse où la dernière action de executePageAction() a renvoyé, NULL quand elle n'a renvoyé nulle part. */
+	protected ?string $urlRedirected = NULL;
+
+	/** Le message que la dernière page exécutée affiche après sa redirection ajax. */
+	protected ?string $messageRedirected = NULL;
+
+	/** Le message du rechargement que la dernière page exécutée demande. */
+	protected ?string $fqnReloaded = NULL;
+
+	/** Le champ sous lequel s'affiche le dernier refus de `executePageAction()`. */
+	protected ?string $wrapperFailed = NULL;
+
 	/**
 	 * Exécute une action de la page comme le navigateur, sous l'auteur du décor, et rend la classe de ce
 	 * qu'elle lève. Le modèle est `accounting/account/test/AncillaryRoute.t.php`. `$data` reçoit ce que
-	 * la page y pose, pour le cas qui lit ce qu'elle a décidé.
+	 * la page y pose, pour le cas qui lit ce qu'elle a décidé. `$eUser` remplace l'auteur du décor sur une structure dont il
+	 * n'est pas membre.
 	 */
-	protected function executePageAction(string $path, array $input, string $method = 'POST', \stdClass $data = new \stdClass()): string {
+	protected function executePageAction(string $path, array $input, string $method = 'POST', \stdClass $data = new \stdClass(), \user\User $eUser = new \user\User()): string {
+
+		$this->urlRedirected = NULL;
+		$this->messageRedirected = NULL;
+		$this->fqnReloaded = NULL;
+		$this->wrapperFailed = NULL;
 
 		if(defined('LIME_URL') === FALSE) {
 			define('LIME_URL', \Lime::getUrl());
 		}
 
 		$eUserInitial = \user\ConnectionLib::getOnline();
-		\user\ConnectionLib::setOnline(\user\User::model()->select(\user\User::getSelection())->whereEmail(\structure\FixtureLib::AUTHOR)->get());
+		\user\ConnectionLib::setOnline($eUser->notEmpty() ? $eUser : \user\User::model()->select(\user\User::getSelection())->whereEmail(static::AUTHOR)->get());
 
 		$requestMethod = new \ReflectionProperty(\Route::class, 'requestMethod');
 		$requestMethodInitial = $requestMethod->getValue();
 		$requestMethod->setValue(NULL, $method);
 
-		$input = array_map(fn($value) => (string)$value, $input);
+		array_walk_recursive($input, fn(mixed &$value) => $value = (string)$value);
 
 		[$getInitial, $postInitial, $requestInitial] = [$_GET, $_POST, $_REQUEST];
 		// L'exercice du décor, que le navigateur passe par la vue de l'utilisateur ; sans lui, la page lit le dernier
@@ -1440,12 +1649,33 @@ abstract class FecFixtureTest extends \cash\RegisterFixtureTest {
 			return 'aucune action';
 		} catch(\FailAction $action) {
 			$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
+			$this->wrapperFailed = is_string($fail) ? NULL : (array_last($fail->get())[3] ?? NULL);
 			return \FailAction::class.' '.(is_string($fail) ? $fail : $fail->getLast());
 		} catch(\NotAction $action) {
 			// Le cadriciel ne garde le motif d'un refus que dans son rapport de débogage : c'est lui qui dit
 			// laquelle des gardes de la page a refusé, toutes levant la même classe
 			preg_match('/Data [^:\n]+: ([^\e\n]+)/', (string)new \ReflectionProperty(\NotAction::class, 'wrong')->getValue($action), $matches);
 			return get_class($action).' '.($matches[1] ?? '');
+		} catch(\RedirectAction $action) {
+			$this->urlRedirected = new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action);
+			return get_class($action);
+		} catch(\ReloadAction $action) {
+			$this->fqnReloaded = new \ReflectionProperty(\ReloadAction::class, 'fqn')->getValue($action);
+			return get_class($action);
+		} catch(\JsonAction $action) {
+
+			$output = new \ReflectionProperty(\JsonAction::class, 'data')->getValue($action);
+			$this->urlRedirected = $output['__redirect'][0][1] ?? NULL;
+
+			foreach($output['__instructions'] ?? [] as [$type, $instructions]) {
+				foreach(($type === 'js') ? $instructions : [] as [$name, $arguments]) {
+					if($name === 'success') {
+						$this->messageRedirected = $arguments[0];
+					}
+				}
+			}
+
+			return get_class($action);
 		} catch(\Action $action) {
 			return get_class($action);
 		} catch(\Throwable $exception) {

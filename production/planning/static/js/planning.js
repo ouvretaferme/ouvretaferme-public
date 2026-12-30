@@ -379,17 +379,19 @@ class PlanningTaskAction {
 			form.ref('products', wrapper => wrapper.renderInner(''));
 			methods.renderInner('');
 			form.ref('tools', wrapper => wrapper.renderInner(''));
+			form.ref('toolsRemoved', () => WorkToolRemoval.clear(form));
 			return;
 
 		}
 
+		const body = this.getFieldsBody(form, value.value);
+
+		form.ref('toolsRemoved', () => WorkToolRemoval.expect(form, body));
+
 		new Ajax.Query(form)
 			.lockAs('fields-'+ sequence)
 			.url('/series/task:getFields')
-			.body({
-				structure: methods.dataset.structure,
-				action: value.value
-			})
+			.body(body)
 			.fetch()
 			.then((json) => {
 
@@ -400,8 +402,57 @@ class PlanningTaskAction {
 				form.ref('products', wrapper => wrapper.renderInner(json.products));
 				methods.renderInner(json.methods);
 				form.ref('tools', wrapper => wrapper.renderInner(json.tools));
+				form.ref('toolsRemoved', () => WorkToolRemoval.render(form, body, json.toolsRemoved));
 
-			});
+			}, () => form.ref('toolsRemoved', () => WorkToolRemoval.forget(form, body)));
+
+	}
+
+	/*
+	 * L'action, et pour le matériel à retirer la semaine, l'état et la série des cultures choisies. « Quand » nomme sa
+	 * semaine selon le formulaire, et ne la poste pas pour une intervention non planifiée.
+	 */
+	static getFieldsBody(form, action) {
+
+		const data = new FormData(form);
+		const week = data.get('when') ?? data.get('planned[week]') ?? data.get('done[week]');
+
+		const body = new FormData();
+		body.append('structure', form.qs('[data-ref="methods"]').dataset.structure);
+		body.append('action', action);
+		body.append('week', (week === null || data.has('unplanned')) ? '' : week);
+
+		// « Modifier » poste son intervention : revenir à son action retrouve alors ce qui y est enregistré.
+		// `form.id` y désignerait le champ nommé `id`, d'où `getAttribute()`.
+		if(form.getAttribute('id') === 'task-update') {
+			body.append('id', data.get('id'));
+		} else {
+			body.append('status', data.get('status'));
+			data.getAll('cultivation[]').filter(cultivation => cultivation !== '').forEach(cultivation => body.append('cultivation[]', cultivation));
+		}
+
+		return body;
+
+	}
+
+	/*
+	 * La semaine ou la série changées sans l'action : seul le matériel à retirer se redessine. Une intervention à créer
+	 * attend son action et une série ; celle qu'on modifie les a, même une récolte, dont l'action n'est pas dans le
+	 * formulaire et se lit en base. « Quand » se choisit aussi hors de ces formulaires, où rien n'est à redessiner.
+	 */
+	static loadRemovable(form) {
+
+		form.ref('toolsRemoved', () => {
+
+			const body = this.getFieldsBody(form, new FormData(form).get('action') ?? '');
+
+			if(body.has('id') === false && (body.get('action') === '' || body.has('cultivation[]') === false)) {
+				WorkToolRemoval.clear(form);
+			} else {
+				WorkToolRemoval.load(form, '/series/task:getFields', body);
+			}
+
+		});
 
 	}
 
@@ -434,9 +485,9 @@ class PlanningTaskAction {
 
 /*
  * « Quand » de « Nouvelle intervention » (piste A de R-CreationQuand, `TaskCreateUi::getWhen()`) : un onglet par
- * semaine, et sous l'onglet choisi « Non défini » pour une intervention à faire et les sept jours. Un clic sur un jour le choisit
- * et écrit sa date dans le champ caché `day`, vide pour « Non défini ». Le jour choisi ne se retire pas d'un second
- * clic : « Non défini » est une pastille, qui se touche comme les autres. Faite, l'intervention ne prend pas un jour
+ * semaine, et sous l'onglet choisi « Sans jour » pour une intervention à faire et les sept jours. Un clic sur un jour le choisit
+ * et écrit sa date dans le champ caché `day`, vide pour « Sans jour ». Le jour choisi ne se retire pas d'un second
+ * clic : « Sans jour » est une pastille, qui se touche comme les autres. Faite, l'intervention ne prend pas un jour
  * à venir, que le serveur grise.
  */
 document.delegateEventListener('click', ':is(#panel-planning-task-create, #panel-task-update) [data-planning-task-create-day]', function(e) {
@@ -467,14 +518,100 @@ class PlanningTaskCreateDay {
 
 		});
 
-		// « Non défini » d'une intervention modifiée ne poste pas de date (`TaskCreateUi::getWhen()`).
-		days.closest('form').qs('input[data-planning-task-create-date]', input => {
+		this.write(days.closest('form'), date);
+
+		PlanningTaskCreateAlert.hide(days);
+
+	}
+
+	// « Sans jour » d'une intervention modifiée ne poste pas de date (`TaskCreateUi::getWhen()`).
+	static write(form, date) {
+
+		form.qs('input[data-planning-task-create-date]', input => {
 			input.value = date;
 			input.disabled = (date === '' && input.dataset.planningTaskCreateDate === 'optional');
 		});
 
-		PlanningTaskCreateAlert.hide(days);
+	}
 
+}
+
+/*
+ * « Par rapport à… » sous « Quand » d'une intervention à faire d'une série (`TaskCreateUi::getWhen()`) : l'écart à une
+ * implantation donne la semaine, qui part sans jour. Il s'ouvre sur l'écart de la semaine choisie, qui garde son jour
+ * jusqu'à la première saisie, et choisir une autre semaine le referme avec la réponse qui redessine « Quand ».
+ */
+document.delegateEventListener('click', ':is(#panel-planning-task-create, #panel-task-update) [data-sequence-relative-tab]', function(e) {
+
+	e.preventDefault();
+
+	PlanningTaskCreateRelative.open(this);
+
+});
+
+document.delegateEventListener('input', ':is(#panel-planning-task-create, #panel-task-update) [data-sequence-relative]', function() {
+
+	PlanningTaskCreateRelative.write(this);
+
+});
+
+class PlanningTaskCreateRelative {
+
+	static open(tab) {
+
+		const form = tab.closest('form');
+		const when = form.qs('[data-planning-task-create-when]');
+		const drawer = when.qs('[data-sequence-relative]');
+		const unplanned = form.qs('[data-planning-task-create-unplanned]').checked;
+
+		PlanningTaskCreateWhen.cancel(form);
+		PlanningTaskCreateUnplanned.set(form, false);
+		PlanningTaskCreateAlert.hide(when);
+
+		when.qsa('.util-week-picker-week', node => node.classList.toggle('selected', node === tab));
+		when.qs('.util-week-picker-days', node => node.classList.add('hide'));
+
+		drawer.dataset.week = this.getField(when).value;
+
+		SequenceRelative.open(drawer, unplanned ? null : drawer.dataset.week);
+
+		this.show(drawer);
+
+	}
+
+	static show(drawer) {
+
+		const week = SequenceRelative.getWeek(drawer);
+		const [title, dates] = (week === null) ? ['', ''] : DateField.getWeekLabel(drawer.qs('[data-planning-task-create-relative]'), week);
+
+		drawer.qs('.field-week-line-title').textContent = title;
+		drawer.qs('.field-week-line-dates').textContent = dates;
+
+		return week;
+
+	}
+
+	// Un écart vide ou refusé rend la semaine d'avant l'ouverture : « Non planifié », décoché, repart de ce champ
+	static write(drawer) {
+
+		const week = this.show(drawer) ?? drawer.dataset.week;
+		const when = drawer.closest('[data-planning-task-create-when]');
+		const field = this.getField(when);
+
+		field.value = week;
+		field.disabled = false;
+
+		PlanningTaskCreateDay.write(when.closest('form'), '');
+		PlanningTaskAction.loadRemovable(when.closest('form'));
+
+		// Le calendrier d'« Autre… », et celui de l'année qu'on y demandera
+		when.qsa('.field-week-selector-bubble', node => node.classList.toggle('field-week-selector-bubble-chosen', node.dataset.week === week));
+		when.qsa('.field-week-selector-navigation', link => link.setAttribute('post-default', week));
+
+	}
+
+	static getField(when) {
+		return when.qs('input[name="planned[week]"], input[name="when"]');
 	}
 
 }
@@ -504,6 +641,7 @@ document.delegateEventListener('change', ':is(#panel-planning-task-create, #pane
 	const form = this.closest('form');
 
 	if(this.checked) {
+		PlanningTaskCreateWhen.cancel(form);
 		PlanningTaskCreateUnplanned.set(form, true);
 	} else {
 		PlanningTaskCreateWhen.select(form.qs('[data-planning-task-create-when]').qs('input[name="planned[week]"], input[name="when"]').value);
@@ -546,16 +684,29 @@ class PlanningTaskCreateUnplanned {
 			when.qsa('.util-week-picker-week', node => node.classList.remove('selected'));
 			when.qsa('input[name="planned[week]"], input[data-planning-task-create-date]', input => input.disabled = true);
 			when.qs('.util-week-picker-days', node => node.classList.add('hide'));
+			when.qs('[data-sequence-relative]', drawer => SequenceRelative.toggle(drawer, false));
 
 			PlanningTaskCreateAlert.hide(when);
 
 		}
 
+		PlanningTaskAction.loadRemovable(form);
+
 	}
 
 }
 
+/*
+ * Une semaine choisie n'entre dans le formulaire qu'avec la réponse qui redessine « Quand » : un envoi demandé avant elle
+ * enregistrerait l'ancienne semaine, et l'attend (`Ajax.HeldSubmit`).
+ */
 class PlanningTaskCreateWhen {
+
+	// Un choix fait pendant l'attente, qui se passe de semaine : la réponse le recouvrirait
+	static cancel(form) {
+		Ajax.Query.cancel('planning-task-when');
+		Ajax.HeldSubmit.settle(form, 'when', false);
+	}
 
 	static select(week) {
 
@@ -573,6 +724,12 @@ class PlanningTaskCreateWhen {
 			body.append('property', when.dataset.property);
 		}
 
+		if(when.dataset.task !== undefined) {
+			body.append('task', when.dataset.task);
+		} else if(when.dataset.series !== undefined) {
+			body.append('series', when.dataset.series);
+		}
+
 		const user = form.elements.namedItem('user');
 
 		if(user !== null) {
@@ -581,9 +738,13 @@ class PlanningTaskCreateWhen {
 
 		form.qs('input[data-planning-task-exclude][data-autocomplete-head]', input => body.append('season', input.dataset.autocompleteHeadSelected));
 
+		Ajax.HeldSubmit.start(form, 'when');
+
 		new Ajax.Query(when)
+			.latest('planning-task-when')
 			.url('/planning/taskDay:getWhen')
 			.body(body)
+			.showFailure()
 			.fetch()
 			.then((json) => {
 
@@ -610,6 +771,10 @@ class PlanningTaskCreateWhen {
 					input.dataset.autocompleteHeadSelected = json.season.selected;
 				});
 
+			})
+			.then(() => Ajax.HeldSubmit.settle(form, 'when', true), error => {
+				Ajax.HeldSubmit.settle(form, 'when', false);
+				throw error;
 			});
 
 	}
@@ -703,16 +868,23 @@ class PlanningTaskChoice {
 
 		const choices = values.join(',') +'|'+ shared.map(([name, value]) => name +'='+ value).join(',');
 
-		// La saisie émet aussi `autocompleteUpdate` : seuls des choix qui changent redessinent les champs, et seule la
-		// réponse des derniers choix les remplit, comme pour la quantité.
+		// La saisie émet aussi `autocompleteUpdate` : seuls des choix qui changent redessinent les champs.
 		if(variety.dataset.choices === choices) {
 			return;
 		}
 
 		variety.dataset.choices = choices;
 
+		// Une intervention par culture choisie, et une seule pour celles dites « Partagé » (`TaskCreateLib::createCollection()`)
+		const own = values.filter(value => shared.some(([name, checked]) => name === 'shared['+ value +']' && checked === '1') === false);
+
+		form.ref('toolsRemoved', () => WorkToolRemoval.multiply(form, own.length + ((own.length < values.length) ? 1 : 0)));
+
+		PlanningTaskAction.loadRemovable(form);
+
 		if(values.length === 0) {
 
+			Ajax.Query.cancel('planning-task-choice');
 			['variety', 'size', 'shared'].forEach(ref => form.ref(ref, wrapper => wrapper.renderInner('')));
 			return;
 
@@ -739,15 +911,11 @@ class PlanningTaskChoice {
 		shared.forEach(([name, value]) => body.append(name, value));
 
 		new Ajax.Query(variety)
-			.lockAs('choice-'+ choices)
+			.latest('planning-task-choice')
 			.url('/planning/taskDay:getCultivationFields')
 			.body(body)
 			.fetch()
 			.then((json) => {
-
-				if(variety.dataset.choices !== choices) {
-					return;
-				}
 
 				form.ref('variety', wrapper => wrapper.renderInner(json.variety));
 				form.ref('size', wrapper => wrapper.renderInner(json.size));
@@ -3929,7 +4097,7 @@ class PlanningTaskBatchTime {
  * personne quand la structure le suit (HM), partagés entre les séries par la même clé. Chaque ligne montre sa récolte, son temps et ce
  * qui les fonde. Le serveur recalcule les parts à l'envoi (`TaskBatchLib::prepareHarvests()`) : celles-ci n'en
  * sont que la lecture, par le partage de « Temps » (`PlanningTaskBatchTime.share()`), la quantité comptée en
- * dixièmes comme `\series\TaskLib::distribute()` la compte.
+ * centièmes comme `\series\TaskLib::distribute()` la compte.
  */
 document.delegateEventListener('change', '[data-planning-batch-harvest] input[name="distribution"]', function() {
 	PlanningTaskBatchHarvest.update(this.closest('[data-planning-batch-harvest]'));
@@ -4018,7 +4186,7 @@ class PlanningTaskBatchHarvest {
 	}
 
 	/*
-	 * La quantité en dixièmes et le temps en minutes, la clé, puis les parts de chaque ligne. La quantité est celle du
+	 * La quantité en centièmes et le temps en minutes, la clé, puis les parts de chaque ligne. La quantité est celle du
 	 * pavé, ses caisses en kilos (`PlanningHarvestKeypad.getQuantity()`), comme le serveur les partage.
 	 */
 	static update(block) {
@@ -4037,7 +4205,7 @@ class PlanningTaskBatchHarvest {
 		const quantities = shares.map(line => ({base: line.base}));
 		const times = shares.map(() => 0);
 
-		PlanningTaskBatchTime.share(quantities.filter(line => line.base > 0), distribution, Math.round(quantity * 10));
+		PlanningTaskBatchTime.share(quantities.filter(line => line.base > 0), distribution, Math.round(quantity * 100));
 
 		this.minutes(block).forEach(minutes => {
 
@@ -4050,7 +4218,7 @@ class PlanningTaskBatchHarvest {
 
 		shares.forEach(({share}, index) => {
 
-			const part = (quantities[index].base > 0) ? quantities[index].part / 10 : 0;
+			const part = (quantities[index].base > 0) ? quantities[index].part / 100 : 0;
 
 			share.qs('.planning-batch-harvest-part').textContent = PlanningHarvestCrate.format(part) +'\u00a0'+ units[unit];
 
@@ -4459,12 +4627,7 @@ document.delegateEventListener('click', ':is(#planning-week .planning-task-bubbl
 
 	e.preventDefault();
 
-	const task = this.closest('[data-task]').dataset.task;
-	const card = document.getElementById('planning-task-'+ task) ?? qs('[data-planning-task-scope] [data-planning-task-card][data-task="'+ task +'"]');
-
-	if(card !== null) {
-		PlanningTask.done(card, this.dataset.planningTaskDay);
-	}
+	PlanningTask.doneById(this.closest('[data-task]').dataset.task, this.dataset.planningTaskDay);
 
 });
 
@@ -4642,6 +4805,18 @@ class PlanningTask {
 		}
 
 		this.send(card, 'doDone', body);
+
+	}
+
+	// La recoche d'une carte par son intervention, depuis la bulle du jour ou le panneau « Traitement fait »
+	// (`toolbox/treatment:doComplete`) : la carte de la Semaine, ou celle d'un écran qui lui prête sa coche.
+	static doneById(task, date = null) {
+
+		const card = document.getElementById('planning-task-'+ task) ?? qs('[data-planning-task-scope] [data-planning-task-card][data-task="'+ task +'"]');
+
+		if(card !== null) {
+			this.done(card, date);
+		}
 
 	}
 
@@ -6338,6 +6513,18 @@ class PlanningTaskDay {
 		get: () => PlanningTaskDay.getKept(),
 		fields: () => PlanningTaskDay.getZones()
 	};
+
+	// La recoche d'une carte par son intervention, depuis le panneau « Traitement fait » (`toolbox/treatment:doComplete`),
+	// comme la coche de la carte.
+	static doneById(task) {
+
+		const card = qs('#planning-day .planning-task[data-task="'+ task +'"]');
+
+		if(card !== null) {
+			this.send(card, 'doDone', {column: card.dataset.column});
+		}
+
+	}
 
 	static send(card, action, body = {}) {
 
@@ -9949,25 +10136,8 @@ class PlanningTaskSearch {
 
 	}
 
-	/*
-	 * Pas `String.setArgument()` / `removeArgument()` de `lime.js`, que prend `Series.writePlanFilter()` : quand
-	 * le dernier jeton part, l'expression de `removeArgument()` s'arrête à la première parenthèse, apostrophe
-	 * ou soulignement, que `encodeURIComponent()` laisse en clair et qu'un nom d'intervention porte, et laisse
-	 * la fin de la valeur dans l'adresse.
-	 */
 	static setFilter(href, value) {
-
-		const url = new URL(href, location.origin);
-
-		if(value === null) {
-			url.searchParams.delete('filter');
-		} else {
-			url.searchParams.set('filter', value);
-		}
-
-		// Le contexte du framework est une adresse complète, les liens du produit des chemins : chacun garde sa forme.
-		return /^https?:/.test(href) ? url.href : url.pathname + url.search + url.hash;
-
+		return (value === null) ? href.removeArgument('filter') : href.setArgument('filter', value);
 	}
 
 	/*
@@ -10078,8 +10248,8 @@ class PlanningTaskSearch {
 
 /*
  * Le jour d'un rappel du pense-bête, en pastilles sous « Quand » (`ReminderUi::getWhen()`) : un clic choisit
- * le jour, et « Non défini », dont le jour est vide, veut dire « dans la semaine, sans jour ». Un clic sur le
- * jour choisi le retire aussi, et rend la main à « Non défini ».
+ * le jour, et « Sans jour », dont le jour est vide, veut dire « dans la semaine, sans jour ». Un clic sur le
+ * jour choisi le retire aussi, et rend la main à « Sans jour ».
  * La valeur part dans le champ caché `date` du formulaire : celui du panneau « Nouveau rappel », ou celui de
  * la boîte du texte sur place. Dans les deux cas, la pastille ne fait que choisir : le jour part avec le
  * reste du formulaire, sur place par ✓, Entrée ou la sortie de la boîte (`MainQuickInline.blur()`).
@@ -10140,6 +10310,8 @@ class PlanningReminderDay {
 			const week = box.qs('input[name="when"]').value;
 			const date = box.qs('input[name="date"]').value;
 
+			PlanningReminderWhen.cancel(when.id, this.getForm(when));
+
 			if(when.dataset.planningReminderWhen === week) {
 				this.mark(when.qs('.planning-reminder-days'), date);
 			} else {
@@ -10188,6 +10360,12 @@ document.delegateEventListener('mousedown', '.planning-reminder-when-list', func
 
 class PlanningReminderWhen {
 
+	// Échap abandonne la semaine demandée, et l'envoi qui l'attendait
+	static cancel(id, form) {
+		Ajax.Query.cancel('planning-reminder-'+ id);
+		Ajax.HeldSubmit.settle(form, 'when', false);
+	}
+
 	static select(id, week, date = '') {
 
 		Lime.Dropdown.purge();
@@ -10210,9 +10388,13 @@ class PlanningReminderWhen {
 			body.append('reminder', reminder.value);
 		}
 
+		Ajax.HeldSubmit.start(form, 'when');
+
 		new Ajax.Query(when)
+			.latest('planning-reminder-'+ id)
 			.url('/planning/taskWeek:getReminderWhen')
 			.body(body)
+			.showFailure()
 			.fetch()
 			.then((json) => {
 
@@ -10223,6 +10405,10 @@ class PlanningReminderWhen {
 				form.qs('input[name="when"]').value = whenRendered.dataset.planningReminderWhen;
 				form.qs('input[name="date"]').value = whenRendered.qs('.planning-reminder-days .is-selected').dataset.planningReminderDay;
 
+			})
+			.then(() => Ajax.HeldSubmit.settle(form, 'when', true), error => {
+				Ajax.HeldSubmit.settle(form, 'when', false);
+				throw error;
 			});
 
 	}

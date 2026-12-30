@@ -4,6 +4,15 @@ namespace api;
 class LogLib extends LogCrud {
 
 	/**
+	 * Les en-têtes que garde la ligne d'un appel, ceux qui aident à lire une panne : le programme qui appelle et sa
+	 * version, la forme et la taille de l'envoi, la structure nommée. Un client ou un relais en envoie d'autres, qui
+	 * portent une clé, un nom ou une adresse IP : une liste de ceux à retirer laisserait passer le prochain.
+	 */
+	const HEADERS = ['User-Agent', 'Content-Type', 'Content-Length', 'X-Structure', 'X-App-Version'];
+
+	const HEADER_LENGTH = 255;
+
+	/**
 	 * La ligne d'un appel dont la route est résolue, sous sa méthode, que \ApiRoute::run() lit dans la requête.
 	 * `$requestUrl` est l'adresse que la ligne montre quand l'appel n'est pas celui de la requête en cours
 	 * (\ApiRoute::readRoute() et \ApiRoute::writeRoute()), dont l'adresse est celle de l'appelant.
@@ -20,22 +29,11 @@ class LogLib extends LogCrud {
 	 */
 	public static function createFromRequest(\api\AccessToken $eAccessToken, string $route, ?string $requestMethod = NULL, ?string $requestUrl = NULL): \api\Log {
 
-		$headers = getallheaders();
-		unset($headers['Authorization'], $headers['Cookie'], $headers['Accept']);
-
-		// Un en-tête vient du client, son encodage n'est garanti par rien : un seul octet hors UTF-8
-		// fait rendre FALSE à json_encode(), MySQL refuse alors la colonne json, et l'INSERT du log
-		// fait échouer l'appel qu'il journalise.
-		$headers = array_filter(
-			$headers,
-			fn($value, $name) => mb_check_encoding($name, 'UTF-8') and mb_check_encoding($value, 'UTF-8'),
-			ARRAY_FILTER_USE_BOTH
-		);
-
 		// L'URL et la route viennent du client, leur longueur n'est bornée par rien : sans troncature,
-		// l'INSERT du log fait échouer l'appel qu'il journalise.
-		$requestUrl = mb_substr($requestUrl ?? LIME_REQUEST, 0, \api\Log::model()->getPropertyRange('requestUrl')[1]);
-		$route = mb_substr($route, 0, \api\Log::model()->getPropertyRange('route')[1]);
+		// l'INSERT du log fait échouer l'appel qu'il journalise. Une clé s'y masque avant la coupe, qui
+		// laisserait lire son début.
+		$requestUrl = mb_substr(\dev\ErrorPhpLib::hideSecretInUrls($requestUrl ?? LIME_REQUEST), 0, \api\Log::model()->getPropertyRange('requestUrl')[1]);
+		$route = mb_substr(\dev\ErrorPhpLib::hideSecretInUrls($route), 0, \api\Log::model()->getPropertyRange('route')[1]);
 
 		$eLog = new \api\Log([
 			'token' => $eAccessToken,
@@ -45,7 +43,7 @@ class LogLib extends LogCrud {
 			// hors enum ferait échouer l'INSERT.
 			'requestMethod' => strtolower($requestMethod ?? \Route::getRequestMethod()),
 			'requestUrl' => $requestUrl,
-			'requestHeaders' => $headers,
+			'requestHeaders' => self::getHeadersLogged(getallheaders()),
 			'route' => $route,
 			'startTime' => microtime(TRUE)
 		]);
@@ -53,6 +51,71 @@ class LogLib extends LogCrud {
 		self::create($eLog);
 
 		return $eLog;
+
+	}
+
+	/**
+	 * La ligne d'un appel refusé avant ou pendant l'authentification, vide quand rien n'autorise à l'écrire.
+	 *
+	 * Un nombre garde cette écriture au lieu de la suivre : le chemin d'un refus ne passe jamais par le point où
+	 * \ApiRoute::run() compte l'appel. C'est le quota pour un jeton valable, et un nombre par jour à part pour celui qui
+	 * n'ouvre plus l'API, qui ne doit rien prendre au quota de la structure ou de la personne qu'il servait. Au-delà,
+	 * l'appel garde le code de son propre refus, qui dit à l'appelant ce qu'il a à corriger, là où un 429 l'enverrait
+	 * seulement ralentir.
+	 */
+	public static function createFromRefusal(\api\AccessToken $eAccessToken, ?array $routeInfo, string $route): \api\Log {
+
+		if($eAccessToken->empty()) {
+			return new \api\Log();
+		}
+
+		if($eAccessToken->acceptApi()) {
+
+			try {
+				RateLimitLib::validateAccessToken($eAccessToken);
+			} catch(\RateLimitApiException) {
+				return new \api\Log();
+			}
+
+		} else if(RateLimitLib::acceptLogDead($eAccessToken) === FALSE) {
+			return new \api\Log();
+		}
+
+		if($routeInfo === NULL) {
+			return self::createFromRequest($eAccessToken, $route);
+		}
+
+		return self::createFromRoute($routeInfo, $eAccessToken);
+
+	}
+
+	/**
+	 * Les en-têtes d'un appel que sa ligne garde, sous le nom que le serveur leur donne : HTTP ne distingue pas la
+	 * casse d'un nom.
+	 */
+	private static function getHeadersLogged(array $headers): array {
+
+		$headers = array_intersect_ukey($headers, array_flip(self::HEADERS), strcasecmp(...));
+
+		// Un en-tête vient du client, son encodage n'est garanti par rien : un seul octet hors UTF-8
+		// fait rendre FALSE à json_encode(), MySQL refuse alors la colonne json, et l'INSERT du log
+		// fait échouer l'appel qu'il journalise.
+		$headers = array_filter($headers, fn(string $value) => mb_check_encoding($value, 'UTF-8'));
+
+		return array_map(fn(string $value) => mb_substr($value, 0, self::HEADER_LENGTH), $headers);
+
+	}
+
+	/**
+	 * La ligne d'un appel que le quota refuse, vide au-delà du nombre que le journal en garde par jour.
+	 */
+	public static function createFromRateLimit(array $routeInfo, \api\AccessToken $eAccessToken): \api\Log {
+
+		if(RateLimitLib::acceptLog($eAccessToken) === FALSE) {
+			return new \api\Log();
+		}
+
+		return self::createFromRoute($routeInfo, $eAccessToken);
 
 	}
 

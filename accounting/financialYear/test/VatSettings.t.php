@@ -1,6 +1,8 @@
 <?php
 namespace financialYear;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Le régime de TVA et la fréquence de déclaration, portés par l'exercice.
  *
@@ -12,11 +14,13 @@ namespace financialYear;
  *
  * Ce qui est éprouvé ici sert deux chemins d'un coup : le web passe par `doUpdateProperties`, l'API
  * par le même `build()`. Une règle rangée ailleurs que dans `properties()` ne vaudrait que pour l'un
- * des deux.
+ * des deux. `testPageWritesTheFourSettings()` joue la page elle-même.
  *
  * Lancement : dev/test package=financialYear file=VatSettings
  */
 class VatSettingsTest extends \account\AccountingTest {
+
+	use \structure\PageReplayFixture;
 
 	public function init(): void {
 
@@ -58,7 +62,7 @@ class VatSettingsTest extends \account\AccountingTest {
 
 	}
 
-	/** Le POST tel que la route `doUpdateVat` le reçoit : les deux propriétés, dans cet ordre. */
+	/** Le régime et la fréquence, dans l'ordre où la route `doUpdateVat` les construit, avant les deux options. */
 	private function build(FinancialYear $eFinancialYear, ?string $vatSystem, ?string $vatFrequency): \FailWatch {
 
 		$fw = new \FailWatch();
@@ -589,6 +593,115 @@ class VatSettingsTest extends \account\AccountingTest {
 		]));
 
 		$this->assertEquals(TRUE, FinancialYearLib::prepareForVatSettings($eStructure, clone $eFinancialYear)['hasDeclared'], 'une déclaration déposée, elle, tombe dans ses dates');
+
+	}
+
+	/**
+	 * L'écran enregistré par sa page (`financialYear/index:doUpdateVat`), sur deux exercices qui se suivent, le second à
+	 * cheval sur deux années civiles.
+	 *
+	 * Les deux options s'excluent : la période de la déclaration annuelle vaut pour l'annuelle, la date de l'option pour
+	 * le mensuel. Chaque envoi porte les deux, relit celle qui a un sens et voit l'autre effacée, et l'exercice voisin
+	 * garde ses réglages.
+	 */
+	public function testPageWritesTheFourSettings(): void {
+
+		$this->setClock('2026-12-20 10:00:00');
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+		$eFinancialYearNext = $this->financialYearByYear('2027');
+
+		// Sans build() : endDate.next refuse de déplacer la clôture d'un exercice suivi, et startDate.previous le début
+		// d'un exercice précédé ; le décor déplace les deux bornes ensemble, sans trou ni chevauchement.
+		FinancialYear::model()->update($eFinancialYear, ['endDate' => '2026-09-30']);
+		FinancialYear::model()->update($eFinancialYearNext, ['startDate' => '2026-10-01', 'endDate' => '2027-09-30']);
+		FinancialYearLib::deleteCache($this->eStructure);
+
+		$this->assertEquals(['2026-01-01' => [NULL, NULL, NULL, NULL], '2026-10-01' => [NULL, NULL, NULL, NULL]], $this->getSettings(), 'aucun des deux exercices n\'a de réglages');
+
+		$thrown = $this->postSettings($eFinancialYearNext, FinancialYear::ANNUALLY);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'l\'annuelle s\'enregistre ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([
+			'2026-01-01' => [NULL, NULL, NULL, NULL],
+			'2026-10-01' => ['simplifie-agricole', 'annually', TRUE, NULL],
+		], $this->getSettings(), 'l\'annuelle garde la période de l\'exercice, sans date d\'option ; le voisin n\'a rien reçu');
+
+		$thrown = $this->postSettings($eFinancialYear, FinancialYear::MONTHLY);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'le mensuel s\'enregistre ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([
+			'2026-01-01' => ['simplifie-agricole', 'monthly', NULL, '2026-03-02'],
+			'2026-10-01' => ['simplifie-agricole', 'annually', TRUE, NULL],
+		], $this->getSettings(), 'le mensuel garde la date de l\'option, sans période ; le voisin garde les siens');
+
+	}
+
+	/** Enregistrer par la page des réglages déjà en base garde le brouillon et ce qu'il contient. Une autre fréquence le supprime. */
+	public function testPageKeepsTheDraftsWhenNothingChanges(): void {
+
+		$this->setClock('2026-12-20 10:00:00');
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+
+		$thrown = $this->postSettings($eFinancialYear, FinancialYear::MONTHLY);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'le mensuel s\'enregistre ('.$this->describeThrown($thrown).')');
+
+		\vat\DeclarationLib::create(new \vat\Declaration([
+			'from' => '2026-01-01',
+			'to' => '2026-01-31',
+			'limit' => '2026-02-28',
+			'status' => \vat\Declaration::DRAFT,
+			'cerfa' => \vat\Declaration::CA3,
+			'financialYear' => $eFinancialYear,
+			'data' => ['0979' => 1200],
+		]));
+
+		foreach([FinancialYear::MONTHLY => [['0979' => 1200]], FinancialYear::QUARTERLY => []] as $vatFrequency => $expected) {
+
+			$thrown = $this->postSettings($eFinancialYear, $vatFrequency);
+
+			$this->assertTrue($thrown instanceof \ReloadAction, $vatFrequency.' s\'enregistre ('.$this->describeThrown($thrown).')');
+			$this->assertEquals($expected, array_values(\vat\DeclarationLib::getDraftsByFinancialYear($eFinancialYear)->getColumn('data')), 'les brouillons après '.$vatFrequency);
+
+		}
+
+	}
+
+	private function postSettings(FinancialYear $eFinancialYear, string $vatFrequency): \Throwable {
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get();
+
+		return $this->replayPage('financialYear/index', 'doUpdateVat', 'POST', $eUser, [
+			'structure' => (string)static::STRUCTURE,
+			'id' => (string)$eFinancialYear['id'],
+			'vatSystem' => FinancialYear::SIMPLIFIE_AGRICOLE,
+			'vatFrequency' => $vatFrequency,
+			'vatOptionFinancialYear' => '1',
+			'vatOptionDate' => '2026-03-02',
+		]);
+
+	}
+
+	/** Le régime, la fréquence, la période de l'annuelle et la date de l'option, relus en base sur les deux exercices ouverts. */
+	private function getSettings(): array {
+
+		return FinancialYear::model()
+			->select(['startDate', 'vatSystem', 'vatFrequency', 'vatOptionFinancialYear', 'vatOptionDate'])
+			->whereStatus(FinancialYear::OPEN)
+			->sort(['startDate' => SORT_ASC])
+			->getCollection()
+			->makeArray(function(FinancialYear $eFinancialYear, ?string &$key): array {
+
+				$key = $eFinancialYear['startDate'];
+
+				return [$eFinancialYear['vatSystem'], $eFinancialYear['vatFrequency'], $eFinancialYear['vatOptionFinancialYear'], $eFinancialYear['vatOptionDate']];
+
+			});
 
 	}
 

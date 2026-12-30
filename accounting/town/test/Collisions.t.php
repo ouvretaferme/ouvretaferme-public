@@ -48,13 +48,14 @@ class CollisionsTest extends \Test {
 
 		if(isset(self::$results[$key]) === FALSE) {
 
+			// Le relevé suit chaque solide, image après image, sur tout l'exercice : plusieurs minutes, et bien plus sur un poste chargé
 			self::$results[$key] = \scene\NodeTest::run($this, strtr(self::SCRIPT, [
 				'__DIRECTORY__' => json_encode(LIME_DIRECTORY),
 				'__BALANCES__' => json_encode(TownSetting::BALANCES),
 				'__STEP__' => json_encode(self::STEP),
 				'__DEPTH__' => json_encode(self::DEPTH),
 				'__FACTOR__' => json_encode($factor)
-			]), 'ce test relève les interpénétrations du bourg');
+			]), 'ce test relève les interpénétrations du bourg', timeout: 1800);
 
 		}
 
@@ -229,7 +230,7 @@ require("node:module").register("file://" + directory + "/base/scene/bake/resolv
 		apply: () => any(),
 		construct: () => any()
 	});
-	const files = ["framework/util/static/js/number.js", "base/scene/static/js/loader.js", "base/scene/static/js/fullscreen.js", "base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneDecorDefault.js", "production/map/static/js/sceneFauna.js", "accounting/town/static/js/town.js", "accounting/town/static/js/townVehicles.js", "accounting/town/static/js/townCurves.js", "accounting/town/static/js/townLedger.js", "accounting/town/static/js/townMotion.js", "accounting/town/static/js/townPeople.js", "accounting/town/static/js/townField.js", "accounting/town/static/js/townSeason.js", "accounting/town/static/js/townAnimals.js", "accounting/town/static/js/townSky.js", "accounting/town/static/js/townDecor.js", "accounting/town/static/js/townPhoto.js", "accounting/town/static/js/townTrees.js", "accounting/town/static/js/townConvoys.js", "accounting/town/static/js/townBubbles.js", "accounting/town/static/js/townSheet.js"];
+	const files = ["framework/util/static/js/number.js", "base/scene/static/js/loader.js", "base/scene/static/js/fullscreen.js", "base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneGait.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneDecorDefault.js", "production/map/static/js/sceneFauna.js", "accounting/town/static/js/town.js", "accounting/town/static/js/townVehicles.js", "accounting/town/static/js/townCurves.js", "accounting/town/static/js/townLedger.js", "accounting/town/static/js/townMotion.js", "accounting/town/static/js/townPeople.js", "accounting/town/static/js/townField.js", "accounting/town/static/js/townSeason.js", "accounting/town/static/js/townAnimals.js", "accounting/town/static/js/townSky.js", "accounting/town/static/js/townDecor.js", "accounting/town/static/js/townPhoto.js", "accounting/town/static/js/townTrees.js", "accounting/town/static/js/townConvoys.js", "accounting/town/static/js/townBubbles.js", "accounting/town/static/js/townSheet.js"];
 	const source = files.map(file => read(file).toString("utf8")).join("\n");
 	const context = vm.createContext({ window: { devicePixelRatio: 1, scrollY: 0 }, document: { addEventListener: () => {}, documentElement: { lang: "fr" }, createElement: () => any() }, console, clearTimeout, setTimeout, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ getPropertyValue: () => "10px" }), ResizeObserver: any(), SceneScroll: any(), SceneSwap: any(), SceneSpeed: class { factor = 1; }, AbortController, Intl, location: { search: "" }, URLSearchParams, structuredClone });
 	const { SceneLoader, SceneCrew, TownScene, TownQuay, TownVehicles, TownPeople } = vm.runInContext(source + "\n;({ SceneLoader, SceneCrew, TownScene, TownQuay, TownVehicles, TownPeople })", context);

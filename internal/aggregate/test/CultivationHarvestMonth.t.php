@@ -7,9 +7,6 @@ require_once __DIR__.'/ClimateStructuresFixture.php';
  * Le tableau espèce par mois de récolte de l'accueil : ses seuils, qui sont ceux d'une variété, 10 fermes dans l'échantillon
  * et 5 dans le mois, sans la part minimale d'un créneau.
  *
- * Le décor passe par compute(), jamais par get() ni refresh() : le redis est partagé et aucune transaction
- * ne le défait, un décor mis en cache serait servi à toutes les sessions de dev.
- *
  * Lancement : dev/test package=aggregate file=CultivationHarvestMonth
  */
 class CultivationHarvestMonthTest extends \dev\TransactionTest {
@@ -73,32 +70,10 @@ class CultivationHarvestMonthTest extends \dev\TransactionTest {
 
 	public function testRefreshRewritesEveryClimate(): void {
 
-		$climates = [NULL, ...CultivationSetting::CLIMATES];
+		CultivationMonthLib::refresh();
 
-		// Sous préfixe : ni le décor ni ce refresh() n'atteignent les clés que lit toute la dev.
-		\RedisCache::setPrefix('aggregate-cultivation-harvest-month-test-'.getmypid().':');
-
-		try {
-
-			foreach($climates as $climate) {
-				\Cache::redis()->delete(CultivationMonthLib::CACHE_KEY.$climate);
-			}
-
-			CultivationMonthLib::refresh();
-
-			foreach($climates as $climate) {
-				$this->assertTrue((bool)\Cache::redis()->exists(CultivationMonthLib::CACHE_KEY.$climate), 'clé absente : '.$climate);
-			}
-
-		} finally {
-
-			// refresh() écrit un tableau par jeu de filtres : chacun s'efface, sans quoi le préfixe du test reste sept jours en Redis.
-			foreach(CultivationCropPlanLib::getViewFilters() as [$climate, $altitude, $mode]) {
-				\Cache::redis()->delete(CultivationMonthLib::CACHE_KEY.CultivationMonthLib::getKey($climate, $altitude, $mode));
-			}
-
-			\RedisCache::setPrefix('');
-
+		foreach([NULL, ...CultivationSetting::CLIMATES] as $climate) {
+			$this->assertTrue((bool)\Cache::redis()->exists(CultivationMonthLib::CACHE_KEY.$climate), 'clé absente : '.$climate);
 		}
 
 	}

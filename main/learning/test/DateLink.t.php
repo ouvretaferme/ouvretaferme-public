@@ -25,7 +25,7 @@ class DateLinkTest extends LearningDateFixtureTest {
 	const LINK = 'https://visio.example.org/zztest-lien';
 	/** Le lien que `LearningDateFixtureTest::createDate()` pose à la création. */
 	const CREATED = 'https://visio.example.org/zztest';
-	const PENDING = 'le lien vous sera envoyé par e-mail avant la séance';
+	const PENDING = 'vous recevrez le lien par e-mail avant la séance';
 
 	/**
 	 * Une date en visio se crée sans lien, et se modifie sans lien ; le lien se pose ensuite. Le
@@ -232,12 +232,18 @@ class DateLinkTest extends LearningDateFixtureTest {
 		$this->assertTrue(DateLib::getById($eDate['id'])->isLinkMailed(), 'la date garde la trace de l\'envoi');
 
 		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('learning/date:sendLink', ['id' => (string)$eDate['id']], 'GET'), 'le panneau ne s\'ouvre plus, il mène à la liste des inscrits');
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/date:doSendLink', ['id' => (string)$eDate['id']]), 'le geste n\'est plus proposé, l\'état le refuse');
 
-		// Le Lib refuse encore le second envoi si deux gestes se croisent, sans e-mail. L'horloge
-		// avance d'une minute : dans la même seconde, MySQL compte zéro ligne changée pour une date
+		// L'horloge avance d'une minute : dans la même seconde, MySQL compte zéro ligne changée pour une date
 		// réécrite à l'identique, et le refus passerait sans la garde de l'écriture.
+		$linkMailedAt = DateLib::getById($eDate['id'])['linkMailedAt'];
 		$this->setClock(date('Y-m-d H:i:s', \Clock::timestamp() + 60));
+
+		$this->assertEquals([\FailAction::class, 'Date::linkAlreadyMailed'], $this->executePage('learning/date:doSendLink', ['id' => (string)$eDate['id']]), 'le panneau resté ouvert dit que le lien est déjà envoyé');
+		$this->assertEquals($linkMailedAt, DateLib::getById($eDate['id'])['linkMailedAt'], 'l\'envoi garde son heure');
+
+		$this->actAs($eUserA);
+		$this->assertEquals([\NotAllowedAction::class, NULL], $this->executePage('learning/date:doSendLink', ['id' => (string)$eDate['id']]), 'une personne inscrite reste refusée par son droit');
+		$this->actAs($this->eUserAdmin);
 
 		$fw = new \FailWatch();
 		$this->assertEquals(0, DateLib::sendLink($this->prepareDate($eDate)), 'un second envoi ne remet rien');
@@ -403,13 +409,7 @@ class DateLinkTest extends LearningDateFixtureTest {
 
 		// La fiche ne montre jamais le lien posé : il y reste à la personne confirmée qui l'a reçu.
 		// Lue par la confirmée de la date « à envoyer », elle ne porte aucune adresse de visio.
-		$cDateFiche = DateLib::getByCourse($eCourse);
-		DateEnrollmentLib::fillForCourse($cDateFiche, $eUserToSend);
-		DateEnrollmentLib::fillLosesLessons($eCourse, $cDateFiche->getColumnCollection('eDateEnrollment'));
-
-		$fiche = new DateUi()->getFicheSection($cDateFiche);
-
-		$this->assertFalse(str_contains($fiche, 'visio.example.org'), 'la fiche ne porte aucune adresse de visio');
+		$this->assertFalse(str_contains($this->getFiche($eCourse, $eUserToSend), 'visio.example.org'), 'la fiche ne porte aucune adresse de visio');
 
 		$eCourseOnsite = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONSITE);
 		$eDateOnsite = $this->createDate($eCourseOnsite, 6);
@@ -499,6 +499,36 @@ class DateLinkTest extends LearningDateFixtureTest {
 		$this->assertTrue(str_contains(DateUi::getLine($eDate, $line), 'href="'.self::LINK.'"'), 'le lien envoyé : la ligne y mène');
 		$this->assertFalse(str_contains(DateUi::getLine($eDate, $line), self::PENDING), 'sans la phrase');
 		$this->assertFalse(str_contains(DateUi::getLine($eDate), 'visio.example.org'), 'toujours rien sans place confirmée');
+
+		$this->assertEquals($mail, $this->getLastMail(), 'aucun e-mail écrit');
+
+	}
+
+	/**
+	 * Sur la fiche de la formation, le lien envoyé se lit sur le rang de sa date par la personne
+	 * confirmée, et par elle seule : une demande n'a accepté ni les engagements ni les conditions.
+	 */
+	public function testFicheRow(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$mail = $this->getLastMail();
+
+		$eCourse = $this->seed(Course::REMOTE);
+		$eDate = $this->setLink($this->createDate($eCourse, 5), self::LINK);
+
+		$eUserConfirmed = $this->createPerson();
+		$eUserRequested = $this->createPerson();
+
+		$this->enrollConfirmed($eDate, $eUserConfirmed);
+		$this->enrollRequested($eDate, $eUserRequested);
+
+		DateLib::sendLink($this->prepareDate($eDate));
+
+		$this->assertTrue(str_contains($this->getFiche($eCourse, $eUserConfirmed), 'href="'.self::LINK.'"'), 'la personne confirmée lit le lien');
+		$this->assertFalse(str_contains($this->getFiche($eCourse, $eUserRequested), 'visio.example.org'), 'une demande à confirmer ne le lit pas');
 
 		$this->assertEquals($mail, $this->getLastMail(), 'aucun e-mail écrit');
 
@@ -678,6 +708,18 @@ class DateLinkTest extends LearningDateFixtureTest {
 		$this->assertFalse(str_contains($htmlPosed, 'visio.example.org'), 'sans le révéler');
 
 		$this->assertEquals($mail, $this->getLastMail(), 'aucun e-mail écrit');
+
+	}
+
+	/** Les dates sur la fiche de la formation, préparées comme sa page les prépare pour cette personne. */
+	private function getFiche(Course $eCourse, \user\User $eUser): string {
+
+		$cDate = DateLib::getByCourse($eCourse);
+		DateLib::fillUpcoming(new \Collection([$eCourse]));
+		DateEnrollmentLib::fillForCourse($cDate, $eUser);
+		DateEnrollmentLib::fillLosesLessons($eCourse, $cDate->getColumnCollection('eDateEnrollment'));
+
+		return new DateUi()->getFicheSection($cDate);
 
 	}
 

@@ -111,5 +111,63 @@ class ToolPhytoFromMaterialTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * Le matériel et ses interventions changent ensemble : une panne sur l'une d'elles, ici une intervention dont
+	 * l'action n'existe plus, ne laisse pas un produit de traitement rangé parmi leurs matériels.
+	 */
+	public function testFailedInterventionValidatesNothing(): void {
+
+		$eStructure = \structure\StructureLib::getById(\structure\FixtureLib::F1);
+		$eAction = ToolLib::getNewTool($eStructure, 'phyto')['action'];
+
+		$eTool = $this->build($eStructure, NULL, [
+			'name' => 'Matériel test '.uniqid(),
+			'action' => $eAction['id'],
+		]);
+
+		ToolLib::create($eTool);
+
+		// Écrite en direct : `build()` refuserait une action qui n'existe pas
+		$eTask = new \series\Task([
+			'structure' => $eStructure,
+			'season' => (int)date('Y', \Clock::timestamp()),
+			'action' => new Action(['id' => 4294967295]),
+			'category' => CategoryLib::getByStructure($eStructure, fqn: CATEGORIE_CULTURE),
+			'status' => \series\Task::TODO,
+			'plannedWeek' => \Clock::week(),
+			'createdBy' => \user\UserLib::getByEmail('decor.f1.admin@example.org'),
+			'tools' => [$eTool['id']],
+			'products' => [],
+		]);
+
+		\series\Task::model()->insert($eTask);
+
+		$eTool = ToolLib::getById($eTool['id']);
+		$eTool['routineName'] = 'phyto';
+		$eTool['routineValue'] = ['dose' => 4, 'unit' => 'L/ha', 'water' => 1000, 'amm' => NULL];
+
+		$thrown = NULL;
+
+		try {
+			ToolLib::update($eTool, ['routineName', 'routineValue']);
+		} catch(\Throwable $exception) {
+			$thrown = $exception;
+		}
+
+		$this->assertTrue($thrown !== NULL, 'l\'intervention sans action arrête la conversion');
+		$inTransaction = Tool::model()->inCallerTransaction();
+
+		$this->assertTrue($inTransaction, 'le matériel est validé avant ses interventions');
+
+		\ModuleModel::rollBackEverything();
+
+		// Validées par le défaut que ce cas éprouve, les lignes du décor n'ont plus de transaction qui les annule
+		if($inTransaction === FALSE) {
+			\series\Task::model()->whereStructure($eStructure)->delete($eTask);
+			Tool::model()->whereStructure($eStructure)->delete($eTool);
+		}
+
+	}
+
 }
 ?>

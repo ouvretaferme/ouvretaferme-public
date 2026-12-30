@@ -221,6 +221,8 @@ class CustomerTest extends AmapFixtureTest {
 			return;
 		}
 
+		self::lockDecor();
+
 		$input = [
 			'structure' => $this->amap,
 			'firstName' => 'Inès',
@@ -634,7 +636,7 @@ class CustomerTest extends AmapFixtureTest {
 			$action = $this->runRoute('amap/customer', '/adherent/{id}', 'GET', ['id' => $eCustomer['id']], $data);
 
 			$this->assertTrue($action instanceof \ViewAction, 'la fiche s\'ouvre ('.$this->describe($action).')');
-			$this->assertTrue(new CustomerUi()->getOne($data->e, $data->duties) !== '', 'la fiche ne se rend pas');
+			$this->assertTrue(new CustomerUi()->getOne($data->e, $data->duties, $data->membershipCreate) !== '', 'la fiche ne se rend pas');
 
 			$eInvite = $data->e['invite'];
 
@@ -691,17 +693,15 @@ class CustomerTest extends AmapFixtureTest {
 
 			return [
 				'title' => $ui->getTitle($data->eStructure, $data->counts, $data->customersFound, $data->status, $data->months, $data->monthCurrent),
-				'search' => $ui->getSearch($data->eStructure, $data->counts, $data->status, $data->search),
+				'search' => $ui->getOmnibox($data->eStructure, $data->counts, $data->status, $data->search),
 				'data' => $data
 			];
 
 		};
 
-		$loupe = 'Lime.Search.toggle(&quot;#amap-customer-search&quot;)';
-
 		$html = $render([]);
 
-		$this->assertTrue(str_contains($html['title'], $loupe), 'la loupe du titre l\'ouvre');
+		$this->assertTrue($html['search'] !== '', 'la liste n\'a pas de recherche');
 		$this->assertEquals(
 			[TRUE, TRUE],
 			[
@@ -732,12 +732,14 @@ class CustomerTest extends AmapFixtureTest {
 		// La croix efface le nom sous le jeton choisi : son adresse est le comportement éprouvé.
 		$this->assertTrue(str_contains($render(['withoutAccount' => '1', 'name' => 'Zzformulaire'])['search'], 'href="'.\structure\StructureUi::urlAmapCustomers($eStructureAmap).'?withoutAccount=1"'), 'la croix de la recherche retire aussi le jeton choisi');
 
+		// Une adhérente qui reste : sans elle, l'AMAP n'aurait plus d'adhérent, et la recherche se tairait partout.
+		$this->createCustomer($eStructureAmap, 'Paula', 'Zzreste');
+
 		$this->retire($eCustomer);
 
 		$html = $render(['status' => \selling\Customer::INACTIVE]);
 
 		$this->assertEquals('', $html['search'], 'l\'onglet des retirés n\'a pas de formulaire');
-		$this->assertFalse(str_contains($html['title'], $loupe), 'ni de loupe');
 
 	}
 

@@ -55,6 +55,122 @@ class ImportBankAttachTest extends \bank\BankFixtureTest {
 
 	}
 
+	/** Une banque peut n'avoir encore aucun numéro de compte : la tâche rapproche ses opérations comme celles des autres. */
+	public function testBankWithoutNumber(): void {
+
+		// Sans BankAccountLib, qui numérote toute banque neuve : celle d'avant la numérotation peut n'avoir aucun numéro
+		\bank\BankAccount::model()
+			->whereId($this->getBankAccount())
+			->update(['accountNumber' => NULL]);
+
+		$this->eachAccountingType(function(string $label) {
+
+			$amount1 = $this->amount(57);
+			$amount2 = $this->amount(58);
+
+			$eCashflow1 = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount1, 'zzBankAttachAi virement 1', '2026-03-11');
+			$eCashflow2 = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount2, 'zzBankAttachAi virement 2', '2026-04-11');
+
+			$this->assertEquals(NULL, $eCashflow1['account']['accountNumber'], $label.' : la banque n\'a pas de numéro');
+
+			$eImport = $this->import([
+				$this->sale('N1', '20260310', $amount1),
+				$this->sale('N2', '20260410', $amount2),
+			], TRUE);
+
+			ImportLib::attachByTask($this->getTask());
+
+			$this->assertEquals(\bank\Cashflow::ALLOCATED, $this->getCashflowStatus($eCashflow1), $label.' : la première opération est attribuée');
+			$this->assertEquals(\bank\Cashflow::ALLOCATED, $this->getCashflowStatus($eCashflow2), $label.' : la seconde aussi');
+
+			$linkedIds = $this->getLinkedCashflows($eImport);
+			sort($linkedIds);
+
+			$this->assertEquals([$eCashflow1['id'], $eCashflow2['id']], $linkedIds, $label.' : les lignes 512 du fichier leur sont liées');
+			$this->assertEquals(['demande' => TRUE, 'egalites' => 0, 'rapprochees' => 2], $this->getResult($eImport), $label.' : la réponse et son résultat');
+
+		});
+
+	}
+
+	/** Deux banques sans numéro et une seule ligne, le même jour : rien ne dit laquelle y est passée, et rien n'est lié d'office. */
+	public function testTwoBanksWithoutNumberOnTheSameDayAreLeftToTheStructure(): void {
+
+		// Sans BankAccountLib, comme au cas d'une seule banque sans numéro
+		\bank\BankAccount::model()
+			->whereId($this->getBankAccount())
+			->update(['accountNumber' => NULL]);
+
+		$eBankAccount = $this->createOtherBankAccount(NULL);
+
+		// Une ligne disputée reste en attente : l'exercice porte aussi celles des tours d'avant
+		$ties = 0;
+
+		$this->eachAccountingType(function(string $label) use($eBankAccount, &$ties) {
+
+			$ties++;
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			$amountTie = $this->amount(71);
+			$amount = $this->amount(72);
+
+			$eCashflow1 = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountTie, 'zzBankAttachAi première banque', '2026-03-11');
+			$eCashflow2 = $this->createCashflow(\bank\Cashflow::CREDIT, $amountTie, 'zzBankAttachAi seconde banque', '2026-03-11', $eBankAccount);
+			$eCashflowSure = $this->createCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi seule à son montant', '2026-04-11', $eBankAccount);
+
+			$eImport = $this->import([
+				$this->sale('T1', '20260311', $amountTie),
+				$this->sale('T2', '20260410', $amount),
+			], TRUE);
+
+			ImportLib::attachByTask($this->getTask());
+
+			$this->assertEquals([$eCashflowSure['id']], $this->getLinkedCashflows($eImport), $label.' : seule l\'opération sans concurrente est liée');
+			$this->assertEquals(\bank\Cashflow::WAITING, $this->getCashflowStatus($eCashflow1), $label.' : l\'opération de la première banque attend');
+			$this->assertEquals(\bank\Cashflow::WAITING, $this->getCashflowStatus($eCashflow2), $label.' : celle de la seconde aussi');
+			$this->assertEquals(['demande' => TRUE, 'egalites' => $ties, 'rapprochees' => 1], $this->getResult($eImport), $label.' : la ligne disputée est à trancher');
+			$this->assertEquals([$this->getBankLine($eImport, 'T1')['id']], $this->getChoices($eFinancialYear, $eCashflow1), $label.' : elle est proposée au choix, sans être écrite');
+
+		});
+
+	}
+
+	/**
+	 * Une opération dont le relevé attend son compte peut encore être écartée comme doublon : la tâche la laisse en
+	 * attente, et rapproche les autres.
+	 */
+	public function testStatementWaitingForItsBank(): void {
+
+		$this->eachAccountingType(function(string $label) {
+
+			$amountWithoutBank = $this->amount(59);
+			$amount = $this->amount(60);
+
+			$eCashflowWithoutBank = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountWithoutBank, 'zzBankAttachAi relevé sans compte', '2026-03-11');
+			$eCashflow = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi virement', '2026-04-11');
+
+			// Sans CashflowLib : seul le compte manque, comme à l'opération d'un relevé dont le compte n'est pas choisi
+			\bank\Cashflow::model()
+				->whereId($eCashflowWithoutBank)
+				->update(['account' => NULL]);
+
+			$eImport = $this->import([
+				// Au compte d'aucune banque active : celui d'une banque suffirait à écarter la ligne
+				$this->sale('W1', '20260310', $amountWithoutBank, '51230000'),
+				$this->sale('W2', '20260410', $amount),
+			], TRUE);
+
+			ImportLib::attachByTask($this->getTask());
+
+			$this->assertEquals(\bank\Cashflow::WAITING, $this->getCashflowStatus($eCashflowWithoutBank), $label.' : l\'opération sans compte reste en attente');
+			$this->assertEquals(\bank\Cashflow::ALLOCATED, $this->getCashflowStatus($eCashflow), $label.' : l\'autre est attribuée');
+			$this->assertEquals([$eCashflow['id']], $this->getLinkedCashflows($eImport), $label.' : seule sa ligne est liée');
+
+		});
+
+	}
+
 	/** « non » et un fichier sans la réponse ne poussent rien. */
 	public function testNoPushesNothing(): void {
 
@@ -267,7 +383,7 @@ class ImportBankAttachTest extends \bank\BankFixtureTest {
 	/**
 	 * Le second témoin : deux opérations, le 9 et le 11, à un jour de l'écriture du 10 ; celle du 11 est aussi
 	 * à trois jours de l'écriture du 14, celle du 9 à cinq. L'autre appariement rapproche autant de couples,
-	 * mais son second écart est plus long : les deux couples se rapprochent.
+	 * mais son écart en tout est plus long : les deux couples se rapprochent.
 	 */
 	public function testEqualFirstGapSure(): void {
 
@@ -1548,6 +1664,504 @@ class ImportBankAttachTest extends \bank\BankFixtureTest {
 
 	}
 
+	/**
+	 * Deux banques actives, au 512 et au 5121 : une ligne du fichier au 5121 n'est rapprochée que d'une opération de la
+	 * seconde. Sur un compte qu'aucune banque active ne porte, elle est rapprochée de l'une comme de l'autre.
+	 */
+	public function testLineOfAnotherBank(): void {
+
+		$eBankAccount = $this->createOtherBankAccount('5121');
+		$eBankAccountWithoutNumber = $this->createOtherBankAccount(NULL);
+
+		$this->eachAccountingType(function(string $label) use($eBankAccount, $eBankAccountWithoutNumber) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$this->setBankStatus($eBankAccount, \bank\BankAccount::ACTIVE);
+
+			$amount = $this->amount(47);
+			$amountTwin = $this->amount(48);
+			$amountFree = $this->amount(49);
+			$amountWithoutNumber = $this->amount(50);
+			$amountWithoutBank = $this->amount(55);
+			$amountFreeOther = $this->amount(56);
+
+			$eCashflow = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi première banque', '2026-08-04');
+			$eCashflowTwin = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountTwin, 'zzBankAttachAi jumelle au 512', '2026-08-10');
+			$eCashflowTwinOther = $this->createCashflow(\bank\Cashflow::CREDIT, $amountTwin, 'zzBankAttachAi jumelle au 5121', '2026-08-10', $eBankAccount);
+			$eCashflowFree = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountFree, 'zzBankAttachAi compte libre', '2026-08-20');
+			$eCashflowFreeOther = $this->createCashflow(\bank\Cashflow::CREDIT, $amountFreeOther, 'zzBankAttachAi compte libre, seconde banque', '2026-08-21', $eBankAccount);
+			$eCashflowWithoutNumber = $this->createCashflow(\bank\Cashflow::CREDIT, $amountWithoutNumber, 'zzBankAttachAi banque sans numéro', '2026-08-24', $eBankAccountWithoutNumber);
+			$eCashflowWithoutBank = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountWithoutBank, 'zzBankAttachAi relevé sans compte', '2026-08-26');
+
+			// Sans CashflowLib : seul le compte manque, comme à l'opération d'un relevé dont le compte n'est pas choisi
+			\bank\Cashflow::model()
+				->whereId($eCashflowWithoutBank)
+				->update(['account' => NULL]);
+
+			$eImport = $this->import([
+				$this->sale('B1', '20260804', $amount, '51210000'),
+				$this->sale('B2', '20260810', $amountTwin, '51210000'),
+				$this->sale('B3', '20260810', $amountTwin, '51200000'),
+				$this->sale('B4', '20260820', $amountFree, '51230000'),
+				$this->sale('B5', '20260824', $amountWithoutNumber, '51210000'),
+				$this->sale('B6', '20260826', $amountWithoutBank, '51210000'),
+				$this->sale('B7', '20260821', $amountFreeOther, '51230000'),
+			], FALSE);
+
+			$matching = \bank\FecAttachLib::match($eFinancialYear);
+			$matched = $matching['matched'];
+
+			$this->assertFalse(isset($matched[$eCashflow['id']]), $label.' : la ligne au 5121 n\'est pas celle d\'une opération de la banque au 512');
+			$this->assertTrue(in_array($eCashflow['id'], array_map(fn(\bank\Cashflow $eCashflow) => $eCashflow['id'], $matching['unmatched']), TRUE), $label.' : l\'opération est comptée sans écriture');
+			$this->assertFalse(isset($matched[$eCashflowWithoutNumber['id']]), $label.' : ni celle d\'une opération d\'une banque sans numéro');
+
+			$this->assertTwins($matched, $eImport, ['B3' => $eCashflowTwin, 'B2' => $eCashflowTwinOther], $label.', les deux banques actives');
+
+			$this->assertEquals($this->getBankLine($eImport, 'B4')['id'], $this->getMatchedLine($matched, $eCashflowFree), $label.' : la ligne au 5123, qu\'aucune banque ne porte');
+			$this->assertEquals($this->getBankLine($eImport, 'B7')['id'], $this->getMatchedLine($matched, $eCashflowFreeOther), $label.' : une autre au 5123, pour la seconde banque');
+			$this->assertFalse(isset($matched[$eCashflowWithoutBank['id']]), $label.' : une opération dont le relevé attend son compte');
+
+			// La seconde banque n'est pas active, son numéro est libre
+			foreach([\bank\BankAccount::INACTIVE, \bank\BankAccount::INITIALIZING] as $status) {
+
+				$this->setBankStatus($eBankAccount, $status);
+
+				$matched = \bank\FecAttachLib::match($eFinancialYear)['matched'];
+
+				$this->assertEquals($this->getBankLine($eImport, 'B1')['id'], $this->getMatchedLine($matched, $eCashflow), $label.', '.$status.' : la ligne au numéro de la seconde banque');
+				$this->assertEquals($this->getBankLine($eImport, 'B5')['id'], $this->getMatchedLine($matched, $eCashflowWithoutNumber), $label.', '.$status.' : pour une banque sans numéro aussi');
+				$this->assertTwins($matched, $eImport, ['B3' => $eCashflowTwin, 'B2' => $eCashflowTwinOther], $label.', '.$status);
+
+			}
+
+		});
+
+	}
+
+	/**
+	 * Une ligne au 512, le compte de la banque, et une autre de même montant au 5123, qu'aucune banque ne porte : celle du
+	 * 512 est prise jusqu'à cinq jours d'écart, même quand l'autre est du jour de l'opération. Au-delà, l'autre l'est.
+	 */
+	public function testLineOfItsBankFirst(): void {
+
+		$this->eachAccountingType(function(string $label) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$amountNear = $this->amount(57);
+			$amountFar = $this->amount(58);
+			$amountTie = $this->amount(59);
+
+			$eCashflowNear = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountNear, 'zzBankAttachAi cinq jours', '2026-11-03');
+			$eCashflowFar = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountFar, 'zzBankAttachAi six jours', '2026-11-03');
+			$eCashflowTie = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountTie, 'zzBankAttachAi deux lignes au 512', '2026-11-03');
+
+			$eImport = $this->import([
+				$this->sale('P1', '20261108', $amountNear),
+				$this->sale('P2', '20261103', $amountNear, '51230000'),
+				$this->sale('P3', '20261109', $amountFar),
+				$this->sale('P4', '20261103', $amountFar, '51230000'),
+				$this->sale('P5', '20261104', $amountTie),
+				$this->sale('P6', '20261104', $amountTie),
+				$this->sale('P7', '20261103', $amountTie, '51230000'),
+			], FALSE);
+
+			$matched = \bank\FecAttachLib::match($eFinancialYear)['matched'];
+
+			$this->assertEquals($this->getBankLine($eImport, 'P1')['id'], $this->getMatchedLine($matched, $eCashflowNear), $label.' : la ligne au 512, à cinq jours');
+			$this->assertEquals(FALSE, isset($matched[$eCashflowNear['id']]) ? $matched[$eCashflowNear['id']]['tie'] : NULL, $label.' : sans égalité avec celle du 5123');
+			$this->assertEquals($this->getBankLine($eImport, 'P4')['id'], $this->getMatchedLine($matched, $eCashflowFar), $label.' : celle du 5123, quand celle du 512 est à six jours');
+
+			$this->assertEquals([$this->getBankLine($eImport, 'P5')['id'], $this->getBankLine($eImport, 'P6')['id'], $this->getBankLine($eImport, 'P7')['id']], $this->getChoices($eFinancialYear, $eCashflowTie), $label.' : celle du 5123 se choisit encore');
+			$this->assertEquals($this->getBankLine($eImport, 'P7')['id'], last($matched[$eCashflowTie['id']]['choices'])['id'], $label.' : mais en dernier');
+
+		});
+
+	}
+
+	/**
+	 * Le cabinet a changé de compte de banque en cours d'année : de deux opérations proches de même montant, l'une a sa
+	 * ligne au 512 et l'autre au 5123. Chacune prend la sienne, et un second passage n'a plus rien à proposer.
+	 */
+	public function testLineOnAFreeAccountIsNotLost(): void {
+
+		$this->eachAccountingType(function(string $label) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$amount = $this->amount(60);
+			$amountSameDay = $this->amount(61);
+
+			$eCashflowBefore = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi au 5123', '2026-11-13');
+			$eCashflowAfter = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi au 512', '2026-11-15');
+			$eCashflowFirst = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountSameDay, 'zzBankAttachAi même jour', '2026-11-17');
+			$eCashflowSecond = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountSameDay, 'zzBankAttachAi même jour bis', '2026-11-17');
+
+			$eImport = $this->import([
+				$this->sale('R1', '20261113', $amount, '51230000'),
+				$this->sale('R2', '20261115', $amount),
+				$this->sale('R3', '20261117', $amountSameDay),
+				$this->sale('R4', '20261117', $amountSameDay, '51230000'),
+			], FALSE);
+
+			$matching = \bank\FecAttachLib::match($eFinancialYear);
+			$matched = $matching['matched'];
+
+			$this->assertTwins($matched, $eImport, ['R1' => $eCashflowBefore, 'R2' => $eCashflowAfter], $label);
+			$this->assertEquals(0, $matched[$eCashflowBefore['id']]['gap'], $label.' : l\'écart rendu est celui des dates, le même jour ici, sans le rang d\'une ligne sur un compte libre');
+
+			$lines = [$this->getBankLine($eImport, 'R3')['id'], $this->getBankLine($eImport, 'R4')['id']];
+
+			$this->assertEquals($lines, $this->getChoices($eFinancialYear, $eCashflowFirst), $label.' : le même jour, la première opération se tranche entre les deux lignes');
+			$this->assertEquals($lines, $this->getChoices($eFinancialYear, $eCashflowSecond), $label.' : la seconde aussi');
+
+			\bank\FecAttachLib::attach($matching);
+
+			$this->assertEquals([$this->getBankLine($eImport, 'R1')['hash']], $this->getLinkedHashes($eCashflowBefore), $label.' : l\'opération du 13 liée à la ligne au 5123');
+
+			$cashflowIds = [$eCashflowBefore['id'], $eCashflowAfter['id'], $eCashflowFirst['id'], $eCashflowSecond['id']];
+
+			$this->assertEquals([], array_intersect($cashflowIds, array_keys(\bank\FecAttachLib::match($eFinancialYear)['matched'])), $label.' : rien de plus au second passage');
+
+		});
+
+	}
+
+	/**
+	 * Deux opérations proches de même montant et leurs deux lignes, que rien ne dit à qui : prendre d'abord la ligne la
+	 * plus proche les croiserait, alors que chacune peut avoir la sienne pour le même écart en tout, ou un écart
+	 * moindre. Aucun des deux couples n'est donc rapproché sans la structure, dans une seule banque comme après un
+	 * changement de compte.
+	 */
+	public function testCrossedPairsAreLeftToTheStructure(): void {
+
+		$this->eachAccountingType(function(string $label) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$amountLate = $this->amount(64);
+			$amountMoved = $this->amount(65);
+			$amountFar = $this->amount(66);
+
+			$eCashflowLateFirst = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountLate, 'zzBankAttachAi un jour de retard', '2026-05-18');
+			$eCashflowLateSecond = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountLate, 'zzBankAttachAi un jour de retard bis', '2026-05-19');
+			$eCashflowMovedFirst = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountMoved, 'zzBankAttachAi avant le changement', '2026-06-15');
+			$eCashflowMovedSecond = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountMoved, 'zzBankAttachAi après le changement', '2026-06-19');
+			$eCashflowFarFirst = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountFar, 'zzBankAttachAi changement et cinq jours', '2026-07-20');
+			$eCashflowFarSecond = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountFar, 'zzBankAttachAi changement et cinq jours bis', '2026-07-29');
+
+			$eImport = $this->import([
+				$this->sale('T1', '20260519', $amountLate),
+				$this->sale('T2', '20260520', $amountLate),
+				$this->sale('T3', '20260615', $amountMoved, '51230000'),
+				$this->sale('T4', '20260616', $amountMoved),
+				$this->sale('T5', '20260720', $amountFar, '51230000'),
+				$this->sale('T6', '20260724', $amountFar),
+			], FALSE);
+
+			$lines = fn(string ...$pieces): array => array_map(fn(string $piece) => $this->getBankLine($eImport, $piece)['id'], $pieces);
+
+			$this->assertEquals($lines('T1', 'T2'), $this->getChoices($eFinancialYear, $eCashflowLateFirst), $label.' : une banque, chaque ligne au lendemain, la première opération se tranche');
+			$this->assertEquals($lines('T1', 'T2'), $this->getChoices($eFinancialYear, $eCashflowLateSecond), $label.' : la seconde aussi');
+			$this->assertEquals($lines('T3', 'T4'), $this->getChoices($eFinancialYear, $eCashflowMovedFirst), $label.' : le compte a changé entre les deux, la première se tranche');
+			$this->assertEquals($lines('T3', 'T4'), $this->getChoices($eFinancialYear, $eCashflowMovedSecond), $label.' : la seconde aussi');
+			$this->assertEquals($lines('T5', 'T6'), $this->getChoices($eFinancialYear, $eCashflowFarFirst), $label.' : la ligne au 512 est la seule que la seconde peut prendre, la première se tranche');
+			$this->assertFalse(isset(\bank\FecAttachLib::match($eFinancialYear)['matched'][$eCashflowFarSecond['id']]), $label.' : et la seconde attend ce choix');
+
+		});
+
+	}
+
+	/**
+	 * Une ligne au numéro d'une banque désactivée, plus proche d'une opération de la banque active que de celle de cette
+	 * banque : le compte désigne l'une, la date l'autre, et la structure tranche. Le même jour, ou quand l'autre opération
+	 * a sa propre ligne, le compte suffit. Une opération dont le relevé attend son compte ne dispute aucune ligne.
+	 */
+	public function testAccountAgainstDateIsLeftToTheStructure(): void {
+
+		$eBankAccount = $this->createOtherBankAccount('5121');
+
+		$this->eachAccountingType(function(string $label) use($eBankAccount) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$this->setBankStatus($eBankAccount, \bank\BankAccount::INACTIVE);
+
+			$amount = $this->amount(62);
+			$amountSameDay = $this->amount(67);
+			$amountOwnLine = $this->amount(68);
+			$amountWithoutBank = $this->amount(69);
+
+			$eCashflow = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi active, jour même', '2026-11-20');
+			$eCashflowInactive = $this->createCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi désactivée, deux jours', '2026-11-22', $eBankAccount);
+			$eCashflowSameDay = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountSameDay, 'zzBankAttachAi active, même écart', '2026-11-21');
+			$eCashflowSameDayInactive = $this->createCashflow(\bank\Cashflow::CREDIT, $amountSameDay, 'zzBankAttachAi désactivée, même écart', '2026-11-21', $eBankAccount);
+			$eCashflowOwnLine = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountOwnLine, 'zzBankAttachAi active, sa propre ligne', '2026-11-20');
+			$eCashflowOwnLineInactive = $this->createCashflow(\bank\Cashflow::CREDIT, $amountOwnLine, 'zzBankAttachAi désactivée, sa ligne à deux jours', '2026-11-22', $eBankAccount);
+			$eCashflowWithoutBank = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountWithoutBank, 'zzBankAttachAi relevé sans compte, jour même', '2026-11-10');
+			$eCashflowLater = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amountWithoutBank, 'zzBankAttachAi au 512, cinq jours', '2026-11-15');
+
+			// Sans CashflowLib : seul le compte manque, comme à l'opération d'un relevé dont le compte n'est pas choisi
+			\bank\Cashflow::model()
+				->whereId($eCashflowWithoutBank)
+				->update(['account' => NULL]);
+
+			$eImport = $this->import([
+				$this->sale('S1', '20261120', $amount, '51210000'),
+				$this->sale('S2', '20261121', $amountSameDay, '51210000'),
+				$this->sale('S3', '20261120', $amountOwnLine, '51210000'),
+				$this->sale('S4', '20261121', $amountOwnLine),
+				$this->sale('S5', '20261110', $amountWithoutBank),
+			], FALSE);
+
+			$matched = \bank\FecAttachLib::match($eFinancialYear)['matched'];
+
+			$this->assertEquals([$this->getBankLine($eImport, 'S1')['id']], $this->getChoices($eFinancialYear, $eCashflowInactive), $label.' : la ligne au 5121 est plus proche de l\'opération de la banque active');
+			$this->assertFalse(isset($matched[$eCashflow['id']]), $label.' : que rien ne rapproche d\'office');
+			$this->assertFalse(isset($matched[$eCashflowWithoutBank['id']]), $label.' : une opération dont le relevé attend son compte n\'est pas rapprochée');
+
+			$this->assertTwins($matched, $eImport, ['S2' => $eCashflowSameDayInactive], $label.', au même écart');
+			$this->assertFalse(isset($matched[$eCashflowSameDay['id']]), $label.' : au même écart, l\'opération de la banque active attend');
+			$this->assertTwins($matched, $eImport, ['S3' => $eCashflowOwnLineInactive, 'S4' => $eCashflowOwnLine], $label.', l\'autre opération a sa ligne');
+			$this->assertTwins($matched, $eImport, ['S5' => $eCashflowLater], $label.', la ligne revient à l\'opération dont la banque est connue');
+
+		});
+
+	}
+
+	/**
+	 * Une seule banque, et une opération plus proche de la ligne d'une autre : elle hésite entre deux lignes plus proches
+	 * encore. Le compte ne dit rien de plus de l'une que de l'autre, donc la date ne contredit rien.
+	 */
+	public function testCloserOperationOfTheSameBankContestsNothing(): void {
+
+		$this->eachAccountingType(function(string $label) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$amount = $this->amount(70);
+
+			$eCashflowTie = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi deux lignes le jour même', '2026-11-10');
+			$eCashflowSure = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi trois jours', '2026-11-15');
+
+			$eImport = $this->import([
+				$this->sale('U1', '20261110', $amount),
+				$this->sale('U2', '20261110', $amount),
+				$this->sale('U3', '20261112', $amount),
+			], FALSE);
+
+			$lines = [$this->getBankLine($eImport, 'U1')['id'], $this->getBankLine($eImport, 'U2')['id']];
+			sort($lines);
+
+			$this->assertTwins(\bank\FecAttachLib::match($eFinancialYear)['matched'], $eImport, ['U3' => $eCashflowSure], $label.', la ligne du 12');
+			$this->assertEquals($lines, $this->getChoices($eFinancialYear, $eCashflowTie), $label.' : les deux lignes du 10 restent à trancher, sans celle du 12');
+
+		});
+
+	}
+
+	/**
+	 * Trois opérations, deux lignes au 512 et une au 5123 du jour de la première. Donner à la deuxième la ligne que la
+	 * première pouvait prendre rapproche la première de celle du 5123 : cette ligne figure donc parmi ses choix.
+	 */
+	public function testAttachTieNeighbourOnAFreeAccount(): void {
+
+		$this->eachAccountingType(function(string $label) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$amount = $this->amount(63);
+
+			$eCashflowFirst = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi chaîne 01', '2026-12-01');
+			$eCashflowMiddle = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi chaîne 07', '2026-12-07');
+			$this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi chaîne 13', '2026-12-13');
+
+			$eImport = $this->import([
+				$this->sale('U1', '20261204', $amount),
+				$this->sale('U2', '20261210', $amount),
+				$this->sale('U3', '20261201', $amount, '51230000'),
+			], FALSE);
+
+			$this->assertEquals([$this->getBankLine($eImport, 'U1')['id'], $this->getBankLine($eImport, 'U3')['id']], $this->getChoices($eFinancialYear, $eCashflowFirst), $label.' : la ligne au 5123 est proposée à la première');
+
+			$fw = new \FailWatch();
+
+			ImportLib::attachTie($this->eStructure, $eImport, $eCashflowMiddle['id'], $this->getBankLine($eImport, 'U1')['id']);
+
+			$this->assertTrue($fw->ok(), $label.' : accepté ('.$fw.')');
+			$this->assertEquals([$this->getBankLine($eImport, 'U3')['hash']], $this->getLinkedHashes($eCashflowFirst), $label.' : et c\'est elle qu\'elle prend');
+
+		});
+
+	}
+
+	/**
+	 * Une pièce à plusieurs lignes 512 est retenue par sa seule ligne au compte d'une banque de la structure, un compte de
+	 * transit à côté d'elle étant laissé. Entre deux banques, aucune des deux n'est désignée. Une banque désactivée
+	 * compte encore parmi elles.
+	 */
+	public function testPieceWithSeveralBankLines(): void {
+
+		// La banque du décor, au 512, en plus de celle au 5121
+		$this->getBankAccount();
+
+		$eBankAccount = $this->createOtherBankAccount('5121');
+
+		$this->eachAccountingType(function(string $label) use($eBankAccount) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$this->setBankStatus($eBankAccount, \bank\BankAccount::ACTIVE);
+
+			$amountTransit = $this->amount(53);
+			$amountTransfer = $this->amount(54);
+
+			$eCashflowTransit = $this->createCashflow(\bank\Cashflow::CREDIT, $amountTransit, 'zzBankAttachAi transit', '2026-10-05', $eBankAccount);
+			$eCashflowTransfer = $this->createCashflow(\bank\Cashflow::CREDIT, $amountTransfer, 'zzBankAttachAi virement reçu', '2026-10-06', $eBankAccount);
+			$eCashflowSent = $this->createBankCashflow(\bank\Cashflow::DEBIT, -$amountTransfer, 'zzBankAttachAi virement envoyé', '2026-10-06');
+
+			$eImport = $this->import([
+				$this->transfer('T1', '20261005', $amountTransit, '51210000', '51290000'),
+				$this->transfer('T2', '20261006', $amountTransfer, '51210000', '51200000'),
+			], FALSE);
+
+			$eOperationTransit = \journal\Operation::model()
+				->select(['id'])
+				->whereImport($eImport)
+				->whereDocument('T1')
+				->whereAccountLabel('51210000')
+				->get();
+
+			foreach([\bank\BankAccount::ACTIVE, \bank\BankAccount::INACTIVE] as $status) {
+
+				$this->setBankStatus($eBankAccount, $status);
+
+				$matched = \bank\FecAttachLib::match($eFinancialYear)['matched'];
+
+				$this->assertEquals($eOperationTransit['id'], $this->getMatchedLine($matched, $eCashflowTransit), $label.', '.$status.' : la ligne de la banque, à côté du compte de transit');
+				$this->assertFalse(isset($matched[$eCashflowTransfer['id']]), $label.', '.$status.' : le virement entre les deux banques, à l\'arrivée');
+				$this->assertFalse(isset($matched[$eCashflowSent['id']]), $label.', '.$status.' : le même, au départ');
+
+			}
+
+		});
+
+	}
+
+	/** Deux banques au même numéro : la ligne du fichier est celle de l'une comme de l'autre. */
+	public function testBanksOnTheSameAccount(): void {
+
+		$eBankAccount = $this->createOtherBankAccount('51200000');
+
+		$this->eachAccountingType(function(string $label) use($eBankAccount) {
+
+			$eFinancialYear = $this->financialYearByYear('2026');
+
+			if($eFinancialYear->isCashReceipts()) {
+				return;
+			}
+
+			$amount = $this->amount(51);
+			$amountOther = $this->amount(52);
+
+			$eCashflow = $this->createBankCashflow(\bank\Cashflow::CREDIT, $amount, 'zzBankAttachAi au 512', '2026-09-04');
+			$eCashflowOther = $this->createCashflow(\bank\Cashflow::CREDIT, $amountOther, 'zzBankAttachAi au 51200000', '2026-09-04', $eBankAccount);
+
+			$eImport = $this->import([
+				$this->sale('M1', '20260904', $amount),
+				$this->sale('M2', '20260904', $amountOther),
+			], FALSE);
+
+			$matched = \bank\FecAttachLib::match($eFinancialYear)['matched'];
+
+			$this->assertEquals($this->getBankLine($eImport, 'M1')['id'], $this->getMatchedLine($matched, $eCashflow), $label.' : la première banque');
+			$this->assertEquals($this->getBankLine($eImport, 'M2')['id'], $this->getMatchedLine($matched, $eCashflowOther), $label.' : la seconde');
+
+		});
+
+	}
+
+	/** @param array<string, \bank\Cashflow> $cashflows l'opération attendue, par pièce */
+	private function assertTwins(array $matched, Import $eImport, array $cashflows, string $label): void {
+
+		foreach($cashflows as $piece => $eCashflow) {
+
+			$this->assertEquals($this->getBankLine($eImport, $piece)['id'], $this->getMatchedLine($matched, $eCashflow), $label.' : '.$piece.', chaque jumelle à la ligne de sa banque');
+			$this->assertEquals(FALSE, isset($matched[$eCashflow['id']]) ? $matched[$eCashflow['id']]['tie'] : NULL, $label.' : '.$piece.', sans égalité');
+
+		}
+
+	}
+
+	/** La ligne que le rapprochement prend pour l'opération, NULL quand il n'en prend aucune. */
+	private function getMatchedLine(array $matched, \bank\Cashflow $eCashflow): ?int {
+		return isset($matched[$eCashflow['id']]) ? $matched[$eCashflow['id']]['eOperation']['id'] : NULL;
+	}
+
+	private function createOtherBankAccount(?string $accountNumber): \bank\BankAccount {
+
+		$eBankAccount = new \bank\BankAccount([
+			'description' => 'zzBankAttachAi banque '.($accountNumber ?? 'sans numéro'),
+			'accountNumber' => $accountNumber ?? '5129',
+		]);
+
+		\bank\BankAccountLib::create($eBankAccount);
+
+		if($accountNumber === NULL) {
+
+			// Sans BankAccountLib, qui numérote toute banque neuve : celle d'avant la numérotation peut n'avoir aucun numéro
+			\bank\BankAccount::model()
+				->whereId($eBankAccount)
+				->update(['accountNumber' => NULL]);
+
+		}
+
+		return $eBankAccount;
+
+	}
+
+	private function setBankStatus(\bank\BankAccount $eBankAccount, string $status): void {
+
+		// Sans BankAccountLib : seul le statut compte ici, pas ce que la désactivation contrôle ou referme
+		\bank\BankAccount::model()
+			->whereId($eBankAccount)
+			->update(['status' => $status]);
+
+	}
+
 	/** Les lignes entre lesquelles l'opération se tranche, par id croissant. */
 	private function getChoices(FinancialYear $eFinancialYear, \bank\Cashflow $eCashflow): array {
 
@@ -1722,15 +2336,28 @@ class ImportBankAttachTest extends \bank\BankFixtureTest {
 		return round($base * 100 + $this->round + 0.25, 2);
 	}
 
-	/** Une vente encaissée : la ligne 512 au débit, le produit au crédit. */
-	private function sale(string $piece, string $date, float $amount): array {
+	/** Une vente encaissée : la ligne de banque au débit, le produit au crédit. */
+	private function sale(string $piece, string $date, float $amount, string $bankAccount = '51200000'): array {
 
 		$value = number_format($amount, 2, ',', '');
 		$number = ++$this->entry;
 
 		return [
-			'VEN|Ventes|'.$number.'|'.$date.'|51200000|Banque|||'.$piece.'|'.$date.'|zzBankAttachAi encaissement '.$piece.'|'.$value.'|0,00',
+			'VEN|Ventes|'.$number.'|'.$date.'|'.$bankAccount.'|Banque|||'.$piece.'|'.$date.'|zzBankAttachAi encaissement '.$piece.'|'.$value.'|0,00',
 			'VEN|Ventes|'.$number.'|'.$date.'|70100000|Ventes|||'.$piece.'|'.$date.'|zzBankAttachAi vente '.$piece.'|0,00|'.$value,
+		];
+
+	}
+
+	/** Un virement d'un compte de banque à un autre. */
+	private function transfer(string $piece, string $date, float $amount, string $debited, string $credited): array {
+
+		$value = number_format($amount, 2, ',', '');
+		$number = ++$this->entry;
+
+		return [
+			'OD|Opérations diverses|'.$number.'|'.$date.'|'.$debited.'|Banque|||'.$piece.'|'.$date.'|zzBankAttachAi virement '.$piece.'|'.$value.'|0,00',
+			'OD|Opérations diverses|'.$number.'|'.$date.'|'.$credited.'|Banque|||'.$piece.'|'.$date.'|zzBankAttachAi virement '.$piece.'|0,00|'.$value,
 		];
 
 	}

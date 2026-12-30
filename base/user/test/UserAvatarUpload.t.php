@@ -421,7 +421,7 @@ class UserAvatarUploadTest extends \dev\TransactionTest {
 		[$cUserAvatarUpload] = UserAvatarUploadLib::getUnsmoothed([$eUser['id']]);
 		$this->assertFalse($cUserAvatarUpload->offsetExists($eUserAvatarUpload['id']), 'envoi repris encore relevé pour la reprise');
 
-		// Une écriture qui lève au milieu de la reprise : la transaction se referme à son étage, sans emporter celle du test,
+		// Une écriture qui lève au milieu de la reprise : la transaction se referme à son étage, sans vider la pile,
 		// et l'envoi cite toujours un fichier présent et actif
 		file_put_contents($pathSmoothed, substr($bufferBaked, 0, $vertices * 6).str_repeat("\0", $vertices * 3));
 
@@ -497,6 +497,57 @@ class UserAvatarUploadTest extends \dev\TransactionTest {
 		$this->assertFalse(UserAvatarUploadLib::isOpenByStructures(new \Collection()), 'envoi ouvert à un compte sans structure');
 
 		UserSetting::$avatarUpload = $enabled;
+
+	}
+
+	/**
+	 * Le stockage écrit le fichier avant la fin de la transaction : une erreur survenue ensuite retire la ligne `media`,
+	 * et le fichier que plus rien ne citerait part avec elle.
+	 */
+	public function testAFailedUploadLeavesNoFile(): void {
+
+		$eUser = $this->getUser();
+
+		$eUserAvatarUpload = new UserAvatarUpload(['user' => $eUser]);
+		$eUserAvatarUpload->build(UserAvatarUploadLib::getPropertiesCreate(), ['file' => $this->write($this->getGlb()), 'commitment' => '1']);
+
+		$driver = new class extends \storage\DriverLib {
+
+			public static ?string $file = NULL;
+			public static bool $isWritten = FALSE;
+
+			public static function sendBinary(string $data, string $path): void {
+
+				parent::sendBinary($data, $path);
+
+				self::$file = self::getFileName($path);
+				self::$isWritten = is_file(self::$file);
+
+				throw new \Exception('envoi interrompu');
+
+			}
+
+		};
+
+		$driverInitial = \media\MediaSetting::$mediaDriver;
+		\media\MediaSetting::$mediaDriver = $driver;
+
+		$message = '';
+
+		try {
+			UserAvatarUploadLib::create($eUserAvatarUpload);
+		} catch(\Exception $exception) {
+			$message = $exception->getMessage();
+		} finally {
+			\media\MediaSetting::$mediaDriver = $driverInitial;
+		}
+
+		$this->files[] = $driver::$file;
+
+		$this->assertEquals('envoi interrompu', $message, 'l\'erreur d\'origine remonte à qui téléverse');
+		$this->assertTrue($driver::$isWritten, 'le modèle était écrit sur le disque');
+		$this->assertFalse(is_file($driver::$file), 'il n\'y reste pas');
+		$this->assertFalse(UserAvatarUpload::model()->inTransaction(), 'aucune transaction ne reste ouverte');
 
 	}
 

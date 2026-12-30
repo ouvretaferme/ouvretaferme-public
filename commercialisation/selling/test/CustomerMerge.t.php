@@ -47,15 +47,48 @@ class CustomerMergeTest extends \Test {
 		Customer::model()->rollBack();
 	}
 
-	/** UNIQUE(structure, user) : un compte déjà porté par une fiche de la structure ne sert à rien ici. */
-	protected function getFreeUsers(int $number): array {
+	/** Un compte fictif, qu'aucune fiche de la structure ne porte (UNIQUE(structure, user)). */
+	protected function createUser(): \user\User {
 
-		return \user\User::model()
-			->select(['id'])
-			->join(Customer::model(), 'm1.id = m2.user AND m2.structure = '.$this->eStructure['id'], 'LEFT')
-			->where('m2.id IS NULL')
-			->where('m1.status = '.\user\User::model()->format(\user\User::ACTIVE))
-			->getColumn('id', 0, $number);
+		$eUser = new \user\User([
+			'firstName' => 'zzTest',
+			'lastName' => 'Fusion',
+			'email' => 'zztest.fusion-'.uniqid().'@example.org',
+			'visibility' => \user\User::PRIVATE,
+			'roleCustomer' => TRUE,
+			'roleProducer' => FALSE,
+			'roleConsultant' => FALSE,
+			'roleTeacher' => FALSE
+		]);
+
+		// Sans `build()`, qui vérifierait ce qu'un formulaire d'inscription poste : le test veut exactement ces valeurs
+		\user\UserLib::create($eUser);
+
+		return $eUser;
+
+	}
+
+	/** Une vente livrée du client, sans article : seul son client est éprouvé. */
+	protected function createSale(Customer $eCustomer): Sale {
+
+		$eSale = new Sale([
+			'structure' => $this->eStructure,
+			'profile' => Sale::SALE,
+			'customer' => $eCustomer,
+			'type' => $eCustomer['type'],
+			'taxes' => Sale::INCLUDING,
+			'hasVat' => TRUE,
+			'vatApplication' => Sale::NORMAL,
+			'preparationStatus' => Sale::DELIVERED,
+			'deliveredAt' => \Clock::date(),
+			'shop' => new \shop\Shop(),
+			'shopDate' => new \shop\Date(),
+		]);
+
+		// Sans `build()`, qui jugerait la saisie du formulaire de vente, que le test fixe à des valeurs valides
+		SaleLib::create($eSale);
+
+		return $eSale;
 
 	}
 
@@ -138,8 +171,19 @@ class CustomerMergeTest extends \Test {
 
 		$eCustomerKept = $this->createCustomer(['discount' => 25]);
 		$eCustomerMerged = $this->createCustomer();
+		$eCustomerOther = $this->createCustomer();
+
+		$eSaleKept = $this->createSale($eCustomerKept);
+		$eSaleMerged = $this->createSale($eCustomerMerged);
+		$eSaleOther = $this->createSale($eCustomerOther);
 
 		CustomerMergeLib::merge($eCustomerKept, $eCustomerMerged);
+
+		$getCustomer = fn(Sale $eSale) => Sale::model()->whereId($eSale)->getValue('customer')['id'];
+
+		$this->assertEquals($eCustomerKept['id'], $getCustomer($eSaleMerged), 'la vente de la fiche absorbée passe à la fiche conservée');
+		$this->assertEquals($eCustomerKept['id'], $getCustomer($eSaleKept), 'la fiche conservée garde la sienne');
+		$this->assertEquals($eCustomerOther['id'], $getCustomer($eSaleOther), 'la vente d\'un autre client ne bouge pas');
 
 		$eCustomerMergedAfter = Customer::model()
 			->select(['id', 'status', 'mergedTo', 'mergedAt'])
@@ -183,6 +227,35 @@ class CustomerMergeTest extends \Test {
 
 	}
 
+	/** La fiche d'une autre structure ne se cherche pas comme doublon, et ne s'absorbe pas. */
+	public function testMergeRefusesAnotherStructure(): void {
+
+		$eStructureOther = \structure\StructureLib::getById(\structure\FixtureLib::F2);
+
+		if($this->assertDecorPresent($eStructureOther->notEmpty(), 'la structure F2 du décor') === FALSE) {
+			return;
+		}
+
+		$eCustomerKept = $this->createCustomer();
+		$eCustomerOwn = $this->createCustomer();
+		$eCustomerForeign = $this->createCustomer(['structure' => $eStructureOther]);
+
+		$this->assertEquals([$eCustomerOwn['id']], CustomerMergeLib::getFromChoice($eCustomerKept, $eCustomerOwn['id'])->getIds(), 'témoin : une fiche de la structure se choisit');
+		$this->assertEquals([], CustomerMergeLib::getFromChoice($eCustomerKept, $eCustomerForeign['id'])->getIds(), 'pas celle d\'une autre structure');
+
+		$fw = new \FailWatch();
+
+		CustomerMergeLib::merge($eCustomerKept, $eCustomerForeign);
+
+		$this->assertTrue($fw->has('Customer::merge.structure'), json_encode($fw->get()));
+
+		$eCustomerForeignAfter = $this->reload($eCustomerForeign);
+
+		$this->assertEquals(Customer::ACTIVE, $eCustomerForeignAfter['status'], 'la fiche étrangère reste active');
+		$this->assertTrue($eCustomerForeignAfter['mergedTo']->empty(), 'et ne renvoie vers personne');
+
+	}
+
 	public function testMergeRefusesSelf(): void {
 
 		$eCustomer = $this->createCustomer();
@@ -201,15 +274,8 @@ class CustomerMergeTest extends \Test {
 	 */
 	public function testMergeRefusesTwoUsers(): void {
 
-		$users = $this->getFreeUsers(2);
-
-		if(count($users) < 2) {
-			$this->assertTrue(TRUE, 'moins de deux comptes libres en base, cas non éprouvable');
-			return;
-		}
-
-		$eCustomerKept = $this->createCustomer(['user' => new \user\User(['id' => $users[0]])]);
-		$eCustomerMerged = $this->createCustomer(['user' => new \user\User(['id' => $users[1]])]);
+		$eCustomerKept = $this->createCustomer(['user' => $this->createUser()]);
+		$eCustomerMerged = $this->createCustomer(['user' => $this->createUser()]);
 
 		$this->assertFalse($eCustomerKept->acceptMergeUser($eCustomerMerged), 'deux comptes distincts sont refusés');
 
@@ -231,14 +297,7 @@ class CustomerMergeTest extends \Test {
 	/** Le compte se déplace quand la fiche conservée n'en a pas : c'est le cas de la planche. */
 	public function testMergeMovesUser(): void {
 
-		$users = $this->getFreeUsers(1);
-
-		if($users === []) {
-			$this->assertTrue(TRUE, 'aucun compte libre en base, cas non éprouvable');
-			return;
-		}
-
-		$eUser = new \user\User(['id' => $users[0]]);
+		$eUser = $this->createUser();
 
 		$eCustomerKept = $this->createCustomer();
 		$eCustomerMerged = $this->createCustomer(['user' => $eUser]);
@@ -588,7 +647,7 @@ class CustomerMergeTest extends \Test {
 	 */
 	public function testMergeTakesVatNumberOfAnotherUnionCountry(): void {
 
-		$eCountryGermany = \user\CountryLib::getById(57);
+		$eCountryGermany = \user\CountryLib::getByCode('DE');
 
 		$eCustomerKept = $this->createCustomer([
 			'type' => Customer::PRO,
@@ -622,8 +681,7 @@ class CustomerMergeTest extends \Test {
 	}
 
 	/**
-	 * L'adresse prise sur la fiche absorbée. `\user\User::propertyAddress()` exige les quatre
-	 * lignes ensemble : un choix ligne à ligne lèverait « Invalid address build ».
+	 * L'adresse prise sur la fiche absorbée vient avec ses quatre lignes : un choix ligne à ligne mêlerait deux lieux.
 	 */
 	public function testMergeTakesAddress(): void {
 

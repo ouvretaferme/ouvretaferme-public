@@ -12,18 +12,6 @@ class RoleApiTest extends \dev\ApiTest {
 		return new RoleModel();
 	}
 
-	/**
-	 * La transaction est annulée à chaque test, mais pas le cache Redis : un test qui relit la liste
-	 * après une écriture y laisserait sinon un rôle qui n'existe plus en base.
-	 */
-	public function tearDown(): void {
-
-		parent::tearDown();
-
-		RoleLib::deleteCache($this->eStructure);
-
-	}
-
 	/** Un nom libre, la clé (structure, name) étant unique. */
 	protected function getFreeName(): string {
 
@@ -302,11 +290,13 @@ class RoleApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $update['status']);
 		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT role/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'role/{id}', get: ['id' => $eRole['id']]);
 
 		$this->assertEquals(412, $delete['status']);
 		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE role/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -411,7 +401,6 @@ class RoleApiTest extends \dev\ApiTest {
 
 		$eRole = $this->getWritableRole();
 		$key = 'roles-v3-'.$this->eStructure['id'];
-		$prefix = 'structure-role-api-'.getmypid().':';
 
 		$client = new class extends \Redis {
 
@@ -440,8 +429,6 @@ class RoleApiTest extends \dev\ApiTest {
 			->whereStructure($this->eStructure)
 			->getCollection(index: 'id');
 
-		\RedisCache::setPrefix($prefix);
-
 		$clients = new \ReflectionProperty(\RedisCache::class, 'clients');
 
 		try {
@@ -468,15 +455,7 @@ class RoleApiTest extends \dev\ApiTest {
 			$this->assertFalse(\Cache::redis()->exists($key), 'une lecture dans une transaction ne remplit pas le cache');
 
 		} finally {
-
-			\RedisCache::setPrefix('');
-
-			$keys = \Cache::redis()->getClient()->keys($prefix.'*');
-
-			if($keys !== []) {
-				\Cache::redis()->getClient()->del(...$keys);
-			}
-
+			\RedisCache::closeClients();
 		}
 
 	}

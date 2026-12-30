@@ -5,7 +5,8 @@ namespace cash;
  * Le mois vers lequel mène le bouton « Aller au prochain mois à valider » de la carte « Tout est
  * validé » (`CashLib::getMonthNext()`) : le premier mois après la date validée qui a quelque chose à valider, un
  * brouillon ou une opération à importer, s'il est dans la vie du cahier et n'est pas le mois affiché. Un mois fini et
- * vide n'est à valider que quand la clôture d'un exercice attend le cahier (décidé le 2026-12-07).
+ * vide n'est à valider que quand la clôture d'un exercice attend le cahier (décidé le 2026-12-07) ; un mois fini dont
+ * les opérations sont toutes validées l'est tant que la date validée ne couvre pas sa fin (demandé le 2026-12-19).
  *
  * Les mois sont écrits à la main, à la forme que rend `CashLib::getMonthsByRegister()` (indexée par mois
  * `AAAA-MM`) : aucune base.
@@ -25,6 +26,7 @@ class CashMonthNextTest extends \Test {
 		foreach($months as $month) {
 			$monthsData[$month] = [
 				'month' => $month,
+				'count' => in_array($month, $empty, TRUE) ? 0 : 1,
 				'draft' => in_array($month, $empty, TRUE) ? 0 : 1,
 				'import' => in_array($month, $import, TRUE) ? 1 : 0,
 				'isClosable' => in_array($month, $running, TRUE) === FALSE,
@@ -35,8 +37,8 @@ class CashMonthNextTest extends \Test {
 
 	}
 
-	private function getRegister(?string $closedAt): Register {
-		return new Register(['closedAt' => $closedAt]);
+	private function getRegister(?string $closedAt, ?string $importBehindFrom = NULL): Register {
+		return new Register(['closedAt' => $closedAt, 'importBehindFrom' => $importBehindFrom]);
 	}
 
 	public function testAMonthEndLeadsToTheNextMonth(): void {
@@ -86,6 +88,23 @@ class CashMonthNextTest extends \Test {
 
 		$this->assertEquals('2026-11', CashLib::getMonthNext($this->getRegister('2026-09-30'), $monthsData, '2026-09', FALSE, NULL), 'un octobre fini sans opération n\'a rien à valider : le bouton mène à novembre');
 		$this->assertEquals(NULL, CashLib::getMonthNext($this->getRegister('2026-09-30'), $monthsData, '2026-11', FALSE, NULL), 'vu de novembre, le mois à valider est déjà affiché');
+
+	}
+
+	/**
+	 * Un mois fini dont toutes les opérations sont validées, la date validée arrêtée avant sa fin, reste à valider
+	 * (demandé le 2026-12-19) : sa validation le coche dans la frise.
+	 */
+	public function testAFinishedMonthWithValidatedOperationsIsToValidate(): void {
+
+		$monthsData = $this->getMonths(['2026-10', '2026-11', '2026-12'], running: ['2026-12']);
+		$monthsData['2026-11']['draft'] = 0;
+
+		$this->assertEquals('2026-11', CashLib::getMonthNext($this->getRegister('2026-11-22'), $monthsData, '2026-12', FALSE, NULL), 'novembre, validé jusqu\'au 22, mène à lui depuis décembre');
+		$this->assertEquals(NULL, CashLib::getMonthNext($this->getRegister('2026-11-22'), $monthsData, '2026-11', FALSE, NULL), 'vu de novembre, le mois à valider est déjà affiché');
+		$this->assertEquals(NULL, CashLib::getMonthNext($this->getRegister('2026-11-30'), $monthsData, '2026-10', FALSE, NULL), 'novembre validé jusqu\'à sa fin n\'a plus rien à valider, décembre n\'est pas fini');
+		$this->assertEquals(NULL, CashLib::getMonthNext($this->getRegister('2026-11-22', '2026-11-23'), $monthsData, '2026-12', FALSE, NULL), 'l\'import du partenaire arrêté au 23 ne mène pas à novembre');
+		$this->assertEquals('2026-11', CashLib::getMonthNext($this->getRegister('2026-11-22', '2026-12-01'), $monthsData, '2026-12', FALSE, NULL), 'un import qui dépasse sa fin y mène');
 
 	}
 

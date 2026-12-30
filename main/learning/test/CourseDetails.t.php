@@ -60,7 +60,7 @@ class CourseDetailsTest extends LearningFixtureTest {
 
 		}
 
-		$this->assertEquals(s("La fiche technique a bien été enregistrée."), AlertUi::getSuccess('Course::detailsUpdated'), 'le succès a son message');
+		$this->assertEquals(s("La fiche technique est enregistrée."), AlertUi::getSuccess('Course::detailsUpdated'), 'le succès a son message');
 
 		// Une liste dont on a retiré chaque ligne ne poste rien.
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateDetails', $this->details($eCourse, array_fill_keys(array_keys(self::DETAILS), ''))), 'le détail vidé s\'enregistre');

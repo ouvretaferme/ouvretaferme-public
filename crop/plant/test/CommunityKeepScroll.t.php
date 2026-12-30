@@ -25,7 +25,7 @@ class CommunityKeepScrollTest extends \Test {
 	 */
 	public function testFilterOptionsKeepScrollAndAddresses(): void {
 
-		$eStructure = new \structure\Structure(['id' => 77]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]);
 		$filters = $this->getFilters([]);
 
 		$html = new CommunityUi()->getFilters($eStructure, $filters, withActionAll: TRUE);
@@ -60,7 +60,7 @@ class CommunityKeepScrollTest extends \Test {
 	 */
 	public function testFilterOptionsOfAPlantHaveNoActionAll(): void {
 
-		$eStructure = new \structure\Structure(['id' => 77]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => 77]);
 
 		$filters = $this->getFilters([
 			'altitude' => '700-1000',

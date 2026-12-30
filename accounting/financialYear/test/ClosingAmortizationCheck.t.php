@@ -152,5 +152,58 @@ class ClosingAmortizationCheckTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * L'écart est calculé par classe du bien, et la carte nomme le compte où ses amortissements sont enregistrés. Les
+	 * cartes des valeurs d'acquisition et des subventions nomment le compte de la fiche.
+	 */
+	public function testTheCardNamesTheAccountOfTheEntries(): void {
+
+		$eFinancialYear = $this->eFinancialYear();
+
+		$this->createAsset();
+		$this->createAsset('21300000');
+		// Un terrain n'est pas amorti : il n'a d'écart que sur sa valeur
+		\asset\AssetFixtureTest::asset($eFinancialYear, ['accountNumber' => '211', 'accountLabel' => '21100000', 'value' => 7000.0, 'economicMode' => \asset\Asset::WITHOUT, 'economicDuration' => NULL, 'fiscalMode' => \asset\Asset::WITHOUT, 'fiscalDuration' => NULL]);
+
+		$checks = array_column(ClosingLib::getChecks($this->eStructure, $eFinancialYear, ClosingLib::getChecksData($this->eStructure, $eFinancialYear)), NULL, 'key');
+
+		$accounts = $this->readAccounts($checks['assetAmortization'], $eFinancialYear);
+
+		$this->assertEquals([], array_diff(['2813', '2815', '2818'], $accounts), 'les comptes d\'amortissement des trois classes');
+		$this->assertEquals([], array_filter($accounts, fn(string $account) => str_starts_with($account, '28') === FALSE or $account === '2811'), 'aucun compte de bien, ni d\'amortissement du terrain');
+
+		$accounts = $this->readAccounts($checks['assetBrut'], $eFinancialYear);
+
+		$this->assertEquals([], array_diff(['211', '213'], $accounts), 'la valeur d\'acquisition est au compte du bien');
+		$this->assertEquals([], array_filter($accounts, fn(string $account) => str_starts_with($account, '28')), 'et à aucun compte d\'amortissement');
+
+		$this->assertEquals(['131'], $this->readAccounts([
+			'key' => 'grantBrut',
+			'brutDiscrepancies' => ['131' => ['register' => 0.0, 'journal' => 12000.0, 'gap' => -12000.0]],
+		], $eFinancialYear), 'une subvention est au compte de sa fiche');
+
+	}
+
+	/** Les comptes que la carte nomme, chacun avec un lien vers son propre grand livre. */
+	private function readAccounts(array $check, FinancialYear $eFinancialYear): array {
+
+		$html = new \ReflectionMethod(FinancialYearUi::class, 'closeCheckDetail')->invoke(new FinancialYearUi(), $this->eStructure, $eFinancialYear, $check);
+		$document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$html.'</body></html>', LIBXML_NOERROR);
+
+		$accounts = [];
+
+		foreach($document->querySelectorAll('li a') as $link) {
+
+			parse_str((string)parse_url($link->getAttribute('href'), PHP_URL_QUERY), $query);
+			$this->assertEquals($link->textContent, $query['accountLabel'] ?? NULL, 'le lien mène au grand livre du compte nommé');
+
+			$accounts[] = $link->textContent;
+
+		}
+
+		return $accounts;
+
+	}
+
 }
 ?>

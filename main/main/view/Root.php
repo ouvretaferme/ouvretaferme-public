@@ -105,7 +105,7 @@ class RootTemplate extends SmartTemplate {
 		$success = GET('success');
 
 		if($success) {
-			$script .= 'Lime.Alert.showStaticSuccess("'.addcslashes(util\TextUi::success($success), '"').'");';
+			$script .= 'Lime.Alert.showStaticSuccess("'.addcslashes(util\TextUi::requestedSuccess($success), '"').'");';
 		}
 
 		$error = GET('error', '?string');
@@ -113,7 +113,7 @@ class RootTemplate extends SmartTemplate {
 		if($error) {
 
 			$options = $this->data->errorOptions ?? [];
-			$script .= 'Lime.Alert.showStaticError("'.addcslashes(util\TextUi::error($error, $options), '"').'");';
+			$script .= 'Lime.Alert.showStaticError("'.addcslashes(util\TextUi::requestedError($error, $options), '"').'");';
 
 		}
 
@@ -154,6 +154,14 @@ class RootTemplate extends SmartTemplate {
 		return $this->template;
 	}
 
+	/**
+	 * La couleur du menu, claire partout : le choix du compte (`User::nav`) ne vaut que dans ses fermes
+	 * (`StructureTemplate`).
+	 */
+	protected function getNavColor(): string {
+		return \user\User::LIGHT;
+	}
+
 	protected function buildHtml(string $stream): string {
 
 		\main\OutsideLib::close();
@@ -172,7 +180,7 @@ class RootTemplate extends SmartTemplate {
 			$h .= Asset::importHtml();
 		$h .= '</head>';
 
-		$h .= '<body data-template="'.$this->getTemplate().'" '.(OTF_DEMO ? 'data-demo' : '').' '.(($this->hasSandboxBand() or $observerBand !== '' or $this->hasDemoBand()) ? 'data-sandbox' : '').' '.($this->admin !== NULL ? 'data-admin' : '').' '.($this->data->eUserOnline->notEmpty() ? 'data-nav="'.$this->data->eUserOnline['nav'].'"' : '').'>';
+		$h .= '<body data-template="'.$this->getTemplate().'" data-ajax-failure="'.s("Votre action n'a peut-être pas abouti. Vérifiez si elle a été prise en compte avant de recommencer.").'" data-ajax-missing="'.s("Cet élément est introuvable. Il a peut-être été supprimé ou modifié entre-temps. Rechargez la page pour la voir à jour.").'" '.(OTF_DEMO ? 'data-demo' : '').' '.(($this->hasSandboxBand() or $observerBand !== '' or $this->hasDemoBand()) ? 'data-sandbox' : '').' '.($this->admin !== NULL ? 'data-admin' : '').' '.'data-nav="'.$this->getNavColor().'">';
 
 			$h .= $this->getSandboxBand();
 			$h .= $observerBand;
@@ -208,6 +216,7 @@ class RootTemplate extends SmartTemplate {
 		$t->copyInstructions($this);
 		
 		$t->qs('body')->setAttribute('data-template', $this->getTemplate());
+		$t->qs('body')->setAttribute('data-nav', $this->getNavColor());
 		$t->qs('title')->innerHtml(encode($this->title));
 		$t->qs('meta[name="description"]')->setAttribute('content', $this->metaDescription);
 		$t->qs('meta[property="og:title"]')->setAttribute('content', $ogTitle);
@@ -294,7 +303,7 @@ class RootTemplate extends SmartTemplate {
 
 	protected function getOg(): array {
 
-		$ogUrl = Lime::getUrl().LIME_REQUEST_PATH;
+		$ogUrl = self::getSharedUrl();
 		$ogSiteName = $this->og['siteName'] ?? \Lime::getName();
 		$ogImg = $this->og['image'] ?? NULL;
 
@@ -502,20 +511,24 @@ class RootTemplate extends SmartTemplate {
 
 							$h .= '</div>';
 
-							$h .= '<div>';
+							$linksNewsletter = self::getSitePageLinks(s("S'inscrire à l'infolettre"), 'newsletter');
+							$linksCommunity = self::getForumPageLinks(s("Aller à la communauté"), 'home');
 
-								$linksNewsletter = self::getSitePageLinks(s("S'inscrire à l'infolettre"), 'newsletter');
+							if($linksNewsletter !== [] or $linksCommunity !== []) {
 
-								if($linksNewsletter !== []) {
-									$h .= $this->getFooterBlocLinks(s("Infolettre"), $linksNewsletter);
-								}
+								$h .= '<div>';
 
-								$h .= $this->getFooterBlocLinks(s("Discord"), [
-									['title' => s("Salon de discussion"), 'href' => \main\MainSetting::URL_DISCORD_CHANNEL, 'target' => '_blank'],
-									['title' => s("Recevoir une invitation"), 'href' => \main\MainSetting::URL_DISCORD_INVITE, 'target' => '_blank'],
-								]);
+									if($linksNewsletter !== []) {
+										$h .= $this->getFooterBlocLinks(s("Infolettre"), $linksNewsletter);
+									}
 
-							$h .= '</div>';
+									if($linksCommunity !== []) {
+										$h .= $this->getFooterBlocLinks(s("Communauté"), $linksCommunity);
+									}
+
+								$h .= '</div>';
+
+							}
 
 							$h .= '<div>';
 
@@ -535,6 +548,18 @@ class RootTemplate extends SmartTemplate {
 		}
 
 		return $h;
+
+	}
+
+	/**
+	 * L'adresse à partager de la page affichée. Une page de réseau se partage à celle de son hôte, que celui du logiciel ne
+	 * sert pas : Messenger ouvre l'adresse que la page déclare, pas celle qu'on a collée.
+	 */
+	public static function getSharedUrl(?string $host = LIME_HOST): string {
+
+		$url = ($host === \structure\StructureSetting::communityDomain()) ? \structure\CommunityUi::domain() : Lime::getUrl();
+
+		return $url.LIME_REQUEST_PATH;
 
 	}
 
@@ -560,7 +585,8 @@ class RootTemplate extends SmartTemplate {
 	protected function getUserButton(string $position): string {
 
 		$h = '<a class="nav-user nav-item" data-dropdown="'.$position.'" data-dropdown-hover="true">';
-			$h .= \user\UserUi::getVignette($this->data->eUserOnline, '1.75rem').'  ';
+			// Le diamètre vaut aussi --nav-vignette-size (`template-structure.css`), dont dépend l'égalité des espaces de la barre
+			$h .= \user\UserUi::getVignette($this->data->eUserOnline, '1.75rem');
 			$h .= Asset::icon(match($position) {
 				'top' => 'chevron-up',
 				'bottom' => 'chevron-down',
@@ -627,10 +653,20 @@ class RootTemplate extends SmartTemplate {
 
 	}
 
+	/**
+	 * La classe qu'un gabarit ajoute au menu du compte, pour l'habiller une fois ouvert : `Lime.Dropdown` le déplace alors
+	 * dans le body, hors de la barre.
+	 */
+	protected function getUserMenuClass(): string {
+		return '';
+	}
+
 	protected function getUserMenu($data): string {
 
+		$class = $this->getUserMenuClass();
+
 		// Le menu ne porte aucune structure : on en change par le nom de la structure ouverte, ou par l'accueil.
-		$h = '<div class="dropdown-list">';
+		$h = '<div class="dropdown-list'.($class === '' ? '' : ' '.$class).'">';
 
 			$h .= '<div class="dropdown-title">'.$data->eUserOnline->getName().'</div>';
 
@@ -640,7 +676,9 @@ class RootTemplate extends SmartTemplate {
 
 				$h .= '<div class="dropdown-divider"></div>';
 
-				$h .= '<form method="post" action="'.Lime::getUrl().'/user/log:out">';
+				// L'adresse reste sur l'hôte de la page : une boutique ou la page d'un réseau qui posterait vers le site principal
+				// se verrait refuser l'écriture (`SessionLib::checkOrigin()`), et le compte resterait connecté
+				$h .= '<form method="post" action="/user/log:out">';
 					$h .= '<button type="submit" class="dropdown-item">'.Asset::icon('escape').'  '.s("Me déconnecter").'</button>';
 
 					if(Lime::getHost() === LIME_HOST) {
@@ -671,7 +709,8 @@ class RootTemplate extends SmartTemplate {
 					$this->hasLogoutGuard = TRUE;
 				}
 
-				if(\user\ConnectionLib::isSuper()) {
+				// Une installation n'a pas forcément les pages de l'administration du site
+				if(\user\ConnectionLib::isSuper() and \Package::getFileFromUri('user/admin/index', 'page') !== NULL) {
 					$h .= '<div class="dropdown-divider"></div>';
 					$h .= '<a href="'.Lime::getUrl().'/user/admin/" class="dropdown-item">'.\Asset::icon('server').' '.s("Administrer").'</a>';
 				}

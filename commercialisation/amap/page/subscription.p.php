@@ -49,6 +49,7 @@ $prepareForm = function($data, \amap\Contract $eContract, \selling\Customer $eCu
 	// contrat de l'adresse, et une seule lecture sert les deux.
 	\amap\SubscriptionLib::prepareCreateCollection(new Collection([$data->eSubscription]), $eContract['producer']['amap'], $cContractSubscribable);
 	\amap\SubscriptionLib::prepareStart($data->eSubscription, $eCustomer);
+	\amap\SubscriptionLib::prepareRefusing($data->eSubscription, $eCustomer);
 
 	// Celui qui inscrit choisit l'adhérent dans le formulaire, et c'est le POST qui le refuse : seul
 	// l'adhérent qui souscrit pour lui-même peut se voir dire, avant de remplir, ce qui lui manque.
@@ -66,25 +67,28 @@ $prepareForm = function($data, \amap\Contract $eContract, \selling\Customer $eCu
 	// commande qui serait refusée, et le minimum ne les compte pas.
 	[$data->cDistributionRemaining, $cDistributionOrderable] = \amap\SubscriptionLib::getDistributionsNew($data->eSubscription);
 
+	// Lu chez l'adhérent seul : celui qui inscrit n'a encore choisi personne, et c'est le POST qui refuse.
+	$data->isExhausted = $cDistributionOrderable->empty();
+
 	// Deux minimums et non un : celui du contrat, nul quand il n'en pose pas, que l'écran annonce ;
 	// et le plancher de l'engagement, qu'il refuse de franchir. Le second est ce que le POST pèse,
 	// et le geste doit refuser au même seuil pour ne pas mener à une impasse : tous deux se comptent
 	// donc sur les dates que le POST accepte. Sur une saison de paniers, le contrat pose un minimum de
 	// dates quand il limite les absences, et un maximum quand il en demande un minimum, que les
 	// distributions d'avant l'entrée couvrent en partie.
-	$absencesBefore = \amap\SubscriptionLib::getAbsencesBefore($data->eSubscription);
+	$absencesCovered = \amap\SubscriptionLib::getAbsencesCovered($data->eSubscription, $data->cDistributionRemaining, $cDistributionOrderable);
 
 	$data->minimumKept = \amap\SubscriptionLib::getDistributionsKeptMin($eContract, $cDistributionOrderable);
 
 	[$data->minimum, $data->maximum] = match($eContract['profile']) {
 		\amap\Contract::SEASON_BASKET => [
 			($eContract['absencesMax'] === NULL) ? NULL : $data->minimumKept,
-			($eContract['absencesMin'] === NULL) ? NULL : \amap\SubscriptionLib::getDistributionsKeptMax($eContract, $cDistributionOrderable, $absencesBefore)
+			($eContract['absencesMin'] === NULL) ? NULL : \amap\SubscriptionLib::getDistributionsKeptMax($eContract, $cDistributionOrderable, $absencesCovered)
 		],
 		\amap\Contract::ORDER_BY_DATE => [\amap\SubscriptionLib::getDistributionsMin($eContract, $cDistributionOrderable), NULL]
 	};
 
-	$data->cDistributionKept = \amap\SubscriptionLib::getKeptDefault($eContract, $cDistributionOrderable, $absencesBefore);
+	$data->cDistributionKept = \amap\SubscriptionLib::getKeptDefault($eContract, $cDistributionOrderable, $absencesCovered);
 
 	$data->cDistributionWithdrawn = \amap\ContractLib::getDistributionsWithdrawnByContract($eContract);
 
@@ -112,7 +116,7 @@ $prepareForm = function($data, \amap\Contract $eContract, \selling\Customer $eCu
 	// signature ne se pose plus sur une date passée son délai de prévenance, et la dernière date est
 	// celle qui ferme la dernière.
 	$absenceOpen = ($deliveryDates !== [] and \Clock::date() <= $eContract->getAbsenceDeadline($data->distributionsEndAt));
-	$data->eSubscription['datesCounter'] = \amap\SubscriptionLib::getDatesCounter($eContract, $data->cDistributionKept->count(), $data->cDistributionRemaining->count(), $data->minimum, $data->minimumKept, $data->maximum, $forOther, $absenceOpen);
+	$data->eSubscription['datesCounter'] = \amap\SubscriptionLib::getDatesCounter($eContract, $data->cDistributionKept->count(), $cDistributionOrderable->count(), $data->minimum, $data->minimumKept, $data->maximum, $forOther, $absenceOpen);
 
 	// La copie d'un contrat que l'adhérent avait signé s'ouvre remplie d'après la saison passée, avant
 	// le chiffrage qui lit la formule, les parts et la commande.
@@ -157,6 +161,43 @@ $prepareWallet = function(\amap\Subscription $eSubscription): void {
 
 };
 
+/**
+ * Ce que l'adhérent peut faire depuis sa fiche : demander un autre produit ou l'arrêt, inviter un second
+ * adhérent. La souscription se prépare une fois pour les deux demandes. L'arrêt se demande sur tout contrat,
+ * une commande par date comprise ; seul un panier de saison a une formule à changer.
+ */
+$prepareMemberActions = function($data, \amap\Subscription $eSubscription): void {
+
+	$eSubscriptionRequestChange = \amap\SubscriptionRequestLib::getNewChange($eSubscription, $data->cSubscriptionDistribution);
+
+	$data->eSubscriptionRequestStop = \amap\SubscriptionRequestLib::getNewStopByChange($eSubscriptionRequestChange);
+
+	$data->eSubscriptionRequest = ($eSubscription['contract']['profile'] === \amap\Contract::SEASON_BASKET)
+		? $eSubscriptionRequestChange
+		: new \amap\SubscriptionRequest();
+
+	$data->eSubscriptionInvitation = \amap\SubscriptionInvitationLib::getNew($eSubscription);
+
+};
+
+// Les conditions d'un contrat ont pu changer pendant la lecture : rien ne se signe, et la réponse montre le texte du
+// jour dans le formulaire (`SubscriptionUi::getConditionsChanged()`). La signature le rejuge sous son verrou.
+$checkConditions = function($data, \Collection $cContract, string $origin, bool $forOther): void {
+
+	$data->cContractChanged = \amap\SubscriptionLib::getConditionsChanged($cContract, $_POST);
+
+	if($data->cContractChanged->notEmpty()) {
+
+		$data->cContract = $cContract;
+		$data->origin = $origin;
+		$data->forOther = $forOther;
+
+		throw new ViewAction($data, ':conditionsChanged');
+
+	}
+
+};
+
 $prepareFigures = function($data, \amap\Subscription $eSubscription): void {
 
 	$data->cSubscriptionDistribution = \amap\SubscriptionDistributionLib::getBySubscription($eSubscription);
@@ -186,6 +227,10 @@ $prepareFigures = function($data, \amap\Subscription $eSubscription): void {
 	$eSubscription['absencesLeft'] = \amap\SubscriptionLib::getAbsencesLeft($eSubscription, $data->counts);
 	\amap\SubscriptionDistributionLib::fillGestures($eSubscription, $data->cSubscriptionDistribution);
 	$eSubscription['cSubscriptionDistributionMember'] = \amap\SubscriptionDistributionLib::getForMember($eSubscription, $data->cSubscriptionDistribution);
+	$eSubscription['calendar'] = \amap\SubscriptionDistributionLib::getCalendar($eSubscription['cSubscriptionDistributionMember']);
+
+	// Chaque date d'une alternance dit qui des deux la retire (`Subscription::getPickupCustomers()`).
+	\amap\SubscriptionDistributionLib::fillPickupDates(new Collection([$eSubscription['id'] => $eSubscription]));
 
 	// La grille rouverte d'une commande par date, à la place des jetons de dates d'une saison.
 	if($eSubscription['contract']['profile'] === \amap\Contract::ORDER_BY_DATE) {
@@ -199,7 +244,7 @@ $prepareFigures = function($data, \amap\Subscription $eSubscription): void {
 	$cSubscriptionPayment = \amap\SubscriptionPaymentLib::getBySubscription($eSubscription);
 	\amap\SubscriptionPaymentLib::fillAmountsBefore($eSubscription, $cSubscriptionPayment);
 
-	$data->cSubscriptionPayment = \amap\SubscriptionPaymentLib::findDue($cSubscriptionPayment);
+	$data->cSubscriptionPayment = \amap\SubscriptionPaymentLib::findShown($cSubscriptionPayment);
 
 	// Les moyens acceptés voyagent avec le contrat jusqu'au bloc du règlement de l'adhérent et
 	// jusqu'au document d'engagement, qui les nomment (D3).
@@ -210,6 +255,10 @@ $prepareFigures = function($data, \amap\Subscription $eSubscription): void {
 
 	$eSubscription['scheduled'] = \amap\SubscriptionPaymentLib::isScheduled($eSubscription);
 	$eSubscription['listed'] = \amap\SubscriptionPaymentLib::isListed($eSubscription);
+	$eSubscription['checkExpected'] = \amap\SubscriptionPaymentLib::isCheckExpected($eSubscription);
+	$eSubscription['cSubscriptionPaymentToReceive'] = $eSubscription['checkExpected'] ? \amap\SubscriptionPaymentLib::getChecksToReceive($eSubscription) : new Collection();
+	$eSubscription['carried'] = $eSubscription['listed'] ? \amap\SubscriptionPaymentLib::getCarried($eSubscription) : 0.0;
+	$eSubscription['carriedOver'] = $eSubscription['listed'] ? \amap\SubscriptionPaymentLib::getCarriedOver($eSubscription) : 0.0;
 
 	$eSubscription['secondHousehold'] = \amap\SubscriptionInvitationLib::isHousehold($eSubscription);
 
@@ -368,6 +417,11 @@ new Page(function($data) {
 
 			$prepareForm($dataContract, $cContractSubscribable[$contract], $data->eCustomer, FALSE, $cContractSubscribable, $cSubscriptionContinued);
 
+			// Une section sans date à retenir ferait refuser l'envoi entier : la page du contrat dit pourquoi.
+			if($dataContract->isExhausted) {
+				throw new RedirectAction(\amap\SubscriptionUi::urlSubscribe($data->eStructure, $cContractSubscribable[$contract]));
+			}
+
 			$eSubscription = $dataContract->eSubscription;
 			$eSubscription['cDistributionRemaining'] = $dataContract->cDistributionRemaining;
 			$eSubscription['cDistributionKept'] = $dataContract->cDistributionKept;
@@ -417,10 +471,18 @@ new Page(function($data) {
 
 		// Le contrat déjà tenu se retrouve dans l'onglet Contrats, où un brouillon se signe, qu'il se
 		// souscrive encore ou non : le formulaire n'en ferait qu'un second, que l'envoi refuserait
-		// (`Subscription::contract.held`).
+		// (`Subscription::contract.held`). Un brouillon que plus personne ne signera
+		// (`Contract::acceptNewSubscription()`) n'y est pas : la raison se lit alors ici.
 		if(
 			$data->eContract->notEmpty() and
-			\amap\SubscriptionLib::getCustomersHoldingByContract($data->eContract, new Collection([$data->eCustomer]))->notEmpty()
+			\amap\SubscriptionLib::getCustomersHoldingByContract($data->eContract, new Collection([$data->eCustomer]))->notEmpty() and
+			(
+				$data->eContract->acceptNewSubscription() or
+				\amap\SubscriptionLib::getByAmapAndCustomer($data->eStructure, $data->eCustomer)->contains(fn(\amap\Subscription $eSubscription) => (
+					$eSubscription['contract']->is($data->eContract) and
+					$eSubscription->isEngaged()
+				))
+			)
 		) {
 			throw new RedirectAction(\amap\SubscriptionUi::urlContracts($data->eStructure));
 		}
@@ -441,7 +503,7 @@ new Page(function($data) {
 			$eSubscriptionRefused = new \amap\Subscription(['contract' => $data->eContract]);
 
 			$data->closedAt = $eSubscriptionRefused->getSubscriptionDeadline(NULL);
-			$data->enrollUntilAt = $eSubscriptionRefused->getSubscriptionDeadline($data->eContract['subscriptionDelay']);
+			$data->enrollUntilAt = $eSubscriptionRefused->isSubscriptionOpen(TRUE) ? $eSubscriptionRefused->getSubscriptionDeadline($data->eContract['subscriptionDelay']) : NULL;
 
 			throw new AmapAction($data);
 
@@ -449,13 +511,15 @@ new Page(function($data) {
 
 		$prepareForm($data, $eContract, $data->eCustomer, FALSE, $cContractSubscribable, \amap\SubscriptionLib::getContinuations($data->eCustomer, $cContractSubscribable));
 
+		$data->eContractWaiting = \amap\ContractWaitingLib::getActiveByContractAndCustomer($eContract, $data->eCustomer);
+
 		// Le bloc de l'adhésion manquante mène au formulaire d'adhésion quand il s'ouvre, à un e-mail au bureau sinon.
-		$data->eConfiguration['membershipRequestOpen'] = \amap\MembershipRequestLib::isOpen($data->eStructure, $data->eConfiguration);
+		\amap\MembershipRequestLib::fillAsk($data->eStructure, $data->eConfiguration, $data->eCustomer, $data->eUserOnline);
 
 		throw new AmapAction($data);
 
 	})
-	->get('/amap/{id@int}/souscriptions/{subscription@int}', function($data) use ($prepareFigures, $prepareWallet, $prepareSign) {
+	->get('/amap/{id@int}/souscriptions/{subscription@int}', function($data) use ($prepareFigures, $prepareMemberActions, $prepareWallet, $prepareSign) {
 
 		$data->eStructure = \structure\StructureLib::getById(GET('id'))->validate('isAmap');
 		\amap\CustomerLib::validateSpace($data->eStructure, $data->eUserOnline);
@@ -499,20 +563,10 @@ new Page(function($data) {
 			$data->eSubscription['contract']->acceptNewSubscription() === FALSE
 		);
 
-		// La souscription se prépare une fois pour les deux demandes de la fiche. L'arrêt se demande sur
-		// tout contrat, une commande par date comprise.
-		$eSubscriptionRequestChange = \amap\SubscriptionRequestLib::getNewChange($data->eSubscription, $data->cSubscriptionDistribution);
-
-		$data->eSubscriptionRequestStop = \amap\SubscriptionRequestLib::getNewStopByChange($eSubscriptionRequestChange);
-
-		// Seul un panier de saison a une formule à changer : une commande par date n'a rien à demander.
-		$data->eSubscriptionRequest = ($data->eSubscription['contract']['profile'] === \amap\Contract::SEASON_BASKET)
-			? $eSubscriptionRequestChange
-			: new \amap\SubscriptionRequest();
+		$prepareMemberActions($data, $data->eSubscription);
 
 		$data->eSubscriptionRequestRefused = \amap\SubscriptionRequestLib::getRefusedLastBySubscription($data->eSubscription);
 
-		$data->eSubscriptionInvitation = \amap\SubscriptionInvitationLib::getNew($data->eSubscription);
 		$data->eSubscriptionInvitationLast = \amap\SubscriptionInvitationLib::getLastBySubscription($data->eSubscription);
 
 		$data->forProducer = FALSE;
@@ -541,7 +595,7 @@ $readProducer = function($data, string $side): void {
 
 	$data->eProducer = match($side) {
 		\amap\Contract::PRODUCER => \amap\ProducerLib::getMemorizedByProducer($data->eStructure)->get(GET('amap'), new \amap\Producer())->validate(),
-		\amap\Contract::AMAP => \amap\ProducerLib::getByAmapAndId($data->eStructure, GET('producer'))->validate('canRead')
+		\amap\Contract::AMAP => \amap\ProducerLib::getByAmapAndId($data->eStructure, GET('producer'), archived: TRUE)->validate('canRead')
 	};
 
 };
@@ -600,19 +654,31 @@ $readEnroll = fn(string $side) => function($data) use ($readProducer, $prepareFo
 		$data->eSubscription['customer'] = $data->eSubscription['cCustomerSubscriber'][$customer];
 	}
 
-	$data->eCustomerOrigin = $readCustomerOrigin($data, [$data->eSubscription['customer']]);
-
-	// La clôture s'applique à celui qui inscrit avec son délai de gestion, et c'est la paire même
-	// que `doCreate` posera, `canCreate()` puis `acceptCreate()`, qui refuse aussi un collectif
-	// fermé : le refuser ici évite un formulaire qui se fermerait à son dernier bouton.
-	if($data->eSubscription->assertCreate() === FALSE) {
-		throw new NotAllowedAction();
+	if($side === \amap\Contract::PRODUCER) {
+		\amap\SubscriptionLib::nameSubscriber($data->eSubscription);
 	}
 
-	// L'étape `contract.subscribable` pèse aussi le reste de `SubscriptionLib::isSubscribable()`,
-	// dont un contrat commencé qui refuse les souscriptions en cours de route : sans ce refus, le
-	// formulaire s'ouvrait sur le contrat 440427 et ne refusait qu'à son dernier bouton.
-	if($data->eSubscription['cContractSubscribable']->offsetExists($eContract['id']) === FALSE) {
+	$data->eCustomerOrigin = $readCustomerOrigin($data, [$data->eSubscription['customer']]);
+
+	// La clôture, que qui inscrit lit avec son délai de gestion, un contrat commencé qui refuse les souscriptions
+	// en cours de route, un collectif fermé : la page le dit au lieu d'un formulaire que son dernier bouton
+	// refuserait. Un contrat qui n'est pas publié garde le refus d'accès.
+	$data->refusal = ($eContract['status'] === \amap\Contract::OPEN) ? \amap\SubscriptionLib::getRefusal($eContract) : NULL;
+
+	// Une commande par date close pour l'adhérent se remplit encore par qui l'inscrit : seule l'absence de toute
+	// distribution ferme ce formulaire.
+	$data->isExhausted = $data->cDistributionRemaining->empty();
+
+	if($data->refusal !== NULL or $data->isExhausted) {
+		$data->contractFull = FALSE;
+		throw new DynamicAction($data);
+	}
+
+	// La paire même que `doCreate` posera, puis ce que pèse son étape `contract.subscribable`.
+	if(
+		$data->eSubscription->assertCreate() === FALSE or
+		$data->eSubscription['cContractSubscribable']->offsetExists($eContract['id']) === FALSE
+	) {
 		throw new NotAllowedAction();
 	}
 
@@ -656,11 +722,13 @@ $readSubscription = fn(string $side) => function($data) use ($readProducer, $pre
 	$prepareWallet($data->eSubscription);
 
 	// La demande qui attend la réponse du producteur, en tête de la fiche, sur la carte de son accueil
-	// AMAP. Elle se lit des deux côtés, le collectif sans les deux gestes. La carte est celle d'un
-	// changement de formule, comme sur l'accueil (`SubscriptionRequestLib::getWaitingByProducer()`).
+	// AMAP : un changement de formule, une annulation ou un arrêt qui a encore un panier à retirer
+	// (`SubscriptionRequestLib::getWaitingByProducer()`). Le collectif n'y lit que le changement, sans
+	// les deux gestes : il a posé l'annulation lui-même, et l'état de la souscription dit l'arrêt.
 	$eSubscriptionRequest = \amap\SubscriptionRequestLib::getWaitingBySubscription($data->eSubscription);
 
 	if(
+		$side === \amap\Contract::AMAP and
 		$eSubscriptionRequest->notEmpty() and
 		$eSubscriptionRequest['type'] !== \amap\SubscriptionRequest::CHANGE
 	) {
@@ -668,7 +736,13 @@ $readSubscription = fn(string $side) => function($data) use ($readProducer, $pre
 	}
 
 	if($eSubscriptionRequest->notEmpty()) {
+
 		\amap\SubscriptionRequestLib::prepareChange($eSubscriptionRequest, $data->cSubscriptionDistribution);
+
+		if($eSubscriptionRequest->acceptWait() === FALSE) {
+			$eSubscriptionRequest = new \amap\SubscriptionRequest();
+		}
+
 	}
 
 	$data->cSubscriptionRequest = $eSubscriptionRequest->empty() ? new \Collection() : new \Collection([$eSubscriptionRequest['id'] => $eSubscriptionRequest]);
@@ -682,7 +756,7 @@ $readSubscription = fn(string $side) => function($data) use ($readProducer, $pre
 	}
 
 	// L'annulation que le producteur a refusée se lit en constat par le bureau, qui l'a demandée en
-	// retirant l'adhérent : côté collectif, elle ne se lit que par lui, le référent désigné ouvrant aussi
+	// retirant l'adhérent ou le producteur : côté collectif, elle ne se lit que par lui, le référent désigné ouvrant aussi
 	// cette fiche. Le producteur relit son refus sur la sienne. La dernière livraison qui reste se lit
 	// sur les dates que la fiche vient de lire.
 	$data->eSubscriptionRequestRefusedCancel = ($side === \amap\Contract::PRODUCER or $data->bureau)
@@ -710,6 +784,46 @@ new \structure\StructurePage()
 	->read('/ferme/{id}/producteurs/{producer}/souscriptions/{subscription@int}', $readSubscription(\amap\Contract::AMAP), validate: ['isAmap', 'canAmapCollective']);
 
 /**
+ * Les souscriptions se sont closes depuis que l'écran est ouvert : le refus en dit la date, comme l'écran
+ * d'un contrat clos (`SubscriptionUi::getRefused()`). Il se lève une fois la personne reconnue, l'état d'un
+ * contrat ne se disant pas à qui devine son identifiant.
+ */
+$failClosed = function(\amap\Subscription $eSubscription): never {
+	throw new FailAction('amap\Subscription::closedSince', [$eSubscription->getSubscriptionDeadline(NULL)]);
+};
+
+/** Avant `canSign()`, qui refuse aussi sans le dire celui que la clôture ou le départ de l'adhérent seuls arrêtent. */
+$refuseClosed = function(\amap\Subscription $eSubscription) use ($failClosed): void {
+
+	if($eSubscription->isSigner() and $eSubscription->isCustomerGone()) {
+		throw new FailAction('amap\Subscription::customer.gone', ['eCustomer' => $eSubscription['customer']]);
+	}
+
+	if($eSubscription->isSigner() and $eSubscription->canSign() === FALSE) {
+		$failClosed($eSubscription);
+	}
+
+};
+
+/** La porte d'un aperçu demandé par un adhérent : un contrat publié, qu'il peut souscrire aujourd'hui. */
+$validateSubscribable = function(\amap\Contract $eContract) use ($failClosed): void {
+
+	if(\amap\SubscriptionLib::isSubscribable($eContract, \amap\ProducerLib::getPointsByAmap($eContract['producer']['amap']))) {
+		return;
+	}
+
+	if(
+		$eContract['status'] === \amap\Contract::OPEN and
+		\amap\SubscriptionLib::getRefusal($eContract) === \amap\SubscriptionLib::REFUSED_SUBSCRIPTION_CLOSED
+	) {
+		$failClosed(new \amap\Subscription(['contract' => $eContract]));
+	}
+
+	throw new NotExistsAction('amap\Contract');
+
+};
+
+/**
  * La souscription neuve que postent les deux formulaires, celui qui inscrit un adhérent et celui de
  * l'adhérent qui souscrit en un passage : la même lecture du contrat, les mêmes listes, et le même
  * refus du minimum avant toute écriture.
@@ -734,7 +848,10 @@ $getCreateElement = function($data, string $actor = \amap\ProducerLib::ACTOR_ANY
 	// la liste de ceux que l'acteur peut engager, un identifiant posté hors d'elle n'engage personne,
 	// et `build()` le refusera.
 	$customer = POST('customer', 'int');
-	\amap\SubscriptionLib::prepareStart($eSubscription, $eSubscription['cCustomerSubscriber']->offsetExists($customer) ? $eSubscription['cCustomerSubscriber'][$customer] : new \selling\Customer());
+	$eCustomer = $eSubscription['cCustomerSubscriber']->offsetExists($customer) ? $eSubscription['cCustomerSubscriber'][$customer] : new \selling\Customer();
+
+	\amap\SubscriptionLib::prepareStart($eSubscription, $eCustomer);
+	\amap\SubscriptionLib::prepareRefusing($eSubscription, $eCustomer);
 
 	// Le contrat se garde ici pour l'après-écriture : `build()` remplace celui de la souscription
 	// par ce que le cast d'une propriété déléguée fabrique de l'identifiant posté, un élément qui
@@ -755,7 +872,7 @@ $getCreateElement = function($data, string $actor = \amap\ProducerLib::ACTOR_ANY
 };
 
 /**
- * Le côté de la fiche d'où part un geste de la roue, porté par son lien (`&origin=`,
+ * Le côté de la fiche d'où part un de ses gestes, porté par son lien (`&origin=`,
  * `SubscriptionUi::urlUpdateProduct()`) : le panneau le reposte en caché, et `build()` le rejuge
  * (`Subscription::properties()`, étape `side.act`). Un côté que la personne connectée ne tient pas
  * est refusé dès l'ouverture, plutôt qu'au dernier bouton.
@@ -791,11 +908,11 @@ $getUrlProducerSpace = function(\amap\Subscription $eSubscription): string {
 };
 
 /**
- * Ce que le panneau de résiliation et la somme qu'il annonce lisent ensemble : le côté, posé par
- * l'adresse, et les dates que la résiliation admet comme dernière prise, du début de la souscription
- * (`Subscription::endAt.consistency`) à sa fin, qu'une résiliation ne prolonge pas
- * (`Subscription::endAt.extended`). Le sélecteur ne propose qu'elles, et la somme ne se calcule que
- * pour elles.
+ * Ce que le panneau de résiliation lit : les dates que la résiliation admet comme dernière prise, du début de
+ * la souscription (`Subscription::endAt.consistency`) à sa fin, qu'une résiliation ne prolonge pas
+ * (`Subscription::endAt.extended`), et ce que laisserait celle qu'il a déjà choisie
+ * (`AmapSubscription.refreshCancel()`). Le sélecteur ne propose que ces dates, et les chiffres ne se préparent
+ * que pour elles : une autre se lit comme aucune.
  *
  * `eSubscriptionRequestChange` porte le changement accepté qui attend encore sa signature, vide
  * sinon : la résiliation le retire (`SubscriptionRequestLib::deleteAcceptedUnsignedBySubscription()`)
@@ -809,11 +926,33 @@ $prepareCancel = function($data): void {
 	$data->cDistribution = \amap\ContractLib::getDistributionsByContract($data->e['contract'])
 		->find(fn(\amap\Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] >= $startAt and $eDistribution['shopDate']['deliveryDate'] <= $endAt);
 
+	// Une date reportée se choisit avec celle qui sert son panier.
+	\amap\DistributionHolderLib::fillPostponedToByProducer($data->e['contract']['producer'], $data->cDistribution);
+
 	$data->e['hasDelivered'] = \amap\SubscriptionDistributionLib::hasDeliveredBySubscription($data->e);
 
 	$data->e['eSubscriptionRequestChange'] = \amap\SubscriptionRequestLib::getAcceptedUnsignedBySubscription($data->e);
 
+	$endAtChosen = GET('endAt');
+
+	if(
+		($data->e['hasDelivered'] === FALSE and $endAtChosen === $data->e->getEndAtEmpty()) or
+		$data->cDistribution->contains(fn(\amap\Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] === $endAtChosen)
+	) {
+		\amap\SubscriptionLib::prepareCancel($data->e, $endAtChosen);
+	} else {
+		$data->e['canceled'] = NULL;
+	}
+
 };
+
+/**
+ * Le producteur inscrit depuis son contrat, dont le formulaire poste l'origine
+ * (`SubscriptionUi::getOriginBySide()`) : il y lit un adhérent déjà client chez lui sous le nom de sa fiche
+ * client. Son droit se pèse, la complétion répondant aussi au bureau et à l'adhérent, qui n'ont pas à
+ * lire ses clients.
+ */
+$isEnrolledByProducer = fn(\amap\Contract $eContract): bool => (POST('origin') === 'contract' and $eContract['producer']['producer']->canSelling());
 
 /**
  * La réponse à un geste du formulaire de souscription, pour ses deux portes : ce qu'il porte se
@@ -831,21 +970,29 @@ $prepareCancel = function($data): void {
  * ne charge pas. Le formulaire ne porte `price` que si elle se renouvelle, et la réponse ne fait
  * qu'afficher.
  */
-$readPlanned = function($data, bool $section = FALSE, bool $review = FALSE): void {
+$readPlanned = function($data, bool $section = FALSE, bool $review = FALSE) use ($failClosed, $isEnrolledByProducer): void {
 
 	// La phrase du règlement que la réponse réécrit nomme les moyens comme au premier rendu
 	// (`$prepareForm`).
 	$data->eContract['cMethodAccepted'] = \amap\ContractLib::getPaymentMethods($data->eContract);
 
-	// Les deux envois, `doSubscribe` et `doCreate`, pèsent `acceptCreate()` : un aperçu ne chiffre pas
+	// Les deux envois, `doSubscribe` et `doCreate`, pèsent ces deux portes : un aperçu ne chiffre pas
 	// une souscription que son envoi refusera.
-	$eSubscription = \amap\SubscriptionLib::getNew($data->eContract)->validate('acceptCreate', onFail: fn() => throw new FailAction('amap\Subscription::closed'));
+	$eSubscription = \amap\SubscriptionLib::getNew($data->eContract);
+	$eSubscription->validate('canCreate', onFail: fn() => $failClosed($eSubscription));
+	$eSubscription->validate('acceptCreate', onFail: fn() => throw new FailAction('amap\Subscription::closed'));
 
 	\amap\SubscriptionLib::preparePlanned($eSubscription);
 
 	// Le début se recule à la place libre comme au premier rendu du formulaire (`$prepareForm`) :
 	// l'échéancier qu'un geste annonce est celui que l'écran montrait, et que l'envoi écrira.
 	\amap\SubscriptionLib::prepareStart($eSubscription, $data->eCustomer);
+
+	// Une date fermée n'a pas de champ, donc rien n'en revient d'un geste : elle ne se cherche que là où
+	// une date décochée devient une absence, pour ne pas demander quel jour en recevoir le panier.
+	if($data->eContract->hasAbsencesAtSignature()) {
+		\amap\SubscriptionLib::prepareRefusing($eSubscription, $data->eCustomer);
+	}
 
 	$data->eSubscription = $eSubscription;
 	$data->fw = NULL;
@@ -890,7 +1037,13 @@ $readPlanned = function($data, bool $section = FALSE, bool $review = FALSE): voi
 
 		// La relecture de la marche « La signature » de celui qui inscrit nomme les adhérents choisis.
 		if($review) {
+
 			\amap\SubscriptionLib::prepareReview($eSubscription, POST('customer', 'int'), POST('customerSecond', 'int'));
+
+			if($isEnrolledByProducer($data->eContract)) {
+				\amap\SubscriptionLib::nameSubscriber($eSubscription);
+			}
+
 		}
 
 	}
@@ -992,13 +1145,17 @@ new \amap\SubscriptionPage()
 		// Celui qui inscrit repart sur la fiche du côté d'où il est parti, que le formulaire nomme.
 		throw new RedirectAction($getUrlByOrigin(POST('origin'), $data->e, $data->e['customer'], 'amap\Subscription::created'));
 
-	}, propertiesCreate: fn(\amap\Subscription $e) => \amap\SubscriptionLib::getPropertiesCreateByContract($e['contract']))
+	}, propertiesCreate: fn(\amap\Subscription $e) => \amap\SubscriptionLib::getPropertiesCreateByContract($e['contract']), validate: [
+		fn(\amap\Subscription $e) => ($e['contract']->canEnroll() and $e->canCreate() === FALSE) ? $failClosed($e) : TRUE,
+		'canCreate',
+		'acceptCreate'
+	])
 	// L'adhérent souscrit en un passage : un seul bouton, « Je m'engage », qui crée et signe. Une route
 	// à elle et non un drapeau du formulaire d'inscription, parce que la signature n'est pas la même
 	// demande : le `build()` juge aussi les deux cases de l'engagement (`getPropertiesSubscribe()`),
 	// et rien n'est écrit si l'une manque. Celui qui inscrit a ses deux routes : `doCreate`, qui
 	// laisse un brouillon à faire signer, et `doSignCreate`, qui signe pour l'adhérent.
-	->post('doSubscribe', function($data) use ($getCreateElement) {
+	->post('doSubscribe', function($data) use ($getCreateElement, $failClosed, $checkConditions) {
 
 		$fw = new \FailWatch();
 
@@ -1014,8 +1171,10 @@ new \amap\SubscriptionPage()
 		// collectif. Sans elle, le refus qui suit dirait l'état d'un contrat à qui devine son id.
 		\selling\CustomerLib::getByUserAndStructure(\user\ConnectionLib::getOnline(), $data->eContract['producer']['amap'])->validate('canPublic', 'acceptAmapHome');
 
-		$eSubscription->validate('canCreate');
+		$eSubscription->validate('canCreate', onFail: fn() => $failClosed($eSubscription));
 		$eSubscription->validate('acceptCreate', onFail: fn() => throw new FailAction('amap\Subscription::closed'));
+
+		$checkConditions($data, new Collection([$data->eContract]), 'subscribe', FALSE);
 
 		$eSubscription['membershipRenewable'] = TRUE;
 
@@ -1041,7 +1200,7 @@ new \amap\SubscriptionPage()
 	// `doCreate`, pour la raison écrite sur `doSubscribe` : le `build()` juge aussi les deux cases de
 	// l'engagement (`getPropertiesSignCreate()`). Le formulaire est celui de `doCreate`, qui garde le
 	// brouillon que l'adhérent signera lui-même.
-	->post('doSignCreate', function($data) use ($getCreateElement, $getUrlByOrigin) {
+	->post('doSignCreate', function($data) use ($getCreateElement, $getUrlByOrigin, $failClosed, $checkConditions) {
 
 		$fw = new \FailWatch();
 
@@ -1052,8 +1211,10 @@ new \amap\SubscriptionPage()
 		// `canCreate()` s'ouvre aussi pour sa propre fiche.
 		$data->eContract->validate('canEnroll');
 
-		$eSubscription->validate('canCreate');
+		$eSubscription->validate('canCreate', onFail: fn() => $failClosed($eSubscription));
 		$eSubscription->validate('acceptCreate', onFail: fn() => throw new FailAction('amap\Subscription::closed'));
+
+		$checkConditions($data, new Collection([$data->eContract]), 'sign', TRUE);
 
 		// Aucune adhésion ne se renouvelle en signant pour un autre (`SubscriptionLib::signCreate()`).
 		$eSubscription['membershipRenewable'] = FALSE;
@@ -1062,7 +1223,7 @@ new \amap\SubscriptionPage()
 
 		$fw->validate();
 
-		\amap\SubscriptionLib::signCreate($eSubscription);
+		\amap\SubscriptionLib::signCreate($eSubscription, $_POST);
 
 		// Le contrat de la lecture, pour l'adresse de retour : `build()` a laissé sur la souscription
 		// l'élément nu que le cast de l'identifiant posté fabrique.
@@ -1075,7 +1236,7 @@ new \amap\SubscriptionPage()
 	// Les contrats se lisent dans la liste des souscriptibles du collectif de l'adresse, jamais par
 	// l'identifiant posté seul, et la personne engagée est celle qui est connectée : la route rejoue
 	// pour chacun la porte de `doSubscribe`.
-	->post('doSubscribeSelection', function($data) {
+	->post('doSubscribeSelection', function($data) use ($checkConditions) {
 
 		$data->eStructure = \structure\StructureLib::getById(POST('id'))->validate('isAmap');
 
@@ -1101,10 +1262,13 @@ new \amap\SubscriptionPage()
 		$input = $_POST;
 		$input['customer'] = [];
 
+		$todayEnded = \amap\DistributionLib::isTodayEnded($data->eStructure);
+
 		foreach($contracts as $contract) {
 
 			// Un contrat qui n'est plus ouvert à la souscription reste dans l'envoi, refusé dans sa
-			// section par l'étape `contract.subscribable`, et jamais retiré en silence. Un identifiant
+			// section par l'étape `contract.subscribable`, qui pèse `canCreate()`, et jamais retiré en
+			// silence. Un identifiant
 			// qu'aucun contrat publié de ce collectif ne porte n'a pas de section où se lire.
 			$eContract = $cContractSubscribable->offsetExists($contract)
 				? $cContractSubscribable[$contract]
@@ -1114,7 +1278,7 @@ new \amap\SubscriptionPage()
 				throw new NotExistsAction('amap\Contract');
 			}
 
-			$cSubscription[$contract] = \amap\SubscriptionLib::getNew($eContract);
+			$cSubscription[$contract] = \amap\SubscriptionLib::getNew($eContract, $todayEnded);
 
 		}
 
@@ -1126,6 +1290,7 @@ new \amap\SubscriptionPage()
 			$eContract = $eSubscription['contract'];
 
 			\amap\SubscriptionLib::prepareStart($eSubscription, $eCustomer);
+			\amap\SubscriptionLib::prepareRefusing($eSubscription, $eCustomer);
 
 			// Comme `doSubscribe` : cette route n'engage que la fiche de qui est connecté, et c'est elle
 			// qui se construit, quoi qu'un envoi forgé poste en `customer`.
@@ -1139,8 +1304,6 @@ new \amap\SubscriptionPage()
 			// valeur postée sous cette clé, qui pourrait en nommer un autre.
 			$input['contract'][$contract] = $contract;
 
-			$eSubscription->validate('canCreate');
-
 			// Avant `build()`, que `subscribeSelection()` joue pour toutes les souscriptions ensemble :
 			// la reprise ne pose que des propriétés hors de ses listes, l'ordre n'y change donc rien.
 			$eSubscriptionFrom = \amap\SubscriptionLib::getContinuationReady($cSubscriptionContinued, $eContract);
@@ -1150,6 +1313,8 @@ new \amap\SubscriptionPage()
 			}
 
 		}
+
+		$checkConditions($data, $cSubscription->getColumnCollection('contract'), 'selection', FALSE);
 
 		\amap\SubscriptionLib::subscribeSelection($cSubscription, $eCustomer, $input);
 
@@ -1195,7 +1360,7 @@ new \amap\SubscriptionPage()
 	// La porte est celle de la fiche, qui ne dépend d'aucun délai : une souscription qui n'est plus un
 	// brouillon mène à sa fiche ou dit pourquoi, et seul le brouillon passe par `canSign` et
 	// `acceptSign`.
-	->read('sign', function($data) use ($prepareFigures, $prepareSign, $getUrlByOrigin, $readCustomerSign) {
+	->read('sign', function($data) use ($prepareFigures, $prepareSign, $getUrlByOrigin, $readCustomerSign, $refuseClosed) {
 
 		$eCustomerOrigin = $readCustomerSign($data->e, GET('customer', 'int'));
 
@@ -1204,6 +1369,7 @@ new \amap\SubscriptionPage()
 			throw new RedirectAction($getUrlByOrigin(GET('origin'), $data->e, $eCustomerOrigin));
 		}
 
+		$refuseClosed($data->e);
 		$data->e->validate('canSign');
 
 		// La porte de l'état après le panneau : elle reçoit le compte des retenues que la signature
@@ -1212,7 +1378,7 @@ new \amap\SubscriptionPage()
 		$prepareFigures($data, $data->e);
 		$prepareSign($data, $data->e);
 
-		$data->e->validate(fn(\amap\Subscription $eSubscription) => $eSubscription->acceptSign($data->counts[\amap\SubscriptionDistribution::KEPT], $eSubscription['eSubscriptionRequestChange']));
+		$data->e->validate(fn(\amap\Subscription $eSubscription) => $eSubscription->acceptSign($eSubscription['keptSigned'], $eSubscription['eSubscriptionRequestChange']));
 
 		// La requête dit si un écran est dessous : le panneau le rend après la signature, la page entière
 		// n'en a pas, et c'est elle seule qui poste l'origine. L'adhérente n'a qu'une fiche, que son lien
@@ -1266,7 +1432,7 @@ new \amap\SubscriptionPage()
 		// Le producteur peut répondre pour l'adhérent, comme il signe pour lui (`canSign`).
 		throw new ReloadAction('amap', $data->e['customer']->canPublic() ? 'Subscription::renewalDeclined' : 'Subscription::renewalDeclinedForOther');
 
-	}, validate: ['canSign'])
+	}, validate: [$refuseClosed, 'canSign'])
 	// `acceptUpdateProduct` et non `acceptUpdate` sur les deux temps du geste : le prix figé ne se
 	// remplace plus dès qu'une distribution est livrée, et une règle d'état posée sur l'écran seul
 	// laisserait l'action l'écrire.
@@ -1274,9 +1440,39 @@ new \amap\SubscriptionPage()
 
 		$readSide($data->e);
 
+		\amap\SubscriptionLib::fillProductSigned($data->e);
+		$data->e['productChanges'] = \amap\SubscriptionPaymentLib::getProductChanges($data->e);
+
 		throw new ViewAction($data);
 
 	}, validate: ['canUpdateProduct', 'acceptUpdateProduct'])
+	// Le montant et les échéances que `doUpdateProduct` écrira, demandés à chaque produit ou nombre de
+	// parts choisi.
+	->read('plannedProduct', function($data) {
+
+		$data->fw = NULL;
+		$data->e['productChanges'] = [];
+
+		$eSubscriptionBefore = clone $data->e;
+
+		$fw = new FailWatch();
+
+		// La liste de `doUpdateProduct` : le produit gardé sans tarif et la place qui manque se jugent sur elle.
+		$data->e->build(['product', 'number'], $_POST, new PropertyList('update'));
+
+		$fw->validate(onKo: function(FailWatch $fw) use ($data) {
+
+			$data->fw = $fw;
+
+			throw new ViewAction($data);
+
+		});
+
+		\amap\SubscriptionLib::fillProductChanges($data->e, $eSubscriptionBefore);
+
+		throw new ViewAction($data);
+
+	}, method: 'post', validate: ['canUpdateProduct', 'acceptUpdateProduct'])
 	->doUpdateProperties('doUpdateProduct', ['product', 'number', 'side', 'notify'], fn($data) => throw new ReloadAction('amap', 'Subscription::updated'), validate: ['canUpdateProduct', 'acceptUpdateProduct'])
 	->read('updateSecond', function($data) {
 
@@ -1294,7 +1490,7 @@ new \amap\SubscriptionPage()
 		throw new ViewAction($data);
 
 	}, validate: ['canUpdate', 'acceptUpdateSecond'])
-	// `acceptUpdateSecond` et non `acceptUpdate` sur les deux temps du geste, comme la roue qui y mène :
+	// `acceptUpdateSecond` et non `acceptUpdate` sur les deux temps du geste, comme la fiche qui y mène :
 	// le brouillon qui ne se signera plus n'a pas de second adhérent à recevoir.
 	->doUpdateProperties('doUpdateSecond', ['customerSecond', 'secondPickup'], fn($data) => throw new ReloadAction('amap', 'Subscription::updated'), validate: ['canUpdate', 'acceptUpdateSecond'])
 	->write('doLeaveShare', function($data) {
@@ -1324,14 +1520,16 @@ new \amap\SubscriptionPage()
 			? \amap\SubscriptionPaymentLib::getCountChanges($data->e)
 			: [];
 
+		$data->e['walletLeft'] = \amap\WalletLib::getLeftBySubscription($data->e);
+
 		throw new ViewAction($data);
 
 	}, validate: ['canUpdatePayment', 'acceptUpdatePayment'])
-	// Le nombre ne se poste que lorsqu'une carte est cochée : absent, `build()` l'écrirait vide, et la
-	// souscription perdrait le sien à un simple changement de mode.
+	// La carte du nombre d'aujourd'hui se poste vide, et un panneau sans carte ne poste rien : `build()` écrirait
+	// l'un et l'autre, et la souscription perdrait son nombre à un simple changement de mode.
 	->doUpdateProperties('doUpdatePayment', fn(\amap\Subscription $e) => [
 		'paymentMode', 'invoicing',
-		...((post_exists('paymentCount') and POST('side') === \amap\Subscription::PRODUCER and $e->acceptUpdatePaymentCount()) ? ['paymentCount'] : []),
+		...((POST('paymentCount') !== '' and POST('side') === \amap\Subscription::PRODUCER and $e->acceptUpdatePaymentCount()) ? ['paymentCount'] : []),
 		'side', 'notify'
 	], fn($data) => throw new ReloadAction('amap', 'Subscription::updated'), validate: ['canUpdatePayment', 'acceptUpdatePayment'])
 	->read('cancel', function($data) use ($readSide, $prepareCancel, $getUrlProducerSpace) {
@@ -1374,10 +1572,10 @@ new \amap\SubscriptionPage()
 	}, validate: ['canCancel', 'acceptCancel'])
 	// `canUpdateOrder` et non `canUpdate` sur la grille et sur son chiffrage : l'adhérent écrit lui-même
 	// sa commande par date, alors que `canUpdate()` réserve au producteur ce qui change l'engagement.
-	->write('doUpdateOrder', function($data) use ($prepareFigures, $prepareWallet) {
+	->write('doUpdateOrder', function($data) use ($prepareFigures, $prepareMemberActions, $prepareWallet) {
 
 		// Le côté de la fiche d'où part l'enregistrement, que sa grille poste (`SubscriptionUi::getOrder()`),
-		// jugé comme celui d'un geste de la roue (`$readSide`). Sans lui, c'est l'adhérent.
+		// jugé comme celui d'un autre geste de la fiche (`$readSide`). Sans lui, c'est l'adhérent.
 		$data->side = match(POST('origin')) {
 			\amap\Contract::PRODUCER => \amap\Contract::PRODUCER,
 			\amap\Contract::AMAP => \amap\Contract::AMAP,
@@ -1396,17 +1594,23 @@ new \amap\SubscriptionPage()
 
 		\amap\SubscriptionDistributionProductLib::synchronizeBySubscription($data->e, $_POST);
 
+		// La tête d'un brouillon porte sa signature, que la commande enregistrée ouvre ou ferme
+		// (`Subscription::acceptSign()`, `Subscription::acceptSignForm()`) : la page entière se recharge.
+		if($data->e['status'] === \amap\Subscription::DRAFT) {
+			throw new ReloadAction('amap', 'Subscription::orderUpdated');
+		}
+
 		$data->eSubscription = \amap\SubscriptionLib::getById($data->e['id']);
 
 		$prepareFigures($data, $data->eSubscription);
 
 		$data->forProducer = ($data->side !== NULL);
 
-		// La réponse remplace le corps entier, où la fiche de l'adhérent porte l'invitation au partage
-		// (`SubscriptionUi::getMemberRecord()`) : sans elle, le bouton que le rechargement montre partirait.
-		$data->eSubscriptionInvitation = $data->forProducer
-			? new \amap\SubscriptionInvitation()
-			: \amap\SubscriptionInvitationLib::getNew($data->eSubscription);
+		// La réponse remplace le corps entier, gestes compris (`SubscriptionUi::getMemberActions()`) : sans
+		// eux, les boutons que le rechargement montre partiraient.
+		if($data->forProducer === FALSE) {
+			$prepareMemberActions($data, $data->eSubscription);
+		}
 
 		$prepareWallet($data->eSubscription);
 
@@ -1448,24 +1652,34 @@ new \amap\SubscriptionPage()
 
 		// L'écran d'où part le geste disparaît avec lui : la fiche se lit par un identifiant qui
 		// n'existe plus, donc un rechargement y rendrait 404.
-		// L'onglet des souscriptions est l'onglet par défaut du contrat, donc son adresse est celle du
-		// contrat lui-même : `getTabs()` le pose en premier avec une clé vide, et aucune route
-		// `…/souscriptions` n'existe.
-		$url = \amap\ContractUi::urlContract(
-			$data->e['contract']['producer']['producer'],
-			$data->e['contract'],
-			success: 'amap\Subscription::deleted'
-		);
+		// L'arrivée suit la porte que `canWrite()` a ouverte, et non une origine postée : le bureau n'a
+		// pas ce droit, il ne reste que deux acteurs. Le producteur revient sur le contrat de sa ferme,
+		// dont l'onglet des souscriptions est l'onglet par défaut, donc son adresse est celle du contrat
+		// lui-même : `getTabs()` le pose en premier avec une clé vide, et aucune route `…/souscriptions`
+		// n'existe. L'adhérent n'entre pas dans la ferme, il revient sur l'onglet Contrats de son espace.
+		$eStructureProducer = $data->e['contract']['producer']['producer'];
+
+		if($eStructureProducer->canManage()) {
+			$url = \amap\ContractUi::urlContract($eStructureProducer, $data->e['contract'], success: 'amap\Subscription::deleted');
+		} else {
+			$url = \amap\SubscriptionUi::urlContracts($data->e['contract']['producer']['amap'], 'amap\Subscription::deleted');
+		}
 
 		throw new RedirectAction($url);
 
-	})
-	->post('query', function($data) {
+	}, lock: ['status'])
+	->post('query', function($data) use ($isEnrolledByProducer) {
 
 		$eContract = \amap\ProducerLib::readByElement('amap\\Contract', POST('contract', '?int'));
 
 		if($eContract->empty()) {
 			throw new NotExistsAction('amap\Contract');
+		}
+
+		// Un brouillon ouvert avant les dates n'a aucune distribution à souscrire, donc aucune date que
+		// l'adhésion devrait couvrir : aucun formulaire ne propose d'y inscrire quelqu'un.
+		if($eContract->hasPeriod() === FALSE) {
+			throw new NotExpectedAction('Contract without period');
 		}
 
 		$eStructureAmap = $eContract['producer']['amap'];
@@ -1484,7 +1698,11 @@ new \amap\SubscriptionPage()
 
 		$data->eStructureAmap = $eStructureAmap;
 		$data->query = POST('query');
-		$data->cCustomer = \amap\SubscriptionLib::getSubscribersByAmap($eStructureAmap, $data->query);
+		$data->cCustomer = \amap\SubscriptionLib::getSubscribersByAmap(
+			$eStructureAmap,
+			$data->query,
+			$isEnrolledByProducer($eContract) ? \amap\SubscriptionLib::getNamedByProducer($eContract['producer']) : new Collection()
+		);
 
 		\amap\SubscriptionLib::fillMembershipMissing($eStructureAmap, $data->cCustomer, $eContract);
 		\amap\SubscriptionLib::fillContractHeld($eContract, $data->cCustomer);
@@ -1496,7 +1714,7 @@ new \amap\SubscriptionPage()
 	// montant de ce qu'il porte, et l'échéancier que ce montant se partage. La porte est celle de
 	// l'écran qui rend ce formulaire : une fiche d'adhérent du collectif, et un contrat qu'il peut
 	// souscrire aujourd'hui.
-	->post('planned', function($data) use ($readPlanned) {
+	->post('planned', function($data) use ($readPlanned, $validateSubscribable) {
 
 		$data->eContract = \amap\ProducerLib::readByElement('amap\\Contract', POST('contract', '?int'), actor: \amap\ProducerLib::ACTOR_CUSTOMER);
 
@@ -1506,9 +1724,7 @@ new \amap\SubscriptionPage()
 
 		$data->eCustomer = \selling\CustomerLib::getByUserAndStructure(\user\ConnectionLib::getOnline(), $data->eContract['producer']['amap'])->validate('canPublic', 'acceptAmapHome');
 
-		if(\amap\SubscriptionLib::isSubscribable($data->eContract, \amap\ProducerLib::getPointsByAmap($data->eContract['producer']['amap'])) === FALSE) {
-			throw new NotExistsAction('amap\Contract');
-		}
+		$validateSubscribable($data->eContract);
 
 		$readPlanned($data);
 
@@ -1516,7 +1732,7 @@ new \amap\SubscriptionPage()
 	// Le montant d'une section du formulaire de plusieurs contrats, à chaque geste qu'on y fait : la
 	// porte de `planned` pour le contrat de la section, et l'entrée découpée pour lui seul. Le refus
 	// d'une saisie se reporte sous le champ de sa section (`logSelectionFails()`).
-	->post('plannedSelection', function($data) use ($readPlanned) {
+	->post('plannedSelection', function($data) use ($readPlanned, $validateSubscribable) {
 
 		$data->eContract = \amap\ProducerLib::readByElement('amap\\Contract', POST('section', '?int'), actor: \amap\ProducerLib::ACTOR_CUSTOMER);
 
@@ -1526,9 +1742,7 @@ new \amap\SubscriptionPage()
 
 		$data->eCustomer = \selling\CustomerLib::getByUserAndStructure(\user\ConnectionLib::getOnline(), $data->eContract['producer']['amap'])->validate('canPublic', 'acceptAmapHome');
 
-		if(\amap\SubscriptionLib::isSubscribable($data->eContract, \amap\ProducerLib::getPointsByAmap($data->eContract['producer']['amap'])) === FALSE) {
-			throw new NotExistsAction('amap\Contract');
-		}
+		$validateSubscribable($data->eContract);
 
 		$readPlanned($data, section: TRUE);
 
@@ -1579,7 +1793,7 @@ new \amap\SubscriptionPage()
  * celle-ci, et elle ne lit rien de ce que prépare son `applyElement()`.
  *
  * Le brouillon d'un changement peut partir pendant que son panneau de signature reste ouvert, par la
- * résiliation de l'ancienne souscription ou par la roue du producteur, et la demande qui l'avait
+ * résiliation de l'ancienne souscription ou par la fiche du producteur, et la demande qui l'avait
  * ouvert est alors retirée sans plus le désigner (`SubscriptionRequestLib::withdrawByNew()`). Rien
  * en base ne relie plus l'identifiant posté à cette demande : le panneau la poste (`request`), et
  * qui peut suivre la souscription qu'elle visait lit qu'elle a été retirée au lieu du 404, sans que
@@ -1622,7 +1836,7 @@ new \amap\SubscriptionPage()
 		return $eSubscription;
 
 	})
-	->write('doSign', function($data) use ($getUrlByOrigin, $readCustomerSign) {
+	->write('doSign', function($data) use ($getUrlByOrigin, $readCustomerSign, $refuseClosed, $checkConditions) {
 
 		// Un second onglet resté ouvert sur une souscription signée ailleurs reçoit la raison.
 		if($data->e['status'] !== \amap\Subscription::DRAFT) {
@@ -1635,7 +1849,10 @@ new \amap\SubscriptionPage()
 
 		}
 
+		$refuseClosed($data->e);
 		$data->e->validate('canSign', 'acceptSign');
+
+		$checkConditions($data, new Collection([$data->e['contract']]), 'sign', $data->e['customer']->canPublic() === FALSE);
 
 		\amap\SubscriptionLib::sign($data->e, $_POST);
 
@@ -1681,6 +1898,8 @@ new \amap\SubscriptionPage()
 
 		// Charte éteinte, la mention de la signature reste et ne mène plus à une page fermée.
 		$data->e['hasCharter'] = \amap\ConfigurationLib::readByStructure($data->e['contract']['producer']['amap'])->hasCharter();
+
+		\amap\SubscriptionLib::fillConditions($data->e);
 
 		$data->date = \Clock::date();
 

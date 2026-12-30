@@ -1,32 +1,179 @@
-/* La feuille de distribution. L'adhérent, son panier et son règlement se partagent la largeur, la
-   case d'émargement tient dans son contenu. Les colonnes ne valent qu'à partir de 768 px : en
-   dessous, `util-table-stack` (`component.css`) met le rang en carte, sur trois pistes que ces
-   quatre-là déferaient. */
+/* La feuille d'un point, une personne par rang : son nom, puis une ligne par panier, dont le produit, le règlement et
+   l'interrupteur se rangent dans les colonnes de la feuille entière. */
+.amap-sheet-line + .amap-sheet-line {
+	padding-top: var(--space-sm);
+	border-top: 1px solid var(--border);
+}
+
+.amap-sheet-payment {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-sm);
+}
+
+.amap-sheet-payment-value {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+/* Le retard se déplie dans la ligne, sans la boite ni l'air du pli. */
+.amap-sheet-late {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.amap-sheet-late-head,
+.amap-sheet-late-content {
+	margin-block: 0;
+	padding-block: 0;
+}
+
+/* Le montant en retard, puis le compte des livraisons : l'un passe sous l'autre, aucun ne se coupe. */
+.amap-sheet-late-part {
+	white-space: nowrap;
+}
+
+.amap-sheet-late-list {
+	columns: 2;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	font-size: 0.9rem;
+}
+
+.amap-sheet-late-date {
+	display: inline-block;
+	min-width: 3rem;
+	color: var(--muted);
+}
+
+.amap-sheet-total-name {
+	font-weight: bold;
+}
+
+.amap-sheet-total-products {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-md);
+}
+
 @media (min-width: 768px) {
 
 	.amap-sheet {
-		grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 2fr) max-content;
+		grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) minmax(0, 5fr) max-content;
+	}
+
+	.amap-sheet-member {
+		align-items: start;
+		padding-block: var(--space-sm);
+		border-top: 1px solid var(--border-strong);
+	}
+
+	.amap-sheet-lines {
+		display: grid;
+		grid-column: 2 / -1;
+		grid-template-columns: subgrid;
+		row-gap: var(--space-sm);
+	}
+
+	.amap-sheet-line {
+		display: grid;
+		grid-column: 1 / -1;
+		grid-template-columns: subgrid;
+	}
+
+	.amap-sheet-payment {
+		padding-right: var(--space-md);
+	}
+
+	.amap-sheet-totals {
+		grid-template-columns: max-content minmax(0, 1fr) max-content;
+	}
+
+	.amap-sheet-totals-producer {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.amap-sheet-search {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.amap-sheet-search-field {
+		width: 20rem;
 	}
 
 }
 
-/* Au téléphone, « Créditer » se range sur la ligne de la cagnotte, le montant gardant ce qui reste,
-   et l'interrupteur reste en haut du rang quelle que soit la hauteur de la carte. */
-@media (max-width: 767px) {
+/* Au téléphone, la recherche reste en haut pendant que la file passe, et chaque personne est un bloc : son nom et
+   « Tout émarger », puis par panier le produit face à son interrupteur, et le règlement dessous. */
+@media not all and (min-width: 768px) {
 
-	.amap-sheet > .util-table-row > .amap-sheet-collect {
-		align-self: start;
+	.amap-sheet-search {
+		position: sticky;
+		top: var(--mainSticky);
+		z-index: var(--sticky-head-layer);
+		padding-block: var(--space-xs);
+		background-color: var(--background-body);
+	}
+
+	.amap-sheet,
+	.amap-sheet-totals {
+		display: block;
+	}
+
+	.amap-sheet-head {
+		display: none;
+	}
+
+	.amap-sheet-member {
+		display: grid;
+		gap: var(--space-sm);
+		padding: var(--space-md) 0;
+		border-bottom: 1px solid var(--border-strong);
+	}
+
+	.amap-sheet-member > .amap-sheet-name {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-sm);
+		padding: 0;
+		font-size: 1.15rem;
+	}
+
+	.amap-sheet-member > .amap-sheet-lines {
+		padding: 0;
+	}
+
+	.amap-sheet-line {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: var(--space-xs) var(--space-sm);
+	}
+
+	.amap-sheet-line + .amap-sheet-line {
+		margin-top: var(--space-sm);
 	}
 
 	.amap-sheet-payment {
-		display: flex;
-		align-items: baseline;
-		gap: var(--space-xs);
+		grid-row: 2;
+		grid-column: 1 / -1;
 	}
 
-	.amap-sheet-payment-value {
-		flex: 1 1 0;
-		min-width: 0;
+	.amap-sheet-total {
+		display: grid;
+		gap: var(--space-xxs);
+		padding: var(--space-sm) 0;
+	}
+
+	.amap-sheet-total > .amap-sheet-total-name,
+	.amap-sheet-total > .amap-sheet-total-content,
+	.amap-sheet-total > .amap-sheet-total-members {
+		padding: 0;
 	}
 
 }

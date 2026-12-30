@@ -12,7 +12,7 @@ class DashboardUi {
 
 	public function __construct() {
 		\Asset::css('series', 'dashboard.css');
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 		\Asset::js('series', 'dashboard.js');
 	}
 
@@ -66,7 +66,7 @@ class DashboardUi {
 	private function getWeek(\structure\Structure $eStructure, array $values): string {
 
 		if($values['actions'] === []) {
-			return \main\DesignUi::getEmpty(s("Aucune intervention suivie."));
+			return \main\DesignUi::getEmpty(s("Aucune action suivie."));
 		}
 
 		\Asset::css('planning', 'planning.css');

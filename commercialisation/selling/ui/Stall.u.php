@@ -183,7 +183,7 @@ class StallUi {
 		return '<div class="stall-tools">'.\main\OmniboxUi::get(
 			suggestions: $this->getSuggestions($eSale, $cProduct),
 			tokens: $this->getTokens($eSale),
-			placeholder: s("Chercher un produit"),
+			placeholder: s("Nom, catégorie..."),
 			count: p("{value} produit", "{value} produits", $cProduct->count()),
 			id: 'stall-search',
 			class: 'util-omnibox-md',
@@ -741,7 +741,7 @@ class StallUi {
 		$h .= '</div>';
 
 		$h .= '<div class="stall-card-price stall-card-price-item">';
-			$h .= '<div class="items-products-unit-price" data-unit="'.encode(\product\UnitUi::getBy($eItem['unit'], short: TRUE)).'"></div>';
+			$h .= '<div class="items-products-unit-price" data-unit="'.\product\UnitUi::getBy($eItem['unit'], short: TRUE).'"></div>';
 		$h .= '</div>';
 
 		return $h;
@@ -813,7 +813,7 @@ class StallUi {
 			attributes: [
 				'id' => 'stall-row-'.$id,
 				'data-packaging' => (string)$packaging,
-				'data-unit-short' => $unit,
+				'data-unit-short' => decode($unit),
 				// Une chaîne d'attributs, que la carte du produit porte aussi : attrs() pose telle quelle une valeur sans clé
 				ItemUi::getCreateSearch($eSale['type'], $eProduct, $eItem)
 			],

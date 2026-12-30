@@ -39,10 +39,8 @@ new \toolbox\GaugePage(fn($data) => \structure\StructureLib::load($data))
 	->getElement(fn($data) => \toolbox\GaugeLib::getById(INPUT('id', 'int'), ['id', 'structure', 'status', 'zone' => ['name']])->validateProperty('structure', $data->eStructure))
 	->read('import', function($data) {
 
-		// L'entrée de la roue crantée repart toujours du choix du fichier : un fichier lu puis abandonné
-		// ne revient pas au prochain import.
-		\toolbox\RainLib::resetImport($data->e);
-
+		// L'entrée de la roue crantée repart toujours du choix du fichier, sans effacer celui qui attend : une
+		// lecture ne vide rien, et le prochain envoi remplace le fichier abandonné.
 		$data->import = NULL;
 
 		throw new ViewAction($data);

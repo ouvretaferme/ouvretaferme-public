@@ -71,7 +71,7 @@ class LessonUi {
 	 * ligne la porte (`hasSoon()`).
 	 */
 	public static function getSoon(): string {
-		return '<span class="badge badge-info">'.s("À venir").'</span>';
+		return '<span class="badge badge-info">'.s("Pas encore écrite").'</span>';
 	}
 
 	/**
@@ -151,7 +151,7 @@ class LessonUi {
 
 		$eChapter = $cChapter[$eLesson['chapter']['id']];
 
-		[$back] = $eChapterModule->empty() ? $this->getBack($eCourse) : [''];
+		[$back] = $eChapterModule->empty() ? $this->getBack($eCourse, $eLesson) : [''];
 
 		$figures = array_merge(
 			[s("Leçon&nbsp;{number} sur&nbsp;{total}", ['number' => $eLesson['positionNumber'], 'total' => $eLesson['positionTotal']])],
@@ -171,7 +171,7 @@ class LessonUi {
 	 * Le bouton qui masque ou rend la colonne des leçons (`getSide()`), dans la bande, à la même place
 	 * dans les deux états : seul son libellé bascule (`LearningLessonSide`). Les deux libellés occupent la
 	 * même case (util-btn-labels), l'un caché, pour que sa largeur, et la ligne qui le suit, ne bougent pas. Sous 992 px, la
-	 * colonne passe au-dessus du contenu et rien ne s'y retire.
+	 * colonne suit le contenu et rien ne s'y retire.
 	 */
 	public function getSideToggle(): string {
 
@@ -188,7 +188,8 @@ class LessonUi {
 
 	/**
 	 * La bande transparente de la leçon d'un réseau (`learning.css`), la colonne à
-	 * gauche, que le téléphone pose en rangée au-dessus du contenu, comme celle de `/faq`. Elle porte
+	 * gauche, que le téléphone pose sous le contenu, après la paire qui mène à la suite : au-dessus du
+	 * texte, elle redirait le titre que la tête vient de donner. La bande porte
 	 * sa formation, sous laquelle le navigateur retient l'onglet choisi d'un bloc à onglets d'une leçon
 	 * à l'autre (`LearningLessonTabs`), et la colonne masquée ou non d'une leçon à l'autre
 	 * (`LearningLessonSide`). Le disque qui remonte en haut suit le contenu, qui le porte
@@ -207,7 +208,7 @@ class LessonUi {
 		return \main\DesignUi::getBand(
 			$h,
 			'learning-lesson',
-			container: \main\DesignUi::getLayoutAsideContainer('17rem') + ['onrender' => 'LearningLessonSide.restore(this)'],
+			container: \main\DesignUi::getLayoutAsideContainer('17rem', below: TRUE) + ['onrender' => 'LearningLessonSide.restore(this)'],
 			attributes: ['data-course' => (string)$eCourse['id'], 'onrender' => 'LearningLessonTabs.start(this)']
 		);
 
@@ -261,14 +262,15 @@ class LessonUi {
 
 		}
 
-		$h .= \main\DesignUi::getFilterNav($options, 'veil');
+		// En colonne à toutes les largeurs : sous la leçon, au téléphone, une rangée qui défile cacherait les suivantes.
+		$h .= \main\DesignUi::getFilterNav($options, 'menu', 'util-filter-options-veil');
 
 		return \main\DesignUi::getLayoutAsideSide($h, 'nav', ['id' => 'learning-lesson-side']);
 
 	}
 
 	/**
-	 * La fin d'une formation en ligne, sur chaque leçon dès que toutes sont suivies
+	 * La fin d'une formation, sur chaque leçon dès que toutes sont suivies
 	 * (`LessonLib::fillEnd()`) : l'attestation et l'avis, les deux boutons de la fiche
 	 * (`CourseUi::getStart()`), à la taille de ceux de la leçon. Un quiz réussi la pose sous sa
 	 * section, par son identifiant (`view/response.v.php`).
@@ -331,7 +333,7 @@ class LessonUi {
 
 		}
 
-		[$backUrl, $backName] = $this->getBack($eCourse);
+		[$backUrl, $backName] = $this->getBack($eCourse, $eLesson);
 
 		$h = '<nav class="util-cards util-cards-2 mt-3">';
 
@@ -375,24 +377,36 @@ class LessonUi {
 	}
 
 	/**
-	 * Où ramène la leçon, et son nom : une leçon de l'aide à l'aide, une leçon de la formation de
+	 * Où ramène la leçon, et son nom : une leçon de l'aide à sa section, une leçon de la formation de
 	 * comptabilité à sa page, un tutoriel d'une seule leçon, qui n'a pas de suite à reprendre, au
 	 * sommaire des tutoriels, toute autre formation à sa fiche, qui reprend sa progression là où le
 	 * sommaire la mêle à tous les tutoriels (`isHelp`, `isAccountingHelp` et `isTutorialSingle`, posés
-	 * par la page).
+	 * par la page). Un sommaire s'ouvre sur le module de la leçon, que l'ancre déplie au téléphone.
 	 */
-	protected function getBack(Course $eCourse): array {
+	protected function getBack(Course $eCourse, Lesson $eLesson): array {
+
+		$anchor = '#module-'.$eLesson['chapter']['id'];
 
 		if($eCourse['isHelp']) {
-			return ['/aide', s("Toute l'aide")];
+
+			$ePhase = $eLesson['chapter']['phase'];
+			$section = $ePhase->empty() ? NULL : $ePhase->getHelpSection();
+
+			// La page d'une section n'existe pas sans leçon écrite
+			if($section !== NULL and $eLesson['written']) {
+				return [HelpUi::urlSection($section).$anchor, s("Aide · {value}", encode($ePhase['name']))];
+			}
+
+			return ['/aide'.$anchor, s("Toute l'aide")];
+
 		}
 
 		if($eCourse['isAccountingHelp']) {
-			return [HelpUi::URL_ACCOUNTING, s("Toute la formation")];
+			return [HelpUi::URL_ACCOUNTING.$anchor, s("Toute la formation")];
 		}
 
 		if($eCourse['isTutorialSingle']) {
-			return ['/tutoriels', s("Tous les tutoriels")];
+			return ['/tutoriels'.$anchor, s("Tous les tutoriels")];
 		}
 
 		return [CourseUi::url($eCourse), s("Fiche de la formation")];
@@ -471,8 +485,7 @@ class LessonUi {
 			}
 
 			return \main\DesignUi::getBlockEmpty(
-				s("Cette leçon n'est pas encore écrite"),
-				s("Elle paraîtra ici dès qu'elle le sera.")
+				s("Cette leçon n'est pas encore écrite")
 			);
 
 		}
@@ -599,9 +612,9 @@ class LessonUi {
 		if($eLesson->assertDelete()) {
 			return '';
 		} else if($eLesson['holdsProgram']) {
-			return s("C'est la dernière leçon d'une formation en ligne publiée. Dépubliez-la d'abord.");
+			return s("C'est la dernière leçon de cette formation en ligne publiée. Dépubliez d'abord la formation.");
 		} else if($eLesson['holdsCompleted']) {
-			return s("Un inscrit a suivi toute la formation. Dépubliez-la d'abord.");
+			return s("C'est la dernière leçon de cette formation publiée, qu'un inscrit a suivie en entier. Dépubliez d'abord la formation.");
 		} else {
 			return '';
 		}
@@ -905,7 +918,7 @@ class LessonUi {
 	public static function getEditionTabName(string $tab): string {
 
 		return match($tab) {
-			'content' => s("Contenu de la leçon"),
+			'content' => s("Contenu"),
 			'attachments' => s("Fichiers à télécharger"),
 			'quiz' => s("Quiz de fin"),
 		};
@@ -1023,7 +1036,7 @@ class LessonUi {
 			'name' => s("Titre"),
 			'objective' => s("Objectif"),
 			'minutes' => s("Durée estimée"),
-			'format' => s("Forme"),
+			'format' => s("Format"),
 			'chapter' => s("Module"),
 			'validation' => s("Validation"),
 			'quizThreshold' => s("Seuil de réussite"),
@@ -1082,7 +1095,7 @@ class LessonUi {
 					return $values;
 
 				};
-				$d->placeholder = s("Aucune");
+				$d->placeholder = s("Ne pas lier de fonctionnalité");
 				break;
 
 			case 'quizThreshold' :

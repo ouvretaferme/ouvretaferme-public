@@ -2,8 +2,9 @@
 namespace learning;
 
 /**
- * Ce que l'inscription demande selon qui s'inscrit (`DateEnrollment::getPersonalAsked()`), ce qu'elle
- * écrit d'un champ qu'elle ne demande pas, et le panneau où l'équipe complète et corrige une
+ * Ce que l'inscription demande selon qui s'inscrit (`DateEnrollment::getPersonalAsked()`), ce que le
+ * compte en remplit déjà (`DateEnrollment::getPersonalKnown()`) et le prix de chaque réponse VIVEA, ce
+ * qu'elle écrit d'un champ qu'elle ne demande pas, et le panneau où l'équipe complète et corrige une
  * inscription (`dateEnrollment:doUpdatePersonal`).
  */
 class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
@@ -60,6 +61,101 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Le navigateur exige le téléphone comme le serveur : pour une personne que VIVEA finance ou qui
+	 * hésite, pas pour une autre, et la réponse peut changer avant l'envoi. L'astérisque et `required`
+	 * vont ensemble, sinon l'écran dit facultatif un champ que l'envoi refuse. Les trois écrans, le
+	 * panneau du membre, celui de l'équipe et la page publique, passent par
+	 * `LearningDate.changePersonal()`, joué ici dans node sur un formulaire réduit à ses champs. La
+	 * naissance et le sexe que le compte remplit se lisent dans son résumé quand ils se demandent.
+	 */
+	public function testPhoneRequiredInBrowser(): void {
+
+		$cases = [
+			'finançable' => [[DateEnrollment::FARMER], TRUE],
+			'qui hésite' => [['unsure'], TRUE],
+			'non finançable' => [[DateEnrollment::PUBLIC], FALSE],
+			'date sans question VIVEA' => [[NULL], FALSE],
+			'non finançable, puis finançable' => [[DateEnrollment::PUBLIC, DateEnrollment::FARMER], TRUE],
+			'finançable, puis non finançable' => [[DateEnrollment::FARMER, DateEnrollment::PUBLIC], FALSE],
+		];
+
+		$script = '
+			const vm = require("vm");
+			const source = require("fs").readFileSync('.json_encode(__DIR__.'/../static/js/learning.js').', "utf8");
+			const context = vm.createContext({
+				ResizeObserver: class { observe() {} unobserve() {} },
+				document: {addEventListener() {}}
+			});
+			vm.runInContext(source + ";globalThis.LearningDate = LearningDate;", context);
+
+			const play = (answers, community) => {
+
+				const node = () => ({hidden: false, disabled: false, checked: false, classList: {}, qsa() {}, closest: () => node()});
+				const build = () => {
+					const element = node();
+					element.classList.toggle = (name, state) => element.hidden = state;
+					element.closest = () => build();
+					return element;
+				};
+
+				const asterisk = build();
+				const known = build();
+				const inputs = {none: build(), other: build()};
+
+				let vivea = null;
+
+				const form = {
+					querySelector(selector) {
+						if(selector === "[data-personal-paid]") {
+							return phone;
+						}
+						if(selector.startsWith("[name=\"vivea\"]")) {
+							return (vivea === null) ? null : {value: vivea};
+						}
+						if(selector.startsWith("[data-trainee=")) {
+							return inputs[selector.includes("none") ? "none" : "other"];
+						}
+						if(selector.startsWith("[name=\"trainee\"]")) {
+							return null;
+						}
+						return selector.startsWith("[data-wrapper=\"phone\"]") ? asterisk : build();
+					},
+					qsa(selector, callback) {
+						callback(known);
+					}
+				};
+
+				// Le champ tel que le serveur le rend, `required` posé par `phone*`.
+				const phone = {required: true, dataset: {personalPaid: "0", personalCommunity: community, personalOnline: "0"}, closest: () => form};
+
+				answers.forEach(answer => {
+					vivea = answer;
+					context.LearningDate.changePersonal(phone);
+				});
+
+				return [phone.required, asterisk.hidden === false, known.hidden === false];
+
+			};
+
+			const result = {};
+
+			Object.entries('.json_encode(array_map(fn(array $case) => $case[0], $cases)).').forEach(([name, answers]) => {
+				result[name] = {member: play(answers, "0"), community: play(answers, "1")};
+			});
+
+			process.stdout.write(JSON.stringify(result));
+		';
+
+		$browser = $this->evalNode($script) ?? [];
+
+		foreach($cases as $name => [, $required]) {
+			$this->assertEquals([$required, $required, $required], $browser[$name]['member'] ?? NULL, $name.', la personne s\'inscrit : exigé, marqué d\'un astérisque, sa naissance et son sexe dans le résumé');
+			$this->assertEquals([$required, $required, $required], $browser[$name]['community'] ?? NULL, $name.', l\'équipe l\'ajoute');
+		}
+
+	}
+
+	/**
 	 * Sur une date que VIVEA finance, une personne finançable donne tout, statut compris, sans « Aucun
 	 * de ces statuts » ; non finançable, elle s'inscrit sans eux.
 	 */
@@ -85,6 +181,158 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 
 		$eUser = $this->createPerson();
 		$this->assertEquals([\ReloadAction::class, NULL], $this->enroll($eUser, $eDate, ['phone' => '', 'birthDate' => '', 'sex' => '', 'trainee' => '', 'vivea' => DateEnrollment::PUBLIC]), 'non finançable, l\'inscription passe sans eux');
+
+	}
+
+	/**
+	 * À sa deuxième inscription, une personne retrouve dans le résumé de son compte ce que la première
+	 * y a laissé, et l'envoi du formulaire tel qu'il s'affiche l'écrit sur la nouvelle ligne.
+	 */
+	public function testKnownAsRendered(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse, $eDate] = $this->seedDate();
+		$this->fundByVivea($eCourse);
+
+		$eDateNext = $this->createDate($eCourse, 20);
+		$eUser = $this->createPerson();
+
+		$this->assertEquals([[], ['phone', 'trainee', 'birthDate', 'sex']], $this->getPersonalPlaces($this->getForm($eUser, $eDateNext)), 'un compte vide ne range rien, tout se demande');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->enroll($eUser, $eDate, self::VIVEA), 'décor : une première inscription');
+
+		$document = $this->getForm($eUser, $eDateNext);
+
+		$this->assertEquals([['phone', 'trainee', 'birthDate', 'sex'], []], $this->getPersonalPlaces($document), 'ce que le compte remplit est dans son résumé, une seule fois');
+
+		// Le compte du décor n'a pas de pays et ne garde donc pas l'adresse (`updateUser()`), que la
+		// personne écrit à nouveau.
+		$address = array_filter(self::PERSONAL, fn(string $property) => str_starts_with($property, 'delivery'), ARRAY_FILTER_USE_KEY);
+
+		$this->actAs($eUser);
+		$result = $this->executePage('learning/dateEnrollment:doCreate', self::VIVEA + ['commitment' => ['presence', 'cancel', 'conditions']] + $address + $this->getInputs($document));
+		$this->actAs($this->eUserAdmin);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $result, 'envoyé sans ouvrir le résumé, le formulaire est accepté');
+
+		$eDateEnrollment = DateEnrollmentLib::getByDateAndUser($eDateNext, $eUser);
+
+		$this->assertEquals(
+			['0600000000', DateEnrollment::FARMER, '1980-05-12', DateEnrollment::FEMALE],
+			[$eDateEnrollment['phone'], $eDateEnrollment['trainee'], $eDateEnrollment['birthDate'], $eDateEnrollment['sex']],
+			'la nouvelle ligne porte ce que le résumé montrait'
+		);
+
+	}
+
+	/**
+	 * Un compte qui n'a ni naissance ni sexe : ils se demandent dans le formulaire, à côté du résumé qui
+	 * porte le téléphone et le statut.
+	 */
+	public function testKnownPartial(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse, $eDate] = $this->seedDate();
+		$this->fundByVivea($eCourse);
+
+		$eDateNext = $this->createDate($eCourse, 20);
+		$eUser = $this->createPerson();
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->enroll($eUser, $eDate, ['vivea' => DateEnrollment::PUBLIC]), 'décor : une première inscription que VIVEA ne finance pas');
+
+		$this->assertEquals([['phone', 'trainee'], ['birthDate', 'sex']], $this->getPersonalPlaces($this->getForm($eUser, $eDateNext)));
+
+	}
+
+	/**
+	 * Chaque réponse VIVEA porte le prix qu'elle fait payer, et « Je ne sais pas » celui d'un refus.
+	 * Rien sur une date que personne ne paie, ni sur une date qui a un prix abonné, dont le prix suit aussi
+	 * la structure et se lit sous les réponses.
+	 */
+	public function testViveaPrices(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse, $eDate] = $this->seedDate();
+		$this->fundByVivea($eCourse);
+
+		$eUser = $this->createPerson();
+
+		$setPrice = fn(string $priceFunded, string $price, array $input = []) => $this->assertEquals([\ReloadAction::class, NULL], $this->postParameters($input + [
+			'id' => (string)$eCourse['id'],
+			'priceFunded' => $priceFunded,
+			'price' => $price,
+			'funding' => [Course::VIVEA],
+			'fundingNote' => ''
+		]), 'décor : les prix de la formation');
+
+		$setPrice('25', '70');
+
+		$this->assertEquals([
+			DateEnrollment::FARMER => ['25,00 €', NULL],
+			DateEnrollment::PUBLIC => ['70,00 €', NULL],
+			DateEnrollment::VIVEA_UNSURE => ['25,00 €', '70,00 € si vous n\'êtes pas finançable'],
+		], $this->getViveaPrices($this->getForm($eUser, $eDate)), 'un prix par réponse');
+
+		$setPrice('0', '70');
+
+		$this->assertEquals([
+			DateEnrollment::FARMER => ['Financé', 'Sous réserve d\'éligibilité'],
+			DateEnrollment::PUBLIC => ['70,00 €', NULL],
+			DateEnrollment::VIVEA_UNSURE => ['Financé', '70,00 € si vous n\'êtes pas finançable'],
+		], $this->getViveaPrices($this->getForm($eUser, $eDate)), 'une place financée en entier');
+
+		$setPrice('0', '0');
+
+		$this->assertEquals([
+			DateEnrollment::FARMER => [NULL, NULL],
+			DateEnrollment::PUBLIC => [NULL, NULL],
+			DateEnrollment::VIVEA_UNSURE => [NULL, NULL],
+		], $this->getViveaPrices($this->getForm($eUser, $eDate)), 'une date gratuite');
+
+		$structureSubscriptionInitial = LearningSetting::$structureSubscription;
+
+		// Le réseau du décor tient le rôle du réseau de Ouvretaferme, le seul dont les formations ont un prix abonné.
+		LearningSetting::$structureSubscription = self::COMMUNITY_NETWORK;
+
+		try {
+
+			$setPrice('25', '70', ['paid' => '1', 'priceSubscribed' => '30']);
+
+			$document = $this->getForm($eUser, $eDate);
+
+			// Sans le package des abonnements, le prix abonné posté s'ignore : chaque réponse garde le sien
+			if(\structure\StructureSetting::hasSubscriptionPackage() === FALSE) {
+
+				$this->assertEquals(0, $document->querySelectorAll('[data-subscription-price]')->length, 'aucun prix abonné');
+				$this->assertEquals([
+					DateEnrollment::FARMER => ['25,00 €', NULL],
+					DateEnrollment::PUBLIC => ['70,00 €', NULL],
+					DateEnrollment::VIVEA_UNSURE => ['25,00 €', '70,00 € si vous n\'êtes pas finançable'],
+				], $this->getViveaPrices($document), 'un prix par réponse');
+
+			} else {
+
+				$this->assertEquals(1, $document->querySelectorAll('[data-subscription-price="farmer"]')->length, 'décor : le prix se lit sous les réponses');
+				$this->assertEquals([
+					DateEnrollment::FARMER => [NULL, NULL],
+					DateEnrollment::PUBLIC => [NULL, NULL],
+					DateEnrollment::VIVEA_UNSURE => [NULL, NULL],
+				], $this->getViveaPrices($document), 'un prix qui suit aussi la structure ne se lit pas sur la réponse');
+
+			}
+
+		} finally {
+			LearningSetting::$structureSubscription = $structureSubscriptionInitial;
+		}
 
 	}
 
@@ -304,7 +552,7 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 
 		DateEnrollmentLib::cancel($this->getLine($eDateEnrollment['id']), DateEnrollment::COMMUNITY);
 
-		$this->assertEquals('NotExpectedAction', $this->update($eDateEnrollment, ['phone' => '0655555555'], $fingerprint)[0], 'annulée, la route refuse');
+		$this->assertEquals([\FailAction::class, 'DateEnrollment::changed'], $this->update($eDateEnrollment, ['phone' => '0655555555'], $fingerprint), 'annulée, la route refuse et le dit');
 
 		// Annulée entre l'ouverture du panneau et l'écriture : la ligne relue sous verrou le dit.
 		$eDateEnrollment['phone'] = '0655555555';
@@ -316,6 +564,63 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 
 		$this->assertEquals('0633333333', $this->getLine($eDateEnrollment['id'])['phone'], 'la ligne garde son téléphone');
 		$this->assertTrue(is_string($this->executeView('learning/dateEnrollment:updatePersonal', ['id' => (string)$eDateEnrollment['id']])), 'une inscription annulée n\'ouvre pas le panneau');
+
+	}
+
+	/**
+	 * La formation supprimée pendant que l'équipe corrige une inscription emporte la ligne : les coordonnées,
+	 * le statut VIVEA et le prix sont refusés par le message d'une inscription changée, sans rien écrire.
+	 */
+	public function testLineGone(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eDate] = $this->seedDate();
+
+		foreach([
+			'coordonnées' => fn(DateEnrollment $e, string $fingerprint) => DateEnrollmentLib::updatePersonal($e, ['phone'], $fingerprint),
+			'statut VIVEA' => fn(DateEnrollment $e) => DateEnrollmentLib::updateVivea($e, ['viveaBlock']),
+			'prix' => fn(DateEnrollment $e) => DateEnrollmentLib::updatePrice($e),
+		] as $case => $update) {
+
+			$eDateEnrollment = $this->getPrepared($this->enrollConfirmed($eDate, $this->createPerson()));
+			$fingerprint = $eDateEnrollment->getPersonalFingerprint();
+			$eDateEnrollment['phone'] = '0655555555';
+			$eDateEnrollment['price'] = NULL;
+
+			$states = \ModuleModel::getTransactionStates();
+
+			$fw = new \FailWatch();
+			$update($eDateEnrollment, $fingerprint);
+			$this->assertEquals([], $this->getFails($fw), $case.' : accepté tant que la ligne existe');
+			unset($fw);
+
+			// Hors du Lib, que rien n'appelle seul sur une ligne : elle part avec sa formation.
+			DateEnrollment::model()->delete($eDateEnrollment);
+
+			$warnings = [];
+			set_error_handler(function(int $code, string $message) use(&$warnings): bool {
+				$warnings[] = $message;
+				return TRUE;
+			});
+
+			$fw = new \FailWatch();
+
+			try {
+				$update($eDateEnrollment, $fingerprint);
+			} finally {
+				restore_error_handler();
+			}
+
+			$this->assertEquals(['DateEnrollment::changed'], array_column($this->getFails($fw), 0), $case.' : refusé quand elle a disparu');
+			$this->assertEquals([], $warnings, $case.' : la ligne disparue ne se lit pas');
+			unset($fw);
+
+			$this->assertEquals($states, \ModuleModel::getTransactionStates(), $case.' : la pile de transactions rendue');
+
+		}
 
 	}
 
@@ -570,7 +875,7 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 
 		$fw = new \FailWatch();
 
-		// Le formulaire « Ajouter un client », construit comme son doCreate (forme de structure/test/InviteApi).
+		// Le formulaire « Nouveau client », construit comme son doCreate (forme de structure/test/InviteApi).
 		$eCustomer->build(['category', 'firstName', 'lastName', 'email', 'deliveryCountry', 'invoiceCountry'], [
 			'category' => \selling\Customer::PRIVATE,
 			'firstName' => 'zzTest',
@@ -753,7 +1058,7 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 		$this->assertEquals(NULL, $this->getLine($eDateEnrollment['id'])['phone'], 'rien d\'écrit');
 
 		// VIVEA ne finance plus la formation : la ligne garde `vivea` finançable, la date ne le lit plus.
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'priceFunded' => '',
 			'price' => '',
@@ -772,6 +1077,107 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 
 	}
 
+	/**
+	 * Une valeur que le formulaire ne propose pas, un champ à la fois et les autres bien remplis : chaque
+	 * inscription la refuse par le message de ce champ et n'écrit rien. Les champs qui se demandent selon le
+	 * statut VIVEA ou selon l'adresse se jugent pourtant après eux.
+	 */
+	public function testForgedValues(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse, $eDate] = $this->seedDate();
+		$this->fundByVivea($eCourse);
+
+		$eCourseOnline = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE);
+		$eCourseOnline['offer'] = Course::NETWORK;
+		CourseLib::update($eCourseOnline, ['offer']);
+		$this->createLessonWritten($this->createChapter($eCourseOnline, 'zzTest module'), 'zzTest leçon', 10);
+		$this->fundByVivea($eCourseOnline);
+
+		$eUser = $this->createPerson();
+
+		$public = [
+			'firstName' => 'Zztest',
+			'lastName' => 'Valeurs',
+			'structureName' => 'zzTest structure',
+			'commitment' => ['presence', 'cancel', 'conditions'],
+		];
+
+		$routes = [
+			'le compte' => ['DateEnrollment', fn(array $input) => $this->enroll($eUser, $eDate, $input)],
+			'la page publique' => ['DateEnrollment', function(array $input) use($eDate, $public): array {
+
+				$this->actAs(new \user\User());
+				$result = $this->executePage('reseau/'.\structure\CommunityLib::getByStructure($this->eStructureNetwork)['fqn'].'/formations/'.$eDate['id'].'/:doCreate', $input + $public + ['email' => 'zztest.valeurs-public@example.org', 'structure' => ''] + self::PERSONAL);
+				$this->actAs($this->eUserAdmin);
+
+				return $result;
+
+			}],
+			'l\'équipe' => ['DateEnrollment', fn(array $input) => $this->executePage('learning/dateEnrollment:doCreateByCommunity', $input + $public + ['email' => 'zztest.valeurs-equipe@example.org', 'date' => (string)$eDate['id'], 'source' => 'person'] + self::PERSONAL)],
+			'la formation en ligne' => ['Enrollment', function(array $input) use($eUser, $eCourseOnline): array {
+
+				$this->actAs($eUser);
+				$result = $this->executePage('learning/enrollment:doCreate', $input + ['course' => (string)$eCourseOnline['id'], 'structure' => '', 'fundingRequested' => '0', 'conditions' => '1'] + self::PERSONAL);
+				$this->actAs($this->eUserAdmin);
+
+				return $result;
+
+			}],
+		];
+
+		$long = str_repeat('z', 300);
+
+		$forged = [
+			['vivea', 'zztest', 'vivea.check'],
+			['vivea', '', 'vivea.required'],
+			['vivea', ['zztest'], 'vivea.check'],
+			['sex', 'zztest', 'sex.check'],
+			['birthDate', 'zztest', 'birthDate.check'],
+			['phone', $long, 'phone.check'],
+			['deliveryStreet1', $long, 'deliveryStreet1.check'],
+			['deliveryPostcode', $long, 'deliveryPostcode.check'],
+			['deliveryCity', $long, 'deliveryCity.check'],
+			['viveaAlready', 'zztest', 'viveaAlready.check'],
+			['trainee', 'zztest', 'trainee.check'],
+		];
+
+		$filled = self::VIVEA + ['trainee' => DateEnrollment::FARMER];
+
+		foreach($routes as $who => [$module, $send]) {
+
+			foreach($forged as [$property, $value, $fail]) {
+
+				// Une formation en ligne ne demande ni l'un ni l'autre
+				if($module === 'Enrollment' and in_array($property, ['viveaAlready', 'trainee'], TRUE)) {
+					continue;
+				}
+
+				$this->assertEquals([\FailAction::class, $module.'::'.$fail], $send([$property => $value] + $filled), $who.', '.$property.' '.(is_array($value) ? 'en liste' : '« '.substr($value, 0, 6).' »'));
+
+			}
+
+		}
+
+		$this->assertEquals(0, DateEnrollment::model()->whereDate($eDate)->count() + Enrollment::model()->whereCourse($eCourseOnline)->count(), 'aucune inscription refusée ne s\'écrit');
+
+		$devSendOnly = \mail\MailSetting::$devSendOnly;
+		\mail\MailSetting::$devSendOnly = [];
+
+		foreach($routes as $who => [, $send]) {
+			$result = $send($filled);
+			$this->assertTrue(in_array($result[0], [\RedirectAction::class, \ReloadAction::class, \ViewAction::class], TRUE), $who.' : la même demande, bien remplie, passe ('.($result[1] ?? $result[0]).')');
+		}
+
+		\mail\MailSetting::$devSendOnly = $devSendOnly;
+
+		$this->assertEquals([3, 1], [DateEnrollment::model()->whereDate($eDate)->count(), Enrollment::model()->whereCourse($eCourseOnline)->count()], 'une inscription par envoi accepté');
+
+	}
+
 	private function seedDate(): array {
 
 		[$eCourse] = $this->seedCourse(quiz: FALSE);
@@ -785,7 +1191,7 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 
 	private function setPrice(Course $eCourse, string $price): void {
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'priceFunded' => '',
 			'price' => $price,
@@ -811,6 +1217,86 @@ class DateEnrollmentPersonalTest extends LearningDateFixtureTest {
 		$this->actAs($this->eUserAdmin);
 
 		return $result;
+
+	}
+
+	/** Le panneau du membre, rendu sur ce que sa page prépare. */
+	private function getForm(\user\User $eUser, Date $eDate): \Dom\HTMLDocument {
+
+		$this->actAs($eUser);
+
+		$data = $this->executeView('learning/dateEnrollment:create', ['date' => (string)$eDate['id']]);
+		$body = new DateEnrollmentUi()->create($data->e, $data->status)->body;
+
+		$this->actAs($this->eUserAdmin);
+
+		return \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$body.'</body></html>', LIBXML_NOERROR);
+
+	}
+
+	/**
+	 * Les champs personnels que le résumé du compte porte, puis ceux que le formulaire demande hors de lui.
+	 *
+	 * @return array{string[], string[]}
+	 */
+	private function getPersonalPlaces(\Dom\HTMLDocument $document): array {
+
+		$known = [];
+		$asked = [];
+
+		foreach(['phone', 'trainee', 'birthDate', 'sex'] as $property) {
+
+			foreach($document->querySelectorAll('[data-wrapper="'.$property.'"]') as $wrapper) {
+
+				if($wrapper->closest('.learning-known') === NULL) {
+					$asked[] = $property;
+				} else {
+					$known[] = $property;
+				}
+
+			}
+
+		}
+
+		return [$known, $asked];
+
+	}
+
+	/** Ce que le navigateur enverrait du formulaire sans que la personne y touche. */
+	private function getInputs(\Dom\HTMLDocument $document): array {
+
+		$inputs = [];
+
+		foreach($document->querySelectorAll('input[name]') as $input) {
+
+			if(
+				in_array($input->getAttribute('type'), ['radio', 'checkbox'], TRUE) === FALSE or
+				$input->hasAttribute('checked')
+			) {
+				$inputs[$input->getAttribute('name')] = $input->getAttribute('value') ?? '';
+			}
+
+		}
+
+		return $inputs;
+
+	}
+
+	/** @return array<string, array{?string, ?string}> le prix et ce qui le suit, par réponse */
+	private function getViveaPrices(\Dom\HTMLDocument $document): array {
+
+		$prices = [];
+
+		foreach($document->querySelectorAll('input[name="vivea"]') as $input) {
+
+			$item = $input->closest('.field-radio-group-item');
+			$read = fn(string $selector): ?string => ($node = $item->querySelector($selector)) ? str_replace(["\u{a0}", "\u{202f}"], ' ', trim($node->textContent)) : NULL;
+
+			$prices[$input->getAttribute('value')] = [$read('.learning-price'), $read('.util-annotation')];
+
+		}
+
+		return $prices;
 
 	}
 

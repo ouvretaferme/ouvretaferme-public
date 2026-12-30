@@ -110,6 +110,20 @@ class PlotLib extends PlotCrud {
 	}
 
 	/**
+	 * Le jardin que cette première ou cette dernière saison de la parcelle laisserait hors d'elle (SeasonLib::whereOutside()). Celui qui
+	 * porte les planches posées à même la parcelle ne compte pas, il en suit les saisons.
+	 */
+	public static function getOutside(Zone $eZone, string $property, int $season): Plot {
+
+		return SeasonLib::whereOutside(Plot::model(), $property, $season, $eZone['seasonFirst'])
+			->select(['id', 'name', 'mode', 'seasonFirst', 'seasonLast'])
+			->whereZone($eZone)
+			->whereZoneFill(FALSE)
+			->get();
+
+	}
+
+	/**
 	 * Les jardins demandés, `[id de structure => Collection de jardins indexée par id]`,
 	 * `$plotIdsByStructure` donnant `[id de structure => [id de jardin, …]]`, chaque jardin portant `$properties`.
 	 *
@@ -162,6 +176,13 @@ class PlotLib extends PlotCrud {
 		Plot::model()->beginTransaction();
 
 		$e['structure'] = $e['zone']['structure'];
+
+		$e->add([
+			'seasonFirst' => NULL,
+			'seasonLast' => NULL
+		]);
+
+		SeasonLib::bound($e, self::getZoneSeasons($e['zone']));
 
 		Plot::model()->insert($e);
 
@@ -279,10 +300,29 @@ class PlotLib extends PlotCrud {
 
 	}
 
+	// Relues en base : la parcelle d'un appelant ne porte pas toujours ses saisons
+	private static function getZoneSeasons(Zone $eZone): Zone {
+
+		return Zone::model()
+			->select(['seasonFirst', 'seasonLast'])
+			->whereId($eZone)
+			->get();
+
+	}
+
 	public static function update(Plot $e, array $properties): void {
 
 		$e['updatedAt'] = new \Sql('NOW()');
 		$properties[] = 'updatedAt';
+
+		// Avant l'écriture : les planches reprennent ensuite les saisons du jardin, déjà bornées
+		if(array_intersect(['seasonFirst', 'seasonLast'], $properties) !== []) {
+
+			$e->expects(['zone']);
+
+			$properties = array_unique(array_merge($properties, array_keys(SeasonLib::bound($e, self::getZoneSeasons($e['zone'])))));
+
+		}
 
 		// Changer de mode change aussi les dimensions et la surface, que Plot::build() a posées. Le contour d'un abri donne ses
 		// dimensions (Plot::properties(), étape `drawn`), qui le suivent même quand il part seul (Plot_0_1beta, `addBuildOnly`)
@@ -312,6 +352,23 @@ class PlotLib extends PlotCrud {
 			$motion = NULL;
 		}
 
+		// Lue sous verrou avant d'être remplacée : les planches qu'elle terminait suivent la nouvelle
+		$seasonLastStored = in_array('seasonLast', $properties) ?
+			Plot::model()
+				->select('seasonLast')
+				->whereId($e)
+				->getForUpdate()['seasonLast'] :
+			NULL;
+
+		// Lue de même : une surface renvoyée telle quelle laisse la leur aux planches qui remplissent le jardin
+		$isAreaChanged = (
+			in_array('area', $properties) and
+			Plot::model()
+				->select('area')
+				->whereId($e)
+				->getForUpdate()['area'] !== $e['area']
+		);
+
 		Plot::model()
 			->select($properties)
 			->update($e);
@@ -320,7 +377,7 @@ class PlotLib extends PlotCrud {
 			DrawLib::moveByPlot($e, $motion);
 		}
 
-		if(in_array('area', $properties)) {
+		if($isAreaChanged) {
 
 			Bed::model()
 				->wherePlot($e)
@@ -366,11 +423,10 @@ class PlotLib extends PlotCrud {
 					'seasonLast' => $e['seasonLast']
 				]);
 
-			if($e['seasonLast'] !== NULL) {
+			if($e['seasonLast'] !== NULL or $seasonLastStored !== NULL) {
 
-				Bed::model()
+				SeasonLib::whereFollowing(Bed::model(), $seasonLastStored, $e['seasonLast'])
 					->wherePlot($e)
-					->where('seasonLast IS NULL OR seasonLast > '.$e['seasonLast'])
 					->whereStatus(Bed::ACTIVE)
 					->update([
 						'seasonLast' => $e['seasonLast']
@@ -967,15 +1023,26 @@ class PlotLib extends PlotCrud {
 
 		$e->expects(['id', 'structure']);
 
-		if(\series\Place::model()
-				->whereStructure($e['structure'])
-				->wherePlot($e)
-				->exists()) {
-			Plot::fail('deleteUsed');
+		// L'usage se lit en lecture verrouillante dans la transaction qui supprime : une série posée entre la lecture
+		// et l'écriture garderait ses planches sur une parcelle effacée, et une lecture simple rendrait l'instantané de la transaction de
+		// l'appelant (décidé le 2026-12-18)
+		Plot::model()->beginTransaction();
+
+		// Déjà supprimée par une autre requête : il n'y a plus rien à faire
+		if(Plot::model()->reloadForUpdate($e, ['structure']) === FALSE) {
+			Plot::model()->commit();
 			return;
 		}
 
-		Plot::model()->beginTransaction();
+		if(\series\Place::model()
+				->whereStructure($e['structure'])
+				->wherePlot($e)
+				->option('for-update')
+				->exists()) {
+			Plot::model()->commit();
+			Plot::fail('deleteUsed');
+			return;
+		}
 
 		DecorLib::deleteByPlot($e);
 		DrawLib::deleteByPlot($e);

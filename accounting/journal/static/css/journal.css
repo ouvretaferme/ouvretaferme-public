@@ -62,6 +62,40 @@ form[data-ajax-form="/@module/journal/Operation/doQuick"] {
 	overflow-wrap: anywhere;
 }
 
+/* La fiche d'une écriture. Le crédit se décale : son intitulé au bureau, son numéro et son intitulé dans la carte du
+   téléphone, où la place du numéro s'agrandit d'autant et emmène le détail et le tiers. */
+.journal-record-lines {
+	--util-table-stack-lead: 6.25rem;
+	--table-stack-ahead-width: 6.25rem;
+}
+
+.journal-record-credit {
+	--util-table-stack-lead: 7.75rem;
+	--table-stack-ahead-width: 7.75rem;
+}
+
+.journal-record-credit .journal-record-account {
+	@media not all and (min-width: 768px) {
+		padding-left: 1.5rem;
+	}
+}
+
+.journal-record-credit .journal-record-label {
+	@media (min-width: 768px) {
+		padding-left: 2rem;
+	}
+}
+
+/* Chaque précision d'une ligne reste d'un tenant tant qu'elle y loge. Le point suit la dernière lettre de celle qu'il clôt,
+   dans le lien d'une valeur modifiable : après lui, il passerait seul à la ligne. */
+.journal-record-detail {
+	display: inline-block;
+}
+
+.journal-record-detail:not(:last-child) .journal-record-detail-text::after {
+	content: "\00a0·";
+}
+
 .journal-margin-credit {
 	@media not all and (min-width: 768px) {
 		margin-left: 1.5rem;
@@ -123,7 +157,7 @@ form[data-ajax-form="/@module/journal/Operation/doQuick"] {
 }
 
 /* Les deux gestes d'une écriture sans fiche, sous son libellé : ils passent à la ligne ensemble, pas un par un */
-.journal-list .journal-list-asset-actions {
+.journal-list-asset-actions {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-xxs);
@@ -131,10 +165,8 @@ form[data-ajax-form="/@module/journal/Operation/doQuick"] {
 }
 
 /* Le pendant de `tr.row-highlight` et `tr.tr-bold`, qui ne visent qu'un tableau. Le sélecteur pèse
-   autant que l'alternance de util-table-even, et passe après elle. Le total du livre des recettes
-   se peint comme celui de Général. */
-.journal-list.util-table-even > .util-table-row.journal-list-total,
-.journal-receipts.util-table-even > .util-table-row.journal-receipts-total {
+   autant que l'alternance de util-table-even, et passe après elle. */
+.journal-list.util-table-even > .util-table-row.journal-list-total {
 	background-color: var(--background-dark);
 	font-weight: bold;
 }
@@ -152,8 +184,12 @@ form[data-ajax-form="/@module/journal/Operation/doQuick"] {
 			grid-template-columns: [check] auto [lock] auto [account] auto [journal] auto [amount] minmax(0, 1fr) [gear] auto;
 		}
 
-		.journal-list > .util-table-head,
-		.journal-receipts > .util-table-head {
+		/* Le nom entier d'un journal passe à la ligne avant de pousser le montant hors de l'écran. */
+		.journal-list:has(> .util-table-row > .journal-list-journal > .badge-long) {
+			grid-template-columns: [check] auto [lock] auto [account] auto [journal] auto [amount] minmax(min-content, 1fr) [gear] auto;
+		}
+
+		.journal-list > .util-table-head {
 			display: none;
 		}
 
@@ -208,144 +244,306 @@ form[data-ajax-form="/@module/journal/Operation/doQuick"] {
 
 }
 
-/* Les onglets du livre des recettes (CashReceiptsBookUi::getSection()), sur le principe de `.journal-list` :
-   chaque cellule se place par sa classe sur la ligne nommée de son rôle, et une piste sans cellule, les
-   colonnes de TVA d'une structure non redevable, tombe à zéro. */
-.journal-receipts {
+/* Le livre-journal en partie double (JournalUi::entries()) : la tête d'une écriture, puis ses lignes. Chaque cellule se
+   place par sa classe, et une piste sans cellule, la case, le cadenas ou le tiers, tombe à zéro. La première et la dernière
+   cellule ne sont pas les mêmes d'un rang à l'autre : les deux bords sont fixés, pour que dates et comptes, puis montants,
+   s'alignent. */
+.journal-entries {
+	--background-odd: var(--background-surface);
+	--table-row-edge-start: var(--space-md);
+	--table-row-edge-end: var(--space-xs);
 	grid-template-columns:
-		[date] auto
-		[document] var(--identifier-column-wide)
-		[label] minmax(0, 2fr)
-		[third] minmax(0, 1fr)
-		[rate] auto
-		[excluding] auto
-		[vat] auto
-		[including] auto
+		[check] auto
+		[lock] auto
+		[account] auto
+		[journal] auto
+		[label] minmax(0, 3fr)
+		[third] var(--journal-entries-third, auto)
+		[debit] auto
+		[credit] auto
 		[gear] auto;
 }
 
-.journal-receipts.journal-receipts-others {
-	grid-template-columns:
-		[date] auto
-		[document] var(--identifier-column-wide)
-		[label] minmax(0, 1fr)
-		[entered] auto
-		[exited] auto
-		[gear] auto;
+.journal-entries-with-third {
+	--journal-entries-third: minmax(0, 2fr);
 }
 
-.journal-receipts > * > .journal-receipts-date { grid-column: date; }
-.journal-receipts > * > .journal-receipts-document { grid-column: document; overflow-wrap: anywhere; }
-.journal-receipts > * > .journal-receipts-label { grid-column: label; overflow-wrap: break-word; }
-.journal-receipts > * > .journal-receipts-third { grid-column: third; }
-.journal-receipts > * > .journal-receipts-rate { grid-column: rate; }
-.journal-receipts > * > .journal-receipts-excluding { grid-column: excluding; }
-.journal-receipts > * > .journal-receipts-vat { grid-column: vat; }
-.journal-receipts > * > .journal-receipts-including { grid-column: including; }
-.journal-receipts > * > .journal-receipts-entered { grid-column: entered; }
-.journal-receipts > * > .journal-receipts-exited { grid-column: exited; }
-.journal-receipts > * > .journal-receipts-gear { grid-column: gear; }
+.journal-entries-head {
+	margin-top: var(--space-sm);
+	border-bottom: 1px solid var(--secondary);
+}
 
-/* Au téléphone, une écriture se lit comme sur l'onglet Général : la date et les montants en haut, le
-   libellé entier dessous, puis le tiers et la pièce quand ils sont là. L'en-tête part, il nomme des
-   colonnes qui n'existent plus : chaque montant porte son nom en atténué. Les pistes restent partagées
-   (subgrid), pour que les montants s'alignent d'une écriture à l'autre. `screen` pour que le livre
-   imprimé garde ses colonnes. */
+.journal-entries-head .journal-entries-title {
+	font-weight: 600;
+	color: var(--text);
+}
+
+.journal-entries-date {
+	font-family: var(--font-title);
+}
+
+.journal-entries-third {
+	overflow-wrap: anywhere;
+}
+
+.journal-entries-total {
+	--background-odd: var(--background-dark);
+	font-weight: bold;
+}
+
+/* Le socle n'imprime pas les notes : une paire serait imprimée sans écart ni explication. */
+@media print {
+
+	.journal-entries-pair > .journal-entries-wide > * {
+		display: block;
+	}
+
+}
+
+@media print, (min-width: 768px) {
+
+	.journal-entries .journal-entries-check { grid-column: check; }
+	.journal-entries .journal-entries-lock { grid-column: lock; }
+	.journal-entries .journal-entries-account { grid-column: account; }
+	.journal-entries .journal-entries-journal { grid-column: journal; }
+	.journal-entries .journal-entries-label { grid-column: label / debit; }
+	.journal-entries .journal-entries-label:has(+ .journal-entries-third) { grid-column: label; }
+	.journal-entries .journal-entries-third { grid-column: third; }
+	.journal-entries .journal-entries-debit { grid-column: debit; }
+	.journal-entries .journal-entries-credit { grid-column: credit; }
+	.journal-entries .journal-entries-gear { grid-column: gear; }
+	.journal-entries .journal-entries-total-label { grid-column: 1 / debit; }
+	.journal-entries .journal-entries-wide { grid-column: account / gear; }
+
+	.journal-entries-open {
+		display: none;
+	}
+
+	/* La date prend la colonne du compte, la pièce, le tiers et les marques passent sous le libellé : la tête a deux
+	   rangées. Le libellé est seul à régler la hauteur de la première, sans quoi la roue ou le journal l'écarterait de la
+	   seconde. */
+	.journal-entries-meta {
+		display: contents;
+	}
+
+	.journal-entries-head > .journal-entries-label {
+		grid-row: 1;
+		padding-bottom: 0;
+	}
+
+	.journal-entries-head > :is(.journal-entries-check, .journal-entries-lock, .journal-entries-journal, .journal-entries-amount, .journal-entries-gear),
+	.journal-entries-meta > .journal-entries-date {
+		grid-row: 1 / span 2;
+	}
+
+	.journal-entries-meta > .journal-entries-date {
+		grid-column: account;
+		padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+	}
+
+	.journal-entries-meta > .journal-entries-aside {
+		grid-column: label / debit;
+		grid-row: 2;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-xxs) var(--space-xs);
+		padding: 0 var(--space-xs) var(--space-xs);
+	}
+
+	/* Chaque étiquette suit le tiers, et passe seule à la ligne quand elle ne tient plus */
+	.journal-entries-tags {
+		display: contents;
+	}
+
+	/* Derrière la case de l'en-tête, le nom de la colonne reste au-dessus des dates */
+	.journal-entries-columns > .journal-entries-account {
+		padding-left: var(--space-md);
+	}
+
+	.journal-entries-line-credit > .journal-entries-label {
+		padding-left: var(--space-xl);
+	}
+
+}
+
+/* Au téléphone, une écriture tient d'un bloc : son nom, son journal et son chevron, sa date et sa pièce d'un trait, puis
+   une rangée par ligne. `screen` parce qu'une page imprimée fait moins de 767 px et garde ses colonnes. */
 @media screen {
 
 	@media not all and (min-width: 768px) {
 
-		.journal-receipts,
-		.journal-receipts.journal-receipts-others {
-			grid-template-columns: [date] minmax(0, 1fr) [excluding entered] auto [vat exited] auto [including] auto [gear] auto;
+		.journal-entries {
+			--util-table-veil: transparent;
+			display: block;
+			margin-inline: calc(-1 * var(--container-padding));
 		}
 
-		.journal-receipts > .util-table-row {
-			grid-template-areas:
-				"date excluding vat including gear"
-				"label label label label label"
-				"third third third third third"
-				"document document document document document";
-			padding: var(--space-xs) var(--space-xs);
+		.journal-entries > * > [class*="journal-entries-"] {
+			padding: 0;
 		}
 
-		.journal-receipts.journal-receipts-others > .util-table-row {
-			grid-template-areas:
-				"date entered exited exited gear"
-				"label label label label label"
-				"document document document document document";
+		/* De l'en-tête reste le tri */
+		.journal-entries > .journal-entries-columns {
+			display: block;
+			border-bottom: 0;
 		}
 
-		/* Un total n'a pas d'autre cellule que son intitulé : il prend la place de la date. */
-		.journal-receipts > .util-table-row:is(.journal-receipts-total, .journal-receipts-subtotal) {
-			grid-template-areas: "label excluding vat including gear";
+		.journal-entries > .journal-entries-columns > .journal-entries-account {
+			padding: var(--space-xs) var(--space-sm);
 		}
 
-		.journal-receipts > .util-table-row > * {
-			padding: 0 var(--space-xs);
-		}
-
-		/* L'écart porté par la cellule et non par un row-gap : une rangée dont la cellule est vide et masquée
-		   garderait sa gouttière. */
-		.journal-receipts > .util-table-row:not(.journal-receipts-total, .journal-receipts-subtotal) > :is(.journal-receipts-label, .journal-receipts-third, .journal-receipts-document) {
-			padding-top: var(--space-xxs);
-		}
-
-		.journal-receipts > .util-table-row > .journal-receipts-date { grid-area: date; }
-		.journal-receipts > .util-table-row > .journal-receipts-excluding { grid-area: excluding; }
-		.journal-receipts > .util-table-row > .journal-receipts-vat { grid-area: vat; }
-		.journal-receipts > .util-table-row > .journal-receipts-including { grid-area: including; }
-		.journal-receipts > .util-table-row > .journal-receipts-entered { grid-area: entered; }
-		.journal-receipts > .util-table-row > .journal-receipts-exited { grid-area: exited; }
-		.journal-receipts > .util-table-row > .journal-receipts-label { grid-area: label; }
-		.journal-receipts > .util-table-row > .journal-receipts-third { grid-area: third; }
-		.journal-receipts > .util-table-row > .journal-receipts-document { grid-area: document; }
-		.journal-receipts > .util-table-row > .journal-receipts-gear { grid-area: gear; }
-
-		/* Une cellule vide, ou qui ne porte que le tiret d'une valeur absente, ne dit rien sous la ligne au téléphone */
-		.journal-receipts > .util-table-row > :is(.journal-receipts-third, .journal-receipts-document, .journal-receipts-entered, .journal-receipts-exited):is(:empty, :has(> .util-none:only-child)) {
+		.journal-entries-columns > :not(.journal-entries-account),
+		.journal-entries-row > :is(.journal-entries-gear, .journal-entries-check, .journal-entries-amount:empty) {
 			display: none;
+		}
+
+		.journal-entries > .journal-entries-row {
+			--link-cover-link-position: relative;
+			--link-cover-link-layer: 2;
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			column-gap: var(--space-xs);
+			padding: var(--space-xxs) var(--space-sm);
+		}
+
+		.journal-entries > .journal-entries-row:is(:last-child, :has(+ .journal-entries-head)) {
+			padding-bottom: var(--space-xs);
+			border-bottom: 1px solid var(--border);
+		}
+
+		.journal-entries > .journal-entries-head {
+			display: flex;
+			flex-wrap: wrap;
+			border-top: 1px solid var(--border);
+			padding-block: var(--space-xs);
+		}
+
+		.journal-entries-columns + .journal-entries-head {
+			margin-top: 0;
+		}
+
+		.journal-entries-head > .journal-entries-label {
+			flex: 1 1 0;
+			min-width: 0;
+		}
+
+		.journal-entries-meta {
+			flex: 0 0 100%;
+		}
+
+		.journal-entries-meta > :is(.journal-entries-date, .journal-entries-aside),
+		.journal-entries-aside > *,
+		.journal-entries-occurred {
+			display: inline;
+		}
+
+		.journal-entries-detail::before,
+		.journal-entries-occurred::before {
+			content: "\00a0· ";
+		}
+
+		/* Une espace, que le retour à la ligne absorbe, là où une marge décalerait l'étiquette */
+		.journal-entries-tags::before {
+			content: " ";
+		}
+
+		/* Le crédit se décale avec son compte, comme au bureau son intitulé */
+		.journal-entries > .journal-entries-line-credit {
+			padding-left: calc(var(--space-sm) + var(--space-lg));
+		}
+
+		.journal-entries-line > .journal-entries-label {
+			grid-column: 2;
+			grid-row: 1;
+		}
+
+		.journal-entries-line > :is(.journal-entries-journal, .journal-entries-third) {
+			grid-column: 2 / -1;
+		}
+
+		.journal-entries-row > .journal-entries-amount {
+			grid-column: 3;
+			grid-row: 1;
+			white-space: nowrap;
+		}
+
+		.journal-entries .journal-entries-amount::before {
+			content: attr(data-label) ' ';
+			color: var(--muted);
+			font-size: var(--font-size-floor);
+			font-weight: normal;
+		}
+
+		/* Sur le fond de sélection, le gris ne tient pas 4,5:1 */
+		.journal-entries > .util-tr-group-selected > .journal-entries-amount::before {
+			color: var(--text-intermediate);
+		}
+
+		/* Tant qu'une écriture est cochée, le nom d'une écriture sans case s'atténue avec son rang, et le bouton d'une paire,
+		   qui ne répond plus. La phrase de la paire garde son encre, pour rester lisible */
+		.journal-entries:has([name="batch[]"]:checked:not(:disabled)) > .util-list-press-idle .journal-entries-title {
+			color: inherit;
+		}
+
+		.journal-entries:has([name="batch[]"]:checked:not(:disabled)) > .util-list-press-idle .journal-entries-merge {
+			opacity: 0.5;
+		}
+
+		.journal-entries .journal-entries-wide {
+			grid-column: 1 / -1;
+		}
+
+		/* Le total : son nom, puis une rangée par sens */
+		.journal-entries > .journal-entries-total {
+			display: block;
+		}
+
+		.journal-entries-total > .journal-entries-amount {
+			display: flex;
+			justify-content: space-between;
 		}
 
 	}
 
 }
 
-/* Le livre des recettes imprimé garde ses colonnes sous leur en-tête : la mise en page ci-dessus est à l'écran, le nom de
-   colonne que util-table-labels-sm-down écrit devant une valeur n'a pas lieu d'être sans elle. */
-@media print {
+/* Le total du livre des recettes (CashReceiptsBookUi::getTotalLine()) se peint au bureau comme celui de Général, par le
+   jeton que lisent les bandes de ses cellules. Jusqu'à 991 px, la liste est en cartes (util-table-stack-md-down). */
+@media (min-width: 992px) {
 
-	.journal-receipts.util-table-labels-sm-down > .util-table-row > [data-label]::before {
-		content: none;
+	.journal-receipts > tbody > .journal-receipts-total {
+		--background-odd: var(--background-dark);
+		--background-even: var(--background-dark);
 	}
 
 }
 
 /* Le grand livre (BookUi::getBook() et getExtract()), sur le principe de `.journal-list` : chaque cellule
    se place par sa classe sur la ligne nommée de son rôle, une piste sans cellule tombe à zéro, et les
-   totaux portent leur intitulé jusqu'à `amounts`. */
+   totaux portent leur intitulé jusqu'à `amounts`. Une pièce longue comme « À nouveau exercice 2025 » passe à la
+   ligne : à la largeur commune (--identifier-column), elle ne laissait au tiers et à la description que 93 px à 1100 px,
+   et leurs mots s'y coupaient (mesuré le 2026-12-29). */
 .journal-book {
 	grid-template-columns:
 		[date] auto
-		[document] var(--identifier-column)
+		[document] var(--identifier-column-narrow)
 		[third] minmax(0, 1fr)
-		[label] minmax(0, 2fr)
+		[label] minmax(0, 1fr)
 		[lettering] auto
-		[amounts amount debit] auto
+		[amounts debit] auto
 		[credit] auto
 		[balance] auto;
 }
 
 .journal-book > * > .journal-book-date { grid-column: date; }
 .journal-book > * > .journal-book-document { grid-column: document; }
-.journal-book > * > .journal-book-third { grid-column: third; }
-.journal-book > * > .journal-book-label { grid-column: label; }
+.journal-book > * > .journal-book-third { grid-column: third; overflow-wrap: break-word; }
+.journal-book > * > .journal-book-label { grid-column: label; overflow-wrap: break-word; }
 .journal-book > * > .journal-book-lettering { grid-column: lettering; }
-.journal-book > * > .journal-book-amount { grid-column: amount; }
 .journal-book > * > .journal-book-debit { grid-column: debit; }
 .journal-book > * > .journal-book-credit { grid-column: credit; }
 .journal-book > * > .journal-book-balance { grid-column: balance; }
-.journal-book > * > .journal-book-total-label { grid-column: 1 / amounts; }
+.journal-book > * > .journal-book-total-label { grid-column: 1 / amounts; justify-self: end; }
 .journal-book > .journal-book-hidden > * { grid-column: 1 / -1; }
 
 .journal-book > .journal-book-total {
@@ -361,12 +559,12 @@ form[data-ajax-form="/@module/journal/Operation/doQuick"] {
 	border-radius: 0;
 }
 
-/* Dans une page confinée du grand livre (BookLib::prepareChunks()), une tranche loin de l'écran n'est ni
-   mise en page ni peinte : sur un exercice de 5 000 écritures, une remise en page passe de 220 à 480 ms à
-   11 à 19 ms (mesuré le 2026-12-03). Avant son premier affichage, elle compte pour la hauteur moyenne d'un
-   rang, mesurée sur un livre de 5 000 écritures (46 px au bureau, où la police fait 15 px, et 55 px au
-   téléphone, où elle en fait 12, le 2026-12-04), puis pour la hauteur qu'elle avait. Le confinement la
-   retire de la sous-grille du livre : elle est une grille à elle, aux colonnes du livre. */
+/* Dans une page confinée du grand livre (BookLib::prepareChunks()), une tranche loin de l'écran n'est ni mise
+   en page ni peinte : sur un exercice de 5 000 écritures, une remise en page passe de 220 à 480 ms à 11 à 19
+   ms (mesuré le 2026-12-03). Avant son premier affichage, elle compte pour la hauteur moyenne d'un rang,
+   mesurée au bureau sur un livre de 5 000 écritures (46 px, où la police fait 15 px, le 2026-12-04), et plus
+   bas pour celle de la carte, puis pour la hauteur qu'elle avait. Le confinement la retire de la sous-grille
+   du livre : elle est une grille à elle, aux colonnes du livre. */
 .journal-book-confined > .journal-book-account {
 	--journal-book-row-height: 3.1rem;
 	grid-template-columns: inherit;
@@ -380,109 +578,29 @@ form[data-ajax-form="/@module/journal/Operation/doQuick"] {
 	border-bottom-right-radius: var(--radius);
 }
 
-/* Au téléphone, chaque écriture tient sur trois rangées : la date et le montant signé, le libellé et le
-   solde progressif, puis le tiers et la lettre. `screen` pour que le grand livre imprimé garde ses
-   colonnes. */
-@media screen {
+/* Jusqu'à 991 px, où la liste est en cartes (util-table-stack-md-down), une écriture tient sur deux rangées, plus
+   une quand son libellé ou son tiers est long (61 px sur 3 000 écritures à 360 px, où la police fait 12 px, le
+   2026-12-29), et les tranches d'un compte se suivent sans trait double. */
+@media not all and (min-width: 992px) {
 
-	@media not all and (min-width: 768px) {
+	.journal-book-confined > .journal-book-account {
+		--journal-book-row-height: 5.1rem;
+	}
 
-		.journal-book {
-			grid-template-columns: [date] minmax(0, 1fr) [amount] auto;
-		}
+	.journal-book > .journal-book-account-next {
+		border-top: 0;
+	}
 
-		.journal-book > .util-table-head {
-			display: none;
-		}
-
-		/* Le voile titre une colonne, et il n'y a plus de colonne au téléphone. */
-		.journal-book {
-			--util-table-veil: transparent;
-		}
-
-		.journal-book > .util-table-row {
-			grid-template-areas:
-				"date amount"
-				"label balance"
-				"third lettering";
-			padding: var(--space-xs) 0.5rem;
-		}
-
-		.journal-book > .util-table-row > * {
-			padding: 0 0.5rem;
-		}
-
-		.journal-book > .util-table-row > :is(.journal-book-label, .journal-book-balance, .journal-book-third, .journal-book-lettering) {
-			padding-top: var(--space-xxs);
-		}
-
-		.journal-book > .util-table-row > .journal-book-date { grid-area: date; }
-		.journal-book > .util-table-row > .journal-book-amount { grid-area: amount; font-weight: bold; }
-		.journal-book > .util-table-row > .journal-book-label { grid-area: label; }
-		.journal-book > .util-table-row > .journal-book-balance { grid-area: balance; }
-		.journal-book > .util-table-row > .journal-book-third { grid-area: third; }
-		.journal-book > .util-table-row > .journal-book-lettering { grid-area: lettering; }
-
-		.journal-book > .util-table-row > .journal-book-third:empty,
-		.journal-book > .util-table-row > .journal-book-lettering:empty {
-			display: none;
-		}
-
-		/* Une écriture tient sur trois rangées. */
-		.journal-book-confined > .journal-book-account {
-			--journal-book-row-height: 4.6rem;
-		}
-
-		/* Le second rang du total du compte, caché ici, ferme la dernière tranche d'un livre que filtre un compte :
-		   le premier, qui le précède, prend les coins du bas du livre à sa place. */
-		.journal-book > .journal-book-account:last-child > .journal-book-total:nth-last-child(2) {
-			border-bottom-left-radius: var(--radius);
-			border-bottom-right-radius: var(--radius);
-		}
-
-		/* Le total du compte n'a qu'un chiffre au téléphone : son montant est son solde. */
-		.journal-book > .util-table-row.journal-book-total {
-			grid-template-areas: "total amount";
-		}
-
-		.journal-book > .util-table-row.journal-book-total > .journal-book-total-label {
-			grid-area: total;
-		}
-
-		.journal-book > .util-table-row.journal-book-total > .journal-book-balance {
-			display: none;
-		}
-
-		/* Le second rang du total du compte, caché ici, compte dans l'alternance des fonds : le solde du livre
-		   prendrait le fond du rang qu'il suit. Il prend celui de l'autre parité. */
-		.journal-book.journal-book-account > .journal-book-grand-total:nth-child(odd of .util-table-row:where(:not(.util-table-group-sub))) {
-			background-color: var(--background-even);
-		}
-
-		.journal-book.journal-book-account > .journal-book-grand-total:nth-child(even of .util-table-row:where(:not(.util-table-group-sub))) {
-			background-color: var(--background-odd);
-		}
-
-		/* Le même rang caché, un par compte, décale tout ce qui suit : les rangs d'une grille qui vient après un
-		   nombre impair de comptes échangent les deux fonds de l'alternance, pris à leur grille, et son solde du
-		   livre, qui suit un rang caché de plus, retrouve ainsi le sien par la règle ci-dessus (BookUi::getBookBody()). */
-		.journal-book.journal-book-account-shifted {
-			--journal-book-background-odd: var(--background-odd);
-			--journal-book-background-even: var(--background-even);
-		}
-
-		.journal-book.journal-book-account-shifted > .util-table-row {
-			--background-odd: var(--journal-book-background-even);
-			--background-even: var(--journal-book-background-odd);
-		}
-
+	/* La lettre se lit sur la première ligne du libellé, avec le montant */
+	.journal-book > * > .journal-book-lettering {
+		align-self: flex-start;
 	}
 
 }
 
 /* Les rangs qui donnent à chaque compte les colonnes du livre : ils comptent dans la largeur des pistes,
    pas dans la hauteur, et ne se lisent pas. `clip` et non `hidden`, qui en ferait un conteneur de
-   défilement. Après le téléphone, dont le rang porte un retrait vertical. */
+   défilement. Les cartes, sans colonnes, les cachent. */
 .journal-book > .journal-book-sizer {
 	height: 0;
 	padding-block: 0;

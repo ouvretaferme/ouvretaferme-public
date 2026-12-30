@@ -1000,11 +1000,12 @@ class EntryBalanceLib {
 
 	/**
 	 * Un bien amortissable dont la fiche n'a encore aucune dotation repart au bilan d'entrée
-	 * (\asset\AssetLib::updateEntryBalance()) ; une fiche déjà dotée ne se réécrit pas.
+	 * (\asset\AssetLib::updateEntryBalance()), même au bilan d'un exercice clos en comptabilité avant le livre ; une fiche
+	 * déjà dotée ne se réécrit pas.
 	 */
 	public static function isAssetResumed(\asset\Asset $eAsset): bool {
 
-		return (self::isAssetAmortizable($eAsset) and $eAsset->acceptUpdateAll());
+		return (self::isAssetAmortizable($eAsset) and $eAsset->acceptUpdateReopened());
 
 	}
 
@@ -1178,7 +1179,7 @@ class EntryBalanceLib {
 			'thirdParty' => new \thirdParty\ThirdParty(),
 			'date' => $eFinancialYear['startDate'],
 			'paymentDate' => NULL,
-			'description' => $eAccount->empty() ? $description : $eAccount['description'].' - '.$description,
+			'description' => $eAccount->empty() ? $description : \journal\OperationLib::cutDescription($eAccount['description'], ' - '.$description),
 			'amount' => round($amount, 2),
 			'document' => $description,
 			'documentDate' => $eFinancialYear['startDate'],
@@ -2217,7 +2218,7 @@ class EntryBalanceLib {
 			'thirdParty' => $eThirdParty,
 			'date' => $eFinancialYear['startDate'],
 			'paymentDate' => NULL,
-			'description' => $eAccount['description'].' - '.$description,
+			'description' => \journal\OperationLib::cutDescription($eAccount['description'], ' - '.$description),
 			'amount' => $amount,
 			'document' => $description,
 			'documentDate' => $eFinancialYear['startDate'],

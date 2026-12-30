@@ -69,7 +69,7 @@ class WeekMonthSentinelTest extends \Test {
 	 * exactement le chemin par lequel la divergence était née.
 	 */
 	const CONVERTED = [
-		'series/module/Cultivation.e.php' => [1, 'replaceSet() de harvestWeeksExpected : la règle de build(), et de l\'API avec lui'],
+		'series/module/Cultivation.e.php' => [2, 'replaceSet() de harvestWeeksExpected : la règle de build(), et de l\'API avec lui, et deriveHarvestExpected(), les mois que cette étape écrira, comparés à ceux que l\'API a reçus'],
 		'series/lib/Cultivation.l.php' => [4, 'updateHarvestPeriodExpected() après la reprise du lot L0, le recalcul de la fenêtre de récolte, prepareFromSheetWeeks() qui préremplit la récolte d\'une culture depuis les semaines d\'un créneau de la bibliothèque, et changeSequencePlant(), la récolte saisie à la semaine dans Modifier un itinéraire'],
 		'series/lib/Series.l.php' => [4, 'décalage et copie d\'une série : les mois suivent les semaines déplacées, y compris quand la copie décalée passe du mois à la semaine, et l\'axe du formulaire de duplication, une colonne par semaine rangée au mois de son jeudi'],
 		'sequence/lib/Crop.l.php' => [2, 'le mois d\'une semaine de flux, pris une semaine à la fois'],
@@ -106,8 +106,14 @@ class WeekMonthSentinelTest extends \Test {
 		'amap/lib/DistributionHolder.l.php' => [
 			'monday-shift' => [2, 'rythme des dates d\'un producteur : compte les semaines d\'un lundi à l\'autre, pour qu\'une distribution avancée dans sa semaine garde son rang, aucun mois dérivé'],
 		],
+		'series/lib/Analyze.l.php' => [
+			'sql-yearweek' => [2, 'borne le temps de travail aux jours d\'une semaine et à l\'année ISO de leur jeudi, aucun mois dérivé'],
+		],
+		'selling/lib/Analyze.l.php' => [
+			'sql-yearweek' => [1, 'range chaque jour de vente dans l\'année ISO de sa semaine, aucun mois dérivé'],
+		],
 		'selling/lib/School.l.php' => [
-			'sql-yearweek' => [2, 'agrège les ventes d\'une semaine ISO sur la date de son lundi, pour la ferme école puis pour le décompte de la duplication, aucun mois dérivé'],
+			'sql-yearweek' => [1, 'agrège les ventes d\'une semaine ISO sur la date de son lundi pour la ferme école, aucun mois dérivé'],
 		],
 		'learning/lib/Usage.l.php' => [
 			'monday-shift' => [2, 'bilan d\'une formation : rattache une date déjà lue au lundi de sa semaine, jumeau PHP du WEEKDAY() de getStepSql(), et cale le début de la période sur son lundi pour que chaque semaine soit entière, aucun mois dérivé'],

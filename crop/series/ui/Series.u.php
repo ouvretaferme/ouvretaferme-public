@@ -167,7 +167,10 @@ class SeriesUi {
 			$h .= \main\DesignUi::getRecordItem(s("Année"), new CultivationUi()->getPerennialSeasons($eSeries, $eSeries['cSeriesPerennial']));
 		}
 
-		if($eSeries['sequence']->notEmpty()) {
+		if(
+			$eSeries['sequence']->notEmpty() and
+			$eSeries['structure']->acceptSequence()
+		) {
 			$h .= \main\DesignUi::getRecordItem(self::p('sequence')->label, \sequence\SequenceUi::link($eSeries['sequence']));
 		}
 
@@ -339,7 +342,7 @@ class SeriesUi {
 		$h .= '<div id="series-selector-search" class="util-gestures-bar-search hide">';
 			// Ni repliée, qui viderait la recherche dès qu'on touche une carte, ni en plein écran, qui couvrirait le tiroir
 			$h .= \main\OmniboxUi::get(
-				placeholder: s("Chercher une série"),
+				placeholder: s("Série, espèce…"),
 				class: 'util-omnibox-lg',
 				fullscreen: FALSE,
 				restart: TRUE
@@ -442,7 +445,7 @@ class SeriesUi {
 		$parts = [];
 
 		$start = ($eCultivation['startWeek'] !== NULL and $eCultivation['startAction'] !== NULL) ?
-			(($eCultivation['startWeek'] + 100) % 100) :
+			(int)week_number($eCultivation->getStartWeek($eSeries['season'])) :
 			NULL;
 
 		$harvests = array_merge($eCultivation['harvestWeeksExpected'] ?? [], $eCultivation['harvestWeeks'] ?? []);
@@ -456,7 +459,7 @@ class SeriesUi {
 
 			$from = (int)substr((string)min($harvests), -2);
 
-			$parts[] = s("récolté").' '.(($from === $stop) ? 's'.$from : 's'.$from.' - s'.$stop);
+			$parts[] = s("récolte").' '.(($from === $stop) ? 's'.$from : 's'.$from.' - s'.$stop);
 
 		}
 
@@ -517,7 +520,7 @@ class SeriesUi {
 
 		// Les titres des groupes sont posés par le client dans les deux tris (`SeriesSelector.paintSort()`) : le tri
 		// range les cartes dans la page, et une seule écriture les porte. La liste lui donne leurs libellés.
-		$h = '<div id="series-selector-list" '.attr('data-title-week', s("Semaine {week}, {year}", ['week' => '{week}', 'year' => '{year}'])).' '.attr('data-title-none', s("Sans date d'implantation")).' '.attr('data-title-plant', s("Sur le plan")).'>';
+		$h = '<div id="series-selector-list" '.attr('data-title-week', s("Semaine {week}, {year}", ['week' => '{week}', 'year' => '{year}'])).' '.attr('data-title-none', s("Sans date d'implantation")).' '.attr('data-title-plant', s("Voir sur le plan")).'>';
 
 			foreach($this->getSelectorBySeries($cCultivation) as $rank => $eCultivation) {
 				$h .= $this->getSelectorCultivation($eStructure, $eCultivation, $eSeriesContext, $cZone, $search, $paints[$eCultivation['series']['id']] ?? PlaceGardenUi::FAMILY_FALLBACK, rank: $rank);
@@ -654,7 +657,7 @@ class SeriesUi {
 			) {
 
 				if($value > 0) {
-					$remove = '<a class="place-context-remove series-selector-remove" onclick="SeriesPlace.removeCultivation('.$eCultivation['id'].')" data-confirm="'.s("Tout l'assolement de cette série sera effacé. Continuer ?").'">'.s("Supprimer l'assolement").'</a>';
+					$remove = '<a class="place-context-remove series-selector-remove" onclick="SeriesPlace.removeCultivation('.$eCultivation['id'].')" data-confirm="'.s("Supprimer tout l'assolement de cette série ?").'">'.s("Supprimer l'assolement").'</a>';
 				}
 
 			}
@@ -940,19 +943,19 @@ class SeriesUi {
 
 					case Series::BED :
 						if($eSeries['lengthTarget']) {
-							$h .= ' / '.$eSeries->quick('lengthTarget', s("Objectif de {lengthTarget} mL", $eSeries));
+							$h .= ' / '.$eSeries->quick('lengthTarget', s("Objectif de {lengthTarget}&nbsp;mL", ['lengthTarget' => \util\TextUi::number($eSeries['lengthTarget'])]));
 						}
 						if($eSeries['length']) {
-							$h .= ' / '.s("Actuellement {length} mL", $eSeries);
+							$h .= ' / '.s("Actuellement {length}&nbsp;mL", ['length' => \util\TextUi::number($eSeries['length'])]);
 						}
 						break;
 
 					case Series::BLOCK :
 						if($eSeries['areaTarget']) {
-							$h .= ' / '.$eSeries->quick('areaTarget', s("Objectif de {areaTarget} m²", $eSeries));
+							$h .= ' / '.$eSeries->quick('areaTarget', s("Objectif de {areaTarget}&nbsp;m²", ['areaTarget' => \util\TextUi::number($eSeries['areaTarget'])]));
 						}
 						if($eSeries['area']) {
-							$h .= ' / '.s("Actuellement {area} m²", $eSeries);
+							$h .= ' / '.s("Actuellement {area}&nbsp;m²", ['area' => \util\TextUi::number($eSeries['area'])]);
 						}
 						break;
 
@@ -1005,8 +1008,7 @@ class SeriesUi {
 
 			if($firstSeries) {
 
-				$start = '<p>'.s("Vous êtes sur la page qui permet de créer des séries pour votre plan de culture.").'</p>';
-				$start .= '<p>'.s("Vous pouvez dès maintenant créer une première série pour la saison {value}. Si vous souhaitez créer une série pour une autre année, utilisez le menu déroulant ci-dessus pour changer de saison.", $currentSeason).'</p>';
+				$start = '<p>'.s("Créez une première série pour la saison {value}.", $currentSeason).'</p>';
 
 				$h .= \main\DesignUi::getStartPoster(
 					title: s("Le plan de culture de votre ferme"),
@@ -1035,12 +1037,12 @@ class SeriesUi {
 				// planification duplique : le bouton y mène, et le menu propose les trois dernières saisons.
 				if($seasonFirst < $currentSeason and $canManage) {
 
-					$content .= '<p>'.s("Vous pouvez aussi reprendre les séries annuelles d'une saison précédente, cochez les séries à reprendre puis dupliquez-les !").'</p>';
+					$content .= '<p>'.s("Vous pouvez aussi reprendre les séries annuelles d'une saison précédente.").'</p>';
 
 					if($previousSeason === $seasonFirst) {
-						$buttons .= ' <a href="'.\structure\StructureUi::urlCultivationSeries($eStructure, \structure\Member::AREA, season: $previousSeason).'" class="btn btn-xl btn-outline-primary">'.s("Revenir sur la planification {previous}", ['previous' => $previousSeason]).'</a>';
+						$buttons .= ' <a href="'.\structure\StructureUi::urlCultivationSeries($eStructure, \structure\Member::AREA, season: $previousSeason).'" class="btn btn-xl btn-outline-primary">'.s("Voir la saison {previous}", ['previous' => $previousSeason]).'</a>';
 					} else {
-						$buttons .= ' <a data-dropdown="bottom-start" class="dropdown-toggle btn btn-xl btn-outline-primary">'.s("Revenir sur la planification d'une autre saison").'</a>';
+						$buttons .= ' <a data-dropdown="bottom-start" class="dropdown-toggle btn btn-xl btn-outline-primary">'.s("Voir une autre saison").'</a>';
 						$buttons .= '<div class="dropdown-list">';
 							for($season = $currentSeason - 1, $count = 1; $season >= $seasonFirst and $count <= 3; $season--, $count++) {
 								$buttons .= '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructure, \structure\Member::AREA, season: $season).'" class="dropdown-item">'.s("Saison {value}", $season).'</a>';
@@ -1155,8 +1157,6 @@ class SeriesUi {
 
 		$h = $form->hidden('structure', $eStructure);
 
-		$h .= \main\DesignUi::getCallout('info', s("En reprenant vos séries de la saison {previous}, elles seront copiées sur la saison {season}.", ['season' => $season, 'previous' => $season - 1]));
-
 		$h .= new CultivationUi()->displayByArea($season, $eStructure, $ccCultivation, $eActionHarvest, importCycle: Series::ANNUAL);
 
 		$footer = '<div class="flex-buttons">';
@@ -1180,126 +1180,142 @@ class SeriesUi {
 		$use = ($source === 'task') ? Series::BED : $e['use'];
 
 		$hasTotal = ($source === 'series' and $cPlace->count() > 1);
+
+		// La colonne de « de l'objectif » n'existe que si le total la remplit : vide, l'écart de grille
+		// posé devant elle laisserait plus de blanc à droite du tableau qu'à gauche.
 		$hasTarget = ($hasTotal and match($use) {
 			Series::BED => (bool)$e['lengthTarget'],
 			Series::BLOCK => (bool)$e['areaTarget']
 		});
 
-		$h = '<div class="series-soil-grid series-soil-grid-'.$source.($hasTarget ? ' series-soil-grid-target' : '').'">';
+		$getArea = fn(Series|Place $eArea): string => s("({value} m²)", \util\TextUi::number($eArea['area'], 0));
 
-			$h .= '<div class="util-table-header">'.s("Parcelle").'</div>';
-			$h .= '<div class="util-table-header">'.s("Jardin").'</div>';
-			$h .= '<div class="util-table-header">';
-				if($use === Series::BED) {
-					$h .= s("Planche");
+		// Au téléphone, la planche ouvre le rang, sinon la parcelle, et ce qui la situe suit dessous. Le point reste avec ce
+		// qu'il suit : une valeur passée à la ligne ne s'ouvre pas sur lui
+		$isBed = ($use === Series::BED);
+		$join = fn(string $value, string ...$next): string => $value.(($value === '' or implode('', $next) === '') ? '' : '<span class="util-table-stack-card-only">&nbsp;·</span>');
+
+		$below = [];
+
+		if($isBed) {
+			$below[] = s("Parcelle");
+		}
+
+		$below[] = s("Jardin");
+
+		if($source === 'series') {
+			$below[] = s("Occupation");
+		}
+
+		$below = \main\DesignUi::getHeadBelow(implode(' · ', $below));
+
+		$h = '<div class="util-table util-table-middle util-table-stack util-table-stack-md-down util-table-stack-compact util-table-stack-headed mb-0 series-soil-grid series-soil-grid-'.$source.($hasTarget ? ' series-soil-grid-target' : '').'">';
+
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="series-soil-grid-bed '.($isBed ? 'util-table-stack-headed-subject' : 'util-table-stack-table-only').'">'.($isBed ? s("Planche").$below : '').'</div>';
+				$h .= '<div class="'.($isBed ? 'util-table-stack-table-only' : 'util-table-stack-headed-subject').'">'.s("Parcelle").($isBed ? '' : $below).'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Jardin").'</div>';
+				if($source === 'series') {
+					$h .= '<div class="text-end util-table-stack-table-only">'.s("Occupation").'</div>';
+					$h .= '<div class="text-end" style="grid-column: span 2">'.s("Surface").'</div>';
 				}
 			$h .= '</div>';
-			if($source === 'series') {
-				$h .= '<div class="util-table-header text-end">'.s("Utilisation").'</div>';
-				$h .= '<div class="util-table-header text-end" style="grid-column: span 2">'.s("Surface").'</div>';
-			}
-
-			// La colonne de « de l'objectif » n'existe que si le total la remplit : vide, l'écart de grille
-			// posé devant elle laisserait plus de blanc à droite du tableau qu'à gauche.
-			if($hasTarget) {
-				$h .= '<div class="util-table-header"></div>';
-			}
 
 			foreach($cPlace as $ePlace) {
 
-				$h .= '<div class="series-soil-grid-zone">'.encode($ePlace['zone']['name']).'</div>';
-				$h .= '<div class="series-soil-grid-plot">';
-					$h .= encode($ePlace['plot']['name']);
-					if($ePlace['plot']['mode'] === \map\Plot::GREENHOUSE) {
-						$h .= '  '.\Asset::icon('greenhouse');
-					}
-				$h .= '</div>';
-				$h .= '<div class="series-soil-grid-bed">';
-					if($use === Series::BED) {
+				$zone = encode($ePlace['zone']['name']);
+				$plot = encode($ePlace['plot']['name']);
 
-						if($ePlace['bed']['name'] !== NULL) {
+				if($ePlace['plot']['mode'] === \map\Plot::GREENHOUSE) {
+					$plot .= '  '.\Asset::icon('greenhouse');
+				}
 
-							$h .= encode($ePlace['bed']['name']);
-
-							if($ePlace['bed']['status'] === \map\Bed::DELETED) {
-								$h .= '<span class="ml-1 color-danger">'.\Asset::icon('exclamation-triangle').' '.s("Planche supprimée").'</span>';
-							}
-
-						} else {
-							$h .= s("Temporaire");
-						}
-
-					}
-				$h .= '</div>';
+				$occupation = '';
+				$area = '';
 
 				if($source === 'series') {
 
-					$h .= '<div class="series-soil-grid-use">';
-						$h .= match($use) {
-							Series::BED => ($ePlace['bed']['length'] !== NULL) ? \util\TextUi::pc($ePlace['length'] / $ePlace['bed']['length'] * 100) : '',
-							Series::BLOCK => \util\TextUi::pc($ePlace['area'] / $ePlace['bed']['area'] * 100)
-						};
-					$h .= '</div>';
-					$h .= '<div class="series-soil-grid-area">';
+					$occupation = match($use) {
+						Series::BED => ($ePlace['bed']['length'] !== NULL) ? \util\TextUi::pc($ePlace['length'] / $ePlace['bed']['length'] * 100) : '',
+						Series::BLOCK => \util\TextUi::pc($ePlace['area'] / $ePlace['bed']['area'] * 100)
+					};
 
-						if($use === Series::BED) {
-							$h .= '<b class="util-unit">'.s("{length} mL x {width} cm", $ePlace).'</b>';
+					$area = $getArea($ePlace);
+
+				}
+
+				$h .= '<div class="util-table-row">';
+
+					$h .= '<div class="series-soil-grid-bed">';
+						if($isBed) {
+
+							if($ePlace['bed']['name'] !== NULL) {
+
+								$h .= encode($ePlace['bed']['name']);
+
+								if($ePlace['bed']['status'] === \map\Bed::DELETED) {
+									$h .= '<span class="ml-1 color-danger">'.\Asset::icon('exclamation-triangle').' '.s("Planche supprimée").'</span>';
+								}
+
+							} else {
+								$h .= s("Temporaire");
+							}
+
 						}
-
 					$h .= '</div>';
-					$h .= '<div class="series-soil-grid-size util-unit">';
+
+					$h .= '<div class="series-soil-grid-zone'.($isBed ? ' util-table-stack-muted' : '').'">'.($isBed ? $join($zone, $plot, $occupation, $area) : $zone).'</div>';
+					$h .= '<div class="util-table-stack-muted">'.$join($plot, $occupation, $isBed ? $area : '').'</div>';
+
+					if($source === 'series') {
+
+						$h .= '<div class="text-end util-table-stack-muted">'.$join($occupation, $isBed ? $area : '').'</div>';
+
 						$h .= match($use) {
-							Series::BED => s("({value} m²)", round($ePlace['area'])),
-							Series::BLOCK => '<b>'.s("({value} m²)", round($ePlace['area'])).'</b>'
+							Series::BED =>
+								'<div class="text-end util-table-stack-action util-table-stack-action-strong"><b class="util-unit">'.s("{length} mL x {width} cm", ['length' => \util\TextUi::number($ePlace['length']), 'width' => $ePlace['width']]).'</b></div>'.
+								'<div class="text-end util-unit util-table-stack-muted">'.$area.'</div>',
+							Series::BLOCK =>
+								'<div></div>'.
+								'<div class="text-end util-unit util-table-stack-action util-table-stack-action-strong"><b>'.$area.'</b></div>'
 						};
-					$h .= '</div>';
 
-				}
+					}
 
-				if($hasTarget) {
-					$h .= '<div></div>';
-				}
+				$h .= '</div>';
 
 			}
 
 			if($hasTotal) {
 
-				$h .= '<div style="grid-column: span 4"></div>';
+				$target = '';
 
-					if($use === Series::BED) {
-						$h .= '<div class="series-soil-grid-area series-soil-grid-total">';
-							$h .= '<b class="util-unit">'.s("{length} mL", $e).'</b>';
-						$h .= '</div>';
-					} else {
-						$h .= '<div></div>';
+				if($hasTarget) {
+					$target = s("{value} de l'objectif", \util\TextUi::pc(match($use) {
+						Series::BED => $e['length'] / $e['lengthTarget'],
+						Series::BLOCK => $e['area'] / $e['areaTarget']
+					} * 100));
+				}
+
+				$h .= '<div class="util-table-row">';
+
+					// Le bureau lit le total à sa colonne, une carte sans sujet ne dirait pas ce que la surface compte
+					$h .= '<div style="grid-column: span 4"><span class="util-table-stack-card-only">'.s("Total").'</span></div>';
+
+					$h .= match($use) {
+						Series::BED =>
+							'<div class="text-end util-table-stack-action util-table-stack-action-strong series-soil-grid-total"><b class="util-unit">'.s("{length} mL", ['length' => \util\TextUi::number($e['length'])]).'</b></div>'.
+							'<div class="text-end util-unit util-table-stack-muted series-soil-grid-total">'.$join($getArea($e), $target).'</div>',
+						Series::BLOCK =>
+							'<div></div>'.
+							'<div class="text-end util-unit util-table-stack-action util-table-stack-action-strong series-soil-grid-total"><b>'.$getArea($e).'</b></div>'
+					};
+
+					if($hasTarget) {
+						$h .= '<div class="util-table-stack-muted series-soil-grid-total">'.$target.'</div>';
 					}
 
-				$h .= '<div class="series-soil-grid-size util-unit series-soil-grid-total">';
-					$h .= match($use) {
-						Series::BED => s("({value} m²)", round($e['area'])),
-						Series::BLOCK => '<b>'.s("({value} m²)", round($e['area'])).'</b>'
-					};
 				$h .= '</div>';
-
-				switch($use) {
-
-					case Series::BED :
-						if($hasTarget) {
-							$h .= '<div class="series-soil-grid-total">';
-								$h .= s("{value} de l'objectif", \util\TextUi::pc($e['length'] / $e['lengthTarget'] * 100));
-							$h .= '</div>';
-						}
-						break;
-
-					case Series::BLOCK :
-						if($hasTarget) {
-							$h .= '<div class="series-soil-grid-total">';
-								$h .= s("{value} de l'objectif", \util\TextUi::pc($e['area'] / $e['areaTarget'] * 100));
-							$h .= '</div>';
-						}
-						break;
-
-				}
 
 			}
 
@@ -1313,7 +1329,7 @@ class SeriesUi {
 
 		$form = new \util\FormUi();
 
-		$hasSequences = $eStructure->conf(\structure\Feature::class)['hasSequences'];
+		$hasSequences = ($eStructure->conf(\structure\Feature::class)['hasSequences'] and $eStructure->acceptSequence());
 
 		// Le choix part dès qu'il est fait, par l'adresse que chaque résultat porte : une espèce et un itinéraire
 		// n'ouvrent pas le même formulaire
@@ -1476,7 +1492,7 @@ class SeriesUi {
 	 * compris celle dont une production n'a jamais eu d'implantation.
 	 */
 	protected function getCreateMissing(bool $replace): string {
-		return \main\DesignUi::getCallout('todo', s("Choisissez l'implantation de chaque production, puis sa semaine de semis direct ou de plantation, pour terminer le paramétrage de votre série."), attributes: $replace ? ['data-series-create-missing' => 'replace'] : ['data-series-create-missing']);
+		return \main\DesignUi::getCallout('todo', s("Choisissez le mode d'implantation de chaque production, puis sa semaine de semis direct ou de plantation."), attributes: $replace ? ['data-series-create-missing' => 'replace'] : ['data-series-create-missing']);
 	}
 
 	/**
@@ -1736,7 +1752,7 @@ class SeriesUi {
 				$content .= $form->hidden('forecastWrite['.$index.']', '');
 
 				if($eForecast->exists() and $eForecast['hidden']) {
-					$content .= \main\DesignUi::getCallout('info', s("Vous avez retiré {plant} {unit} du prévisionnel {season}. Un prix saisi l'y remet.", ['plant' => encode($ePlant['name']), 'unit' => $unitName, 'season' => $season]));
+					$content .= \main\DesignUi::getCallout('info', s("Vous avez retiré {plant} {unit} du prévisionnel {season}. Saisissez un prix pour l'y remettre.", ['plant' => encode($ePlant['name']), 'unit' => $unitName, 'season' => $season]));
 				} else {
 					$content .= \main\DesignUi::getCallout('info', s("Indiquez des prix moyens qui vaudront pour toutes les séries {plant} {unit} en {season} et serviront au calcul de votre prévisionnel financier.", ['plant' => \entry\IntentionUi::of(encode($ePlant['name']), lower: FALSE), 'unit' => $unitName, 'season' => $season]));
 				}
@@ -1832,7 +1848,7 @@ class SeriesUi {
 
 		$h .= $this->getCreateSeasonWarnings($eStructure, $season);
 
-		$h .= \main\DesignUi::getCallout('info', s("Cette série est initialisée à partir de l'itinéraire technique {name}, dont elle copie les interventions. Modifier ensuite l'itinéraire technique ne changera pas cette série.", ['name' => \sequence\SequenceUi::link($eSequence)]));
+		$h .= \main\DesignUi::getCallout('info', s("Les interventions de l'itinéraire technique {name} sont copiées dans cette série. Modifier ensuite l'itinéraire ne la changera pas.", ['name' => \sequence\SequenceUi::link($eSequence)]));
 
 		$h .= '<div id="series-create-plant-list" data-cycle="'.$eSeries['cycle'].'">';
 
@@ -2055,7 +2071,7 @@ class SeriesUi {
 				? 1 : 0) + $n, 0);
 
 		if($reset) {
-			$infos[] = p("les informations concernant la densité de la culture seront réinitialisées et vous devrez les saisir à nouveau", "les informations concernant la densité des cultures seront réinitialisées et vous devrez les saisir à nouveau", $eSeries['plants']);
+			$infos[] = p("vous devrez saisir à nouveau la densité de la production", "vous devrez saisir à nouveau la densité des productions", $eSeries['plants']);
 		}
 
 		if($infos === []) {
@@ -2108,7 +2124,7 @@ class SeriesUi {
 			[
 				['icon' => 'arrow-left-right', 'text' => p("<b>La série</b> sera déplacée sur la nouvelle saison, sans être dupliquée.", "<b>Les {value} séries</b> seront déplacées sur la nouvelle saison, sans être dupliquées.", $cSeries->count())]
 			],
-			[s("Les dates des interventions ne changent pas, et se décalent à la main si besoin.")],
+			[s("Les dates des interventions et des récoltes prévues ne changent pas. Décalez-les à la main si besoin.")],
 			TRUE
 		);
 
@@ -2120,7 +2136,7 @@ class SeriesUi {
 
 		return new \Panel(
 			id: 'panel-series-update',
-			title: s("Déplacer les séries sur une autre saison"),
+			title: p("Déplacer la série sur une autre saison", "Déplacer les séries sur une autre saison", $cSeries->count()),
 			dialogOpen: $form->openAjax('/series/series:doUpdateSeasonCollection', ['class' => 'panel-dialog']),
 			dialogClose: $form->close(),
 			body: $h,
@@ -2151,7 +2167,7 @@ class SeriesUi {
 
 	public function numberCollection(\structure\Structure $eStructure, \Collection $cSeries, array $numbering): \Panel {
 
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 
 		$form = new \util\FormUi();
 
@@ -2279,15 +2295,15 @@ class SeriesUi {
 			$harvested[$eSeries['id']] = array_filter($harvested[$eSeries['id']]);
 		}
 
-		$h = '<div class="util-table util-table-bordered series-close-lot'.($filled > 0 ? ' series-close-lot-harvested' : '').'">';
+		$h = '<div class="util-table util-table-stack util-table-stack-md-down util-table-stack-compact util-list-cards series-close-lot'.($filled > 0 ? ' util-table-stack-headed series-close-lot-harvested' : '').'">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Série").'</div>';
-				$h .= '<div></div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Série").'</div>';
+				$h .= '<div class="util-table-stack-table-only"></div>';
 				if($filled > 0) {
 					$h .= '<div class="text-end">'.s("Récolté").'</div>';
 				}
-				$h .= '<div class="text-center series-close-lot-outcome">'.self::p('outcome')->label.'</div>';
+				$h .= '<div class="text-center util-table-stack-table-only">'.self::p('outcome')->label.'</div>';
 			$h .= '</div>';
 
 			foreach($cSeries as $eSeries) {
@@ -2300,19 +2316,21 @@ class SeriesUi {
 							$h .= ' '.\sequence\CropUi::start($eCultivation, \work\WorkSetting::getMainActions($eStructure));
 						}
 					$h .= '</div>';
-					$h .= '<div class="series-close-lot-note">';
-						$h .= '<button type="button" class="btn btn-sm btn-outline-primary" data-action="series-close-note">'.\Asset::icon('pencil').' '.s("Ajouter une note").'</button>';
+					$h .= '<div class="util-table-stack-block">';
+						$h .= '<button type="button" class="btn btn-sm btn-outline-primary" data-action="series-close-note">'.\Asset::icon('pencil').' '.s("Ajouter un commentaire").'</button>';
 					$h .= '</div>';
 					if($filled > 0) {
-						$h .= '<div class="text-end">'.implode('<br/>', $harvested[$eSeries['id']]).'</div>';
+						$h .= '<div class="text-end util-table-stack-action util-table-stack-action-strong">'.implode('<br/>', $harvested[$eSeries['id']]).'</div>';
 					}
-					$h .= '<div class="series-close-lot-outcome series-close-outcome util-filter-options-field" data-wrapper="outcome['.$eSeries['id'].']">';
+					$h .= '<div class="series-close-lot-outcome series-close-outcome util-filter-options-field util-table-stack-field" data-wrapper="outcome['.$eSeries['id'].']">';
+						$h .= '<div class="form-control-label util-table-stack-card-only">'.self::p('outcome')->label.'</div>';
 						$h .= $this->getOutcomeRadios($form, $eSeries);
 					$h .= '</div>';
-					$h .= '<div class="series-close-lot-comment hide">';
+					$h .= '<div class="series-close-lot-comment util-table-stack-field hide">';
+						$h .= '<div class="form-control-label util-table-stack-card-only">'.s("Commentaire").'</div>';
 						// Sous la ligne d'une série, l'éditeur n'a pas à se présenter : la ligne et son bouton disent déjà ce qu'on y écrit
 						$h .= $form->dynamicField($eSeries, 'comment['.$eSeries['id'].']', function(\PropertyDescriber $d) {
-							$d->placeholder = s("Commentaire sur la série");
+							$d->placeholder = s("Commentaire");
 							$d->options = ['intro' => FALSE];
 						});
 					$h .= '</div>';
@@ -2353,7 +2371,7 @@ class SeriesUi {
 					$cultivations .= '<div class="crop-item-header">';
 
 						$cultivations .= '<div class="crop-item-title">';
-							$cultivations .= \plant\PlantUi::getVignette($ePlant, '3rem').' ';
+							$cultivations .= \plant\PlantUi::getVignette($ePlant, '3rem');
 							$cultivations .= '<h2>';
 								$cultivations .= \plant\PlantUi::link($ePlant);
 								$cultivations .= \sequence\CropUi::start($eCultivation, \work\WorkSetting::getMainActions($eSeries['structure']), fontSize: '0.7em');
@@ -2385,13 +2403,16 @@ class SeriesUi {
 
 				$h .= $form->group(
 					s("Interventions à conserver dans l'itinéraire technique").\util\FormUi::info(s("Les interventions de semis, plantation et récolte sont toujours conservées.")),
-					$form->checkboxes('actions[]', $cAction, $cAction)
+					// Le nom d'une intervention est saisi : il s'écrit encodé, la liste le poserait tel quel.
+					$form->checkboxes('actions[]', $cAction, $cAction, attributes: [
+						'callbackCheckboxContent' => fn(\work\Action $eAction) => encode($eAction['name'])
+					])
 				);
 
 			}
 
 			$h .= $form->group(
-				content: $form->submit(s("Créer un itinéraire technique"), ['data-waiter' => s("Création en cours"), 'data-confirm' => s("Vous allez créer un itinéraire technique à partir d'une série, voulez-vous continuer ?")])
+				content: $form->submit(s("Créer un itinéraire technique"), ['data-waiter' => s("Création en cours"), 'data-confirm' => s("Créer un itinéraire technique à partir de cette série ?")])
 			);
 
 		$h .= $form->close();
@@ -2437,7 +2458,7 @@ class SeriesUi {
 		$h = '';
 
 		if($cSeries->count() > 5) {
-			$h = \main\DesignUi::getCallout('info', s("Vous allez agir sur un grand nombre de séries simultanément, soyez vigilant avant de valider votre modification !"));
+			$h = \main\DesignUi::getCallout('info', s("Vérifiez la saison et le contenu avant de dupliquer autant de séries."));
 		}
 
 		$texts = [
@@ -2491,7 +2512,7 @@ class SeriesUi {
 					$h .= '<div></div>';
 					if($many === FALSE) {
 						$h .= '<div class="series-duplicate-shift-cell series-duplicate-shift-title">';
-							$h .= '<div class="util-table-header hide-sm-down">'.s("Décaler la copie").'</div>';
+							$h .= '<div class="util-table-header hide-sm-down">'.s("Décalage").'</div>';
 						$h .= '</div>';
 					}
 					$h .= '<div class="series-duplicate-frises"><div class="series-duplicate-cultivation"><div></div><div class="cultivation-frise series-duplicate-window"><div class="series-duplicate-track">'.new CultivationUi()->getListSeason(new \map\Configuration(), $eSeriesFirst['season'], hasWeeks: TRUE, weekMonths: $weekMonths).'</div></div></div></div>';
@@ -2539,7 +2560,7 @@ class SeriesUi {
 									// Le décalage caché passe avant le libellé : Lime.Alert, qui n'écrit dans un form-control-label
 									// que s'il ouvre le wrapper, met alors le refus du nom sous le champ, sans rien à aligner à côté
 									$h .= $form->hidden('taskInterval['.$eSeries['id'].'][0]', 0, ['data-series-duplicate-field' => 'interval']);
-									$h .= $this->getDuplicateNameField($form, 'name['.$eSeries['id'].'][0]', $name, Series::model()->getPropertyRange('name')[1], s("<prefix>Copie de</prefix> {value}", ['prefix' => '<span class="color-muted">', 'value' => SeriesUi::link($eSeries)]));
+									$h .= $this->getDuplicateNameField($form, 'name['.$eSeries['id'].'][0]', $name, Series::model()->getPropertyRange('name')[1], s("<prefix>Copie de la série</prefix> {value}", ['prefix' => '<span class="color-muted">', 'value' => SeriesUi::link($eSeries)]));
 								} else {
 									$h .= $this->getDuplicateNameField($form, 'name['.$eSeries['id'].'][0]', $name, Series::model()->getPropertyRange('name')[1]);
 								}
@@ -2613,7 +2634,7 @@ class SeriesUi {
 			$h .= $form->group(content: '<div class="util-block-info" data-series-duplicate-summary>'.str_replace('{season}', $eSeriesSeason['season'], $texts['summary']).'</div>');
 
 			$h .= $form->group(
-				content: $form->submit(s("Dupliquer"), ['data-waiter' => s("Duplication en cours..."), 'data-confirm' => p("Vous allez dupliquer une série, voulez-vous continuer ?", "Vous allez dupliquer {value} séries, assurez-vous d'avoir bien vérifié votre formulaire. En dupliquant un grand nombre de séries par erreur, vous risquez de perdre le fil de votre plan de culture. Lancer la duplication ?", $cSeries->count())])
+				content: $form->submit(s("Dupliquer"), ['data-waiter' => s("Duplication en cours..."), 'data-confirm' => p("Dupliquer cette série ?", "Dupliquer ces {value} séries ?", $cSeries->count())])
 			);
 
 		$h .= $form->close();
@@ -2673,7 +2694,7 @@ class SeriesUi {
 			$h = '<span class="form-control-label">'.$label.'</span>';
 		}
 
-		$h .= $form->textarea($name, $value, ['class' => 'series-duplicate-name-field', 'rows' => 1, 'maxlength' => $length, 'data-series-duplicate-field' => 'name']);
+		$h .= $form->textarea($name, $value, \main\DesignUi::getFieldWrap(['class' => 'series-duplicate-name-field', 'maxlength' => $length, 'data-series-duplicate-field' => 'name']));
 
 		return $h;
 
@@ -3038,9 +3059,9 @@ class SeriesUi {
 	protected function getSeasonAddedTexts(): array {
 
 		return [
-			'added' => s("Nous ajoutons {seasons} à votre plan de culture en créant la série.", ['seasons' => '{seasons}']),
-			'alertHarvest' => s("La récolte tombe en {season}, {gap} saisons après la dernière de votre plan de culture. Si vous la gardez là, nous ajoutons {seasons} en créant la série.", ['season' => '{season}', 'gap' => '{gap}', 'seasons' => '{seasons}']),
-			'alertStart' => s("Avec cette implantation, la série tombe en {season}, {gap} saisons après la dernière de votre plan de culture. Si vous la gardez là, nous ajoutons {seasons} en créant la série.", ['season' => '{season}', 'gap' => '{gap}', 'seasons' => '{seasons}']),
+			'added' => s("En créant la série, vous ajoutez {seasons} à votre plan de culture.", ['seasons' => '{seasons}']),
+			'alertHarvest' => s("La récolte tombe en {season}, {gap} saisons après la dernière de votre plan de culture. Si vous la gardez là, vous ajoutez {seasons} en créant la série.", ['season' => '{season}', 'gap' => '{gap}', 'seasons' => '{seasons}']),
+			'alertStart' => s("Avec cette implantation, la série tombe en {season}, {gap} saisons après la dernière de votre plan de culture. Si vous la gardez là, vous ajoutez {seasons} en créant la série.", ['season' => '{season}', 'gap' => '{gap}', 'seasons' => '{seasons}']),
 			'seasonOne' => s("la saison {season}", ['season' => '{season}']),
 			'seasonsMany' => s("les saisons {list} et {last}", ['list' => '{list}', 'last' => '{last}']),
 			'gaps' => [2 => s("deux"), 3 => s("trois"), 4 => s("quatre"), 5 => s("cinq"), 6 => s("six"), 7 => s("sept"), 8 => s("huit"), 9 => s("neuf"), 10 => s("dix")],
@@ -3141,7 +3162,7 @@ class SeriesUi {
 
 				$h .= '<div class="series-timesheet-image">';
 					if($cultivation) {
-						$h .= \plant\PlantUi::getVignette($eCultivation['plant'], '3rem').' ';
+						$h .= \plant\PlantUi::getVignette($eCultivation['plant'], '3rem');
 					}
 				$h .= '</div>';
 
@@ -3216,33 +3237,24 @@ class SeriesUi {
 
 	public function getPace(?int $area, ?float $plants, \work\Action $eAction, float $time, \Collection $cTaskHarvested): string {
 
-		if($area === NULL) {
-			return '';
+		$h = '';
+
+		foreach($eAction->getPaces($area, $plants, $time, $cTaskHarvested) as $unit => $pace) {
+			$h .= $this->getPaceValue($eAction, $pace, $unit).($eAction['pace'] === \work\Action::BY_HARVEST ? '<br/>' : '');
 		}
 
-		$pace = '';
+		return $h;
 
-		switch($eAction['pace']) {
+	}
 
-			case \work\Action::BY_HARVEST :
-				foreach($cTaskHarvested as $eTaskHarvested) {
-					if($eTaskHarvested['totalTime'] > 0 and $eTaskHarvested['totalHarvested'] > 0) {
-						$pace .= s("{value} / h", \product\UnitUi::getValue(round($eTaskHarvested['totalHarvested'] / $eTaskHarvested['totalTime'], 1), $eTaskHarvested['harvestUnit'], short: TRUE)).'<br/>';
-					}
-				}
-				break;
+	// `$unit` est l'unité récoltée, la clé que lui donne Action::getPaces()
+	public function getPaceValue(\work\Action $eAction, float $pace, string $unit): string {
 
-			case \work\Action::BY_AREA :
-				$pace .= s("{value} m² / h", round($area / $time));
-				break;
-
-			case \work\Action::BY_PLANT :
-				$pace .= s("{value} plants / h", round($plants / $time));
-				break;
-
-		}
-
-		return $pace;
+		return match($eAction['pace']) {
+			\work\Action::BY_HARVEST => s("{value} /&nbsp;h", \product\UnitUi::getValue(round($pace, 1), $unit, short: TRUE)),
+			\work\Action::BY_AREA => s("{value}&nbsp;m² /&nbsp;h", round($pace)),
+			\work\Action::BY_PLANT => s("{value}&nbsp;plants /&nbsp;h", round($pace))
+		};
 
 	}
 
@@ -3324,7 +3336,7 @@ class SeriesUi {
 					Series::BLOCK => s("Culture sur surface libre"),
 				];
 				$d->attributes = [
-					'columns' => 2,
+					'columns' => 'pair',
 					'onchange' => 'Series.updateArea(this)'
 				];
 				$d->required = TRUE;

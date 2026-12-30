@@ -461,17 +461,7 @@ class PasteCleanTest extends \Test {
 			process.stdout.write(JSON.stringify(instance.innerHTML));
 		';
 
-		$process = proc_open(['node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
+		['output' => $output, 'errors' => $errors] = $this->runProgram(['node', '-'], ['PATH' => getenv('PATH')], $script);
 
 		$result = json_decode($output, TRUE);
 

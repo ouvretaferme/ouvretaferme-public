@@ -17,12 +17,44 @@ class ErrorPhpLib {
 	 * which costs one unreadable parameter where missing an `apiKey` costs an account. `session`
 	 * catches the field a form posted outside ajax carries from a tab with its own session.
 	 */
-	const SECRET_NAME = '/password|passwd|secret|token|key|hash|signature|credential|session/i';
+	const SECRET_NAME = '/password|passwd|secret|token|key|hash|signature|credential|session|invit/i';
+
+	/**
+	 * What a key of the software looks like, whatever carries it: the path of an address, an address
+	 * written inside another one, the referer of a page that knows nothing of it. A hexadecimal token
+	 * that opens an address has thirty characters at least, a digest or a signature of `CryptLib`
+	 * thirty-two or more, when the hash of a media has twenty. Public identifiers of that length are
+	 * lost too, such as the fingerprint of a commit or the `client_id` of an OAuth application.
+	 *
+	 * The two digits of a `%3A` before the key are not part of it, and a match starts nowhere else
+	 * inside a sequence, which would read a long one again from each of its characters. The name of a
+	 * minified file is as long, and its extension tells it apart. A sequence followed by an `@`
+	 * stays: a reader that masks e-mail addresses finds one by its name and its domain together.
+	 *
+	 * Two keys are not hexadecimal. An API key is a JSON Web Token, runs of base64 joined by dots: the
+	 * first two each encode a JSON object, whose `{"` and the letter after it always read `eyJ`. Cut
+	 * anywhere after that, it is hidden all the same. PHP writes its dots `_` in the name of a parameter.
+	 * The secret of a webhook tells itself by its prefix. Both start where a word does, for the same
+	 * reason as above, and a header is read over 200 characters at most.
+	 */
+	const SECRET_SHAPE = '/'.
+		'(?:%(?:25)*+[0-9a-f]{2}|(?<![0-9a-f]))\K[0-9a-f]{30,}+(?!\.(?:js|css)\b|@)|'.
+		'(?:%(?:25)*+[0-9a-f]{2}|(?<![\w-]))\K(?:'.
+			'(?-i:eyJ)[\w-]{1,200}?[._](?-i:eyJ)[\w-]*+(?:\.[\w-]*+)?|'.
+			'whsec_(?:[\w+\/=-]|%(?:25)*+(?:2b|2f|3d))++'.
+		')'.
+		'/i';
 
 	/**
 	 * What `Database::handleFailure()` writes between MySQL's message and the statement it refused.
 	 */
 	const SQL_STATEMENT = ' - Full SQL query: ';
+
+	/**
+	 * What the message of a refused SQL query carries, whoever reports it: the statement, the prefix of
+	 * PDO, the prefix of `ModuleModel`.
+	 */
+	const SQL_MARKS = [self::SQL_STATEMENT, 'SQLSTATE[', 'SQL error: '];
 
 	/**
 	 * Names a page declares secret for the rest of the request, on top of `SECRET_NAME`, which cannot
@@ -154,7 +186,6 @@ class ErrorPhpLib {
 			'method' => \Route::getRequestMethod(),
 			'type' => Error::EXCEPTION,
 			'device' => \util\DeviceLib::get(),
-			'referer' => mb_substr(SERVER('HTTP_REFERER'), 0, 255)
 		]);
 		self::buildMore($eError);
 
@@ -225,7 +256,6 @@ class ErrorPhpLib {
 			'method' => \Route::getRequestMethod(),
 			'type' => $type,
 			'device' => \util\DeviceLib::get(),
-			'referer' => mb_substr(SERVER('HTTP_REFERER'), 0, 255),
 			'deprecated' => $deprecated
 		]);
 
@@ -443,7 +473,7 @@ class ErrorPhpLib {
 				self::replaySpoolFile($file);
 			}
 			catch(\Throwable $e) {
-				error_log('devError not replayed: '.basename($file).': '.$e->getMessage());
+				error_log('devError not replayed: '.basename($file).': '.self::getStoredMessage($e->getMessage()));
 			}
 
 			unlink($file);
@@ -741,14 +771,16 @@ class ErrorPhpLib {
 
 		$cErrorParameter = new \Collection();
 
+		$nameMax = ErrorParameter::model()->getPropertyRange('name')[1];
+
 		foreach(['get' => $_GET, 'post' => $_POST, 'cookie' => $_COOKIE] as $type => $array) {
 
-			foreach($array as $key => $value) {
+			foreach(self::scrub($array) as $key => $value) {
 
 				$cErrorParameter[] = [
 					'error' => $eError,
 					'type' => $type,
-					'name' => $key,
+					'name' => mb_substr(self::hideSecretShape((string)$key), 0, $nameMax),
 					'value' => serialize(self::hideSecret($type, $key, $value)),
 				];
 
@@ -761,24 +793,83 @@ class ErrorPhpLib {
 	}
 
 	/**
+	 * Remplace par « ? » chaque octet hors UTF-8, noms de paramètres compris. Le visiteur écrit ce qu'il veut dans une
+	 * adresse, et MySQL refuse la ligne entière pour un seul de ces octets, puis de nouveau quand le cron rejoue le
+	 * fichier d'attente : l'erreur ne se lirait nulle part.
+	 */
+	private static function scrub(mixed $value): mixed {
+
+		if(is_string($value)) {
+			return mb_scrub($value);
+		}
+
+		if(is_array($value) === FALSE) {
+			return $value;
+		}
+
+		$scrubbed = [];
+
+		foreach($value as $key => $entry) {
+			$scrubbed[self::scrub($key)] = self::scrub($entry);
+		}
+
+		return $scrubbed;
+
+	}
+
+	/**
 	 * Replaces the value of a parameter that authenticates its bearer.
 	 *
 	 * Every cookie is hidden rather than a list of names: a diagnosis needs to know that a cookie
 	 * was there, never what it held, and an authentication cookie added later is covered in advance.
 	 * The value is replaced and not dropped, an absent parameter and an emptied one not telling the
-	 * reader the same thing.
+	 * reader the same thing. Under any other name, the value only loses the keys it carries.
 	 */
 	public static function hideSecret(string $type, string $name, mixed $value): mixed {
 
-		if(
-			$type === 'cookie' or
-			preg_match(self::SECRET_NAME, $name) === 1 or
-			in_array($name, self::$hiddenNames, TRUE)
-		) {
+		if($type === 'cookie' or self::isSecretName($name)) {
 			return self::HIDDEN_VALUE;
 		}
 
-		return $value;
+		return self::hideSecretShape($value);
+
+	}
+
+	/**
+	 * Replaces each key told by its shape, in a text or in every text of an array, names included: an
+	 * address may carry a token without a name (`?<token>`). What a signature signs stays readable,
+	 * `shopSale:12:(hidden)` still telling which order failed.
+	 */
+	private static function hideSecretShape(mixed $value): mixed {
+
+		if(is_string($value)) {
+			return preg_replace(self::SECRET_SHAPE, self::HIDDEN_VALUE, $value);
+		}
+
+		if(is_array($value) === FALSE) {
+			return $value;
+		}
+
+		$hidden = [];
+
+		foreach($value as $key => $entry) {
+			$hidden[self::hideSecretShape($key)] = self::hideSecretShape($entry);
+		}
+
+		return $hidden;
+
+	}
+
+	/**
+	 * A name secret on every page, or declared by the page of this request. The parameters, the URLs and
+	 * the JSON of a message read the same answer, one value being written in several of them.
+	 */
+	private static function isSecretName(string $name): bool {
+
+		return (
+			preg_match(self::SECRET_NAME, $name) === 1 or
+			in_array($name, self::$hiddenNames, TRUE)
+		);
 
 	}
 
@@ -823,17 +914,33 @@ class ErrorPhpLib {
 	}
 
 	/**
+	 * The message as a log may keep it. The text tells a SQL error, not the class: `ModuleModel` throws a
+	 * refused write again as a `ModuleException`, and a `catch` that calls `trigger_error()` keeps the
+	 * text alone.
+	 */
+	private static function getStoredMessage(string $message): string {
+
+		// En dev, l'erreur se lit à l'écran pour corriger : la base, la ligne ou la valeur refusée y restent en clair
+		if(self::$mode === ENV_DEV or array_all(self::SQL_MARKS, fn(string $mark) => str_contains($message, $mark) === FALSE)) {
+			return $message;
+		}
+
+		return self::hideSqlValues($message);
+
+	}
+
+	/**
 	 * Replaces each value a failed SQL query quotes, and keeps its shape.
 	 *
 	 * The statement carries whatever was written, secrets, tokens and addresses included, and MySQL
 	 * quotes values in its own message too (`Duplicate entry '…'`, `Incorrect string value: '…'`,
-	 * `near '…'`). A name MySQL quotes after `key`, `column`, `table` or `in` stays readable, as does
-	 * every number, the error being read to find the row and the column, never the value.
+	 * `near '…'`). A name MySQL quotes after `key`, `column`, `field`, `table`, `constraint` or `in` stays
+	 * readable, as does every number, the error being read to find the row and the column, never the value.
 	 */
 	public static function hideSqlValues(string $message): string {
 
 		$hidden = "'".self::HIDDEN_VALUE."'";
-		$literal = "/'(?:[^'\\\\]|\\\\.)*'/s";
+		$literal = "'(?:[^'\\\\]++|\\\\.)*+";
 
 		$position = strpos($message, self::SQL_STATEMENT);
 
@@ -843,25 +950,38 @@ class ErrorPhpLib {
 			[$error, $statement] = [substr($message, 0, $position), substr($message, $position)];
 		}
 
+		// What the caller wrote before the error is its own text, whose apostrophes quote nothing
+		$start = 0;
+
+		if(preg_match('/SQLSTATE\[|SQL error: /', $error, $match, PREG_OFFSET_CAPTURE) === 1) {
+			$start = $match[0][1];
+		}
+
+		$caller = substr($error, 0, $start);
+		$error = substr($error, $start);
+
 		// MySQL quotes the value it refuses as it is, its own quotes unescaped: what it quotes before
-		// a name, or before the line of a syntax error, is read up to that name or that line
+		// a name, or before the line of a syntax error, is read up to that name or that line, and any
+		// other value up to the last quote
 		$error = preg_replace("/ near '.*' at line (\\d+)/s", ' near '.$hidden.' at line $1', $error);
 		$error = preg_replace("/'.*?'(?= for (?:key|column) ')/s", $hidden, $error);
+		$error = preg_replace("/ value: '(?!\\(hidden\\)')(?:.*'|.*\\z)/s", ' value: '.$hidden, $error);
 
-		$error = preg_replace_callback($literal, function(array $match) use ($error, $hidden): string {
+		$error = preg_replace_callback("/".$literal."'/s", function(array $match) use ($error, $hidden): string {
 
 			[$text, $offset] = $match[0];
 
-			return (preg_match('/\\b(key|column|table|in) $/i', substr($error, 0, $offset)) === 1) ? $text : $hidden;
+			return (preg_match('/\\b(key|column|field|table|constraint|in) $/i', substr($error, 0, $offset)) === 1) ? $text : $hidden;
 
 		}, $error, flags: PREG_OFFSET_CAPTURE);
 
-		return $error.preg_replace($literal, $hidden, $statement);
+		// A caller may have cut the statement inside a value: what follows its opening quote is hidden to the end
+		return $caller.$error.preg_replace("/".$literal."(?:'|\\\\?\\z)/s", $hidden, $statement);
 
 	}
 
 	/**
-	 * Replaces the value of each secret argument of the URLs a text carries.
+	 * Replaces the value of each secret argument of the URLs a text carries, and each key told by its shape.
 	 *
 	 * A message quotes the URL that failed, signature included (`pdf.js` reports the page it could
 	 * not load), and the request is a URL itself: hiding the GET parameters is not enough while
@@ -869,10 +989,32 @@ class ErrorPhpLib {
 	 */
 	public static function hideSecretInUrls(string $text): string {
 
-		return preg_replace_callback('/([?&])([^=&?\s"\'<>]+)=([^&\s"\'<>#]*)/', function(array $match) {
+		$text = preg_replace_callback('/([?&])([^=&?\s"\'<>]+)=([^&\s"\'<>#]*)/', function(array $match) {
 
-			if(preg_match(self::SECRET_NAME, $match[2]) === 1) {
+			if(self::isSecretName($match[2])) {
 				return $match[1].$match[2].'='.self::HIDDEN_VALUE;
+			}
+
+			return $match[0];
+
+		}, $text);
+
+		return self::hideSecretShape($text);
+
+	}
+
+	/**
+	 * Replaces the value of each secret name of the JSON a message quotes: a connector reports the
+	 * parameters it sent, and the code of an authorization is one of them. A caller may have cut the
+	 * text inside a value, which is then hidden to the end. Only a simple value is hidden: a list, an
+	 * object, a JSON escaped inside another one or a key written in escaped Unicode stays as is.
+	 */
+	public static function hideSecretInJson(string $text): string {
+
+		return preg_replace_callback('/"([^"\\\\]++)"\s*+:\s*+(?:"(?:[^"\\\\]++|\\\\.)*+(?:"|\\\\?\z)|[^\s"{\[,}\]]++)/s', function(array $match) {
+
+			if(self::isSecretName($match[1])) {
+				return '"'.$match[1].'":"'.self::HIDDEN_VALUE.'"';
 			}
 
 			return $match[0];
@@ -907,14 +1049,12 @@ class ErrorPhpLib {
 
 		// Get version
 		$eError['tag'] = exec('git rev-parse --abbrev-ref HEAD');
-		$eError['modeVersion'] = SERVER('HTTP_X_APP_VERSION', '?string', NULL);
+		$eError['modeVersion'] = \util\DeviceLib::version();
 
-		$eError['message'] = self::hideSecretInUrls($eError['message']);
-		$eError['request'] = self::hideSecretInUrls($eError['request']);
-
-		if(is_a($eError['class'] ?? '', \QueryDatabaseException::class, TRUE) or is_a($eError['class'] ?? '', \PDOException::class, TRUE)) {
-			$eError['message'] = self::hideSqlValues($eError['message']);
-		}
+		// Le masque passe d'abord : il ne reconnait plus un nom dont un octet est remplacé, et il rallonge une valeur courte
+		$eError['message'] = mb_scrub(self::hideSecretInJson(self::hideSecretInUrls(self::getStoredMessage($eError['message']))));
+		$eError['request'] = mb_scrub(self::hideSecretInUrls($eError['request']));
+		$eError['referer'] = mb_substr(mb_scrub(self::hideSecretInUrls(SERVER('HTTP_REFERER'))), 0, 255);
 
 		if(self::$overrideUser !== NULL) {
 			$eError['user'] = self::$overrideUser;

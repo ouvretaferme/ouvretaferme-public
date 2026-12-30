@@ -79,6 +79,15 @@ class Department_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/**
+	 * La boutique se verrouille avant son rayon, dans l'ordre que suit une page qui déplace ou supprime un rayon
+	 * (`DepartmentLib::getPositionLock()`). Dans l'ordre contraire, une suppression par la route et cette page
+	 * s'attendraient l'une l'autre.
+	 */
+	protected function getLockBefore(\Element $e): array {
+		return [$e['shop']];
+	}
+
 	public function getNewElement(\ApiData $data): Department {
 
 		return new Department([

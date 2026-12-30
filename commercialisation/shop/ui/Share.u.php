@@ -38,7 +38,7 @@ class ShareUi {
 		$sortable = ($eShop->assertWrite() and $cShare->count() > 1);
 
 		if($sortable) {
-			\Asset::lib('util', 'Sortable-1.11.0.js');
+			\Asset::lib('util', 'Sortable-1.15.7.js');
 			\Asset::js('shop', 'share.js');
 		}
 
@@ -50,7 +50,7 @@ class ShareUi {
 
 				$cRange = $eShop['ccRange'][$eShare['structure']['id']] ?? new \Collection();
 				$selected = ($eShare['structure']->is($eStructure));
-				$canAssociate = ($selected and $eStructure->canManage());
+				$canAssociate = ($selected and $eStructure->canManage() and new Range(['shop' => $eShop, 'structure' => $eStructure])->acceptCreate());
 				$hasFold = ($cRange->notEmpty() or $canAssociate);
 
 				$summary = $cRange->empty() ?
@@ -123,7 +123,7 @@ class ShareUi {
 					$items .= \util\TextUi::copy('#shop-invite-link-'.$eInvite['id'], s("Lien copié"), s("Copier le lien d'invitation"), 'dropdown-item', icon: FALSE);
 					if($eInvite->assertDelete()) {
 						$items .= '<div class="dropdown-divider"></div>';
-						$items .= '<a data-ajax="/structure/invite:doDelete" post-id="'.$eInvite['id'].'" data-confirm="'.s("Voulez-vous réellement annuler cette invitation ?").'" class="dropdown-item">'.s("Annuler l'invitation").'</a>';
+						$items .= '<a data-ajax="/structure/invite:doDelete" post-id="'.$eInvite['id'].'" data-confirm="'.s("Annuler cette invitation ?").'" class="dropdown-item">'.s("Annuler l'invitation").'</a>';
 					}
 
 					$h .= \main\DesignUi::getDeckHeadVisual(
@@ -154,7 +154,7 @@ class ShareUi {
 
 			$items = '<a href="/shop/share:update?id='.$eShare['id'].'" class="dropdown-item">'.s("Paramétrer le producteur").'</a>';
 			$items .= '<div class="dropdown-divider"></div>';
-			$items .= '<a data-ajax="/shop/share:doDelete" post-id="'.$eShare['id'].'" data-confirm="'.s("Le producteur n'aura plus accès à la boutique et les clients ne pourront plus commander ses produits. Voulez-vous continuer ?").'" class="dropdown-item">'.s("Retirer le producteur de la boutique").'</a>';
+			$items .= '<a data-ajax="/shop/share:doDelete" post-id="'.$eShare['id'].'" data-confirm="'.s("Retirer ce producteur de la boutique ? Il n'y aura plus accès et vos clients ne pourront plus commander ses produits.").'" class="dropdown-item">'.s("Retirer le producteur de la boutique").'</a>';
 
 			return \main\DesignUi::getGear($items);
 
@@ -193,19 +193,21 @@ class ShareUi {
 
 					if($eRange->canWrite()) {
 
-						if($eRange['department']->notEmpty()) {
-							$h .= \product\CategoryUi::getVignette($cDepartment[$eRange['department']['id']], '1.75rem').'  ';
-						}
-
-						$h .= '<a data-dropdown="bottom-start" class="shop-share-range-department dropdown-toggle">';
-							$h .= $department;
-						$h .= '</a>';
-						$h .= '<div class="dropdown-list">';
+						$link = '<a data-dropdown="bottom-start" class="shop-share-range-department dropdown-toggle">';
+							$link .= $department;
+						$link .= '</a>';
+						$link .= '<div class="dropdown-list">';
 							foreach($cDepartment as $eDepartment) {
-								$h .= '<a data-ajax="/shop/range:doUpdateDepartment" post-id="'.$eRange['id'].'" post-department="'.$eDepartment['id'].'" class="dropdown-item '.(($eRange['department']->notEmpty() and $eDepartment->is($eRange['department'])) ? 'selected' : '').'">'.\product\CategoryUi::getVignette($eDepartment, '2rem').'  '.encode($eDepartment['name']).'</a>';
+								$link .= '<a data-ajax="/shop/range:doUpdateDepartment" post-id="'.$eRange['id'].'" post-department="'.$eDepartment['id'].'" class="dropdown-item dropdown-item-icon '.(($eRange['department']->notEmpty() and $eDepartment->is($eRange['department'])) ? 'selected' : '').'">'.\product\CategoryUi::getVignette($eDepartment, '2rem').'<span>'.encode($eDepartment['name']).'</span></a>';
 							}
-							$h .= '<a data-ajax="/shop/range:doUpdateDepartment" post-id="'.$eRange['id'].'" post-department="" class="dropdown-item '.($eRange['department']->empty() ? 'selected' : '').'"><i>'.s("Pas de rayonnage").'</i></a>';
-						$h .= '</div>';
+							$link .= '<a data-ajax="/shop/range:doUpdateDepartment" post-id="'.$eRange['id'].'" post-department="" class="dropdown-item '.($eRange['department']->empty() ? 'selected' : '').'"><i>'.s("Pas de rayonnage").'</i></a>';
+						$link .= '</div>';
+
+						if($eRange['department']->notEmpty()) {
+							$h .= \main\DesignUi::getVignette('span', \product\CategoryUi::getVignette($cDepartment[$eRange['department']['id']], '1.75rem'), '<span>'.$link.'</span>');
+						} else {
+							$h .= $link;
+						}
 
 					} else {
 						$h .= $department;

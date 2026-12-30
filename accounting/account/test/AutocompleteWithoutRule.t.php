@@ -4,9 +4,11 @@ namespace account;
 /**
  * Un compte qui ne propose aucune règle de TVA ne propose pas davantage de taux ni de compte de TVA.
  *
- * Le 757 et le 775 portent la cession d'un bien immobilisé, exonérée ou taxable selon que le bien a ouvert droit
- * à déduction à son achat (article 261 du CGI, 3, 1° a) : seule la structure le sait, et
- * `AccountUi::getVatRuleByAccount()` ne propose aucune règle. Un plan copié avant cette décision relie pourtant
+ * Le 757 et le 775 portent la cession d'un bien immobilisé, exonérée sauf si le bien a ouvert droit à déduction,
+ * même partielle, à son achat (article 261 du CGI, 3, 1° a). À partir du 1er janvier 2027, elle ne l'est plus que
+ * pour un bien utilisé exclusivement pour des opérations exonérées (CIBS, art. L213-79) ou dont la TVA d'achat a
+ * été payée puis exclue en entier du droit à déduction par la loi (CIBS, art. L213-80). Seule la structure le sait,
+ * et `AccountUi::getVatRuleByAccount()` ne propose aucune règle. Un plan copié avant cette décision relie pourtant
  * son 757 au 44571 : l'autocomplétion de la saisie proposait alors le 44571 et son taux, et une trame déduisait
  * le taux du 44571 pour une ligne qui n'en choisit aucun.
  *

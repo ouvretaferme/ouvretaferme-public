@@ -92,7 +92,7 @@ class CreditNoteExcessTest extends \account\AccountingTest {
 			'financialYear' => $this->financialYear()['id'],
 			'date' => self::DATE,
 			'description' => $base > 0 ? 'Vente' : 'Avoir',
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE),
 			'vatRule' => \journal\Operation::VAT_STD,
 		];
 

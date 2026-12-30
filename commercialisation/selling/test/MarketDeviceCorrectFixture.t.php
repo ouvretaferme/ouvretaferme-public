@@ -5,14 +5,10 @@ namespace selling;
  * Le décor de la correction d'une vente de caisse : un marché qui vend, un poste ouvert, ses ventes reçues, et l'avoir
  * que le poste scelle pour l'une d'elles, l'opposé de ses lignes et de ses règlements.
  */
-abstract class MarketDeviceCorrectFixtureTest extends MarketDeviceFixtureTest {
+abstract class MarketDeviceCorrectFixtureTest extends MarketMobileFixtureTest {
 
 	const KEY = '3e9a1c57-8d24-4b6f-a0c3-7f1e5d2b9a46';
 	const KEY_OTHER = 'b41f7d02-6c3e-4a58-9e17-2c8d0f6a3b95';
-
-	protected function getTransactionModel(): \ModuleModel {
-		return new SaleModel();
-	}
 
 	protected function openMarket(): array {
 
@@ -50,7 +46,7 @@ abstract class MarketDeviceCorrectFixtureTest extends MarketDeviceFixtureTest {
 
 	}
 
-	/** L'envoi par la route de l'appareil, la seule qui accepte une correction. */
+	/** L'envoi par la route de l'appareil. L'API se joue par `callAs()`. */
 	protected function send(Sale $eSaleMarket, array $input): Sale {
 
 		return MarketLib::sendFromMarketDevice(SaleLib::getById($eSaleMarket['id']), $this->seal($eSaleMarket, $input), $this->getAdmin(), new MarketDevice());

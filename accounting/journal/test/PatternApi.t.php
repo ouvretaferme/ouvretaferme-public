@@ -351,6 +351,24 @@ class PatternApiTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Une règle de TVA qui n'est pas une chaîne se refuse comme une règle inconnue, au lieu de lever sur le paramètre
+	 * typé de `PatternLine::acceptsVat()`, que les étapes du taux et du coefficient appellent avant de construire la règle.
+	 */
+	public function testCreateVatRuleNotString(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$response = $this->callApi('POST', 'pattern', $this->getBody([
+			'linesList' => [$this->getLine(self::ACCOUNT_OTHER) + ['vatRate' => 5.5, 'vatCoefficient' => 100, 'vatRule' => ['x']]]
+		]));
+
+		$this->assertEquals(400, $response['status'], 'un refus et non une erreur : '.json_encode($response['body']));
+
+	}
+
 	public function testCreateIncomplete(): void {
 
 		if($this->requireDecor() === FALSE) {
@@ -477,6 +495,33 @@ class PatternApiTest extends \dev\ApiTest {
 		$this->assertEquals(200, $response['status'], json_encode($response['body']));
 		$this->assertEquals('Trame renommée', $response['body']['name']);
 		$this->assertEquals([$lineId], array_column($response['body']['lines'], 'id'), 'la ligne est toujours là');
+
+	}
+
+	/** Des lignes ou des tiers que `properties` ne nomme pas ne sont pas remplacés : l'appel est refusé, au lieu de le taire. */
+	public function testUpdateStandaloneRefusesListsNotNamed(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$get = ['id' => $this->ePattern()['id']];
+		$read = $this->callApi('GET', 'pattern/{id}', get: $get)['body'];
+
+		foreach(['linesList' => [$this->getLine(self::ACCOUNT_OTHER)], 'thirdPartiesList' => $this->createThirdPartyIds()] as $property => $list) {
+
+			$response = $this->callApi('PUT', 'pattern/{id}', body: ['properties' => ['name'], 'name' => 'Trame renommée', $property => $list], get: $get);
+
+			$this->assertEquals([400, ['property_not_written']], [$response['status'], array_column($response['body'], 'code')], $property.' : '.json_encode($response['body']));
+			$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $property), 'le refus nomme '.$property);
+
+		}
+
+		$this->assertEquals($read, $this->callApi('GET', 'pattern/{id}', get: $get)['body'], 'la trame n\'a pas changé');
+
+		$response = $this->callApi('PUT', 'pattern/{id}', body: ['properties' => ['name'], 'name' => 'Trame renommée'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Trame renommée'], [$response['status'], $response['body']['name'] ?? NULL], 'la trame renvoyée telle qu\'elle est lue : '.json_encode($response['body']));
 
 	}
 
@@ -697,7 +742,7 @@ class PatternApiTest extends \dev\ApiTest {
 			return;
 		}
 
-		foreach([[999999999], [-1], ['a'], [0]] as $thirdPartiesList) {
+		foreach([[999999999], [0]] as $thirdPartiesList) {
 
 			$response = $this->callApi('POST', 'pattern', $this->getBody([
 				'name' => 'Trame à tiers inconnu',

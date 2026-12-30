@@ -323,6 +323,7 @@ class OfferLib extends OfferCrud {
 		$cItem = \selling\Item::model()
 			->select([
 				'product' => \product\ProductElement::getSelection() + [
+					'structure' => \structure\StructureElement::getSelection(),
 					'unit' => \product\Unit::getSelection(),
 					'stockExpired' => new \Sql('stockUpdatedAt IS NOT NULL AND stockUpdatedAt < NOW() - INTERVAL 7 DAY', 'bool')
 				],
@@ -332,6 +333,8 @@ class OfferLib extends OfferCrud {
 				'sold' => new \Sql('SUM(number)', 'float'),
 			])
 			->where('sale', 'IN', $eDate['cxSale'])
+			// Un article saisi à la main n'a pas de produit : il n'est l'offre de rien
+			->whereProduct('!=', NULL)
 			->where('product', 'NOT IN', $cProductExclude, if: $cProductExclude->notEmpty())
 			->where('number > 0')
 			->whereIngredientOf(NULL)
@@ -417,13 +420,15 @@ class OfferLib extends OfferCrud {
 	 * vend qu'une fois, le panier et la vente comptant par produit. Une offre active l'emporte sur une
 	 * inactive, que la gestion lit aussi ; puis l'offre posée sur la vente, puis celle du premier
 	 * catalogue de la vente.
+	 *
+	 * @param int[] $catalogs Les catalogues de la vente, dans leur ordre
 	 */
-	private static function keepOneOfferByProduct(\shop\Date $eDate, \Collection $cOffer): \Collection {
+	private static function keepOneOfferByProduct(array $catalogs, \Collection $cOffer): \Collection {
 
 		// Le catalogue d'une offre est toujours dans la liste de la vente : la requête les borne par elle (`getColumnByDate()`)
 		$rank = fn(Offer $eOffer): array => [
 			($eOffer['status'] === Offer::ACTIVE) ? 0 : 1,
-			$eOffer['catalog']->empty() ? -1 : array_search($eOffer['catalog']['id'], $eDate['catalogs'], TRUE)
+			$eOffer['catalog']->empty() ? -1 : array_search($eOffer['catalog']['id'], $catalogs, TRUE)
 		];
 
 		$cOfferKept = new \Collection();
@@ -579,7 +584,11 @@ class OfferLib extends OfferCrud {
 			$eOffer['product']['variants'] === 0
 		));
 
-		$cOffer = self::keepOneOfferByProduct($eDate, $cOffer);
+		if($public) {
+			$cOffer = $cOffer->find(fn(Offer $eOffer) => $eOffer->isOnSale());
+		}
+
+		$cOffer = self::keepOneOfferByProduct($eDate['catalogs'] ?? [], $cOffer);
 
 		if($withIngredients) {
 
@@ -658,7 +667,7 @@ class OfferLib extends OfferCrud {
 	/**
 	 * Le nombre de produits de ces offres que la boutique ne propose pas faute de taux de TVA
 	 * (`findAvailable()`), variantes des familles comprises. Un produit offert
-	 * deux fois se compte une fois : c'est lui qu'il faut paramétrer. Une offre inactive ne compte pas :
+	 * deux fois se compte une fois : c'est lui qu'il faut paramétrer. Une offre qui n'est pas en vente ne compte pas :
 	 * la boutique ne la propose pas, taux ou non, et l'écran ne pose son badge que sur une offre active
 	 * (`OfferUi::getAvailabilityTemplate()`).
 	 */
@@ -678,7 +687,7 @@ class OfferLib extends OfferCrud {
 			// Le porteur d'une famille n'est pas une offre en base et n'a pas de statut : ce sont ses variantes qui en ont un.
 			if($eOffer->isFamily()) {
 				$products += self::getVatRateMissing($eOffer['cOfferVariant']);
-			} else if($eOffer['status'] !== Offer::ACTIVE) {
+			} else if($eOffer->isOnSale() === FALSE) {
 				continue;
 			} else if($eOffer['product']->acceptVatRate() === FALSE) {
 				$products[$eOffer['product']['id']] = TRUE;
@@ -2420,51 +2429,34 @@ class OfferLib extends OfferCrud {
 
 		$cProduct = $cItem->getColumnCollection('product');
 
+		$cOffer = Offer::model()
+			->select('id', 'product', 'catalog', 'status')
+			->whereProduct('IN', $cProduct)
+			->whereDate($eDate)
+			->whereCatalog(NULL)
+			->getCollection();
+
 		if($catalogs) {
 
-			$cItemNotFound = new \Collection();
-
-			$cOffer = Offer::model()
-				->select('id', 'product')
+			$cOffer->mergeCollection(Offer::model()
+				->select('id', 'product', 'catalog', 'status')
 				->whereCatalog('IN', $catalogs)
 				->whereProduct('IN', $cProduct)
-				->getCollection(index: 'product');
+				->getCollection());
 
-			foreach($cItem as $eItem) {
-
-				$eCatalog = $cOffer[$eItem['product']['id']]['catalog'] ?? new Catalog();
-
-				if($eCatalog->notEmpty()) {
-
-					\selling\Item::model()->update($eItem, [
-						'catalog' => $eCatalog,
-						'offer' => new Offer()
-					]);
-
-				} else {
-					$cItemNotFound[] = $eItem;
-				}
-
-			}
-
-		} else {
-			$cItemNotFound = $cItem;
 		}
 
-		$cOffer = Offer::model()
-			->select('id', 'product')
-			->whereDate($eDate)
-			->whereProduct('IN', $cProduct)
-			->whereCatalog(NULL)
-			->getCollection(index: 'product');
+		// L'offre que la boutique montre quand deux catalogues de la date proposent le même produit
+		$cOffer = self::keepOneOfferByProduct($catalogs ?? [], $cOffer);
 
-		foreach($cItemNotFound as $eItem) {
+		foreach($cItem as $eItem) {
 
-			$eOffer = $cOffer[$eItem['product']['id']] ?? new Offer();
+			$eOffer = $cOffer->find(fn(Offer $eOffer) => $eOffer['product']->is($eItem['product']), limit: 1, default: new Offer());
+			$eCatalog = $eOffer->empty() ? new Catalog() : $eOffer['catalog'];
 
 			\selling\Item::model()->update($eItem, [
-				'catalog' => new Catalog(),
-				'offer' => $eOffer
+				'catalog' => $eCatalog,
+				'offer' => $eCatalog->empty() ? $eOffer : new Offer()
 			]);
 
 		}
@@ -2534,11 +2526,12 @@ class OfferLib extends OfferCrud {
 		self::setAvailable($cItem, '+');
 	}
 
-	public static function removeAvailable(\Collection $cItem): void {
-		self::setAvailable($cItem, '-');
+	/** `$zeroIfNegative` vide le stock d'un produit qui n'en a plus assez, au lieu de refuser. */
+	public static function removeAvailable(\Collection $cItem, bool $zeroIfNegative = FALSE): void {
+		self::setAvailable($cItem, '-', $zeroIfNegative);
 	}
 
-	private static function setAvailable(\Collection $cItem, string $sign): void {
+	private static function setAvailable(\Collection $cItem, string $sign, bool $zeroIfNegative = FALSE): void {
 
 		$cItem->expects([
 			'catalog', 'structure', 'product', 'offer', 'sale', 'structure',
@@ -2592,7 +2585,7 @@ class OfferLib extends OfferCrud {
 
 								match($sign) {
 									'+' => \product\StockLib::increment($eProduct, $number, $eStock),
-									'-' => \product\StockLib::decrement($eProduct, $number, $eStock),
+									'-' => \product\StockLib::decrement($eProduct, $number, $eStock, $zeroIfNegative),
 								};
 
 								// Une quantité nulle ou un solde refusé n'écrit aucun mouvement, et n'a donc aucune vente à rattacher.
@@ -2652,6 +2645,42 @@ class OfferLib extends OfferCrud {
 			}
 
 		}
+
+	}
+
+	/**
+	 * Retire un client ou un groupe supprimé des listes de restriction des offres de sa structure.
+	 *
+	 * Appelées par `CustomerLib::delete()` et `CustomerGroupLib::delete()`. Une liste d'autorisation
+	 * dont l'identifiant est la dernière entrée le garde : la vider ouvrirait l'offre à tous les
+	 * clients, quand l'identifiant d'une fiche disparue ne l'ouvre à personne.
+	 */
+	public static function dissociateCustomer(\selling\Customer $eCustomer): void {
+		self::dissociateRestriction($eCustomer['structure'], 'limitCustomers', 'excludeCustomers', $eCustomer['id']);
+	}
+
+	public static function dissociateGroup(\selling\CustomerGroup $eCustomerGroup): void {
+		self::dissociateRestriction($eCustomerGroup['structure'], 'limitGroups', 'excludeGroups', $eCustomerGroup['id']);
+	}
+
+	private static function dissociateRestriction(\structure\Structure $eStructure, string $propertyLimit, string $propertyExclude, int $id): void {
+
+		// Une écriture de masse garde un tableau de valeurs : `update()` sur un élément porteur d'un id
+		// ajouterait `AND id = <id>` et ne toucherait qu'une ligne.
+		Offer::model()
+			->whereStructure($eStructure)
+			->where('JSON_CONTAINS('.Offer::model()->field($propertyExclude).', \''.$id.'\')')
+			->update([
+				$propertyExclude => new \Sql(Offer::model()->pdo()->api->jsonRemove($propertyExclude, $id))
+			]);
+
+		Offer::model()
+			->whereStructure($eStructure)
+			->where('JSON_CONTAINS('.Offer::model()->field($propertyLimit).', \''.$id.'\')')
+			->where('JSON_LENGTH('.Offer::model()->field('limitCustomers').') + JSON_LENGTH('.Offer::model()->field('limitGroups').') > 1')
+			->update([
+				$propertyLimit => new \Sql(Offer::model()->pdo()->api->jsonRemove($propertyLimit, $id))
+			]);
 
 	}
 

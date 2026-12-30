@@ -4,7 +4,7 @@ namespace map;
 /**
  * Ce qui bouge ou se pose sur le sol suit le relief (F-relief R3), éprouvé sous node tel que le navigateur charge les fichiers :
  * le rayon qui touche le sol (`MapSceneRelief::onRelief()`), la cible de la vue recalée le long du regard (`MapScene::seat()`),
- * l'oiseau posé et en vol (`MapSceneFauna::drawBird()`), le hérisson (`MapSceneHedgehog::trot()`), le paysan, son ombre et la
+ * l'oiseau posé et en vol (`MapSceneFauna::drawBird()`), le hérisson et ses pattes (`MapSceneHedgehog::trot()`, `stand()`), le paysan, son ombre et la
  * poussière de ses pas (`SceneCrew::update()`, `puff()`), la place d'un papillon
  * (`MapSceneInsects::spot()`), la bulle de récolte (`MapSceneBubbles::show()`), la pastille d'un tuyau
  * (`MapSceneDecor::pipeLift()`), le cratère, la lueur et les fissures d'une ruine (`MapSceneRuins::mound()`, `spread()`,
@@ -100,28 +100,53 @@ class ReliefMobileTest extends \Test {
 			const flying = bird(from, { from: from.p, base: 2, to, span: { x: 20, n: 0 }, aside: { x: 0, n: 0 }, bank: 0, peak: 0, duration: 2, elapsed: 1 });
 			MapSceneFauna.prototype.drawBird.call(fauna(slopeGeometry), flying, 0);
 
-			const hedgehog = geometry => {
-				const h = Object.assign(Object.create(MapSceneHedgehog.prototype), {
-					fauna: { geometry }, figure: { root: new THREE.Object3D(), bones: bones(["corps", "tete"]) },
-					scale: 1, faint: false, path: [{ x: 10, n: 0 }, { x: 30, n: 0 }], s: 5, goal: 5, rest: 10,
-					at: { x: 0, n: 0, dx: 1, dn: 0 }, heading: 0
+			// Le hérisson arrêté à 15 m à l\'est, ou au milieu d\'une trotte de 2 m vers l\'est : la place de son corps, et de combien au
+			// plus une patte qu\'il ne lève pas s\'écarte du sol qu\'elle foule
+			const hedgehog = (geometry, trotting) => {
+				const paws = MapSceneHedgehog.FEET.map(([name], index) => {
+					const paw = new THREE.Object3D();
+					paw.position.set((index % 2 === 0) ? -.06 : .06, .04, (index < 2) ? -.03 : .03);
+					return [name, paw];
 				});
+				const root = new THREE.Object3D();
+				root.add(...paws.map(([, paw]) => paw));
+				const h = new MapSceneHedgehog({ geometry, near: () => true }, { root, bones: { ...bones(["corps", "tete"]), ...Object.fromEntries(paws) } }, 1);
+				Object.assign(h, { scale: 1, path: [{ x: 10, n: 0 }, { x: 30, n: 0 }], s: 5, goal: 5, rest: 10, at: { x: 15, n: 0 } });
+				if(trotting) {
+					h.walk = new MapSceneGait({ points: [{ x: 14, z: 0, turn: 0 }, { x: 16, z: 0, turn: 0 }], length: 2, feet: paws.map(([, { position }], index) => [position.x, position.z, MapSceneHedgehog.FEET[index][1]]), stride: .1, pace: 2, duty: .6, ramp: 1 });
+					h.age = h.walk.duration / 2;
+				}
 				h.trot(.016, 0, 20, null, null);
-				return h.figure.root.position.toArray();
+				root.updateMatrixWorld(true);
+				const read = { x: 0, z: 0, turn: 0, air: 0, swing: 0 };
+				const standing = paws.filter((paw, index) => {
+					if(trotting) {
+						h.walk.foot(index, h.age, 1, read);
+					}
+					return (read.air === 0);
+				});
+				const gaps = standing.map(([, paw]) => {
+					const sole = new THREE.Vector3(0, -.04, 0).applyMatrix4(paw.matrixWorld);
+					return Math.abs(sole.y - geometry.height(sole.x, -sole.z));
+				});
+				return { at: root.position.toArray(), standing: gaps.length, gap: Math.max(...gaps) };
 			};
 
 			emit({
 				perched: perched.perched.root.position.y,
 				flying: flying.flying.root.position.y,
-				hedgehog: hedgehog(slopeGeometry),
-				level: hedgehog(flatGeometry)
+				hedgehog: hedgehog(slopeGeometry, false),
+				level: hedgehog(flatGeometry, false),
+				trotting: hedgehog(slopeGeometry, true)
 			});
 		');
 
 		$this->assertTrue($result['perched'] >= 2 and $result['perched'] <= 2.05, 'l\'oiseau posé est sur le sol de sa place : '.$result['perched']);
 		$this->assertTrue(abs($result['flying'] - 3.05) < 1e-9, 'l\'oiseau en vol passe entre la hauteur de son départ et celle de son arrivée : '.$result['flying']);
-		$this->assertEquals([15.0, 1.5, 0.0], array_map(fn($value) => round($value, 6), $result['hedgehog']), 'le hérisson trotte sur le sol');
-		$this->assertEquals([15.0, 0.0, 0.0], array_map(fn($value) => round($value, 6), $result['level']), 'sans relief, le hérisson est à la hauteur d\'avant');
+		$this->assertEquals([15.0, 1.5, 0.0], array_map(fn($value) => round($value, 6), $result['hedgehog']['at']), 'le hérisson arrêté est sur le sol');
+		$this->assertEquals([15.0, 0.0, 0.0], array_map(fn($value) => round($value, 6), $result['level']['at']), 'sans relief, le hérisson est à la hauteur d\'avant');
+		$this->assertTrue($result['trotting']['standing'] > 0, 'il trotte avec une patte au moins à l\'appui');
+		$this->assertTrue($result['trotting']['gap'] < 1e-9, 'à flanc de pente, une patte à l\'appui touche le sol qu\'elle foule : '.$result['trotting']['gap']);
 
 	}
 
@@ -133,10 +158,10 @@ class ReliefMobileTest extends \Test {
 			// pas à 30 m à l\'est
 			const tilted = { height: (x, n) => .1 * x + .05 * n };
 			const crew = (geometry, shown, on = true) => {
-				const farmer = { on, shown, root: new THREE.Object3D(), shadow: new THREE.Object3D(), at: { x: 20, n: 10 }, path: [], pose: "stand", work: "stand", heading: 0, facing: 0, wait: 100, crate: null, drop: -.2 };
+				const farmer = { on, shown, goal: on ? 1 : 0, due: null, move: null, stay: 0, root: new THREE.Object3D(), shadow: new THREE.Object3D(), at: { x: 20, n: 10 }, path: [], pose: "stand", work: "stand", heading: 0, facing: 0, wait: 100, crate: null, drop: -.2 };
 				farmer.root.add(farmer.shadow);
 				const puffs = [{ start: 0, at: new THREE.Vector3() }];
-				const scene = Object.assign(Object.create(SceneCrew.prototype), { geometry, farmers: [farmer], last: null, playing: true, scale: SceneCrew.SCALE_MAX, speed: 1, shadowGeometry: new THREE.CircleGeometry(.5, 16), puffs, puffNext: 0, pose() {}, drawDust() {} });
+				const scene = Object.assign(Object.create(SceneCrew.prototype), { geometry, farmers: [farmer], read: null, last: null, playing: true, scale: SceneCrew.SCALE_MAX, speed: 1, shadowGeometry: new THREE.CircleGeometry(.5, 16), puffs, puffNext: 0, pose() {}, drawDust() {} });
 				scene.update(1000);
 				scene.puff({ x: 30, n: 10 }, 1);
 				farmer.root.updateMatrixWorld(true);
@@ -167,8 +192,8 @@ class ReliefMobileTest extends \Test {
 			// Un papillon visite le haut d\'une culture, au-dessus du sol sous elle : le tirage choisit la planche, et le papillon est
 			// seul, tout le cadre lui étant ouvert
 			const blooms = [{ greenhouse: false, height: .5, top: .6, a: { x: 20, n: 0 }, b: { x: 20, n: 0 } }];
-			const insects = geometry => Object.assign(Object.create(MapSceneInsects.prototype), { geometry, meadow: { flowersInView: () => [], footprints: [] }, butterflies: [], frustum: { containsPoint: () => true }, framed: () => true, projection: new THREE.Matrix4(), half: [1, 1], perMetre: 1, scale: 1, probe: new THREE.Vector3(), random: () => 0 });
-			const spot = MapSceneInsects.prototype.spot.call(insects(slopeGeometry), blooms, null);
+			const insects = geometry => Object.assign(Object.create(MapSceneInsects.prototype), { geometry, meadow: { flowersInView: () => [], footprints: [] }, butterflies: [], barred: null, frustum: { containsPoint: () => true }, framed: () => true, projection: new THREE.Matrix4(), half: [1, 1], perMetre: 1, scale: 1, probe: new THREE.Vector3(), random: () => 0 });
+			const spot = MapSceneInsects.prototype.spot.call(insects(slopeGeometry), blooms, { anchor: null });
 
 			// La bulle d\'une série récoltée, au-dessus du sol sous la série
 			const placed = [];
@@ -256,10 +281,10 @@ class ReliefMobileTest extends \Test {
 				const THREE = await import("file://" + directory + "/base/scene/static/lib/three-0.170.0.module.min.js");
 
 				const document = { addEventListener: () => {}, createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => ({}) }) }) };
-				const files = ["base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneFauna.js", "production/map/static/js/sceneHedgehog.js"];
+				const files = ["base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneFauna.js", "production/map/static/js/sceneGait.js", "production/map/static/js/sceneHedgehog.js"];
 				const source = files.map(file => readFileSync(directory + "/" + file, "utf8")).join("\n");
 				const context = vm.createContext({ window: {}, document, console });
-				const { MapScene, MapSceneRelief, MapSceneFauna, MapSceneHedgehog, MapSceneInsects, MapSceneBubbles, MapSceneDecor, MapSceneRuins, SceneCrew, SeriesSheet } = vm.runInContext(source + "\n;({ MapScene, MapSceneRelief, MapSceneFauna, MapSceneHedgehog, MapSceneInsects, MapSceneBubbles, MapSceneDecor, MapSceneRuins, SceneCrew, SeriesSheet })", context);
+				const { MapScene, MapSceneRelief, MapSceneFauna, MapSceneGait, MapSceneHedgehog, MapSceneInsects, MapSceneBubbles, MapSceneDecor, MapSceneRuins, SceneCrew, SeriesSheet } = vm.runInContext(source + "\n;({ MapScene, MapSceneRelief, MapSceneFauna, MapSceneGait, MapSceneHedgehog, MapSceneInsects, MapSceneBubbles, MapSceneDecor, MapSceneRuins, SceneCrew, SeriesSheet })", context);
 				const globalThis = context;
 
 				// Le sol monte de 10 % vers l\'est : 1 m tous les 10 m

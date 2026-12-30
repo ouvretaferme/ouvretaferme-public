@@ -25,6 +25,7 @@ new \structure\StructurePage()
 		// Vide le reste du temps, et vide pour qui n'a jamais répondu.
 		$data->eSectorAdded = new \quotation\Sector();
 		$data->cQuotation = new \Collection();
+		$data->cQuotationKnown = new \Collection();
 		// Le formulaire de saisie, et avec lui le bouton « Confirmer mes prix » vers lequel la
 		// carte d'un groupe renvoie, n'existe que pour une ferme qui a des cotations.
 		$data->confirmable = FALSE;
@@ -70,6 +71,14 @@ new \structure\StructurePage()
 				$data->status = \quotation\SuggestionLib::getStatus($data->cQuotation, $data->eStructure);
 				$data->confirmable = $data->cQuotation->notEmpty();
 
+				// Les groupes de la structure et l'état de sa contribution : le réglage
+				// vit sur l'écran de saisie parce que c'est là qu'on décide à qui son
+				// prix va, au moment où on le saisit. La collecte annoncée se juge sur toutes
+				// les cotations de la structure, que la vue soit filtrée ou non.
+				$data->cAffiliation = \structure\AffiliationLib::getCommunityStates($data->eStructure);
+
+				\quotation\CollectLib::fillAwaited($data->eStructure, $data->cAffiliation, $data->cQuotation);
+
 				// Le filtre s'applique APRÈS getStatus() : la carte annonce ce que la
 				// structure a en tout — « 13 peuvent s'actualiser, 51 attendent un
 				// produit » — et ces comptes ne doivent pas se mettre à décrire la vue
@@ -78,14 +87,9 @@ new \structure\StructurePage()
 					$data->cQuotation = \quotation\TrackingLib::findEligible($data->cQuotation);
 				}
 
+				$data->cQuotationKnown = \quotation\SuggestionLib::getKnown($data->cQuotation);
+
 				$data->cSubmission = \quotation\SubmissionLib::getHistory($data->eStructure, 6);
-
-				// Les groupes de la structure et l'état de sa contribution : le réglage
-				// vit sur l'écran de saisie parce que c'est là qu'on décide à qui son
-				// prix va, au moment où on le saisit.
-				$data->cAffiliation = \structure\AffiliationLib::getCommunityStates($data->eStructure);
-
-				\quotation\CollectLib::fillAwaited($data->eStructure, $data->cAffiliation);
 
 				// Jamais confirmé : c'est donc la première saisie, et le seul moment où
 				// l'on demande si la structure veut être relancée.
@@ -142,6 +146,11 @@ new \structure\StructurePage()
 
 		$data->status = \quotation\SuggestionLib::getStatus($data->cQuotation, $data->e);
 
+		// La carte d'un groupe annonce la collecte qui attend la ferme, à laquelle l'envoi vient de répondre.
+		$data->cAffiliation = \structure\AffiliationLib::getCommunityStates($data->e);
+
+		\quotation\CollectLib::fillAwaited($data->e, $data->cAffiliation, $data->cQuotation);
+
 		throw new \ViewAction($data);
 
 	}, validate: ['canManage', 'acceptQuotation']);
@@ -154,11 +163,14 @@ new \structure\StructurePage()
 new \structure\StructurePage()
 	->read('updateProducts', function($data) {
 
-		$data->eQuotation = \quotation\SuggestionLib::getProposedById($data->e, GET('quotation', 'int'));
+		$eQuotation = \quotation\SuggestionLib::getProposedById($data->e, GET('quotation', 'int'));
 
-		if($data->eQuotation->empty()) {
+		if($eQuotation->empty()) {
 			throw new NotExpectedAction('Cotation introuvable');
 		}
+
+		// Relue avec ses prix, leur état et son suivi, que la feuille montre au-dessus des produits
+		$data->eQuotation = \quotation\SuggestionLib::getRefreshed($data->e, $eQuotation);
 
 		$data->cProduct = \quotation\QuotationLib::getProductsForQuotation($data->e, $data->eQuotation);
 		$data->cUnit = \quotation\SuggestionLib::getConvertibleUnits($data->e, $data->eQuotation);
@@ -399,8 +411,18 @@ new \structure\StructurePage()
 new \structure\StructurePage()
 	->write('doUpdateContribution', function($data) {
 
-		if($data->e['consentData'] !== TRUE) {
-			throw new \FailAction('quotation\Suggestion::consentRequired');
+		$contributes = POST('contributes', 'bool');
+
+		// Seul l'allumage demande un atelier coté et le consentement : une ferme qui n'a plus l'un ou l'autre garde le
+		// droit de couper sa contribution
+		if($contributes) {
+
+			$data->e->validate('acceptQuotation');
+
+			if($data->e['consentData'] !== TRUE) {
+				throw new \FailAction('quotation\Suggestion::consentRequired');
+			}
+
 		}
 
 		$eCommunity = \structure\StructureLib::getById(POST('community', 'int'));
@@ -409,11 +431,11 @@ new \structure\StructurePage()
 			throw new NotExpectedAction('Groupe introuvable');
 		}
 
-		\structure\AffiliationLib::setContribution($data->e, $eCommunity, POST('contributes', 'bool'));
+		\structure\AffiliationLib::setContribution($data->e, $eCommunity, $contributes);
 
 		throw new ReloadAction('quotation', 'Suggestion::contributionUpdated');
 
-	}, validate: ['canManage', 'acceptQuotation']);
+	}, validate: ['canManage']);
 
 new \structure\StructurePage()
 	->write('doUpdateIdentity', function($data) {

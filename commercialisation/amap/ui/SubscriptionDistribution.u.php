@@ -4,8 +4,9 @@ namespace amap;
 /**
  * Les panneaux de l'absence (G3) : la poser sur une date retenue, l'annuler sur une date
  * d'absence. Les deux fiches de la souscription, celle de l'adhérent et celle du producteur, les
- * ouvrent depuis le jeton de la date (`SubscriptionUi::getCommittedGrid()`), et la pose aussi depuis
- * le bouton au-dessus de la grille, qui demande d'abord la date manquée.
+ * ouvrent depuis le jour de la date (`SubscriptionUi::getRecordDay()`) ou sa ligne
+ * (`SubscriptionUi::getMemberGesture()`), et la pose aussi depuis le bouton au-dessus du calendrier,
+ * qui demande d'abord la date manquée.
  */
 class SubscriptionDistributionUi {
 
@@ -31,32 +32,37 @@ class SubscriptionDistributionUi {
 
 	/**
 	 * Ce qui a sorti la date de la souscription, pour le badge de sa ligne chez l'adhérent, sur sa
-	 * fiche et dans son document : la vente que le producteur a annulée ou supprimée quand rien d'autre
+	 * fiche et dans son document, et pour la fiche du producteur : la vente que le producteur a annulée ou supprimée quand rien d'autre
 	 * n'a sorti la date, sinon l'annulation (`DistributionUi::getWithdrawnBy()`).
 	 */
-	public static function getWithdrawnBy(SubscriptionDistribution $eSubscriptionDistribution): string {
+	public static function getWithdrawnBy(SubscriptionDistribution $eSubscriptionDistribution, bool $forProducer = FALSE): string {
 
 		if($eSubscriptionDistribution['unserved'] and $eSubscriptionDistribution->isCanceled() === FALSE) {
 			return s("Non servie");
 		}
 
-		return DistributionUi::getWithdrawnBy($eSubscriptionDistribution['distribution'], FALSE);
+		return DistributionUi::getWithdrawnBy($eSubscriptionDistribution['distribution'], $forProducer);
 
 	}
 
 	/**
 	 * Poser l'absence depuis le jeton d'une date. Le panneau ne propose pas un envoi que le geste
-	 * refuserait : une date qui accueille un panier reporté, les absences déjà toutes posées, ou un
-	 * report sans date pour l'accueillir, remplacent le formulaire par leur raison.
+	 * refuserait : une date qui accueille un panier reporté, les absences déjà toutes posées, une vente
+	 * qui ne change plus, ou un report sans date pour l'accueillir, remplacent le formulaire par leur raison.
 	 *
 	 * `$absencesLeft` vaut `NULL` quand le contrat ne pose pas de minimum, donc rien à compter.
 	 */
-	public function absent(SubscriptionDistribution $eSubscriptionDistribution, ?int $absencesAllowed, ?int $absencesLeft, ?float $amountDeducted, bool $forOther, string $dutyMode): \Panel {
+	public function absent(SubscriptionDistribution $eSubscriptionDistribution, ?int $absencesAllowed, ?int $absencesLeft, ?float $amountDeducted, bool $forOther, string $dutyMode, ?string $side = NULL): \Panel {
 
 		$eContract = $eSubscriptionDistribution['subscription']['contract'];
 
-		if($eSubscriptionDistribution->acceptRelease() === FALSE) {
-			$h = '<div class="util-block-info">'.self::getHosted($eSubscriptionDistribution['eSubscriptionDistributionHosted']).'</div>';
+		if($eSubscriptionDistribution['cSaleBlocking']->notEmpty()) {
+			$h = '<div class="util-block-info">'.($eContract['producer']['producer']->canManage()
+				? self::getSalesToRegularize($eSubscriptionDistribution['cSaleBlocking'])
+				: self::getDateBlocking($eSubscriptionDistribution['cSaleBlocking'])
+			).'</div>';
+		} else if($eSubscriptionDistribution->acceptRelease() === FALSE) {
+			$h = '<div class="util-block-info">'.self::getHosted($eSubscriptionDistribution['cSubscriptionDistributionHosted']).'</div>';
 		} else if($absencesLeft === 0) {
 			$h = '<div class="util-block-info">'.self::getExhausted($eContract, $absencesAllowed).'</div>';
 		} else if(
@@ -78,7 +84,7 @@ class SubscriptionDistributionUi {
 
 			$h = $form->openAjax('/amap/subscriptionDistribution:doAbsent');
 				$h .= $form->hidden('id', $eSubscriptionDistribution);
-				$h .= $this->getAbsentFields($form, $eSubscriptionDistribution, $amountDeducted, $absencesLeft, $forOther, $dutyMode);
+				$h .= $this->getAbsentFields($form, $eSubscriptionDistribution, $amountDeducted, $absencesLeft, $forOther, $dutyMode, $side);
 			$h .= $form->close();
 
 		}
@@ -86,9 +92,34 @@ class SubscriptionDistributionUi {
 		return new \Panel(
 			id: 'panel-subscription-distribution-absent',
 			title: s("Poser une absence"),
-			subTitle: self::getSubTitle($eSubscriptionDistribution),
+			subTitle: self::getSubTitle($eSubscriptionDistribution, $side),
 			body: $h
 		);
+
+	}
+
+	/** Ce que lit la personne référente à qui le producteur ne laisse pas les absences avant le délai (`Producer::absenceBy`). */
+	private static function getAbsentByOthers(Contract $eContract): string {
+
+		$byCustomer = $eContract['producer']['absenceBy']->value(Producer::CUSTOMER);
+
+		if($eContract['absenceDelay'] === 0) {
+			return $byCustomer
+				? s("Le producteur et l'adhérent posent les absences de ce contrat.")
+				: s("Le producteur pose lui-même les absences de ce contrat.");
+		}
+
+		return $byCustomer
+			? p(
+				"Le producteur et l'adhérent posent les absences jusqu'à la veille de la distribution. Vous pourrez en poser une le jour même.",
+				"Le producteur et l'adhérent posent les absences jusqu'à {value} jours avant la distribution. Vous pourrez ensuite en poser une.",
+				$eContract['absenceDelay']
+			)
+			: p(
+				"Le producteur pose lui-même les absences jusqu'à la veille de la distribution. Vous pourrez en poser une le jour même.",
+				"Le producteur pose lui-même les absences jusqu'à {value} jours avant la distribution. Vous pourrez ensuite en poser une.",
+				$eContract['absenceDelay']
+			);
 
 	}
 
@@ -97,7 +128,7 @@ class SubscriptionDistributionUi {
 	 * rien ne choisit d'office. Quand aucune date ne l'accepte, le panneau en donne la raison
 	 * (`SubscriptionDistributionLib::getNewAbsentRefusal()`) au lieu d'un formulaire voué au refus.
 	 */
-	public function absentNew(SubscriptionDistribution $eSubscriptionDistribution, ?string $refusal, ?int $absencesAllowed, ?int $absencesLeft, bool $forOther, string $dutyMode): \Panel {
+	public function absentNew(SubscriptionDistribution $eSubscriptionDistribution, ?string $refusal, ?int $absencesAllowed, ?int $absencesLeft, bool $forOther, string $dutyMode, ?string $side = NULL): \Panel {
 
 		$eSubscription = $eSubscriptionDistribution['subscription'];
 
@@ -105,13 +136,15 @@ class SubscriptionDistributionUi {
 
 			$reason = match($refusal) {
 				'exhausted' => self::getExhausted($eSubscription['contract'], $absencesAllowed),
-				'none' => s("Cette souscription ne retient aucune distribution à venir."),
+				'none' => s("Cette souscription n'a aucune distribution à venir."),
 				'delay' => p(
 					"Les distributions à venir sont toutes à moins de {value} jour, le délai de prévenance de ce contrat. Passé ce délai, seul le producteur peut encore poser l'absence.",
 					"Les distributions à venir sont toutes à moins de {value} jours, le délai de prévenance de ce contrat. Passé ce délai, seul le producteur peut encore poser l'absence.",
 					$eSubscription['contract']['absenceDelay']
 				),
-				'hosted' => s("Les distributions à venir qui acceptent encore une absence accueillent toutes un panier reporté. Pour en poser une sur l'une d'elles, annulez d'abord l'absence dont elle reçoit le panier."),
+				'referent' => self::getAbsentByOthers($eSubscription['contract']),
+				'hosted' => s("Un panier reporté est déjà prévu à chaque distribution à venir qui accepte encore une absence. Pour en poser une à l'une de ces dates, annulez d'abord l'absence dont le panier y est reporté."),
+				'sales' => self::getSalesBlocking($eSubscriptionDistribution['cSaleBlocking'], $eSubscription['contract']['producer']['producer']->canManage()),
 				'host' => self::getNoHost()
 			};
 
@@ -124,12 +157,12 @@ class SubscriptionDistributionUi {
 			$h = $form->openAjax('/amap/subscriptionDistribution:doAbsentNew');
 				$h .= $form->hidden('id', $eSubscription);
 				$h .= $form->dynamicGroup($eSubscriptionDistribution, 'distribution');
-				$h .= $this->getAbsentFields($form, $eSubscriptionDistribution, NULL, $absencesLeft, $forOther, $dutyMode);
+				$h .= $this->getAbsentFields($form, $eSubscriptionDistribution, NULL, $absencesLeft, $forOther, $dutyMode, $side);
 			$h .= $form->close();
 
 		}
 
-		$subTitle = encode($eSubscription['customer']->getName());
+		$subTitle = encode($eSubscription->getCustomerNamed($side)->getName());
 
 		return new \Panel(
 			id: 'panel-subscription-distribution-absent',
@@ -147,13 +180,15 @@ class SubscriptionDistributionUi {
 	 *
 	 * Les permanences tenues ces jours-là se disent juste au-dessus du bouton, au moment de l'envoyer.
 	 */
-	protected function getAbsentFields(\util\FormUi $form, SubscriptionDistribution $eSubscriptionDistribution, ?float $amountDeducted, ?int $absencesLeft, bool $forOther, string $dutyMode): string {
+	protected function getAbsentFields(\util\FormUi $form, SubscriptionDistribution $eSubscriptionDistribution, ?float $amountDeducted, ?int $absencesLeft, bool $forOther, string $dutyMode, ?string $side): string {
 
-		$h = match($eSubscriptionDistribution['subscription']['contract']['absence']) {
+		$h = self::getShared($eSubscriptionDistribution, $side);
+
+		$h .= match($eSubscriptionDistribution['subscription']['contract']['absence']) {
 			Contract::POSTPONE => $form->dynamicGroup($eSubscriptionDistribution, 'postponedTo'),
 			Contract::DEDUCT => '<p>'.(($amountDeducted === NULL)
-				? s("Le contrat ne reporte pas le panier, et son montant baisse d'autant.")
-				: s("Le contrat ne reporte pas le panier, et son montant baisse de {value}.", \util\TextUi::money($amountDeducted))
+				? s("Le panier n'est pas reporté, et le montant du contrat baisse d'autant.")
+				: s("Le panier n'est pas reporté, et le montant du contrat baisse de {value}.", \util\TextUi::money($amountDeducted))
 			).'</p>'
 		};
 
@@ -163,9 +198,101 @@ class SubscriptionDistributionUi {
 
 		$h .= $this->getDuties($eSubscriptionDistribution, $dutyMode);
 
+		$h .= self::getNotified($eSubscriptionDistribution, $side);
+
 		$h .= $form->group(content: $form->submit(s("Poser l'absence")));
 
 		return $h;
+
+	}
+
+	/** Ceux que le geste prévient d'une absence sur un panier partagé, avec le bouton qui les prévient. */
+	private static function getNotified(SubscriptionDistribution $eSubscriptionDistribution, ?string $side): string {
+
+		if($eSubscriptionDistribution['cCustomerNotified']->empty()) {
+			return '';
+		}
+
+		$recipients = array_values($eSubscriptionDistribution['cCustomerNotified']->makeArray(fn(\selling\Customer $eCustomer) => encode($eSubscriptionDistribution['subscription']->getCustomerNamed($side, $eCustomer)->getName())));
+
+		return '<p class="util-helper">'.DistributionUi::getNotified($recipients).'</p>';
+
+	}
+
+	/**
+	 * L'autre personne que l'absence prive d'un panier partagé : celle qui pouvait le retirer aussi ce jour-là, ou
+	 * celle dont c'est le tour, que le sous-titre ne nomme pas. Le panneau du bouton n'a pas encore de date : seul
+	 * « l'un ou l'autre » y vaut pour toutes, et celles d'une alternance disent à qui elles reviennent
+	 * (`getPickup()`).
+	 */
+	private static function getShared(SubscriptionDistribution $eSubscriptionDistribution, ?string $side): string {
+
+		$eSubscription = $eSubscriptionDistribution['subscription'];
+		$eCustomer = $eSubscription['customer'];
+		$eCustomerSecond = $eSubscription['customerSecond'];
+
+		if($eCustomerSecond->empty()) {
+			return '';
+		}
+
+		if($eSubscription['secondPickup'] === Subscription::EITHER) {
+
+			if(
+				$eCustomer->canPublic() === FALSE and
+				$eCustomerSecond->canPublic() === FALSE
+			) {
+				return '<p>'.s("{holder} partage ce panier avec {second}, qui ne pourra pas non plus le retirer ce jour-là.", ['holder' => encode($eSubscription->getCustomerNamed($side)->getName()), 'second' => encode($eCustomerSecond->getName())]).'</p>';
+			}
+
+			$eCustomerPartner = $eCustomer->canPublic() ? $eCustomerSecond : $eCustomer;
+
+			return '<p>'.s("Vous partagez ce panier avec {value}, qui ne pourra pas non plus le retirer ce jour-là.", encode($eCustomerPartner->getName())).'</p>';
+
+		}
+
+		if($eSubscriptionDistribution['distribution']->empty()) {
+			return '';
+		}
+
+		$eCustomerPickup = $eSubscription->getPickupCustomers($eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'])->first();
+
+		if(
+			$eCustomerPickup->is($eCustomer) or
+			$eCustomerPickup->canPublic()
+		) {
+			return '';
+		}
+
+		return '<p>'.s("Ce jour-là, c'est à {value} de retirer le panier.", encode($eSubscription->getCustomerNamed($side, $eCustomerPickup)->getName())).'</p>';
+
+	}
+
+	/**
+	 * Celui des deux adhérents qui retire le panier d'une date, quand chacun retire une distribution sur deux. Rien
+	 * pour « l'un ou l'autre », que le partage dit une fois (`SubscriptionUi::getShare()`). Le nom n'est pas échappé,
+	 * une option de liste l'étant par le formulaire.
+	 */
+	public static function getPickup(Subscription $eSubscription, Distribution $eDistribution): ?string {
+
+		if(
+			$eSubscription['customerSecond']->empty() or
+			$eSubscription['secondPickup'] !== Subscription::ALTERNATE
+		) {
+			return NULL;
+		}
+
+		$eCustomer = $eSubscription->getPickupCustomers($eDistribution['shopDate']['deliveryDate'])->first();
+
+		return $eCustomer->canPublic() ? s("pour vous") : s("pour {value}", $eCustomer->getName());
+
+	}
+
+	/** Une date d'une liste, suivie de celui qui la retire quand deux adhérents alternent. */
+	public static function getOption(Subscription $eSubscription, Distribution $eDistribution): string {
+
+		$pickup = self::getPickup($eSubscription, $eDistribution);
+
+		return DistributionUi::getDistributionTitle($eDistribution).(($pickup === NULL) ? '' : ' · '.$pickup);
 
 	}
 
@@ -262,7 +389,7 @@ class SubscriptionDistributionUi {
 		$link = '<a href="'.VolunteerUi::url($eVolunteerFirst['duty']['distribution']['amap']).'">';
 
 		if($volunteers > 1) {
-			return $kept.' '.s("Vous les retrouvez dans l'onglet <link>Permanences</link>.", ['link' => $link]);
+			return $kept.' '.s("<link>Voir mes permanences</link>", ['link' => $link]);
 		}
 
 		if($eVolunteerFirst->assertDelete()) {
@@ -278,7 +405,7 @@ class SubscriptionDistributionUi {
 	 * avait été reporté : c'est la date d'accueil qui perd quelque chose, et elle n'est pas sur le
 	 * jeton qu'on vient de toucher.
 	 */
-	public function keep(SubscriptionDistribution $eSubscriptionDistribution): \Panel {
+	public function keep(SubscriptionDistribution $eSubscriptionDistribution, ?string $side = NULL): \Panel {
 
 		// Une seule colonne : le panneau n'a aucun champ à nommer, et le bouton se range sous la phrase.
 		$form = new \util\FormUi(['columns' => 1]);
@@ -305,20 +432,30 @@ class SubscriptionDistributionUi {
 			$sentence = s("La distribution du {value} est de nouveau retenue.", $date);
 		}
 
-		$h = $form->openAjax('/amap/subscriptionDistribution:doKeep');
+		if($eSubscriptionDistribution['cSaleBlocking']->notEmpty()) {
 
-			$h .= $form->hidden('id', $eSubscriptionDistribution);
+			$h = '<div class="util-block-info">'.self::getKeepBlocking($eSubscriptionDistribution['cSaleBlocking'], $eSubscriptionDistribution['subscription']['contract']['producer']['producer']->canManage()).'</div>';
 
-			$h .= '<p>'.$sentence.'</p>';
+		} else {
 
-			$h .= $form->group(content: $form->submit(s("Annuler l'absence")));
+			$h = $form->openAjax('/amap/subscriptionDistribution:doKeep');
 
-		$h .= $form->close();
+				$h .= $form->hidden('id', $eSubscriptionDistribution);
+
+				$h .= '<p>'.$sentence.'</p>';
+
+				$h .= self::getNotified($eSubscriptionDistribution, $side);
+
+				$h .= $form->group(content: $form->submit(s("Annuler l'absence")));
+
+			$h .= $form->close();
+
+		}
 
 		return new \Panel(
 			id: 'panel-subscription-distribution-keep',
 			title: s("Annuler l'absence"),
-			subTitle: self::getSubTitle($eSubscriptionDistribution),
+			subTitle: self::getSubTitle($eSubscriptionDistribution, $side),
 			body: $h
 		);
 
@@ -329,7 +466,7 @@ class SubscriptionDistributionUi {
 	 * l'adhérent n'en a qu'un : le panneau s'ouvre aussi de la grille des dates et du côté du producteur,
 	 * où rien autour ne dit lequel. La formule le suit quand le même jour en porte une autre du contrat.
 	 */
-	protected static function getSubTitle(SubscriptionDistribution $eSubscriptionDistribution): string {
+	protected static function getSubTitle(SubscriptionDistribution $eSubscriptionDistribution, ?string $side): string {
 
 		$eSubscription = $eSubscriptionDistribution['subscription'];
 
@@ -339,7 +476,7 @@ class SubscriptionDistributionUi {
 			$contract .= ' · '.encode($eSubscription['product']['name']);
 		}
 
-		return encode($eSubscription['customer']->getName()).' · '.$contract.' · '.DistributionUi::getDistributionTitle($eSubscriptionDistribution['distribution']);
+		return encode($eSubscription->getCustomerNamed($side)->getName()).' · '.$contract.' · '.DistributionUi::getDistributionTitle($eSubscriptionDistribution['distribution']);
 
 	}
 
@@ -374,16 +511,84 @@ class SubscriptionDistributionUi {
 	}
 
 	/**
-	 * Le refus d'une date qui accueille un panier reporté, au même endroit que son message d'erreur,
-	 * comme `getExhausted()`.
+	 * Le refus d'une date qui accueille un ou plusieurs paniers reportés, au même endroit que son
+	 * message d'erreur, comme `getExhausted()`. Plusieurs absences s'annulent toutes avant d'en poser
+	 * une ici : le refus les nomme ensemble. Un panier reporté par le producteur ou par le bureau n'a
+	 * pas d'absence à annuler, et le refus n'en propose pas, comme pour une absence que le lecteur ne peut plus
+	 * annuler, passé son délai ou au tour de l'autre adhérent.
 	 */
-	public static function getHosted(SubscriptionDistribution $eSubscriptionDistributionHosted): string {
+	public static function getHosted(\Collection $cSubscriptionDistributionHosted): string {
 
+		$eSubscriptionDistributionPlanned = $cSubscriptionDistributionHosted->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->assertKeep() === FALSE, limit: 1, default: new SubscriptionDistribution());
+
+		if($eSubscriptionDistributionPlanned->notEmpty()) {
+			return s("Le panier du {value} est déjà prévu à cette date, aucune absence ne peut y être posée.", lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionPlanned['distribution'])));
+		}
+
+		if($cSubscriptionDistributionHosted->count() > 1) {
+
+			$origins = $cSubscriptionDistributionHosted->makeArray(fn(SubscriptionDistribution $eSubscriptionDistribution) => s("du {value}", lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistribution['distribution']))));
+
+			return s("Les paniers {value} sont déjà prévus à cette date. Annulez d'abord les absences {value} pour pouvoir en poser une.", SubscriptionPaymentUi::getList($origins));
+
+		}
+
+		$eSubscriptionDistributionHosted = $cSubscriptionDistributionHosted->first();
 		$origin = lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionHosted['distribution']));
 
 		return $eSubscriptionDistributionHosted['advanced']
-			? s("Cette date accueille le panier avancé du {value}. Annulez d'abord cette absence pour en poser une ici.", $origin)
-			: s("Cette date accueille le panier reporté du {value}. Annulez d'abord cette absence pour en poser une ici.", $origin);
+			? s("Le panier du {value} est avancé à cette date. Annulez d'abord l'absence du {value} pour pouvoir en poser une.", $origin)
+			: s("Le panier du {value} est reporté à cette date. Annulez d'abord l'absence du {value} pour pouvoir en poser une.", $origin);
+
+	}
+
+	/**
+	 * Les ventes qui refusent l'absence : le producteur lit les siennes et ce qu'il a à faire (`$regularize`), l'adhérent
+	 * et le bureau lisent leurs paniers.
+	 */
+	public static function getSalesBlocking(\Collection $cSale, bool $regularize): string {
+
+		return $regularize
+			? self::getSalesToRegularize($cSale)
+			: AlertUi::getBasketsByDate($cSale, p(
+				"Vous ne pouvez plus poser d'absence à cette date.",
+				"Vous ne pouvez plus poser d'absence à ces dates.",
+				$cSale->count()
+			));
+
+	}
+
+	/** La même raison sur l'écran d'une date, pour un ou plusieurs contrats de l'adhérent. */
+	public static function getDateBlocking(\Collection $cSale, int $baskets = 1): string {
+		return AlertUi::getBasketsOfDate($cSale, $baskets, s("Vous ne pouvez plus poser d'absence."));
+	}
+
+	/** Pourquoi une absence ne s'annule plus, par lecteur comme `getSalesBlocking()`. */
+	public static function getKeepBlocking(\Collection $cSale, bool $regularize): string {
+
+		return $regularize
+			? self::getKeepToRegularize($cSale)
+			: AlertUi::getBasketsByDate($cSale, s("L'absence ne peut plus être annulée."));
+
+	}
+
+	public static function getKeepToRegularize(\Collection $cSale): string {
+
+		return AlertUi::getSalesByDate($cSale, p(
+			"Régularisez-la d'abord pour annuler l'absence.",
+			"Régularisez-les d'abord pour annuler l'absence.",
+			$cSale->count()
+		));
+
+	}
+
+	public static function getSalesToRegularize(\Collection $cSale): string {
+
+		return AlertUi::getSalesByDate($cSale, p(
+			"Régularisez-la d'abord pour poser l'absence.",
+			"Régularisez-les d'abord pour poser l'absence.",
+			$cSale->count()
+		));
 
 	}
 
@@ -422,7 +627,7 @@ class SubscriptionDistributionUi {
 					$values = [];
 
 					foreach($e['cSubscriptionDistributionAbsentable'] as $distributionId => $eSubscriptionDistributionAbsentable) {
-						$values[$distributionId] = DistributionUi::getDistributionTitle($eSubscriptionDistributionAbsentable['distribution']);
+						$values[$distributionId] = SubscriptionDistributionUi::getOption($e['subscription'], $eSubscriptionDistributionAbsentable['distribution']);
 					}
 
 					return $form->select('distribution', $values, NULL);
@@ -444,7 +649,7 @@ class SubscriptionDistributionUi {
 					$values = [];
 
 					foreach($e['cDistributionHost'] as $eDistribution) {
-						$values[$eDistribution['id']] = DistributionUi::getDistributionTitle($eDistribution);
+						$values[$eDistribution['id']] = SubscriptionDistributionUi::getOption($e['subscription'], $eDistribution);
 					}
 
 					return $form->select('postponedTo', $values, NULL);

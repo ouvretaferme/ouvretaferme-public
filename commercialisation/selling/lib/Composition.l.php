@@ -586,8 +586,8 @@ class CompositionLib {
 			}
 
 			// Un article refusé ne laisse que le refus qui le nomme, sur la case : bâti en levant au premier refus
-			// (`Fail::bazooka()`, forme de `pass\PassLib::failThrows()`), il n'écrit pas dans la pile des fails celui de sa
-			// ligne, que la page ne sait rattacher à aucun champ et qui tomberait dans le bandeau
+			// (`Fail::bazooka()`), il n'écrit pas dans la pile des fails celui de sa ligne, que la page ne sait rattacher à
+			// aucun champ et qui tomberait dans le bandeau
 			$refused = FALSE;
 
 			\Fail::bazooka();
@@ -840,8 +840,9 @@ class CompositionLib {
 		}
 
 		// Le plan sert de gabarit d'une année à l'autre : seule compte la semaine, comme une structure qui
-		// prépare en décembre le plan de la saison suivante et compose encore ses paniers de l'année
-		return \toolbox\CompositionSaleLib::getWeek($eCompositionFormula, (int)date('W', strtotime($eSale['deliveredAt'])));
+		// prépare en décembre le plan de la saison suivante et compose encore ses paniers de l'année. Il a
+		// 52 semaines : la 53e d'une année qui la porte reprend la dernière.
+		return \toolbox\CompositionSaleLib::getWeek($eCompositionFormula, min((int)date('W', strtotime($eSale['deliveredAt'])), 52));
 
 	}
 
@@ -1111,7 +1112,7 @@ class CompositionLib {
 
 		$eSale['deliveredAt'] = $deliveredAt;
 		$eSale['compositionFrom'] = 'plan';
-		$eSale['compositionWeek'] = (int)date('W', strtotime($deliveredAt));
+		$eSale['compositionWeek'] = $eCompositionWeek['week'];
 		$eSale['eSaleFrom'] = new Sale();
 		$eSale['compositionGauge'] = self::getGauge($value, self::getPrice($eSale, $eSale['compositionOf']));
 		$eSale['compositionReturns'] = self::getReturns($eSale);

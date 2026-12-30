@@ -23,6 +23,28 @@ class ReadLib {
 	const TREAT = 'proof.read';
 
 	/**
+	 * Le report, en minutes, d'une lecture que le service refuse sans avoir regardé la pièce, par code HTTP :
+	 * le débit dépassé (429) se lève en quelques minutes, le plafond de dépense atteint (402) à la fin de sa période
+	 * ou quand il est relevé.
+	 */
+	const POSTPONES = [
+		429 => 15,
+		402 => 3 * 60,
+	];
+
+	/**
+	 * L'âge de la demande, en secondes, à partir duquel un débit dépassé prend le délai du plafond : l'OCR peut
+	 * passer quand le relevé est refusé, et chaque report le repaie.
+	 */
+	const POSTPONE_QUICK = 3600;
+
+	/**
+	 * Combien de fois un enregistrement interbloqué se rejoue (`save()`) : le même peut l'être plusieurs fois de
+	 * suite quand trois lectures ou plus visent la même opération bancaire.
+	 */
+	const SAVE_REPLAYS = 5;
+
+	/**
 	 * Le nom sous lequel s'écrit l'administration fiscale d'un paiement d'impôt : celui que portent ses
 	 * prélèvements (« PRELEVEMENT B2B DGFIP »), qui le confirment (`confirmThirdPartyName()`) et par lequel
 	 * un tiers déjà créé se reconnaît (`MatchLib::getThirdParty()`). Jamais de SIREN : le seul que la pièce
@@ -187,8 +209,91 @@ class ReadLib {
 		Proof::model()->commit();
 
 		// Hors de la transaction, comme `push()` : une tâche perdue laisse le justificatif en lecture, que le
-		// cron `clean` repousse (`rescue()`), sans la charge, donc en lecture ordinaire
+		// cron `clean` repousse (`rescue()`), en relance s'il a déjà été lu sur les mêmes pages
 		\queue\QueueLib::push($eStructure['id'], self::TREAT, $eProof['id'], payload: ['again' => TRUE, 'reading' => $readingBefore]);
+
+	}
+
+	/**
+	 * Quelqu'un de l'équipe a-t-il consenti à la lecture pour la structure ? Un membre qui a accepté la dernière
+	 * version des CGU, celle qui nomme le lecteur, et la dernière des CGV pour cette structure : les deux
+	 * acceptations dont l'absence fait afficher la ligne des CGU sur un écran de dépôt (`TosLib::isPending()`),
+	 * quel que soit le geste qui les a posées (inscription, souscription, dépôt). Lu par la reprise des
+	 * justificatifs jamais lus (`migration/2026-12-19-justificatifs-lecture-des-non-lus.md`), qui n'envoie rien pour une structure sans lui.
+	 */
+	public static function hasConsent(\structure\Structure $eStructure): bool {
+
+		$users = \structure\Member::model()
+			->whereStructure($eStructure)
+			->whereStatus(\structure\Member::IN)
+			->getColumn('user')
+			->getIds();
+
+		if($users === []) {
+			return FALSE;
+		}
+
+		$usersTerms = \structure\Terms::model()
+			->whereStructure($eStructure)
+			->whereUser('IN', $users)
+			->whereVersion(\structure\TermsLib::getLatestVersion())
+			->getColumn('user')
+			->getIds();
+
+		if($usersTerms === []) {
+			return FALSE;
+		}
+
+		return \user\Tos::model()
+			->whereUser('IN', $usersTerms)
+			->whereVersion(\user\TosLib::getLatestVersion())
+			->exists();
+
+	}
+
+	/**
+	 * La structure fait-elle lire ses justificatifs ? Ni une structure de formation ou de test du bac à sable,
+	 * ni une offre qui ferme la lecture (`push()`).
+	 */
+	public static function isOpen(\structure\Structure $eStructure): bool {
+
+		return (
+			$eStructure->acceptRealService() and
+			$eStructure->acceptRealAccounting() and
+			$eStructure->acceptFeature(\structure\Structure::FEATURE_PROOF_READ)
+		);
+
+	}
+
+	/**
+	 * Les justificatifs que la lecture n'a jamais vus, dans la base de la structure ouverte : déposés avant la
+	 * lecture, ou depuis le panneau de rattachement avant le 2026-12-19, qui ne les y envoyait pas. Ni un
+	 * justificatif d'un dossier fixe, qui ne se lit pas (DO-5), ni le procès-verbal d'affectation du résultat que
+	 * Ouvretaferme produit lui-même, rattaché au groupe d'écritures de l'affectation : il n'a ni tiers, ni
+	 * montant, ni TVA à relever.
+	 */
+	public static function getNeverRead(): \Collection {
+
+		$hashes = \financialYear\ResultAllocation::model()
+			->select(['hash'])
+			->whereHash('!=', NULL)
+			->getColumn('hash');
+
+		$allocationIds = ($hashes === []) ? [] : Operation::model()
+			->select(['proof'])
+			->whereHash('IN', $hashes)
+			->getColumn('proof')
+			->getIds();
+
+		return Proof::model()
+			->select(['id', 'reading'])
+			->whereReading(NULL)
+			->whereStatus(Proof::ACTIVE)
+			->whereErasedAt(NULL)
+			->whereFolder(NULL)
+			->whereId('NOT IN', $allocationIds, if: $allocationIds !== [])
+			->sort(['id' => SORT_ASC])
+			->getCollection();
 
 	}
 
@@ -201,6 +306,7 @@ class ReadLib {
 
 		$eProof->expects(['reading']);
 
+		// En clair plutôt que par `isOpen()` : `RealServiceSentinel` cherche ces deux appels dans la méthode même
 		if(
 			$eStructure->acceptRealService() === FALSE or
 			$eStructure->acceptRealAccounting() === FALSE or
@@ -284,16 +390,18 @@ class ReadLib {
 	/**
 	 * Rattrape, une fois par jour, les justificatifs restés en lecture dont la file ne fera plus rien
 	 * seule. Deux cas, que l'état de la tâche distingue :
-	 * - échouée, hors du consommateur (runner tué, `EXPIRE` dépassé, `QueueLib::release()`) : le
-	 *   justificatif devient illisible, comme au dernier essai ;
-	 * - absente, une poussée étant arrivée entre le commit d'une lecture et la fin de sa tâche : elle
-	 *   est repoussée.
-	 * Passé avant `TaskLib::cleanFailed()`, qui purge les tâches échouées depuis `QueueLib::DAYS`.
+	 * - échouée au bout de ses essais, hors du consommateur (runner tué, `EXPIRE` dépassé,
+	 *   `QueueLib::release()`) : le justificatif devient illisible, comme au dernier essai ;
+	 * - absente, une poussée étant arrivée entre le commit d'une lecture et la fin de sa tâche, ou abandonnée par la
+	 *   file après `QueueLib::DAYS` de reports : elle est repoussée, aucun essai n'ayant dit la pièce illisible.
+	 *
+	 * Une tâche abandonnée est presque toujours déjà purgée ici, `queue/cron/clean` passant plus tôt dans la nuit :
+	 * sa charge est perdue, et celle de la nouvelle tâche se tire du justificatif (`getRescuePayload()`).
 	 */
 	public static function rescue(\structure\Structure $eStructure): void {
 
 		$cProof = Proof::model()
-			->select(['id', 'reading'])
+			->select(['id', 'reading', 'readHash', 'nature'])
 			->whereReading(Proof::READING)
 			->whereStatus('!=', Proof::DELETED)
 			->whereErasedAt(NULL)
@@ -308,13 +416,18 @@ class ReadLib {
 		foreach($cProof as $eProof) {
 
 			if($cTask->offsetExists($eProof['id']) === FALSE) {
-				\queue\QueueLib::push($eStructure['id'], self::TREAT, $eProof['id']);
+				\queue\QueueLib::push($eStructure['id'], self::TREAT, $eProof['id'], payload: self::getRescuePayload($eProof));
 				continue;
 			}
 
 			$eTask = $cTask[$eProof['id']];
 
 			if($eTask['status'] !== \queue\Task::FAILED) {
+				continue;
+			}
+
+			if($eTask['tries'] < \queue\QueueLib::TRIES) {
+				\queue\QueueLib::push($eStructure['id'], self::TREAT, $eProof['id'], payload: self::getRescuePayload($eProof));
 				continue;
 			}
 
@@ -328,6 +441,28 @@ class ReadLib {
 	}
 
 	/**
+	 * La charge d'une lecture que `rescue()` repousse. Un justificatif jamais lu repart en lecture ordinaire, même
+	 * rapproché : déposé depuis son opération bancaire, il l'est avant d'être lu, et la lecture ne touche pas au lien.
+	 * Un justificatif dont une page a changé depuis sa lecture aussi, comme `FileLib` l'avait poussé : une relance
+	 * n'écrirait rien de la page ajoutée s'il est rapproché, et garderait sinon les valeurs de la page retirée.
+	 *
+	 * Déjà lu sur les mêmes pages, il repart en relance (`pushAgain()`) : une lecture ordinaire effacerait ce qu'elle
+	 * ne rend pas, et réécrirait les valeurs d'un justificatif rapproché. L'état d'avant se déduit, une lecture réussie
+	 * laissant toujours une nature. Un illisible qui garde les valeurs d'une lecture précédente passe donc pour lu,
+	 * d'où `deduced` : son texte gardé peut être celui de pages retirées, et la relance repart des pages.
+	 */
+	private static function getRescuePayload(Proof $eProof): array {
+
+		// `readHash` est NULL tant que rien n'a été lu
+		if($eProof['readHash'] !== self::getHash(FileLib::getByProof($eProof))) {
+			return [];
+		}
+
+		return ['again' => TRUE, 'deduced' => TRUE, 'reading' => ($eProof['nature'] === NULL) ? Proof::UNREADABLE : Proof::READ];
+
+	}
+
+	/**
 	 * Le consommateur de la file. `$read`, `$facturx` et `$company` remplacent les appels extérieurs dans les
 	 * tests : `$read(array $contents, ?string $textKept, \structure\Structure $eStructure, int $deadline): ?array`,
 	 * comme `ReaderLib::read()`, `$facturx(string $pdf): ?string`, `$company(string $siren): ?string`.
@@ -335,6 +470,9 @@ class ReadLib {
 	 * Sans lecture déclarée (`ReaderLib::exists()`), seul un Factur-X se relève : tout autre justificatif devient
 	 * illisible à sa première lecture, sans lever ni repartir dans la file, et une relance de l'administration le
 	 * rend à l'état qu'il avait, comme une relance refusée.
+	 *
+	 * Une lecture qui lève sous un code de `POSTPONES` n'a rien dit de la pièce : la tâche se reporte sans compter
+	 * d'essai, et le justificatif reste en lecture, au dernier essai comme à une relance.
 	 */
 	public static function treatByTask(\queue\Task $eTask, ?\Closure $read = NULL, ?\Closure $facturx = NULL, ?\Closure $company = NULL): void {
 
@@ -344,8 +482,8 @@ class ReadLib {
 			return;
 		}
 
-		// Ouverte avant ses fonctionnalités : la file sert ses tâches dans un seul processus, où la structure de la
-		// tâche précédente ne borne pas la lecture de celle-ci
+		// Ouverte avant ses fonctionnalités : chaque lecteur de la file sert plusieurs tâches de suite, et la structure
+		// de la précédente ne borne pas la lecture de celle-ci
 		\structure\StructureLib::connectDatabase($eStructure);
 
 		if($eStructure->conf(\structure\Feature::class)['hasAccounting'] === FALSE) {
@@ -372,8 +510,8 @@ class ReadLib {
 		$facturx ??= fn(string $pdf) => \invoicing\FacturxLib::read($pdf);
 		$company ??= fn(string $siren) => \structure\StructureLib::getSirenName($siren, brand: TRUE);
 
-		// Seule une relance de l'administration porte une charge (`pushAgain()`) : une lecture poussée par la
-		// structure ou par le cron n'en a pas, et repart des pages
+		// Seule une relance porte une charge, de l'administration (`pushAgain()`) ou du cron sur un justificatif déjà
+		// lu sur les mêmes pages (`rescue()`) : une lecture poussée par la structure n'en a pas, et repart des pages
 		$again = (($eTask['payload']['again'] ?? FALSE) === TRUE);
 
 		$cFile = FileLib::getByProof($eProof);
@@ -383,6 +521,7 @@ class ReadLib {
 		// que d'une lecture qui en rend, et un justificatif illisible peut garder celui de pages retirées
 		$textKept = (
 			$again and
+			($eTask['payload']['deduced'] ?? FALSE) === FALSE and
 			$eTask['payload']['reading'] === Proof::READ and
 			$eProof['readHash'] === $hash
 		) ? $eProof['text'] : NULL;
@@ -391,8 +530,21 @@ class ReadLib {
 			$reading = self::read($cFile, $read, $facturx, $eStructure, $deadline, $textKept);
 		} catch(\Throwable $exception) {
 
+			$minutes = self::POSTPONES[$exception->getCode()] ?? NULL;
+
+			if($minutes !== NULL) {
+
+				if(strtotime($eTask['createdAt']) <= \Clock::timestamp() - self::POSTPONE_QUICK) {
+					$minutes = self::POSTPONES[402];
+				}
+
+				self::warnPostponed($eTask, $eStructure, $exception->getCode());
+				throw new \queue\TaskPostponed('Proof reading refused (HTTP '.$exception->getCode().')', minutes: $minutes);
+
+			}
+
 			if($eTask['tries'] + 1 < \queue\QueueLib::TRIES) {
-				throw new \Exception('Proof reading failed ('.get_class($exception).')');
+				throw new \Exception('Proof reading failed ('.get_class($exception).')', (int)$exception->getCode());
 			}
 
 			// Un fichier qui fait lever la lecture à chaque essai ne repart jamais seul : il devient illisible
@@ -404,7 +556,25 @@ class ReadLib {
 		$values = ($reading === NULL or $reading['values'] === NULL) ? NULL : self::normalize($reading['values'], $eStructure);
 
 		// L'annuaire s'appelle avant la transaction, comme la lecture : il attend jusqu'à trois secondes
-		$nameOfficial = ($values === NULL or $reading['values']['structured']) ? NULL : self::getNameOfficial($values, $company);
+		$nameOfficial = ($values === NULL or $reading['values']['structured']) ? NULL : self::getNameOfficial($values, $eStructure, $company);
+
+		self::save($eTask, $eStructure, $eProof, $read !== NULL, $reading, $values, $nameOfficial, $hash, $again);
+
+	}
+
+	/**
+	 * Enregistre la lecture d'un justificatif, s'il l'attend encore. `$hasReader` : une lecture est déclarée
+	 * (`ReaderLib::exists()`).
+	 *
+	 * Deux lectures de justificatifs rattachés à la même recette bancaire s'interbloquent : chacune tient le
+	 * sien, puis veut l'opération et tous ses justificatifs (`CashflowLib::readCommissionByProof()`). Celle que
+	 * MySQL annule se rejoue ici, sur les valeurs déjà lues : rendue à la file, elle referait lire les pages, et
+	 * la lecture se paierait deux fois. Sous une transaction déjà ouverte, celle d'un test, rien ne se rejoue :
+	 * l'interblocage a défait aussi ce que l'appelant y avait écrit.
+	 */
+	private static function save(\queue\Task $eTask, \structure\Structure $eStructure, Proof $eProof, bool $hasReader, ?array $reading, ?array $values, ?string $nameOfficial, string $hash, bool $again, int $replays = self::SAVE_REPLAYS): void {
+
+		$wasInTransaction = Proof::model()->inTransaction();
 
 		// Ouverte après la lecture, qui peut durer des minutes, et fermée avant de rendre la
 		// main : le lanceur annule toute transaction laissée ouverte, l'écriture du dernier essai comprise
@@ -422,6 +592,7 @@ class ReadLib {
 				->getForUpdate();
 
 			if(
+				$eProofLocked->empty() or
 				$eProofLocked['reading'] !== Proof::READING or
 				$eProofLocked['status'] === Proof::DELETED
 			) {
@@ -435,7 +606,7 @@ class ReadLib {
 			if(
 				$again and
 				(
-					($read === NULL and $reading === NULL) or
+					($hasReader === FALSE and $reading === NULL) or
 					self::getForAgain($eProof, forUpdate: TRUE)->getReadAgainRefusal() !== NULL
 				)
 			) {
@@ -460,9 +631,17 @@ class ReadLib {
 		} catch(\queue\TaskPostponed $exception) {
 			throw $exception;
 		} catch(\Throwable $exception) {
+
 			Proof::model()->rollBack();
+
+			if($replays > 0 and $wasInTransaction === FALSE and $exception instanceof \DeadLockException) {
+				self::save($eTask, $eStructure, $eProof, $hasReader, $reading, $values, $nameOfficial, $hash, $again, $replays - 1);
+				return;
+			}
+
 			// Le message d'une erreur SQL peut citer les valeurs lues, et il finirait dans les erreurs de la tâche
 			throw new \Exception('Proof reading write failed ('.get_class($exception).')');
+
 		}
 
 		Proof::model()->commit();
@@ -476,6 +655,25 @@ class ReadLib {
 			trigger_error('Proof register not written for proof #'.$eProof['id'].' of structure #'.$eStructure['id'].' ('.get_class($exception).')', E_USER_WARNING);
 		}
 
+	}
+
+	/**
+	 * Dit au journal un refus qui dure, une fois par jour et par structure : chaque report avance `runAt`, que
+	 * `QueueLib::getStuck()` lit, et la file ne dit rien d'elle-même avant l'abandon, au bout de `QueueLib::DAYS`.
+	 */
+	private static function warnPostponed(\queue\Task $eTask, \structure\Structure $eStructure, int $code): void {
+
+		if(
+			strtotime($eTask['createdAt']) < \Clock::timestamp() - \queue\QueueLib::STUCK and
+			\Cache::redis()->add(self::getPostponedKey($eStructure), 1, \queue\QueueLib::STUCK)
+		) {
+			trigger_error('Proof readings of structure #'.$eStructure['id'].' refused for more than a day (HTTP '.$code.')', E_USER_WARNING);
+		}
+
+	}
+
+	public static function getPostponedKey(\structure\Structure $eStructure): string {
+		return 'proof-read-postponed-'.$eStructure['id'];
 	}
 
 	/**
@@ -1180,16 +1378,17 @@ class ReadLib {
 
 	/**
 	 * Le nom que l'annuaire des entreprises donne au SIREN sûr de la lecture, après le contrôle des clés
-	 * (`secureNumbers()`). `NULL` sans SIREN sûr, ou quand l'annuaire ne répond pas : le nom lu se juge
+	 * (`secureNumbers()`). `NULL` sans SIREN sûr, quand ce SIREN est celui de la structure, dont l'annuaire
+	 * donnerait le nom à la place de celui du tiers, ou quand l'annuaire ne répond pas : le nom lu se juge
 	 * alors comme les autres.
 	 */
-	public static function getNameOfficial(array $values, \Closure $company): ?string {
+	public static function getNameOfficial(array $values, \structure\Structure $eStructure, \Closure $company): ?string {
 
 		[$values] = self::secureNumbers($values);
 
 		$siren = $values['siren'] ?? self::getSirenByVatNumber($values['vatNumber']);
 
-		if($siren === NULL) {
+		if($siren === NULL or MatchLib::isSirenOfStructure($siren, $eStructure)) {
 			return NULL;
 		}
 
@@ -1339,18 +1538,24 @@ class ReadLib {
 	 *
 	 * Une structure qui n'est pas redevable de la TVA reste un assujetti, et doit la TVA d'un service que
 	 * lui rend un prestataire qui n'est pas établi en France, de l'Union européenne ou d'ailleurs (CGI,
-	 * art. 259, 1° et 283, 2), sans seuil. Les autres cas de la mention AE, ceux d'un fournisseur établi en
-	 * France, visent un preneur identifié à la TVA en France (CGI, art. 283, 1, deuxième alinéa, et 283,
-	 * 2 quinquies, 2 sexies et 2 octies), ou, pour la sous-traitance du bâtiment (CGI, art. 283, 2 nonies),
-	 * l'entreprise principale d'un chantier : la lecture ne la lui pose pas, et l'interrupteur de la fiche
-	 * reste là pour la mettre (décidé le 2026-11-04). Sur K, une acquisition intracommunautaire de biens, elle
-	 * n'autoliquide pas tant que ses acquisitions restent sous 10 000 € l'année civile en cours comme la
-	 * précédente (CGI, art. 256 bis, I, 2°) : rien ne se pose d'office, et l'interrupteur sert à qui a
-	 * dépassé le seuil ou opté (CGI, art. 260 CA).
+	 * art. 259, 1° et 283, 2 ; repris au 1er janvier 2027 par CIBS, art. L211-92, et CIBS, art. L215-5), sans
+	 * seuil. Les autres cas de la mention AE, ceux d'un fournisseur établi en France, visent un preneur
+	 * identifié à la TVA en France (CGI, art. 283, 2 quinquies, second alinéa, 2 sexies et 2 octies ; repris au
+	 * 1er janvier 2027 par CIBS, art. L251-24, CIBS, art. L215-8, et CIBS, art. L215-10, sans condition de
+	 * numéro, le petit acquéreur non identifié en France en étant écarté), ou, pour la sous-traitance du
+	 * bâtiment (CGI, art. 283, 2 nonies ; repris par CIBS, art. L231-38), l'entreprise principale d'un
+	 * chantier : la lecture ne la lui pose pas, et l'interrupteur de la fiche reste là pour la mettre
+	 * (décidé le 2026-11-04). Sur K, une acquisition intracommunautaire de biens, elle n'autoliquide pas tant
+	 * que ses acquisitions restent sous 10 000 € l'année civile en cours comme la précédente (CGI, art. 256 bis,
+	 * I, 2° ; repris au 1er janvier 2027 par CIBS, art. L232-3) : rien ne se pose d'office, et l'interrupteur
+	 * sert à qui a dépassé le seuil ou opté (CGI, art. 260 CA). Celle qui vient de cesser d'être redevable n'a
+	 * pas ce seuil, et autoliquide dès le premier euro (`hadVatRecently()`) un bien qui vient d'un autre État
+	 * membre (`isFromMemberState()`).
 	 *
 	 * `$seller` est `NULL` pour une vente, qui porte la mention que la structure a facturée sans
-	 * fournisseur à situer, et pour une pièce qui ne nomme pas son vendeur : la mention s'y pose comme pour
-	 * un fournisseur que rien ne situe.
+	 * fournisseur à situer, et pour une pièce qui ne nomme pas son vendeur : la mention AE s'y pose comme pour
+	 * un fournisseur que rien ne situe. K ne se lit que dans un Factur-X, qui nomme toujours son vendeur, et vise
+	 * une acquisition : la vente d'une structure qui n'est pas redevable ne la reçoit pas.
 	 *
 	 * L'assujettissement est celui de la date de la pièce, ou du jour de la lecture sans date lisible, et
 	 * il est pris tel que la configuration le dit à la lecture : une structure qui n'a pas encore répondu
@@ -1369,8 +1574,29 @@ class ReadLib {
 
 		return match($category) {
 			'AE' => ($seller === NULL or self::isEstablishedInFrance($seller) === FALSE),
-			'K' => FALSE,
+			'K' => ($seller !== NULL and self::isFromMemberState($seller) and self::hadVatRecently($eStructure, $date ?? \Clock::date())),
 		};
+
+	}
+
+	/**
+	 * Une structure qui n'est plus redevable à la date d'une acquisition intracommunautaire n'a pas le seuil de
+	 * 10 000 € si elle l'a été un jour au moins de l'année civile précédente (BOI-TVA-CHAMP-10-10-40-20, § 370).
+	 * À partir du 1er janvier 2027, le seuil demande de n'avoir aucun droit à déduction depuis le début de cette
+	 * année-là jusqu'à l'acquisition (CIBS, art. L232-3, 1°) : un jour de l'année en cours compte aussi.
+	 *
+	 * Une période que l'historique ne connaît pas compte comme non redevable
+	 * (`ConfigurationLib::getHasVatPeriods()`) : l'interrupteur de la fiche sert alors à mettre la mention.
+	 */
+	private static function hadVatRecently(\structure\Structure $eStructure, string $date): bool {
+
+		$yearPrevious = (int)substr($date, 0, 4) - 1;
+
+		return (\structure\ConfigurationLib::getHasVatPeriods(
+			$eStructure,
+			$yearPrevious.'-01-01',
+			($date < '2027-01-01') ? $yearPrevious.'-12-31' : $date
+		) !== []);
 
 	}
 
@@ -1396,6 +1622,40 @@ class ReadLib {
 		$siren = self::getSiren($seller['siren']);
 
 		return ($siren !== NULL and \taxReturn\TaxReturnLib::checkSirenKey($siren));
+
+	}
+
+	/**
+	 * L'acquisition intracommunautaire porte sur un bien qui vient d'un autre État membre (CGI, art. 256 bis, I,
+	 * 3° ; repris au 1er janvier 2027 par CIBS, art. L211-5). Le numéro de TVA du vendeur en est l'indice, et non
+	 * son adresse : un vendeur suisse identifié en Belgique compte comme un vendeur belge. Il dit où le vendeur
+	 * est identifié et non d'où part le bien, et l'interrupteur de la fiche corrige l'écart. Une pièce que rien ne
+	 * situe garde ce que dit sa catégorie, qui n'existe qu'entre États membres.
+	 */
+	private static function isFromMemberState(array $seller): bool {
+
+		if(self::isEstablishedInFrance($seller)) {
+			return FALSE;
+		}
+
+		// Le numéro suisse finit par le nom de la taxe, dans une des langues du pays, et dépasse alors la longueur admise
+		$vatNumber = self::getVatNumber(preg_replace('/(TVA|MWST|IVA)\s*$/i', '', $seller['vatNumber'] ?? ''));
+
+		if($vatNumber === NULL) {
+			return TRUE;
+		}
+
+		$code = substr($vatNumber, 0, 2);
+
+		// L'Irlande du Nord suit les règles de l'Union pour les biens (BOI-TVA-CHAMP-20-10, § 145)
+		if($code === 'XI') {
+			return TRUE;
+		}
+
+		// Le numéro grec commence par EL et non par le code du pays
+		$eCountry = \user\CountryLib::getByCode(($code === 'EL') ? 'GR' : $code);
+
+		return ($eCountry->empty() or $eCountry['eu']);
 
 	}
 

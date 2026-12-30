@@ -2,8 +2,9 @@
 namespace work;
 
 /**
- * Sur un matériel que suit le carnet d'entretien, un corps complet qui porte `stock` est accepté et
- * son `stock` ignoré, là où une modification partielle qui le nomme est refusée (`property_unknown`).
+ * Le `stock` d'un matériel que suit le carnet d'entretien ne s'écrit plus : un corps complet doit reprendre
+ * celui qu'il a lu (`property_not_written` sinon), et une modification partielle qui le nomme est refusée
+ * (`property_not_allowed`).
  */
 class Tool_0_1betaApi extends \ModuleApi {
 
@@ -36,10 +37,6 @@ class Tool_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPut('tool/{id}/vignette', [], function(\ApiData $data) {
 
-			if($data->e->acceptUpdate() === FALSE) {
-				throw new \ApiException('Can not update', 'accept_update', 412);
-			}
-
 			$content = $data->body['content'] ?? NULL;
 
 			if(is_string($content) === FALSE or $content === '') {
@@ -53,10 +50,6 @@ class Tool_0_1betaApi extends \ModuleApi {
 		});
 
 		$this->requestDelete('tool/{id}/vignette', [], function(\ApiData $data) {
-
-			if($data->e->acceptUpdate() === FALSE) {
-				throw new \ApiException('Can not update', 'accept_update', 412);
-			}
 
 			\media\ApiLib::delete('tool-vignette', $data->e);
 

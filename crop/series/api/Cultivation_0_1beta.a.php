@@ -63,14 +63,13 @@ class Cultivation_0_1betaApi extends \ModuleApi {
 	/**
 	 * Une unité ou un plateau invalides sont refusés par la construction de `varietiesUnit` et de
 	 * `varietiesTool` : ils ne servent ici qu'à ranger les parts, et le pourcentage tient lieu d'unité
-	 * le temps de ce refus. Une valeur qui n'est pas une liste passe telle quelle : SliceLib::isInput()
-	 * la refuse, sauf la forme du formulaire, que SliceLib::prepare() lit.
+	 * le temps de ce refus.
+	 *
+	 * @param string $list La répartition dans le corps, que nomme son refus, ou celui d'une de ses parts.
 	 */
-	public static function getVarietiesInput(mixed $varieties, array $body): mixed {
+	public static function getVarietiesInput(mixed $varieties, array $body, string $list = 'varieties'): array {
 
-		if(is_array($varieties) === FALSE or array_is_list($varieties) === FALSE) {
-			return $varieties;
-		}
+		\sequence\Crop_0_1betaApi::validateVarieties($varieties, new Slice(), $list);
 
 		$unit = $body['varietiesUnit'] ?? NULL;
 
@@ -119,6 +118,8 @@ class Cultivation_0_1betaApi extends \ModuleApi {
 				Cultivation::fail('series.check');
 			} else {
 				$data->e['series'] = $eSeries;
+				// La construction réduit la série à sa référence avant de juger l'année de la récolte
+				$data->e['season'] = $eSeries['season'];
 			}
 
 		}

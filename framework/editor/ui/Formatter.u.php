@@ -51,6 +51,7 @@ abstract class FormatterUi {
 		if($this->for === 'reador') {
 
 			$this->bindQuotes($main);
+			$this->bindNumbers($main);
 
 			// Remove empty trailing <p>
 			while(
@@ -94,12 +95,42 @@ abstract class FormatterUi {
 
 	}
 
+	/**
+	 * Un nombre ne se coupe pas en fin de ligne, ni entre ses milliers (2 000), ni devant € ou %. L'enregistrement ramène
+	 * l'espace insécable U+00A0 à une espace ordinaire (`XmlLib::cleanTextNode()`) : elle se pose donc à la lecture, dans les
+	 * seuls nœuds texte. Une espace placée de l'autre côté d'une mise en forme (`<b>2 000</b> €`) reste sécable.
+	 *
+	 * Des milliers sont des groupes de trois chiffres derrière un à trois chiffres : une année suivie d'un nombre et un
+	 * numéro de téléphone écrit par paires gardent leurs espaces. Rien ne distingue deux nombres voisins qui ont cette
+	 * forme (`le lot 5 250 g`) : ils se lient, et seul l'endroit de la coupe change. Trois groupes au plus se lient, pour
+	 * qu'une longue suite de nombres passe encore à la ligne au téléphone.
+	 */
+	protected function bindNumbers(\DOMNode $main): void {
+
+		foreach(new \DOMXPath($this->dom)->query('.//text()[contains(., " ")]', $main) as $node) {
+
+			$value = preg_replace_callback(
+				'/(?<![\d,.])\d{1,3}(?: \d{3}){1,3}(?!\d)|(?<=\d) (?=[€%])/u',
+				fn(array $match): string => \util\TextUi::nonBreaking($match[0]),
+				$node->data
+			);
+
+			if($value !== $node->data) {
+				$node->data = $value;
+			}
+
+		}
+
+	}
+
 	public function parseXml(string $value): void {
 
 		libxml_use_internal_errors(TRUE);
 
 		$dom = new \DOMDocument();
-		$dom->loadXml($value, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR | LIBXML_NOXMLDECL);
+		// Les constantes LIBXML_HTML_* sont celles du parseur HTML : passées au parseur XML, elles valent
+		// d'autres options, dont la substitution des entités et le chargement d'une DTD externe
+		$dom->loadXml($value, LIBXML_NOERROR | LIBXML_NONET);
 		$dom->encoding = 'UTF-8'; // La valeur n'a pas de déclaration d'encodage, et saveHTML() écrit en entités tout caractère non ASCII d'un document sans encodage, au moins en libxml 2.9
 
 		libxml_clear_errors();
@@ -111,42 +142,6 @@ abstract class FormatterUi {
 		}
 
 		$this->dom = $dom;
-
-	}
-
-	public function extractXyz(string $xyz): ?\DOMNode {
-
-		if($this->dom->childNodes->length === 0) {
-			return NULL;
-		}
-
-		$main = $this->dom->firstChild;
-
-		for($i = 0; $i < $main->childNodes->length; $i++) {
-
-			$nodeFigure = $main->childNodes[$i];
-
-			if($nodeFigure->nodeName === 'figure') {
-
-				for($j = 0; $j < $nodeFigure->childNodes->length; $j++) {
-
-					$nodeImage = $nodeFigure->childNodes[$j];
-
-					if(
-						$nodeImage->nodeName === 'image' and
-						$nodeImage->getAttribute('xyz') === $xyz
-					) {
-						return $nodeImage;
-					}
-
-				}
-
-
-			}
-
-		}
-
-		return NULL;
 
 	}
 

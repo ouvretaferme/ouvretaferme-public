@@ -262,8 +262,8 @@ class ClosingPassSalesOnceTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
-	 * Ce que l'étape écarte, comparable d'un appel à l'autre : un exercice par son identifiant, une ligne écartée par ce
-	 * qu'elle dit, le reste tel quel. Un élément relu est un autre objet.
+	 * Ce que l'étape écarte, comparable d'un appel à l'autre : un exercice par son identifiant, une collection par ceux de
+	 * ses éléments, une ligne écartée par ce qu'elle dit, le reste tel quel. Un élément relu est un autre objet.
 	 */
 	private function getExcluded(array $excluded): array {
 
@@ -273,6 +273,8 @@ class ClosingPassSalesOnceTest extends \preaccounting\FecFixtureTest {
 
 			if($value instanceof \Element) {
 				$values[$key] = $value->empty() ? NULL : $value['id'];
+			} else if($value instanceof \Collection) {
+				$values[$key] = $value->getIds();
 			} else if(is_array($value) and isset($value['source'])) {
 				$values[$key] = $this->getLine($value);
 			} else if(is_array($value)) {

@@ -81,6 +81,30 @@ class CollectDailyLib extends CollectDailyCrud {
 	}
 
 	/**
+	 * Les fermes puis les réponses sans compte du réseau dont la collecte a copié un prix, chacune une fois. Une ferme hors
+	 * réseau n'a pas de ligne de ce niveau.
+	 */
+	public static function getContributors(Collect $eCollect): array {
+
+		$cStructure = CollectDaily::model()
+			->whereCollect($eCollect)
+			->whereLevel(CollectDaily::COMMUNITY)
+			->whereStructure('!=', NULL)
+			->group('structure')
+			->getColumn('structure');
+
+		$cResponse = CollectDaily::model()
+			->whereCollect($eCollect)
+			->whereLevel(CollectDaily::COMMUNITY)
+			->whereResponse('!=', NULL)
+			->group('response')
+			->getColumn('response');
+
+		return [$cStructure, $cResponse];
+
+	}
+
+	/**
 	 * Supprime les réponses copiées des fermes hors réseau, à l'envoi du relevé
 	 * (`CollectLib::markReported()`). Celles du réseau restent : elles fondent le relevé parti.
 	 */

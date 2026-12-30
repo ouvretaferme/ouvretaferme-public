@@ -99,12 +99,16 @@ class CatalogFeaturedTest extends LearningNetworkFixtureTest {
 
 		$this->actAs($this->eUserAdmin);
 
-		// Une rangée suit l'ordre des noms et s'arrête à trois cartes : nommée pour passer devant les
+		// Une rangée suit l'ordre des noms et s'arrête à trois cartes : nommées pour passer devant les
 		// formations de la base de dev, la formation choisie y serait la première si elle n'en était
-		// pas écartée.
+		// pas écartée, et la seconde, qui n'est pas choisie, y tient la rangée.
 		$eCourse = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::ACCEPTED);
 		$eCourse['name'] = '0 zzTest formation choisie';
 		CourseLib::update($eCourse, ['name']);
+
+		$eCourseOther = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::ACCEPTED);
+		$eCourseOther['name'] = '1 zzTest formation de la rangée';
+		CourseLib::update($eCourseOther, ['name']);
 
 		$this->feature($eCourse);
 
@@ -117,6 +121,7 @@ class CatalogFeaturedTest extends LearningNetworkFixtureTest {
 
 		$eThemeRow = $data->cThemeCatalog[$this->eTheme['id']];
 
+		$this->assertTrue(in_array($eCourseOther['id'], $eThemeRow['cCourse']->getIds()), 'une formation qui n\'est pas choisie est dans la rangée');
 		$this->assertFalse(in_array($eCourse['id'], $eThemeRow['cCourse']->getIds()), 'elle ne reparaît pas dans sa rangée');
 		$this->assertEquals(CourseLib::getCatalog()->find(fn(Course $e) => $e['theme']->is($this->eTheme))->count(), $eThemeRow['courses'], 'la thématique compte toutes ses formations');
 		$this->assertTrue($eThemeRow['cCourse']->count() <= CourseLib::CATALOG_ROW, 'trois cartes au plus');

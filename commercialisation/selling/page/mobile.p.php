@@ -8,6 +8,10 @@
  * avec le secret PKCE de l'appli qui l'a demandé. La page ne le recopie nulle part, ni dans son HTML ni dans l'en-tête
  * `Referer` d'un lien qu'on suivrait depuis elle.
  */
+
+// Ni au journal des erreurs, qui garde l'adresse de la requête
+\dev\ErrorPhpLib::hideParameter('code', 'state');
+
 new Page()
 	->get('/caisse-mobile/oauth', function($data) {
 

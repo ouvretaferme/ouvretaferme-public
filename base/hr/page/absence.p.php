@@ -94,12 +94,14 @@ new \hr\AbsencePage(
 
 	})
 	->update()
+	// Le statut se relit sous verrou avant le droit : une demande validée pendant que la personne la retouche
+	// n'est plus la sienne (`Absence::canWrite()`).
 	->doUpdate(function($data) {
 		throw new ReloadAction('hr', 'Absence::updated');
-	})
+	}, lock: ['status'])
 	->doDelete(function($data) {
 		throw new ReloadAction('hr', 'Absence::deleted');
-	})
+	}, lock: ['status'])
 	// Valider et Refuser demandent le droit et la RH, pas le statut : une demande déjà tranchée, depuis un second
 	// onglet resté ouvert, se refuse dans `AbsenceLib::decide()` par `status.decided`, que la personne lit.
 	// Refusée ici par `acceptValidate()`, elle s'arrêterait en erreur interne.

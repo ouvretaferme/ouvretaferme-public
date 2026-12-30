@@ -150,6 +150,21 @@ class TransactionUi {
 
 	}
 
+	/**
+	 * Le rapprochement manuel d'un paiement. `$ePayment` choisit la vente à l'ouverture, celle que la file lui propose.
+	 */
+	public static function urlReconciliate(Transaction $eTransaction, ?string $origin = NULL, \payment\Payment $ePayment = new \payment\Payment()): string {
+
+		$eTransaction->expects(['reconciliablePartial']);
+
+		return \structure\StructureUi::urlConnected('/cash/transaction:reconciliate').'&id='.$eTransaction['id'].($eTransaction['reconciliablePartial'] ? '&partial=1' : '').($ePayment->empty() ? '' : '&payment='.$ePayment['id']).($origin === NULL ? '' : '&origin='.$origin);
+
+	}
+
+	public static function urlReconciliateCashflow(Transaction $eTransaction, ?string $origin = NULL): string {
+		return \structure\StructureUi::urlConnected('/cash/transaction:reconciliateCashflow').'&id='.$eTransaction['id'].($origin === NULL ? '' : '&origin='.$origin);
+	}
+
 	public static function getCancelReconciliationConfirm(Transaction $eTransaction, Cash $eCash): string {
 
 		$document = $eCash['sale']->notEmpty() ?
@@ -184,158 +199,203 @@ class TransactionUi {
 
 	}
 
-	public static function getProposedConfirm(Transaction $eTransaction, \payment\Payment $ePayment, bool $isCashReceipts): string {
-
-		$values = [
-			'partner' => self::getPartnerName($eTransaction['partner']),
-			'date' => \util\DateUi::numeric($eTransaction['date'], \util\DateUi::DATE_HOUR_MINUTE),
-			'sale' => lcfirst(\selling\SaleUi::getName($ePayment['sale'])),
-			'gap' => \util\TextUi::money(abs($ePayment['gap'])),
-		];
-
-		$confirm = ($ePayment['gap'] === 0.0)
-			? s("Vous allez rapprocher la transaction {partner} du {date} de la {sale}. Continuer ?", $values)
-			: s("Vous allez rapprocher la transaction {partner} du {date} de la {sale}, avec un écart de {gap}. Continuer ?", $values);
-
-		if($ePayment['gapBeyond'] === FALSE) {
-			return $confirm;
-		}
-
-		// Au livre des recettes, l'écart est une recette ou une dépense quel que soit son montant (`AccountLib::getGapAccountNumber()`)
-		if($isCashReceipts) {
-			return $confirm."\n\n".(($ePayment['gap'] > 0) ?
-				s("L'écart sera porté en recette.") :
-				s("L'écart sera porté en dépense."));
-		}
-
-		return $confirm."\n\n".s("L'écart dépasse l'écart maximum réglé pour votre structure : il sera porté sur le compte d'attente 471, à régulariser dans votre comptabilité.");
-
-	}
-
 	/**
 	 * Le rattrapage d'un rapprochement que l'import n'a pas su faire : un règlement en ligne sans
 	 * identifiant Stripe enregistré, ou un document du montant exact sur lequel aucun règlement n'a
 	 * encore été posé. Le cahier n'y mène que s'il y a au moins un candidat.
 	 *
-	 * L'écriture manuelle n'est pas reprise ici : elle est déjà offerte par le cahier, dans le même
-	 * menu que ce panneau.
+	 * Une ligne de la file « À traiter » ouvre ce panneau, sans autre geste à elle : il porte donc aussi les deux autres
+	 * issues du paiement, plusieurs transactions pour une vente et la saisie manuelle.
+	 *
+	 * Le montant exact vient toujours en premier. Avec `$partial`, le paiement partiel s'ouvre dans son cadre, sous le
+	 * premier, qui garde sa place et la vente proposée.
 	 */
-	public function reconciliate(Transaction $eTransaction, \Collection $cPayment, \Collection $cElement, bool $partial, float $gapMax, bool $isCashReceipts, \payment\Payment $ePaymentSelected = new \payment\Payment(), ?string $origin = NULL, bool $groupable = FALSE): \Panel {
+	public function reconciliate(Transaction $eTransaction, \Collection $cPayment, \Collection $cElement, bool $partial, float $gapMax, bool $isCashReceipts, \payment\Payment $ePaymentSelected = new \payment\Payment(), ?string $origin = NULL, bool $groupable = FALSE, int $shared = 0, ?int $payment = NULL, \Collection $cElementPartial = new \Collection()): \Panel {
 
-		$h = '';
+		$notice = '';
 
-		if($eTransaction->acceptPartial()) {
+		if($shared > 0) {
 
-			// Formulaire à part : il ne peut pas être imbriqué dans celui du rapprochement
-			$formPartial = new \util\FormUi();
+			$values = ['sale' => ucfirst(self::getSaleText($ePaymentSelected['sale']))];
 
-			$h .= $formPartial->openAjax(\structure\StructureUi::urlConnected('/cash/transaction:reconciliate'), ['method' => 'get']);
-
-				$h .= $formPartial->hidden('id', $eTransaction['id']);
-
-				if($origin !== NULL) {
-					$h .= $formPartial->hidden('origin', $origin);
-				}
-
-				$h .= $formPartial->group('',
-					$formPartial->checkbox('partial', 1, [
-					'checked' => $partial,
-					'callbackLabel' => fn($input) => $input.' '.s("C'est un paiement partiel"),
-					'onclick' => 'this.form.dispatchEvent(new CustomEvent("submit"));',
-				]));
-			if($partial) {
-				$h .= $formPartial->group('', \util\FormUi::info(s("Seuls les documents dont il reste au moins {value} à régler sont proposés.", \util\TextUi::money($eTransaction['amount']))));
-			}
-
-			$h .= $formPartial->close();
+			$notice = '<p class="mt-1">'.($ePaymentSelected['sale']->isCreditNote() ?
+				p("{sale} est aussi proposé à un autre remboursement.", "{sale} est aussi proposé à {value} autres remboursements.", $shared, $values) :
+				p("{sale} est aussi proposée à un autre paiement.", "{sale} est aussi proposée à {value} autres paiements.", $shared, $values)).'</p>';
 
 		}
 
+		$buttons = $groupable ? '<a href="'.self::urlReconciliateGroup($eTransaction, $origin).'" class="btn btn-wrap btn-outline-primary">'.self::getReconciliateGroupLabel().'</a>' : '';
 
-		$form = new \util\FormUi();
+		$hasDocument = ($cPayment->notEmpty() or $cElement->notEmpty() or $cElementPartial->notEmpty());
+		$create = $eTransaction->acceptCreateCash() ? self::getCreateCash($eTransaction, $hasDocument ? 'btn-outline-primary' : 'btn-primary') : '';
 
-		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/cash/transaction:doReconciliateManually'));
+		if($eTransaction->acceptPartial()) {
 
-			$h .= $form->hidden('id', $eTransaction['id']);
-			$h .= $form->hidden('partial', $partial ? 1 : 0);
-			$h .= $form->hidden('source', '');
+			$h = '<div class="util-block-optional">';
+				$h .= '<h3>'.s("Rapprocher un paiement entier").'</h3>';
+				$h .= $notice;
+				$h .= $this->getReconciliateForm($eTransaction, $cPayment, $cElement, FALSE, $gapMax, $isCashReceipts, $ePaymentSelected, $origin, $buttons);
+			$h .= '</div>';
 
-			if($origin !== NULL) {
-				$h .= $form->hidden('origin', $origin);
+			$h .= '<div class="util-block-optional">';
+				$h .= '<h3>'.s("... ou rapprocher un paiement partiel").'</h3>';
+				$h .= $partial ?
+					$this->getReconciliateForm($eTransaction, new \Collection(), $cElementPartial, TRUE, $gapMax, $isCashReceipts, new \payment\Payment(), $origin) :
+					$this->getReconciliatePartialLink($eTransaction, $origin, $payment);
+			$h .= '</div>';
+
+			if($create !== '') {
+				$h .= '<div class="flex-buttons">'.$create.'</div>';
 			}
 
-			if($cPayment->empty() and $cElement->empty()) {
+		} else {
+			$h = $notice.$this->getReconciliateForm($eTransaction, $cPayment, $cElement, FALSE, $gapMax, $isCashReceipts, $ePaymentSelected, $origin, $buttons.$create);
+		}
 
-				$info = '<div class="util-block-info">';
-					$info .= match(TRUE) {
-						$partial => s("Aucun document avec un solde suffisant n'a été trouvé sur les {value} mois entourant cette transaction.", CashSetting::PARTNER_DELAY_RECONCILIATION),
-						$eTransaction->isRefund() => s("Aucun avoir du même montant n'a été trouvé sur les {value} mois entourant ce remboursement.", CashSetting::PARTNER_DELAY_RECONCILIATION),
-						default => s("Aucun règlement ni vente ou facture du même montant n'a été trouvé sur les {value} mois entourant cette transaction.", CashSetting::PARTNER_DELAY_RECONCILIATION),
-					};
-				$info .= '</div>';
-
-				$h .= $form->group('', $info);
-
-			} else {
-
-				$warning = $ePaymentSelected->notEmpty() ? self::getGapWarning($ePaymentSelected['gap'], $ePaymentSelected['gapBeyond'], $gapMax, $isCashReceipts) : '';
-
-				$h .= $form->group(
-					s("Rapprocher avec ..."),
-					$this->getReconciliateTable($form, $eTransaction, $cPayment, $cElement, $gapMax, $isCashReceipts, $ePaymentSelected).
-					'<div class="'.self::getGapWarningClass($isCashReceipts).' transaction-gap-warning mt-1"'.($warning === '' ? ' hidden' : '').'>'.$warning.'</div>'
-				);
-
-				$confirm = s("Confirmez-vous ce rapprochement ?");
-
-				$h .= $form->group(
-					content: $form->submit(s("Rapprocher"), [
-						'data-confirm' => $confirm,
-						'data-confirm-alone' => $confirm,
-						'data-waiter' => s("Rapprochement en cours..."),
-					])
-				);
-
-			}
-
-		$h .= $form->close();
-
-		if($groupable) {
-			$h .= '<a href="'.self::urlReconciliateGroup($eTransaction, $origin).'" class="btn btn-outline-primary">'.self::getReconciliateGroupLabel().'</a>';
+		// Un remboursement se rapproche d'un avoir, jamais d'une vente
+		if($eTransaction->isRefund()) {
+			$title = $ePaymentSelected->notEmpty() ? s("Confirmer l'avoir") : s("Choisir l'avoir");
+		} else {
+			$title = $ePaymentSelected->notEmpty() ? s("Confirmer la vente") : TodoUi::getGroupLabel(TodoLib::GROUP_SALE);
 		}
 
 		return new \Panel(
 			id: 'panel-transaction-reconciliate',
-			title: self::getReconciliateTitle($eTransaction),
+			title: $title,
+			subTitle: self::getReconciliateSubTitle($eTransaction),
+			width: \Panel::RECORD,
 			body: $h,
-			header: $this->getReconciliateHeader($eTransaction),
 		);
 
+	}
+
+	/**
+	 * Les documents d'un seul rapprochement, du montant exact ou en paiement partiel, et de quoi en choisir un. `$buttons`
+	 * suit le bouton qui rapproche.
+	 */
+	private function getReconciliateForm(Transaction $eTransaction, \Collection $cPayment, \Collection $cElement, bool $partial, float $gapMax, bool $isCashReceipts, \payment\Payment $ePaymentSelected, ?string $origin, string $buttons = ''): string {
+
+		$h = '';
+
+		if($cPayment->empty() and $cElement->empty()) {
+
+			$h .= '<div class="util-block-info mb-0">';
+				$h .= match(TRUE) {
+					$partial => s("Aucun document avec un solde suffisant n'a été trouvé sur les {value} mois entourant cette transaction.", CashSetting::PARTNER_DELAY_RECONCILIATION),
+					$eTransaction->isRefund() => s("Aucun avoir du même montant n'a été trouvé sur les {value} mois entourant ce remboursement.", CashSetting::PARTNER_DELAY_RECONCILIATION),
+					default => s("Aucun règlement ni vente ou facture du même montant n'a été trouvé sur les {value} mois entourant cette transaction.", CashSetting::PARTNER_DELAY_RECONCILIATION),
+				};
+			$h .= '</div>';
+
+		} else {
+
+			$form = new \util\FormUi();
+			$formId = $partial ? 'transaction-reconciliate-partial' : 'transaction-reconciliate';
+			$warning = $ePaymentSelected->notEmpty() ? self::getGapWarning($ePaymentSelected['gap'], $ePaymentSelected['gapBeyond'], $gapMax, $isCashReceipts) : '';
+
+			if($partial) {
+				$h .= \util\FormUi::info(s("Seuls les documents dont il reste au moins {value} à régler sont proposés.", \util\TextUi::money($eTransaction['amount'])));
+			}
+
+			$h .= $form->openAjax(\structure\StructureUi::urlConnected('/cash/transaction:doReconciliateManually'), ['id' => $formId]);
+
+				$h .= $form->hidden('id', $eTransaction['id']);
+				$h .= $form->hidden('partial', $partial ? 1 : 0);
+				$h .= $form->hidden('source', '');
+
+				if($origin !== NULL) {
+					$h .= $form->hidden('origin', $origin);
+				}
+
+				$h .= $this->getReconciliateTable($form, $eTransaction, $cPayment, $cElement, $gapMax, $isCashReceipts, $ePaymentSelected);
+				$h .= '<div class="'.self::getGapWarningClass($isCashReceipts).' transaction-gap-warning mt-1"'.($warning === '' ? ' hidden' : '').'>'.$warning.'</div>';
+
+			$h .= $form->close();
+
+			$buttons = $form->submit($ePaymentSelected->notEmpty() ? s("Confirmer") : s("Rapprocher"), [
+				'form' => $formId,
+				'class' => 'btn btn-wrap btn-primary',
+				'data-waiter' => s("Rapprochement en cours..."),
+			]).$buttons;
+
+		}
+
+		if($buttons !== '') {
+			$h .= '<div class="flex-buttons mt-2">'.$buttons.'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Le lien qui ouvre le paiement partiel dans son cadre. `$payment` le suit : la vente proposée à l'ouverture reste choisie
+	 * au-dessus.
+	 */
+	private function getReconciliatePartialLink(Transaction $eTransaction, ?string $origin, ?int $payment): string {
+
+		$url = \structure\StructureUi::urlConnected('/cash/transaction:reconciliate').'&id='.$eTransaction['id'].'&partial=1'.($payment === NULL ? '' : '&payment='.$payment).($origin === NULL ? '' : '&origin='.$origin);
+
+		return '<a data-ajax="'.$url.'" data-ajax-method="get" class="btn btn-wrap btn-outline-primary">'.s("Voir les ventes et factures à régler").'</a>';
+
+	}
+
+	/** « Saisir dans le cahier », l'issue de toute transaction sans document (`Transaction::acceptCreateCash()`). */
+	public static function getCreateCash(Transaction $eTransaction, string $class, ?string $label = NULL): string {
+		return '<a href="'.CashUi::urlCreateTransaction($eTransaction).'" class="btn btn-wrap '.$class.'">'.($label ?? TodoUi::getGroupLabel(TodoLib::GROUP_ENTER)).'</a>';
+	}
+
+	/** Le rapprochement d'une transaction dont la fenêtre propose d'abord un autre geste. */
+	public static function getReconciliateDocument(Transaction $eTransaction): string {
+
+		$label = $eTransaction->isRefund() ? s("Rapprocher avec un avoir") : s("Rapprocher avec une vente ou une facture");
+
+		return '<a href="'.self::urlReconciliate($eTransaction, 'panel').'" class="btn btn-wrap btn-outline-primary">'.$label.'</a>';
+
+	}
+
+	/** Les autres issues d'un remboursement, dans la fenêtre qui en crée l'avoir (`\selling\SaleUi::creditNote()`), pour qui tient le cahier. */
+	public static function getWithoutCreditNote(Transaction $eTransaction): string {
+
+		if($eTransaction['register']->assertTodo() === FALSE) {
+			return '';
+		}
+
+		$h = $eTransaction['reconciliable'] ? self::getReconciliateDocument($eTransaction) : '';
+
+		if($eTransaction->acceptCreateCash()) {
+			$h .= self::getCreateCash($eTransaction, 'btn-outline-primary');
+		}
+
+		return $h;
+
+	}
+
+	/** Une vente dans une phrase, son article compris. */
+	public static function getSaleText(\selling\Sale $eSale): string {
+		return $eSale->isCreditNote() ? s("l'avoir n°{value}", $eSale['document']) : s("la vente n°{value}", $eSale['document']);
 	}
 
 	private function getReconciliateTable(\util\FormUi $form, Transaction $eTransaction, \Collection $cPayment, \Collection $cElement, float $gapMax, bool $isCashReceipts, \payment\Payment $ePaymentSelected): string {
 
 		\Asset::css('payment', 'payment.css');
 
-		$withGap = ($eTransaction['partner'] === Transaction::SUMUP);
-
 		$showWarning = 'var w = this.form.querySelector(\'.transaction-gap-warning\'); w.textContent = this.dataset.gapWarning || \'\'; w.hidden = (w.textContent === \'\');';
-		$showConfirm = 'var s = this.form.querySelector(\'[data-confirm]\'); s.dataset.confirm = s.dataset.confirmAlone + (this.dataset.confirmDead ? \' \' + this.dataset.confirmDead : \'\');';
+		// Le bouton est hors du formulaire, qu'il désigne par son attribut `form`, et `form.id` rendrait le champ caché `id`. Seule une facture morte demande une confirmation : le panneau est déjà celle des autres
+		$showConfirm = 'var s = document.querySelector(\'[type=submit][form="\' + this.form.getAttribute(\'id\') + \'"]\'); if(this.dataset.confirmDead) { s.dataset.confirm = this.dataset.confirmDead; } else { delete s.dataset.confirm; }';
 
-		$h = '<div class="util-overflow-sm">';
+		// Un règlement et un document sont deux champs, dont le navigateur garderait chacun un choix : l'envoi prendrait toujours le règlement
+		$uncheck = fn(string $name) => 'for(var i of this.form.querySelectorAll(\'[name='.$name.']\')) { i.checked = false; } ';
 
-		$h .= '<table class="tr-even">';
+		$h = '<table class="tr-even">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th></th>';
 					$h .= '<th>'.s("Document").'</th>';
-					$h .= '<th>'.s("Contrepartie").'</th>';
-					$h .= '<th>'.s("Date").'</th>';
+					$h .= '<th>'.s("Client").'</th>';
+					$h .= '<th class="hide-sm-down">'.s("Date").'</th>';
 					$h .= '<th class="text-end">'.s("Montant").'</th>';
-					if($withGap) {
-						$h .= '<th>'.s("Écart").'</th>';
-					}
 				$h .= '</tr>';
 			$h .= '</thead>';
 
@@ -346,26 +406,27 @@ class TransactionUi {
 					$eSale = $ePayment['sale'];
 
 					$h .= $this->getReconciliateRow(
-						$form->inputRadio('payment', $ePayment['id'], selectedValue: $ePaymentSelected->empty() ? NULL : $ePaymentSelected['id'], attributes: ['data-gap-warning' => self::getGapWarning($ePayment['gap'], $ePayment['gapBeyond'], $gapMax, $isCashReceipts), 'onclick' => $showWarning.' '.$showConfirm]),
+						$form->inputRadio('payment', $ePayment['id'], selectedValue: $ePaymentSelected->empty() ? NULL : $ePaymentSelected['id'], attributes: ['data-gap-warning' => self::getGapWarning($ePayment['gap'], $ePayment['gapBeyond'], $gapMax, $isCashReceipts), 'onclick' => $uncheck('element').$showWarning.' '.$showConfirm]),
 						$eSale->notEmpty() ? \selling\SaleUi::link($eSale, newTab: TRUE, content: 'name', size: 'btn-xs') : '',
 						$eSale->notEmpty() ? encode(self::getSaleCustomer($eSale)->getName()) : '',
 						self::getPaymentDate($eTransaction, $ePayment),
 						$ePayment['amountIncludingVat'],
 						$this->getReconciliateNote($eTransaction['register'], $ePayment),
-						$withGap ? (($ePayment['gap'] === 0.0) ? '' : \bank\ReconciliationUi::getAccountingGap(\structure\Structure::getConnected(), $ePayment['gap'], $gapMax)) : NULL
+						$ePayment['gap']
 					);
 
 				}
 
 				foreach($cElement as $eElement) {
 
-					[$source, $link, $counterparty, $date] = match(TRUE) {
+					[$source, $link, $counterparty, $date, $amount] = match(TRUE) {
 
 						$eElement instanceof \selling\Sale => [
 							Cash::SELL_SALE,
 							\selling\SaleUi::link($eElement, newTab: TRUE, content: 'name', size: 'btn-xs'),
 							encode(self::getSaleCustomer($eElement)->getName()),
 							\util\DateUi::numeric($eElement['deliveredAt']),
+							$eElement['priceIncludingVat'],
 						],
 
 						$eElement instanceof \selling\Invoice => [
@@ -373,6 +434,7 @@ class TransactionUi {
 							\selling\InvoiceUi::link($eElement, newTab: TRUE),
 							encode($eElement['customer']->getName()),
 							\util\DateUi::numeric($eElement['date']),
+							$eElement['netPriceIncludingVat'],
 						],
 
 						$eElement instanceof \invoicing\Invoicing => [
@@ -380,6 +442,7 @@ class TransactionUi {
 							\invoicing\InvoicingUi::link($eElement, newTab: TRUE, icon: TRUE),
 							encode(\invoicing\InvoicingUi::getThirdPartyCounterpart($eElement)['name'] ?? ''),
 							\util\DateUi::numeric($eElement['date']),
+							$eElement->getRequiredAmount(),
 						],
 
 					};
@@ -392,15 +455,14 @@ class TransactionUi {
 
 					$h .= $this->getReconciliateRow(
 						$form->inputRadio('element', $eElement['id'], attributes: [
-							'data-confirm-dead' => $eInvoicingDead->notEmpty() ? new \invoicing\InvoicingUi()->getDeadReconciliationText($eInvoicingDead) : NULL,
-							'onclick' => 'this.form.querySelector(\'[name=source]\').value = "'.$source.'"; '.$showWarning.' '.$showConfirm,
+							'data-confirm-dead' => $eInvoicingDead->notEmpty() ? new \invoicing\InvoicingUi()->getDeadReconciliationText($eInvoicingDead).' '.s("Rapprocher cette facture ?") : NULL,
+							'onclick' => $uncheck('payment').'this.form.querySelector(\'[name=source]\').value = "'.$source.'"; '.$showWarning.' '.$showConfirm,
 						]),
 						$link,
 						$counterparty,
 						$date,
-						$eElement['priceIncludingVat'],
-						s("Aucun règlement enregistré"),
-						$withGap ? '' : NULL
+						$amount,
+						s("Aucun règlement enregistré")
 					);
 
 				}
@@ -409,13 +471,12 @@ class TransactionUi {
 
 		$h .= '</table>';
 
-		$h .= '</div>';
-
 		return $h;
 
 	}
 
-	public function reconciliateTransaction(Register $eRegister, \payment\Payment $eSuggestion, \Collection $cTransaction, float $gapMax, ?string $origin = NULL): \Panel {
+	/** Sans `$canReconciliate`, les transactions se lisent sans se choisir, et la vente peut encore être écartée. */
+	public function reconciliateTransaction(Register $eRegister, \payment\Payment $eSuggestion, \Collection $cTransaction, float $gapMax, ?string $origin = NULL, bool $canReconciliate = TRUE): \Panel {
 
 		$partner = $eRegister->getPartner();
 
@@ -429,20 +490,20 @@ class TransactionUi {
 
 			if($cTransaction->empty()) {
 
-				$h .= $form->group('', '<div class="util-block-info">'.s("Aucune transaction {partner} en attente ne correspond à cette vente.", ['partner' => self::getPartnerName($partner)]).'</div>');
+				$h .= '<div class="util-block-info">'.s("Aucune transaction {partner} en attente ne correspond à cette vente.", ['partner' => self::getPartnerName($partner)]).'</div>';
 
 			} else {
 
-				$h .= $form->hidden('payment', $eSuggestion['reference']);
+				if($canReconciliate) {
+					$h .= $form->hidden('payment', $eSuggestion['reference']);
+				} else {
+					$h .= '<div class="util-block-info">'.s("Seul un administrateur de votre structure peut rapprocher cette vente.").'</div>';
+				}
 
 				// Chaque transaction porte le régime de sa propre date : le bloc partagé prend la classe de celle qu'on coche
 				$showWarning = 'var w = this.form.querySelector(\'.transaction-gap-warning\'); w.classList.remove(\'util-info\', \'util-warning\'); w.classList.add(this.dataset.gapWarningClass); w.textContent = this.dataset.gapWarning || \'\'; w.hidden = (w.textContent === \'\');';
 
-				$withGap = ($partner === Transaction::SUMUP);
-
-				$table = '<div class="util-overflow-sm">';
-
-				$table .= '<table class="tr-even">';
+				$table = '<table class="tr-even">';
 
 					$table .= '<thead>';
 						$table .= '<tr>';
@@ -450,9 +511,6 @@ class TransactionUi {
 							$table .= '<th>'.s("Transaction").'</th>';
 							$table .= '<th>'.s("Date").'</th>';
 							$table .= '<th class="text-end">'.s("Montant").'</th>';
-							if($withGap) {
-								$table .= '<th>'.s("Écart").'</th>';
-							}
 						$table .= '</tr>';
 					$table .= '</thead>';
 
@@ -460,21 +518,13 @@ class TransactionUi {
 
 						foreach($cTransaction as $eTransaction) {
 
-							if($withGap === FALSE) {
-								$gap = NULL;
-							} else if($eTransaction['gap'] === 0.0) {
-								$gap = '';
-							} else {
-								$gap = \bank\ReconciliationUi::getAccountingGap(\structure\Structure::getConnected(), $eTransaction['gap'], $gapMax);
-							}
-
 							$table .= $this->getReconciliateRow(
-								$form->inputRadio('id', $eTransaction['id'], attributes: ['required' => TRUE, 'data-gap-warning' => self::getGapWarning($eTransaction['gap'], $eTransaction['gapBeyond'], $gapMax, $eTransaction['isCashReceipts']), 'data-gap-warning-class' => self::getGapWarningClass($eTransaction['isCashReceipts']), 'onclick' => $showWarning]),
+								$canReconciliate === FALSE ? '' : $form->inputRadio('id', $eTransaction['id'], attributes: ['required' => TRUE, 'data-gap-warning' => self::getGapWarning($eTransaction['gap'], $eTransaction['gapBeyond'], $gapMax, $eTransaction['isCashReceipts']), 'data-gap-warning-class' => self::getGapWarningClass($eTransaction['isCashReceipts']), 'onclick' => $showWarning]),
 								$eTransaction->isRefund() ? s("Remboursement") : s("Paiement"),
 								NULL,
 								self::getDate($eTransaction),
 								$eTransaction->getSignedAmount(),
-								gap: $gap
+								gap: $eTransaction['gap']
 							);
 
 						}
@@ -483,66 +533,56 @@ class TransactionUi {
 
 				$table .= '</table>';
 
-				$table .= '</div>';
+				$h .= $table.'<div class="transaction-gap-warning mt-1" hidden></div>';
 
-				$h .= $form->group(
-					s("Rapprocher avec ..."),
-					$table.'<div class="transaction-gap-warning mt-1" hidden></div>'
-				);
+			}
 
-				$h .= $form->group(
-					content: $form->submit(s("Rapprocher"), [
-						'data-confirm' => s("Confirmez-vous ce rapprochement ?"),
-						'data-waiter' => s("Rapprochement en cours..."),
-					])
-				);
+			$buttons = ($cTransaction->empty() or $canReconciliate === FALSE) ? '' : $form->submit(s("Rapprocher"), ['class' => 'btn btn-wrap btn-primary', 'data-waiter' => s("Rapprochement en cours...")]);
 
+			if($eSuggestion->notEmpty()) {
+				$buttons .= TodoUi::getIgnore($eRegister, $eSuggestion['source'], $eSuggestion['reference'], 'btn-outline-primary');
+			}
+
+			if($buttons !== '') {
+				$h .= '<div class="flex-buttons mt-2">'.$buttons.'</div>';
 			}
 
 		$h .= $form->close();
 
-		$title = match($partner) {
-			Transaction::STRIPE => s("Choisir la transaction {icon} Stripe", ['icon' => self::getPartnerIcon(Transaction::STRIPE)]),
-			Transaction::SUMUP => s("Choisir la transaction {icon} SumUp", ['icon' => self::getPartnerIcon(Transaction::SUMUP)]),
-		};
-
-		$header = '<h1>'.$title.'</h1>';
-
-		if($eSuggestion->notEmpty()) {
-			$header .= '<div>'.s("{sale}, {amount} le {date}", [
-				'sale' => \selling\SaleUi::getName($eSuggestion['sale']),
-				'amount' => \util\TextUi::money($eSuggestion['amountIncludingVat']),
-				'date' => \util\DateUi::numeric(substr($eSuggestion['date'], 0, 10)),
-			]).'</div>';
-		}
-
 		return new \Panel(
 			id: 'panel-transaction-reconciliate-transaction',
-			title: $title,
+			title: match($partner) {
+				Transaction::STRIPE => s("Choisir la transaction {icon} Stripe", ['icon' => self::getPartnerIcon(Transaction::STRIPE)]),
+				Transaction::SUMUP => s("Choisir la transaction {icon} SumUp", ['icon' => self::getPartnerIcon(Transaction::SUMUP)]),
+			},
+			subTitle: $eSuggestion->empty() ? NULL : TodoUi::getSaleSubTitle($eSuggestion, \selling\SaleUi::getTitle($eSuggestion['sale'])),
+			width: \Panel::RECORD,
 			body: $h,
-			header: $header,
 		);
 
 	}
 
 	/**
-	 * `$payment` choisit la vente de caisse à l'ouverture, depuis la ligne de cette vente dans la file « À traiter ».
+	 * `$payment` choisit la vente à l'ouverture, depuis la ligne de cette vente dans la file « À traiter ».
 	 */
 	public static function urlReconciliateGroup(Transaction $eTransaction, ?string $origin = NULL, ?int $payment = NULL): string {
 		return \structure\StructureUi::urlConnected('/cash/transaction:reconciliateGroup').'&id='.$eTransaction['id'].($payment === NULL ? '' : '&payment='.$payment).($origin === NULL ? '' : '&origin='.$origin);
 	}
 
 	public static function getReconciliateGroupLabel(): string {
-		return s("Rapprocher plusieurs transactions d'une vente de caisse");
+		return s("Rapprocher plusieurs transactions d'une vente");
 	}
 
 	/**
-	 * Plusieurs transactions du même jour qui paient ensemble une vente de caisse d'un marché clos : le terminal a passé
-	 * une transaction par client, la caisse a saisi une vente pour tout le marché. Chaque case cochée et le choix de la
-	 * vente rechargent le panneau, qui dit le total coché et l'écart avant le rapprochement. La transaction du panneau
-	 * reste cochée.
+	 * Plusieurs transactions du même jour qui paient ensemble une vente, simple ou de caisse d'un marché clos : le
+	 * terminal a passé une transaction par client, la structure a saisi une vente pour tout le marché. Chaque case cochée et le choix de la
+	 * vente rechargent le panneau, qui dit le total coché et l'écart avant le rapprochement.
+	 *
+	 * Dans la file « À traiter », ces transactions n'ont pas de ligne à elles, celle de la vente les dit toutes : la seule
+	 * cochée (`$eTransactionAlone`) peut donc aussi être rapprochée d'une autre vente ou saisie, et la vente
+	 * (`$eSuggestion`) être écartée.
 	 */
-	public function reconciliateGroup(Transaction $eTransaction, \Collection $cPayment, \Collection $cTransaction, \payment\Payment $ePaymentSelected, array $group, float $gapMax, bool $isCashReceipts, ?string $origin = NULL): \Panel {
+	public function reconciliateGroup(Transaction $eTransaction, \Collection $cPayment, \Collection $cTransaction, \payment\Payment $ePaymentSelected, array $group, float $gapMax, bool $isCashReceipts, ?string $origin = NULL, Transaction $eTransactionAlone = new Transaction(), \payment\Payment $eSuggestion = new \payment\Payment()): \Panel {
 
 		\Asset::css('payment', 'payment.css');
 
@@ -551,7 +591,7 @@ class TransactionUi {
 
 		if($cPayment->empty()) {
 
-			$h = \main\DesignUi::getCallout('info', s("Aucune vente de caisse d'un marché clos du {date} ne couvre cette transaction et une autre transaction {partner} en attente du même jour.", ['date' => $day, 'partner' => $partner]));
+			$h = \main\DesignUi::getCallout('info', s("Aucune vente livrée le {date} ne peut être rapprochée de cette transaction et d'autres transactions {partner} en attente du même jour.", ['date' => $day, 'partner' => $partner]));
 
 		} else {
 
@@ -562,6 +602,8 @@ class TransactionUi {
 			$h = $formChoice->openAjax(\structure\StructureUi::urlConnected('/cash/transaction:reconciliateGroup'), ['method' => 'get']);
 
 				$h .= $formChoice->hidden('id', $eTransaction);
+				// Sans case cochée, le formulaire ne poste aucune transaction : ce champ le distingue de l'ouverture du panneau
+				$h .= $formChoice->hidden('chosen', 1);
 
 				if($origin !== NULL) {
 					$h .= $formChoice->hidden('origin', $origin);
@@ -574,7 +616,7 @@ class TransactionUi {
 						$table .= '<tr>';
 							$table .= '<th></th>';
 							$table .= '<th>'.s("Vente").'</th>';
-							$table .= '<th>'.s("Contrepartie").'</th>';
+							$table .= '<th>'.s("Client").'</th>';
 							$table .= '<th class="text-end">'.s("Montant").'</th>';
 						$table .= '</tr>';
 					$table .= '</thead>';
@@ -601,12 +643,14 @@ class TransactionUi {
 					$table .= '</tbody>';
 				$table .= '</table>';
 
-				$h .= $formChoice->group(s("Vente de caisse"), $table);
+				$h .= $table;
+
+				$checkedAll = ($group['count'] === $cTransaction->count());
 
 				$table = '<table class="tr-even">';
 					$table .= '<thead>';
 						$table .= '<tr>';
-							$table .= '<th></th>';
+							$table .= '<th class="td-min-content">'.$formChoice->inputCheckbox(NULL, '1', ['checked' => $checkedAll, 'title' => $checkedAll ? s("Tout décocher") : s("Tout cocher"), 'oninput' => 'CheckboxField.all(this.form, this.checked, \'[name="transactions[]"]\'); '.$submit]).'</th>';
 							$table .= '<th>'.s("Transaction").'</th>';
 							$table .= '<th class="text-end">'.s("Montant").'</th>';
 						$table .= '</tr>';
@@ -615,13 +659,8 @@ class TransactionUi {
 
 						foreach($cTransaction as $eTransactionGroup) {
 
-							// La transaction du panneau reste cochée : une case désactivée ne se poste pas, le champ caché la porte
-							$input = $eTransactionGroup->is($eTransaction) ?
-								$formChoice->inputCheckbox(NULL, $eTransactionGroup['id'], ['checked' => TRUE, 'disabled' => TRUE]).$formChoice->hidden('transactions[]', $eTransactionGroup) :
-								$formChoice->inputCheckbox('transactions[]', $eTransactionGroup['id'], ['checked' => $eTransactionGroup['checked'], 'onclick' => $submit]);
-
 							$table .= '<tr>';
-								$table .= '<td class="td-min-content">'.$input.'</td>';
+								$table .= '<td class="td-min-content">'.$formChoice->inputCheckbox('transactions[]', $eTransactionGroup['id'], ['checked' => $eTransactionGroup['checked'], 'onclick' => $submit]).'</td>';
 								$table .= '<td>'.self::getDate($eTransactionGroup).'</td>';
 								$table .= '<td class="text-end">'.\util\TextUi::money($eTransactionGroup['amount']).'</td>';
 							$table .= '</tr>';
@@ -638,21 +677,20 @@ class TransactionUi {
 					$table .= '</tfoot>';
 				$table .= '</table>';
 
-				$h .= $formChoice->group(s("Transactions {partner} du {date}", ['partner' => $partner, 'date' => $day]), $table);
+				$h .= $table;
 
 			$h .= $formChoice->close();
 
-			$h .= $this->getReconciliateGroupSubmit($eTransaction, $cTransaction, $ePaymentSelected, $group, $gapMax, $isCashReceipts, $origin);
+			$h .= $this->getReconciliateGroupSubmit($eTransaction, $cTransaction, $ePaymentSelected, $group, $gapMax, $isCashReceipts, $origin, $eTransactionAlone, $eSuggestion);
 
 		}
 
-		$title = s("Rapprocher plusieurs transactions {icon} {partner}", ['icon' => self::getPartnerIcon($eTransaction['partner']), 'partner' => $partner]);
-
 		return new \Panel(
 			id: 'panel-transaction-reconciliate-group',
-			title: $title,
+			title: TodoUi::getGroupLabel(TodoLib::GROUP_TRANSACTIONS),
+			subTitle: s("Transactions {icon} {partner} du {date}", ['icon' => self::getPartnerIcon($eTransaction['partner']), 'partner' => $partner, 'date' => $day]),
+			width: \Panel::RECORD,
 			body: $h,
-			header: $this->getReconciliateHeader($eTransaction, $title),
 		);
 
 	}
@@ -660,18 +698,38 @@ class TransactionUi {
 	/**
 	 * L'écart et le bouton, sous le choix : le formulaire qui poste ne reprend que ce que le panneau affiche.
 	 */
-	private function getReconciliateGroupSubmit(Transaction $eTransaction, \Collection $cTransaction, \payment\Payment $ePaymentSelected, array $group, float $gapMax, bool $isCashReceipts, ?string $origin): string {
+	private function getReconciliateGroupSubmit(Transaction $eTransaction, \Collection $cTransaction, \payment\Payment $ePaymentSelected, array $group, float $gapMax, bool $isCashReceipts, ?string $origin, Transaction $eTransactionAlone, \payment\Payment $eSuggestion): string {
+
+		$buttons = '';
+
+		if($eTransactionAlone->notEmpty()) {
+
+			if($eTransactionAlone['reconciliable']) {
+				$buttons .= '<a href="'.self::urlReconciliate($eTransactionAlone, $origin).'" class="btn btn-wrap btn-outline-primary">'.TodoUi::getGroupLabel(TodoLib::GROUP_SALE).'</a>';
+			}
+
+			if($eTransactionAlone->acceptCreateCash()) {
+				$buttons .= self::getCreateCash($eTransactionAlone, 'btn-outline-primary');
+			}
+
+		}
+
+		if($eSuggestion->notEmpty()) {
+			$buttons .= TodoUi::getIgnore($eTransaction['register'], $eSuggestion['source'], $eSuggestion['reference'], 'btn-outline-primary');
+		}
 
 		if($ePaymentSelected->empty()) {
-			return \main\DesignUi::getCallout('info', s("Choisissez la vente de caisse que ces transactions paient."));
+			return \main\DesignUi::getCallout('info', s("Choisissez la vente de ces transactions.")).($buttons === '' ? '' : '<div class="flex-buttons mt-2">'.$buttons.'</div>');
 		}
 
 		$h = '';
 
-		if($group['count'] < 2) {
-			$h .= \main\DesignUi::getCallout('info', s("Cochez les autres transactions qui paient cette vente."));
+		if($group['count'] === 0) {
+			$h .= \main\DesignUi::getCallout('info', s("Cochez les transactions de cette vente."));
+		} else if($group['count'] === 1) {
+			$h .= \main\DesignUi::getCallout('info', s("Cochez les autres transactions de cette vente."));
 		} else if($group['gapRefused']) {
-			$h .= \main\DesignUi::getCallout('danger', s("L'écart de {gap} dépasse l'écart maximum de {max} réglé pour votre structure. Cochez les autres transactions qui paient cette vente.", ['gap' => \util\TextUi::money(abs($group['gap'])), 'max' => \util\TextUi::money($gapMax)]));
+			$h .= \main\DesignUi::getCallout('danger', s("L'écart de {gap} dépasse l'écart maximum de {max} réglé pour votre structure. Cochez les autres transactions de cette vente.", ['gap' => \util\TextUi::money(abs($group['gap'])), 'max' => \util\TextUi::money($gapMax)]));
 		} else if($group['accepted'] === FALSE) {
 			$h .= \main\DesignUi::getCallout('danger', s("Les transactions cochées dépassent la vente de plus de {value}.", \util\TextUi::money(CashSetting::PARTNER_MANUAL_GAP_MAX)));
 		} else if($group['gap'] !== 0.0) {
@@ -690,24 +748,36 @@ class TransactionUi {
 
 		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/cash/transaction:doReconciliateGroup'));
 
-			$h .= $form->hidden('id', $eTransaction);
-			$h .= $form->hidden('payment', $ePaymentSelected);
+			$eTransactionHead = new Transaction();
 
 			foreach($cTransaction as $eTransactionGroup) {
+
 				if($eTransactionGroup['checked']) {
+
 					$h .= $form->hidden('transactions[]', $eTransactionGroup);
+
+					if($eTransactionHead->empty()) {
+						$eTransactionHead = $eTransactionGroup;
+					}
+
 				}
+
 			}
+
+			// Le rapprochement part d'une transaction cochée, dont les droits et l'état sont jugés
+			$h .= $form->hidden('id', $eTransactionHead->empty() ? $eTransaction : $eTransactionHead);
+			$h .= $form->hidden('payment', $ePaymentSelected);
 
 			if($origin !== NULL) {
 				$h .= $form->hidden('origin', $origin);
 			}
 
 			$confirm = ($group['gap'] === 0.0) ?
-				p("Vous allez rapprocher {value} transaction de la {sale}. Continuer ?", "Vous allez rapprocher {value} transactions de la {sale}. Continuer ?", $group['count'], ['sale' => lcfirst(\selling\SaleUi::getName($ePaymentSelected['sale']))]) :
-				p("Vous allez rapprocher {value} transaction de la {sale}, avec un écart de {gap}. Continuer ?", "Vous allez rapprocher {value} transactions de la {sale}, avec un écart de {gap}. Continuer ?", $group['count'], ['sale' => lcfirst(\selling\SaleUi::getName($ePaymentSelected['sale'])), 'gap' => \util\TextUi::money(abs($group['gap']))]);
+				p("Rapprocher {value} transaction de {sale} ?", "Rapprocher {value} transactions de {sale} ?", $group['count'], ['sale' => self::getSaleText($ePaymentSelected['sale'])]) :
+				p("Rapprocher {value} transaction de {sale}, avec un écart de {gap} ?", "Rapprocher {value} transactions de {sale}, avec un écart de {gap} ?", $group['count'], ['sale' => self::getSaleText($ePaymentSelected['sale']), 'gap' => \util\TextUi::money(abs($group['gap']))]);
 
 			$attributes = [
+				'class' => 'btn btn-wrap btn-primary',
 				'data-confirm' => $confirm,
 				'data-waiter' => s("Rapprochement en cours..."),
 			];
@@ -716,7 +786,7 @@ class TransactionUi {
 				$attributes['disabled'] = TRUE;
 			}
 
-			$h .= $form->submit(s("Rapprocher"), $attributes);
+			$h .= '<div class="flex-buttons mt-2">'.$form->submit(s("Rapprocher"), $attributes).$buttons.'</div>';
 
 		$h .= $form->close();
 
@@ -749,9 +819,9 @@ class TransactionUi {
 	}
 
 	/**
-	 * Une vente de caisse n'a pas de client : c'est le marché qui la porte qui la nomme.
+	 * Une vente de caisse n'a le plus souvent pas de client : c'est toujours le marché qui la porte qui la nomme.
 	 */
-	private static function getSaleCustomer(\selling\Sale $eSale): \selling\Customer {
+	public static function getSaleCustomer(\selling\Sale $eSale): \selling\Customer {
 
 		if($eSale->isMarketSale()) {
 			return $eSale['marketParent']['customer'];
@@ -812,29 +882,29 @@ class TransactionUi {
 
 	}
 
-	private function getReconciliateRow(string $input, string $link, ?string $counterparty, ?string $date, ?float $amount, ?string $note = NULL, ?string $gap = NULL): string {
+	/** Au téléphone, la date passe sous le tiers, d'une cellule du tableau à une autre, ce que le CSS ne sait pas faire. */
+	private function getReconciliateRow(string $input, string $link, ?string $counterparty, ?string $date, ?float $amount, ?string $note = NULL, float $gap = 0.0): string {
+
+		$noteHtml = ($note === NULL) ? '' : '<div class="util-annotation">'.$note.'</div>';
 
 		$h = '<tr>';
 
 			$h .= '<td class="td-min-content">'.$input.'</td>';
 			$h .= '<td class="td-min-content">'.$link.'</td>';
 
-			if($counterparty !== NULL) {
-				$h .= '<td>'.$counterparty.'</td>';
+			if($counterparty === NULL) {
+				$h .= '<td>'.$date.$noteHtml.'</td>';
+			} else {
+				$h .= '<td>'.$counterparty.'<div class="util-annotation hide-md-up">'.$date.'</div>'.$noteHtml.'</td>';
+				$h .= '<td class="hide-sm-down">'.$date.'</td>';
 			}
 
-			$h .= '<td>';
-				$h .= $date ?? '';
-				if($note !== NULL) {
-					$h .= '<br/><small class="color-muted">'.$note.'</small>';
+			$h .= '<td class="text-end">';
+				$h .= \util\TextUi::money($amount);
+				if($gap !== 0.0) {
+					$h .= '<div class="util-annotation">'.s("écart de {value}", \util\TextUi::money(abs($gap))).'</div>';
 				}
 			$h .= '</td>';
-
-			$h .= '<td class="text-end">'.\util\TextUi::money($amount).'</td>';
-
-			if($gap !== NULL) {
-				$h .= '<td>'.$gap.'</td>';
-			}
 
 		$h .= '</tr>';
 
@@ -849,26 +919,22 @@ class TransactionUi {
 	 *
 	 * Sous les mouvements proposés, la saisie manuelle inscrit le versement au cahier quand aucun ne lui
 	 * correspond, arrivé sur un compte que la banque ne suit pas : sans elle, le solde du cahier s'écarterait
-	 * durablement de celui du compte.
+	 * durablement de celui du compte. Un mouvement que la banque a déjà traité se dit avant elle, qui le compterait
+	 * une seconde fois.
 	 */
-	public function reconciliateCashflow(Transaction $eTransaction, \Collection $cCashflow, ?string $origin = NULL): \Panel {
+	public function reconciliateCashflow(Transaction $eTransaction, \Collection $cCashflow, \Collection $cCashflowTaken, ?string $origin = NULL): \Panel {
 
-		$create = '<a href="'.\structure\StructureUi::urlConnected('/cash/cash:create').'&register='.$eTransaction['register']['id'].'&transaction='.$eTransaction['id'].'" class="btn '.($cCashflow->empty() ? 'btn-primary' : 'btn-outline-primary').'">'.s("Saisir manuellement").'</a>';
+		$cCashflowElsewhere = $cCashflowTaken->find(fn($eCashflow) => $eCashflow['taken']['gesture'] !== TransactionLib::TAKEN_TRANSFER);
 
-		if($cCashflow->empty()) {
+		$h = '';
 
-			$h = '<p>'.s("Aucune opération bancaire de {amount} depuis le {date}.", [
-				'amount' => \util\TextUi::money($eTransaction['amount']),
-				'date' => \util\DateUi::numeric($eTransaction->getPayoutBankFrom()),
-			]).'</p>';
+		if($cCashflow->notEmpty()) {
 
-			$h .= $create;
-
-		} else {
+			$title = $eTransaction->isPaidByAccount() ? s("Rattacher l'opération bancaire") : TodoUi::getGroupLabel(TodoLib::GROUP_ATTACH);
 
 			$form = new \util\FormUi();
 
-			$h = $form->openAjax(\structure\StructureUi::urlConnected('/cash/transaction:doReconciliateCashflow'));
+			$h .= $form->openAjax(\structure\StructureUi::urlConnected('/cash/transaction:doReconciliateCashflow'));
 
 				$h .= $form->hidden('id', $eTransaction['id']);
 
@@ -878,33 +944,383 @@ class TransactionUi {
 
 				$h .= $this->getReconciliateCashflowTable($form, $cCashflow);
 
-				$h .= '<div class="flex-buttons">';
-					$h .= $form->submit(s("Rapprocher"), [
-						'data-confirm' => s("Confirmez-vous ce rapprochement ?"),
-						'data-waiter' => s("Rapprochement en cours..."),
-					]);
-					$h .= $create;
+				$h .= '<div class="flex-buttons mt-2">';
+					$h .= $form->submit(s("Rattacher"), ['class' => 'btn btn-wrap btn-primary', 'data-waiter' => s("Rapprochement en cours...")]);
+					$h .= self::getCreateCash($eTransaction, 'btn-outline-primary');
 				$h .= '</div>';
 
 			$h .= $form->close();
 
-		}
+			if($cCashflowElsewhere->notEmpty()) {
+				$h .= '<h3 class="mt-2">'.TodoUi::getGroupLabel(TodoLib::GROUP_TAKEN).'</h3>';
+				$h .= $this->getCashflowsTaken($eTransaction, $cCashflowElsewhere, $origin);
+			}
 
-		if($eTransaction->isPaidByAccount()) {
-			$title = self::getReconciliateTitle($eTransaction);
+		} else if($cCashflowElsewhere->notEmpty()) {
+
+			$title = TodoUi::getGroupLabel(TodoLib::GROUP_TAKEN);
+
+			$h .= $this->getCashflowsTaken($eTransaction, $cCashflowElsewhere, $origin, withCreate: TRUE);
+
+		} else if($cCashflowTaken->notEmpty()) {
+
+			$title = TodoUi::getGroupLabel(TodoLib::GROUP_ENTER);
+
+			$h .= self::getCashflowsTransfer($eTransaction, $cCashflowTaken);
+			$h .= '<div class="flex-buttons mt-2">'.self::getCreateCash($eTransaction, 'btn-primary').'</div>';
+
 		} else {
-			$title = match($eTransaction['partner']) {
-				Transaction::STRIPE => s("Rattacher un versement {icon} Stripe", ['icon' => self::getPartnerIcon(Transaction::STRIPE)]),
-				Transaction::SUMUP => s("Rattacher un versement {icon} SumUp", ['icon' => self::getPartnerIcon(Transaction::SUMUP)]),
-			};
+
+			if($eTransaction->isPayoutRecent()) {
+
+				if($eTransaction->isPaidByAccount()) {
+					$title = s("Remboursement en attente");
+					$text = s("Si une seule opération de ce montant est débitée en banque, elle sera rattachée automatiquement à ce remboursement. Si elle est débitée sur un compte bancaire qui n'est pas suivi sur Ouvretaferme, saisissez le remboursement dans le cahier.");
+				} else {
+					$title = s("Versement en attente");
+					$text = s("Si un seul virement de ce montant arrive en banque, il sera rattaché automatiquement à ce versement. S'il est arrivé sur un compte bancaire qui n'est pas suivi sur Ouvretaferme, saisissez le versement dans le cahier.");
+				}
+
+			} else {
+
+				$values = [
+					'amount' => \util\TextUi::money($eTransaction['amount']),
+					'date' => \util\DateUi::numeric($eTransaction->getPayoutBankFrom()),
+				];
+
+				if($eTransaction->isPaidByAccount()) {
+					$title = TodoUi::getGroupLabel(TodoLib::GROUP_ENTER);
+					$text = s("Aucune opération bancaire de {amount} depuis le {date}. Si ce remboursement a été débité sur un compte bancaire qui n'est pas suivi sur Ouvretaferme, saisissez-le dans le cahier.", $values);
+				} else {
+					$title = TodoUi::getGroupLabel(TodoLib::GROUP_ATTACH);
+					$text = s("Aucune opération bancaire de {amount} depuis le {date}. Si ce versement est arrivé sur un compte bancaire qui n'est pas suivi sur Ouvretaferme, saisissez-le dans le cahier.", $values);
+				}
+
+			}
+
+			$h .= '<p>'.$text.'</p>';
+			$h .= '<div class="flex-buttons mt-2">'.self::getCreateCash($eTransaction, 'btn-outline-primary').'</div>';
+
 		}
 
 		return new \Panel(
 			id: 'panel-transaction-reconciliate-cashflow',
 			title: $title,
+			subTitle: self::getReconciliateSubTitle($eTransaction),
+			width: \Panel::RECORD,
 			body: $h,
-			header: $this->getReconciliateHeader($eTransaction, $title),
 		);
+
+	}
+
+	/**
+	 * Les virements du même montant que la banque a déjà traités (`TransactionLib::getCashflowsTaken()`) : où chacun est
+	 * enregistré, et le geste qui l'en libère. La saisie manuelle, qui compterait le même argent deux fois s'il s'agissait
+	 * de l'un d'eux, dit ce qu'elle suppose.
+	 */
+	private function getCashflowsTaken(Transaction $eTransaction, \Collection $cCashflow, ?string $origin, bool $withCreate = FALSE): string {
+
+		$isAlone = ($cCashflow->count() === 1);
+
+		$h = '';
+
+		foreach($cCashflow as $eCashflow) {
+
+			$h .= self::getTakenTable($eCashflow);
+			$h .= '<p class="mt-1">'.self::getTakenText($eTransaction, $eCashflow).' '.s("Si vous le saisissez aussi dans le cahier, il sera compté deux fois.").'</p>';
+
+			$h .= '<div class="flex-buttons mt-2'.($isAlone ? '' : ' mb-2').'">';
+				$h .= self::getTakenRelease($eTransaction, $eCashflow, $origin);
+				$h .= '<a href="'.\bank\CashflowUi::url($eCashflow).'" class="btn btn-wrap '.(in_array($eCashflow['taken']['gesture'], [TransactionLib::TAKEN_ALLOCATION_RECONCILIATION, TransactionLib::TAKEN_RECONCILIATIONS], TRUE) ? 'btn-primary' : 'btn-outline-primary').'">'.s("Voir l'opération bancaire").'</a>';
+				if($withCreate and $isAlone) {
+					$h .= self::getCreateCash($eTransaction, 'btn-outline-primary', s("Ce n'est pas ce virement"));
+				}
+			$h .= '</div>';
+
+		}
+
+		if($withCreate and $isAlone === FALSE) {
+			$h .= '<div class="flex-buttons mt-2">'.self::getCreateCash($eTransaction, 'btn-outline-primary', s("Ce n'est aucun de ces virements")).'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/** Les virements dont l'argent attend aux virements internes : la saisie du versement les y solde, elle ne les compte pas deux fois. */
+	public static function getCashflowsTransfer(Transaction $eTransaction, \Collection $cCashflow): string {
+
+		if($cCashflow->empty()) {
+			return '';
+		}
+
+		$count = $cCashflow->count();
+
+		$h = '<p class="mb-2">';
+
+			foreach($cCashflow as $eCashflow) {
+
+				$h .= s("Un virement de {amount} est enregistré le {date} au compte {account}.", [
+					'amount' => \util\TextUi::money(abs($eCashflow['amount'])),
+					'date' => \util\DateUi::numeric($eCashflow['date']),
+					'account' => self::getTakenAccountName($eCashflow['taken']['cOperationAccount']->first()),
+				]).' ';
+
+			}
+
+			$h .= p("Si c'est {operation}, saisissez-le à ce compte. Sinon, saisissez-le à celui de votre banque.", "Si l'un d'eux est {operation}, saisissez-le au compte de ce virement. Sinon, saisissez-le à celui de votre banque.", $count, ['operation' => self::getPayoutText($eTransaction)]);
+
+		$h .= '</p>';
+
+		return $h;
+
+	}
+
+	private static function getTakenTable(\bank\Cashflow $eCashflow): string {
+
+		$date = \util\DateUi::numeric($eCashflow['date']);
+
+		if(self::isTakenByReconciliation($eCashflow)) {
+			$label = s("Rapproché de");
+			$place = ($eCashflow['taken']['reconciliations'] > 1) ? s("{value} documents", $eCashflow['taken']['reconciliations']) : self::getReconciliationLink($eCashflow['taken']['eReconciliation']);
+		} else if($eCashflow['taken']['isAccounted'] and $eCashflow['taken']['isCashReceipts'] === FALSE and count($eCashflow['taken']['accountLabels']) === 1) {
+			$label = s("Compte");
+			$place = self::getTakenAccountName($eCashflow['taken']['cOperationAccount']->first());
+		} else {
+			$label = s("Enregistré dans");
+			$place = self::getTakenAccount($eCashflow);
+		}
+
+		$h = '<table class="tr-even">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Opération bancaire").'</th>';
+					$h .= '<th class="hide-sm-down">'.s("Date").'</th>';
+					$h .= '<th>'.$label.'</th>';
+					$h .= '<th class="text-end">'.s("Montant").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				$h .= '<tr>';
+					// Au téléphone, la date passe sous le libellé, d'une cellule du tableau à une autre, ce que le CSS ne sait pas faire
+					$h .= '<td><span class="text-break">'.encode($eCashflow->getMemo()).'</span><div class="util-annotation hide-md-up">'.$date.'</div></td>';
+					$h .= '<td class="hide-sm-down">'.$date.'</td>';
+					$h .= '<td>'.$place.'</td>';
+					$h .= '<td class="text-end">'.\util\TextUi::money($eCashflow['amount']).'</td>';
+				$h .= '</tr>';
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	/** Un virement rapproché que la comptabilité ne porte pas encore : c'est le rapprochement qui le prend, pas un compte. */
+	private static function isTakenByReconciliation(\bank\Cashflow $eCashflow): bool {
+
+		['isAccounted' => $isAccounted, 'eRegister' => $eRegister, 'reconciliations' => $reconciliations] = $eCashflow['taken'];
+
+		return ($isAccounted === FALSE and ($eRegister->empty() or $reconciliations > 1));
+
+	}
+
+	private static function getReconciliationLink(\bank\Reconciliation $eReconciliation): string {
+
+		return match($eReconciliation['source']) {
+			\bank\Reconciliation::SALE => \selling\SaleUi::link($eReconciliation['sale'], newTab: TRUE, content: 'name', size: 'btn-xs'),
+			\bank\Reconciliation::INVOICE, \bank\Reconciliation::INVOICING, \bank\Reconciliation::WALLET => '<a href="'.\bank\ReconciliationUi::url($eReconciliation).'" target="_blank">'.\bank\ReconciliationUi::getName($eReconciliation).'</a>',
+		};
+
+	}
+
+	/** Le document d'un rapprochement dans une phrase, son article compris. */
+	private static function getReconciliationText(\bank\Reconciliation $eReconciliation): string {
+
+		return match($eReconciliation['source']) {
+			\bank\Reconciliation::SALE => self::getSaleText($eReconciliation['sale']),
+			\bank\Reconciliation::INVOICE => s("la facture {value}", \selling\InvoiceUi::getNumber($eReconciliation['invoice'])),
+			\bank\Reconciliation::INVOICING => s("la facture électronique {value}", \invoicing\InvoicingUi::getNumber($eReconciliation['invoicing'])),
+			\bank\Reconciliation::WALLET => s("la cagnotte d'un client"),
+		};
+
+	}
+
+	/** Où la banque a enregistré un virement déjà traité (`taken`, `TransactionLib::fillTaken()`), et ce qui l'y fige. */
+	public static function getTakenPlace(\bank\Cashflow $eCashflow): string {
+
+		$h = self::isTakenByReconciliation($eCashflow) ?
+			s("Virement rapproché de {document}", ['document' => ($eCashflow['taken']['reconciliations'] > 1) ? s("{value} documents", $eCashflow['taken']['reconciliations']) : self::getReconciliationText($eCashflow['taken']['eReconciliation'])]) :
+			self::getTakenAccount($eCashflow);
+
+		if($eCashflow['taken']['gesture'] === TransactionLib::TAKEN_LOCKED) {
+			$h .= '<div class="util-annotation">'.self::getLockedLabel($eCashflow).'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/** Le cahier, le livre des recettes ou les comptes qui portent un virement. */
+	private static function getTakenAccount(\bank\Cashflow $eCashflow): string {
+
+		['isAccounted' => $isAccounted, 'isCashReceipts' => $isCashReceipts, 'eRegister' => $eRegister, 'cOperationAccount' => $cOperationAccount, 'accountLabels' => $accountLabels] = $eCashflow['taken'];
+
+		if($isAccounted === FALSE) {
+			return s("Cahier de caisse n°{value}", $eRegister['id']);
+		} else if($isCashReceipts) {
+			return s("Livre des recettes");
+		} else if($accountLabels === []) {
+			return s("Comptabilité");
+		} else if(count($accountLabels) > 1) {
+			return s("Comptes {value}", encode(implode(', ', $accountLabels)));
+		} else {
+			return s("Compte {value}", self::getTakenAccountName($cOperationAccount->first()));
+		}
+
+	}
+
+	/** Le compte d'une écriture par sa classe et son nom, son numéro seul quand le plan de comptes de l'exercice ne l'a pas. */
+	private static function getTakenAccountName(\journal\Operation $eOperation): string {
+
+		$eAccount = $eOperation['account?']()->fetch(\structure\Structure::getConnected(), $eOperation['financialYear']);
+
+		return $eAccount->empty() ? encode($eOperation['accountLabel']) : encode($eAccount['class'].' '.$eAccount['description']);
+
+	}
+
+	/** Ce qui fige un virement déjà traité, en quelques mots sous l'endroit où il est enregistré. */
+	private static function getLockedLabel(\bank\Cashflow $eCashflow): string {
+
+		if($eCashflow['taken']['cOperation']->empty()) {
+			return s("Rapprochement qui ne peut plus être annulé");
+		}
+
+		return match($eCashflow['taken']['refusal']) {
+			'validated' => s("Écritures validées, qui ne peuvent plus être supprimées"),
+			'vatDeclaration' => s("Écritures d'une déclaration de TVA, qui ne peuvent plus être supprimées"),
+			'closing', 'retained', 'fecImport', 'financialYear' => s("Écritures d'un exercice clos, qui ne peuvent plus être supprimées"),
+			NULL => s("Écritures qui ne peuvent plus être supprimées"),
+		};
+
+	}
+
+	/** Le versement d'un cahier relié, ou le remboursement que son compte a payé, dans une phrase. */
+	private static function getPayoutText(Transaction $eTransaction): string {
+		return $eTransaction->isPaidByAccount() ? s("ce remboursement") : s("ce versement");
+	}
+
+	private static function getTakenText(Transaction $eTransaction, \bank\Cashflow $eCashflow): string {
+
+		['gesture' => $gesture, 'eRegister' => $eRegister, 'cOperation' => $cOperation, 'refusal' => $refusal, 'reconciliations' => $reconciliations] = $eCashflow['taken'];
+
+		$values = ['operation' => self::getPayoutText($eTransaction)];
+
+		switch($gesture) {
+
+			case TransactionLib::TAKEN_ALLOCATION :
+				return s("S'il s'agit bien de {operation}, supprimez les écritures de ce virement, puis rattachez-le au cahier.", $values);
+
+			case TransactionLib::TAKEN_ALLOCATION_RECONCILIATION :
+				return p("S'il s'agit bien de {operation}, supprimez les écritures de ce virement et annulez son rapprochement depuis l'opération bancaire, puis rattachez-le au cahier.", "S'il s'agit bien de {operation}, supprimez les écritures de ce virement et annulez ses rapprochements depuis l'opération bancaire, puis rattachez-le au cahier.", $reconciliations, $values);
+
+			case TransactionLib::TAKEN_RECONCILIATION :
+				return s("S'il s'agit bien de {operation}, annulez ce rapprochement, puis rattachez le virement au cahier.", $values);
+
+			case TransactionLib::TAKEN_RECONCILIATIONS :
+				return s("S'il s'agit bien de {operation}, annulez les rapprochements de ce virement depuis l'opération bancaire, puis rattachez-le au cahier.", $values);
+
+			case TransactionLib::TAKEN_REGISTER :
+				return s("S'il s'agit bien de {operation}, supprimez cette opération du cahier n°{other}, puis rattachez le virement au cahier n°{register}.", $values + ['other' => $eRegister['id'], 'register' => $eTransaction['register']['id']]);
+
+			case TransactionLib::TAKEN_LOCKED :
+
+				if($cOperation->empty()) {
+					$locked = s("Le rapprochement de ce virement ne peut plus être annulé.");
+				} else {
+					$locked = match($refusal) {
+						'validated' => s("Les écritures de ce virement sont validées et ne peuvent plus être supprimées."),
+						'vatDeclaration' => s("Les écritures de ce virement sont dans une déclaration de TVA et ne peuvent plus être supprimées."),
+						'closing', 'retained', 'fecImport', 'financialYear' => s("Les écritures de ce virement sont dans un exercice clos et ne peuvent plus être supprimées."),
+						NULL => s("Les écritures de ce virement ne peuvent plus être supprimées."),
+					};
+				}
+
+				return $locked.' '.s("S'il s'agit bien de {operation}, contactez l'équipe de Ouvretaferme.", $values);
+
+		}
+
+	}
+
+	/** Le geste qui libère un virement déjà traité, par la route de l'écran qui l'a enregistré. `origin` ramène à la file. */
+	private static function getTakenRelease(Transaction $eTransaction, \bank\Cashflow $eCashflow, ?string $origin): string {
+
+		['gesture' => $gesture, 'eReconciliation' => $eReconciliation, 'eRegister' => $eRegister, 'eCash' => $eCash] = $eCashflow['taken'];
+
+		$back = ($origin === 'panel') ? ' post-origin="panel" post-register="'.$eTransaction['register']['id'].'"' : '';
+		$after = s("Le virement sera de nouveau à traiter en banque et {operation} passera dans « Rattacher le virement ».", ['operation' => self::getPayoutText($eTransaction)]);
+
+		switch($gesture) {
+
+			case TransactionLib::TAKEN_ALLOCATION :
+				return '<a data-ajax="'.\structure\StructureUi::urlConnected('/bank/cashflow:doDeallocate').'" post-id="'.$eCashflow['id'].'" post-action="delete"'.$back.' class="btn btn-wrap btn-outline-danger" data-confirm="'.self::getDeallocateConfirm($eCashflow).' '.$after.' '.s("Supprimer les écritures ?").'">'.s("Supprimer les écritures").'</a>';
+
+			case TransactionLib::TAKEN_RECONCILIATION :
+				return '<a data-ajax="'.\structure\StructureUi::urlConnected('/bank/reconciliation:doDelete').'" post-id="'.$eReconciliation['id'].'"'.$back.' class="btn btn-wrap btn-outline-primary" data-confirm="'.self::getReconciliationConfirm($eReconciliation).' '.$after.' '.s("Annuler le rapprochement ?").'">'.s("Annuler le rapprochement").'</a>';
+
+			case TransactionLib::TAKEN_REGISTER :
+				return '<a data-ajax="'.\structure\StructureUi::urlConnected('/cash/cash:doDelete').'" post-id="'.$eCash['id'].'"'.$back.' class="btn btn-wrap btn-outline-danger" data-confirm="'.s("L'opération de {amount} sera supprimée du cahier de caisse n°{register}.", ['amount' => \util\TextUi::money($eCash['amountIncludingVat']), 'register' => $eRegister['id']]).' '.$after.' '.s("Supprimer cette opération ?").'">'.s("Supprimer du cahier n°{value}", $eRegister['id']).'</a>';
+
+			case TransactionLib::TAKEN_LOCKED :
+				return '<a href="'.\main\MainSetting::URL_ASSOCIATION.'/nous-contacter" target="_blank" class="btn btn-wrap btn-outline-primary">'.s("Contacter l'équipe de Ouvretaferme").'</a>';
+
+			// Plusieurs gestes à la suite, que la page de l'opération bancaire porte tous
+			case TransactionLib::TAKEN_ALLOCATION_RECONCILIATION :
+			case TransactionLib::TAKEN_RECONCILIATIONS :
+				return '';
+
+		}
+
+	}
+
+	private static function getDeallocateConfirm(\bank\Cashflow $eCashflow): string {
+
+		$values = ['amount' => \util\TextUi::money(abs($eCashflow['amount']))];
+		$number = $eCashflow['taken']['cOperation']->count();
+
+		$h = $eCashflow['taken']['isCashReceipts'] ?
+			p("L'écriture du virement de {amount} sera supprimée de votre livre des recettes.", "Les {value} écritures du virement de {amount} seront supprimées de votre livre des recettes.", $number, $values) :
+			p("L'écriture du virement de {amount} sera supprimée de votre comptabilité.", "Les {value} écritures du virement de {amount} seront supprimées de votre comptabilité.", $number, $values);
+
+		// Un groupe réglé en plusieurs fois disparaît en entier (`OperationLib::getCashflowsForUnlink()`)
+		if($eCashflow['cCashflowUnlinked']->notEmpty()) {
+			$h .= ' '.p("{value} autre opération bancaire enregistrée avec ces écritures sera aussi de nouveau à traiter.", "{value} autres opérations bancaires enregistrées avec ces écritures seront aussi de nouveau à traiter.", $eCashflow['cCashflowUnlinked']->count());
+		}
+
+		return $h;
+
+	}
+
+	/** Ce que l'annulation défait (`ReconciliationLib::releasePayment()`) : le lien, et le règlement quand il ne tenait qu'au rapprochement. */
+	private static function getReconciliationConfirm(\bank\Reconciliation $eReconciliation): string {
+
+		$values = [
+			'document' => self::getReconciliationText($eReconciliation),
+			'amount' => \util\TextUi::money($eReconciliation['payment']['amountIncludingVat']),
+		];
+
+		$h = $eReconciliation->acceptDeletePayment() ?
+			s("Le lien entre {document} et l'opération bancaire sera supprimé, ainsi que son règlement de {amount}.", $values) :
+			s("Le lien entre {document} et l'opération bancaire sera supprimé.", $values);
+
+		if(
+			$eReconciliation['source'] === \bank\Reconciliation::INVOICE and
+			$eReconciliation['invoice']['invoicing']->notEmpty() and
+			$eReconciliation['invoice']['invoicing']->isDead() === FALSE
+		) {
+			$h .= ' '.s("L'information de décaissement du montant sera envoyée sur la plateforme agréée.");
+		}
+
+		return $h;
 
 	}
 
@@ -917,7 +1333,7 @@ class TransactionUi {
 					$h .= '<th></th>';
 					$h .= '<th>'.s("Compte bancaire").'</th>';
 					$h .= '<th>'.s("Libellé").'</th>';
-					$h .= '<th>'.s("Date").'</th>';
+					$h .= '<th class="hide-sm-down">'.s("Date").'</th>';
 					$h .= '<th class="text-end">'.s("Montant").'</th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -944,34 +1360,31 @@ class TransactionUi {
 
 	}
 
-	private function getReconciliateHeader(Transaction $eTransaction, ?string $title = NULL): string {
+	private static function getReconciliateSubTitle(Transaction $eTransaction): string {
 
-		$h = '<h1>'.($title ?? self::getReconciliateTitle($eTransaction)).'</h1>';
-		$h .= '<div>'.s("{amount} le {date}", [
-			'amount' => \util\TextUi::money($eTransaction->getSignedAmount()),
-			'date' => self::getDate($eTransaction),
-		]).'</div>';
+		$values = [
+			'icon' => self::getPartnerIcon($eTransaction['partner']),
+			'partner' => self::getPartnerName($eTransaction['partner']),
+			'amount' => \util\TextUi::money($eTransaction['amount']),
+			'date' => \util\DateUi::numeric($eTransaction['date'], \util\DateUi::DATE),
+			'time' => \util\DateUi::numeric($eTransaction['date'], \util\DateUi::TIME_HOUR_MINUTE),
+		];
 
-		return $h;
+		if($eTransaction->isPaidByAccount()) {
+			return s("Remboursement {icon} {partner} de {amount} payé par le Compte pro le {date}", $values);
+		} else if($eTransaction->isPayout()) {
+			return s("Versement {icon} {partner} de {amount} le {date}", $values);
+		} else if($eTransaction->isRefund()) {
+			return s("Remboursement {icon} {partner} de {amount} le {date} à {time}", $values);
+		} else {
+			return s("Paiement {icon} {partner} de {amount} le {date} à {time}", $values);
+		}
 
 	}
 
 	private static function getDate(Transaction $eTransaction): string {
 
 		return \util\DateUi::numeric($eTransaction['date'], $eTransaction->isPayout() ? \util\DateUi::DATE : \util\DateUi::DATE_HOUR_MINUTE);
-
-	}
-
-	private static function getReconciliateTitle(Transaction $eTransaction): string {
-
-		if($eTransaction->isPaidByAccount()) {
-			return s("Rapprocher un remboursement payé par le Compte pro");
-		}
-
-		return match($eTransaction['partner']) {
-			Transaction::STRIPE => s("Rapprocher une transaction {icon} Stripe", ['icon' => self::getPartnerIcon(Transaction::STRIPE)]),
-			Transaction::SUMUP => s("Rapprocher une transaction {icon} SumUp", ['icon' => self::getPartnerIcon(Transaction::SUMUP)]),
-		};
 
 	}
 

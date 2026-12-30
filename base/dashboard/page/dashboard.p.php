@@ -17,6 +17,7 @@
  *
  * Hors de l'offre qui l'ouvre (`DashboardLib::getLockOffer()`, L170), l'accueil rend sa tête et la carte de
  * l'offre, et les routes de ses blocs refusent. Celles du groupe Bureau restent ouvertes : le menu ne change pas.
+ * Qui lit la structure sans en être membre n'a alors aucune des sept (`DashboardSetting::isEnabled()`).
  */
 new \structure\StructurePage()
 	->read('/ferme/{id}/accueil', function($data) {

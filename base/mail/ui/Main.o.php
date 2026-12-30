@@ -13,7 +13,7 @@ class MainObserverUi {
 			$h .= $form->openAjax('/mail/contact:doNewsletter');
 				$h .= $form->inputGroup(
 					$form->dynamicField(new Contact(['email' => $eUser['email']]), 'email', function($d) {
-						$d->attributes['placeholder'] = s("Votre email");
+						$d->attributes['placeholder'] = s("Votre adresse e-mail");
 					}).
 					$form->submit(s("M'inscrire"), ['class' => 'btn btn-primary', 'data-waiter' => s("Inscription en cours...")])
 				);

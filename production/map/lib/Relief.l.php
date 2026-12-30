@@ -82,25 +82,37 @@ class ReliefLib extends ReliefCrud {
 	 */
 	public static function getStructures(): array {
 
+		// Les bases qui portent les zones, lues sur le serveur : une structure déclarée sans base arrêterait sinon la passe
+		// de toutes celles qui la suivent
+		$structuresWithDatabase = array_keys(\structure\StructureLib::getDatabasesWithTable(Zone::model()->getTable()));
+
 		$cStructure = \structure\Structure::model()
 			->select('id')
+			->whereId('IN', $structuresWithDatabase)
 			->whereStatus(\structure\Structure::ACTIVE)
 			->sort('id')
 			->getCollection();
 
+		$structures = [];
+
 		// Structure par structure et non par une requête qui citerait `structure` : une citation ne
-		// traverse pas la base commune et la base d'une structure.
-		$structures = \structure\StructureLib::runByStructures($cStructure, function(\structure\Structure $eStructure) {
+		// traverse pas la base commune et la base d'une structure. Une base illisible ne prive pas les autres de la passe.
+		foreach($cStructure as $eStructure) {
 
-			if(Zone::model()->whereStructure($eStructure)->whereCoordinates('!=', NULL)->exists()) {
-				return TRUE;
-			}
+			\structure\StructureLib::runInStructurePass($eStructure, 'ReliefLib::getStructures', FALSE, function(\structure\Structure $eStructure) use(&$structures) {
 
-			return Relief::model()->whereStructure($eStructure)->exists();
+				if(
+					Zone::model()->whereStructure($eStructure)->whereCoordinates('!=', NULL)->exists() or
+					Relief::model()->whereStructure($eStructure)->exists()
+				) {
+					$structures[] = $eStructure['id'];
+				}
 
-		});
+			});
 
-		return array_keys(array_filter($structures));
+		}
+
+		return $structures;
 
 	}
 
@@ -108,10 +120,12 @@ class ReliefLib extends ReliefCrud {
 	 * Aligne les tuiles de la structure sur celles que ses zones demandent : une tuile manquante est demandée à l'IGN, une
 	 * tuile en échec depuis moins de RELIEF_RETRY secondes attend, une tuile que l'IGN ne couvre pas attend
 	 * RELIEF_UNCOVERED_RETRY secondes, une tuile qui ne sert plus s'en va. Rend le nombre d'appels faits, `$calls` au plus : les
-	 * tuiles qui restent attendent le passage suivant du cron.
+	 * tuiles qui restent attendent le passage suivant du cron. `$made` porte le même nombre d'appels, que l'appelant lit encore
+	 * quand la lecture lève en route.
 	 */
-	public static function synchronize(\structure\Structure $eStructure, int $calls): int {
+	public static function synchronize(\structure\Structure $eStructure, int $calls, int &$made = 0): int {
 
+		$made = 0;
 		$tiles = self::getTiles($eStructure);
 
 		$cRelief = Relief::model()
@@ -136,7 +150,6 @@ class ReliefLib extends ReliefCrud {
 
 		$retry = date('Y-m-d H:i:s', \Clock::timestamp() - MapSetting::RELIEF_RETRY);
 		$uncoveredRetry = date('Y-m-d H:i:s', \Clock::timestamp() - MapSetting::RELIEF_UNCOVERED_RETRY);
-		$made = 0;
 
 		foreach($tiles as [$x, $y]) {
 
@@ -163,8 +176,8 @@ class ReliefLib extends ReliefCrud {
 				continue;
 			}
 
-			$response = self::fetch($x, $y);
 			$made++;
+			$response = self::fetch($x, $y);
 
 			// Sans réponse complète, l'échec tient au service ou au réseau, et se retente le lendemain. Une réponse complète qui porte
 			// une valeur hors du territoire dit que le RGE ALTI ne couvre pas la tuile, en mer ou hors de France : l'IGN la redonnerait

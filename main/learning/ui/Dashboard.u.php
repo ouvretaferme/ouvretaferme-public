@@ -10,7 +10,7 @@ class DashboardUi {
 	public function getTitle(string $name): string {
 
 		return match($name) {
-			'learning-training' => s("Apprendre à tenir sa comptabilité sur Ouvretaferme")
+			'learning-training' => s("Formations à la comptabilité sur Ouvretaferme")
 		};
 
 	}

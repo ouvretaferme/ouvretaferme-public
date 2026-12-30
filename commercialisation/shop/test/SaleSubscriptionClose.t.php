@@ -210,7 +210,7 @@ class SaleSubscriptionCloseTest extends \amap\SubscriptionFixtureTest {
 
 		$scene = $this->abandoned();
 
-		SaleLib::cancelExpired();
+		$this->cancelExpired($scene);
 
 		$this->assertServed($scene);
 		$this->assertKept($scene);
@@ -239,10 +239,26 @@ class SaleSubscriptionCloseTest extends \amap\SubscriptionFixtureTest {
 			->whereId($scene['eSaleShared']['id'])
 			->update(['expiresAt' => new \Sql('NOW() + INTERVAL 1 HOUR')]);
 
-		SaleLib::cancelExpired();
+		$this->cancelExpired($scene);
 
 		$this->assertServed($scene);
 		$this->assertKept($scene);
+
+	}
+
+	/**
+	 * Le passage de la tâche `SaleLib::cancelExpired()` sur la commande collective du cas et sa vente. La tâche parcourt
+	 * tout le parc : le cas n'expire que ce qu'il a créé.
+	 */
+	private function cancelExpired(array $scene): void {
+
+		$cancelExpiredSale = new \ReflectionMethod(SaleLib::class, 'cancelExpiredSale');
+
+		$sharedExpired = [];
+
+		foreach([$scene['eSale'], $scene['eSaleShared']] as $eSale) {
+			$cancelExpiredSale->invokeArgs(NULL, [$eSale, &$sharedExpired]);
+		}
 
 	}
 

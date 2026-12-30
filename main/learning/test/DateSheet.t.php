@@ -2,12 +2,13 @@
 namespace learning;
 
 require_once __DIR__.'/LearningDateFixture.t.php';
+require_once __DIR__.'/../../main/test/ScriptFailureFixture.php';
 
 /**
  * La feuille signée d'une date en présentiel (lot L8e-2) : quand elle se dépose, ce que le dépôt
  * refuse, le plafond de dix fichiers, le téléchargement réservé à l'équipe, le retrait, le
- * nettoyage de nuit de son type, et la suppression d'une date ou d'une formation qu'une feuille
- * garde.
+ * nettoyage de nuit de son type, la suppression d'une date ou d'une formation qu'une feuille
+ * garde, et ce que lit la personne dont le fichier n'est pas déposé.
  *
  * Le dépôt écrit sur le disque du stockage, que le `rollBack()` de la fixture n'annule pas : chaque
  * test efface les fichiers qu'il a posés.
@@ -15,6 +16,8 @@ require_once __DIR__.'/LearningDateFixture.t.php';
  * Lancement : dev/test package=learning file=DateSheet
  */
 class DateSheetTest extends LearningDateFixtureTest {
+
+	use \main\ScriptFailureFixture;
 
 	private array $hashesStored = [];
 
@@ -140,7 +143,8 @@ class DateSheetTest extends LearningDateFixtureTest {
 
 		$source = new \Imagick();
 		$source->readImageBlob($content);
-		$this->assertEquals('48/1,51/1,30/1', $source->getImageProperty('exif:GPSLatitude'), 'la photo déposée porte une position');
+		// ImageMagick sépare les trois valeurs par une virgule, suivie ou non d'une espace selon sa version.
+		$this->assertEquals('48/1,51/1,30/1', str_replace(' ', '', $source->getImageProperty('exif:GPSLatitude')), 'la photo déposée porte une position');
 
 		[$fails, $eDateSheet] = $this->upload($eDate, 'Feuille.jpg', $content);
 		$this->assertEquals([], $fails, 'photo acceptée');
@@ -171,6 +175,79 @@ class DateSheetTest extends LearningDateFixtureTest {
 		$this->moveDate($eDate, -2);
 
 		$this->assertEquals([\FailAction::class, 'DateSheet::file.check'], $this->executePage('learning/dateSheet:doUpload', ['date' => (string)$eDate['id']]), 'sans fichier');
+
+	}
+
+	/**
+	 * La liste des inscrits est ouverte quand quelqu'un d'autre dépose le dixième fichier ou supprime la date : le dépôt
+	 * se refuse par sa raison. Le droit, lui, se juge d'abord et reste une erreur.
+	 */
+	public function testUploadRefusedMeanwhile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+
+		$eDate = $this->moveDate($this->createDate($eCourse, 2), -2);
+		$post = ['date' => (string)$eDate['id']];
+
+		$this->actAs($this->eUserAdmin);
+
+		foreach(range(1, DateSheet::MAX_BY_DATE) as $position) {
+			[, $eDateSheet] = $this->upload($eDate, 'Page '.$position.'.pdf', $this->getPdf());
+		}
+
+		$this->assertEquals([\FailAction::class, 'learning\DateSheet::tooMany'], $this->executePage('learning/dateSheet:doUpload', $post), 'le dixième fichier est déjà là');
+
+		$this->actAs($this->eUserReader);
+		$this->assertEquals([\NotAllowedAction::class, NULL], $this->executePage('learning/dateSheet:doUpload', $post), 'hors de l\'équipe, le dépôt reste une erreur de droit');
+
+		$this->actAs($this->eUserAdmin);
+
+		DateSheetLib::delete($eDateSheet);
+		$this->assertEquals([\FailAction::class, 'DateSheet::file.check'], $this->executePage('learning/dateSheet:doUpload', $post), 'un fichier retiré, le dépôt se juge de nouveau sur le fichier');
+
+		$eDateDeleted = $this->moveDate($this->createDate($eCourse, 3), -2);
+		DateLib::delete(DateLib::getById($eDateDeleted['id']));
+
+		$this->assertEquals([\FailAction::class, 'learning\DateSheet::dateDeleted'], $this->executePage('learning/dateSheet:doUpload', ['date' => (string)$eDateDeleted['id']]), 'la date est supprimée');
+
+	}
+
+	/**
+	 * Deux fichiers choisis d'un coup : le premier tombe sur une page d'erreur, le second se fait refuser, et chacun le dit.
+	 */
+	public function testUploadFailureIsSaid(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+
+		$eDate = $this->prepareSheets($this->moveDate($this->createDate($eCourse, 2), -2));
+
+		$this->assertEquals(
+			[['/learning/dateSheet:doUpload', '/learning/dateSheet:doUpload'], ['La panne.', AlertUi::getError('DateSheet::tooMany', [])], FALSE],
+			$this->playFailure(
+				['main/learning/static/js/learning.js'],
+				new DateSheetUi()->getSection($eDate, new \Collection()),
+				'
+					const input = get(`[type="file"]`);
+					input.files = [new Blob(["%PDF"]), new Blob(["%PDF"])];
+					leave(input);
+					await settle();
+					await breakDown(0);
+					await refuse(1, "full");
+
+					return [requests.map(({url}) => url), shown, input.disabled];
+				',
+				['full' => 'learning\DateSheet::tooMany']
+			),
+			'le premier en panne, le second refusé, et le bouton se rouvre'
+		);
 
 	}
 

@@ -15,15 +15,15 @@ class ProductionUi {
 		static $categories = [
 			'cultures' => [
 				'label' => s("Culture"),
-				'productions' => Production::CROP
+				'productions' => Production::getByDomain(\reference\Production::CROP)
 			],
 			'elevage' => [
 				'label' => s("Élevage"),
-				'productions' => Production::ANIMAL
+				'productions' => Production::getByDomain(\reference\Production::ANIMAL)
 			],
 			'artisanat' => [
 				'label' => s("Artisanat"),
-				'productions' => Production::CRAFT
+				'productions' => Production::getByDomain(\reference\Production::CRAFT)
 			]
 		];
 
@@ -87,46 +87,15 @@ class ProductionUi {
 	}
 
 	public static function getList(): array {
-
-		static $productions = [
-
-			'maraichage' => s("Maraichage diversifié"),
-			'legume' => s("Légume de plein champ"),
-			'arboriculture' => s("Arboriculture"),
-			'grande-culture' => s("Grande culture"),
-			'vigne' => s("Vigne"),
-			'petit-fruit' => s("Petit fruit"),
-			'horticulture' => s("Horticulture"),
-			'fleur' => s("Fleur"),
-			'semence' => s("Semence"),
-			'ppam' => s("Plante aromatique et médicinale"),
-			'champignon' => s("Champignon"),
-
-			'bovin' => s("Bovin"),
-			'caprin' => s("Caprin"),
-			'equin' => s("Équin"),
-			'ovin' => s("Ovin"),
-			'porcin' => s("Porcin"),
-			'volaille' => s("Volaille"),
-			'apiculture' => s("Apiculture"),
-
-			'boulangerie' => s("Boulangerie"),
-			'brasserie' => s("Brasserie"),
-			'conserverie' => s("Conserverie"),
-			'cosmetique' => s("Cosmétique"),
-			'restauration' => s("Restauration"),
-			'transformation' => s("Transformation"),
-
-			'other' => s("Autre production"),
-
-		];
-
-		return $productions;
-
+		return Production::getNames();
 	}
 
 	public static function get(string $fqn): string {
 		return self::getList()[$fqn] ?? throw new \UnsupportedException('Unknown '.$fqn);
+	}
+
+	public static function getById(int $id): string {
+		return Production::getNamesById()[$id] ?? throw new \UnsupportedException('Unknown '.$id);
 	}
 
 	/**
@@ -138,7 +107,6 @@ class ProductionUi {
 	public function choose(\util\FormUi $form, Structure $eStructure, \Collection $cProduction): string {
 
 		$eProductionNew = new Production([
-			'fqn' => '__fqn__',
 			'startedAt' => $eStructure['startedAt'],
 			'organic' => $eStructure['organic']
 		]);
@@ -151,8 +119,10 @@ class ProductionUi {
 
 		foreach($cProduction as $eProduction) {
 
-			$tiles .= $this->getTile($eProduction, $first, $this->getDetails($eProduction, $eStructure));
-			$details .= $this->getDetail($form, $eProduction, $first);
+			$fqn = $eProduction->getReference()['fqn'];
+
+			$tiles .= $this->getTile($eProduction, $fqn, $first, $this->getDetails($eProduction, $eStructure));
+			$details .= $this->getDetail($form, $eProduction, $fqn, $first);
 
 			$first = FALSE;
 
@@ -165,7 +135,7 @@ class ProductionUi {
 		$tiles .= \main\DesignUi::getTileLink('a', $tile, 'production-tile', ['data-action' => 'production-open'], selected: $first, add: TRUE);
 
 		$details .= '<div class="production-detail production-detail-add mt-2'.($first ? ' selected' : '').'">';
-			$details .= self::getDomains($form, $cProduction->getColumn('fqn'));
+			$details .= self::getDomains($form, $cProduction->makeArray(fn(Production $eProduction) => $eProduction->getReference()['fqn']));
 		$details .= '</div>';
 
 		$content = '<div class="production-tiles-wrapper">';
@@ -173,8 +143,8 @@ class ProductionUi {
 			$content .= \main\DesignUi::getTiles($tiles, ['links'], 'production-tiles');
 			$content .= $details;
 			$content .= '<template class="production-spare">';
-				$content .= $this->getTile($eProductionNew, FALSE, '');
-				$content .= $this->getDetail($form, $eProductionNew, FALSE);
+				$content .= $this->getTile($eProductionNew, '__fqn__', FALSE, '');
+				$content .= $this->getDetail($form, $eProductionNew, '__fqn__', FALSE);
 			$content .= '</template>';
 		$content .= '</div>';
 
@@ -208,12 +178,14 @@ class ProductionUi {
 
 	}
 
-	protected function getTile(Production $eProduction, bool $selected, string $summary): string {
-
-		$fqn = $eProduction['fqn'];
+	/**
+	 * `$fqn` est le métier de l'atelier, ou `__fqn__` sur l'atelier du gabarit, que la page remplace par le métier
+	 * qu'on y ajoute (`production.js`).
+	 */
+	protected function getTile(Production $eProduction, string $fqn, bool $selected, string $summary): string {
 
 		$h = '<span class="util-icon util-icon-round util-icon-production">'.self::getImage($fqn).'</span>';
-		$h .= $this->getName($eProduction);
+		$h .= $this->getName($fqn);
 		$h .= '<span>'.$summary.'</span>';
 
 		return \main\DesignUi::getTileLink('a', $h, 'production-tile', [
@@ -224,15 +196,13 @@ class ProductionUi {
 
 	}
 
-	protected function getDetail(\util\FormUi $form, Production $eProduction, bool $selected): string {
-
-		$fqn = $eProduction['fqn'];
+	protected function getDetail(\util\FormUi $form, Production $eProduction, string $fqn, bool $selected): string {
 
 		$h = '<div class="production-detail util-block mt-2'.($selected ? ' selected' : '').'" data-fqn="'.$fqn.'">';
 
 			$h .= $form->hidden('fqn['.$fqn.']', $fqn);
 
-			$h .= \main\DesignUi::getTitle(NULL, '<h4 class="production-detail-name">'.$this->getName($eProduction).'</h4>', '<a class="btn btn-outline-primary" data-action="production-remove">'.\Asset::icon('trash').' '.s("Retirer").'</a>');
+			$h .= \main\DesignUi::getTitle(NULL, '<h4 class="production-detail-name">'.$this->getName($fqn).'</h4>', '<a class="btn btn-outline-primary" data-action="production-remove">'.\Asset::icon('trash').' '.s("Retirer").'</a>');
 
 			$h .= '<div class="util-fields util-fields-fill">';
 				$h .= $this->getAreaOption($form, $eProduction, $fqn);
@@ -250,8 +220,8 @@ class ProductionUi {
 	}
 
 	/** Le nom d'un atelier, que la page pose elle-même sur un atelier ajouté dans le gabarit. */
-	protected function getName(Production $eProduction): string {
-		return ($eProduction['fqn'] === '__fqn__') ? '' : encode(self::get($eProduction['fqn']));
+	protected function getName(string $fqn): string {
+		return ($fqn === '__fqn__') ? '' : encode(self::get($fqn));
 	}
 
 	public static function getImage(string $fqn, array $attributes = []): string {
@@ -269,7 +239,7 @@ class ProductionUi {
 
 		return self::getDecks(
 			fn(array $productions) => self::getChoices($form, $productions, $taken),
-			Production::CROP,
+			Production::getByDomain(\reference\Production::CROP),
 			fn(array $productions) => '',
 			$taken
 		);
@@ -289,7 +259,7 @@ class ProductionUi {
 		$chosen = [];
 
 		foreach($cProduction as $eProduction) {
-			$chosen[$eProduction['fqn']] = $eProduction;
+			$chosen[$eProduction->getReference()['fqn']] = $eProduction;
 		}
 
 		$choices = function(array $productions) use($form, $eStructure, $chosen, $properties) {
@@ -348,7 +318,7 @@ class ProductionUi {
 		$h = '<div class="util-cards util-cards-1 util-cards-start">';
 
 			$categories = array_values(self::getCategories());
-			$categories[] = ['label' => s("Autre"), 'productions' => Production::OTHER];
+			$categories[] = ['label' => s("Autre"), 'productions' => Production::getByDomain(\reference\Production::OTHER)];
 
 			foreach($categories as ['label' => $label, 'productions' => $productions]) {
 
@@ -520,7 +490,7 @@ class ProductionUi {
 
 					$otherValues = [];
 
-					foreach(Production::OTHER as $production) {
+					foreach(Production::getByDomain(\reference\Production::OTHER) as $production) {
 						$otherValues[$production] = self::get($production);
 					}
 
@@ -554,10 +524,6 @@ class ProductionUi {
 
 			case 'areaGreenhouse' :
 				$d->unit = s("m²");
-				break;
-
-			case 'description' :
-				$d->placeholder = s("Description de la production");
 				break;
 
 			case 'organic' :

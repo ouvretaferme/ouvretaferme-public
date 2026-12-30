@@ -141,14 +141,14 @@
 	--frame-line-tint: 14%;
 	--frame-shade: 2%;
 
-	/* La part de la couleur de l'univers dans le halo de la pastille d'`util-start` et sous un de ses
+	/* La part de la couleur de l'univers dans le fond d'une pastille d'`util-start-poster` et sous un de ses
 	   boutons en contour au survol (`component.css`). */
 	--util-start-halo-tint: 14%;
 
-	/* La part d'une encre de couleur dans le fond d'une valeur retenue posée sur la page, btn-chosen,
-	   btn-selected et l'option cochée d'util-filter-options-field (`component.css`). Un libellé à cette
-	   encre y tient de 4,68:1 (gabarit local) à 7,87:1 (communauté). Ces règles lisent --chosen-share,
-	   qu'une encre neutre pose à zéro (`template-base.css`). */
+	/* La part d'une encre de couleur dans le fond d'une valeur retenue posée sur la page, btn-chosen, btn-selected et l'option
+	   cochée d'util-filter-options-field (`component.css`). Un libellé à cette encre y tient de 4,68:1 (gabarit local) à
+	   7,87:1 (communauté). Ces trois-là lisent --chosen-share, qu'une encre neutre pose à zéro (`template-base.css`). Le jeton
+	   is-link choisi lit --chosen-tint en direct, donc même sous cette encre (`component.css`). */
 	--chosen-tint: 16%;
 	--chosen-share: var(--chosen-tint);
 
@@ -189,6 +189,11 @@
 	--background-dark: #e9e9eb;
 	--background-light: #fafafa;
 	--background-surface: white;
+	/* L'encre posée sur un aplat de couleur, et le noir vers lequel un mélange fonce une teinte. Un composant les lit,
+	   avec --background-surface, au lieu d'écrire `white` et `black` : un gabarit sombre retourne les trois sans
+	   réécrire une règle. */
+	--solid-ink: white;
+	--ink-contrast: black;
 	/* La case accolée à un champ, préfixe ou suffixe (`input-group-addon`, framework/util/static/css/form.css) :
 	   plus claire que --background, pour que le champ reste ce qui se lit en premier. */
 	--input-group-addon-background: #f5f5f5;
@@ -238,7 +243,7 @@
 	   texte gris d'une option non choisie de util-segments ou de tabs-v y tient de 4,93:1 (groupe) à 5,40:1
 	   (production), et l'option choisie s'en détache de 1,16:1 (gabarit local) à 1,29:1 (groupe). Le jeton porte
 	   la dose et non la couleur : chaque piste écrit color-mix(in srgb, var(--secondary-neutral)
-	   var(--secondary-track-mix), white), et le neutre se lit ainsi sur l'élément,
+	   var(--secondary-track-mix), var(--background-surface)), et le neutre se lit ainsi sur l'élément,
 	   celui qu'un gabarit redéclare sur <body> compris. */
 	--secondary-track-mix: 55%;
 	/* Une variable se calcule sur l'élément qui la déclare : le voile suit un --secondary redéfini sur :root
@@ -294,8 +299,7 @@
 	--amap-light: #a82e53;
 	--amap-dark: color-mix(in srgb, var(--amap-light), black 30%);
 	--amap-neutral: #e1cbd3;
-	/* La bande claire d'une AMAP (`util-masthead-amap`) : le mélange que util-brand-scope tire de --amap
-	   pour la bande du tableau de bord, pour que l'accueil et les autres écrans aient le même fond. */
+	/* La bande claire d'une AMAP (`util-masthead-amap`), tirée de --amap dans la proportion de util-brand-scope. */
 	--amap-background: color-mix(in srgb, var(--amap) 9%, white);
 	/* Les justificatifs ne sont pas un domaine, mais une pièce se lit à côté de l'écriture qui la reçoit,
 	   dans le bleu de la comptabilité : elle a donc sa propre teinte, dérivée comme celle d'un domaine. */
@@ -364,6 +368,7 @@
 	--color-bg-vert-sauge: #B0CCC3;
 	--color-bg-blanc-menthe: #F3FDFB;
 	--color-bg-blanc-gris: #F5F8F9;
+	--color-bg-jaune-paille: #FFE7AE;
 	/* Les teintes des articles d'aide à la comptabilité, que reprennent les blocs d'une
 	   leçon : le fond du résumé, son texte et le crayon de l'exemple, le filet et l'intro d'une définition,
 	   et la conclusion d'un exemple. */
@@ -424,7 +429,7 @@
 	/* Le titre d'un groupe de cartes au téléphone (util-list-cards), qui coiffe le sujet de chaque carte. Sa police de
 	   titre a un œil plus petit que celle du sujet : il lui faut un corps plus grand que l'intertitre du bureau
 	   (1.25rem) pour que ses lettres passent au-dessus des siennes. Son corps reste sous celui d'un titre de
-	   section (h2). */
+	   section (h2). Au téléphone, le titre d'une util-start-poster le prend aussi, sous son ami. */
 	--font-size-group-title: 1.375rem;
 
 	--shadow-vert: 0 0.9rem 1.85rem rgba(47, 187, 158, 0.08);
@@ -442,6 +447,13 @@
 
 	/* La largeur d'un paragraphe à lire d'une traite, un chapô ou un texte d'accueil. */
 	--reading-width: 60ch;
+
+	/* La grille des applications et des bases de la documentation du code source de Construire, une carte de 18rem au
+	   moins par tuile. Des tuiles moins nombreuses que les colonnes s'élargissent sur toute la ligne (`auto-fit`). */
+	--build-documentation-applications-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+	/* Le terme et son texte, dans la section des tests et dans la liste des skills de la même documentation : le terme
+	   garde sa colonne, le texte prend le reste. */
+	--build-documentation-terms-columns: 9rem minmax(0, 1fr);
 
 	/* La colonne d'un parcours qui pose une question courte par étape (`onboarding-narrow`) : un nom, ou un profil
 	   et sa phrase sur deux lignes. */
@@ -464,8 +476,8 @@
 	/* La largeur que la tête d'une fiche `util-record-branches` garde au moins devant ses gestes. */
 	--record-head-min-width: 20rem;
 
-	/* Les colonnes d'une fiche `util-record-label-wide` : la piste des libellés tient au moins 10,5rem, plus le retrait que la rangée garde au nœud, pour que les valeurs de toutes les fiches larges tombent sur la même colonne. */
-	--record-label-wide-columns: minmax(calc(10.5rem + var(--space-md) + var(--space-xxs)), max-content) minmax(0, max-content) 1fr;
+	/* La largeur que le libellé d'une fiche `util-record-label-wide` tient au moins, pour que les valeurs de toutes les fiches larges tombent sur la même colonne. Un écran qui empile des fiches aux libellés plus longs la relève sur ce qui les contient. */
+	--record-label-wide-width: 10.5rem;
 
 	/* La colonne de l'ami ou de l'ardoise d'une util-start-poster, à droite du titre et du texte, qui cède sa part sur une affiche étroite. */
 	--start-poster-art-width: min(20rem, max(30%, 16rem));
@@ -495,8 +507,27 @@
 	/* Les pistes d'une util-presentation-1 à partir de 576 px : le libellé plafonné à 35 % de la ligne, la valeur sur le reste, qu'elle peut couper. */
 	--presentation-1-columns: fit-content(35%) minmax(0, 1fr);
 
+	/* Les pistes d'une util-presentation-1 posée dans une cellule de tableau : le libellé plafonné à 35 % de la ligne, la valeur sur le reste, qui transmet à la cellule la largeur du mot que minmax(0, 1fr) lui cache. */
+	--presentation-1-cell-columns: fit-content(35%) 1fr;
+
+	/* La largeur au plus de la valeur d'une util-presentation-1 dans une cellule de tableau : au-delà, une adresse sans espace se coupe au lieu d'élargir la colonne. */
+	--presentation-1-cell-value-max-width: 20rem;
+
 	/* Les pistes de l'onglet « Par produit » des ventes d'un jour : le produit plafonné à 40 % de la ligne, sa description passant à la ligne, et ses ventes sur le reste. */
 	--item-day-columns: fit-content(40%) 1fr;
+
+	/* Les pistes de la feuille d'émargement électronique d'une demi-journée (`learning-table-signing`) : le stagiaire, sa
+	   signature, qui garde la place d'un tracé lisible, puis la roue. */
+	--learning-signing-columns: minmax(10rem, 1fr) minmax(12rem, 2fr) auto;
+
+	/* Les pistes des prochaines dates d'un réseau (`learning-table-dates`) : le jour, la formation, ce qui attend une réponse,
+	   puis les places, à la largeur de leur barre. */
+	--learning-dates-columns: auto minmax(0, 1fr) auto 9rem;
+
+	/* La signature déjà faite, en tête de la page où l'on signe au téléphone, et la zone où l'on signe au doigt : au
+	   bureau, elles gardent la proportion d'une signature au lieu de prendre toute la largeur. */
+	--learning-signature-max-width: 24rem;
+	--learning-signature-pad-max-width: 36rem;
 
 	/* Les pistes du champ d'une durée tapée dans le panneau (`planning-time-panel-type`, `duration.css`) : la case des
 	   heures, l'espace que le « h » de la fiche de temps y prend, la case des minutes. */
@@ -504,6 +535,9 @@
 
 	/* La largeur au-delà de laquelle la phrase d'un menu déroulant passe à la ligne plutôt que d'étirer le menu, celle de .dropdown-info (lime.css). */
 	--dropdown-text-max-width: 20rem;
+
+	/* La largeur au-delà de laquelle la phrase d'une bulle de survol util-tooltip-wide passe à la ligne : en deçà, la bulle prend la largeur de son texte. */
+	--tooltip-wide-max-width: min(20rem, 80vw);
 
 	/* La largeur que ne dépasse pas la liste d'une recherche d'en-tête sur un grand écran : le rail « À livrer d'ici » des ventes, la plus longue rangée d'un seul tenant, y tient encore sur une ligne. */
 	--omnibox-list-max-width: 54rem;
@@ -533,6 +567,9 @@
 	/* La largeur que garde une colonne td-fill quand les autres colonnes prennent toute la place du tableau. */
 	--cell-fill-min-width: 8rem;
 
+	/* La largeur que ne dépasse pas le règlement d'un abonnement dans la liste des ventes : la phrase la plus longue passe à la ligne au lieu d'élargir sa colonne. */
+	--subscription-payment-max-width: 11rem;
+
 	/* La plus petite piste d'une grille util-cards-small : deux cartes tiennent sur la largeur d'un téléphone. */
 	--cards-small-width: 12rem;
 
@@ -560,6 +597,22 @@
 
 	/* La teinte de la série d'un graphique, celle des barres de chart.js, qui la lit ici (UtilChart.BAR_COLOR) : util-curve et util-legend-mark-curve la lisent aussi, pour qu'une courbe dessinée en CSS soit de la même encre. */
 	--chart-bar: #1a6277;
+	/* La même série quand elle passe derrière une autre, qu'on lui compare (UtilChart.BAR_COLOR_PALE). */
+	--chart-bar-pale: var(--accounting-neutral);
+
+	/* Les parts et les courbes d'un graphique, dans l'ordre où chart.js les donne (UtilChart.getDefaultColors()). Chacune aboutit à une couleur en hexadécimal : getReadableColor() y lit la luminance du fond pour écrire une part en clair ou en foncé, et prendrait toute autre écriture pour un fond sombre. */
+	--chart-1: var(--color-brand);
+	--chart-2: var(--color-vert-emeraude);
+	--chart-3: #FF6A58;
+	--chart-4: var(--accounting-light);
+	--chart-5: var(--color-lavande);
+	--chart-6: var(--color-terracota);
+	--chart-7: var(--color-gris-charbon-clair);
+	--chart-8: var(--color-vert-sauvage);
+
+	/* Les libellés et les filets des graphiques, aux valeurs que Chart.js leur donne d'origine. */
+	--chart-ink: #666;
+	--chart-grid: rgba(0, 0, 0, 0.1);
 
 	/* Les cases du pavé de saisie dans un formulaire (util-keypad-fields, keypad.css), à partir du bureau : bornées pour que chaque valeur, écrite à droite, reste près de son libellé. */
 	--keypad-fields-width: 22rem;
@@ -582,6 +635,11 @@
 	/* Une ferme à choisir dans le panneau « Mon accueil » : son logo, puis son nom et sa commune sur deux ou trois lignes. */
 	--forum-farm-choice-width: 15rem;
 
+	/* Une réponse à la question de la connexion à Stripe (`stripe-opener-cards`) : sous 20,5 rem, le dessin de l'espace
+	   Stripe rendrait ses textes sous le plancher de 12 px, et il cesse de grandir à 340 px quand la carte s'élargit. */
+	--stripe-opener-card-width: 20.5rem;
+	--stripe-opener-vignette-max-width: 340px;
+
 	/* La bande de la commission SumUp de la page des nouvelles offres (`offers-news-sumup`), de son titre à sa note. */
 	--offers-news-sumup-width: 50rem;
 
@@ -596,6 +654,9 @@
 	--learning-article-figure-width: 32rem;
 	/* Les deux libellés des extrémités d'une échelle de 1 à 5 dans le formulaire d'une question de satisfaction (`learning-enrollment-question-scale`) : côte à côte tant que chacun garde sa largeur, l'un sous l'autre sur un téléphone. */
 	--learning-question-scale-columns: repeat(auto-fit, minmax(12rem, 1fr));
+	/* La colonne qui nomme la personne dans l'onglet des diagnostics d'un réseau (`learning-table-diagnostic`) : un nom et
+	   son adresse tiennent sur leur ligne avant que la colonne du résultat ne prenne le reste. */
+	--learning-diagnostic-person-column: minmax(12rem, 1fr);
 
 	/* La frise de la Liste de l'assolement (`zone-soil-brush`) : trente-six mois, pas plus large que ce que les cartes
 	   montrent d'un mois. */
@@ -629,6 +690,10 @@
 	   l'en-tête tient sur sa ligne, et un numéro que la caisse écrit (« Cahier n°3, opération n°10 ») aussi. */
 	--identifier-column-wide: fit-content(15rem);
 
+	/* La même colonne dans une table où des textes longs se partagent la place, comme le grand livre : un numéro de
+	   facture tient sur sa ligne, une pièce nommée en toutes lettres (« À nouveau exercice 2025 ») en prend deux. */
+	--identifier-column-narrow: fit-content(8rem);
+
 	/* La colonne d'une date écrite en toutes lettres : un jour tient sur sa ligne, une période sur deux
 	   mois (« Du lundi 30 novembre au mardi 1 décembre ») passe à la ligne plutôt que de prendre sa
 	   largeur au nom qui la suit. */
@@ -650,6 +715,18 @@
 	/* La couche de l'ombre au bord d'une rangée d'onglets qui défile sous 768 px (`tabs-page`, `component.css`) :
 	   au-dessus de la rangée, qui pose sa propre couche à 0 quand ses onglets ne montent pas dans la tête. */
 	--tabs-page-shadow-layer: 1;
+
+	/* La couche d'une tête fixe (`util-masthead-sticky`, `component.css`) : au-dessus du contenu qui défile dessous et
+	   de ce qui y colle, au rang de la tête d'un gabarit de structure (100, `template-structure.css`). */
+	--util-masthead-sticky-layer: 100;
+
+	/* La couche de la bascule et du champ collés en tête du sommaire du design system (`design.css`) : au-dessus des
+	   entrées du sommaire, qui défilent dessous. */
+	--design-summary-tools-layer: 1;
+
+	/* La couche du sommaire du design system collé en haut de l'écran sous 992 px (`design.css`) : au-dessus des
+	   démonstrations qui défilent dessous, sous les en-têtes collants du gabarit. */
+	--design-summary-rail-layer: 8;
 
 	/* La couche d'un en-tête de tableau collant sous la barre d'un gabarit « base », elle à 10 (template-base.css) : en
 	   dessous, l'en-tête que la fin du tableau repousse vers le haut passe sous la barre et non par-dessus. */
@@ -676,6 +753,14 @@
 	   (`compare-plan`, `compare.css`) : devant les rubans et les pastilles qui défilent dessous (0 à 3), sous
 	   la barre de navigation (99). */
 	--compare-axis-layer: 4;
+
+	/* La couche de la bulle d'une ferme sur la carte d'un groupe (`community-map`, `community.css`) : devant le compte des
+	   fermes situées (`util-card-count`, 1), qui couvrirait son nom au téléphone. */
+	--community-map-popup-layer: 2;
+
+	/* La couche du champ qui remplace un numéro de compte dans l'aperçu d'un import (`preaccounting-import-account-field`,
+	   `invoicing.css`) : devant l'en-tête figé du tableau suivant, que la liste des comptes recouvre. */
+	--preaccounting-import-account-layer: calc(var(--sticky-head-layer) + 1);
 
 	/* La couche du panneau de saisie d'une durée (`planning-time-panel`, `duration.css`), posé sous sa tuile ou au-dessus : devant
 	   la grille de la page qu'il recouvre, sous la barre de navigation (99). */
@@ -720,6 +805,11 @@
 	   survolée (2). */
 	--series-plan-dots-layer: 3;
 
+	/* La couche des points d'une semaine dont l'un est tenu, ou a sa bulle ouverte (`seriesPlan.css`, `.series-plan-dots`) :
+	   devant les points des autres semaines (3), sous l'en-tête collé du plan (6), les numéros de semaine (12) et la bulle
+	   de la suite (40, `series.css`). */
+	--series-plan-dots-held-layer: 4;
+
 	/* La couche d'une récolte à faire du plan de culture que le pointeur survole (`seriesPlan.css`,
 	   `.series-plan-bar.series-plan-todo:hover`) : devant la barre de la récolte faite qui la suit dans la frise et
 	   la recouvre (1), avec les étapes qui la suivent, pour qu'elles restent devant elle, sous les points des autres
@@ -753,6 +843,11 @@
 	/* La couche du nom d'une série dans son bloc, au Plan (`placeGarden.css`, `.place-garden-block-head`) : devant les
 	   pointillés qui séparent les planches d'un bloc (5, `.place-bed-part`), derrière ses poignées (7). */
 	--garden-block-name-layer: 6;
+
+	/* La couche du bloc d'une autre intervention que le doigt nomme dans le panneau d'assolement d'une intervention, au
+	   Plan (`placeGarden.css`, `.place-garden-block-task.place-front`) : devant les autres interventions (300), sous les
+	   cadres « + Ajouter » (420). */
+	--garden-task-named-layer: 310;
 
 	/* La couche de la barre de l'assolement et des jetons de la recherche, au bas du plan (`place.css`), et de la fiche
 	   d'une série au téléphone : devant les bandeaux collants du plan (450, `.soil-views`), sous la
@@ -809,6 +904,18 @@
 	--btn-light-background: var(--color-bg-vert-amande);
 }
 
+/* Une page publique qui garde la marque une fois l'utilisateur connecté, en exception à la règle ci-dessus
+   (décidé le 2026-10-30) : la leçon publique d'un réseau qui porte un sommaire (décidé le 2026-11-20), et l'essai
+   public d'un réseau (décidé le 2026-12-17). Elle se pose sur l'élément racine de la page, avec util-brand-scope,
+   qui recalcule sur lui le filet, l'encre des titres et la bande de la marque redonnée. --secondary, que
+   `template-base.css` tire de --primary-on-light sur <body>, se calcule plus haut et n'en hériterait pas.
+   :where() laisse gagner la couleur d'un univers posée sur le même élément (`learning.css`). */
+:where(body[data-nav] .util-brand-always) {
+	--primary-on-light: var(--color-brand);
+	--secondary: var(--color-brand);
+	--btn-light-background: var(--color-bg-vert-amande);
+}
+
 /* Les jetons tirés de la couleur de l'écran : la marque déconnecté, --primary connecté. Une variable se
    calcule là où elle est déclarée : posés sur :root, ils ignoreraient l'encre que <body> reçoit plus haut,
    et celle d'une portée qui redéfinit sa couleur, comme la page d'un réseau. Les bandes les recalculent,
@@ -820,9 +927,9 @@ body,
 	/* Résolue ici et non sur la tuile, qui redéfinit --primary d'après son encre : le cycle les invaliderait. */
 	--util-tile-brand-ink: var(--primary-on-light, var(--primary));
 	/* Un filet décoratif, à 1,31:1 sur blanc : il entoure une carte, jamais seul un champ ou un bouton. */
-	--border-brand: color-mix(in srgb, var(--primary-on-light, var(--primary)) 16%, white);
+	--border-brand: color-mix(in srgb, var(--primary-on-light, var(--primary)) 16%, var(--background-surface));
 	/* Les titres des pages publiques, un cran sous la marque. */
-	--color-encre: color-mix(in srgb, var(--primary-on-light, var(--primary)) 55%, black);
+	--color-encre: color-mix(in srgb, var(--primary-on-light, var(--primary)) 55%, var(--ink-contrast));
 	--color-phase-1: var(--primary-on-light, var(--primary));
 	--color-text-main: var(--primary-on-light, var(--primary));
 }
@@ -850,8 +957,8 @@ body,
 
 	.util-brand-scope,
 	.util-brand-scope .util-page-hero {
-		--page-hero-background: color-mix(in srgb, var(--primary-on-light) 9%, white);
-		--page-hero-ink: color-mix(in srgb, var(--primary-on-light) 70%, black);
+		--page-hero-background: color-mix(in srgb, var(--primary-on-light) 9%, var(--background-surface));
+		--page-hero-ink: color-mix(in srgb, var(--primary-on-light) 70%, var(--ink-contrast));
 	}
 
 	.util-brand-scope .util-page-hero {
@@ -1362,18 +1469,21 @@ table tr {
    groupe masqué, et les enfants prennent le fond de leur tête.
 
    Le rang foncé y vaut --background-band. Le `:where()` pose ce jeton sans poids : une variante qui fixe
-   --background-even sur le tableau, un rang ou une cellule passe devant lui, comme avant. */
+   --background-even sur le tableau, un rang ou une cellule passe devant lui, comme avant.
+
+   Une cellule `util-heat` garde son fond : sa couleur porte la valeur, et la bande l'effacerait, le
+   `:is()` donnant au sélecteur le poids de `.tr-even` même quand c'est `util-table-stack` qui le prend. */
 :where(table.tr-even, table.tbody-even, .util-table-even, .util-table-stack) {
 	--background-even: var(--background-band);
 }
 
-table:is(.tr-even, :where(.util-table-stack:not(.tbody-even))) tbody tr:nth-child(odd of tr:not(.tr-title):not(.hide)) > *,
+table:is(.tr-even, :where(.util-table-stack:not(.tbody-even, .util-table-stack-bare))) tbody tr:nth-child(odd of tr:not(.tr-title):not(.hide)) > *:not(.util-heat),
 table.tbody-even > tbody:nth-child(odd of tbody:not(.tbody-group-sub, .hide)) > tr > *,
 table.tbody-even > tbody:nth-child(odd of tbody:not(.tbody-group-sub, .hide)) + tbody.tbody-group-sub > tr > * {
 	background-color: var(--background-odd);
 }
 
-table:is(.tr-even, :where(.util-table-stack:not(.tbody-even))) tbody tr:nth-child(even of tr:not(.tr-title):not(.hide)) > *,
+table:is(.tr-even, :where(.util-table-stack:not(.tbody-even, .util-table-stack-bare))) tbody tr:nth-child(even of tr:not(.tr-title):not(.hide)) > *:not(.util-heat),
 table.tbody-even > tbody:nth-child(even of tbody:not(.tbody-group-sub, .hide)) > tr > *,
 table.tbody-even > tbody:nth-child(even of tbody:not(.tbody-group-sub, .hide)) + tbody.tbody-group-sub > tr > * {
 	background-color: var(--background-even);
@@ -1444,13 +1554,14 @@ tbody.tbody-group-sub > tr:last-child > * {
    rangs, tête de groupe et lignes filles d'un rang déplié comprises, à la place du filet de rang (plus haut) qui
    l'en exclut. En `:where()`, un trait de structure passe devant lui, comme devant le filet de rang. Le rang d'un
    tbody de rangs qui suit une tête de groupe en tbody (`tbody-group-head`) n'en prend pas : la tête porte le
-   souligné de son intertitre, que la bordure de la cellule recouvrirait. Les lignes filles d'une tête repliable
+   souligné de son intertitre, que la bordure de la cellule recouvrirait. Un intertitre que la table ne montre pas
+   (util-table-stack-card-only) laisse au rang qui le suit son filet. Les lignes filles d'une tête repliable
    (`tbody-group-sub`) gardent le leur, posé plus bas, et un tbody vide ne change rien au filet du rang qui le
    suit. Le jumeau md-down (plus bas) a la même garde, comme component.css au téléphone. */
 @media (min-width: 768px) {
 
 	:where(
-		table.util-table-stack:not(.util-table-stack-md-down) > :is(tbody, tfoot) > tr:not(.hide) ~ tr:not(.tr-title + tr) > *,
+		table.util-table-stack:not(.util-table-stack-md-down) > :is(tbody, tfoot) > tr:not(.hide) ~ tr:not(.tr-title:not(.util-table-stack-card-only) + tr) > *,
 		table.util-table-stack:not(.util-table-stack-md-down) > :is(thead, tbody:not(.tbody-group-head)) + :is(tbody, tfoot) > tr:first-child > *,
 		.util-table.util-table-stack:not(.util-table-stack-md-down, .util-table-stack-flat) > .util-table-row + :is(.util-table-row, .util-table-title)
 	) {
@@ -1467,7 +1578,7 @@ tbody.tbody-group-sub > tr:last-child > * {
 @media (min-width: 992px) {
 
 	:where(
-		table.util-table-stack:where(.util-table-stack-md-down) > :is(tbody, tfoot) > tr:not(.hide) ~ tr:not(.tr-title + tr) > *,
+		table.util-table-stack:where(.util-table-stack-md-down) > :is(tbody, tfoot) > tr:not(.hide) ~ tr:not(.tr-title:not(.util-table-stack-card-only) + tr) > *,
 		table.util-table-stack:where(.util-table-stack-md-down) > :is(thead, tbody:not(.tbody-group-head)) + :is(tbody, tfoot) > tr:first-child > *,
 		.util-table.util-table-stack:where(.util-table-stack-md-down):not(.util-table-stack-flat) > .util-table-row + :is(.util-table-row, .util-table-title)
 	) {
@@ -1511,10 +1622,12 @@ tbody.tbody-group-fold:not(.tbody-group-open) + tbody.tbody-group-sub {
 	display: none;
 }
 
+/* Un libellé long passe à la ligne dans sa propre boite et le chevron reste à sa droite, comme pour
+   util-table-group-toggle (component.css). */
 .tbody-group-toggle,
 .tbody-group-toggle:hover {
 	display: inline-flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	gap: var(--space-xs);
 	color: inherit;
@@ -1530,13 +1643,34 @@ tbody.tbody-group-open .tbody-group-toggle > .util-fold-chevron {
    Les coins arrondis du bas du tableau sont posés sur les td (border-collapse interdit de les
    poser ailleurs) : un fond porté par la ligne s'étale par-dessus et rend le bas carré. Le défaut
    ne se voyait qu'au repos — au survol, --background-hover est presque transparent et laissait
-   réapparaître le fond arrondi du tableau. */
-table.tr-hover tbody tr:hover > * {
+   réapparaître le fond arrondi du tableau.
+   Dans une carte, les cellules n'occupent que des morceaux du rang : teintées une à une, elles posent un pavé derrière
+   chaque valeur, qu'un toucher laisse sur le rang. Un tableau qui passe en cartes ne prend donc ce survol qu'une fois en
+   table, à partir de 768 px, ou de 992 px pour util-table-stack-md-down. Les :where() gardent le poids de la règle. */
+table.tr-hover:where(:not(.util-table-stack, .util-list-cards)) tbody tr:hover > * {
 	background-color: var(--background-hover) !important;
 }
 
-table.tbody-hover tbody:hover tr > * {
+table.tbody-hover:where(:not(.util-table-stack, .util-list-cards)) tbody:hover tr > * {
 	background-color: var(--background-hover) !important;
+}
+
+@media (min-width: 768px) {
+
+	table.tr-hover:where(.util-table-stack, .util-list-cards):where(:not(.util-table-stack-md-down)) tbody tr:hover > *,
+	table.tbody-hover:where(.util-table-stack, .util-list-cards):where(:not(.util-table-stack-md-down)) tbody:hover tr > * {
+		background-color: var(--background-hover) !important;
+	}
+
+}
+
+@media (min-width: 992px) {
+
+	table.tr-hover:where(.util-table-stack-md-down) tbody tr:hover > *,
+	table.tbody-hover:where(.util-table-stack-md-down) tbody:hover tr > * {
+		background-color: var(--background-hover) !important;
+	}
+
 }
 
 tr.row-highlight > * {
@@ -1562,12 +1696,6 @@ tr.tr-title {
 	letter-spacing: 0.5px;
 	color: var(--text);
 	border-bottom: 1px solid var(--border);
-}
-
-/* La tête d'une famille dont les rangs qui suivent sont les siens. Depuis le 2026-11-29, le filet des rangs est le
-   trait plein de tr-title : la classe ne change plus rien et sera retirée. */
-tr.tr-title.tr-title-dashed {
-	border-bottom: var(--table-row-rule);
 }
 
 tr.tr-title > * {
@@ -1625,6 +1753,38 @@ tr.tr-title h4 {
 	margin: 0.5rem 0;
 }
 
+/* tr-title-md-up : la voix de tr.tr-title (plus haut) à partir de 768 px, à reprendre avec elle, pour un rang qui
+   coiffe les siens au bureau et reste un rang comme les autres dans la carte du téléphone. */
+@media screen and (min-width: 768px) {
+
+	tr.tr-title-md-up {
+		font-family: var(--font-title);
+		font-size: 1.25rem;
+		font-weight: normal;
+		letter-spacing: normal;
+		color: var(--text);
+		border-bottom: 1px solid var(--border);
+	}
+
+	tr.tr-title-md-up > * {
+		background-color: var(--background-odd);
+	}
+
+	tr.tr-title-md-up > td {
+		padding-top: var(--space-lg);
+		padding-bottom: var(--space-xs);
+	}
+
+	tr.tr-title-md-up > td :is(.btn, .util-annotation) {
+		font-family: var(--customFont, var(--font-table));
+	}
+
+	tr.tr-title-md-up > td .util-annotation {
+		font-size: 0.9rem;
+	}
+
+}
+
 /* La première cellule, th comprise : une rangée d'en-têtes posée dans un groupe aligne son premier libellé sur
    les rangs qu'il nomme. */
 tr.tr-sub > :is(td, th):first-child {
@@ -1641,6 +1801,21 @@ tr.tr-sub > :is(td, th):first-child {
 
 tr.tr-disabled {
 	opacity: 0.5;
+}
+
+/* L'encre du rang passe au gris, sans opacité : un texte déjà gris reste lisible. Le jeton suit, que la carte du téléphone
+   repose sur le sujet du rang. */
+tr.tr-muted {
+	--text: var(--muted);
+}
+
+tr.tr-muted > td {
+	color: var(--muted);
+}
+
+/* Avec tr-muted, un objet fermé ou supprimé que sa liste garde. */
+tr.tr-struck > td {
+	text-decoration: line-through;
 }
 
 /* Une échéance qui n'est pas encore échue, dans un tableau d'échéances : elle se lit, elle n'est pas
@@ -1723,18 +1898,40 @@ table:not(.table-unstyled) > thead.thead-sticky > tr > [rowspan] {
    par défaut le posent déjà sur chaque cellule de tbody. L'en-tête et le pied n'en ont pas : la règle
    suivante leur donne le fond de ce qui porte le tableau, et celle d'après le blanc d'une table-unstyled, qui
    donne aussi le sien à sa première colonne. Une cellule fusionnée qui ouvre un rang défile : fixée,
-   elle recouvrirait les colonnes qu'elle chapeaute. */
+   elle recouvrirait les colonnes qu'elle chapeaute. La couche et l'ombre viennent de la table, comme celles de
+   util-table-sticky-column, plus bas. Un tableau empilé n'a plus de colonne à garder en vue : sous 768 px, ou sous
+   992 px pour util-table-stack-md-down, la table rend sa première cellule au flux. */
 table.td-sticky-first tr > :first-child:not([colspan]) {
-	position: sticky;
+	position: var(--table-sticky-column-position, sticky);
 	left: 0;
-	z-index: 1;
-	box-shadow: 0.25rem 0 0.25rem -0.25rem color-mix(in srgb, var(--text) 35%, transparent);
+	z-index: var(--table-sticky-column-layer);
+	box-shadow: var(--table-sticky-column-shadow);
 }
 
-/* Le pendant de `.util-table-sticky-column.is-fitted` : `MainStickyColumn` pose `is-fitted` quand rien
-   ne défile, et l'ombre, qui n'annonce alors aucune colonne passée dessous, s'éteint. */
-table.td-sticky-first.is-fitted tr > :first-child:not([colspan]) {
-	box-shadow: none;
+@media not all and (min-width: 768px) {
+
+	table.td-sticky-first.util-table-stack {
+		--table-sticky-column-position: static;
+		--table-sticky-column-layer: auto;
+		--table-sticky-column-shadow: none;
+		--table-sticky-column-hover: none;
+	}
+
+}
+
+@media (min-width: 768px) {
+
+	@media not all and (min-width: 992px) {
+
+		table.td-sticky-first.util-table-stack:where(.util-table-stack-md-down) {
+			--table-sticky-column-position: static;
+			--table-sticky-column-layer: auto;
+			--table-sticky-column-shadow: none;
+			--table-sticky-column-hover: none;
+		}
+
+	}
+
 }
 
 table.td-sticky-first :is(thead, tfoot) tr > :first-child:not([colspan]) {
@@ -1749,8 +1946,7 @@ table.table-unstyled.td-sticky-first :is(thead, tfoot) tr > :first-child:not([co
    qui défilent dessous. Il se peint en calque sur le fond du tableau. */
 table.td-sticky-first.tr-hover tbody tr:hover > :first-child:not([colspan]),
 table.td-sticky-first.tbody-hover tbody:hover tr > :first-child:not([colspan]) {
-	background-color: var(--background-surface) !important;
-	background-image: linear-gradient(var(--background-hover), var(--background-hover));
+	background-image: var(--table-sticky-column-hover, linear-gradient(var(--background-hover), var(--background-hover)), linear-gradient(var(--background-surface), var(--background-surface)));
 }
 
 /* Le pendant pour une util-table, dont l'en-tête n'est pas un thead. Le fond est de la règle et non
@@ -1790,7 +1986,8 @@ body[data-template~="base-layout"] > main .util-table-sticky > .util-table-head 
 /* La couche et l'ombre des cellules fixes sont déclarées par la table, pour qu'un écran qui fige une cellule de
    plus la pose au même rang qu'elles et lui donne la même ombre, éteinte avec la leur. À un rang de moins, ce que
    les cellules qui défilent positionnent et l'ombre de la première passeraient dessus. */
-.util-table-sticky-column {
+.util-table-sticky-column,
+table.td-sticky-first {
 	--table-sticky-column-layer: 1;
 	--table-sticky-column-shadow: 0.25rem 0 0.25rem -0.25rem color-mix(in srgb, var(--text) 35%, transparent);
 }
@@ -1799,7 +1996,8 @@ body[data-template~="base-layout"] > main .util-table-sticky > .util-table-head 
    faire défiler. L'ombre est posée par la feuille et le script l'éteint, dans ce sens et pas l'autre :
    un écran qui ne charge pas le script garde le rendu d'avant, jamais une colonne dont le filet
    annonce un défilement qui n'existe pas. */
-.util-table-sticky-column.is-fitted {
+.util-table-sticky-column.is-fitted,
+table.td-sticky-first.is-fitted {
 	--table-sticky-column-shadow: none;
 }
 
@@ -1849,6 +2047,28 @@ body[data-template~="base-layout"] > main .util-table-sticky > .util-table-head 
 	width: 0.5rem;
 	background-color: inherit;
 	box-shadow: var(--table-sticky-column-shadow);
+}
+
+/* Rien ne défile sous la première cellule d'une carte : elle laisse voir le fond de son rang. Elle en prendrait sinon la
+   teinte du survol, translucide, qui s'ajouterait à elle-même et poserait un pavé derrière le nom. */
+@media not all and (min-width: 768px) {
+
+	.util-table-sticky-column:where(.util-table-stack) > :where(.util-table-row) > :first-child {
+		background-color: transparent;
+	}
+
+}
+
+@media (min-width: 768px) {
+
+	@media not all and (min-width: 992px) {
+
+		.util-table-sticky-column:where(.util-table-stack:where(.util-table-stack-md-down)) > :where(.util-table-row) > :first-child {
+			background-color: transparent;
+		}
+
+	}
+
 }
 
 /* L'intertitre et la ligne d'ajout restent des bandes qui défilent. Ce qui colle, c'est ce qu'ils portent au
@@ -2277,6 +2497,9 @@ input[type=checkbox], input[type=radio] {
 	--container-xl-padding: 1.5rem;
 	--container-xxl-padding: 2rem;
 
+	/* La largeur plancher de util-overflow-lg sous 992 px, que util-overflow-lg-content prend aussi pour borne haute */
+	--overflow-lg-floor: calc(991px - 2 * var(--container-md-padding));
+
 	--container-padding: var(--container-xs-padding);
 	--container-width: calc(var(--screen-width) - 2 * var(--container-padding) - var(--nav-width));
 
@@ -2517,10 +2740,34 @@ a.util-quick {
 	border-bottom-color: transparent;
 }
 
+/* Le pointillé d'une valeur courte a la largeur de la valeur. Une feuille d'écran élargit l'enveloppe à --touch-target
+   pour la cible, et le trait de l'enveloppe suivrait cette largeur : il part alors loin d'un « 706 » ou d'une icône.
+   La valeur qui l'enveloppe dans util-quick-value porte le même retrait et la même marge négative que le tiret vide,
+   garde le trait transparent au repos et passe à --primary au survol. Celui de l'enveloppe reste transparent au survol,
+   et se place après la règle du survol de util-quick, qu'il égale en spécificité. Hors d'une enveloppe, la valeur reste en
+   inline-block : une saisie rapide non posée (droit manquant) ne la fait pas passer en bloc. */
+.util-quick-value {
+	display: inline-block;
+}
+
+.util-quick > .util-quick-value {
+	padding-bottom: var(--space-xxs);
+	border-bottom: 2px dotted transparent;
+	margin-bottom: calc(-1 * var(--space-xxs) - 2px);
+}
+
+.util-quick:hover > .util-quick-value {
+	border-bottom-color: var(--primary);
+}
+
+.util-quick:has(> .util-quick-value):hover {
+	border-bottom-color: transparent;
+}
+
 .util-quick-dropdown {
 	padding: 1rem;
 	background-color: var(--primary);
-	color: white;
+	color: var(--solid-ink);
 	max-width: 30rem;
 }
 
@@ -2735,31 +2982,11 @@ table th,
 	background-color: var(--background-even);
 }
 
-/* Une util-table-stack a son survol dans component.css, au bureau, sur le seul rang qui mène quelque part : celui-ci,
-   posé sur tout rang, ne vaut pour elle que tant qu'elle est en cartes, et pour toute autre util-table à toutes les
-   largeurs (décidé le 2026-12-01). Les :where() gardent le poids de la règle. */
+/* Une util-table-stack a son survol dans component.css, sous un pointeur, sur le seul rang qui mène quelque part
+   (décidé le 2026-12-01), en table comme en cartes. Celui-ci, posé sur tout rang, vaut pour toute autre util-table, à
+   toutes les largeurs : sur une carte, il resterait après le toucher. Le :where() garde le poids de la règle. */
 .util-table-hover:where(:not(.util-table-stack)) .util-table-row:hover {
 	background-color: var(--background-hover) !important;
-}
-
-@media not all and (min-width: 768px) {
-
-	.util-table-hover:where(.util-table-stack) .util-table-row:hover {
-		background-color: var(--background-hover) !important;
-	}
-
-}
-
-@media (min-width: 768px) {
-
-	@media not all and (min-width: 992px) {
-
-		.util-table-hover:where(.util-table-stack:where(.util-table-stack-md-down)) .util-table-row:hover {
-			background-color: var(--background-hover) !important;
-		}
-
-	}
-
 }
 
 /* --background-hover est presque transparent : sur une première colonne fixe, il laisserait voir les colonnes
@@ -2928,16 +3155,34 @@ table th,
 	margin-top: var(--space-xs);
 }
 
-/* Comme `tbody-even`, l'alternance compte la tête et son rang pour un, et le rang reprend le fond de sa tête.
+/* Comme `tbody-even`, l'alternance compte la tête et ses rangs pour un, et chaque rang reprend le fond de sa tête.
    Le `:where()` tient la règle à deux classes, sous util-table-row-state (component.css), qui teint le rang
-   quel que soit le fond de sa tête. Seul le premier rang d'un groupe le reprend, un frère ne lisant pas le
-   fond d'un autre : dans une util-table-even, un groupe tient en une tête et un seul rang, et la tête porte
-   util-table-row pour être comptée. */
-:is(.util-table-even, :where(.util-table-stack:not(.util-table-stack-flat))) > :where(.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub))) + .util-table-group-sub {
+   quel que soit le fond de sa tête. Un frère ne lisant pas le fond d'un autre, la règle suit les rangs de la tête un
+   à un, du premier au huitième : un groupe de plus de neuf lignes reprend, à partir de la dixième, le fond de la
+   table. La tête porte util-table-row pour être comptée. */
+:is(.util-table-even, :where(.util-table-stack:not(.util-table-stack-flat))) > .util-table-group-sub:where(
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + *,
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + *,
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(odd of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *
+) {
 	background-color: var(--background-odd);
 }
 
-:is(.util-table-even, :where(.util-table-stack:not(.util-table-stack-flat))) > :where(.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub))) + .util-table-group-sub {
+:is(.util-table-even, :where(.util-table-stack:not(.util-table-stack-flat))) > .util-table-group-sub:where(
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + *,
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + *,
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *,
+	.util-table-group:nth-child(even of .util-table-row:not(.util-table-group-sub)) + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + .util-table-group-sub + *
+) {
 	background-color: var(--background-even);
 }
 
@@ -3030,11 +3275,13 @@ tr:not(:last-child):has(> .td-border) .td-border {
 	flex-wrap: wrap;
 }
 
+/* Les rangées s'écartent plus que les boutons d'une même rangée : une rangée repliée doit se lire comme une autre ligne,
+   non comme la suite de la précédente */
 .flex-buttons {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.5rem;
+	gap: var(--space-md) var(--space-xs);
 }
 
 .flex-align-center {
@@ -3087,6 +3334,11 @@ tr:not(:last-child):has(> .td-border) .td-border {
 }
 .color-secondary {
 	color: var(--secondary) !important;
+}
+/* La teinte de la série d'un graphique (--chart-bar), pour un graphique dessiné en CSS qui peint en currentColor,
+   comme util-bars ou util-rail. */
+.color-chart {
+	color: var(--chart-bar) !important;
 }
 .color-info {
 	color: var(--info) !important;
@@ -3228,6 +3480,11 @@ tr:not(:last-child):has(> .td-border) .td-border {
 	background-color: var(--secondary-tint) !important;
 }
 
+
+/* La teinte de la série d'un graphique (--chart-bar) en fond, pour la part d'une barre (util-progress-part) ou la marque de sa légende. */
+.bg-chart {
+	background-color: var(--chart-bar) !important;
+}
 
 .bg-neon {
 	background-color: var(--color-neon) !important;

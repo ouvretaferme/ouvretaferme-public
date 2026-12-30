@@ -10,6 +10,7 @@ class Operation extends OperationElement {
 
 	const VAT_KEPT_RATE = 'rate';
 	const VAT_KEPT_ALL = 'all';
+	const VAT_KEPT_RECORDED = 'recorded';
 
 	public static function getSelection(): array {
 
@@ -24,13 +25,13 @@ class Operation extends OperationElement {
 			'cOperationCashflow' => OperationCashflowLib::delegateByOperation(),
 			'cOperationAsset' => OperationAssetLib::delegateByOperation(),
 			'createdBy' => ['id', 'firstName', 'lastName'],
-			// La période que nomme la raison d'une écriture rattachée (OperationUi::getVatDeclarationReason())
-			'vatDeclaration' => ['from', 'to'],
 			// new OperationModel() et non Operation::model() : le singleton est celui de la requête
 			// appelante, le réutiliser ici l'effacerait.
 			'cOperationHash' => new OperationModel()
 				->select([
-					'id', 'hash', 'accountLabel', 'type', 'amount', 'number', 'financialYear' => \financialYear\FinancialYearElement::getSelection(),
+					'id', 'hash', 'operation', 'accountLabel', 'type', 'amount', 'number', 'financialYear' => \financialYear\FinancialYearElement::getSelection(),
+					// Ce qu'une écriture dit une fois pour toutes ses lignes, même quand la liste n'en montre qu'une partie (OperationLib::getEntries())
+					'date', 'occurredAt', 'description', 'document', 'thirdParty', 'journalCode', 'isOpening', 'vatDeclaration',
 					'cOperationAsset' => \journal\OperationAssetLib::delegateByOperation(),
 					// Pour isSharedBetweenCashflows() : le livre-journal la demande sur chaque ligne, et une
 					// requête par ligne n'y serait pas tenable. La collection déléguée en fait une pour le lot,
@@ -82,6 +83,35 @@ class Operation extends OperationElement {
 	/** Les deux questions d'un coup, pour l'écran : la lecture seule voit l'écriture sans pouvoir la rattacher. */
 	public function assertAttachAsset(): bool {
 		return ($this->acceptAttachAsset() and $this->canWrite());
+	}
+
+	/**
+	 * L'état d'une écriture enregistrée qui reçoit un rattachement : le lien ne modifie pas l'écriture, si bien qu'une
+	 * écriture figée par sa validation, par une déclaration de TVA ou par la clôture de son exercice se rattache. Restent
+	 * refusées, validées ou non, les écritures que la clôture a écrites et les à-nouveaux repris de la clôture
+	 * (`isCarriedFromClosing()`), qui reportent un exercice déjà tenu : `getWriteRefusal()` tait ces derniers derrière
+	 * la validation. Le produit de cession réécrit la sortie de la fiche, son prix et sa TVA (`AssetLib::attach()`) : il
+	 * ne se rattache pas dans un exercice clos. Le mode du lien a sa propre garde, `acceptAttachAssetAdd()`.
+	 */
+	public function acceptAttachAssetState(): bool {
+
+		return (
+			$this->isWrittenByClosing() === FALSE and
+			$this->isCarriedFromClosing() === FALSE and
+			($this->isAssetDisposalProduct() === FALSE or $this['financialYear']->isClosed() === FALSE)
+		);
+
+	}
+
+	/**
+	 * Une dépense complémentaire (`OperationAsset::ADD`) augmente la valeur de la fiche et retire les frais de
+	 * l'écriture (`AssetLib::attach()`) : dans un exercice clos, elle réécrirait la base d'amortissement d'un
+	 * exercice que la clôture a arrêté. L'écriture n'y justifie plus qu'une fiche (`OperationAsset::MATCH`).
+	 */
+	public function acceptAttachAssetAdd(): bool {
+
+		return ($this['financialYear']->isClosed() === FALSE);
+
 	}
 
 	public function acceptAttachAsset(): bool {
@@ -189,6 +219,84 @@ class Operation extends OperationElement {
 		};
 	}
 
+	public function isVatAccount(): bool {
+
+		if(isset($this['accountLabel']) === FALSE or $this['accountLabel'] === NULL) {
+			return FALSE;
+		}
+
+		return \account\AccountLabelLib::isFromClass($this['accountLabel'], \account\AccountSetting::VAT_CLASS);
+
+	}
+
+	/**
+	 * La TVA de l'écriture vient-elle de sa facture ? Une saisie sans taxe ni pièce, dont la règle est celle que son compte
+	 * propose, n'en dit rien. Une pièce sans taxe n'en donne aucune à déduire (article 271 du CGI, II, 1, a), sauf en compte
+	 * d'attente, où rien n'est encore décidé. Une écriture importée peut avoir une taxe sans sa règle.
+	 */
+	public function hasInvoiceVat(): bool {
+
+		if($this['vatRate'] > 0.0) {
+			return TRUE;
+		}
+
+		return match($this['vatRule']) {
+			NULL, self::VAT_HC => (
+				$this->isFromDocument() and
+				\account\AccountLabelLib::isFromClass($this['accountLabel'], \account\AccountSetting::WAITING_ACCOUNT_CLASS) === FALSE
+			),
+			self::VAT_0 => (
+				$this->isFromDocument() or
+				\account\AccountLib::getVatRuleByClass($this['account?']()->fetch(eFinancialYear: $this['financialYear']), $this['financialYear']) !== self::VAT_0
+			),
+			default => TRUE,
+		};
+
+	}
+
+	/** Un justificatif, une vente ou le FEC d'un cabinet a donné sa TVA à l'écriture. Une saisie au cahier de caisse a la même lettre qu'une vente. */
+	private function isFromDocument(): bool {
+
+		$this->expects(['hash', 'hasProof', 'isCashWithoutDocument', 'import']);
+
+		return (
+			$this['hasProof'] or
+			$this->isFecImported() or
+			$this['import']->notEmpty() or
+			(mb_substr($this['hash'], -1) === JournalSetting::HASH_LETTER_IMPORT_SELLING and $this['isCashWithoutDocument'] === FALSE)
+		);
+
+	}
+
+	/**
+	 * L'écriture est-elle à un compte de fournisseur ou de client sans compte de TVA au plan ? La TVA qu'elle a alors vient
+	 * de la structure, quand celle d'un acompte (409, 419) vient de son compte.
+	 */
+	public function isThirdPartyWithoutVat(): bool {
+
+		return (
+			\account\AccountLabelLib::isFromClasses($this['accountLabel'], [\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_CLASS, \account\AccountSetting::THIRD_ACCOUNT_CUSTOMER_CLASS]) and
+			($this['account?']()->fetch(eFinancialYear: $this['financialYear'])['vatClass'] ?? NULL) === NULL
+		);
+
+	}
+
+	/** La règle qui dit d'elle-même si la TVA de l'écriture est collectée ou déductible, sans le lire sur son compte. */
+	public function getStandardVatRule(): string {
+
+		if(in_array($this['vatRule'], [self::VAT_STD_COLLECTED, self::VAT_STD_DEDUCTIBLE], TRUE)) {
+			return $this['vatRule'];
+		}
+
+		$isCollected = (
+			\account\AccountLabelLib::isFromClass($this['accountLabel'], \account\AccountSetting::PRODUCT_ACCOUNT_CLASS) or
+			\account\AccountLabelLib::isFromClass((string)($this['account?']()->fetch(eFinancialYear: $this['financialYear'])['vatClass'] ?? ''), \account\AccountSetting::VAT_SELL_CLASS_PREFIX)
+		);
+
+		return $isCollected ? self::VAT_STD_COLLECTED : self::VAT_STD_DEDUCTIBLE;
+
+	}
+
 	public function isFinancialAccount(): bool {
 
 		if(isset($this['accountLabel']) === FALSE or $this['accountLabel'] === NULL) {
@@ -250,7 +358,92 @@ class Operation extends OperationElement {
 	 * voit l'écriture sans pouvoir la rattacher.
 	 */
 	public function assertAttachCashflow(): bool {
-		return ($this->acceptAttachCashflow() and $this->canWrite());
+		return (($this->acceptAttachCashflow() or $this->acceptLinkWithoutEntry()) and $this->canWrite());
+	}
+
+	/**
+	 * À l'engagement, la pièce porte déjà une ligne de banque qu'aucune opération bancaire n'a prise : le rattachement n'y
+	 * pose que le lien, si bien qu'une pièce validée, déclarée en TVA ou d'un exercice clos le reçoit aussi. Chaque
+	 * opération liée prend une ligne, et deux lignes sur le même compte de banque ne se distinguent pas.
+	 *
+	 * Le compte, le montant et le sens se jugent ensuite contre l'opération choisie (`OperationLib::getLinkRefusal()`).
+	 */
+	public function acceptLinkWithoutEntry(): bool {
+
+		$this->expects(['cOperationHash']);
+
+		if($this->acceptCashflowLinkEdit() or $this->isLinkable() === FALSE) {
+			return FALSE;
+		}
+
+		$accountLabels = [];
+		$cashflows = [];
+
+		foreach($this['cOperationHash'] as $eOperationHash) {
+
+			if(\account\AccountLabelLib::isFromClass($eOperationHash['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS)) {
+				$accountLabels[] = $eOperationHash['accountLabel'];
+			}
+
+			foreach($eOperationHash['cOperationCashflow'] as $eOperationCashflow) {
+				$cashflows[$eOperationCashflow['cashflow']['id']] = TRUE;
+			}
+
+		}
+
+		return (count(array_keys(array_count_values($accountLabels), 1, TRUE)) > count($cashflows));
+
+	}
+
+	/**
+	 * Une pièce saisie au journal ou reprise d'un FEC, hors à-nouveaux et hors cahier de caisse : les autres circuits
+	 * (import des ventes, historique de banque, cahier, clôture) tiennent eux-mêmes leurs écritures.
+	 */
+	public function isLinkable(): bool {
+
+		$this->expects(['hash', 'cash']);
+
+		return (
+			in_array(mb_substr($this['hash'], -1), JournalSetting::HASH_LETTERS_LINK, TRUE) and
+			$this['cash']->empty() and
+			$this->isOpeningLine() === FALSE
+		);
+
+	}
+
+	/**
+	 * À l'engagement, l'écriture d'une opération bancaire garde sa lettre quand le rattachement n'a posé qu'un lien :
+	 * elle existait au journal. Celle qui est passée depuis l'opération porte une autre lettre.
+	 */
+	public function isOnlyLinked(): bool {
+
+		$this->expects(['hash', 'financialYear' => ['accountingType']]);
+
+		return (
+			$this['financialYear']->isAccrualEnabled() and
+			in_array(mb_substr($this['hash'], -1), JournalSetting::HASH_LETTERS_LINK, TRUE)
+		);
+
+	}
+
+	/**
+	 * Une ligne du bilan d'ouverture, reprise de la clôture ou saisie, telle que `OperationLib::applyOpening()` la
+	 * cherche en base.
+	 */
+	public function isOpeningLine(): bool {
+
+		$this->expects(['date', 'journalCode', 'isOpening', 'financialYear' => ['startDate']]);
+
+		return (
+			$this->isCarriedFromClosing() or
+			$this['isOpening'] or
+			(
+				$this['date'] === $this['financialYear']['startDate'] and
+				$this['journalCode']->notEmpty() and
+				JournalCodeLib::getForBilan()->offsetExists($this['journalCode']['id'])
+			)
+		);
+
 	}
 
 	public function acceptCashflowLinkEdit(): bool {
@@ -369,10 +562,14 @@ class Operation extends OperationElement {
 
 	}
 
+	/**
+	 * Le cadenas se lit par isLocked(), qui juge aussi la modification : une écriture qu'une déclaration de TVA a prise
+	 * sans la numéroter, au livre des recettes ou en attendant le compte rendu d'un envoi par EDI, garde son compte.
+	 */
 	public function getAncillaryMoveRefusal(): ?string {
 
-		if($this['number'] !== NULL) {
-			return 'validated';
+		if($this->isLocked()) {
+			return ($this['number'] !== NULL) ? 'validated' : 'vatDeclaration';
 		} else if($this->isWrittenByClosing()) {
 			return 'closing';
 		} else if($this->isLinkedToAsset()) {
@@ -469,6 +666,56 @@ class Operation extends OperationElement {
 
 	}
 
+	/**
+	 * Ce qui interdit de regrouper cette ligne avec celles d'un autre groupe (`OperationMergeLib`), NULL quand rien ne
+	 * l'interdit. Seules les écritures que la structure saisit ou crée depuis une opération bancaire se regroupent : les
+	 * autres se corrigent là où elles sont nées. Une ligne importée est refusée quelle que soit sa lettre, la clôture levant
+	 * son blocage sur tout groupe qui en a une (`\financialYear\ClosingLib::getUnbalancedGroups()`).
+	 */
+	public function getMergeRefusal(): ?string {
+
+		$this->expects(['cash', 'import']);
+
+		if($this['financialYear']->isCashReceipts()) {
+			return 'cashReceipts';
+		}
+
+		if($this->isFecImported() or $this['import']->notEmpty()) {
+			return 'fecImport';
+		}
+
+		$refusal = $this->getWriteRefusal();
+
+		if($refusal !== NULL) {
+			return in_array($refusal, ['validated', 'vatDeclaration', 'financialYear'], TRUE) ? $refusal : 'origin';
+		}
+
+		if(
+			in_array(mb_substr($this['hash'], -1), JournalSetting::HASH_LETTERS_MERGE, TRUE) === FALSE or
+			$this['cash']->notEmpty()
+		) {
+			return 'origin';
+		}
+
+		// À l'engagement, la taxe attend un règlement au compte du tiers : sans ce compte dans l'écriture, elle y resterait
+		if(
+			$this['financialYear']->isAccrualAccounting() and
+			\account\AccountLabelLib::isFromClasses($this['accountLabel'], [
+				\account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS, \account\AccountSetting::VAT_CHARGES_TO_COLLECT_CLASS,
+				\account\AccountSetting::VAT_SELL_PENDING_CLASS, \account\AccountSetting::VAT_BUY_PENDING_CLASS,
+			])
+		) {
+			return 'vatPending';
+		}
+
+		return NULL;
+
+	}
+
+	public function acceptMerge(): bool {
+		return ($this->getMergeRefusal() === NULL);
+	}
+
 	/** Une écriture reprise du FEC d'un cabinet, sur la lettre de son groupe (`OperationLib::isFecImportHash()`). */
 	public function isFecImported(): bool {
 
@@ -497,6 +744,29 @@ class Operation extends OperationElement {
 			$this['number'] !== NULL or
 			$this['vatDeclaration']->notEmpty()
 		);
+
+	}
+
+	/**
+	 * Validée, déclarée en TVA ou d'un exercice clos : à l'engagement, une telle écriture se rattache sans qu'une de ses
+	 * lignes change, et le rattachement ne peut plus être défait.
+	 */
+	public function isFrozen(): bool {
+		return ($this->getFrozenReason() !== NULL);
+	}
+
+	/** Ce qui fige l'écriture, l'exercice clos d'abord : il a aussi validé ses écritures. NULL quand elle peut être modifiée. */
+	public function getFrozenReason(): ?string {
+
+		if($this['financialYear']->acceptAdd() === FALSE) {
+			return 'financialYear';
+		} else if($this['number'] !== NULL) {
+			return 'number';
+		} else if($this['vatDeclaration']->notEmpty()) {
+			return 'vatDeclaration';
+		} else {
+			return NULL;
+		}
 
 	}
 
@@ -633,6 +903,27 @@ class Operation extends OperationElement {
 
 	}
 
+	/**
+	 * La ligne qu'un cahier actif a importée au compte d'un autre cahier, celle d'un virement entre les deux,
+	 * garde-t-elle son compte, son sens et son montant ? Elle n'est pas une saisie sur le compte de cet autre cahier.
+	 * `eOperationBefore` est la ligne en base, que seul `OperationLib::prepareOperations()` pose : sans elle, la ligne
+	 * est neuve.
+	 */
+	public function isRegisterLineKept(string $accountLabel, \PropertyList $l): bool {
+
+		$eOperationBefore = $this['eOperationBefore'] ?? new Operation();
+
+		return (
+			$eOperationBefore->notEmpty() and
+			$l->isBuilt(['amount', 'type']) and
+			$accountLabel === $eOperationBefore['accountLabel'] and
+			$this['type'] === $eOperationBefore['type'] and
+			round($this['amount'], 2) === round($eOperationBefore['amount'], 2) and
+			\cash\CashLib::getImportedAmount($this['hash']) !== NULL
+		);
+
+	}
+
 	public function acceptDelete(): bool {
 		return ($this->acceptWrite() and $this->isLinkedToAssetAcquisition() === FALSE);
 	}
@@ -674,6 +965,21 @@ class Operation extends OperationElement {
 
 		return $eCashflow;
 
+	}
+
+	/**
+	 * L'historique de la redevabilité de la TVA, que celui qui écrit plusieurs lignes lit une fois et pose sur chacune ;
+	 * une écriture qui ne l'a pas reçu le lit ici, une fois pour toutes les étapes de properties().
+	 */
+	public function getConfigurationHistory(): \Collection {
+		return $this['cConfigurationHistory'] ??= \structure\ConfigurationHistoryLib::getByField(\structure\Structure::getConnected(), 'hasVat');
+	}
+
+	/**
+	 * La structure est-elle redevable de la TVA à la date de l'écriture ? NULL quand elle ne l'a pas dit.
+	 */
+	public function getHasVat(): ?bool {
+		return \structure\ConfigurationLib::getHasVatByHistory(\structure\Structure::getConnected(), $this->getConfigurationHistory(), [$this['date']])[$this['date']];
 	}
 
 	public static function validateBatch(\Collection $cOperation): void {
@@ -781,11 +1087,13 @@ class Operation extends OperationElement {
 
 				$vatOnDebits = \structure\ConfigurationLib::getVatOnDebitsByDate(\structure\Structure::getConnected(), $this['date']);
 
+				$this['financialYear']->expects(['legalCategory']);
+
 				return \journal\CashReceiptsBookLib::acceptAccount(
 					$accountNumber,
 					$vatOnDebits,
 					$this['manualFrom'] === \journal\CashReceiptsBookLib::FROM_BANK,
-					$this['financialYear']->isIndividual()
+					$this['financialYear']['legalCategory']
 				);
 
 			});
@@ -831,6 +1139,7 @@ class Operation extends OperationElement {
 			// (`RegisterLib::getInitialKept()`). Sans date construite, rien ne dit que la saisie est un report à
 			// nouveau, et le refus tient. L'écriture qui corrige l'écart du cahier avec son compte y entre aussi : son
 			// hash vient du serveur, qui a relu l'écart avant de le tirer (`cash\LedgerGapLib::prepareCorrection()`).
+			// La ligne d'un virement entre deux cahiers garde son compte (`isRegisterLineKept()`).
 			->addAfterCheck('register', function(string $accountLabel, \PropertyList $l): bool {
 
 				if($l->origin !== 'entry') {
@@ -838,6 +1147,10 @@ class Operation extends OperationElement {
 				}
 
 				$this['eRegisterHolder'] = \cash\RegisterLib::getHolderForEntry($accountLabel, $this['hash']);
+
+				if($this['eRegisterHolder']->notEmpty() and $this->isRegisterLineKept($accountLabel, $l)) {
+					$this['eRegisterHolder'] = new \cash\Register();
+				}
 
 				return (
 					$this['eRegisterHolder']->empty() or
@@ -935,6 +1248,24 @@ class Operation extends OperationElement {
 			});
 
 		$l->property('vatRate')
+			// Une vente omise qu'une correction de cahier écrit sans taux partirait sans 4457, et ne figurerait sur aucune
+			// ligne de la déclaration (`vat\VatLib::getCashLedgerSaleTax()`). Avant l'étape suivante, qui change le vide en 0.
+			->addAfterCast('empty', function(?float $vatRate, \PropertyList $l): bool {
+
+				return (
+					$vatRate !== NULL or
+					$l->origin !== 'entry' or
+					\journal\OperationLib::isCashLedgerHash($this['hash']) === FALSE or
+					$l->isBuilt(['date', 'accountNumber']) === FALSE or
+					(
+						str_starts_with((string)$this['accountNumber'], (string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS) === FALSE and
+						str_starts_with((string)$this['accountNumber'], \cash\LedgerGapLib::SALE_CLASS) === FALSE
+					) or
+					$this->getHasVat() !== TRUE or
+					\cash\LedgerGapLib::hasVatSale($this['financialYear']) === FALSE
+				);
+
+			})
 			->addAfterCast('vat', function(?float &$vatRate, \PropertyList $l): bool {
 
 				if($l->isBuilt('date') === FALSE) {
@@ -943,11 +1274,9 @@ class Operation extends OperationElement {
 
 				$this->expects(['date']);
 
-				$eStructure = \structure\Structure::getConnected();
-
 				if(
 					$l->origin !== 'document' and
-					\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $this['date']) === FALSE
+					$this->getHasVat() === FALSE
 				) {
 					$vatRate = 0;
 				}
@@ -979,11 +1308,9 @@ class Operation extends OperationElement {
 
 				$this->expects(['date']);
 
-				$eStructure = \structure\Structure::getConnected();
-
 				if(
 					$l->origin !== 'document' and
-					\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $this['date']) === FALSE
+					$this->getHasVat() === FALSE
 				) {
 
 					$vatRule = Operation::VAT_0;
@@ -1001,10 +1328,11 @@ class Operation extends OperationElement {
 					$eFinancialYear = $this['financialYear'] ?? new \financialYear\FinancialYear();
 
 					$vatRule = \account\AccountLib::getVatRule(
-						$eStructure,
+						\structure\Structure::getConnected(),
 						\account\AccountLib::askByClass($this['accountNumber'], $eFinancialYear),
 						$eFinancialYear,
-						$this['date']
+						$this['date'],
+						$this->getConfigurationHistory()
 					);
 
 				}
@@ -1014,7 +1342,8 @@ class Operation extends OperationElement {
 			})
 			// Au livre des recettes, une saisie à la main ne prend que les règles de son sens, celles que le
 			// formulaire propose (`Operation.refreshVatRules()`). Une ligne déjà en base garde sa règle, comme
-			// elle garde son compte.
+			// elle garde son compte, et le sens de sa TVA quand son nouveau compte ne le dit pas : l'avoir d'un fournisseur
+			// reste une TVA déductible.
 			->addAfterCheck('cashReceipts', function(?string $vatRule, \PropertyList $l): bool {
 
 				if($l->origin !== 'entry' or $this['manualFrom'] === NULL or $vatRule === NULL) {
@@ -1027,7 +1356,51 @@ class Operation extends OperationElement {
 
 				$l->skipIfNotBuilt('type');
 
-				return in_array($vatRule, \journal\CashReceiptsBookLib::VAT_RULES[$this['type']], TRUE);
+				if(in_array($vatRule, \journal\CashReceiptsBookLib::VAT_RULES[$this['type']], TRUE)) {
+					return TRUE;
+				}
+
+				$eOperationBefore = $this['eOperationBefore'];
+
+				if(
+					$eOperationBefore->empty() or
+					$eOperationBefore['vatRate'] <= 0.0 or
+					$eOperationBefore['type'] !== $this['type'] or
+					$eOperationBefore->getStandardVatRule() !== $vatRule
+				) {
+					return FALSE;
+				}
+
+				$l->skipIfNotBuilt('accountNumber');
+
+				$eAccount = \account\AccountLib::askByClass($this['accountNumber'], $this['financialYear']);
+
+				return (
+					$eAccount['vatClass'] === NULL or
+					in_array(\account\AccountLib::getVatRuleByClass($eAccount, $this['financialYear']), [Operation::VAT_STD, Operation::VAT_STD_COLLECTED, Operation::VAT_STD_DEDUCTIBLE], TRUE) === FALSE
+				);
+
+			})
+			// Un paiement ou un remboursement de TVA n'a pas de TVA : une règle qui en calcule écrirait une ligne 4456 ou
+			// 4457 à côté de lui, que la déclaration lirait. Une ligne en base qui passe sur l'un de ces comptes est jugée
+			// même si elle garde sa règle.
+			->addAfterCheck('cashReceiptsVat', function(?string $vatRule, \PropertyList $l): bool {
+
+				if($l->origin !== 'entry' or $this['manualFrom'] === NULL or $vatRule === NULL) {
+					return TRUE;
+				}
+
+				$l->skipIfNotBuilt('accountNumber');
+
+				if(
+					$this['financialYear']->isCashReceipts() === FALSE or
+					\journal\CashReceiptsBookLib::getOtherNature($this['accountNumber']) !== \journal\CashReceiptsBookLib::VAT or
+					($vatRule === $this['vatRuleBefore'] and $this['accountNumber'] === $this['accountNumberBefore'])
+				) {
+					return TRUE;
+				}
+
+				return in_array($vatRule, [Operation::VAT_HC, Operation::VAT_0], TRUE);
 
 			});
 

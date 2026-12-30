@@ -10,7 +10,7 @@ new \asset\AssetPage(function($data) {
 	}
 
 })
-	->quick(['description', 'acquisitionVat'], action: function($data) {
+	->quick(['description', 'acquisitionVat', 'startDate'], action: function($data) {
 
 		\securing\LogLib::createByValues(
 			\securing\LogSetting::ASSET_UPDATE,
@@ -22,7 +22,8 @@ new \asset\AssetPage(function($data) {
 	}, validate: fn(string $property) => match($property) {
 		'description' => ['canUpdate', 'acceptUpdate'],
 		'acquisitionVat' => ['canUpdate', 'acceptUpdateAcquisitionVat'],
-	})
+		'startDate' => ['canUpdate', 'acceptUpdateStartDate'],
+	}, update: fn(\asset\Asset $e, array $properties) => ($properties === ['startDate']) ? \asset\AssetLib::updateStartDate($e) : \asset\AssetLib::update($e, $properties))
 	->getCreateElement(function($data) {
 
 		return new \asset\Asset([
@@ -43,6 +44,9 @@ new \asset\AssetPage(function($data) {
 			}
 		}
 
+		// Le compte à trois chiffres dont la fiche manque au bilan (`BalanceSheetUi::getAssetDiscrepancies()`)
+		$data->classPrefix = \asset\AssetLib::isAsset(GET('classPrefix')) ? GET('classPrefix') : '';
+
 		// Références de durées
 		$data->cAmortizationDuration = \company\AmortizationDurationLib::getAll();
 
@@ -50,8 +54,7 @@ new \asset\AssetPage(function($data) {
 		$data->e['isAmortizableAccount'] = ($data->eOperation->notEmpty() and \asset\AmortizationLib::isAmortizableAccount($data->eOperation['accountLabel']));
 		// Le libellé de la date suit le compte que l'écriture donne déjà à la fiche (`AssetUi::getAcquisitionDateLabel()`)
 		$data->e['isGrant'] = ($data->eOperation->notEmpty() and \asset\AssetLib::isGrant($data->eOperation['accountLabel']));
-		\asset\AssetLib::prepareFiscalAmortizationBefore($data->e, $data->eOperation);
-		\asset\AssetLib::prepareAcquisitionVatForm($data->eStructure, $data->e, $data->eOperation->empty() ? NULL : $data->eOperation['date']);
+		\asset\AssetLib::prepareAcquisition($data->eStructure, $data->e, $data->eOperation, $data->eAssetInProgress);
 
 		throw new ViewAction($data);
 
@@ -72,14 +75,15 @@ new \asset\AssetPage(function($data) {
 	})
 	->update(function($data) {
 
-		$data->eAssetInProgress = \asset\AssetLib::getById($data->e['assetInProgress']);
+		// La fiche existe : elle se modifie comme une autre, même née d'une immobilisation en cours
+		$data->eAssetInProgress = new \asset\Asset();
 
 		// Références de durées
 		$data->cAmortizationDuration = \company\AmortizationDurationLib::getAll();
 
 		$data->e['isAmortizableAccount'] = \asset\AmortizationLib::isAmortizableAccount($data->e['accountLabel']);
 		\asset\AssetLib::prepareFiscalAmortizationBefore($data->e);
-		\asset\AssetLib::prepareAcquisitionVatForm($data->eStructure, $data->e, $data->e['acquisitionDate']);
+		\asset\AssetLib::prepareAcquisitionVatForm($data->eStructure, $data->e, $data->e['acquisitionDate'], $data->e['assetInProgress']);
 
 		$data->isFiscal = FALSE;
 
@@ -99,7 +103,7 @@ new \asset\AssetPage(function($data) {
 			throw new ReloadAction('asset', 'Asset::grant.updated');
 		}
 
-	}, addValidate: ['acceptUpdateAll'])
+	}, addValidate: ['acceptUpdateAll'], update: \asset\AssetLib::updateAll(...))
 	// Le formulaire de la modification, réduit à ce que la sortie fiscale d'un bien sorti demande encore
 	->update(function($data) {
 
@@ -114,7 +118,7 @@ new \asset\AssetPage(function($data) {
 		throw new ViewAction($data, ':update');
 
 	}, propertiesUpdate: \asset\AssetLib::getPropertiesUpdateFiscal(), page: 'updateFiscal', validate: ['canUpdate', 'acceptUpdateFiscal'])
-	->doUpdateProperties('doUpdateFiscal', \asset\AssetLib::getPropertiesUpdateFiscal(), function($data) {
+	->doUpdate(function($data) {
 
 		\securing\LogLib::createByValues(
 			\securing\LogSetting::ASSET_UPDATE,
@@ -123,7 +127,7 @@ new \asset\AssetPage(function($data) {
 
 		throw new ReloadAction('asset', 'Asset::asset.updated');
 
-	}, validate: ['canUpdate', 'acceptUpdateFiscal'])
+	}, propertiesUpdate: \asset\AssetLib::getPropertiesUpdateFiscal(), page: 'doUpdateFiscal', validate: ['canUpdate', 'acceptUpdateFiscal'], update: \asset\AssetLib::updateFiscal(...))
 	->post('query', function($data) {
 
 		$data->isSalePrefilled = FALSE;
@@ -208,9 +212,14 @@ new \asset\AssetPage(function($data) {
 			'excludedAssetIds' => array_filter(array_map(intval(...), explode(',', POST('excludedAssets')))),
 		]);
 
+		$eOperation = \journal\OperationLib::getById(POST('operation', 'int'));
+
 		$data->cAsset = match(POST('mode')) {
 			\journal\OperationAsset::MATCH => \asset\AssetLib::getAll($search)->find(fn($e) => $e->amountLeftToAttach() > 0),
-			\journal\OperationAsset::ADD => \asset\AssetLib::getAll($search)->find(fn($e) => $e->acceptAttach()),
+			\journal\OperationAsset::ADD => \asset\AssetLib::getAll($search)->find(fn($e) => (
+				$e->acceptAttach() and
+				($eOperation->empty() or $e->getPreviousOpen($eOperation)->empty())
+			)),
 			\journal\OperationAsset::DISPOSAL => \asset\AssetLib::getForDisposalProduct($data->eStructure, $search),
 			default => \asset\AssetLib::getAll($search),
 		};
@@ -244,7 +253,7 @@ new \asset\AssetPage(function($data) {
 
 		throw new ReloadAction('asset', 'Asset::asset.deleted');
 
-	})
+	}, delete: fn(\asset\Asset $e) => \asset\AssetLib::deleteUnderLock($e))
 ;
 
 new \asset\AssetPage(function($data) {
@@ -255,6 +264,9 @@ new \asset\AssetPage(function($data) {
 
 })
 	->read('/immobilisation/{id}', function($data) {
+
+		// Les affectations d'une subvention servent à son plan, à sa ligne du registre et à ses biens financés
+		\asset\AllocationLib::fillReads(new Collection([$data->e]));
 
 		// Le plan se calcule avant de choisir l'onglet : c'est lui qui dit si l'onglet a lieu d'être,
 		// une fiche reprise après la fin de son plan n'ayant aucune période à montrer.
@@ -332,6 +344,12 @@ new \asset\AssetPage(function($data) {
 			new \asset\Depreciation(['asset' => $data->e, 'financialYear' => $eFinancialYear, 'way' => \asset\Depreciation::RECOVERY])->assertCreate()
 		);
 
+		// Un changement de durée prend effet au premier jour de l'exercice affiché, qui doit lui aussi être ouvert
+		$data->e['canRevise'] = (
+			$data->e->acceptRevise() and
+			new \asset\Revision(['asset' => $data->e, 'financialYear' => $eFinancialYear])->assertCreate()
+		);
+
 		$data->e['hasAncillary'] = (
 			$eFinancialYear->acceptAncillaryResult() and
 			$data->e->acceptAncillary($eFinancialYear)
@@ -371,6 +389,10 @@ new \asset\AssetPage(function($data) {
 		}
 
 		\asset\AssetLib::prepareSummary($data->e, $eFinancialYearDisposal);
+
+		$data->e['register'] = \asset\AmortizationLib::getByAsset($data->e, $eFinancialYear);
+
+		\asset\AssetLib::fillAccountInYear(new Collection([$data->e]), $eFinancialYear);
 
 		$data->e['eFinancialYearDisposal'] = $eFinancialYearDisposal;
 
@@ -799,6 +821,8 @@ new \asset\AssetPage(function($data) {
 		throw new ViewAction($data);
 
 	})
+	// Sans `acceptDispose` : `AssetLib::disposeFromInput()` le juge sous le verrou de la fiche, et répond par un message
+	// à une page restée ouverte sur un bien déjà sorti
 	->write('doDispose', function($data) {
 
 		$fw = new FailWatch();
@@ -856,7 +880,7 @@ new \asset\AssetPage(function($data) {
 			.$success
 		);
 
-	}, addValidate: ['acceptDispose'])
+	})
 	->write('unattach', function($data) {
 
 		$eOperation = \journal\OperationLib::getById(POST('operation'));
@@ -964,7 +988,7 @@ new \journal\OperationPage(function($data) {
 
 		throw new ViewAction($data);
 
-	}, addValidate: ['acceptAttachAsset'])
+	}, addValidate: ['acceptAttachAssetState', 'acceptAttachAsset'])
 	->read('selectAsset', function($data) {
 
 		$eAsset = \asset\AssetLib::getById(GET('asset'));
@@ -1019,5 +1043,8 @@ new \journal\OperationPage(function($data) {
 
 		throw new ReloadAction('asset', 'Asset::attached');
 
-	}, addValidate: ['acceptAttachAsset'])
+	// acceptAttachAssetState() à la place de acceptWrite(), que write() demande par défaut : le rattachement ne modifie pas
+	// l'écriture, et une écriture figée par une déclaration de TVA ou par la clôture de son exercice se rattache, comme elle
+	// reçoit sa fiche (`AssetLib::createFrom()`)
+	}, validate: ['canWrite', 'acceptAttachAssetState', 'acceptAttachAsset'])
 ?>

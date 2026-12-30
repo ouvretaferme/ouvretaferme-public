@@ -3,7 +3,7 @@
  * La page Cagnottes du bureau (menu « Les paniers » : `canManage()` sur la structure AMAP) : les
  * cagnottes des adhérents chez chaque producteur du collectif dont un contrat se règle par la
  * cagnotte (`WalletLib::getProducersByAmap()`), dans le tableau Cagnotte de l'onglet Règlements du
- * producteur (`SubscriptionPaymentLib::getModesByProducer()`). Le bureau les crédite d'un chèque reçu
+ * producteur (`SubscriptionPaymentLib::getModesByProducer()`). Le bureau les crédite d'un règlement reçu
  * par le geste du producteur (`page/wallet.p.php`). Ce qui se règle au producteur, à la distribution ou sur
  * facture, n'y paraît pas, et les cotisations à régler sont sur la liste des adhérents.
  */
@@ -99,7 +99,27 @@ new \amap\ProducerPage()
 
 		throw new ViewAction($data);
 
-	}, validate: ['canReadPayments']);
+	}, validate: ['canReadPayments'])
+	/**
+	 * « Encaisser » toutes les ventes livrées d'un adhérent qui en doit plusieurs, depuis l'onglet, par le même
+	 * encaissement que la feuille de distribution (`SaleLib::payByPayer()`). L'onglet se recharge : le geste
+	 * change le groupe, chaque date qu'il solde et le total en retard de la tête.
+	 */
+	->write('doPaySales', function($data) {
+
+		\amap\WalletLib::fillByProducer($data->e);
+
+		$data->eCustomer = \amap\SubscriptionPaymentLib::getForPaySales($data->e, POST('customer', '?int'))->validate();
+
+		[$cPayment, $eMethod] = \amap\SaleLib::payByPayer($data->e, $data->eCustomer, $_POST);
+
+		throw new ReloadAction('amap', 'SubscriptionDistribution::paid', [
+			'eCustomer' => $data->eCustomer,
+			'amount' => $cPayment->sum('amountIncludingVat'),
+			'eMethod' => $eMethod
+		]);
+
+	}, validate: ['canPaySales', 'acceptPaySales']);
 
 /**
  * Le pointage imprimé d'une échéance, fabriqué comme la feuille de distribution (`page/sheet.p.php`) :
@@ -204,9 +224,10 @@ $throwPaid = function(\Collection $cSubscriptionPayment, string $success, ?\Clos
 };
 
 /**
- * Le tableau Échéances de l'onglet (`origin=scheduled`) ne redessine que le rang du geste et le titre
- * de sa date, relus comme le rechargement les lirait (`SubscriptionPaymentLib::getScheduledGroup()`) :
- * le rang garde sa place jusqu'au rechargement, même réglé. Un rang que le tableau ne montre plus,
+ * Le tableau Échéances de l'onglet (`origin=scheduled`) ne redessine que le rang du geste, le titre de
+ * sa date et la tête de l'onglet, relus comme le rechargement les lirait
+ * (`SubscriptionPaymentLib::getScheduledGroup()`, `getModesByProducer()`) : le rang garde sa place
+ * jusqu'au rechargement, même réglé. Un rang que le tableau ne montre plus,
  * sorti de l'échéancier entre-temps, recharge la page.
  */
 $throwRow = function($data, ?\Collection $cProducer = NULL): void {
@@ -235,6 +256,8 @@ $throwRow = function($data, ?\Collection $cProducer = NULL): void {
 	$data->checks = $checks;
 	$data->eSubscriptionPayment = $eSubscriptionPayment;
 	$data->dates = \amap\SubscriptionPaymentLib::getDatesByProducer($eProducer);
+	$data->modes = \amap\SubscriptionPaymentLib::getModesByProducer($eProducer, FALSE);
+	$data->late = \amap\SubscriptionPaymentLib::getLateByModes($data->modes);
 
 	throw new ViewAction($data, ':doRow');
 
@@ -277,9 +300,10 @@ new \amap\SubscriptionPaymentPage()
 			$throwRow($data);
 		}
 
-		\amap\SubscriptionPaymentLib::unpay($data->e);
+		$changed = \amap\SubscriptionPaymentLib::unpay($data->e);
 
-		if($redraw) {
+		// Un montant changé se lit aussi sur les autres échéances de l'adhérent, hors du rang redessiné
+		if($redraw and $changed === FALSE) {
 			$throwRow($data);
 		}
 
@@ -333,9 +357,23 @@ new \amap\SubscriptionPaymentPage()
 	}, validate: ['canPay'])
 	->write('doUnreceiveCheck', function($data) {
 
+		$return = ($data->e->isCheckExceeding() or $data->e->isCheckKept());
+
 		\amap\SubscriptionPaymentLib::unreceiveCheck($data->e);
 
-		throw new ReloadAction('amap', 'SubscriptionPayment::checkUnreceived');
+		if($return === FALSE) {
+			throw new ReloadAction('amap', 'SubscriptionPayment::checkUnreceived');
+		}
+
+		$eProducer = $data->e['subscription']['contract']['producer'];
+
+		// Le chèque rendu était peut-être tout ce que la date montrait : sa page n'existe plus, et la recharger
+		// rendrait 404.
+		if(array_key_exists($data->e['dueAt'], \amap\SubscriptionPaymentLib::getDatesByProducer($eProducer)) === FALSE) {
+			throw new RedirectAction(\amap\SubscriptionPaymentUi::url($eProducer['producer'], $eProducer, 'scheduled').'&success=amap\\SubscriptionPayment::checkReturned');
+		}
+
+		throw new ReloadAction('amap', 'SubscriptionPayment::checkReturned');
 
 	}, validate: ['canPay'])
 	->write('doPostpone', function($data) {
@@ -355,7 +393,7 @@ new \amap\SubscriptionPaymentPage()
 
 new Page()
 	/**
-	 * « Chèques reçus » d'une ligne du groupe « Chèques à remettre » : toutes les échéances de la
+	 * « Noter les chèques reçus » d'une ligne du groupe « Chèques à remettre » : toutes les échéances de la
 	 * souscription dont le chèque reste à remettre, relues ici (`getChecksToReceive()`). La souscription
 	 * se lit dans l'AMAP de son rattachement, et le droit est celui de la note sur chacune.
 	 */
@@ -427,7 +465,8 @@ new Page()
 	 * leurs contrats coché d'avance, et la date de réception. Depuis la page d'une échéance, les
 	 * échéances cochées (`ids`), la date préremplie à aujourd'hui ; depuis le titre d'une date de l'onglet (`producer`), toutes celles de
 	 * la date que le producteur peut encore noter, relues ici, la date choisie par le sélecteur : un
-	 * interrupteur joué depuis l'affichage n'en laisse aucune périmée dans le panneau.
+	 * interrupteur joué depuis l'affichage n'en laisse aucune périmée dans le panneau. Un chèque à rendre n'y entre
+	 * pas : le producteur le dépose par sa roue s'il ne le rend pas.
 	 */
 	->get('payCollection', function($data) use($readPayCollection) {
 
@@ -439,7 +478,7 @@ new Page()
 			$eProducer = \amap\ProducerLib::readByElement('amap\\Producer', GET('producer', '?int'));
 
 			$data->c = \amap\SubscriptionPaymentLib::getByDate($eProducer, $data->date)
-				->find(fn(\amap\SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->assertPay());
+				->find(fn(\amap\SubscriptionPayment $eSubscriptionPayment) => ($eSubscriptionPayment->assertPay() and $eSubscriptionPayment->isCheckToReturn() === FALSE));
 
 			// Aucune à noter, ou un compte qui ne les note pas, rend 404 (`Collection::validate()`).
 			$data->c->validate('canPay');

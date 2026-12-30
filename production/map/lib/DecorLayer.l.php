@@ -18,17 +18,26 @@ class DecorLayerLib extends DecorLayerCrud {
 	}
 
 	/**
-	 * Un calque neuf prend la place qui suit le dernier : la carte les montre dans l'ordre de leur création.
+	 * Un calque neuf prend la place qui suit le dernier : la carte les montre dans l'ordre de leur création. Le plafond
+	 * et la place se lisent en lecture verrouillante, après le verrou de la structure qui range deux créations
+	 * simultanées l'une après l'autre : lus avant, les deux prendraient la même place et passeraient ensemble sous le
+	 * plafond (décidé le 2026-12-18).
 	 */
 	public static function create(DecorLayer $e): void {
 
 		$e->expects(['structure']);
 
+		DecorLayer::model()->beginTransaction();
+
+		\structure\Structure::model()->lockForUpdate($e['structure']);
+
 		$positions = DecorLayer::model()
 			->whereStructure($e['structure'])
+			->option('for-update')
 			->getColumn('position');
 
 		if(count($positions) >= MapSetting::DECOR_LAYER_MAX) {
+			DecorLayer::model()->commit();
 			DecorLayer::fail('structure.limit');
 			return;
 		}
@@ -36,6 +45,8 @@ class DecorLayerLib extends DecorLayerCrud {
 		$e['position'] = ($positions === []) ? 0 : max($positions) + 1;
 
 		parent::create($e);
+
+		DecorLayer::model()->commit();
 
 	}
 

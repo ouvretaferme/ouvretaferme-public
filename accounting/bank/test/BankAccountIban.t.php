@@ -1,6 +1,8 @@
 <?php
 namespace bank;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * L'IBAN d'un compte saisi sur sa fiche (`/bank/account:doUpdate`, chantier pieces-justificatives, lot iban-compte) :
  * les relevés reçus par e-mail rejoignent le compte dont l'IBAN s'imprime sur eux (`\proof\BankStatementLib::getBankAccount()`),
@@ -12,6 +14,8 @@ namespace bank;
  * Lancement : dev/test package=bank file=BankAccountIban
  */
 class BankAccountIbanTest extends \account\AccountingTest {
+
+	use \structure\PageReplayFixture;
 
 	const IBAN = 'FR7630004000031234567890143';
 	const IBAN_OTHER = 'FR7610107001011234567890129';
@@ -64,12 +68,30 @@ class BankAccountIbanTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * La fiche s'ouvre à qui gère la comptabilité (`canManageAccounting`) : un membre qui ne la gère pas, et un compte
-	 * qui n'est pas membre, ne changent pas l'IBAN ; le comptable de la structure le change.
+	 * La fiche s'ouvre à qui gère la comptabilité (`canManageAccounting`) : un membre qui la consulte ou qui n'y a pas
+	 * accès, et un compte qui n'est pas membre, ne changent pas l'IBAN ; le comptable de la structure le change.
 	 */
 	public function testIbanNeedsAccountingManagement(): void {
 
 		$eBankAccount = $this->createBankAccount(NULL, FALSE);
+
+		$this->setMembers(\user\UserLib::getByEmail('decor.f1.observateur@example.org'), [static::STRUCTURE => \structure\Role::LIMITED]);
+
+		try {
+
+			$action = $this->executePage('POST', 'bank/account:doUpdate', [
+				'id' => $eBankAccount['id'],
+				'description' => $eBankAccount['description'],
+				'accountNumber' => $eBankAccount['accountNumber'],
+				'iban' => self::IBAN,
+			], 'decor.f1.observateur@example.org');
+
+		} finally {
+			\structure\MemberLib::clearCache();
+		}
+
+		$this->assertEquals(\NotAllowedAction::class, $action, 'le membre qui consulte la comptabilité est refusé');
+		$this->assertEquals(NULL, $this->read($eBankAccount)['iban'], 'et ne change pas l\'IBAN');
 
 		foreach(['decor.f1.observateur@example.org', 'decor.sans.structure@example.org'] as $email) {
 

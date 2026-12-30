@@ -1,6 +1,8 @@
 <?php
 namespace series;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Les interventions retardées dans l'export PDF du planning hebdomadaire.
  *
@@ -24,8 +26,19 @@ namespace series;
  */
 class PlanningDelayedTest extends SeriesFixtureTest {
 
+	use \structure\PageReplayFixture;
+
 	/** Deux semaines de retard : dans la fenêtre de rattrapage quelle que soit sa valeur, `planningDelayedMax` se comptant en mois. */
 	const DELAY_DAYS = 14;
+
+	/** Le PDF de la semaine rend les interventions pour l'export (`TaskWeekPdfUi::__construct()`), et ce réglage vaut pour tout le processus. */
+	public function tearDown(): void {
+
+		parent::tearDown();
+
+		TaskUi::setExport(FALSE);
+
+	}
 
 	private function getWeek(): string {
 
@@ -116,6 +129,26 @@ class PlanningDelayedTest extends SeriesFixtureTest {
 		$h = new \planning\TaskWeekPdfUi()->getDelayed($this->eStructure, $this->getWeek(), new \Collection());
 
 		$this->assertEquals('', $h, 'sans retard, pas de titre orphelin sur le PDF');
+
+	}
+
+	/** Une adresse sans semaine, ou dont la semaine n'existe pas, ouvre la semaine en cours, comme les écrans du planning. */
+	public function testMissingWeekIsTheCurrentOne(): void {
+
+		foreach([[], ['week' => ''], ['week' => '2027-W53']] as $input) {
+
+			$url = \Lime::signRemote('selling', '/work/planning:getWeeklyPdf?'.http_build_query(['id' => $this->eStructure['id']] + $input));
+			parse_str(parse_url($url, PHP_URL_QUERY), $signed);
+
+			$thrown = $this->replayPage('work/planning', 'getWeeklyPdf', 'GET', new \user\User(), $signed, server: ['REQUEST_URI' => $url]);
+
+			$this->assertTrue($thrown instanceof \ViewAction, json_encode($input).' : '.$this->describeThrown($thrown));
+
+			if($thrown instanceof \ViewAction) {
+				$this->assertEquals($this->getWeek(), new \ReflectionProperty(\ViewAction::class, 'data')->getValue($thrown)->week, json_encode($input).' : la semaine en cours');
+			}
+
+		}
 
 	}
 

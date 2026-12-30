@@ -105,20 +105,16 @@ class Form2033ControlUi extends ControlUi {
 		$gap = $control['gap'];
 
 		return match($control['code']) {
-			'bondPremium' => p(
-				"Le compte {accounts} n'est pas soldé. Les primes de remboursement des emprunts n'ont aucune case au 2033-A. Demandez à votre service des impôts des entreprises où les déclarer.",
-				"Les comptes {accounts} ne sont pas soldés. Les primes de remboursement des emprunts n'ont aucune case au 2033-A. Demandez à votre service des impôts des entreprises où les déclarer.",
+			'bondPremium' => p("Le compte {accounts} n'est pas soldé. Les primes de remboursement des emprunts n'ont aucune case au 2033-A.", "Les comptes {accounts} ne sont pas soldés. Les primes de remboursement des emprunts n'ont aucune case au 2033-A.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
+			).$this->getGesture(s("Demandez à votre service des impôts des entreprises où les déclarer.")),
 			'bare' => $this->getBareText($control['case'], $gap),
-			'liaison' => p(
-				"Le compte de liaison {accounts} n'est pas soldé, et son solde est compté en 156 avec les emprunts et dettes assimilées. Un compte de liaison se solde avant les comptes annuels.",
-				"Les comptes de liaison {accounts} ne sont pas soldés, et leur solde est compté en 156 avec les emprunts et dettes assimilées. Un compte de liaison se solde avant les comptes annuels.",
+			'liaison' => p("Le compte de liaison {accounts} n'est pas soldé, et son solde est compté en 156 avec les emprunts et dettes assimilées.", "Les comptes de liaison {accounts} ne sont pas soldés, et leur solde est compté en 156 avec les emprunts et dettes assimilées.",
 				count($gap),
 				['accounts' => $this->getList(array_map(strval(...), array_keys($gap)))]
-			),
-			'cashAccounting' => s("Vous tenez cette comptabilité en trésorerie, vos créances et vos dettes ne seront donc constatées qu'à la clôture. D'ici là, les cases des clients (068), des fournisseurs (166) et des autres créances et dettes ne sont pas justes, et la liasse ne se dépose pas."),
+			).$this->getGesture(p("Soldez-le avant d'établir les comptes annuels.", "Soldez-les avant d'établir les comptes annuels.", count($gap))),
+			'cashAccounting' => s("Vous tenez cette comptabilité en trésorerie, et vous saisirez vos créances et vos dettes à la date de clôture. D'ici là, les cases des clients (068), des fournisseurs (166) et des autres créances et dettes ne sont pas justes, et vous ne pouvez pas déposer la liasse."),
 			'carryBack' => s("Le déficit reporté en arrière ({value}) ne peut dépasser ni le déficit de l'exercice ({deficit}), ni {ceiling} (article 220 quinquies du code général des impôts).", [
 				'value' => \util\TextUi::money($gap['value'], precision: 0),
 				'deficit' => \util\TextUi::money($gap['deficit'], precision: 0),
@@ -128,54 +124,42 @@ class Form2033ControlUi extends ControlUi {
 				'value' => \util\TextUi::money($gap['value'], precision: 0),
 				'gain' => \util\TextUi::money($gap['gain'], precision: 0),
 			]),
-			'unpriced' => p(
-				"{value} cession du registre n'a pas de prix de cession, sa plus-value ou sa moins-value ne se calcule donc pas au cadre III.",
-				"{value} cessions du registre n'ont pas de prix de cession, leur plus-value ou leur moins-value ne se calcule donc pas au cadre III.",
+			'unpriced' => p("{value} cession du registre n'a pas de prix de cession, et sa plus-value ou sa moins-value n'est pas calculée au cadre III.", "{value} cessions du registre n'ont pas de prix de cession, et leur plus-value ou leur moins-value n'est pas calculée au cadre III.",
 				$gap
-			),
-			'participationUndated' => p(
-				"{value} cession de titres de participation du registre n'a pas de date d'entrée. Sa durée de détention ne se calcule pas, et son résultat de cession n'est donc pas compté au cadre III. Complétez sa fiche au registre des immobilisations.",
-				"{value} cessions de titres de participation du registre n'ont pas de date d'entrée. Leur durée de détention ne se calcule pas, et leur résultat de cession n'est donc pas compté au cadre III. Complétez leurs fiches au registre des immobilisations.",
+			).$this->getGesture(p("Saisissez son prix sur sa fiche au registre des immobilisations.", "Saisissez leur prix sur leurs fiches au registre des immobilisations.", $gap)),
+			'participationUndated' => p("{value} cession de titres de participation du registre n'a pas de date d'entrée. Sans elle, sa durée de détention n'est pas connue, et son résultat de cession n'est pas compté au cadre III.", "{value} cessions de titres de participation du registre n'ont pas de date d'entrée. Sans elle, leur durée de détention n'est pas connue, et leur résultat de cession n'est pas compté au cadre III.",
 				$gap
-			),
+			).$this->getGesture(p("Complétez sa fiche au registre des immobilisations.", "Complétez leurs fiches au registre des immobilisations.", $gap)),
 			'disposals' => p(
-				"{value} cession de l'exercice, au compte {accounts}, n'a pas de fiche au registre des immobilisations. Sa valeur d'actif et ses amortissements ne sont pas connus. Une mise au rebut se compte en moins-value de sa valeur nette comptable, mais une vente reste sans résultat au cadre III tant que sa fiche n'est pas créée.",
-				"{value} cessions de l'exercice, au compte {accounts}, n'ont pas de fiche au registre des immobilisations. Leur valeur d'actif et leurs amortissements ne sont pas connus. Une mise au rebut se compte en moins-value de sa valeur nette comptable, mais une vente reste sans résultat au cadre III tant que sa fiche n'est pas créée.",
+				"{value} cession de l'exercice, écrite en {accounts}, n'a pas de fiche au registre des immobilisations, et sa valeur d'actif et ses amortissements ne sont pas connus. Créez sa fiche, sans laquelle une vente reste sans résultat au cadre III. Une mise au rebut est comptée en moins-value de sa valeur nette comptable.",
+				"{value} cessions de l'exercice, écrites en {accounts}, n'ont pas de fiche au registre des immobilisations, et leur valeur d'actif et leurs amortissements ne sont pas connus. Créez leurs fiches, sans lesquelles une vente reste sans résultat au cadre III. Une mise au rebut est comptée en moins-value de sa valeur nette comptable.",
 				$gap['count'],
 				['accounts' => $this->getList($gap['accounts'])]
 			),
-			'disposalTitles' => p(
-				"{value} cession de titres, lue au compte 7671, n'a pas de fiche au registre. Sa plus-value ou sa moins-value est comptée à court terme, au taux normal. S'il s'agit de titres de participation détenus depuis deux ans au moins, créez leur fiche en 261 pour qu'elle passe au long terme, au taux de 0 %, une plus-value n'étant alors imposée que sur une quote-part de frais et charges de 12 % (case 330).",
-				"{value} cessions de titres, lues au compte 7671, n'ont pas de fiche au registre. Leur plus-value ou leur moins-value est comptée à court terme, au taux normal. S'il s'agit de titres de participation détenus depuis deux ans au moins, créez leur fiche en 261 pour qu'elle passe au long terme, au taux de 0 %, une plus-value n'étant alors imposée que sur une quote-part de frais et charges de 12 % (case 330).",
+			'disposalTitles' => p("{value} cession de titres, lue au compte 7671, n'a pas de fiche au registre. Sa plus-value ou sa moins-value est comptée à court terme, au taux normal. S'il s'agit de titres de participation détenus depuis deux ans au moins, créez leur fiche en 261 : leur plus-value passe alors au long terme, au taux de 0 %, et seule une quote-part de frais et charges de 12 % est imposée (case 330).", "{value} cessions de titres, lues au compte 7671, n'ont pas de fiche au registre. Leur plus-value ou leur moins-value est comptée à court terme, au taux normal. S'il s'agit de titres de participation détenus depuis deux ans au moins, créez leur fiche en 261 : leur plus-value passe alors au long terme, au taux de 0 %, et seule une quote-part de frais et charges de 12 % est imposée (case 330).",
 				$gap['count']
 			),
-			'disposalTitlesUnread' => p(
-				"{value} cession de titres, lue au compte 7671, n'a pas de fiche au registre, et son prix ou sa valeur comptable ne se lit pas sans ambiguïté. Elle reste donc sans résultat au cadre III. Créez sa fiche au registre des immobilisations.",
-				"{value} cessions de titres, lues au compte 7671, n'ont pas de fiche au registre, et leur prix ou leur valeur comptable ne se lit pas sans ambiguïté. Elles restent donc sans résultat au cadre III. Créez leurs fiches au registre des immobilisations.",
+			'disposalTitlesUnread' => p("{value} cession de titres, lue au compte 7671, n'a pas de fiche au registre, et son prix ou sa valeur comptable est ambigu. Elle reste donc sans résultat au cadre III.", "{value} cessions de titres, lues au compte 7671, n'ont pas de fiche au registre, et leur prix ou leur valeur comptable est ambigu. Elles restent donc sans résultat au cadre III.",
 				$gap
-			),
-			'amortizationUnmatched' => s("L'amortissement de la ligne « {line} » à la fin de l'exercice diffère de {value} de celui du début, augmenté des dotations et diminué des sorties et reprises. Un virement d'un compte d'amortissement à un autre, ou une correction passée sans dotation, n'a aucune colonne au cadre II, et la différence s'explique dans l'annexe.", [
+			).$this->getGesture(p("Créez sa fiche au registre des immobilisations.", "Créez leurs fiches au registre des immobilisations.", $gap)),
+			'amortizationUnmatched' => s("L'amortissement de la ligne « {line} » à la fin de l'exercice diffère de {value} de celui du début, augmenté des dotations et diminué des sorties et reprises. Un virement d'un compte d'amortissement à un autre, ou une correction passée sans dotation, n'a aucune colonne au cadre II.", [
 				'line' => new Form2033Ui()->getFixedAssetLine($control['case']),
 				'value' => \util\TextUi::money(abs($gap), precision: 0),
-			]),
-			'associatesMissing' => s("Aucun associé n'est saisi pour cet exercice. Ajoutez-les pour remplir le 2033-F et savoir si le taux réduit de l'impôt sur les sociétés s'applique."),
-			'subsidiaryMissing' => p(
-				"Le compte de titres {accounts} a un solde et aucune filiale n'est saisie. Si la société détient au moins 10 % du capital d'une autre société, déclarez-la au 2033-G.",
-				"Les comptes de titres {accounts} ont un solde et aucune filiale n'est saisie. Si la société détient au moins 10 % du capital d'une autre société, déclarez-la au 2033-G.",
+			]).$this->getGesture(s("Expliquez alors la différence dans l'annexe.")),
+			'associatesMissing' => s("Aucun associé n'est saisi pour cet exercice.").$this->getGesture(s("Ajoutez les associés pour remplir le 2033-F et savoir si le taux réduit de l'impôt sur les sociétés s'applique.")),
+			'subsidiaryMissing' => p("Vous avez des titres au compte {accounts}, mais aucune filiale n'est saisie.", "Vous avez des titres aux comptes {accounts}, mais aucune filiale n'est saisie.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
+			).$this->getGesture(s("Si la société détient au moins 10 % du capital d'une autre société, déclarez-la au 2033-G.")),
 			'cashAccountingUnclosed' => s("Vous tenez cette comptabilité en trésorerie et l'exercice n'est pas clos. Avant de déposer, saisissez vos créances et vos dettes à la date de clôture, sans lesquelles les cases des clients (068), des fournisseurs (166) et des autres créances et dettes ne sont pas justes."),
 			'corporateTaxUncomputed' => $this->getCorporateTaxUncomputedText($gap),
-			'capitalUnsubdivided' => p(
-				"Le capital est porté au compte {accounts}, qui ne dit pas s'il est appelé et versé. Le taux réduit de l'impôt sur les sociétés demande un capital entièrement libéré (article 219 du CGI, I, b). Si une part reste à verser, portez-la au compte 1012, et le taux normal s'appliquera.",
-				"Le capital est porté aux comptes {accounts}, qui ne disent pas s'il est appelé et versé. Le taux réduit de l'impôt sur les sociétés demande un capital entièrement libéré (article 219 du CGI, I, b). Si une part reste à verser, portez-la au compte 1012, et le taux normal s'appliquera.",
+			'capitalUnsubdivided' => p("Le capital est inscrit au compte {accounts}, sans distinction entre le capital appelé et versé et celui qui reste à verser. Le taux réduit de l'impôt sur les sociétés demande un capital entièrement libéré (article 219 du CGI, I, b).", "Le capital est inscrit aux comptes {accounts}, sans distinction entre le capital appelé et versé et celui qui reste à verser. Le taux réduit de l'impôt sur les sociétés demande un capital entièrement libéré (article 219 du CGI, I, b).",
 				count($gap),
 				['accounts' => $this->getList($gap)]
-			),
+			).$this->getGesture(s("Si une part reste à verser, inscrivez-la au compte 1012, et le taux normal s'appliquera.")),
 			'naturalSharesLegal' => p(
-				"Les personnes physiques détiennent moins de 75 % du capital ou des droits aux bénéfices, et le taux normal s'applique à tout le bénéfice. L'associé {names} compte comme elles s'il remplit lui-même les conditions du taux réduit, son capital entièrement libéré et détenu pour 75 % au moins par des personnes physiques (article 219 du CGI, I, b). Le seuil serait alors atteint et le taux réduit s'appliquerait, ce que {siteName} ne vérifie pas et ne calcule pas.",
-				"Les personnes physiques détiennent moins de 75 % du capital ou des droits aux bénéfices, et le taux normal s'applique à tout le bénéfice. Les associés {names} comptent comme elles quand ils remplissent eux-mêmes les conditions du taux réduit, leur capital entièrement libéré et détenu pour 75 % au moins par des personnes physiques (article 219 du CGI, I, b). Le seuil peut alors être atteint et le taux réduit s'appliquer, ce que {siteName} ne vérifie pas et ne calcule pas.",
+				"Les personnes physiques détiennent moins de 75 % du capital ou des droits aux bénéfices, et le taux normal s'applique à tout le bénéfice. L'associé {names} compte comme elles s'il remplit lui-même les conditions du taux réduit, son capital entièrement libéré et détenu pour 75 % au moins par des personnes physiques (article 219 du CGI, I, b). Le seuil serait alors atteint et le taux réduit s'appliquerait, mais ce cas n'est ni vérifié ni calculé.",
+				"Les personnes physiques détiennent moins de 75 % du capital ou des droits aux bénéfices, et le taux normal s'applique à tout le bénéfice. Les associés {names} comptent comme elles quand ils remplissent eux-mêmes les conditions du taux réduit, leur capital entièrement libéré et détenu pour 75 % au moins par des personnes physiques (article 219 du CGI, I, b). Le seuil peut alors être atteint et le taux réduit s'appliquer, mais ce cas n'est ni vérifié ni calculé.",
 				count($gap),
 				['names' => $this->getList(array_map(encode(...), $gap))]
 			),
@@ -189,11 +173,12 @@ class Form2033ControlUi extends ControlUi {
 	 */
 	protected function getCorporateTaxUncomputedText(string $reason): string {
 
-		return s("L'impôt sur les sociétés n'est pas calculé, et le bénéfice n'est pas réparti entre les deux taux au cadre C1 de la 2065.").' '.match($reason) {
-			CorporateTaxLib::CALENDAR_YEAR => s("L'exercice couvre une année civile au cours de laquelle aucun bilan n'a été établi. Renseignez le cadre C1 lors du dépôt."),
-			CorporateTaxLib::ASSOCIATES_MISSING => s("Saisissez les associés au 2033-F."),
-			CorporateTaxLib::SHARES_OVER => s("Les parts des associés du 2033-F dépassent 100 %, corrigez-les."),
-			CorporateTaxLib::SHARES_INCOMPLETE => s("Complétez les parts des associés du 2033-F."),
+		return s("L'impôt sur les sociétés n'est pas calculé, et le bénéfice n'est pas réparti entre les deux taux au cadre C1 de la 2065.").match($reason) {
+			CorporateTaxLib::CALENDAR_YEAR => ' '.s("L'exercice couvre une année civile au cours de laquelle aucun bilan n'a été établi.").$this->getGesture(s("Renseignez le cadre C1 lors du dépôt.")),
+			// Ces trois raisons ne s'écrivent que par leur geste : sans phrase d'état, l'observateur les lit telles quelles
+			CorporateTaxLib::ASSOCIATES_MISSING => ' '.s("Saisissez les associés au 2033-F."),
+			CorporateTaxLib::SHARES_OVER => ' '.s("Les parts des associés du 2033-F dépassent 100 %, corrigez-les."),
+			CorporateTaxLib::SHARES_INCOMPLETE => ' '.s("Complétez les parts des associés du 2033-F."),
 		};
 
 	}
@@ -206,20 +191,16 @@ class Form2033ControlUi extends ControlUi {
 		$arguments = ['accounts' => $this->getList($accounts), 'case' => $case];
 
 		if($case === '132') {
-			return p(
-				"Le compte {accounts} n'est pas ventilé entre la réserve légale (1061), les réserves réglementées (1064) et les autres réserves (1068), son solde est donc compté en {case}, la case des autres réserves. Ventilez-le pour que chaque réserve aille à sa case.",
-				"Les comptes {accounts} ne sont pas ventilés entre la réserve légale (1061), les réserves réglementées (1064) et les autres réserves (1068), leur solde est donc compté en {case}, la case des autres réserves. Ventilez-les pour que chaque réserve aille à sa case.",
+			return p("Le compte {accounts} n'est pas ventilé entre la réserve légale (1061), les réserves réglementées (1064) et les autres réserves (1068), son solde est donc compté en {case}, la case des autres réserves.", "Les comptes {accounts} ne sont pas ventilés entre la réserve légale (1061), les réserves réglementées (1064) et les autres réserves (1068), leur solde est donc compté en {case}, la case des autres réserves.",
 				count($accounts),
 				$arguments
-			);
+			).$this->getGesture(p("Ventilez-le pour que chaque réserve aille à sa case.", "Ventilez-les pour que chaque réserve aille à sa case.", count($accounts)));
 		}
 
-		return p(
-			"Le compte {accounts} n'est pas ventilé par nature de bien, son solde est donc compté en {case} avec les amortissements des immobilisations corporelles. Ventilez-le pour que chaque montant aille à la catégorie de son bien, incorporel ou corporel.",
-			"Les comptes {accounts} ne sont pas ventilés par nature de bien, leur solde est donc compté en {case} avec les amortissements des immobilisations corporelles. Ventilez-les pour que chaque montant aille à la catégorie de son bien, incorporel ou corporel.",
+		return p("Le compte {accounts} n'est pas ventilé par nature de bien, son solde est donc compté en {case} avec les amortissements des immobilisations corporelles.", "Les comptes {accounts} ne sont pas ventilés par nature de bien, leur solde est donc compté en {case} avec les amortissements des immobilisations corporelles.",
 			count($accounts),
 			$arguments
-		);
+		).$this->getGesture(p("Ventilez-le pour que chaque montant aille à la catégorie de son bien, incorporel ou corporel.", "Ventilez-les pour que chaque montant aille à la catégorie de son bien, incorporel ou corporel.", count($accounts)));
 
 	}
 

@@ -23,7 +23,19 @@ class InvoiceImportedSaleTest extends FecFixtureTest {
 
 	private ?bool $hasVatBefore = NULL;
 
+	public function setUp(): void {
+
+		parent::setUp();
+
+		// Les factures reçoivent une page blanche pour PDF : leur rendu passerait par www.dev, qui ne voit pas la
+		// transaction du test
+		\main\PdfLib::setBlank(TRUE);
+
+	}
+
 	public function tearDown(): void {
+
+		\main\PdfLib::setBlank(FALSE);
 
 		if($this->hasVatBefore !== NULL) {
 			\structure\Structure::getConnected()->conf()['hasVat'] = $this->hasVatBefore;
@@ -251,7 +263,7 @@ class InvoiceImportedSaleTest extends FecFixtureTest {
 					$this->assertEquals($hasVat ? 20.00 : 0.00, (float)$eInvoice['vat'], $label.' : 20 % de 100 HT, ou rien sans assujettissement');
 					$this->assertEquals($eSale['priceIncludingVat'], $eInvoice['priceIncludingVat'], $label.' : et son montant');
 					$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['invoice']->is($eInvoice), $label.' : le règlement par la cagnotte passe sur la facture');
-					$this->assertTrue(str_contains($this->getInvoicePdf($eInvoice), 'Reçu Cagnotte de'), $label.' : la facture dit ce que la cagnotte a réglé');
+					$this->assertEquals(1, preg_match('#Reçu [^<]+ \(Cagnotte\)#u', $this->getInvoicePdf($eInvoice)), $label.' : la facture dit ce que la cagnotte a réglé');
 
 					if($importedBefore) {
 						$this->assertEquals($operations, $this->countOperations(), $label.' : la facture n\'écrit rien');

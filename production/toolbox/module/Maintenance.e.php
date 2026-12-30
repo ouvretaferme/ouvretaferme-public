@@ -121,7 +121,8 @@ class Maintenance extends MaintenanceElement {
 
 				return ($value === NULL or $this['equipment']->hasMeter());
 
-			});
+			})
+			->acceptStored(['meter'], []);
 
 		$l->property('everyMonths')
 			->addBeforeCast('once', function(mixed &$value, \PropertyList $l): bool {
@@ -155,7 +156,8 @@ class Maintenance extends MaintenanceElement {
 
 				return ($value === NULL or $this['equipment']->hasMeter());
 
-			});
+			})
+			->acceptStored(['meter'], []);
 
 		// Un entretien qui n'est dû ni à une date ni à un compteur n'a pas d'échéance. La date peut être
 		// passée : l'entretien arrive alors en retard, ce que la personne sait déjà.
@@ -173,7 +175,8 @@ class Maintenance extends MaintenanceElement {
 		// Le seul changement de statut qu'on poste est la suppression (`acceptUpdate()`) : DONE ne se pose
 		// qu'avec l'entretien fait (`MaintenanceDoneLib::create()`).
 		$l->property('status')
-			->addAfterCheck('deleted', fn(string $status): bool => $status === Maintenance::DELETED);
+			->addAfterCheck('deleted', fn(string $status): bool => $status === Maintenance::DELETED)
+			->acceptStored(['deleted'], []);
 
 	}
 

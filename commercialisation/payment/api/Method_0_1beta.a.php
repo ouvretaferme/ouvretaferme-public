@@ -29,9 +29,27 @@ class Method_0_1betaApi extends \ModuleApi {
 
 		$this->element(
 			'payment\Method',
-			fn() => [
-				'id', 'name', 'fqn', 'online', 'status'
+			fn(\ApiData $data, Method $e) => [
+				'id', 'name', 'fqn', 'online', 'status',
+				// Écrites par `paymentMethod/{id}` pour la carte en ligne et le virement : sans elles, un client renverrait des
+				// listes vides et ouvrirait à tous un mode réservé
+				...(self::canReadRestrictions($data, $e) ? ['limitCustomers', 'limitGroups', 'excludeCustomers', 'excludeGroups'] : [])
 			]
+		);
+
+	}
+
+	/**
+	 * Les clients et les groupes à qui un mode est réservé ou refusé ne sortent que pour qui peut l'écrire, comme sur son
+	 * écran (`payment/method:update`). Pour un vendeur en caisse, les champs manquent : une liste vide lui dirait que le
+	 * mode est ouvert à tous. Une clé agit sous le compte d'API, membre de rien, que `Method::canWrite()` refuserait :
+	 * `ApiData::canAdminister()` l'admet, et refuse tout jeton d'une personne, que `canWrite()` juge.
+	 */
+	private static function canReadRestrictions(\ApiData $data, Method $e): bool {
+
+		return (
+			$data->canAdminister() or
+			$e->canWrite()
 		);
 
 	}

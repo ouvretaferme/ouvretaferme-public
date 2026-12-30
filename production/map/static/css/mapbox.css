@@ -30,20 +30,24 @@ div.mapbox-polygon-actions {
 
 /* La bulle, dessinée comme une carte du produit (planche de la recherche de circuitscourts.fr) plutôt qu'au gabarit de
    Mapbox. La croix y est posée en absolu dans le coin (mapbox-gl.css) : la bulle lui réserve sa largeur et un écart,
-   pour que le nom, qui ouvre la bulle, ne la touche jamais. */
+   pour que le nom, qui ouvre la bulle, ne la touche jamais. Un nom est une saisie : un mot plus long que la bulle s'y
+   coupe, sans quoi il passerait sous la croix et sortirait sur la carte. */
 .mapbox-cluster .mapboxgl-popup-content {
-	padding: var(--space-xs) calc(var(--space-lg) + var(--space-xs)) var(--space-xs) var(--space-sm);
+	--mapbox-cluster-close: 2.25rem;
+	padding: var(--space-xs) calc(var(--mapbox-cluster-close) + var(--space-xs)) var(--space-xs) var(--space-sm);
 	border-radius: var(--radius);
 	background-color: var(--background-surface);
 	box-shadow: var(--shadow-v2);
+	overflow-wrap: anywhere;
 }
 
 .mapbox-cluster .mapboxgl-popup-close-button {
-	width: var(--space-lg);
-	height: var(--space-lg);
+	width: var(--mapbox-cluster-close);
+	height: var(--mapbox-cluster-close);
 	padding: 0;
 	border-radius: 0 var(--radius) 0 0;
-	font-size: 1.25rem;
+	font-size: 2rem;
+	line-height: 1;
 }
 
 /* Le repère d'un groupe est un bouton, pour se prendre au clavier, qui ne montre que le repère compté. */

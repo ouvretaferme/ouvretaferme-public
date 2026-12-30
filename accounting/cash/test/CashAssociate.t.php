@@ -124,15 +124,43 @@ class CashAssociateTest extends RegisterFixtureTest {
 
 	}
 
+	/**
+	 * Sans compte ni associé, la ligne est refusée sous le champ de l'associé (`Cash::associate.empty`), et non sur le
+	 * choix « Un associé », qui est fait : le formulaire poste alors un numéro vide, l'API n'en poste aucun. Le retrait
+	 * comme l'apport. Avec l'associé, la même saisie passe, témoin.
+	 */
 	public function testNeitherAccountNorAssociateIsRefused(): void {
 
-		$eCash = $this->newCash();
+		$eThirdParty = $this->createThirdParty('Associé du décor');
 
-		$fw = new \FailWatch();
+		foreach([Cash::DEBIT, Cash::CREDIT] as $type) {
 
-		$eCash->build(CashLib::getPropertiesCreate()($eCash), $this->getInput([]));
+			foreach(['formulaire' => ['accountNumber' => ''], 'API' => []] as $origin => $input) {
 
-		$this->assertTrue($fw->has('Cash::accountNumber.empty'), 'sans compte ni associé, la ligne est refusée');
+				$label = $type.', '.$origin;
+
+				$eCash = $this->newCash();
+
+				$fw = new \FailWatch();
+				$eCash->build(CashLib::getPropertiesCreate()($eCash), $this->getInput($input + ['type' => $type]));
+
+				$this->assertTrue($fw->has('Cash::associate.empty'), $label.' : sans compte ni associé, le refus porte sur l\'associé, lu : '.json_encode($fw->get()));
+				$this->assertFalse($fw->has('Cash::accountNumber.empty'), $label.' : et non sur le choix du compte, lu : '.json_encode($fw->get()));
+
+				unset($fw);
+
+				$eCash = $this->newCash();
+
+				$fw = new \FailWatch();
+				$eCash->build(CashLib::getPropertiesCreate()($eCash), $this->getInput($input + ['type' => $type, 'associate' => $eThirdParty['id']]));
+
+				$this->assertTrue($fw->ok(), $label.' : avec l\'associé, la saisie passe, lu : '.json_encode($fw->get()));
+
+				unset($fw);
+
+			}
+
+		}
 
 	}
 

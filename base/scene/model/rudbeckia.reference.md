@@ -18,7 +18,7 @@ Touffe en pleine floraison, de juillet à octobre, en bordure de potager ou en p
 3. Une touffe haute : les fleurs sont portées au bout de tiges raides et presque nues, très au-dessus d'une rosette basse de feuilles lancéolées, rêches et sombres.
 
 ## Confusions et ce qui sépare
-- **Souci (calendula, `calendula.n.js`)**, lu rudbeckia par un juge du lot 34 : coussin bas aussi haut que large, vert clair, marguerites plates ou en coupe ouverte, **orange** et or, à cœur brun-orangé **plat**, posées juste au-dessus des feuilles. La rudbeckia est une fois et demie plus haute que large, ses fleurs sont **jaune d'or** sans orange, son cœur est **noir et bombé en cône** qui dépasse, ses ligules **retombent** au lieu de remonter en coupe, et ses fleurs sont **loin au-dessus** d'un feuillage vert **sombre** et rêche.
+- **Souci (calendula, `calendula.n.js`)**, lu rudbeckia par un juge : coussin bas aussi haut que large, vert clair, marguerites plates ou en coupe ouverte, **orange** et or, à cœur brun-orangé **plat**, posées juste au-dessus des feuilles. La rudbeckia est une fois et demie plus haute que large, ses fleurs sont **jaune d'or** sans orange, son cœur est **noir et bombé en cône** qui dépasse, ses ligules **retombent** au lieu de remonter en coupe, et ses fleurs sont **loin au-dessus** d'un feuillage vert **sombre** et rêche.
 - **Échinacée (Echinacea purpurea)** : même cône dressé et ligules retombantes, mais ligules rose pourpre et cône orangé. La rudbeckia est jaune d'or à cône noir.
 - **Tournesol** : une seule tête énorme au sommet d'une tige de deux mètres. La rudbeckia porte plusieurs petites têtes sur une touffe à hauteur de genou.
 - **Zinnia (`zinnia.n.js`)** : même port en tiges, mais dômes pleins magenta et rose, sans cœur visible. La rudbeckia a un œil noir dans une fleur jaune ouverte.
@@ -29,7 +29,7 @@ Touffe en pleine floraison, de juillet à octobre, en bordure de potager ou en p
 - Clair : `#f6c823`, les ligules, jaune d'or franc (teinte vers 47°, plus jaune que l'or du souci `#f6b21f` et loin de son orange `#ee7613`) : le plus fort contraste, avec le cône et avec le feuillage.
 - Sombre : `#2b1810`, le cône, brun presque noir.
 - Feuillage : `#4c6a2c`, feuilles de la rosette et des tiges, vert olive sombre et mat (le souci est `#93bb58`, vert clair).
-- Tiges : `#6c8a3a`, vert moyen, plus clair que les feuilles pour que les tiges nues se lisent sous les têtes.
+- Tiges : `#5e7f33`, vert moyen, plus clair que les feuilles pour que les tiges nues se lisent sous les têtes.
 
 ## Sources
 - RHS, Rudbeckia hirta (0,5 à 1 m de haut, 0,1 à 0,5 m d'emprise, cône brun foncé) : https://www.rhs.org.uk/plants/68850/wd/details
@@ -44,3 +44,11 @@ Touffe en pleine floraison, de juillet à octobre, en bordure de potager ou en p
 
 ## Jugement à l'aveugle (version t4)
 Lot 38, trois juges. Les trois la nomment rudbeckia, sûrs, sur les rayons jaune d'or autour d'un cœur brun-noir au bout de longues tiges ; seconde hypothèse échinacée ou tournesol nain. Défaut nommé par le juge exigeant : le cœur se lit en pentagone plat plutôt qu'en cône, et les rayons sont peu nombreux et étroits.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le cône est un chapeau pointu et les ligules sont des rayons plats, alors que la fiche les dit bombé et retombantes.
+- Trait retenu : un gros cône arrondi, brun presque noir, posé sur sept ligules pliées en gouttière qui retombent en jupe ; des feuilles en fer de lance, une moitié à l'ombre.
+- Ton : le clair et le sombre d'une même couleur viennent des normales écrites dans le module.
+- Triangles 60 avant, 89 après, maximum 90.
+- À savoir : sept ligules par tête.
+- Source : cette fiche, aucune photo mesurée.

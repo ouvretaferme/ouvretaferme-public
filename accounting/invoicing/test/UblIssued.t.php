@@ -19,7 +19,8 @@ namespace invoicing;
  * configuration de la structure est posée dans les mémos de `Structure::conf()` et de
  * `selling\ConfigurationLib::getByStructure()`, sous un id qu'aucune structure ne porte. Le régime
  * comptable ne change rien à un document de facture, l'assujettissement si : chaque cas passe par
- * `eachRegime()`, et l'assujettissement du jour est l'inverse de celui de l'émission.
+ * `eachRegime()`. Il se lit sur la vente (`selling\Invoice::isVatLiable()`), et la vente des données du jour a
+ * l'inverse de celui de l'émission : une catégorie ou un motif qui ne viendrait pas du CII émis se verrait.
  *
  * Lancement : dev/test package=invoicing file=UblIssued
  */
@@ -75,6 +76,7 @@ class UblIssuedTest extends \account\AccountingTest {
 				$eInvoice['customer']['vatNumber'] = 'DE123456789';
 				$eInvoice['customer']['invoiceCountry'] = new \user\Country(['id' => 2, 'code' => 'DE']);
 				$eInvoice['customer']['deliveryCountry'] = new \user\Country(['id' => 2, 'code' => 'DE']);
+				$eInvoice['cSale']->first()['vatApplication'] = \selling\Sale::INTRACOM;
 
 				return $eInvoice;
 
@@ -190,6 +192,234 @@ class UblIssuedTest extends \account\AccountingTest {
 
 	}
 
+	/** Des articles en colis : la description des colis reste celle de l'émission, même quand l'unité a changé de nom depuis. */
+	public function testAPackagedInvoice(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$isIssued = FALSE;
+
+			$xml = $this->assertIssuedUblIsKept($accountingMode, $hasVat, function() use (&$isIssued) {
+
+				$eInvoice = $this->getPackagedInvoice($isIssued ? 'filets' : 'sacs & liens');
+				$isIssued = TRUE;
+
+				return $eInvoice;
+
+			});
+
+			$this->assertEquals('2 colis de 2 sacs & liens', $this->value($this->parseUbl($xml), '//cac:InvoiceLine[1]/cac:Item/cbc:Description'), 'BT-154 : le nom de l\'émission');
+
+		});
+
+	}
+
+	/**
+	 * Une facture ou un avoir dont le CII émis compte les colis, 2 en quantité et 2 en BT-149 : l'UBL qui part à sa place
+	 * dit la quantité en unités, et rien d'autre ne change.
+	 */
+	public function testAnInvoiceIssuedInPackages(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			foreach(['facture' => FALSE, 'avoir' => TRUE] as $document => $isCreditNote) {
+
+				$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie').', '.$document.' : ';
+
+				$getInvoice = fn() => $this->setSaleRegime($this->getPackagedInvoice('sacs', $isCreditNote), $hasVat);
+				$eStructure = $this->getStructure(['hasVat' => $hasVat, 'documentItemDetails' => new \Set(\selling\Configuration::REFERENCE)]);
+
+				$xml = new CiiBuilderLib($eStructure, $getInvoice())->build();
+				$xmlPackages = $this->getIssuedInPackages($xml);
+
+				$reading = CiiReadLib::readIssued($xmlPackages);
+
+				$this->assertEquals([2.0, NULL], [$reading['lines'][11]['priceBase'], $reading['lines'][11]['description']], $label.'précondition, le CII émis compte les colis et ne les décrit pas');
+
+				$ubl = $this->buildUbl($eStructure, $getInvoice(), $reading);
+
+				$this->assertEquals($this->buildUbl($eStructure, $getInvoice(), CiiReadLib::readIssued($xml)), $ubl, $label.'l\'UBL est celui d\'une facture émise en unités');
+
+				$valuesIssued = $this->getCiiValues($this->parseCii($xmlPackages));
+				$valuesSent = $this->getUblValues($this->parseUbl($ubl));
+
+				$this->assertEquals(['BT-154 #11', 'BT-148 #12', 'BT-154 #12', 'BT-155 #12', 'BT-161 #12'], array_keys($valuesIssued, NULL, TRUE), $label.'témoin, toute autre donnée est lue dans le CII émis');
+				$this->assertEquals([
+					'BT-129 #11' => ['2', '4'],
+					'BT-149 #11' => ['2', '1'],
+					'BT-154 #11' => [NULL, '2 colis de 2 sacs'],
+				], $this->getDifferences($valuesIssued, $valuesSent), $label.'seules la quantité, sa base et la description changent');
+
+			}
+
+		});
+
+	}
+
+	/** Une facture émise en colis de 1, sans description : sa quantité est déjà en unités, et l'UBL n'y ajoute rien. */
+	public function testAnInvoiceIssuedInPackagesOfOneIsUntouched(): void {
+
+		$getInvoice = function(): \selling\Invoice {
+
+			$eInvoice = $this->getInvoice();
+			$eInvoice['cSale']->first()['cItem']->first()->merge([
+				'packaging' => 1.0,
+				'unit' => new \product\Unit(['id' => 1, 'fqn' => 'kg', 'singular' => 'kg', 'plural' => 'kg', 'short' => 'kg']),
+			]);
+
+			return $eInvoice;
+
+		};
+
+		$eStructure = $this->getStructure();
+		$xml = new CiiBuilderLib($eStructure, $getInvoice())->build();
+
+		$this->assertTrue(str_contains($xml, '<ram:Description>4 colis de 1 kg</ram:Description>'), 'précondition : émise aujourd\'hui, la facture décrit ses colis');
+
+		$reading = CiiReadLib::readIssued(preg_replace('/<ram:Description>4 colis de 1 kg<\/ram:Description>/', '', $xml));
+		$ubl = $this->parseUbl($this->buildUbl($eStructure, $getInvoice(), $reading));
+
+		$this->assertEquals(['4', NULL], [$this->value($ubl, '//cac:InvoiceLine[1]/cbc:InvoicedQuantity'), $this->value($ubl, '//cac:InvoiceLine[1]/cac:Item/cbc:Description')], 'la ligne reste celle de l\'émission');
+
+	}
+
+	/** Le CII tel qu'il s'écrivait avant de compter en unités : 2 colis en quantité, 2 unités par colis en BT-149, sans description. */
+	private function getIssuedInPackages(string $xml): string {
+
+		foreach([
+			'/(<ram:BilledQuantity unitCode="C62">)4\.0000</' => '${1}2.0000<',
+			'/(<ram:BasisQuantity unitCode="C62">)1\.0000</' => '${1}2.0000<',
+			'/\s*<ram:Description>2 colis de 2 [^<]+<\/ram:Description><!--BT-154-->/' => '',
+		] as $pattern => $replacement) {
+
+			$xml = preg_replace($pattern, $replacement, $xml, count: $count);
+			$this->assertTrue($count > 0, 'précondition : le CII porte '.$pattern);
+
+		}
+
+		return $xml;
+
+	}
+
+	/** Les données que portent les deux documents, par terme de la norme. */
+	private function getCiiValues(\DOMXPath $xpath): array {
+
+		$settlement = '//ram:ApplicableHeaderTradeSettlement';
+		$summation = $settlement.'/ram:SpecifiedTradeSettlementHeaderMonetarySummation';
+
+		$values = [
+			'BT-1' => '//rsm:ExchangedDocument/ram:ID',
+			'BT-2' => '//rsm:ExchangedDocument/ram:IssueDateTime/udt:DateTimeString',
+			'BT-3' => '//rsm:ExchangedDocument/ram:TypeCode',
+			'BT-9' => $settlement.'/ram:SpecifiedTradePaymentTerms/ram:DueDateDateTime/udt:DateTimeString',
+			'BT-23' => '//ram:BusinessProcessSpecifiedDocumentContextParameter/ram:ID',
+			'BT-27' => '//ram:SellerTradeParty/ram:Name',
+			'BT-44' => '//ram:BuyerTradeParty/ram:Name',
+			'BT-109' => $summation.'/ram:TaxBasisTotalAmount',
+			'BT-110' => $summation.'/ram:TaxTotalAmount',
+			'BT-112' => $summation.'/ram:GrandTotalAmount',
+			'BT-115' => $summation.'/ram:DuePayableAmount',
+			'BT-118' => $settlement.'/ram:ApplicableTradeTax/ram:CategoryCode',
+		];
+
+		foreach([11, 12] as $id) {
+
+			$line = '//ram:IncludedSupplyChainTradeLineItem[ram:AssociatedDocumentLineDocument/ram:LineID = "'.$id.'"]/';
+
+			$values += [
+				'BT-129 #'.$id => $line.'ram:SpecifiedLineTradeDelivery/ram:BilledQuantity',
+				'BT-130 #'.$id => $line.'ram:SpecifiedLineTradeDelivery/ram:BilledQuantity/@unitCode',
+				'BT-131 #'.$id => $line.'ram:SpecifiedLineTradeSettlement/ram:SpecifiedTradeSettlementLineMonetarySummation/ram:LineTotalAmount',
+				'BT-134 #'.$id => $line.'ram:SpecifiedLineTradeSettlement/ram:BillingSpecifiedPeriod/ram:StartDateTime/udt:DateTimeString',
+				'BT-146 #'.$id => $line.'ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:ChargeAmount',
+				'BT-148 #'.$id => $line.'ram:SpecifiedLineTradeAgreement/ram:GrossPriceProductTradePrice/ram:ChargeAmount',
+				'BT-149 #'.$id => $line.'ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:BasisQuantity',
+				'BT-150 #'.$id => $line.'ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:BasisQuantity/@unitCode',
+				'BT-151 #'.$id => $line.'ram:SpecifiedLineTradeSettlement/ram:ApplicableTradeTax/ram:CategoryCode',
+				'BT-153 #'.$id => $line.'ram:SpecifiedTradeProduct/ram:Name',
+				'BT-154 #'.$id => $line.'ram:SpecifiedTradeProduct/ram:Description',
+				'BT-155 #'.$id => $line.'ram:SpecifiedTradeProduct/ram:SellerAssignedID',
+				'BT-161 #'.$id => $line.'ram:SpecifiedTradeProduct/ram:ApplicableProductCharacteristic/ram:Value',
+			];
+
+		}
+
+		return array_map(fn(string $query) => self::normalizeValue($this->value($xpath, $query)), $values);
+
+	}
+
+	private function getUblValues(\DOMXPath $xpath): array {
+
+		$total = '/*/cac:LegalMonetaryTotal';
+
+		$values = [
+			'BT-1' => '/*/cbc:ID',
+			'BT-2' => '/*/cbc:IssueDate',
+			'BT-3' => '/*/cbc:InvoiceTypeCode | /*/cbc:CreditNoteTypeCode',
+			'BT-9' => '/*/cbc:DueDate | /*/cac:PaymentMeans/cbc:PaymentDueDate',
+			'BT-23' => '/*/cbc:ProfileID',
+			'BT-27' => '//cac:AccountingSupplierParty//cac:PartyLegalEntity/cbc:RegistrationName',
+			'BT-44' => '//cac:AccountingCustomerParty//cac:PartyLegalEntity/cbc:RegistrationName',
+			'BT-109' => $total.'/cbc:TaxExclusiveAmount',
+			'BT-110' => '/*/cac:TaxTotal/cbc:TaxAmount',
+			'BT-112' => $total.'/cbc:TaxInclusiveAmount',
+			'BT-115' => $total.'/cbc:PayableAmount',
+			'BT-118' => '/*/cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:ID',
+		];
+
+		foreach([11, 12] as $id) {
+
+			$line = '/*/*[self::cac:InvoiceLine or self::cac:CreditNoteLine][cbc:ID = "'.$id.'"]/';
+			$quantity = $line.'*[self::cbc:InvoicedQuantity or self::cbc:CreditedQuantity]';
+
+			$values += [
+				'BT-129 #'.$id => $quantity,
+				'BT-130 #'.$id => $quantity.'/@unitCode',
+				'BT-131 #'.$id => $line.'cbc:LineExtensionAmount',
+				'BT-134 #'.$id => $line.'cac:InvoicePeriod/cbc:StartDate',
+				'BT-146 #'.$id => $line.'cac:Price/cbc:PriceAmount',
+				'BT-148 #'.$id => $line.'cac:Price/cac:AllowanceCharge/cbc:BaseAmount',
+				'BT-149 #'.$id => $line.'cac:Price/cbc:BaseQuantity',
+				'BT-150 #'.$id => $line.'cac:Price/cbc:BaseQuantity/@unitCode',
+				'BT-151 #'.$id => $line.'cac:Item/cac:ClassifiedTaxCategory/cbc:ID',
+				'BT-153 #'.$id => $line.'cac:Item/cbc:Name',
+				'BT-154 #'.$id => $line.'cac:Item/cbc:Description',
+				'BT-155 #'.$id => $line.'cac:Item/cac:SellersItemIdentification/cbc:ID',
+				'BT-161 #'.$id => $line.'cac:Item/cac:AdditionalItemProperty/cbc:Value',
+			];
+
+		}
+
+		return array_map(fn(string $query) => self::normalizeValue($this->value($xpath, $query)), $values);
+
+	}
+
+	/** Un nombre sans zéros inutiles et une date sans tirets : les deux documents n'écrivent ni les uns ni les autres pareil. */
+	private static function normalizeValue(?string $value): ?string {
+
+		if($value === NULL) {
+			return NULL;
+		}
+
+		return is_numeric($value) ? (string)(float)$value : preg_replace('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/', '$1$2$3', $value);
+
+	}
+
+	private function getDifferences(array $valuesIssued, array $valuesSent): array {
+
+		$differences = [];
+
+		foreach($valuesIssued as $term => $value) {
+			// Une date du CII, tout en chiffres, se compare en nombre
+			if((string)$value !== (string)self::normalizeValue($valuesSent[$term])) {
+				$differences[$term] = [$value, $valuesSent[$term]];
+			}
+		}
+
+		return $differences;
+
+	}
+
 	/** Ce que le bac à sable de dev écrase dans l'UBL se lit dans le CII émis, inchangé par les données du jour. */
 	public function testThePartiesIdentifiersAreReadFromTheIssuedCii(): void {
 
@@ -236,6 +466,7 @@ class UblIssuedTest extends \account\AccountingTest {
 		}
 
 		$this->assertEquals([], CiiReadLib::readIssued('<Invoice/>'), 'un autre document : rien n\'est lu');
+		$this->assertEquals([], CiiReadLib::readIssued(''), 'un Factur-X vide : rien n\'est lu');
 
 	}
 
@@ -247,7 +478,7 @@ class UblIssuedTest extends \account\AccountingTest {
 
 		$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie').' : ';
 
-		$eInvoice = $getInvoice();
+		$eInvoice = $this->setSaleRegime($getInvoice(), $hasVat);
 		$eStructure = $this->getStructure(['hasVat' => $hasVat] + $configuration);
 
 		$ublIssued = $this->buildUbl($eStructure, $eInvoice);
@@ -255,7 +486,7 @@ class UblIssuedTest extends \account\AccountingTest {
 
 		$this->assertTrue($reading !== [], $label.'précondition : le CII émis se lit');
 
-		$eInvoice = $getInvoice();
+		$eInvoice = $this->setSaleRegime($getInvoice(), $hasVat === FALSE);
 		$eStructure = $this->getStructure([
 			'hasVat' => ($hasVat === FALSE),
 			'vatNumber' => 'FR99123456789',
@@ -296,6 +527,16 @@ class UblIssuedTest extends \account\AccountingTest {
 		$this->assertEquals($ublIssued, $this->buildUbl($eStructure, $eInvoice, $reading), $label.'l\'UBL rebâti avec le CII émis est celui de l\'émission');
 
 		return $ublIssued;
+
+	}
+
+	/** La vente de la facture, enregistrée par une structure assujettie ou non. Une vente dans l'Union n'a jamais de TVA. */
+	private function setSaleRegime(\selling\Invoice $eInvoice, bool $hasVat): \selling\Invoice {
+
+		$eSale = $eInvoice['cSale']->first();
+		$eSale['hasVat'] = ($hasVat and $eSale['vatApplication'] === \selling\Sale::NORMAL);
+
+		return $eInvoice;
 
 	}
 
@@ -409,6 +650,27 @@ class UblIssuedTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * La facture de getInvoice(), ou son avoir, dont les 4 unités du premier article sont livrées en 2 colis de 2, dans
+	 * une unité de la structure, avec un prix barré, une référence et la mention de l'agriculture biologique.
+	 */
+	private function getPackagedInvoice(string $unit, bool $isCreditNote = FALSE): \selling\Invoice {
+
+		$eInvoice = $isCreditNote ? $this->getCreditNote() : $this->getInvoice();
+
+		$eInvoice['cSale']->first()['cItem']->first()->merge([
+			'number' => $isCreditNote ? -2.0 : 2.0,
+			'packaging' => 2.0,
+			'unitPriceInitial' => 3.0,
+			'reference' => 'CAR-01',
+			'organic' => \selling\Item::YES,
+			'unit' => new \product\Unit(['id' => 9, 'fqn' => NULL, 'singular' => $unit, 'plural' => $unit, 'short' => $unit]),
+		]);
+
+		return $eInvoice;
+
+	}
+
 	/** Des règlements en mémoire, par paires mode et état. */
 	private function getPayments(array $payments): \Collection {
 
@@ -485,6 +747,11 @@ class UblIssuedTest extends \account\AccountingTest {
 			'deliveredAt' => '2026-10-01',
 			'pass' => new \pass\Pass(),
 			'duplicateOf' => new \selling\Sale(),
+			'structure' => new \structure\Structure(['id' => self::STRUCTURE_MEMORY]),
+			'hasVat' => TRUE,
+			'vatApplication' => \selling\Sale::NORMAL,
+			'priceExcludingVat' => 16.0,
+			'vat' => round(16.0 * $vatRate / 100, 2),
 		]);
 
 		$items = [];
@@ -547,8 +814,10 @@ class UblIssuedTest extends \account\AccountingTest {
 			'paymentDepositAmount' => NULL,
 			'paymentAmount' => NULL,
 			'deposits' => [],
+			'creditNoteOf' => new \selling\Invoice(),
 			'organic' => FALSE,
 			'conversion' => FALSE,
+			'mentionArticle293' => FALSE,
 			'mentionCashChargeability' => FALSE,
 			'mentionDebitsOption' => FALSE,
 			'priceExcludingVat' => 16.0,
@@ -570,6 +839,20 @@ class UblIssuedTest extends \account\AccountingTest {
 		$xpath = new \DOMXPath($document);
 		$xpath->registerNamespace('cac', 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2');
 		$xpath->registerNamespace('cbc', 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2');
+
+		return $xpath;
+
+	}
+
+	private function parseCii(string $xml): \DOMXPath {
+
+		$document = new \DOMDocument();
+		$this->assertTrue($document->loadXML($xml), 'le document CII est un XML bien formé');
+
+		$xpath = new \DOMXPath($document);
+		$xpath->registerNamespace('rsm', CiiReadLib::RSM);
+		$xpath->registerNamespace('ram', CiiReadLib::RAM);
+		$xpath->registerNamespace('udt', CiiReadLib::UDT);
 
 		return $xpath;
 

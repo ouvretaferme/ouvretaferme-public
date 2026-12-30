@@ -122,7 +122,7 @@ class CollectExcludeTest extends CommunityDecorTest {
 		$eCollect = $this->seedCollect(date('Y-m-d', \Clock::shift('+1 day')), requested: TRUE, name: 'zzTest exclusion ouverte');
 		$eResponse = $this->seedResponse();
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 		CollectResponseLib::answer($eCollect, $eResponse);
 
 		$before = $this->getSection($eCollect);
@@ -143,7 +143,7 @@ class CollectExcludeTest extends CommunityDecorTest {
 		// La confirmation de nuit reconduit les prix de la ferme et la tient pour répondue.
 		$this->setClock(date('Y-m-d', \Clock::shift('+1 day')).' 03:00:00');
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 		CollectResponseLib::answer($eCollect, $eResponse);
 
 		$night = $this->getSection($eCollect);
@@ -187,7 +187,7 @@ class CollectExcludeTest extends CommunityDecorTest {
 
 		$eCollect = $this->seedCollect(date('Y-m-d', \Clock::shift('+10 days')), requested: TRUE, name: 'zzTest exclusion gelée');
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 
 		CollectLib::close($eCollect);
 
@@ -317,7 +317,7 @@ class CollectExcludeTest extends CommunityDecorTest {
 
 		$eCollect = $this->seedCollect(date('Y-m-d', \Clock::shift('+10 days')), requested: TRUE, name: 'zzTest exclusion ferme sortie');
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 
 		CollectLib::close($eCollect);
 
@@ -331,8 +331,7 @@ class CollectExcludeTest extends CommunityDecorTest {
 		$this->assertTrue($section->cMember->offsetExists($first['id']) and $section->cMember[$first['id']]['left'], 'le témoin : la ferme sortie reste dans la section');
 		$this->assertEquals([NULL, 'structure-'.$first['id']], [$section->cMember[$first['id']]['messageKey'], $section->cMember[$first['id']]['excludeKey']], 'sans case pour lui écrire, avec une case pour l\'exclure');
 
-		// « Cocher les fermes » prend aussi les rangées qui ne s'excluent que par leur case.
-		$this->assertEquals([CommunityMail::MESSAGE_ANSWERED, 1], [$section->cMember[$first['id']]['selectAnswer'], $section->eCollect['selectAnswers'][CommunityMail::MESSAGE_ANSWERED]], 'le raccourci « Ayant répondu » la compte et la coche');
+		$this->assertTrue(in_array($first['id'], array_map(fn(\Element $e) => $e['id'], $section->eCollect['respondents'][CommunityLib::RESPONDENTS_ANSWERED]), TRUE), 'et elle est toujours parmi celles qui ont répondu');
 
 		$this->assertEquals(\ReloadAction::class, $this->callExclude($this->eUserAdmin, $eCollect, ['structure-'.$first['id']]), 'elle s\'exclut');
 		$this->assertEquals([1, 0], $this->countExcluded($eCollect), 'une ligne exclue pour elle');
@@ -441,7 +440,7 @@ class CollectExcludeTest extends CommunityDecorTest {
 			'outside' => $eCommunity['quotationOutside'] ? '1' : '0',
 		]);
 
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 		$eCollect = CollectLib::getByIdForCommunity($this->eStructureNetwork, $eCollect['id']);
 

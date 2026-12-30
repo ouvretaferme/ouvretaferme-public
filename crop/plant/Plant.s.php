@@ -14,6 +14,9 @@ class PlantSetting extends \Settings {
 	const VARIETY_QUERY = 100;
 	const VARIETY_QUERY_GRAPHIES = 12;
 
+	// Les ateliers qui font d'une espèce un légume, par leur fqn au référentiel.
+	const PRODUCTIONS_VEGETABLE = ['maraichage', 'legume'];
+
 	/**
 	 * Nombre de saisons prises en compte dans la synthèse d'usage affichée à la
 	 * notation : au-delà, les pratiques ont changé et la donnée éclaire mal.

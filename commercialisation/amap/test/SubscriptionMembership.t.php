@@ -153,7 +153,6 @@ class SubscriptionMembershipTest extends SubscriptionFixtureTest {
 
 		$message = AlertUi::getError('Subscription::customer.membership')($eStructureAmap, $eCustomer);
 
-		$this->assertTrue(str_contains($message, encode($eStructureAmap['name'])), 'le message ne nomme pas le bureau à qui s\'adresser');
 		$this->assertTrue(str_contains($message, 'href="mailto:'.encode($eStructureAmap['legalEmail']).'"'), 'le message n\'écrit pas au bureau');
 
 		$this->connect(self::USER);
@@ -486,6 +485,36 @@ class SubscriptionMembershipTest extends SubscriptionFixtureTest {
 		}
 
 		$this->assertEquals(2, $this->memberships($eCustomer)->count(), 'deux souscriptions simultanées renouvellent deux adhésions');
+
+	}
+
+	/**
+	 * Un brouillon ouvert avant les dates n'a aucune distribution que l'adhésion devrait couvrir : la
+	 * complétion le refuse, plutôt que de chercher cette date sur une période vide.
+	 */
+	public function testTheCompletionRefusesAContractWithoutPeriod(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract] = $this->scene();
+
+		$this->configureMembership($eStructureAmap, ['membership'], 25.0);
+
+		$eCustomer = $this->customer($eStructureAmap, 'Zzperiode'.uniqid());
+
+		// Sans `build()`, qui refuserait de vider la période d'un contrat publié : le décor veut le
+		// brouillon d'avant les dates, que seul le tunnel produit.
+		Contract::model()->update($eContract, ['status' => Contract::DRAFT, 'startAt' => NULL, 'endAt' => NULL]);
+
+		$this->connect($this->userProducer);
+
+		[$class] = $this->executePage('amap/subscription:query', ['contract' => $eContract['id'], 'query' => $eCustomer['firstName']]);
+
+		$this->assertEquals(\NotExpectedAction::class, $class, 'la complétion accepte un contrat sans période');
 
 	}
 

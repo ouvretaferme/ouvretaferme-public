@@ -747,5 +747,29 @@ class DateApiTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Une place confirmée sur une date retient la formation (`Course::acceptDelete()`) : la suppression
+	 * est refusée en 412 avec la raison déclarée de la route, et la formation reste. Le refus n'écrit rien,
+	 * ce qui garde le fichier en lecture seule.
+	 */
+	public function testDeleteHeldByConfirmedEnrollment(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, , $eDateEnrollmentMember] = $this->seedEnrollments();
+
+		$this->assertEquals(DateEnrollment::CONFIRMED, $eDateEnrollmentMember['status'], 'décor : une place confirmée');
+
+		$response = $this->callApi('DELETE', 'course/{id}', get: ['id' => $eDate['course']['id']]);
+
+		$this->assertStatus(412, $response, 'DELETE course/{id} avec une place confirmée');
+		$this->assertErrorCode('accept_delete', $response, 'DELETE course/{id} avec une place confirmée');
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE course/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL, 'la raison déclarée');
+		$this->assertEquals(1, Course::model()->whereId($eDate['course']['id'])->count(), 'la formation reste');
+
+	}
+
 }
 ?>

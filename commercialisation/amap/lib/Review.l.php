@@ -25,7 +25,8 @@ class ReviewLib {
 	 * Tous les chiffres du bilan, en un nombre de requêtes qui ne dépend ni du nombre de producteurs ni de celui des
 	 * adhérents. Un bilan dit ce qui a eu lieu : la période s'arrête à hier, quelle que soit la fin choisie, pour que
 	 * les distributions, le montant, l'ancienneté et la liste d'attente se comptent sur les mêmes jours. Il rend :
-	 * - `startAt`, `endAt` la période comptée ;
+	 * - `startAt`, `endAt` la période comptée, `endAtChosen` la fin choisie, que portent les liens vers le PDF et le
+	 *   choix de la période, et `year` si la période choisie fait une année pleine ;
 	 * - `months` les mois de la période, `monthsHeld` ceux qui ont eu au moins une distribution ;
 	 * - `distributions`, `orders`, `ordersByMonth`, `amount` les chiffres de tête, et `customers` les adhérents servis ;
 	 * - `members` les adhérents de l'AMAP sur la période (`getMembers()`), servis ou non, et `membership` la fonction
@@ -46,6 +47,14 @@ class ReviewLib {
 		$eConfiguration = $eStructure->conf(Configuration::class);
 		$today = \Clock::date();
 		$yesterday = new \DateTimeImmutable($today)->modify('-1 day')->format('Y-m-d');
+
+		// Sur la fin choisie, et non sur hier : le bilan de l'année en cours reste celui de l'année.
+		$endAtChosen = $endAt;
+		$year = ($endAtChosen === date('Y-m-d', strtotime($startAt.' +1 year -1 day')));
+
+		// La charte demande ses permanences par an : sur une période plus courte ou plus longue, elle ne se compte pas.
+		$dutiesRequired = $year ? $eConfiguration->getDutiesRequired() : NULL;
+
 		$endAt = max($startAt, min($endAt, $yesterday));
 
 		$months = self::getMonths($startAt, $endAt);
@@ -182,6 +191,8 @@ class ReviewLib {
 		return [
 			'startAt' => $startAt,
 			'endAt' => $endAt,
+			'endAtChosen' => $endAtChosen,
+			'year' => $year,
 			'months' => $months,
 			'monthsHeld' => $monthsHeld,
 			'distributions' => $cDistribution->count(),
@@ -199,7 +210,7 @@ class ReviewLib {
 			'customersByContract' => $byContract,
 			'shared' => $shared,
 			'waiting' => self::countWaiting($eStructure, $endAt),
-			'duties' => $eConfiguration->hasFeature('duties') ? self::getDuties($eStructure, $cDistribution, $members, $eConfiguration->getDutiesRequired()) : NULL
+			'duties' => $eConfiguration->hasFeature('duties') ? self::getDuties($eStructure, $cDistribution, $members, $dutiesRequired) : NULL
 		];
 
 	}
@@ -389,7 +400,8 @@ class ReviewLib {
 	/**
 	 * Les adhérents de l'AMAP sur la période, chacun avec les contrats qu'il y a souscrits : les titulaires
 	 * d'une souscription qui a un jour commun avec la période, brouillons exclus, une souscription résiliée l'étant
-	 * jusqu'à la fin que la résiliation lui pose. La fonction Adhésions y ajoute les clients dont une adhésion non
+	 * jusqu'à la fin que la résiliation lui pose, et ne comptant pas quand elle n'a gardé aucune distribution
+	 * (`Subscription::isCanceledBeforeStart()`). La fonction Adhésions y ajoute les clients dont une adhésion non
 	 * annulée a un jour commun avec la période, et celui qui n'a rien souscrit n'a aucun contrat. Elle n'en retire
 	 * pas le souscripteur sans adhésion : servi, il compterait parmi ceux qui ont reçu une commande sans compter parmi
 	 * les adhérents.
@@ -404,6 +416,7 @@ class ReviewLib {
 			->whereStatus('!=', Subscription::DRAFT)
 			->whereStartAt('<=', $endAt)
 			->whereEndAt('>=', $startAt)
+			->where('m1.endAt >= m1.startAt')
 			->getCollection();
 
 		$contractsByCustomer = [];
@@ -442,7 +455,8 @@ class ReviewLib {
 	}
 
 	/**
-	 * La première souscription de chaque client de l'AMAP, brouillons exclus, ou de ceux de `$customers` seulement.
+	 * La première souscription de chaque client de l'AMAP, ou de ceux de `$customers` seulement, brouillons exclus et
+	 * souscriptions résiliées sans aucune distribution aussi (`Subscription::isCanceledBeforeStart()`).
 	 *
 	 * @return array<int, string>
 	 */
@@ -456,6 +470,7 @@ class ReviewLib {
 			->whereContract('IN', new ContractModel()->select('id')->whereProducer('IN', new ProducerModel()->select('id')->whereAmap($eStructure)->getSql('t'))->getSql())
 			->whereCustomer('IN', $customers, if: $customers !== NULL)
 			->whereStatus('!=', Subscription::DRAFT)
+			->where('m1.endAt >= m1.startAt')
 			->group(new \Sql('m1.customer'))
 			->getCollection();
 

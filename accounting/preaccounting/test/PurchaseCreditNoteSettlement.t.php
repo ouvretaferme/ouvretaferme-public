@@ -242,8 +242,9 @@ class PurchaseCreditNoteSettlementTest extends FecFixtureTest {
 
 				$this->setRegime($accountingMode);
 
-				// L'assujettissement est porté par les documents : une structure non assujettie reçoit
-				// des factures dont la TVA n'est pas la sienne, et les traite TTC, sans taux.
+				// Le rapprochement ne lit que les montants des documents, avec ou sans TVA. L'assujettissement est un réglage
+				// de la structure, que l'écriture de l'achat lit à la date du document (`RatioTransactionLib`) : il n'est
+				// pas posé ici.
 				$vatRate = $hasVat ? 20.0 : 0.0;
 				$properties = self::SILENT + ['hasVat' => $hasVat];
 

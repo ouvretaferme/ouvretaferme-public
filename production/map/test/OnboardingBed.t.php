@@ -134,8 +134,8 @@ class OnboardingBedTest extends \dev\ApiTest {
 	}
 
 	/**
-	 * Les rangs qui suivent passent par `BedLib::buildDraw()`, que `create()` appelle, sans passer par lui : son échec annulerait
-	 * toutes les transactions ouvertes, celle du test comprise.
+	 * Les rangs qui suivent passent par `BedLib::buildDraw()`, que `create()` appelle, sans passer par lui : ces cas jugent le
+	 * refus, non l'écriture.
 	 */
 	private function buildDraw(Plot $ePlot, string $json, \Collection $cBed = new \Collection()): array {
 

@@ -83,6 +83,13 @@ class Community extends CommunityElement {
 
 			});
 
+		// Le cast ramènerait un champ absent à « non » : un envoi qui ne porte pas ce réglage, depuis un
+		// panneau ouvert avant qu'il existe, retirerait au réseau un e-mail sans qu'il l'ait demandé.
+		$l->property('learningMailPaid')
+			->addBeforeCast('kept', function(mixed &$mailPaid): void {
+				$mailPaid ??= $this['learningMailPaid'];
+			});
+
 		$l->property('learningVat')
 			->replaceCheck(fn(?int $vat): bool => ($vat === NULL or self::isLearningVat($this['structure'], $vat)));
 
@@ -104,6 +111,17 @@ class Community extends CommunityElement {
 		$eStructureLearning['legalCountry'] = new \user\Country(['id' => \user\UserSetting::FR]);
 
 		return $eStructureLearning;
+
+	}
+
+	/**
+	 * Le nom de l'organisme de formation qui encaisse les places d'un réseau et délivre ses
+	 * attestations : la raison sociale du réseau quand il en saisit une, son nom sinon. Un réseau peut
+	 * confier ses formations à un organisme qui porte un autre nom que le sien (décidé le 2026-12-16).
+	 */
+	public static function getLearningOrganization(Structure $eStructure): string {
+
+		return $eStructure['legalName'] ?? $eStructure['name'];
 
 	}
 

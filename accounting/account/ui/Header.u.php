@@ -217,8 +217,8 @@ Class HeaderUi {
 		}
 
 		$confirm = ($eBankAccount['enableBankingAccountId'] !== NULL) ?
-			s("Vous ne pourrez plus importer de relevé dans ce compte, et sa connexion à la banque sera coupée. Ses opérations restent visibles et se rapprochent comme avant. Continuer ?") :
-			s("Vous ne pourrez plus importer de relevé dans ce compte. Ses opérations restent visibles et se rapprochent comme avant. Continuer ?");
+			s("Désactiver ce compte bancaire ? Vous ne pourrez plus y importer de relevé, et sa connexion à la banque sera coupée. Vous pourrez toujours consulter et rapprocher ses opérations.") :
+			s("Désactiver ce compte bancaire ? Vous ne pourrez plus y importer de relevé. Vous pourrez toujours consulter et rapprocher ses opérations.");
 
 		return '<a data-ajax="'.\structure\StructureUi::urlConnected('/bank/account:doUpdateStatus', $eStructure).'" post-id="'.$eBankAccount['id'].'" post-status="'.\bank\BankAccount::INACTIVE.'" class="dropdown-item" data-confirm="'.$confirm.'">'.s("Désactiver le compte bancaire").'</a>';
 
@@ -229,8 +229,11 @@ Class HeaderUi {
 	 * sous lui le solde que la banque a donné, ou « Ancien compte » pour un compte désactivé, rangé après les comptes
 	 * actifs comme dans le choix du compte qui était dans la tête. La liste qui mêle tous les comptes n'en choisit aucun.
 	 * Un dernier onglet « + » ouvre l'ajout d'un compte.
+	 *
+	 * @param $query La recherche à garder d'un onglet à l'autre : celle d'un règlement à rapprocher, dont l'opération
+	 *   bancaire peut être sur un autre compte
 	 */
-	public function getAccountTabs(\bank\BankAccount $eBankAccountCurrent, \Collection $cBankAccount): string {
+	public function getAccountTabs(\bank\BankAccount $eBankAccountCurrent, \Collection $cBankAccount, array $query = []): string {
 
 		if($cBankAccount->count() < 2) {
 			return '';
@@ -252,7 +255,7 @@ Class HeaderUi {
 				$detail = '';
 			}
 
-			$h .= '<a href="'.\structure\StructureUi::urlBankOperations($eStructure).'?bankAccount='.$eBankAccount['id'].'" class="tab-item'.($selected ? ' selected' : '').'">';
+			$h .= '<a href="'.\structure\StructureUi::urlBankOperations($eStructure).'?'.http_build_query(['bankAccount' => $eBankAccount['id']] + $query).'" class="tab-item'.($selected ? ' selected' : '').'">';
 				$h .= '<div>';
 					$h .= '<span class="tab-item-name"><span class="bank-account-tab-name">'.encode(new \bank\BankAccountUi()->getName($eBankAccount)).'</span></span>';
 					if($detail !== '') {

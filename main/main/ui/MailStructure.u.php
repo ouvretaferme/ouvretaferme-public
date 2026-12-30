@@ -11,8 +11,7 @@ class MailStructureUi extends MailBlockUi {
 	const PAD = '0 24px 18px 24px';
 
 	/**
-	 * `$footerText` remplace la version texte du pied quand celle que `toText()` en tire perdrait
-	 * quelque chose : un lien y garde son libellé et perd son adresse.
+	 * `$footerText` remplace la version texte du pied quand elle s'écrit autrement que « libellé : adresse » pour un lien.
 	 */
 	public static function formatTemplate(\structure\Structure $eStructure, string $title, string $template, array $variables, array $blocks = [], ?string $name = NULL, ?string $footer = NULL, ?string $footerText = NULL): array {
 
@@ -22,7 +21,7 @@ class MailStructureUi extends MailBlockUi {
 		$rows = self::getBody($template, $variables, $blocks);
 
 		if($footer !== NULL) {
-			$text .= "\n\n".($footerText ?? self::toText($footer));
+			$text .= "\n\n".($footerText ?? self::getTextBlock($footer));
 			$rows .= self::getSpace(6).self::getFootnote($footer);
 		}
 
@@ -109,7 +108,7 @@ class MailStructureUi extends MailBlockUi {
 	}
 
 	public static function getItemsLines(array $items): array {
-		return array_map(fn(array $item) => $item[0].' : '.self::toText($item[1]), $items);
+		return array_map(fn(array $item) => self::toText($item[0]).' : '.self::toText($item[1]), $items);
 	}
 
 	public static function getPanel(string $label, string $content): string {
@@ -177,7 +176,7 @@ class MailStructureUi extends MailBlockUi {
 			return 'https://media.ouvretaferme.org/structure-banner/500x100/659ff8c45b5dfde6eacp.png?6';
 		}
 
-		return new \media\StructureEmailBannerUi()->getUrlByElement($eStructure->conf(), 'm');
+		return new \media\StructureEmailBannerUi(isMail: TRUE)->getUrlByElement($eStructure->conf(), 'm');
 
 	}
 
@@ -205,7 +204,7 @@ class MailStructureUi extends MailBlockUi {
 
 			$h .= '<table cellpadding="0" cellspacing="0" border="0"><tr>';
 				$h .= '<td width="32" valign="middle" style="width: 32px; padding-right: 10px;">';
-					$h .= '<img src="'.encode(new \media\StructureLogoUi()->getUrlByHash($eStructure['logo'], 's')).'" width="32" height="32" alt="" style="display: block; border: 0; width: 32px; height: 32px; border-radius: 4px;"/>';
+					$h .= '<img src="'.encode(new \media\StructureLogoUi(isMail: TRUE)->getUrlByHash($eStructure['logo'], 's')).'" width="32" height="32" alt="" style="display: block; border: 0; width: 32px; height: 32px; border-radius: 4px;"/>';
 				$h .= '</td>';
 				$h .= '<td valign="middle">'.self::getHeaderLabel($eStructure['name']).'</td>';
 			$h .= '</tr></table>';

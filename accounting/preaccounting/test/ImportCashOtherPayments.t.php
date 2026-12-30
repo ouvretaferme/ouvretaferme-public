@@ -14,9 +14,8 @@ namespace preaccounting;
  *   qu'ils ont réglée, au débit du 4191 que leur import a crédité ;
  * - les écritures de la ligne supprimées, les acomptes restent liés aux leurs.
  *
- * Le reste d'une souscription arrive au cahier sur la vente, sans facture d'acompte, quand l'abonnement est résilié
- * (`pass\PassLib::invoiceOnPayment()` ne facture plus rien) ou qu'un acompte attend encore sa génération : le décor
- * l'encaisse comme `ClosingAccrualPassDepositTest`, la vente détachée de son abonnement le temps du règlement.
+ * Le reste d'une souscription arrive au cahier sur la vente, sans facture d'acompte : encaisser n'en crée aucune, le
+ * producteur la crée par un geste.
  *
  * Lancement : dev/test package=preaccounting file=ImportCashOtherPayments
  */
@@ -108,7 +107,7 @@ class ImportCashOtherPaymentsTest extends FecFixtureTest {
 				return;
 			}
 
-			$ePaymentCash = $this->createPaymentOnSubscription($eSale, 10.00, $this->getMethod());
+			$ePaymentCash = $this->createPayment($eSale, 10.00, $this->getMethod());
 			$eCash = $this->createCashSelling(\selling\SaleLib::getById($eSale['id']), $ePaymentCash, 10.00, $hasVat ? 5.5 : 0.0);
 
 			$this->importCash();
@@ -166,7 +165,7 @@ class ImportCashOtherPaymentsTest extends FecFixtureTest {
 	 */
 	private function createDepositImported(\selling\Sale $eSale, float $amount): \payment\Payment {
 
-		$ePayment = $this->createPaymentOnSubscription($eSale, $amount, $this->getMethodTransfer());
+		$ePayment = $this->createPayment($eSale, $amount, $this->getMethodTransfer());
 		$eInvoice = $this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $ePayment));
 
 		$this->reconcileInvoicePayment($eInvoice, $amount);
@@ -174,24 +173,6 @@ class ImportCashOtherPaymentsTest extends FecFixtureTest {
 		$this->setAdminOnline();
 
 		ImportLib::do($this->getStructureAccounting(), 'invoice', substr(\Clock::date(), 0, 7).'-01', $this->getRegister(), \invoicing\Invoicing::OUT);
-
-		return $ePayment;
-
-	}
-
-	/**
-	 * Un règlement encaissé sur la vente de souscription. La vente quitte son abonnement le temps du règlement, que
-	 * `pass\PassLib::invoiceOnPayment()` facturerait en générant un PDF qu'un test ne rend pas.
-	 */
-	private function createPaymentOnSubscription(\selling\Sale $eSale, float $amount, \payment\Method $eMethod): \payment\Payment {
-
-		// Sans build() : la vente quitte son abonnement le temps du règlement, que `SaleLib::update()` lit pour facturer
-		\selling\Sale::model()->update($eSale, ['pass' => new \pass\Pass()]);
-
-		$ePayment = $this->createPayment(\selling\SaleLib::getById($eSale['id']), $amount, $eMethod);
-
-		// Sans build() : la vente retrouve son abonnement, que la clôture lit
-		\selling\Sale::model()->update($eSale, ['pass' => $eSale['pass']]);
 
 		return $ePayment;
 

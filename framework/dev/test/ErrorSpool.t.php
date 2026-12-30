@@ -87,6 +87,43 @@ class ErrorSpoolTest extends \Test {
 	}
 
 	/**
+	 * L'erreur que la base refuse encore au rejeu s'abandonne dans le journal de PHP, et le refus cite la requête,
+	 * donc chaque valeur de cette erreur.
+	 */
+	public function testAReplayTheDatabaseRefusesLogsNoValue(): void {
+
+		$this->resetCount();
+
+		$message = 'ErrorSpoolTest '.bin2hex(random_bytes(8));
+
+		$this->handleOnMissingTable(new \Exception($message));
+
+		$files = $this->getFiles($message);
+
+		$this->assertEquals(1, count($files), 'l\'erreur attend dans un fichier');
+
+		$log = tempnam(sys_get_temp_dir(), 'error-spool-log-');
+		$logBefore = ini_set('error_log', $log);
+
+		try {
+			ErrorPhpLib::setMode(ENV_PROD);
+			$this->runOnMissingTable(fn() => $this->replayOnly($files));
+		}
+		finally {
+			ErrorPhpLib::setMode(LIME_ENV);
+			ini_set('error_log', $logBefore);
+		}
+
+		$logged = file_get_contents($log);
+		unlink($log);
+
+		$this->assertTrue(str_contains($logged, 'devError not replayed: '.basename($files[0])), 'le fichier abandonné se trace');
+		$this->assertTrue(str_contains($logged, "'(hidden)'"), 'la requête refusée y garde sa forme');
+		$this->assertFalse(str_contains($logged, $message), 'sans la valeur qu\'elle écrivait');
+
+	}
+
+	/**
 	 * Le cas de la production : la base ne répond plus, et chercher l'utilisateur connecté par son
 	 * cookie de reconnexion automatique lève dans le gestionnaire d'erreurs lui-même.
 	 */
@@ -154,9 +191,18 @@ class ErrorSpoolTest extends \Test {
 	 */
 	public function testALongRefererDoesNotLoseTheError(): void {
 
-		$this->resetCount();
+		$ids = str_repeat('12,', 200);
 
-		$referer = 'https://www.ouvretaferme.org/é?ids='.str_repeat('12,', 200);
+		$this->checkReferer('https://www.ouvretaferme.org/é?ids='.$ids, 'https://www.ouvretaferme.org/é?ids='.$ids);
+
+		// Une valeur masquée est plus longue que « ail » : coupée avant, l'adresse dépasserait encore
+		$this->checkReferer('https://www.ouvretaferme.org/é?key=ail&ids='.$ids, 'https://www.ouvretaferme.org/é?key=(hidden)&ids='.$ids);
+
+	}
+
+	private function checkReferer(string $referer, string $expected): void {
+
+		$this->resetCount();
 
 		$refererBefore = $_SERVER['HTTP_REFERER'] ?? NULL;
 		$_SERVER['HTTP_REFERER'] = $referer;
@@ -194,11 +240,130 @@ class ErrorSpoolTest extends \Test {
 			$this->assertTrue($eError->notEmpty(), $label.' est au journal');
 
 			if($eError->notEmpty()) {
-				$this->assertEquals(mb_substr($referer, 0, 255), $eError['referer'], $label.' garde le début de l\'adresse');
+				$this->assertEquals(mb_substr($expected, 0, 255), $eError['referer'], $label.' garde le début de l\'adresse');
 				$this->deleteError($eError);
 			}
 
 		}
+
+	}
+
+	/**
+	 * Un octet hors UTF-8 dans ce que le visiteur écrit fait refuser l'erreur par la base, puis par le cron.
+	 *
+	 * `LIME_REQUEST` est une constante du processus : l'octet entre par l'hôte, que `buildMore()` écrit devant elle.
+	 */
+	public function testAnInvalidByteDoesNotLoseTheError(): void {
+
+		$cases = [
+			'dans l\'adresse' => [['HTTP_HOST' => "zz\xFFé.example"], '', NULL],
+			'dans la provenance' => [['HTTP_REFERER' => "https://zz\xFFé.example"], '', NULL],
+			'dans le message' => [[], " lu zz\xFFé", NULL],
+			'dans la version de l\'application' => [['HTTP_X_APP_VERSION' => "12\xFFé"], '', NULL],
+			'aucun' => [['HTTP_HOST' => 'zzé.example', 'HTTP_X_APP_VERSION' => '12'], ' lu é', '12'],
+		];
+
+		foreach($cases as $label => [$server, $suffix, $version]) {
+
+			$eError = $this->handleUnder($server, [], $suffix, $label);
+
+			if($eError->notEmpty()) {
+
+				$this->assertTrue(str_starts_with($eError['request'], mb_scrub($server['HTTP_HOST'] ?? '')), $label.' : l\'adresse se lit, '.$eError['request']);
+				$this->assertTrue(str_ends_with($eError['message'], mb_scrub($suffix)), $label.' : le message se lit, '.$eError['message']);
+				$this->assertEquals($version, $eError['modeVersion'], $label.' : une version est un nombre, ou rien');
+
+				$this->deleteError($eError);
+
+			}
+
+		}
+
+	}
+
+	/** Le nom d'un secret qui porte un octet hors UTF-8 reste un nom de secret : sa valeur ne s'écrit pas en clair. */
+	public function testAnInvalidByteDoesNotRevealASecret(): void {
+
+		$address = "zz.example/?token\xFF=zzSecret&id=322";
+
+		$eError = $this->handleUnder(['HTTP_HOST' => $address], [], ' lu '.$address, 'un nom de secret');
+
+		if($eError->notEmpty()) {
+
+			foreach(['request', 'message'] as $property) {
+				$this->assertTrue(str_contains($eError[$property], 'zz.example/?token?=(hidden)&id=322'), $property.' masque la valeur, '.$eError[$property]);
+			}
+
+			$this->deleteError($eError);
+
+		}
+
+	}
+
+	/** Le visiteur écrit aussi le nom des paramètres : refusé, il emporterait tous les paramètres de l'erreur. */
+	public function testAnInvalidNameDoesNotLoseTheParameters(): void {
+
+		$cases = [
+			'un nom hors UTF-8' => [["zz\xFF" => 'a', 'id' => '322'], ['zz?' => 'a', 'id' => '322']],
+			'un nom hors UTF-8 dans une liste' => [['zz' => ["\xE2\x82" => "a\xFF"], 'id' => '322'], ['zz' => ['?' => 'a?'], 'id' => '322']],
+			'un nom plus long que sa colonne' => [[str_repeat('é', 300) => 'a', 'id' => '322'], [str_repeat('é', 255) => 'a', 'id' => '322']],
+			'des noms ordinaires' => [['zé' => ['b' => 'é'], 3 => 'a'], ['zé' => ['b' => 'é'], 3 => 'a']],
+		];
+
+		foreach($cases as $label => [$get, $expected]) {
+
+			$eError = $this->handleUnder([], $get, '', $label);
+
+			if($eError->notEmpty()) {
+
+				$parameters = [];
+
+				foreach(ErrorParameter::model()->select(['name', 'value'])->whereError($eError)->whereType(ErrorParameter::GET)->getCollection() as $eErrorParameter) {
+					$parameters[$eErrorParameter['name']] = unserialize($eErrorParameter['value']);
+				}
+
+				$this->assertEquals($expected, $parameters, $label.' : chaque paramètre est gardé');
+
+				$this->deleteError($eError);
+
+			}
+
+		}
+
+	}
+
+	/** L'erreur que le journal garde quand elle est levée sous ces en-têtes et ces paramètres, vide si elle n'y entre pas. */
+	private function handleUnder(array $server, array $get, string $suffix, string $label): Error {
+
+		$this->resetCount();
+
+		$message = 'ErrorSpoolTest '.bin2hex(random_bytes(8));
+		[$serverBefore, $getBefore] = [$_SERVER, $_GET];
+
+		$_SERVER = $server + $_SERVER;
+		$_GET = $get;
+
+		try {
+			ErrorPhpLib::handleException(new \Exception($message.$suffix));
+		}
+		finally {
+			[$_SERVER, $_GET] = [$serverBefore, $getBefore];
+		}
+
+		$files = $this->getFiles($message);
+
+		$this->assertEquals(0, count($files), $label.' : l\'erreur entre au journal sans passer par un fichier');
+
+		array_map(unlink(...), $files);
+
+		$eError = Error::model()
+			->select(['id', 'message', 'request', 'modeVersion'])
+			->whereMessage('LIKE', $message.'%')
+			->get();
+
+		$this->assertTrue($eError->notEmpty(), $label.' : l\'erreur est au journal');
+
+		return $eError;
 
 	}
 
@@ -221,13 +386,17 @@ class ErrorSpoolTest extends \Test {
 	}
 
 	private function handleOnMissingTable(\Throwable $e): void {
+		$this->runOnMissingTable(fn() => ErrorPhpLib::handleException($e));
+	}
+
+	private function runOnMissingTable(\Closure $run): void {
 
 		$table = new \ReflectionProperty(Error::model(), 'table');
 		$tableBefore = $table->getValue(Error::model());
 		$table->setValue(Error::model(), $tableBefore.'Absent');
 
 		try {
-			ErrorPhpLib::handleException($e);
+			$run();
 		}
 		finally {
 			$table->setValue(Error::model(), $tableBefore);

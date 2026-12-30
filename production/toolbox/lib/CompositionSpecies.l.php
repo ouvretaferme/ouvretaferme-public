@@ -395,7 +395,7 @@ class CompositionSpeciesLib extends CompositionSpeciesCrud {
 	 * Pose aussi `eProductLinked`, le produit lié parmi ces candidats, vide quand il n'en est plus un, et
 	 * `ePlantCreate` et `eUnitCreate`, l'espèce et l'unité de la structure que « Ajouter un nouveau
 	 * produit » passe à la création de produit, vides quand la structure n'en a pas la copie : les
-	 * mêmes que la page de vente (`CompositionSaleLib::applyLines()`), la plus ancienne copie de
+	 * mêmes que la page de vente (`CompositionSaleLib::applyLines()`), la copie qui porte le `fqn` de
 	 * l'espèce quand la structure en a plusieurs, l'espèce elle-même quand elle est propre à la
 	 * structure (`CompositionLib::getPlantsStructure()`).
 	 */
@@ -1370,6 +1370,114 @@ class CompositionSpeciesLib extends CompositionSpeciesCrud {
 	}
 
 	/**
+	 * Les lignes des plans de `$eStructure` qui citent une espèce de la structure devenue la copie d'une espèce du
+	 * référentiel passent à celle-ci : une ligne cite l'espèce du référentiel dès qu'il y en a une
+	 * (`CompositionSpecies::getPlant()`), sans quoi aucun lecteur ne la retrouve. La règle porte sur l'état de la ligne et
+	 * non sur la date du rattachement, et un second passage ne trouve donc rien.
+	 *
+	 * La ligne devient l'espèce nue du plan quand il n'en a pas, livrée ou retirée. Sinon elle en devient une variante, au
+	 * nom que la structure donne à son espèce. Celle qui porte le `fqn` du référentiel passe la première, et une ligne
+	 * déjà nommée garde son nom. Un nom que le plan emploie déjà pour cette espèce prend un numéro (« Tagète 2 »),
+	 * coupé s'il le faut pour tenir dans la colonne.
+	 *
+	 * Rend les lignes converties telles qu'elles étaient, `[id => ['plant' => id, 'name' => ?string, 'frequency' =>
+	 * ?string]]`, la seule trace de leur ancien état. La structure est celle dont la base est ouverte.
+	 */
+	public static function moveToReference(\structure\Structure $eStructure): array {
+
+		$moved = [];
+		[, $nameMax] = CompositionSpecies::model()->getPropertyRange('name');
+
+		CompositionSpecies::model()->beginTransaction();
+
+			foreach(self::readToMove($eStructure) as $eCompositionSpecies) {
+
+				$ePlant = $eCompositionSpecies['plant'];
+				$ePlantReference = $ePlant['reference'];
+
+				$name = $eCompositionSpecies['name'];
+
+				if($name === NULL and $eCompositionSpecies->isPlantFree($ePlantReference, NULL) === FALSE) {
+					$name = $ePlant['name'];
+				}
+
+				if($name !== NULL) {
+
+					$nameWanted = $name;
+
+					for($number = 2; $eCompositionSpecies->isPlantFree($ePlantReference, $name) === FALSE; $number++) {
+						$name = mb_substr($nameWanted, 0, $nameMax - mb_strlen(' '.$number)).' '.$number;
+					}
+
+				}
+
+				$moved[$eCompositionSpecies['id']] = self::getBeforeMove($eCompositionSpecies);
+
+				// Par le modèle, sans `build()` ni `update()` du Lib : personne n'a rien saisi, et une fréquence qui passe par
+				// `update()` recompose les semaines non corrigées de toutes les tailles (`isRecomposing()`). Une conversion
+				// changerait alors des paniers déjà composés.
+				CompositionSpecies::model()->update($eCompositionSpecies, [
+					...CompositionSpecies::getPlantProperties($ePlantReference),
+					'name' => $name,
+					'frequency' => ($name === NULL) ? $eCompositionSpecies['frequency'] : ($eCompositionSpecies['frequency'] ?? CompositionSpecies::BASE),
+				]);
+
+			}
+
+		CompositionSpecies::model()->commit();
+
+		return $moved;
+
+	}
+
+	/**
+	 * Les lignes que `moveToReference()` convertirait, sous la même forme et sans rien écrire, si les espèces `$plantIds` de
+	 * la structure étaient rattachées au référentiel.
+	 */
+	public static function getToMove(\structure\Structure $eStructure, array $plantIds): array {
+
+		$moved = [];
+
+		foreach(self::readToMove($eStructure, $plantIds) as $eCompositionSpecies) {
+			$moved[$eCompositionSpecies['id']] = self::getBeforeMove($eCompositionSpecies);
+		}
+
+		return $moved;
+
+	}
+
+	private static function readToMove(\structure\Structure $eStructure, array $plantIds = []): \Collection {
+
+		return CompositionSpecies::model()
+			->select([
+				'id', 'plan', 'name', 'frequency',
+				'plant' => ['name', 'reference'],
+			])
+			->join(\plant\Plant::model(), 'm1.plant = m2.id')
+			->where('m1.structure', $eStructure)
+			->where('m1.plantReference IS NULL')
+			->where('m2.reference IS NOT NULL', if: $plantIds === [])
+			->or(
+				fn() => $this->where('m2.reference IS NOT NULL'),
+				fn() => $this->where('m2.id', 'IN', $plantIds),
+				if: $plantIds !== []
+			)
+			->sort(['m2.fqn' => SORT_DESC, 'm1.id' => SORT_ASC])
+			->getCollection();
+
+	}
+
+	private static function getBeforeMove(CompositionSpecies $eCompositionSpecies): array {
+
+		return [
+			'plant' => $eCompositionSpecies['plant']['id'],
+			'name' => $eCompositionSpecies['name'],
+			'frequency' => $eCompositionSpecies['frequency'],
+		];
+
+	}
+
+	/**
 	 * La saison qu'une espèce du plan prend quand rien ne la règle à la main, pour chacune des espèces
 	 * `$plants`, `[id servi => id lu]` (`CompositionLib::getPlantId()`), rendue `[id servi => ['status'
 	 * => …, 'windowWeeks' => …]]` : celle que le plan de culture ouvre
@@ -1741,7 +1849,7 @@ class CompositionSpeciesLib extends CompositionSpeciesCrud {
 	/**
 	 * L'espèce de la structure que le « + » du rang de l'espèce nue `$speciesId` choisit d'avance dans
 	 * « Ajouter une espèce » (r76 lot 2, piste C) : la copie en activité que la structure a de l'espèce
-	 * du plan, la plus ancienne quand elle en a plusieurs, comme `CompositionLib::getPlantsStructure()`
+	 * du plan, celle qui en porte le `fqn` quand elle en a plusieurs, comme `CompositionLib::getPlantsStructure()`
 	 * la retient, ou l'espèce elle-même quand elle lui est propre. Elle doit être en activité, parce
 	 * que `getForAdd()` n'en accepte pas d'autre. `NULL` quand le plan ne porte pas cette espèce nue ou
 	 * que la structure n'en a plus de copie en activité.
@@ -1771,7 +1879,7 @@ class CompositionSpeciesLib extends CompositionSpeciesCrud {
 				fn() => $this->whereReference($plantId),
 				fn() => $this->whereId($plantId)
 			)
-			->sort(['id' => SORT_ASC])
+			->sort(['fqn' => SORT_DESC, 'id' => SORT_ASC])
 			->get();
 
 		return $ePlantStructure->empty() ? NULL : $ePlantStructure['id'];
@@ -1998,8 +2106,8 @@ class CompositionSpeciesLib extends CompositionSpeciesCrud {
 	 * Les espèces du plan de paniers de la structure qui désignent l'espèce `$ePlant`, l'espèce nue et
 	 * ses variantes (r76), aucune quand aucune ne le fait. Une espèce propre à la structure est
 	 * désignée par son id (r48c) : sa suppression (`plant\PlantLib::delete()`) les cherche ici, pour ne
-	 * pas laisser au plan une espèce sans fiche. Une copie du référentiel partagé n'est jamais
-	 * désignée, le plan pointant le référentiel.
+	 * pas laisser au plan une espèce sans fiche. Une espèce qui renvoie au référentiel n'est jamais désignée, le plan
+	 * pointant le référentiel : celles qui dépendent d'elle se lisent par `getByPlantReference()`.
 	 */
 	public static function getByPlant(\plant\Plant $ePlant): \Collection {
 
@@ -2016,6 +2124,54 @@ class CompositionSpeciesLib extends CompositionSpeciesCrud {
 			->wherePlan($eCompositionPlan)
 			->wherePlant($ePlant)
 			->getCollection();
+
+	}
+
+	/**
+	 * Les espèces du plan de paniers de la structure qui citent l'espèce du référentiel à laquelle `$ePlant` renvoie et qui
+	 * dépendent d'elle : celles qui vendent un de ses produits, que sa suppression laisserait sans espèce, et toutes
+	 * quand la structure n'a pas d'autre espèce qui y renvoie. Aucune pour une espèce sans référence.
+	 */
+	public static function getByPlantReference(\plant\Plant $ePlant): \Collection {
+
+		$ePlant->expects(['id', 'structure', 'reference']);
+
+		if($ePlant['reference']->empty()) {
+			return new \Collection();
+		}
+
+		$eCompositionPlan = CompositionPlanLib::getByStructure($ePlant['structure']);
+
+		if($eCompositionPlan->empty()) {
+			return new \Collection();
+		}
+
+		$cCompositionSpecies = CompositionSpecies::model()
+			->select(['id', 'plan', 'plant', 'plantReference', 'status', 'product'])
+			->wherePlan($eCompositionPlan)
+			->wherePlantReference($ePlant['reference'])
+			->getCollection();
+
+		if(
+			$cCompositionSpecies->empty() or
+			\plant\Plant::model()
+				->whereStructure($ePlant['structure'])
+				->whereReference($ePlant['reference'])
+				->whereId('!=', $ePlant)
+				->exists() === FALSE
+		) {
+			return $cCompositionSpecies;
+		}
+
+		$productIds = \product\Product::model()
+			->whereStructure($ePlant['structure'])
+			->wherePlant($ePlant)
+			->getColumn('id');
+
+		return $cCompositionSpecies->find(fn(CompositionSpecies $eCompositionSpecies) => (
+			$eCompositionSpecies['product']->notEmpty() and
+			in_array($eCompositionSpecies['product']['id'], $productIds, TRUE)
+		));
 
 	}
 

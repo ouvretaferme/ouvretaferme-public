@@ -46,9 +46,7 @@ class WebsiteTemplate extends RootTemplate {
 
 		Asset::css('website', 'design-content.css');
 
-		Asset::cssContent('<style>
-@import url("https://fonts.googleapis.com/css2?family=PT+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap");
-</style>');
+		Asset::css('main', 'font/pt-serif.css');
 
 		if(
 			$this->data->eWebpage->empty() or
@@ -104,6 +102,17 @@ class WebsiteTemplate extends RootTemplate {
 		$h .= '</html>';
 
 		return $h;
+
+	}
+
+	/**
+	 * La page se partage à l'adresse du site, jamais à celle du logiciel, où le même chemin n'existe pas.
+	 */
+	protected function getOg(): array {
+
+		[$ogSiteName, $ogDescription, $ogTitle, $ogType, , $ogImg] = parent::getOg();
+
+		return [$ogSiteName, $ogDescription, $ogTitle, $ogType, \website\WebsiteUi::getSharedUrl($this->data->eWebsite['eWebsiteDomain']), $ogImg];
 
 	}
 

@@ -31,6 +31,19 @@ class SiteUrlTest extends \Test {
 
 	}
 
+	/** Messenger ouvre l'adresse que la page déclare : une page de réseau n'existe que sous son hôte. */
+	public function testSharedUrlByHost(): void {
+
+		$url = \Lime::getUrl();
+		$network = \structure\StructureSetting::communityDomain();
+
+		$this->assertEquals(\structure\CommunityUi::domain().LIME_REQUEST_PATH, \RootTemplate::getSharedUrl($network), 'une page de réseau se partage sous son hôte');
+		$this->assertTrue(str_contains(\RootTemplate::getSharedUrl($network), '//'.$network.'/'), 'et cet hôte est bien le sien');
+		$this->assertEquals($url.LIME_REQUEST_PATH, \RootTemplate::getSharedUrl(\Lime::getHost()), 'une page du logiciel se partage sous le sien');
+		$this->assertEquals($url.LIME_REQUEST_PATH, \RootTemplate::getSharedUrl(NULL), 'comme en ligne de commande');
+
+	}
+
 	public function testDefaultHostIsTheRequestedOne(): void {
 
 		// En ligne de commande, LIME_HOST vaut NULL (framework/core/Route.php) : le défaut rend donc l'adresse absolue.

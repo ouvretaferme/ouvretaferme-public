@@ -13,7 +13,8 @@ namespace amap;
  *    les produits d'un brouillon qui n'en a aucun ; la reconduction d'un contrat terminé, refusée
  *    dès qu'il a une suite (`ContractLib::fillRenewable()`) ou que son type ne se crée plus, avec ses adhérents
  *    à réinscrire, signés ou arrivés au terme ;
- * 3. les contrats qui attendent quelque chose passent en tête ;
+ * 3. les contrats en cours passent en tête, puis ceux à venir, puis les brouillons, et dans chaque groupe
+ *    ceux qui attendent quelque chose passent devant, des deux côtés ;
  * 4. l'écran ne propose la reconduction qu'au contrat terminé qui l'attend, et l'archivage qu'au
  *    terminé encore ouvert ;
  * 5. un terminé encore ouvert n'est jamais tu ; seuls les archivés se bornent aux douze derniers mois,
@@ -23,7 +24,12 @@ namespace amap;
  *    sauf la reconduction et l'archivage d'un terminé, dont le bureau a le geste ;
  * 8. le nombre des contrats en cours ou à venir est préparé pour l'onglet Contrats, le même sur les
  *    trois écrans qui rendent la barre ;
- * 9. un contrat publié dont la clôture des souscriptions est passée se montre clos.
+ * 9. un contrat publié dont la clôture des souscriptions est passée se montre clos ;
+ * 10. un contrat dont toutes les places sont prises se montre complet, dans la liste et sur sa page ;
+ * 11. au téléphone, une fiche ne garde que le nom, ce que le contrat compte, sa prochaine distribution et ce
+ *    qui attend un geste : « En cours » et le reste se taisent, un autre état se lit ;
+ * 12. un contrat que plus aucun adhérent ne peut prendre ne propose pas de l'annoncer, et ne dit ni une clôture
+ *    à venir ni ses places restantes.
  */
 class ContractListTest extends SubscriptionFixtureTest {
 
@@ -37,8 +43,7 @@ class ContractListTest extends SubscriptionFixtureTest {
 
 		$data = $this->readList($eContract['producer'], []);
 
-		$this->assertEquals(5, $data->contracts, 'la page ne compte pas tous les contrats du rattachement');
-		$this->assertEquals([$eContractDraft['id'], $eContract['id']], array_keys($data->cContract->getArrayCopy()), 'les fiches ne sont pas le brouillon et le contrat en cours, du plus récent au plus ancien');
+		$this->assertEquals([$eContract['id'], $eContractDraft['id']], array_keys($data->cContract->getArrayCopy()), 'les fiches ne sont pas le contrat à venir, puis le brouillon');
 		$this->assertEquals([$eContractFinished['id'], $eContractArchived['id'], $eContractOrder['id']], array_keys($data->cContractFinished->getArrayCopy()), 'les terminés ne sont pas le terminé qui a sa suite, l\'archivé et le terminé à reconduire, de la fin la plus récente à la plus ancienne');
 		$this->assertEquals(
 			[Contract::FINISHED_ARCHIVE, Contract::FINISHED_ARCHIVED, Contract::FINISHED_RENEW],
@@ -318,12 +323,49 @@ class ContractListTest extends SubscriptionFixtureTest {
 
 			$data = $this->readList($eContract['producer'], []);
 
-			return $data->cContract[$eContract['id']]->getStageShown();
+			return $data->cContract[$eContract['id']]->getStageShown(FALSE);
 
 		};
 
 		$this->assertEquals(Contract::STAGE_CLOSED, $read(date('Y-m-d', strtotime(\Clock::date().' - 1 day'))), 'un contrat dont la clôture est passée se montre ouvert');
 		$this->assertEquals(Contract::STAGE_OPEN, $read(date('Y-m-d', strtotime(\Clock::date().' + 1 day'))), 'témoin : un contrat dont la clôture est à venir ne se montre pas ouvert');
+
+	}
+
+	/** Un contrat sans place restante ne se dit pas ouvert aux souscriptions, que la dernière place rouvre. */
+	public function testAContractWithoutPlaceLeftReadsFull(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Agathe'), $eProduct, $ePoint, $cDistribution);
+
+		$badges = function(array $properties) use($eContract): array {
+
+			$this->tune($eContract, $properties);
+			$this->connect($this->userProducer);
+
+			$path = 'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'];
+
+			return array_map(function(string $html): ?string {
+
+				$found = preg_match('/<span class="badge badge-[a-z]+">(Souscriptions ouvertes|Souscriptions closes|Complet)<\/span>/', $html, $matches);
+
+				return $found ? $matches[1] : NULL;
+
+			}, [$this->renderRoute($path.'/contrats'), $this->renderRoute($path.'/contrats/'.$eContract['id'])]);
+
+		};
+
+		$this->assertEquals(['Complet', 'Complet'], $badges(['places' => 1]), 'un contrat sans place restante se montre ouvert aux souscriptions');
+		$this->assertEquals(['Souscriptions ouvertes', 'Souscriptions ouvertes'], $badges(['places' => 2]), 'un contrat qui a une place se montre complet');
+		$this->assertEquals(['Souscriptions ouvertes', 'Souscriptions ouvertes'], $badges(['places' => NULL]), 'un contrat sans limite de places se montre complet');
+		$this->assertEquals(['Souscriptions closes', 'Souscriptions closes'], $badges(['places' => 1, 'subscriptionEndAt' => date('Y-m-d', strtotime(\Clock::date().' - 1 day'))]), 'un contrat complet et clos se dit encore à prendre');
 
 	}
 
@@ -336,6 +378,147 @@ class ContractListTest extends SubscriptionFixtureTest {
 	 * - un contrat de saison terminé, que celui de la scène suit ;
 	 * - un contrat archivé.
 	 */
+	/**
+	 * Point 12. Le contrat commencé qui refuse l'entrée en cours, puis celui dont la clôture est passée quand le
+	 * producteur inscrit encore : le bureau lisait « Écrire aux adhérents » pour les annoncer.
+	 */
+	public function testAContractNobodyCanTakeIsNotAnnounced(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract] = $this->scene();
+
+		$eProducer = $this->producer($eContract);
+		$until = 'jusqu\'au '.\util\DateUi::textual($this->day(5), \util\DateUi::DATE);
+
+		$read = function(array $properties) use($eContract, $eProducer, $eStructureAmap, $until): array {
+
+			$this->tune($eContract, $properties);
+			$this->connect(self::USER);
+
+			$path = 'ferme/'.$eStructureAmap['id'].'/producteurs/'.$eProducer['id'].'/contrats';
+			$html = $this->renderRoute($path.'/'.$eContract['id']);
+			$text = $this->flatten($html);
+			$cContract = $this->viewData($path)->cContract;
+
+			return [
+				str_contains($html, 'Écrire aux adhérents</a>'),
+				str_contains($text, 'Aucun e-mail n\'annonce ce contrat'),
+				str_contains($text, 'Aucune souscription'),
+				str_contains($text, $until),
+				str_contains($text, 'places restantes sur'),
+				// Un contrat terminé quitte les contrats en cours, il n'y a plus de ligne à lire.
+				$cContract->offsetExists($eContract['id']) and $cContract[$eContract['id']]['subscriptionsUntil'] !== NULL
+			];
+
+		};
+
+		$this->assertEquals([TRUE, TRUE, TRUE, TRUE, TRUE, TRUE], $read(['places' => 5, 'subscriptionEndAt' => $this->day(5)]), 'témoin : un contrat à prendre ne s\'annonce pas');
+		$this->assertEquals([FALSE, FALSE, TRUE, FALSE, FALSE, FALSE], $read(['startAt' => $this->day(-1), 'subscriptionLate' => Contract::DENIED]), 'un contrat commencé qui refuse l\'entrée en cours s\'annonce encore, ou dit une clôture et des places');
+		$this->assertEquals([FALSE, FALSE, TRUE, FALSE, FALSE, FALSE], $read(['subscriptionLate' => Contract::PRORATA, 'subscriptionEndAt' => $this->day(-1), 'subscriptionDelay' => 10]), 'un contrat que seul le producteur ouvre encore s\'annonce aux adhérents');
+		$this->assertEquals([FALSE, FALSE, TRUE, FALSE, FALSE, FALSE], $read(['startAt' => $this->day(-20), 'endAt' => $this->day(-1), 'subscriptionEndAt' => NULL]), 'un contrat terminé dont la clôture est restée vide s\'annonce encore, ou dit ses places');
+
+	}
+
+	/** Un contrat que plus aucun adhérent ne peut prendre ne compte pas ses places dans la liste, comme sur sa page ; complet et ouvert, il garde sa rangée. */
+	public function testAContractNobodyCanTakeCountsNoPlaces(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract] = $this->listScene();
+
+		$read = function(array $properties) use($eContract): array {
+
+			$this->tune($eContract, $properties);
+
+			$html = $this->flatten($this->renderList($this->readList($eContract['producer'], [])));
+
+			return [str_contains($html, 'Places 1 sur 5'), str_contains($html, 'Places complètes')];
+
+		};
+
+		$this->assertEquals([TRUE, FALSE], $read(['places' => 5, 'subscriptionEndAt' => $this->day(5)]), 'témoin : un contrat à prendre ne compte pas ses places');
+		$this->assertEquals([FALSE, TRUE], $read(['places' => 1]), 'un contrat complet et ouvert ne se dit plus complet');
+		$this->assertEquals([FALSE, FALSE], $read(['places' => 5, 'subscriptionEndAt' => $this->day(-1)]), 'un contrat dont les souscriptions sont closes compte encore ses places');
+
+	}
+
+	public function testTheRunningContractComesFirst(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eContractDraft] = $this->listScene();
+
+		$eProducer = $eContract['producer'];
+
+		$eContractRunning = $this->contract($eProducer, $this->day(-20), $this->day(20));
+		$this->open($eContractRunning);
+
+		// Posé après, il commence plus tard que le premier contrat à venir, et n'attend rien.
+		$eContractLater = $this->contract($eProducer, $this->day(150), $this->day(190));
+		$this->open($eContractLater);
+
+		$this->assertEquals(
+			[$eContractRunning['id'], $eContract['id'], $eContractLater['id'], $eContractDraft['id']],
+			array_keys($this->readList($eProducer, [])->cContract->getArrayCopy()),
+			'chez le producteur, la liste ne commence pas par le contrat en cours, ou un brouillon passe devant un contrat publié'
+		);
+
+		$this->connect(self::USER);
+
+		$this->assertEquals(
+			[$eContractRunning['id'], $eContractLater['id'], $eContract['id'], $eContractDraft['id']],
+			array_keys($this->readList($eProducer, [], Contract::AMAP)->cContract->getArrayCopy()),
+			'au bureau, la liste ne commence pas par le contrat en cours, ou un brouillon passe devant un contrat publié'
+		);
+
+	}
+
+	public function testThePhoneKeepsWhatIsReadFirst(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eContractDraft] = $this->listScene();
+
+		$eContractRunning = $this->contract($eContract['producer'], $this->day(-20), $this->day(40));
+		$this->open($eContractRunning);
+
+		$data = $this->readList($eContract['producer'], []);
+		$document = \Dom\HTMLDocument::createFromString('<body>'.$this->renderList($data).'</body>', LIBXML_NOERROR);
+
+		// Les textes d'une fiche que `hide-sm-down` ne cache pas, sur les éléments nommés.
+		$shown = function(Contract $eContractShown, string $selector) use($document, $data): array {
+
+			$record = $document->querySelector('.amap-contract-record:has(a[href="'.ContractUi::urlContract($data->eStructure, $eContractShown).'"])');
+
+			return array_map(
+				fn(\Dom\Element $element) => trim($element->textContent),
+				array_values(array_filter(iterator_to_array($record->querySelectorAll($selector)), fn(\Dom\Element $element) => $element->closest('.hide-sm-down') === NULL))
+			);
+
+		};
+
+		$this->assertEquals([[], ['Souscriptions ouvertes'], ['Brouillon']], [$shown($eContractRunning, '.badge'), $shown($eContract, '.badge'), $shown($eContractDraft, '.badge')], '« En cours » se lit sur le rang, ou un autre état se tait');
+		$this->assertEquals([['Prochaine distribution'], []], [$shown($eContractRunning, 'li .util-record-label'), $shown($eContractRunning, '.util-discs')], 'le rang ne garde pas la seule prochaine distribution, ou redit « Voir le contrat »');
+		$this->assertEquals(
+			[['Cagnottes', 'Signatures', 'Prochaine distribution'], ['Voir les cagnottes']],
+			[$shown($eContract, 'li .util-record-label'), $shown($eContract, 'li a.btn')],
+			'ce qui attend un geste du producteur ne se lit plus sur le rang'
+		);
+		$this->assertEquals(['0 adhérent'], array_map(fn(string $text) => preg_replace('/\s+/u', ' ', $text), $shown($eContractRunning, '.util-record-foot > .util-record-label')), 'le rang ne dit plus ses adhérents');
+
+	}
+
 	private function listScene(): array {
 
 		$this->connect(self::USER);

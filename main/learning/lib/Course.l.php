@@ -13,6 +13,21 @@ namespace learning;
 class CourseLib extends CourseCrud {
 
 	/**
+	 * Le filtre « Où » du catalogue, et les types de formation que chaque mode garde : une formation mixte se tient en
+	 * présentiel et en visio.
+	 */
+	const SEARCH_TYPES = [
+		Course::ONSITE => [Course::ONSITE, Course::MIXED],
+		Course::REMOTE => [Course::REMOTE, Course::MIXED],
+		Course::ONLINE => [Course::ONLINE]
+	];
+
+	/**
+	 * Le texte cherché au catalogue est lu sur 100 caractères au plus : chacun de ses mots se compare à chaque formation.
+	 */
+	const SEARCH_LENGTH = 100;
+
+	/**
 	 * Les formations d'une rangée de thématique au catalogue sans filtre, une ligne de
 	 * `util-cards-3` : au-delà, « Voir les N formations » mène à la thématique filtrée.
 	 */
@@ -105,7 +120,7 @@ class CourseLib extends CourseCrud {
 				$properties = ['name', 'summary', 'theme', 'subtheme', 'level'];
 
 				// Le prix d'une formation de réseau s'écrit par la même `build()` que son panneau
-				// (`doUpdatePrice`), étapes comprises : `paid` est construit avant les montants, que
+				// (`doUpdateParameters`), étapes comprises : `paid` est construit avant les montants, que
 				// ses étapes `free` ramènent à 0 sur une formation gratuite.
 				if($e->isNetwork()) {
 					$properties = [...$properties, 'paid', 'priceFunded', 'price'];
@@ -129,7 +144,7 @@ class CourseLib extends CourseCrud {
 			// `type` est construit même quand la formation a des dates, pour que `Course::type.dated`
 			// refuse avec son message un type posté par un panneau ouvert avant la première date.
 			// L'offre n'en fait pas partie, elle s'écrit dans l'onglet Diffusion (`doUpdateOffer`,
-			// lot L15a). Le prix non plus à l'écran, il s'écrit par son panneau (`doUpdatePrice`).
+			// lot L15a). Le prix non plus à l'écran, il s'écrit par son panneau (`doUpdateParameters`).
 			if(
 				$origin !== 'api' and
 				$e->isNetwork()
@@ -161,6 +176,101 @@ class CourseLib extends CourseCrud {
 		$properties = array_map(fn(string $property) => ($property === 'objectives') ? 'objectiveList' : $property, self::getPropertiesDetails());
 
 		return $e->acceptChecks() ? [...$properties, 'checks'] : $properties;
+
+	}
+
+	/**
+	 * Ce que « Modifier les paramètres » écrit de la formation, d'après l'envoi `$input`. Chaque bloc est
+	 * sous sa garde, et chaque champ là où le formulaire le montre : le reste est ignoré. L'ordre compte :
+	 * `externalOnly` avant `externalUrl`, dont les étapes lisent la nouvelle valeur, puis `reserved` et
+	 * `paid` avant les montants qu'ils gouvernent.
+	 *
+	 * Un bloc enregistré sans y toucher ne change rien en base. Le prix est donc laissé tel quel dans deux
+	 * cas où le construire écrirait autre chose que ce que la base porte :
+	 * - la réservation postée est celle de la formation : ni ses bits ni le prix abonné, qu'elle masque,
+	 *   ne sont construits ;
+	 * - « Formation payante » vaut non pour une formation qui ne l'est déjà pas (`Course::isPaid()`) : les
+	 *   étapes `free` mettraient à 0 un montant vide, et effaceraient les financeurs et les conditions.
+	 */
+	public static function getPropertiesParameters(Course $e, array $input): array {
+
+		$properties = [];
+
+		if($e->acceptUpdateExternal()) {
+			$properties = [...$properties, 'externalOnly', 'externalUrl', 'enrollmentEndDays'];
+		}
+
+		if($e->acceptUpdatePrice()) {
+
+			// Absente de l'envoi, la réservation vaut non (`Course::reserved`).
+			$reserved = $input['reserved'] ?? '0';
+			$reservedChanged = ($e->acceptSubscriptionCheck() and $reserved !== (string)$e->getSubscriptionCheck());
+
+			if($reservedChanged) {
+				$properties[] = 'reserved';
+			}
+
+			$free = (($input['paid'] ?? NULL) === '0');
+
+			if(
+				$free and
+				$e->isPaid() === FALSE
+			) {
+
+				// Une réservation neuve vide le prix abonné, même sur une formation gratuite.
+				if(
+					$reservedChanged and
+					$reserved !== '0'
+				) {
+					$properties[] = 'priceSubscribed';
+				}
+
+			} else {
+
+				$properties = [...$properties, 'paid', ...self::getPropertiesPrice()];
+
+				// Devenue gratuite, la formation perd son prix abonné, que le champ soit montré ou non.
+				if(
+					$free or
+					(
+						$e->acceptPriceSubscribed() and
+						($reservedChanged or $e->hasSubscriptionCheck() === FALSE)
+					)
+				) {
+					$properties[] = 'priceSubscribed';
+				}
+
+			}
+
+		}
+
+		if($e->acceptUpdateCourseOnline()) {
+			$properties[] = 'courseOnline';
+		}
+
+		return $properties;
+
+	}
+
+	/**
+	 * Ce qui décide des champs de « Modifier les paramètres » et de leurs refus, et qu'un autre écran
+	 * écrit : `updateParameters()` le relit sous verrou. `checks` en est, que l'envoi récrit en entier
+	 * quand la réservation change.
+	 */
+	private static function getPropertiesParametersGuard(): array {
+		return ['type', 'externalOnly', 'offer', 'catalog', 'checks'];
+	}
+
+	/**
+	 * Les valeurs de `getPropertiesParametersGuard()`, à prendre avant `build()` : il modifie l'ensemble
+	 * `checks` sur place, d'où sa valeur et non l'objet.
+	 */
+	public static function getParametersGuard(Course $e): array {
+
+		$guard = $e->extracts(self::getPropertiesParametersGuard());
+		$guard['checks'] = $guard['checks']->get();
+
+		return $guard;
 
 	}
 
@@ -207,6 +317,27 @@ class CourseLib extends CourseCrud {
 			->select(Course::getSelection())
 			->getCollection()
 			->sort(['name' => SORT_ASC], natural: TRUE);
+
+	}
+
+	/**
+	 * Les mots d'une recherche du catalogue, ramenés à `\block\BlockLib::fold()` : ils se cherchent chacun de leur
+	 * côté, « lyon sols » trouve « La vie des sols » à Lyon.
+	 *
+	 * @return string[]
+	 */
+	public static function getSearchWords(string $text): array {
+		return preg_split('/\s+/', \block\BlockLib::fold($text), flags: PREG_SPLIT_NO_EMPTY);
+	}
+
+	/**
+	 * Chaque mot de `getSearchWords()` se lit dans l'un des textes. Sans mot, tout répond.
+	 */
+	public static function hasSearchWords(array $words, array $texts): bool {
+
+		$text = \block\BlockLib::fold(implode(' ', $texts));
+
+		return array_all($words, fn(string $word) => str_contains($text, $word));
 
 	}
 
@@ -411,9 +542,7 @@ class CourseLib extends CourseCrud {
 
 			$eCourse['cDate'] = $eCourse['cDate']->find(fn(Date $eDate) => (
 				substr($eDate['startAt'], 0, 10) >= $fromDay and
-				$eDate->isEnrollmentEnded() === FALSE and
-				$eDate->isEnrollmentPaused() === FALSE and
-				$eDate->isComplete() === FALSE
+				$eDate->acceptNewEnrollment()
 			));
 
 		}
@@ -460,8 +589,8 @@ class CourseLib extends CourseCrud {
 	/**
 	 * Les formations publiques d'un réseau qui ont une date à venir, chacune avec toutes ses dates à
 	 * venir dans `cDate`, les closes, celles en pause et les complètes comprises : la page publique du
-	 * réseau les garde sur la carte, en gris (décidé le 2026-11-12). Chaque date porte
-	 * ses comptes et la ligne de `$eUser` (`DateEnrollmentLib::fillForCourse()`). Toutes les dates sont
+	 * réseau les garde sur la carte, en gris (décidé le 2026-11-12), après celles où l'on peut
+	 * s'inscrire (`DateLib::sortByOffer()`). Chaque date porte ses comptes et la ligne de `$eUser` (`DateEnrollmentLib::fillForCourse()`). Toutes les dates sont
 	 * sur la carte, `datesMore` reste à zéro.
 	 *
 	 * `viveaFree` et `viveaFunded` disent ce que VIVEA prend en charge sur les dates proposées de la
@@ -481,11 +610,7 @@ class CourseLib extends CourseCrud {
 
 		foreach($cCourse as $eCourse) {
 
-			$cDateProposed = $eCourse['cDate']->find(fn(Date $eDate) => (
-				$eDate->isEnrollmentEnded() === FALSE and
-				$eDate->isEnrollmentPaused() === FALSE and
-				$eDate->isComplete() === FALSE
-			));
+			$cDateProposed = $eCourse['cDate']->find(fn(Date $eDate) => $eDate->acceptNewEnrollment());
 
 			$eCourse['datesMore'] = 0;
 			$eCourse['viveaFree'] = (
@@ -498,6 +623,12 @@ class CourseLib extends CourseCrud {
 
 		self::sortByDateNext($cCourse);
 		self::fillGoals($cCourse, 4);
+
+		// Les cartes gardent l'ordre du calendrier, que leur première date donne : les dates de chacune
+		// ne se rangent qu'après.
+		foreach($cCourse as $eCourse) {
+			DateLib::sortByOffer($eCourse['cDate']);
+		}
 
 		return $cCourse;
 
@@ -536,7 +667,7 @@ class CourseLib extends CourseCrud {
 	 * tutoriels qui ont une date à venir, auxquelles l'une des structures peut s'inscrire d'après
 	 * toutes ses conditions, comptabilité comprise.
 	 *
-	 * @return array [id => ['name' => string, 'dates' => [['startAt' => string, 'endAt' => string]]]]
+	 * @return array [id => ['name' => string, 'dates' => [[['startAt' => string, 'endAt' => string]]]]], chaque date par ses séances
 	 */
 	public static function getForStructures(\Collection $cStructure, \user\User $eUser): array {
 
@@ -583,8 +714,9 @@ class CourseLib extends CourseCrud {
 	 * pas : chacun s'inscrit pour lui-même (décidé le 2026-11-01). Les conditions se lisent sans
 	 * `Course::acceptChecks()` : une formation publique et datée du réseau des tutoriels est par
 	 * définition une formation qui les accepte, et une formation passée en ligne, qui garde en base
-	 * celles qu'elle avait, n'est pas mise en avant. Le résultat est fait de scalaires, que le cache du
-	 * Bureau sérialise.
+	 * celles qu'elle avait, n'est pas mise en avant. Le Bureau n'admet d'une pièce que des scalaires et des
+	 * tableaux (`\dashboard\DashboardLib::assertScalars()`) : une date y va par les heures de ses séances,
+	 * d'où la carte tire ses jours.
 	 */
 	private static function exportHighlighted(\Collection $cCourse, \Collection $cStructure, \user\User $eUser): array {
 
@@ -610,15 +742,41 @@ class CourseLib extends CourseCrud {
 
 			$courses[$eCourse['id']] = [
 				'name' => $eCourse['name'],
-				'dates' => $eCourse['cDate']->makeArray(fn(Date $eDate) => [
-					'startAt' => $eDate['startAt'],
-					'endAt' => $eDate['endAt']
-				])
+				'dates' => $eCourse['cDate']->makeArray(fn(Date $eDate) => array_values(
+					$eDate['cDateSequence']->makeArray(fn(DateSequence $eDateSequence) => $eDateSequence->extracts(['startAt', 'endAt']))
+				))
 			];
 
 		}
 
 		return $courses;
+
+	}
+
+	/**
+	 * Les formations où la personne garde une place confirmée à une date finie et qu'elle peut encore lire, pour
+	 * « Mes formations » : cette place lui garde les leçons et le quiz (`Course::canRead()`), qu'elle soit venue
+	 * ou non, et qu'elle les ait commencés ou non. Une formation sans leçon écrite ou repassée en brouillon n'a
+	 * rien à lire.
+	 */
+	public static function getPastConfirmedByUser(\user\User $eUser): \Collection {
+
+		$courses = DateEnrollmentLib::getCoursesPastConfirmedByUser($eUser);
+
+		if($courses === []) {
+			return new \Collection();
+		}
+
+		return Course::model()
+			->select(Course::getSelection())
+			->whereId('IN', $courses)
+			->where(Lesson::model()
+				->whereCourse(new \Sql('m1.id'))
+				->whereWritten(TRUE)
+				->existsSql())
+			->sort(['name' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(index: 'id')
+			->find(fn(Course $eCourse) => $eCourse->acceptRead());
 
 	}
 
@@ -688,6 +846,49 @@ class CourseLib extends CourseCrud {
 			->getCollection();
 
 		self::fillTutorial($cCourse);
+
+		return $cCourse;
+
+	}
+
+	/**
+	 * L'aide bornée à une de ses sections (`LearningSetting::$helpSections`), préparée par `getHelp()` : ses modules
+	 * gardent le numéro qu'ils ont dans toute l'aide, et la phase se lit dans `ePhase`. Une collection vide quand la
+	 * table ne nomme pas la section, quand sa phase n'est pas de l'aide publiée, ou quand aucune de ses leçons n'est
+	 * écrite.
+	 */
+	public static function getHelpSection(\structure\Structure $eStructureTutorial, string $section): \Collection {
+
+		if(array_key_exists($section, LearningSetting::$helpSections) === FALSE) {
+			return new \Collection();
+		}
+
+		$cCourse = self::getHelp($eStructureTutorial);
+
+		if($cCourse->empty()) {
+			return $cCourse;
+		}
+
+		$eCourse = $cCourse->first();
+		$phaseId = LearningSetting::$helpSections[$section];
+
+		if($eCourse['cPhase']->offsetExists($phaseId) === FALSE) {
+			return new \Collection();
+		}
+
+		$ePhase = $eCourse['cPhase'][$phaseId];
+
+		if($ePhase['cChapter']->contains(fn(Chapter $eChapter) => $eChapter['eLessonFirst']->notEmpty()) === FALSE) {
+			return new \Collection();
+		}
+
+		$eCourse['ePhase'] = $ePhase;
+		$eCourse['cPhase'] = new \Collection([$phaseId => $ePhase]);
+		$eCourse['cChapter'] = $ePhase['cChapter'];
+		$eCourse['cChapterWithoutPhase'] = new \Collection();
+		$eCourse['chapters'] = $ePhase['cChapter']->count();
+		$eCourse['lessons'] = $ePhase['lessons'];
+		$eCourse['minutes'] = $ePhase['minutes'];
 
 		return $cCourse;
 
@@ -784,6 +985,30 @@ class CourseLib extends CourseCrud {
 	}
 
 	/**
+	 * La règle des tutoriels sur un modèle que l'appelant termine : les formations en ligne publiées du
+	 * réseau des tutoriels, aide comprise, que tout visiteur lit sans compte (`Course::acceptTutorial()`).
+	 * « Chercher une page » la cite pour ne proposer que des leçons qu'une page publique montre
+	 * (`LessonLib::getWrittenTutorial()`).
+	 *
+	 * Sur un autre réseau, aucune formation : celles d'un réseau quelconque ont une fiche publique, mais
+	 * leurs leçons ne se lisent qu'après inscription (`Course::acceptPublic()`). Sur le réseau des tutoriels
+	 * fermé aux formations non plus, comme `getTutorialCommunity()` le juge pour les pages.
+	 */
+	public static function applyTutorialPublished(CourseModel $m, \structure\Structure $eStructureTutorial): CourseModel {
+
+		if(
+			$eStructureTutorial->empty() or
+			$eStructureTutorial['id'] !== LearningSetting::$structureTutorial or
+			$eStructureTutorial->acceptLearning() === FALSE
+		) {
+			return $m->where('FALSE');
+		}
+
+		return self::applyPublicOnlineByCommunity($m, $eStructureTutorial);
+
+	}
+
+	/**
 	 * Une autre formation du même réseau tient-elle déjà l'aide, brouillon compris : publiée plus tard,
 	 * elle en ferait deux. La question de `Course::help.unique`.
 	 */
@@ -819,8 +1044,9 @@ class CourseLib extends CourseCrud {
 
 	/**
 	 * Chaque formation avec ses modules rangés par phase (`cChapter`, `cPhase`), ses chiffres
-	 * (`chapters`, `lessons`, `minutes`, vides comprises comme sur la fiche), et la première leçon écrite
-	 * de chaque module (`eLessonFirst`), où il mène. Les liens suivent ce qu'un visiteur sans compte peut
+	 * (`chapters`, `lessons`, `minutes`, vides comprises comme sur la fiche), la première leçon écrite
+	 * de chaque module (`eLessonFirst`), où il mène, et les modules qui restent à écrire à la fin de
+	 * chaque phase (`ChapterLib::fillSoon()`). Les liens suivent ce qu'un visiteur sans compte peut
 	 * cocher (`Lesson::isLinked()`), et l'état d'une leçon quiz est celui de ce visiteur. Seul
 	 * `featureStatus` dépend du lecteur, qui lit une bêta d'après ses structures
 	 * (`LessonLib::fillFeature()`).
@@ -852,6 +1078,12 @@ class CourseLib extends CourseCrud {
 
 			}
 
+			foreach($eCourse['cPhase'] as $ePhase) {
+				ChapterLib::fillSoon($ePhase['cChapter']);
+			}
+
+			ChapterLib::fillSoon($eCourse['cChapterWithoutPhase']);
+
 		}
 
 		LessonLib::fillFeature($cLesson);
@@ -865,6 +1097,18 @@ class CourseLib extends CourseCrud {
 	public static function existsPublicOnlineByCommunity(\structure\Structure $eStructureCommunity): bool {
 
 		return self::applyPublicOnlineByCommunity(Course::model(), $eStructureCommunity)->exists();
+
+	}
+
+	/**
+	 * Un groupe a-t-il une formation publiée, en ligne ou datée.
+	 */
+	public static function existsPublishedByCommunity(\structure\Structure $eStructureCommunity): bool {
+
+		return Course::model()
+			->whereCommunity($eStructureCommunity)
+			->whereStatus(Course::PUBLISHED)
+			->exists();
 
 	}
 
@@ -957,8 +1201,8 @@ class CourseLib extends CourseCrud {
 
 	/**
 	 * Pose sur chaque formation ses compteurs : `chapters`, `lessons` et `minutes`, et le résumé de ses
-	 * avis que lit la carte (`reviews`, `rating`). Les leçons se comptent toutes, et seules les leçons
-	 * écrites comptent leur durée (`ChapterLib::getByCourse()`).
+	 * avis que lit la carte (`reviews`, `rating`). Les leçons se comptent toutes, et la durée est celle
+	 * des leçons écrites, quand toutes sont estimées (`ChapterLib::sumMinutes()`).
 	 */
 	public static function fillCounts(\Collection $cCourse): void {
 
@@ -970,7 +1214,7 @@ class CourseLib extends CourseCrud {
 			->select([
 				'course',
 				'lessons' => new \Sql('COUNT(*)', 'int'),
-				'minutes' => new \Sql('SUM(IF(written, minutes, NULL))', 'int')
+				'minutes' => new \Sql('IF(SUM(written AND minutes IS NULL) > 0, NULL, SUM(IF(written, minutes, NULL)))', 'int')
 			])
 			->whereCourse('IN', $cCourse)
 			->group('course')
@@ -988,9 +1232,9 @@ class CourseLib extends CourseCrud {
 		foreach($cCourse as $eCourse) {
 
 			// Deux chemins mènent à une durée non estimée, et tous deux la rendent `NULL` : une
-			// formation sans leçon n'a pas de ligne dans le groupement, une formation dont aucune leçon
-			// écrite n'est estimée en a une dont la somme vaut `NULL`. Zéro dirait « cette formation ne
-			// dure rien » (`CourseUi::getDuration()`).
+			// formation sans leçon n'a pas de ligne dans le groupement, une formation dont une leçon
+			// écrite n'est pas estimée en a une dont la durée vaut `NULL`. Zéro dirait « cette formation
+			// ne dure rien » (`CourseUi::getDuration()`).
 			if($cLessonCount->offsetExists($eCourse['id'])) {
 				$eCourse['lessons'] = $cLessonCount[$eCourse['id']]['lessons'];
 				$eCourse['minutes'] = $cLessonCount[$eCourse['id']]['minutes'];
@@ -1827,6 +2071,44 @@ class CourseLib extends CourseCrud {
 
 	}
 
+	/**
+	 * L'enregistrement de « Modifier les paramètres », en une transaction : la formation et les questions
+	 * du réseau qu'elle pose s'écrivent ensemble ou pas du tout. `$guard` porte les valeurs de
+	 * `getParametersGuard()` lues avant la construction. Changées entre-temps, elles rendraient faux le
+	 * choix des champs et leurs contrôles : l'envoi se refuse alors sans rien écrire.
+	 *
+	 * `$questions` donne, par usage, les ids des questions que le formulaire montrait et de celles qu'il a
+	 * laissées cochées (`EnrollmentQuestionExclusionLib::synchronizeByCourse()`). Un usage absent ne
+	 * change rien.
+	 */
+	public static function updateParameters(Course $e, array $properties, array $guard, array $questions): void {
+
+		Course::model()->beginTransaction();
+
+			$eCourseLocked = new Course(['id' => $e['id']]);
+
+			if(Course::model()->reloadForUpdate($eCourseLocked, self::getPropertiesParametersGuard()) === FALSE) {
+				Course::model()->commit();
+				Course::fail('updateDeleted');
+				return;
+			}
+
+			if(self::getParametersGuard($eCourseLocked) !== $guard) {
+				Course::model()->commit();
+				Course::fail('parametersChanged');
+				return;
+			}
+
+			self::update($e, $properties);
+
+			foreach($questions as $kind => [$questionsShown, $questionsPosed]) {
+				EnrollmentQuestionExclusionLib::synchronizeByCourse($e, $kind, $questionsShown, $questionsPosed);
+			}
+
+		Course::model()->commit();
+
+	}
+
 	public static function update(Course $e, array $properties): void {
 
 		// La liste des objectifs s'écrit avec la formation, et sa première pose la date : la fiche et
@@ -2169,7 +2451,7 @@ class CourseLib extends CourseCrud {
 			->getCollection();
 
 		foreach($cCourse as $eCourse) {
-			self::synchronizeType($eCourse);
+			\structure\StructureLib::runIsolated('Type de la formation #'.$eCourse['id'], fn() => self::synchronizeType($eCourse));
 		}
 
 	}
@@ -2203,6 +2485,18 @@ class CourseLib extends CourseCrud {
 			if(DateSheet::model()->whereCourse($e)->exists()) {
 				Course::model()->commit();
 				Course::fail('deleteSheets');
+				return;
+			}
+
+			// Le journal d'émargement électronique d'une date, et les signatures qu'il cite, se gardent
+			// six ans et ne partent qu'avec l'anonymisation (`DateSignatureLib::purgeAnonymized()`).
+			if(
+				DateSigningLog::model()
+					->whereDate('IN', Date::model()->select('id')->whereCourse($e)->getSql())
+					->exists()
+			) {
+				Course::model()->commit();
+				Course::fail('deleteSigned');
 				return;
 			}
 

@@ -12,24 +12,17 @@ class ProofEmailHistoryUi {
 
 	public function getSearchForm(\Search $search, array $counts): string {
 
-		$form = new \util\FormUi();
+		$reasons = [];
 
-		$h = $form->openAjax(self::URL, ['method' => 'get', 'class' => 'util-search']);
+		foreach(array_keys($counts['reasons']) as $reason) {
+			$reasons[$reason] = self::getReason($reason);
+		}
 
-			$h .= $form->searchField($form->number('id', $search->get('id'), ['placeholder' => s("ID")]));
-
-			$reasons = [];
-			foreach($counts['reasons'] as $reason => $count) {
-				$reasons[$reason] = s("{reason} · {value}", ['reason' => self::getReason($reason), 'value' => $count]);
-			}
-
-			$h .= $form->searchField($form->select('reason', $reasons, $search->get('reason'), ['placeholder' => s("Acceptés ou écartés")]));
-
-			$h .= $form->searchSubmit(self::URL, $search->notEmpty(), $counts['total']);
-
-		$h .= $form->close();
-
-		return $h;
+		return \main\AdminUi::getSearch($search, [
+			['name' => 'id', 'group' => s("Structure"), 'text' => s("Structure n° {value}", '{value}'), 'pattern' => \main\AdminUi::NUMBER],
+			['name' => 'name', 'group' => s("Structure"), 'text' => s("Structure contenant {value}", '{value}'), 'pattern' => \main\AdminUi::TEXT],
+			['name' => 'reason', 'group' => s("Motif"), 'values' => $reasons, 'details' => array_map(\util\TextUi::number(...), $counts['reasons']), 'chips' => TRUE],
+		], self::URL, s("Structure, motif"), $counts['total']);
 
 	}
 
@@ -43,76 +36,80 @@ class ProofEmailHistoryUi {
 			return '<div class="util-empty">'.s("Aucun e-mail.").'</div>';
 		}
 
-		$h = '<table class="tr-even tr-hover">';
+		\Asset::css('company', 'company.css');
 
-			$h .= '<thead>';
-				$h .= '<tr>';
-					$h .= '<th class="hide-sm-down">'.s("Reçu le").'</th>';
-					$h .= '<th>'.s("Structure").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Expéditeur").'</th>';
-					$h .= '<th class="text-end">'.s("Note de spam").'</th>';
-					$h .= '<th>'.s("Motif").'</th>';
-				$h .= '</tr>';
-			$h .= '</thead>';
+		// En cartes dès 991 px : la colonne de l'expéditeur, en text-break, n'aurait plus que quelques signes à côté du nom.
+		// La date y ferme la seconde rangée, et la feuille la remet en première colonne dans le tableau.
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-md-down util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list company-proof-emails">';
 
-			$h .= '<tbody>';
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Structure").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Expéditeur").'</div>';
+				$h .= '<div class="text-end">'.s("Note de spam").'</div>';
+				$h .= '<div class="util-table-stack-table-only util-table-edge-start company-proof-emails-date">'.s("Reçu le").'</div>';
+				$h .= '<div class="util-table-stack-table-only util-table-edge-end">'.s("Motif").'</div>';
+				$h .= '<div class="util-table-stack-card-only"></div>';
+			$h .= '</div>';
 
-				// L'expéditeur et l'adresse visée sont le texte d'un tiers, qui choisit l'adresse et peut falsifier l'expéditeur : ni lien ni mailto
-				foreach($cProofEmailHistory as $eProofEmailHistory) {
+			// L'expéditeur et l'adresse visée sont le texte d'un tiers, qui choisit l'adresse et peut falsifier l'expéditeur : ni lien ni mailto
+			foreach($cProofEmailHistory as $eProofEmailHistory) {
 
-					$createdAt = \util\DateUi::numeric($eProofEmailHistory['createdAt'], \util\DateUi::DATE_HOUR_MINUTE);
+				$eStructure = $eProofEmailHistory['structure'];
+				$isAccepted = ($eProofEmailHistory['reason'] === NULL);
 
-					$h .= '<tr>';
+				$h .= '<div class="util-table-row'.($eStructure->empty() ? '' : ' util-table-row-open').'">';
 
-						$h .= '<td class="td-min-content hide-sm-down">'.$createdAt.'</td>';
+					$h .= '<div class="util-list-subject">';
+						if($eStructure->empty()) {
+							$h .= '<span class="color-muted">'.s("Aucune structure").'</span>';
+						} else {
+							$h .= '<a href="/structure/admin/?id='.$eStructure['id'].'" class="util-table-row-name">'.\structure\StructureUi::getAdminName($eStructure).'</a>';
+							$h .= '<div class="util-annotation util-table-stack-table-only">'.s("#{value}", $eStructure['id']).'</div>';
+						}
+					$h .= '</div>';
 
-						$h .= '<td>';
-							if($eProofEmailHistory['structure']->empty()) {
-								$h .= '<span class="color-muted">'.s("Aucune structure").'</span>';
-								$h .= '<div class="util-annotation hide-md-up">'.$createdAt.'</div>';
-							} else {
-								$h .= '<a href="/structure/admin/?id='.$eProofEmailHistory['structure']['id'].'"><b>'.\structure\StructureUi::getAdminName($eProofEmailHistory['structure']).'</b></a>';
-								$h .= '<div class="util-annotation">'.s("#{value}", $eProofEmailHistory['structure']['id']).'<span class="hide-md-up"> · '.$createdAt.'</span></div>';
-							}
-							if($eProofEmailHistory['fromEmail'] !== NULL) {
-								$h .= '<div class="util-annotation text-break hide-md-up">'.encode($eProofEmailHistory['fromEmail']).'</div>';
-							}
-							if($eProofEmailHistory['recipient'] !== NULL) {
-								$h .= '<div class="util-annotation text-break hide-md-up">'.s("à {value}", encode($eProofEmailHistory['recipient'])).'</div>';
-							}
-						$h .= '</td>';
+					// Un e-mail refusé garde en carte son expéditeur et l'adresse visée entiers, qui disent quoi corriger
+					$h .= '<div class="text-break util-table-stack-muted '.($isAccepted ? 'util-table-stack-truncate' : 'util-table-stack-block').'">';
+						if($eStructure->notEmpty()) {
+							$h .= '<span class="util-table-stack-card-only">'.s("#{value}", $eStructure['id']).' · </span>';
+						}
+						if($eProofEmailHistory['fromEmail'] !== NULL) {
+							$h .= \user\UserUi::getBreakableEmail($eProofEmailHistory['fromEmail']);
+						}
+						if($eProofEmailHistory['recipient'] !== NULL) {
+							$h .= '<div class="util-annotation'.($isAccepted ? ' util-table-stack-table-only' : '').'">'.s("à {value}", \user\UserUi::getBreakableEmail($eProofEmailHistory['recipient'])).'</div>';
+						}
+					$h .= '</div>';
 
-						$h .= '<td class="hide-sm-down text-break">';
-							$h .= encode($eProofEmailHistory['fromEmail'] ?? '');
-							if($eProofEmailHistory['recipient'] !== NULL) {
-								$h .= '<div class="util-annotation">'.s("à {value}", encode($eProofEmailHistory['recipient'])).'</div>';
-							}
-						$h .= '</td>';
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">';
+						if($eProofEmailHistory['spamScore'] !== NULL) {
+							$h .= \util\TextUi::number($eProofEmailHistory['spamScore'], 2);
+						}
+					$h .= '</div>';
 
-						$h .= '<td class="text-end">';
-							$h .= ($eProofEmailHistory['spamScore'] === NULL) ? '' : \util\TextUi::number($eProofEmailHistory['spamScore'], 2);
-						$h .= '</td>';
+					$h .= '<div class="util-list-state util-table-edge-start util-table-stack-muted company-proof-emails-date">'.\util\DateUi::numeric($eProofEmailHistory['createdAt'], \util\DateUi::DATE_HOUR_MINUTE).'</div>';
 
-						$h .= '<td class="td-min-content">'.$this->getBadge($eProofEmailHistory['reason']).'</td>';
+					$h .= '<div class="util-table-edge-end'.($isAccepted ? ' hide-sm-down' : '').'">'.$this->getBadge($eProofEmailHistory['reason']).'</div>';
 
-					$h .= '</tr>';
+					$h .= '<div class="util-table-stack-action util-table-stack-card-only">';
+						// Un e-mail sans structure garde la place du chevron, qui aligne les notes sous 768 px
+						$h .= $eStructure->empty() ? \Asset::icon('chevron-right', ['class' => 'not-visible']) : '<a href="/structure/admin/:get?id='.$eStructure['id'].'">'.\Asset::icon('chevron-right').'</a>';
+					$h .= '</div>';
 
-				}
+				$h .= '</div>';
 
-			$h .= '</tbody>';
+			}
 
-		$h .= '</table>';
+		$h .= '</div>';
 
-		$h .= \util\TextUi::pagination($page, $counts['total'] / ProofEmailHistoryLib::PER_PAGE);
-
-		return $h;
+		return \main\AdminUi::getBlock($h).\util\TextUi::pagination($page, $counts['total'] / ProofEmailHistoryLib::PER_PAGE);
 
 	}
 
 	protected function getBadge(?string $reason): string {
 
 		return match($reason) {
-			NULL => '<span class="badge badge-success">'.self::getReason(ProofEmailHistoryLib::ACCEPTED).'</span>',
+			NULL => '<span class="badge badge-success badge-text-md-down">'.self::getReason(ProofEmailHistoryLib::ACCEPTED).'</span>',
 			ProofEmailHistory::SPAM => '<span class="badge badge-warning">'.self::getReason($reason).'</span>',
 			ProofEmailHistory::UNKNOWN_ADDRESS, ProofEmailHistory::NO_RECIPIENT, ProofEmailHistory::CLOSED, ProofEmailHistory::NO_SENDER => '<span class="badge badge-danger">'.self::getReason($reason).'</span>',
 		};

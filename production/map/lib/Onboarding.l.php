@@ -90,7 +90,7 @@ class OnboardingLib {
 
 	/**
 	 * Crée le plan décrit dans $input, sous FailWatch. Les planches dessinées sur la carte de leur support prennent leur place sur
-	 * la saison `$season`, comme sur la Carte.
+	 * la saison `$season`, comme sur la Carte. Rend une parcelle vide, sans rien écrire, quand la saison en a déjà une.
 	 */
 	public static function create(\structure\Structure $eStructure, array $input, int $season): Zone {
 
@@ -112,6 +112,18 @@ class OnboardingLib {
 		}
 
 		Zone::model()->beginTransaction();
+
+		// Deux envois du démarrage se jugent l'un après l'autre, rangés par le verrou de la structure, et le second
+		// trouve en lecture verrouillante la parcelle du premier, comme la page qui renvoie au plan (`load()`, décidé
+		// le 2026-12-18)
+		\structure\Structure::model()
+			->whereId($eStructure)
+			->getForUpdate();
+
+		if(SeasonLib::whereSeason(Zone::model(), $season)->whereStructure($eStructure)->option('for-update')->exists()) {
+			Zone::model()->commit();
+			return new Zone();
+		}
 
 		if($fw->ok()) {
 			\structure\SystemLib::update($eSystem, $propertiesSystem);

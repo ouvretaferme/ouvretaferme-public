@@ -364,8 +364,8 @@ class WebhookDeliveryLib extends WebhookDeliveryCrud {
 	 * Une page des envois de toutes les structures, pour l'admin du site, les plus récents d'abord, et leur
 	 * nombre. Chacun porte l'hôte de son abonnement (`hostShown`), celui de sa colonne `host` quand
 	 * l'abonnement est supprimé (`webhookDeleted`). `host` garde les envois des abonnements dont l'hôte
-	 * contient ce texte (`WebhookLib::getIdsByHost()`) : un défi ou un essai dont l'abonnement est supprimé
-	 * n'en a plus, et ne se retrouve que par sa structure.
+	 * contient ce texte (`WebhookLib::getIdsByHost()`) : un défi, un essai ou un renvoi dont l'abonnement est
+	 * supprimé n'en a plus, et ne se retrouve que par sa structure.
 	 *
 	 * Chaque filtre a son index. Sans filtre, la lecture suit la clé primaire, sur une table que la purge
 	 * borne à `WEBHOOK_RETENTION_DAYS` jours.
@@ -389,8 +389,8 @@ class WebhookDeliveryLib extends WebhookDeliveryCrud {
 
 		$nWebhookDelivery = WebhookDelivery::model()->found();
 
-		// Un abonnement supprimé laisse son id sur ses défis et ses essais : il se lit à part, pour savoir
-		// lequel n'existe plus
+		// Un abonnement supprimé laisse son id sur ses défis, ses essais et ses renvois : il se lit à part,
+		// pour savoir lequel n'existe plus
 		$cWebhook = Webhook::model()
 			->select('id', 'url')
 			->whereId('IN', array_unique($cWebhookDelivery->getColumnCollection('webhook')->getIds()))
@@ -1132,15 +1132,22 @@ class WebhookDeliveryLib extends WebhookDeliveryCrud {
 	}
 
 	/**
-	 * Retire les envois d'événements d'un abonnement qu'on supprime. Ses défis et ses tests restent
-	 * jusqu'à la purge : le plafond horaire d'une structure les compte, et supprimer puis recréer un
-	 * abonnement ne doit pas le remettre à zéro.
+	 * Retire les envois d'événements d'un abonnement qu'on supprime, sauf ceux renvoyés depuis moins d'une
+	 * heure. Ces renvois, ses défis et ses tests restent jusqu'à la purge : le plafond horaire d'une
+	 * structure les compte, et supprimer puis recréer un abonnement ne doit pas le remettre à zéro. La file
+	 * clôt sans l'envoyer celui qui attend encore, son abonnement n'existant plus (`prepare()`).
 	 */
 	public static function deleteByWebhook(Webhook $e): void {
+
+		$resentBefore = WebhookDelivery::getResentBefore();
 
 		WebhookDelivery::model()
 			->whereWebhook($e)
 			->whereKind(WebhookDelivery::EVENT)
+			->or(
+				fn() => $this->whereResentAt(NULL),
+				fn() => $this->whereResentAt('<', $resentBefore)
+			)
 			->delete();
 
 	}

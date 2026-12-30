@@ -13,7 +13,7 @@ class Configuration extends ConfigurationElement {
 	const CUSTOMIZE_REMIND_UNPAID = 'amap-remind-unpaid';
 	const CUSTOMIZE_REMIND_DUTY = 'amap-remind-duty';
 
-	/** Le numéro ISO de chaque jour de distribution, que le calcul du jour d'ouverture et le panneau partagent. */
+	/** Le numéro ISO de chaque jour de distribution (`getWeekdays()`), que le panneau et les calculs partagent. */
 	const WEEKDAYS = [
 		Configuration::MONDAY => 1,
 		Configuration::TUESDAY => 2,
@@ -259,12 +259,15 @@ class Configuration extends ConfigurationElement {
 
 	}
 
-	/** L'AMAP demande une cotisation dès qu'elle a un tarif. */
+	/** L'AMAP demande une cotisation : la fonctionnalité est allumée et a un tarif. Éteinte, elle garde ses tarifs sans les demander. */
 	public function hasMembershipPrice(): bool {
 
 		$this->expects(['cMembershipPrice']);
 
-		return $this['cMembershipPrice']->notEmpty();
+		return (
+			$this->hasFeature('membership') and
+			$this['cMembershipPrice']->notEmpty()
+		);
 
 	}
 
@@ -282,12 +285,29 @@ class Configuration extends ConfigurationElement {
 
 	}
 
+	/**
+	 * Les moyens à choisir pour marquer réglée une cotisation qui n'en a pas : ceux que le bureau pose à la main. La
+	 * carte SumUp d'une AMAP reliée à SumUp n'en est pas, sa transaction se cherche depuis la vente
+	 * (`Membership::acceptPaySumup()`).
+	 */
+	public function getMethodsPay(): \Collection {
+
+		$this->expects(['cMethodAccepted', 'sumupTransactions']);
+
+		return $this['cMethodAccepted']->find(fn(\payment\Method $eMethod) => (
+			$eMethod->acceptManualUpdate() and
+			($this['sumupTransactions'] === FALSE or $eMethod['fqn'] !== \payment\MethodLib::SUMUP_CARD)
+		));
+
+	}
+
 	/** Le foyer a-t-il quelque chose à régler : un tarif au moins n'est pas gratuit. */
 	public function hasMembershipPricePaid(): bool {
 
 		$this->expects(['membershipPriceTo']);
 
 		return (
+			$this->hasFeature('membership') and
 			$this['membershipPriceTo'] !== NULL and
 			$this['membershipPriceTo'] > 0.0
 		);
@@ -386,33 +406,69 @@ class Configuration extends ConfigurationElement {
 
 	}
 
-	/**
-	 * Le jour de la semaine (1 = lundi, ISO) où tombe une borne de la fenêtre, pour dire en clair
-	 * « 7 jours avant, le jeudi à ». `$bound` vaut `orderStart` ou `orderEnd`. NULL tant que le jour de
-	 * distribution ou le nombre de jours manque.
-	 */
-	public function getOrderWeekday(string $bound): ?int {
+	/** Les jours de distribution (1 = lundi, ISO), dans l'ordre de la semaine. Aucun tant que l'AMAP n'en a pas choisi. */
+	public function getWeekdays(): array {
 
-		$this->expects([$bound.'Days']);
+		$this->expects(['days']);
 
-		return $this->getWeekdayBefore($this[$bound.'Days']);
+		if($this['days'] === NULL) {
+			return [];
+		}
+
+		return array_values(array_filter(self::WEEKDAYS, fn(int $day): bool => $this['days']->value($day), ARRAY_FILTER_USE_KEY));
 
 	}
 
 	/**
-	 * Le jour de la semaine (1 = lundi, ISO) qui tombe `$daysBefore` jours avant la distribution, pour
-	 * nommer le jour d'un délai réglé sur un contrat. NULL tant que le jour de distribution ou le
-	 * délai manque.
+	 * Celui des jours de distribution `$weekdays` auquel se rattache une date : le sien s'il en est un, sinon le plus
+	 * proche dans sa semaine, le premier des deux à égale distance. Une date déplacée du mardi au mercredi reste ainsi
+	 * dans la suite des mardis, et une AMAP d'un seul jour n'a qu'une suite. NULL sans jour de distribution.
 	 */
-	public function getWeekdayBefore(?int $daysBefore): ?int {
+	public static function getWeekdayOf(string $date, array $weekdays): ?int {
 
-		$this->expects(['day']);
+		$weekdayDate = (int)date('N', strtotime($date));
+		$weekdayNearest = NULL;
 
-		if($this['day'] === NULL or $daysBefore === NULL) {
-			return NULL;
+		foreach($weekdays as $weekday) {
+
+			if(
+				$weekdayNearest === NULL or
+				abs($weekday - $weekdayDate) < abs($weekdayNearest - $weekdayDate)
+			) {
+				$weekdayNearest = $weekday;
+			}
+
 		}
 
-		return \shop\DateLib::getWeekdayBefore(Configuration::WEEKDAYS[$this['day']], $daysBefore);
+		return $weekdayNearest;
+
+	}
+
+	/**
+	 * Les jours de la semaine (1 = lundi, ISO) où tombe une borne de la fenêtre, un par jour de
+	 * distribution et dans leur ordre, pour dire en clair « 7 jours avant, le jeudi à ». `$bound` vaut
+	 * `orderStart` ou `orderEnd`. Aucun tant que les jours de distribution ou le nombre de jours manquent.
+	 */
+	public function getOrderWeekdays(string $bound): array {
+
+		$this->expects([$bound.'Days']);
+
+		return self::getWeekdaysBefore($this->getWeekdays(), $this[$bound.'Days']);
+
+	}
+
+	/**
+	 * Les jours de la semaine (1 = lundi, ISO) qui tombent `$daysBefore` jours avant chacun des jours de
+	 * distribution `$weekdays` et dans leur ordre, pour nommer les jours d'un délai. Aucun tant que les
+	 * jours de distribution ou le délai manquent.
+	 */
+	public static function getWeekdaysBefore(array $weekdays, ?int $daysBefore): array {
+
+		if($daysBefore === NULL) {
+			return [];
+		}
+
+		return array_map(fn(int $weekday): int => \shop\DateLib::getWeekdayBefore($weekday, $daysBefore), $weekdays);
 
 	}
 
@@ -494,10 +550,11 @@ class Configuration extends ConfigurationElement {
 
 	public static function properties(\PropertyList $l): void {
 
-		// L'AMAP choisit son jour de distribution en naissant (`ConfigurationLib::buildForStructure()`).
-		// Les AMAP nées avant ce choix n'en ont pas, et Paramètres les laisse enregistrer sans lui.
-		$l->property('day')
-			->required(fn(\PropertyList $l): bool => $l->for === 'create');
+		// L'AMAP choisit ses jours de distribution en naissant (`ConfigurationLib::buildForStructure()`). Tout
+		// décocher ne poste rien, et se refuse : sans jour, plus aucune date ne se pose.
+		$l->property('days')
+			->required()
+			->addAfterCheck('empty', fn(?\Set $days): bool => $days !== NULL and $days->get() !== 0);
 
 		// Les points désignables sont ceux de l'AMAP, posés par la page (`cPoint`) : un droit pèse
 		// l'acteur, jamais la légitimité de ce qui est posté. Vide ne se choisit pas, le point par défaut
@@ -738,6 +795,21 @@ class Configuration extends ConfigurationElement {
 				}
 
 				return TRUE;
+
+			})
+			// Une cotisation à régler sans aucun moyen accepté ne se marque pas réglée : `getMethodsPay()` serait vide.
+			// Un tarif dont le montant est refusé n'en porte aucun, et son refus suffit.
+			->addAfterCheck('empty', function(array $methods): bool {
+
+				$this->expects(['cMembershipPrice']);
+
+				return (
+					$methods !== [] or
+					$this['cMembershipPrice']->contains(fn(MembershipPrice $eMembershipPrice) => (
+						$eMembershipPrice->offsetExists('amount') and
+						$eMembershipPrice['amount'] > 0.0
+					)) === FALSE
+				);
 
 			});
 

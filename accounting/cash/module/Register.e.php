@@ -11,7 +11,6 @@ class Register extends RegisterElement {
 			'bankAccount?' => fn($e) => \account\Account::delegate($e, 'bankAccountNumber'),
 			'feeAccount?' => fn($e) => \account\Account::delegate($e, 'feeAccountNumber'),
 			'paymentMethod' => fn($e) => \payment\MethodLib::ask($e['paymentMethod'], \structure\Structure::getConnected()),
-			'pending?' => fn($e) => fn($key) => RegisterLib::countPending($e)[$key],
 			'validated?' => fn($e) => fn() => RegisterLib::hasValidated($e),
 		];
 
@@ -72,6 +71,41 @@ class Register extends RegisterElement {
 		}
 
 		return date('Y-m-d', strtotime($this['closedAt'].' + 1 day'));
+
+	}
+
+	/**
+	 * Le premier jour où une opération peut se saisir : ouvert au cahier, et qu'aucun exercice clos ne couvre.
+	 */
+	public function getFirstEntryDate(): ?string {
+
+		$firstOpenDate = $this->getFirstOpenDate();
+
+		return ($firstOpenDate === NULL) ? NULL : $this->getFirstDateNotClosed($firstOpenDate);
+
+	}
+
+	/**
+	 * Au livre des recettes, la période se nomme « année » et non « exercice ». Le régime est celui de la date.
+	 */
+	public function isCashReceiptsYear(string $date): bool {
+		return \proof\ProofLib::getFinancialYear($date)->isCashReceipts();
+	}
+
+	/**
+	 * Le premier jour, à partir de celui-ci, qu'aucun exercice clos ne couvre. Le jour lui-même quand la structure n'a
+	 * pas d'exercice.
+	 */
+	public function getFirstDateNotClosed(string $date): string {
+
+		$eFinancialYear = \proof\ProofLib::getFinancialYear($date);
+
+		while($eFinancialYear->notEmpty() and $eFinancialYear->isClosed()) {
+			$date = date('Y-m-d', strtotime($eFinancialYear['endDate'].' + 1 day'));
+			$eFinancialYear = \proof\ProofLib::getFinancialYear($date);
+		}
+
+		return $date;
 
 	}
 
@@ -468,13 +502,19 @@ class Register extends RegisterElement {
 			return ($this['paymentMethod']['fqn'] !== \payment\MethodLib::CHECK);
 		}
 
-		// La correction du solde initial a son propre geste, qui calcule son sens et son montant (`cash:doUpdateInitial`),
-		// et l'écart de caisse le sien, réservé aux espèces (`cash:doUpdateBalance`) : la saisie libre ne les écrit pas
+		// L'écart de caisse a son propre geste, réservé aux espèces (`cash:doUpdateBalance`)
 		if($source === Cash::BALANCE) {
 			return $this->acceptUpdateBalance();
 		}
 
-		return in_array($source, [Cash::SELL_SALE, Cash::INITIAL_CORRECTION]) === FALSE;
+		// Un cahier n'a qu'un solde initial, qui l'ouvre
+		if($source === Cash::INITIAL) {
+			return ($this->isInitialized() === FALSE);
+		}
+
+		// Les autres sources supposent une pièce que seul leur import pose, ou, pour la correction du solde initial, un
+		// geste qui calcule son sens et son montant (`cash:doUpdateInitial`) : la saisie libre ne les écrit pas
+		return in_array($source, [Cash::OTHER, Cash::BANK_MANUAL, Cash::SELL_MANUAL]);
 
 	}
 
@@ -917,7 +957,9 @@ class Register extends RegisterElement {
 			});
 
 		$l->property('accountNumber')
-			->addAfterCheck('accounts', function(?string &$accountNumber, \PropertyList $l) {
+			// Un numéro tapé sans être choisi dans la liste du formulaire ne poste rien : le refus le dit, à part de celui
+			// d'une mauvaise classe. Un client de l'API n'a pas de liste, son oubli reste refusé par `accounts`
+			->addAfterCheck('chosen', function(?string &$accountNumber, \PropertyList $l) {
 
 				// Refusé, `hasAccounts` n'est pas construit : `keepAccounts()` lèverait au lieu de laisser son message
 				$l->skipIfInvalid('hasAccounts');
@@ -926,22 +968,38 @@ class Register extends RegisterElement {
 					$this->keepAccounts();
 				}
 
-				if($this['hasAccounts']) {
-
-					// Que des chiffres : le numéro sert de préfixe aux comptes qu'il couvre (`RegisterLib::isAccountNumberUsed()`)
-					return (
-						$accountNumber !== NULL and
-						ctype_digit($accountNumber) and
-						\account\AccountLabelLib::isFromClasses($accountNumber,  CashSetting::CLASSES)
-					);
-
-				} else {
+				if($this['hasAccounts'] === FALSE) {
 
 					// Un numéro gardé sans comptabilité échapperait aux contrôles et serait proposé à un autre cahier
 					$accountNumber = NULL;
 					return TRUE;
 
 				}
+
+				if(
+					$accountNumber !== NULL or
+					$l->origin === 'api'
+				) {
+					return TRUE;
+				}
+
+				// Le message renvoie au plan comptable, que le livre des recettes ne montre pas
+				$this['isCashReceipts'] = RegisterLib::isCashReceipts();
+
+				return FALSE;
+
+			})
+			// Que des chiffres : le numéro sert de préfixe aux comptes qu'il couvre (`RegisterLib::isAccountNumberUsed()`)
+			->addAfterCheck('accounts', function(?string $accountNumber) {
+
+				if($accountNumber === NULL) {
+					return ($this['hasAccounts'] === FALSE);
+				}
+
+				return (
+					ctype_digit($accountNumber) and
+					\account\AccountLabelLib::isFromClasses($accountNumber, CashSetting::CLASSES)
+				);
 
 			})
 			// Deux cahiers actifs sur un même compte confondraient leurs soldes : refusé avant le compte employé,
@@ -973,9 +1031,6 @@ class Register extends RegisterElement {
 					return TRUE;
 				}
 
-				// Le grand livre filtre par préfixe, comme le refus : il montre les écritures du compte et de ses sous-comptes
-				$this['accountLabelUsed'] = $accountNumber;
-				$this['eFinancialYearUsed'] = RegisterLib::getFinancialYearUsed($accountNumber, $this);
 				$this['eAccountProposed'] = $this->getAccountProposed($l);
 
 				return FALSE;
@@ -1026,7 +1081,8 @@ class Register extends RegisterElement {
 
 				return $this->isOpeningBalanceWaited() === FALSE;
 
-			});
+			})
+			->refuseReplaced();
 
 		// La case du report du solde initial (`RegisterLib::update()`). Seule la valeur qu'elle poste vaut accord : le
 		// cast d'un booléen admettrait « false »
@@ -1100,18 +1156,47 @@ class Register extends RegisterElement {
 					$this->keepAccounts();
 				}
 
-				// Facultatif à la création : il se renseigne aussi plus tard, depuis l'écran d'import de la précomptabilité
-				if($this['hasAccounts'] and $l->for !== 'create') {
+				if($this['hasAccounts'] === FALSE) {
 
-					return $bankAccountNumber !== NULL and \account\AccountLabelLib::isFromClasses($bankAccountNumber, CashSetting::BANK_CLASSES);
-
-				} else {
-
-					return $bankAccountNumber === NULL or \account\AccountLabelLib::isFromClasses($bankAccountNumber, CashSetting::BANK_CLASSES);
+					// Vidé comme `accountNumber` : gardé, il reviendrait avec les comptes sans avoir été choisi de nouveau
+					$bankAccountNumber = NULL;
+					return TRUE;
 
 				}
 
-			});
+				// Facultatif à la création : il se renseigne aussi plus tard, depuis l'écran d'import de la précomptabilité.
+				// Un client de l'API qui l'oublie au réglage reçoit ce refus, le formulaire celui de `chosen`
+				if($bankAccountNumber === NULL) {
+					return (
+						$l->for === 'create' or
+						$l->origin !== 'api'
+					);
+				}
+
+				return \account\AccountLabelLib::isFromClasses($bankAccountNumber, CashSetting::BANK_CLASSES);
+
+			})
+			// Un numéro tapé sans être choisi dans la liste du formulaire ne poste rien, refusé à part de celui d'une
+			// mauvaise classe
+			->addAfterCheck('chosen', function(?string $bankAccountNumber, \PropertyList $l) {
+
+				if(
+					$bankAccountNumber !== NULL or
+					$this['hasAccounts'] === FALSE or
+					$l->for === 'create'
+				) {
+					return TRUE;
+				}
+
+				// Le message renvoie au plan comptable, que le livre des recettes ne montre pas
+				$this['isCashReceipts'] = RegisterLib::isCashReceipts();
+
+				return FALSE;
+
+			})
+			// Facultatif à la création, il manque à des cahiers dont on ne change que la couleur ou un autre compte
+			->acceptStored(['accounts', 'chosen'], ['hasAccounts'])
+			->refuseReplaced();
 
 	}
 

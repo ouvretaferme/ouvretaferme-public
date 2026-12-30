@@ -22,7 +22,7 @@ class StockUi {
 	}
 
 	public static function value(Product $eProduct, int $precision = 2): string {
-		return ($eProduct['stock'] !== NULL) ? round($eProduct['stock'], $precision) : s("Illimité");
+		return ($eProduct['stock'] !== NULL) ? UnitUi::getValue(round($eProduct['stock'], $precision), NULL) : s("Illimité");
 	}
 
 	public function getNotes(\structure\Structure $eStructure): string {
@@ -35,16 +35,16 @@ class StockUi {
 
 		$h = '<div class="stock-description '.($eConfiguration['stockNotes'] === '' ? 'stock-description-empty' : '').' util-block">';
 
-			$h .= '<span class="stock-description-icon">'.\Asset::icon('chat-right-text').'</span>';
+			$h .= '<span class="stock-description-icon hide-sm-down">'.\Asset::icon('chat-right-text').'</span>';
 			$h .= '<div>';
 				if($eConfiguration['stockNotes'] !== '') {
-					$h .= \main\DesignUi::getTitle('h4', \util\DateUi::smart($eConfiguration['stockNotesUpdatedAt']), '<a href="/product/stock:updateNote?id='.$eConfiguration['id'].'" class="btn btn-outline-primary">'.s("Modifier").'</a>');
+					$h .= \main\DesignUi::getTitle('h4', '<span class="stock-description-date">'.\util\DateUi::smart($eConfiguration['stockNotesUpdatedAt']).'</span>', '<a href="/product/stock:updateNote?id='.$eConfiguration['id'].'" class="btn btn-outline-primary">'.s("Modifier").'</a>', 'stock-description-title');
 				} else {
 					$h .= \main\DesignUi::getTitle(NULL, '<div class="color-muted">'.s("Pas de notes de stock en ce moment").'</div>', '<a href="/product/stock:updateNote?id='.$eConfiguration['id'].'" class="btn btn-outline-primary">'.s("Ajouter").'</a>');
 				}
 
 				if($eConfiguration['stockNotes'] !== '') {
-					$h .= \util\TextUi::multiline($eConfiguration['stockNotes']);
+					$h .= '<div>'.\util\TextUi::multiline($eConfiguration['stockNotes']).'</div>';
 				}
 
 			$h .= '</div>';
@@ -60,21 +60,23 @@ class StockUi {
 			return '';
 		}
 
+		$unit = UnitUi::getSingular($eProduct['unit'], short: TRUE);
+
 		$h = '<h3 class="mt-2">'.s("Évolution du stock").'</h3>';
 
-		$h .= '<div class="stick-xs">';
-
-		$h .= '<table class="stock-item-table tr-even">';
+		$h .= '<table class="stock-item-table util-table-stack util-table-stack-headed util-list-cards" style="--table-stack-head-end: 2rem">';
 
 			$h .= '<thead>';
 
 				$h .= '<tr>';
 
-					$h .= '<th>'.s("Date").'</th>';
-					$h .= '<th class="text-center" colspan="2">'.s("Stock").'</th>';
-					$h .= '<th class="text-end td-min-content">'.s("Variation").'</th>';
-					$h .= '<th>'.s("Commentaire").'</th>';
-					$h .= '<th class="hide-xs-down">'.s("Par").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Date").\main\DesignUi::getHeadBelow(s("Variation")).'</th>';
+					$h .= '<th class="text-center" colspan="2">'.s("Stock").' <span class="util-annotation util-table-stack-card-only">'.$unit.'</span></th>';
+					$h .= '<th class="text-end td-min-content util-table-stack-table-only">'.s("Variation").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Commentaire").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Par").'</th>';
+					// La vignette de la personne n'a pas de titre au téléphone, une cellule vide garde sa largeur
+					$h .= '<th class="util-table-stack-card-only"></th>';
 				$h .= '</tr>';
 
 			$h .= '</thead>';
@@ -85,23 +87,23 @@ class StockUi {
 
 				$h .= '<tr>';
 
-					$h .= '<td class="stock-item-name">';
+					$h .= '<td class="stock-item-name util-list-subject">';
 						$h .= \util\DateUi::smart($eStock['createdAt']);
 					$h .= '</td>';
 
-					$h .= '<td class="td-min-content font-lg text-end">';
-						$h .= '<b>'.($eStock['balance'] ?? s("Illimité")).'</b>';
+					$h .= '<td class="td-min-content font-lg text-end util-table-stack-action util-table-stack-action-text">';
+						$h .= '<b>'.(($eStock['balance'] === NULL) ? s("Illimité") : UnitUi::getValue($eStock['balance'], NULL)).'</b>';
 					$h .= '</td>';
 
-					$h .= '<td class="td-min-content stock-unit">';
+					$h .= '<td class="td-min-content stock-unit util-table-stack-table-only">';
 						if($eStock['balance'] !== NULL) {
-							$h .= UnitUi::getSingular($eProduct['unit'], short: TRUE);
+							$h .= $unit;
 						}
 					$h .= '</td>';
 
 					$h .= '<td class="stock-item-stock-updated color-muted text-end">';
-						if($eStock['quantity'] !== 0.0) {
-							$h .= ($eStock['quantity'] > 0 ? '+' : '').$eStock['quantity'];
+						if($eStock['quantity'] !== NULL and $eStock['quantity'] !== 0.0) {
+							$h .= ($eStock['quantity'] > 0 ? '+' : '').UnitUi::getValue($eStock['quantity'], NULL);
 						}
 					$h .= '</td>';
 
@@ -115,9 +117,12 @@ class StockUi {
 
 					$h .= '</td>';
 
-					$h .= '<td class="stock-item-name hide-xs-down">';
+					$h .= '<td class="stock-item-name util-table-stack-action">';
 						if($eStock['createdBy']->notEmpty()) {
-							$h .= \user\UserUi::getPerson($eStock['createdBy'], '2rem');
+							$h .= \main\DesignUi::getVignette('span', \user\UserUi::getVignette($eStock['createdBy'], '2rem'), '<span class="util-table-stack-table-only">'.$eStock['createdBy']->getName().'</span>', 'stock-item-author');
+						} else {
+							// La carte retire une cellule vide : sans cette place, le stock d'un mouvement sans auteur sortirait de sa colonne
+							$h .= '<div class="util-table-stack-card-only" style="width: 2rem"></div>';
 						}
 					$h .= '</td>';
 
@@ -128,8 +133,6 @@ class StockUi {
 			$h .= '</tbody>';
 
 		$h .= '</table>';
-
-		$h .= '</div>';
 
 		return $h;
 
@@ -167,8 +170,7 @@ class StockUi {
 					$h .= '<tr>';
 
 						$h .= '<td>';
-							$h .= \plant\PlantUi::getVignette($eBookmark['plant'], '2rem').'  ';
-							$h .= encode($eBookmark['plant']['name']);
+							$h .= \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eBookmark['plant'], '2rem'), '<span>'.encode($eBookmark['plant']['name']).'</span>');
 						$h .= '</td>';
 
 						$h .= '<td>';
@@ -268,29 +270,42 @@ class StockUi {
 
 	}
 
-	public function update(Product $eProduct, \Collection $cStock): \Panel {
+	/**
+	 * `$sold` est la quantité vendue aujourd'hui, `NULL` quand la commercialisation n'est pas là pour la compter
+	 * (`StockLib::getSoldToday()`).
+	 */
+	public function update(Product $eProduct, \Collection $cStock, ?float $sold): \Panel {
+
+		$current = ($eProduct['stock'] === NULL) ? self::value($eProduct) : UnitUi::getValue($eProduct['stock'], $eProduct['unit'], short: TRUE);
+
+		$figures = [\main\DesignUi::getFigure($current, s("Stock actuel"), labelTop: TRUE)];
+
+		if($sold !== NULL and $sold !== 0.0) {
+			$figures[] = \main\DesignUi::getFigure(UnitUi::getValue($sold, $eProduct['unit'], short: TRUE), s("Vendu aujourd'hui"), labelTop: TRUE);
+		}
+
+		// Le CSS ne fait pas une tuile de la ligne du formulaire que le bureau garde, ni ne la sort du formulaire
+		$h = \main\DesignUi::getFigures($figures, 'mb-1 hide-md-up');
 
 		$form = new \util\FormUi();
 
-		$h = $form->openAjax('/product/stock:doUpdate', ['class' => 'util-block']);
+		$h .= $form->openAjax('/product/stock:doUpdate', ['class' => 'util-block']);
 
 			$h .= $form->hidden('id', $eProduct['id']);
-
-			$current = StockUi::value($eProduct);
-
-			if($eProduct['stock'] !== NULL) {
-				$current .= ' '.UnitUi::getSingular($eProduct['unit'], short: TRUE);
-			}
+			// Le stock que le champ montre à l'ouverture : la page y compare la quantité envoyée
+			$h .= $form->hidden('opening', $eProduct['stock']);
 
 			$h .= $form->group(
 				s("Stock actuel"),
-				$current
+				$current,
+				['class' => 'hide-sm-down']
 			);
 
 			$h .= $form->group(
-				s("Nouveau stock").\util\FormUi::info(s("Laissez vide pour définir un stock illimité.")),
+				s("Nouveau stock").\util\FormUi::info(s("Videz le champ pour définir un stock illimité.")),
 				$form->inputGroup(
-					$form->dynamicField(new Stock(), 'quantity', function(\PropertyDescriber $d) use($eProduct) {
+					// La quantité brute, que value() arrondirait
+					$form->dynamicField(new Stock(['quantity' => $eProduct['stock']]), 'quantity', function(\PropertyDescriber $d) use($eProduct) {
 						$d->placeholder = s("Illimité");
 						$d->attributes['onfocus'] = 'this.select();';
 						$d->attributes['onrender'] = 'this.focus();';

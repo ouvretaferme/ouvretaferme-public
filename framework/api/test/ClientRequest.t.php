@@ -394,6 +394,21 @@ class ClientRequestTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * L'envoi ramène à la page qu'un package donne pour l'origine du formulaire, et à /api/demandes pour toute autre :
+	 * une origine postée ne choisit jamais une adresse.
+	 */
+	public function testRequestPageFollowsAKnownOriginOnly(): void {
+
+		$this->assertEquals('/api/demandes', ClientRequestLib::getRequestPage(NULL), 'sans origine');
+		$this->assertEquals('/api/demandes', ClientRequestLib::getRequestPage('https://example.org/ailleurs'), 'une origine qu\'aucun package ne reconnait');
+
+		if(\Package::exists('build')) {
+			$this->assertTrue(str_ends_with(ClientRequestLib::getRequestPage('build'), '/communaute/construire/demandes-api'), 'Construire');
+		}
+
+	}
+
 	public function testCountByUserIsBoundedToTheAccount(): void {
 
 		$this->create(['appName' => 'Carnet un']);
@@ -476,6 +491,50 @@ class ClientRequestTest extends \dev\TransactionTest {
 		$eClientRequestMessage = new ClientRequestMessage(['request' => $this->getRead($e), 'side' => ClientRequestMessage::REQUESTER]);
 		$this->assertFalse($eClientRequestMessage->canUpdate(), 'un message ne se modifie pas');
 		$this->assertFalse($eClientRequestMessage->canDelete(), 'ni ne s\'efface');
+
+	}
+
+	/**
+	 * Un message se lit avec sa demande : le demandeur et l'équipe, jamais un autre compte ni un visiteur.
+	 */
+	public function testOnlyThoseWhoReadTheRequestReadItsMessages(): void {
+
+		$e = $this->create();
+		$eClientRequestMessage = $this->createMessage($e, ClientRequestMessage::REQUESTER);
+		$eClientRequestMessage['request'] = $this->getRead($e);
+
+		$this->assertTrue($eClientRequestMessage->canRead(), 'le demandeur relit son message');
+
+		\user\ConnectionLib::setOnline($this->eUserOther);
+		$this->assertFalse($eClientRequestMessage->canRead(), 'un autre compte ne le lit pas');
+
+		\user\ConnectionLib::setOnline(new \user\User());
+		$this->assertFalse($eClientRequestMessage->canRead(), 'un visiteur non plus');
+
+		\user\ConnectionLib::setOnline($this->getAdmin());
+		$this->assertTrue($eClientRequestMessage->canRead(), 'l\'équipe le lit');
+
+	}
+
+	/**
+	 * Un droit demandé ne se lit que par l'équipe : le demandeur le voit par sa demande, jamais par la ligne seule.
+	 */
+	public function testOnlyTheTeamReadsARequestedScope(): void {
+
+		$e = $this->create();
+		$eClientRequestScope = $this->getRead($e)['cClientRequestScope']->first();
+
+		$this->assertTrue($eClientRequestScope->notEmpty(), 'la demande porte ses droits');
+		$this->assertFalse($eClientRequestScope->canRead(), 'le demandeur ne lit pas la ligne seule');
+
+		\user\ConnectionLib::setOnline($this->eUserOther);
+		$this->assertFalse($eClientRequestScope->canRead(), 'un autre compte non plus');
+
+		\user\ConnectionLib::setOnline(new \user\User());
+		$this->assertFalse($eClientRequestScope->canRead(), 'ni un visiteur');
+
+		\user\ConnectionLib::setOnline($this->getAdmin());
+		$this->assertTrue($eClientRequestScope->canRead(), 'l\'équipe la lit');
 
 	}
 
@@ -709,6 +768,72 @@ class ClientRequestTest extends \dev\TransactionTest {
 
 	}
 
+	public function testAGoneRequesterIsNotAccepted(): void {
+
+		$eUserAdmin = $this->getAdmin();
+
+		foreach([
+			'compte ouvert' => [[], fn(\user\User $eUser) => NULL],
+			'demandeur banni' => [['ClientRequest::requesterGone'], function(\user\User $eUser) use($eUserAdmin): void {
+
+				$fw = new \FailWatch();
+				\user\BanLib::createBan($eUser, $eUserAdmin, ['user'], 'zzTest', 7, $fw);
+				$this->assertTrue($fw->ok(), 'le bannissement passe : '.$fw);
+
+			}],
+			'compte fermé' => [['ClientRequest::requesterGone'], fn(\user\User $eUser) => \user\DropLib::closeNow($eUser)],
+		] as $case => [$expected, $leave]) {
+
+			$eUser = $this->createUser();
+			\user\ThrottleLib::clear('api-request-user', (string)$eUser['id']);
+			\user\ConnectionLib::setOnline($eUser);
+
+			$e = $this->create();
+
+			\user\ThrottleLib::clear('api-request-user', (string)$eUser['id']);
+			\user\ConnectionLib::setOnline($eUserAdmin);
+
+			$leave($eUser);
+			$this->mails = [];
+
+			$this->assertEquals($expected, array_column($this->accept($e)->get(), 1), $case.' : l\'accord');
+
+			$eClientRequest = $this->getRead($e);
+
+			$this->assertEquals(
+				($expected === []) ? [ClientRequest::ACCEPTED, TRUE, 1] : [ClientRequest::WAITING, FALSE, 0],
+				[$eClientRequest['status'], $eClientRequest['client']->notEmpty(), count($this->mails)],
+				$case.' : la demande, son application et l\'e-mail de l\'accord'
+			);
+
+		}
+
+	}
+
+	/** Un compte neuf, que son bannissement ou sa fermeture touchent sans toucher un compte de la base. */
+	private function createUser(): \user\User {
+
+		$eUser = new \user\User([
+			'firstName' => 'zzTest',
+			'lastName' => 'Demandeur',
+			'email' => 'zztest.clientrequest.'.uniqid().'@example.org',
+			'visibility' => \user\User::PRIVATE,
+			'roleCustomer' => FALSE,
+			'roleProducer' => TRUE,
+			'roleConsultant' => FALSE,
+			'roleTeacher' => FALSE
+		]);
+
+		// Hors build() : le domaine réservé et uniqid() assurent ce qu'il vérifierait de l'adresse
+		\user\UserLib::create($eUser);
+
+		return \user\User::model()
+			->select(\user\User::getSelection())
+			->whereId($eUser['id'])
+			->get();
+
+	}
+
 	private function refuse(ClientRequest $e, string $content): \FailWatch {
 
 		$fw = new \FailWatch();
@@ -880,6 +1005,37 @@ class ClientRequestTest extends \dev\TransactionTest {
 		$this->assertTrue($this->refuse($e, 'Encore')->has('ClientRequest::decided'), 'une demande refusée ne se décide plus');
 		$this->assertEquals([], ClientRequestLib::getForAdmin(FALSE)->find(fn(ClientRequest $eClientRequest) => $eClientRequest->is($e))->getIds(), 'la liste de l\'équipe ne la montre qu\'avec les refusées');
 		$this->assertEquals([$e['id']], ClientRequestLib::getForAdmin(TRUE)->find(fn(ClientRequest $eClientRequest) => $eClientRequest->is($e))->getIds(), 'où elle figure');
+
+	}
+
+	/** Le glissé d'une demande suit sa décision : la décider, puis ouvrir son application, et rien sur un refus. */
+	public function testAdminSwipeFollowsTheDecision(): void {
+
+		$eAccepted = $this->create();
+		$eRefused = $this->create();
+
+		\user\ConnectionLib::setOnline($this->getAdmin());
+
+		$getSwipe = function(ClientRequest $e): string {
+
+			$html = new ClientRequestUi()->getForAdmin(ClientRequestLib::getForAdmin(TRUE)->find(fn(ClientRequest $eClientRequest) => $eClientRequest->is($e)), TRUE);
+
+			$this->assertTrue(str_contains($html, '/api/admin/request/'.$e['id'].'"'), 'contrôle du contrôle : la demande est rendue');
+
+			return preg_match('/<div class="util-list-swipe">(.*?)<\/div>/s', $html, $matches) ? $matches[1] : '';
+
+		};
+
+		$this->assertTrue(str_contains($getSwipe($eAccepted), 'href="/api/admin/request:decide?id='.$eAccepted['id'].'"'), 'une demande en attente se décide au glissé');
+
+		$this->assertTrue($this->accept($eAccepted)->ok(), 'l\'accord passe');
+		$this->assertTrue($this->refuse($eRefused, 'Sans site')->ok(), 'le refus passe');
+
+		$swipe = $getSwipe($eAccepted);
+
+		$this->assertFalse(str_contains($swipe, 'request:decide'), 'une demande accordée ne se décide plus');
+		$this->assertTrue(str_contains($swipe, 'href="'.ClientRequestUi::urlClient($this->getRead($eAccepted)['client']).'"'), 'elle mène à son application');
+		$this->assertEquals('', $getSwipe($eRefused), 'une demande refusée ne glisse pas');
 
 	}
 

@@ -30,8 +30,9 @@ class TownUi {
 		\Asset::js('map', 'sceneLayer.js');
 		\Asset::js('map', 'sceneDecor.js');
 		\Asset::js('map', 'sceneDecorDefault.js');
-		// Les oiseaux du plan, que les arbres du bourg empruntent (`TownTrees`)
+		// Les oiseaux du plan, que les arbres du bourg empruntent (`TownTrees`), et la marche des animaux, celle des poules
 		\Asset::js('map', 'sceneFauna.js');
+		\Asset::js('map', 'sceneGait.js');
 		\Asset::js('town', 'townField.js');
 		// La saison du bourg lit les tables de celle du plan (`MapSceneSeason`)
 		\Asset::js('town', 'townSeason.js');
@@ -405,7 +406,7 @@ class TownUi {
 					'plants' => s("Sans espèce"),
 				],
 				'total' => s("Total livré"),
-				'note' => s("Ces ventes sont datées de leur livraison. Le lieu « Les ventes » suit les règlements reçus."),
+				'note' => s("Une vente est comptée ici à sa date de livraison, et dans « Les ventes » à sa date de règlement."),
 				'quantities' => $this->getQuantities($payload['sales'], $cUnit),
 				'pictures' => $this->getPictures($payload['sales']['products']),
 			];
@@ -546,7 +547,7 @@ class TownUi {
 				'subtitles' => [
 					TownSetting::PLACE_SUPPLIERS => s("{value} réglés aux fournisseurs dans l'exercice, TVA comprise.", ['value' => '{value}']),
 					TownSetting::PLACE_INVESTMENTS => s("{value} sortis de la trésorerie pour s'équiper, TVA comprise.", ['value' => '{value}']),
-					TownSetting::PLACE_ASSOCIATES => s("Ce qu'ils apportent leur reste dû. Ce qu'on leur rend ne l'est plus."),
+					TownSetting::PLACE_ASSOCIATES => s("La structure leur doit ce qu'ils apportent, jusqu'à ce qu'elle le leur rende."),
 					TownSetting::PLACE_BANK => s("Ce que la structure doit sur ses emprunts, aux comptes 16."),
 					TownSetting::PLACE_OTHER => s("Les comptes qui ne vont à aucun lieu, comme les comptes d'attente, les produits divers et exceptionnels, les parts sociales et les dépôts."),
 				],
@@ -565,7 +566,7 @@ class TownUi {
 				// reçu, puis ce qui s'y écrit sans argent, mois par mois, à la place de `{value}`, sauf au compte 421
 				'cash' => [
 					'455' => s("Apporté moins rendu dans l'exercice"),
-					'101' => s("Apporté par la trésorerie dans l'exercice"),
+					'101' => s("Versé en trésorerie dans l'exercice"),
 					'421' => s("Salaires payés dans l'exercice"),
 					'13' => s("Encaissé dans l'exercice"),
 				],
@@ -591,11 +592,11 @@ class TownUi {
 					'refunds' => s("Remboursements, {value}", ['value' => '{value}']),
 					'refundsNone' => s("Remboursements"),
 					'none' => s("aucun"),
-					'capital' => s("Capital apporté par la trésorerie"),
+					'capital' => s("Capital versé en trésorerie"),
 				],
 				// Ce que l'État a rendu, versé ou prélevé, par période à la place de `{value}`
 				'state' => [
-					'credit' => s("La structure est en crédit de TVA. Elle n'en verse pas, on lui en rembourse."),
+					'credit' => s("Votre structure est en crédit de TVA. Elle n'a pas versé de TVA, et l'État lui en a remboursé."),
 					'vatRefund' => s("TVA remboursée {value}", ['value' => '{value}']),
 					'grants' => s("Subventions encaissées"),
 					'taxes' => s("Taxes réglées, {value}", ['value' => '{value}']),
@@ -603,8 +604,8 @@ class TownUi {
 					'vatNone' => s("aucune en {value}", $year),
 				],
 				'settled' => [
-					'counts' => s("Ce que le montant compte"),
-					'excludes' => s("Ce qu'il ne compte pas"),
+					'counts' => s("Compris dans le montant"),
+					'excludes' => s("Hors du montant"),
 					'staff' => s("Salaires et cotisations réglés"),
 				],
 				'wear' => [
@@ -614,7 +615,7 @@ class TownUi {
 				],
 				'staff' => [
 					'year' => s("L'exercice compte {value} de salaires et cotisations.", ['value' => '{value}']),
-					'due' => s("Un salaire passé sans être payé reste dû aux salariés, jusqu'à ce que le 421 bouge la banque."),
+					'due' => s("Un salaire comptabilisé sans être payé reste dû aux salariés jusqu'à son règlement."),
 				],
 			],
 			'stock' => [
@@ -738,7 +739,7 @@ class TownUi {
 
 			$texts['assets'] = [
 				'title' => s("Immobilisations inscrites, hors taxes"),
-				'note' => s("Les investissements nommés le sont au mois de leur inscription en comptabilité, pas de leur règlement."),
+				'note' => s("Les investissements listés sont datés du mois de leur inscription en comptabilité, pas de leur règlement."),
 				'trailer' => s("La livraison d'un investissement"),
 				'arriving' => s("Ce qui arrive"),
 			];

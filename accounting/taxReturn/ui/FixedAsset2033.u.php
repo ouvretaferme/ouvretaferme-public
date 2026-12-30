@@ -108,11 +108,11 @@ class FixedAsset2033Ui {
 			foreach($disposals['disposals'] as $disposal) {
 
 				$nature = match($disposal['type']) {
-					'asset' => $disposal['accountLabel'].' '.encode($disposal['description']),
+					'asset' => encode($disposal['accountLabel'].' '.$disposal['description']),
 					'operation', 'title' => encode($disposal['description']),
 				};
 
-				$annotations = [s("Cédée le {value}", \util\DateUi::numeric($disposal['date'], \util\DateUi::DATE))];
+				$annotations = [s("Cession du {value}", \util\DateUi::numeric($disposal['date'], \util\DateUi::DATE))];
 
 				if($disposal['lossDate'] !== NULL) {
 					$annotations[] = s("Indemnité du sinistre du {value}", \util\DateUi::numeric($disposal['lossDate'], \util\DateUi::DATE));

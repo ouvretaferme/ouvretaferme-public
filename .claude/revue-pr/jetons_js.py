@@ -15,6 +15,7 @@ chaine, un gabarit, un commentaire ou une expression régulière pour du code ; 
 - `rappels` : [(nom, ligne, sorte)], la sorte du premier argument de `setTimeout` et `setInterval` (`sorteRappel()`) ;
 - `imports` : [(source | None, ligne)], la source d'un `import … from '…'`, None pour un `import(…)` dynamique ;
 - `adresses` : [(texte, ligne)], chaque chaine ou gabarit qui porte une adresse absolue (`https://`, `//hôte`) ;
+- `identifiants` : [(nom, ligne)], chaque nom du code, membre et clé compris, qui porte un signe hors de l'ASCII ;
 - `declarees` : les noms que le fichier déclare (fonction, classe, variable, paramètre, import), sur tout le
   fichier, et `hautes` ceux qu'il déclare à son premier niveau (`declarationsHautes()`) ;
 - `erreur` : None, ou ce qui n'a pas pu se lire.
@@ -362,7 +363,7 @@ def estLibre(liste, i, declarees):
 
 def analyser(source, lignes=None):
 
-	resultat = {'globaux': [], 'nus': [], 'membres': [], 'crochets': [], 'chaines': [], 'calcules': [], 'rappels': [], 'imports': [], 'adresses': [], 'declarees': set(), 'hautes': set(), 'erreur': None}
+	resultat = {'globaux': [], 'nus': [], 'membres': [], 'crochets': [], 'chaines': [], 'calcules': [], 'rappels': [], 'imports': [], 'adresses': [], 'identifiants': [], 'declarees': set(), 'hautes': set(), 'erreur': None}
 
 	try:
 		liste = jetons(source)
@@ -384,6 +385,9 @@ def analyser(source, lignes=None):
 		avant = liste[i - 1] if i > 0 else rien
 		suivant = liste[i + 1] if i + 1 < len(liste) else rien
 		appele = (suivant[1] in ('(', '?.') or suivant[0] == 'gabarit')
+
+		if sorte == 'nom' and texte.isascii() is False:
+			resultat['identifiants'].append((texte, ligne))
 
 		if sorte == 'nom' and avant[1] in ('.', '?.'):
 			objet = liste[i - 2] if i > 1 else rien

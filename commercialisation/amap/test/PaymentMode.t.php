@@ -316,7 +316,12 @@ class PaymentModeTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(
 			[\ReloadAction::class, NULL],
-			$this->executePage('amap/contract:doUpdateSettings', ['paymentMode' => Contract::SCHEDULE, 'invoicing' => Contract::MONTHLY] + $this->settingsPosted($eContract)),
+			$this->executePage('amap/contract:doUpdateSettings', [
+				'paymentMode' => Contract::SCHEDULE,
+				'invoicing' => Contract::MONTHLY,
+				// Un contrat publié ne passe à l'échéancier qu'avec une date au moins (étape `empty`)
+				'paymentDates' => [$this->day(10)]
+			] + $this->settingsPosted($eContract)),
 			'les réglages refusent l\'échéancier'
 		);
 

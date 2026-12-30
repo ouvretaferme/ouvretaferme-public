@@ -6,8 +6,6 @@ document.delegateEventListener('autocompleteSelect', '#fertilization-crop-query'
 class ToolboxFertilization {
 
 	static timer = null;
-	static running = false;
-	static pending = false;
 
 	/**
 	 * Une frappe relit le résultat, comme dans le calculateur de densités. Un sélecteur a son propre
@@ -26,9 +24,8 @@ class ToolboxFertilization {
 	}
 
 	/**
-	 * Le résultat se relit un quart de seconde après la dernière frappe. `Ajax.Query` verrouille le
-	 * formulaire pendant la requête et lève `LOCK_FAILED` sur la suivante : une saisie arrivée en vol
-	 * est donc gardée, et repart dès le retour, avec les valeurs du moment.
+	 * Le résultat se relit un quart de seconde après la dernière frappe, sur les champs que le formulaire
+	 * poste alors : `ToolboxCalculator.changeUse()` les échange après l'événement `input` qui l'a demandé.
 	 */
 	static refresh(form) {
 
@@ -39,29 +36,11 @@ class ToolboxFertilization {
 
 	static send(form) {
 
-		if(this.running) {
-			this.pending = true;
-			return;
-		}
-
-		this.running = true;
-
-		const done = () => {
-
-			this.running = false;
-
-			if(this.pending) {
-				this.pending = false;
-				this.send(form);
-			}
-
-		};
-
 		new Ajax.Query(form)
+			.latest('fertilization')
 			.url(form.dataset.url + ':calculate')
 			.body(new FormData(form))
-			.fetch()
-			.then(done, done);
+			.fetch();
 
 	}
 

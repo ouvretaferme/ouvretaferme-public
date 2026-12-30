@@ -26,8 +26,8 @@ class CashReceiptsOwnerAccountTest extends AccountingTest {
 
 	public function testCompanyIsOfferedAssociateAccounts(): void {
 
-		// 5499 : société à responsabilité limitée, une forme qui n'est pas l'entreprise individuelle
-		$classes = $this->getProposedClasses(5499);
+		// Une société de la liste des formes juridiques (`\cash\CashSetting::SOCIETY_LEGAL_CATEGORIES`)
+		$classes = $this->getProposedClasses(\structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL);
 
 		$this->assertFalse(in_array((string)AccountSetting::OWNER_S_ACCOUNT_CLASS, $classes, TRUE), 'le 108 n\'est pas proposé à une société');
 		$this->assertTrue(count($this->getAssociateClasses($classes)) > 0, 'les comptes courants d\'associés le sont');

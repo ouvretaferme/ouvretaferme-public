@@ -1287,17 +1287,13 @@ class BlockTest extends \learning\LearningFixtureTest {
 	 * Le parent et sa première étape s'écrivent dans la même transaction : une seconde écriture en
 	 * échec ne laisse aucune ligne.
 	 *
-	 * La transaction du décor est d'abord annulée : le cadriciel compte les transactions imbriquées
-	 * sans point de sauvegarde, et un retour en arrière n'a d'effet mesurable qu'au premier niveau. Le
-	 * titre trop long de l'étape fait échouer la seconde écriture en mode strict : `build()` l'aurait
+	 * Le titre trop long de l'étape fait échouer la seconde écriture en mode strict : `build()` l'aurait
 	 * refusé avant, ce qui n'éprouverait pas la transaction. La référence est factice et aucune leçon
 	 * n'est datée, l'échec survenant avant `touch()`.
 	 */
 	public function testCompositeCreateIsAtomic(): void {
 
 		$reference = 2147480000;
-
-		\learning\Course::model()->rollBack();
 
 		$eBlock = new Block([
 			'owner' => self::OWNER,
@@ -1314,11 +1310,10 @@ class BlockTest extends \learning\LearningFixtureTest {
 		} catch(\Exception) {
 		}
 
-		Block::model()->rollBack();
+		// Comme la page, qui annule tout quand l'exception lui arrive
+		\ModuleModel::rollBackEverything();
 
 		$this->assertEquals(0, Block::model()->whereOwner(self::OWNER)->whereReference($reference)->count(), 'ni parent ni étape ne restent');
-
-		\learning\Course::model()->beginTransaction();
 
 	}
 
@@ -1639,6 +1634,40 @@ class BlockTest extends \learning\LearningFixtureTest {
 		BlockLib::duplicateByOwnerAndReference(self::OWNER, $eLesson['id'], $eLessonCopy['id']);
 
 		$this->assertTrue(array_values(BlockLib::getByOwnerAndReference(self::OWNER, $eLessonCopy['id'])->getColumn('url')) === [$url], 'la copie de la leçon emporte l\'adresse de sa vidéo');
+
+	}
+
+	/**
+	 * La vidéo unique d'un objet se rejuge sous le verrou de ses blocs : une seconde vidéo dont `build()` a
+	 * jugé l'objet libre avant qu'une première n'y soit posée est refusée à l'écriture (`Block::url.video`).
+	 */
+	public function testSecondVideoRefusedUnderLock(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eLesson = $this->createLessonEmpty();
+
+		$getVideo = fn(string $url) => new Block([
+			'owner' => self::OWNER,
+			'reference' => $eLesson['id'],
+			'type' => BlockTypeLib::VIDEO,
+			'variant' => BlockTypeLib::SMALL,
+			'title' => 'Le paillage',
+			'url' => $url,
+			'content' => NULL,
+		]);
+
+		// Hors de `build()`, qui refuserait la seconde : c'est l'état d'une vidéo jugée avant que la
+		// première ne soit posée.
+		BlockLib::create($getVideo('https://vimeo.com/76979871'));
+
+		$fw = new \FailWatch();
+		BlockLib::create($getVideo('https://vimeo.com/76979872'));
+
+		$this->assertEquals(['Block::url.video'], array_map(fn(array $fail) => $fail[1], $fw->get()), 'la seconde vidéo est refusée sous le verrou');
+		$this->assertEquals(1, BlockLib::getByOwnerAndReference(self::OWNER, $eLesson['id'])->count(), 'la leçon garde sa seule vidéo');
 
 	}
 
@@ -2187,6 +2216,41 @@ class BlockTest extends \learning\LearningFixtureTest {
 		}
 
 		return $instructions;
+
+	}
+
+	/**
+	 * Le bloc sous lequel on ajoute est parti dans une section, déplacé d'un autre onglet : sa place là-bas ne dit
+	 * rien du rang à prendre ici. Rien ne s'ajoute, et le refus demande de choisir une autre place.
+	 */
+	public function testAddBesideABlockMovedMeanwhile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eLesson = $this->createLessonEmpty();
+
+		$eBlockNeighbour = $this->addText($eLesson, 'Voisin');
+		$eBlockSection = $this->addComposite($eLesson, BlockTypeLib::SECTION, 'Partie');
+
+		$eBlockRead = $this->reload($eBlockNeighbour);
+
+		BlockLib::move($this->reload($eBlockNeighbour), $this->reload($eBlockSection), \learning\BlockOwnerLib::getTypes(self::OWNER));
+		$this->assertTrue($this->reload($eBlockNeighbour)['parent']->is($eBlockSection), 'prémisse : le voisin est dans la section');
+
+		$count = fn() => Block::model()->whereOwner(self::OWNER)->whereReference($eLesson['id'])->count();
+		$countInitial = $count();
+
+		foreach([[$eBlockRead, new Block()], [new Block(), $eBlockRead]] as $position => [$eBlockAfter, $eBlockBefore]) {
+
+			$fw = new \FailWatch();
+			$this->addText($eLesson, 'Neuf', clone $eBlockAfter, clone $eBlockBefore);
+
+			$this->assertEquals(['Block::parent.place'], array_map(fn(array $fail) => $fail[1], $fw->get()), (($position === 0) ? 'après' : 'avant').' le voisin parti : refusé');
+			$this->assertEquals($countInitial, $count(), 'et rien n\'est écrit');
+
+		}
 
 	}
 

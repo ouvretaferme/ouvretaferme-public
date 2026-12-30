@@ -143,7 +143,7 @@ class VolunteerOpenListTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * L'accueil du bureau, carrousel des distributions et bloc des permanences, dit l'année des mêmes
+	 * L'accueil du bureau, bloc des distributions et bloc des permanences, dit l'année des mêmes
 	 * dates que la grille de la page Permanences. Les trois panneaux d'un poste, ouverts depuis la
 	 * grille, disent l'année d'une date de l'année suivante, et taisent celle d'une date de l'année en
 	 * cours.
@@ -163,7 +163,7 @@ class VolunteerOpenListTest extends SubscriptionFixtureTest {
 
 		$distributions = DashboardLib::load('amap-distributions', $eStructureAmap)['distributions'];
 
-		$this->assertEquals($expected, array_column($distributions, 'withYear', 'date'), 'le carrousel de l\'accueil ne pose pas l\'année sur les seules dates de l\'année suivante');
+		$this->assertEquals($expected, array_column($distributions, 'withYear', 'date'), 'le bloc des distributions de l\'accueil ne pose pas l\'année sur les seules dates de l\'année suivante');
 
 		$duties = DashboardLib::load('amap-duties', $eStructureAmap);
 

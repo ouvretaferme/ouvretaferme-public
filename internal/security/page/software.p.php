@@ -47,7 +47,13 @@ new Page()
 			'nodejs.org, versions de sécurité après 22.0.0' => fn() => count(\security\ReleaseLib::getSecurityReleases('node', '22.0.0')),
 			'endoflife.date, PHP 7.4 sans support' => fn() => (int)(\security\ReleaseLib::findCycle(\security\ReleaseLib::getCycles('php'), '7.4.33')['eolFrom'] < \Clock::date()),
 			'endoflife.date, branche de Chrome connue' => fn() => count(\security\ReleaseLib::getCycles('chrome')),
+			'oracle.com, grille de risque de MySQL Server en octobre 2026' => fn() => (int)(\security\ReleaseLib::getRiskScore(\security\ReleaseLib::fetch('https://www.oracle.com/security-alerts/cpuoct2026.html'), 'MySQL Server') > 0),
 		];
+
+		// Un flux ne garde que ses dernières entrées : sans borne de date, il doit en avoir au moins une.
+		foreach(\security\SoftwareLib::ADVISORIES as $advisory) {
+			$checks['annonces de sécurité de '.$advisory['name'].', sur tout le flux'] = fn() => count(\security\ReleaseLib::getAdvisories(\security\ReleaseLib::fetch($advisory['url']), '1970-01-01', $advisory));
+		}
 
 		$failed = 0;
 

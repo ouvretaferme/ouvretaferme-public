@@ -105,6 +105,7 @@ class ThemeTokenUi {
 
 		return [
 			s("Boutons") => s("--button-outline-background pose un fond sous un bouton contour au repos, qui n'en a pas au socle. Il existe pour un thème qui peint une trame en background-image sous le texte : l'encre du bouton est calculée sur le fond et les surfaces, et le croisement des traits peut la faire tomber sous 4,5:1. Kraft et Futur le posent, sur la page d'un réseau. Un thème sans trame ne le pose pas. Le survol d'un contour mêle sa couleur à ce fond, et la sentinelle DesignContrastSentinel mesure l'encre sur la trame de chaque gabarit. --button-padding-inline s'ajoute aux 0,75em que le socle pose de chaque côté du libellé, sans les remplacer, et un thème qui ne le pose pas les garde tels quels. Il sert un thème dont le libellé est en gras, qui remplit davantage la même boîte ; un bouton à icône seule ne le lit pas et reste carré."),
+			s("Graphiques") => s("Les couleurs d'un graphique UtilChart sont lues sur le body. Un thème qui pose ces jetons sous un élément ne change donc pas le graphique : --chart-bar n'y change que ce qui est dessiné en CSS, comme util-curve."),
 		];
 
 	}
@@ -142,6 +143,10 @@ class ThemeTokenUi {
 				'--button-weight' => ['btn, util-page-header-aside btn, util-page-header-title util-chip', 'normal · 500'],
 				'--button-padding-inline' => ['btn, partout où vaut la marge latérale du socle ; une règle qui pose sa propre marge latérale l\'ignore, comme btn-only-icon, btn-badge, la tête de page ou base-nav-link btn', '0px'],
 				'--button-outline-background' => ['btn-outline-primary, -secondary, -success, -warning, -danger, -brand, -accounting, -commercialisation, -order et -muted au repos, et le fond que le survol des contours de couleur teinte', 'transparent'],
+			],
+			s("Champs") => [
+				'--field-background' => ['fond de form-control et de form-control-block, de l\'unité d\'un champ et des cases qui prolongent son cadre', '#fff'],
+				'--field-focus-border-color' => ['trait d\'un form-control focalisé et de son unité, devant --field-border-color, et d\'un util-omnibox-field focalisé', 'var(--field-border-color, #0005) · #0005'],
 			],
 			s("Chiffre clé") => [
 				'--figure-background' => ['util-figure', 'var(--secondary-tint)'],
@@ -193,6 +198,11 @@ class ThemeTokenUi {
 				'--tab-radius' => ['tab-item survolé ou choisi', '0'],
 				'--tab-bar-height' => ['tab-item::after', '5px'],
 			],
+			s("Choix posé sur une piste") => [
+				'--secondary-track-mix' => ['la piste d\'util-segments, d\'util-filter-options et du rail de tabs-v, dose de l\'univers', '55%'],
+				'--track-selected-background' => ['util-segment coché, util-filter-option retenue, tab-item choisi du rail de tabs-v', 'var(--background-surface)'],
+				'--track-hover-background' => ['util-filter-option et tab-item du rail de tabs-v, survolés à la souris', 'var(--background-surface) à 60 %'],
+			],
 			s("Citation") => [
 				'--quote-background' => ['editor-quote d\'une liste de blocs', 'none'],
 				'--quote-border' => ['editor-quote d\'une liste de blocs', 'none'],
@@ -229,8 +239,17 @@ class ThemeTokenUi {
 				'--icon-raised-color' => ['util-icon-raised, la tuile de util-page-hero-top', 'var(--primary-on-light, var(--primary))'],
 				'--band-background' => ['util-band, hors util-band-alt', 'white'],
 			],
+			s("Graphiques") => [
+				'--chart-bar' => ['barres et courbe d\'une seule série (UtilChart), util-curve, util-legend-mark-curve, util-rail-dot, bg-chart, color-chart', '#1a6277'],
+				'--chart-bar-pale' => ['la série comparée à une autre, qui passe derrière elle', '#ccdde2'],
+				'--chart-1 … --chart-8' => ['parts d\'un anneau et courbes de plusieurs séries, dans cet ordre, en hexadécimal parce que l\'encre écrite dans une part se choisit sur sa luminance', '#1D4B53 · #2FBB75 · #FF6A58 · #22829F · #8290FD · #B6231A · #676767 · #A8B9AB'],
+				'--chart-ink' => ['libellés des axes et de la légende', '#666'],
+				'--chart-grid' => ['filets des axes', 'rgba(0, 0, 0, 0.1)'],
+			],
 			s("Jetons du socle que lisent aussi les thèmes") => [
-				'--background-surface' => ['util-card, util-deck-head et ses états, util-table, mélanges du calendrier et des bandes d\'état', 'white'],
+				'--background-surface' => ['util-card, util-block, util-deck-head et ses états, util-table, util-chip, btn-form, btn-selected, onglets et options de filtre choisis, filets entre les parts d\'un anneau, et le clair auquel se mêlent le fond d\'un badge, d\'une bande d\'état et du calendrier', 'white'],
+				'--solid-ink' => ['encre sur un aplat : btn-secondary, -success, -danger, -warning, -order et -commercialisation, util-counter-solid, bouton d\'une bande d\'état, et btn-status-fill, util-circle, util-quick-dropdown sur --primary ; btn-primary lit --primary-ink', 'white'],
+				'--ink-contrast' => ['le noir auquel se mêle une teinte pour l\'écrire sur la surface : badge, la pastille d\'une variation, util-weigh, --accent-ink, --color-encre', 'black'],
 				'--primary-on-light' => ['util-figure-value, tab-item, btn-light, util-page-header-back, et les textes du socle à l\'encre de l\'écran hors de ceux qui lisent --domain en premier', 'var(--primary) · var(--secondary-on-light, var(--secondary))'],
 			],
 		];

@@ -23,7 +23,7 @@ class SeriesCloseRateTest extends \planning\HarvestFixtureTest {
 
 		parent::setUp();
 
-		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [$this->eStructure['id'] => new \Collection([new \structure\Production(['fqn' => 'maraichage'])])]);
+		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [$this->eStructure['id'] => new \Collection([new \structure\Production(['fqn' => 'maraichage', 'production' => \reference\ProductionLib::getByFqn('maraichage')])])]);
 
 	}
 
@@ -36,15 +36,16 @@ class SeriesCloseRateTest extends \planning\HarvestFixtureTest {
 	}
 
 	/**
-	 * Hors de build() : l'usage d'une espèce vient du référentiel à sa création, qu'aucun formulaire du décor ne pose.
+	 * Hors de build() : les ateliers d'une espèce viennent du référentiel à sa création, qu'aucun formulaire du décor ne pose.
 	 */
 	private function createPlantVegetable(): \plant\Plant {
 
 		$ePlant = $this->createPlant();
 		$ePlant['usageVegetable'] = TRUE;
+		$ePlant['productions'] = [\reference\ProductionLib::getByFqn('maraichage')['id'], \reference\ProductionLib::getByFqn('legume')['id']];
 
 		\plant\Plant::model()
-			->select(['usageVegetable'])
+			->select(['usageVegetable', 'productions'])
 			->update($ePlant);
 
 		return $ePlant;
@@ -139,6 +140,89 @@ class SeriesCloseRateTest extends \planning\HarvestFixtureTest {
 			'la variété jamais évaluée et celle de plus de deux ans reviennent, la récente et l\'ignorée non'
 		);
 		$this->assertEquals(2, $cPlant[$ePlant['id']]['cVariety']->count());
+
+	}
+
+	/**
+	 * Deux espèces à NULL, « pas traduite », sortent de la notation, et chaque lecture les signale par une seule erreur.
+	 */
+	public function testEachReadReportsPlantsWithoutProductionsOnce(): void {
+
+		$ePlant = $this->createPlantVegetable();
+		$cPlantNull = new \Collection([$this->createPlantVegetable(), $this->createPlantVegetable()]);
+
+		$cSeries = new \Collection();
+		$cSeries[] = $this->createSeriesWith($ePlant, [$this->createVariety($ePlant)]);
+
+		foreach($cPlantNull as $ePlantNull) {
+
+			// Hors de build() : l'état d'une copie que la reprise n'a pas traduite.
+			\plant\Plant::model()->update($ePlantNull, ['productions' => NULL]);
+
+			$cSeries[] = $this->createSeriesWith($ePlantNull, [$this->createVariety($ePlantNull)]);
+
+		}
+
+		foreach([
+			'après la clôture' => fn() => \plant\VarietyRatingLib::getToRateBySeries($this->eStructure, $cSeries),
+			'la notation' => fn() => \plant\VarietyRatingLib::getByStructure($this->eStructure),
+			'les critères' => fn() => \plant\PlantLib::getVegetableByUsage($this->eStructure),
+		] as $case => $read) {
+
+			[$ids, $output] = $this->readWithErrors(fn() => $read()->getIds());
+
+			$this->assertTrue(in_array($ePlant['id'], $ids), $case.' : l\'espèce traduite reste');
+			$this->assertEquals([], array_intersect($cPlantNull->getIds(), $ids), $case.' : les espèces à NULL sortent');
+			$this->assertEquals(1, substr_count($output, 'Plants without productions'), $case.' : une seule erreur');
+
+			foreach($cPlantNull as $ePlantNull) {
+				$this->assertTrue(str_contains($output, $ePlantNull['id'].' (structure '.$this->eStructure['id'].')'), $case.' : qui nomme l\'espèce '.$ePlantNull['id']);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une culture peut citer une espèce que la base ne porte plus : la page des critères la laisse de côté, sans la
+	 * prendre pour une espèce à NULL.
+	 */
+	public function testCriteriaLeaveOutAPlantTheBaseNoLongerHolds(): void {
+
+		$ePlant = $this->createPlantVegetable();
+		$ePlantGone = $this->createPlantVegetable();
+
+		foreach([$ePlant, $ePlantGone] as $ePlantSown) {
+			$this->createSeriesWith($ePlantSown, [$this->createVariety($ePlantSown)]);
+		}
+
+		// Hors de PlantLib::delete(), qui refuse une espèce cultivée : la ligne part seule, la culture la cite encore.
+		\plant\Plant::model()->delete($ePlantGone);
+
+		[$ids, $output] = $this->readWithErrors(fn() => \plant\PlantLib::getForCriteria($this->eStructure)->getIds());
+
+		$this->assertTrue(in_array($ePlant['id'], $ids), 'l\'espèce présente reste');
+		$this->assertFalse(in_array($ePlantGone['id'], $ids), 'l\'espèce absente sort');
+		$this->assertEquals('', $output, 'sans erreur');
+
+	}
+
+	/** La lecture, et ce que la chaîne d'erreur écrit en ligne de commande, sans l'enregistrer en base. */
+	private function readWithErrors(\Closure $read): array {
+
+		$saveError = \dev\ErrorPhpLib::$saveError;
+		\dev\ErrorPhpLib::saveError(FALSE);
+
+		ob_start();
+
+		try {
+			$result = $read();
+		} finally {
+			$output = ob_get_clean();
+			\dev\ErrorPhpLib::saveError($saveError);
+		}
+
+		return [$result, $output];
 
 	}
 
@@ -406,7 +490,7 @@ class SeriesCloseRateTest extends \planning\HarvestFixtureTest {
 
 		$eVariety = $this->createVariety($this->createPlantVegetable());
 
-		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [$this->eStructure['id'] => new \Collection([new \structure\Production(['fqn' => 'elevage'])])]);
+		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [$this->eStructure['id'] => new \Collection([new \structure\Production(['fqn' => 'elevage', 'production' => \reference\ProductionLib::getByFqn('elevage')])])]);
 
 		$action = $this->executePage('plant/varietyRating:doRateCollection', [
 			'structure' => $this->eStructure['id'],

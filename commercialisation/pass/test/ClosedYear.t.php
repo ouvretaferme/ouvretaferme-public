@@ -10,7 +10,7 @@ namespace pass;
  *   permis, puisqu'une livraison à faire n'a rien compté ;
  * - la date corrigée, sur un nombre de livraisons comme sur une offre à dates, tient entre la souscription et
  *   aujourd'hui, et ni l'ancienne ni la nouvelle date dans un exercice clos ; elle suit la règle de « Remettre à
- *   livrer », refusée sur un abonnement résilié, renouvelé ou au client pro ;
+ *   livrer », refusée sur un abonnement résilié, au client pro, ou renouvelé après sa seule livraison ;
  * - hors de la structure connectée, dont seule la base porte les exercices, la date est dite figée ;
  * - la borne vaut pour l'engagement, la trésorerie et le livre des recettes.
  *
@@ -56,6 +56,19 @@ class ClosedYearTest extends PassFixtureTest {
 		$eDelivery['date'] = '2026-11-02';
 		$this->assertFalse(DeliveryLib::updateDate($eDelivery), 'la date close ne se quitte pas');
 
+		// Depuis un écran ouvert avant la clôture, le panneau, le geste et la liste des ventes disent l'exercice clos
+		$this->setAdminOnline();
+
+		foreach([
+			['undo', 'GET', ['id' => (string)$eDelivery['id']]],
+			['doUndo', 'POST', ['id' => (string)$eDelivery['id']]],
+			['undoSale', 'GET', ['sale' => (string)$eDelivery['sale']['id']]],
+		] as [$route, $method, $input]) {
+			$this->assertEquals([\FailAction::class, ['Delivery::frozen']], $this->describeAction($this->runOpen(fn() => $this->runPage('pass/delivery', $route, $method, $input))), $route);
+		}
+
+		$this->assertEquals([\ReloadAction::class, 'Delivery::done'], $this->describeAction($this->runOpen(fn() => $this->runPage('pass/delivery', 'doDoneSale', 'POST', ['sale' => (string)$eDelivery['sale']['id']]))), '« Livré » de la liste des ventes réussit, la livraison étant déjà faite');
+
 		$this->assertEquals([Delivery::DONE, self::CLOSED], [$this->reload($eDelivery)['status'], $this->reload($eDelivery)['date']], 'rien n\'a bougé');
 
 	}
@@ -79,28 +92,127 @@ class ClosedYearTest extends PassFixtureTest {
 		$this->assertEquals(Delivery::PLANNED, $this->reload($eDelivery)['status'], 'toujours à faire');
 
 		$this->assertTrue(\selling\SaleLib::getById($ePass['sale']['id'])['invoice']->notEmpty(), 'témoin : l\'abonnement réglé est facturé, seule la date le ferme');
+
+		$fw = new \FailWatch();
 		$this->assertFalse(DeliveryLib::cancel($eDelivery), '« Annuler » refusé sous le verrou : la livraison prévue est figée dans l\'exercice clos');
+		$this->assertTrue($fw->has('Delivery::frozen'), 'le refus dit l\'exercice clos');
 		$this->assertEquals(0, \selling\Sale::model()->whereDuplicateOf($ePass['sale'])->count(), 'aucun avoir');
+
+		$this->setAdminOnline();
+
+		$this->assertEquals([\FailAction::class, ['Delivery::frozen']], $this->describeAction($this->runOpen(fn() => $this->runPage('pass/delivery', 'cancel', 'GET', ['id' => (string)$eDelivery['id']]))), 'le panneau « Annuler » dit l\'exercice clos');
 
 	}
 
-	// « Tout marquer livré » compte comme `doDoneCollection`, qui ne marque pas une livraison figée dans l'exercice clos
-	public function testDoneCollectionConfirmFrozen(): void {
+	// « Livré » de la barre de sélection refuse une livraison figée dans l'exercice clos
+	public function testDoneCollectionFrozen(): void {
 
 		if($this->requireClosedYear() === FALSE) {
 			return;
 		}
 
-		$cDelivery = $this->getDeliveries($this->subscribe($this->createOffer(), $this->getPaid(\Clock::date())));
-		$eDeliveryFrozen = $cDelivery->first();
+		$eDeliveryFrozen = $this->getDeliveries($this->subscribe($this->createOffer(), $this->getPaid(\Clock::date())))->first();
 
 		$this->setDate($eDeliveryFrozen, self::CLOSED);
-		$cDelivery = new \Collection([$this->reload($eDeliveryFrozen), $cDelivery->last()]);
 
-		$getActions = fn(\Collection $cDelivery) => new \ReflectionMethod(DeliveryUi::class, 'getActions')->invoke(NULL, $this->eStructure, self::CLOSED, TRUE, $cDelivery, 0, FALSE, 0);
+		$action = $this->runOpen(fn() => $this->runPage('pass/delivery', 'doUpdateDeliveredCollection', 'POST', [
+			'structure' => (string)$this->eStructure['id'],
+			'deliveries' => [self::CLOSED => (string)$eDeliveryFrozen['id']],
+		]));
 
-		$this->assertTrue(str_contains($getActions($cDelivery), 'data-confirm="Marquer livrée la livraison du '), 'la livraison figée ne compte pas');
-		$this->assertFalse(str_contains($getActions(new \Collection([$cDelivery->first()])), 'doDoneCollection'), 'seule, la livraison figée n\'offre pas « Tout marquer livré »');
+		$this->assertEquals([\FailAction::class, ['Delivery::frozenDate']], $this->describeAction($action), 'le refus dit l\'exercice clos');
+		$this->assertEquals(Delivery::PLANNED, $this->reload($eDeliveryFrozen)['status'], 'la livraison figée reste à livrer');
+
+	}
+
+	/**
+	 * Deux livraisons passées et à faire, l'une dans l'exercice clos : sa pastille porte un cadenas et la barre ne lui offre aucun
+	 * état, et les deux dates envoyées d'un onglet ouvert avant la clôture sont refusées ensemble.
+	 */
+	public function testDatesFrozen(): void {
+
+		if($this->requireClosedYear() === FALSE) {
+			return;
+		}
+
+		$opened = '2026-11-24';
+
+		[$eDeliveryFrozen, $eDelivery] = array_values(iterator_to_array($this->getDeliveries($this->subscribe($this->createOffer()))));
+
+		$this->setDate($eDeliveryFrozen, self::CLOSED);
+		$this->setDate($eDelivery, $opened);
+
+		$html = $this->renderView('pass/index', '/ferme/{id}/abonnements', ['id' => (string)$this->eStructure['id'], 'tab' => 'deliveries'])[1];
+
+		$read = function(string $date) use($html): array {
+
+			$row = $this->findRendered($html, '.pass-dates > .util-table-row:has([name="batch[]"][value="'.$date.'"])');
+
+			return [
+				$row->querySelector('.btn-badge')->classList->contains('dropdown-toggle'),
+				$row->querySelector('.btn-badge .asset-icon-lock-fill') !== NULL,
+				str_contains($row->querySelector('[name="batch[]"]')->getAttribute('data-batch'), 'accept-status'),
+			];
+
+		};
+
+		$this->assertEquals([FALSE, TRUE, FALSE], $read(self::CLOSED), 'dans l\'exercice clos');
+		$this->assertEquals([TRUE, FALSE, TRUE], $read($opened), 'témoin : dans l\'exercice ouvert');
+
+		$deliveries = [
+			self::CLOSED => DeliveryLib::encodeIds([$eDeliveryFrozen['id']]),
+			$opened => DeliveryLib::encodeIds([$eDelivery['id']]),
+		];
+
+		$run = fn(string $route, array $deliveries): \Action => $this->runOpen(fn() => $this->runPage('pass/delivery', $route, 'POST', ['structure' => (string)$this->eStructure['id'], 'deliveries' => $deliveries]));
+
+		foreach(['doUpdateDeliveredCollection', 'doUpdatePreparedCollection', 'doUpdateConfirmedCollection'] as $route) {
+			$this->assertEquals([\FailAction::class, ['Delivery::frozenDate']], $this->describeAction($run($route, $deliveries)), $route.' : le refus dit l\'exercice clos');
+		}
+
+		// « Annulé » ne prend qu'une date
+		foreach(['cancelCollection', 'doUpdateCanceledCollection'] as $route) {
+
+			$input = fn(string $date): array => ['structure' => (string)$this->eStructure['id'], 'deliveries' => [$date => $deliveries[$date]], 'from' => \selling\Sale::CONFIRMED];
+			$runCanceled = fn(string $date): \Action => $this->runOpen(fn() => $this->runPage('pass/delivery', $route, 'POST', $input($date)));
+
+			$this->assertEquals([\FailAction::class, ['Delivery::frozenDate']], $this->describeAction($runCanceled(self::CLOSED)), $route.' : le refus dit l\'exercice clos');
+
+		}
+
+		$this->assertEquals([TRUE, TRUE], [$this->reload($eDeliveryFrozen)['sale']->empty(), $this->reload($eDelivery)['sale']->empty()], 'aucune vente n\'est créée');
+		$this->assertEquals([Delivery::PLANNED, Delivery::PLANNED], [$this->reload($eDeliveryFrozen)['status'], $this->reload($eDelivery)['status']], 'aucune des deux n\'est livrée');
+
+		unset($deliveries[self::CLOSED]);
+
+		$this->assertEquals(1, $this->getViewData($run('doUpdateDeliveredCollection', $deliveries))->done, 'témoin : seule, la date de l\'exercice ouvert passe');
+
+	}
+
+	/** L'exercice se clôt entre la lecture de « Annulé » et sa première écriture : la page a laissé passer la date. */
+	public function testCancelClosedMeanwhile(): void {
+
+		if($this->requireClosedYear() === FALSE) {
+			return;
+		}
+
+		[$eDeliveryFrozen, $eDelivery] = array_values(iterator_to_array($this->getDeliveries($this->subscribe($this->createOffer()))));
+
+		$this->setDate($eDeliveryFrozen, self::CLOSED);
+
+		$cDelivery = new \Collection([$this->reload($eDeliveryFrozen), $this->reload($eDelivery)]);
+
+		foreach($cDelivery as $eDeliveryRead) {
+			$eDeliveryRead['pass'] = PassLib::getById($eDeliveryRead['pass']['id'], Pass::getSelection());
+		}
+
+		$cDeliverySkipped = new \Collection();
+		$cDeliveryFailed = new \Collection();
+
+		DeliveryLib::cancelCollection($cDelivery, \selling\Sale::CONFIRMED, $cDeliverySkipped, $cDeliveryFailed);
+
+		$this->assertEquals([[$eDeliveryFrozen['id']], []], [$cDeliverySkipped->getIds(), $cDeliveryFailed->getIds()], 'comptée parmi celles qui ont changé');
+		$this->assertEquals([Delivery::PLANNED, Delivery::CANCELED], [$this->reload($eDeliveryFrozen)['status'], $this->reload($eDelivery)['status']], 'celle de l\'exercice clos reste, l\'autre est annulée');
 
 	}
 
@@ -282,8 +394,8 @@ class ClosedYearTest extends PassFixtureTest {
 	}
 
 	/**
-	 * La route refuse ce que l'écran ne propose pas : un abonnement résilié, renouvelé ou au client pro, sur un nombre
-	 * de livraisons comme sur une offre à dates.
+	 * La route refuse ce que l'écran ne propose pas : un abonnement résilié, au client pro, ou renouvelé après sa seule
+	 * livraison, sur un nombre de livraisons comme sur une offre à dates.
 	 */
 	public function testUpdateDateRefusedLikeUndo(): void {
 
@@ -310,7 +422,16 @@ class ClosedYearTest extends PassFixtureTest {
 			// Renouvelé, une livraison encore à faire
 			$eDelivery = $this->createDoneOn($eOffer);
 			$this->subscribe($eOffer, $eOffer->isCount() ? ['startAt' => NULL] : []);
-			$this->assertRouteRefused($this->reload($eDelivery), $type.', renouvelé');
+			$eDelivery = $this->reload($eDelivery);
+			$this->assertEquals([TRUE, TRUE], [$eDelivery['pass']['renewed'], $eDelivery->acceptUpdateDate()], $type.', témoin : renouvelé et encore livré, la date se corrige');
+
+			// Renouvelé après sa seule livraison
+			$eOfferOne = $this->createOffer(['deliveries' => 1] + $input);
+			$eDelivery = $this->createDoneOn($eOfferOne);
+			$this->assertTrue($eDelivery->acceptUpdateDate(), $type.', témoin : sa seule livraison faite, la date se corrige');
+
+			$this->subscribe($eOfferOne, $eOfferOne->isCount() ? ['startAt' => NULL] : []);
+			$this->assertRouteRefused($this->reload($eDelivery), $type.', renouvelé après sa seule livraison');
 
 		}
 
@@ -463,7 +584,7 @@ class ClosedYearTest extends PassFixtureTest {
 
 		$action = $this->runOpen(fn() => $this->runPage('pass/delivery', 'doUpdateDate', 'POST', ['id' => $eDelivery['id'], 'date' => \Clock::date()]));
 
-		$this->assertTrue($action instanceof \NotExpectedAction, $message.' : '.get_class($action));
+		$this->assertEquals([\FailAction::class, ['Delivery::updateDate']], $this->describeAction($action), $message);
 		$this->assertEquals($eDelivery['date'], $this->reload($eDelivery)['date'], $message.' : rien n\'a bougé');
 
 		$eDelivery['date'] = \Clock::date();

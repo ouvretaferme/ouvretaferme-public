@@ -85,7 +85,7 @@ class CustomerProfileTest extends \dev\TransactionTest {
 			return;
 		}
 
-		foreach(['producerType', 'inviteKey', 'aidQuery'] as $property) {
+		foreach(['producerType', 'inviteKey', 'aidQuery', 'eStructureNetwork'] as $property) {
 			$this->assertTrue($data->eStructureCreate->offsetExists($property), 'l\'accueil pose '.$property.', que le formulaire de création lit sans garde');
 		}
 

@@ -230,7 +230,7 @@ class TaskWeekColumnsTest extends HarvestFixtureTest {
 
 	/**
 	 * Une coche sans bulle, sur une semaine à venir où aucun temps ne se pose, ne garde rien dans « À faire »
-	 * (M-CocheGardee) : la carte s'y replie à la réponse de la coche (M-CocheJuicy).
+	 * (M-CocheGardee) : la carte s'y replie à la réponse de la coche (M-CocheJuicy), et part dans la semaine en cours.
 	 */
 	public function testKeptWithoutBubble(): void {
 
@@ -253,8 +253,8 @@ class TaskWeekColumnsTest extends HarvestFixtureTest {
 		$this->assertFalse($data->ccTaskTodo->offsetExists($eTask['action']['id']) and $data->ccTaskTodo[$eTask['action']['id']]->offsetExists($id), 'la carte cochée sans bulle reste dans « À faire »');
 		$this->assertTrue($this->isVanished($instructions, '#planning-week-todo #planning-task-'.$id), 'la carte cochée sans bulle quitte « À faire » sans se replier');
 
-		// Le repli se demande sur le nœud lui-même (`MainJuiciness.vanish()`) : la carte rendue dans « Fait » est la même.
-		$this->assertEquals(1, preg_match('/id="planning-task-'.$id.'"[^>]* data-vanish-collapse/', serialize($instructions)), 'la carte ne demande pas son repli');
+		// Rien ne se fait dans le futur (`TaskLib::getDoneSql()`) : faite aujourd'hui, la carte n'entre pas dans le « Fait » de la semaine à venir.
+		$this->assertFalse($data->ccTaskDone->offsetExists($eTask['action']['id']) and $data->ccTaskDone[$eTask['action']['id']]->offsetExists($id), 'la carte cochée entre dans le « Fait » d\'une semaine à venir');
 
 	}
 

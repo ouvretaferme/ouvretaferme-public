@@ -322,6 +322,22 @@ class MarketCreditNoteBoundTest extends MarketDeviceFixtureTest {
 		$this->assertTrue($fw->ok(), 'les 4 qui restent se rendent : '.$fw);
 		$this->assertEquals(-4.0, $this->getNumber($eSaleFirst));
 
+		// Reposter l'article à 5 remplacerait les 4 : l'avoir rendrait 10 sur 9 vendus, et la ligne refusée par
+		// ItemLib::create() ne prend la place de rien
+		$create = $this->callApi('POST', 'marketSaleItem', body: [
+			'sale' => $eSaleFirst['id'],
+			'parent' => $this->getItemMarket($eSaleMarket)['id'],
+			'locked' => Item::PRICE,
+			'number' => -5,
+			'unitPrice' => 2.45,
+			'unitPriceInitial' => NULL,
+			'price' => NULL,
+			'packaging' => NULL
+		]);
+
+		$this->assertEquals('Item::creditNoteNumber', $create['body'][0]['code'] ?? NULL, 'l\'API ne rend pas 1 de plus : '.json_encode($create['body']));
+		$this->assertEquals(-4.0, $this->getNumber($eSaleFirst), 'la ligne refusée laisse la précédente en place');
+
 	}
 
 	/**

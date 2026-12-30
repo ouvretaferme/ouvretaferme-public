@@ -15,7 +15,7 @@ class MaintenanceUi {
 	}
 
 	public static function getCreate(Equipment $eEquipment, string $class): string {
-		return '<a href="/toolbox/maintenance:create?structure='.$eEquipment['structure']['id'].'&equipment='.$eEquipment['id'].'" class="'.$class.'">'.\Asset::icon('plus-circle').' '.s("Planifier un futur entretien").'</a>';
+		return '<a href="/toolbox/maintenance:create?structure='.$eEquipment['structure']['id'].'&equipment='.$eEquipment['id'].'" class="'.$class.'">'.\Asset::icon('plus-circle').' '.s("Planifier un entretien").'</a>';
 	}
 
 	/**
@@ -183,7 +183,9 @@ class MaintenanceUi {
 	 * L'étage déplié du bloc d'un matériel : une rangée par entretien qui a une échéance
 	 * (`cMaintenanceScheduled`), son nom, sa fréquence et sa dernière fois en atténué dessous, le
 	 * prochain à droite, puis « Fait » et sa roue. Les rangées partagent les colonnes
-	 * (`maintenance-rows`) ; au téléphone, le prochain passe sous le nom.
+	 * (`maintenance-rows`). Au téléphone, le prochain se lit au bout du nom et son état dessous, le rang entier ouvre
+	 * le menu de sa roue, et « Fait » ne reste au rang que pour un entretien en retard ou bientôt dû : le menu le
+	 * porte pour tous.
 	 */
 	public function getList(Equipment $eEquipment, bool $write): string {
 
@@ -192,26 +194,17 @@ class MaintenanceUi {
 		}
 
 		$h = '<div class="util-deck-fold">';
-			$h .= '<div class="maintenance-rows'.($write ? '' : ' maintenance-rows-read').'">';
+			$h .= '<div class="util-table util-table-stack util-table-stack-compact util-list-cards mb-0 maintenance-rows'.($write ? '' : ' maintenance-rows-read').'">';
 
 				foreach($eEquipment['cMaintenanceScheduled'] as $eMaintenance) {
 
-					$next = $this->getNext($eMaintenance);
-
-					$h .= '<div class="util-deck-row'.($eMaintenance['due'] === MaintenanceLib::OVERDUE ? ' util-deck-row-state util-deck-accent-warning' : '').'">';
-						$h .= '<div class="util-deck-row-name">';
-							$h .= encode($eMaintenance['name']);
-							// Pas util-annotation : à 360 la fréquence et la dernière fois passent sur deux lignes, que son
-							// interligne resserrerait.
-							$h .= '<p class="font-sm color-muted">'.implode(' · ', array_filter([self::getFrequencyText($eMaintenance), $this->getSince($eEquipment, $eMaintenance)])).'</p>';
-							$h .= '<div class="hide-sm-up">'.$next.'</div>';
-						$h .= '</div>';
-						$h .= '<div class="hide-xs-down text-end">'.$next.'</div>';
+					$h .= '<div class="util-deck-row util-table-row maintenance-row'.($eMaintenance['due'] === MaintenanceLib::OVERDUE ? ' util-table-row-state util-deck-accent-warning' : '').($write ? ' util-table-row-open' : '').'">';
+						$h .= '<div class="util-list-subject maintenance-row-name">'.encode($eMaintenance['name']).'</div>';
+						$h .= '<div class="util-table-stack-muted maintenance-row-rhythm">'.$this->getRhythm($eEquipment, $eMaintenance).'</div>';
+						$h .= '<div class="maintenance-row-next text-end">'.$this->getNext($eMaintenance).'</div>';
 						if($write) {
-							$h .= '<div class="maintenance-actions">';
-								$h .= MaintenanceDoneUi::getCreate($eMaintenance, 'btn btn-sm btn-outline-primary').' ';
-								$h .= $this->getActions($eMaintenance);
-							$h .= '</div>';
+							$h .= '<div class="'.($eMaintenance['due'] === NULL ? 'util-table-stack-table-only' : 'util-table-stack-answer util-table-stack-block').' maintenance-row-done">'.MaintenanceDoneUi::getCreate($eMaintenance, 'btn btn-sm btn-outline-primary').'</div>';
+							$h .= '<div class="util-table-stack-action maintenance-row-gear">'.$this->getActions($eMaintenance).'</div>';
 						}
 					$h .= '</div>';
 
@@ -260,14 +253,56 @@ class MaintenanceUi {
 	 */
 	protected function getActions(Maintenance $eMaintenance): string {
 
-		$items = '<a href="/toolbox/maintenance:update?structure='.$eMaintenance['structure']['id'].'&id='.$eMaintenance['id'].'" class="dropdown-item">'.s("Modifier l'entretien").'</a>';
+		$items = '<a href="'.MaintenanceDoneUi::urlCreate($eMaintenance).'" class="dropdown-item hide-md-up">'.s("Fait").'</a>'; // le CSS ne fait pas du bouton « Fait » du rang une entrée de sa roue
+		$items .= '<a href="/toolbox/maintenance:update?structure='.$eMaintenance['structure']['id'].'&id='.$eMaintenance['id'].'" class="dropdown-item">'.s("Modifier l'entretien").'</a>';
 		if($eMaintenance->assertIgnore()) {
-			$items .= '<a data-ajax="/toolbox/maintenance:doIgnore" post-structure="'.$eMaintenance['structure']['id'].'" post-id="'.$eMaintenance['id'].'" class="dropdown-item" '.attr('data-confirm', s("L'alerte disparaît jusqu'à la prochaine échéance, qui repart d'aujourd'hui. Rien n'est noté dans l'historique.")).'>'.s("Ignorer ce retard").'</a>';
+			$items .= '<a data-ajax="/toolbox/maintenance:doIgnore" post-structure="'.$eMaintenance['structure']['id'].'" post-id="'.$eMaintenance['id'].'" class="dropdown-item" '.attr('data-confirm', s("Ignorer ce retard ? La prochaine échéance repart d'aujourd'hui, et rien n'est noté dans l'historique.")).'>'.s("Ignorer ce retard").'</a>';
 		}
 		$items .= '<div class="dropdown-divider"></div>';
 		$items .= '<a data-ajax="/toolbox/maintenance:doUpdateStatus" post-structure="'.$eMaintenance['structure']['id'].'" post-id="'.$eMaintenance['id'].'" post-status="'.Maintenance::DELETED.'" class="dropdown-item" '.attr('data-confirm', s("Supprimer cet entretien ? Ce qui a été fait reste dans l'historique.")).'>'.s("Supprimer l'entretien").'</a>';
 
-		return \main\DesignUi::getGear($items, encode($eMaintenance['name']), 'btn-sm');
+		return \main\DesignUi::getGear($items, encode($eMaintenance['name']), 'btn-sm', rowMenu: TRUE);
+
+	}
+
+	/**
+	 * La phrase d'une rangée sous son nom : la fréquence, la dernière fois, et l'échéance ignorée. Le téléphone tait la
+	 * dernière fois quand l'historique, plus bas sur le même écran, la montre déjà. Pour un entretien qui revient au
+	 * compteur et à la date, il dit l'autre échéance à la place de la fréquence.
+	 */
+	protected function getRhythm(Equipment $eEquipment, Maintenance $eMaintenance): string {
+
+		$frequency = self::getFrequencyText($eMaintenance);
+		$other = self::getDueOther($eMaintenance);
+
+		if($other !== NULL) {
+			$frequency = '<span class="util-table-stack-table-only">'.$frequency.'</span>';
+			$frequency .= '<span class="util-table-stack-card-only">'.$other.'</span>'; // sous l'échéance au bureau (`getNext()`) : le CSS ne passe pas un contenu d'une cellule dans la phrase d'une autre
+		}
+
+		$parts = array_filter([$frequency]);
+
+		$since = $this->getSince($eEquipment, $eMaintenance);
+
+		if($since !== NULL) {
+
+			$isShown = array_any($eEquipment['history'], fn($eHistory) => ($eHistory instanceof MaintenanceDone and $eHistory->is($eMaintenance['done'])));
+
+			if($parts and $isShown) {
+				$parts[] = array_pop($parts).'<span class="util-table-stack-table-only"> · '.$since.'</span>';
+			} else {
+				$parts[] = $since;
+			}
+
+		}
+
+		// L'échéance repart d'un retard ignoré ou d'une échéance passée au planning, que la dernière fois
+		// seule n'expliquerait pas.
+		if($eMaintenance['ignoredDate'] !== NULL) {
+			$parts[] = s("échéance ignorée le {value}", EquipmentUi::getDate($eMaintenance['ignoredDate']));
+		}
+
+		return implode(' · ', $parts);
 
 	}
 
@@ -279,47 +314,74 @@ class MaintenanceUi {
 	protected function getSince(Equipment $eEquipment, Maintenance $eMaintenance): ?string {
 
 		$eMaintenanceDone = $eMaintenance['done'];
-		$parts = [];
 
-		if($eMaintenanceDone->notEmpty()) {
-
-			if($eEquipment->hasMeter() and $eMaintenanceDone['value'] !== NULL) {
-				$parts[] = s("dernière fois le {date} à {value}", ['date' => EquipmentUi::getDate($eMaintenanceDone['date']), 'value' => EquipmentUi::getValue($eEquipment, $eMaintenanceDone['value'])]);
-			} else {
-				$parts[] = s("dernière fois le {value}", EquipmentUi::getDate($eMaintenanceDone['date']));
-			}
-
+		if($eMaintenanceDone->empty()) {
+			return NULL;
 		}
 
-		// L'échéance repart d'un retard ignoré ou d'une échéance passée au planning, que la dernière fois
-		// seule n'expliquerait pas.
-		if($eMaintenance['ignoredDate'] !== NULL) {
-			$parts[] = s("échéance ignorée le {value}", EquipmentUi::getDate($eMaintenance['ignoredDate']));
+		if($eEquipment->hasMeter() and $eMaintenanceDone['value'] !== NULL) {
+			return s("dernière fois le {date} à {value}", ['date' => EquipmentUi::getDate($eMaintenanceDone['date']), 'value' => EquipmentUi::getValue($eEquipment, $eMaintenanceDone['value'])]);
+		} else {
+			return s("dernière fois le {value}", EquipmentUi::getDate($eMaintenanceDone['date']));
 		}
-
-		return $parts ? implode(' · ', $parts) : NULL;
 
 	}
 
 	/**
 	 * Le prochain entretien : l'échéance qui décide (`dueBy`), son état, et l'autre en dessous
-	 * quand l'entretien revient aux deux.
+	 * quand l'entretien revient aux deux. Au téléphone, l'échéance se lit au bout du nom et l'état sous elle
+	 * (`maintenance.css`), et l'autre échéance prend la place de la fréquence (`getRhythm()`).
 	 */
 	protected function getNext(Maintenance $eMaintenance): string {
 
-		$h = self::getDueText($eMaintenance, near: FALSE);
+		$h = '<span class="maintenance-row-due">'.$this->getRowDue($eMaintenance).'</span>';
 
 		if($eMaintenance['due'] !== NULL) {
-			$h .= ' '.self::getBadge($eMaintenance);
+			$h .= ' <span class="maintenance-row-state">'.self::getBadge($eMaintenance).'</span>';
 		}
 
 		$other = self::getDueOther($eMaintenance);
 
 		if($other !== NULL) {
-			$h .= '<div class="util-annotation">'.$other.'</div>';
+			$h .= '<div class="util-annotation util-table-stack-table-only">'.$other.'</div>';
 		}
 
 		return $h;
+
+	}
+
+	/**
+	 * L'échéance d'une rangée du bloc d'un matériel. Loin de la date, le mois suffit (« en mars 2027 ») : le jour
+	 * exact d'un entretien annuel n'a pas d'importance six mois avant. Au téléphone, une date se lit seule, et un
+	 * retard au compteur se dit « depuis 240 km » : le nombre seul se lirait comme un relevé.
+	 */
+	protected function getRowDue(Maintenance $eMaintenance): string {
+
+		$label = '<span class="util-table-stack-table-only">';
+
+		if($eMaintenance['dueBy'] === 'date') {
+
+			if($eMaintenance['due'] === NULL) {
+				return s("<label>en</label> {value}", ['label' => $label, 'value' => '<span class="util-unit">'.\util\DateUi::textual($eMaintenance['nextDate'], \util\DateUi::MONTH_YEAR).'</span>']);
+			}
+
+			$date = EquipmentUi::getDate($eMaintenance['nextDate']);
+
+			if($eMaintenance['due'] === MaintenanceLib::OVERDUE) {
+				return s("<label>dépassée depuis le</label> {value}", ['label' => $label, 'value' => $date]);
+			} else {
+				return s("<label>le</label> {value}", ['label' => $label, 'value' => $date]);
+			}
+
+		}
+
+		if($eMaintenance['due'] === MaintenanceLib::OVERDUE) {
+			$value = EquipmentUi::getValue($eMaintenance['equipment'], -$eMaintenance['remainingValue']);
+
+			return '<span class="util-table-stack-table-only">'.s("dépassée de {value}", $value).'</span><span class="util-table-stack-card-only">'.s("depuis {value}", $value).'</span>'; // deux mots pour une même valeur : le CSS ne change pas un texte
+		}
+
+		return self::getDueText($eMaintenance);
 
 	}
 
@@ -346,10 +408,9 @@ class MaintenanceUi {
 
 	/**
 	 * L'échéance qui décide, dite comme on la lit : « dans 28 h », « dépassée de 24 h », « le 14
-	 * novembre ». Loin de la date, le mois suffit (« en mars 2027 ») : le jour exact d'un entretien
-	 * annuel n'a pas d'importance six mois avant (`$near` à FALSE, les rangées du bloc d'un matériel).
+	 * novembre ». Les rangées du bloc d'un matériel ont la leur (`getRowDue()`).
 	 */
-	public static function getDueText(Maintenance $eMaintenance, bool $near = TRUE, bool $year = FALSE): string {
+	public static function getDueText(Maintenance $eMaintenance, bool $year = FALSE): string {
 
 		// Au compteur seul, sur un matériel sans relevé (`EquipmentLib::fillSummary()`) : l'échéance se
 		// dit, son reste ne se calcule pas encore.
@@ -371,10 +432,8 @@ class MaintenanceUi {
 
 		if($eMaintenance['remainingDays'] < 0) {
 			return s("dépassée depuis le {value}", EquipmentUi::getDate($eMaintenance['nextDate'], $year));
-		} else if($near or $eMaintenance['due'] !== NULL) {
-			return s("le {value}", EquipmentUi::getDate($eMaintenance['nextDate'], $year));
 		} else {
-			return s("en {value}", '<span class="util-unit">'.\util\DateUi::textual($eMaintenance['nextDate'], \util\DateUi::MONTH_YEAR).'</span>');
+			return s("le {value}", EquipmentUi::getDate($eMaintenance['nextDate'], $year));
 		}
 
 	}
@@ -527,7 +586,7 @@ class MaintenanceUi {
 				'regular' => s("Régulièrement")
 			], $regular ? 'regular' : 'once', [
 				'required' => TRUE,
-				'columns' => 2,
+				'columns' => 'pair',
 				'onchange' => 'ToolboxMaintenance.changeFrequency(this)'
 			])
 		);

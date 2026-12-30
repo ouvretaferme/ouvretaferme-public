@@ -204,6 +204,8 @@ class DistributionPointsTest extends SubscriptionFixtureTest {
 	 */
 	private function scenePoints(): array {
 
+		self::lockDecor();
+
 		$this->connect(self::USER);
 
 		$eStructureAmap = $this->getStructure($this->amap);

@@ -31,6 +31,23 @@ class FinancialYear extends FinancialYearElement {
 		5710 => FinancialYear::IS,
 	];
 
+	// L'impôt du seul choix que laisse un plan : une association ne relève pas de l'impôt sur le revenu
+	// (`acceptIncomeTaxForPlan()`)
+	const INCOME_TAX_BY_PLAN = [
+		FinancialYear::ASSOCIATION => FinancialYear::IS,
+	];
+
+	// Les formes qui gardent la micro-entreprise, au micro-BIC (CGI, art. 50-0, 2, c et d) comme au micro-BNC (CGI, art. 103) :
+	// l'entrepreneur individuel, et la SARL pour la seule EURL dont l'associé unique est une personne physique qui la
+	// dirige, sans option pour l'impôt sur les sociétés. La catégorie ne distingue pas l'EURL des autres SARL
+	// (`\structure\StructureLib::matchLegalCategory()`) : l'écran dit la condition. Toute autre forme est une société ou un
+	// organisme que le 2, c ou d exclut, la forme « autre » comprise, indivision incluse (BOI-BIC-DECLA-10-10-20 du
+	// 2026-08-19, § 80)
+	const MICRO_ENTREPRISE_LEGAL_CATEGORIES = [
+		\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL,
+		\structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL,
+	];
+
 	// La SARL, la SA et la SAS, sous leur catégorie ramenée à sa famille (StructureLib) : les sociétés commerciales, pas le GAEC, l'EARL ni la SCEA
 	const COMMERCIAL_LEGAL_CATEGORIES = [5410, 5500, 5710];
 
@@ -104,6 +121,14 @@ class FinancialYear extends FinancialYearElement {
 		return $this['plan'] === FinancialYear::AGRICULTURAL;
 	}
 
+	/**
+	 * Le sens d'un compte se lit au plan, et non à la forme juridique que demande aussi isAssociation() : le 108 y porte
+	 * les dotations consomptibles, et le 101 n'y existe pas (ANC 2018-06, art. 320-2).
+	 */
+	public function isAssociationPlan(): bool {
+		return $this['plan'] === FinancialYear::ASSOCIATION;
+	}
+
 	// Comptabilité à l'engagement
 	public function isAccrualAccounting() {
 		return $this->exists() and $this['accountingType'] === FinancialYear::ACCRUAL;
@@ -141,11 +166,54 @@ class FinancialYear extends FinancialYearElement {
 
 	}
 
-	public function isCompany() {
+	/**
+	 * Une forme qui a des associés et un capital : toute autre que l'entrepreneur individuel et l'association. Une
+	 * forme que rien ne classe (`isLegalFormKnown()`) le reste, et la liasse la demande avant tout calcul
+	 * (`\taxReturn\TaxReturnLib::getScreen()`).
+	 */
+	public function isCompany(): bool {
 
 		$this->expects(['legalCategory']);
 
-		return $this['legalCategory'] !== \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL;
+		return (
+			$this['legalCategory'] !== \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL and
+			$this->isAssociation() === FALSE
+		);
+
+	}
+
+	/**
+	 * Une association : la forme « autre », tenue au plan des associations. Elle n'a ni capital ni associés, et le
+	 * taux réduit de l'impôt sur les sociétés ne lui demande que la condition de chiffre d'affaires
+	 * (BOI-IS-LIQ-20-10 du 2023-06-21, § 20). Lucrative, elle relève de l'impôt sur les sociétés
+	 * (BOI-IS-CHAMP-10-50-10-10 du 2026-08-05, § 1 et 10). L'exercice ne dit pas si elle l'est : une association qui
+	 * ouvre sa liasse se lit comme une association qui la dépose.
+	 */
+	public function isAssociation(): bool {
+
+		$this->expects(['plan', 'legalCategory']);
+
+		return (
+			$this->isAssociationPlan() and
+			$this['legalCategory'] === \structure\StructureSetting::CATEGORIE_JURIDIQUE_AUTRE
+		);
+
+	}
+
+	/**
+	 * La forme dit-elle à la liasse s'il y a des associés et un capital ? Oui pour l'entrepreneur individuel, les
+	 * sociétés de la liste (`\cash\CashSetting::SOCIETY_LEGAL_CATEGORIES`) et l'association. Une forme « autre » hors
+	 * du plan des associations, ou une forme absente, ne dit rien, et la liasse ne présume rien.
+	 */
+	public function isLegalFormKnown(): bool {
+
+		$this->expects(['plan', 'legalCategory']);
+
+		return (
+			$this->isIndividual() or
+			in_array($this['legalCategory'], \cash\CashSetting::SOCIETY_LEGAL_CATEGORIES, TRUE) or
+			$this->isAssociation()
+		);
 
 	}
 
@@ -295,6 +363,13 @@ class FinancialYear extends FinancialYearElement {
 
 	public function acceptOpen(): bool {
 
+		// L'ouverture repasse le statut à OPEN : sur un exercice clos, elle le rouvrirait sans acceptReOpen() ni la
+		// trace de la réouverture, et écrirait dans une période figée (PCG art. 1031-4). Le statut seul en décide : un
+		// exercice rouvert garde closeDate (FinancialYearLib::reopen()), et son bilan d'ouverture lui reste dû (PCG art. 112-2).
+		if($this['status'] !== FinancialYear::OPEN) {
+			return FALSE;
+		}
+
 		// Le livre des recettes n'a pas de bilan (CGI art. 64 bis) : rien à reporter d'un exercice
 		// sur l'autre, donc pas d'à-nouveau à écrire.
 		if($this->isCashReceipts()) {
@@ -330,7 +405,55 @@ class FinancialYear extends FinancialYearElement {
 			$this['closeDate'] === NULL and $this['status'] === FinancialYear::OPEN and
 			\journal\Operation::model()->whereFinancialYear($this)->count() === 0 and
 			// Un envoi se garde dix ans avec l'exercice de sa liasse (R-15, R-107)
-			\company\TeletransmissionLib::hasForFinancialYear($this, FALSE) === FALSE
+			\company\TeletransmissionLib::hasForFinancialYear($this, FALSE) === FALSE and
+			$this->hasVatDeclarationFiled(FALSE) === FALSE
+		);
+
+	}
+
+	/**
+	 * Une déclaration de TVA déposée ne part pas avec son exercice, pour la raison qui l'empêche de se réinitialiser
+	 * (vat\Declaration::acceptReset()) : ses écritures rattrapées, parfois dans l'exercice précédent, garderaient un
+	 * rattachement qui ne désigne plus rien, et au livre des recettes ses factures déduites avant leur règlement
+	 * (DeclarationPurchase) perdraient la seule trace qui les empêche d'être déduites de nouveau. Rouverte pour être
+	 * corrigée, elle repasse au brouillon et garde ces écritures et ces traces : elles ferment la porte de la même façon.
+	 *
+	 * `$lock` pour la relecture de FinancialYearLib::delete() : le dépôt verrouille la déclaration avant les exercices
+	 * (DeclarationLib::declare()), et les déclarations de l'exercice verrouillées d'abord font attendre un dépôt en
+	 * cours, ou le trouvent validé. Leur lecture verrouillante rend le dernier statut validé. Les traces et les écritures
+	 * se lisent sans verrou : un dépôt n'en écrit qu'en changeant ce statut, et les verrouiller avant l'exercice
+	 * inverserait l'ordre du dépôt d'une autre déclaration, qui prend les exercices puis les écritures.
+	 */
+	public function hasVatDeclarationFiled(bool $lock): bool {
+
+		if($lock) {
+
+			$filed = \vat\Declaration::model()
+				->select('status')
+				->whereFinancialYear($this)
+				->option('for-update')
+				->getCollection()
+				->find(fn(\vat\Declaration $eDeclaration) => $eDeclaration['status'] !== \vat\Declaration::DRAFT)
+				->notEmpty();
+
+		} else {
+
+			$filed = \vat\Declaration::model()
+				->whereFinancialYear($this)
+				->whereStatus('!=', \vat\Declaration::DRAFT)
+				->exists();
+
+		}
+
+		$declarations = new \vat\DeclarationModel()
+			->select('id')
+			->whereFinancialYear($this)
+			->getSql();
+
+		return (
+			$filed or
+			\vat\DeclarationPurchase::model()->whereDeclaration('IN', $declarations)->exists() or
+			\journal\Operation::model()->whereVatDeclaration('IN', $declarations)->exists()
 		);
 
 	}
@@ -663,11 +786,17 @@ class FinancialYear extends FinancialYearElement {
 	 * Au réel, volontairement moins strict qu'acceptClose(), qui y exige en plus une balance équilibrée
 	 * et un bilan d'ouverture : c'est justement pendant qu'on corrige ces points-là qu'on a besoin de
 	 * cocher ce qui est déjà fait.
+	 *
+	 * Sur un exercice clos, non plus, comme acceptReview() : les points, les montants confrontés et les
+	 * pièces sont ceux qui ont accompagné sa clôture, et se lisent sans se réécrire.
 	 */
 	public function acceptCheck(): bool {
 
+		$this->expects(['status']);
+
 		return (
 			$this->canWrite() and
+			$this['status'] === FinancialYear::OPEN and
 			// Au livre des recettes, aucun point ne se coche : la clôture n'y demande que de les avoir lus
 			$this->isCashReceipts() === FALSE and
 			$this->isClosingSimulation() === FALSE
@@ -921,6 +1050,18 @@ class FinancialYear extends FinancialYearElement {
 
 	}
 
+	/**
+	 * L'impôt que lisent la liasse et la revue : celui saisi, sauf pour une association, qui relève de l'impôt sur les
+	 * sociétés quoi que dise l'exercice (`isAssociation()`), et à qui la porte de la liasse ne le demande pas.
+	 */
+	public function getIncomeTax(): ?string {
+
+		$this->expects(['incomeTax']);
+
+		return $this->isAssociation() ? FinancialYear::IS : $this['incomeTax'];
+
+	}
+
 	public function isMicro(): bool {
 
 		$this->expects(['taxSystem']);
@@ -1091,7 +1232,7 @@ class FinancialYear extends FinancialYearElement {
 		$this->expects(['taxSystem', 'legalCategory', 'incomeTax']);
 
 		$isReal = in_array($this['taxSystem'], [FinancialYear::BA_REEL_SIMPLIFIE, FinancialYear::BA_REEL_NORMAL], TRUE);
-		$isCompanyMicro = ($this['taxSystem'] === FinancialYear::MICRO_BA and $this->isCompany());
+		$isCompanyMicro = ($this['taxSystem'] === FinancialYear::MICRO_BA and $this->isIndividual() === FALSE);
 
 		return (
 			($isReal or $isCompanyMicro) and
@@ -1175,6 +1316,114 @@ class FinancialYear extends FinancialYearElement {
 
 	}
 
+	/**
+	 * Au plan des associations, pas de micro-BA : il détermine le bénéfice des exploitants agricoles, dont les recettes
+	 * se portent sur la déclaration de l'impôt sur le revenu (CGI, art. 64 bis, I et III), et une association relève de
+	 * l'impôt sur les sociétés ou en est exonérée (CGI, art. 206). L'exercice qui porte déjà le micro-BA à ce plan le
+	 * garde (`isAssociationChoiceKept()`).
+	 */
+	public function acceptTaxSystemForPlan(?string $plan, ?string $taxSystem): bool {
+
+		return (
+			$plan !== FinancialYear::ASSOCIATION or
+			$taxSystem !== FinancialYear::MICRO_BA or
+			$this->isAssociationChoiceKept('taxSystem', $taxSystem)
+		);
+
+	}
+
+	/**
+	 * Au plan des associations, pas d'impôt sur le revenu, pour la même raison que le micro-BA
+	 * (`acceptTaxSystemForPlan()`).
+	 */
+	public function acceptIncomeTaxForPlan(?string $plan, ?string $incomeTax): bool {
+
+		return (
+			$plan !== FinancialYear::ASSOCIATION or
+			$incomeTax !== FinancialYear::IR or
+			$this->isAssociationChoiceKept('incomeTax', $incomeTax)
+		);
+
+	}
+
+	/**
+	 * Un exercice enregistré au plan des associations avec ce choix le garde : son régime se fige à la première
+	 * écriture (`taxSystem.operations`), et le refuser rendrait l'exercice impossible à enregistrer. Ce qui était
+	 * enregistré se lit sur `eOld`, l'élément d'avant la modification, que la page, l'API, la reprise et l'accueil
+	 * posent avant de construire.
+	 */
+	public function isAssociationChoiceKept(string $property, string $value): bool {
+
+		if($this->exists() === FALSE) {
+			return FALSE;
+		}
+
+		$this->expects(['eOld']);
+
+		return (
+			$this['eOld']['plan'] === FinancialYear::ASSOCIATION and
+			$this['eOld'][$property] === $value
+		);
+
+	}
+
+	/**
+	 * La micro-entreprise n'est ouverte qu'aux formes de `MICRO_ENTREPRISE_LEGAL_CATEGORIES` (CGI, art. 50-0, 2, c et d ;
+	 * CGI, art. 103). L'exercice déjà enregistré en micro-entreprise sous la même forme le garde : son régime se fige à
+	 * la première écriture (`taxSystem.operations`), et le refuser rendrait l'exercice impossible à enregistrer. Un
+	 * exercice nouveau, celui qui suit un exercice gardé compris, choisit un régime réel.
+	 */
+	public function acceptTaxSystemForLegalCategory(?int $legalCategory, ?string $taxSystem): bool {
+
+		if(
+			$taxSystem !== FinancialYear::MICRO_ENTREPRISE or
+			in_array($legalCategory, FinancialYear::MICRO_ENTREPRISE_LEGAL_CATEGORIES, TRUE)
+		) {
+			return TRUE;
+		}
+
+		if($this->exists() === FALSE) {
+			return FALSE;
+		}
+
+		$this->expects(['eOld']);
+
+		return (
+			$this['eOld']['taxSystem'] === FinancialYear::MICRO_ENTREPRISE and
+			$this['eOld']['legalCategory'] === $legalCategory
+		);
+
+	}
+
+	/**
+	 * Le refus d'un régime ou d'un impôt que la forme ou le plan exclut. Recopié de l'exercice voisin
+	 * (`FinancialYearLib::buildFromNeighbour()`, que `createUntilDate()` appelle pendant une saisie), il ne se corrige pas
+	 * dans un formulaire : le refus dit alors de créer l'exercice et d'en choisir le régime. Le voisin est posé sur
+	 * l'élément par `FinancialYearLib::getNewElementForCreate()`, jamais lu dans l'envoi, que le client écrit ; un
+	 * exercice enregistré ne le porte pas.
+	 */
+	private function getExclusion(string $property, ?string $value, string $fqn): string {
+
+		// Un exercice enregistré, chargé de la base, n'a pas de voisin
+		$eFinancialYearNeighbour = $this['eFinancialYearNeighbour'] ?? new FinancialYear();
+
+		if($eFinancialYearNeighbour->notEmpty() and $eFinancialYearNeighbour[$property] === $value) {
+			return 'financialYear\FinancialYear::'.$property.'.neighbour';
+		}
+
+		return $fqn;
+
+	}
+
+	/** Le refus de la micro-entreprise pour une forme : celui de la forme « autre » nomme l'exception du fonds indivis entre époux. */
+	private static function getLegalCategoryExclusion(?int $legalCategory): string {
+
+		return ($legalCategory === \structure\StructureSetting::CATEGORIE_JURIDIQUE_AUTRE) ?
+			'financialYear\FinancialYear::taxSystem.legalCategoryOther' :
+			'financialYear\FinancialYear::taxSystem.legalCategory';
+
+	}
+
 	public static function isMicroEntrepriseOpen(): bool {
 		return self::isMicroEntrepriseOpenForStructure(\structure\Structure::getConnected());
 	}
@@ -1190,7 +1439,8 @@ class FinancialYear extends FinancialYearElement {
 
 	/**
 	 * L'exercice d'une micro-entreprise, derrière sa porte, reçoit le livre-journal, le registre des achats et
-	 * la carte de ses seuils. La forme juridique n'est pas lue : une association peut tenir ce régime.
+	 * la carte de ses seuils. La forme juridique n'est pas lue ici : elle se juge quand l'exercice s'enregistre
+	 * (`acceptTaxSystemForLegalCategory()`), et un exercice déjà enregistré en micro-entreprise garde son livre-journal.
 	 */
 	public function acceptMicroEntreprise(): bool {
 
@@ -1508,7 +1758,9 @@ class FinancialYear extends FinancialYearElement {
 
 				return (is_int($associates) and $associates > 0);
 
-			});
+			})
+			// Un exercice créé avant que build() les exige se renvoie sans eux (`hasGaecInformation()`), pas celui qui devient un GAEC
+			->acceptStored(['gaec'], ['legalCategory']);
 
 		$l->property('gaecFormat')
 			->addAfterCheck('gaec', function(?string &$gaecFormat, \PropertyList $l): bool {
@@ -1519,7 +1771,9 @@ class FinancialYear extends FinancialYearElement {
 
 				return $gaecFormat !== NULL;
 
-			});
+			})
+			// Comme `associates`
+			->acceptStored(['gaec'], ['legalCategory']);
 
 		$l->property('taxSystem')
 			// À la création, la proposition du régime ne coche rien (`FinancialYearLib::proposeTaxSystem()`) : le choix
@@ -1528,6 +1782,44 @@ class FinancialYear extends FinancialYearElement {
 			// Hors de la liste, un réel hors bénéfice agricole n'existe pas, API comprise (`acceptTaxSystemGeneral()`)
 			->addAfterCheck('general', function(?string $taxSystem): bool {
 				return (in_array($taxSystem, FinancialYear::REAL_GENERAL, TRUE) === FALSE or $this->acceptTaxSystemGeneral($taxSystem));
+			})
+			// Le plan se construit après le régime : construit dans le même envoi, c'est lui qui juge le couple
+			// (`plan.association`), sinon le régime se juge sur le plan enregistré, que l'appelant charge
+			->addAfterCheck('association', function(?string $taxSystem, \PropertyList $l): bool {
+
+				if($l->hasProperty('plan')) {
+					return TRUE;
+				}
+
+				$this->expects(['plan']);
+
+				return $this->acceptTaxSystemForPlan($this['plan'], $taxSystem);
+
+			})
+			// La forme se construit après le régime : construite dans le même envoi, c'est elle qui juge le couple
+			// (`legalCategory.microEntreprise`), et toute création l'envoie (`FinancialYearLib::getPropertiesCreate()`).
+			// Sinon, un exercice enregistré qui passe en micro-entreprise se juge sur sa forme, que l'appelant charge ;
+			// celui qui y est déjà la garde, sa forme ne changeant pas dans cet envoi
+			->addAfterCheck('legalCategory', function(?string $taxSystem, \PropertyList $l): bool {
+
+				if(
+					$taxSystem !== FinancialYear::MICRO_ENTREPRISE or
+					$l->hasProperty('legalCategory') or
+					$this->exists() === FALSE or
+					$this['taxSystem'] === FinancialYear::MICRO_ENTREPRISE
+				) {
+					return TRUE;
+				}
+
+				$this->expects(['legalCategory']);
+
+				if($this->acceptTaxSystemForLegalCategory($this['legalCategory'], $taxSystem) === FALSE) {
+					// L'exercice passe au message, qui ne nomme que les régimes que son formulaire offre
+					throw new \FailException(self::getLegalCategoryExclusion($this['legalCategory']), [$this]);
+				}
+
+				return TRUE;
+
 			})
 			// accountingMode.check force déjà le plan comptable quand le régime cesse d'être micro,
 			// mais il ne tourne pas sur un exercice qui porte des écritures : getPropertiesUpdate()
@@ -1637,6 +1929,68 @@ class FinancialYear extends FinancialYearElement {
 			})
 			->addAfterCheck('required', function(?string $incomeTax, \PropertyList $l): bool {
 				return ($l->isInvalid('taxSystem') or $this->isMicro() or $incomeTax !== NULL);
+			})
+			// L'accueil comptable crée un réel sans impôt : il se renvoie tel quel, la liasse le demande avant de s'ouvrir
+			->acceptStored(['required'], ['taxSystem'])
+			// Comme `taxSystem.association`
+			->addAfterCheck('association', function(?string $incomeTax, \PropertyList $l): bool {
+
+				if($l->hasProperty('plan')) {
+					return TRUE;
+				}
+
+				$this->expects(['plan']);
+
+				return $this->acceptIncomeTaxForPlan($this['plan'], $incomeTax);
+
+			});
+
+		// Le plan passe après le régime et l'impôt dans toutes les listes : il juge le couple, et le refus se dit sous le
+		// champ qui le porte, celui que la structure corrige. Une liste sans l'impôt (l'accueil, un voisin sans impôt)
+		// ne pose pas d'impôt.
+		$l->property('plan')
+			->addAfterCheck('association', function(?string $plan, \PropertyList $l): bool {
+
+				if(
+					$l->hasProperty('taxSystem') and
+					$l->isInvalid('taxSystem') === FALSE and
+					$this->acceptTaxSystemForPlan($plan, $this['taxSystem']) === FALSE
+				) {
+					throw new \FailException($this->getExclusion('taxSystem', $this['taxSystem'], 'financialYear\FinancialYear::taxSystem.association'));
+				}
+
+				if(
+					$l->hasProperty('incomeTax') and
+					$l->isInvalid('incomeTax') === FALSE and
+					$this->acceptIncomeTaxForPlan($plan, $this['incomeTax']) === FALSE
+				) {
+					throw new \FailException($this->getExclusion('incomeTax', $this['incomeTax'], 'financialYear\FinancialYear::incomeTax.association'));
+				}
+
+				return TRUE;
+
+			})
+			// Le plan général d'une micro-entreprise se pose après la construction (`FinancialYearLib::create()`)
+			->refuseReplaced(function(?string $plan, \PropertyList $l): ?string {
+				return ($l->isBuilt('taxSystem') and $this['taxSystem'] === FinancialYear::MICRO_ENTREPRISE) ? FinancialYear::GENERAL : $plan;
+			});
+
+		// La forme passe après le régime dans toutes les listes : elle juge le couple, comme le plan
+		$l->property('legalCategory')
+			->addAfterCheck('microEntreprise', function(?int $legalCategory, \PropertyList $l): bool {
+
+				// Hors de l'envoi, le régime enregistré est jugé avec la nouvelle forme (l'API modifie la forme seule)
+				if(
+					$l->isInvalid('taxSystem') or
+					($l->hasProperty('taxSystem') === FALSE and $this->exists() === FALSE) or
+					$this->acceptTaxSystemForLegalCategory($legalCategory, $this['taxSystem']) === TRUE
+				) {
+					return TRUE;
+				}
+
+				// L'exercice passe au message, qui ne nomme que les régimes que son formulaire offre
+				throw new \FailException($this->getExclusion('taxSystem', $this['taxSystem'], self::getLegalCategoryExclusion($legalCategory)), [$this]);
+
 			});
 
 		// La colonne est nullable pour qui n'a pas encore répondu, une réponse ne l'est jamais
@@ -1717,7 +2071,8 @@ class FinancialYear extends FinancialYearElement {
 
 				return FALSE;
 
-			});
+			})
+			->refuseReplaced();
 
 		// Le réel normal impose l'engagement (`ACCRUAL_REQUIRED`) ; le réel simplifié admet la trésorerie, sous le nom
 		// de comptabilité super-simplifiée (CGI art. 74, BOI-BA-DECLA-30 § 40 ; hors agriculture,
@@ -1750,7 +2105,8 @@ class FinancialYear extends FinancialYearElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		// vatSystem et vatFrequency ne sont ni dans getPropertiesCreate() ni dans
 		// getPropertiesUpdate(), et ces étapes tournent quand même : doUpdateProperties() construit sa

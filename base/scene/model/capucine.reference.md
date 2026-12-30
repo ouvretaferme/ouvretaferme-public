@@ -25,10 +25,10 @@ Touffe de capucine naine en pleine floraison, de juillet aux premières gelées,
 - **Zinnia, cosmos** : fleurs portées haut sur des tiges dressées. La capucine reste un coussin bas.
 
 ## Couleurs (quatre au plus)
-- Feuillage : `#7fae4c`, vert tendre un peu jaune, boucliers et pétioles. C'est la masse.
-- Clair : `#f6b724`, une fleur jaune d'or.
+- Feuillage : `#79ad4a`, vert tendre un peu jaune, boucliers et pétioles. C'est la masse.
 - Moyen : `#f07418`, une fleur orange, la couleur la plus attendue de la capucine.
 - Sombre : `#c42a1c`, une fleur rouge vermillon, le plus fort contraste avec le vert.
+- `#8fbd5c`, le second vert des feuilles.
 
 ## Sources
 - NC State Extension, [Tropaeolum majus](https://plants.ces.ncsu.edu/plants/all/tropaeolum-majus/) : formes naines buissonnantes d'environ 30 cm de haut et 60 cm de large, feuilles peltées rondes.
@@ -42,3 +42,11 @@ Touffe de capucine naine en pleine floraison, de juillet aux premières gelées,
 
 ## Jugement à l'aveugle (reprise r4)
 Lot 39, trois juges. Les trois la nomment capucine, deux sûrs, un hésitant, sur les feuilles rondes au bout de longs pétioles et les fleurs orange, rouges et jaunes ; seconde hypothèse bégonia ou géranium. La t5 n'avait que 1 sur 3 (courge ×2). Défaut nommé par le juge exigeant : feuilles en pentagones sans attache centrale lisible, port clairsemé qui ne fait pas tapis.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les feuilles sont des pentagones épars, sans attache visible.
+- Trait retenu : treize feuilles rondes en bouclier, tenues par le milieu, dont les huit pans alternent deux verts pour dessiner les nervures ; quatre fleurs en entonnoir à cinq pétales.
+- Couleurs : `#8fbd5c` en plus.
+- Triangles 113 avant, 161 après, maximum 169.
+- À savoir : cette fiche décrit neuf feuilles et des tiges rampantes : la version, comme le modèle précédent, est une touffe fermée.
+- Source : cette fiche, aucune photo mesurée.

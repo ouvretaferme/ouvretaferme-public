@@ -27,9 +27,10 @@ class PersonUi {
 
 	}
 
+	/** La fiche que nomme le lien pose son adresse dans le formulaire. Une fiche sans adresse n'a rien à y poser. */
 	public static function urlInvite(Person $e): string {
 
-		return '/structure/invite:createMember?structure='.$e['community']['id'].'&person='.$e['id'];
+		return '/structure/invite:createMember?structure='.$e['community']['id'].($e['email'] === NULL ? '' : '&person='.$e['id']);
 
 	}
 
@@ -56,13 +57,11 @@ class PersonUi {
 	}
 
 	/**
-	 * Le même nom, suivi du logo pour un membre, là où il se lit seul. Le logo se lit sur l'adhésion et jamais sur le
-	 * compte de la fiche : il ne dit pas qu'une adresse saisie a un compte.
+	 * Seule l'exception se dit : une personne que le réseau suit sans qu'elle en soit membre. La marque ne dépend jamais du
+	 * compte de la fiche (`user`) : son absence dirait à l'équipe qu'une adresse saisie a un compte.
 	 */
-	public static function getNameWithLogo(Person $e): string {
-
-		return $e['member']->notEmpty() ? \main\DesignUi::getOtfName(self::getNameEncoded($e)) : self::getNameEncoded($e);
-
+	protected static function getAccount(): string {
+		return '<span class="badge badge-neutral">'.s("Sans compte").'</span>';
 	}
 
 	/**
@@ -72,24 +71,24 @@ class PersonUi {
 	 */
 	public static function getCreate(\structure\Structure $eStructure): string {
 
-		$label = \Asset::icon('person-plus-fill').' '.s("Ajouter une personne");
+		$icon = \Asset::icon('person-plus-fill');
 		$urlCreate = '/network/person:create?community='.$eStructure['id'];
 
 		if($eStructure->canManage() === FALSE) {
-			return '<a href="'.$urlCreate.'" class="btn btn-outline-primary">'.$label.'</a>';
+			return '<a href="'.$urlCreate.'" class="btn btn-outline-primary">'.$icon.' '.self::getCreateTitle().'</a>';
 		}
 
-		$h = '<a class="btn btn-outline-primary dropdown-toggle" data-dropdown="bottom-end">'.$label.'</a>';
+		$h = '<a class="btn btn-outline-primary dropdown-toggle" data-dropdown="bottom-end">'.$icon.' '.s("Ajouter").'</a>';
 
 		$h .= '<div class="dropdown-list">';
 
 			$h .= '<a href="/structure/invite:createMember?structure='.$eStructure['id'].'" class="dropdown-item">';
-				$h .= '<div class="util-item-label">'.s("Envoyer une invitation par e-mail à rejoindre le réseau").'</div>';
+				$h .= '<div class="util-item-label">'.s("Inviter des membres").'</div>';
 				$h .= '<div class="util-item-more">'.s("La personne crée son compte sur Ouvretaferme ou se connecte, puis devient membre du réseau.").'</div>';
 			$h .= '</a>';
 
 			$h .= '<a href="'.$urlCreate.'" class="dropdown-item">';
-				$h .= '<div class="util-item-label">'.s("Ajouter une personne sans l'inviter").'</div>';
+				$h .= '<div class="util-item-label">'.self::getCreateTitle().'</div>';
 				$h .= '<div class="util-item-more">'.s("Vous tenez sa fiche pour le réseau. Elle n'accède pas au réseau sur Ouvretaferme.").'</div>';
 			$h .= '</a>';
 
@@ -97,6 +96,11 @@ class PersonUi {
 
 		return $h;
 
+	}
+
+	/** Le même titre pour l'entrée du menu, le bouton d'un conseiller et le panneau qu'ils ouvrent. */
+	protected static function getCreateTitle(): string {
+		return s("Ajouter une personne sans l'inviter");
 	}
 
 	/**
@@ -120,18 +124,15 @@ class PersonUi {
 	}
 
 	/**
-	 * L'annuaire de l'équipe : une table par nom puis prénom, où les membres, lus sur leur adhésion et marqués du logo,
-	 * côtoient les personnes que le réseau suit sans qu'elles le soient, « Invitation envoyée » quand une invitation
-	 * les attend. Les colonnes et la forme au téléphone sont celles de
-	 * `\structure\StructureCommunityUi::getMembersManage()`, dont les invitations restent à qui administre. Parmi les
-	 * anciens, il n'y a que des fiches.
+	 * L'annuaire de l'équipe : une table par nom puis prénom, où les membres, lus sur leur adhésion, côtoient les personnes
+	 * que le réseau suit sans qu'elles le soient, « Sans compte », et « Invitation envoyée » quand une invitation les
+	 * attend. La forme au téléphone est celle de `\structure\StructureCommunityUi::getMembersManage()`, dont les
+	 * invitations restent à qui administre. Parmi les anciens, il n'y a que des fiches.
 	 *
 	 * Les fermes d'un membre sont celles de sa fiche (`ePerson`), comme pour une personne sans adhésion.
 	 */
 	public function getDirectory(\structure\Structure $eStructure, \Collection $ccMember, \Collection $cPerson, \Collection $cInvite, \Collection $cInviteFinished, \Collection $cSection, \structure\Section $eSection, array $counts, string $status): string {
 
-		$class = \structure\StructureUi::getClass($eStructure);
-		$hasSection = $cSection->notEmpty();
 		$canManage = $eStructure->canManage();
 
 		// Un sous-groupe ne range que des membres : les anciens n'y ont pas de place.
@@ -160,7 +161,7 @@ class PersonUi {
 		if($cInvite->notEmpty()) {
 			$h .= '<div class="community-members-manage-invites">';
 				$h .= '<h3>'.s("Les invitations en cours").'</h3>';
-				$h .= new \structure\InviteUi()->getManage($cInvite, $hasSection ? $class::getText($eStructure, 'section') : NULL);
+				$h .= new \structure\InviteUi()->getNetworkManage($cInvite);
 			$h .= '</div>';
 		}
 
@@ -172,15 +173,18 @@ class PersonUi {
 			$filters !== ''
 		) {
 			$h .= \main\DesignUi::getTitle('h3', match($status) {
-				Person::ACTIVE => s("Les personnes du réseau"),
+				Person::ACTIVE => $eSection->empty() ? s("Les personnes du réseau") : s("Les membres du sous-groupe"),
 				Person::INACTIVE => s("Les anciens du réseau")
 			}, $filters);
 		}
 
-		// Seule la liste des anciens peut être vide : l'équipe qui lit l'annuaire en est membre, et s'y lit.
+		// L'équipe qui lit l'annuaire en est membre, et s'y lit : seuls les anciens et un sous-groupe peuvent être vides.
 		if($entries === []) {
 
-			$h .= '<div class="util-empty">'.s("Aucune personne n'a quitté le réseau.").'</div>';
+			$h .= '<div class="util-empty">'.match($status) {
+				Person::ACTIVE => s("Aucun membre dans ce sous-groupe."),
+				Person::INACTIVE => s("Aucune personne n'a quitté le réseau.")
+			}.'</div>';
 
 		} else {
 
@@ -190,9 +194,6 @@ class PersonUi {
 					$h .= '<tr>';
 						$h .= '<th colspan="2">'.s("Nom").'</th>';
 						$h .= '<th>'.s("Ferme").'</th>';
-						if($hasSection) {
-							$h .= '<th>'.$class::getText($eStructure, 'section').'</th>';
-						}
 						$h .= '<th>'.s("Ajouté").'</th>';
 						$h .= '<th></th>';
 					$h .= '</tr>';
@@ -204,7 +205,7 @@ class PersonUi {
 
 						$h .= ($e instanceof \structure\Member)
 							? $this->getDirectoryMember($eStructure, $e, $cSection, $canManage)
-							: $this->getDirectoryPerson($e, $hasSection);
+							: $this->getDirectoryPerson($e);
 
 					}
 
@@ -218,7 +219,7 @@ class PersonUi {
 
 		if($cInviteFinished->notEmpty()) {
 			$h .= '<h3 class="mt-2">'.s("Les invitations terminées").'</h3>';
-			$h .= new \structure\InviteUi()->getManage($cInviteFinished, $hasSection ? $class::getText($eStructure, 'section') : NULL);
+			$h .= new \structure\InviteUi()->getNetworkManage($cInviteFinished);
 		}
 
 		$h .= '</div>';
@@ -228,12 +229,18 @@ class PersonUi {
 	}
 
 	/**
-	 * Un membre, sa fiche ouverte par son adhésion. Son rôle, que la liste d'aujourd'hui donnait en titre de groupe, passe
-	 * sous son nom, à toutes les largeurs : la liste ne se range pas par rôle, et sans lui il faudrait ouvrir chaque fiche.
+	 * Un membre, sa fiche ouverte par son adhésion. Son rôle et ses sous-groupes se lisent sous son nom, à toutes les
+	 * largeurs : la liste ne se range ni par l'un ni par les autres, et sans eux il faudrait ouvrir chaque fiche.
 	 */
 	protected function getDirectoryMember(\structure\Structure $eStructure, \structure\Member $eMember, \Collection $cSection, bool $canManage): string {
 
 		$url = '/structure/member:show?id='.$eMember['id'];
+		$details = [$eMember['role']['name']];
+
+		// Un réseau sans sous-groupe ne les pose pas sur ses membres (`prepareSection()`, `main/Lime.s.php`).
+		if($cSection->notEmpty()) {
+			$details = [...$details, ...$eMember['cSection']->getColumn('name')];
+		}
 
 		$h = '<tr class="util-table-stack-lead">';
 
@@ -242,29 +249,11 @@ class PersonUi {
 			$h .= '</td>';
 
 			$h .= '<td class="util-list-subject">';
-				$h .= '<a href="'.$url.'" class="util-button">'.\main\DesignUi::getOtfName($eMember['user']->getName()).'</a>';
-				$h .= '<div class="util-annotation">'.encode($eMember['role']['name']).'</div>';
+				$h .= '<a href="'.$url.'" class="util-button">'.$eMember['user']->getName().'</a>';
+				$h .= '<div class="util-annotation">'.encode(implode(' · ', $details)).'</div>';
 			$h .= '</td>';
 
-			$h .= $this->getDirectoryProducers($eStructure, $eMember['ePerson']->empty() ? new \Collection() : $eMember['ePerson']['cProducer'], $cSection->notEmpty());
-
-			if($cSection->notEmpty()) {
-
-				$cSectionMember = $eMember['cSection'];
-
-				$h .= '<td'.($cSectionMember->empty() ? ' class="hide-sm-down"' : '').'>';
-
-					if($cSectionMember->empty()) {
-						$h .= \util\TextUi::none();
-					} else {
-						foreach($cSectionMember as $eSection) {
-							$h .= '<span class="badge badge-outline">'.encode($eSection['name']).'</span> ';
-						}
-					}
-
-				$h .= '</td>';
-
-			}
+			$h .= $this->getDirectoryProducers($eStructure, $eMember['ePerson']->empty() ? new \Collection() : $eMember['ePerson']['cProducer']);
 
 			$h .= '<td class="hide-sm-down">';
 				$h .= '<span class="util-annotation">'.\util\DateUi::numeric($eMember['createdAt'], \util\DateUi::DATE).'</span>';
@@ -292,7 +281,7 @@ class PersonUi {
 	 * Une personne sans adhésion. La cellule de la vignette reste, vide, pour garder les colonnes du bureau ; au
 	 * téléphone, sans vignette, le nom commence au bord de la carte.
 	 */
-	protected function getDirectoryPerson(Person $ePerson, bool $hasSection): string {
+	protected function getDirectoryPerson(Person $ePerson): string {
 
 		$url = self::url($ePerson);
 
@@ -302,19 +291,15 @@ class PersonUi {
 
 			$h .= '<td class="util-list-subject">';
 				$h .= '<a href="'.$url.'" class="util-button">'.encode(self::getName($ePerson)).'</a>';
-				if(
-					$ePerson['status'] === Person::ACTIVE and
-					$ePerson['invited']
-				) {
-					$h .= ' '.self::getInvited();
+				if($ePerson['status'] === Person::ACTIVE) {
+					$h .= ' '.self::getAccount();
+					if($ePerson['invited']) {
+						$h .= ' '.self::getInvited();
+					}
 				}
 			$h .= '</td>';
 
-			$h .= $this->getDirectoryProducers($ePerson['community'], $ePerson['cProducer'], $hasSection);
-
-			if($hasSection) {
-				$h .= '<td class="hide-sm-down">'.\util\TextUi::none().'</td>';
-			}
+			$h .= $this->getDirectoryProducers($ePerson['community'], $ePerson['cProducer']);
 
 			$h .= '<td class="hide-sm-down">';
 				$h .= '<span class="util-annotation">'.\util\DateUi::numeric($ePerson['createdAt'], \util\DateUi::DATE).'</span>';
@@ -339,9 +324,9 @@ class PersonUi {
 	/**
 	 * Les fermes d'une fiche, membre ou non, dans la cellule « Ferme » de l'annuaire.
 	 */
-	protected function getDirectoryProducers(\structure\Structure $eStructure, \Collection $cProducer, bool $hasSection): string {
+	protected function getDirectoryProducers(\structure\Structure $eStructure, \Collection $cProducer): string {
 
-		$h = '<td class="'.($hasSection ? '' : 'community-stack-full').($cProducer->empty() ? ' hide-sm-down' : '').'">';
+		$h = '<td class="community-stack-full'.($cProducer->empty() ? ' hide-sm-down' : '').'">';
 
 			if($cProducer->empty()) {
 				$h .= \util\TextUi::none();
@@ -391,7 +376,7 @@ class PersonUi {
 		}
 
 		if($ePerson->acceptUpdateStatus()) {
-			$gestures['retire'] = $render(s("Retirer du réseau"), 'data-ajax="/network/person:doUpdateStatus" post-id="'.$ePerson['id'].'" post-status="'.Person::INACTIVE.'" data-confirm="'.encode(self::getRetireConfirm($ePerson)).'"');
+			$gestures['retire'] = $render(s("Retirer du réseau"), 'data-ajax="/network/person:doUpdateStatus" post-id="'.$ePerson['id'].'" post-status="'.Person::INACTIVE.'" data-confirm="'.encode(self::getRetireConfirm($ePerson)).'"', danger: TRUE);
 		}
 
 		return $gestures;
@@ -400,47 +385,60 @@ class PersonUi {
 
 	public static function getRetireConfirm(Person $ePerson): string {
 
-		return s("{name} passera parmi les anciens. Sa fiche est gardée, rien n'est supprimé.", ['name' => self::getName($ePerson)]);
+		return s("Retirer {name} du réseau ? Sa fiche passera parmi les anciens.", ['name' => self::getName($ePerson)]);
 
 	}
 
 	protected function getGear(Person $ePerson): string {
 
-		$gestures = $this->getGestures($ePerson, fn(string $label, string $attributes) => '<a '.$attributes.' class="dropdown-item">'.$label.'</a>');
+		$gestures = $this->getGestures($ePerson, fn(string $label, string $attributes, bool $danger = FALSE) => '<a '.$attributes.' class="dropdown-item">'.$label.'</a>');
 
 		if($gestures === []) {
 			return '';
 		}
 
-		if(isset($gestures['retire']) and count($gestures) > 1) {
-			$gestures['retire'] = '<div class="dropdown-divider"></div>'.$gestures['retire'];
+		// La zone de danger de `selling\CustomerUi::getUpdate()`, sous les gestes qui corrigent la fiche.
+		$danger = $gestures['retire'] ?? '';
+		unset($gestures['retire']);
+
+		$items = implode('', $gestures);
+
+		if($danger !== '') {
+			$items .= '<div class="dropdown-divider"></div>';
+			$items .= '<div class="dropdown-subtitle">'.\Asset::icon('exclamation-circle').'  '.s("Zone de danger").'  '.\Asset::icon('exclamation-circle').'</div>';
+			$items .= $danger;
 		}
 
-		return \main\DesignUi::getGear(implode('', $gestures), encode(self::getName($ePerson)));
+		return \main\DesignUi::getGear($items, encode(self::getName($ePerson)));
 
 	}
 
 	/**
 	 * La tête de la fiche, sœur de `\structure\MemberUi::getUserTitle()` : retour vers l'annuaire, la marque de la
-	 * personne, ses gestes en barre.
+	 * personne, ses gestes en barre, le retrait derrière les trois points.
 	 */
 	public function getTitle(Person $ePerson, int $level = 1): string {
 
 		if($ePerson['status'] === Person::INACTIVE) {
 			$state = '<span class="badge badge-neutral">'.s("parmi les anciens").'</span>';
-		} else if($ePerson['invited']) {
-			$state = '<span class="badge badge-outline badge-info">'.s("Invitation envoyée").'</span>';
 		} else {
-			$state = '';
+			$state = self::getAccount();
+			if($ePerson['invited']) {
+				$state .= ' <span class="badge badge-outline badge-info">'.s("Invitation envoyée").'</span>';
+			}
 		}
 
-		$gestures = $this->getGestures($ePerson, fn(string $label, string $attributes) => '<a '.$attributes.' class="btn btn-outline-secondary">'.$label.'</a>');
+		$gestures = $this->getGestures($ePerson, fn(string $label, string $attributes, bool $danger = FALSE) => '<a '.$attributes.' class="'.($danger ? 'dropdown-item' : 'btn btn-outline-secondary').'">'.$label.'</a>');
+
+		$retire = $gestures['retire'] ?? '';
+		unset($gestures['retire']);
 
 		return \main\DesignUi::getPageHeader(
 			encode(self::getName($ePerson)),
 			state: $state,
 			back: self::urlList($ePerson['community'], $ePerson['status']),
 			tools: implode(' ', $gestures),
+			settings: ($retire === '') ? '' : \main\DesignUi::getMoreActions($retire),
 			backLabel: s("Membres"),
 			level: $level
 		);
@@ -483,13 +481,13 @@ class PersonUi {
 		if($ePerson['status'] === Person::INACTIVE) {
 			$h .= \main\DesignUi::getCallout('info', s("{name} n'apparait plus parmi les personnes du réseau. Sa fiche est gardée, et revient si vous ajoutez ou invitez de nouveau cette personne.", ['name' => $name]));
 		} else if($ePerson['email'] === NULL) {
-			$h .= \main\DesignUi::getCallout('todo', '<p>'.s("<b>Pas d'adresse e-mail.</b> Sans elle, {name} ne peut pas être invité à rejoindre le réseau.", ['name' => $name]).'</p>');
+			$h .= \main\DesignUi::getCallout('todo', '<p>'.s("<b>Pas d'adresse e-mail.</b> Ajoutez-en une pour pouvoir inviter {name} à rejoindre le réseau.", ['name' => $name]).'</p>');
 		}
 
 		$items = '';
 
 		if($ePerson['email'] !== NULL) {
-			$items .= \main\DesignUi::getRecordItem(s("Adresse e-mail"), '<span class="text-break">'.encode($ePerson['email']).'</span>');
+			$items .= \main\DesignUi::getRecordItem(s("Adresse e-mail"), \structure\MemberUi::getEmail($ePerson['email']));
 		}
 
 		$items .= self::getProducersItem($ePerson);
@@ -532,7 +530,7 @@ class PersonUi {
 
 		return new \Panel(
 			id: 'panel-network-person-create',
-			title: s("Ajouter une personne"),
+			title: self::getCreateTitle(),
 			body: $h
 		);
 

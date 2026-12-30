@@ -74,6 +74,32 @@ class ProducerLib extends ProducerCrud {
 
 	}
 
+	/**
+	 * Une ferme que le réseau retire passe parmi les anciennes, comme une ferme sans compte (`acceptUpdateStatus()`).
+	 * Appelée dans la transaction qui efface ses rattachements (`\structure\AffiliationLib::excludeStructure()`). Une ferme
+	 * qui part d'elle-même garde sa fiche active : le réseau peut continuer à la suivre.
+	 */
+	public static function synchronizeExclusion(\structure\Structure $eStructure, \structure\Structure $eStructureProducer): void {
+
+		if($eStructure->isNetwork() === FALSE) {
+			return;
+		}
+
+		$eProducer = self::getByStructureProducer($eStructure, $eStructureProducer);
+
+		if(
+			$eProducer->empty() or
+			$eProducer['status'] !== Producer::ACTIVE
+		) {
+			return;
+		}
+
+		$eProducer['status'] = Producer::INACTIVE;
+
+		self::update($eProducer, ['status']);
+
+	}
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['name', 'postcode', 'country'];
 	}
@@ -109,7 +135,7 @@ class ProducerLib extends ProducerCrud {
 	}
 
 	/**
-	 * Les fermes d'un réseau dans un état, par nom, chacune avec ses personnes et son rattachement.
+	 * Les fermes d'un réseau dans un état, par nom, chacune avec ses personnes, son rattachement et son lieu.
 	 */
 	public static function getByCommunity(\structure\Structure $eStructure, string $status): \Collection {
 
@@ -121,6 +147,8 @@ class ProducerLib extends ProducerCrud {
 
 		self::fillLinked($eStructure, $cProducer);
 		self::fillPersons($eStructure, $cProducer);
+		self::fillPlace($cProducer);
+		self::fillSeason($cProducer);
 
 		// Après `fillLinked()`, qui donne à une ferme rattachée le nom de sa structure.
 		$cProducer->sort(['name' => SORT_ASC]);
@@ -152,6 +180,16 @@ class ProducerLib extends ProducerCrud {
 	 * de sa structure, que l'équipe du réseau n'écrit pas et que la fiche ne recopie pas. Le rattachement se lit par
 	 * `\structure\AffiliationLib::getByCommunity()`, jamais par `structureProducer` seul, que la fiche garde quand le
 	 * rattachement tombe.
+	 *
+	 * Sa structure (`structureProducer`) et ses rattachements (`cAffiliation`) y sont alors chargés, pour ce que la fiche en
+	 * montre (`fillSystem()`).
+	 *
+	 * `sharesProduction` dit si la ferme rattachée accorde ses données de production au réseau, lu sur le même
+	 * rattachement et par le régime du droit (`CommunityRightLib::getGranted()`), pour qu'un bit resté en base hors des
+	 * publics du réseau ne se lise pas comme un partage. Une ferme qui n'est pas rattachée ne partage rien.
+	 *
+	 * `productionInvitedAt` est la dernière invitation du réseau à les partager, la plus récente des rattachements de la
+	 * ferme, qui la portent tous depuis `\structure\AffiliationLib::inviteProduction()`.
 	 */
 	public static function fillLinked(\structure\Structure $eStructure, \Collection $cProducer): void {
 
@@ -160,9 +198,29 @@ class ProducerLib extends ProducerCrud {
 		}
 
 		$cStructureLinked = new \Collection();
+		$ccAffiliation = new \Collection();
+		$sharesProduction = [];
+		$productionInvitedAt = [];
 
 		foreach(\structure\AffiliationLib::getByCommunity($eStructure) as $eAffiliation) {
-			$cStructureLinked[$eAffiliation['structureProducer']['id']] = $eAffiliation['structureProducer'];
+
+			$structureId = $eAffiliation['structureProducer']['id'];
+
+			if($cStructureLinked->offsetExists($structureId) === FALSE) {
+				$cStructureLinked[$structureId] = $eAffiliation['structureProducer'];
+				$ccAffiliation[$structureId] = new \Collection();
+			}
+
+			$ccAffiliation[$structureId][] = $eAffiliation;
+
+			// Deux associés peuvent avoir rattaché la même ferme : un seul rattachement qui partage suffit.
+			$sharesProduction[$structureId] = (
+				($sharesProduction[$structureId] ?? FALSE) or
+				\structure\CommunityRightLib::getGranted($eStructure, 'shareProduction', $eAffiliation['shareProduction']) !== []
+			);
+
+			$productionInvitedAt[$structureId] = max($productionInvitedAt[$structureId] ?? NULL, $eAffiliation['productionInvitedAt']);
+
 		}
 
 		$cCountry = \user\CountryLib::getAll();
@@ -174,10 +232,15 @@ class ProducerLib extends ProducerCrud {
 				$cStructureLinked->offsetExists($eProducer['structureProducer']['id'])
 			);
 
+			$eProducer['sharesProduction'] = ($eProducer['linked'] and $sharesProduction[$eProducer['structureProducer']['id']]);
+			$eProducer['productionInvitedAt'] = $eProducer['linked'] ? $productionInvitedAt[$eProducer['structureProducer']['id']] : NULL;
+
 			if($eProducer['linked']) {
 
 				$eStructureLinked = $cStructureLinked[$eProducer['structureProducer']['id']];
 
+				$eProducer['structureProducer'] = $eStructureLinked;
+				$eProducer['cAffiliation'] = $ccAffiliation[$eStructureLinked['id']];
 				$eProducer['name'] = $eStructureLinked['name'];
 				$eProducer['postcode'] = $eStructureLinked['legalPostcode'];
 				$eProducer['country'] = $eStructureLinked['legalCountry']->empty() ? new \user\Country() : $cCountry[$eStructureLinked['legalCountry']['id']];
@@ -185,6 +248,125 @@ class ProducerLib extends ProducerCrud {
 			}
 
 		}
+
+	}
+
+	/**
+	 * Le lieu de chaque ferme rattachée (`place`), que tout membre du réseau lit aussi sur la carte. Une lecture pour toute
+	 * la liste, jamais une par ferme.
+	 */
+	public static function fillPlace(\Collection $cProducer): void {
+
+		$cStructureProducer = new \Collection();
+
+		foreach($cProducer as $eProducer) {
+
+			$eProducer['place'] = NULL;
+
+			if($eProducer['linked']) {
+				$cStructureProducer[$eProducer['structureProducer']['id']] = $eProducer['structureProducer'];
+			}
+
+		}
+
+		$cSystem = \structure\SystemLib::getByStructures($cStructureProducer);
+
+		foreach($cProducer as $eProducer) {
+
+			if($eProducer['linked']) {
+				$eProducer['place'] = $cSystem[$eProducer['structureProducer']['id']]['place'];
+			}
+
+		}
+
+	}
+
+	/**
+	 * La saison où s'ouvre le plan de culture des fermes qui le partagent (`seasonSeries` sur leur structure). Une lecture
+	 * par table pour toute la liste, jamais une par ferme.
+	 */
+	private static function fillSeason(\Collection $cProducer): void {
+
+		$cStructureSharing = new \Collection();
+
+		foreach($cProducer as $eProducer) {
+
+			if($eProducer['sharesProduction']) {
+				$cStructureSharing[$eProducer['structureProducer']['id']] = $eProducer['structureProducer'];
+			}
+
+		}
+
+		$seasons = \aggregate\VegetablePlanLib::getLastSeasons($cStructureSharing);
+
+		\structure\AffiliationLib::fillCommunitiesByStructures($cStructureSharing, \user\ConnectionLib::getOnline());
+
+		foreach($cStructureSharing as $eStructureProducer) {
+			$eStructureProducer['seasonSeries'] = $seasons[$eStructureProducer['id']] ?? NULL;
+		}
+
+	}
+
+	/**
+	 * Parmi des fermes rattachées au réseau, la fiche de celles que ce lecteur ouvre, par structure : la carte et la liste
+	 * des fermes n'y mènent que là (`Producer::canReadProfile()`).
+	 */
+	public static function getReadableByStructures(\structure\Structure $eStructure, \Collection $cStructureProducer): \Collection {
+
+		if($cStructureProducer->empty()) {
+			return new \Collection();
+		}
+
+		$cProducer = Producer::model()
+			->select(Producer::getSelection())
+			->whereCommunity($eStructure)
+			->whereStructureProducer('IN', $cStructureProducer)
+			->getCollection(index: 'structureProducer');
+
+		\structure\AffiliationLib::fillCommunitiesByStructures($cStructureProducer, \user\ConnectionLib::getOnline());
+
+		foreach($cProducer as $eProducer) {
+			$eProducer['community'] = $eStructure;
+			$eProducer['structureProducer'] = $cStructureProducer[$eProducer['structureProducer']['id']];
+			$eProducer['linked'] = TRUE;
+		}
+
+		return $cProducer->find(fn(Producer $eProducer) => $eProducer->canReadProfile());
+
+	}
+
+	/**
+	 * Le système (`eSystem`) et les ateliers (`cProduction`) d'une ferme, vides quand elle n'est pas rattachée au réseau.
+	 * L'équipe lit ceux de toutes les fermes rattachées (`\structure\AffiliationLib::readsSystem()`), un autre membre du
+	 * réseau ceux d'une ferme dont le profil lui est ouvert, comme sur la fiche publique de cette ferme.
+	 *
+	 * La structure d'une ferme rattachée porte la saison où s'ouvre son plan de culture (`seasonSeries`), que chaque écran
+	 * ne montre qu'à qui peut le lire (`\structure\Structure::canObserveProduction()`).
+	 */
+	public static function fillSystem(\structure\Structure $eStructure, Producer $eProducer): void {
+
+		$eProducer->expects(['linked']);
+
+		$eProducer['eSystem'] = new \structure\System();
+		$eProducer['cProduction'] = new \Collection();
+
+		if($eProducer['linked'] === FALSE) {
+			return;
+		}
+
+		$eStructureProducer = $eProducer['structureProducer'];
+
+		if(
+			\structure\AffiliationLib::readsSystem($eStructure, $eProducer['cAffiliation'], $eStructure->getCommunityAudience()) or
+			$eStructureProducer->canReadProfile()
+		) {
+			$eProducer['eSystem'] = \structure\SystemLib::getByStructure($eStructureProducer);
+			$eProducer['cProduction'] = \structure\ProductionLib::getByStructure($eStructureProducer);
+		}
+
+		$seasons = \aggregate\VegetablePlanLib::getLastSeasons(new \Collection([$eStructureProducer['id'] => $eStructureProducer]));
+
+		$eStructureProducer['seasonSeries'] = $seasons[$eStructureProducer['id']] ?? NULL;
 
 	}
 
@@ -276,7 +458,14 @@ class ProducerLib extends ProducerCrud {
 
 		Producer::model()->beginTransaction();
 
-			parent::create($e);
+			try {
+				parent::create($e);
+			} catch(\DuplicateException $exception) {
+				// L'écriture refusée n'a rien écrit, et rollBack() viderait toute la pile, transaction de l'appelant
+				// comprise : le doublon part vers l'appelant qui le rattrape, la pile rendue à sa hauteur
+				Producer::model()->commit();
+				throw $exception;
+			}
 
 			if($e['ePerson']->notEmpty()) {
 
@@ -288,6 +477,20 @@ class ProducerLib extends ProducerCrud {
 			}
 
 		Producer::model()->commit();
+
+	}
+
+	/**
+	 * L'équipe du réseau invite une ferme rattachée à partager ses données de production : l'invitation est celle du
+	 * rattachement, la fiche n'en garde rien.
+	 */
+	public static function inviteProduction(Producer $e): void {
+
+		$e->expects(['community', 'structureProducer']);
+
+		$eStructureProducer = \structure\StructureLib::getById($e['structureProducer']['id']);
+
+		\structure\AffiliationLib::inviteProduction($eStructureProducer, $e['community']);
 
 	}
 

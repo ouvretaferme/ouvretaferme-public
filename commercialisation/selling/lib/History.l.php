@@ -88,6 +88,30 @@ class HistoryLib extends HistoryCrud {
 
 	}
 
+	/** Si la dernière annulation de la vente vient de son client, et non du vendeur ni de la fermeture de la livraison. */
+	public static function isCanceledByCustomer(Sale $eSale): bool {
+
+		$eSale->expects([
+			'customer' => ['user']
+		]);
+
+		if(
+			$eSale['customer']->empty() or
+			$eSale['customer']['user']->empty()
+		) {
+			return FALSE;
+		}
+
+		return History::model()
+			->select(['byCustomer' => new \Sql('m1.user <=> '.$eSale['customer']['user']['id'], 'bool')])
+			->join(Event::model(), 'm1.event = m2.id')
+			->where('m1.sale', $eSale)
+			->where('m2.fqn', 'sale-canceled')
+			->sort(new \Sql('m1.id DESC'))
+			->get()['byCustomer'] ?? FALSE;
+
+	}
+
 	public static function existsByPayment(\payment\Payment $ePayment, string $fqn): bool {
 
 		return History::model()
@@ -95,6 +119,19 @@ class HistoryLib extends HistoryCrud {
 			->where('m1.payment', $ePayment)
 			->where('m2.fqn', $fqn)
 			->exists();
+
+	}
+
+	/** Les commentaires de cet événement sur le règlement, un par ligne d'historique. */
+	public static function getCommentsByPayment(\payment\Payment $ePayment, string $fqn): array {
+
+		return History::model()
+			->select(['comment' => new \Sql('m1.comment')])
+			->join(Event::model(), 'm1.event = m2.id')
+			->where('m1.payment', $ePayment)
+			->where('m2.fqn', $fqn)
+			->getCollection()
+			->getColumn('comment');
 
 	}
 
@@ -191,8 +228,9 @@ class HistoryLib extends HistoryCrud {
 	 * l'heure où il a eu lieu, quand elle n'est pas celle de son écriture : un acte qu'un poste de caisse a fait hors
 	 * ligne arrive plus tard. `$eSaleLinked` est la vente que désigne une ligne de facture, sans que la ligne entre dans
 	 * l'historique de cette vente : `sale` dit alors à quelle vente renvoie l'événement, `source` à qui il appartient.
+	 * `$isSigned` à FALSE ne nomme personne : le compte connecté constate l'événement, il ne l'a pas fait.
 	 */
-	public static function createByElement(Sale|Invoice $eElement, string $fqn, ?string $comment = NULL, \payment\Payment $ePayment = new \payment\Payment(), \user\User $eUser = new \user\User(), ?string $date = NULL, MarketDevice $eMarketDevice = new MarketDevice(), Sale $eSaleLinked = new Sale()): void {
+	public static function createByElement(Sale|Invoice $eElement, string $fqn, ?string $comment = NULL, \payment\Payment $ePayment = new \payment\Payment(), \user\User $eUser = new \user\User(), ?string $date = NULL, MarketDevice $eMarketDevice = new MarketDevice(), Sale $eSaleLinked = new Sale(), bool $isSigned = TRUE): void {
 
 		$eElement->expects(['structure']);
 
@@ -221,8 +259,11 @@ class HistoryLib extends HistoryCrud {
 			'comment' => $comment
 		]);
 
-		if($eUser->notEmpty()) {
-			$e['user'] = $eUser;
+		if(
+			$eUser->notEmpty() or
+			$isSigned === FALSE
+		) {
+			$e['user'] = $isSigned ? $eUser : new \user\User();
 		}
 
 		if($date !== NULL) {

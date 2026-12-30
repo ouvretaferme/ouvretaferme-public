@@ -12,6 +12,15 @@ namespace asset;
  */
 class AllocationTest extends AssetFixtureTest {
 
+	/** Les plans partent du premier exercice ouvert : 2026, celui du jour, sans exercice ouvert avant lui. */
+	public function setUp(): void {
+
+		parent::setUp();
+
+		$this->setClock('2026-12-20 10:00:00');
+
+	}
+
 	private function eFinancialYear(): \financialYear\FinancialYear {
 
 		return \financialYear\FinancialYearLib::getCurrentOpenFinancialYear();
@@ -45,7 +54,8 @@ class AllocationTest extends AssetFixtureTest {
 			'createdBy' => $this->getUser(),
 		]);
 
-		AssetLib::create($e);
+		// Une fiche du décor commencée dans un exercice clos y a été saisie avant sa clôture
+		self::beforeClosing(\financialYear\FinancialYearLib::getByDate($e['startDate']), fn() => AssetLib::create($e));
 
 		// La création recalcule le cumul repris depuis le plan théorique, et une fiche qui démarre le
 		// jour de sa reprise n'a rien amorti avant : le cumul que le cas pose se réécrit comme le fait
@@ -2755,10 +2765,10 @@ class AllocationTest extends AssetFixtureTest {
 		$this->assertFalse($this->runAllocationPage('doDelete', ['id' => $eAllocationAmortized['id']]) instanceof \ReloadAction, 'la route le refuse');
 		$this->assertEquals(1, Allocation::model()->whereId($eAllocationAmortized['id'])->count(), 'l\'affectation reste');
 
-		// Posée par le Lib sans build() : le contrôle de la subvention refuse aujourd'hui de rattacher
-		// une subvention terminée, et le cas éprouve un lien né quand elle était encore en cours.
-		$eAssetGrantEnded = $this->createAsset('131', 5000.0, ['status' => Asset::ENDED]);
+		// Le lien est né quand la subvention était encore en cours : terminée, elle n'en accepte plus
+		$eAssetGrantEnded = $this->createAsset('131', 5000.0);
 		$eAllocationEnded = $this->createAllocation($eAssetGrantEnded, $this->createAsset('215', 8000.0), 2000.0);
+		Asset::model()->update($eAssetGrantEnded, ['status' => Asset::ENDED]);
 
 		$this->assertTrue($this->runAllocationPage('doDelete', ['id' => $eAllocationEnded['id']]) instanceof \ReloadAction, 'une subvention terminée se détache aussi');
 		$this->assertEquals(0, Allocation::model()->whereId($eAllocationEnded['id'])->count(), 'son affectation est supprimée');
@@ -2920,6 +2930,125 @@ class AllocationTest extends AssetFixtureTest {
 
 		$this->assertTrue($caught instanceof \FailAction, 'affecter plus que la base du bien est refusé');
 		$this->assertEquals(0, AllocationLib::getByAsset($eAsset)->count(), 'et rien n\'est enregistré');
+
+	}
+
+	/**
+	 * Le registre d'une subvention affectée dit ce que ses clôtures et ses cessions ont repris, et non le plan de sa
+	 * fiche : 1 200 € du bien conservé et 6 000 € du bien sorti, sur 12 000 €. Avant la clôture, il annonce les mêmes.
+	 */
+	public function testRegisterFollowsTheAllocations(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		$eFinancialYear = $this->eFinancialYear();
+
+		foreach([
+			'en cours d\'exercice' => substr($eFinancialYear['startDate'], 0, 5).'06-30',
+			'le dernier jour' => $eFinancialYear['endDate'],
+		] as $label => $endedDate) {
+
+			$eAssetGrant = $this->createAsset('131', 12000.0);
+			$eAssetKept = $this->createAsset('215', 6000.0);
+			$eAssetDisposed = $this->createAsset('215', 6000.0);
+
+			$this->createAllocation($eAssetGrant, $eAssetKept, 6000.0);
+			$this->createAllocation($eAssetGrant, $eAssetDisposed, 6000.0);
+
+			$this->assertEquals([0.0, 2400.0, 9600.0], $this->getRegister($eAssetGrant, $eFinancialYear), $label.' : avant la cession, l\'annuité des deux biens');
+
+			AssetLib::dispose(AssetLib::getById($eAssetDisposed['id']), [
+				'disposalReason' => Asset::SALE,
+				'endedDate' => $endedDate,
+				'amountSold' => 500.0,
+			], FALSE);
+
+			$this->assertEquals([0.0, 7200.0, 4800.0], $this->getRegister($eAssetGrant, $eFinancialYear), $label.' : la cession et l\'annuité à venir du bien conservé');
+
+			AssetLib::amortizeAll($eFinancialYear);
+
+			$this->assertEquals([0.0, 7200.0, 4800.0], $this->getRegister($eAssetGrant, $eFinancialYear), $label.' : et la même chose une fois la clôture passée');
+
+		}
+
+	}
+
+	/** Une subvention affectée à un bien amorti sur dix ans se reprend en dix ans, quand sa fiche en dit cinq. */
+	public function testRegisterFollowsTheRateOfTheAsset(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		$eAssetGrant = $this->createAsset('131', 8000.0);
+
+		$this->assertEquals([0.0, 1600.0, 6400.0], $this->getRegister($eAssetGrant, $this->eFinancialYear()), 'sans affectation, la durée de la fiche');
+
+		$this->createAllocation($eAssetGrant, $this->createAsset('215', 8000.0, ['economicDuration' => 120, 'fiscalDuration' => 120]), 8000.0);
+
+		$this->assertEquals([0.0, 800.0, 7200.0], $this->getRegister($eAssetGrant, $this->eFinancialYear()), 'affectée, celle du bien');
+
+	}
+
+	/** Les affectations du registre sont lues en une fois : il ne lit pas plus pour quatre subventions que pour une. */
+	public function testRegisterReadsTheAllocationsOnce(): void {
+
+		if($this->requireUser() === FALSE) {
+			return;
+		}
+
+		$eFinancialYear = $this->eFinancialYear();
+
+		// La cession laisse une reprise que le registre distingue de celles des clôtures
+		$create = function(): Asset {
+
+			$eAssetGrant = $this->createAsset('131', 12000.0);
+			$eAssetDisposed = $this->createAsset('215', 6000.0);
+
+			$this->createAllocation($eAssetGrant, $this->createAsset('215', 6000.0), 6000.0);
+			$this->createAllocation($eAssetGrant, $eAssetDisposed, 6000.0);
+
+			AssetLib::dispose(AssetLib::getById($eAssetDisposed['id']), [
+				'disposalReason' => Asset::SALE,
+				'endedDate' => $this->eFinancialYear()['endDate'],
+				'amountSold' => 500.0,
+			], FALSE);
+
+			return $eAssetGrant;
+
+		};
+
+		$grants = [$create()];
+
+		// Un premier passage remplit les caches que la suite partage
+		$this->getRegister($grants[0], $eFinancialYear);
+		$number = $this->countQueries(fn() => $this->getRegister($grants[0], $eFinancialYear));
+
+		$grants[] = $create();
+		$grants[] = $create();
+		$this->createAsset('131', 3000.0);
+
+		$this->getRegister($grants[0], $eFinancialYear);
+		$this->assertEquals($number, $this->countQueries(fn() => $this->getRegister($grants[0], $eFinancialYear)), 'autant de lectures pour quatre subventions');
+
+		foreach($grants as $eAssetGrant) {
+			$this->assertEquals([0.0, 7200.0, 4800.0], $this->getRegister($eAssetGrant, $eFinancialYear), 'et chacune suit ses biens');
+		}
+
+	}
+
+	/** La ligne du registre : cumul à l'ouverture, reprise de l'exercice, valeur nette. */
+	private function getRegister(Asset $eAssetGrant, \financialYear\FinancialYear $eFinancialYear): array {
+
+		foreach(AmortizationLib::getByFinancialYear($eFinancialYear, 'grant') as $row) {
+			if($row['id'] === $eAssetGrant['id']) {
+				return [round($row['economic']['startFinancialYearValue'], 2), round($row['economic']['currentFinancialYearAmortization'], 2), round($row['netFinancialValue'], 2)];
+			}
+		}
+
+		throw new \Exception('la subvention '.$eAssetGrant['id'].' n\'est pas au registre');
 
 	}
 

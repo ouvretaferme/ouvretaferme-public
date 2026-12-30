@@ -19,10 +19,10 @@ namespace vat;
  * rectificative (BOI-TVA-DECLA-20-20-20-10, § 240 et 245), que la déclaration prend sans les compter une fois
  * l'utilisateur l'a dit.
  *
- * Les quatre régimes sont parcourus. La tenue change ce que le dépôt numérote, rien au livre des
- * recettes, qui n'a pas de numéro. L'assujettissement ne change rien au rattachement, qui ne le lit pas :
- * une structure non assujettie ne dépose pas, et le parcours vérifie que rien dans le rattachement ne
- * dépend de cette réponse.
+ * Les deux tenues sont parcourues : la tenue change ce que le dépôt numérote, rien au livre des recettes, qui
+ * n'a pas de numéro. Le rattachement ne lit pas l'assujettissement, ce que `eachAccountingMode()` vérifie. Les cas
+ * qui recalculent une déclaration ou l'écrivent en comptabilité le lisent (`DeclarationPurchaseLib::isConcerned()`,
+ * `Operation::getHasVat()`) et gardent `eachRegime()`, sans le poser : une structure non assujettie ne dépose pas.
  *
  * L'exercice et les déclarations sont posés en 2033, et 2032 pour l'exercice antérieur, que la structure de référence n'occupe pas : une
  * déclaration se lit par ses dates, et celles de la structure la chevaucheraient.
@@ -70,9 +70,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testAnEntryKeepsItsDateAndIsTakenOnceByTheNextDeclaration(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 
@@ -215,9 +215,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testDeclareSaysWhetherItValidatedAPiece(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 
@@ -244,13 +244,13 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 * qui numérote (`journal\OperationLib::lockWhere()`) : dans l'ordre contraire, il s'interbloque avec une clôture qui tient
 	 * l'exercice et demande ses lignes (mesuré à deux connexions le 27/11/2026, ERROR 1213). Le dépôt d'un envoi accepté
 	 * (declareTransmitted()) suit le même ordre. La transaction du test a déjà sa vue, donc la course ne se rejoue pas ici :
-	 * l'ordre se lit à la trace des requêtes (`\Database::setDebug()`).
+	 * l'ordre se lit aux requêtes du geste (`\Database::capture()`).
 	 */
 	public function testTheFinancialYearsAreLockedBeforeTheEntries(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 
@@ -280,58 +280,30 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	private function assertLockOrder(\Closure $gesture, string $label): void {
 
-		$tableFinancialYear = \financialYear\FinancialYear::model()->getTable();
 		$tablesLines = [\journal\Operation::model()->getTable(), DeclarationPurchase::model()->getTable()];
 		$tableDeclaration = Declaration::model()->getTable();
 
-		ob_start();
-		\Database::setDebug(TRUE);
-
-		try {
-			$gesture();
-		} finally {
-			\Database::setDebug(FALSE);
-			$trace = ob_get_clean();
-		}
+		$queries = \Database::capture($gesture);
 
 		// La table de la requête, et non celle d'une sous-requête : une lecture porte l'alias `m1`, une écriture la nomme en tête
-		$isOn = fn(string $line, string $table) => preg_match('/(FROM (`[^`]+`\.)?`'.preg_quote($table, '/').'` AS `m1`| : (UPDATE|INSERT INTO|INSERT IGNORE INTO|REPLACE INTO|DELETE FROM) (`[^`]+`\.)?`'.preg_quote($table, '/').'`)/', $line) === 1;
-		// La clause que l'ORM ajoute à une lecture `for-update`, lue sur la requête qu'il rend avec et sans l'option
-		$plain = (string)new \financialYear\FinancialYearModel()->select('id')->getSql();
-		$lockClause = substr((string)new \financialYear\FinancialYearModel()->select('id')->option('for-update')->getSql(), strlen($plain) - 1, -1);
-		$this->assertTrue($lockClause !== '', $label.' : contrôle du test, la clause de verrou est lue');
-		$isLock = fn(string $line) => str_contains($line, $lockClause);
-		$isWrite = fn(string $line) => preg_match('/ : (UPDATE|INSERT|DELETE|REPLACE)\b/i', $line) === 1;
+		$isOn = fn(string $query, string $table) => preg_match('/(FROM (`[^`]+`\.)?`'.preg_quote($table, '/').'` AS `m1`|^(UPDATE|INSERT INTO|INSERT IGNORE INTO|REPLACE INTO|DELETE FROM) (`[^`]+`\.)?`'.preg_quote($table, '/').'`)/', $query) === 1;
+		$isLock = fn(string $query) => $this->isLock($query);
+		$isWrite = fn(string $query) => preg_match('/^(UPDATE|INSERT|DELETE|REPLACE)\b/i', $query) === 1;
 
-		$lines = explode("\n", $trace);
+		$lockFinancialYear = $this->findLockOn($queries, \financialYear\FinancialYear::model());
 
-		$lockFinancialYear = NULL;
-		$firstLine = NULL;
-
-		foreach($lines as $position => $line) {
-
-			if($lockFinancialYear === NULL and $isOn($line, $tableFinancialYear) and $isLock($line)) {
-				$lockFinancialYear = $position;
-			}
-
-			if(
-				$firstLine === NULL and (
-					(array_filter($tablesLines, fn(string $table) => $isOn($line, $table)) !== [] and ($isLock($line) or $isWrite($line))) or
-					($isOn($line, $tableDeclaration) and $isWrite($line))
-				)
-			) {
-				$firstLine = $position;
-			}
-
-		}
+		$firstLine = $this->findQuery($queries, fn(string $query) => (
+			(array_filter($tablesLines, fn(string $table) => $isOn($query, $table)) !== [] and ($isLock($query) or $isWrite($query))) or
+			($isOn($query, $tableDeclaration) and $isWrite($query))
+		));
 
 		$this->assertTrue($firstLine !== NULL, $label.' : contrôle du décor, le geste écrit des lignes ou la déclaration');
-		$this->assertTrue($lockFinancialYear !== NULL and $firstLine !== NULL and $lockFinancialYear < $firstLine, $label.' : l\'exercice est verrouillé avant '.($lines[$firstLine ?? -1] ?? 'la première ligne'));
+		$this->assertTrue($lockFinancialYear !== NULL and $firstLine !== NULL and $lockFinancialYear < $firstLine, $label.' : l\'exercice est verrouillé avant '.($queries[$firstLine ?? -1] ?? 'la première ligne'));
 
-		$lockedLine = $lines[$lockFinancialYear ?? -1] ?? '';
+		$lockedQuery = $queries[$lockFinancialYear ?? -1] ?? '';
 
 		foreach(\financialYear\FinancialYearLib::getOpenFinancialYears() as $eFinancialYearOpen) {
-			$this->assertTrue(preg_match('/\b'.$eFinancialYearOpen['id'].'\b/', $lockedLine) === 1, $label.' : l\'exercice ouvert #'.$eFinancialYearOpen['id'].' est dans le premier verrou, '.$lockedLine);
+			$this->assertTrue(preg_match('/\b'.$eFinancialYearOpen['id'].'\b/', $lockedQuery) === 1, $label.' : l\'exercice ouvert #'.$eFinancialYearOpen['id'].' est dans le premier verrou, '.$lockedQuery);
 		}
 
 	}
@@ -339,9 +311,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	/** Une écriture rattachée ne se modifie ni ne se supprime, au livre des recettes aussi, où rien ne la numérote. */
 	public function testAnAttachedEntryIsFrozen(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 
@@ -366,11 +338,10 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * La raison qui fige une écriture et la période qu'elle nomme, relues par chaque chargeur des écrans qui
+	 * La raison qui fige une écriture et la déclaration qui la fige, relues par chaque chargeur des écrans qui
 	 * les montrent : l'écriture (OperationLib::getByHash()), le livre-journal (getAllForJournal()) et, au livre
 	 * des recettes, ses onglets (CashReceiptsBookLib, withActions). En comptabilité, le dépôt valide ce qu'il
-	 * rattache, et la validation passe devant le rattachement. Une déclaration rouverte garde ses écritures,
-	 * qui nomment toujours la même période.
+	 * rattache, et la validation passe devant le rattachement. Une déclaration rouverte garde ses écritures.
 	 */
 	public function testAnAttachedEntrySaysWhichDeclarationFrozeIt(): void {
 
@@ -393,9 +364,10 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 
 			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 
+			$declaration = DeclarationLib::getByDates('2033-04-01', '2033-06-30')['id'];
 			$attached = match($accountingMode) {
-				\financialYear\FinancialYear::ACCOUNTING => ['validated', TRUE, ['2033-04-01', '2033-06-30']],
-				\financialYear\FinancialYear::CASH_RECEIPTS => ['vatDeclaration', TRUE, ['2033-04-01', '2033-06-30']],
+				\financialYear\FinancialYear::ACCOUNTING => ['validated', TRUE, $declaration],
+				\financialYear\FinancialYear::CASH_RECEIPTS => ['vatDeclaration', TRUE, $declaration],
 			};
 			$free = [NULL, FALSE, NULL];
 
@@ -412,7 +384,7 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 			$this->correct($eFinancialYear, '2033-04-01', '2033-06-30');
 
 			$this->assertEquals(Declaration::DRAFT, DeclarationLib::getByDates('2033-04-01', '2033-06-30')['status'], $label.' : contrôle du décor, le trimestre 2 est rouvert');
-			$this->assertEquals($attached, $this->lock($this->readByHash($eFinancialYear, 'A')), $label.' : rouverte, la déclaration garde la pièce, qui nomme la même période');
+			$this->assertEquals($attached, $this->lock($this->readByHash($eFinancialYear, 'A')), $label.' : rouverte, la déclaration garde la pièce');
 
 		});
 
@@ -425,9 +397,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testATransmittedDeclarationDepositsWhatItsSendingTook(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 
@@ -463,9 +435,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testARejectedSendingReleasesItsEntries(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 
@@ -535,6 +507,40 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	}
 
 	/**
+	 * La remise à zéro partie d'une page affichée quand la déclaration était un brouillon, et arrivée après son dépôt : la
+	 * relecture sous verrou la refuse, et la déclaration déposée reste en place.
+	 */
+	public function testResetFromAStalePageIsRefused(): void {
+
+		$this->eachAccountingMode(function(string $accountingMode) {
+
+			$label = $accountingMode;
+
+			$this->reset();
+			$this->setClock('2033-07-20 10:00:00');
+
+			$eFinancialYear = $this->insertFinancialYear($accountingMode);
+
+			$eDeclaration = $this->insertDeclaration($eFinancialYear, '2033-04-01', '2033-06-30');
+			$this->insertSale($eFinancialYear, '2033-05-10');
+
+			$eDeclarationPage = Declaration::model()->select(Declaration::getSelection())->whereId($eDeclaration['id'])->get();
+			$this->assertTrue($eDeclarationPage->acceptReset(), $label.' : la page affiche un brouillon qui se remet à zéro');
+
+			DeclarationLib::declare($eDeclaration);
+
+			$fw = new \FailWatch();
+
+			DeclarationLib::reset($eDeclarationPage);
+
+			$this->assertTrue($fw->ko(), $label.' : la remise à zéro arrivée après le dépôt est refusée');
+			$this->assertTrue(DeclarationLib::getById($eDeclaration['id'])->isDeclared(), $label.' : la déclaration déposée reste en place');
+
+		});
+
+	}
+
+	/**
 	 * La liquidation se date du jour de sa comptabilisation, après la période : rattachée à la déclaration
 	 * qu'elle solde, elle n'entre pas dans le calcul de la suivante.
 	 */
@@ -565,7 +571,12 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 
 			$eDeclarationSecond = Declaration::model()->select(Declaration::getSelection())->whereId($eDeclarationSecond['id'])->get();
 
-			VatLib::createOperations($this->eStructure, $eDeclarationSecond, $eFinancialYear);
+			// Le livre des recettes ne passe pas de liquidation (`Declaration::acceptAccount()`), que la comptabilisation relit sous verrou
+			if($accountingMode === \financialYear\FinancialYear::ACCOUNTING) {
+				VatLib::createOperations($this->eStructure, $eDeclarationSecond, $eFinancialYear);
+			} else {
+				$this->assertFalse($eDeclarationSecond->acceptAccount(), $label.' : le livre des recettes ne comptabilise pas la déclaration');
+			}
 
 			$cOperationLiquidation = \journal\Operation::model()
 				->select(['id', 'hash', 'vatDeclaration'])
@@ -581,10 +592,10 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 				$this->assertEquals($eDeclarationSecond['id'], ($eOperation['vatDeclaration']->empty() ? NULL : $eOperation['vatDeclaration']['id']), $label.' : la ligne de liquidation '.$eOperation['id'].' est rattachée à la déclaration qu\'elle solde');
 			}
 
-			// Aucun numéro ne la fige : le rattachement est sa raison, et l'écran le dit avec la période
+			// Aucun numéro ne la fige : le rattachement est sa raison
 			foreach(array_unique($cOperationLiquidation->getColumn('hash')) as $hash) {
 				foreach(\journal\OperationLib::getByHash($hash) as $eOperation) {
-					$this->assertEquals(['vatDeclaration', TRUE, ['2033-04-01', '2033-06-30']], $this->lock($eOperation), $label.' : la ligne de liquidation '.$eOperation['id'].' se dit rattachée, sans numéro');
+					$this->assertEquals(['vatDeclaration', TRUE, DeclarationLib::getByDates('2033-04-01', '2033-06-30')['id']], $this->lock($eOperation), $label.' : la ligne de liquidation '.$eOperation['id'].' se dit rattachée, sans numéro');
 				}
 			}
 
@@ -592,6 +603,47 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 			$this->assertEquals(0, \journal\OperationLib::applySearch(VatLib::getSearchForPeriod('2033-07-01', '2033-09-30'))->whereDate('2033-07-20')->count(), $label.' : la liquidation n\'est lue par aucune déclaration suivante');
 
 		});
+
+	}
+
+	/**
+	 * Les écritures proposées nomment leurs comptes par le plan de l'exercice de la déclaration, pas par celui d'un autre
+	 * exercice qui porte les mêmes numéros.
+	 *
+	 * Le livre des recettes ne passe pas de liquidation, et l'assujettissement ne change pas le plan : une seule tenue.
+	 */
+	public function testTheLiquidationNamesItsAccountsByThePlanOfItsYear(): void {
+
+		$this->reset();
+		$this->setClock('2033-07-20 10:00:00');
+
+		$eFinancialYear = $this->insertFinancialYear(\financialYear\FinancialYear::ACCOUNTING);
+		$this->insertFinancialYear(\financialYear\FinancialYear::ACCOUNTING, 2034);
+
+		// Hors Lib : le cas veut un nom propre à un exercice, que l'écran du plan permet de donner compte par compte
+		\account\Account::model()->whereClass('LIKE', '445%')->update(['description' => 'Nom d\'un autre exercice']);
+		\account\Account::model()->whereFinancialYear($eFinancialYear)->whereClass('LIKE', '445%')->update(['description' => 'Nom de l\'exercice déclaré']);
+
+		$eDeclaration = $this->insertDeclaration($eFinancialYear, '2033-04-01', '2033-06-30');
+		$this->insertSale($eFinancialYear, '2033-05-10');
+
+		$eDeclaration['data'] = VatLib::getVatDataDeclaration($this->eStructure, $eFinancialYear, VatLib::getSearchForPeriod('2033-04-01', '2033-06-30'), precision: 2, eDeclaration: $eDeclaration);
+
+		// Hors Lib : les cases que le dépôt aurait enregistrées sont celles que le calcul vient de rendre
+		Declaration::model()->select(['data'])->update($eDeclaration);
+
+		$eDeclaration = Declaration::model()->select(Declaration::getSelection())->whereId($eDeclaration['id'])->get();
+
+		$descriptions = [];
+
+		foreach(VatLib::generateOperationsFromDeclaration($this->eStructure, $eDeclaration)['cOperation'] as $eOperation) {
+			if(str_starts_with($eOperation['account']['class'], '445')) {
+				$descriptions[] = $eOperation['account']['description'];
+			}
+		}
+
+		$this->assertTrue(count($descriptions) >= 2, 'contrôle du décor : la liquidation passe par la TVA collectée et la TVA à payer');
+		$this->assertEquals(['Nom de l\'exercice déclaré'], array_values(array_unique($descriptions)), 'chaque compte porte le nom de l\'exercice déclaré');
 
 	}
 
@@ -702,9 +754,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testACaughtUpSaleIsCountedUnderItsOrigin(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 			$this->setClock('2033-10-15 10:00:00');
@@ -801,9 +853,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testARefundObtainedLeavesEarlierSalesToARectification(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			// Le remboursement se demande par le formulaire d'Ouvretaferme (refundAt) ou par le site des impôts : le § 240
 			// tient au remboursement obtenu, pas au chemin de la demande
@@ -864,9 +916,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testARefundRequestedOnTheDeclarationAloneIsMarkedReceived(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			foreach([
 				'demandé sur la déclaration seule' => [2224, NULL, TRUE],
@@ -907,9 +959,9 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testACashReceiptsDeclarationFreezesOnceDeclared(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 			$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
 
 			$this->reset();
@@ -969,13 +1021,13 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	 */
 	public function testAPaymentIndicatedBeforeACorrectionSurvivesIt(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
 			if($accountingMode !== \financialYear\FinancialYear::CASH_RECEIPTS) {
 				return;
 			}
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 			$this->setClock('2033-07-20 10:00:00');
@@ -1011,14 +1063,227 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 	}
 
 	/**
+	 * Le paiement relit la déclaration sous verrou : un second envoi ne paie pas deux fois, et un envoi arrivé après une
+	 * réouverture, au livre des recettes, ne remet pas à payé une déclaration redevenue brouillon.
+	 */
+	public function testAPaymentFromAStalePageIsRefused(): void {
+
+		$this->eachAccountingMode(function(string $accountingMode) {
+
+			$label = $accountingMode;
+			$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
+
+			$this->reset();
+			$this->setClock('2033-07-20 10:00:00');
+
+			$eFinancialYear = $this->insertFinancialYear($accountingMode);
+			$eDeclaration = $this->insertDeclaration($eFinancialYear, '2033-04-01', '2033-06-30');
+
+			DeclarationLib::declare($eDeclaration);
+
+			if($isCashReceipts) {
+
+				$eDeclarationPage = DeclarationLib::getByDates('2033-04-01', '2033-06-30');
+				$this->assertTrue($eDeclarationPage->acceptPay(), $label.' : contrôle du décor, la page propose de la payer');
+
+				DeclarationLib::reopen(DeclarationLib::getByDates('2033-04-01', '2033-06-30'));
+
+				$fw = new \FailWatch();
+				DeclarationLib::pay($eDeclarationPage);
+
+				$eDeclarationReopened = DeclarationLib::getByDates('2033-04-01', '2033-06-30');
+
+				$this->assertTrue($fw->has('Declaration::status.changed'), $label.' : le paiement arrivé après la réouverture est refusé');
+				$this->assertEquals([Declaration::DRAFT, NULL], [$eDeclarationReopened['status'], $eDeclarationReopened['paidAt']], $label.' : la déclaration reste en brouillon, sans paiement');
+				$this->assertEquals([DeclarationHistory::REOPEN, DeclarationHistory::DECLARE], $this->history($eDeclaration), $label.' : et l\'historique n\'en porte aucun');
+
+				DeclarationLib::declare($eDeclarationReopened);
+
+			} else {
+				DeclarationLib::account(DeclarationLib::getByDates('2033-04-01', '2033-06-30'));
+			}
+
+			$history = $this->history($eDeclaration);
+
+			$eDeclarationFirst = DeclarationLib::getByDates('2033-04-01', '2033-06-30');
+			$eDeclarationSecond = DeclarationLib::getByDates('2033-04-01', '2033-06-30');
+			$this->assertTrue($eDeclarationSecond->acceptPay(), $label.' : contrôle du décor, les deux pages proposent de la payer');
+
+			$fw = new \FailWatch();
+			DeclarationLib::pay($eDeclarationFirst);
+
+			$eDeclarationPaid = DeclarationLib::getByDates('2033-04-01', '2033-06-30');
+
+			$this->assertTrue($fw->ok(), $label.' : le premier paiement est accepté');
+			$this->assertEquals(Declaration::PAID, $eDeclarationPaid['status'], $label.' : la déclaration est payée');
+			$this->assertTrue($eDeclarationPaid->isPaid(), $label.' : avec sa date');
+
+			$this->setClock('2033-07-21 10:00:00');
+
+			$fw = new \FailWatch();
+			DeclarationLib::pay($eDeclarationSecond);
+
+			$this->assertTrue($fw->has('Declaration::status.alreadyPaid'), $label.' : le second paiement est refusé');
+			$this->assertEquals($eDeclarationPaid['paidAt'], DeclarationLib::getByDates('2033-04-01', '2033-06-30')['paidAt'], $label.' : la date du premier reste');
+			$this->assertEquals([DeclarationHistory::PAY, ...$history], $this->history($eDeclaration), $label.' : et l\'historique ne porte qu\'un paiement');
+
+		});
+
+	}
+
+	/**
+	 * Une déclaration réinitialisée entre la lecture de la requête et son verrou n'existe plus quand le geste la relit : il se
+	 * refuse comme un changement survenu depuis, sans avertissement au journal, sans rien d'écrit, et la transaction de
+	 * l'appelant reste à l'étage où il l'a laissée. Réinitialisée avant la requête, la page ne trouve plus la déclaration.
+	 *
+	 * La comptabilisation qui écrit la liquidation a son cas à part : elle veut une déclaration déposée et lève son refus.
+	 */
+	public function testEveryGestureOnAResetDeclarationIsRefused(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			// Une structure sans TVA n'a pas de déclaration
+			if($hasVat === FALSE) {
+				return;
+			}
+
+			$this->reset();
+			$this->setClock('2033-07-20 10:00:00');
+
+			$eFinancialYear = $this->insertFinancialYear($accountingMode);
+			$refundMaximumField = new Declaration(['cerfa' => Declaration::CA3, 'cerfaYear' => 2033, 'from' => '2033-04-01', 'to' => '2033-06-30'])->getCerfaClass()::REFUND_MAXIMUM_FIELD;
+
+			$gestures = [
+				'le dépôt' => fn(Declaration $e) => DeclarationLib::declare($e),
+				'la comptabilisation' => fn(Declaration $e) => DeclarationLib::account($e),
+				'le paiement' => fn(Declaration $e) => DeclarationLib::pay($e),
+				'la réouverture' => fn(Declaration $e) => DeclarationLib::reopen($e),
+				'la réinitialisation' => fn(Declaration $e) => DeclarationLib::reset($e),
+				'la demande de remboursement' => fn(Declaration $e) => DeclarationLib::updateRefund($e->merge(['refundMethod' => Declaration::IMPUTATION, 'refundAmount' => 500]), ['refundMethod', 'refundAmount']),
+				'l\'enregistrement' => fn(Declaration $e) => DeclarationLib::saveCerfa($this->eStructure, $eFinancialYear, $e['from'], $e['to'], ['0010' => 0], $e['to'], eDeclarationExisting: $e),
+				'les montants gardés' => fn(Declaration $e) => DeclarationLib::keepAmounts($this->eStructure, $e, ['fields' => [], 'invoicings' => []]),
+			];
+
+			foreach($gestures as $name => $gesture) {
+
+				$label = $accountingMode.', '.$name;
+
+				// Un crédit à rembourser, sans quoi la page refuserait la demande avant le geste
+				$this->insertDeclaration($eFinancialYear, '2033-04-01', '2033-06-30', ['data' => ['0010' => 0, $refundMaximumField => 500]]);
+
+				$eDeclarationPage = DeclarationLib::getByDates('2033-04-01', '2033-06-30');
+
+				$this->assertTrue($eDeclarationPage->acceptRefund(), $label.' : contrôle du décor, la page accepte une demande de remboursement');
+
+				DeclarationLib::reset(DeclarationLib::getByDates('2033-04-01', '2033-06-30'));
+
+				$this->assertTrue($eDeclarationPage->exists() and DeclarationLib::getByDates('2033-04-01', '2033-06-30')->empty(), $label.' : contrôle du décor, la page tient une déclaration effacée depuis');
+
+				$warnings = [];
+				set_error_handler(function(int $errno, string $message) use(&$warnings) {
+					$warnings[] = $message;
+					return TRUE;
+				});
+
+				$stack = $this->getStacks();
+				$fw = new \FailWatch();
+
+				try {
+					$gesture($eDeclarationPage);
+				} finally {
+					restore_error_handler();
+				}
+
+				$this->assertEquals($stack, $this->getStacks(), $label.' : la transaction de l\'appelant n\'a pas bougé');
+
+				$this->assertTrue($fw->has('Declaration::status.changed'), $label.' : le refus dit que la déclaration a changé');
+				$this->assertEquals([], $warnings, $label.' : sans avertissement');
+				$this->assertEquals([0, 0], [Declaration::model()->count(), DeclarationHistory::model()->count()], $label.' : rien n\'est écrit');
+
+			}
+
+		});
+
+	}
+
+	/**
+	 * Les écritures de liquidation d'une déclaration déposée, réenregistrée en brouillon puis réinitialisée entre la lecture
+	 * de la requête et son verrou : le geste se refuse par la même phrase, et n'écrit ni pièce ni déclaration.
+	 */
+	public function testTheLiquidationOfAResetDeclarationIsRefused(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			// Une structure sans TVA n'a pas de déclaration
+			if($hasVat === FALSE) {
+				return;
+			}
+
+			$label = $accountingMode;
+
+			$this->reset();
+			$this->setClock('2033-07-20 10:00:00');
+
+			$eFinancialYear = $this->insertFinancialYear($accountingMode);
+
+			DeclarationLib::declare($this->insertDeclaration($eFinancialYear, '2033-04-01', '2033-06-30'));
+
+			$eDeclarationPage = DeclarationLib::getByDates('2033-04-01', '2033-06-30');
+
+			// Le livre des recettes ne passe pas de liquidation : la page ne propose pas ce geste
+			if($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS) {
+				$this->assertFalse($eDeclarationPage->acceptAccount(), $label.' : aucune liquidation au livre des recettes');
+				return;
+			}
+
+			$this->assertTrue($eDeclarationPage->acceptAccount(), $label.' : contrôle du décor, la page propose d\'écrire la liquidation');
+
+			// Hors du livre des recettes, une déclaration déposée ne redevient un brouillon qu'en étant réenregistrée
+			DeclarationLib::saveCerfa($this->eStructure, $eFinancialYear, '2033-04-01', '2033-06-30', ['0010' => 0], '2033-06-30', eDeclarationExisting: DeclarationLib::getByDates('2033-04-01', '2033-06-30'));
+			DeclarationLib::reset(DeclarationLib::getByDates('2033-04-01', '2033-06-30'));
+
+			$this->assertTrue(DeclarationLib::getByDates('2033-04-01', '2033-06-30')->empty(), $label.' : contrôle du décor, la déclaration est effacée depuis');
+
+			$warnings = [];
+			set_error_handler(function(int $errno, string $message) use(&$warnings) {
+				$warnings[] = $message;
+				return TRUE;
+			});
+
+			$stack = $this->getStacks();
+			$refused = FALSE;
+
+			try {
+				VatLib::createOperations($this->eStructure, $eDeclarationPage, $eFinancialYear);
+			} catch(\FailAction $thrown) {
+				$refused = $thrown->getFailWatch()->has('Declaration::status.changed');
+			} finally {
+				restore_error_handler();
+			}
+
+			$this->assertTrue($refused, $label.' : le refus dit que la déclaration a changé');
+			$this->assertEquals([], $warnings, $label.' : sans avertissement');
+			$this->assertEquals($stack, $this->getStacks(), $label.' : la transaction de l\'appelant n\'a pas bougé');
+			$this->assertEquals([0, 0], [Declaration::model()->count(), \journal\Operation::model()->whereFinancialYear($eFinancialYear)->count()], $label.' : rien n\'est écrit');
+
+		});
+
+	}
+
+	/** L'étage des transactions ouvertes sur chaque serveur. */
+	private function getStacks(): array {
+		return array_column(\ModuleModel::getTransactionStates(), 'stack');
+	}
+
+	/**
 	 * Un envoi accepté dépose la déclaration sans utilisateur connecté (R-41) : l'historique prend la date du dépôt qui fait
 	 * foi et celui qui a validé l'envoi, pas l'heure de la relève. Supprimée, la déclaration emporte son historique.
 	 */
 	public function testADepositByTheEdiIsDatedByItsDeposit(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+			$label = $accountingMode;
 
 			$this->reset();
 			$this->setClock('2033-07-20 10:00:00');
@@ -1372,13 +1637,13 @@ class DeclarationAttachmentTest extends \account\AccountingTest {
 
 	}
 
-	/** Ce que les écrans lisent d'une écriture figée : la raison, le cadenas et la période de la déclaration. */
+	/** Ce que les écrans lisent d'une écriture figée : la raison et le cadenas, puis la déclaration qui la fige. */
 	private function lock(\journal\Operation $eOperation): array {
 
 		return [
 			$eOperation->getWriteRefusal(),
 			$eOperation->isLocked(),
-			$eOperation['vatDeclaration']->empty() ? NULL : [$eOperation['vatDeclaration']['from'], $eOperation['vatDeclaration']['to']],
+			$eOperation['vatDeclaration']->empty() ? NULL : $eOperation['vatDeclaration']['id'],
 		];
 
 	}

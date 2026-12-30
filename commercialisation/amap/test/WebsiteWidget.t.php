@@ -17,12 +17,24 @@ namespace amap;
  *    fermé ; ce qu'engage l'adhésion se lit sur les réglages d'aujourd'hui, les permanences se
  *    taisant quand aucun poste n'est déclaré ; sur une AMAP fermée, le bloc reste, sans bouton ;
  * 7. les producteurs sont rangés par nom, et la photo déposée par le bureau comme la mention bio ne
- *    paraissent que pour le producteur qui les porte.
+ *    paraissent que pour le producteur qui les porte ;
+ * 8. la page « Adhérer » d'un site créé avant l'ouverture du formulaire arrive en ligne avec lui, dans
+ *    le menu aussi, et le quitte avec lui ; une page que le bureau a écrite reste, une autre
+ *    fonctionnalité ou le même état envoyé d'un second onglet ne touche à aucune page, et le message ne
+ *    nomme une page que si le site se voit, chacune quand il y en a plusieurs.
  *
  * Le décor vient de `amap\DistributionFixtureTest` : il sème les structures et sait poser une saison
  * par le chemin du produit.
  */
 class WebsiteWidgetTest extends DistributionFixtureTest {
+
+	public function setUp(): void {
+
+		parent::setUp();
+
+		self::lockDecor();
+
+	}
 
 	public function testStructureCarriesType(): void {
 
@@ -520,6 +532,212 @@ class WebsiteWidgetTest extends DistributionFixtureTest {
 		$open = new WidgetUi()->getMembershipPanel($eWebsite['structure'], WidgetLib::hasMembership($eWebsite), WidgetLib::getMembership($eWebsite))->body;
 
 		$this->assertTrue(str_contains($open, '@membership'), 'ouvert, il donne le code');
+
+	}
+
+	/** Le défaut corrigé : le site créé avant l'ouverture du formulaire gardait sa page « Adhérer » hors ligne, sans que rien le dise. */
+	public function testTheFormBringsItsPageOnline(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eWebsite, $eWebpage] = $this->websiteWithMembership();
+
+		$this->assertEquals([\website\Webpage::INACTIVE, \website\Menu::INACTIVE], $this->getOnline($eWebpage), 'le site créé formulaire fermé garde la page hors ligne');
+
+		$eWebpageOffline = $this->webpage($eWebsite, 'zztest-brouillon', '<main><p>zzPage en cours</p></main>');
+		$eWebpageOffline['status'] = \website\Webpage::INACTIVE;
+		\website\WebpageLib::update($eWebpageOffline, ['status']);
+
+		[$fqn, $message] = $this->toggle('form', '1');
+
+		$this->assertEquals('Configuration::formOnline', $fqn, 'allumer le formulaire annonce la page');
+		$this->assertTrue(str_contains($message, '« '.encode($eWebpage['title']).' »'), 'par son titre');
+		$this->assertEquals([\website\Webpage::ACTIVE, \website\Menu::ACTIVE], $this->getOnline($eWebpage), 'la page est en ligne, et le menu du site y mène');
+		$this->assertEquals(\website\Webpage::INACTIVE, \website\Webpage::model()->whereId($eWebpageOffline)->getValue('status'), 'une page hors ligne sans bouton d\'adhésion y reste');
+
+		[$fqn, $message] = $this->toggle('form', '0');
+
+		$this->assertEquals('Configuration::formOffline', $fqn, 'éteindre le formulaire l\'annonce aussi');
+		$this->assertTrue(str_contains($message, '« '.encode($eWebpage['title']).' »'), 'par le même titre');
+		$this->assertEquals([\website\Webpage::INACTIVE, \website\Menu::INACTIVE], $this->getOnline($eWebpage), 'et la page quitte le site et son menu');
+
+	}
+
+	public function testAPageWrittenByTheBureauStaysOnline(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eWebsite, $eWebpage] = $this->websiteWithMembership();
+
+		$eWebpage['content'] = '<main><p>zzNos paniers du jeudi</p><p>@membership</p></main>';
+		\website\WebpageLib::update($eWebpage, ['content']); // Sans build(), que le seul contenu ne demande pas
+
+		$eWebpageWithout = $this->webpage($eWebsite, 'zztest-presentation', '<main><p>zzQui sommes-nous</p></main>');
+
+		$this->toggle('form', '1');
+
+		$this->assertEquals([\website\Webpage::ACTIVE, \website\Menu::ACTIVE], $this->getOnline($eWebpage), 'une page réécrite qui porte le bouton arrive en ligne avec le formulaire');
+
+		[$fqn] = $this->toggle('form', '0');
+
+		$this->assertEquals('Configuration::featureDisabled', $fqn, 'à l\'extinction, le message ne nomme aucune page');
+		$this->assertEquals([\website\Webpage::ACTIVE, \website\Menu::ACTIVE], $this->getOnline($eWebpage), 'parce que la page que le bureau a écrite reste en ligne');
+		$this->assertEquals(\website\Webpage::ACTIVE, \website\Webpage::model()->whereId($eWebpageWithout)->getValue('status'), 'comme celle qui n\'a jamais porté le bouton');
+
+	}
+
+	/** Le bureau a mis sa page « Adhérer » hors ligne formulaire ouvert : allumer autre chose ne la remet pas en ligne. */
+	public function testAnotherFeatureLeavesThePageAlone(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eWebpage] = $this->websiteWithMembership();
+
+		$this->toggle('form', '1');
+
+		$eWebpage['status'] = \website\Webpage::INACTIVE;
+		\website\WebpageLib::update($eWebpage, ['status']);
+
+		$this->toggle('duties', '0');
+
+		[$fqn] = $this->toggle('duties', '1');
+
+		$this->assertEquals('Configuration::featureEnabled', $fqn, 'les permanences allumées ne disent rien du site');
+		$this->assertEquals([\website\Webpage::INACTIVE, \website\Menu::INACTIVE], $this->getOnline($eWebpage), 'et la page reste où le bureau l\'a mise');
+
+	}
+
+	/** Un second onglet, resté sur l'ancien état, envoie celui que le formulaire a déjà. */
+	public function testTheSameStateLeavesThePageAlone(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eWebpage] = $this->websiteWithMembership();
+
+		$this->toggle('form', '1');
+
+		$eWebpage['status'] = \website\Webpage::INACTIVE;
+		\website\WebpageLib::update($eWebpage, ['status']);
+
+		[$fqn] = $this->toggle('form', '1');
+
+		$this->assertEquals('Configuration::featureEnabled', $fqn, 'le formulaire déjà allumé annonce une page');
+		$this->assertEquals([\website\Webpage::INACTIVE, \website\Menu::INACTIVE], $this->getOnline($eWebpage), 'la page que le bureau a mise hors ligne revient');
+
+		$this->toggle('form', '0');
+
+		$eWebpage['status'] = \website\Webpage::ACTIVE;
+		\website\WebpageLib::update($eWebpage, ['status']);
+
+		[$fqn] = $this->toggle('form', '0');
+
+		$this->assertEquals('Configuration::featureDisabled', $fqn, 'le formulaire déjà éteint annonce une page');
+		$this->assertEquals([\website\Webpage::ACTIVE, \website\Menu::ACTIVE], $this->getOnline($eWebpage), 'la page que le bureau a mise en ligne disparait');
+
+	}
+
+	public function testEveryPageBroughtOnlineIsNamed(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eWebsite, $eWebpage] = $this->websiteWithMembership();
+
+		$eWebpageOther = $this->webpage($eWebsite, 'zztest-rejoindre', '<main><p>@membership</p></main>');
+		$eWebpageOther['status'] = \website\Webpage::INACTIVE;
+		\website\WebpageLib::update($eWebpageOther, ['status']);
+
+		[$fqn, $message] = $this->toggle('form', '1');
+
+		$this->assertEquals('Configuration::formOnline', $fqn, 'témoin : le message ne parle pas des pages');
+		$this->assertEquals([\website\Webpage::ACTIVE, \website\Webpage::ACTIVE], [$this->getOnline($eWebpage)[0], $this->getOnline($eWebpageOther)[0]], 'une des deux pages reste hors ligne');
+		$this->assertTrue(str_contains($message, encode($eWebpage['title'])) and str_contains($message, encode($eWebpageOther['title'])), 'le message ne nomme pas les deux pages');
+
+	}
+
+	/** Un site hors ligne : la page est prête pour le jour où il ouvrira, et le message ne dit pas qu'un visiteur la voit. */
+	public function testAnOfflineWebsiteIsNotAnnounced(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eWebsite, $eWebpage] = $this->websiteWithMembership();
+
+		$eWebsite['eWebsiteDomain']['status'] = \reference\WebsiteDomain::INACTIVE;
+		\reference\WebsiteDomain::model()->select('status')->update($eWebsite['eWebsiteDomain']);
+
+		[$fqn] = $this->toggle('form', '1');
+
+		$this->assertEquals('Configuration::featureEnabled', $fqn, 'le message ne parle pas d\'une page que personne ne voit');
+		$this->assertEquals([\website\Webpage::ACTIVE, \website\Menu::ACTIVE], $this->getOnline($eWebpage), 'et la page attend l\'ouverture du site');
+
+	}
+
+	/**
+	 * Un site neuf créé formulaire fermé, et sa page « Adhérer ». Celui que la structure du décor
+	 * porterait déjà est écarté : ses pages dépendraient de ce qu'une recette y a laissé.
+	 *
+	 * @return array{0: \website\Website, 1: \website\Webpage}
+	 */
+	private function websiteWithMembership(): array {
+
+		$this->connect(self::USER);
+
+		$eStructureAmap = $this->getStructure($this->amap);
+		$eWebsite = \website\WebsiteLib::getByStructure($eStructureAmap);
+
+		if($eWebsite->notEmpty()) {
+			\website\WebsiteLib::delete($eWebsite);
+		}
+
+		$this->form($eStructureAmap, FALSE);
+
+		$eWebsite = $this->website($eStructureAmap);
+
+		$eWebpage = \website\WebpageLib::getByWebsite($eWebsite)->find(fn(\website\Webpage $eWebpage) => $eWebpage['template']['fqn'] === 'membership', limit: 1);
+
+		return [$eWebsite, $eWebpage];
+
+	}
+
+	/** La page et son entrée de menu, relues en base. */
+	private function getOnline(\website\Webpage $eWebpage): array {
+		return [
+			\website\Webpage::model()->whereId($eWebpage)->getValue('status'),
+			\website\Menu::model()->whereWebpage($eWebpage)->getValue('status')
+		];
+	}
+
+	/**
+	 * L'interrupteur joué par sa page, et le message que sa vue rend.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	private function toggle(string $feature, string $value): array {
+
+		$this->forgetSeed();
+
+		$action = $this->executePageAction('amap/configuration:doUpdateFeatures', ['amap' => $this->amap, 'feature' => $feature, 'value' => $value]);
+
+		$template = new \AjaxTemplate();
+		$template->setData(new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action));
+
+		$view = $this->getView('amap/configuration', 'doUpdateFeatures');
+		new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $template->getData(), $template);
+
+		$messages = array_filter($template->formatInstructions(), fn(array $instruction) => $instruction[0] === 'js' and $instruction[1][0][0] === 'success');
+
+		return [$template->getData()->fqn, json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
 
 	}
 

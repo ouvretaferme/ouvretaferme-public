@@ -11,7 +11,8 @@ namespace quotation;
  * 4. une zone muette sur un circuit tait toutes les cotations du réseau sur ce circuit ;
  * 5. une zone que le gel de la collecte ne porte pas rend le réseau ;
  * 6. le tableur met les zones côte à côte, un bloc de colonnes par zone qui publie sur le circuit,
- *    les extrêmes sur le seul bloc du réseau.
+ *    les extrêmes sur le seul bloc du réseau ;
+ * 7. choisir une zone ou un circuit garde la place dans la page (glaçon des relevés du 23/12).
  *
  * Décor : `CommunityDecorTest`. Les prix et les effectifs sont écrits par les Lib du gel
  * (`CollectPriceLib::freezeCollect()`, `CollectAreaLib::freezeCollect()`), sur deux cotations de
@@ -146,6 +147,37 @@ class CollectZoneTest extends CommunityDecorTest {
 		$eCollectPro = $this->readResults($eCollect, ['type' => Reference::PRO]);
 
 		$this->assertEquals([6, 2, 1], array_column($eCollectPro['zones'], 'respondents'), 'et ceux de la vente en magasin quand elle est lue, même pour une zone qui n\'y publie rien');
+
+	}
+
+	/**
+	 * 7. Les prix sont sous les réglages de la collecte : sans la place gardée, comparer deux zones redescend la page à
+	 * chaque choix.
+	 */
+	public function testChoosingAZoneOrACircuitKeepsThePlace(): void {
+
+		$eCollect = $this->start();
+
+		if($eCollect->empty()) {
+			return;
+		}
+
+		$html = new CollectUi()->getPrices($this->eStructureNetwork, \structure\CommunityLib::getByStructure($this->eStructureNetwork), $this->readResults($eCollect));
+
+		$document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$html.'</body></html>', LIBXML_NOERROR);
+
+		$choices = [];
+
+		foreach($document->querySelectorAll('a[href^="'.CollectUi::url($this->eStructureNetwork, $eCollect).'?"]') as $node) {
+			$choices[$node->getAttribute('href')][] = $node->hasAttribute('data-ajax-keep-scroll');
+		}
+
+		// L'adresse du réseau en vente directe est à la fois celle de sa zone et celle de son circuit
+		$this->assertEquals(5, array_sum(array_map(count(...), $choices)), 'trois zones et deux circuits');
+
+		foreach($choices as $url => $keeps) {
+			$this->assertFalse(in_array(FALSE, $keeps, TRUE), 'le choix garde la place dans la page : '.$url);
+		}
 
 	}
 

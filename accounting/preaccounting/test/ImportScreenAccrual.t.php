@@ -86,7 +86,7 @@ class ImportScreenAccrualTest extends FecFixtureTest {
 
 	/**
 	 * Des règlements du même mois qui attendent des factures de deux mois différents : la synthèse
-	 * nomme les deux mois, dans l'ordre, pour la phrase de la carte (E6).
+	 * nomme les deux mois, dans l'ordre, pour la phrase du mois (E6).
 	 */
 	public function testWaitingPaymentsNameTheirDocumentMonths(): void {
 

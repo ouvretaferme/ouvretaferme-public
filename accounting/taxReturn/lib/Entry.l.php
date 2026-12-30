@@ -385,14 +385,21 @@ class EntryLib extends EntryCrud {
 
 	public static function reset(\financialYear\FinancialYear $eFinancialYear, string $code, ?string $key = NULL, Associate $eAssociate = new Associate()): void {
 
-		$eEntry = self::getExisting($eFinancialYear, $code, $key, $eAssociate);
+		Entry::model()->beginTransaction();
 
-		if($eEntry->notEmpty()) {
-			self::delete($eEntry);
-		}
+			DepositLib::lockDraft($eFinancialYear);
+
+			foreach(self::getExisting($eFinancialYear, $code, $key, $eAssociate) as $eEntry) {
+				parent::delete($eEntry);
+			}
+
+		Entry::model()->commit();
 
 	}
 
+	/**
+	 * Les parts d'un associé qui s'efface, dans la transaction de AssociateLib::delete(), qui tient le verrou.
+	 */
 	public static function deleteByAssociate(Associate $eAssociate): void {
 
 		$cEntry = Entry::model()
@@ -402,45 +409,96 @@ class EntryLib extends EntryCrud {
 			->getCollection();
 
 		foreach($cEntry as $eEntry) {
-			self::delete($eEntry);
+			parent::delete($eEntry);
 		}
 
 	}
 
 	public static function create(Entry $e): void {
 
+		$e->expects(['financialYear']);
+
 		$e['key'] = NULL;
 		$e['computed'] = NULL;
 
-		parent::create($e);
+		Entry::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::create($e);
+
+		Entry::model()->commit();
 
 	}
 
 	public static function update(Entry $e, array $properties): void {
 
+		$e->expects(['financialYear']);
+
 		$e['updatedAt'] = new \Sql('NOW()');
 		$e['updatedBy'] = \user\ConnectionLib::getOnline();
 
-		parent::update($e, array_merge($properties, ['updatedAt', 'updatedBy']));
+		Entry::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::update($e, array_merge($properties, ['updatedAt', 'updatedBy']));
+
+		Entry::model()->commit();
 
 	}
 
+	public static function delete(Entry $e): void {
+
+		$e->expects(['financialYear']);
+
+		Entry::model()->beginTransaction();
+
+			DepositLib::lockDraft($e['financialYear']);
+
+			parent::delete($e);
+
+		Entry::model()->commit();
+
+	}
+
+	/**
+	 * Deux envois simultanés de la même case liraient tous deux qu'elle n'a pas de ligne et en créeraient chacun une :
+	 * le verrou sur l'exercice les met en file.
+	 */
 	private static function save(Entry $e): void {
 
-		$eEntryExisting = self::getExisting($e['financialYear'], $e['code'], $e['key'], $e['associate']);
+		Entry::model()->beginTransaction();
 
-		if($eEntryExisting->empty()) {
-			parent::create($e);
-		} else {
-			$e['id'] = $eEntryExisting['id'];
-			self::update($e, ['value', 'workforce', 'text', 'computed', 'computedText']);
-		}
+			DepositLib::lockDraft($e['financialYear']);
+
+			$cEntryExisting = self::getExisting($e['financialYear'], $e['code'], $e['key'], $e['associate']);
+
+			if($cEntryExisting->empty()) {
+				parent::create($e);
+			} else {
+
+				$e['id'] = $cEntryExisting->last()['id'];
+				self::update($e, ['value', 'workforce', 'text', 'computed', 'computedText']);
+
+				foreach($cEntryExisting as $eEntryExisting) {
+
+					if($eEntryExisting->is($e) === FALSE) {
+						parent::delete($eEntryExisting);
+					}
+
+				}
+
+			}
+
+		Entry::model()->commit();
 
 	}
 
 	// Une ligne libre porte un libellé et jamais de clé, une part d'associé porte son associé : ni l'une ni
-	// l'autre ne remplace une case ou une ligne pré-calculée
-	private static function getExisting(\financialYear\FinancialYear $eFinancialYear, string $code, ?string $key, Associate $eAssociate): Entry {
+	// l'autre ne remplace une case ou une ligne pré-calculée. Rien en base n'interdit deux lignes pour la même saisie,
+	// `key`, `associate` et `label` pouvant être NULL : toutes sont rendues, la dernière étant celle qui s'affiche
+	private static function getExisting(\financialYear\FinancialYear $eFinancialYear, string $code, ?string $key, Associate $eAssociate): \Collection {
 
 		return Entry::model()
 			->select(['id'])
@@ -449,7 +507,8 @@ class EntryLib extends EntryCrud {
 			->whereKey($key)
 			->whereAssociate($eAssociate->empty() ? NULL : $eAssociate)
 			->whereLabel(NULL)
-			->get();
+			->sort(['id' => SORT_ASC])
+			->getCollection();
 
 	}
 

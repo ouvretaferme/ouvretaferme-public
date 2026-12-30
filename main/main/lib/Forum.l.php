@@ -74,6 +74,20 @@ class ForumLib {
 	}
 
 	/**
+	 * L'adresse d'un salon où le compte connecté peut écrire, pour un écran qui l'y invite. `NULL` quand la communauté
+	 * lui est fermée, que le salon n'existe pas ou qu'il n'y écrit pas : l'écran se tait alors.
+	 */
+	public static function getPublishUrl(string $fqn): ?string {
+
+		if(self::isOpen(\user\ConnectionLib::getOnline()) === FALSE) {
+			return NULL;
+		}
+
+		return self::notify('getForumPublishUrl', $fqn)[0];
+
+	}
+
+	/**
 	 * Les contrôles que la communauté pose autour de ses fichiers de test (`\dev\TestLib::addFileCheck()`), en
 	 * `[packages, closure]` : aucun sans elle.
 	 */

@@ -17,7 +17,8 @@ namespace amap;
  * 5. l'accueil du bureau est le tableau de bord, sans renvoi vers une autre page ;
  * 6. l'étape des distributions est faite dès qu'une date existe, annulée ou passée comprise : elle
  *    ne se rouvre pas quand la dernière est passée, et l'écran des distributions compte comme le
- *    tableau de bord.
+ *    tableau de bord. Elle n'annonce que les distributions tenues à venir ;
+ * 7. l'affiche de bienvenue paraît au-dessus du bloc tant que l'AMAP n'a aucun point de retrait.
  *
  * Les autres combinaisons d'étapes se tiennent à `StartLib::isDone()`, que
  * `StartTest` éprouve sur des tableaux. Le quatrième cas se monte en vrai, parce que c'est
@@ -77,6 +78,12 @@ class DashboardStartTest extends DistributionFixtureTest {
 
 		$this->assertEquals('amap-start', $blocks[0], 'la mise en route est le premier bloc de la bande AMAP');
 		$this->assertEquals(\dashboard\DashboardSetting::WIDE, \dashboard\DashboardLib::getBlocks()['amap-start']['shape'], 'sur tout le rang, avant la grille');
+
+		// La réponse de « Plus tard » retire le rang large de la bande avec la mise en route (`dashboard.v.php`,
+		// `doPostponeStart`) : un second bloc large de la bande partirait avec elle.
+		$blocksWide = array_keys(array_filter(\dashboard\DashboardLib::getBlocks(), fn(array $declaration) => ($declaration['section'] === 'amap' and $declaration['shape'] === \dashboard\DashboardSetting::WIDE)));
+
+		$this->assertEquals(['amap-start'], $blocksWide, 'un autre bloc partage le rang large de la bande AMAP');
 
 	}
 
@@ -224,7 +231,13 @@ class DashboardStartTest extends DistributionFixtureTest {
 		$counts = StartLib::getCounts($eStructure, ConfigurationLib::readByStructure($eStructure));
 
 		$this->assertEquals(8, $counts['distributions'], 'l\'étape ne compte pas la distribution annulée');
+		$this->assertEquals(7, $counts['distributionsUpcoming'], 'l\'étape annonce à venir la distribution annulée');
 		$this->assertTrue(StartLib::getDone($counts)['distributions'], 'des dates posées ne font pas l\'étape');
+
+		// Le jour de la quatrième date : elle est encore à venir, les deux tenues avant elle ne le sont plus.
+		$this->setClock($cDistribution->slice(3, 1)->first()['shopDate']['deliveryDate'].' 23:00:00');
+
+		$this->assertEquals(5, StartLib::getCounts($eStructure, ConfigurationLib::readByStructure($eStructure))['distributionsUpcoming'], 'l\'étape annonce à venir une distribution passée, ou oublie celle du jour');
 
 		// Toutes les dates passées : le lieu et les distributions restent faits.
 		$this->setClock('2026-12-01 10:00:00');
@@ -233,6 +246,7 @@ class DashboardStartTest extends DistributionFixtureTest {
 		$done = StartLib::getDone($counts);
 
 		$this->assertEquals(8, $counts['distributions'], 'l\'étape ne compte pas les distributions passées');
+		$this->assertEquals(0, $counts['distributionsUpcoming'], 'l\'étape annonce à venir des distributions toutes passées');
 		$this->assertEquals([TRUE, TRUE], [$done['place'], $done['distributions']], 'des dates toutes passées défont l\'étape des distributions, ou celle du lieu');
 
 	}
@@ -255,6 +269,113 @@ class DashboardStartTest extends DistributionFixtureTest {
 		$this->assertEquals(\structure\StructureUi::urlAmapDashboard($eStructure), $eStructure->getAmapUrl(), 'l\'accueil du bureau est le tableau de bord');
 		$this->assertDiffer(NULL, DashboardLib::load('amap-start', $eStructure), 'témoin : l\'AMAP neuve a sa mise en route à faire');
 		$this->assertEquals([\AmapAction::class, NULL], $this->executePage($dashboard, ['origin' => 'home'], 'GET'), 'sans saison, le tableau de bord ne renvoie nulle part');
+
+	}
+
+	/**
+	 * L'affiche de bienvenue tient tant que l'AMAP n'a aucun point de retrait, et la fermeture l'emporte avec la mise
+	 * en route.
+	 */
+	public function testTheWelcomeEndsWithTheFirstPoint(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$eStructure = $this->getStructure($this->amapBlank);
+
+		// En direct : `PointLib::delete()` garde la ligne au statut supprimé, et `build()` jugerait un lieu que
+		// le compte seul regarde ici. La fermeture, plus bas, comme dans `testAClosedAmapHasNoBlock()`.
+		\shop\Point::model()->whereStructure($eStructure)->delete();
+
+		$this->assertTrue($this->hasWelcome(), 'sans point de retrait, l\'affiche manque');
+		$this->assertTrue(str_contains(new StartUi()->getWelcome(), 'util-start-'), 'l\'affiche ne se rend pas');
+
+		$ePoint = new \shop\Point([
+			'structure' => $eStructure,
+			'type' => \shop\Point::PLACE,
+			'name' => 'zzTest bienvenue',
+			'description' => 'zzTest bienvenue',
+			'place' => 'zzTest',
+			'address' => '1 rue du Test'
+		]);
+
+		\shop\Point::model()->insert($ePoint);
+
+		$this->assertFalse($this->hasWelcome(), 'un point de retrait actif, l\'affiche reste');
+
+		\shop\Point::model()->whereStructure($eStructure)->delete();
+		\structure\Structure::model()->update($eStructure, ['status' => \structure\Structure::CLOSED]);
+
+		$this->assertFalse($this->hasWelcome(), 'une AMAP fermée invite à ajouter un point de retrait');
+
+	}
+
+	/** Le bandeau d'aide paraît et part avec la mise en route, et ne nomme le salon qu'au compte qui peut y écrire. */
+	public function testTheHelpLivesWithTheStart(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		// Sans réseau des tutoriels, le lien de l'aide mène à celle de la production : l'installation en sert une
+		$structureTutorialInitial = \learning\LearningSetting::$structureTutorial;
+		\learning\LearningSetting::$structureTutorial = \structure\FixtureLib::G7;
+
+		try {
+			$this->assertHelpWithTheStart();
+		} finally {
+			\learning\LearningSetting::$structureTutorial = $structureTutorialInitial;
+		}
+
+	}
+
+	private function assertHelpWithTheStart(): void {
+
+		$this->connect(self::USER);
+
+		$eStructure = $this->getStructure($this->amapBlank);
+
+		$read = fn(): \stdClass => new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction('ferme/'.$this->amapBlank.'/tableau-de-bord', [], 'GET'));
+
+		$this->assertTrue($read()->startHelp, 'une AMAP neuve n\'a pas le bandeau d\'aide');
+
+		$this->assertTrue(str_contains(new StartUi()->getHelp('/salon-des-retours'), 'href="/salon-des-retours" target="_blank"'), 'le salon des retours manque à qui peut y écrire');
+		$this->assertFalse(str_contains(new StartUi()->getHelp(NULL), 'salon'), 'le bandeau nomme un salon où le compte n\'écrit pas');
+
+		// Sous circuitscourts.fr, les deux liens emportent le compte : le passage ne prend qu'un chemin de www
+		$host = \Lime::getSessionHosts()[0] ?? NULL;
+
+		if($this->assertDecorPresent($host !== NULL, 'un hôte déclaré pour ce mode')) {
+
+			$serverName = $_SERVER['SERVER_NAME'] ?? NULL;
+			$_SERVER['SERVER_NAME'] = $host;
+
+			try {
+				$h = new StartUi()->getHelp(\Lime::getUrl().'/salon-des-retours');
+			} finally {
+				$_SERVER['SERVER_NAME'] = $serverName;
+			}
+
+			$this->assertEquals(2, substr_count($h, ' data-ajax-navigation="never"'), 'un lien suit la navigation ajax vers une autre origine');
+			$this->assertTrue(str_contains($h, 'href="/user/passage?target='.urlencode('/salon-des-retours').'"'), 'le lien du salon n\'emporte pas le compte');
+			$this->assertTrue(str_contains($h, 'href="/user/passage?target='.urlencode('/aide/amap').'"'), 'le lien de l\'aide n\'emporte pas le compte');
+
+		}
+
+		\structure\Structure::model()->update($eStructure, ['status' => \structure\Structure::CLOSED]);
+
+		$this->assertFalse($read()->startHelp, 'le bandeau reste sans la mise en route');
+
+	}
+
+	private function hasWelcome(): bool {
+
+		$action = $this->executePageAction('ferme/'.$this->amapBlank.'/tableau-de-bord', [], 'GET');
+
+		return new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->welcome;
 
 	}
 

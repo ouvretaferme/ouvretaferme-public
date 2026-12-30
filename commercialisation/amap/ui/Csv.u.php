@@ -114,7 +114,7 @@ class CsvUi {
 			],
 			'email' => [
 				s("E-mail"),
-				s("L'adresse e-mail de l'adhérent, celle qu'il utilisera pour se connecter à son compte si vous l'y invitez. Une adresse déjà connue de l'AMAP, ou répétée plus haut dans le fichier, fait ignorer la ligne."),
+				s("L'adresse e-mail de l'adhérent, celle qu'il utilisera pour se connecter à son compte si vous l'y invitez. Une ligne dont l'adresse est déjà connue de l'AMAP, ou répétée plus haut dans le fichier, est ignorée."),
 				s("agnes@exemple.fr")
 			],
 			'invite' => [
@@ -191,7 +191,7 @@ class CsvUi {
 			],
 			'membership_status' => [
 				s("État de l'adhésion"),
-				s("L'état de la dernière adhésion de l'adhérent, <example>Valide</example>, <example>En attente</example> ou <example>Expirée</example>, vide s'il n'a jamais adhéré", ['example' => '<span class="util-literal">']),
+				s("L'état de la dernière adhésion de l'adhérent, <example>Valide</example>, <example>À venir</example>, <example>Cotisation à régler</example> ou <example>Expirée</example>, vide s'il n'a jamais adhéré", ['example' => '<span class="util-literal">']),
 				s("Valide")
 			],
 			'membership_end' => [
@@ -281,12 +281,12 @@ class CsvUi {
 					$eMembership['startAt'],
 					$eMembership['endAt'],
 					$eMembership['sale']->empty() ? '' : \selling\SaleUi::p('paymentStatus')->values[$eMembership->getSalePaymentStatus()],
-					$eMembership['amount']
+					\util\TextUi::csvNumber($eMembership['amount'])
 				]));
 
 			}
 
-			array_push($line, $eCustomer['contracts'], $eCustomer['contractsAmount']);
+			array_push($line, $eCustomer['contracts'], \util\TextUi::csvNumber($eCustomer['contractsAmount']));
 
 			$export[] = $line;
 
@@ -297,16 +297,19 @@ class CsvUi {
 	}
 
 	/**
-	 * Les livraisons d'un mois, en-tête compris : une ligne par date, adhérent, contrat et produit. Le
-	 * produit reste vide pour une commande par date dont les cases ne sont pas lues.
+	 * Les livraisons d'un mois, en-tête compris : une ligne par date, adhérent, contrat et produit, la
+	 * quantité suivie de l'unité du produit. Le produit reste vide pour une commande par date dont les
+	 * cases ne sont pas lues.
 	 */
 	public function getExportDeliveries(\Collection $cDistribution): array {
 
-		$export = [[s("Date"), s("Nom"), s("Prénom"), s("Contrat"), s("Producteur"), s("Produit"), s("Quantité")]];
+		$export = [[s("Date"), s("Nom"), s("Prénom"), s("Contrat"), s("Producteur"), s("Produit"), s("Quantité"), s("Unité")]];
 
 		foreach($cDistribution as $eDistribution) {
 
 			foreach($eDistribution['cSubscription'] as $eSubscription) {
+
+				$eProduct = $eSubscription['product'];
 
 				$export[] = [
 					$eDistribution['shopDate']['deliveryDate'],
@@ -314,8 +317,9 @@ class CsvUi {
 					$eSubscription['customer']['firstName'],
 					$eSubscription['contract']['name'],
 					$eSubscription['contract']['producer']['producer']['name'],
-					$eSubscription['product']->empty() ? '' : $eSubscription['product']['name'],
-					$eSubscription['numberDistribution']
+					$eProduct->empty() ? '' : $eProduct['name'],
+					\util\TextUi::csvNumber($eSubscription['numberDistribution']),
+					($eProduct->empty() or $eProduct['unit']->empty()) ? '' : $eProduct['unit']['short']
 				];
 
 			}
@@ -328,8 +332,8 @@ class CsvUi {
 
 	/**
 	 * Le bilan d'une période (`BalanceLib::getByPeriod()`), en-tête compris : une ligne par contrat qui
-	 * livre sur la période. Un contrat qui en déborde porte son dû entier et la part de la période
-	 * (arbitrage C1 de G9-29). Les cagnottes n'y sont pas : leur solde est celui d'un producteur et
+	 * livre sur la période. Un contrat qui en déborde porte son dû entier et le montant de ses
+	 * distributions de la période. Les cagnottes n'y sont pas : leur solde est celui d'un producteur et
 	 * jamais d'un contrat.
 	 */
 	public function getExportPeriod(\Collection $cContract): array {
@@ -341,8 +345,8 @@ class CsvUi {
 				$eContract['name'],
 				$eContract['producer']['producer']['name'],
 				$eContract['subscriptions'],
-				$eContract['engaged'],
-				$eContract['engagedInPeriod']
+				\util\TextUi::csvNumber($eContract['engaged']),
+				\util\TextUi::csvNumber($eContract['engagedInPeriod'])
 			];
 		}
 
@@ -354,25 +358,38 @@ class CsvUi {
 	 * Le bilan d'un contrat archivé (`BalanceLib::getByContract()`), en-tête compris : une ligne par
 	 * adhérent, les colonnes de l'onglet Bilan. La cagnotte d'une souscription qu'elle ne règle pas vaut
 	 * `NULL`, que `CsvLib::toCsv()` sort en cellule vide. La cagnotte et « Ce qui reste » quittent
-	 * l'export pour qui ne lit pas les cagnottes (`$wallets`), comme à l'écran.
+	 * l'export pour qui ne lit pas les cagnottes (`$wallets`), comme à l'écran. La cagnotte y est le solde
+	 * libre, et ce que les échéances réservent a sa colonne dès qu'une ligne en porte.
 	 */
-	public function getExportProducerBalance(\Collection $cSubscription, bool $wallets): array {
+	public function getExportProducerBalance(\Collection $cSubscription, bool $wallets, string $side = Contract::PRODUCER): array {
+
+		$reserved = ($wallets and $cSubscription->contains(fn(Subscription $eSubscription) => (
+			$eSubscription['eCustomerWallet']->notEmpty() and
+			$eSubscription['eCustomerWallet']['balanceReserved'] > 0.0
+		)));
 
 		$export = [array_merge(
 			[s("Nom"), s("Prénom"), s("Produit"), s("Livraisons"), s("Livré")],
-			$wallets ? [s("Cagnotte"), s("Ce qui reste")] : []
+			$wallets ? [s("Cagnotte")] : [],
+			$reserved ? [s("Réservé aux échéances")] : [],
+			$wallets ? [s("Ce qui reste")] : []
 		)];
 
 		foreach($cSubscription as $eSubscription) {
+
+			$eCustomer = $eSubscription->getCustomerNamed($side);
+
 			$export[] = array_merge(
 				[
-					$eSubscription['customer']['lastName'],
-					$eSubscription['customer']['firstName'],
+					$eCustomer['lastName'],
+					$eCustomer['firstName'],
 					$eSubscription['product']->empty() ? '' : $eSubscription['product']['name'],
 					$eSubscription['delivered'],
-					$eSubscription['deliveredAmount']
+					\util\TextUi::csvNumber($eSubscription['deliveredAmount'])
 				],
-				$wallets ? [$eSubscription['eCustomerWallet']->empty() ? NULL : $eSubscription['eCustomerWallet']['balance'], BalanceUi::getRemainingText($eSubscription)] : []
+				$wallets ? [$eSubscription['eCustomerWallet']->empty() ? NULL : \util\TextUi::csvNumber($eSubscription['eCustomerWallet']['balanceFree'])] : [],
+				$reserved ? [$eSubscription['eCustomerWallet']->empty() ? NULL : \util\TextUi::csvNumber($eSubscription['eCustomerWallet']['balanceReserved'])] : [],
+				$wallets ? [BalanceUi::getRemainingText($eSubscription)] : []
 			);
 		}
 

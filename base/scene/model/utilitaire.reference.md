@@ -34,4 +34,12 @@ La fourgonnette de la ferme, garée dans le décor (lot 47, demandé le 2026-10-
 
 ## Modèle
 
-`utilitaire.js`, 308 triangles, 4 couleurs, plafond d'un objet 900. Emprise de 4,52 m, 1,84 m de haut. Généré par Blender depuis `utilitaire.blend` (skill 3d), l'avant vers +X. Sept pièces : `corps`, rigide, les quatre roues `roueAVG`, `roueAVD`, `roueARG` et `roueARD`, chacune sur son pivot au centre de la roue, et `porteG` et `porteD`, les deux portes arrière, chacune sur sa charnière verticale au bord de la caisse. Elles s'ouvrent vers l'arrière, de 100° sur la planche, et portent chacune une moitié de la lunette. Fermées, elles enferment l'aplat sombre de l'ouverture. Une ancre `chargement` au seuil arrière, en [-2,206, 0,604, 0]. Les roues et les dessous sont fermés, pour la caméra basse du bourg, à 0,69 m du sol : les flancs intérieurs des quatre roues, 32 triangles, portent le compte de 276 à 308, au-dessus des 284 de l'ancien module (décidé le 2026-11-13).
+`utilitaire.js`, 460 triangles, 4 couleurs, plafond d'un objet 900. Emprise de 4,52 m, 1,84 m de haut. Généré par Blender depuis `utilitaire.blend` (skill 3d), l'avant vers +X. Sept pièces : `corps`, rigide, les quatre roues `roueAVG`, `roueAVD`, `roueARG` et `roueARD`, chacune sur son pivot au centre de la roue, et `porteG` et `porteD`, les deux portes arrière, chacune sur sa charnière verticale au bord de la caisse. Elles s'ouvrent vers l'arrière, de 100° sur la planche, et portent chacune une moitié de la lunette. Fermées, elles enferment l'aplat sombre de l'ouverture. Une ancre `chargement` au seuil arrière, en [-2,206, 0,604, 0]. Les roues et les dessous sont fermés, pour la caméra basse du bourg, à 0,69 m du sol : les flancs intérieurs des quatre roues le sont depuis le 2026-11-13.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un pain de savon, au nez sans dessin et aux portes arrière à peine tracées.
+- Trait retenu : un fourgon tôlé à pavillon chanfreiné, nez court et plongeant à bandeau et phares cernés, grand parebrise ; le jour et le rail de la porte latérale ; deux portes arrière séparées par un jour lisible, entre deux feux.
+- Portes arrière : chacune de z 0,008 à 0,745 m au lieu de 0,01 à 0,82 m, pour laisser les feux sur les montants. Charnières et sens d'ouverture inchangés.
+- Couleurs inchangées. `#d9d5c7` colore aussi les feux arrière ; `#2a2c2e` les passages de roue, les rétroviseurs et le dessous.
+- Triangles 308 avant, 460 après.
+- Source : cette fiche, aucune photo mesurée.

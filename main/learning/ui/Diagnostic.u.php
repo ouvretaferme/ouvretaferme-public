@@ -33,20 +33,28 @@ class DiagnosticUi {
 		return self::url($eCommunity).'/echange';
 	}
 
+	public static function urlGet(Diagnostic $eDiagnostic): string {
+		return '/learning/diagnostic:get?id='.$eDiagnostic['id'];
+	}
+
+	public static function urlCommunity(\structure\Structure $eStructure): string {
+		return '/groupe/'.$eStructure['id'].'/formations/diagnostics';
+	}
+
 	/**
 	 * Les textes de chaque question : le surtitre de l'étape, la question, les options dans l'ordre de
 	 * leurs points (les points de `DiagnosticLib`), et les lignes d'une grille.
 	 *
-	 * @return array{block: string, title: string, options?: string[], rows?: string[], hint?: string}
+	 * @return array{block: ?string, title: string, options?: string[], rows?: string[], hint?: string}
 	 */
 	public static function getQuestion(string $step): array {
 
-		$situation = s("Une petite mise en situation");
+		$situation = s("Mise en situation");
 		$dontKnow = s("Je ne sais pas");
 
 		return match($step) {
 			'Q1' => [
-				'block' => s("Votre situation"),
+				'block' => NULL,
 				'title' => s("Votre situation"),
 			],
 			'Q3' => [
@@ -164,13 +172,13 @@ class DiagnosticUi {
 		return [
 			'Q1a' => [s("Votre situation professionnelle"), [s("Chef(fe) d’exploitation"), s("Associé(e) exploitant(e)"), s("Conjoint(e) collaborateur(trice)"), s("Aide familial(e)"), s("Cotisant(e) de solidarité"), s("Je prépare mon installation"), s("Autre situation")]],
 			'Q1b' => [s("Depuis combien de temps participez-vous à la gestion de l’exploitation ?"), [s("Je suis en cours d’installation"), s("Moins de 3 ans"), s("Entre 3 et 5 ans"), s("Entre 5 et 10 ans"), s("Plus de 10 ans")]],
-			'Q1c' => [s("Votre production principale"), [s("Grandes cultures"), s("Élevage"), s("Maraîchage"), s("Arboriculture"), s("Viticulture"), s("Polyculture-élevage"), s("Autre production")]],
+			'Q1c' => [s("Votre production principale"), [s("Grandes cultures"), s("Élevage"), s("Maraichage"), s("Arboriculture"), s("Viticulture"), s("Polyculture-élevage"), s("Autre production")]],
 		];
 
 	}
 
 	public static function getLevels(): array {
-		return [0 => s("Pas encore"), 1 => s("Avec de l’aide"), 2 => s("Seul·e")];
+		return [0 => s("Pas encore"), 1 => s("Avec de l’aide"), 2 => s("Sans aide")];
 	}
 
 	public static function getDomains(): array {
@@ -179,7 +187,7 @@ class DiagnosticUi {
 			'doc' => s("Lire ses documents comptables"),
 			'tre' => s("Prévoir sa trésorerie"),
 			'mar' => s("Comparer ses marges"),
-			'cout' => s("Connaître ses coûts et son prix de vente minimum"),
+			'cout' => s("Connaitre ses coûts et son prix de vente minimum"),
 			'fin' => s("Analyser sa situation financière et ses emprunts"),
 			'sim' => s("Tester des hypothèses pour décider"),
 			'pil' => s("Suivre son exploitation avec des chiffres clés"),
@@ -203,9 +211,9 @@ class DiagnosticUi {
 	}
 
 	/**
-	 * L'accueil : ce que le diagnostic recommande, sa durée, ce que devient le résultat, puis
-	 * « Commencer ». Un visiteur lit à la place de « Commencer » la carte qui le connecte : le diagnostic
-	 * se fait connecté, sans quoi rien ne le rattacherait à l'inscription qui suit (décidé le 2026-12-13).
+	 * L'accueil : ce que le diagnostic recommande, sa durée, à qui il part, puis « Commencer ». Un
+	 * visiteur lit à la place de « Commencer » les deux gestes qui le connectent : le diagnostic se fait
+	 * connecté, sans quoi rien ne le rattacherait à l'inscription qui suit (décidé le 2026-12-13).
 	 */
 	public function getHome(\Collection $cCourse, bool $online, string $urlStep): string {
 
@@ -215,7 +223,7 @@ class DiagnosticUi {
 
 			$h .= self::getHead(s("Quel parcours pour piloter votre exploitation ?"));
 
-			$h .= '<p class="mt-2 mb-0">'.s("Ce diagnostic vous recommande l’une des deux formations de {network}, « {course1} » ou « {course2} ».", [
+			$h .= '<p class="mt-2 mb-0">'.s("Ce diagnostic vous recommande l’une des deux formations du réseau {network}, « {course1} » ou « {course2} ».", [
 				'network' => $name,
 				'course1' => encode($cCourse[1]['name']),
 				'course2' => encode($cCourse[2]['name']),
@@ -223,20 +231,22 @@ class DiagnosticUi {
 
 			$h .= '<div class="mt-2">'.CourseUi::getFicheRecord(
 				\main\DesignUi::getRecordItem(s("Durée"), s("Environ 5 minutes")).
-				\main\DesignUi::getRecordItem(s("Questions"), s("9 à 11, selon vos réponses")).
-				\main\DesignUi::getRecordItem(s("Résultat"), s("Il sera transmis à {network} lors de votre inscription", ['network' => $name]))
+				\main\DesignUi::getRecordItem(s("Questions"), s("Une dizaine")).
+				\main\DesignUi::getRecordItem(s("Réponses et résultat"), s("Transmis à {network}", ['network' => $name]))
 			).'</div>';
 
-			$h .= '<p class="mt-2 mb-0">'.s("Ce diagnostic part de ce que vous savez déjà faire. Il ne s’agit pas d’un examen. « Pas encore » et « Je ne sais pas » sont des réponses utiles : elles nous évitent de vous orienter vers un parcours qui ne vous conviendrait pas.").'</p>';
+			$h .= '<p class="mt-2 mb-0">'.s("Ce diagnostic part de ce que vous savez déjà faire. Il ne s’agit pas d’un examen. « Pas encore » et « Je ne sais pas » sont des réponses utiles, pour vous orienter vers un parcours qui vous convient.").'</p>';
 
 			if($online === FALSE) {
-				$h .= '<div class="mt-2">'.$this->getAccountCard().'</div>';
+				$h .= '<p class="mt-2 mb-0"><b>'.s("Connectez-vous pour réaliser le diagnostic.").'</b></p>';
 			}
 
 		$h .= '</div></section>';
 
 		if($online) {
 			$h .= '<div class="onboarding-footer"><div class="onboarding-footer-main"><a href="'.$urlStep.'" class="btn btn-primary btn-lg">'.s("Commencer").'</a></div></div>';
+		} else {
+			$h .= '<div class="onboarding-footer"><div class="onboarding-footer-main">'.$this->getAccountButtons().'</div></div>';
 		}
 
 		return $this->getPanel($h);
@@ -244,20 +254,17 @@ class DiagnosticUi {
 	}
 
 	/**
-	 * La carte du visiteur, celle de la fiche d'une date (`DatePublicUi::getAccountNotice()`), avec les
-	 * deux gestes de la page de connexion. Les deux reviennent à l'accueil du diagnostic.
+	 * Les deux gestes de la page de connexion, à la place de « Commencer ». Les deux reviennent à
+	 * l'accueil du diagnostic.
 	 */
-	protected function getAccountCard(): string {
+	protected function getAccountButtons(): string {
 
 		$redirect = urlencode(self::url($this->eCommunity));
 
-		$h = '<p>'.s("Connectez-vous pour faire le diagnostic. Votre compte garde le résultat, et votre inscription à une date l’emporte à {network}.", ['network' => encode($this->eStructureCommunity['name'])]).'</p>';
-		$h .= '<div class="util-buttons">';
-			$h .= '<a href="'.\Lime::getUrl().'/user/log:form?redirect='.$redirect.'" class="btn btn-primary">'.s("Se connecter").'</a> ';
-			$h .= '<a href="'.\Lime::getUrl().'/inscription?redirect='.$redirect.'" class="btn btn-outline-primary">'.s("Créer un compte").'</a>';
-		$h .= '</div>';
+		$h = '<a href="'.\Lime::getUrl().'/inscription?redirect='.$redirect.'" class="btn btn-outline-primary btn-lg">'.s("Créer un compte").'</a> ';
+		$h .= '<a href="'.\Lime::getUrl().'/user/log:form?redirect='.$redirect.'" class="btn btn-primary btn-lg">'.s("Se connecter").'</a>';
 
-		return \main\DesignUi::getAccentCard('info', NULL, s("{network} propose son diagnostic avec Ouvretaferme", ['network' => encode($this->eStructureCommunity['name'])]), $h, margin: 'mb-0');
+		return $h;
 
 	}
 
@@ -322,7 +329,9 @@ class DiagnosticUi {
 			$h .= '<section class="onboarding-step is-current"><div>';
 
 				$h .= '<div class="util-stack util-stack-xs">';
-					$h .= '<div class="util-scope-line-title util-scope-line-title-sm">'.$question['block'].'</div>';
+					if($question['block'] !== NULL) {
+						$h .= '<div class="util-scope-line-title util-scope-line-title-sm">'.$question['block'].'</div>';
+					}
 					$h .= '<h2 class="mb-0">'.$question['title'].'</h2>';
 				$h .= '</div>';
 
@@ -342,7 +351,7 @@ class DiagnosticUi {
 						$h .= $form->button(s("Retour"), ['class' => 'btn btn-outline-primary', 'onclick' => 'LearningDiagnostic.back(this)']);
 					}
 				$h .= '</div>';
-				$h .= '<div class="onboarding-footer-main">'.$form->submit($last ? s("Voir ma proposition") : s("Suivant"), ['class' => 'btn btn-primary']).'</div>';
+				$h .= '<div class="onboarding-footer-main">'.$form->submit($last ? s("Voir mon résultat") : s("Suivant"), ['class' => 'btn btn-primary']).'</div>';
 			$h .= '</div>';
 
 		return $this->getPanel($h, $formOpen, $form->close());
@@ -421,7 +430,7 @@ class DiagnosticUi {
 				$h = CourseUi::getFicheRecord(
 					\main\DesignUi::getRecordItem(s("Pas encore"), s("Je ne sais pas faire ou je ne connais pas.")).
 					\main\DesignUi::getRecordItem(s("Avec de l’aide"), s("Je sais faire si on m’accompagne.")).
-					\main\DesignUi::getRecordItem(s("Seul·e"), s("Je sais faire et j’en comprends le résultat.")),
+					\main\DesignUi::getRecordItem(s("Sans aide"), s("Je sais faire et j’en comprends le résultat.")),
 					'mb-2'
 				);
 				$h .= '<div class="form-control-block">';
@@ -501,26 +510,26 @@ class DiagnosticUi {
 
 		[$title, $texts] = match($eDiagnostic['result']) {
 			Diagnostic::LEVEL_1 => [
-				s("Nous vous proposons de suivre le niveau 1"),
+				s("Votre diagnostic vous recommande le niveau 1"),
 				[s("Ce parcours vous permettra de poser des repères solides : mieux comprendre vos résultats comptables, analyser votre trésorerie et construire vos premiers outils de pilotage économique.")]
 			],
 			Diagnostic::LEVEL_2 => [
-				s("Nous vous recommandons le niveau 2"),
+				s("Votre diagnostic vous recommande le niveau 2"),
 				array_merge(
 					[s("Vos connaissances et votre expérience vous permettent d’envisager un travail plus approfondi sur l’analyse financière, la rentabilité de vos ateliers, les simulations économiques et l’évaluation de vos décisions d’investissement.")],
-					$computed['beyond'] ? [s("Vous maîtrisez déjà l’essentiel des notions de ce niveau : des approfondissements pourront vous être proposés pour aller plus loin.")] : []
+					$computed['beyond'] ? [s("Vous maitrisez déjà l’essentiel des notions de ce niveau, et {network} pourra vous proposer des approfondissements.", ['network' => $network])] : []
 				)
 			],
 			Diagnostic::CONCERTATION => [
-				s("Votre orientation sera décidée avec vous"),
+				s("Vous déciderez de votre orientation avec {network}", ['network' => $network]),
 				[
-					s("Vos réponses montrent de bonnes bases, et plusieurs sujets du niveau 2 sont encore nouveaux pour vous. Nous vous conseillons de suivre le niveau 1, pour consolider ces points et gagner en aisance."),
+					s("Vos réponses montrent de bonnes bases, et plusieurs sujets du niveau 2 sont encore nouveaux pour vous. Votre diagnostic vous conseille le niveau 1, pour consolider ces points et gagner en aisance."),
 					s("Si vous souhaitez candidater au niveau 2, c’est envisageable : {network} en décide avec vous lors d’un échange.", ['network' => $network]),
 				]
 			],
 			Diagnostic::CALL => [
-				s("Nous vous proposons le niveau 2, après un court échange"),
-				[s("Vos réponses montrent de solides acquis. Un court échange téléphonique confirmera avec vous que ce niveau vous convient. Vous pouvez vous inscrire dès maintenant : {network} vous appellera avant de valider.", ['network' => $network])]
+				s("Votre diagnostic vous recommande le niveau 2, après un court échange"),
+				[s("Vos réponses montrent de solides acquis. Vous pouvez vous inscrire dès maintenant, et {network} vous appellera pour vérifier avec vous que ce niveau vous convient.", ['network' => $network])]
 			],
 		};
 
@@ -534,10 +543,9 @@ class DiagnosticUi {
 			$content .= '</div>';
 
 			$content .= '<section class="onboarding-step is-current"><div>';
-				$content .= '<h3 class="mb-0">'.s("Votre profil").'</h3>';
 				$content .= \main\DesignUi::getFold(\main\DesignUi::getFoldHead(s("Voir mon profil détaillé")), self::getProfile($eDiagnostic));
 				if($computed['advanced'] === FALSE) {
-					$content .= '<p class="util-annotation mt-1 mb-0">'.s("Vos réponses aux bases suffisent à vous orienter : le diagnostic ne vous a pas posé les questions du niveau 2 (emprunts, investissements, coûts complets, hypothèses).").'</p>';
+					$content .= '<p class="util-annotation mt-1 mb-0">'.s("Le diagnostic ne vous a pas posé les questions du niveau 2 (emprunts, investissements, coûts complets, hypothèses).").'</p>';
 				}
 			$content .= '</div></section>';
 
@@ -591,7 +599,7 @@ class DiagnosticUi {
 	public static function getSlotPhrase(string $slot): string {
 
 		return match($slot) {
-			Diagnostic::ANY => s("au créneau qui lui convient"),
+			Diagnostic::ANY => s("à n’importe quel créneau"),
 			Diagnostic::MORNING => s("le matin"),
 			Diagnostic::AFTERNOON => s("l’après-midi"),
 			Diagnostic::EVENING => s("le soir"),
@@ -666,7 +674,7 @@ class DiagnosticUi {
 
 		$h = $form->openAjax(self::urlCall($this->eCommunity).'/:doCall', ['id' => 'learning-diagnostic-call']);
 
-			$h .= '<p>'.s("Vous demandez un échange avec votre compte, {name}, {email}.", ['name' => \user\UserUi::name($eUser), 'email' => encode($eUser['email'])]).'</p>';
+			$h .= '<p>'.s("Vous envoyez cette demande en tant que {name}, {email}.", ['name' => \user\UserUi::name($eUser), 'email' => encode($eUser['email'])]).'</p>';
 
 			$h .= $form->group(s("Téléphone"), $form->text('callPhone', $eDiagnostic['callPhone'] ?? $eUser['phone']), ['data-wrapper' => 'callPhone']);
 			$h .= $form->group(s("Créneau souhaité"), $form->radios('callSlot', self::p('callSlot')->values, $eDiagnostic['callSlot'], ['required' => TRUE, 'columns' => 4]), ['data-wrapper' => 'callSlot']);
@@ -688,7 +696,7 @@ class DiagnosticUi {
 	}
 
 	/**
-	 * L'affiche de la liste des formations du réseau, au-dessus des formations (décidé le 2026-12-14) :
+	 * L'affiche de la liste des formations du réseau, sous les prochaines (`DatePublicUi::getList()`) :
 	 * l'invitation au diagnostic, ou ce que le dernier diagnostic du compte lui recommande.
 	 */
 	public static function getListCard(\structure\Community $eCommunity, Diagnostic $eDiagnostic, string $blank): string {
@@ -699,7 +707,7 @@ class DiagnosticUi {
 				title: s("Analyser sa comptabilité et piloter la performance économique et financière de son exploitation agricole"),
 				word: [s("Analyser"), s("piloter")],
 				content: '<p><b>'.s("Quel parcours correspond le mieux à vos besoins de pilotage économique et financier ?").'<br/>'.s("Niveau 1 ou niveau 2 ?").'</b></p>'.
-					'<p>'.s("Répondez en 5 minutes à quelques questions afin de nous aider à vous orienter vers le parcours le plus adapté à vos connaissances et aux décisions que vous souhaitez préparer pour votre exploitation.").'</p>'.
+					'<p>'.s("Répondez en 5 minutes à quelques questions pour trouver le parcours le plus adapté à vos connaissances et aux décisions que vous souhaitez préparer pour votre exploitation.").'</p>'.
 					'<p>'.s("Les deux parcours sont complémentaires, et vous pouvez suivre l'un sans l'autre.").'</p>',
 				buttons: '<a href="'.self::url($eCommunity).'" class="btn btn-primary btn-lg"'.$blank.'>'.s("Faire le diagnostic").'</a>',
 				friend: 'panneau',
@@ -719,7 +727,7 @@ class DiagnosticUi {
 		return \main\DesignUi::getStartPoster(
 			title: s("Votre diagnostic vous recommande le {value}", $level),
 			word: $level,
-			content: '<p>'.s("Vous avez fait le diagnostic de positionnement le {date}. Retrouvez votre résultat et les dates de la formation qu'il vous recommande.", ['date' => \util\DateUi::textual($eDiagnostic['createdAt'], \util\DateUi::DATE)]).'</p>',
+			content: '<p>'.s("Vous avez fait le diagnostic de positionnement le {date}.", ['date' => \util\DateUi::textual($eDiagnostic['createdAt'], \util\DateUi::DATE)]).'</p>',
 			buttons: $buttons,
 			friend: 'panneau',
 			companion: 'abeille'
@@ -742,7 +750,7 @@ class DiagnosticUi {
 
 		if(Diagnostic::getCourseLevel($eDate['course']) === $level) {
 			return \main\DesignUi::getBasketRow(
-				s("Votre diagnostic du {date} vous recommande ce niveau", ['date' => $day]).'<br/><span class="color-muted">'.s("Il sera transmis à {network} avec votre inscription", ['network' => encode($eDate['course']['community']['name'])]).'</span>',
+				s("Votre diagnostic du {date} vous recommande ce niveau", ['date' => $day]).'<br/><span class="color-muted">'.s("Le résultat sera transmis à {network}", ['network' => encode($eDate['course']['community']['name'])]).'</span>',
 				icon: \Asset::icon('check-lg'),
 				iconAttributes: ['class' => 'color-success']
 			);
@@ -783,10 +791,10 @@ class DiagnosticUi {
 	}
 
 	/**
-	 * Le résultat en fiche, pour le réseau : le jour, le verdict, le score de prérequis, l'aisance avec
-	 * le tableur, et l'échange demandé.
+	 * Le résultat en fiche, pour le réseau : le jour, le verdict, les lignes que la fiche du diagnostic
+	 * ajoute (`$items`), le score de prérequis, l'aisance avec le tableur, et l'échange demandé.
 	 */
-	public static function getRecord(Diagnostic $eDiagnostic): string {
+	public static function getRecord(Diagnostic $eDiagnostic, string $items = ''): string {
 
 		$computed = $eDiagnostic['computed'];
 
@@ -799,6 +807,7 @@ class DiagnosticUi {
 
 		$h = \main\DesignUi::getRecordItem(s("Fait le"), \util\DateUi::textual($eDiagnostic['createdAt'], \util\DateUi::DATE));
 		$h .= \main\DesignUi::getRecordItem(s("Résultat"), $verdict);
+		$h .= $items;
 		$h .= \main\DesignUi::getRecordItem(s("Prérequis du niveau 2"), s("{value} %", $eDiagnostic['prerequisite']));
 
 		if($computed['spreadsheet'] !== NULL) {
@@ -812,7 +821,7 @@ class DiagnosticUi {
 				'phone' => encode($eDiagnostic['callPhone']),
 			]));
 			if($eDiagnostic['callNote'] !== NULL) {
-				$h .= \main\DesignUi::getRecordItem(s("Signalé à l’échange"), \util\TextUi::multiline(encode($eDiagnostic['callNote'])), class: 'util-record-item-wide');
+				$h .= \main\DesignUi::getRecordItem(s("Signalé dans la demande d’échange"), \util\TextUi::multiline($eDiagnostic['callNote']), class: 'util-record-item-wide');
 			}
 		}
 
@@ -875,21 +884,21 @@ class DiagnosticUi {
 		return match($point['code']) {
 			'concertation' => s("Les bases du niveau 1 sont acquises, mais {count} domaines du niveau 2 sur 4 restent à découvrir ({domains}).", ['count' => count($values['domains']), 'domains' => $domainNames($values['domains'])]),
 			'callTopics' => self::getCallTopics($values, $answers),
-			'basicAcquired' => s("Les trois domaines des bases du niveau 1 sont acquis, {domains}.", ['domains' => $domainList($values['domains'])]),
-			'basicMissing' => s("Les bases du niveau 1 ne sont pas acquises en {domains}, donc le niveau 2 n’est pas proposé.", ['domains' => $domainList($values['domains'])]),
+			'basicAcquired' => s("Les trois domaines des bases du niveau 1 sont acquis : {domains}.", ['domains' => $domainList($values['domains'])]),
+			'basicMissing' => s("Le niveau 2 n’est pas proposé, car des bases du niveau 1 restent à acquérir : {domains}.", ['domains' => $domainList($values['domains'])]),
 			'prerequisite' => s("Le score de prérequis du niveau 2 est de {score} % (connaissances {knowledge} %, savoir-faire déclarés {skills} %, pratiques {practices} %), pour un échange à partir de {call} % et un niveau 2 direct à partir de {advanced} %.", $values + ['call' => Diagnostic::THRESHOLD_CALL, 'advanced' => Diagnostic::THRESHOLD_ADVANCED]),
 			'cashDistinguished' => s("La personne distingue clairement le résultat comptable de la trésorerie."),
 			'cashPartial' => s("La personne explique l’écart entre le résultat et la trésorerie par les seuls emprunts, une notion à approfondir en séance."),
 			'cashMissing' => s("La personne ne distingue pas encore le résultat comptable de la trésorerie, un point clé des bases à travailler."),
-			'priceAnticipated' => s("La personne anticipe l’effet d’une baisse de prix de 10 % sur le résultat, ce qui ajoute {value} points.", $values['bonus']),
+			'priceAnticipated' => s("La personne anticipe l’effet d’une baisse de prix de 10 % sur le résultat, ce qui ajoute {value} points au score de prérequis.", $values['bonus']),
 			'priceUnderestimated' => s("La personne sous-estime l’effet d’une baisse de prix de 10 % sur le résultat, et les simulations du niveau 2 sont à travailler."),
 			'mastery' => $values['beyond']
-				? s("La personne maîtrise déjà {value} % des notions d’approfondissement du niveau 2, et des approfondissements peuvent lui être proposés.", $values['mastery'])
-				: s("La personne maîtrise déjà {value} % des notions d’approfondissement du niveau 2.", $values['mastery']),
+				? s("La personne maitrise déjà {value} % des notions d’approfondissement du niveau 2, et vous pouvez lui proposer d’aller plus loin.", $values['mastery'])
+				: s("La personne maitrise déjà {value} % des notions d’approfondissement du niveau 2.", $values['mastery']),
 			'spreadsheetConfirmed' => s("L’aisance avec le tableur est confirmée, la personne dit utiliser des formules et trouve la formule du solde de trésorerie."),
 			'spreadsheetFragile' => $values['call']
-				? s("L’aisance avec le tableur est fragile, la personne dit peu l’utiliser et ne trouve pas la formule du solde. Prévoir un accompagnement sur les exercices sur tableur (plan de trésorerie au niveau 1, simulation d’investissement au niveau 2), et l’échange téléphonique le vérifiera.")
-				: s("L’aisance avec le tableur est fragile, la personne dit peu l’utiliser et ne trouve pas la formule du solde. Prévoir un accompagnement sur les exercices sur tableur (plan de trésorerie au niveau 1, simulation d’investissement au niveau 2)."),
+				? s("L’aisance avec le tableur est fragile, la personne dit peu l’utiliser et ne trouve pas la formule du solde. Prévoyez un accompagnement sur les exercices sur tableur (plan de trésorerie au niveau 1, simulation d’investissement au niveau 2), à vérifier pendant l’échange téléphonique.")
+				: s("L’aisance avec le tableur est fragile, la personne dit peu l’utiliser et ne trouve pas la formule du solde. Prévoyez un accompagnement sur les exercices sur tableur (plan de trésorerie au niveau 1, simulation d’investissement au niveau 2)."),
 			'spreadsheetCheck' => $values['ok']
 				? s("L’aisance avec le tableur est à vérifier, la personne trouve la formule du solde alors qu’elle dit peu utiliser le tableur.")
 				: s("L’aisance avec le tableur est à vérifier, la personne dit utiliser des formules mais ne trouve pas la formule du solde de trésorerie."),
@@ -916,7 +925,7 @@ class DiagnosticUi {
 			$h .= ' '.s("Son aisance avec le tableur est {value}.", mb_strtolower(self::getSpreadsheetLabel($values['spreadsheet'])));
 		}
 
-		$h .= ' '.s("Elle dit de ses documents comptables « {value} ». Le rythme possible sur 14 heures reste à évaluer avec elle.", encode($documents));
+		$h .= ' '.s("Elle dit de ses documents comptables « {value} ». Le rythme qu'elle peut tenir sur les 14 heures de formation reste à évaluer avec elle.", encode($documents));
 
 		return $h;
 
@@ -985,19 +994,234 @@ class DiagnosticUi {
 	}
 
 	/**
-	 * La section de la fiche d'une inscription qui porte un diagnostic : le résultat, ce qui le justifie,
-	 * le profil, puis les réponses repliées.
+	 * La section de la fiche d'une inscription : les diagnostics de la personne pour le réseau, un onglet
+	 * par diagnostic nommé par sa date quand elle en a plusieurs, celui que l'inscription garde marqué.
 	 */
-	public static function getEnrollmentSection(Diagnostic $eDiagnostic): string {
+	public static function getEnrollmentSection(DateEnrollment $eDateEnrollment, \Collection $cDiagnostic): string {
+
+		if($cDiagnostic->empty()) {
+			return '';
+		}
+
+		$h = \main\DesignUi::getTitle('h3', s("Diagnostic de positionnement"), class: 'mt-2');
+
+		if($cDiagnostic->count() === 1) {
+			return $h.self::getEnrollmentTab($eDateEnrollment, $cDiagnostic->first());
+		}
+
+		// Celui que l'inscription garde s'ouvre d'abord, le plus récent sinon.
+		$cDiagnosticAttached = $cDiagnostic->find(fn(Diagnostic $eDiagnostic) => $eDateEnrollment['diagnostic']->is($eDiagnostic));
+		$eDiagnosticSelected = $cDiagnosticAttached->notEmpty() ? $cDiagnosticAttached->first() : $cDiagnostic->first();
+
+		$items = '';
+		$panels = '';
+
+		foreach($cDiagnostic as $eDiagnostic) {
+
+			$selected = $eDiagnostic->is($eDiagnosticSelected);
+			$format = (substr($eDiagnostic['createdAt'], 0, 4) === substr(\Clock::date(), 0, 4)) ? \util\DateUi::DAY_MONTH : \util\DateUi::DATE;
+
+			$label = \util\DateUi::textual($eDiagnostic['createdAt'], $format);
+
+			if($eDateEnrollment['diagnostic']->is($eDiagnostic)) {
+				$label .= ' <span class="badge badge-success badge-outline">'.s("rattaché").'</span>';
+			}
+
+			$items .= \main\DesignUi::getTabItem('diagnostic-'.$eDiagnostic['id'], $label, $selected);
+			$panels .= '<div class="tab-panel'.($selected ? ' selected' : '').'" data-tab="diagnostic-'.$eDiagnostic['id'].'">'.self::getEnrollmentTab($eDateEnrollment, $eDiagnostic).'</div>';
+
+		}
+
+		$h .= '<div class="tabs tabs-h">';
+			$h .= '<div class="tabs-item">'.$items.'</div>';
+			$h .= $panels;
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Un diagnostic de la personne sur la fiche de son inscription, précédé du rattachement quand
+	 * l'inscription en garde un autre ou aucun.
+	 */
+	protected static function getEnrollmentTab(DateEnrollment $eDateEnrollment, Diagnostic $eDiagnostic): string {
+
+		$h = '';
+
+		if($eDateEnrollment['diagnostic']->is($eDiagnostic) === FALSE) {
+			$h .= '<div class="mb-1"><a data-ajax="/learning/dateEnrollment:doAttachDiagnostic" post-id="'.$eDateEnrollment['id'].'" post-diagnostic="'.$eDiagnostic['id'].'" class="btn btn-sm btn-outline-primary" data-waiter>'.s("Rattacher à cette inscription").'</a></div>';
+		}
+
+		$h .= self::getContent($eDiagnostic);
+
+		return $h;
+
+	}
+
+	/**
+	 * Le diagnostic en fiche : le résultat et les lignes que la fiche ajoute, ce qui le justifie, le
+	 * profil, puis les réponses repliées.
+	 */
+	protected static function getContent(Diagnostic $eDiagnostic, string $items = ''): string {
 
 		$eDiagnostic->expects(['computed', 'keyPoints']);
 
-		$h = \main\DesignUi::getTitle('h3', s("Diagnostic de positionnement"), class: 'mt-2');
-		$h .= self::getRecord($eDiagnostic);
+		$h = self::getRecord($eDiagnostic, $items);
 		$h .= '<h4 class="mt-2">'.s("Ce qui justifie le résultat").'</h4>';
 		$h .= self::getKeyPoints($eDiagnostic['keyPoints'], $eDiagnostic['answers']);
 		$h .= self::getProfile($eDiagnostic);
 		$h .= '<div class="mt-2">'.self::getAnswers($eDiagnostic['answers']).'</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La fiche d'un diagnostic en panneau, pour l'équipe du réseau : la personne en titre, son adresse
+	 * dessous, faute de structure avant l'inscription ; l'inscription qui garde le diagnostic, ou celle
+	 * que la personne a faite avec un autre, et ses autres diagnostics pour le réseau, chacun vers sa fiche.
+	 */
+	public static function get(Diagnostic $eDiagnostic): \Panel {
+
+		$eDiagnostic->expects(['user' => ['firstName', 'lastName', 'email'], 'eDateEnrollment', 'cDiagnosticOther']);
+
+		$eDateEnrollment = $eDiagnostic['eDateEnrollment'];
+
+		if($eDateEnrollment->empty()) {
+			$enrollment = '<span class="color-muted">'.s("Aucune inscription").'</span>';
+		} else {
+			$enrollment = '<div><a href="'.DateEnrollmentUi::urlList($eDateEnrollment['date']).'">'.encode($eDateEnrollment['date']['course']['name']).'</a>';
+			$day = \util\DateUi::textual($eDateEnrollment['date']['startAt'], \util\DateUi::DAY_MONTH);
+
+			if($eDateEnrollment['diagnostic']->is($eDiagnostic) === FALSE) {
+				$day = s("{day}, avec le diagnostic du {date}", ['day' => $day, 'date' => \util\DateUi::textual($eDateEnrollment['diagnostic']['createdAt'], \util\DateUi::DAY_MONTH)]);
+			}
+
+			$enrollment .= '<div class="util-annotation">'.$day.'</div></div>';
+		}
+
+		$items = \main\DesignUi::getRecordItem(s("Inscription"), $enrollment);
+
+		if($eDiagnostic['cDiagnosticOther']->notEmpty()) {
+
+			$others = [];
+
+			foreach($eDiagnostic['cDiagnosticOther'] as $eDiagnosticOther) {
+				$others[] = '<div><a href="'.self::urlGet($eDiagnosticOther).'">'.\util\DateUi::textual($eDiagnosticOther['createdAt'], \util\DateUi::DAY_MONTH).'</a> '.self::getResultBadge($eDiagnosticOther).'</div>';
+			}
+
+			$items .= \main\DesignUi::getRecordItem(p("Autre diagnostic", "Autres diagnostics", count($others)), implode('', $others));
+
+		}
+
+		return new \Panel(
+			id: 'panel-learning-diagnostic',
+			title: $eDiagnostic['user']->getName(),
+			subTitle: encode($eDiagnostic['user']['email']),
+			body: self::getContent($eDiagnostic, $items)
+		);
+
+	}
+
+	/**
+	 * Le résultat en pastille, orange quand il reste à discuter avec la personne.
+	 */
+	public static function getResultBadge(Diagnostic $eDiagnostic): string {
+
+		return match($eDiagnostic['result']) {
+			Diagnostic::LEVEL_1 => '<span class="badge badge-success">'.s("Niveau 1").'</span>',
+			Diagnostic::LEVEL_2 => '<span class="badge badge-success">'.s("Niveau 2").'</span>',
+			Diagnostic::CONCERTATION, Diagnostic::CALL => '<span class="badge badge-warning">'.s("À discuter").'</span>',
+		};
+
+	}
+
+	/**
+	 * L'onglet des diagnostics d'un réseau, chez son équipe : les diagnostics qu'aucune inscription ne
+	 * garde (`DiagnosticLib::getUnattachedByCommunity()`), ceux qui demandent un échange en tête, sous
+	 * leur titre de groupe, comme les groupes de la liste des inscrits. Le téléphone et le créneau
+	 * prennent la place de l'adresse sous le nom. Sous 768 px, chaque rang tient en trois lignes et mène à
+	 * la fiche (`util-table-stack-compact`), comme les dernières inscriptions.
+	 */
+	public static function getCommunityList(\Collection $cDiagnostic): string {
+
+		// Hors du constructeur, qui charge aussi la feuille de la page publique du diagnostic.
+		\Asset::css('learning', 'learning.css');
+
+		if($cDiagnostic->empty()) {
+			return \main\DesignUi::getBlockEmpty(s("Aucun diagnostic sans inscription"));
+		}
+
+		$cDiagnosticCall = $cDiagnostic->find(fn(Diagnostic $eDiagnostic) => $eDiagnostic->hasCall());
+		$cDiagnosticNone = $cDiagnostic->find(fn(Diagnostic $eDiagnostic) => $eDiagnostic->hasCall() === FALSE);
+
+		$h = '<div class="mb-2">';
+		$h .= '<div class="util-table util-table-hover learning-table-diagnostic util-table-stack util-table-stack-compact util-list-cards">';
+
+			$h .= '<div class="util-table-head">';
+				$h .= '<div>'.s("Personne").'</div>';
+				$h .= '<div>'.s("Résultat").'</div>';
+				$h .= '<div>'.s("Fait le").'</div>';
+			$h .= '</div>';
+
+			foreach([
+				[$cDiagnosticCall, s("Échange demandé")],
+				[$cDiagnosticNone, s("Sans demande d'échange")],
+			] as [$cDiagnosticGroup, $title]) {
+
+				if($cDiagnosticGroup->empty()) {
+					continue;
+				}
+
+				$h .= '<div class="util-table-title">'.$title.' '.\main\DesignUi::getCounter($cDiagnosticGroup->count()).'</div>';
+
+				foreach($cDiagnosticGroup as $eDiagnostic) {
+					$h .= self::getCommunityRow($eDiagnostic);
+				}
+
+			}
+
+		$h .= '</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected static function getCommunityRow(Diagnostic $eDiagnostic): string {
+
+		$url = self::urlGet($eDiagnostic);
+
+		if($eDiagnostic->hasCall()) {
+			$annotation = s("{phone}, {slot}", ['phone' => encode($eDiagnostic['callPhone']), 'slot' => self::getSlotPhrase($eDiagnostic['callSlot'])]);
+		} else {
+			$annotation = encode($eDiagnostic['user']['email']);
+		}
+
+		$verdict = self::getResultBadge($eDiagnostic);
+
+		if($eDiagnostic->isToDiscuss()) {
+			$verdict .= '<div class="util-annotation util-annotation-inline-sm-down">'.match($eDiagnostic['result']) {
+				Diagnostic::CONCERTATION => s("niveau 1 conseillé"),
+				Diagnostic::CALL => s("niveau 2 après un échange"),
+			}.'</div>';
+		}
+
+		$h = '<div class="util-table-row util-table-row-open">';
+			$h .= '<div>';
+				$h .= '<b><a href="'.$url.'">'.$eDiagnostic['user']->getName().'</a></b>';
+				$h .= '<div class="util-annotation util-text-ellipsis">'.$annotation.'</div>';
+			$h .= '</div>';
+			$h .= '<div class="util-table-stack-block">'.$verdict.'</div>';
+			// Le chevron est le geste propre au téléphone, sans jumeau : au bureau, le nom mène à la même fiche, et le
+			// CSS ne tire pas d'un lien de cellule celui qui couvre le rang. Il précède la dernière cellule, où
+			// `util-table` pose son retrait.
+			$h .= '<div class="hide-md-up util-table-stack-action"><a href="'.$url.'">'.\Asset::icon('chevron-right').'</a></div>';
+			$h .= '<div class="util-table-stack-action util-table-stack-action-text learning-table-diagnostic-day">'.\util\DateUi::numeric($eDiagnostic['createdAt'], \util\DateUi::DAY_MONTH);
+				$h .= '<span class="util-table-stack-table-only"> '.s("à {value}", \util\DateUi::numeric($eDiagnostic['createdAt'], \util\DateUi::TIME_HOUR_MINUTE)).'</span>';
+			$h .= '</div>';
+		$h .= '</div>';
 
 		return $h;
 
@@ -1019,7 +1243,7 @@ class DiagnosticUi {
 		$day = \util\DateUi::textual($eDiagnostic['createdAt'], \util\DateUi::DAY_MONTH);
 
 		if($eDateEnrollment->empty()) {
-			$subject = s("Demande d’échange de {name} après son diagnostic", ['name' => $name]);
+			$subject = s("Demande d’échange de {name} après son diagnostic", ['name' => decode($name)]);
 			$heroTitle = s("Demande d’échange");
 			$heroText = s("{name} a fait le diagnostic de positionnement le {date} et demande un échange, {slot}.", [
 				'name' => $name,
@@ -1027,7 +1251,7 @@ class DiagnosticUi {
 				'slot' => self::getSlotPhrase($eDiagnostic['callSlot']),
 			]);
 		} else {
-			$subject = s("Inscription de {name} avec son diagnostic", ['name' => $name]);
+			$subject = s("Inscription de {name} avec son diagnostic", ['name' => decode($name)]);
 			$heroTitle = s("Inscription avec un diagnostic");
 			$heroText = s("{name} s’inscrit à « {course} » avec le diagnostic de positionnement fait le {date}.", [
 				'name' => $name,
@@ -1054,7 +1278,7 @@ class DiagnosticUi {
 		if($eDiagnostic->hasCall()) {
 			$facts[s("Téléphone")] = encode($eDiagnostic['callPhone']);
 			if($eDiagnostic['callNote'] !== NULL) {
-				$facts[s("Signalé")] = encode($eDiagnostic['callNote']);
+				$facts[s("Signalé dans la demande d’échange")] = encode($eDiagnostic['callNote']);
 			}
 		}
 

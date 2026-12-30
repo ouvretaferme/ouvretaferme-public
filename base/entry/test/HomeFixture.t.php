@@ -202,15 +202,15 @@ abstract class HomeFixtureTest extends EntryFixtureTest {
 	}
 
 	/**
-	 * Le client refuse un HTML à plusieurs racines (`renderOuter()` et `renderAdjacentHTML()`,
-	 * `framework/util/static/js/lime.js`), que le DOM du test accepterait sans rien dire.
+	 * Le client ne remplace un élément que par un seul autre (`renderOuter()`, `framework/util/static/js/lime.js`), et
+	 * le DOM du test en accepterait plusieurs sans rien dire. Les insertions de l'accueil suivent la même règle.
 	 */
 	protected function parse(\Dom\HTMLDocument $document, string $html): array {
 
 		$container = $document->createElement('div');
 		$container->innerHTML = ltrim($html);
 
-		$this->assertTrue($container->childNodes->length <= 1, 'une seule racine par instruction, comme le client l\'exige');
+		$this->assertTrue($container->childNodes->length <= 1, 'une seule racine par instruction');
 
 		return iterator_to_array($container->childNodes);
 

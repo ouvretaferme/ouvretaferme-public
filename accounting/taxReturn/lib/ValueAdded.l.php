@@ -29,11 +29,13 @@ class ValueAddedLib {
 	];
 
 	/**
-	 * Le chiffre d'affaires du 2033-B ramené à douze mois, que lit le seuil du 2033-E.
+	 * Le chiffre d'affaires du 2033-B ramené à douze mois, que lisent le seuil du 2033-E et le plafond de chiffre
+	 * d'affaires du taux réduit d'impôt sur les sociétés (CorporateTaxLib).
 	 *
 	 * @param array $cases Les cases du feuillet, arrondies à l'euro
+	 * @param float $months Les mois de la période déclarée (TaxReturnLib::getProratedMonths())
 	 */
-	public static function getTurnover(array $cases, int $months): int {
+	public static function getTurnover(array $cases, float $months): int {
 
 		$turnover = 0;
 

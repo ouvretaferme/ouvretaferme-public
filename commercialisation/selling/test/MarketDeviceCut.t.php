@@ -55,9 +55,15 @@ class MarketDeviceCutTest extends MarketDeviceFixtureTest {
 		return new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 	}
 
-	/** Le refus du drapeau, tel que `validate()` le lève sur `acceptMarketDeviceSession()`. */
+	/**
+	 * Le refus du drapeau, tel que `validate()` le lève sur `acceptMarketDeviceSession()`, ou tel que la prise le dit
+	 * par le message de `MarketDeviceLib::create()`.
+	 */
 	protected function isFlagRefusal(\Action $action): bool {
-		return ($action instanceof \NotExpectedAction);
+		return (
+			$action instanceof \NotExpectedAction or
+			($action instanceof \FailAction and $this->getFails($action) === ['MarketDevice::market.online'])
+		);
 	}
 
 	/**
@@ -99,6 +105,11 @@ class MarketDeviceCutTest extends MarketDeviceFixtureTest {
 
 		}
 
+		[$method, $input] = $routes($eSaleMarketForeign)['doTake'];
+
+		$action = $this->readUnderCut(fn() => $this->executePage('doTake', $input, $eUserForeign, $method));
+
+		$this->assertTrue($action instanceof \FailAction, 'la prise coupée renvoie à l\'ancienne caisse par un message : '.get_class($action));
 		$this->assertEquals(0, MarketDevice::model()->whereMarket($eSaleMarketForeign)->count(), 'aucun poste n\'est pris sous la coupure');
 
 	}

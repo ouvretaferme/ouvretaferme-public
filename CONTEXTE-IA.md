@@ -126,7 +126,7 @@ Mets l'adresse dans la configuration, pas dans le code : passer du test au réel
 ### Accès
 
 - La personne administre la structure. Une structure de producteur doit avoir l'offre Gestion ou Pilotage. Une AMAP n'a pas accès à l'API. Sans l'accès, l'API ne lui est pas ouverte : dis-le, sans chercher de détour.
-- Dans sa structure réelle, page **Données → Intégrations**, partie « Bac à sable », elle clique sur « Créer une structure de test ». Cette structure vit sur un autre serveur, www.bougetaferme.org. Elle contient des données d'exemple : produits, clients, séries. La clé de test est créée là-bas, dans la même page. Une clé n'est affichée qu'une fois et dure un an.
+- Dans **Construire**, sur la communauté de Ouvretaferme, page **Bac à sable**, elle clique sur « Créer une structure de test » pour sa structure réelle. Cette structure vit sur un autre serveur, www.bougetaferme.org. Elle contient des données d'exemple : produits, clients, séries. La clé de test est créée là-bas, page **Données → Intégrations** de la structure de test. Une clé n'est affichée qu'une fois et dure un an.
 - Une clé ouvre une seule structure, dans les limites de ses accès (scopes). L'écran propose un choix par domaine, les accès plus fins que cite la référence sont réservés à OAuth2. Par exemple : `production:read` pour lire les séries, `commercialisation:read` pour lire les produits (cet accès ouvre aussi les clients et les ventes).
 - Sur une structure de test, l'écriture est ouverte. Sur une structure réelle, pendant la bêta, elle ne l'est qu'aux structures qui participent à la bêta de l'écriture. Les autres reçoivent `403`, code `scope_not_open`.
 
@@ -145,7 +145,7 @@ Le script lit la clé dans le fichier de configuration. N'écris pas de commande
 - Une erreur rend un tableau JSON. Teste `code`, jamais `message`.
 - Limites d'une structure réelle : 8 appels par seconde, 200 par minute, et un plafond par jour, de 500 appels avec l'offre Gestion et 5 000 avec l'offre Pilotage (`limits.md` donne les autres cas). Toutes les clés de la structure partagent ce compte. Sur une structure de test, la minute et le jour valent dix fois plus : calcule donc le nombre d'appels pour le plafond réel. Une lecture par élément l'épuise vite : lis par page. Sur un `429`, attends le nombre de secondes de l'en-tête `Retry-After`, puis réessaie.
 - Pour être prévenu d'un événement, emploie les webhooks plutôt que des appels répétés, et vérifie leur signature. Une structure de test n'envoie pas de webhook.
-- La page **Données → Intégrations** montre le journal des appels, utile pour comprendre un refus.
+- La page **Mes accès à l'API**, dans **Construire**, montre le journal des appels, utile pour comprendre un refus.
 
 ### Ce que tu livres
 
@@ -183,7 +183,7 @@ Le dépôt porte les règles que l'équipe applique à son propre code.
 | `.claude/skills/architecte/SKILL.md` | où placer le code, et ce qui existe déjà à reprendre |
 | `.claude/skills/codeur/SKILL.md` | comment écrire une modification, avant, pendant et avant de livrer |
 | `.claude/skills/ui/SKILL.md` | l'interface : composants, conventions des écrans, règles CSS |
-| `DESIGN-SYSTEM-IA.txt`, à la racine | l'index des composants de l'interface par besoin, à lire en entier avant d'écrire un écran |
+| le design system, https://www.ouvretaferme.org/communaute/construire/design | les composants de l'interface, chacun avec son usage et ses variantes, à lire avant d'écrire un écran |
 | `.claude/skills/relecteur/SKILL.md` | comment relire et éprouver le code sur les cas limites |
 | `.claude/skills/revue-pr/SKILL.md` | la revue d'une contribution, et ce qu'elle n'a pas le droit de faire |
 | `.claude/skills/contribuer/SKILL.md` | l'ordre de lecture de ces fichiers, et comment appliquer à une contribution des skills écrits pour l'équipe |
@@ -223,13 +223,26 @@ Le détail est dans les règles du dépôt. L'essentiel :
 
 ### Changer une table
 
-Le schéma est dans le `.yml`. Le `.m.php` est engendré, ne l'écris pas à la main. Sur une installation de dev seulement :
+Le schéma est dans le `.yml`. Le `.m.php` est engendré, ne l'écris pas à la main. Les commandes qui suivent ne se lancent que sur une installation de dev.
+
+Pour un package de la base commune, comme `product` :
 
 ```
 php framework/lime.php -e dev dev/module package=<package> module=<Module> flags=EB
 ```
 
-`E` engendre le modèle, `B` refait la table de dev en recopiant ses lignes, `T` crée une table nouvelle. Dis dans la pull request ce qui change dans la base.
+`E` engendre le modèle, `B` refait la table de dev en recopiant ses lignes. Les valeurs d'une colonne retirée ou renommée sont perdues, sans avertissement. Une table nouvelle prend `flags=ET`.
+
+Pour un package des bases de structure, comme `note` (`StructureSetting::getPackages()` les nomme), `B` et `T` n'ouvrent pas la base. Engendre le modèle, puis pose la colonne ou la table dans la base de chaque structure de l'installation :
+
+```
+php framework/lime.php -e dev dev/module package=<package> module=<Module> flags=E
+php framework/lime.php -e dev data/schema package=<package> module=<Module> write=1
+```
+
+Sans `write=1`, `data/schema` dit ce qu'il ferait et n'écrit rien. Si une colonne retirée ou un nouveau type fait perdre des données, il n'écrit rien non plus et donne la commande qui l'accepte.
+
+N'écris pas de migration : ni fichier dans un dossier `migration/`, ni fonction `doNN` dans `internal/data/lib/Migrate.l.php`. L'équipe l'écrit à la revue, et refuse une pull request qui en porte une. Dis dans la pull request ce qui change dans la base et ce que deviennent les données existantes.
 
 ### Ce qui n'est pas accepté
 

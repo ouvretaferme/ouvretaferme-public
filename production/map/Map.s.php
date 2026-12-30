@@ -108,8 +108,9 @@ class MapSetting extends \Settings {
 	 *
 	 * Seul le cron interroge le service, RELIEF_TIMEOUT secondes au plus par tuile, RELIEF_TILES_MAX tuiles au plus par structure
 	 * (39 au 99e centile le 24/10), RELIEF_CALLS_MAX appels au plus par passage. Une tuile en échec attend RELIEF_RETRY secondes
-	 * avant d'être redemandée, une tuile que l'IGN ne couvre pas RELIEF_UNCOVERED_RETRY : la réponse ne changerait pas d'ici là,
-	 * sauf une panne qui l'aurait rendue hors du territoire.
+	 * avant d'être redemandée, moins d'un jour : le cron part chaque nuit à la même heure et doit la reprendre dès la nuit suivante. Une
+	 * tuile que l'IGN ne couvre pas attend RELIEF_UNCOVERED_RETRY : la réponse ne changerait pas d'ici là, sauf une panne qui l'aurait
+	 * rendue hors du territoire.
 	 */
 	const string RELIEF_URL = 'https://data.geopf.fr/wms-r/wms';
 	const string RELIEF_LAYER = 'ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES';
@@ -119,7 +120,7 @@ class MapSetting extends \Settings {
 	const int RELIEF_TIMEOUT = 10;
 	const int RELIEF_TILES_MAX = 40;
 	const int RELIEF_CALLS_MAX = 300;
-	const int RELIEF_RETRY = 86400;
+	const int RELIEF_RETRY = 3600 * 20;
 	const int RELIEF_UNCOVERED_RETRY = 86400 * 90;
 
 	/* Les tuiles couvrent les zones élargies de cette distance, en mètres : la portée du décor autour des îlots (ScenePlanLand.REACH) */
@@ -138,6 +139,78 @@ class MapSetting extends \Settings {
 	 * qu'`$irrigationEnabled`, un test la repose par un faux service.
 	 */
 	public static \Closure $reliefTransport;
+
+	/**
+	 * Le paysage autour du plan 3D (LandscapeLib) : huit couches du WFS de la Géoplateforme, le registre parcellaire et la BD TOPO,
+	 * lues en tuiles d'une maille nationale de LANDSCAPE_DIVISIONS_LAT tuiles par degré de latitude et LANDSCAPE_DIVISIONS_LNG par
+	 * degré de longitude, un kilomètre environ en métropole : l'IGN ne reçoit que des emprises de cette maille. Changer l'une des
+	 * deux divisions oblige à vider la table.
+	 *
+	 * Seul le cron interroge le service, une couche par appel, LANDSCAPE_TIMEOUT secondes et LANDSCAPE_RESPONSE_MAX octets au plus
+	 * par appel (1,52 Mo pour la plus grosse réponse autour de la 7, et 10 s ne suffisaient pas à la lire entière le 21/12),
+	 * LANDSCAPE_COUNT objets au plus par couche, et LANDSCAPE_CALLS_MAX appels au plus par passage. Une tuile couvre les zones élargies
+	 * de LANDSCAPE_REACH mètres, LANDSCAPE_TILES_MAX tuiles au plus par structure (18 pour la 7). Une tuile en échec attend
+	 * LANDSCAPE_RETRY secondes, moins d'un jour : le cron part chaque nuit à la même heure et doit la reprendre dès la nuit suivante. Une
+	 * tuile hors du territoire attend LANDSCAPE_UNCOVERED_RETRY, et une tuile lue se relit LANDSCAPE_REFRESH après sa lecture : le registre
+	 * parcellaire change de cultures chaque année.
+	 */
+	const string LANDSCAPE_URL = 'https://data.geopf.fr/wfs/ows';
+
+	/* Les arbres isolés, d'une couche que l'IGN publie par millésime et peut retirer : la seule dont l'absence au service ne fait pas
+	   échouer la tuile, qui s'écrit sans eux. Le millésime suivant se pose ici */
+	const string LANDSCAPE_LAYER_TREES = 'IGNF_RPG_SURFACES-NON-AGRICOLES_2025:surfaces_non_agricoles_vegetation_ponctuelle';
+
+	const array LANDSCAPE_LAYERS = [
+		'RPG.LATEST:parcelles_graphiques',
+		'BDTOPO_V3:zone_de_vegetation',
+		'BDTOPO_V3:haie',
+		'BDTOPO_V3:troncon_hydrographique',
+		'BDTOPO_V3:plan_d_eau',
+		'BDTOPO_V3:batiment',
+		'BDTOPO_V3:troncon_de_route',
+		self::LANDSCAPE_LAYER_TREES,
+	];
+	const int LANDSCAPE_DIVISIONS_LAT = 111;
+	const int LANDSCAPE_DIVISIONS_LNG = 78;
+	const int LANDSCAPE_REACH = 500;
+	const int LANDSCAPE_TILES_MAX = 24;
+	const int LANDSCAPE_COUNT = 5000;
+	const int LANDSCAPE_TIMEOUT = 30;
+	const int LANDSCAPE_RESPONSE_MAX = 4 * 1024 * 1024;
+	const int LANDSCAPE_CALLS_MAX = 20000;
+	const int LANDSCAPE_RETRY = 3600 * 20;
+	const int LANDSCAPE_UNCOVERED_RETRY = 86400 * 90;
+	const int LANDSCAPE_REFRESH = 86400 * 365;
+
+	/* Les tuiles en échec à la suite, toutes structures confondues, qui arrêtent la passe : un service muet retient chacune
+	   LANDSCAPE_TIMEOUT secondes. Une de plus que le plafond d'une structure, sans quoi celle dont chaque tuile passe LANDSCAPE_COUNT
+	   objets arrêterait la passe toutes les nuits, avant les structures qui la suivent */
+	const int LANDSCAPE_FAILURES_MAX = self::LANDSCAPE_TILES_MAX + 1;
+
+	/* Les positions d'une tuile réduite s'écrivent en dix-millièmes de son côté, de 0 à LANDSCAPE_SCALE, un décimètre environ */
+	const int LANDSCAPE_SCALE = 10000;
+
+	/* Le pas de simplification des tracés, en mètres, et la hauteur d'un bâtiment au plus, en mètres */
+	const float LANDSCAPE_SIMPLIFY = 1.0;
+	const int LANDSCAPE_HEIGHT_MAX = 100;
+
+	/* Un tracé se simplifie par tronçons de ce nombre de points, et un tronçon deux fois plus long prend quatre fois plus de temps. Le
+	   tracé le plus long qu'une réponse de LANDSCAPE_RESPONSE_MAX octets puisse porter, 349 000 points, demande ainsi une vingtaine de
+	   secondes, moins qu'un appel sans réponse */
+	const int LANDSCAPE_SIMPLIFY_POINTS = 2000;
+
+	/* La profondeur de JSON lue dans une réponse : un multipolygone en demande sept */
+	const int LANDSCAPE_DEPTH = 16;
+
+	/**
+	 * L'appel au service, url et paramètres vers la réponse, ou NULL quand il ne répond pas. Distinct de `$reliefTransport` : un
+	 * test ou la commande de dev remplace l'un sans toucher l'autre.
+	 */
+	public static \Closure $landscapeTransport;
+
+	/* Les structures de dev dont `map/landscape` lit le paysage à l'IGN, la base de dev ne recevant aucune tuile de la production */
+	#[\ClosedSource]
+	const array LANDSCAPE_DEV_STRUCTURES = [];
 
 	/* L'écart toléré entre un sommet déplacé et la place que le mouvement de son contour lui donne, en mètres (MapLib::getMotion()).
 	   MapDrawingCopy.MOTION_TOLERANCE porte la même valeur dans le navigateur */
@@ -234,9 +307,12 @@ MapSetting::$mapboxToken = fn() => throw new \Exception('Missing mapbox token');
 MapSetting::$irrigationEnabled = fn(\structure\Structure $eStructure): bool => MapSetting::accepts($eStructure, MapSetting::DECOR_IRRIGATION);
 MapSetting::$decorUploadEnabled = fn(\structure\Structure $eStructure): bool => MapSetting::accepts($eStructure, FEATURE_UPLOAD_MODEL);
 MapSetting::$scenePublicEnabled = fn(\structure\Structure $eStructure): bool => MapSetting::accepts($eStructure, MapSetting::SCENE_PUBLIC);
-// Hors de la production, le service n'est jamais appelé : la base de dev est une copie de la production, et ses zones situent
-// des structures réelles
+// Hors de la production, aucun transport n'appelle le service : la base de dev est une copie de la production, et ses zones situent
+// des structures réelles. Le paysage s'y lit à la main par `map/landscape`, pour LANDSCAPE_DEV_STRUCTURES
 MapSetting::$reliefTransport = (LIME_ENV === ENV_PROD) ?
 	fn(string $url, array $arguments): ?string => \map\ReliefLib::call($url, $arguments) :
+	fn(string $url, array $arguments): ?string => NULL;
+MapSetting::$landscapeTransport = (LIME_ENV === ENV_PROD) ?
+	fn(string $url, array $arguments): ?string => \map\LandscapeLib::call($url, $arguments) :
 	fn(string $url, array $arguments): ?string => NULL;
 ?>

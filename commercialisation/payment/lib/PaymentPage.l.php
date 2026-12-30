@@ -7,6 +7,23 @@ class PaymentPageLib {
 
 		return function($data) {
 
+			$data->e['paymentState'] = PaymentTransactionLib::getState($data->e);
+			$data->e['owedShown'] = NULL;
+			$data->e['refundLeftShown'] = PaymentPageLib::getRefundLeft($data->e);
+
+			// Par-dessus la fiche d'un abonnement, le panneau ne poste pas d'origine : la fiche se recharge avec son adresse, qui
+			// porte la vue et la recherche où son retour ramène. Rendu seul, il poste celle de l'adresse, pour mener à la fiche
+			$data->e['origin'] = (\Route::getRequestedWith() === 'ajax') ? '' : GET('origin');
+
+			// Par-dessus une fenêtre de l'import en comptabilité, il poste la sienne, pour y rendre la main
+			if(GET('origin') === 'import') {
+				$data->e['origin'] = 'import';
+			}
+
+			if(Payment::acceptRefundPanel($data->e) === FALSE) {
+				throw new \FailAction('payment\Payment::passNothingOwed', [($data->e instanceof \invoicing\Invoicing) ? $data->e['invoice'] : $data->e]);
+			}
+
 			if($data->e instanceof \invoicing\Invoicing) {
 
 				$eStructure = $data->eStructure;
@@ -14,6 +31,7 @@ class PaymentPageLib {
 				if($data->e['invoice']->notEmpty()) {
 					$eCustomer = $data->e['invoice']['customer'];
 					$data->cInvoiceDeposit = \selling\InvoiceLib::getDepositsByInvoice($data->e['invoice']);
+					$data->e['owedShown'] = PaymentPageLib::getOwedDeducted($data->e['invoice']);
 				} else {
 					$data->cInvoiceDeposit = new \Collection();
 					$cCustomer = \thirdParty\ThirdPartyLib::getCustomersByThirdParty($data->e['buyer']);
@@ -34,14 +52,15 @@ class PaymentPageLib {
 				$eCustomer = $data->e['customer'];
 
 				$data->cInvoiceDeposit = \selling\InvoiceLib::getDepositsByInvoice($data->e);
+				PaymentPageLib::fillFinalShown($data->e);
 
-				// Les ventes d'où se crée l'avoir d'un remboursement ou d'une contestation perdue
+				// Les ventes d'où se crée l'avoir d'un remboursement ou d'une contestation perdue. En entier, comme sur la fiche de la
+				// facture : leur garde (`Sale::assertCreditNote()`) gagne des colonnes, qu'une liste écrite ici ne suivrait pas
 				$isCreditNoteOwed = (array_filter(array_column(OnlineRefundLib::getOwedByElement($data->e), 'owed')) !== []);
-				$data->e['cSale'] = $isCreditNoteOwed ? \selling\SaleLib::getByIds($data->e['sales'], ['id', 'document', 'profile', 'pass', 'taxes', 'priceIncludingVat', 'priceExcludingVat', 'credited' => \selling\SaleLib::delegateCredited()], sort: ['deliveredAt' => SORT_ASC]) : new \Collection();
-				$data->e['cSale']->setColumn('structure', $eStructure);
+				$data->e['cSale'] = $isCreditNoteOwed ? \selling\SaleLib::getByIds($data->e['sales'], sort: ['deliveredAt' => SORT_ASC]) : new \Collection();
 
 				// La finale d'une souscription, qu'une résiliation émet, se règle depuis la fiche de l'abonnement au montant de
-				// l'échéance due (`\pass\PassUi::getPayments()`), et non au net de la facture, dont l'avoir déduit une part.
+				// l'échéance due (`\pass\PassUi::getSettle()`), et non au net de la facture, dont l'avoir déduit une part.
 				// Sans les marches de la vente : elles cumulent ses règlements, quand le panneau ne liste que ceux de la facture
 				$eSaleInvoiced = (count($data->e['sales']) === 1) ? \selling\SaleLib::getById(first($data->e['sales'])) : new \selling\Sale();
 
@@ -68,6 +87,8 @@ class PaymentPageLib {
 
 				$data->paymentNext = $ePassPayment->empty() ? NULL : $ePassPayment['amountLeft'];
 				$data->paymentSteps = \pass\PaymentLib::getSteps($data->e);
+				PaymentPageLib::fillFinalShown($data->e);
+
 				// « Noter le règlement » de la fiche d'un abonnement ouvre le panneau sur une ligne neuve à Payé, au nom de
 				// l'échéance qu'il note
 				$data->paymentNew = GET('new', 'bool');
@@ -99,6 +120,15 @@ class PaymentPageLib {
 
 			$data->e['cPaymentMethod'] = \payment\MethodLib::getForManualPayment($eStructure, $eCustomer);
 
+			$hasWallet = $data->e['cPaymentMethod']->contains(fn(Method $eMethod) => $eMethod['fqn'] === MethodLib::WALLET);
+
+			if(
+				$hasWallet and
+				\pass\PaymentLib::acceptWallet(PaymentTransactionLib::getPassSale($data->e)) === FALSE
+			) {
+				$data->e['cPaymentMethod'] = $data->e['cPaymentMethod']->find(fn(Method $eMethod) => $eMethod['fqn'] !== MethodLib::WALLET);
+			}
+
 			if($data->e instanceof \selling\Sale) {
 
 				$methodsContract = \amap\SaleLib::getPaymentMethodsAccepted($data->e);
@@ -128,6 +158,80 @@ class PaymentPageLib {
 			throw new \ViewAction($data);
 
 		};
+
+	}
+
+	/**
+	 * Ce que le panneau de règlement dit de la finale d'un abonnement que ses avoirs rectifient, à la place du net de la
+	 * facture, qui ne les compte pas : ce qui la solde (`settledShown`), son trop-perçu et ce que les avoirs déduisent
+	 * (`overpaidShown`, `deductedShown`), ou son reste (`owedShown`), sous les mêmes noms que la page de la facture
+	 * (`\selling\InvoiceLib::fillPaymentStatusShown()`). Celle qui ne sera pas payée y garde son reste, que sa page tait : le
+	 * panneau revient sur ce choix. Toute autre facture n'en a aucun, et ses règlements visent son net.
+	 *
+	 * La vente d'un abonnement pas encore facturé qu'un avoir corrige se lit de même, son prix ne comptant pas l'avoir. Toute
+	 * autre vente ne coûte aucune lecture.
+	 */
+	public static function fillFinalShown(\selling\Sale|\selling\Invoice $e): void {
+
+		if(
+			$e instanceof \selling\Sale and
+			$e->isPassSubscription() === FALSE
+		) {
+			return;
+		}
+
+		['settled' => $settled, 'overpaid' => $overpaid, 'owed' => $owed] = ($e instanceof \selling\Sale) ?
+			\pass\PaymentLib::getCoverageBySale($e) :
+			\selling\InvoiceLib::getFinalsShown(new \Collection([$e['id'] => $e]));
+
+		$overpaidFinal = $overpaid[$e['id']] ?? NULL;
+		$owedFinal = $owed[$e['id']] ?? NULL;
+
+		$e['settledShown'] = $settled[$e['id']] ?? NULL;
+		$e['overpaidShown'] = $overpaidFinal['overpaid'] ?? NULL;
+		$e['deductedShown'] = (($overpaidFinal['deducted'] ?? 0.0) > 0.0) ? $overpaidFinal : NULL;
+		$e['owedShown'] = (($owedFinal['deducted'] ?? 0.0) > 0.0) ? $owedFinal : NULL;
+
+	}
+
+	/**
+	 * Ce qui reste à rendre au client sur l'avoir d'une livraison d'abonnement (`\pass\PaymentLib::getCreditNotesParts()`), que
+	 * la pièce soit sa vente, sa facture ou sa facture électronique : le panneau vise ce reste, comme « Payé », et non le
+	 * montant de l'avoir, dont une part est déduite de ce que doit l'abonnement. 0 quand il est déduit en entier ou déjà
+	 * rendu, `NULL` pour toute autre pièce, qui ne coûte aucune lecture si elle n'est pas un avoir.
+	 */
+	public static function getRefundLeft(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): ?float {
+
+		$isCreditNote = (
+			($e instanceof \selling\Sale and $e->isPassCreditNote()) or
+			($e instanceof \selling\Invoice and $e->isCreditNote()) or
+			($e instanceof \invoicing\Invoicing and $e['invoice']->notEmpty() and $e['invoice']->isCreditNote())
+		);
+
+		if($isCreditNote === FALSE) {
+			return NULL;
+		}
+
+		$eSale = PaymentTransactionLib::getPassSale($e);
+
+		if($eSale->empty() or $eSale->isPassCreditNote() === FALSE) {
+			return NULL;
+		}
+
+		return \pass\PaymentLib::getCreditNotesParts(new \Collection([$eSale]))[$eSale['id']]['refund'] ?? 0.0;
+
+	}
+
+	/**
+	 * Ce que doit encore la finale d'un abonnement dont un avoir déduit une part (`\selling\InvoiceLib::getOwed()`) : le
+	 * panneau de sa facture électronique vise ce reste, comme le sien (`fillFinalShown()`), que son net ne dit pas. `NULL`
+	 * pour toute autre facture, dont les règlements visent le net.
+	 */
+	public static function getOwedDeducted(\selling\Invoice $eInvoice): ?array {
+
+		$owed = \selling\InvoiceLib::getOwed($eInvoice);
+
+		return ($owed !== NULL and $owed['deducted'] > 0.0) ? $owed : NULL;
 
 	}
 
@@ -177,8 +281,13 @@ class PaymentPageLib {
 				throw new \FailAction($data->e->getModule().'::readerCheckoutSent', [$data->e]);
 			}
 
-			// Lue avant `prepare()`, comme par l'API : un second enregistrement simultané se refuse au lieu d'effacer le premier
-			$state = ($data->e instanceof \invoicing\Invoicing) ? NULL : \payment\PaymentTransactionLib::getState($data->e);
+			if($data->e instanceof \invoicing\Invoicing === FALSE) {
+				PaymentPageLib::validateState($data->e, 'acceptUpdatePayment', 'acceptUpdatePaymentOrCorrect');
+			}
+
+			// Celle que le panneau a prise à son ouverture : un règlement ajouté depuis par une autre personne n'y figure pas, et
+			// s'effacerait. À défaut, lue avant `prepare()`, comme par l'API, pour le second de deux enregistrements simultanés
+			$state = POST('paymentState', '?string') ?? PaymentTransactionLib::getState($data->e);
 
 			$fw = new \FailWatch();
 
@@ -199,44 +308,50 @@ class PaymentPageLib {
 				$after($data, $cPayment);
 			}
 
-			// Réglée en entier, une souscription d'abonnement est facturée (`\pass\PassLib::invoiceOnPayment()`), et son
-			// panneau de règlement ne s'ouvre plus (`\selling\Sale::acceptUpdatePayment()`). Rendu seul (adresse directe, F5),
-			// le panneau se rechargerait comme une couche (`ajax.js`, `ajaxReload`) et serait refusé. La vente s'ouvre donc à
-			// la place du rechargement, liste des ventes comprise : le serveur ne sait pas s'il est seul. Ouvert depuis la fiche
-			// de l'abonnement (`origin`), le panneau y rend la main
-			if(
-				$data->e instanceof \selling\Sale and
-				$data->e->isPassSubscription() and
-				\selling\SaleLib::getById($data->e['id'])['invoice']->notEmpty()
-			) {
+			[$package, $element] = explode('\\', $data->e->getModule());
 
-				if(POST('origin') === 'pass') {
-					throw new \RedirectAction(\pass\PassUi::url($data->e['pass']).'?success=selling\\Sale::updatedPayment');
-				}
-
-				throw new \RedirectAction(\selling\SaleUi::url($data->e).'?success=selling\\Sale::updatedPayment');
-
+			// Ouvert depuis une fenêtre de l'import en comptabilité, le panneau y rend la main
+			if(POST('origin') === 'import') {
+				throw new \BackAction($package, $element.'::updatedPayment');
 			}
 
-			// La finale d'une souscription réglée depuis la fiche de l'abonnement y rend la main de même
+			// Rendu seul (adresse directe, F5) à l'adresse d'un geste de la fiche (`origin`, `updatePayment()`), le panneau mène à la
+			// fiche de l'abonnement, que le règlement soit noté sur la vente ou sur sa facture : il se rechargerait comme une
+			// couche (`ajax.js`, `ajaxReload`) et ouvrirait une ligne de plus, vide, sous le règlement qui vient d'être noté
 			if(
-				$data->e instanceof \selling\Invoice and
+				$data->e instanceof \invoicing\Invoicing === FALSE and
 				POST('origin') === 'pass'
 			) {
 
-				$ePass = (count($data->e['sales']) === 1) ? \pass\PassLib::getBySale(new \selling\Sale(['id' => first($data->e['sales'])])) : new \pass\Pass();
+				$ePass = PaymentPageLib::getPass($data->e);
 
 				if($ePass->notEmpty()) {
-					throw new \RedirectAction(\pass\PassUi::url($ePass).'?success=selling\\Invoice::updatedPayment');
+					throw new \RedirectAction(\pass\PassUi::url($ePass).'?success='.$package.'\\'.$element.'::updatedPayment', httpStatus: 'HTTP/1.1 302 Found');
 				}
 
 			}
-
-			[$package, $element] = explode('\\', $data->e->getModule());
 
 			throw new \ReloadAction($package, $element.'::updatedPayment');
 
 		};
+
+	}
+
+	/**
+	 * L'abonnement dont la fiche a ouvert un panneau de règlement de la vente ou de la facture (`origin`), et où ce panneau
+	 * ramène. Vide quand la pièce n'a pas de fiche à ouvrir, une vente ordinaire, une facture de plusieurs ventes ou une
+	 * structure fermée aux abonnements : l'appelant garde alors la page de la pièce.
+	 */
+	public static function getPass(\selling\Sale|\selling\Invoice $e): \pass\Pass {
+
+		if(
+			\pass\PassSetting::isActive($e['structure']) === FALSE or
+			$e['structure']->canSelling() === FALSE
+		) {
+			return new \pass\Pass();
+		}
+
+		return \pass\PassLib::getBySale(PaymentTransactionLib::getSaleSettled($e));
 
 	}
 
@@ -308,9 +423,11 @@ class PaymentPageLib {
 
 		return function($data) {
 
+			PaymentPageLib::validateState($data->e, 'acceptNeverPaid');
+
 			$fw = new \FailWatch();
 
-			\payment\PaymentTransactionLib::updateNeverPaid($data->e);
+			\payment\PaymentTransactionLib::updateNeverPaid($data->e, checkReplace: TRUE);
 
 			$fw->validate();
 
@@ -320,13 +437,34 @@ class PaymentPageLib {
 
 	}
 
+	/**
+	 * Un écran resté ouvert sur une vente ou une facture qui n'admet plus le geste reçoit une alerte qui dit de recharger, là où
+	 * une garde de la route rendrait une page introuvable. Le Lib rejuge ensuite l'état sous verrou.
+	 *
+	 * @param string $acceptSettled La garde d'une facture que la finale soldée d'un abonnement ne passe pas, sauf pour y
+	 * corriger un règlement (`\selling\Invoice::acceptUpdatePaymentOrCorrect()`).
+	 */
+	public static function validateState(\selling\Sale|\selling\Invoice $e, string $accept, string $acceptSettled = 'acceptUpdatePaymentUnsettled'): void {
+
+		$onFail = fn() => throw new \FailAction('payment\Payment::concurrent');
+
+		$e->validate($accept, onFail: $onFail);
+
+		if($e instanceof \selling\Invoice) {
+			$e->validate($acceptSettled, onFail: $onFail);
+		}
+
+	}
+
 	public static function doDeletePaymentCollection(): \Closure {
 
 		return function($data) {
 
+			PaymentPageLib::validateState($data->e, 'acceptReplacePayment');
+
 			$fw = new \FailWatch();
 
-			\payment\PaymentTransactionLib::deleteAll($data->e);
+			\payment\PaymentTransactionLib::deleteAll($data->e, checkReplace: TRUE);
 
 			$fw->validate();
 
@@ -340,9 +478,9 @@ class PaymentPageLib {
 
 		return function($data) {
 
-			$data->c->validate('canWrite', 'acceptUpdatePayment');
+			$data->c->validate('canUpdatePayment', 'acceptUpdatePayment');
 
-			self::checkUnsettled($data->c);
+			self::fillFinals($data->c);
 
 			$eMethod = \payment\MethodLib::getById(POST('paymentMethod'));
 
@@ -350,18 +488,67 @@ class PaymentPageLib {
 				$eMethod
 					->validateProperty('structure', $data->eStructure)
 					->validate('canUse', 'acceptManualUpdate');
+
+				// Le menu liste tous les modes de la structure : un seul client à qui celui-ci n'est pas ouvert, et rien n'est écrit
+				if($data->c->contains(fn($e) => $eMethod->acceptCustomerType($e['customer']) === FALSE)) {
+					throw new \FailAction('payment\Payment::method.customerTypeBatch', [$eMethod]);
+				}
+
 			}
+
+			// Une vente de distribution ne prend qu'un moyen de ses contrats, comme dans son panneau de règlement
+			$methodsContract = ($eMethod->notEmpty() and $data->c->first() instanceof \selling\Sale) ?
+				\amap\SaleLib::getPaymentMethodsAcceptedBySales($data->c) :
+				[];
 
 			$fw = new \FailWatch();
 
 			foreach($data->c as $e) {
 
 				if(
-					$eMethod->empty() or
-					$eMethod->acceptCustomer($e['customer'])
+					isset($methodsContract[$e['id']]) and
+					in_array($eMethod['id'], $methodsContract[$e['id']]) === FALSE
 				) {
-					\payment\PaymentTransactionLib::updateNotPaidMethod($e, $eMethod);
+					Payment::fail('method.contract', [$e], wrapper: 'ids');
+					continue;
 				}
+
+				// Le mode attendu suffirait à « Payé » pour noter tout l'abonnement, livraisons à faire comprises. La liste des ventes
+				// ne propose pas le geste (`\selling\SaleUi::getBatchList()`)
+				if(self::acceptManualPayment($e) === FALSE) {
+					Payment::fail('method.passWallet', [$e], wrapper: 'ids');
+					continue;
+				}
+
+				// Une finale soldée ou à trop-perçu n'attend plus de règlement : le moyen attendu n'y changerait rien. La liste des
+				// factures ne propose pas le geste (`\selling\InvoiceUi::getListBatch()`), la préparation de la comptabilité permet
+				// de tout cocher. Celle qui ne sera pas payée le reçoit encore, et revient sur ce choix. Une vente se lit de même
+				if($e['finalCovered'] and $e['paymentStatus'] !== \selling\Invoice::NEVER_PAID) {
+					Payment::fail('passNothingOwed', [$e], wrapper: 'ids');
+					continue;
+				}
+
+				// La préparation de la comptabilité propose tous les modes de la structure, quand le panneau retire la cagnotte à un
+				// abonnement que son offre ne fait pas régler par elle (`updatePayment()`)
+				if(
+					$eMethod->notEmpty() and
+					$eMethod['fqn'] === MethodLib::WALLET and
+					\pass\PaymentLib::acceptWallet(PaymentTransactionLib::getPassSale($e)) === FALSE
+				) {
+					Payment::fail('method.passOrdinary', [$e], wrapper: 'ids');
+					continue;
+				}
+
+				// Le menu propose la cagnotte dès que la structure l'utilise, et tous ses clients n'en ont pas
+				if(
+					$eMethod->notEmpty() and
+					$eMethod->acceptCustomer($e['customer']) === FALSE
+				) {
+					Payment::fail('method.walletMissing', [$e], wrapper: 'ids');
+					continue;
+				}
+
+				\payment\PaymentTransactionLib::updateNotPaidMethod($e, $eMethod);
 
 			}
 
@@ -390,21 +577,6 @@ class PaymentPageLib {
 
 	}
 
-	/**
-	 * La finale soldée d'un abonnement ne change plus de règlements (`\selling\Invoice::acceptUpdatePaymentUnsettled()`),
-	 * demandé une fois pour toute la sélection, la question coûtant une lecture.
-	 */
-	private static function checkUnsettled(\Collection $c): void {
-
-		if(
-			$c->first() instanceof \selling\Invoice and
-			\selling\InvoiceLib::getSettled($c) !== []
-		) {
-			throw new \NotExpectedAction('Settled invoice');
-		}
-
-	}
-
 	private static function checkPayCollectionMonths(\Collection $c): void {
 
 		if(self::getPayCollectionMonths($c) > 1) {
@@ -413,13 +585,82 @@ class PaymentPageLib {
 
 	}
 
+	/**
+	 * Ce que les gestes groupés lisent de chaque pièce : la finale d'un abonnement que ses avoirs couvrent (`finalCovered`)
+	 * n'attend plus d'argent, et celle qui doit encore ne doit que son reste (`owedShown`), que « Payé » noterait. La vente
+	 * d'un abonnement sans facture se lit de même (`\pass\PaymentLib::fillCoverageBySales()`), et l'avoir d'une de ses
+	 * livraisons, sur sa vente ou sur sa facture, pour ce qui en reste à rendre au client (`refundLeftShown`). Le mode de
+	 * règlement de l'offre dit si la vente en reçoit un à la main (`acceptManualPayment()`). Demandé une fois pour toute la
+	 * sélection, sans rien lire pour une autre vente.
+	 */
+	private static function fillFinals(\Collection $c): void {
+
+		if($c->first() instanceof \selling\Invoice) {
+			\selling\InvoiceLib::fillPaymentStatusShown($c);
+		} else {
+			\pass\PaymentLib::fillCoverageBySales($c);
+			\pass\PaymentLib::fillPaymentMode($c);
+		}
+
+	}
+
+	/**
+	 * La souscription d'un abonnement réglé par la cagnotte ne reçoit que les débits de ses livraisons faites
+	 * (`\selling\Sale::acceptManualPayment()`). Un tel abonnement n'a pas de facture.
+	 */
+	private static function acceptManualPayment(\Element $e): bool {
+		return ($e instanceof \selling\Sale === FALSE or $e->acceptManualPayment());
+	}
+
+	/**
+	 * « Payé » n'a rien à noter sur une pièce couverte (`finalCovered`), ni sur la facture d'un avoir qui n'a rien à rendre
+	 * au client. Celle-ci garde le choix de son mode, que la préparation de la comptabilité demande à chaque facture.
+	 */
+	private static function isNothingOwed(\Element $e): bool {
+		return ($e['finalCovered'] or $e['refundLeftShown'] === 0.0);
+	}
+
+	// Ce qui ferme « Payé » à une pièce, par la clé de son refus, ou NULL
+	private static function getPaidRefusal(\Element $e): ?string {
+
+		if(self::acceptManualPayment($e) === FALSE) {
+			return 'method.passWallet';
+		}
+
+		return self::isNothingOwed($e) ? 'passNothingOwed' : NULL;
+
+	}
+
+	/**
+	 * Le panneau ne propose que les pièces qui attendent un règlement noté à la main. La liste des factures n'y envoie une
+	 * finale couverte ou un avoir sans rien à rendre (`\selling\InvoiceUi::getListBatch()`) que si elle est ouverte depuis avant
+	 * l'annulation des livraisons, celle des ventes y envoie encore l'avoir. Une sélection qui n'a que des pièces refusées
+	 * n'ouvre rien, et chaque refus nomme la sienne.
+	 */
 	public static function getPaymentStatusCollection(): \Closure {
 
 		return function($data) {
 
-			$data->c->validate('canWrite', 'acceptPayPayment');
+			$data->c->validate('canUpdatePayment', 'acceptPayPayment');
 
-			self::checkUnsettled($data->c);
+			self::fillFinals($data->c);
+
+			$cElementAwaiting = $data->c->find(fn(\Element $e) => self::getPaidRefusal($e) === NULL);
+
+			if($cElementAwaiting->empty()) {
+
+				$fw = new \FailWatch();
+
+				foreach($data->c as $e) {
+					Payment::fail(self::getPaidRefusal($e), [$e]);
+				}
+
+				$fw->validate();
+
+			}
+
+			$data->c = $cElementAwaiting;
+
 			self::checkPayCollectionMonths($data->c);
 
 			throw new \ViewAction($data);
@@ -429,19 +670,22 @@ class PaymentPageLib {
 	}
 
 	/**
-	 * La date de paiement vient du panneau (`getPaymentStatusCollection()`).
+	 * La date de paiement vient du panneau (`getPaymentStatusCollection()`), comme ce qu'il annonçait rendre sur chaque avoir de
+	 * livraisons (`amounts`), que `updatePaid()` compare sous verrou. Une annonce absente ou illisible vaut 0, et se refuse
+	 * comme à « Noter le remboursement ».
 	 */
 	public static function doUpdatePaymentStatusCollection(): \Closure {
 
 		return function($data) {
 
-			$data->c->validate('canWrite', 'acceptPayPayment');
+			$data->c->validate('canUpdatePayment', 'acceptPayPayment');
 
-			self::checkUnsettled($data->c);
+			self::fillFinals($data->c);
 			self::checkPayCollectionMonths($data->c);
 
 			$fw = new \FailWatch();
 
+			$amounts = POST('amounts', 'array');
 			$paidAt = POST('paidAt');
 
 			if(\Filter::check('date', $paidAt) === FALSE) {
@@ -455,23 +699,43 @@ class PaymentPageLib {
 			// SumUp se lit avant toute transaction SQL (`searchPaid()`), et un refus n'arrête pas les autres éléments
 			foreach($data->c as $e) {
 
-				// La cagnotte n'est débitée que du jour, comme dans le formulaire des règlements (`Payment::paidAt.pastWallet`)
+				// Une pièce couverte l'est depuis que le panneau est ouvert, et `updatePaid()` ne refuse que celle qui porte un
+				// règlement attendu. Il ne refuse pas l'abonnement réglé par la cagnotte
+				$refusal = self::getPaidRefusal($e);
+
+				if($refusal !== NULL) {
+					Payment::fail($refusal, [$e], wrapper: 'ids');
+					continue;
+				}
+
 				$ePayment = \payment\PaymentTransactionLib::getNotPaid($e);
 
 				if(
 					$ePayment->notEmpty() and
 					$ePayment['method']->notEmpty() and
-					$ePayment['method']['fqn'] === MethodLib::WALLET and
-					$paidAt !== \Clock::date()
+					$ePayment['method']['fqn'] === MethodLib::WALLET
 				) {
-					Payment::fail('paidAt.pastWallet');
-					continue;
+
+					// La cagnotte ne règle pas un abonnement que son offre ne fait pas régler par elle : « Payé » la débiterait ou la
+					// créditerait. Ni la naissance d'une vente (`\pass\PaymentLib::getDefaultMethod()`) ni un geste ne la pose, et la
+					// réponse ne change donc pas avant l'écriture
+					if(\pass\PaymentLib::acceptWallet(PaymentTransactionLib::getPassSale($e)) === FALSE) {
+						Payment::fail('method.passOrdinary', [$e], wrapper: 'ids');
+						continue;
+					}
+
+					// La cagnotte n'est débitée que du jour, comme dans le formulaire des règlements (`Payment::paidAt.pastWallet`)
+					if($paidAt !== \Clock::date()) {
+						Payment::fail('paidAt.pastWallet');
+						continue;
+					}
+
 				}
 
 				$transaction = \payment\PaymentTransactionLib::searchPaid($e, $paidAt);
 
 				if($transaction !== NULL) {
-					\payment\PaymentTransactionLib::updatePaid($e, $transaction, $paidAt);
+					\payment\PaymentTransactionLib::updatePaid($e, $transaction, $paidAt, ($e['refundLeftShown'] === NULL) ? NULL : var_filter($amounts[$e['id']] ?? NULL, 'int'));
 					LinkLib::deleteOverpaidByElement($e);
 				}
 

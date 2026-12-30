@@ -3,8 +3,8 @@ namespace invoicing;
 
 /**
  * La recherche des factures électroniques, tirée de l'adresse (`InvoicingUi::getSearchFields()`) : une adresse,
- * un tiers, un numéro et une année se posent en `address`, `seller` ou `buyer`, `number` et `date`, les
- * paramètres que la page lit.
+ * un tiers, un numéro, une année et un mois de règlement se posent en `address`, `seller` ou `buyer`, `number`,
+ * `date` et `paidAt`, les paramètres que la page lit.
  *
  * Lancement : dev/test package=invoicing file=InvoicingSearch
  */
@@ -30,7 +30,7 @@ class InvoicingSearchTest extends \Test {
 
 		$fields = InvoicingUi::getSearchFields('seller', ['0225:123', '0225:456'], self::CRITERIA, []);
 
-		$this->assertEquals(['state', 'date', 'address', 'seller', 'number'], array_column($fields, 'name'), 'l\'état des tuiles et l\'année en tête, puis les paramètres que la page lit, le tiers selon le sens');
+		$this->assertEquals(['state', 'date', 'paidAt', 'address', 'seller', 'number'], array_column($fields, 'name'), 'l\'état des tuiles et les dates en tête, puis les paramètres que la page lit, le tiers selon le sens');
 		$this->assertEquals([], array_find(InvoicingUi::getSearchFields('buyer', ['0225:123'], self::CRITERIA, []), fn(array $field) => $field['name'] === 'address')['values'], 'une seule adresse n\'a rien à distinguer');
 
 	}
@@ -60,12 +60,13 @@ class InvoicingSearchTest extends \Test {
 			'buyer' => new \thirdParty\ThirdParty(['id' => 31]),
 			'number' => 'F-2026-7',
 			'date' => '2026',
+			'paidAt' => '2026-07',
 			'page' => 3,
 		]);
 
 		$query = InvoicingUi::getSearchQuery($search);
 
-		$this->assertEquals(['address' => NULL, 'seller' => 12, 'number' => 'F-2026-7', 'date' => '2026', 'state' => NULL], $query->properties, 'aux achats, le fournisseur voyage par son id, sans le client ni la page');
+		$this->assertEquals(['address' => NULL, 'seller' => 12, 'number' => 'F-2026-7', 'date' => '2026', 'paidAt' => '2026-07', 'state' => NULL], $query->properties, 'aux achats, le fournisseur voyage par son id, sans le client ni la page');
 
 		$search->set('direction', Invoicing::OUT);
 		$search->set('seller', new \thirdParty\ThirdParty());
@@ -75,6 +76,15 @@ class InvoicingSearchTest extends \Test {
 
 		$search->set('state', Invoicing::STATE_REFUSED);
 		$this->assertEquals(Invoicing::STATE_REFUSED, InvoicingUi::getSearchQuery($search)->get('state'), 'l\'état d\'une tuile voyage avec les autres critères');
+
+	}
+
+	/** Les critères qu'un lien de l'import pose, et qu'aucune suggestion ne propose, ont un jeton lisible. */
+	public function testMonthsHaveTheirToken(): void {
+
+		$labels = array_column(\main\OmniboxUi::getSearchTokens(new \Search(['date' => '2026-10', 'paidAt' => '2026-07']), InvoicingUi::getSearchFields('seller', [], self::CRITERIA, []), self::URL), 'label');
+
+		$this->assertEquals([s("Facturées en {value}", \util\DateUi::textual('2026-10', \util\DateUi::MONTH_YEAR)), s("Payées en {value}", \util\DateUi::textual('2026-07', \util\DateUi::MONTH_YEAR))], $labels, 'le mois de la facture, puis celui du règlement');
 
 	}
 

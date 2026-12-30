@@ -15,7 +15,7 @@ class DevObserverUi {
 				'plural' => s('espèces'),
 				'singular' => s('espèce'),
 				'gender' => 'f',
-				'description' => s('Les espèces cultivées par votre structure.')
+				'description' => s("Les espèces cultivées par votre structure. Quand `name` est un autre nom d'une espèce du référentiel, comme « Petit pois » pour le pois, et que `reference` est à null, une création ou une modification qui envoie `name` remplit `reference`, et `family` si elle est aussi à null. `name` ne change pas et `fqn` reste à null. L'espèce garde ensuite cette référence, même renommée, et ses lignes dans les paniers passent à l'espèce du référentiel.")
 			],
 			'plant\Family' => [
 				'title' => s("Familles botaniques"),
@@ -29,7 +29,7 @@ class DevObserverUi {
 				'plural' => s('prévisionnels de récolte'),
 				'singular' => s('prévisionnel de récolte'),
 				'gender' => 'm',
-				'description' => s('Les prévisionnels de récolte par espèce et par saison (quantité attendue, répartition professionnel / autoconsommation).')
+				'description' => s('Les prévisionnels de récolte par espèce et par saison (quantité attendue, prix, répartition entre particuliers et professionnels).')
 			],
 			'plant\Size' => [
 				'title' => s('Calibres'),
@@ -75,8 +75,29 @@ class DevObserverUi {
 	public static function apiRoutes(): array {
 
 		return [
+			'DELETE plant/{id}' => [
+				'precondition' => [
+					'accept_delete' => s("Vous ne pouvez pas supprimer une espèce du référentiel. Désactivez-la plutôt."),
+				],
+			],
+			'POST forecast' => [
+				'precondition' => [
+					'accept_create' => s("Une ferme école ne peut pas ajouter d'espèce au prévisionnel."),
+				],
+			],
+			'PUT forecast/{id}' => [
+				'precondition' => [
+					'accept_update' => s("Une ferme école ne peut pas modifier son prévisionnel."),
+				],
+			],
+			'DELETE forecast/{id}' => [
+				'precondition' => [
+					'accept_delete' => s("Une ferme école ne peut pas retirer d'espèce du prévisionnel."),
+				],
+			],
 			'PUT plant/{id}/vignette' => [
 				'label' => s("Déposer la vignette d'une culture"),
+				'precondition' => [],
 				'body' => [
 					'type' => 'object',
 					'required' => ['content'],
@@ -91,10 +112,12 @@ class DevObserverUi {
 			],
 			'DELETE plant/{id}/vignette' => [
 				'label' => s("Retirer la vignette d'une culture"),
+				'precondition' => [],
 				'body' => FALSE,
 			],
 			'GET plant/{id}/community' => [
 				'label' => s("Lire la bibliothèque de cultures d'une espèce"),
+				'precondition' => [],
 				'response' => [
 					'description' => s("Ce que la bibliothèque de cultures montre de l'espèce dans sa vue simplifiée, d'après les plans de culture des structures qui la partagent : les créneaux d'implantation, un par mois, avec leurs semaines médianes et les variétés que les structures y cultivent, et les conduites les plus pratiquées. La route sert l'espèce du référentiel dont l'espèce de la structure est la copie, si c'est un légume annuel. Elle demande de gérer la structure, et que la structure cultive des légumes et partage ses plans de culture. Un mois ne devient un créneau qu'à {slot} structures, une variété n'y figure qu'à {variety} structures. Sans filtre de climat, la route lit le climat que la personne a retenu dans la bibliothèque, et tous les climats quand il réunit trop peu de structures (climateFallback). Pour les espèces que les structures saisissent en plantation comme en semis (fqn {merged}), action est sans effet, la route lit les deux ensemble et la réponse dit planting.", ['merged' => implode(', ', \plant\PlantSetting::COMMUNITY_MERGED_PLANTS), 'slot' => \aggregate\CultivationSetting::SLOT_STRUCTURES_MIN, 'variety' => \aggregate\CultivationSetting::SLOT_VARIETY_STRUCTURES_MIN]),
 					'schema' => [
@@ -191,13 +214,44 @@ class DevObserverUi {
 
 	public static function apiFields(): array {
 
+		$productions = fn(string $description): array => [
+			'type' => 'array',
+			'nullable' => TRUE,
+			'items' => ['type' => 'integer'],
+			'description' => $description,
+		];
+
 		return [
+			'plant\PlantGlobal' => [
+				'productions' => $productions(s("Les identifiants des productions de l'espèce, vide pour aucune, null quand elles ne sont pas connues. productionList donne ceux des ateliers de votre structure, dans son champ production.")),
+			],
+			'plant\Tag' => [
+				'productions' => $productions(s("Les identifiants des productions du tag, vide pour aucune, null quand elles ne sont pas connues. productionList donne ceux des ateliers de votre structure, dans son champ production.")),
+			],
 			'plant\Plant' => [
 				'vignette' => [
 					'type' => 'string',
 					'format' => 'uri',
 					'nullable' => TRUE,
 					'description' => s("Adresse de la vignette, ou null si la culture n'en a pas"),
+				],
+			],
+			'plant\Variety' => [
+				'stock' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => 12000,
+					'description' => s("Semences en stock, en graines dans la réponse. À la modification, la valeur envoyée est en graines, ou en grammes avec `unit` à `gram`. Sans `unit`, elle est en graines."),
+				],
+				'unit' => [
+					'type' => 'string',
+					'enum' => [Variety::UNIT_SEED, Variety::UNIT_GRAM],
+					'nullable' => TRUE,
+					'writeOnly' => TRUE,
+					// La création n'écrit ni le stock ni son unité
+					'gestures' => ['update'],
+					'example' => Variety::UNIT_SEED,
+					'description' => s("Unité de la valeur que vous envoyez dans `stock`, `seed` pour des graines ou `gram` pour des grammes. Les grammes sont convertis en graines d'après `weightSeed1000`, et refusés si la variété n'en a pas. La valeur est en graines quand `unit` est absent ou à null. Aucune lecture ne rend ce champ."),
 				],
 			],
 		];

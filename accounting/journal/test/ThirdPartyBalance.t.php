@@ -1244,6 +1244,152 @@ class ThirdPartyBalanceTest extends \bank\BankFixtureTest {
 
 	}
 
+	/**
+	 * Deux lettrages simultanés d'un même trop-perçu : le second a lu ses lignes avant que le premier ne coupe le
+	 * règlement, puis a attendu le verrou de l'exercice. Il est refusé, et le règlement n'est coupé qu'une fois.
+	 */
+	public function testManualLetteringReadsItsLinesAgainUnderLock(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		[$eThirdParty] = $this->getThirdParties();
+		$eFinancialYear = $this->getFinancialYear();
+
+		$eOperationInvoice = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::DEBIT, 440.00, $eThirdParty, $this->getDateBefore(40));
+		$eOperationPayment = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::CREDIT, 500.00, $eThirdParty, $this->getDateBefore(20));
+
+		$ids = [$eOperationInvoice['id'], $eOperationPayment['id']];
+		$row = $this->getRow($eThirdParty);
+
+		$cOperationFirst = ThirdPartyBalanceLib::getOpenOperations($eFinancialYear, $row, $ids);
+		$cOperationSecond = ThirdPartyBalanceLib::getOpenOperations($eFinancialYear, $row, $ids);
+
+		$lettering = NULL;
+		$queries = \Database::capture(function() use($eFinancialYear, $cOperationFirst, $ids, &$lettering): void {
+			$lettering = LetteringLib::letter($eFinancialYear, $cOperationFirst, $ids);
+		});
+
+		$read = fn() => array_values(array_map(
+			fn(array $operation) => [$operation['amount'], $operation['lettering']],
+			Operation::model()
+				->select(['id', 'amount', 'lettering'])
+				->whereHash($eOperationPayment['hash'])
+				->sort(['id' => SORT_ASC])
+				->getCollection()
+				->getArrayCopy()
+		));
+
+		$expected = [[440.00, $lettering], [60.00, NULL]];
+
+		$this->assertEquals($expected, $read(), 'le premier lettrage coupe le règlement');
+
+		$fw = new \FailWatch();
+
+		$this->assertEquals(NULL, LetteringLib::letter($eFinancialYear, $cOperationSecond, $ids), 'le second ne lettre rien');
+		$this->assertTrue($fw->has('Operation::lettering.scope'), 'une ligne a changé depuis l\'affichage : '.$fw);
+		$this->assertEquals($expected, $read(), 'le règlement n\'est pas coupé une seconde fois');
+
+		$financialYear = $this->findLock($queries, $eFinancialYear);
+		$lines = $this->findLockOn($queries, Operation::model());
+
+		$this->assertTrue($financialYear !== NULL and $lines !== NULL and $financialYear < $lines, 'l\'exercice est verrouillé, puis les lignes');
+		$this->assertTrue($this->findLock($queries, $eOperationPayment, $lines) !== NULL, 'le règlement à couper est relu sous verrou : une numérotation a pu passer');
+
+	}
+
+	/**
+	 * Une ligne changée pendant l'attente du verrou de l'exercice : le lettrage est refusé et rien n'est écrit, quelle que
+	 * soit la propriété changée.
+	 */
+	public function testManualLetteringRefusesALineChangedMeanwhile(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		[$eThirdParty, $eThirdPartyOther] = $this->getThirdParties();
+		$eFinancialYear = $this->getFinancialYear();
+
+		foreach([
+			'compte' => ['accountLabel' => '41199999'],
+			'tiers' => ['thirdParty' => $eThirdPartyOther['id']],
+			'date' => ['date' => $this->getDateBefore(10)],
+			'sens' => ['type' => Operation::DEBIT],
+			'montant' => ['amount' => 299.00],
+			'lettre' => ['lettering' => 'zy'],
+			'aucune' => [],
+		] as $property => $values) {
+
+			$eOperationInvoice = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::DEBIT, 300.00, $eThirdParty, $this->getDateBefore(40));
+			$eOperationPayment = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::CREDIT, 300.00, $eThirdParty, $this->getDateBefore(20));
+
+			$ids = [$eOperationInvoice['id'], $eOperationPayment['id']];
+			$cOperation = ThirdPartyBalanceLib::getOpenOperations($eFinancialYear, $this->getRow($eThirdParty), $ids);
+
+			if($values !== []) {
+				// Pas de build() : ce qu'un autre geste a écrit entre la lecture de la page et le verrou
+				Operation::model()->whereId($eOperationPayment['id'])->update($values);
+			}
+
+			$fw = new \FailWatch();
+			$lettering = LetteringLib::letter($eFinancialYear, $cOperation, $ids);
+
+			$this->assertEquals($values !== [], $lettering === NULL, $property.' : lettré seulement si rien n\'a changé');
+			$this->assertEquals($values !== [], $fw->has('Operation::lettering.scope'), $property.' : le refus dit qu\'une ligne a changé, lu : '.$fw);
+			$this->assertEquals($lettering, OperationLib::getById($eOperationInvoice['id'])['lettering'], $property.' : la facture n\'a que la lettre rendue');
+
+			// Hors du cas suivant, qui lit le même tiers
+			Operation::model()->whereId('IN', $ids)->update(['lettering' => NULL, 'letteredAt' => NULL]);
+
+		}
+
+	}
+
+	/**
+	 * Le lettrage manuel ne verrouille que l'exercice et les lignes, par leur identifiant : une lettre ou un groupe partiel
+	 * relus sous verrou tiendraient l'intervalle où un import pose ses lettres, et l'interbloqueraient.
+	 */
+	public function testManualLetteringLocksNoLetter(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		[$eThirdParty] = $this->getThirdParties();
+		$eFinancialYear = $this->getFinancialYear();
+
+		$eOperationInvoice = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::DEBIT, 300.00, $eThirdParty, $this->getDateBefore(40));
+		$eOperationDeposit = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::CREDIT, 100.00, $eThirdParty, $this->getDateBefore(20));
+		$eOperationRest = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::CREDIT, 200.00, $eThirdParty, $this->getDateBefore(10));
+
+		$expected = LetteringLib::getNext($eFinancialYear);
+
+		foreach([
+			'un groupe partiel posé' => [$eOperationInvoice['id'], $eOperationDeposit['id']],
+			'le groupe partiel soldé' => [$eOperationInvoice['id'], $eOperationDeposit['id'], $eOperationRest['id']],
+		] as $label => $ids) {
+
+			$cOperation = ThirdPartyBalanceLib::getOpenOperations($eFinancialYear, $this->getRow($eThirdParty), $ids);
+
+			$queries = \Database::capture(function() use($eFinancialYear, $cOperation, $ids): void {
+				LetteringLib::letter($eFinancialYear, $cOperation, $ids);
+			});
+
+			$this->assertTrue($this->findLock($queries, $eFinancialYear) !== NULL, $label.' : l\'exercice est verrouillé');
+			$this->assertEquals(NULL, $this->findQuery($queries, fn(string $query) => (
+				$this->isLock($query, Operation::model()) and
+				preg_match('/WHERE.*`lettering`/s', $query) === 1
+			)), $label.' : aucune lettre ne l\'est');
+
+		}
+
+		$this->assertEquals($expected, OperationLib::getById($eOperationRest['id'])['lettering'], 'le groupe est soldé sous sa lettre');
+
+	}
+
+
 	/** Exercice clos ou porte close : ni lettre posée, ni lettre retirée. */
 	public function testManualLetteringNeedsAWritableAccrualYear(): void {
 
@@ -1267,6 +1413,28 @@ class ThirdPartyBalanceTest extends \bank\BankFixtureTest {
 		$cOperationLettered = ThirdPartyBalanceLib::getLetteredOperations($eFinancialYear, $row, $lettering);
 
 		$this->assertEquals([2, 2], [$cOperationOpen->count(), $cOperationLettered->count()], 'le témoin : les deux périmètres se lisent sur l\'exercice ouvert');
+
+		// Clos par une autre requête depuis la lecture : l'élément se croit ouvert, la base dit le contraire. Écrit par le
+		// modèle, sans la clôture ni ses contrôles, seul compte le statut qu'elle laisse.
+		\financialYear\FinancialYear::model()->whereId($eFinancialYear)->update(['status' => \financialYear\FinancialYear::CLOSE, 'closeDate' => $this->getSituationDate()]);
+
+		foreach([
+			'rien ne se lettre' => fn() => LetteringLib::letter($eFinancialYear, $cOperationOpen, $ids) === NULL,
+			'rien ne se délettre' => fn() => LetteringLib::unletter($eFinancialYear, $cOperationLettered, $lettering) === FALSE,
+		] as $what => $gesture) {
+
+			$eFinancialYear['status'] = \financialYear\FinancialYear::OPEN;
+			$eFinancialYear['closeDate'] = NULL;
+
+			$fw = new \FailWatch();
+			$this->assertTrue($gesture(), 'clos depuis la lecture, '.$what);
+			$this->assertTrue($fw->has('Operation::FinancialYear.notUpdatable'), 'refusé par l\'exercice relu : '.$fw);
+
+		}
+
+		\financialYear\FinancialYear::model()->whereId($eFinancialYear)->update(['status' => \financialYear\FinancialYear::OPEN, 'closeDate' => NULL]);
+		$eFinancialYear['status'] = \financialYear\FinancialYear::OPEN;
+		$eFinancialYear['closeDate'] = NULL;
 
 		// L'élément de l'exercice est celui que le Lib interroge : l'état clos se pose sur lui.
 		$eFinancialYear['status'] = \financialYear\FinancialYear::CLOSE;
@@ -1358,7 +1526,7 @@ class ThirdPartyBalanceTest extends \bank\BankFixtureTest {
 		// s'affiche qu'avec un document à ouvrir (retour du 21/09/2026, qui revient sur la
 		// retouche du 20/09).
 		$this->assertEquals(
-			[2, 0],
+			[1, 0],
 			[substr_count($readOnly, '/livre-journal?hash='.$eOperationInvoice['hash'].'"'), substr_count($readOnly, 'href="/facture/')],
 			'la pièce mène aux écritures, et aucun rouage sans document à ouvrir'
 		);

@@ -1,19 +1,32 @@
 <?php
+
+// Le bloc des comptes à paramétrer, que l'écran affiche et qu'un import refusé repeint
+$getAdvice = function(\structure\Structure $eStructure, bool $hasSaleAccount, bool $hasItemMissingAccount, int $productsActive): string {
+
+	// Le livre des recettes range toute vente au compte 70 (`selling\Item::getAccountNumber()`) : il n'a rien à paramétrer
+	if($hasSaleAccount or $hasItemMissingAccount === FALSE or $eStructure['eFinancialYear']->isCashReceipts()) {
+		return '';
+	}
+
+	return new \preaccounting\PreaccountingUi()->getMissingProfileAccounts($eStructure, $productsActive);
+
+};
+
 new AdaptativeView('/@/import/ventes:regulariser', function($data, StructureTemplate $t) {
 
 	new \preaccounting\PreaccountingUi()->setImportMeta(
 		$t,
 		$data->eStructure,
-		\main\DesignUi::getPageHeader(s("Règlements sans trace"), back: \structure\StructureUi::urlBase($data->eStructure).'/import/ventes:synthese')
+		\main\DesignUi::getPageHeader(s("Règlements à traiter"), back: \preaccounting\PreaccountingUi::urlMonth($data->eStructure, $data->month))
 	);
 
 	echo new \preaccounting\PreaccountingUi()->pending($data->eStructure, $data->summary, $data->month, $data->cPayment, $data->cSale, $data->cRegister, $data->cPaymentBySale);
 
 });
 
-new AdaptativeView('/@/import/ventes:synthese', function($data, StructureTemplate $t) {
+new AdaptativeView('/@/import/ventes:synthese', function($data, StructureTemplate $t) use($getAdvice) {
 
-	new \preaccounting\PreaccountingUi()->setImportMeta($t, $data->eStructure, \main\DesignUi::getPageHeader(\preaccounting\PreaccountingUi::getImportTitle($data->eStructure)));
+	new \preaccounting\PreaccountingUi()->setImportMeta($t, $data->eStructure, new \preaccounting\ImportGridUi()->getHeader($data->eStructure, $data->grid, $data->importRefusal));
 
 	if($data->summary['total'] === 0) {
 
@@ -27,27 +40,42 @@ new AdaptativeView('/@/import/ventes:synthese', function($data, StructureTemplat
 		echo new \financialYear\HasVatUi()->getGate($data->eStructure, $data->eFinancialYearHasVat, $data->eConfiguration, $data->gesture, $data->isHasVatWritable);
 	}
 
-	// En tête et sans interrompre : l'écran reste consultable, un compte peut déjà avoir été posé
-	// article par article. L'affiche dit ce qui manque, elle ne prend pas la place de ce qui marche.
-	// Le livre des recettes range toute vente au compte 70 (`selling\Item::getAccountNumber()`) : il
-	// n'a rien à paramétrer.
-	if($data->hasSaleAccount === FALSE and $data->hasSaleToImport and $data->eStructure['eFinancialYear']->isCashReceipts() === FALSE) {
-		echo '<div id="preaccounting-import-profile">'.new \preaccounting\PreaccountingUi()->getMissingProfileAccounts($data->eStructure, $data->productsActive).'</div>';
-	}
-
 	if($data->hasSelfConsumption) {
 		echo new \preaccounting\PreaccountingUi()->getSelfConsumptionInfo($data->eStructure);
 	}
 
-	echo new \preaccounting\PreaccountingUi()->check($data->eStructure, $data->summary, $data->canImportMonth, $data->imported);
+	echo new \preaccounting\ImportGridUi()->get(
+		$data->eStructure, $data->summary, $data->grid, $data->month, $data->importRefusal, $data->imported,
+		advice: $getAdvice($data->eStructure, $data->hasSaleAccount, $data->hasItemMissingAccount, $data->productsActive)
+	);
 
 });
 
-// La page du mois reste en place sur ce qui reste à importer, avec l'alerte de la source qui a échoué
-new JsonView('doImportMonth', function($data, AjaxTemplate $t) {
+// L'écran d'où part le geste reste en place sur ce qui reste à importer, avec l'alerte de la source qui a échoué
+new JsonView('doImportMonth', function($data, AjaxTemplate $t) use($getAdvice) {
 
-	$t->qs('#preaccounting-import-month')->outerHtml(new \preaccounting\ImportUi()->getContent($data->eStructure, $data->month, $data->sources, $data->count));
+	if($data->isGrid) {
+		$t->qs('#preaccounting-import')->outerHtml(new \preaccounting\ImportGridUi()->get(
+			$data->eStructure, $data->summary, $data->grid, $data->month, $data->importRefusal, $data->imported,
+			advice: $getAdvice($data->eStructure, $data->hasSaleAccount, $data->hasItemMissingAccount, $data->productsActive)
+		));
+	} else {
+		$t->qs('#preaccounting-import-month')->outerHtml(new \preaccounting\ImportUi()->getContent($data->eStructure, $data->month, $data->sources, $data->count));
+	}
 
+	$t->js()->errors($data->fw);
+
+});
+
+new JsonView('doImportAll', function($data, AjaxTemplate $t) use($getAdvice) {
+
+	// Et non closePanel(), qui n'attend pas la fermeture : le bandeau d'erreur posé ensuite partirait avec le panneau
+	$t->js()->purgeLayers();
+	$t->qs('#preaccounting-import')->outerHtml(new \preaccounting\ImportGridUi()->get(
+		$data->eStructure, $data->summary, $data->grid, $data->month, $data->importRefusal, $data->imported,
+		isInterrupted: TRUE,
+		advice: $getAdvice($data->eStructure, $data->hasSaleAccount, $data->hasItemMissingAccount, $data->productsActive)
+	));
 	$t->js()->errors($data->fw);
 
 });
@@ -59,15 +87,14 @@ new AdaptativeView('/@/import/ventes', function($data, StructureTemplate $t) {
 
 	$needsWalletData = ($data->type === 'wallet' and ($data->eSellingConfiguration['walletCustomerAccountNumber'] === NULL or $data->eSellingConfiguration['walletGiftVoucherAccountNumber'] === NULL));
 
-	new \preaccounting\PreaccountingUi()->setImportMeta($t, $data->eStructure, new \preaccounting\PreaccountingUi()->getMonthHeader($data->eStructure));
+	new \preaccounting\PreaccountingUi()->setImportMeta($t, $data->eStructure, new \preaccounting\PreaccountingUi()->getMonthHeader($data->eStructure, $data->from));
 
 	if($data->eStructure->conf(\structure\Feature::class)['hasSales'] === FALSE and $data->cOperation->empty() and $data->cDocument->empty()) {
 
 		$start = '<p>'.($data->eStructure['eFinancialYear']->isCashReceipts() ?
 			s("Vos ventes passent par cette page avant d'entrer dans votre livre des recettes. Après vos premières ventes, vous pourrez les y importer.") :
-			s("La précomptabilité est l'opération préparatoire de vos ventes avant l'intégration dans votre comptabilité. Après avoir réalisé vos premières ventes, vous pourrez les importer en comptabilité.")
+			s("Vos ventes passent par cette page avant d'entrer dans votre comptabilité. Après vos premières ventes, vous pourrez les y importer.")
 		).'</p>';
-		$start .= '<p>'.s("À ce jour, vous n'avez pas encore utilisé le module de vente, l'import n'est donc pas encore disponible.").'</p>';
 
 		echo \main\DesignUi::getStartPoster(
 			title: s("Bienvenue sur la page d'import de vos opérations"),
@@ -97,7 +124,7 @@ new AdaptativeView('/@/import/ventes', function($data, StructureTemplate $t) {
 
 	// Seulement s'il manque un compte à un article vendu : le mois peut n'en manquer d'aucun, et le livre
 	// des recettes jamais, puisque tout y va au compte 70
-	if($data->hasSaleAccount === FALSE and $data->hasInternalItems) {
+	if($data->hasSaleAccount === FALSE and $data->hasProducts) {
 		echo new \preaccounting\PreaccountingUi()->getMissingProfileAccounts($data->eStructure, $data->productsActive, $data->type, $data->from);
 	}
 
@@ -150,7 +177,7 @@ new AdaptativeView('/@/import/ventes', function($data, StructureTemplate $t) {
 		// Tue quand l'affiche de tête porte déjà le même lien : elle le dit en grand et sans « vous
 		// pouvez également », dix lignes plus haut. Deux invitations au même écran se lisent comme
 		// deux destinations.
-		if($data->hasInternalItems and $data->hasSaleAccount) {
+		if($data->hasProducts and $data->hasSaleAccount) {
 
 			$content .= '<br />';
 			$content .= s("Vous pouvez également <link>configurer des numéros de compte par défaut</link> pour les différentes catégories des produits que vous vendez.", ['link' => '<a href="/company/configuration:updatePreaccounting?id='.$data->eStructure['id'].\preaccounting\PreaccountingUi::getOriginArguments($data->type, $data->from).'">']);
@@ -207,24 +234,8 @@ new AdaptativeView('/@/import/ventes', function($data, StructureTemplate $t) {
 			s("Les numéros de compte de vos cagnottes doivent être paramétrés pour pouvoir réaliser l'import dans le livre.") :
 			s("Les numéros de compte de vos cagnottes doivent être paramétrés pour pouvoir réaliser l'import en comptabilité."));
 
-		$eConfiguration = $data->eSellingConfiguration;
-
 		echo '<div class="mb-2">';
-			$form = new \util\FormUi();
-
-			echo $form->openAjax('/selling/configuration:doUpdateWallet', ['id' => 'configuration-update-wallet', 'autocomplete' => 'off']);
-
-				echo $form->hidden('id', $eConfiguration['id']);
-				echo $form->hidden('walletShopPaymentStatus', $eConfiguration['walletShopPaymentStatus']);
-				echo $form->hidden('walletOnlineMin', $eConfiguration['walletOnlineMin']);
-				echo $form->hidden('walletOnlineMax', $eConfiguration['walletOnlineMax']);
-				echo $form->hidden('walletOnlineDefault', $eConfiguration['walletOnlineDefault']);
-					echo $form->dynamicGroups($eConfiguration, ['walletCustomerAccountNumber', 'walletGiftVoucherAccountNumber']);
-				echo $form->group(
-					content: $form->submit(s("Enregistrer"))
-				);
-
-			echo $form->close();
+			echo new \preaccounting\PreaccountingUi()->getWalletAccountsForm($data->eSellingConfiguration);
 		echo '</div>';
 
 		$step++;

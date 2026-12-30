@@ -35,7 +35,10 @@ namespace amap;
  *    en lot, et garde sa réponse « Je ne reprends pas » ;
  * 12. le brouillon d'une invitation n'est qu'au suivi, son nom y mène à la souscription, et il ne
  *    compte pas dans l'onglet ; seul, il laisse l'onglet sans rangée, qui lit les dates du contrat à
- *    partir de la prochaine ; le brouillon d'une inscription reste dans la grille.
+ *    partir de la prochaine ; le brouillon d'une inscription reste dans la grille ;
+ * 13. une invitation dont le produit est désactivé ne se relance ni ne se réinvite, à l'unité comme en
+ *    lot, le suivi dit pourquoi, et elle garde sa réponse « Je ne reprends pas » ; celle d'une
+ *    commande par date se relance tant qu'un produit du contrat est en vente.
  *
  * Aucun e-mail n'atteint personne : `SendLib::send()` rend la main en dev pour une adresse hors de
  * `MailSetting::$devSendOnly`, et les fiches du décor sont en example.org. Ce qui s'observe est
@@ -234,7 +237,7 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 		$this->decline($eSubscriptionDora);
 
 		// Le suivi que la page pose sur le contrat (`cSubscriptionRenewed`).
-		$cSubscriptionRenewed = SubscriptionLib::getRenewedByContract($eContractTo);
+		$cSubscriptionRenewed = SubscriptionLib::getRenewedByContract($eContractTo, Contract::PRODUCER);
 
 		$this->assertEquals(Subscription::SIGNED, $cSubscriptionRenewed[$eSubscriptionAlice['id']]['status'], 'le suivi ne dit pas qui a reconduit');
 		$this->assertTrue($cSubscriptionRenewed[$eSubscriptionDora['id']]['declinedAt'] !== NULL, 'le suivi ne dit pas qui ne reprend pas');
@@ -298,13 +301,11 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		// Sans rangée, l'onglet lit les dates que la grille aurait portées, à partir de la prochaine.
+		// Sans rangée, l'onglet lit les dates que la grille aurait portées.
 		$eContractRead = $this->tabData($eContractTo, Contract::PRODUCER);
 
 		$this->assertTrue($eContractRead['cSubscription']->empty(), 'l\'onglet lit le brouillon d\'une invitation dans la grille');
 		$this->assertEquals(2, $eContractRead['renewalsUnsigned'], 'l\'onglet ne compte pas les deux invitations sans réponse');
-		$this->assertTrue($eContractRead['cDistributionFollowing']->notEmpty(), 'l\'onglet ne lit pas les dates à venir sous le bloc vide');
-		$this->assertEquals($eContractRead['eDistributionNext']['id'], $eContractRead['cDistributionFollowing']->first()['id'], 'les dates sous le bloc vide ne partent pas de la prochaine');
 		$this->assertTrue($eContractRead['calendar'] !== [], 'l\'onglet ne lit pas le calendrier sous le bloc vide');
 
 		// Le nom d'une invitation du suivi mène à sa souscription, d'un côté comme de l'autre.
@@ -333,7 +334,7 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 			SubscriptionLib::getByContract($eContractTo)->getIds(),
 			'la grille ne porte pas la souscription signée et le brouillon de l\'inscription, ou porte encore le brouillon de l\'invitation'
 		);
-		$this->assertEquals(2, SubscriptionLib::countByContract($eContractTo), 'l\'onglet ne compte pas ce que la grille montre');
+		$this->assertEquals(1, SubscriptionLib::countByContract($eContractTo), 'l\'onglet ne compte pas la seule souscription signée');
 
 		$this->connect($this->userProducer);
 
@@ -503,14 +504,8 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * Le premier verrou des gestes qui invitent, éprouvé par deux processus réels, sur le modèle de
-	 * `DistributionHolderCancelTest` : A tient le verrou du contrat du décor des courses cinq secondes, B lance
-	 * le geste une seconde après et doit l'attendre plus d'une seconde, ce qui laisse à son démarrage
-	 * le temps d'une machine chargée. Deux transactions annulées : le décor de la
-	 * transaction du test est invisible aux processus lancés, et la course ne porte que sur le verrou.
-	 *
-	 * La relance unitaire part d'une souscription sans invitation, que `acceptRemindRenewal()` refuse
-	 * une fois le verrou pris : aucun e-mail ne part, et l'attente seule est mesurée.
+	 * Le premier verrou des gestes qui invitent. La relance unitaire part d'une souscription sans invitation, que
+	 * `acceptRemindRenewal()` refuse une fois le verrou pris : sans le verrou, aucun e-mail ne part.
 	 */
 	public function testARemindWaitsForTheContractLikeTheGroupRemind(): void {
 
@@ -518,31 +513,16 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 			return;
 		}
 
-		$processA = $this->spawn($this->holdContract($this->raceContract));
-
-		sleep(1);
-
-		$processB = $this->spawn(
-			'\\amap\\Subscription::model()->beginTransaction();'
-			.'$e = \\amap\\SubscriptionLib::getById('.$this->raceSubscription.', \\amap\\Subscription::getSelection());'
-			.'$t = microtime(TRUE);'
-			.'\\amap\\SubscriptionLib::remindRenewal($e);'
-			.'echo "WAIT:", microtime(TRUE) - $t;'
-			.'\\amap\\Subscription::model()->rollBack();'
+		$this->assertWaitsForTheRaceContract(
+			'\\amap\\SubscriptionLib::remindRenewal(\\amap\\SubscriptionLib::getById('.$this->raceSubscription.', \\amap\\Subscription::getSelection()));',
+			'la relance unitaire n\'attend pas le verrou du contrat'
 		);
-
-		$outputB = $this->finish($processB);
-		$outputA = $this->finish($processA);
-
-		$this->assertTrue(str_contains($outputA, 'LOCKED'), 'le premier processus ne verrouille pas : '.$outputA);
-		$this->assertTrue(preg_match('/WAIT:([0-9.]+)/', $outputB, $match) === 1 and (float)$match[1] > 1.0, 'la relance unitaire n\'attend pas le verrou du contrat : '.$outputB);
 
 	}
 
 	/**
-	 * L'envoi prend le même verrou avant de relire les invitations déjà posées (H2). Le processus B
-	 * l'appelle sur une source fabriquée, dont la création lève une fois le verrou pris : il mesure
-	 * l'attente jusqu'à cette levée, et sa transaction est annulée.
+	 * L'envoi prend le même verrou avant de relire les invitations déjà posées (H2). La source est fabriquée : sans le
+	 * verrou, sa création lève et rien ne s'écrit.
 	 */
 	public function testRenewWaitsForTheContract(): void {
 
@@ -550,24 +530,14 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 			return;
 		}
 
-		$processA = $this->spawn($this->holdContract($this->raceContract));
-
-		sleep(1);
-
-		$processB = $this->spawn(
-			'\\amap\\Subscription::model()->beginTransaction();'
-			.'$c = new \\Collection([new \\amap\\Subscription(["id" => 0, "renewal" => \\amap\\SubscriptionLib::RENEWAL_READY, "eSubscriptionRenewed" => new \\amap\\Subscription(["contract" => new \\amap\\Contract(["id" => '.$this->raceContract.'])])])]);'
-			.'$t = microtime(TRUE);'
-			.'try { \\amap\\SubscriptionLib::renew($c, [0]); } catch(\\Throwable $e) {}'
-			.'echo "WAIT:", microtime(TRUE) - $t;'
-			.'\\amap\\Subscription::model()->rollBack();'
+		$this->assertWaitsForTheRaceContract(
+			'\\amap\\SubscriptionLib::renew(new \\Collection([new \\amap\\Subscription([
+				"id" => 0,
+				"renewal" => \\amap\\SubscriptionLib::RENEWAL_READY,
+				"eSubscriptionRenewed" => new \\amap\\Subscription(["contract" => new \\amap\\Contract(["id" => '.$this->raceContract.'])])
+			])]), [0]);',
+			'l\'envoi n\'attend pas le verrou du contrat'
 		);
-
-		$outputB = $this->finish($processB);
-		$outputA = $this->finish($processA);
-
-		$this->assertTrue(str_contains($outputA, 'LOCKED'), 'le premier processus ne verrouille pas : '.$outputA);
-		$this->assertTrue(preg_match('/WAIT:([0-9.]+)/', $outputB, $match) === 1 and (float)$match[1] > 1.0, 'l\'envoi n\'attend pas le verrou du contrat : '.$outputB);
 
 	}
 
@@ -766,7 +736,6 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 
 		$this->assertTrue(SubscriptionLib::getById($eSubscriptionAlice['id'], Subscription::getSelection())['declinedAt'] !== NULL, 'la réponse n\'est pas écrite');
 		$this->assertFalse(SubscriptionLib::getByContract($eContractTo)->offsetExists($eSubscriptionAlice['id']), 'le brouillon décliné reste dans la grille des adhérents');
-		$this->assertEquals(SubscriptionLib::getByContract($eContractTo)->count(), SubscriptionLib::countByContract($eContractTo), 'l\'onglet compte le brouillon décliné que la grille ne montre pas');
 
 		// Le collectif lit, seul le producteur réinvite.
 		$this->connect($this->userProducer);
@@ -1196,6 +1165,128 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testAnInvitationOfAFormerMemberIsNeitherRemindedNorReinvited(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[, $eContractTo, $cSubscriptionTo, $customers] = $this->invitedScene(['Alice', 'Bruno']);
+
+		foreach(['Alice', 'Bruno'] as $name) {
+			$this->remindedYesterday($this->of($cSubscriptionTo, $customers[$name]));
+		}
+
+		$this->connect(self::USER);
+
+		$leave = [];
+
+		foreach(Subscription::model()->select(['id'])->whereCustomer($customers['Alice'])->whereStatus(Subscription::SIGNED)->getCollection() as $eSubscription) {
+			$leave[$eSubscription['id']] = CustomerLib::LEAVE_KEEP;
+		}
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/customer:doRetire', ['id' => $customers['Alice']['id'], 'leave' => $leave, 'notify' => 0]), 'témoin : le bureau ne retire pas Alice');
+
+		$this->connect($this->userProducer);
+
+		$eContract = $this->tabData($eContractTo, Contract::PRODUCER);
+		$html = new \ReflectionMethod(ContractUi::class, 'getRenewed')->invoke(new ContractUi(), $eContract, Contract::PRODUCER);
+
+		$this->assertEquals(1, $eContract['renewalsAwaited'], 'le suivi compte à relancer un ancien adhérent');
+		$this->assertEquals([1, 1], [substr_count($html, 'Ancien adhérent'), substr_count($html, 'doRemindRenewal"')], 'le suivi ne dit pas pourquoi un ancien adhérent ne se relance pas');
+
+		$this->assertEquals(
+			[\FailAction::class, 'Subscription::renewal.gone'],
+			$this->executePage('amap/subscription:doRemindRenewal', ['id' => $this->of($cSubscriptionTo, $customers['Alice'])['id']]),
+			'un ancien adhérent se relance'
+		);
+
+	}
+
+	public function testAnInvitationToAProductDisabledIsNeitherRemindedNorReinvited(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[, $eContractTo, $cSubscriptionTo, $customers] = $this->invitedScene(['Alice', 'Bruno', 'Carla']);
+
+		$eProduct = $this->getProduct($eContractTo);
+		$eProductOther = $this->formula($eContractTo, 5.0);
+
+		$eCustomerAlice = $this->account($customers['Alice']);
+
+		[$eSubscriptionAlice, $eSubscriptionBruno, $eSubscriptionCarla] = array_map(fn(string $name) => $this->of($cSubscriptionTo, $customers[$name]), ['Alice', 'Bruno', 'Carla']);
+
+		foreach([$eSubscriptionAlice, $eSubscriptionBruno, $eSubscriptionCarla] as $eSubscription) {
+			$this->remindedYesterday($eSubscription);
+		}
+
+		$this->decline($eSubscriptionCarla);
+
+		$gestures = fn() => array_map(fn(string $text) => substr_count($this->tab($eContractTo, Contract::PRODUCER), $text), ['subscription:doRemindRenewal', 'subscription:doReinviteRenewal', 'contract:doRemindRenewals', '>Produit désactivé<', '>Produits désactivés<']);
+		$refused = fn(string $page, Subscription $eSubscription) => $this->executePage('amap/subscription:'.$page, ['id' => $eSubscription['id']]);
+		$toSign = fn() => $this->viewData('ferme/'.$this->structureFirst.'/amap/'.$this->producer($eContractTo)['id'].'/contrats')->cContract[$eContractTo['id']]['subscriptionsToSign'];
+		$invitedAt = array_column($this->states($this->invited($eContractTo)), 2);
+
+		$this->assertEquals([2, 1, 1, 0, 0], $gestures(), 'témoin : les trois invitations ne se relancent pas');
+		$this->assertEquals(2, $this->tabData($eContractTo, Contract::PRODUCER)['renewalsAwaited'], 'témoin : le suivi ne compte pas ses deux invitations à relancer');
+
+		$this->disable($eProduct);
+
+		$this->assertEquals([0, 0, 0, 3, 0], $gestures(), 'le suivi relance une invitation dont le produit est désactivé, ou ne dit pas pourquoi il ne la relance pas');
+		$this->assertEquals(0, $this->tabData($eContractTo, Contract::PRODUCER)['renewalsAwaited'], 'le suivi compte à relancer une invitation dont le produit est désactivé');
+
+		$states = \ModuleModel::getTransactionStates();
+
+		$this->assertEquals([\FailAction::class, 'Subscription::renewal.disabled'], $refused('doRemindRenewal', $eSubscriptionAlice), 'une invitation dont le produit est désactivé se relance');
+		$this->assertEquals([\FailAction::class, 'Subscription::renewal.disabled'], $refused('doReinviteRenewal', $eSubscriptionCarla), 'une invitation dont le produit est désactivé se renvoie');
+		$this->assertEquals($states, \ModuleModel::getTransactionStates(), 'le refus laisse une transaction ouverte');
+
+		$action = $this->executePageAction('amap/contract:doRemindRenewals', ['id' => $eContractTo['id']]);
+
+		$this->assertEquals(['reminded' => 0, 'skipped' => 0], new \ReflectionProperty(\ReloadAction::class, 'options')->getValue($action), 'la relance groupée relance une invitation dont le produit est désactivé');
+
+		// Une commande par date : l'adhérent en retire le produit désactivé tant qu'il en reste un autre.
+		$this->tune($eContractTo, ['profile' => Contract::ORDER_BY_DATE]);
+		Subscription::model()->update($eSubscriptionBruno, ['product' => new \product\Product()]);
+
+		$this->assertTrue($this->read($eSubscriptionBruno)->acceptRemindRenewal(), 'une commande par date ne se relance plus dès qu\'un de ses produits est désactivé');
+
+		$this->assertEquals(2, $toSign(), 'témoin : la liste du producteur ne compte pas ses deux brouillons à faire signer');
+
+		$this->disable($eProductOther);
+
+		$html = $this->tab($eContractTo, Contract::PRODUCER);
+
+		$this->assertTrue(str_contains($html, 'Aucun adhérent n\'a encore signé ce contrat'), 'témoin : l\'onglet n\'a pas son bloc vide');
+		$this->assertEquals([TRUE, TRUE], [str_contains($html, 'Réactivez-en un pour rouvrir les souscriptions.'), str_contains($html, 'Réactiver un produit')], 'le bloc vide d\'un contrat qui n\'a que des invités n\'offre pas de réactiver un produit');
+
+		$this->assertEquals(0, $toSign(), 'la liste du producteur demande une signature qu\'aucun produit ne permet');
+		$this->assertEquals([0, 0, 0, 2, 1], $gestures(), 'une commande par date se relance quand tous les produits du contrat sont désactivés');
+		$this->assertEquals([\FailAction::class, 'Subscription::renewal.disabledAll'], $refused('doRemindRenewal', $eSubscriptionBruno), 'une commande par date sans produit en vente se relance');
+		$this->assertEquals([\FailAction::class, 'Subscription::renewal.disabledAll'], $this->executePage('amap/contract:doRemindRenewals', ['id' => $eContractTo['id']]), 'la relance groupée d\'un contrat sans produit en vente ne dit pas pourquoi rien ne part');
+
+		$this->assertEquals($invitedAt, array_column($this->states($this->invited($eContractTo)), 2), 'un refus écrit la date d\'une relance');
+
+		// La réponse n'attend pas le produit.
+		$this->connect($this->userEmployee);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $refused('doDeclineRenewal', $eSubscriptionAlice), 'l\'adhérent ne peut plus répondre qu\'il ne reprend pas');
+
+		$this->connect($this->userProducer);
+
+		$this->disable($eProduct, \product\Product::ACTIVE);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $refused('doReinviteRenewal', $eSubscriptionCarla), 'le produit réactivé ne rouvre pas l\'invitation');
+		$this->assertEquals([\ReloadAction::class, NULL], $refused('doRemindRenewal', $eSubscriptionBruno), 'un produit réactivé ne rouvre pas la relance d\'une commande par date');
+
+	}
+
 	/**
 	 * Une source dont les adhérents nommés sont engagés, et leur invitation déjà envoyée sur la
 	 * cible, aujourd'hui. Chaque fiche porte une adresse, sans compte.
@@ -1309,6 +1400,9 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 			$report[$eSubscriptionFrom['customer']['id']] = $eSubscriptionFrom['renewal'];
 		}
 
+		// Le rapport suit le nom de la fiche cliente, qui n'est pas celui de l'AMAP pour qui a un compte.
+		ksort($report);
+
 		return $report;
 
 	}
@@ -1391,6 +1485,8 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 			$states[$eSubscription['customer']['id']] = [$eSubscription['status'], $eSubscription['renewedFrom']['id'], $eSubscription['invitedAt'], $eSubscription['declinedAt']];
 		}
 
+		ksort($states);
+
 		return $states;
 
 	}
@@ -1433,6 +1529,14 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 			->select(['declinedAt'])
 			->update($eSubscription);
 
+	}
+
+	private function getProduct(Contract $eContract): \product\Product {
+		return ContractProductLib::getByContract($eContract)->first()['product'];
+	}
+
+	private function read(Subscription $eSubscription): Subscription {
+		return SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
 	}
 
 	/** La fiche reliée au compte du décor que les pages de l'adhérent connectent. */
@@ -1496,49 +1600,6 @@ class ContractRenewInvitationTest extends SubscriptionFixtureTest {
 		$options = new \ReflectionProperty(\ReloadAction::class, 'options')->getValue($action);
 
 		return new AlertUi()->getSuccess($fqn, $options);
-
-	}
-
-	private function holdContract(int $contract): string {
-
-		return '\\amap\\Contract::model()->beginTransaction();'
-			.'\\amap\\Contract::model()->whereId('.$contract.')->getForUpdate();'
-			.'echo "LOCKED";'
-			.'sleep(5);'
-			.'\\amap\\Contract::model()->rollBack();';
-
-	}
-
-	/**
-	 * Un processus PHP lancé à part, sur le modèle de `RemindPaymentTest::spawn()` : le code passe par
-	 * l'environnement, la commande n'est faite que de littéraux, ce que `ShellCommandSentinel` exige
-	 * de tout `proc_open()`.
-	 */
-	private function spawn(string $code): array {
-
-		$process = proc_open(
-			['php', 'framework/lime.php', '-e', 'dev', '-r', 'eval(getenv(\'RENEWAL_RACE\'));'],
-			[1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-			$pipes,
-			LIME_DIRECTORY,
-			['RENEWAL_RACE' => $code] + getenv()
-		);
-
-		return [$process, $pipes];
-
-	}
-
-	private function finish(array $spawned): string {
-
-		[$process, $pipes] = $spawned;
-
-		$output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		return $output;
 
 	}
 

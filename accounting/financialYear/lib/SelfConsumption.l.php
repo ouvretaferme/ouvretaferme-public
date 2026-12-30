@@ -26,38 +26,77 @@ class SelfConsumptionLib extends SelfConsumptionCrud {
 
 	public static function create(SelfConsumption $e): void {
 
-		if(FinancialYearLib::getById($e['financialYear']['id'])->acceptAccountingWrite() === FALSE) {
-			SelfConsumption::fail('closed');
-			return;
+		$fail = NULL;
+
+		SelfConsumption::model()->beginTransaction();
+
+		try {
+
+			if(self::getFinancialYearLocked($e['financialYear'])->acceptAccountingWrite()) {
+				parent::create($e);
+			} else {
+				$fail = 'closed';
+			}
+
+		} catch(\DuplicateException) {
+			// Deux saisies sur la même période et le même taux se rencontrent sur la clé unique, que seule l'écriture voit.
+			$fail = 'duplicate';
+		} catch(\Throwable $exception) {
+			SelfConsumption::model()->rollBack();
+			throw $exception;
 		}
 
-		// Deux saisies sur la même période et le même taux se rencontrent sur la clé unique, que seule l'écriture voit.
-		try {
-			parent::create($e);
-		} catch(\DuplicateException) {
-			SelfConsumption::fail('duplicate');
+		// Comme write() : un refus n'a rien écrit, et une annulation emporterait la transaction de l'appelant.
+		SelfConsumption::model()->commit();
+
+		if($fail !== NULL) {
+			SelfConsumption::fail($fail);
 		}
 
 	}
 
 	public static function update(SelfConsumption $e, array $properties): void {
 
-		// Une valeur écrite ne se corrige qu'en supprimant son groupe au journal, puis en la ressaisissant :
-		// changée seule, elle ne dirait plus ce que le journal porte.
-		if(in_array('value', $properties) and self::isWritten($e)) {
-			SelfConsumption::fail('written');
-			return;
+		$fail = NULL;
+
+		SelfConsumption::model()->beginTransaction();
+
+		try {
+
+			// L'exercice se verrouille avant la ligne, dans l'ordre de create()
+			$eFinancialYear = self::getFinancialYearLocked($e['financialYear']);
+
+			$eSelfConsumptionLocked = SelfConsumption::model()
+				->select(['hash'])
+				->whereId($e)
+				->option('for-update')
+				->get();
+
+			// Une valeur écrite ne se corrige qu'en supprimant son groupe au journal, puis en la ressaisissant :
+			// changée seule, elle ne dirait plus ce que le journal porte.
+			if(in_array('value', $properties) and $eSelfConsumptionLocked->notEmpty() and self::isWritten($eSelfConsumptionLocked)) {
+				$fail = 'written';
+			} else if($eFinancialYear->acceptAccountingWrite() === FALSE) {
+				// Un exercice clôturé ne change plus : ce que la déclaration et la clôture ont lu reste ce qui est saisi.
+				$fail = 'closed';
+			} else {
+
+				$e['updatedAt'] = new \Sql('NOW()');
+
+				parent::update($e, array_merge($properties, ['updatedAt']));
+
+			}
+
+		} catch(\Throwable $exception) {
+			SelfConsumption::model()->rollBack();
+			throw $exception;
 		}
 
-		// Un exercice clôturé ne change plus : ce que la déclaration et la clôture ont lu reste ce qui est saisi.
-		if(FinancialYearLib::getById($e['financialYear']['id'])->acceptAccountingWrite() === FALSE) {
-			SelfConsumption::fail('closed');
-			return;
+		SelfConsumption::model()->commit();
+
+		if($fail !== NULL) {
+			SelfConsumption::fail($fail);
 		}
-
-		$e['updatedAt'] = new \Sql('NOW()');
-
-		parent::update($e, array_merge($properties, ['updatedAt']));
 
 	}
 
@@ -72,13 +111,16 @@ class SelfConsumptionLib extends SelfConsumptionCrud {
 
 		try {
 
+			// L'exercice avant la ligne, dans l'ordre de create()
+			$eFinancialYear = self::getFinancialYearLocked($e['financialYear']);
+
 			$eSelfConsumptionLocked = SelfConsumption::model()
 				->select(SelfConsumption::getSelection())
 				->whereId($e)
 				->option('for-update')
 				->get();
 
-			$fail = self::deleteLocked($eSelfConsumptionLocked);
+			$fail = self::deleteLocked($eSelfConsumptionLocked, $eFinancialYear);
 		} catch(\Throwable $exception) {
 			SelfConsumption::model()->rollBack();
 			throw $exception;
@@ -107,13 +149,13 @@ class SelfConsumptionLib extends SelfConsumptionCrud {
 
 	}
 
-	private static function deleteLocked(SelfConsumption $e): ?string {
+	private static function deleteLocked(SelfConsumption $e, FinancialYear $eFinancialYear): ?string {
 
 		if($e->empty()) {
 			return NULL;
 		}
 
-		if(self::getFinancialYearLocked($e['financialYear'])->acceptAccountingWrite() === FALSE) {
+		if($eFinancialYear->acceptAccountingWrite() === FALSE) {
 			return 'closed';
 		}
 
@@ -284,13 +326,16 @@ class SelfConsumptionLib extends SelfConsumptionCrud {
 
 		try {
 
+			// L'exercice avant la ligne, dans l'ordre de create()
+			$eFinancialYear = self::getFinancialYearLocked($e['financialYear']);
+
 			$eSelfConsumptionLocked = SelfConsumption::model()
 				->select(SelfConsumption::getSelection())
 				->whereId($e)
 				->option('for-update')
 				->get();
 
-			$fail = self::writeLocked($eSelfConsumptionLocked);
+			$fail = self::writeLocked($eSelfConsumptionLocked, $eFinancialYear);
 		} catch(\Throwable $exception) {
 			SelfConsumption::model()->rollBack();
 			throw $exception;
@@ -312,13 +357,11 @@ class SelfConsumptionLib extends SelfConsumptionCrud {
 	/**
 	 * Le refus, ou NULL quand le groupe est passé ou n'avait pas à l'être.
 	 */
-	private static function writeLocked(SelfConsumption $e): ?string {
+	private static function writeLocked(SelfConsumption $e, FinancialYear $eFinancialYear): ?string {
 
 		if(self::isWritten($e)) {
 			return 'written';
 		}
-
-		$eFinancialYear = self::getFinancialYearLocked($e['financialYear']);
 
 		if($eFinancialYear->acceptAccountingWrite() === FALSE) {
 			return 'closed';

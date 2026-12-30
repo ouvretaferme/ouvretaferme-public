@@ -5,11 +5,13 @@
    mot, sans qu'une vue ait à la demander.
 
    `:where()` garde au sélecteur le poids de ses seules classes, pour que la borne ne fasse gagner
-   aucune règle de la page sur le design system. Trois règles gardent la borne en clair, parce
+   aucune règle de la page sur le design system. Six règles gardent la borne en clair, parce
    qu'elles remplacent une déclaration d'un composant à poids égal ou supérieur et que l'ordre des
    feuilles ne doit pas en décider : l'écart de `.presentation-start` (celui d'util-action), la marge
-   de son titre (celle de `.util-band h2`) et l'encre de `.presentation-tutorial-question` (celle de
-   `.util-deck-head p`). */
+   de son titre (celle de `.util-band h2`), l'encre de `.presentation-tutorial-question` (celle de
+   `.util-deck-head p`) et sa marge au téléphone (celle des textes d'util-cards-rows-sm-down), l'écart
+   de `.presentation-groups` (celui d'util-stack-xs ou d'util-cards) et l'effacement de
+   `.presentation-group-tiles` (l'affichage d'util-stack). */
 
 /* La FAQ publiée (`learning\FaqUi`), sur `/faq` et `/reseau/{fqn}/faq`. Une question choisie dans la
    recherche vient en vue sous le menu collé des pages publiques (`#root-nav`, `template-base.css`),
@@ -78,6 +80,52 @@
 	border-top: 1px dashed var(--border-brand);
 }
 
+/* Les questions d'un écran ou d'un module (`FaqUi::getGroup()`), les seuils d'une fonctionnalité
+   (`DataUi::getThresholdTiles()`). Le filtre masque chaque question (`faq.js`) : un groupe qui n'en montre plus aucune
+   se retire, son nom et son écart avec lui. */
+:where(body[data-template~="presentation"]) .presentation-group:not(:has(> *:not(.hide))) {
+	display: none;
+}
+
+/* Le nom que chaque élément porte au bureau se lit une fois, au-dessus de son groupe. */
+@media not all and (min-width: 992px) {
+
+	body[data-template~="presentation"] .presentation-groups {
+		gap: var(--space-lg);
+	}
+
+	:where(body[data-template~="presentation"]) .presentation-group::before {
+		content: attr(data-label);
+		font-family: var(--font-title);
+		font-size: var(--font-size-group-title);
+	}
+
+}
+
+/* Dès 768 px, les seuils se suivent en colonnes, d'un groupe à l'autre, et chacun porte encore son nom. */
+@media (min-width: 768px) {
+
+	body[data-template~="presentation"] .presentation-group-tiles {
+		display: contents;
+	}
+
+	:where(body[data-template~="presentation"]) .presentation-group-tiles::before {
+		content: none;
+	}
+
+}
+
+/* Le sommaire de la foire aux questions (`LegalUi::faq()`) : au téléphone, une question sur une ligne prend la hauteur
+   d'une cible de doigt. En remplissage et non en flex, qui couperait en colonnes un lien dont une partie est en italique. */
+@media not all and (min-width: 768px) {
+
+	:where(body[data-template~="presentation"]) .presentation-legal-summary a {
+		display: block;
+		padding-block: calc((var(--touch-target) - 1lh) / 2);
+	}
+
+}
+
 /* L'appel en fin de page, un bloc sombre en util-action : le propos et le geste s'écartent plus que
    les éléments d'une ligne d'action, et le geste qui passe dessous garde de l'air au-dessus de lui. */
 body[data-template~="presentation"] .presentation-start {
@@ -101,6 +149,23 @@ body[data-template~="presentation"] .presentation-tutorial-question {
 	color: var(--primary-on-light, var(--primary));
 	font-size: 1rem;
 	font-weight: 600;
+}
+
+/* Au téléphone, elle suit le nom du module déplié, en gras à l'encre du texte : elle lui laisse le premier plan. */
+@media not all and (min-width: 768px) {
+
+	body[data-template~="presentation"] .util-cards-rows-sm-down .presentation-tutorial-question {
+		margin-top: var(--space-xs);
+		color: var(--text);
+		font-weight: normal;
+	}
+
+}
+
+/* « Pas encore écrit », dans un module que l'annonce de la liste couvre déjà : seul le module ouvert le redit, par le
+   doigt au téléphone, par l'ancre de l'adresse à toutes les largeurs (`learning/static/js/tutorial.js`). */
+:where(body[data-template~="presentation"]) .presentation-tutorial-module:not(.util-deck-open) .presentation-tutorial-soon {
+	display: none;
 }
 
 /* Le surtitre de l'appel en fin de page, sur le fond sombre que seuls le blanc et la marque

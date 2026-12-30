@@ -518,12 +518,15 @@ div.editor-box-line.editor-box-line-inside div.editor-box-line-helper {
 	font-size: 0.9rem;
 }
 
-/* Dès 700 px, quand la gouttière sort de la fenêtre du panneau qui porte l'éditeur, la boîte se pose dans l'éditeur, à sa
-   position et à sa largeur (`EditorFormat.placeLine()`) : le « + » sur le bord gauche, comme dans la gouttière, l'invite
-   et le menu à sa droite. L'éditeur réserve à gauche du texte la place du « + » et de sa marge (2,5 et 0,5 rem,
-   `.editor-action`), pour que le « + » ne couvre jamais le texte, plus le retrait de la boîte, qui écarte le « + » du
-   bord. La boîte reprend le sens de la ligne que le bloc 991 px inverse. */
-div.editor.editor-line-reserve {
+/* Dès 700 px, quand la gouttière sort de la fenêtre du panneau qui porte l'éditeur, la boîte se pose dans l'éditeur
+   (`EditorFormat.placeLine()`) : le « + » sur le bord gauche, l'invite et le menu à sa droite, sur une ligne vide
+   seulement. Le paragraphe vide du curseur réserve à gauche la place du « + » et de sa marge (2,5 et 0,5 rem,
+   `.editor-action`), plus le retrait de la boîte : le curseur se pose à droite du « + ». Le texte écrit reprend le bord
+   de l'éditeur. `placeLine()` marque ce paragraphe par `data-line-empty`, que le CSS ne saurait lire dans le texte :
+   `p:has(> br:only-child)` prendrait aussi une ligne écrite qui porte un retour à la ligne. Le sujet n'a pas de balise,
+   `markLine()` ne posant l'attribut que sur un paragraphe. La boîte reprend le sens de la ligne que le bloc 991 px
+   inverse. */
+div.editor.editor-line-reserve > [data-line-empty="yes"] {
 	padding-left: calc(var(--space-xs) + var(--space-xxl));
 }
 
@@ -1126,12 +1129,9 @@ div.editor div.editor-grid > * {
 	border: 1px dashed var(--border);
 }
 
-/* La signature d'une citation de bloc est rendue hors de util-rich-text, qui replie les mots de
-   ses paragraphes. Elle reçoit le repli d'ici, par héritage. */
 div.readitor div.editor-quote {
 	display: flex;
 	align-items: center;
-	overflow-wrap: break-word;
 }
 
 div.readitor div.editor-quote > div.editor-quote-image {
@@ -1180,6 +1180,13 @@ div.readitor div.editor-quote > blockquote {
 	width: 100%;
 	padding: 10px;
 	margin: 0;
+}
+
+/* anywhere et non break-word : lui seul ôte un mot trop long de la largeur minimale du texte, sous laquelle la
+   rangée flex ne descend pas. Posé sur le blockquote même, que Chrome met en break-word à la saisie. Pas dans une
+   grille de colonnes, où un mot ordinaire se couperait. */
+div.readitor div.editor-quote:not(.editor-grid *) > blockquote {
+	overflow-wrap: anywhere;
 }
 
 div.editor div.editor-quote > blockquote {

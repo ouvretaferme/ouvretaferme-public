@@ -1,6 +1,8 @@
 <?php
 namespace overview;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Le rattachement de l'activité annexe au bénéfice agricole (article 75) et la saisie d'une année que
  * Ouvretaferme n'a pas (bout 6, sous-lot 6b).
@@ -10,9 +12,14 @@ namespace overview;
  * n'ont aucun exercice : elles se lisent toutes par la saisie, et les écritures de F1 sur ses propres comptes
  * n'y entrent pas. Le cas de la saisie remplacée prend l'exercice 2025, dont 2024 est lue par l'exercice.
  *
+ * Le nombre d'associés d'un GAEC, qui multiplie le plafond, se joue aussi par la page qui l'enregistre
+ * (`financialYear/index:doUpdateGaec`).
+ *
  * Lancement : dev/test package=overview file=Article75
  */
 class Article75Test extends \journal\MicroBookFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	const DESCRIPTION = 'Recette du décor de l\'article 75';
 
@@ -279,6 +286,55 @@ class Article75Test extends \journal\MicroBookFixtureTest {
 		$this->assertEquals(NULL, $threshold['lines'][0]['limit'], 'associés non renseignés, jamais un seul');
 		$this->assertTrue($threshold['associatesMissing'], 'la carte le dit');
 		$this->assertEquals(ThresholdLib::INCOMPLETE, $threshold['state'], 'sous la moitié, le seuil du groupement reste à mesurer');
+
+	}
+
+	/** Le GAEC posté depuis l'écran : ses deux réponses en base, et le plafond lu ensuite est celui de trois associés. */
+	public function testPageSavesTheAssociatesOfAGaec(): void {
+
+		$this->prepareExample();
+
+		$eFinancialYear = $this->financialYearByYear('2024');
+
+		foreach(['2024', '2025'] as $year) {
+			$this->updateFinancialYear($this->financialYearByYear($year), ['legalCategory' => \structure\StructureSetting::CATEGORIE_GAEC]);
+		}
+
+		$this->assertTrue($this->getThreshold('2024')['associatesMissing'], 'sans associés, le plafond ne se mesure pas');
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get();
+
+		$post = fn(array $input) => $this->replayPage('financialYear/index', 'doUpdateGaec', 'POST', $eUser, [
+			'structure' => (string)static::STRUCTURE,
+			'id' => (string)$eFinancialYear['id'],
+		] + $input);
+
+		$thrown = $post(['gaecFormat' => \financialYear\FinancialYear::PARTIAL, 'associates' => '0']);
+
+		$this->assertTrue(($thrown instanceof \FailAction and $thrown->getFailWatch()->has('FinancialYear::associates.gaec')), 'un GAEC sans associé est refusé ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([NULL, NULL], $this->getGaec('2024'), 'et la forme du même envoi n\'est pas enregistrée');
+
+		$thrown = $post(['gaecFormat' => \financialYear\FinancialYear::PARTIAL, 'associates' => '3']);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'la forme et les associés s\'enregistrent ('.$this->describeThrown($thrown).')');
+		$this->assertEquals(['partial', 3], $this->getGaec('2024'), 'relus en base');
+		$this->assertEquals([NULL, NULL], $this->getGaec('2025'), 'l\'exercice suivant attend encore ses réponses');
+
+		$this->assertEquals([ThresholdLib::GROUP, 27333.33, 300000], $this->getLines($this->getThreshold('2024'))[0], 'trois associés, 300 000 €');
+
+	}
+
+	private function getGaec(string $year): array {
+
+		$eFinancialYear = \financialYear\FinancialYear::model()
+			->select(['gaecFormat', 'associates'])
+			->whereStartDate($year.'-01-01')
+			->get();
+
+		return [$eFinancialYear['gaecFormat'], $eFinancialYear['associates']];
 
 	}
 

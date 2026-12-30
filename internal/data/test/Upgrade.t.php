@@ -62,6 +62,30 @@ class UpgradeTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * Un script dont le contrôle est passé imprime sa ligne de fin, que la mise en production lit : sans
+	 * elle, l'échec d'une base de structure le dirait d'état inconnu. Celui qui rate son contrôle n'imprime que la ligne de
+	 * son départ.
+	 */
+	public function testAScriptSaysItsEndOnceItsControlPasses(): void {
+
+		$this->writeScript('2026-11-01-premier');
+		$this->writeScript('2026-11-02-rate', installs: FALSE);
+
+		ob_start();
+
+		try {
+			UpgradeLib::play(UpgradeLib::getScripts([$this->directory]), guarded: FALSE, environment: ENV_PROD);
+		} catch(\Exception $e) {
+			$this->assertException($e, '2026-11-02-rate has run but check() still returns FALSE');
+		} finally {
+			$output = ob_get_clean();
+		}
+
+		$this->assertEquals(['2026-11-01-premier : joue', '2026-11-01-premier : JOUEE', '2026-11-02-rate : joue'], explode("\n", trim($output)));
+
+	}
+
 	public function testRefusesAFileThatIsNoScript(): void {
 
 		file_put_contents($this->directory.'/2026-11-01-vide.php', '<?php'."\n".'return 1;'."\n");
@@ -267,8 +291,8 @@ return new class extends \data\\'.$class.' {
 
 	/**
 	 * Un script dont la ligne `Avant :` ou `Après :` nomme le fichier d'une étape retenue attend, avec, de proche en
-	 * proche, celui qui le nomme à son tour ; il est écarté de la suite, le témoin du plancher jamais. Sans étape
-	 * retenue, rien n'attend.
+	 * proche, celui qui le nomme à son tour, à travers un fichier sans script aussi ; il est écarté de la suite, le
+	 * témoin du plancher jamais. Sans étape retenue, rien n'attend.
 	 */
 	public function testAScriptThatAwaitsARetainedStepIsLeftToPlay(): void {
 
@@ -277,17 +301,20 @@ return new class extends \data\\'.$class.' {
 		$this->writeScript('2026-11-02-second');
 		$this->writeScript('2026-11-03-troisieme');
 		$this->writeScript('2026-11-04-quatrieme');
+		$this->writeScript('2026-11-06-sixieme');
 
 		mkdir($this->directory.'/racine/migration', 0700, TRUE);
 		file_put_contents($this->directory.'/racine/migration/2026-11-02-second.md', "# x\n\n- Avant : aucun.\n- Après : `2026-11-01-retenu.md`\n");
 		file_put_contents($this->directory.'/racine/migration/2026-11-03-troisieme.md', "# x\n\n- Avant : la migration `2026-11-02-second`, dont il relit le\n  rangement.\n");
 		file_put_contents($this->directory.'/racine/migration/2026-11-04-quatrieme.md', "# x\n\n- Avant : `2026-11-01-retenu-bis`.\n");
+		file_put_contents($this->directory.'/racine/migration/2026-11-05-sans-script.md', "# x\n\n- Avant : `2026-11-03-troisieme`.\n");
+		file_put_contents($this->directory.'/racine/migration/2026-11-06-sixieme.md', "# x\n\n- Après : `2026-11-05-sans-script`.\n");
 
 		$scripts = UpgradeLib::getScripts([$this->directory]);
 
 		$awaiting = UpgradeLib::getAwaiting($scripts, ['2026-11-01-retenu'], $this->directory.'/racine');
 
-		$this->assertEquals(['2026-11-02-second' => '2026-11-01-retenu', '2026-11-03-troisieme' => '2026-11-01-retenu'], $awaiting);
+		$this->assertEquals(['2026-11-02-second' => '2026-11-01-retenu', '2026-11-03-troisieme' => '2026-11-01-retenu', '2026-11-06-sixieme' => '2026-11-01-retenu'], $awaiting);
 		$this->assertEquals([], UpgradeLib::getAwaiting($scripts, [], $this->directory.'/racine'), 'sans étape retenue');
 
 		$this->assertEquals(['2026-11-01-premier', '2026-11-04-quatrieme'], $this->play(UpgradeLib::exclude($scripts, array_keys($awaiting))));
@@ -880,21 +907,13 @@ return new class extends \data\UpgradeFloorLib {
 	}
 
 	/**
-	 * @return array{code: int, output: string}
+	 * @return array{code: ?int, output: string}
 	 */
 	private function runUpgrade(array $arguments): array {
 
-		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, ...$arguments], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+		$result = $this->runProgram([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, ...$arguments], getenv());
 
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$output .= stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-
-		return ['code' => proc_close($process), 'output' => $output];
+		return ['code' => $result['code'], 'output' => $result['output'].$result['errors']];
 
 	}
 

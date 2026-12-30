@@ -120,7 +120,8 @@ class UtilOmnibox {
 	/*
 	 * Les lignes qui reprennent le texte tapé (`typed`) : « Clients nommés dupont ». Elles passent avant les autres,
 	 * qu'aucun filtre ne retient pour elles, puisque c'est le texte même qu'elles proposent de chercher. Le texte va
-	 * dans l'adresse encodé, et le libellé reste du texte au rendu.
+	 * dans l'adresse encodé, et le libellé reste du texte au rendu. Une date passe devant : lue, elle dit ce qu'on
+	 * cherche mieux que le même texte dans un nom.
 	 */
 	static getTyped(box, text) {
 
@@ -130,15 +131,103 @@ class UtilOmnibox {
 			return [];
 		}
 
-		return UtilOmnibox.getSuggestions(box)
-			.filter(one => one.typed === true && (one.pattern === undefined || new RegExp(one.pattern).test(value)))
-			.map(one => ({
-				group: one.group,
-				label: one.label.replaceAll('{value}', () => value),
-				value: value,
-				url: one.url.replaceAll('{value}', () => encodeURIComponent(value)),
-				search: ''
-			}));
+		const typed = UtilOmnibox.getSuggestions(box).filter(one => one.typed === true);
+
+		const write = (one, value, label) => ({
+			group: one.group,
+			label: one.label.replaceAll('{value}', () => label),
+			value: value,
+			url: one.url.replaceAll('{value}', () => encodeURIComponent(value)),
+			search: ''
+		});
+
+		const dates = typed
+			.filter(one => one.date !== undefined)
+			.map(one => ({one: one, date: UtilOmnibox.readDate(value, one.date)}))
+			.filter(({date}) => date !== null)
+			.map(({one, date}) => write(one, date, UtilOmnibox.getDateLabel(date, one.date)));
+
+		// Un motif qui capture ne garde du texte que sa capture : « #7 » cherche le numéro 7
+		const texts = typed
+			.filter(one => one.date === undefined)
+			.map(one => ({one: one, match: one.pattern === undefined ? [value] : value.match(new RegExp(one.pattern))}))
+			.filter(({match}) => match !== null)
+			.map(({one, match}) => write(one, match[1] ?? value, match[1] ?? value));
+
+		return [...dates, ...texts];
+
+	}
+
+	/*
+	 * Le jour qu'un texte tapé désigne, en `AAAA-MM-JJ`, ou null : « 12/12 », « 12.12.26 », « 2026-12-12 », « 12 décembre »,
+	 * « 1er déc. 2026 ». Sans année, c'est le dernier passé, aujourd'hui compris : ces listes montrent ce qui a eu lieu.
+	 * Un début de mois se lit dès trois lettres quand il n'en désigne qu'un, « jui » reste du texte.
+	 */
+	static readDate(text, {today, months}) {
+
+		const value = UtilOmnibox.normalize(text);
+
+		const iso = value.match(/^([12]\d{3})-(\d{2})-(\d{2})$/);
+		const figures = value.match(/^(\d{1,2})([/.])(\d{1,2})(?:\2([12]\d{3}|\d{2}))?$/);
+		const letters = value.match(/^(1er|\d{1,2}) +([a-z]{3,})\.?(?: +([12]\d{3}))?$/);
+
+		let day, month, year;
+
+		if(iso !== null) {
+			[, year, month, day] = iso;
+		} else if(figures !== null) {
+			[, day, , month, year] = figures;
+		} else if(letters !== null) {
+
+			const named = months.filter(one => UtilOmnibox.normalize(one).startsWith(letters[2]));
+
+			if(named.length !== 1) {
+				return null;
+			}
+
+			[, day, , year] = letters;
+			month = months.indexOf(named[0]) + 1;
+
+		} else {
+			return null;
+		}
+
+		// Un jour qui n'existe pas déborde sur le mois suivant.
+		const write = year => {
+
+			const date = new Date(Date.UTC(year, month - 1, parseInt(day)));
+
+			return (date.getUTCMonth() === month - 1 && date.getUTCDate() === parseInt(day)) ? date.toISOString().slice(0, 10) : null;
+
+		};
+
+		if(year !== undefined) {
+			return write((year.length === 2) ? '20'+ year : year);
+		}
+
+		// Un 29 février se cherche jusqu'à huit ans en arrière, d'une année bissextile à l'autre.
+		const current = parseInt(today.slice(0, 4));
+
+		for(let past = current; past >= current - 8; past--) {
+
+			const date = write(past);
+
+			if(date !== null && date <= today) {
+				return date;
+			}
+
+		}
+
+		return null;
+
+	}
+
+	// Le jour en toutes lettres, comme le jeton l'écrira (`\util\DateUi::textual()`).
+	static getDateLabel(date, {months}) {
+
+		const day = parseInt(date.slice(8));
+
+		return ((day === 1) ? '1er' : day) +' '+ months[parseInt(date.slice(5, 7)) - 1] +' '+ date.slice(0, 4);
 
 	}
 
@@ -163,8 +252,7 @@ class UtilOmnibox {
 			value: token.dataset.value ?? '',
 			label: token.dataset.label ?? '',
 			icon: token.dataset.icon,
-			badge: token.dataset.badge,
-			done: token.classList.contains('is-done')
+			badge: token.dataset.badge
 		}));
 
 	}
@@ -484,7 +572,7 @@ class UtilOmnibox {
 		return (box.omniboxAfterRead !== undefined && box.omniboxHeld.some(one => typeof one === 'string'));
 	}
 
-	// Sans rien de visé, Entrée prend la première suggestion : le champ ne déclenche rien par
+	// Sans rien de visé, Entrée prend la première suggestion qui répond à la frappe : le champ ne déclenche rien par
 	// lui-même, une frappe suivie d'Entrée resterait sinon sans effet et se lirait comme une panne.
 	// Une boîte dont les puces précisent une phrase (`data-chips-explicit`) ne les laisse prendre qu'au
 	// clic ou à la flèche : Entrée répétée sur une phrase qui n'écrit pas les poserait l'une après l'autre. Une ligne
@@ -517,13 +605,25 @@ class UtilOmnibox {
 	// La ligne qu'Entrée prend quand rien n'est visé. Le bouton de la boîte (`renderButton()`) ne se prend à Entrée que
 	// sous le curseur : il conclut la saisie. Une valeur retenue (`is-selected`) non plus : son geste la retire, et Entrée
 	// ajoute ce qu'on cherche. La marque de cette ligne (`is-default`) n'est pas lue ici : une page peut la taire.
+	//
+	// Un champ vide ne cherche rien : Entrée y poserait un critère que personne n'a demandé. Seule la boite où les puces
+	// précisent une phrase (`data-chips-explicit`) la lui laisse, la ligne qui conclut la phrase venant sans frappe.
 	static getDefault(box) {
 
-		const first = (box.dataset.chipsExplicit === undefined) ?
-			'.util-omnibox-item:not(.hide, .is-selected, [data-explicit])' :
-			'.util-omnibox-family:not(.util-omnibox-family-chips) .util-omnibox-item:not(.hide, .is-selected, [data-explicit])';
+		if(box.dataset.chipsExplicit !== undefined) {
+			return box.qs('.util-omnibox-family:not(.util-omnibox-family-chips) .util-omnibox-item:not(.hide, .is-selected, [data-explicit])');
+		}
 
-		return box.qs(first);
+		const text = box.qs('.util-omnibox-input').value.trim();
+
+		if(text === '') {
+			return null;
+		}
+
+		const items = [...box.qsa('.util-omnibox-item:not(.hide, .is-selected, [data-explicit])')];
+
+		// Le libellé entier d'un choix `exact` passe avant la ligne qui chercherait ce texte dans un nom.
+		return items.find(item => item.dataset.exact !== undefined && UtilOmnibox.normalize(item.dataset.label) === UtilOmnibox.normalize(text)) ?? items[0] ?? null;
 
 	}
 
@@ -639,6 +739,10 @@ class UtilOmnibox {
 		const needle = UtilOmnibox.normalize(input.value);
 		const posed = UtilOmnibox.getTokens(box).map(token => token.group +'\n'+ token.value);
 
+		// Au bureau, une puce prend la forme de ce qu'elle choisit : un mois en pastille de calendrier, une durée dans
+		// un rail, un mode de règlement avec son icône. Au téléphone, la liste garde ses puces de texte.
+		const isDesktop = window.matchMedia('(min-width: 768px)').matches;
+
 		// Un serveur qui cherche sait le faire mieux que ce filtre : synonymes, nom
 		// latin, tolérance à la faute. Refiltrer ici jetterait ses bonnes réponses.
 		const matches = [
@@ -648,6 +752,8 @@ class UtilOmnibox {
 				.filter(one => remote || needle === '' || one.search.includes(needle))
 				// Ce qu'une famille ne montre que devant du texte tapé, un mois hors des pastilles (`searched`).
 				.filter(one => remote || one.searched !== true || needle !== '')
+				// Le choix d'une seule largeur sort avant le rendu : masqué par une classe, il resterait à Entrée et aux flèches.
+				.filter(one => one.screen === undefined || (one.screen === 'desktop') === isDesktop)
 				.filter(one => one.selected === true || posed.includes((one.group ?? '') +'\n'+ (one.value ?? one.label)) === false)
 		];
 
@@ -660,10 +766,6 @@ class UtilOmnibox {
 		const chips = UtilOmnibox.getChips(box);
 		const chipsRail = UtilOmnibox.getChipsRail(box);
 		const icons = suggestions.some(one => one.icon !== undefined || one.vignette !== undefined);
-
-		// Au bureau, une puce prend la forme de ce qu'elle choisit : un mois en pastille de calendrier, une durée dans
-		// un rail, un mode de règlement avec son icône. Au téléphone, la liste garde ses puces de texte.
-		const shaped = window.matchMedia('(min-width: 768px)').matches;
 
 		suggestions.forEach(one => {
 
@@ -696,15 +798,12 @@ class UtilOmnibox {
 
 			const isChips = chips.includes(group.label);
 
-			// Une famille dont les entrées demandent `uncapped` se montre entière : ce sont les lignes d'un
-			// récapitulatif, qu'aucune frappe ne filtre et dont la réserve cacherait une partie.
-			const uncapped = group.items.some(one => one.uncapped === true);
 			const cap = isChips ? UtilOmnibox.chipLimit : UtilOmnibox.groupLimit;
 
 			// Une seule entrée en réserve se montre : la ligne qui la déplierait prendrait sa place. Les valeurs retenues
 			// ne comptent pas, aucune n'allant en réserve (`isHidden`).
 			const free = group.items.filter(one => one.selected !== true).length;
-			const limit = (uncapped || free <= cap + 1) ? group.items.length : cap;
+			const limit = (free <= cap + 1) ? group.items.length : cap;
 
 			// Une famille dont les entrées disent `partial` n'est qu'un échantillon, coupé par le serveur : son nombre
 			// serait celui de l'échantillon, et c'est la frappe, pas la réserve, qui mène au reste.
@@ -726,7 +825,7 @@ class UtilOmnibox {
 			family.classList.toggle('util-omnibox-family-aside', box.dataset.familyAside !== undefined);
 
 			// Le rail ne garde rien en réserve : la ligne qui la déplie ne vise que les enfants de la famille.
-			const rail = (isChips && shaped && reserve === 0 && chipsRail.includes(group.label)) ? document.createElement('div') : null;
+			const rail = (isChips && isDesktop && reserve === 0 && chipsRail.includes(group.label)) ? document.createElement('div') : null;
 
 			if(rail !== null) {
 				rail.className = 'util-filter-options';
@@ -829,6 +928,11 @@ class UtilOmnibox {
 					item.dataset.explicit = '';
 				}
 
+				// Le choix qu'Entrée prend dès que son libellé entier est tapé (`getDefault()`).
+				if(one.exact === true) {
+					item.dataset.exact = '';
+				}
+
 				/*
 				 * La vignette est facultative, et la suggestion porte son href entier :
 				 * le composant n'a pas à connaître le sprite du package qui l'alimente,
@@ -850,7 +954,7 @@ class UtilOmnibox {
 
 					item.append(vignette);
 
-				} else if(isChips && shaped && one.icon !== undefined) {
+				} else if(isChips && isDesktop && one.icon !== undefined) {
 
 					// Une puce n'a pas de colonne à aligner : seule celle qui a une icône la porte.
 					const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -929,7 +1033,7 @@ class UtilOmnibox {
 
 				} else if(one.stamp || one.friend) {
 					item.append(label);
-				} else if(isChips && shaped && one.calendar !== undefined) {
+				} else if(isChips && isDesktop && one.calendar !== undefined) {
 
 					const day = document.createElement('span');
 					const month = document.createElement('span');
@@ -961,29 +1065,6 @@ class UtilOmnibox {
 					detail.textContent = one.detail;
 
 					item.append(detail);
-
-				}
-
-				// Le bouton dit ce que fait le choix de la ligne, sans ouvrir un second geste : la ligne
-				// reste la seule cible du clic, d'Entrée et du doigt. Une ligne déjà faite n'a plus rien à
-				// proposer, elle porte sa coche à la place.
-				if(one.done === true) {
-
-					const done = document.createElement('span');
-
-					done.className = 'util-omnibox-item-done';
-					done.append(UtilOmnibox.getCheck(box));
-
-					item.append(done);
-
-				} else if(one.action !== undefined) {
-
-					const action = document.createElement('span');
-
-					action.className = 'btn btn-sm btn-success util-omnibox-item-action';
-					action.append(UtilOmnibox.getCheck(box), document.createTextNode(' '+ one.action));
-
-					item.append(action);
 
 				}
 
@@ -1347,7 +1428,7 @@ class UtilOmnibox {
 
 		const panel = box.closest('.panel');
 
-		// Les bornes de la tête et du pied d'un panneau sont celles de `Lime.Form.revealError()` (lime.js:1568).
+		// Les bornes de la tête et du pied d'un panneau sont celles de `Lime.Alert.revealError()` (lime.js).
 		if(panel !== null) {
 
 			top = Math.max(top, box.closest('.panel > :not(.panel-backdrop)').getBoundingClientRect().top);
@@ -1491,6 +1572,23 @@ class UtilOmnibox {
 
 	}
 
+	/*
+	 * L'espace libre du plein écran : le bord de l'enveloppe, puis, dans la boite qui l'emplit, ce qui est sous la liste, ou
+	 * sous le champ quand elle est fermée. L'écart entre le champ et la liste est aussi à la boite : un doigt qui manque le
+	 * champ de peu n'en sort pas.
+	 */
+	static isFree(wrapper, e) {
+
+		const field = wrapper.qs('.util-omnibox-field');
+		const last = wrapper.qs('.util-omnibox-list.is-open') ?? field;
+
+		return (
+			e.target === wrapper ||
+			(e.target.contains(field.parentElement) && e.clientY > last.getBoundingClientRect().bottom)
+		);
+
+	}
+
 	static unmountFullscreen(box) {
 
 		const placeholder = box.omniboxPlaceholder;
@@ -1546,6 +1644,36 @@ class UtilOmnibox {
 
 	}
 
+	// Un clic hors de la boîte referme les suggestions : la liste couvre ce qu'on lit. Une liste ouverte hors
+	// d'une boîte, comme celles que la page du design system montre à plat, n'a rien à refermer.
+	// Le chemin du clic se lit tel qu'il était au clic (`composedPath()`) : un élément de la boîte retiré par
+	// son propre clic, suggestion refaite à son choix ou jeton ôté, a quitté le document quand le clic arrive
+	// ici, et `contains()` le dirait hors de la boîte, dont la liste se refermerait.
+	// Une boîte repliée garde `contains()` : ôter un jeton la replie, le champ ayant perdu le focus au clic. La ligne
+	// qui déplie une famille, retirée par son clic (`showMore()`), se lit par le chemin : elle laisse la liste ouverte.
+	static closeOutside(e) {
+
+		const path = e.composedPath();
+		const isMore = path.some(node => node instanceof Element && node.classList.contains('util-omnibox-more'));
+
+		qsa('.util-omnibox .util-omnibox-list.is-open', list => {
+
+			if(path.includes(list.closest('.util-omnibox')) === false) {
+				list.classList.remove('is-open');
+			}
+
+		});
+
+		qsa('.util-omnibox-folded.is-unfolded', box => {
+
+			if(box.contains(e.target) === false && (isMore && path.includes(box)) === false && box.omniboxPlaceholder === undefined) {
+				UtilOmnibox.fold(box);
+			}
+
+		});
+
+	}
+
 	/*
 	 * Un clic dans le champ qui avait déjà le focus ne passe pas par le focusin : après un choix à la souris, qui
 	 * referme la liste sans quitter le champ, ou après Échap, il la rouvre comme la frappe ou une flèche. Le plein
@@ -1578,6 +1706,20 @@ class UtilOmnibox {
 		UtilOmnibox.cancelAfterRead(box);
 		UtilOmnibox.abandonRead(box);
 		UtilOmnibox.close(box);
+
+	}
+
+	// Échap sur la liste, depuis le champ comme depuis un choix. Un plein écran dont le champ est vide n'a rien à garder :
+	// fermer la liste seule le laisserait réduit au champ. Une liste au repos s'ouvre sur un champ vide.
+	static escape(box) {
+
+		const leave = (box.omniboxPlaceholder !== undefined && UtilOmnibox.isEmpty(box));
+
+		UtilOmnibox.dismiss(box);
+
+		if(leave) {
+			UtilOmnibox.closeFullscreen(box);
+		}
 
 	}
 
@@ -1931,13 +2073,6 @@ class UtilOmnibox {
 
 	}
 
-	// La coche d'une suggestion, clonée d'un gabarit posé par le serveur pour la même raison que le jeton.
-	static getCheck(box) {
-
-		return box.qs('.util-omnibox-check-template').content.firstElementChild.cloneNode(true);
-
-	}
-
 	// Le jeton est cloné d'un gabarit posé par le serveur : son icône est celle du
 	// thème, que le JS ne sait pas fabriquer.
 	static addToken(box, group, value, label, icon = undefined, badge = undefined) {
@@ -2056,23 +2191,8 @@ class UtilOmnibox {
 	}
 
 	/*
-	 * Un jeton validé (`is-done`) se corrige au lieu de se retirer : la page qui l'a posé le rend au champ
-	 * (`omniboxretype`). Seule sa croix le retire (`isTokenCross()`).
-	 */
-	static retypeToken(token) {
-
-		const box = UtilOmnibox.getBox(token);
-
-		box.dispatchEvent(new CustomEvent('omniboxretype', {bubbles: true, detail: {token: token}}));
-
-		UtilOmnibox.showTail(box);
-
-	}
-
-	/*
 	 * Au-delà de deux rangs, les jetons du plein écran posé en bas défilent dans le champ (component.css) : le champ
-	 * revient au bout, sur le dernier jeton et le texte tapé, quand un jeton s'y pose ou qu'on en rouvre un rang plus
-	 * haut.
+	 * revient au bout, sur le dernier jeton et le texte tapé, quand un jeton s'y pose.
 	 */
 	static showTail(box) {
 
@@ -2091,11 +2211,6 @@ class UtilOmnibox {
 			field.scrollTop = field.scrollHeight;
 		});
 
-	}
-
-	// La croix est tout ce qui suit le libellé, jusqu'au bout du jeton : sous le doigt, l'icône seule serait trop petite.
-	static isTokenCross(token, e) {
-		return e.clientX >= token.qs('.util-omnibox-token-label').getBoundingClientRect().right;
 	}
 
 	static removeToken(token) {
@@ -2346,13 +2461,12 @@ document.delegateEventListener('keydown', '.util-omnibox-input', function(e) {
 
 	} else if(e.key === 'Escape') {
 
-		// Un plein écran dont le champ est vide n'a rien à garder : fermer la liste d'abord le laisserait réduit
-		// au champ seul. Une liste au repos s'ouvre sur un champ vide, d'où cette branche en tête.
-		if(box.omniboxPlaceholder !== undefined && UtilOmnibox.isEmpty(box)) {
-			UtilOmnibox.dismiss(box);
-			UtilOmnibox.closeFullscreen(box);
-		} else if(box.qs('.util-omnibox-list.is-open') !== null || box.omniboxReading === true) {
-			UtilOmnibox.dismiss(box);
+		if(
+			(box.omniboxPlaceholder !== undefined && UtilOmnibox.isEmpty(box)) ||
+			box.qs('.util-omnibox-list.is-open') !== null ||
+			box.omniboxReading === true
+		) {
+			UtilOmnibox.escape(box);
 		} else if(box.omniboxPlaceholder !== undefined) {
 			UtilOmnibox.closeFullscreen(box);
 		} else if(box.classList.contains('is-unfolded')) {
@@ -2365,7 +2479,7 @@ document.delegateEventListener('keydown', '.util-omnibox-input', function(e) {
 
 	} else if(e.key === 'Backspace' && this.value === '' && UtilOmnibox.hasHeldText(box) === false) {
 
-		// Le geste attendu de tout champ à jetons : effacer le dernier posé, ou le rouvrir quand il est validé. Il
+		// Le geste attendu de tout champ à jetons : effacer le dernier posé. Il
 		// n'atteint que ce qui se voit : un jeton que le plein écran du bas efface (`data-aside`) partirait sans
 		// que rien ne bouge à l'écran.
 		const tokens = [...box.qsa(UtilOmnibox.isFullscreenBottom(box) ? '.util-omnibox-token:not([data-aside])' : '.util-omnibox-token')];
@@ -2378,8 +2492,6 @@ document.delegateEventListener('keydown', '.util-omnibox-input', function(e) {
 
 			if(last.href) {
 				UtilOmnibox.navigate(box, last);
-			} else if(last.classList.contains('is-done')) {
-				UtilOmnibox.retypeToken(last);
 			} else {
 				UtilOmnibox.removeToken(last);
 			}
@@ -2387,6 +2499,24 @@ document.delegateEventListener('keydown', '.util-omnibox-input', function(e) {
 		}
 
 	}
+
+});
+
+// Depuis un choix atteint au clavier, la liste fermée ne garde pas le focus : il revient au champ, sans la rouvrir. En
+// plein écran aussi, l'appui venant d'un clavier qu'aucun focus n'a à faire monter, et l'appui suivant devant y trouver la boîte.
+document.delegateEventListener('keydown', '.util-omnibox .util-omnibox-list', function(e) {
+
+	if(e.key !== 'Escape') {
+		return;
+	}
+
+	const box = UtilOmnibox.getBox(this);
+
+	UtilOmnibox.escape(box);
+
+	box.omniboxRefocus = true;
+	box.qs('.util-omnibox-input').focus();
+	box.omniboxRefocus = undefined;
 
 });
 
@@ -2424,14 +2554,9 @@ document.delegateEventListener('click', '.util-omnibox-token', function(e) {
 
 	e.preventDefault();
 
-	// Le premier clic d'un double clic a déjà retiré ou rouvert son jeton, et le suivant a pris sa place sous le
-	// pointeur : le second clic ne le touche pas.
+	// Le premier clic d'un double clic a déjà retiré son jeton, et le suivant a pris sa place sous le pointeur : le
+	// second clic ne le touche pas.
 	if(e.detail > 1) {
-		return;
-	}
-
-	if(this.classList.contains('is-done') && UtilOmnibox.isTokenCross(this, e) === false) {
-		UtilOmnibox.retypeToken(this);
 		return;
 	}
 
@@ -2452,12 +2577,6 @@ document.delegateEventListener('keydown', '.util-omnibox-token:not([href])', fun
 	}
 
 	e.preventDefault();
-
-	// Au clavier, Suppr tient lieu de la croix d'un jeton validé.
-	if(this.classList.contains('is-done') && e.key !== 'Delete') {
-		UtilOmnibox.retypeToken(this);
-		return;
-	}
 
 	/*
 	 * Le focus reste dans la rangée, pour enchaîner les retraits, et ne retombe pas sur la page. Le clic ne le
@@ -2491,6 +2610,14 @@ document.delegateEventListener('keydown', '.util-omnibox-token:not([href])', fun
 	input.focus();
 	box.omniboxRefocus = undefined;
 
+});
+
+// L'appui sur la croix ne déplace pas le focus. La queue de la boîte tient sa largeur de frappe tant que la saisie a le
+// focus : si l'appui le lui prenait, la queue se resserrerait, la croix changerait de rang sous le pointeur, et le
+// relâché tomberait sur le cadre au lieu de la croix. « Tout effacer » suit la même règle : le curseur reste à la saisie.
+// Le clic et le clavier ne sont pas touchés.
+document.delegateEventListener('mousedown', '.util-omnibox-clear, .util-omnibox-clear-all', function(e) {
+	e.preventDefault();
 });
 
 document.delegateEventListener('click', '.util-omnibox-clear, .util-omnibox-clear-all', function(e) {
@@ -2552,10 +2679,18 @@ document.delegateEventListener('pointerdown', '.util-omnibox-input', function() 
 
 // Dans l'enveloppe plein écran, l'espace laissé libre sous la liste est la sortie :
 // c'est le geste attendu d'un panneau qui couvre tout, à côté du bouton retour.
+// L'appui doit y tomber comme le clic : celui qui ouvre le plein écran part du champ, et se relâche sur l'espace
+// que l'ouverture vient de mettre sous le doigt.
+document.delegateEventListener('pointerdown', '.util-omnibox-wrapper', function(e) {
+	this.omniboxPressedFree = UtilOmnibox.isFree(this, e);
+});
+
 document.delegateEventListener('click', '.util-omnibox-wrapper', function(e) {
 
-	if(e.target === this) {
-		UtilOmnibox.closeFullscreen(this.qs('.util-omnibox'));
+	const box = this.qs('.util-omnibox');
+
+	if(UtilOmnibox.isFullscreenBottom(box) ? (e.target === this) : (this.omniboxPressedFree === true && UtilOmnibox.isFree(this, e))) {
+		UtilOmnibox.closeFullscreen(box);
 	}
 
 });
@@ -2564,35 +2699,7 @@ document.delegateEventListener('click', '.util-omnibox-back', function() {
 	UtilOmnibox.closeFullscreen(UtilOmnibox.getBox(this));
 });
 
-// Un clic hors de la boîte referme les suggestions : la liste couvre ce qu'on lit. Une liste ouverte hors
-// d'une boîte, comme celles que la page du design system montre à plat, n'a rien à refermer.
-// Le chemin du clic se lit tel qu'il était au clic (`composedPath()`) : un élément de la boîte retiré par
-// son propre clic, suggestion refaite à son choix ou jeton ôté, a quitté le document quand le clic arrive
-// ici, et `contains()` le dirait hors de la boîte, dont la liste se refermerait.
-// Une boîte repliée garde `contains()` : ôter un jeton la replie, le champ ayant perdu le focus au clic. La ligne
-// qui déplie une famille, retirée par son clic (`showMore()`), se lit par le chemin : elle laisse la liste ouverte.
-document.addEventListener('click', function(e) {
-
-	const path = e.composedPath();
-	const isMore = path.some(node => node instanceof Element && node.classList.contains('util-omnibox-more'));
-
-	qsa('.util-omnibox .util-omnibox-list.is-open', list => {
-
-		if(path.includes(list.closest('.util-omnibox')) === false) {
-			list.classList.remove('is-open');
-		}
-
-	});
-
-	qsa('.util-omnibox-folded.is-unfolded', box => {
-
-		if(box.contains(e.target) === false && (isMore && path.includes(box)) === false && box.omniboxPlaceholder === undefined) {
-			UtilOmnibox.fold(box);
-		}
-
-	});
-
-});
+document.addEventListener('click', e => UtilOmnibox.closeOutside(e));
 
 // Le clavier du téléphone s'ouvre après la liste, qui s'est mesurée sur l'écran entier et passerait sous lui : chaque
 // changement de la zone visible la remesure, et elle prend la place qui reste au-dessus du clavier (`keepInView()`).
@@ -2710,6 +2817,8 @@ class MainOmniboxPress {
 
 		e.preventDefault();
 		e.stopPropagation();
+		// Lu par l'écouteur « hors de la boîte », posé sur `window` lui aussi, où `stopPropagation()` ne l'arrête pas
+		e.omniboxSwallowed = true;
 
 	}
 
@@ -2733,3 +2842,21 @@ document.addEventListener('scroll', () => MainOmniboxPress.cancel(), true);
 document.addEventListener('contextmenu', e => MainOmniboxPress.contextmenu(e));
 // Sur `window`, avant les écouteurs du document : celui des suggestions, et celui qui referme la liste d'un clic ailleurs.
 window.addEventListener('click', e => MainOmniboxPress.click(e), true);
+
+// Tout clic hors d'une boîte la referme, quel que soit le bouton : `ajax.js` et `lime.js` arrêtent en capture sur `document`
+// ceux de leurs attributs, qui n'arrivent pas au délégué « hors de la boîte ». Il se joue donc aussi ici, sur `window`, avant
+// que le bouton agisse : un menu se place d'après son bouton, que le repli ne doit plus bouger ensuite. La boîte du clic, où
+// ce passage ne ferme rien, reste au délégué : un jeton doit être ôté avant que sa boîte repliable se juge. Le plein écran a
+// ses propres sorties, et lit sa liste ouverte pour savoir où commence son espace libre.
+// Après l'écouteur de l'appui long, dont le clic avalé ne referme rien. La marque de ce clic se lit, et non
+// `defaultPrevented` : un autre script avale un clic avant ou après ce passage selon l'ordre où les pages chargent.
+window.addEventListener('click', e => {
+
+	if(
+		e.omniboxSwallowed !== true &&
+		e.composedPath().some(node => node instanceof Element && node.classList.contains('util-omnibox-wrapper')) === false
+	) {
+		UtilOmnibox.closeOutside(e);
+	}
+
+}, true);

@@ -53,6 +53,18 @@ class DesignPreviewsTest extends \Test {
 
 	}
 
+	/** La photo que le serveur ne rend plus se retire d'elle-même, et laisse voir l'icône qui la suit. */
+	public function testImage() {
+
+		$this->assertEquals(
+			<<<'HTML'
+			<img src="/file?id=1&amp;page=2" alt="" loading="lazy" onerror="this.remove()"/><svg/>
+			HTML,
+			preg_replace('/<svg.*?<\/svg>/s', '<svg/>', DesignUi::getPreviewsImage('/file?id=1&page=2'))
+		);
+
+	}
+
 	/**
 	 * Une variante passe par son argument : une classe des vignettes passée par `$class` ou par `$attributes` est refusée.
 	 */

@@ -284,6 +284,22 @@ class CerfaRenderTest extends \Test {
 	}
 
 	/**
+	 * En mode expert, la ligne 49 se corrige sans la ligne 35 qu'elle reprend : elle se relit à sa propre valeur.
+	 */
+	public function testTheCarriedCreditIsReadBack(): void {
+
+		foreach([Ca12_2024Ui::class => 2024, Ca12_2025Ui::class => 2025] as $class => $year) {
+
+			$html = $this->render($class, $year, ['0020' => 700, '49-number' => 500]);
+
+			$this->assertEquals('700', $this->fieldValue($html, '0020'), $year.' - ligne 35 : solde excédentaire');
+			$this->assertEquals('500', $this->fieldValue($html, '49-number'), $year.' - ligne 49 : la valeur enregistrée, pas celle de la ligne 35');
+
+		}
+
+	}
+
+	/**
 	 * Un identifiant n'est pas un nombre : code INSEE à zéro initial (01004) ou corse (2A004), SIREN,
 	 * dénomination sociale. Une case numérique les mutile ou les refuse.
 	 */
@@ -433,6 +449,36 @@ class CerfaRenderTest extends \Test {
 		}
 
 		$this->assertEquals(FALSE, $this->hasField($html2026, '4301-advertising'), '2026 - la ventilation publicité a disparu');
+
+	}
+
+	/**
+	 * La zone des cases modifiées dit que les factures d'achat reçues ne seront pas reprises sur la prochaine déclaration,
+	 * avec la ligne des omissions du formulaire affiché, et seulement quand la déclaration en compte. Masquée au rendu, le
+	 * script la montre (VatCerfa.showPurchases()).
+	 */
+	public function testTheOverridesNoticeNamesTheOmissionLine(): void {
+
+		$fieldsTaken = ['saved' => ['0702' => 50.0], 'invoicings' => [['fields' => ['0702'], 'before' => []]]];
+
+		foreach([[Ca3_2025Ui::class, '21'], [Ca12_2024Ui::class, '25'], [Ca12a_2025Ui::class, '20']] as [$class, $line]) {
+
+			$render = fn(array $vatParameters): string => (function() use($vatParameters) {
+				$this->vatParameters = $vatParameters;
+				$this->isDisabled = FALSE;
+				return $this->getOverridesNotice();
+			})->bindTo(new $class(0), CerfaUi::class)();
+
+			$html = $render(['fieldsTaken' => $fieldsTaken]);
+
+			$this->assertTrue(str_contains($html, 'utilisez la ligne '.$line.'.'), $class.' : la ligne '.$line);
+			$this->assertEquals($line, str_replace('Ui', 'Lib', $class)::getFieldLine('0059')['line'], $class.' : le repère de la case 0059');
+			$this->assertEquals(1, preg_match('#<div class="vat-cerfa-purchases hide" data-fields="([^"]*)">#', $html, $matches), $class.' : masquée au rendu');
+			$this->assertEquals(['saved' => ['0702' => 50], 'invoicings' => [['fields' => ['0702'], 'before' => []]]], json_decode(html_entity_decode($matches[1] ?? ''), TRUE), $class.' : ce que le script lit');
+
+			$this->assertFalse(str_contains($render(['fieldsTaken' => []]), 'vat-cerfa-purchases'), $class.' : aucune facture reçue, rien à dire');
+
+		}
 
 	}
 

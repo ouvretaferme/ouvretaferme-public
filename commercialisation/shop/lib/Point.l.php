@@ -292,7 +292,7 @@ class PointLib extends PointCrud {
 		try {
 			Point::model()->insert($e);
 		} catch(\DuplicateException) {
-			Point::fail('name.duplicate', wrapper: $wrapper);
+			Point::fail(self::getDuplicateFail($e), wrapper: $wrapper);
 		}
 
 	}
@@ -313,8 +313,21 @@ class PointLib extends PointCrud {
 		try {
 			parent::update($e, $properties);
 		} catch(\DuplicateException) {
-			Point::fail('name.duplicate');
+			Point::fail(self::getDuplicateFail($e));
 		}
+
+	}
+
+	/** Un mode supprimé que des ventes citent garde son nom, sans plus paraitre dans la liste : le refus le dit. */
+	private static function getDuplicateFail(Point $e): string {
+
+		$isDeleted = Point::model()
+			->whereStructure($e['structure'])
+			->whereName($e['name'])
+			->whereStatus(Point::DELETED)
+			->exists();
+
+		return $isDeleted ? 'name.deleted' : 'name.duplicate';
 
 	}
 

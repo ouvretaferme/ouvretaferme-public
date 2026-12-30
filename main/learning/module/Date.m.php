@@ -21,6 +21,9 @@ abstract class DateElement extends \Element {
 	const REGION = 16;
 	const OTHER = 32;
 
+	const PAPER = 'paper';
+	const ELECTRONIC = 'electronic';
+
 	public static function getSelection(): array {
 		return Date::model()->getProperties();
 	}
@@ -90,16 +93,21 @@ class DateModel extends \ModuleModel {
 			'surveyMailedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 			'surveyIntro' => ['editor16', 'null' => TRUE, 'cast' => 'string'],
 			'minutes' => ['int16', 'min' => 30, 'max' => NULL, 'null' => TRUE, 'cast' => 'int'],
+			'signing' => ['enum', [\learning\Date::PAPER, \learning\Date::ELECTRONIC], 'cast' => 'enum'],
+			'signingClosedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
+			'signingClosedBy' => ['element32', 'user\User', 'null' => TRUE, 'cast' => 'element'],
+			'signingHash' => ['textFixed', 'min' => 64, 'max' => 64, 'charset' => 'ascii', 'null' => TRUE, 'cast' => 'string'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'course', 'supervisor', 'startAt', 'endAt', 'place', 'link', 'sharedFolderUrl', 'replayUrl', 'certificateHash', 'certificateName', 'certificateUploadedAt', 'linkMailedAt', 'seats', 'seatsVivea', 'waitingList', 'externalUrl', 'enrollmentPaused', 'status', 'offer', 'priceFunded', 'price', 'funding', 'fundingNote', 'priceCustom', 'quizOpenedAt', 'surveyMailedAt', 'surveyIntro', 'minutes', 'createdAt'
+			'id', 'course', 'supervisor', 'startAt', 'endAt', 'place', 'link', 'sharedFolderUrl', 'replayUrl', 'certificateHash', 'certificateName', 'certificateUploadedAt', 'linkMailedAt', 'seats', 'seatsVivea', 'waitingList', 'externalUrl', 'enrollmentPaused', 'status', 'offer', 'priceFunded', 'price', 'funding', 'fundingNote', 'priceCustom', 'quizOpenedAt', 'surveyMailedAt', 'surveyIntro', 'minutes', 'signing', 'signingClosedAt', 'signingClosedBy', 'signingHash', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
 			'course' => 'learning\Course',
 			'supervisor' => 'learning\Supervisor',
+			'signingClosedBy' => 'user\User',
 		];
 
 		$this->indexConstraints = array_merge($this->indexConstraints, [
@@ -129,6 +137,9 @@ class DateModel extends \ModuleModel {
 			case 'priceCustom' :
 				return FALSE;
 
+			case 'signing' :
+				return Date::PAPER;
+
 			case 'createdAt' :
 				return new \Sql('NOW()');
 
@@ -147,6 +158,9 @@ class DateModel extends \ModuleModel {
 				return ($value === NULL) ? NULL : (string)$value;
 
 			case 'offer' :
+				return ($value === NULL) ? NULL : (string)$value;
+
+			case 'signing' :
 				return ($value === NULL) ? NULL : (string)$value;
 
 			default :
@@ -278,6 +292,22 @@ class DateModel extends \ModuleModel {
 
 	public function whereMinutes(...$data): DateModel {
 		return $this->where('minutes', ...$data);
+	}
+
+	public function whereSigning(...$data): DateModel {
+		return $this->where('signing', ...$data);
+	}
+
+	public function whereSigningClosedAt(...$data): DateModel {
+		return $this->where('signingClosedAt', ...$data);
+	}
+
+	public function whereSigningClosedBy(...$data): DateModel {
+		return $this->where('signingClosedBy', ...$data);
+	}
+
+	public function whereSigningHash(...$data): DateModel {
+		return $this->where('signingHash', ...$data);
 	}
 
 	public function whereCreatedAt(...$data): DateModel {

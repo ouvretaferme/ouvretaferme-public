@@ -21,7 +21,8 @@ namespace amap;
  *    servie », et ne sort qu'une fois du montant ;
  * 5. les chiffres du contrat, sa grille, l'en-tête de la fiche du producteur et la tuile du montant
  *    comptent les dates non servies à part des dates annulées, une date annulée après ses ventes
- *    restant annulée ;
+ *    restant annulée, et un panier déplacé que sa date d'accueil ne sert plus restant non servi quand
+ *    la date quittée est annulée ; une absence ne se pose plus sur une date non servie, même lue avant ;
  * 6. la fiche nomme chaque date annulée ou non servie une fois : sous le montant quand il est barré,
  *    une date annulée avant la signature comprise, à côté de « à venir » sinon, comme sur une
  *    souscription résiliée ;
@@ -390,6 +391,84 @@ class SaleUnservedTest extends SubscriptionFixtureTest {
 		$this->assertEquals([0, 1], [$eSubscriptionRecord['distributionsWithdrawn'], $eSubscriptionRecord['distributionsWithdrawnUnserved']], 'témoin : la date annulée avant la signature retire quelque chose au montant');
 		$this->assertEquals([TRUE, 1, 1], [$eSubscriptionRecord['withdrawnNamed'], $eSubscriptionRecord['distributionsNamed'], $eSubscriptionRecord['distributionsNamedUnserved']], 'la tuile du montant ne nomme pas la date annulée avant la signature avec la date non servie');
 		$this->assertEquals([0, 0], [$eSubscriptionRecord['distributionsUpcomingCanceled'], $eSubscriptionRecord['distributionsUpcomingUnserved']], 'la tuile « à venir » répète une date que le montant nomme');
+
+	}
+
+	/** Le producteur annule la vente de la date d'accueil, puis le bureau la date quittée, où rien n'était plus attendu. */
+	public function testAMovedBasketNoLongerServedIsNotSaidCanceled(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eDistribution, $eSubscription, , $cDistribution] = $this->served();
+
+		$eDistributionOrigin = $this->nth($cDistribution, 2);
+
+		$eSubscriptionDistribution = SubscriptionDistribution::model()
+			->select(SubscriptionDistribution::getSelection())
+			->whereSubscription($eSubscription)
+			->whereDistribution($eDistributionOrigin)
+			->get();
+
+		SubscriptionDistributionLib::absent($eSubscriptionDistribution, ['postponedTo' => (string)$eDistribution['id']]);
+
+		\selling\SaleLib::updatePreparationStatusCollection(new \Collection([
+			$this->read($this->saleOf($eSubscription, $eDistribution))
+		]), \selling\Sale::CANCELED);
+
+		$counts = function() use($eSubscription): array {
+			$eSubscriptionRecord = $this->record($eSubscription);
+			return [$eSubscriptionRecord['distributionsCanceled'], $eSubscriptionRecord['distributionsUnserved']];
+		};
+
+		$this->assertEquals([0, 2], $counts(), 'témoin : le panier du jour et le panier déplacé ne sont pas tous deux non servis');
+
+		$this->connect(self::USER);
+
+		$cDistributionCanceled = new \Collection([$eDistributionOrigin['id'] => DistributionLib::getById($eDistributionOrigin['id'])]);
+
+		$fw = new \FailWatch();
+
+		DistributionLib::prepareCancelCollection($cDistributionCanceled);
+		DistributionLib::cancelCollection($cDistributionCanceled);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('annulation refusée : '.json_encode($fw->get())));
+
+		$this->assertEquals([0, 2], $counts(), 'l\'annulation de la date quittée devient la cause d\'un panier que sa vente ne sert plus');
+
+	}
+
+	/** La vente du jour annulée pendant que l'écran de l'absence est ouvert : la date n'est plus servie, il n'y a plus rien à déplacer. */
+	public function testAnAbsenceIsRefusedOnADateNoLongerServed(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eDistribution, $eSubscription, , $cDistribution] = $this->served();
+
+		$eSubscriptionDistribution = SubscriptionDistribution::model()
+			->select(SubscriptionDistribution::getSelection())
+			->whereSubscription($eSubscription)
+			->whereDistribution($eDistribution)
+			->get();
+
+		$this->assertTrue($eSubscriptionDistribution->acceptAbsent(), 'témoin : la date servie n\'accepte pas l\'absence');
+
+		\selling\SaleLib::updatePreparationStatusCollection(new \Collection([
+			$this->read($this->saleOf($eSubscription, $eDistribution))
+		]), \selling\Sale::CANCELED);
+
+		$fw = new \FailWatch();
+
+		try {
+			SubscriptionDistributionLib::absent($eSubscriptionDistribution, ['postponedTo' => (string)$this->nth($cDistribution, 2)['id']]);
+		} catch(\FailAction) {
+		}
+
+		$this->assertTrue($fw->has('SubscriptionDistribution::absent.refused'), 'une absence se pose sur une date que sa vente ne sert plus');
+		$this->assertEquals(SubscriptionDistribution::KEPT, $this->lineOn($eSubscription, $eDistribution)['status'], 'le refus a écrit l\'absence');
 
 	}
 

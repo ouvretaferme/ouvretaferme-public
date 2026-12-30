@@ -8,7 +8,11 @@ namespace dev;
  * nom ou par une `\Closure`, une méthode et une propriété par leur nom. Un nom qui se calcule échappe
  * à la porte des appels, à la recherche d'un appelant et à la relecture d'une contribution, qui ne
  * peuvent plus dire ce que le code fait. Les fonctions qui lancent un programme du système suivent
- * le même régime : une de plus se déclare, avec sa raison, fichier par fichier.
+ * le même régime : une de plus se déclare, avec sa raison, fichier par fichier. Un test qui passe par
+ * `Test::runProgram()` ou `Test::startProgram()` ne se déclare que s'il lance un shell, parce que sa
+ * commande s'écrit en tableau à l'appel, le programme en tête (`findProgram()`). Et un programme
+ * n'écrit pas sa sortie et ses erreurs dans deux tubes que son lecteur vide l'un après l'autre
+ * (`findTwoPipes()`).
  *
  * `new $classe` et `$classe::` relèvent de la règle voisine, « une variable de classe se résout sur
  * place », que tient la porte des appels de `/push`. Un appel dont la cible se calcule sans nom
@@ -55,119 +59,88 @@ class DynamicCallSentinelTest extends SentinelTest {
 	 * Les rappels natifs par chaîne et les commandes du système sont trop nombreux pour partir d'un
 	 * coup : ils baissent par paquets.
 	 */
-	const VARIABLE_VARIABLE = [
-		'framework/dev/test/TestRunner.t.php' => 2,
-	];
+	const VARIABLE_VARIABLE = [];
 	const DYNAMIC_MEMBER = [
-		'accounting/financialYear/lib/Reprise.l.php' => 1,
-		'accounting/proof/test/ProofValues.t.php' => 2,
+		// Les droits et les états d'un bloc, nommés par la déclaration de chaque package (`right`, `accept`, qui admet aussi une \Closure) : une liste ouverte que le moteur ne connaît pas.
 		'base/dashboard/lib/Dashboard.l.php' => 2,
+		// Le lecteur de MaxMind, repris tel quel : `__get()` rend la propriété demandée.
 		'base/user/lib/GeoLite/Metadata.php' => 1,
-		'commercialisation/amap/test/Flag.t.php' => 1,
-		'commercialisation/amap/test/Settings.t.php' => 2,
-		'commercialisation/external/test/Import.t.php' => 4,
-		'commercialisation/shop/module/Shop.e.php' => 1,
 		'framework/core/Data.php' => 3,
-		'framework/core/Module.php' => 3,
 		'framework/core/Package.php' => 1,
-		'framework/core/Template.php' => 3,
 		'framework/dev/lib/ApiDoc.l.php' => 2,
 		'framework/dev/lib/Test.l.php' => 1,
 		'framework/util/ui/Form.u.php' => 1,
+		// Les étapes `doNN()` d'une base de structure, jouées dans l'ordre de leur numéro : la liste est celle des méthodes de la classe.
 		'internal/data/lib/Migrate.l.php' => 1,
+		// Les indicateurs `statisticXxx()`, nommés par les constantes STATISTIC_* d'AdminSetting, gardés quand la méthode existe (`getIndicators()`) : la liste suit les constantes, pas un code écrit ici.
 		'main/admin/lib/Statistic.l.php' => 1,
-		'production/map/test/SceneTeam.t.php' => 2,
-		'crop/series/test/WorkMoveTool.t.php' => 1,
 	];
 	const CALL_USER_FUNCTION = [
-		'framework/core/Test.php' => 2,
 		'framework/util/ui/Form.u.php' => 22,
 	];
 	const CALLABLE_TYPE = [
 		// uasort() et uksort() surchargent ArrayIterator, qui impose callable (un type plus étroit est une erreur fatale)
-		'framework/core/Data.php' => 6,
-		'framework/core/Function.php' => 2,
-		'framework/core/Module.php' => 2,
-		'framework/core/Page.php' => 1,
-		'framework/core/Reflection/ReflectionPackage.php' => 1,
-		'framework/core/Test.php' => 1,
-		'framework/storage/lib/Server.l.php' => 4,
+		'framework/core/Data.php' => 2,
 	];
 	const STRING_CALLBACK = [
-		// ob_start('ob_gzhandler') : le gestionnaire de compression de PHP, nommé par la documentation de PHP sous cette forme.
-		'framework/core/Action.php' => 1,
 		'base/product/page/product.p.php' => 2,
-		'framework/core/Cache.php' => 1,
-		'framework/core/Module.php' => 2,
-		'framework/core/ModuleAdministration.php' => 1,
-		'framework/core/Page.php' => 1,
-		'framework/core/Test.php' => 1,
-		'framework/dev/lib/ApiDoc.l.php' => 1,
-		'framework/dev/lib/Motion.l.php' => 2,
-		'framework/dev/test/TransactionAborted.t.php' => 1,
-		'framework/queue/page/cron/run.p.php' => 1,
-		'framework/session/lib/Session.l.php' => 1,
-		'framework/util/test/Pagination.t.php' => 1,
 	];
 	const STRING_VARIABLE_CALL = [
+		// var_filter() : $cast porte une closure dans la branche gardée par is_closure(), le défaut 'string' n'y arrive pas.
 		'framework/core/Function.php' => 1,
 	];
 	const EVAL = [
 		'framework/core/Function.php' => 1,
 		'framework/core/Route.php' => 1,
+		// La classe fille d'un modèle parent qui peut être abstrait, déclarée pour lire le type d'une propriété : PHP ne déclare une classe qui étend un nom calculé que par eval.
 		'framework/dev/lib/Module.l.php' => 1,
-		'framework/language/lib/Parser.l.php' => 1,
 	];
 	const EXECUTION = [
+		// Ghostscript, qui écrit le PDF du décor, verrouillé ou non : PHP n'écrit pas de PDF.
 		'accounting/bank/test/StatementReadFixture.t.php' => 1,
+		// mysql et mysqldump pour copier une base entière dans une autre, script de reprise joué une fois.
 		'accounting/company/page/configure/migrateFarm.p.php' => 2,
-		'accounting/invoicing/lib/Facturx.l.php' => 2,
+		// node sous ulimit et timeout par bash, sur les scripts de main/main/nodejs qui écrivent et lisent un Factur-X.
+		'accounting/invoicing/lib/Facturx.l.php' => 1,
+		// Ghostscript, qui écrit le PDF du décor : PHP n'écrit pas de PDF.
 		'accounting/loan/test/ReadingFixture.t.php' => 1,
-		'accounting/preaccounting/test/FecCheckCli.t.php' => 1,
+		// `command -v gs`, qui dit si Ghostscript est installé avant d'en éprouver la compression.
 		'accounting/proof/test/CompressPdf.t.php' => 1,
+		// Ghostscript, qui extrait le texte du PDF reçu : PHP ne lit pas un PDF.
 		'accounting/proof/test/EmailReceive.t.php' => 1,
+		// Ghostscript, qui ouvre le PDF écrit et en compte les pages : PHP ne lit pas un PDF.
 		'accounting/proof/test/File.t.php' => 2,
+		// `command -v gs`, puis Ghostscript qui écrit un PDF chiffré : PHP n'écrit pas de PDF.
 		'accounting/proof/test/Proof.t.php' => 2,
-		'base/block/test/BlockReach.t.php' => 1,
 		// Le serveur SMTP de test, un processus PHP lancé en tableau, sans shell, sur 127.0.0.1 (SmtpTest::send()).
 		'base/mail/test/Smtp.t.php' => 1,
 		// ghostscript sous prlimit et timeout, sur les fichiers qui viennent de l'extérieur (GhostscriptLib::run()).
 		'base/media/lib/Ghostscript.l.php' => 1,
-		'base/media/lib/Svg.l.php' => 1,
 		// git, gzip et tar sur le dépôt et les fichiers de la démonstration, puis ssh vers son serveur, en tableau, sans shell (par launch() et send()).
 		'base/sandbox/lib/DemoExport.l.php' => 2,
 		// Les commandes de tar et de ssh jouées telles que la publication de la démonstration les compose, l'envoi sous verrou dans son processus, et git pour monter le dépôt jetable de deux commits où s'éprouve l'ascendance.
 		'base/sandbox/test/DemoExport.t.php' => 4,
+		// node sous ulimit et timeout par bash, sur le modèle déposé, et `command -v node` qui le trouve.
 		'base/scene/lib/Upload.l.php' => 2,
 		// Le lancement de node par les tests qui éprouvent un script hors du navigateur, dans tous les packages, dont les appelants se retrouvent par `git grep -n "NodeTest::run("`.
 		'base/scene/test/Node.t.php' => 1,
+		// node, sur l'entrée standard puis sous les bornes `ulimit` de UploadLib par bash, pour éprouver ce plafond.
 		'base/scene/test/Upload.t.php' => 2,
-		'base/scene/test/UploadBuilding.t.php' => 1,
-		'base/scene/test/UploadSkill.t.php' => 5,
+		// `node --version`, qui dit si la capture de l'avatar peut se faire.
 		'base/user/lib/UserAvatar.l.php' => 1,
+		// Le second processus d'une course : php et lime.php en tableau, sans shell, le code passé est celui du test.
 		'commercialisation/amap/test/AmapFixture.t.php' => 1,
-		'commercialisation/amap/test/ContractContinuation.t.php' => 1,
-		'commercialisation/amap/test/ContractIngredientCreate.t.php' => 1,
-		'commercialisation/amap/test/ContractRenewInvitation.t.php' => 1,
-		'commercialisation/amap/test/RemindPayment.t.php' => 1,
+		// node, qui joue le calcul de la caisse écrit en JS (runNode()).
 		'commercialisation/selling/lib/MarketCalculation.l.php' => 1,
+		// Le second processus d'une course : PHP_BINARY et lime.php, le code passé est celui du test.
 		'commercialisation/selling/test/MarketDeviceAtomic.t.php' => 1,
-		'commercialisation/selling/test/MarketDeviceChargeLock.t.php' => 1,
-		// Le second processus qui dispute le verrou de l'origine : PHP_BINARY et lime.php, le code passé est celui du test.
-		'commercialisation/selling/test/MarketDeviceCorrectLock.t.php' => 1,
-		// Le second processus qui livre le même événement Stripe pendant que le cas tient la vente : PHP_BINARY et lime.php, le code passé est celui du test.
-		'commercialisation/shop/test/PaymentSucceededLock.t.php' => 1,
+		// Un processus neuf sous OTF_BLANK=1, la constante ne se posant qu'au démarrage : PHP_BINARY et lime.php, chaque argument par escapeshellarg(), le code passé est celui du test.
 		'connector/edi/test/Receive.t.php' => 1,
-		// Un processus neuf qui joue /api/oauth/token et /api/oauth/revoke, où rien n'a chargé league ni ServerLib : PHP_BINARY et lime.php, le code passé est celui du test.
-		'framework/api/test/TokenRoute.t.php' => 1,
-		'framework/core/Cache.php' => 1,
-		'framework/core/Reflection/ReflectionPackage.php' => 1,
-		// `node -` en tableau littéral, avec le seul PATH, le script par l'entrée standard : le helper des tests qui éprouvent du JS sous node (Test::evalNode())
+		// Le programme qu'un test donne à Test::startProgram(), en tableau et sans shell, avec le seul environnement que le test lui passe ; Test::startLime() y joue le code du test par PHP_BINARY et lime.php, Test::evalNode() y lance `node -`, le script par l'entrée standard.
 		'framework/core/Test.php' => 1,
-		'framework/dev/lib/Cron.l.php' => 1,
+		// `git rev-parse --abbrev-ref HEAD`, la branche que git nomme pour le répertoire du processus : il cherche le dépôt en remontant, suit le fichier .git d'un arbre lié et abrège un nom ambigu, ce que la lecture de .git/HEAD ne refait pas.
 		'framework/dev/lib/ErrorPhp.l.php' => 1,
-		'framework/dev/lib/Minify.l.php' => 1,
-		'framework/dev/lib/Sentinel.l.php' => 5,
+		'framework/dev/lib/Sentinel.l.php' => 4,
 		'framework/dev/lib/System.l.php' => 1,
 		'framework/dev/lib/TestJob.l.php' => 1,
 		'framework/dev/lib/TestLock.l.php' => 1,
@@ -176,15 +149,17 @@ class DynamicCallSentinelTest extends SentinelTest {
 		// Les étapes de dev/try, en tableau, sans shell : php -l, lime.php (dev/try:calls, dev/test, dev/module) ; TryLib::execute() est le seul lanceur, ses tests passent par lui.
 		'framework/dev/lib/Try.l.php' => 1,
 		'framework/dev/test/CacheFile.t.php' => 2,
-		'framework/dev/test/CliFailure.t.php' => 2,
-		'framework/dev/test/CliRefusal.t.php' => 1,
-		'framework/dev/test/CliUncaughtException.t.php' => 1,
+		// Une commande lancée pendant que le test tient le verrou qu'elle attend, puis le lâche : Test::runProgram() attendrait sa fin.
+		'framework/dev/test/CliFailure.t.php' => 1,
 		'framework/dev/test/FileAction.t.php' => 1,
-		'framework/dev/test/TestRunner.t.php' => 1,
-		'framework/editor/test/PasteClean.t.php' => 1,
-		'framework/language/lib/Csv.l.php' => 1,
+		'framework/dev/test/TestConnection.t.php' => 1,
 		'framework/language/lib/Prepare.l.php' => 5,
 		'framework/storage/lib/Buffer.l.php' => 1,
+		// Le lanceur borné d'un programme du système sur une entrée venue de l'extérieur : prlimit et timeout en tableau, sans shell (ProcessLib::run()).
+		'framework/util/lib/Process.l.php' => 1,
+		// Le serveur PHP intégré qui note la méthode et le contenu des requêtes de CurlLib : PHP_BINARY en tableau, sans shell.
+		'framework/util/test/CurlMethod.t.php' => 1,
+		// grep -rhoF, qui cherche tous les noms en une passe par arborescence, le dossier d'état puis le dépôt (getReserved()) : la même lecture en PHP n'a pas été mesurée.
 		'internal/data/lib/CleanTestStructure.l.php' => 2,
 		// `/usr/bin/crontab -l` et `/usr/bin/crontab -` en tableau, sans shell, environnement vide, 5 s, 64 Ko, l'entrée par un tube : le constat que lit Mycelium et le jeu d'une étape crontab (CrontabLib::execute()).
 		'internal/data/lib/Crontab.l.php' => 1,
@@ -192,38 +167,42 @@ class DynamicCallSentinelTest extends SentinelTest {
 		'internal/data/lib/MigrationPlay.l.php' => 2,
 		// data/migration, data/upgrade et mycelium/deploy lancés sans shell, PHP_BINARY et lime.php en tableau, pour lire leur dernière ligne et leur code de sortie.
 		'internal/data/test/CommandEnd.t.php' => 1,
-		// La commande data/upgrade lancée telle que l'appelant la lance, pour en lire le code de sortie : PHP_BINARY et lime.php, sans shell.
-		'internal/data/test/Upgrade.t.php' => 1,
+		// Un shell tient la place de crontab pour éprouver CrontabLib::communicate() sur une entrée laissée en partie ou une attente interrompue, arguments littéraux, environnement vide.
+		'internal/data/test/Crontab.t.php' => 1,
+		// La commande data/migrate replay= lancée pendant une passe posée par le test, pour lire qu'elle l'attend : PHP_BINARY et lime.php en tableau littéral, sans shell.
+		'internal/data/test/MigrateReplay.t.php' => 1,
 		// La copie de l'exécutant lancée par `pcntl_exec()` sous setsid, PHP_BINARY et chemin absolu, environnement explicite (DeployLib::launch()).
 		'internal/mycelium/lib/Deploy.l.php' => 1,
 		// git et lime.php en tableau, sans shell, chemins absolus, environnement explicite, sortie bornée (ExecutorLib::execute()).
 		'internal/mycelium/lib/Executor.l.php' => 1,
 		// Le dépôt de fixture et l'exécutant lancés tels que DeployLib les lance, en tableau, sans shell.
-		'internal/mycelium/test/Executor.t.php' => 1,
+		'internal/mycelium/test/ExecutorFixture.t.php' => 1,
+		// dpkg-query, node et google-chrome, qui disent les versions installées sur la machine, et apt-get -s, les mises à jour en attente.
 		'internal/security/lib/Software.l.php' => 5,
+		// git rev-parse et git check-ignore, qui disent si le fichier importé est ignoré du dépôt.
 		'main/learning/page/configure/tutorialImport.p.php' => 2,
-		'main/learning/test/DateEnrollment.t.php' => 1,
-		'main/learning/test/DatePublic.t.php' => 1,
+		// mysqldump, tar et l'envoi vers le serveur de sauvegarde.
 		'main/main/lib/Backup.l.php' => 2,
 		// node sous timeout, sur les deux scripts qui pilotent Chrome, nommés par une constante, chaque argument par escapeshellarg() (ChromeLib::run()).
 		'main/main/lib/Chrome.l.php' => 1,
+		// my_print_defaults, qui lit le fichier d'options que BackupLib passe à mysqldump.
 		'main/main/test/BackupDump.t.php' => 1,
+		// La commande d'envoi de BackupLib jouée par sh, avec un tar et un ssh simulés dans PATH.
 		'main/main/test/BackupStorage.t.php' => 1,
+		// Le serveur PHP intégré qui reçoit ce qu'une instance coupée enverrait, `node --version`, et un processus PHP_BINARY et lime.php sous un sendmail donné.
 		'main/main/test/CutOff.t.php' => 3,
-		'main/main/test/Juiciness.t.php' => 1,
+		// node sur main/main/nodejs/pdf.js sans `--cutOff`, pour éprouver son refus : PdfLib::execute() passe toujours cet argument.
 		'main/main/test/PdfMark.t.php' => 1,
+		// nginx, resolvectl et certbot par sudo, que /etc/sudoers ouvre commande par commande.
 		'main/website/lib/Domain.l.php' => 5,
-		// Le script aid/configure/defaultEssai lancé à blanc dans son processus, qui ouvre et annule la transaction la plus extérieure.
-		'production/aid/test/DefaultEssai.t.php' => 1,
-		// Les processus qui disputent la file des dépôts sur leurs propres connexions, hors de la transaction du test : PHP_BINARY et lime.php -r, en dev seulement, le code passé est celui du test.
-		'production/aid/test/DepositVerdicts.t.php' => 1,
-		'production/map/test/Bubbles.t.php' => 1,
-		'production/map/test/DecorResume.t.php' => 1,
-		'production/map/test/ReliefCeiling.t.php' => 1,
+		// node sur un fichier écrit par le test, sortie d'erreur mêlée à la sortie que les cas lisent.
 		'production/map/test/ReliefToggle.t.php' => 1,
-		'production/planning/test/HarvestFixture.t.php' => 1,
-		'production/planning/test/TaskPressHead.t.php' => 1,
-		'production/planning/test/TaskSelectGroup.t.php' => 1,
+	];
+	const PROGRAM = [
+		// Test::runProgram() passe à Test::startProgram() la commande de son appelant, où elle se lit.
+		'framework/core/Test.php' => 1,
+		// Un programme qui remplit un tube à l'octet près, ferme ses sorties, laisse un processus derrière lui ou dure jusqu'au délai : sh l'écrit en une ligne, et chaque script est celui du test.
+		'framework/dev/test/RunProgram.t.php' => 4,
 	];
 
 	public function init() {
@@ -240,6 +219,8 @@ class DynamicCallSentinelTest extends SentinelTest {
 			$this->addFound('extract', $file, $this->findFunction($tokens, ['extract', 'compact', 'create_function']));
 			$this->addFound('eval', $file, $this->findEval($tokens));
 			$this->addFound('execution', $file, array_merge($this->findFunction($tokens, self::EXECUTION_FUNCTIONS), $this->findBacktick($tokens)));
+			$this->addFound('program', $file, $this->findProgram($tokens));
+			$this->addFound('twoPipes', $file, $this->findTwoPipes($tokens));
 
 		}
 
@@ -889,6 +870,119 @@ class DynamicCallSentinelTest extends SentinelTest {
 
 	}
 
+	/**
+	 * Un appel de `Test::runProgram()` ou de `Test::startProgram()` dont la commande ne s'écrit pas en tableau sur place,
+	 * dont le premier élément porte une variable avant sa première virgule, ou qui lance `sh` ou `bash` : le programme lancé
+	 * se lirait ailleurs, ou dans la chaine passée au shell. Ce qu'elle laisse (`['env', $nom]`, `['timeout', '5', 'sh', …]`, `['dash', …]`, `[self::SHELL, …]`,
+	 * `[strtolower($nom)]`, `[['node', $nom][1]]`, `[...[], ...$commande]`, `[] + $commande`, un appel par réflexion) se lit à la
+	 * relecture.
+	 *
+	 * @return int[]
+	 */
+	private function findProgram(array $tokens): array {
+
+		$lines = [];
+
+		foreach($tokens as $i => [$type, $text, $line]) {
+
+			if(
+				$type !== T_STRING or
+				in_array(strtolower($text), ['runprogram', 'startprogram'], TRUE) === FALSE or
+				($tokens[$i + 1][0] ?? NULL) !== '(' or
+				$tokens[$i - 1][0] === T_FUNCTION
+			) {
+				continue;
+			}
+
+			$opening = $i + 2;
+
+			if($tokens[$opening][0] !== '[') {
+				$lines[] = $line;
+				continue;
+			}
+
+			$closing = SentinelLib::getClosing($tokens, $opening);
+
+			// Le premier élément seul, sans les arguments d'une fonction nommée : `[...Classe::methode($options), …]`.
+			for($j = $opening + 1; $j < $closing and $tokens[$j][0] !== ','; $j++) {
+
+				if(
+					$tokens[$j][0] === T_VARIABLE or
+					($tokens[$j][0] === T_CONSTANT_ENCAPSED_STRING and in_array(basename(trim($tokens[$j][1], '\'"')), ['sh', 'bash'], TRUE))
+				) {
+					$lines[] = $line;
+					break;
+				}
+
+				if($tokens[$j][0] === T_STRING and $tokens[$j + 1][0] === '(') {
+					$j = SentinelLib::getClosing($tokens, $j + 1);
+				}
+
+			}
+
+		}
+
+		return $lines;
+
+	}
+
+	/**
+	 * Un programme dont la sortie et les erreurs vont dans deux tubes, dans un fichier qui lit un flux jusqu'au bout. Un tube
+	 * tient 64 Ko : celui des erreurs se remplit pendant que la sortie se lit, et le programme et son lecteur s'attendent.
+	 * Ce qu'elle laisse (des descripteurs rendus par une variable ou une méthode, ou choisis par une condition, une lecture
+	 * par `fgets()` ou `fread()`) se lit à la relecture.
+	 *
+	 * @return int[]
+	 */
+	private function findTwoPipes(array $tokens): array {
+
+		if($this->findFunction($tokens, ['stream_get_contents']) === []) {
+			return [];
+		}
+
+		$lines = [];
+
+		foreach($tokens as $i => [, , $line]) {
+
+			if(self::getFunctionCall($tokens, $i) !== 'proc_open') {
+				continue;
+			}
+
+			$opening = $this->getArgumentStart($tokens, $i + 1, 1);
+
+			if($opening === NULL or $tokens[$opening][0] !== '[') {
+				continue;
+			}
+
+			$pipes = [];
+			$descriptor = 0;
+
+			for($position = 0; ($start = $this->getArgumentStart($tokens, $opening, $position)) !== NULL; $position++) {
+
+				// `2 => ['pipe', 'w']`, ou sans clé le numéro qui suit celui d'avant
+				if($tokens[$start][0] === T_LNUMBER and $tokens[$start + 1][0] === T_DOUBLE_ARROW) {
+					$descriptor = (int)$tokens[$start][1];
+					$start += 2;
+				}
+
+				if($tokens[$start][0] === '[' and trim($tokens[$start + 1][1], '\'"') === 'pipe') {
+					$pipes[] = $descriptor;
+				}
+
+				$descriptor++;
+
+			}
+
+			if(array_diff([1, 2], $pipes) === []) {
+				$lines[] = $line;
+			}
+
+		}
+
+		return $lines;
+
+	}
+
 	public function testDetectors(): void {
 
 		$tokens = SentinelLib::getTokens(<<<'PHP'
@@ -967,6 +1061,26 @@ class DynamicCallSentinelTest extends SentinelTest {
 			(fn(#[A] $x) => $x)(1);
 			class B { function f() { ('sys'.'tem' ?: g(#[A] fn() => 1))('id'); } }
 			(#[A] fn() => 1)();
+			$this->runProgram(['node', '-'], []);
+			$this->runProgram([...B::getCommand(), '-v'], []);
+			$this->runProgram($command, []);
+			$this->runProgram('node -v', []);
+			$this->runProgram('node '.$file, []);
+			$this->runProgram([$binary, '-v'], []);
+			$this->runProgram([...$command], []);
+			self::runProgram(environment: [], command: $command);
+			// $this->runProgram($command, []);
+			function runProgram(array $command) {}
+			$this->runProgram(["$binary", '-v'], []);
+			$this->runProgram(['/opt/'.$name, '-v'], []);
+			$this->runProgram([...B::getCommand($options), '-v'], []);
+			$this->runProgram(['sh', '-c', 'node -v'], []);
+			$this->runProgram(["bash", '-c', 'node -v'], []);
+			$this->runProgram(['/bin/sh', '-c', 'node -v'], []);
+			$this->runProgram(['/opt/sh/node', 'sh'], []);
+			$this->startProgram(['node', '-'], []);
+			$this->startProgram($command, []);
+			$this->startLime($code);
 			PHP);
 
 		$this->assertEquals([2], $this->findVariableVariable($tokens), 'variableVariable');
@@ -979,6 +1093,23 @@ class DynamicCallSentinelTest extends SentinelTest {
 		$this->assertEquals([26], $this->findFunction($tokens, ['extract', 'compact', 'create_function']), 'extract');
 		$this->assertEquals([27], $this->findEval($tokens), 'eval');
 		$this->assertEquals([28, 71, 29], array_merge($this->findFunction($tokens, self::EXECUTION_FUNCTIONS), $this->findBacktick($tokens)), 'execution');
+		$this->assertEquals([78, 79, 80, 81, 82, 83, 86, 87, 89, 90, 91, 94], $this->findProgram($tokens), 'program');
+
+		$pipes = <<<'PHP'
+			<?php
+			proc_open($a, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $b);
+			proc_open($a, [['file', '/dev/null', 'r'], ['pipe', 'w'], ['pipe', 'w']], $b);
+			\proc_open([...$a, 'c'], [2 => ["pipe", 'w'], 1 => ["pipe", 'w'], ], $b);
+			proc_open($a, [1 => ['pipe', 'w'], 2 => $c], $b);
+			proc_open($a, [['pipe', 'r'], ['pipe', 'w'], ['redirect', 1]], $b);
+			proc_open($a, [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $b);
+			proc_open($a, [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $b);
+			proc_open($a, $c, $b);
+			$d->proc_open($a, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $b);
+			PHP;
+
+		$this->assertEquals([2, 3, 4], $this->findTwoPipes(SentinelLib::getTokens($pipes."\n".'stream_get_contents($b[1]);')), 'twoPipes');
+		$this->assertEquals([], $this->findTwoPipes(SentinelLib::getTokens($pipes)), 'twoPipes, sans lecture jusqu\'au bout');
 
 	}
 
@@ -1019,7 +1150,15 @@ class DynamicCallSentinelTest extends SentinelTest {
 	}
 
 	public function testExecution(): void {
-		$this->assertRatchet('execution', self::EXECUTION, 'commande du système (exec, proc_open, shell_exec, system, passthru, popen, `…`), à déclarer dans EXECUTION, où chaque fichier dit par son chemin ce qu\'il lance ; un test qui joue du JS sous node passe par Test::evalNode() et n\'a rien à déclarer');
+		$this->assertRatchet('execution', self::EXECUTION, 'commande du système (exec, proc_open, shell_exec, system, passthru, popen, `…`), à déclarer dans EXECUTION, où chaque fichier dit par son chemin ce qu\'il lance ; un test n\'a rien à y déclarer, il passe par Test::startLime() pour jouer du code dans un second processus, par Test::startProgram() pour un autre programme qui tourne pendant qu\'il continue, par Test::runProgram() pour un programme dont il attend la fin, par Test::evalNode() pour du JS sous node ; une méthode qui lance le programme que son argument nomme se nomme aussi dans METHODES_REFUSEES de .claude/revue-pr/liste_blanche.py, ou sa classe dans RESERVEES_CLASSES, pour que la revue d\'une contribution la refuse');
+	}
+
+	public function testProgram(): void {
+		$this->assertRatchet('program', self::PROGRAM, 'commande de Test::runProgram() ou de Test::startProgram() qui ne se lit pas à l\'appel, à écrire en tableau, le programme en tête et sans shell : [\'node\', …], [PHP_BINARY, …] ou [...Classe::methode(), …] ; un test qui a besoin d\'un shell se déclare dans PROGRAM, avec sa raison');
+	}
+
+	public function testTwoPipes(): void {
+		$this->assertRatchet('twoPipes', [], 'proc_open() dont la sortie et les erreurs vont dans deux tubes : les erreurs remplissent le leur pendant que la sortie se lit, et le programme et son lecteur s\'attendent ; envoyer les erreurs dans un tmpfile(), lu une fois le programme fini, ou, dans un test, passer par Test::startProgram() ou Test::runProgram()');
 	}
 
 }

@@ -4,10 +4,10 @@ namespace pass;
 /**
  * L'avoir de la facture d'acompte d'une souscription (`\selling\InvoiceLib::createDepositCreditNote()`) désigne, comme
  * la facture d'acompte qu'il annule, les produits de la commande (`PassLib::getInvoiceContent()`), en positif et en
- * gris, sans les dates de livraison, sous la phrase qui cite cette facture (CGI, art. 289, I, 5). La ligne facturée est
- * l'acompte annulé, avec la date et le moyen du règlement de l'acompte, jamais ceux de l'avoir, et le hors taxes rendu
- * en négatif (CGI, annexe II, art. 242 nonies A, I, 8° et 11°). Le PDF et le XML disent les mêmes totaux, et l'avoir
- * d'un acompte hors abonnement garde son tableau, « Réglé » compris.
+ * gris, sans les dates de livraison, sous la phrase qui cite cette facture (CGI, art. 289, I, 5 ; repris au 1er janvier
+ * 2027 par CIBS, art. L216-25). La ligne facturée est l'acompte annulé, avec la date et le moyen du règlement de l'acompte,
+ * jamais ceux de l'avoir, et le hors taxes rendu en négatif (CGI, annexe II, art. 242 nonies A, I, 8° et 11°). Le PDF et le
+ * XML disent les mêmes totaux, et l'avoir d'un acompte hors abonnement garde son tableau, « Réglé » compris.
  *
  * Le jour du test est le dernier jour facturé de la structure, ou aujourd'hui, et jamais un mardi, jour des livraisons
  * de l'offre du décor.
@@ -17,11 +17,10 @@ namespace pass;
 class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 
 	/**
-	 * « Annuler un règlement » (`PassLib::cancelPayment()`) : l'acompte, reçu la veille et noté au panneau de la vente,
-	 * facturé le jour même, après une facture du jour, puis annulé le lendemain. Seule la date de la réception
-	 * s'imprime.
+	 * L'acompte, reçu la veille et noté au panneau de la vente, facturé le jour même, après une facture du jour, puis rendu
+	 * le lendemain par la résiliation. Seule la date de la réception s'imprime.
 	 */
-	public function testCanceledPayment(): void {
+	public function testReceivedBeforeInvoiced(): void {
 
 		$this->setToday();
 
@@ -30,7 +29,7 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 
 		$ePass = $this->subscribe($this->createOffer([], [$this->getProduct()['id'] => 1]), ['payments' => 3]);
 
-		// Une facture du jour : l'acompte du règlement de la veille prend sa date (`PassLib::getInvoiceDate()`)
+		// Une facture du jour : l'acompte du règlement de la veille prend sa date (`PassFixtureTest::getInvoiceDate()`)
 		$this->createInvoiceOrdinary();
 
 		$this->addPayment(\selling\SaleLib::getById($ePass['sale']['id']), \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer())->first(), 10.0, $received);
@@ -43,7 +42,7 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 
 		$this->setClock($this->getDay(1));
 
-		$this->cancelPayment($ePass, $eInvoiceDeposit);
+		$this->cancelUndelivered($ePass);
 
 		$eInvoiceCredit = $this->getCreditNote($eInvoiceDeposit);
 
@@ -84,7 +83,7 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 		$eDelivery['date'] = date('Y-m-d', strtotime($dateInitial.' + 3 days'));
 		$this->assertTrue(DeliveryLib::move($eDelivery), 'la dernière livraison décalée');
 
-		$this->cancelPayment($ePass, $eInvoiceDeposit);
+		$this->cancelUndelivered($ePass);
 
 		$html = $this->render($this->getCreditNote($eInvoiceDeposit));
 
@@ -167,7 +166,7 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 		$ePass = $this->subscribe($this->createOffer(), ['payments' => 3] + $this->getPaid(\Clock::date()));
 		$eInvoiceDeposit = $this->getDeposits($ePass)->first();
 
-		$this->cancelPayment($ePass, $eInvoiceDeposit);
+		$this->cancelUndelivered($ePass);
 
 		$eInvoiceCredit = $this->getCreditNote($eInvoiceDeposit);
 
@@ -195,6 +194,48 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 
 	}
 
+	/**
+	 * Au CII comme à l'UBL, l'avoir d'un acompte porte le type 503 (XP Z12-014, annexe A V1.5, p. 103) et cite le numéro et
+	 * la date de la facture d'acompte (BR-FR-CO-05).
+	 */
+	public function testTypeAndReference(): void {
+
+		$this->setToday();
+
+		$ePass = $this->subscribe($this->createOffer(), ['payments' => 3] + $this->getPaid(\Clock::date()));
+		$eInvoiceDeposit = $this->getDeposits($ePass)->first();
+
+		$this->cancelUndelivered($ePass);
+
+		[$eStructure, $eInvoiceCredit] = $this->getElectronic($this->getCreditNote($eInvoiceDeposit));
+
+		$cii = $this->getCiiXpath($this->buildCii($eStructure, $eInvoiceCredit));
+		$cii->registerNamespace('rsm', 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100');
+
+		$this->assertEquals(
+			['503', $eInvoiceDeposit['number'], str_replace('-', '', $eInvoiceDeposit['date'])],
+			array_map(fn(string $path) => trim($cii->query($path)->item(0)?->textContent ?? ''), [
+				'/*/rsm:ExchangedDocument/ram:TypeCode',
+				'//ram:InvoiceReferencedDocument/ram:IssuerAssignedID',
+				'//ram:InvoiceReferencedDocument/ram:FormattedIssueDateTime',
+			]),
+			'CII'
+		);
+
+		$ubl = $this->getUblXpath($this->buildUbl($eStructure, $eInvoiceCredit));
+
+		$this->assertEquals(
+			['CreditNote', '503', $eInvoiceDeposit['number'], $eInvoiceDeposit['date']],
+			[$ubl->document->documentElement->localName, ...array_map(fn(string $path) => trim($ubl->query($path)->item(0)?->textContent ?? ''), [
+				'/*/cbc:CreditNoteTypeCode',
+				'/*/cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID',
+				'/*/cac:BillingReference/cac:InvoiceDocumentReference/cbc:IssueDate',
+			])],
+			'UBL'
+		);
+
+	}
+
 	// Une structure non assujettie : cinq colonnes, la ligne de l'acompte annulé porte le montant rendu
 	public function testWithoutVat(): void {
 
@@ -209,7 +250,7 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 			$ePass = $this->subscribe($this->createOffer(), ['payments' => 3] + $this->getPaid(\Clock::date()));
 			$eInvoiceDeposit = $this->getDeposits($ePass)->first();
 
-			$this->cancelPayment($ePass, $eInvoiceDeposit);
+			$this->cancelUndelivered($ePass);
 
 			$eInvoiceCredit = $this->getCreditNote($eInvoiceDeposit);
 			$html = $this->render($eInvoiceCredit);
@@ -273,7 +314,7 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 
 		$expected = '<table class="table-unstyled pdf-document-items"><thead><tr><td class="pdf-document-item-header" colspan="6">Désignation</td></tr></thead><tbody><tr><td colspan="6">'
 			.'<div>Avoir de la facture d\'acompte '.encode($eInvoiceDeposit['number']).' du '.\util\DateUi::numeric($eInvoiceDeposit['date']).'</div>'
-			.'<div>Réglé '.encode($eMethod['name']).' de '.\util\TextUi::money(-5.0).' le '.\util\DateUi::numeric(\Clock::date()).'</div>'
+			.'<div>Réglé '.\util\TextUi::money(-5.0).' le '.\util\DateUi::numeric(\Clock::date()).' ('.encode($eMethod['name']).')</div>'
 			.'</td></tr>';
 
 		$this->assertEquals($expected, $table, 'le tableau d\'un avoir d\'acompte hors abonnement');
@@ -371,24 +412,6 @@ class DepositCreditNoteContentTest extends InvoiceContentFixtureTest {
 			->select(\selling\Invoice::getSelection())
 			->whereCreditNoteOf($eInvoiceDeposit)
 			->get();
-
-	}
-
-	// « Annuler un règlement » sur l'acompte, comme la fiche le propose (`PassLib::fillDepositsToCancel()`)
-	private function cancelPayment(Pass $ePass, \selling\Invoice $eInvoiceDeposit): void {
-
-		$ePass = PassLib::getById($ePass['id']);
-
-		PaymentLib::fill($ePass);
-		PassLib::fillDepositsToCancel($ePass);
-
-		$eInvoiceCancel = $ePass['cInvoiceDepositCancel']->find(fn(\selling\Invoice $e) => $e->is($eInvoiceDeposit))->first();
-
-		if($this->assertDecorPresent($eInvoiceCancel !== NULL, 'l\'acompte, proposé à l\'annulation') === FALSE) {
-			return;
-		}
-
-		$this->assertTrue(PassLib::cancelPayment($ePass, $eInvoiceCancel['depositPayment'], NULL), 'le règlement annulé');
 
 	}
 

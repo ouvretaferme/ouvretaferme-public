@@ -58,7 +58,7 @@ class PdfUi {
 			DocumentLib::SIG => $isTemporary ? s("Soldes intermédiaires de gestion provisoires") : s("Soldes intermédiaires de gestion"),
 			DocumentLib::MANAGEMENT_FILE => s("Dossier de gestion"),
 			DocumentLib::ASSET_AMORTIZATION => $isTemporary ? s("Amortissements provisoires") : s("Amortissements"),
-			DocumentLib::ASSET_ACQUISITION => $isTemporary ? s("Acquisitions en cours") : s("Acquisitions"),
+			DocumentLib::ASSET_ACQUISITION => $isTemporary ? s("Acquisitions provisoires") : s("Acquisitions"),
 			DocumentLib::ASSET_PROJECTION => s("Simulation des amortissements"),
 			DocumentLib::BALANCE => $isTemporary ? s("Balance provisoire") : s("Balance"),
 			DocumentLib::BALANCE_DETAILED => $isTemporary ? s("Balance détaillée provisoire") : s("Balance détaillée"),
@@ -145,7 +145,7 @@ class PdfUi {
 							$h .= $title;
 						$h .= '</h2>';
 						$h .= '<div>';
-							$h .= s("Exercice {exercice} - {startDate} au {endDate}", ['exercice' => $eFinancialYear->getLabel(), 'startDate' => \util\DateUi::numeric($eFinancialYear['startDate'], \util\DateUi::DATE), 'endDate' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]);
+							$h .= s("Exercice {exercice} du {startDate} au {endDate}", ['exercice' => $eFinancialYear->getLabel(), 'startDate' => \util\DateUi::numeric($eFinancialYear['startDate'], \util\DateUi::DATE), 'endDate' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]);
 						$h .= '</div>';
 					$h .= '</div>';
 				$h .= '</div>';

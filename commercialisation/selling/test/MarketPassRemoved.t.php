@@ -20,7 +20,7 @@ class MarketPassRemovedTest extends MarketDeviceFixtureTest {
 		'getMarketRow', 'doneMarket', 'passDenied', 'getSalePasses', 'data-market-device-shares-label'
 	];
 
-	private array $structures;
+	private ?array $structures;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new SaleModel();

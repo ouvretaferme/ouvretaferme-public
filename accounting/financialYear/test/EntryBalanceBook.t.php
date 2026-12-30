@@ -332,6 +332,10 @@ class EntryBalanceBookTest extends EntryBalanceBookFixtureTest {
 
 				FinancialYearLib::deleteCache($this->eStructure);
 
+				$this->setHasVat($eFinancialYearPrevious, $hasVat);
+				$this->setHasVat($eFinancialYearNext, $hasVat);
+				$this->assertHasVat($hasVat, [$eFinancialYearPrevious, $eFinancialYearNext], $label);
+
 				if($accountingMode === FinancialYear::ACCOUNTING) {
 
 					$this->closePreviousYear($eFinancialYearPrevious);
@@ -343,11 +347,6 @@ class EntryBalanceBookTest extends EntryBalanceBookFixtureTest {
 
 				}
 
-				if($hasVat) {
-					$this->setHasVat($eFinancialYearPrevious);
-					$this->setHasVat($eFinancialYearNext);
-				}
-
 				$eAssetMachine = $this->createAsset('2154', 50000.00, ($year - 4).'-01-01');
 				$eAssetSprayer = $this->createAsset('2154', 12000.00, ($year - 2).'-06-01', residualValue: 3000.00);
 
@@ -357,7 +356,9 @@ class EntryBalanceBookTest extends EntryBalanceBookFixtureTest {
 				$eAssetExpired = $isMicro ? $this->createAsset('2154', 6000.00, ($year - 4).'-01-01', fiscalDuration: 36) : new \asset\Asset();
 
 				$this->setClock($year.'-12-10 12:00:00');
-				$eInvoice = $this->createInvoice($this->createSaleWithItems([$hasVat ? [120.00, 20.0] : [100.00, 0.0]], withPayment: FALSE));
+
+				// L'assujettissement du cas n'est posé que sur ses exercices, que la vente ne lit pas
+				$eInvoice = $this->createInvoice($this->createSaleWithItems([$hasVat ? [120.00, 20.0] : [100.00, 0.0]], ['hasVat' => $hasVat], withPayment: FALSE));
 
 				$this->closePreviousYear($eFinancialYearPrevious);
 
@@ -564,6 +565,26 @@ class EntryBalanceBookTest extends EntryBalanceBookFixtureTest {
 
 					$this->assertEquals(100.00, array_sum(array_column($sections, 'total')), $label.' : l\'encaissement entre une fois au livre des recettes, hors taxes');
 
+					// La taxe d'une exploitation agricole est due à l'encaissement (article 298 bis du CGI) : 120 encaissés font
+					// 100 de vente et 20 de taxe collectée. Sans assujettissement, 100 de vente et aucune taxe.
+					$cOperationPayment = \journal\Operation::model()
+						->select(['accountLabel', 'type', 'amount', 'vatRule'])
+						->whereFinancialYear($eFinancialYearNext)
+						->whereDate(($year + 1).'-02-01')
+						->getCollection();
+
+					$getLines = fn(string $class) => $cOperationPayment
+						->find(fn($eOperation) => str_starts_with($eOperation['accountLabel'], $class))
+						->makeArray(fn($eOperation) => [$eOperation['type'], $eOperation['amount'], $eOperation['vatRule']]);
+
+					$this->assertEquals(
+						$hasVat ?
+							[[[\journal\Operation::CREDIT, 100.00, \journal\Operation::VAT_STD_COLLECTED]], [[\journal\Operation::CREDIT, 20.00, \journal\Operation::VAT_STD_COLLECTED]]] :
+							[[[\journal\Operation::CREDIT, 100.00, \journal\Operation::VAT_0]], []],
+						[$getLines(\journal\IncomeBookLib::SALES_CLASS), $getLines(\account\AccountSetting::VAT_SELL_CLASS_ACCOUNT)],
+						$label.' : la règle de TVA de la vente encaissée, et sa taxe'
+					);
+
 				}
 
 				$year += 2;
@@ -593,8 +614,7 @@ class EntryBalanceBookTest extends EntryBalanceBookFixtureTest {
 		$this->expectNotExpected(fn() => EntryBalanceLib::getResumedAsset($eFinancialYearNext, $eAssetLand['id']), 'un terrain n\'a pas de durée restante');
 		$this->expectNotExpected(fn() => EntryBalanceLib::getResumedAsset($eFinancialYearNext, 0), 'un bien inconnu');
 
-		// OpeningLib::open() refuse sur ce compte, en défaisant la transaction : celle du harnais, qui ne se rouvre
-		// pas, d'où la garde éprouvée par son seul compte.
+		// OpeningLib::open() refuse sur ce compte, jugé seul ici : son refus est dans EntryBalanceBookRollBackTest
 		$this->assertTrue(EntryBalanceLib::getMissing(EntryBalanceLib::getProposal($eFinancialYearPrevious, $eFinancialYearNext), []) > 0, 'sans le solde des comptes bancaires, une valeur manque et l\'ouverture est refusée');
 
 		$refused = FALSE;
@@ -712,6 +732,64 @@ class EntryBalanceBookTest extends EntryBalanceBookFixtureTest {
 		$eAssetMachineRead = \asset\AssetLib::getById($eAssetMachine['id']);
 
 		$this->assertEquals([60, 60, 0.0, '1965-01-01'], [$eAssetMachineRead['economicDuration'], $eAssetMachineRead['fiscalDuration'], $eAssetMachineRead['economicAmortization'], $eAssetMachineRead['resumeDate']], 'la fiche reprise sur 60 mois, rien d\'amorti, au premier jour');
+
+	}
+
+	/**
+	 * Un matériel de 3 600 acquis le 15/12/1979 et mis en service le 01/05/1980, au bilan de 1979 tenu en comptabilité et
+	 * clos, puis une année au livre, où sa fiche est sans amortissement. L'ouverture de 1981 demande sa durée restante : à 52
+	 * mois, huit mois courus, il entre à 3 600 × 52 ÷ 60 = 3 120. Un matériel amorti en entier à sa reprise la demande aussi.
+	 */
+	public function testAssetInAnOlderClosedBalance(): void {
+
+		$this->setAdminOnline();
+
+		[$eFinancialYearPrevious, $eFinancialYearNext] = $this->createYears(1980);
+
+		$eFinancialYearOlder = FinancialYearLib::initializeFirst($this->eStructure, [
+			'startDate' => '1979-01-01',
+			'endDate' => '1979-12-31',
+			'taxSystem' => FinancialYear::MICRO_BA,
+			'accountingMode' => FinancialYear::ACCOUNTING,
+			'accountingType' => FinancialYear::CASH,
+			'plan' => FinancialYear::AGRICULTURAL,
+			'legalCategory' => self::INDIVIDUAL,
+		], origin: 'onboarding');
+
+		$eAsset = $this->createAsset('2154', 3600.00, '1979-12-15');
+		$eAssetAmortized = $this->createAsset('2154', 3600.00, '1970-01-01');
+
+		// Sans build() : les dates d'une saisie d'avant la clôture de 1979, que le livre de l'exercice connecté refuserait
+		\asset\Asset::model()->whereId($eAsset['id'])->update(['startDate' => '1980-05-01', 'createdAt' => '1980-01-10 09:00:00']);
+		\asset\Asset::model()->whereId($eAssetAmortized['id'])->update(['economicMode' => \asset\Asset::LINEAR, 'economicDuration' => 60, 'economicAmortization' => 3600.00, 'resumeDate' => '1979-01-01', 'createdAt' => '1980-01-10 09:00:00']);
+		FinancialYear::model()->whereId($eFinancialYearOlder['id'])->update(['status' => FinancialYear::CLOSE, 'closeDate' => '1980-03-01']);
+
+		$this->closePreviousYear($eFinancialYearPrevious);
+
+		$cOperation = EntryBalanceLib::getProposal($eFinancialYearPrevious, $eFinancialYearNext);
+		$input = $this->getBankInput($cOperation);
+
+		foreach([[$eAsset, 8, 'le matériel'], [$eAssetAmortized, 132, 'le matériel amorti en entier']] as [$eAssetResumed, $elapsed, $name]) {
+
+			$this->assertTrue(in_array($eFinancialYearOlder['id'], $eAssetResumed->getClosedBalanceFinancialYears()->getIds()), $name.', le bilan de 1979 fige la fiche');
+
+			$eOperation = $this->findByAsset($cOperation, $eAssetResumed);
+
+			$this->assertEquals([EntryBalanceLib::RULE_ASSET.'-'.$eAssetResumed['id'], TRUE, $elapsed], [$eOperation['entryKey'], $eOperation['entryRequired'], $eOperation['entryElapsed']], $name.' attend sa durée restante, '.$elapsed.' mois écoulés');
+
+			$input['duration'][EntryBalanceLib::RULE_ASSET.'-'.$eAssetResumed['id']] = '52';
+
+		}
+
+		$corrections = EntryBalanceLib::buildCorrections($eFinancialYearPrevious, $eFinancialYearNext, $input);
+
+		$this->assertEquals(3120.00, $corrections[EntryBalanceLib::RULE_ASSET.'-'.$eAsset['id']]['amount'], 'le matériel entre à 3 120');
+
+		$this->openFinancialYear($eFinancialYearPrevious, $eFinancialYearNext, $corrections);
+
+		$eAssetRead = \asset\AssetLib::getById($eAsset['id']);
+
+		$this->assertEquals([\asset\Asset::LINEAR, 60, 480.00, '1981-01-01'], [$eAssetRead['economicMode'], $eAssetRead['economicDuration'], $eAssetRead['economicAmortization'], $eAssetRead['resumeDate']], 'la fiche réécrite sur 60 mois, 480 déjà amortis, au premier jour');
 
 	}
 

@@ -14,7 +14,7 @@ namespace amap;
  * 3. ni le producteur, ni le bureau, ni le second adhérent ne demandent ni ne retirent (H8) ;
  * 4. le délai du contrat borne la demande, et un contrat sans délai ne la propose pas (H2) ; une
  *    commande par date n'a pas de formule à changer ;
- * 5. la roue de la fiche du titulaire porte le geste, puis la fiche porte la demande en attente avec
+ * 5. la fiche du titulaire porte le geste, puis la demande en attente avec
  *    son retrait ; celle du second adhérent porte la demande sans le retrait ;
  * 6. le panneau de signature se rend avec et sans délai de changement au contrat ;
  * 7. le producteur accepte : la nouvelle souscription naît en brouillon avec la formule et les parts
@@ -36,7 +36,8 @@ namespace amap;
  *    et sur son accueil, mène au panneau de signature, et la fiche de l'ancienne mène ensuite à la
  *    nouvelle ;
  * 13. la signature clôt l'ancienne souscription la veille de la première distribution ouverte, la
- *    nouvelle en part, les absences d'après la bascule suivent l'adhérent, qui ne prend qu'une place ;
+ *    nouvelle en part, les absences d'après la bascule suivent l'adhérent, qui ne prend qu'une place,
+ *    et les ventes que l'ancienne quitte se jugent sous leur verrou ;
  * 14. après la bascule, l'ancienne souscription se lit terminée dans « Mes contrats », sur l'accueil
  *    et dans la liste du bureau ;
  * 15. une absence d'avant la bascule reportée après elle est servie par l'ancienne, à son prix ;
@@ -64,7 +65,22 @@ namespace amap;
  *    nouvelle formule, qu'une annulation par le bureau a pu retirer ;
  * 26. après la bascule, une résiliation ne prolonge pas l'ancienne souscription : le panneau ne
  *    propose que les dates jusqu'à sa fin, et une fin plus tardive est refusée ;
- * 27. une formule à prix négatif ne s'offre pas au changement, et sa demande se refuse dès l'envoi.
+ * 27. une formule à prix négatif ne s'offre pas au changement, et sa demande se refuse dès l'envoi ;
+ * 28. « Résilier », sur la nouvelle souscription, dit ce que l'ancienne laisse à régler ou a réglé en
+ *    trop, et la résiliation écrit le reste dû qu'il annonce ;
+ * 29. l'échéance réglée sur l'ancienne souscription au-delà de ses paniers paie ceux de la nouvelle,
+ *    et n'est en trop qu'au-delà de ce que les deux doivent ensemble ;
+ * 30. la nouvelle souscription garde le mode de règlement de l'ancienne, et un chèque reçu sur
+ *    l'ancienne interdit à la nouvelle un mode sans échéances : la dérogation du brouillon se refuse,
+ *    et sa signature aussi quand le chèque arrive après la dérogation ;
+ * 31. une souscription résiliée pendant que son changement attend ne se change plus : ni la fiche du
+ *    producteur ni celle de l'adhérent ne portent encore la demande, et l'accord envoyé d'une page restée
+ *    ouverte est refusé sans ouvrir de brouillon ;
+ * 32. le montant du contrat ne fait pas la somme des échéances quand l'ancienne souscription laisse un
+ *    dû ou un trop réglé : les deux fiches et « Changer de règlement » le disent sur leur propre ligne ;
+ * 33. l'ancienne souscription, restée signée, ne se reconduit pas : l'adhérente est invitée une fois, avec sa nouvelle
+ *    formule, le contrat terminé et le tableau de bord la comptent une fois, et un changement signé puis résilié ne laisse
+ *    rien à reconduire.
  *
  * Décor : `SubscriptionFixtureTest`, la souscription au nom d'un adhérent relié au compte salarié du
  * décor, qui n'a aucun autre droit sur l'AMAP ni sur le producteur.
@@ -290,7 +306,14 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 		$button = SubscriptionRequestUi::urlCreate($eSubscription).'"';
 		$withdraw = 'subscriptionRequest:doWithdraw';
 
-		$this->assertTrue(str_contains($this->memberPageHeader($eSubscription), $button), 'la roue du titulaire n\'ouvre pas la demande');
+		$gestures = $this->memberPageHeader($eSubscription);
+
+		$this->assertTrue(str_contains($gestures, $button), 'la fiche du titulaire n\'ouvre pas la demande');
+		$this->assertEquals([
+			['Inviter un second adhérent', 'Demander à changer de produit', 'Mon engagement en PDF', 'Demander à arrêter ma souscription'],
+			[]
+		], $this->recordDiscs($gestures), 'les gestes du titulaire ne sont plus en disques à côté de sa fiche');
+		$this->assertFalse(str_contains($gestures, 'dropdown-list'), 'la fiche du titulaire garde une roue');
 
 		$panel = new SubscriptionRequestUi()->create($this->prepared($eSubscription));
 
@@ -302,7 +325,7 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 		$html = $this->memberRequest($eSubscription);
 		[, $eSubscriptionRequestStop] = $this->memberRequests(SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection()));
 
-		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), $button), 'la roue propose une seconde demande');
+		$this->assertFalse(str_contains($this->memberPageHeader($eSubscription), $button), 'la fiche propose une seconde demande');
 		$this->assertEquals($eProductOther['id'], $eSubscriptionRequestStop['eSubscriptionRequestWaiting']['product']['id'], 'la fiche du titulaire ne porte pas la demande en attente');
 		$this->assertTrue(str_contains($html, $withdraw), 'le titulaire ne retire pas sa demande');
 
@@ -534,6 +557,131 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Une facture du producteur validée pendant que l'adhérent signe laissait vider la vente facturée. */
+	public function testTheSignatureJudgesTheSalesBehindTheirLock(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, , $cDistribution, , $eSubscriptionNew] = $this->switchScene();
+
+		$this->connect($this->userProducer);
+
+		SaleLib::createByDistribution($this->producer($eContract), $this->nth($cDistribution, 5));
+
+		$this->assertSaleLockedBefore($eSubscription, $this->nth($cDistribution, 5), fn() => $this->signNew($eSubscriptionNew), Subscription::model(), 'le changement de formule signé');
+
+		$this->assertTrue(SaleLib::getBySubscriptionAfterForUpdate($eSubscription, $this->getDeliveryDate($this->nth($cDistribution, 4)))->empty(), 'témoin : la vente d\'après la bascule garde le panier de l\'ancienne formule');
+
+	}
+
+	/**
+	 * L'ancienne souscription reste signée après un changement de formule : la reconduction invitait l'adhérente deux
+	 * fois, dont une avec son ancienne formule cochée d'avance, et le tableau de bord la comptait deux fois.
+	 */
+	public function testTheReplacedSubscriptionIsNotRenewed(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, , , , $eSubscriptionNew] = $this->switchScene();
+
+		$eStructureAmap = $this->amapOf($eSubscription);
+
+		$figures = DashboardLib::getFigures($eStructureAmap, \Clock::date());
+
+		$this->signNew($eSubscriptionNew);
+
+		$this->assertEquals($figures, DashboardLib::getFigures($eStructureAmap, \Clock::date()), 'le tableau de bord compte deux souscriptions pour une');
+		$this->assertEquals(0, SubscriptionLib::countBelowAbsencesMin($eContract, 1), 'l\'ancienne souscription, sans absence, refuse un minimum que la nouvelle tient');
+
+		$eContractCopy = $this->continued($eContract, $eSubscription);
+
+		$this->assertEquals(1, ContractLib::countContinuationCustomers($eContractCopy), 'témoin : la publication de la copie ne prévient pas l\'adhérente');
+
+		$this->open($eContractCopy);
+
+		$eContractCopy = ContractLib::getByProducerAndId($this->producer($eContract), $eContractCopy['id']);
+
+		$this->assertEquals([$eSubscriptionNew['id']], SubscriptionLib::getRenewal($eContract, SubscriptionLib::getNewForRenewal($eContractCopy))->getIds(), 'la reconduction n\'invite pas l\'adhérente une fois, avec sa nouvelle formule');
+		$this->assertEquals([$eSubscriptionNew['id']], SubscriptionLib::getContinuationsAwaitedByContract($eContractCopy, Contract::PRODUCER)->getIds(), 'le suivi de la reconduction n\'attend pas une seule réponse de l\'adhérente');
+
+	}
+
+	/** La carte du contrat terminé annonce le compte que la reconduction invitera. */
+	public function testTheFinishedContractCountsTheMemberOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, , , , , $eSubscriptionNew] = $this->switchScene();
+
+		$this->signNew($eSubscriptionNew);
+		$this->endSeason($eContract);
+
+		$this->connect($this->userProducer);
+
+		$data = $this->viewData('ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats');
+
+		$this->assertEquals(1, $data->cContractFinished[$eContract['id']]['subscriptionsRenewable'], 'le contrat terminé ne compte pas une fois l\'adhérente qui a changé de formule');
+
+	}
+
+	/** Le changement signé puis résilié ne laisse rien à reconduire : l'ancienne formule revenait à la place de la nouvelle. */
+	public function testTheCanceledChangeIsNotContinued(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, , $cDistribution, , $eSubscriptionNew] = $this->switchScene();
+
+		$eStructureAmap = $this->amapOf($eSubscription);
+		$figures = DashboardLib::getFigures($eStructureAmap, \Clock::date());
+
+		$this->signNew($eSubscriptionNew);
+		$this->cancelAt($eSubscriptionNew, $this->nth($cDistribution, 5));
+
+		$this->assertEquals($figures, DashboardLib::getFigures($eStructureAmap, \Clock::date()), 'la nouvelle formule résiliée en gardant des distributions ne compte plus l\'adhérente une fois');
+
+		$eContractCopy = $this->continued($eContract, $eSubscription);
+
+		$this->assertEquals(0, ContractLib::countContinuationCustomers($eContractCopy), 'la publication de la copie prévient l\'adhérente partie');
+
+		$this->open($eContractCopy);
+
+		$this->assertTrue(SubscriptionLib::getContinuations($eSubscription['customer'], SubscriptionLib::getSubscribableByAmap($this->amapOf($eSubscription)))->empty(), 'l\'accueil propose à l\'adhérente partie de reprendre son ancienne formule');
+
+	}
+
+	public function testAChangeCanceledBeforeItsFirstBasketStillCountsTheMember(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, , , , $eSubscriptionNew] = $this->switchScene();
+
+		$eStructureAmap = $this->amapOf($eSubscription);
+		$figures = DashboardLib::getFigures($eStructureAmap, \Clock::date());
+
+		$this->signNew($eSubscriptionNew);
+
+		$this->connect($this->userProducer);
+
+		$eSubscriptionNew = SubscriptionLib::getById($eSubscriptionNew['id'], Subscription::getSelection());
+
+		SubscriptionLib::cancel($eSubscriptionNew, ['endAt' => $eSubscriptionNew->getEndAtEmpty(), 'canceledReason' => 'zzTest résiliation']);
+
+		$this->assertEquals([], $this->datesBySubscription($eSubscriptionNew), 'témoin : la nouvelle formule résiliée garde des distributions');
+		$this->assertTrue($this->datesBySubscription($eSubscription) !== [], 'témoin : l\'ancienne formule n\'a servi aucune distribution');
+		$this->assertEquals($figures, DashboardLib::getFigures($eStructureAmap, \Clock::date()), 'l\'adhérente, dont la nouvelle formule n\'a rien servi, sort du compte de l\'AMAP');
+
+	}
+
 	/**
 	 * Un changement signé avant le début de l'ancienne souscription ne lui laisse aucune veille où
 	 * s'arrêter : elle est résiliée, sa fin reste sur son début, elle ne garde aucune date, et la
@@ -660,6 +808,189 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals([$eSubscription['id'], $eSubscriptionNew['id']], $subscriptions, 'témoin : « En cours » ne montre pas l\'ancienne et la nouvelle souscription');
 		$this->assertEquals(1, $home->contractsRunning, '« En cours » compte deux fois le contrat entre la signature et la fin de l\'ancienne souscription');
+
+	}
+
+	/**
+	 * Le produit demandé quitte le contrat pendant l'attente : l'accord se refuserait, la carte n'en porte donc plus le
+	 * bouton. Elle ne dit de le remettre au contrat que quand le producteur le peut, et l'accord passe une fois qu'il l'a fait.
+	 */
+	public function testAChangeToAProductTheContractLostIsHeld(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $eProductOther] = $this->changeScene();
+
+		$eSubscriptionRequest = $this->requested($eSubscription, $eProductOther);
+		$eContractProduct = ContractProduct::model()
+			->select(['id', 'catalog'])
+			->whereContract($eContract)
+			->whereProduct($eProductOther)
+			->get();
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([['', TRUE], ['', TRUE]], $this->changeCards($eContract, $eSubscription), 'témoin : le produit encore au contrat, la demande ne propose pas de l\'accepter');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/contract:doDeleteProduct', ['id' => $eContractProduct['id']]), 'témoin : le produit demandé ne quitte pas le contrat');
+
+		$text = 'Le contrat ne propose plus ce produit.';
+		$textBack = $text.' Remettez-le au contrat pour accepter la demande.';
+
+		$this->assertEquals([[$textBack, FALSE], [$textBack, FALSE]], $this->changeCards($eContract, $eSubscription), 'la demande propose un accord que le contrat refuse, ou ne dit pas comment le permettre');
+
+		$action = $this->executePageAction('amap/subscriptionRequest:doAccept', ['id' => $eSubscriptionRequest['id']]);
+
+		$this->assertEquals(['SubscriptionRequest::product.withdrawn'], array_column($action->getFailWatch()->format(), 0), 'la demande d\'un produit que le contrat n\'a plus s\'accepte');
+
+		$this->disable($eProductOther);
+		$this->assertEquals([[$text, FALSE], [$text, FALSE]], $this->changeCards($eContract, $eSubscription), 'la carte dit de remettre au contrat un produit désactivé, que la recherche ne propose pas');
+		$this->disable($eProductOther, \product\Product::ACTIVE);
+
+		$this->tune($eContract, ['status' => Contract::ARCHIVED]);
+		$this->assertEquals([$text, FALSE], $this->changeCards($eContract, $eSubscription)[0], 'la carte dit de remettre un produit à un contrat archivé');
+		$this->tune($eContract, ['status' => Contract::OPEN]);
+
+		$this->connect($this->userEmployee);
+		$this->assertEquals([$text, FALSE], $this->changeCard(new SubscriptionRequestUi()->getProducer(SubscriptionRequestLib::getWaitingByProducer($this->producer($eContract)))), 'la carte dit de remettre le produit à qui ne gère pas le producteur');
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('amap/contract:doCreateProduct', ['id' => $eContract['id'], 'product' => $eProductOther['id'], 'catalog' => $eContractProduct['catalog']['id'], 'number' => '1']), 'le produit retiré ne se remet pas au contrat');
+		$this->assertEquals([['', TRUE], ['', TRUE]], $this->changeCards($eContract, $eSubscription), 'le produit remis au contrat, la demande ne propose pas de l\'accepter');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionRequest:doAccept', ['id' => $eSubscriptionRequest['id']]), 'le produit remis au contrat, la demande ne s\'accepte pas');
+
+	}
+
+	/** Resté au contrat, le produit sans prix n'est pas à y remettre. */
+	public function testAChangeToAProductWithoutPriceIsHeld(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $eProductOther] = $this->changeScene();
+
+		$this->requested($eSubscription, $eProductOther);
+
+		\catalog\Offer::model()->whereProduct($eProductOther)->delete();
+		$this->inStructure($eProductOther['structure'], fn() => \product\Product::model()->whereId($eProductOther)->update(['privatePrice' => NULL]));
+
+		$this->connect($this->userProducer);
+
+		$card = ['Le contrat ne propose plus ce produit.', FALSE];
+
+		$this->assertEquals([$card, $card], $this->changeCards($eContract, $eSubscription), 'la demande d\'un produit sans prix propose de l\'accepter, ou dit de le remettre au contrat');
+
+	}
+
+	/** Le geste que la carte propose permet l'accord : la dernière distribution passée, réactiver le produit n'y changerait rien. */
+	public function testAChangeThatCannotStartDoesNotAskForTheProduct(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $eProductOther, $cDistribution] = $this->changeScene();
+
+		$this->requested($eSubscription, $eProductOther);
+		$this->disable($eProductOther);
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals(['Ce produit est désactivé. Réactivez-le pour accepter la demande.', FALSE], $this->changeCards($eContract, $eSubscription)[0], 'témoin : la carte ne dit pas de réactiver le produit');
+
+		$this->setClock($cDistribution->last()['shopDate']['deliveryDate'].' 20:00:00');
+
+		$this->assertEquals(['La dernière distribution de cette souscription est passée.', FALSE], $this->changeCards($eContract, $eSubscription)[0], 'la carte dit de réactiver un produit qui ne se livrera plus');
+
+	}
+
+	/** Le produit encore en vente, la carte proposait un accord toujours refusé : seul le refus y reste. */
+	public function testAChangeThatCannotStartOnlyOffersItsRefusal(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $eProductOther, $cDistribution] = $this->changeScene();
+
+		$eSubscriptionRequest = $this->requested($eSubscription, $eProductOther);
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([['', TRUE], ['', TRUE]], $this->changeCards($eContract, $eSubscription), 'témoin : la carte ne propose pas l\'accord tant qu\'une distribution reste');
+
+		$this->setClock($cDistribution->last()['shopDate']['deliveryDate'].' 20:00:00');
+
+		$cards = $this->changeCards($eContract, $eSubscription);
+
+		$this->assertEquals(array_fill(0, 2, ['La dernière distribution de cette souscription est passée.', FALSE]), $cards, 'la carte propose un accord que plus aucune distribution ne permet');
+		$this->assertTrue(str_contains($this->producerPage($eSubscription), SubscriptionRequestUi::urlRefuse($eSubscriptionRequest, 'subscription')), 'la carte ne propose plus de refuser');
+
+	}
+
+	/** La saison qui finit l'année suivante se lisait « du 15/11 au 15/02 » sur la carte du producteur. */
+	public function testThePeriodOfAChangeSaysTheYearItEnds(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, $eProductOther, $cDistribution] = $this->changeScene();
+
+		$this->requested($eSubscription, $eProductOther);
+
+		$date = $this->getDeliveryDate($cDistribution->last());
+
+		$this->connect($this->userProducer);
+
+		$period = fn(): string => preg_match('#du [\d/]+ au ([\d/]+)#', $this->flatten($this->producerPage($eSubscription)), $match) ? $match[1] : '';
+
+		foreach([substr($date, 0, 4) => \util\DateUi::DAY_MONTH, (int)substr($date, 0, 4) - 1 => \util\DateUi::DATE] as $year => $format) {
+			$this->setClock($year.'-01-01 08:00:00');
+			$this->assertEquals(\util\DateUi::numeric($date, $format), $period(), 'la période du changement, lue en '.$year.', se date mal');
+		}
+
+	}
+
+	/** Le panier du dernier rang, avancé avant le départ de la demande, reste dû : la carte et le panneau de l'arrêt finissaient sur sa date. */
+	public function testTheLastDateOfARequestIsTheLastBasketItTakes(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, $eProductOther, $cDistribution] = $this->changeScene();
+
+		$line = fn(int $rank): SubscriptionDistribution => SubscriptionDistribution::model()
+			->select(SubscriptionDistribution::getSelection())
+			->whereSubscription($eSubscription)
+			->whereDistribution($this->nth($cDistribution, $rank))
+			->get();
+
+		$last = function() use($eSubscription, $eProductOther, $cDistribution): array {
+
+			$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
+
+			return [
+				$this->ranksLast(SubscriptionRequestLib::getNewStop($eSubscriptionRead), $cDistribution),
+				$this->ranksLast($this->waiting($eSubscription), $cDistribution)
+			];
+
+		};
+
+		$this->requested($eSubscription, $eProductOther);
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([19, 19], $last(), 'témoin : la dernière distribution de la demande n\'est pas celle de la souscription');
+
+		SubscriptionDistributionLib::absent($line(19), ['postponedTo' => (string)$this->nth($cDistribution, 1)['id']]);
+
+		$this->setClock($this->getDeliveryDate($this->nth($cDistribution, 1)).' 08:00:00');
+
+		$this->assertEquals([18, 18], $last(), 'la demande finit sur la date d\'un panier avancé, qui reste dû');
 
 	}
 
@@ -798,6 +1129,159 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Une dérogation de l'ancienne souscription passe au brouillon qu'ouvre l'accord. */
+	public function testAChangeKeepsTheModeOfTheSubscription(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, $eProductOther] = $this->changeScene();
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updateMode($eSubscription, Contract::SALE), 'témoin : la dérogation de l\'ancienne souscription est refusée');
+
+		$eSubscriptionNew = $this->accepted(SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection()), $eProductOther);
+
+		$this->assertEquals([Contract::WALLET, Contract::SALE], [$eSubscriptionNew['contract']['paymentMode'], $eSubscriptionNew['paymentMode']], 'le changement de formule perd le mode de règlement de la souscription');
+
+	}
+
+	/**
+	 * Le chèque reçu sur l'ancienne souscription passe à la nouvelle à la signature, qui le supprimerait
+	 * sous un mode sans échéances (`SubscriptionPaymentLib::moveMarkedBySubscription()`).
+	 */
+	public function testAReceivedCheckHoldsTheModeOfAChange(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, , $cDistribution, , $eSubscriptionNew] = $this->switchScene(schedule: TRUE);
+
+		$payment = SubscriptionPayment::model()->whereSubscription($eSubscription)->whereDueAt($this->getDeliveryDate($this->nth($cDistribution, 6)))->getValue('id');
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updateMode($eSubscriptionNew, Contract::WALLET), 'témoin : la dérogation du brouillon est refusée sans chèque reçu');
+
+		SubscriptionPaymentLib::receiveChecks(new \Collection([SubscriptionPaymentLib::getForPay($payment)]));
+
+		$this->connect($this->userEmployee);
+
+		$this->assertEquals(
+			[\FailAction::class, 'SubscriptionRequest::subscription.checkReceived'],
+			$this->executePage('amap/subscription:doSign', ['id' => $eSubscriptionNew['id']] + $this->consent()),
+			'la signature passe en cagnotte une souscription dont le producteur tient un chèque'
+		);
+		$this->assertEquals([Subscription::SIGNED, Subscription::DRAFT], [$this->statusOf($eSubscription), $this->statusOf($eSubscriptionNew)], 'la signature refusée a changé une souscription');
+		$this->assertEquals([$eSubscription['id'], TRUE], $this->checkOf($payment), 'la signature refusée a perdu le chèque reçu');
+
+		$message = $this->signMessage($eSubscriptionNew);
+
+		$this->connect($this->userProducer);
+
+		$messageProducer = $this->signMessage($eSubscriptionNew);
+
+		$this->assertTrue(($message !== '' and $messageProducer !== '' and $message !== $messageProducer), 'le producteur lit de lui-même ce que lit l\'adhérent');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updateMode($eSubscriptionNew, NULL), 'le brouillon ne revient pas au mode du contrat, qui garde le chèque');
+		$this->assertEquals([\FailAction::class, 'Subscription::paymentMode.checkReceived'], $this->updateMode($eSubscriptionNew, Contract::WALLET), 'le brouillon passe en cagnotte avec un chèque reçu sur l\'ancienne souscription');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updateMode($eSubscriptionNew, Contract::SALE), 'un mode qui pose des échéances est refusé au brouillon');
+
+		$this->signNew($eSubscriptionNew);
+
+		$this->assertEquals([$eSubscriptionNew['id'], TRUE], $this->checkOf($payment), 'le chèque reçu ne passe pas à la nouvelle souscription');
+
+	}
+
+	public function testAPaidCheckDoesNotHoldTheModeOfAChange(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, , , , $eSubscriptionNew] = $this->switchScene(schedule: TRUE);
+
+		$payment = SubscriptionPayment::model()->whereSubscription($eSubscription)->sort(['dueAt' => SORT_ASC])->getValue('id');
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->updateMode($eSubscriptionNew, Contract::WALLET), 'témoin : la dérogation du brouillon est refusée sans chèque');
+
+		SubscriptionPaymentLib::receiveChecks(new \Collection([SubscriptionPaymentLib::getForPay($payment)]));
+		SubscriptionPaymentLib::pay(SubscriptionPaymentLib::getForPay($payment), $this->methodCash());
+
+		$this->assertEquals([$eSubscription['id'], TRUE], $this->checkOf($payment), 'témoin : le chèque réglé n\'est plus noté reçu');
+
+		$this->signNew($eSubscriptionNew);
+
+		$this->assertEquals(Subscription::SIGNED, $this->statusOf($eSubscriptionNew), 'un chèque déjà réglé refuse la signature');
+
+	}
+
+	/** La dérogation au règlement, telle que le producteur la poste ; `NULL` revient au mode du contrat. */
+	private function updateMode(Subscription $eSubscription, ?string $paymentMode): array {
+		return $this->executePage('amap/subscription:doUpdatePayment', ['id' => $eSubscription['id'], 'paymentMode' => $paymentMode ?? '', 'invoicing' => '']);
+	}
+
+	private function statusOf(Subscription $eSubscription): string {
+		return Subscription::model()->whereId($eSubscription)->getValue('status');
+	}
+
+	/** La souscription qui porte l'échéance, et si son chèque est toujours noté reçu. */
+	private function checkOf(int $payment): array {
+
+		$eSubscriptionPayment = SubscriptionPayment::model()
+			->select(['subscription', 'checkReceivedAt'])
+			->whereId($payment)
+			->get();
+
+		if($eSubscriptionPayment->empty()) {
+			return [];
+		}
+
+		return [$eSubscriptionPayment['subscription']['id'], $eSubscriptionPayment['checkReceivedAt'] !== NULL];
+
+	}
+
+	/**
+	 * La souscription remplacée n'a plus d'échéance : elle dit ce que la nouvelle règle encore pour elle, et
+	 * se tait une fois ces échéances réglées. La nouvelle ne le dit pas d'elle-même.
+	 */
+	public function testTheReplacedSubscriptionSaysWhereItsDueIsSettled(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, , , , $eSubscriptionNew] = $this->switchScene(schedule: TRUE);
+
+		$this->signNew($eSubscriptionNew);
+
+		$owed = $this->amountsOf($eSubscription);
+		$sentence = s("Le reste à régler, {value}, est compris dans les échéances de votre nouvelle souscription.", \util\TextUi::money($owed));
+
+		$this->assertTrue($owed > 0.0, 'témoin : la souscription remplacée ne laisse rien à régler');
+
+		$this->connect($this->userEmployee);
+
+		$this->assertTrue(str_contains($this->renderRoute('amap/'.$this->amap.'/souscriptions/'.$eSubscription['id']), $sentence), 'la souscription remplacée ne dit pas où se règle ce qu\'elle laisse');
+		$this->assertFalse(str_contains($this->renderRoute('amap/'.$this->amap.'/souscriptions/'.$eSubscriptionNew['id']), 'dans les échéances de votre nouvelle souscription'), 'la nouvelle souscription renvoie à elle-même');
+
+		$this->connect($this->userProducer);
+
+		foreach(SubscriptionPaymentLib::getBySubscription($eSubscriptionNew) as $eSubscriptionPayment) {
+			SubscriptionPaymentLib::pay(SubscriptionPaymentLib::getForPay($eSubscriptionPayment['id']), $this->methodCash());
+		}
+
+		$this->connect($this->userEmployee);
+
+		$this->assertFalse(str_contains($this->renderRoute('amap/'.$this->amap.'/souscriptions/'.$eSubscription['id']), 'dans les échéances de votre nouvelle souscription'), 'la souscription remplacée demande encore ce que la nouvelle a réglé');
+
+	}
+
 	/**
 	 * Au changement de formule, l'échéance dont le chèque est reçu passe à la nouvelle souscription, à
 	 * sa date, à son montant et avec sa marque (`SubscriptionPaymentLib::moveMarkedBySubscription()`) :
@@ -843,6 +1327,125 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 		$this->assertTrue(SubscriptionPaymentLib::getBySubscription($eSubscription)->empty(), 'témoin : l\'ancienne souscription garde une échéance');
 		$this->assertEquals($this->amountsOf($eSubscription, $eSubscriptionNew), round(SubscriptionPaymentLib::getBySubscription($eSubscriptionNew)->sum('amount'), 2), 'l\'échéancier de la nouvelle souscription ne fait pas son montant dû');
 
+		// La nouvelle fiche et « Changer de règlement » disent à part ce que l'ancienne laisse à régler :
+		// le montant du contrat ne fait pas, à lui seul, la somme des échéances.
+		$owed = $this->amountsOf($eSubscription);
+		$row = '<dt>'.s("Dû pour le produit précédent").'</dt><dd>'.\util\TextUi::money($owed).'</dd>';
+		$eProducer = $eSubscriptionNew['contract']['producer'];
+
+		$this->tune($eSubscriptionNew['contract'], ['paymentCounts' => [1, 2, 3]]);
+
+		$changes = SubscriptionPaymentLib::getCountChanges(SubscriptionLib::getById($eSubscriptionNew['id'], Subscription::getSelection()));
+
+		$this->assertEquals([$this->amountsOf($eSubscriptionNew), $owed], [$changes['amount'], $changes['carried']], '« Changer de règlement » compte le dû du produit précédent dans le montant du contrat');
+
+		$this->connect($this->userProducer);
+
+		$this->assertTrue(str_contains($this->renderRoute('ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/souscriptions/'.$eSubscriptionNew['id']), $row), 'la fiche du producteur ne dit pas ce que l\'ancienne souscription laisse à régler');
+
+		$this->connect($this->userEmployee);
+
+		$this->assertTrue(str_contains($this->renderRoute('amap/'.$this->amap.'/souscriptions/'.$eSubscriptionNew['id']), $row), 'la fiche de l\'adhérent ne dit pas ce que l\'ancienne souscription laisse à régler');
+
+		// « Résilier » annonce sur la nouvelle ce que l'ancienne laisse à régler, sans quoi son reste dû
+		// dépasserait sans raison le montant du contrat, et la résiliation écrit ce reste.
+		$endAt = $this->getDeliveryDate($this->nth($cDistribution, 9));
+
+		SubscriptionLib::prepareCancel($eSubscriptionNew, $endAt);
+
+		$canceled = $eSubscriptionNew['canceled'];
+		$carried = $this->amountsOf($eSubscription);
+
+		$this->assertTrue($carried > 0.0, 'témoin : l\'ancienne souscription ne laisse rien à régler');
+		$this->assertEquals([$carried, round($canceled['amountAfter'] + $carried, 2)], [$canceled['carried'], $canceled['owed']], 'le reste dû annoncé ne porte pas ce que l\'ancienne souscription laisse à régler');
+
+		$html = $this->getCancelPanel($eSubscriptionNew, $endAt);
+
+		$this->assertTrue(str_contains($html, '<dt>'.s("Dû pour le produit précédent").'</dt><dd>'.\util\TextUi::money($carried).'</dd>'), 'le panneau ne dit pas ce que l\'ancienne souscription laisse à régler');
+
+		$this->cancelAt($eSubscriptionNew, $this->nth($cDistribution, 9));
+
+		$this->assertEquals($canceled['owed'], round(SubscriptionPaymentLib::getBySubscription($eSubscriptionNew)->sum('amount'), 2), 'la résiliation n\'écrit pas le reste dû que le panneau annonce');
+
+	}
+
+	/**
+	 * L'ancienne souscription a réglé plus que ses paniers : la nouvelle reprend le surplus, que
+	 * « Résilier » compte dans le déjà réglé et retire du reste dû.
+	 */
+	public function testThePanelSaysWhatTheFormerProductPaidAbove(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, , $cDistribution, , $eSubscriptionNew] = $this->switchScene(schedule: TRUE);
+
+		$this->connect($this->userProducer);
+
+		$eSubscriptionPayment = SubscriptionPaymentLib::getForPay(SubscriptionPayment::model()->whereSubscription($eSubscription)->whereDueAt($this->getDeliveryDate($this->nth($cDistribution, 0)))->getValue('id'));
+
+		$this->assertEquals(NULL, $this->executePage('amap/subscriptionPayment:doPay', ['id' => $eSubscriptionPayment['id'], 'method' => $this->methodCash()])[1], 'témoin : la première échéance n\'est pas réglée');
+
+		$this->signNew($eSubscriptionNew);
+
+		$surplus = round($eSubscriptionPayment['amount'] - $this->amountsOf($eSubscription), 2);
+
+		$this->assertTrue($surplus > 0.0, 'témoin : l\'ancienne souscription n\'a pas réglé plus que ses paniers');
+
+		$this->tune($eSubscriptionNew['contract'], ['paymentCounts' => [1, 2, 3]]);
+
+		$changes = SubscriptionPaymentLib::getCountChanges(SubscriptionLib::getById($eSubscriptionNew['id'], Subscription::getSelection()));
+
+		$this->assertEquals(
+			[$this->amountsOf($eSubscriptionNew), -$surplus, round($this->amountsOf($eSubscriptionNew) - $surplus, 2)],
+			[$changes['amount'], $changes['carried'], $changes['remaining']],
+			'« Changer de règlement » retire du montant du contrat ce que l\'ancienne souscription a réglé en trop'
+		);
+
+		$this->connect($this->userProducer);
+
+		$this->assertTrue(
+			str_contains($this->renderRoute('ferme/'.$this->structureFirst.'/amap/'.$eSubscriptionNew['contract']['producer']['id'].'/souscriptions/'.$eSubscriptionNew['id']), '<dt>'.s("Réglé en trop pour le produit précédent").'</dt><dd>'.\util\TextUi::money($surplus).'</dd>'),
+			'la fiche ne dit pas ce que l\'ancienne souscription a réglé en trop'
+		);
+
+		$html = $this->getCancelPanel($eSubscriptionNew, $this->getDeliveryDate($this->nth($cDistribution, 18)));
+
+		$this->assertTrue(str_contains($html, '<dt>'.s("Déjà réglé").'</dt><dd>'.\util\TextUi::money($surplus).'</dd>'), 'le panneau ne dit pas ce que l\'ancienne souscription a réglé en trop');
+		$this->assertTrue(str_contains($html, '<dt>'.s("Reste à régler").'</dt><dd>'.\util\TextUi::money(round($eSubscriptionNew['canceled']['amountAfter'] - $surplus, 2)).'</dd>'), 'le reste à régler ne retire pas ce que l\'ancienne souscription a réglé en trop');
+
+		$eSubscriptionRead = SubscriptionLib::getById($eSubscriptionNew['id'], Subscription::getSelection());
+		$productChanges = SubscriptionPaymentLib::getProductChanges($eSubscriptionRead);
+
+		$this->assertEquals(
+			[$this->amountsOf($eSubscriptionNew), $this->amountsOf($eSubscriptionNew), 0.0, -$surplus],
+			[$productChanges['amountBefore'], $productChanges['amount'], $productChanges['amountGap'], $productChanges['carried']],
+			'« Changer de produit » retire du montant du contrat ce que l\'ancienne souscription a réglé en trop'
+		);
+
+		$eSubscriptionRead['productChanges'] = $productChanges;
+
+		$this->assertTrue(
+			str_contains(html_entity_decode(new SubscriptionUi()->getProductChanges($eSubscriptionRead), ENT_QUOTES), s("Réglé en trop pour le produit précédent")),
+			'« Changer de produit » ne dit pas ce que l\'ancienne souscription a réglé en trop'
+		);
+
+	}
+
+	/** Le panneau « Résilier » du producteur pour cette dernière distribution. */
+	private function getCancelPanel(Subscription $eSubscription, string $endAt): string {
+
+		$this->connect($this->userProducer);
+
+		$action = $this->executePageAction('amap/subscription:cancel', ['id' => $eSubscription['id'], 'origin' => Subscription::PRODUCER, 'endAt' => $endAt], 'GET');
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		$eSubscription['canceled'] = $data->e['canceled'];
+
+		return new SubscriptionUi()->cancel($data->e, $data->cDistribution)->body;
+
 	}
 
 	/** La résiliation par le bureau, depuis la liste du collectif, retire le brouillon de même. */
@@ -867,7 +1470,7 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * Le brouillon d'un changement supprimé depuis la roue emporte l'accord qui l'a ouvert, et le refus
+	 * Le brouillon d'un changement supprimé depuis la fiche emporte l'accord qui l'a ouvert, et le refus
 	 * d'une demande plus ancienne ne redevient pas le dernier mot que lit l'adhérent.
 	 */
 	public function testADeletedChangeDraftTakesItsAgreement(): void {
@@ -950,8 +1553,52 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 	}
 
 	/**
+	 * L'adhérent demande une autre formule, le producteur résilie sa souscription à une date à venir
+	 * depuis sa fiche, puis accepte la demande depuis la page qu'il avait laissée ouverte.
+	 */
+	public function testARequestOnACanceledSubscriptionIsNotAccepted(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $eProductOther, $cDistribution] = $this->changeScene();
+
+		$eSubscriptionRequest = $this->requested($eSubscription, $eProductOther);
+		$pathProducer = 'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/souscriptions/'.$eSubscription['id'];
+		$pathCustomer = 'amap/'.$this->amap.'/souscriptions/'.$eSubscription['id'];
+
+		$this->assertEquals([TRUE, TRUE], $this->showsRequest($pathProducer, $pathCustomer), 'témoin : une des deux fiches ne porte pas la demande qui attend');
+
+		$this->cancelAt($eSubscription, $this->nth($cDistribution, 5));
+
+		$this->assertEquals([FALSE, FALSE], $this->showsRequest($pathProducer, $pathCustomer), 'la fiche d\'une souscription résiliée porte encore la demande, chez le producteur ou chez l\'adhérent');
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals('SubscriptionRequest::subscription.canceled', $this->executePage('amap/subscriptionRequest:doAccept', ['id' => $eSubscriptionRequest['id']])[1], 'l\'accord n\'est pas refusé pour la résiliation');
+
+		$this->assertEquals(0, Subscription::model()->whereContract($eContract)->whereStatus(Subscription::DRAFT)->count(), 'l\'accord refusé ouvre un brouillon');
+		$this->assertEquals(SubscriptionRequest::WAITING, SubscriptionRequestLib::getById($eSubscriptionRequest['id'], ['status'])['status'], 'l\'accord refusé répond à la demande');
+
+	}
+
+	/** Ce que la fiche du producteur, puis celle de l'adhérent, portent de la demande qui attend. */
+	private function showsRequest(string $pathProducer, string $pathCustomer): array {
+
+		$this->connect($this->userProducer);
+		$producer = str_contains($this->renderRoute($pathProducer), 'subscriptionRequest:doAccept');
+
+		$this->connect($this->userEmployee);
+		$customer = str_contains($this->renderRoute($pathCustomer), 'subscriptionRequest:doWithdraw');
+
+		return [$producer, $customer];
+
+	}
+
+	/**
 	 * Un panneau de signature ouvert avant que le brouillon parte, par la résiliation de l'ancienne
-	 * souscription ou par la roue du producteur, dit que le changement a été retiré au lieu du 404 du
+	 * souscription ou par la fiche du producteur, dit que le changement a été retiré au lieu du 404 du
 	 * cadriciel, et rien ne s'écrit (décision du 17/11). Seul le panneau d'un changement le dit : un autre
 	 * identifiant absent garde le 404.
 	 */
@@ -1015,7 +1662,7 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 	}
 
-	/** Le brouillon supprimé par la roue du producteur, panneau de signature ouvert : le même refus. */
+	/** Le brouillon supprimé par la fiche du producteur, panneau de signature ouvert : le même refus. */
 	public function testASignOfADeletedChangeDraftIsRefused(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -1040,7 +1687,7 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 		$this->assertEquals(
 			[\FailAction::class, 'SubscriptionRequest::removed'],
 			$this->executePage('amap/subscription:doSign', ['id' => $eSubscriptionNew['id'], 'request' => $eSubscriptionRequest['id']] + $this->consent()),
-			'la signature d\'un changement supprimé par la roue ne dit pas qu\'il a été retiré'
+			'la signature d\'un changement supprimé par la fiche ne dit pas qu\'il a été retiré'
 		);
 
 		// Une demande qui n'a pas été retirée, ici refusée, ne fait rien dire d'un brouillon absent.
@@ -1070,6 +1717,49 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 	 * Le panneau de résiliation de l'ancienne souscription porte le changement accepté qui attend sa
 	 * signature, et qu'il retirera ; celui d'une souscription sans changement n'en porte pas.
 	 */
+	public function testWhatTheFirstSubscriptionPaidGoesToTheNext(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eSubscription, , $cDistribution, , $eSubscriptionNew] = $this->switchScene(schedule: TRUE);
+
+		$this->connect($this->userProducer);
+
+		$eSubscriptionPayment = SubscriptionPaymentLib::getBySubscription($eSubscription)->first();
+		$paid = $eSubscriptionPayment['amount'];
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionPayment:doPay', ['id' => $eSubscriptionPayment['id'], 'method' => $this->methodCash()]), 'témoin : le producteur ne note pas l\'échéance réglée');
+
+		$this->signNew($eSubscriptionNew);
+
+		$this->assertTrue($paid > $this->amountsOf($eSubscription), 'témoin : l\'échéance réglée ne dépasse pas les paniers de l\'ancienne souscription');
+		$this->assertEquals([$paid, 0.0], $this->reservedAndOverpaid($eSubscription), 'ce que l\'ancienne souscription a réglé de plus que ses paniers se lit en trop, alors que la nouvelle l\'attend');
+
+		$this->cancelAt($eSubscriptionNew, $this->nth($cDistribution, 4));
+
+		$due = $this->amountsOf($eSubscription, $eSubscriptionNew);
+
+		$this->assertTrue($due < $paid, 'témoin : les deux souscriptions doivent encore plus que l\'échéance réglée');
+		$this->assertEquals([$due, round($paid - $due, 2)], $this->reservedAndOverpaid($eSubscription), 'le trop-versé des deux souscriptions n\'est pas compté une fois');
+
+	}
+
+	/** Ce que les échéances de l'adhérent réservent de sa cagnotte, et ce qu'elles ont versé en trop. */
+	private function reservedAndOverpaid(Subscription $eSubscription): array {
+
+		$eCustomer = \selling\Customer::model()
+			->select(['id', 'structure', 'user', 'wallet'])
+			->whereId(SubscriptionLib::getById($eSubscription['id'], ['customerProducer'])['customerProducer'])
+			->get();
+
+		WalletLib::fillCoverage($eCustomer);
+
+		return [$eCustomer['balanceReserved'], $eCustomer['overpaid']];
+
+	}
+
 	public function testTheCancelPanelCarriesTheChangeItRemoves(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -1184,7 +1874,7 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 		$this->connect($this->userProducer);
 
-		$this->assertTrue(SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection())->assertCancel(), 'la roue de l\'ancienne souscription ne propose plus la résiliation, qui a encore des dates à choisir');
+		$this->assertTrue(SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection())->assertCancel(), 'la fiche de l\'ancienne souscription ne propose plus la résiliation, qui a encore des dates à choisir');
 
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction('amap/subscription:cancel', ['id' => $eSubscription['id']], 'GET'));
 
@@ -1627,6 +2317,8 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(NULL, DashboardLib::load('amap-changes', $eStructure), 'sans changement en attente, le bloc se pose');
 
+		\product\Product::model()->update($eProductOther, ['unit' => \product\UnitLib::getByFqn('kg')]);
+
 		$eSubscriptionRequest = $this->requested($eSubscription, $eProductOther);
 
 		// Le formulaire d'adhésion n'y change rien : le bloc ne dépend pas de l'écran des demandes.
@@ -1646,10 +2338,13 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 			'contract' => new Contract(['producer' => new Producer(['id' => $eContract['producer']['id'], 'amap' => $eStructure])])
 		]);
 
+		$html = new DashboardUi()->render('amap-changes', $eStructure, $values);
+
 		$this->assertTrue(
-			str_contains(new DashboardUi()->render('amap-changes', $eStructure, $values), 'href="'.SubscriptionUi::urlCollectiveForCustomer($eSubscriptionLink, $eSubscription['customer']).'"'),
+			str_contains($html, 'href="'.SubscriptionUi::urlCollectiveForCustomer($eSubscriptionLink, $eSubscription['customer']).'"'),
 			'la ligne ne mène pas à la souscription ouverte depuis la fiche de l\'adhérent'
 		);
+		$this->assertEquals(1, preg_match('/'.preg_quote($eProductOther['name'], '/').'\x{A0}[0-9,]+\x{A0}kg/u', html_entity_decode(strip_tags($html), ENT_QUOTES)), 'le produit demandé perd son unité au tableau de bord');
 
 		$this->connect($this->userEmployee);
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionRequest:doWithdraw', ['id' => $eSubscriptionRequest['id']]), 'témoin : le retrait est refusé');
@@ -1785,6 +2480,25 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** La carte de la demande, sur la fiche de la souscription puis sur la page de l'AMAP chez le producteur (`changeCard()`). */
+	private function changeCards(Contract $eContract, Subscription $eSubscription): array {
+
+		return [
+			$this->changeCard($this->producerPage($eSubscription)),
+			$this->changeCard(new SubscriptionRequestUi()->getProducer(SubscriptionRequestLib::getWaitingByProducer($this->producer($eContract))))
+		];
+
+	}
+
+	/** Ce que la carte dit à la place des chiffres, une chaîne vide quand elle les donne, et si elle propose d'accepter. */
+	private function changeCard(string $html): array {
+
+		$text = preg_match('/(Le contrat ne propose plus ce produit|Ce produit est désactivé|La dernière distribution de cette souscription est passée)\.( [A-Z][a-zé-]+-le [^.]+\.)?/u', $this->flatten($html), $match) ? $match[0] : '';
+
+		return [$text, str_contains($html, 'subscriptionRequest:doAccept')];
+
+	}
+
 	/** Le refus que la fiche de l'adhérent prépare, connecté comme lui. */
 	private function refused(Subscription $eSubscription): SubscriptionRequest {
 
@@ -1802,6 +2516,11 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 		return $eSubscriptionRequest;
 
+	}
+
+	/** Le rang de la dernière distribution que la demande nomme. */
+	private function ranksLast(SubscriptionRequest $eSubscriptionRequest, \Collection $cDistribution): int {
+		return array_search($eSubscriptionRequest['eDistributionLast']['id'], $cDistribution->getIds(), TRUE);
 	}
 
 	/**
@@ -1906,6 +2625,48 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testThePaidSaleThatRefusesTheSignatureIsSaidToEachReader(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, , $cDistribution, , $eSubscriptionNew] = $this->switchScene();
+
+		$eDistribution = $this->nth($cDistribution, 12);
+
+		$this->connect($this->userProducer);
+
+		SaleLib::createByDistribution($this->producer($eContract), $eDistribution);
+
+		$readSales = fn() => SaleLib::getBySubscriptionAndDistributions($eSubscription, new \Collection([$eDistribution]));
+
+		$this->assertEquals(1, $readSales()->count(), 'témoin : la date n\'a pas de vente');
+
+		// Écrit en direct, comme `SaleCancelTest::pay()` : ce test n'éprouve que l'état réglé.
+		\selling\Sale::model()->update($readSales()->first(), ['paymentStatus' => \selling\Sale::PAID]);
+
+		foreach([
+			$this->userEmployee => AlertUi::getBasketsByDate($readSales(), 'La souscription n\'est pas signée.'),
+			$this->userProducer => AlertUi::getSalesByDate($readSales(), 'Régularisez-la d\'abord pour signer la souscription.')
+		] as $user => $sentence) {
+
+			$this->connect($user);
+
+			$action = $this->executePageAction('amap/subscription:doSign', ['id' => $eSubscriptionNew['id']] + $this->consent());
+
+			$this->assertEquals(\FailAction::class, get_class($action), 'la vente réglée ne refuse pas la signature');
+			$this->assertEquals([['Subscription::sign.sales', $sentence]], array_map(
+				fn(array $fail) => array_slice($fail, 0, 2),
+				new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action)->format()
+			), 'le refus demande à qui signe ce qu\'il ne peut pas faire');
+
+		}
+
+		$this->assertEquals(Subscription::DRAFT, SubscriptionLib::getById($eSubscriptionNew['id'], ['status'])['status'], 'la souscription est signée malgré la vente réglée');
+
+	}
+
 	/**
 	 * La bascule : une absence au deuxième rang reportée au septième, une absence au neuvième, la
 	 * demande acceptée le jour même, puis l'horloge juste après la naissance de la vente du troisième
@@ -1953,6 +2714,40 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Ce contrat reculé à la saison passée, sans `build()`, qui refuserait une période sans date tenue. */
+	private function endSeason(Contract $eContract): void {
+		$this->tune($eContract, ['startAt' => $this->day(-70), 'endAt' => $this->day(-7)]);
+	}
+
+	/**
+	 * La suite de ce contrat, en brouillon : dupliqué sur les dates à venir de son producteur par le geste du
+	 * producteur, l'original reculé à la saison passée (`Contract::isContinuation()`). L'adhérente de cette
+	 * souscription a une adresse, sans laquelle la publication de la copie ne la préviendrait pas.
+	 */
+	private function continued(Contract $eContract, Subscription $eSubscription): Contract {
+
+		\selling\Customer::model()->update($eSubscription['customer'], ['email' => 'zz.formule@example.org']);
+
+		$this->connect($this->userProducer);
+
+		$eContractRead = ContractLib::getByProducerAndId($this->producer($eContract), $eContract['id']);
+
+		// Le compte que `doDuplicate` pose avant de construire la copie (`Contract::startAt.heldDates`).
+		$eContractRead['producer']['holds'] = DistributionHolderLib::countUpcomingByProducer($eContractRead['producer']);
+
+		$cDistributionHeld = DistributionHolderLib::getUpcomingByProducer($eContractRead['producer']);
+
+		$eContractCopy = ContractLib::duplicate($eContractRead, NULL, [
+			'startAt' => $this->getDeliveryDate($cDistributionHeld->first()),
+			'endAt' => $this->getDeliveryDate($cDistributionHeld->last())
+		]);
+
+		$this->endSeason($eContract);
+
+		return ContractLib::getByProducerAndId($this->producer($eContract), $eContractCopy['id']);
+
+	}
+
 	/** La résiliation par le producteur, la fin sur cette date. */
 	private function cancelAt(Subscription $eSubscription, Distribution $eDistribution): void {
 
@@ -1966,15 +2761,14 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * Ce que les deux souscriptions d'un changement doivent ensemble, l'ancienne n'ayant rien réglé :
-	 * le montant de chacune sur ses dates, compté comme le recalcul des échéances le compte
-	 * (`SubscriptionDistributionLib::fillAmountsBySubscriptions()`).
+	 * Ce que ces souscriptions doivent ensemble, avant tout règlement : le montant de chacune sur ses dates,
+	 * compté comme le recalcul des échéances le compte (`SubscriptionDistributionLib::fillAmountsBySubscriptions()`).
 	 */
-	private function amountsOf(Subscription $eSubscription, Subscription $eSubscriptionNew): float {
+	private function amountsOf(Subscription ...$subscriptions): float {
 
 		$cSubscription = Subscription::model()
 			->select(['id', 'unitPrice', 'number', 'paymentMode', 'invoicing', 'contract' => ['profile', 'absence', 'paymentMode', 'invoicing']])
-			->whereId('IN', [$eSubscription['id'], $eSubscriptionNew['id']])
+			->whereId('IN', array_map(fn(Subscription $eSubscription) => $eSubscription['id'], $subscriptions))
 			->getCollection(NULL, NULL, 'id');
 
 		SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription);
@@ -1987,6 +2781,15 @@ class SubscriptionRequestTest extends SubscriptionFixtureTest {
 	private function unpaidOf(Subscription $eSubscription): float {
 
 		return round(SubscriptionPaymentLib::getBySubscription($eSubscription)->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['paidAt'] === NULL)->sum('amount'), 2);
+
+	}
+
+	/** Le refus de la signature, tel que le lit le compte connecté. */
+	private function signMessage(Subscription $eSubscriptionNew): string {
+
+		$action = $this->executePageAction('amap/subscription:doSign', ['id' => $eSubscriptionNew['id']] + $this->consent());
+
+		return implode(' ', array_column($action->getFailWatch()->format(), 1));
 
 	}
 

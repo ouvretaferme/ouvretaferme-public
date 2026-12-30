@@ -23,7 +23,8 @@ function dashboardHeader(\stdClass $data, StructureTemplate $t): \overview\Analy
 		$data->eStructure['cFinancialYear'],
 		$data->eFinancialYear,
 		$data->eFinancialYearComparison,
-		$data->acceptComparison
+		$data->acceptComparison,
+		$data->treasuryAccount
 	);
 
 	echo $uiDashboard->getTabs(
@@ -125,7 +126,7 @@ new AdaptativeView(\overview\AnalysisLib::TAB_ASSETS, function($data, StructureT
 
 	}
 
-	echo $uiDashboard->getFigureCards($figures, $links);
+	echo $uiDashboard->getFigures($figures, $links);
 
 	echo '<div class="util-cards util-cards-2">';
 
@@ -166,13 +167,21 @@ new AdaptativeView(\overview\AnalysisLib::TAB_TREASURY, function($data, Structur
 		return;
 	}
 
-	echo $uiDashboard->getTreasuryFigures($data->treasuryAccounts, $data->cAccount);
+	echo $uiDashboard->getTreasuryChoice(
+		$data->eStructure,
+		$data->treasuryAccounts,
+		$data->treasuryAccount,
+		$data->eFinancialYear,
+		$data->eFinancialYearComparison
+	);
+
+	echo $uiDashboard->getTreasuryFigures($data->treasuryAccounts, $data->treasuryAccount);
 
 	echo $uiDashboard->getTreasuryCharts(
 		$data->treasuryAccounts,
+		$data->treasuryAccount,
 		$data->treasury,
 		$data->treasuryComparison,
-		$data->cAccount,
 		$data->eFinancialYear,
 		$data->eFinancialYearComparison
 	);

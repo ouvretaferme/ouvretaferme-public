@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('create', function($data, PanelTemplate $t) {
 
-	return new \sequence\FlowUi()->create($data->e, $data->cAction);
+	return new \sequence\FlowUi()->create($data->e, $data->cAction, $data->cFlowImplantation);
 
 });
 
@@ -12,6 +12,8 @@ new AdaptativeView('getFields', function($data, AjaxTemplate $t) {
 	} else {
 		$t->push('tools', new \util\FormUi()->dynamicGroup($data->eFlow, 'tools'));
 	}
+
+	$t->push('toolsRemoved', \work\ToolUi::getRemovableGroup(new \util\FormUi(), $data->eFlow));
 
 	$t->push('products', new \sequence\FlowUi()->getProductsField(new \util\FormUi(), $data->eFlow));
 
@@ -26,7 +28,7 @@ new AdaptativeView('getFields', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('update', function($data, PanelTemplate $t) {
 
-	return new \sequence\FlowUi()->update($data->eSequence, $data->e, $data->cAction);
+	return new \sequence\FlowUi()->update($data->eSequence, $data->e, $data->cAction, $data->cFlowImplantation);
 
 });
 

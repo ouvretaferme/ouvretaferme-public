@@ -1,6 +1,8 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../main/main/test/PhoneFixture.php';
+
 /**
  * La ligne de total de la synthèse mensuelle des ventes ne porte pas de part.
  *
@@ -18,6 +20,8 @@ namespace selling;
  * Lancement : dev/test package=selling file=AnalyzePeriodTotal
  */
 class AnalyzePeriodTotalTest extends \Test {
+
+	use \main\PhoneFixture;
 
 	public function testTotalRowCarriesNoShare(): void {
 
@@ -75,27 +79,15 @@ class AnalyzePeriodTotalTest extends \Test {
 	}
 
 	/**
-	 * Le texte de chaque cellule, ligne par ligne, rangé par le libellé de la première cellule.
+	 * Le texte de chaque cellule à l'ordinateur, ligne par ligne, rangé par le libellé de la première cellule.
 	 */
 	private function getRows(string $html): array {
 
-		$document = new \DOMDocument();
-		$document->loadHTML('<?xml encoding="utf-8"?>'.$html, LIBXML_NOERROR);
-
 		$rows = [];
 
-		foreach($document->getElementsByTagName('tr') as $row) {
-
-			$cells = [];
-
-			foreach($row->getElementsByTagName('td') as $cell) {
-				$cells[] = trim($cell->textContent);
-			}
-
-			if($cells !== []) {
-				$rows[$cells[0]] = $cells;
-			}
-
+		foreach($this->getDesktopDocument($html)->querySelectorAll('tr:has(> td)') as $row) {
+			$cells = array_map($this->getPhoneText(...), iterator_to_array($row->querySelectorAll('td')));
+			$rows[$cells[0]] = $cells;
 		}
 
 		return $rows;

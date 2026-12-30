@@ -5,7 +5,7 @@ Touffe adulte en floraison, fin mai et juin, sur une planche de fleurs coupées.
 ## Proportions
 - Hauteur : 50 à 70 cm pour l'espèce (Wikipédia), 0,4 à 0,7 m (KPU), 0,6 à 0,9 m pour les cultivars doubles de jardin (Longwood). On retient 0,7 m.
 - Emprise réelle d'une touffe : d = 0,75 m (0,6 à 1 m selon KPU, 0,5 à 1 m selon la RHS). Rapport hauteur sur emprise d'environ 0,9 : un dôme un peu plus large que haut.
-- Port : une vingtaine de tiges dressées partent de la souche, rougeâtres à la base, feuillées jusqu'en haut. Le feuillage fait un dôme dense et régulier ; les fleurs sont portées au sommet des tiges, à peine au-dessus du feuillage, souvent penchées sous leur poids.
+- Port : une vingtaine de tiges dressées partent de la souche, feuillées jusqu'en haut. Le feuillage fait un dôme dense et régulier ; les fleurs sont portées au sommet des tiges, à peine au-dessus du feuillage, souvent penchées sous leur poids.
 - Feuilles : alternes, biternées, 15 à 40 cm de long, neuf folioles lancéolées à elliptiques, entières, pointues, vert foncé luisant. Une feuille s'ouvre en éventail au bout d'un court pétiole.
 - Fleurs : 8 à 16 cm de diamètre (Wikipédia), jusqu'à 15 cm (Longwood). Les cultivars de fleur coupée (« Sarah Bernhardt ») sont doubles : une boule de pétales froissés, plus ronde qu'aplatie, entourée d'une couronne de grands pétales de garde en coupe. Rose pâle à rose moyen, le cœur plus clair. On retient un rayon de boule de 7 cm.
 - Nombre de fleurs ouvertes en même temps : 5 à 10 sur une touffe adulte, avec des boutons ronds. On en dessine trois.
@@ -27,7 +27,7 @@ Recoupement : trois boules de 0,14 m de diamètre posées sur le dessus d'un dô
 ## Couleurs (quatre au plus)
 - Clair : `#fbd6e1`, le dessus de la boule, le cœur froissé plus pâle.
 - Moyen : `#f19ab8`, le flanc de la boule, la couleur dominante : le plus fort contraste avec le feuillage.
-- Sombre : `#a8385f`, le dessous de la fleur et les tiges rougeâtres, qui détachent la boule du feuillage.
+- Tiges : `#4c7f3a`, vertes.
 - Feuillage : `#2c5527`, feuilles, vert très sombre luisant.
 
 ## Sources
@@ -43,3 +43,11 @@ Recoupement : trois boules de 0,14 m de diamètre posées sur le dessus d'un dô
 
 ## Jugement à l'aveugle (version t4)
 Lot 37, trois juges. Les trois la nomment pivoine, hésitants, sur les grosses boules roses facettées et le feuillage vert sombre lobé ; seconde hypothèse rose, hibiscus ou géranium vivace. Défaut nommé : les fleurs se lisent comme des cailloux facettés ou des boutons, et les feuilles palmées font érable.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les fleurs se lisent comme des cailloux à facettes, les feuilles palmées font penser à l'érable.
+- Trait retenu : trois boules à coeur froissé, rose et rose pâle alternés, dans une coupe de cinq pétales de garde ; feuilles à trois folioles, une moitié sombre et une claire.
+- Couleurs : `#a8385f` disparait, `#4c7f3a` en plus.
+- Triangles 117 avant, 158 après, maximum 175.
+- Les tiges rougeâtres et le dessous rouge de la fleur ne sont plus là : tiges vertes.
+- Source : cette fiche, aucune photo mesurée.

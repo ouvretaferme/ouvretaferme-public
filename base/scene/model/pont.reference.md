@@ -63,8 +63,16 @@ sur sa longueur. Au-dessus de l'arche une pierre garde son écart au tablier, su
 
 ## Modèle
 
-`pont.js`, 292 triangles, 4 couleurs, sous le plafond d'un modèle (300). Emprise de 5 × 2,68 m, 1,5 m de haut. Généré par
+`pont.js`, 288 triangles, 4 couleurs, sous le plafond d'un modèle (300). Emprise de 5 × 2,68 m, 1,5 m de haut. Généré par
 Blender depuis `pont.blend` (skill 3d). Rigide, la longueur sur X, posée à y = 0. Une pièce nommée, `pierre` : les cinq
 pierres de taille, 10 triangles, de la couleur claire. Une scène qui pose le modèle entier, sans l'étirer, les garde où
 elles sont. Trois ancres, toutes côté +X : `arche` en [1,3, 0, 0], le pied de l'arche ; `cle` en [0,15, 0, 0], le bord de la
 clé ; `borne` en [2,14, 0, 0], la face des bornes tournée vers l'arche.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une clé fondue dans le bandeau, un dessous d'arche enroulé à l'envers, invisible dans la scène.
+- Trait retenu : un chaperon qui déborde de 4 cm, un bandeau d'arche clair d'un seul tenant, une clé en saillie entre ses deux joints, des bornes en pilier à trois assises croisées aux angles, une face du tablier au sol à chaque bout.
+- Tablier, pièce `pierre` et ancres identiques au sommet près. Le bandeau s'étire avec l'arche, sans joint qui le trahisse ; la clé, ses joints et les bornes gardent leur mesure.
+- Couleurs inchangées.
+- Triangles 292 avant, 288 après.
+- Source : cette fiche, aucune photo mesurée.

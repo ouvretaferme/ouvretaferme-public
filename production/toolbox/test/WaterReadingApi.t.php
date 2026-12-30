@@ -369,11 +369,13 @@ class WaterReadingApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT waterReading/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
 
 		$response = $this->callApi('DELETE', 'waterReading/{id}', get: $get);
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE waterReading/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
 
 		$this->assertEquals(1230.0, WaterReading::model()->whereId($created['body']['id'])->getValue('value'), 'le relevé est resté tel quel');
 

@@ -190,29 +190,11 @@ class JsonTemplate extends InstructionTemplate {
 
 	/**
 	 * Push a new value in the json array
+	 * Un \stdClass reste un objet JSON quand il est vide, là où un tableau vide deviendrait une liste
 	 */
-	public function push(string $key, int|float|string|bool|array|null $value): self {
+	public function push(string $key, int|float|string|bool|array|\stdClass|null $value): self {
 		$this->jsonOutput[$key] = $value;
 		return $this;
-	}
-
-	/**
-	 * Push several values to the json array
-	 */
-	public function pushArray(array $values): self {
-		$this->jsonOutput = $values + $this->jsonOutput;
-		return $this;
-	}
-
-	/**
-	 * Push an element into the json array
-	 */
-	public function pushElement(string $key, Element $eElement, $properties): self {
-
-		$value = [];
-		$this->fillProperty($eElement, $value, $properties);
-
-		return $this->push($key, $value);
 	}
 
 	/**
@@ -220,7 +202,7 @@ class JsonTemplate extends InstructionTemplate {
 	 */
 	public function pushCollection(string $key, Collection $cElement, $properties): self {
 
-		$values = new stdClass();
+		$values = [];
 
 		foreach($cElement as $i => $eElement) {
 
@@ -228,11 +210,11 @@ class JsonTemplate extends InstructionTemplate {
 
 			$this->fillProperty($eElement, $value, $properties);
 
-			$values->$i = $value;
+			$values[$i] = $value;
 
 		}
 
-		return $this->push($key, $values);
+		return $this->push($key, (object)$values);
 	}
 
 	private function fillProperty(Element $source, array &$destination, $selection) {
@@ -259,14 +241,16 @@ class JsonTemplate extends InstructionTemplate {
 
 							if($source[$key] instanceof Collection) {
 
-								$destination[$key] = new stdClass();
+								$values = [];
 
 								foreach($source[$key] as $elementKey => $elementValue) {
 
-									$destination[$key]->$elementKey = [];
-									$this->fillProperty($elementValue, $destination[$key]->$elementKey, $property);
+									$values[$elementKey] = [];
+									$this->fillProperty($elementValue, $values[$elementKey], $property);
 
 								}
+
+								$destination[$key] = (object)$values;
 
 							} else {
 								$destination[$key] = [];
@@ -279,7 +263,8 @@ class JsonTemplate extends InstructionTemplate {
 
 						if(isset($source[$property])) {
 
-							$destination[$property] = ($source[$property]->empty()) ? NULL : $source[$property];
+							$value = $source[$property];
+							$destination[$property] = ($value instanceof Element and $value->empty()) ? NULL : $value;
 
 						} else if(isset($source['id'])) { /* Code moustache à dégager dès que possible */
 							$destination[$property] = NULL;

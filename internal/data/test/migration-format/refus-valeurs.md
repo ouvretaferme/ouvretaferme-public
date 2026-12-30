@@ -100,3 +100,61 @@ CREATE USER IF NOT EXISTS 'exemple'@'localhost' IDENTIFIED BY '{motDePasse}';
 new \PDO('mysql:host=localhost', 'exemple', '{motDePasse}');
 echo "connecté\n";
 ```
+
+## Étape 8 · Une valeur nue dans une requête
+
+- Nature : mysql
+- Valeur identifiant : saisie, lue dans le tableau de bord
+- Serveurs : production
+- Compte : root
+- Moment : après le code
+- Écrit : oui
+- Irréversible : non
+- Retour : aucun.
+
+```sql jouer
+DELETE FROM exemple WHERE id = {identifiant} AND nom = 'a''{identifiant}';
+```
+
+## Étape 9 · Une valeur nue après un commentaire à apostrophe
+
+- Nature : mysql
+- Valeur cle : saisie, lue dans le tableau de bord
+- Serveurs : production
+- Compte : root
+- Moment : après le code
+- Écrit : oui
+- Irréversible : non
+- Retour : aucun.
+
+```sql jouer
+-- l'identifiant saisi
+DELETE FROM exemple WHERE id = {cle} AND nom = 'a';
+```
+
+## Étape 10 · Une valeur nue dans un commentaire que MySQL exécute
+
+- Nature : mysql
+- Valeur ligne : saisie, lue dans le tableau de bord
+- Serveurs : production
+- Compte : root
+- Moment : après le code
+- Écrit : oui
+- Irréversible : non
+- Retour : aucun.
+
+```sql jouer
+/*!50000 DELETE FROM exemple WHERE id = {ligne} */;
+```
+
+## Étape 11 · Une valeur nue dans le sql d'une chaine
+
+- Nature : php
+- Valeur identifiant : saisie, lue dans le tableau de bord
+- Serveurs : production
+- Moment : après le code
+- Écrit : non
+
+```php jouer
+echo \exemple\Exemple::model()->where('id = {identifiant}')->count()."\n";
+```

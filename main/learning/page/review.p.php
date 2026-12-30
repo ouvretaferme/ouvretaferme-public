@@ -5,7 +5,8 @@
  * relit la note, la répartition et le fil.
  *
  * Le panneau de l'auteur ne pèse pas l'état : un avis masqué s'y relit avec son motif, et seul son
- * retrait reste possible (`update()` sans `acceptUpdate`, `doUpdate` avec).
+ * retrait reste possible. `ReviewLib::update()` juge l'état de l'envoi, sous verrou, et dit à l'auteur
+ * que son avis vient d'être masqué.
  *
  * « Voir les autres avis » est public comme la fiche, et rend la suite du fil au même endroit.
  */
@@ -66,7 +67,7 @@ new \learning\ReviewPage(function($data) {
 
 		throw new ReloadAction('learning', 'Review::updated');
 
-	})
+	}, validate: ['canUpdate'])
 	->doDelete(function($data) {
 
 		// Sans origine postée, le panneau se recharge sur l'écran qu'il recouvre. La page entière en poste

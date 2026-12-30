@@ -7,15 +7,12 @@ namespace shop;
  * date, et le refus se pose sur le champ qui l'a causé.
  *
  * Ces refus passent par un `DuplicateException` que `ShopLib::create()` et `ShopLib::start()` rattrapent
- * par `rollBack()`, qui remet la pile du cadriciel à zéro quel que soit l'étage : la transaction de
- * `setUp()` est annulée avec le reste, c'est ce que la classe éprouve (`CLOSED_BY_TEST`). Rien ne s'écrit
- * après ce point, chaque cas ne faisant plus que lire.
+ * par `rollBack()`. Les modes que le décor a retirés avant l'envoi le restent (`openTestTransaction()`,
+ * `framework/core/Module.php`).
  *
  * Lancement : dev/test package=shop file=ShopStartDuplicate
  */
 class ShopStartDuplicateTest extends ShopStartFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	public function testDuplicateFqnWritesNoDate(): void {
 
@@ -59,7 +56,7 @@ class ShopStartDuplicateTest extends ShopStartFixtureTest {
 		$action = $this->runPage($input);
 
 		$this->assertEquals(\FailAction::class, get_class($action), 'un nom déjà pris a été accepté');
-		$this->assertEquals([['shop', 'Point::name.duplicate', [], 'name[place-0]']], $fw->get(), 'le refus se pose sur la série');
+		$this->assertEquals([['shop', 'Point::name.deleted', [], 'name[place-0]']], $fw->get(), 'le refus dit que ce nom est celui d\'un mode supprimé, et se pose sur la série');
 		$this->assertTrue($this->getShopByFqn($fqn)->empty(), 'la boutique a été écrite malgré le refus de son mode');
 
 	}
@@ -86,9 +83,7 @@ class ShopStartDuplicateTest extends ShopStartFixtureTest {
 		$this->assertEquals(\FailAction::class, get_class($action), 'deux séries du même nom ont été acceptées');
 		$this->assertEquals([['shop', 'Point::name.duplicate', [], 'name[place-1]']], $fw->get(), 'le refus se pose sur la seconde série');
 		$this->assertTrue($this->getShopByFqn($fqn)->empty(), 'la boutique a été écrite malgré le refus');
-		// Par le nom et non par `getByStructure()` : `rollBack()` vide toute la pile, et rend donc aussi
-		// leur statut aux modes que `withoutPoints()` a supprimés dans la transaction du test.
-		$this->assertEquals(0, Point::model()->whereStructure($this->eStructure)->whereName($name)->count(), 'le premier point a été écrit malgré le refus du second');
+		$this->assertTrue(PointLib::getByStructure($this->eStructure)->empty(), 'le premier point a été écrit malgré le refus du second');
 
 	}
 

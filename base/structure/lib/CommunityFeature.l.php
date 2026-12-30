@@ -87,6 +87,13 @@ class CommunityFeatureLib {
 			Structure::ACCOUNTING => self::ABSENT,
 		],
 
+		// Un essai se mène entre des fermes qui cultivent : une structure comptable n'en a pas.
+		'hasCommunityTrial' => [
+			Structure::NETWORK => self::OFF,
+			Structure::EDUCATION => self::OFF,
+			Structure::ACCOUNTING => self::ABSENT,
+		],
+
 	];
 
 	/**
@@ -106,7 +113,7 @@ class CommunityFeatureLib {
 	const TYPES = [
 
 		Structure::NETWORK => [
-			'shares' => ['shareProduction', 'shareProductionExport'],
+			'shares' => ['shareProduction'],
 		],
 
 		// ⚠️ La copie se coche, la production non : rejoindre une promotion, c'est accepter d'être

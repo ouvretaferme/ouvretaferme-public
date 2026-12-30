@@ -121,7 +121,7 @@ class CustomerMergeUi {
 			$h .= '<td class="text-end td-min-content">';
 
 				if($reason === NULL) {
-					$h .= '<a href="/selling/customer:mergeCompose?id='.$eCustomerMerged['id'].'&kept='.$eCustomerKept['id'].'" class="btn btn-outline-primary">'.s("Continuer").'</a>';
+					$h .= '<a href="/selling/customer:mergeCompose?id='.$eCustomerMerged['id'].'&kept='.$eCustomerKept['id'].'" class="btn btn-outline-primary">'.s("Choisir cette fiche").'</a>';
 				}
 
 			$h .= '</td>';
@@ -174,9 +174,15 @@ class CustomerMergeUi {
 
 			// Une adresse tient sur quatre lignes : sans cet alignement, la ligne entière prend
 			// la dernière d'entre elles pour repère et le libellé descend à son niveau.
-			$h .= '<table class="tr-even td-vertical-align-top">';
+			// Au téléphone, chaque paramètre est une carte, ses deux valeurs à parts égales sous leurs fiches, nommées une
+			// fois en tête.
+			$h .= '<table class="td-vertical-align-top util-table-stack util-table-stack-equal util-table-stack-equal-head util-list-cards">';
 
 				$h .= '<thead>';
+					$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
+						$h .= '<th>'.$this->getColumnTitle($eCustomerKept, TRUE).'</th>';
+						$h .= '<th>'.$this->getColumnTitle($eCustomerMerged, FALSE).'</th>';
+					$h .= '</tr>';
 					$h .= '<tr>';
 						$h .= '<th></th>';
 						$h .= '<th>'.$this->getColumnTitle($eCustomerKept, TRUE).'</th>';
@@ -271,8 +277,12 @@ class CustomerMergeUi {
 		return
 			$this->getNumber($eCustomer).
 			'  '.
-			($kept ? s("fiche conservée") : s("fiche absorbée"));
+			$this->getColumnName($kept);
 
+	}
+
+	protected function getColumnName(bool $kept): string {
+		return $kept ? s("fiche conservée") : s("fiche absorbée");
 	}
 
 	protected function getNumber(Customer $eCustomer): string {
@@ -300,10 +310,10 @@ class CustomerMergeUi {
 
 		$h = '<tr>';
 
-			$h .= '<td>'.s("Date de création").'</td>';
+			$h .= '<td class="util-list-subject">'.s("Date de création").'</td>';
 
 			foreach([$eCustomerKept, $eCustomerMerged] as $position => $eCustomer) {
-				$h .= '<td'.(($position === 0) ? ' class="t-highlight"' : '').'>'.\util\DateUi::numeric($eCustomer['createdAt'], \util\DateUi::DATE).'</td>';
+				$h .= '<td'.(($position === 0) ? ' class="t-highlight"' : '').' data-label="'.$this->getColumnName($position === 0).'">'.\util\DateUi::numeric($eCustomer['createdAt'], \util\DateUi::DATE).'</td>';
 			}
 
 		$h .= '</tr>';
@@ -316,14 +326,14 @@ class CustomerMergeUi {
 
 		$h = '<tr>';
 
-			$h .= '<td>'.CustomerUi::p($property)->label.'</td>';
+			$h .= '<td class="util-list-subject">'.CustomerUi::p($property)->label.'</td>';
 
 			foreach([$eCustomerKept, $eCustomerMerged] as $position => $eCustomer) {
 
-				$h .= '<td'.(($position === 0) ? ' class="t-highlight"' : '').'>';
-					$h .= '<label>';
+				$h .= '<td'.(($position === 0) ? ' class="t-highlight"' : '').' data-label="'.$this->getColumnName($position === 0).'">';
+					$h .= '<label class="field-checkbox">';
 						$h .= $form->inputRadio('merge['.$property.']', $eCustomer['id'], NULL, ($eCustomer['id'] === $checked) ? $eCustomer['id'] : NULL);
-						$h .= ' '.$this->getValue($eCustomer, $property, $cPaymentMethod, $cCustomerGroup);
+						$h .= '<span class="text-break">'.$this->getValue($eCustomer, $property, $cPaymentMethod, $cCustomerGroup).'</span>';
 					$h .= '</label>';
 				$h .= '</td>';
 
@@ -390,6 +400,10 @@ class CustomerMergeUi {
 
 		if($property === 'discount') {
 			return \util\TextUi::pc($value);
+		}
+
+		if($property === 'email') {
+			return \user\UserUi::getBreakableEmail($value);
 		}
 
 		return encode((string)$value);

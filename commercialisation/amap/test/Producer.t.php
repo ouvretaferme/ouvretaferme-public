@@ -27,11 +27,7 @@ require_once __DIR__.'/../../shop/test/ShareFixture.php';
  * 9. une structure qui livre plusieurs AMAP n'a qu'une entrée de menu, et cette entrée porte le fond
  *    de l'entrée choisie sur tous ses écrans AMAP, parce que toutes transmettent la même clé.
  *
- * Isolation : une transaction par méthode, annulée en tearDown(). ⚠️ Sauf les méthodes où
- * `accept()` échoue : `rollBack()` remet la pile à zéro (`framework/core/Module.php:1910`) et
- * emporterait la transaction du test avec celle de `accept()`, ce qui rendrait les constats vides.
- * Celles-là valident la transaction du test en entrant, travaillent comme la production, et
- * suppriment leurs lignes par identifiant en sortant.
+ * Isolation : une transaction par méthode, annulée en tearDown().
  *
  * Lancement : dev/test package=amap file=Producer
  */
@@ -69,6 +65,8 @@ class ProducerTest extends AmapFixtureTest {
 		$this->forgetSeed();
 
 		parent::setUp();
+
+		self::lockDecor();
 
 	}
 
@@ -428,8 +426,8 @@ class ProducerTest extends AmapFixtureTest {
 		$ui = new \structure\InviteUi();
 
 		// Les deux issues se comparent au rendu de leur méthode, et non à leurs mots.
-		$used = new \ReflectionMethod(\structure\InviteUi::class, 'getUsed')->invoke($ui);
-		$expired = new \ReflectionMethod(\structure\InviteUi::class, 'getExpired')->invoke($ui);
+		$used = new \ReflectionMethod(\structure\InviteUi::class, 'getUsed')->invoke($ui, $eInvite['structure']);
+		$expired = new \ReflectionMethod(\structure\InviteUi::class, 'getExpired')->invoke($ui, $eInvite['structure']);
 
 		$this->assertEquals($used, $ui->checkMember($eInvite), 'l\'invitation épuisée ne dit pas qu\'elle a servi');
 
@@ -505,7 +503,7 @@ class ProducerTest extends AmapFixtureTest {
 		$this->forgetSeed();
 		\user\ConnectionLib::setOnline($eUser);
 
-		$eInvite = $this->createInvite('admin');
+		$eInvite = $this->createInvite('admin', $eUser['email']);
 
 		$fw = new \FailWatch();
 
@@ -569,32 +567,22 @@ class ProducerTest extends AmapFixtureTest {
 			return;
 		}
 
-		$this->leaveTransaction();
+		$eInvite = $this->createInvite();
+		$eUser = $this->getUser($this->userProducer);
 
-		$eInvite = $this->newInvite();
+		$fw = new \FailWatch();
 
-		try {
+		$accepted = \structure\InviteLib::accept($eInvite, $eUser);
 
-			$eInvite = $this->writeInvite($eInvite);
-			$eUser = $this->getUser($this->userProducer);
+		$this->assertFalse($accepted, 'l\'appel de signUp.p.php, sans structure');
+		$this->assertTrue($fw->has('Producer::producer.check'));
+		$this->assertEquals(0, $this->countMembers($eUser), 'aucun membre créé');
+		$this->assertProducers([], 'aucune ligne');
 
-			$fw = new \FailWatch();
+		$eInvite = \structure\InviteLib::getById($eInvite['id']);
 
-			$accepted = \structure\InviteLib::accept($eInvite, $eUser);
-
-			$this->assertFalse($accepted, 'l\'appel de signUp.p.php, sans structure');
-			$this->assertTrue($fw->has('Producer::producer.check'));
-			$this->assertEquals(0, $this->countMembers($eUser), 'aucun membre créé');
-			$this->assertProducers([], 'aucune ligne');
-
-			$eInvite = \structure\InviteLib::getById($eInvite['id']);
-
-			$this->assertEquals(\structure\Invite::PENDING, $eInvite['status'], 'l\'invitation reste en attente');
-			$this->assertEquals(0, $eInvite['used'], 'et n\'a pas servi');
-
-		} finally {
-			$this->clean($eInvite);
-		}
+		$this->assertEquals(\structure\Invite::PENDING, $eInvite['status'], 'l\'invitation reste en attente');
+		$this->assertEquals(0, $eInvite['used'], 'et n\'a pas servi');
 
 	}
 
@@ -604,41 +592,31 @@ class ProducerTest extends AmapFixtureTest {
 			return;
 		}
 
-		$this->leaveTransaction();
+		$eInvite = $this->createInvite();
+		$eUser = $this->getUser($this->userProducer);
 
-		$eInvite = $this->newInvite();
+		\user\ConnectionLib::setOnline($eUser);
 
-		try {
+		// Deux onglets ouverts sur la même invitation, tous deux au nom de la même structure
+		$eInviteFirst = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
+		$eInviteSecond = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
 
-			$eInvite = $this->writeInvite($eInvite);
-			$eUser = $this->getUser($this->userProducer);
+		\structure\InviteLib::prepareShare($eInviteFirst);
+		\structure\InviteLib::prepareShare($eInviteSecond);
 
-			\user\ConnectionLib::setOnline($eUser);
+		$eInviteFirst['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
+		$eInviteSecond['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
 
-			// Deux onglets ouverts sur la même invitation, tous deux au nom de la même structure
-			$eInviteFirst = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
-			$eInviteSecond = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
+		$this->assertTrue(\structure\InviteLib::accept($eInviteFirst, $eUser, $eInviteFirst['eProducer']['producer']), 'le premier envoi passe');
 
-			\structure\InviteLib::prepareShare($eInviteFirst);
-			\structure\InviteLib::prepareShare($eInviteSecond);
+		$fw = new \FailWatch();
 
-			$eInviteFirst['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
-			$eInviteSecond['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
+		$this->assertFalse(\structure\InviteLib::accept($eInviteSecond, $eUser, $eInviteSecond['eProducer']['producer']), 'le second est refusé');
+		$this->assertTrue($fw->has('Producer::producer.duplicate'), json_encode($fw->get()));
 
-			$this->assertTrue(\structure\InviteLib::accept($eInviteFirst, $eUser, $eInviteFirst['eProducer']['producer']), 'le premier envoi passe');
-
-			$fw = new \FailWatch();
-
-			$this->assertFalse(\structure\InviteLib::accept($eInviteSecond, $eUser, $eInviteSecond['eProducer']['producer']), 'le second est refusé');
-			$this->assertTrue($fw->has('Producer::producer.duplicate'), json_encode($fw->get()));
-
-			$this->assertEquals(1, $this->countMembers($eUser), 'un seul membre');
-			$this->assertProducers([$this->structureFirst], 'une seule ligne, celle de la première structure');
-			$this->assertEquals(1, \structure\Invite::model()->whereId($eInvite['id'])->getValue('used'), 'le second passage est annulé');
-
-		} finally {
-			$this->clean($eInvite);
-		}
+		$this->assertEquals(1, $this->countMembers($eUser), 'un seul membre');
+		$this->assertProducers([$this->structureFirst], 'une seule ligne, celle de la première structure');
+		$this->assertEquals(1, \structure\Invite::model()->whereId($eInvite['id'])->getValue('used'), 'le second passage est annulé');
 
 	}
 
@@ -648,41 +626,31 @@ class ProducerTest extends AmapFixtureTest {
 			return;
 		}
 
-		$this->leaveTransaction();
+		$eInvite = $this->createInvite();
+		$eUser = $this->getUser($this->userProducer);
 
-		$eInvite = $this->newInvite();
+		// Membre clos : `validateJoin()` le laisse passer, `MemberLib::getByUser()` le filtrant
+		\structure\MemberLib::create(new \structure\Member([
+			'user' => $eUser,
+			'structure' => $this->getStructure($this->amap),
+			'role' => \structure\RoleLib::getOne($this->getStructure($this->amap), 'producer'),
+			'status' => \structure\Member::IN,
+			'structureStatus' => \structure\Member::CLOSED
+		]));
 
-		try {
+		\user\ConnectionLib::setOnline($eUser);
 
-			$eInvite = $this->writeInvite($eInvite);
-			$eUser = $this->getUser($this->userProducer);
+		$eInvite = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
 
-			// Membre clos : `validateJoin()` le laisse passer, `MemberLib::getByUser()` le filtrant
-			\structure\MemberLib::create(new \structure\Member([
-				'user' => $eUser,
-				'structure' => $this->getStructure($this->amap),
-				'role' => \structure\RoleLib::getOne($this->getStructure($this->amap), 'producer'),
-				'status' => \structure\Member::IN,
-				'structureStatus' => \structure\Member::CLOSED
-			]));
+		\structure\InviteLib::prepareShare($eInvite);
 
-			\user\ConnectionLib::setOnline($eUser);
+		$eInvite['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
 
-			$eInvite = \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
+		$fw = new \FailWatch();
 
-			\structure\InviteLib::prepareShare($eInvite);
-
-			$eInvite['eProducer']->build(ProducerLib::getPropertiesCreate(), ['producer' => $this->structureFirst]);
-
-			$fw = new \FailWatch();
-
-			$this->assertFalse(\structure\InviteLib::accept($eInvite, $eUser, $eInvite['eProducer']['producer']));
-			$this->assertTrue($fw->has('Member::duplicate'));
-			$this->assertProducers([], 'aucune ligne pour un membre qui n\'est pas entré');
-
-		} finally {
-			$this->clean($eInvite);
-		}
+		$this->assertFalse(\structure\InviteLib::accept($eInvite, $eUser, $eInvite['eProducer']['producer']));
+		$this->assertTrue($fw->has('Member::duplicate'));
+		$this->assertProducers([], 'aucune ligne pour un membre qui n\'est pas entré');
 
 	}
 
@@ -873,7 +841,7 @@ class ProducerTest extends AmapFixtureTest {
 		$written = $this->getSheet($ui, $eProducer);
 
 		$this->assertTrue(str_contains($written, 'Pain de campagne au levain.'));
-		$this->assertTrue(str_contains($ui->getSheetHeader($eProducer), ProducerUi::urlUpdate($eProducer)), 'et le geste de modification, dans la roue de la tête');
+		$this->assertEquals(1, substr_count($written, 'href="'.ProducerUi::urlUpdate($eProducer).'"'), 'la fiche ne porte pas une fois le geste de modification');
 
 	}
 
@@ -1906,6 +1874,32 @@ class ProducerTest extends AmapFixtureTest {
 	}
 
 	/**
+	 * Une méthode rejouée après un interblocage lit la boutique telle que la base la rend, et non telle que la
+	 * tentative annulée l'avait laissée : la structure qu'elle en a retirée y serait crue sortie, y garderait sa place,
+	 * et l'AMAP serait pleine à un producteur du plafond.
+	 */
+	public function testTheRollbackForgetsTheSharesOfTheShop(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eShop = \shop\ShopLib::getByAmap($this->getStructure($this->amap));
+
+		// Une structure neuve, que la base n'a dans la boutique ni avant ni après la transaction
+		$this->fillProducers(3);
+
+		$shared = \shop\ShareLib::getByShop($eShop)->count();
+
+		$this->tearDown();
+		$this->setUp();
+
+		$this->assertEquals(\shop\Share::model()->whereShop($eShop)->count(), \shop\ShareLib::getByShop($eShop)->count(), 'la boutique se relit en base');
+		$this->assertTrue(\shop\ShareLib::getByShop($eShop)->count() < $shared, 'et les producteurs de la tentative annulée n\'y sont plus');
+
+	}
+
+	/**
 	 * Retire la structure de la boutique de l'AMAP, dans la transaction du test.
 	 */
 	private function leaveShop(int $structure): void {
@@ -1954,12 +1948,17 @@ class ProducerTest extends AmapFixtureTest {
 	 * sans leur base : vingt structures créées par `StructureLib::create()` demanderaient chacune la sienne, que
 	 * l'entrée dans l'AMAP ne lit pas. Les structures du décor restent dehors, pour que le test les fasse entrer
 	 * lui-même.
+	 *
+	 * Le compte se lit sous le verrou de l'entrée (`ProducerLib::isFull()`) : un producteur qu'un autre test
+	 * valide au même moment dans cette AMAP compte pour elle, et une lecture simple ne le verrait pas.
 	 */
 	private function fillProducers(int $producers): void {
 
 		$eStructureAmap = $this->getStructure($this->amap);
 
-		$missing = $producers - Producer::model()->whereAmap($eStructureAmap)->whereStatus(Producer::ACTIVE)->count();
+		$count = fn(): int => Producer::model()->select('id')->whereAmap($eStructureAmap)->whereStatus(Producer::ACTIVE)->option('for-update')->getCollection()->count();
+
+		$missing = $producers - $count();
 
 		for($position = 1; $position <= $missing; $position++) {
 
@@ -1987,7 +1986,7 @@ class ProducerTest extends AmapFixtureTest {
 			]), $this->getUser($this->userProducer));
 		}
 
-		$this->assertEquals($producers, Producer::model()->whereAmap($eStructureAmap)->whereStatus(Producer::ACTIVE)->count(), 'l\'AMAP compte '.$producers.' producteurs actifs');
+		$this->assertEquals($producers, $count(), 'l\'AMAP compte '.$producers.' producteurs actifs');
 
 	}
 
@@ -2104,21 +2103,21 @@ class ProducerTest extends AmapFixtureTest {
 		return array_values($c->getIds());
 	}
 
-	private function createInvite(string $fqn = 'producer'): \structure\Invite {
-		return $this->writeInvite($this->newInvite($fqn));
-	}
-
-	private function newInvite(string $fqn = 'producer'): \structure\Invite {
+	private function createInvite(string $fqn = 'producer', ?string $email = NULL): \structure\Invite {
 
 		$eStructureAmap = $this->getStructure($this->amap);
 
-		return new \structure\Invite([
+		$eInvite = new \structure\Invite([
 			'structure' => $eStructureAmap,
 			'type' => \structure\Invite::MEMBER,
 			'memberRole' => \structure\RoleLib::getOne($eStructureAmap, $fqn),
-			'email' => NULL,
+			'email' => $email,
 			'notifyEmail' => FALSE
 		]);
+
+		\structure\InviteLib::create($eInvite);
+
+		return \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
 
 	}
 
@@ -2141,19 +2140,6 @@ class ProducerTest extends AmapFixtureTest {
 		]);
 
 		return $eInvite;
-
-	}
-
-	/**
-	 * Hors transaction, l'invitation est écrite pour de bon dès `InviteLib::create()` : l'appelant
-	 * garde l'élément qu'il a passé, qui reçoit son id à l'insertion, pour que `clean()` la retrouve
-	 * même si la relecture lève.
-	 */
-	private function writeInvite(\structure\Invite $eInvite): \structure\Invite {
-
-		\structure\InviteLib::create($eInvite);
-
-		return \structure\InviteLib::getById($eInvite['id'], \structure\Invite::getSelection());
 
 	}
 
@@ -2190,36 +2176,6 @@ class ProducerTest extends AmapFixtureTest {
 			->whereUser($eUser)
 			->whereStructure($this->amap)
 			->count();
-
-	}
-
-	private function clean(\structure\Invite $eInvite): void {
-
-		// L'invitation d'abord, et seulement si elle a été écrite : c'est la ligne qu'un échec plus bas
-		// laisserait dans l'AMAP du décor, où `StartTest` et `ProducerInviteFinishedTest` la comptent.
-		if($eInvite->exists()) {
-
-			\structure\Invite::model()
-				->whereId($eInvite['id'])
-				->delete();
-
-		}
-
-		Producer::model()
-			->whereAmap($this->amap)
-			->whereProducer('IN', [$this->structureFirst, $this->structureSecond])
-			->delete();
-
-		\structure\Member::model()
-			->whereUser('IN', [$this->userProducer, $this->userEmployee])
-			->whereStructure($this->amap)
-			->delete();
-
-		// Ces méthodes-là valident leur transaction : le drapeau que `ProducerLib::create()` a allumé
-		// survivrait à la suppression de la ligne, qui ne passe pas par `archive()`.
-		foreach([$this->structureFirst, $this->structureSecond] as $structure) {
-			\structure\FeatureLib::updateFeature($this->getStructure($structure), 'hasAmap', FALSE);
-		}
 
 	}
 

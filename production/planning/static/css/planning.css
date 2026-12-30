@@ -319,6 +319,11 @@
 	white-space: nowrap;
 }
 
+/* Les deux lignes sous le nom de l'espèce sont un span, comme le corps de la cellule : elles se rangent en bloc. */
+#planning-board .planning-harvest-plant-lines {
+	display: block;
+}
+
 /* Le libellé du stock ne sert que sous le nom de l'espèce, loin de la tête de sa colonne (`HarvestWeekUi::getStockLabel()`),
    comme les lignes des ventes et du stock sous le nom à l'écran par espèce : au-dessus de 768, seuls le libellé et la
    ligne du stock se montrent, et seulement dans un tableau trop étroit pour cette colonne (plus haut). */
@@ -382,6 +387,30 @@
 
 #planning-board .planning-harvest-crop > div {
 	min-width: 0;
+}
+
+/* Le corps de la cellule du nom, à l'écran par espèce, est un span : la cellule est une tête de pli, un button, qui ne
+   contient que du contenu phrasé. Il se range en bloc. */
+#planning-board .planning-harvest-crop > .planning-harvest-crop-body {
+	display: block;
+	min-width: 0;
+}
+
+/* Le button de la tête remet à zéro le retrait que la rangée donne à ses cellules : la cellule du nom le reprend, au
+   haut, au bas et à droite (le retrait à gauche vient des règles de la colonne). La règle reste ici : cet écran est
+   le seul à poser un bouton de pli dans une rangée de table, et une règle du socle ne s'écrit pas pour un écran seul. */
+#planning-board .planning-harvest-plant > .planning-harvest-crop {
+	padding-block: var(--space-xs);
+	padding-right: var(--space-xs);
+}
+
+/* Sous 768 px la grille rogne ce qui dépasse à gauche : l'anneau de la tête se trace en dedans de la cellule. */
+@media not all and (min-width: 768px) {
+
+	#planning-board .planning-harvest-plant > button.planning-harvest-crop {
+		--focus-offset: -3px;
+	}
+
 }
 
 /* Le nom d'une série, sa pastille de départ et son année, puis son assolement à la suite, sur la même ligne
@@ -604,8 +633,8 @@
 
 }
 
-/* Sous 450 px, le tableau va au bord de l'écran, comme la bande de util-start (component.css) : la marge du
-   container rendue aux colonnes, ses coins n'ont plus de bord à arrondir. Les cellules gardent leur retrait. */
+/* Sous 450 px, le tableau va au bord de l'écran : la marge du container rendue aux colonnes, ses coins n'ont
+   plus de bord à arrondir. Les cellules gardent leur retrait. */
 @media not all and (min-width: 450px) {
 
 	#planning-board .planning-harvest-overflow {
@@ -883,43 +912,6 @@
 /* Les chiffres s'alignent à droite, les unités du choix à gauche (retour 284). */
 .planning-harvest-entry-quantity input.form-control {
 	text-align: right;
-}
-
-/* La colonne des libellés est une piste `1fr` (form.css), qui ne descend pas sous la largeur minimale de
-   son contenu : sans `min-width: 0`, un nom long élargirait la colonne au lieu de passer à la ligne. */
-.form-control-label:has(> .planning-harvest-time-label) {
-	min-width: 0;
-}
-
-/* Le nom de la personne s'écrit en entier (R-Retours-0410-soir, O : « affiche le nom du user dans la
-   totalité »). Le retour à la ligne se décide sur la largeur du contenu de chaque morceau : la personne,
-   rond et nom, passe sous le titre dès qu'elle ne tient pas à sa droite, et c'est seulement seule sur sa
-   ligne, plus large que le panneau, qu'elle rétrécit (`min-width: 0`) et que son nom se replie. */
-.planning-harvest-time-label {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--space-xs);
-	max-width: 100%;
-}
-
-.planning-harvest-time-label .planning-week-time-who {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-xs);
-	min-width: 0;
-	max-width: 100%;
-	line-height: 1.2;
-	font-weight: normal;
-}
-
-/* Replié, le nom se coupe en lignes égales : au remplissage glouton, « Alexandre Barrier-Guillot » se
-   coupait au trait d'union (« Barrier- » / « Guillot »), dernière coupe permise qui tienne sur la première ligne.
-   Un mot sans coupe permise plus large que le panneau, une adresse e-mail posée comme nom, se coupe où il
-   faut plutôt que de sortir du panneau. */
-.planning-harvest-time-label .planning-week-time-who-name {
-	text-wrap: balance;
-	overflow-wrap: anywhere;
 }
 
 /* Le temps de la saisie détaillée porte sous son titre les personnes et leurs durées. Le menu du jour se lit comme un
@@ -1485,10 +1477,10 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 	overflow-wrap: normal;
 }
 
-/* Dans un cadre étroit, « Non défini » prend sa ligne au-dessus des jours, à la largeur de son mot, et les
+/* Dans un cadre étroit, « Sans jour » prend sa ligne au-dessus des jours, à la largeur de son mot, et les
    sept jours restent alignés dessous. Les colonnes ne dépassent pas une pastille mais rétrécissent avec le
    cadre, qui ne déborde donc jamais de sa case. Le pense-bête de l'accueil prend les mêmes jours dans sa
-   feuille, plus étroite, sauf « Non défini » en tête de colonne : sa feuille n'est pas le conteneur
+   feuille, plus étroite, sauf « Sans jour » en tête de colonne : sa feuille n'est pas le conteneur
    planning-reminder-edit. */
 :is(#planning-week, #planning-day, #dashboard-reminders) .planning-reminder-days {
 	--calendar-size: 2rem;
@@ -1498,7 +1490,7 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 	gap: var(--space-xxs);
 }
 
-/* « Non défini » a sa ligne au-dessus des sept jours, son libellé n'a donc à se plier ni en lettres par
+/* « Sans jour » a sa ligne au-dessus des sept jours, son libellé n'a donc à se plier ni en lettres par
    l'`overflow-wrap: anywhere` de la ligne du rappel, ni en deux mots par le `min-content` que util-calendar
    donne à une pastille posée parmi les jours. */
 :is(#planning-week, #planning-day, #dashboard-reminders) .planning-reminder-days > .util-day:has(> .util-calendar-none) {
@@ -1507,7 +1499,7 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 	overflow-wrap: normal;
 }
 
-/* Quand le cadre porte « Non défini » et les sept jours côte à côte, il reprend sa colonne en tête, comme dans
+/* Quand le cadre porte « Sans jour » et les sept jours côte à côte, il reprend sa colonne en tête, comme dans
    « Nouveau rappel ». Le seuil est en rem, comme les pastilles, qui suivent la racine du site : le mot, sept
    colonnes de 2rem et leurs écarts font environ 22rem. Sous 576 px, où les colonnes passent à 2,5rem, il en
    faudrait 23,75 : juste au-dessus du seuil, les pastilles rétrécissent un peu au lieu de déborder, la colonne
@@ -1534,7 +1526,7 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 }
 
 /* La pastille d'un jour suit sa colonne quand le cadre rétrécit, comme util-days le fait de lui-même sous
-   576 px : sa largeur fixe la ferait déborder sur la voisine. « Non défini » garde la largeur de son mot. */
+   576 px : sa largeur fixe la ferait déborder sur la voisine. « Sans jour » garde la largeur de son mot. */
 :is(#planning-week, #planning-day, #dashboard-reminders) .planning-reminder-days .util-calendar:not(.util-calendar-none) {
 	width: 100%;
 	max-width: var(--calendar-size);
@@ -1552,7 +1544,7 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 		width: auto;
 	}
 
-	/* « Non défini » prend sa colonne en tête, à la largeur de son mot, comme dans « Nouvelle intervention ». */
+	/* « Sans jour » prend sa colonne en tête, à la largeur de son mot, comme dans « Nouvelle intervention ». */
 	#panel-planning-reminder-create .planning-reminder-days {
 		grid-template-columns: auto repeat(7, minmax(0, 1fr));
 	}
@@ -1582,7 +1574,7 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 }
 
 /* Sous le champ d'un rappel, ses jours puis « Effacer », comme sur la Semaine (`#planning-week
-   .planning-reminder-edit`) : « Non défini » sur sa ligne, à la largeur de son mot, et les sept jours
+   .planning-reminder-edit`) : « Sans jour » sur sa ligne, à la largeur de son mot, et les sept jours
    alignés dessous. Les pistes rétrécissent avec la feuille, qui est plus étroite dans une bande à trois
    blocs que sur la Semaine. */
 #dashboard-reminders .planning-reminder-edit {
@@ -1770,10 +1762,19 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 	font-size: 1rem;
 }
 
+/* Sous 992 px, le nom passe à la ligne comme dans le Jour et la Semaine : sa fin distingue parfois seule deux séries */
 #planning-year .planning-task-name {
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
+	overflow-wrap: break-word;
+}
+
+@media (min-width: 992px) {
+
+	#planning-year .planning-task-name {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
 }
 
 /* Sur la fiche de temps, le nom d'une ligne qu'on peut ouvrir est un lien, qui porte alors la quantité. */
@@ -1805,6 +1806,16 @@ body[data-touch="yes"] #planning-board :is(.planning-harvest-button, .planning-h
 
 :is(#planning-week, #planning-day, #planning-year) :is(.planning-task-more, .planning-task-note) {
 	font-size: 0.9rem;
+}
+
+/* Déjà au plancher de taille : « 15 restent », derrière un matériel retiré, la garde */
+:is(#planning-week, #planning-day, #planning-year) :is(.planning-task-more, .planning-task-tools) {
+	--annotation-font-size: 100%;
+}
+
+/* Le matériel se détache du cachet qui le précède, et part du bord quand il passe à la ligne */
+:is(#planning-week, #planning-day, #planning-year) .planning-task-more .flow-method-name:has(+ .flow-tool-name) {
+	margin-right: var(--space-xxs);
 }
 
 /* Le cadre d'un semis ou d'une plantation (FN) : ce que le produit lit dans la série et le matériel, séparé par
@@ -2653,7 +2664,7 @@ a.planning-time-round {
 		align-items: stretch;
 	}
 
-	/* Le double du pas entre deux jours sépare « Non défini » du premier jour, au lieu de le ranger comme un
+	/* Le double du pas entre deux jours sépare « Sans jour » du premier jour, au lieu de le ranger comme un
 	   jour de plus (R-Retours-1210 V43). Il défile avec les jours (R-Retours-1210 V60), et sa marge se prend
 	   sur sa largeur : avec elle, il occupe la place d'un jour, donc le cadre ne coupe aucun jour ni tout à
 	   gauche ni calé sur un jour. */
@@ -4026,10 +4037,8 @@ a.planning-time-round {
 	color: var(--muted);
 }
 
-/* Le compteur du socle est à 0,8 rem (`component.css`), sous le plancher de 0,9 rem. */
 #planning-time .planning-time-comment .util-counter {
 	flex: none;
-	font-size: 0.9rem;
 }
 
 /* La marque a sa cellule après le temps (R-Retours-0810, 200). */
@@ -5160,13 +5169,9 @@ input[data-planning-task-query] + .autocomplete-dropdown li.autocomplete-head {
    plafond, et passe à la ligne avec les gestes sous le plancher du socle au bureau. Le plancher se pose sur
    l'enveloppe : un champ rempli se mesure comme un conteneur, sans largeur propre, et le groupe le croirait tenir
    à côté de la période jusqu'à déborder. Avec des jetons, il compte aussi la place d'un jeton, sans quoi le champ
-   passe sur deux lignes à côté de gestes d'une seule. */
-#planning-board :is(#planning-week, #planning-day, #planning-year) .util-gestures-bar {
-	--gestures-bar-search-max-width: none;
-}
-
+   passe sur deux lignes à côté de gestes d'une seule. Le plafond de la recherche est levé par util-gestures-bar-wide,
+   que ces trois écrans posent sur leur barre (`$wide` de `getGesturesBar()`). */
 :is(#planning-week, #planning-day, #planning-year) .planning-search {
-	--util-omnibox-max-width: none;
 	flex: 1 1 0;
 }
 
@@ -5794,6 +5799,15 @@ input[data-planning-task-query] + .autocomplete-dropdown li.autocomplete-head {
 	overflow-wrap: anywhere;
 }
 
+/* Au téléphone, la colonne ne tient que le nombre et le nom d'un matériel : sa vignette y prendrait une ligne à elle. */
+@media not all and (min-width: 768px) {
+
+	:is(#planning-grid, #planning-grid-late) .flow-tool-name > .media-rectangle-view {
+		display: none;
+	}
+
+}
+
 /* Le nom s'écrit en noir comme sur la carte (ED, point 1) ; le survol le souligne, comme tout lien. */
 :is(#planning-grid, #planning-grid-late) .planning-grid-label > a {
 	color: var(--text);
@@ -6151,8 +6165,13 @@ input[data-planning-task-query] + .autocomplete-dropdown li.autocomplete-head {
 	white-space: nowrap;
 }
 
+/* Au téléphone, une touche fait une soixantaine de pixels et « +15 min » ne loge pas dans les marges du socle : le texte
+   les mangeait et débordait à droite, collé aux bords. Sans marge latérale, il se centre sur toute la touche, en un
+   corps un peu plus petit qui laisse un jour de chaque côté (retour du 19/12) */
 #planning-harvest-keypad .planning-harvest-keypad-steps > .planning-harvest-keypad-step {
 	width: calc(20% + 0.8px);
+	padding-inline: 0;
+	font-size: 0.875em;
 }
 
 /* Une case du temps lue en heures (`HarvestKeypadUi::getTimeField()`, `data-typed`) ne dit plus « min » : « 2 h 00 », jamais

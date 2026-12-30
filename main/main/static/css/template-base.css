@@ -9,12 +9,13 @@ body[data-template~="base"] {
 	--secondary: var(--primary-on-light, var(--primary));
 }
 
-/* Connecté, cette encre est --primary, un gris neutre : une valeur retenue teintée y prendrait le gris
-   d'un bouton inactif, elle garde donc le blanc, son cerne et son ombre (`component.css`). L'espace d'un
-   point de vente local pose sa marque verte dans --primary-on-light (`local.css`) et garde la teinte. Une
-   portée qui redonne une couleur à --secondary doit remettre aussi --chosen-share à --chosen-tint, comme
-   le font les univers de /design (`design.css`). */
-body[data-template~="base"][data-nav]:not([data-template~="local"]) {
+/* Connecté, cette encre est --primary, un gris neutre : une valeur retenue teintée y prendrait le gris d'un bouton inactif,
+   elle garde donc le blanc, son cerne et son ombre (`component.css`), sauf le jeton is-link choisi, qui lit --chosen-tint en
+   direct. L'espace d'un point de vente local, qui pose sa marque verte dans --primary-on-light (`local.css`), et
+   l'administration, qui a sa propre encre (`admin.css`), gardent la teinte.
+   Une portée qui redonne une couleur à --secondary doit remettre aussi --chosen-share à --chosen-tint, comme le font les
+   univers de /design (`design.css`). */
+body[data-template~="base"][data-nav]:not([data-template~="local"], [data-template~="admin"]) {
 	--chosen-share: 0%;
 }
 
@@ -91,7 +92,11 @@ body[data-template~="base"] h1 {
 
 }
 
+/* L'écart entre l'avatar et le chevron est celui du gap, le même que pour le compte au pied de la colonne d'une structure. */
 .root-nav-actions a.nav-user {
+	display: flex;
+	align-items: center;
+	column-gap: var(--space-xs);
 	color: var(--text);
 	text-decoration: none;
 }

@@ -126,6 +126,25 @@ class JournalCodeApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Un journal du plan ne se supprime pas, et le refus dit la règle déclarée par la route. */
+	public function testDeleteRefusesPlanJournal(): void {
+
+		$eJournalCode = JournalCode::model()
+			->select('id')
+			->whereIsCustom(FALSE)
+			->get();
+
+		$this->assertTrue($eJournalCode->notEmpty(), 'le décor porte un journal du plan');
+
+		$response = $this->callApi('DELETE', 'journalCode/{id}', get: ['id' => $eJournalCode['id']]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE journalCode/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
+		$this->assertTrue(JournalCode::model()->whereId($eJournalCode['id'])->exists(), 'le journal reste');
+
+	}
+
 	public function testNotFound(): void {
 
 		$response = $this->callApi('GET', 'journalCode/{id}', get: ['id' => 999999999]);

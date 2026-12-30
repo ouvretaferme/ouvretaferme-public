@@ -653,6 +653,13 @@ class SeriesGardenCanvas {
 
 	}
 
+	// Le défileur vertical de la toile. Dans un panneau, la page qu'il recouvre est figée par overflow: hidden
+	// (body.panel-open, lime.css), ce qui n'arrête pas un défilement par script : défiler window ferait bouger la page
+	// derrière le panneau, et non le panneau.
+	static page() {
+		return this.content.closest('.panel') ?? document.scrollingElement;
+	}
+
 	/**
 	 * Le point de la toile sous (clientX, clientY) y reste après le zoom, par le défilement de côté de la toile et celui
 	 * de la page.
@@ -669,14 +676,15 @@ class SeriesGardenCanvas {
 		const x = (clientX - box.left) / before;
 		const y = (clientY - box.top) / before;
 		// Lue avant le zoom : une page qui raccourcit ramène d'abord son défilement à son nouveau maximum
-		const top = window.scrollY;
+		const page = this.page();
+		const top = page.scrollTop;
 
 		this.setZoom(zoom);
 
 		const after = this.scale();
 
 		canvas.scrollLeft += x * (after - before);
-		window.scrollTo({top: top + y * (after - before), behavior: 'instant'});
+		page.scrollTo({top: top + y * (after - before), behavior: 'instant'});
 
 	}
 
@@ -731,7 +739,7 @@ class SeriesGardenCanvas {
 		const fingers = this.fingers(e.touches);
 
 		this.content.parentElement.scrollLeft -= fingers.x - pinch.x;
-		window.scrollBy({top: pinch.y - fingers.y, behavior: 'instant'});
+		this.page().scrollBy({top: pinch.y - fingers.y, behavior: 'instant'});
 
 		pinch.x = fingers.x;
 		pinch.y = fingers.y;
@@ -987,7 +995,7 @@ class SeriesGardenCanvas {
 			startX: e.clientX,
 			startY: e.clientY,
 			left: this.content.parentElement.scrollLeft,
-			top: window.scrollY,
+			top: this.page().scrollTop,
 			moved: false
 		};
 
@@ -1044,7 +1052,7 @@ class SeriesGardenCanvas {
 		}
 
 		canvas.scrollLeft = pan.left - dx;
-		window.scrollTo({top: pan.top - dy, behavior: 'instant'});
+		this.page().scrollTo({top: pan.top - dy, behavior: 'instant'});
 
 	}
 

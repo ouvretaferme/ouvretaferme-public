@@ -100,13 +100,13 @@ class PaymentRestoreTest extends PassFixtureTest {
 		$ePass = $this->subscribe($eOffer, ($eOffer->isCount() ? ['startAt' => NULL] : []) + ['payments' => 3] + $this->getPaid(\Clock::date()));
 		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 
-		\payment\PaymentTransactionLib::addCollection($eSale, new \Collection([new \payment\Payment([
+		self::runDepositsWithoutPdf($this->eStructure, fn() => \payment\PaymentTransactionLib::addCollection($eSale, new \Collection([new \payment\Payment([
 			'structure' => $this->eStructure,
 			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new \selling\Customer())->first(),
 			'amountIncludingVat' => 12.0,
 			'status' => \payment\Payment::PAID,
 			'paidAt' => \Clock::date(),
-		])]));
+		])])));
 
 		$cPayment = PaymentLib::getByPass($ePass);
 		$dueAts = $cPayment->getColumn('dueAt');

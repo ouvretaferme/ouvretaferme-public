@@ -479,6 +479,94 @@
                                     }
                                 }
                             ]
+                        },
+                        {
+                            "name": "Temps de travail par jour",
+                            "item": [
+                                {
+                                    "name": "Lister les temps de travail",
+                                    "request": {
+                                        "method": "GET",
+                                        "header": [],
+                                        "description": "Scope requis : `general.hr:read` ou `general:read`.",
+                                        "url": {
+                                            "raw": "{{baseUrl}}/workingTimeList?start=1&limit=20",
+                                            "host": [
+                                                "{{baseUrl}}"
+                                            ],
+                                            "path": [
+                                                "workingTimeList"
+                                            ],
+                                            "query": [
+                                                {
+                                                    "key": "start",
+                                                    "value": "1"
+                                                },
+                                                {
+                                                    "key": "limit",
+                                                    "value": "20"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                },
+                                {
+                                    "name": "Consulter un temps de travail",
+                                    "request": {
+                                        "method": "GET",
+                                        "header": [],
+                                        "description": "Scope requis : `general.hr:read` ou `general:read`.",
+                                        "url": {
+                                            "raw": "{{baseUrl}}/workingTime/:id",
+                                            "host": [
+                                                "{{baseUrl}}"
+                                            ],
+                                            "path": [
+                                                "workingTime",
+                                                ":id"
+                                            ],
+                                            "variable": [
+                                                {
+                                                    "key": "id",
+                                                    "value": "",
+                                                    "description": "Identifiant de l'élément"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                },
+                                {
+                                    "name": "Créer un temps de travail",
+                                    "request": {
+                                        "method": "POST",
+                                        "header": [
+                                            {
+                                                "key": "Content-Type",
+                                                "value": "application/json"
+                                            }
+                                        ],
+                                        "description": "Scope requis : `general.hr:write` ou `general:write`.",
+                                        "url": {
+                                            "raw": "{{baseUrl}}/workingTime",
+                                            "host": [
+                                                "{{baseUrl}}"
+                                            ],
+                                            "path": [
+                                                "workingTime"
+                                            ]
+                                        },
+                                        "body": {
+                                            "mode": "raw",
+                                            "raw": "{\n    \"user\": 1,\n    \"date\": \"2026-04-15\",\n    \"time\": 1.5,\n    \"start\": null,\n    \"end\": null,\n    \"pause\": null\n}",
+                                            "options": {
+                                                "raw": {
+                                                    "language": "json"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     ]
                 },
@@ -959,7 +1047,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"area\": 1.5,\n    \"areaGreenhouse\": 1,\n    \"mechanisation\": \"manual\",\n    \"organic\": \"no\",\n    \"startedAt\": 1,\n    \"description\": \"exemple\"\n}",
+                                            "raw": "{\n    \"area\": 1.5,\n    \"areaGreenhouse\": 200,\n    \"mechanisation\": \"manual\",\n    \"organic\": \"no\",\n    \"startedAt\": 2020,\n    \"description\": \"exemple\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -990,7 +1078,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"fqn\": \"exemple\",\n    \"area\": 1.5,\n    \"areaGreenhouse\": 1,\n    \"mechanisation\": \"manual\",\n    \"organic\": \"no\",\n    \"startedAt\": 1,\n    \"description\": \"exemple\"\n}",
+                                            "raw": "{\n    \"fqn\": \"maraichage\",\n    \"area\": 1.5,\n    \"areaGreenhouse\": 200,\n    \"mechanisation\": \"manual\",\n    \"organic\": \"no\",\n    \"startedAt\": 2020,\n    \"description\": \"exemple\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -1161,7 +1249,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"email\": \"contact@example.org\",\n    \"memberRole\": 1,\n    \"limit\": 1,\n    \"expiresAt\": \"2026-04-15\"\n}",
+                                            "raw": "{\n    \"email\": null,\n    \"memberRole\": 1,\n    \"limit\": null,\n    \"expiresAt\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -1981,7 +2069,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"favorite\": false,\n    \"color\": \"#373737\",\n    \"pace\": \"by-harvest\",\n    \"soil\": false,\n    \"categories\": []\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"favorite\": false,\n    \"color\": \"#373737\",\n    \"pace\": null,\n    \"soil\": false,\n    \"categories\": [\n        1\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -2012,7 +2100,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"color\": \"#373737\",\n    \"categories\": []\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"color\": \"#373737\",\n    \"categories\": [\n        1\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -2437,7 +2525,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"action\": 1,\n    \"stock\": 1,\n    \"routineName\": \"exemple\",\n    \"routineValue\": null,\n    \"comment\": \"exemple\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"action\": 1,\n    \"stock\": 1,\n    \"routineName\": null,\n    \"routineValue\": null,\n    \"comment\": \"exemple\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -2468,7 +2556,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"action\": 1,\n    \"stock\": 1,\n    \"routineName\": \"exemple\",\n    \"routineValue\": null,\n    \"comment\": \"exemple\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"action\": 1,\n    \"stock\": 1,\n    \"routineName\": null,\n    \"routineValue\": null,\n    \"comment\": \"exemple\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -3147,7 +3235,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"date\": \"2026-04-15\",\n    \"cost\": 1.5,\n    \"comment\": \"exemple\"\n}",
+                                            "raw": "{\n    \"name\": \"Pneus\",\n    \"date\": \"2026-04-15\",\n    \"cost\": 1.5,\n    \"comment\": \"exemple\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -3178,7 +3266,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"equipment\": 1,\n    \"maintenance\": 1,\n    \"name\": \"exemple\",\n    \"date\": \"2026-04-15\",\n    \"value\": 1,\n    \"cost\": 1.5,\n    \"comment\": \"exemple\",\n    \"confirmed\": false\n}",
+                                            "raw": "{\n    \"equipment\": 1,\n    \"maintenance\": null,\n    \"name\": \"Pneus\",\n    \"date\": \"2026-04-15\",\n    \"value\": 1,\n    \"cost\": 1.5,\n    \"comment\": \"exemple\",\n    \"confirmed\": false\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -3426,7 +3514,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"meter\": \"hours\",\n    \"registration\": \"exemple\",\n    \"status\": \"active\"\n}",
+                                            "raw": "{\n    \"meter\": \"hours\",\n    \"registration\": \"AB-123-CD\",\n    \"status\": \"active\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -3457,7 +3545,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"tool\": 1,\n    \"meter\": \"hours\",\n    \"registration\": \"exemple\"\n}",
+                                            "raw": "{\n    \"tool\": 1,\n    \"meter\": \"hours\",\n    \"registration\": \"AB-123-CD\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -4960,7 +5048,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"supplierSeed\": 1,\n    \"supplierPlant\": 1,\n    \"weightSeed1000\": 1.5,\n    \"numberPlantKilogram\": 1,\n    \"stock\": 1,\n    \"unit\": null\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"supplierSeed\": 1,\n    \"supplierPlant\": 1,\n    \"weightSeed1000\": 1.5,\n    \"numberPlantKilogram\": 1,\n    \"stock\": 12000,\n    \"unit\": \"seed\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5185,7 +5273,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 1,\n    \"rowSpacing\": 1.5,\n    \"plantSpacing\": 1.5,\n    \"density\": 1.5,\n    \"mainUnit\": \"kg\",\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"yieldExpected\": 1.5,\n    \"varieties\": [],\n    \"actions\": {},\n    \"sequence\": 1\n}",
+                                            "raw": "{\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 3,\n    \"rowSpacing\": null,\n    \"plantSpacing\": 30,\n    \"density\": null,\n    \"mainUnit\": \"kg\",\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"yieldExpected\": 1.5,\n    \"varieties\": [],\n    \"actions\": {}\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5216,7 +5304,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 1,\n    \"rowSpacing\": 1.5,\n    \"plantSpacing\": 1.5,\n    \"density\": 1.5,\n    \"mainUnit\": \"kg\",\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"yieldExpected\": 1.5,\n    \"varieties\": [],\n    \"actions\": {},\n    \"sequence\": 1\n}",
+                                            "raw": "{\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 3,\n    \"rowSpacing\": null,\n    \"plantSpacing\": 30,\n    \"density\": null,\n    \"mainUnit\": \"kg\",\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"yieldExpected\": 1.5,\n    \"varieties\": [],\n    \"actions\": {},\n    \"sequence\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5337,7 +5425,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"crop\": 1,\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"fertilizer\": null,\n    \"weekOnly\": 1,\n    \"weekStart\": 1,\n    \"weekStop\": 1,\n    \"yearOnly\": 1,\n    \"yearStart\": 1,\n    \"yearStop\": 1,\n    \"seasonOnly\": 1,\n    \"seasonStart\": 1,\n    \"seasonStop\": 1,\n    \"frequency\": \"w1\",\n    \"sequence\": 1\n}",
+                                            "raw": "{\n    \"crop\": 1,\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"fertilizer\": null,\n    \"weekOnly\": 1,\n    \"weekStart\": null,\n    \"weekStop\": null,\n    \"yearOnly\": 0,\n    \"yearStart\": null,\n    \"yearStop\": null,\n    \"seasonOnly\": null,\n    \"seasonStart\": null,\n    \"seasonStop\": null,\n    \"frequency\": null,\n    \"sequence\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5368,7 +5456,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"crop\": 1,\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"fertilizer\": null,\n    \"weekOnly\": 1,\n    \"weekStart\": 1,\n    \"weekStop\": 1,\n    \"yearOnly\": 1,\n    \"yearStart\": 1,\n    \"yearStop\": 1,\n    \"seasonOnly\": 1,\n    \"seasonStart\": 1,\n    \"seasonStop\": 1,\n    \"frequency\": \"w1\",\n    \"sequence\": 1\n}",
+                                            "raw": "{\n    \"crop\": 1,\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"fertilizer\": null,\n    \"weekOnly\": 1,\n    \"weekStart\": null,\n    \"weekStop\": null,\n    \"yearOnly\": 0,\n    \"yearStart\": null,\n    \"yearStop\": null,\n    \"seasonOnly\": null,\n    \"seasonStart\": null,\n    \"seasonStop\": null,\n    \"frequency\": null,\n    \"sequence\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5561,7 +5649,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"description\": \"<p>Semis sous abri en mars, plantation en avril</p>\",\n    \"perennialLifetime\": 1,\n    \"use\": \"bed\",\n    \"bedWidth\": 1,\n    \"alleyWidth\": 1,\n    \"mode\": \"greenhouse\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"description\": \"<p>Semis sous abri en mars, plantation en avril</p>\",\n    \"perennialLifetime\": null,\n    \"use\": \"bed\",\n    \"bedWidth\": 80,\n    \"alleyWidth\": 40,\n    \"mode\": \"greenhouse\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5592,7 +5680,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"description\": \"<p>Semis sous abri en mars, plantation en avril</p>\",\n    \"cycle\": \"annual\",\n    \"perennialLifetime\": 1,\n    \"use\": \"bed\",\n    \"bedWidth\": 1,\n    \"alleyWidth\": 1,\n    \"plantsList\": [\n        1\n    ]\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"description\": \"<p>Semis sous abri en mars, plantation en avril</p>\",\n    \"cycle\": \"annual\",\n    \"perennialLifetime\": null,\n    \"use\": \"bed\",\n    \"bedWidth\": 80,\n    \"alleyWidth\": 40,\n    \"plantsList\": [\n        1\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5931,7 +6019,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"cultivation\": null,\n    \"variety\": null,\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"timeExpected\": 1.5,\n    \"harvestSize\": 1,\n    \"fertilizer\": null,\n    \"treatment\": null,\n    \"treatmentStart\": \"09:30:00\",\n    \"treatmentStop\": \"09:30:00\",\n    \"treatmentReentry\": 1,\n    \"treatmentBbch\": 1,\n    \"planned\": null,\n    \"done\": null\n}",
+                                            "raw": "{\n    \"cultivation\": null,\n    \"variety\": null,\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"timeExpected\": 1.5,\n    \"harvestSize\": null,\n    \"fertilizer\": null,\n    \"treatment\": null,\n    \"treatmentStart\": null,\n    \"treatmentStop\": null,\n    \"treatmentReentry\": null,\n    \"treatmentBbch\": null,\n    \"planned\": null,\n    \"done\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -5962,7 +6050,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"timeExpected\": 1.5,\n    \"harvestUnit\": \"kg\",\n    \"harvestSize\": 1,\n    \"fertilizer\": null,\n    \"treatment\": null,\n    \"treatmentStart\": \"09:30:00\",\n    \"treatmentStop\": \"09:30:00\",\n    \"treatmentReentry\": 1,\n    \"treatmentBbch\": 1,\n    \"planned\": null,\n    \"done\": null,\n    \"status\": null,\n    \"category\": 1,\n    \"series\": null,\n    \"cultivation\": null,\n    \"plant\": null,\n    \"variety\": null\n}",
+                                            "raw": "{\n    \"action\": 1,\n    \"methods\": [],\n    \"tools\": [],\n    \"products\": [],\n    \"description\": \"exemple\",\n    \"timeExpected\": 1.5,\n    \"harvestUnit\": \"kg\",\n    \"harvestSize\": null,\n    \"fertilizer\": null,\n    \"treatment\": null,\n    \"treatmentStart\": null,\n    \"treatmentStop\": null,\n    \"treatmentReentry\": null,\n    \"treatmentBbch\": null,\n    \"planned\": null,\n    \"done\": null,\n    \"status\": null,\n    \"category\": 1,\n    \"series\": null,\n    \"cultivation\": null,\n    \"plant\": null,\n    \"variety\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -6253,7 +6341,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 1,\n    \"rowSpacing\": 1.5,\n    \"plantSpacing\": 1.5,\n    \"density\": 1.5,\n    \"varietiesUnit\": \"percent\",\n    \"varietiesTool\": null,\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"mainUnit\": \"kg\",\n    \"unitWeight\": 1.5,\n    \"bunchWeight\": 1.5,\n    \"yieldExpected\": 1.5,\n    \"harvestPeriodExpected\": \"week\",\n    \"harvestMonthsExpected\": [\n        \"2026-07\",\n        \"2026-08\"\n    ],\n    \"harvestWeeksExpected\": null,\n    \"varieties\": []\n}",
+                                            "raw": "{\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 3,\n    \"rowSpacing\": null,\n    \"plantSpacing\": 30,\n    \"density\": null,\n    \"varietiesUnit\": \"percent\",\n    \"varietiesTool\": null,\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"mainUnit\": \"kg\",\n    \"unitWeight\": 1.5,\n    \"bunchWeight\": 1.5,\n    \"yieldExpected\": 1.5,\n    \"harvestPeriodExpected\": \"month\",\n    \"harvestMonthsExpected\": [\n        \"2026-07\",\n        \"2026-08\"\n    ],\n    \"harvestWeeksExpected\": null,\n    \"varieties\": []\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -6284,7 +6372,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"series\": 1,\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 1,\n    \"rowSpacing\": 1.5,\n    \"plantSpacing\": 1.5,\n    \"density\": 1.5,\n    \"varietiesUnit\": \"percent\",\n    \"varietiesTool\": null,\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"mainUnit\": \"kg\",\n    \"yieldExpected\": 1.5,\n    \"harvestPeriodExpected\": \"week\",\n    \"harvestMonthsExpected\": [\n        \"2026-07\",\n        \"2026-08\"\n    ],\n    \"harvestWeeksExpected\": null,\n    \"varieties\": []\n}",
+                                            "raw": "{\n    \"series\": 1,\n    \"plant\": 1,\n    \"distance\": \"spacing\",\n    \"rows\": 3,\n    \"rowSpacing\": null,\n    \"plantSpacing\": 30,\n    \"density\": null,\n    \"varietiesUnit\": \"percent\",\n    \"varietiesTool\": null,\n    \"seedling\": \"sowing\",\n    \"seedlingSeeds\": 1,\n    \"mainUnit\": \"kg\",\n    \"yieldExpected\": 1.5,\n    \"harvestPeriodExpected\": \"month\",\n    \"harvestMonthsExpected\": [\n        \"2026-07\",\n        \"2026-08\"\n    ],\n    \"harvestWeeksExpected\": null,\n    \"varieties\": []\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -6470,7 +6558,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"season\": 2026,\n    \"use\": \"bed\",\n    \"mode\": \"greenhouse\",\n    \"areaTarget\": 1,\n    \"lengthTarget\": 1,\n    \"bedWidth\": 1,\n    \"alleyWidth\": 1,\n    \"sequence\": null,\n    \"perennialLifetime\": null\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"season\": 2026,\n    \"use\": \"bed\",\n    \"mode\": \"greenhouse\",\n    \"areaTarget\": 1,\n    \"lengthTarget\": 1,\n    \"bedWidth\": 80,\n    \"alleyWidth\": 40,\n    \"sequence\": null,\n    \"perennialLifetime\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -6501,7 +6589,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"season\": 2026,\n    \"use\": \"bed\",\n    \"mode\": \"greenhouse\",\n    \"areaTarget\": 1,\n    \"lengthTarget\": 1,\n    \"bedWidth\": 1,\n    \"alleyWidth\": 1,\n    \"sequence\": null,\n    \"cycle\": \"annual\",\n    \"plants\": [\n        1,\n        2\n    ],\n    \"cultivations\": [\n        {\n            \"plant\": 1,\n            \"varietiesUnit\": \"percent\",\n            \"varietiesTool\": null,\n            \"varieties\": [],\n            \"distance\": \"spacing\",\n            \"density\": null,\n            \"rows\": 3,\n            \"plantSpacing\": 30,\n            \"rowSpacing\": null,\n            \"seedling\": \"young-plant-bought\",\n            \"seedlingSeeds\": null,\n            \"mainUnit\": \"kg\",\n            \"yieldExpected\": 2.5,\n            \"harvestPeriodExpected\": \"month\",\n            \"harvestMonthsExpected\": [\n                \"2026-07\",\n                \"2026-08\"\n            ],\n            \"harvestWeeksExpected\": null\n        }\n    ],\n    \"perennialLifetime\": null,\n    \"startWeek\": null,\n    \"startYear\": null\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"season\": 2026,\n    \"use\": \"bed\",\n    \"mode\": \"greenhouse\",\n    \"areaTarget\": 1,\n    \"lengthTarget\": 1,\n    \"bedWidth\": 80,\n    \"alleyWidth\": 40,\n    \"sequence\": null,\n    \"cycle\": \"annual\",\n    \"plants\": [\n        1,\n        2\n    ],\n    \"cultivations\": [\n        {\n            \"plant\": 1,\n            \"varietiesUnit\": \"percent\",\n            \"varietiesTool\": null,\n            \"varieties\": [],\n            \"distance\": \"spacing\",\n            \"density\": null,\n            \"rows\": 3,\n            \"plantSpacing\": 30,\n            \"rowSpacing\": null,\n            \"seedling\": \"young-plant-bought\",\n            \"seedlingSeeds\": null,\n            \"mainUnit\": \"kg\",\n            \"yieldExpected\": 2.5,\n            \"harvestPeriodExpected\": \"month\",\n            \"harvestMonthsExpected\": [\n                \"2026-07\",\n                \"2026-08\"\n            ],\n            \"harvestWeeksExpected\": null\n        }\n    ],\n    \"perennialLifetime\": null,\n    \"startWeek\": 12,\n    \"startYear\": 0\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -6802,7 +6890,7 @@
                             ]
                         },
                         {
-                            "name": "Temps de travail",
+                            "name": "Temps de travail par intervention",
                             "item": [
                                 {
                                     "name": "Lister les temps de travail",
@@ -6996,7 +7084,7 @@
                     ]
                 },
                 {
-                    "name": "Plan de la ferme",
+                    "name": "Plan des parcelles",
                     "item": [
                         {
                             "name": "Jardins",
@@ -7087,7 +7175,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"length\": 1.5,\n    \"width\": 1.5,\n    \"area\": 2,\n    \"coordinates\": null,\n    \"seasonFirst\": 1,\n    \"seasonLast\": 1\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"length\": 1.5,\n    \"width\": 1.5,\n    \"area\": 2,\n    \"coordinates\": null,\n    \"seasonFirst\": 2026,\n    \"seasonLast\": 2026\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -7118,7 +7206,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"zone\": 1,\n    \"name\": \"exemple\",\n    \"mode\": \"greenhouse\",\n    \"length\": 1.5,\n    \"width\": 1.5,\n    \"area\": 2,\n    \"coordinates\": null,\n    \"seasonFirst\": 1\n}",
+                                            "raw": "{\n    \"zone\": 1,\n    \"name\": \"exemple\",\n    \"mode\": \"greenhouse\",\n    \"length\": 1.5,\n    \"width\": 1.5,\n    \"area\": 2,\n    \"coordinates\": null,\n    \"seasonFirst\": 2026\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -7243,7 +7331,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"area\": 1,\n    \"coordinates\": null,\n    \"seasonFirst\": 1,\n    \"seasonLast\": 1\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"area\": 1,\n    \"coordinates\": null,\n    \"seasonFirst\": 2026,\n    \"seasonLast\": 2026\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -7274,7 +7362,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"area\": 1,\n    \"coordinates\": null,\n    \"seasonFirst\": 1\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"area\": 1,\n    \"coordinates\": null,\n    \"seasonFirst\": 2026\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -7399,7 +7487,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"plot\": 1,\n    \"name\": \"exemple\",\n    \"length\": 1,\n    \"width\": 1,\n    \"alleyWidth\": 1,\n    \"seasonFirst\": 1,\n    \"seasonLast\": 1\n}",
+                                            "raw": "{\n    \"plot\": 1,\n    \"name\": \"exemple\",\n    \"length\": 1,\n    \"width\": 1,\n    \"alleyWidth\": 1,\n    \"seasonFirst\": 2026,\n    \"seasonLast\": 2026\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -8108,7 +8196,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"fqn\": \"exemple\",\n    \"type\": \"private\",\n    \"email\": \"contact@example.org\",\n    \"description\": \"<p>exemple</p>\",\n    \"openingFrequencySeveral\": false,\n    \"openingDelivery\": \"<p>exemple</p>\",\n    \"hasPoint\": false,\n    \"orderMin\": 1,\n    \"anonymous\": false,\n    \"productInput\": \"plus-minus\",\n    \"outOfStock\": \"show\",\n    \"datesNotOpen\": \"next\",\n    \"accurateStock\": false,\n    \"preserveCategory\": false,\n    \"comment\": false,\n    \"commentCaption\": \"exemple\",\n    \"limitCustomers\": [],\n    \"limitGroups\": [],\n    \"sharedGroup\": \"structure\",\n    \"sharedExport\": \"sale\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"fqn\": \"exemple\",\n    \"type\": \"private\",\n    \"email\": \"contact@example.org\",\n    \"description\": \"<p>exemple</p>\",\n    \"openingFrequencySeveral\": false,\n    \"openingDelivery\": \"<p>exemple</p>\",\n    \"hasPoint\": false,\n    \"orderMin\": 1,\n    \"anonymous\": false,\n    \"productInput\": \"plus-minus\",\n    \"outOfStock\": \"show\",\n    \"datesNotOpen\": \"next\",\n    \"accurateStock\": false,\n    \"preserveCategory\": false,\n    \"comment\": false,\n    \"commentCaption\": null,\n    \"limitCustomers\": [],\n    \"limitGroups\": [],\n    \"sharedGroup\": \"structure\",\n    \"sharedExport\": \"sale\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -8208,7 +8296,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"catalog\": 1,\n    \"status\": \"auto\",\n    \"datesList\": null,\n    \"shop\": 1\n}",
+                                            "raw": "{\n    \"catalog\": 1,\n    \"status\": \"auto\",\n    \"datesList\": [],\n    \"shop\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -8329,7 +8417,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"zone\": \"exemple\",\n    \"description\": \"exemple\",\n    \"place\": \"exemple\",\n    \"address\": \"exemple\",\n    \"paymentTransfer\": false,\n    \"paymentOffline\": false,\n    \"paymentWallet\": false,\n    \"orderMin\": 1,\n    \"shipping\": 1.5,\n    \"shippingUntil\": 1\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"zone\": null,\n    \"description\": \"exemple\",\n    \"place\": \"exemple\",\n    \"address\": \"exemple\",\n    \"paymentCard\": false,\n    \"paymentTransfer\": false,\n    \"paymentOffline\": false,\n    \"paymentWallet\": false,\n    \"orderMin\": 1,\n    \"shipping\": 1.5,\n    \"shippingUntil\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -8360,7 +8448,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"zone\": \"exemple\",\n    \"description\": \"exemple\",\n    \"place\": \"exemple\",\n    \"address\": \"exemple\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"zone\": null,\n    \"description\": \"exemple\",\n    \"place\": \"exemple\",\n    \"address\": \"exemple\",\n    \"type\": \"place\",\n    \"mode\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -8584,7 +8672,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"orderStartAt\": \"2026-04-15 09:30:00\",\n    \"orderEndAt\": \"2026-04-15 09:30:00\",\n    \"deliveryDate\": \"2026-04-15\",\n    \"points\": [],\n    \"catalogs\": [],\n    \"continuous\": null,\n    \"source\": null\n}",
+                                            "raw": "{\n    \"orderStartAt\": \"2026-04-15 09:30:00\",\n    \"orderEndAt\": \"2026-04-15 09:30:00\",\n    \"deliveryDate\": \"2026-04-15\",\n    \"points\": [],\n    \"catalogs\": [],\n    \"continuous\": false,\n    \"source\": \"date-catalog\",\n    \"shop\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -8756,7 +8844,47 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"sale\": null,\n    \"sequence\": null,\n    \"from\": null,\n    \"to\": null,\n    \"replacedAt\": null,\n    \"replaceSeal\": null\n}",
+                                            "raw": "{\n    \"sale\": null,\n    \"sequence\": 1,\n    \"from\": 3,\n    \"to\": 4,\n    \"replacedAt\": \"2026-04-15 09:30:00\",\n    \"replaceSeal\": \"3d8a1f6c5b2e9074d1c8f3a6b9e2057d4c7f1a8b6e3d9052c4f7a1b8d6e30952\"\n}",
+                                            "options": {
+                                                "raw": {
+                                                    "language": "json"
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                {
+                                    "name": "Dire que le ticket d'une vente envoyée par un appareil de caisse est sorti",
+                                    "request": {
+                                        "method": "PATCH",
+                                        "header": [
+                                            {
+                                                "key": "Content-Type",
+                                                "value": "application/json"
+                                            }
+                                        ],
+                                        "description": "Scope requis : `commercialisation.market:write` ou `commercialisation:write`.",
+                                        "url": {
+                                            "raw": "{{baseUrl}}/marketDevice/:id/ticket",
+                                            "host": [
+                                                "{{baseUrl}}"
+                                            ],
+                                            "path": [
+                                                "marketDevice",
+                                                ":id",
+                                                "ticket"
+                                            ],
+                                            "variable": [
+                                                {
+                                                    "key": "id",
+                                                    "value": "",
+                                                    "description": "Identifiant de l'élément"
+                                                }
+                                            ]
+                                        },
+                                        "body": {
+                                            "mode": "raw",
+                                            "raw": "{\n    \"sequence\": 1,\n    \"ticketSeal\": \"9f2c4b7e1a6d8035c9e4f7b2a1d6083e5c7f9b2d4a6e8013f5c7b9d1e3a5f708\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -8817,7 +8945,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"parent\": 1,\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": 1.5,\n    \"price\": 1.5,\n    \"locked\": \"unit-price\"\n}",
+                                            "raw": "{\n    \"parent\": 1,\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": null,\n    \"price\": null,\n    \"locked\": \"price\",\n    \"sale\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -9002,7 +9130,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"customer\": 1,\n    \"deliveredAt\": \"2026-04-15\",\n    \"preparationStatus\": \"composition\",\n    \"productsList\": null,\n    \"shipping\": 1.5,\n    \"source\": null,\n    \"catalogs\": null\n}",
+                                            "raw": "{\n    \"customer\": 1,\n    \"deliveredAt\": \"2026-04-15\",\n    \"preparationStatus\": \"composition\",\n    \"productsList\": [\n        {\n            \"product\": 1,\n            \"name\": \"exemple\",\n            \"nature\": \"good\",\n            \"organic\": \"no\",\n            \"qualities\": [],\n            \"unit\": 1,\n            \"packaging\": 1.5,\n            \"locked\": \"price\",\n            \"number\": 1.5,\n            \"unitPrice\": 1.5,\n            \"unitPriceInitial\": null,\n            \"price\": null,\n            \"vatRate\": 5.5\n        }\n    ],\n    \"shipping\": 1.5,\n    \"source\": \"sale-direct\",\n    \"catalogs\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -9118,7 +9246,12 @@
                                     "name": "Clôturer un marché, ce qui est refusé tant qu'une vente en cours a un montant différent de zéro",
                                     "request": {
                                         "method": "PATCH",
-                                        "header": [],
+                                        "header": [
+                                            {
+                                                "key": "Content-Type",
+                                                "value": "application/json"
+                                            }
+                                        ],
                                         "description": "Scope requis : `commercialisation.market:write` ou `commercialisation:write`.",
                                         "url": {
                                             "raw": "{{baseUrl}}/market/:id/close",
@@ -9137,6 +9270,55 @@
                                                     "description": "Identifiant de l'élément"
                                                 }
                                             ]
+                                        },
+                                        "body": {
+                                            "mode": "raw",
+                                            "raw": "{\n    \"marketDevices\": []\n}",
+                                            "options": {
+                                                "raw": {
+                                                    "language": "json"
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                {
+                                    "name": "Ajouter des articles à un marché",
+                                    "request": {
+                                        "method": "PATCH",
+                                        "header": [
+                                            {
+                                                "key": "Content-Type",
+                                                "value": "application/json"
+                                            }
+                                        ],
+                                        "description": "Scope requis : `commercialisation.market:write` ou `commercialisation:write`.",
+                                        "url": {
+                                            "raw": "{{baseUrl}}/market/:id/addProducts",
+                                            "host": [
+                                                "{{baseUrl}}"
+                                            ],
+                                            "path": [
+                                                "market",
+                                                ":id",
+                                                "addProducts"
+                                            ],
+                                            "variable": [
+                                                {
+                                                    "key": "id",
+                                                    "value": "",
+                                                    "description": "Identifiant de l'élément"
+                                                }
+                                            ]
+                                        },
+                                        "body": {
+                                            "mode": "raw",
+                                            "raw": "{\n    \"productsList\": [\n        {\n            \"product\": 1,\n            \"name\": \"exemple\",\n            \"nature\": \"good\",\n            \"organic\": \"no\",\n            \"qualities\": [],\n            \"unit\": 1,\n            \"packaging\": 1.5,\n            \"locked\": \"price\",\n            \"number\": null,\n            \"unitPrice\": 1.5,\n            \"unitPriceInitial\": null,\n            \"price\": null,\n            \"vatRate\": 5.5\n        }\n    ]\n}",
+                                            "options": {
+                                                "raw": {
+                                                    "language": "json"
+                                                }
+                                            }
                                         }
                                     }
                                 },
@@ -9171,7 +9353,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"prices\": null\n}",
+                                            "raw": "{\n    \"prices\": [\n        {\n            \"item\": 1,\n            \"unitPrice\": 2.5\n        }\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -9354,7 +9536,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"market\": null,\n    \"key\": null,\n    \"pending\": null,\n    \"marketSequence\": null,\n    \"marketChainHash\": null,\n    \"soldAt\": null,\n    \"discountPercent\": null,\n    \"discountValue\": null,\n    \"round\": null,\n    \"customer\": null,\n    \"items\": null,\n    \"payments\": null,\n    \"marketSeal\": null,\n    \"unsealedKey\": null\n}",
+                                            "raw": "{\n    \"market\": null,\n    \"key\": null,\n    \"pending\": null,\n    \"marketSequence\": null,\n    \"marketChainHash\": null,\n    \"soldAt\": null,\n    \"discountPercent\": null,\n    \"discountValue\": null,\n    \"round\": null,\n    \"customer\": null,\n    \"items\": null,\n    \"payments\": null,\n    \"corrects\": null,\n    \"creditNote\": null,\n    \"marketSeal\": null,\n    \"ticketSeal\": null,\n    \"unsealedKey\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -9659,7 +9841,47 @@
                                     }
                                 },
                                 {
-                                    "name": "Sortir une vente de la caisse",
+                                    "name": "Imprimer le ticket d'une vente encaissée par un autre appareil",
+                                    "request": {
+                                        "method": "PATCH",
+                                        "header": [
+                                            {
+                                                "key": "Content-Type",
+                                                "value": "application/json"
+                                            }
+                                        ],
+                                        "description": "Scope requis : `commercialisation.market:write` ou `commercialisation:write`.",
+                                        "url": {
+                                            "raw": "{{baseUrl}}/marketSale/:id/closeTicket",
+                                            "host": [
+                                                "{{baseUrl}}"
+                                            ],
+                                            "path": [
+                                                "marketSale",
+                                                ":id",
+                                                "closeTicket"
+                                            ],
+                                            "variable": [
+                                                {
+                                                    "key": "id",
+                                                    "value": "",
+                                                    "description": "Identifiant de l'élément"
+                                                }
+                                            ]
+                                        },
+                                        "body": {
+                                            "mode": "raw",
+                                            "raw": "{\n    \"ticketKey\": \"4b1f0c92d7e8a3650f9b2c4d6e8a1057\"\n}",
+                                            "options": {
+                                                "raw": {
+                                                    "language": "json"
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                {
+                                    "name": "Mettre en paiement différé une vente en cours",
                                     "request": {
                                         "method": "PATCH",
                                         "header": [],
@@ -10019,7 +10241,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"packaging\": 1.5,\n    \"limitMin\": 1.5,\n    \"limitMax\": 1.5,\n    \"limitStartAt\": \"2026-04-15\",\n    \"limitEndAt\": \"2026-04-15\"\n}",
+                                            "raw": "{\n    \"packaging\": 1.5,\n    \"price\": 1.5,\n    \"priceInitial\": 1.5,\n    \"limitMin\": 1.5,\n    \"limitMax\": 1.5,\n    \"limitStartAt\": \"2026-04-15\",\n    \"limitEndAt\": \"2026-04-15\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10050,7 +10272,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"catalog\": 1,\n    \"product\": 1,\n    \"packaging\": 1.5,\n    \"promotion\": \"none\",\n    \"promotionCustom\": \"exemple\",\n    \"price\": 1.5,\n    \"priceInitial\": 1.5,\n    \"limitMin\": 1.5,\n    \"limitMax\": 1.5,\n    \"limitStartAt\": \"2026-04-15\",\n    \"limitEndAt\": \"2026-04-15\"\n}",
+                                            "raw": "{\n    \"catalog\": 1,\n    \"product\": 1,\n    \"packaging\": 1.5,\n    \"promotion\": \"none\",\n    \"promotionCustom\": null,\n    \"price\": 1.5,\n    \"priceInitial\": 1.5,\n    \"limitMin\": 1.5,\n    \"limitMax\": 1.5,\n    \"limitStartAt\": \"2026-04-15\",\n    \"limitEndAt\": \"2026-04-15\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10176,7 +10398,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"category\": null,\n    \"name\": \"exemple\",\n    \"firstName\": \"exemple\",\n    \"lastName\": \"exemple\",\n    \"commercialName\": \"exemple\",\n    \"legalName\": \"exemple\",\n    \"contactName\": \"exemple\",\n    \"email\": \"contact@example.org\",\n    \"phone\": \"01 23 45 67 89\",\n    \"invoiceStreet1\": \"exemple\",\n    \"invoiceStreet2\": \"exemple\",\n    \"invoicePostcode\": \"exemple\",\n    \"invoiceCity\": \"exemple\",\n    \"invoiceCountry\": 1,\n    \"deliveryStreet1\": \"exemple\",\n    \"deliveryStreet2\": \"exemple\",\n    \"deliveryPostcode\": \"exemple\",\n    \"deliveryCity\": \"exemple\",\n    \"deliveryCountry\": 1,\n    \"siret\": \"exemple\",\n    \"vatNumber\": null,\n    \"vatApplication\": \"normal\",\n    \"groups\": [],\n    \"discount\": 1,\n    \"color\": \"#373737\",\n    \"orderFormEmail\": \"compta@example.org, direction@example.org\",\n    \"deliveryNoteEmail\": \"compta@example.org, direction@example.org\",\n    \"invoiceEmail\": \"compta@example.org, direction@example.org\",\n    \"defaultPaymentMethod\": 1\n}",
+                                            "raw": "{\n    \"category\": \"pro\",\n    \"name\": null,\n    \"firstName\": null,\n    \"lastName\": null,\n    \"commercialName\": \"Épicerie du centre\",\n    \"legalName\": \"exemple\",\n    \"contactName\": \"Jeanne Martin\",\n    \"email\": \"contact@example.org\",\n    \"phone\": \"01 23 45 67 89\",\n    \"invoiceStreet1\": \"exemple\",\n    \"invoiceStreet2\": \"exemple\",\n    \"invoicePostcode\": \"exemple\",\n    \"invoiceCity\": \"exemple\",\n    \"invoiceCountry\": 1,\n    \"deliveryStreet1\": \"exemple\",\n    \"deliveryStreet2\": \"exemple\",\n    \"deliveryPostcode\": \"exemple\",\n    \"deliveryCity\": \"exemple\",\n    \"deliveryCountry\": 1,\n    \"siret\": null,\n    \"vatNumber\": null,\n    \"vatApplication\": \"normal\",\n    \"groups\": [],\n    \"discount\": 1,\n    \"color\": \"#373737\",\n    \"orderFormEmail\": \"compta@example.org, direction@example.org\",\n    \"deliveryNoteEmail\": \"compta@example.org, direction@example.org\",\n    \"invoiceEmail\": \"compta@example.org, direction@example.org\",\n    \"defaultPaymentMethod\": 1,\n    \"electronicAddress\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10207,7 +10429,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"category\": null,\n    \"name\": \"exemple\",\n    \"firstName\": \"exemple\",\n    \"lastName\": \"exemple\",\n    \"commercialName\": \"exemple\",\n    \"legalName\": \"exemple\",\n    \"contactName\": \"exemple\",\n    \"email\": \"contact@example.org\",\n    \"phone\": \"01 23 45 67 89\",\n    \"invoiceStreet1\": \"exemple\",\n    \"invoiceStreet2\": \"exemple\",\n    \"invoicePostcode\": \"exemple\",\n    \"invoiceCity\": \"exemple\",\n    \"invoiceCountry\": 1,\n    \"deliveryStreet1\": \"exemple\",\n    \"deliveryStreet2\": \"exemple\",\n    \"deliveryPostcode\": \"exemple\",\n    \"deliveryCity\": \"exemple\",\n    \"deliveryCountry\": 1,\n    \"siret\": \"exemple\",\n    \"vatNumber\": null,\n    \"vatApplication\": \"normal\",\n    \"defaultPaymentMethod\": 1,\n    \"walletEnabled\": null\n}",
+                                            "raw": "{\n    \"category\": \"pro\",\n    \"name\": null,\n    \"firstName\": null,\n    \"lastName\": null,\n    \"commercialName\": \"Épicerie du centre\",\n    \"legalName\": \"exemple\",\n    \"contactName\": \"Jeanne Martin\",\n    \"email\": \"contact@example.org\",\n    \"phone\": \"01 23 45 67 89\",\n    \"invoiceStreet1\": \"exemple\",\n    \"invoiceStreet2\": \"exemple\",\n    \"invoicePostcode\": \"exemple\",\n    \"invoiceCity\": \"exemple\",\n    \"invoiceCountry\": 1,\n    \"deliveryStreet1\": \"exemple\",\n    \"deliveryStreet2\": \"exemple\",\n    \"deliveryPostcode\": \"exemple\",\n    \"deliveryCity\": \"exemple\",\n    \"deliveryCountry\": 1,\n    \"siret\": null,\n    \"vatNumber\": null,\n    \"vatApplication\": \"normal\",\n    \"defaultPaymentMethod\": 1,\n    \"walletEnabled\": false,\n    \"electronicAddress\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10726,7 +10948,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"comment\": \"exemple\"\n}",
+                                            "raw": "{\n    \"comment\": \"exemple\",\n    \"deliveredAt\": \"2026-04-15\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10757,7 +10979,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"deliveredAt\": \"2026-04-15\",\n    \"customer\": 1,\n    \"productsList\": null,\n    \"shipping\": 1.5,\n    \"preparationStatus\": \"composition\",\n    \"source\": null,\n    \"catalogs\": null\n}",
+                                            "raw": "{\n    \"product\": 1,\n    \"deliveredAt\": \"2026-04-15\",\n    \"productsList\": [\n        {\n            \"product\": 1,\n            \"name\": \"exemple\",\n            \"nature\": \"good\",\n            \"organic\": \"no\",\n            \"qualities\": [],\n            \"unit\": 1,\n            \"packaging\": 1.5,\n            \"locked\": \"price\",\n            \"number\": 1.5,\n            \"unitPrice\": 1.5,\n            \"unitPriceInitial\": null,\n            \"price\": null,\n            \"vatRate\": 5.5\n        }\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10822,7 +11044,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"productsList\": null\n}",
+                                            "raw": "{\n    \"productsList\": [\n        {\n            \"product\": 1,\n            \"name\": \"exemple\",\n            \"nature\": \"good\",\n            \"organic\": \"no\",\n            \"qualities\": [],\n            \"unit\": 1,\n            \"packaging\": 1.5,\n            \"locked\": \"price\",\n            \"number\": 1.5,\n            \"unitPrice\": 1.5,\n            \"unitPriceInitial\": null,\n            \"price\": null,\n            \"vatRate\": 5.5\n        }\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10891,7 +11113,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": 1.5,\n    \"price\": 1.5,\n    \"vatRate\": 1.5,\n    \"vatCode\": \"s\",\n    \"organic\": \"no\",\n    \"qualities\": null,\n    \"origin\": \"exemple\",\n    \"locked\": \"unit-price\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"packaging\": 1.5,\n    \"locked\": \"price\",\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": null,\n    \"price\": null,\n    \"vatRate\": 5.5,\n    \"vatCode\": \"s\",\n    \"organic\": \"no\",\n    \"qualities\": [],\n    \"origin\": \"exemple\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -10922,7 +11144,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"product\": 1,\n    \"unit\": 1,\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": 1.5,\n    \"price\": 1.5,\n    \"vatRate\": 1.5,\n    \"nature\": \"good\",\n    \"organic\": \"no\",\n    \"qualities\": null,\n    \"locked\": \"unit-price\",\n    \"parent\": 1\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"product\": 1,\n    \"unit\": 1,\n    \"packaging\": 1.5,\n    \"locked\": \"price\",\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": null,\n    \"price\": null,\n    \"vatRate\": 5.5,\n    \"nature\": \"good\",\n    \"organic\": \"no\",\n    \"qualities\": [],\n    \"parent\": null,\n    \"composition\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -11261,7 +11483,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"description\": \"<p>exemple</p>\",\n    \"reference\": \"exemple\",\n    \"variety\": \"exemple\",\n    \"frozen\": false,\n    \"packaging\": \"exemple\",\n    \"allergens\": \"exemple\",\n    \"ingredients\": \"exemple\",\n    \"unit\": 1,\n    \"private\": false,\n    \"privatePrice\": 1.5,\n    \"privatePriceInitial\": 1.5,\n    \"privateStep\": 1.5,\n    \"pro\": false,\n    \"proPrice\": 1.5,\n    \"proPriceInitial\": 1.5,\n    \"proPackaging\": 1.5,\n    \"proStep\": 1.5,\n    \"proOrPrivatePrice\": null,\n    \"discountable\": false\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"description\": \"<p>exemple</p>\",\n    \"reference\": \"exemple\",\n    \"variety\": null,\n    \"frozen\": false,\n    \"packaging\": \"exemple\",\n    \"allergens\": \"exemple\",\n    \"ingredients\": \"exemple\",\n    \"unit\": 1,\n    \"private\": true,\n    \"privatePrice\": 1.5,\n    \"privatePriceInitial\": 1.5,\n    \"privateStep\": 1.5,\n    \"pro\": false,\n    \"proPrice\": null,\n    \"proPriceInitial\": 1.5,\n    \"proPackaging\": null,\n    \"proStep\": 1.5,\n    \"discountable\": true\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -11292,7 +11514,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"description\": \"<p>exemple</p>\",\n    \"profile\": \"composition\",\n    \"distribution\": \"production\",\n    \"category\": 1,\n    \"reference\": \"exemple\",\n    \"compositionVisibility\": \"public\",\n    \"plant\": 1,\n    \"variety\": \"exemple\",\n    \"frozen\": false,\n    \"packaging\": \"exemple\",\n    \"allergens\": \"exemple\",\n    \"ingredients\": \"exemple\",\n    \"origin\": \"exemple\",\n    \"unit\": 1,\n    \"private\": false,\n    \"privatePrice\": 1.5,\n    \"pro\": false,\n    \"proPrice\": 1.5,\n    \"proPackaging\": 1.5,\n    \"vat\": 1,\n    \"organic\": \"no\",\n    \"qualities\": null,\n    \"duplicateOf\": 1,\n    \"privateAccountNumber\": \"exemple\",\n    \"proAccountNumber\": \"exemple\",\n    \"proOrPrivate\": null,\n    \"proPriceDiscount\": null,\n    \"privatePriceDiscount\": null,\n    \"proOrPrivatePrice\": null\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"description\": \"<p>exemple</p>\",\n    \"profile\": \"food\",\n    \"distribution\": \"production\",\n    \"category\": 1,\n    \"reference\": \"exemple\",\n    \"compositionVisibility\": null,\n    \"plant\": null,\n    \"variety\": null,\n    \"frozen\": false,\n    \"packaging\": \"exemple\",\n    \"allergens\": \"exemple\",\n    \"ingredients\": \"exemple\",\n    \"origin\": \"exemple\",\n    \"unit\": 1,\n    \"private\": true,\n    \"privatePrice\": 1.5,\n    \"pro\": false,\n    \"proPrice\": null,\n    \"proPackaging\": null,\n    \"vat\": \"FR_VAT_REDUIT\",\n    \"organic\": \"no\",\n    \"qualities\": [\n        1\n    ],\n    \"duplicateOf\": 1,\n    \"privateAccountNumber\": null,\n    \"proAccountNumber\": null,\n    \"proPriceDiscount\": null,\n    \"privatePriceDiscount\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -11915,7 +12137,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": 1.5,\n    \"price\": 1.5,\n    \"vatRate\": 1.5,\n    \"vatCode\": \"s\",\n    \"organic\": \"no\",\n    \"qualities\": null,\n    \"origin\": \"exemple\",\n    \"locked\": \"unit-price\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"additional\": \"exemple\",\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": null,\n    \"price\": null,\n    \"vatRate\": 5.5,\n    \"vatCode\": \"s\",\n    \"organic\": \"no\",\n    \"qualities\": [],\n    \"origin\": \"exemple\",\n    \"locked\": \"price\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -11946,7 +12168,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"product\": 1,\n    \"unit\": 1,\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": 1.5,\n    \"price\": 1.5,\n    \"vatRate\": 1.5,\n    \"nature\": \"good\",\n    \"organic\": \"no\",\n    \"qualities\": null,\n    \"locked\": \"unit-price\",\n    \"parent\": 1\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"product\": 1,\n    \"unit\": 1,\n    \"packaging\": 1.5,\n    \"number\": 1.5,\n    \"unitPrice\": 1.5,\n    \"unitPriceInitial\": null,\n    \"price\": null,\n    \"vatRate\": 5.5,\n    \"nature\": \"good\",\n    \"organic\": \"no\",\n    \"qualities\": [],\n    \"locked\": \"price\",\n    \"parent\": null,\n    \"sale\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -12188,7 +12410,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"customer\": 1,\n    \"shipping\": 1.5,\n    \"preparationStatus\": \"composition\",\n    \"deliveredAt\": \"2026-04-15\",\n    \"productsList\": null,\n    \"source\": null,\n    \"catalogs\": null\n}",
+                                            "raw": "{\n    \"customer\": 1,\n    \"shipping\": 1.5,\n    \"preparationStatus\": \"composition\",\n    \"deliveredAt\": \"2026-04-15\",\n    \"productsList\": [\n        {\n            \"product\": 1,\n            \"name\": \"exemple\",\n            \"nature\": \"good\",\n            \"organic\": \"no\",\n            \"qualities\": [],\n            \"unit\": 1,\n            \"packaging\": 1.5,\n            \"locked\": \"price\",\n            \"number\": 1.5,\n            \"unitPrice\": 1.5,\n            \"unitPriceInitial\": null,\n            \"price\": null,\n            \"vatRate\": 5.5\n        }\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -12489,7 +12711,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"deliveryNoteDate\": null,\n    \"deliveryNoteHeader\": null,\n    \"deliveryNoteFooter\": null\n}",
+                                            "raw": "{\n    \"deliveryNoteDate\": null,\n    \"deliveryNoteHeader\": \"<p>Merci de votre confiance</p>\",\n    \"deliveryNoteFooter\": \"<p>Merci de votre confiance</p>\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -12555,7 +12777,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"orderFormValidUntil\": null,\n    \"orderFormPaymentCondition\": null,\n    \"orderFormHeader\": null,\n    \"orderFormFooter\": null\n}",
+                                            "raw": "{\n    \"orderFormValidUntil\": null,\n    \"orderFormPaymentCondition\": \"<p>Paiement à la livraison</p>\",\n    \"orderFormHeader\": \"<p>Merci de votre confiance</p>\",\n    \"orderFormFooter\": \"<p>Merci de votre confiance</p>\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -12621,7 +12843,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"productsList\": null\n}",
+                                            "raw": "{\n    \"productsList\": [\n        {\n            \"product\": 1,\n            \"name\": \"exemple\",\n            \"nature\": \"good\",\n            \"organic\": \"no\",\n            \"qualities\": [],\n            \"unit\": 1,\n            \"packaging\": 1.5,\n            \"locked\": \"price\",\n            \"number\": 1.5,\n            \"unitPrice\": 1.5,\n            \"unitPriceInitial\": null,\n            \"price\": null,\n            \"vatRate\": 5.5\n        }\n    ]\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -12931,7 +13153,7 @@
                                 },
                                 "body": {
                                     "mode": "raw",
-                                    "raw": "[]",
+                                    "raw": "{\n    \"customer\": 1,\n    \"sales\": [\n        1\n    ],\n    \"date\": \"2026-04-15\",\n    \"dueDate\": \"2026-04-15\",\n    \"customerElectronicAddress\": \"0225:123456789\",\n    \"structureElectronicAddress\": \"0225:987654321\",\n    \"paymentCondition\": \"<p>Paiement à réception de la facture</p>\",\n    \"header\": \"<p>Merci de votre confiance</p>\",\n    \"footer\": \"<p>Merci de votre confiance</p>\",\n    \"status\": null\n}",
                                     "options": {
                                         "raw": {
                                             "language": "json"
@@ -12988,7 +13210,7 @@
                                 },
                                 "body": {
                                     "mode": "raw",
-                                    "raw": "[]",
+                                    "raw": "{\n    \"payment\": 1,\n    \"date\": \"2026-04-15\",\n    \"customerElectronicAddress\": \"0225:123456789\",\n    \"structureElectronicAddress\": \"0225:987654321\",\n    \"header\": \"<p>Merci de votre confiance</p>\",\n    \"footer\": \"<p>Merci de votre confiance</p>\",\n    \"status\": null\n}",
                                     "options": {
                                         "raw": {
                                             "language": "json"
@@ -13053,7 +13275,12 @@
                             "name": "Régénérer le document d'une facture",
                             "request": {
                                 "method": "PATCH",
-                                "header": [],
+                                "header": [
+                                    {
+                                        "key": "Content-Type",
+                                        "value": "application/json"
+                                    }
+                                ],
                                 "description": "Scope requis : `commercialisation.sales:write` ou `commercialisation:write`.",
                                 "url": {
                                     "raw": "{{baseUrl}}/invoice/:id/regenerate",
@@ -13072,6 +13299,15 @@
                                             "description": "Identifiant de l'élément"
                                         }
                                     ]
+                                },
+                                "body": {
+                                    "mode": "raw",
+                                    "raw": "{\n    \"dueDate\": \"2026-04-15\",\n    \"paymentCondition\": null,\n    \"header\": null,\n    \"footer\": null\n}",
+                                    "options": {
+                                        "raw": {
+                                            "language": "json"
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -13549,7 +13785,7 @@
                             "name": "Opérations de caisse",
                             "item": [
                                 {
-                                    "name": "Lister les écritures de caisse",
+                                    "name": "Lister les opérations de caisse",
                                     "request": {
                                         "method": "GET",
                                         "header": [],
@@ -13576,7 +13812,7 @@
                                     }
                                 },
                                 {
-                                    "name": "Consulter une écriture de caisse",
+                                    "name": "Consulter une opération de caisse",
                                     "request": {
                                         "method": "GET",
                                         "header": [],
@@ -13601,7 +13837,7 @@
                                     }
                                 },
                                 {
-                                    "name": "Modifier une écriture de caisse",
+                                    "name": "Modifier une opération de caisse",
                                     "request": {
                                         "method": "PUT",
                                         "header": [
@@ -13630,7 +13866,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"date\": \"2026-04-15\",\n    \"description\": \"exemple\",\n    \"amountIncludingVat\": 1.5,\n    \"amountExcludingVat\": 1.5,\n    \"vat\": 1.5,\n    \"vatRate\": 1.5,\n    \"cashflow\": 1\n}",
+                                            "raw": "{\n    \"date\": \"2026-04-15\",\n    \"description\": \"exemple\",\n    \"amountIncludingVat\": 1.5,\n    \"amountExcludingVat\": null,\n    \"vat\": null,\n    \"vatRate\": null,\n    \"cashflow\": 1\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -13640,7 +13876,7 @@
                                     }
                                 },
                                 {
-                                    "name": "Supprimer une écriture de caisse",
+                                    "name": "Supprimer une opération de caisse",
                                     "request": {
                                         "method": "DELETE",
                                         "header": [],
@@ -14216,7 +14452,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"accountNumber\": \"exemple\",\n    \"accountLabel\": \"exemple\",\n    \"description\": \"exemple\",\n    \"value\": 1.5,\n    \"residualValue\": 1.5,\n    \"economicMode\": \"linear\",\n    \"economicDuration\": 1,\n    \"economicAmortization\": 1.5,\n    \"fiscalMode\": \"linear\",\n    \"fiscalDuration\": 1,\n    \"isExcess\": false,\n    \"acquisitionDate\": \"2026-04-15\",\n    \"acquisitionVat\": false,\n    \"startDate\": \"2026-04-15\"\n}",
+                                            "raw": "{\n    \"accountNumber\": \"2154\",\n    \"accountLabel\": \"21540000\",\n    \"description\": \"exemple\",\n    \"value\": 12000,\n    \"residualValue\": 0,\n    \"economicMode\": \"linear\",\n    \"economicDuration\": 60,\n    \"economicAmortization\": 0,\n    \"fiscalMode\": \"linear\",\n    \"fiscalDuration\": 60,\n    \"acquisitionDate\": \"2026-04-15\",\n    \"acquisitionVat\": false,\n    \"startDate\": \"2026-04-15\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -14247,7 +14483,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"accountNumber\": \"exemple\",\n    \"accountLabel\": \"exemple\",\n    \"description\": \"exemple\",\n    \"value\": 1.5,\n    \"residualValue\": 1.5,\n    \"economicMode\": \"linear\",\n    \"economicDuration\": 1,\n    \"economicAmortization\": 1.5,\n    \"fiscalMode\": \"linear\",\n    \"fiscalDuration\": 1,\n    \"isExcess\": false,\n    \"acquisitionDate\": \"2026-04-15\",\n    \"acquisitionVat\": false,\n    \"resumeDate\": \"2026-04-15\",\n    \"startDate\": \"2026-04-15\"\n}",
+                                            "raw": "{\n    \"accountNumber\": \"2154\",\n    \"accountLabel\": \"21540000\",\n    \"description\": \"exemple\",\n    \"value\": 12000,\n    \"residualValue\": 0,\n    \"economicMode\": \"linear\",\n    \"economicDuration\": 60,\n    \"economicAmortization\": 0,\n    \"fiscalMode\": \"linear\",\n    \"fiscalDuration\": 60,\n    \"acquisitionDate\": \"2026-04-15\",\n    \"acquisitionVat\": false,\n    \"resumeDate\": null,\n    \"startDate\": \"2026-04-15\"\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -14261,7 +14497,7 @@
                     ]
                 },
                 {
-                    "name": "Livre journal",
+                    "name": "Livre-journal",
                     "item": [
                         {
                             "name": "Écritures comptables",
@@ -14557,7 +14793,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"document\": \"exemple\",\n    \"privateShare\": 1.5,\n    \"privateAccountNumber\": \"exemple\",\n    \"privateAccountLabel\": \"exemple\",\n    \"status\": \"active\",\n    \"thirdPartiesList\": null,\n    \"linesList\": null\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"document\": \"exemple\",\n    \"privateShare\": null,\n    \"privateAccountNumber\": null,\n    \"privateAccountLabel\": null,\n    \"status\": \"active\",\n    \"thirdPartiesList\": [],\n    \"linesList\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -14588,7 +14824,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"document\": \"exemple\",\n    \"privateShare\": 1.5,\n    \"privateAccountNumber\": \"exemple\",\n    \"privateAccountLabel\": \"exemple\",\n    \"thirdPartiesList\": null,\n    \"linesList\": null\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"document\": \"exemple\",\n    \"privateShare\": null,\n    \"privateAccountNumber\": null,\n    \"privateAccountLabel\": null,\n    \"thirdPartiesList\": [],\n    \"linesList\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -14768,7 +15004,7 @@
                                 },
                                 "body": {
                                     "mode": "raw",
-                                    "raw": "{\n    \"name\": \"exemple\",\n    \"legalName\": \"exemple\",\n    \"siret\": \"exemple\",\n    \"siren\": \"exemple\",\n    \"vatNumber\": \"exemple\"\n}",
+                                    "raw": "{\n    \"name\": \"exemple\",\n    \"legalName\": \"exemple\",\n    \"siret\": \"00000001800010\",\n    \"siren\": \"000000018\",\n    \"vatNumber\": \"exemple\"\n}",
                                     "options": {
                                         "raw": {
                                             "language": "json"
@@ -14799,7 +15035,7 @@
                                 },
                                 "body": {
                                     "mode": "raw",
-                                    "raw": "{\n    \"name\": \"exemple\",\n    \"legalName\": \"exemple\",\n    \"siret\": \"exemple\",\n    \"siren\": \"exemple\",\n    \"vatNumber\": \"exemple\",\n    \"country\": 1\n}",
+                                    "raw": "{\n    \"name\": \"exemple\",\n    \"legalName\": \"exemple\",\n    \"siret\": \"00000001800010\",\n    \"siren\": \"000000018\",\n    \"vatNumber\": \"exemple\",\n    \"country\": 1\n}",
                                     "options": {
                                         "raw": {
                                             "language": "json"
@@ -14901,7 +15137,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "[]",
+                                            "raw": "{\n    \"lesson\": 1,\n    \"parent\": null,\n    \"type\": \"block-section\",\n    \"variant\": \"card\",\n    \"title\": \"exemple\",\n    \"content\": null,\n    \"url\": null,\n    \"settings\": {\n        \"kicker\": null\n    },\n    \"anchor\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -14932,7 +15168,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "[]",
+                                            "raw": "{\n    \"lesson\": 1,\n    \"parent\": null,\n    \"type\": \"block-section\",\n    \"variant\": \"card\",\n    \"title\": \"exemple\",\n    \"content\": null,\n    \"url\": null,\n    \"settings\": {\n        \"kicker\": null\n    },\n    \"anchor\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"
@@ -15223,7 +15459,7 @@
                                         },
                                         "body": {
                                             "mode": "raw",
-                                            "raw": "{\n    \"name\": \"exemple\",\n    \"summary\": \"exemple\",\n    \"status\": \"draft\",\n    \"help\": false,\n    \"theme\": 1,\n    \"subtheme\": null,\n    \"level\": 1,\n    \"description\": \"<p>exemple</p>\",\n    \"objectives\": null,\n    \"audience\": \"exemple\",\n    \"prerequisites\": \"exemple\"\n}",
+                                            "raw": "{\n    \"name\": \"exemple\",\n    \"summary\": \"exemple\",\n    \"status\": \"draft\",\n    \"help\": false,\n    \"theme\": 1,\n    \"subtheme\": null,\n    \"level\": 1,\n    \"description\": \"<p>exemple</p>\",\n    \"objectives\": null,\n    \"audience\": \"exemple\",\n    \"prerequisites\": \"exemple\",\n    \"paid\": null,\n    \"priceFunded\": null,\n    \"price\": null\n}",
                                             "options": {
                                                 "raw": {
                                                     "language": "json"

@@ -133,6 +133,7 @@ Revision:
   amortizableBase: decimal(10, 2) # base du nouveau segment, figée à la décision
   durationOld: ?int16
   durationNew: ?int16
+  fiscalDurationOld: ?int16 # durée fiscale avant la révision. Égale à durationOld, elle a été révisée aussi, sauf si les deux durées étaient déjà séparées. NULL avant ce champ
   reason: ?text8(1, 255)
   createdAt: datetime = SPECIAL(now)
   createdBy: user\User = SPECIAL(user)

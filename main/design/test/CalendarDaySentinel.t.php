@@ -6,7 +6,7 @@ namespace design;
  * un `util-calendar-day` écrit à la main. Une date absente passe aussi par `calendar(NULL)`, qui garde la place de la
  * pastille et y met un tiret.
  *
- * Le motif ne compte que le jour, que porte toute pastille qui montre une date. La pastille « Non défini » du planning
+ * Le motif ne compte que le jour, que porte toute pastille qui montre une date. La pastille « Sans jour » du planning
  * (`util-calendar-none`) n'a pas de jour, et ce relevé ne la voit pas.
  *
  * La fonction elle-même (`framework/util/ui/Date.u.php`) est écartée du relevé, comme la page du design system. Le
@@ -49,7 +49,7 @@ class CalendarDaySentinelTest extends ComponentHandWrittenSentinelTest {
 			$h .= ($date === NULL) ? '<span class="util-calendar-day">–</span>' : \util\DateUi::calendar($date);
 			$h .= "<span class=\"util-calendar-day {$class}\">{$day}</span>";
 			$h .= '<span class="util-calendar-days">';
-			$h .= '<span class="util-calendar-month">'.s("Non défini").'</span>';
+			$h .= '<span class="util-calendar-month">'.s("Sans jour").'</span>';
 			$h .= '<style>.util-calendar-day { }</style>';
 			// <span class="util-calendar-day">
 			PHP), self::PATTERN));

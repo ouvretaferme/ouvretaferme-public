@@ -40,24 +40,13 @@ class Link extends LinkElement {
 
 	}
 
-	public function acceptPublic(): bool {
-
-		return $this['status'] === Link::PAID;
-
-	}
-
 	/**
-	 * La personne revient de Stripe avant que l'avis de paiement n'arrive : la page dit que le
-	 * paiement n'est pas encore confirmé. Ouverte à la seule vente d'une place de formation, que la
-	 * page vérifie (`DateEnrollmentSaleLib::getForPublic()`) : un lien de boutique ou de facture ne
-	 * montre rien avant d'être payé.
+	 * La page où le prestataire ramène la personne attend son avis tant que le lien n'est pas payé, même expiré ou
+	 * désactivé.
 	 */
 	public function acceptPublicPending(): bool {
 
-		return (
-			$this['status'] !== Link::PAID and
-			$this['source'] === Link::SALE
-		);
+		return $this['status'] !== Link::PAID;
 
 	}
 
@@ -161,23 +150,28 @@ class Link extends LinkElement {
 
 			});
 
+		// Sur une colonne nullable, le cast rend NULL un montant vidé, que les étapes suivantes comparent comme un nombre
 		$l->property('amountIncludingVat')
+			->required()
+			->addAfterCast('positive', fn(float $amountIncludingVat): bool => $amountIncludingVat > 0.0)
 			->addAfterCast('tooHigh', function(float $amountIncludingVat, \PropertyList $l): bool {
 
 				if($this->acceptAmountJudged($l) === FALSE) {
 					return TRUE;
 				}
 
-				$missingAmount = round(match($this['source']) {
-					Link::SALE => $this['sale']['priceIncludingVat'] - $this['sale']['paymentAmount'],
-					Link::INVOICE => $this['invoice']['priceIncludingVat'] - $this['invoice']['paymentAmount'],
-				}, 2);
+				// Une facture finale ne doit que son net, ses acomptes étant réglés sur leurs propres factures, et un abonnement
+				// que ce que les avoirs de ses livraisons lui laissent à régler
+				$missingAmount = PaymentTransactionLib::getRemainingByElement(match($this['source']) {
+					Link::SALE => $this['sale'],
+					Link::INVOICE => $this['invoice'],
+				});
 
-				return $amountIncludingVat > 0 and $amountIncludingVat <= $missingAmount;
+				return $amountIncludingVat <= $missingAmount;
 
 			})
 			// Le prestataire encaisse le lien sans que rien ne puisse le refuser ensuite (`PaymentTransactionLib::addCollection()`) :
-			// le lien d'une souscription d'abonnement porte donc tout le reste dû
+			// le lien d'une souscription d'abonnement porte donc des échéances entières, ou tout ce qu'elle doit encore
 			->addAfterCast('passPartial', function(float $amountIncludingVat, \PropertyList $l): bool {
 
 				if($this->acceptAmountJudged($l) === FALSE) {

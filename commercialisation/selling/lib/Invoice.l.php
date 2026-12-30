@@ -27,59 +27,107 @@ class InvoiceLib extends InvoiceCrud {
 		return ['comment'];
 	}
 
+	/** La fusion de deux fiches reporte les factures de la fiche absorbée, et leurs règlements avec elles. */
 	public static function updateCustomer(\selling\Customer $eCustomerFrom, \selling\Customer $eCustomerTo): void {
 
-		Invoice::model()
+		// Lues sous verrou : les factures dont les règlements suivent sont celles que l'écriture d'après déplace
+		$cInvoice = Invoice::model()
+			->select('id')
 			->whereCustomer($eCustomerFrom)
 			->whereStructure($eCustomerFrom['structure'])
+			->option('for-update')
+			->getCollection();
+
+		if($cInvoice->empty()) {
+			return;
+		}
+
+		Invoice::model()
+			->whereId('IN', $cInvoice)
 			->update(['customer' => $eCustomerTo]);
+
+		foreach($cInvoice as $eInvoice) {
+			\payment\PaymentTransactionLib::updateCustomer($eInvoice, $eCustomerTo);
+		}
 
 	}
 
 	/**
 	 * L'état que la colonne Règlement d'une liste de factures, ou la fiche d'une facture, dit à la place de celui de la
 	 * facture (`paymentStatusShown`), comme pour les ventes (`SaleLib::fillPaymentStatusShown()`) : Déduit pour la
-	 * facture d'un avoir de livraisons d'abonnement déduit de ce que doit la souscription, ou Remboursé en partie chiffré
+	 * facture d'un avoir de livraisons d'abonnement déduit de ce que doit la souscription, ou Remboursé chiffré
 	 * (`refundedShown`) quand une part en est déjà rendue, À rembourser pour une autre facture d'avoir sans règlement,
 	 * Soldée (`Sale::SETTLED`) pour la finale d'un abonnement que ses avoirs soldent, avec le réglé, le déduit et les
 	 * avoirs (`settledShown`, `\pass\PaymentLib::getFinalsSettled()`), Trop-perçu (`Sale::OVERPAID`) pour la finale que
 	 * ses avoirs couvrent au-delà de ce qu'elle doit, chiffré comme sur la fiche de l'abonnement (`overpaidShown`),
 	 * `NULL` quand la facture dit le sien. La recherche retient la finale soldée sous Soldée (`SaleLib::SEARCH_SETTLED`),
 	 * et la finale à trop-perçu sous Trop-perçu, ni l'une ni l'autre sous Payé, Payé partiellement ou Non payé.
+	 *
+	 * `finalCovered` dit en plus si la facture est une finale que ses avoirs couvrent, même quand elle ne sera pas payée
+	 * et garde son état : la réponse d'`isFinalCovered()`, que la liste ne peut pas demander à chaque ligne. `owedShown` dit
+	 * de la finale qui attend encore un règlement son reste, comme la fiche de l'abonnement, et ce que ses avoirs déduisent
+	 * de son prix (`getOwed()`), `NULL` pour toute autre facture, celle qui ne sera pas payée comprise : elle ne réclame rien.
+	 * `deductedShown` dit de la finale à trop-perçu ce que ses avoirs déduisent, `NULL` quand le client a déjà tout reçu de
+	 * ces avoirs. `refundLeftShown` dit de la facture d'un avoir de livraisons ce qui reste à rendre au client, 0 quand l'avoir
+	 * est déduit ou déjà rendu, comme sur sa vente (`SaleLib::fillPaymentStatusShown()`), `NULL` pour toute autre facture.
+	 * `passCardAwaited` dit de la facture d'un abonnement qu'un débit de la carte n'a pas d'issue connue
+	 * (`Invoice::acceptPaymentOutsideDebit()`) : il ferme le lien de paiement et le TPE, et ne change pas l'état.
+	 *
+	 * La part en retard d'un abonnement, qui décide du retard et de la relance de sa finale, se lit avec (`fillPassLate()`).
 	 */
 	public static function fillPaymentStatusShown(\Collection $cInvoice): void {
 
-		$cInvoiceCredit = $cInvoice->find(fn(Invoice $eInvoice) => (
-			$eInvoice['priceIncludingVat'] < 0.0 and
-			in_array($eInvoice['paymentStatus'], [NULL, Invoice::NOT_PAID, Invoice::PARTIAL_PAID, Invoice::FAILED], TRUE)
-		));
+		$cInvoiceCredit = $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['priceIncludingVat'] < 0.0);
 
 		$cSaleCredit = $cInvoiceCredit->empty() ? new \Collection() : Sale::model()
-			->select(['id', 'duplicateOf'])
+			->select(['id', 'duplicateOf', 'invoice'])
 			->whereInvoice('IN', $cInvoiceCredit)
 			->wherePass('!=', NULL)
 			->getCollection();
 
-		$cSaleDeducted = \pass\PaymentLib::getCreditNotesDeducted($cSaleCredit);
-		$deducted = self::getIdsDeducted($cSaleDeducted);
-		$credits = $cInvoiceCredit->getIds();
+		$deducted = [];
+		$credits = $cInvoiceCredit
+			->find(fn(Invoice $eInvoice) => in_array($eInvoice['paymentStatus'], [NULL, Invoice::NOT_PAID, Invoice::PARTIAL_PAID, Invoice::FAILED], TRUE))
+			->getIds();
+		$paid = $cInvoiceCredit
+			->find(fn(Invoice $eInvoice) => $eInvoice['paymentStatus'] === Invoice::PAID)
+			->getIds();
 
-		// Ce qui est déjà rendu de chaque avoir déduit, facturé à part (`\pass\PassLib::refund()`)
+		// Ce qui est déjà rendu de chaque avoir, et ce qui en reste à rendre, facturé à part (`\pass\PassLib::refund()`). Rendu
+		// en entier, il n'a plus rien à rendre, et ses parts ne se lisent pas
 		$refunded = [];
+		$refundLeft = array_fill_keys($cSaleCredit->getColumnCollection('invoice')->getIds(), 0.0);
 
-		foreach($cSaleDeducted as $eSaleDeducted) {
-			if($eSaleDeducted['invoice']->notEmpty()) {
-				$refunded[$eSaleDeducted['invoice']['id']] = $eSaleDeducted['refunded'];
+		foreach(\pass\PaymentLib::getCreditNotesWithParts($cSaleCredit->find(fn(Sale $eSaleCredit) => in_array($eSaleCredit['invoice']['id'], $paid, TRUE) === FALSE)) as $eSaleCredit) {
+
+			$invoiceId = $eSaleCredit['invoice']['id'];
+
+			$refunded[$invoiceId] = $eSaleCredit['refunded'];
+			$refundLeft[$invoiceId] = $eSaleCredit['refund'];
+
+			if(
+				in_array($invoiceId, $credits, TRUE) and
+				\pass\PaymentLib::isDeducted($eSaleCredit)
+			) {
+				$deducted[] = $invoiceId;
 			}
+
 		}
 
-		['settled' => $settled, 'overpaid' => $overpaid] = self::getFinalsShown($cInvoice);
+		['covered' => $covered, 'settled' => $settled, 'overpaid' => $overpaid, 'owed' => $owed] = self::getFinalsShown($cInvoice);
+
+		$cardAwaited = self::getIdsCardAwaited($cInvoice);
 
 		foreach($cInvoice as $eInvoice) {
 
+			$eInvoice['finalCovered'] = in_array($eInvoice['id'], $covered, TRUE);
+			$eInvoice['passCardAwaited'] = in_array($eInvoice['id'], $cardAwaited, TRUE);
 			$eInvoice['refundedShown'] = NULL;
+			$eInvoice['refundLeftShown'] = $refundLeft[$eInvoice['id']] ?? NULL;
 			$eInvoice['settledShown'] = NULL;
 			$eInvoice['overpaidShown'] = NULL;
+			$eInvoice['deductedShown'] = NULL;
+			$eInvoice['owedShown'] = ($eInvoice['paymentStatus'] === Invoice::NEVER_PAID) ? NULL : ($owed[$eInvoice['id']] ?? NULL);
 
 			if(array_key_exists($eInvoice['id'], $settled)) {
 
@@ -89,7 +137,8 @@ class InvoiceLib extends InvoiceCrud {
 			} else if(array_key_exists($eInvoice['id'], $overpaid)) {
 
 				$eInvoice['paymentStatusShown'] = Sale::OVERPAID;
-				$eInvoice['overpaidShown'] = $overpaid[$eInvoice['id']];
+				$eInvoice['overpaidShown'] = $overpaid[$eInvoice['id']]['overpaid'];
+				$eInvoice['deductedShown'] = ($overpaid[$eInvoice['id']]['deducted'] > 0.0) ? $overpaid[$eInvoice['id']] : NULL;
 
 			} else if(in_array($eInvoice['id'], $deducted, TRUE)) {
 
@@ -111,28 +160,96 @@ class InvoiceLib extends InvoiceCrud {
 
 		}
 
+		self::fillPassLate($cInvoice);
+
+	}
+
+	/**
+	 * La part en retard des échéances que porte la finale d'un abonnement (`passLate`, `\pass\PaymentLib::getLateByInvoices()`),
+	 * sur les factures d'une même structure. `NULL` pour toute autre facture, pour celle qui regroupe d'autres ventes et
+	 * pour celle qui n'attend pas de règlement. Aucune requête sans finale d'abonnement qui en attend un.
+	 */
+	public static function fillPassLate(\Collection $cInvoice): void {
+
+		$cInvoice->expects(['passSubscription', 'sales']);
+
+		$late = \pass\PaymentLib::getLateByInvoices($cInvoice->find(fn(Invoice $eInvoice) => (
+			$eInvoice['passSubscription'] and
+			count($eInvoice['sales']) === 1 and
+			$eInvoice->isAwaitingPayment()
+		)));
+
+		foreach($cInvoice as $eInvoice) {
+			$eInvoice['passLate'] = $late[$eInvoice['id']] ?? NULL;
+		}
+
+	}
+
+	/**
+	 * Les finales d'abonnement de la structure qui attendent un règlement, indexées par leur identifiant, avec leur part en
+	 * retard (`fillPassLate()`) : ce que les filtres et les totaux d'une liste ne tirent pas des colonnes de la facture.
+	 *
+	 * Lues par `Invoice::model()` : l'appel précède les conditions que l'appelant y pose.
+	 */
+	public static function getPassAwaiting(\structure\Structure $eStructure): \Collection {
+
+		$mInvoice = Invoice::model();
+
+		self::applyAwaitingPayment($mInvoice);
+
+		$cInvoice = $mInvoice
+			->select([
+				'id', 'structure', 'status', 'paymentStatus', 'sales', 'priceIncludingVat', 'date', 'dueDate', 'remindedAt', 'secondRemindedAt',
+				'passSubscription' => new \Sql('TRUE', 'bool')
+			])
+			->whereStructure($eStructure)
+			->where(new SaleModel()
+				->whereInvoice(new \Sql('m1.id'))
+				->wherePass('!=', NULL)
+				->existsSql())
+			->getCollection(index: 'id');
+
+		self::fillPassLate($cInvoice);
+
+		return $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['passLate'] !== NULL);
+
 	}
 
 	/**
 	 * Parmi des factures, les finales d'abonnement que leurs avoirs soldent (`\pass\PaymentLib::getFinalsSettled()`),
-	 * indexées par facture : le réglé, le déduit, les numéros des avoirs et le jour qui la solde. Une finale réglée en
-	 * entier n'y est pas, ni une facture qui regroupe d'autres ventes, dont elle attend aussi le règlement. En base, la
-	 * finale soldée garde l'état de ses règlements : ce calcul dit à l'écran qu'elle n'attend plus rien
+	 * indexées par facture : le réglé, le déduit, le nombre des avoirs qui en déduisent encore, les numéros de tous
+	 * et le jour qui la solde. Une finale réglée en entier n'y est pas, ni une facture qui regroupe d'autres ventes, dont
+	 * elle attend aussi le règlement. En base, la finale soldée garde l'état de ses règlements : ce calcul dit à l'écran
+	 * qu'elle n'attend plus rien
 	 * (`fillPaymentStatusShown()`). Les requêtes le disent par `\pass\PaymentLib::applyFinalsSettled()`.
 	 *
-	 * @return array<int, array{paid: float, deducted: float, creditNotes: list<string>, settledAt: ?string}>
+	 * @return array<int, array{paid: float, deducted: float, count: int, creditNotes: list<string>, settledAt: ?string}>
 	 */
 	public static function getSettled(\Collection $cInvoice): array {
 		return self::getFinalsShown($cInvoice)['settled'];
 	}
 
 	/**
-	 * Parmi des factures, ce que `\pass\PaymentLib::getFinalsSettled()` dit des finales d'abonnement, indexé par facture :
-	 * les soldées (`getSettled()`) et celles à trop-perçu, avec ce qui reste à rendre au client.
+	 * Ce qui reste à régler sur la finale d'un abonnement, net des avoirs de ses livraisons, que son net ne compte pas :
+	 * chacun a sa propre facture (`\pass\PaymentLib::getFinalsSettled()`). Une finale réglée ou couverte n'a pas de reste, ni
+	 * une facture hors abonnement ou de plusieurs ventes, dont le net dit ce qu'elle attend. Celle qui ne sera pas payée en
+	 * a un, que son panneau de règlement propose et que sa page tait (`fillPaymentStatusShown()`).
 	 *
-	 * @return array{settled: array<int, array{paid: float, deducted: float, creditNotes: list<string>, settledAt: ?string}>, overpaid: array<int, float>}
+	 * @return ?array{remaining: float, deducted: float, count: int, creditNotes: list<string>}
 	 */
-	private static function getFinalsShown(\Collection $cInvoice): array {
+	public static function getOwed(Invoice $eInvoice): ?array {
+		return self::getFinalsShown(new \Collection([$eInvoice['id'] => $eInvoice]))['owed'][$eInvoice['id']] ?? NULL;
+	}
+
+	/**
+	 * Parmi des factures, ce que `\pass\PaymentLib::getFinalsSettled()` dit des finales d'abonnement, indexé par facture :
+	 * les soldées (`getSettled()`), celles à trop-perçu, avec ce qui reste à rendre au client et ce que les avoirs déduisent,
+	 * et celles qui doivent encore (`getOwed()`). `covered` nomme les factures des finales couvertes. Le panneau de règlement
+	 * lit les trois d'une seule lecture (`\payment\PaymentPageLib::fillFinalShown()`).
+	 *
+	 * @return array{covered: list<int>, settled: array<int, array{paid: float, deducted: float, count: int, creditNotes: list<string>, settledAt: ?string}>, overpaid: array<int, array{overpaid: float, deducted: float, count: int, creditNotes: list<string>}>, owed: array<int, array{remaining: float, deducted: float, count: int, creditNotes: list<string>}>}
+	 */
+	public static function getFinalsShown(\Collection $cInvoice): array {
 
 		$cInvoiceFinal = $cInvoice->find(fn(Invoice $eInvoice) => (
 			$eInvoice['priceIncludingVat'] > 0.0 and
@@ -140,7 +257,7 @@ class InvoiceLib extends InvoiceCrud {
 		));
 
 		if($cInvoiceFinal->empty()) {
-			return ['settled' => [], 'overpaid' => []];
+			return ['covered' => [], 'settled' => [], 'overpaid' => [], 'owed' => []];
 		}
 
 		$cSaleFinal = Sale::model()
@@ -151,9 +268,13 @@ class InvoiceLib extends InvoiceCrud {
 			->getCollection(index: 'id');
 
 		$finals = \pass\PaymentLib::getFinalsSettled($cSaleFinal);
-		$shown = ['settled' => [], 'overpaid' => []];
+		$shown = ['covered' => [], 'settled' => [], 'overpaid' => [], 'owed' => []];
 
-		foreach(['settled', 'overpaid'] as $type) {
+		foreach($finals['covered'] as $saleId) {
+			$shown['covered'][] = $cSaleFinal[$saleId]['invoice']['id'];
+		}
+
+		foreach(['settled', 'overpaid', 'owed'] as $type) {
 			foreach($finals[$type] as $saleId => $values) {
 				$shown[$type][$cSaleFinal[$saleId]['invoice']['id']] = $values;
 			}
@@ -165,10 +286,30 @@ class InvoiceLib extends InvoiceCrud {
 
 	/**
 	 * Si la facture est la finale d'un abonnement que ses avoirs couvrent (`\pass\PaymentLib::getFinalsCovered()`) :
-	 * rien n'y reste à encaisser, et elle ne se relance pas (`reminder()`, la route `invoice/{id}/remind` de l'API).
+	 * rien n'y reste à encaisser, et `reminder()` le dit.
 	 */
 	public static function isFinalCovered(Invoice $eInvoice): bool {
 		return \pass\PaymentLib::getFinalsCovered(new \Collection([$eInvoice['id'] => $eInvoice]))->notEmpty();
+	}
+
+	/**
+	 * Parmi des factures, celles d'un abonnement dont un débit de la carte n'a pas d'issue connue
+	 * (`\pass\PaymentLib::getSalesCardAwaited()`). Aucune lecture sans facture d'abonnement.
+	 *
+	 * @return list<int>
+	 */
+	public static function getIdsCardAwaited(\Collection $cInvoice): array {
+
+		$cInvoice->expects(['passSubscription', 'sales']);
+
+		$cInvoicePass = $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice['passSubscription']);
+
+		$salesAwaited = \pass\PaymentLib::getSalesCardAwaited(array_merge(...array_values($cInvoicePass->getColumn('sales'))));
+
+		return $cInvoicePass
+			->find(fn(Invoice $eInvoice) => array_intersect($eInvoice['sales'], $salesAwaited) !== [])
+			->getIds();
+
 	}
 
 	// Les factures d'avoirs de livraisons d'abonnement déduits de ce que doit la souscription
@@ -184,12 +325,28 @@ class InvoiceLib extends InvoiceCrud {
 
 	public static function getByStructure(\structure\Structure $eStructure, int $page = 0, \Search $search = new \Search()): array {
 
+		// Une structure sans la fonctionnalité Abonnements ne lit pas ce que ses avoirs déduits ont rendu (décidé le 2026-12-26)
+		$hasPass = \pass\PassSetting::isActive($eStructure);
+
 		// Les factures d'avoirs déduits de ce que doit une souscription ne rendent rien au client : Déduit les retient
 		// seules, À rembourser les écarte, et Remboursé ne retient que les avoirs dont l'argent est rendu. Elles se lisent
 		// avant que la liste pose ses conditions sur le modèle de la facture, que les calculs de l'abonnement requêtent aussi.
-		$invoicesDeducted = in_array($search->get('paymentStatus'), [SaleLib::SEARCH_DEDUCTED, SaleLib::SEARCH_TO_REFUND], TRUE) ?
-			self::getIdsDeducted(\pass\PaymentLib::getCreditNotesDeductedByStructure($eStructure)) :
+		$cSaleDeducted = (
+			in_array($search->get('paymentStatus'), [SaleLib::SEARCH_DEDUCTED, SaleLib::SEARCH_TO_REFUND], TRUE) or
+			($hasPass and $search->get('paymentStatus') === SaleLib::SEARCH_REFUNDED)
+		) ?
+			\pass\PaymentLib::getCreditNotesDeductedByStructure($eStructure) :
+			new \Collection();
+
+		$invoicesDeducted = self::getIdsDeducted($cSaleDeducted);
+
+		// Celles dont une part a déjà été rendue se disent Remboursé (`fillPaymentStatusShown()`), et se cherchent sous ce mot
+		$invoicesRefunded = $hasPass ?
+			self::getIdsDeducted($cSaleDeducted->find(fn(Sale $eSaleCredit) => $eSaleCredit['refunded'] > 0.0)) :
 			[];
+
+		// De même pour les finales d'abonnement, dont le retard et la relance viennent des échéances
+		$cInvoicePass = ($search->get('reminder') or $search->get('overdue')) ? self::getPassAwaiting($eStructure) : new \Collection();
 
 		if($search->get('customer')) {
 			$cCustomer = CustomerLib::getFromQuery($search->get('customer'), $eStructure, destination: Customer::INDIVIDUAL);
@@ -206,45 +363,9 @@ class InvoiceLib extends InvoiceCrud {
 
 		if($search->get('paymentStatus')) {
 
-			// Une facture d'avoir rend de l'argent au client, elle n'en attend aucun : Payé, Non payé et Payé partiellement ne
-			// retiennent que des factures, comme sur la liste des ventes (`SaleLib::getByStructure()`), Remboursé, À
-			// rembourser et Déduit que des factures d'avoir
-			// La finale d'un abonnement que ses avoirs couvrent n'attend plus rien, quel que soit l'état de ses règlements :
-			// ni Non payé ni Payé partiellement ne la retiennent, Soldée retient celle qui n'a pas de trop-perçu à rendre, et
-			// Trop-perçu celle qui en a un, que Payé ne retient plus
-			if($search->get('paymentStatus') === Invoice::NOT_PAID) {
-				Invoice::model()
-					->or(
-						fn() => $this->wherePaymentStatus(NULL),
-						fn() => $this->wherePaymentStatus(Invoice::NOT_PAID)
-					)
-					->wherePriceIncludingVat('>=', 0.0);
-				\pass\PaymentLib::applyFinalsNotCovered(Invoice::model(), 'm');
-			} else if($search->get('paymentStatus') === Invoice::PARTIAL_PAID) {
-				Invoice::model()
-					->wherePaymentStatus(Invoice::PARTIAL_PAID)
-					->wherePriceIncludingVat('>=', 0.0);
-				\pass\PaymentLib::applyFinalsNotCovered(Invoice::model(), 'm');
-			} else if($search->get('paymentStatus') === Invoice::PAID) {
-				Invoice::model()
-					->wherePaymentStatus(Invoice::PAID)
-					->wherePriceIncludingVat('>=', 0.0);
-				\pass\PaymentLib::applyFinalsNotOverpaid(Invoice::model(), 'm');
-			} else if($search->get('paymentStatus') === Invoice::OVERPAID) {
-				// Les autres factures à trop-perçu le sont en base
-				Invoice::model()->or(
-					fn() => $this->wherePaymentStatus(Invoice::OVERPAID),
-					function() {
-						$this
-							->or(
-								fn() => $this->wherePaymentStatus(NULL),
-								fn() => $this->wherePaymentStatus('!=', Invoice::NEVER_PAID)
-							)
-							->wherePriceIncludingVat('>', 0.0);
-						\pass\PaymentLib::applyFinalsOverpaid($this, 'm');
-					}
-				);
-			} else if($search->get('paymentStatus') === SaleLib::SEARCH_SETTLED) {
+			// Soldée ne retient que la finale d'un abonnement que ses avoirs couvrent sans trop-perçu à rendre, Remboursé, À rembourser
+			// et Déduit que des factures d'avoir. Les autres valeurs sont des états de règlement
+			if($search->get('paymentStatus') === SaleLib::SEARCH_SETTLED) {
 				Invoice::model()
 					->or(
 						fn() => $this->wherePaymentStatus(NULL),
@@ -253,12 +374,23 @@ class InvoiceLib extends InvoiceCrud {
 					->wherePriceIncludingVat('>', 0.0);
 				\pass\PaymentLib::applyFinalsSettled(Invoice::model(), 'm');
 			} else if($search->get('paymentStatus') === SaleLib::SEARCH_REFUNDED) {
-				Invoice::model()
+
+				$whereRefunded = fn() => $this
 					->wherePaymentStatus(Invoice::PAID)
 					->wherePriceIncludingVat('<', 0.0);
+
+				if($invoicesRefunded === []) {
+					$whereRefunded->call(Invoice::model());
+				} else {
+					Invoice::model()->or(
+						$whereRefunded,
+						fn() => $this->whereId('IN', $invoicesRefunded)
+					);
+				}
+
 			} else if($search->get('paymentStatus') === SaleLib::SEARCH_DEDUCTED) {
 				// Sans avoir déduit, la liste vide du IN ne retient aucune facture
-				Invoice::model()->whereId('IN', $invoicesDeducted);
+				Invoice::model()->whereId('IN', array_diff($invoicesDeducted, $invoicesRefunded));
 			} else if($search->get('paymentStatus') === SaleLib::SEARCH_TO_REFUND) {
 				Invoice::model()
 					->or(
@@ -268,7 +400,7 @@ class InvoiceLib extends InvoiceCrud {
 					->wherePriceIncludingVat('<', 0.0)
 					->whereId('NOT IN', $invoicesDeducted, if: $invoicesDeducted !== []);
 			} else {
-				Invoice::model()->wherePaymentStatus($search->get('paymentStatus'));
+				self::applyPaymentStatus(Invoice::model(), $search->get('paymentStatus'));
 			}
 
 		}
@@ -278,13 +410,28 @@ class InvoiceLib extends InvoiceCrud {
 			self::applyAwaitingPayment(Invoice::model());
 
 			if($search->get('overdue')) {
-				Invoice::model()->whereDueDate('<', \Clock::date());
+				Invoice::model()->where(self::getLateSql($cInvoicePass));
 			}
 
 		}
 
 		if($search->get('toSend')) {
 			self::applyToSend(Invoice::model());
+		}
+
+		// Une facture sort dans chaque mois où elle a reçu un règlement, comme une vente (`SaleLib::getByStructure()`)
+		if($search->get('paidAt')) {
+
+			$paidMonth = $search->get('paidAt').'%';
+
+			Invoice::model()->where(
+				new \payment\PaymentModel()
+					->whereInvoice(new \Sql('m1.id'))
+					->whereStatus(\payment\Payment::PAID)
+					->wherePaidAt('LIKE', $paidMonth)
+					->existsSql()
+			);
+
 		}
 
 		// Un montant tapé se retrouve à l'euro près, et sans son signe : on cherche une facture ou un avoir par la
@@ -324,8 +471,8 @@ class InvoiceLib extends InvoiceCrud {
 			$eConfiguration = $eStructure->conf(Configuration::class);
 
 			match($search->get('reminder')) {
-				Invoice::REMINDER_NONE => self::applyUnreminded(Invoice::model(), $eConfiguration),
-				Invoice::REMINDER_FIRST, Invoice::REMINDER_SECOND, Invoice::REMINDER_ANY => self::applyReminder(Invoice::model(), $eConfiguration, $search->get('reminder'))
+				Invoice::REMINDER_NONE => self::applyUnreminded(Invoice::model(), $eConfiguration, $cInvoicePass),
+				Invoice::REMINDER_FIRST, Invoice::REMINDER_SECOND, Invoice::REMINDER_ANY => self::applyReminder(Invoice::model(), $eConfiguration, $cInvoicePass, $search->get('reminder'))
 			};
 
 		}
@@ -349,20 +496,73 @@ class InvoiceLib extends InvoiceCrud {
 	}
 
 	/**
+	 * Ne retient que les factures dont le règlement est dans l'état demandé, comme la recherche de l'écran des factures et comme
+	 * le filtre de l'API (`Invoice_0_1betaApi::getList()`). Se pose sur la requête de tête.
+	 *
+	 * @param bool $withCreditNotes L'écran cherche une facture d'avoir sous Remboursé, À rembourser ou Déduit. L'API n'a que
+	 * l'état du règlement, sous lequel elle la rend.
+	 */
+	public static function applyPaymentStatus(InvoiceModel $mInvoice, string $paymentStatus, bool $withCreditNotes = FALSE): void {
+
+		if($paymentStatus === Invoice::NOT_PAID) {
+			$mInvoice->or(
+				fn() => $this->wherePaymentStatus(NULL),
+				fn() => $this->wherePaymentStatus(Invoice::NOT_PAID)
+			);
+		} else if($paymentStatus === Invoice::OVERPAID) {
+			// Les autres factures à trop-perçu le sont en base
+			$mInvoice->or(
+				fn() => $this->wherePaymentStatus(Invoice::OVERPAID),
+				function() {
+					$this
+						->or(
+							fn() => $this->wherePaymentStatus(NULL),
+							fn() => $this->wherePaymentStatus('!=', Invoice::NEVER_PAID)
+						)
+						->wherePriceIncludingVat('>', 0.0);
+					\pass\PaymentLib::applyFinalsOverpaid($this, 'm');
+				}
+			);
+		} else {
+			$mInvoice->wherePaymentStatus($paymentStatus);
+		}
+
+		// Une facture d'avoir rend de l'argent au client, elle n'en attend aucun : Payé, Non payé et Payé partiellement ne
+		// retiennent que des factures, comme sur la liste des ventes (`SaleLib::getByStructure()`)
+		if(
+			$withCreditNotes === FALSE and
+			in_array($paymentStatus, [Invoice::NOT_PAID, Invoice::PARTIAL_PAID, Invoice::PAID], TRUE)
+		) {
+			$mInvoice->wherePriceIncludingVat('>=', 0.0);
+		}
+
+		// La finale d'un abonnement que ses avoirs couvrent n'attend plus rien, quel que soit l'état de ses règlements :
+		// ni Non payé ni Payé partiellement ne la retiennent, et Trop-perçu retient celle qui en a un, que Payé ne retient plus
+		if(in_array($paymentStatus, [Invoice::NOT_PAID, Invoice::PARTIAL_PAID], TRUE)) {
+			\pass\PaymentLib::applyFinalsNotCovered($mInvoice, 'm');
+		} else if($paymentStatus === Invoice::PAID) {
+			\pass\PaymentLib::applyFinalsNotOverpaid($mInvoice, 'm');
+		}
+
+	}
+
+	/**
 	 * Les factures à relancer : émises, sans règlement, échues depuis la veille au moins, et qui
 	 * attendent leur première relance, ou leur deuxième quand la structure la permet et que la première
-	 * date du délai réglé. Un avoir ne se relance pas, et une facture réglée en partie non plus, la
-	 * relance annonçant le montant entier. `$reminder` borne la requête à une file, `REMINDER_ANY` les
-	 * réunit. `Invoice::getPendingReminder()` en est le pendant sur un élément.
+	 * date du délai réglé. Un avoir ne se relance pas, une facture réglée en partie non plus : la relance
+	 * annonce le net du PDF qu'elle joint, qui ne retire pas le règlement. La finale d'un abonnement suit ses
+	 * échéances (`$cInvoicePass`, lue par `getPassAwaiting()`), et sa relance réclame leur part en retard.
+	 * `$reminder` borne la requête à une file, `REMINDER_ANY` les réunit. `Invoice::getPendingReminder()` en est
+	 * le pendant sur un élément.
 	 *
 	 * Ce qui reste à encaisser est le critère de `applyAwaitingPayment()`, finale couverte écartée comprise, et la
 	 * relance n'y ajoute que sa file (`applyReminderQueue()`). Comme `applyAwaitingPayment()`, elle se pose sur une
 	 * requête de tête.
 	 */
-	public static function applyReminder(InvoiceModel $mInvoice, Configuration $eConfiguration, string $reminder = Invoice::REMINDER_ANY): void {
+	public static function applyReminder(InvoiceModel $mInvoice, Configuration $eConfiguration, \Collection $cInvoicePass, string $reminder = Invoice::REMINDER_ANY): void {
 
 		self::applyAwaitingPayment($mInvoice);
-		self::applyReminderQueue($mInvoice, $eConfiguration, $reminder);
+		self::applyReminderQueuePass($mInvoice, $eConfiguration, $cInvoicePass, $reminder);
 
 	}
 
@@ -415,29 +615,48 @@ class InvoiceLib extends InvoiceCrud {
 
 	}
 
+	// La même file, où les finales d'abonnement (`$cInvoicePass`) entrent par leurs échéances et non par leurs colonnes
+	private static function applyReminderQueuePass(InvoiceModel $mInvoice, Configuration $eConfiguration, \Collection $cInvoicePass, string $reminder): void {
+
+		$reminders = ($reminder === Invoice::REMINDER_ANY) ? [Invoice::REMINDER_FIRST, Invoice::REMINDER_SECOND] : [$reminder];
+		$cInvoiceReminder = $cInvoicePass->find(fn(Invoice $eInvoice) => in_array($eInvoice->getPendingReminder(), $reminders, TRUE));
+
+		// `or()` lie ses fonctions au modèle, où `self` ne désigne plus cette classe
+		$applyQueue = self::applyReminderQueue(...);
+
+		$mInvoice->or(
+			fn() => $applyQueue($this->whereId('NOT IN', $cInvoicePass, if: $cInvoicePass->notEmpty()), $eConfiguration, $reminder),
+			fn() => $this->whereId('IN', $cInvoiceReminder)
+		);
+
+	}
+
 	/**
 	 * Les factures échues qui attendent un règlement et qu'aucune file de relance ne prend : une
 	 * première relance faite sans deuxième à venir, ou un règlement partiel, que la relance ne couvre
-	 * pas. Aucune relance ne les fait donc sortir : seuls le règlement pointé ou le délai de deuxième
-	 * relance, qui les rend à `applyReminder()`, le font.
+	 * pas, sauf celle d'un abonnement. Aucune relance ne les fait donc sortir. Le règlement pointé le
+	 * fait, comme le délai de deuxième relance et, sur un abonnement, une nouvelle échéance en retard,
+	 * qui les rendent à `applyReminder()`.
 	 *
 	 * La file de relance est citée et non recopiée. La citation part de `new InvoiceModel()` : elle
 	 * vise le même module que la requête qu'elle filtre.
 	 */
-	public static function applyUnreminded(InvoiceModel $mInvoice, Configuration $eConfiguration): void {
+	public static function applyUnreminded(InvoiceModel $mInvoice, Configuration $eConfiguration, \Collection $cInvoicePass): void {
 
 		// La citation ne porte que la file (`applyReminderQueue()`), jamais `applyReminder()` : la condition de la finale
 		// couverte (`\pass\PaymentLib::applyFinalsNotCovered()`) nomme la facture par `m1`, qui désignerait dans la
 		// citation la facture de tête et non la facture citée. Ce qui reste à encaisser, finale couverte écartée, est déjà
 		// posé sur la requête de tête par `applyAwaitingPayment()`.
 		$mInvoiceReminder = new InvoiceModel();
-		self::applyReminderQueue($mInvoiceReminder, $eConfiguration, Invoice::REMINDER_ANY);
+		self::applyReminderQueuePass($mInvoiceReminder, $eConfiguration, $cInvoicePass, Invoice::REMINDER_ANY);
+
+		$inQueue = $mInvoiceReminder->whereId(new \Sql('m1.id'))->existsSql();
 
 		self::applyAwaitingPayment($mInvoice);
 
 		$mInvoice
-			->whereDueDate('<', \Clock::date())
-			->where('NOT '.$mInvoiceReminder->whereId(new \Sql('m1.id'))->existsSql());
+			->where(self::getLateSql($cInvoicePass))
+			->where('NOT '.$inQueue);
 
 	}
 
@@ -495,9 +714,69 @@ class InvoiceLib extends InvoiceCrud {
 	}
 
 	/**
+	 * La somme de ce qui reste à régler sur les factures d'une requête, à l'accueil comme dans les tuiles de la liste. Une
+	 * requête sans facture rend zéro, où `SUM()` rendrait `NULL`.
+	 *
+	 * Chacune y compte pour le reste que dit sa page, et que rend `\payment\PaymentTransactionLib::getRemainingByElement()`
+	 * pour une seule : son net, acomptes déduits, moins ce que ses règlements en ont payé. `paymentAmount` ne se remplit qu'à
+	 * l'arrivée d'un règlement, son absence vaut donc zéro réglé.
+	 *
+	 * La finale d'un abonnement dont un avoir déduit encore une part doit moins que son net, que l'avoir laisse entier. Son
+	 * reste vient de la règle que suit sa page (`getOwed()`) : une seconde écriture en SQL pourrait s'en écarter. Celle dont
+	 * l'avoir est déjà rendu au client garde son net, comme sur sa page.
+	 *
+	 * Ces finales sont parmi celles de la structure (`$cInvoicePass`, `getPassAwaiting()`). Leur reste se lit par
+	 * `Invoice::model()` : l'appel précède les conditions que l'appelant y pose.
+	 */
+	public static function getRemainingSql(\Collection $cInvoicePass): \Sql {
+
+		$owed = array_filter(self::getFinalsShown($cInvoicePass)['owed'], fn(array $values) => $values['deducted'] > 0.0);
+
+		return self::getSumSql(array_map(fn(array $values) => $values['remaining'], $owed));
+
+	}
+
+	/**
+	 * La somme que réclament les relances des factures échues d'une requête, comme leur e-mail : la part en retard de la
+	 * finale d'un abonnement (`$cInvoicePass`, `getPassAwaiting()`), et tout ce qui reste à régler sur une autre facture.
+	 */
+	public static function getLateAmountSql(\Collection $cInvoicePass): \Sql {
+		return self::getSumSql($cInvoicePass->makeArray(fn(Invoice $eInvoice) => $eInvoice['passLate']['amount'], preserveKeys: TRUE));
+	}
+
+	private static function getSumSql(array $amounts): \Sql {
+		return new \Sql('COALESCE(SUM('.self::getCaseSql($amounts, 'netPriceIncludingVat - COALESCE(paymentAmount, 0)').'), 0)', 'float');
+	}
+
+	/**
+	 * Le jour depuis lequel chaque facture d'une requête est en retard, `Invoice::getLateDate()` pour la finale d'un
+	 * abonnement (`$cInvoicePass`, `getPassAwaiting()`), `NULL` compris, et la date d'échéance pour une autre facture.
+	 */
+	public static function getLateDateSql(\Collection $cInvoicePass): string {
+		return self::getCaseSql($cInvoicePass->makeArray(fn(Invoice $eInvoice) => $eInvoice->getLateDate(), preserveKeys: TRUE), 'dueDate');
+	}
+
+	private static function getLateSql(\Collection $cInvoicePass): string {
+		return self::getLateDateSql($cInvoicePass).' < '.Invoice::model()->format(\Clock::date());
+	}
+
+	// La valeur que `$values` donne à chaque facture, par identifiant, et l'expression `$default` pour toute autre
+	private static function getCaseSql(array $values, string $default): string {
+
+		$cases = '';
+
+		foreach($values as $invoiceId => $value) {
+			$cases .= ' WHEN '.$invoiceId.' THEN '.Invoice::model()->format($value);
+		}
+
+		return ($cases === '') ? $default : 'CASE id'.$cases.' ELSE '.$default.' END';
+
+	}
+
+	/**
 	 * Les chiffres des tuiles de la liste des factures, sur toute la structure et jamais sur une recherche :
-	 * pour chaque tuile, le nombre de factures et leur reste à régler. Un montant à régler est le reste dû et non
-	 * le montant facturé, comme à l'accueil (`DashboardLib::getUnpaid()`).
+	 * pour chaque tuile, le nombre de factures et leur reste à régler (`getRemainingSql()`), ou ce que leur relance
+	 * réclame (`getLateAmountSql()`), comme à l'accueil (`DashboardLib::getUnpaid()`).
 	 *
 	 * `from` est le premier jour compté par les factures en attente de règlement, que leur tuile porte dans son lien.
 	 *
@@ -506,7 +785,9 @@ class InvoiceLib extends InvoiceCrud {
 	public static function getFigures(\structure\Structure $eStructure): array {
 
 		$from = self::getFiguresFrom();
-		$remaining = new \Sql('COALESCE(SUM(priceIncludingVat - COALESCE(paymentAmount, 0)), 0)', 'float');
+		$cInvoicePass = self::getPassAwaiting($eStructure);
+		$remaining = self::getRemainingSql($cInvoicePass);
+		$late = self::getLateAmountSql($cInvoicePass);
 
 		$mInvoiceDue = Invoice::model();
 		self::applyAwaitingPayment($mInvoiceDue);
@@ -529,12 +810,12 @@ class InvoiceLib extends InvoiceCrud {
 		foreach([Invoice::REMINDER_FIRST, Invoice::REMINDER_SECOND] as $reminder) {
 
 			$mInvoiceReminder = Invoice::model()->whereStructure($eStructure);
-			self::applyReminder($mInvoiceReminder, $eStructure->conf(Configuration::class), $reminder);
+			self::applyReminder($mInvoiceReminder, $eStructure->conf(Configuration::class), $cInvoicePass, $reminder);
 
 			$eInvoiceReminder = $mInvoiceReminder
 				->select([
 					'number' => new \Sql('COUNT(*)', 'int'),
-					'due' => $remaining
+					'due' => $late
 				])
 				->get();
 
@@ -593,6 +874,50 @@ class InvoiceLib extends InvoiceCrud {
 	}
 
 	/**
+	 * La facture d'acompte que rend un règlement négatif, celui de l'avoir qui la corrige (`createDepositCreditNote()`),
+	 * avec son propre règlement. Vide pour tout autre règlement.
+	 */
+	public static function getDepositByRefund(\payment\Payment $ePayment): Invoice {
+
+		$ePayment->expects(['amountIncludingVat', 'invoice', 'invoiceProfile']);
+
+		if(
+			$ePayment['amountIncludingVat'] >= 0.0 or
+			$ePayment['invoiceProfile'] !== \payment\Payment::DEPOSIT or
+			$ePayment['invoice']->empty()
+		) {
+			return new Invoice();
+		}
+
+		$eInvoiceCredit = Invoice::model()
+			->select([
+				'creditNoteOf' => ['invoicing', 'depositSale', 'depositPayment' => ['partnerId', 'paidAt']]
+			])
+			->whereId($ePayment['invoice'])
+			->get();
+
+		return $eInvoiceCredit->empty() ? new Invoice() : $eInvoiceCredit['creditNoteOf'];
+
+	}
+
+	/**
+	 * Les avoirs non annulés d'une facture d'acompte, chacun avec le règlement qui la rembourse.
+	 */
+	public static function getCreditNotesByDeposit(Invoice $eInvoiceDeposit): \Collection {
+
+		return Invoice::model()
+			->select([
+				'id', 'invoicing', 'number', 'priceIncludingVat',
+				'depositPayment' => \payment\Payment::getSelection()
+			])
+			->whereCreditNoteOf($eInvoiceDeposit)
+			->whereStatus('!=', Invoice::CANCELED)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+	}
+
+	/**
 	 * Même chose depuis des ventes seules, pour l'écran de création qui prévient avant que la
 	 * facture n'existe.
 	 */
@@ -641,7 +966,8 @@ class InvoiceLib extends InvoiceCrud {
 
 		}
 
-		return $cInvoice->sort(['number' => SORT_ASC]);
+		// Factur-X et l'UBL citent dans cet ordre les factures qu'un avoir corrige
+		return $cInvoice->sort(['number' => SORT_ASC], binary: TRUE);
 
 	}
 
@@ -704,28 +1030,25 @@ class InvoiceLib extends InvoiceCrud {
 	}
 
 	/**
-	 * Combien de factures attendent chaque relance, en une requête : une facture jamais relancée
-	 * attend la première, une facture relancée que le critère retient attend la deuxième.
-	 *
-	 * @return array{first: int, second: int}
+	 * Ce que les factures d'acompte de la vente ont facturé, leurs avoirs déduits. Celles qui attendent leur numéro
+	 * comptent : elles sont confirmées et ne se retirent plus.
 	 */
-	public static function countReminder(\structure\Structure $eStructure): array {
+	public static function getDepositsAmount(Sale $eSale): float {
 
-		$mInvoice = Invoice::model()->whereStructure($eStructure);
+		return round(Invoice::model()
+			->whereDepositSale($eSale)
+			->whereStatus('IN', [Invoice::CONFIRMED, Invoice::GENERATED])
+			->getValue(new \Sql('COALESCE(SUM(priceIncludingVat), 0)', 'float')), 2);
 
-		self::applyReminder($mInvoice, $eStructure->conf(Configuration::class));
+	}
 
-		$eInvoice = $mInvoice
-			->select([
-				Invoice::REMINDER_FIRST => new \Sql('COALESCE(SUM(remindedAt IS NULL), 0)', 'int'),
-				Invoice::REMINDER_SECOND => new \Sql('COALESCE(SUM(remindedAt IS NOT NULL), 0)', 'int')
-			])
-			->get();
+	/** Les factures d'acompte de la vente, numérotées, que leurs avoirs n'ont pas entièrement rendues. */
+	public static function getDepositsToCredit(Sale $eSale): \Collection {
 
-		return [
-			Invoice::REMINDER_FIRST => $eInvoice[Invoice::REMINDER_FIRST],
-			Invoice::REMINDER_SECOND => $eInvoice[Invoice::REMINDER_SECOND]
-		];
+		return self::getDepositsBySale($eSale)->find(fn(Invoice $eInvoice) => (
+			$eInvoice['creditNoteOf']->empty() and
+			self::getDepositToCredit($eInvoice) > 0.0
+		));
 
 	}
 
@@ -758,30 +1081,37 @@ class InvoiceLib extends InvoiceCrud {
 
 	}
 
-	public static function getByCustomer(Customer $eCustomer, bool $withDraft = TRUE): \Collection {
+	/**
+	 * Les factures d'un client. `$numbered` ne garde que celles qui lui sont remises : numérotées, le numéro n'étant posé
+	 * qu'à la génération. La fiche client de la structure les garde toutes, brouillons compris.
+	 */
+	public static function getByCustomer(Customer $eCustomer, bool $numbered = FALSE): \Collection {
 
 		return Invoice::model()
 			->select(Invoice::getSelection())
 			->whereCustomer($eCustomer)
-			->whereStatus('!=', Invoice::DRAFT, if: $withDraft === FALSE)
+			->whereStatus('!=', Invoice::DRAFT, if: $numbered)
+			->whereNumber('!=', NULL, if: $numbered)
 			->sort(['id' => SORT_DESC])
 			->getCollection();
 
 	}
 
-	public static function getByCustomers(\Collection $cCustomer, ?int $limit = NULL, int $offset = 0, bool $withDraft = TRUE): \Collection {
+	/** Les factures de plusieurs fiches client, `$numbered` comme dans `getByCustomer()`. */
+	public static function getByCustomers(\Collection $cCustomer, ?int $limit = NULL, int $offset = 0, bool $numbered = FALSE): \Collection {
 
 		return Invoice::model()
 			->select(Invoice::getSelection())
 			->whereCustomer('IN', $cCustomer)
-			->whereStatus('!=', Invoice::DRAFT, if: $withDraft === FALSE)
+			->whereStatus('!=', Invoice::DRAFT, if: $numbered)
+			->whereNumber('!=', NULL, if: $numbered)
 			->sort(['id' => SORT_DESC])
 			->getCollection($offset, $limit);
 
 	}
 
 	/**
-	 * Le nombre de factures d'un client hors brouillons, par structure.
+	 * Le nombre de factures remises à un client, par structure : celles que `getByCustomers()` rend avec `$numbered`.
 	 */
 	public static function countByCustomers(\Collection $cCustomer): array {
 
@@ -796,6 +1126,7 @@ class InvoiceLib extends InvoiceCrud {
 			])
 			->whereCustomer('IN', $cCustomer)
 			->whereStatus('!=', Invoice::DRAFT)
+			->whereNumber('!=', NULL)
 			->group('structure')
 			->getCollection()
 			->getColumn('count', 'structure');
@@ -820,8 +1151,10 @@ class InvoiceLib extends InvoiceCrud {
 	 */
 	public static function getForReminder(\structure\Structure $eStructure, string $reminder): \Collection {
 
+		$cInvoicePass = self::getPassAwaiting($eStructure);
+
 		$mInvoice = Invoice::model()->whereStructure($eStructure);
-		self::applyReminder($mInvoice, $eStructure->conf(Configuration::class), $reminder);
+		self::applyReminder($mInvoice, $eStructure->conf(Configuration::class), $cInvoicePass, $reminder);
 
 		return $mInvoice
 			->select(Invoice::getSelection())
@@ -839,20 +1172,19 @@ class InvoiceLib extends InvoiceCrud {
 	 */
 	public static function reminderCollection(\structure\Structure $eStructure, \Collection $cInvoice, string $reminder): \Collection {
 
-		// La finale d'un abonnement que ses avoirs couvrent n'attend plus rien, quel que soit l'état de ses règlements
-		$cInvoiceCovered = \pass\PaymentLib::getFinalsCovered($cInvoice);
+		self::fillPassLate($cInvoice);
 
-		$cInvoiceReminder = $cInvoice->find(fn(Invoice $eInvoice) => (
-			$cInvoiceCovered->offsetExists($eInvoice['id']) === FALSE and
-			$eInvoice->getPendingReminder() === $reminder
-		));
+		$cInvoiceReminder = $cInvoice->find(fn(Invoice $eInvoice) => $eInvoice->getPendingReminder() === $reminder);
 
 		if($cInvoiceReminder->empty()) {
+
 			Invoice::fail(match($reminder) {
 				Invoice::REMINDER_FIRST => 'noReminderFirst',
 				Invoice::REMINDER_SECOND => 'noReminderSecond'
 			});
+
 			return $cInvoiceReminder;
+
 		}
 
 		foreach($cInvoiceReminder as $eInvoice) {
@@ -863,6 +1195,10 @@ class InvoiceLib extends InvoiceCrud {
 
 	}
 
+	/**
+	 * La relance que la facture attend, par e-mail, son PDF joint. Celle d'un abonnement réclame la part en retard à ce
+	 * jour (`fillPassLate()`), relue ici, et l'e-mail dit si un avoir en déduit une part, que le PDF ne retire pas.
+	 */
 	public static function reminder(\structure\Structure $eStructure, Invoice $eInvoice): void {
 
 		$eStructure->expects([
@@ -894,20 +1230,38 @@ class InvoiceLib extends InvoiceCrud {
 			return;
 		}
 
-		if($eInvoice->acceptReminder() === FALSE) {
-			Invoice::fail('fileAlreadyReminder');
-			return;
-		}
-
-		// `acceptReminder()` ne lit que la facture, et la finale couverte garde en base l'état de ses règlements
+		// Avant `acceptReminder()`, qui la refuse aussi mais sans dire que les avoirs la couvrent
 		if(self::isFinalCovered($eInvoice)) {
 			Invoice::fail('reminderCovered');
 			return;
 		}
 
+		self::fillPassLate(new \Collection([$eInvoice]));
+
+		if($eInvoice->acceptReminder() === FALSE) {
+			Invoice::fail('fileAlreadyReminder');
+			return;
+		}
+
+		// Lu avant la réservation : une relance partie sans son PDF ne se refait plus. Une facture partie par e-mail est close,
+		// et la régénérer ferait un autre document que celui du client
+		$pdf = PdfLib::getAttachmentByPdf($ePdfContent);
+
+		if($pdf === NULL) {
+			Invoice::fail($eInvoice->acceptRegenerate() ? 'fileMissingReminder' : 'fileMissingLocked', [$eInvoice['number']]);
+			return;
+		}
+
 		$cSale = SaleLib::getByInvoice($eInvoice);
 
-		$isSecond = ($eInvoice['remindedAt'] !== NULL);
+		$isSecond = $eInvoice->isReminded();
+
+		// La relance se réserve avant de partir, comme l'envoi de la facture (`updateEmailed()`) : deux relances parties
+		// ensemble ont jugé `acceptReminder()` sur la même lecture, et seule la première change la ligne
+		if(self::updateReminded($eInvoice) === FALSE) {
+			Invoice::fail('fileAlreadyReminder');
+			return;
+		}
 
 		if($isSecond) {
 
@@ -935,9 +1289,9 @@ class InvoiceLib extends InvoiceCrud {
 
 		}
 
-		$content = new PdfUi()->getReminderMail($eStructure, $eInvoice, $cSale, $customize, $template);
+		$eInvoice['owedShown'] = ($eInvoice->getPassLate() === NULL) ? NULL : self::getOwed($eInvoice);
 
-		$pdf = PdfLib::getContentByPdf($ePdfContent);
+		$content = new PdfUi()->getReminderMail($eStructure, $eInvoice, $cSale, $customize, $template);
 
 		// Un message par adresse, pour qu'aucun destinataire ne voie les autres
 		foreach($customerEmails as $customerEmail) {
@@ -954,11 +1308,33 @@ class InvoiceLib extends InvoiceCrud {
 
 		}
 
-		$property = $isSecond ? 'secondRemindedAt' : 'remindedAt';
+	}
 
-		$eInvoice[$property] = \Clock::date();
+	/**
+	 * Pose la date de la relance que la facture attend, à condition que son état de relance soit encore celui que porte
+	 * l'élément, sur lequel l'appelant a jugé la relance. Rend FALSE sans rien écrire quand une autre relance l'a changé
+	 * depuis la lecture. Une 1re relance efface la date d'une 2e envoyée pour une échéance précédente de l'abonnement
+	 * (`Invoice::isReminded()`).
+	 */
+	public static function updateReminded(Invoice $e): bool {
 
-		Invoice::model()->update($eInvoice, $eInvoice->extracts([$property]));
+		$e->expects(['remindedAt', 'secondRemindedAt']);
+
+		$date = \Clock::date();
+		$values = $e->isReminded() ? ['secondRemindedAt' => $date] : ['remindedAt' => $date, 'secondRemindedAt' => NULL];
+
+		$affected = Invoice::model()
+			->whereRemindedAt($e['remindedAt'])
+			->whereSecondRemindedAt($e['secondRemindedAt'])
+			->update($e, $values);
+
+		if($affected === 0) {
+			return FALSE;
+		}
+
+		$e->merge($values);
+
+		return TRUE;
 
 	}
 
@@ -970,7 +1346,11 @@ class InvoiceLib extends InvoiceCrud {
 
 	}
 
-	public static function create(Invoice $e): void {
+	/**
+	 * `$pass` : la résiliation d'un abonnement crée elle-même sa facture sous ses verrous (`\pass\PassLib::cancel()`), sans ce
+	 * qui la fermerait au producteur (`\pass\PassLib::getInvoiceRefusals()`).
+	 */
+	public static function create(Invoice $e, bool $pass = FALSE): void {
 
 		$e->expects([
 			'structure',
@@ -986,6 +1366,23 @@ class InvoiceLib extends InvoiceCrud {
 
 		Invoice::model()->beginTransaction();
 
+			// Une carte enregistrée sur un abonnement depuis `build()` se relit sous son verrou, pris avant celui de sa vente
+			if(
+				$e['profile'] === Invoice::FINAL and
+				$e['cSale']->first()->isPassSubscription() and
+				$pass === FALSE
+			) {
+
+				$refusal = \pass\PassLib::getInvoiceRefusal($e['cSale']->first(), lock: TRUE);
+
+				if($refusal !== NULL) {
+					Invoice::model()->commit();
+					Invoice::fail('sales.'.$refusal);
+					return;
+				}
+
+			}
+
 			// Une demande de remboursement posée sur un avoir depuis `build()` se relit sous verrou, avant toute autre lecture :
 			// `claim()` verrouille l'avoir, l'un attend l'autre. Seul, l'avoir remboursé se facture une fois Stripe d'accord
 			if($e['profile'] === Invoice::FINAL) {
@@ -998,6 +1395,22 @@ class InvoiceLib extends InvoiceCrud {
 					throw new \NotExpectedAction('Stripe refund requested on a sale of the invoice');
 				}
 
+			}
+
+			if(self::acceptCreateLocked($e) === FALSE) {
+				Invoice::model()->commit();
+				Invoice::fail('sales.complete');
+				return;
+			}
+
+			// Un envoi au TPE prend la vente avant de s'écrire : né depuis `build()`, il se voit sous son verrou
+			if(
+				$e['profile'] === Invoice::FINAL and
+				\payment\TerminalLib::isSentBySales($e['cSale'])
+			) {
+				Invoice::model()->commit();
+				Invoice::fail('sales.readerCheckout');
+				return;
 			}
 
 			$e['document'] = NULL;
@@ -1017,7 +1430,17 @@ class InvoiceLib extends InvoiceCrud {
 
 				case Invoice::FINAL :
 
-					self::createFinal($e);
+					// Rien n'est écrit : `commit()` ferme ce niveau, quand `rollBack()` déferait aussi la transaction d'un appelant
+					if(self::createFinal($e) === FALSE) {
+						Invoice::model()->commit();
+						return;
+					}
+
+					// La carte ne débite plus un abonnement facturé, sa part irait sur la vente sans la facture : à retirer quand
+					// le débit s'écrira sur elle
+					if($e['cSale']->first()->isPassSubscription()) {
+						\pass\PassLib::stopCard($e['cSale']->first()['pass']);
+					}
 					break;
 
 				case Invoice::DEPOSIT :
@@ -1057,6 +1480,48 @@ class InvoiceLib extends InvoiceCrud {
 
 	}
 
+	/**
+	 * Ce que `build()` a vérifié avant la transaction, relu sous verrou dans la transaction : deux demandes parties
+	 * ensemble, de deux onglets ou de deux personnes, l'ont lu toutes deux avant que l'une écrive. Une vente ne porte
+	 * qu'une facture (`SaleLib::getAcceptedForInvoice()`), et un règlement qu'une facture d'acompte
+	 * (`\payment\Payment::acceptDeposit()`). L'avoir d'une facture d'acompte a sa propre garde, sous le verrou de la
+	 * vente (`createDepositCreditNote()`).
+	 */
+	private static function acceptCreateLocked(Invoice $e): bool {
+
+		return match($e['profile']) {
+
+			// L'état et le trop-perçu se jugent comme dans `SaleLib::getAcceptedForInvoice()`
+			Invoice::FINAL => Sale::model()
+				->select(['id', 'invoice', 'overpaidAllocation', 'preparationStatus', 'paymentStatus'])
+				->whereId('IN', $e['cSale'])
+				->option('for-update')
+				->getCollection()
+				->contains(fn(Sale $eSale) => (
+					$eSale['invoice']->notEmpty() or
+					$eSale['overpaidAllocation'] !== NULL or
+					(
+						in_array($eSale['preparationStatus'], SellingSetting::SALE_INVOICE_STATUS) === FALSE and
+						(
+							in_array($eSale['preparationStatus'], SellingSetting::SALE_INVOICE_PAID_STATUS) === FALSE or
+							$eSale['paymentStatus'] !== Sale::PAID
+						)
+					)
+				)) === FALSE,
+
+			Invoice::DEPOSIT => (
+				$e['creditNoteOf']->notEmpty() or
+				\payment\Payment::model()
+					->select(['amountIncludingVat', 'source', 'status'])
+					->whereId($e['depositPayment'])
+					->getForUpdate()
+					->acceptDeposit()
+			)
+
+		};
+
+	}
+
 	public static function createDeposit(Invoice $e): void {
 
 		$e->expects([
@@ -1080,14 +1545,223 @@ class InvoiceLib extends InvoiceCrud {
 	}
 
 	/**
+	 * Les avoirs d'une facture d'acompte (`cInvoiceCredit`), ce qu'ils n'ont pas encore rendu (`depositToCredit`), et
+	 * l'entrée de sa vente en comptabilité, que `Invoice::acceptDepositCreditNote()` lit. Toute autre facture n'a aucun avoir.
+	 */
+	public static function fillDepositToCredit(Invoice $e): void {
+
+		$isDeposit = ($e->isDeposit() and $e['creditNoteOf']->empty());
+
+		$e['cInvoiceCredit'] = $isDeposit ? self::getCreditNotesByDeposit($e) : new \Collection();
+		$e['depositToCredit'] = $isDeposit ? round($e['priceIncludingVat'] + $e['cInvoiceCredit']->sum('priceIncludingVat'), 2) : 0.0;
+
+		if($isDeposit) {
+			$e['depositSale']['accountingHash'] = Sale::model()
+				->whereId($e['depositSale'])
+				->getValue('accountingHash');
+		}
+
+	}
+
+	/** Lève le refus d'un avoir que la facture d'acompte n'accepte plus, avec l'issue quand sa vente est en comptabilité. */
+	public static function checkDepositCreditNote(Invoice $e): bool {
+
+		if($e->acceptDepositCreditNote()) {
+			return TRUE;
+		}
+
+		// Une finale faite entre-temps se lit sur la page rechargée, comme un acompte que ses avoirs ont rendu
+		$isAccounted = (
+			$e['depositToCredit'] > 0.0 and
+			$e['depositOf']->empty() and
+			$e['depositSale']['accountingHash'] !== NULL
+		);
+
+		Invoice::fail($isAccounted ? 'depositCreditNote.accounted' : 'depositCreditNote');
+
+		return FALSE;
+
+	}
+
+	private static function getDepositToCredit(Invoice $eInvoiceDeposit): float {
+
+		$eInvoiceDeposit->expects(['priceIncludingVat']);
+
+		// Un avoir porte un montant négatif
+		$credited = Invoice::model()
+			->whereCreditNoteOf($eInvoiceDeposit)
+			->whereStatus('!=', Invoice::CANCELED)
+			->getValue(new \Sql('COALESCE(SUM(priceIncludingVat), 0)', 'float'));
+
+		return round($eInvoiceDeposit['priceIncludingVat'] + $credited, 2);
+
+	}
+
+	/**
+	 * Le réglé de la vente est-il déjà sous ses factures d'acompte ? Un règlement négatif y a été noté sans avoir, avant que
+	 * `\payment\PaymentTransactionLib::prepare()` le refuse, et l'avoir rendrait l'acompte une seconde fois.
+	 */
+	public static function isDepositRefunded(Sale $eSale): bool {
+
+		$paid = \payment\Payment::model()
+			->whereSale($eSale)
+			->whereStatus(\payment\Payment::PAID)
+			->getValue(new \Sql('COALESCE(SUM(amountIncludingVat), 0)', 'float'));
+
+		return round($paid, 2) < self::getDepositsAmount($eSale);
+
+	}
+
+	// Une facture d'acompte annulée rendrait à la vente un règlement que ses avoirs ont déjà remboursé
+	private static function checkNotCredited(Invoice $e): bool {
+
+		$e->expects(['profile', 'creditNoteOf']);
+
+		if(
+			$e->isDeposit() and
+			$e['creditNoteOf']->empty() and
+			self::getCreditNotesByDeposit($e)->notEmpty()
+		) {
+			Invoice::fail('status.credited', [$e]);
+			return FALSE;
+		}
+
+		return TRUE;
+
+	}
+
+	/** Les modes par lesquels la structure rend un acompte : ceux qui se choisissent à la main, sans la cagnotte, qui ne règle pas un acompte. */
+	public static function getDepositRefundMethods(Invoice $e): \Collection {
+
+		$e->expects(['structure', 'customer']);
+
+		return \payment\MethodLib::getForManualPayment($e['structure'], CustomerLib::getById($e['customer']['id']))
+			->find(fn(\payment\Method $eMethod) => $eMethod['fqn'] !== \payment\MethodLib::WALLET);
+
+	}
+
+	/**
+	 * Le mode, la date et le montant du remboursement d'un acompte, que `creditDeposit()` écrit. L'argent ne repart pas
+	 * avant d'être reçu, et le montant ne dépasse pas ce qui reste à rendre (`fillDepositToCredit()`).
+	 */
+	public static function buildDepositRefund(Invoice $e, array $input): \payment\Payment {
+
+		$e->expects(['structure', 'customer', 'depositPayment', 'depositToCredit']);
+
+		$ePayment = new \payment\Payment([
+			'structure' => $e['structure'],
+			'customer' => $e['customer'],
+			'source' => \payment\Payment::SALE,
+			'sale' => new Sale(),
+			'status' => \payment\Payment::PAID,
+		]);
+
+		$fw = new \FailWatch();
+
+		$ePayment->build(['method', 'paidAt'], $input);
+
+		$fw->validate();
+
+		if($ePayment['method']['fqn'] === \payment\MethodLib::WALLET) {
+			Invoice::fail('depositRefund.wallet', wrapper: 'method');
+		}
+
+		$paidAt = \payment\Payment::model()
+			->whereId($e['depositPayment'])
+			->getValue('paidAt');
+
+		if($ePayment['paidAt'] < $paidAt) {
+			Invoice::fail('depositRefund.paidAt', [$paidAt], 'paidAt');
+		}
+
+		$amount = round(var_filter($input['amount'] ?? NULL, '?float') ?? 0.0, 2);
+
+		if($amount <= 0.0) {
+			Invoice::fail('depositRefund.amount', wrapper: 'amount');
+		} else {
+
+			$ePayment['amountIncludingVat'] = -$amount;
+
+			if($amount > $e['depositToCredit']) {
+				Invoice::fail('depositRefund.amountMax', [$e['depositToCredit']], 'amount');
+			}
+
+		}
+
+		return $ePayment;
+
+	}
+
+	/**
+	 * « Créer un avoir » sur la facture d'acompte d'une vente : l'avoir de ce qui est rendu, l'acompte ou une part, daté du
+	 * jour, qui rectifie la taxe facturée (CGI, art. 272, 1), et le règlement négatif de `$ePaymentRefund`, à son mode et à
+	 * sa date. L'argent a pu partir avant l'avoir, et garde sa date : l'import en comptabilité écrit la taxe rendue à cette
+	 * date-là, sauf à l'engagement avec la taxe sur les débits, où elle suit l'avoir.
+	 *
+	 * La facture se relit sous le verrou de la vente, que `createDepositCreditNote()` reprend. Rend l'avoir, ou une facture
+	 * vide, le refus levé, quand elle ne prend plus cet avoir : un autre onglet vient de le créer, la finale est faite ou la
+	 * vente est entrée en comptabilité entretemps.
+	 *
+	 * `$toCredit` est ce qui restait à rendre à l'affichage du formulaire : l'avoir d'une part, envoyé deux fois, tiendrait
+	 * encore dans ce qui reste et en créerait un second, qu'un numéro de facture empêche de supprimer.
+	 */
+	public static function creditDeposit(Invoice $e, \payment\Payment $ePaymentRefund, ?string $comment, float $toCredit): Invoice {
+
+		$e->expects(['depositSale']);
+
+		Sale::model()->beginTransaction();
+
+			$eSale = Sale::model()
+				->select(['id', 'accountingHash'])
+				->whereId($e['depositSale'])
+				->getForUpdate();
+
+			$eInvoice = self::getById($e['id']);
+			self::fillDepositToCredit($eInvoice);
+
+			// Lu sous le verrou : un import a pu passer depuis l'affichage
+			$eInvoice['depositSale']['accountingHash'] = $eSale['accountingHash'];
+
+			if(self::checkDepositCreditNote($eInvoice) === FALSE) {
+				Sale::model()->commit();
+				return new Invoice();
+			}
+
+			if(
+				round($toCredit, 2) !== $eInvoice['depositToCredit'] or
+				-$ePaymentRefund['amountIncludingVat'] > $eInvoice['depositToCredit']
+			) {
+				Sale::model()->commit();
+				Invoice::fail('depositCreditNote.changed');
+				return new Invoice();
+			}
+
+			if(self::isDepositRefunded($eInvoice['depositSale'])) {
+				Sale::model()->commit();
+				Invoice::fail('depositCreditNote.refunded');
+				return new Invoice();
+			}
+
+			$eInvoiceCredit = self::createDepositCreditNote($eInvoice, $ePaymentRefund, \Clock::date(), $comment, -$ePaymentRefund['amountIncludingVat']);
+
+			HistoryLib::createByElement($eInvoice, 'invoice-credit-note-created');
+
+		Sale::model()->commit();
+
+		return $eInvoiceCredit;
+
+	}
+
+	/**
 	 * L'avoir d'une facture d'acompte, qui rend l'acompte encaissé : une facture d'acompte refuse tout règlement, seul
 	 * un avoir qui la cite (`creditNoteOf`, BT-25) porte le remboursement. Le remboursement, de `$ePaymentRefund` (mode
 	 * et date), est écrit sur la vente puis repris par l'avoir (`associateDepositInvoice()`), comme l'acompte l'a été.
 	 * L'avoir est daté de `$date`, et porte `$comment` en commentaire interne, celui de la page de la facture.
 	 *
-	 * Sous le verrou de la vente : un acompte n'a qu'un avoir non annulé.
+	 * L'avoir rend `$amount`, ou l'acompte entier. Sous le verrou de la vente : les avoirs non annulés d'un acompte ne
+	 * rendent pas plus que lui, et celui de l'acompte entier est le seul.
 	 */
-	public static function createDepositCreditNote(Invoice $eInvoiceDeposit, \payment\Payment $ePaymentRefund, string $date, ?string $comment = NULL): void {
+	public static function createDepositCreditNote(Invoice $eInvoiceDeposit, \payment\Payment $ePaymentRefund, string $date, ?string $comment = NULL, ?float $amount = NULL): Invoice {
 
 		$eInvoiceDeposit->expects(['structure', 'customer', 'depositSale', 'priceIncludingVat']);
 		$ePaymentRefund->expects(['method', 'paidAt']);
@@ -1100,12 +1774,10 @@ class InvoiceLib extends InvoiceCrud {
 				->getForUpdate();
 
 			$lastDate = self::getLastDate($eInvoiceDeposit['structure']);
+			$amount ??= $eInvoiceDeposit['priceIncludingVat'];
 
 			if(
-				Invoice::model()
-					->whereCreditNoteOf($eInvoiceDeposit)
-					->whereStatus('!=', Invoice::CANCELED)
-					->exists() or
+				$amount > self::getDepositToCredit($eInvoiceDeposit) or
 				($lastDate !== NULL and $date < $lastDate)
 			) {
 				Sale::model()->commit();
@@ -1114,7 +1786,7 @@ class InvoiceLib extends InvoiceCrud {
 
 			$ePaymentRefund->merge([
 				'structure' => $eInvoiceDeposit['structure'],
-				'amountIncludingVat' => -$eInvoiceDeposit['priceIncludingVat'],
+				'amountIncludingVat' => -$amount,
 				'status' => \payment\Payment::PAID,
 			]);
 
@@ -1143,6 +1815,8 @@ class InvoiceLib extends InvoiceCrud {
 			self::create($e);
 
 		Sale::model()->commit();
+
+		return $e;
 
 	}
 
@@ -1211,52 +1885,119 @@ class InvoiceLib extends InvoiceCrud {
 	}
 
 	/**
-	 * L'avoir d'une facture d'acompte, son miroir négatif : chaque taux, son HT, sa TVA et son TTC de signe contraire,
-	 * l'acompte rendu étant celui qui a été facturé (BOI-TVA-DED-40-10-20, § 80). Le règlement de remboursement qu'il
-	 * porte n'est pas réparti comme l'acompte par `filterByPayment()` : il rend exactement ce que l'acompte a encaissé.
+	 * L'avoir d'une facture d'acompte, de signe contraire et aux mêmes taux (BOI-TVA-DED-40-10-20, § 80). Ce qu'il rend,
+	 * le montant de son règlement, se partage entre les taux selon ce que les avoirs précédents leur ont laissé : celui qui
+	 * rend tout le reste solde l'acompte au centime, taux par taux.
+	 * Son règlement n'est pas réparti comme l'acompte par `filterByPayment()` : il rend ce que l'acompte a encaissé.
 	 */
 	private static function fillDepositCreditNoteForCreate(Invoice $e, Sale $eSale): void {
 
 		$eInvoiceDeposit = Invoice::model()
-			->select(['nature', 'taxes', 'hasVat', 'vatByRate', 'vat', 'priceExcludingVat', 'priceIncludingVat', 'mentionAutoliquidation', 'mentionArticle293', 'mentionArticle262', 'mentionArticle259', 'mentionCashChargeability', 'mentionDebitsOption'])
+			->select(['nature', 'taxes', 'hasVat', 'vat', 'vatByRate', 'priceIncludingVat', 'mentionAutoliquidation', 'mentionArticle293', 'mentionArticle262', 'mentionArticle262Ter', 'mentionArticle259', 'mentionCashChargeability', 'mentionDebitsOption'])
 			->whereId($e['creditNoteOf'])
 			->get();
 
 		$e['cSale'] = new \Collection([$eSale]);
 		$e['sales'] = [$eSale['id']];
 
+		$amount = -$e['depositPayment']['amountIncludingVat'];
+		$left = self::getDepositRatesLeft($e['creditNoteOf'], $eInvoiceDeposit['vatByRate']);
+		$leftTotal = round(array_sum(array_column($left, 'amountIncludingVat')), 2);
+
 		$vatByRate = [];
+		$totalVat = 0.0;
 
-		foreach($eInvoiceDeposit['vatByRate'] as $rate) {
+		$leftBefore = 0.0;
+		$amountBefore = 0.0;
 
-			foreach(['vat', 'amount', 'amountIncludingVat', 'amountExcludingVat'] as $key) {
-				$rate[$key] = -$rate[$key];
-			}
+		foreach($left as $rate) {
 
-			$vatByRate[] = $rate;
+			// Le cumul arrondi, et non chaque part, pour que les taux rendent ensemble le montant exact
+			$leftBefore += $rate['amountIncludingVat'];
+			$amountCumulated = round($amount * $leftBefore / $leftTotal, 2);
+
+			$amountIncludingVat = round($amountCumulated - $amountBefore, 2);
+			$amountBefore = $amountCumulated;
+
+			$vat = ($rate['amountIncludingVat'] === 0.0) ? $rate['vat'] : round($rate['vat'] * $amountIncludingVat / $rate['amountIncludingVat'], 2);
+			$amountExcludingVat = round($amountIncludingVat - $vat, 2);
+
+			$vatByRate[] = [
+				'vatRate' => $rate['vatRate'],
+				'vat' => -$vat,
+				'amount' => match($eInvoiceDeposit['taxes']) {
+					Invoice::INCLUDING => -$amountIncludingVat,
+					Invoice::EXCLUDING => -$amountExcludingVat,
+				},
+				'amountIncludingVat' => -$amountIncludingVat,
+				'amountExcludingVat' => -$amountExcludingVat,
+			];
+
+			$totalVat += $vat;
 
 		}
+
+		$totalVat = round($totalVat, 2);
+
+		// Un acompte en franchise a pu être facturé avant que la structure ne coche la mention (`isArticle293()`). Sa TVA se lit
+		// sur lui : les taux de la vente ont pu changer depuis
+		$mentionArticle293 = (
+			$eInvoiceDeposit['mentionArticle293'] or (
+				$e['structure']->conf(Configuration::class)['invoiceVatArticle293'] and
+				$eInvoiceDeposit['vat'] === 0.0 and
+				$eSale['vatApplication'] === Sale::NORMAL and
+				VatRegimeLib::isLiableByDate($e['cSale'], $e, hasVatDefault: TRUE) === FALSE
+			)
+		);
 
 		$e->merge([
 			'nature' => $eInvoiceDeposit['nature'],
 			'taxes' => $eInvoiceDeposit['taxes'],
 			'hasVat' => $eInvoiceDeposit['hasVat'],
 			'mentionAutoliquidation' => $eInvoiceDeposit['mentionAutoliquidation'],
-			'mentionArticle293' => $eInvoiceDeposit['mentionArticle293'],
+			'mentionArticle293' => $mentionArticle293,
 			'mentionArticle262' => $eInvoiceDeposit['mentionArticle262'],
+			'mentionArticle262Ter' => $eInvoiceDeposit['mentionArticle262Ter'],
 			'mentionArticle259' => $eInvoiceDeposit['mentionArticle259'],
 			'mentionCashChargeability' => $eInvoiceDeposit['mentionCashChargeability'],
 			'mentionDebitsOption' => $eInvoiceDeposit['mentionDebitsOption'],
 			'vatByRate' => $vatByRate,
-			'vat' => -$eInvoiceDeposit['vat'],
-			'priceExcludingVat' => -$eInvoiceDeposit['priceExcludingVat'],
-			'priceIncludingVat' => -$eInvoiceDeposit['priceIncludingVat'],
-			'netPriceIncludingVat' => -$eInvoiceDeposit['priceIncludingVat'],
+			'vat' => -$totalVat,
+			'priceExcludingVat' => -round($amount - $totalVat, 2),
+			'priceIncludingVat' => -$amount,
+			'netPriceIncludingVat' => -$amount,
 		]);
 
 	}
 
-	public static function createFinal(Invoice $e): void {
+	/**
+	 * Ce que les avoirs d'une facture d'acompte ont laissé de chacun de ses taux, dans l'ordre de `$vatByRate`, que
+	 * chaque avoir reprend (`fillDepositCreditNoteForCreate()`).
+	 */
+	private static function getDepositRatesLeft(Invoice $eInvoiceDeposit, array $vatByRate): array {
+
+		$cInvoiceCredit = Invoice::model()
+			->select(['vatByRate'])
+			->whereCreditNoteOf($eInvoiceDeposit)
+			->whereStatus('!=', Invoice::CANCELED)
+			->getCollection();
+
+		foreach($cInvoiceCredit as $eInvoiceCredit) {
+			foreach($eInvoiceCredit['vatByRate'] as $position => $rate) {
+				foreach(['vat', 'amountIncludingVat'] as $key) {
+					$vatByRate[$position][$key] = round($vatByRate[$position][$key] + $rate[$key], 2);
+				}
+			}
+		}
+
+		return $vatByRate;
+
+	}
+
+	/**
+	 * Rend FALSE, sans rien écrire, quand un acompte de la vente empêche de la facturer (`handleDepositsBeforeCreate()`).
+	 */
+	public static function createFinal(Invoice $e): bool {
 
 		$e->expects([
 			'cSale', 'sales',
@@ -1264,8 +2005,19 @@ class InvoiceLib extends InvoiceCrud {
 
 		$cSale = $e['cSale'];
 
+		// Lues par `build()` avant la transaction : une ligne écrite depuis a changé les totaux de sa vente, et la facture
+		// porterait les lignes d'aujourd'hui sous le total d'hier
+		foreach($cSale as $eSale) {
+			Sale::model()->reloadForUpdate($eSale, [
+				'taxes', 'hasVat', 'nature', 'organic', 'conversion',
+				'vatByRate', 'vat', 'priceExcludingVat', 'priceIncludingVat',
+			]);
+		}
+
 		// On supprime les éventuels brouillons de factures d'acomptes
-		self::handleDepositsBeforeCreate($e);
+		if(self::handleDepositsBeforeCreate($e) === FALSE) {
+			return FALSE;
+		}
 
 		// Relues ici quel que soit l'appelant : les totaux d'une facture pro sont la somme des lignes telles
 		// qu'elles partiront dans la facture électronique
@@ -1296,6 +2048,8 @@ class InvoiceLib extends InvoiceCrud {
 
 		self::notify('invoiceCreated', $e);
 
+		return TRUE;
+
 	}
 
 	protected static function handleDepositsAfterCreate(Invoice $e): void {
@@ -1308,7 +2062,10 @@ class InvoiceLib extends InvoiceCrud {
 
 	}
 
-	protected static function handleDepositsBeforeCreate(Invoice $e): void {
+	/**
+	 * Rend FALSE, sans rien écrire, quand un acompte de la vente empêche de la facturer.
+	 */
+	protected static function handleDepositsBeforeCreate(Invoice $e): bool {
 
 		$e->expects(['cSale']);
 
@@ -1317,23 +2074,41 @@ class InvoiceLib extends InvoiceCrud {
 		if($e['cSale']->count() > 1) {
 
 			$e['paymentDepositAmount'] = NULL;
-			return;
+			return TRUE;
 
 		}
 
 		$depositAmount = 0.0;
 
+		// Sous verrou : une génération d'acompte qui échoue entre-temps lui laisse son numéro (`associateDocument()`). La
+		// sélection complète porte ce que `delete()` juge par `Invoice::acceptDelete()`
 		$cInvoiceDeposit = Invoice::model()
-			->select(InvoiceElement::getSelection())
+			->select(Invoice::getSelection())
 			->whereDepositSale('IN', $e['cSale'])
 			->whereStatus('!=', Invoice::CANCELED)
+			->option('for-update')
 			->getCollection();
 
-		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
+		// Un acompte au brouillon qui porte déjà un numéro ne s'efface pas (`Invoice::acceptDelete()`) : la facture de la vente
+		// attend qu'il soit validé de nouveau, et le déduira alors. Refusé avant toute écriture
+		$eInvoiceNumbered = $cInvoiceDeposit->find(fn(Invoice $eInvoiceDeposit) => (
+			$eInvoiceDeposit['status'] === Invoice::DRAFT and
+			$eInvoiceDeposit['document'] !== NULL
+		))->first();
 
-			if($eInvoiceDeposit['status'] === Invoice::CONFIRMED) {
-				throw new \UnsupportedException();
-			}
+		if($eInvoiceNumbered !== NULL) {
+			Invoice::fail('depositNumbered', [$eInvoiceNumbered['number']]);
+			return FALSE;
+		}
+
+		// Un acompte n'a son numéro qu'une fois son PDF rendu, et la facture de la vente le cite : elle attend, une heure au plus
+		// quand le rendu a échoué (`generateFail()`)
+		if($cInvoiceDeposit->contains(fn(Invoice $eInvoiceDeposit) => $eInvoiceDeposit['status'] === Invoice::CONFIRMED)) {
+			Invoice::fail('depositWaiting');
+			return FALSE;
+		}
+
+		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
 
 			// On supprime les factures en brouillon, sauf celles d'un abonnement, qui ne s'effacent jamais
 			// (`generateFail()` ne les remet pas au brouillon)
@@ -1362,6 +2137,8 @@ class InvoiceLib extends InvoiceCrud {
 			$e['paymentDepositAmount'] = NULL;
 		}
 
+		return TRUE;
+
 	}
 
 	public static function fillFinalForCreate(Invoice $e, \Collection $cSale): void {
@@ -1388,9 +2165,9 @@ class InvoiceLib extends InvoiceCrud {
 			}
 
 			if($eSale['nature'] === Sale::GOOD) {
-				$e['nature'] = ($e['nature'] === Sale::SERVICE) ? Invoice::MIXED : Invoice::GOOD;
+				$e['nature'] = in_array($e['nature'], [NULL, Invoice::GOOD]) ? Invoice::GOOD : Invoice::MIXED;
 			} else if($eSale['nature'] === Sale::SERVICE) {
-				$e['nature'] = ($e['nature'] === Sale::GOOD) ? Invoice::MIXED : Invoice::SERVICE;
+				$e['nature'] = in_array($e['nature'], [NULL, Invoice::SERVICE]) ? Invoice::SERVICE : Invoice::MIXED;
 			} else {
 				$e['nature'] = Invoice::MIXED;
 			}
@@ -1572,9 +2349,18 @@ class InvoiceLib extends InvoiceCrud {
 
 	protected static function fillVatMentions(Invoice $e, \Collection $cSale): void {
 
-		if($e['hasVat'] === FALSE) {
+		$cSaleOrigin = VatRegimeLib::getOrigins($cSale);
+		$isVatLiable = VatRegimeLib::isLiable($cSale, $e, $cSaleOrigin);
 
-			$e['mentionArticle293'] = $e['structure']->conf(Configuration::class)['invoiceVatArticle293'];
+		// Une structure en franchise a aussi des ventes enregistrées avec TVA, sans aucun montant de TVA : leur facture suit les
+		// règles d'une facture sans TVA, et n'a aucune mention d'exigibilité
+		if(
+			$e['hasVat'] === FALSE or
+			$isVatLiable === FALSE
+		) {
+
+			// Une livraison dans l'Union ou une exportation est sans TVA chez un redevable, qui n'est pas en franchise
+			$e['mentionArticle293'] = ($isVatLiable === FALSE and self::isArticle293($e, $cSale, $cSaleOrigin));
 
 			if($e['mentionArticle293'] === FALSE) {
 
@@ -1584,7 +2370,10 @@ class InvoiceLib extends InvoiceCrud {
 					$cItem->mergeCollection($eSale['cItem']);
 				}
 
-				$e['mentionAutoliquidation'] = $cItem->contains(fn($eItem) => in_array($eItem['vatCode'], [Item::AE, Item::K]));
+				// Dans l'Union, le client doit la taxe d'un service, tandis qu'une livraison de biens est exonérée (CGI, art. 262 ter, I) :
+				// la facture nomme l'une ou l'autre (article 242 nonies A de l'annexe II au CGI, I, 12° et 13°)
+				$e['mentionAutoliquidation'] = $cItem->contains(fn($eItem) => $eItem['vatCode'] === Item::AE);
+				$e['mentionArticle262Ter'] = $cItem->contains(fn($eItem) => $eItem['vatCode'] === Item::K);
 
 				$e['mentionArticle262'] = $cItem->contains(fn($eItem) => (
 					$eItem['vatCode'] === Item::G and
@@ -1604,6 +2393,42 @@ class InvoiceLib extends InvoiceCrud {
 			$e['mentionCashChargeability'] = self::isCashChargeable($e, $cSale);
 			$e['mentionDebitsOption'] = self::isDebitsOption($e, $cSale);
 		}
+
+	}
+
+	/**
+	 * La mention de la franchise sur une facture dont aucune vente n'est d'un redevable (`VatRegimeLib::isLiable()`), selon le
+	 * réglage lu le jour où elle est créée. Un avoir a celle des factures qu'il corrige, même décochée depuis. Il ne reprend pas
+	 * leur omission : il « est assimilé à une facture »
+	 * (CGI, art. 289, I, 5 ; repris au 1er janvier 2027 par CIBS, art. L216-25), que la franchise oblige à la mention
+	 * (art. 293 E, II). Quand une de ses ventes est enregistrée avec TVA, l'historique du réglage doit dire la franchise à sa
+	 * date : sans lui, l'omission ne se distingue pas du 0 % d'un redevable.
+	 *
+	 * Une vente enregistrée en franchise et livrée après l'entrée dans la TVA n'est plus en franchise : sa facture n'a pas la
+	 * mention, même si son acompte l'avait.
+	 *
+	 * @param \Collection $cSaleOrigin les ventes que corrigent ses avoirs (`VatRegimeLib::getOrigins()`)
+	 */
+	protected static function isArticle293(Invoice $e, \Collection $cSale, \Collection $cSaleOrigin): bool {
+
+		$cSaleInvoiced = $cSaleOrigin->find(fn(Sale $eSaleOrigin) => $eSaleOrigin['invoice']->notEmpty());
+
+		$isCorrection = (
+			$cSale->sum('priceExcludingVat') < 0.0 and
+			$cSaleInvoiced->notEmpty()
+		);
+
+		if(
+			$isCorrection and
+			$cSaleInvoiced->contains(fn(Sale $eSaleOrigin) => $eSaleOrigin['invoice']['mentionArticle293'])
+		) {
+			return TRUE;
+		}
+
+		return (
+			$e['structure']->conf(Configuration::class)['invoiceVatArticle293'] and
+			VatRegimeLib::isLiableByDate($cSale, $e, $cSaleOrigin, hasVatDefault: $isCorrection ? TRUE : NULL) === FALSE
+		);
 
 	}
 
@@ -1778,9 +2603,14 @@ class InvoiceLib extends InvoiceCrud {
 
 		Invoice::model()->beginTransaction();
 
+		try {
+
+			// `emailedAt` vide dans la condition : deux envois partis ensemble ont jugé `acceptSendEmail()` sur la même
+			// lecture, et seul le premier change la ligne
 			if(
 				Invoice::model()
 					->whereStatus(Invoice::GENERATED)
+					->whereEmailedAt(NULL)
 					->update($e, [
 						'emailedAt' => new \Sql('NOW()')
 					]) === 0
@@ -1792,6 +2622,15 @@ class InvoiceLib extends InvoiceCrud {
 			}
 
 			self::close($e);
+
+		}
+		catch(\Throwable $exception) {
+
+			// Un appelant qui attrape l'exception et continue écrirait la suite dans la transaction restée ouverte
+			Invoice::model()->rollBack();
+			throw $exception;
+
+		}
 
 		Invoice::model()->commit();
 
@@ -1813,19 +2652,59 @@ class InvoiceLib extends InvoiceCrud {
 
 	}
 
-	public static function updateStatus(Invoice $e, string $newStatus): void {
+	/**
+	 * L'annulation d'une facture que la plateforme a refusée (`Invoice::acceptCancelRefused()`) vaut aussi pour une
+	 * facture close, que la plateforme refuse comme une autre : seule l'importation en comptabilité, que l'état relu sous
+	 * verrou peut avoir changée depuis la garde de la page, ferme l'annulation.
+	 */
+	public static function cancelRefused(Invoice $e): void {
 
-		self::updateStatusCollection(new \Collection([$e['id'] => $e]), $newStatus);
+		self::updateStatus($e, Invoice::CANCELED, fn(Invoice $e): bool => $e['accountingHash'] === NULL);
+
+	}
+
+	/** `$failLocked` nomme le refus d'une facture changée entre-temps, dont le message dit le geste de son lecteur. */
+	public static function updateStatus(Invoice $e, string $newStatus, ?\Closure $acceptLocked = NULL, string $failLocked = 'status.locked'): void {
+
+		self::updateStatusCollection(new \Collection([$e['id'] => $e]), $newStatus, $acceptLocked, $failLocked);
 
 	}
 
 	/**
 	 * Une facture en attente au TPE ne s'annule pas, et elle fait refuser tout le lot : les autres factures restent
 	 * telles que l'écran les montre, et le vendeur renvoie le même lot sans celle que le refus nomme.
+	 *
+	 * `$acceptLocked` est la part de la garde de la page qui se rejoue sur la facture relue sous verrou, quand elle
+	 * diffère de celle du statut demandé (`acceptStatusLocked()`) : l'annulation d'une facture refusée par la plateforme
+	 * vaut aussi pour une facture close.
 	 */
-	public static function updateStatusCollection(\Collection $c, string $newStatus): void {
+	public static function updateStatusCollection(\Collection $c, string $newStatus, ?\Closure $acceptLocked = NULL, string $failLocked = 'status.locked'): void {
+
+		$acceptLocked ??= fn(Invoice $e): bool => self::acceptStatusLocked($e, $newStatus);
 
 		Invoice::model()->beginTransaction();
+
+			// Le statut, la clôture et l'import en comptabilité se relisent sous verrou : la page a jugé son `accept*` sur
+			// une lecture qu'une autre requête a pu changer depuis, par le même geste ou par un import. Une facture déjà au
+			// statut demandé passe, et la boucle d'écriture la laisse telle quelle, sans rejouer les effets de son annulation
+			$locked = TRUE;
+
+			foreach($c as $e) {
+
+				if(
+					Invoice::model()->reloadForUpdate($e, ['status', 'closed', 'accountingHash']) === FALSE or
+					($e['status'] !== $newStatus and $acceptLocked($e) === FALSE)
+				) {
+					$locked = FALSE;
+				}
+
+			}
+
+			if($locked === FALSE) {
+				Invoice::model()->commit();
+				Invoice::fail($failLocked);
+				return;
+			}
 
 			$refused = FALSE;
 
@@ -1834,7 +2713,9 @@ class InvoiceLib extends InvoiceCrud {
 					// Le trop-perçu versé en cagnotte se reprend avec l'annulation, ou la refuse
 					if(
 						\payment\TerminalLib::checkNotSentByElement($e) === FALSE or
-						\payment\OverpaidLib::checkCancel($e) === FALSE
+						\payment\OverpaidLib::checkCancel($e) === FALSE or
+						self::checkNotCredited($e) === FALSE or
+						\preaccounting\FecTakeoverLib::checkCancel($e) === FALSE
 					) {
 						$refused = TRUE;
 					}
@@ -1863,6 +2744,21 @@ class InvoiceLib extends InvoiceCrud {
 			}
 
 		Invoice::model()->commit();
+
+	}
+
+	/**
+	 * La part des gardes de la page que l'état relu sous verrou peut avoir changée. Une facture confirmée ne l'est que
+	 * depuis le brouillon (`Invoice::acceptStatusConfirmed()`), une facture close ou importée en comptabilité ne s'annule
+	 * plus (`acceptStatusCanceled()`), et le passage à GENERATED, qu'écrit la génération, n'a pas de garde de page.
+	 */
+	private static function acceptStatusLocked(Invoice $e, string $newStatus): bool {
+
+		return match($newStatus) {
+			Invoice::CONFIRMED => ($e['status'] === Invoice::DRAFT),
+			Invoice::CANCELED => ($e['closed'] === FALSE and $e['accountingHash'] === NULL),
+			Invoice::GENERATED => TRUE
+		};
 
 	}
 
@@ -1899,6 +2795,13 @@ class InvoiceLib extends InvoiceCrud {
 					if($e['status'] === Invoice::CONFIRMED) {
 						$e['generation'] = Invoice::WAITING;
 						$properties[] = 'generation';
+
+						// L'acompte d'un abonnement nait aussi en proforma : son premier essai se compte depuis sa validation, sans quoi il
+						// se lirait comme une reprise (`Invoice::isGenerationFailed()`)
+						if($e->isPassSubscription()) {
+							$e['createdAt'] = Invoice::model()->now();
+							$properties[] = 'createdAt';
+						}
 					}
 
 				} else {
@@ -2011,8 +2914,7 @@ class InvoiceLib extends InvoiceCrud {
 				// Une transaction laissée ouverte par l'échec engloberait les factures suivantes
 				Invoice::model()->rollBack();
 
-				// L'échec peut aussi venir de la facture finale que la génération d'un acompte crée (`generate()`)
-				trigger_error('Invoice #'.$eInvoiceWaiting['id'].' not generated, or its final invoice not created: '.$exception->getMessage(), E_USER_WARNING);
+				trigger_error('Invoice #'.$eInvoiceWaiting['id'].' not generated: '.$exception->getMessage(), E_USER_WARNING);
 
 			}
 
@@ -2047,21 +2949,22 @@ class InvoiceLib extends InvoiceCrud {
 
 	public static function generateFail() {
 
-		// Si la génération dure depuis plus d'une heure c'est que ça a planté
+		// Si la génération dure depuis plus d'une heure c'est que ça a planté. Une facture générée que « Modifier la facture »
+		// régénère (`regenerate()`) passe aussi par PROCESSING, et sans reprise elle ne se régénérerait plus jamais
 		$cInvoice = Invoice::model()
 			->select(['id', 'structure'])
-			->whereStatus(Invoice::CONFIRMED)
+			->whereStatus('IN', [Invoice::CONFIRMED, Invoice::GENERATED])
 			->whereGeneration(Invoice::PROCESSING)
 			->whereGenerationAt('<', new \Sql('NOW() - INTERVAL 1 HOUR'))
 			->getCollection();
 
 		foreach($cInvoice as $eInvoice) {
 
-			\structure\StructureLib::runInStructure($eInvoice['structure'], migrate: FALSE, closure: function() use($eInvoice) {
+			\structure\StructureLib::runInStructurePass($eInvoice['structure'], 'InvoiceLib::generateFail #'.$eInvoice['id'], migrate: FALSE, closure: function() use($eInvoice) {
 
 				$eInvoice = Invoice::model()
 					->select(Invoice::getSelection())
-					->whereStatus(Invoice::CONFIRMED)
+					->whereStatus('IN', [Invoice::CONFIRMED, Invoice::GENERATED])
 					->whereGeneration(Invoice::PROCESSING)
 					->whereId($eInvoice['id'])
 					->get();
@@ -2070,10 +2973,26 @@ class InvoiceLib extends InvoiceCrud {
 					return;
 				}
 
+				// Une facture générée garde son statut et son PDF d'avant : seule sa régénération a échoué, et FAIL la rouvre
+				// à `regenerate()`
+				if($eInvoice['status'] === Invoice::GENERATED) {
+
+					Invoice::model()
+						->whereStatus(Invoice::GENERATED)
+						->whereGeneration(Invoice::PROCESSING)
+						->update($eInvoice, [
+							'generation' => Invoice::FAIL
+						]);
+
+					return;
+
+				}
+
 				self::failGeneration($eInvoice);
 
-				// Remise en attente, elle ne montre pas son échec, et l'avoir qui la corrige attend avec elle. Une génération
-				// n'arrive ici qu'après une heure : le message ne se répète pas plus vite
+				// Remise en attente, elle ne dit son échec qu'au producteur (`Invoice::isGenerationFailed()`), et l'avoir qui la
+				// corrige attend qu'elle ait un numéro. Une génération n'arrive ici qu'après une heure : le message ne se répète pas
+				// plus vite
 				if($eInvoice->isPassSubscription()) {
 					trigger_error('Invoice #'.$eInvoice['id'].' of a subscription still processing after one hour, back to waiting', E_USER_WARNING);
 				}
@@ -2135,6 +3054,8 @@ class InvoiceLib extends InvoiceCrud {
 
 		Invoice::model()->beginTransaction();
 
+		try {
+
 			$e['customer'] = CustomerLib::getById($e['customer']['id']);
 			$e['content'] = $ePdfContent;
 
@@ -2145,14 +3066,16 @@ class InvoiceLib extends InvoiceCrud {
 
 			self::update($e, ['content', 'createdAt', 'emailedAt', 'status', 'generation']);
 
-		Invoice::model()->commit();
-
-		// La facture finale d'une souscription attend que ses acomptes soient générés (`\pass\PassLib::invoiceOnPayment()`).
-		// Une facture générée depuis `create()` porte les seules propriétés de sa création, où une facture de vente n'a pas
-		// de `depositSale`
-		if(($e['depositSale'] ?? new Sale())->notEmpty()) {
-			\pass\PassLib::invoiceAfterDeposit($e['depositSale']);
 		}
+		catch(\Throwable $exception) {
+
+			// Un appelant qui attrape l'exception et continue écrirait la suite dans la transaction restée ouverte
+			Invoice::model()->rollBack();
+			throw $exception;
+
+		}
+
+		Invoice::model()->commit();
 
 	}
 
@@ -2303,6 +3226,8 @@ class InvoiceLib extends InvoiceCrud {
 
 		Invoice::model()->beginTransaction();
 
+		try {
+
 			Invoice::model()
 				->select('document')
 				->get($eInvoice);
@@ -2318,6 +3243,15 @@ class InvoiceLib extends InvoiceCrud {
 
 			}
 
+		}
+		catch(\Throwable $exception) {
+
+			// Un appelant qui attrape l'exception et continue écrirait la suite dans la transaction restée ouverte
+			Invoice::model()->rollBack();
+			throw $exception;
+
+		}
+
 		Invoice::model()->commit();
 
 	}
@@ -2325,6 +3259,11 @@ class InvoiceLib extends InvoiceCrud {
 	public static function buildCollectionForInvoice(\structure\Structure $eStructure, Invoice $eInvoiceBase, array $sales): \Collection {
 
 		$cInvoice = new \Collection();
+
+		if($sales === []) {
+			Invoice::fail('emptySales');
+			return $cInvoice;
+		}
 
 		$structureElectronicAddress = NULL;
 
@@ -2377,14 +3316,19 @@ class InvoiceLib extends InvoiceCrud {
 			$eInvoice['customerElectronicAddress'] = NULL;
 			$eInvoice['structureElectronicAddress'] = NULL;
 
-			$eInvoice->build(['sales'], ['sales' => $ids]);
+			$l = new \PropertyList();
+
+			$eInvoice->build(['sales'], ['sales' => $ids], $l);
 
 			// L'échéance du formulaire est commune à toutes les factures du mois et vise les factures ordinaires : une facture
 			// d'avoir, qui ne demande aucun règlement, part sans échéance, même saisie (décidé le 2026-11-30). L'échéance n'est
 			// pas reconstruite avec les ventes : l'étape `dueDate.credit` refuserait l'échéance vide d'une facture ordinaire,
 			// que la facturation mensuelle accepte. Les conditions de paiement, communes elles aussi, suivent la même règle
 			// (décidé le 2026-12-10)
-			if($eInvoice['cSale']->sum('priceExcludingVat') < 0) {
+			if(
+				$l->isBuilt('sales') and
+				$eInvoice['cSale']->sum('priceExcludingVat') < 0
+			) {
 				$eInvoice['dueDate'] = NULL;
 				$eInvoice['paymentCondition'] = NULL;
 			}
@@ -2403,12 +3347,18 @@ class InvoiceLib extends InvoiceCrud {
 
 		Invoice::model()->beginTransaction();
 
-			if(Invoice::model()
-				->select(['profile', 'structure', 'content', 'sales'])
-				->get($e)) {
+			// Le statut se relit avec le reste : la page a jugé `acceptDelete()` sur une lecture qu'une confirmation a pu
+			// changer depuis, et une facture générée porte un numéro qui ne se libère pas
+			if(Invoice::model()->reloadForUpdate($e, ['profile', 'structure', 'content', 'sales', 'status', 'document', 'number'])) {
 
 				if($e->acceptDelete() === FALSE) {
-					throw new \UnsupportedException();
+					Invoice::model()->commit();
+					if($e['status'] === Invoice::DRAFT and $e['document'] !== NULL) {
+						Invoice::fail('deleteNumbered', [$e['number']]);
+					} else {
+						Invoice::fail('deleteLocked');
+					}
+					return;
 				}
 
 				if($e['content']->notEmpty()) {
@@ -2466,6 +3416,12 @@ class InvoiceLib extends InvoiceCrud {
 			// l'envoi unitaire le refuse. Les autres factures du lot partent quand même.
 			if(\invoicing\PlatformLib::isPublicBeforeOpening($eInvoice->getCustomerElectronicAddress())) {
 				\Fail::log('selling\Invoice::chorusProNotActive');
+				continue;
+			}
+
+			// La synchronisation a pu apprendre le refus de l'acompte que cet avoir corrige
+			if($eInvoice->isDepositRefused()) {
+				\Fail::log('selling\Invoice::notSentToPdp');
 				continue;
 			}
 

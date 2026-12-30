@@ -95,10 +95,60 @@ abstract class ApiTest extends TransactionTest {
 
 	}
 
+	/**
+	 * Le jeton d'une ligne existante, signé comme le serveur le signe à la délivrance. Son application est active : une
+	 * application retirée ne signe plus rien.
+	 *
+	 * @param int $expiry À l'heure de la machine, celle à laquelle un jeton signé se juge
+	 * @param \League\OAuth2\Server\CryptKey|null $key NULL signe par la paire du serveur, une autre clé forge le jeton
+	 */
+	public static function signAccessToken(\api\AccessToken $eAccessToken, int $expiry, ?\League\OAuth2\Server\CryptKey $key = NULL): string {
+
+		$eAccessToken->expects(['tokenId', 'client', 'user', 'scopes']);
+
+		$eClient = \api\ClientLib::getById($eAccessToken['client']['id']);
+		$scopeRepository = new \api\ScopeRepositoryLib();
+
+		$token = new \api\AccessTokenRepositoryLib()->getNewToken(
+			new \api\ClientRepositoryLib()->getClientEntity($eClient['clientId']),
+			array_map(fn(string $scope) => $scopeRepository->getScopeEntityByIdentifier($scope), $eAccessToken['scopes']),
+			(string)$eAccessToken['user']['id']
+		);
+
+		$token->setIdentifier($eAccessToken['tokenId']);
+		$token->setExpiryDateTime(new \DateTimeImmutable('@'.$expiry));
+		$token->setPrivateKey($key ?? new \League\OAuth2\Server\CryptKey(\api\ApiSetting::getPrivateKeyPath()));
+
+		return $token->toString();
+
+	}
+
 	/** Relu par son identifiant : le crochet est posé par l'application, qui ne s'engage sur aucune sélection. */
 	protected function getAdmin(): \user\User {
 
 		return \user\UserLib::getById((\api\ApiSetting::$devAccessTokenUser)($this->eStructure['id'])['id']);
+
+	}
+
+	/**
+	 * Ce que rend `$test` quand la référence ne porte aucun `writeDoc` (`ApiUi::getFields()`). La clé ne sert qu'à la
+	 * référence : la réponse de l'API doit être la même.
+	 */
+	protected function withoutWriteDoc(\Closure $test): mixed {
+
+		$fieldsPublished = new \ReflectionProperty(\Api::class, 'fieldsPublished');
+		$initial = $fieldsPublished->getValue();
+
+		$fieldsPublished->setValue(NULL, array_map(
+			fn(array $fields): array => array_map(fn(array $field): array => array_diff_key($field, ['writeDoc' => NULL]), $fields),
+			ApiUi::getFields()
+		));
+
+		try {
+			return $test();
+		} finally {
+			$fieldsPublished->setValue(NULL, $initial);
+		}
 
 	}
 
@@ -172,7 +222,7 @@ abstract class ApiTest extends TransactionTest {
 
 /**
  * php://input can not be written to in CLI: swap the 'php' stream wrapper for the duration of a
- * single callApi() call so ApiInternalData::load() can read a fake JSON body from it.
+ * single callApi() call so ApiInternalData::readBody() can read a fake JSON body from it.
  */
 class ApiTestInput {
 

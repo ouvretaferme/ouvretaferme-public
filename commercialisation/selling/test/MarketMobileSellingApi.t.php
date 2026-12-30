@@ -230,6 +230,61 @@ class MarketMobileSellingApiTest extends MarketMobileFixtureTest {
 	}
 
 	/**
+	 * Les clients à qui un mode de paiement est réservé ou refusé, que l'écran du mode ne montre qu'à qui gère la structure
+	 * (`payment/method:update`) : les quatre listes manquent au vendeur, sur les trois routes qui rendent un mode, et
+	 * l'administrateur les lit et les renvoie.
+	 */
+	public function testTheSellerDoesNotReadWhoAPaymentMethodIsReservedTo(): void {
+
+		$eUserSeller = $this->getSeller(self::SELLER);
+		$eUserAdmin = $this->getDecorUser(self::ADMIN);
+
+		\payment\MethodLib::duplicateForStructure($this->eStructure);
+
+		$eMethod = \payment\MethodLib::getByFqn($this->eStructure, \payment\MethodLib::TRANSFER);
+
+		$restrictions = [
+			'limitCustomers' => [],
+			'limitGroups' => [],
+			'excludeCustomers' => [$this->getCustomerOther()['id']],
+			'excludeGroups' => []
+		];
+
+		// Sans build() : la réserve se règle à l'écran, et le test n'éprouve que sa lecture
+		\payment\Method::model()->update($eMethod, ['status' => \payment\Method::ACTIVE] + $restrictions);
+		\payment\MethodLib::deleteCache($this->eStructure);
+
+		$method = [
+			'id' => $eMethod['id'],
+			'name' => $eMethod['name'],
+			'fqn' => \payment\MethodLib::TRANSFER,
+			'online' => FALSE,
+			'status' => \payment\Method::ACTIVE
+		];
+
+		$getMethods = fn(\user\User $eUser) => [
+			'paymentMethod/{id}' => $this->callAs($eUser, 'GET', 'paymentMethod/{id}', get: ['id' => $eMethod['id']])['body'],
+			'paymentMethodList' => array_column($this->callAs($eUser, 'GET', 'paymentMethodList', get: ['limit' => 500])['body']['list'], NULL, 'id')[$eMethod['id']] ?? NULL,
+			'marketConfiguration' => array_column($this->callAs($eUser, 'GET', 'marketConfiguration')['body']['paymentMethods'], NULL, 'id')[$eMethod['id']] ?? NULL
+		];
+
+		foreach($getMethods($eUserSeller) as $route => $read) {
+			$this->assertEquals($method, $read, $route.' : le vendeur lit le mode sans aucune des quatre listes');
+		}
+
+		foreach($getMethods($eUserAdmin) as $route => $read) {
+			$this->assertEquals($method + $restrictions, $read, $route.' : l\'administrateur les lit');
+		}
+
+		$this->assertRefused('user_not_allowed', 403, $this->callAs($eUserSeller, 'PUT', 'paymentMethod/{id}', get: ['id' => $eMethod['id']], body: $method), 'le vendeur ne modifie pas le mode');
+
+		$update = $this->callAs($eUserAdmin, 'PUT', 'paymentMethod/{id}', get: ['id' => $eMethod['id']], body: $method + $restrictions);
+
+		$this->assertEquals([200, $method + $restrictions], [$update['status'], $update['body']], 'l\'administrateur renvoie ce qu\'il a lu, la réserve reste');
+
+	}
+
+	/**
 	 * Les réglages de la caisse, que la page Réglages de la caisse ne montre qu'à qui gère la structure
 	 * (`sellingMarketSettings()`, commercialisation/selling/page/market.p.php).
 	 */

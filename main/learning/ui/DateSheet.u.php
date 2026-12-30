@@ -26,7 +26,7 @@ class DateSheetUi {
 	 */
 	public function getSection(Date $eDate, \Collection $cDateSheet): string {
 
-		$eDate->expects(['sheets']);
+		$eDate->expects(['sheets', 'signing']);
 
 		$form = new \util\FormUi();
 
@@ -45,7 +45,7 @@ class DateSheetUi {
 				]).'</div>';
 			}
 
-			$h .= \main\DesignUi::getTitle('h3', s("Feuille signée"), $upload, 'mt-2');
+			$h .= \main\DesignUi::getTitle('h3', s("Feuille papier signée"), $upload, 'mt-2');
 
 			if($cDateSheet->notEmpty()) {
 
@@ -76,7 +76,10 @@ class DateSheetUi {
 
 			}
 
-			$h .= '<p class="util-annotation mt-1 mb-2">'.s("Des photos et des PDF, {value} au plus.", DateSheet::MAX_BY_DATE).'</p>';
+			// Une date en émargement électronique garde l'accès aux feuilles déjà déposées, sans en recevoir d'autres
+			if($eDate['signing'] === Date::PAPER) {
+				$h .= '<p class="util-annotation mt-1 mb-2">'.s("Des photos et des PDF, {value} au plus.", DateSheet::MAX_BY_DATE).'</p>';
+			}
 
 		$h .= '</div>';
 
@@ -86,7 +89,7 @@ class DateSheetUi {
 
 	protected function getActions(DateSheet $eDateSheet): string {
 
-		$items = '<a data-ajax="/learning/dateSheet:doDelete" post-id="'.$eDateSheet['id'].'" class="dropdown-item" data-confirm="'.s("Retirer ce fichier de la date ?").'" data-waiter>'.s("Supprimer le fichier").'</a>';
+		$items = '<a data-ajax="/learning/dateSheet:doDelete" post-id="'.$eDateSheet['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer ce fichier de la date ?").'" data-waiter>'.s("Supprimer le fichier").'</a>';
 
 		return \main\DesignUi::getGear($items, encode($eDateSheet['name']));
 

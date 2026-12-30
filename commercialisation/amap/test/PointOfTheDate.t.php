@@ -17,7 +17,13 @@ namespace amap;
  * 6. une vente livrée ou annulée garde son point, et une vente dont la date sert encore le point ne
  *    bouge pas ;
  * 7. le point ne se choisit plus en souscrivant : le formulaire pose le point par défaut de l'AMAP ;
- * 8. la carte « En cours » de l'adhérent nomme le point de la prochaine date qu'elle annonce.
+ * 8. la carte « En cours » de l'adhérent nomme le point de la prochaine date qu'elle annonce ;
+ * 9. la page d'une souscription nomme le lieu sous chaque date où son panier se retire ailleurs qu'à son
+ *    point, et sous elle seule : ni sous une date au point habituel, ni sous une date sans panier ;
+ * 10. la grille d'une commande par date le nomme de même, chez l'adhérent comme chez le producteur, et
+ *    « Les distributions suivantes » de son espace aussi ;
+ * 11. le tableau de bord du bureau nomme le lieu d'une date qui ne se tient pas au point par défaut de
+ *    l'AMAP, celui que le bureau a choisi, et ne dit rien des autres.
  *
  * Lancement : dev/test package=amap file=PointOfTheDate
  */
@@ -225,6 +231,161 @@ class PointOfTheDateTest extends SubscriptionFixtureTest {
 		$html = $this->contractCards($eStructureAmap, $eCustomer);
 
 		$this->assertTrue(str_contains($html, $room), 'témoin : la carte d\'une date remise à la salle ne dit pas la salle');
+
+	}
+
+	/**
+	 * Agathe retire à la salle. Les deux dernières dates se tiennent à la halle, et elle est absente à la
+	 * seconde.
+	 */
+	public function testTheSubscriptionNamesThePlaceOfADateHeldElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $ePointHall] = $this->scenePoints();
+
+		$this->carry($cDistribution, $ePoint);
+		$this->carry(new \Collection([$this->nth($cDistribution, 1), $this->nth($cDistribution, 2)]), $ePointHall);
+
+		$this->tune($eContract, ['absence' => Contract::DEDUCT]);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Agathe'), $eProduct, $ePoint, $cDistribution);
+
+		$this->assertEquals([FALSE, TRUE, TRUE], $this->rowsNaming($eSubscription, FALSE, $ePointHall), 'la halle n\'est pas nommée sous les deux dates où Agathe y retire son panier');
+
+		$eSubscriptionDistribution = SubscriptionDistributionLib::getBySubscription($eSubscription)
+			->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['distribution']->is($this->nth($cDistribution, 2)), limit: 1);
+
+		$this->executePage('amap/subscriptionDistribution:doAbsent', ['id' => $eSubscriptionDistribution['id']]);
+
+		$this->assertEquals([FALSE, TRUE, FALSE], $this->rowsNaming($eSubscription, FALSE, $ePointHall), 'la date où Agathe est absente nomme encore la halle');
+		$this->assertEquals([FALSE, FALSE, FALSE], $this->rowsNaming($eSubscription, FALSE, $ePoint), 'une date nomme la salle, où Agathe retire toujours');
+
+		$this->carry($cDistribution, $ePoint);
+
+		$this->assertEquals([FALSE, FALSE, FALSE], $this->rowsNaming($eSubscription, FALSE, $ePointHall), 'une date remise à la salle nomme encore la halle');
+
+		$eDistributionCanceled = $this->nth($cDistribution, 1);
+
+		$this->carry(new \Collection([$eDistributionCanceled]), $ePointHall);
+		$this->connect(self::USER);
+		$this->cancelAll(new \Collection([$eDistributionCanceled['id'] => $eDistributionCanceled]));
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([FALSE, FALSE, FALSE], $this->rowsNaming($eSubscription, FALSE, $ePointHall), 'une date annulée nomme la halle, où plus rien ne se retire');
+
+	}
+
+	/** Un panier reporté se retire à la date qui l'accueille : le lieu se dit sous elle, plus sous celle qu'il quitte. */
+	public function testAPostponedBasketNamesThePlaceOfItsHostDate(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $ePointHall] = $this->scenePoints();
+
+		$this->carry($cDistribution, $ePoint);
+		$this->carry(new \Collection([$this->nth($cDistribution, 1), $this->nth($cDistribution, 2)]), $ePointHall);
+
+		// La troisième date n'est pas à la souscription : sa rangée ne vient que du panier reporté.
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Agathe'), $eProduct, $ePoint, $cDistribution, [$this->nth($cDistribution, 0)['id'], $this->nth($cDistribution, 1)['id']]);
+
+		$this->assertEquals([FALSE, TRUE], $this->rowsNaming($eSubscription, FALSE, $ePointHall), 'témoin : la halle n\'est pas nommée sous la date à reporter');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/index:doPostponeDelivery', [
+			'id' => $this->structureFirst,
+			'producer' => $eContract['producer']['id'],
+			'distribution' => $this->nth($cDistribution, 1)['id'],
+			'postponedTo' => $this->nth($cDistribution, 2)['id']
+		]), 'témoin : le report est refusé');
+
+		$this->assertEquals([FALSE, FALSE, TRUE], $this->rowsNaming($eSubscription, FALSE, $ePointHall), 'la halle n\'est pas nommée sous la seule date qui sert le panier');
+
+	}
+
+	/** La commande par date : sa grille porte une rangée par date, que l'adhérent et le producteur lisent. */
+	public function testTheOrderByDateNamesThePlaceOfADateHeldElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $ePointHall] = $this->scenePoints();
+
+		$this->carry($cDistribution, $ePoint);
+		$this->carry(new \Collection([$this->nth($cDistribution, 1)]), $ePointHall);
+
+		[, $eCustomer] = $this->orderByDate($eStructureAmap, $eContract);
+
+		$eSubscription = $this->engageGrid($eStructureAmap, $eContract, $eCustomer, $ePoint, [
+			$this->nth($cDistribution, 0)['id'].'_'.$eProduct['id'] => '1',
+			$this->nth($cDistribution, 1)['id'].'_'.$eProduct['id'] => '1'
+		]);
+
+		$this->assertEquals([FALSE, TRUE, FALSE], $this->rowsNaming($eSubscription, FALSE, $ePointHall), 'la grille de l\'adhérent ne nomme pas la halle sous sa seule date');
+		$this->assertEquals([FALSE, TRUE, FALSE], $this->rowsNaming($eSubscription, TRUE, $ePointHall), 'la grille du producteur ne nomme pas la halle sous sa seule date');
+
+	}
+
+	/** Quatre dates : la salle pour la carte, puis la halle, la salle, et la halle sans panier. */
+	public function testTheFollowingDatesNameThePlaceOfADateHeldElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution, $ePointHall] = $this->scenePoints(4);
+
+		$this->carry($cDistribution, $ePoint);
+		$this->carry(new \Collection([$this->nth($cDistribution, 1), $this->nth($cDistribution, 3)]), $ePointHall);
+
+		$this->tune($eContract, ['absence' => Contract::DEDUCT]);
+
+		$eCustomer = $this->customer($eStructureAmap, 'Agathe');
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
+
+		$eSubscriptionDistribution = SubscriptionDistributionLib::getBySubscription($eSubscription)
+			->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['distribution']->is($this->nth($cDistribution, 3)), limit: 1);
+
+		$this->executePage('amap/subscriptionDistribution:doAbsent', ['id' => $eSubscriptionDistribution['id']]);
+
+		$eDistributionHome = SubscriptionDistributionLib::getHome(SubscriptionLib::getRunningByAmapAndCustomer($eStructureAmap, $eCustomer), NULL, $eCustomer, following: 3);
+
+		$rows = array_slice(explode('<a ', strstr(new HomeUi()->getFollowing($eStructureAmap, $eDistributionHome), '<div class="util-mores">', TRUE)), 1);
+
+		$this->assertEquals([TRUE, FALSE, FALSE], array_map(fn(string $row) => str_contains($row, encode($ePointHall['name'])), $rows), 'la halle n\'est pas nommée à la seule date suivante où Agathe y retire son panier');
+		$this->assertEquals([FALSE, FALSE, FALSE], array_map(fn(string $row) => str_contains($row, encode($ePoint['name'])), $rows), 'une date suivante nomme la salle, où Agathe retire toujours');
+
+	}
+
+	/** Le lieu habituel du bureau est le point par défaut de l'AMAP, le premier créé puis celui qu'il choisit. */
+	public function testTheDashboardNamesThePlaceOfADateHeldElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, , , $ePoint, $cDistribution, $ePointHall] = $this->scenePoints();
+
+		$this->carry($cDistribution, $ePoint);
+		$this->carry(new \Collection([$this->nth($cDistribution, 1)]), $ePointHall);
+
+		$this->connect(self::USER);
+
+		$this->assertEquals([FALSE, TRUE, FALSE], $this->datesNaming($eStructureAmap, $ePointHall), 'le tableau de bord ne nomme pas la halle sous sa seule date');
+		$this->assertEquals([FALSE, FALSE, FALSE], $this->datesNaming($eStructureAmap, $ePoint), 'le tableau de bord nomme le lieu habituel');
+
+		$this->executePage('amap/configuration:doUpdatePointDefault', ['amap' => $eStructureAmap['id'], 'pointDefault' => $ePointHall['id']]);
+
+		$this->assertEquals([TRUE, FALSE, TRUE], $this->datesNaming($eStructureAmap, $ePoint), 'le tableau de bord ne suit pas le lieu que le bureau a choisi');
+
+		// Une date d'avant le 2026-11-21 porte plusieurs points : le lieu habituel en est, elle ne dit rien.
+		$this->carry($cDistribution, $ePoint, $ePointHall);
+
+		$this->assertEquals([FALSE, FALSE, FALSE], $this->datesNaming($eStructureAmap, $ePoint), 'une date qui se tient aussi au lieu habituel nomme ses points');
 
 	}
 
@@ -492,11 +653,37 @@ class PointOfTheDateTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Pour chaque date de la page d'une souscription, dans l'ordre, si sa rangée nomme ce point. */
+	private function rowsNaming(Subscription $eSubscription, bool $forProducer, \shop\Point $ePoint): array {
+
+		$html = $this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), $forProducer);
+
+		// La liste des distributions d'un panier et la grille d'une commande par date n'ont pas la même balise
+		$rows = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('.util-table-row, .amap-subscription-grid > tbody > tr');
+
+		return array_map(fn(\Dom\Element $row) => $row->querySelector('.amap-subscription-point')?->textContent === $ePoint['name'], array_slice(iterator_to_array($rows), 0, 3));
+
+	}
+
+	/** Pour chaque date du bloc « Distributions » du tableau de bord, si elle nomme ce point. */
+	private function datesNaming(\structure\Structure $eStructureAmap, \shop\Point $ePoint): array {
+
+		$values = DashboardLib::load('amap-distributions', $eStructureAmap);
+
+		return array_map(fn(array $distribution) => str_contains(
+			new DashboardUi()->render('amap-distributions', $eStructureAmap, ['distributions' => [$distribution]] + $values),
+			encode($ePoint['name'])
+		), $values['distributions']);
+
+	}
+
 	/**
 	 * La scène de la souscription sur une AMAP de trois points, que chaque date porte tous. Les
 	 * créneaux s'écrivent après : `point()`, que la scène rappelle, remet le sien à vide.
 	 */
-	private function scenePoints(): array {
+	private function scenePoints(int $weeks = 3): array {
+
+		self::lockDecor();
 
 		$this->connect(self::USER);
 
@@ -506,7 +693,7 @@ class PointOfTheDateTest extends SubscriptionFixtureTest {
 		$ePointHall = $this->place($eStructureAmap, 'zzTest Halle ', 'Place du Marché');
 		$ePointGarage = $this->place($eStructureAmap, 'zzTest Garage ', 'Rue du Lavoir');
 
-		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(3);
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene($weeks);
 
 		$this->carry($cDistribution, $ePoint, $ePointHall, $ePointGarage);
 

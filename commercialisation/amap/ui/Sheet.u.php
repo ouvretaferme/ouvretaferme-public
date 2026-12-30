@@ -46,6 +46,11 @@ class SheetUi {
 		return '/amap/sheet:pdf?id='.$eDistribution['amap']['id'].'&distribution='.$eDistribution['id'].'&signing=1';
 	}
 
+	/** Le jour d'une feuille, à l'écran comme imprimée. Passée, elle se rouvre d'une année sur l'autre : elle porte la sienne. */
+	public static function getDate(Distribution $eDistribution): string {
+		return DistributionUi::getDayTitle($eDistribution['shopDate']['deliveryDate'], $eDistribution['withYear'] or $eDistribution['shopDate']->isPast());
+	}
+
 	public static function getPdfFilename(Distribution $eDistribution, Producer $eProducerSelected = new Producer(), bool $signing = FALSE): string {
 
 		$date = $eDistribution['shopDate']['deliveryDate'];
@@ -62,14 +67,41 @@ class SheetUi {
 
 	}
 
-	public static function getRowId(Subscription $eSubscription): string {
-		return 'amap-sheet-row-'.$eSubscription['id'];
+	public static function getPaymentId(Subscription $eSubscription): string {
+		return 'amap-sheet-payment-'.$eSubscription['id'];
+	}
+
+	public static function getCollectId(Subscription $eSubscription): string {
+		return 'amap-sheet-collect-'.$eSubscription['id'];
+	}
+
+	/** « Tout émarger », sous le nom de la personne : son premier rang la désigne. */
+	public static function getCollectAllId(\Collection $cSubscription): string {
+		return 'amap-sheet-all-'.$cSubscription->first()['id'];
+	}
+
+	/** Le compte des émargés d'un point, ou celui d'un de ses producteurs. */
+	public static function getCollectedId(\shop\Point $ePoint, ?int $producerId = NULL): string {
+		return 'amap-sheet-collected-'.$ePoint['id'].($producerId === NULL ? '' : '-'.$producerId);
 	}
 
 	/**
-	 * La tête de la feuille : la date, et son état quand elle est annulée chez le producteur, dont la
-	 * feuille n'a pas le bloc de `getCanceled()` ; au bureau ce bloc le dit, et un badge le dirait
-	 * deux fois. Chez le producteur, le collectif, puis le lieu et son créneau, puisqu'il
+	 * Le jour que la date a quitté, ou qu'elle est annulée. Au bureau, une date annulée a son bloc
+	 * (`getCanceled()`), et un badge le dirait deux fois.
+	 */
+	private static function getState(Distribution $eDistribution, Producer $eProducer): string {
+
+		if($eDistribution['status'] === Distribution::CANCELED) {
+			return $eProducer->empty() ? '' : DistributionUi::getCanceledBadge();
+		}
+
+		return DistributionUi::getMovedBadge($eDistribution);
+
+	}
+
+	/**
+	 * La tête de la feuille : la date et son état (`getState()`). Chez le producteur, le collectif, puis
+	 * le lieu et son créneau, puisqu'il
 	 * livre peut-être plusieurs AMAP le même jour ; chez le collectif, le lieu et son créneau ouvrent
 	 * la feuille (`getRecord()`), comme sur toute fiche d'un groupe. Une feuille de plusieurs points
 	 * nomme chacun en tête de sa section (`getSection()`), et sa tête n'en nomme aucun. Le retour mène
@@ -90,9 +122,9 @@ class SheetUi {
 		}
 
 		return \main\DesignUi::getPageHeader(
-			title: DistributionUi::getDistributionTitle($eDistribution),
+			title: self::getDate($eDistribution),
 			context: implode(' · ', $context),
-			state: ($eDistribution['status'] === Distribution::CANCELED and $eProducer->notEmpty()) ? ' '.DistributionUi::getCanceledBadge() : '',
+			state: self::getState($eDistribution, $eProducer),
 			back: $eProducer->empty() ? '/ferme/'.$eDistribution['amap']['id'].'/distributions' : ListUi::urlAmap($eProducer['producer'], $eProducer),
 			tools: self::getPrint($eDistribution, $eProducer, $cProducerServing).HelpUi::getButton($eProducer->empty() ? 'sheet' : 'sheet-producer', $help),
 			settings: $eProducer->empty() ? self::getGear($eDistribution) : '',
@@ -103,14 +135,14 @@ class SheetUi {
 	}
 
 	/**
-	 * « Imprimer la feuille ». Le producteur n'imprime que la sienne. Le bureau choisit entre la feuille
+	 * « Imprimer ». Le producteur n'imprime que la sienne. Le bureau choisit entre la feuille
 	 * entière, en tête parce que c'est le geste qu'il connait, la feuille d'émargement, et, quand
 	 * plusieurs producteurs servent ce jour-là, la feuille d'un seul, qu'il remet à sa table.
 	 * `$cProducerServing` arrive de la page, vide chez le producteur.
 	 */
 	protected static function getPrint(Distribution $eDistribution, Producer $eProducer, \Collection $cProducerServing): string {
 
-		$label = \main\DesignUi::getGestureLabel('file-pdf', s("Imprimer la feuille"));
+		$label = \Asset::icon('file-pdf').' '.s("Imprimer");
 
 		if($eProducer->notEmpty()) {
 			return '<a href="'.self::urlPdf($eDistribution, $eProducer).'" data-ajax-download data-waiter class="btn btn-outline-secondary">'.$label.'</a>';
@@ -145,8 +177,8 @@ class SheetUi {
 			$items .= '<a href="'.DistributionUi::urlUpdate($eDistribution).'" class="dropdown-item">'.s("Modifier la distribution").'</a>';
 		}
 
-		if($eDistribution->assertCancel() and $eDistribution->acceptContractsOpen()) {
-			$items .= DistributionUi::getCancelLink($eDistribution, s("Annuler la distribution"), 'dropdown-item');
+		if($eDistribution->assertRemove()) {
+			$items .= DistributionUi::getRemoveLink($eDistribution, 'dropdown-item');
 		}
 
 		if($items === '') {
@@ -218,13 +250,16 @@ class SheetUi {
 
 			$h = $eProducer->empty() ? $this->getRecord($eDistribution, $ePoint) : '';
 
-			$h .= $this->getFigures($this->getDuties($ePoint['cDuty'], $eProducer->notEmpty()).$this->getBaskets($ePoint));
+			$h .= self::getHolderOff($eDistribution, $eProducer);
+			$h .= $this->getFigures($this->getDuties($ePoint['cDuty'], $eProducer->notEmpty()));
+			$h .= $this->getOrdersBlock($cProducer, $eProducer->notEmpty());
 
 			return $h.$this->getSectionBody($eDistribution, $ePoint, $cProducer, $eProducer->notEmpty(), $gestures, TRUE);
 
 		}
 
-		$h = '';
+		$h = self::getHolderOff($eDistribution, $eProducer);
+		$h .= $this->getOrdersBlock($cProducer, $eProducer->notEmpty());
 
 		foreach($cPointSheet as $ePoint) {
 			$h .= $this->getSection($eDistribution, $ePoint, $cProducer, $eProducer->notEmpty(), $gestures);
@@ -232,6 +267,59 @@ class SheetUi {
 
 		return $h;
 
+	}
+
+	/** Les producteurs qui ont annulé ou reporté leur livraison ce jour-là, dits au bureau comme sur la fiche de la date. */
+	protected static function getHolderOff(Distribution $eDistribution, Producer $eProducer): string {
+
+		if($eProducer->notEmpty() or $eDistribution['cDistributionHolderOff']->empty()) {
+			return '';
+		}
+
+		return '<p class="mb-1">'.DistributionUi::getHolderOff($eDistribution['cDistributionHolderOff']).'</p>';
+
+	}
+
+	protected function getOrdersBlock(\Collection $cProducer, bool $forProducer): string {
+
+		$orders = self::getOrders($cProducer, $forProducer);
+
+		return ($orders === '') ? '' : '<div class="util-block-info">'.$orders.'</div>';
+
+	}
+
+	/**
+	 * Les commandes de la boutique à remettre ce jour-là, en nombre (`SheetLib::fill()`). Elles se disent
+	 * une fois pour la date et non sous un point, où ne se rangent que les paniers des adhérents.
+	 */
+	protected static function getOrders(\Collection $cProducer, bool $forProducer): string {
+
+		$h = '';
+
+		foreach($cProducer as $eProducer) {
+
+			if($eProducer['orders'] === 0) {
+				continue;
+			}
+
+			if($forProducer) {
+				$h .= '<p>'.p("{value} commande de la boutique à remettre ce jour-là", "{value} commandes de la boutique à remettre ce jour-là", $eProducer['orders']).'</p>';
+			} else {
+				$h .= '<p>'.p("{value} commande de la boutique passée chez {producer}, à remettre ce jour-là", "{value} commandes de la boutique passées chez {producer}, à remettre ce jour-là", $eProducer['orders'], ['producer' => encode($eProducer['producer']['name'])]).'</p>';
+			}
+
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Un point où aucun panier ne se retire. Une commande de la boutique peut s'y remettre : la phrase ne
+	 * dit alors rien de qui y passe.
+	 */
+	protected static function getPointEmpty(\Collection $cProducer): string {
+		return ($cProducer->sum('orders') > 0) ? s("Aucun panier à ce point de retrait ce jour-là.") : s("Personne ne retire de produits à ce point de retrait ce jour-là.");
 	}
 
 	/** La section d'un point, quand la date en a plusieurs : son nom et son créneau, ses postes, puis ses paniers. */
@@ -247,14 +335,12 @@ class SheetUi {
 				$h .= '<p class="color-muted">'.mb_ucfirst($slot).'</p>';
 			}
 
-			$duties = $this->getDuties($ePoint['cDuty'], $forProducer);
+			$h .= $this->getFigures($this->getDuties($ePoint['cDuty'], $forProducer));
 
 			// Un point où personne ne retire rien se dit en une ligne, et non par un bloc vide par producteur.
 			if($ePoint['subscriptions'] === 0 and $ePoint['cSubscriptionDistributionAbsent']->empty()) {
-				$h .= $this->getFigures($duties);
-				$h .= '<div class="util-empty mb-2">'.s("Personne ne retire de produits à ce point de retrait ce jour-là.").'</div>';
+				$h .= '<div class="util-empty mb-2">'.self::getPointEmpty($cProducer).'</div>';
 			} else {
-				$h .= $this->getFigures($duties.$this->getBaskets($ePoint));
 				// Une date de plusieurs points sert ailleurs ceux qu'un point ne sert pas.
 				$h .= $this->getSectionBody($eDistribution, $ePoint, $cProducer, $forProducer, $gestures, FALSE);
 			}
@@ -266,10 +352,10 @@ class SheetUi {
 	}
 
 	/**
-	 * Les blocs des producteurs qui servent quelqu'un, puis ceux qui ne servent personne, nommés ensemble
-	 * en une ligne : un bloc titré qui dit qu'il est vide prend à l'écran la place d'un bloc à servir, et
-	 * le permanencier cherche ceux-là. Le producteur, qui ne voit que le sien, garde la phrase de son
-	 * bloc vide.
+	 * Ce qui est à remettre, un rang par producteur, puis les adhérents, un rang par personne avec ses
+	 * paniers de tous les producteurs. Les producteurs qui ne servent personne se nomment ensemble en une
+	 * ligne ; celui qui n'a que des commandes de la boutique à remettre n'en est pas, `getOrders()` l'a
+	 * déjà nommé.
 	 *
 	 * `$singlePoint` dit que la date n'a qu'un point de retrait : les phrases parlent alors du jour, le
 	 * point n'ayant pas à être distingué d'un autre.
@@ -277,30 +363,135 @@ class SheetUi {
 	protected function getSectionBody(Distribution $eDistribution, \shop\Point $ePoint, \Collection $cProducer, bool $forProducer, array $gestures, bool $singlePoint): string {
 
 		if($cProducer->empty()) {
-			return '<div class="util-empty">'.s("Aucun producteur ne livre cette distribution.").'</div>';
+			return ($eDistribution['status'] === Distribution::CANCELED) ? '' : '<div class="util-empty">'.s("Aucun producteur ne livre cette distribution.").'</div>';
 		}
 
 		$h = '';
-		$idle = [];
+		$tag = $singlePoint ? 'h2' : 'h3';
 
-		foreach($cProducer as $producerId => $eProducerBlock) {
+		if($ePoint['subscriptions'] > 0) {
+			$h .= $this->getTotals($ePoint, $cProducer, $forProducer, $eDistribution['isUpcoming'], $tag);
+			$h .= $this->getMembers($eDistribution, $ePoint, $forProducer, $gestures, $tag);
+		} else if($forProducer and $cProducer->sum('orders') === 0) {
+			$h .= \main\DesignUi::getBlockEmpty($singlePoint ? s("Aucun adhérent à servir ce jour-là") : s("Aucun adhérent à servir à ce point de retrait"));
+		}
 
-			$cSubscription = $ePoint['ccSubscription'][$producerId];
+		if($forProducer === FALSE) {
 
-			if($cSubscription->empty() and $forProducer === FALSE) {
-				$idle[] = encode($eProducerBlock['producer']['name']);
-			} else {
-				$h .= $this->getBlock($eDistribution, $eProducerBlock, $cSubscription, $forProducer, $gestures, $singlePoint);
+			$cProducerIdle = $cProducer->find(fn(Producer $eProducer) => $ePoint['ccSubscription'][$eProducer['id']]->empty() and $eProducer['orders'] === 0);
+
+			if($cProducerIdle->notEmpty()) {
+				$values = ['producers' => SubscriptionPaymentUi::getList(array_values($cProducerIdle->makeArray(fn(Producer $eProducer) => encode($eProducer['producer']['name']))))];
+				$h .= '<p class="color-muted">'.($singlePoint ? s("Personne à servir ce jour-là chez {producers}.", $values) : s("Personne à servir à ce point de retrait chez {producers}.", $values)).'</p>';
 			}
 
 		}
 
-		if($idle !== []) {
-			$values = ['producers' => SubscriptionPaymentUi::getList($idle)];
-			$h .= '<p class="color-muted">'.($singlePoint ? s("Personne à servir ce jour-là chez {producers}.", $values) : s("Personne à servir à ce point de retrait chez {producers}.", $values)).'</p>';
+		$h .= $this->getAbsents($ePoint, $forProducer);
+
+		return $h;
+
+	}
+
+	/** « À remettre » : les produits de chaque producteur, le contenu de ses formules, et combien de personnes ont émargé chez lui. */
+	protected function getTotals(\shop\Point $ePoint, \Collection $cProducer, bool $forProducer, bool $isUpcoming, string $tag): string {
+
+		$rows = '';
+
+		foreach($cProducer as $producerId => $eProducer) {
+
+			['baskets' => $baskets, 'members' => $members] = $ePoint['totals'][$producerId];
+
+			if($baskets === []) {
+				continue;
+			}
+
+			$rows .= '<div class="util-table-row amap-sheet-total">';
+
+				if($forProducer === FALSE) {
+					$rows .= '<div class="amap-sheet-total-name">'.encode($eProducer['producer']['name']).'</div>';
+				}
+
+				$rows .= '<div class="amap-sheet-total-content">';
+					$rows .= '<div class="amap-sheet-total-products">';
+						foreach($baskets as $basket) {
+							$rows .= '<span>'.self::getProduct($basket['eProduct'], $basket['number']).'</span>';
+						}
+					$rows .= '</div>';
+					foreach($eProducer['cContractProductContent'] as $eContractProduct) {
+						$rows .= '<div class="util-annotation">'.self::getContentLine($eContractProduct).'</div>';
+					}
+				$rows .= '</div>';
+
+				if($forProducer === FALSE) {
+					$rows .= '<div class="amap-sheet-total-members color-muted" id="'.self::getCollectedId($ePoint, $producerId).'">'.($isUpcoming ? p("{value} adhérent", "{value} adhérents", $members['number']) : self::getCollected($members)).'</div>';
+				}
+
+			$rows .= '</div>';
+
 		}
 
-		$h .= $this->getAbsents($ePoint, $forProducer);
+		$h = '<div class="util-table util-table-middle amap-sheet-totals'.($forProducer ? ' amap-sheet-totals-producer' : '').'">'.$rows.'</div>';
+
+		if($forProducer === FALSE) {
+			$count = count(array_filter($ePoint['totals'], fn(array $total) => $total['baskets'] !== []));
+			$h = \main\DesignUi::getFold(\main\DesignUi::getFoldHead(p("{value} producteur", "{value} producteurs", $count)), $h, class: 'util-fold-sm-down');
+		}
+
+		return '<'.$tag.'>'.s("À remettre").'</'.$tag.'><div class="mb-2">'.$h.'</div>';
+
+	}
+
+	/** « 3 × 6 œufs » ou « 1,5 kg Tomme », le nombre en gras. */
+	protected static function getProduct(\product\Product $eProduct, float $number): string {
+		return '<b>'.ContractProductUi::getQuantity($eProduct, $number).'</b> '.($eProduct['unit']->empty() ? '× ' : '').encode($eProduct['name']);
+	}
+
+	/** @param array{number: int, collected: int} $members `SheetLib::countMembers()` */
+	public static function getCollected(array $members): string {
+		return p("{collected} émargé sur {number}", "{collected} émargés sur {number}", $members['collected'], $members);
+	}
+
+	/**
+	 * Les adhérents du point, chacun une fois, avec une recherche par nom : la file ne se présente pas dans
+	 * l'ordre de la feuille. Avant le jour, la feuille se lit et s'imprime sans interrupteur, puisqu'un
+	 * panier ne s'émarge qu'une fois servi.
+	 */
+	protected function getMembers(Distribution $eDistribution, \shop\Point $ePoint, bool $forProducer, array $gestures, string $tag): string {
+
+		\Asset::js('amap', 'sheet.js');
+
+		$h = '<div class="amap-sheet-members">';
+
+			$h .= '<div class="amap-sheet-search">';
+				$h .= '<'.$tag.' class="amap-sheet-search-title">'.s("Adhérents").' '.\main\DesignUi::getCounter($ePoint['members']['number']).'</'.$tag.'>';
+				$h .= '<div class="amap-sheet-search-field">'.new \util\FormUi()->text('search', attributes: ['prepend' => \Asset::icon('search'), 'placeholder' => s("Nom de l'adhérent"), 'autocomplete' => 'off', 'clearable' => TRUE, 'oninput' => 'AmapSheet.search(this)']).'</div>';
+			$h .= '</div>';
+
+			if($eDistribution['isUpcoming']) {
+				$h .= '<p class="color-muted">'.s("Vous pourrez émarger à partir du {value}.", lcfirst(DistributionUi::getDistributionTitle($eDistribution))).'</p>';
+			} else {
+				$h .= '<p class="color-muted" id="'.self::getCollectedId($ePoint).'">'.self::getCollected($ePoint['members']).'</p>';
+			}
+
+			$h .= '<div class="util-table amap-sheet mb-2">';
+
+				$h .= '<div class="util-table-head amap-sheet-head">';
+					$h .= '<div>'.s("Adhérent").'</div>';
+					$h .= '<div>'.s("Produits").'</div>';
+					$h .= '<div>'.s("Règlement").'</div>';
+					$h .= '<div>'.($eDistribution['isUpcoming'] ? '' : s("Émargement")).'</div>';
+				$h .= '</div>';
+
+				foreach($ePoint['ccSubscriptionPickup'] as $cSubscription) {
+					$h .= self::getMember($eDistribution, $cSubscription, $forProducer, $gestures);
+				}
+
+			$h .= '</div>';
+
+			$h .= '<div class="util-empty amap-sheet-none hide">'.s("Aucun adhérent à ce nom.").'</div>';
+
+		$h .= '</div>';
 
 		return $h;
 
@@ -336,27 +527,15 @@ class SheetUi {
 
 	}
 
-	/** Les paniers à remettre au point, un compte par produit. Le producteur ne voit que les siens. */
-	protected function getBaskets(\shop\Point $ePoint): string {
-
-		if($ePoint['baskets'] === []) {
-			return '';
-		}
-
-		$baskets = [];
-
-		foreach($ePoint['baskets'] as ['name' => $name, 'number' => $number]) {
-			$baskets[] = \util\TextUi::number($number, NULL).' '.encode($name);
-		}
-
-		return \main\DesignUi::getDeckFigure(s("Produits"), implode(' · ', $baskets));
-
+	/** Les paniers à remettre au point, sur une ligne : « 2 Petit panier · 1,5 kg Tomme ». */
+	protected static function getBasketsLine(\shop\Point $ePoint): string {
+		return implode(' · ', array_map(fn(array $basket) => ContractProductUi::getQuantity($basket['eProduct'], $basket['number']).' '.encode($basket['eProduct']['name']), $ePoint['baskets']));
 	}
 
 	/**
 	 * Une ligne de contenu, nommée par sa formule, et par son contrat quand un autre contrat du même
-	 * producteur livre le même produit ce jour (`sharedProduct`) : sans lui, les deux lignes
-	 * porteraient le même nom. Une formule composée lit sa composition, avec ses quantités même cachée
+	 * producteur livre le même produit ce jour avec un autre contenu (`sharedProduct`) : sans lui, les
+	 * deux lignes porteraient le même nom. Une formule composée lit sa composition, avec ses quantités même cachée
 	 * aux adhérents, sinon le texte écrit pour la date, sinon « contenu à annoncer ».
 	 */
 	protected static function getContentLine(ContractProduct $eContractProduct): string {
@@ -380,59 +559,20 @@ class SheetUi {
 	}
 
 	/**
-	 * Le bloc d'un producteur. Le bureau le voit sous le nom du producteur, le producteur sous aucun nom :
-	 * c'est le sien. La troisième colonne prend le nom du règlement des rangs quand ils l'ont tous en
-	 * commun, sinon un nom qui les couvre.
-	 */
-	protected function getBlock(Distribution $eDistribution, Producer $eProducer, \Collection $cSubscription, bool $forProducer, array $gestures, bool $singlePoint): string {
-
-		$h = '';
-
-		if($forProducer === FALSE) {
-			$h .= '<h3>'.encode($eProducer['producer']['name']).' '.\main\DesignUi::getCounter($cSubscription->count()).'</h3>';
-		}
-
-		if($cSubscription->empty()) {
-			return $h.\main\DesignUi::getBlockEmpty($singlePoint ? s("Aucun adhérent à servir ce jour-là") : s("Aucun adhérent à servir à ce point de retrait"));
-		}
-
-		// Le contenu de chaque formule, à lire en remettant les paniers.
-		if($eProducer['cContractProductContent']->notEmpty()) {
-			$h .= '<p class="color-muted">'.implode('<br/>', $eProducer['cContractProductContent']->makeArray(fn(ContractProduct $eContractProduct) => self::getContentLine($eContractProduct))).'</p>';
-		}
-
-		$payment = match($eProducer['paymentModes']) {
-			[Contract::WALLET] => s("Cagnotte"),
-			[Contract::SALE] => s("Réglé ce jour"),
-			default => s("Règlement")
-		};
-
-		$h .= '<div class="util-table util-table-even util-table-middle amap-sheet util-table-stack util-list-cards mb-2">';
-
-			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Adhérent").'</div>';
-				$h .= '<div>'.s("Produits").'</div>';
-				$h .= '<div>'.$payment.'</div>';
-				$h .= '<div>'.s("Émargé").'</div>';
-			$h .= '</div>';
-
-			foreach($cSubscription as $eSubscription) {
-				$h .= self::getRow($eDistribution, $eProducer, $eSubscription, $forProducer, $gestures);
-			}
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/**
 	 * Qui retire le panier ce jour-là (`SheetLib::fillPickup()`) : un nom, ou les deux pour « l'un ou
 	 * l'autre ».
 	 */
-	protected static function getPickup(Subscription $eSubscription): string {
+	protected static function getPickup(Subscription $eSubscription, bool $forProducer): string {
 
-		$names = $eSubscription['cCustomerPickup']->makeArray(fn(\selling\Customer $eCustomer) => encode($eCustomer->getName()));
+		return self::getPickupNames($eSubscription['cCustomerPickup']->makeArray(fn(\selling\Customer $eCustomer) => self::getName($eSubscription, $eCustomer, $forProducer)));
+
+	}
+
+	private static function getName(Subscription $eSubscription, \selling\Customer $eCustomer, bool $forProducer): string {
+		return encode($eSubscription->getCustomerNamed($forProducer ? Contract::PRODUCER : Contract::AMAP, $eCustomer)->getName());
+	}
+
+	private static function getPickupNames(array $names): string {
 
 		return match(count($names)) {
 			1 => $names[0],
@@ -454,40 +594,76 @@ class SheetUi {
 	 * Le titulaire, quand son second adhérent retire seul le panier : la feuille le cherche aussi sous
 	 * ce nom, celui de la cagnotte et des règlements.
 	 */
-	protected static function getPickupHolder(Subscription $eSubscription, string $tag, string $class): string {
+	protected static function getPickupHolder(Subscription $eSubscription, bool $forProducer, string $tag, string $class): string {
 
 		if($eSubscription['eCustomerHolder']->empty()) {
 			return '';
 		}
 
-		return '<'.$tag.' class="'.$class.'">'.s("Souscription de {value}", encode($eSubscription['eCustomerHolder']->getName())).'</'.$tag.'>';
+		return '<'.$tag.' class="'.$class.'">'.s("Souscription du titulaire {value}", self::getName($eSubscription, $eSubscription['eCustomerHolder'], $forProducer)).'</'.$tag.'>';
 
 	}
 
-	/**
-	 * Le rang d'une souscription, rendu par la page comme par la réponse d'un geste, qui le remplace.
-	 */
-	public static function getRow(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer, array $gestures): string {
+	/** Les noms de qui retire, chacun lié à sa fiche. Chez le producteur, seul le titulaire a la sienne. */
+	protected static function getPickupLinks(Subscription $eSubscription, bool $forProducer): string {
 
-		$h = '<div class="util-table-row" id="'.self::getRowId($eSubscription).'">';
+		$names = $eSubscription['cCustomerPickup']->makeArray(function(\selling\Customer $eCustomer) use($eSubscription, $forProducer) {
 
-			$h .= '<div>';
-				$h .= '<b>'.self::getPickup($eSubscription).'</b>';
-				$h .= self::getPickupHolder($eSubscription, 'div', 'util-annotation');
-				foreach($eSubscription['cDistributionPostponed'] as $eDistributionPostponed) {
-					$h .= '<div class="util-annotation">'.self::getPostponedFrom($eDistributionPostponed).'</div>';
-				}
+			$name = self::getName($eSubscription, $eCustomer, $forProducer);
+
+			if($forProducer === FALSE) {
+				return '<a href="'.CustomerUi::url($eCustomer).'">'.$name.'</a>';
+			}
+
+			return $eCustomer->is($eSubscription['customer']) ? '<a href="'.\selling\CustomerUi::url($eSubscription['customerProducer']).'">'.$name.'</a>' : $name;
+
+		});
+
+		return self::getPickupNames($names);
+
+	}
+
+	/** Une personne et ses paniers de tous les producteurs montrés, un rang par souscription. */
+	protected static function getMember(Distribution $eDistribution, \Collection $cSubscription, bool $forProducer, array $gestures): string {
+
+		$eSubscriptionFirst = $cSubscription->first();
+
+		$h = '<div class="util-table-row amap-sheet-member">';
+
+			$h .= '<div class="amap-sheet-name">';
+				$h .= '<div class="amap-sheet-person">';
+					$h .= '<b>'.self::getPickupLinks($eSubscriptionFirst, $forProducer).'</b>';
+					$h .= self::getPickupHolder($eSubscriptionFirst, $forProducer, 'div', 'util-annotation');
+				$h .= '</div>';
+				$h .= '<div id="'.self::getCollectAllId($cSubscription).'">'.self::getCollectAll($eDistribution, $cSubscription, $forProducer, $gestures['collect']).'</div>';
 			$h .= '</div>';
 
-			$h .= '<div>';
-				foreach($eSubscription['cSubscriptionLine'] as $eSubscriptionLine) {
-					$h .= '<div>'.s("{product}&nbsp;×&nbsp;{number}", ['product' => encode($eSubscriptionLine['product']['name']), 'number' => \util\TextUi::number($eSubscriptionLine['numberDistribution'], NULL)]).'</div>';
+			$h .= '<div class="amap-sheet-lines">';
+
+				foreach($cSubscription as $eSubscription) {
+
+					$h .= '<div class="amap-sheet-line">';
+
+						$h .= '<div>';
+							foreach($eSubscription['cSubscriptionLine'] as $eSubscriptionLine) {
+								$h .= '<div>'.self::getProduct($eSubscriptionLine['product'], $eSubscriptionLine['numberDistribution']).'</div>';
+							}
+							if($forProducer === FALSE) {
+								$h .= '<div class="util-annotation">'.encode($eSubscription['eProducer']['producer']['name']).'</div>';
+							}
+							foreach($eSubscription['cDistributionPostponed'] as $eDistributionPostponed) {
+								$h .= '<div class="util-annotation">'.self::getPostponedFrom($eDistributionPostponed).'</div>';
+							}
+						$h .= '</div>';
+
+						$h .= '<div class="amap-sheet-payment" id="'.self::getPaymentId($eSubscription).'">'.self::getPayment($eDistribution, $eSubscription['eProducer'], $eSubscription, $forProducer, $gestures).'</div>';
+						$h .= '<div class="amap-sheet-collect" id="'.self::getCollectId($eSubscription).'">'.($eDistribution['isUpcoming'] ? '' : self::getCollect($eDistribution, $eSubscription, $forProducer, $gestures['collect'])).'</div>';
+
+					$h .= '</div>';
+
 				}
+
 			$h .= '</div>';
-
-			$h .= '<div class="'.self::getPaymentClass($eSubscription).'" data-label="'.self::getPaymentLabel($eSubscription).'">'.self::getPayment($eDistribution, $eProducer, $eSubscription, $forProducer, $gestures).'</div>';
-
-			$h .= '<div class="util-table-stack-action amap-sheet-collect" data-label="'.s("Émargé").'">'.self::getCollect($eDistribution, $eProducer, $eSubscription, $forProducer, $gestures['collect']).'</div>';
 
 		$h .= '</div>';
 
@@ -524,39 +700,79 @@ class SheetUi {
 
 	}
 
-	/** Le solde d'une cagnotte se range à côté de son geste. Le contenu d'une vente s'empile, et une rangée le mettrait côte à côte. */
-	protected static function getPaymentClass(Subscription $eSubscription): string {
-
-		return match($eSubscription['paymentMode']) {
-			Contract::WALLET => 'amap-sheet-payment',
-			Contract::SALE, Contract::INVOICE, Contract::SCHEDULE => ''
-		};
-
-	}
-
-	protected static function getPaymentLabel(Subscription $eSubscription): string {
-
-		return match($eSubscription['paymentMode']) {
-			Contract::WALLET => s("Cagnotte"),
-			Contract::SALE, Contract::INVOICE, Contract::SCHEDULE => s("Règlement")
-		};
-
-	}
-
-	protected static function getPayment(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer, array $gestures): string {
+	/**
+	 * Le règlement d'un rang, rendu par la page comme par la réponse d'un geste, qui le remplace.
+	 *
+	 * @param array{cPayment: \Collection, key: string}|null $paid L'encaissement que ce rang vient de recevoir, qu'il dit et
+	 *   propose d'annuler. Rien n'en est gardé : la feuille rechargée montre la vente réglée.
+	 */
+	public static function getPayment(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer, array $gestures, ?array $paid = NULL): string {
 
 		return match($eSubscription['paymentMode']) {
 			Contract::WALLET => self::getWallet($eDistribution, $eProducer, $eSubscription, $forProducer, $gestures['credit']),
-			Contract::SALE => self::getSales($eDistribution, $eProducer, $eSubscription, $forProducer, $gestures['pay']),
+			Contract::SALE => ($paid === NULL)
+				? self::getSales($eDistribution, $eProducer, $eSubscription, $forProducer, $gestures['pay'])
+				: self::getPaid($eDistribution, $eProducer, $eSubscription, $forProducer, $paid),
 			Contract::INVOICE, Contract::SCHEDULE => '<span class="color-muted">'.mb_ucfirst(ContractUi::p('paymentMode')->values[$eSubscription['paymentMode']]).'</span>'
 		};
+
+	}
+
+	protected static function getPaid(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer, array $paid): string {
+
+		['cPayment' => $cPayment, 'key' => $key] = $paid;
+
+		$eSale = $eSubscription['eSale'];
+		$amount = \util\TextUi::money($cPayment->sum('amountIncludingVat'));
+
+		$today = ($eSale->notEmpty() and $cPayment->contains(fn(\payment\Payment $ePayment) => $ePayment['sale']->is($eSale)));
+		$late = $cPayment->count() - ($today ? 1 : 0);
+
+		$h = '<div class="amap-sheet-payment-value">';
+
+			$h .= '<div>'.\Asset::icon('check-lg', ['class' => 'color-success']).' '.s("<b>{amount}</b> reçus, {method}", ['amount' => $amount, 'method' => \payment\MethodUi::getNameInSentence($cPayment->first()['method'])]).'</div>';
+
+			if($late > 0) {
+				$h .= '<div class="util-annotation">'.($today ?
+					p("Ce jour et {value} autre livraison", "Ce jour et {value} autres livraisons", $late) :
+					p("{value} livraison", "{value} livraisons", $late)).'</div>';
+			}
+
+			if($eSale->empty()) {
+				$h .= self::getExpected($eSubscription, $forProducer);
+			}
+
+		$h .= '</div>';
+
+		$attributes = self::getPost($eDistribution, $eProducer, $eSubscription, $forProducer) + [
+			'data-ajax' => '/amap/sheet:doPayCancel',
+			'post-key' => $key,
+			'data-confirm' => p("Annuler le règlement de {amount} ? La livraison sera de nouveau à régler.", "Annuler le règlement de {amount} ? Les {value} livraisons seront de nouveau à régler.", $cPayment->count(), ['amount' => $amount])
+		];
+
+		$h .= '<a '.attrs($attributes).' class="btn btn-sm btn-outline-secondary">'.s("Annuler ce règlement").'</a>';
+
+		return $h;
+
+	}
+
+	/** Une vente du jour pas encore créée : ce qu'elle vaudra, celui d'un panier de saison (`SheetLib::getAmountExpected()`), qui n'est pas dû. */
+	protected static function getExpected(Subscription $eSubscription, bool $forProducer): string {
+
+		if($eSubscription['amountExpected'] === NULL) {
+			$value = $forProducer ? s("Vente pas encore créée") : s("Montant pas encore connu");
+		} else {
+			$value = s("{value} ce jour-là", \util\TextUi::money($eSubscription['amountExpected']));
+		}
+
+		return '<div class="color-muted">'.$value.'</div>';
 
 	}
 
 	/**
 	 * Le solde de la cagnotte, et ce qui lui manque pour régler le panier du jour avec tout ce qui le
 	 * précède (`SheetLib::fillWallets()`), à recueillir à la distribution. « Créditer » ouvre le
-	 * panneau du crédit d'un chèque, que la feuille referme en redessinant les rangs de la fiche.
+	 * panneau du crédit, que la feuille referme en redessinant les rangs de la fiche.
 	 */
 	protected static function getWallet(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer, bool $credit): string {
 
@@ -566,10 +782,14 @@ class SheetUi {
 
 			if($eCustomer['missingAt'] > 0.0) {
 				$h .= '<span class="badge badge-warning">'.s("{value} à recharger", \util\TextUi::money($eCustomer['missingAt'])).'</span>';
-				$h .= '<div class="util-annotation">'.s("Solde {value}", \util\TextUi::money($eCustomer['balance'])).'</div>';
+				if(WalletUi::hasBalance($eCustomer)) {
+					$h .= '<div class="util-annotation">'.s("Solde {value}", \util\TextUi::money($eCustomer['balanceFree'])).'</div>';
+				}
 			} else {
-				$h .= \util\TextUi::money($eCustomer['balance']);
+				$h .= s("Solde {value}", \util\TextUi::money($eCustomer['balanceFree']));
 			}
+
+			$h .= WalletUi::getReserved($eCustomer);
 
 		$h .= '</div>';
 
@@ -596,70 +816,36 @@ class SheetUi {
 	}
 
 	/**
-	 * La vente du jour, ce qui reste dû des distributions passées, et « Encaisser », qui pointe tout cela
-	 * par le moyen choisi. Une vente du jour réglée dit son moyen, réglée en partie son reste, et une
-	 * vente qui ne sera pas payée la pastille de cet état (`PaymentTransactionUi::getPaymentStatusBadge()`) ;
-	 * une vente qui n'est pas encore créée le dit sous le montant qu'elle vaudra, celui d'un panier de
-	 * saison (`SheetLib::getAmountExpected()`), et seule pour une commande par date. Une vente du jour
-	 * expirée dit son état, que le producteur lève en la confirmant de nouveau. Une vente du rang
+	 * La vente du jour, puis en un montant et un compte ce qui reste dû des distributions passées, dont les
+	 * dates se lisent en le dépliant, et « Encaisser », qui dit ce qu'il pointe par le moyen choisi. Une vente
+	 * que porte un autre rang de la même fiche n'affiche que ce rang (`SheetLib::fillSalesOnce()`). Une vente
+	 * du jour expirée dit son état, que le producteur lève en la confirmant de nouveau. Une vente du rang
 	 * qu'un envoi attend au TPE ferme « Encaisser », que l'action refuserait, et le rang le dit à sa place.
 	 */
 	protected static function getSales(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer, bool $pay): string {
 
-		$eSale = $eSubscription['eSale'];
+		$canPay = ($pay and $eSubscription['cSaleSent']->empty() and $eSubscription['cSalePayable']->notEmpty() and $eSubscription['cMethod']->notEmpty());
 
-		if($eSale->empty()) {
-			$h = ($eSubscription['amountExpected'] === NULL) ?
-				'<span class="color-muted">'.($forProducer ? s("Vente pas encore créée") : s("Montant pas encore connu")).'</span>' :
-				\util\TextUi::money($eSubscription['amountExpected']).'<div class="util-annotation">'.s("Vente pas encore créée").'</div>';
-		} else {
-			$h = \util\TextUi::money($eSale['priceIncludingVat']);
-		}
+		$h = '<div class="amap-sheet-payment-value">';
 
-		if($eSale->notEmpty() and $eSale['preparationStatus'] === \selling\Sale::EXPIRED) {
-			$h .= '<div>'.\selling\SaleUi::getStatusBadge($eSale).'</div>';
-		}
+			$h .= self::getSale($eSubscription, $forProducer, $canPay);
 
-		foreach($eSubscription['cSaleForgotten'] as $eSaleForgotten) {
-			$h .= ' <span class="badge badge-warning">'.s("+ {amount} du {date}", ['amount' => \util\TextUi::money($eSaleForgotten['owed']), 'date' => \util\DateUi::numeric($eSaleForgotten['shopDate']['deliveryDate'], \util\DateUi::DAY_MONTH)]).'</span>';
-		}
+			if($eSubscription['cSaleForgotten']->notEmpty()) {
+				$h .= self::getLate($eSubscription['cSaleForgotten']);
+			}
 
-		// Un avoir remboursé en partie n'a pas de reste à régler (`SaleLib::isOwed()`).
-		if($eSale->notEmpty() and $eSale['isOwed'] and $eSale['paymentStatus'] === \selling\Sale::PARTIAL_PAID) {
-			$h .= '<div><span class="badge badge-neutral">'.s("Réglé en partie, reste {value}", \util\TextUi::money($eSale['owed'])).'</span></div>';
-		}
+			$h .= self::getSent($eSubscription);
 
-		// Un avoir du jour n'a rien à régler (`salePaid`), mais rien n'y a été réglé non plus.
-		if($eSubscription['salePaid'] and $eSale->isCreditNote() === FALSE) {
-			// Une vente soldée après un règlement partiel porte deux règlements, souvent du même moyen : chacun ne se nomme qu'une fois.
-			$methods = array_unique($eSale['cPaymentPaid']->makeArray(fn(\payment\Payment $ePayment) => \payment\MethodUi::getNameInSentence($ePayment['method'])));
-			$h .= '<div class="font-sm color-success">'.\Asset::icon('check-lg').' '.($methods === [] ? s("réglé") : s("réglé, {value}", implode(', ', $methods))).'</div>';
-		} else if(
-			$eSale->notEmpty() and
-			$eSale->isCreditNote() === FALSE and
-			$eSale['paymentStatus'] === \selling\Sale::NEVER_PAID
-		) {
-			$h .= '<div>'.\payment\PaymentTransactionUi::getPaymentStatusBadge($eSale).'</div>';
-		}
+		$h .= '</div>';
 
-		if($eSubscription['cSaleSent']->notEmpty()) {
-
-			$h .= '<div class="font-sm color-todo">'.\Asset::icon('hourglass-split').' '.p("Un paiement en cours sur le TPE", "{value} paiements en cours sur le TPE", $eSubscription['cSaleSent']->count()).'</div>';
-
-		} else if(
-			$pay and
-			$eSubscription['cSalePayable']->notEmpty() and
-			$eSubscription['cMethod']->notEmpty()
-		) {
+		if($canPay) {
 
 			$h .= '<div>';
-				$h .= '<a data-dropdown="bottom-start" class="btn btn-sm btn-outline-primary dropdown-toggle">'.s("Encaisser").'</a>';
-				$h .= '<div class="dropdown-list">';
-					$h .= '<div class="dropdown-title">'.s("Encaisser {value}", \util\TextUi::money($eSubscription['amountPayable'])).'</div>';
-					foreach($eSubscription['cMethod'] as $eMethod) {
-						$h .= '<a '.attrs(self::getPost($eDistribution, $eProducer, $eSubscription, $forProducer) + ['data-ajax' => '/amap/sheet:doPay', 'post-method' => $eMethod['id']]).' class="dropdown-item">'.encode($eMethod['name']).'</a>';
-					}
-				$h .= '</div>';
+				$h .= self::getPayMethods(
+					s("Encaisser {value}", \util\TextUi::money($eSubscription['amountPayable'])),
+					['data-ajax' => '/amap/sheet:doPay'] + self::getPost($eDistribution, $eProducer, $eSubscription, $forProducer),
+					$eSubscription['cMethod']
+				);
 			$h .= '</div>';
 
 		}
@@ -668,18 +854,162 @@ class SheetUi {
 
 	}
 
-	/**
-	 * La case de l'émargement, enregistrée au geste. Avant le jour de la distribution elle est éteinte :
-	 * la feuille s'ouvre et s'imprime la veille, mais un panier ne s'émarge qu'une fois servi. Une distribution annulée ne sert rien, et sa feuille reste ouverte par son adresse.
-	 */
-	protected static function getCollect(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer, bool $collect): string {
+	/** « Encaisser », au moyen que la personne choisit parmi ceux du payeur (`SaleLib::fillPayableMethods()`). */
+	public static function getPayMethods(string $label, array $attributes, \Collection $cMethod): string {
 
-		$attributes = self::getPost($eDistribution, $eProducer, $eSubscription, $forProducer) + [
+		$h = '<a data-dropdown="bottom-end" class="btn btn-sm btn-outline-primary dropdown-toggle">'.$label.'</a>';
+		$h .= '<div class="dropdown-list">';
+			foreach($cMethod as $eMethod) {
+				$h .= '<a '.attrs($attributes + ['post-method' => $eMethod['id']]).' class="dropdown-item">'.encode($eMethod['name']).'</a>';
+			}
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	public static function getSent(Subscription|\selling\Customer $e): string {
+
+		if($e['cSaleSent']->empty()) {
+			return '';
+		}
+
+		return '<div class="font-sm color-todo">'.\Asset::icon('hourglass-split').' '.p("Un paiement en cours sur le TPE", "{value} paiements en cours sur le TPE", $e['cSaleSent']->count()).'</div>';
+
+	}
+
+	/** Ce que le document imprimé dit d'une vente du jour et des livraisons passées, chacune avec sa date : le papier ne se déplie pas. */
+	protected static function getPdfSales(Subscription $eSubscription, bool $forProducer): string {
+
+		if($eSubscription['eSale']->notEmpty()) {
+			$h = self::getSale($eSubscription, $forProducer, FALSE);
+		} else if($eSubscription['amountExpected'] === NULL) {
+			$h = '<span class="color-muted">'.s("Montant pas encore connu").'</span>';
+		} else {
+			$h = \util\TextUi::money($eSubscription['amountExpected']).'<div class="util-annotation">'.s("Vente pas encore créée").'</div>';
+		}
+
+		foreach($eSubscription['cSaleForgotten'] as $eSaleForgotten) {
+			$h .= ' <span class="badge badge-warning">'.s("+ {amount} non réglé du {date}", ['amount' => \util\TextUi::money($eSaleForgotten['owed']), 'date' => \util\DateUi::numeric($eSaleForgotten['shopDate']['deliveryDate'], $eSaleForgotten['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH)]).'</span>';
+		}
+
+		return $h.self::getSent($eSubscription);
+
+	}
+
+	protected static function getSale(Subscription $eSubscription, bool $forProducer, bool $canPay): string {
+
+		$eSale = $eSubscription['eSale'];
+
+		if($eSale->empty()) {
+			return self::getExpected($eSubscription, $forProducer);
+		}
+
+		$amount = \util\TextUi::money($eSale['amountOutside']);
+
+		if($eSubscription['eSubscriptionSale']->notEmpty()) {
+
+			// Dans le bloc de la même personne, deux contrats peuvent livrer le même produit : seule la somme désigne l'autre rang.
+			$pickup = self::getPickup($eSubscription['eSubscriptionSale'], $forProducer);
+
+			return '<div class="color-muted">'.(($pickup === self::getPickup($eSubscription, $forProducer)) ? s("Compté dans les {value}", $amount) : s("Compté avec {value}", $pickup)).'</div>';
+
+		}
+
+		$status = '';
+
+		if($eSale['preparationStatus'] === \selling\Sale::EXPIRED) {
+			$status .= '<div>'.\selling\SaleUi::getStatusBadge($eSale).'</div>';
+		}
+
+		// Un avoir n'a rien à régler, et rien n'y a été réglé non plus.
+		if($eSale->isCreditNote()) {
+			return '<div>'.$amount.'</div>'.$status;
+		}
+
+		if($eSubscription['salePaid']) {
+
+			// Une vente soldée après un règlement partiel porte deux règlements, souvent du même moyen : chacun ne se nomme qu'une fois.
+			$methods = array_unique($eSale['cPaymentPaid']->makeArray(fn(\payment\Payment $ePayment) => \payment\MethodUi::getNameInSentence($ePayment['method'])));
+
+			return '<div>'.$amount.' <span class="font-sm color-success">'.\Asset::icon('check-lg').' '.($methods === [] ? s("réglé") : s("réglé, {value}", implode(', ', $methods))).'</span></div>'.$status;
+
+		}
+
+		if($eSale['paymentStatus'] === \selling\Sale::NEVER_PAID) {
+			return '<div>'.$amount.' '.\payment\PaymentTransactionUi::getPaymentStatusBadge($eSale).'</div>'.$status;
+		}
+
+		if($eSale['isOwed'] === FALSE) {
+			return '<div>'.$amount.'</div>'.$status;
+		}
+
+		if($eSale['owed'] < $eSale['amountOutside']) {
+			return '<div>'.$amount.' <span class="badge badge-neutral">'.s("Réglé en partie, reste {value}", \util\TextUi::money($eSale['owed'])).'</span></div>'.$status;
+		}
+
+		// Sans le bouton, le montant seul se lirait comme un solde.
+		if($canPay === FALSE) {
+			return '<div>'.$amount.'</div>'.$status.'<div class="util-annotation">'.s("À régler").'</div>';
+		}
+
+		return '<div>'.s("<b>{value}</b> ce jour", $amount).'</div>'.$status;
+
+	}
+
+	protected static function getLate(\Collection $cSaleForgotten): string {
+
+		$list = '<ul class="amap-sheet-late-list">';
+			foreach($cSaleForgotten as $eSaleForgotten) {
+				$list .= '<li><span class="amap-sheet-late-date">'.\util\DateUi::numeric($eSaleForgotten['shopDate']['deliveryDate'], $eSaleForgotten['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH).'</span> '.\util\TextUi::money($eSaleForgotten['owed']).'</li>';
+			}
+		$list .= '</ul>';
+
+		$amount = \util\TextUi::money(round($cSaleForgotten->sum('owed'), 2));
+
+		// La feuille d'une date à venir porte aussi les ventes d'avant elle qui ne sont pas encore livrées.
+		$label = $cSaleForgotten->contains(fn(\selling\Sale $eSaleForgotten) => $eSaleForgotten['isLate'] === FALSE) ?
+			'<span class="amap-sheet-late-part">'.s("<b>{value}</b> non réglé", $amount).'</span>' :
+			'<span class="amap-sheet-late-part color-warning">'.s("<b>{value}</b> en retard", $amount).'</span>';
+
+		$label = '<span>'.$label.' <span class="amap-sheet-late-part util-annotation">'.p("{value} livraison", "{value} livraisons", $cSaleForgotten->count()).'</span></span>';
+
+		return \main\DesignUi::getFold(\main\DesignUi::getFoldHead($label, class: 'amap-sheet-late-head'), $list, class: 'amap-sheet-late', contentClass: 'amap-sheet-late-content');
+
+	}
+
+	/** L'émargement d'un rang, enregistré au geste. Une distribution annulée ne sert rien, et sa feuille reste ouverte par son adresse. */
+	public static function getCollect(Distribution $eDistribution, Subscription $eSubscription, bool $forProducer, bool $collect): string {
+
+		$isDisabled = ($collect === FALSE or ($eSubscription['collected'] === FALSE and $eSubscription['collectable'] === FALSE));
+
+		$attributes = self::getPost($eDistribution, $eSubscription['eProducer'], $eSubscription, $forProducer) + [
 			'data-ajax' => $eSubscription['collected'] ? '/amap/sheet:doCollectCancel' : '/amap/sheet:doCollect',
-			'disabled' => ($collect === FALSE or ($eSubscription['collected'] === FALSE and $eSubscription['collectable'] === FALSE))
+			'disabled' => $isDisabled
 		];
 
-		return \util\TextUi::switch($attributes, $eSubscription['collected'], textOn: s("Oui"), textOff: s("Non"));
+		return \util\TextUi::switch($attributes, $eSubscription['collected'], textOn: s("Émargé"), textOff: $isDisabled ? s("Non émargé") : s("Émarger"));
+
+	}
+
+	/** « Tout émarger », tant qu'il reste plus d'un panier de la personne à émarger. */
+	public static function getCollectAll(Distribution $eDistribution, \Collection $cSubscription, bool $forProducer, bool $collect): string {
+
+		if(
+			$collect === FALSE or
+			$cSubscription->find(fn(Subscription $eSubscription) => $eSubscription['collected'] === FALSE and $eSubscription['collectable'])->count() < 2
+		) {
+			return '';
+		}
+
+		$eSubscription = $cSubscription->first();
+
+		$attributes = self::getPost($eDistribution, $eSubscription['eProducer'], $eSubscription, $forProducer) + [
+			'data-ajax' => '/amap/sheet:doCollect',
+			'post-all' => 1
+		];
+
+		return '<a '.attrs($attributes).' class="btn btn-sm btn-outline-primary">'.s("Tout émarger").'</a>';
 
 	}
 
@@ -697,16 +1027,18 @@ class SheetUi {
 
 		$h = '<h3>'.s("Absents").'</h3>';
 
-		$h .= '<ul>';
+		$h .= '<ul class="amap-sheet-absents">';
 
 			foreach($ePoint['cSubscriptionDistributionAbsent'] as $eSubscriptionDistribution) {
 
 				$h .= '<li>';
-					$h .= self::getPickup($eSubscriptionDistribution['subscription']);
-					$h .= self::getPickupHolder($eSubscriptionDistribution['subscription'], 'span', 'color-muted ml-1');
+					$h .= self::getPickup($eSubscriptionDistribution['subscription'], $forProducer);
+					$h .= self::getPickupHolder($eSubscriptionDistribution['subscription'], $forProducer, 'span', 'color-muted ml-1');
 
 					if($forProducer === FALSE) {
-						$h .= ' <span class="color-muted">'.encode($eSubscriptionDistribution['eProducer']['producer']['name']).'</span>';
+						$h .= ' <span class="color-muted">'.encode($eSubscriptionDistribution['eProducer']['producer']['name']).' · '.encode($eSubscriptionDistribution['subscription']['contract']['name']).'</span>';
+					} else {
+						$h .= ' <span class="color-muted">'.encode($eSubscriptionDistribution['subscription']['contract']['name']).'</span>';
 					}
 
 					if($eSubscriptionDistribution['postponedTo']->notEmpty()) {
@@ -720,7 +1052,7 @@ class SheetUi {
 								SubscriptionDistribution::ABSENT => s("reporté au {value}", $day),
 								SubscriptionDistribution::DEDUCTED => s("reporté au {value} puis déduit", $day)
 							};
-						$h .= ' <span class="color-muted">'.$label.'</span>';
+						$h .= ' <span class="color-muted">· '.$label.'</span>';
 					}
 				$h .= '</li>';
 
@@ -776,8 +1108,18 @@ class SheetUi {
 			$h .= $this->getPdfSummary($eDistribution, $cProducer);
 		}
 
+		$producersPrinted = [];
+
+		// Un producteur a une page par point, et ses commandes de la boutique ne se disent que sur la première.
 		foreach($retained as [$ePoint, $producerId]) {
-			$h .= $this->getPdfPage($eDistribution, $ePoint, $cProducer[$producerId], $ePoint['ccSubscription'][$producerId]);
+
+			$eProducerPage = $cProducer[$producerId];
+			$orders = in_array($producerId, $producersPrinted, TRUE) ? '' : self::getOrders(new \Collection([$eProducerPage]), TRUE);
+
+			$h .= $this->getPdfPage($eDistribution, $ePoint, $eProducerPage, $ePoint['ccSubscription'][$producerId], $orders, $eProducer->notEmpty());
+
+			$producersPrinted[] = $producerId;
+
 		}
 
 		return $h;
@@ -798,13 +1140,15 @@ class SheetUi {
 
 			$h .= $this->getPdfHead(
 				$eDistribution['amap'],
-				DistributionUi::getDistributionTitle($eDistribution),
+				self::getDate($eDistribution),
 				implode(' · ', array_merge([s("Récapitulatif")], $singlePoint ? self::getPointContext($eDistribution, $cPointSheet->first()) : []))
 			);
 
 			if($singlePoint) {
 				$h .= $this->getPdfDuties($cPointSheet->first()['cDuty'], 'h3');
 			}
+
+			$h .= self::getOrders($cProducer, FALSE);
 
 			foreach($cPointSheet as $ePoint) {
 
@@ -873,33 +1217,33 @@ class SheetUi {
 
 		foreach($cProducer as $producerId => $eProducer) {
 
-			$subscriptions = $ePoint['ccSubscription'][$producerId]->count();
+			$members = $ePoint['totals'][$producerId]['members']['number'];
 
-			if($subscriptions > 0) {
-				$serving[] = [$eProducer, $subscriptions];
-			} else {
+			if($members > 0) {
+				$serving[] = [$eProducer, $members];
+			} else if($eProducer['orders'] === 0) {
 				$idle[] = encode($eProducer['producer']['name']);
 			}
 
 		}
 
 		if($serving === []) {
-			return '<p>'.s("Personne ne retire de produits à ce point de retrait ce jour-là.").'</p>';
+			return '<p>'.self::getPointEmpty($cProducer).'</p>';
 		}
 
 		$h = '<table class="tr-even td-vertical-align-top amap-sheet-pdf-table">';
 			$h .= '<tbody>';
-				foreach($serving as [$eProducer, $subscriptions]) {
+				foreach($serving as [$eProducer, $members]) {
 					$h .= '<tr>';
 						$h .= '<td class="amap-sheet-pdf-summary-name">'.encode($eProducer['producer']['name']).'</td>';
-						$h .= '<td>'.p("{value} adhérent à servir", "{value} adhérents à servir", $subscriptions).'</td>';
+						$h .= '<td>'.p("{value} adhérent à servir", "{value} adhérents à servir", $members).'</td>';
 					$h .= '</tr>';
 				}
 			$h .= '</tbody>';
 		$h .= '</table>';
 
 		if($ePoint['baskets'] !== []) {
-			$h .= '<p>'.implode(' · ', array_map(fn(array $basket) => \util\TextUi::number($basket['number'], NULL).' '.encode($basket['name']), $ePoint['baskets'])).'</p>';
+			$h .= '<p>'.self::getBasketsLine($ePoint).'</p>';
 		}
 
 		if($idle !== []) {
@@ -931,13 +1275,13 @@ class SheetUi {
 	 * d'une page à l'autre, avec un produit par ligne : le nom, le règlement et la case à signer couvrent
 	 * toutes ses lignes. Une quantité de 1 est la règle et s'efface, une autre se lit d'abord.
 	 */
-	protected function getPdfPage(Distribution $eDistribution, \shop\Point $ePoint, Producer $eProducer, \Collection $cSubscription): string {
+	protected function getPdfPage(Distribution $eDistribution, \shop\Point $ePoint, Producer $eProducer, \Collection $cSubscription, string $orders, bool $forProducer): string {
 
 		$h = '<div class="amap-sheet-pdf">';
 
 			$h .= $this->getPdfHead(
 				$eProducer['producer'],
-				DistributionUi::getDistributionTitle($eDistribution),
+				self::getDate($eDistribution),
 				implode(' · ', array_merge([encode($eDistribution['amap']['name'])], self::getPointContext($eDistribution, $ePoint)))
 			);
 
@@ -945,8 +1289,10 @@ class SheetUi {
 				$h .= '<h3>'.encode($eProducer['producer']['name']).'</h3>';
 			}
 
+			$h .= $orders;
+
 			if($cSubscription->empty()) {
-				$h .= '<p>'.s("Aucun adhérent à servir ce jour-là.").'</p>';
+				$h .= ($orders === '') ? '<p>'.s("Aucun adhérent à servir ce jour-là.").'</p>' : '';
 			} else {
 
 				$h .= '<table class="tbody-even amap-sheet-pdf-table">';
@@ -960,7 +1306,7 @@ class SheetUi {
 					$h .= '</tr></thead>';
 
 					foreach($cSubscription as $eSubscription) {
-						$h .= $this->getPdfMember($eDistribution, $eProducer, $eSubscription);
+						$h .= $this->getPdfMember($eDistribution, $eProducer, $eSubscription, $forProducer);
 					}
 
 				$h .= '</table>';
@@ -975,7 +1321,7 @@ class SheetUi {
 
 	}
 
-	protected function getPdfMember(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription): string {
+	protected function getPdfMember(Distribution $eDistribution, Producer $eProducer, Subscription $eSubscription, bool $forProducer): string {
 
 		$cSubscriptionLine = $eSubscription['cSubscriptionLine'];
 		$rowspan = ($cSubscriptionLine->count() > 1) ? ' rowspan="'.$cSubscriptionLine->count().'"' : '';
@@ -990,15 +1336,15 @@ class SheetUi {
 
 					if($first) {
 						$h .= '<td'.$rowspan.'>';
-							$h .= '<b class="amap-sheet-pdf-name">'.self::getPickup($eSubscription).'</b>';
-							$h .= self::getPickupHolder($eSubscription, 'div', 'util-annotation');
+							$h .= '<b class="amap-sheet-pdf-name">'.self::getPickup($eSubscription, $forProducer).'</b>';
+							$h .= self::getPickupHolder($eSubscription, $forProducer, 'div', 'util-annotation');
 							foreach($eSubscription['cDistributionPostponed'] as $eDistributionPostponed) {
 								$h .= '<div class="util-annotation">'.self::getPostponedFrom($eDistributionPostponed).'</div>';
 							}
 						$h .= '</td>';
 					}
 
-					$number = \util\TextUi::number($eSubscriptionLine['numberDistribution'], NULL);
+					$number = ContractProductUi::getQuantity($eSubscriptionLine['product'], $eSubscriptionLine['numberDistribution']);
 
 					$h .= '<td>'.encode($eSubscriptionLine['product']['name']).'</td>';
 					$h .= '<td class="amap-sheet-pdf-quantity">'.(($eSubscriptionLine['numberDistribution'] === 1.0) ? '<span class="color-muted">'.$number.'</span>' : '<b class="font-xl">'.$number.'</b>').'</td>';
@@ -1009,7 +1355,8 @@ class SheetUi {
 						// le permanencier encaisse.
 						$h .= '<td class="td-min-content font-sm"'.$rowspan.'>'.match($eSubscription['paymentMode']) {
 							Contract::WALLET => self::getPdfWallet($eSubscription),
-							Contract::SALE, Contract::INVOICE, Contract::SCHEDULE => self::getPayment($eDistribution, $eProducer, $eSubscription, FALSE, ['credit' => FALSE, 'pay' => FALSE])
+							Contract::SALE => self::getPdfSales($eSubscription, $forProducer),
+							Contract::INVOICE, Contract::SCHEDULE => self::getPayment($eDistribution, $eProducer, $eSubscription, FALSE, ['credit' => FALSE, 'pay' => FALSE])
 						}.'</td>';
 						$h .= '<td class="amap-sheet-pdf-signature"'.$rowspan.'></td>';
 					}
@@ -1033,7 +1380,7 @@ class SheetUi {
 	 * règlement, que la feuille de chaque producteur garde. Une suite de pages par point de retrait, et
 	 * une date où personne ne retire rien garde sa page, qui le dit.
 	 */
-	public function getPdfSigning(Distribution $eDistribution): string {
+	public function getPdfSigning(Distribution $eDistribution, \Collection $cProducer): string {
 
 		$cPointSheet = $eDistribution['cPointSheet'];
 
@@ -1045,26 +1392,31 @@ class SheetUi {
 
 		$h = \main\PdfUi::getPage();
 
+		$orders = self::getOrders($cProducer, FALSE);
+
 		foreach($cPointRetained as $ePoint) {
-			$h .= $this->getPdfSigningPage($eDistribution, $ePoint);
+			$h .= $this->getPdfSigningPage($eDistribution, $ePoint, $orders);
+			$orders = '';
 		}
 
 		return $h;
 
 	}
 
-	protected function getPdfSigningPage(Distribution $eDistribution, \shop\Point $ePoint): string {
+	protected function getPdfSigningPage(Distribution $eDistribution, \shop\Point $ePoint, string $orders): string {
 
 		$h = '<div class="amap-sheet-pdf">';
 
 			$h .= $this->getPdfHead(
 				$eDistribution['amap'],
-				DistributionUi::getDistributionTitle($eDistribution),
+				self::getDate($eDistribution),
 				implode(' · ', array_merge([s("Feuille d'émargement")], self::getPointContext($eDistribution, $ePoint)))
 			);
 
+			$h .= $orders;
+
 			if($ePoint['ccSubscriptionPickup']->empty()) {
-				$h .= '<p>'.s("Aucun adhérent à servir ce jour-là.").'</p>';
+				$h .= ($orders === '') ? '<p>'.s("Aucun adhérent à servir ce jour-là.").'</p>' : '';
 			} else {
 
 				$h .= '<table class="tbody-even amap-sheet-pdf-table amap-sheet-pdf-signing">';
@@ -1113,8 +1465,8 @@ class SheetUi {
 
 					if($first) {
 						$h .= '<td'.$rowspan.'>';
-							$h .= '<b class="amap-sheet-pdf-name">'.self::getPickup($eSubscriptionFirst).'</b>';
-							$h .= self::getPickupHolder($eSubscriptionFirst, 'div', 'util-annotation');
+							$h .= '<b class="amap-sheet-pdf-name">'.self::getPickup($eSubscriptionFirst, FALSE).'</b>';
+							$h .= self::getPickupHolder($eSubscriptionFirst, FALSE, 'div', 'util-annotation');
 						$h .= '</td>';
 					}
 

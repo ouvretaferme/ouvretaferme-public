@@ -35,50 +35,7 @@ class ReaderLib {
 	 */
 	public static function getReader(): array {
 
-		return self::$reader ??= self::check(self::notify('getReader'));
-
-	}
-
-	/**
-	 * Refuse deux lectures, une opération que OPERATIONS ne connaît pas et une opération manquante.
-	 * Pure, pour être éprouvée sur des déclarations construites par un test sans toucher au registre
-	 * chargé.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one loan reader can be declared, '.count($declarations).' are');
-		}
-
-		$reader = first($declarations);
-
-		foreach($reader as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Loan reader operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Loan reader operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $reader) === FALSE) {
-				throw new \Exception('Loan reader operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $reader;
+		return self::$reader ??= self::notifyService('getReader', self::OPERATIONS);
 
 	}
 

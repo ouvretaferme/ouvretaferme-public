@@ -126,6 +126,40 @@ class PlotUpdateMapTest extends \dev\ApiTest {
 
 	}
 
+	/** Un abri enregistré à la même surface, dans son panneau ou par l'API, laisse la leur aux planches qui le remplissent. Une surface changée leur arrive. */
+	public function testUnchangedAreaLeavesTheBedsTheirs(): void {
+
+		$ePlot = $this->createPlot($this->createZone(NULL), Plot::GREENHOUSE, NULL);
+		$get = ['id' => $ePlot['id']];
+
+		$mBed = fn(): BedModel => Bed::model()->wherePlot($ePlot)->wherePlotFill(TRUE);
+
+		// Par le modèle : d'anciens abris ont changé de dimensions sans que leurs planches suivent
+		$this->assertEquals(1, $mBed()->update(['area' => 35]), 'l\'abri a une planche qui le remplit');
+
+		$fw = new \FailWatch();
+
+		$ePlotUpdate = $this->updatePlot($ePlot, ['name' => 'Abri renommé', 'length' => '6', 'width' => '5', 'coordinates' => '', 'seasonFirst' => '', 'seasonLast' => '']);
+
+		$this->assertTrue($fw->ok(), json_encode($fw->get()));
+
+		PlotLib::update($ePlotUpdate, PlotLib::getPropertiesUpdate());
+
+		$this->assertEquals(['Abri renommé', 30, 35.0], [$this->getStored($ePlot)['name'], $this->getStored($ePlot)['area'], $mBed()->getValue('area')], 'renommé dans son panneau');
+
+		$body = $this->callApi('GET', 'plot/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'plot/{id}', body: $body, get: $get);
+
+		$this->assertEquals([200, 30], [$response['status'], $response['body']['area'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals(35.0, $mBed()->getValue('area'), 'renvoyé tel quel par l\'API');
+
+		$response = $this->callApi('PUT', 'plot/{id}', body: ['length' => 8, 'area' => NULL] + $body, get: $get);
+
+		$this->assertEquals([200, 40], [$response['status'], $response['body']['area'] ?? NULL], json_encode($response['body']));
+		$this->assertEquals(40.0, $mBed()->getValue('area'), 'les planches suivent la nouvelle surface');
+
+	}
+
 	/** Un abri retracé dans le panneau prend les dimensions de son nouveau contour, quelles que soient celles postées. */
 	public function testRedrawnGreenhouseTakesTheDimensionsOfItsNewShape(): void {
 

@@ -127,10 +127,15 @@ class RevisionLib extends \asset\RevisionCrud {
 	 *   faute de quoi le plan afficherait une valeur nette étalée sur la durée résiduelle — les mêmes
 	 *   montants, une fiche illisible ;
 	 * - la fiche porte la durée courante, la révision garde la trace de l'ancienne. Les deux écritures
-	 *   sont indissociables : sans la seconde, le plan repartirait sur l'ancienne durée.
+	 *   sont indissociables : sans la seconde, le plan repartirait sur l'ancienne durée ;
+	 * - la durée fiscale ne change pas quand elle a son propre plan (`isFiscalKept()`).
 	 *
 	 * L'élément reste sans id quand le changement s'annule : c'est ainsi que l'appelant sait quel
 	 * message afficher.
+	 *
+	 * La page juge un changement de durée avant la transaction : une clôture ou une sortie lancée en même temps a pu
+	 * passer entre-temps. L'exercice puis la fiche se prennent ici, dans l'ordre de `AssetLib::updateAll()`, et le
+	 * changement se rejuge. Une dépréciation et une part conservée tiennent leurs propres règles.
 	 */
 	public static function create(Revision $e): void {
 
@@ -138,7 +143,36 @@ class RevisionLib extends \asset\RevisionCrud {
 
 		Revision::model()->beginTransaction();
 
+			if($e['type'] === Revision::DURATION) {
+
+				$eFinancialYearLocked = \financialYear\FinancialYear::model()
+					->select(['id', 'status'])
+					->whereId($e['financialYear'])
+					->getForUpdate();
+
+				if($eFinancialYearLocked->empty() or $eFinancialYearLocked->acceptAdd() === FALSE) {
+					Revision::model()->commit();
+					throw new \FailAction('asset\Revision::date.inconsistent');
+				}
+
+				AssetLib::lock($e['asset']);
+
+				$eAssetLocked = AssetLib::getById($e['asset']['id']);
+
+				if($eAssetLocked->empty() or $eAssetLocked->acceptRevise() === FALSE) {
+					Revision::model()->commit();
+					throw new \FailAction('asset\Asset::update.frozen');
+				}
+
+			}
+
 			$eRevisionExisting = self::getByFinancialYearForAsset($e['asset'], $e['financialYear'], $e['type']);
+
+			if($e['type'] === Revision::DURATION) {
+				$e['durationOld'] = self::getDurationOld($eAssetLocked, $eRevisionExisting);
+				$e['fiscalDurationOld'] = self::getFiscalDurationOld($eAssetLocked, $eRevisionExisting);
+				$isFiscalKept = self::isFiscalKept($eAssetLocked, $eRevisionExisting);
+			}
 
 			if($eRevisionExisting->notEmpty()) {
 				parent::delete($eRevisionExisting);
@@ -154,13 +188,132 @@ class RevisionLib extends \asset\RevisionCrud {
 
 				$eAsset = $e['asset'];
 				$eAsset['economicDuration'] = $e['durationNew'];
-				$eAsset['fiscalDuration'] = $e['durationNew'];
+				$eAsset['fiscalDuration'] = $isFiscalKept ? $eAssetLocked['fiscalDuration'] : $e['durationNew'];
+				$eAsset['cRevision'] = self::getByAsset($eAsset);
 
 				AssetLib::update($eAsset, ['economicDuration', 'fiscalDuration', 'endDate', 'isExcess']);
 
 			}
 
 		Revision::model()->commit();
+
+	}
+
+	/** La durée comptable d'avant le premier changement de l'exercice, `$eRevisionExisting` étant celui qu'une nouvelle saisie remplace. */
+	public static function getDurationOld(Asset $eAsset, Revision $eRevisionExisting): int {
+		return (int)($eRevisionExisting->notEmpty() ? $eRevisionExisting['durationOld'] : $eAsset['economicDuration']);
+	}
+
+	/**
+	 * La durée fiscale d'avant le premier changement de l'exercice, `$eRevisionExisting` étant celui qu'une nouvelle saisie
+	 * remplace. Quand il l'avait changée aussi, il en garde seul la trace. Sinon elle se lit sur la fiche, qu'il n'a pas
+	 * touchée ou que la structure a corrigée depuis.
+	 */
+	public static function getFiscalDurationOld(Asset $eAsset, Revision $eRevisionExisting): ?int {
+
+		if($eAsset->hasFiscalDuration() === FALSE) {
+			return NULL;
+		}
+
+		if(
+			$eRevisionExisting->notEmpty() and
+			$eRevisionExisting->isEconomicOnly() === FALSE and
+			(int)$eRevisionExisting['durationNew'] === (int)$eAsset['fiscalDuration']
+		) {
+			return $eRevisionExisting['fiscalDurationOld'];
+		}
+
+		return (int)$eAsset['fiscalDuration'];
+
+	}
+
+	/**
+	 * Un changement de durée laisse-t-il la durée fiscale telle quelle ? Oui sans amortissement fiscal, quand elle différait
+	 * de la durée comptable, quand le changement remplacé ne l'a pas donnée (corrigée sur la fiche depuis), ou quand une
+	 * révision les a déjà séparées : ramenée à la durée fiscale, la durée comptable lui est égale sur la fiche, mais le plan
+	 * fiscal reste le sien.
+	 */
+	public static function isFiscalKept(Asset $eAsset, Revision $eRevisionExisting): bool {
+
+		if($eAsset->hasFiscalDuration() === FALSE) {
+			return TRUE;
+		}
+
+		$fiscalDurationOld = self::getFiscalDurationOld($eAsset, $eRevisionExisting);
+
+		return (
+			($fiscalDurationOld !== NULL and $fiscalDurationOld !== self::getDurationOld($eAsset, $eRevisionExisting)) or
+			($eRevisionExisting->notEmpty() and (int)$eRevisionExisting['durationNew'] !== (int)$eAsset['fiscalDuration']) or
+			self::hasEconomicOnly($eAsset)
+		);
+
+	}
+
+	/**
+	 * Les révisions que suit le plan fiscal : toutes, sauf les changements de durée quand l'un d'eux n'a valu que pour le plan
+	 * comptable. Quand le dernier ne donne pas la durée fiscale de la fiche, elle a été corrigée depuis, ou elle suivait déjà
+	 * son propre plan sur le bien d'origine : le plan fiscal suit la durée de la fiche depuis l'origine.
+	 */
+	public static function getForFiscalPlan(Asset $eAsset): \Collection {
+
+		$eAsset->expects(['cRevision', 'fiscalDuration']);
+
+		$cRevisionDuration = $eAsset['cRevision']->find(fn($e) => $e['type'] === Revision::DURATION);
+
+		$isFollowed = (
+			$cRevisionDuration->notEmpty() and
+			$cRevisionDuration->contains(fn($e) => $e->isEconomicOnly()) === FALSE and
+			(int)$cRevisionDuration->last()['durationNew'] === (int)$eAsset['fiscalDuration']
+		);
+
+		return $eAsset['cRevision']->find(fn($e) => $isFollowed or $e['type'] !== Revision::DURATION);
+
+	}
+
+	/** Une révision n'a-t-elle changé que la durée comptable ? Les deux plans diffèrent alors, même à durées égales sur la fiche. */
+	public static function hasEconomicOnly(Asset $eAsset): bool {
+		return self::hasInHistory($eAsset, fn($e) => $e->isEconomicOnly());
+	}
+
+	/**
+	 * Avant une révision de la seule durée comptable, la durée comptable dépassait-elle la durée fiscale ? Le 145 doté
+	 * jusque-là suit le plan, même quand la durée comptable est passée sous la durée fiscale depuis.
+	 */
+	public static function wasExcessProfile(Asset $eAsset): bool {
+		return self::hasInHistory($eAsset, fn($e) => $e->isEconomicOnly() and $e['durationOld'] > $e['fiscalDurationOld']);
+	}
+
+	/**
+	 * La part conservée d'une cession partielle n'a pas les révisions de son bien d'origine, dont elle continue les deux
+	 * plans : la sélection de la fiche les charge sur `splitFrom`. Celles d'un bien d'origine lui-même né d'une cession se
+	 * lisent ici, une fois.
+	 *
+	 * Celles de la fiche se lisent en main, sans requête : `MigrateLib::do361()` juge des fiches d'une base qui n'a pas
+	 * encore `fiscalDurationOld`.
+	 */
+	private static function hasInHistory(Asset $eAsset, \Closure $callback): bool {
+
+		if(($eAsset['cRevision'] ?? new \Collection())->contains($callback)) {
+			return TRUE;
+		}
+
+		$eAssetOrigin = $eAsset['splitFrom'] ?? new Asset();
+
+		if($eAssetOrigin->empty()) {
+			return FALSE;
+		}
+
+		if($eAssetOrigin->offsetExists('cRevision') === FALSE) {
+			$eAssetOrigin->merge(
+				Asset::model()
+					->select(['id'] + Asset::getHistorySelection())
+					->whereId($eAssetOrigin['id'])
+					->get()
+					->extracts(['cRevision', 'splitFrom'])
+			);
+		}
+
+		return self::hasInHistory($eAssetOrigin, $callback);
 
 	}
 

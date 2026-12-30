@@ -1,0 +1,101 @@
+---
+name: test
+description: Écrire ou juger les tests d'une fonctionnalité ou d'un correctif, pour qu'ils rougissent quand le produit casse. Liste des cas tirée de la demande avant d'ouvrir le code, un bug nommé par cas, le vrai chemin joué, puis la preuve par mutation. Porte aussi la règle de verdict d'un test existant (sain, faible, faux vert). À invoquer avant d'écrire ou de modifier un `*.t.php` qui n'est pas une sentinelle, et pour en relire un (/test <fonctionnalité, correctif ou fichier de test>).
+---
+
+# Tester une fonctionnalité
+
+Un test sert à rougir le jour où le produit casse. Un test vert n'a donc rien montré tant qu'on ne l'a pas vu rougir sur la faute qu'il garde.
+
+Ce skill dit quoi éprouver et comment le prouver. D'où vient la donnée, comment un décor se sème et ce qu'un diff rend faux dans un test existant sont dans `.claude/skills/codeur/tests.md`. Une sentinelle suit `framework/dev/test/CLAUDE.md`. Un test comptable charge aussi le skill `compta`.
+
+## 1. Les cas, avant le code
+
+Écrire la liste des cas depuis la demande ou le signalement, **avant de lire l'implémentation** : un test écrit d'après le code répète ce que le code fait, bug compris. Chaque ligne tient en trois colonnes :
+
+| La promesse, comme l'utilisateur la dirait | Le bug qui la casserait | Ce qui se lit pour le voir |
+|---|---|---|
+
+Pas de bug à nommer, pas de cas. Le même bug à deux lignes, un cas de trop.
+
+Puis passer cette table, qui dit les cas qu'on oublie :
+
+| La fonctionnalité | Cas dus, en plus du cas normal |
+|---|---|
+| écrit | ce qui est écrit, relu en base ; ce qui ne devait pas bouger, voisin compris ; le second envoi identique |
+| refuse | le refus nommé ; rien n'est écrit ; le même envoi accepté une fois la cause retirée ; chaque champ refusé à son tour, vide, trop long ou étranger, **les autres remplis** : la suite de l'envoi lit peut-être ce champ, et rend une erreur au lieu du refus ; pour un champ à valeurs fermées, chaque valeur du `.yml` que l'écran ne propose pas (supprimé, réservé) |
+| liste, filtre, compte ou modifie en masse | un élément de chaque côté du filtre, pour chaque condition ; si la liste a des pages, l'union des pages rend chaque élément une fois, tri sur des valeurs égales compris, et la page après la dernière ; un geste sur un élément de la liste se joue aussi sur le premier et le dernier, quand la liste se vide et quand elle se crée |
+| lit ou écrit par un identifiant reçu | l'élément réel d'une autre structure, et chaque rôle de la structure, nommé. Le droit attendu est celui de l'écran qui montre la même donnée, pas celui que la route déclare |
+| rend des liens ou des boutons | chaque lien en GET ouvert, puis l'état relu : il n'écrit ni en base ni en cache ; pour chaque rôle, chaque lien montré mène à une page que ce rôle peut ouvrir, et un lien vers une page refusée n'est pas montré. Un rejeu en processus ne suit que les liens et les formulaires de la page (`href` d'un `<a>`, `action` d'un `<form>`), jamais toutes les adresses du HTML rendu : une balise `og:url` recopie l'adresse de la requête, `/dev/test` compris |
+| dépend d'un état (clos, annulé, archivé, déjà payé) | chaque état qui ferme le geste, et l'état changé entre l'affichage et l'envoi |
+| calcule un montant, une durée, une quantité | un résultat écrit à la main, sur des valeurs qui séparent la bonne formule des mauvaises : un montant qui s'arrondit, deux taux, deux lignes ; pour un prorata ou une moyenne, le diviseur nul obtenu comme dans la vie (une vente et son avoir), avec des centimes : la somme flottante n'est pas exactement zéro |
+| reçoit un fichier | l'encodage et le séparateur d'un tableur, les fins de ligne, la ligne vide, la colonne sans titre ou en double, la décimale à virgule sous 1, l'envoi coupé ; ce que l'aperçu annonce comparé à ce qui s'écrit |
+| écrit plusieurs éléments d'un coup | le second est refusé : le premier ne reste pas, rien ne s'écrit après le refus, et l'écran ne dit pas que c'est fait |
+| a un seuil, une date limite | juste avant, pile, juste après |
+| change selon le régime, le profil ou un réglage | chaque valeur annoncée, croisée avec chaque branche du geste (HT et TTC, produit proposé et retiré) ; le réglage posé par le test, jamais supposé du décor ; un résultat propre à chaque valeur (section 2, règle 6) |
+| suit une liste normée (codes, unités, pays, motifs) | la liste du code comparée à la norme entière par un script qui lit la source de la norme, pas un échantillon tiré de mémoire |
+| envoie un e-mail, un fichier, un appel | l'envoi constaté, son destinataire, et le cas où rien ne part |
+| s'ouvre sans compte, ou agit sur une autre personne que celle qui envoie | un inconnu qui saisit l'adresse ou le lien de quelqu'un : rien de ce que cette personne a choisi ne change, et la réponse n'apprend rien sur elle |
+| annonce une suite (« vous recevrez », « votre vente est confirmée ») | la suite elle-même, pas le champ qui devrait la déclencher |
+| tourne en tâche de fond | joué comme le cron le joue, personne de connecté, aucune structure ouverte, les seuls packages de la configuration (`outils.md`) ; borné au décor, deux passages de suite, un élément en échec qui n'arrête pas les autres |
+
+**Ensuite seulement, ouvrir le code, pour trouver les cas que la demande ne dit pas.** Suivre le geste de la page jusqu'à la dernière écriture et relever :
+- chaque ligne qu'il efface ou réécrit **en plus** de celle demandée : un cas où cette ligne porte ce qui devait la protéger (rapprochée, comptabilisée, payée, close), même dans un état qui d'habitude se jette, comme un échec ou un brouillon ;
+- chaque sortie anticipée et chaque condition : la donnée qui passe de l'autre côté ;
+- chaque règle contrôlée avant un verrou ou une transaction, plafond et unicité compris : l'état a changé entre-temps. Le test valide l'envoi (`build()`), écrit en base ce que l'autre personne a fait, puis appelle l'écriture ;
+- chaque refus qui tombe **après** une première écriture, `rollBack()` ou `fail()` suivi d'un `return` compris : `rollBack()` vide toute la pile de transactions (`rollBack()`, `framework/core/Module.php`), et l'appelant qui continue écrit hors transaction. Le provoquer depuis la page et chercher ce qui n'aurait pas dû s'écrire, modèle `crop/series/test/CsvImportAtomic.t.php` ;
+- chaque effet que la base n'annule pas, fichier effacé, e-mail parti, clé Redis ou appel extérieur : faire échouer la suite du geste, l'effet n'a pas eu lieu. Il attend d'habitude `afterCommit()` ;
+- chaque lecture qui suppose une seule ligne (`get()`, une clé de tableau) sans index unique au `.yml` : le cas où il y en a deux ;
+- chaque `update()` ou `delete()` filtré, dans une transaction, sur une colonne que le `.yml` n'indexe pas : il verrouille toute la table, et deux personnes sur deux éléments sans rapport se bloquent. Une seconde connexion tient un élément témoin, le geste passe sans l'attendre, modèle `testReconciliateDoesNotWaitOnAnotherSuggestion()` dans `accounting/preaccounting/test/SuggestionPurchase.t.php` ;
+- chaque valeur que le geste ne reçoit pas toujours, par l'API surtout, qui envoie un champ sans son voisin : le couple enregistré reste cohérent.
+
+**Ce que le code fait n'est pas ce qu'il doit faire.** Un comportement découvert en lisant le code et que la demande ne promet pas ne s'écrit pas comme attendu : il se signale comme une question, avec la personne qui le subirait. Le second envoi identique en est une quand rien n'annonce ce qu'il doit faire. À l'inverse, un geste que la demande annonce et que le produit n'a pas est une question sur la demande, pas un cas. Quand plusieurs issues sont acceptables, le cas éprouve ce que toutes doivent tenir. Deux écrans qui se contredisent, un geste caché par l'un et accepté par l'autre, font un cas : l'attendu est le plus fermé des deux, et la contradiction se signale.
+
+**Ce qui est lu et pas joué n'est pas trouvé.** Un défaut que la lecture du code fait soupçonner devient un cas avant ceux qui doublent une garde déjà prouvée. S'il est difficile à jouer (refus qui annule tout, panne au milieu), c'est là que le test manque : `outils.md`, à côté de ce fichier, dit comment.
+
+**Une route se joue par sa page.** Elle porte des gardes et des appels que le `Lib` ne connait pas : un test du seul `Lib` reste vert quand la page n'appelle plus le contrôle. Elle se joue par `replayPage()`, ou `replayPost()` pour un envoi de la personne en ligne (`base/structure/test/PageReplayFixture.php`), jamais par un `Page::execute()` ni un `$page['create']($data)` écrits dans le test : l'outil rend l'état du processus, et ce qu'il ne sait pas jouer s'y ajoute (`base/structure/test/PageReplaySentinel.t.php`). Le décor se prend d'abord dans le package qui utilise la fonctionnalité (`git ls-files '*Fixture*.php' | grep /test/`), modèle `main/learning/test/LearningFixture.t.php`, et pour une page publique `commercialisation/local/test/WebsiteTrap.t.php`. Le corps de l'envoi se prend dans le formulaire que le produit rend, champ vidé compris : un corps écrit à la main cache ce que l'écran oublie ou ajoute.
+
+**Pour un correctif**, le premier cas rejoue le geste du signalement, du même point d'entrée, avec une donnée de la même forme. Puis chercher les autres entrées qui portent la même faute (skill `bugfix`) : chacune a son cas.
+
+## 2. Écrire le cas
+
+1. **Appeler le produit, jamais sa copie.** Ni sa liste de gardes, ni sa boucle, ni sa requête, ni sa formule réécrites dans le test. L'attendu est une valeur écrite en clair, pas le retour d'une autre méthode du produit. Une méthode appelée sans sa page reçoit ce que la page lui passe, lu dans le `.p.php`, y compris quand l'adresse ne porte pas le paramètre : `GET('x', 'int')` rend alors `0`, `GET('x')` une chaine vide et `GET('x', '?int')` `NULL`. Un `NULL` écrit d'office suit peut-être une branche que la page ne prend jamais. Modèle : `testATaskKeepsItsYearWithoutAYearSearched()` dans `crop/series/test/PhoneAnalyze.t.php`.
+2. **Une seule cause par refus, et le refus par son nom** : `$fw->has('Account::financialYear.check')`, modèle `accounting/account/test/AccountWithoutFinancialYear.t.php:17`. Dès qu'une autre règle peut refuser le même envoi, la liste entière se compare, `array_column($fw->get(), 1)`, modèle `testEachRegimeTheBankPathKeepsToTheBook()` dans `accounting/journal/test/CashReceiptsEntry.t.php`. « Pas refusé pour cette raison » n'est pas « accepté », et une liste vide non plus : l'exception que la page lève n'y entre pas. Un envoi accepté se lit à ce qu'il a écrit. Une classe d'exception seule, ou « n'est pas un succès », accepte n'importe quelle panne. Un droit s'éprouve avec une requête complète, sinon c'est la donnée manquante qui refuse. Une ligne que le décor fabrique porte ce que le produit y écrit, signe compris, sinon c'est elle qui fait refuser.
+3. **Une redirection se lit avec son adresse**, une réponse avec son contenu. La classe de l'action ou le statut 200 ne disent pas où l'on arrive ni ce qui est rendu. Le contenu, c'est la donnée que la page prépare et ce que l'action écrit, pas la forme de l'écran : compter une classe, une icône ou un libellé recopie la maquette, rougit quand l'écran change sans être faux et reste vert quand il est faux. Le HTML rendu ne se lit que lorsqu'il porte la promesse : un lien ou un bouton montré ou caché, un échappement (`testUserTextIsEscaped()` dans `internal/securing/test/Log.t.php`), un secret absent, un attribut dont dépend un comportement, un document remis à un tiers. Il se cherche alors dans son élément (`href` d'un `<a>`, `action` d'un `<form>`), pas dans la page entière, où il peut figurer ailleurs. Une adresse se cherche avec son guillemet fermant : une adresse plus longue la contient.
+4. **Une absence a son témoin.** Avant « n'apparait pas », montrer que la même lecture trouve ce qui doit y être. Un identifiant inexistant n'éprouve pas l'isolation : l'élément étranger existe.
+5. **Aucun saut silencieux.** Une boucle d'assertions compte d'abord ses éléments, une assertion sous `if` a son `else` qui échoue, un décor manquant échoue par `assertDecorPresent()`. Un `update()` sur une ligne absente n'écrit rien et ne lève pas, et rend 0 comme sur une valeur inchangée : un décor qui modifie une ligne montre qu'elle existe, ou l'insère. `getColumn()` écarte les valeurs `NULL` : une ligne à qui il manque sa valeur n'y est pas, et un cas qui ne compte pas les lignes passe. Une valeur due à chaque ligne se lit ligne à ligne, par `makeArray()`, modèle `assertLettered()` dans `accounting/preaccounting/test/CashInvoicing.t.php`.
+6. **La donnée distingue.** Deux groupes pour un retrait d'un seul, deux structures pour un filtre, un champ rempli pour prouver qu'il n'est pas effacé. Si vider la liste entière donne le même résultat que retirer un élément, le cas ne prouve rien. **Un cas joué sous plusieurs régimes affirme un résultat qui dépend de chaque réglage parcouru** : séparer deux tenues ne dit rien de la TVA. Si rien ne doit en dépendre, c'est une ligne du décor écrite par le produit qui le montre, ou le réglage lu par `conf()`, sauf l'assujettissement sous `eachAccountingMode()`, qui en refuse la lecture.
+7. **Relire ce qui est écrit**, dans la base, pas dans l'objet que le test a rempli ni dans celui que le geste rend. Un réglage mémoïsé (`conf()`, `base/structure/lib/Conf.l.php`) se vide par `forget()` après une écriture directe, sinon le cas joue l'ancien réglage, que relire la base ne montre pas. Le régime d'un test comptable se pose par `applyRegime()` (`accounting/account/test/Accounting.t.php`), qui écrit la tenue et l'assujettissement et vide cette mémoire. `eachRegime()` et `eachSwitch()` la vident aussi avant chaque scénario, et font échouer celui qui finit sur une lecture de l'assujettissement faite avant son écriture. Ils font échouer aussi celui qui affirme sans que la structure porte l'assujettissement annoncé, sauf les méthodes anciennes que déclare `RegimeLoopSentinel`. Ils ne voient ni la tenue annoncée sans être écrite, ni l'assujettissement posé en mémoire seulement ou après ce que le cas affirme, ni l'affirmation qui n'en dépend pas, que seule la règle 6 montre.
+8. **L'envoi se constate, le réseau reste fermé.** `dev/test` refuse toute requête de `CurlLib` et toute connexion au serveur SMTP, dans le test et dans les processus qui héritent de son environnement. Pour un e-mail : ouvrir l'envoi au seul décor, puis lire l'e-mail enregistré parmi ceux d'après le geste (`whereId('>', …)`). Modèles : `setUp()` et `emailsTo()` dans `commercialisation/amap/test/MembershipRequestCollection.t.php`. L'avertissement du refus se déclare : `outils.md`, « Un avertissement que le test provoque ». Un test qui appelle un prestataire lui donne un faux (`StripeLib::setRequester()`). Seul un test qui joint une écoute de la machine ouvre le réseau, par `CurlLib::setClosed(FALSE)` dans la méthode ou dans `setUp()`, avec sa raison en commentaire ; modèle `framework/util/test/CurlMethod.t.php`.
+9. **L'horloge se pose** par `setClock()` dès qu'une date compte. Une date littérale proche, un exercice écrit en dur ou un « il y a six mois » depuis aujourd'hui rougiront au changement d'année. Pour prouver qu'une ligne n'est pas réécrite, avancer l'horloge avant le second passage.
+10. **Rien ne reste et rien de réel ne bouge** : ni ligne hors transaction, ni clé Redis, ni fichier, ni « premier trouvé » hors du décor, qui peut être celui de quelqu'un et manquer demain. Une liste statique que le processus remplit au fil des cas (`Page::$pages`) se rend clé par clé, l'instantané entier retirant ce qui s'y est chargé depuis, modèle `removePages()` dans `base/structure/test/PageReplay.t.php`.
+11. **Après un refus qui annule tout, comparer à l'état lu juste avant lui**, jamais à une base vide : le `rollBack()` du produit défait ses propres écritures et laisse le décor du test. `outils.md`, « Un refus qui annule la transaction ».
+12. **Une liste se compare dans un ordre que quelqu'un a demandé.** `assertEquals()` compare par `===`, ordre des clés compris, et une lecture sans `sort()` rend ses lignes dans l'ordre que MySQL choisit ce jour-là : le cas passe longtemps, puis rougit sans que le code ait changé. Si le produit ne trie pas, le test trie ce qu'il a reçu avant de le comparer, modèle `testImportedEndedGrantIsSettled()` dans `accounting/asset/test/Allocation.t.php`. Si un écran, un fichier ou un calcul dépend de l'ordre, l'ordre est une promesse : il a son cas, et le tri manquant est un défaut du produit.
+
+L'en-tête du fichier ne promet que les cas joués, et sa commande de lancement marche telle quelle. Un cas qu'on ne sait pas jouer s'y déclare avec sa raison ; il ne s'affirme dans aucun message.
+
+## 3. Prouver que le test rougit
+
+Pour **chaque ligne de la liste**, provoquer le bug nommé et voir le test rougir, dans une copie du dépôt, jamais dans l'arbre de travail.
+
+- La faute est celle qu'un développeur ferait : une garde retirée, un filtre oublié, un appel supprimé, une adresse ou un champ faux. Elle change ce que la personne voit ou ce qui s'écrit.
+- Le rouge se lit : il porte sur le cas visé et son message dit la panne. Un plantage ou un compte d'assertions qui baisse ne prouve rien. Un interblocage de la base (`Deadlock`, `Lock wait timeout`) vient d'un autre test lancé au même moment. Le lanceur rejoue jusqu'à trois fois une méthode de `TransactionTest` qu'un `Deadlock` arrête, une seule passé deux minutes, l'annonce en avertissement et le note dans `/var/tmp/lime-test-deadlock-<compte>.log`, avec l'endroit du produit ; pour le reste, relancer avant de conclure, et s'il revient, `outils.md`, « Les lignes communes du décor ». Jouer ses propres fautes une à une.
+- Vert malgré la faute : c'est le test qui se corrige, puis la preuve se rejoue. Si une seconde garde rattrape, la faute retire les deux : une faute qui change seulement le nom du refus ne prouve pas la promesse. Un fichier de page peut porter plusieurs `new Page()` : la faute vise le bloc de la route jouée.
+- Pour un correctif, la première faute est le code d'avant le correctif.
+- Un cas rouge sur le produit tel quel se garde et se signale, sans adapter l'attendu. Il tient dans une méthode à lui, une par défaut : deux défauts dans la même la laissent rouge quand l'un est corrigé, et personne ne le voit. Les autres méthodes s'éprouvent encore. Le cas se vérifie par un correctif d'essai dans une copie, sous lequel il passe au vert.
+
+Lancer enfin chaque méthode neuve seule (`method=`), une autre ayant pu remplir la mémoire qu'elle lit, puis le fichier deux fois de suite, sans mutation, et lire la ligne `Total` : elle compte aussi les avertissements PHP (`warnings`), qui ne font rougir aucun cas. Un avertissement levé par le produit, une clé absente par exemple, est un défaut. Il se garde dans un cas qui le capte et attend une liste vide, modèle `testInvoicePaymentIsListedAndReadsItsInvoice()` dans `accounting/bank/test/ReconciliationAmount.t.php`.
+
+**Un rouge qui redevient vert sans que rien ait changé n'est pas levé**, sauf un interblocage : sa cause se cherche par `outils.md`, « Un rouge qui redevient vert ».
+
+**Rendre** la liste des cas avec, pour chacun, la faute jouée et son résultat, puis les cas laissés de côté et pourquoi.
+
+## 4. Juger un test existant
+
+On juge chaque méthode ; le fichier prend le pire verdict. La question : **quelle faute du produit, sur ce que le test annonce, le laisserait vert ?** Elle se nomme par `fichier:ligne`, le changement et la raison du vert.
+
+- **FAUX VERT** : la méthode ne peut pas rougir sur ce qu'elle annonce. Elle juge une copie du produit, son assertion est vraie par construction, ou elle saute un décor absent, sur la base telle qu'elle est.
+- **FAIBLE** : une faute nommée d'un comportement annoncé passe. Un cas annoncé et joué nulle part en est une.
+- **SAIN** : aucune faute nommée.
+
+Annoncent : l'en-tête, le nom de la méthode, les messages. Un filtre annonce aussi ce qu'il écarte. Une ligne retirée qu'une autre garde rattrape n'est pas une faute. Se notent sans peser sur le verdict : un libellé ou une classe CSS cherchés quand la donnée est éprouvée, un commentaire faux, un décor emprunté qui échoue clairement, un cas jamais annoncé. Dans le doute, la contre-épreuve tranche.

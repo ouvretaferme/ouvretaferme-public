@@ -83,7 +83,7 @@ class TrackNetworkTest extends LearningNetworkFixtureTest {
 		}
 
 		$sorted = $names;
-		sort($sorted, SORT_STRING);
+		\L::getCollator()->sort($sorted);
 		$this->assertEquals($sorted, $names, 'rangées par nom');
 
 	}

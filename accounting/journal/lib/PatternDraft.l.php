@@ -179,7 +179,8 @@ class PatternDraftLib {
 
 		foreach($cOperationChecked as $eOperation) {
 
-			if(\account\AccountLib::askByClass($eOperation['accountNumber'])->empty()) {
+			// La colonne admet une ligne sans numéro de compte, et la ligne d'une trame en exige un
+			if($eOperation['accountNumber'] === NULL or \account\AccountLib::askByClass($eOperation['accountNumber'])->empty()) {
 				return self::ACCOUNT_UNKNOWN;
 			}
 

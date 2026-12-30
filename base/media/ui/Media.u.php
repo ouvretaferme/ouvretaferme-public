@@ -9,7 +9,11 @@ class MediaUi {
 	protected $type = NULL;
 	protected bool $crop = TRUE;
 
-	public function __construct() {
+	/**
+	 * `$isMail` sert à lire l'adresse d'une image dans un e-mail, sans rien ajouter à la réponse en cours : sur une
+	 * page publique, les feuilles et les scripts de l'écran diraient qu'un e-mail vient de partir.
+	 */
+	public function __construct(bool $isMail = FALSE) {
 
 		// Une classe dont le nom ne donne pas le type le porte elle-même
 		$this->type ??= preg_replace_callback(
@@ -22,6 +26,10 @@ class MediaUi {
 
 		$this->settings = MediaSetting::$types[$this->type];
 		$this->field = $this->settings['field'];
+
+		if($isMail) {
+			return;
+		}
 
 		\Asset::js('media', 'media.js');
 		\Asset::css('media', 'media.css');
@@ -85,36 +93,6 @@ class MediaUi {
 		};
 
 	}
-
-	/**
-	 * Get string for background CSS property
-	 *
-	 */
-	public function getBackgroundByElement(\Element $eElement, ?string $size = NULL): string {
-
-		if($eElement->empty()) {
-			return '';
-		}
-
-		$style = '';
-
-		$color = $this->getColorByElement($eElement);
-
-		if($color) {
-			$style = 'background-color: '.$color.';';
-		}
-
-		$url = $this->getUrlByElement($eElement, $size);
-
-		if($url) {
-			$style .= 'background-image: url('.$url.');';
-		}
-
-
-		return $style;
-
-	}
-
 
 	/**
 	 * Get string for background color CSS property

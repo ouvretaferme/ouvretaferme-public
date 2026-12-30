@@ -3,18 +3,13 @@ namespace structure;
 
 /**
  * L'écriture tout ou rien de `InviteLib::createCollection()` : une invitation que `create()` refuse
- * fait annuler les autres par `rollBack()`, qui remet la pile du serveur à 0 quel que soit l'étage
- * (`Module::rollBack()`). La transaction du test et son décor sont défaits avec elle : le cas lève en
- * dernier, et ne lit plus ensuite que ce qui aurait dû ne pas survivre. D'où `CLOSED_BY_TEST`, et la
- * classe à part, sur le précédent de `accounting/asset/test/SaleRollBack.t.php`.
+ * fait annuler les autres par `rollBack()`.
  *
  * Décor : `InviteCollectionFixtureTest`.
  *
  * Lancement : dev/test package=structure file=InviteCollectionRollBack
  */
 class InviteCollectionRollBackTest extends InviteCollectionFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	public function testAllOrNothing(): void {
 

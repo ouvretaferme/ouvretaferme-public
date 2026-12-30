@@ -35,4 +35,10 @@ Source : aucune photo. Les hangars agricoles photovoltaïques d'environ 600 m²,
 
 ## Modèle
 
-`hangar-solaire.js`, engendré par le skill `3d-batiment` depuis la fiche qu'il embarque : il se retouche par elle, jamais à la main. 1012 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 36,64 m avec ce qui est posé autour, 9,04 m de haut. Ancres : `faitage`.
+`hangar-solaire.js`, généré par Blender depuis `hangar-solaire.blend` (skill 3d). 686 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 36,64 m avec ce qui est posé autour, 9,04 m de haut. Ancres : `faitage`.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les panneaux touchent les rives, sans cadre, et le côté ouvert est un panneau noir.
+- Trait retenu : le pan droit porte dix-huit panneaux sur quatre, bleu sombre à joints clairs, dans un cadre levé ; le long côté est ouvert sur sept poteaux bruns à contrefiches, la charpente et le mur du fond.
+- Triangles 1012 avant, 686 après, maximum 1500.
+- Source : cette fiche, aucune photo mesurée.

@@ -24,7 +24,7 @@ class PaymentMarketLib {
 
 			$cPayment = PaymentTransactionLib::getAll($eSale);
 
-			PaymentTransactionLib::withRecalculate(FALSE);
+			PaymentTransactionLib::withoutRecalculate(function() use($cPayment, $paidAt): void {
 
 				foreach($cPayment as $ePayment) {
 
@@ -39,7 +39,7 @@ class PaymentMarketLib {
 
 				}
 
-			PaymentTransactionLib::withRecalculate(TRUE);
+			});
 
 			PaymentTransactionLib::recalculate($eSale, $cPayment);
 
@@ -59,7 +59,7 @@ class PaymentMarketLib {
 
 			$cPayment = PaymentTransactionLib::getAll($eSale);
 
-			PaymentTransactionLib::withRecalculate(FALSE);
+			PaymentTransactionLib::withoutRecalculate(function() use($cPayment): void {
 
 				foreach($cPayment as $ePayment) {
 
@@ -87,7 +87,7 @@ class PaymentMarketLib {
 
 				}
 
-			PaymentTransactionLib::withRecalculate(TRUE);
+			});
 
 			PaymentTransactionLib::recalculate($eSale, $cPayment);
 
@@ -95,23 +95,36 @@ class PaymentMarketLib {
 
 	}
 
+	/**
+	 * Retire les règlements sans montant ou à 0 € d'une vente que l'appelant tient, lus dans la même vue que ceux que
+	 * `pay()` encaisse ensuite. Ils se retirent par leur identifiant : par leur vente, la suppression tiendrait
+	 * l'intervalle de l'index où s'insèrent les règlements des ventes voisines (`PaymentTransactionLib::getState()`).
+	 */
 	public static function clean(\selling\Sale $eSale): void {
 
 		if($eSale->isMarketSale() === FALSE) {
 			throw new \UnsupportedException();
 		}
 
+		$ids = PaymentTransactionLib::getAll($eSale, ['id', 'amountIncludingVat'])
+			->find(fn(Payment $ePayment) => ($ePayment['amountIncludingVat'] ?? 0.0) === 0.0)
+			->getIds();
+
+		if($ids === []) {
+			return;
+		}
+
 		Payment::model()
-			->whereSale($eSale)
-			->where('amountIncludingVat IS NULL OR amountIncludingVat = 0')
+			->whereId('IN', $ids)
 			->delete();
 
 	}
 
 	/**
-	 * Change un mode de règlement pour un autre s'il n'est pas présent par ailleurs
+	 * Change un mode de règlement pour un autre s'il n'est pas présent par ailleurs. `$checkMarketStatus` rejuge la vente
+	 * sous son verrou (`lockSale()`).
 	 */
-	public static function updateMethod(\selling\Sale $eSale, Payment $ePayment, \payment\Method $eMethod): void {
+	public static function updateMethod(\selling\Sale $eSale, Payment $ePayment, \payment\Method $eMethod, bool $checkMarketStatus = FALSE): void {
 
 		if($eSale->isMarketSale() === FALSE) {
 			throw new \UnsupportedException();
@@ -133,16 +146,32 @@ class PaymentMarketLib {
 		// « Vente payée » débite (`PaymentLib::writeWallet()`) ou recrédite dans la borne de l'avoir
 		// (`\selling\MarketLib::doPaidMarketSale()`)
 		if($ePayment->isWalletCredit()) {
-			Payment::fail('method.replaceWallet');
-			return;
-		}
-
-		if($ePayment->acceptMarketUpdate() === FALSE) {
-			Payment::fail($ePayment->acceptUpdate() ? 'sentToReader' : 'notUpdatable');
+			Payment::fail('method.replaceWalletCredit');
 			return;
 		}
 
 		Payment::model()->beginTransaction();
+
+			// Sous le verrou de la vente, comme `deleteMethod()` : deux changements simultanés vers le même mode ne
+			// passent pas tous deux la question de l'existence, et un ticket, une clôture ou un import au cahier
+			// validé depuis l'écran se lit sur le règlement relu. `commit()` ferme la transaction là où `rollBack()`
+			// défairait aussi celle d'un appelant
+			if(self::lockSale($eSale, $checkMarketStatus) === FALSE) {
+				Payment::model()->commit();
+				return;
+			}
+
+			if(Payment::model()->reloadForUpdate($ePayment, ['updatable', 'locked', 'closed', 'externalId', 'status', 'onlineCheckoutId']) === FALSE) {
+				Payment::model()->commit();
+				Payment::fail('updateMethodDeleted');
+				return;
+			}
+
+			if($ePayment->acceptMarketUpdate() === FALSE) {
+				Payment::model()->commit();
+				Payment::fail($ePayment->acceptUpdate() ? 'sentToReader' : 'notUpdatable');
+				return;
+			}
 
 			// La vente porte déjà ce mode : rien ne s'écrit, et la transaction se ferme quand même, sans quoi
 			// celle de l'appelant ne se validerait jamais
@@ -316,9 +345,10 @@ class PaymentMarketLib {
 	}
 
 	/**
-	 * Passe en mode SumUp des règlements par carte déjà encaissés, tous ou aucun
+	 * Passe en mode SumUp des règlements par carte déjà encaissés, tous ou aucun. Un règlement que l'écran proposait et
+	 * qu'un import au cahier, une clôture ou un autre passage en SumUp a pris depuis se refuse par un fail et `FALSE`.
 	 */
-	public static function updateSumupMethodCollection(\Collection $cPayment, Method $eMethodSumup): void {
+	public static function updateSumupMethodCollection(\Collection $cPayment, Method $eMethodSumup): bool {
 
 		$eMethodSumup->expects(['fqn', 'status']);
 
@@ -326,28 +356,45 @@ class PaymentMarketLib {
 			throw new \UnsupportedException();
 		}
 
-		// Tout se vérifie avant d'ouvrir la transaction : Module::rollBack() remet la pile à zéro et défait
-		// aussi la transaction d'un appelant, il ne peut pas servir à refuser un seul règlement
-		$sales = [];
+		Payment::model()->beginTransaction();
 
-		foreach($cPayment as $ePayment) {
+			// Tout se vérifie avant la première écriture, sous le verrou de chaque vente puis de son règlement : un
+			// import au cahier, une clôture ou un autre passage en SumUp validé depuis l'écran se lit ici. Un refus
+			// ferme la transaction par `commit()`, rien n'étant écrit : Module::rollBack() remet la pile à zéro et
+			// défait aussi la transaction d'un appelant, il ne peut pas servir à refuser un seul règlement
+			$sales = [];
+			$ePaymentRefused = new Payment();
 
-			if(
-				$ePayment->acceptSumupMethod() === FALSE or
-				in_array($ePayment['sale']['id'], $sales, TRUE) or
-				Payment::model()
-					->whereSale($ePayment['sale'])
-					->whereMethod($eMethodSumup)
-					->exists()
-			) {
-				throw new \UnsupportedException('Payment #'.$ePayment['id'].' cannot switch to SumUp');
+			foreach($cPayment as $ePayment) {
+
+				// Deux règlements d'une même vente donneraient à la vente deux règlements SumUp : aucun écran ne les propose ensemble
+				if(in_array($ePayment['sale']['id'], $sales, TRUE)) {
+					Payment::model()->commit();
+					throw new \UnsupportedException('Sale #'.$ePayment['sale']['id'].' cannot switch two payments to SumUp');
+				}
+
+				$sales[] = $ePayment['sale']['id'];
+
+				if(
+					\selling\Sale::model()->reloadForUpdate($ePayment['sale'], ['preparationStatus', 'closed']) === FALSE or
+					Payment::model()->reloadForUpdate($ePayment, ['status', 'updatable', 'locked', 'closed', 'cash', 'cashStatus', 'cashflow', 'accountingHash', 'externalId', 'onlineCheckoutId']) === FALSE or
+					$ePayment->acceptSumupMethod() === FALSE or
+					Payment::model()
+						->whereSale($ePayment['sale'])
+						->whereMethod($eMethodSumup)
+						->exists()
+				) {
+					$ePaymentRefused = $ePayment;
+					break;
+				}
+
 			}
 
-			$sales[] = $ePayment['sale']['id'];
-
-		}
-
-		Payment::model()->beginTransaction();
+			if($ePaymentRefused->notEmpty()) {
+				Payment::model()->commit();
+				Payment::fail('method.replaceSumup');
+				return FALSE;
+			}
 
 			foreach($cPayment as $ePayment) {
 
@@ -369,6 +416,8 @@ class PaymentMarketLib {
 			}
 
 		Payment::model()->commit();
+
+		return TRUE;
 
 	}
 
@@ -400,9 +449,9 @@ class PaymentMarketLib {
 	}
 
 	/**
-	 * Retire un règlement de la vente
+	 * Retire un règlement de la vente. `$checkMarketStatus` rejuge la vente sous son verrou (`lockSale()`).
 	 */
-	public static function deleteMethod(\selling\Sale $eSale, Payment $ePayment): void {
+	public static function deleteMethod(\selling\Sale $eSale, Payment $ePayment, bool $checkMarketStatus = FALSE): void {
 
 		if($eSale->isMarketSale() === FALSE) {
 			throw new \UnsupportedException();
@@ -420,10 +469,10 @@ class PaymentMarketLib {
 			// ne part sur ce règlement entre la question et la suppression, et la ligne se relit pour qu'un encaissement
 			// constaté depuis l'affichage compte. `commit()` ferme la transaction là où `rollBack()` défairait aussi
 			// celle d'un appelant
-			\selling\Sale::model()
-				->select('id')
-				->whereId($eSale['id'])
-				->getForUpdate();
+			if(self::lockSale($eSale, $checkMarketStatus) === FALSE) {
+				Payment::model()->commit();
+				return;
+			}
 
 			$ePayment = PaymentLib::getById($ePayment['id']);
 
@@ -532,8 +581,9 @@ class PaymentMarketLib {
 	 * Si aucun mode de règlement n'est renseigné, on utilise le mode de règlement actuel de la vente si il est renseigné et qu'il n'y en a qu'un
 	 * S'il n'y en a aucun, on utilise le mode de règlement par défaut
 	 * S'il y en a plusieurs, on ne touche à rien : la répartition est celle du caissier, et le bouton « Compléter automatiquement » la réaligne
+	 * `$checkMarketStatus` rejuge la vente sous son verrou (`lockSale()`)
 	 */
-	public static function fillMethod(\selling\Sale $eSale, \payment\Method $eMethod = new \payment\Method()): void {
+	public static function fillMethod(\selling\Sale $eSale, \payment\Method $eMethod = new \payment\Method(), bool $checkMarketStatus = FALSE): void {
 
 		if($eSale->isMarketSale() === FALSE) {
 			throw new \UnsupportedException();
@@ -549,6 +599,17 @@ class PaymentMarketLib {
 		}
 
 		Payment::model()->beginTransaction();
+
+			// Sous le verrou de la vente, comme `deleteMethod()` : deux « Compléter » simultanés sur une vente sans
+			// règlement en créeraient chacun un au montant restant entier
+			if(self::lockSale($eSale, $checkMarketStatus) === FALSE) {
+				Payment::model()->commit();
+				return;
+			}
+
+			// Le reste dû se compte sur le total sous le verrou : un article ajouté par un autre appareil depuis la
+			// lecture de la page se complète aussi. Une écriture interne y relit le total qu'elle vient d'écrire
+			\selling\Sale::model()->reloadForUpdate($eSale, ['priceIncludingVat']);
 
 			$cPayment = PaymentTransactionLib::getAll($eSale);
 
@@ -630,6 +691,28 @@ class PaymentMarketLib {
 			}
 
 		Payment::model()->commit();
+
+	}
+
+	/**
+	 * Verrouille la vente avant que `updateMethod()`, `deleteMethod()` ou `fillMethod()` écrivent ses règlements. La page
+	 * et l'API jugent la vente en cours avant d'ouvrir la transaction : elles passent `$checkMarketStatus`, et l'état se
+	 * rejuge sous le verrou (`\selling\MarketLib::lockSale()`), sans quoi une vente payée, livrée ou clôturée entre-temps
+	 * recevrait encore le geste. Le refus est un fail et `FALSE`. Les écritures de la vente elle-même, sous son verrou
+	 * déjà jugé ou sur une vente payée que le remplacement d'un mode retouche (`replaceMethod()`), s'en passent.
+	 */
+	private static function lockSale(\selling\Sale $eSale, bool $checkMarketStatus): bool {
+
+		if($checkMarketStatus) {
+			return \selling\MarketLib::lockSale($eSale);
+		}
+
+		\selling\Sale::model()
+			->select('id')
+			->whereId($eSale['id'])
+			->getForUpdate();
+
+		return TRUE;
 
 	}
 

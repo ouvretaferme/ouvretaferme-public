@@ -62,7 +62,7 @@ $render = fn(string $fqn) => function($data, AjaxTemplate $t) use($fqn) {
 		if($data->filterDropped) {
 			$t->qs('#amap-duty-planning')->outerHtml(\amap\DutyUi::getPlanning($data->eStructure, $data->cDistribution, $data->columns, $data->summary, NULL));
 		} else {
-			$t->qs('#amap-duty-date-'.$data->eDistribution['id'])
+			$t->qs('#'.\amap\DutyUi::getDateId($data->eDistribution['id']))
 				->innerHtml(\amap\DutyUi::getDateCells($data->eDistribution, $data->columns, $data->filter))
 				->setAttribute('data-staffing', $data->eDistribution['staffing']);
 			$t->qs('#amap-duty-figures')->outerHtml(\amap\DutyUi::getFigures($data->eStructure, $data->summary, $data->filter));

@@ -271,9 +271,14 @@ class AttackBenchTest extends \account\AccountingTest {
 			'createdBy' => \user\UserLib::getByEmail('decor.f1.admin@example.org'),
 		]);
 
-		// Sans build() : il refuserait un exercice ouvert, rouvert ou antérieur à ceux de F1, c'est-à-dire les états que
-		// les gestes de clôture et d'ouverture attendent et que seul leur propre cycle produit
-		FinancialYearLib::create($eFinancialYear);
+		// Hors Lib et hors build() : ils refuseraient plusieurs exercices sur la même année, et un exercice déjà ouvert ou
+		// rouvert, c'est-à-dire les états que les gestes de clôture et d'ouverture attendent et que seul leur propre cycle
+		// produit. Le plan comptable, que ces gestes lisent, se copie comme à la création.
+		FinancialYear::model()->insert($eFinancialYear);
+		\account\AccountLib::duplicateForFinancialYear($eFinancialYear);
+		\asset\AncillaryLib::duplicateForFinancialYear($eFinancialYear);
+
+		FinancialYearLib::deleteCache($this->eStructure);
 
 		return $eFinancialYear;
 
@@ -379,7 +384,7 @@ class AttackBenchTest extends \account\AccountingTest {
 			'content' => $ePdfContent,
 		]);
 
-		// Insertion directe : le document naît de `DocumentLib::generate()`, dont le banc ne joue pas le rendu distant
+		// Insertion directe : le document naît de `DocumentLib::generateWaiting()`, dont le banc ne joue pas le rendu distant
 		Document::model()->insert($eDocument);
 
 		return $eFinancialYear;

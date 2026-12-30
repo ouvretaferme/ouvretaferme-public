@@ -26,7 +26,14 @@ $start = function($data) {
 $getDepositShown = function($data, int $depositId, \taxReturn\Deposit $eDepositSend = new \taxReturn\Deposit()): \taxReturn\Deposit {
 
 	if($depositId === 0) {
+
+		// Hors du plan agricole, seule la liasse déposée se lit (TaxReturnLib::acceptPlan()), jamais le brouillon
+		if($data->isPlanClosed) {
+			throw new NotExistsAction();
+		}
+
 		return new \taxReturn\Deposit();
+
 	}
 
 	$eDeposit = \taxReturn\DepositLib::getByIdForFinancialYear($depositId, $data->eFinancialYear);
@@ -221,7 +228,7 @@ $getGateMissing = function($data): array {
 	);
 
 	return [
-		$data->eFinancialYear['incomeTax'] === NULL,
+		$data->eFinancialYear->getIncomeTax() === NULL,
 		($isComputed and $data->hasVat === NULL),
 		($isComputed and $data->form !== \taxReturn\TaxReturnLib::FORM_2065_2033 and $data->ancillary['state'] === \taxReturn\TaxReturnLib::ANCILLARY_MISSING),
 	];
@@ -378,6 +385,11 @@ new Page($start)
 				case \taxReturn\TaxReturnLib::SCREEN_PLAN :
 					throw new ViewAction($data, ':plan');
 
+				// La forme se corrige dans le formulaire de l'exercice, qui ne la propose qu'à un exercice ouvert
+				case \taxReturn\TaxReturnLib::SCREEN_LEGAL_FORM :
+					$data->canUpdate = ($data->eFinancialYear->isClosed() === FALSE and $data->eFinancialYear->assertUpdate());
+					throw new ViewAction($data, ':legalForm');
+
 				case \taxReturn\TaxReturnLib::SCREEN_ANCILLARY_CORPORATE :
 					$data->formCorporate = \taxReturn\TaxReturnLib::getForm($data->eFinancialYear, $data->ancillary);
 					throw new ViewAction($data, ':ancillaryCorporate');
@@ -506,7 +518,7 @@ new Page($start)
 			$data->formShown,
 			$eDepositShown,
 			$uiPdf->getTitle($data->eFinancialYear, $data->formShown),
-			$uiPdf->getHeader(\taxReturn\DepositLib::getHeaderStructure($data->eStructure, $data->eFinancialYear, $eDepositShown), $data->eFinancialYear, $data->formShown, $eDepositShown, $data->cDeposit, \Clock::datetime())
+			$uiPdf->getHeader(\taxReturn\DepositLib::getHeaderStructure($data->eStructure, $data->eFinancialYear, $eDepositShown), $data->eFinancialYear, \taxReturn\PeriodLib::getByDeposit($data->eFinancialYear, $data->formShown, $eDepositShown), $data->formShown, $eDepositShown, $data->cDeposit, \Clock::datetime())
 		);
 
 		throw new PdfAction($content, $uiPdf->getFilename($data->eFinancialYear, $data->formShown, $eDepositShown));
@@ -716,6 +728,7 @@ new Page($start)
 			$data->codes = ($isForm2065 or $isCorporateTax) ? [] : \taxReturn\Result2033Lib::getDependents($code);
 			$data->taxReturnData = \taxReturn\TaxReturnLib::refreshEntries2033($data->eFinancialYear, $taxReturnData);
 			$data->isCorporateTaxChanged = ($isCorporateTax or $taxReturnData['corporateTax'] !== $data->taxReturnData['corporateTax']);
+			$data->isValueAddedChanged = ($taxReturnData['valueAdded'] !== $data->taxReturnData['valueAdded']);
 
 			// Une saisie du 2033 fait varier le résultat que la 2065 recopie, et une saisie de la 2065 ne change qu'elle
 			$data->codes2065 = $isForm2065 ?
@@ -845,9 +858,11 @@ new Page($start)
 
 		$isDeclaration = \taxReturn\DeclarationLib::isCase($code);
 
-		// La ligne e d'une société recopie les fiches de ses associés : la nature calculée le dit, pas celle de la case
+		// La ligne e d'une société recopie les fiches de ses associés : la nature calculée le dit, pas celle de la case. Une
+		// date que fixe un exercice voisin se recopie aussi, et Entry la refuse elle-même, aux trois formulaires
 		if(
 			$isDeclaration and
+			\taxReturn\PeriodLib::getProperty($code) === NULL and
 			$taxReturnData['declaration']['cases'][$code]['nature'] === \taxReturn\ResultLib::COPIED
 		) {
 			throw new NotExistsAction();
@@ -921,8 +936,8 @@ new Page($start)
 		$data->code = $code;
 
 		if($isDeclaration) {
-			// La plus-value à court terme exonérée de la ligne 7 fait une ligne de FR
-			$data->codes = ($code === \taxReturn\DeclarationLib::SHORT_EXEMPT) ? \taxReturn\ResultLib::getDependents(\taxReturn\ResultLib::DEDUCTIONS) : [];
+			// La plus-value à court terme exonérée de la ligne 7, qui dépend de la clôture déclarée, fait une ligne de FR
+			$data->codes = in_array($code, [\taxReturn\DeclarationLib::SHORT_EXEMPT, \taxReturn\DeclarationLib::END], TRUE) ? \taxReturn\ResultLib::getDependents(\taxReturn\ResultLib::DEDUCTIONS) : [];
 			$data->declarationCodes = \taxReturn\DeclarationLib::getDependents($code);
 			$data->isResult = TRUE;
 		} else {
@@ -1054,6 +1069,8 @@ new Page($start)
 	->get('/@/liasse-fiscale:detailLine', function($data) use($acceptDetail) {
 
 		$acceptDetail($data);
+
+		$data->isWritable = new \taxReturn\Entry(['isDeposited' => $data->isDeposited])->assertWrite();
 
 		$data->key = GET('key', [\taxReturn\ResultLib::LONG_LOSS, \taxReturn\ResultLib::LONG_GAIN, \taxReturn\ResultLib::DISPOSAL_DEFERRED, \taxReturn\ResultLib::LOSS_REINTEGRATED, \taxReturn\ResultLib::LOSS_DEDUCTED, \taxReturn\ResultLib::OPERATOR_DEBIT, \taxReturn\ResultLib::ENTRY_RECEIVABLES, \taxReturn\ResultLib::MICRO_GRANTS, \taxReturn\ResultLib::GRANTS_LEFT]);
 
@@ -1201,13 +1218,8 @@ new Page($start)
 		}
 
 		$balances = \taxReturn\TaxReturnLib::getBalances($data->eFinancialYear);
-		$thirdPartyBalances = \taxReturn\TaxReturnLib::getThirdPartyBalances($data->eFinancialYear, $balances);
 
-		// D1 : la 2033 porte toute la comptabilité, activité annexe comprise
-		$data->taxReturn = match($data->formShown) {
-			\taxReturn\TaxReturnLib::FORM_2065_2033 => \taxReturn\TaxReturnLib::compute($balances, $data->hasVat, [], $formClass, $data->eFinancialYear->isAgriculturalPlan(), thirdPartyBalances: $thirdPartyBalances),
-			\taxReturn\TaxReturnLib::FORM_2139, \taxReturn\TaxReturnLib::FORM_2143 => \taxReturn\TaxReturnLib::compute($balances, $data->hasVat, $data->ancillary['balances'], $formClass, hasExceptionalClassesClosed: $data->eFinancialYear->hasExceptionalClassesClosed(), thirdPartyBalances: $thirdPartyBalances),
-		};
+		$data->taxReturn = \taxReturn\TaxReturnLib::computeForm($data->formShown, $data->eFinancialYear, $balances, $data->hasVat, $data->ancillary['balances']);
 		$data->isCredit = \taxReturn\TaxReturnLib::isCredit($data->code, $formClass);
 
 		$data->entry = NULL;
@@ -1685,12 +1697,12 @@ new \taxReturn\AssociatePage($start)
 new \taxReturn\SubsidiaryPage($start)
 	->getCreateElement(function($data) {
 
-		// Le 2033-G ne se sert que pour une société, alors qu'une entreprise individuelle déclare ses filiales à la 2139-D
+		// Le 2033-G ne se sert pas pour une entreprise individuelle, qui déclare ses filiales à la 2139-D
 		// ou à la 2154 : l'exploitant au réel répond aux obligations déclaratives de l'article 53 A du CGI quelle que
 		// soit sa forme (article 38 sexdecies Q de l'annexe III au CGI)
 		if(
 			($data->isGateOpen === FALSE and $data->isForm2033 === FALSE and $data->isForm2143 === FALSE) or
-			($data->isForm2033 and $data->eFinancialYear->isCompany() === FALSE)
+			($data->isForm2033 and $data->eFinancialYear->isIndividual())
 		) {
 			throw new NotExistsAction();
 		}
@@ -1706,7 +1718,7 @@ new \taxReturn\SubsidiaryPage($start)
 
 		if(
 			($data->isGateOpen === FALSE and $data->isForm2033 === FALSE and $data->isForm2143 === FALSE) or
-			($data->isForm2033 and $data->eFinancialYear->isCompany() === FALSE) or
+			($data->isForm2033 and $data->eFinancialYear->isIndividual()) or
 			$e['financialYear']['id'] !== $data->eFinancialYear['id']
 		) {
 			throw new NotExistsAction();
@@ -1822,9 +1834,12 @@ new \taxReturn\DepositPage($start)
 	->getCreateElement(function($data) {
 
 		if(
-			$data->isGateOpen === FALSE and
-			$data->isForm2033 === FALSE and
-			$data->isForm2143 === FALSE
+			$data->isPlanClosed or
+			(
+				$data->isGateOpen === FALSE and
+				$data->isForm2033 === FALSE and
+				$data->isForm2143 === FALSE
+			)
 		) {
 			throw new NotExistsAction();
 		}
@@ -1839,7 +1854,9 @@ new \taxReturn\DepositPage($start)
 	})
 	->applyElement(function($data, \taxReturn\Deposit $e) {
 
+		// Hors du plan agricole, une liasse déposée se lit sans être corrigée ni revenir au brouillon (TaxReturnLib::acceptPlan())
 		if(
+			$data->isPlanClosed or
 			($data->isGateOpen === FALSE and $data->isForm2033 === FALSE and $data->isForm2143 === FALSE) or
 			$e['financialYear']['id'] !== $data->eFinancialYear['id']
 		) {

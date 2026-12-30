@@ -72,7 +72,7 @@ class EnrollmentPauseShownTest extends LearningDateFixtureTest {
 		[$eCourse] = $this->seedCourse(quiz: FALSE);
 		$eDate = $this->createDate($eCourse, 10);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateExternal', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'externalOnly' => '1',
 			'externalUrl' => self::EXTERNAL_URL,

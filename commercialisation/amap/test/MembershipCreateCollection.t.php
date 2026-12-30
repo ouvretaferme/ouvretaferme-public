@@ -415,13 +415,15 @@ class MembershipCreateCollectionTest extends AmapFixtureTest {
 		$eStructure = $this->prepare([25.0]);
 		$eConfiguration = ConfigurationLib::readByStructure($eStructure);
 
+		$eConfiguration['eMembershipRequestWaiting'] = new MembershipRequest();
+		$eConfiguration['membershipEndedAt'] = NULL;
 		$eConfiguration['membershipRequestOpen'] = TRUE;
 
 		$this->assertTrue(str_contains(SubscriptionUi::getMembershipMissing($eStructure, $eConfiguration), 'href="'.MembershipRequestUi::urlPublic($eStructure).'"'), 'formulaire ouvert, le bloc ne mène pas au formulaire');
 
 		$eConfiguration['membershipRequestOpen'] = FALSE;
 
-		$this->assertTrue(str_contains(SubscriptionUi::getMembershipMissing($eStructure, $eConfiguration), 'href="mailto:'.encode($eStructure['legalEmail']).'?subject='.rawurlencode(s("Adhésion à {value}", $eStructure['name'])).'"'), 'formulaire fermé, le bloc n\'écrit pas au bureau sous l\'objet attendu');
+		$this->assertTrue(str_contains(SubscriptionUi::getMembershipMissing($eStructure, $eConfiguration), 'href="mailto:'.encode($eStructure['legalEmail']).'?subject='.rawurlencode(s("Adhésion · {value}", $eStructure['name'])).'"'), 'formulaire fermé, le bloc n\'écrit pas au bureau sous l\'objet attendu');
 
 	}
 
@@ -457,17 +459,6 @@ class MembershipCreateCollectionTest extends AmapFixtureTest {
 
 		$eStructure = $this->getStructure($this->amap);
 
-		// La vente de la cotisation ne se crée que pour une structure légale, ce que le décor commun
-		// d'AMAP ne pose pas. Écrit en direct : `build()` vérifierait le formulaire de l'identité légale,
-		// que ce test n'éprouve pas, et la transaction de la méthode défait l'écriture.
-		\structure\Structure::model()->update($eStructure, ['isLegal' => TRUE]);
-
-		// Sans TVA, la vente porte le montant du tarif tel quel. Écrit en direct : `build()` vérifierait
-		// les réglages de facturation de la structure, hors de ce que le test éprouve.
-		\structure\Configuration::model()
-			->whereStructure($eStructure)
-			->update(['hasVat' => FALSE]);
-
 		$eConfiguration = ConfigurationLib::readByStructure($eStructure);
 
 		if($eConfiguration['membershipProduct']->empty()) {
@@ -479,11 +470,23 @@ class MembershipCreateCollectionTest extends AmapFixtureTest {
 		$eConfiguration['membershipRenewDate'] = NULL;
 		$eConfiguration['membershipMethods'] = $hasMethods ? [\payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK)['id']] : [];
 
-		// Écrit en direct : `build()` refuserait une liste de fonctionnalités posée d'un bloc, alors que
+		// La configuration de l'AMAP s'écrit la première, comme dans les autres décors : dans l'ordre inverse, deux tests
+		// s'interbloquent. Écrit en direct : `build()` refuserait une liste de fonctionnalités posée d'un bloc, alors que
 		// le test veut exactement celle qu'il passe, y compris sans `membership` pour éprouver le refus.
 		Configuration::model()
 			->select(['features', 'membershipRenewAt', 'membershipRenewDate', 'membershipProduct', 'membershipMethods'])
 			->update($eConfiguration);
+
+		// Sans TVA, la vente porte le montant du tarif tel quel. Écrit en direct : `build()` vérifierait
+		// les réglages de facturation de la structure, hors de ce que le test éprouve.
+		\structure\Configuration::model()
+			->whereStructure($eStructure)
+			->update(['hasVat' => FALSE]);
+
+		// La vente de la cotisation ne se crée que pour une structure légale. Une AMAP l'est dès sa création, et
+		// l'écriture garantit que celle du décor l'est restée. Écrit en direct : `build()` vérifierait le formulaire de
+		// l'identité légale, que ce test n'éprouve pas, et la transaction de la méthode défait l'écriture.
+		\structure\Structure::model()->update($eStructure, ['isLegal' => TRUE]);
 
 		// Sans `buildIndex()` : le décor pose les montants que le test choisit, sous des noms distincts
 		// dans les bornes de `MembershipPrice.name`.

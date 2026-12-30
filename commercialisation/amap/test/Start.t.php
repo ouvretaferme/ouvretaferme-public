@@ -17,7 +17,8 @@ namespace amap;
  *    producteur, seulement par un second administrateur ou une invitation à l'être ;
  * 5. les rangées : le fond vert d'une rangée faite, ce que chaque rangée attend, ses liens,
  *    l'invitation d'un producteur qui attend, les distributions à poser, et celles d'une AMAP créée
- *    sans jour, qui disent ce qui manque et ouvrent le réglage ;
+ *    sans jour, qui disent ce qui manque et ouvrent le réglage ; l'étape des distributions faite
+ *    n'annonce que celles à venir ;
  * 6. ce que Paramètres lit des réglages qui suivent la mise en route, et ce que sa carte « La mise
  *    en route » lit des étapes ;
  * 7. le tableau de bord, rendu avec le bloc de mise en route, et son pied ;
@@ -489,6 +490,27 @@ class StartTest extends AmapFixtureTest {
 
 	}
 
+	/** L'étape faite annonce les distributions tenues à venir, et le dit quand il n'en reste aucune. */
+	public function testTheDistributionsStepAnnouncesTheUpcomingOnes(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$counts = ['points' => 1, 'seasonMissing' => NULL, 'distributions' => 7];
+
+		$html = $this->steps($eStructure, $this->counts(['distributionsUpcoming' => 3] + $counts));
+
+		$this->assertTrue(str_contains($html, '3 distributions à venir'), 'l\'étape n\'annonce pas les trois distributions à venir');
+		$this->assertFalse(str_contains($html, '7 distributions'), 'l\'étape annonce les distributions passées ou annulées');
+
+		$html = $this->steps($eStructure, $this->counts(['distributionsUpcoming' => 0] + $counts));
+
+		$this->assertTrue(str_contains($html, 'Aucune distribution à venir'), 'l\'étape faite ne dit pas qu\'il ne reste aucune distribution');
+
+	}
+
 	/**
 	 * Ce que Paramètres dit des réglages qui suivent la mise en route (`configuration.p.php`).
 	 */
@@ -551,7 +573,7 @@ class StartTest extends AmapFixtureTest {
 
 		AmapSetting::setEnabled(fn(\user\User $eUser): bool => TRUE);
 
-		$this->assertEquals(\user\PassageUi::urlRelative(\learning\HelpUi::url('amap-demarrer')), DashboardLib::getUrl('amap-start', $eStructure, NULL), 'sous le drapeau, l\'aide');
+		$this->assertEquals(HelpUi::urlSection(), DashboardLib::getUrl('amap-start', $eStructure, NULL), 'sous le drapeau, l\'aide');
 
 		AmapSetting::setEnabled(fn(\user\User $eUser): bool => FALSE);
 
@@ -621,6 +643,7 @@ class StartTest extends AmapFixtureTest {
 			'points' => 0,
 			'seasonMissing' => Distribution::MISSING_POINT,
 			'distributions' => 0,
+			'distributionsUpcoming' => 0,
 			'producers' => 0,
 			'admins' => 1,
 			'adminInvites' => 0,
@@ -670,9 +693,9 @@ class StartTest extends AmapFixtureTest {
 				'datesOccupied' => [],
 				'frequency' => Producer::W1,
 			],
-			'weekday' => 4,
+			'weekdays' => [4],
 			'point' => 'zzTest halle du marché',
-			'orderEndWeekday' => 3,
+			'orderEndWeekdays' => [3],
 			'orderEndDays' => 1,
 			'orderEndTime' => '12:00:00',
 			'window' => TRUE,

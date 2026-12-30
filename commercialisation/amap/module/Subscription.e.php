@@ -28,12 +28,14 @@ class Subscription extends SubscriptionElement {
 	 */
 	public static function getSelection(): array {
 
-		return parent::getSelection() + [
+		// Le texte accepté ne sert qu'au document d'engagement, qui le lit seul (`SubscriptionLib::fillConditions()`) :
+		// les listes ne le chargent pas.
+		return array_diff(parent::getSelection(), ['conditions']) + [
 			'contract' => Contract::getSelection(),
 			'customer' => ['user', 'firstName', 'lastName', 'name', 'email', 'status'],
 			'customerProducer' => ['firstName', 'lastName', 'name', 'status'],
 			'customerSecond' => ['user', 'firstName', 'lastName', 'name', 'email', 'status'],
-			'product' => ['name', 'vignette', 'profile', 'vat', 'unit', 'variantOf'],
+			'product' => ['name', 'vignette', 'profile', 'vat', 'status', 'unit' => \product\Unit::getSelection(), 'variantOf'],
 			'shopPoint' => ['name', 'type']
 		];
 
@@ -86,7 +88,7 @@ class Subscription extends SubscriptionElement {
 	 * et signe par `canCreate()` et `canSign()`, jamais par ce droit-ci.
 	 *
 	 * Deux acteurs écrivent : l'adhérent sur sa propre ligne, et le producteur, par sa structure
-	 * productrice et non par le collectif. Le bureau n'entre que par les trois gestes de sa roue,
+	 * productrice et non par le collectif. Le bureau n'entre que par les trois gestes de sa fiche,
 	 * chacun gardé par son droit (`canActAs()`).
 	 */
 	public function canWrite(): bool {
@@ -139,12 +141,25 @@ class Subscription extends SubscriptionElement {
 	 * « Celui qui inscrit » est `Contract::canEnroll()`, donc le producteur, le bureau du collectif et
 	 * le référent que le producteur a désigné, et non le producteur seul : R-62 donne l'inscription au
 	 * référent, et le bureau inscrit l'adhérent dont il tient le contrat papier.
+	 *
+	 * L'adhérent à qui une place de la liste d'attente est proposée souscrit jusqu'au soir de son offre, même
+	 * les souscriptions closes. `$contractsOffered` (`ContractWaitingLib::getContractsOffered()`) épargne à une
+	 * liste de contrats une lecture par contrat clos.
 	 */
-	public function canSubscribe(): bool {
+	public function canSubscribe(?array $contractsOffered = NULL): bool {
 
 		$this->expects(['contract' => ['producer' => ['amap', 'producer'], 'subscriptionEndAt', 'subscriptionDelay']]);
 
-		return $this->isSubscriptionOpen($this['contract']->canEnroll());
+		$enroller = $this['contract']->canEnroll();
+
+		if($this->isSubscriptionOpen($enroller)) {
+			return TRUE;
+		}
+
+		return (
+			$enroller === FALSE and
+			in_array($this['contract']['id'], $contractsOffered ?? ContractWaitingLib::getContractsOffered($this['contract']['producer']['amap']), TRUE)
+		);
 
 	}
 
@@ -165,14 +180,21 @@ class Subscription extends SubscriptionElement {
 	/**
 	 * Pourquoi ce brouillon ne se signe pas chez le compte connecté, ses dates mises à part :
 	 * `SubscriptionLib::REFUSED_COLLECTIVE_CLOSED` quand le collectif ne prend plus de souscription
-	 * (`acceptSign()`), `SubscriptionLib::REFUSED_SUBSCRIPTION_CLOSED` quand les souscriptions lui sont
+	 * (`acceptSign()`), `SubscriptionLib::REFUSED_CUSTOMER_GONE` quand l'adhérent a quitté l'AMAP
+	 * (`isCustomerGone()`), `SubscriptionLib::REFUSED_SUBSCRIPTION_CLOSED` quand les souscriptions lui sont
 	 * closes (`canSign()`), `NULL` sinon. La fiche dit cette cause avant les dates passées, qui ne
 	 * l'empêcheraient pas seules.
 	 */
 	public function getSignClosed(): ?string {
 
-		if($this['contract']->acceptNewSubscription() === FALSE) {
-			return SubscriptionLib::REFUSED_COLLECTIVE_CLOSED;
+		$refusal = $this['contract']->getNewSubscriptionRefusal();
+
+		if($refusal !== NULL) {
+			return $refusal;
+		}
+
+		if($this->isCustomerGone()) {
+			return SubscriptionLib::REFUSED_CUSTOMER_GONE;
 		}
 
 		if($this->canSubscribe() === FALSE) {
@@ -180,6 +202,15 @@ class Subscription extends SubscriptionElement {
 		}
 
 		return NULL;
+
+	}
+
+	/** L'adhérent titulaire a quitté l'AMAP : ce qu'il a signé se sert encore, et un brouillon ne se signe plus. */
+	public function isCustomerGone(): bool {
+
+		$this->expects(['customer' => ['status']]);
+
+		return ($this['customer']['status'] === \selling\Customer::INACTIVE);
 
 	}
 
@@ -205,6 +236,14 @@ class Subscription extends SubscriptionElement {
 	}
 
 	/**
+	 * Le compte connecté est de ceux qui signent ce brouillon, les souscriptions closes ou non : ce que
+	 * `canSign()` refuse à celui-là est la clôture, qui se dit avec sa date, et non son droit.
+	 */
+	public function isSigner(): bool {
+		return ($this->canWrite() or $this['contract']->canEnroll());
+	}
+
+	/**
 	 * Signer est l'acte de l'engagement : l'adhérent signe la sienne, et celui qui inscrit signe pour
 	 * l'adhérent. Le référent désigné signe donc tout brouillon du contrat de son producteur, comme le
 	 * producteur, parce qu'il agit pour lui (R-62), et le bureau de même, qui inscrit sur le contrat
@@ -220,7 +259,7 @@ class Subscription extends SubscriptionElement {
 	public function canSign(): bool {
 
 		return (
-			($this->canWrite() or $this['contract']->canEnroll()) and
+			$this->isSigner() and
 			(
 				$this->canSubscribe() or
 				($this['status'] === Subscription::DRAFT and SubscriptionRequestLib::getAcceptedByNew($this)->notEmpty())
@@ -325,19 +364,69 @@ class Subscription extends SubscriptionElement {
 		return (
 			$eProducer['producer']->canManage() or
 			in_array($eProducer['id'], ReferentLib::getMemorizedProducerIdsByAmap($eProducer['amap']), TRUE) or
+			$this->canAbsentAsCustomer()
+		);
+
+	}
+
+	private function canAbsentAsCustomer(): bool {
+
+		return (
+			$this['contract']['producer']['absenceBy']->value(Producer::CUSTOMER) and
 			(
-				$eProducer['absenceBy']->value(Producer::CUSTOMER) and
 				(
-					(
-						$this['customer']->canPublic() and
-						($this['customerSecond']->empty() or $this->hasPickupAhead($this['customer']))
-					) or
-					(
-						$this['customerSecond']->notEmpty() and
-						$this['customerSecond']->canPublic() and
-						$this->hasPickupAhead($this['customerSecond'])
-					)
+					$this['customer']->canPublic() and
+					($this['customerSecond']->empty() or $this->hasPickupAhead($this['customer']))
+				) or
+				(
+					$this['customerSecond']->notEmpty() and
+					$this['customerSecond']->canPublic() and
+					$this->hasPickupAhead($this['customerSecond'])
 				)
+			)
+		);
+
+	}
+
+	/**
+	 * La personne connectée n'a le geste que sur une distribution dont le délai de prévenance est passé : c'est la
+	 * référente d'un producteur qui ne lui laisse pas les absences avant (`absenceBy`).
+	 */
+	public function isAbsentAfterDelay(): bool {
+
+		$this->expects(['contract' => ['producer' => ['absenceBy', 'producer']], 'customer', 'customerSecond']);
+
+		$eProducer = $this['contract']['producer'];
+
+		return (
+			$eProducer['producer']->canManage() === FALSE and
+			$eProducer['absenceBy']->value(Producer::REFERENT) === FALSE and
+			$this->canAbsentAsCustomer() === FALSE
+		);
+
+	}
+
+	/**
+	 * « Poser une absence » se propose-t-il : pas à la référente dont aucune distribution n'accepterait le geste
+	 * (`isAbsentAfterDelay()`). Le panneau ouvert autrement lui en dit la raison
+	 * (`SubscriptionDistributionLib::getNewAbsentRefusal()`).
+	 */
+	public function hasAbsentDoor(\Collection $cSubscriptionDistribution): bool {
+
+		return (
+			$this->assertAbsent() and
+			(
+				$this->isAbsentAfterDelay() === FALSE or
+				$cSubscriptionDistribution->contains(function(SubscriptionDistribution $eSubscriptionDistribution): bool {
+
+					$deliveryDate = $eSubscriptionDistribution['distribution']['shopDate']['deliveryDate'];
+
+					return (
+						$deliveryDate >= \Clock::date() and
+						$this['contract']->getAbsenceDeadline($deliveryDate) < \Clock::date()
+					);
+
+				})
 			)
 		);
 
@@ -395,24 +484,61 @@ class Subscription extends SubscriptionElement {
 	}
 
 	/**
+	 * Résiliée sans qu'aucune distribution soit prise : sa fin est la veille de son début
+	 * (`getEndAtEmpty()`), et la seule date qu'elle a à dire est celle de sa résiliation.
+	 */
+	public function isCanceledBeforeStart(): bool {
+
+		$this->expects(['status', 'startAt', 'endAt']);
+
+		return ($this['status'] === Subscription::CANCELED and $this['endAt'] < $this['startAt']);
+
+	}
+
+	/**
+	 * La fiche dont un écran prend le nom de l'adhérent : sa fiche client chez le producteur, celle de ses
+	 * factures et de ses cagnottes, et sa fiche de l'AMAP partout ailleurs (arbitré le 2026-12-24). Un second
+	 * adhérent (`$eCustomer`) n'a pas de fiche chez le producteur, il garde partout celle de l'AMAP, comme le
+	 * titulaire d'un brouillon que le producteur n'a encore jamais eu pour client.
+	 */
+	public function getCustomerNamed(?string $side, \selling\Customer $eCustomer = new \selling\Customer()): \selling\Customer {
+
+		$this->expects(['customer', 'customerProducer']);
+
+		if($eCustomer->notEmpty() and $eCustomer->is($this['customer']) === FALSE) {
+			return $eCustomer;
+		}
+
+		return ($side === Contract::PRODUCER and $this['customerProducer']->notEmpty()) ? $this['customerProducer'] : $this['customer'];
+
+	}
+
+	/**
 	 * Qui retire le panier à cette date : le titulaire seul sans second adhérent, les deux pour « l'un
 	 * ou l'autre », et pour « chacun un jeudi sur deux » le titulaire le premier jeudi du partage, puis
 	 * l'un après l'autre (H6). Avant le partage, le titulaire seul.
 	 *
-	 * L'alternance se compte sur les jeudis du contrat depuis le premier jeudi du partage
-	 * (`pickupDates`, `SubscriptionDistributionLib::fillPickupDates()`), annulés compris : un jeudi
-	 * annulé ne fait pas changer les deux personnes de semaine.
+	 * L'alternance se compte sur les jeudis partagés (`pickupDates`,
+	 * `SubscriptionDistributionLib::fillPickupDates()`), annulés compris : un jeudi annulé ne fait pas
+	 * changer les deux personnes de semaine. Le premier peut avoir été avancé depuis la signature : il
+	 * reste partagé, même tombé avant `secondFrom`.
 	 */
 	public function getPickupCustomers(string $date): \Collection {
 
-		$this->expects(['customer', 'customerSecond', 'secondPickup', 'secondFrom']);
+		$this->expects(['customer', 'customerSecond']);
 
 		$eCustomer = $this['customer'];
 		$eCustomerSecond = $this['customerSecond'];
 
+		if($eCustomerSecond->empty()) {
+			return new \Collection([$eCustomer['id'] => $eCustomer]);
+		}
+
+		$this->expects(['secondPickup', 'secondFrom', 'pickupDates']);
+
 		if(
-			$eCustomerSecond->empty() or
-			$date < $this['secondFrom']
+			$date < $this['secondFrom'] and
+			in_array($date, $this['pickupDates'], TRUE) === FALSE
 		) {
 			return new \Collection([$eCustomer['id'] => $eCustomer]);
 		}
@@ -424,11 +550,22 @@ class Subscription extends SubscriptionElement {
 
 	}
 
+	/**
+	 * Le rang d'un jeudi partagé est sa place dans la liste et non sa date : reporté après un autre, il
+	 * garde son tour. Un jeudi ajouté au contrat depuis la signature n'y figure que si la souscription l'a
+	 * commandé (`SubscriptionLib::extendSecond()`) ; sinon il prend le tour du suivant sans décaler les
+	 * autres.
+	 */
 	private function getPickupAlternate(string $date): \Collection {
 
-		$this->expects(['pickupDates']);
+		$rank = array_search($date, $this['pickupDates'], TRUE);
 
-		$rank = count(array_filter($this['pickupDates'], fn(string $pickupDate) => $pickupDate < $date));
+		if($rank === FALSE) {
+
+			$ranksBefore = array_keys(array_filter($this['pickupDates'], fn(string $pickupDate) => $pickupDate < $date));
+			$rank = ($ranksBefore === []) ? 0 : max($ranksBefore) + 1;
+
+		}
 
 		$eCustomerPickup = ($rank % 2 === 0) ? $this['customer'] : $this['customerSecond'];
 
@@ -458,6 +595,15 @@ class Subscription extends SubscriptionElement {
 
 	}
 
+	/** Le lieu de `getPointAmong()` quand ce n'est pas celui de la souscription, que l'écran nomme alors. Vide sinon. */
+	public function getPointOtherAmong(\Collection $cPoint): \shop\Point {
+
+		$ePoint = $this->getPointAmong($cPoint);
+
+		return $ePoint->is($this['shopPoint']) ? new \shop\Point() : $ePoint;
+
+	}
+
 	/**
 	 * L'état, et rien que lui : une souscription résiliée ou arrivée au terme ne se modifie plus, et
 	 * un contrat archivé n'en reçoit plus aucune écriture.
@@ -481,8 +627,8 @@ class Subscription extends SubscriptionElement {
 	 * `build()`. Qu'il soit encore ouvert à la souscription est l'affaire de l'étape
 	 * `contract.subscribable`, qui le juge sur la liste réduite et sait le dire à l'écran.
 	 *
-	 * Un collectif fermé ne prend plus aucune souscription, ni de l'adhérent ni de qui l'inscrit
-	 * (`Contract::acceptNewSubscription()`).
+	 * Un collectif fermé ou un producteur qui en est parti ne prend plus aucune souscription, ni de
+	 * l'adhérent ni de qui l'inscrit (`Contract::acceptNewSubscription()`).
 	 */
 	public function acceptCreate(): bool {
 
@@ -662,7 +808,8 @@ class Subscription extends SubscriptionElement {
 	 *
 	 * Signer un brouillon fait naître une souscription (`Contract::acceptNewSubscription()`) : un
 	 * brouillon posé avant la fermeture du collectif ne se signe pas après. Ce qui est déjà signé se
-	 * sert jusqu'au bout de sa saison, d'où l'absence de la règle dans `acceptWrite()`.
+	 * sert jusqu'au bout de sa saison, d'où l'absence de la règle dans `acceptWrite()`. Celui d'un ancien
+	 * adhérent non plus (`isCustomerGone()`), jusqu'à ce que le bureau le réintègre.
 	 */
 	public function acceptSign(?int $kept = NULL, SubscriptionRequest $eSubscriptionRequestChange = new SubscriptionRequest()): bool {
 
@@ -672,14 +819,14 @@ class Subscription extends SubscriptionElement {
 			return FALSE;
 		}
 
-		if($this['contract']->acceptNewSubscription() === FALSE) {
+		if($this['contract']->acceptNewSubscription() === FALSE or $this->isCustomerGone()) {
 			return FALSE;
 		}
 
 		// Les dates passées ne se signent pas (`SubscriptionLib::getSignedFrom()`) : un brouillon qui
 		// ne retient qu'elles n'a plus rien à engager.
 		if($kept === NULL) {
-			$kept = SubscriptionDistributionLib::countKeptFrom($this, SubscriptionLib::getSignedFrom($this['startAt']));
+			$kept = SubscriptionDistributionLib::countKeptFrom($this, SubscriptionLib::getSignedFrom($this['startAt'], $this['contract']));
 		}
 
 		if($kept === 0) {
@@ -713,6 +860,25 @@ class Subscription extends SubscriptionElement {
 			$this['placesLeftForSign'] >= $this['placesForSign']
 		);
 
+	}
+
+	/**
+	 * Un brouillon ne se signe plus tant que le producteur a désactivé un produit qu'il prend
+	 * (`product.signDisabled` de `SubscriptionLib::sign()`), et se signe de nouveau une fois le produit
+	 * réactivé. À part d'`acceptSign()` comme les places (`acceptSignPlaces()`), et lu de même par
+	 * `SubscriptionLib::fillPlacesForSign()`.
+	 */
+	public function acceptSignProducts(): bool {
+
+		$this->expects(['cProductDisabledForSign']);
+
+		return $this['cProductDisabledForSign']->empty();
+
+	}
+
+	/** Le panneau de signature porte son formulaire, et le bouton qui y mène s'offre. */
+	public function acceptSignForm(): bool {
+		return ($this->acceptSignProducts() and $this->acceptSignPlaces());
 	}
 
 	/**
@@ -827,7 +993,8 @@ class Subscription extends SubscriptionElement {
 	 * refuse, et une réponse ne changerait plus rien.
 	 *
 	 * Le contrat qui ne prend plus de souscription en est aussi, pour la même raison : `acceptSign()`
-	 * y refuse le brouillon, et relancer ou réinviter enverrait un e-mail qui mène à ce refus.
+	 * y refuse le brouillon, et relancer ou réinviter enverrait un e-mail qui mène à ce refus. Celui d'un
+	 * ancien adhérent de même.
 	 */
 	public function isRenewalOpen(): bool {
 
@@ -838,8 +1005,29 @@ class Subscription extends SubscriptionElement {
 			$this['renewedFrom']->notEmpty() and
 			$this['contract']->acceptRenew() and
 			$this['contract']->acceptNewSubscription() and
+			$this->isCustomerGone() === FALSE and
 			\Clock::date() <= $this->getSubscriptionDeadline(NULL)
 		);
+
+	}
+
+	/**
+	 * Ce que l'invitation propose se prend encore : le produit d'une saison, ou un produit au moins d'une
+	 * commande par date, dont l'adhérent peut retirer les autres (décidé le 2026-12-25). Sinon l'e-mail
+	 * mènerait à une signature refusée (`acceptSignProducts()`). La question reste hors
+	 * d'`isRenewalOpen()` : « Je ne reprends pas » se répond aussi à une telle invitation.
+	 */
+	public function acceptRenewalProduct(): bool {
+
+		$this->expects(['product', 'contract' => ['productsDisabled']]);
+
+		if($this['product']->empty()) {
+			return ($this['contract']['productsDisabled'] === FALSE);
+		}
+
+		$this->expects(['product' => ['status']]);
+
+		return ($this['product']['status'] !== \product\Product::INACTIVE);
 
 	}
 
@@ -854,6 +1042,7 @@ class Subscription extends SubscriptionElement {
 
 		return (
 			$this->isRenewalOpen() and
+			$this->acceptRenewalProduct() and
 			$this['declinedAt'] === NULL and
 			$this['customer']['email'] !== NULL
 		);
@@ -907,6 +1096,7 @@ class Subscription extends SubscriptionElement {
 
 		return (
 			$this->isRenewalOpen() and
+			$this->acceptRenewalProduct() and
 			$this['declinedAt'] !== NULL and
 			$this['customer']['email'] !== NULL
 		);
@@ -1332,9 +1522,42 @@ class Subscription extends SubscriptionElement {
 				return ($eProduct->empty() or $this['cContractProduct']->offsetExists($eProduct['id']));
 
 			})
-			->addAfterCheck('priced', function(\product\Product $eProduct): bool {
+			// Un produit désactivé ne se prend plus, et une souscription signée garde le sien. Un
+			// brouillon n'engage rien : il se change comme une souscription neuve.
+			->addAfterCheck('disabled', function(\product\Product $eProduct, \PropertyList $l): bool {
 
 				$this->expects(['cContractProduct']);
+
+				if(
+					$eProduct->empty() or
+					$this['cContractProduct']->offsetExists($eProduct['id']) === FALSE or
+					$this['cContractProduct'][$eProduct['id']]->isProductDisabled() === FALSE
+				) {
+					return TRUE;
+				}
+
+				if($l->for === 'update') {
+
+					$this->expects(['status', 'product']);
+
+					if($this['status'] !== Subscription::DRAFT and $eProduct->is($this['product'])) {
+						return TRUE;
+					}
+
+				}
+
+				throw new \FailException('amap\Subscription::product.disabled', ['eProduct' => $this['cContractProduct'][$eProduct['id']]['product']]);
+
+			})
+			->addAfterCheck('priced', function(\product\Product $eProduct, \PropertyList $l): bool {
+
+				$this->expects(['cContractProduct']);
+
+				// Un produit gardé garde son prix figé (`SubscriptionLib::prepareFormulaChange()`) et n'a
+				// pas besoin de celui du jour.
+				if($l->for === 'update' and $eProduct->is($this['product'])) {
+					return TRUE;
+				}
 
 				return (
 					$eProduct->empty() or
@@ -1377,11 +1600,16 @@ class Subscription extends SubscriptionElement {
 
 				$this->expects(['cContractProduct']);
 
-				return (
+				if(
 					$eProduct->empty() or
 					$this['cContractProduct']->offsetExists($eProduct['id']) === FALSE or
 					$this['cContractProduct'][$eProduct['id']]['product']->acceptVatRate()
-				);
+				) {
+					return TRUE;
+				}
+
+				// Le message dit au producteur le taux à indiquer, et aux autres de le prévenir
+				throw new \FailException('amap\Subscription::product.vat', ['eStructureProducer' => $this['cContractProduct'][$eProduct['id']]['product']['structure']]);
 
 			});
 
@@ -1421,6 +1649,29 @@ class Subscription extends SubscriptionElement {
 					$this['cContractProduct'][$this['product']['id']]['product']['unit']->isInteger() === FALSE or
 					floor($number) === $number
 				);
+
+			})
+			// Le produit désactivé qu'une souscription signée garde (`product.disabled`) se garde ou se
+			// réduit, il ne s'augmente pas.
+			->addAfterCheck('disabled', function(float $number, \PropertyList $l): bool {
+
+				if($l->for !== 'update') {
+					return TRUE;
+				}
+
+				$l->skipIfInvalid(['product']);
+
+				$this->expects(['product', 'parts', 'cContractProduct']);
+
+				if(
+					$this['product']->empty() or
+					$number <= $this['parts'] or
+					$this['cContractProduct'][$this['product']['id']]->isProductDisabled() === FALSE
+				) {
+					return TRUE;
+				}
+
+				throw new \FailException('amap\Subscription::number.disabled', ['eProduct' => $this['cContractProduct'][$this['product']['id']]['product']]);
 
 			})
 			->addAfterCheck('full', function(float $number, \PropertyList $l): bool {
@@ -1566,10 +1817,36 @@ class Subscription extends SubscriptionElement {
 		// (`SubscriptionPaymentLib::hasPaidByModeChange()`), le mode effectif jugé, rejugé sous verrou à
 		// l'écriture (`SubscriptionLib::update()`).
 		$l->property('paymentMode')
-			->addAfterCheck('paid', fn(?string $paymentMode): bool => (
-				$this->exists() === FALSE or
-				SubscriptionPaymentLib::hasPaidByModeChange(new SubscriptionModel()->whereId($this), fn(Subscription $eSubscription) => $paymentMode ?? $eSubscription['contract']['paymentMode'], FALSE) === FALSE
-			));
+			->addAfterCheck('paid', function(?string $paymentMode): bool {
+
+				if(
+					$this->exists() and
+					SubscriptionPaymentLib::hasPaidByModeChange(new SubscriptionModel()->whereId($this), fn(Subscription $eSubscription) => $paymentMode ?? $eSubscription['contract']['paymentMode'], FALSE)
+				) {
+					$this->expects(['contract' => ['producer' => ['producer']]]);
+					throw new \FailException('amap\Subscription::paymentMode.paid', ['eStructureProducer' => $this['contract']['producer']['producer']]);
+				}
+
+				return TRUE;
+
+			})
+			// Ni ne perd un chèque reçu en passant à un mode sans échéances
+			// (`SubscriptionPaymentLib::getCheckReceivedByModeChange()`), rejugé de même. Celui de la
+			// souscription qu'un changement de formule remplace compte pour la nouvelle, à qui il passe à
+			// la signature.
+			->addAfterCheck('checkReceived', function(?string $paymentMode): bool {
+
+				if(
+					$this->exists() and
+					SubscriptionPaymentLib::getCheckReceivedByModeChange(new SubscriptionModel()->whereId('IN', SubscriptionRequestLib::getIdsWithReplaced($this)), fn(Subscription $eSubscription) => $paymentMode ?? $eSubscription['contract']['paymentMode'], FALSE)->notEmpty()
+				) {
+					$this->expects(['contract' => ['producer' => ['producer']]]);
+					throw new \FailException('amap\Subscription::paymentMode.checkReceived', ['eStructureProducer' => $this['contract']['producer']['producer']]);
+				}
+
+				return TRUE;
+
+			});
 
 		// Une souscription suit son contrat pour le mode et le rythme ensemble, ou pour aucun des deux.
 		// Un rythme posé hors du mode facture n'aurait pas de sens et masquerait celui du contrat le

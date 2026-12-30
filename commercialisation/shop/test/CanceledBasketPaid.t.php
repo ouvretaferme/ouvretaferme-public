@@ -1,21 +1,29 @@
 <?php
 namespace shop;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * Le vendeur peut annuler un panier pendant que son client est sur la page de carte (`\selling\Sale::acceptStatusCanceled()`),
  * et l'annulation laisse la page payable : elle ne retire que les liens de paiement de la vente. L'avis de paiement qui
  * suit enregistre l'argent reçu sur la vente annulée, où le vendeur le voit et le rend par un avoir, sans la confirmer ni
  * prévenir le client d'une commande qui n'aura pas lieu : confirmée, la vente redeviendrait une commande que le vendeur a
- * refusée, et la souscription d'un abonnement ferait naitre l'abonnement.
+ * refusée, et la souscription d'un abonnement ferait naitre l'abonnement. Celle-ci se signale : son client a payé un
+ * abonnement qu'il n'aura pas.
  *
  * Deux paniers : celui d'une date de boutique, payé par Stripe (`SaleLib::paymentSucceeded()`) ou par SumUp
  * (`SaleLib::sumupPaymentSucceeded()`), et la souscription d'un abonnement en boutique, sans date
  * (`\pass\PassLib::createBasket()`), que seule la carte Stripe paie. Les avis se rejouent simulés, sans appel à Stripe
  * ni à SumUp.
  *
+ * La page de Stripe reste aussi payable quand le vendeur a passé le règlement à un autre mode avant d'annuler : son avis
+ * suit alors un autre chemin (`SaleLib::paymentSucceededAbandoned()`).
+ *
  * Lancement : dev/test package=shop file=CanceledBasketPaid
  */
 class CanceledBasketPaidTest extends \pass\PassFixtureTest {
+
+	use \mail\RefusedMailFixture;
 
 	const TODAY = '2026-03-02';
 
@@ -118,12 +126,7 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 	/** La souscription au panier d'une offre vendue en boutique, sans date de boutique. */
 	private function createPassBasket(): \selling\Sale {
 
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-		$eFeature['hasContracts'] = TRUE;
-
-		// Écrit sans build() : l'interrupteur refuse une structure hors de
-		// `PassSetting::STRUCTURES`, refus qui n'est pas le sujet
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+		$this->setContracts();
 
 		$eShop = $this->getShop();
 		$eOffer = $this->createOffer();
@@ -198,9 +201,10 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 
 	/**
 	 * L'avis de paiement de la page de carte, tel que le connecteur de Stripe ou de SumUp le passe. L'adresse du client
-	 * est seule écoutée : l'e-mail s'enregistre sans sortir de la machine (`\main\MailLib::send()`).
+	 * est seule écoutée : l'e-mail s'enregistre sans sortir de la machine (`\main\MailLib::send()`). `$ePaymentAbandoned` est
+	 * le règlement passé depuis à un autre mode, dont la page de Stripe est payée.
 	 */
-	private function pay(\selling\Sale $eSale, string $partner, string $type): void {
+	private function pay(\selling\Sale $eSale, string $partner, string $type, \payment\Payment $ePaymentAbandoned = new \payment\Payment()): void {
 
 		$eSalePaid = \selling\SaleLib::getById($eSale['id']);
 		$eSalePaid['shop']['structure'] = $eSalePaid['structure'];
@@ -210,30 +214,59 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 		\mail\MailSetting::$devSendOnly = [$this->getCustomer()['email']];
 		\util\CurlLib::setLocked(TRUE);
 
-		// Le refus du fournisseur d'e-mails, que le verrou des requêtes fait lever, est attendu ; toute autre erreur passe
-		set_error_handler(fn(int $level, string $message): bool => str_contains($message, 'HTTP requests are locked'), E_USER_NOTICE);
-
 		try {
 
 			if($partner === 'sumup') {
 				SaleLib::sumupPaymentSucceeded($eSalePaid, 'cs_zzCanceledBasketPaid'.$eSale['id'], 'tx_zzCanceledBasketPaid'.$eSale['id']);
 			} else {
-				SaleLib::paymentSucceeded($eSalePaid, [
+
+				$event = [
 					'id' => 'evt_zzCanceledBasketPaid'.$eSale['id'],
 					'data' => ['object' => [
 						'id' => 'pi_zzCanceledBasketPaid'.$eSale['id'],
 						'amount_received' => (int)round($eSalePaid['priceIncludingVat'] * 100),
 						'metadata' => ['type' => $type],
 					]],
-				]);
+				];
+
+				if($ePaymentAbandoned->empty()) {
+					SaleLib::paymentSucceeded($eSalePaid, $event);
+				} else {
+					SaleLib::paymentSucceededAbandoned($eSalePaid, $event, $ePaymentAbandoned);
+				}
+
 			}
 
 		} finally {
-			restore_error_handler();
 			\mail\MailSetting::$devSendOnly = $devSendOnly;
 			\util\CurlLib::setLocked(FALSE);
 		}
 
+	}
+
+	// Les avertissements que lève l'avis de paiement
+	private function getWarnings(\Closure $run): array {
+
+		$warnings = [];
+
+		set_error_handler(function(int $level, string $message) use(&$warnings): bool {
+			$warnings[] = $message;
+			return TRUE;
+		}, E_USER_WARNING);
+
+		try {
+			$run();
+		} finally {
+			restore_error_handler();
+		}
+
+		return $warnings;
+
+	}
+
+	// L'avertissement qui nomme la vente et le client d'une souscription payée sans abonnement né
+	private function getPassWarning(\selling\Sale $eSale): string {
+		return 'Sale #'.$eSale['id'].' of customer #'.$this->getCustomer()['id'].' paid as a pass without a pass to create';
 	}
 
 	/** Chaque panier, avec le prestataire de sa page de carte et le type de paiement que lit `ShopObserverLib::salePaid()`. */
@@ -276,6 +309,8 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 	 */
 	public function testOpenBasketIsConfirmed(): void {
 
+		$this->expectRefusedMail();
+
 		foreach($this->getBaskets() as $case => [$create, $partner, $type]) {
 
 			$eSale = $this->openCard($create(), $partner);
@@ -305,7 +340,8 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 
 	/**
 	 * Annulé par le vendeur puis payé, le panier reste annulé : l'argent reçu est noté sur la vente, réglée, et le vendeur
-	 * peut le rendre par un avoir. Le client ne reçoit pas la confirmation de la commande, et aucun abonnement ne nait.
+	 * peut le rendre par un avoir. Le client ne reçoit pas la confirmation de la commande, et aucun abonnement ne nait. Seule
+	 * la souscription se signale : une commande de boutique n'attendait pas d'abonnement.
 	 */
 	public function testCanceledBasketStaysCanceled(): void {
 
@@ -317,8 +353,9 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 
 			$emails = $this->countEmails();
 
-			$this->pay($eSale, $partner, $type);
+			$warnings = $this->getWarnings(fn() => $this->pay($eSale, $partner, $type));
 
+			$this->assertEquals(($type === 'pass') ? [$this->getPassWarning($eSale)] : [], $warnings, $case.' : ce que le paiement signale');
 			$this->assertEquals($emails, $this->countEmails(), $case.' : le client ne reçoit pas la confirmation d\'une commande annulée');
 
 			$this->assertEquals(
@@ -328,6 +365,43 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 			);
 
 			$this->assertTrue(\selling\SaleLib::getById($eSale['id'])->acceptCreditNote(), $case.' : le vendeur rend l\'argent par un avoir');
+
+			$this->assertFalse(\pass\Pass::model()->whereSale($eSale)->exists(), $case.' : aucun abonnement ne nait');
+
+		}
+
+	}
+
+	/**
+	 * Le vendeur passe le règlement à un autre mode puis annule, et le client paie la page de carte restée ouverte : la vente
+	 * reste annulée, l'argent reçu y est noté, et seule la souscription se signale.
+	 */
+	public function testCanceledBasketPaidByAnAbandonedCard(): void {
+
+		// Les paniers payés par Stripe seuls : l'avis de SumUp n'a pas ce chemin
+		foreach(array_filter($this->getBaskets(), fn(array $basket) => $basket[1] === 'stripe') as $case => [$create, $partner, $type]) {
+
+			$eSale = $this->openCard($create(), $partner);
+			$ePayment = \payment\PaymentTransactionLib::getAll($eSale)->first();
+
+			// Sans build() : le changement de mode que le formulaire des règlements permet, et qui garde la page de carte
+			// (`\payment\PaymentOnlineAbandonedTest`)
+			\payment\Payment::model()->update($ePayment, ['method' => \payment\MethodLib::getByFqn($eSale['structure'], \payment\MethodLib::TRANSFER)]);
+
+			$this->cancel($eSale);
+
+			$emails = $this->countEmails();
+
+			$warnings = $this->getWarnings(fn() => $this->pay($eSale, $partner, $type, $ePayment));
+
+			$this->assertEquals(($type === 'pass') ? [$this->getPassWarning($eSale)] : [], $warnings, $case.' : ce que la carte abandonnée signale');
+			$this->assertEquals($emails, $this->countEmails(), $case.' : le client ne reçoit pas la confirmation d\'une commande annulée');
+
+			$this->assertEquals(
+				[\selling\Sale::CANCELED, \selling\Sale::PAID, [[\payment\MethodLib::ONLINE_CARD, \payment\Payment::PAID, $eSale['priceIncludingVat']]]],
+				$this->read($eSale),
+				$case.' : la vente reste annulée, et l\'argent reçu y remplace le virement attendu'
+			);
 
 			$this->assertFalse(\pass\Pass::model()->whereSale($eSale)->exists(), $case.' : aucun abonnement ne nait');
 
@@ -382,6 +456,8 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 	 */
 	public function testSaleConfirmedBySellerIsAnnounced(): void {
 
+		$this->expectRefusedMail();
+
 		// Les paniers datés seuls : la souscription au panier ne se confirme qu'expirée (`testExpiredPassConfirmedBySellerSubscribes()`)
 		foreach(array_intersect_key($this->getBaskets(), array_flip(['panier daté payé par Stripe', 'panier daté payé par SumUp'])) as $case => [$create, $partner, $type]) {
 
@@ -416,6 +492,8 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 	 */
 	public function testExpiredPassConfirmedBySellerSubscribes(): void {
 
+		$this->expectRefusedMail();
+
 		$eSale = $this->openCard($this->createPassBasket(), 'stripe');
 
 		// Sans SaleLib : l'expiration vient de la tâche `cancelExpired()`, que le décor ne fait pas tourner
@@ -427,6 +505,39 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 
 		$this->assertEquals(\selling\Sale::DELIVERED, $this->read($eSale)[0], 'la souscription passe livrée');
 		$this->assertTrue(\pass\Pass::model()->whereSale($eSale)->exists(), 'l\'abonnement nait');
+
+	}
+
+	/** La fermeture ou la suppression de la boutique ne cache pas au client l'annulation de sa commande, ni ce qui lui sera remboursé. */
+	public function testClosedShopStillSaysCanceled(): void {
+
+		$eSale = $this->createDatedBasket();
+
+		$this->openCard($eSale, 'stripe');
+		$this->cancel($eSale);
+		$this->pay($eSale, 'stripe', 'shop');
+
+		$eSale = \selling\SaleLib::getById($eSale['id']);
+
+		$eShop = ShopLib::getById($eSale['shop']);
+
+		foreach([Shop::CLOSED, Shop::DELETED] as $status) {
+
+			ShopLib::update($eShop->merge(['status' => $status]), ['status']);
+
+			[$viewPath, $data] = $this->runConfirmation('shop/public', '/shop/public/{fqn}/{date}/confirmation', [
+				'fqn' => $eShop['fqn'],
+				'date' => (string)$eSale['shopDate']['id'],
+				'reference' => SaleLib::getReference($eSale),
+			]);
+
+			$this->assertEquals(
+				[':confirmationCanceled', \payment\Payment::PAID],
+				[$viewPath, $data->eSaleCanceled['checkoutStatus']],
+				'boutique '.$status.', commande annulée puis payée'
+			);
+
+		}
 
 	}
 
@@ -495,6 +606,7 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 
 		$eSale = $this->openCard($this->createPassBasket(), 'stripe');
 		$this->cancel($eSale);
+		$this->expectWarning($this->getPassWarning($eSale));
 		$this->pay($eSale, 'stripe', 'pass');
 
 		$eOffer = \pass\Offer::model()
@@ -550,6 +662,11 @@ class CanceledBasketPaidTest extends \pass\PassFixtureTest {
 			$eSale = $this->openCard($create(), $partner);
 
 			$this->cancel($eSale);
+
+			if($type === 'pass') {
+				$this->expectWarning($this->getPassWarning($eSale));
+			}
+
 			$this->pay($eSale, $partner, $type);
 
 			$this->assertTrue(

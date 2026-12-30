@@ -63,6 +63,67 @@ class ThirdParty extends ThirdPartyElement {
 
 	}
 
+	/**
+	 * Le nom d'une facture sans l'identifiant que la réception d'une facture électronique ajoute au tiers d'un homonyme
+	 * (`getNameSuffix()`), pour ce qui sort de la structure : cet identifiant n'est pas dans la raison sociale que déclare
+	 * la DAS-2.
+	 */
+	public function getExactInvoiceName(): string {
+		return $this->removeNameSuffix($this->getInvoiceName());
+	}
+
+	/** Le nom d'usage sans l'identifiant ajouté au tiers d'un homonyme. */
+	public function getExactName(): string {
+		return $this->removeNameSuffix($this->getName());
+	}
+
+	/**
+	 * Ce qui distingue le nom d'un homonyme, le nom et la raison sociale étant uniques : « Nom (123456789) ». Le rang ne
+	 * s'écrit que si ce nom est lui aussi pris : « Nom (123456789) (2) ».
+	 *
+	 * L'identifiant est écrit sans le mot SIREN ni TVA : un mouvement bancaire est rapproché d'un tiers par les mots de
+	 * son nom, sans les chiffres (`ThirdPartyLib::normalizeName()`), et un prélèvement de TVA proposerait ce tiers.
+	 */
+	public static function getNameSuffix(string $identifier, int $rank = 1): string {
+		return ' ('.$identifier.')'.($rank > 1 ? ' ('.$rank.')' : '');
+	}
+
+	/** L'identifiant ajouté au nom d'usage du tiers d'un homonyme, SIREN ou numéro de TVA, NULL pour tout autre tiers. */
+	public function getNameIdentifier(): ?string {
+		return $this->findNameIdentifier($this->getName());
+	}
+
+	private function removeNameSuffix(string $name): string {
+
+		$identifier = $this->findNameIdentifier($name);
+
+		return ($identifier === NULL) ? $name : preg_replace(self::getNameSuffixPattern($identifier), '', $name);
+
+	}
+
+	/** Seul un identifiant de ce tiers compte : une raison sociale peut finir d'elle-même par une parenthèse. */
+	private function findNameIdentifier(string $name): ?string {
+
+		if($this->empty()) {
+			return NULL;
+		}
+
+		$this->expects(['siren', 'siret', 'vatNumber']);
+
+		$identifiers = array_filter([
+			\proof\ReadLib::getSiren($this['siren']),
+			\proof\ReadLib::getSiren($this['siret']),
+			\proof\ReadLib::getVatNumber($this['vatNumber']),
+		]);
+
+		return array_find($identifiers, fn(string $identifier) => preg_match(self::getNameSuffixPattern($identifier), $name) === 1);
+
+	}
+
+	private static function getNameSuffixPattern(string $identifier): string {
+		return '/'.preg_quote(self::getNameSuffix($identifier), '/').'( \([0-9]+\))?$/u';
+	}
+
 	public function getSupplierAccountLabel(): string {
 
 		if($this->notEmpty() and $this['supplierAccountNumber'] !== NULL) {
@@ -113,7 +174,7 @@ class ThirdParty extends ThirdPartyElement {
 
 			$addresses = $this['electronicAddresses'];
 
-			if(AddressLib::areAdressesUsed($addresses)) {
+			if(AddressLib::areAddressesUsed($eStructure, $addresses)) {
 				return FALSE;
 			}
 
@@ -144,6 +205,10 @@ class ThirdParty extends ThirdPartyElement {
 
 	}
 
+	private function isStored(string $property, ?string $value): bool {
+		return (isset($this[$property]) and self::normalizeSiret($this[$property]) === $value);
+	}
+
 	/**
 	 * Les classes du plan qui s'écrivent au journal sous ce libellé de 8, complétées par des 0 : 41180000
 	 * pour 4118, 41180, 411800, 4118000 et 41180000.
@@ -161,6 +226,15 @@ class ThirdParty extends ThirdPartyElement {
 	}
 
 	public static function properties(\PropertyList $l): void {
+
+		// Le pays reste facultatif, mais un pays choisi existe : le schéma ne contrôle d'une référence que la plage de son id
+		$l->property('country')
+			->replaceCheck(function(\user\Country $eCountry): bool {
+				return (
+					$eCountry->empty() or
+					\user\Country::model()->exists($eCountry)
+				);
+			});
 
 		// Le nom du tiers est le libellé de son numéro dans le FEC (`FecLib::getThirdPartyAccountNames()`)
 		$l->property('name')
@@ -220,6 +294,9 @@ class ThirdParty extends ThirdPartyElement {
 				return TRUE;
 
 			})
+			// La même règle que l'import des tiers (`CsvLib`). Un numéro déjà enregistré passe, même mal formé : il
+			// n'empêche pas d'enregistrer une adresse
+			->addAfterCheck('format', fn(?string $siret): bool => ($this->isStored('siret', $siret) or \structure\Structure::checkSiret($siret)))
 			->addAfterCheck('duplicate', function(?string $siret): bool {
 
 				if($siret === NULL) {
@@ -232,6 +309,18 @@ class ThirdParty extends ThirdPartyElement {
 					->exists() === FALSE);
 
 			});
+
+		// Un tiers se cherche par son SIREN exact : gardé avec ses espaces, ou un SIRET écrit à sa place, il ne se
+		// retrouverait ni à la réception d'une facture ni à la lecture d'un justificatif
+		$l->property('siren')
+			->addAfterCast('spaces', function(?string &$siren): bool {
+
+				$siren = self::normalizeSiret($siren);
+
+				return TRUE;
+
+			})
+			->addAfterCheck('format', fn(?string $siren): bool => ($this->isStored('siren', $siren) or \structure\Structure::checkSiren($siren)));
 
 		// Le membre relié se choisit dans l'équipe que propose le formulaire, et un membre ne se relie
 		// qu'à un seul tiers : c'est par ce tiers que se trouve le compte courant de l'associé.

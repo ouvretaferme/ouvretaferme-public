@@ -47,21 +47,12 @@ class PdfLib extends PdfCrud {
 
 				try {
 
-					$file = tempnam('/tmp', 'pdf-').'.pdf';
-
 					$url = \Lime::signRemote('invoicing', $url);
 
-					\main\PdfLib::execute([
+					return \main\PdfLib::render([
 						'url' => \Lime::getUrl().$url,
-						'destination' => $file,
 						'filename' => $filename,
 					]);
-
-					$content = file_get_contents($file);
-
-					unlink($file);
-
-					return $content;
 
 				} finally {
 					\Cache::redis()->delete($lock);

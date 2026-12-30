@@ -40,6 +40,16 @@ class CsvLib {
 		'phone',
 	];
 
+	/** Une structure passée en franchise garde les colonnes de TVA d'un export dont des ventes en portent. */
+	public static function hasVat(\structure\Structure $eStructure, \Collection $cSale): bool {
+
+		return (
+			$eStructure->hasVat() or
+			$cSale->contains(fn($eSale) => $eSale['hasVat'])
+		);
+
+	}
+
 	public static function getExportItemsBySales(\Collection $cSale, bool $hasVat, bool $hasStructure = FALSE): array {
 
 		$export = [];
@@ -641,13 +651,31 @@ class CsvLib {
 				'reference' => $line['reference'] ?: NULL,
 				'type' => $line['type'] ?: NULL,
 				'target' => trim($line['target']) ? preg_split('/\s*,\s*/', trim($line['target'])) : [],
-				'price' => ($line['price'] !== '') ? \main\CsvLib::formatFloat($line['price'], 4) : NULL,
-				'price_discount' => ($line['price_discount'] !== '') ? \main\CsvLib::formatFloat($line['price_discount'], 4) : NULL,
+				'price' => \main\CsvLib::readNumber($line['price'], '€', 4),
+				'price_discount' => \main\CsvLib::readNumber($line['price_discount'], '€', 4),
 			];
 
 		}
 
 		return $import;
+
+	}
+
+	/**
+	 * Les bornes d'un prix sont celles de la colonne où il s'écrit : une grille refuse un prix négatif qu'un
+	 * produit admet.
+	 */
+	private static function isPriceValid(?string $type, float|string $price): bool {
+
+		return (
+			is_float($price) and
+			match($type) {
+				'product' => \product\Product::model()->check('privatePrice', $price),
+				'catalog' => \catalog\Offer::model()->check('price', $price),
+				'customer', 'group' => Grid::model()->check('price', $price),
+				default => TRUE
+			}
+		);
 
 	}
 
@@ -661,80 +689,83 @@ class CsvLib {
 
 		$cGrid = new \Collection();
 
-		if(self::resetPrices($eStructure)) {
+		\product\Product::model()->beginTransaction();
 
-			foreach($prices as $price) {
+		foreach($prices as $price) {
 
-				if($price['price_discount'] !== NULL) {
-					$amount = $price['price_discount'];
-					$amountInitial = $price['price'];
-				} else {
-					$amount = $price['price'];
-					$amountInitial = NULL;
-				}
-
-				$formatted = $price['formatted'];
-				$eProduct = $formatted['product'];
-
-				switch($price['type']) {
-
-					case 'product' :
-
-						$property = match($formatted['type']) {
-							'private' => 'privatePrice',
-							'pro' => 'proPrice'
-						};
-
-						$isIncluding = ($formatted['type'] === 'pro' and $eProduct->isProPriceIncluding());
-
-						$eProduct[$property] = self::getAmountExcluding($isIncluding, $eProduct, $amount);
-						$eProduct[$property.'Initial'] = self::getAmountExcluding($isIncluding, $eProduct, $amountInitial);
-						\product\ProductLib::update($eProduct, [$property, $property.'Initial']);
-
-						break;
-
-					case 'catalog' :
-
-						foreach($formatted['cOffer'] as $eOffer) {
-
-							$eOffer['product'] = $eProduct;
-							$eOffer['oldPriceSource'] = $eOffer['priceSource'];
-							$eOffer['priceSource'] = \catalog\Offer::OFFER;
-							$eOffer['price'] = self::getAmountExcluding($eOffer->isPriceIncluding(), $eProduct, $amount);
-							$eOffer['priceInitial'] = self::getAmountExcluding($eOffer->isPriceIncluding(), $eProduct, $amountInitial);
-
-							\catalog\OfferLib::update($eOffer, ['priceSource', 'price', 'priceInitial']);
-
-						}
-
-
-						break;
-
-					case 'customer' :
-
-						foreach($formatted['cCustomer'] as $eCustomer) {
-							$cGrid[] = self::getGrid($eProduct, $eCustomer, new CustomerGroup(), $amount, $amountInitial);
-						}
-
-						break;
-
-					case 'group' :
-
-						foreach($formatted['cCustomerGroup'] as $eCustomerGroup) {
-							$cGrid[] = self::getGrid($eProduct, new Customer(), $eCustomerGroup, $amount, $amountInitial);
-						}
-
-						break;
-
-				}
-
+			if($price['price_discount'] !== NULL) {
+				$amount = $price['price_discount'];
+				$amountInitial = $price['price'];
+			} else {
+				$amount = $price['price'];
+				$amountInitial = NULL;
 			}
 
-			if($cGrid->notEmpty()) {
-				GridLib::updateGrid($cGrid);
+			$formatted = $price['formatted'];
+			$eProduct = $formatted['product'];
+
+			switch($price['type']) {
+
+				case 'product' :
+
+					$property = match($formatted['type']) {
+						'private' => 'privatePrice',
+						'pro' => 'proPrice'
+					};
+
+					$isIncluding = ($formatted['type'] === 'pro' and $eProduct->isProPriceIncluding());
+
+					$eProduct[$property] = self::getAmountExcluding($isIncluding, $eProduct, $amount);
+					$eProduct[$property.'Initial'] = self::getAmountExcluding($isIncluding, $eProduct, $amountInitial);
+					\product\ProductLib::update($eProduct, [$property, $property.'Initial']);
+
+					break;
+
+				case 'catalog' :
+
+					foreach($formatted['cOffer'] as $eOffer) {
+
+						$eOffer['product'] = $eProduct;
+						$eOffer['oldPriceSource'] = $eOffer['priceSource'];
+						$eOffer['priceSource'] = \catalog\Offer::OFFER;
+						$eOffer['price'] = self::getAmountExcluding($eOffer->isPriceIncluding(), $eProduct, $amount);
+						$eOffer['priceInitial'] = self::getAmountExcluding($eOffer->isPriceIncluding(), $eProduct, $amountInitial);
+
+						\catalog\OfferLib::update($eOffer, ['priceSource', 'price', 'priceInitial']);
+
+					}
+
+
+					break;
+
+				case 'customer' :
+
+					foreach($formatted['cCustomer'] as $eCustomer) {
+						$cGrid[] = self::getGrid($eProduct, $eCustomer, new CustomerGroup(), $amount, $amountInitial);
+					}
+
+					break;
+
+				case 'group' :
+
+					foreach($formatted['cCustomerGroup'] as $eCustomerGroup) {
+						$cGrid[] = self::getGrid($eProduct, new Customer(), $eCustomerGroup, $amount, $amountInitial);
+					}
+
+					break;
+
 			}
 
 		}
+
+		if($cGrid->notEmpty()) {
+			GridLib::updateGrid($cGrid);
+		}
+
+		\product\Product::model()->commit();
+
+		// Après le commit : un import interrompu n'écrit aucun prix et garde le fichier, que la personne relance
+		self::resetPrices($eStructure);
 
 		return TRUE;
 
@@ -831,14 +862,26 @@ class CsvLib {
 			switch($price['type']) {
 
 				case 'product' :
+
+					// Une variante en prix commun n'a pas de prix à elle : son canal de vente est aussi celui de sa famille
+					$isShared = (
+						$formatted['product']->notEmpty() and
+						$formatted['product']['variantOf']->notEmpty() and
+						$formatted['product']['variantOf']['priceMode'] === \product\Product::SHARED
+					);
+
+					if($isShared) {
+						$errors[] = 'priceShared';
+					}
+
 					if($price['target'] === ['private']) {
 						$formatted['type'] = 'private';
-						if($formatted['product']->notEmpty() and $formatted['product']['private'] === FALSE) {
+						if($isShared === FALSE and $formatted['product']->notEmpty() and $formatted['product']['private'] === FALSE) {
 							$errors[] = 'productPrivateIncompatible';
 						}
 					} else if($price['target'] === ['pro']) {
 						$formatted['type'] = 'pro';
-						if($formatted['product']->notEmpty() and $formatted['product']['pro'] === FALSE) {
+						if($isShared === FALSE and $formatted['product']->notEmpty() and $formatted['product']['pro'] === FALSE) {
 							$errors[] = 'productProIncompatible';
 						}
 					} else {
@@ -873,7 +916,7 @@ class CsvLib {
 					} else {
 						foreach($price['target'] as $customer) {
 							$upperCustomer = mb_strtoupper($customer);
-							$customers[$upperCustomer] = Customer::model()
+							$customers[$upperCustomer] ??= Customer::model()
 								->select('id', 'number', 'name', 'type')
 								->whereStructure($eStructure)
 								->whereNumber($upperCustomer)
@@ -915,6 +958,9 @@ class CsvLib {
 
 									if($eOffer->notEmpty()) {
 										$formatted['cOffer'][] = $eOffer;
+										if($eOffer->acceptUpdatePrice() === FALSE) {
+											$errors[] = 'priceShared';
+										}
 									} else {
 										$warnings[] = 'catalogNotFound';
 									}
@@ -942,7 +988,14 @@ class CsvLib {
 				$errors[] = 'priceMissing';
 			}
 
+			foreach(['price', 'price_discount'] as $property) {
+				if($price[$property] !== NULL and self::isPriceValid($price['type'], $price[$property]) === FALSE) {
+					$errors[] = 'priceError';
+				}
+			}
+
 			if(
+				in_array('priceError', $errors) === FALSE and
 				$price['price'] !== NULL and
 				$price['price_discount'] !== NULL and
 				$price['price_discount'] > $price['price']

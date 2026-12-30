@@ -47,7 +47,7 @@ class PdfUi {
 					// à 12 px sur le pire cas de date : 577 px pour une boîte de 472.
 					$both ?
 						s("Tous circuits") :
-						(($filters['type'] === Reference::PRO) ? s("Vente aux magasins, prix HT") : s("Vente directe, prix TTC")),
+						(($filters['type'] === Reference::PRO) ? s("Vente en magasin, prix HT") : s("Vente directe, prix TTC")),
 					// La date de l'arrêté et non son mois : le document porte un jour, et
 					// deux relevés du même mois n'ont ni les mêmes prix ni le même effectif.
 					// Nue, sans « relevé du » : le lede est borné à 125 mm (`pdf.css:90`) et
@@ -70,7 +70,7 @@ class PdfUi {
 				$figures[] = [\util\TextUi::number($respondents), s("producteurs")];
 			}
 
-			$figures[] = [\util\TextUi::number($published->count()), s("produits publiés")];
+			$figures[] = [\util\TextUi::number($published->count()), s("cotations publiées")];
 
 			$figures[] = [\util\DateUi::numeric($date), s("date d'arrêté")];
 
@@ -100,7 +100,7 @@ class PdfUi {
 			// Sans structure : le document est publié par Ouvretaferme et n'appartient à
 			// aucune ferme, le pied perd donc sa colonne d'identité légale.
 			$h .= \main\PdfUi::getFooter(
-				note: s("Prix arrêtés au {date}, relevés sans valeur contractuelle. Une cotation n'est publiée qu'à partir de {minimum} producteurs pour la France, {minimumLocal} pour une région ou un département.", [
+				note: s("Prix arrêtés au {date}, relevés sans valeur contractuelle. Une cotation n'est publiée qu'à partir de {minimum} producteurs pour la France, {minimumLocal} pour une région.", [
 					'date' => \util\DateUi::numeric($date),
 					'minimum' => ReferenceLib::MINIMUM,
 					'minimumLocal' => ReferenceLib::MINIMUM_LOCAL,
@@ -119,7 +119,7 @@ class PdfUi {
 	 * Sans les deux encarts du relevé national : le groupe distribue ce document à ses
 	 * fermes, qui savent d'où il vient.
 	 */
-	public function getCommunity(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, Collect $eCollect, \Collection $cQuotationPublished, \Collection $cSectorAll, string $scope, ?string $type, string $date, array $zones, bool $range = FALSE): string {
+	public function getCommunity(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, Collect $eCollect, \Collection $cQuotationPublished, \Collection $cSectorAll, ?string $type, string $date, array $zones, bool $range = FALSE): string {
 
 		$channel = ($type === Reference::PRO) ? 'Pro' : 'Private';
 
@@ -128,7 +128,9 @@ class PdfUi {
 			$h .= \main\PdfUi::getHeader();
 
 			$h .= \main\PdfUi::getStructure($eStructureCommunity, $this->getZonesTitle($eStructureCommunity, $zones), implode(' · ', [
-				encode(self::getScopeName($eStructureCommunity, $eCommunity, $scope, $eCollect)),
+				encode(($eCollect->notEmpty() and $eCollect->isOutside()) ?
+					s("Fermes du réseau et fermes hors réseau") :
+					\structure\StructureUi::getText($eStructureCommunity, 'farmsTitle')),
 				match($type) {
 					NULL => s("tous circuits"),
 					Reference::PRIVATE => s("vente directe, prix TTC"),
@@ -178,22 +180,16 @@ class PdfUi {
 
 			$h .= \main\PdfUi::getFooter(
 				$eStructureCommunity,
-				note: match($scope) {
-					PdfLib::COMMUNITY => $this->isNetworkAlone($eStructureCommunity, $zones) ?
-						s("Prix arrêtés au {date}, relevés sans valeur contractuelle. Un prix n'est publié qu'à partir de {minimum} fermes {of}.", [
-							'date' => \util\DateUi::numeric($date),
-							'minimum' => $minimum,
-							'of' => \structure\StructureUi::getText($eStructureCommunity, 'of'),
-						]) :
-						s("Prix arrêtés au {date}, relevés sans valeur contractuelle. Un prix n'est publié dans une zone qu'à partir de {minimum} fermes.", [
-							'date' => \util\DateUi::numeric($date),
-							'minimum' => $minimum,
-						]),
-					PdfLib::REGION => s("Prix arrêtés au {date}, relevés sans valeur contractuelle. Un prix n'est publié qu'à partir de {minimum} fermes de la région.", [
+				note: $this->isNetworkAlone($eStructureCommunity, $zones) ?
+					s("Prix arrêtés au {date}, relevés sans valeur contractuelle. Un prix n'est publié qu'à partir de {minimum} fermes {of}.", [
 						'date' => \util\DateUi::numeric($date),
-						'minimum' => ReferenceLib::MINIMUM_LOCAL,
-					]),
-				}
+						'minimum' => $minimum,
+						'of' => \structure\StructureUi::getText($eStructureCommunity, 'of'),
+					]) :
+					s("Prix arrêtés au {date}, relevés sans valeur contractuelle. Un prix n'est publié dans une zone qu'à partir de {minimum} fermes.", [
+						'date' => \util\DateUi::numeric($date),
+						'minimum' => $minimum,
+					])
 			);
 
 		$h .= '</div>';
@@ -292,72 +288,25 @@ class PdfUi {
 
 	}
 
-	private static function getScopeName(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, string $scope, Collect $eCollect = new Collect()): string {
-
-		if($eCollect->notEmpty() and $eCollect->isOutside() and $scope === PdfLib::COMMUNITY) {
-			return s("Fermes du réseau et fermes hors réseau");
-		}
-
-		return match($scope) {
-			PdfLib::COMMUNITY => \structure\StructureUi::getText($eStructureCommunity, 'farmsTitle'),
-			PdfLib::REGION => s("{the} et les autres fermes de {region}", [
-				'the' => mb_ucfirst(\structure\StructureUi::getText($eStructureCommunity, 'the')),
-				'region' => QuotationSetting::getRegions()[$eCommunity['quotationRegion']],
-			]),
-		};
-
-	}
-
 	/**
-	 * Le téléchargement du relevé d'un groupe : ses fermes, puis sa région quand il en a choisi
-	 * une, chacune dans les circuits qu'elle publie, et les deux ensemble quand elle publie les deux.
+	 * Le téléchargement du relevé d'une collecte. Une seule entrée mène au PDF, par le panneau où le
+	 * choix des zones et du circuit se fait d'un même geste.
 	 *
-	 * Avec l'adresse d'un tableur, le menu le propose sous les PDF, comme le livre des recettes
-	 * (`journal\CashReceiptsBookUi::getDownload()`) : chaque entrée porte alors l'icône de son
-	 * format, et le bouton celle du téléchargement.
-	 *
-	 * Une collecte se compose dans un panneau : une seule entrée y mène, où le choix des zones et du
-	 * circuit se fait d'un même geste.
+	 * Avec l'adresse d'un tableur, le menu le propose sous le PDF, comme le livre des recettes
+	 * (`journal\CashReceiptsBookUi::getDownload()`) : chaque entrée porte l'icône de son format, et
+	 * le bouton celle du téléchargement.
 	 */
-	public static function getCommunityLink(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, array $circuits, Collect $eCollect = new Collect(), string $spreadsheet = ''): string {
+	public static function getCollectLink(\structure\Structure $eStructureCommunity, array $circuits, Collect $eCollect, string $spreadsheet = ''): string {
 
 		if($circuits === []) {
 			return '';
 		}
 
-		$pdf = ($spreadsheet === '') ? '' : \Asset::icon('file-pdf').' ';
-
 		$h = '<a data-dropdown="bottom-end" class="btn btn-outline-primary dropdown-toggle">'.\Asset::icon(($spreadsheet === '') ? 'file-pdf' : 'download').' '.s("Télécharger").'</a>';
 
 		$h .= '<div class="dropdown-list">';
 
-			if($eCollect->notEmpty()) {
-				$h .= '<a href="/quotation/community:downloadCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="dropdown-item">'.\Asset::icon('file-pdf').' '.s("Relevé en PDF").'</a>';
-				$circuits = [];
-			}
-
-			foreach($circuits as $scope => $types) {
-
-				$url = fn(array $query) => CommunityUi::url($eStructureCommunity).'/export?'.http_build_query(['scope' => $scope] + $query);
-
-				$h .= '<div class="dropdown-title">'.encode(self::getScopeName($eStructureCommunity, $eCommunity, $scope)).'</div>';
-
-				foreach($types as $type) {
-
-					$label = match($type) {
-						Reference::PRIVATE => s("Vente directe").' <span class="opacity-75">'.s("TTC").'</span>',
-						Reference::PRO => s("Vente en magasin").' <span class="opacity-75">'.s("HT").'</span>',
-					};
-
-					$h .= '<a href="'.$url(['type' => $type]).'" data-ajax-download data-waiter class="dropdown-item">'.$pdf.$label.'</a>';
-
-				}
-
-				if(count($types) > 1) {
-					$h .= '<a href="'.$url(['both' => 1]).'" data-ajax-download data-waiter class="dropdown-item">'.$pdf.s("Les deux").'</a>';
-				}
-
-			}
+			$h .= '<a href="/quotation/community:downloadCollect?id='.$eStructureCommunity['id'].'&collect='.$eCollect['id'].'" class="dropdown-item">'.\Asset::icon('file-pdf').' '.s("Relevé en PDF").'</a>';
 
 			if($spreadsheet !== '') {
 				$h .= '<div class="dropdown-divider"></div>';
@@ -389,7 +338,6 @@ class PdfUi {
 			'data-ajax-class' => 'QuotationCollectDownload',
 		]);
 
-			$dialogOpen .= $form->hidden('scope', PdfLib::COMMUNITY);
 			$dialogOpen .= $form->hidden('collect', $eCollect);
 
 		$limit = [
@@ -475,7 +423,7 @@ class PdfUi {
 			$preview .= '</div>';
 
 			$preview .= '<div class="util-preview util-preview-erased quotation-collect-preview-error hide">';
-				$preview .= '<div class="util-empty">'.s("L'aperçu n'a pas pu se charger.").'</div>';
+				$preview .= '<div class="util-empty">'.s("Le chargement de l'aperçu a échoué.").'</div>';
 			$preview .= '</div>';
 
 		$preview .= '</div>';
@@ -532,7 +480,7 @@ class PdfUi {
 				$h .= '<p>'.s("Les prix sont consultables par tous les producteurs qui contribuent au relevé :").'</p>';
 
 				$h .= '<ul class="quotation-page-promotion-features">';
-					$h .= '<li>'.s("Prix par région et par département").'</li>';
+					$h .= '<li>'.s("Prix par région").'</li>';
 					$h .= '<li>'.s("Prix en vente directe et aux magasins").'</li>';
 				$h .= '</ul>';
 
@@ -542,11 +490,11 @@ class PdfUi {
 
 				$h .= '<div class="quotation-page-promotion-title">'.s("Les relevés de prix sont publiés par {siteName}").'</div>';
 
-				$h .= '<p>'.s("Ouvretaferme, c'est toute votre ferme sur un seul logiciel, conçu pour les circuits courts :").'</p>';
+				$h .= '<p>'.s("Ouvretaferme est un logiciel pour les producteurs en circuits courts :").'</p>';
 
 				$h .= '<ul class="quotation-page-promotion-features">';
 					$h .= '<li>'.s("Ventes, devis, bons de livraison et facturation").'</li>';
-					$h .= '<li>'.s("Facturation électronique gratuite et illimitée").'</li>';
+					$h .= '<li>'.s("Facturation électronique").'</li>';
 					$h .= '<li>'.s("Boutiques en ligne et caisse enregistreuse").'</li>';
 					$h .= '<li>'.s("Comptabilité avec bilan et compte de résultat").'</li>';
 					$h .= '<li>'.s("Planification des cultures et suivi du temps de travail").'</li>';

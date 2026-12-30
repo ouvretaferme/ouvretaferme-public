@@ -14,9 +14,11 @@ new AdaptativeView('edition', function($data, AdminTemplate $t) {
 
 	$ui = new \learning\CourseUi();
 
+	// Le contenu s'écrit sur les fonds pâles que le stagiaire verra : l'éditeur ne suit pas l'appareil la nuit
+	$t->template = 'base admin ';
 	$t->title = $data->eCourse['name'];
 
-	$t->header = new \main\AdminUi()->getHeader('learning');
+	$t->header = new \main\AdminUi()->getHeader('learning', \learning\CourseUi::getAdminTabs('courses'));
 
 	echo '<div class="mb-2">'.$ui->getEditionHead($data->eCourse).'</div>';
 
@@ -30,9 +32,9 @@ new AdaptativeView('editionCommunity', function($data, CommunityCommonTemplate $
 
 	$t->tab = 'learning';
 	$t->title = $data->eCourse['name'];
-	$t->mainTitle = $ui->getEditionHead($data->eCourse, origin: $data->origin);
+	$t->mainTitle = $ui->getEditionHead($data->eCourse);
 
-	$edition = $ui->getEditionTabs($data->eCourse, $data->cChapter, $data->cDate, $data->cStaff, $data->tab, $data->withDiffusion, $data->origin);
+	$edition = $ui->getEditionTabs($data->eCourse, $data->cChapter, $data->cDate, $data->cStaff, $data->tab, $data->withDiffusion);
 
 	$t->mainTabs = $edition['items'];
 	$t->mainTabsFold = TRUE;
@@ -48,7 +50,7 @@ new AdaptativeView('bilan', function($data, AdminTemplate $t) {
 
 	$t->title = $data->eCourse['name'];
 
-	$t->header = new \main\AdminUi()->getHeader('learning');
+	$t->header = new \main\AdminUi()->getHeader('learning', \learning\CourseUi::getAdminTabs('courses'));
 
 	echo '<div class="mb-2">'.$ui->getEditionHead($data->eCourse, $uiUsage->getSeason($data->eCourse, $data->usage, $data->indicator)).'</div>';
 
@@ -79,7 +81,7 @@ new AdaptativeView('start', function($data, AdminTemplate $t) {
 
 	$t->title = $data->eCourse->exists() ? $data->eCourse['name'] : s("Nouvelle formation");
 
-	$t->header = new \main\AdminUi()->getHeader('learning');
+	$t->header = new \main\AdminUi()->getHeader('learning', \learning\CourseUi::getAdminTabs('courses'));
 
 	echo new \learning\CourseStartUi()->getStart($data->eCourse, $data->step);
 
@@ -107,39 +109,15 @@ new AdaptativeView('updateDetails', function($data, PanelTemplate $t) {
 
 });
 
-new AdaptativeView('updatePrice', function($data, PanelTemplate $t) {
+new AdaptativeView('updateParameters', function($data, PanelTemplate $t) {
 
-	return new \learning\CourseUi()->updatePrice($data->e, $data->origin);
+	return new \learning\CourseUi()->updateParameters($data->e, $data->origin);
 
 });
 
 new AdaptativeView('updateChecks', function($data, PanelTemplate $t) {
 
 	return new \learning\CourseUi()->updateChecks($data->e);
-
-});
-
-new AdaptativeView('updateQuestions', function($data, PanelTemplate $t) {
-
-	return new \learning\EnrollmentQuestionUi()->updateCourse($data->e);
-
-});
-
-new AdaptativeView('updateSurveyQuestions', function($data, PanelTemplate $t) {
-
-	return new \learning\EnrollmentQuestionUi()->updateCourseSurvey($data->e);
-
-});
-
-new AdaptativeView('updateExternal', function($data, PanelTemplate $t) {
-
-	return new \learning\CourseUi()->updateExternal($data->e);
-
-});
-
-new AdaptativeView('updateCourseOnline', function($data, PanelTemplate $t) {
-
-	return new \learning\CourseUi()->updateCourseOnline($data->e);
 
 });
 

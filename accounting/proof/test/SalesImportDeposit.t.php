@@ -13,6 +13,16 @@ namespace proof;
  */
 class SalesImportDepositTest extends ProofFixtureTest {
 
+	public function setUp(): void {
+
+		parent::setUp();
+
+		// La base de dev porte parfois des justificatifs sur F1 : ils s'écartent dans la transaction de la méthode, qui les
+		// rend.
+		Proof::model()->all()->delete();
+
+	}
+
 	public function testTheSalesImportIsOpen(): void {
 
 		$eStructure = \structure\StructureLib::getById($this->eStructure['id']);
@@ -60,9 +70,7 @@ class SalesImportDepositTest extends ProofFixtureTest {
 
 		$this->connectAuthor();
 
-		if($this->assertDecorPresent(Proof::model()->count() === 0, 'le décor ne porte aucun justificatif') === FALSE) {
-			return;
-		}
+		$this->assertEquals(0, Proof::model()->count(), 'aucun justificatif sur la structure');
 
 		$dataView = $this->openIndex();
 

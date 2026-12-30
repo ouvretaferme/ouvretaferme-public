@@ -60,7 +60,6 @@ class InlineStyleSentinelTest extends \dev\SentinelTest {
 	const DECLARED = [
 		'accounting/bank/ui/Cashflow.u.php' => 3,
 		'accounting/financialYear/ui/Fec.u.php' => 1,
-		'accounting/journal/ui/JournalCode.u.php' => 3,
 		'accounting/proof/ui/Mail.u.php' => 2,
 		'accounting/taxReturn/ui/Pdf.u.php' => 1,
 		'base/mail/ui/Contact.u.php' => 1,
@@ -74,7 +73,6 @@ class InlineStyleSentinelTest extends \dev\SentinelTest {
 		'main/main/ui/MailSoftware.u.php' => 2,
 		'main/main/ui/MailStructure.u.php' => 12,
 		'base/media/ui/LearningQuiz.u.php' => 1,
-		'base/structure/ui/Admin.u.php' => 5,
 		'base/product/ui/Csv.u.php' => 1,
 		'base/product/ui/Product.u.php' => 1,
 		// La couleur d'un groupe de clients, choisie par la structure : aucune classe ne peut la porter
@@ -85,7 +83,6 @@ class InlineStyleSentinelTest extends \dev\SentinelTest {
 		'commercialisation/shop/ui/Customize.u.php' => 2,
 		'commercialisation/shop/ui/Open.u.php' => 3,
 		'commercialisation/shop/ui/Point.u.php' => 2,
-		'internal/communication/ui/WebinaireSubscription.u.php' => 2,
 		'main/admin/ui/Statistic.u.php' => 2,
 		'main/design/ui/Design.u.php' => 26,
 		'main/website/ui/Customize.u.php' => 3,
@@ -122,8 +119,7 @@ class InlineStyleSentinelTest extends \dev\SentinelTest {
 		// Un courriel, dont le client de messagerie ne lit aucune feuille : la couleur ne s'y pose qu'en ligne.
 		'community/forum/ui/Notice.u.php' => 4,
 		// Un courriel, dont le client de messagerie ne lit aucune feuille : la couleur ne s'y pose qu'en ligne.
-		'community/project/ui/Reminder.u.php' => 3,
-		'internal/communication/ui/WebinaireSubscription.u.php' => 1,
+		'community/project/ui/Reminder.u.php' => 4,
 		'main/design/ui/Design.u.php' => 9,
 		// Un courriel, dont le client de messagerie ne lit aucune feuille : la couleur ne s'y pose qu'en ligne.
 		'main/main/ui/MailBlock.u.php' => 28,
@@ -142,18 +138,15 @@ class InlineStyleSentinelTest extends \dev\SentinelTest {
 	const PATTERN_BREAK = '/(?:<br ?\/?>\s*){2,}/';
 
 	const DECLARED_BREAK = [
-		'connector/stripe/ui/CashPartner.u.php' => 2,
 		'accounting/company/ui/AccountingHelp.u.php' => 1,
 		'accounting/company/ui/Company.u.php' => 1,
-		'accounting/financialYear/ui/FinancialYear.u.php' => 10,
-		'accounting/preaccounting/ui/Preaccounting.u.php' => 1,
+		'accounting/financialYear/ui/FinancialYear.u.php' => 9,
 		'base/mail/ui/Contact.u.php' => 1,
 		'base/mail/view/contact.v.php' => 1,
 		'base/structure/ui/Invite.u.php' => 14,
 		// Deux des trois suites sont dans un courriel, que seule une ligne vide écarte, le client de messagerie ne
 		// lisant aucune feuille.
 		'base/user/ui/User.u.php' => 3,
-		'commercialisation/payment/view/public.v.php' => 2,
 		'commercialisation/shop/ui/Basket.u.php' => 3,
 		'connector/sumup/view/public.v.php' => 1,
 		// Un courriel, dont le client de messagerie ne lit aucune feuille : l'écart ne s'y pose qu'en ligne.
@@ -167,23 +160,15 @@ class InlineStyleSentinelTest extends \dev\SentinelTest {
 	const PATTERN_SPACE = '/(?:&nbsp;\s*){2,}/';
 
 	const DECLARED_SPACE = [
-		'accounting/bank/ui/Annotation.u.php' => 1,
 		'accounting/thirdParty/ui/Csv.u.php' => 1,
-		'base/user/view/signUp.v.php' => 1,
-		'commercialisation/amap/ui/Widget.u.php' => 2,
-		'commercialisation/payment/ui/Wallet.u.php' => 1,
-		'commercialisation/selling/ui/Order.u.php' => 2,
-		'commercialisation/shop/ui/Date.u.php' => 3,
-		'main/design/ui/Design.u.php' => 1,
+		// Les deux boutons d'un util-comment-editable : l'écart revient au gap de la colonne du composant, dans component.css
+		'accounting/bank/ui/Annotation.u.php' => 1,
 		// Un courriel, dont le client de messagerie ne lit aucune feuille : l'écart ne s'y pose qu'en ligne.
 		'main/main/ui/MailBlock.u.php' => 1,
-		'production/planning/ui/Tab.u.php' => 2,
-		'crop/plant/ui/Analyze.u.php' => 5,
+		// Le menu du seul téléphone (hide-sm-up) : l'entrée du menu du bureau, plus haut, prend dropdown-item-icon
+		'production/planning/ui/Tab.u.php' => 1,
+		// Le séparateur en ligne d'annotations dans des textes à ellipse (planning) : un conteneur flex replie la ligne et perd les espaces du texte copié
 		'crop/sequence/ui/Flow.u.php' => 2,
-		'crop/sequence/ui/Sequence.u.php' => 1,
-		'crop/series/ui/Comment.u.php' => 1,
-		'crop/series/ui/Task.u.php' => 1,
-		'production/toolbox/ui/Density.u.php' => 2,
 	];
 
 	public function init() {

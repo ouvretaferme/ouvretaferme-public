@@ -60,14 +60,37 @@ class ProductRecordFootTest extends \Test {
 
 		$cSaleTurnover = new \Collection([
 			new Sale(['year' => $current - 2, 'turnover' => 16.0]),
+			new Sale(['year' => $current - 3, 'turnover' => 10.0]),
 		]);
 
 		$h = AnalyzeUi::getRecordFoot($cSaleTurnover, fn(int $year) => '/selling/customer:analyze?id=5&year='.$year, share: FALSE);
 
 		$this->assertTrue(str_contains($h, s("Ventes en {year}", ['year' => $current - 2])), 'sans vente cette année, la dernière année vendue en avant');
-		$this->assertEquals(1, substr_count($h, '<a '), 'une seule barre cliquable');
+		$this->assertEquals(2, substr_count($h, '<a '), 'une barre cliquable par année vendue');
 		$this->assertTrue(str_contains($h, '<span>'.$current.'</span>'), 'la fenêtre finit à l\'année en cours');
 		$this->assertFalse(str_contains($h, 'util-bars-max'), 'l\'année en avant est la meilleure');
+
+	}
+
+	public function testSingleYearHasNoBars(): void {
+
+		$current = \Clock::year();
+		$url = fn(int $year) => '/selling/product:analyze?id=95&year='.$year;
+
+		$h = AnalyzeUi::getRecordFoot(new \Collection([
+			new Item(['year' => $current - 2, 'turnover' => 9.0, 'share' => 0.4]),
+		]), $url, share: TRUE);
+
+		$this->assertTrue(str_contains($h, s("Ventes en {year}", ['year' => $current - 2])), 'l\'année vendue reste dite');
+		$this->assertFalse(str_contains($h, 'util-bars'), 'une seule année vendue ne trace aucune barre');
+		$this->assertEquals(1, substr_count($h, 'href="/selling/product:analyze?id=95&amp;year='.($current - 2).'"'), 'le chiffre d\'affaires mène à l\'analyse de l\'année');
+
+		$h = AnalyzeUi::getRecordFoot(new \Collection([
+			new Item(['year' => $current, 'turnover' => 9.0, 'share' => NULL]),
+			new Item(['year' => $current - 5, 'turnover' => 50.0, 'share' => NULL]),
+		]), $url, share: TRUE);
+
+		$this->assertFalse(str_contains($h, 'util-bars'), 'une année vendue avant les cinq du graphique ne compte pas');
 
 	}
 

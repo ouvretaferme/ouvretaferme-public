@@ -22,21 +22,17 @@ new Page(function($data) {
 		}
 		$data->tab = $tab;
 
-		$from = GET('from');
-
 		if(\financialYear\HasVatLib::prepare($data, $data->eStructure['eFinancialYear'], 'vat')) {
 			throw new ViewAction($data, ':hasVatGate');
 		}
 
-		$data->allPeriods = \vat\VatLib::getAllPeriodForDeclaration($data->eStructure, $data->eStructure['eFinancialYear']);
+		$data->vatParameters = \vat\VatLib::getPeriodForAddress($data->eStructure, $data->eStructure['eFinancialYear'], GET('from'), \vat\DeclarationLib::getById(GET('id')));
 
-		// extractCurrentPeriod() n'a pas de réponse sur une liste vide ; le paramétrage se demande sur
-		// la synthèse, seul écran qui porte la carte
-		if($data->allPeriods === []) {
+		// Aucune période à afficher, ou une adresse qui en demande une qui n'existe pas : en afficher une autre ferait
+		// déposer la mauvaise. Le paramétrage se demande aussi sur la synthèse, seul écran qui porte la carte
+		if($data->vatParameters === NULL) {
 			throw new RedirectAction(\structure\StructureUi::urlOverview($data->eStructure));
 		}
-
-		$data->vatParameters = \vat\VatLib::extractCurrentPeriod($data->allPeriods, $from);
 
 		// L'exercice de rattachement est celui de la période affichée, pas celui sélectionné dans
 		// l'application : la période à déclarer appartient souvent à l'exercice précédent
@@ -71,12 +67,8 @@ new Page(function($data) {
 
 		$search = \vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']);
 
-		// On tente par l'ID
-		$eDeclaration = \vat\DeclarationLib::getById(GET('id'));
-		if($eDeclaration->hasData() === FALSE) {
-			// On tente par les dates
-			$eDeclaration = \vat\DeclarationLib::getByDates($data->vatParameters['from'], $data->vatParameters['to']);
-		}
+		// Toujours celle de la période affichée : ses boutons agissent sur elle
+		$eDeclaration = \vat\DeclarationLib::getByDates($data->vatParameters['from'], $data->vatParameters['to']);
 
 		// Formulaire nommé sur les libellés de l'écran. Une déclaration enregistrée garde le sien :
 		// c'est celui sur lequel elle a été calculée, et celui que l'écran rend (cf. VatUi::getCerfa()).
@@ -86,9 +78,9 @@ new Page(function($data) {
 			? $eDeclaration['cerfa']
 			: \vat\DeclarationLib::getCerfa($data->eFinancialYearCerfa);
 
-		// L'onglet Factures d'achat se lit sur l'exercice de la période affichée : un exercice à l'engagement ne l'a sur
-		// aucune de ses périodes. Il n'est proposé que s'il a quelque chose à montrer, et une adresse qui le vise sans
-		// cela retombe sur l'onglet général
+		// L'onglet Factures d'achat se lit sur l'exercice de la période affichée : un exercice à l'engagement n'y a que le
+		// paiement de plusieurs factures dont l'une est déjà déduite. Il n'est proposé que s'il a quelque chose à montrer,
+		// et une adresse qui le vise sans cela retombe sur l'onglet général
 		$data->purchaseCheck = \vat\DeclarationPurchaseLib::getForCheck($data->eStructure, $data->eFinancialYear, $eDeclaration, $data->vatParameters['from'], $data->vatParameters['to']);
 		$data->cThirdPartySupplier = \vat\DeclarationPurchaseLib::isConcerned($data->eStructure, $data->eFinancialYear, $data->vatParameters['to'])
 			? \thirdParty\ThirdPartyLib::getWithSupplierVatOnPayment()
@@ -146,15 +138,16 @@ new Page(function($data) {
 				$type = mb_substr($tab, mb_strlen('journal') + 1);
 				$search->validateSort(['date']);
 				$data->cOperation = \journal\OperationLib::getAllForVatJournal($type, $search, NULL);
+				\journal\OperationLib::fillVatJournal($data->cOperation);
 				break;
 
 			case 'check':
 				$data->check = \vat\VatLib::getForCheck($data->eStructure, $search);
 				$data->check['rows'] = \vat\VatLib::getCheckRows($data->check);
 
-				// Au livre des recettes, aucune écriture ne porte le crédit ni les acomptes : le crédit est celui
-				// que la déclaration précédente reporte, comme sur le formulaire, et les acomptes se saisissent
-				// sur le formulaire.
+				// Au livre des recettes, aucune écriture ne porte le crédit : c'est celui que la déclaration
+				// précédente reporte, comme sur le formulaire. Les acomptes se saisissent sur le formulaire, l'écriture
+				// d'un acompte versé (44581) n'y est pas reprise.
 				$data->check['isCashReceipts'] = $data->eFinancialYear->isCashReceipts();
 
 				if($data->check['isCashReceipts']) {
@@ -167,7 +160,7 @@ new Page(function($data) {
 				$data->hasIntracomGoodsIncompatibility = \vat\VatLib::hasIntracomGoodsIncompatibility($data->eStructure, $data->eFinancialYear, $data->cerfaType, $search);
 
 				$data->pendingBalances = \vat\PendingLib::getBalances($data->eFinancialYear, $data->vatParameters['to']);
-				$data->cOperationUnlinked = \vat\VatLib::getUnlinkedOperations($search);
+				$data->cOperationUnlinked = \vat\VatLib::getUnlinkedForDeclaration($eDeclaration, $search);
 				// La ligne qui renvoie à l'onglet Factures d'achat
 				$data->purchaseSummary = \vat\DeclarationPurchaseLib::getCheckSummary($data->purchaseCheck);
 				break;
@@ -183,7 +176,9 @@ new Page(function($data) {
 				// même formulaire, sans second critère qui puisse en désigner un autre
 				$data->cerfaClass = \vat\VatLib::resolveCerfaClass($data->eStructure, $data->eFinancialYearCerfa, $search, $eDeclaration);
 				$data->computedFields = \vat\VatLib::getComputedFields($data->eStructure, $data->eFinancialYearCerfa, $search, $eDeclaration);
-				$data->collectedData = \vat\VatLib::getCollectedData($data->eStructure, $data->eFinancialYear, $search, $data->precision, $eDeclaration, $data->eFinancialYearCerfa);
+				// Les valeurs comptables que l'écran écrit sous les cases suivent la règle de la base basculée de la photo,
+				// comme l'avis des écarts (getAccountingChanges())
+				$data->collectedData = \vat\VatLib::getCollectedData($data->eStructure, $data->eFinancialYear, \vat\VatLib::getSearchForPhoto($search, $eDeclaration), $data->precision, $eDeclaration, $data->eFinancialYearCerfa);
 				$data->expertMode = ($eDeclaration->notEmpty() and $eDeclaration['expertMode'] === TRUE);
 				$data->isDeclared = ($eDeclaration->notEmpty() and $eDeclaration['status'] !== \vat\Declaration::DRAFT);
 				$data->accountingChanges = [];
@@ -242,10 +237,10 @@ new Page(function($data) {
 
 				$data->adarBase = \vat\AdarLib::getTaxableBase($eFinancialYearAdar);
 				$data->adarSubsidyAccounts = \vat\AdarLib::getSubsidyAccounts($eFinancialYearAdar);
-				$data->unverifiedSubsidies = \vat\RawLib::getUnverifiedSubsidies($data->cerfaType, \vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']), $data->precision);
+				$data->unverifiedSubsidies = \vat\RawLib::getUnverifiedSubsidies($data->cerfaType, \vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']), $data->eStructure, $data->precision);
 				// Seule la ligne 02 du 3517-AGR compte les primes et aides (RawLib::nonTaxableSubsidies())
 				$data->cOperationSubsidyToReceive = match($data->cerfaType) {
-					\vat\Declaration::CA12A => \vat\RawLib::getSubsidiesToReceive(\vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']), $data->precision),
+					\vat\Declaration::CA12A => \vat\RawLib::getSubsidiesToReceive(\vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']), $data->eStructure, $data->precision),
 					\vat\Declaration::CA12, \vat\Declaration::CA3, NULL => new \Collection(),
 				};
 				// Le 3517-AGR montre ces crédits dans le détail de sa ligne 14 (Ca12a_2025Ui::getDetailFields()) : l'encadré du
@@ -266,9 +261,8 @@ new Page(function($data) {
 				$data->vatParameters['withdrawals'] = \vat\RawLib::getWithdrawalsForCerfa($data->cerfaType, $data->eFinancialYear, \vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']));
 
 				// Sur la période affichée, que la déclaration ouverte par son id a pu déplacer
-				$data->caughtUp = \vat\VatLib::getCaughtUp($data->eStructure, \vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']), $data->cerfaClass);
-				// Une déclaration déposée n'a plus rien à chercher avant de partir, et une case corrigée à la main a pu les compter
-				$data->cOperationUnlinked = $data->isDeclared ? new \Collection() : \vat\VatLib::getUnlinkedOperations(\vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']));
+				$data->caughtUp = \vat\VatLib::getCaughtUp($data->eStructure, \vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']), $data->cerfaClass, $data->rateTax['excess'], $data->rateTax['carried']);
+				$data->cOperationUnlinked = \vat\VatLib::getUnlinkedForDeclaration($eDeclaration, \vat\VatLib::getSearchForPeriod($data->vatParameters['from'], $data->vatParameters['to']));
 				$data->eDeclarationRefundUnanswered = \vat\VatLib::getRefundUnanswered($data->vatParameters['from'], $data->vatParameters['to']);
 				// La TVA restée aux à-nouveaux : même règle que les lignes non comptées, une déclaration déposée n'a plus à la chercher
 				if($data->isDeclared) {
@@ -287,9 +281,15 @@ new Page(function($data) {
 				// La TVA à rendre sur l'autoconsommation se déclare sur l'annuelle : le point de clôture qui
 				// la saisit s'atteint d'ici, avant comme après la clôture
 				$data->selfConsumption = ($data->cerfaType === \vat\Declaration::CA3) ? NULL : \financialYear\ClosingSelfConsumptionLib::getData($data->eStructure, $data->eFinancialYear);
+
+				// Ce que l'écran montre de la comptabilité, renvoyé avec le formulaire : l'enregistrement n'accepte que ce qui a été vu
+				$taken = \vat\DeclarationPurchaseLib::getEntries($data->purchaseCheck['taken']);
+				$data->vatParameters['accountingShown'] = \vat\DeclarationLib::getShown($data->collectedData, $data->accountingChanges, $taken);
+				$data->vatParameters['fieldsTaken'] = \vat\DeclarationPurchaseLib::getFieldsTaken($data->cerfaType, $taken, $eDeclaration);
 				break;
 
 			case 'history':
+				$data->allPeriods = \vat\VatLib::getAllPeriodForDeclaration($data->eStructure, $data->eStructure['eFinancialYear']);
 				$data->cDeclaration = \vat\DeclarationLib::getHistory(array_column($data->allPeriods, 'from'));
 				// L'Historique montre aussi l'exercice précédent, qui a pu être tenu dans un autre régime
 				$data->withAccounted = (
@@ -310,22 +310,17 @@ new Page(function($data) {
 	})
 	/**
 	 * Le détail du montant pré-rempli d'une case, dans un panneau ouvert depuis son code (CerfaUi::getDetailFields()) :
-	 * la ligne 14 du 3517-AGR. La période se résout comme celle de l'onglet du formulaire, et la déclaration ouverte par
-	 * son id fait foi de la sienne.
+	 * la ligne 14 du 3517-AGR. La période et sa déclaration se résolvent comme celles de l'onglet du formulaire.
 	 */
 	->get('/declaration-de-tva/detail', function($data) {
 
-		$data->allPeriods = \vat\VatLib::getAllPeriodForDeclaration($data->eStructure, $data->eStructure['eFinancialYear']);
+		$data->vatParameters = \vat\VatLib::getPeriodForAddress($data->eStructure, $data->eStructure['eFinancialYear'], GET('from'), \vat\DeclarationLib::getById(GET('id')));
 
-		if($data->allPeriods === []) {
+		if($data->vatParameters === NULL) {
 			throw new NotExistsAction();
 		}
 
-		$eDeclaration = \vat\DeclarationLib::getById(GET('id'));
-
-		$data->vatParameters = $eDeclaration->hasData()
-			? \vat\VatLib::getPeriodForDeclaration($data->eStructure, $eDeclaration)
-			: \vat\VatLib::extractCurrentPeriod($data->allPeriods, GET('from'));
+		$eDeclaration = \vat\DeclarationLib::getByDates($data->vatParameters['from'], $data->vatParameters['to']);
 
 		$data->eFinancialYear = $data->vatParameters['financialYear'];
 
@@ -445,12 +440,50 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		\vat\DeclarationLib::saveCerfa($data->eStructure, $data->eFinancialYear, $from, $to, $input, $data->vatParameters['limit'], $expertMode, $eDeclarationExisting, \vat\VatLib::getFinancialYearForCerfa($data->vatParameters));
+		\vat\DeclarationLib::saveCerfa($data->eStructure, $data->eFinancialYear, $from, $to, $input, $data->vatParameters['limit'], $expertMode, $eDeclarationExisting, \vat\VatLib::getFinancialYearForCerfa($data->vatParameters), \vat\DeclarationLib::readShown(POST('accounting_shown', '?string')));
 
 		// saveCerfa() relit sous verrou la garde lue par la page, et nomme son refus
 		$fw->validate();
 
 		throw new ReloadAction('vat', 'Declaration::saved');
+
+	})
+	/**
+	 * La structure garde les montants de sa déclaration alors que ses écritures ont changé. Les montants gardés sont
+	 * ceux de la base. Le POST ne dit que la période et ce que l'écran montrait de la comptabilité, sans quoi une écriture
+	 * passée depuis l'affichage serait acceptée sans être vue.
+	 */
+	->post('/vat/doKeepAmounts', function($data) {
+
+		\structure\Structure::validateConnected('canManageAccounting');
+
+		$from = POST('from');
+		$to = POST('to');
+
+		if(\vat\VatLib::getPeriodForDates($data->eStructure, $data->eStructure['eFinancialYear'], $from, $to) === NULL) {
+			throw new NotExpectedAction('Unknown VAT declaration period');
+		}
+
+		$eDeclaration = \vat\DeclarationLib::getByDates($from, $to);
+
+		if($eDeclaration->hasData() === FALSE) {
+			throw new NotExpectedAction('No saved VAT declaration on this period');
+		}
+
+		$shown = \vat\DeclarationLib::readShown(POST('accounting_shown', '?string'));
+
+		if($shown === NULL) {
+			throw new NotExpectedAction('Missing displayed accounting values');
+		}
+
+		$fw = new FailWatch();
+
+		// keepAmounts() lit sous verrou si la déclaration s'écrit encore, et nomme son refus
+		\vat\DeclarationLib::keepAmounts($data->eStructure, $eDeclaration, $shown);
+
+		$fw->validate();
+
+		throw new ReloadAction('vat', 'Declaration::amountsKept');
 
 	})
 	/**

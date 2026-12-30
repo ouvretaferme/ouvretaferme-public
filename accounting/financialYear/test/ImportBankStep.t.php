@@ -67,6 +67,11 @@ class ImportBankStepTest extends \bank\BankFixtureTest {
 		// Sans CashflowLib : le statut seul suffit à sortir l'opération du compte
 		\bank\Cashflow::model()->whereId($eCashflowAllocated['id'])->update(['status' => \bank\Cashflow::ALLOCATED]);
 
+		$eCashflowWithoutBank = $this->createBankCashflow(\bank\Cashflow::CREDIT, 41.40, 'zzBankStepAi relevé sans compte', '2026-03-12');
+
+		// Sans CashflowLib : seul le compte manque, comme à l'opération d'un relevé dont le compte n'est pas choisi
+		\bank\Cashflow::model()->whereId($eCashflowWithoutBank)->update(['account' => NULL]);
+
 		$this->createBankLine($eFinancialYear, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT, FALSE);
 		$this->createBankLine($eFinancialYear, \journal\JournalSetting::HASH_LETTER_FEC_IMPORT, TRUE);
 		$this->createBankLine($eFinancialYear, \journal\JournalSetting::HASH_LETTER_WRITE, FALSE);
@@ -77,7 +82,7 @@ class ImportBankStepTest extends \bank\BankFixtureTest {
 		]));
 
 		$this->assertEquals([$eFinancialYear['startDate']], array_keys($bank), 'un exercice, celui des deux fichiers');
-		$this->assertEquals(1, $bank[$eFinancialYear['startDate']]['waiting'], 'l\'opération en attente de l\'exercice, ni celle d\'un autre exercice ni celle déjà attribuée');
+		$this->assertEquals(1, $bank[$eFinancialYear['startDate']]['waiting'], 'l\'opération en attente de l\'exercice, ni celle d\'un autre exercice, ni celle déjà attribuée, ni celle dont le relevé attend son compte');
 		$this->assertEquals(6, $bank[$eFinancialYear['startDate']]['lines'], 'les cinq lignes des fichiers et la ligne d\'import FEC en base, ni l\'à-nouveau ni la saisie');
 
 		$this->assertEquals([], ImportLib::getLotBank(new \Collection([$this->lotImport($this->financialYearByYear('2027'), 3)])), 'sans opération en attente, rien à rapprocher');

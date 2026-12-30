@@ -373,10 +373,18 @@ new \structure\MemberPage(function($data) {
 		throw new ViewAction($data);
 
 	}, validate: ['canSelf'])
-	->doUpdateProperties('doUpdateSellingPreparing', ['viewSellingPreparing'], fn($data) => throw new RedirectAction(\structure\StructureUi::urlSellingSalesAll($data->e['structure'])), validate: ['canSelf'])
+	// Quitte la préparation des commandes. Les ventes à préparer ne se reçoivent pas ici : `PreparationLib::start()` les relit en base
+	->write('doUpdateSellingPreparing', function($data, \structure\Member $e) {
+
+		$e['viewSellingPreparing'] = NULL;
+		\structure\MemberLib::update($e, ['viewSellingPreparing']);
+
+		throw new RedirectAction(\structure\StructureUi::urlSellingSalesAll($e['structure']));
+
+	}, validate: ['canSelf'])
 	->quick(['viewAnalyzeComposition'], [
 		'viewAnalyzeComposition' => fn() => throw new ReloadAction()
-	])
+	], validate: ['canSelf'])
 	->doDelete(function($data) {
 
 		$eStructure = \structure\StructureLib::getById($data->e['structure'], ['id', 'type']);

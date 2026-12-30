@@ -15,12 +15,25 @@ new \bank\ReconciliationPage(function($data) {
 		// D'où vient l'utilisateur, et le mois qu'il régularise : ils traversent le panneau en champs
 		// cachés pour que le rapprochement le ramène là où il a cliqué.
 		$data->origin = INPUT('origin', '?string');
-		$data->month = INPUT('month', '?string');
+		$data->month = \preaccounting\ResumeLib::readPendingMonth(INPUT('month', '?string'));
 
 		$data->eCustomer = \bank\ReconciliationLib::getCustomerForStructure(INPUT('customer'));
 		$data->eThirdParty = \thirdParty\ThirdPartyLib::getById(INPUT('thirdParty'));
 		$data->eCashflow = \bank\CashflowLib::getById(INPUT('cashflow'))->validate();
 		\cash\SuggestionLib::attachStripePayout(new \Collection([$data->eCashflow]));
+
+		if($data->eCashflow['reconciliationStatus'] === \bank\Cashflow::TOTAL) {
+
+			if(Route::getRequestMethod() === 'POST') {
+				throw new FailAction('bank\Cashflow::reconciled');
+			}
+
+			// Redirection provisoire, cette adresse rouvre le panneau une fois le rapprochement annulé. Et elle quitte l'historique,
+			// sinon un retour arrière depuis l'opération y revient
+			throw new RedirectAction(\bank\CashflowUi::url($data->eCashflow), 'replace', 'HTTP/1.1 302 Found');
+
+		}
+
 		$data->eCashflow->validate('acceptReconciliateDocument');
 		\proof\CashflowLib::fillCommission(new \Collection([$data->eCashflow]));
 		$data->customerAutoDetected = FALSE;
@@ -147,6 +160,31 @@ new \bank\ReconciliationPage(function($data) {
 
 			$data->e['source'] = POST('source');
 			$_POST['others'] = $documents;
+
+		}
+
+		// À l'envoi, le rapprochement est enregistré avant la fonction de `doCreate` : le doute se juge ici. `canCreate` ne
+		// passe qu'après, et le droit vérifié plus haut est celui de la structure postée : sans le droit sur la structure
+		// connectée, aucune écriture ne se montre
+		if(Route::getRequestMethod() === 'POST' and \structure\Structure::getConnected()->canManageAccounting()) {
+
+			// Ni un achat ni une cagnotte n'est une vente. Le règlement coché ne porte que l'identifiant de sa facture
+			// électronique, qui se relit pour dire si la structure en est l'acheteur
+			$eInvoicing = \invoicing\InvoicingLib::getById($data->e['payment']['invoicing']['id'] ?? POST('invoicing', '?int'), ['direction', 'type']);
+
+			$isSale = (
+				$data->e['source'] !== \bank\Reconciliation::WALLET and
+				new \bank\Reconciliation(['source' => $data->e['source'], 'invoicing' => $eInvoicing])->isPurchase() === FALSE
+			);
+
+			$fw = new FailWatch();
+
+			$data->writingAlerts = \bank\WritingAlertLib::checkReconciliation($data->eStructure, new Collection([$data->eCashflow['id'] => $data->eCashflow]), $isSale, \bank\WritingAlertLib::getChosen($_POST));
+
+			if($data->writingAlerts !== []) {
+				$data->fw = $fw;
+				throw new ViewAction($data, ':doCreateAlert');
+			}
 
 		}
 
@@ -322,6 +360,9 @@ new \bank\ReconciliationPage(function($data) {
 
 		}
 
+		$data->cSaleFolded = \bank\ReconciliationLib::getSalesToFold($data->cElement, $data->eCustomer, $data->eCashflow);
+		$data->isSaleFoldOpen = \bank\ReconciliationLib::hasSaleToShow($data->cSaleFolded, $data->checked, $data->amountMissing);
+
 		if($data->eElementChecked->notEmpty()) {
 
 			// Une ligne que le virement règle au-delà de son reste se rapproche de tout le virement (`ReconciliationLib::acceptOverpaid()`)
@@ -378,10 +419,16 @@ new \bank\ReconciliationPage(function($data) {
 
 		$log($data->e);
 
+		// L'encaissement d'une facture électronique qui attend la connexion à la plateforme se dit à la place du succès
+		[$package, $success] = \invoicing\OutgoingEventLib::isReconciliationWaitingConnection(new \Collection([$data->e])->mergeCollection($data->e['cReconciliationOther'])) ?
+			['invoicing', 'Event::cashedWaiting'] :
+			['bank', 'Reconciliation::created'];
+
 		// Le succès passe par la vraie chaîne de requête, et non par le « & » que le routage pose dans
 		// le chemin : un antislash y serait normalisé en « / » par le navigateur, et le message tomberait.
+		// Le mois prend la place du panneau dans l'historique, qu'un retour arrière redemanderait sinon sur une opération déjà rapprochée
 		if(POST('origin') === 'pending') {
-			throw new RedirectAction(\preaccounting\PreaccountingUi::getPendingUrl($data->eStructure, POST('month'), 'bank\\Reconciliation::created'));
+			throw new RedirectAction(\preaccounting\PreaccountingUi::urlMonth($data->eStructure, \preaccounting\ResumeLib::readPendingMonth(POST('month', '?string')) ?? substr(\Clock::date(), 0, 7), success: $package.'\\'.$success), 'replace');
 		}
 
 		$eCashflow = \bank\CashflowLib::getById($data->e['cashflow']['id']);
@@ -392,7 +439,8 @@ new \bank\ReconciliationPage(function($data) {
 		) {
 
 			$data->urlNext = \structure\StructureUi::urlConnected('/bank/reconciliation:create').'&cashflow='.$eCashflow['id'];
-			$data->success = 'Reconciliation::created';
+			$data->package = $package;
+			$data->success = $success;
 
 			throw new ViewAction($data);
 
@@ -407,16 +455,28 @@ new \bank\ReconciliationPage(function($data) {
 		) {
 
 			$data->urlNext = \structure\StructureUi::urlConnected('/proof/proof:attachCashflow').'&cashflow='.$eCashflow['id'];
+			$data->package = 'bank';
 			$data->success = 'Reconciliation::createdCommission';
 
 			throw new ViewAction($data);
 
 		}
 
-		throw new ReloadAction('bank', 'Reconciliation::created');
+		throw new ReloadAction($package, $success);
 
 	})
-	->doDelete(fn() => throw new ReloadAction('bank', 'Reconciliation::deleted'))
+	->doDelete(function($data) {
+
+		// Ouvert depuis la file « À traiter » d'un cahier de caisse, dont le versement attend ce virement
+		$eRegister = (POST('origin') === 'panel') ? \cash\RegisterLib::getById(POST('register', 'int')) : new \cash\Register();
+
+		if($eRegister->notEmpty()) {
+			throw new RedirectAction(\structure\StructureUi::urlCash($eRegister, $data->eStructure).'&panel=todo&success=bank\\Reconciliation::deleted');
+		}
+
+		throw new ReloadAction('bank', 'Reconciliation::deleted');
+
+	})
 	// Un règlement de vente payé par plusieurs virements : le panneau s'ouvre depuis le règlement, qui
 	// liste les opérations bancaires, et chaque opération cochée reçoit sa part du règlement découpé.
 	->get('createForPayment', function($data) {
@@ -424,14 +484,13 @@ new \bank\ReconciliationPage(function($data) {
 		$data->eStructure->validate('canManageAccounting');
 
 		$data->origin = GET('origin', '?string');
-		$data->month = GET('month', '?string');
+		$data->month = \preaccounting\ResumeLib::readPendingMonth(GET('month', '?string'));
 
 		$data->ePayment = \bank\ReconciliationLib::getPendingPayment(GET('payment', '?int'));
 
-		// Un règlement rapproché entre-temps, par un retour arrière après le geste : l'écran qui l'accueille
-		// est celui des règlements sans trace, d'où il est parti
+		// Un règlement rapproché entre-temps, dans un autre onglet par exemple : la grille de son mois l'accueille
 		if($data->ePayment->empty()) {
-			throw new RedirectAction(\preaccounting\PreaccountingUi::getPendingUrl($data->eStructure, $data->month ?? substr(\Clock::date(), 0, 7)));
+			throw new RedirectAction(\preaccounting\PreaccountingUi::urlMonth($data->eStructure, $data->month ?? substr(\Clock::date(), 0, 7)));
 		}
 
 		$data->ePayment->validate('canWrite');
@@ -457,7 +516,7 @@ new \bank\ReconciliationPage(function($data) {
 
 		// Rapproché entre-temps, par un second onglet ou un autre geste : même accueil que l'ouverture du panneau
 		if($ePayment->empty()) {
-			throw new RedirectAction(\preaccounting\PreaccountingUi::getPendingUrl($data->eStructure, POST('month', '?string') ?? substr(\Clock::date(), 0, 7)));
+			throw new RedirectAction(\preaccounting\PreaccountingUi::urlMonth($data->eStructure, \preaccounting\ResumeLib::readPendingMonth(POST('month', '?string')) ?? substr(\Clock::date(), 0, 7)));
 		}
 
 		$ePayment->validate('canWrite');
@@ -486,6 +545,19 @@ new \bank\ReconciliationPage(function($data) {
 
 		$fw->validate();
 
+		// L'état des opérations avant le doute : une opération traitée entre-temps se refuse, sans case à cocher.
+		// createForPayment() le relit sous verrou
+		\bank\ReconciliationLib::getSplitForPayment($ePayment, $cCashflow, (float)$data->eStructure->conf(\account\Configuration::class)['reconciliationDifferenceAmountMax']);
+
+		$fw->validate();
+
+		$data->writingAlerts = \bank\WritingAlertLib::checkReconciliation($data->eStructure, $cCashflow, TRUE, \bank\WritingAlertLib::getChosen($_POST));
+
+		if($data->writingAlerts !== []) {
+			$data->fw = $fw;
+			throw new ViewAction($data, ':doCreateForPaymentAlert');
+		}
+
 		$cReconciliation = \bank\ReconciliationLib::createForPayment($ePayment, $cCashflow);
 
 		$fw->validate();
@@ -501,8 +573,13 @@ new \bank\ReconciliationPage(function($data) {
 
 		}
 
+		// Le panneau s'est ouvert par-dessus une fenêtre de l'import, qui se relit en réapparaissant
+		if(POST('origin') === 'import') {
+			throw new BackAction('bank', 'Reconciliation::created');
+		}
+
 		if(POST('origin') === 'pending') {
-			throw new RedirectAction(\preaccounting\PreaccountingUi::getPendingUrl($data->eStructure, POST('month'), 'bank\\Reconciliation::created'));
+			throw new RedirectAction(\preaccounting\PreaccountingUi::urlMonth($data->eStructure, \preaccounting\ResumeLib::readPendingMonth(POST('month', '?string')) ?? substr(\Clock::date(), 0, 7), success: 'bank\\Reconciliation::created'), 'replace');
 		}
 
 		throw new ReloadAction('bank', 'Reconciliation::created');
@@ -584,7 +661,9 @@ new \bank\ReconciliationPage(function($data) {
 		// Les suggestions qui proposaient cette facture ailleurs, ou une autre pièce pour cette opération
 		\preaccounting\SuggestionLib::deleteBy($data->e['cashflow'], $data->e['invoicing']);
 
-		throw new ReloadAction('bank', 'Reconciliation::created');
+		throw \invoicing\OutgoingEventLib::isReconciliationWaitingConnection(new \Collection([$data->e])) ?
+			new ReloadAction('invoicing', 'Event::cashedWaiting') :
+			new ReloadAction('bank', 'Reconciliation::created');
 
 	})
 	->post('query', function($data) {

@@ -6,7 +6,8 @@ require_once __DIR__.'/LearningDateFixture.t.php';
 /**
  * Le pointage des présences d'une date (lot L8e-2) : sur quelle date et quelle ligne il se propose,
  * pointer et dépointer, les heures corrigées d'une personne, la durée de la date corrigée après
- * coup, et la liste des inscrits qui n'en montre les colonnes que sur une date passée.
+ * coup, et la liste des inscrits qui n'en montre les colonnes qu'une fois l'appel ouvert. L'heure où il
+ * s'ouvre, « Tous présents » et ce qui efface un pointage sont dans `DateAttend.t.php`.
  *
  * Le décor est celui de `LearningDateFixtureTest`.
  *
@@ -15,7 +16,8 @@ require_once __DIR__.'/LearningDateFixture.t.php';
 class AttendanceTest extends LearningDateFixtureTest {
 
 	/**
-	 * Le pointage se propose sur une date planifiée passée, à une personne confirmée seulement.
+	 * La date finie corrige sa durée et ses heures, et le pointage se propose à une personne confirmée
+	 * seulement.
 	 */
 	public function testAccept(): void {
 
@@ -28,14 +30,14 @@ class AttendanceTest extends LearningDateFixtureTest {
 		$eDate = $this->createDate($eCourse, 2);
 		$eDateEnrollment = $this->enrollConfirmed($eDate, $this->createPerson());
 
-		$this->assertFalse($this->prepareDate($eDate)->acceptAttendance(), 'une date à venir ne se pointe pas');
+		$this->assertFalse($this->prepareDate($eDate)->acceptAttendance(), 'une date à venir n\'est pas finie');
 		$this->assertFalse($this->getLine($eDateEnrollment['id'])->acceptAttend(), 'ni ses personnes');
 
 		$eDate = $this->moveDate($eDate, 0, '09:00:00');
-		$this->assertFalse($this->prepareDate($eDate)->acceptAttendance(), 'une date du jour qui n\'est pas finie ne se pointe pas');
+		$this->assertFalse($this->prepareDate($eDate)->acceptAttendance(), 'une date du jour qui dure encore n\'est pas finie');
 
 		$eDate = $this->moveDate($eDate, -3);
-		$this->assertTrue($this->prepareDate($eDate)->acceptAttendance(), 'une date passée se pointe');
+		$this->assertTrue($this->prepareDate($eDate)->acceptAttendance(), 'une date passée est finie');
 		$this->assertTrue($this->getLine($eDateEnrollment['id'])->acceptAttend(), 'une personne confirmée se pointe');
 		$this->assertFalse($this->prepareDate($eDate)->acceptUpdate(), 'la date passée ne se modifie plus pour autant');
 
@@ -47,14 +49,14 @@ class AttendanceTest extends LearningDateFixtureTest {
 		$eDateEnrollmentCanceled = $this->enrollConfirmed($eDateCanceled, $this->createPerson());
 		DateLib::cancel(DateLib::getById($eDateCanceled['id']));
 		$eDateCanceled = $this->moveDate($eDateCanceled, -3);
-		$this->assertFalse($this->prepareDate($eDateCanceled)->acceptAttendance(), 'une date annulée ne se pointe pas');
+		$this->assertFalse($this->prepareDate($eDateCanceled)->acceptAttendance(), 'une date annulée ne l\'est pas');
 		$this->assertFalse($this->getLine($eDateEnrollmentCanceled['id'])->acceptAttend(), 'ni ses personnes');
 
 	}
 
 	/**
-	 * Pointer écrit qui et quand, dépointer efface les trois colonnes ; les deux routes refusent une
-	 * date à venir et une personne non confirmée, que l'écran ne propose pas mais qu'un POST atteint.
+	 * Pointer écrit qui et quand, dépointer efface les trois colonnes ; les deux routes refusent, par leur
+	 * phrase, une date à venir et une personne non confirmée, qu'une page restée ouverte peut encore envoyer.
 	 */
 	public function testAttend(): void {
 
@@ -70,7 +72,7 @@ class AttendanceTest extends LearningDateFixtureTest {
 
 		$this->actAs($this->eUserAdmin);
 
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollment['id']]), 'refusé sur une date à venir');
+		$this->assertEquals([\FailAction::class, 'DateEnrollment::changed'], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollment['id']]), 'refusé sur une date à venir');
 		$this->assertEquals(NULL, $this->getLine($eDateEnrollment['id'])['attendedAt'], 'rien d\'écrit');
 
 		$eDate = $this->moveDate($eDate, -2);
@@ -84,7 +86,7 @@ class AttendanceTest extends LearningDateFixtureTest {
 		$this->assertEquals($this->eUserAdmin['id'], $eDateEnrollment['attendedBy']['id'], 'qui a pointé');
 
 		$eDate = $this->prepareDate($eDate);
-		DateEnrollmentLib::fillAttendedByDate($eDate);
+		DateEnrollmentLib::fillAttendedByDate(new \Collection([$eDate]));
 		$this->assertEquals(1, $eDate['attended'], 'une présente sur deux');
 
 		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('@module/learning/DateEnrollment/doQuick', ['id' => (string)$eDateEnrollment['id'], 'property' => 'attendedMinutes', 'attendedMinutes' => '2']), 'heures corrigées');
@@ -102,7 +104,7 @@ class AttendanceTest extends LearningDateFixtureTest {
 		$this->moveDate($eDateRequested, -2);
 
 		$this->actAs($this->eUserAdmin);
-		$this->assertEquals([\NotExpectedAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollmentRequested['id']]), 'refusé sur une demande à confirmer');
+		$this->assertEquals([\FailAction::class, 'DateEnrollment::changed'], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollmentRequested['id']]), 'refusé sur une demande à confirmer');
 		$this->assertEquals(NULL, $this->getLine($eDateEnrollmentRequested['id'])['attendedAt'], 'rien d\'écrit sur la demande');
 
 	}
@@ -238,8 +240,7 @@ class AttendanceTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Les colonnes Présence et Heures ne sortent que sur une date passée, pour les seules confirmées ;
-	 * la date passée n'a plus de roue, et le compte des présentes s'affiche dans la fiche.
+	 * La présence et les heures ne se lisent pas sur une date à venir ; la liste d'une date finie n'a plus de roue.
 	 */
 	public function testList(): void {
 
@@ -255,43 +256,18 @@ class AttendanceTest extends LearningDateFixtureTest {
 
 		$this->actAs($this->eUserAdmin);
 
-		$html = $this->renderList($eDate);
-		$this->assertFalse(str_contains($html, 'dateEnrollment:doAttend'), 'pas de colonnes sur une date à venir');
-		$this->assertFalse(str_contains($html, 'learning-date-presence'), 'pas de compte des présentes');
+		$html = $this->renderDate($eDate);
+		$this->assertFalse(str_contains($html, 'dateEnrollment:doAttend'), 'rien à pointer sur une date à venir');
 		$this->assertTrue(str_contains($html, 'dateEnrollment:cancelByCommunity'), 'la roue d\'une date à venir');
 
 		$eDate = $this->moveDate($eDate, -2);
 		DateEnrollmentLib::attend($this->getLine($eDateEnrollment['id']));
 
-		$html = $this->renderList($eDate);
+		$html = $this->renderDate($eDate);
 		$this->assertTrue(str_contains($html, 'data-ajax="/learning/dateEnrollment:doAttend" post-id="'), 'l\'interrupteur d\'une personne à pointer');
 		$this->assertTrue(str_contains($html, 'data-ajax="/learning/dateEnrollment:doUnattend" post-id="'.$eDateEnrollment['id'].'"'), 'celui de la personne pointée la dépointe');
-		$this->assertTrue(str_contains($html, 'id="learning-date-presence"'), 'le compte des présentes, que le pointage redessine');
 		$this->assertFalse(str_contains($html, 'dateEnrollment:cancelByCommunity'), 'plus de roue sur une date passée');
 		$this->assertTrue(str_contains($html, 'id="learning-date-enrollment-'.$eDateEnrollment['id'].'"'), 'la ligne se cible');
-
-	}
-
-	private function renderList(Date $eDate): string {
-
-		$eDate = $this->prepareDate($eDate);
-		DateEnrollmentLib::fillAttendedByDate($eDate);
-
-		$cDateSheet = DateSheetLib::getByDate($eDate);
-		$eDate['sheets'] = $cDateSheet->count();
-
-		$cDateEnrollment = DateEnrollmentLib::getByDate($eDate);
-		DateEnrollmentLib::fillLosesLessons($eDate['course'], $cDateEnrollment);
-		DateEnrollmentLib::fillAttestationRecipients($eDate, $cDateEnrollment);
-		CommunityLib::fillRefunded($cDateEnrollment);
-		CommunityLib::fillPaidSale($cDateEnrollment);
-
-		DateCertificateLib::fillMailed($eDate, $cDateEnrollment);
-		DateEnrollmentLib::fillPersonalColumns($eDate, $cDateEnrollment);
-
-		$ui = new DateEnrollmentUi();
-
-		return $ui->getListRecord($eDate, DateLib::getByCourse($eDate['course']), $cDateEnrollment).$ui->getList($eDate, $cDateEnrollment, $cDateSheet, '');
 
 	}
 

@@ -87,6 +87,12 @@ abstract class LearningNetworkFixtureTest extends LearningFixtureTest {
 	 */
 	protected function seed(string $type = Course::ONLINE, string $catalog = Course::PRIVATE): Course {
 
+		// Deux passes jouées en même temps rattachent la même ferme au même réseau : sans cette file d'attente,
+		// elles s'interbloquent sur le rattachement. La ligne reste tenue jusqu'à la fin du test
+		\structure\Structure::model()->beginTransaction();
+		\structure\Structure::model()->lockForUpdate($this->eStructureNetwork);
+		\structure\Structure::model()->commit();
+
 		$this->actAs($this->eUserAdmin);
 
 		$this->join($this->eUserReader, $this->eStructureFarm);
@@ -245,6 +251,54 @@ abstract class LearningNetworkFixtureTest extends LearningFixtureTest {
 
 		return $eAffiliation['structureProducer'];
 
+	}
+
+	/**
+	 * Joue deux écritures concurrentes, chacune dans son processus : A écrit et garde sa transaction ouverte, B écrit
+	 * à son tour, puis A valide. Rend le temps que B a passé dans son écriture.
+	 *
+	 * Chaque processus dit par une ligne où il en est, et A ne valide que sur ordre : une durée fixe laisserait B
+	 * partir avant l'écriture de A, ou après son COMMIT, dès que le poste est chargé.
+	 */
+	protected function playRace(string $prepareA, string $writeA, string $prepareB, string $writeB): float {
+
+		$programA = $this->startRace($prepareA
+			.'\\learning\\DateEnrollment::model()->beginTransaction();'
+			.$writeA
+			.'fwrite(STDOUT, "READY\n");'
+			.'fgets(STDIN);'
+			.'\\learning\\DateEnrollment::model()->commit();');
+
+		$this->assertEquals('READY', $programA->readLine(), 'le premier processus a écrit');
+
+		$programB = $this->startRace($prepareB
+			.'fwrite(STDOUT, "READY\n");'
+			.'$t = microtime(TRUE);'
+			.$writeB
+			.'fwrite(STDOUT, "WAIT:".(microtime(TRUE) - $t)."\n");');
+
+		$this->assertEquals('READY', $programB->readLine(), 'le second processus va écrire');
+
+		sleep(2);
+
+		// Fermer l'entrée du premier processus est l'ordre de valider
+		$programA->finish();
+
+		$result = $programB->finish();
+		$output = $result['output'].$result['errors'];
+
+		$this->assertTrue(preg_match('/WAIT:([0-9.]+)/', $output, $match) === 1, 'le second processus a rendu son attente : '.$output);
+
+		return (float)($match[1] ?? 0);
+
+	}
+
+	/**
+	 * Le processus n'envoie aucun e-mail : ce qu'il valide est hors de la transaction du test, et la dev laisse partir ceux
+	 * des adresses de `MailSetting::$devSendOnly`.
+	 */
+	private function startRace(string $code): \TestProgram {
+		return $this->startLime('\\mail\\MailSetting::$devSendOnly = [];'.$code);
 	}
 
 }

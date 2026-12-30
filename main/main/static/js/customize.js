@@ -6,8 +6,8 @@ class Customize {
 		const option = select.selectedOptions[0];
 		const value = select.value;
 
-		if(option && option.dataset.family) {
-			this.loadFont(option.dataset.family);
+		if(option && option.dataset.style) {
+			this.loadFont(option.dataset.style);
 		}
 
 		if(value === '') {
@@ -121,9 +121,7 @@ class Customize {
 
 	}
 
-	static loadFont(family) {
-
-		const href = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(family).replace(/%3A/g, ':').replace(/%40/g, '@').replace(/%3B/g, ';') + '&display=swap';
+	static loadFont(href) {
 
 		if(document.head.querySelector('link[href="' + href + '"]') !== null) {
 			return;

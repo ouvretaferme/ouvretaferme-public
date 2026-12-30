@@ -48,12 +48,6 @@ class ChipsSentinelTest extends ComponentHandWrittenSentinelTest {
 	const MESSAGE = 'rangée ou jeton écrits à la main : passer par \\main\\DesignUi::getChips() ou getChip(), ou déclarer dans HAND_WRITTEN, avec sa raison, une forme qu\'elles ne rendent pas';
 
 	const HAND_WRITTEN = [
-		// Des rangées de badges ou de boutons, sans un jeton : les secteurs de production d'un profil, ce qu'une structure
-		// partage avec un groupe, et les deux rangées de boutons de la recherche de producteurs. getChips() ne porte que
-		// des jetons, et une rangée de badges attend son propre composant
-		'base/structure/ui/Profile.u.php' => 2,
-		'base/structure/ui/StructureCommunity.u.php' => 1,
-		'commercialisation/local/ui/Search.u.php' => 2,
 		// Les classes citées comme valeurs par la fiche chips et par les renvois « pas pour » des fiches segments, filters
 		// et gesturesBar, et le select de FormUi qui prend la forme d'un jeton dans la démonstration de la fiche chips
 		'main/design/ui/Design.u.php' => 5,

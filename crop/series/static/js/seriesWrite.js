@@ -841,16 +841,9 @@ class SeriesWrite {
 
 		// Le refus d'une implantation sans semaine (écoute submit) tombe avec la semaine posée, quel que soit le geste qui
 		// la pose : le champ semaine ne lance pas l'événement input qu'écoute form.js. Les deux tuiles d'implantation sont
-		// visées, le refus restant sur l'ancienne quand l'implantation change entre l'envoi et la semaine. Le liseré du
-		// bouton d'envoi tombe avec le dernier champ en faute, comme dans form.js
+		// visées, le refus restant sur l'ancienne quand l'implantation change entre l'envoi et la semaine
 		if(dates.start !== null) {
-			frise.qsa(':is([data-series-write-tile="semis-direct"], [data-series-write-tile="plantation"]).form-error-wrapper', tile => {
-				const form = tile.firstParent('form');
-				Lime.Alert.hideErrors(tile);
-				if(form.qs('.form-error-wrapper') === null) {
-					form.classList.remove('form-error');
-				}
-			});
+			frise.qsa(':is([data-series-write-tile="semis-direct"], [data-series-write-tile="plantation"]).form-error-wrapper', tile => Lime.Alert.hideErrors(tile));
 		}
 
 		// La liste montrée, à laquelle un clic dans le calendrier de la tuile se compare (onHarvestClick())
@@ -1005,7 +998,8 @@ class SeriesWrite {
 				ranks.set(tile, index ?? (step === 'plantation' ? dates.seedling : null) ?? -Infinity);
 
 				value = index === null ? null : this.weekText(texts, 'week', {week: this.weekOf(frise, index), year: this.yearTile(frise, this.yearOf(frise, index))});
-				date = index === null ? '' : texts.from.replace('{date}', this.label(frise, this.monday(frise, index)));
+				// Une semaine d'itinéraire tombe dans une saison de référence, qui n'a pas de date
+				date = (index === null || this.isItinerary(frise)) ? '' : this.label(frise, this.monday(frise, index));
 
 			}
 

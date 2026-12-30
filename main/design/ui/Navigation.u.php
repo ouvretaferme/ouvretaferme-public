@@ -50,6 +50,31 @@ class NavigationUi {
 	}
 
 	/**
+	 * La bascule entre l'Aperçu et la Description de la page des composants, en tête de son sommaire. Chaque option
+	 * porte l'adresse de sa vue, que design.js charge sur la section qu'on lit.
+	 */
+	public static function getViewSwitch(string $view, string $page, string $section = ''): string {
+
+		// Une section seule reste seule dans l'autre vue
+		if($section !== '') {
+			$urls = [
+				DesignUi::PREVIEW => self::urlSection($section),
+				DesignUi::DESCRIPTION => self::urlSection($section).'&vue='.DesignUi::DESCRIPTION
+			];
+		} else {
+			$urls = [
+				DesignUi::PREVIEW => self::urlPage($page),
+				DesignUi::DESCRIPTION => self::urlPage($page, view: DesignUi::DESCRIPTION)
+			];
+		}
+
+		return new \util\FormUi()->segments('design-view', [DesignUi::PREVIEW => s("Aperçu"), DesignUi::DESCRIPTION => s("Description")], $view, [
+			'callbackRadioAttributes' => fn(string $label, string $value) => ['data-url' => $urls[$value]]
+		]);
+
+	}
+
+	/**
 	 * Construire sert les pages de composants à la communauté sous sa propre adresse : les liens de leur contenu y
 	 * restent, /design étant réservé à l'équipe. La base vaut pour la requête entière, qui ne rend qu'une page.
 	 */
@@ -83,11 +108,28 @@ class NavigationUi {
 	}
 
 	/**
-	 * Une section dans la page entière où elle vit, la vue gardée : un renvoi vers une section d'une autre page
-	 * charge cette page et s'arrête sur l'ancre.
+	 * L'adresse des sections d'une famille, dont la clé vient en dernier, comme pour une section.
 	 */
-	public static function urlPage(string $page, bool $forAgents = FALSE, string $section = ''): string {
-		return self::url($page.($forAgents ? '?agents' : '')).($section === '' ? '' : '#design-'.$section);
+	public static function urlFamily(string $view): string {
+		return self::url('/famille?vue='.$view.'&cle=');
+	}
+
+	/**
+	 * Une section dans la page entière où elle vit, la vue gardée : un renvoi vers une section d'une autre page
+	 * charge cette page et s'arrête sur l'ancre. L'Aperçu, vue par défaut, ne s'écrit pas dans l'adresse.
+	 */
+	public static function urlPage(string $page, bool $forAgents = FALSE, string $section = '', ?string $view = NULL): string {
+
+		if($forAgents) {
+			$query = '?agents';
+		} else if($view === DesignUi::DESCRIPTION) {
+			$query = '?vue='.$view;
+		} else {
+			$query = '';
+		}
+
+		return self::url($page.$query).($section === '' ? '' : '#design-'.$section);
+
 	}
 
 	/**

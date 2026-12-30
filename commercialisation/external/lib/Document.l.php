@@ -173,13 +173,24 @@ class DocumentLib extends DocumentCrud {
 
 		$e['status'] = Document::READING;
 
-		parent::create($e);
+		try {
 
-		FileLib::createCollection($e, $cFile);
+			parent::create($e);
 
-		\queue\QueueLib::push(\structure\Structure::getConnected()['id'], ReadLib::TREAT, $e['id']);
+			FileLib::createCollection($e, $cFile);
 
-		Document::model()->commit();
+			\queue\QueueLib::push(\structure\Structure::getConnected()['id'], ReadLib::TREAT, $e['id']);
+
+			Document::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			Document::model()->rollBack();
+			FileLib::deleteUnsaved($cFile);
+
+			throw $exception;
+
+		}
 
 		// Après la transaction la plus haute : `createFromProof()` appelle `create()` sous le verrou de son justificatif,
 		// et un registre écrit dedans y prendrait ses verrous, son interblocage annulant le document qu'il ne doit pas
@@ -519,7 +530,7 @@ class DocumentLib extends DocumentCrud {
 	}
 
 	/**
-	 * Pré-remplit « Ajouter un client » (v6, R-47) de ce que la facture imprime de son client : un
+	 * Pré-remplit « Nouveau client » (v6, R-47) de ce que la facture imprime de son client : un
 	 * client professionnel, son nom, son adresse de facturation, son numéro de TVA et son e-mail. Le
 	 * SIRET ne se pré-remplit que sur quatorze chiffres (`ReadLib::getParty()`) ; quand la facture
 	 * n'imprime que le SIREN, `sirenPrinted` le porte, pour que le formulaire dise pourquoi le champ
@@ -937,52 +948,10 @@ class DocumentLib extends DocumentCrud {
 			->whereSale('!=', NULL)
 			->whereId('!=', $e['id']);
 
-		$probable = FALSE;
+		$probable = self::applyCopy($mDocument, $e);
 
-		if($e['type'] === Document::BALANCE and $e['report'] !== NULL) {
-
-			$mDocument
-				->whereType(Document::BALANCE)
-				->whereScale($e['scale'])
-				->whereReport($e['report']);
-
-		} else if($e['type'] === Document::INVOICE and $e['number'] !== NULL) {
-
-			$mDocument
-				->whereType(Document::INVOICE)
-				->whereNumber($e['number']);
-
-		} else if($e['type'] === Document::RECEIPT and $e['number'] !== NULL and $e['documentDate'] !== NULL) {
-
-			$mDocument
-				->whereType(Document::RECEIPT)
-				->whereNumber($e['number'])
-				->whereDocumentDate($e['documentDate']);
-
-		} else if($e->isOrder()) {
-
-			if($e['customer']->empty() or $e['date'] === NULL) {
-				return new Document();
-			}
-
-			$mDocument
-				->whereType($e['type'])
-				->whereCustomer($e['customer'])
-				->whereDate($e['date']);
-
-		} else {
-
-			if($e['customer']->empty() or $e['date'] === NULL or $e['amountIncludingVat'] === NULL) {
-				return new Document();
-			}
-
-			$mDocument
-				->whereCustomer($e['customer'])
-				->whereDate($e['date'])
-				->whereAmountIncludingVat($e['amountIncludingVat']);
-
-			$probable = TRUE;
-
+		if($probable === NULL) {
+			return new Document();
 		}
 
 		$cDocument = $mDocument->getCollection(index: 'id');
@@ -999,6 +968,70 @@ class DocumentLib extends DocumentCrud {
 		}
 
 		return $eDocument;
+
+	}
+
+	/**
+	 * Pose sur `$mDocument` ce qui reconnaît une copie de `$e` (`getDuplicate()`), quel que soit son statut : l'import
+	 * verrouille aussi par elle les copies encore en attente (`ImportLib::lock()`). Rend `TRUE` quand la copie n'est
+	 * que probable, `FALSE` quand elle est sûre, et `NULL` sans rien poser quand le document ne dit pas encore de quoi
+	 * il serait la copie.
+	 */
+	public static function applyCopy(DocumentModel $mDocument, Document $e): ?bool {
+
+		if($e['type'] === Document::BALANCE and $e['report'] !== NULL) {
+
+			$mDocument
+				->whereType(Document::BALANCE)
+				->whereScale($e['scale'])
+				->whereReport($e['report']);
+
+			return FALSE;
+
+		} else if($e['type'] === Document::INVOICE and $e['number'] !== NULL) {
+
+			$mDocument
+				->whereType(Document::INVOICE)
+				->whereNumber($e['number']);
+
+			return FALSE;
+
+		} else if($e['type'] === Document::RECEIPT and $e['number'] !== NULL and $e['documentDate'] !== NULL) {
+
+			$mDocument
+				->whereType(Document::RECEIPT)
+				->whereNumber($e['number'])
+				->whereDocumentDate($e['documentDate']);
+
+			return FALSE;
+
+		} else if($e->isOrder()) {
+
+			if($e['customer']->empty() or $e['date'] === NULL) {
+				return NULL;
+			}
+
+			$mDocument
+				->whereType($e['type'])
+				->whereCustomer($e['customer'])
+				->whereDate($e['date']);
+
+			return FALSE;
+
+		} else {
+
+			if($e['customer']->empty() or $e['date'] === NULL or $e['amountIncludingVat'] === NULL) {
+				return NULL;
+			}
+
+			$mDocument
+				->whereCustomer($e['customer'])
+				->whereDate($e['date'])
+				->whereAmountIncludingVat($e['amountIncludingVat']);
+
+			return TRUE;
+
+		}
 
 	}
 
@@ -1358,7 +1391,11 @@ class DocumentLib extends DocumentCrud {
 	 * - `remainder`, `amountRead` : le montant des « Divers » qui complètent les articles lus jusqu'au
 	 *   total (`getRemainder()`), et celui des articles lus, NULL sans « Divers » ;
 	 * - `vat`, `vatGap` : de même pour la TVA imprimée, qui contrôle la lecture et ne fait pas la TVA de
-	 *   la vente (R-23) ;
+	 *   la vente (R-23). La TVA des articles hors de la base imprimée, `vatOutOfBase`, n'entre pas dans `vatGap` :
+	 *   le document ne la compte pas dans la sienne ;
+	 * - `outOfBase` : les articles que le document laisse hors de la base qu'il imprime
+	 *   (`ReadLib::getOutOfBase()`), NULL quand elle les comprend tous ou sans TVA à reprendre. Des articles désignés
+	 *   pour plus que ce montant bloquent l'import ;
 	 * - `vatMissing` : les positions des lignes dont la TVA n'est pas encore connue, ni imprimée ni
 	 *   calculée au taux d'un produit (`getLinesVatProduct()`). `vat` les compte pour zéro, et `vatGap`
 	 *   ne dit donc l'écart de la lecture qu'une fois la liste vide. Les lignes de `positionsDeducted`
@@ -1424,7 +1461,11 @@ class DocumentLib extends DocumentCrud {
 		$vat = round($cLine->sum('vatAmount'), 2);
 
 		$amountGap = ($e['amountIncludingVat'] === NULL) ? NULL : round($e['amountIncludingVat'] - $amount, 2);
-		$vatGap = ($e['vat'] === NULL) ? NULL : round($e['vat'] - $vat, 2);
+
+		$outOfBase = $hasVat ? ReadLib::getOutOfBaseByDocument($e, $cLine) : NULL;
+		$vatOutOfBase = round($cLine->find(fn(Line $eLine) => in_array($eLine['position'], $outOfBase['keys'] ?? [], TRUE))->sum('vatAmount'), 2);
+
+		$vatGap = ($e['vat'] === NULL) ? NULL : round($e['vat'] - $vat + $vatOutOfBase, 2);
 
 		$unread = (
 			$e['amountIncludingVat'] === NULL or
@@ -1491,6 +1532,7 @@ class DocumentLib extends DocumentCrud {
 			$open === [] and (
 				$hasVat === FALSE or (
 					($vatGap === 0.0 or $withoutVat) and
+					($outOfBase['exceeded'] ?? FALSE) === FALSE and
 					in_array(NULL, $ratesSale, TRUE) === FALSE
 				)
 			)
@@ -1504,6 +1546,8 @@ class DocumentLib extends DocumentCrud {
 			'amountRead' => ($remainder === NULL) ? NULL : round($amount - $remainder, 2),
 			'vat' => $vat,
 			'vatGap' => $vatGap,
+			'outOfBase' => $outOfBase,
+			'vatOutOfBase' => $vatOutOfBase,
 			'vatMissing' => $vatMissing,
 			'rates' => $rates,
 			'suggestions' => $suggestions,
@@ -1596,6 +1640,8 @@ class DocumentLib extends DocumentCrud {
 			'amountRead' => NULL,
 			'vat' => NULL,
 			'vatGap' => NULL,
+			'outOfBase' => NULL,
+			'vatOutOfBase' => 0.0,
 			'vatMissing' => [],
 			'rates' => $rates,
 			'suggestions' => $suggestions,
@@ -2070,9 +2116,9 @@ class DocumentLib extends DocumentCrud {
 				continue;
 			}
 
-			\structure\StructureLib::connectDatabase($eStructure);
-
-			$documentsCleaned += self::cleanStructure($eStructure);
+			\structure\StructureLib::runInPass($eStructure, 'DocumentLib::clean', function(\structure\Structure $eStructure) use(&$documentsCleaned) {
+				$documentsCleaned += self::cleanStructure($eStructure);
+			});
 
 		}
 

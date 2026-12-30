@@ -14,9 +14,8 @@ namespace selling;
  * désormais son panier, son produit et ses compositions sur le décor du catalogue
  * (`\catalog\CatalogFixtureTest`), dans la transaction de la méthode.
  *
- * Ce qu'il continue de lire sans le poser tient au contrat de l'API et non à une ligne précise : les
- * listes comparent leur réponse au total réel de la structure, ce qui est justement ce qu'elles
- * doivent vérifier. Le total ne peut pas être vide, puisque le cas a posé la sienne avant de compter.
+ * Les listes se demandent par `ids`, sur les ventes que le cas a posées : ce qu'elles rendent et ce
+ * qu'elles écartent se lit sans dépendre des compositions que la structure porte déjà.
  *
  * Lancement : dev/test package=selling file=CompositionApi
  */
@@ -33,8 +32,12 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 	 * denrée, c'est le contenant que les compositions remplissent.
 	 */
 	protected function getProductComposition(): \product\Product {
+		return $this->once('productComposition', fn() => $this->createProductComposition('Panier du décor'));
+	}
 
-		return $this->once('productComposition', fn() => $this->createProduct('Panier du décor', [
+	private function createProductComposition(string $name, array $properties = []): \product\Product {
+
+		return $this->createProduct($name, $properties + [
 			'profile' => \product\Product::COMPOSITION,
 			'plant' => NULL,
 			'unit' => NULL,
@@ -42,7 +45,7 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 			'privatePrice' => 12.0,
 			'pro' => FALSE,
 			'proPrice' => NULL,
-		]));
+		]);
 
 	}
 
@@ -58,7 +61,7 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 			->sort(['deliveredAt' => SORT_DESC])
 			->get();
 
-		$last = $eSale->empty() ? date('Y-m-d') : max($eSale['deliveredAt'], date('Y-m-d'));
+		$last = $eSale->empty() ? \Clock::date() : max($eSale['deliveredAt'], \Clock::date());
 
 		return date('Y-m-d', strtotime($last.' + '.(7 + $offset).' days'));
 
@@ -122,50 +125,45 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	public function testList(): void {
+	/**
+	 * Une composition de la seconde structure du décor.
+	 *
+	 * Sans l'API : elle n'écrit que dans la structure de sa clé. Une composition construite à la main suffit, le cas
+	 * éprouvant qu'on ne l'atteint pas, jamais ce qu'elle contient.
+	 */
+	private function createCompositionForeign(): Sale {
 
-		$this->getComposition();
+		$eStructure = \structure\StructureLib::getById(\structure\FixtureLib::F2);
 
-		// Le total réel de la structure est ce que la liste doit rendre ; il ne peut pas être vide,
-		// puisque le cas vient d'y poser la sienne.
-		$expected = Sale::model()
-			->whereStructure($this->eStructure)
-			->whereProfile(Sale::COMPOSITION)
-			->count();
-
-		$this->assertTrue($expected > 0, 'la composition posée compte dans le total de la structure');
-
-		$response = $this->callApi('GET', 'compositionList', get: ['limit' => 100]);
-
-		$this->assertEquals(200, $response['status']);
-		$this->assertEquals($expected, $response['body']['count']);
+		return $this->createMarket([
+			'structure' => $eStructure,
+			'profile' => Sale::COMPOSITION,
+			'compositionOf' => $this->createProductComposition('Panier étranger', ['structure' => $eStructure]),
+		]);
 
 	}
 
-	/** Une vente n'est pas une composition : la ressource ne rend que le profil qu'elle nomme. */
-	public function testListExcludesOtherProfiles(): void {
+	/** `compositionList` rend ces compositions, dans l'ordre de leur identifiant, et leur nombre. */
+	private function assertList(array $expected, array $get, string $message): void {
 
-		$this->getComposition();
+		$response = $this->callApi('GET', 'compositionList', get: $get);
 
-		$response = $this->callApi('GET', 'compositionList', get: ['limit' => 100]);
+		$this->assertEquals([200, count($expected), $expected], [$response['status'], $response['body']['count'] ?? NULL, array_column($response['body']['list'] ?? [], 'id')], $message);
 
-		$ids = array_column($response['body']['list'], 'id');
+	}
 
-		$this->assertTrue(count($ids) > 0);
+	/** Une vente n'est pas une composition, et celles d'une autre structure ne se listent pas. */
+	public function testList(): void {
 
-		$nOther = Sale::model()
-			->whereId('IN', $ids)
-			->whereProfile('!=', Sale::COMPOSITION)
-			->count();
+		$eComposition = $this->getComposition();
+		$eCompositionForeign = $this->createCompositionForeign();
 
-		$this->assertEquals(0, $nOther);
+		$this->assertEquals([\structure\FixtureLib::F2, Sale::COMPOSITION], [$eCompositionForeign['structure']['id'], $eCompositionForeign['profile']], 'la composition étrangère est bien une composition');
 
-		// Le contrôle sait trouver : les deux profils que la liste doit écarter sont posés par le cas.
-		$this->assertTrue(
-			Sale::model()
-				->whereId('IN', [$this->createSale()['id'], $this->createMarket()['id']])
-				->whereProfile('IN', [Sale::SALE, Sale::MARKET])
-				->count() === 2
+		$this->assertList(
+			[$eComposition['id']],
+			['ids' => [$eComposition['id'], $this->createSale()['id'], $this->createMarket()['id'], $eCompositionForeign['id']]],
+			'la composition de la structure, sans la vente, le marché ni la composition étrangère'
 		);
 
 	}
@@ -173,45 +171,44 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 	/** Les compositions se lisent panier par panier : c'est l'usage, la structure en suit plusieurs. */
 	public function testListByProduct(): void {
 
-		$this->getComposition();
+		$eComposition = $this->getComposition();
 
-		$eProduct = $this->getProductComposition();
+		$eProductOther = $this->createProductComposition('Second panier du décor');
+		$createOther = $this->createComposition(['product' => $eProductOther['id']]);
 
-		$expected = Sale::model()
-			->whereStructure($this->eStructure)
-			->whereProfile(Sale::COMPOSITION)
-			->whereCompositionOf($eProduct)
-			->count();
+		$this->assertEquals(201, $createOther['status'], 'le second panier a sa composition');
 
-		$this->assertTrue($expected > 0, 'le panier du cas porte la composition qu\'il a posée');
+		$ids = [$eComposition['id'], $createOther['body']['id']];
 
-		$response = $this->callApi('GET', 'compositionList', get: ['product' => $eProduct['id'], 'limit' => 100]);
+		$this->assertList($ids, ['ids' => $ids], 'sans filtre, les compositions des deux paniers');
+		$this->assertList([$eComposition['id']], ['ids' => $ids, 'product' => $this->getProductComposition()['id']], 'celle du panier demandé');
+		$this->assertList([$createOther['body']['id']], ['ids' => $ids, 'product' => $eProductOther['id']], 'celle de l\'autre panier');
 
-		$this->assertEquals(200, $response['status']);
-		$this->assertEquals($expected, $response['body']['count']);
+	}
 
-		foreach($response['body']['list'] as $composition) {
-			$this->assertEquals($eProduct['id'], $composition['product']);
-		}
+	/** Les deux bornes de date se comprennent elles-mêmes. */
+	public function testListByDate(): void {
+
+		$first = $this->createComposition()['body'];
+		$second = $this->createComposition()['body'];
+
+		$ids = [$first['id'], $second['id']];
+
+		$this->assertTrue($first['deliveredAt'] < $second['deliveredAt'], 'deux compositions qui se suivent');
+
+		$this->assertList([$second['id']], ['ids' => $ids, 'deliveredAtFrom' => $second['deliveredAt']], 'à partir de la seconde, comprise');
+		$this->assertList([$first['id']], ['ids' => $ids, 'deliveredAtTo' => $first['deliveredAt']], 'jusqu\'à la première, comprise');
 
 	}
 
 	/** Les ingrédients alourdiraient la liste sans servir : ils ne sortent que sur composition/{id}. */
 	public function testListHasNoItems(): void {
 
-		$this->getComposition();
+		$response = $this->callApi('GET', 'compositionList', get: ['ids' => [$this->getComposition()['id']]]);
 
-		$response = $this->callApi('GET', 'compositionList', get: ['limit' => 20]);
-
-		$this->assertTrue(count($response['body']['list']) > 0);
-
-		// Le contrôle porte : une composition listée a des ingrédients, que la liste doit taire
-		$this->assertTrue(array_sum(array_column($response['body']['list'], 'itemsCount')) > 0, 'une composition listée porte des ingrédients');
-
-		foreach($response['body']['list'] as $composition) {
-			$this->assertFalse(array_key_exists('items', $composition));
-			$this->assertTrue(array_key_exists('itemsCount', $composition));
-		}
+		$this->assertEquals(1, count($response['body']['list']), 'la composition posée est listée');
+		$this->assertEquals(1, $response['body']['list'][0]['itemsCount'] ?? NULL, 'elle dit le nombre de ses ingrédients');
+		$this->assertFalse(array_key_exists('items', $response['body']['list'][0]), 'sans les rendre');
 
 	}
 
@@ -219,15 +216,13 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		$eSale = $this->getComposition();
 
-		$this->assertTrue($eSale->notEmpty());
-
 		$response = $this->callApi('GET', 'composition/{id}', get: ['id' => $eSale['id']]);
 
 		$this->assertEquals(200, $response['status']);
 		$this->assertEquals($eSale['id'], $response['body']['id'] ?? NULL);
-		$this->assertEquals($eSale['compositionOf']['id'], $response['body']['product'] ?? NULL);
+		$this->assertEquals($this->getProductComposition()['id'], $response['body']['product'] ?? NULL);
 		$this->assertEquals($eSale['deliveredAt'], $response['body']['deliveredAt'] ?? NULL);
-		$this->assertEquals($eSale['compositionEndAt'], $response['body']['endAt'] ?? NULL);
+		$this->assertEquals(['endAt' => NULL], array_intersect_key($response['body'], ['endAt' => TRUE]), 'la dernière composition n\'a pas de fin, et le dit');
 
 		// Une composition n'est pas une vente : rien de ce qui fait une vente ne la décrit
 		$this->assertFalse(array_key_exists('customer', $response['body']));
@@ -243,18 +238,12 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		$response = $this->callApi('GET', 'composition/{id}', get: ['id' => $eSale['id']]);
 
-		$nItem = Item::model()
-			->whereSale($eSale)
-			->count();
-
-		$this->assertTrue($nItem > 0);
-		$this->assertEquals($nItem, count($response['body']['items'] ?? []));
-		$this->assertEquals($nItem, $response['body']['itemsCount'] ?? NULL);
+		$this->assertEquals(1, count($response['body']['items'] ?? []), 'l\'ingrédient posé');
+		$this->assertEquals(1, $response['body']['itemsCount'] ?? NULL);
 
 		$ingredient = $response['body']['items'][0];
 
-		$this->assertTrue(array_key_exists('name', $ingredient));
-		$this->assertTrue(array_key_exists('number', $ingredient));
+		$this->assertEquals([$this->getProduct()['name'], 3.0, 2.0], [$ingredient['name'] ?? NULL, $ingredient['number'] ?? NULL, $ingredient['unitPrice'] ?? NULL], 'son produit, sa quantité et son prix');
 		// Un ingrédient de panier n'est ni facturé ni suivi : il n'a ni compte ni avancement
 		$this->assertFalse(array_key_exists('accountNumber', $ingredient));
 		$this->assertFalse(array_key_exists('status', $ingredient));
@@ -271,19 +260,45 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** La composition d'une autre structure ne se lit, ne se modifie, ne se remplit ni ne se supprime. */
+	public function testForeignCompositionIsNotFound(): void {
+
+		$eSale = $this->createCompositionForeign();
+		$get = ['id' => $eSale['id']];
+
+		$this->assertEquals(404, $this->callApi('GET', 'composition/{id}', get: $get)['status'], 'lecture');
+		$this->assertEquals(404, $this->callApi('GET', 'composition/{id}/itemsList', get: $get)['status'], 'ingrédients');
+		$this->assertEquals(404, $this->callApi('PUT', 'composition/{id}', ['properties' => ['deliveredAt'], 'deliveredAt' => $this->getFreeDate($eSale['compositionOf'])], get: $get)['status'], 'modification');
+		$this->assertEquals(404, $this->callApi('PATCH', 'composition/{id}/addProducts', ['productsList' => [$this->getItem()]], get: $get)['status'], 'ajout');
+		$this->assertEquals(404, $this->callApi('DELETE', 'composition/{id}', get: $get)['status'], 'suppression');
+
+		$this->assertEquals([$eSale['deliveredAt'], 0], [$this->readDate($eSale['id']), Item::model()->whereSale($eSale)->count()], 'elle garde sa date et son contenu vide');
+
+	}
+
+	private function readDate(int $id): ?string {
+		return Sale::model()->whereId($id)->getValue('deliveredAt');
+	}
+
+	private function readEnd(int $id): ?string {
+		return Sale::model()->whereId($id)->getValue('compositionEndAt');
+	}
+
+	private function countCompositions(): int {
+		return Sale::model()->whereCompositionOf($this->getProductComposition())->count();
+	}
+
 	public function testItemsList(): void {
 
 		$eSale = $this->getComposition();
 
+		// Un second panier, dont l'ingrédient ne doit pas sortir avec celui du premier
+		$this->assertEquals(201, $this->createComposition()['status']);
+
 		$response = $this->callApi('GET', 'composition/{id}/itemsList', get: ['id' => $eSale['id'], 'limit' => 50]);
 
-		$this->assertEquals(200, $response['status']);
-
-		$nItem = Item::model()
-			->whereSale($eSale)
-			->count();
-
-		$this->assertEquals($nItem, $response['body']['count']);
+		$this->assertEquals([200, 1], [$response['status'], $response['body']['count'] ?? NULL]);
+		$this->assertEquals([Item::model()->whereSale($eSale)->getValue('id')], array_column($response['body']['list'], 'id'), 'le seul ingrédient de la composition');
 
 	}
 
@@ -304,6 +319,7 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 		$this->assertEquals(1, $create['body']['itemsCount'] ?? NULL);
 		// Le panier du décor est destiné aux particuliers : les prix saisis sont TTC
 		$this->assertEquals(6.0, $create['body']['priceIncludingVat'] ?? NULL);
+		$this->assertEquals(['private', 'including', TRUE], [$create['body']['type'] ?? NULL, $create['body']['taxes'] ?? NULL, $create['body']['hasVat'] ?? NULL], 'panier des particuliers : TTC');
 
 		$eSale = Sale::model()
 			->select(['profile', 'preparationStatus', 'compositionOf', 'compositionEndAt'])
@@ -314,6 +330,80 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 		$this->assertEquals(Sale::COMPOSITION, $eSale['preparationStatus']);
 		// La dernière composition d'un panier n'a pas de fin
 		$this->assertEquals(NULL, $eSale['compositionEndAt']);
+
+	}
+
+	/**
+	 * Le corps que la référence publie est accepté, le produit et la date de l'exemple remplacés, et l'appel est refusé sans
+	 * l'un quelconque de ses champs. Il publiait ceux d'une vente et d'un marché, sans `product`.
+	 */
+	public function testCreateAcceptsThePublishedBody(): void {
+
+		$published = \dev\ApiUi::getRoutes()['POST composition']['body'];
+
+		$this->assertEquals(array_keys($published['properties']), $published['required']);
+
+		$eProduct = $this->getProductComposition();
+		$item = ['product' => $this->getProduct()['id'], 'unit' => NULL] + $published['properties']['productsList']['example'][0];
+		$body = ['product' => $eProduct['id'], 'deliveredAt' => $this->getFreeDate($eProduct), 'productsList' => [$item]];
+
+		foreach($published['required'] as $property) {
+
+			$response = $this->callApi('POST', 'composition', body: array_diff_key($body, [$property => TRUE]));
+
+			$this->assertEquals([400, TRUE], [$response['status'], str_contains($response['body'][0]['code'] ?? '', $property)], $property.' absent : '.json_encode($response['body']));
+
+		}
+
+		$create = $this->callApi('POST', 'composition', body: $body);
+
+		$this->assertEquals([201, 1], [$create['status'], $create['body']['itemsCount'] ?? NULL], json_encode($create['body']));
+
+	}
+
+	/** Une clé d'une vente que le corps publié ne porte pas est refusée, que la lecture la rende ou non. */
+	public function testCreateRefusesTheOtherKeys(): void {
+
+		$read = $this->createComposition()['body'];
+		$published = array_keys(\dev\ApiUi::getRoutes()['POST composition']['body']['properties']);
+		$count = $this->countCompositions();
+
+		$body = [
+			'product' => $this->getProductComposition()['id'],
+			'deliveredAt' => $this->getFreeDate($this->getProductComposition()),
+			'productsList' => [$this->getItem()]
+		];
+
+		$readOnly = array_diff_key($read, array_flip($published));
+
+		$this->assertTrue(array_key_exists('id', $readOnly), 'la composition relue porte son identifiant');
+		$this->assertTrue(array_key_exists('comment', $readOnly), 'et son commentaire, qui ne s\'écrit qu\'à la modification');
+
+		foreach(['comment' => 'Panier du décor'] + $readOnly as $property => $value) {
+
+			$response = $this->callApi('POST', 'composition', body: $body + [$property => $value]);
+
+			$this->assertEquals([400, ['property_not_written']], [$response['status'], array_column($response['body'], 'code')], $property.' : '.json_encode($response['body']));
+
+		}
+
+		$this->assertEquals($count, $this->countCompositions(), 'aucune composition créée par un envoi refusé');
+
+		$create = $this->callApi('POST', 'composition', body: $body);
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+	}
+
+	/** Un panier vendu aux seuls professionnels se compose en HT, et un client posté n'y change rien. */
+	public function testCreateForAProfessionalBasket(): void {
+
+		$eProduct = $this->createProductComposition('Panier des professionnels', ['private' => FALSE, 'privatePrice' => NULL, 'pro' => TRUE, 'proPrice' => 10.0]);
+
+		$create = $this->createComposition(['product' => $eProduct['id'], 'customer' => $this->getCustomer()['id']]);
+
+		$this->assertEquals(201, $create['status']);
+		$this->assertEquals(['pro', 'excluding', TRUE, 6.0], [$create['body']['type'] ?? NULL, $create['body']['taxes'] ?? NULL, $create['body']['hasVat'] ?? NULL, $create['body']['priceExcludingVat'] ?? NULL], 'type, prix et TVA du panier');
 
 	}
 
@@ -359,6 +449,7 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Sale::deliveredAt.composition', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(1, $this->countCompositions(), 'la composition refusée n\'est pas écrite');
 
 	}
 
@@ -368,14 +459,13 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 	 */
 	public function testCreateRejectsOldDate(): void {
 
-		$response = $this->callApi('POST', 'composition', body: [
-			'product' => $this->getProductComposition()['id'],
-			'deliveredAt' => date('Y-m-d', strtotime('- 2 years')),
-			'productsList' => [$this->getItem()]
-		]);
+		$response = $this->createComposition(['deliveredAt' => date('Y-m-d', \Clock::shift('- 31 days'))]);
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Sale::deliveredAt.compositionTooLate', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(0, $this->countCompositions(), 'trente-et-un jours : rien n\'est écrit');
+
+		$this->assertEquals(201, $this->createComposition(['deliveredAt' => date('Y-m-d', \Clock::shift('- 30 days'))])['status'], 'trente jours : la composition se crée encore');
 
 	}
 
@@ -384,7 +474,7 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		$response = $this->callApi('POST', 'composition', body: [
 			'product' => $this->getProduct()['id'],
-			'deliveredAt' => date('Y-m-d'),
+			'deliveredAt' => \Clock::date(),
 			'productsList' => []
 		]);
 
@@ -396,7 +486,7 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 	public function testCreateRejectsMissingProduct(): void {
 
 		$response = $this->callApi('POST', 'composition', body: [
-			'deliveredAt' => date('Y-m-d'),
+			'deliveredAt' => \Clock::date(),
 			'productsList' => []
 		]);
 
@@ -418,18 +508,76 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Item::product.composition', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(0, $this->countCompositions(), 'la composition refusée n\'est pas écrite');
+
+	}
+
+	/**
+	 * Une composition lue puis renvoyée telle quelle s'enregistre et se relit à l'identique, sans commentaire puis avec.
+	 * La lecture ne rendait pas `comment`, que la modification exige.
+	 */
+	public function testReadBodyIsWrittenBack(): void {
+
+		$get = ['id' => $this->getComposition()['id']];
+
+		foreach([NULL, 'Retirer les poireaux'] as $comment) {
+
+			if($comment !== NULL) {
+
+				$body = $this->callApi('GET', 'composition/{id}', get: $get)['body'];
+				$update = $this->callApi('PUT', 'composition/{id}', body: ['comment' => $comment] + $body, get: $get);
+
+				$this->assertEquals([200, $comment], [$update['status'], $update['body']['comment'] ?? NULL], 'le commentaire changé : '.json_encode($update['body']));
+				$this->assertEquals($comment, Sale::model()->whereId($get['id'])->getValue('comment'));
+
+			}
+
+			$read = $this->callApi('GET', 'composition/{id}', get: $get)['body'];
+
+			$this->assertEquals(['comment' => $comment], array_intersect_key($read, ['comment' => TRUE]), 'le commentaire enregistré est lu');
+
+			$update = $this->callApi('PUT', 'composition/{id}', body: $read, get: $get);
+
+			$this->assertEquals([200, $read], [$update['status'], $update['body']], 'le corps relu : '.json_encode($update['body']));
+			$this->assertEquals($read, $this->callApi('GET', 'composition/{id}', get: $get)['body'], 'et sa relecture');
+
+		}
+
+	}
+
+	/** Le commentaire interne d'une composition ne se lit pas depuis une autre structure, seule ou en liste. */
+	public function testCommentStaysInItsStructure(): void {
+
+		$eSale = $this->getComposition();
+		$eSaleForeign = $this->createCompositionForeign();
+
+		// Posés en direct : aucune clé du décor n'écrit dans la seconde structure
+		foreach([[$eSale, 'Note interne'], [$eSaleForeign, 'Note étrangère']] as [$e, $comment]) {
+			Sale::model()->whereId($e['id'])->update(['comment' => $comment]);
+			$this->assertEquals($comment, Sale::model()->whereId($e['id'])->getValue('comment'));
+		}
+
+		$list = $this->callApi('GET', 'compositionList', get: ['ids' => [$eSale['id'], $eSaleForeign['id']]]);
+
+		$this->assertEquals([200, [$eSale['id'] => 'Note interne']], [$list['status'], array_column($list['body']['list'] ?? [], 'comment', 'id')], 'la sienne, et elle seule');
+
+		$read = $this->callApi('GET', 'composition/{id}', get: ['id' => $eSaleForeign['id']]);
+
+		$this->assertEquals([404, FALSE], [$read['status'], str_contains(json_encode($read['body'], JSON_UNESCAPED_UNICODE), 'Note étrangère')], 'lecture');
 
 	}
 
 	/** Déplacer une composition rouvre d'autant celle qui la précède. */
 	public function testUpdateDeliveredAt(): void {
 
-		$eProduct = $this->getProductComposition();
+		$ePrevious = $this->getComposition();
 
 		$create = $this->createComposition();
 		$this->assertEquals(201, $create['status']);
 
-		$deliveredAt = $this->getFreeDate($eProduct, 7);
+		$this->assertEquals(date('Y-m-d', strtotime($create['body']['deliveredAt'].' - 1 day')), $this->readEnd($ePrevious['id']), 'la précédente s\'arrête la veille de la suivante');
+
+		$deliveredAt = date('Y-m-d', strtotime($create['body']['deliveredAt'].' + 14 days'));
 
 		$update = $this->callApi('PUT', 'composition/{id}', body: [
 			'properties' => ['deliveredAt'],
@@ -438,18 +586,33 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(200, $update['status']);
 		$this->assertEquals($deliveredAt, $update['body']['deliveredAt'] ?? NULL);
+		$this->assertEquals(date('Y-m-d', strtotime($deliveredAt.' - 1 day')), $this->readEnd($ePrevious['id']), 'la précédente court jusqu\'à la veille de la nouvelle date');
+		$this->assertEquals([$ePrevious['deliveredAt'], NULL], [$this->readDate($ePrevious['id']), $this->readEnd($create['body']['id'])], 'elle garde son début, et la déplacée n\'a pas de fin');
+
+		$update = $this->callApi('PUT', 'composition/{id}', body: [
+			'properties' => ['deliveredAt'],
+			'deliveredAt' => date('Y-m-d', \Clock::shift('- 31 days'))
+		], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals([400, 'Sale::deliveredAt.compositionTooLate'], [$update['status'], $update['body'][0]['code'] ?? NULL], 'pas au-delà de trente jours dans le passé');
+		$this->assertEquals($deliveredAt, $this->readDate($create['body']['id']), 'la composition reste à sa date');
 
 	}
 
+	/** Supprimer une composition rend sa période à celle qui la précède. */
 	public function testDelete(): void {
+
+		$ePrevious = $this->getComposition();
 
 		$create = $this->createComposition();
 		$this->assertEquals(201, $create['status']);
+		$this->assertTrue($this->readEnd($ePrevious['id']) !== NULL, 'la précédente est refermée par la suivante');
 
 		$delete = $this->callApi('DELETE', 'composition/{id}', get: ['id' => $create['body']['id']]);
 
 		$this->assertEquals(200, $delete['status']);
 		$this->assertEquals(404, $this->callApi('GET', 'composition/{id}', get: ['id' => $create['body']['id']])['status']);
+		$this->assertEquals([1, NULL], [$this->countCompositions(), $this->readEnd($ePrevious['id'])], 'la précédente reste, sans fin');
 
 	}
 
@@ -462,7 +625,7 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		// La date se recule après coup : l'API refuserait de créer directement une composition aussi
 		// ancienne (`compositionTooLate`), qui est précisément l'état que ce cas doit atteindre.
-		$eSale['deliveredAt'] = date('Y-m-d', strtotime('- '.(SellingSetting::COMPOSITION_LOCKED + 1).' days'));
+		$eSale['deliveredAt'] = date('Y-m-d', \Clock::shift('- 31 days'));
 
 		SaleLib::update($eSale, ['deliveredAt']);
 
@@ -470,6 +633,14 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(1, $this->countCompositions(), 'trente-et-un jours : la composition reste');
+
+		$eSale['deliveredAt'] = date('Y-m-d', \Clock::shift('- 30 days'));
+
+		SaleLib::update($eSale, ['deliveredAt']);
+
+		$this->assertEquals(200, $this->callApi('DELETE', 'composition/{id}', get: ['id' => $eSale['id']])['status'], 'trente jours : elle se supprime encore');
+		$this->assertEquals(0, $this->countCompositions(), 'et ne reste pas');
 
 	}
 
@@ -485,6 +656,68 @@ class CompositionApiTest extends \catalog\CatalogFixtureTest {
 		$this->assertEquals(200, $response['status']);
 		$this->assertEquals(2, $response['body']['itemsCount'] ?? NULL);
 		$this->assertEquals(10.0, $response['body']['priceIncludingVat'] ?? NULL);
+
+	}
+
+	/** Un ingrédient sans la clé `product` refuse la composition et l'ajout : il manquait au panier sans que rien ne le dise. */
+	public function testAnIngredientWithoutProductIsRefused(): void {
+
+		$unnamed = array_diff_key($this->getItem(), ['product' => TRUE]);
+
+		$eProduct = $this->getProductComposition();
+		$count = fn(): int => Sale::model()->whereCompositionOf($eProduct)->count();
+		$before = $count();
+
+		$refused = $this->createComposition(['productsList' => [$this->getItem(), $unnamed]]);
+
+		$this->assertEquals([400, ['Sale::productsList.product', 'Item::createCollectionError']], [$refused['status'], array_column($refused['body'], 'code')], json_encode($refused['body']));
+		$this->assertTrue(str_contains($refused['body'][0]['message'] ?? '', 'productsList[1].product '), 'le refus nomme l\'ingrédient');
+		$this->assertEquals($before, $count(), 'aucune composition n\'est créée');
+
+		$create = $this->createComposition();
+
+		$this->assertEquals([201, 1], [$create['status'], $create['body']['itemsCount'] ?? NULL], json_encode($create['body']));
+
+		$refused = $this->callApi('PATCH', 'composition/{id}/addProducts', body: ['productsList' => [$unnamed]], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals([400, ['Sale::productsList.product']], [$refused['status'], array_column($refused['body'], 'code')], json_encode($refused['body']));
+		$this->assertEquals(1, Item::model()->whereSale($create['body']['id'])->count(), 'la composition garde son seul ingrédient');
+
+	}
+
+	/** Un prix nul se calcule sous le cadenas `unit-price` et se refuse sous un autre, à la création comme à l'ajout. */
+	public function testNullUnitPriceIsDeducedOrRefused(): void {
+
+		$deduced = $this->getItem(['locked' => Item::UNIT_PRICE, 'unitPrice' => NULL, 'number' => 4, 'price' => 10.0]);
+		$refused = $this->getItem(['unitPrice' => NULL]);
+
+		$getPrices = fn(int $composition): array => Item::model()
+			->select(['id', 'unitPrice'])
+			->whereSale($composition)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->getColumn('unitPrice');
+
+		$createRefused = $this->createComposition(['productsList' => [$refused]]);
+
+		$this->assertEquals([400, 'Item::unitPrice.locked'], [$createRefused['status'], $createRefused['body'][0]['code'] ?? NULL], 'création, prix nul sans calcul');
+
+		$create = $this->createComposition(['productsList' => [$deduced]]);
+
+		$this->assertEquals(201, $create['status']);
+
+		$id = $create['body']['id'];
+
+		$this->assertEquals([2.5], $getPrices($id), 'création, le prix est le montant divisé par la quantité');
+
+		$addRefused = $this->callApi('PATCH', 'composition/{id}/addProducts', body: ['productsList' => [$refused]], get: ['id' => $id]);
+
+		$this->assertEquals([400, 'Item::unitPrice.locked'], [$addRefused['status'], $addRefused['body'][0]['code'] ?? NULL], 'ajout, prix nul sans calcul');
+
+		$add = $this->callApi('PATCH', 'composition/{id}/addProducts', body: ['productsList' => [$deduced]], get: ['id' => $id]);
+
+		$this->assertEquals(200, $add['status']);
+		$this->assertEquals([2.5, 2.5], $getPrices($id), 'ajout, le prix est le montant divisé par la quantité');
 
 	}
 

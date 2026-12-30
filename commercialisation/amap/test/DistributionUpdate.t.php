@@ -12,9 +12,11 @@ namespace amap;
  * 2. un jour libre coché, au-delà de la dernière date, pose une distribution qu'aucun producteur ne
  *    tient et qu'une souscription signée ne gagne pas ; l'écran revient sur l'onglet de la date posée
  *    et en dit le nombre ;
- * 3. une distribution annulée à venir, cochée, est rétablie ;
+ * 3. une distribution annulée à venir, cochée, n'est pas rétablie ici : la réponse ouvre le panneau du
+ *    rétablissement sur elle, qui demande qui prévenir ;
  * 4. une distribution décochée n'est pas annulée ici : la réponse ouvre le panneau d'annulation sur
- *    elle, qui demande quoi faire des paniers ;
+ *    elle, qui demande quoi faire des paniers, et il suit celui du rétablissement quand les deux
+ *    changent dans le même envoi ;
  * 5. une date hors du calendrier de la période se refuse ;
  * 6. l'état que la page a montré revient avec l'envoi : une distribution annulée depuis par
  *    quelqu'un d'autre n'est pas rétablie, une distribution posée depuis n'est pas annulée ;
@@ -113,7 +115,7 @@ class DistributionUpdateTest extends BalanceFixtureTest {
 
 		$this->assertEquals(2, $this->distributionsOn($dates)->count(), 'l\'envoi rejoué pose deux fois la même date');
 
-		$this->assertTrue(str_contains(new DistributionUi()->getCollectionUpdated(2, NULL, NULL), '2 distributions posées'), 'l\'écran ne dit pas le nombre de dates posées');
+		$this->assertTrue(str_contains(new DistributionUi()->getCollectionUpdated(2, NULL), '2 distributions posées'), 'l\'écran ne dit pas le nombre de dates posées');
 
 	}
 
@@ -207,13 +209,52 @@ class DistributionUpdateTest extends BalanceFixtureTest {
 
 		$action = $this->executePageAction('amap/distribution:doUpdateDates', $this->input(end($all), $all, $active, [$canceled]));
 
+		$this->assertTrue($action instanceof \ViewAction, 'la date recochée ne mène pas au panneau du rétablissement');
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		$this->assertEquals([[$eDistributionCanceled['id']], []], [$data->cDistributionRestore->getIds(), $data->cDistributionCancel->getIds()], 'le panneau du rétablissement ne s\'ouvre pas sur la seule date recochée');
+		$this->assertEquals(Distribution::CANCELED, $this->statusOf($eDistributionCanceled), 'la date recochée est rétablie sans passer par son panneau');
+
+	}
+
+	public function testBothPanelsFollowEachOther(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, , $cDistribution] = $this->closeScene('Camille');
+
+		$this->connect(self::USER);
+
+		$eDistributionCanceled = $this->nth($cDistribution, 2);
+		$eDistributionUnchecked = $this->nth($cDistribution, 3);
+
+		$this->cancel($this->only($eDistributionCanceled));
+
+		$canceled = $this->getDeliveryDate($eDistributionCanceled);
+		$all = $this->deliveryDates($cDistribution);
+		$active = array_values(array_diff($all, [$canceled]));
+		$dates = array_values(array_diff($all, [$this->getDeliveryDate($eDistributionUnchecked)]));
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction('amap/distribution:doUpdateDates', $this->input(end($all), $dates, $active, [$canceled])));
+
 		$this->assertEquals(
-			[\RedirectAction::class, DistributionUi::urlList($this->sceneAmap, updated: ['restored' => 1]), 'HTTP/1.1 302 Found'],
-			$this->redirect($action),
-			'l\'envoi ne revient pas sur l\'écran des distributions en disant la date rétablie'
+			[[$eDistributionCanceled['id']], [$eDistributionUnchecked['id']]],
+			[$data->cDistributionRestore->getIds(), $data->cDistributionCancel->getIds()],
+			'l\'envoi ne distingue pas la date recochée de la date décochée'
 		);
 
-		$this->assertEquals(Distribution::ACTIVE, $this->statusOf($eDistributionCanceled), 'la distribution cochée n\'est pas rétablie');
+		$restore = ['ids' => [$eDistributionCanceled['id']], 'cancel' => [$eDistributionUnchecked['id']]];
+
+		$this->assertEquals([$eDistributionUnchecked['id']], $this->viewData('amap/distribution:restoreCollection', $restore)->cancel, 'le panneau du rétablissement oublie la date décochée');
+
+		$action = $this->executePageAction('amap/distribution:doRestoreCollection', $restore);
+
+		$this->assertTrue($action instanceof \ViewAction, 'le rétablissement se referme sans ouvrir le panneau de la date décochée');
+		$this->assertEquals([$eDistributionUnchecked['id']], new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->cancel, 'le panneau qui suit n\'est pas celui de la date décochée');
+		$this->assertEquals([Distribution::ACTIVE, Distribution::ACTIVE], [$this->statusOf($eDistributionCanceled), $this->statusOf($eDistributionUnchecked)], 'le rétablissement ne touche pas à la seule date recochée');
 
 	}
 

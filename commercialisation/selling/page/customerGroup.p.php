@@ -35,12 +35,14 @@ new \selling\CustomerGroupPage(fn($data) => \structure\StructureLib::connectById
 	})
 	->update()
 	->doUpdate(fn($data) => throw new ReloadAction('selling', 'CustomerGroup::updated'))
-	->doDelete(fn($data) => throw new ViewAction($data));
+	// La page d'un groupe supprimé n'existe plus : le geste mène à la liste, d'où qu'il parte, à la place de cette page
+	// dans l'historique, qu'un retour arrière redemanderait sinon
+	->doDelete(fn($data) => throw new RedirectAction(\selling\CustomerGroupUi::url($data->e['structure']).'&success=selling\\CustomerGroup::deleted', 'replace'));
 
 new Page()
 	->post('query', function($data) {
 
-		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canWrite');
+		$data->eStructure = \structure\StructureLib::getById(POST('structure'))->validate('canSelling');
 
 		\structure\StructureLib::connectDatabase($data->eStructure);
 

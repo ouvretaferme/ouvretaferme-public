@@ -177,41 +177,29 @@
 		color: var(--color-neutral);
 	}
 
-	/* La Liste des cultures en util-list-cards : la ferme reste l'intertitre, son rendement moyen et sa
-	   surface à la suite du nom, chacun derrière son libellé ; dans le rang d'une culture, la surface
-	   qu'util-list-cards-end-top remonte à côté du nom s'aligne sur lui. Les libellés écrits devant leur
-	   valeur prennent le corps et la teinte de ceux des rangs. Les cellules de l'intertitre, devenues les
-	   éléments d'une rangée flexible, s'y rangent sans changer d'affichage. */
+	/* La Liste des cultures : la surface d'une ferme tient au bout de la ligne de son nom, comme celle d'une culture. Son
+	   rendement moyen passe sur la ligne suivante, dans la dernière des quatre parts égales des cartes, sous le nom que la
+	   tête de la liste lui donne. */
 	.compare-figures-farm {
-		display: flex;
 		flex-wrap: wrap;
-		align-items: baseline;
-		column-gap: var(--space-md);
-		margin-top: var(--space-sm);
 	}
 
 	.compare-figures-farm > [colspan] {
-		flex: 1 1 100%;
+		flex: 1 1 0;
+		min-width: 0;
 	}
 
-	.compare-figures-farm > [data-label]::before,
-	table.util-list-cards.compare-figures > tbody > .util-list-row > [data-inline-label]:last-child::before {
-		font-size: 0.9rem;
-		font-weight: normal;
-		color: var(--muted);
+	/* La ligne de base du nom est celle de son logo : la surface s'y poserait plus bas que lui. */
+	.compare-figures-farm > :last-child {
+		align-self: center;
 	}
 
-	.compare-figures-farm > [data-label]::before {
-		content: attr(data-label) " ";
-	}
-
-	table.util-list-cards.compare-figures > tbody > .util-list-row > [data-inline-label]:last-child {
-		padding-top: var(--space-xs);
-		padding-bottom: var(--space-xxs);
-	}
-
-	table.util-list-cards.compare-figures > tbody > .util-list-row > [data-inline-label]:last-child::before {
-		content: attr(data-inline-label) " ";
+	.compare-figures-farm > .compare-figures-yield {
+		order: 1;
+		flex: 1 0 25%;
+		margin-top: calc(-1 * var(--space-md));
+		margin-left: calc(75% - var(--space-xs));
+		text-align: left;
 	}
 
 }

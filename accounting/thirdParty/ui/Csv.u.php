@@ -61,7 +61,7 @@ class CsvUi {
 
 		$h .= $this->getAlerts($preview);
 
-		$h .= '<div class="util-overflow util-overflow-lg">';
+		$h .= '<div class="util-overflow util-overflow-lg util-overflow-lg-content">';
 
 			$h .= '<table class="tr-even">';
 
@@ -273,7 +273,8 @@ class CsvUi {
 			'siretDuplicate' => s("Ce SIRET figure aussi sur une autre ligne du fichier."),
 			'customerAccountNumberDuplicate' => s("Ce numéro de compte client figure aussi sur une autre ligne du fichier."),
 			'supplierAccountNumberDuplicate' => s("Ce numéro de compte fournisseur figure aussi sur une autre ligne du fichier."),
-			'customerAccountNumberExtends', 'supplierAccountNumberExtends' => s("Ce numéro commence par celui d'un autre compte, ou en est le début, et les deux se confondraient dans la balance."),
+			'customerAccountNumberExtends' => s("Ce numéro de compte client est le début de celui d'une autre ligne du fichier, ou l'inverse. Changez l'un des deux."),
+			'supplierAccountNumberExtends' => s("Ce numéro de compte fournisseur est le début de celui d'une autre ligne du fichier, ou l'inverse. Changez l'un des deux."),
 		};
 
 	}
@@ -281,7 +282,7 @@ class CsvUi {
 	/** Les colonnes de l'import des tiers, présentées par une leçon de l'aide (`{{colonnes:…}}`). */
 	public static function getImportThirdPartiesDataList(): array {
 
-		$onlyAccrual = '<div class="util-annotation">'.s("Sert à l'engagement et à la clôture en trésorerie").'</div>';
+		$onlyAccrual = '<div class="util-annotation">'.s("Sert en comptabilité d'engagement, et à la clôture d'une comptabilité de trésorerie").'</div>';
 
 		$list = [
 			[
@@ -305,7 +306,7 @@ class CsvUi {
 			[
 				s("Numéro de SIREN"),
 				'siren',
-				s("Le numéro de SIREN du tiers, 9 chiffres. S'il est laissé vide, il se déduit des 9 premiers chiffres du SIRET."),
+				s("Le numéro de SIREN du tiers, 9 chiffres. Laissé vide, il est repris des 9 premiers chiffres du SIRET."),
 				'812345678'
 			],
 			[

@@ -5,8 +5,9 @@ namespace learning;
  * Le diagnostic de positionnement d'une personne pour un réseau (`DiagnosticLib`) : ses réponses, le
  * résultat figé à l'envoi et, quand elle en fait la demande, l'échange avec le réseau.
  *
- * La personne lit son diagnostic, connectée ; le réseau le lit par l'inscription qui le porte
- * (`DateEnrollment::diagnostic`), sous le droit de l'inscription.
+ * La personne lit son diagnostic, connectée. L'équipe du réseau le lit sur la fiche de l'inscription qui
+ * le porte (`DateEnrollment::diagnostic`), sous le droit de l'inscription, et dans l'onglet de ses
+ * diagnostics, sous `canManage()`.
  */
 class Diagnostic extends DiagnosticElement {
 
@@ -99,6 +100,18 @@ class Diagnostic extends DiagnosticElement {
 		$this->expects(['user']);
 
 		return $this['user']->isOnline();
+
+	}
+
+	/**
+	 * L'équipe du réseau du diagnostic, comme celle qui écrit ses formations (`Course::canWrite()`) : un
+	 * rôle du réseau qui a le droit complet sur les formations, le conseiller compris.
+	 */
+	public function canManage(): bool {
+
+		$this->expects(['community']);
+
+		return $this['community']->getMember()->isRole('learning', \structure\Role::FULL);
 
 	}
 

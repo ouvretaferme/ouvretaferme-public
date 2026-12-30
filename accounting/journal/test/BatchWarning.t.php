@@ -33,6 +33,20 @@ class BatchWarningTest extends \account\AccountingTest {
 
 	}
 
+	/** Trois lignes sont une seule écriture : l'avertissement le dit, et ne les compte pas pour des écritures. */
+	public function testTheLinesOfAnEntryAreNotCountedAsEntries(): void {
+
+		foreach(self::PROPERTIES as $property) {
+
+			$panel = html_entity_decode($this->render($property, 3), ENT_QUOTES);
+
+			$this->assertTrue(str_contains($panel, 'toutes les lignes de l\'écriture'), $property.' : une écriture, toutes ses lignes');
+			$this->assertFalse(str_contains($panel, '3 écritures'), $property.' : et non trois écritures');
+
+		}
+
+	}
+
 	/**
 	 * Une écriture seule n'a rien à écraser : l'avertissement n'aurait rien à dire, et le laisser
 	 * apparaître apprendrait à l'utilisateur à ne plus le lire.

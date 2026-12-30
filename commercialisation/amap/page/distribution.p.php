@@ -29,6 +29,8 @@ new \structure\StructurePage()
 
 		\amap\DistributionLib::fillWithYear($data->cDistribution);
 
+		$data->cDistributionSalesLeft = \amap\SaleLib::getResumedLeft($data->cDistribution);
+
 		$data->summary['lastWithYear'] = ($data->summary['last'] !== NULL and \amap\DistributionLib::isOutsideYear($data->summary['last'], $data->summary['today']));
 
 		// La sélection ne prend que des dates à venir : sans aucune, une adresse qui la demande rend l'écran
@@ -39,23 +41,20 @@ new \structure\StructurePage()
 		$eConfiguration = \amap\ConfigurationLib::readByStructure($data->e);
 		$data->duties = $eConfiguration->hasFeature('duties');
 
-		$data->weekday = \amap\DistributionLib::getWeekday($eConfiguration);
+		$weekdays = $eConfiguration->getWeekdays();
 		$cPoint = \amap\DistributionLib::getCollectionPoints($data->e);
 		$data->seasonMissing = \amap\DistributionLib::getCollectionMissing($cPoint, $eConfiguration);
 		$data->ePointDefault = \amap\ConfigurationLib::getPointDefault($eConfiguration, $cPoint);
 
-		\amap\DistributionLib::applyShifted($data->cDistribution, $data->weekday);
+		\amap\DistributionLib::applyShifted($data->cDistribution, $weekdays);
 		\amap\DistributionHolderLib::fillDistributions($data->eStructure, $data->cDistribution);
 
-		// Une lecture des producteurs pour deux usages : leurs rythmes, que chaque ligne compare à ses
-		// porteurs, et la fermeture des commandes de leurs contrats, que chaque date dit.
-		$cProducer = \amap\ProducerLib::getByAmap($data->eStructure);
-		\amap\DistributionHolderLib::fillOffRhythm($cProducer, $data->cDistribution);
+		// Le rythme de chaque producteur, que chaque ligne compare à ses porteurs
+		\amap\DistributionHolderLib::fillOffRhythm(\amap\ProducerLib::getByAmap($data->eStructure), $data->cDistribution, $weekdays);
 
-		// Les dates que « Poser les dates » ou « Modifier les dates » viennent de poser et de rétablir, que
-		// le message nomme, ou rien de changé par « Modifier les dates ».
+		// Les dates que « Poser les dates » ou « Modifier les dates » viennent de poser, que le message
+		// nomme, ou rien de changé par « Modifier les dates ».
 		$data->added = GET('added', '?int');
-		$data->restored = GET('restored', '?int');
 		$data->notified = GET('notified', '?int');
 		$data->unchanged = GET('unchanged', 'bool');
 
@@ -67,6 +66,7 @@ new \structure\StructurePage()
 		// Une date qu'un contrat archivé livre n'offre plus d'annuler ni de rétablir
 		// (`Distribution::acceptContractsOpen()`).
 		\amap\BalanceLib::fillArchivedByDistributions($cDistributionShown);
+		\amap\DistributionLib::fillEmpty($cDistributionShown);
 
 		// Les mois que l'écran montre, que la roue propose d'exporter en livraisons.
 		$data->months = \amap\CsvLib::getMonths($cDistributionShown);
@@ -75,8 +75,9 @@ new \structure\StructurePage()
 		\amap\DistributionLib::fillPoints($cDistributionShown);
 
 		// Chaque date de l'écran dit jusqu'à quand elle se commande, la plus tardive des fermetures des
-		// contrats en commande par date de tous les producteurs de l'AMAP (`Distribution::isOrderOpen()`).
-		\amap\ContractLib::fillOrdersDeadline($cDistributionShown, $cProducer);
+		// contrats en commande par date de tous les producteurs qui livrent l'AMAP, sortis compris : leurs
+		// adhérents y changent encore leur commande (`Distribution::isOrderOpen()`).
+		\amap\ContractLib::fillOrdersDeadline($cDistributionShown, \amap\ProducerLib::getDeliveringByAmap($data->eStructure, ['id']));
 
 		// Le calendrier marque les dates tenues ailleurs qu'au point par défaut, et sa légende les compte.
 		\amap\DistributionLib::fillPointElsewhere($cDistributionShown, $data->ePointDefault);
@@ -99,18 +100,19 @@ new \structure\StructurePage()
 
 		// La fiche et les deux dates qui la suivent, en onglets, puis le calendrier des dates montrées, que le
 		// téléphone lit en liste. Sans fiche, rien ne la continue. Le calendrier ne nommant pas le détail
-		// d'une annulée, les annulées à venir le suivent à part. La sélection n'en garde que la liste, où
+		// d'une annulée ni d'une livraison annulée ou reportée, elles le suivent à part. La sélection n'en garde que la liste, où
 		// chaque date a sa case.
 		$data->cDistributionFollowing = \amap\DistributionLib::getFollowing($data->cDistributionUpcoming, $data->eDistributionUnfolded);
 		$data->cDistributionComing = \amap\DistributionLib::getComing($data->cDistributionUpcoming, $data->eDistributionUnfolded);
-		$data->upcoming = $data->cDistributionUpcoming->count();
 
 		if($data->select) {
 			$data->calendar = [];
 			$data->cDistributionCanceled = new Collection();
+			$data->cDistributionHolderOff = new Collection();
 		} else {
 			$data->calendar = \amap\DistributionLib::getCalendar($cDistributionShown);
 			$data->cDistributionCanceled = \amap\DistributionLib::getCanceled($data->cDistributionUpcoming);
+			$data->cDistributionHolderOff = \amap\DistributionLib::getHolderOff($data->cDistributionUpcoming);
 		}
 
 		// Chaque fiche des onglets porte « Annuler », dont la confirmation compte les inscrits des
@@ -124,6 +126,7 @@ new \structure\StructurePage()
 			$cDistributionRecord->mergeCollection($data->cDistributionComing, reindex: FALSE);
 
 			\amap\DutyLib::fillWithdrawnByDistributions($cDistributionRecord, $data->duties);
+			\amap\DistributionLib::fillOrders($cDistributionRecord);
 
 			$campaign = ($data->duties and $data->eStructure->canCommunication());
 
@@ -166,7 +169,7 @@ new Page(function($data) {
 		\amap\DistributionLib::connectAmap($data->eStructure);
 
 		$data->eConfiguration = \amap\ConfigurationLib::readByStructure($data->eStructure);
-		$data->eConfiguration['orderEndWeekday'] = $data->eConfiguration->getOrderWeekday('orderEnd');
+		$data->eConfiguration['orderEndWeekdays'] = $data->eConfiguration->getOrderWeekdays('orderEnd');
 		$data->eShop = \shop\ShopLib::getByAmap($data->eStructure);
 
 		if($data->eShop->empty()) {
@@ -176,7 +179,7 @@ new Page(function($data) {
 		$data->cPoint = \amap\DistributionLib::getCollectionPoints($data->eStructure);
 		$data->seasonMissing = \amap\DistributionLib::getCollectionMissing($data->cPoint, $data->eConfiguration);
 		$data->ePointDefault = \amap\ConfigurationLib::getPointDefault($data->eConfiguration, $data->cPoint);
-		$data->weekday = \amap\DistributionLib::getWeekday($data->eConfiguration);
+		$data->weekdays = $data->eConfiguration->getWeekdays();
 
 	})
 	->get('createCollection', function($data) {
@@ -191,10 +194,12 @@ new Page(function($data) {
 
 		$dateLast = \amap\DistributionLib::getLastDate($data->eStructure);
 
-		$data->periodStart = GET('periodStart', 'string', \amap\DistributionLib::getCollectionStart($dateLast));
-		$data->periodEnd = GET('periodEnd', 'string', \amap\DistributionLib::getCollectionEnd($data->periodStart));
+		[$periodStart, $periodEnd] = \amap\DistributionLib::getCollectionPeriod($data->eStructure, $data->eConfiguration, $dateLast);
 
-		$data->calendar = \amap\DistributionLib::getCollectionCalendar($data->eConfiguration, $data->eShop, $data->cPoint, $data->periodStart, $data->periodEnd, \amap\DistributionLib::getCollectionFrequency($data->eStructure, $dateLast), $dateLast, GET('datesUnchecked', 'array'));
+		$data->periodStart = GET('periodStart', 'string', $periodStart);
+		$data->periodEnd = GET('periodEnd', 'string', ($data->periodStart === $periodStart) ? $periodEnd : \amap\DistributionLib::getCollectionEnd($data->periodStart));
+
+		$data->calendar = \amap\DistributionLib::getCollectionCalendar($data->eConfiguration, $data->eShop, $data->cPoint, $data->periodStart, $data->periodEnd, \amap\DistributionLib::getCollectionFrequency($data->eStructure, $data->eConfiguration, $dateLast), $dateLast, GET('datesUnchecked', 'array'));
 
 		// La case « Prévenir les producteurs » ne se montre qu'à une AMAP qui en a à prévenir.
 		$data->producers = \amap\ProducerLib::getByAmap($data->eStructure, properties: ['id'])->count();
@@ -335,35 +340,39 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		[$cDistributionCreated, $cDistributionRestored] = \amap\DistributionLib::updateDates($data->eStructure, $cDate, $calendar['datesRestore']);
+		$cDistributionCreated = $cDate->empty() ? new Collection() : \amap\DistributionLib::createCollection($data->eStructure, $cDate);
 
+		$cDistributionRestore = $cDistribution->find(fn(\amap\Distribution $eDistribution) => (
+			in_array($eDistribution['shopDate']['deliveryDate'], $calendar['datesRestore'], TRUE) and
+			$eDistribution->acceptRestore()
+		));
 		$cDistributionCancel = $cDistribution->find(fn(\amap\Distribution $eDistribution) => in_array($eDistribution['shopDate']['deliveryDate'], $calendar['datesCancel'], TRUE));
 
-		// L'écran dit ce qui a été posé et rétabli : toutes les dates changées sont à venir, donc montrées.
-		// Sans rien à poser, à rétablir ni à annuler, il dit que rien n'a changé, sans quoi l'envoi
-		// paraîtrait ignoré.
+		// L'écran dit ce qui a été posé : toutes les dates changées sont à venir, donc montrées. Sans rien à
+		// poser, à rétablir ni à annuler, il dit que rien n'a changé, sans quoi l'envoi paraîtrait ignoré.
 		$data->url = \amap\DistributionUi::urlList($data->eStructure, updated: [
 			'added' => $cDistributionCreated->count(),
-			'restored' => $cDistributionRestored->count(),
-			'unchanged' => (int)($cDistributionCreated->empty() and $cDistributionRestored->empty() and $cDistributionCancel->empty())
+			'unchanged' => (int)($cDistributionCreated->empty() and $cDistributionRestore->empty() and $cDistributionCancel->empty())
 		]);
 
-		// Décocher n'annule pas : le panneau d'annulation s'ouvre sur ces dates, et c'est lui qui demande
-		// quoi faire des paniers et qui prévenir.
-		if($cDistributionCancel->empty()) {
+		// Décocher n'annule pas et recocher ne rétablit pas : le panneau du geste s'ouvre sur ces dates, et
+		// c'est lui qui demande qui prévenir. Les deux à la fois, celui de l'annulation suit l'autre.
+		if($cDistributionCancel->empty() and $cDistributionRestore->empty()) {
 			throw new RedirectAction($data->url, httpStatus: 'HTTP/1.1 302 Found');
 		}
 
 		$data->cDistributionCancel = $cDistributionCancel;
+		$data->cDistributionRestore = $cDistributionRestore;
 
 		throw new ViewAction($data);
 
 	});
 
 /**
- * La liste des distributions, faute d'un écran dessous à recharger : la page entière qui annule et le
- * panneau rouvert sur une date annulée y mènent. Elle est la seule origine de l'annulation, donc une
- * origine inconnue y mène aussi. Une date qui s'annule est à venir, donc montrée sans « Mois passés ».
+ * La liste des distributions, faute d'un écran dessous à recharger : la page entière qui annule ou
+ * rétablit, et le panneau rouvert sur une date que son geste a déjà changée, y mènent. Elle est la seule
+ * origine de ces gestes, donc une origine inconnue y mène aussi. Une date qui s'annule est à venir, donc
+ * montrée sans « Mois passés ».
  */
 $getUrl = function(\Collection $cDistribution, string $success = ''): string {
 
@@ -393,10 +402,10 @@ $prepareCancel = function(\stdClass $data) use ($getUrl): void {
 	$data->amountDeducted = \amap\SubscriptionDistributionLib::getAmountDeductedByCollection($data->cSubscriptionDistributionDeducted);
 
 	\amap\DutyLib::fillWithdrawn($data->e);
+	\amap\DistributionLib::fillSalesAttached(new Collection([$data->e['id'] => $data->e]));
 	\amap\DistributionLib::fillNotified($data->e, new Collection([$data->e['id'] => $data->e]));
 
-	// Le sous-titre et les rangs, comme chez le producteur : un adhérent dont le seul panier du jour
-	// suit à une autre date n'en perd aucun (G11-05), et n'est pas compté.
+	// Le sous-titre et les rangs, comme chez le producteur
 	\amap\DistributionLib::fillCancelContracts($data->e, $data->cSubscriptionDistributionDeducted, $data->cSubscriptionDistributionFollowing);
 
 	// La page entière seule poste l'origine : le panneau recharge l'écran qu'il recouvre.
@@ -439,7 +448,10 @@ $preparePostpone = function(\stdClass $data, ?int $producerId, ?int $postponedTo
 	$data->eDistributionHolder = \amap\DistributionHolderLib::getByProducerAndDistribution($data->eProducer, $data->e['id'])->validate();
 	$data->eDistributionHolder->validate('acceptCancel', onFail: fn() => throw new FailAction('amap\DistributionHolder::'.$data->eDistributionHolder->getCancelRefusal('postpone.changed')));
 
-	\amap\DistributionHolderLib::fillPostpone($data->eDistributionHolder, $postponedTo);
+	\amap\DistributionHolderLib::fillPostpone($data->eDistributionHolder, $postponedTo, \amap\Contract::AMAP);
+
+	// Faute de date où reporter, le panneau mène à la pose de nouvelles dates, qu'une AMAP fermée refuse.
+	$data->datesCreate = \structure\StructureLib::getById($data->e['amap']['id'])->acceptAmapDates();
 
 };
 
@@ -458,22 +470,33 @@ new \amap\DistributionPage()
 		// (`DistributionUi::getOrderWindow()`).
 		$data->e['hasShop'] = $data->e['amap']->conf(\amap\Configuration::class)->hasShop();
 
-		\amap\ContractLib::fillOrdersDeadline(new Collection([$data->e]), \amap\ProducerLib::getByAmap($data->e['amap'], properties: ['id']));
+		\amap\ContractLib::fillOrdersDeadline(new Collection([$data->e]), \amap\ProducerLib::getDeliveringByAmap($data->e['amap'], ['id']));
 
 		// Ceux que le panneau propose de prévenir si le jour change (G10-12), et les lieux entre
 		// lesquels il choisit, sur une date qui se déplace.
 		if($data->e->acceptUpdateDay()) {
-			\amap\DistributionLib::fillNotified($data->e);
+			\amap\DistributionLib::fillNotifiedMoved(new Collection([$data->e]));
 			$data->e['cPointSeason'] = \amap\DistributionLib::getCollectionPoints($data->e['amap']);
+
+			// Les ventes qui refuseraient que le jour change ferment son champ.
+			\amap\DistributionLib::fillSalesAttached(new Collection([$data->e]));
+
 		}
 
 		// « Annuler » au pied du panneau, par le même choix que le disque de la date dépliée
-		// (`DistributionUi::getCancelLink()`) : le panneau qui nomme les paniers si une souscription
-		// engagée en a un ce jour-là, la confirmation qui compte les permanenciers prévenus sinon.
-		if($data->e->assertCancel()) {
+		// (`DistributionUi::getRemoveLink()`) : le panneau qui nomme les paniers si une souscription
+		// engagée en a un ce jour-là, la confirmation qui compte les commandes annulées et les
+		// permanenciers prévenus sinon. Une distribution vide s'y supprime.
+		$cDistribution = new Collection([$data->e['id'] => $data->e]);
 
-			\amap\SubscriptionDistributionLib::fillEngagedByDistributions(new Collection([$data->e['id'] => $data->e]));
+		\amap\BalanceLib::fillArchivedByDistributions($cDistribution);
+		\amap\DistributionLib::fillEmpty($cDistribution);
+
+		if($data->e->assertRemove()) {
+
+			\amap\SubscriptionDistributionLib::fillEngagedByDistributions($cDistribution);
 			\amap\DutyLib::fillWithdrawn($data->e);
+			\amap\DistributionLib::fillOrders($cDistribution);
 
 		}
 
@@ -542,7 +565,7 @@ new \amap\DistributionPage()
 		$sent = POST('notify', 'bool') ? \amap\DistributionLib::notifyMoved($data->e) : 0;
 
 		if($sent > 0) {
-			throw new ReloadAction('amap', 'Distribution::movedNotified', ['count' => $sent]);
+			throw new ReloadAction('amap', ($data->e['deliveryDateBefore'] === NULL) ? 'Distribution::updatedNotified' : 'Distribution::movedNotified', ['count' => $sent]);
 		}
 
 		throw new ReloadAction('amap', 'Distribution::updated');
@@ -575,11 +598,14 @@ new \amap\DistributionPage()
 			$cProducer->validate('canUpdateDates', 'acceptUpdate');
 		}
 
-		\amap\DistributionHolderLib::synchronizeByDistribution($data->e, $cProducer, $cProducerChecked);
+		$cProducerAdded = \amap\DistributionHolderLib::synchronizeByDistribution($data->e, $cProducer, $cProducerChecked, \amap\DistributionHolderLib::prepareOpen($cProducer, POST('producersOpen', 'array')));
 
 		// Le jour et la ligne de la date perdent leur marque et rouvrent la feuille, et sa fiche, quand elle a
 		// un onglet, change de producteurs et perd son geste : des blocs que seule la page sait préparer.
-		throw new ReloadAction('amap', 'Distribution::holdersChosen');
+		throw new ReloadAction('amap', 'Distribution::holdersChosen', [
+			'count' => 1,
+			'unserved' => \amap\SubscriptionLib::countUnserved($cProducerAdded, new Collection([$data->e]))
+		]);
 
 	}, validate: ['canUpdate', 'acceptUpdate', 'acceptUpdateHolder']);
 
@@ -604,6 +630,15 @@ new Page(function($data) {
 		// qu'une d'elles en porte plusieurs.
 		$data->pointsSeveral = ($data->c->find(fn(\amap\Distribution $eDistribution) => $eDistribution['cPoint']->count() > 1)->notEmpty());
 
+		$data->slotShared = \amap\DistributionLib::getSlotShared($data->c);
+
+		// Une date annulée garde son créneau à corriger, et n'a plus personne à prévenir.
+		$cDistributionActive = $data->c->find(fn(\amap\Distribution $eDistribution) => $eDistribution->acceptUpdateDay());
+
+		$data->slotOwn = $cDistributionActive->find(fn(\amap\Distribution $eDistribution) => $eDistribution['slotStart'] !== NULL)->notEmpty();
+
+		[$data->cCustomerNotified, $data->cProducerNotified, $data->cCustomerUnreachable, $data->cCustomerOrderNotified] = \amap\DistributionLib::getNotifiedByDistributions($cDistributionActive, canceled: FALSE);
+
 		throw new ViewAction($data);
 
 	})
@@ -618,23 +653,36 @@ new Page(function($data) {
 
 		$data->c->validate('canCancel');
 
+		// Les distributions vides se suppriment, annulées comprises, et les autres s'annulent.
+		\amap\DistributionLib::fillEmpty($data->c);
+
+		$data->cDistributionEmpty = $data->c->find(fn(\amap\Distribution $eDistribution) => $eDistribution->acceptDelete());
+
 		// Comme la lecture d'une date : la sélection toute annulée, par le rechargement qui suit
 		// l'annulation en page entière ou par son adresse, mène à la liste. Une sélection dont une date
 		// seulement est annulée garde son refus.
-		if($data->c->find(fn(\amap\Distribution $eDistribution) => $eDistribution['status'] !== \amap\Distribution::CANCELED)->empty()) {
+		if(
+			$data->cDistributionEmpty->empty() and
+			$data->c->contains(fn(\amap\Distribution $eDistribution) => $eDistribution['status'] !== \amap\Distribution::CANCELED) === FALSE
+		) {
 			throw new RedirectAction($getUrl($data->c), httpStatus: 'HTTP/1.1 302 Found');
 		}
-
-		$data->c->validate('acceptCancel', onFail: fn() => throw new FailAction('amap\Distribution::cancel.changed'));
 
 		\amap\BalanceLib::checkOpenByDistributions($data->c);
 
 		$readHelp($data, $data->c->first());
 
+		$data->c = $data->c->find(fn(\amap\Distribution $eDistribution) => $eDistribution->acceptDelete() === FALSE);
+
+		// Une sélection de distributions toutes vides n'en annule aucune, et `validate()` refuse une collection vide.
+		if($data->c->notEmpty()) {
+			$data->c->validate('acceptCancel', onFail: fn() => throw new FailAction('amap\Distribution::cancel.changed'));
+		}
+
 		// Une seule date ouvre son propre panneau. Après les gardes de la sélection, que le panneau de la
 		// date rejoue sur elle, et sur la date préparée comme par son adresse (`applyElement()` de
 		// `DistributionPage`).
-		if($data->c->count() === 1) {
+		if($data->c->count() === 1 and $data->cDistributionEmpty->empty()) {
 
 			\amap\DistributionLib::fillPoints($data->c);
 			\amap\DistributionLib::fillWithYear($data->c);
@@ -647,19 +695,54 @@ new Page(function($data) {
 
 		}
 
-		\amap\DistributionLib::fillWithYear($data->c);
-
-		$data->c->sort(fn(\amap\Distribution $e1, \amap\Distribution $e2) => [$e1['shopDate']['deliveryDate'], $e1['id']] <=> [$e2['shopDate']['deliveryDate'], $e2['id']]);
+		foreach([$data->c, $data->cDistributionEmpty] as $cDistribution) {
+			\amap\DistributionLib::fillWithYear($cDistribution);
+			\amap\DutyLib::fillWithdrawnByDistributions($cDistribution, FALSE);
+			$cDistribution->sort(fn(\amap\Distribution $e1, \amap\Distribution $e2) => [$e1['shopDate']['deliveryDate'], $e1['id']] <=> [$e2['shopDate']['deliveryDate'], $e2['id']]);
+		}
 
 		$data->cSubscriptionDistributionFollowing = \amap\SubscriptionDistributionLib::getHostedFollowing($data->c);
 		$data->cSubscriptionDistributionDeducted = \amap\SubscriptionDistributionLib::prepareDeductedByDistributions($data->c, new \amap\Producer(), $data->cSubscriptionDistributionFollowing);
 		$data->amountDeducted = \amap\SubscriptionDistributionLib::getAmountDeductedByCollection($data->cSubscriptionDistributionDeducted);
 
-		[$data->cCustomerNotified, $data->cProducerNotified, $data->cCustomerUnreachable] = \amap\DistributionLib::getNotifiedByDistributions($data->c);
-
-		\amap\DutyLib::fillWithdrawnByDistributions($data->c, FALSE);
+		[$data->cCustomerNotified, $data->cProducerNotified, $data->cCustomerUnreachable, $data->cCustomerOrderNotified] = \amap\DistributionLib::getNotifiedByDistributions($data->c);
 
 		// Ouvert en `data-ajax`, le panneau n'est une page entière que par son adresse tapée ou rechargée.
+		$data->origin = (Route::getRequestedWith() === 'ajax') ? NULL : 'list';
+
+		throw new ViewAction($data);
+
+	})
+	->get('restoreCollection', function($data) use ($getUrl) {
+
+		$data->c = \amap\DistributionLib::getByIds(GET('ids', 'array'), index: 'id');
+
+		if($data->c->empty()) {
+			throw new NotExistsAction('amap\Distribution');
+		}
+
+		$data->c->validate('canRestore');
+
+		// Rouvert par son adresse sur une sélection déjà rétablie, le panneau mène à la liste, comme celui
+		// de l'annulation
+		if($data->c->find(fn(\amap\Distribution $eDistribution) => $eDistribution->acceptRestore())->empty()) {
+			throw new RedirectAction($getUrl($data->c), httpStatus: 'HTTP/1.1 302 Found');
+		}
+
+		$data->c->validate('acceptRestore');
+
+		\amap\BalanceLib::checkOpenByDistributions($data->c);
+
+		\amap\DistributionLib::fillWithYear($data->c);
+
+		$data->c->sort(fn(\amap\Distribution $e1, \amap\Distribution $e2) => [$e1['shopDate']['deliveryDate'], $e1['id']] <=> [$e2['shopDate']['deliveryDate'], $e2['id']]);
+
+		$data->cSubscriptionDistributionLeft = \amap\SubscriptionDistributionLib::getLeftByCancel($data->c);
+
+		[$data->cCustomerNotified, $data->cProducerNotified, $data->cCustomerUnreachable, $data->cCustomerOrderNotified] = \amap\DistributionLib::getNotifiedRestored($data->c);
+
+		$data->notify = $data->c->contains(fn(\amap\Distribution $eDistribution) => $eDistribution['cancelNotified']);
+		$data->cancel = GET('cancel', 'int[]');
 		$data->origin = (Route::getRequestedWith() === 'ajax') ? NULL : 'list';
 
 		throw new ViewAction($data);
@@ -681,6 +764,12 @@ new \amap\DistributionPage(function($data) {
 
 		\amap\DistributionLib::updateSlotCollection($data->c);
 
+		$sent = POST('notify', 'bool') ? \amap\DistributionLib::notifySlotCollection($data->c) : 0;
+
+		if($sent > 0) {
+			throw new ReloadAction('amap', 'Distribution::slotUpdatedCollectionNotified', ['count' => $sent]);
+		}
+
 		throw new ReloadAction('amap', 'Distribution::slotUpdatedCollection');
 
 	}, validate: ['canUpdate', 'acceptUpdate'])
@@ -688,19 +777,53 @@ new \amap\DistributionPage(function($data) {
 
 		\amap\BalanceLib::checkOpenByDistributions($data->c);
 
+		// L'écran dit lesquelles il annonce supprimées : une distribution qui n'est plus vide refuse le geste entier.
+		// Le geste d'une seule date la poste seule, et le panneau d'une sélection en poste la liste.
+		$empty = POST('empty', 'int[]') ?: [POST('empty', 'int')];
+
+		$cDistributionEmpty = $data->c->find(fn(\amap\Distribution $eDistribution) => in_array($eDistribution['id'], $empty, TRUE));
+		$cDistributionCanceled = $data->c->find(fn(\amap\Distribution $eDistribution) => in_array($eDistribution['id'], $empty, TRUE) === FALSE);
+
 		$fw = new FailWatch();
 
-		\amap\DistributionLib::prepareCancelCollection($data->c);
+		if($cDistributionCanceled->empty()) {
+
+			$sent = \amap\DistributionLib::deleteEmptyCollection($cDistributionEmpty);
+
+			$fw->validate();
+
+			if(POST('origin') === '') {
+				throw new ReloadAction('amap', 'Distribution::deletedCollection', ['count' => $cDistributionEmpty->count(), 'sent' => $sent]);
+			}
+
+			throw new RedirectAction($getUrl($cDistributionEmpty, 'amap\\'.(($cDistributionEmpty->count() === 1) ? 'Distribution::deleted' : 'Distribution::deletedSeveral')), httpStatus: 'HTTP/1.1 302 Found');
+
+		}
+
+		\amap\DistributionLib::prepareCancelCollection($cDistributionCanceled);
 
 		$fw->validate();
 
-		$sent = \amap\DistributionLib::cancelCollection($data->c, POST('notify', 'bool'));
+		// La confirmation d'une date sans souscription engagée ne porte pas de choix : elle annonce que les
+		// clients des commandes annulées sont prévenus, comme les permanenciers.
+		$notify = POST('notify', 'bool', TRUE);
+
+		$sent = \amap\DistributionLib::cancelCollection($cDistributionCanceled, $notify, $cDistributionEmpty);
 
 		$fw->validate();
 
-		// Le nombre d'e-mails ne se dit que si le bureau a choisi de prévenir, comme au déplacement
-		// (G11-05).
-		if(POST('notify', 'bool') and $sent > 0) {
+		if($cDistributionEmpty->notEmpty()) {
+
+			if(POST('origin') === '') {
+				throw new ReloadAction('amap', 'Distribution::removedCollection', ['canceled' => $cDistributionCanceled->count(), 'deleted' => $cDistributionEmpty->count(), 'sent' => $sent]);
+			}
+
+			throw new RedirectAction($getUrl($data->c, 'amap\\Distribution::removedSeveral'), httpStatus: 'HTTP/1.1 302 Found');
+
+		}
+
+		// Le nombre d'e-mails ne se dit que si le bureau a prévenu, comme au déplacement (G11-05).
+		if($notify and $sent > 0) {
 			$success = ($data->c->count() === 1) ? 'Distribution::canceledNotified' : 'Distribution::canceledCollectionNotified';
 		} else {
 			$success = 'Distribution::canceledCollection';
@@ -718,13 +841,33 @@ new \amap\DistributionPage(function($data) {
 		throw new RedirectAction($getUrl($data->c, 'amap\\'.$success), httpStatus: 'HTTP/1.1 302 Found');
 
 	}, validate: ['canCancel'])
-	->writeCollection('doRestoreCollection', function($data) {
+	->writeCollection('doRestoreCollection', function($data) use ($getUrl) {
 
 		\amap\BalanceLib::checkOpenByDistributions($data->c);
 
-		\amap\DistributionLib::restoreCollection($data->c);
+		// Sans choix posté, personne n'est prévenu
+		[$orders, $sent] = \amap\DistributionLib::restoreCollection($data->c, POST('notify', 'bool'));
 
-		throw new ReloadAction('amap', 'Distribution::restoredCollection', ['count' => $data->c->count()]);
+		$data->success = [
+			'count' => $data->c->count(),
+			'orders' => $orders,
+			'sent' => $sent
+		];
+
+		// Les dates que « Modifier les dates » a décochées avec celles-ci
+		$data->cancel = POST('cancel', 'int[]');
+
+		if($data->cancel !== []) {
+			throw new ViewAction($data);
+		}
+
+		if(POST('origin') === '') {
+			throw new ReloadAction('amap', 'Distribution::restoredCollection', $data->success);
+		}
+
+		$success = ($data->c->count() === 1) ? 'Distribution::restored' : 'Distribution::restoredSeveral';
+
+		throw new RedirectAction($getUrl($data->c, 'amap\\'.$success), httpStatus: 'HTTP/1.1 302 Found');
 
 	}, validate: ['canRestore', 'acceptRestore']);
 ?>

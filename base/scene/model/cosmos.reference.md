@@ -45,3 +45,10 @@ Recoupement : 1,0 m de haut pour 0,45 m d'emprise, avec des capitules de 8 cm, d
 
 ## Jugement à l'aveugle (version t5)
 Lot 36, trois juges. Les trois le nomment cosmos, deux sûrs, un hésitant, sur les fleurs roses et blanche à cœur jaune au bout de tiges grêles. Défaut nommé par le juge exigeant : le feuillage est en lanières lancéolées et non plumeux, et les fleurs sont petites pour le port.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les fleurs sont petites pour la touffe, et leurs ligules n'ont pas de bout découpé.
+- Trait retenu : sept grandes fleurs plates à huit ligules en coin au bout échancré, roses et blanches, un petit coeur jaune ; un buisson de fils sous des tiges nues.
+- Triangles 156 avant, 189 après, maximum 234.
+- À savoir : sept fleurs quand la fiche en dessine quatre ; le coeur est à trois pans.
+- Source : cette fiche, aucune photo mesurée.

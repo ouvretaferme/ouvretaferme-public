@@ -91,7 +91,7 @@ class CompositionSpeciesUi {
 			$posts['origin'] = $origin;
 
 			// Le message passe par `attr()`, qui l'encode : le nom y entre tel quel.
-			$confirm = s("{plant} sort de tous vos paniers, sauf aux semaines que vous avez corrigées. Voulez-vous continuer ?", ['plant' => $eCompositionSpecies->getLabel()]);
+			$confirm = s("Retirer {plant} de vos cultures ? L'espèce sort de tous vos paniers, sauf aux semaines que vous avez corrigées.", ['plant' => $eCompositionSpecies->getLabel()]);
 
 			$exclude = '<a data-ajax="'.CompositionUi::urlAction('/toolbox/compositionSpecies:doExclude').'" post-id="'.$eCompositionSpecies['id'].'" '.CompositionUi::getPosts($posts).' '.attr('data-confirm', $confirm).' class="btn btn-outline-primary">'.s("Retirer de mes cultures").'</a>';
 
@@ -104,7 +104,7 @@ class CompositionSpeciesUi {
 			title: s("Régler une espèce"),
 			// Le nom de l'espèce du plan et non celui de sa fiche, que l'espèce nue et ses variantes
 			// partagent (r76) : sur « Carotte vrac », on sait ce qu'on règle.
-			subTitle: \plant\PlantUi::getVignette($eCompositionSpecies->getPlant(), '2rem').'  '.encode($eCompositionSpecies->getLabel()),
+			subTitle: \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eCompositionSpecies->getPlant(), '2rem'), '<span>'.encode($eCompositionSpecies->getLabel()).'</span>'),
 			dialogOpen: $form->openAjax(CompositionUi::urlAction('/toolbox/compositionSpecies:doUpdate'), ['class' => 'panel-dialog toolbox-composition-species-form']),
 			dialogClose: $form->close(),
 			body: $h
@@ -385,7 +385,7 @@ class CompositionSpeciesUi {
 				$h .= $fields;
 
 				if($chosen === FALSE and $eCompositionSpecies['plantIdsAddable'] === []) {
-					$h .= \main\DesignUi::getEmpty(s("Aucune de vos espèces n'est en activité."));
+					$h .= \main\DesignUi::getEmpty(s("Aucune de vos espèces n'est active."));
 				} else {
 					$h .= $form->dynamicGroup($eCompositionSpecies, 'plant');
 				}
@@ -397,7 +397,7 @@ class CompositionSpeciesUi {
 						CompositionUi::p('climate')->label.\util\FormUi::asterisk(),
 						$form->select('climate', CompositionUi::p('climate')->values, $eCompositionPlan['climate'], [
 							'onchange' => 'this.form.dispatchEvent(new CustomEvent("submit"))',
-						]).\util\FormUi::info(s("Vos cultures {season} ne portent pas cette espèce. Sa saison sera celle du calendrier type de votre climat, qui servira aussi aux prochaines espèces ajoutées.", ['season' => $eCompositionPlan['season']])),
+						]).\util\FormUi::info(s("Cette espèce n'est pas dans vos cultures {season}. Sa saison sera celle du calendrier type de votre climat, qui servira aussi aux prochaines espèces ajoutées.", ['season' => $eCompositionPlan['season']])),
 						['data-wrapper' => 'climate']
 					);
 
@@ -499,7 +499,7 @@ class CompositionSpeciesUi {
 			return new \Panel(
 				id: 'toolbox-composition-add-panel',
 				title: s("Ajouter une variante"),
-				subTitle: \plant\PlantUi::getVignette($eCompositionSpecies->getPlant(), '2rem').'  '.s("Variante de {plant}", ['plant' => encode($eCompositionSpecies->getPlant()['name'])]),
+				subTitle: \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eCompositionSpecies->getPlant(), '2rem'), '<span>'.encode($eCompositionSpecies->getPlant()['name']).'</span>'),
 				body: $h
 			);
 
@@ -577,8 +577,8 @@ class CompositionSpeciesUi {
 
 	/**
 	 * Ce que changer l'unité efface de ce que la structure a tapé (lot r14) : le prix, le pas, le
-	 * minimum et la quantité par défaut (r30, #92), qui se disent dans l'unité d'avant, et son poids, « Votre prix de 14,00 € / kg ne vaut
-	 * pas à la pièce et sera effacé. Voulez-vous continuer ? » (planche r14). NULL quand rien de tapé
+	 * minimum et la quantité par défaut (r30, #92), qui se disent dans l'unité d'avant, et son poids, « Compter à la pièce et effacer
+	 * votre prix de 14,00 € / kg ? » (planche r14, texte repris le 19/12). NULL quand rien de tapé
 	 * ne se perd : l'enregistrement ne se confirme pas. Le texte part dans un attribut, par `attr()`,
 	 * qui l'encode : le nom de l'unité y entre tel quel.
 	 */
@@ -616,7 +616,7 @@ class CompositionSpeciesUi {
 		}
 
 		if($eCompositionSpecies['weight'] !== NULL) {
-			$losses[] = s("votre poids de {weight} pour une {unit}", ['weight' => self::getKilos($eCompositionSpecies['weight']), 'unit' => $eUnit['singular']]);
+			$losses[] = s("votre poids de {weight} par {unit}", ['weight' => self::getKilos($eCompositionSpecies['weight']), 'unit' => $eUnit['singular']]);
 		}
 
 		// Le produit vendu se vend dans l'unité d'avant (r39b) : `CompositionSpeciesLib::update()` le délie.
@@ -628,22 +628,16 @@ class CompositionSpeciesUi {
 			return NULL;
 		}
 
-		$list = ucfirst(CompositionFormulaUi::getEnumeration($losses));
+		$list = CompositionFormulaUi::getEnumeration($losses);
 		$unit = self::getUnitIn($eUnitTarget);
 
-		if(count($losses) > 1) {
-			return s("{list} ne valent pas {unit} et seront effacés. Voulez-vous continuer ?", ['list' => $list, 'unit' => $unit]);
-		} else if($eCompositionSpecies['quantityBasket'] !== NULL or $eCompositionSpecies['minimum'] !== NULL or $eCompositionSpecies['quantity'] !== NULL) {
-			return s("{list} ne vaut pas {unit} et sera effacée. Voulez-vous continuer ?", ['list' => $list, 'unit' => $unit]);
-		} else {
-			return s("{list} ne vaut pas {unit} et sera effacé. Voulez-vous continuer ?", ['list' => $list, 'unit' => $unit]);
-		}
+		return s("Compter {unit} et effacer {list} ?", ['list' => $list, 'unit' => $unit]);
 
 	}
 
 	/**
 	 * Combien de semaines une récolte de l'espèce sert les paniers après sa semaine (lot r9, planche
-	 * r9, question 5) : « Se conserve 8 semaines, durée habituelle de l'espèce » tant que la structure
+	 * r9, question 5) : « 8 semaines, durée habituelle de l'espèce » tant que la structure
 	 * suit la durée du référentiel, sans la provenance quand elle a posé la sienne sur la fiche de
 	 * l'espèce.
 	 */
@@ -652,10 +646,10 @@ class CompositionSpeciesUi {
 		['weeks' => $weeks, 'typed' => $typed] = $eCompositionSpecies['storage'];
 
 		if($weeks === 0) {
-			return s("Ne se conserve pas");
+			return s("Aucune");
 		}
 
-		$storage = p("Se conserve {value} semaine", "Se conserve {value} semaines", $weeks);
+		$storage = p("{value} semaine", "{value} semaines", $weeks);
 
 		return $typed ? $storage : s("{storage}, durée habituelle de l'espèce", ['storage' => $storage]);
 
@@ -778,7 +772,7 @@ class CompositionSpeciesUi {
 	 * l'unité où elle entre au panier et avec son nom court. Rien quand l'espèce n'a pas de prix
 	 * connu : son panneau le dit.
 	 */
-	public static function getGridPrice(CompositionSpecies $eCompositionSpecies, bool $breakable = FALSE): string {
+	public static function getGridPrice(CompositionSpecies $eCompositionSpecies): string {
 
 		$unitPrice = $eCompositionSpecies['reference']['unitPrice'];
 
@@ -789,10 +783,7 @@ class CompositionSpeciesUi {
 		$amount = \util\TextUi::nonBreaking(\util\TextUi::money($unitPrice, precision: 2));
 		$by = \util\TextUi::nonBreaking(ltrim(\product\UnitUi::getBy($eCompositionSpecies['eUnit'], short: TRUE)));
 
-		// Le prix empilé sous la quantité, sous 575 px, peut passer l'unité à la ligne (r71) : d'un
-		// seul tenant, il élargissait sa colonne aux dépens du nom, que la largeur restante coupait
-		// au milieu du mot à 360 px.
-		return $amount.($breakable ? ' ' : "\u{a0}").$by;
+		return $amount."\u{a0}".$by;
 
 	}
 
@@ -832,7 +823,7 @@ class CompositionSpeciesUi {
 	protected static function getFrom(string $from, CompositionSpecies $eCompositionSpecies): string {
 
 		return match($from) {
-			CompositionLib::PRICE_PRODUCT => s("prix de {product}", ['product' => encode(CompositionSaleUi::getCandidateName($eCompositionSpecies['product']))]),
+			CompositionLib::PRICE_PRODUCT => s("prix de votre produit {product}", ['product' => encode(CompositionSaleUi::getCandidateName($eCompositionSpecies['product']))]),
 			CompositionLib::PRICE_TYPED => s("votre prix"),
 			CompositionLib::PRICE_DECLARED, CompositionLib::PRICE_CATALOG => s("par défaut, le prix de votre mercuriale"),
 			CompositionLib::PRICE_FORECAST => s("prix de votre prévisionnel"),
@@ -907,7 +898,7 @@ class CompositionSpeciesUi {
 	 * porte aussi (`data-from`).
 	 */
 	public static function getFromProduct(\product\Product $eProduct): string {
-		return s("{from}.", ['from' => ucfirst(s("prix de {product}", ['product' => encode(CompositionSaleUi::getCandidateName($eProduct))]))]);
+		return s("{from}.", ['from' => ucfirst(s("prix de votre produit {product}", ['product' => encode(CompositionSaleUi::getCandidateName($eProduct))]))]);
 	}
 
 	/**
@@ -945,12 +936,12 @@ class CompositionSpeciesUi {
 			foreach([[$eUnit, $eCompositionSpecies['conversion']['kilos']], [$eUnitCommunity, $eCompositionSpecies['conversion']['kilosCommunity']]] as [$eUnitWeighed, $kilos]) {
 
 				if($eUnitWeighed['fqn'] !== 'kg') {
-					$weights[] = s("une {unit} de {weight}", ['unit' => encode($eUnitWeighed['singular']), 'weight' => self::getKilos($kilos)]);
+					$weights[] = s("{weight} par {unit}", ['unit' => encode($eUnitWeighed['singular']), 'weight' => self::getKilos($kilos)]);
 				}
 
 			}
 
-			$sentences[] = s("Converti du prix {unit}, {price} pour {weights}.", [
+			$sentences[] = s("Converti du prix {unit}, {price}, avec {weights}.", [
 				'unit' => self::getUnitIn($eUnitCommunity),
 				'price' => self::getPrice(round($converted['unitPrice'], 2), $eUnitCommunity),
 				'weights' => CompositionFormulaUi::getEnumeration($weights),
@@ -971,7 +962,7 @@ class CompositionSpeciesUi {
 		$d = CompositionSpecies::model()->describer($property, [
 			'price' => fn(CompositionSpecies $e) => s("{plant}, prix par {unit}", ['plant' => encode($e->getLabel()), 'unit' => encode($e['eUnit']['singular'])]),
 			'step' => s("Pas de vente"),
-			'minimum' => s("Quantité minimale lorsque le produit est proposé dans un panier"),
+			'minimum' => s("Quantité minimale dans un panier"),
 			'quantity' => s("Quantité par défaut"),
 			'weight' => fn(CompositionSpecies $e) => s("{plant}, poids par {unit}", ['plant' => encode($e->getLabel()), 'unit' => encode($e['eUnit']['singular'])]),
 			'frequency' => fn(CompositionSpecies $e) => s("{plant}, fréquence", ['plant' => encode($e->getLabel())]),
@@ -1057,7 +1048,7 @@ class CompositionSpeciesUi {
 				$d->quickTitleIsLabel = TRUE;
 				$d->after = fn(\util\FormUi $form, CompositionSpecies $e) => match($e['weightReference']['from']) {
 					CompositionLib::WEIGHT_CULTIVATED => \util\FormUi::info(s("D'après vos cultures {season}.", ['season' => $e['plan']['season']])),
-					CompositionLib::WEIGHT_BASE => \util\FormUi::info(s("Ouvretaferme retient ce poids habituel d'une {unit} tant que vous n'indiquez pas le vôtre et que vos cultures {season} n'en donnent pas.", ['unit' => encode($e['eUnit']['singular']), 'season' => $e['plan']['season']])),
+					CompositionLib::WEIGHT_BASE => \util\FormUi::info(s("Poids habituel par {unit}, utilisé tant que vous n'indiquez pas le vôtre.", ['unit' => encode($e['eUnit']['singular'])])),
 					CompositionLib::WEIGHT_TYPED, NULL => '',
 				};
 				break;
@@ -1083,7 +1074,7 @@ class CompositionSpeciesUi {
 					if($e['served'] === 0) {
 						$served = s("Dans aucun panier aujourd'hui");
 					} else {
-						$served = s("Dans les paniers {weeks} aujourd'hui", ['weeks' => CompositionSpeciesUi::getWeeks($e['served'], $e['candidate'])]);
+						$served = s("Actuellement dans les paniers {weeks}", ['weeks' => CompositionSpeciesUi::getWeeks($e['served'], $e['candidate'])]);
 					}
 
 					$placeholder = s("Selon la saison").'<div class="util-annotation">'.$served.'</div>';
@@ -1142,16 +1133,21 @@ class CompositionSpeciesUi {
 				$d->group = ['data-wrapper' => 'unit'];
 				$d->field = function(\util\FormUi $form, CompositionSpecies $e) {
 
-					$values = [];
-
-					foreach($e['cUnitOffered'] as $eUnit) {
-						$values[$eUnit['id']] = CompositionSpeciesUi::getUnitLabel($eUnit);
-					}
-
 					// Une espèce que la communauté ne compte pas (r48c) n'a pas d'unité à suivre : pas de choix
 					// vide, son unité est toujours une de celles qu'on coche.
 					$community = $e['eUnitCommunity']->notEmpty();
 					$unitCommunityId = $community ? $e['eUnitCommunity']['id'] : NULL;
+					$communityLabel = $community ? CompositionSpeciesUi::getUnitLabel($e['eUnitCommunity']).'<div class="util-annotation">'.s("Unité de la communauté").'</div>' : NULL;
+
+					// L'espèce qui porte elle-même l'unité de la communauté la reposte telle quelle : un choix
+					// vide la changerait sans que personne l'ait demandé.
+					$communityWritten = ($e['unitAsked'] === FALSE and $e->isUnitCommunityWritten());
+
+					$values = $communityWritten ? [$unitCommunityId => $communityLabel] : [];
+
+					foreach($e['cUnitOffered'] as $eUnit) {
+						$values[$eUnit['id']] = CompositionSpeciesUi::getUnitLabel($eUnit);
+					}
 
 					if($e['unitAsked']) {
 						$selected = NULL;
@@ -1162,11 +1158,11 @@ class CompositionSpeciesUi {
 					$h = '<div class="toolbox-composition-unit">';
 
 						$h .= $form->radios('unit', $values, $e['unit']->empty() ? NULL : $e['unit']['id'], [
-							'placeholder' => $community ? CompositionSpeciesUi::getUnitLabel($e['eUnitCommunity']).'<div class="util-annotation">'.s("Unité de la communauté").'</div>' : NULL,
-							'required' => ($community === FALSE),
-							'callbackRadioAttributes' => function($option, $key) use($e) {
+							'placeholder' => $communityLabel,
+							'required' => ($community === FALSE or $communityWritten),
+							'callbackRadioAttributes' => function($option, $key) use($e, $unitCommunityId) {
 
-								$eUnit = ($key === NULL) ? $e['eUnitCommunity'] : $e['cUnitOffered'][$key];
+								$eUnit = ($key === NULL or $key === $unitCommunityId) ? $e['eUnitCommunity'] : $e['cUnitOffered'][$key];
 
 								$attributes = [
 									'data-loss' => CompositionSpeciesUi::getUnitLoss($e, $eUnit),
@@ -1197,7 +1193,7 @@ class CompositionSpeciesUi {
 						foreach($e['weightReferences'] as $unitId => $weightReference) {
 
 							$eUnit = ($unitId === $unitCommunityId) ? $e['eUnitCommunity'] : $e['cUnitOffered'][$unitId];
-							$value = ($unitId === $unitCommunityId) ? '' : $unitId;
+							$value = ($unitId === $unitCommunityId and $communityWritten === FALSE) ? '' : $unitId;
 							$hidden = ($value !== $selected);
 
 							$eCompositionSpeciesWeighed = new CompositionSpecies([
@@ -1212,7 +1208,7 @@ class CompositionSpeciesUi {
 
 								$attributes = $d->attributes;
 
-								$d->label = s("Poids d'une {unit}", ['unit' => encode($eUnit['singular'])]);
+								$d->label = s("Poids par {unit}", ['unit' => encode($eUnit['singular'])]);
 								$d->attributes = fn(...$arguments) => $attributes(...$arguments) + ['disabled' => $hidden ? 'disabled' : NULL];
 								$d->group = [
 									'data-unit' => $value,

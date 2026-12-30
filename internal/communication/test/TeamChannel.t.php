@@ -32,17 +32,19 @@ class TeamChannelTest extends \Test {
 
 		$calls = [];
 
-		TeamChannelLib::setSender(function(string $content, array $embeds, string $channel) use(&$calls): bool {
-			$calls[] = [$content, $embeds, $channel];
+		TeamChannelLib::setSender(function(string $content, array $embeds, string $channel, ?int $timeout) use(&$calls): bool {
+			$calls[] = [$content, $embeds, $channel, $timeout];
 			return TRUE;
 		});
 
 		$this->assertTrue(TeamChannelLib::send('Message', [['title' => 'Titre']], TeamChannelLib::LAW));
+		$this->assertTrue(TeamChannelLib::send('Pressé', [], TeamChannelLib::TRAINING, 5));
 		$this->assertTrue(TeamChannelLib::send('Défaut'));
 
 		$this->assertEquals([
-			['Message', [['title' => 'Titre']], TeamChannelLib::LAW],
-			['Défaut', [], TeamChannelLib::TEAM],
+			['Message', [['title' => 'Titre']], TeamChannelLib::LAW, NULL],
+			['Pressé', [], TeamChannelLib::TRAINING, 5],
+			['Défaut', [], TeamChannelLib::TEAM, NULL],
 		], $calls);
 
 		TeamChannelLib::setSender(fn(string $content, array $embeds, string $channel): bool => FALSE);

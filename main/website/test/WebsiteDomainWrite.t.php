@@ -258,10 +258,6 @@ class WebsiteDomainWriteTest extends \dev\TransactionTest {
 	/**
 	 * Le site et l'annuaire s'écrivent ensemble : l'adresse déjà prise d'une autre structure n'en écrit aucun des deux,
 	 * et le refus nomme le champ. La même connexion les porte, malgré leurs deux bases.
-	 *
-	 * Le refus annule la transaction du produit, qui n'a pas de point de reprise (`rollBack()` de `WebsiteLib::update()`) :
-	 * il emporte aussi les deux sites que le cas vient de monter. Ce qui se vérifie après lui, c'est qu'aucune des deux
-	 * écritures refusées ne reste, ni le nom dans la base de F1, ni l'adresse prise dans l'annuaire de F1.
 	 */
 	public function testDuplicateAddressWritesNothing(): void {
 

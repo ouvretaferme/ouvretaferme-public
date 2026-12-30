@@ -608,7 +608,7 @@ class HeaderUi {
 					if($arrange) {
 						$arrangeButton = '<a class="btn btn-outline-secondary hide" data-garden-arrange data-garden-lock>'.\Asset::icon('arrows-move').'<span class="hide-md-down"> '.s("Organiser l'espace").'</span></a>';
 						$create .= ' <a class="btn btn-secondary hide" data-garden-lock data-garden-arranging>'.\Asset::icon('check-lg').' '.s("Terminer").'</a>';
-						$create .= ' <a class="btn btn-outline-secondary hide" data-garden-reset data-confirm="'.s("Les jardins reviendront dans l'ordre de la liste, pour tous les membres de la structure. Continuer ?").'">'.s("Remettre dans l'ordre").'</a>';
+						$create .= ' <a class="btn btn-outline-secondary hide" data-garden-reset data-confirm="'.s("Remettre les jardins dans l'ordre de la liste, pour tous les membres de la structure ?").'">'.s("Remettre dans l'ordre").'</a>';
 					}
 
 					$tools = '<a href="/series/series:downloadSoil?id='.$eStructure['id'].'&season='.$selectedSeason.'&view='.$selectedView.'" data-ajax-download="'.encode(self::getSoilPdfFilename($selectedView, $selectedSeason)).'" data-waiter="'.s("Création en cours").'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('file-pdf', s("PDF")).'</a>';
@@ -648,7 +648,7 @@ class HeaderUi {
 	protected static function getRotationYears(\structure\Structure $eStructure): string {
 
 		$eConfiguration = $eStructure->conf(\map\Configuration::class);
-		$label = s("{value} ans entre deux familles", $eConfiguration['rotationYears']);
+		$label = s("{value} ans avant le retour d'une famille", $eConfiguration['rotationYears']);
 
 		if($eStructure->canManage() === FALSE) {
 			return '<span class="util-annotation">'.$label.'</span>';
@@ -774,6 +774,7 @@ class HeaderUi {
 			$h .= \main\OmniboxUi::get(
 				placeholder: s("Espèce, variété, matériel..."),
 				countLabel: s("séries"),
+				countLabelOne: s("série"),
 				id: 'place-filter',
 				class: 'place-filter util-omnibox-lg',
 				singleByGroup: TRUE
@@ -805,6 +806,7 @@ class HeaderUi {
 		$filter = \main\OmniboxUi::get(
 			placeholder: s("Espèce, variété, matériel..."),
 			countLabel: s("séries"),
+			countLabelOne: s("série"),
 			id: 'series-filter',
 			class: 'series-filter util-omnibox-lg'
 		);
@@ -891,7 +893,7 @@ class HeaderUi {
 		// La ligne « Pas vu sur la période » de l'analyse des rotations (`AnalyzeUi`) mène ici avec `seen=0`, qui compte
 		// les arrivées : une pérenne posée avant la grille et restée en place n'en a aucune, sans être « jamais vue »
 		if($search->get('seen') === 0) {
-			$seen[0] = s("jamais arrivée entre {start} et {stop}", ['start' => $lastSeason, 'stop' => $firstSeason]);
+			$seen[0] = s("jamais implantée entre {start} et {stop}", ['start' => $lastSeason, 'stop' => $firstSeason]);
 		}
 
 		$ePlantFamily = $search->get('family');
@@ -995,7 +997,7 @@ class HeaderUi {
 
 	}
 
-	public static function getAnalyzeWorkingTime(\structure\Structure $eStructure, array $years, int $selectedYear, ?int $selectedMonth, ?string $selectedWeek, string $selectedView): string {
+	public static function getAnalyzeWorkingTime(\structure\Structure $eStructure, array $years, int $selectedYear, ?int $selectedMonth, ?string $selectedWeek, string $selectedView, \work\Action $eActionAsked = new \work\Action()): string {
 
 		$tools = '';
 
@@ -1016,9 +1018,18 @@ class HeaderUi {
 
 		$categories = self::getAnalyzeWorkingTimeCategories();
 
+		// L'année comparée ne suit pas : elle se choisit face à l'année lue
+		$getUrl = function(int $year) use($eStructure, $selectedView, $eActionAsked) {
+
+			$url = \structure\StructureUi::urlAnalyzeWorkingTime($eStructure, $year, $selectedView);
+
+			return $eActionAsked->empty() ? $url : \util\HttpUi::setArgument($url, 'action', (string)$eActionAsked['id']);
+
+		};
+
 		return \main\DesignUi::getPageHeader(
 			$categories[$selectedView],
-			context: new \work\AnalyzeUi()->getYear($years, $selectedYear, $selectedMonth, $selectedWeek, fn($year) => \structure\StructureUi::urlAnalyzeWorkingTime($eStructure, $year, $selectedView)),
+			context: new \work\AnalyzeUi()->getYear($years, $selectedYear, $selectedMonth, $selectedWeek, $getUrl),
 			tools: $tools,
 			pages: new \main\DesignUi()->getPagesFromCategories($categories, fn(string $view) => \structure\StructureUi::urlAnalyzeWorkingTime($eStructure, $selectedYear, $view), $selectedView)
 		);

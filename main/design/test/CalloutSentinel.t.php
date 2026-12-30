@@ -40,8 +40,6 @@ class CalloutSentinelTest extends ComponentHandWrittenSentinelTest {
 		'accounting/cash/ui/Transaction.u.php' => 2,
 		// L'ouverture et la fermeture passées à getVintage(), qui sert aussi pdf-note dans le PDF du livre
 		'accounting/journal/ui/IncomeBook.u.php' => 2,
-		// La classe passée à getOperationVatBlock(), qui sert aussi util-block-warning
-		'accounting/proof/ui/Proof.u.php' => 1,
 		// L'une des deux classes de l'encadré des achats, l'autre étant util-block-info
 		'accounting/vat/ui/DeclarationPurchase.u.php' => 1,
 		// La classe passée à getCloseFor(), qui sert aussi sans classe

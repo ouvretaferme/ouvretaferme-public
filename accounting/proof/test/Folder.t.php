@@ -1,15 +1,20 @@
 <?php
 namespace proof;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Les dossiers libres (lot « Dossiers libres », planche validée le 2026-10-22) : un nom qui ne
  * revient pas (DL-1), un seul dossier par justificatif (DL-2), un dépôt lu (DL-3), un classement qui ne
  * change ni l'état de traitement (DL-4) ni l'effacement (DL-5), une suppression qui ne perd aucun
- * justificatif (DL-6) et un répertoire à son nom dans l'archive (DL-7).
+ * justificatif (DL-6) et un répertoire à son nom dans l'archive (DL-7). Le changement de nom est joué par sa page
+ * (`proof/folder:doUpdate`).
  *
  * Lancement : dev/test package=proof file=Folder
  */
 class FolderTest extends ProofFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	/** Un nom qu'aucun dossier de la dev ne porte, pour que le décor ne rencontre que lui-même. */
 	const NAME = 'Vétérinaire Quenouillerie';
@@ -25,6 +30,32 @@ class FolderTest extends ProofFixtureTest {
 
 		$this->assertFalse($this->buildName(FolderLib::getById($eFolder['id']), self::NAME)->ko(), 'un dossier renommé sous son propre nom n\'entre pas en conflit avec lui-même');
 		$this->assertFalse($this->buildName(new Folder(), self::NAME.' 2')->ko(), 'contrôle du contrôle : un autre nom passe');
+
+	}
+
+	public function testARenamedFolderKeepsItsProofs(): void {
+
+		$eFolder = $this->createFolder(self::NAME);
+		$eFolderOther = $this->createFolder(self::NAME.' 2');
+
+		$eProof = $this->depositOk(name: 'dossier-renomme.pdf');
+		$this->file($eProof, $eFolder['id']);
+
+		$thrown = $this->rename($eFolder, self::NAME.' et maréchal');
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'le dossier se renomme ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([self::NAME.' et maréchal', self::NAME.' 2'], $this->getNames($eFolder, $eFolderOther), 'il porte son nouveau nom, l\'autre garde le sien');
+		$this->assertEquals($eFolder['id'], $this->reload($eProof)['customFolder']['id'], 'son justificatif est toujours dedans');
+
+		$thrown = $this->rename($eFolder, self::NAME.' 2');
+
+		$this->assertTrue(($thrown instanceof \FailAction and $thrown->getFailWatch()->has('Folder::name.duplicate')), 'le nom d\'un autre dossier est refusé ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([self::NAME.' et maréchal', self::NAME.' 2'], $this->getNames($eFolder, $eFolderOther), 'et aucun des deux n\'a changé');
+
+		$thrown = $this->rename($eFolder, self::NAME);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'le nom qu\'il a quitté est de nouveau libre ('.$this->describeThrown($thrown).')');
+		$this->assertEquals([self::NAME, self::NAME.' 2'], $this->getNames($eFolder, $eFolderOther), 'il le reprend');
 
 	}
 
@@ -168,6 +199,26 @@ class FolderTest extends ProofFixtureTest {
 
 		$this->assertEquals('-/'.\Clock::date().' dossier-parent.pdf', $cProof[$eProofParent['id']]['exportPath'], 'un dossier nommé « .. » ne fait pas sortir ses fichiers de l\'archive');
 
+	}
+
+	private function rename(Folder $eFolder, string $name): \Throwable {
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get();
+
+		return $this->replayPage('proof/folder', 'doUpdate', 'POST', $eUser, [
+			'structure' => (string)static::STRUCTURE,
+			'id' => (string)$eFolder['id'],
+			'name' => $name,
+		]);
+
+	}
+
+	/** @return string[] Le nom de chaque dossier, relu en base */
+	private function getNames(Folder ...$folders): array {
+		return array_map(fn(Folder $eFolder) => Folder::model()->whereId($eFolder['id'])->getValue('name'), $folders);
 	}
 
 	private function createFolder(string $name): Folder {

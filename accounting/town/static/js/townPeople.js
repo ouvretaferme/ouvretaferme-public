@@ -183,7 +183,7 @@ class TownPeople {
 	static GESTURES = {
 		// Quelques pas vers le sud une fois le camion salué, comme dans la maquette (POC annee.js:150-157), tourné vers le
 		// cochon au bout
-		receiver: { to: [-9.5, 4.5], gaze: [0, 0], follows: TownPeople.TRUCK, phase: 0 },
+		receiver: { to: [-9.4, 4.5], gaze: [0, 0], follows: TownPeople.TRUCK, phase: 0 },
 		// Chacun droit au sud, par la cour qui touche la route du champ, puis à l'ouest sur sa file : le plus à l'ouest prend la
 		// file la plus au nord, si bien qu'aucun trajet ne coupe celui d'un autre (`getHaul()`). Ils repartent de la planche sur place
 		// (`stray`) : `loop()` réserve leur passage sur le trajet, et l'arc d'un retour, avec les 3,13 m de brouette au bout, en sortirait

@@ -28,6 +28,10 @@ class BasketPageTest extends \catalog\CatalogFixtureTest {
 
 	private function createBasket(string $name, array $properties = []): \product\Product {
 
+		// Avant le panier, qui allume une fonctionnalité de la structure, que les autres tests écrivent après ces lignes :
+		// dans l'ordre inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		return $this->createProduct($name, $properties + [
 			'profile' => \product\Product::BASKET,
 			'compositionVisibility' => \product\Product::PRIVATE,
@@ -304,6 +308,9 @@ class BasketPageTest extends \catalog\CatalogFixtureTest {
 
 		// Le décor ne porte aucun panier
 		$this->assertTrue(\product\ProductLib::getBasketsByStructure($this->eStructure)->empty(), 'le décor sans panier');
+
+		// Avant le drapeau : même raison qu'à `createBasket()`
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
 
 		// Le drapeau d'une base de dev peut dater d'avant le décor : la structure le recalcule
 		\product\ProductLib::updateHasBaskets($this->eStructure);

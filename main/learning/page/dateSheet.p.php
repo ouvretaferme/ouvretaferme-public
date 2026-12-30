@@ -37,9 +37,19 @@ new Page()
 
 		\user\ConnectionLib::checkLogged();
 
-		$data->eDate = \learning\DateLib::getById(POST('date'))->validate();
+		$data->eDate = \learning\DateLib::getById(POST('date'))
+			->validate(onFail: fn() => throw new FailAction('learning\DateSheet::dateDeleted'))
+			->validate('canWrite');
+
 		$data->eDate['sheets'] = \learning\DateSheetLib::countByDate($data->eDate);
-		$data->eDate->validate('canWrite', 'acceptSheetUpload');
+
+		// Le dixième fichier a pu être déposé par quelqu'un d'autre, ou par ce même choix de fichiers : la garde qui
+		// suit le refuserait par une page introuvable.
+		if($data->eDate['sheets'] >= \learning\DateSheet::MAX_BY_DATE) {
+			throw new FailAction('learning\DateSheet::tooMany');
+		}
+
+		$data->eDate->validate('acceptSheetUpload');
 
 		$file = $_FILES['file'] ?? ['error' => UPLOAD_ERR_NO_FILE];
 

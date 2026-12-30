@@ -220,7 +220,7 @@ class ManagementFileAiThresholdTest extends \journal\MicroBookFixtureTest {
 		$this->assertEquals([2023], $threshold['missing'], '2023 manque');
 		$this->assertEquals(ThresholdLib::INCOMPLETE, $threshold['state'], 'la page est incomplète');
 		$this->assertEquals([], $threshold['lines'], 'sans moyenne');
-		$this->assertEquals(['yearFirst' => 2024, 'average' => 30000.0], $threshold['conditional'], '0 + 30 000 + 60 000 divisés par trois');
+		$this->assertEquals(['yearFirst' => 2024, 'average' => 30000.0, 'carried' => [], 'uncounted' => []], $threshold['conditional'], '0 + 30 000 + 60 000 divisés par trois');
 		$this->assertEquals(NULL, $threshold['vatRefund'], 'sans moyenne, pas de phrase du remboursement');
 		$this->assertEquals([2023 => NULL, 2024 => 30000.0, 2025 => 60000.0], $threshold['receipts'], 'les deux années lues en regard de celle qui manque');
 		$this->assertEquals(129200, $threshold['limit'], 'la limite des revenus 2026, montrée sans moyenne');
@@ -248,13 +248,15 @@ class ManagementFileAiThresholdTest extends \journal\MicroBookFixtureTest {
 		$threshold = ManagementFileLib::computeMicroThreshold($this->getFinancialYear($eFinancialYear['id']));
 
 		$this->assertEquals([2024, 2025], $threshold['missing'], 'sans startedAt, 2024 et l\'année entamée au 01/07 manquent');
-		$this->assertEquals(['yearFirst' => 2025, 'average' => 50000.0], $threshold['conditional'], '0 + 60 000 + 90 000 divisés par trois, 2025 entière');
+		$this->assertEquals(['yearFirst' => 2025, 'average' => 50000.0, 'carried' => [], 'uncounted' => []], $threshold['conditional'], '0 + 60 000 + 90 000 divisés par trois, 2025 entière');
 
 	}
 
 	public function testAnOpenExerciseLeavesItsYear(): void {
 
 		$eFinancialYear = $this->prepare(2026);
+
+		$this->createReceipts([2024 => 1000.0, 2025 => 1000.0, 2026 => 1000.0]);
 
 		$this->updateFinancialYear($this->financialYearByYear('2025'), ['status' => \financialYear\FinancialYear::OPEN, 'closeDate' => NULL]);
 
@@ -268,6 +270,8 @@ class ManagementFileAiThresholdTest extends \journal\MicroBookFixtureTest {
 	public function testAnAccrualExerciseLeavesItsYear(): void {
 
 		$eFinancialYear = $this->prepare(2026);
+
+		$this->createReceipts([2024 => 1000.0, 2025 => 1000.0, 2026 => 1000.0]);
 
 		$this->updateFinancialYear($this->financialYearByYear('2025'), ['accountingType' => \financialYear\FinancialYear::ACCRUAL]);
 
@@ -291,6 +295,7 @@ class ManagementFileAiThresholdTest extends \journal\MicroBookFixtureTest {
 		$this->updateFinancialYear($eFinancialYear2026, ['startDate' => '2025-07-01', 'endDate' => '2026-06-30']);
 		$this->updateFinancialYear($eFinancialYear2027, ['startDate' => '2026-07-01', 'endDate' => '2027-06-30', 'accountingType' => \financialYear\FinancialYear::CASH]);
 
+		$this->createReceipts([2024 => 1000.0]);
 		$this->createOperation($eFinancialYear2026, self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2025-12-15');
 		$this->createOperation($eFinancialYear2026, self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 2000.0, '2026-01-15');
 		$this->createOperation($eFinancialYear2027, self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 4000.0, '2026-08-15');
@@ -365,7 +370,7 @@ class ManagementFileAiThresholdTest extends \journal\MicroBookFixtureTest {
 
 		$eFinancialYear = $this->prepare(2026);
 
-		$this->createOperation($eFinancialYear, self::CLASS_AGRICULTURAL, \journal\Operation::CREDIT, 1000.0, '2026-06-01');
+		$this->createReceipts([2024 => 1000.0, 2025 => 1000.0, 2026 => 1000.0]);
 		$this->createOperation($eFinancialYear, '74111', \journal\Operation::CREDIT, 500.0, '2026-06-01');
 
 		$threshold = ManagementFileLib::computeMicroThreshold($eFinancialYear);

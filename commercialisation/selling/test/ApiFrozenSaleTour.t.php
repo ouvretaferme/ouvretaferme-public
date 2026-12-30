@@ -17,7 +17,9 @@ namespace selling;
  * - une vente déclarée ne cite que des articles du marché, des moyens et un client de la structure, sur un marché
  *   ouvert (POST marketSaleUnsealed) ;
  * - un taux de TVA est un taux du pays de la structure (POST et PUT saleItem, POST et PUT compositionItem, POST sale,
- *   POST composition, PATCH sale/{id}/addProducts, PATCH composition/{id}/addProducts).
+ *   POST composition, PATCH sale/{id}/addProducts, PATCH composition/{id}/addProducts) ;
+ * - une clé que la création d'un article n'écrit pas refuse toute la liste (POST sale, POST composition, POST market,
+ *   PATCH sale/{id}/addProducts, PATCH composition/{id}/addProducts).
  *
  * Lancement : dev/test package=selling file=ApiFrozenSaleTour
  */
@@ -111,6 +113,36 @@ class ApiFrozenSaleTourTest extends MarketDeviceFixtureTest {
 			'pro' => FALSE,
 			'proPrice' => NULL,
 		]));
+
+	}
+
+	/** Les routes qui reçoivent des articles en liste. La vente et la composition reçoivent ceux des deux ajouts. */
+	private function getProductsListRoutes(Sale $eSale, int $composition): array {
+
+		return [
+			'POST sale' => fn(array $productsList) => $this->callApi('POST', 'sale', body: [
+				'customer' => $this->getCustomerOther()['id'],
+				'deliveredAt' => \Clock::date(),
+				'shipping' => NULL,
+				'preparationStatus' => Sale::DRAFT,
+				'productsList' => $productsList
+			]),
+			'POST composition' => fn(array $productsList) => $this->callApi('POST', 'composition', body: [
+				'product' => $this->getProductComposition()['id'],
+				'deliveredAt' => date('Y-m-d', \Clock::shift('+ 11 days')),
+				'productsList' => $productsList
+			]),
+			'PATCH sale/{id}/addProducts' => fn(array $productsList) => $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => $productsList], get: ['id' => $eSale['id']]),
+			'PATCH composition/{id}/addProducts' => fn(array $productsList) => $this->callApi('PATCH', 'composition/{id}/addProducts', body: ['productsList' => $productsList], get: ['id' => $composition]),
+			'POST market' => fn(array $productsList) => $this->callApi('POST', 'market', body: [
+				'customer' => $this->getCustomerOther()['id'],
+				'deliveredAt' => \Clock::date(),
+				'source' => 'sale-direct',
+				'catalogs' => [],
+				'productsList' => $productsList,
+				'preparationStatus' => Sale::DRAFT
+			]),
+		];
 
 	}
 
@@ -817,29 +849,7 @@ class ApiFrozenSaleTourTest extends MarketDeviceFixtureTest {
 		$routes = [
 			'POST saleItem' => fn() => $this->callApi('POST', 'saleItem', body: ['sale' => $eSale['id']] + $item),
 			'POST compositionItem' => fn() => $this->callApi('POST', 'compositionItem', body: ['composition' => $composition['body']['id']] + $item),
-			'POST sale' => fn() => $this->callApi('POST', 'sale', body: [
-				'customer' => $this->getCustomerOther()['id'],
-				'deliveredAt' => \Clock::date(),
-				'shipping' => NULL,
-				'preparationStatus' => Sale::DRAFT,
-				'productsList' => [$item]
-			]),
-			'POST composition' => fn() => $this->callApi('POST', 'composition', body: [
-				'product' => $eProduct['id'],
-				'deliveredAt' => date('Y-m-d', \Clock::shift('+ 11 days')),
-				'productsList' => [$item]
-			]),
-			'PATCH sale/{id}/addProducts' => fn() => $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => [$item]], get: ['id' => $eSale['id']]),
-			'PATCH composition/{id}/addProducts' => fn() => $this->callApi('PATCH', 'composition/{id}/addProducts', body: ['productsList' => [$item]], get: ['id' => $composition['body']['id']]),
-			'POST market' => fn() => $this->callApi('POST', 'market', body: [
-				'customer' => $this->getCustomerOther()['id'],
-				'deliveredAt' => \Clock::date(),
-				'source' => 'sale-direct',
-				'catalogs' => [],
-				'productsList' => [$item],
-				'preparationStatus' => Sale::DRAFT
-			]),
-		];
+		] + array_map(fn(\Closure $send): \Closure => fn() => $send([$item]), $this->getProductsListRoutes($eSale, $composition['body']['id']));
 
 		foreach($routes as $route => $call) {
 
@@ -871,6 +881,65 @@ class ApiFrozenSaleTourTest extends MarketDeviceFixtureTest {
 
 			$this->assertTrue(in_array('Item::vatRate.legal', $this->getCodes($response), TRUE), $route.' : un autre taux hors grille est refusé');
 			$this->assertEquals(5.96, Item::model()->select(['vatRate'])->whereId($create['body']['id'])->get()['vatRate'], $route.' : la ligne garde son taux');
+
+		}
+
+	}
+
+	/**
+	 * Une clé de trop dans un article se perdait derrière un 201 ou un 200 : un colisage mal écrit enregistrait l'article
+	 * sans colisage (relevé le 2026-12-26). Elle refuse toute la liste sous les codes d'un article envoyé seul, inconnue ou
+	 * connue sans que la création l'écrive, null compris. Son nom porte le rang de l'article.
+	 */
+	public function testUnwrittenFieldOfAnItemRefused(): void {
+
+		$eSale = $this->createSaleDraft();
+
+		$composition = $this->callApi('POST', 'composition', body: [
+			'product' => $this->getProductComposition()['id'],
+			'deliveredAt' => date('Y-m-d', \Clock::shift('+ 10 days')),
+			'productsList' => [$this->getItem()]
+		]);
+
+		$this->assertEquals(201, $composition['status'], 'témoin : la composition est créée');
+
+		$item = $this->getItem(['product' => $this->getProductOther()['id']]);
+		$itemSecond = $this->getItem(['product' => $this->getProductThird()['id']]);
+
+		$cases = [
+			'colisage mal écrit, au second article' => [[$item, ['packagin' => 1.5] + $itemSecond], 'property_unknown', 'productsList[1].packagin'],
+			'clé inconnue à null' => [[['packagin' => NULL] + $item, $itemSecond], 'property_unknown', 'productsList[0].packagin'],
+			'champ que seule la modification écrit' => [[$item, ['additional' => 'Botte'] + $itemSecond], 'property_not_written', 'productsList[1].additional'],
+			'le même à null' => [[['additional' => NULL] + $item], 'property_not_written', 'productsList[0].additional'],
+			'champ calculé que la lecture rend' => [[['unitLabels' => []] + $item], 'property_not_written', 'productsList[0].unitLabels'],
+		];
+
+		$count = fn(): array => [
+			Sale::model()->whereCustomer($this->getCustomerOther())->count(),
+			Sale::model()->whereCompositionOf($this->getProductComposition())->count(),
+			Item::model()->whereSale($eSale)->count(),
+			Item::model()->whereSale($composition['body']['id'])->count(),
+		];
+
+		foreach($this->getProductsListRoutes($eSale, $composition['body']['id']) as $route => $send) {
+
+			$before = $count();
+
+			foreach($cases as $case => [$productsList, $code, $name]) {
+
+				$response = $send($productsList);
+
+				$this->assertRefusedBy($code, $response, $route.', '.$case.' : '.json_encode($response['body']));
+				$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $name), $route.', '.$case.' : le message nomme '.$name.', « '.($response['body'][0]['message'] ?? '').' »');
+
+			}
+
+			$this->assertEquals($before, $count(), $route.' : aucun refus n\'écrit de vente ni d\'article');
+
+			$response = $send([$item, $itemSecond]);
+
+			$this->assertTrue(in_array($response['status'], [200, 201], TRUE), $route.' : les mêmes articles, sans clé de trop, sont acceptés ('.json_encode($response['body']).')');
+			$this->assertTrue($before !== $count(), $route.' : et ils sont écrits');
 
 		}
 

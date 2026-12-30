@@ -152,7 +152,7 @@ class ProductUi {
 
 		if(self::acceptCreateComposition($eProduct) === FALSE) {
 
-			$h = '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+			$h = '<h3>'.s("Renseignez la TVA de votre structure pour créer une composition").'</h3>';
 			$h .= new \structure\ConfigurationUi()->updateVat($eProduct['structure'], new \Collection());
 
 			return $h;

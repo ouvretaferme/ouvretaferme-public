@@ -49,23 +49,29 @@ class StructureCommunityLib {
 	 * L'état de l'accueil et ce qu'il faut pour le rendre.
 	 *
 	 * Les deux éléments voyagent avec l'état parce que le rendu les nomme : le sous-groupe qu'on
-	 * vient de créer, et le rôle borné vers lequel l'invitation pointera.
+	 * vient de créer, et le rôle borné vers lequel l'invitation pointera. Le sous-groupe est
+	 * un sous-groupe ouvert, ou aucun : on n'invite plus dans un clos.
 	 *
 	 * `$members` est `MemberLib::countByStructure()`, que le gabarit du groupe a déjà lu.
 	 */
 	public static function getOnboarding(Structure $eStructure, \user\User $eUser, int $members): array {
 
 		$cSection = SectionLib::getByStructure($eStructure);
+		$cSectionOpen = self::getSectionsOpen($cSection);
 
 		$cRoleOwn = RoleLib::getByStructure($eStructure)
 			->find(fn(Role $eRole) => $eRole['sections'] === Role::OWN);
 
 		return [
 			'state' => static::getState($eStructure, $eUser, $cSection, $cRoleOwn, $members),
-			'eSection' => $cSection->notEmpty() ? $cSection->last() : new Section(),
+			'eSection' => $cSectionOpen->notEmpty() ? $cSectionOpen->last() : new Section(),
 			'eRole' => $cRoleOwn->first() ?? new Role()
 		];
 
+	}
+
+	private static function getSectionsOpen(\Collection $cSection): \Collection {
+		return $cSection->find(fn(Section $eSection) => $eSection->isClosed() === FALSE);
 	}
 
 	protected static function getState(Structure $eStructure, \user\User $eUser, \Collection $cSection, \Collection $cRoleOwn, int $members): string {
@@ -112,18 +118,37 @@ class StructureCommunityLib {
 	}
 
 	/**
+	 * Un réseau qui a publié une formation tourne, même sans autre membre que son administrateur : son accueil a des
+	 * dates et des inscrits à montrer, et ni le parcours de démarrage ni l'appel à inviter ne les cachent.
+	 */
+	public static function hasStarted(Structure $eStructure): bool {
+
+		return (
+			$eStructure->isNetwork() and
+			$eStructure->acceptLearning() and
+			\learning\CourseLib::existsPublishedByCommunity($eStructure)
+		);
+
+	}
+
+	/**
 	 * L'enchaînement commun : on invite, et rien d'autre. Les sous-groupes y sont facultatifs, on
 	 * ne les impose jamais.
 	 */
 	protected static function getStateManage(Structure $eStructure, \Collection $cSection, int $members): string {
 
 		// Seul dans son groupe, il reste à le peupler. Au-delà, le groupe vit et l'écran redevient
-		// des chiffres et une ventilation.
-		if($members > 1) {
+		// des chiffres et une ventilation. Une invitation partie attend sa réponse : le geste est fait, et
+		// l'appel revient si elle expire.
+		if(
+			$members > 1 or
+			InviteLib::getWaitingAddressedByStructure($eStructure)->notEmpty() or
+			self::hasStarted($eStructure)
+		) {
 			return self::NOTHING;
 		}
 
-		return $cSection->empty() ? self::INVITE : self::SECTION_CREATED;
+		return self::getSectionsOpen($cSection)->empty() ? self::INVITE : self::SECTION_CREATED;
 
 	}
 

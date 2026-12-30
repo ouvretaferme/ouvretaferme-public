@@ -123,7 +123,7 @@ class Form2065Test extends \Test {
 		$cases = $this->compute()['cases'];
 
 		$this->assertEquals(['SARL du Pré Haut', NULL, ResultLib::PRECOMPUTED], [$cases[Form2065_2026Lib::NAME]['value'], $cases[Form2065_2026Lib::EMAIL]['value'], $cases[Form2065_2026Lib::NAME]['nature']], 'la dénomination de la structure, pas d\'adresse électronique');
-		$this->assertEquals(['00000000000000', '2026-01-01', 1, 1], [$cases[Form2065_2026Lib::SIRET]['value'], $cases[Form2065_2026Lib::START]['value'], $cases[Form2065_2026Lib::SIMPLIFIED]['value'], $cases[Form2065_2026Lib::COMPUTERIZED]['value']], 'le SIRET, les dates, le régime et la comptabilité se recopient');
+		$this->assertEquals(['00000000000000', '2026-01-01', 1, 1], [$cases[Form2065_2026Lib::SIRET]['value'], $cases[Form2065_2026Lib::START]['value'], $cases[Form2065_2026Lib::SIMPLIFIED]['value'], $cases[Form2065_2026Lib::COMPUTERIZED]['value']], 'le SIRET, l\'ouverture de l\'exercice, le régime et la comptabilité informatisée');
 
 		$case = $this->compute(entries: [Form2065_2026Lib::NAME => $this->text('SARL Le Pré Haut', 'SARL du Pré Haut')])['cases'][Form2065_2026Lib::NAME];
 
@@ -132,6 +132,33 @@ class Form2065Test extends \Test {
 		$case = $this->compute(entries: [Form2065_2026Lib::NAME => $this->text('SARL Le Pré Haut', 'SARL du Bourg')])['cases'][Form2065_2026Lib::NAME];
 
 		$this->assertEquals(['from' => 'SARL du Bourg', 'to' => 'SARL du Pré Haut'], $case['changed'], 'la structure a changé de nom depuis la saisie');
+
+		$cases = $this->compute(entries: [
+			Form2065_2026Lib::START => $this->text('2026-01-15', '2026-01-01'),
+			Form2065_2026Lib::END => $this->text('2026-12-10', '2026-12-31'),
+		])['cases'];
+
+		$this->assertEquals(['2026-01-15', '2026-01-01', TRUE], [$cases[Form2065_2026Lib::START]['value'], $cases[Form2065_2026Lib::START]['computed'], $cases[Form2065_2026Lib::START]['isManual']], 'l\'ouverture se remplace sans exercice précédent');
+		$this->assertEquals(['2026-12-31', ResultLib::COPIED, FALSE], [$cases[Form2065_2026Lib::END]['value'], $cases[Form2065_2026Lib::END]['nature'], $cases[Form2065_2026Lib::END]['isManual']], 'la clôture que fixe l\'exercice suivant se recopie, malgré une saisie restée en base');
+
+	}
+
+	/** L'aide de chaque date qui se corrige, une société ayant les deux ; une date recopiée n'en a pas. */
+	public function testHelpOfTheDates(): void {
+
+		$eStructure = new \structure\Structure(['id' => \structure\FixtureLib::F5]);
+		$eFinancialYear = new \financialYear\FinancialYear(['id' => 1, 'plan' => \financialYear\FinancialYear::AGRICULTURAL, 'legalCategory' => 6598, 'eDepositShown' => new Deposit()]);
+
+		$read = function(bool $isEndEditable) use($eStructure, $eFinancialYear): array {
+
+			$text = strip_tags(new Form2065Ui()->getDeclaration($eStructure, $eFinancialYear, $this->compute(isEndEditable: $isEndEditable), TRUE));
+
+			return [str_contains($text, 'votre activité a commencé'), str_contains($text, 'comptes du liquidateur')];
+
+		};
+
+		$this->assertEquals([TRUE, TRUE], $read(TRUE), 'l\'ouverture et la clôture');
+		$this->assertEquals([TRUE, FALSE], $read(FALSE), 'la clôture que fixe l\'exercice suivant ne se saisit pas');
 
 	}
 
@@ -144,12 +171,14 @@ class Form2065Test extends \Test {
 		$this->assertEquals(FALSE, array_key_exists(Form2065_2026Lib::START, $values), 'pas une date');
 		$this->assertEquals(57500, $values[Form2065_2026Lib::NORMAL_BASE], 'le résultat au taux normal');
 
-		$this->assertEquals([FALSE, FALSE, TRUE, TRUE], [
+		$this->assertEquals([FALSE, FALSE, TRUE, TRUE, TRUE, TRUE], [
 			Form2065_2026Lib::isEditable(Form2065_2026Lib::NORMAL_BASE),
 			Form2065_2026Lib::isEditable(Form2065_2026Lib::DISTRIBUTED_TOTAL),
 			Form2065_2026Lib::isEditable(Form2065_2026Lib::SALARIES),
 			Form2065_2026Lib::isEditable(Form2065_2026Lib::NAME),
-		], 'ce que la liasse recopie ne se saisit pas');
+			Form2065_2026Lib::isEditable(Form2065_2026Lib::START),
+			Form2065_2026Lib::isEditable(Form2065_2026Lib::END),
+		], 'ce que la liasse recopie ne se saisit pas, et les deux dates se saisissent quand aucun exercice voisin ne les fixe');
 
 		$before = $this->compute(profit: 100000);
 		$after = $this->compute(profit: 100000, cAssociate: new \Collection());
@@ -198,7 +227,7 @@ class Form2065Test extends \Test {
 
 	}
 
-	private function compute(int $profit = 0, array $balances = [], array $values = [], ?\Collection $cAssociate = NULL, ?int $legalCategory = 6598, array $entries = [], array $shares = []): array {
+	private function compute(int $profit = 0, array $balances = [], array $values = [], ?\Collection $cAssociate = NULL, ?int $legalCategory = 6598, array $entries = [], array $shares = [], bool $isEndEditable = FALSE): array {
 
 		$cAssociate ??= $this->getAssociates();
 
@@ -213,6 +242,8 @@ class Form2065Test extends \Test {
 				'siret' => '00000000000000',
 				'startDate' => '2026-01-01',
 				'endDate' => '2026-12-31',
+				'isStartEditable' => TRUE,
+				'isEndEditable' => $isEndEditable,
 			],
 			balances: $balances,
 			values: $values + [

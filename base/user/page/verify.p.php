@@ -12,6 +12,10 @@ new Page()
 		// Check that user is logged in
 		user\ConnectionLib::checkLogged();
 
+		if(\user\ThrottleLib::acceptMailResend('verify-'.$data->eUserOnline['id']) === FALSE) {
+			throw new \FailAction('user\User::verifyThrottled');
+		}
+
 		$fw = new FailWatch();
 
 		\user\UserLib::triggerSendVerifyEmail($data->eUserOnline, FALSE);

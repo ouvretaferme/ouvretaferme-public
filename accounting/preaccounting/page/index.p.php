@@ -120,7 +120,8 @@ new Page(function($data) {
 				$data->nInvoicing = $fec['counts']['invoicing'];
 				$data->nWallet = $fec['counts']['wallet'];
 				$data->cWallet = $fec['cWallet'];
-				$data->cCashMissingAccount = $fec['cCashMissingAccount'];
+				$data->cCashExcluded = $fec['cCashExcluded'];
+				$data->cPaymentExcluded = $fec['cPaymentExcluded'];
 
 				// Pour avoir le lien vers la facture
 				$data->cInvoice = $fec['documents'] ?
@@ -175,13 +176,13 @@ new Page(function($data) {
 
 		$fecData = array_merge([\financialYear\FecLib::getHeader()], $operations);
 
-		if((GET('format') ?? 'csv') === 'csv') {
+		if(GET('format', ['csv', 'txt'], 'csv') === 'csv') {
 
 			throw new CsvAction($fecData, 'pre-comptabilite-ventes-'.$data->search->get('from').'-'.$data->search->get('to').'.csv');
 
 		}
 
-		$fecDataString = join("\n", array_map(fn($operation) => join('|', $operation), $fecData));
+		$fecDataString = \financialYear\FecLib::formatFecData($fecData);
 
 		$filename = \financialYear\FecLib::getFilename($data->eStructure, new \financialYear\FinancialYear());
 

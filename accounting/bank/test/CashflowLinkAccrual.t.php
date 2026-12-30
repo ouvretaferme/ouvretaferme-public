@@ -2,17 +2,18 @@
 namespace bank;
 
 /**
- * À l'engagement, le lien entre une opération bancaire et une écriture ne se monte ni ne se défait à
- * la main : « Rattacher des écritures existantes » et « Dissocier sans supprimer » disparaissent des
- * menus, et le serveur les refuse. En trésorerie, les deux gestes restent ce qu'ils étaient.
+ * À l'engagement, une écriture sans ligne de banque ne se rattache pas à une opération bancaire, et le lien ne se
+ * défait pas à la main : « Dissocier sans supprimer » disparaît du menu, et le serveur refuse les deux gestes. En
+ * trésorerie, ils restent ce qu'ils étaient.
  *
  * La raison tient à ce que l'engagement écrit : le règlement y est une pièce à part, née de l'import
- * des règlements et lettrée avec son document. Rattacher une écriture existante à un mouvement
+ * des règlements et lettrée avec son document. Écrire une contrepartie à une écriture existante
  * fabriquerait une seconde pièce de banque hors de ce circuit, et dissocier sans supprimer laisserait
  * une pièce de règlement sans mouvement, que rien ne relettre.
  *
- * Une reprise FEC fait exception : elle lie le mouvement à la ligne 512 que le fichier porte déjà, sans
- * contrepartie, donc sans seconde pièce (`CashflowLib::attach()`, `FecAttachLib`).
+ * Une écriture qui porte déjà sa ligne de banque se rattache, elle, sans contrepartie, donc sans seconde pièce : à la
+ * main (`CashflowLinkPieceTest`) ou par une reprise FEC (`CashflowLib::attach()`, `FecAttachLib`). Les écritures créées
+ * par le geste lui-même, depuis plusieurs opérations, en font une autre (`CashflowAllocateGroupAccrualTest`).
  *
  * Chaque cas parcourt les deux tenues. « Supprimer l'écriture » reste permis partout : c'est la
  * sortie qui existe à l'engagement.
@@ -44,7 +45,8 @@ class CashflowLinkAccrualTest extends BankFixtureTest {
 			$eOperation['cOperationCashflow'] = new \Collection();
 
 			$this->assertEquals($isOpen, $eOperation->acceptCashflowLinkEdit(), $accountingType.' : le lien d\'une écriture à la banque se modifie à la main');
-			$this->assertEquals($isOpen, $eOperation->acceptAttachCashflow(), $accountingType.' : le journal propose « Rattacher à une opération bancaire » sur une écriture libre');
+			$this->assertEquals($isOpen, $eOperation->acceptAttachCashflow(), $accountingType.' : le journal propose d\'écrire la banque d\'une écriture libre');
+			$this->assertFalse($eOperation->acceptLinkWithoutEntry(), $accountingType.' : sans ligne de banque, aucun lien ne se propose');
 
 		}
 
@@ -121,8 +123,8 @@ class CashflowLinkAccrualTest extends BankFixtureTest {
 
 	/**
 	 * Une reprise FEC rattache sans contrepartie : la ligne 512 du fichier est déjà la pièce de banque, et
-	 * aucune seconde pièce ne naît. C'est le seul rattachement que l'engagement laisse passer, et il ne
-	 * passe ni avec une contrepartie, ni sur une écriture saisie dans OTF.
+	 * aucune seconde pièce ne naît. L'engagement ne laisse passer ni une contrepartie, ni une écriture saisie dans OTF
+	 * sans sa ligne de banque.
 	 */
 	public function testFecImportLinkWithoutBankOperationPassesOnAccrual(): void {
 
@@ -346,7 +348,15 @@ class CashflowLinkAccrualTest extends BankFixtureTest {
 			$menuWaiting = $this->renderMenu($eCashflowWaiting);
 
 			$this->assertTrue(str_contains($menuWaiting, '/bank/cashflow:allocate'), $accountingType.' : « Créer de nouvelles écritures » est proposé');
-			$this->assertEquals($isOpen, str_contains($menuWaiting, '/bank/cashflow:attach'), $accountingType.' : « Rattacher des écritures existantes » est proposé');
+			$this->assertEquals($isOpen, str_contains($menuWaiting, '/bank/cashflow:attach'), $accountingType.' : « Rattacher des écritures existantes » est proposé sur une charge sans banque');
+
+			$hashPiece = $this->createBankPiece(self::AMOUNT, new \user\User());
+
+			$this->assertTrue(str_contains($this->renderMenu($eCashflowWaiting), '/bank/cashflow:attach'), $accountingType.' : et toujours, quand une écriture porte la ligne de banque de l\'opération');
+			$this->assertEquals($isOpen ? 'Rattacher des écritures existantes' : 'Rattacher une écriture existante', preg_match('/Rattacher [^<]* existantes?/', $this->renderMenu($eCashflowWaiting), $matches) ? $matches[0] : NULL, $accountingType.' : une seule écriture à l\'engagement');
+
+			// L'autre tenue ne doit pas la trouver
+			\journal\Operation::model()->whereHash($hashPiece)->delete();
 
 			$eCashflowAllocated = $this->createAllocatedCashflow(-self::AMOUNT);
 			$menuAllocated = $this->renderMenu($eCashflowAllocated);
@@ -355,6 +365,100 @@ class CashflowLinkAccrualTest extends BankFixtureTest {
 			$this->assertTrue(str_contains($this->renderOperationIcon($eCashflowAllocated), '/journal/'), $accountingType.' : le repère des écritures les ouvre');
 
 		}
+
+	}
+
+	/**
+	 * En partie double, une écriture est un groupe entier : une opération qui en porte une ne se dit pas au pluriel parce
+	 * qu'elle a deux lignes. Le livre des recettes compte ses lignes.
+	 */
+	public function testAnEntryIsCountedOncePerGroup(): void {
+
+		if($this->requireAllocationDecor(-self::AMOUNT) === FALSE) {
+			return;
+		}
+
+		// En trésorerie, les deux gestes se proposent
+		$this->setAccountingType(\financialYear\FinancialYear::CASH);
+
+		$eCashflow = $this->createAllocatedCashflow(-self::AMOUNT);
+		$hash = $this->getAllocationHash($eCashflow);
+
+		$this->assertEquals([['Supprimer l\'écriture'], ['Dissocier sans supprimer l\'écriture']], $this->readGestures($eCashflow, FALSE), 'une écriture de deux lignes, au singulier');
+		$this->assertEquals([['Supprimer les écritures'], ['Dissocier sans supprimer les écritures']], $this->readGestures($eCashflow, TRUE), 'au livre des recettes, ses deux lignes se comptent');
+
+		$eStructure = new \structure\Structure($this->eStructure->getArrayCopy());
+		$cOperation = \journal\OperationLib::getOperationsForUnlink($eCashflow);
+
+		$panel = $this->renderDeallocate($eStructure, $eCashflow, $cOperation);
+
+		foreach(['Écriture qui sera supprimée', 'L\'écriture et ses 2 lignes</b> seront supprimées'] as $text) {
+			$this->assertTrue(str_contains($panel, $text), 'une écriture : '.$text);
+		}
+
+		$this->assertFalse(str_contains($panel, 'Supprimer les'), 'une écriture : aucun bouton au pluriel');
+
+		// Une seconde écriture liée à la même opération, comme celle d'un autre règlement
+		$cOperationOther = \journal\OperationLib::getByHash($this->createBankPiece(self::AMOUNT, new \user\User()));
+		$panel = $this->renderDeallocate($eStructure, $eCashflow, \journal\OperationLib::getByHashes([$hash, $cOperationOther->first()['hash']]));
+
+		foreach(['Écritures qui seront supprimées', 'Les 2 écritures</b> seront supprimées', 'Supprimer les écritures'] as $text) {
+			$this->assertTrue(str_contains($panel, $text), 'deux écritures de deux lignes : '.$text);
+		}
+
+		$cOperation = \journal\OperationLib::getOperationsForUnlink($eCashflow);
+		$panel = $this->renderDeallocate($eStructure, $eCashflow, $cOperation, 'dissociate');
+
+		foreach(['Dissocier l\'écriture liée', 'Ligne du compte banque 512 qui sera supprimée', 'Écriture qui restera dans la comptabilité', 'Le reste de l\'écriture'] as $text) {
+			$this->assertTrue(str_contains($panel, $text), 'dissocier une écriture : '.$text);
+		}
+
+		$panel = $this->renderDeallocate($eStructure, $eCashflow, \journal\OperationLib::getByHashes([$hash, $cOperationOther->first()['hash']]), 'dissociate');
+
+		foreach(['Dissocier les écritures liées', 'Lignes du compte banque 512 qui seront supprimées', 'Écritures qui resteront dans la comptabilité', 'Le reste de chaque écriture'] as $text) {
+			$this->assertTrue(str_contains($panel, $text), 'en dissocier deux : '.$text);
+		}
+
+	}
+
+	/** Les deux gestes du menu d'une opération, tels qu'ils se lisent. */
+	private function readGestures(Cashflow $eCashflow, bool $isCashReceipts): array {
+
+		$eCashflow['nOperationGroup'] = 2;
+
+		$ui = new class extends CashflowUi {
+
+			public function renderGestures(Cashflow $eCashflow, bool $isCashReceipts): string {
+				return $this->getOperationGestures($eCashflow, $isCashReceipts);
+			}
+
+		};
+
+		// Supprimer demande un compte qui tient la comptabilité
+		$eUserOnline = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline(\user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get());
+
+		try {
+			$gestures = html_entity_decode($ui->renderGestures($eCashflow, $isCashReceipts), ENT_QUOTES);
+		} finally {
+			\user\ConnectionLib::setOnline($eUserOnline);
+		}
+
+		preg_match_all('/Supprimer l[^<]*/', $gestures, $deleted);
+		preg_match_all('/Dissocier sans supprimer l[^<]*/', $gestures, $dissociated);
+
+		return [array_map(trim(...), $deleted[0]), array_map(trim(...), $dissociated[0])];
+
+	}
+
+	private function renderDeallocate(\structure\Structure $eStructure, Cashflow $eCashflow, \Collection $cOperation, string $action = 'delete'): string {
+
+		$panel = new CashflowUi()->getDeallocate($eStructure, $eCashflow, $cOperation, new \selling\Invoice(), $action, new \Collection());
+
+		return html_entity_decode($panel->title.' '.$panel->documentTitle.' '.$panel->body.' '.$panel->footer, ENT_QUOTES);
 
 	}
 
@@ -397,6 +501,8 @@ class CashflowLinkAccrualTest extends BankFixtureTest {
 
 		$cFinancialYear = new \Collection([$this->getFinancialYear()]);
 		\journal\OperationLib::fillForAttach($cFinancialYear);
+
+		\journal\OperationLib::fillFreeBankLine(new \Collection([$eCashflow]));
 
 		return $ui->renderAccountingMenu($this->eStructure, $eCashflow, $cFinancialYear);
 

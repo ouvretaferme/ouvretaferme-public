@@ -293,7 +293,7 @@ class ClosingCashLedgerTest extends \preaccounting\FecFixtureTest {
 
 			$detail = FinancialYearUi::getCheckDetail($checks['cashLedger'], $this->getFinancialYear());
 
-			$this->assertTrue(str_contains($detail, 'Le bouton « Corriger » de la page du cahier'), $label.' : le renvoi au détail de la page du cahier');
+			$this->assertTrue(str_contains($detail, 'Sur la page du cahier, ouvrez « Corriger »'), $label.' : le renvoi au détail de la page du cahier');
 			$this->assertFalse(str_contains($detail, \cash\RegisterUi::getName($eRegister)), $label.' : les cahiers se lisent au tableau');
 
 		});

@@ -17,3 +17,9 @@ Touffe en fin d'été. Calé sur l'ancien module. Proportions tenues de mémoire
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#56a03c`, `#78bd4c` les feuilles · `#f2c832` les fleurs.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : la feuille de trèfle, trois folioles en cœur échancré, chacune d'un seul vert. Huit grands trèfles au lieu de nombreux petits : l'échelle est exagérée d'au moins quatre fois.
+- Trait 2, nouveau : les tiges charnues rouges, `#a8343e`.
+- Trait 3 : trois fleurs jaunes à cinq pétales, chacune sur sa hampe.
+- Source : Landcare Research NZ (tiges charnues vertes ou pourpres, folioles échancrées de 10 à 32 mm, pétales jaunes d'environ 1,5 cm), https://floraseries.landcareresearch.co.nz/taxa/70164cc9-986c-47f8-a78b-0cb9a4a8e27a

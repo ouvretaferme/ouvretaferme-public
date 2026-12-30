@@ -34,4 +34,10 @@ Source : aucune photo. Le poulailler mobile de l'Atelier Paysan, 42 m² pour 250
 
 ## Modèle
 
-`poulailler-mobile.js`, engendré par le skill `3d-batiment` depuis la fiche qu'il embarque : il se retouche par elle, jamais à la main. 584 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 10,99 m avec ce qui est posé autour, 3,34 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+`poulailler-mobile.js`, généré par Blender depuis `poulailler-mobile.blend` (skill 3d). 692 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 10,99 m avec ce qui est posé autour, 3,34 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une maison posée au sol, dont les roues sont plaquées aux murs.
+- Trait retenu : une cabane levée à 0,52 m sur son châssis, quatre roues à moyeu, un timon dans l'axe du pignon ; les pondoirs à cloisons sous leur couvercle en pente ; la trappe des poules ouverte sur sa rampe, la porte et ses deux marches.
+- Triangles 584 avant, 692 après, maximum 876.
+- Source : cette fiche, aucune photo mesurée.

@@ -42,3 +42,11 @@ Touffe en pleine floraison, de juillet aux premières gelées, au potager en pla
 
 ## Jugement à l'aveugle (reprise r4)
 Lot 38, trois juges. Les trois le nomment zinnia, un sûr, deux hésitants, sur les rosaces plates magenta et écarlates à petit cœur jaune et les feuilles opposées ; seconde hypothèse rose ou dahlia. La t4 n'avait que 1 sur 3 (pivoine ×2). Défaut nommé : les fleurs font roses ou renoncules en papier, le feuillage est clairsemé, et dans le rang ce sont des pastilles roses.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les têtes sont des roues plates fendues, les rangs de ligules ne se séparent pas.
+- Trait retenu : trois rangs de ligules superposés (huit, sept et cinq), le rang du dehors à l'ombre, un petit coeur jaune brun ; une paire de feuilles opposées par tige.
+- Ton : le clair et le sombre d'une même couleur viennent des normales écrites dans le module.
+- Triangles 59 avant, 87 après, maximum 88.
+- À savoir : trois rangs quand la fiche en dit deux : le troisième fait lire la tête comme un dahlia plat.
+- Source : cette fiche, aucune photo mesurée.

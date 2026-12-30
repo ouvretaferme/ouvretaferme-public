@@ -30,10 +30,17 @@ Source : aucune photo. Le roncier de friche et de lisière, fourré de ronces qu
 | Clair | `#4f7d3c` | le dessus des masses |
 | Moyen | `#2f5a2f` | les flancs |
 | Sombre | `#24202a` | les mûres |
-| Fleur | `#f6f3ea` | les fleurs blanches |
+| Fleur | `#b8323c` | les fleurs blanches |
 
 Des tiges en arceau ont été essayées : à cette taille elles se lisaient comme des pattes.
 
 ## Modèle
 
-`roncier.js`, 226 triangles, 4 couleurs, plafond d'un objet 900 : 12 mûres et 4 fleurs de six triangles chacune. Généré par Blender depuis `roncier.blend` (skill 3d). Sans ancre.
+`roncier.js`, 234 triangles, 4 couleurs, plafond d'un objet 900 : 12 mûres et 4 fleurs de six triangles chacune. Généré par Blender depuis `roncier.blend` (skill 3d). Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une plaque, des fleurs et des mûres mêlées.
+- Trait retenu : dix arceaux feuillus qui plongent au sol depuis deux pieds, des mûres rouges et noires.
+- Couleurs : `#f6f3ea` (fleurs) devient `#b8323c` (mûres rouges).
+- Triangles 226 avant, 234 après.
+- Source : cette fiche, aucune photo mesurée.

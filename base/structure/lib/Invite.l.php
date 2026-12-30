@@ -29,67 +29,138 @@ class InviteLib extends InviteCrud {
 	}
 
 	/**
-	 * Le lien d'invitation d'un groupe entier : une invitation sans adresse, sans limite et sans
-	 * sous-groupe, qui vaut pour qui l'ouvre et autant de fois qu'on veut.
+	 * Le lien d'invitation d'un groupe : une invitation sans adresse ni limite, qui vaut pour qui l'ouvre et autant de fois
+	 * qu'on veut. Un lien vaut pour un rôle et un sous-groupe : sans les nommer, c'est celui du groupe entier, au rôle de
+	 * son public ordinaire.
+	 *
+	 * Le rôle entre dans la recherche : la page publique d'une collecte mène au lien du groupe, et celui
+	 * d'un autre rôle, qui a la même forme, y ferait entrer n'importe quelle ferme à ce rôle.
 	 */
-	public static function getLinkByStructure(Structure $eStructure): Invite {
+	public static function getLinkByStructure(Structure $eStructure, Role $eRole = new Role(), Section $eSection = new Section()): Invite {
+
+		if($eRole->empty()) {
+			$eRole = self::getLinkRole($eStructure);
+		}
+
+		if($eRole->empty()) {
+			return new Invite();
+		}
 
 		return Invite::model()
-			->select(['id', 'key'])
+			->select(['id', 'key', 'email', 'memberRole', 'memberSection', 'used', 'limit', 'expiresAt'])
 			->whereStructure($eStructure)
 			->whereType(Invite::MEMBER)
 			->whereStatus(Invite::PENDING)
+			->whereMemberRole($eRole)
 			->whereEmail(NULL)
 			->whereLimit(NULL)
-			->whereMemberSection(NULL)
+			->whereMemberSection($eSection->empty() ? NULL : $eSection)
+			->or(
+				fn() => $this->whereExpiresAt(NULL),
+				fn() => $this->whereExpiresAt('>=', \Clock::date())
+			)
+			->sort(['id' => SORT_ASC])
 			->get();
 
 	}
 
-	public static function createLinkByStructure(Structure $eStructure): Invite {
+	/**
+	 * Les liens encore valables d'un réseau, un par rôle et sous-groupe, pour le panneau qui les copie : celui que
+	 * `getLinkByStructure()` rend, et à défaut un lien au nombre d'usages limité.
+	 */
+	public static function getLinksByStructure(Structure $eStructure): \Collection {
+
+		$cInvite = self::applyValid(Invite::model())
+			->select(Invite::getSelection())
+			->where('m1.structure', $eStructure)
+			->where('m1.type', Invite::MEMBER)
+			->where('m1.email', NULL)
+			->sort(['m1.id' => SORT_ASC])
+			->getCollection()
+			->find(fn(Invite $eInvite) => $eInvite->acceptMemberRole());
+
+		$cInviteLink = new \Collection();
+
+		foreach($cInvite as $eInvite) {
+
+			$combination = $eInvite->getCombination();
+
+			if(
+				$cInviteLink->offsetExists($combination) === FALSE or
+				($cInviteLink[$combination]['limit'] !== NULL and $eInvite['limit'] === NULL)
+			) {
+				$cInviteLink[$combination] = $eInvite;
+			}
+
+		}
+
+		return $cInviteLink;
+
+	}
+
+	/**
+	 * Le rôle que donne le lien d'un groupe, celui de son public ordinaire. Vide quand le groupe n'a pas
+	 * de tel public, donc pas de lien.
+	 */
+	private static function getLinkRole(Structure $eStructure): Role {
 
 		$roles = $eStructure->getAudienceRoles();
 
 		if(array_key_exists('member', $roles) === FALSE) {
-			throw new \NotExpectedAction('Ce type de groupe ne propose pas de lien');
+			return new Role();
 		}
 
-		$cRole = RoleLib::getByStructure($eStructure);
-		$eRole = $cRole->find(fn(Role $eRole) => $eRole['fqn'] === $roles['member'])->first() ?? new Role();
+		return RoleLib::getOne($eStructure, $roles['member']);
+
+	}
+
+	/**
+	 * Le lien d'un rôle et d'un sous-groupe, celui qui existe ou un neuf. Ils se jugent avant qu'on cherche le lien : celui
+	 * d'un rôle qui demande une adresse ne se rend pas, même déjà écrit.
+	 */
+	public static function createLinkByStructure(Structure $eStructure, Role $eRole = new Role(), Section $eSection = new Section()): Invite {
 
 		if($eRole->empty()) {
-			throw new \NotExpectedAction('Rôle '.$roles['member'].' absent de ce groupe');
+			$eRole = self::getLinkRole($eStructure);
 		}
+
+		if($eRole->empty()) {
+			throw new \NotExpectedAction('Ce groupe n\'a pas de rôle de membre, il ne propose pas de lien');
+		}
+
+		$fw = new \FailWatch();
+
+		$eInviteNew = new Invite([
+			'structure' => $eStructure,
+			'type' => Invite::MEMBER,
+			'used' => 0,
+			'limit' => NULL,
+			'expiresAt' => NULL,
+			'cRole' => RoleLib::getByStructure($eStructure),
+			'cSection' => SectionLib::getByStructure($eStructure, onlyOpen: TRUE)
+		]);
+
+		$eInviteNew->build(['memberRole', 'memberSection', 'email'], [
+			'memberRole' => $eRole['id'],
+			'memberSection' => $eSection->empty() ? '' : $eSection['id'],
+			'email' => ''
+		]);
+
+		if($eInviteNew->acceptCreate() === FALSE) {
+			Invite::fail('closed', [$eStructure]);
+		}
+
+		$fw->validate();
 
 		Invite::model()->beginTransaction();
 
-		Structure::model()
-			->whereId($eStructure)
-			->getForUpdate();
+		Structure::model()->lockForUpdate($eStructure);
 
-		$eInvite = self::getLinkByStructure($eStructure);
+		$eInvite = self::getLinkByStructure($eStructure, $eRole, $eSection);
 
 		if($eInvite->empty()) {
-
-			$fw = new \FailWatch();
-
-			$eInvite = new Invite([
-				'structure' => $eStructure,
-				'type' => Invite::MEMBER,
-				'cRole' => $cRole,
-				'cSection' => SectionLib::getByStructure($eStructure, onlyOpen: TRUE)
-			]);
-
-			$eInvite->build(['memberRole', 'memberSection', 'email'], [
-				'memberRole' => $eRole['id'],
-				'memberSection' => '',
-				'email' => ''
-			]);
-
-			if($fw->ok()) {
-				self::create($eInvite);
-			}
-
+			$eInvite = $eInviteNew;
+			self::create($eInvite);
 		}
 
 		Invite::model()->commit();
@@ -103,9 +174,8 @@ class InviteLib extends InviteCrud {
 	 */
 	public static function countMembersByRoleFqn(Structure $eStructure, string $fqn): int {
 
-		return self::applyWaiting(Invite::model())
+		return self::applyWaiting(Invite::model(), $eStructure)
 			->join(Role::model(), 'm1.memberRole = m2.id')
-			->where('m1.structure', $eStructure)
 			->where('m2.fqn', $fqn)
 			->count();
 
@@ -113,10 +183,9 @@ class InviteLib extends InviteCrud {
 
 	public static function getWaitingByRoleFqn(Structure $eStructure, string $fqn): \Collection {
 
-		return self::applyWaiting(Invite::model())
+		return self::applyWaiting(Invite::model(), $eStructure)
 			->join(Role::model(), 'm1.memberRole = m2.id')
 			->select(['email', 'createdAt'])
-			->where('m1.structure', $eStructure)
 			->where('m2.fqn', $fqn)
 			->sort(['m1.createdAt' => SORT_ASC])
 			->getCollection();
@@ -127,16 +196,43 @@ class InviteLib extends InviteCrud {
 	 * Une invitation attend tant que personne ne s'en est servi : en cours, jamais utilisée, ni épuisée
 	 * ni expirée. Un lien reste en cours après chaque arrivée (`accept()`), et sans limite il ne
 	 * s'épuise jamais : compté tant qu'il est en cours, il attendrait pour toujours. Une invitation
-	 * expirée sort dès le lendemain de sa date, sans attendre son nettoyage (`clean()`).
+	 * expirée sort dès le lendemain de sa date, sans attendre son nettoyage (`clean()`). Dans un réseau, une personne déjà
+	 * membre n'a plus à répondre (`getMemberSql()`).
 	 *
 	 * Les conditions portent l'alias `m1.`, les lectures joignant le rôle.
 	 */
-	private static function applyWaiting(InviteModel $mInvite): InviteModel {
+	private static function applyWaiting(InviteModel $mInvite, Structure $eStructure): InviteModel {
+
+		return self::applyValid($mInvite)
+			->where('m1.structure', $eStructure)
+			->where('m1.type', Invite::MEMBER)
+			->where('m1.used', 0)
+			->where('NOT '.self::getMemberSql(), if: $eStructure->isNetwork());
+
+	}
+
+	/**
+	 * L'adresse de l'invitation est-elle celle d'un membre : la personne est entrée par un lien, et son invitation reste,
+	 * pour que l'e-mail reçu la mène encore au réseau. Les deux colonnes ignorent la casse, comme `Invite::acceptEmail()`.
+	 */
+	private static function getMemberSql(): \Sql {
+
+		return new MemberModel()
+			->join(new \user\UserModel(), 's1.user = s2.id')
+			->where('s1.structure', new \Sql('m1.structure'))
+			->where('s1.role', '!=', NULL)
+			->where('s2.email', new \Sql('m1.email'))
+			->existsSql();
+
+	}
+
+	/**
+	 * Une invitation qui peut encore être acceptée, la règle de `Invite::isValid()`.
+	 */
+	private static function applyValid(InviteModel $mInvite): InviteModel {
 
 		return $mInvite
-			->where('m1.type', Invite::MEMBER)
 			->where('m1.status', Invite::PENDING)
-			->where('m1.used', 0)
 			->or(
 				fn() => $this->where('m1.limit', NULL),
 				fn() => $this->where('m1.limit', '>', new \Sql('m1.used')),
@@ -152,8 +248,23 @@ class InviteLib extends InviteCrud {
 	 * Les invitations encore valables qui attendent ce compte. Une invitation par adresse se retrouve
 	 * par celle du compte ; une invitation par lien n'en porte aucune, et seule sa clé, que la personne
 	 * a eue en main, la retrouve.
+	 *
+	 * La clé reçue suit le frein de `getByKey()` : un poste qui en essaie trop d'inconnues ne trouve plus que les
+	 * invitations de son adresse. Une clé qui a servi reste connue, et ne compte pas.
 	 */
 	public static function getValidByUser(\user\User $eUser, ?string $key = NULL): \Collection {
+
+		if($key === '' or \user\ThrottleLib::acceptInvite() === FALSE) {
+			$key = NULL;
+		}
+
+		if(
+			$key !== NULL and
+			Invite::model()->whereKey($key)->exists() === FALSE
+		) {
+			\user\ThrottleLib::failInvite();
+			$key = NULL;
+		}
 
 		$cInvite = Invite::model()
 			->select(Invite::getSelection())
@@ -172,11 +283,26 @@ class InviteLib extends InviteCrud {
 				fn() => $this->whereLimit(NULL),
 				fn() => $this->whereLimit('>', new \Sql(Invite::model()->field('used'))),
 			)
-			->getCollection();
+			->getCollection()
+			->find(fn(Invite $eInvite) => $eInvite->acceptMemberRole());
 
 		self::fillShop($cInvite);
 
 		return $cInvite;
+
+	}
+
+	/**
+	 * L'invitation d'un réseau d'où part la création d'une ferme, tant qu'elle vaut pour ce compte : la page qui la crée n'en
+	 * porte que la clé.
+	 */
+	public static function getNetworkByUser(\user\User $eUser, string $key): Invite {
+
+		return self::getValidByUser($eUser, $key)->find(
+			fn(Invite $eInvite) => $eInvite['key'] === $key and $eInvite->isNetworkMember(),
+			limit: 1,
+			default: new Invite()
+		);
 
 	}
 
@@ -198,15 +324,32 @@ class InviteLib extends InviteCrud {
 	 * Les invitations de membre envoyées à une adresse qui attendent encore leur réponse
 	 * (`applyWaiting()`), les plus anciennes d'abord. Un lien à partager n'y entre pas : personne ne
 	 * l'a reçu, il n'attend la réponse de personne, et il reste en cours après chaque arrivée.
+	 *
+	 * `$onlyLate` ne garde que celles envoyées ou renvoyées (`resend()`) depuis au moins
+	 * `StructureSetting::INVITE_UNANSWERED_DAYS` jours.
 	 */
-	public static function getWaitingAddressedByStructure(Structure $eStructure): \Collection {
+	public static function getWaitingAddressedByStructure(Structure $eStructure, bool $onlyLate = FALSE): \Collection {
 
-		return self::applyWaiting(Invite::model())
+		return self::applyWaiting(Invite::model(), $eStructure)
 			->select(Invite::getSelection())
-			->where('m1.structure', $eStructure)
 			->where('m1.email', '!=', NULL)
+			->where('m1.createdAt', '<', fn() => date('Y-m-d', strtotime(\Clock::date().' - '.(StructureSetting::INVITE_UNANSWERED_DAYS - 1).' DAY')), if: $onlyLate)
 			->sort(['m1.createdAt' => SORT_ASC, 'm1.id' => SORT_ASC])
 			->getCollection();
+
+	}
+
+	/**
+	 * Une invitation expirée ou épuisée garde son statut jusqu'à son nettoyage (`clean()`) sans plus pouvoir être
+	 * acceptée : elle n'empêche pas d'inviter de nouveau la même adresse.
+	 */
+	public static function existsValidByEmail(Structure $eStructure, string $email, Invite $eInviteExcept): bool {
+
+		return self::applyValid(Invite::model())
+			->where('m1.structure', $eStructure)
+			->where('m1.email', $email)
+			->where('m1.id', '!=', fn() => $eInviteExcept, if: $eInviteExcept->notEmpty())
+			->exists();
 
 	}
 
@@ -234,16 +377,36 @@ class InviteLib extends InviteCrud {
 	 * Les invitations en cours, puis les terminées. Une invitation épuisée ou expirée reste lisible
 	 * jusqu'à son nettoyage (`clean()`), sous son propre intitulé : sous « Les invitations en cours »,
 	 * elle ferait mentir le titre, et le compteur des invitations en attente (`applyWaiting()`) l'a
-	 * déjà écartée.
+	 * déjà écartée. Celle d'une personne entrée dans le réseau par un autre chemin les rejoint.
 	 */
 	public static function splitFinished(\Collection $cInvite): array {
 
-		$isOpen = fn(Invite $eInvite) => ($eInvite->acceptLimit() and $eInvite->acceptExpired());
+		self::fillMember($cInvite);
 
 		return [
-			$cInvite->find($isOpen),
-			$cInvite->find(fn(Invite $eInvite) => $isOpen($eInvite) === FALSE)
+			$cInvite->find(fn(Invite $eInvite) => $eInvite->isValid() and $eInvite['isMember'] === FALSE),
+			$cInvite->find(fn(Invite $eInvite) => $eInvite->isValid() === FALSE or $eInvite['isMember'])
 		];
+
+	}
+
+	/**
+	 * Dit de chaque invitation d'une liste, toutes de la même structure, si son adresse est déjà celle d'un membre du réseau,
+	 * en une lecture. Ailleurs, la question ne se pose pas : un membre d'une AMAP accepte une invitation de producteur.
+	 */
+	public static function fillMember(\Collection $cInvite): void {
+
+		$eStructure = $cInvite->empty() ? new Structure() : $cInvite->first()['structure'];
+
+		$cInviteMember = ($eStructure->notEmpty() and $eStructure->isNetwork())
+			? Invite::model()
+				->select('id')
+				->where('m1.id', 'IN', $cInvite->getIds())
+				->where(self::getMemberSql())
+				->getCollection(index: 'id')
+			: new \Collection();
+
+		$cInvite->map(fn(Invite $eInvite) => $eInvite['isMember'] = $cInviteMember->offsetExists($eInvite['id']));
 
 	}
 
@@ -252,9 +415,8 @@ class InviteLib extends InviteCrud {
 	 */
 	public static function countAdminsByStructure(Structure $eStructure): int {
 
-		return self::applyWaiting(Invite::model())
+		return self::applyWaiting(Invite::model(), $eStructure)
 			->join(Role::model(), 'm1.memberRole = m2.id')
-			->where('m1.structure', $eStructure)
 			->where('m2.admin', TRUE)
 			->count();
 
@@ -263,7 +425,8 @@ class InviteLib extends InviteCrud {
 	/**
 	 * L'invitation que porte une clé. La clé vaut preuve à elle seule : un poste qui en essaie trop
 	 * d'inconnues ne lit plus rien, même une clé juste, le temps de la fenêtre. Une clé vide n'est pas
-	 * un essai, la page s'ouvre aussi sans elle.
+	 * un essai, la page s'ouvre aussi sans elle. Le lien d'un rôle qui demande une adresse s'ouvre comme
+	 * une invitation retirée (`Invite::acceptMemberRole()`).
 	 */
 	public static function getByKey(string $key, bool $onlyPending = TRUE): Invite {
 
@@ -281,6 +444,14 @@ class InviteLib extends InviteCrud {
 
 		if($eInvite->empty() and $key !== '') {
 			\user\ThrottleLib::failInvite();
+		}
+
+		if(
+			$onlyPending and
+			$eInvite->notEmpty() and
+			$eInvite->acceptMemberRole() === FALSE
+		) {
+			return new Invite();
 		}
 
 		self::fillShop(new \Collection([$eInvite]));
@@ -447,15 +618,14 @@ class InviteLib extends InviteCrud {
 	}
 
 	/**
-	 * Une invitation par adresse d'une liste, au même rôle, que `createCollection()` écrit ensuite. Une
-	 * adresse écrite deux fois n'en fait qu'une : l'étape `duplicate` de `build()` ne voit que les
-	 * invitations déjà en base, pas sa voisine dans la même liste. Chaque refus d'adresse se range sous
-	 * la zone de texte, seul champ d'adresse du formulaire.
+	 * Les adresses d'une zone de texte, séparées par une virgule, un point-virgule, une espace ou un
+	 * retour à la ligne, sans adresse répétée.
 	 *
-	 * La date d'expiration ne se demande qu'au bureau (`$input`) : elle se lit une fois pour toute la
-	 * liste, une date passée ne disant son refus qu'une fois.
+	 * La casse se replie ici pour le seul dédoublonnage : c'est `build()` qui écrit l'adresse.
+	 *
+	 * @return string[]
 	 */
-	public static function prepareCollection(Structure $eStructure, Role $eRole, string $emailsPosted, array $input = []): \Collection {
+	public static function splitEmails(string $emailsPosted): array {
 
 		$emails = [];
 
@@ -466,6 +636,24 @@ class InviteLib extends InviteCrud {
 			}
 
 		}
+
+		return array_values($emails);
+
+	}
+
+	/**
+	 * Une invitation par adresse d'une liste, au même rôle, que `createCollection()` écrit ensuite. Une
+	 * adresse écrite deux fois n'en fait qu'une : l'étape `duplicate` de `build()` ne voit que les
+	 * invitations déjà en base, pas sa voisine dans la même liste. Chaque refus d'adresse se range sous
+	 * la zone de texte, seul champ d'adresse du formulaire.
+	 *
+	 * La date d'expiration ne se demande qu'au bureau d'une AMAP (`$input`) : elle se lit une fois pour toute la
+	 * liste, une date passée ne disant son refus qu'une fois. Ailleurs, l'invitation n'expire pas. Le sous-groupe vaut
+	 * lui aussi pour toute la liste, et son refus passe avant celui des adresses.
+	 */
+	public static function prepareCollection(Structure $eStructure, Role $eRole, string $emailsPosted, array $input = [], Section $eSection = new Section()): \Collection {
+
+		$emails = self::splitEmails($emailsPosted);
 
 		// Avant tout `build()`, dont l'étape `duplicate` lit la base une fois par adresse.
 		if(count($emails) > StructureSetting::INVITE_START_LIMIT) {
@@ -480,9 +668,34 @@ class InviteLib extends InviteCrud {
 			'expiresAt' => NULL
 		]);
 
-		if($eRole['admin']) {
+		if(
+			$eRole['admin'] and
+			$eStructure->isAmap()
+		) {
 			$eInviteExpires->build(['expiresAt'], $input);
 		}
+
+		if($emails === []) {
+			return new \Collection();
+		}
+
+		$inputRole = [
+			'memberRole' => $eRole['id'],
+			'memberSection' => $eSection->empty() ? '' : $eSection['id']
+		];
+
+		$fw = new \FailWatch();
+
+		// Le rôle et le sous-groupe se jugent avec la première adresse, un administrateur ne s'invitant pas sans elle
+		new Invite([
+			'structure' => $eStructure,
+			'type' => Invite::MEMBER,
+			'email' => $emails[0],
+			'cRole' => $cRole,
+			'cSection' => $cSection
+		])->build(['memberRole', 'memberSection'], $inputRole);
+
+		$fw->validate();
 
 		$cInvite = new \Collection();
 
@@ -496,9 +709,7 @@ class InviteLib extends InviteCrud {
 				'expiresAt' => $eInviteExpires['expiresAt']
 			]);
 
-			$eInvite->build(['memberRole', 'memberSection', 'email', 'limit'], [
-				'memberRole' => $eRole['id'],
-				'memberSection' => '',
+			$eInvite->build(['memberRole', 'memberSection', 'email', 'limit'], $inputRole + [
 				'email' => $email
 			], new \PropertyList()->setWrapper(fn(string $property): string => ($property === 'email') ? 'emails' : $property));
 
@@ -508,7 +719,7 @@ class InviteLib extends InviteCrud {
 
 		// L'état de la structure vaut pour toute la liste : un refus suffit.
 		if($cInvite->notEmpty() and $cInvite->first()->acceptCreate() === FALSE) {
-			Invite::fail('closed');
+			Invite::fail('closed', [$eStructure]);
 		}
 
 		return $cInvite;
@@ -540,30 +751,62 @@ class InviteLib extends InviteCrud {
 
 	}
 
+	/**
+	 * Dit à la page de l'invitation si le compte connecté est déjà celui d'une autre fiche client de la structure.
+	 */
+	public static function prepareCustomer(Invite $e, \user\User $eUser): void {
+
+		if($e->notEmpty()) {
+			$e['customerLinked'] = self::isCustomerLinkedElsewhere($e, $eUser);
+		}
+
+	}
+
+	/**
+	 * Les invitations que le compte peut accepter : celle d'une seconde fiche client de la même structure reste en
+	 * attente sans lui être proposée (`validateJoin()`).
+	 */
+	public static function filterCustomerLinked(\Collection $cInvite, \user\User $eUser): \Collection {
+
+		return $cInvite->find(fn(Invite $eInvite) => self::isCustomerLinkedElsewhere($eInvite, $eUser) === FALSE);
+
+	}
+
+	/**
+	 * Les invitations sans celles d'un réseau que le compte connecté a déjà rejoint, par un lien ou par une autre invitation :
+	 * leur page le renvoie au réseau, et il n'aurait nulle part où les refuser.
+	 */
+	public static function filterNetworkJoined(\Collection $cInvite): \Collection {
+
+		return $cInvite->find(fn(Invite $eInvite) => ($eInvite->isNetworkMember() and $eInvite->isJoined()) === FALSE);
+
+	}
+
 	public static function validateJoin(Invite $eInvite, ?string $wrapper = NULL): void {
 
 		if(
 			$eInvite->empty() or
-			$eInvite['status'] !== Invite::PENDING
+			$eInvite['status'] !== Invite::PENDING or
+			$eInvite->acceptMemberRole() === FALSE
 		) {
 			Invite::fail('invalidKey', wrapper: $wrapper);
 			return;
 		}
 
 		if($eInvite->acceptExpired() === FALSE) {
-			Invite::fail('invalidExpired', wrapper: $wrapper);
+			Invite::fail('invalidExpired', [$eInvite['structure']], $wrapper);
 			return;
 		}
 
-		if($eInvite->acceptAmapActive() === FALSE) {
-			Invite::fail('amapClosed', wrapper: $wrapper);
+		if($eInvite->acceptStructureActive() === FALSE) {
+			Invite::fail($eInvite['structure']->isAmap() ? 'amapClosed' : 'structureClosed', [$eInvite['structure']], $wrapper);
 			return;
 		}
 
 		if(
 			$eInvite->acceptLimit() === FALSE
 		) {
-			Invite::fail('invalidLimit', wrapper: $wrapper);
+			Invite::fail('invalidLimit', [$eInvite['structure']], $wrapper);
 		}
 
 		$eUserOnline = \user\ConnectionLib::getOnline();
@@ -575,7 +818,14 @@ class InviteLib extends InviteCrud {
 		if($eInvite->isJoined()) {
 			Invite::fail('alreadyJoined', [$eInvite['structure']], $wrapper);
 		}
-		
+
+		// Un compte déjà rattaché à une autre fiche client de la structure : `associateUser()` tairait le doublon, et
+		// l'invitation partirait consommée, e-mail compris, sans rien avoir rattaché. La fiche invitée le dit à la
+		// structure, qui seule peut fusionner (`CustomerUi::getRecordAccount()`).
+		if(self::isCustomerLinkedElsewhere($eInvite, $eUserOnline)) {
+			Invite::fail('customerLinked', [$eInvite['structure']], $wrapper);
+		}
+
 	}
 
 	public static function resend(Invite $e): void {
@@ -672,9 +922,24 @@ class InviteLib extends InviteCrud {
 	}
 
 	/**
-	 * L'inscription par une invitation de client prend le type de la fiche qu'elle rattache.
+	 * L'inscription par une invitation prend le type de la fiche qu'elle rattache pour un client, et celui du rôle invité pour
+	 * un réseau : un producteur, ou l'accompagnement pour l'équipe et les encadrants. Le type se lit ici, à l'affichage comme
+	 * à l'envoi, jamais dans la requête.
 	 */
 	public static function prepareSignUp(Invite $eInvite, \user\User $eUser): void {
+
+		if($eInvite->isNetworkMember()) {
+
+			$isProducer = $eInvite->invitesProducer();
+
+			$eUser->merge([
+				'roleCustomer' => FALSE,
+				'roleProducer' => $isProducer,
+				'roleConsultant' => ($isProducer === FALSE),
+				'roleTeacher' => FALSE
+			]);
+
+		}
 
 		if(
 			StructureSetting::hasCommercialisationApp() and
@@ -687,14 +952,26 @@ class InviteLib extends InviteCrud {
 
 	/**
 	 * Ce que l'accueil qui suit l'acceptation montre de l'invitation : `$eStructureProducer` vient de
-	 * l'adresse, et seul ce qui le relie à l'invitation est retenu.
+	 * l'adresse, et seul ce qui le relie à l'invitation est retenu. L'adhérent d'une AMAP y lit que son
+	 * adhésion manque avant d'entrer (2026-12-21).
 	 */
 	public static function prepareWelcome(Invite $eInvite, Structure $eStructureProducer, \user\User $eUser): void {
 
 		if(StructureSetting::hasCommercialisationApp()) {
+
 			$eInvite['eProducer'] = $eStructureProducer->empty()
 				? new \amap\Producer()
 				: \amap\ProducerLib::getByAmapAndProducer($eInvite['structure'], $eStructureProducer, $eUser);
+
+			$eCustomer = ($eInvite['type'] === Invite::CUSTOMER and $eInvite['structure']->isAmap())
+				? \selling\CustomerInviteLib::getCustomerByInvite($eInvite)
+				: new \selling\Customer();
+
+			$eInvite['membershipMissing'] = (
+				$eCustomer->notEmpty() and
+				\amap\SubscriptionLib::isMembershipMissing($eInvite['structure'], $eCustomer)
+			);
+
 		}
 
 	}
@@ -721,6 +998,7 @@ class InviteLib extends InviteCrud {
 		}
 
 		$eInvite['cStructureShareable'] = new \Collection();
+		$eInvite['eStructureProducer'] = new Structure();
 		$eInvite['eCommunity'] = new Community();
 		$eInvite['members'] = 0;
 		$eInvite['hasProducer'] = FALSE;
@@ -777,11 +1055,7 @@ class InviteLib extends InviteCrud {
 
 		$eInvite['cStructureShareable'] = StructureLib::getShareableByUser($eUser, $eStructure);
 
-		$cSystem = SystemLib::getByStructures($eInvite['cStructureShareable']);
-
-		foreach($eInvite['cStructureShareable'] as $eStructureShareable) {
-			$eStructureShareable['eSystem'] = $cSystem[$eStructureShareable['id']];
-		}
+		SystemLib::fillStructures($eInvite['cStructureShareable']);
 
 		self::fillPlaced($eInvite);
 
@@ -815,7 +1089,11 @@ class InviteLib extends InviteCrud {
 
 	}
 
-	public static function accept(Invite $e, \user\User $eUser, Structure $eStructureProducer = new Structure(), ?array $rights = NULL): bool {
+	/**
+	 * `$signedUp` dit que le compte vient d'être créé pour accepter l'invitation : l'e-mail d'un client
+	 * annonce alors son compte, celui d'un compte déjà inscrit ses commandes retrouvées.
+	 */
+	public static function accept(Invite $e, \user\User $eUser, Structure $eStructureProducer = new Structure(), ?array $rights = NULL, bool $signedUp = FALSE): bool {
 
 		$e->expects([
 			'type', 'status', 'member',
@@ -847,8 +1125,8 @@ class InviteLib extends InviteCrud {
 		}
 
 		// Ici et non dans les seules pages : l'inscription accepte l'invitation sans passer par `validateJoin()`
-		if($e->acceptAmapActive() === FALSE) {
-			Invite::fail('amapClosed');
+		if($e->acceptStructureActive() === FALSE) {
+			Invite::fail($e['structure']->isAmap() ? 'amapClosed' : 'structureClosed', [$e['structure']]);
 			return FALSE;
 		}
 
@@ -867,6 +1145,10 @@ class InviteLib extends InviteCrud {
 			StructureLib::connectDatabase(StructureLib::getById($e['structure'], ['id', 'type', 'version']), migrate: FALSE);
 		}
 
+		$cRoleEmail = ($e['type'] === Invite::MEMBER)
+			? RoleLib::getByStructure($e['structure'])->find(fn(Role $eRole) => $e->requiresEmail($eRole))
+			: new \Collection();
+
 		Invite::model()->beginTransaction();
 
 		$affected = Invite::model()
@@ -875,6 +1157,12 @@ class InviteLib extends InviteCrud {
 			->or(
 				fn() => $this->whereEmail(NULL),
 				fn() => $this->whereEmail($eUser['email']),
+			)
+			// Le lien d'un rôle qui demande une adresse ne fait entrer personne, quelle que soit la page qui l'accepte
+			->or(
+				fn() => $this->whereEmail('!=', NULL),
+				fn() => $this->whereMemberRole('NOT IN', $cRoleEmail),
+				if: $cRoleEmail->notEmpty()
 			)
 			->or(
 				fn() => $this->whereExpiresAt(NULL),
@@ -898,7 +1186,7 @@ class InviteLib extends InviteCrud {
 			// chez lui. `joinShared()` avale un doublon sans rien dire, ce qui laisse passer deux personnes
 			// de la même structure qui acceptent la même invitation
 			match($e['type']) {
-				Invite::CUSTOMER => \selling\CustomerLib::associateUser(\selling\CustomerInviteLib::getCustomerByInvite($e), $eUser),
+				Invite::CUSTOMER => self::acceptCustomer($e, $eUser),
 				Invite::MEMBER => self::acceptMember($e, $eUser, $eStructureProducer, $rights),
 				// La structure qui entre sur la boutique est une des structures du compte, et sa participation s'écrit sous
 				// celle de l'invitation
@@ -910,7 +1198,7 @@ class InviteLib extends InviteCrud {
 				switch($e['type']) {
 
 					case Invite::CUSTOMER :
-						$content = InviteUi::getAcceptCustomerMail($e, $eUser);
+						$content = InviteUi::getAcceptCustomerMail($e, $eUser, $signedUp);
 
 						\main\MailLib::getInstance()
 							->setTo($e['email'])
@@ -979,11 +1267,39 @@ class InviteLib extends InviteCrud {
 	}
 
 	/**
-	 * ⚠️ `$rights` traverse jusqu'ici et n'a pas de défaut implicite : ce que la ferme a **décoché**
-	 * sur l'écran d'entrée est une décision, et `NULL` n'en est pas une — `getSharesForCouple()`
-	 * l'entend comme « prends tout ce que le groupe demande ». La variable manquait à cette
-	 * signature tout en étant employée dans le corps : le POST était lu, puis jeté, et chaque ferme
-	 * entrait avec le périmètre entier du groupe. Warning en dev, silence en production.
+	 * L'AMAP reste dehors : elle clôt l'invitation de la fiche depuis ses propres gestes
+	 * (`amap\MembershipRequestLib::enter()`).
+	 */
+	private static function isCustomerLinkedElsewhere(Invite $e, \user\User $eUser): bool {
+
+		if(
+			$e['type'] !== Invite::CUSTOMER or
+			$e['structure']->isAmap()
+		) {
+			return FALSE;
+		}
+
+		$eCustomerLinked = \selling\CustomerLib::getByUserAndStructure($eUser, $e['structure']);
+
+		return (
+			$eCustomerLinked->notEmpty() and
+			$eCustomerLinked->is(\selling\CustomerInviteLib::getCustomerByInvite($e)) === FALSE
+		);
+
+	}
+
+	private static function acceptCustomer(Invite $e, \user\User $eUser): void {
+
+		$eCustomer = \selling\CustomerInviteLib::getCustomerByInvite($e);
+
+		// La fiche garde son adresse : la structure a pu la changer depuis l'envoi de l'invitation
+		\selling\CustomerLib::associateUser($eCustomer, new \user\User(['id' => $eUser['id'], 'email' => $eCustomer['email']]));
+
+	}
+
+	/**
+	 * `$rights` porte ce que la ferme a choisi sur l'écran d'entrée. `NULL` n'est pas un choix :
+	 * `getSharesForCouple()` écrit alors ce que cet écran allume d'avance.
 	 */
 	protected static function acceptMember(Invite $e, \user\User $eUser, Structure $eStructureProducer = new Structure(), ?array $rights = NULL): void {
 

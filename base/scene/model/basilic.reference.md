@@ -14,7 +14,14 @@ Basilic grand vert avant floraison. Calé sur l'ancien module (emprise 0,36, hau
 ## Confusions
 - Menthe : feuilles dentées mates, tiges couchées.
 - Épinard : rosette au sol.
-- Laitue : pomme.
+- Laitue : touffe ronde de feuilles larges au bord frisé, vert franc à cœur jaune, sans tige ; le basilic porte ses feuilles lisses par paires sur des tiges.
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#5f962c` les tiges et feuilles basses · `#8fd12e` les feuilles · `#c2ea45` les jeunes feuilles de tête.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des disques plats empilés, comme des nénuphars.
+- Trait retenu : des feuilles ovales à pointe, pliées sur la nervure, en paires croisées sur huit tiges, et une rosette jaune vert au bout de chacune.
+- Triangles 270 avant, 243 après, maximum 300.
+- Ce qui reste faible : le dôme est un peu brouillé à hauteur d'homme ; les paires croisées se lisent surtout au bout des tiges.
+- Source : cette fiche, aucune photo mesurée.

@@ -31,6 +31,8 @@ class CultivationVarietyLib extends CultivationVarietyCrud {
 			->select(['cultivation', 'structure', 'variety', 'name'])
 			->wherePlant($ePlant)
 			->whereOnline(TRUE)
+			// Même population que les cultures (CultivationLib::getByPlant()).
+			->whereStructure('IN', CultivationFloorLib::get()->structures, if: CultivationFloorLib::get()->isLifted())
 			->getCollection();
 
 	}

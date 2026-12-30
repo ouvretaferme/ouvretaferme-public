@@ -12,18 +12,12 @@ namespace pass;
  */
 class RequiredFieldTest extends PassFixtureTest {
 
-	/**
-	 * La fonctionnalité Abonnements sur la structure du décor, que `acceptCreate()` exige. Écrite sans build() :
-	 * l'interrupteur refuse une structure hors de `PassSetting::STRUCTURES` (`Feature::hasContracts.open`), refus qui
-	 * n'est pas le sujet ; la transaction de la méthode la défait.
-	 */
+	// La fonctionnalité Abonnements sur la structure du décor, que `acceptCreate()` exige
 	public function setUp(): void {
 
 		parent::setUp();
 
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-		$eFeature['hasContracts'] = TRUE;
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+		$this->setContracts();
 
 		$this->setAdminOnline();
 
@@ -175,6 +169,7 @@ class RequiredFieldTest extends PassFixtureTest {
 			'startsEndAt' => '',
 			'startsDelay' => '',
 			'price' => '30',
+			'payments' => '1',
 			'paymentMode' => Offer::SUBSCRIPTION,
 			'products' => [$productId],
 			'number' => [$productId => '1'],

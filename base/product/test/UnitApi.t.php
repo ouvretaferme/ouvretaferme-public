@@ -67,6 +67,44 @@ class UnitApiTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Une unité proposée par défaut, copiée sur chaque structure avec son fqn, ne se modifie ni ne se supprime
+	 * (Unit::acceptUpdate(), acceptDelete()) : le refus rend la raison que la route déclare.
+	 */
+	public function testDefaultUnitIsRefused(): void {
+
+		$eUnit = Unit::model()
+			->select(['id', 'singular', 'plural', 'short', 'type', 'approximate'])
+			->whereStructure($this->eStructure)
+			->whereFqn('!=', NULL)
+			->get();
+
+		$this->assertTrue($eUnit->notEmpty(), 'la structure du décor a ses unités par défaut');
+
+		$preconditions = DevObserverUi::apiRoutes();
+
+		$update = $this->callApi('PUT', 'unit/{id}', body: [
+			'singular' => $eUnit['singular'],
+			'plural' => $eUnit['plural'],
+			'short' => $eUnit['short'],
+			'type' => $eUnit['type'],
+			'approximate' => $eUnit['approximate']
+		], get: ['id' => $eUnit['id']]);
+
+		$this->assertEquals(412, $update['status']);
+		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals($preconditions['PUT unit/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
+
+		$delete = $this->callApi('DELETE', 'unit/{id}', get: ['id' => $eUnit['id']]);
+
+		$this->assertEquals(412, $delete['status']);
+		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals($preconditions['DELETE unit/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
+
+		$this->assertEquals(200, $this->callApi('GET', 'unit/{id}', get: ['id' => $eUnit['id']])['status'], 'l\'unité est toujours là');
+
+	}
+
 	public function testNotFound(): void {
 
 		$response = $this->callApi('GET', 'unit/{id}', get: ['id' => 999999999]);

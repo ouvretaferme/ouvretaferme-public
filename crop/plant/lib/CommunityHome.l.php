@@ -54,7 +54,7 @@ class CommunityHomeLib {
 		return [
 			'month' => ($month !== NULL and $month >= 1 and $month <= 12) ? $month : NULL,
 			'harvest' => in_array($harvest, [0, 1], TRUE) ? $harvest : NULL,
-			'seasonCreate' => $eConfiguration->checkSeason($seasonCreate) ? $seasonCreate : NULL,
+			'seasonCreate' => ($eConfiguration->notEmpty() and $eConfiguration->checkSeason($seasonCreate)) ? $seasonCreate : NULL,
 		];
 
 	}
@@ -66,7 +66,7 @@ class CommunityHomeLib {
 	 */
 	public static function getFiltersHome(\structure\Structure $eStructure, array $input): array {
 
-		return self::getFilters($input, $eStructure->conf(\map\Configuration::class)) + CommunityLib::getHomeFilters($eStructure, [
+		return self::getFilters($input, CommunityLib::getConfiguration($eStructure)) + CommunityLib::getHomeFilters($eStructure, [
 			'actionHome' => $input['action'] ?? NULL,
 			'sortHome' => $input['sort'] ?? NULL,
 		] + $input);

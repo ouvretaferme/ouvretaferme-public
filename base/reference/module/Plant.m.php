@@ -61,6 +61,7 @@ class PlantModel extends \ModuleModel {
 			'name' => ['text8', 'min' => 1, 'max' => NULL, 'collate' => 'general', 'unique' => TRUE, 'cast' => 'string'],
 			'fqn' => ['fqn', 'unique' => TRUE, 'cast' => 'string'],
 			'aliases' => ['text8', 'min' => 0, 'max' => NULL, 'null' => TRUE, 'cast' => 'string'],
+			'oepp' => ['int32', 'min' => 10000, 'max' => 99999, 'null' => TRUE, 'cast' => 'int'],
 			'tagsAccepted' => ['json', 'cast' => 'array'],
 			'color' => ['color', 'cast' => 'string'],
 			'family' => ['element32', 'reference\PlantFamily', 'null' => TRUE, 'cast' => 'element'],
@@ -74,13 +75,14 @@ class PlantModel extends \ModuleModel {
 			'usageAromatic' => ['bool', 'cast' => 'bool'],
 			'usageMushroom' => ['bool', 'cast' => 'bool'],
 			'usageField' => ['bool', 'cast' => 'bool'],
+			'productions' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'status' => ['enum', [\reference\Plant::ACTIVE, \reference\Plant::INACTIVE], 'cast' => 'enum'],
 			'criteria' => ['json', 'cast' => 'array'],
 			'createdAt' => ['date', 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'name', 'fqn', 'aliases', 'tagsAccepted', 'color', 'family', 'storage', 'cycle', 'organ', 'usageVegetable', 'usageFruit', 'usageSmallFruit', 'usageFlower', 'usageAromatic', 'usageMushroom', 'usageField', 'status', 'criteria', 'createdAt'
+			'id', 'name', 'fqn', 'aliases', 'oepp', 'tagsAccepted', 'color', 'family', 'storage', 'cycle', 'organ', 'usageVegetable', 'usageFruit', 'usageSmallFruit', 'usageFlower', 'usageAromatic', 'usageMushroom', 'usageField', 'productions', 'status', 'criteria', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -158,6 +160,9 @@ class PlantModel extends \ModuleModel {
 			case 'organ' :
 				return ($value === NULL) ? NULL : (string)$value;
 
+			case 'productions' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
 			case 'status' :
 				return ($value === NULL) ? NULL : (string)$value;
 
@@ -176,6 +181,9 @@ class PlantModel extends \ModuleModel {
 		switch($property) {
 
 			case 'tagsAccepted' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			case 'productions' :
 				return $value === NULL ? NULL : json_decode($value, TRUE);
 
 			case 'criteria' :
@@ -210,6 +218,10 @@ class PlantModel extends \ModuleModel {
 
 	public function whereAliases(...$data): PlantModel {
 		return $this->where('aliases', ...$data);
+	}
+
+	public function whereOepp(...$data): PlantModel {
+		return $this->where('oepp', ...$data);
 	}
 
 	public function whereTagsAccepted(...$data): PlantModel {
@@ -262,6 +274,10 @@ class PlantModel extends \ModuleModel {
 
 	public function whereUsageField(...$data): PlantModel {
 		return $this->where('usageField', ...$data);
+	}
+
+	public function whereProductions(...$data): PlantModel {
+		return $this->where('productions', ...$data);
 	}
 
 	public function whereStatus(...$data): PlantModel {

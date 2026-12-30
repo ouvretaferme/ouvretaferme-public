@@ -40,14 +40,44 @@ class SupervisorUi {
 	}
 
 	/**
-	 * Le titre de la liste de l'équipe, sous les onglets de son administration, sur la forme des
-	 * thématiques ses voisines (`ThemeUi::getList()`).
+	 * Le titre de la liste de l'équipe, dans l'administration : le compte, l'ajout à droite.
 	 */
 	public function getAdminTitle(\Collection $cSupervisor): string {
 
-		$h = \main\DesignUi::getTitle('h3', s("Encadrants").self::getCounter($cSupervisor), '<div><a href="/learning/supervisor:create" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter un encadrant").'</a></div>');
+		return \main\DesignUi::getPageHeader(
+			s("Encadrants").self::getCounter($cSupervisor),
+			create: \main\DesignUi::getCreateButton('/learning/supervisor:create', s("Ajouter un encadrant"))
+		);
 
-		return $h;
+	}
+
+	/**
+	 * La liste de l'équipe, dans un bloc de l'administration. Sa tête reste au téléphone : elle y dit une
+	 * fois ce que règlent les interrupteurs.
+	 */
+	public function getAdminList(\Collection $cSupervisor): string {
+
+		if($cSupervisor->empty()) {
+			return \main\DesignUi::getBlockEmpty(s("Aucun encadrant"));
+		}
+
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up learning-table-supervisors admin-list">';
+
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Encadrant").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.self::p('email')->label.'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Formations").'</div>';
+				$h .= '<div>'.s("Proposé sur les dates").'</div>';
+				$h .= '<div></div>';
+			$h .= '</div>';
+
+			foreach($cSupervisor as $eSupervisor) {
+				$h .= $this->getRow($eSupervisor, TRUE);
+			}
+
+		$h .= '</div>';
+
+		return \main\AdminUi::getBlock($h);
 
 	}
 
@@ -65,7 +95,8 @@ class SupervisorUi {
 	 * Tous les encadrants dans une seule liste, désactivés compris : un réseau en a peu, ils ne se
 	 * rangent pas en onglets. Chacun porte son nombre de formations (`SupervisorLib::fillCourses()`).
 	 * `$withAccount` n'est vrai que pour un administrateur de Ouvretaferme : l'équipe d'un réseau
-	 * n'apprend pas si l'adresse qu'elle a tapée appartient à un compte.
+	 * n'apprend pas si l'adresse qu'elle a tapée appartient à un compte. La tête reste au téléphone, comme
+	 * dans la liste de l'équipe (`getAdminList()`).
 	 */
 	public function getList(\Collection $cSupervisor, bool $withAccount): string {
 
@@ -75,13 +106,13 @@ class SupervisorUi {
 
 		}
 
-		$h = '<div class="util-table util-table-hover learning-table-supervisors util-table-stack util-table-stack-line util-list-cards">';
+		$h = '<div class="util-table util-table-hover learning-table-supervisors util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Encadrant").'</div>';
-				$h .= '<div>'.self::p('email')->label.'</div>';
-				$h .= '<div class="text-end">'.s("Formations").'</div>';
-				$h .= '<div>'.s("Proposé").'</div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Encadrant").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.self::p('email')->label.'</div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Formations").'</div>';
+				$h .= '<div>'.s("Proposé sur les dates").'</div>';
 				$h .= '<div></div>';
 			$h .= '</div>';
 
@@ -98,18 +129,23 @@ class SupervisorUi {
 	/**
 	 * Une ligne, que le changement de statut redessine seule (`supervisor:doUpdateStatus`). Désactivée,
 	 * elle se lit en gris atténué ; l'interrupteur et le crayon gardent leur couleur. Le rang entier
-	 * ouvre la fiche, que porte le lien du crayon : l'interrupteur, en réponse, passe au-dessus.
+	 * ouvre la fiche, que porte le lien du crayon et qui donne les formations au téléphone :
+	 * l'interrupteur, en réponse, passe au-dessus.
 	 */
 	public function getRow(Supervisor $eSupervisor, bool $withAccount): string {
 
-		$eSupervisor->expects(['courses']);
+		$eSupervisor->expects(['community', 'courses']);
+
+		if($eSupervisor['community']->empty()) {
+			return $this->getTeamRow($eSupervisor, $withAccount);
+		}
 
 		$isActive = ($eSupervisor['status'] === Supervisor::ACTIVE);
 
 		$h = '<div class="util-table-row util-table-row-open'.($isActive ? '' : ' color-muted').'" id="supervisor-row-'.$eSupervisor['id'].'">';
 
 			$h .= '<div>';
-				$h .= '<b>'.encode($eSupervisor['name']).'</b>';
+				$h .= '<b class="util-list-subject">'.encode($eSupervisor['name']).'</b>';
 				// L'état « Désactivé » se lit déjà sur l'interrupteur et sur la ligne grisée.
 				if($eSupervisor['state'] !== Supervisor::STATE_INACTIVE) {
 					$h .= ' '.self::getState($eSupervisor);
@@ -131,21 +167,11 @@ class SupervisorUi {
 				}
 			$h .= '</div>';
 
-			$h .= '<div class="util-table-stack-line-value">'.(($eSupervisor['email'] === NULL) ? '' : self::getEmail($eSupervisor['email'])).'</div>';
+			$h .= '<div class="util-table-stack-block">'.(($eSupervisor['email'] === NULL) ? '' : self::getEmail($eSupervisor['email'])).'</div>';
+			$h .= '<div class="text-end util-table-stack-table-only">'.$eSupervisor['courses'].'</div>';
 
-			// Au téléphone le nombre se lit seul sur la ligne de l'adresse : son unité n'y a pas d'en-tête de colonne pour la dire.
-			$h .= '<div class="text-end util-table-stack-line-value learning-supervisor-courses">';
-				$h .= $eSupervisor['courses'];
-				$h .= '<span class="hide-md-up"> '.p("formation", "formations", $eSupervisor['courses']).'</span>';
-			$h .= '</div>';
-
-			$h .= '<div class="util-table-stack-line-block util-table-stack-answer util-table-stack-answer-end learning-supervisor-status" data-label="'.s("Proposé sur les dates").'">';
-				$h .= \util\TextUi::switch([
-					'id' => 'supervisor-switch-'.$eSupervisor['id'],
-					'data-ajax' => '/learning/supervisor:doUpdateStatus',
-					'post-id' => $eSupervisor['id'],
-					'post-status' => $isActive ? Supervisor::INACTIVE : Supervisor::ACTIVE
-				], $isActive);
+			$h .= '<div class="util-table-stack-action util-table-stack-answer util-table-stack-answer-end">';
+				$h .= $this->getSwitch($eSupervisor);
 			$h .= '</div>';
 
 			$h .= '<div class="text-end util-table-stack-action">';
@@ -155,6 +181,66 @@ class SupervisorUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * La ligne d'un encadrant de l'équipe, dans la liste de `getAdminList()` : le nom seul au premier plan,
+	 * l'interrupteur à droite. Au téléphone, le panneau que le rang ouvre donne les formations.
+	 */
+	protected function getTeamRow(Supervisor $eSupervisor, bool $withAccount): string {
+
+		$muted = ($eSupervisor['status'] === Supervisor::ACTIVE) ? '' : ' color-muted';
+
+		$role = StaffUi::getRoleShown($eSupervisor['role']);
+
+		$details = array_filter([
+			$role === NULL ? NULL : encode($role),
+			$eSupervisor['contact'] ? s("Contact") : NULL,
+			$eSupervisor['handicap'] ? self::p('handicap')->label : NULL,
+			($withAccount and $eSupervisor['user']->empty()) ? s("Sans compte") : NULL
+		]);
+
+		$h = '<div class="util-table-row util-table-row-open'.$muted.'" id="supervisor-row-'.$eSupervisor['id'].'">';
+
+			$h .= '<div>';
+				$h .= '<div class="util-list-subject'.$muted.'">'.encode($eSupervisor['name']).'</div>';
+				if($details !== []) {
+					$h .= '<div class="util-annotation">'.implode(' · ', $details).'</div>';
+				}
+				if($eSupervisor['description'] !== NULL) {
+					$h .= '<div class="util-annotation util-table-stack-table-only">'.encode($eSupervisor['description']).'</div>';
+				}
+			$h .= '</div>';
+
+			// L'adresse est dans sa cellule et non la cellule elle-même : vide, util-annotation la retirerait de la grille
+			$h .= '<div class="util-table-stack-block">'.(($eSupervisor['email'] === NULL) ? '' : '<span class="util-annotation">'.self::getEmail($eSupervisor['email']).'</span>').'</div>';
+			$h .= '<div class="text-end util-table-stack-table-only">'.$eSupervisor['courses'].'</div>';
+
+			$h .= '<div class="util-table-stack-action util-table-stack-answer util-table-stack-answer-end">';
+				$h .= $this->getSwitch($eSupervisor);
+			$h .= '</div>';
+
+			$h .= '<div class="text-end util-table-stack-action">';
+				$h .= '<a href="'.self::urlUpdate($eSupervisor).'">'.\Asset::icon('pencil').'</a>';
+			$h .= '</div>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected function getSwitch(Supervisor $eSupervisor): string {
+
+		$isActive = ($eSupervisor['status'] === Supervisor::ACTIVE);
+
+		return \util\TextUi::switch([
+			'id' => 'supervisor-switch-'.$eSupervisor['id'],
+			'data-ajax' => '/learning/supervisor:doUpdateStatus',
+			'post-id' => $eSupervisor['id'],
+			'post-status' => $isActive ? Supervisor::INACTIVE : Supervisor::ACTIVE
+		], $isActive);
 
 	}
 
@@ -277,7 +363,7 @@ class SupervisorUi {
 		$h = \main\DesignUi::getActionBar($submit, $this->getDelete($eSupervisor, $origin));
 
 		if($eSupervisor['courses'] > 0) {
-			$h .= '<div class="util-annotation text-end mt-1">'.p("Encadre {value} formation", "Encadre {value} formations", $eSupervisor['courses']).'</div>';
+			$h .= '<div class="util-annotation text-end mt-1">'.p("Retirez cette personne de sa formation pour pouvoir la supprimer.", "Retirez cette personne de ses {value} formations pour pouvoir la supprimer.", $eSupervisor['courses']).'</div>';
 		}
 
 		return $h;
@@ -296,7 +382,7 @@ class SupervisorUi {
 
 			return [
 				'contact' => s("Contact de l'équipe"),
-				'contactInfo' => s("Les stagiaires des formations qui n'ont pas désigné le leur reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription. L'équipe n'a qu'un contact."),
+				'contactInfo' => s("Les stagiaires d'une formation qui n'a pas son propre contact reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription. L'équipe n'a qu'un contact."),
 				'pick' => s("Encadrant de l'équipe"),
 				'courseContactInfo' => s("Les stagiaires de cette formation reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription, à la place du contact de l'équipe. Une formation n'a qu'un contact."),
 			];
@@ -307,7 +393,7 @@ class SupervisorUi {
 
 			\structure\Structure::NETWORK => [
 				'contact' => s("Contact du réseau"),
-				'contactInfo' => s("Les stagiaires des formations qui n'ont pas désigné le leur reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription. Un réseau n'a qu'un contact."),
+				'contactInfo' => s("Les stagiaires d'une formation qui n'a pas son propre contact reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription. Un réseau n'a qu'un contact."),
 				'address' => s("Adresse du réseau"),
 				'pick' => s("Encadrant du réseau"),
 				'courseContactInfo' => s("Les stagiaires de cette formation reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription, à la place du contact du réseau. Une formation n'a qu'un contact."),
@@ -315,7 +401,7 @@ class SupervisorUi {
 
 			\structure\Structure::EDUCATION => [
 				'contact' => s("Contact du groupe"),
-				'contactInfo' => s("Les stagiaires des formations qui n'ont pas désigné le leur reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription. Un groupe n'a qu'un contact."),
+				'contactInfo' => s("Les stagiaires d'une formation qui n'a pas son propre contact reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription. Un groupe n'a qu'un contact."),
 				'address' => s("Adresse du groupe"),
 				'pick' => s("Encadrant du groupe"),
 				'courseContactInfo' => s("Les stagiaires de cette formation reçoivent son nom et son adresse e-mail dans les e-mails de leur inscription, à la place du contact du groupe. Une formation n'a qu'un contact."),
@@ -340,7 +426,7 @@ class SupervisorUi {
 
 			case 'role' :
 				$d->placeholder = s("Ex. : autrice, relectrice, formateur");
-				$d->labelAfter = \util\FormUi::info(s("Proposé comme rôle quand la personne est ajoutée à une formation."));
+				$d->labelAfter = \util\FormUi::info(s("Rôle proposé quand vous ajoutez la personne à une formation."));
 				break;
 
 			case 'description' :

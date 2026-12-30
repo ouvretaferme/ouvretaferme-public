@@ -3,6 +3,13 @@ namespace main;
 
 class DesignUi {
 
+	// La case du titre et de son contexte (`getPageHeader()`), bornée par un commentaire, comme les emplacements des
+	// gestes, pour que `getMastheadContent()` la défasse sous un retour nommé, ou quand `pullGesturesBar()` sort les gestes.
+	private const array HEADER_LEAD = [
+		'<!--util-page-header-lead--><div class="util-page-header-lead">',
+		'</div><!--/util-page-header-lead-->',
+	];
+
 	/**
 	 * ⚠️ Le titre est facultatif depuis le 12/09/2026 : la carte sert aussi un contenu qui n'en a
 	 * pas, comme une liste dont le titre est celui du panneau qui la porte. Un titre
@@ -472,6 +479,14 @@ class DesignUi {
 	}
 
 	/**
+	 * La photo d'une vignette, à passer en `$preview` à getPreviewsItem(). Quand le serveur ne la rend plus, le cadre
+	 * garde une icône à la place de l'image cassée du navigateur.
+	 */
+	public static function getPreviewsImage(string $url): string {
+		return '<img '.attrs(['src' => $url, 'alt' => '', 'loading' => 'lazy', 'onerror' => 'this.remove()']).'/>'.\Asset::icon('image');
+	}
+
+	/**
 	 * La vignette qui ajoute, après la dernière : `$icon` nomme l'icône de son cadre pointillé, `$label` la dit dessous.
 	 * Elle porte le champ de fichier qu'elle ouvre (`$input`, la vignette est alors un label), ou mène au sélecteur d'une
 	 * autre pièce (`$url`, un lien) : les scripts du package la lisent par cette balise. `$class` porte l'état ou la
@@ -602,12 +617,19 @@ class DesignUi {
 	 * famille, qui passe par les arguments ; seule util-figure-top-plain, qu'aucun argument ne porte, y passe
 	 * avec `$labelTop` : l'intitulé en tête prend la taille, la graisse, l'encre et la marge de l'intitulé ordinaire,
 	 * pour une valeur qui porte seule le gras.
+	 * `$selected` fait d'une tuile d'état la tuile choisie : celle qui filtre la liste dessous garde la teinte et
+	 * l'encre de son état, et prend le filet de util-figure-selected. Il n'a de sens qu'avec `todo`, `warning`,
+	 * `danger`, `order`, `info` ou `state` ; `selected` seul se dit par `$tone`.
 	 */
-	public static function getFigure(?string $value, ?string $label, ?string $url = NULL, string $tone = '', string $annotation = '', bool $labelTop = FALSE, string $sublabel = '', string $more = '', array $attributes = [], string $class = ''): string {
+	public static function getFigure(?string $value, ?string $label, ?string $url = NULL, string $tone = '', string $annotation = '', bool $labelTop = FALSE, string $sublabel = '', string $more = '', array $attributes = [], string $class = '', bool $selected = FALSE): string {
+
+		if($selected and in_array($tone, ['state', 'todo', 'warning', 'danger', 'order', 'info'], TRUE) === FALSE) {
+			throw new \Exception('Only a figure in a state tone can be selected, the neutral one has tone selected');
+		}
 
 		$tag = ($url === NULL and array_key_exists('data-ajax', $attributes) === FALSE) ? 'div' : 'a';
 
-		return '<'.$tag.self::getFigureAttributes($url, $attributes).' class="util-figure'.self::getFigureTone($tone).($class === '' ? '' : ' '.$class).'">'.self::getFigureBody($value, $label, $annotation, $labelTop, $sublabel, $more, $tone === 'negative').'</'.$tag.'>';
+		return '<'.$tag.self::getFigureAttributes($url, $attributes).' class="util-figure'.self::getFigureTone($tone).($selected ? ' util-figure-selected' : '').($class === '' ? '' : ' '.$class).'">'.self::getFigureBody($value, $label, $annotation, $labelTop, $sublabel, $more, $tone === 'negative').'</'.$tag.'>';
 
 	}
 
@@ -767,10 +789,12 @@ class DesignUi {
 	/**
 	 * La rangée util-figures autour de tuiles rendues par getFigure(). `$layout` range les tuiles : `2`
 	 * ou `3` les met dans une grille de deux ou trois colonnes, `overflow` les fait défiler sur une ligne,
-	 * `overflow-touch` aussi mais sans barre, accrochées au bord de chaque tuile. `$class` ne porte que ce
-	 * qui n'est pas du socle, la marge ou une classe du package. `$id` pose l'id par lequel une vue
-	 * remplace la rangée ou un script la lit, et `$attributes` ce qu'un script lit sur une rangée qui
-	 * revient plusieurs fois dans la page, où un id ne tiendrait pas. À ne pas confondre avec
+	 * `overflow-touch` aussi mais sans barre, accrochées au bord de chaque tuile. `2-sm-down` les met par deux au
+	 * téléphone, dans des colonnes de même largeur, et laisse au bureau chaque tuile à la largeur de son contenu ;
+	 * `3-2-sm-down` les met aussi par deux au téléphone, et au bureau dans la grille de `3`.
+	 * `$class` ne porte que ce qui n'est pas du socle, la marge ou une classe du package. `$id` pose l'id
+	 * par lequel une vue remplace la rangée ou un script la lit, et `$attributes` ce qu'un script lit sur une
+	 * rangée qui revient plusieurs fois dans la page, où un id ne tiendrait pas. À ne pas confondre avec
 	 * PdfUi::getFigures(), qui prend des paires valeur et libellé pour un document imprimé.
 	 */
 	public static function getFigures(array $figures, string $class = '', string $layout = '', ?string $id = NULL, array $attributes = []): string {
@@ -782,6 +806,8 @@ class DesignUi {
 			'3' => ' util-figures-3',
 			'overflow' => ' util-figures-overflow',
 			'overflow-touch' => ' util-figures-overflow-touch',
+			'2-sm-down' => ' util-figures-2-sm-down',
+			'3-2-sm-down' => ' util-figures-3 util-figures-2-sm-down',
 		};
 
 		return '<div'.($id === NULL ? '' : ' id="'.$id.'"').self::getFigureAttributes(NULL, $attributes).' class="util-figures'.$layoutClass.($class === '' ? '' : ' '.$class).'">'.implode('', $figures).'</div>';
@@ -1145,7 +1171,7 @@ class DesignUi {
 	}
 
 	/**
-	 * La pastille « Non défini » qui ouvre une rangée de jours à choisir quand le jour est facultatif
+	 * La pastille « Sans jour » qui ouvre une rangée de jours à choisir quand le jour est facultatif
 	 * (util-calendar-none) : choisie, la chose n'a pas de jour dans sa semaine. `$link` porte les attributs du lien,
 	 * comme celui de `getDay()`.
 	 */
@@ -1154,7 +1180,7 @@ class DesignUi {
 		self::checkDayAttributes($link, ['class', 'id']);
 
 		$content = '<div class="util-calendar util-calendar-none'.($selected ? ' util-calendar-selected' : '').'">';
-			$content .= '<span class="util-calendar-month">'.s("Non défini").'</span>';
+			$content .= '<span class="util-calendar-month">'.s("Sans jour").'</span>';
 		$content .= '</div>';
 
 		return self::wrapDay($content, $selected ? ['util-day', 'is-selected'] : ['util-day'], '', $link);
@@ -1518,8 +1544,8 @@ class DesignUi {
 	 * balise : 'div' pour un bloc, 'span' là où le parent n'admet que du texte, 'a' pour une vignette qui ouvre ce
 	 * qu'elle nomme, son href dans `$attributes`, 'b' pour un nom que le gras porte, 'label' pour une vignette qui coche
 	 * sa case, 'h2' ou 'h3' pour un titre ; toute autre valeur lève. `$image` arrive rendue et se pose en premier enfant,
-	 * celui que la feuille cale ; vide, la vignette n'a pas d'image. `$content` arrive rendu et la suit : le texte, ou
-	 * dans une cellule plusieurs paires d'une image et d'un texte, que la grille range chacune sur son rang. `$truncate`
+	 * celui que la feuille cale ; vide, la vignette n'a pas d'image. `$content` arrive rendu et la suit : le texte.
+	 * Plusieurs vignettes à la suite se posent dans un util-vignettes, une paire chacune. `$truncate`
 	 * tient le texte sur sa ligne et le coupe d'une ellipse (util-vignette-truncate), l'image centrée sur lui. `$class`
 	 * porte la marge, une classe du package ou util-card, `$attributes` l'identifiant et le comportement, jamais la
 	 * classe.
@@ -1923,6 +1949,89 @@ class DesignUi {
 	}
 
 	/**
+	 * La seconde ligne d'un titre de `util-table-stack-headed`, au téléphone : le nom d'une valeur que chaque rang porte sous
+	 * son sujet ou sous la valeur du bout. `$label` arrive en HTML ; vide, le titre garde sa seule ligne.
+	 */
+	public static function getHeadBelow(string $label): string {
+		return ($label === '') ? '' : '<div class="util-annotation util-table-stack-card-only">'.$label.'</div>';
+	}
+
+	/**
+	 * Une valeur enregistrée entre un moins et un plus (`util-plus-minus`), comme un stock dans sa liste. `$attributes`,
+	 * `$minus` et `$plus` portent chacun un lien et ce qu'il envoie (`href`, `data-ajax`, `post-*`) : celui de la valeur
+	 * encadrée, du moins et du plus. Un `$minus` vide laisse la place du moins, pour une valeur qui ne peut plus baisser.
+	 *
+	 * `$unit` suit la valeur au téléphone, où la colonne qui la porte au bureau quitte la carte. `$empty` met à l'encre
+	 * d'alerte, au téléphone, une valeur épuisée. `$class` s'ajoute à la valeur : `util-link-cover` lui fait ouvrir tout
+	 * son rang. La valeur et l'unité arrivent en HTML.
+	 */
+	public static function getPlusMinus(string $value, string $attributes, string $minus, string $plus, string $unit = '', bool $empty = FALSE, string $class = ''): string {
+
+		$h = '<div class="util-plus-minus'.($empty ? ' util-plus-minus-empty' : '').'">';
+
+			if($minus === '') {
+				$h .= '<div></div>';
+			} else {
+				$h .= '<a class="btn btn-sm btn-only-icon btn-outline-primary util-plus-minus-button" '.$minus.'>'.\Asset::icon('dash-lg').'<span class="util-icon-name">'.s("Diminuer").'</span></a>';
+			}
+
+			$h .= '<a class="btn btn-sm btn-outline-primary util-plus-minus-value'.($class === '' ? '' : ' '.$class).'" '.$attributes.'>';
+				$h .= '<span class="font-lg'.($unit === '' ? '' : ' util-table-unit" data-unit="'.$unit).'"><b>'.$value.'</b></span>';
+			$h .= '</a>';
+
+			$h .= '<a class="btn btn-sm btn-only-icon btn-outline-primary util-plus-minus-button" '.$plus.'>'.\Asset::icon('plus-lg').'<span class="util-icon-name">'.s("Augmenter").'</span></a>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La tête d'un tableau `util-table-compare` au téléphone, premier rang de son `thead`, que le bureau ne montre pas :
+	 * `$label` nomme les rangs, ou titre le bloc, et `$value` la valeur du bout de la première rangée. `$detail` et
+	 * `$before` nomment dessous ce que porte la seconde rangée. À partir de 384 px, `$before` suit `$value` sur la même
+	 * ligne, chacun sur sa colonne. Tous arrivent en HTML, un menu `dropdown-toggle` et sa `dropdown-list` compris.
+	 */
+	public static function getCompareHead(string $label, string $value, string $detail = '', string $before = ''): string {
+
+		$getCell = fn(string $class, string $first, string $second) => '<th'.$class.'>'.$first.($second === '' ? '' : '<div class="util-annotation">'.$second.'</div>').'</th>';
+
+		$h = '<tr class="util-table-stack-head util-table-stack-card-only">';
+			$h .= $getCell('', $label, $detail);
+			$h .= $getCell(' class="util-table-stack-action-text"', '<span>'.$value.'</span>', $before);
+		$h .= '</tr>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le nom d'un rang de `util-table-compare` et, dans la carte du téléphone, sa seconde ligne, `$detail`, que la tête
+	 * nomme. `$after` suit cette ligne au téléphone et le nom au bureau, comme le bouton util-table-compare-fold. Tous
+	 * arrivent en HTML.
+	 */
+	public static function getCompareSubject(string $name, string $detail = '', string $after = ''): string {
+
+		$h = '<span class="util-list-subject">'.$name.'</span>'.($after === '' ? '' : ' ');
+
+		if($detail !== '') {
+			$h .= '<span class="util-annotation util-table-stack-card-only">'.$detail.($after === '' ? '' : ' · ').'</span>';
+		}
+
+		return $h.$after;
+
+	}
+
+	/**
+	 * La cellule qui finit un rang de `util-table-compare-open`, que le bureau ne montre pas : son chevron porte le lien
+	 * vers `$url`, qui couvre le rang entier. Un rang qui n'ouvre rien s'écrit sans elle, sa place restant gardée.
+	 */
+	public static function getCompareOpen(string $url): string {
+		return '<td class="util-table-stack-action util-table-stack-card-only"><a '.attr('href', $url).' class="util-link-cover">'.\Asset::icon('chevron-right').'</a></td>';
+	}
+
+	/**
 	 * Le lien qui finit une `util-table` (util-table-add) : il y ajoute un rang, ou montre ceux qu'elle ne rend pas
 	 * encore. `$label`, du HTML, suit `$icon`. `$attributes` passe par `attrs()` et porte le geste, `data-ajax`,
 	 * `data-dropdown` ou la marque que lit le script de l'écran. `$class` s'ajoute après util-table-add, pour une marque
@@ -1963,11 +2072,11 @@ class DesignUi {
 	/**
 	 * La tête d'un pli (`getFold()`), un bouton que Tab atteint, son libellé suivi du chevron. `$onclick` à NULL
 	 * bascule `util-fold-open` sur le pli qui l'enveloppe ; à '', la tête n'a pas de geste à elle, l'écran la tient
-	 * par son script. `$class` s'ajoute après util-fold-head, `$attributes` passe par `attrs()`. `$tag` à 'a' la
-	 * rend en balise `a` sans `href`, que Tab n'atteint pas, seulement quand son libellé porte un bloc (un `div`, un titre)
-	 * qu'un bouton ne peut pas contenir.
+	 * par son script. `$class` s'ajoute après util-fold-head, `$attributes` passe par `attrs()`. Le libellé est du
+	 * contenu phrasé, qu'un bouton contient : un titre se pose autour de la tête (`'<h3>'.getFoldHead(…).'</h3>'`), et un
+	 * bloc du libellé s'écrit en `span`.
 	 */
-	public static function getFoldHead(string $label, ?string $onclick = NULL, string $class = '', array $attributes = [], string $tag = 'button'): string {
+	public static function getFoldHead(string $label, ?string $onclick = NULL, string $class = '', array $attributes = []): string {
 
 		if(array_key_exists('class', $attributes) or array_key_exists('onclick', $attributes)) {
 			throw new \Exception('The class and the gesture of a fold head go through $class and $onclick');
@@ -1975,12 +2084,7 @@ class DesignUi {
 
 		$onclick ??= 'this.closest(".util-fold").classList.toggle("util-fold-open")';
 
-		$open = match($tag) {
-			'button' => '<button type="button"',
-			'a' => '<a'
-		};
-
-		return $open.' class="util-fold-head'.($class === '' ? '' : ' '.$class).'"'.($onclick === '' ? '' : ' '.attr('onclick', $onclick)).($attributes === [] ? '' : ' '.attrs($attributes)).'>'.$label.self::getFoldChevron().'</'.$tag.'>';
+		return '<button type="button" class="util-fold-head'.($class === '' ? '' : ' '.$class).'"'.($onclick === '' ? '' : ' '.attr('onclick', $onclick)).($attributes === [] ? '' : ' '.attrs($attributes)).'>'.$label.self::getFoldChevron().'</button>';
 
 	}
 
@@ -2015,10 +2119,10 @@ class DesignUi {
 	public static function getFoldField(string $value, string $field, bool $open = FALSE): string {
 
 		$h = '<div class="util-fold util-fold-field'.($open ? ' util-fold-open' : '').'">';
-			$h .= '<a class="util-fold-head" '.attr('onclick', 'this.closest(".util-fold").classList.add("util-fold-open")').'>';
+			$h .= '<button type="button" class="util-fold-head" '.attr('onclick', 'this.closest(".util-fold").classList.add("util-fold-open")').'>';
 				$h .= '<span>'.$value.'</span>';
 				$h .= self::getFoldChevron();
-			$h .= '</a>';
+			$h .= '</button>';
 			$h .= '<div class="util-fold-content">'.$field.'</div>';
 		$h .= '</div>';
 
@@ -2045,10 +2149,10 @@ class DesignUi {
 	 */
 	public static function getFoldLink(string $name, string $label): string {
 
-		$h = '<a class="util-fold-head" data-fold="'.$name.'">';
+		$h = '<button type="button" class="util-fold-head" data-fold="'.$name.'">';
 			$h .= '<span>'.$label.'</span>';
 			$h .= self::getFoldChevron();
-		$h .= '</a>';
+		$h .= '</button>';
 
 		return $h;
 
@@ -2105,9 +2209,10 @@ class DesignUi {
 	 * `$nav` remplace les points par deux chevrons autour du nom de la diapositive montrée, d'abord celle qui porte
 	 * `current`, à défaut la première : chaque diapositive porte alors un nom. Sans chevrons, les points ne se posent
 	 * qu'à partir de deux diapositives. `$layout` vaut '' pour une diapositive à la fois, `cards` pour des cartes en
-	 * rangée, `spread` pour toutes les diapositives côte à côte quand la place le permet. `$key` garde la diapositive
-	 * regardée quand le carrousel est redessiné sous la même clé. `$class` porte la mise en page du contenu, propre au
-	 * package, jamais une variante du carrousel.
+	 * rangée, `cards-rows-sm-down` pour les mêmes cartes, toutes lues au téléphone en rangs qui se suivent
+	 * (`util-cards-rows-sm-down`), `spread` pour toutes les diapositives côte à côte quand la place le permet. `$key` garde
+	 * la diapositive regardée quand le carrousel est redessiné sous la même clé. `$class` porte la mise en page du contenu,
+	 * propre au package, jamais une variante du carrousel.
 	 *
 	 * @param array<int, array{content: string, label?: string, current?: bool, class?: string, attributes?: array}> $slides
 	 */
@@ -2135,11 +2240,15 @@ class DesignUi {
 
 		}
 
+		if($nav and $layout === 'cards-rows-sm-down') {
+			throw new \Exception('A carousel read as rows has no nav');
+		}
+
 		\Asset::js('main', 'carousel.js');
 
 		$classes = 'util-carousel'.match($layout) {
 			'' => '',
-			'cards' => ' util-carousel-cards',
+			'cards', 'cards-rows-sm-down' => ' util-carousel-cards',
 			'spread' => ' util-carousel-spread',
 		};
 
@@ -2155,7 +2264,7 @@ class DesignUi {
 
 			}
 
-			$h .= '<div class="util-carousel-track">';
+			$h .= '<div class="util-carousel-track'.($layout === 'cards-rows-sm-down' ? ' util-cards-rows-sm-down' : '').'">';
 
 				foreach($slides as $slide) {
 
@@ -2196,6 +2305,32 @@ class DesignUi {
 		\Asset::js('main', 'dragHandle.js');
 
 		return '<button type="button" class="util-drag-handle">'.\Asset::icon('grip-vertical').'<span class="util-icon-name">'.s("Déplacer avec les flèches haut et bas").'</span></button>';
+
+	}
+
+	/**
+	 * Les attributs d'un champ d'une ligne qui passe à la ligne, à passer à `$form->textarea()` (`util-field-wrap`,
+	 * `fieldWrap.js`). Entrée n'y ajoute pas de ligne, un retour collé devient une espace, et la hauteur suit le texte.
+	 * La classe de `$attributes` et ses gestes s'ajoutent à ceux du champ, les gestes à leur suite.
+	 */
+	public static function getFieldWrap(array $attributes = []): array {
+
+		\Asset::js('main', 'fieldWrap.js');
+
+		$attributes['class'] = 'util-field-wrap '.($attributes['class'] ?? '');
+		$attributes['rows'] = 1;
+
+		$gestures = [
+			'onkeydown' => 'MainFieldWrap.keydown(event)',
+			'oninput' => 'MainFieldWrap.input(this)',
+			'onrender' => 'MainFieldWrap.size(this)',
+		];
+
+		foreach($gestures as $attribute => $gesture) {
+			$attributes[$attribute] = isset($attributes[$attribute]) ? $gesture.'; '.$attributes[$attribute] : $gesture;
+		}
+
+		return $attributes;
 
 	}
 
@@ -2295,6 +2430,29 @@ class DesignUi {
 		unset($attributes['class']);
 
 		return '<span '.attrs(['class' => $class] + $attributes).'>'.$text.'</span>';
+
+	}
+
+	/**
+	 * L'écart en pour cent d'une valeur sur sa référence, l'année d'avant par exemple, en util-variation : « +9 % » en
+	 * hausse, « -9 % » en baisse, « 0 % » au gris quand il s'arrondit à zéro. Rien sans référence, ni sur une référence
+	 * nulle ou négative, sur laquelle un pour cent ne se lit pas. `$rise` et `$fall` sont les tons de getVariation(), à
+	 * inverser pour une charge.
+	 */
+	public static function getVariationPercent(?float $value, ?float $reference, string $rise = 'good', string $fall = 'bad'): string {
+
+		if($value === NULL or $reference === NULL or $reference <= 0.0) {
+			return '';
+		}
+
+		$percent = (int)round(100 * ($value - $reference) / $reference);
+
+		if($percent === 0) {
+			return self::getVariation(\util\TextUi::pc(0));
+		}
+
+		// Le signe et le nombre dans un seul span, que l'écart de la pastille ne sépare pas
+		return self::getVariation('<span>'.($percent > 0 ? '+' : '').\util\TextUi::pc($percent).'</span>', $percent > 0 ? $rise : $fall);
 
 	}
 
@@ -2810,15 +2968,15 @@ class DesignUi {
 	 *
 	 * `$color` est le jeton de l'encre des plages, posé en color-<jeton> sur le rail, et `$flat` pose util-rail-flat. Ce
 	 * que l'écran dessine lui-même dans l'axe, les éléments d'un éditeur, passe par `$track`, après les plages ; ce qu'il
-	 * pose sous l'axe, les semaines de getRailMarks(), par `$content`, avant `$graduation`, que rend getGraduation().
+	 * pose sous l'axe, les semaines de getRailMarks(), par `$content`, avant `$graduation`. `$dotted` pose util-rail-dotted : `$track` porte des getRailDot().
 	 */
-	public static function getRail(float $axis, array $ranges, ?float $marker = NULL, string $graduation = '', string $color = '', bool $flat = FALSE, string $class = '', array $attributes = [], string $track = '', string $content = ''): string {
+	public static function getRail(float $axis, array $ranges, ?float $marker = NULL, string $graduation = '', string $color = '', bool $flat = FALSE, string $class = '', array $attributes = [], string $track = '', string $content = '', bool $dotted = FALSE): string {
 
 		if(array_key_exists('class', $attributes)) {
 			throw new \Exception('The class of a rail goes through $class');
 		}
 
-		$classes = 'util-rail'.($flat ? ' util-rail-flat' : '').($color === '' ? '' : ' color-'.$color).($class === '' ? '' : ' '.$class);
+		$classes = 'util-rail'.($flat ? ' util-rail-flat' : '').($color === '' ? '' : ' color-'.$color).($class === '' ? '' : ' '.$class).($dotted ? ' util-rail-dotted' : '');
 
 		$h = '<div class="'.$classes.'"'.($attributes === [] ? '' : ' '.attrs($attributes)).'>';
 
@@ -2989,7 +3147,10 @@ class DesignUi {
 		return '<div class="util-logo-wait">'.\Asset::svg('main', 'svg/logo-otf.svg').'</div>';
 	}
 
-	public static function getRating(float $value, ?int $count = NULL, bool $compact = FALSE, bool $large = FALSE, ?string $url = NULL): string {
+	/**
+	 * `$withValue` écrit la note après les étoiles sans le nombre d'avis, pour une cellule de tableau.
+	 */
+	public static function getRating(float $value, ?int $count = NULL, bool $compact = FALSE, bool $large = FALSE, ?string $url = NULL, bool $withValue = FALSE): string {
 
 		$number = \util\TextUi::number($value, 1);
 
@@ -3007,14 +3168,12 @@ class DesignUi {
 				$h .= self::getRatingStars($value);
 			}
 
+			if(($count !== NULL or $withValue) and $large === FALSE) {
+				$h .= '<b>'.$number.'</b>';
+			}
+
 			if($count !== NULL) {
-
-				if($large === FALSE) {
-					$h .= '<b>'.$number.'</b>';
-				}
-
 				$h .= '<span class="util-annotation">'.p("{value} avis", "{value} avis", $count, ['value' => \util\TextUi::number($count)]).'</span>';
-
 			}
 
 		$h .= '</'.$tag.'>';
@@ -3464,7 +3623,7 @@ class DesignUi {
 	 * L'état vide d'un écran que ce lecteur ne peut pas remplir.
 	 *
 	 * ⚠️ **Un écran vide propose un geste, et un geste suppose un droit.** Servi à qui ne peut
-	 * pas écrire, un `util-start` avec son bouton propose une action que la route refusera, et
+	 * pas écrire, une affiche `util-start-poster` avec son bouton propose une action que la route refusera, et
 	 * son texte au possessif — « le plan de culture de **votre** ferme » — parle d'une ferme qui
 	 * n'est pas la sienne. Relevé le 12/09/2026 : six écrans de production sur huit le faisaient.
 	 *
@@ -3637,13 +3796,22 @@ class DesignUi {
 	 * bord gauche de la roue), et `$attributes` se pose sur le bouton, comme le `data-*` par lequel un
 	 * script retrouve la roue qu'il ouvre, sa clé `class` s'ajoutant à celles du bouton. `$onDark` pose la
 	 * roue en `btn-transparent-light` sur un fond sombre, où la couleur primaire se perdrait.
+	 *
+	 * `$rowMenu` est la roue d'un rang qui n'ouvre aucune fiche (util-table-row-menu) : au téléphone, un chevron la
+	 * remplace et le rang entier ouvre le menu. Le rang porte alors util-table-row-open, et `$title` le nomme.
 	 */
-	public static function getGear(string $items, string $title = '', string $class = '', string $listClass = '', string $placement = 'bottom-end', array $attributes = [], bool $onDark = FALSE): string {
+	public static function getGear(string $items, string $title = '', string $class = '', string $listClass = '', string $placement = 'bottom-end', array $attributes = [], bool $onDark = FALSE, bool $rowMenu = FALSE): string {
 
-		$buttonClass = 'btn '.($onDark ? 'btn-transparent-light' : 'btn-color-primary').' dropdown-toggle'.($class === '' ? '' : ' '.$class).(isset($attributes['class']) ? ' '.$attributes['class'] : '');
+		$buttonClass = 'btn '.($onDark ? 'btn-transparent-light' : 'btn-color-primary').' dropdown-toggle'.($rowMenu ? ' util-table-row-menu' : '').($class === '' ? '' : ' '.$class).(isset($attributes['class']) ? ' '.$attributes['class'] : '');
 		unset($attributes['class']);
 
-		$button = '<button type="button" '.($attributes === [] ? '' : attrs($attributes).' ').attr('data-dropdown', $placement).' class="'.$buttonClass.'">'.\Asset::icon('gear-fill').'</button>';
+		$icon = \Asset::icon('gear-fill');
+
+		if($rowMenu) {
+			$icon = '<span class="util-table-row-menu-gear">'.$icon.'</span><span class="util-table-row-menu-chevron">'.\Asset::icon('chevron-right').'</span>';
+		}
+
+		$button = '<button type="button" '.($attributes === [] ? '' : attrs($attributes).' ').attr('data-dropdown', $placement).' class="'.$buttonClass.'">'.$icon.'</button>';
 
 		return self::getButtonMenu($button, $items, $title, $listClass);
 
@@ -3707,8 +3875,10 @@ class DesignUi {
 	 * règle 6) : le rang qui le reçoit cache sa roue en `hide-sm-down`, et ne garde qu'une place par largeur. Dans
 	 * une table `util-table-stack-md-down`, il le reste tant que la liste est en cartes, et la roue y part en
 	 * `util-table-stack-table-only` : la feuille du socle cache la cellule au bureau, à la largeur qui décide pour la
-	 * liste. Sans bouton, la cellule n'est pas rendue et le rang ne glisse pas. `$tag` vaut `div` pour un rang en
-	 * `div` d'une `util-table`, où une cellule `td` hors d'un tableau serait retirée par le navigateur.
+	 * liste. Sans bouton, la cellule n'est pas rendue et le rang ne glisse pas. Un rang qui se déplie
+	 * (`util-table-row-fold`) ne glisse que replié : déplié, il montre ses gestes dans son détail. `$tag` vaut `div`
+	 * pour un rang en `div` d'une `util-table`, où une cellule `td` hors d'un tableau serait retirée par le
+	 * navigateur.
 	 */
 	public static function getListSwipe(string $buttons, string $tag = 'td'): string {
 
@@ -3736,7 +3906,8 @@ class DesignUi {
 	 * lieu de l'ouvrir ; une table groupée en plusieurs `tbody` pose l'attribut sur chacun. Un rang sans case active
 	 * refuse l'appui, et le mode ouvert le toucher, d'un tremblement. La feuille du socle retire aux rangs la sélection du texte et le menu du
 	 * navigateur, qui prendraient l'appui, et dit le mode sans case : la carte cochée prend le fond d'un rang retenu,
-	 * un rang sans case active s'atténue, et la case `batch-all` du titre d'un groupe ne se montre que le mode ouvert.
+	 * un rang sans case active s'atténue (`getListPressIdle()`), et la case `batch-all` du titre d'un groupe ne se montre
+	 * que le mode ouvert.
 	 * Une liste sans titre de groupe met sa case de tête dans la barre, comme les justificatifs (`ProofUi::getBatch()`).
 	 *
 	 * `$mode` sert la liste qui a déjà son propre mode de sélection, comme le mode « Modifier » du Plan de culture :
@@ -3750,6 +3921,29 @@ class DesignUi {
 
 		return $mode ? 'data-list-press="mode"' : 'data-list-press';
 
+	}
+
+	/**
+	 * La classe d'un rang de `getListPress()` qui n'a pas de case à cocher, et que la feuille du socle atténue tant que le
+	 * mode est ouvert. `$check` est le HTML de la case du rang, vide quand il n'en a pas : le rang construit sa case
+	 * d'abord, et sa condition ne s'écrit qu'une fois. Un total ou un bandeau parmi les rangs passe une chaine vide ;
+	 * l'en-tête et les intertitres ne la portent pas. Posée au rendu, la classe ne suit pas une case qu'un script
+	 * désactive ensuite : une liste à appui long qui le fait la pose et la retire elle-même.
+	 */
+	public static function getListPressIdle(string $check): string {
+		return ($check === '') ? 'util-list-press-idle' : '';
+	}
+
+	/**
+	 * L'attribut des rangs d'une liste `getListPress()` qui n'ont qu'une case pour eux tous, comme la tête et les lignes
+	 * d'une écriture du livre-journal : chaque rang du groupe le porte à la même valeur, propre au groupe dans sa liste.
+	 * L'appui long et le toucher d'un rang vont alors à la case du groupe, et un groupe sans case active est refusé en
+	 * entier. `getListPressIdle()` reçoit sur chacun de ces rangs la case du groupe, pas la sienne. La feuille du socle ne
+	 * teinte que le rang qui a la case : la liste pose `util-tr-group-selected` sur les autres quand la case change.
+	 * `$group` est du texte brut, encodé ici.
+	 */
+	public static function getListPressGroup(string $group): string {
+		return 'data-list-press-group="'.encode($group).'"';
 	}
 
 	/**
@@ -3806,9 +4000,10 @@ class DesignUi {
 	 * liste ne propose pas reste ainsi en vue à l'ouverture quand la liste est longue et défile.
 	 *
 	 * Une ligne `NULL` de `$options` pose un filet, qui sépare deux natures de valeurs, comme les portées closes
-	 * des ouvertes. Une valeur prend en cinquième élément les attributs de son item : sa clé `class` s'ajoute à
-	 * `dropdown-item`, et une valeur sans adresse (`NULL`) choisit par le `onclick` qu'elle y porte, dans la page,
-	 * sans recharger.
+	 * des ouvertes. Une ligne texte, déjà encodée, pose l'intertitre de celles qui la suivent, quand la liste en
+	 * réunit plusieurs natures qu'il faut nommer : les sous-groupes et les départements d'un réseau. Une valeur
+	 * prend en cinquième élément les attributs de son item : sa clé `class` s'ajoute à `dropdown-item`, et une
+	 * valeur sans adresse (`NULL`) choisit par le `onclick` qu'elle y porte, dans la page, sans recharger.
 	 *
 	 * `$placement` dit où s'ouvre la liste, et `$attributes` se pose sur le jeton, sa clé `class` s'ajoutant à
 	 * `util-chip` : l'`id` par lequel le client récrit le libellé, une classe de l'écran.
@@ -3832,6 +4027,11 @@ class DesignUi {
 
 			if($option === NULL) {
 				$h .= '<div class="dropdown-divider"></div>';
+				continue;
+			}
+
+			if(is_string($option)) {
+				$h .= '<div class="dropdown-subtitle">'.$option.'</div>';
 				continue;
 			}
 
@@ -3997,13 +4197,15 @@ class DesignUi {
 	 * sous la croix de util-check-list-no. `$points` et `$excluded` listent des points rendus, qui entrent sans
 	 * enveloppe : l'appelant encode ce qui vient d'une saisie. Les croix suivent toujours les coches, et une liste sans
 	 * point ni croix ne rend rien. `$layout` à 'columns' fait couler une longue liste en colonnes d'au moins 20 rem
-	 * (util-check-list-columns) ; toute autre valeur que '' lève. `$class` porte la marge ou une classe du package.
+	 * (util-check-list-columns), à 'divided' sépare d'un filet des points d'une phrase ou deux (util-check-list-divided) ;
+	 * toute autre valeur que '' lève. `$class` porte la marge ou une classe du package.
 	 */
 	public static function getCheckList(array $points, array $excluded = [], string $layout = '', string $class = ''): string {
 
 		$classes = match($layout) {
 			'' => 'util-check-list',
 			'columns' => 'util-check-list util-check-list-columns',
+			'divided' => 'util-check-list util-check-list-divided',
 		};
 
 		if($points === [] and $excluded === []) {
@@ -4284,6 +4486,9 @@ class DesignUi {
 	 * alors celui d'un écran sans recherche, la grille qui fait la place au champ ne s'appliquant qu'en
 	 * sa présence.
 	 *
+	 * Un écran de structure peut sortir sa recherche et ses gestes de la tête, dans la barre de boutons posée sous elle,
+	 * par `$t->pullGesturesBar()` (`pullGesturesBar()`) : ils se passent ici de la même façon.
+	 *
 	 * `$searchAside` est ce que le téléphone pose à droite du champ, sur sa rangée, à la place du décompte
 	 * de la recherche : une action de la liste, ou ce qui la date. Il ne paraît que sous 768 px, et avec une
 	 * recherche ; au bureau, l'appelant le porte ailleurs, dans les gestes ou leur menu.
@@ -4302,6 +4507,10 @@ class DesignUi {
 	 * titre, où il porte le surtitre d'une tête de groupe : avec un `$logo`, `$backLabel` ne se passe
 	 * donc que sous un gabarit de groupe, ailleurs le surtitre ne paraît pas et le disque reviendrait
 	 * après le logo.
+	 *
+	 * Quand la tête porte aussi des gestes, une case réunit le titre et son contexte
+	 * (`util-page-header-lead`) : au téléphone, des gestes qui ne tiennent pas à côté du titre passent
+	 * sous le contexte, au lieu de le séparer du titre. À côté d'un logo, la grille les range déjà ainsi.
 	 *
 	 * `$level` est le rang du titre. Le `h1` de l'écran est le sien, sauf sous un gabarit qui porte
 	 * déjà sa propre tête, celle d'un groupe ou d'une AMAP : la tête de l'écran descend alors dans le
@@ -4369,6 +4578,12 @@ class DesignUi {
 
 				$backAlone = ($backFirst === FALSE and $back !== '' and $title === '');
 
+				$hasLead = ($context !== '' and $gestures !== '' and $logo === '');
+
+				if($hasLead) {
+					$h .= self::HEADER_LEAD[0];
+				}
+
 				$h .= '<div class="util-page-header-main'.(($backFirst === FALSE and $back !== '') ? ' util-page-header-main-back' : '').($backAlone ? ' util-page-header-main-back-only' : '').'">';
 
 					if($backFirst === FALSE) {
@@ -4402,8 +4617,14 @@ class DesignUi {
 					$h .= '<div class="util-page-header-context">'.$context.'</div>';
 				}
 
+				if($hasLead) {
+					$h .= self::HEADER_LEAD[1];
+				}
+
 				if($search !== '') {
-					$h .= '<div class="util-page-header-search">'.$search.'</div>';
+
+					// Le commentaire borne la recherche pour `pullGesturesBar()`, qui la sort de la tête.
+					$h .= '<!--util-page-header-search--><div class="util-page-header-search">'.$search.'</div><!--/util-page-header-search-->';
 
 					if($searchAside !== '') {
 						$h .= '<div class="util-page-header-search-aside">'.$searchAside.'</div>';
@@ -4415,9 +4636,8 @@ class DesignUi {
 
 					$h .= '<div class="util-page-header-aside">';
 
-						// Chaque emplacement est borné par un commentaire, que la tête d'un groupe et la
-						// bande d'un réseau ou d'une AMAP lisent pour regrouper les gestes
-						// (`getMastheadGestures()`). Un commentaire et
+						// Chaque emplacement est borné par un commentaire, que lit `extractGestures()` pour
+						// sortir les gestes de la tête. Un commentaire et
 						// non une boîte : les règles de la tête comptent les gestes parmi les enfants
 						// de la boîte des gestes (`component.css`, sous 768 px), et une boîte par
 						// emplacement fausserait ce compte sur tous les écrans.
@@ -4555,8 +4775,9 @@ class DesignUi {
 	 * même tête sous les deux gabarits.
 	 *
 	 * `$figures` reçoit les chiffres de l'écran en `util-figures-line util-figures-line-card`, calés à
-	 * droite, `$tabs` les `.tab-item` rendus d'un groupe et `$fold` le repli de leur rangée, comme dans
-	 * `getPageMasthead()`. `$filter` est le filtre posé à droite des onglets, que seule la tête d'un
+	 * droite, ou sous le titre qui n'a pas la place à côté d'eux et des gestes, `$tabs` les `.tab-item`
+	 * rendus d'un groupe et `$fold` le repli de leur rangée, comme dans `getPageMasthead()`.
+	 * `$filter` est le filtre posé à droite des onglets, que seule la tête d'un
 	 * écran de structure porte, un groupe pose le sien en tête de son corps (`MastheadTemplate::hasMastheadFilter()`).
 	 * C'est un jeton déroulant sous son libellé, par `getFilter(…, inline: TRUE)`, ou un rail de
 	 * `getFilterOptions()` quand ses choix et leurs compteurs doivent rester visibles. Une rangée qui ne tient pas à côté du filtre prend toute la ligne, quelle
@@ -4571,10 +4792,15 @@ class DesignUi {
 	 *
 	 * `$withGestures` à TRUE sort les gestes de la tête : les outils et la roue se rangent en une barre,
 	 * la création au bout. À FALSE, la tête les garde, où sa grille les pose : sur la ligne du titre, à
-	 * droite, en boutons séparés. C'est la tête d'un écran de structure, qui garde la forme d'avant la bande (décidé le
-	 * 2026-10-31) ; un groupe range les siens en barre.
+	 * droite, en boutons séparés. C'est la tête d'un écran de structure (décidé le 2026-10-31), sauf quand sa
+	 * vue les sort par `pullGesturesBar()` ; un groupe range les siens en barre.
 	 */
 	public static function getMasthead(string $header, string $tabs = '', string $filter = '', string $figures = '', bool $fold = FALSE, string $class = '', string $style = '', bool $withGestures = TRUE): string {
+
+		// Une tête fixe donne sa hauteur à ce qui colle sous elle
+		if(str_contains(' '.$class.' ', ' util-masthead-sticky ')) {
+			\Asset::js('main', 'mastheadSticky.js');
+		}
 
 		$h = '<div class="util-masthead'.($class === '' ? '' : ' '.$class).'"'.$style.'>';
 			$h .= self::getMastheadContent($header, '', $tabs, $filter, $figures, $fold, $withGestures, str_contains($class, 'util-masthead-back-plain'));
@@ -4592,9 +4818,10 @@ class DesignUi {
 	 *
 	 * `$icon` est la vignette, l'icône de l'onglet ouvert, qui se tait quand la tête porte son propre
 	 * logo. `$figures` reçoit les chiffres de l'écran en `util-figures-line util-figures-line-card`,
-	 * calés à droite. Dans la bande, le retour est une flèche nue en surtitre, que le gabarit pose par
-	 * `util-masthead-back-plain`, avec son nom quand la tête le nomme (`$backLabel`), et les outils et
-	 * la roue se rangent en une barre, la création au bout.
+	 * calés à droite, ou sous le titre qui n'a pas la place à côté d'eux et des gestes. Dans la bande, le
+	 * retour est une flèche nue en surtitre, que le gabarit pose par `util-masthead-back-plain`, avec son
+	 * nom quand la tête le nomme (`$backLabel`), et les outils et la roue se rangent en une barre, la
+	 * création au bout.
 	 *
 	 * `$tabs` reçoit les `.tab-item` rendus, comme `getPageTabs()`. La bande ne porte pas de filtre : ses
 	 * onglets mènent d'une page du collectif à l'autre, et le filtre de la page ouverte se pose en tête de
@@ -4620,6 +4847,12 @@ class DesignUi {
 	/** Ce que la tête d'une structure ou d'un groupe et la bande d'un réseau ou d'une AMAP posent dans leur nœud. */
 	private static function getMastheadContent(string $header, string $icon, string $tabs, string $filter, string $figures, bool $fold, bool $withGestures, bool $backPlain): string {
 
+		// Une tête à retour nommé pose elle-même son titre et son contexte dans la rangée de util-masthead-head, sous
+		// 768 px : la case qui les réunit y ferait écran.
+		if(str_contains($header, 'class="util-page-header-back-label"')) {
+			$header = str_replace(self::HEADER_LEAD, '', $header);
+		}
+
 		[$header, $kicker] = self::getMastheadKicker($header, $backPlain);
 
 		$h = '<div class="container">';
@@ -4638,15 +4871,21 @@ class DesignUi {
 					$h .= '<div class="util-masthead-thumb">'.\Asset::icon($icon).'</div>';
 				}
 
-				$h .= $header;
-
-				if($gestures !== '') {
-					// La boîte garde la classe des gestes de la tête, qui dessine leurs boutons.
-					$h .= '<div class="util-page-header-aside util-masthead-actions">'.$gestures.'</div>';
+				if($figures !== '') {
+					$figures = '<div class="util-masthead-figures">'.$figures.'</div>';
 				}
 
-				if($figures !== '') {
-					$h .= '<div class="util-masthead-figures">'.$figures.'</div>';
+				if($gestures !== '') {
+
+					// À côté de gestes, les chiffres entrent dans la bande, après le titre : ils passent sous lui quand la
+					// rangée manque de place, et les gestes gardent le bout de sa ligne (`component.css`).
+					$h .= substr_replace($header, $figures, strrpos($header, '</div>'), 0);
+
+					// La boîte garde la classe des gestes de la tête, qui dessine leurs boutons.
+					$h .= '<div class="util-page-header-aside util-masthead-actions">'.$gestures.'</div>';
+
+				} else {
+					$h .= $header.$figures;
 				}
 
 			$h .= '</div>';
@@ -4771,12 +5010,9 @@ class DesignUi {
 
 	/**
 	 * Les gestes de la tête sortent de `getPageHeader()` pour se poser à côté d'elle, dans la tête d'un
-	 * groupe ou la bande d'un réseau ou d'une AMAP : la tête du socle, sous 768 px, range ses gestes
-	 * entre le titre et le contexte, alors que la tête d'un groupe et la bande gardent le titre et son
-	 * contexte d'un bloc et posent les gestes après lui. Les outils et la roue passent dans une barre,
-	 * le geste principal après elle, et l'aide en dernier. `getPageHeader()` borne chaque emplacement
-	 * d'un commentaire, que seule cette méthode lit. La tête d'un écran de structure n'y passe pas
-	 * (`$withGestures` de `getMasthead()`).
+	 * groupe ou la bande d'un réseau ou d'une AMAP. Les outils et la roue passent dans une barre,
+	 * le geste principal après elle, et l'aide en dernier. La tête d'un écran de structure n'y passe pas
+	 * (`$withGestures` de `getMasthead()`) : la sienne sort ses gestes par `pullGesturesBar()`.
 	 *
 	 * @return array{string, string} la tête sans ses gestes, puis les gestes regroupés
 	 */
@@ -4786,17 +5022,82 @@ class DesignUi {
 			return [$header, ''];
 		}
 
-		$gestures = '';
+		[$header, $slots] = self::extractGestures($header);
 
-		$header = preg_replace_callback(
+		if($slots === NULL) {
+			return [$header, ''];
+		}
+
+		$bar = $slots['tools'].$slots['settings'];
+
+		return [$header, ($bar === '' ? '' : '<div class="util-masthead-bar">'.$bar.'</div>').$slots['create'].$slots['help']];
+
+	}
+
+	/**
+	 * Les gestes et la recherche d'une tête de structure sortent de `getPageHeader()` pour se poser sous elle, en tête
+	 * du contenu, dans une barre de boutons (`getGesturesBar()`) : la création au bord gauche, les outils, la
+	 * recherche, puis la roue et l'aide. La tête rendue est celle que `getPageHeader()` rend sans geste ni recherche.
+	 *
+	 * Une vue passe par `$t->pullGesturesBar()` (`MastheadTemplate`), qui laisse à un groupe, à un réseau et à une
+	 * AMAP leurs gestes dans leur tête. Une tête qu'une action redessine garde aussi les siens (`isRedrawn()`), et une
+	 * tête trop grande pour être lue par PCRE.
+	 * `$searchAside` ne se passe pas à une tête dont les gestes sortent : sa boîte y resterait, et l'omnibox garde
+	 * dans la barre son décompte à toutes les largeurs.
+	 *
+	 * @return array{string, string} la tête sans ses gestes ni sa recherche, puis la barre, ou la chaîne vide quand la
+	 *                               tête n'a ni les uns ni l'autre
+	 */
+	public static function pullGesturesBar(string $header): array {
+
+		if(self::isRedrawn($header)) {
+			return [$header, ''];
+		}
+
+		[$headerBare, $slots] = self::extractGestures($header);
+
+		if($slots === NULL) {
+			return [$header, ''];
+		}
+
+		$search = '';
+
+		$headerBare = preg_replace_callback(
+			'#<!--util-page-header-search--><div class="util-page-header-search">(.*?)</div><!--/util-page-header-search-->#s',
+			function(array $match) use(&$search): string {
+				$search = $match[1];
+				return '';
+			},
+			$headerBare
+		);
+
+		if($headerBare === NULL or ($search === '' and implode('', $slots) === '')) {
+			return [$header, ''];
+		}
+
+		// Sans geste, la tête ne réunit plus le titre et son contexte dans une case
+		$headerBare = str_replace(self::HEADER_LEAD, '', $headerBare);
+
+		return [$headerBare, '<div class="util-page-gestures">'.self::getGesturesBar($slots['tools'], $search, $slots['settings'].$slots['help'], start: $slots['create']).'</div>'];
+
+	}
+
+	/**
+	 * Les gestes de la tête, emplacement par emplacement, d'après les commentaires dont `getPageHeader()` les borne.
+	 *
+	 * @return array{string, ?array{tools: string, create: string, settings: string, help: string}} la tête sans ses gestes,
+	 *                               puis le contenu de chaque emplacement, la chaîne vide pour une tête sans geste. NULL
+	 *                               quand PCRE atteint une de ses limites : la tête est alors rendue entière
+	 */
+	private static function extractGestures(string $header): array {
+
+		$slots = ['tools' => '', 'create' => '', 'settings' => '', 'help' => ''];
+
+		$headerBare = preg_replace_callback(
 			'#<div class="util-page-header-aside"><!--util-page-header-tools-->(.*?)<!--/util-page-header-tools--><!--util-page-header-create-->(.*?)<!--/util-page-header-create--><!--util-page-header-settings-->(.*?)<!--/util-page-header-settings--><!--util-page-header-help-->(.*?)<!--/util-page-header-help--></div>#s',
-			function(array $slots) use(&$gestures): string {
+			function(array $match) use(&$slots): string {
 
-				[, $tools, $create, $settings, $help] = $slots;
-
-				$bar = $tools.$settings;
-
-				$gestures = ($bar === '' ? '' : '<div class="util-masthead-bar">'.$bar.'</div>').$create.$help;
+				[, $slots['tools'], $slots['create'], $slots['settings'], $slots['help']] = $match;
 
 				return '';
 
@@ -4804,7 +5105,7 @@ class DesignUi {
 			$header
 		);
 
-		return [$header, $gestures];
+		return ($headerBare === NULL) ? [$header, NULL] : [$headerBare, $slots];
 
 	}
 
@@ -4955,7 +5256,9 @@ class DesignUi {
 	 * donc plusieurs gestes qui vont ensemble arrivent dans une seule boîte.
 	 *
 	 * `$panels` reçoit ce qui doit rester dans le `.tabs`, sous la rangée : les `.tab-panel` d'onglets
-	 * qui basculent sans recharger, que `Lime.Tab` cherche là, ou les sous-onglets de l'onglet choisi.
+	 * qui basculent sans recharger, que `Lime.Tab` cherche là, ou les sous-onglets de l'onglet choisi. La barre des
+	 * gestes d'un écran de structure s'y pose aussi (`$t->pullGesturesBar()`) : avant les onglets, elle les
+	 * empêcherait de monter dans la tête.
 	 *
 	 * `$attributes` va sur le `.tabs` : l'`id` sous lequel `Lime.Tab` retient l'onglet choisi, un
 	 * `onrender`, la classe par laquelle l'écran retrouve ses onglets.
@@ -5010,12 +5313,18 @@ class DesignUi {
 	 * l'arrondi et à l'habit du champ sans changer leur classe. Un libellé suit la règle des outils de
 	 * `getPageHeader()` : `getGestureLabel()` quand l'icône ne suffit pas seule au téléphone.
 	 */
-	public static function getGesturesBar(string $before, string $search = '', string $after = '', string $start = '', string $startHeading = 'div', bool $searchWithStart = FALSE): string {
+	public static function getGesturesBar(string $before, string $search = '', string $after = '', string $start = '', string $startHeading = 'div', bool $searchWithStart = FALSE, bool $wide = FALSE): string {
 
 		$class = 'util-gestures-bar';
 
 		if($start !== '') {
 			$class .= $searchWithStart ? ' util-gestures-bar-lead util-gestures-bar-search-with-start' : ' util-gestures-bar-lead';
+		}
+
+		// `$wide` lève le plafond de la recherche (util-gestures-bar-wide) : le groupe et son champ prennent toute la
+		// place libre de la ligne, pour une barre au-dessus d'un tableau ou d'une grille plein écran
+		if($wide) {
+			$class .= ' util-gestures-bar-wide';
 		}
 
 		$h = '<div class="'.$class.'">';
@@ -5036,6 +5345,15 @@ class DesignUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Un point de réponse sur l'axe d'un rail (util-rail-dot), à poser dans le `$track` de getRail(). `$at` est sa place en
+	 * pour cent de l'axe ; `$count` à deux ou plus écrit dans le point le nombre de réponses égales qu'il porte. Sans `$at`,
+	 * le point reste dans le flux et sert de marque à une entrée de légende (getLegendItem()).
+	 */
+	public static function getRailDot(?float $at = NULL, int $count = 1): string {
+		return '<span class="util-rail-dot"'.($at === NULL ? '' : ' style="left: '.$at.'%"').'>'.($count > 1 ? $count : '').'</span>';
 	}
 
 	/**
@@ -5126,10 +5444,10 @@ class DesignUi {
 							$h .= '<span>'.$consequence['text'].'</span>';
 						} else {
 							$h .= '<div class="util-fold'.(($consequence['open'] ?? FALSE) ? ' util-fold-open' : '').'">';
-								$h .= '<a class="util-fold-head" '.attr('onclick', 'this.closest(".util-fold").classList.toggle("util-fold-open")').'>';
+								$h .= '<button type="button" class="util-fold-head" '.attr('onclick', 'this.closest(".util-fold").classList.toggle("util-fold-open")').'>';
 									$h .= '<span>'.$title.'</span>';
 									$h .= self::getFoldChevron();
-								$h .= '</a>';
+								$h .= '</button>';
 								$h .= '<div class="util-fold-content">'.$consequence['text'].'</div>';
 							$h .= '</div>';
 						}
@@ -5217,13 +5535,16 @@ class DesignUi {
 	/**
 	 * Entre `data-confirm`, geste sans conséquence pour autrui, et `getDeletePanel()`, une perte au registre danger :
 	 * un geste qui atteint d'autres personnes sans rien leur retirer. D'où ni liseré ni inventaire.
+	 *
+	 * `$cancel`, un libellé déjà traduit, ne remplace « Annuler » que si ce mot laisse croire qu'on annule un geste déjà
+	 * fait.
 	 */
-	public static function getConfirmPanel(string $id, string $title, string $subTitle, string $text, string $action): \Panel {
+	public static function getConfirmPanel(string $id, string $title, string $subTitle, string $text, string $action, ?string $cancel = NULL): \Panel {
 
 		$h = '<p>'.$text.'</p>';
 		$h .= '<div class="flex-buttons">';
 			$h .= $action;
-			$h .= '<a onclick="Lime.Panel.closeLast()" class="btn btn-outline-primary">'.s("Annuler").'</a>';
+			$h .= '<button type="button" onclick="Lime.Panel.closeLast()" class="btn btn-outline-primary">'.($cancel ?? s("Annuler")).'</button>';
 		$h .= '</div>';
 
 		return new \Panel(
@@ -5261,6 +5582,27 @@ class DesignUi {
 			} else if($mascot !== '') {
 				$h .= '<div class="util-welcome-mascot">'.$mascot.'</div>';
 			}
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le même accueil couché sur une ligne, au-dessus d'un écran qui garde la place de son contenu : l'image à gauche,
+	 * le titre et son texte, et un seul geste au bout. L'image est déjà rendue, une illustration large en
+	 * util-welcome-line-image ou un ami dans util-welcome-line-friend. $background est la couleur du fond, un jeton de
+	 * `reboot.css` ; vide, le bandeau prend la teinte de l'écran.
+	 */
+	public static function getWelcomeLine(string $title, string $text, string $image, string $button, string $background = ''): string {
+
+		$h = '<div class="util-welcome-line'.($background === '' ? '' : ' util-welcome-line-colored').'"'.($background === '' ? '' : ' '.attr('style', '--welcome-line-background: '.$background)).'>';
+			$h .= $image;
+			$h .= '<div class="util-welcome-line-content">';
+				$h .= '<div class="util-welcome-line-title">'.$title.'</div>';
+				$h .= '<div class="util-welcome-line-text">'.$text.'</div>';
+			$h .= '</div>';
+			$h .= '<div class="util-welcome-line-action">'.$button.'</div>';
 		$h .= '</div>';
 
 		return $h;
@@ -5359,12 +5701,13 @@ class DesignUi {
 	/**
 	 * Le conteneur d'une bande dont la colonne de côté est à gauche, pour `getBand(container: …)` : la bande pose
 	 * elle-même la colonne, par `getLayoutAsideSide()`, puis son contenu. `$class` est celle du conteneur, '' pour une
-	 * bande qui porte elle-même la marge d'un container, comme les tutoriels de la construction.
+	 * bande qui porte elle-même la marge d'un container, comme les tutoriels de la construction. `$below` fait suivre le
+	 * contenu par la colonne sous 992 px, au lieu de la poser au-dessus : une liste qui mène à d'autres pages.
 	 */
-	public static function getLayoutAsideContainer(?string $width = NULL, string $class = 'container'): array {
+	public static function getLayoutAsideContainer(?string $width = NULL, string $class = 'container', bool $below = FALSE): array {
 
 		$attributes = self::getLayoutAsideWidth($width, []);
-		$attributes['class'] = ltrim($class.' util-layout-aside-start');
+		$attributes['class'] = ltrim($class.' util-layout-aside-start'.($below ? ' util-layout-aside-below-md-down' : ''));
 
 		return $attributes;
 
@@ -5437,77 +5780,18 @@ class DesignUi {
 
 	}
 
-	public function getStart(string $icon, string $title, string $content, ?string $image = NULL, ?string $buttons = NULL, ?string $upcoming = NULL): string {
-
-		$h = '<div class="util-start util-brushed'.($upcoming === NULL ? '' : ' util-start-upcoming').'">';
-			$h .= self::getBrushSeparator('top');
-			if($upcoming !== NULL) {
-				$h .= '<div class="util-start-stamp">';
-					$h .= $upcoming;
-				$h .= '</div>';
-			}
-			if($image) {
-				$h .= '<div class="util-start-image">';
-					$h .= $image;
-				$h .= '</div>';
-			}
-			$h .= '<h2 class="util-start-title">';
-				$h .= '<span class="util-start-icon">';
-					$h .= $icon;
-				$h .= '</span>';
-				$h .= $title;
-			$h .= '</h2>';
-			$h .= '<div class="util-start-content">';
-				$h .= $content;
-			$h .= '</div>';
-			if($buttons !== NULL) {
-				$h .= '<div class="util-start-button">';
-					$h .= $buttons;
-				$h .= '</div>';
-			}
-			$h .= self::getBrushSeparator('bottom');
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/**
-	 * Les gains d'une fonctionnalité jamais nourrie, à concaténer à la phrase dans l'argument `content`
-	 * de `getStart()` : ce que l'écran montrera une fois rempli, une tuile par gain, chacun
-	 * `[pictogramme, titre, précision]`. Deux ou trois gains, les colonnes étant égales : un seul
-	 * s'étire sur toute la bande, quatre passent sous la largeur lisible d'une tuile.
-	 */
-	public static function getStartGains(array $gains): string {
-
-		$h = '<div class="util-block-title">'.s("Ce que vous y trouverez").'</div>';
-		$h .= '<div class="util-start-gains">';
-
-			foreach($gains as [$icon, $title, $text]) {
-
-				$h .= '<div class="util-start-gain">';
-					$h .= '<div class="util-icon util-icon-round util-start-gain-icon">'.\Asset::icon($icon).'</div>';
-					$h .= '<div>';
-						$h .= '<div class="util-start-gain-title">'.$title.'</div>';
-						$h .= '<div class="util-start-gain-text">'.$text.'</div>';
-					$h .= '</div>';
-				$h .= '</div>';
-
-			}
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
 	/**
 	 * L'affiche qui ouvre un écran sur une fonctionnalité, et dont chaque pièce est facultative sauf le titre. Tous les
 	 * textes sont du HTML déjà encodé par l'appelant, qui ne pose aucune classe : la méthode décide seule de la forme.
 	 *
+	 * Sous 768 px, l'ami passe en tête de l'affiche, sans son semis ni son volant, puis viennent le titre en plus petit,
+	 * le texte et les gestes sur une colonne. Le titre et un texte d'un seul paragraphe se centrent sous l'ami ; un texte
+	 * de plusieurs blocs garde son bord gauche. L'ardoise et l'illustration restent sous le texte. Seule la forme `$bare`
+	 * n'y change pas.
+	 *
 	 * - `$word` : le mot du titre écrit en couleur, qui doit s'y trouver tel quel, ou une liste de mots, chacun écrit
 	 *   en couleur à sa première occurrence dans le titre.
-	 * - `$upcoming` : le contenu du cachet posé au-dessus du titre, un `<b>` et un `<small>` comme pour `getStart()`.
+	 * - `$upcoming` : le contenu du cachet posé au-dessus du titre, un `<b>` et un `<small>`.
 	 * - `$content` et `$buttons` : le texte, puis les gestes de l'écran.
 	 * - `$friend` et `$companion` : des amis de main/main/static/image/friends, nommés par leur fichier. Le premier se pose
 	 *   en grand, et tous deux en petit parmi les pétales semés autour. `$slate` prend leur place quand il est posé :
@@ -5515,10 +5799,11 @@ class DesignUi {
 	 * - `$pills` : des pastilles sous le contenu et le geste, chacune de la forme d'un outil de `$tools`, dont la phrase
 	 *   n'est pas rendue. Elles se posent quel que soit `$toolsLayout` : au-dessus du socle de cartes avec `cards`,
 	 *   suivies des pastilles de `$tools` dans le même groupe avec `pills`.
-	 * - `$tools` : les outils que la fonctionnalité réunit, chacun `[pictogramme, titre, phrase, univers]`, le
-	 *   pictogramme étant le nom d'une icône Bootstrap, sauf avec l'univers `partner`, où c'est le logo déjà rendu d'un
-	 *   partenaire dans une pastille verte qui garde sa couleur, l'univers celui de sa pastille, sauf sur une page de structure sans univers, où toutes les pastilles prennent la
-	 *   marque de l'affiche (`component.css`, util-start-home). `$toolsLayout` choisit leur forme, `pills` pour
+	 * - `$tools` : les outils que la fonctionnalité réunit, chacun `[pictogramme, titre, phrase, univers]`. Le
+	 *   pictogramme est le nom d'une icône Bootstrap, ou, avec l'univers `partner`, le logo déjà rendu d'un partenaire,
+	 *   posé dans une pastille verte qui garde sa couleur. L'univers est celui de sa pastille, sauf sur une page de
+	 *   structure sans univers, où toutes les pastilles prennent la marque de l'affiche (`component.css`,
+	 *   util-start-home). `$toolsLayout` choisit leur forme, `pills` pour
 	 *   leurs titres seuls sous le geste, `cards` pour le socle de cartes au bas de l'affiche, avec leur phrase. Le
 	 *   socle ne porte que deux cartes au plus : au-delà, les outils passent en pastilles et leur phrase n'est pas rendue.
 	 *   Une cinquième case facultative, l'URL, fait de la pastille un lien (`getStartPills()`), et de la carte un lien
@@ -5532,7 +5817,8 @@ class DesignUi {
 	 *   Une septième valeur facultative, `'second' => ['url' => …, 'button' => …]`, pose un second geste à droite du
 	 *   bouton, à sa taille, en contour. Avec `'primary' => TRUE` dans `second`, c'est lui qui est plein quand le pied
 	 *   porte le seul geste de l'écran, et le bouton passe en contour : le pied ne porte jamais qu'un bouton plein, et
-	 *   l'ordre ne change pas.
+	 *   l'ordre ne change pas. Avec `'wrap' => TRUE`, le libellé du bouton seul passe à la ligne (`btn-wrap`), pour un
+	 *   libellé qui porte un nom.
 	 * - `$offerLast` : le pied reste au bas de l'affiche étroite même quand il porte le seul geste de l'écran.
 	 * - `$offerFriendBesideName` : l'ami du pied quitte la phrase pour se poser devant le nom de l'offre, sur la
 	 *   première ligne de coût.
@@ -5541,8 +5827,9 @@ class DesignUi {
 	 * - `$bounded` : l'affiche s'arrête à --start-poster-wide-width et se centre dans sa colonne, pour qu'un écran large
 	 *   n'écarte pas le nom d'une offre de son prix. Elle s'arrête à --start-poster-preview-width quand `$below` porte un
 	 *   exemple en deux moitiés côte à côte (util-offer-preview, à partir de 768 px).
-	 * - `$friendAbove` : sur l'affiche étroite, l'ami passe au-dessus du titre, centré et en grand comme la tête d'un
-	 *   sachet, au lieu de monter dans le coin, et le titre et le texte se centrent sous lui. Sans effet sur l'ardoise.
+	 * - `$friendAbove` : sur l'affiche étroite d'un écran d'ordinateur, l'ami passe au-dessus du titre, centré et en
+	 *   grand comme la tête d'un sachet, au lieu de monter dans le coin, et le titre et le texte se centrent sous lui.
+	 *   Sans effet sur l'ardoise, ni sous 768 px, où l'ami de toutes les affiches est au-dessus du titre.
 	 * - `$columns` : des offres côte à côte au pied de l'affiche, qui partagent leurs rangées. Chacune est
 	 *   `['friend' => svg, 'name' => …, 'price' => …, 'chosen' => bool, 'action' => …, 'buttons' => …, 'text' => …,
 	 *   'tools' => […], 'perch' => ami, 'ground' => ami]` : chaque offre est une carte, le prix en onglet sur son bord
@@ -5560,7 +5847,12 @@ class DesignUi {
 	 * être un tableau de paragraphes.
 	 *
 	 * - `$bare` : l'affiche sans son fond ni son titre, posée sur la page, pour un écran qui la reçoit en contenu
-	 *   principal et dont la tête de page porte déjà le titre (`util-start-poster-bare`).
+	 *   principal et dont la tête de page porte déjà le titre (`util-start-poster-bare`). Elle n'ouvre pas un écran :
+	 *   sous 768 px, elle ne prend pas la forme des autres affiches, et une affiche étroite n'y montre pas l'ami.
+	 * - `$untitled` : l'affiche sans son titre mais sur son fond, pour un écran dont la tête de page porte déjà le titre et
+	 *   qui garde l'affiche en bloc à part au-dessus de son contenu (`util-start-poster-untitled`). Son texte se centre à
+	 *   côté de l'ami, et l'affiche étroite d'un écran d'ordinateur le retire, comme la forme posée sur la page. Sous
+	 *   768 px, l'ami est en tête, au-dessus du texte.
 	 * - `$below` : une phrase d'appel courte au bas de l'affiche, en texte courant à l'encre atténuée
 	 *   (`util-start-below`). Elle ferme le socle quand les outils sont en cartes, et se pose sinon sous le texte,
 	 *   et sous l'ardoise ou l'illustration quand l'affiche est étroite. Rien n'est rendu quand elle est vide.
@@ -5588,6 +5880,7 @@ class DesignUi {
 		bool $offerSecondary = FALSE,
 		bool $friendAbove = FALSE,
 		bool $bare = FALSE,
+		bool $untitled = FALSE,
 		string $below = '',
 		bool $pillsArrow = TRUE
 	): string {
@@ -5607,9 +5900,9 @@ class DesignUi {
 		};
 
 		$h = '<div class="util-start-stage'.($bounded ? ' util-start-stage-bounded' : '').'">';
-		$h .= '<div class="util-start-poster'.($offerFirst ? ' util-start-offer-first' : '').($friendAbove ? ' util-start-friend-above' : '').($bare ? ' util-start-poster-bare' : '').'">';
+		$h .= '<div class="util-start-poster'.($offerFirst ? ' util-start-offer-first' : '').($friendAbove ? ' util-start-friend-above' : '').($bare ? ' util-start-poster-bare' : '').($untitled ? ' util-start-poster-untitled' : '').'">';
 
-			if($bare === FALSE) {
+			if($bare === FALSE and $untitled === FALSE) {
 				$h .= '<div class="util-start-head">';
 					if($upcoming !== '') {
 						$h .= '<div class="util-start-stamp">'.$upcoming.'</div>';
@@ -5906,7 +6199,7 @@ class DesignUi {
 
 	private static function getStartPosterOffer(array $offer, bool $alone, bool $friendBesideName): string {
 
-		$offer += ['second' => NULL];
+		$offer += ['second' => NULL, 'wrap' => FALSE];
 
 		$h = '<div class="util-start-offer">';
 			// Une tête vide prendrait sa rangée et son écart dans la grille du pied.
@@ -5927,7 +6220,7 @@ class DesignUi {
 			}
 			$h .= '<div class="util-start-offer-costs">'.self::getOfferCosts($offer['costs'], $friendBesideName ? $offer['friend'] : '').'</div>';
 			if($offer['second'] === NULL) {
-				$h .= '<a '.attr('href', $offer['url']).' class="'.($alone ? 'btn btn-primary btn-lg' : 'btn btn-outline-primary').'">'.$offer['button'].'</a>';
+				$h .= '<a '.attr('href', $offer['url']).' class="'.($alone ? 'btn btn-primary btn-lg' : 'btn btn-outline-primary').($offer['wrap'] ? ' btn-wrap' : '').'">'.$offer['button'].'</a>';
 			} else {
 				// Un seul bouton plein, et seulement quand le pied porte le seul geste de l'écran : le second qui le prend laisse le premier en contour.
 				$offer['second'] += ['primary' => FALSE];

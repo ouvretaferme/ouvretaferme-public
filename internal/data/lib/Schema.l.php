@@ -118,17 +118,6 @@ Class SchemaLib {
 
 	}
 
-	/**
-	 * TRUE quand la base a été construite avec le schéma commun, et non seulement créée : toute base
-	 * construite porte la table des utilisateurs, et une base sans elle n'a reçu que ce que des scripts
-	 * y ont posé un par un.
-	 */
-	public static function hasCommonSchema(string $base): bool {
-
-		return (self::hasDatabase($base) and self::hasTable($base, \user\User::model()->getTable()));
-
-	}
-
 	public static function hasTable(string $base, string $table): bool {
 
 		$database = \structure\Structure::model()->pdo();
@@ -327,19 +316,33 @@ Class SchemaLib {
 	 */
 	public static function getMissing(array $models): array {
 
+		$real = [];
+
+		foreach(array_unique(array_map(fn(\ModuleModel $model) => $model->getDatabase(), $models)) as $base) {
+			$real = array_replace_recursive($real, self::getColumnTypes($base));
+		}
+
+		return self::compareSchema($models, $real);
+
+	}
+
+	/**
+	 * Le type de chaque colonne installée de la base, par table et par nom, comme `compareSchema()` et
+	 * `compareExtra()` le lisent.
+	 *
+	 * @return array<string, array<string, string>>
+	 */
+	public static function getColumnTypes(string $base): array {
+
 		$database = \structure\Structure::model()->pdo();
 
 		$real = [];
 
-		foreach(array_unique(array_map(fn(\ModuleModel $model) => $model->getDatabase(), $models)) as $base) {
-
-			foreach($database->query('SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.columns WHERE TABLE_SCHEMA = '.$database->quote($base)) as $row) {
-				$real[$row['TABLE_NAME']][$row['COLUMN_NAME']] = $row['COLUMN_TYPE'];
-			}
-
+		foreach($database->query('SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.columns WHERE TABLE_SCHEMA = '.$database->quote($base)) as $row) {
+			$real[$row['TABLE_NAME']][$row['COLUMN_NAME']] = $row['COLUMN_TYPE'];
 		}
 
-		return self::compareSchema($models, $real);
+		return $real;
 
 	}
 

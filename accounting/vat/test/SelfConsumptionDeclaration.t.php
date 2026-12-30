@@ -146,7 +146,11 @@ class SelfConsumptionDeclarationTest extends \financialYear\SelfConsumptionFixtu
 				return;
 			}
 
-			$this->assertEquals(['base' => ['5.5' => 333.33, '20' => 1000.0], 'tax' => ['5.5' => 18.33, '20' => 200.0]], $context['selfConsumption'], $label.', la clé de contexte');
+			$selfConsumption = $context['selfConsumption'];
+			ksort($selfConsumption['base']);
+			ksort($selfConsumption['tax']);
+
+			$this->assertEquals(['base' => ['5.5' => 333.33, '20' => 1000.0], 'tax' => ['5.5' => 18.33, '20' => 200.0]], $selfConsumption, $label.', la clé de contexte');
 
 			$data = $this->declare('3517-AGR', $date);
 
@@ -474,7 +478,7 @@ class SelfConsumptionDeclarationTest extends \financialYear\SelfConsumptionFixtu
 	/** Une vente de `$base` hors taxe au taux donné : 411 au débit, 701 et 44571 rattaché au crédit. */
 	private function writeSale(string $date, float $base, float $vatRate): void {
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$tax = round($base * $vatRate / 100, 2);
 
 		$this->writeLine($date, $hash, '411', \journal\Operation::DEBIT, round($base + $tax, 2));

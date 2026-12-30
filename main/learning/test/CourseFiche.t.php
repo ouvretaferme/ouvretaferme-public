@@ -235,7 +235,7 @@ class CourseFicheTest extends LearningDateFixtureTest {
 		$this->assertFalse(str_contains($this->renderFiche($eCourse, TRUE), $access), 'connecté, rien');
 
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateOffer', ['id' => $eCourse['id'], 'offer' => Course::NETWORK, 'price' => '']), 'diffusée, payée avec l\'organisme');
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'priceFunded' => '42',
 			'price' => '210',
@@ -270,7 +270,7 @@ class CourseFicheTest extends LearningDateFixtureTest {
 
 		$eCourse = $this->seed(Course::ONSITE);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', ['id' => (string)$eCourse['id'], 'priceFunded' => '', 'price' => '90', 'fundingNote' => '']), 'la formation à 90 €');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters(['id' => (string)$eCourse['id'], 'priceFunded' => '', 'price' => '90', 'fundingNote' => '']), 'la formation à 90 €');
 
 		$eDate = $this->createDate($this->getCourse($eCourse['id']), 20);
 		$eDateNext = $this->createDate($this->getCourse($eCourse['id']), 12);

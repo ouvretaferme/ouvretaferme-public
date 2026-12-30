@@ -46,3 +46,10 @@ Aucune source consultée ne chiffre la panicule d'un type grain nain (20 à 30 c
 ## Jugement à l'aveugle (lot 55, t5)
 
 3/3. Sorgho pour les trois juges (un sûr) : tige de canne, feuilles en ruban, massue rousse dressée. Deuxième hypothèse amarante : la panicule est un ovoïde lisse, sans grain.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : la panicule est un ovoïde lisse, sans grain (« Deuxième hypothèse amarante », dit la fiche).
+- Trait retenu : une panicule dressée et serrée faite de 25 grappes de grain qui se chevauchent sur cinq rangs ; onze rubans, dont trois vert clair.
+- Couleurs : `#c9683c` en plus, roux clair. Les deux roux se mêlent sur chaque grappe, une face chacun : ce n'est pas la bande que la fiche a écartée.
+- Triangles 118 avant, 106 après, maximum 177.
+- Source : cette fiche, aucune photo mesurée.

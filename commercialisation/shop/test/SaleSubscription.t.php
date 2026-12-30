@@ -188,6 +188,36 @@ class SaleSubscriptionTest extends \amap\SubscriptionFixtureTest {
 
 	}
 
+	/**
+	 * Deux ouvertures simultanées de la page ouvriraient chacune une commande collective pour la même vente.
+	 * La commande se crée derrière le verrou de la date, que la commande du panier prend aussi
+	 * (`SaleLib::createForShop()`). Le cas capture les requêtes de l'ouverture (`\Database::capture()`).
+	 */
+	public function testTheSharedSaleIsCreatedUnderDateLock(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$scene = $this->member();
+
+		$cSale = new \Collection();
+
+		$queries = \Database::capture(function() use($scene, &$cSale) {
+			$cSale = SaleLib::getCurrentSalesForDateShared($scene['eShop'], $scene['eDate'], $scene['eUser'], $scene['eCustomerAmap'], $scene['cCustomerExisting']);
+		});
+
+		$lock = $this->findLock($queries, $scene['eDate']);
+		$insert = $this->findQuery($queries, fn(string $query) => (
+			str_contains($query, 'INSERT INTO') and
+			str_contains($query, '`'.\selling\Sale::model()->getTable().'`')
+		));
+
+		$this->assertTrue($cSale->notEmpty(), 'témoin : aucune commande collective n\'a été ouverte');
+		$this->assertTrue($lock !== NULL and $insert !== NULL and $lock < $insert, 'la commande collective se crée hors du verrou de la date');
+
+	}
+
 	/** Un panier vidé chez le producteur retire les lignes libres et garde la vente de la part due. */
 	public function testAnEmptiedBasketKeepsTheSaleWithItsSubscriptionLine(): void {
 

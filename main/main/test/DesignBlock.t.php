@@ -4,6 +4,30 @@ namespace main;
 class DesignBlockTest extends \Test {
 
 	/**
+	 * La tuile d'état choisie garde les classes de son état et prend celle de la sélection, après elles. Hors d'un ton
+	 * d'état, `selected` lève : le ton neutre se dit par `tone: 'selected'`, et une tuile en retrait ne porte pas l'état.
+	 */
+	public function testFigureStateSelected() {
+
+		$h = DesignUi::getFigure('3', 'À compléter', '/x', tone: 'order', selected: TRUE);
+
+		$this->assertTrue(str_contains($h, 'class="util-figure util-figure-state util-deck-accent-order util-figure-selected"'), 'la tuile d\'état choisie ne porte pas son état puis la sélection');
+		$this->assertTrue(str_contains(DesignUi::getFigure('3', 'À compléter', '/x', tone: 'order'), 'util-figure-selected') === FALSE, 'une tuile d\'état non choisie porte la sélection');
+
+		foreach(['', 'muted', 'selected', 'negative'] as $tone) {
+
+			try {
+				DesignUi::getFigure('3', 'À compléter', '/x', tone: $tone, selected: TRUE);
+				$this->assertFail('selected passe avec le ton "'.$tone.'"');
+			} catch(\Exception $e) {
+				$this->assertTrue(str_contains($e->getMessage(), 'state tone'), 'le message ne dit pas le ton d\'état');
+			}
+
+		}
+
+	}
+
+	/**
 	 * Le constat d'une carte garde la forme que les écrans écrivaient à la main : un div, le texte nu, le geste en ligne
 	 * à sa suite, une phrase par paragraphe pour un tableau, et sa classe de plus avant ses attributs. La valeur qui
 	 * manque reste en span.

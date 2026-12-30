@@ -349,16 +349,24 @@ class HttpRoute extends Route {
 			exit;
 		}
 
+		$redirect = self::getRedirect(SERVER('REQUEST_METHOD', 'string', 'GET'));
+
+		if($redirect !== NULL) {
+			http_response_code(301);
+			header('Location: '.$redirect);
+			exit;
+		}
+
 		ob_start();
 
 		// Get access
 		if(server_exists('HTTP_X_REQUESTED_WITH')) {
 
-			$requestedWith = SERVER('HTTP_X_REQUESTED_WITH');
-
-			// Le client ne décide pas du mode ligne de commande : il ouvrirait les pages
-			// ->cli() et ->cron(), qui ne portent aucun contrôle d'accès
-			self::$requestedWith = ($requestedWith === 'cli') ? 'http' : $requestedWith;
+			// Le client écrit cet en-tête, qui choisit la forme de la réponse et se garde avec une erreur : un mode
+			// inconnu vaut une requête ordinaire. `XMLHttpRequest` vient de scripts tiers, qui attendent du JSON.
+			// `cli` n'est pas admis : il montrerait la trace d'une erreur et passerait le refus d'une installation
+			// fermée.
+			self::$requestedWith = SERVER('HTTP_X_REQUESTED_WITH', ['ajax', 'api', 'app', 'XMLHttpRequest'], 'http');
 
 			if(self::$requestedWith === 'ajax') {
 				self::$requestedOrigin = SERVER('HTTP_X_REQUESTED_ORIGIN', '?string');
@@ -393,7 +401,7 @@ class HttpRoute extends Route {
 		unset($_GET['limeEnv'], $_REQUEST['limeEnv']);
 
 		// Save request
-		$limeRequest = SERVER('REQUEST_URI');
+		$limeRequest = self::getRequestUri();
 
 		if(str_contains($limeRequest, '?')) {
 			$position = strpos($limeRequest, '?');
@@ -418,6 +426,32 @@ class HttpRoute extends Route {
 		}
 
 		$this->request = $request;
+
+	}
+
+	/**
+	 * L'adresse demandée, ramenée à une seule barre en tête. Le serveur web sert `//hôte/..%2fpage` comme `/page`,
+	 * mais un navigateur y lit un autre hôte, et les redirections comme les liens partent de cette adresse.
+	 */
+	public static function getRequestUri(): string {
+		return '/'.ltrim(SERVER('REQUEST_URI', 'string', ''), '/\\');
+	}
+
+	/**
+	 * L'adresse à une seule barre où renvoyer une page demandée avec deux, `NULL` pour toute autre requête : les
+	 * scripts d'une page partent de `location.pathname`, et sous `//hôte/…` leurs appels iraient chez cet hôte. Un
+	 * envoi est servi tel quel, une redirection le perdrait.
+	 */
+	public static function getRedirect(string $method): ?string {
+
+		if(
+			in_array($method, ['GET', 'HEAD']) and
+			preg_match('#^/[/\\\\]#', SERVER('REQUEST_URI', 'string', '')) === 1
+		) {
+			return self::getRequestUri();
+		} else {
+			return NULL;
+		}
 
 	}
 

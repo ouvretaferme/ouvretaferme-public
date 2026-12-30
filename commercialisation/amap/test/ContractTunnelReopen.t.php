@@ -286,10 +286,6 @@ class ContractTunnelReopenTest extends SubscriptionFixtureTest {
 
 		$eContract['profile'] = Contract::ORDER_BY_DATE;
 
-		// Le refus annule toute la transaction de la méthode, scène comprise, sans point de sauvegarde, et
-		// la suite ne fait que lire.
-		$this->declareTransactionClosed();
-
 		$this->assertEquals('acceptUpdateProfile', $this->refusal(fn() => ContractLib::updateProfile($eContract, Contract::SEASON_BASKET)), 'un brouillon publié depuis la porte change de type');
 		$this->assertFalse(Contract::model()->inTransaction(), 'le refus laisse la transaction ouverte');
 		$this->assertEquals(0, Contract::model()->whereId($eContract)->whereProfile(Contract::ORDER_BY_DATE)->count(), 'le type refusé est écrit');
@@ -307,8 +303,6 @@ class ContractTunnelReopenTest extends SubscriptionFixtureTest {
 		$this->open(clone $eContract);
 
 		$eContract['startAt'] = $this->getDeliveryDate($this->nth($cDistribution, 1));
-
-		$this->declareTransactionClosed();
 
 		$this->assertEquals('acceptUpdatePeriod', $this->refusal(fn() => ContractLib::updatePeriod($eContract, ['startAt'])), 'un brouillon publié depuis la porte change de période');
 		$this->assertFalse(Contract::model()->inTransaction(), 'le refus laisse la transaction ouverte');

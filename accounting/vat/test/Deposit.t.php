@@ -57,7 +57,7 @@ class DepositTest extends \Test {
 	 */
 	private function insertDeposit(\financialYear\FinancialYear $eFinancialYear): void {
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		foreach([
 			[\account\AccountSetting::VAT_DEPOSIT_CLASS, \journal\Operation::DEBIT],

@@ -7,6 +7,8 @@ namespace quotation;
  *
  * Ce qui s'y prouve :
  * 1. un envoi réel reprend l'objet et le texte que le réseau a écrits, et le code garde le bouton ;
+ * 1 bis. sans personnalisation, l'e-mail part avec le texte par défaut, et la demande, la relance et l'invitation
+ *    disent toutes trois jusqu'à quand répondre ;
  * 1 ter. sous le texte du réseau, seule une ferme sans compte lit une phrase, celle de son lien
  *    personnel ;
  * 1 quater. l'aperçu et l'e-mail de test de la demande, de la relance, de l'invitation et de la
@@ -109,6 +111,31 @@ class CommunityMailCustomizeTest extends CommunityDecorTest {
 	}
 
 	/**
+	 * 1 bis. La ferme lit la date de fin dans les trois e-mails qui lui demandent ses prix, et l'objet d'une relance
+	 * n'est pas celui de la demande qu'elle a déjà reçue.
+	 */
+	public function testEveryCallGivesTheEnd(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$endsAt = date('Y-m-d', \Clock::shift('+5 days'));
+		$eCollect = $this->seedCollect($endsAt, FALSE, 'zzTest collecte par défaut');
+
+		$subjects = [];
+
+		foreach([CommunityMail::CUSTOMIZE_REQUEST, CommunityMail::CUSTOMIZE_REMINDER, CommunityMail::CUSTOMIZE_INVITATION] as $type) {
+			[$subjects[$type], , $html] = new MailUi()->getCommunityInvitationMail($this->eStructureNetwork, $eCollect, $type, 'https://example.org/zztest-prix', FALSE);
+			$this->assertTrue(str_contains($html, \util\DateUi::numeric($endsAt, \util\DateUi::DATE)), $type.' : la date de fin est dans l\'e-mail');
+		}
+
+		$this->assertEquals($subjects[CommunityMail::CUSTOMIZE_REQUEST], $subjects[CommunityMail::CUSTOMIZE_INVITATION], 'l\'invitation garde l\'objet de la demande');
+		$this->assertTrue($subjects[CommunityMail::CUSTOMIZE_REMINDER] !== $subjects[CommunityMail::CUSTOMIZE_REQUEST], 'la relance a le sien');
+
+	}
+
+	/**
 	 * 1 ter. Sous le texte du réseau, seule une ferme sans compte lit une phrase, celle de son lien
 	 * personnel.
 	 */
@@ -125,8 +152,8 @@ class CommunityMailCustomizeTest extends CommunityDecorTest {
 		[, , $htmlPersonal] = new MailUi()->getCommunityInvitationMail($this->eStructureNetwork, $eCollect, CommunityMail::CUSTOMIZE_REQUEST, $url, TRUE, NULL, 'zzTest texte du réseau.');
 
 		$this->assertTrue(str_contains($htmlMember, $url) and str_contains($htmlMember, 'zzTest texte du réseau.'), 'le témoin : une ferme inscrite reçoit le texte du réseau et son bouton');
-		$this->assertFalse(str_contains($htmlMember, 'ci-dessous'), 'sans phrase sous le texte du réseau');
-		$this->assertTrue(str_contains($htmlPersonal, 'ci-dessous'), 'une ferme sans compte garde la phrase de son lien personnel');
+		$this->assertFalse(str_contains($htmlMember, 'Ce lien vous est personnel'), 'sans phrase sous le texte du réseau');
+		$this->assertTrue(str_contains($htmlPersonal, 'Ce lien vous est personnel'), 'une ferme sans compte garde la phrase de son lien personnel');
 
 	}
 
@@ -258,7 +285,7 @@ class CommunityMailCustomizeTest extends CommunityDecorTest {
 
 		$this->assertEquals(1, count($sent['attachments']), 'le relevé de test porte une pièce');
 		$this->assertEquals(
-			[PdfLib::getCommunityFilename($eCommunity, $eCollectSecond->getValuationDate(), PdfLib::COMMUNITY), 'application/pdf'],
+			[PdfLib::getCommunityFilename($eCommunity, $eCollectSecond->getValuationDate()), 'application/pdf'],
 			[$sent['attachments'][0]['name'], $sent['attachments'][0]['type']],
 			'le PDF du relevé, au nom que reçoivent les fermes'
 		);

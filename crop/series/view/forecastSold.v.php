@@ -2,7 +2,7 @@
 new AdaptativeView('forecastSold', function($data, StructureTemplate $t) {
 
 	$t->canonical = \structure\StructureUi::urlCultivationForecastSold($data->eStructure, season: $data->season);
-	$t->title = s("Prévisionnel financier de {value}", $data->eStructure['name']);
+	$t->title = s("Prévisionnel financier · {value}", $data->eStructure['name']);
 	$t->nav = 'cultivation';
 	$t->subNav = 'forecast';
 

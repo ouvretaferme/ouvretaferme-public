@@ -136,7 +136,7 @@ new AdaptativeView('index', function($data, BaseTemplate $t) {
 
 		$tile = \Asset::icon('shop-window');
 		$tile .= '<div>'.s("Créer une AMAP").'</div>';
-		$tile .= '<span>'.s("Pour gérer mon AMAP avec {siteName}").'</span>';
+		$tile .= '<span>'.s("Pour gérer votre AMAP avec {siteName}").'</span>';
 
 		$h .= \main\DesignUi::getTiles(\main\DesignUi::getTileLink('a', $tile, attributes: ['href' => '/demarrer/amap']), ['touch', 'touch-equal', 'touch-large'], 'mb-2');
 
@@ -153,7 +153,7 @@ new AdaptativeView('index', function($data, BaseTemplate $t) {
 
 		$tile = \Asset::icon('people-fill');
 		$tile .= '<div>'.s("Créer un réseau d'accompagnement").'</div>';
-		$tile .= '<span>'.s("Pour suivre des fermes en groupes de travail, avec des conseillers").'</span>';
+		$tile .= '<span>'.s("Pour suivre des fermes au sein d'un réseau").'</span>';
 
 		$network .= \main\DesignUi::getTileLink('a', $tile, attributes: ['href' => '/demarrer/reseau']);
 

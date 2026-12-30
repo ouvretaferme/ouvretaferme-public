@@ -18,10 +18,19 @@ class CronLib {
 			$files = [];
 			$directory = \Package::getPath($package).'/page/';
 
-			if(is_dir($directory)) {
-				exec('find '.$directory.' -name "*.p.php"', $files);
-			} else {
-				$files = [];
+			// L'ordre et les chemins de `find`, qui passe un dossier illisible, celui de départ compris
+			if(is_dir($directory) and is_readable($directory)) {
+
+				$iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::SELF_FIRST, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+
+				foreach($iterator as $file) {
+
+					if(str_ends_with($file->getFilename(), '.p.php')) {
+						$files[] = $file->getPathname();
+					}
+
+				}
+
 			}
 
 			foreach($files as $file) {

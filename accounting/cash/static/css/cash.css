@@ -115,21 +115,10 @@
 	font-weight: bold;
 }
 
-/* Les montants en gras, comme ceux de la banque (cashflow.css) ; le total du jour reste en petit gris */
+/* Les montants en gras, comme ceux de la banque (cashflow.css) */
 .cash-flow-list > .util-table-row > :is(.cash-flow-list-debit, .cash-flow-list-credit),
 .cash-suggestion-list > .util-table-row > :is(.cash-suggestion-list-debit, .cash-suggestion-list-credit) {
 	font-weight: bold;
-}
-
-.cash-flow-list > .util-table-row.cash-flow-list-day > :is(.cash-flow-list-debit, .cash-flow-list-credit) {
-	font-weight: normal;
-}
-
-/* Le rang du jour s'arrête à son total, loin du bord : sa dernière cellule reprend le pas de toute cellule
-   (reboot.css, `--table-row-edge-end`) au lieu du retrait de bord, et le total finit au droit des montants de sa
-   colonne */
-.cash-flow-list > .util-table-row.cash-flow-list-day {
-	--table-row-edge-end: var(--space-xs);
 }
 
 /* La TVA ne paraît à l'écran qu'à partir de 1600 px : en dessous, le libellé de l'opération garde sa place (décidé le
@@ -196,12 +185,10 @@
 	white-space: nowrap;
 }
 
-/* Le pendant de `tr.tr-title` et `tr.row-highlight`, qui ne visent qu'un tableau : la date porte les totaux du
-   brouillard dans les colonnes des montants, ce qu'un util-table-title, d'une seule cellule, ne peut pas aligner.
-   Elle reste un rang et garde la voix du tableau, celle des totaux qu'elle aligne.
-   Le sélecteur pèse autant que l'alternance de util-table-even, et passe après elle. */
+/* Le pendant de `tr.tr-title` et `tr.row-highlight`, qui ne visent qu'un tableau : la date garde le voile des colonnes
+   des montants, ce qu'un util-table-title, d'une seule cellule, ne peut pas porter. Elle reste un rang et garde la
+   voix du tableau. Le sélecteur pèse autant que l'alternance de util-table-even, et passe après elle. */
 .cash-flow-list.util-table-even > .util-table-row.cash-flow-list-day {
-	padding-top: 0.5rem;
 	font-weight: 550;
 	background-color: var(--background-odd);
 	border-bottom: 1px solid var(--border);
@@ -288,7 +275,7 @@
 		.cash-flow-list > .util-table-row > .cash-flow-list-gear { grid-area: gear; align-self: start; }
 		.cash-flow-list > .util-table-row > .cash-flow-list-state { grid-area: state; text-align: end; }
 
-		/* Ni solde théorique ni total du jour : sans en-tête, ces chiffres ne disent pas ce qu'ils sont (décidé le
+		/* Pas de solde théorique : sans en-tête, ce chiffre ne dit pas ce qu'il est (décidé le
 		   2026-12-07). Le solde du cahier reste dans son bloc à boules. */
 		.cash-flow-list > .util-table-row > .cash-flow-list-balance {
 			display: none;
@@ -304,8 +291,8 @@
 			color: var(--muted);
 		}
 
-		/* La date couvre toute la ligne, ses totaux à droite : dans les pistes `auto` du montant et de la roue,
-		   elle les élargirait sur toute la liste. */
+		/* La date couvre toute la ligne : dans les pistes `auto` du montant et de la roue, elle les élargirait sur
+		   toute la liste. */
 		.cash-flow-list > .util-table-row.cash-flow-list-day {
 			grid-template-areas: "day day day day";
 		}
@@ -347,186 +334,128 @@
 
 }
 
-.cash-todo-face {
-	grid-template-columns: auto minmax(min-content, max-content) minmax(min-content, 1fr) auto auto auto;
-}
-
-.cash-todo-face.cash-todo-face-readonly {
-	grid-template-columns: auto minmax(min-content, max-content) minmax(min-content, 1fr) auto;
-}
-
-.cash-todo-face-tx,
-.cash-todo-face-sale {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 0.1rem;
-}
-
-.cash-todo-face .cash-todo-face-sale {
-	padding-left: 2.5rem;
-}
-
-/* Sans `min-width: 0`, un élément flex ne descend pas sous la largeur de son contenu et un libellé sans espace ne passe pas à la ligne */
-.cash-todo-face-left {
-	display: flex;
-	align-items: baseline;
-	min-width: 0;
-}
-
-.cash-todo-face-time {
-	white-space: nowrap;
-}
-
-.cash-todo-face-date,
-.cash-todo-face-amount,
-.cash-todo-face-gap,
-.cash-todo-excluded-date,
-.cash-todo-excluded-amount {
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-}
-
-.cash-todo-face-amount {
-	font-weight: 550;
-}
-
-.cash-todo-face-side,
-.cash-todo-face-gap-label {
-	display: none;
-}
-
-.cash-todo-face .util-table-row > .cash-todo-actions {
-	padding-left: 1.5rem;
-}
-
-/* Les gestes tiennent les deux dernières pistes, que la colonne de l'écart soit rendue ou non (`TodoUi::getFace()`) */
-.cash-todo-actions {
-	grid-column: -3 / -1;
-	display: grid;
-	grid-template-columns: subgrid;
-	column-gap: 0.25rem;
-	align-items: center;
-	white-space: nowrap;
-}
-
-.cash-todo-actions-main {
-	justify-self: end;
+.cash-todo-list {
+	grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr) auto auto;
 }
 
 .cash-todo-excluded {
 	grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 
-.cash-todo-excluded.cash-todo-excluded-readonly {
-	grid-template-columns: auto minmax(0, 1fr) auto;
+.cash-todo-list-date,
+.cash-todo-list-amount {
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
 }
 
-/* util-table aligne les cellules d'une ligne sur leur ligne de base, celle du premier libellé : les
-   montants et l'écart se posent sur le bas de la ligne, les gestes en son milieu */
-@media (min-width: 768px) {
+.cash-todo-list-amount {
+	font-weight: 550;
+	text-align: right;
+}
 
-	.cash-todo-face .util-table-row > .cash-todo-face-tx,
-	.cash-todo-face .util-table-row > .cash-todo-face-sale {
-		align-self: stretch;
-	}
+.cash-todo-list-time {
+	white-space: nowrap;
+}
 
-	.cash-todo-face .util-table-row > .cash-todo-face-gap {
-		align-self: end;
-	}
+.cash-todo-list-sale {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: var(--space-xs);
+}
 
-	.cash-todo-face .util-table-row > .cash-todo-actions {
-		align-self: center;
-	}
+.cash-todo-list-chevron {
+	color: var(--muted);
+}
 
-	.cash-todo-face-amount {
-		margin-top: auto;
-	}
+.cash-todo-list-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-xs);
+}
 
-	.cash-todo-face-movement {
-		max-width: 22rem;
-	}
+/* Le titre d'une table a son caractère : le bouton et sa date gardent le leur */
+.cash-todo-list-title-actions {
+	margin-left: auto;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--space-xs);
+	font-family: var(--font-text);
+	letter-spacing: normal;
+}
 
+.cash-todo-list-sync {
+	font-family: var(--font-table);
+	--annotation-font-size: 0.875rem;
+}
+
+.cash-todo-list-more > * {
+	grid-column: 1 / -1;
 }
 
 @media not all and (min-width: 768px) {
 
-	.cash-todo-face,
-	.cash-todo-face.cash-todo-face-readonly {
-		grid-template-columns: minmax(0, 1fr) auto;
+	/* Un trait sépare les lignes, à la place du fond alterné : une ligne tient deux rangées, et les titres de groupe décalent l'alternance */
+	.cash-todo-list {
+		--background-odd: var(--background-surface);
+		--background-even: var(--background-surface);
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
 	}
 
-	.cash-todo-face > .util-table-head {
-		display: none;
-	}
-
-	.cash-todo-face .util-table-row {
-		grid-template-areas: "date date" "tx tx" "sale sale" "gap gap" "actions actions";
+	.cash-todo-list .cash-todo-list-row {
+		grid-template-areas: "date tx amount open" "face face face open";
 		row-gap: 0;
+		padding-block: var(--space-xs);
 	}
 
-	/* Redistribuée sur plusieurs rangs, la ligne n'a plus de première ni de dernière cellule au sens de util-table : une marge unique aligne les bords */
-	.cash-todo-face .util-table-row > * {
-		padding: 0.125rem 1rem;
+	.cash-todo-list .cash-todo-list-row + .cash-todo-list-row {
+		border-top: 1px solid var(--border);
 	}
 
-	.cash-todo-face-date {
+	/* Redistribuée sur plusieurs rangs, la ligne n'a plus de première cellule au sens de util-table : une marge unique aligne les bords */
+	.cash-todo-list .cash-todo-list-row > * {
+		padding: 0.125rem var(--space-xs);
+	}
+
+	.cash-todo-list .cash-todo-list-row > :is(.cash-todo-list-date, .cash-todo-list-face) {
+		padding-left: var(--space-md);
+	}
+
+	.cash-todo-list .cash-todo-list-row > .cash-todo-list-tx {
+		padding-left: 0;
+	}
+
+	.cash-todo-list .cash-todo-list-row > :is(.cash-todo-list-date, .cash-todo-list-tx, .cash-todo-list-amount) {
+		align-self: baseline;
+	}
+
+	.cash-todo-list .cash-todo-list-date {
 		grid-area: date;
-		font-weight: 550;
+		color: var(--muted);
 	}
 
-	.cash-todo-face-tx,
-	.cash-todo-face-sale {
-		flex-direction: row;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 0.5rem;
-	}
-
-	.cash-todo-face-tx {
+	.cash-todo-list-tx {
 		grid-area: tx;
 	}
 
-	.cash-todo-face-sale {
-		grid-area: sale;
+	.cash-todo-list .cash-todo-list-face {
+		grid-area: face;
 	}
 
-	.cash-todo-face-amount {
-		font-weight: normal;
+	.cash-todo-list .cash-todo-list-amount {
+		grid-area: amount;
 	}
 
-	.cash-todo-face-gap {
-		grid-area: gap;
+	.cash-todo-list .cash-todo-list-open {
+		grid-area: open;
 	}
 
-	.cash-todo-face-side {
-		display: inline;
-		margin-right: 0.35rem;
-	}
-
-	.cash-todo-face-gap-label {
-		display: inline;
-	}
-
-	.cash-todo-face .util-table-row > .cash-todo-actions {
-		padding-left: 1rem;
-	}
-
-	.cash-todo-face .cash-todo-actions {
-		grid-area: actions;
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		gap: 0.25rem;
-		white-space: normal;
-	}
-
-	.cash-todo-actions > :empty {
-		display: none;
-	}
-
-	.cash-todo-actions:empty {
-		display: none;
+	.cash-todo-list-title-actions {
+		margin-left: 0;
+		justify-content: flex-start;
 	}
 
 }
@@ -541,4 +470,30 @@
    passerait sous la barre collante. */
 .cash-stack {
 	scroll-margin-top: calc(var(--mainSticky) + var(--space-md));
+}
+
+/* Au bureau, la liste se lit comme celles de la banque, des justificatifs et des factures :
+   - le libellé d'une opération prend la couleur des liens, sans soulignement, et ses pastilles gardent la leur ; le
+     chevron qui couvre le rang s'efface, le libellé, le pointeur et le fond au survol disant que le rang s'ouvre ;
+   - l'écart au-dessus de la date se pose sur son libellé et non sur le rang : les cellules des montants descendent
+     jusqu'en haut du rang, et leur voile ne laisse pas de trou blanc dans la colonne ;
+   - débit et crédit gardent la même largeur d'un mois à l'autre, même sans débit ou sans gros montant : réglée sur son
+     contenu, une colonne changerait de taille en changeant de mois. La largeur tient « 10 000,00 € » en gras.
+   Au téléphone, la carte garde son chevron et le rang de la date son écart. */
+@media (min-width: 768px) {
+	.cash-flow-list > .cash-flow-list-row .cash-flow-list-label {
+		color: var(--secondary-on-light, var(--secondary));
+	}
+	.cash-flow-list > .cash-flow-list-row .cash-flow-list-label u {
+		text-decoration: none;
+	}
+	.cash-flow-list > .cash-flow-list-row > .cash-flow-list-gear .cash-flow-list-chevron {
+		display: none;
+	}
+	.cash-flow-list > .util-table-row > .cash-flow-list-day-label {
+		padding-top: 0.5rem;
+	}
+	.cash-flow-list > * > :is(.cash-flow-list-debit, .cash-flow-list-credit) {
+		min-width: 6.5rem;
+	}
 }

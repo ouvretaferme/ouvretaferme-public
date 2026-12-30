@@ -155,7 +155,7 @@ class Declaration2143Ui extends DeclarationUi {
 
 		return match($code) {
 			Form2143_2026Lib::DECLARATION_YOUNG_FARMER => $declaration['isCompany'] ? s("Somme des abattements saisis sur les fiches des associés") : NULL,
-			Form2143_2026Lib::DECLARATION_DEP => s("Comprise dans le résultat de la ligne 1, elle se retire dans la colonne 2"),
+			Form2143_2026Lib::DECLARATION_DEP => s("Comprise dans le résultat de la ligne 1, elle est retirée dans la colonne 2"),
 			Form2143_2026Lib::DECLARATION_LONG_GAIN => s("Plus-value nette à long terme de XM de la 2151, ou WT moins XL"),
 			Form2143_2026Lib::DECLARATION_SHORT_EXEMPT => s("Part exonérée déduite en WZ de la 2151"),
 			DeclarationLib::GIFTS, DeclarationLib::RECEPTIONS => $this->getGeneralExpensesNote($code, $declaration['generalExpenses'][$code], $declaration['generalExpensesThresholds'][$code]),

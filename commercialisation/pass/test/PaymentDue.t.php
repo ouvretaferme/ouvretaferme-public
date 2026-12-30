@@ -54,15 +54,20 @@ class PaymentDueTest extends PassFixtureTest {
 
 		$eOffer = $this->createOffer();
 
+		// Résilié après une livraison faite, il doit encore ses 5 € à la date de la 1re échéance
 		$ePassCanceled = $this->subscribe($eOffer, ['payments' => 3]);
-		// Écrit sans build() : la résiliation n'est pas le sujet du test, seul compte le statut qu'elle laisse
-		Pass::model()->update($ePassCanceled, ['status' => Pass::CANCELED]);
+		$eDelivery = $this->getDeliveries($ePassCanceled)->first();
+
+		$this->assertTrue(DeliveryLib::done($eDelivery), 'décor : livraison faite');
+		$this->assertTrue(PassLib::cancel(new Pass(['id' => $ePassCanceled['id'], 'canceledReason' => 'Déménagement', 'cancelEnd' => $eDelivery['id']])), 'décor : résilié');
+		$this->assertEquals([[5.0, FALSE]], $this->readPayments($ePassCanceled), 'témoin : résilié, 5 € restent à régler');
 
 		$eCustomer = new \selling\Customer([
 			'structure' => $this->eStructure,
 			'type' => \selling\Customer::PRIVATE,
-			'destination' => \selling\Customer::COLLECTIVE,
-			'name' => 'Sans adresse du décor '.uniqid(),
+			'destination' => \selling\Customer::INDIVIDUAL,
+			'firstName' => 'Perrine',
+			'lastName' => 'Sans adresse du décor',
 			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
 			'deliveryCountry' => \user\CountryLib::getByCode('FR'),
 		]);
@@ -87,7 +92,7 @@ class PaymentDueTest extends PassFixtureTest {
 		$this->setClock(PaymentLib::getByPass($ePass)->find(fn(Payment $e) => $e['position'] === 2)->first()['dueAt']);
 
 		PaymentLib::fill($ePass);
-		PassLib::fillNext(new \Collection([$ePass['id'] => $ePass]));
+		PaymentLib::fillDue($ePass);
 
 		$ePayment = $ePass['cPayment'][2];
 
@@ -111,6 +116,8 @@ class PaymentDueTest extends PassFixtureTest {
 
 		$this->assertEquals('Deuxième relance pour votre abonnement Panier du décor', $title);
 		$this->assertTrue(str_contains($text, 'Nous vous avons envoyé une relance le '.\util\DateUi::textual(\Clock::date()).' pour la 2e échéance'));
+		$this->assertTrue(str_contains($text, "\n\nNous vous demandons de régler cette échéance sans attendre.\nSi vous avez réglé cette échéance entre-temps, vous pouvez ignorer cette relance.\n\n"), 'elle demande le règlement et rien de plus');
+		$this->assertFalse(str_contains($text, 'répondez à ce message'), 'sans inviter à répondre');
 
 	}
 
@@ -121,7 +128,7 @@ class PaymentDueTest extends PassFixtureTest {
 		$ePass = PassLib::getById($ePass['id'], Pass::getSelection());
 
 		PaymentLib::fill($ePass);
-		PassLib::fillNext(new \Collection([$ePass['id'] => $ePass]));
+		PaymentLib::fillDue($ePass);
 
 		[, , $html] = MailUi::getDueMail($ePass, $ePass['cPayment'][1]);
 
@@ -159,7 +166,7 @@ class PaymentDueTest extends PassFixtureTest {
 		$ePass = PassLib::getById($ePass['id'], Pass::getSelection());
 
 		PaymentLib::fill($ePass);
-		PassLib::fillNext(new \Collection([$ePass['id'] => $ePass]));
+		PaymentLib::fillDue($ePass);
 
 		return MailUi::getDueMail($ePass, $ePass['cPayment'][2])[1];
 

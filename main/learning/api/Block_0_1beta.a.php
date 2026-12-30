@@ -55,7 +55,8 @@ namespace learning;
  *
  * `media` se lit, et ne s'écrit que par `block/{id}/media`, sur un `block-item` ou un `block-substep` seuls
  * (`Block::acceptMedia()`) : aucune liste de construction ne le porte, et un `media` posté avec le
- * reste du corps est ignoré. Une capture remplacée garde les repères, une capture retirée les emporte.
+ * reste du corps est refusé (`property_not_written`), sauf `null` à la création et la valeur lue à la
+ * modification. Une capture remplacée garde les repères, une capture retirée les emporte.
  * Le fichier fait au plus `\media\MediaSetting::MAX_API_IMAGE_SIZE` Mo (413 au-delà). L'original se
  * garde jusqu'à 2400 px sur son plus grand côté, réduit au-delà, et les formats de 750 et 1500 px se
  * génèrent comme à l'écran (`block-item`, `Media.s.php`). Un GIF ou un WebP animé garde son animation
@@ -132,12 +133,10 @@ class Block_0_1betaApi extends \ModuleApi {
 
 		// L'image d'un texte n'appartient à aucun bloc : le texte la cite par son hash, comme l'éditeur
 		// (`/media/:put`, type `editor`), et elle reste tant qu'un contenu la cite. La leçon du corps se
-		// relit dans le bornage de la clé (`load()`), et son état décide comme pour un bloc. La route rend
-		// la figure prête à coller, et ses attributs pour qui écrit la sienne.
+		// relit dans le bornage de la clé (`load()`). La route rend la figure prête à coller, et ses
+		// attributs pour qui écrit la sienne.
 		// `/media/:put` ne demande que la connexion : la route prend la garde de l'éditeur de leçon qui héberge l'image, `Block::canWrite()`, qui renvoie à `Lesson::canUpdate()`.
 		$this->requestPost('block/image', [], function(\ApiData $data) {
-
-			self::validateImage($data->e);
 
 			$file = $this->getMediaFile($data, \block\BlockSetting::FIGURE_API_SIZE_MAX);
 
@@ -222,8 +221,7 @@ class Block_0_1betaApi extends \ModuleApi {
 	/**
 	 * Un bloc neuf a besoin de sa leçon et de son parent avant que ses propriétés soient construites :
 	 * `acceptCreate()` juge l'état de la leçon, et la place décide des propriétés construites
-	 * (`getPropertiesCreate()`). `getNewElement()` ne peut pas s'en charger, `ModuleApi::load()`
-	 * l'appelant avant d'avoir lu le corps.
+	 * (`getPropertiesCreate()`).
 	 *
 	 * Les deux se relisent dans le bornage de la clé : une leçon d'un autre groupe est introuvable, comme
 	 * un parent d'une autre leçon.
@@ -278,6 +276,12 @@ class Block_0_1betaApi extends \ModuleApi {
 			'parent' => $eBlockParent,
 		]);
 
+	}
+
+	/** `lesson` et `parent` se posent dans load(), hors de la liste de création, et une modification ne les change pas. */
+	#[\Override]
+	public function getPropertiesBody(\ApiData $data): array {
+		return $data->e->exists() ? [] : ['lesson', 'parent'];
 	}
 
 	/**
@@ -416,23 +420,7 @@ class Block_0_1betaApi extends \ModuleApi {
 
 	}
 
-	/**
-	 * L'image d'un texte suit l'état de la leçon, comme un bloc qui s'y écrit : l'élément est le bloc
-	 * neuf que `load()` a rattaché à la leçon du corps.
-	 */
-	private static function validateImage(\block\Block $eBlock): void {
-
-		if($eBlock->acceptWrite() === FALSE) {
-			throw new \ApiException('Can not update', 'accept_update', 412, []);
-		}
-
-	}
-
 	private static function validateMedia(\block\Block $eBlock): void {
-
-		if($eBlock->acceptUpdate() === FALSE) {
-			throw new \ApiException('Can not update', 'accept_update', 412, []);
-		}
 
 		if($eBlock->acceptMedia() === FALSE) {
 			$fw = new \FailWatch();

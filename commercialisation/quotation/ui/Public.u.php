@@ -133,7 +133,7 @@ class PublicUi {
 	private function getSummary(int $respondents, string $date): string {
 
 		return \main\DesignUi::getFiguresLine([
-			\main\DesignUi::getFiguresLineItem(\util\TextUi::number($respondents), s("Répondants")),
+			\main\DesignUi::getFiguresLineItem(\util\TextUi::number($respondents), s("Producteurs")),
 			\main\DesignUi::getFiguresLineItem(\util\DateUi::numeric($date), s("Relevé"))
 		], 'mb-2');
 
@@ -185,17 +185,17 @@ class PublicUi {
 
 			$h .= '<h2>'.encode($label).' '.\main\DesignUi::getCounter($published).'</h2>';
 
-			$h .= '<div class="util-table util-table-even util-table-sticky util-table-stack util-table-stack-compact util-list-cards util-table-plain quotation-table quotation-public-table">';
+			$h .= '<div class="util-table util-table-even util-table-sticky util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-table-plain quotation-table quotation-public-table">';
 
-				$h .= '<div class="util-table-head hide-xs-down">';
-					$h .= '<div>'.s("Produit").'</div>';
-					$h .= '<div class="quotation-table-price text-end">'.s("Vente directe").' <small>'.s("TTC").'</small></div>';
+				$h .= '<div class="util-table-head">';
+					$h .= '<div class="util-table-stack-headed-subject">'.s("Produit").'</div>';
+					$h .= '<div class="quotation-table-price util-table-stack-table-only text-end">'.s("Vente directe").' <small>'.s("TTC").'</small></div>';
 					// La colonne réservée porte un prix et non plus « votre position » : ce
 					// qui manque au visiteur se nomme alors, au lieu de désigner une notion
 					// qu'il ne connaît pas encore.
 					$h .= '<div class="quotation-public-locked text-center">'.s("Magasin").' <small>'.s("HT").'</small></div>';
 					$h .= '<div class="quotation-public-locked text-center">'.s("Votre position").'</div>';
-					$h .= '<div class="quotation-table-structures text-end">'.s("Répondants").'</div>';
+					$h .= '<div class="quotation-table-structures text-end">'.s("Producteurs").'</div>';
 				$h .= '</div>';
 
 				foreach($cQuotation as $eQuotation) {
@@ -215,8 +215,8 @@ class PublicUi {
 	}
 
 	/**
-	 * Au téléphone, le rang qui mène à la contribution s'ouvre entier et finit sur son chevron, à droite
-	 * du prix ou de la condition « Avec vos prix ».
+	 * Au téléphone, le rang qui mène à la contribution s'ouvre entier et finit sur son chevron, à droite du nombre de
+	 * producteurs, que la tête nomme. Le prix se lit dessous, pour les cotations qui le donnent.
 	 */
 	private function getRow(Quotation $eQuotation): string {
 
@@ -224,7 +224,7 @@ class PublicUi {
 
 		$h = '<div class="util-table-row quotation-table-row'.($this->urlContribute === NULL ? '' : ' util-table-row-open').'">';
 
-			$name = '<span>'.encode($eQuotation['name']).'</span> ';
+			$name = '<span class="util-list-subject">'.encode($eQuotation['name']).'</span> ';
 			$name .= '<span class="quotation-table-unit">'.s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]).'</span>';
 
 			// Le nom de la cotation mène à la contribution, et à rien pour qui n'a nulle part où contribuer.
@@ -235,20 +235,17 @@ class PublicUi {
 				);
 			$h .= '</div>';
 
-			// « Avec vos prix » est une condition : à qui ne peut pas la remplir, la cellule ne dit rien.
-			$h .= '<div class="quotation-table-price util-table-stack-action text-end">';
+			$isSample = self::isSample($eQuotation);
 
-				if(self::isSample($eQuotation)) {
-					// La tête qui dit TTC au bureau part au téléphone : l'attribut évite d'écrire la mention deux fois.
+			// « Avec vos prix » est une condition : à qui ne peut pas la remplir, la cellule ne dit rien. Au téléphone, elle
+			// se répèterait à chaque rang, et la tuile en tête de l'écran la dit une fois.
+			$h .= '<div class="quotation-table-price text-end'.($isSample ? '' : ' util-table-stack-table-only').'">';
+
+				if($isSample) {
+					// L'intitulé qui dit TTC au bureau part au téléphone : l'attribut évite d'écrire la mention deux fois.
 					$h .= '<b class="quotation-public-taxes" data-taxes="'.s("TTC").'">'.\util\TextUi::money($result['price'], precision: 2).'</b>';
 				} else if($this->urlContribute !== NULL) {
 					$h .= '<span class="color-muted">'.s("Avec vos prix").'</span>';
-				}
-
-				// Le chevron du rang, sans jumeau : au bureau, le nom mène à la même contribution, et le CSS ne tire
-				// pas d'un lien de cellule celui qui couvre le rang (`util-table-row-open`).
-				if($this->urlContribute !== NULL) {
-					$h .= ' <a href="'.$this->urlContribute.'" class="hide-md-up">'.\Asset::icon('chevron-right').'</a>';
 				}
 
 			$h .= '</div>';
@@ -259,7 +256,18 @@ class PublicUi {
 			$h .= '<div class="quotation-public-locked"></div>';
 			$h .= '<div class="quotation-public-locked"></div>';
 
-			$h .= '<div class="quotation-table-structures text-end" data-label="'.s("Répondants").'">'.$result['n'].'</div>';
+			$h .= '<div class="quotation-table-structures util-table-stack-action text-end">';
+				// Dans son span, le nombre garde au bureau le retrait de sa colonne : le socle réduit celui d'une cellule qui ne
+				// porte que le chevron, et ne voit pas un texte nu à côté de lui.
+				$h .= '<span>'.$result['n'].'</span>';
+
+				// Le chevron du rang, sans jumeau : au bureau, le nom mène à la même contribution, et le CSS ne tire
+				// pas d'un lien de cellule celui qui couvre le rang (`util-table-row-open`).
+				if($this->urlContribute !== NULL) {
+					$h .= ' <a href="'.$this->urlContribute.'" class="hide-md-up">'.\Asset::icon('chevron-right').'</a>';
+				}
+
+			$h .= '</div>';
 
 		$h .= '</div>';
 
@@ -292,7 +300,7 @@ class PublicUi {
 		$texts = [];
 
 		if($this->isLogged === FALSE) {
-			$texts[] = s("Quatre étapes, dont la dernière crée votre compte.");
+			$texts[] = s("Quatre étapes, la dernière pour créer votre compte.");
 		}
 
 		$urlData = \main\SiteUi::getSitePage('data');
@@ -307,16 +315,16 @@ class PublicUi {
 
 		return new \main\PublicUi()->getBlock(
 			s("Fruits, <balise>légumes</balise> et aromatiques", ['balise' => '<span class="color-encre-accent">']),
-			s("Renseignez vos prix et vous verrez ceux des autres producteurs et productrices sur {siteName}, pour tous les légumes, fruits et aromatiques."),
+			s("Renseignez vos prix et vous verrez ceux des autres producteurs et productrices sur {siteName}, pour les légumes, fruits et aromatiques."),
 			// Trois captures plutôt qu'une : les arguments listés dessous parlent de la
 			// région, de la fourchette et de l'évolution, et une capture unique n'en
 			// montrait qu'un. Le carrousel s'active de lui-même à partir de deux, et
 			// affiche la première du tableau à l'ouverture.
 			['quotation-evolution.jpg', 'quotation-regions.jpg', 'quotation-detail.jpg'],
 			[
-				s("Le prix de votre région ou de votre département, et pas seulement le prix national"),
+				s("Le prix de votre région, et pas seulement le prix national"),
 				s("La fourchette des prix pratiqués, et votre position dans cette fourchette"),
-				s("Le prix en vente aux professionnels, en bio ou en conventionnel"),
+				s("Le prix en magasin, en bio ou en conventionnel"),
 				s("L'évolution semaine par semaine, et d'une année sur l'autre"),
 			],
 			0,

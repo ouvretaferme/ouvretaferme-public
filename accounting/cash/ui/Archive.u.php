@@ -43,7 +43,7 @@ class ArchiveUi {
 						$h .= '<th>'.s("Début").'</th>';
 						$h .= '<th>'.s("Fin").'</th>';
 						$h .= '<th>'.s("SHA256").'</th>';
-						$h .= '<th>'.s("Généré").'</th>';
+						$h .= '<th>'.s("Créée le").'</th>';
 						if(new Archive()->acceptRead()) {
 							$h .= '<th></th>';
 						}

@@ -7,6 +7,7 @@ class Flow extends FlowElement {
 
 		return [
 			'action' => \work\ActionElement::getSelection(),
+			'toolsUses' => fn(Flow $e) => \work\ToolLib::getUses($e),
 			'cTool?' => fn($e) => fn() =>\work\ToolLib::askCollection($e['tools'], $e['structure']),
 			'cProduct?' => fn($e) => fn() =>\work\ToolLib::askCollection($e['products'], $e['structure']),
 			'cMethod?' => fn($e) => fn() =>\work\MethodLib::askCollection($e['methods'], $e['structure']),
@@ -38,9 +39,8 @@ class Flow extends FlowElement {
 
 	/**
 	 * L'inverse de toSeasonWeek() : la semaine et l'année relatives d'une semaine « 2026-W18 » lue sur la saison
-	 * `$season`, `[semaine, année]`, l'année NULL pour une pérenne. Une semaine 53 devient la 52, la dernière qu'un
-	 * itinéraire connaisse. NULL pour une semaine qui n'en est pas, à plus d'un an de la saison, ou hors de la saison
-	 * d'une pérenne.
+	 * `$season`, `[semaine, année]`, l'année NULL pour une pérenne. NULL pour une semaine qui n'en est pas, à plus d'un an
+	 * de la saison, ou hors de la saison d'une pérenne.
 	 */
 	public static function fromSeasonWeek(int $season, mixed $week, bool $perennial): ?array {
 
@@ -51,15 +51,22 @@ class Flow extends FlowElement {
 		$year = week_year($week) - $season;
 
 		if($perennial) {
-			return ($year === 0) ? [min(week_number($week), 52), NULL] : NULL;
+			return ($year === 0) ? [self::getWeekNumber($week), NULL] : NULL;
 		}
 
 		if($year < -1 or $year > 1) {
 			return NULL;
 		}
 
-		return [min(week_number($week), 52), $year];
+		return [self::getWeekNumber($week), $year];
 
+	}
+
+	/**
+	 * Le numéro d'une semaine « 2026-W18 » dans un itinéraire. Une semaine 53 devient la 52, la dernière qu'il connaisse.
+	 */
+	public static function getWeekNumber(string $week): int {
+		return min(week_number($week), 52);
 	}
 
 	/**
@@ -99,7 +106,7 @@ class Flow extends FlowElement {
 	public static function validateBatch(\Collection $cFlow): void {
 
 		if($cFlow->empty()) {
-			throw new \FailAction('series\Flow::flows.check');
+			throw new \FailAction('sequence\Flow::flows.check');
 		} else {
 
 			$eSequence = $cFlow->first()['sequence'];
@@ -162,6 +169,11 @@ class Flow extends FlowElement {
 
 		};
 
+		// buildPeriod() et buildSeason() vident la période, ou les saisons de début et de fin, dès que le corps donne une
+		// semaine ou une saison unique. Ils jouent après la construction, donc la valeur qui s'écrira se rend ici.
+		$derivePeriod = fn(mixed $value, \PropertyList $l): mixed => ($l->input['weekOnly'] === NULL) ? $value : NULL;
+		$deriveSeason = fn(?int $season, \PropertyList $l): ?int => ($l->input['seasonOnly'] === NULL) ? $season : NULL;
+
 		$l->property('action')
 			->addAfterCheck('usable', function(\work\Action $eAction): bool {
 
@@ -191,7 +203,7 @@ class Flow extends FlowElement {
 						$eCrop->empty() and
 						$this['action']['fqn'] === ACTION_RECOLTE
 					) {
-						\Fail::log('Flow::action.check');
+						Flow::fail('crop.empty');
 					}
 
 				}
@@ -231,34 +243,47 @@ class Flow extends FlowElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced(fn(?array $fertilizer, \PropertyList $l): array => \work\RoutineLib::filterFertilizer($l->input['fertilizer'], $fertilizer));
 
 		$l->property('weekOnly')
 			->replaceArgument(fn($property) => $property.'Week');
 
 		$l->property('weekStart')
-			->replaceArgument(fn($property) => $property.'Week');
+			->replaceArgument(fn($property) => $property.'Week')
+			->refuseReplaced($derivePeriod);
 
 		$l->property('weekStop')
-			->replaceArgument(fn($property) => $property.'Week');
+			->replaceArgument(fn($property) => $property.'Week')
+			->refuseReplaced($derivePeriod);
 
+		// Sans semaine unique ni début de période, c'est weekOnly qui manque, et non l'année qui est de trop
 		$l->property('yearOnly')
-			->addAfterCast('cycle', $prepareYear);
+			->addAfterCast('cycle', $prepareYear)
+			->refuseReplaced(fn(?int $year, \PropertyList $l): ?int => ($l->input['period'] === 'interval') ? NULL : $year);
 
 		$l->property('yearStart')
-			->addAfterCast('cycle', $prepareYear);
+			->addAfterCast('cycle', $prepareYear)
+			->refuseReplaced($derivePeriod);
 
 		$l->property('yearStop')
-			->addAfterCast('cycle', $prepareYear);
+			->addAfterCast('cycle', $prepareYear)
+			->refuseReplaced($derivePeriod);
+
+		$l->property('frequency')
+			->refuseReplaced($derivePeriod);
 
 		$l->property('seasonOnly')
-			->addAfterCast('cycle', $prepareSeason);
+			->addAfterCast('cycle', $prepareSeason)
+			->refuseReplaced();
 
 		$l->property('seasonStart')
-			->addAfterCast('cycle', $prepareSeason);
+			->addAfterCast('cycle', $prepareSeason)
+			->refuseReplaced($deriveSeason);
 
 		$l->property('seasonStop')
-			->addAfterCast('cycle', $prepareSeason);
+			->addAfterCast('cycle', $prepareSeason)
+			->refuseReplaced($deriveSeason);
 
 		$l->property('method')
 			->replaceCheck(function(\work\Method $eMethod, \PropertyList $l): bool {
@@ -273,10 +298,20 @@ class Flow extends FlowElement {
 
 			});
 
+		// Une seule référence écartée par l'étape `action` fait refuser la liste. Le corps se compare à lui-même sans cette
+		// référence, et non à la liste filtrée : un autre ordre, un doublon ou une ligne vide ne perdent rien.
+		foreach(['methods', 'tools', 'products'] as $property) {
+
+			$l->property($property)
+				->refuseReplaced(fn(array $references, \PropertyList $l): array => array_intersect((array)$l->input[$property], [...$references, '']));
+
+		}
+
 		$l->property('methods')
 			->addBeforeCast('type', fn(mixed $methods): bool => FlowLib::isReferences($methods))
 			->addAfterCast('action', function(mixed &$methods, \PropertyList $l): bool {
 
+				$l->skipIfInvalid('action');
 				$l->expectsBuilt('action');
 
 				if($this['action']->empty()) {
@@ -299,6 +334,7 @@ class Flow extends FlowElement {
 			->addBeforeCast('type', fn(mixed $tools): bool => FlowLib::isReferences($tools))
 			->addAfterCast('action', function(mixed &$tools, \PropertyList $l): bool {
 
+				$l->skipIfInvalid('action');
 				$l->expectsBuilt('action');
 
 				if($this['action']->empty()) {
@@ -315,10 +351,48 @@ class Flow extends FlowElement {
 
 			});
 
+		// Le retrait entre dans `tools`, et ne se construit donc jamais sans lui
+		$l->property('toolsRemoved')
+			->addBeforeCast('type', fn(mixed $toolsRemoved): bool => FlowLib::isReferences($toolsRemoved))
+			->addAfterCast('sequence', function(?array &$toolsRemoved, \PropertyList $l): bool {
+
+				$l->skipIfNotBuilt('tools');
+
+				$this->expects(['structure', 'sequence']);
+
+				$toolsRemoved = \work\ToolLib::applyRemoval($this, $this['sequence'], $toolsRemoved);
+
+				return TRUE;
+
+			});
+
+		$l->property('toolsQuantity')
+			->addBeforeCast('type', fn(mixed $toolsQuantity): bool => \work\ToolLib::isQuantities($toolsQuantity))
+			->addAfterCast('tools', function(?array &$toolsQuantity, \PropertyList $l): bool {
+
+				$l->skipIfNotBuilt('toolsRemoved');
+
+				$toolsQuantity = \work\ToolLib::filterQuantities($toolsQuantity, $this['tools']);
+
+				return TRUE;
+
+			})
+			->addAfterCheck('removed', function(?array $toolsQuantity): bool {
+
+				if(array_filter($this['toolsRemoved'] ?? [], fn(int $tool) => ($toolsQuantity[$tool] ?? NULL) === 0) === []) {
+					return TRUE;
+				}
+
+				// Le nombre refusé est celui d'un matériel à retirer, saisi dans son propre bloc
+				throw new \FailException('sequence\Flow::toolsQuantity.removed', wrapper: 'toolsRemoved');
+
+			});
+
 		$l->property('products')
 			->addBeforeCast('type', fn(mixed $products): bool => FlowLib::isReferences($products, product: TRUE))
 			->addAfterCast('action', function(mixed &$products, \PropertyList $l): bool {
 
+				$l->skipIfInvalid('action');
 				$l->expectsBuilt('action');
 
 				$routineName = \work\RoutineLib::getProductByAction($this['action']);

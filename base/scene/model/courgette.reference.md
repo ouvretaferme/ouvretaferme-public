@@ -1,6 +1,6 @@
 # Courgette · fiche de référence
 
-Plant adulte en pleine saison (juillet à septembre), au potager, variété non coureuse, en fleurs. Les courgettes mûres sont posées par le socle (`FRUITS.courgette`, deux ou trois cylindres vert sombre couchés en rayons à 0,56 de l'emprise) : le modèle laisse le bord du pied à découvert pour qu'elles sortent sous les feuilles.
+Plant adulte en pleine saison (juillet à septembre), au potager, variété non coureuse, en fleurs. Les courgettes mûres sont dans `courgette.fruits.js`, le même pied et ses trois fruits couchés en rayons : le modèle laisse le bord du pied à découvert pour qu'elles sortent sous les feuilles.
 
 ## Proportions
 - Hauteur : 50 à 90 cm. Les fiches de semences des variétés non coureuses donnent 40 à 50 cm (Verte non coureuse d'Italie, Caillard et Gondian) ; la RHS donne des tiges jusqu'à 90 cm pour 'Zucchini' ; un essai agronomique (Konkan, ICAR) mesure 75 cm au mieux. Retenir **0,6 m**.
@@ -24,9 +24,8 @@ Plant adulte en pleine saison (juillet à septembre), au potager, variété non 
 - **Poivron** (tour 4, inversé) : buisson plus haut que large, feuilles entières dix fois plus petites sur une charpente en fourches. La courgette est plus large que haute et n'a pas de charpente, seulement des pétioles.
 
 ## Couleurs (quatre au plus)
-- Sombre : `#3d7a2e`, le limbe (vert moyen sombre ; plus clair que les courgettes `#1f4a1c` posées au pied, pour qu'elles se détachent).
+- Sombre : `#3d7a2e`, le limbe (vert moyen sombre ; plus clair que les courgettes `#1f4f1c` couchées au pied, pour qu'elles se détachent).
 - Moyen clair : `#a6c46e`, les pétioles, qui font le contraste fort avec le limbe et dessinent la gerbe sous le dôme.
-- Clair : `#c3d4ad`, le marbrage argenté, en vert pâle et non en blanc (le blanc se lisait comme les fleurs de la pomme de terre, `RENDU-lot3.md`).
 - Accent : `#f4b41a`, les fleurs.
 
 ## Sources
@@ -37,5 +36,13 @@ Plant adulte en pleine saison (juillet à septembre), au potager, variété non 
 - Fiches Truffaut ('Diamant', 'Tarmino') : https://www.truffaut.com/courgette-diamant-f1-c-0-5l-216613.html (45 cm de haut ; la largeur de 2,5 m vise les coureuses, écartée).
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
-- Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une cinquantaine de pixels, avec les fruits du socle au bord.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **318 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`).
+- Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une cinquantaine de pixels, avec ses fruits au bord.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une galette étoilée d'un seul vert.
+- Trait retenu : un seul cœur d'où partent des pétioles clairs, quatorze feuilles à cinq lobes et nervures claires, levées sur trois étages.
+- Couleurs : inchangées.
+- Triangles 297 avant, 318 après, maximum 445.
+- `courgette.fruits.js`, le pied et ses trois fruits : 420 triangles avant, 492 après. Le galbe d'une courgette, une peau plus sombre que les feuilles, `#1f4f1c`, un pédoncule clair, une fleur ouverte au bout. Emprise 1 m au lieu de 1,039 m : les fruits tiennent dans celle du pied. La fleur au bout du plus long est à 0,39 m du collet au lieu de 0,47 : un pied de 1,15 fois la largeur de sa planche (`fill`, `species.json`) garde ses fruits dessus.
+- Source : cette fiche, aucune photo mesurée.

@@ -6,8 +6,7 @@ namespace entry;
  * « Par » la personne dont le temps s'écrit, parmi l'équipe du temps de la semaine. L'écriture pose le temps
  * de cette personne, le bouton la nomme, et l'annulation, réservée à qui a saisi, retire ce temps-là.
  *
- * Aucun refus éprouvé ici ne passe par un `rollBack()`, que la transaction du test emporterait
- * (`EntryAtomicity.t.php`).
+ * Aucun refus éprouvé ici ne passe par un `rollBack()` (`EntryAtomicity.t.php`).
  */
 class TimeUserTest extends EntryFixtureTest {
 

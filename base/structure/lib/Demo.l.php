@@ -97,8 +97,6 @@ class DemoLib {
 		'invoicing\LineShare',
 		// Une trace de déduction désigne sa facture reçue, que la copie écarte
 		'vat\DeclarationPurchase',
-		'communication\DiscordAccess',
-		'communication\DiscordInvitation',
 		'communication\Note',
 		'communication\NoteRecipient',
 		'communication\WebinaireSubscription',
@@ -161,6 +159,8 @@ class DemoLib {
 		'company\GenericAccount',
 		'company\JournalCode',
 		'company\Plan',
+		'reference\AnimalBreed',
+		'reference\AnimalSpecies',
 		'reference\Plant',
 		'reference\PlantCriterion',
 		'reference\PlantFamily',
@@ -170,6 +170,7 @@ class DemoLib {
 		'reference\PlantVarietyName',
 		'reference\Phyto',
 		'reference\PhytoUsage',
+		'reference\Production',
 		'reference\WorkAction',
 		'reference\WorkCategory',
 		'user\Country',
@@ -183,6 +184,7 @@ class DemoLib {
 	 */
 	const COPY_MODULE_SHOW = [
 		'map\Relief' => 'altitudes publiques de l\'IGN autour des zones, sans lesquelles la scène 3D est plate ; elles situent la structure, comme la position des parcelles que la démonstration montre aussi (décidé le 2026-11-14)',
+		'map\Landscape' => 'champs, bois, bâtiments et routes publics de l\'IGN autour des zones, sans lesquels la scène 3D s\'arrête au bord de la structure ; ils n\'ont ni nom ni propriétaire, et situent la structure comme la position des parcelles que la démonstration montre aussi (décidé le 2026-12-26)',
 	];
 
 	const COPY_PROPERTY_EXCLUDE = [

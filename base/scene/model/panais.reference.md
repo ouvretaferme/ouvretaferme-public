@@ -3,7 +3,7 @@
 Plant de première année, en pleine saison au potager (de juillet à la récolte d'automne). Le panais ne fleurit qu'en deuxième année : la hampe d'un à deux mètres n'est pas celle du potager.
 
 ## Proportions
-- Racine : conique, 18 à 30 cm de long, 5 à 8 cm de large au collet. Le collet est au niveau du sol ou juste au-dessus : seule l'épaule crème, large et un peu bombée, se voit, creusée au centre là où naissent les feuilles. Elle est plus large que la racine d'une carotte et ne s'arrondit jamais en boule comme celle du navet.
+- Racine : conique, 18 à 30 cm de long, 5 à 8 cm de large au collet. Le collet est au niveau du sol ou juste au-dessus : seule l'épaule crème, large et un peu bombée, se voit, à peine creusée au centre là où naissent les feuilles. Elle est plus large que la racine d'une carotte et ne s'arrondit jamais en boule comme celle du navet.
 - Feuillage : rosette de feuilles qui atteignent 40 cm de long. Le plant fait 40 à 50 cm de haut et 35 à 45 cm d'emprise (rapport hauteur / emprise proche de 1,1). Ces trois valeurs tiennent ensemble : une feuille de 40 cm ouverte à 25-45° de la verticale donne 30 à 35 cm de haut au-dessus du collet et 15 à 20 cm de portée de chaque côté.
 - 6 à 10 feuilles par plant. Le cœur est dressé, les feuilles extérieures s'ouvrent à 40-50° et retombent un peu au bout. Port de céleri ou de persil plat, plus dressé que la rosette du navet, plus ouvert que la botte du céleri branche.
 - Pétiole : environ 40 % de la feuille, vert clair, élargi en gaine à la base.
@@ -26,7 +26,7 @@ Plant de première année, en pleine saison au potager (de juillet à la récolt
 - Clair : `#ece0bf`, l'épaule de la racine (ivoire).
 - Moyen clair : `#9cc25e`, les pétioles.
 - Sombre : `#4b8d33`, les folioles, un cran plus clair que le limbe du céleri-rave.
-- Accent : `#d2bd8c`, l'anneau bas de la racine, au contact de la terre.
+- Accent : `#d3bf8e`, l'anneau bas de la racine, au contact de la terre.
 
 ## Sources
 - Wikipédia, [Parsnip](https://en.wikipedia.org/wiki/Parsnip) : rosette de feuilles une ou deux fois pennées, folioles larges, ovales, dentées, feuilles jusqu'à 40 cm ; racine crème.
@@ -39,3 +39,11 @@ Plant de première année, en pleine saison au potager (de juillet à la récolt
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un pot : un cône tronqué au collet creux, d'où sort un fouillis de petites folioles.
+- Trait retenu : une épaule large et fermée, un cône ridé une fois en travers, et neuf feuilles à larges folioles dentées qui se lisent une à une.
+- Couleurs : `#e3d3a8` devient `#d3bf8e` et ne colore plus que la ride. `#ece0bf`, `#9cc25e` et `#4b8d33` inchangés.
+- Triangles 228 avant, 278 après, maximum 342.
+- Le collet n'est presque plus creusé : creux, il se lisait comme le bord d'un pot.
+- Source : cette fiche, aucune photo mesurée.

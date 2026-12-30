@@ -56,9 +56,8 @@ class CopyLib {
 	 * Les saisons que la ferme d'arrivée ouvre.
 	 *
 	 * ⚠️ Le panneau ne propose que celles-là, mais la route les revérifie : la saison voyage dans
-	 * l'URL de l'écran de conflits, et une valeur forgée déposerait des séries dans une saison que
-	 * la ferme n'ouvre pas — elles existeraient en base sans qu'aucun de ses écrans les montre.
-	 * L'analyse ne peut pas l'attraper : c'est elle qui remplace la saison, elle ne la juge plus.
+	 * l'URL de l'écran de conflits, et une valeur forgée décalerait tout le plan vers une année
+	 * quelconque avant que l'analyse la refuse.
 	 */
 	public static function getSeasonsDestination(\structure\Structure $eStructureDestination): array {
 

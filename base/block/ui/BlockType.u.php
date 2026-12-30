@@ -89,7 +89,7 @@ class BlockTypeUi {
 			BlockTypeLib::TABLE => s("Des lignes et des colonnes"),
 			BlockTypeLib::VIDEO => s("Une vidéo en ligne et sa légende"),
 			BlockTypeLib::BUTTON => s("Un lien vers une autre page"),
-			BlockTypeLib::SECTION => s("Un titre d'étape et les blocs qu'il ouvre, sur une carte, sans fond, à la couleur de l'en-tête, en exemple, en résumé ou pour citer ses sources"),
+			BlockTypeLib::SECTION => s("Un titre de partie et les blocs qu'il ouvre"),
 			BlockTypeLib::SUBSECTION => s("Un titre de sous-partie et les blocs qu'il ouvre, dans une section"),
 			BlockTypeLib::ANSWERS => s("Des réponses possibles, dont la meilleure"),
 			BlockTypeLib::TAGS => s("Quelques mots qui situent le sujet"),
@@ -536,7 +536,7 @@ class BlockTypeUi {
 				$h .= '<div class="block-video-poster">';
 					$h .= '<div>';
 						$h .= '<div class="color-muted">'.encode($eBlock['url']).'</div>';
-						$h .= '<div class="util-annotation">'.s("Cette adresse n'est plus acceptée. La vidéo ne s'affiche plus à la lecture.").'</div>';
+						$h .= '<div class="util-annotation">'.s("Cette adresse n'est plus acceptée et la vidéo n'est plus affichée à la lecture. Collez une autre adresse.").'</div>';
 					$h .= '</div>';
 				$h .= '</div>';
 
@@ -1309,7 +1309,7 @@ class BlockTypeUi {
 	 * Un parent à écrire montre le formulaire de sa première étape, qui naît avec lui
 	 * (`BlockTypeLib::getPropertiesCreate()`), dans la forme du parent, et déjà le « + » de ses enfants
 	 * au bout : le deuxième enfant s'ajoute sans enregistrer d'abord, le script faisant naître le
-	 * parent avant de rejouer le geste sur son « + » rendu
+	 * parent avant d'y ouvrir l'enfant demandé
 	 * (`BlockEditor.insertInNew()`). La couleur d'un encadré, la taille d'une vidéo et le repère des
 	 * étapes se choisissent dans la barre du bloc (`BlockUi::getVariantMenu()`), qui écrit le champ
 	 * caché posé ici et échange la classe du bloc (`data-block-variant-target`), comme la meilleure

@@ -35,7 +35,7 @@ new JsonView('getWhen', function($data, AjaxTemplate $t) {
 
 	$uiTaskCreate = new \planning\TaskCreateUi();
 
-	$t->push('when', $uiTaskCreate->getWhen($data->eStructure, $data->weeks, $data->when, $data->days, $data->date, $data->status, $data->property));
+	$t->push('when', $uiTaskCreate->getWhen($data->eStructure, $data->weeks, $data->when, $data->days, $data->date, $data->status, $data->property, cTaskImplantation: $data->cTaskImplantation, eTask: $data->eTask));
 	$t->push('week', $data->when);
 
 	if($data->query['head']) {
@@ -81,6 +81,14 @@ new JsonView('timeTeam', function($data, AjaxTemplate $t) {
 
 	$t->qs('#'.\planning\TaskCardUi::getId($data->eTask, $data->date).' .planning-task-time-field')->outerHtml(new \planning\TaskCardUi()->getTimeField($data->eStructure, $data->week, $data->eTask, $data->cUserTime, $data->date, team: TRUE, open: TRUE));
 
+});
+
+/**
+ * La coche d'un traitement incomplet (`doDone`) : rien n'est écrit, le panneau « Traitement fait » s'ouvre, qui recoche
+ * la carte une fois enregistré. Le panneau n'y demande pas de jour : la coche du Jour le déduit (`taskDay:doDone`).
+ */
+new JsonView('doComplete', function($data, AjaxTemplate $t) {
+	$t->js()->ajax('get', \toolbox\TreatmentUi::urlComplete($data->eStructure, ['origin' => 'day', 'week' => $data->week], $data->eTask));
 });
 
 /**

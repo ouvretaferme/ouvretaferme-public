@@ -69,8 +69,8 @@ class ExemptionLib {
 	 * - `rate` : 1, la fraction du 2° du II, 0, ou NULL quand une condition est « à vérifier » ;
 	 * - `reason` : la condition qui décide, ou celle qui manque ;
 	 * - `activity` : TRUE, FALSE, ou NULL quand l'année de création ne tranche pas, et `startedAt` ;
-	 * - `endDate`, la clôture de l'exercice, et `limitDate`, le dernier jour où l'activité a pu commencer pour avoir
-	 *   cinq ans à cette clôture ;
+	 * - `endDate`, la clôture que la liasse de l'exercice déclare, et `limitDate`, le dernier jour où l'activité a pu
+	 *   commencer pour avoir cinq ans à cette clôture (applyEndDate()) ;
 	 * - `receiptsRate`, `receiptsReason` : le taux des seules recettes, que le sinistre retient sans les cinq ans ;
 	 * - `receipts` : la moyenne des recettes, NULL au micro où elle n'est pas lue, et `years` les années civiles lues ;
 	 * - `yearsMissing` : les années civiles à saisir pour que la moyenne se calcule, vide pour un exercice décalé,
@@ -81,17 +81,17 @@ class ExemptionLib {
 	public static function getSmallBusiness(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): array {
 
 		$eStructure->expects(['startedAt']);
-		$eFinancialYear->expects(['endDate', 'taxSystem', 'legalCategory']);
+		$eFinancialYear->expects(['startDate', 'endDate', 'taxSystem', 'legalCategory']);
 
 		$year = (int)substr($eFinancialYear['endDate'], 0, 4);
 
 		$exemption = [
 			'rate' => NULL,
 			'reason' => self::RECEIPTS,
-			'activity' => self::isActivityMet($eStructure['startedAt'], $eFinancialYear['endDate']),
+			'activity' => NULL,
 			'startedAt' => $eStructure['startedAt'],
-			'endDate' => $eFinancialYear['endDate'],
-			'limitDate' => new \DateTimeImmutable($eFinancialYear['endDate'])->modify('+1 day -'.self::ACTIVITY_YEARS.' years')->format('Y-m-d'),
+			'endDate' => NULL,
+			'limitDate' => NULL,
 			'receiptsRate' => NULL,
 			'receiptsReason' => self::RECEIPTS,
 			'receipts' => NULL,
@@ -109,13 +109,34 @@ class ExemptionLib {
 			self::applyReceipts($exemption, $eStructure, $eFinancialYear);
 		}
 
+		$period = PeriodLib::getByFinancialYears($eStructure, new \Collection([$eFinancialYear['id'] => $eFinancialYear]))[$eFinancialYear['id']];
+
+		return self::applyEndDate($exemption, $period['endDate']);
+
+	}
+
+	/**
+	 * Ce que la date de clôture décide : les cinq ans d'activité, qu'une clôture corrigée raccourcit de quelques jours, et
+	 * le taux qui en découle. Les recettes n'en dépendent pas, elles se lisent sur les deux années civiles d'avant, que la
+	 * date corrigée dans son mois ne change pas : une saisie de la liasse reprend donc l'exonération ici, sans la relire.
+	 *
+	 * @param array $exemption Ce que rend getSmallBusiness(), ou applyAmounts() dont les montants sont alors à refaire
+	 * @param string $endDate La clôture que la liasse de l'exercice déclare (PeriodLib)
+	 */
+	public static function applyEndDate(array $exemption, string $endDate): array {
+
+		$exemption['activity'] = self::isActivityMet($exemption['startedAt'], $endDate);
+		$exemption['endDate'] = $endDate;
+		$exemption['limitDate'] = new \DateTimeImmutable($endDate)->modify('+1 day -'.self::ACTIVITY_YEARS.' years')->format('Y-m-d');
+		$exemption['rate'] = NULL;
+
 		if($exemption['activity'] === FALSE) {
 			$exemption['rate'] = 0.0;
 			$exemption['reason'] = self::ACTIVITY;
 		} else if($exemption['receiptsRate'] === NULL) {
 			$exemption['reason'] = $exemption['receiptsReason'];
 		} else if($exemption['activity'] === NULL) {
-			$exemption['reason'] = ($eStructure['startedAt'] === NULL) ? self::STARTED_AT_MISSING : self::ACTIVITY_UNDECIDED;
+			$exemption['reason'] = ($exemption['startedAt'] === NULL) ? self::STARTED_AT_MISSING : self::ACTIVITY_UNDECIDED;
 		} else {
 			$exemption['rate'] = $exemption['receiptsRate'];
 			$exemption['reason'] = $exemption['receiptsReason'];
@@ -126,7 +147,7 @@ class ExemptionLib {
 	}
 
 	/**
-	 * Les cinq ans courent du début de l'activité à la clôture de l'exercice de réalisation
+	 * Les cinq ans courent du début de l'activité à la clôture de l'exercice de réalisation, ou à la cessation
 	 * (BOI-BIC-PVMV-40-10-10-20 § 150), de date à date : du 1er janvier N au 31 décembre N+1, deux années (§ 40).
 	 * Seule l'année de création Y est connue, et l'activité a commencé entre le 1er janvier et le 31 décembre de Y :
 	 * une clôture avant le 31/12/(Y+4) n'a jamais les cinq ans, une clôture à partir du 31/12/(Y+5) les a toujours.
@@ -152,9 +173,10 @@ class ExemptionLib {
 
 	/**
 	 * La moyenne des recettes HT des exercices clos au cours des deux années civiles qui précèdent la clôture de
-	 * l'exercice de réalisation, chacun ramené à douze mois (article 151 septies du CGI, IV). Une année civile où ne
-	 * se clôt aucun exercice de Ouvretaferme se lit dans les recettes saisies (`financialYear\Income`), sauf si elle
-	 * précède l'année de création, dont les recettes sont nulles (BOI-BIC-PVMV-40-10-10-20 § 190).
+	 * l'exercice de réalisation, chacun ramené à douze mois sur la période que sa liasse déclare (article 151 septies du
+	 * CGI, IV ; PeriodLib::getByFinancialYears()). Une année civile où ne se clôt aucun exercice de Ouvretaferme se lit
+	 * dans les recettes saisies (`financialYear\Income`), sauf si elle précède l'année de création, dont les recettes sont
+	 * nulles (BOI-BIC-PVMV-40-10-10-20 § 190).
 	 *
 	 * Les recettes annexes s'ajoutent tant que l'article 75 du CGI les rattache au bénéfice agricole : la carte
 	 * des seuils en juge pour chaque exercice lu, sur sa propre fenêtre et en TTC (`ThresholdLib::getArticle75()`),
@@ -162,6 +184,8 @@ class ExemptionLib {
 	 */
 	private static function applyReceipts(array &$exemption, \structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): void {
 
+		// La clôture de l'exercice, et non celle que sa liasse déclare : corrigée au 10 décembre, elle ferait passer un
+		// exercice civil pour un exercice décalé, et une année sans recettes ne se demanderait plus
 		$isCivil = (substr($eFinancialYear['endDate'], 5) === '12-31');
 
 		$cFinancialYearAll = \financialYear\FinancialYearLib::getAll();
@@ -182,6 +206,7 @@ class ExemptionLib {
 		// que les autres comptes lus par la carte des seuils sont
 		$incomes = \overview\ThresholdLib::getIncomeByFinancialYear($cFinancialYearRead, [(string)\account\AccountSetting::PRODUCT_OPERATING_SUBVENTION_ACCOUNT_CLASS]);
 		$yearsRead = array_map(fn(string $endDate) => (int)substr($endDate, 0, 4), $cFinancialYearRead->getColumn('endDate'));
+		$periods = PeriodLib::getByFinancialYears($eStructure, $cFinancialYearRead);
 
 		$amounts = [];
 
@@ -213,7 +238,9 @@ class ExemptionLib {
 
 			}
 
-			$amounts[] = $amount * 12 / TaxReturnLib::getProratedMonths($eFinancialYearRead['startDate'], $eFinancialYearRead['endDate']);
+			$period = $periods[$eFinancialYearRead['id']];
+
+			$amounts[] = $amount * 12 / TaxReturnLib::getProratedMonths($period['startDate'], $period['endDate']);
 
 		}
 
@@ -497,8 +524,11 @@ class ExemptionLib {
 			? array_values(array_filter($exemption['yearsMissing'], fn(int $year) => \financialYear\IncomeLib::acceptYear($year)))
 			: [];
 		$exemption['yearsUnwritable'] = array_values(array_diff($exemption['yearsMissing'], $exemption['yearsWritable']));
+		// Une structure dont la présentation ne s'écrit pas (AMAP, formation) laisse sans geste qui la gère : le renvoi à
+		// une personne qui gère la structure ne vaut que pour qui ne la gère pas
+		$exemption['isStructureManager'] = $eStructure->canManage();
 		$exemption['canWriteStartedAt'] = (
-			$eStructure->canManage() and
+			$exemption['isStructureManager'] and
 			$eStructure->acceptPresentation()
 		);
 		$exemption['eFinancialYear'] = $eFinancialYear;
@@ -507,6 +537,7 @@ class ExemptionLib {
 			$exemption['isLeftToTaxReturn'] and
 			$eFinancialYear->notEmpty() and
 			$eFinancialYear->acceptTaxReturn() and
+			TaxReturnLib::acceptPlan($eStructure, $eFinancialYear) and
 			new Entry(['isDeposited' => DepositLib::getCurrent($eFinancialYear)->notEmpty()])->assertWrite()
 		);
 

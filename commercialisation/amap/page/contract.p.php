@@ -72,7 +72,7 @@ $readProducer = function($data, string $side): void {
 	} else {
 		// `canRead` en plus de l'existence, comme sur la fiche : c'est le droit de l'élément qui borne
 		// un référent aux producteurs qu'il suit.
-		$data->eProducer = \amap\ProducerLib::getByAmapAndId($data->eStructure, GET('producer'))->validate('canRead');
+		$data->eProducer = \amap\ProducerLib::getByAmapAndId($data->eStructure, GET('producer'), archived: TRUE)->validate('canRead');
 	}
 
 	$data->help = \amap\StartLib::hasHelp(($side === \amap\Contract::PRODUCER) ? $data->eProducer['amap'] : $data->eStructure);
@@ -112,6 +112,8 @@ $readContract = fn(string $side, string $tab) => function($data) use ($readProdu
 	// Une place libre peut ne l'être qu'à une date à venir : la fiche la dit avec les places, et
 	// l'onglet Liste d'attente avant de la proposer.
 	$data->eContract['placeFreeFrom'] = \amap\SubscriptionLib::getPlaceFreeFrom($data->eContract);
+
+	$data->eContract['continuationCustomers'] = \amap\ContractLib::countContinuationCustomers($data->eContract);
 
 	// Le geste « Facturer » de l'en-tête propose les périodes qui ont une vente à facturer, et nomme à
 	// part les ventes que les périodes du contrat écartent parce qu'elles portent aussi d'autres lignes.
@@ -155,7 +157,7 @@ $readContract = fn(string $side, string $tab) => function($data) use ($readProdu
 			throw new NotExistsAction('Balance');
 		}
 
-		$data->balance = \amap\BalanceLib::getByContract($data->eContract, $data->eContract->canReadWallets());
+		$data->balance = \amap\BalanceLib::getByContract($data->eContract, $data->eContract->canReadWallets(), $side);
 
 	}
 
@@ -179,7 +181,7 @@ $readContract = fn(string $side, string $tab) => function($data) use ($readProdu
 	}
 
 	if($tab === '') {
-		\amap\SubscriptionDistributionLib::fillSubscriptionsMonth($data->eContract);
+		\amap\SubscriptionDistributionLib::fillSubscriptionsMonth($data->eContract, $side);
 
 		// La roue de chaque rangée pèse l'absence (`Subscription::canAbsent()`), qui lit les jeudis
 		// partagés d'une souscription quand la personne connectée en est l'un des deux adhérents. Les
@@ -189,8 +191,8 @@ $readContract = fn(string $side, string $tab) => function($data) use ($readProdu
 			($eSubscription['customerSecond']->notEmpty() and $eSubscription['customerSecond']->canPublic())
 		), clone: FALSE));
 
-		$data->eContract['cSubscriptionRenewed'] = \amap\SubscriptionLib::getRenewedByContract($data->eContract);
-		$data->eContract['cSubscriptionContinuationAwaited'] = \amap\SubscriptionLib::getContinuationsAwaitedByContract($data->eContract);
+		$data->eContract['cSubscriptionRenewed'] = \amap\SubscriptionLib::getRenewedByContract($data->eContract, $side);
+		$data->eContract['cSubscriptionContinuationAwaited'] = \amap\SubscriptionLib::getContinuationsAwaitedByContract($data->eContract, $side);
 
 		// Un contrat complet ne se relance pas : la signature serait refusée (`contract.signFull`).
 		$data->eContract['renewalFull'] = ($data->eContract['placesLeft'] !== NULL and $data->eContract['placesLeft'] <= 0);
@@ -220,13 +222,11 @@ $readContract = fn(string $side, string $tab) => function($data) use ($readProdu
 		}
 	}
 
-	// L'onglet Distributions lit la saison entière, au calendrier. Les ventes sont celles de la
-	// structure productrice, que le collectif n'ouvre pas : leur état n'est lu que pour le producteur,
-	// comme les dates que le contrat a perdues, que seul le producteur avait notées.
+	// L'onglet Distributions lit la saison entière, au calendrier, avec chez le producteur les dates que
+	// le contrat a perdues, que lui seul avait notées.
 	if($tab === 'distributions') {
 
 		if($side === \amap\Contract::PRODUCER) {
-			\amap\SaleLib::fillSalesStates($data->eProducer, $data->eContract['cDistribution'], $data->eContract);
 			\amap\SubscriptionDistributionLib::fillPeriodWithdrawn($data->eContract);
 		} else {
 			$data->eContract['cDistributionSeason'] = $data->eContract['cDistribution'];
@@ -243,7 +243,16 @@ $readContract = fn(string $side, string $tab) => function($data) use ($readProdu
 	// proposée se date pour celui à qui elle revient, comme sur sa carte (`subscription.p.php`).
 	if($tab === 'attente') {
 
+		// L'e-mail d'une place libre mène ici, et s'ouvre encore une fois le contrat fini.
+		if($data->eContract->hasWaitingList() === FALSE) {
+			throw new RedirectAction(\amap\ContractUi::urlContract($data->eStructure, $data->eContract), httpStatus: 'HTTP/1.1 302 Found');
+		}
+
 		$data->eContract['cContractWaiting'] = \amap\ContractWaitingLib::getActiveByContract($data->eContract);
+
+		if($side === \amap\Contract::PRODUCER) {
+			\amap\SubscriptionLib::nameCustomers($data->eContract['cContractWaiting']->getColumnCollection('customer'), \amap\SubscriptionLib::getNamedByProducer($data->eContract['producer']));
+		}
 
 		foreach($data->eContract['cContractWaiting'] as $eContractWaiting) {
 			$eContractWaiting['placesLeft'] = $data->eContract['placesLeft'];
@@ -256,6 +265,7 @@ $readContract = fn(string $side, string $tab) => function($data) use ($readProdu
 
 	if($tab === 'reglages') {
 		$data->propertiesPayment = \amap\ContractLib::getPropertiesPayment(period: $data->eContract->hasPeriod());
+		$data->eContract['walletLeft'] = $data->eContract->canReadWallets() ? \amap\WalletLib::getLeftByContract($data->eContract) : [];
 		// Le règlement qui ne se propose pas se lit en phrase, comme sur la relecture, et la phrase nomme
 		// ses moyens (`ContractUi::getPaymentLocked()`).
 		if($data->eContract->assertUpdatePayment() === FALSE) {
@@ -343,8 +353,6 @@ $readList = fn(string $side) => function($data) use ($readProducer, $readCreate,
 
 	$cContract = \amap\ContractLib::getByProducer($data->eProducer);
 
-	$data->contracts = $cContract->count();
-
 	// Les dates tenues servent trois fois : un contrat ne s'ouvre que sur elles (décidé le 2026-11-20),
 	// l'écran offre de choisir la période d'un brouillon qui n'en a pas dès qu'il y en a
 	// (`ContractLib::fillAwaited()`), et dit sinon pourquoi elle attend.
@@ -403,6 +411,7 @@ $readTunnel = fn(string $side) => function($data) use ($readProducer, $readCreat
 		if($data->profile === NULL or GET('etape') === 'profil') {
 
 			$data->step = 1;
+			$data->cContractToDuplicate = \amap\ContractLib::getToDuplicate($data->eProducer);
 
 			throw new DynamicAction($data);
 
@@ -594,6 +603,7 @@ new \structure\StructurePage()
 		$data->eContract['cMethodAccepted'] = \amap\ContractLib::getPaymentMethods($data->eContract);
 		$data->eContract['changeRank'] = \amap\SubscriptionRequestLib::getChangeRank($data->eContract, $data->eContract['cDistribution']->count());
 		$data->eContract['conflicts'] = \amap\ContractLib::getConflicts($data->eContract);
+		$data->eContract['continuationCustomers'] = \amap\ContractLib::countContinuationCustomers($data->eContract);
 
 		[, $data->eContract['cCatalogShop']] = \amap\ContractLib::getShopCatalogs($data->eContract, $data->eContract['cContractProduct']);
 
@@ -616,8 +626,8 @@ new \structure\StructurePage()
 	->read('/ferme/{id}/producteurs/{producer}/contrats/{contract@int}/bilan', $readContract(\amap\Contract::AMAP, 'bilan'), validate: ['isAmap', 'canAmapCollective']);
 
 /**
- * La page Contrats du bureau (menu Producteurs) : les contrats de tous les producteurs actifs du
- * collectif, en lecture. Elle se garde par `canManage()` et non par `canAmapCollective()`, qui
+ * La page Contrats du bureau (menu Producteurs) : les contrats de tous les producteurs qui livrent le
+ * collectif, sortis de l'AMAP compris (`ProducerLib::getDeliveringByAmap()`), en lecture. Elle se garde par `canManage()` et non par `canAmapCollective()`, qui
  * laisserait le référent d'un seul producteur lire ceux des autres. La priorité passe le chemin
  * devant `/ferme/{id}/producteurs/{producer}`, qui prendrait « contrats » pour un producteur.
  */
@@ -628,7 +638,7 @@ new \structure\StructurePage()
 		$data->eStructure = $data->e;
 		$data->help = \amap\StartLib::hasHelp($data->eStructure);
 
-		$data->cProducer = \amap\ProducerLib::getByAmap($data->eStructure);
+		$data->cProducer = \amap\ProducerLib::getDeliveringByAmap($data->eStructure);
 
 		$cContract = \amap\ContractLib::getByProducers($data->cProducer);
 
@@ -654,6 +664,8 @@ new \structure\StructurePage()
 		\amap\ContractLib::fillCurrent($cContractShown);
 		\amap\BalanceLib::fillAmountsByContracts($cContractShown);
 		\amap\BalanceLib::fillBalanceByContracts($data->cContractFinished);
+
+		\amap\SubscriptionLib::fillCanceledRunning($data->cContractFinished);
 
 		$data->finishedPlaces = \amap\SubscriptionLib::countPlacesTakenByContracts($data->cContractFinished);
 
@@ -692,6 +704,18 @@ $getUrlByOrigin = function(string $origin, \amap\Contract $eContract, string $su
 	return \amap\ContractUi::urlContract($eStructure, $eContract, success: $success);
 
 };
+
+/**
+ * Le côté d'où part un geste, lu sur l'adresse en panneau comme en page entière, et tenu par le droit : une origine
+ * forgée par qui ne gère pas le bureau rend le côté du producteur, et qui n'agit pas pour la structure du producteur
+ * reste du côté de l'AMAP, même sans origine.
+ */
+$getSideByOrigin = fn(?string $origin, \amap\Contract $eContract): string => (
+	($origin === 'amap' and $eContract['producer']['amap']->canManage()) or
+	$eContract['producer']['producer']->canSelling() === FALSE
+)
+	? \amap\Contract::AMAP
+	: \amap\Contract::PRODUCER;
 
 /**
  * Le produit que le panneau d'ajout présélectionne, passé dans l'adresse. Il se borne à la structure
@@ -841,15 +865,16 @@ new \amap\ContractPage()
 
 	}, validate: ['canPublish', 'acceptPublish'])
 	// L'export suit l'onglet Bilan : rien tant que le contrat n'est pas archivé.
-	->read('exportBalance', function($data) {
+	->read('exportBalance', function($data) use ($getSideByOrigin) {
 
 		if(\amap\BalanceLib::hasByContract($data->e) === FALSE) {
 			throw new NotExistsAction('Balance');
 		}
 
-		$balance = \amap\BalanceLib::getByContract($data->e, $data->e->canReadWallets());
+		$side = $getSideByOrigin(GET('origin'), $data->e);
+		$balance = \amap\BalanceLib::getByContract($data->e, $data->e->canReadWallets(), $side);
 
-		throw new CsvAction(new \amap\CsvUi()->getExportProducerBalance($balance['cSubscription'], $balance['wallets']), 'bilan-contrat-'.$data->e['id'].'.csv');
+		throw new CsvAction(new \amap\CsvUi()->getExportProducerBalance($balance['cSubscription'], $balance['wallets'], $side), 'bilan-contrat-'.$data->e['id'].'.csv');
 
 	}, validate: ['canExportBalance'])
 	// Le panneau pèse l'archivage plutôt que de le confirmer.
@@ -860,7 +885,7 @@ new \amap\ContractPage()
 	//
 	// Il nomme aussi ce qui reste ouvert sur le contrat, sans le bloquer : c'est ce que la clôture de
 	// la saison disait avant d'archiver (chantier sans saison, lot 3).
-	->read('archive', function($data) use ($getUrlByOrigin) {
+	->read('archive', function($data) use ($getUrlByOrigin, $getSideByOrigin) {
 
 		if($data->e['status'] === \amap\Contract::ARCHIVED) {
 			throw new RedirectAction($getUrlByOrigin(GET('origin'), $data->e), httpStatus: 'HTTP/1.1 302 Found');
@@ -868,16 +893,13 @@ new \amap\ContractPage()
 
 		$data->e->validate('acceptArchive');
 
-		$data->open = \amap\BalanceLib::getOpenByContract($data->e);
+		// Le côté choisit le nom des adhérents et le lien des cagnottes, et seul le bureau propose de prévenir le
+		// producteur, avec son bilan, quand le contrat a livré. Le producteur qui archive le sien n'a pas à s'écrire.
+		$data->side = $getSideByOrigin(GET('origin'), $data->e);
+		$data->open = \amap\BalanceLib::getOpenByContract($data->e, $data->side);
 
-		// Le côté d'où part le geste, lu sur l'adresse en panneau comme en page entière, et tenu par le
-		// droit : une origine forgée par qui ne gère pas le bureau rend le panneau du producteur. Le côté
-		// choisit le lien des cagnottes, et seul le bureau propose de prévenir le producteur, avec son
-		// bilan, quand le contrat a livré. Le producteur qui archive le sien n'a pas à s'écrire.
-		$data->side = (GET('origin') === 'amap' and $data->e['producer']['amap']->canManage())
-			? \amap\Contract::AMAP
-			: \amap\Contract::PRODUCER;
-
+		$data->serving = \amap\ProducerLib::isServingContract($data->e);
+		$data->e['waitings'] = \amap\ContractWaitingLib::countActiveByContract($data->e);
 		$data->hasDates = \amap\BalanceLib::hasDates($data->e);
 		$data->notify = ($data->side === \amap\Contract::AMAP and $data->hasDates);
 
@@ -1174,7 +1196,8 @@ new \amap\ContractPage()
 	}, validate: ['canUpdate', 'acceptUpdate'])
 	->write('doUpdateProducts', function($data) {
 
-		\amap\ContractProductLib::synchronize($data->e, $_POST);
+		// La marche ne passe pas sans produit : la dernière refuserait de publier le contrat.
+		\amap\ContractProductLib::synchronize($data->e, $_POST, required: POST('origin') === 'tunnel');
 
 		// La marche porte aussi la description du contrat, que l'onglet Produits ne poste pas : construite
 		// hors de l'origine, elle y serait lue vide et effacée à chaque enregistrement des lignes.
@@ -1196,11 +1219,7 @@ new \amap\ContractPage()
 		}
 
 		// La troisième marche sort par son enregistrement, l'origine étant posée par son formulaire.
-		//
-		// Un contrat sans ligne ne passe pas la marche : `ContractLib::publish()` le refuserait au
-		// bout du tunnel. La lecture est celle de la base et non du POST, `synchronize()` ayant pu
-		// écarter chaque rang posté.
-		if(POST('origin') === 'tunnel' and \amap\ContractProductLib::getByContract($data->e)->notEmpty()) {
+		if(POST('origin') === 'tunnel') {
 			throw new RedirectAction(\amap\ContractUi::urlPayment($data->e['producer']['producer'], $data->e));
 		}
 
@@ -1337,7 +1356,6 @@ new \amap\ContractPage()
 // vivent sous celles du contrat, dont la ligne délègue les portes (`ContractProduct::canWrite()`).
 new \amap\ContractProductPage()
 	->getElement(fn($data) => \amap\ProducerLib::readByElement('amap\\ContractProduct', INPUT('id', '?int')))
-	->applyElement(fn($data, \amap\ContractProduct $e) => \amap\ContractProductLib::fillEngaged($e['contract']))
 	// La roue change les quantités de la ligne, celles de son profil : la quantité d'une formule, les
 	// bornes d'une commande par date.
 	->update(function($data) {

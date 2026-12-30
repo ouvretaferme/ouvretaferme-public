@@ -6,7 +6,8 @@ namespace pass;
  * des livraisons à faire (`selling\Customer::properties()`, étape `category.pass`), ni par « Modifier le client », ni
  * par l'API, ni par une fusion dans une fiche pro (`merge.pass`). Le retour au particulier reste ouvert. Passé pro
  * après un abonnement terminé, il ne le rouvre pas : « Remettre à livrer » est refusé (`Delivery::acceptUndo()`), et le
- * renouvellement (`Pass::acceptRenew()`) comme une souscription neuve (`Pass::customer.private`) le sont aussi.
+ * renouvellement (`Pass::acceptRenew()`) comme une souscription neuve (`Pass::customer.private`) le sont aussi, à lui
+ * comme à un point de vente.
  *
  * L'offre : 30 € pour six livraisons à la demande, faites le jour du geste.
  *
@@ -116,29 +117,30 @@ class CustomerTypeTest extends PassFixtureTest {
 	public function testRenewRefusedWhenPro(): void {
 
 		$eCustomer = $this->createCustomer();
-		$eOffer = $this->createCountOffer();
-		$ePass = $this->subscribe($eOffer, ['startAt' => NULL] + $this->getPaid(\Clock::date()), $eCustomer);
+		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL] + $this->getPaid(\Clock::date()), $eCustomer);
 		$this->doneDeliveries($ePass, 6);
 
 		$response = $this->callApi('PUT', 'customer/{id}', body: $this->getBodyPro(), get: ['id' => $eCustomer['id']]);
 		$this->assertEquals(200, $response['status'], 'témoin : terminé, le client devient pro');
 
-		$ePassFrom = PassLib::getById($ePass['id'], Pass::getSelection());
-		PassLib::fillRenew($ePassFrom);
+		$this->assertRenewRefused($ePass, $eCustomer);
 
-		$this->assertFalse($ePassFrom->acceptRenew(), 'la fiche n\'offre plus « Renouveler »');
+	}
 
-		$ePassNew = new Pass([
-			'structure' => $this->eStructure,
-			'offer' => $eOffer,
-			'from' => $ePassFrom,
-		]);
+	// Un point de vente abonné avant la règle reçoit toutes ses livraisons, et le renouvellement lui est refusé
+	public function testPointOfSaleKeepsItsPass(): void {
 
-		$fw = new \FailWatch();
+		$eCustomer = $this->createCustomer();
+		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL] + $this->getPaid(\Clock::date()), $eCustomer);
 
-		$ePassNew->build(['customer'], ['customer' => $eCustomer['id']], new \PropertyList('create'));
+		// Sans `build()`, qui refuse un point de vente à la souscription et le passage d'une fiche en point de vente
+		// (`category.user`)
+		\selling\Customer::model()->update($eCustomer, ['destination' => \selling\Customer::COLLECTIVE]);
 
-		$this->assertTrue($fw->has('Pass::customer.private'), json_encode($fw->get()));
+		$this->doneDeliveries($ePass, 6);
+
+		$this->assertEquals(Pass::CLOSED, PassLib::getById($ePass['id'])['status'], 'ses six livraisons se font');
+		$this->assertRenewRefused($ePass, $eCustomer);
 
 	}
 
@@ -214,6 +216,37 @@ class CustomerTypeTest extends PassFixtureTest {
 
 		$this->assertTrue($fw->ok(), json_encode($fw->get()));
 		$this->assertTrue(PassLib::getById($ePass['id'])['customer']->is($eCustomerKept), 'l\'abonnement suit la fiche conservée');
+
+	}
+
+	/**
+	 * La fiche de l'abonnement n'offre pas « Renouveler », et la souscription que ce geste emprunte refuse le client. Le même
+	 * abonnement, chez un particulier, l'offre : seul le client le ferme.
+	 */
+	private function assertRenewRefused(Pass $ePass, \selling\Customer $eCustomer): void {
+
+		$this->setContracts();
+
+		$ePassFrom = PassLib::getById($ePass['id'], Pass::getSelection());
+		PassLib::fillRenew($ePassFrom);
+
+		$ePassIndividual = clone $ePassFrom;
+		$ePassIndividual['customer'] = new \selling\Customer(['id' => $eCustomer['id'], 'type' => \selling\Customer::PRIVATE, 'destination' => \selling\Customer::INDIVIDUAL]);
+
+		$this->assertTrue($ePassIndividual->acceptRenew(), 'témoin : un particulier peut renouveler');
+		$this->assertFalse($ePassFrom->acceptRenew(), 'la fiche n\'offre plus « Renouveler »');
+
+		$ePassNew = new Pass([
+			'structure' => $this->eStructure,
+			'offer' => $ePass['offer'],
+			'from' => $ePassFrom,
+		]);
+
+		$fw = new \FailWatch();
+
+		$ePassNew->build(['customer'], ['customer' => $eCustomer['id']], new \PropertyList('create'));
+
+		$this->assertTrue($fw->has('Pass::customer.private'), json_encode($fw->get()));
 
 	}
 

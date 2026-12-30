@@ -18,6 +18,9 @@ namespace toolbox;
  *   recomposer ; un prix et une fréquence recomposent, une seule fois ; une unité changée efface ce
  *   que le panneau laisse vide et garde ce qu'on y retape, dans la nouvelle unité
  *   (`getPropertiesPanel()`) ;
+ * - rouvrir et enregistrer sans rien toucher ne change aucune semaine, dans l'unité de la communauté
+ *   ou dans une autre, que la communauté compte l'espèce ou non : le formulaire se relit dans le HTML
+ *   du panneau et se renvoie tel quel ;
  * - la saison aux poignées (r61), en tête comme à l'ajout : renvoyée telle qu'elle s'est ouverte,
  *   elle ne change ni de semaines ni d'état ; raccourcie, elle passe à `CUSTOM` et refait les
  *   semaines qu'elle quitte ; allongée, elle ne refait rien, comme le geste sur la grille
@@ -211,6 +214,104 @@ class CompositionSpeciesPanelTest extends \dev\TransactionTest {
 
 		$this->assertEquals(['errors' => [], 'changed' => [], 'recomposed' => FALSE], $saved, 'rien de changé');
 		$this->assertEquals($linesBefore, $this->getLines($eCompositionPlan), 'les paniers intacts');
+
+	}
+
+	/**
+	 * Le formulaire renvoyé tel qu'il s'ouvre, l'unité de l'espèce cochée, n'écrit rien. La communauté
+	 * compte l'espèce dans une unité, ou ne la compte pas, et l'espèce porte la sienne : le cas de la
+	 * même unité des deux côtés est celui d'une espèce saisie à la main que la communauté se met à compter.
+	 * Changer la quantité ou l'unité recompose.
+	 */
+	public function testSaveAsOpened(): void {
+
+		[$eCompositionPlan, $speciesId] = $this->createPlan();
+
+		if($eCompositionPlan->empty()) {
+			return;
+		}
+
+		$kgId = $this->getUnitId('kg');
+		$oneId = $this->getUnitId('one');
+
+		$source = CompositionLib::getSource();
+		$plantId = $this->getSpecies($eCompositionPlan, $speciesId)->getPlant()['id'];
+
+		$cases = [
+			// unité de la communauté, unité de l'espèce, unité cochée, un vrai changement. L'ordre compte : un cas part des
+			// paniers que le changement du précédent a recomposés, et le sien doit les laisser différents
+			'au kilo des deux côtés' => ['kg', $kgId, (string)$kgId, ['unit' => (string)$oneId, 'weight' => '0.1']],
+			'au kilo, la communauté à la pièce' => ['one', $kgId, (string)$kgId, ['unit' => '', 'weight' => '0.1']],
+			'à la pièce, la communauté au kilo' => ['kg', $oneId, (string)$oneId, ['unit' => '', 'weight' => '']],
+			'l\'unité de la communauté, sans choix' => ['kg', NULL, '', ['unit' => (string)$oneId, 'weight' => '0.1']],
+			'à la pièce des deux côtés' => ['one', $oneId, (string)$oneId, ['unit' => (string)$kgId, 'weight' => '']],
+			'au kilo, hors communauté' => [NULL, $kgId, (string)$kgId, ['quantityBasket' => '1.5']],
+			'à la pièce, hors communauté' => [NULL, $oneId, (string)$oneId, ['quantityBasket' => '3']],
+		];
+
+		foreach($cases as $label => [$unitFqn, $unitId, $unitChecked, $change]) {
+
+			$sourceCase = $source;
+
+			if($unitFqn === NULL) {
+				unset($sourceCase['units'][$plantId]);
+			} else {
+				$offered = $source['offered'][$this->getUnitId($unitFqn)];
+				$sourceCase['units'][$plantId] = ['unit' => $offered['unit'], 'fqn' => $unitFqn, 'step' => $offered['step']] + $source['units'][$plantId];
+			}
+
+			new \ReflectionProperty(CompositionLib::class, 'source')->setValue(NULL, $sourceCase);
+
+			// Sans `build()` ni `CompositionSpeciesLib::update()` : l'état d'une espèce saisie avant que la
+			// communauté ne la compte, que rien n'écrit plus ensuite
+			CompositionSpecies::model()
+				->whereId($speciesId)
+				->update([
+					'unit' => new \product\Unit($unitId === NULL ? [] : ['id' => $unitId]),
+					'quantityBasket' => ($unitId === NULL) ? NULL : 2.0,
+					'weight' => ($unitId === $oneId) ? 0.1 : NULL,
+					'price' => 6.0,
+				]);
+
+			$read = fn(): string => json_encode(CompositionSpecies::model()->select(CompositionSpecies::getSelection())->whereId($speciesId)->get());
+
+			$written = $read();
+			$linesBefore = $this->getLines($eCompositionPlan);
+
+			$post = $this->getPosted($eCompositionPlan, $speciesId);
+
+			$this->assertEquals($unitChecked, $post['unit'] ?? NULL, $label.', l\'unité de l\'espèce cochée');
+			$this->assertEquals(['errors' => [], 'changed' => [], 'recomposed' => FALSE], $this->save($this->getSpecies($eCompositionPlan, $speciesId), $post), $label.', rien de changé');
+			$this->assertEquals($written, $read(), $label.', l\'espèce intacte');
+			$this->assertEquals($linesBefore, $this->getLines($eCompositionPlan), $label.', les paniers intacts');
+
+			$saved = $this->save($this->getSpecies($eCompositionPlan, $speciesId), $change + $post);
+
+			$this->assertEquals([[], TRUE], [$saved['errors'], $saved['recomposed']], $label.', un vrai changement recompose');
+			$this->assertTrue($linesBefore !== $this->getLines($eCompositionPlan), $label.', les paniers changés');
+
+		}
+
+	}
+
+	/**
+	 * Ce que le navigateur enverrait du panneau tel qu'il s'ouvre : les champs actifs, et des boutons
+	 * radio celui qui est coché.
+	 */
+	private function getPosted(CompositionPlan $eCompositionPlan, int $speciesId): array {
+
+		$eCompositionSpecies = $this->getSpecies($eCompositionPlan, $speciesId);
+		$this->loadPanel($eCompositionSpecies);
+
+		$fields = [];
+
+		foreach(new \DOMXPath($this->getDocument($this->getPanelHtml($eCompositionSpecies)))->query('//input[@name and not(@disabled) and (not(@type="radio" or @type="checkbox") or @checked)]') as $input) {
+			$fields[] = urlencode($input->getAttribute('name')).'='.urlencode($input->getAttribute('value'));
+		}
+
+		parse_str(implode('&', $fields), $post);
+
+		return $post;
 
 	}
 

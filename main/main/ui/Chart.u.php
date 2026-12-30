@@ -137,10 +137,10 @@ class ChartUi {
 
 		if($monthly === $value) {
 			$request = \util\HttpUi::removeArgument($url, 'monthly');
-			return '<a href="'.$request.'" class="btn btn-only-icon btn-xs btn-outline-primary">'.\Asset::icon('arrows-angle-contract').'</a>';
+			return '<a href="'.encode($request).'" class="btn btn-only-icon btn-xs btn-outline-primary">'.\Asset::icon('arrows-angle-contract').'</a>';
 		} else {
 			$request = \util\HttpUi::setArgument($url, 'monthly', $value);
-			return '<a href="'.$request.'" class="btn btn-only-icon btn-xs btn-outline-primary">'.\Asset::icon('arrows-angle-expand').'</a>';
+			return '<a href="'.encode($request).'" class="btn btn-only-icon btn-xs btn-outline-primary">'.\Asset::icon('arrows-angle-expand').'</a>';
 		}
 
 	}

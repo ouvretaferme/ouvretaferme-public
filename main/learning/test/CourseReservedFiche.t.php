@@ -12,7 +12,7 @@ require_once __DIR__.'/LearningDateFixture.t.php';
  *
  * Le réseau du décor tient le rôle du réseau de Ouvretaferme le temps de chaque méthode. Sans le package
  * subscription, comme dans la copie publique du dépôt, aucune formation ne se réserve : chaque cas
- * éprouve ce refus du panneau du prix, et la fiche n'a pas de réservation à dire.
+ * vérifie que « Modifier les paramètres » ignore la réservation, et la fiche n'a pas de réservation à dire.
  *
  * Lancement : dev/test package=learning file=CourseReservedFiche
  */
@@ -38,14 +38,14 @@ class CourseReservedFicheTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Une formation à 30 €, réservée ou non par le panneau du prix, au catalogue public, avec une date
+	 * Une formation à 30 €, réservée ou non par « Modifier les paramètres », au catalogue public, avec une date
 	 * dans dix jours.
 	 */
 	private function seedCourseDated(bool $reserved, bool $first): Course {
 
 		[$eCourse] = $this->seedCourse(quiz: FALSE, first: $first);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'paid' => '1',
 			'priceFunded' => '',
@@ -66,7 +66,7 @@ class CourseReservedFicheTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Sans le package subscription, le panneau du prix refuse la réservation comme hors du réseau.
+	 * Sans le package subscription, « Modifier les paramètres » ignore la réservation comme hors du réseau.
 	 */
 	private function assertSubscriptionPackage(): bool {
 
@@ -76,14 +76,15 @@ class CourseReservedFicheTest extends LearningDateFixtureTest {
 
 		[$eCourse] = $this->seedCourse(quiz: FALSE);
 
-		$this->assertEquals([\FailAction::class, 'Course::reserved.network'], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'paid' => '1',
 			'priceFunded' => '',
 			'price' => '30',
 			'fundingNote' => '',
 			'reserved' => (string)Course::HAS_SUBSCRIPTION,
-		]), 'sans le package subscription, la réservation se refuse');
+		]), 'sans le package subscription, l\'envoi passe');
+		$this->assertFalse($this->getCourse($eCourse['id'])->hasSubscriptionCheck(), 'sans réservation');
 
 		return FALSE;
 

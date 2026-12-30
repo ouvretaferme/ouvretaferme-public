@@ -94,6 +94,13 @@ class PaymentLib extends PaymentCrud {
 
 		Payment::model()->beginTransaction();
 
+			// L'élément se tient dès avant l'insertion, et pas au seul recalcul : `PaymentTransactionLib::replaceCollection()`
+			// lit les règlements une fois qu'il le tient, et celui qui s'écrit au même instant n'y manque pas
+			if($e['source'] !== Payment::WALLET) {
+				$eElement = $e->getElement();
+				$eElement->model()->lockForUpdate($eElement);
+			}
+
 			$e->add([
 				'updatable' => TRUE,
 			]);
@@ -151,6 +158,71 @@ class PaymentLib extends PaymentCrud {
 		$e['accountingIgnoredAt'] = Payment::model()->now();
 
 		Payment::model()->update($e, $e->extracts(['accountingIgnoredAt']));
+
+	}
+
+	/**
+	 * L'état du règlement que `updateForMarketSale()` et `deleteUnderLock()` relisent sous verrou.
+	 */
+	private const LOCKED_PROPERTIES = ['updatable', 'locked', 'closed', 'externalId', 'status', 'onlineCheckoutId', 'onlineRefunded'];
+
+	/**
+	 * Réécrit le montant d'un règlement de caisse depuis l'écran ou l'API, qui ont jugé la vente et le
+	 * règlement à la lecture, avant la transaction : une clôture, un « Vente payée », un import au cahier ou un
+	 * rapprochement validés depuis retirent le droit d'écrire. La vente se verrouille d'abord, dans l'ordre de
+	 * `PaymentMarketLib`, puis le règlement, et les deux se rejugent sur l'état relu. Un refus ferme la transaction par
+	 * `commit()`, rien n'étant écrit : `rollBack()` défairait aussi celle d'un appelant.
+	 *
+	 * Une reprise comptable ou un rapprochement écrivent par `update()` sur une vente close, et c'est leur droit.
+	 */
+	public static function updateForMarketSale(Payment $e, array $properties, string $failLocked = 'updateLocked'): void {
+
+		$e->expects(['sale']);
+
+		Payment::model()->beginTransaction();
+
+			if(
+				\selling\Sale::model()->reloadForUpdate($e['sale'], ['profile', 'closed', 'preparationStatus']) === FALSE or
+				$e['sale']->acceptMarketSaleUpdate() === FALSE or
+				Payment::model()->reloadForUpdate($e, self::LOCKED_PROPERTIES) === FALSE or
+				$e->acceptUpdate() === FALSE
+			) {
+				Payment::model()->commit();
+				Payment::fail($failLocked);
+				return;
+			}
+
+			self::update($e, $properties);
+
+		Payment::model()->commit();
+
+	}
+
+	/**
+	 * Crée le règlement d'un mode que la vente de caisse n'a pas encore, depuis l'API, qui a jugé la vente et lu ses
+	 * règlements avant la transaction : sous le verrou de la vente, la garde se rejuge et le mode se relit, sans quoi
+	 * deux appels simultanés créeraient chacun un règlement du même mode, ou une vente close entre-temps en recevrait
+	 * un. Un refus ferme la transaction par `commit()`, comme `updateForMarketSale()`.
+	 */
+	public static function createForMarketSale(\selling\Sale $eSale, Payment $e, string $failLocked): void {
+
+		$e->expects(['method']);
+
+		Payment::model()->beginTransaction();
+
+			if(
+				\selling\Sale::model()->reloadForUpdate($eSale, ['profile', 'closed', 'preparationStatus']) === FALSE or
+				$eSale->acceptMarketSaleUpdate() === FALSE or
+				PaymentMarketLib::getByMethod(PaymentTransactionLib::getAll($eSale), $e['method'])->notEmpty()
+			) {
+				Payment::model()->commit();
+				Payment::fail($failLocked);
+				return;
+			}
+
+			PaymentTransactionLib::createForTransaction($eSale, $e);
+
+		Payment::model()->commit();
 
 	}
 
@@ -425,6 +497,46 @@ class PaymentLib extends PaymentCrud {
 
 		$ePayment['closed'] = TRUE;
 		$ePayment['closedAt'] = Payment::model()->now();
+
+	}
+
+	/**
+	 * Supprime un règlement depuis l'écran, qui a jugé le règlement, et la vente qu'il règle, à la lecture : un
+	 * scellement par l'appareil, un import au cahier ou un rapprochement validés depuis retirent le droit de supprimer.
+	 * La vente se verrouille d'abord, puis le règlement, comme dans `updateForMarketSale()`, et un refus ferme la
+	 * transaction par `commit()`. Un règlement qui ne règle pas une vente ne relit que sa propre ligne.
+	 */
+	public static function deleteUnderLock(Payment $e): void {
+
+		$e->expects(['source', 'structure']);
+
+		// La base de la structure ne se migre qu'à une connexion hors transaction (data\MigrateLib::live()) : elle se
+		// connecte avant le verrou, quelle que soit la source, faute de quoi ce que la suppression relit et écrit dans
+		// cette base, la facture électronique comme le rapprochement d'un règlement rapproché, le serait sur une base
+		// qui n'a pas reçu les migrations du dernier déploiement. live() lit la version de la base : la structure se
+		// relit entière, l'élément n'étant garanti que de son id
+		\structure\StructureLib::connectDatabase(\structure\StructureLib::getById($e['structure']['id']));
+
+		Payment::model()->beginTransaction();
+
+			if(
+				(
+					$e['source'] === Payment::SALE and (
+						\selling\Sale::model()->reloadForUpdate($e['sale'], ['marketDevice']) === FALSE or
+						$e['sale']->acceptPaymentDelete() === FALSE
+					)
+				) or
+				Payment::model()->reloadForUpdate($e, self::LOCKED_PROPERTIES) === FALSE or
+				$e->acceptDelete() === FALSE
+			) {
+				Payment::model()->commit();
+				Payment::fail('notDeletable');
+				return;
+			}
+
+			self::delete($e);
+
+		Payment::model()->commit();
 
 	}
 

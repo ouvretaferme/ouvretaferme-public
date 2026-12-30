@@ -32,7 +32,7 @@ class AlertUi {
 			'Presence::user.teammate' => s("Cette personne ne fait pas partie de l'équipe"),
 			'Presence::to.consistency' => s("La date de fin ne peut pas être antérieure à la date de début"),
 			'Presence::to.present' => s("L'utilisateur est déjà présent au moins partiellement à la ferme à cette période"),
-			'Presence::deleteHrClosed' => s("Cette période porte un contrat ou des absences, elle ne peut être supprimée qu'avec l'offre Gestion"),
+			'Presence::deleteHrClosed' => s("Cette période a un contrat ou des absences, vous ne pouvez la supprimer qu'avec l'offre Gestion"),
 			'Presence::updateHrClosed' => s("Avancer le jour de départ avant la fin d'une absence demande l'offre Gestion"),
 
 			'Teammate::user.check' => s("Choisissez une personne"),

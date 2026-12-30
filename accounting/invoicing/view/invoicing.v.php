@@ -13,8 +13,10 @@ new AdaptativeView('/@/facturation-electronique/facture/{id}', function($data, S
 
 	}
 
-	$t->title = s("{invoicing} de {structure}", ['invoicing' => \invoicing\InvoicingUi::getName($data->e), 'structure' => $data->eStructure['name']]);
+	$t->title = s("{invoicing} de {structure}", ['invoicing' => \invoicing\InvoicingUi::getText($data->e), 'structure' => $data->eStructure['name']]);
 	$t->canonical = \invoicing\InvoicingUi::url($data->e);
+
+	echo new \invoicing\InvoicingUi()->getSameNumber($data->e, $data->e['cInvoicingSameNumber']);
 
 	if($data->e['invoice']->notEmpty()) {
 
@@ -50,7 +52,13 @@ new AdaptativeView('updateStatus', function($data, PanelTemplate $t) {
 
 new AdaptativeView('changeStatus', function($data, PanelTemplate $t) {
 
-	return new \invoicing\EventUi()->add($data->e, $data->status);
+	return new \invoicing\EventUi()->add($data->e, $data->status, $data->partialApprovalAmounts);
+
+});
+
+new JsonView('computePartialApproval', function($data, AjaxTemplate $t) {
+
+	$t->qs('#invoicing-partial-approval')->outerHtml(new \invoicing\EventUi()->getPartialApproval($data->e, $data->partialApprovalAmounts));
 
 });
 

@@ -7,7 +7,7 @@ Class TranslationUi {
 	public static function getTaxExemptionReason(?string $reasonCode): string {
 
 		return match($reasonCode) {
-			'VATEX-EU-G' => s("Export hors UE"),
+			'VATEX-EU-G' => s("Vente hors UE"),
 			'VATEX-FR-FRANCHISE' => s("Franchise en base de TVA"),
 			'VATEX-EU-IC' => s("Livraison intracommunautaire"),
 			'VATEX-EU-AE' => s("Autoliquidation"),

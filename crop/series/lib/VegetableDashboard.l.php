@@ -74,8 +74,9 @@ class VegetableDashboardLib {
 	/**
 	 * L'atelier dont ce tableau de bord parle.
 	 *
-	 * `Production.fqn` est un texte libre dont `Production::CROP` tient la liste, sans constante :
-	 * le dépôt écrit le littéral, on le nomme ici plutôt que de le semer dans les méthodes.
+	 * `Production.fqn` est un texte dont `reference\Production` tient la liste, sans constante : le dépôt
+	 * écrit le littéral, on le nomme ici plutôt que de le semer dans les méthodes, et `base/structure/test/ProductionFqn.t.php`
+	 * vérifie qu'il existe.
 	 */
 	const WORKSHOP = 'maraichage';
 
@@ -969,10 +970,12 @@ class VegetableDashboardLib {
 					continue;
 				}
 
-				$workshops[$eProduction['fqn']] ??= 0;
-				$workshops[$eProduction['fqn']]++;
+				$fqn = $eProduction->getReference()['fqn'];
 
-				if($eProduction['fqn'] !== self::WORKSHOP) {
+				$workshops[$fqn] ??= 0;
+				$workshops[$fqn]++;
+
+				if($fqn !== self::WORKSHOP) {
 					continue;
 				}
 

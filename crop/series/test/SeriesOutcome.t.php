@@ -134,7 +134,7 @@ class SeriesOutcomeTest extends SeriesFixtureTest {
 		$this->assertTrue(in_array($eTaskTodo['id'], $planned()), 'une série ouverte sort ses interventions à faire');
 
 		// Le filtre porte sur le statut, pas sur le dénouement : une série annulée
-		// en sort comme une série réussie (2026-09-25, sur le signalement de Muïrgen).
+		// en sort comme une série réussie (2026-09-25, sur le signalement d'un utilisateur).
 		$eSeries = $this->getSeries();
 		$eSeries['status'] = Series::CLOSED;
 		$eSeries['outcome'] = Series::CANCELED;
@@ -164,7 +164,7 @@ class SeriesOutcomeTest extends SeriesFixtureTest {
 	/**
 	 * Le plan garde toutes les interventions d'une série clôturée, faites et à faire, quel que soit
 	 * son dénouement : c'est le planning de la semaine qui sort ses interventions à faire
-	 * (`TaskLib::applyOpenSeries()`). Décidé le 2026-09-25 sur le signalement de Muïrgen
+	 * (`TaskLib::applyOpenSeries()`). Décidé le 2026-09-25 sur le signalement d'un utilisateur
 	 * (série de carottes annulée avant le semis, dont le semis avait disparu du plan quand la récolte
 	 * attendue y restait) : soit tout reste, soit tout disparaît, et sur le plan tout reste.
 	 */

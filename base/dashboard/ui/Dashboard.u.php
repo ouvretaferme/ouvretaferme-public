@@ -580,26 +580,12 @@ class DashboardUi {
 		return $this->getPackageUi($name)->getTitle($entry['contribution']);
 	}
 
-	/** Les mêmes raccourcis, en entrées d'un menu déroulant. */
-	public function getShortcutItems(\structure\Structure $eStructure, array $shortcuts): string {
-
-		$h = '';
-
-		foreach($shortcuts as $name => $entry) {
-			$h .= '<a href="'.encode($entry['url']).'" class="dropdown-item">'.\Asset::icon($entry['icon']).' '.$this->getShortcutLabel($eStructure, $name, $entry).'</a>';
-		}
-
-		return $h;
-
-	}
-
-
 	/**
 	 * La bande d'un univers sans la tête de l'accueil, pour le tableau de bord d'une AMAP
 	 * (`DashboardLib::loadSection()`). Le nœud `#dashboard` est gardé : `dashboard.css` borne ses
 	 * sélecteurs par lui, sa feuille s'accumulant en navigation ajax.
 	 *
-	 * `$underHero` dit que la page s'ouvre sur une bande d'accueil et non sur la tête ordinaire : le titre
+	 * `$underHero` dit que la page n'a pas de tête à elle, sous le nom de l'AMAP sur circuitscourts.fr : le titre
 	 * d'un bloc `WIDE` peut alors prendre le rang d'un `h2` sans dépasser le titre de la page (`getCell()`).
 	 */
 	public function getUnivers(\structure\Structure $eStructure, array $blocks, bool $underHero = FALSE): string {
@@ -840,7 +826,7 @@ class DashboardUi {
 	}
 
 	private function getAbsencePieces(array $pieces): string {
-		return implode(' ', array_map(fn(string $piece) => '<span>'.$piece.'</span>', $pieces));
+		return implode(' ', array_map(fn(string $piece) => '<span class="util-unit-breakable">'.$piece.'</span>', $pieces));
 	}
 
 	/**
@@ -1497,8 +1483,8 @@ class DashboardUi {
 	 * Un bloc `WIDE` passe avant la grille et ouvre la bande : il est titré comme une section d'une page du
 	 * produit, un rang au-dessus des titres de colonne qu'il précède ; les autres sont titrés comme une
 	 * colonne. Il ne doit jamais se lire comme le titre de la page : sous la tête ordinaire, celle de
-	 * toutes les pages du produit, c'est un `h3`, le titre de section ordinaire ; sous une bande
-	 * d'accueil, dont le titre domine la page, c'est un `h2` nu.
+	 * toutes les pages du produit, c'est un `h3`, le titre de section ordinaire ; sur une page sans tête
+	 * à elle, il suit directement le `h1` du gabarit, et c'est un `h2` nu.
 	 */
 	private function getCell(\structure\Structure $eStructure, string $block, array $entry, bool $underHero): string {
 

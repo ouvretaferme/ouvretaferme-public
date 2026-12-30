@@ -116,6 +116,22 @@ class Offer_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/**
+	 * Une borne se juge contre sa partenaire (`Offer::properties()`) et la promotion libre contre son libellé, ce que
+	 * seule une liste qui les construit ensemble permet : une borne écrite seule passait sous l'autre.
+	 */
+	public function getStandalonePropertiesUpdate(\ApiData $data): array {
+
+		return [
+			'group' => [
+				['limitMin', 'limitMax'],
+				['limitStartAt', 'limitEndAt'],
+				['promotion', 'promotionCustom'],
+			]
+		] + parent::getStandalonePropertiesUpdate($data);
+
+	}
+
 	public function getNewElement(\ApiData $data): Offer {
 
 		return new Offer([

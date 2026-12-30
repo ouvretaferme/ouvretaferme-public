@@ -20,6 +20,21 @@ class Block extends BlockElement {
 
 	}
 
+	/**
+	 * L'image du bloc se lit par qui lit son objet, et par ce que l'usage ouvre en plus à une clé d'accès
+	 * que l'adresse porte (`access`, `\media\BlockItemUi::$access`).
+	 */
+	public function canReadMedia(?string $access): bool {
+
+		$this->expects(['owner', 'eOwner']);
+
+		return (
+			$this['eOwner']->notEmpty() and
+			BlockSetting::resolve($this['owner'], 'BlockOwnerLib')::canReadMedia($this['eOwner'], $access)
+		);
+
+	}
+
 	public function canWrite(): bool {
 
 		$this->expects(['owner', 'eOwner']);

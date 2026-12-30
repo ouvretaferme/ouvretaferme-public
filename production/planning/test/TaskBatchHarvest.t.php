@@ -313,6 +313,42 @@ class TaskBatchHarvestTest extends HarvestFixtureTest {
 	}
 
 	/**
+	 * Une série trop ancienne pour être récoltée aujourd'hui, cochée avant ou après une série de la saison : le lot se
+	 * refuse avant sa première écriture, et ne laisse aucune transaction ouverte.
+	 */
+	public function testSeasonRefused(): void {
+
+		if($this->requireAction(ACTION_RECOLTE) === FALSE) {
+			return;
+		}
+
+		$ePlant = $this->createPlant();
+		$season = $this->getSeason();
+
+		$tasks = array_map(
+			fn(int $season) => $this->createTaskHarvest($this->createCultivation($this->createSeries('Série de '.$season, $season), $ePlant), \Clock::week(), \Clock::date()),
+			[$season - 3, $season, $season - 3]
+		);
+
+		foreach([
+			'une série ancienne en premier' => [$tasks[0], $tasks[1]],
+			'une série ancienne en dernier' => [$tasks[1], $tasks[2]],
+		] as $case => $selection) {
+
+			[, , $action] = $this->callBatch('doBatchHarvest', new \Collection($selection), $this->getInput('9', ['distribution' => 'fair']));
+
+			$this->assertEquals(['Task::harvestDates.season'], $this->getFails($action), $case);
+			$this->assertFalse(\series\Task::model()->inCallerTransaction(), $case.' laisse une transaction ouverte');
+
+			foreach($selection as $eTask) {
+				$this->assertEquals([], $this->getHarvested($eTask), $case.' a écrit une récolte');
+			}
+
+		}
+
+	}
+
+	/**
 	 * Une semaine à venir n'a aucun jour où récolter : la barre ne propose pas « Récolter », et la route refuse.
 	 */
 	public function testFutureWeek(): void {

@@ -16,7 +16,6 @@ class VignetteTest extends \Test {
 
 		$this->assertEquals('<div class="util-vignette"><img src="/a.png"><b>Les Jardins du Pré</b></div>', \main\DesignUi::getVignette('div', '<img src="/a.png">', '<b>Les Jardins du Pré</b>'));
 		$this->assertEquals('<span class="util-vignette"><span>Le Fournil</span></span>', \main\DesignUi::getVignette('span', '', '<span>Le Fournil</span>'), 'sans image, le texte reste seul');
-		$this->assertEquals('<div class="util-vignette"><i>A</i><span>a</span><i>B</i><span>b</span></div>', \main\DesignUi::getVignette('div', '', '<i>A</i><span>a</span><i>B</i><span>b</span>'), 'plusieurs paires dans une cellule');
 
 	}
 

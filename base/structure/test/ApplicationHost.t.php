@@ -50,7 +50,7 @@ class ApplicationHostTest extends \dev\TransactionTest {
 		$eAccessToken = $this->getApplication($eClient);
 
 		$this->assertEquals(NULL, $eAccessToken['redirectHost']);
-		$this->assertEquals(s("Application enregistrée seule"), ApiKeyUi::getApplicationName($eAccessToken), 'jamais le nom déclaré');
+		$this->assertEquals(s("Application non identifiée"), ApiKeyUi::getApplicationName($eAccessToken), 'jamais le nom déclaré');
 
 	}
 
@@ -79,7 +79,7 @@ class ApplicationHostTest extends \dev\TransactionTest {
 		$this->createAuthCode($eClient, 'http://127.0.0.1:33418/cb', '2026-12-01 10:00:00');
 		$this->createAccessToken($eClient);
 
-		$this->assertEquals(s("Application installée sur cet ordinateur"), ApiKeyUi::getApplicationName($this->getApplication($eClient)));
+		$this->assertEquals(s("Application installée sur un ordinateur"), ApiKeyUi::getApplicationName($this->getApplication($eClient)));
 
 	}
 

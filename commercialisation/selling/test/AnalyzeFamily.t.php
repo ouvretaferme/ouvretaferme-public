@@ -1,6 +1,8 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../main/main/test/PhoneFixture.php';
+
 /**
  * Lot 3 · les statistiques de vente s'agrègent par famille, sur l'axe `Item.productVariantOf`.
  *
@@ -35,6 +37,8 @@ namespace selling;
  * Lancement : dev/test package=selling file=AnalyzeFamily
  */
 class AnalyzeFamilyTest extends \catalog\CatalogFixtureTest {
+
+	use \main\PhoneFixture;
 
 	/**
 	 * L'année des ventes posées par le test : antérieure à l'existence du produit, donc aucune vente
@@ -490,10 +494,7 @@ class AnalyzeFamilyTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals([], $deprecations, 'la table ne lit aucune clé nulle');
 
-		preg_match_all('/<td class="text-(?:end|center) analyze-month-value">(.*?)<\/td>/', $html, $cells);
-
-		$this->assertEquals(12, count($cells[1]), 'une cellule par mois');
-		$this->assertEquals('2', trim($cells[1][5]), 'les deux unités vendues en juin sont dans la cellule de juin');
+		$this->assertSoldInJune($html);
 
 	}
 
@@ -548,10 +549,17 @@ class AnalyzeFamilyTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals([], $deprecations, 'la table ne lit aucune clé nulle');
 
-		preg_match_all('/<td class="text-(?:end|center) analyze-month-value">(.*?)<\/td>/s', $html, $cells);
+		$this->assertSoldInJune($html);
 
-		$this->assertEquals(12, count($cells[1]), 'une cellule par mois');
-		$this->assertEquals('2', trim(strip_tags($cells[1][5])), 'les deux unités vendues en juin sont dans la cellule de juin');
+	}
+
+	/** Les douze mois ne se lisent d'un coup qu'à l'ordinateur. */
+	private function assertSoldInJune(string $html): void {
+
+		$cells = $this->getDesktopDocument($html)->querySelectorAll('td.analyze-month-value');
+
+		$this->assertEquals(12, $cells->length, 'une cellule par mois');
+		$this->assertEquals('2', $this->getPhoneText($cells->item(5)), 'les deux unités vendues en juin sont dans la cellule de juin');
 
 	}
 
@@ -602,6 +610,37 @@ class AnalyzeFamilyTest extends \catalog\CatalogFixtureTest {
 
 		foreach($cItemMonth as $key => $eItem) {
 			$this->assertEquals($eItem['unit']->empty() ? 0 : $eItem['unit']['id'], $key, 'chaque vente se range sous la clé de son unité');
+		}
+
+	}
+
+	/**
+	 * Les onglets d'unité de l'analyse d'un produit rangent ses ventes sans unité sous la clé 0, que la
+	 * page cherche, même quand elles ne font pas le plus gros chiffre.
+	 */
+	public function testProductUnitsFindTheSalesWithoutUnit(): void {
+
+		$eUnitFirst = $this->createUnit('Ai un '.substr(uniqid(), -6));
+		$eUnitNext = $this->createUnit('Ai deux '.substr(uniqid(), -6));
+
+		$eProductFirst = $this->createProductForFamily('Ai famille un '.uniqid(), $eUnitFirst);
+		$eProductNone = $this->createProductForFamily('Ai famille sans unité '.uniqid(), new \product\Unit());
+		$eProductNext = $this->createProductForFamily('Ai famille deux '.uniqid(), $eUnitNext);
+
+		$this->sell([$eProductFirst, $eProductNone, $eProductNext]);
+		$this->sell([$eProductFirst, $eProductNext]);
+
+		$eProductPrincipal = $this->enableVariants($eProductFirst);
+		$this->attachVariant($eProductNone, $eProductPrincipal);
+		$this->attachVariant($eProductNext, $eProductPrincipal);
+
+		$cItemUnit = AnalyzeLib::getProductUnits($eProductPrincipal, self::YEAR, new \Search(), TRUE);
+
+		$this->assertEquals(3, $cItemUnit->count(), 'trois unités vendues, trois onglets');
+		$this->assertTrue($cItemUnit->offsetExists(0), 'les ventes sans unité, en dernier par leur chiffre, sont sous la clé 0');
+
+		foreach($cItemUnit as $key => $eItem) {
+			$this->assertEquals($eItem['unit']->empty() ? 0 : $eItem['unit']['id'], $key, 'chaque unité se range sous sa clé');
 		}
 
 	}

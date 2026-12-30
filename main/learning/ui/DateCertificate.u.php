@@ -88,11 +88,12 @@ class DateCertificateUi {
 
 	/**
 	 * Le PDF déposé, avec son nombre de certificats et le bouton qui le remplace, ou le bouton qui le
-	 * dépose. Le fichier part par `LearningDateCertificate.upload()`, hors du formulaire de l'envoi.
+	 * dépose. Le fichier part par `LearningDateCertificate.upload()`, hors du formulaire de l'envoi, qui
+	 * porte l'heure du dépôt affiché (`uploadedAt`) : l'envoi se refuse quand un autre dépôt l'a changé.
 	 */
 	public function getFile(Date $eDate): string {
 
-		$eDate->expects(['certificateHash', 'certificateName', 'cDateCertificate', 'closingRecap']);
+		$eDate->expects(['certificateHash', 'certificateName', 'certificateUploadedAt', 'cDateCertificate', 'closingRecap']);
 
 		$form = new \util\FormUi();
 
@@ -109,9 +110,11 @@ class DateCertificateUi {
 
 		$h = '<div id="learning-date-closing-file">';
 
+			$h .= $form->hidden('uploadedAt', $eDate['certificateUploadedAt'] ?? '');
+
 			if($eDate['certificateHash'] === NULL) {
 				$h .= $form->fileButton('file', \Asset::icon('paperclip').' '.s("Déposer le PDF reçu de VIVEA"), $attributes);
-				$h .= \util\FormUi::info(s("Un seul PDF, une page par stagiaire, {value} Mo au plus", \media\MediaSetting::MAX_ATTACHMENT_SIZE));
+				$h .= \util\FormUi::info(s("Une page par stagiaire", \media\MediaSetting::MAX_ATTACHMENT_SIZE));
 			} else {
 				$h .= '<div class="util-block util-block-sheet flex-justify-space-between flex-align-center">';
 					$h .= '<div class="flex-buttons">';
@@ -142,9 +145,9 @@ class DateCertificateUi {
 		$sentence = NULL;
 
 		if($recap['recap'] === NULL) {
-			$sentence = s("Ouvretaferme ne trouve pas le récapitulatif de VIVEA en première page, vérifiez le fichier avant d'envoyer.");
+			$sentence = s("Le récapitulatif de VIVEA est introuvable en première page, vérifiez le fichier avant d'envoyer.");
 		} else if($recap['recap'] !== $recap['pages']) {
-			$sentence = s("Le récapitulatif de VIVEA compte {recap}, Ouvretaferme lit {pages} sur les pages qui suivent, vérifiez le fichier avant d'envoyer.", [
+			$sentence = s("Le récapitulatif de VIVEA compte {recap} et les pages qui suivent {pages}, vérifiez le fichier avant d'envoyer.", [
 				'recap' => p("{value} stagiaire", "{value} stagiaires", $recap['recap']),
 				'pages' => p("{value} nom", "{value} noms", $recap['pages']),
 			]);
@@ -162,24 +165,26 @@ class DateCertificateUi {
 
 	/**
 	 * Une ligne par place à servir : ce qui attend l'équipe d'abord (même nom, nom non retrouvé quand une
-	 * page reste libre), puis les places sans certificat, puis les places retrouvées. Les choix sont des
-	 * champs du formulaire de l'envoi (`form`), que le dépôt redessine. Les pages qui ne partent pas
-	 * suivent la liste (`getLeft()`).
+	 * page reste libre), puis les places sans certificat, puis les places retrouvées, et enfin celles que
+	 * le PDF de VIVEA retient. Pas de liste quand il les retient toutes : le pied du panneau le dit. Les
+	 * choix sont des champs du formulaire de l'envoi (`form`), que le dépôt redessine. Les pages qui ne
+	 * partent pas suivent la liste (`getLeft()`).
 	 */
 	public function getPages(Date $eDate): string {
 
-		$eDate->expects(['cDateCertificate', 'cDateEnrollmentClosing', 'closingLeft']);
+		$eDate->expects(['cDateCertificate', 'cDateEnrollmentClosing', 'closingLeft', 'closingPending']);
 
 		$h = '<div id="learning-date-closing-pages">';
 
 			$cDateEnrollment = $eDate['cDateEnrollmentClosing'];
 
-			if($eDate->acceptClosingSend() and $cDateEnrollment->notEmpty()) {
+			if($eDate['closingPending'] < $cDateEnrollment->count()) {
 
 				$groups = [
 					s("À vérifier") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingRequired']),
-					s("Sans certificat") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingRequired'] === FALSE and $e['closingState'] !== 'found'),
-					s("Retrouvés") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingState'] === 'found'),
+					s("Sans certificat") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingRequired'] === FALSE and in_array($e['closingState'], ['found', 'pending'], TRUE) === FALSE),
+					s("Avec certificat") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingState'] === 'found'),
+					s("En attente de VIVEA") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingState'] === 'pending'),
 				];
 
 				$h .= self::getPagesMissing($eDate, $cDateEnrollment);
@@ -236,8 +241,8 @@ class DateCertificateUi {
 		$list = ($names === []) ? $last : s("{list} et {last}", ['list' => implode(', ', $names), 'last' => $last]);
 
 		return '<div class="util-block-warning mt-1">'.p(
-			"Il manque la page de {list} dans le PDF de VIVEA. Redéposez le PDF complet pour lui envoyer son certificat.",
-			"Il manque les pages de {list} dans le PDF de VIVEA. Redéposez le PDF complet pour leur envoyer leur certificat.",
+			"{list} n'a pas de page dans le PDF de VIVEA. Redéposez le PDF complet pour lui envoyer son certificat.",
+			"{list} n'ont pas de page dans le PDF de VIVEA. Redéposez le PDF complet pour leur envoyer leur certificat.",
 			count($names) + 1,
 			['list' => $list]
 		).'</div>';
@@ -304,7 +309,7 @@ class DateCertificateUi {
 				$h .= '<b>'.$eDateEnrollment->getName().'</b>';
 				$h .= '<div class="util-annotation">'.implode(' · ', array_filter([
 					DateEnrollmentUi::getStructure($eDateEnrollment),
-					($eDateEnrollment['vivea'] === NULL) ? '' : DateEnrollmentUi::getViveaWord($eDateEnrollment),
+					($eDateEnrollment['vivea'] === NULL) ? s("Statut VIVEA non renseigné") : DateEnrollmentUi::getViveaWord($eDateEnrollment),
 				], fn(string $value) => $value !== '')).'</div>';
 			$h .= '</td>';
 
@@ -321,12 +326,16 @@ class DateCertificateUi {
 	/**
 	 * La page retrouvée, en lien ; sinon la liste des pages que la place peut recevoir, avec « Replay
 	 * seul » ou « Sans certificat », vide quand l'envoi attend le choix. Un présent sans page qu'aucune
-	 * page libre ne peut servir n'a rien à choisir.
+	 * page libre ne peut servir n'a rien à choisir, ni celui dont le PDF de VIVEA n'est pas venu.
 	 */
 	protected function getChoice(DateEnrollment $eDateEnrollment, bool $replay): string {
 
 		if($eDateEnrollment['closingState'] === 'found') {
 			return '<a href="'.self::url($eDateEnrollment['eDateCertificateFound']).'" data-ajax-download data-waiter>'.\Asset::icon('file-pdf').' '.s("Page {value}", $eDateEnrollment['eDateCertificateFound']['page']).'</a>';
+		}
+
+		if($eDateEnrollment['closingState'] === 'pending') {
+			return '<span class="color-muted">'.s("Pas encore reçu").'</span>';
 		}
 
 		$badge = match($eDateEnrollment['closingState']) {
@@ -353,7 +362,7 @@ class DateCertificateUi {
 		];
 
 		if($eDateEnrollment['closingRequired']) {
-			$attributes['placeholder'] = s("Choisir sa page");
+			$attributes['placeholder'] = s("Choisir une page");
 			$selection = NULL;
 		} else {
 			$attributes['required'] = TRUE;
@@ -394,15 +403,15 @@ class DateCertificateUi {
 	}
 
 	/**
-	 * Le bouton d'envoi, compté en e-mails : grisé tant que le PDF du premier envoi manque
-	 * (`Date::acceptClosingSend()`), qu'un choix reste à faire ou que personne n'a rien à recevoir, et
-	 * l'annotation qui le suit dit alors pourquoi. Sans replay, une place sans page ne compte pas
-	 * (`DateEnrollment::isReplayAwaited()`). `LearningDateCertificate.count()` le recompte à chaque choix et à
-	 * chaque saisie du replay, sur les mêmes règles.
+	 * Le bouton d'envoi, compté en e-mails : grisé tant qu'un choix reste à faire ou que personne n'a rien
+	 * à recevoir, et l'annotation qui le suit dit alors pourquoi (`getNobody()`). Une place que le PDF de
+	 * VIVEA retient ne compte pas, et l'annotation la compte à part ; sans replay, une place sans page ne
+	 * compte pas (`DateEnrollment::isReplayAwaited()`). `LearningDateCertificate.count()` le recompte à
+	 * chaque choix et à chaque saisie du replay, sur les mêmes règles.
 	 */
 	public function getSubmit(Date $eDate): string {
 
-		$eDate->expects(['replayUrl', 'cDateEnrollmentClosing']);
+		$eDate->expects(['replayUrl', 'cDateEnrollmentClosing', 'closingPending']);
 
 		$recipients = 0;
 		$withCertificate = 0;
@@ -421,27 +430,28 @@ class DateCertificateUi {
 
 		}
 
-		$file = $eDate->acceptClosingSend();
+		$labelNobody = s("Envoyer");
+		$nobody = self::getNobody($eDate);
 
-		if($file === FALSE) {
-			$annotation = s("Déposez d'abord le PDF des certificats de VIVEA.");
-		} else if($choices > 0) {
+		$rest = ($eDate['closingPending'] === 0) ? '' : p("{value} attend son certificat VIVEA", "{value} attendent leur certificat VIVEA", $eDate['closingPending']);
+
+		if($choices > 0) {
 			$annotation = p("{value} choix à faire", "{value} choix à faire", $choices);
 		} else if($recipients === 0) {
-			$annotation = s("Aucun stagiaire n'a de document à recevoir.");
+			$annotation = $nobody;
 		} else if($withCertificate > 0) {
 			$annotation = p("dont {value} avec son certificat", "dont {value} avec leur certificat", $withCertificate);
 		} else {
-			$annotation = '';
+			$annotation = $rest;
 		}
 
 		// Les libellés du compte, au singulier et au pluriel, que le script recompte en y posant le nombre.
-		$h = '<div class="flex-buttons" id="learning-date-closing-submit" data-file="'.($file ? '1' : '0').'" data-nobody="'.encode(s("Aucun stagiaire n'a de document à recevoir.")).'" data-label-one="'.encode(s("Envoyer à {value} stagiaire", '{count}')).'" data-label-many="'.encode(s("Envoyer à {value} stagiaires", '{count}')).'" data-certificates-one="'.encode(s("dont {value} avec son certificat", '{count}')).'" data-certificates-many="'.encode(s("dont {value} avec leur certificat", '{count}')).'" data-choices-one="'.encode(s("{value} choix à faire", '{count}')).'" data-choices-many="'.encode(s("{value} choix à faire", '{count}')).'">';
+		$h = '<div class="flex-buttons" id="learning-date-closing-submit" data-nobody="'.encode($nobody).'" data-rest="'.encode($rest).'" data-label-nobody="'.encode($labelNobody).'" data-label-one="'.encode(s("Envoyer à {value} stagiaire", '{count}')).'" data-label-many="'.encode(s("Envoyer à {value} stagiaires", '{count}')).'" data-certificates-one="'.encode(s("dont {value} avec son certificat", '{count}')).'" data-certificates-many="'.encode(s("dont {value} avec leur certificat", '{count}')).'" data-choices-one="'.encode(s("{value} choix à faire", '{count}')).'" data-choices-many="'.encode(s("{value} choix à faire", '{count}')).'">';
 
-			$disabled = ($file === FALSE or $choices > 0 or $recipients === 0);
+			$disabled = ($choices > 0 or $recipients === 0);
 
 			$h .= '<button type="submit" form="learning-date-closing" class="btn btn-primary" data-waiter'.($disabled ? ' disabled' : '').'>';
-				$h .= \Asset::icon('envelope').' <span data-closing="label">'.p("Envoyer à {value} stagiaire", "Envoyer à {value} stagiaires", $recipients).'</span>';
+				$h .= \Asset::icon('envelope').' <span data-closing="label">'.(($recipients === 0) ? $labelNobody : p("Envoyer à {value} stagiaire", "Envoyer à {value} stagiaires", $recipients)).'</span>';
 			$h .= '</button>';
 
 			$h .= '<span class="util-annotation" data-closing="annotation">'.$annotation.'</span>';
@@ -449,6 +459,37 @@ class DateCertificateUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Pourquoi l'envoi ne servirait personne, avec le geste qui le lève quand il y en a un. La phrase ne
+	 * dépend pas du replay saisi : une place qui n'attend que lui rend l'envoi possible dès sa saisie.
+	 */
+	protected static function getNobody(Date $eDate): string {
+
+		$eDate->expects(['cDateEnrollmentClosing', 'closingMailed', 'closingPending', 'closingWithoutEmail']);
+
+		$cDateEnrollment = $eDate['cDateEnrollmentClosing'];
+		$cDateEnrollmentUnmailed = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['closingMailedAt'] === NULL);
+
+		if($eDate['closingPending'] > 0) {
+
+			$pending = p("{value} stagiaire attend son certificat VIVEA.", "{value} stagiaires attendent leur certificat VIVEA.", $eDate['closingPending']);
+
+			return $pending.' '.(($cDateEnrollmentUnmailed->count() > $eDate['closingPending']) ? s("Déposez le PDF reçu de VIVEA ou indiquez le lien du replay.") : s("Déposez le PDF reçu de VIVEA."));
+
+		}
+
+		if($cDateEnrollmentUnmailed->notEmpty()) {
+			return s("Aucun stagiaire n'a de document à recevoir.");
+		}
+
+		if($eDate['closingMailed'] > 0) {
+			return s("Les documents de fin de formation sont déjà envoyés.");
+		}
+
+		return ($eDate['closingWithoutEmail'] > 0) ? s("Aucun stagiaire présent n'a d'adresse e-mail.") : s("Pointez d'abord les présences.");
 
 	}
 

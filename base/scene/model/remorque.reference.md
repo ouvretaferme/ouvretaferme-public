@@ -30,9 +30,18 @@ La remorque agricole à ridelles, dételée dans le décor (lot 47, demandé le 
 | Valeur | Couleur | Ce qu'elle colore |
 |---|---|---|
 | Clair | `#e0b23a` | les jantes |
-| Moyen | `#3f7d4a` | les ridelles et leurs huit montants |
-| Sombre | `#2a2c2e` | les pneus, le châssis, le plancher, le timon, la béquille |
+| Bois | `#c79a62` | le plancher |
+| Moyen | `#3f7d4a` | les ridelles et le timon |
+| Sombre | `#2a2c2e` | les pneus, le châssis, les huit montants des ridelles, la béquille |
 
 ## Modèle
 
-`remorque.js`, 260 triangles, 3 couleurs. Emprise de 5,67 m, 1,72 m de haut. Généré par Blender depuis `remorque.blend` (skill 3d). Rigide, sans ancre, le timon vers +X. Trois pièces : `corps`, et `roueG` et `roueD`, chacune sur son pivot au centre de la roue, en [-0,55, 0,437, ±0,98]. L'origine du module est à 0,585 m en arrière du milieu de l'emprise, timon compris, et le milieu de la caisse à 0,25 m en arrière de l'origine. Les roues et les dessous sont fermés, pour la caméra basse du bourg, à 0,69 m du sol : les flancs intérieurs des deux roues, 16 triangles, trois triangles à l'anneau du timon et un sur le dessus du châssis portent le compte de 224 à 244, au-dessus des 224 de l'ancien module (décidé le 2026-11-13). Les huit montants des ridelles sont coiffés à y 1,72, 16 triangles, qui portent le compte à 260 : ouverts en haut, ils laissaient voir leur intérieur depuis le plan.
+`remorque.js`, 296 triangles, 4 couleurs. Emprise de 5,67 m, 1,72 m de haut. Généré par Blender depuis `remorque.blend` (skill 3d). Rigide, sans ancre, le timon vers +X. Trois pièces : `corps`, et `roueG` et `roueD`, chacune sur son pivot au centre de la roue, en [-0,55, 0,437, ±0,98]. L'origine du module est à 0,585 m en arrière du milieu de l'emprise, timon compris, et le milieu de la caisse à 0,25 m en arrière de l'origine. Les roues et les dessous sont fermés, pour la caméra basse du bourg, à 0,69 m du sol : les flancs intérieurs des deux roues, l'anneau du timon et le dessus du châssis (décidé le 2026-11-13). Les huit montants des ridelles se referment à y 1,72 et la planche basse des ridelles est un volume fermé en biseau : le plan ne peint que la face avant d'un triangle, et l'herbe se voyait au travers.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une benne aux parois pleines, un plancher noir.
+- Trait retenu : deux planches à jour par ridelle devant des montants noirs, un plancher de quatre planches, un timon en V vert, un moyeu aux roues.
+- Triangles 260 avant, 296 après, maximum 390.
+- Couleurs : `#c79a62` en plus, le plancher. Les huit montants passent du vert au noir, le timon du noir au vert.
+- Le dedans mesure toujours `TownVehicles.BED`, au centimètre. Les pièces, les deux pivots, les dessous et les flancs intérieurs fermés sont gardés.
+- Source : cette fiche, aucune photo mesurée.

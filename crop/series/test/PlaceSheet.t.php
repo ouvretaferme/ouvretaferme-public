@@ -158,7 +158,14 @@ class PlaceSheetTest extends \planning\HarvestFixtureTest {
 
 		$bySeries = fn(array $rows, array $columns) => array_values(array_filter($rows, fn(array $row) => $row[array_search('series', $columns)] === $eSeries['id']));
 
-		$this->assertEquals(array_values(array_filter($scene['series'], fn(array $series) => $series['id'] === $eSeries['id'])), $sheet['series'], 'la série de la fiche diffère de celle du plan 3D');
+		$seriesScene = array_values(array_filter($scene['series'], fn(array $series) => $series['id'] === $eSeries['id']));
+
+		// `kind` choisit le modèle que le plan dessine (`SceneLib::getKind()`), et la fiche ne dessine aucune plante : elle ne le porte pas
+		foreach($seriesScene as $position => ['cultivations' => $cultivations]) {
+			$seriesScene[$position]['cultivations'] = array_map(fn(array $cultivation) => array_diff_key($cultivation, ['kind' => NULL]), $cultivations);
+		}
+
+		$this->assertEquals($seriesScene, $sheet['series'], 'la série de la fiche diffère de celle du plan 3D');
 		$this->assertEquals(array_values(array_filter($scene['places'], fn(array $place) => $place['series'] === $eSeries['id'])), $sheet['places'], 'les places de la fiche diffèrent de celles du plan 3D');
 		$this->assertEquals($bySeries($scene['tasks'], $scene['columns']['tasks']), $sheet['tasks'], 'les interventions de la fiche diffèrent de celles du plan 3D');
 		$this->assertEquals($bySeries($scene['harvests'], $scene['columns']['harvests']), $sheet['harvests'], 'les récoltes de la fiche diffèrent de celles du plan 3D');
@@ -172,6 +179,55 @@ class PlaceSheetTest extends \planning\HarvestFixtureTest {
 		foreach($sheet['tasks'] as $task) {
 			$this->assertTrue(in_array($task[array_search('action', $sheet['columns']['tasks'])], $actions, TRUE), 'une intervention de la fiche a une action qu\'elle ne nomme pas');
 		}
+
+	}
+
+	/**
+	 * Les cultures qui commencent la même semaine gardent un seul ordre, le même dans la fiche, le plan 3D et la frise :
+	 * la première donne sa couleur et son espèce à la série. Les espèces sont posées à rebours, parce que l'index
+	 * (série, espèce) rend sinon les lignes par espèce.
+	 */
+	public function testCultivationsOfTheSameWeekKeepTheirOrder(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eSeries = $this->createSeriesBed('Même semaine');
+		$this->createPlace($eSeries, $this->createBed(), 10);
+
+		$plants = [$this->createPlant(), $this->createPlant(), $this->createPlant()];
+
+		foreach(array_reverse($plants) as $ePlant) {
+			$this->createCultivation($eSeries, $ePlant);
+		}
+
+		$this->setBedWeeks($eSeries, 30, 45);
+
+		Cultivation::model()
+			->whereSeries($eSeries)
+			->update(['startWeek' => 30]);
+
+		$cCultivation = Cultivation::model()
+			->select(['id', 'plant'])
+			->whereSeries($eSeries)
+			->getCollection();
+
+		$expected = $cCultivation->getIds();
+		sort($expected);
+
+		$this->assertEquals(3, count($expected), 'les trois cultures du décor sont écrites');
+		$this->assertEquals([$plants[2]['id'], $plants[1]['id'], $plants[0]['id']], array_map(fn(int $id) => $cCultivation->find(fn(Cultivation $eCultivation) => $eCultivation['id'] === $id)->first()['plant']['id'], $expected), 'les espèces sont à rebours des cultures');
+
+		$getIds = fn(array $series) => array_column(array_values(array_filter($series, fn(array $values) => $values['id'] === $eSeries['id']))[0]['cultivations'] ?? [], 'id');
+
+		$this->assertEquals($expected, $getIds(SeriesLib::getSheet($this->eStructure, $eSeries, $this->getSeason())['series']), 'la fiche');
+		$this->assertEquals($expected, $getIds(\map\SceneLib::getByStructure($this->eStructure, $this->getSeason())['series']), 'le plan 3D');
+
+		$eSeriesTimeline = SeriesLib::getById($eSeries);
+		SeriesLib::fillTimeline($eSeriesTimeline);
+
+		$this->assertEquals($expected, array_values($eSeriesTimeline['cCultivation']->getIds()), 'la frise');
 
 	}
 
@@ -518,13 +574,23 @@ class PlaceSheetTest extends \planning\HarvestFixtureTest {
 
 		$this->setRoleOnline($eUserAccountant, $eMember, ['selling' => FALSE, 'productionObserve' => TRUE]);
 
+		// Une page blanche pour les PDF : leur rendu passerait par www.dev, qui ne voit ni la série créée dans la
+		// transaction du test ni le rôle posé dans ce processus
+		\main\PdfLib::setBlank(TRUE);
+
+		try {
+			$actions = $call();
+		} finally {
+			\main\PdfLib::setBlank(FALSE);
+		}
+
 		$this->assertEquals([
 			'cultivation' => \PdfAction::class,
 			'soil' => \PdfAction::class,
 			'close' => \ViewAction::class,
 			'season' => \ViewAction::class,
 			'number' => \ViewAction::class,
-		], $call(), 'l\'observateur de la production n\'obtient pas les PDF de production ou les formulaires de la barre de sélection');
+		], $actions, 'l\'observateur de la production n\'obtient pas les PDF de production ou les formulaires de la barre de sélection');
 
 	}
 

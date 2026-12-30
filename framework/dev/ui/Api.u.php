@@ -25,6 +25,16 @@ class ApiUi {
 	 * Un champ que la ressource lit dans le corps sans en faire une propriété s'y déclare avec
 	 * 'writeOnly' => TRUE : il sort alors dans ses schémas d'écriture, et jamais en lecture.
 	 * 'gestures' => ['create'] ou ['update'] le borne aux corps de ce geste, les deux par défaut.
+	 * Une propriété du Lib qu'aucune lecture ne rend se déclare de même : obligatoire à la création, elle peut alors
+	 * manquer au corps complet d'une modification, qui garde la valeur enregistrée (ModuleApi::getPropertiesUnread()).
+	 * Bornée à un geste, elle ne s'ouvre pas à l'autre.
+	 *
+	 * 'writeDoc' décrit le champ dans les corps d'écriture sans rien changer à ce que l'API accepte : seule la référence
+	 * la lit (ApiDocLib::buildResourceSchemas()). Elle porte 'gestures', les gestes dont le corps publie le champ, vide
+	 * pour le retirer de tous, et ce qui diffère du champ lu, ou un schéma entier dès qu'elle a un 'type'. Elle sert quand
+	 * la liste que le générateur établit n'est pas celle de la route, qui dépend de l'élément ou de la structure. Un champ
+	 * que l'API doit admettre se déclare par 'gestures' ou par 'writeOnly', que le socle lit à chaque écriture
+	 * (Api::getPropertiesPublished()).
 	 */
 	public static function getFields(): array {
 		return array_merge([], ...self::notify('apiFields'));

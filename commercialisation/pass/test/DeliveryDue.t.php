@@ -3,12 +3,13 @@ namespace pass;
 
 /**
  * Une livraison se marque livrée à partir de sa date (lot S2-9u) : les trois routes qui la marquent, `doDone` sur la
- * livraison, `doDoneCollection` sur la date et `doDoneSale` sur sa vente, refusent une date à venir sans rien écrire,
+ * livraison, `doUpdateDeliveredCollection` sur les livraisons cochées de la date et `doDoneSale` sur sa vente, refusent une date à venir sans rien écrire,
  * et acceptent le jour même, une date passée et une livraison d'une offre à la demande, qui n'a pas de date avant le
  * geste. La page de la vente porte la livraison dont son menu d'état lit si la date est venue.
  *
- * Au stand (lot S4-a1), `doDone` et `doDoneCollection` rechargent le calque, pour que la liste de la date reste ouverte,
- * et « Tout marquer livré » demande confirmation.
+ * Au stand (lot S4-a1), `doDone` et `doUpdateDeliveredCollection` relisent la page de la date à sa place.
+ *
+ * Le refus d'une date à venir parmi des dates entières est dans `DeliveryDoneDates`.
  *
  * L'horloge est le dimanche 29 novembre 2026, et l'offre livre chaque jeudi à partir du 3 décembre.
  *
@@ -80,9 +81,9 @@ class DeliveryDueTest extends PassFixtureTest {
 
 		$eDelivery = $this->subscribeFirst();
 
-		$action = $this->runOpen(fn() => $this->runPage('pass/delivery', 'doDoneCollection', 'POST', [
+		$action = $this->runOpen(fn() => $this->runPage('pass/delivery', 'doUpdateDeliveredCollection', 'POST', [
 			'structure' => (string)$this->eStructure['id'],
-			'date' => self::DATE,
+			'deliveries' => [self::DATE => (string)$eDelivery['id']],
 		]));
 
 		$this->assertTrue($action instanceof \FailAction, get_class($action));
@@ -92,28 +93,13 @@ class DeliveryDueTest extends PassFixtureTest {
 		// Témoin : le jour venu, la même route marque la date
 		$this->setClock(self::DATE);
 
-		$action = $this->runOpen(fn() => $this->runPage('pass/delivery', 'doDoneCollection', 'POST', [
+		$action = $this->runOpen(fn() => $this->runPage('pass/delivery', 'doUpdateDeliveredCollection', 'POST', [
 			'structure' => (string)$this->eStructure['id'],
-			'date' => self::DATE,
+			'deliveries' => [self::DATE => (string)$eDelivery['id']],
 		]));
 
-		$this->assertListReloaded($action, 'doDoneCollection');
+		$this->assertListReloaded($action, 'doUpdateDeliveredCollection');
 		$this->assertEquals(Delivery::DONE, DeliveryLib::getById($eDelivery['id'])['status']);
-
-	}
-
-	// « Tout marquer livré » demande confirmation, avec le nombre de paniers encore à livrer et la date
-	public function testDoneCollectionConfirm(): void {
-
-		$eDelivery = $this->subscribeFirst();
-
-		$getActions = fn(\Collection $cDelivery) => new \ReflectionMethod(DeliveryUi::class, 'getActions')->invoke(NULL, $this->eStructure, self::DATE, TRUE, $cDelivery, 0, FALSE, 0);
-
-		$this->assertTrue(str_contains($getActions(new \Collection([$eDelivery])), 'data-confirm="Marquer livrée la livraison du jeudi 3 décembre ?"'), 'une seule livraison');
-
-		$eDeliveryDone = new Delivery(['id' => $eDelivery['id'] + 1, 'status' => Delivery::DONE, 'structure' => $this->eStructure, 'date' => self::DATE]);
-		$eDeliveryPlanned = new Delivery(['id' => $eDelivery['id'] + 2, 'status' => Delivery::PLANNED, 'structure' => $this->eStructure, 'date' => self::DATE]);
-		$this->assertTrue(str_contains($getActions(new \Collection([$eDelivery, $eDeliveryDone, $eDeliveryPlanned])), 'data-confirm="Marquer livrées les 2 livraisons du jeudi 3 décembre ?"'), 'une livraison déjà faite ne compte pas');
 
 	}
 
@@ -182,10 +168,7 @@ class DeliveryDueTest extends PassFixtureTest {
 
 	}
 
-	/**
-	 * La réponse d'un geste « Livré » de la liste d'une date : la liste se relit à sa place, et la console d'en dessous à la
-	 * fermeture de la liste, que `data-close="reload"` demande à `Lime.Panel.internalClose()`.
-	 */
+	// La réponse d'un geste « Livré » de la page d'une date : la page se relit à sa place
 	private function assertListReloaded(\Action $action, string $name): void {
 
 		$this->assertTrue($action instanceof \ViewAction, get_class($action));
@@ -195,7 +178,6 @@ class DeliveryDueTest extends PassFixtureTest {
 		$view = $this->getView('pass/delivery', $name);
 		$output = new \ReflectionMethod(\View::class, 'getOutput')->invoke($view, $data, NULL);
 
-		$this->assertTrue(in_array(['qs', '#panel-pass-date', [['setAttribute', ['data-close', 'reload']]]], $output['__instructions'], TRUE), 'la console se relit à la fermeture de la liste');
 		$this->assertEquals([['ajaxReload', NULL, TRUE, FALSE, '']], $output['__redirect'], 'la liste se relit à sa place');
 
 	}

@@ -11,12 +11,22 @@ namespace learning;
  */
 class QuestionLib extends QuestionCrud {
 
+	use \util\PositionLib;
+
 	public static function getPropertiesCreate(?string $origin = NULL): array {
 		return ['statement', 'image', 'type', 'explanation'];
 	}
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['statement', 'image', 'type', 'explanation'];
+	}
+
+	protected static function getPositionModel(\Element $e): QuestionModel {
+		return Question::model()->whereLesson($e['lesson']);
+	}
+
+	protected static function getPositionLock(\Element $e): Lesson {
+		return $e['lesson'];
 	}
 
 	/**
@@ -181,37 +191,7 @@ class QuestionLib extends QuestionCrud {
 	}
 
 	public static function updatePositions(Lesson $eLesson, array $ids): void {
-
-		$cQuestion = Question::model()
-			->select('id')
-			->whereLesson($eLesson)
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cQuestion->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cQuestion->getIds()) !== []
-		) {
-			Question::fail('positionsIncomplete');
-			return;
-		}
-
-		Question::model()->beginTransaction();
-
-			foreach($cQuestion as $eQuestion) {
-
-				$eQuestion['position'] = $positions[$eQuestion['id']];
-
-				Question::model()
-					->select('position')
-					->update($eQuestion);
-
-			}
-
-		Question::model()->commit();
-
+		self::writePositions(new Question(['lesson' => $eLesson]), $ids);
 	}
 
 	/**

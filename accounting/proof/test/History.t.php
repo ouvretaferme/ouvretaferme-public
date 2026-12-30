@@ -413,15 +413,17 @@ class HistoryTest extends ProofFixtureTest {
 	}
 
 	/**
-	 * Le TTC corrigé par « Corriger » vide le reste à régler : sur une facture, la correction ne journalise pas ce
-	 * vidage, sur un relevé de versements elle journalise le versé, qui seul se corrige à la main.
+	 * Le TTC corrigé par « Corriger » vide le reste à régler d'une facture, sans journaliser ce vidage. Le versé d'un
+	 * relevé de versements reste tant que le TTC neuf le couvre, et se vide en se journalisant quand il passe dessous.
 	 */
 	public function testAmountDueIsLoggedForAPayoutStatementOnly(): void {
 
 		foreach([
-			'une facture' => [Proof::INVOICE, FALSE],
-			'un relevé de versements' => [Proof::PAYOUT_STATEMENT, TRUE],
-		] as $case => [$nature, $logged]) {
+			'une facture' => Proof::INVOICE,
+			'un relevé de versements' => Proof::PAYOUT_STATEMENT,
+		] as $case => $nature) {
+
+			$isPaid = Proof::hasPaidAmountNature($nature);
 
 			$eProof = $this->depositOk();
 
@@ -430,20 +432,28 @@ class HistoryTest extends ProofFixtureTest {
 			$eProof['amountDueForPayment'] = 549.05;
 			ProofLib::update($eProof, ['nature', 'amount', 'amountDueForPayment']);
 
-			$this->runPage('doComplete', 'POST', [
-				'id' => (string)$eProof['id'],
-				'origin' => 'proof',
-				'amount' => '560',
-				'currency' => 'EUR',
-			], 'proof/proof');
+			$this->correctAmount($eProof, '560');
 
-			$this->assertTrue($this->reload($eProof)['amountDueForPayment'] === NULL, $case.' : contrôle du décor, le TTC corrigé vide le reste à régler');
+			$this->assertEquals($isPaid ? 549.05 : NULL, $this->reload($eProof)['amountDueForPayment'], $case.' : '.($isPaid ? 'le versé reste sous le TTC corrigé à 560' : 'le TTC corrigé vide le reste à régler'));
 
 			$cLog = $this->getCorrections($eProof);
 
 			$this->assertEquals(1, $cLog->count(), $case.' : contrôle du décor, la correction se journalise');
 			$this->assertTrue(in_array('amount', array_keys($cLog->first()['data']['properties']), TRUE), $case.' : le montant se journalise');
-			$this->assertEquals($logged, in_array('amountDueForPayment', array_keys($cLog->first()['data']['properties']), TRUE), $case.' : le reste à régler '.($logged ? 'se journalise, en versé' : 'ne se journalise pas'));
+			$this->assertFalse(in_array('amountDueForPayment', array_keys($cLog->first()['data']['properties']), TRUE), $case.' : le reste à régler '.($isPaid ? 'gardé' : 'vidé').' ne se journalise pas');
+
+			if($isPaid === FALSE) {
+				continue;
+			}
+
+			$this->correctAmount($eProof, '540');
+
+			$this->assertTrue($this->reload($eProof)['amountDueForPayment'] === NULL, $case.' : le TTC corrigé à 540, sous le versé, le vide');
+
+			$cLog = $this->getCorrections($eProof);
+
+			$this->assertEquals(2, $cLog->count(), $case.' : contrôle du décor, la seconde correction se journalise');
+			$this->assertTrue(in_array('amountDueForPayment', array_keys($cLog->last()['data']['properties']), TRUE), $case.' : le versé vidé se journalise');
 
 		}
 
@@ -506,6 +516,17 @@ class HistoryTest extends ProofFixtureTest {
 
 	private function quick(Proof $eProof, array $input): void {
 		$this->runPage('/@module/proof/Proof/doQuick', 'POST', ['id' => (string)$eProof['id'], 'origin' => 'proof'] + $input, 'proof/proof');
+	}
+
+	private function correctAmount(Proof $eProof, string $amount): void {
+
+		$this->runPage('doComplete', 'POST', [
+			'id' => (string)$eProof['id'],
+			'origin' => 'proof',
+			'amount' => $amount,
+			'currency' => 'EUR',
+		], 'proof/proof');
+
 	}
 
 	private function getCorrections(Proof $eProof): \Collection {

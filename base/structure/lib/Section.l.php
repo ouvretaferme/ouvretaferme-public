@@ -131,12 +131,30 @@ class SectionLib extends SectionCrud {
 	 * somme de leurs lignes.
 	 */
 	public static function countStructures(Structure $eStructureCommunity, \Collection $cStructure, \Collection $cSection, array $sections, bool $bounded): int {
+		return self::getStructures($eStructureCommunity, $cStructure, $cSection, $sections, $bounded)->count();
+	}
+
+	/**
+	 * Les fermes que ces sous-groupes rassemblent, celles que `countStructures()` compte.
+	 */
+	public static function getStructures(Structure $eStructureCommunity, \Collection $cStructure, \Collection $cSection, array $sections, bool $bounded): \Collection {
 
 		$users = self::getUsers($cSection, $sections);
 
-		return $cStructure
-			->find(fn(Structure $eStructure) => self::keepsStructure($eStructureCommunity, $eStructure, $users, $bounded))
-			->count();
+		return $cStructure->find(fn(Structure $eStructure) => self::keepsStructure($eStructureCommunity, $eStructure, $users, $bounded));
+
+	}
+
+	/**
+	 * Les sous-groupes que la portée du lecteur (`getScope()`) lui laisse choisir, tous s'il n'est pas borné.
+	 */
+	public static function filterByScope(\Collection $cSection, ?array $scope): \Collection {
+
+		if($scope === NULL) {
+			return $cSection;
+		}
+
+		return $cSection->find(fn(Section $eSection) => in_array($eSection['id'], $scope, TRUE));
 
 	}
 
@@ -252,6 +270,60 @@ class SectionLib extends SectionCrud {
 
 	}
 
+	/**
+	 * Une promotion par nom d'une liste, que `createCollection()` écrit ensuite. Un nom écrit deux fois
+	 * n'en fait qu'une, sans tenir compte de la casse : l'unicité de la base ne voit que les promotions
+	 * déjà écrites, pas sa voisine dans la même liste. Chaque refus se range sous la ligne qui le porte.
+	 *
+	 * @param array<int, string> $names Les noms par numéro de ligne du formulaire, lignes vides retirées
+	 */
+	public static function prepareCollection(Structure $eStructure, array $names): \Collection {
+
+		$namesKept = [];
+
+		foreach($names as $index => $name) {
+
+			if(array_key_exists(mb_strtolower($name), $namesKept) === FALSE) {
+				$namesKept[mb_strtolower($name)] = $index;
+			}
+
+		}
+
+		$cSection = new \Collection();
+
+		foreach($namesKept as $index) {
+
+			$eSection = new Section(['structure' => $eStructure]);
+			$eSection->buildIndex(['name'], ['name' => $names], $index);
+
+			$cSection[] = $eSection;
+
+		}
+
+		return $cSection;
+
+	}
+
+	/**
+	 * Tout ou rien : une promotion que `create()` refuse, un nom déjà pris dans le groupe, défait les
+	 * autres, et la liste corrigée se renvoie entière sans buter sur celles qui seraient déjà écrites.
+	 */
+	public static function createCollection(\Collection $cSection): void {
+
+		$fw = new \FailWatch();
+
+		Section::model()->beginTransaction();
+
+			foreach($cSection as $eSection) {
+				self::create($eSection);
+			}
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => Section::model()->rollBack());
+
+		Section::model()->commit();
+
+	}
+
 	public static function create(Section $e): void {
 
 		$e->expects(['structure']);
@@ -262,7 +334,9 @@ class SectionLib extends SectionCrud {
 				parent::create($e);
 			} catch(\DuplicateException) {
 
-				Section::model()->rollBack();
+				// `commit()` et non `rollBack()`, qui remet toute la pile à zéro et emporterait la transaction
+				// d'un appelant qui nous englobe (`createCollection()`) : rien n'est écrit, il n'y a rien à défaire.
+				Section::model()->commit();
 				Section::fail('name.duplicate');
 
 				return;
@@ -291,13 +365,34 @@ class SectionLib extends SectionCrud {
 	/**
 	 * L'invitation en attente perd sa destination et reste valable : elle fait entrer dans le
 	 * groupe, le sous-groupe n'en était que le rangement. Le modèle ne le fera pas à notre place,
-	 * le schéma ne portant aucune clé étrangère réelle.
+	 * le schéma ne portant aucune clé étrangère réelle. Une collecte de prix qui le vise refuse la
+	 * suppression.
 	 */
 	public static function delete(Section $e): void {
 
 		$e->expects(['id', 'structure']);
 
 		Section::model()->beginTransaction();
+
+			// Deux suppressions simultanées du même sous-groupe ne décomptent qu'une fois : la seconde attend la
+			// première, puis ne trouve plus la ligne.
+			if(Section::model()->lockForUpdate($e) === FALSE) {
+				Section::model()->commit();
+				return;
+			}
+
+			// Une collecte de prix vise les fermes de ses sous-groupes : la ligne du sous-groupe retirée, elle
+			// viserait tout le groupe, et laissée, plus personne. Le sous-groupe se clôture à la place.
+			if(
+				StructureSetting::hasCommercialisationApp() and
+				\quotation\CollectSection::model()
+					->whereSection($e)
+					->exists()
+			) {
+				Section::fail('deleteCollect');
+				Section::model()->commit();
+				return;
+			}
 
 			Invite::model()
 				->whereStructure($e['structure'])

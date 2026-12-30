@@ -76,6 +76,7 @@ class SubscriptionModel extends \ModuleModel {
 			'secondPickup' => ['enum', [\amap\Subscription::ALTERNATE, \amap\Subscription::EITHER], 'null' => TRUE, 'cast' => 'enum'],
 			'secondPayment' => ['enum', [\amap\Subscription::HOLDER, \amap\Subscription::HALF], 'null' => TRUE, 'cast' => 'enum'],
 			'secondFrom' => ['date', 'null' => TRUE, 'cast' => 'string'],
+			'secondDistributions' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'secondLeftName' => ['text8', 'null' => TRUE, 'cast' => 'string'],
 			'secondLeftAt' => ['date', 'null' => TRUE, 'cast' => 'string'],
 			'product' => ['element32', 'product\Product', 'null' => TRUE, 'cast' => 'element'],
@@ -96,6 +97,7 @@ class SubscriptionModel extends \ModuleModel {
 			'canceledReason' => ['text16', 'null' => TRUE, 'cast' => 'string'],
 			'canceledBy' => ['enum', [\amap\Subscription::PRODUCER, \amap\Subscription::AMAP], 'null' => TRUE, 'cast' => 'enum'],
 			'acceptConditions' => ['bool', 'cast' => 'bool'],
+			'conditions' => ['editor16', 'min' => 1, 'max' => 2048, 'null' => TRUE, 'cast' => 'string'],
 			'acceptCharter' => ['bool', 'cast' => 'bool'],
 			'remindPayment' => ['bool', 'cast' => 'bool'],
 			'renewedFrom' => ['element32', 'amap\Subscription', 'null' => TRUE, 'cast' => 'element'],
@@ -106,7 +108,7 @@ class SubscriptionModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'contract', 'customer', 'customerProducer', 'customerSecond', 'secondPickup', 'secondPayment', 'secondFrom', 'secondLeftName', 'secondLeftAt', 'product', 'unitPrice', 'number', 'parts', 'shopPoint', 'startAt', 'endAt', 'paymentMode', 'invoicing', 'paymentCount', 'absencesSigned', 'absencesBefore', 'status', 'signedAt', 'canceledAt', 'canceledReason', 'canceledBy', 'acceptConditions', 'acceptCharter', 'remindPayment', 'renewedFrom', 'invitedAt', 'declinedAt', 'checksRemindedAt', 'createdAt'
+			'id', 'contract', 'customer', 'customerProducer', 'customerSecond', 'secondPickup', 'secondPayment', 'secondFrom', 'secondDistributions', 'secondLeftName', 'secondLeftAt', 'product', 'unitPrice', 'number', 'parts', 'shopPoint', 'startAt', 'endAt', 'paymentMode', 'invoicing', 'paymentCount', 'absencesSigned', 'absencesBefore', 'status', 'signedAt', 'canceledAt', 'canceledReason', 'canceledBy', 'acceptConditions', 'conditions', 'acceptCharter', 'remindPayment', 'renewedFrom', 'invitedAt', 'declinedAt', 'checksRemindedAt', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -169,6 +171,9 @@ class SubscriptionModel extends \ModuleModel {
 			case 'secondPayment' :
 				return ($value === NULL) ? NULL : (string)$value;
 
+			case 'secondDistributions' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
 			case 'paymentMode' :
 				return ($value === NULL) ? NULL : (string)$value;
 
@@ -183,6 +188,20 @@ class SubscriptionModel extends \ModuleModel {
 
 			default :
 				return parent::encode($property, $value);
+
+		}
+
+	}
+
+	public function decode(string $property, $value) {
+
+		switch($property) {
+
+			case 'secondDistributions' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			default :
+				return parent::decode($property, $value);
 
 		}
 
@@ -226,6 +245,10 @@ class SubscriptionModel extends \ModuleModel {
 
 	public function whereSecondFrom(...$data): SubscriptionModel {
 		return $this->where('secondFrom', ...$data);
+	}
+
+	public function whereSecondDistributions(...$data): SubscriptionModel {
+		return $this->where('secondDistributions', ...$data);
 	}
 
 	public function whereSecondLeftName(...$data): SubscriptionModel {
@@ -306,6 +329,10 @@ class SubscriptionModel extends \ModuleModel {
 
 	public function whereAcceptConditions(...$data): SubscriptionModel {
 		return $this->where('acceptConditions', ...$data);
+	}
+
+	public function whereConditions(...$data): SubscriptionModel {
+		return $this->where('conditions', ...$data);
 	}
 
 	public function whereAcceptCharter(...$data): SubscriptionModel {

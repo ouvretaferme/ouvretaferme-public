@@ -1,6 +1,8 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * L'adresse de facturation électronique saisie à la création d'une facture rejoint la fiche du client,
  * sauf quand la fiche en porte déjà une : une saisie ponctuelle ne remplace pas l'adresse que
@@ -9,12 +11,46 @@ namespace selling;
  * À partir du 01/09/2027, une facture entre une structure et un client professionnel établis en
  * France ne se crée plus sans ses adresses électroniques.
  *
+ * Le SIRET et le pays demandés avant l'envoi s'enregistrent par leur page
+ * (`selling/customer:doUpdateForElectronicAddress`).
+ *
  * Lancement : dev/test package=selling file=InvoiceCustomerElectronicAddress
  */
 class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
+	use \structure\PageReplayFixture;
+
 	protected function getTransactionModel(): \ModuleModel {
 		return new ItemModel();
+	}
+
+	public function tearDown(): void {
+
+		parent::tearDown();
+
+		// L'adresse posée sur la structure reste dans la mémoire du processus, que la transaction n'annule pas
+		ConfigurationLib::forgetAll();
+
+	}
+
+	private function setElectronicAddress(Customer $eCustomer, ?string $electronicAddress): void {
+
+		$eCustomer['electronicAddress'] = $electronicAddress;
+
+		// Sans build() : il refuserait une adresse à un client sans SIRET, et ces cas partent d'une fiche qui la porte déjà
+		CustomerLib::update($eCustomer, ['electronicAddress']);
+
+	}
+
+	private function setSiret(Customer $eCustomer, ?string $siret): Customer {
+
+		$eCustomer['siret'] = $siret;
+
+		// Sans build() : il viderait le SIRET d'un particulier, alors que des fiches en portent un
+		CustomerLib::update($eCustomer, ['siret']);
+
+		return CustomerLib::getById($eCustomer['id']);
+
 	}
 
 	private function createInvoice(Customer $eCustomer, ?string $customerElectronicAddress, ?string $structureElectronicAddress = NULL): Invoice {
@@ -23,6 +59,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$eInvoice = InvoiceLib::getNew($this->eStructure, Invoice::FINAL);
 
+		// Sans build() : il refuserait l'adresse d'un client sans SIRET, alors que ces cas n'éprouvent que ce que create() en fait
 		$eInvoice->merge([
 			'customer' => $eCustomer,
 			'customerElectronicAddress' => $customerElectronicAddress,
@@ -53,9 +90,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 	public function testTheAddressOfTheCustomerIsKept(): void {
 
 		$eCustomer = CustomerLib::getById($this->getCustomerPro()['id']);
-		$eCustomer['electronicAddress'] = '0225:987654321';
-
-		CustomerLib::update($eCustomer, ['electronicAddress']);
+		$this->setElectronicAddress($eCustomer, '0225:987654321');
 
 		$this->createInvoice($eCustomer, '0225:123456789');
 
@@ -63,7 +98,8 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	private function acceptsEmptyAddress(string $property, Customer $eCustomer = new Customer(), \structure\Structure $eStructure = new \structure\Structure()): bool {
+	/** Les refus que lève cette adresse laissée vide à la création d'une facture. */
+	private function getEmptyAddressErrors(string $property, Customer $eCustomer = new Customer(), \structure\Structure $eStructure = new \structure\Structure()): array {
 
 		if($eStructure->empty()) {
 			$eStructure = $this->eStructure;
@@ -80,7 +116,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$eInvoice->build([$property], [$property => '']);
 
-		return $fw->ok();
+		return array_column($fw->get(), 1);
 
 	}
 
@@ -88,8 +124,8 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$this->setClock('2027-08-31 23:00:00');
 
-		$this->assertTrue($this->acceptsEmptyAddress('customerElectronicAddress'), 'l\'adresse du client est facultative la veille');
-		$this->assertTrue($this->acceptsEmptyAddress('structureElectronicAddress'), 'la vôtre aussi');
+		$this->assertEquals([], $this->getEmptyAddressErrors('customerElectronicAddress'), 'l\'adresse du client est facultative la veille');
+		$this->assertEquals([], $this->getEmptyAddressErrors('structureElectronicAddress'), 'la vôtre aussi');
 
 	}
 
@@ -97,8 +133,25 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$this->setClock('2027-09-01 08:00:00');
 
-		$this->assertFalse($this->acceptsEmptyAddress('customerElectronicAddress'), 'l\'adresse du client est exigée le jour même');
-		$this->assertFalse($this->acceptsEmptyAddress('structureElectronicAddress'), 'la vôtre aussi');
+		$this->assertEquals(['Invoice::customerElectronicAddress.empty'], $this->getEmptyAddressErrors('customerElectronicAddress'), 'l\'adresse du client est exigée le jour même');
+		$this->assertEquals(['Invoice::structureElectronicAddress.empty'], $this->getEmptyAddressErrors('structureElectronicAddress'), 'la vôtre aussi');
+
+		$properties = ['customerElectronicAddress', 'structureElectronicAddress'];
+
+		foreach([Invoice::FINAL, Invoice::DEPOSIT] as $profile) {
+
+			$eInvoice = InvoiceLib::getNew($this->eStructure, $profile);
+			$eInvoice['customer'] = $this->getCustomerProComplete();
+
+			$this->assertEquals($properties, array_values(array_intersect(InvoiceLib::getPropertiesCreate()($eInvoice), $properties)), 'la création contrôle les deux ('.$profile.')');
+
+			$fw = new \FailWatch();
+
+			$eInvoice->build($properties, []);
+
+			$this->assertEquals(['Invoice::customerElectronicAddress.empty', 'Invoice::structureElectronicAddress.empty'], array_column($fw->get(), 1), 'et se refuse sans elles ('.$profile.')');
+
+		}
 
 	}
 
@@ -115,6 +168,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		$eCustomer['invoiceCity'] = 'Clermont-Ferrand';
 		$eCustomer['destination'] = Customer::INDIVIDUAL;
 
+		// Sans build() : il jugerait le SIRET et l'adresse postale que saisit l'utilisateur, que le décor fixe à des valeurs valides
 		CustomerLib::update($eCustomer, ['siret', 'invoiceStreet1', 'invoicePostcode', 'invoiceCity', 'destination']);
 
 		return CustomerLib::getById($eCustomer['id']);
@@ -122,29 +176,32 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * Dit si la facturation mensuelle de ce client lève ce refus.
+	 * Ce que rend la facturation mensuelle d'une vente de ce client : les refus levés, et le client de chaque facture
+	 * préparée.
 	 */
-	private function refusesMonthly(Customer $eCustomer, string $failName, \structure\Structure $eStructure = new \structure\Structure()): bool {
+	private function buildMonthly(Customer $eCustomer, \structure\Structure $eStructure = new \structure\Structure()): array {
 
 		if($eStructure->empty()) {
 			$eStructure = $this->eStructure;
 		}
 
+		// Une vente sans article ne se facture pas
 		$eSale = $this->createSale($eCustomer);
+		$this->createItem($eSale);
 
-		$eInvoice = new Invoice([
-			'structure' => $eStructure,
-			'date' => \Clock::date(),
-		]);
+		// Sans build() : il jugerait la date, l'échéance et les conditions communes aux factures du mois, dont aucun refus d'adresse ne dépend
+		$eInvoice = new Invoice(['structure' => $eStructure]);
 
 		$fw = new \FailWatch();
+		$cInvoice = new \Collection();
 
 		try {
-			InvoiceLib::buildCollectionForInvoice($eStructure, $eInvoice, [(string)$eSale['id']]);
+			$cInvoice = InvoiceLib::buildCollectionForInvoice($eStructure, $eInvoice, [(string)$eSale['id']]);
 		} catch(\FailAction) {
+			// Le refus se lit dans le FailWatch
 		}
 
-		return $fw->has($failName);
+		return [array_column($fw->get(), 1), $cInvoice->makeArray(fn(Invoice $eInvoice) => $eInvoice['customer']['id'])];
 
 	}
 
@@ -155,7 +212,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		$eCustomer = $this->getCustomerProComplete();
 
 		$this->assertEquals([], $eCustomer->getElectronicInvoiceErrors($this->eStructure), 'la veille, rien n\'est exigé');
-		$this->assertFalse($this->refusesMonthly($eCustomer, 'Customer::electronicAddress.invoice'), 'la facturation mensuelle passe');
+		$this->assertEquals([[], [$eCustomer['id']]], $this->buildMonthly($eCustomer), 'la facturation mensuelle prépare sa facture');
 
 	}
 
@@ -166,11 +223,22 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		$eCustomer = $this->getCustomerProComplete();
 
 		$this->assertEquals(['selling\Customer::electronicAddress.invoice'], $eCustomer->getElectronicInvoiceErrors($this->eStructure), 'le jour même, l\'adresse du client est exigée');
-		$this->assertTrue($this->refusesMonthly($eCustomer, 'Customer::electronicAddress.invoice'), 'et le serveur refuse la facturation mensuelle');
 
-		$eCustomer['electronicAddress'] = '0225:000000059';
+		// La structure du décor n'a pas d'adresse non plus : la facturation mensuelle demande les deux, puis celle qui manque
+		$this->assertEquals([['Customer::electronicAddress.invoice', 'Invoice::structureElectronicAddress.empty'], []], $this->buildMonthly($eCustomer), 'la facturation mensuelle se refuse sans les deux adresses');
+
+		$this->setElectronicAddress($eCustomer, '0225:000000059');
 
 		$this->assertEquals([], $eCustomer->getElectronicInvoiceErrors($this->eStructure), 'avec une adresse sur la fiche, le client passe');
+		$this->assertEquals([['Invoice::structureElectronicAddress.empty'], []], $this->buildMonthly($eCustomer), 'la vôtre reste demandée');
+
+		ConfigurationLib::updateProperty($this->eStructure, 'defaultElectronicAddress', '0225:000000067');
+
+		$this->assertEquals([[], [$eCustomer['id']]], $this->buildMonthly($eCustomer), 'avec les deux, la facturation mensuelle prépare sa facture');
+
+		$this->setElectronicAddress($eCustomer, NULL);
+
+		$this->assertEquals([['Customer::electronicAddress.invoice'], []], $this->buildMonthly($eCustomer), 'sans celle du client seule, elle se refuse encore');
 
 	}
 
@@ -178,7 +246,17 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$this->setClock('2027-09-01 08:00:00');
 
-		$this->assertEquals([], CustomerLib::getById($this->getCustomer()['id'])->getElectronicInvoiceErrors($this->eStructure), 'un particulier n\'a pas d\'adresse électronique');
+		// Avec un SIRET : sans lui, c'est son absence qui écarterait l'adresse, et non le type du client
+		$eCustomer = $this->setSiret(CustomerLib::getById($this->getCustomer()['id']), '00000005900014');
+
+		$this->assertEquals([], $eCustomer->getElectronicInvoiceErrors($this->eStructure), 'l\'adresse d\'un particulier n\'est pas exigée');
+		$this->assertEquals([], $this->getEmptyAddressErrors('structureElectronicAddress', $eCustomer), 'la vôtre non plus');
+		$this->assertEquals([[], [$eCustomer['id']]], $this->buildMonthly($eCustomer), 'et la facturation mensuelle prépare sa facture');
+
+		$eInvoice = InvoiceLib::getNew($this->eStructure, Invoice::FINAL);
+		$eInvoice['customer'] = $eCustomer;
+
+		$this->assertEquals([], $eInvoice->getElectronicAddressProperties(), 'le formulaire ne demande aucune adresse');
 
 	}
 
@@ -207,9 +285,9 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertFalse($eCustomer->isElectronicInvoicing($this->eStructure), 'un client établi en Irlande ne reçoit pas ses factures par une plateforme agréée');
 		$this->assertEquals([], $eCustomer->getElectronicInvoiceErrors($this->eStructure), 'son adresse n\'est pas exigée');
-		$this->assertTrue($this->acceptsEmptyAddress('structureElectronicAddress', $eCustomer), 'la vôtre non plus');
-		$this->assertTrue($this->acceptsEmptyAddress('customerElectronicAddress', $eCustomer), 'ni la sienne à la création');
-		$this->assertFalse($this->refusesMonthly($eCustomer, 'Invoice::structureElectronicAddress.empty'), 'et la facturation mensuelle passe');
+		$this->assertEquals([], $this->getEmptyAddressErrors('structureElectronicAddress', $eCustomer), 'la vôtre non plus');
+		$this->assertEquals([], $this->getEmptyAddressErrors('customerElectronicAddress', $eCustomer), 'ni la sienne à la création');
+		$this->assertEquals([[], [$eCustomer['id']]], $this->buildMonthly($eCustomer), 'et la facturation mensuelle prépare sa facture');
 
 		$eInvoice = InvoiceLib::getNew($this->eStructure, Invoice::FINAL);
 		$eInvoice['customer'] = $eCustomer;
@@ -242,9 +320,8 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		$this->assertTrue($eCustomer->isElectronicInvoicing($this->eStructure), 'le client du décor est soumis à une structure française');
 		$this->assertFalse($eCustomer->isElectronicInvoicing($eStructure), 'mais pas à une structure belge');
 		$this->assertEquals([], $eCustomer->getElectronicInvoiceErrors($eStructure), 'la structure belge n\'a pas à demander son adresse');
-		$this->assertTrue($this->acceptsEmptyAddress('structureElectronicAddress', $eCustomer, $eStructure), 'ni à porter la sienne');
-		$this->assertFalse($this->refusesMonthly($eCustomer, 'Invoice::structureElectronicAddress.empty', $eStructure), 'et sa facturation mensuelle passe');
-		$this->assertFalse($this->refusesMonthly($eCustomer, 'Customer::electronicAddress.invoice', $eStructure), 'sans adresse du client');
+		$this->assertEquals([], $this->getEmptyAddressErrors('structureElectronicAddress', $eCustomer, $eStructure), 'ni à porter la sienne');
+		$this->assertEquals([[], [$eCustomer['id']]], $this->buildMonthly($eCustomer, $eStructure), 'et sa facturation mensuelle prépare la facture, sans l\'une ni l\'autre adresse');
 
 	}
 
@@ -273,7 +350,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		}
 
 		$this->assertTrue($this->acceptsInvoicing($this->getCustomerProComplete()), 'la facture d\'un pro français avec SIRET part par la plateforme');
-		$this->assertFalse($this->acceptsInvoicing($this->getCustomerProAbroad()), 'celle d\'un pro établi en Irlande non, et l\'écran ne propose pas de la configurer');
+		$this->assertFalse($this->acceptsInvoicing($this->getCustomerProAbroad()), 'celle d\'un pro établi en Irlande non');
 
 	}
 
@@ -285,19 +362,19 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$this->setClock('2027-09-01 08:00:00');
 
-		// Le SIRET retiré en mémoire seulement : c'est la donnée qui manque, pas une fiche à écrire.
-		$eCustomer = $this->getCustomerProComplete();
-		$eCustomer['siret'] = NULL;
+		$eCustomer = $this->setSiret($this->getCustomerProComplete(), NULL);
 
 		$this->assertTrue($eCustomer->isElectronicInvoicing($this->eStructure), 'un pro français sans SIRET reste dans le champ');
-		$this->assertTrue($this->acceptsInvoicing($eCustomer), 'sa facture garde le chemin qui lui fait saisir son SIRET');
-		$this->assertEquals(['selling\Customer::siret.invoice'], $eCustomer->getInvoiceErrors(), 'à la création, c\'est le SIRET qui est réclamé');
+		$this->assertTrue($this->acceptsInvoicing($eCustomer), 'sa facture reste ouverte à l\'envoi par la plateforme');
+		$this->assertEquals(['selling\Customer::siret.invoice'], $eCustomer->getInvoiceErrors(), 'c\'est le SIRET qui est réclamé');
 		$this->assertEquals([], $eCustomer->getElectronicInvoiceErrors($this->eStructure), 'et pas encore son adresse électronique');
 
 		$eInvoice = InvoiceLib::getNew($this->eStructure, Invoice::FINAL);
 		$eInvoice['customer'] = $eCustomer;
 
 		$this->assertEquals(['structureElectronicAddress'], $eInvoice->getElectronicAddressProperties(), 'le formulaire demande la vôtre seulement');
+
+		$this->assertEquals([['Customer::siret.invoice'], []], $this->buildMonthly($eCustomer), 'la facturation mensuelle réclame le SIRET, et aucune adresse');
 
 	}
 
@@ -308,9 +385,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 	private function createInvoiceToConfigure(): Invoice {
 
 		$eCustomer = $this->getCustomerProComplete();
-		$eCustomer['electronicAddress'] = '0225:000000059';
-
-		CustomerLib::update($eCustomer, ['electronicAddress']);
+		$this->setElectronicAddress($eCustomer, '0225:000000059');
 
 		$eInvoice = $this->createInvoice($eCustomer, '0225:000000059', $this->getStructureElectronicAddress());
 
@@ -344,9 +419,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		// La fiche change en base derrière l'élément chargé : si la saisie, égale à l'adresse chargée,
 		// écrivait sur la fiche, elle remplacerait cette valeur.
 		$eCustomer = CustomerLib::getById($eInvoice['customer']['id']);
-		$eCustomer['electronicAddress'] = '0225:000000059_TEMOIN';
-
-		CustomerLib::update($eCustomer, ['electronicAddress']);
+		$this->setElectronicAddress($eCustomer, '0225:000000059_TEMOIN');
 
 		InvoicingLib::prepareElectronicAddresses($eInvoice, [
 			'customerElectronicAddress' => '0225:000000059',
@@ -364,9 +437,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		// La fiche a été corrigée après la facture : le panneau préremplit l'adresse de la facture,
 		// et l'utilisateur la valide sans y toucher.
 		$eCustomer = CustomerLib::getById($eInvoice['customer']['id']);
-		$eCustomer['electronicAddress'] = '0225:000000059_NEUVE';
-
-		CustomerLib::update($eCustomer, ['electronicAddress']);
+		$this->setElectronicAddress($eCustomer, '0225:000000059_NEUVE');
 
 		$eInvoice = InvoiceLib::getById($eInvoice['id']);
 
@@ -384,9 +455,7 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 		$eInvoice = $this->createInvoiceToConfigure();
 
 		$eCustomer = CustomerLib::getById($eInvoice['customer']['id']);
-		$eCustomer['electronicAddress'] = '0225:000000059_NEUVE';
-
-		CustomerLib::update($eCustomer, ['electronicAddress']);
+		$this->setElectronicAddress($eCustomer, '0225:000000059_NEUVE');
 
 		$eInvoice = InvoiceLib::getById($eInvoice['id']);
 
@@ -406,7 +475,69 @@ class InvoiceCustomerElectronicAddressTest extends \catalog\CatalogFixtureTest {
 
 		$this->createInvoice($eCustomer, NULL);
 
-		$this->assertEquals(NULL, CustomerLib::getById($eCustomer['id'])['electronicAddress'], 'sans saisie, rien n\'est écrit');
+		$this->assertEquals(NULL, CustomerLib::getById($eCustomer['id'])['electronicAddress'], 'un client sans adresse n\'en reçoit aucune');
+
+		$this->setElectronicAddress($eCustomer, '0225:987654321');
+
+		$this->createInvoice($eCustomer, NULL);
+
+		$this->assertEquals('0225:987654321', CustomerLib::getById($eCustomer['id'])['electronicAddress'], 'un client qui en a une la garde');
+
+	}
+
+	/**
+	 * Le client change d'établissement : de La Réunion, un pays distinct qui compte comme la France pour le SIRET
+	 * (`UserSetting::COUNTRY_FRANCE`), vers la métropole. Son adresse électronique porte son SIREN, qui ne change pas.
+	 */
+	public function testPageSavesTheSiretAndTheCountry(): void {
+
+		$eCustomer = $this->createCustomerReunion('Restaurant du port');
+		$eCustomerOther = $this->createCustomerReunion('Restaurant du volcan');
+
+		$eCountryFrance = \user\CountryLib::getByCode('FR');
+
+		$thrown = $this->replayPage('selling/customer', 'doUpdateForElectronicAddress', 'POST', $this->getAdmin(), [
+			'id' => (string)$eCustomer['id'],
+			'siret' => '000 000 059 00022',
+			'invoiceCountry' => (string)$eCountryFrance['id'],
+		]);
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'l\'enregistrement passe ('.$this->describeThrown($thrown).')');
+
+		$eCustomerRead = CustomerLib::getById($eCustomer['id']);
+
+		$this->assertEquals('00000005900022', $eCustomerRead['siret'], 'le SIRET posté est en base, sans ses espaces');
+		$this->assertTrue($eCustomerRead['invoiceCountry']->is($eCountryFrance), 'avec le pays posté');
+		$this->assertEquals('0225:000000059', $eCustomerRead['electronicAddress'], 'l\'adresse électronique n\'a pas bougé');
+
+		$eCustomerOtherRead = CustomerLib::getById($eCustomerOther['id']);
+
+		$this->assertEquals('00000005900014', $eCustomerOtherRead['siret'], 'l\'autre client garde son SIRET');
+		$this->assertTrue($eCustomerOtherRead['invoiceCountry']->is(\user\CountryLib::getByCode('RE')), 'et son pays');
+
+	}
+
+	private function createCustomerReunion(string $name): Customer {
+
+		$eCountry = \user\CountryLib::getByCode('RE');
+
+		// Sans build() : il vérifierait les formats du SIRET, de l'adresse et de l'e-mail, écrits ici dans leur forme
+		// enregistrée.
+		$eCustomer = new Customer([
+			'structure' => $this->eStructure,
+			'type' => Customer::PRO,
+			'destination' => NULL,
+			'commercialName' => $name,
+			'email' => 'catalog-fixture-ai-reunion-'.uniqid().'@example.org',
+			'siret' => '00000005900014',
+			'electronicAddress' => '0225:000000059',
+			'invoiceCountry' => $eCountry,
+			'deliveryCountry' => $eCountry,
+		]);
+
+		CustomerLib::create($eCustomer);
+
+		return $eCustomer;
 
 	}
 

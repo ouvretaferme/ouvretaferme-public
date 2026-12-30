@@ -39,7 +39,18 @@ class Asset_0_1betaApi extends \ModuleApi {
 
 			$l = new \PropertyList('update', 'api');
 
-			$data->e->build($properties, $this->convertProperties($data, $properties, $l), $l);
+			$body = $this->convertProperties($data, $properties, $l);
+
+			// Le cumul enregistré est jugé avec ce qui peut rendre le 145 possible (étape `excess`), sans être écrit
+			if(
+				in_array('economicAmortization', $properties) === FALSE and
+				array_intersect(Asset::EXCESS_PROPERTIES, $properties) !== []
+			) {
+				$properties[] = 'economicAmortization';
+				$body['economicAmortization'] = $data->e['economicAmortization'];
+			}
+
+			$data->e->build($properties, $body, $l);
 
 		});
 
@@ -72,6 +83,19 @@ class Asset_0_1betaApi extends \ModuleApi {
 				'grants' => fn(\ApiData $data, Asset $e) => $data->exportCollection($e['cAllocationFunding']),
 			]
 		);
+
+	}
+
+	/**
+	 * Une clôture tient son exercice avant d'enregistrer les dotations (`ClosingLib::closeFinancialYear()`) : la route
+	 * l'attend, comme `AssetLib::updateAll()`, puis juge `acceptUpdateAll()` sur ce que la clôture a enregistré. Les deux
+	 * prennent les exercices par identifiant croissant : dans deux ordres, elles pourraient s'attendre l'une l'autre.
+	 */
+	protected function getLockBefore(\Element $e): array {
+
+		return (clone \financialYear\FinancialYearLib::getAll())
+			->sort(['id' => SORT_ASC])
+			->makeArray(fn(\financialYear\FinancialYear $e) => $e);
 
 	}
 

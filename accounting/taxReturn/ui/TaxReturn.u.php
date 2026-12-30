@@ -132,7 +132,7 @@ class TaxReturnUi {
 	 */
 	public static function getManualEntry(array $entry): string {
 
-		return '<div class="util-annotation tax-return-manual-entry">'.s("À la main le {date} par {user}", [
+		return '<div class="util-annotation tax-return-manual-entry">'.s("Saisie manuellement le {date} par {user}", [
 			'date' => \util\DateUi::numeric($entry['updatedAt'], \util\DateUi::DATE),
 			'user' => \user\UserUi::name($entry['updatedBy']),
 		]).'</div>';
@@ -204,7 +204,7 @@ class TaxReturnUi {
 		}
 
 		if($isIncomeTaxMissing and $isHasVatMissing) {
-			$reasons[] = s("Les immobilisations de la liasse se déclarent hors TVA ou TVA comprise.");
+			$reasons[] = s("Selon que la structure était redevable de la TVA ou non, vous déclarez les immobilisations de la liasse hors TVA ou TVA comprise.");
 			$asks[] = $isAccessUnknown ?
 				s("Indiquez l'impôt sur les bénéfices, et si la structure était redevable de la TVA au début de l'exercice.") :
 				s("Indiquez l'impôt sur les bénéfices, et si la structure était redevable de la TVA au début de l'exercice, pour accéder à votre liasse.");
@@ -213,15 +213,15 @@ class TaxReturnUi {
 				s("Indiquez l'impôt sur les bénéfices de l'exercice.") :
 				s("Indiquez l'impôt sur les bénéfices de l'exercice pour accéder à votre liasse.");
 		} else if($isHasVatMissing) {
-			$reasons[] = s("Les immobilisations de la liasse se déclarent hors TVA ou TVA comprise.");
+			$reasons[] = s("Selon que la structure était redevable de la TVA ou non, vous déclarez les immobilisations de la liasse hors TVA ou TVA comprise.");
 			$asks[] = s("Indiquez si la structure était redevable de la TVA au début de l'exercice pour accéder à votre liasse.");
 		}
 
 		if($isAncillaryMissing) {
-			$reasons[] = s("Le compte de résultat de la liasse ne compte votre activité annexe que si vous la rattachez au bénéfice agricole.");
+			$reasons[] = s("Votre activité annexe n'entre dans le compte de résultat de la liasse que si vous la rattachez au bénéfice agricole.");
 			$asks[] = ($isIncomeTaxMissing or $isHasVatMissing) ?
-				s("Dites aussi ce que vous en faites sur cet exercice.") :
-				s("Dites ce que vous en faites sur cet exercice pour accéder à votre liasse.");
+				s("Indiquez aussi si vous la rattachez sur cet exercice.") :
+				s("Indiquez si vous la rattachez sur cet exercice pour accéder à votre liasse.");
 		}
 
 		$reason = implode(' ', $reasons);
@@ -232,7 +232,7 @@ class TaxReturnUi {
 		if($isGateWritable === FALSE) {
 
 				$h .= '<p>'.$reason.'</p>';
-				$h .= '<p>'.s("Vous n'avez pas les droits pour compléter ces informations, demandez à une personne qui gère la structure de le faire.").'</p>';
+				$h .= '<p>'.s("Seule une personne qui gère la comptabilité et la structure peut compléter ces informations.").'</p>';
 
 			$h .= '</div>';
 
@@ -281,6 +281,14 @@ class TaxReturnUi {
 	}
 
 	/**
+	 * La phrase d'un geste qui suit l'état dans une alerte, un contrôle ou un détail (décidé le 2026-12-19) : seul qui
+	 * modifie la liasse la lit, l'observateur de la comptabilité lit l'état seul.
+	 */
+	public static function getGesture(string $text, bool $isWritable): string {
+		return $isWritable ? ' '.$text : '';
+	}
+
+	/**
 	 * Le nom d'un formulaire de la liasse, tel qu'il suit « une » ou « la liasse » dans une phrase.
 	 */
 	public static function getFormLabel(string $form): string {
@@ -323,7 +331,7 @@ class TaxReturnUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Pas de liasse pour ce régime"),
-			s("L'exercice {year} est au {taxSystem} à l'impôt sur le revenu. Sa déclaration de résultat n'est ni une 2139 ni une 2143, et {siteName} ne la produit pas.", [
+			s("L'exercice {year} est au {taxSystem} à l'impôt sur le revenu. Sa déclaration de résultat n'est ni une 2139 ni une 2143, et elle n'est pas disponible sur {siteName}.", [
 				'year' => $eFinancialYear->getLabel(),
 				'taxSystem' => lcfirst(\financialYear\FinancialYearUi::p('taxSystem')->values[$eFinancialYear['taxSystem']]),
 			]),
@@ -346,9 +354,31 @@ class TaxReturnUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Pas de micro à l'impôt sur les sociétés"),
-			s("L'exercice {year} est en {taxSystem}, alors que la structure est à l'impôt sur les sociétés. Une société à l'impôt sur les sociétés est au réel simplifié ou au réel normal, et c'est le régime de l'exercice qui choisit sa liasse.", [
+			s("L'exercice {year} est en {taxSystem}, alors que la structure est à l'impôt sur les sociétés. Une société à l'impôt sur les sociétés est au réel simplifié ou au réel normal, et sa liasse dépend du régime de l'exercice.", [
 				'year' => $eFinancialYear->getLabel(),
 				'taxSystem' => lcfirst(\financialYear\FinancialYearUi::p('taxSystem')->values[$eFinancialYear['taxSystem']]),
+			]),
+			$buttons
+		);
+
+	}
+
+	/**
+	 * Une forme que rien ne classe (`\financialYear\FinancialYear::isLegalFormKnown()`) : la liasse ne sait pas s'il y a
+	 * des associés et un capital, et ne calcule rien. La forme se corrige dans le formulaire d'un exercice ouvert.
+	 */
+	public function getLegalForm(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, bool $canUpdate): string {
+
+		$buttons = '';
+
+		if($canUpdate) {
+			$buttons .= '<a href="'.\structure\StructureUi::urlConnected('/financialYear/:update', $eStructure).'&id='.$eFinancialYear['id'].'" class="btn btn-primary">'.s("Préciser la forme juridique").'</a>';
+		}
+
+		return \main\DesignUi::getBlockEmpty(
+			s("Forme juridique à préciser"),
+			s("La forme juridique de l'exercice {year} ne permet pas de savoir si la structure a des associés et un capital. La liasse en dépend, comme le taux réduit de l'impôt sur les sociétés.", [
+				'year' => $eFinancialYear->getLabel(),
 			]),
 			$buttons
 		);
@@ -364,7 +394,7 @@ class TaxReturnUi {
 
 		return \main\DesignUi::getBlockEmpty(
 			s("Pas de liasse {form} hors du plan comptable agricole", ['form' => self::getFormLabel($form)]),
-			s("L'exercice {year} est tenu au {plan}. {siteName} ne remplit la {form} que depuis le plan comptable agricole.", [
+			s("L'exercice {year} est tenu au {plan}. La {form} n'est calculée que depuis le plan comptable agricole.", [
 				'year' => $eFinancialYear->getLabel(),
 				'plan' => lcfirst(\financialYear\FinancialYearUi::p('plan')->values[$eFinancialYear['plan']]),
 				'form' => self::getFormLabel($form),
@@ -446,7 +476,7 @@ class TaxReturnUi {
 	public function getAncillaryIncomplete(\financialYear\FinancialYear $eFinancialYear, array $threshold, bool $canWriteIncome, bool $canUpdateAssociates): string {
 
 		$h = '<div class="util-block-info">';
-			$h .= '<p>'.s("Le compte de résultat de la liasse compte l'activité annexe de la société selon les seuils de l'article 75 du CGI, que {siteName} ne peut pas encore lire pour l'exercice {value}.", $eFinancialYear->getLabel()).'</p>';
+			$h .= '<p>'.s("L'activité annexe de la société entre dans le compte de résultat selon les seuils de l'article 75 du CGI, qui ne peuvent pas encore être calculés pour l'exercice {value}.", $eFinancialYear->getLabel()).'</p>';
 
 			if($threshold['missing'] !== []) {
 
@@ -466,7 +496,7 @@ class TaxReturnUi {
 
 			if($threshold['associatesMissing']) {
 
-				$h .= '<p>'.s("Le nombre d'associés exploitants n'est pas renseigné sur l'exercice. La limite du groupement en dépend.").'</p>';
+				$h .= '<p>'.s("Le nombre d'associés exploitants n'est pas renseigné sur l'exercice. Le seuil de 100 000 € de l'activité annexe en dépend (article 71 du CGI, 1° bis).").'</p>';
 
 				if($canUpdateAssociates) {
 					$h .= '<div><a href="'.\structure\StructureUi::urlConnected('/financialYear/:update').'&id='.$eFinancialYear['id'].'" class="btn btn-outline-primary btn-sm">'.s("Renseigner les associés").'</a></div>';
@@ -475,7 +505,7 @@ class TaxReturnUi {
 			}
 
 			if($canWriteIncome === FALSE and $canUpdateAssociates === FALSE) {
-				$h .= '<p>'.s("Vous n'avez pas les droits pour compléter ces informations, demandez à une personne qui gère la structure de le faire.").'</p>';
+				$h .= '<p>'.s("Seule une personne qui gère la comptabilité peut compléter ces informations.").'</p>';
 			}
 
 		$h .= '</div>';
@@ -540,11 +570,11 @@ class TaxReturnUi {
 		if($versionGap !== NULL) {
 
 			$h .= \main\DesignUi::getCallout('warning', match($versionGap) {
-				TaxReturnLib::VERSION_AHEAD => s("La version de {expected} de ce formulaire, celle de cet exercice, n'est pas encore disponible. Vous lisez celle de {value}, dont les cases peuvent avoir changé. L'équipe la met à jour dès sa parution.", [
+				TaxReturnLib::VERSION_AHEAD => s("La version de {expected} de ce formulaire, celle de cet exercice, n'est pas encore disponible. Vous lisez celle de {value}, dont les cases peuvent avoir changé.", [
 					'expected' => $versionYear,
 					'value' => TaxReturnLib::FORMS[$form]['year'],
 				]),
-				TaxReturnLib::VERSION_BEHIND => s("Cet exercice est antérieur au plus ancien formulaire que {siteName} connaisse : c'est celui de {value} qui vous est proposé, dont les cases peuvent différer de celles de l'imprimé de l'époque. Vérifiez-le sur le formulaire que vous télédéclarez.", TaxReturnLib::FORMS[$form]['year']),
+				TaxReturnLib::VERSION_BEHIND => s("La version de ce formulaire pour cet exercice n'est pas disponible. Vous lisez celle de {value}, dont les cases peuvent différer de celles de l'époque. Vérifiez-les sur le formulaire que vous télédéclarez.", TaxReturnLib::FORMS[$form]['year']),
 			});
 
 		}
@@ -563,8 +593,8 @@ class TaxReturnUi {
 		if($ancillary['state'] === TaxReturnLib::ANCILLARY_DETACHED) {
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<p>'.s("Votre activité annexe est déclarée à part. Le compte de résultat de cette liasse ne compte ni ses produits ni ses charges, et son résultat se déclare sur sa propre déclaration.").'</p>';
-				$h .= '<p>'.s("Le bilan reste celui de toute la structure, car aucun texte ne fixe comment le partager entre les deux déclarations. Voyez-le avec un comptable.").'</p>';
+				$h .= '<p>'.s("Votre activité annexe est déclarée à part. Ses produits et ses charges n'entrent pas dans le compte de résultat de cette liasse, et vous déclarez son résultat sur sa propre déclaration.").'</p>';
+				$h .= '<p>'.s("Le bilan reste celui de toute la structure, car aucun texte ne fixe comment le partager entre les deux déclarations.").'</p>';
 			$h .= '</div>';
 
 		}
@@ -667,7 +697,7 @@ class TaxReturnUi {
 		$panels['a'] .= '</div>';
 
 		$panels['b'] = $this->getForm('<h3>'.s("Section A · Compte de résultat").'</h3>', $this->getSimple($eStructure, $eFinancialYear, $taxReturn, $this->getResultRows(), $taxReturnData['toFill'], $isWritable));
-		$panels['b'] .= new ResultUi()->getSection($eStructure, $eFinancialYear, $taxReturnData['result'], $isWritable);
+		$panels['b'] .= new ResultUi()->getSection($eStructure, $eFinancialYear, $taxReturnData['result'], $isWritable, $isPdf);
 
 		$panels['c'] = $uiFixedAsset->getFixedAssets($eStructure, $eFinancialYear, $taxReturnData['fixedAssets'], $descriptions);
 		$panels['c'] .= $uiFixedAsset->getDisposals($eStructure, $eFinancialYear, $taxReturnData['disposals'], $taxReturnData['disposalTotals']);
@@ -955,11 +985,14 @@ class TaxReturnUi {
 			$count = p("{value} compte", "{value} comptes", count($taxReturn['accounts'][$code]));
 		}
 
+		// Une cession d'animaux reproducteurs vient du registre, aucun compte ne l'isole
+		$hasAccounts = (array_key_exists($code, static::FORM::TRANSFERS) === FALSE);
+
 		$h = '<p>';
 			if(self::isPseudoCase($code) === FALSE) {
 				$h .= '<span class="badge badge-reference">'.self::getCode($code).'</span> ';
 			}
-			$h .= implode(', ', $context).' · '.$count;
+			$h .= implode(', ', $context).($hasAccounts ? ' · '.$count : '');
 		$h .= '</p>';
 
 		if($entry !== NULL) {
@@ -1024,13 +1057,19 @@ class TaxReturnUi {
 
 				}
 
-				$h .= '<tr class="tr-bold">';
-					$h .= '<td></td>';
-					$h .= '<td>'.s("Somme des comptes").'</td>';
-					foreach([\journal\Operation::DEBIT, \journal\Operation::CREDIT] as $type) {
-						$h .= '<td class="text-end t-highlight">'.(($sums[$type] !== 0.0) ? \util\TextUi::money($sums[$type]) : '').'</td>';
-					}
-				$h .= '</tr>';
+				if(array_key_exists($code, static::FORM::TRANSFERS) === FALSE) {
+
+					$h .= '<tr class="tr-bold">';
+						$h .= '<td></td>';
+						$h .= '<td>'.s("Somme des comptes").'</td>';
+						foreach([\journal\Operation::DEBIT, \journal\Operation::CREDIT] as $type) {
+							$h .= '<td class="text-end t-highlight">'.(($sums[$type] !== 0.0) ? \util\TextUi::money($sums[$type]) : '').'</td>';
+						}
+					$h .= '</tr>';
+
+				}
+
+				$h .= $this->getDetailTransfers($code, $taxReturn['transfers'], $isCredit);
 
 				if(self::isPseudoCase($code) === FALSE) {
 
@@ -1050,6 +1089,52 @@ class TaxReturnUi {
 		$h .= '</table>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Ce que le registre des immobilisations déplace entre deux cases (FormLib::TRANSFERS), sans quoi la somme des
+	 * comptes ne rejoindrait pas la case : dans la colonne de la case qui reçoit, dans l'autre pour celle qui cède.
+	 *
+	 * @param array<string, float> $transfers Les montants déplacés (TaxReturnLib::compute())
+	 */
+	protected function getDetailTransfers(string $code, array $transfers, bool $isCredit): string {
+
+		$h = '';
+
+		foreach($transfers as $part => $amount) {
+
+			[$from, $to] = static::FORM::TRANSFERS[$part];
+
+			if(
+				in_array($code, [$part, $from, $to], TRUE) === FALSE or
+				$amount === 0.0
+			) {
+				continue;
+			}
+
+			$isCreditAmount = ($code === $from) ? !$isCredit : $isCredit;
+			$value = \util\TextUi::money($amount);
+
+			$h .= '<tr>';
+				$h .= '<td></td>';
+				$h .= '<td>'.$this->getTransferLabel($part, $from, $to).'</td>';
+				$h .= '<td class="text-end t-highlight">'.($isCreditAmount ? '' : $value).'</td>';
+				$h .= '<td class="text-end t-highlight">'.($isCreditAmount ? $value : '').'</td>';
+			$h .= '</tr>';
+
+		}
+
+		return $h;
+
+	}
+
+	protected function getTransferLabel(string $part, string $from, string $to): string {
+
+		return match($part) {
+			'HP' => s("Produit de cessions d'animaux reproducteurs, compté en {to} et non en {from}", ['to' => self::getCode($to), 'from' => self::getCode($from)]),
+			'HQ' => s("Valeur comptable des animaux reproducteurs cédés, comptée en {to} et non en {from}", ['to' => self::getCode($to), 'from' => self::getCode($from)]),
+		};
 
 	}
 
@@ -1110,15 +1195,27 @@ class TaxReturnUi {
 	 * @param string $ancillaryState L'état de l'activité annexe de `TaxReturnLib::getAncillary()` : une liasse qui attend
 	 * sa réponse ou ses seuils n'a pas de contrôle à compter, et `$blocking` est alors NULL
 	 */
-	public function getCard(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, ?string $form, ?int $blocking, string $ancillaryState): string {
+	public function getCard(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, ?string $form, ?int $blocking, string $ancillaryState, ?string $depositedForm = NULL): string {
 
 		$h = '<h3 class="mt-2">'.s("La liasse fiscale").'</h3>';
+
+		// Une forme que rien ne classe ne dit pas encore quel formulaire la liasse remplit, sauf une liasse déposée, qui
+		// fait foi comme sur sa page (`TaxReturnLib::getScreen()`)
+		$isLegalFormAsked = ($eFinancialYear->isLegalFormKnown() === FALSE and $depositedForm === NULL);
+
+		if($eFinancialYear->isLegalFormKnown() === FALSE) {
+			$form = $depositedForm;
+		}
 
 		$h .= '<div class="util-cards util-cards-3 util-cards-start mb-2">';
 
 			$figures = '<div class="util-deck-figures">';
 				$figures .= \main\DesignUi::getDeckFigure(s("Statut"), $eFinancialYear->isClosed() ? s("Arrêtée") : s("Provisoire"));
-				if($eFinancialYear['incomeTax'] === NULL) {
+				if($isLegalFormAsked) {
+					$figures .= \main\DesignUi::getDeckFigure(s("Forme juridique"), '<span class="color-muted">'.s("À préciser").'</span>');
+				} else if($eFinancialYear->isLegalFormKnown() === FALSE) {
+					$figures .= \main\DesignUi::getDeckFigure(s("Liasse"), s("Déposée"));
+				} else if($eFinancialYear->getIncomeTax() === NULL) {
 					$figures .= \main\DesignUi::getDeckFigure(s("Impôt"), '<span class="color-muted">'.s("Non renseigné").'</span>');
 				} else if($form === NULL or array_key_exists($form, TaxReturnLib::FORMS) === FALSE) {
 					$figures .= \main\DesignUi::getDeckFigure(s("Liasse"), '<span class="color-muted">'.s("Non produite").'</span>');
@@ -1164,9 +1261,9 @@ class TaxReturnUi {
 		if($eFinancialYear->acceptConfirmTaxSystem() === FALSE or $eFinancialYear['taxSystemConfirmedAt'] !== NULL) {
 
 			if($eFinancialYear->isCorporateTax()) {
-				$text = s("L'exercice {year} est à l'impôt sur les sociétés, et {siteName} ne produit pas encore la liasse {form}.", ['year' => $year, 'form' => self::getFormLabel($form)]);
+				$text = s("L'exercice {year} est à l'impôt sur les sociétés, et sa liasse est une {form}, que {siteName} ne fournit pas encore.", ['year' => $year, 'form' => self::getFormLabel($form)]);
 			} else {
-				$text = s("L'exercice {year} est déclaré au réel normal, et {siteName} ne produit pas encore la liasse {form}.", ['year' => $year, 'form' => self::getFormLabel($form)]);
+				$text = s("L'exercice {year} est déclaré au réel normal, et sa liasse est une {form}, que {siteName} ne fournit pas encore.", ['year' => $year, 'form' => self::getFormLabel($form)]);
 			}
 
 			if($eFinancialYear->assertUpdate()) {
@@ -1182,8 +1279,9 @@ class TaxReturnUi {
 		$h .= '<div class="util-cards util-cards-2 util-cards-start mb-2">';
 
 			$content = '<p>'.match($form) {
-				TaxReturnLib::FORM_2143 => s("L'exercice {year} est déclaré au réel normal, et sa liasse est une 2143. Confirmez le régime pour la retrouver ici.", ['year' => $year]),
-				TaxReturnLib::FORM_2065_2050 => s("L'exercice {year} est déclaré au réel normal. {siteName} ne produit pas encore la liasse {form}.", ['year' => $year, 'form' => self::getFormLabel($form)]),
+				// La consigne suit les boutons du régime, qui ne paraissent qu'à qui peut modifier l'exercice
+				TaxReturnLib::FORM_2143 => s("L'exercice {year} est déclaré au réel normal, et sa liasse est une 2143.", ['year' => $year]).self::getGesture(s("Confirmez le régime pour la retrouver ici."), $eFinancialYear->assertWrite()),
+				TaxReturnLib::FORM_2065_2050 => s("L'exercice {year} est déclaré au réel normal, et sa liasse est une {form}, que {siteName} ne fournit pas encore.", ['year' => $year, 'form' => self::getFormLabel($form)]),
 			}.'</p>';
 
 			if($realNormal !== []) {

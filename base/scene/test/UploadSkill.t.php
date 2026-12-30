@@ -19,18 +19,11 @@ class UploadSkillTest extends \Test {
 
 	public function testSamples(): void {
 
-		$process = proc_open(['node', self::UPLOAD.'samples.mjs', '--verifier'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, LIME_DIRECTORY, ['PATH' => getenv('PATH')]);
+		['code' => $code, 'output' => $output, 'errors' => $errors] = $this->runProgram(['node', self::UPLOAD.'samples.mjs', '--verifier'], ['PATH' => getenv('PATH')], directory: LIME_DIRECTORY);
 
-		if($this->assertTrue(is_resource($process), "node ne se lance pas ici : ce test régénère les modèles du skill sous node, l'installer sur la machine qui lance les tests") === FALSE) {
+		if($this->assertTrue($code !== NULL, "node ne se lance pas ici : ce test régénère les modèles du skill sous node, l'installer sur la machine qui lance les tests") === FALSE) {
 			return;
 		}
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		$code = proc_close($process);
 
 		$this->assertEquals(0, $code, "les modèles du skill ne sont plus ceux que l'avatar livré et les règles produisent, ils se refont par `node base/scene/upload/samples.mjs` : ".$output.$errors);
 
@@ -147,10 +140,9 @@ class UploadSkillTest extends \Test {
 	 */
 	public function testRun(): void {
 
-		$directory = sys_get_temp_dir().'/skill-'.bin2hex(random_bytes(6));
+		$directory = \structure\TemporaryDirectoryTest::create('skill');
 		$file = $directory.'.zip';
 
-		mkdir($directory);
 		file_put_contents($file, UploadSkillLib::getArchive('avatar'));
 
 		try {
@@ -210,7 +202,7 @@ class UploadSkillTest extends \Test {
 			$this->assertEquals(['dos.png', 'face.png', 'trois-quarts.png'], array_map(basename(...), glob($directory.'/repos/*.png')), "rendre.mjs --pose=repos ne rend pas les trois vues du repos seules");
 
 		} finally {
-			exec('rm -rf '.escapeshellarg($directory));
+			\structure\TemporaryDirectoryTest::delete($directory);
 			unlink($file);
 		}
 
@@ -222,10 +214,9 @@ class UploadSkillTest extends \Test {
 	 */
 	public function testRunDecor(): void {
 
-		$directory = sys_get_temp_dir().'/skill-'.bin2hex(random_bytes(6));
+		$directory = \structure\TemporaryDirectoryTest::create('skill');
 		$file = $directory.'.zip';
 
-		mkdir($directory);
 		file_put_contents($file, UploadSkillLib::getArchive('decor'));
 
 		try {
@@ -284,7 +275,7 @@ class UploadSkillTest extends \Test {
 			$this->assertEquals(4, count(glob($directory.'/nature/*.png')), "rendre.mjs ne rend pas les quatre vues d'un élément de Nature");
 
 		} finally {
-			exec('rm -rf '.escapeshellarg($directory));
+			\structure\TemporaryDirectoryTest::delete($directory);
 			unlink($file);
 		}
 
@@ -297,10 +288,9 @@ class UploadSkillTest extends \Test {
 	 */
 	public function testRunDecorWithoutBlender(): void {
 
-		$directory = sys_get_temp_dir().'/skill-'.bin2hex(random_bytes(6));
+		$directory = \structure\TemporaryDirectoryTest::create('skill');
 		$file = $directory.'.zip';
 
-		mkdir($directory);
 		file_put_contents($file, UploadSkillLib::getArchive('decor'));
 
 		try {
@@ -336,7 +326,7 @@ class UploadSkillTest extends \Test {
 			$this->assertEquals(0, substr_count($output, 'Une couleur hors palette est admise par le site'), "rendre.mjs rappelle la palette pour un modèle du cadre, qui n'a aucune couleur hors palette : ".$output);
 
 		} finally {
-			exec('rm -rf '.escapeshellarg($directory));
+			\structure\TemporaryDirectoryTest::delete($directory);
 			unlink($file);
 		}
 
@@ -448,15 +438,9 @@ class UploadSkillTest extends \Test {
 	// a écrit sur ses deux sorties, puis sur sa sortie d'erreur seule
 	private function runNode(string $directory, array $arguments): array {
 
-		$process = proc_open(['node', ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $directory, ['PATH' => getenv('PATH')]);
+		['code' => $code, 'output' => $output, 'errors' => $errors] = $this->runProgram(['node', ...$arguments], ['PATH' => getenv('PATH')], directory: $directory);
 
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-
-		return [proc_close($process), $output.$errors, $errors];
+		return [$code, $output.$errors, $errors];
 
 	}
 

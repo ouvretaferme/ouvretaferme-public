@@ -2,9 +2,67 @@
  * Le groupe « Sans justificatif » de l'attribution d'une opération bancaire (R-63) et de la
  * modification d'une ligne de caisse marquée (R-87). À la banque, choisir un traitement, puis un compte
  * au premier, remplit la grille par le serveur, comme une trame : la colonne posée porte data-pattern,
- * ce qui la rend remplaçable par un autre choix ou par une trame.
+ * ce qui la rend remplaçable par un autre choix ou par une trame. « Une charge » ne remplit qu'une
+ * grille que personne n'a encore saisie.
  */
 class ProofWithoutProof {
+
+	/** Une colonne que « Pas une charge » a posée porte le compte de son associé ou de l'exploitant, et n'est pas une saisie. */
+	static isFilled(column) {
+
+		if(column.qs('[data-associate]') !== null) {
+			return false;
+		}
+
+		const account = column.qs('[name^="accountNumber["]')?.value ?? '';
+
+		if(account !== '') {
+
+			const accountsNotCharge = Array.from(qsa('#proof-without [name="missingAccount"]')).map(field => field.value);
+
+			return (['108', '455'].concat(accountsNotCharge).some(value => value !== '' && account.startsWith(value)) === false);
+
+		}
+
+		return Array.from(column.qsa('[data-descend-lock="1"]')).some(field => /^account(Number|Label)\[/.test(field.name) === false);
+
+	}
+
+	/**
+	 * La ligne de l'associé dans une grille que « Une charge » garde : ses montants restent, et son compte et son tiers, que le
+	 * champ « Associé » tenait fermés, se vident et s'ouvrent. Le compte choisi ensuite laisse le taux tapé, comme sur la
+	 * ligne que « Une charge » pose (`WithoutProofLib::getOperation()`).
+	 */
+	static openAssociate(columns) {
+
+		const column = columns.find(column => column.qs('[data-associate]') !== null);
+
+		if(column === undefined) {
+			return;
+		}
+
+		const columnFilled = columns.find(ProofWithoutProof.isFilled);
+
+		['thirdParty', 'accountNumber', 'accountLabel'].forEach(name => column.qs('[data-autocomplete-field^="'+ name +'["]', field => {
+
+			AutocompleteField.apply(field, {value: '', itemText: ''});
+
+			// `operation.js` lit le champ tantôt par sa valeur, tantôt par son attribut
+			field.setAttribute('value', '');
+			field.setAttribute('placeholder', columnFilled.qs('[data-autocomplete-field^="'+ name +'["]').getAttribute('placeholder'));
+			field.disabled = false;
+
+			delete field.dataset.associate;
+			delete field.dataset.descendLock;
+
+		}));
+
+		column.dataset.vatKept = 'rate';
+
+		// Le tiers commun, que la ligne de l'associé ne suivait pas
+		Operation.spreadCommon(false);
+
+	}
 
 	static change(input) {
 
@@ -34,6 +92,20 @@ class ProofWithoutProof {
 		};
 
 		const updated = qs('#operation-update-list [name="id[0]"]');
+		const columns = Array.from(qsa(((updated === null) ? '#operation-create-list' : '#operation-update-list') +' .operation-create[data-index]'));
+
+		// La réponse d'un choix précédent, encore en vol, réécrirait la grille gardée
+		if(treatment.value === 'charge' && columns.some(ProofWithoutProof.isFilled)) {
+
+			Ajax.Query.cancel('proof-associate-0');
+			Ajax.Query.cancel('journal-pattern');
+			JournalOperationChoice.forget(input.firstParent('form'), 'journal-pattern');
+
+			ProofWithoutProof.openAssociate(columns);
+
+			return;
+
+		}
 
 		if(updated !== null) {
 
@@ -45,9 +117,7 @@ class ProofWithoutProof {
 
 			// Toutes les colonnes cèdent la place : le traitement décide de l'écriture entière, et ce qui
 			// avait été saisi avant n'a plus de sens pour lui.
-			body.patternRemove = Array.from(qsa('#operation-create-list .operation-create[data-index]'))
-				.map((column) => column.dataset.index)
-				.join(',');
+			body.patternRemove = columns.map((column) => column.dataset.index).join(',');
 
 		}
 
@@ -55,18 +125,27 @@ class ProofWithoutProof {
 		// paramètres y sont recopiés, comme le fait JournalPattern.apply().
 		new URLSearchParams(container.dataset.url.split('?')[1] ?? '').forEach((value, key) => body[key] = value);
 
-		new Ajax.Query(container)
+		// Le compte de l'associé choisi juste avant s'écrirait sur la ligne du nouveau choix
+		Ajax.Query.cancel('proof-associate-0');
+
+		// La clé de la trame (`JournalPattern.apply()`) : les deux choix refont la même grille
+		const request = new Ajax.Query(container)
+			.latest('journal-pattern')
+			.showFailure()
 			.url(container.dataset.url)
 			.method('post')
 			.body(body)
 			.fetch();
 
+		JournalOperationChoice.follow(input.firstParent('form'), 'journal-pattern', request, () => ProofWithoutProof.change(input), '0');
+
 	}
 
 	/**
 	 * À la ligne de caisse, le traitement change les champs eux-mêmes (le compte associé à la place
-	 * du compte de charge, le montant sans TVA) : le serveur redessine le conteneur du traitement, et
-	 * laisse en place la date et le libellé tapés.
+	 * du compte de charge, un montant sans TVA quand la dépense n'est pas une charge) : le serveur
+	 * redessine le conteneur du traitement, et laisse en place la date et le libellé tapés. La TVA tapée
+	 * passe dans les champs redessinés, quand ils y sont encore.
 	 */
 	static changeCash(input) {
 
@@ -80,9 +159,11 @@ class ProofWithoutProof {
 		ProofWithoutProof.appendCashTyped(url, form);
 
 		new Ajax.Query(container)
+			.latest('cash-treatment')
 			.url(url)
 			.method('get')
-			.fetch();
+			.fetch()
+			.then(() => qs('#cash-treatment', containerReloaded => Cash.keepVat(container, containerReloaded)));
 
 	}
 
@@ -126,6 +207,7 @@ class ProofWithoutProof {
 		ProofWithoutProof.appendCashTyped(url, new FormData(wrapper.firstParent('form')));
 
 		new Ajax.Query(wrapper)
+			.latest('cash-without-proof')
 			.url(url)
 			.method('get')
 			.fetch();

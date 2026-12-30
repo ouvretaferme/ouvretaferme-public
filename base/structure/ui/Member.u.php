@@ -30,7 +30,7 @@ class MemberUi {
 		if($eUser->isTeacher()) {
 
 			$h .= '<h2>'.s("Mon organisme de formation").'</h2>';
-			$h .= \main\DesignUi::getCallout('info', '<p>'.s("Vous formez des étudiants en cultures spécialisées et vous venez de vous inscrire sur {siteName}.<br/>Vous pouvez désormais créer un groupe pour inclure {siteName} dans votre matériel pédagogique !").'</p>');
+			$h .= \main\DesignUi::getCallout('info', '<p>'.s("Vous formez des étudiants en cultures spécialisées et vous venez de vous inscrire sur {siteName}.<br/>Vous pouvez désormais créer un groupe pour inclure {siteName} dans votre matériel pédagogique.").'</p>');
 			$h .= '<p><a href="/demarrer/education" class="btn btn-primary">'.s("Créer un groupe de formation").'</a></p>';
 
 		}
@@ -110,9 +110,9 @@ class MemberUi {
 			if($eMember->canUpdateRole()) {
 				$items .= '<a href="/structure/member:update?id='.$eMember['id'].'" class="dropdown-item">'.s("Changer le rôle").'</a>';
 			} else if($isSelf === FALSE) {
-				$items .= $disabled(s("Changer le rôle"), s("Ce rôle ne peut pas être changé ici"));
+				$items .= $disabled(s("Changer le rôle"), s("Choisissez son rôle en l'invitant à créer un compte"));
 			} else if($eStructure['admins'] <= 1) {
-				$items .= $disabled(s("Changer le rôle"), s("Vous êtes le seul administrateur : invitez-en un autre, lui pourra changer votre rôle"));
+				$items .= $disabled(s("Changer le rôle"), s("Vous êtes le seul administrateur, invitez-en un autre qui pourra changer votre rôle"));
 			} else {
 				$items .= $disabled(s("Changer le rôle"), s("Un autre administrateur peut le changer"));
 			}
@@ -126,7 +126,7 @@ class MemberUi {
 		if($eMember['status'] !== Member::IN) {
 			$items .= $disabled($leave, s("Cette personne est déjà sortie de l'équipe"));
 		} else if($isSelf) {
-			$items .= $disabled($leave, $eStructure->isAmap() ? s("On ne se sort pas soi-même du bureau") : s("On ne se sort pas soi-même de l'équipe"));
+			$items .= $disabled($leave, $eStructure->isAmap() ? s("Un autre administrateur peut vous sortir du bureau") : s("Un autre administrateur peut vous sortir de l'équipe"));
 		} else {
 			$items .= '<a data-ajax="/structure/member:doDelete" post-id="'.$eMember['id'].'" class="dropdown-item" data-confirm="'.self::getLeaveConfirm($eStructure, $eMember).'">'.$leave.'</a>';
 		}
@@ -158,13 +158,13 @@ class MemberUi {
 	protected static function getLeaveConfirm(Structure $eStructure, Member $eMember): string {
 
 		if($eStructure->isAmap()) {
-			return s("Souhaitez-vous réellement retirer cette personne du bureau ?");
+			return s("Sortir cette personne du bureau ?");
 		} else if($eStructure->acceptProduction() and $eMember['isTeammate']) {
-			return s("Souhaitez-vous réellement retirer tout rôle à cette personne ? Elle reste dans l'équipe.");
+			return s("Retirer tout rôle à cette personne ? Elle reste dans l'équipe.");
 		} else if($eStructure->acceptProduction()) {
-			return s("Souhaitez-vous réellement retirer tout rôle à cette personne ?");
+			return s("Retirer tout rôle à cette personne ?");
 		} else {
-			return s("Souhaitez-vous réellement retirer cet utilisateur de la ferme ?");
+			return s("Sortir cette personne de l'équipe ?");
 		}
 
 	}
@@ -244,10 +244,10 @@ class MemberUi {
 
 										if($producers) {
 
-											$entries = \amap\ProducerUi::getMemberProducers($eMember);
+											$heldProducers = \amap\ProducerUi::getMemberProducers($eMember);
 
-											if($entries) {
-												$h .= '<td>'.\main\DesignUi::getVignette('div', '', implode('', $entries)).'</td>';
+											if($heldProducers) {
+												$h .= '<td>'.\amap\ProducerUi::getVignettes($heldProducers).'</td>';
 											} else {
 												$h .= '<td></td>';
 											}
@@ -283,20 +283,27 @@ class MemberUi {
 	/**
 	 * La tête de la fiche. Un groupe y pose les gestes qu'un producteur garde à côté de ses rangées
 	 * (`getUserRecord()`) et une AMAP sous l'identité (`getUser()`) : la tête d'un écran de groupe les range en
-	 * barre à côté du nom. Dans un réseau, le nom porte le logo, comme dans l'annuaire, où le membre côtoie les
-	 * personnes qui ne sont pas sur Ouvretaferme (`\network\PersonUi::getDirectory()`).
+	 * barre à côté du nom, et le retrait, geste rare, derrière les trois points.
 	 */
 	public function getUserTitle(\structure\Member $eMember, \structure\Structure $eStructure, int $level = 1): string {
 
-		$tools = ($eStructure->isCommunity() and $eStructure->canManage() and self::hasUserGestures($eMember))
-			? $this->getUserGesturesRendered($this->getUserGestures($eStructure, $eMember), 'btn-outline-secondary')
-			: '';
+		$gestures = ($eStructure->isCommunity() and $eStructure->canManage() and self::hasUserGestures($eMember))
+			? $this->getUserGestures($eStructure, $eMember)
+			: [];
+
+		$settings = '';
+
+		if(array_key_exists('break', $gestures)) {
+			$settings = \main\DesignUi::getMoreActions('<a '.attrs($gestures['break']['attributes'] + ['class' => 'dropdown-item']).'>'.$gestures['break']['label'].'</a>');
+			unset($gestures['break']);
+		}
 
 		return \main\DesignUi::getPageHeader(
-			$eStructure->isNetwork() ? \main\DesignUi::getOtfName($eMember['user']->getName()) : $eMember['user']->getName(),
+			$eMember['user']->getName(),
 			back: StructureUi::urlMembers($eStructure),
 			logo: \user\UserUi::getVignette($eMember['user'], '6rem'),
-			tools: $tools,
+			tools: $this->getUserGesturesRendered($gestures, 'btn-outline-secondary'),
+			settings: $settings,
 			backLabel: ($eStructure->isCommunity() or $eStructure->isAmap()) ? HeaderUi::getTeamCategories($eStructure)[Member::TEAM] : '',
 			level: $level
 		);
@@ -327,7 +334,7 @@ class MemberUi {
 					'data-ajax' => '/structure/member:doDeletePrivate',
 					'post-structure' => $eStructure['id'],
 					'post-user' => $eMember['user']['id'],
-					'data-confirm' => s("Cette action est irréversible, voulez-vous réellement supprimer cette personne sans compte ?"),
+					'data-confirm' => s("Supprimer cette personne sans compte ? Ce geste est irréversible."),
 				],
 			]
 		];
@@ -397,7 +404,8 @@ class MemberUi {
 	/**
 	 * Les gestes de la fiche, que `getUserGesturesRendered()` pose en boutons et `getUserGesturesDiscs()` en disques légendés.
 	 * Chacun est un lien, `label` et `attributes`, avec `icon` s'il peut paraître en disque, ou une marque déjà
-	 * rendue, celle d'une invitation déjà envoyée.
+	 * rendue, celle d'une invitation déjà envoyée. Sortir d'un groupe a sa clé, `break`, que la tête de la fiche range
+	 * à part.
 	 *
 	 * Les gestes que les roues de l'onglet Personnes portaient se font sur la fiche, depuis que le nom
 	 * de chaque ligne y mène (décidé le 20/10). Un producteur les pose à côté de ses rangées (`getUserRecord()`), un
@@ -449,7 +457,7 @@ class MemberUi {
 				// Sortir d'un groupe détache des fermes et vide des sous-groupes : le panneau
 				// les chiffre. Sortir d'une équipe de ferme ne détache rien, la confirmation
 				// du navigateur y suffit.
-				$gestures[] = ['label' => s("Retirer du groupe"), 'attributes' => ['href' => '/structure/community:breakMember?id='.$eStructure['id'].'&member='.$eMember['id']]];
+				$gestures['break'] = ['label' => s("Retirer {of}", ['of' => StructureUi::getText($eStructure, 'of')]), 'attributes' => ['href' => '/structure/community:breakMember?id='.$eStructure['id'].'&member='.$eMember['id']]];
 
 			} else if($eStructure->acceptProduction() === FALSE) {
 
@@ -536,7 +544,7 @@ class MemberUi {
 			$eMember['user']['status'] !== \user\User::CLOSED and
 			$eMember->acceptInvite() === FALSE
 		);
-		$email = ($eMember['user']['visibility'] === \user\User::PUBLIC) ? '<span class="text-break">'.encode($eMember['user']['email']).'</span>' : '<i>'.s("Non communiquée").'</i>';
+		$isPublic = ($eMember['user']['visibility'] === \user\User::PUBLIC);
 		$role = $eMember['role']->empty() ? s("Aucun") : encode($eMember['role']['name']);
 		$since = \util\DateUi::numeric($eMember['createdAt'], \util\DateUi::DATE);
 
@@ -545,7 +553,7 @@ class MemberUi {
 			$items = '';
 
 			if($hasEmail and $eStructure->canManage()) {
-				$items .= \main\DesignUi::getRecordItem(s("Adresse e-mail"), $email);
+				$items .= \main\DesignUi::getRecordItem(s("Adresse e-mail"), $isPublic ? self::getEmail($eMember['user']['email']) : '<span class="util-empty">'.s("Non communiquée").'</span>');
 			}
 
 			$items .= \main\DesignUi::getRecordItem(s("Rôle"), $role);
@@ -557,7 +565,7 @@ class MemberUi {
 			$items .= \main\DesignUi::getRecordItem(s("Depuis le"), $since);
 
 			if($eMember['inviteKey'] !== NULL and $eStructure->canManage()) {
-				$items .= \main\DesignUi::getRecordItem(s("Méthode d'invitation"), encode($eMember['inviteKey']));
+				$items .= \main\DesignUi::getRecordItem(s("Code d'invitation"), encode($eMember['inviteKey']));
 			}
 
 			$h = \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', class: 'mb-2');
@@ -570,7 +578,7 @@ class MemberUi {
 				// Un compte fermé n'a plus d'adresse, une personne sans compte n'en a jamais eu.
 				if($hasEmail) {
 					$h .= '<dt>'.s("Adresse e-mail").'</dt>';
-					$h .= '<dd>'.$email.'</dd>';
+					$h .= '<dd>'.($isPublic ? '<span class="text-break">'.encode($eMember['user']['email']).'</span>' : '<i>'.s("Non communiquée").'</i>').'</dd>';
 				}
 				$h .= '<dt>'.s("Depuis le").'</dt>';
 				$h .= '<dd>'.$since.'</dd>';
@@ -579,7 +587,7 @@ class MemberUi {
 				$h .= '<dd>'.$role.'</dd>';
 
 				if($eMember['inviteKey'] !== NULL) {
-					$h .= '<dt>'.s("Méthode d'invitation").'</dt>';
+					$h .= '<dt>'.s("Code d'invitation").'</dt>';
 					$h .= '<dd>'.encode($eMember['inviteKey']).'</dd>';
 				}
 
@@ -591,7 +599,7 @@ class MemberUi {
 		if($eMember['user']['status'] === \user\User::CLOSED) {
 			$h .= \main\DesignUi::getCallout('info', s("Ce compte est fermé."));
 		} else if($eMember['status'] === Member::OUT and $eMember->acceptInvite() === FALSE) {
-			$h .= \main\DesignUi::getCallout('info', s("Cet utilisateur a été sorti de l'équipe de la structure et ne peut donc plus y accéder."));
+			$h .= \main\DesignUi::getCallout('info', s("Cette personne ne fait plus partie de l'équipe et n'a plus accès à la structure."));
 		// Un groupe les pose dans la tête de la fiche (`getUserTitle()`).
 		} else if($eStructure->isCommunity() === FALSE) {
 			$h .= '<div>'.$this->getUserGesturesRendered($this->getUserGestures($eStructure, $eMember), 'btn-outline-primary').'</div>';
@@ -599,6 +607,14 @@ class MemberUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Une adresse et le bouton qui lui écrit, dans la rangée d'une fiche. Le bouton vit dans la cellule de l'adresse : dans la
+	 * colonne des gestes, il se poserait après la valeur la plus longue de la carte, loin de l'adresse.
+	 */
+	public static function getEmail(string $email): string {
+		return '<span>'.encode($email).'</span><a href="mailto:'.encode($email).'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('envelope').'</a>';
 	}
 
 	/**
@@ -650,20 +666,14 @@ class MemberUi {
 					$eMember->acceptInvite() === FALSE
 				) {
 
-					// Le bouton vit dans la cellule de l'adresse : dans la colonne des gestes, il se poserait après la
-					// valeur la plus longue de la carte, loin de l'adresse.
-					if($eMember['user']['visibility'] === \user\User::PUBLIC) {
-						$email = '<span>'.encode($eMember['user']['email']).'</span><a href="mailto:'.encode($eMember['user']['email']).'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('envelope').'</a>';
-					} else {
-						$email = '<span class="util-empty">'.s("Non communiquée").'</span>';
-					}
+					$email = ($eMember['user']['visibility'] === \user\User::PUBLIC) ? self::getEmail($eMember['user']['email']) : '<span class="util-empty">'.s("Non communiquée").'</span>';
 
 					$record .= \main\DesignUi::getRecordItem(s("E-mail"), $email);
 
 				}
 
 				if($eMember['inviteKey'] !== NULL) {
-					$record .= \main\DesignUi::getRecordItem(s("Méthode d'invitation"), encode($eMember['inviteKey']));
+					$record .= \main\DesignUi::getRecordItem(s("Code d'invitation"), encode($eMember['inviteKey']));
 				}
 
 			$record .= '</ul>';
@@ -859,7 +869,6 @@ class MemberUi {
 		return new \Panel(
 			id: 'panel-member-update',
 			title: $eMember['user']->getName(),
-			subTitle: $cSection->empty() ? s("Son rôle") : s("Son rôle et son rangement"),
 			body: $h,
 			close: 'reload'
 		);
@@ -986,7 +995,7 @@ class MemberUi {
 
 			case 'role' :
 				$d->labelAfter = fn(Member $eMember) => $eMember['structure']->acceptRoles()
-					? \util\FormUi::info(s("Les rôles proposés sur cette page peuvent être personnalisés pour votre organisation.")).'<a href="'.StructureUi::urlRole($eMember['structure']).'" target="_blank" style="margin: 0.5rem 0" class="btn btn-sm btn-outline-primary">'.s("En savoir plus sur les rôles").'</a>'
+					? '<a href="'.StructureUi::urlRole($eMember['structure']).'" target="_blank" style="margin-block: 0.5rem" class="btn btn-sm btn-outline-primary ml-1">'.s("Personnaliser les rôles").'</a>'
 					: '';
 				$d->field = 'radio';
 				$d->required = TRUE;
@@ -996,6 +1005,14 @@ class MemberUi {
 				$d->values = fn(Member $e) => $e['cRole']->makeArray(function(Role $eRole, &$key) use($e) {
 
 					$key = $eRole['id'];
+
+					// Le rôle fixe d'un réseau dit ce qu'il permet, comme dans l'invitation (`InviteUi::p()`)
+					$purpose = RoleUi::getNetworkPurpose($e['structure'], $eRole);
+
+					if($purpose !== NULL) {
+						return \util\FormUi::radioOption(encode($eRole['name']), annotation: mb_ucfirst($purpose).'.');
+					}
+
 					$label = '<h4 class="mb-0">'.encode($eRole['name']).'</h4>';
 
 					// Un réseau sans droit réglable (`RoleLib::getRights()`) n'a rien à annoncer sous le rôle.

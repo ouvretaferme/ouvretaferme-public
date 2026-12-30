@@ -35,16 +35,27 @@
    la rangée, son nom et l'interrupteur qui l'allume en tête, à la hauteur du nom des étapes (décidé le 2026-12-05).
    Allumé, dessous, le lien de sa source, qui ouvre la liste, puis ses valeurs, une ligne par étape et une pour les
    fermes (SeriesWrite.writePreview()). Une ligne vide garde sa hauteur et aucune ne coupe : la semaine survolée les
-   réécrit à chaque pas, et une ligne de plus ou de moins ferait sauter le rail sous la souris. */
+   réécrit à chaque pas, et une ligne de plus ou de moins ferait sauter le rail sous la souris.
+   Sa largeur, éteinte comme allumée, est à la mesure de ses plus longues valeurs, 13rem : à celle de son contenu,
+   elle changerait d'une semaine survolée à l'autre et à chaque bascule de l'interrupteur, et le nom d'un lieu la
+   renverrait seule sur une autre rangée. Le nom passe à la ligne, ses valeurs prennent la largeur de la tuile sans
+   l'élargir, et une ligne plus longue se coupe. Quand elle ne tient pas à côté des étapes, elle prend toute la ligne
+   suivante (demandé le 2026-12-19), et la rangée des étapes prend l'espace libre de la sienne (plus bas). Ses
+   enfants se rangent dans une grille dont la largeur choisit la forme, ce qu'une tuile ne sait pas faire d'elle-même
+   (container-type) : une pile sous 20rem, et au-delà nom, interrupteur et source sur une seule ligne. */
 .series-write-source {
 	--figure-background: var(--background);
+	container: series-write-source / inline-size;
+	flex: 1 0 13rem;
 	align-self: stretch;
-	margin-left: auto;
-	/* Sa largeur, éteinte comme allumée, à la mesure de ses plus longues valeurs : à celle de son contenu, elle
-	   s'élargirait d'une semaine survolée à l'autre et à chaque bascule de l'interrupteur, et le nom d'un lieu la
-	   renverrait seule sur une autre rangée. Le nom passe à la ligne, ses valeurs prennent la largeur de la tuile sans
-	   l'élargir, et une ligne plus longue se coupe. */
-	width: 13rem;
+	display: grid;
+	grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+	column-gap: var(--space-md);
+	align-items: baseline;
+}
+
+.series-write-source > * {
+	grid-column: 1 / -1;
 }
 
 /* Éteint, ce que l'assistant apporte, sous son nom comme la source qui le remplace allumé */
@@ -52,28 +63,78 @@
 	margin-top: var(--space-xxs);
 }
 
+/* Passé à la ligne, l'assistant gagne en hauteur ce qu'il prend en largeur (demandé le 2026-12-19) et tient sur une
+   seule ligne, sans ligne vide sous son nom (retour du 2026-12-19) : la source, ou ce qu'il apporte éteint, se range
+   à droite de son nom, et les fermes à sa suite. La source, choisie par l'utilisateur, garde sa largeur, et les
+   fermes se coupent dans ce qui reste : une semaine survolée change leur texte, jamais la hauteur de la tuile, et le
+   rail ne bouge pas sous la souris. */
+@container series-write-source (width >= 20rem) {
+
+	.series-write-source > * {
+		grid-column: 1;
+	}
+
+	.series-write-source-head {
+		column-gap: var(--space-sm);
+	}
+
+	.series-write-source > :is(.series-write-source-description, [data-series-write-source-link]) {
+		grid-area: 1 / 2;
+		margin-top: 0;
+	}
+
+	/* Ce qu'il apporte éteint passe à la ligne dans la place que le nom lui laisse, sans élargir les colonnes de la
+	   source et des fermes, comme les fermes dans la tuile à côté des étapes */
+	.series-write-source > .series-write-source-description {
+		grid-column-end: -1;
+		width: 0;
+		min-width: 100%;
+	}
+
+	/* Une source plus longue que la ligne se coupe en dernier recours, sans passer à la ligne */
+	.series-write-source [data-series-write-source-name] {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.series-write-source > .series-write-source-preview {
+		grid-area: 1 / 3;
+		margin-top: 0;
+	}
+
+}
+
 /* Les étapes forment leur propre rangée, à l'écart de celle des tuiles, et prennent la hauteur de la plus haute
    d'entre elles : allumé, l'assistant peut être plus haut qu'elles, et les étapes ne grandissent pas avec lui
    (retours du 2026-12-05). L'assistant prend la hauteur de la rangée, donc celle des étapes quand il est éteint.
-   Sous 768 px, les étapes passent à la ligne quand leurs semaines les élargissent, et leur rangée renverrait
-   l'assistant seul sur une ligne de plus : elles rejoignent la rangée des tuiles, et l'assistant suit la dernière
-   étape quand il y tient. Chaque étape y garde sa hauteur, éteint comme allumé : étirée à sa ligne, l'étape voisine
-   de l'assistant changerait de hauteur à chaque bascule de l'interrupteur. */
+   Elles tiennent sur une seule ligne à toutes les largeurs, 360 px compris (demandé le 2026-12-19) : trop larges,
+   elles rétrécissent ensemble jusqu'à leur nom, et sous 576 px jusqu'au plus long mot de chacune, au lieu de renvoyer
+   la dernière seule sur une autre ligne.
+   La rangée prend tout l'espace libre de sa ligne, et ses tuiles gardent leur largeur à leur début : l'écart entre
+   les deux croissances laisse à l'assistant voisin une fraction de pixel (il reste à 13rem au bord droit), et toute
+   la ligne quand il passe sur la suivante. */
 .series-write-steps {
 	display: flex;
-	flex-wrap: wrap;
+	flex: 10000 1 auto;
 	align-self: flex-start;
 	gap: inherit;
 }
 
-@media not all and (min-width: 768px) {
+/* Sous 576 px, les trois étapes ne tiennent côte à côte qu'en rétrécissant : le retrait des tuiles diminue, et le nom
+   d'une étape passe à la ligne, sa pastille en face de la première ligne. Au-delà, le nom garde sa ligne et sa
+   hauteur. Le retrait vaut pour toutes les tuiles, l'assistant et la frise grisée compris : l'assistant passé dessous
+   s'aligne sur les étapes, et la frise grisée garde le corps des vraies tuiles. */
+@media not all and (min-width: 576px) {
 
-	.series-write-steps {
-		display: contents;
+	.series-write-tile {
+		padding-inline: var(--space-sm);
 	}
 
-	.series-write-steps > .series-write-tile {
-		align-self: flex-start;
+	.series-write-tile-name {
+		align-items: baseline;
+		white-space: normal;
 	}
 
 }
@@ -684,6 +745,52 @@ body[data-touch="no"] .series-write-tile:has(.util-quick-inline):not(.util-figur
 
 .series-write-tile-foot > .series-write-erase {
 	margin-left: auto;
+}
+
+/* Au téléphone, la poubelle ne prend plus de ligne à elle (retour du 2026-12-19) : elle se range au bout de la ligne de
+   la semaine, comme l'interrupteur de l'assistant au bout de la ligne de son nom (CultivationUi::getFriseSource()),
+   et le nom de l'étape garde toute la largeur de sa tuile. La ligne de la semaine est déjà à la hauteur d'un bouton
+   (.series-write-tile-value) : la poubelle n'y ajoute pas de hauteur, et la semaine y passe plus tôt à la ligne. Le
+   bouton d'ajout du matériel garde sa place sur toutes les tuiles, comme au-delà : la tuile choisie change à chaque
+   pose sur le rail (SeriesWrite.selectNext()), et la rangée ne doit pas grandir avec elle. */
+@media not all and (min-width: 576px) {
+
+	.series-write-steps > .series-write-tile {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: var(--space-xs);
+		align-items: center;
+	}
+
+	.series-write-steps > .series-write-tile > * {
+		grid-column: 1 / -1;
+	}
+
+	.series-write-steps > .series-write-tile > .series-write-tile-value {
+		grid-area: 2 / 1;
+	}
+
+	.series-write-steps .series-write-tile-foot {
+		display: contents;
+	}
+
+	.series-write-steps .series-write-tile-foot > .series-write-erase {
+		grid-area: 2 / 2;
+		margin-left: 0;
+	}
+
+	.series-write-steps .series-write-tile-foot > .series-write-tools {
+		grid-column: 1 / -1;
+		margin-top: var(--space-xs);
+	}
+
+}
+
+/* Le matériel que l'étape retire (CultivationUi::getFriseTaken()), sous le pied de sa tuile, dans la largeur qu'elle a */
+.series-write-tools-taken {
+	width: 0;
+	min-width: 100%;
+	margin-top: var(--space-xs);
 }
 
 /* Les noms du matériel passent à la ligne dans la largeur de la tuile au lieu de l'élargir : sans cette largeur nulle,

@@ -32,6 +32,7 @@ new JsonView('doUpdate', function($data, AjaxTemplate $t) {
 new JsonView('doDelete', function($data, AjaxTemplate $t) {
 
 	$t->js()->success('learning', 'Question::deleted');
+	$t->js()->closePanel('#panel-learning-question');
 	$t->qs('#learning-lesson-tab-quiz')->innerHtml(new \learning\LessonUi()->getEditionTab($data->eLesson, 'quiz'));
 	$t->js()->eval('LearningLesson.refreshTabs()');
 	$t->qs('#lesson-quiz')->outerHtml(new \learning\QuestionUi()->getEditor($data->eLesson));

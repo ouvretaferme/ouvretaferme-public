@@ -17,6 +17,9 @@ class SeriesHarvestByWeekTest extends SeriesFixtureTest {
 		}
 
 		$season = $this->getSeason();
+		// Une récolte à venir se refuse : le jour est posé après la dernière du cas
+		$this->setClock($season.'-11-15 10:00:00');
+
 		$first = $season.'-06-01';
 		$second = $season.'-06-08';
 
@@ -92,9 +95,11 @@ class SeriesHarvestByWeekTest extends SeriesFixtureTest {
 		// Une récolte ne se date pas dans le futur
 		$this->setClock(($season + 2).'-02-01 12:00:00');
 
-		foreach([$before, $after, $outside] as $date) {
+		foreach([$before, $after] as $date) {
 			$this->createHarvest($this->createTaskHarvest($eCultivation, toWeek($planted), $planted), 1.0, $date);
 		}
+
+		$this->createHarvestRecorded($this->createTaskHarvest($eCultivation, toWeek($planted), $planted), 1.0, $outside);
 
 		$harvested = NULL;
 

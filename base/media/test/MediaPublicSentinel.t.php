@@ -48,7 +48,6 @@ class MediaPublicSentinelTest extends \Test {
 		'product-vignette' => 'la photo d\'un produit en boutique',
 		'learning-course' => 'la vignette d\'une formation du catalogue',
 		'learning-quiz' => 'l\'image d\'une question de quiz',
-		'block-item' => 'l\'image d\'une étape, d\'un volet, d\'un onglet ou d\'un chiffre, montrée avec le contenu qui la porte',
 		// Les trois suivants sont des photos que seuls les membres voient. Elles restent servies tant
 		// qu'aucune route authentifiée ne les remplace : leurs écrans les montrent par leur adresse.
 		'maintenance-done' => 'les photos d\'un entretien de matériel, montrées par leur adresse',
@@ -78,13 +77,16 @@ class MediaPublicSentinelTest extends \Test {
 		'user-avatar-upload' => 'le modèle 3D téléversé par un utilisateur, servi par la route user/avatar/modele/{id} à son auteur et aux membres d\'une structure commune qui le montre dans ses scènes',
 		'map-decor-upload' => 'le modèle 3D téléversé à la place d\'un bâtiment, servi par la route map/decorUpload:model à ceux qui gèrent la structure',
 		'loan-document' => 'le tableau d\'amortissement ou le contrat d\'un emprunt',
+		'block-item' => 'l\'image d\'une étape, d\'un volet, d\'un onglet ou d\'un chiffre d\'une leçon, servie par la route bloc/image/{hash} à qui lit la leçon (Block::canReadMedia())',
 	];
 
 	/**
 	 * Les types privés dont l'Ui rend l'adresse de la route qui les sert, et non celle du stockage : leur adresse se
 	 * demande comme celle d'un type public, et le point 4 vérifie qu'elle ne mène jamais au vhost media.
 	 */
-	const ROUTED = [];
+	const ROUTED = [
+		'block-item' => 'BlockItemUi::getUrlByHash() rend l\'adresse de la route bloc/image/{hash}',
+	];
 
 	const VHOSTS = [
 		'main/main/conf/rewrite/prod.cfg' => 'media.ouvretaferme.org',

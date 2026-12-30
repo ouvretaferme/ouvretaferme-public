@@ -1062,32 +1062,50 @@ class ClosingSelfConsumptionLib {
 	/**
 	 * Écrit ce que prepareReversal() a construit, une fois que rien n'y a été refusé. Une création refusée
 	 * n'a pas de ligne, et une ligne d'un exercice clos refuse elle-même son groupe (SelfConsumptionReversalLib::write()).
+	 * La ligne et son groupe tiennent dans une transaction : le verrou pris sur l'exercice par la première écriture
+	 * dure jusqu'à la seconde, et une clôture ne passe pas entre les deux.
 	 */
 	public static function saveReversal(SelfConsumptionReversal $eSelfConsumptionReversal): void {
 
-		if($eSelfConsumptionReversal->exists()) {
-			SelfConsumptionReversalLib::update($eSelfConsumptionReversal, ['status', 'amount', 'date']);
-		} else {
-			SelfConsumptionReversalLib::create($eSelfConsumptionReversal);
+		SelfConsumptionReversal::model()->beginTransaction();
+
+		try {
+
+			if($eSelfConsumptionReversal->exists()) {
+				SelfConsumptionReversalLib::update($eSelfConsumptionReversal, ['status', 'amount', 'date']);
+			} else {
+				SelfConsumptionReversalLib::create($eSelfConsumptionReversal);
+			}
+
+			if($eSelfConsumptionReversal->exists() and $eSelfConsumptionReversal['financialYear']->isCashReceipts() === FALSE) {
+				SelfConsumptionReversalLib::write($eSelfConsumptionReversal, $eSelfConsumptionReversal['eAccountDebit']);
+			}
+
+		} catch(\Throwable $exception) {
+			SelfConsumptionReversal::model()->rollBack();
+			throw $exception;
 		}
 
-		if($eSelfConsumptionReversal->exists() and $eSelfConsumptionReversal['financialYear']->isCashReceipts() === FALSE) {
-			SelfConsumptionReversalLib::write($eSelfConsumptionReversal, $eSelfConsumptionReversal['eAccountDebit']);
-		}
+		// Comme save() : un refus des Lib n'a rien écrit de sa ligne
+		SelfConsumptionReversal::model()->commit();
 
 	}
 
 	/**
 	 * Reconnaît les écritures au 73 passées à la main comme la valeur de l'exercice, ou retire cette
-	 * reconnaissance (R32).
+	 * reconnaissance (R32). Une clôture concurrente la refuse : le point d'un exercice clos reste celui qui l'a clos.
 	 */
 	public static function recognizeManual(FinancialYear $eFinancialYear, array $manual, bool $isRecognized): void {
+
+		ReconciliationLib::lockForCheck($eFinancialYear);
 
 		if($isRecognized) {
 			CheckLib::verify($eFinancialYear, self::CHECK_MANUAL, $manual['signature']);
 		} else {
 			CheckLib::unverify($eFinancialYear, self::CHECK_MANUAL);
 		}
+
+		Reconciliation::model()->commit();
 
 	}
 

@@ -41,3 +41,10 @@ Recoupement : 60 cm de haut pour 25 cm d'emprise et 7 capitules de 5 cm étagés
 
 ## Jugement à l'aveugle (reprise r5)
 Lot 37, trois juges. Les trois le nomment bleuet, sûrs, sur les capitules bleu vif à bord dentelé et cœur sombre au bout de tiges grêles ; seconde hypothèse lin. La t5 n'avait que 1 sur 3 (lin ×2). Défaut nommé par le juge exigeant : dans le rang, la fleur se lit bleue mais plus comme un bleuet, et la silhouette ne sert à rien. Port à 0,50 m, sous la fiche.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les têtes font penser à des roues à douze rayons, et l'une d'elles est coupée en deux.
+- Trait retenu : quatre têtes en étoile dentelée, sept fleurons fourchus écartés, un petit coeur bleu nuit ; des tiges raides et des lanières gris vert dressées.
+- Triangles 60 avant, 82 après, maximum 90.
+- À savoir : quatre têtes (la fiche en compte sept), et les tiges partent du pied au lieu de fourcher à mi-hauteur.
+- Source : cette fiche, aucune photo mesurée.

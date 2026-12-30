@@ -683,15 +683,17 @@ class ManagementFileLib {
 	 * année n'ait qu'une moyenne.
 	 *
 	 * Le dossier ne lit ni la saisie des années ni `startedAt` (R4) : une année ne se lit que sur des exercices clos
-	 * tenus en trésorerie qui la couvrent, et manque sinon (R48). Une structure sans activité annexe n'a rien à ranger,
-	 * et ses recettes entrent toutes.
+	 * tenus en trésorerie qui la couvrent, avec au moins une vente payée, et manque sinon (R48). Une structure sans
+	 * activité annexe n'a rien à ranger, et ses recettes entrent toutes.
 	 *
 	 * Le dossier ajoute à la carte :
 	 * - `unlisted`, les comptes qu'aucune racine de `MICRO_BA_ACCOUNTS` ne couvre et qui entrent, pour que la page les nomme ;
 	 * - `ancillary`, le total sorti au titre de l'activité annexe ;
 	 * - `vatRefund`, le remboursement forfaitaire de TVA de l'exercice, sorti du seuil mais compté dans le bénéfice ;
 	 * - `conditional`, la moyenne que donneraient les années d'avant le premier exercice comptées pour zéro, quand
-	 *   l'activité a pu commencer avec lui (R48, Q13), NULL sinon.
+	 *   l'activité a pu commencer avec lui (R48, Q13), NULL sinon. `carried` y donne ce que cette moyenne doit à des créances
+	 *   reprises à une ouverture, et `uncounted` les années que des aides ou des sommes à vérifier rendent incertaines
+	 *   (`ThresholdLib::getMicroBaUncounted()`), celle du premier exercice comprise, qui manque à la page.
 	 */
 	public static function computeMicroThreshold(\financialYear\FinancialYear $eFinancialYear): array {
 
@@ -743,8 +745,6 @@ class ManagementFileLib {
 
 		}
 
-		$missing = array_values(array_filter($years, fn(int $yearRead) => $coverage[$yearRead]['status'] !== ThresholdLib::COVERED));
-
 		// L'année du premier exercice, couverte à partir de lui seulement, ne se lit que pour la moyenne conditionnelle
 		$cFinancialYearReadByYear = array_intersect_key($cFinancialYearByYear, array_filter(
 			$coverageFirst,
@@ -753,6 +753,16 @@ class ManagementFileLib {
 
 		$reading = ThresholdLib::getMicroBaReceipts($cFinancialYearReadByYear, $categoriesByClass);
 
+		// Une année sans vente payée manque, même saisie à la main : le dossier ne lit aucune saisie (R4)
+		$unpaid = array_values(array_filter($reading['yearsUnpaid'], fn(int $yearRead) => $coverage[$yearRead]['status'] === ThresholdLib::COVERED));
+
+		foreach($reading['yearsUnpaid'] as $yearRead) {
+			$coverage[$yearRead]['status'] = ThresholdLib::MISSING;
+			$coverageFirst[$yearRead]['status'] = ThresholdLib::MISSING;
+		}
+
+		$missing = array_values(array_filter($years, fn(int $yearRead) => $coverage[$yearRead]['status'] !== ThresholdLib::COVERED));
+
 		$threshold = ThresholdLib::getAncillaryThreshold(ThresholdLib::MICRO_BA, $eFinancialYear, [
 			'startedAt' => NULL,
 			'isFirstExercise' => FALSE,
@@ -760,7 +770,11 @@ class ManagementFileLib {
 			'missing' => $missing,
 			'before' => [],
 			'unranged' => $unranged,
-			'partial' => array_values(array_filter($missing, fn(int $yearRead) => array_key_exists($yearRead, $unranged) === FALSE and $cFinancialYearByYear[$yearRead]->notEmpty())),
+			'partial' => array_values(array_filter($missing, fn(int $yearRead) => array_key_exists($yearRead, $unranged) === FALSE and in_array($yearRead, $unpaid, TRUE) === FALSE and $cFinancialYearByYear[$yearRead]->notEmpty())),
+			'unpaid' => $unpaid,
+			'unpaidOutside' => $reading['yearsUnpaidOutside'],
+			'carried' => array_diff_key(ThresholdLib::getMicroBaCarried($reading), array_flip($missing)),
+			'uncounted' => array_diff_key(ThresholdLib::getMicroBaUncounted($reading), array_flip($missing)),
 			'entered' => [],
 			'replaced' => [],
 		], $year + 1, $years);
@@ -800,6 +814,8 @@ class ManagementFileLib {
 			$threshold['conditional'] = [
 				'yearFirst' => $yearFirst,
 				'average' => round($total / count($years), 2),
+				'carried' => ThresholdLib::getMicroBaCarried($reading),
+				'uncounted' => ThresholdLib::getMicroBaUncounted($reading),
 			];
 
 		}

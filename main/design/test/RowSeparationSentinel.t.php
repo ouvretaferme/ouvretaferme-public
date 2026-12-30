@@ -59,14 +59,16 @@ class RowSeparationSentinelTest extends \dev\SentinelTest {
 
 	const IDLE_CLASSES = ['tr-even', 'util-table-even', 'tr-bordered', 'util-table-bordered'];
 
-	const DECLARED = [];
+	const DECLARED = [
+		'main/design/ui/Design.u.php:limeTableCompare' => 'démontre util-table-stack-bare, qui n\'a au bureau ni bandes ni filet',
+	];
 
 	// Relevé du 2026-12-01, repris sur origin/main le 2026-12-02 : 100 listes dans 64 fichiers, que leur package retire
 	// quand il retouche le tableau.
 	const DECLARED_IDLE = [
 		'accounting/bank/ui/Cashflow.u.php' => 2,
 		'accounting/cash/ui/Cash.u.php' => 1,
-		'accounting/fees/ui/Fees.u.php' => 4,
+		'accounting/fees/ui/Fees.u.php' => 1,
 		'accounting/financialYear/ui/ClosingSelection.u.php' => 1,
 		'accounting/financialYear/ui/ClosingSelfConsumption.u.php' => 1,
 		'accounting/financialYear/ui/FinancialYear.u.php' => 2,
@@ -83,22 +85,19 @@ class RowSeparationSentinelTest extends \dev\SentinelTest {
 		'base/network/ui/Producer.u.php' => 1,
 		'base/structure/ui/Invite.u.php' => 1,
 		'base/structure/ui/StructureCommunity.u.php' => 2,
-		'base/user/ui/UserSession.u.php' => 2,
 		'commercialisation/amap/ui/Contract.u.php' => 4,
-		'commercialisation/amap/ui/Customer.u.php' => 3,
+		'commercialisation/amap/ui/Customer.u.php' => 2,
 		'commercialisation/amap/ui/CustomerLink.u.php' => 1,
 		'commercialisation/amap/ui/Duty.u.php' => 1,
 		'commercialisation/amap/ui/Membership.u.php' => 1,
 		'commercialisation/amap/ui/MembershipRequest.u.php' => 1,
 		'commercialisation/amap/ui/Referent.u.php' => 2,
-		'commercialisation/amap/ui/Sheet.u.php' => 1,
 		'commercialisation/amap/ui/SubscriptionPayment.u.php' => 3,
 		'commercialisation/amap/ui/Volunteer.u.php' => 3,
 		'commercialisation/amap/ui/Wallet.u.php' => 2,
 		'commercialisation/external/ui/Document.u.php' => 3,
 		'commercialisation/external/ui/Line.u.php' => 2,
-		'commercialisation/pass/ui/Delivery.u.php' => 1,
-		'commercialisation/pass/ui/Offer.u.php' => 2,
+		'commercialisation/pass/ui/Offer.u.php' => 1,
 		'commercialisation/quotation/ui/Collect.u.php' => 3,
 		'commercialisation/quotation/ui/Community.u.php' => 3,
 		'commercialisation/quotation/ui/Contribute.u.php' => 1,
@@ -108,18 +107,13 @@ class RowSeparationSentinelTest extends \dev\SentinelTest {
 		'commercialisation/selling/ui/Customer.u.php' => 1,
 		'commercialisation/selling/ui/Invoice.u.php' => 2,
 		'commercialisation/selling/ui/Stall.u.php' => 1,
-		'community/moderation/ui/Moderation.u.php' => 1,
 		'community/forum/ui/Topic.u.php' => 1,
-		'framework/api/ui/Admin.u.php' => 2,
-		'framework/api/ui/ClientRequest.u.php' => 1,
 		'main/learning/ui/Course.u.php' => 1,
 		'main/learning/ui/DateEnrollment.u.php' => 1,
-		'main/learning/ui/DateUpcoming.u.php' => 1,
 		'main/learning/ui/Enrollment.u.php' => 1,
 		'main/learning/ui/EnrollmentQuestion.u.php' => 1,
 		'main/learning/ui/Progress.u.php' => 2,
 		'main/main/ui/Csv.u.php' => 1,
-		'main/presentation/ui/Disclosure.u.php' => 1,
 		'main/website/ui/Manage.u.php' => 2,
 		'production/aid/ui/Aid.u.php' => 1,
 		'crop/plant/ui/CommunityHome.u.php' => 1,
@@ -512,7 +506,7 @@ class RowSeparationSentinelTest extends \dev\SentinelTest {
 
 		// Sur les feuilles du socle, un lecteur qui ne trouve rien rendrait toute liste rouge ou toute bande verte
 		$this->assertTrue(in_array([['tr-bordered'], ['util-table-stack']], $this->rules, TRUE), 'le filet de rang de '.self::RULE_SHEET.' ne se lit plus (règle border-top: var(--table-row-rule) sur table.tr-bordered:not(.util-table-stack) introuvable) : la sentinelle ne sait plus quelles listes il sépare');
-		$this->assertTrue(in_array([['util-table-stack'], ['tbody-even']], $this->bands, TRUE), 'la bande d\'une util-table-stack ne se lit plus dans '.self::RULE_SHEET.' (règle background-color: var(--background-even) sur nth-child(even …) introuvable) : la sentinelle ne sait plus quelles listes alternent');
+		$this->assertTrue(in_array([['util-table-stack'], ['tbody-even', 'util-table-stack-bare']], $this->bands, TRUE), 'la bande d\'une util-table-stack ne se lit plus dans '.self::RULE_SHEET.' (règle background-color: var(--background-even) sur nth-child(even …) introuvable) : la sentinelle ne sait plus quelles listes alternent');
 		$this->assertTrue($this->cancels !== [], 'aucune annulation des bandes lue dans '.self::BAND_SHEET.' : si util-list-cards-surface ne pose plus les deux jetons de bande sur la même valeur, retirer ce contrôle, sinon réparer le lecteur');
 
 	}

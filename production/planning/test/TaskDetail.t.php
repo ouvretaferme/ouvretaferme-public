@@ -828,7 +828,12 @@ class TaskDetailTest extends HarvestFixtureTest {
 
 		}
 
-		\series\TaskLib::updateUser(new \Collection([\series\TaskLib::getById($eTask['id'])]), $this->getMember(), 'add');
+		// L'intervention du décor est faite, et `TaskLib::updateUser()` ne touche qu'une intervention à faire (décidé le
+		// 2026-12-18) : l'affectation se pose par `update()`, la page la lisant quel que soit le statut.
+		$eTaskAssigned = \series\TaskLib::getById($eTask['id']);
+		$eTaskAssigned['plannedUsers'] = array_merge($eTaskAssigned['plannedUsers'], [$member]);
+
+		\series\TaskLib::update($eTaskAssigned, ['plannedUsers']);
 
 		$cUser = $this->getWeekUsers($eTask, \Clock::week());
 
@@ -852,8 +857,52 @@ class TaskDetailTest extends HarvestFixtureTest {
 	}
 
 	/**
+	 * La page d'une intervention prend la garde des séries et du planning, d'où elle s'ouvre : un vendeur sans rôle de
+	 * production est refusé, l'observateur de la production la lit.
+	 */
+	public function testSellerRefused(): void {
+
+		if($this->requireTime() === FALSE) {
+			return;
+		}
+
+		$eTask = $this->createTaskMondayWednesday();
+		$eUserObserver = $this->getMemberObserver();
+
+		if($this->assertDecorPresent($eUserObserver->notEmpty(), 'un membre de la structure '.static::STRUCTURE.' sans le planning') === FALSE) {
+			return;
+		}
+
+		\user\ConnectionLib::setOnline($eUserObserver);
+
+		$eMember = $this->eStructure->getMember();
+		$call = fn() => get_debug_type($this->executePage('planning/taskDetail:history', ['id' => $this->eStructure['id'], 'task' => $eTask['id']], 'GET'));
+
+		$cMemberOnline = new \ReflectionProperty(\structure\MemberLib::class, 'cMemberOnline');
+		$actions = [];
+
+		foreach(['vendeur' => ['selling' => TRUE, 'productionObserve' => FALSE], 'observateur' => ['selling' => FALSE, 'productionObserve' => TRUE]] as $case => $rights) {
+
+			$eMemberRole = clone $eMember;
+			$eMemberRole['role'] = clone $eMember['role'];
+			$eMemberRole['role']->merge($rights + ['admin' => FALSE, 'planning' => \structure\Role::DENIED, 'accounting' => \structure\Role::DENIED, 'productionAnalyze' => FALSE]);
+
+			\structure\MemberLib::clearCache();
+			$cMemberOnline->setValue(NULL, [$eUserObserver['id'] => new \Collection([$this->eStructure['id'] => $eMemberRole])]);
+
+			$actions[$case] = $call();
+
+		}
+
+		\structure\MemberLib::clearCache();
+
+		$this->assertEquals(['vendeur' => \NotAllowedAction::class, 'observateur' => \ViewAction::class], $actions, 'la page d\'une intervention ne prend pas la garde de la production');
+
+	}
+
+	/**
 	 * Un membre sans le planning ne lit le temps de personne sur la page d'une intervention, qu'il ouvre
-	 * (`Task::canRead()`) : ni ligne due à un temps, ni jour saisi, ni écart de temps à l'Historique.
+	 * par son droit de lire la production : ni ligne due à un temps, ni jour saisi, ni écart de temps à l'Historique.
 	 */
 	public function testColleagueTimeWithoutPlanning(): void {
 

@@ -1,9 +1,19 @@
 div.tool-list {
 	display: flex;
-	align-items: start;
+	align-items: center;
 	flex-wrap: wrap;
 	line-height: 1.2;
 	gap: 0.5rem 1rem;
+}
+
+/* Le matériel qu'une intervention retire (ToolUi::getTakenList()) commence par son intitulé. Au téléphone il prend sa
+   ligne, et le matériel s'aligne dessous. */
+@media not all and (min-width: 768px) {
+
+	.tool-list-taken > .tool-list-title {
+		flex-basis: 100%;
+	}
+
 }
 
 a.tool-list-item {
@@ -11,4 +21,34 @@ a.tool-list-item {
 	align-items: center;
 	grid-auto-flow: column;
 	grid-column-gap: 0.5rem;
+}
+
+/* Un matériel choisi dans un formulaire d'intervention : son nombre, sa vignette, son nom */
+.tool-use {
+	display: flex;
+	align-items: center;
+	gap: var(--space-xs);
+	flex-grow: 1;
+}
+
+.tool-use-quantity {
+	display: flex;
+	align-items: center;
+	gap: var(--space-xs);
+	flex: none;
+	width: 8rem;
+	font-weight: normal;
+}
+
+/* Le nombre se saisit une fois le matériel choisi */
+.autocomplete-list .tool-use-quantity {
+	display: none;
+}
+
+/* Le matériel à retirer d'un formulaire (ToolUi::getRemovableGroup()), un par ligne : les coches, les nombres et les noms
+   s'y alignent */
+.tool-removable > .tool-use {
+	width: 100%;
+	justify-content: flex-start;
+	cursor: pointer;
 }

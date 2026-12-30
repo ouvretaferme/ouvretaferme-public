@@ -27,16 +27,18 @@ class PurchaseFolderTest extends ProofFixtureTest {
 
 	public function testInvoicingsAloneKeepTheFirstDepositScreen(): void {
 
-		$cProof = Proof::model()->select('id')->whereStatus('!=', Proof::DELETED)->getCollection();
-
-		foreach($cProof as $eProof) {
-			$eProof['status'] = Proof::DELETED;
-			ProofLib::update($eProof, ['status']); // Sans build() : la structure du cas n'a reçu que des factures, la mise à la corbeille n'est qu'un décor.
+		// Hors transaction, l'effacement qui suit viderait pour de bon les justificatifs de la structure
+		if($this->assertDecorPresent(Proof::model()->pdo()->inTransaction(), 'la transaction du test, qui rend les justificatifs effacés par le cas') === FALSE) {
+			return;
 		}
+
+		// Sans ProofLib::delete() : elle refuse un justificatif rattaché, et avec Pilotage elle garde les autres dans la
+		// corbeille, que les onglets comptent. Seules les lignes partent, aucun fichier du disque.
+		Proof::model()->all()->delete();
 
 		$eInvoicing = $this->createInvoicingReceived('', 88.0);
 
-		$this->assertEquals(0, array_sum(ProofLib::countByTab(ProofLib::getSearch(''))), 'contrôle du décor : aucun justificatif hors corbeille');
+		$this->assertEquals(0, array_sum(ProofLib::countByTab(ProofLib::getSearch(''))), 'contrôle du décor : aucun justificatif, corbeille comprise');
 		$this->assertTrue(ProofLib::countPurchaseInvoicings(ProofLib::getSearch('')) > 0, 'contrôle du décor : des factures reçues');
 
 		$this->assertEquals([], ProofLib::getTabs(ProofLib::getSearch('')), 'sans recherche, aucun onglet ne compte : l\'écran du premier dépôt reste');

@@ -33,6 +33,10 @@ class CleanTestStructureLib {
 
 		$rows = ['structure' => $structureIds];
 
+		// Le nombre de lignes de la table désignée que chaque colonne a déjà cherchées : elle ne cherche ensuite que celles qui
+		// s'y sont ajoutées depuis, une lecture pouvant parcourir toute une table faute d'index
+		$searched = [];
+
 		$pdo = \structure\Structure::model()->pdo();
 
 		for($pass = 1; $pass <= self::PASSES; $pass++) {
@@ -61,14 +65,18 @@ class CleanTestStructureLib {
 
 					$parentTable = $parent->getTable();
 
-					if(($rows[$parentTable] ?? []) === []) {
+					$parentIds = array_slice($rows[$parentTable] ?? [], $searched[$table][$property] ?? 0);
+
+					if($parentIds === []) {
 						continue;
 					}
+
+					$searched[$table][$property] = count($rows[$parentTable]);
 
 					$known = $rows[$table] ?? [];
 
 					$sql = 'SELECT id FROM '.$pdo->api->field($database).'.'.$pdo->api->field($table)
-						.' WHERE '.$pdo->api->field($property).' IN ('.implode(', ', $rows[$parentTable]).')';
+						.' WHERE '.$pdo->api->field($property).' IN ('.implode(', ', $parentIds).')';
 
 					if($known !== []) {
 						$sql .= ' AND id NOT IN ('.implode(', ', $known).')';

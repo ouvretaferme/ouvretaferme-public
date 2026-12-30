@@ -147,19 +147,13 @@ new \financialYear\FinancialYearPage(function($data) {
 	}, addValidate: ['acceptInventory'])
 	->write('doFile', function($data) {
 
-		// Envoi classique et non ajax, comme l'import OFX : la réponse est une redirection vers
-		// l'écran, pas des instructions ajax que personne n'interpréterait.
 		$fw = new FailWatch();
-
-		$url = \structure\StructureUi::urlConnected('/financialYear/inventory', $data->eStructure).'&id='.$data->e['id'];
 
 		\financialYear\InventoryLib::storeFile($data->e, $_FILES['inventoryFile'] ?? []);
 
-		if($fw->ko()) {
-			throw new RedirectAction($url.'&error='.$fw->getLast());
-		}
+		$fw->validate();
 
-		throw new RedirectAction($url.'&success=financialYear\\Inventory::fileStored');
+		throw new ReloadAction('financialYear', 'Inventory::fileStored');
 
 	}, addValidate: ['acceptInventory'])
 	->write('doDeleteFile', function($data) {

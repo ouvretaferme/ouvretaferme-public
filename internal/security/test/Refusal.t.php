@@ -21,6 +21,9 @@ class RefusalTest extends \dev\TransactionTest {
 	const DAY = '2026-08-20';
 	const HOUR = '2026-08-20 04:00:00';
 
+	// Une heure qu'aucun journal réel ne porte : le cas de l'interblocage la valide pour de bon
+	const HOUR_COMMITTED = '2001-08-20 04:00:00';
+
 	private array $thresholdsSaved;
 
 	protected function getTransactionModel(): \ModuleModel {
@@ -286,6 +289,84 @@ class RefusalTest extends \dev\TransactionTest {
 		RefusalLib::pour(self::HOUR);
 
 		$this->assertEquals([[self::USER, self::STRUCTURE, NULL, self::HOUR, 2]], $this->refusals(), 'une ligne arrivée après se compte au passage suivant');
+
+	}
+
+	/**
+	 * Un vrai interblocage : un autre processus tient une ligne de la table, que l'effacement de l'heure parcourt en entier,
+	 * puis en demande une que l'effacement a déjà prise. MySQL défait la transaction qui a le moins écrit, celle du relevé,
+	 * d'où les tâches de la file que l'autre écrit d'abord et n'a pas validées.
+	 */
+	public function testADeadlockedHourIsReplayed(): void {
+
+		[$refusals, $deletes, $result] = $this->outsideTestTransaction(function() {
+
+			$program = NULL;
+
+			// Ce qu'un lancement tué a laissé
+			$this->deleteCommitted();
+
+			try {
+
+				$this->error('Data access is not allowed: ', '/ferme/'.self::STRUCTURE, createdAt: '2001-08-20 04:10:00');
+
+				[$eRefusalFirst, $eRefusalLast] = array_map($this->createCommitted(...), ['2001-08-19 01:00:00', '2001-08-19 02:00:00']);
+
+				$program = $this->startLime('$mRefusal = \security\Refusal::model();
+					$mRefusal->beginTransaction();
+					for($task = 0; $task < 20; $task++) {
+						\queue\TaskLib::create(new \queue\Task(["reference" => 999999987, "action" => "security.test.refusal", "element" => NULL, "payload" => []]));
+					}
+					$mRefusal->select("id")->whereId('.(int)$eRefusalLast['id'].')->getForUpdate();
+					echo "tenue\n";
+					$deadline = hrtime(TRUE) + 30 * 1000000000;
+					while((int)$mRefusal->pdo()->selectUnique("SELECT COUNT(*) FROM performance_schema.data_lock_waits WHERE BLOCKING_THREAD_ID = PS_CURRENT_THREAD_ID()") === 0 and hrtime(TRUE) < $deadline) {
+						usleep(20000);
+					}
+					$mRefusal->select("id")->whereId('.(int)$eRefusalFirst['id'].')->getForUpdate();
+					$mRefusal->rollBack();');
+
+				$this->assertEquals('tenue', $program->readLine(), 'témoin : l\'autre processus tient sa ligne');
+
+				$queries = \Database::capture(fn() => RefusalLib::pour(self::HOUR_COMMITTED));
+
+				return [
+					array_values(array_filter($this->refusals(), fn(array $refusal) => $refusal[3] === self::HOUR_COMMITTED)),
+					count(array_filter($queries, fn(string $query) => str_contains($query, 'DELETE'))),
+					$program->finish()
+				];
+
+			} finally {
+				$program?->finish();
+				$this->deleteCommitted();
+			}
+
+		});
+
+		$this->assertEquals(0, $result['code'], 'l\'autre processus va au bout : '.$result['errors']);
+		$this->assertEquals(2, $deletes, 'témoin : le relevé a été défait, puis rejoué');
+		$this->assertEquals([[self::USER, self::STRUCTURE, NULL, self::HOUR_COMMITTED, 1]], $refusals, 'l\'heure est écrite, une fois');
+
+	}
+
+	private function createCommitted(string $hour): Refusal {
+
+		$eRefusal = new Refusal(['user' => new \user\User(['id' => self::USER_OTHER]), 'structure' => new \structure\Structure(), 'module' => NULL, 'hour' => $hour, 'count' => 1]);
+
+		RefusalLib::create($eRefusal);
+
+		return $eRefusal;
+
+	}
+
+	/** Les deux comptes ne sont à personne : tout ce qui les porte vient de ce test. */
+	private function deleteCommitted(): void {
+
+		$users = [self::USER, self::USER_OTHER];
+
+		// Le journal n'a pas de Lib d'écriture, et les refus d'un compte s'effacent en une écriture de masse
+		Refusal::model()->whereUser('IN', $users)->delete();
+		\dev\Error::model()->whereUser('IN', $users)->delete();
 
 	}
 

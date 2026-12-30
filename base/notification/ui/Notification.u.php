@@ -122,7 +122,7 @@ class NotificationUi {
 		return \main\DesignUi::getCounter($number > 0 ? $number : '', $tone);
 	}
 
-	public function getMenu(\structure\Structure $eStructure, ?string $section, \Collection $cNotificationHead, int $unseen, int $unread, array $featureOffer, bool $stamp): string {
+	public function getMenu(\structure\Structure $eStructure, ?string $section, \Collection $cNotificationHead, int $unseen, int $unread, array $featureOffer, bool $stamp, bool $settable): string {
 
 		$h = '<div class="dropdown-title notification-menu-head">';
 			$h .= '<a href="'.self::url($eStructure, $section).'" class="notification-menu-head-title">';
@@ -132,7 +132,9 @@ class NotificationUi {
 				}
 			$h .= '</a>';
 			$h .= $this->getCounter($unseen, 'solid');
-			$h .= '<a href="'.self::urlSettings($eStructure, $section).'" class="notification-menu-settings">'.\Asset::icon('gear-fill').'</a>';
+			if($settable) {
+				$h .= '<a href="'.self::urlSettings($eStructure, $section).'" class="notification-menu-settings">'.\Asset::icon('gear-fill').'</a>';
+			}
 		$h .= '</div>';
 
 		foreach($cNotificationHead as $eNotificationHead) {
@@ -221,12 +223,12 @@ class NotificationUi {
 
 		return \main\DesignUi::getStartPoster(
 			title: match($eStructure['type']) {
-				\structure\Structure::COMMUNITY => s("Les nouvelles de votre groupe, au moment où elles arrivent"),
+				\structure\Structure::COMMUNITY => s("Les nouvelles de {your}, au moment où elles arrivent", ['your' => \structure\StructureUi::getText($eStructure, 'your')]),
 				\structure\Structure::PRODUCER, \structure\Structure::SHOP, \structure\Structure::AMAP => s("Les commandes et les échéances, au moment où elles arrivent")
 			},
 			word: s("au moment où elles arrivent"),
 			content: '<p>'.match($eStructure['type']) {
-				\structure\Structure::COMMUNITY => s("L'arrivée et le départ des producteurs et des membres de l'équipe s'affichent ici, et chaque membre règle ce qu'il veut recevoir."),
+				\structure\Structure::COMMUNITY => s("L'arrivée ou le départ d'un producteur ou d'un membre de l'équipe. Chaque membre règle ce qu'il veut recevoir."),
 				\structure\Structure::PRODUCER => s("Une commande en boutique, une facture réglée, un entretien en retard. Chaque membre de l'équipe reçoit ce qui le concerne, et règle ce qu'il veut recevoir."),
 				\structure\Structure::SHOP, \structure\Structure::AMAP => s("Une commande en boutique, une facture réglée. Chaque membre de l'équipe reçoit ce qui le concerne, et règle ce qu'il veut recevoir.")
 			}.'</p>',
@@ -425,7 +427,7 @@ class NotificationUi {
 
 			return \main\DesignUi::getBlockEmpty(
 				s("Aucune notification à régler"),
-				s("Rien de ce que le site notifie aujourd'hui ne concerne cette structure.")
+				s("Aucune notification ne concerne cette structure pour l'instant.")
 			);
 
 		}
@@ -565,7 +567,7 @@ class NotificationUi {
 			NotificationSetting::PRODUCTION => s("Production"),
 			NotificationSetting::COMMERCIALISATION => s("Commercialisation"),
 			NotificationSetting::ACCOUNTING => s("Comptabilité"),
-			NotificationSetting::STRUCTURE => s("Équipe et groupes"),
+			NotificationSetting::STRUCTURE => s("Équipe, réseaux et groupes"),
 			NotificationSetting::LEARNING => s("Formations"),
 			NotificationSetting::SUBSCRIPTION => s("Abonnement")
 		};
@@ -639,16 +641,13 @@ class NotificationUi {
 
 		if($days === []) {
 
-			return \main\DesignUi::getBlockEmpty(s("Aucune notification"), match($eStructure['type']) {
-				\structure\Structure::COMMUNITY => s("L'arrivée et le départ des producteurs et des membres de l'équipe s'afficheront ici."),
-				\structure\Structure::PRODUCER, \structure\Structure::SHOP, \structure\Structure::AMAP => s("Les commandes, la vie de votre structure et les échéances de comptabilité s'afficheront ici.")
-			});
+			return \main\DesignUi::getBlockEmpty(s("Aucune notification"));
 
 		}
 
 		$h = $this->getDays($days);
 
-		$h .= \main\DesignUi::getCallout('info', s("Les notifications s'effacent au bout de {value} jours.", NotificationSetting::DAYS), 'notification-end');
+		$h .= \main\DesignUi::getCallout('info', s("Les notifications sont supprimées au bout de {value} jours.", NotificationSetting::DAYS), 'notification-end');
 
 		return $h;
 

@@ -29,15 +29,16 @@ class OfferUi {
 
 	public function getList(\shop\Shop $eShop, \shop\Date $eDate, \selling\Sale $eSaleReference, \Collection $cItemDue, float $priceDue, \Collection $cCategory, ?array $basketProducts, bool $canBasket, ?string $saleReference): string {
 
-		$eDate->expects(['productsIndex', 'productsEmpty', 'hasMenu']);
+		$eDate->expects(['deliveryDate', 'productsIndex', 'productsEmpty', 'hasMenu']);
 
 		$h = '';
 
 		if($eDate['productsEmpty']) {
 
 			$h .= '<div class="util-block-info">';
-				$h .= '<h4>'.s("Il n'y a pas encore de produit disponible à la vente !").'</h4>';
-				$h .= '<p>'.s("La vente est fermée pour le moment car votre producteur n'a pas encore indiqué les produits qu'il souhaite vous proposer.").'</p>';
+				$h .= $eDate['deliveryDate'] !== NULL ?
+					s("Aucun produit n'est en vente pour cette livraison.") :
+					s("Aucun produit n'est en vente pour le moment.");
 			$h .= '</div>';
 
 			return $h;
@@ -508,7 +509,7 @@ class OfferUi {
 
 				if($saleReference) {
 
-					$confirmEmpty = s("Votre commande n'a pas été modifiée, et votre ancienne commande reste valide. Confirmer ?");
+					$confirmEmpty = s("Annuler vos modifications ? Votre commande précédente reste valide.");
 					$labelEmpty = s("Annuler");
 					$urlEmpty = \shop\ShopUi::confirmationUrl($eShop, $eDate, $eSaleReference);
 
@@ -981,18 +982,35 @@ class OfferUi {
 		return $h;
 
 	}
+
+	/**
+	 * Une description en texte seul, pour une carte qui n'en garde ni la mise en forme ni les liens.
+	 *
+	 * Les entités se décodent après le retrait des balises : une balise que la personne a écrite en toutes lettres reste
+	 * du texte. Le texte rendu n'est donc pas encodé, et passe par `encode()` avant d'être affiché.
+	 */
+	public static function getDescriptionText(string $description): string {
+
+		// Les balises de bloc ne séparent pas les mots : sans cette espace, la fin
+		// d'un paragraphe se colle au début du suivant.
+		$text = strip_tags(preg_replace('/<(\/?(p|header|ol|ul|li|figure)|br)\b/', ' $0', $description));
+
+		return trim(preg_replace('/\s+/', ' ', html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+
+	}
+
 	/**
 	 * L'extrait de description que porte une carte en grille, coupé au dernier
 	 * mot entier, ou NULL quand la description tient sans coupe.
 	 *
 	 * C'est ce même test qui décide d'afficher « Lire la suite » : ce que le lien
 	 * révèle est exactement ce que l'extrait masque, jamais rien de plus.
+	 *
+	 * Comme `getDescriptionText()`, il rend un texte non encodé, qui passe par `encode()` avant d'être affiché.
 	 */
-	protected static function getDescriptionExcerpt(string $description): ?string {
+	public static function getDescriptionExcerpt(string $description): ?string {
 
-		// Les balises de bloc ne séparent pas les mots : sans cette espace, la fin
-		// d'un paragraphe se colle au début du suivant.
-		$text = trim(preg_replace('/\s+/', ' ', strip_tags(str_replace('<', ' <', $description))));
+		$text = self::getDescriptionText($description);
 
 		// Une description qui tient sur la carte y est affichée en entier : la
 		// couper pour n'en cacher que quelques mots donnerait un lien qui ne
@@ -1880,11 +1898,26 @@ class OfferUi {
 
 		$h = $this->getVatRateMissing($eStructure, $eCatalog['nProductVatRateMissing']);
 
-		$h .= $this->getListByCategory(
-			$cCategory,
-			$ccOffer,
-			fn(\Collection $cOffer) => $this->getListByCatalog($eStructure, $eCatalog, $cOffer)
-		);
+		// Au téléphone, la tête nomme les valeurs une fois pour tout le catalogue : seule la première catégorie la garde.
+		$headed = TRUE;
+
+		// Un seul groupe et une seule barre pour toutes les catégories : la sélection commencée dans l'une continue dans les autres.
+		$h .= '<div data-batch="#'.self::getBatchId($eCatalog).'">';
+			$h .= $this->getListByCategory(
+				$cCategory,
+				$ccOffer,
+				function(\Collection $cOffer) use($eStructure, $eCatalog, &$headed): string {
+
+					$h = $this->getListByCatalog($eStructure, $eCatalog, $cOffer, $headed);
+					$headed = FALSE;
+
+					return $h;
+
+				}
+			);
+		$h .= '</div>';
+
+		$h .= $this->getBatch($eCatalog);
 
 		return $h;
 
@@ -2153,7 +2186,7 @@ class OfferUi {
 
 	}
 
-	public function getListByCatalog(\structure\Structure $eStructure, Catalog $eCatalog, \Collection $cOffer): string {
+	public function getListByCatalog(\structure\Structure $eStructure, Catalog $eCatalog, \Collection $cOffer, bool $headed = TRUE): string {
 
 		\Asset::css('product', 'product.css');
 		\Asset::css('catalog', 'offerVariant.css');
@@ -2161,43 +2194,53 @@ class OfferUi {
 
 		$taxes = $eStructure->conf()['hasVat'] ? '<span class="util-annotation">'.self::getListTaxes($eStructure, $eCatalog['type']).'</span>' : '';
 
-		$h = '<div class="util-overflow util-overflow-md stick-xs mb-2">';
-			$h .= '<table class="tbody-even offer-family-table" data-batch="#batch-catalog">';
+		$canWrite = $eCatalog->canWrite();
+		$canWriteOffer = $eStructure->canWriteSelling();
+
+		$press = $canWrite ? ' '.\main\DesignUi::getListPress() : '';
+
+		$h = '<div class="util-overflow mb-2">';
+			$h .= '<table class="tbody-even offer-family-table util-table-stack '.($headed ? 'util-table-stack-headed ' : '').'util-list-cards" style="--list-state-columns: minmax(0, 1fr) auto auto; --util-table-stack-lead: 3rem; --table-stack-title-align: start">';
 				$h .= '<thead>';
 					$h .= '<tr>';
-						if($eCatalog->canWrite()) {
-							$h .= '<th class="td-checkbox">';
+						if($canWrite) {
+							$h .= '<th class="td-checkbox util-table-stack-table-only">';
 								$h .= '<label>';
-									$h .= '<input type="checkbox" class="batch-all" onclick="CatalogOffer.toggleSelection(this)"/>';
+									$h .= '<input type="checkbox" class="batch-all" onclick="CatalogOffer.toggleSelection(this, \'#'.self::getBatchId($eCatalog).'\')"/>';
 								$h .= '</label>';
 							$h .= '</th>';
 						} else {
-							$h .= '<th class="shop-product-group-readonly"></th>';
+							$h .= '<th class="shop-product-group-readonly util-table-stack-table-only"></th>';
 						}
-						$h .= '<th colspan="2">'.s("Produit").'</th>';
+						$h .= '<th colspan="2" class="util-table-stack-headed-subject">';
+							$h .= s("Produit");
+							if($eCatalog['type'] === \shop\Date::PRO) {
+								$h .= \main\DesignUi::getHeadBelow(s("Colisage"));
+							}
+						$h .= '</th>';
 						if($eCatalog['type'] === \shop\Date::PRO) {
-							$h .= '<th>'.s("Colisage").'</th>';
+							$h .= '<th class="util-table-stack-table-only">'.s("Colisage").'</th>';
 						}
-						$h .= '<th class="text-end">'.s("Prix").' '.$taxes.'</th>';
+						$h .= '<th class="text-end">';
+							$h .= s("Prix").' '.$taxes;
+							$h .= \main\DesignUi::getHeadBelow(match($eCatalog['availability']) {
+								Catalog::STOCK => s("Stock"),
+								Catalog::CUSTOM => s("Stock du catalogue")
+							});
+						$h .= '</th>';
 
-						switch($eCatalog['availability']) {
+						$h .= '<th class="util-table-stack-table-only">'.match($eCatalog['availability']) {
+							Catalog::STOCK => s("Stock"),
+							Catalog::CUSTOM => s("Stock du<br/>catalogue")
+						}.'</th>';
 
-							case Catalog::STOCK :
-								$h .= '<th>'.s("Stock").'</th>';
-								break;
+						$h .= '<th class="util-table-stack-table-only"></th>';
 
-							case Catalog::CUSTOM :
-								$h .= '<th>'.s("Stock du<br/>catalogue").'</th>';
-								break;
-
-						}
-
-						$h .= '<th></th>';
-
-						$h .= '<th class="text-center">';
+						// La largeur d'un interrupteur, pour que les prix tombent sous leur titre
+						$h .= '<th class="text-center'.($canWriteOffer ? '' : ' util-table-stack-table-only').'" style="--table-stack-value-width: 4.25rem">';
 							$h .= s("En vente");
 						$h .= '</th>';
-						if($eCatalog->canWrite()) {
+						if($canWriteOffer) {
 							$h .= '<th></th>';
 						}
 					$h .= '</tr>';
@@ -2209,7 +2252,7 @@ class OfferUi {
 
 						// Deux tbody, comme la liste des produits : le zébrage de table.tbody-even
 						// les traiterait sinon comme deux bandes et couperait la famille en deux.
-						$h .= '<tbody id="offer-family-'.$eOffer['id'].'" class="product-family product-family-open tbody-group tbody-group-head">';
+						$h .= '<tbody id="offer-family-'.$eOffer['id'].'" class="product-family product-family-open tbody-group tbody-group-head"'.$press.'>';
 							$h .= $this->getOneByCatalog($eCatalog, $eOffer, self::ROW_FAMILY);
 						$h .= '</tbody>';
 
@@ -2221,7 +2264,7 @@ class OfferUi {
 
 					} else {
 
-						$h .= '<tbody>';
+						$h .= '<tbody'.$press.'>';
 							$h .= $this->getOneByCatalog($eCatalog, $eOffer);
 						$h .= '</tbody>';
 
@@ -2231,8 +2274,6 @@ class OfferUi {
 
 			$h .= '</table>';
 		$h .= '</div>';
-
-		$h .= $this->getBatch($eCatalog);
 
 		return $h;
 
@@ -2246,27 +2287,32 @@ class OfferUi {
 		$isFamily = ($role === self::ROW_FAMILY);
 		$isVariant = ($role === self::ROW_VARIANT);
 
+		$canWrite = $eOffer->canWrite();
+		$url = '/catalog/offer:update?id='.$eOffer['id'];
+
 		$class = match($role) {
-			self::ROW_OFFER => '',
-			self::ROW_FAMILY => 'tr-title',
-			self::ROW_VARIANT => 'tr-sub'
+			self::ROW_OFFER => 'util-table-stack-lead',
+			self::ROW_FAMILY => 'tr-title util-table-stack-title-inline util-table-stack-title-check',
+			self::ROW_VARIANT => 'tr-sub util-table-stack-lead'
 		};
+
+		$getSettings = fn(bool $card = FALSE) => $this->getSettings($eOffer, $eCatalog['cCustomer'], $eCatalog['cCustomerGroup'], $eCatalog['cShop'], isAttached: ($isVariant and $eOffer['variantOf']->notEmpty()), withStock: ($eCatalog['availability'] === Catalog::CUSTOM), card: $card);
 
 		$h = '<tr class="'.$class.'">';
 
 			if($eCatalog->canWrite()) {
-				$h .= '<td class="td-checkbox">';
+				$h .= '<td class="td-checkbox util-table-stack-table-only">';
 					if($isVariant === FALSE) {
 						$h .= '<label>';
-							$h .= '<input type="checkbox" name="batch[]" value="'.$eOffer['id'].'" oninput="CatalogOffer.changeSelection()"/>';
+							$h .= '<input type="checkbox" name="batch[]" value="'.$eOffer['id'].'" oninput="CatalogOffer.changeSelection(\'#'.self::getBatchId($eCatalog).'\')"/>';
 						$h .= '</label>';
 					}
 				$h .= '</td>';
 			} else {
-				$h .= '<td class="shop-product-group-readonly"></td>';
+				$h .= '<td class="shop-product-group-readonly util-table-stack-table-only"></td>';
 			}
 
-			$h .= '<td class="td-vignette">';
+			$h .= '<td class="td-vignette util-table-stack-lead-cell">';
 				if($eProduct['vignette'] !== NULL) {
 					$h .= \product\ProductUi::getVignette($eProduct, $isVariant ? '2rem' : '3rem');
 				} else if($isVariant === FALSE and $eProduct['plant']->notEmpty()) {
@@ -2275,52 +2321,99 @@ class OfferUi {
 			$h .= '</td>';
 
 			$h .= '<td>';
+
 				$h .= match($role) {
 					self::ROW_OFFER => $uiProduct->getInfos($eProduct),
-					self::ROW_FAMILY => $this->getFamilyName($eOffer),
+					self::ROW_FAMILY => $this->getFamilyName($eOffer, card: TRUE),
 					self::ROW_VARIANT => \product\VariantUi::getListVariantName($eProduct, includeUnit: TRUE)
 				};
+
+				// Le colisage et les réglages s'écrivent aussi sous le nom, face au stock : dans leurs colonnes, util-list-state les
+				// rangerait sous le stock, chacun sur sa rangée, comme toute cellule qu'il ne nomme pas.
+				if($isFamily === FALSE and $eCatalog['type'] === \shop\Date::PRO and $eOffer['packaging'] !== NULL) {
+					$h .= '<div class="color-muted util-table-stack-card-only">'.$this->getPackaging($eOffer).'</div>';
+				}
+
+				$settings = $getSettings(card: TRUE);
+
+				if($settings !== '') {
+					$h .= '<div class="badges util-table-stack-card-only">'.$settings.'</div>';
+				}
+
 			$h .= '</td>';
 
 			if($eCatalog['type'] === \shop\Date::PRO) {
-				$h .= '<td class="td-min-content">';
+				$h .= '<td class="td-min-content util-table-stack-table-only">';
 					if($isFamily === FALSE) {
-						if($eOffer['packaging'] !== NULL) {
-							$h .= $eOffer->quick('packaging', s("Colis de {value}", \product\UnitUi::getValue($eOffer['packaging'], $eProduct['unit'], TRUE)));
-						} else {
-							$h .= $eOffer->quick('packaging', \util\TextUi::none());
-						}
+						$h .= $eOffer->quick('packaging', ($eOffer['packaging'] !== NULL) ? $this->getPackaging($eOffer) : \util\TextUi::none());
 					}
 				$h .= '</td>';
 			}
 
-			$h .= '<td class="text-end" style="white-space: nowrap">';
-				$h .= $this->getPriceCell($eOffer, $role);
-			$h .= '</td>';
+			// Le prix d'une tête tient au téléphone devant son interrupteur, où celui d'un rang tient sa colonne.
+			if($isFamily) {
 
-			$h .= '<td class="shop-product-available t-highlight" id="product-available-'.$eOffer['id'].'">';
-				// Le stock personnalisé se compte par format, pas par famille : la tête n'en a pas
-				// à annoncer, et une cellule vide ici dit exactement cela.
+				$h .= '<td class="text-end util-table-stack-table-only" style="white-space: nowrap">';
+					$h .= $this->getPriceCell($eOffer, $role);
+				$h .= '</td>';
+
+			} else {
+
+				$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text" style="white-space: nowrap">';
+					$h .= '<div class="util-table-stack-table-only">'.$this->getPriceCell($eOffer, $role).'</div>';
+					$h .= '<div class="util-table-stack-card-only">'.$this->getPriceCard($eOffer).'</div>';
+				$h .= '</td>';
+
+			}
+
+			// Le stock personnalisé se compte par format, pas par famille : la tête n'en a pas
+			// à annoncer, et une cellule vide ici dit exactement cela.
+			$h .= '<td class="shop-product-available t-highlight '.($isFamily ? 'util-table-stack-table-only' : 'util-list-state').'" id="catalog-available-'.$eOffer['id'].'">';
 				if($isFamily === FALSE) {
-					$h .= $this->getAvailability($eOffer, TRUE);
+					$h .= $this->getAvailabilityCell($eOffer);
 				}
 			$h .= '</td>';
 
-			$h .= '<td class="offer-settings-cell">';
+			$h .= '<td class="offer-settings-cell util-table-stack-table-only">';
 				$h .= '<div class="offer-settings">';
-					$h .= $this->getSettings($eOffer, $eCatalog['cCustomer'], $eCatalog['cCustomerGroup'], $eCatalog['cShop'], isAttached: ($isVariant and $eOffer['variantOf']->notEmpty()), withStock: ($eCatalog['availability'] === Catalog::CUSTOM));
+					$h .= $getSettings();
 				$h .= '</div>';
 			$h .= '</td>';
 
-			$h .= '<td class="text-center">';
-				$h .= $this->toggle($eOffer);
+			// Qui ne fait que lire n'a ni interrupteur ni crayon au téléphone : l'état de l'offre se lit sous son prix.
+			$h .= '<td class="text-center'.($isFamily ? '' : ($canWrite ? ' util-table-stack-action' : ' util-table-stack-table-only')).'">';
+
+				if($isFamily) {
+
+					$price = $this->getPriceCard($eOffer);
+
+					if($price !== '') {
+						$h .= '<div class="color-text util-table-stack-card-only" style="display: inline-block; margin-right: var(--space-sm)">'.$price.'</div>';
+					}
+
+				}
+
+				if($canWrite) {
+					$h .= $this->toggle($eOffer);
+					$h .= '<a href="'.$url.'" class="ml-1 util-table-stack-card-only'.($isFamily ? '' : ' util-link-cover').'">'.\Asset::icon('pencil-fill').'</a>';
+				} else {
+					$h .= '<div class="util-table-stack-table-only">'.$this->toggle($eOffer).'</div>';
+				}
+
 			$h .= '</td>';
 
-			if($eOffer->canWrite()) {
+			if($canWrite) {
 
-				$h .= '<td class="td-min-content">';
-					$h .= '<a href="/catalog/offer:update?id='.$eOffer['id'].'" class="btn btn-only-icon btn-color-primary">'.\Asset::icon('gear-fill').'</a> ';
-					$h .= '<a data-ajax="/catalog/offer:doDelete" class="btn btn-only-icon btn-outline-primary" data-confirm="'.($isFamily ? $this->getFamilyDeleteConfirm($eOffer) : s("Voulez-vous vraiment supprimer ce produit de ce catalogue ?")).'" post-id="'.$eOffer['id'].'">'.\Asset::icon('trash-fill').'</a>';
+				$delete = 'data-ajax="/catalog/offer:doDelete" post-id="'.$eOffer['id'].'" data-confirm="'.$this->getDeleteConfirm($eOffer).'"';
+
+				// Une tête se retire au pied de son panneau : son rang porte déjà le bouton qui la déplie
+				if($isFamily === FALSE) {
+					$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('trash', s("Supprimer"), 'danger', $delete));
+				}
+
+				$h .= '<td class="td-min-content util-table-stack-table-only">';
+					$h .= '<a href="'.$url.'" class="btn btn-only-icon btn-color-primary">'.\Asset::icon('gear-fill').'</a> ';
+					$h .= '<a '.$delete.' class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('trash-fill').'</a>';
 				$h .= '</td>';
 
 			}
@@ -2329,6 +2422,15 @@ class OfferUi {
 
 		return $h;
 
+	}
+
+	protected function getPackaging(Offer $eOffer): string {
+		return s("Colis de {value}", \product\UnitUi::getValue($eOffer['packaging'], $eOffer['product']['unit'], TRUE));
+	}
+
+	/** Ce que demande la suppression d'une ligne de catalogue, depuis la liste comme depuis son panneau. */
+	protected function getDeleteConfirm(Offer $eOffer): string {
+		return $eOffer->isFamily() ? $this->getFamilyDeleteConfirm($eOffer) : s("Voulez-vous vraiment supprimer ce produit de ce catalogue ?");
 	}
 
 	/**
@@ -2389,8 +2491,10 @@ class OfferUi {
 	 * Le compteur dit ce que le catalogue porte, pas ce que la famille compte : « 1 variante sur 3 »
 	 * quand deux sœurs sont restées dehors (parti pris P4 de la planche). C'est le seul endroit de
 	 * l'écran qui peut le dire.
+	 *
+	 * Dans une carte du téléphone, `$card`, le nom est le sujet du rang.
 	 */
-	protected function getFamilyName(Offer $eOffer): string {
+	protected function getFamilyName(Offer $eOffer, bool $card = FALSE): string {
 
 		$eProduct = $eOffer['product'];
 
@@ -2403,7 +2507,7 @@ class OfferUi {
 
 			$h .= '<div>';
 
-				$h .= '<a href="'.\product\ProductUi::url($eProduct).'" class="product-item-label-name">'.encode($eProduct['name']).'</a>';
+				$h .= '<a href="'.\product\ProductUi::url($eProduct).'" class="product-item-label-name'.($card ? ' util-list-subject' : '').'">'.encode($eProduct['name']).'</a>';
 
 				$h .= ' <a class="btn btn-outline-primary btn-sm product-family-toggle" onclick="CatalogOfferVariant.toggleFamily(this)">';
 					$h .= $count.' '.\Asset::icon('chevron-down').\Asset::icon('chevron-up');
@@ -2486,7 +2590,30 @@ class OfferUi {
 
 	}
 
-	protected function getPrice(Offer $eOffer, bool $canUpdate = TRUE): string {
+	/**
+	 * Le prix sur une carte du téléphone, que son rang ouvre en panneau pour le corriger : ni saisie sur place, ni
+	 * cadenas à basculer. Le cadenas ouvert reste, en signe, devant un prix que le catalogue fixe, avec les mots que son
+	 * panneau en dit.
+	 *
+	 * Une variante y écrit le prix de sa famille, qu'elle porte, et non « = » : au téléphone, la tête a pu sortir de
+	 * l'écran.
+	 */
+	protected function getPriceCard(Offer $eOffer): string {
+
+		if($eOffer->hasOwnPrice() === FALSE) {
+			return $eOffer->followsFamilyPrice() ? $this->getPrice($eOffer, canUpdate: FALSE) : '';
+		}
+
+		$padlock = ($eOffer['priceSource'] === Offer::OFFER) ?
+			'<span class="color-muted">'.\Asset::icon('unlock').'<span class="util-icon-name">'.self::getPriceSourceWording($eOffer)['info'].'</span></span> ' :
+			'';
+
+		return $this->getPrice($eOffer, canUpdate: FALSE, before: $padlock);
+
+	}
+
+	/** `$before`, du HTML, précède le prix en vigueur, sous le prix barré quand il y en a un. */
+	protected function getPrice(Offer $eOffer, bool $canUpdate = TRUE, string $before = ''): string {
 
 		$h = '';
 
@@ -2499,7 +2626,7 @@ class OfferUi {
 		} else {
 			$field = 'price';
 		}
-		$price = self::getPriceValue($eOffer, $eOffer['price'], $unit);
+		$price = $before.self::getPriceValue($eOffer, $eOffer['price'], $unit);
 
 		if($canUpdate) {
 
@@ -2529,11 +2656,22 @@ class OfferUi {
 
 	}
 
+	/** La barre d'un catalogue est à lui : il s'ouvre en panneau au-dessus d'une livraison, qui a la sienne. */
+	protected static function getBatchId(Catalog $eCatalog): string {
+		return $eCatalog->empty() ? 'batch-catalog' : 'batch-catalog-'.$eCatalog['id'];
+	}
+
 	public function getBatch(Catalog $eCatalog = new Catalog()): string {
 
 		$menu = '';
 
 		if($eCatalog->notEmpty()) {
+
+			// Au téléphone, la carte cache la case de tête, qui passe dans la barre.
+			$menu .= '<label class="batch-item hide-md-up">'; // au bureau, chaque catégorie montre sa case et la barre n'a pas à tout cocher
+				$menu .= new \util\FormUi()->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'oninput' => 'CatalogOffer.toggleCatalog(this, \'#'.self::getBatchId($eCatalog).'\')']);
+				$menu .= '<span>'.s("Tout sélectionner").'</span>';
+			$menu .= '</label>';
 
 			$menu .= '<a data-ajax-submit="/catalog/offer:doUpdateStatusCollection" post-status="'.Offer::ACTIVE.'" data-confirm="'.s("Activer ces produits ?").'" class="batch-item">';
 				$menu .= \Asset::icon('toggle-on');
@@ -2552,50 +2690,50 @@ class OfferUi {
 			$danger .= '<span>'.s("Supprimer").'</span>';
 		$danger .= '</a>';
 
-		return \util\BatchUi::group('batch-catalog', $menu, $danger, title: s("Pour les produits sélectionnés"));
+		return \util\BatchUi::group(self::getBatchId($eCatalog), $menu, $danger, title: s("Pour les produits sélectionnés"));
 
 	}
 
-	protected function getSettings(Offer $eOffer, \Collection $cCustomer, \Collection $cCustomerGroup, \Collection $cShop, bool $isAttached = FALSE, bool $withStock = TRUE): string {
+	protected function getSettings(Offer $eOffer, \Collection $cCustomer, \Collection $cCustomerGroup, \Collection $cShop, bool $isAttached = FALSE, bool $withStock = TRUE, bool $card = FALSE): string {
 
 		$settings = [];
 		$eProduct = $eOffer['product'];
 
+		// Dans une carte, le point d'une marque en texte tient la place du pictogramme, sauf devant un nombre seul, que le
+		// pictogramme explique.
+		$getBadge = fn(string $class, string $icon, string $value, bool $alone = FALSE) =>
+			'<span class="badge '.$class.($card ? ' badge-long badge-text-sm-down' : '').'">'.(($icon === '' or ($card and $alone === FALSE)) ? '' : \Asset::icon($icon).' ').$value.'</span>';
+
 		$settings[] = $isAttached ? '' : match($eOffer['promotion']) {
-			Offer::BASIC => '<span class="badge badge-info">'.\Asset::icon('star-fill').' '.s("Mis en avant").'</span>',
-			Offer::NEW => '<span class="badge badge-info">'.\Asset::icon('star-fill').' '.s("Nouveauté").'</span>',
-			Offer::WEEK => '<span class="badge badge-info">'.\Asset::icon('star-fill').' '.s("Produit de la semaine").'</span>',
-			Offer::MONTH => '<span class="badge badge-info">'.\Asset::icon('star-fill').' '.s("Produit du mois").'</span>',
-			Offer::CUSTOM => '<span class="badge badge-info">'.\Asset::icon('star-fill').' '.encode($eOffer['promotionCustom']).'</span>',
+			Offer::BASIC => $getBadge('badge-info', 'star-fill', s("Mis en avant")),
+			Offer::NEW => $getBadge('badge-info', 'star-fill', s("Nouveauté")),
+			Offer::WEEK => $getBadge('badge-info', 'star-fill', s("Produit de la semaine")),
+			Offer::MONTH => $getBadge('badge-info', 'star-fill', s("Produit du mois")),
+			Offer::CUSTOM => $getBadge('badge-info', 'star-fill', encode($eOffer['promotionCustom'])),
 			Offer::NONE => '',
 		};
 
 		if($isAttached === FALSE and $eOffer['limitMin']) {
-			$settings[] = '<span class="badge badge-primary">'.s("minimum {value}", self::getSettingsQuantity($eOffer, $eOffer['limitMin'])).'</span>';
+			$settings[] = $getBadge('badge-primary', '', s("minimum {value}", self::getSettingsQuantity($eOffer, $eOffer['limitMin'])));
 		}
 
 		if($isAttached === FALSE and $eOffer['limitMax']) {
-			$settings[] = '<span class="badge badge-primary">'.s("maximum {value}", self::getSettingsQuantity($eOffer, $eOffer['limitMax'])).'</span>';
+			$settings[] = $getBadge('badge-primary', '', s("maximum {value}", self::getSettingsQuantity($eOffer, $eOffer['limitMax'])));
 		}
 
-		// Les badges de restriction ne lisent pas la liste des fiches, mais l'appel reste : il ne rend rien
-		// quand aucune fiche restreinte n'existe plus, et le badge ne doit pas paraître pour elles.
+		// Une liste d'autorisation qui ne nomme plus que des fiches supprimées ferme encore l'offre à tous
+		// (`OfferLib::dissociateRestriction()` y garde la dernière entrée) : son badge paraît donc sans lire les fiches.
 		if($isAttached === FALSE and ($eOffer['limitCustomers'] or $eOffer['limitGroups'])) {
-
-			$settings[] = new \selling\CustomerUi()->getRestrictions(
-				$cCustomer->find(fn($eCustomer) => in_array($eCustomer['id'], $eOffer['limitCustomers'])),
-				$cCustomerGroup->find(fn($eCustomerGroup) => in_array($eCustomerGroup['id'], $eOffer['limitGroups'])),
-				fn() => '<span class="badge badge-primary">'.\Asset::icon('people-fill').' '.(count($eOffer['limitCustomers']) + count($eOffer['limitGroups'])).'</span>'
-			);
-
+			$settings[] = $getBadge('badge-primary', 'people-fill', count($eOffer['limitCustomers']) + count($eOffer['limitGroups']), alone: TRUE);
 		}
 
+		// Une fiche exclue puis supprimée n'écarte plus personne : le badge ne paraît que pour des fiches qui existent.
 		if($isAttached === FALSE and ($eOffer['excludeCustomers'] or $eOffer['excludeGroups'])) {
 
 			$settings[] = new \selling\CustomerUi()->getRestrictions(
 				$cCustomer->find(fn($eCustomer) => in_array($eCustomer['id'], $eOffer['excludeCustomers'])),
 				$cCustomerGroup->find(fn($eCustomerGroup) => in_array($eCustomerGroup['id'], $eOffer['excludeGroups'])),
-				fn() => '<span class="badge badge-outline badge-primary">'.\Asset::icon('people-fill').' '.(count($eOffer['excludeCustomers']) + count($eOffer['excludeGroups'])).'</span>'
+				fn() => $getBadge('badge-outline badge-primary', 'people-fill', count($eOffer['excludeCustomers']) + count($eOffer['excludeGroups']), alone: TRUE)
 			);
 
 		}
@@ -2604,7 +2742,7 @@ class OfferUi {
 
 			$settings[] = new \shop\ShopUi()->getRestrictions(
 				$cShop->find(fn($eShop) => in_array($eShop['id'], $eOffer['limitShops'])),
-				fn() => '<span class="badge badge-primary">'.\Asset::icon('shop').' '.count($eOffer['limitShops']).'</span>'
+				fn() => $getBadge('badge-primary', 'shop', count($eOffer['limitShops']), alone: TRUE)
 			);
 
 		}
@@ -2613,13 +2751,13 @@ class OfferUi {
 
 			$settings[] = new \shop\ShopUi()->getRestrictions(
 				$cShop->find(fn($eShop) => in_array($eShop['id'], $eOffer['excludeShops'])),
-				fn() => '<span class="badge badge-outline badge-primary">'.\Asset::icon('shop').' '.count($eOffer['excludeShops']).'</span>'
+				fn() => $getBadge('badge-outline badge-primary', 'shop', count($eOffer['excludeShops']), alone: TRUE)
 			);
 
 		}
 
 		if($withStock and $eProduct->acceptStock() and $eProduct['stock'] !== NULL) {
-			$settings[] = '<span class="badge badge-primary">'.\Asset::icon('clock-history').' '.s("stock {value}", \product\UnitUi::getValue($eProduct['stock'], $eProduct['unit'])).'</span>';
+			$settings[] = $getBadge('badge-primary', 'clock-history', s("stock {value}", \product\UnitUi::getValue($eProduct['stock'], $eProduct['unit'])));
 		}
 
 		$priceProduct = $eProduct[$eOffer['type'].'Price'];
@@ -2630,12 +2768,12 @@ class OfferUi {
 		) {
 
 			if($priceProduct !== NULL) {
-				$settings[] = '<span class="badge badge-primary">'.\Asset::icon('info-circle').' '.s("prix de base {value}", \util\TextUi::money(self::getPriceDisplayed($eOffer, $priceProduct))).'</span>';
+				$settings[] = $getBadge('badge-primary', 'info-circle', s("prix de base {value}", \util\TextUi::money(self::getPriceDisplayed($eOffer, $priceProduct))));
 			} else {
-				$settings[] = '<span class="badge badge-primary">'.\Asset::icon('exclamation-circle').' '.match($eOffer['type']) {
+				$settings[] = $getBadge('badge-primary', 'exclamation-circle', match($eOffer['type']) {
 					Offer::PRIVATE => s("Produit de base non vendu aux particuliers"),
 					Offer::PRO => s("Produit de base non vendu aux professionnels"),
-				}.'</span>';
+				});
 			}
 
 		}
@@ -2644,9 +2782,13 @@ class OfferUi {
 
 		if($priceSteps) {
 
-			$settings[] = (count($priceSteps) === 1) ?
-				\product\ProductUi::getVolumes($priceSteps, $eProduct['unit'], $eOffer['packaging']):
-				'<span class="badge badge-primary">'.\Asset::icon('graph-down-arrow').' '.p("{value} palier", "{value} paliers", count($priceSteps)).'</span>';
+			if(count($priceSteps) > 1) {
+				$settings[] = $getBadge('badge-primary', 'graph-down-arrow', p("{value} palier", "{value} paliers", count($priceSteps)));
+			} else if($card) {
+				$settings[] = $getBadge('badge-info', '', \product\ProductUi::getVolumeText(array_first($priceSteps), $eProduct['unit'], $eOffer['packaging']));
+			} else {
+				$settings[] = \product\ProductUi::getVolumes($priceSteps, $eProduct['unit'], $eOffer['packaging']);
+			}
 
 		}
 
@@ -2660,7 +2802,7 @@ class OfferUi {
 				$period = s("jusqu'au {value}", \util\DateUi::numeric($eOffer['limitEndAt']));
 			}
 
-			$settings[] = '<span class="badge badge-primary">'.\Asset::icon('calendar-range').' '.$period.'</span>';
+			$settings[] = $getBadge('badge-primary', 'calendar-range', $period);
 
 		}
 
@@ -2672,7 +2814,7 @@ class OfferUi {
 
 		return ($eOffer['packaging'] === NULL) ?
 			\product\UnitUi::getValue($value, $eOffer['product']['unit']):
-			s("{value} colis", $value);
+			s("{value} colis", \product\UnitUi::getValue($value, NULL));
 
 	}
 
@@ -2738,13 +2880,14 @@ class OfferUi {
 
 			$encapsulate = fn($list) => '<span>'.s("Uniquement vendu à {value}", $list).'</span>';
 
-			$limits[] = $named ?
+			// Une liste qui ne nomme plus que des fiches supprimées garde l'offre fermée, et se dit par son nombre
+			$limits[] = ($named ?
 				new \selling\CustomerUi()->getRestrictions(
 					$cCustomer->find(fn($eCustomer) => in_array($eCustomer['id'], $eOffer['limitCustomers'])),
 					$cCustomerGroup->find(fn($eCustomerGroup) => in_array($eCustomerGroup['id'], $eOffer['limitGroups'])),
 					$encapsulate
 				) :
-				new \selling\CustomerUi()->getRestrictionsCount($eOffer['limitCustomers'], $eOffer['limitGroups'], $encapsulate);
+				'') ?: new \selling\CustomerUi()->getRestrictionsCount($eOffer['limitCustomers'], $eOffer['limitGroups'], $encapsulate);
 
 		}
 
@@ -2791,22 +2934,47 @@ class OfferUi {
 
 	}
 
-	public function getAvailability(Offer $eOffer, bool $canUpdate): string {
+	/**
+	 * Le stock d'une ligne de catalogue, dans la forme de la table et dans celle de la carte du téléphone : la liste et la
+	 * réponse de l'interrupteur écrivent la même cellule. Les produits d'une livraison restent un tableau à toutes les
+	 * largeurs et n'ont que la première, `getAvailability()`.
+	 *
+	 * La carte ne montre un geste qu'à qui peut le faire. La table laisse au serveur le refus de la modification.
+	 */
+	public function getAvailabilityCell(Offer $eOffer): string {
+
+		$canUpdate = match($eOffer['catalog']->getAvailability()) {
+			Catalog::CUSTOM => $eOffer->canWrite(),
+			Catalog::STOCK => $eOffer['product']->canStock()
+		};
+
+		$h = '<div class="util-table-stack-table-only">'.$this->getAvailability($eOffer, TRUE).'</div>';
+		$h .= '<div class="util-table-stack-card-only">'.$this->getAvailability($eOffer, $canUpdate, card: TRUE).'</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le stock d'une offre, ou ce qui la retient de la vente. `$card` donne la forme d'une carte du téléphone, où une pastille
+	 * se touche et où un texte se lit.
+	 */
+	public function getAvailability(Offer $eOffer, bool $canUpdate, bool $card = FALSE): string {
 
 		if(
 			$eOffer['catalog']->empty() or
 			$eOffer['catalog']['availability'] === Catalog::CUSTOM
 		) {
-			return $this->getCustomAvailability($eOffer, $canUpdate);
+			return $this->getCustomAvailability($eOffer, $canUpdate, card: $card);
 		} else {
-			return $this->getStockAvailability($eOffer, $canUpdate);
+			return $this->getStockAvailability($eOffer, $canUpdate, card: $card);
 		}
 
 	}
 
-	public function getStockAvailability(Offer $eOffer, bool $canUpdate): string {
+	public function getStockAvailability(Offer $eOffer, bool $canUpdate, bool $card = FALSE): string {
 
-		return $this->getAvailabilityTemplate($eOffer, function() use ($eOffer, $canUpdate) {
+		return $this->getAvailabilityTemplate($eOffer, function() use ($eOffer, $canUpdate, $card) {
 
 			$eProduct = $eOffer['product'];
 
@@ -2816,12 +2984,12 @@ class OfferUi {
 
 				if($eProduct['stock'] === NULL) {
 
-					$available = '<span class="badge badge-success">'.\Asset::icon('check-circle-fill').' '.s("Illimité").'</span>';
+					$available = self::getAvailabilityUnlimited($canUpdate, card: $card);
 
 				} else {
 
 					if($eProduct['stock'] === 0.0) {
-						$available = '<span class="badge badge-danger">'.\Asset::icon('x-circle-fill').' '.s("Rupture de stock").'</span>';
+						$available = self::getAvailabilityBadge('badge-danger', 'x-circle-fill', s("Rupture de stock"), $canUpdate, card: $card);
 					} else {
 
 						$color = 'neutral';
@@ -2836,40 +3004,55 @@ class OfferUi {
 
 						}
 
-						$available = '<span class="badge badge-'.$color.'">'.\Asset::icon('check-circle-fill').' '.$eProduct['stock'].' <small>'.\product\UnitUi::getSingular($eProduct['unit'], short: TRUE).'</small></span>';
+						$value = $card ?
+							\product\UnitUi::getValue($eProduct['stock'], $eProduct['unit'], short: TRUE) :
+							$eProduct['stock'].' <small>'.\product\UnitUi::getSingular($eProduct['unit'], short: TRUE).'</small>';
+
+						$available = self::getAvailabilityBadge('badge-'.$color, 'check-circle-fill', $value, $canUpdate, card: $card);
 
 					}
 
 				}
 
-				$h = '<a href="/product/stock:update?id='.$eProduct['id'].'" class="util-quick">'.$available.'</a>';
+				if($card and $canUpdate === FALSE) {
+					$h = $available;
+				} else {
+					$h = '<a href="/product/stock:update?id='.$eProduct['id'].'" class="util-quick">'.$available.'</a>';
+				}
 
 				if($packagingNumber !== NULL) {
-					$h .= '<span class="offer-packaging-stock">'.\Asset::icon('arrow-right').' '.p("{value} colis", "{value} colis", $packagingNumber).'</span>';
+
+					// Sous la pastille : à côté d'elle, il prendrait sa largeur au nom du produit
+					$h .= $card ?
+						'<div class="util-annotation">'.s("{value} colis", \product\UnitUi::getValue($packagingNumber, NULL)).'</div>' :
+						'<span class="offer-packaging-stock">'.\Asset::icon('arrow-right').' '.p("{value} colis", "{value} colis", $packagingNumber).'</span>';
+
 				}
 
 				return $h;
 
+			} else if($card and $canUpdate === FALSE) {
+				return self::getAvailabilityUnlimited($canUpdate, card: $card);
 			} else {
 				return '<a data-ajax="/product/stock:doEnableStock" post-id="'.$eProduct['id'].'" class="btn btn-sm btn-outline-primary">'.s("Activer le stock").'</a>';
 			}
 
-		});
+		}, card: $card);
 
 	}
 
-	public function getCustomAvailability(Offer $eOffer, bool $canUpdate): string {
+	public function getCustomAvailability(Offer $eOffer, bool $canUpdate, bool $card = FALSE): string {
 
-		return $this->getAvailabilityTemplate($eOffer, function() use ($eOffer, $canUpdate) {
+		return $this->getAvailabilityTemplate($eOffer, function() use ($eOffer, $canUpdate, $card) {
 
 			if($eOffer['available'] === NULL) {
 
-				$available = '<span class="badge badge-success">'.\Asset::icon('check-circle-fill').' '.s("Illimité").'</span>';
+				$available = self::getAvailabilityUnlimited($canUpdate, card: $card);
 
 			} else {
 
 				if($eOffer['available'] === 0.0) {
-					$available = '<span class="badge badge-danger">'.\Asset::icon('x-circle-fill').' '.s("Rupture de stock").'</span>';
+					$available = self::getAvailabilityBadge('badge-danger', 'x-circle-fill', s("Rupture de stock"), $canUpdate, card: $card);
 				} else {
 
 					if($eOffer['packaging'] === NULL) {
@@ -2878,7 +3061,9 @@ class OfferUi {
 						$unit = s("colis");
 					}
 
-					$available = '<span class="badge badge-neutral">'.\Asset::icon('check-circle-fill').' '.$eOffer['available'].' '.$unit.'</span>';
+					$number = $card ? \product\UnitUi::getValue($eOffer['available'], NULL) : $eOffer['available'];
+
+					$available = self::getAvailabilityBadge('badge-neutral', 'check-circle-fill', $number.' '.$unit, $canUpdate, card: $card);
 				}
 
 			}
@@ -2889,11 +3074,11 @@ class OfferUi {
 				return $available;
 			}
 
-		});
+		}, card: $card);
 
 	}
 
-	public function getAvailabilityTemplate(Offer $eOffer, \Closure $active): string {
+	public function getAvailabilityTemplate(Offer $eOffer, \Closure $active, bool $card = FALSE): string {
 
 		$h = '';
 
@@ -2902,23 +3087,48 @@ class OfferUi {
 			switch($eOffer['status']) {
 
 				case Offer::ACTIVE :
+					if($eOffer->isProductDisabled()) {
+						$h .= self::getAvailabilityBadge('', 'x-circle-fill', s("Produit désactivé"), card: $card);
 					// La boutique ne propose pas un produit sans taux (`OfferLib::findAvailable()`), quel que soit son stock
-					$h .= ($eOffer['product']->acceptVatRate() === FALSE) ?
-						'<span class="badge badge-danger">'.\Asset::icon('x-circle-fill').' '.s("TVA à paramétrer").'</span>' :
-						$active();
+					} else if($eOffer['product']->acceptVatRate() === FALSE) {
+						$h .= self::getAvailabilityBadge('badge-danger', 'x-circle-fill', s("TVA à paramétrer"), card: $card);
+					} else {
+						$h .= $active();
+					}
 					break;
 
 				case Offer::INACTIVE :
-					$h .= '<span class="badge">'.\Asset::icon('x-circle-fill').' '.s("Pas en vente").'</span>';
+					$h .= self::getAvailabilityBadge('', 'x-circle-fill', s("Pas en vente"), card: $card);
 					break;
 
 			};
 
 		} else {
-			$h .= '<span class="badge badge-neutral">'.\Asset::icon('x-circle-fill').' '.s("Supprimé").'</span>';
+			$h .= self::getAvailabilityBadge('badge-neutral', 'x-circle-fill', s("Supprimé"), card: $card);
 		}
 
 		return $h;
+
+	}
+
+	/** Un stock sans limite n'appelle rien : dans une carte, sa pastille reste neutre. */
+	protected static function getAvailabilityUnlimited(bool $canUpdate, bool $card): string {
+		return self::getAvailabilityBadge($card ? 'badge-neutral' : 'badge-success', 'check-circle-fill', s("Illimité"), $canUpdate, card: $card);
+	}
+
+	/**
+	 * La pastille d'une disponibilité. Dans une carte, elle perd son pictogramme, prend la forme d'un bouton quand
+	 * `$canUpdate` l'ouvre et s'écrit sinon en texte. `$value` arrive en HTML.
+	 */
+	protected static function getAvailabilityBadge(string $class, string $icon, string $value, bool $canUpdate = FALSE, bool $card = FALSE): string {
+
+		$class = ($class === '') ? 'badge' : 'badge '.$class;
+
+		if($card) {
+			return '<span class="'.($canUpdate ? 'btn btn-badge btn-sm '.$class : $class.' badge-text-sm-down').'">'.$value.'</span>';
+		} else {
+			return '<span class="'.$class.'">'.\Asset::icon($icon).' '.$value.'</span>';
+		}
 
 	}
 
@@ -2937,7 +3147,7 @@ class OfferUi {
 		if($e['cProduct']->empty()) {
 
 			$h = '<div class="util-block-info">';
-				$h .= '<p>'.s("Vous devez d'abord renseigner les produits que vous souhaitez proposer à la vente dans votre ferme !").'</p>';
+				$h .= '<p>'.s("Renseignez d'abord les produits que vous vendez.").'</p>';
 				$h .= '<a href="'.\structure\StructureUi::urlSellingProducts($eStructure).'" class="btn btn-secondary">'.s("Renseigner mes produits").'</a>';
 			$h .= '</div>';
 
@@ -3050,8 +3260,16 @@ class OfferUi {
 			// (2026-09-08) : chaque branche rend désormais au moins un champ, y compris une
 			// sous-ligne privée qui suit le prix de sa famille, laquelle n'avait rien à enregistrer
 			// et n'avait donc pas de bouton.
+			$delete = '';
+
+			// Au téléphone, où la carte cache la corbeille de son rang. Une offre propre à une livraison garde la sienne.
+			if($e['catalog']->notEmpty()) {
+				// Au bureau, le rang porte sa corbeille.
+				$delete .= '<a data-ajax="/catalog/offer:doDelete" post-id="'.$e['id'].'" data-confirm="'.$this->getDeleteConfirm($e).'" class="btn btn-outline-danger ml-1 hide-md-up">'.s("Supprimer du catalogue").'</a>';
+			}
+
 			$h .= $form->group(
-				content: $form->submit(s("Enregistrer"))
+				content: $form->submit(s("Enregistrer")).$delete
 			);
 
 		$h .= $form->close();
@@ -3376,7 +3594,7 @@ class OfferUi {
 		);
 
 		$body .= $form->group(
-			s("Interdire ce produit à certains clients").\util\FormUi::info(s("Nous vous recommandons d'utiliser l'interdiction avec précaution car vos clients pourraient voir qu'ils ne peuvent pas acheter ce produit s'ils consultent votre boutique sans être connecté.")),
+			s("Interdire ce produit à certains clients").\util\FormUi::info(s("Ces clients voient quand même ce produit tant qu'ils ne sont pas connectés à votre boutique.")),
 			new \selling\CustomerUi()->getExcludeFields($form, $e)
 		);
 
@@ -3397,7 +3615,7 @@ class OfferUi {
 	 */
 	protected static function getExclusiveRule(): string {
 
-		return \main\DesignUi::getCallout('info', s("Autoriser et interdire ne se combinent pas sur un même produit."));
+		return \main\DesignUi::getCallout('info', s("Vous ne pouvez pas à la fois autoriser et interdire un même produit."));
 
 	}
 
@@ -3447,7 +3665,7 @@ class OfferUi {
 			'date' => s("Vente"),
 			'limitStartAt' => s("Proposer pour les commandes livrées à partir de"),
 			'limitEndAt' => s("Proposer pour les commandes livrées jusqu'au"),
-			'limitMin' => s("Quantité minimale demandée en cas de commande"),
+			'limitMin' => s("Quantité minimale par commande"),
 			'limitMax' => s("Quantité maximale autorisée par commande"),
 			'priceSteps' => s("Remise sur volume"),
 			'limitCustomers' => s("Autoriser ce produit uniquement à certains clients"),
@@ -3469,7 +3687,7 @@ class OfferUi {
 					Offer::NEW => s("Mise en avant avec mention « Nouveauté »"),
 					Offer::WEEK => s("Mise en avant avec mention « Produit de la semaine »"),
 					Offer::MONTH => s("Mise en avant avec mention « Produit du mois »"),
-					Offer::CUSTOM => s("Mise en avant une mention personnalisée")
+					Offer::CUSTOM => s("Mise en avant avec mention personnalisée")
 				];
 				break;
 
@@ -3510,7 +3728,7 @@ class OfferUi {
 
 			case 'limitShops' :
 				\shop\ShopUi::getLimitAutocomplete($d);
-				$d->after = \util\FormUi::info(s("Vide, ce produit va sur toutes les boutiques qui prennent ce catalogue."));
+				$d->after = \util\FormUi::info(s("Vide, ce produit est proposé sur toutes les boutiques où ce catalogue est en vente."));
 				break;
 
 			case 'excludeShops' :

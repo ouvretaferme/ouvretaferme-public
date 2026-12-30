@@ -21,7 +21,7 @@ Plant adulte de chou frisé (kale, type « Scotch curled », 'Reflex', 'Oldenbor
 - **Blette** : touffe qui part du sol, grandes feuilles cloquées sur des côtes jaunes ou rouges. Le kale n'a pas de côte colorée et ses feuilles partent d'une tige en l'air.
 - **Brocoli** : tige épaisse et feuillage bleuté aussi, mais une tête en dôme sombre au sommet. Le kale n'a pas de tête, seulement des feuilles.
 
-## Couleurs (quatre au plus)
+## Couleurs du tour 4, remplacées par celles de la reprise
 - Sombre : `#33574a`, les feuilles extérieures (vert bleuté).
 - Moyen : `#5a8268`, les jeunes feuilles du cœur.
 - Clair : `#aab592`, la tige nue (vert grisé pâle), qui porte le plus fort contraste avec le bouquet sombre.
@@ -54,7 +54,7 @@ Le modèle du tour 4 a été lu à l'aveugle comme un papayer ou un manioc par l
 ### Couleurs de la reprise (trois)
 - Sombre : `#3e6560`, les feuilles basses et extérieures (vert bleuté glauque).
 - Moyen : `#6a9289`, les feuilles hautes du panache, plus claires parce qu'elles prennent la lumière.
-- Clair : `#a3b39c`, le court pied de tige.
+- Clair : `#a3b39c`, le court pied de tige ; `#b6c6ab`, la côte des feuilles.
 
 ### Tours (captures `chou-kale-n-r1` à `r5`)
 - r1 : tige raccourcie et feuillée jusqu'en bas ; les feuilles basses sortent en branches raides, le plant se lit en arbuste.
@@ -66,3 +66,11 @@ Le modèle du tour 4 a été lu à l'aveugle comme un papayer ou un manioc par l
 ## Jugement à l'aveugle
 
 Au lot 16, la version t4 n'a été nommée par aucun juge : tous l'ont lue comme un papayer. Au lot 19, la reprise r5 est nommée chou kale par les 3 juges, qui hésitent tous. En deuxième hypothèse, ils citent le bananier, l'aubergine ou l'artichaut.
+
+## Version 5.6, 2026-12-22
+- Trait 2 de la reprise, changé : le pied nu est court mais se voit, environ un quart de la hauteur à hauteur d'homme, au lieu de 5 cm. Il est épais et disparait sous les feuilles basses qui retombent, ce qui l'écarte du papayer.
+- Trait 1 de la reprise, précisé : dix-sept feuilles en trois étages, un bouquet rond et plein, plus large en bas qu'en haut. L'étage du bas retombe, celui du milieu s'arque, le coeur se dresse.
+- Trait 3 de la reprise, changé : la feuille est un ovale plissé en éventail, au bord ondulé, et non un ruban étroit. Les rubans, essayés, font une silhouette éparse.
+- Couleurs : `#b6c6ab` en plus, une côte pâle sur chaque feuille. `#3e6560`, `#6a9289` et `#a3b39c` inchangées.
+- Triangles 194 avant, 274 après, maximum 291.
+- Source : cette fiche, aucune photo mesurée.

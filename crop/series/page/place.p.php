@@ -211,8 +211,6 @@ new Page(function($data) use($viewSoil, $ungrouped, $given) {
 
 		$refusesClosed($data);
 
-		\structure\MemberLib::addHelper($data->e['structure'], \series\PlaceLib::HELPER_EDITING);
-
 		if(
 			$data->source === 'series' or
 			$data->source === 'cultivation'

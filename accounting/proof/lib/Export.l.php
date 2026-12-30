@@ -14,6 +14,15 @@ namespace proof;
  * `justificatifs.csv` porte ce que le justificatif dit de lui-même et relie chaque fichier à ses
  * rattachements.
  *
+ * Un justificatif de plusieurs pages part en un PDF. Une page que l'assemblage ne lit pas part à côté, telle
+ * qu'elle est stockée : elle s'ouvre parfois ailleurs, et l'archive ne perd rien de ce qui est gardé. Le
+ * tableau nomme les fichiers réellement écrits, et le rang de chaque page à vérifier.
+ *
+ * Une structure sans aucun exercice, qui tient ses justificatifs sans tenir sa comptabilité ou avant son premier
+ * exercice, télécharge les siens par année civile de leur date, ou de leur dépôt sans date : rien d'autre ne
+ * découpe ses justificatifs, et ses rattachements ne nomment aucun exercice. Le contenu et les chemins restent
+ * ceux de l'archive d'un exercice.
+ *
  * L'archive s'écrit sur le disque, un fichier à la fois : un exercice peut porter des centaines de
  * fichiers de plusieurs mégaoctets, qui ne tiennent pas ensemble en mémoire.
  */
@@ -28,7 +37,24 @@ class ExportLib {
 	 */
 	public static function getByFinancialYear(\financialYear\FinancialYear $eFinancialYear, array $folders): \Collection {
 
-		$cProof = self::applyFinancialYear(Proof::model()->select(['id', 'name', 'fileName', 'type', 'files', 'status', 'nature', 'date', 'number', 'amount', 'vatByRate', 'thirdPartyName', 'thirdParty' => ['name'], 'folder', 'customFolder' => ['name'], 'createdAt']), $eFinancialYear, $eFinancialYear['id'] === \financialYear\FinancialYearLib::getAll()->first()['id'])
+		return self::getByModel(self::applyFinancialYear(new ProofModel(), $eFinancialYear, $eFinancialYear['id'] === \financialYear\FinancialYearLib::getAll()->first()['id']), $folders);
+
+	}
+
+	/**
+	 * Les justificatifs d'une année civile, pour une structure sans exercice (`getYears()`), comme ceux d'un
+	 * exercice dans `getByFinancialYear()`.
+	 */
+	public static function getByYear(int $year, array $folders): \Collection {
+
+		return self::getByModel(self::applyYear(new ProofModel(), $year), $folders);
+
+	}
+
+	private static function getByModel(ProofModel $mProof, array $folders): \Collection {
+
+		$cProof = $mProof
+			->select(['id', 'name', 'fileName', 'type', 'files', 'status', 'nature', 'date', 'number', 'amount', 'vatByRate', 'thirdPartyName', 'thirdParty' => ['name'], 'folder', 'customFolder' => ['name'], 'createdAt'])
 			->sort(new \Sql('COALESCE(m1.date, DATE(m1.createdAt)), m1.id'))
 			->getCollection(index: 'id');
 
@@ -72,6 +98,55 @@ class ExportLib {
 	}
 
 	/**
+	 * Les années civiles que porte la date d'un justificatif à archiver, la plus récente en tête, pour une
+	 * structure qui n'a aucun exercice. Une année où seul court un contrat d'emprunt ou de location n'en fait
+	 * pas partie : aucun exercice ne la borne, et la liste irait sinon jusqu'à une année arbitraire. Aucune
+	 * année pour une structure qui a un exercice : son archive se découpe par exercice.
+	 */
+	public static function getYears(): array {
+
+		if(\financialYear\FinancialYearLib::getAll()->notEmpty()) {
+			return [];
+		}
+
+		return self::applyArchivable(new ProofModel())
+			->select([
+				'year' => new \Sql('YEAR(COALESCE(m1.date, DATE(m1.createdAt)))', 'int')
+			])
+			->group(new \Sql('YEAR(COALESCE(m1.date, DATE(m1.createdAt)))'))
+			->sort(['year' => SORT_DESC])
+			->getCollection()
+			->getColumn('year');
+
+	}
+
+	/**
+	 * Un justificatif part avec l'année de sa date, ou à défaut de son dépôt. Un contrat d'emprunt ou de location
+	 * vaut en plus pour chaque année qui suit, où il court (DO-9), comme pour chaque exercice qui suit.
+	 */
+	public static function applyYear(ProofModel $mProof, int $year): ProofModel {
+
+		$date = 'YEAR(COALESCE(m1.date, DATE(m1.createdAt)))';
+
+		$cited = [
+			$date.' = '.$year,
+			'(m1.folder IN ('.$mProof->format(Proof::LOAN).', '.$mProof->format(Proof::LEASE).') AND '.$date.' <= '.$year.')',
+		];
+
+		return self::applyArchivable($mProof->where(new \Sql('('.implode(' OR ', $cited).')', 'bool')));
+
+	}
+
+	/** Sans la corbeille, et seulement si le fichier est encore là. */
+	private static function applyArchivable(ProofModel $mProof): ProofModel {
+
+		return $mProof
+			->where(new FileModel()->whereProof(new \Sql('m1.id'))->whereHash('!=', NULL)->existsSql())
+			->whereStatus('!=', Proof::DELETED);
+
+	}
+
+	/**
 	 * Un justificatif part avec l'exercice de ce qu'il justifie : l'exercice de l'écriture, la date de
 	 * l'opération bancaire ou de la ligne de caisse. Celui qui ne justifie rien part avec l'exercice
 	 * de sa date, ou à défaut de son dépôt, comme celui qui est rangé dans un dossier, fixe ou libre
@@ -79,7 +154,7 @@ class ExportLib {
 	 * d'emprunt ou de location vaut en plus pour chaque exercice qui suit sa date, où il court
 	 * (DO-9). Le dernier exercice (`$isLast`) prend aussi les dates
 	 * postérieures à sa fin, qu'aucun exercice ne porte encore. Sans la corbeille, et seulement si le
-	 * fichier est encore là.
+	 * fichier est encore là (`applyArchivable()`).
 	 */
 	public static function applyFinancialYear(ProofModel $mProof, \financialYear\FinancialYear $eFinancialYear, bool $isLast): ProofModel {
 
@@ -112,10 +187,7 @@ class ExportLib {
 			'(m1.folder IN ('.$mProof->format(Proof::LOAN).', '.$mProof->format(Proof::LEASE).')'.(($endDate === NULL) ? '' : ' AND '.$date.' <= '.$mProof->format($endDate)).')',
 		];
 
-		return $mProof
-			->where(new \Sql('('.implode(' OR ', $cited).')', 'bool'))
-			->where(new FileModel()->whereProof(new \Sql('m1.id'))->whereHash('!=', NULL)->existsSql())
-			->whereStatus('!=', Proof::DELETED);
+		return self::applyArchivable($mProof->where(new \Sql('('.implode(' OR ', $cited).')', 'bool')));
 
 	}
 
@@ -145,11 +217,7 @@ class ExportLib {
 		} else {
 			$name = $eProof['name'].'.'.$downloadExtension;
 		}
-		$name = $clean($name);
-
-		$extension = pathinfo($name, PATHINFO_EXTENSION);
-		$base = ($extension === '') ? $name : mb_substr($name, 0, -mb_strlen($extension) - 1);
-		$suffix = ($extension === '') ? '' : '.'.$extension;
+		[$base, $suffix] = self::splitExtension($clean($name));
 
 		$date = $eProof->getDate();
 
@@ -162,7 +230,20 @@ class ExportLib {
 			$directory = substr($date, 0, 7);
 		}
 
-		$prefix = $directory.'/'.$date.' '.$base;
+		return self::getFreePath($directory.'/'.$date.' '.$base, $suffix, $paths);
+
+	}
+
+	/** Le nom d'un fichier et son extension, point compris. */
+	private static function splitExtension(string $name): array {
+
+		$extension = pathinfo($name, PATHINFO_EXTENSION);
+
+		return ($extension === '') ? [$name, ''] : [mb_substr($name, 0, -mb_strlen($extension) - 1), '.'.$extension];
+
+	}
+
+	private static function getFreePath(string $prefix, string $suffix, array &$paths): string {
 
 		$path = $prefix.$suffix;
 		$position = 2;
@@ -179,9 +260,10 @@ class ExportLib {
 
 	/**
 	 * Écrit l'archive dans un fichier temporaire et rend son chemin, à retirer par l'appelant après
-	 * l'envoi. Chaque contenu passe par un fichier temporaire, retiré aussitôt ajouté.
+	 * l'envoi. Chaque contenu passe par un fichier temporaire, retiré aussitôt ajouté. `$getCsv` rend le
+	 * tableau, et n'est appelé qu'une fois les fichiers écrits : `addProof()` dit alors lesquels y sont.
 	 */
-	public static function build(\Collection $cProof, string $csv): string {
+	public static function build(\Collection $cProof, \Closure $getCsv): string {
 
 		// tempnam() crée le fichier qu'il nomme, et PharData n'écrit qu'un nom en .zip : l'archive prend
 		// un nom voisin, et le fichier créé par tempnam() est retiré. L'extension zip n'est pas installée
@@ -197,32 +279,69 @@ class ExportLib {
 		// 8,0 s (mesuré par l'architecte, passe 10).
 		$archive->startBuffering();
 
+		$paths = array_fill_keys($cProof->getColumn('exportPath'), TRUE);
+
 		foreach($cProof as $eProof) {
-
-			$temporary = tempnam(sys_get_temp_dir(), 'proof');
-
-			try {
-
-				// La passe de nuit peut effacer les fichiers entre la lecture de la liste et l'envoi.
-				if(FileLib::write($eProof, $temporary) === FALSE) {
-					continue;
-				}
-
-				$archive->addFile($temporary, $eProof['exportPath']);
-
-			} finally {
-				unlink($temporary);
-			}
-
+			self::addProof($archive, $eProof, $paths);
 		}
 
-		$archive->addFromString(self::CSV, $csv);
+		$archive->addFromString(self::CSV, $getCsv($cProof));
 
 		$archive->stopBuffering();
 
 		unset($archive);
 
 		return $file;
+
+	}
+
+	/**
+	 * Pose sur le justificatif les chemins de ses fichiers dans l'archive (`exportFiles`) et le rang de ses
+	 * pages à vérifier (`exportUnread`). La passe de nuit peut effacer un fichier entre la lecture de la liste
+	 * et l'envoi : il n'a alors que son rang.
+	 */
+	private static function addProof(\PharData $archive, Proof $eProof, array &$paths): void {
+
+		$files = [];
+		$pages = [];
+
+		$cFileUnread = new \Collection();
+		$temporary = tempnam(sys_get_temp_dir(), 'proof');
+
+		try {
+
+			if(FileLib::write($eProof, $temporary, $cFileUnread)) {
+				$archive->addFile($temporary, $eProof['exportPath']);
+				$files[] = $eProof['exportPath'];
+			}
+
+		} finally {
+			unlink($temporary);
+		}
+
+		foreach($cFileUnread as $eFile) {
+
+			$pages[] = $eFile['position'];
+
+			$content = FileLib::getContent($eFile);
+
+			// Une page seule est déjà partie telle qu'elle est stockée
+			if(
+				$eProof['files'] === 1 or
+				$content === NULL
+			) {
+				continue;
+			}
+
+			$path = self::getFreePath(self::splitExtension($eProof['exportPath'])[0].' page '.$eFile['position'], '.'.$eFile->getExtension(), $paths);
+
+			$archive->addFromString($path, $content);
+			$files[] = $path;
+
+		}
+
+		$eProof['exportFiles'] = $files;
+		$eProof['exportUnread'] = $pages;
 
 	}
 

@@ -17,12 +17,11 @@ Rosette formée, au potager, de l'automne à la récolte en hiver. La montée à
 ## Confusions et ce qui sépare
 - **Épinard** : rosette trois fois plus large, vert très sombre, feuilles en fer de lance pointues. La mâche est minuscule, vert moyen, ses feuilles sont rondes au bout.
 - **Pourpier** : tiges charnues rougeâtres qui rampent et se ramifient, petites feuilles épaisses en coin. La mâche n'a pas de tige, toutes ses feuilles partent du collet.
-- **Jeune laitue** : vert tendre et clair, bord ondulé, feuilles qui se recouvrent vers un cœur qui pomme. La mâche a des feuilles séparées en étoile, à bord lisse et entier, sans cœur pommé.
+- **Jeune laitue** : vert franc et clair, bord frisé, feuilles qui se dressent vers un cœur vert jaune refermé en bouquet. La mâche a des feuilles séparées en étoile, couchées, à bord lisse et entier, sans cœur.
 
 ## Couleurs (quatre au plus)
-- Sombre : `#163d1a`, les pétioles, au collet : ils dessinent l'étoile et détachent les cuillères les unes des autres.
-- Moyen : `#22592a` et `#347238`, le limbe des feuilles du tour, quatre feuilles pour le premier et trois pour le second.
-- Clair : `#3a843c`, les feuilles du cœur.
+- Sombre et moyen : `#2c6a30` et `#3a843c`, les feuilles du tour.
+- Clair : `#5aa548`, les feuilles du cœur.
 
 ## Sources
 - RHS, [Valerianella locusta](https://www.rhs.org.uk/plants/67250/wd/details) : rosette de feuilles tendres en cuillère ; et [Cornsalad 'Medaillon'](https://www.rhs.org.uk/plants/119538/valerianella-locusta-medaillon/details) : hauteur jusqu'à 10 cm, emprise 0 à 10 cm.
@@ -63,4 +62,12 @@ Lot 29, trois juges. La q est lue mâche par un juge sur trois (hésitant), épi
 
 ## Modèle
 
-`mache.js`, 60 triangles, 4 couleurs, d 0,12, h 0,02 (rapport hauteur sur emprise 0,17). Généré par Blender depuis `mache.blend` (skill 3d). Sept feuilles au tour, de 4 triangles et d'une seule couleur chacune (quatre `#22592a`, trois `#347238`), longues de 4 cm, larges de 3 cm, couchées à 11° entre 0,5 et 1,5 cm du sol ; quatre feuilles au cœur `#3a843c`, une de 6 triangles et trois de 4, relevées de 30° jusqu'à 2 cm ; sept pétioles `#163d1a` de 2 triangles, longs de 2 cm. Ce module garde le compte de triangles et les quatre couleurs de la version q et en change la construction : les jugements ci-dessus ne portent pas sur lui.
+`mache.js`, 60 triangles, 3 couleurs, d 0,12, h 0,02 (rapport hauteur sur emprise 0,17). Généré par Blender depuis `mache.blend` (skill 3d).
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des feuilles à bout carré, aussi sombres que l'épinard.
+- Trait retenu : douze cuillères à bout arrondi, par paires croisées, le coeur plus clair que le tour.
+- Couleurs : `#163d1a`, `#22592a` et `#347238` disparaissent ; `#2c6a30` (le tour) et `#5aa548` (le coeur) entrent ; `#3a843c` passe du coeur au tour. Trois couleurs au lieu de quatre.
+- Triangles 60 avant, 60 après, maximum 90.
+- Écart à la fiche : le pétiole noir-vert à part, retenu à la version q, n'y est plus : c'est l'écart entre les cuillères qui dessine l'étoile.
+- Source : cette fiche, aucune photo mesurée.

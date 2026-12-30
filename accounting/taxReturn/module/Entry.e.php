@@ -251,6 +251,43 @@ class Entry extends EntryElement {
 					\util\DateLib::isValid($text)
 				);
 
+			})
+			// Une date que fixe un exercice voisin se recopie de l'exercice, elle ne se corrige pas (PeriodLib)
+			->addAfterCheck('previous', function(?string $text, \PropertyList $l): bool {
+				return (
+					$l->isBuilt('code') === FALSE or
+					PeriodLib::getProperty($this['code']) !== 'startDate' or
+					\financialYear\FinancialYearLib::getPreviousFinancialYear($this['financialYear'])->empty()
+				);
+			})
+			->addAfterCheck('next', function(?string $text, \PropertyList $l): bool {
+				return (
+					$l->isBuilt('code') === FALSE or
+					PeriodLib::getProperty($this['code']) !== 'endDate' or
+					\financialYear\FinancialYearLib::getNextFinancialYear($this['financialYear'])->empty()
+				);
+			})
+			// Une liasse ne déclare une autre date que celle de l'exercice que dans le même mois
+			->addAfterCheck('openingMonth', function(?string $text, \PropertyList $l): bool {
+				return (
+					$l->isBuilt('code') === FALSE or
+					PeriodLib::getProperty($this['code']) !== 'startDate' or
+					PeriodLib::acceptDate($text, $this['financialYear']['startDate'])
+				);
+			})
+			->addAfterCheck('closingMonth', function(?string $text, \PropertyList $l): bool {
+				return (
+					$l->isBuilt('code') === FALSE or
+					PeriodLib::getProperty($this['code']) !== 'endDate' or
+					PeriodLib::acceptDate($text, $this['financialYear']['endDate'])
+				);
+			})
+			->addAfterCheck('order', function(?string $text, \PropertyList $l): bool {
+				return (
+					$l->isBuilt('code') === FALSE or
+					PeriodLib::getProperty($this['code']) === NULL or
+					PeriodLib::acceptOrder($this['financialYear'], $this['code'], $text)
+				);
 			});
 
 	}

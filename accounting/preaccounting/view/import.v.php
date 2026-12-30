@@ -6,4 +6,10 @@ new AdaptativeView('/@/import/importer', function($data, StructureTemplate $t) {
 	echo new \preaccounting\ImportUi()->getContent($data->eStructure, $data->month, $data->sources, $data->count);
 
 });
+
+new AdaptativeView('all', function($data, PanelTemplate $t) {
+
+	return new \preaccounting\ImportUi()->getAll($data->eStructure, $data->summary, $data->grid);
+
+});
 ?>

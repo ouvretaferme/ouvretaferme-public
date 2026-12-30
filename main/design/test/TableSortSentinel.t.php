@@ -9,8 +9,13 @@ namespace design;
  * `hide-sm-down` (la bande sous 768 px, celle de la pile).
  *
  * La règle vient d'un relevé du 27/11 sur la rangée de tri de `sort-voile-tete`, qu'une sentinelle tient depuis le
- * 2026-12-16. Le skill `ui` la porte sous « Une liste qu'on parcourt au téléphone ». Trois relevés,
- * chacun par `chemin:fonction` :
+ * 2026-12-16. Le skill `ui` la porte sous « Une liste qu'on parcourt au téléphone ».
+ *
+ * Une liste en `util-table-stack-headed` garde sa tête au téléphone, et les liens de tri qu'elle montre avec elle : les
+ * trois premiers relevés ne la visent pas. Une colonne qu'elle cache y perd le sien, le quatrième la relève. La
+ * relecture du 2026-12-23 l'a vu sur la liste des paiements, où deux tris sur trois avaient disparu.
+ *
+ * Quatre relevés, chacun par `chemin:fonction`, le dernier par `chemin:fonction:tri` :
  * - `sortClass` : un en-tête `util-table-head` qui trie, dans un fichier qui n'écrit nulle part
  *   `util-table-stack-sort`. Il trie quand l'instruction qui l'ouvre dit « Trier par », ou quand ses cellules posent
  *   un lien de tri (`linkSort`, `getSortLink`, `$sort(`) dans un fichier qui écrit une `util-table-stack` ;
@@ -20,7 +25,9 @@ namespace design;
  * - `sortTable` : une fonction qui écrit un `<thead` dont une cellule trie, sous une `<table class="… util-table-stack
  *   …">` : la sienne quand elle écrit sa table, sinon celle d'une fonction que la même fonction appelante rend avec
  *   elle (`getListTable()` et `getListTableHead()`). `util-table-stack-sort` ne vise que l'en-tête en div
- *   (`.util-table-stack-sort > .util-table-head`) : le tri d'un `thead` disparaît au téléphone.
+ *   (`.util-table-stack-sort > .util-table-head`) : le tri d'un `thead` disparaît au téléphone ;
+ * - `sortHidden` : dans une liste en `util-table-stack-headed`, `thead` ou en-tête en div, un tri dont la cellule se
+ *   cache en cartes, sans que le même tri soit posé dans une cellule que le téléphone montre.
  *
  * La clé `chemin:fonction` garde la dernière ligne relevée de sa fonction : une fonction à deux cellules muettes ne
  * s'y compte qu'une fois, comme dans `ListCardsSentinel`.
@@ -32,7 +39,9 @@ namespace design;
  * - la jonction entre la classe et l'en-tête : `sortClass` lit le fichier, pas la liste qui porte l'en-tête ;
  * - une cellule dont le tri vit dans une fonction appelée hors des fonctions nommées « head », que la sentinelle
  *   compte muette, et deux cellules écrites dans une même chaîne (`'</div><div>'`), qu'elle compte pour une ;
- * - les cellules d'un en-tête que sa propre instruction referme : seul `sortClass` le relève.
+ * - les cellules d'un en-tête que sa propre instruction referme : seul `sortClass` le relève ;
+ * - un tri que cache un élément posé dans une cellule visible, et l'en-tête en div d'une liste en
+ *   `util-table-stack-headed` qu'une autre fonction ouvre, jugé comme sans cette classe.
  *
  * Lancement : dev/test package=design file=TableSortSentinel
  */
@@ -44,28 +53,65 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 	const RULE_CLASS = 'sortClass';
 	const RULE_CELL = 'sortCell';
 	const RULE_TABLE = 'sortTable';
+	const RULE_HIDDEN = 'sortHidden';
 
-	const DEBT_LIST = 'dette relevée le 2026-12-16 sur origin/main : le tri au téléphone de cette liste util-table-stack serait une modification au téléphone, et les lots 360 sont arrêtés depuis le 2026-12-16 (une liste en div dont l\'en-tête trie sans util-table-stack-sort)';
+	const DECLARED_CLASS = [];
 
-	const DECLARED_CLASS = [
-		'crop/plant/ui/Community.u.php:getVarieties' => self::DEBT_LIST,
-		'crop/plant/ui/CommunityHome.u.php:getTable' => self::DEBT_LIST,
-	];
-
-	const DECLARED_CELL = [
-		'crop/plant/ui/Community.u.php:getVarieties' => self::DEBT_LIST,
-		'crop/plant/ui/CommunityHome.u.php:getTable' => self::DEBT_LIST,
-	];
+	const DECLARED_CELL = [];
 
 	const DEBT = 'dette relevée le 2026-12-16 sur origin/main : le tri au téléphone de cette liste util-table-stack serait une modification au téléphone, et les lots 360 sont arrêtés depuis le 2026-12-16 (un thead que util-table-stack-sort ne vise pas)';
 
+	const SEARCHED = 'au téléphone, ni la tête ni son tri ne se montrent (décidé le 2026-12-26) : la liste arrive rangée du contact le plus récent au plus ancien, et la recherche par adresse la réduit';
+
+	const LONGEST = 'au téléphone, ni la tête ni son tri ne se montrent (décidé le 2026-12-25) : la liste arrive rangée du temps le plus long au plus court, comme les trois autres onglets du temps de travail, dont ce relevé ne lit pas la table';
+
+	const COMPARED = 'au téléphone, la tête nomme l\'année et celle d\'avant (décidé le 2026-12-26) : la liste arrive rangée de la plus forte vente à la plus faible, et le nom, le volume et le prix se trient au bureau';
+
+	const COMPARED_AREA = 'au téléphone, la tête nomme la saison et celle d\'avant (décidé le 2026-12-26) : la liste arrive rangée de la plus grande surface à la plus petite, et le nom et la surface se trient au bureau';
+
+	const COMPARED_HEAD = 'la tête du téléphone (`getCompareHead()`) porte les tris du bureau, le nom et le stock, que `PhoneProduct` éprouve';
+
+	const BY_DATE = 'au téléphone, ni la tête ni son tri ne se montrent (décidé le 2026-12-28) : `getAllForVatJournal()` range toujours le journal de TVA par date, et ces liens n\'y changent rien au bureau non plus';
+
 	const DECLARED_TABLE = [
+		'accounting/journal/ui/Vat.u.php:getTableContainer' => self::BY_DATE,
 		'accounting/proof/ui/Proof.u.php:getListTableHead' => self::DEBT,
-		'commercialisation/selling/ui/Analyze.u.php:getBestCategoriesTable' => self::DEBT,
+		'base/mail/ui/Contact.u.php:getList' => self::SEARCHED,
+		'base/product/ui/Product.u.php:getList' => self::COMPARED_HEAD,
+		'commercialisation/selling/ui/Analyze.u.php:getBestCategoriesTable' => self::COMPARED,
+		'commercialisation/selling/ui/Analyze.u.php:getBestCustomersTable' => self::COMPARED,
+		'commercialisation/selling/ui/Analyze.u.php:getBestPlantsTable' => self::COMPARED,
+		'commercialisation/selling/ui/Analyze.u.php:getBestProductsTable' => self::COMPARED,
 		'commercialisation/selling/ui/Customer.u.php:getList' => self::DEBT,
+		'crop/plant/ui/Analyze.u.php:getBestFamiliesTable' => self::COMPARED_AREA,
+		'crop/plant/ui/Analyze.u.php:getBestPlantsTable' => self::COMPARED_AREA,
 		'crop/plant/ui/Forecast.u.php:getList' => self::DEBT,
 		'crop/plant/ui/ForecastSold.u.php:getList' => self::DEBT,
+		'crop/series/ui/Analyze.u.php:getSeriesTable' => self::LONGEST,
 		'crop/series/ui/Nursery.u.php:getList' => self::DEBT,
+	];
+
+	const FOLDED = 'la carte repliée ne montre que le nom et la dernière écriture : la liste serait rangée par une valeur que seul un rang déplié donne';
+
+	const NAMED = 'au téléphone, l\'en-tête nomme les deux bords du rang en texte simple (décidé le 2026-12-25) : la liste arrive rangée par le nom, et la recherche par nom la réduit';
+
+	const DECLARED_HIDDEN = [
+		'accounting/thirdParty/ui/ThirdParty.u.php:list:id' => self::NAMED,
+		'accounting/thirdParty/ui/ThirdParty.u.php:list:legalName' => self::NAMED,
+		'accounting/thirdParty/ui/ThirdParty.u.php:list:name' => self::NAMED,
+		'commercialisation/payment/ui/Admin.u.php:displayPayments:m1_id' => 'le numéro range comme la date de création, triable au téléphone : 60 paiements sur 421 338 sont hors de cet ordre en dev le 2026-12-23',
+		// Le téléphone ne montre ni le dernier crédit ni le dernier débit, qui se lisent dans l'historique que la ligne ouvre
+		'commercialisation/payment/ui/Wallet.u.php:getList:walletLastCreditAt' => 'la date du dernier crédit n\'est pas dans la carte (maquette validée le 2026-12-27)',
+		'commercialisation/payment/ui/Wallet.u.php:getList:walletLastDebitAt' => 'la date du dernier débit n\'est pas dans la carte (maquette validée le 2026-12-27)',
+		'main/admin/ui/AccountingStructure.u.php:display:cashflowAt' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:cashflows' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:createdAt' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:enableBankingAt' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:financialYearAt' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:operationFirstAt' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:operations' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:registerAt' => self::FOLDED,
+		'main/admin/ui/AccountingStructure.u.php:display:startedAt' => self::FOLDED,
 	];
 
 	public function init() {
@@ -90,6 +136,10 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 
 			foreach(self::findSortingTables($tokens) as [$function, $line]) {
 				$this->addFoundKey(self::RULE_TABLE, $file, $function, $line);
+			}
+
+			foreach(self::findHiddenSorts($tokens) as [$function, $line, $sort]) {
+				$this->addFoundKey(self::RULE_HIDDEN, $file, $function.':'.$sort, $line);
 			}
 
 		}
@@ -128,15 +178,35 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 
 	}
 
-	private static function hasStack(array $tokens): bool {
+	private static function isStack(array $token): bool {
+		return (self::isString($token) and preg_match('/(?<![\w-])util-table-stack(?![\w-])/', $token[1]) === 1);
+	}
 
-		foreach($tokens as $token) {
-			if(self::isString($token) and preg_match('/(?<![\w-])util-table-stack(?![\w-])/', $token[1]) === 1) {
-				return TRUE;
+	private static function hasStack(array $tokens): bool {
+		return array_any($tokens, fn($token) => self::isStack($token));
+	}
+
+	/**
+	 * La liste ouverte avant `$position` dans la même fonction garde-t-elle sa tête au téléphone ? NULL quand la fonction
+	 * n'en ouvre aucune.
+	 */
+	private static function isHeaded(array $tokens, array $functions, int $position): ?bool {
+
+		$from = 0;
+
+		foreach($functions as [$start, $end]) {
+			if($position > $start and $position < $end) {
+				$from = $start;
 			}
 		}
 
-		return FALSE;
+		for($previous = $position; $previous >= $from; $previous--) {
+			if(self::isStack($tokens[$previous])) {
+				return (preg_match('/(?<![\w-])util-table-stack-headed(?![\w-])/', $tokens[$previous][1]) === 1);
+			}
+		}
+
+		return NULL;
 
 	}
 
@@ -199,6 +269,10 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 		foreach($tokens as $position => $token) {
 
 			if(self::isString($token) === FALSE or preg_match('/util-table-head(?![\w-])/', $token[1]) !== 1) {
+				continue;
+			}
+
+			if(self::isHeaded($tokens, $functions, $position)) {
 				continue;
 			}
 
@@ -361,7 +435,8 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 	/**
 	 * Les fonctions qui écrivent un `<thead` dont une cellule trie, quand la table qui le porte est une util-table-stack :
 	 * la fonction écrit elle-même la `<table class="… util-table-stack …">`, ou une autre fonction du fichier l'écrit
-	 * et la même fonction appelante les rend toutes deux (`getListTable()` et `getListTableHead()`).
+	 * et la même fonction appelante les rend toutes deux (`getListTable()` et `getListTableHead()`). Une table qui porte
+	 * `util-table-stack-headed` garde sa tête au téléphone : `findHiddenSorts()` la juge.
 	 *
 	 * @return array<array{string, int}>
 	 */
@@ -390,7 +465,7 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 					$own[$name] = TRUE;
 				}
 
-				if(self::isString($token) and str_contains($token[1], '<table') and preg_match('/(?<![\w-])util-table-stack(?![\w-])/', $token[1]) === 1) {
+				if(self::isString($token) and str_contains($token[1], '<table') and preg_match('/(?<![\w-])util-table-stack(?![\w-])/', $token[1]) === 1 and preg_match('/(?<![\w-])util-table-stack-headed(?![\w-])/', $token[1]) === 0) {
 					$tables[$name] = TRUE;
 				}
 
@@ -440,6 +515,146 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 
 	}
 
+	/**
+	 * Les tris qu'une liste en `util-table-stack-headed` perd au téléphone : leur cellule s'y cache, et aucune cellule
+	 * visible de la même tête ne pose le même tri.
+	 *
+	 * @return array<array{string, int, string}> La fonction, la ligne de la tête et le tri
+	 */
+	private static function findHiddenSorts(array $tokens): array {
+
+		$functions = self::getFunctions($tokens);
+		$headed = [];
+		$calls = [];
+
+		foreach($functions as [$start, $end]) {
+
+			$name = self::getFunctionName($tokens, $start);
+
+			for($position = $start; $position < $end; $position++) {
+
+				if(self::isStack($tokens[$position]) and self::isHeaded($tokens, $functions, $position)) {
+					$headed[$name] = TRUE;
+				}
+
+				if($tokens[$position][0] === T_STRING) {
+					$calls[$name][$tokens[$position][1]] = TRUE;
+				}
+
+			}
+
+		}
+
+		$found = [];
+
+		foreach($tokens as $position => $token) {
+
+			if(self::isString($token) === FALSE) {
+				continue;
+			}
+
+			$isTable = str_contains($token[1], '<thead');
+
+			if($isTable === FALSE and preg_match('/util-table-head(?![\w-])/', $token[1]) !== 1) {
+				continue;
+			}
+
+			$function = self::getFunctionAt($tokens, $functions, $position);
+
+			// Une fonction qui n'écrit que la tête suit la table que la même fonction appelante rend avec elle.
+			$isHeaded = self::isHeaded($tokens, $functions, $position) ?? array_any($calls, fn($called) => isset($called[$function]) and array_intersect_key($called, $headed) !== []);
+
+			if($isHeaded === FALSE) {
+				continue;
+			}
+
+			$hidden = [];
+			$visible = [];
+
+			foreach(self::getHeadCells($tokens, $position, $isTable) as $cell) {
+
+				preg_match_all('/(?:'.implode('|', self::SORT_CALLS).'|\$sort)\s*\(\s*([^,)]+)/', $cell, $matches);
+
+				$sorts = array_map(fn($sort) => trim($sort, '\'" '), $matches[1]);
+
+				if(preg_match('/^[^>]*(?:util-table-stack-table-only|hide-sm-down)/', $cell) === 1) {
+					array_push($hidden, ...$sorts);
+				} else {
+					array_push($visible, ...$sorts);
+				}
+
+			}
+
+			foreach(array_diff($hidden, $visible) as $sort) {
+				$found[] = [$function, $token[2], $sort];
+			}
+
+		}
+
+		return $found;
+
+	}
+
+	/**
+	 * Le source de chaque cellule de la tête ouverte à `$position` : les `<th` jusqu'au `</thead>`, ou les `<div` filles
+	 * de l'en-tête jusqu'à ce qu'il se referme.
+	 *
+	 * @return array<string>
+	 */
+	private static function getHeadCells(array $tokens, int $position, bool $isTable): array {
+
+		$tag = $isTable ? 'th' : 'div';
+		$depth = 0;
+		$cells = [];
+
+		for($next = $position; $next < count($tokens); $next++) {
+
+			if(self::isString($tokens[$next]) === FALSE) {
+				if($cells !== []) {
+					$cells[array_key_last($cells)] .= $tokens[$next][1];
+				}
+				continue;
+			}
+
+			foreach(preg_split('/(?=<\/?(?:'.$tag.'|thead)(?![\w-]))/', $tokens[$next][1]) as $piece) {
+
+				if(str_starts_with($piece, '</thead')) {
+					return $cells;
+				}
+
+				if(preg_match('/^<'.$tag.'(?![\w-])/', $piece) === 1) {
+
+					// L'en-tête en div est lui-même une balise : ses cellules sont un niveau plus bas que celles d'un thead.
+					if($depth === ($isTable ? 0 : 1)) {
+						$cells[] = '';
+					}
+
+					$depth++;
+
+				}
+
+				if($cells !== []) {
+					$cells[array_key_last($cells)] .= $piece;
+				}
+
+				if(str_starts_with($piece, '</'.$tag)) {
+
+					$depth--;
+
+					if($depth === 0 and $isTable === FALSE) {
+						return $cells;
+					}
+
+				}
+
+			}
+
+		}
+
+		return $cells;
+
+	}
+
 	public function testDetector(): void {
 
 		$tokens = \dev\SentinelLib::getTokens(<<<'PHP'
@@ -472,6 +687,10 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 					$h = '<table class="tr-even util-table-stack util-list-cards">';
 					$h .= '<thead><tr><th>'.$search->linkSort('name', 'Nom').'</th></tr></thead>';
 				}
+				public function getHeaded() {
+					$h = '<table class="tr-even util-table-stack util-table-stack-headed util-list-cards">';
+					$h .= '<thead><tr><th>'.$search->linkSort('name', 'Nom').'</th></tr></thead>';
+				}
 				public function getBare() {
 					$h = '<div class="util-table util-table-stack">';
 					$h .= '<div class="util-table-head">';
@@ -487,6 +706,42 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 					$h = '<table class="tr-even">';
 					$h .= '<thead><tr><th>'.$search->linkSort('name', 'Nom').'</th></tr></thead>';
 				}
+				public function getHeadedTable() {
+					$h = '<table class="util-table-stack util-table-stack-headed util-list-cards">';
+					$h .= '<thead><tr>';
+						$h .= '<th class="util-table-stack-table-only">'.$search->linkSort('id', '#', SORT_DESC).'</th>';
+						$h .= '<th>'.$search->linkSort('name', 'Nom').'<span class="util-table-stack-card-only">'.$search->linkSort('date', 'Date').'</span></th>';
+						$h .= '<th class="util-table-stack-table-only">'.$search->linkSort('date', 'Date').'</th>';
+						$h .= '<th class="hide-sm-down">'.$sort('town', 'Commune').'</th>';
+					$h .= '</tr></thead>';
+					$h .= '<tr><th class="util-table-stack-table-only">'.$search->linkSort('body', 'Corps').'</th></tr>';
+				}
+				public function getHeadedList() {
+					$h = '<div class="util-table util-table-stack util-table-stack-headed">';
+					$h .= '<div class="util-table-head">';
+						$h .= '<div class="util-table-stack-table-only">'.$search->linkSort('id', '#').'</div>';
+						$h .= '<div>';
+							$h .= '<div>'.s("Montant").'</div>';
+							$h .= '<div class="util-table-stack-card-only">'.$search->linkSort('date', 'Date').'</div>';
+						$h .= '</div>';
+						$h .= '<div>'.s("Statut").'</div>';
+						$h .= '<div class="util-table-stack-table-only">'.$search->linkSort('date', 'Date').'</div>';
+					$h .= '</div>';
+					$h .= '<div class="util-table-stack-table-only">'.$search->linkSort('body', 'Corps').'</div>';
+				}
+				public function getHeadedCaller() {
+					return $this->getHeadedOpen().$this->getHeadedCells();
+				}
+				public function getHeadedOpen() {
+					return '<table class="util-table-stack util-table-stack-headed">';
+				}
+				public function getHeadedCells() {
+					return '<thead><tr><th class="util-table-stack-table-only">'.$search->linkSort('id', '#').'</th></tr></thead>';
+				}
+				public function getSameSort() {
+					$h = '<table class="util-table-stack util-list-cards">';
+					$h .= '<thead><tr><th class="util-table-stack-table-only">'.$search->linkSort('id', '#').'</th></tr></thead>';
+				}
 			}
 			PHP);
 
@@ -495,8 +750,10 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 
 		$heads = self::findHeads($tokens);
 
-		$this->assertEquals([['getList', 5, TRUE, [['getList', 9]]], ['getBare', 32, TRUE, []], ['getClosed', 37, TRUE, []], ['getClosed', 38, TRUE, []], ['getHead', 19, TRUE, [['getHead', 22]]]], array_map(fn($head) => array_slice($head, 0, 4), $heads));
-		$this->assertEquals([['getTable', 28]], self::findSortingTables($tokens));
+		$this->assertEquals([['getList', 5, TRUE, [['getList', 9]]], ['getBare', 36, TRUE, []], ['getClosed', 41, TRUE, []], ['getClosed', 42, TRUE, []], ['getHead', 19, TRUE, [['getHead', 22]]]], array_map(fn($head) => array_slice($head, 0, 4), $heads));
+		$this->assertEquals([['getTable', 28], ['getSameSort', 83]], self::findSortingTables($tokens));
+
+		$this->assertEquals([['getHeadedTable', 51, 'id'], ['getHeadedTable', 51, 'town'], ['getHeadedList', 61, 'id'], ['getHeadedCells', 79, 'id']], self::findHiddenSorts($tokens));
 
 	}
 
@@ -514,7 +771,13 @@ class TableSortSentinelTest extends \dev\SentinelTest {
 
 	public function testSortTable(): void {
 
-		$this->assertDeclared(self::RULE_TABLE, self::DECLARED_TABLE, 'thead qui trie dans une table util-table-stack, dont le tri disparaît au téléphone (le code fait foi : un en-tête en div util-table-head qui porte util-table-stack-sort, ou déclarer dans DECLARED_TABLE, avec sa raison, la liste qui garde son tri au bureau)');
+		$this->assertDeclared(self::RULE_TABLE, self::DECLARED_TABLE, 'thead qui trie dans une table util-table-stack, dont le tri disparaît au téléphone (le code fait foi : poser util-table-stack-headed sur la table, qui garde sa tête au téléphone, un en-tête en div util-table-head qui porte util-table-stack-sort, ou déclarer dans DECLARED_TABLE, avec sa raison, la liste qui garde son tri au bureau)');
+
+	}
+
+	public function testSortHidden(): void {
+
+		$this->assertDeclared(self::RULE_HIDDEN, self::DECLARED_HIDDEN, 'tri dont la cellule se cache au téléphone, dans une liste util-table-stack-headed (le code fait foi : poser le même lien de tri dans une cellule que le téléphone montre, dans un util-table-stack-card-only à côté de la valeur qu\'il range, ou déclarer dans DECLARED_HIDDEN, avec sa raison, le tri que le téléphone n\'offre pas)');
 
 	}
 

@@ -21,34 +21,7 @@ class PassCardUi {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$passCard ??= self::check(self::notify('getPassCardUi'));
-
-		return (self::$passCard === []) ? NULL : self::$passCard[0];
-
-	}
-
-	/**
-	 * Les mêmes refus que `PassCardLib::check()`, sur le contrat de l'écran.
-	 *
-	 * @return array<class-string<PassCardProviderUi>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one pass card screen can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, PassCardProviderUi::class) === FALSE) {
-			throw new \Exception('Pass card screen \''.$class.'\' does not extend PassCardProviderUi');
-		}
-
-		return [$class];
+		return array_first(self::$passCard ??= self::notifyProvider('getPassCardUi', PassCardProviderUi::class));
 
 	}
 

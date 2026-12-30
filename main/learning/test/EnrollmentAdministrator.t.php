@@ -20,6 +20,9 @@ class EnrollmentAdministratorTest extends LearningDateFixtureTest {
 
 	const PHONE = '0611111111';
 
+	// La naissance ne se demande qu'à une personne que VIVEA finance (`getPersonalAsked()`)
+	private const VIVEA = ['vivea' => DateEnrollment::FARMER, 'viveaAlready' => '0'];
+
 	private array $adminInitial;
 
 	public function setUp(): void {
@@ -47,6 +50,8 @@ class EnrollmentAdministratorTest extends LearningDateFixtureTest {
 		[$eCourse, $eDate] = $this->seedDate();
 		$eDatePublic = $this->createDate($eCourse, 12);
 		$eCourseOnline = $this->createOnline();
+		$this->fundByVivea($eCourse);
+		$this->fundByVivea($eCourseOnline);
 
 		foreach(['administrateur' => TRUE, 'autre compte' => FALSE] as $account => $super) {
 
@@ -75,7 +80,7 @@ class EnrollmentAdministratorTest extends LearningDateFixtureTest {
 
 					// Un numéro et une date de naissance par passage : celle-ci dit que le passage a écrit sur le compte
 					$day++;
-					$personal = ['phone' => '06000000'.$day, 'birthDate' => '1980-05-'.$day] + self::PERSONAL;
+					$personal = ['phone' => '06000000'.$day, 'birthDate' => '1980-05-'.$day] + self::VIVEA + self::PERSONAL;
 					$message = $account.', '.$way.', '.$state;
 
 					$this->actAs($eUser);
@@ -122,7 +127,8 @@ class EnrollmentAdministratorTest extends LearningDateFixtureTest {
 			return;
 		}
 
-		[, $eDate] = $this->seedDate();
+		[$eCourse, $eDate] = $this->seedDate();
+		$this->fundByVivea($eCourse);
 		$eUser = $this->createAccount(TRUE);
 
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/dateEnrollment:doCreateByCommunity', [
@@ -130,8 +136,16 @@ class EnrollmentAdministratorTest extends LearningDateFixtureTest {
 			'lastName' => 'Zztest',
 			'firstName' => 'Ajout',
 			'email' => $eUser['email'],
-			'trainee' => DateEnrollment::EMPLOYEE,
-		] + self::PERSONAL), 'l\'équipe ajoute la personne');
+			'trainee' => DateEnrollment::FARMER,
+		] + self::VIVEA + self::PERSONAL), 'l\'équipe ajoute la personne');
+
+		$eDateEnrollment = DateEnrollment::model()
+			->select('phone', 'birthDate')
+			->whereDate($eDate)
+			->whereEmail($eUser['email'])
+			->get();
+
+		$this->assertEquals([self::PERSONAL['phone'], self::PERSONAL['birthDate']], [$eDateEnrollment['phone'], $eDateEnrollment['birthDate']], 'l\'inscription garde ce que l\'équipe a saisi');
 
 		$eUserWritten = \user\UserLib::getById($eUser['id']);
 		$this->assertEquals([self::PHONE, NULL], [$eUserWritten['phone'], $eUserWritten['birthDate']], 'le compte ne reçoit rien');
@@ -148,8 +162,10 @@ class EnrollmentAdministratorTest extends LearningDateFixtureTest {
 			return;
 		}
 
-		[, $eDate] = $this->seedDate();
+		[$eCourse, $eDate] = $this->seedDate();
 		$eCourseOnline = $this->createOnline();
+		$this->fundByVivea($eCourse);
+		$this->fundByVivea($eCourseOnline);
 
 		foreach(['administrateur' => TRUE, 'autre compte' => FALSE] as $account => $super) {
 
@@ -169,7 +185,7 @@ class EnrollmentAdministratorTest extends LearningDateFixtureTest {
 
 				$this->assertEquals(
 					[$super, $super === FALSE],
-					[str_contains($html, 'pour vos prochaines inscriptions, sauf le téléphone.'), str_contains($html, 'pour vos prochaines inscriptions.')],
+					[str_contains($html, 'pour vos prochaines inscriptions, sauf votre numéro de téléphone.'), str_contains($html, 'pour vos prochaines inscriptions.')],
 					$account.', '.$way
 				);
 

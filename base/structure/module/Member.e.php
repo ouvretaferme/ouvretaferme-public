@@ -7,6 +7,8 @@ class Member extends MemberElement {
 	const YIELD = 'yield';
 	const HARVESTED = 'harvested';
 	const SALES = 'sales';
+	const SEEDS = 'seeds';
+	const YOUNG_PLANTS = 'youngPlants';
 	const WORKED = 'worked';
 	const OTHER_SEASONS = 'otherSeasons';
 	const OTHER_TASKS = 'otherTasks';
@@ -22,7 +24,7 @@ class Member extends MemberElement {
 	 * de la série se garde à l'envers, par `NO_NAME` quand il est caché : les réglages enregistrés avant l'interrupteur le
 	 * montrent sans reprise.
 	 */
-	const SERIES_COLUMNS = [self::NO_NAME, self::VARIETY, self::SOIL, self::LENGTH, self::AREA, self::HARVESTED, self::TOTAL, self::YIELD, self::YIELD_EXPECTED, self::SALES, self::WORKED, self::OTHER_SEASONS, self::OTHER_TASKS];
+	const SERIES_COLUMNS = [self::NO_NAME, self::VARIETY, self::SOIL, self::LENGTH, self::AREA, self::SEEDS, self::YOUNG_PLANTS, self::HARVESTED, self::TOTAL, self::YIELD, self::YIELD_EXPECTED, self::SALES, self::WORKED, self::OTHER_SEASONS, self::OTHER_TASKS];
 	const SERIES_COLUMNS_DEFAULT = [self::VARIETY, self::LENGTH];
 
 	// Le détail des séries, que Séries, Récoltes et Temps de travail montrent pareil (décidé le 2026-12-05)

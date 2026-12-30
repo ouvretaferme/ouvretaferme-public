@@ -11,7 +11,6 @@ new Page(function($data) {
 		$data->toolsFavorite = \toolbox\ToolLib::getFavorites($data->eStructure);
 		$data->cGauge = \toolbox\RainLib::getGauges($data->eStructure);
 		$data->cCompositionFormula = $data->eStructure->acceptComposition() ? \toolbox\CompositionFormulaLib::getByStructure($data->eStructure) : new \Collection();
-		$data->treatments = \toolbox\TreatmentLib::getSummary($data->eStructure);
 		$data->maintenances = \toolbox\EquipmentLib::getSummary($data->eStructure);
 		$data->waters = \toolbox\WaterReadingLib::getSummary($data->eStructure);
 

@@ -39,7 +39,7 @@ class WalletEnableBalanceTest extends \dev\TransactionTest {
 
 		$fw = new \FailWatch();
 
-		// Le formulaire « Ajouter un client », construit comme son doCreate (forme de WalletBuild).
+		// Le formulaire « Nouveau client », construit comme son doCreate (forme de WalletBuild).
 		$eCustomer->build(['category', 'firstName', 'lastName', 'email', 'deliveryCountry', 'invoiceCountry'], [
 			'category' => \selling\Customer::PRIVATE,
 			'firstName' => 'Cagnotte',

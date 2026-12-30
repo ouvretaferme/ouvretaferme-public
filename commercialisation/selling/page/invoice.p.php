@@ -36,8 +36,36 @@ new \selling\InvoicePage()
 	})
 	->create(function($data) {
 
-		$cSale = \selling\SaleLib::getAcceptedForInvoice($data->e['customer'], GET('sale', 'array'))->validate();
-		$data->eSale = $cSale->first();
+		$cSale = \selling\SaleLib::getAcceptedForInvoice($data->e['customer'], GET('sale', 'array'), pass: TRUE);
+
+		// Un retour arrière après le geste, ou une adresse gardée : la vente a sa facture, et c'est elle qui s'ouvre.
+		// Redirection temporaire, la vente se facturant de nouveau une fois sa facture supprimée
+		if($cSale->empty()) {
+
+			$eSaleInvoiced = \selling\SaleLib::getById(GET('sale', '?int'))->validateProperty('customer', $data->e['customer']);
+
+			if($eSaleInvoiced['invoice']->notEmpty()) {
+				throw new RedirectAction(\selling\InvoiceUi::url($eSaleInvoiced['invoice']), httpStatus: 'HTTP/1.1 302 Found');
+			}
+
+		}
+
+		$data->eSale = $cSale->validate()->first();
+
+		// Un abonnement fermé à la facture le dit avant le formulaire, que son envoi refuserait
+		$refusal = \pass\PassLib::getInvoiceRefusal($data->eSale);
+
+		if($refusal !== NULL) {
+			throw new FailAction('selling\Invoice::sales.'.$refusal);
+		}
+
+		// Sans échéance, un abonnement garde le délai de la configuration, comme toute vente
+		if(
+			$data->eSale->isPassSubscription() and
+			\pass\PaymentLib::getByPass($data->eSale['pass'])->notEmpty()
+		) {
+			$data->e['passDueDate'] = \pass\PaymentLib::getFinalDueAt($data->eSale['pass'], $data->eSale) ?? $data->e['date'];
+		}
 
 		// La facture qu'un avoir corrige se nomme sur son écran de création ; sans elle, il ne pourra pas partir sur la
 		// plateforme agréée (BR-FR-CO-05)
@@ -223,11 +251,13 @@ new \selling\InvoicePage(fn($data) => \structure\StructureLib::connectByIds(\sel
 
 				}
 
-			} catch(\invoicing\PlatformUnreachableException) {
-				// Rien à reprendre : le prochain affichage, ou le cron, rejouera la synchronisation.
+			} catch(\invoicing\PlatformUnreachableException | FailAction) {
+				// Plateforme muette ou réponse en erreur, rien à reprendre : un prochain affichage, ou le cron, rejouera la
+				// synchronisation.
 			}
 
 			$data->e['invoicing']['statusSteps'] = \invoicing\InvoicingLib::getStatusSteps($data->e['invoicing']);
+			\invoicing\InvoicingLib::fillApproval($data->e['invoicing']);
 
 			// Comme sur la page de la facture électronique, que la même vue rend (`\selling\InvoiceUi::view()`). La liste des
 			// opérations lit l'exercice de la structure (`\bank\CashflowUi::getChoice()`), que les pages de la comptabilité
@@ -276,14 +306,53 @@ new \selling\InvoicePage(fn($data) => \structure\StructureLib::connectByIds(\sel
 		throw new PdfAction($content, $filename);
 
 	})
+	->read('createDepositCreditNote', function($data) {
+
+		\selling\InvoiceLib::fillDepositToCredit($data->e);
+
+		// Ouvert avant que l'avoir soit créé dans un autre onglet, le panneau mène à la facture, qui montre son état
+		if($data->e->acceptDepositCreditNote() === FALSE) {
+			throw new RedirectAction('/facture/'.$data->e['id']);
+		}
+
+		$data->e['depositSale'] = \selling\SaleLib::getById($data->e['depositSale']);
+		$data->e['depositPayment'] = \payment\PaymentLib::getById($data->e['depositPayment']);
+
+		$data->cMethod = \selling\InvoiceLib::getDepositRefundMethods($data->e);
+
+		throw new ViewAction($data);
+
+	}, validate: ['canWrite'])
+	->write('doCreateDepositCreditNote', function($data) {
+
+		$fw = new FailWatch();
+
+		\selling\InvoiceLib::fillDepositToCredit($data->e);
+
+		// Un second envoi, ou une facture que rien ne rend, finit dans la chaîne d'erreur
+		if(\selling\InvoiceLib::checkDepositCreditNote($data->e) === FALSE) {
+			$fw->validate();
+		}
+
+		$ePaymentRefund = \selling\InvoiceLib::buildDepositRefund($data->e, $_POST);
+
+		$fw->validate();
+
+		$eInvoiceCredit = \selling\InvoiceLib::creditDeposit($data->e, $ePaymentRefund, POST('comment'), POST('depositToCredit', 'float', 0.0));
+
+		$fw->validate();
+
+		throw new RedirectAction(\selling\InvoiceUi::url($eInvoiceCredit).'?success=selling\\Invoice::depositCredited');
+
+	}, validate: ['canWrite'])
 	->update(page: 'updateComment', validate: ['canWrite'])
 	->doUpdateProperties('doUpdateComment', ['comment'], fn() => throw new ReloadAction(), validate: ['canWrite'])
-	->update(\payment\PaymentPageLib::updatePayment(), page: 'updatePayment', validate: ['canWrite', 'acceptUpdatePayment', 'acceptUpdatePaymentUnsettled'])
-	->write('doUpdatePaymentCollection', \payment\PaymentPageLib::doUpdatePaymentCollection(), validate: ['canWrite', 'acceptUpdatePayment', 'acceptUpdatePaymentUnsettled'])
-	->write('doUpdateNeverPaid', \payment\PaymentPageLib::doUpdateNeverPaid(), validate: ['canWrite', 'acceptNeverPaid', 'acceptUpdatePaymentUnsettled'])
+	->update(\payment\PaymentPageLib::updatePayment(), page: 'updatePayment', validate: ['canWrite', 'acceptUpdatePayment', 'acceptDisplayPayment'])
+	->write('doUpdatePaymentCollection', \payment\PaymentPageLib::doUpdatePaymentCollection(), validate: ['canWrite'])
+	->write('doUpdateNeverPaid', \payment\PaymentPageLib::doUpdateNeverPaid(), validate: ['canWrite'])
 	->update(\payment\PaymentPageLib::updateOverpaid(), page: 'updateOverpaid', validate: ['canWrite', 'acceptWrite', 'acceptOverpaid'])
-	->write('doUpdateOverpaid', \payment\PaymentPageLib::doUpdateOverpaid(), validate: ['canWrite', 'acceptWrite', 'acceptOverpaid'])
-	->write('doDeletePaymentCollection', \payment\PaymentPageLib::doDeletePaymentCollection(), validate: ['canWrite', 'acceptReplacePayment', 'acceptUpdatePaymentUnsettled'])
+	->write('doUpdateOverpaid', \payment\PaymentPageLib::doUpdateOverpaid(), validate: ['canWrite'])
+	->write('doDeletePaymentCollection', \payment\PaymentPageLib::doDeletePaymentCollection(), validate: ['canWrite'])
 	->quick(['comment'])
 	->doDelete(function($data) {
 
@@ -374,6 +443,12 @@ new \selling\InvoicePage(fn($data) => \structure\StructureLib::connectByIds(\sel
 			throw new FailAction('selling\Invoice::vatNumberMissing');
 		}
 
+		$fw = new FailWatch();
+
+		\selling\InvoicingLib::checkCustomerVatNumbers(new \Collection([$data->e['id'] => $data->e]));
+
+		$fw->validate();
+
 		try {
 
 			// Le panneau d'envoi poste les deux adresses, que l'utilisateur a pu corriger : elles s'enregistrent
@@ -388,6 +463,11 @@ new \selling\InvoicePage(fn($data) => \structure\StructureLib::connectByIds(\sel
 
 			// On resynchronise les factures AVANT (au cas où une ait été envoyée depuis la plateforme), en attendant les webhook
 			\invoicing\PlatformLib::synchronize($data->e['structure'], TRUE);
+
+			// La synchronisation a pu apprendre le refus de l'acompte que cet avoir corrige
+			if($data->e->isDepositRefused()) {
+				throw new FailAction('selling\Invoice::notSentToPdp');
+			}
 
 			$fw = new FailWatch();
 
@@ -413,7 +493,7 @@ new \selling\InvoicePage(fn($data) => \structure\StructureLib::connectByIds(\sel
 
 		$fw = new FailWatch();
 
-		\selling\InvoiceLib::updateStatus($data->e, \selling\Invoice::CANCELED);
+		\selling\InvoiceLib::cancelRefused($data->e);
 
 		$fw->validate();
 
@@ -496,11 +576,14 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		$cInvoice = \selling\InvoiceLib::buildCollectionForInvoice($data->eStructure, $eInvoice, POST('sales', 'array', []));
+		$cInvoice = \selling\InvoiceLib::buildCollectionForInvoice($data->eStructure, $eInvoice, POST('sales', 'string[]', []));
 
 		$fw->validate();
 
 		\selling\InvoiceLib::createCollection($cInvoice);
+
+		// Une facture refusée sous verrou (`InvoiceLib::create()`) se dit, celles d'avant restant créées
+		$fw->validate();
 
 		throw new RedirectAction(\structure\StructureUi::urlSellingSalesInvoice($data->eStructure).'?success=selling\\Invoice::createdCollection');
 
@@ -571,7 +654,11 @@ new Page(function($data) {
 
 		$data->c->validate('canWrite', 'acceptStatusConfirmed');
 
+		$fw = new FailWatch();
+
 		\selling\InvoiceLib::updateStatusCollection($data->c, \selling\Sale::CONFIRMED);
+
+		$fw->validate();
 
 		throw new ReloadAction();
 
@@ -615,20 +702,41 @@ new Page(function($data) {
 
 		$data->c->validate('canDelete');
 
+		$fw = new FailWatch();
+
 		\selling\InvoiceLib::deleteCollection($data->c);
+
+		$fw->validate();
 
 		throw new ReloadAction('selling', 'Invoice::deletedCollection');
 
 	})
 	->post('doSendInvoicingCollection', function($data) {
 
-		$data->c->validate('canWrite', 'acceptSendInvoicing');
+		$data->c->validate('canWrite');
+
+		// Un envoi arrêté en route laisse à l'écran des factures déjà parties : le même lot, renvoyé, reprend à celles qui
+		// restent
+		$data->c = $data->c->find(fn($eInvoice) => $eInvoice['invoicing']->empty());
+
+		if($data->c->empty()) {
+			throw new ReloadAction('selling', 'Invoice::sentInvoicingCollection');
+		}
+
+		$data->c->validate('acceptSendInvoicing');
 
 		if($data->eStructure->conf()->isVatNumberMissing()) {
 			throw new FailAction('selling\Invoice::vatNumberMissing');
 		}
 
 		$fw = new FailWatch();
+
+		// Un seul client refusé arrête tout le lot, avant tout appel à la plateforme : l'utilisateur lève ce refus
+		// lui-même en corrigeant la fiche du client, puis renvoie le même lot. Chorus Pro, qui laisse partir les autres
+		// factures (sendInvoicingCollection()), refuse jusqu'à une date que la structure ne peut pas avancer.
+		\selling\InvoicingLib::checkCustomerVatNumbers($data->c);
+
+		$fw->validate();
 
 		// Même filet que doSendInvoicing : les factures déjà envoyées le restent, celles qui suivent
 		// repartiront au prochain essai.

@@ -217,7 +217,7 @@ class InvoiceCreateSaleTest extends \dev\TransactionTest {
 
 		$fw = new \FailWatch();
 
-		// Le formulaire « Ajouter un client », construit comme son doCreate (forme de InvoiceCustomerDownloadTest)
+		// Le formulaire « Nouveau client », construit comme son doCreate (forme de InvoiceCustomerDownloadTest)
 		$eCustomer->build(['category', 'firstName', 'lastName', 'commercialName', 'email', 'deliveryCountry', 'invoiceCountry'], [
 			'category' => Customer::PRIVATE,
 			'firstName' => 'Facture',

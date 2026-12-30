@@ -17,26 +17,36 @@ class OfxParserLib {
 
 		$dom = new \DOMDocument();
 
-		$rawContent = file_get_contents($filepath);
+		// Un OFX 2, en XML, passe par la même lecture qu'un OFX 1 : loadHtml() rend les balises en minuscules, que toute
+		// la lecture cherche (`extractImport()`, `extractAccount()`), et ferme celles que l'OFX 1 laisse ouvertes. Lu par
+		// loadXML(), il gardait ses majuscules et aucune date n'était trouvée. Le BOM d'un export se retire d'abord.
+		$rawContent = preg_replace('/^\xEF\xBB\xBF/', '', self::getUtf8(file_get_contents($filepath)));
 
-		if(stripos($rawContent, '<?xml')) {
+		$rawContent = preg_replace('/<([A-Za-z0-9.]+)>([^<\r\n]+)/', '<\1>\2</\1>', $rawContent);
 
-			// LIBXML_NONET : le fichier vient d'un upload, aucune entité externe ne doit être résolue par le réseau.
-			// Ne jamais ajouter LIBXML_NOENT ici, qui réactiverait la substitution d'entités.
-			$dom->loadXML(file_get_contents($filepath), LIBXML_NONET);
+		// Une balise de valeur laissée vide avalerait celles qui la suivent, et un identifiant absent prendrait le nom de
+		// l'opération. Seules celles que cette classe lit sont nommées : un groupe mal fermé, fermé de même, perdrait ses lignes
+		$rawContent = preg_replace('/<(ACCTID|BANKID|DTEND|DTPOSTED|DTSTART|FITID|MEMO|NAME|TRNAMT)>(?=\s*<(?!\/\1>))/i', '<\1></\1>', $rawContent);
 
-		} else {
-
-			$rawContent = preg_replace('/<([A-Za-z0-9.]+)>([^<\r\n]+)/', '<\1>\2</\1>', $rawContent);
-
-			$dom->loadHtml(
-				'<?xml version="1.0" encoding="UTF-8"?>'.'<main>'.$rawContent.'</main>',
-				LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR | LIBXML_NOXMLDECL | LIBXML_NOBLANKS | LIBXML_NONET
-			);
-
-		}
+		// LIBXML_NONET : le fichier vient d'un upload, aucune entité externe ne doit être résolue par le réseau.
+		// Ne jamais ajouter LIBXML_NOENT ici, qui réactiverait la substitution d'entités.
+		$dom->loadHtml(
+			'<?xml version="1.0" encoding="UTF-8"?>'.'<main>'.$rawContent.'</main>',
+			LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR | LIBXML_NOXMLDECL | LIBXML_NOBLANKS | LIBXML_NONET
+		);
 
 		return $dom;
+
+	}
+
+	/**
+	 * Le contenu d'un fichier en UTF-8. Un fichier qui n'en est pas se lit en Windows-1252, même s'il se déclare
+	 * ISO-8859-1 : les deux ne diffèrent que de 0x80 à 0x9F, où l'ISO n'a que des caractères de contrôle quand
+	 * Windows-1252 y met l'euro, l'apostrophe et les guillemets.
+	 */
+	public static function getUtf8(string $content): string {
+
+		return mb_check_encoding($content, 'UTF-8') ? $content : mb_convert_encoding($content, 'UTF-8', 'Windows-1252');
 
 	}
 
@@ -85,7 +95,7 @@ class OfxParserLib {
 	 *
 	 * DTSTART et DTEND décrivent l'étendue des opérations : quand ils sont illisibles, ces
 	 * opérations la donnent tout aussi bien. Le repli vaut mieux qu'un refus, la période ne servant
-	 * qu'à écarter ce qu'un import Enable Banking a déjà couvert (extractOperations).
+	 * qu'à écarter ce qu'un autre import a déjà couvert (extractOperations(), StatementReadLib::getRecognized()).
 	 */
 	public static function extractImport(\DOMDocument $ofx, ?string $field = NULL): array {
 
@@ -254,18 +264,26 @@ class OfxParserLib {
 	 * Une ligne sans date lisible n'est pas toujours une ligne perdue : les convertisseurs PDF vers
 	 * OFX rendent les soldes du relevé sous la forme d'une transaction, montant compris. L'importer
 	 * créerait un mouvement qui n'a jamais eu lieu. Elle est donc écartée, mais comptée, pour que
-	 * l'écran de l'import dise ce qu'il n'a pas pris.
+	 * l'écran de l'import dise ce qu'il n'a pas pris. Une ligne sans montant lisible suit la même règle : elle
+	 * entrerait pour 0,00 €.
+	 *
+	 * @return array{\Collection, list<string>, list<string>, array<string, array>, array<string, array>} les opérations, les
+	 * identifiants sans date, ceux sans montant, puis les mouvements des jours d'un relevé et ceux des jours synchronisés
+	 * (StatementReadLib::matchCovered())
 	 */
 	public static function extractOperations(\DOMDocument $ofx, BankAccount $eBankAccount, Import $eImport): array {
 
 		$cCashflow = new \Collection();
 		$fitidUndated = [];
+		$fitidUnpriced = [];
+		$fingerprints = [];
 
 		$transactions = $ofx->getElementsByTagName('stmttrn');
 
 		$periodsSynchronization = ImportLib::getSynchronizationCovered($eBankAccount);
 		$periodsStatement = ImportLib::getStatementCovered($eBankAccount);
-		$fitidCovered = [];
+		$entriesStatement = [];
+		$entriesSynchronized = [];
 
 		$cThirdParty = \thirdParty\ThirdPartyLib::getAll(new \Search());
 
@@ -276,29 +294,32 @@ class OfxParserLib {
 			$index++;
 
 			$date = self::parseDate($node->getElementsByTagName('dtposted')->item(0)?->nodeValue);
-			$fitid = $node->getElementsByTagName('fitid')->item(0)->nodeValue;
+			$fitid = trim($node->getElementsByTagName('fitid')->item(0)?->nodeValue ?? '');
+
+			if($fitid === '') {
+
+				// Sans FITID, rien ne retrouverait la ligne au prochain import : elle prend l'empreinte de son contenu, et de
+				// son rang parmi les lignes identiques du fichier, deux dépenses du même jour pouvant être jumelles
+				$fingerprint = sha1(trim($node->textContent));
+				$fingerprints[$fingerprint] = ($fingerprints[$fingerprint] ?? 0) + 1;
+				$fitid = 'otf-'.$fingerprint.'-'.$fingerprints[$fingerprint];
+
+			}
 
 			if($date === NULL) {
 				$fitidUndated[] = $fitid;
 				continue;
 			}
 
-			// On ignore les écritures qui pourraient avoir déjà été importées par des imports via enable banking.
-			// Les dépenses d'une carte à débit différé font exception : la synchronisation ne rapporte du
-			// compte que leur prélèvement groupé, et ce fichier est la seule voie par laquelle leur détail entre.
-			if(
-				self::isCardTransaction($node) === FALSE and
-				ImportLib::getCovering($date, $periodsSynchronization) !== NULL
-			) {
+			$amount = str_replace(',', '.', trim($node->getElementsByTagName('trnamt')->item(0)?->nodeValue ?? ''));
+
+			if(is_numeric($amount) === FALSE) {
+				$fitidUnpriced[] = $fitid;
 				continue;
 			}
 
-			if(ImportLib::getCovering($date, $periodsStatement) !== NULL) {
-				$fitidCovered[] = $fitid;
-				continue;
-			}
+			$amount = (float)$amount;
 
-			$amount = floatval(str_replace(',', '.', $node->getElementsByTagName('trnamt')->item(0)->nodeValue));
 			if(is_null($node->getElementsByTagName('name')->item(0))) {
 				$name = '';
 			} else {
@@ -320,6 +341,37 @@ class OfxParserLib {
 				$type = Cashflow::DEBIT;
 			}
 
+			// Un mouvement d'un jour synchronisé est peut-être déjà une opération du compte : il s'apparie avant d'entrer.
+			// Les dépenses d'une carte à débit différé font exception : la synchronisation ne rapporte du
+			// compte que leur prélèvement groupé, et ce fichier est la seule voie par laquelle leur détail entre.
+			$importStatement = ImportLib::getCovering($date, $periodsStatement);
+			$importSynchronization = self::isCardTransaction($node) ? NULL : ImportLib::getCovering($date, $periodsSynchronization);
+
+			if($importStatement !== NULL or $importSynchronization !== NULL) {
+
+				$entry = [
+					'fitid' => $fitid,
+					'date' => $date,
+					'bookingDate' => $date,
+					'type' => $type,
+					'amount' => (int)round($amount * 100),
+					'name' => $name,
+					'memo' => $memo,
+					'apiOrder' => $apiOrder,
+					'import' => $importStatement ?? $importSynchronization,
+				];
+
+				// Les jours d'un relevé PDF sont réputés complets, même quand la synchronisation les couvre aussi (R-16c)
+				if($importStatement !== NULL) {
+					$entriesStatement[$fitid] = $entry;
+				} else {
+					$entriesSynchronized[$fitid] = $entry;
+				}
+
+				continue;
+
+			}
+
 			$cCashflow->append(new Cashflow([
 				'date' => $date,
 				// L'OFX n'expose que DTPOSTED : pas de distinction booking/value, bookingDate = date
@@ -336,7 +388,7 @@ class OfxParserLib {
 			]));
     }
 
-		return [$cCashflow, $fitidUndated, $fitidCovered];
+		return [$cCashflow, $fitidUndated, $fitidUnpriced, $entriesStatement, $entriesSynchronized];
 
 	}
 

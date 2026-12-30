@@ -4,7 +4,7 @@ new AdaptativeView('/shop/public/{fqn}/abonnement/{offer}', function($data, \sho
 	$t->title = $data->eOffer['name'];
 	$t->header = new \shop\BasketUi()->getHeader($data->eShop);
 
-	echo new \pass\SubscribeUi()->getCreate($data->eShop, $data->eOffer, $data->cPoint, $data->ePointSelected, $data->eUserShop, $data->private);
+	echo new \pass\SubscribeUi()->getCreate($data->eShop, $data->eOffer, $data->ccPoint, $data->ePointSelected, $data->eUserShop, $data->customerRefusal, $data->refusal, $data->ePassRunning);
 
 });
 
@@ -31,7 +31,7 @@ new AdaptativeView('/shop/public/{fqn}/abonnement/{offer}/paiement', function($d
 	$t->title = $data->eOffer['name'];
 	$t->header = new \shop\BasketUi()->getHeader($data->eShop);
 
-	echo new \pass\SubscribeUi()->getPayment($data->eShop, $data->eOffer, $data->eSale);
+	echo new \pass\SubscribeUi()->getPayment($data->eShop, $data->eOffer, $data->eSale, $data->payments, $data->cardMinimum, $data->cPayment);
 
 });
 
@@ -40,7 +40,7 @@ new AdaptativeView('/shop/public/{fqn}/abonnement/{offer}/confirmation', functio
 	$t->title = $data->eShop['name'];
 	$t->header = new \shop\BasketUi()->getHeader($data->eShop);
 
-	echo new \pass\SubscribeUi()->getConfirmation($data->eSale, $data->cDelivery, $data->checkoutWaiting);
+	echo new \pass\SubscribeUi()->getConfirmation($data->eSale, $data->ePass, $data->cDelivery, $data->checkoutWaiting);
 
 });
 

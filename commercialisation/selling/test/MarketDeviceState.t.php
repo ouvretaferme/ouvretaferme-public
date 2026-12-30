@@ -76,6 +76,7 @@ class MarketDeviceStateTest extends MarketDeviceFixtureTest {
 		$online = $this->post($eSaleMarket, []);
 		$this->assertEquals(412, $online['status'], 'sans appareil, un marché clos n\'encaisse plus');
 		$this->assertEquals('market_not_selling', $online['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_not_selling'], $online['body'][0]['message'] ?? NULL);
 
 		$response = $this->post($eSaleMarket, $this->getInput(1));
 		$this->assertEquals(202, $response['status'], json_encode($response['body']));
@@ -97,11 +98,13 @@ class MarketDeviceStateTest extends MarketDeviceFixtureTest {
 
 			$this->assertEquals(412, $service['status'], $preparationStatus.' : '.json_encode($service['body']));
 			$this->assertEquals('market_not_selling', $service['body'][0]['code'] ?? NULL, $preparationStatus.' : aucun service ne se prend');
+			$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_not_selling'], $service['body'][0]['message'] ?? NULL);
 
 			$response = $this->post($eSaleMarket, $this->getInput(1));
 
 			$this->assertEquals(412, $response['status'], $preparationStatus.' : '.json_encode($response['body']));
 			$this->assertEquals('market_device_no_service', $response['body'][0]['code'] ?? NULL, $preparationStatus);
+			$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_device_no_service'], $response['body'][0]['message'] ?? NULL);
 			$this->assertEquals(['ventes' => 0, 'appareils' => 0, 'alertes' => 0, 'mises de côté' => 0], $this->countWritten($eSaleMarket), $preparationStatus);
 
 		}
@@ -166,6 +169,7 @@ class MarketDeviceStateTest extends MarketDeviceFixtureTest {
 
 			$this->assertEquals(412, $service['status'], 'service : '.json_encode($service['body']));
 			$this->assertEquals('market_school', $service['body'][0]['code'] ?? NULL, 'une ferme école ne prend aucun service');
+			$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_school'], $service['body'][0]['message'] ?? NULL);
 
 			foreach(['appareil' => $this->getInput(1), 'en ligne' => []] as $case => $input) {
 
@@ -173,6 +177,7 @@ class MarketDeviceStateTest extends MarketDeviceFixtureTest {
 
 				$this->assertEquals(412, $response['status'], $case.' : '.json_encode($response['body']));
 				$this->assertEquals('market_school', $response['body'][0]['code'] ?? NULL, $case);
+				$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_school'], $response['body'][0]['message'] ?? NULL);
 
 			}
 
@@ -299,6 +304,11 @@ class MarketDeviceStateTest extends MarketDeviceFixtureTest {
 		if($this->assertDecorPresent($eStructureForeign->notEmpty(), 'le décor porte la structure '.\structure\FixtureLib::F2.', autre que la '.static::STRUCTURE) === FALSE) {
 			return;
 		}
+
+		// Les réglages de F1, puis ceux de F2, avant le client et la vente qui les écrivent : dans un autre ordre, deux tests
+		// s'interbloquent (`\structure\FixtureLib::lockRegimeRows()`).
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+		\structure\FixtureLib::lockRegimeRows($eStructureForeign);
 
 		$eSaleMarketForeign = $this->createMarket(['structure' => $eStructureForeign, 'preparationStatus' => Sale::SELLING]);
 

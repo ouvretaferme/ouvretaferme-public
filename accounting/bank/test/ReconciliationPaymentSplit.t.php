@@ -2,7 +2,7 @@
 namespace bank;
 
 /**
- * Un règlement de vente payé par plusieurs virements se rapproche de plusieurs opérations bancaires
+ * Un règlement de vente ou de facture payé par plusieurs virements se rapproche de plusieurs opérations bancaires
  * depuis le règlement (`ReconciliationLib::createForPayment()`) : il se découpe en un règlement du même
  * mode par opération, et chacun se rapproche de la sienne.
  *
@@ -281,6 +281,34 @@ class ReconciliationPaymentSplitTest extends BankFixtureTest {
 
 	}
 
+	/**
+	 * Un règlement saisi au-delà du total de sa vente, qui passe en trop-perçu, se rapproche du virement de son
+	 * montant : le reste de la vente ne le borne pas. Le cas d'origine est un virement de 40,10 € enregistré sur
+	 * une vente de 40,09 €, que la page proposait puis refusait par une exception.
+	 */
+	public function testOverpaidPayment(): void {
+
+		$this->setReconciliationGapMax(self::GAP);
+
+		$ePayment = $this->createSalePayment(40.09);
+
+		// Le trop-perçu tel que la structure l'a saisi : le décor ne crée qu'un règlement égal au total, et la
+		// vérification du montant par build() n'a rien à juger sur une valeur posée par le test
+		\payment\Payment::model()->update($ePayment, ['amountIncludingVat' => 40.10]);
+		\selling\Sale::model()->update($ePayment['sale'], ['paymentAmount' => 40.10, 'paymentStatus' => \selling\Sale::OVERPAID]);
+		$ePayment = ReconciliationLib::getPendingPayment($ePayment['id']);
+
+		$cCashflow = $this->createCashflows([40.10]);
+
+		[$cReconciliation, $fw] = $this->split($ePayment, $cCashflow);
+
+		$this->assertTrue($fw->ok(), 'le geste est accepté, refus '.json_encode($fw->get()));
+		$this->assertEquals(1, $cReconciliation->count(), 'un rapprochement');
+		$this->assertEquals([40.10], $this->getPayments($ePayment)->getColumn('amountIncludingVat'), 'le règlement reste entier');
+		$this->assertEquals(0.0, $this->getMissing($cCashflow->first()), 'le virement est soldé');
+
+	}
+
 	/** Aucune opération cochée, une opération débitrice, un règlement déjà rattaché : refusés. */
 	public function testRefused(): void {
 
@@ -324,6 +352,69 @@ class ReconciliationPaymentSplitTest extends BankFixtureTest {
 			$this->assertFalse($ePayment->acceptReconciliateSplit(), $name.' est refusée');
 
 		}
+
+	}
+
+	/** La facture d'une vente : chaque part garde la facture et la vente du règlement, et la facture reste réglée de même. */
+	public function testInvoice(): void {
+
+		$this->setReconciliationGapMax(self::GAP);
+
+		$eInvoice = $this->createSellingInvoice(30.0);
+
+		\payment\PaymentTransactionLib::createForTransaction($eInvoice, new \payment\Payment([
+			'method' => $this->getMethod(),
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 30.0,
+			'paidAt' => \Clock::date(),
+		]));
+		\payment\PaymentTransactionLib::recalculate($eInvoice);
+
+		$properties = ['source', 'invoiceProfile', 'invoiceFinal', 'invoice', 'sale', 'customer', 'method', 'status', 'paidAt'];
+		$getProperties = fn(\payment\Payment $ePayment) => array_map(fn($value) => ($value instanceof \Element) ? ($value->empty() ? NULL : $value['id']) : $value, $ePayment->extracts($properties));
+
+		$ePayment = \payment\PaymentTransactionLib::getAll($eInvoice)->first();
+		$expected = $getProperties($ePayment);
+		$cCashflow = $this->createCashflows([10.0, 15.0]);
+
+		[$cReconciliation, $fw] = $this->split(ReconciliationLib::getPendingPayment($ePayment['id']), $cCashflow);
+
+		$this->assertTrue($fw->ok(), 'le geste est accepté, refus '.json_encode($fw->get()));
+		$this->assertEquals([Reconciliation::INVOICE, Reconciliation::INVOICE], array_values($cReconciliation->getColumn('source')), 'deux rapprochements de facture');
+
+		$cPayment = \payment\PaymentTransactionLib::getAll($eInvoice);
+
+		$this->assertEquals([10.0, 15.0, 5.0], array_values($cPayment->getColumn('amountIncludingVat')), 'un règlement par opération, et le reste');
+
+		foreach($cPayment as $ePaymentPart) {
+			$this->assertEquals($expected, $getProperties($ePaymentPart), 'la part de '.$ePaymentPart['amountIncludingVat'].' € garde la pièce du règlement');
+		}
+
+		foreach($cCashflow as $eCashflow) {
+			$this->assertEquals(0.0, $this->getMissing($eCashflow), 'l\'opération '.$eCashflow['memo'].' est soldée');
+		}
+
+		$this->assertEquals([\selling\Invoice::PAID, 30.0], array_values(\selling\InvoiceLib::getById($eInvoice['id'])->extracts(['paymentStatus', 'paymentAmount'])), 'la facture reste réglée du même montant');
+
+	}
+
+	/** Un acompte et une facture électronique ne se découpent pas, quand la facture finale du même règlement l'accepte. */
+	public function testInvoiceRefused(): void {
+
+		$getPayment = fn(string $source, ?string $invoiceProfile) => new \payment\Payment([
+			'source' => $source,
+			'invoiceProfile' => $invoiceProfile,
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 30.0,
+			'method' => $this->getMethod(),
+			'cashflow' => new Cashflow(),
+			'cash' => new \cash\Cash(),
+			'wallet' => new \payment\Wallet(),
+		]);
+
+		$this->assertTrue($getPayment(\payment\Payment::INVOICE, \payment\Payment::FINAL)->acceptReconciliateSplit(), 'la facture finale est acceptée');
+		$this->assertFalse($getPayment(\payment\Payment::INVOICE, \payment\Payment::DEPOSIT)->acceptReconciliateSplit(), 'l\'acompte est refusé');
+		$this->assertFalse($getPayment(\payment\Payment::INVOICING, NULL)->acceptReconciliateSplit(), 'la facture électronique est refusée');
 
 	}
 
@@ -371,6 +462,18 @@ class ReconciliationPaymentSplitTest extends BankFixtureTest {
 		$this->assertFalse($cCashflow->offsetExists($eCashflowHigh['id']), 'un crédit qui le dépasse de plus est écarté');
 		$this->assertFalse($cCashflow->offsetExists($eCashflowFar['id']), 'un crédit hors de la fenêtre est écarté');
 		$this->assertFalse($cCashflow->offsetExists($eCashflowDebit['id']), 'un débit est écarté');
+
+		// L'opération d'un relevé dont le compte n'est pas encore choisi : ni proposée, ni acceptée si elle est postée
+		Cashflow::model()->update($eCashflowToday, ['account' => new BankAccount()]);
+
+		$cCashflowWithAccount = ReconciliationLib::getCashflowsForPayment($ePayment, self::GAP);
+
+		$this->assertFalse($cCashflowWithAccount->offsetExists($eCashflowToday['id']), 'une opération sans compte est écartée');
+		$this->assertTrue($cCashflowWithAccount->offsetExists($eCashflowEarly['id']), 'celle qui a le sien reste proposée');
+
+		$fw = new \FailWatch();
+		ReconciliationLib::getSplitForPayment($ePayment, new \Collection([CashflowLib::getById($eCashflowToday['id'])]), self::GAP);
+		$this->assertTrue($fw->has('Reconciliation::cashflow.reconcilable'), 'postée, elle est refusée, lu : '.json_encode($fw->get()));
 
 		$ids = $cCashflow->getIds();
 		$this->assertTrue(array_search($eCashflowEarly['id'], $ids) < array_search($eCashflowToday['id'], $ids), 'dans l\'ordre des dates');

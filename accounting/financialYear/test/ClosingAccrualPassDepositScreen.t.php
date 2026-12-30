@@ -88,7 +88,7 @@ class ClosingAccrualPassDepositScreenTest extends \preaccounting\FecFixtureTest 
 
 		$eSale = $this->createPassSale(6, 3, TRUE, [[30.00, 5.5]]);
 
-		$eInvoice = $this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPaymentOnSubscription($eSale, 20.00, $this->getMethodTransfer())));
+		$eInvoice = $this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPayment($eSale, 20.00, $this->getMethodTransfer())));
 
 		$this->reconcileInvoicePayment($eInvoice, 20.00);
 
@@ -96,24 +96,6 @@ class ClosingAccrualPassDepositScreenTest extends \preaccounting\FecFixtureTest 
 		\preaccounting\ImportLib::do($this->getStructureAccounting(), 'invoice', substr(\Clock::date(), 0, 7).'-01', $this->getRegister(), \invoicing\Invoicing::OUT);
 
 		return $eSale;
-
-	}
-
-	/**
-	 * Le règlement d'un acompte sans la facture d'acompte que le produit génère en PDF, comme
-	 * `ClosingAccrualPassDepositTest::createPaymentOnSubscription()`.
-	 */
-	private function createPaymentOnSubscription(\selling\Sale $eSale, float $amount, \payment\Method $eMethod): \payment\Payment {
-
-		// Sans build() : la vente quitte son abonnement le temps du règlement, que `SaleLib::update()` lit pour facturer
-		\selling\Sale::model()->update($eSale, ['pass' => new \pass\Pass()]);
-
-		$ePayment = $this->createPayment(\selling\SaleLib::getById($eSale['id']), $amount, $eMethod);
-
-		// Sans build() : la vente retrouve son abonnement, que la clôture lit
-		\selling\Sale::model()->update($eSale, ['pass' => $eSale['pass']]);
-
-		return $ePayment;
 
 	}
 

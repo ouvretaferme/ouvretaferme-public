@@ -2,8 +2,9 @@
 namespace pass;
 
 /**
- * Le package n'est ouvert qu'aux structures de `PassSetting::STRUCTURES` (`PassSetting::isActive()`). Hors de la
- * liste, la console, une action et l'interrupteur de la fonctionnalité sont refusés. Le décor F1 n'y est pas.
+ * Le package est ouvert à toutes les structures (`PassSetting::isActive()`), et une liste le borne ou le ferme
+ * (`PassSetting::$structures`). Fermés, la console, une action et l'interrupteur de la fonctionnalité sont refusés à une
+ * structure qui les ouvre sans cette liste.
  *
  * Isolation : la transaction de la méthode, annulée en tearDown().
  *
@@ -13,24 +14,22 @@ class ActiveTest extends PassFixtureTest {
 
 	public function testActive(): void {
 
-		$this->assertFalse(PassSetting::isActive($this->eStructure), 'F1 est hors de la liste');
-		$this->assertFalse(PassSetting::isActive(new \structure\Structure()), 'une structure vide n\'est jamais ouverte');
+		$eStructureOther = new \structure\Structure(['id' => \structure\FixtureLib::F2]);
 
-		// La copie publique vide la liste (`#[\ClosedSource]`) : personne n'y est ouvert, et il n'y a pas de structure ouverte à éprouver
-		if(PassSetting::STRUCTURES === []) {
-			$this->assertFalse(PassSetting::isActive(new \structure\Structure(['id' => $this->eStructure['id'] + 1])), 'liste vide, une autre structure n\'est pas ouverte non plus');
-			return;
-		}
+		$read = fn(): array => array_map(PassSetting::isActive(...), [$this->eStructure, $eStructureOther, new \structure\Structure()]);
 
-		$this->assertTrue(PassSetting::isActive(new \structure\Structure(['id' => PassSetting::STRUCTURES[0]])), 'la structure de la liste est ouverte');
+		$this->assertEquals([TRUE, TRUE, FALSE], $this->runEverywhere($read), 'ouvert à toute structure, jamais à une structure vide');
+		$this->assertEquals([TRUE, FALSE, FALSE], $this->runOpen($read), 'une liste le borne à ses structures');
+		$this->assertEquals([FALSE, FALSE, FALSE], $read(), 'une liste vide le ferme');
 
 	}
 
 	public function testConsoleRefused(): void {
 
-		$action = $this->runPage('pass/index', '/ferme/{id}/abonnements', 'GET', ['id' => (string)$this->eStructure['id']]);
+		$open = fn(): \Action => $this->runPage('pass/index', '/ferme/{id}/abonnements', 'GET', ['id' => (string)$this->eStructure['id']]);
 
-		$this->assertTrue($action instanceof \NotExistsAction, 'la console d\'une structure fermée n\'existe pas');
+		$this->assertTrue($open() instanceof \NotExistsAction, 'fermé, la console n\'existe pas');
+		$this->assertTrue($this->runEverywhere($open) instanceof \ViewAction, 'témoin : sans liste, elle s\'ouvre');
 
 	}
 
@@ -48,33 +47,38 @@ class ActiveTest extends PassFixtureTest {
 			'price' => '30',
 		]);
 
-		$this->assertTrue($action instanceof \NotExistsAction, 'l\'action d\'une structure fermée n\'existe pas');
+		$this->assertTrue($action instanceof \NotExistsAction, 'fermé, l\'action n\'existe pas');
 		$this->assertEquals($offers, Offer::model()->whereStructure($this->eStructure)->count(), 'aucune offre n\'est écrite');
 
 	}
 
 	public function testSwitchRefused(): void {
 
-		$this->assertTrue($this->refusesContracts($this->eStructure, TRUE), 'allumer est refusé hors de la liste');
-		$this->assertFalse($this->refusesContracts($this->eStructure, FALSE), 'éteindre n\'est jamais refusé par la liste');
+		$this->assertTrue($this->refusesContracts(TRUE), 'fermé, allumer est refusé');
+		$this->assertFalse($this->refusesContracts(FALSE), 'éteindre n\'est jamais refusé par la liste');
+		$this->assertFalse($this->runEverywhere(fn() => $this->refusesContracts(TRUE)), 'sans liste, allumer n\'est pas refusé à une structure quelconque');
 
-		// La copie publique vide la liste : allumer n'y est permis nulle part, ce que F1 vient d'éprouver
-		if(PassSetting::STRUCTURES === []) {
-			$this->assertFalse(PassSetting::isActive(new \structure\Structure(['id' => $this->eStructure['id'] + 1])), 'liste vide, allumer ne s\'ouvre à aucune autre structure');
-			return;
+	}
+
+	// `$run` sous la valeur que le produit déclare, celle de la production
+	private function runEverywhere(\Closure $run): mixed {
+
+		$structures = PassSetting::$structures;
+		PassSetting::$structures = new \ReflectionProperty(PassSetting::class, 'structures')->getDefaultValue();
+
+		try {
+			return $run();
+		} finally {
+			PassSetting::$structures = $structures;
 		}
-
-		$eStructureActive = \structure\StructureLib::getById(PassSetting::STRUCTURES[0]);
-
-		$this->assertFalse($this->refusesContracts($eStructureActive, TRUE), 'allumer est permis dans la liste');
 
 	}
 
 	// L'interrupteur tel que `feature:doUpdateContracts` le construit : refuse-t-il pour la liste ?
-	private function refusesContracts(\structure\Structure $eStructure, bool $value): bool {
+	private function refusesContracts(bool $value): bool {
 
 		$eFeature = new \structure\Feature([
-			'structure' => $eStructure,
+			'structure' => $this->eStructure,
 		]);
 
 		$fw = new \FailWatch();

@@ -11,7 +11,25 @@ class Plant extends PlantElement {
 
 	}
 
+	/**
+	 * Le membre, et le visiteur d'une ferme école, qui en consulte la production. Le groupe qui observe la production
+	 * d'une ferme n'ouvre pas ses espèces.
+	 */
 	public function canRead(): bool {
+
+		$this->expects(['structure']);
+
+		return (
+			$this['structure']->canWrite() or
+			$this['structure']->canSchool()
+		);
+
+	}
+
+	/**
+	 * Le membre seul : sans cette méthode, l'écriture retomberait sur `canRead()`, ouvert à la ferme école.
+	 */
+	public function canWrite(): bool {
 
 		$this->expects(['structure']);
 
@@ -63,6 +81,18 @@ class Plant extends PlantElement {
 	}
 
 	/**
+	 * L'espèce se cultive-t-elle dans l'un de ces ateliers, nommés par leur fqn ? FALSE quand sa liste est à NULL, « pas
+	 * traduite » : un lecteur qui parcourt des espèces le signale par `PlantLib::reportWithoutProductions()`.
+	 */
+	public function hasProduction(array $fqns): bool {
+
+		$this->expects(['productions']);
+
+		return \reference\ProductionLib::hasAny($this['productions'], $fqns);
+
+	}
+
+	/**
 	 * L'espèce entre-t-elle dans le périmètre de la notation des variétés ?
 	 *
 	 * La campagne ne couvre que le légume : sur le reste (arbre fruitier, aromatique,
@@ -70,15 +100,13 @@ class Plant extends PlantElement {
 	 */
 	public function acceptRating(): bool {
 
-		$this->expects(['usageVegetable']);
-
-		return $this['usageVegetable'];
+		return $this->hasProduction(PlantSetting::PRODUCTIONS_VEGETABLE);
 
 	}
 
 	/**
-	 * Les ateliers végétaux d'une structure (`structure\Production::CROP`) où l'espèce se cultive, d'après ses usages : c'est
-	 * par eux que le registre phytopharmaceutique sait de quelle production relève un traitement.
+	 * Les fqn des ateliers végétaux (domaine `CROP` de `reference\Production`) que donnent les usages de l'espèce : ce qu'une
+	 * écriture traduit dans `productions`, que les lecteurs lisent.
 	 */
 	public function getProductions(): array {
 

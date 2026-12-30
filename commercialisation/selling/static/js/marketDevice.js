@@ -2131,12 +2131,14 @@ class SellingMarketDevice {
 
 		this.stopClick(event, node);
 
+		const promise = new this.Navigation(node)
+			.url(node.getAttribute('href'))
+			.follow();
+
+		// Posée avant l'envoi, l'attente d'un clic que le verrou refuse ne serait retirée par aucune réponse
 		const enable = startWaiter(node);
 
-		new this.Navigation(node)
-			.url(node.getAttribute('href'))
-			.fetch()
-			.then(enable, enable);
+		promise.then(enable, enable);
 
 	}
 

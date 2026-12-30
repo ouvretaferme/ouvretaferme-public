@@ -44,5 +44,15 @@ new Page()
 
 		throw $action;
 
+	})
+	// Le refus d'une page ouverte par son adresse (`FailAction::run()`)
+	->http('refused', function($data) {
+
+		if(isset($data->fw) === FALSE) {
+			throw new NotExistsAction('No refusal to show');
+		}
+
+		throw new ViewAction($data);
+
 	});
 ?>

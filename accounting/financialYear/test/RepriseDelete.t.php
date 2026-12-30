@@ -207,6 +207,7 @@ class RepriseDeleteTest extends \account\AccountingTest {
 
 		$path = $this->dir.'/import-'.$this->eImport['id'].'.txt';
 		$this->assertEquals($content, file_get_contents($path), 'le fichier importé est gardé tel que la base le porte');
+		$this->assertEquals(0600, fileperms($path) & 0777, 'lisible par son seul propriétaire');
 
 		$data = \securing\Log::model()
 			->select('data')
@@ -218,6 +219,40 @@ class RepriseDeleteTest extends \account\AccountingTest {
 		$this->assertEquals(1, $data['numberedLifted']['numberMin']);
 		$this->assertEquals('2096-01-05 00:00:00', $data['numberedLifted']['validatedFrom']);
 		$this->assertEquals(hash('sha256', $content), $data['numberedLifted']['sha256'], 'le journal du retrait porte l\'empreinte du fichier gardé');
+
+	}
+
+	/** Le nom du fichier se devine : un lien posé là par un autre compte du serveur ne reçoit pas le FEC. */
+	public function testCopyIsNotWrittenThroughALink(): void {
+
+		mkdir($this->dir, 0700);
+
+		$target = $this->dir.'/cible.txt';
+		$path = $this->dir.'/import-'.$this->eImport['id'].'.txt';
+
+		file_put_contents($target, 'cible');
+		symlink($target, $path);
+
+		$lines = $this->delete(TRUE);
+
+		$this->assertEquals('REFUS '.$path.' est un lien : rien n\'est supprimé.', end($lines));
+		$this->assertEquals('cible', file_get_contents($target), 'la cible du lien n\'est pas écrite');
+		$this->assertTrue($this->existsFinancialYear());
+
+	}
+
+	public function testCopyNeverOverwritesAnotherFile(): void {
+
+		mkdir($this->dir, 0700);
+
+		$path = $this->dir.'/import-'.$this->eImport['id'].'.txt';
+		file_put_contents($path, 'autre fichier');
+
+		$lines = $this->delete(TRUE);
+
+		$this->assertEquals('REFUS '.$path.' ne rend pas l\'empreinte du fichier importé : rien n\'est supprimé.', end($lines));
+		$this->assertEquals('autre fichier', file_get_contents($path));
+		$this->assertTrue($this->existsFinancialYear());
 
 	}
 
@@ -301,6 +336,53 @@ class RepriseDeleteTest extends \account\AccountingTest {
 
 		$this->assertTrue(str_contains(end($lines), 'ne peut pas être supprimé (closed)'), 'rendu : '.end($lines));
 		$this->assertEquals(4, $this->countOperations());
+
+	}
+
+	/**
+	 * Une déclaration rouverte repasse au brouillon et garde les factures qu'elle a déduites : l'exercice ne se
+	 * supprime pas (FinancialYear::hasVatDeclarationFiled()). Le script le dit avant d'effacer la moindre écriture,
+	 * comme son dry-run, et non après deleteOperations() sur la relecture de FinancialYearLib::delete().
+	 */
+	public function testReopenedDeclarationWithItsTraceIsRefused(): void {
+
+		$eDeclaration = new \vat\Declaration([
+			'from' => '2096-01-01',
+			'to' => '2096-01-31',
+			'limit' => '2096-02-19',
+			'status' => \vat\Declaration::DRAFT,
+			'cerfa' => \vat\Declaration::CA3,
+			'cerfaYear' => 2096,
+			'financialYear' => $this->eFinancialYear,
+			'data' => [],
+			'createdBy' => new \user\User(['id' => 1]),
+			'updatedBy' => new \user\User(['id' => 1]),
+		]);
+
+		// Posées par le modèle, sans build() ni les Lib de vat : le décor ne veut que l'état qu'une réouverture laisse
+		\vat\Declaration::model()->insert($eDeclaration);
+
+		$eDeclarationPurchase = new \vat\DeclarationPurchase([
+			'declaration' => $eDeclaration,
+			// Aucune clé étrangère ne lie la colonne, et le refus ne lit de la trace que son existence
+			'invoicing' => new \invoicing\Invoicing(['id' => 1]),
+			'rightOrigin' => \vat\DeclarationPurchase::USER,
+			'rightDate' => '2096-01-15',
+			'caughtUp' => FALSE,
+			'amountExcludingVat' => 100.0,
+			'vat' => 20.0,
+			'vatAsset' => 0.0,
+			'createdAt' => '2096-02-01 00:00:00',
+		]);
+
+		\vat\DeclarationPurchase::model()->insert($eDeclarationPurchase);
+
+		$linesDryRun = $this->delete(FALSE);
+		$lines = $this->delete(TRUE);
+
+		$this->assertTrue(str_contains(end($linesDryRun), 'ne peut pas être supprimé (vatDeclaration)'), 'le dry-run refuse, rendu : '.end($linesDryRun));
+		$this->assertTrue(str_contains(end($lines), 'ne peut pas être supprimé (vatDeclaration)'), 'write=1 refuse de même, rendu : '.end($lines));
+		$this->assertEquals([4, TRUE], [$this->countOperations(), $this->existsFinancialYear()], 'sans avoir effacé une écriture');
 
 	}
 

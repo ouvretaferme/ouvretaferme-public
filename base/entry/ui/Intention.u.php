@@ -126,41 +126,16 @@ abstract class IntentionUi {
 	}
 
 	/**
-	 * Les suggestions de ce que le champ vide trouve de l'intention en plus de ses objets
-	 * (`IntentionLib::getSearchedLines()`). Leur valeur dit ce que le choix pose (`EntryField.pick()`). Aucune par défaut.
-	 */
-	public static function getSearchedLineResults(\Collection $cElement): array {
-		return [];
-	}
-
-	/**
 	 * L'icône de l'objet nommé, sur son jeton.
 	 */
 	abstract public static function getObjectIcon(\Element $eElement): ?string;
 
 	/**
-	 * Les jetons des lignes complètes, pour une intention qui en lit après son objet (`lines`) : chacun
-	 * `['value', 'label', 'icon']`, son libellé relu comme s'il était tapé. Avec eux, `rest`, ce que la frappe
-	 * garde quand un objet choisi dans la liste remplace les mots qui le cherchaient. `NULL` sans lignes.
-	 */
-	public static function getLines(array $reading): ?array {
-		return NULL;
-	}
-
-	/**
-	 * Le ticket de ce que la phrase a déjà validé, que le champ du « + » montre à côté de sa liste quand la place le
-	 * permet : ses lignes n'y sont plus reprises (`receipt` d'un résultat). `NULL` pour une intention qui n'en a pas.
+	 * Le ticket de ce que la phrase écrira, que le champ du « + » montre à côté de sa liste quand la place le
+	 * permet. `NULL` pour une intention qui n'en a pas.
 	 */
 	public static function getReceipt(array $reading): ?string {
 		return NULL;
-	}
-
-	/**
-	 * Le champ garde le ticket qu'il montre au lieu de le retirer, quand la phrase refuse avant d'avoir relu ce
-	 * qu'elle a validé, sans que ce refus n'en change rien (`receiptKept`, `EntryUi::getEntry()`).
-	 */
-	public static function keepsReceipt(array $reading): bool {
-		return FALSE;
 	}
 
 	/**
@@ -180,14 +155,6 @@ abstract class IntentionUi {
 	 */
 	public static function hasAttach(array $reading): bool {
 		return FALSE;
-	}
-
-	/**
-	 * Le pavé de l'article en cours, que le champ montre sous sa ligne, et au téléphone à la place du clavier
-	 * (`EntryField.setPad()`). `NULL` pour une intention qui n'en a pas, ou hors de ce moment.
-	 */
-	public static function getPad(array $reading): ?string {
-		return NULL;
 	}
 
 	/**
@@ -269,8 +236,8 @@ abstract class IntentionUi {
 
 	/**
 	 * « de courgette », « d'ail » : l'élision devant une voyelle, pas devant un h. Le nom d'une espèce se dit en
-	 * minuscule dans la phrase ; un nom que la structure a écrit elle-même, celui d'un produit, se redit tel quel
-	 * (`$lower` à FALSE) : « de Laitue Salade ».
+	 * minuscule dans la phrase ; le nom d'une personne se redit tel qu'il est écrit (`$lower` à FALSE) :
+	 * « d'Élodie ».
 	 */
 	public static function of(string $name, bool $lower = TRUE): string {
 

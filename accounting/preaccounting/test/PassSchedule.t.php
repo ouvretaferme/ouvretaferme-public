@@ -10,11 +10,31 @@ namespace preaccounting;
  * ventes `SALE` et `MARKET` (`SaleLib::countDeliveredByMonth()`).
  *
  * Le prix de la souscription est un acompte sur des biens livrés plus tard, dont la taxe est exigible à
- * l'encaissement (CGI, art. 269, 2, a) : la facture prend la date du règlement, et ses lignes sont des biens.
+ * l'encaissement (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2) : la facture prend la date du
+ * règlement, et ses lignes sont des biens.
  *
  * Lancement : dev/test package=preaccounting file=PassSchedule
  */
 class PassScheduleTest extends FecFixtureTest {
+
+	/**
+	 * La TVA de la souscription à chaque taux, calculée à la main. Le contenu vaut 2 x 3,00 € de courgettes et 1 x 3,00 € de
+	 * fleurs : les 30,00 € sont 20,00 € à 5,5 % et 10,00 € à 20 %. Le hors taxes s'arrondit d'abord, la TVA est ce qui reste :
+	 * - 20,00 / 1,055 = 18,96 de hors taxes, donc 1,04 de TVA ;
+	 * - 10,00 / 1,20 = 8,33 de hors taxes, donc 1,67 de TVA.
+	 */
+	private const array VAT_SUBSCRIPTION = ['5.5' => 1.04, '20' => 1.67];
+	private const float VAT_SUBSCRIPTION_TOTAL = 2.71;
+
+	/**
+	 * La TVA d'un acompte de 10,00 €, le tiers de la souscription : 6,67 € à 5,5 % et le reste, 3,33 €, à 20 %. Sa TVA
+	 * s'arrondit d'abord, et son hors taxes est ce qui reste. C'est le tiers de la TVA de la souscription, taux par taux,
+	 * `round($payment['vatPart'] * $vatValues['vat'], 2)` dans `RatioTransactionLib::splitByPayments()` :
+	 * - 1,04 / 3 = 0,3467, donc 0,35 ;
+	 * - 1,67 / 3 = 0,5567, donc 0,56. Repartir des 3,33 € donnerait 0,555, entre 0,55 et 0,56 : la règle ne le fait pas.
+	 */
+	private const array VAT_DEPOSIT = ['5.5' => 0.35, '20' => 0.56];
+	private const float VAT_DEPOSIT_TOTAL = 0.91;
 
 	/** L'assujettissement de la structure avant le cas, que la transaction ne rend pas à sa mémoire. */
 	private bool $hasVat;
@@ -41,7 +61,7 @@ class PassScheduleTest extends FecFixtureTest {
 
 	}
 
-	/** Réglée à l'ajout, la souscription est facturée du jour, en biens, et ses écritures valent le prix de l'offre. */
+	/** Réglée à l'ajout, puis facturée du jour, en biens : les écritures de la souscription valent le prix de l'offre. */
 	public function testSubscriptionInvoiceEachRegime(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
@@ -62,7 +82,7 @@ class PassScheduleTest extends FecFixtureTest {
 
 			$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 
-			$this->assertTrue($eSale['invoice']->notEmpty(), $label.' : la souscription réglée est facturée');
+			$this->assertTrue($eSale['invoice']->notEmpty(), $label.' : la souscription du décor est facturée');
 			$this->assertEquals(30.0, $eSale['priceIncludingVat'], $label.' : la vente vaut le prix de l\'offre');
 
 			$cItem = \selling\Item::model()
@@ -70,25 +90,27 @@ class PassScheduleTest extends FecFixtureTest {
 				->whereSale($eSale)
 				->getCollection();
 
-			$this->assertEquals($hasVat ? 2 : 1, $cItem->count(), $label.' : une ligne par taux');
+			$vatRates = array_map(fn(int|float $vatRate) => (float)$vatRate, $cItem->getColumn('vatRate'));
+			sort($vatRates);
+
+			$this->assertEquals($hasVat ? [5.5, 20.0] : [0.0], $vatRates, $label.' : une ligne par taux');
 			$this->assertEquals([\selling\Item::GOOD], array_values(array_unique($cItem->getColumn('nature'))), $label.' : des biens');
 
 			$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
 
-			$this->assertEquals(\Clock::date(), $eInvoice['date'], $label.' : la facture prend la date du règlement');
+			$this->assertEquals(\Clock::date(), $eInvoice['date'], $label.' : la facture est du jour');
 
-			$this->assertInvoiceConsistent($accountingMode, $eInvoice, $label.', facture de la souscription');
+			$this->assertInvoiceConsistent($accountingMode, $hasVat, $eInvoice, $label.', facture de la souscription');
 
 		});
 
 	}
 
 	/**
-	 * Réglée après coup, la souscription est facturée quand sa vente passe à payée (`\pass\PassLib::invoiceOnPayment()`),
-	 * à la date du règlement. Un règlement daté avant la dernière facture de la structure prend la date de cette facture,
-	 * le règlement gardant la sienne : c'est le choix écrit dans le docblock de `invoiceOnPayment()`.
+	 * Réglée après coup, la souscription n'a pas de facture tant que le producteur ne la crée pas. Il la crée du jour, que
+	 * le règlement soit du jour ou de la veille, et le règlement garde sa date.
 	 */
-	public function testInvoiceOnPaymentEachRegime(): void {
+	public function testInvoiceEachRegime(): void {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return;
@@ -110,29 +132,29 @@ class PassScheduleTest extends FecFixtureTest {
 			$eSale = $this->payAfter($this->subscribe($eOffer, paid: FALSE), \Clock::date());
 			$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
 
-			$this->assertEquals(\Clock::date(), $eInvoice['date'], $label.' : la facture prend la date du règlement');
-			$this->assertInvoiceConsistent($accountingMode, $eInvoice, $label.', règlement après coup');
+			$this->assertEquals(\Clock::date(), $eInvoice['date'], $label.' : la facture est du jour');
+			$this->assertInvoiceConsistent($accountingMode, $hasVat, $eInvoice, $label.', règlement après coup');
 
-			// Réglée après coup, à une date antérieure à la dernière facture
+			// Réglée de la veille, facturée aujourd'hui
 			$paidAt = date('Y-m-d', strtotime(\Clock::date().' - 1 day'));
-			$lastDate = \selling\InvoiceLib::getLastDate($this->getStructureFull());
 
 			$eSale = $this->payAfter($this->subscribe($eOffer, paid: FALSE), $paidAt);
 			$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
 
 			$this->assertEquals($paidAt, $eSale['paidAt'], $label.' : le règlement garde sa date');
-			$this->assertEquals($lastDate, $eInvoice['date'], $label.' : la facture prend la date de la dernière facture');
+			$this->assertEquals(\Clock::date(), $eInvoice['date'], $label.' : la facture est du jour');
 			$this->assertTrue($eInvoice['date'] > $paidAt, $label.' : postérieure au règlement');
-			$this->assertInvoiceConsistent($accountingMode, $eInvoice, $label.', règlement antérieur à la dernière facture');
+			$this->assertInvoiceConsistent($accountingMode, $hasVat, $eInvoice, $label.', règlement de la veille');
 
 		});
 
 	}
 
 	/**
-	 * Réglée en trois fois, la souscription reçoit une facture d'acompte par règlement, du montant encaissé
-	 * (BOI-TVA-BASE-20-10, § 65), puis la facture finale au solde, qui reprend les deux acomptes. Livrée sans facture
-	 * finale, elle n'entre pas dans l'export des ventes sans facture, qui la compterait une seconde fois.
+	 * Une souscription réglée en trois fois avant le retrait des acomptes automatiques (2026-12-24) porte une facture
+	 * d'acompte par règlement, du montant encaissé (BOI-TVA-BASE-20-10, § 65), que le décor crée. La facture créée au solde
+	 * reprend les deux acomptes. Livrée sans facture finale, la souscription n'entre pas dans l'export des ventes sans
+	 * facture, qui la compterait une seconde fois.
 	 */
 	public function testScheduleEachRegime(): void {
 
@@ -172,14 +194,14 @@ class PassScheduleTest extends FecFixtureTest {
 
 				$this->assertEquals(\selling\Invoice::DEPOSIT, $eInvoiceDeposit['profile'], $label);
 				$this->assertEquals(10.0, $eInvoiceDeposit['priceIncludingVat'], $label.' : l\'acompte vaut le montant encaissé');
-				$this->assertDepositFec($accountingMode, $eInvoiceDeposit, $label);
+				$this->assertDepositFec($accountingMode, $hasVat, $eInvoiceDeposit, $label);
 
 			}
 
 			$this->pay($eSale, 10.0);
 
 			$eSale = \selling\SaleLib::getById($eSale['id']);
-			$this->assertTrue($eSale['invoice']->notEmpty(), $label.' : le solde reçoit la facture finale');
+			$this->assertTrue($eSale['invoice']->notEmpty(), $label.' : la facture finale est créée au solde');
 
 			$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
 
@@ -192,11 +214,133 @@ class PassScheduleTest extends FecFixtureTest {
 	}
 
 	/**
-	 * Un acompte dont la génération a échoué ne fait pas refuser le règlement qui solde : la facture finale attend, la
-	 * passe remet l'acompte en attente au lieu du brouillon (`InvoiceLib::failGeneration()`), et sa génération crée la
-	 * finale (`\pass\PassLib::invoiceAfterDeposit()`), qui reprend les deux acomptes. Le chemin passe sans erreur par
-	 * l'observateur de création de facture (`\bank\SellingObserverLib::invoiceCreated()`) dans les quatre régimes. Le
-	 * solde, daté de la veille, laisse la finale à la date de la dernière facture, celle de l'acompte généré du jour.
+	 * La même souscription, une fois importées toutes ses pièces : les deux acomptes puis la finale rendent à chaque taux la
+	 * TVA de la souscription, au centime, et l'avance est soldée. Trois pièces arrondies comme un acompte en feraient
+	 * 2,73 € pour 2,71 € dus : la finale porte ce que les acomptes ont laissé (`RatioTransactionLib::splitByVat()`).
+	 *
+	 * Le partage des 30,00 € sur les factures, dont TVA :
+	 * - premier acompte : 6,67 € dont 0,35 à 5,5 %, 3,33 € dont 0,56 à 20 % ;
+	 * - second acompte : 6,67 € dont 0,35 à 5,5 %, 3,33 € dont 0,56 à 20 % ;
+	 * - ce que la finale ajoute aux deux acomptes : 6,66 € dont 0,34 à 5,5 %, 3,34 € dont 0,55 à 20 % ;
+	 * - en tout, le total de la finale : 20,00 € dont 1,04 à 5,5 %, 10,00 € dont 1,67 à 20 %, soit 27,29 € hors taxes.
+	 */
+	public function testScheduleImportedEachRegime(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->openAccount(self::ACCOUNT_SALE, 'Produits du décor');
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
+
+			$this->setRegime($accountingMode);
+			$this->setHasVat($hasVat);
+
+			// L'offre et l'abonnement portent `createdBy`
+			$this->setAdminOnline();
+
+			$eOffer = $this->createOffer();
+
+			// Le plan agricole ne donne pas de compte d'office à un abonnement (`AccountSetting::PRODUCT_PASS_CLASSES`) : sans
+			// compte sur les produits du contenu, l'import écarte les factures
+			foreach($eOffer['cOfferProduct'] as $eOfferProduct) {
+
+				$eProduct = \product\ProductLib::getById($eOfferProduct['product']['id']);
+				$eProduct['privateAccountNumber'] = self::ACCOUNT_SALE;
+
+				\product\ProductLib::update($eProduct, ['privateAccountNumber']);
+
+			}
+
+			$eSale = \selling\SaleLib::getById($this->subscribe($eOffer, payments: 3)['sale']['id']);
+
+			$this->pay($eSale, 10.0);
+
+			$cInvoiceDeposit = \selling\Invoice::model()
+				->select(\selling\Invoice::getSelection())
+				->whereDepositSale($eSale)
+				->sort(['id' => SORT_ASC])
+				->getCollection();
+
+			$hashes = $this->importPaid($cInvoiceDeposit);
+
+			$this->assertEquals($hasVat ? ['5.5' => 13.34, '20' => 6.66] : ['0' => 20.0], $this->getOperationsByRate($hashes, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS), $label.' : les deux acomptes sont une avance au 4191');
+
+			$this->pay($eSale, 10.0);
+
+			$eInvoice = \selling\InvoiceLib::getById(\selling\SaleLib::getById($eSale['id'])['invoice']['id']);
+
+			// Générée par la passe des factures, la finale prend son numéro, sans lequel l'import l'écarte
+			// (`ImportLib::getUnnumberedInvoice()`)
+			\pass\PassFixtureTest::setGenerated($eInvoice);
+
+			// Sur les factures : la TVA de chaque acompte, et ce que la pièce de la finale en porte encore
+			$class = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS) ? \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT : \account\AccountSetting::VAT_SELL_PENDING_CLASS;
+
+			$vatByPiece = $cInvoiceDeposit->makeArray(fn(\selling\Invoice $eInvoiceDeposit) => $this->getInvoiceVat($eInvoiceDeposit));
+			$vatByPiece[] = $this->getLinesByRate($this->generateInvoice($this->getInvoiceForFec($eInvoice['id'])), $class);
+
+			$this->assertEquals($cInvoiceDeposit->getIds(), $eInvoice['deposits'], $label.' : la finale reprend les deux acomptes');
+			$this->assertEquals($hasVat ? [self::VAT_DEPOSIT, self::VAT_DEPOSIT, ['5.5' => 0.34, '20' => 0.55]] : [[], [], []], $vatByPiece, $label.' : la TVA de chaque acompte, puis ce que la finale y ajoute');
+			$this->assertEquals($hasVat ? self::VAT_SUBSCRIPTION : [], $this->getInvoiceVat($eInvoice), $label.' : la TVA de la finale, acomptes repris');
+
+			// Au journal, toutes pièces importées
+			$hashes = [...$hashes, ...$this->importPaid(new \Collection([$eInvoice]))];
+
+			// Jugé en tout : au journal, chaque pièce arrondit sa part du prix à chaque taux (`RatioTransactionLib::splitByPayments()`),
+			// et le hors taxes d'un taux peut s'écarter d'un centime de celui de la facture
+			$this->assertEquals($hasVat ? 27.29 : 30.0, round(array_sum($this->getOperationsByRate($hashes, '70')), 2), $label.' : le hors taxes de la souscription, en tout');
+			$this->assertEquals($hasVat ? self::VAT_SUBSCRIPTION : [], $this->getOperationsByRate($hashes, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT), $label.' : la TVA de chaque taux au 44571');
+			$this->assertEquals([], $this->getOperationsByRate($hashes, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS), $label.' : l\'avance est soldée au 4191');
+			$this->assertEquals([], $this->getOperationsByRate($hashes, \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS), $label.' : la TVA à régulariser est soldée au 44587');
+
+			// La bascule du 44588 au règlement ne porte pas de taux : il se solde en tout
+			$this->assertEquals(0.0, round(array_sum($this->getOperationsByRate($hashes, \account\AccountSetting::VAT_SELL_PENDING_CLASS)), 2), $label.' : la TVA en attente est soldée au 44588');
+
+		});
+
+	}
+
+	/**
+	 * Rapproche d'un mouvement bancaire le chèque de 10 € de chaque facture, puis importe le mois.
+	 *
+	 * @return string[] les empreintes des pièces écrites : le règlement, et la facture à l'engagement
+	 */
+	private function importPaid(\Collection $cInvoice): array {
+
+		$paymentIds = [];
+
+		foreach($cInvoice as $eInvoice) {
+			$paymentIds[$eInvoice['id']] = $this->reconcileInvoicePayment($eInvoice, 10.0)['payment']['id'];
+		}
+
+		ImportLib::do($this->getStructureAccounting(), 'invoice', substr(\Clock::date(), 0, 7).'-01', new \cash\Register(), \invoicing\Invoicing::OUT);
+
+		$hashes = [];
+
+		foreach($paymentIds as $invoiceId => $paymentId) {
+
+			$hashPayment = \payment\PaymentLib::getById($paymentId)['accountingHash'];
+
+			$this->assertTrue($hashPayment !== NULL, 'le règlement de la facture est importé');
+
+			$hashes = [...$hashes, $hashPayment, \selling\InvoiceLib::getById($invoiceId)['accountingHash']];
+
+		}
+
+		return array_values(array_filter($hashes));
+
+	}
+
+	/**
+	 * Un acompte dont la génération a échoué ne fait pas refuser le règlement qui solde, et ferme la facture de
+	 * l'abonnement (`InvoiceLib::handleDepositsBeforeCreate()`). La passe remet l'acompte en attente au lieu du brouillon
+	 * (`InvoiceLib::failGeneration()`). Généré, il la rouvre, et elle reprend les deux acomptes, du jour quand le solde est
+	 * de la veille. Le chemin passe sans erreur par l'observateur de création de facture
+	 * (`\bank\SellingObserverLib::invoiceCreated()`) dans les quatre régimes.
 	 */
 	public function testDepositFailedEachRegime(): void {
 
@@ -239,7 +383,8 @@ class PassScheduleTest extends FecFixtureTest {
 			$eSale = \selling\SaleLib::getById($eSale['id']);
 
 			$this->assertEquals(\selling\Sale::PAID, $eSale['paymentStatus'], $label.' : le règlement qui solde est validé');
-			$this->assertTrue($eSale['invoice']->empty(), $label.' : la finale attend l\'acompte');
+			$this->assertTrue($eSale['invoice']->empty(), $label.' : aucune finale ne nait du solde');
+			$this->assertEquals(['Invoice::depositWaiting'], $this->invoice($ePass), $label.' : la facture attend l\'acompte');
 
 			$eInvoiceFailed = \selling\InvoiceLib::getById($eInvoiceFailed['id'], \selling\Invoice::getSelection());
 
@@ -250,18 +395,18 @@ class PassScheduleTest extends FecFixtureTest {
 			$this->assertEquals(\selling\Invoice::CONFIRMED, $eInvoiceFailed['status'], $label.' : l\'acompte n\'est pas remis au brouillon');
 			$this->assertEquals(\selling\Invoice::WAITING, $eInvoiceFailed['generation'], $label.' : l\'acompte repart en attente');
 
-			$lastDate = \selling\InvoiceLib::getLastDate($this->getStructureFull());
+			\pass\PassFixtureTest::setGenerated($eInvoiceFailed);
 
-			$this->generateDeposit($eInvoiceFailed);
+			$this->assertTrue(\selling\SaleLib::getById($eSale['id'])['invoice']->empty(), $label.' : l\'acompte généré ne crée pas la finale');
+			$this->assertEquals([], $this->invoice($ePass), $label.' : le producteur la crée');
 
 			$eSale = \selling\SaleLib::getById($eSale['id']);
-			$this->assertTrue($eSale['invoice']->notEmpty(), $label.' : l\'acompte généré crée la finale');
 
 			$eInvoice = \selling\InvoiceLib::getById($eSale['invoice']['id']);
 
 			$this->assertEquals(2, count($eInvoice['deposits']), $label.' : la finale reprend les deux acomptes');
 			$this->assertEquals(10.0, $eInvoice['netPriceIncludingVat'], $label.' : reste à payer de la finale, le prix moins les acomptes');
-			$this->assertEquals($lastDate, $eInvoice['date'], $label.' : la finale prend la date de la dernière facture');
+			$this->assertEquals(\Clock::date(), $eInvoice['date'], $label.' : la finale est du jour');
 			$this->assertTrue($eInvoice['date'] > $paidAt, $label.' : postérieure au solde');
 
 		});
@@ -290,24 +435,15 @@ class PassScheduleTest extends FecFixtureTest {
 			// L'offre et l'abonnement portent `createdBy`
 			$this->setAdminOnline();
 
-			// Sur le premier régime, le produit génère lui-même les acomptes, que l'assertion qui suit le règlement juge :
-			// posés générés par le test, elle ne vérifierait plus rien. Un seul régime suffit, la génération au règlement
-			// (`\pass\PassLib::invoiceDeposits()`) ne lisant pas le régime
-			$pdf = ($accountingMode === \financialYear\FinancialYear::ACCOUNTING and $hasVat);
-
-			$ePass = $this->subscribe($this->createOffer(), payments: 3, pdf: $pdf);
+			$ePass = $this->subscribe($this->createOffer(), payments: 3);
 			$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 
-			$this->pay($eSale, 10.0, pdf: $pdf);
+			$this->pay($eSale, 10.0);
 
-			if($pdf) {
-
-				$this->assertEquals(2, \selling\Invoice::model()
-					->whereDepositSale($eSale)
-					->whereStatus(\selling\Invoice::GENERATED)
-					->count(), $label.' : les deux acomptes sont générés au règlement');
-
-			}
+			$this->assertEquals(2, \selling\Invoice::model()
+				->whereDepositSale($eSale)
+				->whereStatus(\selling\Invoice::GENERATED)
+				->count(), $label.' : témoin, deux acomptes émis');
 
 			$this->assertTrue(\pass\PassLib::cancel(new \pass\Pass(['id' => $ePass['id'], 'canceledReason' => NULL, 'cancelEnd' => 0]), new \payment\Payment([
 				'method' => $this->getMethodCheck(),
@@ -337,14 +473,23 @@ class PassScheduleTest extends FecFixtureTest {
 	}
 
 	/**
-	 * Ce que fait la passe pour un acompte en attente (`InvoiceLib::generateWaiting()`), sans construire son PDF, que le
-	 * test ne lit pas : le numéro, l'état généré, puis la finale qui n'attendait plus que cet acompte.
+	 * La facture de l'abonnement, créée par le producteur.
+	 *
+	 * @return list<string> Les refus, aucun quand elle est créée
 	 */
-	private function generateDeposit(\selling\Invoice $eInvoice): void {
+	private function invoice(\pass\Pass $ePass): array {
 
-		\pass\PassFixtureTest::setGenerated($eInvoice);
+		$fw = new \FailWatch();
 
-		\pass\PassLib::invoiceAfterDeposit($eInvoice['depositSale']);
+		try {
+			\pass\PassFixtureTest::createInvoices($ePass['sale']);
+		} catch(\Exception $e) {
+			if($fw->ok()) {
+				throw $e;
+			}
+		}
+
+		return array_column($fw->get(), 1);
 
 	}
 
@@ -367,11 +512,12 @@ class PassScheduleTest extends FecFixtureTest {
 	 * au débit de 44587 et au crédit de 44588 en engagement, de 44571 au livre des recettes. Le test constate ces
 	 * écritures, il ne les fonde pas.
 	 */
-	private function assertDepositFec(string $accountingMode, \selling\Invoice $eInvoice, string $label): void {
+	private function assertDepositFec(string $accountingMode, bool $hasVat, \selling\Invoice $eInvoice, string $label): void {
 
 		\selling\InvoiceLib::associateDocument($eInvoice);
 
-		$fec = $this->aggregateFec($this->generateInvoice($this->getInvoiceForFec($eInvoice['id'])));
+		$lines = $this->generateInvoice($this->getInvoiceForFec($eInvoice['id']));
+		$fec = $this->aggregateFec($lines);
 
 		$vat = round($eInvoice['vat'] ?? 0.0, 2);
 		$cashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
@@ -391,17 +537,34 @@ class PassScheduleTest extends FecFixtureTest {
 		ksort($fec);
 
 		$this->assertEquals($expected, array_map(fn($value) => round($value, 2), $fec), $label.', facture d\'acompte : écritures');
+		$this->assertVat($accountingMode, $eInvoice, $lines, $hasVat ? self::VAT_DEPOSIT : [], $hasVat ? self::VAT_DEPOSIT_TOTAL : 0.0, $label.', facture d\'acompte');
 
 	}
 
 	/**
-	 * Une échéance réglée au panneau de règlement de la vente, par le mode du décor. Les acomptes qu'elle crée sont
-	 * générés sans leur PDF (`\pass\PassFixtureTest::runDepositsWithoutPdf()`), sauf `$pdf`, qui laisse le produit les
-	 * générer lui-même.
+	 * La TVA de la facture et celle que ses écritures créditent, chacune face à un montant écrit en clair : comparées l'une
+	 * à l'autre, elles s'accorderaient aussi sur une TVA fausse.
+	 *
+	 * @param array<string, float> $vatByRate
 	 */
-	private function pay(\selling\Sale $eSale, float $amount, ?string $paidAt = NULL, bool $pdf = FALSE): void {
+	private function assertVat(string $accountingMode, \selling\Invoice $eInvoice, array $lines, array $vatByRate, float $total, string $label): void {
 
-		$pay = fn() => \payment\PaymentTransactionLib::addCollection($eSale, new \Collection([
+		$class = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS) ? \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT : \account\AccountSetting::VAT_SELL_PENDING_CLASS;
+
+		$this->assertEquals($vatByRate, $this->getInvoiceVat($eInvoice), $label.' : la TVA de chaque taux');
+		$this->assertEquals($total, round($eInvoice['vat'] ?? 0.0, 2), $label.' : la TVA totale');
+		$this->assertEquals($vatByRate, $this->getLinesByRate($lines, $class), $label.' : la TVA de chaque taux au crédit du '.$class);
+		$this->assertEquals($total, round(array_sum($this->getLinesByRate($lines, $class)), 2), $label.' : la TVA totale au crédit du '.$class);
+
+	}
+
+	/**
+	 * Une échéance réglée au panneau de règlement de la vente, par le mode du décor, puis les factures que le décor lui
+	 * donne (`\pass\PassFixtureTest::runDepositsWithoutPdf()`).
+	 */
+	private function pay(\selling\Sale $eSale, float $amount, ?string $paidAt = NULL): void {
+
+		\pass\PassFixtureTest::runDepositsWithoutPdf($this->getStructureFull(), fn() => \payment\PaymentTransactionLib::addCollection($eSale, new \Collection([
 			new \payment\Payment([
 				'structure' => $this->getStructureFull(),
 				'method' => $this->getMethodCheck(),
@@ -409,13 +572,7 @@ class PassScheduleTest extends FecFixtureTest {
 				'status' => \payment\Payment::PAID,
 				'paidAt' => $paidAt ?? \Clock::date(),
 			])
-		]));
-
-		if($pdf) {
-			$pay();
-		} else {
-			\pass\PassFixtureTest::runDepositsWithoutPdf($this->getStructureFull(), $pay);
-		}
+		])));
 
 	}
 
@@ -460,7 +617,7 @@ class PassScheduleTest extends FecFixtureTest {
 
 	}
 
-	private function assertInvoiceConsistent(string $accountingMode, \selling\Invoice $eInvoice, string $label, float $amount = 30.0): void {
+	private function assertInvoiceConsistent(string $accountingMode, bool $hasVat, \selling\Invoice $eInvoice, string $label, float $amount = 30.0): void {
 
 		\selling\InvoiceLib::associateDocument($eInvoice);
 
@@ -481,9 +638,65 @@ class PassScheduleTest extends FecFixtureTest {
 			$this->assertSelfConsistent($fec, $eInvoice['priceIncludingVat'], $eInvoice['vat'] ?? 0.0, $label);
 		}
 
+		$this->assertVat($accountingMode, $eInvoice, $fec, $hasVat ? self::VAT_SUBSCRIPTION : [], $hasVat ? self::VAT_SUBSCRIPTION_TOTAL : 0.0, $label);
+
 	}
 
-	// Le règlement noté depuis la vente, par le mode du décor
+	/** @return array<string, float> la TVA que la facture porte à chaque taux */
+	private function getInvoiceVat(\selling\Invoice $eInvoice): array {
+		return $this->sumByRate(array_map(fn(array $vat) => [$vat['vatRate'], $vat['vat']], $eInvoice['vatByRate']));
+	}
+
+	/** @return array<string, float> le crédit moins le débit d'une classe de comptes, à chaque taux, dans les lignes d'une pièce */
+	private function getLinesByRate(array $lines, string $class): array {
+
+		$lines = array_filter($lines, fn(array $line) => str_starts_with((string)$line[FecLib::FEC_COLUMN_ACCOUNT_LABEL], $class));
+
+		return $this->sumByRate(array_map(fn(array $line) => [$line[FecLib::EXTRA_FEC_COLUMN_VAT_RATE], $line[FecLib::FEC_COLUMN_CREDIT] - $line[FecLib::FEC_COLUMN_DEBIT]], $lines));
+
+	}
+
+	/**
+	 * Le crédit moins le débit d'une classe de comptes, à chaque taux, dans les écritures importées. Une ligne de taxe
+	 * rattachée à sa ligne de produit en prend le taux, comme la déclaration le lit.
+	 *
+	 * @return array<string, float>
+	 */
+	private function getOperationsByRate(array $hashes, string $class): array {
+
+		$cOperation = \journal\Operation::model()
+			->select(['vatRate', 'type', 'amount', 'operation' => ['vatRate']])
+			->whereHash('IN', $hashes)
+			->whereAccountLabel('LIKE', $class.'%')
+			->getCollection();
+
+		return $this->sumByRate($cOperation->makeArray(fn(\journal\Operation $eOperation) => [
+			$eOperation['operation']->empty() ? $eOperation['vatRate'] : $eOperation['operation']['vatRate'],
+			($eOperation['type'] === \journal\Operation::CREDIT) ? $eOperation['amount'] : -$eOperation['amount']
+		]));
+
+	}
+
+	/**
+	 * @param array<array{?float, float}> $amounts le taux et le montant de chaque ligne
+	 * @return array<string, float> la somme de chaque taux, sans les taux soldés
+	 */
+	private function sumByRate(array $amounts): array {
+
+		$sums = [];
+
+		foreach($amounts as [$vatRate, $amount]) {
+			$rate = (string)(float)$vatRate;
+			$sums[$rate] = round(($sums[$rate] ?? 0.0) + $amount, 2);
+		}
+
+		ksort($sums);
+
+		return array_filter($sums, fn(float $sum) => $sum !== 0.0);
+
+	}
+
+	// Le règlement noté depuis la vente, par le mode du décor, puis la facture créée par le producteur
 	private function payAfter(\pass\Pass $ePass, string $paidAt): \selling\Sale {
 
 		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
@@ -495,9 +708,10 @@ class PassScheduleTest extends FecFixtureTest {
 
 		$eSale = \selling\SaleLib::getById($eSale['id']);
 
-		$this->assertTrue($eSale['invoice']->notEmpty(), 'réglée, la souscription est facturée');
+		$this->assertEquals([\selling\Sale::PAID, TRUE], [$eSale['paymentStatus'], $eSale['invoice']->empty()], 'réglée, la souscription attend encore sa facture');
+		$this->assertEquals([], $this->invoice($ePass), 'le producteur la crée');
 
-		return $eSale;
+		return \selling\SaleLib::getById($eSale['id']);
 
 	}
 
@@ -519,8 +733,18 @@ class PassScheduleTest extends FecFixtureTest {
 		$eProductReduced = $this->createProduct('Courgette du décor');
 		$eProductNormal = $this->createProduct('Fleurs du décor');
 
+		// La grille porte 20 en entier : une recherche stricte de 20.0 ne le trouverait pas
+		$vatRates = \product\ProductSetting::getVatRates($eStructure);
+		$vat = array_find_key($vatRates, fn(int|float|null $vatRate) => (float)$vatRate === 20.0);
+
 		// Sans build() : le décor veut un second taux, que le formulaire du produit poserait par la même colonne
-		\product\Product::model()->update($eProductNormal, ['vat' => array_search(20.0, \product\ProductSetting::getVatRates($eStructure), TRUE)]);
+		\product\Product::model()->update($eProductNormal, ['vat' => (int)$vat]);
+
+		$this->assertEquals(
+			[5.5, 20.0],
+			array_map(fn(\product\Product $eProduct) => (float)$vatRates[\product\ProductLib::getById($eProduct['id'])['vat']], [$eProductReduced, $eProductNormal]),
+			'décor : un produit à 5,5 % et un produit à 20 %'
+		);
 
 		$numbers = [
 			$eProductReduced['id'] => 2,
@@ -561,10 +785,10 @@ class PassScheduleTest extends FecFixtureTest {
 	}
 
 	/**
-	 * La souscription d'un client particulier, réglée à l'ajout par le mode du décor, ou à régler. Comme pour `pay()`,
-	 * l'acompte qu'elle crée est généré sans son PDF, sauf `$pdf`.
+	 * La souscription d'un client particulier, à régler, ou réglée à l'ajout par le mode du décor, avec les factures que le
+	 * décor lui donne, comme pour `pay()`.
 	 */
-	private function subscribe(\pass\Offer $eOffer, bool $paid = TRUE, int $payments = 1, bool $pdf = FALSE): \pass\Pass {
+	private function subscribe(\pass\Offer $eOffer, bool $paid = TRUE, int $payments = 1): \pass\Pass {
 
 		$ePass = new \pass\Pass([
 			'structure' => $this->getStructureFull(),
@@ -586,11 +810,7 @@ class PassScheduleTest extends FecFixtureTest {
 
 		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('Souscription refusée : '.json_encode($fw->get())));
 
-		if($pdf) {
-			\pass\PassLib::subscribe($ePass);
-		} else {
-			\pass\PassFixtureTest::runDepositsWithoutPdf($this->getStructureFull(), fn() => \pass\PassLib::subscribe($ePass));
-		}
+		\pass\PassFixtureTest::runDepositsWithoutPdf($this->getStructureFull(), fn() => \pass\PassLib::subscribe($ePass));
 
 		return \pass\PassLib::getById($ePass['id']);
 

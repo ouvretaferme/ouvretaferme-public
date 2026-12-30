@@ -142,6 +142,16 @@ class ExemptionReasonTest extends \Test {
 
 	}
 
+	/**
+	 * Un bien exporté et un service rendu à un client hors de l'Union ont la même catégorie, G, donc le même texte : « export »
+	 * n'aurait dit vrai que du bien.
+	 */
+	public function testReasonOutsideTheUnionFitsGoodsAndServices(): void {
+
+		$this->assertEquals('Vente hors UE', TranslationUi::getTaxExemptionReason('VATEX-EU-G'));
+
+	}
+
 	/** Le libellé sans code ne doit annoncer aucun régime particulier. */
 	public function testReasonWithoutCodeClaimsNoRegime(): void {
 

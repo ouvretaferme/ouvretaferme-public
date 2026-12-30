@@ -102,6 +102,22 @@ class UserLib extends UserCrud {
 	}
 
 	/**
+	 * Une personne bannie, ou dont le compte est fermé, ne reçoit pas d'application : les siennes sont désactivées
+	 * (`BanLib::disableClients()`).
+	 */
+	public static function acceptApiClient(User $eUser): bool {
+
+		return (
+			User::model()
+				->whereId($eUser)
+				->whereStatus(User::ACTIVE)
+				->exists() and
+			BanLib::isUserBanned($eUser) === FALSE
+		);
+
+	}
+
+	/**
 	 * Get all user which login actions were on the same $ip address.
 	 * /!\ This method is slow and requests all the log tables /!\
 	 */
@@ -199,7 +215,8 @@ class UserLib extends UserCrud {
 			$content = UserUi::getForgottenPasswordMail(
 				$eUserAuth['clearToken'],
 				$eUserAuth['user'],
-				$eLoginLink->empty() ? NULL : $eLoginLink['clearToken']
+				$eLoginLink->empty() ? NULL : $eLoginLink['clearToken'],
+				EmailLib::computeHash($eUserAuth['user'])
 			);
 
 			\main\MailLib::getInstance()
@@ -265,8 +282,9 @@ class UserLib extends UserCrud {
 			->whereEmail($email)
 			->get();
 
+		// Le même refus que pour un lien faux : un refus à part dirait quelles adresses ont un compte
 		if($eUser->empty()) {
-			User::fail('internal');
+			User::fail('invalidLinkForgot');
 			return new User();
 		}
 
@@ -410,6 +428,11 @@ class UserLib extends UserCrud {
 		throw new \Exception('Not implemented yet');
 	}
 
+	/**
+	 * Les personnes connectées dans la journée, par rôle, et avec `getActiveUsersStats()` celles des derniers jours. Sans
+	 * index sur `ping`, les deux lectures parcourent toute la table : elles ne servent qu'à la liste des utilisateurs de
+	 * l'administration, que l'équipe seule ouvre.
+	 */
 	public function getDailyUsersStats(): array {
 
 		return User::model()
@@ -417,6 +440,8 @@ class UserLib extends UserCrud {
 				'producer' => new \Sql('SUM(roleProducer)', 'int'),
 				'teacher' => new \Sql('SUM(roleTeacher)', 'int'),
 				'consultant' => new \Sql('SUM(roleConsultant)', 'int'),
+				// Un compte à plusieurs rôles ne compte qu'une fois
+				'member' => new \Sql('SUM(roleProducer OR roleTeacher OR roleConsultant)', 'int'),
 			])
 			->wherePing('>=', new \Sql('CONCAT(CURDATE(), " 00:00:00")'))
 			->whereVisibility(User::PUBLIC)
@@ -432,11 +457,36 @@ class UserLib extends UserCrud {
 				'producer' => new \Sql('SUM(roleProducer)', 'int'),
 				'teacher' => new \Sql('SUM(roleTeacher)', 'int'),
 				'consultant' => new \Sql('SUM(roleConsultant)', 'int'),
+				// Un compte à plusieurs rôles ne compte qu'une fois
+				'member' => new \Sql('SUM(roleProducer OR roleTeacher OR roleConsultant)', 'int'),
 			])
 			->wherePing('>=', new \Sql('NOW() - INTERVAL '.$days.' DAY'))
 			->whereVisibility(User::PUBLIC)
 			->get()
 			->getArrayCopy();
+
+	}
+
+	/**
+	 * Efface le nom et le prénom d'une personne sans compte retirée d'une équipe depuis plus de
+	 * `UserSetting::CLOSED_KEEP_YEARS` ans, que `DropLib::closeNow()` lui laisse. Un libellé remplace le nom, obligatoire.
+	 */
+	public static function forgetClosed(): void {
+
+		$name = DropUi::getForgottenName();
+
+		// Sans `update()` : elle recopie le compte sur ses fiches client, que chaque structure garde
+		User::model()
+			->whereStatus(User::CLOSED)
+			->where('deletedAt < NOW() - INTERVAL '.UserSetting::CLOSED_KEEP_YEARS.' YEAR')
+			->or(
+				fn() => $this->whereFirstName('!=', NULL),
+				fn() => $this->whereLastName('!=', $name)
+			)
+			->update([
+				'firstName' => NULL,
+				'lastName' => $name
+			]);
 
 	}
 

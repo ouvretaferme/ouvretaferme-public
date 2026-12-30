@@ -26,4 +26,22 @@ class MerchantPriceTest extends \Test {
 
 	}
 
+	/** Une consigne se rend à un prix négatif : le signe s'écrit devant les euros, même quand elle vaut moins d'un euro. */
+	public function testEntryValueKeepsItsSign(): void {
+
+		$result = MarketCalculationLib::evaluateByNode('
+			const node = {innerHTML: ""};
+			context.qs = () => node;
+			emit([4.5, 0.05, 0, -0.5, -0.05, -12.3].map(value => {
+				Merchant.setEntryValue(1, "price", value);
+				return node.innerHTML;
+			}));
+		', '', module: self::MODULE, class: 'Merchant', setup: '
+			context.document = {addEventListener: () => null, delegateEventListener: () => null};
+		');
+
+		$this->assertEquals(['4,50', '0,05', '0,00', '-0,50', '-0,05', '-12,30'], $result);
+
+	}
+
 }

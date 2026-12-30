@@ -363,8 +363,14 @@ class MappingLib extends MappingCrud {
 	 * La recherche de la gamme ne lit que des produits actifs : le produit des frais de livraison, au
 	 * statut spécial, s'ajoute à la fin quand le document le reçoit et que son nom contient la saisie,
 	 * accents et casse ignorés (`normalize()`).
+	 *
+	 * Deux collections : les produits proposés, puis ceux que seule leur unité écarte, à montrer sans pouvoir les
+	 * choisir, pour qu'un produit cherché ne passe pas pour absent de la gamme. La seconde reste vide sans texte
+	 * cherché : le champ qui s'ouvre propose la gamme, il n'a rien à expliquer.
+	 *
+	 * @return \Collection[]
 	 */
-	public static function getFromQuery(\structure\Structure $eStructure, Line $eLine, string $query): \Collection {
+	public static function getFromQuery(\structure\Structure $eStructure, Line $eLine, string $query): array {
 
 		$eDocument = $eLine['document'];
 
@@ -372,10 +378,22 @@ class MappingLib extends MappingCrud {
 
 		$cProductAllowed = $cProduct->empty() ? new \Collection() : self::getProducts($eStructure, $eDocument, $cProduct->getIds());
 
-		$cProductFound = $cProduct->find(fn(\product\Product $eProduct) => (
-			$cProductAllowed->offsetExists($eProduct['id']) and
-			$eLine->acceptProduct($cProductAllowed[$eProduct['id']])
-		));
+		$cProductFound = new \Collection();
+		$cProductOtherUnit = new \Collection();
+
+		foreach($cProduct as $eProduct) {
+
+			if($cProductAllowed->offsetExists($eProduct['id']) === FALSE) {
+				continue;
+			}
+
+			if($eLine->acceptProduct($cProductAllowed[$eProduct['id']])) {
+				$cProductFound[] = $eProduct;
+			} else {
+				$cProductOtherUnit[] = $eProduct;
+			}
+
+		}
 
 		if($eDocument->acceptProfile(\product\Product::SHIPPING)) {
 
@@ -386,15 +404,25 @@ class MappingLib extends MappingCrud {
 
 			if(
 				$eProductShipping->notEmpty() and
-				str_contains(self::normalize($eProductShipping->getName()), self::normalize($query)) and
-				$eLine->acceptProduct($eProductShipping)
+				str_contains(self::normalize($eProductShipping->getName()), self::normalize($query))
 			) {
-				$cProductFound[] = $eProductShipping;
+
+				if($eLine->acceptProduct($eProductShipping)) {
+					$cProductFound[] = $eProductShipping;
+				} else {
+					$cProductOtherUnit[] = $eProductShipping;
+				}
+
 			}
 
 		}
 
-		return $cProductFound;
+		// Une saisie faite de seuls signes ne cherche rien non plus : `ProductLib::getFromQuery()` les retire et rend toute la gamme
+		if(self::normalize($query) === '') {
+			$cProductOtherUnit = new \Collection();
+		}
+
+		return [$cProductFound, $cProductOtherUnit];
 
 	}
 

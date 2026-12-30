@@ -163,8 +163,8 @@ class QueueLib {
 	}
 
 	/**
-	 * `push()` for several objects of one family, which receive the same payload: three queries
-	 * whatever their number, against two per object.
+	 * `push()` for several objects of one family, which receive the same payload, in two to five
+	 * queries whatever their number (`TaskLib::upsertByElements()`).
 	 *
 	 * @param int[] $elements The target objects, duplicates ignored; an empty list pushes nothing.
 	 */
@@ -230,9 +230,7 @@ class QueueLib {
 			throw new \Exception('An empty list of references would serve the whole queue of '.$action);
 		}
 
-		$consumer = self::getConsumer($action);
-
-		if($consumer === NULL) {
+		if(self::getConsumer($action) === NULL) {
 			throw new \Exception('No consumer declared for action '.$action);
 		}
 
@@ -252,7 +250,7 @@ class QueueLib {
 
 			try {
 
-				$consumer($eTask);
+				self::serve($eTask);
 
 			} catch(TaskPostponed $e) {
 
@@ -301,6 +299,29 @@ class QueueLib {
 		}
 
 		return $treated;
+
+	}
+
+	/**
+	 * Plays one task: every package hears that it starts (`taskStarted`), then its consumer runs. A
+	 * runner serves tasks for an hour in one process, so what a package memoized for an earlier task
+	 * may have been changed since by a web request: the event is where it forgets it.
+	 *
+	 * ⚠️ At this point no structure database is the one of the task: the connection left open is that
+	 * of the previous task. An observer reads `$eTask` alone, never `Structure::getConnected()`.
+	 *
+	 * ⚠️ An exception raised by an observer counts as a failed attempt of the task, whatever its
+	 * package: an observer forgets what is memoized, it neither reads nor writes the database.
+	 *
+	 * Public for the tests: `run()` cannot be played inside the transaction of a test, which it would
+	 * take for one the consumer left open.
+	 */
+	public static function serve(Task $eTask): void {
+
+		self::notify('taskStarted', $eTask);
+
+		$consumer = self::getConsumer($eTask['action']);
+		$consumer($eTask);
 
 	}
 

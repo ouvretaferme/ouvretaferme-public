@@ -12,9 +12,9 @@
  * toujours sur la même réponse et reprend ses prix ; et le lien de retour d'une
  * réponse, donné à la fin de la saisie.
  *
- * Sur le lien de la collecte, le compte qui gère une ferme que la collecte attend ne répond pas
- * sans compte : la grille est celle de sa ferme, préremplie de ses prix en cours, et l'envoi les
- * enregistre sur elle comme sa page de prix (`CollectLib::getStructureResponse()`).
+ * Sur le lien de la collecte, le compte qui administre une ferme ne répond pas sans compte : la
+ * grille porte les prix en cours de sa ferme, et l'envoi les enregistre sur elle comme sa page de
+ * prix, en la faisant entrer dans le réseau au besoin (`CollectLib::getStructuresResponse()`).
  *
  * Rien ne se saisit hors d'une collecte ouverte (décidé le 13/10/2026) : l'adresse du réseau
  * seule ne fait que conduire à sa collecte ouverte, et chacune des trois portes rend un bloc
@@ -24,6 +24,11 @@
  * identifiant d'invitation et un de réponse se ressemblent trait pour trait, et les
  * chercher tour à tour ferait dépendre le résultat de l'ordre des essais.
  */
+
+// Le jeton de retour d'une réponse la rouvre sans compte. Le journal des erreurs reconnait un jeton à sa forme, mais plus
+// quand le lien a perdu un caractère à la recopie : son nom le cache encore dans les paramètres, pas dans l'adresse
+\dev\ErrorPhpLib::hideParameter('response');
+
 /**
  * Un lien mort mène à une vraie page 404 et non à une erreur : celui qui clique est un
  * producteur avec un lien périmé dans un message, pas quelqu'un qui force une URL.
@@ -36,6 +41,20 @@ function responseAiNotFound($data): ViewAction {
 	$action->setStatusCode(404);
 
 	return $action;
+
+}
+
+/**
+ * Le message qui prend la place du formulaire d'une ferme une fois ses `$prices` enregistrés.
+ */
+function responseAnswered($data, int $prices): ViewAction {
+
+	$data->pricesSent = $prices;
+	$data->sent = \quotation\ResponseLib::getSent($data->eStructureProducer);
+	$data->answeredAt = ($prices > 0) ? \Clock::datetime() : NULL;
+	$data->contributor = \quotation\SubmissionLib::isContributor($data->eStructureProducer);
+
+	return new ViewAction($data, ':/reseau/{fqn}/releves-de-prix:doPrices');
 
 }
 
@@ -95,10 +114,25 @@ new Page(function($data) {
 		// lira serait pire qu'une page absente.
 		if(
 			$data->eStructureCommunity->empty() or
-			$data->eStructureCommunity->acceptGroupQuotationSetting() === FALSE or
-			$data->eStructureCommunity->acceptGroupQuotation() === FALSE
+			$data->eStructureCommunity->acceptGroupQuotationSetting() === FALSE
 		) {
 			throw responseAiNotFound($data);
+		}
+
+		if($data->eStructureCommunity->acceptGroupQuotation() === FALSE) {
+
+			// La grille était à l'écran quand le réseau a éteint ses relevés : l'envoi des prix, le seul à
+			// en poster, le dit. Il nomme la collecte dont il vient, sans quoi n'importe quel envoi
+			// apprendrait que ce réseau a tenu des relevés.
+			if(
+				post_exists('price') and
+				\quotation\CollectLib::getByReference($data->eStructureCommunity, POST('collect', '?string'))->notEmpty()
+			) {
+				throw new FailAction('quotation\Response::disabled');
+			}
+
+			throw responseAiNotFound($data);
+
 		}
 
 		// Posé sur la structure, `community()` le rend sans requête aux Lib qui écrivent les liens.
@@ -195,42 +229,45 @@ new Page(function($data) {
 		$data->eCollectLink = $data->eCollectNamed->empty() ? $data->eCollect : $data->eCollectNamed;
 
 		$data->step = GET('step', '?string');
-		// Le fil d'étapes de « Envoyé » n'appartient qu'au bout du tunnel : la redirection de
-		// `doStructure` le dit par `origin`, une confirmation par le lien de retour arrive sans.
-		$data->fromStructure = (GET('origin') === 'structure');
+		// Ce que l'écran « Envoyé » dit d'une réponse sans compte, posé par la redirection de l'envoi.
+		$data->sent = GET('sent', [\quotation\ResponseLib::SENT_NEW, \quotation\ResponseLib::SENT_CORRECTED], \quotation\ResponseLib::SENT_NEW);
 		// L'appareil qui a déjà répondu revient par le jeton qu'il a retenu : `device` demande
 		// l'écran de reconnaissance, qui nomme la ferme avant de rouvrir ses prix. `restart` est
 		// le geste inverse, « Recommencer de zéro », et c'est le JS qui l'exécute au réveil.
 		$data->fromDevice = (GET('origin') === 'device');
 		$data->forgetDevice = (GET('origin') === 'restart');
 
-		// Le compte d'une ferme que la collecte attend saisit pour elle, par le chemin de sa page de
-		// prix, et jamais pour une réponse sans compte : ses prix comptent déjà dans la collecte, une
-		// réponse la compterait une seconde fois. Sur le lien de la collecte seulement, un lien
-		// personnel nommant déjà la réponse qu'il rouvre.
-		$data->eStructureProducer = $isCollectLink ?
-			\quotation\CollectLib::getStructureResponse($data->eStructureCommunity, \user\ConnectionLib::getOnline(), $data->eCollect) :
-			new \structure\Structure();
-
-		$data->cQuotation = \quotation\ResponseLib::getQuotations(
+		// Le compte d'une ferme saisit pour elle, et jamais pour une réponse sans compte, qui la
+		// compterait une seconde fois : ni celui qui n'en est pas administrateur, ni celui dont la
+		// collecte ne demande pas la ferme n'ont de formulaire. Sur le lien de la collecte seulement,
+		// un lien personnel nommant déjà la réponse qu'il rouvre.
+		[
+			'cStructureResponse' => $data->cStructureResponse,
+			'cStructureMember' => $data->cStructureMember,
+			'cStructureOutside' => $data->cStructureOutside,
+			'eStructureProducer' => $data->eStructureProducer,
+			'isStructureClosed' => $data->isStructureClosed,
+			'cQuotation' => $data->cQuotation,
+			'prices' => $data->prices,
+			'pricesRequired' => $data->pricesRequired,
+			'pending' => $data->pending,
+			'missing' => $data->missing,
+			'cProductionOpening' => $data->cProductionOpening,
+		] = \quotation\ResponseLib::getScreen(
 			$data->eStructureCommunity,
+			\user\ConnectionLib::getOnline(),
+			$isCollectLink ? $data->eCollect : new \quotation\Collect(),
+			\quotation\CollectLib::getForWrite(\Route::getRequestMethod() === 'POST', $data->eCollectNamed, $data->eCollect),
 			$data->eResponse,
-			\quotation\CollectLib::getForWrite(\Route::getRequestMethod() === 'POST', $data->eCollectNamed, $data->eCollect)
+			post_exists('structure') ? POST('structure', '?int') : GET('structure', '?int')
 		);
 
-		// Une ferme dont aucune cotation n'entre dans la grille de la collecte n'a rien à y confirmer :
-		// l'envoi d'une grille vide la dirait répondue (`SubmissionLib::confirm()`) sans qu'elle ait
-		// rien revu. La page reste alors celle d'aujourd'hui.
-		if($data->eStructureProducer->notEmpty()) {
+		// La tête de la page nomme la collecte du lien et dit la réponse que la personne y a donnée.
+		$data->answeredAt = \quotation\ResponseLib::getAnsweredAt($data->eCollectLink, $data->eStructureProducer, $data->eResponse, $data->prices);
 
-			$cQuotationStructure = \quotation\ResponseLib::getQuotationsStructure($data->eStructureProducer, $data->cQuotation);
-
-			if($cQuotationStructure->empty()) {
-				$data->eStructureProducer = new \structure\Structure();
-			} else {
-				$data->cQuotation = $cQuotationStructure;
-			}
-
+		// Pourquoi une collecte ouverte n'a aucun prix à demander.
+		if($data->eCollect->notEmpty()) {
+			\quotation\ResponseLib::fillMissing($data->eStructureCommunity, $data->eCollect);
 		}
 
 		// Un `structure\Structure` jetable et non un `Response` : ce sont les describers du
@@ -238,33 +275,14 @@ new Page(function($data) {
 		// réseau pose les mêmes questions que le tunnel public, le SIRET en moins.
 		// L'identité ne se demande qu'à une réponse neuve, le formulaire part donc vide.
 		$data->eStructureForm = \quotation\ContributeLib::getStructure([]);
-		$data->pending = count(\quotation\ResponseLib::getPending($data->eStructureCommunity));
-
-		// Les prix affichés viennent de la réponse quand elle existe, de la session sinon :
-		// la vue reçoit un tableau et ne choisit pas. Ceux de la ferme se reprennent sous ceux
-		// qu'elle a tapés avant de se connecter, que l'encart du compte promet de lui rendre.
-		if($data->eResponse->notEmpty()) {
-			$data->prices = \quotation\ResponseLib::getPrices($data->cQuotation);
-		} else if($data->eStructureProducer->notEmpty()) {
-			$data->prices = \quotation\ResponseLib::getPending($data->eStructureCommunity) + \quotation\ResponseLib::getPrices($data->cQuotation);
-		} else {
-			$data->prices = \quotation\ResponseLib::getPending($data->eStructureCommunity);
-		}
-
-		// L'écran « Envoyé » propose l'inscription de `/inscription/producteur`, rôle déjà
-		// posé, à qui n'a pas de compte ; un élément vide la retire à qui est connecté.
-		$data->eUser = new \user\User();
-		$data->eInvite = new \structure\Invite();
 
 		// L'adresse de l'étape 2 part vide, ou avec celle du compte connecté. Qui est
-		// connecté ne voit pas non plus l'encart « Vous avez déjà un compte ? ».
+		// connecté ne voit ni l'encart « Vous avez déjà un compte ? », ni la carte qui propose
+		// d'en créer un une fois les prix envoyés.
 		$data->eResponseForm = new \quotation\Response();
 		$data->isLogged = \user\ConnectionLib::isLogged();
 
-		if($data->isLogged === FALSE) {
-			$data->eUser = \user\UserLib::getNew();
-			$data->eUser['roleProducer'] = TRUE;
-		} else {
+		if($data->isLogged) {
 			$data->eResponseForm['email'] = \user\ConnectionLib::getOnline()['email'];
 		}
 
@@ -329,45 +347,41 @@ new Page(function($data) {
 
 			$fw = new \FailWatch();
 
-			\quotation\ResponseLib::checkPrices($data->eCommunity, $data->cQuotation, $data->eResponse, $_POST);
+			\quotation\ResponseLib::checkPrices($data->eCommunity, $data->cQuotation, TRUE, $_POST);
 
 			$fw->validate();
+
+			$sent = ($data->answeredAt === NULL) ? \quotation\ResponseLib::SENT_NEW : \quotation\ResponseLib::SENT_CORRECTED;
 
 			$prices = \quotation\ResponseLib::updatePrices($data->eResponse, $data->eCollectNamed, $data->cQuotation, $_POST);
 
 			\quotation\ResponseLib::sendConfirmation($data->eStructureCommunity, $data->eResponse, $data->eCollectNamed, $prices);
 
-			throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', $data->eResponse['token'], 'done', $data->eCollectLink));
+			throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', $data->eResponse['token'], 'done', $data->eCollectLink).'&sent='.$sent);
 
 		}
 
-		// La grille d'une ferme rattachée s'enregistre sur la ferme, en un geste comme sur sa page.
-		// L'envoi nomme la ferme que la grille montrait : celle que la page résout à cet instant doit
-		// être la même, sans quoi les prix tapés pour l'une s'écriraient sur l'autre. Une ferme postée
-		// que la page ne résout pas pour ce compte n'obtient rien, pas même une réponse sans compte.
+		\quotation\ResponseLib::checkStructurePosted($data->eStructureProducer, $_POST);
+
+		// La grille d'une ferme s'enregistre sur elle, en un geste comme sur sa page, sauf quand il lui reste quelque chose à dire.
 		if($data->eStructureProducer->notEmpty()) {
 
-			if(POST('structure', '?int') !== $data->eStructureProducer['id']) {
-				throw new NotExpectedAction('Structure is not the one of the grid');
-			}
+			$prices = \quotation\ResponseLib::answerGrid($data->eStructureCommunity, \user\ConnectionLib::getOnline(), $data->eCollect, $data->eStructureProducer, $data->cQuotation, $_POST);
 
-			\quotation\ResponseLib::updatePricesStructure($data->eStructureProducer, $data->cQuotation, $_POST);
-
-			\quotation\ResponseLib::clearPending($data->eStructureCommunity);
-
-			$data->validUntil = \quotation\SuggestionLib::getValidUntil();
-
-			throw new ViewAction($data);
+			throw ($prices === NULL) ?
+				new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', '', 'structure', $data->eCollectLink, $data->eStructureProducer)) :
+				responseAnswered($data, $prices);
 
 		}
 
-		if(post_exists('structure')) {
-			throw new NotExpectedAction('Structure cannot answer here');
+		// Le formulaire d'une réponse sans compte était à l'écran avant que ce compte se connecte dans un autre onglet
+		if($data->isStructureClosed) {
+			throw new FailAction('quotation\Response::structureChanged');
 		}
 
 		$fw = new \FailWatch();
 
-		\quotation\ResponseLib::checkPrices($data->eCommunity, $data->cQuotation, $data->eResponse, $_POST);
+		\quotation\ResponseLib::checkPrices($data->eCommunity, $data->cQuotation, FALSE, $_POST);
 
 		$fw->validate();
 
@@ -416,10 +430,33 @@ new Page(function($data) {
 			throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', $data->eResponse['token'], 'done', $data->eCollectLink));
 		}
 
-		// Une ferme rattachée n'a pas d'identité à déclarer : ses prix s'écrivent sur elle, depuis sa
-		// grille. Des prix tapés avant la connexion y attendent encore, repris dans ses champs.
-		if($data->eStructureProducer->notEmpty()) {
-			throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', '', 'prices', $data->eCollectLink));
+		// La ferme ne passe ici que pour ce qui lui manque. Sinon ses prix s'écrivent depuis sa grille, où des
+		// prix tapés avant la connexion attendent encore. Sans ferme pour laquelle répondre, le compte y lit
+		// pourquoi.
+		if($data->eStructureProducer->notEmpty() or $data->isStructureClosed) {
+
+			$url = \quotation\ResponseUi::urlStep($data->eCommunity, '', '', 'prices', $data->eCollectLink, $data->eStructureProducer);
+
+			if(
+				$data->eStructureProducer->empty() or
+				$data->eStructureProducer['missing'] === [] or
+				$data->pending === 0
+			) {
+				throw new RedirectAction($url);
+			}
+
+			\quotation\ResponseLib::checkStructurePosted($data->eStructureProducer, $_POST);
+
+			$fw = new \FailWatch();
+
+			\quotation\CollectLib::checkResponse($data->eCollectNamed);
+
+			$fw->validate();
+
+			$prices = \quotation\ResponseLib::answerMissing($data->eStructureCommunity, \user\ConnectionLib::getOnline(), $data->eCollect, $data->eStructureProducer, $data->cQuotation, $_POST);
+
+			throw ($prices === NULL) ? new RedirectAction($url) : responseAnswered($data, $prices);
+
 		}
 
 		// Sans prix en attente, rien à rattacher : c'est le même retour arrière sur le lien
@@ -441,27 +478,17 @@ new Page(function($data) {
 			$data->eResponse['invitation'] = $data->eInvitation;
 		}
 
-		\quotation\ResponseLib::createIdentity($data->eResponse, $_POST);
-
-		// Les prix de l'étape 1 n'avaient personne à qui appartenir : ils l'ont
-		// maintenant. La session est vidée dans la foulée, sans quoi un second passage
-		// les réécrirait par-dessus une saisie plus récente.
-		$prices = \quotation\ResponseLib::updatePrices(
-			$data->eResponse,
-			$data->eCollectNamed,
-			$data->cQuotation,
-			['price' => \quotation\ResponseLib::getPending($data->eStructureCommunity)]
-		);
-
-		\quotation\ResponseLib::clearPending($data->eStructureCommunity);
-
-		\quotation\ResponseLib::sendConfirmation($data->eStructureCommunity, $data->eResponse, $data->eCollectNamed, $prices);
+		// Un second envoi parti avant que celui-ci ait vidé la session lit encore les mêmes
+		// prix : il n'en a plus à rattacher, comme le retour arrière du dessus.
+		if(\quotation\ResponseLib::answerPending($data->eStructureCommunity, $data->eResponse, $data->eCollectNamed, $data->cQuotation, $_POST) === FALSE) {
+			throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, $data->token, '', 'prices', $data->eCollectLink));
+		}
 
 		if($data->eInvitation->notEmpty()) {
 			\quotation\InvitationLib::markResponded($data->eInvitation);
 		}
 
-		throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', $data->eResponse['token'], 'done', $data->eCollectLink).'&origin=structure');
+		throw new RedirectAction(\quotation\ResponseUi::urlStep($data->eCommunity, '', $data->eResponse['token'], 'done', $data->eCollectLink).'&sent='.\quotation\ResponseLib::SENT_NEW);
 
 	});
 ?>

@@ -25,7 +25,7 @@ Lupin vivace (Lupinus polyphyllus et ses hybrides Russell), Fabacées. Pied inst
 
 ## Couleurs (quatre au plus)
 - Moyen : `#7a52c2`, violet mauve, le corps des épis.
-- Clair : `#ece2f7`, blanc lilas, la pointe des épis en boutons et l'étendard des fleurs bicolores : le plus fort contraste, contre le violet et le vert.
+- Clair : `#f6f0fc`, blanc lilas, la pointe des épis en boutons et l'étendard des fleurs bicolores : le plus fort contraste, contre le violet et le vert.
 - Feuille : `#5c9440`, vert franc un peu glauque, les étoiles de folioles.
 - Sombre : `#33602a`, vert sombre, les tiges et le dessous des folioles basses.
 
@@ -36,3 +36,9 @@ Lupin vivace (Lupinus polyphyllus et ses hybrides Russell), Fabacées. Pied inst
 
 ## Jugement à l'aveugle (lot 44, t5)
 Nommé sûr par les deux premiers juges, delphinium en deuxième hypothèse : épis coniques denses et feuilles palmées en étoile ont tranché, posé en côte à côte avec la digitale et le delphinium.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : trois étoiles pleines, sans pétiole visible à leur centre.
+- Trait retenu : trois épis en étages pleins, dont le plus haut a ses deux derniers étages pâles, sur quatre feuilles à neuf folioles séparées.
+- Triangles 119 avant, 123 après, maximum 178.
+- Source : cette fiche, aucune photo mesurée.

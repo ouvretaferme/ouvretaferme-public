@@ -1,7 +1,7 @@
 <?php
 /**
- * Les interrupteurs de la page Fonctionnalités. Les étapes `production.producer`, `time.production` et `hasHr.production` lisent le
- * type et les drapeaux de la structure, qu'un délégué ne garantit pas au-delà de son id : la structure se relit.
+ * Les interrupteurs de la page Fonctionnalités. Les étapes `production.producer`, `time.production`, `sequence.production` et
+ * `hasHr.production` lisent le type et les drapeaux de la structure, qu'un délégué ne garantit pas au-delà de son id : la structure se relit.
  */
 new \structure\FeaturePage(fn($data) => \structure\StructureLib::connectByIds(\structure\Feature::model(), [INPUT('id')]))
 	->applyElement(function($data, \structure\Feature $e) {
@@ -11,6 +11,8 @@ new \structure\FeaturePage(fn($data) => \structure\StructureLib::connectByIds(\s
 	// rechargement ajax ne redessine pas. La RH, plus bas, ne change que des onglets de l'écran.
 	->doUpdateProperties('doUpdateProduction', ['production'], fn($data) => throw new RedirectAction(\structure\StructureUi::urlSettingsFeatures($data->e['structure']).'?success=structure\\'.($data->e['production'] ? 'Feature::enabledProduction' : 'Feature::disabledProduction')))
 	->doUpdateProperties('doUpdateTime', ['time'], fn($data) => throw new ReloadAction('structure', $data->e['time'] ? 'Feature::enabledTime' : 'Feature::disabledTime'))
+	// Une navigation complète, comme la production : l'entrée des itinéraires techniques paraît ou disparaît du menu.
+	->doUpdateProperties('doUpdateSequence', ['sequence'], fn($data) => throw new RedirectAction(\structure\StructureUi::urlSettingsFeatures($data->e['structure']).'?success=structure\\'.($data->e['sequence'] ? 'Feature::enabledSequence' : 'Feature::disabledSequence')))
 	// Une navigation complète, comme la production : l'entrée des cagnottes paraît ou disparaît du menu.
 	->doUpdateProperties('doUpdateWallet', ['wallet'], fn($data) => throw new RedirectAction(\structure\StructureUi::urlSettingsFeatures($data->e['structure']).'?success=structure\\'.($data->e['wallet'] ? 'Feature::enabledWallet' : 'Feature::disabledWallet')))
 	/**
@@ -97,6 +99,7 @@ new Page()
 
 		$data->contractsOpen = \pass\PassSetting::isActive($data->eStructure);
 		$data->contractsOffer = $data->eStructure->acceptFeature(\structure\Structure::FEATURE_CONTRACTS);
+		$data->contractsSaleLock = $data->contractsOpen ? \pass\OfferLib::getSaleLock($data->eStructure) : NULL;
 		$data->contractsActive = ($data->contractsOpen and \pass\PassLib::hasActive($data->eStructure));
 
 		// Les téléphones de la caisse mobile, NULL là où la carte ne s'affiche pas. Sans l'offre, aucun ne peut

@@ -5,8 +5,7 @@ namespace util;
  * Une requête bornée par `Ajax.Query.timeout()` que le serveur laisse sans réponse est abandonnée au délai : elle
  * échoue comme une coupure, `expired` posé, et le lien est rendu. Avant, « Vente payée » de la caisse gardait son
  * attente sans rien dire, 51 s mesurées au glaçon du 20/11/2026. Un autre échec du réseau n'est pas expiré, et une
- * réponse venue dans le délai se rend comme avant. `expired` est posé avant unlock(), que la caisse retient au délai
- * (`SellingMarketDeviceSend.getBounded()`).
+ * réponse venue dans le délai se rend comme avant.
  */
 class AjaxTimeoutTest extends \Test {
 
@@ -33,7 +32,7 @@ class AjaxTimeoutTest extends \Test {
 
 	/**
 	 * Un navigateur qui rejette l'abandon sans en rendre la raison, comme une AbortError, le dit encore au délai. Le
-	 * délai est posé ici par `data-ajax-timeout` sur le lien, comme le fait « Vente payée » de l'ancienne caisse.
+	 * délai est posé ici par `data-ajax-timeout` sur le lien, comme le fait la caisse en ligne sur ses gestes.
 	 */
 	public function testExpiredWithoutTheReasonOfTheSignal() {
 

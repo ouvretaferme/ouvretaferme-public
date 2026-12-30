@@ -5,7 +5,8 @@ namespace learning;
  * Les questions qu'un réseau pose à l'inscription à ses formations, et celles de son questionnaire de
  * satisfaction : leur page dans l'onglet Formations du réseau, rangée à la poignée, le panneau d'une
  * question avec ses choix, et, sur l'éditeur d'une formation, une section par usage qui dit lesquelles
- * elle pose, et le panneau qui en écarte ou, au questionnaire, en remplace pour elle seule.
+ * elle pose et, au questionnaire, en remplace pour elle seule. Le choix de celles qu'elle pose a son bloc
+ * dans « Modifier les paramètres » (`CourseUi::updateParameters()`).
  */
 class EnrollmentQuestionUi {
 
@@ -41,7 +42,7 @@ class EnrollmentQuestionUi {
 
 		$title = match($kind) {
 			EnrollmentQuestion::ENROLLMENT => s("Questions d'inscription"),
-			EnrollmentQuestion::SURVEY => s("Questions de satisfaction"),
+			EnrollmentQuestion::SURVEY => s("Questionnaire de satisfaction"),
 		};
 
 		return \main\DesignUi::getPageHeader(
@@ -60,7 +61,7 @@ class EnrollmentQuestionUi {
 	 */
 	public function getSurveyIntro(\structure\Structure $eStructure, \structure\Community $eCommunity): string {
 
-		$h = '<div class="util-block-info mb-2">'.s("Ces questions partent dans le questionnaire que vous envoyez aux personnes confirmées à une date de formation. Une formation en ligne n'a pas de questionnaire.").'</div>';
+		$h = '<div class="util-block-info mb-2">'.s("Ces questions partent dans le questionnaire que vous envoyez aux participants d'une date de formation. Une formation en ligne n'a pas de questionnaire.").'</div>';
 
 		$h .= \main\DesignUi::getTitle('h3', s("Texte d'introduction"), '<div><a href="/learning/community:updateSurveyIntro?id='.$eStructure['id'].'" class="btn btn-outline-primary">'.\Asset::icon('pencil').' '.s("Modifier").'</a></div>');
 
@@ -85,7 +86,7 @@ class EnrollmentQuestionUi {
 			$h .= $form->hidden('id', $eStructure);
 
 			$h .= $form->dynamicGroup($eCommunity, 'learningSurveyIntro', function(\PropertyDescriber $d) {
-				$d->after = \util\FormUi::info(s("À l'envoi, NOM_DE_LA_FORMATION est remplacé par le nom de la formation et XX/XX/XXXX par la date de la session."));
+				$d->after = \util\FormUi::info(s("À l'envoi, NOM_DE_LA_FORMATION est remplacé par le nom de la formation et XX/XX/XXXX par sa date de début."));
 			});
 
 			$h .= $form->group(content: $form->submit(s("Enregistrer")));
@@ -112,7 +113,7 @@ class EnrollmentQuestionUi {
 	public function getList(\structure\Structure $eStructure, \Collection $cEnrollmentQuestion, string $kind): string {
 
 		$h = match($kind) {
-			EnrollmentQuestion::ENROLLMENT => '<div class="util-block-info mb-2">'.s("Chaque inscription demande déjà le prénom, le nom, l'adresse e-mail, le numéro de téléphone, la date de naissance, le sexe, l'adresse postale, la structure et le statut.").'</div>',
+			EnrollmentQuestion::ENROLLMENT => '<div class="util-block-info mb-2">'.s("Le formulaire d'inscription demande déjà le prénom, le nom, l'adresse e-mail et la structure, puis, selon le financement et le prix de la place, le numéro de téléphone, la date de naissance, le sexe, l'adresse postale et le statut professionnel.").'</div>',
 			EnrollmentQuestion::SURVEY => '',
 		};
 
@@ -200,7 +201,7 @@ class EnrollmentQuestionUi {
 
 		if($eEnrollmentQuestion->isReplacement()) {
 			$label = s("Reprendre la question du réseau");
-			$confirm = s("La formation posera de nouveau la question du réseau. Reprendre la question du réseau ?");
+			$confirm = s("Reprendre la question du réseau ? La version modifiée pour cette formation sera supprimée.");
 		} else {
 			$label = s("Supprimer la question");
 			$confirm = $eEnrollmentQuestion->isSurvey()
@@ -214,8 +215,7 @@ class EnrollmentQuestionUi {
 
 	/**
 	 * La section de l'éditeur d'une formation de réseau, préparée par `EnrollmentQuestionLib::fillByCourse()` :
-	 * combien de questions du réseau elle pose, lesquelles elle écarte, et les siennes. « Modifier »
-	 * choisit parmi celles du réseau, et ne se montre que s'il en a.
+	 * combien de questions du réseau elle pose, lesquelles elle écarte, et les siennes.
 	 */
 	public function getCourseSection(Course $eCourse): string {
 
@@ -227,7 +227,7 @@ class EnrollmentQuestionUi {
 		$h = \main\DesignUi::getTitle(
 			'h3',
 			s("Questions à l'inscription"),
-			'<div class="flex-buttons">'.self::getCourseCreate($eCourse, EnrollmentQuestion::ENROLLMENT).($cEnrollmentQuestionCommunity->notEmpty() ? '<a href="/learning/course:updateQuestions?id='.$eCourse['id'].'" class="btn btn-outline-primary">'.\Asset::icon('pencil').' '.s("Modifier").'</a>' : '').'</div>',
+			self::getCourseCreate($eCourse, EnrollmentQuestion::ENROLLMENT),
 			'mt-2'
 		);
 
@@ -237,18 +237,18 @@ class EnrollmentQuestionUi {
 			$community = $empty;
 		} else {
 
-			$community = p("{value} question posée sur {total}", "{value} questions posées sur {total}", count($eCourse['questionsPosed']), [
-				'total' => $cEnrollmentQuestionCommunity->count()
-			]);
+			$community = $this->getCourseCount($eCourse['questionsPosed'], $cEnrollmentQuestionCommunity);
 
-			foreach($eCourse['cEnrollmentQuestionExcluded'] as $eEnrollmentQuestion) {
-				$community .= '<div class="util-annotation">'.s("« {value} » n'est pas posée", encode($eEnrollmentQuestion['label'])).'</div>';
+			if($eCourse['questionsPosed'] !== []) {
+				foreach($eCourse['cEnrollmentQuestionExcluded'] as $eEnrollmentQuestion) {
+					$community .= $this->getCourseExcluded($eEnrollmentQuestion);
+				}
 			}
 
 		}
 
 		$h .= CourseUi::getFicheTable([
-			s("Questions de {value}", encode($eCourse['community']['name'])) => $community,
+			s("Questions du réseau {value}", encode($eCourse['community']['name'])) => $community,
 			s("Questions de la formation") => $this->getCourseOwn($eCourse['cEnrollmentQuestionCourse']),
 		]);
 
@@ -258,8 +258,9 @@ class EnrollmentQuestionUi {
 
 	/**
 	 * La section du questionnaire de satisfaction, sous celle de l'inscription, préparée par
-	 * `EnrollmentQuestionLib::fillSurveyByCourse()` : elle dit aussi quelles questions du réseau la
-	 * formation a modifiées pour elle seule.
+	 * `EnrollmentQuestionLib::fillSurveyByCourse()`. Les questions du réseau que la formation pose se
+	 * listent ici, chacune avec son crayon, et non dans le formulaire des paramètres, où l'ouvrir
+	 * perdrait la saisie en cours.
 	 */
 	public function getCourseSurveySection(Course $eCourse): string {
 
@@ -270,7 +271,7 @@ class EnrollmentQuestionUi {
 		$h = \main\DesignUi::getTitle(
 			'h3',
 			s("Questionnaire de satisfaction"),
-			'<div class="flex-buttons">'.self::getCourseCreate($eCourse, EnrollmentQuestion::SURVEY).($cEnrollmentQuestionCommunity->notEmpty() ? '<a href="/learning/course:updateSurveyQuestions?id='.$eCourse['id'].'" class="btn btn-outline-primary">'.\Asset::icon('pencil').' '.s("Modifier").'</a>' : '').'</div>',
+			self::getCourseCreate($eCourse, EnrollmentQuestion::SURVEY),
 			'mt-2'
 		);
 
@@ -278,28 +279,103 @@ class EnrollmentQuestionUi {
 			$community = '<span class="util-empty">'.s("Aucune").'</span>';
 		} else {
 
-			$community = p("{value} question posée sur {total}", "{value} questions posées sur {total}", count($eCourse['questionsSurveyPosed']), [
-				'total' => $cEnrollmentQuestionCommunity->count()
-			]);
-
-			foreach($eCourse['cEnrollmentQuestionSurveyExcluded'] as $eEnrollmentQuestion) {
-				$community .= '<div class="util-annotation">'.s("« {value} » n'est pas posée", encode($eEnrollmentQuestion['label'])).'</div>';
-			}
-
-			foreach($cEnrollmentQuestionCommunity as $eEnrollmentQuestion) {
-				if($eCourse['cEnrollmentQuestionSurveyReplacement']->offsetExists($eEnrollmentQuestion['id'])) {
-					$community .= '<div class="util-annotation">'.s("« {value} » est modifiée pour cette formation", encode($eCourse['cEnrollmentQuestionSurveyReplacement'][$eEnrollmentQuestion['id']]['label'])).'</div>';
-				}
-			}
+			$community = $this->getCourseCount($eCourse['questionsSurveyPosed'], $cEnrollmentQuestionCommunity);
+			$community .= $this->getCourseSurveyPosed($eCourse);
 
 		}
 
 		$h .= CourseUi::getFicheTable([
-			s("Questions de {value}", encode($eCourse['community']['name'])) => $community,
+			s("Questions du réseau {value}", encode($eCourse['community']['name'])) => $community,
 			s("Questions de la formation") => $this->getCourseOwn($eCourse['cEnrollmentQuestionSurveyCourse']),
 		]);
 
 		return $h;
+
+	}
+
+	/**
+	 * Combien de questions du réseau la formation pose. Quand elle n'en pose aucune, cette phrase dit tout,
+	 * et les questions écartées ne sont pas citées une à une.
+	 */
+	protected function getCourseCount(array $questionsPosed, \Collection $cEnrollmentQuestionCommunity): string {
+
+		$total = $cEnrollmentQuestionCommunity->count();
+
+		if($questionsPosed === []) {
+			return s("Aucune question posée sur {value}", $total);
+		}
+
+		return p("{value} question posée sur {total}", "{value} questions posées sur {total}", count($questionsPosed), ['total' => $total]);
+
+	}
+
+	protected function getCourseExcluded(EnrollmentQuestion $eEnrollmentQuestion): string {
+		return '<div class="util-annotation">'.s("« {value} » n'est pas posée", encode($eEnrollmentQuestion['label'])).'</div>';
+	}
+
+	/**
+	 * Les questions du questionnaire du réseau que la formation écarte, puis celles qu'elle pose, chacune
+	 * sous le libellé que la formation lui a donné. Une question posée a son crayon, qui la modifie pour cette formation seule : la première
+	 * fois, il ouvre une remplaçante qui part de la question du réseau.
+	 */
+	protected function getCourseSurveyPosed(Course $eCourse): string {
+
+		if($eCourse['questionsSurveyPosed'] === []) {
+			return '';
+		}
+
+		// L'enveloppe : une fiche met en ligne les blocs enfants directs de sa valeur (component.css). Les
+		// questions écartées y sont aussi, sans quoi la liste passe à leur suite et perd sa largeur.
+		$h = '<div>';
+			$h .= '<div class="util-stack util-stack-xs">';
+
+				foreach($eCourse['cEnrollmentQuestionSurveyExcluded'] as $eEnrollmentQuestion) {
+					$h .= $this->getCourseExcluded($this->getCourseSurveyQuestion($eCourse, $eEnrollmentQuestion));
+				}
+
+				$h .= '<div class="util-annotation">'.s("Une question modifiée ici ne change que pour cette formation.").'</div>';
+
+				foreach($eCourse['cEnrollmentQuestionSurveyCommunity'] as $eEnrollmentQuestion) {
+
+					if(in_array($eEnrollmentQuestion['id'], $eCourse['questionsSurveyPosed'], TRUE) === FALSE) {
+						continue;
+					}
+
+					if($eCourse['cEnrollmentQuestionSurveyReplacement']->offsetExists($eEnrollmentQuestion['id'])) {
+						$url = self::urlUpdate($eCourse['cEnrollmentQuestionSurveyReplacement'][$eEnrollmentQuestion['id']]);
+					} else {
+						$url = self::urlCreate(EnrollmentQuestion::SURVEY).'course='.$eCourse['id'].'&replaces='.$eEnrollmentQuestion['id'];
+					}
+
+					$h .= '<div class="learning-course-survey-question">';
+						$h .= '<div class="learning-course-survey-question-label">'.$this->getCourseSurveyLabel($eCourse, $eEnrollmentQuestion).'</div>';
+						$h .= '<a href="'.$url.'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil').'</a>';
+					$h .= '</div>';
+
+				}
+
+			$h .= '</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** La remplaçante d'une question du questionnaire du réseau, ou la question quand la formation ne l'a pas modifiée. */
+	protected function getCourseSurveyQuestion(Course $eCourse, EnrollmentQuestion $eEnrollmentQuestion): EnrollmentQuestion {
+
+		$cEnrollmentQuestionReplacement = $eCourse['cEnrollmentQuestionSurveyReplacement'];
+
+		return $cEnrollmentQuestionReplacement->offsetExists($eEnrollmentQuestion['id']) ? $cEnrollmentQuestionReplacement[$eEnrollmentQuestion['id']] : $eEnrollmentQuestion;
+
+	}
+
+	/** Une question du questionnaire du réseau, sous le libellé que la formation lui a donné. */
+	protected function getCourseSurveyLabel(Course $eCourse, EnrollmentQuestion $eEnrollmentQuestion): string {
+
+		$eEnrollmentQuestionShown = $this->getCourseSurveyQuestion($eCourse, $eEnrollmentQuestion);
+
+		return encode($eEnrollmentQuestionShown['label']).($eEnrollmentQuestionShown->isReplacement() ? ' <span class="util-annotation">'.s("modifiée pour cette formation").'</span>' : '');
 
 	}
 
@@ -312,28 +388,37 @@ class EnrollmentQuestionUi {
 			return '<span class="util-empty">'.s("Aucune").'</span>';
 		}
 
-		$h = '';
+		// L'enveloppe : une fiche met en ligne les blocs enfants directs de sa valeur (component.css), et le
+		// crayon tombait sous le texte.
+		$h = '<div>';
 
-		foreach($cEnrollmentQuestion as $eEnrollmentQuestion) {
-			$h .= '<div class="flex-justify-space-between flex-align-center">';
-				$h .= '<div>';
-					$h .= encode($eEnrollmentQuestion['label']);
-					$h .= '<div class="util-annotation">'.self::p('type')->values[$eEnrollmentQuestion['type']].'</div>';
+			foreach($cEnrollmentQuestion as $eEnrollmentQuestion) {
+				$h .= '<div class="flex-justify-space-between flex-align-center">';
+					$h .= '<div>';
+						$h .= encode($eEnrollmentQuestion['label']);
+						$h .= '<div class="util-annotation">'.self::p('type')->values[$eEnrollmentQuestion['type']].'</div>';
+					$h .= '</div>';
+					$h .= '<a href="'.self::urlUpdate($eEnrollmentQuestion).'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil').'</a>';
 				$h .= '</div>';
-				$h .= '<a href="'.self::urlUpdate($eEnrollmentQuestion).'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil').'</a>';
-			$h .= '</div>';
-		}
+			}
+
+		$h .= '</div>';
 
 		return $h;
 
 	}
 
-	protected function getCourseQuestionsGroup(\util\FormUi $form, Course $eCourse, string $label): string {
+	/**
+	 * Les questions du réseau que la formation pose, cochées, dans « Modifier les paramètres ». Une case
+	 * décochée ne poste rien : `questionsShown` donne les questions que le formulaire montre, et celles
+	 * qui manquent parmi les cochées sont écartées (`EnrollmentQuestionExclusionLib::synchronizeByCourse()`).
+	 */
+	public function getCourseFields(\util\FormUi $form, Course $eCourse): string {
 
 		$eCourse->expects(['cEnrollmentQuestionCommunity', 'questionsPosed']);
 
-		return $form->group(
-			$label,
+		return $this->getCourseShown($form, 'questionsShown[]', $eCourse['cEnrollmentQuestionCommunity']).$form->group(
+			s("Questions du réseau à poser"),
 			$form->checkboxes(
 				'questions[]',
 				array_map(encode(...), $eCourse['cEnrollmentQuestionCommunity']->getColumn('label', 'id')),
@@ -346,84 +431,41 @@ class EnrollmentQuestionUi {
 	}
 
 	/**
-	 * Les questions du réseau que la formation pose, cochées. Une case décochée ne poste rien : la
-	 * liste postée est celle des questions posées, et le reste s'écarte
-	 * (`EnrollmentQuestionExclusionLib::synchronizeByCourse()`).
+	 * Les questions du questionnaire du réseau, sous leur propre nom, chacune sous le libellé que la
+	 * formation lui a donné. Une question se modifie depuis sa section de l'éditeur
+	 * (`getCourseSurveyPosed()`).
 	 */
-	public function updateCourse(Course $eCourse): \Panel {
+	public function getCourseSurveyFields(\util\FormUi $form, Course $eCourse): string {
 
-		$eCourse->expects(['community']);
+		$eCourse->expects(['cEnrollmentQuestionSurveyCommunity', 'questionsSurveyPosed', 'cEnrollmentQuestionSurveyReplacement']);
 
-		$form = new \util\FormUi();
+		$values = [];
 
-		$h = $form->openAjax('/learning/course:doUpdateQuestions');
+		foreach($eCourse['cEnrollmentQuestionSurveyCommunity'] as $eEnrollmentQuestion) {
+			$values[$eEnrollmentQuestion['id']] = $this->getCourseSurveyLabel($eCourse, $eEnrollmentQuestion);
+		}
 
-			$h .= $form->hidden('id', $eCourse);
-
-			$h .= $this->getCourseQuestionsGroup($form, $eCourse, s("À poser sur cette formation"));
-
-			$h .= $form->group(content: $form->submit(s("Enregistrer")));
-
-		$h .= $form->close();
-
-		return new \Panel(
-			id: 'panel-learning-course-questions',
-			title: s("Questions de {value}", encode($eCourse['community']['name'])),
-			subTitle: encode($eCourse['name']),
-			body: $h
+		return $this->getCourseShown($form, 'questionsSurveyShown[]', $eCourse['cEnrollmentQuestionSurveyCommunity']).$form->group(
+			s("Questions du réseau à poser"),
+			$form->checkboxes('questionsSurvey[]', $values, $eCourse['questionsSurveyPosed'], ['all' => FALSE]),
+			['data-wrapper' => 'questionsSurvey']
 		);
 
 	}
 
 	/**
-	 * Les questions du questionnaire du réseau que la formation pose, cochées, chacune sous le libellé
-	 * que la formation lui a donné, et avec son crayon, qui la modifie pour cette formation seule : la
-	 * première fois, il ouvre une remplaçante qui part de la question du réseau.
+	 * Un champ caché par question montrée, cochée ou non : une question que le réseau ajoute pendant que
+	 * le formulaire est ouvert n'y est pas, et l'enregistrement ne l'écarte pas.
 	 */
-	public function updateCourseSurvey(Course $eCourse): \Panel {
+	protected function getCourseShown(\util\FormUi $form, string $name, \Collection $cEnrollmentQuestion): string {
 
-		$eCourse->expects(['community', 'cEnrollmentQuestionSurveyCommunity', 'questionsSurveyPosed', 'cEnrollmentQuestionSurveyReplacement']);
+		$h = '';
 
-		$cEnrollmentQuestionReplacement = $eCourse['cEnrollmentQuestionSurveyReplacement'];
-
-		$values = [];
-
-		foreach($eCourse['cEnrollmentQuestionSurveyCommunity'] as $eEnrollmentQuestion) {
-
-			if($cEnrollmentQuestionReplacement->offsetExists($eEnrollmentQuestion['id'])) {
-				$eEnrollmentQuestionReplacement = $cEnrollmentQuestionReplacement[$eEnrollmentQuestion['id']];
-				$value = encode($eEnrollmentQuestionReplacement['label']).' <span class="util-annotation">'.s("modifiée pour cette formation").'</span>';
-				$url = self::urlUpdate($eEnrollmentQuestionReplacement);
-			} else {
-				$value = encode($eEnrollmentQuestion['label']);
-				$url = self::urlCreate(EnrollmentQuestion::SURVEY).'course='.$eCourse['id'].'&replaces='.$eEnrollmentQuestion['id'];
-			}
-
-			$values[$eEnrollmentQuestion['id']] = '<div class="learning-course-survey-question"><div class="learning-course-survey-question-label">'.$value.'</div><a href="'.$url.'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil').'</a></div>';
-
+		foreach($cEnrollmentQuestion as $eEnrollmentQuestion) {
+			$h .= $form->hidden($name, $eEnrollmentQuestion);
 		}
 
-		$form = new \util\FormUi();
-
-		$h = $form->openAjax('/learning/course:doUpdateSurveyQuestions');
-
-			$h .= $form->hidden('id', $eCourse);
-
-			$h .= $form->group(
-				s("À poser sur cette formation"),
-				$form->checkboxes('questions[]', $values, $eCourse['questionsSurveyPosed'], ['all' => FALSE]),
-				['data-wrapper' => 'questions']
-			);
-
-			$h .= $form->group(content: $form->submit(s("Enregistrer")));
-
-		$h .= $form->close();
-
-		return new \Panel(
-			id: 'panel-learning-course-questions',
-			title: s("Questionnaire de satisfaction - {value}", encode($eCourse['name'])),
-			body: $h
-		);
+		return $h;
 
 	}
 
@@ -454,8 +496,7 @@ class EnrollmentQuestionUi {
 		$h .= $this->getChoiceTemplate($form);
 
 		return new \Panel(
-			id: $this->getPanelId($eEnrollmentQuestion),
-			back: $this->getPanelBack($eEnrollmentQuestion),
+			id: 'panel-learning-enrollment-question',
 			title: $eEnrollmentQuestion->isReplacement() ? s("Modifier pour cette formation") : s("Ajouter une question"),
 			subTitle: $this->getPanelSubtitle($eEnrollmentQuestion),
 			body: $h
@@ -485,26 +526,12 @@ class EnrollmentQuestionUi {
 		$h .= $this->getChoiceTemplate($form);
 
 		return new \Panel(
-			id: $this->getPanelId($eEnrollmentQuestion),
-			back: $this->getPanelBack($eEnrollmentQuestion),
+			id: 'panel-learning-enrollment-question',
 			title: $eEnrollmentQuestion->isReplacement() ? s("Modifier pour cette formation") : s("Modifier la question"),
 			subTitle: $this->getPanelSubtitle($eEnrollmentQuestion),
 			body: $h
 		);
 
-	}
-
-	/**
-	 * Une remplaçante s'ouvre depuis le panneau du choix des questions de la formation, et prend sa
-	 * place au lieu de s'empiler dessus : deux formulaires ouverts l'un sur l'autre montreraient deux
-	 * « Enregistrer ». La flèche de retour rouvre le choix des questions.
-	 */
-	protected function getPanelId(EnrollmentQuestion $eEnrollmentQuestion): string {
-		return $eEnrollmentQuestion->isReplacement() ? 'panel-learning-course-questions' : 'panel-learning-enrollment-question';
-	}
-
-	protected function getPanelBack(EnrollmentQuestion $eEnrollmentQuestion): ?string {
-		return $eEnrollmentQuestion->isReplacement() ? '/learning/course:updateSurveyQuestions?id='.$eEnrollmentQuestion['course']['id'] : NULL;
 	}
 
 	protected function getPanelSubtitle(EnrollmentQuestion $eEnrollmentQuestion): string {
@@ -571,7 +598,7 @@ class EnrollmentQuestionUi {
 					$form->inputGroup($form->addon('1').$form->dynamicField($eEnrollmentQuestion, 'scaleLow')).
 					$form->inputGroup($form->addon('5').$form->dynamicField($eEnrollmentQuestion, 'scaleHigh')).
 				'</div>'.
-				\util\FormUi::info(s("Le 1 porte la réponse la plus basse, le 5 la meilleure.")),
+				\util\FormUi::info(s("1 est la réponse la plus basse, 5 la plus haute.")),
 				[
 					'data-wrapper' => 'scaleLow scaleHigh',
 					'class' => $eEnrollmentQuestion->isScale() ? '' : 'hide',
@@ -651,7 +678,7 @@ class EnrollmentQuestionUi {
 		$d = EnrollmentQuestion::model()->describer($property, [
 			'label' => s("Question"),
 			'type' => s("Type"),
-			'other' => s("Proposer « Autre », à préciser"),
+			'other' => s("Choix « Autre », à préciser"),
 			'required' => s("Réponse obligatoire"),
 		]);
 

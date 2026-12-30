@@ -25,7 +25,7 @@ namespace amap;
  */
 class DashboardLib {
 
-	/** Les dates que le bloc des distributions montre après la première, une par diapositive. */
+	/** Les dates après la première dont le bloc des distributions dit toujours si un producteur les livre. */
 	const int NEXT = 3;
 
 	/** Les demandes d'adhésion que le bloc nomme avant de compter les autres. */
@@ -200,7 +200,7 @@ class DashboardLib {
 			'amap-invites' => ($data !== NULL and $data['producers'] > 0) ? ProducerUi::urlInvites($eStructure) : \structure\StructureUi::urlMembers($eStructure),
 			// L'aide de l'AMAP n'est montrée qu'aux utilisateurs du drapeau (`Flag.t.php`) : les autres vont
 			// aux fonctionnalités, qui disent aussi ce que l'AMAP sait faire.
-			'amap-start' => AmapSetting::isEnabled(\user\ConnectionLib::getOnline()) ? \user\PassageUi::urlRelative(\learning\HelpUi::url('amap-demarrer')) : ConfigurationUi::urlFeatures($eStructure),
+			'amap-start' => AmapSetting::isEnabled(\user\ConnectionLib::getOnline()) ? HelpUi::urlSection() : ConfigurationUi::urlFeatures($eStructure),
 			'amap-legal' => '/structure/structure:updateLegal?id='.$eStructure['id'],
 			'amap-shortcut' => \structure\StructureUi::urlSelling($eStructure, 'amap')
 		};
@@ -209,11 +209,13 @@ class DashboardLib {
 
 	/**
 	 * Les chiffres de la tête du tableau de bord, bornés aux contrats publiés qui ne sont pas finis
-	 * (`$today`), ceux qui courent et ceux qui viennent : les producteurs actifs qui en ont un, les
+	 * (`$today`), ceux qui courent et ceux qui viennent : les producteurs qui en ont un, y compris celui
+	 * qui ne fait plus partie de l'AMAP mais doit encore des paniers (`ProducerLib::getDeliveringSql()`), les
 	 * adhérents qui y ont souscrit, et leurs souscriptions. Le brouillon n'est compté nulle part (CL-37, `SubscriptionLib::countEngagedByContract()`) :
 	 * il n'engage personne, et un adhérent qui n'a qu'un brouillon n'a rien souscrit. Une résiliée compte
 	 * tant qu'elle garde une date, comme dans la liste du bureau (`SubscriptionLib::getRunningByAmapAndCustomers()`) :
-	 * résiliée sur son début, elle n'a rien livré ni rien dû.
+	 * résiliée sur son début, elle n'a rien livré ni rien dû. Celle qu'un changement de formule a remplacée ne
+	 * compte pas en plus de la nouvelle.
 	 */
 	public static function getFigures(\structure\Structure $eStructure, string $today): array {
 
@@ -222,8 +224,8 @@ class DashboardLib {
 			->whereProducer('IN', new ProducerModel()
 				->select('id')
 				->whereAmap($eStructure)
-				->whereStatus(Producer::ACTIVE)
-				->getSql())
+				->where(ProducerLib::getDeliveringSql('v1'))
+				->getSql('v'))
 			->whereStatus(Contract::OPEN)
 			->whereEndAt('>=', $today)
 			->getCollection();
@@ -243,6 +245,7 @@ class DashboardLib {
 			])
 			->whereContract('IN', $cContract)
 			->whereStatus('IN', [Subscription::SIGNED, Subscription::CANCELED])
+			->where('NOT '.SubscriptionRequestLib::getReplacedCountedSql())
 			->or(
 				fn() => $this->whereStatus('!=', Subscription::CANCELED),
 				fn() => $this->where(SubscriptionLib::getDistributionsTakenSql())
@@ -412,7 +415,8 @@ class DashboardLib {
 			'id' => $eProduct['id'],
 			'name' => $eProduct['name'],
 			'vignette' => $eProduct['vignette'],
-			'profile' => $eProduct['profile']
+			'profile' => $eProduct['profile'],
+			'unit' => $eProduct['unit']->empty() ? NULL : $eProduct['unit']->extracts(['id', 'singular', 'plural', 'short'])
 		];
 
 	}
@@ -442,9 +446,14 @@ class DashboardLib {
 	}
 
 	/**
-	 * Les prochaines dates, chacune avec tous les producteurs qui la livrent, dans l'ordre de l'écran
-	 * des distributions (`DistributionHolderLib::fillDistributions()`, par nom) : l'accueil les montre
-	 * une à une, et chaque date nomme tous ses présents.
+	 * Le mois de la prochaine date (`calendar`), dates passées et annulées comprises, et les dates à venir
+	 * (`distributions`), chacune avec tous les producteurs qui la livrent, dans l'ordre de l'écran des
+	 * distributions (`DistributionHolderLib::fillDistributions()`, par nom). Celles-ci couvrent le mois
+	 * montré et au moins les `NEXT` dates qui suivent la première : en fin de mois, une date sans
+	 * producteur se dit avant que sa page n'arrive.
+	 *
+	 * Une date sans producteur dit s'il reste à en choisir (`choose`), comme sur la page des distributions :
+	 * elle mène alors au même panneau.
 	 *
 	 * Le créneau est celui de la distribution, et à défaut celui de ses points de retrait, du premier
 	 * qui ouvre au dernier qui ferme, comme sur l'écran des distributions (`Distribution::getSlot()`).
@@ -453,13 +462,16 @@ class DashboardLib {
 	 * et l'accueil ne la dit qu'une fois (retrait décidé le 2026-11-22). Les dates sont donc celles qui
 	 * restent à tenir (`DutyLib::getStaffable()`), sans leurs postes.
 	 *
-	 * Une date qui ne tombe pas l'année en cours porte son année (`DistributionLib::fillWithYear()`),
-	 * comme dans le bloc des permanences.
+	 * Une date qui ne tombe pas l'année de la prochaine porte la sienne, comme dans le bloc des
+	 * permanences : le mois dit déjà l'année de la première (arbitré le 2026-12-25).
 	 *
 	 * Sans date active à venir, le bloc dit la dernière date tenue, comme l'écran des distributions, et
 	 * propose de poser les suivantes à qui le peut (décidé le 2026-11-21) : `distributions` est vide,
 	 * `last` et `withYear` datent la dernière, `create` dit si le geste s'offre. Rien sans aucune date
 	 * active, la mise en route parlant alors seule.
+	 *
+	 * Une date qui ne se tient pas au point par défaut de l'AMAP nomme les siens (`points`), vides
+	 * autrement.
 	 */
 	private static function getDistributions(\structure\Structure $eStructure): ?array {
 
@@ -483,31 +495,61 @@ class DashboardLib {
 
 		}
 
+		$dateNext = $cDistribution->first()['shopDate']['deliveryDate'];
+		$isMonth = fn(Distribution $eDistribution) => (substr($eDistribution['shopDate']['deliveryDate'], 0, 7) === substr($dateNext, 0, 7));
+
 		// Collection::slice() lève dès que la longueur demandée dépasse ce qui reste après la position :
 		// les dernières dates posées ne sont plus quatre.
-		$cDistributionShown = $cDistribution->slice(0, min(self::NEXT + 1, $cDistribution->count()), preserveKeys: TRUE);
+		$dateLast = $cDistribution->slice(0, min(self::NEXT + 1, $cDistribution->count()))->last()['shopDate']['deliveryDate'];
+
+		$cDistributionShown = $cDistribution->find(fn(Distribution $eDistribution) => (
+			$isMonth($eDistribution) or
+			$eDistribution['shopDate']['deliveryDate'] <= $dateLast
+		), clone: FALSE);
 
 		DistributionHolderLib::fillDistributions($eStructure, $cDistributionShown);
 		DistributionLib::fillPoints($cDistributionShown);
-		DistributionLib::fillWithYear($cDistributionShown);
+
+		$ePointDefault = ConfigurationLib::getPointDefault(ConfigurationLib::readByStructure($eStructure), DistributionLib::getCollectionPoints($eStructure));
 
 		$distributions = [];
 
 		foreach($cDistributionShown as $eDistribution) {
 
 			[$slotStart, $slotEnd] = $eDistribution->getSlot();
+			$away = ($ePointDefault->empty() or $eDistribution['cPoint']->offsetExists($ePointDefault['id']) === FALSE);
 
 			$distributions[] = [
+				'id' => $eDistribution['id'],
 				'date' => $eDistribution['shopDate']['deliveryDate'],
-				'withYear' => $eDistribution['withYear'],
+				'withYear' => DistributionLib::isOutsideYear($eDistribution['shopDate']['deliveryDate'], $dateNext),
+				'points' => $away ? $eDistribution['cPoint']->makeArray(fn(\shop\Point $ePoint) => $ePoint['name']) : [],
 				'slotStart' => $slotStart,
 				'slotEnd' => $slotEnd,
-				'producers' => self::getProducers($eDistribution['cDistributionHolder'])
+				'producers' => self::getProducers($eDistribution['cDistributionHolder']),
+				'choose' => $eDistribution->isHolderToChoose()
+			];
+
+		}
+
+		$calendar = [];
+
+		foreach($cDistributionAmap->find($isMonth, clone: FALSE) as $eDistribution) {
+
+			$upcoming = $cDistributionShown->offsetExists($eDistribution['id']);
+
+			$calendar[$eDistribution['shopDate']['deliveryDate']] = [
+				'id' => $eDistribution['id'],
+				'date' => $eDistribution['shopDate']['deliveryDate'],
+				'canceled' => ($eDistribution['status'] === Distribution::CANCELED),
+				'missing' => ($upcoming and $eDistribution['cDistributionHolder']->empty()),
+				'choose' => ($upcoming and $eDistribution->isHolderToChoose())
 			];
 
 		}
 
 		return [
+			'calendar' => \main\DesignUi::getCalendarMonths($calendar, NULL),
 			'distributions' => $distributions
 		] + self::getDays();
 
@@ -552,24 +594,29 @@ class DashboardLib {
 	 * L'alerte dite est celle de la première date qui manque de monde : c'est la plus proche, donc celle
 	 * dont le courriel au bureau est parti le premier ou partira le premier.
 	 *
-	 * Chaque date, et la dernière regardée, gardent l'année que `DutyLib::getPlanning()` leur pose, celle
-	 * d'une date qui ne tombe pas l'année en cours.
+	 * Chaque date, et la dernière regardée, portent leur année quand ce n'est pas celle de la prochaine
+	 * distribution, comme dans le bloc voisin (`getDistributions()`).
 	 */
 	private static function getDuties(\structure\Structure $eStructure): ?array {
 
-		$toStaff = DutyLib::getToStaff(self::getPlanning($eStructure));
+		$cDistribution = self::getPlanning($eStructure);
+		$toStaff = DutyLib::getToStaff($cDistribution);
 
 		if($toStaff['cDistribution']->empty()) {
 			return NULL;
 		}
+
+		$dateNext = $cDistribution->first()['shopDate']['deliveryDate'];
+		$dateLast = $toStaff['eDistributionLast']['shopDate']['deliveryDate'];
 
 		$dates = [];
 
 		foreach($toStaff['cDistribution'] as $eDistribution) {
 
 			$dates[] = [
+				'id' => $eDistribution['id'],
 				'date' => $eDistribution['shopDate']['deliveryDate'],
-				'withYear' => $eDistribution['withYear'],
+				'withYear' => DistributionLib::isOutsideYear($eDistribution['shopDate']['deliveryDate'], $dateNext),
 				'staffing' => $eDistribution['staffing'],
 				'places' => $eDistribution['places'],
 				'filled' => $eDistribution['filled'],
@@ -581,8 +628,8 @@ class DashboardLib {
 
 		return [
 			'places' => $toStaff['places'],
-			'until' => $toStaff['eDistributionLast']['shopDate']['deliveryDate'],
-			'untilWithYear' => $toStaff['eDistributionLast']['withYear'],
+			'until' => $dateLast,
+			'untilWithYear' => DistributionLib::isOutsideYear($dateLast, $dateNext),
 			'dates' => $dates,
 			'alertedAt' => $toStaff['cDistribution']->first()['dutyAlertEmailedAt']
 		] + self::getDays();

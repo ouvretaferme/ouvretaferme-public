@@ -71,7 +71,7 @@ class FiscalDepreciationTest extends AssetFixtureTest {
 			'reason' => 'Sinistre, expertise du 12/06',
 		]);
 
-		DepreciationLib::create($eDepreciation);
+		self::depreciateBeforeClosing($eDepreciation);
 
 		return $eDepreciation;
 

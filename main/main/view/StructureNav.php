@@ -16,10 +16,12 @@ trait StructureNavTemplate {
 
 	/**
 	 * La barre montre-t-elle ce que seul un membre lit : l'étoile et le logo, qui disent l'adhésion de la
-	 * structure à l'association, et la liste des structures du compte, que `selector.p.php` refuse sur une
-	 * structure dont il n'est pas membre ? Sans elle, la barre ne porte que le nom.
+	 * structure à l'association, et la liste des structures du compte ? Sans elle, la barre ne porte que le nom.
 	 */
 	abstract protected function isNavMember(): bool;
+
+	/** La loupe de « Chercher une page » paraît-elle dans la barre, à la place du chevron du compte ? */
+	abstract protected function hasSearch(): bool;
 
 	/**
 	 * La barre du haut : le nom, qui ouvre la liste des structures du compte, les marques d'un groupement
@@ -129,7 +131,8 @@ trait StructureNavTemplate {
 	 */
 	protected function getNavActions(): string {
 
-		$h = $this->getNavBell();
+		$h = $this->getNavSearch();
+		$h .= $this->getNavBell();
 
 		if($this->hasDashboardNav()) {
 			$h .= $this->getNavEntry();
@@ -138,6 +141,20 @@ trait StructureNavTemplate {
 		$h .= $this->getNavAccount('bottom');
 
 		return $h;
+
+	}
+
+	/**
+	 * La loupe, devant la cloche, qui ouvre « Chercher une page » là où la colonne et son champ ne sont pas. Elle
+	 * prend la place du chevron du compte, que la feuille masque derrière elle (`template-structure.css`).
+	 */
+	protected function getNavSearch(): string {
+
+		if($this->hasSearch() === FALSE) {
+			return '';
+		}
+
+		return new \search\SearchUi()->getNavButton($this->data->eStructure);
 
 	}
 
@@ -240,12 +257,28 @@ trait StructureNavTemplate {
 		return \structure\StructureUi::getSectionGestures();
 	}
 
-	// La liste s'ouvre aussi sur une seule structure quand elle mène à la communauté.
+	// La liste s'ouvre aussi sur une seule structure quand elle mène ailleurs qu'à celle de l'écran : à la communauté, ou au
+	// réseau par lequel le compte lit une ferme qui n'est pas à lui.
 	protected function hasSelector(): bool {
 		return (
 			$this->data->nStructureUser > 1 or
+			($this->data->nStructureUser === 1 and $this->getSelectorCurrent()->empty()) or
 			\main\ForumLib::isOpen(\user\ConnectionLib::getOnline())
 		);
+	}
+
+	/**
+	 * La structure de l'écran, vide quand elle n'est pas au compte. Une ferme se lit sans en être membre quand elle
+	 * partage sa production à un réseau du compte ou qu'elle est une ferme école : elle n'est alors dans aucune ligne de
+	 * la liste, et `selector.p.php` refuserait son identifiant.
+	 */
+	protected function getSelectorCurrent(): \structure\Structure {
+
+		$eStructure = $this->data->eStructure;
+		$cStructureUser = $this->data->ccStructureUser->get($eStructure['type'], new \Collection());
+
+		return $cStructureUser->offsetExists($eStructure['id']) ? $eStructure : new \structure\Structure();
+
 	}
 
 	/**
@@ -255,7 +288,7 @@ trait StructureNavTemplate {
 	 * une fois la liste arrivée, parce que `Lime.Dropdown` la place d'après sa taille à l'ouverture.
 	 */
 	protected function getSelectorTrigger(): string {
-		return attr('data-structure-selector', \structure\SelectorUi::url($this->data->eStructure)).' '.attr('data-structure-sections', implode(' ', \dashboard\DashboardSetting::SECTIONS)).' data-dropdown-id="structure-selector"';
+		return attr('data-structure-selector', \structure\SelectorUi::url($this->getSelectorCurrent())).' '.attr('data-structure-sections', implode(' ', \dashboard\DashboardSetting::SECTIONS)).' data-dropdown-id="structure-selector"';
 	}
 
 	protected function getSelectorIcon(): string {

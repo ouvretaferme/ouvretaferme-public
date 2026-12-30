@@ -49,7 +49,8 @@ class ContractApiTest extends \dev\ApiTest {
 
 		// Hors build() : le compte, le coéquipier, la période et son contrat ne sont que le décor d'une lecture.
 		// Leurs règles sont éprouvées par Teammate et PresenceApi.
-		\user\UserLib::create($eUser);
+		// Rattaché comme une personne sans compte : `TeammateLib::create()` refuse une fiche d'équipe à qui n'est pas membre.
+		\structure\MemberLib::createGhostUser($this->eStructure, $eUser);
 
 		$ePresence = new Presence([
 			'from' => '2002-04-01',

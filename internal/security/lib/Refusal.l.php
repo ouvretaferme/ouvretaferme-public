@@ -83,36 +83,18 @@ class RefusalLib extends RefusalCrud {
 
 		$counts = self::getCounts($hour);
 
-		for($attempt = 1; ; $attempt++) {
+		Refusal::model()->playTransaction(function() use($hour, $counts) {
 
-			Refusal::model()->beginTransaction();
+			// Une écriture de masse : l'heure entière se remplace, et aucune ligne n'a à être lue pour s'effacer
+			Refusal::model()
+				->whereHour($hour)
+				->delete();
 
-			try {
-
-				// Une écriture de masse : l'heure entière se remplace, et aucune ligne n'a à être lue pour s'effacer
-				Refusal::model()
-					->whereHour($hour)
-					->delete();
-
-				foreach($counts as $count) {
-					self::create(new Refusal($count + ['hour' => $hour]));
-				}
-
-				Refusal::model()->commit();
-
-				return;
-
-			} catch(\DeadLockException $e) {
-
-				Refusal::model()->rollBack();
-
-				if($attempt === 2) {
-					throw $e;
-				}
-
+			foreach($counts as $count) {
+				self::create(new Refusal($count + ['hour' => $hour]));
 			}
 
-		}
+		});
 
 	}
 

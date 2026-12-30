@@ -231,8 +231,6 @@ class PackageLib {
 
 			file_put_contents($file, $newContent);
 
-			$this->dispatch();
-
 		}
 
 	}
@@ -416,8 +414,6 @@ class PackageLib {
 
 			file_put_contents($file, $newContent);
 
-			$this->dispatch();
-
 		}
 
 	}
@@ -510,7 +506,15 @@ class PackageLib {
 	}
 
 	/**
-	 * Calcule un checksum global du contenu de tous les fichiers JS / CSS / image
+	 * Les dossiers dont le contenu fait la version des assets, qui sont aussi ceux dont un changement lance
+	 * `.github/workflows/asset.yml` (`AssetVersionSentinel`). `static/lib` en est pour le sprite des icônes : un service
+	 * worker ne renouvelle son cache qu'avec cette version, et sans réseau il ne trouverait pas le sprite à sa nouvelle
+	 * adresse (`Asset::getSpritePath()`).
+	 */
+	const ASSET_DIRECTORIES = ['static/js', 'static/css', 'static/image', 'static/lib'];
+
+	/**
+	 * Calcule un checksum global du contenu de tous les fichiers de ces dossiers
 	 *
 	 * @return string
 	 */
@@ -524,7 +528,7 @@ class PackageLib {
 
 			foreach($packages as $package) {
 
-				$package->browse(['static/js', 'static/css', 'static/image'], [NULL, NULL, NULL], function($file) use(&$checksums) {
+				$package->browse(self::ASSET_DIRECTORIES, array_fill(0, count(self::ASSET_DIRECTORIES), NULL), function($file) use(&$checksums) {
 
 					$path = $file->getPathname();
 
@@ -545,22 +549,6 @@ class PackageLib {
 		ksort($checksums);
 
 		return dechex(crc32(implode('', $checksums)));
-
-	}
-
-	private function dispatch() {
-
-		$dispatch = \Lime::getSiblings();
-
-		if($dispatch) {
-
-			foreach($dispatch as $host) {
-
-				new \util\CurlLib()->exec('http://'.$host.'/', []);
-
-			}
-
-		}
 
 	}
 

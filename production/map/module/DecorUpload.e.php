@@ -85,10 +85,6 @@ class DecorUpload extends DecorUploadElement {
 
 	}
 
-	public function assertChoose(): bool {
-		return $this->canModerate() and $this->acceptChoose();
-	}
-
 	/**
 	 * L'écriture ne suit pas la lecture (`acceptWrite()`, `framework/core/Data.php`) : un envoi retiré se modère encore, sur
 	 * une ligne qui ne se montre plus.

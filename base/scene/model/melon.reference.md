@@ -27,6 +27,14 @@ Plant adulte au cœur de l'été, au potager, rampant au sol, coureurs déjà é
 - Moyen : `#4c7d2e`, les feuilles du dessus du dôme ; `#86a24a`, les coureurs.
 - Clair : `#f2c230`, les fleurs (accent de `base/scene/model/species.json`). Le clair majeur est le fruit beige vert du socle, d'où un feuillage sombre.
 
+## Les types (`SceneLib::getKind()`, `production/map/lib/Scene.l.php`)
+Même pied et mêmes places, seul le fruit change. Sans type, ou avec deux types qui se contredisent, la planche garde le melon brodé pâle.
+- `melon-charentais` : une boule gris vert (`#b6c19c`), huit tranches séparées par un trait sombre (`#5f7d49`). C'est la forme `charentais`, au poids du melon brodé.
+- `melon-galia` : le réseau du melon brodé sur un fond clair que la couleur teinte en jaune d'or (`#f6d067`).
+- `melon-jaune` : un ovale lisse d'un jaune vif (`#f5cf1e`), 1,4 fois plus long que large, aux bouts ronds et au pédoncule fin, tourné par rapport au pied pour montrer sa longueur (forme `ovale`).
+- `melon-vert` : le même ovale, vert sombre (`#2c6040`), une tache pâle étroite du côté du sol (`#c9c283`, forme `tache`). Uni, il se lisait comme une pastèque. Il reste vert jusqu'à la récolte, comme le charentais garde sa couleur.
+- Sans photo mesurée : les formes et les couleurs viennent de la demande.
+
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - `d` reste **0,4** : `FRUITS.melon` pose les melons à 46 % de l'emprise de scène. Avec `d` ≥ 0,52, le facteur de scène `k = min(2,5, max(1,2, 1,3 × largeur / d))` porte l'emprise de scène à 1,3 m sur une planche de 1 m, et les fruits tomberaient hors de la planche. Le modèle est donc le plant entier, proportions gardées (h/d ≈ 0,3), ramené à 0,4 ; `h` se déduit de la géométrie.
@@ -39,3 +47,10 @@ Plant adulte au cœur de l'été, au potager, rampant au sol, coureurs déjà é
 - JIRCAS Thai vegetables : https://www.jircas.go.jp/en/database/thaivege/038
 - Hornbach, planter des melons : https://www.hornbach.ch/projets/planter-des-melons/ ; Jardiner malin, melon Galia : https://www.jardiner-malin.fr/fiche/culture-melon-galia.html (80 cm en tous sens)
 - fryd, Charentais : https://fryd.app/en/library/plants/1503-melonsugarmelon/varieties/6488-charentais (80 cm sur le rang, 150 cm entre rangs)
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des polygones à plat qui se touchent.
+- Trait retenu : de petites feuilles rondes, chacune en parasol sur son pétiole, en tapis bombé, et quatre coureurs qui finissent par une jeune feuille.
+- Couleurs : inchangées.
+- Triangles 289 avant, 246 après, maximum 433.
+- Source : cette fiche, aucune photo mesurée.

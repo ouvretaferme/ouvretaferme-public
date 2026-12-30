@@ -103,6 +103,7 @@ class SurveyAnswerTest extends LearningDateFixtureTest {
 			'un choix forgé' => [[$questions['choix'] => '9'] + $answers, [], 'SurveyAnswer::value.choice', 'value['.$questions['choix'].']'],
 			'un choix multiple forgé' => [[$questions['multiple'] => ['0', '7']] + $answers, [], 'SurveyAnswer::value.choice', 'value['.$questions['multiple'].']'],
 			'« Autre » sans précision' => [[$questions['choix'] => SurveyAnswer::OTHER] + $answers, [], 'SurveyAnswer::other.other', 'other['.$questions['choix'].']'],
+			'« Autre » précisé par une espace insécable' => [[$questions['choix'] => SurveyAnswer::OTHER] + $answers, [$questions['choix'] => "\u{00A0}"], 'SurveyAnswer::other.other', 'other['.$questions['choix'].']'],
 			'une question obligatoire vide' => [array_diff_key($answers, [$questions['échelle'] => TRUE]), [], 'SurveyAnswer::value.required', 'value['.$questions['échelle'].']'],
 		];
 
@@ -173,6 +174,43 @@ class SurveyAnswerTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Une page sans questionnaire à remplir garde une suite : clos ou déjà répondu, elle mène aux
+	 * formations du réseau. Ouvert, le formulaire est le seul geste.
+	 */
+	public function testNoSurveyLeadsToCourses(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, $eDateEnrollment, $questions] = $this->prepareSurveySent();
+
+		$closedAt = strtotime($this->getDate($eDate)->getSurveyClosedAt());
+		$courses = \structure\CommunityLib::getByStructure($this->eStructureNetwork)['fqn'].'/formations';
+
+		$this->actAs(new \user\User());
+
+		$this->assertEquals([1, []], $this->readSurvey($eDateEnrollment), 'ouvert, le formulaire et aucun lien');
+
+		$this->setClock(date('Y-m-d H:i:s', $closedAt + 1));
+
+		$this->assertEquals([0, [$courses]], $this->readSurvey($eDateEnrollment), 'clos, les formations du réseau');
+
+		$this->setClock(date('Y-m-d H:i:s', $closedAt - 86400));
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage($this->getUrl($eDateEnrollment).'/:doSurvey', [
+			'survey' => [
+				$questions['échelle'] => '4',
+				$questions['choix'] => '0',
+				$questions['multiple'] => ['0'],
+			],
+		]), 'la veille, les réponses partent');
+
+		$this->assertEquals([0, [$courses]], $this->readSurvey($eDateEnrollment), 'déjà répondu, les formations du réseau aussi');
+
+	}
+
+	/**
 	 * La porte se relit sous verrou dans la transaction : deux envois préparés sur la même ligne, la
 	 * page ayant vu chaque fois un questionnaire ouvert, n'écrivent qu'une réponse. Elle ne porte que
 	 * sa date, ses réponses que leur question : rien ne la rattache à la ligne ni à l'heure.
@@ -205,6 +243,42 @@ class SurveyAnswerTest extends LearningDateFixtureTest {
 
 		$this->assertEquals(['id', 'date'], SurveyResponse::model()->getProperties(), 'la réponse ne porte que sa date');
 		$this->assertEquals(['id', 'response', 'question', 'value', 'other'], SurveyAnswer::model()->getProperties(), 'ses réponses que leur question');
+
+	}
+
+	/**
+	 * La fiche d'une inscription nomme qui a répondu à la clôture du questionnaire, jamais avant, et ne dit rien d'une
+	 * personne qui ne l'a pas reçu.
+	 */
+	public function testRecord(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eDate, $eDateEnrollment, $questions] = $this->prepareSurveySent();
+
+		SurveyResponseLib::create(new SurveyResponse([
+			'eDateEnrollment' => $eDateEnrollment,
+			'cSurveyAnswer' => SurveyAnswerLib::buildByQuestions(SurveyQuestionLib::getByDate($eDate), ['survey' => [$questions['échelle'] => '5', $questions['choix'] => '0', $questions['multiple'] => ['1']]]),
+		]));
+
+		$getSurvey = fn(DateEnrollment $eDateEnrollment): ?array => $this->readRecord($eDateEnrollment)['Questionnaire de satisfaction'] ?? NULL;
+
+		$this->actAs($this->eUserAdmin);
+		$this->assertTrue($this->getLine($eDateEnrollment['id'])['surveyAnswered'], 'décor : la réponse est enregistrée');
+		$this->assertEquals(NULL, $getSurvey($eDateEnrollment), 'avant la clôture, la fiche ne dit pas qui a répondu');
+
+		$this->setClock($eDate->getSurveyClosedAt());
+
+		$this->assertEquals(['A répondu', []], $getSurvey($eDateEnrollment), 'à la clôture, elle le dit');
+
+		// Hors de `build()` : la réponse retirée, puis l'envoi, deux états que leur geste pose et que le cas ne rejoue pas.
+		DateEnrollment::model()->update($eDateEnrollment, ['surveyAnswered' => FALSE]);
+		$this->assertEquals(['N\'a pas répondu', []], $getSurvey($eDateEnrollment), 'ou qu\'elle n\'a pas répondu');
+
+		DateEnrollment::model()->update($eDateEnrollment, ['surveyMailedAt' => NULL]);
+		$this->assertEquals(NULL, $getSurvey($eDateEnrollment), 'sans questionnaire reçu, aucune rangée');
 
 	}
 
@@ -257,6 +331,9 @@ class SurveyAnswerTest extends LearningDateFixtureTest {
 
 		$this->assertEquals([$eDateEnrollment['id']], $cDateEnrollment->getIds(), 'le questionnaire reçu est rappelé');
 		$this->assertTrue($cDateEnrollment->first()['eCommunity']->notEmpty(), 'avec le réseau de son adresse');
+
+		$this->setClock(substr($this->getDate($eDate)->getSurveyClosedAt(), 0, 10).' 23:59:00');
+		$this->assertEquals([$eDateEnrollment['id']], DateEnrollmentLib::getSurveyOpenByUser($eDateEnrollment['user'])->getIds(), 'encore le dernier soir');
 
 		$this->setClock(date('Y-m-d H:i:s', strtotime($this->getDate($eDate)->getSurveyClosedAt().' + 1 SECOND')));
 		$this->assertEquals([], DateEnrollmentLib::getSurveyOpenByUser($eDateEnrollment['user'])->getIds(), 'plus après la fermeture');
@@ -325,6 +402,32 @@ class SurveyAnswerTest extends LearningDateFixtureTest {
 		}
 
 		return $answers;
+
+	}
+
+	/**
+	 * Le bloc du questionnaire tel que la page le rend.
+	 *
+	 * @return array{0: int, 1: string[]} ses formulaires, et chacun de ses liens par la fin de son adresse, dont le début
+	 *   change avec le domaine qui sert les réseaux
+	 */
+	private function readSurvey(DateEnrollment $eDateEnrollment): array {
+
+		// libxml ne connaît pas les balises SVG des icônes et le dirait en avertissement.
+		$document = new \DOMDocument();
+		$errors = libxml_use_internal_errors(TRUE);
+		$document->loadHTML($this->renderRoute($this->getUrl($eDateEnrollment)));
+		libxml_clear_errors();
+		libxml_use_internal_errors($errors);
+
+		$xpath = new \DOMXPath($document);
+		$links = [];
+
+		foreach($xpath->query('//*[@id="learning-public-survey"]//a') as $node) {
+			$links[] = implode('/', array_slice(explode('/', $node->getAttribute('href')), -2));
+		}
+
+		return [$xpath->query('//*[@id="learning-public-survey"]//form')->length, $links];
 
 	}
 

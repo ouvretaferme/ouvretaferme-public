@@ -5,14 +5,6 @@ class SeasonUi {
 
 	public function getDescriberField(\util\FormUi $form, \Element $e, \structure\Structure $eStructure, ?Zone $eZone, ?Plot $ePlot, string $property, string $placeholder) {
 
-		if($ePlot !== NULL) {
-			$ePlot->expects(['seasonFirst', 'seasonLast']);
-		}
-
-		if($eZone !== NULL) {
-			$eZone->expects(['seasonFirst', 'seasonLast']);
-		}
-
 		$attributes = [
 			'placeholder' => $placeholder
 		];
@@ -25,40 +17,40 @@ class SeasonUi {
 
 		$values = [];
 
-		$first = NULL;
-		$last = NULL;
-		
-		if($ePlot !== NULL) {
-			$first ??= $ePlot['seasonFirst'];
-			$last ??= $ePlot['seasonLast'];
-		}
-		
-		if($eZone !== NULL) {
-			$first ??= $eZone['seasonFirst'];
-			$last ??= $eZone['seasonLast'];
-		}
+		[$first, $last] = $eStructure->conf(Configuration::class)->getSeasonsOffered($eZone ?? new Zone(), $ePlot ?? new Plot());
 
-		if($eStructure !== NULL) {
-			$first ??= $eStructure->conf(Configuration::class)['seasonFirst'];
-			$last ??= $eStructure->conf(Configuration::class)['seasonLast'];
-		}
+		$getLabel = fn(int $season) => ($property === 'seasonFirst') ? s("la saison {value}", $season) : s("la fin de saison {value}", $season);
 
 		for($season = $first; $season <= $last; $season++) {
-			$values[$season] = ($property === 'seasonFirst') ? s("la saison {value}", $season) : s("la fin de saison {value}", $season);
+			$values[$season] = $getLabel($season);
 		}
 
-		return $form->select($property, $values, $e[$property] ?? NULL, $attributes);
+		$seasonStored = $e[$property] ?? NULL;
+
+		// Une saison enregistrée hors de celles-ci reste au menu : sans elle, le champ part vide et un simple renommage l'efface
+		if($seasonStored !== NULL and isset($values[$seasonStored]) === FALSE) {
+			$values[$seasonStored] = $getLabel($seasonStored);
+			ksort($values);
+		}
+
+		// Une saison qui diffère d'une planche à l'autre, dans la modification de plusieurs planches, reste celle de chacune
+		if(in_array($property, $e['propertiesMixed'] ?? [])) {
+			$values = [BedLib::SEASON_MIXED => s("Plusieurs valeurs")] + $values;
+			$seasonStored = BedLib::SEASON_MIXED;
+		}
+
+		return $form->select($property, $values, $seasonStored, $attributes);
 
 	}
 
-	public function getField(\util\FormUi $form, \Element $e) {
+	public function getField(\util\FormUi $form, \Element $e, string $label): string {
 
-		return $form->inputGroup(
-			$form->addon(s("Depuis")).
-			$form->dynamicField($e, 'seasonFirst').
-			$form->addon(s("jusqu'à")).
-			$form->dynamicField($e, 'seasonLast')
-		);
+		return $form->layout($e, [
+			['fields' => [\util\FormUi::row(['seasonFirst', 'seasonLast'], $label, columns: 2)]]
+		], [
+			'seasonFirst' => fn($d) => $d->label = s("Depuis"),
+			'seasonLast' => fn($d) => $d->label = s("Jusqu'à"),
+		]);
 
 	}
 

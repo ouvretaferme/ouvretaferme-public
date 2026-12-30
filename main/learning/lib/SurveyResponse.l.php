@@ -287,7 +287,8 @@ class SurveyResponseLib extends SurveyResponseCrud {
 
 	/**
 	 * Le tableau de tout le réseau : une ligne par formation qui peut envoyer un questionnaire
-	 * (`Course::acceptSurvey()`), avec ses dates questionnées, les personnes qui l'ont reçu et leurs
+	 * (`Course::acceptSurvey()`) ou qui en a envoyé un avant de passer ses inscriptions chez l'organisme,
+	 * avec ses dates questionnées, les personnes qui l'ont reçu et leurs
 	 * réponses, puis la part des 4 ou 5 aux deux questions communes du réseau (`EnrollmentQuestion::summary`).
 	 * Seules comptent les dates qui ont assez de réponses pour se montrer, envois compris : sinon une
 	 * date sous le seuil se lirait par différence. Une question remplacée par une formation ne compte
@@ -298,13 +299,16 @@ class SurveyResponseLib extends SurveyResponseCrud {
 	public static function getByCommunity(\structure\Structure $eStructureCommunity): array {
 
 		$cCourse = CourseLib::getByCommunity($eStructureCommunity)
-			->find(fn(Course $eCourse) => $eCourse->acceptSurvey());
+			->find(fn(Course $eCourse) => $eCourse->isDated());
 
 		$cDate = $cCourse->empty() ? new \Collection() : Date::model()
 			->select(Date::getSelectionWithoutCourse() + ['course'])
 			->whereCourse('IN', $cCourse)
 			->whereSurveyMailedAt('!=', NULL)
 			->getCollection(index: 'id');
+
+		$coursesSurveyed = $cDate->getColumnCollection('course')->getIds();
+		$cCourse = $cCourse->find(fn(Course $eCourse) => $eCourse->acceptSurvey() or in_array($eCourse['id'], $coursesSurveyed));
 
 		self::fillCounts($cDate);
 

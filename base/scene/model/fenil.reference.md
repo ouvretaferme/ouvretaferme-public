@@ -1,6 +1,6 @@
 # Hangar à fourrage ouvert, fiche de référence
 
-Source : aucune photo. Le hangar à foin de 10 × 30 m relevé par raddo-ethnodoc, rehaussé pour trois rangs de balles rondes.
+Source : aucune photo. Le hangar à foin de 10 × 30 m relevé par raddo-ethnodoc, rehaussé pour trois rangs de balles rondes ; le modèle en montre deux.
 
 ## Proportions
 
@@ -30,10 +30,18 @@ Source : aucune photo. Le hangar à foin de 10 × 30 m relevé par raddo-ethnodo
 | `tole` | `#aab3b8` |
 | `gris` | `#8d9499` |
 | `toleSombre` | `#6f7a80` |
-| `noir` | `#2c3136` |
+| `bois` | `#c79a62` |
 | `paille` | `#e2b74e` |
 | `herbe` | `#8fbf72` |
 
 ## Modèle
 
-`fenil.js`, engendré par le skill `3d-batiment` depuis la fiche qu'il embarque : il se retouche par elle, jamais à la main. 1124 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 24,84 m avec ce qui est posé autour, 8,74 m de haut. Ancres : `faitage`.
+`fenil.js`, généré par Blender depuis `fenil.blend` (skill 3d). 1120 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 24,84 m avec ce qui est posé autour, 8,74 m de haut. Ancres : `faitage`.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le côté ouvert est un panneau noir, les balles sont des disques posés devant.
+- Trait retenu : le long côté droit est vraiment ouvert, sur un sol, un mur du fond et un pignon ; poteaux et contrefiches ; deux tas de balles rondes de 1,60 m sur deux rangs, treize de paille à spirale de bois et cinq vertes enrubannées au bout ; toutes sous le débord, un jour entre elles et l'avant-toit.
+- Couleurs : le noir `#2c3136` sort, le bois `#c79a62` entre pour la spirale des balles.
+- Triangles 1124 avant, 1120 après, maximum 1500.
+- Source : cette fiche, aucune photo mesurée.
+- Le bâtiment garde la hauteur de trois rangs, le modèle n'en montre que deux. Trois rangs de 1,60 m passent derrière l'avant-toit dans la vue de la scène.

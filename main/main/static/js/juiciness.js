@@ -3,7 +3,10 @@
  *
  * Le cadriciel signale et ne connait aucune de ces classes (avenant à la charte juiciness, point 4) :
  * - ajax.js émet `ajaxBeforeFetch` et `ajaxAfterFetch` sur l'élément cliqué, ou sur le document quand la
- *   requête n'en a pas ou que la réponse l'a remplacé, avec l'élément dans `detail.trigger` ;
+ *   requête n'en a pas ou que la réponse l'a remplacé, avec l'élément dans `detail.trigger`. `detail.locked`
+ *   dit si le nœud de la requête est encore bloqué ;
+ * - ajax.js émet de même `ajaxUnlock` quand le nœud se débloque sans qu'une réponse arrive, au délai du verrou, une
+ *   fois chargée la page que la réponse demandait ou quand un autre geste part sans l'attendre ;
  * - le PHP nomme le nœud qui s'éclaire (`outerHtml(…, highlight: TRUE)`, ou `highlight:` d'une
  *   ReloadAction ou d'une BackAction), et ajax.js émet `ajaxHighlight` : sur le nœud remplacé, ou sur le
  *   document avec la liste de sélecteurs ;
@@ -12,10 +15,10 @@
  *   `ajaxVanish` sur chacun de ces nœuds avant de rendre la première instruction de la réponse.
  *
  * Cinq retours en découlent, et un sixième sans requête, le refus d'un geste (`MainJuiciness.refuse()`) :
- * - `util-pending` sur le bouton d'envoi d'une écriture, le temps de la requête. Le sablier ne remplace
- *   le libellé qu'au-delà de --duration-sm, par un animation-delay de juiciness.css : une réponse plus
- *   rapide ne fait rien clignoter, et aucune minuterie n'est à annuler. Le libellé reste dans le bouton,
- *   caché, ce qui garde sa largeur sans la mesurer ;
+ * - `util-pending` sur le bouton d'envoi d'une écriture, le temps de la requête et de la page que sa réponse
+ *   demande. Le sablier ne remplace le libellé qu'au-delà de --duration-sm, par un animation-delay de
+ *   juiciness.css : une réponse plus rapide ne fait rien clignoter, et aucune minuterie n'est à annuler. Le
+ *   libellé reste dans le bouton, caché, ce qui garde sa largeur sans la mesurer ;
  * - `util-waiting` sur le bloc qu'une requête recalcule, le temps de la requête. Le bloc porte
  *   `data-waiting-block` dans son markup, et le script qui le recalcule le nomme par `.trigger(bloc)`
  *   sur son Ajax.Query. La classe se retire à l'image qui suit ajaxAfterFetch, que la réponse réussisse
@@ -106,7 +109,8 @@ class MainJuiciness {
 
 			}
 
-			if(trigger.classList.contains('util-pending')) {
+			// Encore bloqué, le bouton attend la page que la réponse demande, ou la réponse à un second envoi
+			if(trigger.classList.contains('util-pending') && detail.locked === false) {
 				this.release(trigger);
 			}
 
@@ -117,6 +121,14 @@ class MainJuiciness {
 		}
 
 		this.flush();
+
+	}
+
+	static unlock(detail) {
+
+		if(detail.trigger instanceof Element && detail.trigger.classList.contains('util-pending')) {
+			this.release(detail.trigger);
+		}
 
 	}
 
@@ -697,6 +709,7 @@ class MainJuiciness {
 
 document.addEventListener('ajaxBeforeFetch', e => MainJuiciness.beforeFetch(e.detail));
 document.addEventListener('ajaxAfterFetch', e => MainJuiciness.afterFetch(e.detail));
+document.addEventListener('ajaxUnlock', e => MainJuiciness.unlock(e.detail));
 document.addEventListener('ajaxHighlight', e => MainJuiciness.highlight(e.target, e.detail));
 document.addEventListener('ajaxVanish', e => MainJuiciness.vanish(e.target));
 

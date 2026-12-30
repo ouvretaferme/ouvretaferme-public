@@ -46,7 +46,7 @@ class MemberRoleTest extends \Test {
 	}
 
 	/**
-	 * Le lien « En savoir plus sur les rôles » mène à la page des rôles, que la route garde par
+	 * Le lien « Personnaliser les rôles » mène à la page des rôles, que la route garde par
 	 * `acceptRoles()` (`role.p.php`) : il ne se rend que là où elle répond. Correction pour les
 	 * groupes aussi, où il menait à une page refusée. Un réseau qui a les formations, seul groupe à
 	 * avoir des rôles, est éprouvé par `RoleLearningTest::testAcceptRoles()`.
@@ -66,8 +66,8 @@ class MemberRoleTest extends \Test {
 
 			$labelAfter = MemberUi::p('role')->labelAfter;
 
-			$this->assertEquals($expected, str_contains($labelAfter($eMember), s("En savoir plus sur les rôles")), 'lien vers les rôles sur une structure '.$type);
-			$this->assertEquals($expected, str_contains($labelAfter($eMember), s("Les rôles proposés sur cette page peuvent être personnalisés pour votre organisation.")), 'information sur les rôles personnalisables, structure '.$type);
+			$this->assertEquals($expected, str_contains($labelAfter($eMember), s("Personnaliser les rôles")), 'lien vers les rôles sur une structure '.$type);
+			$this->assertEquals($expected, str_contains($labelAfter($eMember), 'href="'.\structure\StructureUi::urlRole($eMember['structure']).'"'), 'le lien mène à la page des rôles, structure '.$type);
 
 		}
 

@@ -29,7 +29,8 @@ class NewsLib extends NewsCrud {
 			->select(News::getSelection())
 			->option('count')
 			->whereWebsite($eWebsite)
-			->sort(['publishedAt' => SORT_DESC])
+			// L'heure de publication est ronde par défaut : sans départage, deux actualités de la même heure changeraient de page
+			->sort(['publishedAt' => SORT_DESC, 'id' => SORT_DESC])
 			->getCollection($page * $limit, $limit), News::model()->found()];
 
 	}

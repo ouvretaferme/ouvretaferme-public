@@ -33,201 +33,6 @@ class ErrorMonitoringLib {
 	}
 
 	/**
-	 * Returns information about fatal errors or exceptions
-	 *
-	 * @return array
-	 */
-	public static function getCrash(): array {
-
-		$result = [];
-
-		// Get statistics for the last 5 minutes / 1 hour / 1 day
-		if(self::getCrashModule()
-			->select([
-				'minute5' => new \Sql('SUM(IF(createdAt > SUBDATE(NOW(), INTERVAL 5 MINUTE), 1, 0))', 'int'),
-				'hour' => new \Sql('SUM(IF(createdAt > SUBDATE(NOW(), INTERVAL 1 HOUR), 1, 0))', 'int'),
-				'day' => new \Sql('COUNT(*)', 'int'),
-			])
-			->get($result) === FALSE) {
-
-			$result = [
-				'minute5' => 0,
-				'hour' => 0,
-				'day' => 0
-			];
-
-		}
-
-		// Get the last 250 errors grouped by message and request
-		$cError = self::getCrashModule()
-			->select([
-				'message', 'request',
-				'minute5' => new \Sql('SUM(IF(createdAt > SUBDATE(NOW(), INTERVAL 5 MINUTE), 1, 0))', 'int'),
-				'hour' => new \Sql('SUM(IF(createdAt > SUBDATE(NOW(), INTERVAL 1 HOUR), 1, 0))', 'int'),
-				'day' => new \Sql('COUNT(*)', 'int'),
-				'hasClose' => new \Sql("SUM(IF(status='close', 1, 0))"),
-			])
-			->group(['message', 'request'])
-			->having('hasClose = 0 ')
-			->sort(['id' => SORT_DESC])
-			->getCollection(0, 250);
-
-		$result['file'] = [];
-
-		foreach($cError as $eError) {
-			if($eError['hour'] > 0) {
-				$result['file']['errorsHour'][] = [
-					'message' => $eError['message'],
-					'request' => $eError['request'],
-					'number' => $eError['hour']
-				];
-			}
-			if($eError['day'] > 0) {
-				$result['file']['errorsDay'][] = [
-					'message' => $eError['message'],
-					'request' => $eError['request'],
-					'number' => $eError['day']
-				];
-			}
-			if($eError['minute5'] > 0) {
-				$result['file']['errorsMinute5'][] = [
-					'message' => $eError['message'],
-					'request' => $eError['request'],
-					'number' => $eError['day']
-				];
-			}
-		}
-
-		// Get the broken tables since the last hour
-		$cError = Error::model()
-			->select([
-				'table',
-				'errors' => new \Sql('COUNT(*)', 'int'),
-			])
-			->whereType(Error::EXCEPTION)
-			->where("
-				message LIKE '%is marked as crashed%' OR
-				message LIKE '%Incorrect key file for table%' OR
-				message LIKE '%Got error 134 from storage engine%'
-			")
-			->where('createdAt > NOW() - INTERVAL 1 HOUR')
-			->whereStatus(Error::OPEN)
-			->group('table')
-			->getCollection();
-
-		$result['table'] = $cError;
-
-		return $result;
-
-	}
-
-	private static function getCrashModule(): \ModuleModel {
-
-		return Error::model()
-			->whereType('IN', [Error::PHP, Error::EXCEPTION])
-			->where("type = '".Error::EXCEPTION."' OR code = 'fatal' OR message LIKE '%Fatal error%'")
-			->where("code != 9991045")
-			->where('createdAt > NOW() - INTERVAL 1 DAY')
-			->where('
-				message NOT LIKE "%SQLSTATE%Connection timed out%" AND
-				message NOT LIKE "Access denied for user%" AND
-				message NOT LIKE "%Unknown table engine%" AND
-				message NOT LIKE "%Lost connection to MySQL%" AND
-				message NOT LIKE "%Can\'t connect to MySQL%" AND
-				message NOT LIKE "Unable to connect to%"
-			')
-			->whereStatus(Error::OPEN);
-
-	}
-
-	/**
-	 * Returns timeout errors
-	 *
-	 * @return array
-	 */
-	public static function getTimeout(): array {
-
-		$result = [];
-
-		if(Error::model()
-			->select([
-				'message',
-				'timeoutMinute5' => new \Sql('SUM(IF(createdAt > SUBDATE(NOW(), INTERVAL 5 MINUTE), 1, 0))', 'int'),
-				'timeoutHour' => new \Sql('SUM(IF(createdAt > SUBDATE(NOW(), INTERVAL 1 HOUR), 1, 0))', 'int'),
-				'timeoutDay' => new \Sql('COUNT(*)', 'int'),
-			])
-			->whereType(Error::EXCEPTION)
-			->where("message LIKE 'Unable to connect to%'")
-			->where('createdAt > NOW() - INTERVAL 1 DAY')
-			->whereStatus(Error::OPEN)
-			->get($result) === FALSE) {
-
-			$result = [
-				'timeoutMinute5' => 0,
-				'timeoutHour' => 0,
-				'timeoutDay' => 0
-			];
-
-		}
-
-		return $result;
-
-	}
-
-	/**
-	 * Returns MySQL errors
-	 */
-	public static function getMySQL(): array {
-
-		$result = [];
-
-		if(Error::model()
-			->select([
-				'mysqlHour' => new \Sql('SUM(IF(createdAt > SUBDATE(NOW(), INTERVAL 1 HOUR), 1, 0))', 'int'),
-				'mysqlDay' => new \Sql('COUNT(*)', 'int'),
-			])
-			->where("
-				message LIKE '%SQLSTATE%Connection timed out%' OR
-				message LIKE '%Lost connection to MySQL%' OR
-				message LIKE '%Can\'t connect to MySQL%' OR
-				message LIKE '%Unknown table engine%'
-			")
-			->where('createdAt > NOW() - INTERVAL 1 DAY')
-			->whereStatus(Error::OPEN)
-			->get($result) === FALSE) {
-
-			$result = [
-				'mysqlHour' => 0,
-				'mysqlDay' => 0,
-			];
-
-		}
-
-		return $result;
-
-	}
-
-	/**
-	 * Returns Nginx errors
-	 *
-	 * @return array
-	 */
-	public static function getNginx(): array {
-
-		$result = [];
-
-		$result['nginxTooLarge'] = Error::model()
-			->whereType(Error::PHP)
-			->whereMessage('LIKE', 'Log file % is too big %')
-			->where('createdAt > NOW() - INTERVAL 1 HOUR')
-			->whereStatus(Error::OPEN)
-			->count();
-
-		return $result;
-
-	}
-
-	/**
 	 * Close an error
 	 */
 	public static function close(Error $eError) {
@@ -270,10 +75,67 @@ class ErrorMonitoringLib {
 	}
 
 	/**
-	 * Get last errors
-	 *
+	 * Les erreurs ouvertes puis les validées des trente derniers jours, les plus récentes d'abord dans chaque état, et leur
+	 * nombre sur toutes les pages.
 	 */
 	public static function getLast(int $offset, int $limit, \Search $search): array {
+
+		self::applySearch($search);
+
+		$cError = Error::model()
+			->select(Error::getSelection())
+			->option('count')
+			->sort([
+				'status' => SORT_ASC,
+				'id' => SORT_DESC
+			])
+			->getCollection($offset, $limit, 'id');
+
+		return [$cError, Error::model()->found()];
+
+	}
+
+	/**
+	 * Le nombre d'erreurs de chaque jour affiché par la page, par état. La page peut commencer ou finir au milieu d'un
+	 * jour : le compte le prend en entier, sous la recherche de la liste.
+	 *
+	 * @return array<string, array<string, int>> [état => [AAAA-MM-JJ => nombre]]
+	 */
+	public static function countByDay(\Collection $cError, \Search $search): array {
+
+		$dates = [];
+
+		foreach($cError as $eError) {
+			$dates[$eError['status']][] = substr($eError['createdAt'], 0, 10);
+		}
+
+		$days = [];
+
+		foreach($dates as $status => $statusDates) {
+
+			self::applySearch($search);
+
+			$days[$status] = Error::model()
+				->select([
+					'day' => new \Sql('DATE(createdAt)'),
+					'count' => new \Sql('COUNT(*)', 'int')
+				])
+				->whereStatus($status)
+				->whereCreatedAt('BETWEEN', [min($statusDates).' 00:00:00', max($statusDates).' 23:59:59'])
+				->group(new \Sql('DATE(createdAt)'))
+				->getCollection(NULL, NULL, 'day')
+				->getColumn('count', 'day');
+
+		}
+
+		return $days;
+
+	}
+
+	/**
+	 * Ce que la liste montre sous cette recherche, à poser sur la requête qui suit.
+	 */
+	private static function applySearch(\Search $search): void {
 
 		if($search->get('message')) {
 			Error::model()->whereMessage('LIKE', '%'.$search->get('message').'%');
@@ -296,35 +158,10 @@ class ErrorMonitoringLib {
 				break;
 		}
 
-		$cError = Error::model()
-			->select(Error::getSelection())
-			->option('count')
-			->where('
-				(status = \''.Error::OPEN.'\') OR
-				(status = \''.Error::CLOSE.'\' AND statusUpdatedAt > NOW() - INTERVAL 30 DAY)
-			')
-			->sort([
-				'status' => SORT_ASC,
-				'id' => SORT_DESC
-			])
-			->getCollection($offset, $limit, 'id');
-
-		return [$cError, Error::model()->found()];
-
-	}
-
-	/**
-	 * Get all errors
-	 */
-	public static function getAll(string $startDate, string $lastDate, int $offset, int $limit): \Collection {
-
-		$cError = Error::model()
-			->select(Error::getSelection())
-			->where('createdAt > "'.$startDate.'" and createdAt <= "'.$lastDate.'"')
-			->sort('id')
-			->getCollection($offset, $limit, 'id');
-
-		return $cError;
+		Error::model()->where('
+			(status = \''.Error::OPEN.'\') OR
+			(status = \''.Error::CLOSE.'\' AND statusUpdatedAt > NOW() - INTERVAL 30 DAY)
+		');
 
 	}
 

@@ -185,7 +185,7 @@ class SubscriptionCentTest extends SubscriptionFixtureTest {
 
 			$this->assertEquals(2, $data->e['cSubscriptionRunning']->first()['delivered'], 'témoin : deux paniers ne sont pas livrés, ce test ne prouve donc rien');
 
-			$panel = new CustomerUi()->retire($eStructureAmap, $data->e)->body;
+			$panel = new CustomerUi()->retire($data->e)->body;
 
 			if($calculation === NULL) {
 				// Ancrée sur le prix pour la même raison que celle du document d'engagement : le retrait
@@ -240,10 +240,10 @@ class SubscriptionCentTest extends SubscriptionFixtureTest {
 		$this->assertEquals([
 			['#'.SubscriptionUi::getSignedAmountId(), 'innerHtml', SubscriptionUi::getSignedAmount($data->eSubscription)],
 			['#subscription-amount', 'innerHtml', \util\TextUi::money(5.63)],
-			['#subscription-order-amount-'.$this->nth($cDistribution, 0)['id'], 'innerHtml', SubscriptionUi::getOrderAmount(2.8)],
-			['#subscription-order-amount-'.$this->nth($cDistribution, 1)['id'], 'innerHtml', SubscriptionUi::getOrderAmount(2.828)],
-			['#subscription-order-amount-'.$this->nth($cDistribution, 2)['id'], 'innerHtml', SubscriptionUi::getOrderAmount(0.0)],
-			['#subscription-order-total', 'outerHtml', new SubscriptionUi()->getOrderTotal($data->eSubscription['cContractProductOrder'], [$eProduct['id'] => 2.01], 5.63)]
+			['#subscription-order-amount-'.$this->nth($cDistribution, 0)['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(2.8)],
+			['#subscription-order-amount-'.$this->nth($cDistribution, 1)['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(2.828)],
+			['#subscription-order-amount-'.$this->nth($cDistribution, 2)['id'], 'innerHtml', SubscriptionUi::getAmountPlanned(0.0)],
+			['#subscription-order-total', 'innerHtml', new SubscriptionUi()->getOrderTotal($data->eSubscription['cContractProductOrder'], [$eProduct['id'] => 2.01], 5.63)]
 		], $this->renderOrder($input), 'la réponse ne réécrit pas le montant de la fiche et les chiffres de sa grille');
 		$this->assertEquals([$eProduct['id'] => 2.01], $data->eSubscription['numbersByProduct'], 'la rangée « Total » ne compte pas la quantité arrondie de chaque case');
 		$this->assertEquals(2.8, $this->amountWritten($eSubscription), 'chiffrer la fiche a écrit la commande');

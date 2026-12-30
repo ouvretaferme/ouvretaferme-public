@@ -4,7 +4,8 @@ namespace selling;
 /**
  * Le critère de mois de règlement de la liste des ventes (`SaleLib::getSalesByStructure()`, `paidAt`). Une vente
  * sort dans chaque mois où elle a reçu un règlement payé, à elle ou à sa facture quand elle est facturée : réglée en
- * deux fois sur deux mois, elle sort dans les deux. Un règlement non payé ne date rien.
+ * deux fois sur deux mois, elle sort dans les deux. Un règlement non payé ne date rien. La liste des factures
+ * (`InvoiceLib::getByStructure()`) suit la même règle sur les règlements de la facture.
  *
  * Lancement : dev/test package=selling file=SalePaidAtSearch
  */
@@ -156,6 +157,29 @@ class SalePaidAtSearchTest extends \catalog\CatalogFixtureTest {
 		$this->assertEquals($november, $this->searchIds('2026-11'), 'novembre retient la vente réglée en deux fois et la vente réglée sur sa facture');
 		$this->assertEquals($october, $this->searchIds('2026-10'), 'octobre retient aussi la vente réglée en deux fois, et le règlement du 31');
 		$this->assertEquals([], $this->searchIds('2026-12'), 'aucun règlement en décembre, aucune vente');
+
+	}
+
+	public function testPaidMonthOfInvoices(): void {
+
+		// Toutes datées d'octobre : un critère qui lirait la date de la facture les rendrait ensemble
+		$eInvoiceTwoMonths = $this->createInvoice();
+		$this->createPayment($eInvoiceTwoMonths, \payment\Payment::PAID, '2026-10-20');
+		$this->createPayment($eInvoiceTwoMonths, \payment\Payment::PAID, '2026-11-03');
+
+		$eInvoiceNovember = $this->createInvoice();
+		$this->createPayment($eInvoiceNovember, \payment\Payment::PAID, '2026-11-30');
+
+		$eInvoiceNotPaid = $this->createInvoice();
+		$this->createPayment($eInvoiceNotPaid, \payment\Payment::NOT_PAID, '2026-11-12');
+
+		$search = fn(string $paidAt) => InvoiceLib::getByStructure($this->eStructure, search: new \Search(['ids' => implode(',', [$eInvoiceTwoMonths['id'], $eInvoiceNovember['id'], $eInvoiceNotPaid['id']]), 'paidAt' => $paidAt], 'id'));
+
+		[$cInvoice, $nInvoice] = $search('2026-11');
+		$this->assertEquals([$eInvoiceTwoMonths['id'], $eInvoiceNovember['id']], $cInvoice->getIds(), 'novembre retient la facture réglée en deux fois et celle réglée le 30');
+		$this->assertEquals(2, $nInvoice, 'et le compte de la liste suit');
+		$this->assertEquals([$eInvoiceTwoMonths['id']], $search('2026-10')[0]->getIds(), 'octobre ne retient que la facture réglée en deux fois');
+		$this->assertEquals([], $search('2026-12')[0]->getIds(), 'aucun règlement en décembre, aucune facture');
 
 	}
 

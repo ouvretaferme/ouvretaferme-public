@@ -186,7 +186,7 @@ class PdfUi {
 
 		$h .= '</table>';
 
-		$h .= '<div class="pdf-note">'.s("L'ancienneté se compte depuis l'échéance du document, à défaut depuis sa date. Pour un à-nouveau, c'est la date du document d'origine qui compte.").' '.self::getSideNote($side).'</div>';
+		$h .= '<div class="pdf-note">'.s("L'ancienneté est comptée depuis l'échéance du document, à défaut depuis sa date. Pour un à-nouveau, c'est la date du document d'origine qui compte.").' '.self::getSideNote($side).'</div>';
 
 		$h .= self::getFooter($eStructure);
 

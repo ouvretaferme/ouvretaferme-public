@@ -85,7 +85,7 @@ class CashLib extends CashCrud {
 
 					}
 
-					// Juste après le compte, sur lequel le choix se décide (R-100b), et avant la TVA qu'il interdit
+					// Juste après le compte, sur lequel le choix se décide (R-100b)
 					if($e->assertWithoutProof()) {
 						array_splice($properties, array_search('accountNumber', $properties) + 1, 0, 'isWithoutProof');
 					}
@@ -189,8 +189,8 @@ class CashLib extends CashCrud {
 	/**
 	 * Le choix « Sans justificatif » d'une ligne marquée (R-63), offert seulement sur un compte qui le
 	 * reçoit (R-100b). Le traitement vient du panneau quand la personne vient de le choisir, sinon de
-	 * la ligne : sa trace, ou son compte hors des charges. Une charge sans justificatif ne déduit
-	 * aucune TVA, d'où le taux posé à zéro.
+	 * la ligne : sa trace, ou son compte hors des charges. Une charge garde la TVA de la ligne, et une
+	 * ligne qui n'en a pas s'ouvre à 0 %.
 	 */
 	public static function fillWithoutProof(Cash $eCash, ?string $treatment): void {
 
@@ -206,7 +206,9 @@ class CashLib extends CashCrud {
 			return;
 		}
 
-		$eCash['withoutProof'] = \proof\WithoutProofLib::prepare(\structure\Structure::getConnected(), $eFinancialYear, $eCash['amountIncludingVat'], eCashExcluded: $eCash);
+		$eCash['withoutProof'] = \proof\WithoutProofLib::prepare(\structure\Structure::getConnected(), $eFinancialYear) + [
+			'hasVat' => \structure\ConfigurationLib::getHasVatByDate(\structure\Structure::getConnected(), $eCash['date']),
+		];
 
 		if(in_array($treatment, [\proof\WithoutProofLib::NOT_CHARGE, \proof\WithoutProofLib::CHARGE], TRUE)) {
 			$eCash['missingTreatment'] = $treatment;
@@ -223,16 +225,35 @@ class CashLib extends CashCrud {
 			if($eCash['accountNumber'] !== NULL and \proof\WithoutProofLib::isNotChargeAccount($eCash['accountNumber'])) {
 				$eCash['accountNumber'] = NULL;
 				$eCash['vatRequired'] = $eCash->requireVat();
+				$eCash['vatAutoLiquidationAccepted'] = $eCash->acceptVatAutoLiquidation();
 			}
 
 			if($eCash['vatRequired']) {
-				$eCash['vatRate'] = 0.0;
-				$eCash['vat'] = 0.0;
-				$eCash['amountExcludingVat'] = $eCash['amountIncludingVat'];
-				$eCash['vatAutoLiquidation'] = FALSE;
-				$eCash['vatAutoLiquidationAccepted'] = FALSE;
+				self::fillVatAmounts($eCash);
 			}
 
+		}
+
+	}
+
+	/** Un TTC tapé avant le choix laisse le HT et la TVA enregistrés à l'ancien montant : ils se recalculent au taux de la ligne. */
+	private static function fillVatAmounts(Cash $eCash): void {
+
+		$eCash['vatRate'] ??= 0.0;
+
+		$isAutoLiquidation = $eCash['vatAutoLiquidation'];
+		$paid = round($eCash['amountExcludingVat'] + ($isAutoLiquidation ? 0.0 : $eCash['vat']), 2);
+
+		if($paid === round($eCash['amountIncludingVat'], 2)) {
+			return;
+		}
+
+		if($isAutoLiquidation) {
+			$eCash['amountExcludingVat'] = $eCash['amountIncludingVat'];
+			$eCash['vat'] = round($eCash['amountIncludingVat'] * $eCash['vatRate'] / 100, 2);
+		} else {
+			$eCash['amountExcludingVat'] = round($eCash['amountIncludingVat'] / (1 + $eCash['vatRate'] / 100), 2);
+			$eCash['vat'] = round($eCash['amountIncludingVat'] - $eCash['amountExcludingVat'], 2);
 		}
 
 	}
@@ -347,10 +368,10 @@ class CashLib extends CashCrud {
 	 * C'est le premier mois après la date validée qui a quelque chose à valider, qu'il soit avant ou après le
 	 * mois affiché : un mois déjà sous les yeux, ou que le cahier n'atteint pas encore, n'a pas de bouton qui y
 	 * mène. Seul un mois fini se valide (`isMonthClosable()`), et il a quelque chose à valider quand sa tuile
-	 * « À valider » se montrerait (`isClosingEmpty()`) : il garde un brouillon, une opération à importer, la file
-	 * « À traiter » porte une ligne datée de ce mois ou d'avant ($todoFrom, `TodoLib::getByRegister()`), ou la
-	 * clôture d'un exercice attend le cahier ($awaited, `isAwaitedByFinancialYear()`), qui rend à valider tout mois
-	 * fini, même vide, comme avant le 2026-12-07.
+	 * « À valider » se montrerait (`isClosingEmpty()`) : il garde un brouillon, il porte des opérations toutes
+	 * validées sans que la date validée couvre sa fin et l'import du partenaire l'atteint, il a une opération à
+	 * importer, la file « À traiter » porte une ligne datée de ce mois ou d'avant ($todoFrom, `TodoLib::getByRegister()`), ou la clôture d'un exercice attend le cahier
+	 * ($awaited, `isAwaitedByFinancialYear()`), qui rend à valider tout mois fini, même vide, comme avant le 2026-12-07.
 	 */
 	public static function getMonthNext(Register $eRegister, array $monthsData, string $selectedMonth, bool $awaited, ?string $todoFrom): ?string {
 
@@ -369,6 +390,8 @@ class CashLib extends CashCrud {
 				$monthData['isClosable'] and
 				(
 					$monthData['draft'] > 0 or
+					// Des opérations toutes validées : la validation de la fin du mois, quand l'import l'atteint
+					($monthData['count'] > 0 and self::isImportBehindAt($eRegister, date('Y-m-d', strtotime('last day of '.$month))) === FALSE) or
 					$monthData['import'] > 0 or
 					($todoMonth !== NULL and $todoMonth <= $month) or
 					$awaited
@@ -1112,9 +1135,16 @@ class CashLib extends CashCrud {
 	/**
 	 * La validation au $closeDate n'emporterait-elle rien ? Le brouillard est vide jusqu'à cette date, et la période
 	 * n'attend rien : ni transaction à traiter, ni opération à importer, ni versement à rattacher (`getClosingDrafts()`),
-	 * ni transaction en attente, ni solde négatif, ni écart avec le compte, ni clôture d'exercice. Elle n'avancerait que
-	 * la date validée : le cahier ne la propose pas (décidé le 2026-12-07), comme le tableau de bord ne compte pas en
-	 * retard un cahier sans brouillard (`DashboardLib::isLate()`).
+	 * ni transaction en attente, ni acompte à régler, ni solde négatif, ni écart avec le compte, ni clôture d'exercice. Elle
+	 * n'avancerait que la date validée : le cahier ne la propose pas (décidé le 2026-12-07), comme le tableau de bord ne compte
+	 * pas en retard un cahier sans brouillard (`DashboardLib::isLate()`).
+	 *
+	 * Un mois qui porte des opérations (`monthOperations`, le compte du mois affiché) n'est jamais vide de ce point de
+	 * vue (demandé le 2026-12-19) : la date validée s'y arrête avant son dernier jour, toutes ses lignes validées, quand
+	 * la validation libre, retirée le 2026-12-08, avait validé jusqu'à une ligne en laissant `closedAt` à sa veille
+	 * (`validateInternal()`). Sans la validation de sa fin, la frise ne le coche pas, et rien d'autre n'y mène. Tant que
+	 * l'import du partenaire n'atteint pas $closeDate, le serveur la refuserait (`RegisterLib::checkClose()`) : elle ne
+	 * se propose pas.
 	 */
 	public static function isClosingEmpty(Register $eRegister, ?string $closeDate): bool {
 
@@ -1125,12 +1155,24 @@ class CashLib extends CashCrud {
 		$gap = $eRegister['stripeGap'];
 
 		return (
+			($eRegister['monthOperations'] === 0 or self::isImportBehindAt($eRegister, $closeDate)) and
 			$eRegister['closingDrafts'] === 0 and
 			$eRegister['closingBlocked'] === FALSE and
+			($eRegister['eDepositAwaited'] ?? new \selling\Invoice())->empty() and
 			$eRegister['closingNegative']['negative'] === FALSE and
 			($gap === NULL or abs($gap['gap']) < CashSetting::STRIPE_GAP_TOLERANCE) and
 			self::isAwaitedByFinancialYear($eRegister) === FALSE
 		);
+
+	}
+
+	/**
+	 * L'import du partenaire manque-t-il pour valider au $date ? Même règle que `RegisterLib::isImportBehind()`, lue sur
+	 * `importBehindFrom` que la page prépare (`RegisterLib::getImportBehindFrom()`).
+	 */
+	public static function isImportBehindAt(Register $eRegister, string $date): bool {
+
+		return ($eRegister['importBehindFrom'] !== NULL and $date >= $eRegister['importBehindFrom']);
 
 	}
 
@@ -1171,28 +1213,6 @@ class CashLib extends CashCrud {
 			$eRegister['cCashDraftUntilClose'] = self::getDraftByRegisterUntil($eRegister, $closeDate);
 			$eRegister['draftsBeforeMonth'] = self::countDraftBeforeMonth($eRegister['cCashDraftUntilClose'], $closeDate);
 		}
-
-	}
-
-	/**
-	 * Le total de chaque jour des opérations données, toutes de l'état `$status`, compté sur toute la journée et non sur
-	 * la seule page affichée. Un jour peut porter des opérations validées et d'autres à valider : le tableau les montre
-	 * sous deux dates, chacune avec le total de ses lignes. Les opérations supprimées n'y entrent pas.
-	 */
-	public static function getDayTotals(Register $eRegister, \Collection $cCash, string $status): \Collection {
-
-		return Cash::model()
-			->select([
-				'date',
-				'debit' => new \Sql('SUM(IF(type = \''.Cash::DEBIT.'\', amountIncludingVat, 0))', 'float'),
-				'credit' => new \Sql('SUM(IF(type = \''.Cash::CREDIT.'\', amountIncludingVat, 0))', 'float'),
-				'amount' => new \Sql('SUM(IF(type = \''.Cash::CREDIT.'\', amountIncludingVat, -amountIncludingVat))', 'float'),
-			])
-			->whereRegister($eRegister)
-			->whereDate('IN', array_unique($cCash->getColumn('date')))
-			->whereStatus($status)
-			->group('date')
-			->getCollection(index: 'date');
 
 	}
 
@@ -1328,34 +1348,13 @@ class CashLib extends CashCrud {
 		]);
 
 		$e['associate'] ??= new \thirdParty\ThirdParty();
+		$e['settlesTransaction'] ??= FALSE;
 
 		$eRegister = $e['register'];
 
 		Register::model()
 			->select(Register::getSelection())
 			->get($eRegister);
-
-		// La première opération est nécessairement le solde initial
-		if($e['source'] === Cash::INITIAL) {
-
-			if($eRegister['operations'] > 0) {
-				$eStructure = \structure\Structure::getConnected();
-				throw new \Exception('Register '.$eRegister['id'].' for structure '.$eStructure['id'].' already has an initial balance');
-			}
-
-		} else {
-
-			if(
-				// IL n'y a pas encore de solde initial
-				$eRegister['operations'] === 0 or
-				// L'opération est placée avant la dernière opération validée
-				$eRegister->isClosedByDate($e['date'])
-			) {
-				$eStructure = \structure\Structure::getConnected();
-				throw new \Exception('Register '.$eRegister['id'].' for structure '.$eStructure['id'].' has no initial balance or is closed by date');
-			}
-
-		}
 
 		// Un versement repéré en banque entre sans transaction : c'est le même mouvement, constaté
 		// depuis l'autre bord quand la synchronisation ne l'a pas rapporté, et il porte son
@@ -1379,14 +1378,76 @@ class CashLib extends CashCrud {
 			$e['source'] !== Cash::INITIAL and
 			$eCashflow->empty() and
 			$eRegister->isFedByPartner() and
-			($e['transaction'] ?? new Transaction())->empty() and
-			($e['source'] !== Cash::OTHER or RegisterLib::loadRegularization($eRegister) === NULL)
+			($e['transaction'] ?? new Transaction())->empty()
 		) {
-			$eStructure = \structure\Structure::getConnected();
-			throw new \Exception('Register '.$eRegister['id'].' for structure '.$eStructure['id'].' is fed by a partner and requires a transaction');
+
+			// L'écart affiché peut venir d'une ligne que l'import n'a pas encore écrite, celle d'une facture dont l'acompte vient
+			// d'être réglé. Écrite ici, elle change l'écart : le montant saisi la compterait une seconde fois
+			if(
+				$e['source'] === Cash::OTHER and
+				$eRegister->isLinked()
+			) {
+
+				// Les fails sont coupés : une ligne que l'import n'écrit pas reste dans l'écart, et cette saisie est là pour elle.
+				// Son échec se lirait dans le FailWatch de la page, qui refuserait une saisie déjà enregistrée
+				\Fail::disable();
+
+				try {
+					$imported = TransactionLib::importReconciledInCash($eRegister);
+				} finally {
+					\Fail::enable();
+				}
+
+				if($imported > 0) {
+					throw new \FailAction('cash\Cash::regularizationStale');
+				}
+
+			}
+
+			if($e['source'] !== Cash::OTHER or RegisterLib::loadRegularization($eRegister) === NULL) {
+				$eStructure = \structure\Structure::getConnected();
+				throw new \Exception('Register '.$eRegister['id'].' for structure '.$eStructure['id'].' is fed by a partner and requires a transaction');
+			}
+
 		}
 
 		Cash::model()->beginTransaction();
+
+			// Le solde initial, le nombre d'opérations et la date de validation se relisent sous le verrou du cahier, que
+			// la validation du brouillard tient aussi (`validateUntilDate()`) : lus avant, ils laisseraient une ligne
+			// entrer dans une période qu'une validation concurrente vient de fermer
+			if(
+				Register::model()->reloadForUpdate($eRegister, ['operations', 'closedAt', 'balance']) === FALSE or
+				self::acceptRegisterLocked($e, $eRegister) === FALSE
+			) {
+
+				Cash::model()->commit();
+
+				// Une période validée entre l'affichage du formulaire et l'envoi se dit comme la date refusée du formulaire
+				if($eRegister->notEmpty() and $e['source'] !== Cash::INITIAL and $eRegister['operations'] > 0) {
+					throw new \FailAction('cash\Cash::date.past', [$e, $e['date']]);
+				}
+
+				$eStructure = \structure\Structure::getConnected();
+				throw new \Exception('Register '.$eRegister['id'].' for structure '.$eStructure['id'].' has no initial balance, already has one or is closed by date');
+
+			}
+
+			// Une saisie qui solde une transaction en attente (« À traiter ») la relit sous verrou avant d'écrire sa ligne :
+			// deux envois de la même saisie, que la page a tous deux trouvée en attente, en écriraient sinon deux. Les autres
+			// lignes qui portent une transaction naissent d'un rapprochement qui l'a déjà soldée. Le cahier se verrouille avant
+			// la transaction, comme sous l'import, qui la relit ensuite (`TransactionLib::reconciliateWithCash()`).
+			if($e['settlesTransaction']) {
+
+				if(
+					Transaction::model()->reloadForUpdate($e['transaction'], ['status']) === FALSE or
+					$e['transaction']['status'] !== Transaction::WAITING
+				) {
+					Cash::model()->commit();
+					throw new \FailAction('cash\Cash::transactionStale');
+				}
+
+			}
 
 			// La correction se recalcule sous le verrou du cahier, avant tout le reste : deux envois simultanés liraient
 			// sinon le même solde initial, et corrigeraient deux fois le même écart
@@ -1394,7 +1455,8 @@ class CashLib extends CashCrud {
 				self::prepareInitialCorrection($e);
 			}
 
-			if($e['associate']->notEmpty()) {
+			// Choisi avec l'associé, un autre de ses comptes courants reste
+			if($e['associate']->notEmpty() and $e->isAssociateAccount($e['accountNumber']) === FALSE) {
 				$e['accountNumber'] = \account\AccountLib::getOrCreateAssociate($e['associate'], \financialYear\FinancialYearLib::getByDate($e['date']))['class'];
 			}
 
@@ -1478,6 +1540,65 @@ class CashLib extends CashCrud {
 		$e['vatRate'] = NULL;
 		$e['description'] = NULL;
 		$e['status'] = Cash::VALID;
+
+	}
+
+	/**
+	 * La première opération est nécessairement le solde initial, et une autre ne se place jamais avant la dernière
+	 * opération validée. Jugé sur le cahier relu sous verrou.
+	 */
+	private static function acceptRegisterLocked(Cash $e, Register $eRegister): bool {
+
+		if($e['source'] === Cash::INITIAL) {
+			return ($eRegister['operations'] === 0);
+		}
+
+		return (
+			$eRegister['operations'] > 0 and
+			$eRegister->isClosedByDate($e['date']) === FALSE
+		);
+
+	}
+
+	/**
+	 * L'écart de caisse que le comptage `$expected` constate au jour de la ligne, recalculé sous le verrou du cahier
+	 * depuis son solde et son brouillard, comme la correction du solde initial (`prepareInitialCorrection()`) : la page
+	 * l'a calculé avant, et deux envois du même comptage écriraient sinon deux fois le même écart. Le second, qui
+	 * attend le premier, ne trouve plus d'écart et n'écrit rien. Rend FALSE dans ce cas.
+	 */
+	public static function correctBalance(Cash $e, float $expected): bool {
+
+		$e->expects(['register', 'date']);
+
+		Cash::model()->beginTransaction();
+
+			if(Register::model()->reloadForUpdate($e['register'], ['balance']) === FALSE) {
+				Cash::model()->commit();
+				throw new \NotExistsAction('Register #'.$e['register']['id']);
+			}
+
+			$draft = Cash::model()
+				->whereRegister($e['register'])
+				->whereStatus(Cash::DRAFT)
+				->whereDate('<=', $e['date'])
+				->getValue(new \Sql('COALESCE(SUM(IF(type = '.Cash::model()->format(Cash::DEBIT).', -1, 1) * amountIncludingVat), 0)', 'float'));
+
+			$gap = round($expected - ($e['register']['balance'] + $draft), 2);
+
+			if($gap === 0.0) {
+				Cash::model()->commit();
+				return FALSE;
+			}
+
+			$e['source'] = Cash::BALANCE;
+			$e['type'] = ($gap < 0.0) ? Cash::DEBIT : Cash::CREDIT;
+			$e['amountIncludingVat'] = abs($gap);
+
+			self::create($e);
+
+		Cash::model()->commit();
+
+		return TRUE;
 
 	}
 
@@ -1629,17 +1750,25 @@ class CashLib extends CashCrud {
 		$isBalanceNegativeBlocking = RegisterLib::getById($eRegister['id'])->isBalanceNegativeBlocking($date);
 
 		$nCash = 0;
+		$cashSkipped = [];
 
 		while(TRUE) {
 
-			// Chaque validation est indépendante
+			// Chaque validation est indépendante. Le solde du cahier s'écrit en valeur absolue (`validateInternal()`) : il
+			// se relit sous le verrou du cahier, en première lecture, que tiennent aussi la saisie d'une ligne et la
+			// correction du solde initial (`create()`). La ligne se relit ensuite sous son propre verrou, que tient la
+			// suppression d'un brouillon : supprimée ou validée par un autre geste depuis, elle est passée, et la boucle
+			// l'écarte, l'instantané d'une transaction appelante pouvant la rendre encore en brouillon
 			Cash::model()->beginTransaction();
+
+				$eRegisterLocked = RegisterLib::lock($eRegister);
 
 				$eCash = Cash::model()
 					->select(Cash::getSelection())
 					->whereRegister($eRegister)
 					->whereDate('<=', $date)
 					->whereStatus(Cash::DRAFT)
+					->whereId('NOT IN', $cashSkipped, if: $cashSkipped !== [])
 					->sort(self::getReverseOrder($eRegister))
 					->get();
 
@@ -1648,6 +1777,17 @@ class CashLib extends CashCrud {
 					return $nCash;
 				}
 
+				if(
+					Cash::model()->reloadForUpdate($eCash, ['status', 'type', 'amountIncludingVat', 'date']) === FALSE or
+					$eCash['status'] !== Cash::DRAFT or
+					$eCash['date'] > $date
+				) {
+					$cashSkipped[] = $eCash['id'];
+					Cash::model()->commit();
+					continue;
+				}
+
+				$eCash['register'] = $eRegisterLocked;
 				$eCash['status'] = Cash::VALID;
 
 				self::validateInternal($eCash, $isBalanceNegativeBlocking);
@@ -1724,11 +1864,17 @@ class CashLib extends CashCrud {
 
 			if(in_array('associate', $properties, TRUE)) {
 
+				$accountNumberStored = Cash::model()
+					->select('accountNumber')
+					->whereId($e)
+					->getValue('accountNumber');
+
 				// La liste ouvre l'associé d'un apport quel que soit l'exercice (`getPropertiesUpdate()`) : son compte courant
-				// ne se crée que dans le plan d'un exercice en société
+				// ne se crée que dans le plan d'un exercice en société. Choisi avec lui, un autre de ses comptes reste
 				if(
 					$e['associate']->notEmpty() and
-					$e->requireAssociateAccount()
+					$e->requireAssociateAccount() and
+					$e->isAssociateAccount($e['accountNumber'], isStored: $e['accountNumber'] === $accountNumberStored) === FALSE
 				) {
 					$e['accountNumber'] = \account\AccountLib::getOrCreateAssociate($e['associate'], \financialYear\FinancialYearLib::getByDate($e['date']))['class'];
 				}
@@ -1739,16 +1885,29 @@ class CashLib extends CashCrud {
 
 			// Un apport ou un retrait qui change de date prend le compte de son nouvel exercice, comme à la création
 			// (`createPrivate()`) : celui de l'exploitant, ou aucun sur un cahier sans numéros, où l'export le déduit.
+			// À la même date, un numéro enregistré reste, et seul celui de l'exploitant qui manque se complète.
 			// Au plan des associations, il garde le compte de fonds propres que la structure a choisi
 			if(
-				in_array('date', $properties, TRUE) and
 				in_array($e['source'], CashSetting::SOURCE_PRIVATE_ACCOUNTS, TRUE) and
+				$e['status'] === Cash::DRAFT and
 				$e->acceptAssociationFunds() === FALSE
 			) {
 
-				if($e->getPrivateAccountByDate() === (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS) {
+				$eCashStored = Cash::model()
+					->select(['date', 'accountNumber'])
+					->whereId($e)
+					->get();
+
+				$hasNewDate = ($e['date'] !== $eCashStored['date']);
+
+				if(
+					($hasNewDate or $eCashStored['accountNumber'] === NULL) and
+					$e->getPrivateAccountByDate() === (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS
+				) {
 					$e['accountNumber'] = (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS;
 					$properties[] = 'accountNumber';
+				} else if($hasNewDate === FALSE and $e->requireAssociateAccount() === FALSE) {
+					$e['accountNumber'] = $eCashStored['accountNumber']; // Le formulaire ne montre pas ce numéro et n'en envoie aucun
 				} else if($e['register']['hasAccounts'] === FALSE) {
 					$e['accountNumber'] = NULL;
 					$properties[] = 'accountNumber';
@@ -1872,17 +2031,39 @@ class CashLib extends CashCrud {
 			->getCollection();
 
 		foreach($cCash as $eCash) {
-			self::delete($eCash);
+			self::delete($eCash, acceptSiblings: FALSE);
 		}
 
 
 	}
 
-	public static function delete(Cash $e): void {
+	/**
+	 * Les lignes d'une même pièce ou d'un même règlement partent ensemble ou pas du tout : une ligne qu'`acceptDelete()`
+	 * refuse seule ne part pas avec une voisine qui l'accepte. Le geste de la personne, depuis la page ou l'API, a jugé la
+	 * ligne désignée ; ses voisines, relues sous verrou par `lockDraft()`, sont jugées ici. La désactivation du cahier
+	 * (`deleteWaiting()`) emporte tous ses brouillons, sans les juger un à un.
+	 */
+	public static function delete(Cash $e, bool $acceptSiblings = TRUE): void {
 
 		Cash::model()->beginTransaction();
 
-			$cCash = self::getImpactedCashes($e);
+			$cCash = self::lockDraft(self::getImpactedCashes($e));
+
+			// Les lignes d'un groupe sont toutes du même cahier, et un brouillon après `lockDraft()` : seule leur date les
+			// sépare, celle d'un règlement de facture électronique pouvant changer d'une ligne à l'autre. Un groupe que
+			// `acceptDelete()` refuse en entier vient d'un appelant qui ne le juge pas, comme l'annulation d'un rapprochement
+			$cCashRefused = $cCash->find(fn($eCash) => $eCash->acceptDelete() === FALSE);
+
+			if(
+				$acceptSiblings and
+				$cCashRefused->notEmpty() and
+				$cCashRefused->count() < $cCash->count()
+			) {
+				// Rien n'est écrit, et un rollBack() annulerait aussi la transaction de l'appelant
+				Cash::model()->commit();
+				Cash::fail('deleteSiblingClosed');
+				return;
+			}
 
 			foreach($cCash as $eCash) {
 
@@ -1937,6 +2118,25 @@ class CashLib extends CashCrud {
 	}
 
 	/**
+	 * La fusion de deux fiches reporte les opérations de la fiche absorbée, validées comprises : celles d'une facture,
+	 * et celles sans vente ni facture, comme un litige Stripe. Le client n'entre pas dans `getSignatureData()` : les
+	 * opérations signées gardent leur signature.
+	 *
+	 * La mise à jour porte sur le client et non sur des identifiants lus avant : dans la transaction de la fusion, une
+	 * lecture simple suit un instantané pris plus tôt et manquerait une opération créée depuis, que la mise à jour voit.
+	 * `customer` n'ayant pas d'index, elle verrouille tout le cahier jusqu'à la fin de la fusion : un import ou une
+	 * validation attend ce commit, une lecture non. `lockDraft()` relit par clé primaire des lignes que la suppression
+	 * connaît déjà, alors que la fusion doit atteindre toute opération de la fiche absorbée, même créée depuis.
+	 */
+	public static function updateCustomer(\selling\Customer $eCustomerFrom, \selling\Customer $eCustomerTo): void {
+
+		Cash::model()
+			->whereCustomer($eCustomerFrom)
+			->update(['customer' => $eCustomerTo]);
+
+	}
+
+	/**
 	 * Un solde initial ne se supprime pas tant que son cahier existe (`Cash::acceptDelete()`, réservé au brouillard) :
 	 * une ligne supprimée est celle d'un cahier effacé, que `RegisterLib::delete()` garde avec son id de cahier, et dont
 	 * l'id a pu être rendu à un autre cahier.
@@ -1963,34 +2163,6 @@ class CashLib extends CashCrud {
 		}
 
 		return round($mCash->getValue(self::getSignedSum()), 2);
-
-	}
-
-	/**
-	 * Le solde initial de plusieurs cahiers (`getInitialAmount()`) au soir de `$date`, en une requête, sans les
-	 * corrections datées d'après. Un cahier ouvert plus tard n'y est pas.
-	 *
-	 * @return array<int, float> Par id de cahier
-	 */
-	public static function getInitialAmountByRegisters(\Collection $cRegister, string $date): array {
-
-		$cCash = self::applyInitial(Cash::model())
-			->select([
-				'register',
-				'amount' => self::getSignedSum(),
-			])
-			->whereRegister('IN', $cRegister)
-			->whereDate('<=', $date)
-			->group('register')
-			->getCollection();
-
-		$amounts = [];
-
-		foreach($cCash as $eCash) {
-			$amounts[$eCash['register']['id']] = round($eCash['amount'], 2);
-		}
-
-		return $amounts;
 
 	}
 
@@ -2195,6 +2367,29 @@ class CashLib extends CashCrud {
 
 	}
 
+	/**
+	 * Les lignes sœurs, lues en brouillon, se relisent sous verrou par leur clé primaire, dans la transaction de la
+	 * suppression : la lecture verrouillante prend leur dernière version, et une ligne qu'une validation concurrente a
+	 * passée validée depuis reste au cahier, où son solde la compte déjà. Par la clé primaire et non par l'index de la
+	 * vente ou de la cagnotte, que la cagnotte n'a pas : le verrou ne tient que ces lignes, et non tout le cahier. Elles
+	 * se rendent dans leur version verrouillée, que signe la trace de la suppression.
+	 */
+	private static function lockDraft(\Collection $cCash): \Collection {
+
+		if($cCash->empty()) {
+			return $cCash;
+		}
+
+		return Cash::model()
+			->select(Cash::getSelection())
+			->whereId('IN', $cCash)
+			->whereStatus(Cash::DRAFT)
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
+
+	}
+
 	private static function getImpactedCashes(Cash $eCash): \Collection {
 
 		// Une transaction Stripe donne plusieurs lignes (vente et frais) : elles se suppriment ensemble
@@ -2232,6 +2427,21 @@ class CashLib extends CashCrud {
 					->select(Cash::getSelection())
 					->whereStatus(Cash::DRAFT)
 					->whereWallet($eCash['wallet'])
+					->whereRegister($eCash['register'])
+					->getCollection();
+
+			// Le règlement et non la facture, comme l'annonce la confirmation (`CashUi::getDelete()`)
+			case Cash::INVOICING :
+
+				// Chercher les lignes d'un règlement vide rendrait tous les brouillons du cahier qui n'en portent pas
+				if($eCash['payment']->empty()) {
+					return new \Collection([$eCash]);
+				}
+
+				return Cash::model()
+					->select(Cash::getSelection())
+					->whereStatus(Cash::DRAFT)
+					->wherePayment($eCash['payment'])
 					->whereRegister($eCash['register'])
 					->getCollection();
 
@@ -2326,17 +2536,22 @@ class CashLib extends CashCrud {
 					// Le mode est celui du règlement que porte la ligne, et non ceux que le cahier reçoit ce jour :
 					// la cagnotte peut avoir été rechargée par un autre mode, qu'un autre cahier tient
 					$eMethodWallet = self::getWalletMethod($eCash);
-					// Seuls les règlements que le cahier tenait ont une ligne à écrire : l'écriture de masse
-					// remet aussi en attente ceux qu'il n'avait jamais rattachés
+					// Seuls les règlements que la ligne tenait ont une ligne à écrire : l'écriture de masse
+					// remet aussi en attente ceux qu'aucune ligne n'avait rattachés. Celui d'une ligne sœur validée
+					// reste au cahier avec elle
 					$cPayment = \selling\HistoryLib::getPaymentsWithInvoice(\payment\Payment::model()
 						->whereStructure(\structure\Structure::getConnected())
 						->whereWallet($eCash['wallet'])
 						->whereMethod($eMethodWallet)
-						->whereCash('!=', NULL));
+						->whereCash($eCash));
 					\payment\Payment::model()
 						->whereStructure(\structure\Structure::getConnected())
 						->whereWallet($eCash['wallet'])
 						->whereMethod($eMethodWallet)
+						->or(
+							fn() => $this->whereCash($eCash),
+							fn() => $this->whereCash(NULL),
+						)
 						->update([
 							'cash' => new Cash(),
 							'register' => new Register(),
@@ -2369,6 +2584,46 @@ class CashLib extends CashCrud {
 	}
 
 	/**
+	 * Détache les brouillons dont l'opération bancaire n'existe plus : un compte bancaire a pu se supprimer avec des
+	 * opérations importées au cahier. Ils redeviennent des versements saisis à la main, que la structure complète, supprime ou
+	 * rapproche de l'opération si elle l'importe de nouveau.
+	 *
+	 * Une ligne validée ne change pas : la méthode rend le nombre de celles qui sont dans ce cas. Leur reprise se fait
+	 * structure par structure (`migration/2026-12-28-caisse-versements-valides-sans-operation.md`).
+	 */
+	public static function detachCashflowMissing(): int {
+
+		foreach(self::getCashflowMissing(Cash::DRAFT) as $eCash) {
+			self::detachCashflowManual($eCash);
+		}
+
+		return self::getCashflowMissing(Cash::VALID)->count();
+
+	}
+
+	/** Les lignes de ce statut qui citent une opération bancaire qui n'existe plus, verrouillées quand `$lock` est vrai. */
+	public static function getCashflowMissing(string $status, bool $lock = FALSE): \Collection {
+
+		if($lock) {
+			Cash::model()->option('for-update');
+		}
+
+		return Cash::model()
+			->select(['id', 'register', 'date', 'status', 'type', 'amountIncludingVat', 'accountingHash'])
+			->whereCashflow('!=', NULL)
+			->whereStatus($status)
+			->where('NOT '.\bank\Cashflow::model()->whereId(new \Sql('m1.cashflow'))->existsSql())
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+	}
+
+	/** Détache une ligne de son opération bancaire et en fait un versement saisi à la main. */
+	public static function detachCashflowManual(Cash $eCash): void {
+		self::reconcile($eCash, new \bank\Cashflow(), sourceDetached: Cash::BANK_MANUAL);
+	}
+
+	/**
 	 * Le seul chemin qui change l'opération bancaire d'une ligne existante, une opération vide l'en détachant.
 	 * Le lien est signé, donc la ligne est re-signée. Sur une ligne validée, le changement se journalise avec
 	 * l'opération et la source d'avant (BOI-TVA-DECLA-30-10-30, § 100).
@@ -2376,8 +2631,10 @@ class CashLib extends CashCrud {
 	 * Tout se lit sur la ligne relue sous verrou dans la transaction, jamais sur l'élément de l'appelant : il a
 	 * pu être lu avant qu'un autre geste ne valide ou ne rapproche la ligne, et la signature reprendrait alors
 	 * son statut d'avant, ou le second rapprochement écraserait le premier.
+	 *
+	 * Une ligne détachée garde sa source, sauf quand `$sourceDetached` la donne.
 	 */
-	public static function reconcile(Cash $eCash, \bank\Cashflow $eCashflow): void {
+	public static function reconcile(Cash $eCash, \bank\Cashflow $eCashflow, ?string $sourceDetached = NULL): void {
 
 		Cash::model()->beginTransaction();
 
@@ -2405,6 +2662,8 @@ class CashLib extends CashCrud {
 			// Une ligne rapprochée reproduit désormais le mouvement de la banque
 			if($eCashflow->notEmpty()) {
 				$eCashLocked['source'] = Cash::BANK_CASHFLOW;
+			} else if($sourceDetached !== NULL) {
+				$eCashLocked['source'] = $sourceDetached;
 			}
 
 			Cash::model()
@@ -2538,6 +2797,432 @@ class CashLib extends CashCrud {
 		}
 
 		echo "\n";
+
+	}
+
+
+	/**
+	 * Les acomptes réglés hors du cahier (virement, chèque…) avant le premier exercice, dont la finale est émise : sa
+	 * reprise solde au 4191 et au 44587 une avance que seuls les à-nouveaux peuvent porter. Clé `avec avance` quand les
+	 * à-nouveaux du premier exercice portent un 4191 créditeur, sur la structure entière et non par client, `sans avance`
+	 * sinon, suivie de l'état de l'exercice de la finale (getFinancialYearClosing()), de sa tenue et de sa fin
+	 * (getFinancialYearKeeping()), et de la tenue de l'exercice suivant (getNextKeeping()).
+	 *
+	 * @return array<string, int>
+	 */
+	public static function countDepositsBeforeFirstYear(\structure\Structure $eStructure): array {
+
+		\financialYear\FinancialYearLib::deleteCache($eStructure);
+
+		$eFinancialYearFirst = \financialYear\FinancialYearLib::getFirstFinancialYear();
+
+		if($eFinancialYearFirst->empty()) {
+			return [];
+		}
+
+		$payments = \selling\Invoice::model()
+			->whereStructure($eStructure)
+			->where('depositPayment IS NOT NULL')
+			->getColumn('depositPayment')
+			->getIds();
+
+		if($payments === []) {
+			return [];
+		}
+
+		$cPayment = \payment\Payment::model()
+			->select(['id', 'invoice'])
+			->whereId('IN', $payments)
+			->whereStatus(\payment\Payment::PAID)
+			->where('paidAt < '.\payment\Payment::model()->format($eFinancialYearFirst['startDate']))
+			->getCollection();
+
+		$paymentsInRegister = $cPayment->empty() ? [] : Cash::model()
+			->wherePayment('IN', $cPayment->getIds())
+			->whereStatus('!=', Cash::DELETED)
+			->getColumn('payment')
+			->getIds();
+
+		$deposits = [];
+
+		foreach($cPayment as $ePayment) {
+			if(in_array($ePayment['id'], $paymentsInRegister, TRUE) === FALSE) {
+				$deposits[$ePayment['invoice']['id']] = TRUE;
+			}
+		}
+
+		if($deposits === []) {
+			return [];
+		}
+
+		$finals = [];
+
+		foreach(\selling\Invoice::model()->select(['date', 'deposits'])->whereStructure($eStructure)->where('JSON_LENGTH(deposits) > 0')->getCollection() as $eInvoiceFinal) {
+			foreach($eInvoiceFinal['deposits'] as $deposit) {
+				if(isset($deposits[(int)$deposit])) {
+					$closing = self::getFinancialYearClosing($eInvoiceFinal['date']).', '.self::getFinancialYearKeeping($eInvoiceFinal['date']).', exercice suivant '.self::getNextKeeping($eInvoiceFinal['date']);
+					$finals[$closing] = ($finals[$closing] ?? 0) + 1;
+				}
+			}
+		}
+
+		if($finals === []) {
+			return [];
+		}
+
+		$advance = (float)\journal\Operation::model()
+			->whereFinancialYear($eFinancialYearFirst)
+			->whereIsOpening(TRUE)
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%')
+			->getValue(new \Sql('SUM(IF(type = "'.\journal\Operation::CREDIT.'", amount, -amount))', 'float'));
+
+		$counts = [];
+
+		foreach($finals as $closing => $number) {
+			$counts[(($advance > 0.0) ? 'avec avance' : 'sans avance').', '.$closing] = $number;
+		}
+
+		return $counts;
+
+	}
+
+	/**
+	 * Où en est l'exercice d'une date au regard de la clôture : `clos`, `ouvert, fin avant le 31/12` (une clôture
+	 * possible en décembre), `ouvert, fin au 31/12 ou après`, ou `hors exercice`.
+	 */
+	public static function getFinancialYearClosing(string $date): string {
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($date, new \Collection());
+
+		if($eFinancialYear->empty()) {
+			return 'hors exercice';
+		} else if($eFinancialYear['status'] === \financialYear\FinancialYear::CLOSE) {
+			return 'clos';
+		} else if($eFinancialYear['endDate'] < \Clock::year().'-12-31') {
+			return 'ouvert, fin avant le 31/12';
+		} else {
+			return 'ouvert, fin au 31/12 ou après';
+		}
+
+	}
+
+	/**
+	 * La tenue de l'exercice d'une date et sa fin, pour qui reprend un cas à la main : `engagement, fin 2026-12-31`,
+	 * `trésorerie, …`, `livre des recettes, …`, ou `hors exercice`.
+	 */
+	public static function getFinancialYearKeeping(string $date): string {
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($date, new \Collection());
+
+		if($eFinancialYear->empty()) {
+			return 'hors exercice';
+		}
+
+		if($eFinancialYear['accountingMode'] === \financialYear\FinancialYear::CASH_RECEIPTS) {
+			$keeping = 'livre des recettes';
+		} else if($eFinancialYear['accountingType'] === \financialYear\FinancialYear::ACCRUAL) {
+			$keeping = 'engagement';
+		} else {
+			$keeping = 'trésorerie';
+		}
+
+		return $keeping.', fin '.$eFinancialYear['endDate'];
+
+	}
+
+	/**
+	 * La tenue de l'exercice qui suit celui d'une date au livre des recettes : `réel`, `livre des recettes`, ou
+	 * `pas encore créé`, aucun réglage ne prévoyant la tenue d'un exercice avant sa création. `-` pour une date au réel ou
+	 * hors exercice. Un livre des recettes qui passe au réel ne s'ouvre pas tant qu'un acompte repris laisse 4191 et
+	 * 44587 (OpeningLib::open(), garde opening.check).
+	 */
+	public static function getNextKeeping(string $date): string {
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($date, new \Collection());
+
+		if($eFinancialYear->empty() or $eFinancialYear['accountingMode'] !== \financialYear\FinancialYear::CASH_RECEIPTS) {
+			return '-';
+		}
+
+		$eFinancialYearNext = \financialYear\FinancialYearLib::getNextFinancialYear($eFinancialYear);
+
+		if($eFinancialYearNext->empty()) {
+			return 'pas encore créé';
+		} else if($eFinancialYearNext['accountingMode'] === \financialYear\FinancialYear::CASH_RECEIPTS) {
+			return 'livre des recettes';
+		} else {
+			return 'réel';
+		}
+
+	}
+
+	/**
+	 * Une ligne pas encore en comptabilité peut y entrer : son cahier est actif, et sa date tombe dans un exercice ouvert.
+	 * Une ligne d'un cahier désactivé, d'un exercice clos ou d'une date qu'aucun exercice ne couvre n'y entrera pas.
+	 */
+	public static function canEnterAccounting(Cash $eCash): bool {
+
+		$eCash->expects(['date', 'register' => ['status']]);
+
+		return (
+			$eCash['register']['status'] === Register::ACTIVE and
+			\financialYear\FinancialYearLib::getOpenFinancialYearByDate($eCash['date'])->notEmpty()
+		);
+
+	}
+
+	/**
+	 * Les acomptes réglés au cahier, en tout ou en partie, par la ligne de caisse de leur règlement : sur la vente
+	 * (`sell-sale`), qui s'écrit en vente au 70, sur la facture d'acompte (`sell-invoice`), qui s'écrit au 4191, ou sur
+	 * une facture électronique d'acompte (`invoicing`). Pour chacun, si cette ligne est importée au journal, et si la
+	 * finale est émise, où en est l'exercice de la finale (getFinancialYearClosing()), sa tenue et sa fin
+	 * (getFinancialYearKeeping()), la tenue de l'exercice suivant (getNextKeeping()), et si la ligne peut encore entrer en
+	 * comptabilité (canEnterAccounting()). Lecture seule, en nombres et en codes, sur la structure donnée et sa base ouverte.
+	 *
+	 * @return list<array{source: string, imported: bool, final: bool, closing: string, keeping: string, next: string, importable: bool}>
+	 */
+	public static function getDepositsInRegister(\structure\Structure $eStructure): array {
+
+		$deposits = [];
+
+		$cInvoiceDeposit = \selling\Invoice::model()
+			->select(['id', 'depositPayment'])
+			->whereStructure($eStructure)
+			->whereProfile(\selling\Invoice::DEPOSIT)
+			->where('depositPayment IS NOT NULL')
+			->getCollection(NULL, NULL, 'id');
+
+		$payments = [];
+
+		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
+			$payments[$eInvoiceDeposit['depositPayment']['id']] = $eInvoiceDeposit['id'];
+		}
+
+		if($payments !== []) {
+
+			$cCash = Cash::model()
+				->select(['payment', 'source', 'accountingHash', 'date', 'register' => ['status']])
+				->wherePayment('IN', array_keys($payments))
+				->whereSource('IN', [Cash::SELL_SALE, Cash::SELL_INVOICE])
+				->whereStatus('!=', Cash::DELETED)
+				->getCollection();
+
+			$finals = [];
+
+			$cInvoiceFinal = \selling\Invoice::model()
+				->select(['date', 'deposits'])
+				->whereStructure($eStructure)
+				->whereProfile(\selling\Invoice::FINAL)
+				->where('JSON_LENGTH(deposits) > 0')
+				->getCollection();
+
+			\financialYear\FinancialYearLib::deleteCache($eStructure);
+
+			foreach($cInvoiceFinal as $eInvoiceFinal) {
+				foreach($eInvoiceFinal['deposits'] as $deposit) {
+					$finals[(int)$deposit] = [self::getFinancialYearClosing($eInvoiceFinal['date']), self::getFinancialYearKeeping($eInvoiceFinal['date']), self::getNextKeeping($eInvoiceFinal['date'])];
+				}
+			}
+
+			$byPayment = [];
+
+			// Un règlement à plusieurs taux a une ligne par taux : il compte une fois, importé quand l'une de ses lignes l'est
+			foreach($cCash as $eCash) {
+
+				$payment = $eCash['payment']['id'];
+
+				$byPayment[$payment] ??= ['source' => $eCash['source'], 'imported' => FALSE, 'final' => isset($finals[$payments[$payment]]), 'closing' => $finals[$payments[$payment]][0] ?? '-', 'keeping' => $finals[$payments[$payment]][1] ?? '-', 'next' => $finals[$payments[$payment]][2] ?? '-', 'importable' => FALSE];
+				$byPayment[$payment]['imported'] = ($byPayment[$payment]['imported'] or $eCash['accountingHash'] !== NULL);
+
+				// Sa finale l'attend tant qu'elle peut entrer en comptabilité (FecLib::getDepositCashAwaited()), et s'importe
+				// sans elle sinon
+				$byPayment[$payment]['importable'] = ($byPayment[$payment]['importable'] or self::canEnterAccounting($eCash));
+
+			}
+
+			$deposits = array_values($byPayment);
+
+		}
+
+		$cCashInvoicing = Cash::model()
+			->select(['accountingHash', 'date', 'register' => ['status'], 'invoicing' => ['profile']])
+			->whereSource(Cash::INVOICING)
+			->whereStatus('!=', Cash::DELETED)
+			->getCollection();
+
+		foreach($cCashInvoicing as $eCash) {
+
+			if($eCash['invoicing']->notEmpty() and $eCash['invoicing']['profile'] === \invoicing\Invoicing::DEPOSIT) {
+				$deposits[] = ['source' => Cash::INVOICING, 'imported' => ($eCash['accountingHash'] !== NULL), 'final' => FALSE, 'closing' => '-', 'keeping' => '-', 'next' => '-', 'importable' => self::canEnterAccounting($eCash)];
+			}
+
+		}
+
+		return $deposits;
+
+	}
+
+	/**
+	 * Les finales soldées dont chaque règlement est écrit au journal, et dont le 4191 garde pourtant un solde sur leur
+	 * numéro et ceux de leurs acomptes : la reprise ne s'est écrite sur aucun règlement. C'est le cas d'une finale réglée
+	 * au cahier puis par virement, importée dans le mois de son acompte, lot à part. Lecture seule, sur la base de
+	 * structure déjà connectée.
+	 */
+	public static function countDepositsNotTakenOver(\structure\Structure $eStructure): int {
+
+		$cInvoiceFinal = \selling\Invoice::model()
+			->select(['id', 'accountingHash', 'deposits'])
+			->whereStructure($eStructure)
+			->whereProfile(\selling\Invoice::FINAL)
+			->wherePaymentStatus(\selling\Invoice::PAID)
+			->where('JSON_LENGTH(deposits) > 0')
+			->getCollection();
+
+		$number = 0;
+
+		foreach($cInvoiceFinal as $eInvoiceFinal) {
+
+			$cPaymentFinal = \payment\Payment::model()
+				->select(['id', 'accountingHash'])
+				->whereInvoice($eInvoiceFinal)
+				->whereStatus(\payment\Payment::PAID)
+				->getCollection(NULL, NULL, 'id');
+
+			$paymentsImported = ($cPaymentFinal->empty()) ? [] : Cash::model()
+				->whereSource(Cash::SELL_INVOICE)
+				->wherePayment('IN', $cPaymentFinal->getIds())
+				->where('accountingHash IS NOT NULL')
+				->getColumn('payment')
+				->getIds();
+
+			// Une finale dont un règlement attend son import garde son avance pour l'instant
+			foreach($cPaymentFinal as $ePayment) {
+				if($ePayment['accountingHash'] === NULL and in_array($ePayment['id'], $paymentsImported) === FALSE) {
+					continue 2;
+				}
+			}
+
+			// Les pièces de la finale et de ses acomptes, factures, règlements et lignes de caisse : l'avance s'écrit sur
+			// celles de l'acompte, sa reprise sur celles de la finale
+			$cInvoiceDeposit = \selling\Invoice::model()
+				->select(['id', 'accountingHash'])
+				->whereId('IN', $eInvoiceFinal['deposits'])
+				->getCollection();
+
+			$cPayment = \payment\Payment::model()
+				->select(['id', 'accountingHash'])
+				->whereInvoice('IN', array_merge([$eInvoiceFinal['id']], $cInvoiceDeposit->getIds()))
+				->getCollection();
+
+			$hashes = array_merge(
+				[$eInvoiceFinal['accountingHash']],
+				$cInvoiceDeposit->getColumn('accountingHash'),
+				$cPayment->getColumn('accountingHash'),
+				$cPayment->empty() ? [] : Cash::model()
+					->wherePayment('IN', $cPayment->getIds())
+					->getColumn('accountingHash')
+			);
+
+			$hashes = array_values(array_unique(array_filter($hashes)));
+
+			if($hashes === []) {
+				continue;
+			}
+
+			$balance = \journal\Operation::model()
+				->whereHash('IN', $hashes)
+				->whereAccountLabel('LIKE', \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS.'%')
+				->getValue(new \Sql('IFNULL(SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount)), 0)', 'float'));
+
+			if(round((float)$balance, 2) !== 0.0) {
+				$number++;
+			}
+
+		}
+
+		return $number;
+
+	}
+
+	/**
+	 * Les pièces du cahier écrites au journal en partie double dont le débit ne vaut pas le crédit, et parmi elles celles
+	 * qui portent un 4191 : la reprise d'un acompte au cahier sans le produit qui la solde. En nombres et en codes
+	 * seulement : le mois, la nature et l'état de la ligne de caisse qui a écrit la pièce, l'écart au crédit, et si elle
+	 * porte un 4191.
+	 *
+	 * @return list<array{month: string, source: string, status: string, gap: float, hasDeposit: bool}>
+	 */
+	public static function getUnbalancedPieces(): array {
+
+		// Le livre des recettes n'écrit que la recette, sans contrepartie : ses pièces ne s'équilibrent pas
+		$financialYears = \financialYear\FinancialYear::model()
+			->select('id')
+			->whereAccountingMode('!=', \financialYear\FinancialYear::CASH_RECEIPTS)
+			->getColumn('id');
+
+		if($financialYears === []) {
+			return [];
+		}
+
+		$cOperation = \journal\Operation::model()
+			->select([
+				'hash',
+				'gap' => new \Sql('ROUND(SUM(IF(type = "'.\journal\Operation::CREDIT.'", amount, -1 * amount)), 2)', 'float'),
+				'hasDeposit' => new \Sql('MAX(accountLabel LIKE "'.\account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS.'%")', 'int'),
+			])
+			->whereFinancialYear('IN', $financialYears)
+			->whereHash('IN', new CashModel()->select('accountingHash')->where('accountingHash IS NOT NULL')->getSql())
+			->group('hash')
+			->having('gap != 0')
+			->getCollection(NULL, NULL, 'hash');
+
+		if($cOperation->empty()) {
+			return [];
+		}
+
+		$cCash = Cash::model()
+			->select(['accountingHash', 'date', 'source', 'status'])
+			->whereAccountingHash('IN', array_keys($cOperation->getArrayCopy()))
+			->sort('id')
+			->getCollection(NULL, NULL, 'accountingHash');
+
+		$pieces = [];
+
+		foreach($cOperation as $hash => $eOperation) {
+
+			$eCash = $cCash[$hash];
+
+			$pieces[] = [
+				'month' => substr($eCash['date'], 0, 7),
+				'source' => $eCash['source'],
+				'status' => $eCash['status'],
+				'gap' => $eOperation['gap'],
+				'hasDeposit' => ($eOperation['hasDeposit'] === 1),
+			];
+
+		}
+
+		return $pieces;
+
+	}
+
+	/**
+	 * Une ligne du cahier saisie à la main ou un prélèvement personnel : l'écriture importée n'a ni vente ni facture derrière
+	 * elle. Une ligne au 627 est écartée, même saisie à la main : les opérations de paiement sont exonérées (article 261 C du
+	 * CGI, 1°, c ; repris au 1er janvier 2027 par CIBS, art. L213-140), son absence de TVA est gardée.
+	 */
+	public static function isEnteredWithoutDocument(string $hash): bool {
+
+		return Cash::model()
+			->whereAccountingHash($hash)
+			->whereSale(NULL)
+			->whereInvoice(NULL)
+			->whereInvoicing(NULL)
+			->or(
+				fn() => $this->whereAccountNumber(NULL),
+				fn() => $this->whereAccountNumber('NOT LIKE', \account\AccountSetting::CHARGE_BANK_ACCOUNT_CLASS.'%')
+			)
+			->exists();
 
 	}
 

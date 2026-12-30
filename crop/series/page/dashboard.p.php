@@ -63,6 +63,11 @@ new Page(function($data) {
 			->validate('canWrite', 'isTodo')
 			->validateProperty('structure', $data->eStructure);
 
+		\series\TaskLib::validateDoneSeason(new Collection([$eTask]), \Clock::week());
+
+		// L'accueil n'a pas de panneau pour compléter un traitement : il se complète depuis le planning ou sa série.
+		\series\TaskLib::validateDoneComplete(new Collection([$eTask]));
+
 		// Cochée dans la semaine courante, l'intervention a toujours un jour, au plus tard aujourd'hui (`getDoneSql()`) :
 		// seul un traitement planifié à une semaine à venir en manque, et l'accueil ne propose pas de jour à choisir.
 		$fw = new FailWatch();

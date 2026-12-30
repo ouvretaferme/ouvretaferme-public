@@ -1,5 +1,11 @@
 # Céleri à couper · fiche de référence
 
+## Ce qui change (2026-12-21)
+- Lu avant par les juges : poirée, blette.
+- Trait qui lève la confusion : treize côtes fines dressées, chacune finie par trois folioles en coin larges en tête, en couronne presque à plat.
+- Hauteur et emprise inchangées.
+- Juges à l'aveugle, tour 1 : céleri ou blette, céleri-branche ou persil, céleri-branche (famille).
+
 Céleri à couper prêt à récolter. Calé sur l'ancien module (emprise 0,30, hauteur 0,30). Proportions tenues de mémoire, aucune photo mesurée : à reprendre si une source est fournie.
 
 ## Proportions

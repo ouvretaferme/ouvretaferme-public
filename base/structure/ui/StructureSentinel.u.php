@@ -12,11 +12,11 @@ class StructureSentinelUi {
 	 *
 	 * Les decks sont ceux de l'accueil, sans leurs portes : la question posée ici n'est pas quel
 	 * outil ouvrir, mais sur quelle structure ouvrir celui qui a été demandé. Chaque deck n'a donc
-	 * qu'une destination, et c'est le bloc entier qui est le lien.
+	 * qu'une destination, et c'est le bloc entier qui est le lien. Au téléphone, chacun est un rang.
 	 */
 	public function getChoice(\Collection $cStructure): string {
 
-		$h = '<div class="member-structures util-cards util-cards-3">';
+		$h = '<div class="member-structures util-cards util-cards-3 util-cards-rows-sm-down">';
 
 			foreach($cStructure as $eStructure) {
 

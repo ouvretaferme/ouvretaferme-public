@@ -14,9 +14,7 @@ namespace catalog;
  * Décor : deux produits vendus aux particuliers, sans catégorie (2,70 € et 4,00 €), un client
  * particulier et un groupe de clients, posés dans la transaction par `CatalogFixtureTest`.
  *
- * Isolation : une transaction par méthode, annulée en tearDown(). CatalogLib::update()
- * appelle rollBack() sur un nom déjà pris (Catalog.l.php:34) : ce cas est seul
- * dans sa méthode, en dernier geste.
+ * Isolation : une transaction par méthode, annulée en tearDown().
  *
  * Lancement : dev/test package=product file=OfferWeb
  */
@@ -248,6 +246,7 @@ class OfferWebTest extends CatalogFixtureTest {
 
 		$fw = $this->updateOffer($eOfferSaved, $properties, ['promotion' => Offer::CUSTOM, 'promotionCustom' => ''] + $input);
 		$this->assertTrue($fw->has('Offer::promotionCustom.custom'), json_encode($fw->get()));
+		$this->assertEquals('Indiquez le texte de la mention personnalisée.', array_column($fw->format(), 1, 0)['Offer::promotionCustom.custom'] ?? NULL);
 
 		$fw = $this->updateOffer($eOfferSaved, $properties, ['price' => 3.0, 'priceDiscount' => 3.0] + $input);
 		$this->assertTrue($fw->has('Offer::priceDiscount.value'), json_encode($fw->get()));
@@ -255,10 +254,68 @@ class OfferWebTest extends CatalogFixtureTest {
 		$fw = $this->updateOffer($eOfferSaved, $properties, ['limitCustomers' => [$this->getCustomer()['id']], 'excludeGroups' => [$this->getCustomerGroup()['id']]] + $input);
 		$this->assertTrue($fw->has('Offer::excludeCustomers.consistency'), json_encode($fw->get()));
 
-		// Un client d'une autre structure est écarté silencieusement
-		$fw = $this->updateOffer($eOfferSaved, $properties, ['limitCustomers' => [999999999]] + $input);
+		// Un client inconnu est écarté silencieusement parmi d'autres
+		$fw = $this->updateOffer($eOfferSaved, $properties, ['limitCustomers' => [$this->getCustomer()['id'], 999999999]] + $input);
 		$this->assertTrue($fw->ok(), json_encode($fw->get()));
-		$this->assertEquals([], OfferLib::getById($eOffer['id'])['limitCustomers']);
+		$this->assertEquals([$this->getCustomer()['id']], OfferLib::getById($eOffer['id'])['limitCustomers']);
+
+	}
+
+	/**
+	 * Une liste dont aucun client ni groupe n'est gardé se refuse : enregistrée vide, elle proposerait à tous un produit
+	 * réservé, ou ne l'interdirait plus à personne. Le cas de l'écran est le client supprimé, ou passé de particulier à
+	 * professionnel, entre l'affichage du formulaire et son envoi.
+	 */
+	public function testOfferRestrictionWithoutKnownCustomerIsRefused(): void {
+
+		[$eCatalog] = $this->createCatalog('Catalogue réservé');
+		$this->createOffers($eCatalog, [0 => $this->getProduct()['id']], ['available' => [0 => ''], 'price' => [0 => 3.0], 'priceDiscount' => [0 => '']]);
+
+		$eOffer = $this->getOffer($eCatalog, $this->getProduct()['id']);
+
+		$eCustomerGroupPro = new \selling\CustomerGroup([
+			'structure' => $this->eStructure,
+			'name' => 'Groupe de professionnels '.uniqid(),
+			'type' => \selling\CustomerGroup::PRO,
+		]);
+
+		\selling\CustomerGroupLib::create($eCustomerGroupPro);
+
+		$properties = ['limitGroups', 'excludeGroups', 'limitCustomers', 'excludeCustomers'];
+		$empty = array_fill_keys($properties, []);
+
+		$read = fn() => OfferLib::getById($eOffer['id'])->extracts($properties);
+
+		foreach([
+			'limitGroups' => [$this->getCustomerGroup()['id'], $eCustomerGroupPro['id']],
+			'excludeGroups' => [$this->getCustomerGroup()['id'], $eCustomerGroupPro['id']],
+			'limitCustomers' => [$this->getCustomer()['id'], 999999999],
+			'excludeCustomers' => [$this->getCustomer()['id'], 999999999]
+		] as $property => [$id, $idDiscarded]) {
+
+			$fw = $this->updateOffer(OfferLib::getById($eOffer['id']), $properties, [$property => [(string)$id]] + $empty);
+			$this->assertTrue($fw->ok(), json_encode($fw->get()));
+
+			$restrictions = $read();
+			$this->assertEquals([$id], $restrictions[$property], 'témoin : '.$property.' est écrit');
+
+			$fw = $this->updateOffer(OfferLib::getById($eOffer['id']), $properties, [$property => [(string)$idDiscarded]] + $empty);
+
+			$this->assertEquals(['Offer::'.$property.'.collection'], array_column($fw->get(), 1), $property.' sans personne à garder');
+			$this->assertEquals($restrictions, $read(), $property.' n\'a pas bougé');
+
+		}
+
+		$fw = $this->updateOffer(OfferLib::getById($eOffer['id']), $properties, ['limitCustomers' => [(string)$this->getCustomer()['id']]] + $empty);
+		$this->assertTrue($fw->ok(), 'témoin : l\'offre est réservée à un client, '.json_encode($fw->get()));
+
+		// Le refus de la liste neuve n'en entraine pas un second, qui jugerait l'exclusion contre la liste enregistrée
+		$fw = $this->updateOffer(OfferLib::getById($eOffer['id']), $properties, ['limitCustomers' => ['999999999'], 'excludeCustomers' => [(string)$this->getCustomer()['id']]] + $empty);
+		$this->assertEquals(['Offer::limitCustomers.collection'], array_column($fw->get(), 1), 'une liste refusée et une liste d\'exclusion juste');
+
+		$fw = $this->updateOffer(OfferLib::getById($eOffer['id']), $properties, $empty);
+		$this->assertTrue($fw->ok(), json_encode($fw->get()));
+		$this->assertEquals($empty, $read(), 'les listes envoyées vides lèvent la restriction');
 
 	}
 
@@ -345,7 +402,10 @@ class OfferWebTest extends CatalogFixtureTest {
 
 	}
 
-	/** Duplication d'un catalogue : les offres sont recopiées sur le nouveau, l'original est intact. */
+	/**
+	 * Duplication d'un catalogue : les offres sont recopiées sur le nouveau, l'original est intact. Le refus d'un nom
+	 * déjà pris vit dans `CatalogDuplicateName.t.php`.
+	 */
 	public function testCatalogDuplicate(): void {
 
 		[$eCatalog] = $this->createCatalog('Catalogue source');
@@ -368,12 +428,6 @@ class OfferWebTest extends CatalogFixtureTest {
 		$this->assertEquals(6.0, $eOfferCopy['price']);
 		$this->assertEquals(Offer::OFFER, $eOfferCopy['priceSource']);
 		$this->assertEquals(3.0, $this->getOffer($eCatalogNew, $this->getProduct()['id'])['available']);
-
-		// Un nom déjà pris est refusé à la duplication
-		$fw = new \FailWatch();
-		$eCatalogAgain = CatalogLib::buildDuplicate($this->reloadCatalog($eCatalog), ['name' => 'Catalogue copie']);
-		CatalogLib::duplicate($eCatalogAgain);
-		$this->assertTrue($fw->has('Catalog::name.duplicate'), json_encode($fw->get()));
 
 	}
 
@@ -600,11 +654,6 @@ class OfferWebTest extends CatalogFixtureTest {
 
 	}
 
-	/**
-	 * Dernier geste : CatalogLib::update() sur un nom déjà pris appelle rollBack()
-	 * (Catalog.l.php:34), ce qui annule aussi la transaction du test. Rien ne
-	 * s'écrit après.
-	 */
 	public function testCatalogUpdateDuplicateNameIsRefused(): void {
 
 		$this->createCatalog('Catalogue A');

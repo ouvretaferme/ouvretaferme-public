@@ -206,7 +206,13 @@ new \account\ConfigurationPage(function($data) {
 				$url .= '?';
 				$arguments = ['type' => $type, 'from' => $from] + $arguments;
 			} else {
+
 				$url .= ':synthese?';
+
+				if($from !== NULL) {
+					$arguments = ['month' => mb_substr($from, 0, 7)] + $arguments;
+				}
+
 			}
 
 			throw new RedirectAction($url.http_build_query($arguments));
@@ -252,7 +258,12 @@ new \account\ConfigurationPage(function($data) {
 
 	$form = \taxReturn\TaxReturnLib::getFormShown($data->eStructure, $data->eFinancialYear);
 
-	if($form === NULL or array_key_exists($form, \taxReturn\TdfcLib::FORMS) === FALSE) {
+	// Hors du plan agricole, une liasse déposée se lit sans geste, référence comprise (TaxReturnLib::acceptPlan())
+	if(
+		$form === NULL or
+		array_key_exists($form, \taxReturn\TdfcLib::FORMS) === FALSE or
+		\taxReturn\TaxReturnLib::acceptPlan($data->eStructure, $data->eFinancialYear) === FALSE
+	) {
 		throw new NotExistsAction();
 	}
 

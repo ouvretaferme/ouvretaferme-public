@@ -8,9 +8,8 @@ require_once __DIR__.'/ShareFixture.php';
  * et leurs utilisateurs fictifs.
  *
  * Le décor d'une méthode vit dans sa transaction. Ces structures ne le peuvent pas : `StructureLib::create()`
- * émet un `CREATE DATABASE`, qui valide la transaction ouverte, et `rollBack()` annule tout sans savepoint.
- * Elles se sèment donc dans init(), retrouvées par leur nom, créées si elles manquent, sur le modèle de
- * `base/structure/test/CommunityFixture.t.php`.
+ * émet un `CREATE DATABASE`, qui valide la transaction ouverte. Elles se sèment donc dans init(), retrouvées
+ * par leur nom, créées si elles manquent, sur le modèle de `base/structure/test/CommunityFixture.t.php`.
  */
 abstract class ShopSharedFixtureTest extends ShopPageFixtureTest {
 

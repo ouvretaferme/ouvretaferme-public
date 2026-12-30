@@ -4,7 +4,8 @@ namespace session;
 /**
  * Une écriture de session faite en ligne de commande crée `$_SESSION` pour le reste du processus : la classe de test
  * suivante, qui joue une requête HTTP sans session, en hériterait. La passe de tests appelle `SessionLib::reset()`
- * avant chaque classe (`dev/test`, `dev/apiTest`).
+ * avant chaque classe (`dev/test`, `dev/apiTest`), et un test qui joue une page l'appelle pour refermer la session
+ * qu'elle a ouverte.
  *
  * Lancement : dev/test package=session file=SessionReset
  */
@@ -30,6 +31,41 @@ class SessionResetTest extends \Test {
 
 		} finally {
 			$requestedWith->setValue(NULL, $requestedWithInitial);
+		}
+
+	}
+
+	/** La session que la page jouée par un test a ouverte : elle se referme sans enregistrer ce que la page y a mis. */
+	public function testAnOpenedSessionIsClosed(): void {
+
+		$directory = sys_get_temp_dir().'/session-reset-test-'.uniqid();
+		mkdir($directory);
+
+		$pathInitial = session_save_path();
+		session_save_path($directory);
+
+		try {
+
+			session_start();
+			SessionLib::set('sessionResetTest', 1);
+
+			$this->assertEquals(PHP_SESSION_ACTIVE, session_status(), 'témoin : une session est ouverte');
+
+			SessionLib::reset();
+
+			$this->assertEquals(PHP_SESSION_NONE, session_status(), 'la session est refermée');
+			$this->assertEquals('', session_id(), 'la suivante ne reprend pas son identifiant');
+			$this->assertEquals([0], array_map(filesize(...), glob($directory.'/sess_*')), 'rien n\'est enregistré');
+
+		} finally {
+
+			if(session_status() === PHP_SESSION_ACTIVE) {
+				session_abort();
+			}
+
+			session_save_path($pathInitial);
+			remove_tree($directory);
+
 		}
 
 	}

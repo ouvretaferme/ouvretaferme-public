@@ -6,22 +6,26 @@
 	margin-top: var(--space-xxs);
 }
 
-/* Le numéro et le libellé portent chacun le retrait de la profondeur du compte. Au téléphone, le libellé
-   le garde seul : doublé, il prenait jusqu'à 48 px à la colonne du numéro, et le tableau ne tenait plus
-   dans 360 px. Les libellés se coupent aux syllabes pour la même raison, « intracommunautaire » et
-   « télécommunications » fixant sinon la largeur de la colonne. */
-.account-list-number {
+/* Le numéro et le libellé portent chacun le retrait de la profondeur du compte, que donne le rang. Au téléphone, le rang
+   le porte seul. */
+.account-list :is(.account-list-number, .account-list-name) {
 	margin-left: calc(var(--account-depth) * 1rem);
 }
 
-@media (max-width: 575px) {
+@media not all and (min-width: 768px) {
 
-	.account-list-number {
+	.account-list :is(.account-list-number, .account-list-name) {
 		margin-left: 0;
 	}
 
-	#account-list td {
-		hyphens: auto;
+	.account-list > tbody > .account-list-row {
+		padding-left: calc(var(--space-md) + var(--account-depth) * var(--space-xs));
+	}
+
+	/* Le compte de TVA où mène la ligne d'un autre tient sa teinte d'un bord à l'autre de la carte. */
+	.account-list .row-highlight {
+		--background-odd: var(--background-dark);
+		--background-even: var(--background-dark);
 	}
 
 }

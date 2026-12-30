@@ -2,9 +2,10 @@
 namespace proof;
 
 /**
- * La façade de la lecture (`ReaderLib`) : ce qu'une lecture doit déclarer, et ce que devient un justificatif
- * quand aucune ne l'est. Le Factur-X se lit toujours, tout autre justificatif devient illisible à sa première
- * lecture sans que la tâche lève, et une relance de l'administration le rend à l'état qu'il avait.
+ * La façade de la lecture (`ReaderLib`) : ce que devient un justificatif quand aucune lecture n'est déclarée.
+ * Le Factur-X se lit toujours, tout autre justificatif devient illisible à sa première lecture sans que la tâche
+ * lève, et une relance de l'administration le rend à l'état qu'il avait. Avec une lecture, les écritures d'un exercice
+ * créé depuis la tâche d'avant sont proposées aussi. Un justificatif supprimé pendant sa lecture la termine sans rien écrire.
  *
  * Lancement : dev/test package=proof file=Reader
  */
@@ -17,37 +18,6 @@ class ReaderTest extends ProofFixtureTest {
 		parent::setUp();
 
 		$this->setClock(self::DATE);
-
-	}
-
-	private function getReader(): array {
-		return array_fill_keys(ReaderLib::OPERATIONS, fn() => NULL);
-	}
-
-	public function testCheckRefusesAnIncompleteDeclaration(): void {
-
-		$reader = $this->getReader();
-
-		$this->assertEquals($reader, ReaderLib::check([$reader]));
-		$this->assertEquals([], ReaderLib::check([]), 'aucune lecture');
-
-		$declarations = [
-			'deux lectures' => [$reader, $reader],
-			'une opération inconnue' => [['autre' => fn() => NULL] + $reader],
-			'une opération manquante' => [array_diff_key($reader, ['secure' => TRUE])],
-			'une opération qui n\'est pas une closure' => [['read' => TRUE] + $reader],
-		];
-
-		foreach($declarations as $case => $declaration) {
-
-			try {
-				ReaderLib::check($declaration);
-				$this->assertTrue(FALSE, $case);
-			} catch(\Exception) {
-				$this->assertTrue(TRUE, $case);
-			}
-
-		}
 
 	}
 
@@ -169,6 +139,48 @@ class ReaderTest extends ProofFixtureTest {
 
 	}
 
+	/**
+	 * La lecture propose les écritures dès qu'elle enregistre ses valeurs, sur les exercices que la file garde en mémoire
+	 * d'une tâche à l'autre : celui qu'une page a créé entre les deux compte aussi.
+	 */
+	public function testTheReadingProposesFromAFinancialYearCreatedSince(): void {
+
+		$amount = random_int(1000000, 9999999) / 100;
+
+		$eProof = $this->depositOk();
+		$hash = $this->createOperationGroup($amount, 'Achat du nouvel exercice', '2026-10-03');
+
+		// Ce que la tâche d'avant a laissé : les exercices de la structure sans celui du décor, qui n'existait pas encore
+		$cFinancialYearRead = \financialYear\FinancialYearLib::getAll()->find(fn(\financialYear\FinancialYear $eFinancialYear) => $eFinancialYear->is($this->getFinancialYear()) === FALSE);
+		new \ReflectionProperty(\financialYear\FinancialYearLib::class, 'cAllByStructure')->setValue(NULL, [$this->eStructure['id'] => $cFinancialYearRead]);
+
+		$values = [
+			'nature' => Proof::RECEIPT, 'number' => NULL, 'date' => '2026-10-01', 'dueDate' => NULL,
+			'seller' => NULL, 'buyer' => NULL,
+			'amount' => $amount, 'currency' => 'EUR', 'vatByRate' => NULL, 'autoLiquidation' => NULL,
+			'downPayment' => NULL, 'amountDueForPayment' => NULL, 'installments' => [], 'paymentMethod' => NULL,
+			// Écrites telles quelles, comme celles d'un Factur-X : ce que `secure()` retient n'est pas l'objet du cas
+			'structured' => TRUE,
+		];
+
+		$this->withReader(['read' => fn() => ['text' => 'Ticket du décor', 'values' => $values]], function() use($eProof) {
+
+			\queue\QueueLib::serve(new \queue\Task([
+				'reference' => $this->eStructure['id'],
+				'action' => ReadLib::TREAT,
+				'element' => $eProof['id'],
+				'tries' => 0,
+			]));
+
+		});
+
+		$eProof = $this->reload($eProof);
+
+		$this->assertEquals([Proof::READ, $amount], [$eProof['reading'], $eProof['amount']], 'contrôle du décor : le justificatif est lu');
+		$this->assertEquals([$hash], array_values(SuggestionLib::getByProof($eProof)->getColumn('hash')), 'l\'écriture de l\'exercice créé depuis lui est proposée');
+
+	}
+
 	private function withoutReader(\Closure $run): void {
 
 		$this->withReader([], $run);
@@ -186,6 +198,80 @@ class ReaderTest extends ProofFixtureTest {
 			$run();
 		} finally {
 			$property->setValue(NULL, $saved);
+		}
+
+	}
+
+	/**
+	 * Un dépôt annulé pendant sa lecture emporte le justificatif sans corbeille : à la fin de la lecture, il n'y a plus
+	 * de ligne à relire sous verrou. La tâche se termine sans avertissement ni report, et n'écrit rien, à la première
+	 * lecture comme à la relance de l'administration.
+	 */
+	public function testAProofDeletedDuringItsReading(): void {
+
+		$this->connectAs(\structure\Role::FULL);
+
+		foreach([FALSE, TRUE] as $again) {
+
+			$case = $again ? 'relance' : 'première lecture';
+
+			$eProof = $this->depositOk();
+
+			if($again) {
+
+				$this->treat($eProof, fn() => $this->getFacturx());
+
+				$this->assertEquals('FX-7', $this->reload($eProof)['number'], 'témoin : laissé en place, le même justificatif est lu');
+
+				ReadLib::pushAgain(\structure\StructureLib::getById($this->eStructure['id']), $eProof);
+
+			}
+
+			$cFile = FileLib::getByProof($eProof);
+			$eTask = $this->getTask($eProof);
+			$filesBefore = StoredFileTest::getLeft();
+
+			// Retirée comme le lanceur de la file la retire une fois servie : une tâche trouvée ensuite est une lecture remise
+			\queue\Task::model()->delete($eTask);
+
+			$this->assertEquals(Proof::READING, $this->reload($eProof)['reading'], $case.', contrôle du décor : le justificatif attend sa lecture');
+
+			$isDeleted = FALSE;
+			$isPostponed = FALSE;
+			$warnings = [];
+
+			set_error_handler(function(int $errno, string $message) use (&$warnings) {
+				$warnings[] = $message;
+				return TRUE;
+			});
+
+			try {
+
+				ReadLib::treatByTask($eTask, facturx: function() use ($eProof, &$isDeleted) {
+
+					ProofLib::delete($this->reload($eProof), cancel: TRUE);
+					$isDeleted = $this->reload($eProof)->empty();
+
+					return $this->getFacturx();
+
+				}, company: fn() => NULL);
+
+			} catch(\queue\TaskPostponed) {
+				$isPostponed = TRUE;
+			} finally {
+				restore_error_handler();
+			}
+
+			$this->assertTrue($isDeleted, $case.', contrôle du décor : le justificatif est supprimé sans corbeille pendant la lecture');
+			$this->assertEquals([], $warnings, $case.' : la lecture finit sans avertissement');
+			$this->assertFalse($isPostponed, $case.' : la lecture n\'est pas reportée');
+			$this->assertTrue($this->reload($eProof)->empty(), $case.' : le justificatif ne revient pas');
+			$this->assertEquals([], FileLib::getByProof($eProof)->getIds(), $case.' : ni ses pages');
+			$this->assertTrue($this->getTask($eProof)->empty(), $case.' : aucune lecture n\'est remise en file');
+			$this->assertEquals([\media\Media::DELETED], array_values($this->getMediaStatuses($cFile)), $case.' : son fichier est à retirer du disque');
+			$this->assertEquals($filesBefore, StoredFileTest::getLeft(), $case.' : la lecture n\'a laissé aucun fichier dans le stockage');
+			$this->assertTrue(Proof::model()->inTransaction(), $case.' : la transaction de l\'appelant reste ouverte');
+
 		}
 
 	}

@@ -125,8 +125,8 @@ class ShopStart extends MainOnboarding {
 
 	static advance() {
 
-		// `Lime.Alert.hideErrors()` ne nettoie que les descendants du formulaire, qui garde la classe posée
-		// au premier refus : le bouton de chaque étape suivante resterait cerclé de rouge (`form.css`).
+		// Le premier refus marque le formulaire, commun aux étapes : le bouton de chaque étape suivante resterait
+		// cerclé de rouge (`form.css`).
 		this.form.classList.remove('form-error');
 
 		this.root.qs('.onboarding-stepper [data-onboarding-name="'+ this.step +'"]', node => node.classList.add('is-done'));

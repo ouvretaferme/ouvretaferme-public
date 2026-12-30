@@ -143,15 +143,6 @@
 	color: var(--muted);
 }
 
-/* Les jours d'une absence passent entiers à la ligne, et seule une plage d'heures se détache de son jour
-   (`DashboardUi::getAbsenceDays()`, arbitrage 30) : « samedi et » en fin de ligne et « dimanche » sous lui se lisent mal,
-   « après- » et « midi » aussi. Un morceau plus large que la liste se coupe plutôt que d'en déborder */
-#dashboard .dashboard-head-team-absences-days > span {
-	display: inline-block;
-	max-width: 100%;
-	text-indent: 0;
-}
-
 /* Au-delà de quatre absences, la ligne qui compte les autres (arbitrage 26) */
 #dashboard .dashboard-head-team-absences-more {
 	display: block;

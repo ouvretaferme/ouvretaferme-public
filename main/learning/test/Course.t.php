@@ -504,6 +504,7 @@ class CourseTest extends LearningFixtureTest {
 		$eCourse['eShare'] = ShareLib::getWindowByUserAndCourse($eUser, $eCourse);
 		$eCourse['withEnroll'] = $eCourse->isEnrollFirst();
 		$eCourse['withTrack'] = FALSE;
+		$eCourse['withoutDate'] = FALSE;
 
 		ResponseLib::fillCourseQuiz($eUser, $eCourse, $cChapter);
 		ReviewLib::fillCourse($eCourse, $eUser);

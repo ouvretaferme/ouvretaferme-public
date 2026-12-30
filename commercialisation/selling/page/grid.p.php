@@ -93,7 +93,8 @@ new \selling\CustomerPage(fn($data) => \structure\StructureLib::connectByIds(\se
 
 		throw new ReloadLayerAction();
 
-	});
+	// Une grille ne s'écrit que par qui gère la structure (`Grid::canWrite()`), pas par qui vend
+	}, addValidate: ['canManage']);
 
 new \selling\CustomerGroupPage(fn($data) => \structure\StructureLib::connectByIds(\selling\CustomerGroup::model(), [INPUT('id')]))
 	->write('doDeleteByGroup', function($data) {

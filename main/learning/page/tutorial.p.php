@@ -44,7 +44,6 @@ new Page(function($data) {
 		// Les chiffres de la bande comptent toutes les leçons, vides comprises, comme la fiche.
 		$data->chapters = 0;
 		$data->lessons = 0;
-		$data->minutes = NULL;
 
 		foreach($data->cCourse as $eCourse) {
 
@@ -53,12 +52,9 @@ new Page(function($data) {
 			$data->chapters += $eCourse['chapters'];
 			$data->lessons += $eCourse['lessons'];
 
-			if($eCourse['minutes'] !== NULL) {
-				$data->minutes ??= 0;
-				$data->minutes += $eCourse['minutes'];
-			}
-
 		}
+
+		$data->minutes = \learning\ChapterLib::sumMinutes($cChapterAll);
 
 		// L'appel du bas de page part du premier module qui a une leçon écrite, dans l'ordre où le
 		// sommaire les montre.

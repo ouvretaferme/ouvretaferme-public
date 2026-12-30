@@ -86,13 +86,13 @@ class FertilizationUi {
 
 		$steps = [
 			'crop' => [s("Vous choisissez une culture"), [
-				s("L'outil lit ce que la culture mobilise en azote, phosphore et potassium pour le rendement choisi, et ce que sa récolte exporte. Chaque valeur vient d'un document publié, que vous pouvez ouvrir."),
+				s("Vous voyez ce que la culture mobilise en azote, phosphore et potassium pour le rendement choisi, et ce que sa récolte exporte. Chaque valeur vient d'un document publié, que vous pouvez ouvrir."),
 			]],
 			'material' => [s("Vous choisissez vos matières"), [
-				s("Une matière du référentiel, un de vos intrants ou une composition saisie à la main. L'outil compte sa teneur totale en azote, phosphore et potassium."),
+				s("Une matière du référentiel, un de vos intrants ou une composition saisie à la main. Sa teneur totale en azote, phosphore et potassium est prise en compte."),
 			]],
-			'result' => [s("L'outil calcule les doses"), [
-				s("L'intrant couvre l'azote mobilisé, vos compléments s'y ajoutent, et le bilan compare ce que la culture mobilise à ce que vous apportez."),
+			'result' => [s("Les doses calculées"), [
+				s("La dose de l'intrant couvre l'azote mobilisé, et vos compléments viennent en plus. Le bilan montre, pour chaque élément, ce que la culture mobilise et ce que vous apportez."),
 			]],
 			'care' => [s("Vous gardez un regard critique"), self::getCautions()],
 		];
@@ -130,9 +130,9 @@ class FertilizationUi {
 		return \main\DesignUi::getStartPoster(
 			title: s("Les besoins en fertilisation"),
 			word: s("besoins en fertilisation"),
-			content: '<p>'.s("Choisissez une culture, sa planche et les matières que vous apportez, et voyez la quantité de chacune pour couvrir les besoins de la culture en azote, phosphore et potassium.").' '.s("Les besoins des cultures et la composition des matières se consultent aussi, avec leurs sources.").'</p>',
+			content: '<p>'.s("Choisissez une culture, sa planche et les matières que vous apportez, et voyez la quantité de chacune pour couvrir les besoins de la culture en azote, phosphore et potassium.").' '.s("Vous pouvez aussi consulter les besoins des cultures et la composition des matières, avec leurs sources.").'</p>',
 			buttons: '<a href="'.self::url($eStructure).'?open" class="btn btn-primary btn-xl">'.s("Ouvrir le calculateur").'</a><a href="'.self::url($eStructure).'?open&tab=fertilization-crops" class="btn btn-outline-primary btn-xl">'.s("Consulter les besoins des cultures").'</a>',
-			friend: 'ver-rose',
+			friend: 'brouette',
 			tools: [
 				['calculator', s("La quantité de chaque matière"), s("pour toute la planche et au m²"), 'production'],
 				['clipboard-data', s("Le bilan par élément"), s("ce que la culture mobilise, ce que l'apport couvre, ce que la récolte exporte"), 'production'],
@@ -251,7 +251,7 @@ class FertilizationUi {
 
 		return [
 			s("Pour une même culture ou un même fumier, les sources varient souvent de moitié, parfois du simple au triple. Une analyse de votre matière donne une teneur plus juste que la référence."),
-			s("L'outil ne connait ni votre sol, ni ses réserves, ni vos apports des années passées, ni la météo de l'année. Il ne remplace pas une analyse de sol ni le conseil d'un technicien."),
+			s("Le calcul ne tient compte ni de votre sol, ni de ses réserves, ni de vos apports des années passées, ni de la météo de l'année. Il ne remplace pas une analyse de sol ni le conseil d'un technicien."),
 			s("Les doses autorisées par la réglementation, en zone vulnérable ou en agriculture biologique, restent à vérifier de votre côté."),
 		];
 
@@ -262,33 +262,36 @@ class FertilizationUi {
 	 * à l'hectare, en deux groupes coiffés de leur nom (planche production-finir-npk-hierarchie, Q1 A,
 	 * le 03/10). L'espèce et le lien vers ses documents ne s'écrivent que sur sa première ligne,
 	 * qu'un filet sépare de l'espèce précédente : sans intertitre, le voile de l'exporté court d'un trait
-	 * de la tête à la dernière ligne.
+	 * de la tête à la dernière ligne, tant que les sources tiennent dans leur colonne.
+	 *
+	 * Sous 992 px, chaque rendement se lit en rang : l'espèce, sa conduite et son rendement, puis ses six valeurs sous
+	 * la tête du tableau. Ce qui se lit une fois, ses documents et ce qui rend l'exporté peu fiable, se déplie.
 	 */
 	protected function getCropReference(\Collection $cToolboxFertilizationCrop): string {
 
 		$h = $this->getConfidenceLevels();
 
-		$h .= '<div class="util-overflow-sm">';
-			$h .= '<div class="util-table npk-reference-crops">';
+		$h .= '<div class="npk-reference-wrapper">';
+			$h .= '<div class="util-table util-table-stack util-table-stack-md-down util-table-stack-headed util-list-cards util-table-stack-bands npk-reference-crops">';
 
-				$h .= '<div class="util-table-head util-table-groups">';
-					$h .= '<div></div>';
-					$h .= '<div></div>';
-					$h .= '<div></div>';
+				$h .= '<div class="util-table-head util-table-groups npk-reference-head">';
+					$h .= '<div class="util-table-stack-table-only"></div>';
+					$h .= '<div class="util-table-stack-table-only"></div>';
+					$h .= '<div class="util-table-stack-table-only"></div>';
 					$h .= '<div class="npk-reference-group npk-reference-group-4">'.s("Mobilisé, kg / ha").'</div>';
 					$h .= '<div class="npk-reference-group npk-reference-group-4 util-table-veil">'.s("Exporté, kg / ha").'</div>';
-					$h .= '<div></div>';
+					$h .= '<div class="npk-reference-head-sources util-table-stack-table-only"></div>';
 				$h .= '</div>';
 
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Espèce").'</div>';
-					$h .= '<div>'.s("Conduite").'</div>';
-					$h .= '<div class="text-end">'.s("Rendement").'</div>';
+				$h .= '<div class="util-table-head npk-reference-head">';
+					$h .= '<div class="util-table-stack-table-only">'.s("Espèce").'</div>';
+					$h .= '<div class="util-table-stack-table-only">'.s("Conduite").'</div>';
+					$h .= '<div class="text-end util-table-stack-table-only">'.s("Rendement").'</div>';
 					$h .= $this->getElementHeads(FALSE);
 					$h .= '<div></div>';
 					$h .= $this->getElementHeads(TRUE);
 					$h .= '<div class="util-table-veil"></div>';
-					$h .= '<div>'.s("Sources").'</div>';
+					$h .= '<div class="npk-reference-head-sources util-table-stack-table-only">'.s("Sources").'</div>';
 				$h .= '</div>';
 
 				foreach($cToolboxFertilizationCrop as $eToolboxFertilizationCrop) {
@@ -300,20 +303,21 @@ class FertilizationUi {
 						[$mobilized, $exported] = $this->getCropColumns($eToolboxFertilizationCrop, $eToolboxFertilizationYield);
 						['mobilized' => $mobilizedConfidence, 'exported' => $exportedConfidence, 'exceeded' => $exceeded] = $eToolboxFertilizationYield['confidence'];
 
-						$h .= '<div class="util-table-row'.($first ? ' npk-reference-crop-first' : '').'">';
+						$h .= '<div class="util-table-row util-table-row-open util-fold npk-reference-row '.($first ? 'npk-reference-crop-first' : 'npk-reference-crop-next').'">';
 
-							if($first) {
-								$h .= '<div class="npk-reference-plant">'.\plant\PlantUi::getVignette($eToolboxFertilizationCrop['plant'], '1.25rem').' '.encode($eToolboxFertilizationCrop['plant']['name']).'</div>';
-							} else {
-								$h .= '<div></div>';
-							}
+							$h .= '<div class="npk-reference-name">';
+								if($first) {
+									$h .= \main\DesignUi::getVignette('div', \plant\PlantUi::getVignette($eToolboxFertilizationCrop['plant'], '1.25rem'), '<span class="npk-reference-plant util-list-subject">'.encode($eToolboxFertilizationCrop['plant']['name']).'</span>');
+								}
+							$h .= '</div>';
 
-							$h .= '<div class="color-muted">'.self::getYieldLabel($eToolboxFertilizationYield).self::getExceeded($exceeded).'</div>';
-							$h .= '<div class="text-end">'.($eToolboxFertilizationYield['yield'] === NULL ? '' : '<span class="util-unit">'.s("{value} t/ha", \util\TextUi::number((float)$eToolboxFertilizationYield['yield'], NULL)).'</span>').'</div>';
+							$h .= '<div class="npk-reference-conduct color-muted"><div class="npk-reference-label">'.self::getYieldLabel($eToolboxFertilizationYield).'</div>'.self::getExceeded($exceeded).'</div>';
+							$h .= '<div class="npk-reference-yield text-end">'.($eToolboxFertilizationYield['yield'] === NULL ? '' : '<span class="util-unit">'.s("{value} t/ha", \util\TextUi::number((float)$eToolboxFertilizationYield['yield'], NULL)).'</span>').'</div>';
 							$h .= $this->getElementCells($mobilized, FALSE);
 							$h .= '<div class="npk-reference-mark">'.self::getConfidence($mobilizedConfidence).'</div>';
 							$h .= $this->getElementCells($exported, TRUE);
 							$h .= '<div class="npk-reference-mark util-table-veil">'.($exportedConfidence === NULL ? '' : self::getConfidence($exportedConfidence)).'</div>';
+							$h .= \main\DesignUi::getFoldHead('', class: 'npk-reference-toggle util-table-stack-card-only');
 							$h .= '<div class="npk-reference-sources font-sm">'.self::getSourceList($this->getYieldSources($eToolboxFertilizationCrop, $eToolboxFertilizationYield)).'</div>';
 
 						$h .= '</div>';
@@ -347,7 +351,7 @@ class FertilizationUi {
 					$h .= '<b>'.self::getConfidenceName($level).'</b>';
 					$h .= '<span>'.match($level) {
 						FertilizationLib::CONFIDENCE_HIGH => s("Plusieurs sources cohérentes entre elles"),
-						FertilizationLib::CONFIDENCE_MEDIUM => s("Une seule source ou agrégé à partir de sources différentes qui ne se recouvrent pas"),
+						FertilizationLib::CONFIDENCE_MEDIUM => s("Une seule source, ou une source différente par élément"),
 						FertilizationLib::CONFIDENCE_LOW => s("Sources différentes et l'exporté dépasse le mobilisé"),
 					}.'</span>';
 				$h .= '</div>';
@@ -388,7 +392,7 @@ class FertilizationUi {
 			return '';
 		}
 
-		return '<div class="util-annotation">'.s("L'exporté dépasse le mobilisé en {elements}", ['elements' => self::getElementList($exceeded)]).'</div>';
+		return '<div class="npk-reference-exceeded util-annotation">'.s("L'exporté dépasse le mobilisé en {elements}", ['elements' => self::getElementList($exceeded)]).'</div>';
 
 	}
 
@@ -457,11 +461,11 @@ class FertilizationUi {
 
 	/**
 	 * Le bouton du document d'une matière, dans la dernière colonne du tableau des matières, le nom du
-	 * document écrit dessous.
+	 * document écrit dessous. Au téléphone, ce nom suffit devant l'icône : le mot du bouton s'y répèterait à chaque rang.
 	 */
 	protected static function getSource(\reference\ToolboxFertilizationSource $eToolboxFertilizationSource): string {
 
-		$h = '<a '.attr('href', $eToolboxFertilizationSource['url']).' target="_blank" class="btn btn-sm btn-outline-primary">'.s("Source").' '.\Asset::icon('box-arrow-up-right').'</a>';
+		$h = '<a '.attr('href', $eToolboxFertilizationSource['url']).' target="_blank" class="btn btn-sm btn-outline-primary"><span class="util-table-stack-table-only">'.s("Source").' </span>'.\Asset::icon('box-arrow-up-right').'</a>';
 		$h .= '<div class="util-annotation">'.encode($eToolboxFertilizationSource['name']).'</div>';
 
 		return $h;
@@ -474,7 +478,7 @@ class FertilizationUi {
 	 */
 	protected static function getSourceList(array $sources): string {
 
-		return implode('<br/>', self::getSourceLinks($sources));
+		return implode('', array_map(fn(string $link) => '<div class="npk-reference-source">'.$link.'</div>', self::getSourceLinks($sources)));
 
 	}
 
@@ -543,43 +547,42 @@ class FertilizationUi {
 
 	/**
 	 * Tout le référentiel des matières : la teneur, puis la part disponible la première année, puis le
-	 * lien vers le document.
+	 * lien vers le document. Sous 768 px, chaque matière se lit en rang, son nom et son document au-dessus de ses cinq
+	 * valeurs, qui restent sous la tête du tableau.
 	 */
 	protected function getMaterialReference(\Collection $cToolboxFertilizationMaterial): string {
 
-		$h = '<div class="util-overflow-sm">';
-			$h .= '<div class="util-table util-table-even npk-reference-materials">';
+		$h = '<div class="util-table util-table-stack util-table-stack-headed util-list-cards util-table-stack-bands npk-reference-materials">';
 
-				$h .= '<div class="util-table-head util-table-groups">';
-					$h .= '<div></div>';
-					$h .= '<div class="npk-reference-group">'.s("Teneur").'</div>';
-					$h .= '<div class="npk-reference-group npk-reference-group-2 util-table-veil">'.s("Disponible la première année").'</div>';
-					$h .= '<div></div>';
-				$h .= '</div>';
-
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Matière").'</div>';
-					$h .= $this->getElementHeads(FALSE);
-					$h .= '<div class="text-end util-table-veil">'.self::getElementHead('nitrogen').'</div>';
-					$h .= '<div class="text-end util-table-veil">'.self::getElementHead('phosphate').'</div>';
-					$h .= '<div></div>';
-				$h .= '</div>';
-
-				foreach($cToolboxFertilizationMaterial as $eToolboxFertilizationMaterial) {
-
-					[$contents, $availables] = $this->getMaterialColumns($eToolboxFertilizationMaterial);
-
-					$h .= '<div class="util-table-row">';
-						$h .= '<div>'.encode($eToolboxFertilizationMaterial['name']).'</div>';
-						$h .= $this->getElementCells($contents, FALSE);
-						$h .= '<div class="text-end util-table-veil">'.$availables[0].'</div>';
-						$h .= '<div class="text-end util-table-veil">'.$availables[1].'</div>';
-						$h .= '<div>'.self::getSource($eToolboxFertilizationMaterial['source']).'</div>';
-					$h .= '</div>';
-
-				}
-
+			$h .= '<div class="util-table-head util-table-groups npk-reference-head">';
+				$h .= '<div class="util-table-stack-table-only"></div>';
+				$h .= '<div class="npk-reference-group">'.s("Teneur").'</div>';
+				$h .= '<div class="npk-reference-group npk-reference-group-2 util-table-veil">'.s("Disponible la première année").'</div>';
+				$h .= '<div class="util-table-stack-table-only"></div>';
 			$h .= '</div>';
+
+			$h .= '<div class="util-table-head npk-reference-head">';
+				$h .= '<div class="util-table-stack-table-only">'.s("Matière").'</div>';
+				$h .= $this->getElementHeads(FALSE);
+				$h .= '<div class="text-end util-table-veil">'.self::getElementHead('nitrogen').'</div>';
+				$h .= '<div class="text-end util-table-veil">'.self::getElementHead('phosphate').'</div>';
+				$h .= '<div class="util-table-stack-table-only"></div>';
+			$h .= '</div>';
+
+			foreach($cToolboxFertilizationMaterial as $eToolboxFertilizationMaterial) {
+
+				[$contents, $availables] = $this->getMaterialColumns($eToolboxFertilizationMaterial);
+
+				$h .= '<div class="util-table-row npk-reference-row">';
+					$h .= '<div class="npk-reference-name"><span class="util-list-subject">'.encode($eToolboxFertilizationMaterial['name']).'</span></div>';
+					$h .= $this->getElementCells($contents, FALSE);
+					$h .= '<div class="npk-reference-value text-end util-table-veil">'.$availables[0].'</div>';
+					$h .= '<div class="npk-reference-value text-end util-table-veil">'.$availables[1].'</div>';
+					$h .= '<div class="npk-reference-document">'.self::getSource($eToolboxFertilizationMaterial['source']).'</div>';
+				$h .= '</div>';
+
+			}
+
 		$h .= '</div>';
 
 		return $h;
@@ -611,7 +614,7 @@ class FertilizationUi {
 		$h = '';
 
 		foreach(FertilizationLib::ELEMENTS as $position => $element) {
-			$h .= '<div class="text-end'.($veil ? ' util-table-veil' : '').'">'.self::getBadge($element, $values[$position]).'</div>';
+			$h .= '<div class="npk-reference-value text-end'.($veil ? ' util-table-veil' : '').'">'.self::getBadge($element, $values[$position]).'</div>';
 		}
 
 		return $h;
@@ -1055,7 +1058,7 @@ class FertilizationUi {
 		$name = $eToolboxFertilizationMaterial['name'] ?? NULL;
 
 		return $form->group(
-			$name === NULL ? s("Composition") : s("Composition de {value}", encode($name)),
+			$name === NULL ? s("Composition") : s("{value}, composition", encode($name)),
 			'<div class="fertilization-composition">'.$fields.'</div>',
 			['data-wrapper' => 'nitrogen['.$index.'] phosphate['.$index.'] potash['.$index.']']
 		);

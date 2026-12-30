@@ -20,11 +20,53 @@ Class LineLib extends LineCrud {
 
 	}
 
-	public static function createIgnore(Line $e): void {
+	/** Rend 1 pour une ligne neuve, 0 quand la facture porte déjà une ligne sous cet identifiant. */
+	public static function createIgnore(Line $e): int {
 
-		Line::model()
+		return Line::model()
 			->option('add-ignore')
 			->insert($e);
+
+	}
+
+	/**
+	 * Une écriture ou une déclaration de TVA est-elle déjà faite de ces lignes ? Une ligne ajoutée ensuite les
+	 * contredirait : pièce importée à l'engagement, règlement importé ou passé au cahier de caisse, charge constatée à la
+	 * clôture, taxe déduite par une déclaration. Une structure sans comptabilité n'a ni exercice ni déclaration, et sa base
+	 * n'en porte pas les tables.
+	 */
+	public static function isWritten(Invoicing $eInvoicing): bool {
+
+		$eInvoicing->expects(['date', 'accountingHash', 'pdpStatus']);
+
+		if($eInvoicing['accountingHash'] !== NULL) {
+			return TRUE;
+		}
+
+		$isPaymentWritten = \payment\Payment::model()
+			->whereStructure(\structure\Structure::getConnected())
+			->whereInvoicing($eInvoicing)
+			->or(
+				fn() => $this->whereAccountingHash('!=', NULL),
+				fn() => $this->whereCash('!=', NULL)
+			)
+			->exists();
+
+		if($isPaymentWritten) {
+			return TRUE;
+		}
+
+		$base = Line::model()->getDatabase();
+
+		return (
+			(
+				\data\SchemaLib::hasTable($base, \financialYear\FinancialYear::model()->getTable()) and
+				self::isHistoryAccrued($eInvoicing)
+			) or (
+				\data\SchemaLib::hasTable($base, \vat\DeclarationPurchase::model()->getTable()) and
+				\vat\DeclarationPurchaseLib::isTraced($eInvoicing)
+			)
+		);
 
 	}
 
@@ -43,7 +85,8 @@ Class LineLib extends LineCrud {
 	 * @param $withMarked les lignes dont le compte vient de l'historique se recalculent aussi
 	 *   (`updateCouplesByHistory()`)
 	 * @return array<int, array<string, int>> pour chaque ligne sans compte qui en a un historique, chaque
-	 *   compte avec le nombre des autres factures qui le portent, du plus porté au moins porté
+	 *   compte avec le nombre des autres factures qui le portent, du plus porté au moins porté et, à égalité,
+	 *   dans l'ordre du plan comptable
 	 */
 	public static function getHistory(\Collection $cInvoicing, bool $withMarked = FALSE): array {
 
@@ -113,6 +156,8 @@ Class LineLib extends LineCrud {
 			}
 
 			if($counts !== []) {
+				// arsort() garde à égalité l'ordre de ksort(), celui du texte : 6021 passe avant 61
+				ksort($counts, SORT_STRING);
 				arsort($counts);
 				$history[$eLine['id']] = $counts;
 			}

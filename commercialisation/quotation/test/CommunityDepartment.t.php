@@ -548,8 +548,8 @@ class CommunityDepartmentTest extends \Test {
 	 * ferme 7 ni une structure du décor, que `StructureLib::getInstalledSql()` exclut par construction.
 	 *
 	 * Écrite en direct : `StructureLib::create()` crée la base `structure_<id>`, dont le
-	 * `CREATE DATABASE` validerait la transaction. L'arrêté ne lit d'elle que son type, son statut et son
-	 * adresse.
+	 * `CREATE DATABASE` validerait la transaction. L'arrêté ne lit d'elle que son type, son statut, son
+	 * consentement au partage de données et son adresse.
 	 */
 	private function createWitness(string $producerType): \structure\Structure {
 
@@ -561,6 +561,7 @@ class CommunityDepartmentTest extends \Test {
 			'legalEmail' => 'zztest.temoin.'.$producerType.'@example.org',
 			'legalPostcode' => '69003',
 			'legalCountry' => new \user\Country(['id' => \user\UserSetting::FR]),
+			'consentData' => TRUE,
 			'status' => \structure\Structure::ACTIVE,
 		]);
 

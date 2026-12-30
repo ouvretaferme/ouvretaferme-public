@@ -10,7 +10,20 @@ class PaymentTransactionUi {
 
 	}
 
-	public static function getPaymentMethodName(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $withRefund = FALSE, bool $linkCashflow = FALSE, bool $isGrouped = FALSE): ?string {
+	/**
+	 * @param bool $withDeposit La marque d'un acompte (« Acompte facturé », « Avoir d'acompte ») renvoie à une pièce de la
+	 * structure : le client, qui lit l'échéancier de sa commande, ne la reçoit pas.
+	 */
+	public static function getPaymentMethodName(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $withRefund = FALSE, bool $linkCashflow = FALSE, bool $isGrouped = FALSE, bool $withDeposit = TRUE): ?string {
+		return implode('<br />', self::getPaymentMethodNames($e, $withRefund, $linkCashflow, $isGrouped, $withDeposit));
+	}
+
+	/**
+	 * Les moyens d'une pièce, un par ligne, pour un écran qui pose chaque ligne lui-même.
+	 *
+	 * @return list<string>
+	 */
+	public static function getPaymentMethodNames(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $withRefund = FALSE, bool $linkCashflow = FALSE, bool $isGrouped = FALSE, bool $withDeposit = TRUE): array {
 
 		$e->expects(['cPayment']);
 
@@ -39,12 +52,12 @@ class PaymentTransactionUi {
 
 			}
 
-			$payment = self::getSinglePaymentMethodName($ePayment, $e['cPayment'], $e, $withRefund, $linkCashflow, $isGrouped);
+			$payment = self::getSinglePaymentMethodName($ePayment, $e['cPayment'], $e, $withRefund, $linkCashflow, $isGrouped, $withDeposit);
 
 			$paymentList[] = $payment;
 		}
 
-		return implode('<br />', $paymentList);
+		return $paymentList;
 
 	}
 
@@ -131,7 +144,7 @@ class PaymentTransactionUi {
 	 * l'appelant le refuse quand le règlement est déjà dans un lien, un lien ne s'imbriquant pas dans un autre. $isGrouped est la ligne d'une vente qui montre
 	 * le règlement de sa facture groupée : un remboursement n'y ajoute pas le montant payé, qui couvre d'autres ventes.
 	 */
-	public static function getSinglePaymentMethodName(Payment $ePayment, \Collection $cPayment, \selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $withRefund = FALSE, bool $linkCashflow = FALSE, bool $isGrouped = FALSE): string {
+	public static function getSinglePaymentMethodName(Payment $ePayment, \Collection $cPayment, \selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $withRefund = FALSE, bool $linkCashflow = FALSE, bool $isGrouped = FALSE, bool $withDeposit = TRUE): string {
 
 		$isMarket = ($e instanceof \selling\Sale and $e->isMarket());
 		$isHandledByMarketSales = $ePayment->isHandledByMarketSales($isMarket);
@@ -158,13 +171,13 @@ class PaymentTransactionUi {
 
 		// L'acompte reste une pièce émise une fois la facture finale faite, mais la facture d'acompte ne renvoie pas à elle-même
 		if(
+			$withDeposit and
 			$ePayment['invoiceProfile'] === Payment::DEPOSIT and
 			($e instanceof \selling\Invoice and $ePayment['invoice']->is($e)) === FALSE
 		) {
 
-			// Un règlement négatif est noté sur l'avoir qui annule la facture d'acompte, à la résiliation (`\pass\PassLib::cancel()`),
-			// où son mode dit le remboursement, comme sur un règlement annulé (`\pass\PassLib::cancelPayment()`)
-			$deposit = ($ePayment['amountIncludingVat'] < 0.0) ? s("Acompte annulé") : s("Acompte facturé");
+			// Un règlement négatif est noté sur l'avoir qui annule la facture d'acompte, où son mode dit le remboursement
+			$deposit = ($ePayment['amountIncludingVat'] < 0.0) ? s("Avoir d'acompte") : s("Acompte facturé");
 
 			if($linkCashflow) {
 				$payment .= ' <a href="'.\selling\InvoiceUi::url($ePayment['invoice']).'" class="badge badge-primary">'.$deposit.'</a>';
@@ -182,32 +195,38 @@ class PaymentTransactionUi {
 	}
 
 	/**
-	 * La teinte d'un état de règlement. Elle vit ici et non dans une feuille de package : la même
+	 * La couleur d'un état de règlement. Elle vit ici et non dans une feuille de package : la même
 	 * marque sert la vente, la facture et la facture électronique, qui ne se connaissent pas. Un
 	 * règlement commencé ne doit pas plus qu'un règlement attendu : il prend la teinte de « Non
 	 * payé », et l'orange ne dit que ce qui est faux, un trop-perçu.
 	 */
-	public static function getPaymentStatusTint(string $paymentStatus): string {
+	private static function getPaymentStatusColor(string $paymentStatus): string {
 
 		return match($paymentStatus) {
-			\selling\Sale::PAID, \selling\Sale::DEDUCTED, \selling\Sale::SETTLED => 'badge-success',
-			\selling\Sale::OVERPAID => 'badge-warning',
-			\selling\Sale::NEVER_PAID => 'badge-primary',
-			\selling\Sale::FAILED => 'badge-danger',
-			\selling\Sale::NOT_PAID, \selling\Sale::PARTIAL_PAID => 'badge-neutral',
+			\selling\Sale::PAID, \selling\Sale::DEDUCTED, \selling\Sale::SETTLED => 'success',
+			\selling\Sale::OVERPAID => 'warning',
+			\selling\Sale::NEVER_PAID => 'primary',
+			\selling\Sale::FAILED => 'danger',
+			\selling\Sale::NOT_PAID, \selling\Sale::PARTIAL_PAID => 'muted',
 		};
 
 	}
 
+	public static function getPaymentStatusTint(string $paymentStatus): string {
+		return \main\DesignUi::getBadgeTint(self::getPaymentStatusColor($paymentStatus));
+	}
+
 	/**
 	 * Le trop-perçu ne se chiffre que pour la structure (`withOverpaid`) : la commande et l'espace de
-	 * l'adhérent gardent la seule marque.
+	 * l'adhérent gardent la seule marque. Ce qui reste à rendre sur l'avoir d'un abonnement (`refundLeftShown`) se chiffre de
+	 * même, sous À rembourser, quand une part en est déduite ou déjà rendue. Celui dont une part est rendue et le reste déduit
+	 * (`refundedShown`) se dit Remboursé, chiffré de ce qu'il a rendu.
 	 *
 	 * @param ?string $paymentStatus L'état que l'appelant a décidé à la place de celui de la pièce, quand
 	 * elle n'est qu'une part d'un ensemble dont il juge le règlement.
 	 * @param bool $withDate La marque dit la date du dernier règlement, sauf là où la place manque.
 	 */
-	public static function getPaymentStatusBadge(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $withOverpaid = FALSE, ?string $paymentStatus = NULL, bool $withDate = TRUE): string {
+	public static function getPaymentStatusBadge(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $withOverpaid = FALSE, ?string $paymentStatus = NULL, bool $withDate = TRUE, string $class = ''): string {
 
 		$paymentStatus ??= $e['paymentStatus'];
 
@@ -219,13 +238,34 @@ class PaymentTransactionUi {
 		// Le trop-perçu d'une vente annulée, que la page chiffre (`SaleLib::fillPaymentStatusShown()`), celui de la pièce sinon
 		$overpaid = ($withOverpaid and $paymentStatus === \selling\Sale::OVERPAID) ? ($e['overpaidShown'] ?? $e->getOverpaid()) : NULL;
 		// Ce qu'un avoir déduit d'un abonnement a déjà rendu au client, que la page chiffre (`SaleLib::fillPaymentStatusShown()`)
-		$refunded = ($paymentStatus === \selling\Sale::PARTIAL_PAID) ? ($e['refundedShown'] ?? NULL) : NULL;
+		$refund = ($paymentStatus === \selling\Sale::PARTIAL_PAID) ? ($e['refundedShown'] ?? NULL) : NULL;
 
-		// Une marque se pose aussi d'un état seul, sur une pièce construite sans montant (« Marquer payé » d'un menu)
+		$refundLeft = $e['refundLeftShown'] ?? NULL;
+
+		$isRefundLeft = (
+			$withOverpaid and
+			$refundLeft !== NULL and
+			$refundLeft > 0.0 and
+			in_array($paymentStatus, [\selling\Sale::NOT_PAID, \selling\Sale::PARTIAL_PAID], TRUE)
+		);
+
+		if($isRefundLeft) {
+			$paymentStatus = \selling\Sale::NOT_PAID;
+			$refund = ($refundLeft === round(abs($e['priceIncludingVat']), 2)) ? NULL : $refundLeft;
+		} else if($refund !== NULL) {
+			// « En partie » annoncerait un reste à rendre : il est déduit, et le montant dit ce qui a été rendu
+			$paymentStatus = \selling\Sale::PAID;
+		}
+
+		// Une marque se pose aussi d'un état seul, sur une pièce construite sans montant (« Marquer payé » d'un menu). Une
+		// facture électronique ne se lit comme un avoir que si la page y a posé ce qui reste à rendre sur celui d'un abonnement
 		$isRefund = (
-			$e instanceof \invoicing\Invoicing === FALSE and
-			$e->offsetExists('priceIncludingVat') and
-			$e['priceIncludingVat'] < 0.0
+			$refundLeft !== NULL or
+			(
+				$e instanceof \invoicing\Invoicing === FALSE and
+				$e->offsetExists('priceIncludingVat') and
+				$e['priceIncludingVat'] < 0.0
+			)
 		);
 
 		// Un avoir annulé ne rend plus rien au client : À rembourser ne le retient pas (`SaleLib::getByStructure()`), et sa
@@ -239,9 +279,8 @@ class PaymentTransactionUi {
 			$isRefund = FALSE;
 		}
 
-		// L'avoir d'une facture d'acompte annule un règlement noté (`\pass\PassLib::cancelPayment()`) ou l'acompte d'un
-		// abonnement résilié, remboursé ou non. Comme pour `priceIncludingVat`, une marque peut se poser sur une pièce
-		// construite sans la colonne
+		// L'avoir d'une facture d'acompte annule le règlement qu'elle facturait, que l'argent soit rendu ou non. Comme pour
+		// `priceIncludingVat`, une marque peut se poser sur une pièce construite sans la colonne
 		$isDepositCreditNote = (
 			$isRefund and
 			$e instanceof \selling\Invoice and
@@ -254,11 +293,14 @@ class PaymentTransactionUi {
 		// pas de date plutôt qu'une date fausse
 		if($paymentStatus === \selling\Sale::SETTLED) {
 			$paidAt = ($e instanceof \invoicing\Invoicing) ? NULL : $e['settledShown']['settledAt'];
+		} else if($isRefundLeft) {
+			// La date est celle de la part déjà rendue, et la marque dit celle qui ne l'est pas
+			$paidAt = NULL;
 		} else {
 			$paidAt = $e['paidAt'];
 		}
 
-		return self::getPaymentStatusBadgeByStatus($paymentStatus, $withDate ? $paidAt : NULL, $isPurchase, $overpaid, $isRefund, $isDepositCreditNote, $refunded);
+		return self::getPaymentStatusBadgeByStatus($paymentStatus, $withDate ? $paidAt : NULL, $isPurchase, $overpaid, $isRefund, $isDepositCreditNote, $refund, $class);
 
 	}
 
@@ -267,9 +309,10 @@ class PaymentTransactionUi {
 	 * a payé trop, pas elle qui a trop perçu. Un écart connu s'accole à la marque, qui reste celle des
 	 * autres états. Une pièce négative, un avoir, est remboursée au client (`$isRefund`), sauf l'avoir d'une facture
 	 * d'acompte (`$isDepositCreditNote`), réglé comme une échéance : le mot vaut pour une annulation, où rien n'est rendu,
-	 * comme pour un remboursement. `$refunded` chiffre ce qu'un avoir remboursé en partie a rendu.
+	 * comme pour un remboursement. `$refund` chiffre l'avoir d'un abonnement : ce qu'il a rendu, sous Remboursé, ou ce qu'il
+	 * lui reste à rendre, sous À rembourser.
 	 */
-	public static function getPaymentStatusBadgeByStatus(string $status, ?string $paidAt, bool $isPurchase, ?float $overpaid, bool $isRefund = FALSE, bool $isDepositCreditNote = FALSE, ?float $refunded = NULL): string {
+	public static function getPaymentStatusBadgeByStatus(string $status, ?string $paidAt, bool $isPurchase, ?float $overpaid, bool $isRefund = FALSE, bool $isDepositCreditNote = FALSE, ?float $refund = NULL, string $class = ''): string {
 
 		\Asset::css('payment', 'payment.css');
 
@@ -289,20 +332,23 @@ class PaymentTransactionUi {
 			return '<span class="payment-status">'.\main\DesignUi::getSplitBadge($label, \util\TextUi::money($overpaid), 'warning', 'payment-status').'</span>';
 		}
 
-		if($refunded !== NULL) {
-			return '<span class="payment-status">'.\main\DesignUi::getSplitBadge($label, \util\TextUi::money($refunded), 'muted', 'payment-status').'</span>';
+		if($refund !== NULL) {
+			return '<span class="payment-status">'.\main\DesignUi::getSplitBadge($label, \util\TextUi::money($refund), self::getPaymentStatusColor($status), 'payment-status').'</span>';
 		}
 
-		return self::getPaymentStatusBadgeLabel($status, $label);
+		return self::getPaymentStatusBadgeLabel($status, $label, $class);
 
 	}
 
-	/** La pastille d'un état de règlement sous un libellé que l'appelant choisit (« Rien à régler » d'une facture à 0 €). */
-	public static function getPaymentStatusBadgeLabel(string $status, string $label): string {
+	/**
+	 * La pastille d'un état de règlement sous un libellé que l'appelant choisit (« Rien à régler » d'une facture à 0 €).
+	 * `$class` la réduit à son texte au téléphone (badge-text-sm-down).
+	 */
+	public static function getPaymentStatusBadgeLabel(string $status, string $label, string $class = ''): string {
 
 		\Asset::css('payment', 'payment.css');
 
-		return '<span class="badge '.self::getPaymentStatusTint($status).' badge-dot payment-status">'.$label.'</span>';
+		return '<span class="badge '.self::getPaymentStatusTint($status).' badge-dot'.($class === '' ? '' : ' '.$class).' payment-status">'.$label.'</span>';
 
 	}
 
@@ -337,6 +383,24 @@ class PaymentTransactionUi {
 
 	}
 
+	// Le dû en avoir se mesure sur la facture : l'envoi à la plateforme agréée lui laisse ses ventes et leurs avoirs. Une
+	// facture reçue n'en a pas.
+	private static function getInvoicingRefundBadge(\invoicing\Invoicing $eInvoicing): string {
+
+		if($eInvoicing['invoice']->empty()) {
+			return '';
+		}
+
+		$eInvoice = new \selling\Invoice([
+			'id' => $eInvoicing['invoice']['id'],
+			'netPriceIncludingVat' => $eInvoicing['netPriceIncludingVat'],
+			'cPayment' => $eInvoicing['cPayment'],
+		]);
+
+		return OnlineRefundUi::getBadge($eInvoice).TerminalUi::getBadge($eInvoice);
+
+	}
+
 	/**
 	 * La zone de règlement d'une vente, d'une facture ou d'une facture électronique.
 	 *
@@ -355,10 +419,25 @@ class PaymentTransactionUi {
 	 * @param Method $methodAwaited Le moyen qu'une pièce sans règlement attend sans en recevoir à la main
 	 * (`\selling\SaleLib::fillPaymentMethodAwaited()`) : la zone le nomme, non payé, comme un règlement noté qui ne l'est pas encore.
 	 *
+	 * @param ?string $chooseLabel Le libellé du bouton d'une pièce sans règlement, quand l'appelant nomme le geste
+	 * autrement que « Choisir » (« Noter le règlement » de la fiche d'un abonnement).
+	 * @param ?string $origin L'écran d'où s'ouvre le panneau, que le bouton lui passe pour qu'il y rende la main
+	 * (`PaymentPageLib::doUpdatePaymentCollection()`).
+	 * @param bool $withChoose FALSE quand l'appelant porte déjà le geste ailleurs, comme l'échéancier d'un abonnement réglé
+	 * en plusieurs fois, ou quand la pièce n'attend aucun règlement, comme une finale que ses avoirs couvrent
+	 * (`\selling\InvoiceUi::isCovered()`) : la zone sans règlement n'a pas de bouton.
+	 * @param bool $withRefundBadge FALSE quand l'écran dit déjà ailleurs le remboursement ou la contestation d'une facture
+	 * électronique, ou n'en dit rien. Une vente et une facture reçoivent leur pastille par `$afterStatus`.
+	 * @param string $afterStatus La pastille d'un remboursement ou d'une contestation, sur sa ligne sous l'état : à côté,
+	 * elle élargirait la colonne d'une liste, qui sortirait de son cadre. La carte du téléphone la garde à côté de l'état.
+	 * @param string $stateMark La marque qui ne se sépare pas de l'état, comme celle d'une vente retrouvée par son encaissement.
+	 *
 	 * Une finale d'abonnement soldée par ses avoirs (`\selling\Sale::SETTLED`) n'attend plus de règlement : la zone dit
-	 * son état sans ouvrir le panneau.
+	 * son état, et n'ouvre le panneau que pour corriger un règlement que la facture porte
+	 * (`\selling\Invoice::acceptCorrectPayment()`). L'avoir d'un abonnement ne l'ouvre plus sans rien à rendre ni à corriger, là
+	 * où il se refuse (`Payment::acceptRefundPanel()`).
 	 */
-	public static function getPaymentBox(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $optimize = FALSE, string $afterStatus = '', string $buttons = '', bool $withNotPaid = TRUE, bool $isGrouped = FALSE, bool $primary = FALSE, bool $stateOnlyCard = FALSE, ?string $paymentStatus = NULL, bool $withOverpaid = TRUE, bool $manual = TRUE, Method $methodAwaited = new Method()): string {
+	public static function getPaymentBox(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, bool $optimize = FALSE, string $afterStatus = '', string $buttons = '', bool $withNotPaid = TRUE, bool $isGrouped = FALSE, bool $primary = FALSE, bool $stateOnlyCard = FALSE, ?string $paymentStatus = NULL, bool $withOverpaid = TRUE, bool $manual = TRUE, Method $methodAwaited = new Method(), ?string $chooseLabel = NULL, ?string $origin = NULL, bool $withChoose = TRUE, bool $withRefundBadge = TRUE, string $stateMark = ''): string {
 
 		$e->expects([
 			'paymentStatus',
@@ -373,12 +452,23 @@ class PaymentTransactionUi {
 
 		$updatable = (
 			$manual and
-			$status !== \selling\Sale::SETTLED and
+			(
+				$status !== \selling\Sale::SETTLED or
+				($e instanceof \selling\Invoice and $e->acceptCorrectPayment())
+			) and
+			Payment::acceptRefundPanel($e) and
 			$e->canUpdatePayment() and
 			$e->acceptUpdatePayment()
 		);
 
 		$url = self::getPrefix($e).':updatePayment?id='.$e['id'];
+
+		if(
+			$e instanceof \invoicing\Invoicing and
+			$withRefundBadge
+		) {
+			$afterStatus .= self::getInvoicingRefundBadge($e);
+		}
 
 		if($status === \selling\Sale::NEVER_PAID) {
 
@@ -386,18 +476,26 @@ class PaymentTransactionUi {
 
 		} else if($e['cPayment']->empty()) {
 
-			if($updatable) {
+			if($updatable and $withChoose) {
+
+				// Sur une facture électronique, `origin` serait recouvert : la réécriture des écrans de structure pose le sien
+				$parameter = ($e instanceof \invoicing\Invoicing) ? 'paymentOrigin' : 'origin';
+				$chooseUrl = ($origin === NULL) ? $url : $url.'&'.$parameter.'='.urlencode($origin);
 
 				$choose = $primary ?
-					'<a href="'.$url.'" class="btn btn-sm btn-primary">'.s("Choisir le mode de règlement").'</a>' :
-					'<a href="'.$url.'" class="btn btn-sm btn-outline-primary">'.s("Choisir").'</a>';
+					'<a href="'.$chooseUrl.'" class="btn btn-sm btn-primary">'.($chooseLabel ?? s("Choisir le mode de règlement")).'</a>' :
+					'<a href="'.$chooseUrl.'" class="btn btn-sm btn-outline-primary">'.($chooseLabel ?? s("Choisir")).'</a>';
 
 				$h .= ($buttons === '') ? $choose : '<div class="flex-buttons">'.$choose.$buttons.'</div>';
-				$h .= $afterStatus;
+				$h .= $stateMark.$afterStatus;
+
+			} else if($updatable) {
+
+				$h .= $stateMark.$afterStatus;
 
 			} else if($methodAwaited->notEmpty()) {
 
-				$statusBadge = PaymentTransactionUi::getPaymentStatusBadge($e, paymentStatus: $status ?? \selling\Sale::NOT_PAID).$afterStatus;
+				$statusBadge = PaymentTransactionUi::getPaymentStatusBadge($e, paymentStatus: $status ?? \selling\Sale::NOT_PAID).$stateMark.$afterStatus;
 
 				$h .= '<div>';
 					$h .= MethodUi::getName($methodAwaited);
@@ -414,9 +512,7 @@ class PaymentTransactionUi {
 				$h .= '<div>';
 			}
 
-				$withRefund = ($e instanceof \invoicing\Invoicing) === FALSE;
-
-				$h .= PaymentTransactionUi::getPaymentMethodName($e, withRefund: $withRefund, linkCashflow: $updatable === FALSE, isGrouped: $isGrouped);
+				$h .= PaymentTransactionUi::getPaymentMethodName($e, withRefund: TRUE, linkCashflow: $updatable === FALSE, isGrouped: $isGrouped);
 
 				if(
 					$e instanceof \selling\Sale and
@@ -435,21 +531,29 @@ class PaymentTransactionUi {
 					$cardBadge = $stateOnlyCard ? PaymentTransactionUi::getPaymentStatusBadge($e, withOverpaid: $withOverpaid, paymentStatus: $status, withDate: FALSE) : '';
 				}
 
-				$statusBadge .= $afterStatus;
+				$statusBadge .= $stateMark;
 
-				if($statusBadge) {
+				if($statusBadge !== '' or $afterStatus !== '') {
 
 					if(
 						$optimize and
 						$e['cPayment']->count() === 1 and
-						($withRefund and $e['cPayment']->first()->isDisputeLost()) === FALSE and
-						($withRefund and $e['cPayment']->first()->isRefundedByPartner()) === FALSE and
+						$e['cPayment']->first()->isDisputeLost() === FALSE and
+						$e['cPayment']->first()->isRefundedByPartner() === FALSE and
 						$status !== \selling\Sale::PARTIAL_PAID and
 						$status !== \selling\Sale::OVERPAID
 					) {
-						$h .= '  '.$statusBadge;
+						$h .= '  '.$statusBadge.$afterStatus;
 					} else {
-						$h .= '<div class="btn-lines-state">'.$statusBadge.'</div>';
+
+						foreach([$statusBadge, $afterStatus] as $line) {
+
+							if($line !== '') {
+								$h .= '<div class="btn-lines-state">'.$line.'</div>';
+							}
+
+						}
+
 					}
 
 				}
@@ -461,8 +565,11 @@ class PaymentTransactionUi {
 			}
 
 			// Deux rendus que le socle choisit au palier de la liste : dans la zone entière, l'état ne se sépare pas du moyen.
-			if($stateOnlyCard and $statusBadge !== '') {
-				$cardBadge .= $afterStatus;
+			if(
+				$stateOnlyCard and
+				($statusBadge !== '' or $afterStatus !== '')
+			) {
+				$cardBadge .= $stateMark.$afterStatus;
 				$h = '<div class="util-table-stack-table-only">'.$h.'</div>';
 				$h .= $updatable ?
 					'<a href="'.$url.'" class="util-table-stack-card-only">'.$cardBadge.'</a>' :
@@ -478,17 +585,18 @@ class PaymentTransactionUi {
 	/**
 	 * La zone de règlement d'une pièce dont la liste dit un autre état que le sien (`SaleLib::fillPaymentStatusShown()`,
 	 * `InvoiceLib::fillPaymentStatusShown()`) : sans règlement, la zone n'a pas de marque, et l'état décidé s'y ajoute.
-	 * À rembourser ne s'ajoute qu'à une zone vide, où le choix du règlement n'est pas déjà le geste qui reste à faire.
-	 * Sous Soldée, la zone détaille ce qui est réglé et ce que les avoirs déduisent (`getSettledDetail()`).
+	 * À rembourser ne s'ajoute qu'à une zone vide, où le choix du règlement n'est pas déjà le geste qui reste à faire, et à
+	 * l'avoir d'un abonnement (`refundLeftShown`), dont le montant ne dit pas ce qui reste à rendre.
+	 * Sous Soldée et sous le trop-perçu d'une finale, la zone détaille ce que les avoirs déduisent (`getCoveredDetail()`).
 	 */
 	public static function getPaymentBoxShown(\selling\Sale|\selling\Invoice $e, ?string $paymentStatusShown, string $paymentBox): string {
 
-		$detail = ($paymentStatusShown === \selling\Sale::SETTLED) ? '<div class="util-annotation">'.self::getSettledDetail($e['settledShown']).'</div>' : '';
+		$detail = self::getCoveredDetail($e['settledShown'] ?? NULL, $e['deductedShown'] ?? NULL);
 
 		if(
 			$paymentStatusShown === NULL or
 			$e['cPayment']->notEmpty() or
-			($paymentStatusShown === \selling\Sale::NOT_PAID and $paymentBox !== '')
+			($paymentStatusShown === \selling\Sale::NOT_PAID and $paymentBox !== '' and ($e['refundLeftShown'] ?? NULL) === NULL)
 		) {
 			return $paymentBox.$detail;
 		}
@@ -500,6 +608,28 @@ class PaymentTransactionUi {
 	}
 
 	/**
+	 * Sous l'état d'une finale d'abonnement que ses avoirs couvrent (`\selling\InvoiceLib::fillPaymentStatusShown()`), ce
+	 * qui la solde (`settledShown`), ou ce que les avoirs déduisent quand le client a réglé plus qu'il ne doit
+	 * (`deductedShown`) : le prix, ce qu'il a réglé et ce déduit rendent alors le trop-perçu. Rien pour une autre pièce.
+	 *
+	 * @param ?array{paid: float, deducted: float, creditNotes: list<string>} $settled
+	 * @param ?array{deducted: float, creditNotes: list<string>} $deducted
+	 */
+	public static function getCoveredDetail(?array $settled, ?array $deducted): string {
+
+		if($settled !== NULL) {
+			$detail = self::getSettledDetail($settled);
+		} else if($deducted !== NULL) {
+			$detail = self::getDeductedDetail($deducted);
+		} else {
+			return '';
+		}
+
+		return '<div class="util-annotation payment-covered-detail">'.$detail.'</div>';
+
+	}
+
+	/**
 	 * Ce qui solde la finale d'un abonnement (`\pass\PaymentLib::getFinalsSettled()`) : ce que le client a réglé, puis ce
 	 * que les avoirs déduisent, nommés par leur numéro quand ils en ont tous un.
 	 *
@@ -507,25 +637,39 @@ class PaymentTransactionUi {
 	 */
 	public static function getSettledDetail(array $settled): string {
 
+		if($settled['paid'] <= 0.0) {
+			return self::getDeductedDetail($settled);
+		}
+
 		$values = [
 			'paid' => \util\TextUi::money($settled['paid']),
 			'deducted' => \util\TextUi::money($settled['deducted']),
-			'creditNotes' => encode(implode(', ', $settled['creditNotes']))
+			'creditNotes' => self::getCreditNoteNumbers($settled['creditNotes'])
 		];
 
-		$named = count($settled['creditNotes']);
+		return match(count($settled['creditNotes'])) {
+			0 => s("{paid} réglés, {deducted} déduits par avoir", $values),
+			1 => s("{paid} réglés, {deducted} déduits par l'avoir {creditNotes}", $values),
+			default => s("{paid} réglés, {deducted} déduits par les avoirs {creditNotes}", $values),
+		};
 
-		if($settled['paid'] > 0.0) {
+	}
 
-			return match($named) {
-				0 => s("{paid} réglés, {deducted} déduits par avoir", $values),
-				1 => s("{paid} réglés, {deducted} déduits par l'avoir {creditNotes}", $values),
-				default => s("{paid} réglés, {deducted} déduits par les avoirs {creditNotes}", $values),
-			};
+	/**
+	 * Ce que les avoirs déduisent de la finale d'un abonnement, sous ce qui y reste à régler
+	 * (`\selling\InvoiceLib::getOwed()`) ou sous son trop-perçu (`getCoveredDetail()`), ou qui la solde sans rien de réglé
+	 * (`getSettledDetail()`).
+	 *
+	 * @param array{deducted: float, creditNotes: list<string>} $detail
+	 */
+	public static function getDeductedDetail(array $detail): string {
 
-		}
+		$values = [
+			'deducted' => \util\TextUi::money($detail['deducted']),
+			'creditNotes' => self::getCreditNoteNumbers($detail['creditNotes'])
+		];
 
-		return match($named) {
+		return match(count($detail['creditNotes'])) {
 			0 => s("{deducted} déduits par avoir", $values),
 			1 => s("{deducted} déduits par l'avoir {creditNotes}", $values),
 			default => s("{deducted} déduits par les avoirs {creditNotes}", $values),
@@ -534,8 +678,38 @@ class PaymentTransactionUi {
 	}
 
 	/**
+	 * Les numéros des avoirs. Le navigateur les couperait à leurs tirets : chacun passe à la ligne d'un seul tenant, avec la
+	 * virgule qui le suit. Plus large que la ligne entière, il s'y coupe au lieu d'en sortir.
+	 *
+	 * @param list<string> $creditNotes
+	 */
+	private static function getCreditNoteNumbers(array $creditNotes): string {
+		return '<span class="util-unit-breakable">'.implode(',</span> <span class="util-unit-breakable">', array_map(encode(...), $creditNotes)).'</span>';
+	}
+
+	/**
+	 * Ce qui reste à régler sur une vente ou une facture, sous le montant d'un panneau qui l'encaisse et qui en propose
+	 * une partie : le lien de paiement (`LinkUi::create()`) et le TPE (`\sumup\ReaderCheckoutUi::getPanel()`).
+	 */
+	public static function getRemaining(\selling\Sale|\selling\Invoice $e, float $remaining): string {
+
+		if($e instanceof \selling\Sale and $e->isPassSubscription()) {
+			$text = s("Il reste {value} à régler sur cet abonnement.", \util\TextUi::money($remaining));
+		} else if($e instanceof \selling\Sale) {
+			$text = s("Il reste {value} à régler sur cette vente.", \util\TextUi::money($remaining));
+		} else {
+			$text = s("Il reste {value} à régler sur cette facture.", \util\TextUi::money($remaining));
+		}
+
+		return \main\DesignUi::getCallout('info', $text, 'mt-1');
+
+	}
+
+	/**
 	 * Le geste groupé « Payé » des ventes et des factures : une seule date de paiement pour des pièces d'un même mois
-	 * (`PaymentPageLib::getPaymentStatusCollection()`).
+	 * (`PaymentPageLib::getPaymentStatusCollection()`). Chaque pièce y compte pour ce que « Payé » en note : une facture
+	 * pour son net, acomptes déduits, la finale d'un abonnement pour son reste, et l'avoir d'une de ses livraisons pour ce
+	 * qui en reste à rendre, que le panneau renvoie en centimes pour ne pas noter un autre montant que celui qu'il dit.
 	 */
 	public static function updatePaymentStatusCollection(\Collection $c): \Panel {
 
@@ -546,18 +720,26 @@ class PaymentTransactionUi {
 
 		$isInvoice = ($c->first() instanceof \selling\Invoice);
 
-		$amount = 0.0;
+		$amounts = [];
 		$referenceDates = [];
 
 		foreach($c as $e) {
-			$amount += $e['priceIncludingVat'] ?? 0.0;
+			$amounts[$e['id']] = self::getNetAmount($e) ?? 0.0;
 			$referenceDates[$e->getReferenceDate()] = TRUE;
 		}
+
+		$amount = array_sum($amounts);
 
 		$h = $form->openAjax($isInvoice ? '/selling/invoice:doUpdatePaymentStatusCollection' : '/selling/sale:doUpdatePaymentStatusCollection', ['id' => 'payment-pay-collection']);
 
 			foreach($c as $e) {
+
 				$h .= $form->hidden('ids[]', $e);
+
+				if(($e['refundLeftShown'] ?? NULL) !== NULL) {
+					$h .= $form->hidden('amounts['.$e['id'].']', (int)round($e['refundLeftShown'] * 100));
+				}
+
 			}
 
 			$title = $isInvoice ?
@@ -573,9 +755,9 @@ class PaymentTransactionUi {
 					foreach($c as $e) {
 						$method = self::getPaymentMethodName($e);
 						$h .= '<tr>';
-							$h .= '<td>'.($isInvoice ? \selling\InvoiceUi::getName($e) : \selling\SaleUi::getName($e)).'</td>';
+							$h .= '<td>'.($isInvoice ? \selling\InvoiceUi::getName($e) : \selling\SaleUi::getTitle($e)).'</td>';
 							$h .= '<td>'.(($method === NULL or $method === '') ? \util\TextUi::none() : $method.' '.self::getPaymentStatusBadge($e)).'</td>';
-							$h .= '<td class="text-end">'.\util\TextUi::money($e['priceIncludingVat'] ?? 0.0).'</td>';
+							$h .= '<td class="text-end">'.\util\TextUi::money($amounts[$e['id']]).'</td>';
 						$h .= '</tr>';
 					}
 				$h .= '</tbody>';
@@ -622,10 +804,12 @@ class PaymentTransactionUi {
 
 	public function getOnlinePayment(\selling\Sale|\selling\Invoice $e): string {
 
-		if($e instanceof \selling\Sale) {
-			$confirm = $e['isAmapMembership'] ?
-				s("Voulez-vous vraiment supprimer ce paiement pour la cotisation ?") :
-				s("Voulez-vous vraiment supprimer ce paiement pour la vente ?");
+		if($e instanceof \selling\Sale and $e['isAmapMembership']) {
+			$confirm = s("Voulez-vous vraiment supprimer ce paiement pour la cotisation ?");
+		} else if($e instanceof \selling\Sale and $e->isPassSubscription()) {
+			$confirm = s("Voulez-vous vraiment supprimer ce paiement pour l'abonnement ?");
+		} else if($e instanceof \selling\Sale) {
+			$confirm = s("Voulez-vous vraiment supprimer ce paiement pour la vente ?");
 		} else if($e instanceof \selling\Invoice) {
 			$confirm = s("Voulez-vous vraiment supprimer ce paiement pour la facture ?");
 		}
@@ -649,7 +833,7 @@ class PaymentTransactionUi {
 	 * @param array $paymentSteps Le réglé qui couvre chacune de ses échéances, dans l'ordre (`\pass\PaymentLib::getSteps()`),
 	 * d'où le navigateur tire le montant d'un règlement ajouté.
 	 * @param bool $new Le panneau s'ouvre sur une ligne neuve à Payé, après les règlements notés (« Noter le règlement »
-	 * de la fiche d'un abonnement, `\pass\PassUi::getPayments()`).
+	 * de la fiche d'un abonnement, `\pass\PassUi::getSettle()`).
 	 * @param \pass\Payment $ePassPayment L'échéance que ce geste note (`\pass\PaymentLib::getNextPayment()`) : le panneau
 	 * porte sa date et son montant, à la place du montant de la vente ou de la facture, qui est celui de tout
 	 * l'abonnement. « Ne sera pas payée », qui marque la pièce entière, n'y est pas proposé.
@@ -659,8 +843,11 @@ class PaymentTransactionUi {
 		$form = new \util\FormUi();
 
 		if($e instanceof \selling\Sale and $e['isAmapMembership']) {
-			$neverPaid = s("Cette cotisation est actuellement enregistrée comme une cotisation qui ne sera pas payée, mais vous pouvez revenir sur votre choix.");
+			$neverPaid = s("Cette cotisation ne sera pas payée. Vous pouvez revenir sur ce choix.");
 			$neverPaidConfirm = s("Vous allez indiquer que cette cotisation ne sera jamais payée. Voulez-vous continuer ?");
+		} else if($e instanceof \selling\Sale and $e->isPassSubscription()) {
+			$neverPaid = s("Cet abonnement est actuellement enregistré comme un abonnement qui ne sera pas payé, mais vous pouvez revenir sur votre choix.");
+			$neverPaidConfirm = self::getPassNeverPaidConfirm();
 		} else if($e instanceof \selling\Sale) {
 			$neverPaid = s("Cette vente est actuellement enregistrée comme une vente qui ne sera pas payée, mais vous pouvez revenir sur votre choix.");
 			$neverPaidConfirm = s("Vous allez indiquer que cette vente ne sera jamais payée. Voulez-vous continuer ?");
@@ -668,15 +855,17 @@ class PaymentTransactionUi {
 			$neverPaid = s("Cette facture est actuellement enregistrée comme une facture qui ne sera pas payée, mais vous pouvez revenir sur votre choix.");
 			$neverPaidConfirm = s("Vous allez indiquer que cette facture ne sera jamais payée. Voulez-vous continuer ?");
 		} else if($e instanceof \invoicing\Invoicing) {
+			// Seule une facture électronique envoyée avant le 2026-08-05 peut porter cet état, que l'envoi efface depuis
+			// (`\invoicing\InvoicingLib::afterCreate()`)
 			$neverPaid = s("Cette facture est actuellement enregistrée comme une facture qui ne sera pas payée, mais vous pouvez revenir sur votre choix.");
-			$neverPaidConfirm = s("Vous allez indiquer que cette facture ne sera jamais payée. Voulez-vous continuer ?");
 		}
 
 		$h = $form->openAjax(self::getPrefix($e).':doUpdatePaymentCollection');
 
 			$h .= $form->hidden('id', $e['id']);
-			// Le panneau ouvert depuis la fiche d'un abonnement y rend la main (`PaymentPageLib::doUpdatePaymentCollection()`)
-			$h .= $form->hidden('origin', GET('origin'));
+			// L'écran où mène l'enregistrement d'un panneau rendu seul (`PaymentPageLib::updatePayment()`)
+			$h .= $form->hidden('origin', $e['origin'] ?? '');
+			$h .= $form->hidden('paymentState', $e['paymentState']);
 
 			if($e['paymentStatus'] === \selling\Sale::NEVER_PAID) {
 				$h .= $form->group(
@@ -684,9 +873,16 @@ class PaymentTransactionUi {
 				);
 			}
 
+			// Ce que le panneau dit d'une finale que ses avoirs couvrent (`PaymentPageLib::fillFinalShown()`)
+			$settled = $e['settledShown'] ?? NULL;
+			$overpaid = $e['overpaidShown'] ?? NULL;
+
 			// Le panneau d'une échéance ne propose pas ce geste, qui marque la pièce entière et laisse l'échéancier dû
-			// (décidé le 2026-12-09) : il reste sur le panneau de la vente ou de la facture
-			$never = ($ePassPayment->empty() and $e->acceptNeverPaid()) ? '<a data-ajax="'.self::getPrefix($e).':doUpdateNeverPaid" post-id="'.$e['id'].'" class="btn btn-outline-primary" data-confirm="'.$neverPaidConfirm.'">'.s("Ne sera pas payée").'</a>' : '';
+			// (décidé le 2026-12-09) : il reste sur le panneau de la vente ou de la facture. Celui d'une facture électronique
+			// ne le propose pas non plus : aucune route ne l'y reçoit, et la clôture en trésorerie doit d'abord montrer les
+			// créances qu'elle écarterait (décidé le 2026-12-20). Une finale soldée ne l'admet plus
+			// (`\selling\Invoice::acceptUpdatePaymentUnsettled()`)
+			$never = ($e instanceof \invoicing\Invoicing === FALSE and $settled === NULL and $ePassPayment->empty() and $e->acceptNeverPaid()) ? '<a data-ajax="'.self::getPrefix($e).':doUpdateNeverPaid" post-id="'.$e['id'].'" class="btn btn-outline-primary" data-confirm="'.$neverPaidConfirm.'">'.(($e instanceof \selling\Sale and $e->isPassSubscription()) ? s("Ne sera pas payé") : s("Ne sera pas payée")).'</a>' : '';
 
 			if($ePassPayment->notEmpty()) {
 
@@ -694,12 +890,14 @@ class PaymentTransactionUi {
 
 			} else if($e instanceof \selling\Sale) {
 
-				if($e['priceIncludingVat'] !== NULL) {
-					$title = $e['isAmapMembership'] ?
-						s("Cotisation de {value}", \util\TextUi::money($e['priceIncludingVat'])) :
-						s("Vente de {value}", \util\TextUi::money($e['priceIncludingVat']));
+				$hasPrice = ($e['priceIncludingVat'] !== NULL);
+
+				if($e['isAmapMembership']) {
+					$title = $hasPrice ? s("Cotisation de {value}", \util\TextUi::money($e['priceIncludingVat'])) : s("Cotisation");
+				} else if($e->isPassSubscription()) {
+					$title = $hasPrice ? s("Abonnement de {value}", \util\TextUi::money($e['priceIncludingVat'])) : s("Abonnement");
 				} else {
-					$title = $e['isAmapMembership'] ? s("Cotisation") : s("Vente");
+					$title = $hasPrice ? s("Vente de {value}", \util\TextUi::money($e['priceIncludingVat'])) : s("Vente");
 				}
 
 			} else if(
@@ -718,8 +916,23 @@ class PaymentTransactionUi {
 					new \selling\InvoiceUi()->getDepositsBlock($cInvoiceDeposit)
 				);
 
-				$h .= $form->group(content: \main\DesignUi::getTitle('h4', s("Net à payer de {value}", \util\TextUi::money($e['netPriceIncludingVat']))));
+			}
 
+			$owed = $e['owedShown'] ?? NULL;
+			$refundLeft = $e['refundLeftShown'] ?? NULL;
+
+			// Le montant de l'avoir d'une livraison ne dit pas ce qui reste à rendre : une part est déduite de ce que doit
+			// l'abonnement
+			if($refundLeft !== NULL and $refundLeft > 0.0) {
+				$h .= $form->group(content: \main\DesignUi::getTitle('h4', s("À rembourser {value}", \util\TextUi::money($refundLeft))));
+			} else if($owed !== NULL) {
+				$h .= $form->group(content: \main\DesignUi::getTitle('h4', s("À régler {value}", \util\TextUi::money($owed['remaining']))).'<div class="util-annotation">'.self::getDeductedDetail($owed).'</div>');
+			} else if($settled !== NULL) {
+				$h .= $form->group(content: \main\DesignUi::getTitle('h4', self::getPaymentStatusLabel(\selling\Sale::SETTLED, FALSE)).self::getCoveredDetail($settled, NULL));
+			} else if($overpaid !== NULL) {
+				$h .= $form->group(content: \main\DesignUi::getTitle('h4', s("Trop-perçu {value}", \util\TextUi::money($overpaid))).self::getCoveredDetail(NULL, $e['deductedShown']));
+			} else if($cInvoiceDeposit->notEmpty()) {
+				$h .= $form->group(content: \main\DesignUi::getTitle('h4', s("Net à payer de {value}", \util\TextUi::money($e['netPriceIncludingVat']))));
 			}
 
 			$h .= $this->update($e, $e['cPayment'], $e['cPaymentMethod'], $paymentNext, $paymentSteps, $new);
@@ -755,7 +968,8 @@ class PaymentTransactionUi {
 			$paymentAmount = 0.0;
 		} else if(
 			$cPayment->empty() or
-			$cPayment->first()['status'] === Payment::NOT_PAID
+			$cPayment->first()['status'] === Payment::NOT_PAID or
+			self::isFinalCoveredShown($e)
 		) {
 			$paymentAmount = $netAmount;
 		} else {
@@ -872,11 +1086,15 @@ class PaymentTransactionUi {
 				]), '', $cMethod);
 			$h .= '</div>';
 
+			// Une finale soldée corrige ses règlements sans en recevoir (`PaymentTransactionLib::replaceCollection()`). La ligne
+			// modèle reste dans la page : l'enregistrement écarte la dernière ligne envoyée, qui serait un règlement
+			$add = (($e['settledShown'] ?? NULL) === NULL) ? '<a class="btn btn-outline-primary" onclick="Payment.add()">'.\Asset::icon('plus-circle').' '.s("Ajouter un autre paiement").'</a>' : '';
+
 			// Les boutons vivent dans la zone, que l'envoi au TPE remplace par les règlements envoyés, sans eux
 			$h .= $form->group(
 				content: \main\DesignUi::getActionBar(
 					$form->submit(s("Enregistrer")),
-					'<a class="btn btn-outline-primary" onclick="Payment.add()">'.\Asset::icon('plus-circle').' '.s("Ajouter un autre paiement").'</a>'
+					$add
 				)
 			);
 
@@ -949,6 +1167,24 @@ class PaymentTransactionUi {
 
 	private static function getNetAmount(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): ?float {
 
+		// La finale d'un abonnement dont un avoir déduit une part (`PaymentPageLib::updatePayment()`) attend ce qu'elle a
+		// déjà reçu et son reste : au-delà, l'enregistrement noterait un trop-perçu
+		if(($e['owedShown'] ?? NULL) !== NULL) {
+			return round(($e['paymentAmount'] ?? 0.0) + $e['owedShown']['remaining'], 2);
+		}
+
+		// Celle que ses avoirs couvrent n'attend rien de plus que ce qu'elle a déjà reçu : son net, que les avoirs ne
+		// réduisent pas, ferait passer ses règlements pour incomplets
+		if(self::isFinalCoveredShown($e)) {
+			return round($e['paymentAmount'] ?? 0.0, 2);
+		}
+
+		// L'avoir d'une livraison d'abonnement rend ce qui y est déjà rendu et ce qui y reste à rendre
+		// (`PaymentPageLib::getRefundLeft()`), en négatif comme son montant : au-delà, l'enregistrement refuserait
+		if(($e['refundLeftShown'] ?? NULL) !== NULL) {
+			return round(($e['paymentAmount'] ?? 0.0) - $e['refundLeftShown'], 2);
+		}
+
 		// Ce que les règlements doivent atteindre, contre quoi `PaymentTransactionLib::recalculate()` les juge : le total d'un
 		// avoir émis est positif, comme la plateforme le rend, et ses règlements négatifs, comme son net
 		if($e instanceof \invoicing\Invoicing) {
@@ -958,6 +1194,18 @@ class PaymentTransactionUi {
 		} else {
 			return $e['priceIncludingVat'];
 		}
+
+	}
+
+	// La finale d'un abonnement que ses avoirs soldent ou couvrent au-delà de ce qu'elle doit, dans son panneau
+	// (`PaymentPageLib::fillFinalShown()`). Son total se lit par `getNetAmount()` : la base n'a pas de montant pour des
+	// règlements qui s'annulent (`PaymentTransactionLib::recalculate()`)
+	private static function isFinalCoveredShown(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): bool {
+
+		return (
+			($e['settledShown'] ?? NULL) !== NULL or
+			($e['overpaidShown'] ?? NULL) !== NULL
+		);
 
 	}
 
@@ -986,8 +1234,8 @@ class PaymentTransactionUi {
 			return $this->getNotUpdatablePayment($form, $e, $ePayment, $position);
 		}
 
-		// Une carte bancaire par Stripe que le client n'a pas payée n'a ni montant ni date tant qu'elle garde ce mode :
-		// `prepare()` les efface (payment.css)
+		// Une carte bancaire par Stripe que le client n'a pas payée ne montre ni montant ni date tant qu'elle garde ce mode :
+		// `prepare()` ne retient pas une saisie (payment.css)
 		$h = '<div class="payment-update util-block'.(self::isOnlineWaiting($ePayment) ? ' payment-update-online-waiting' : '').'">';
 			$h .= $form->group(
 				content: \main\DesignUi::getActionBar(
@@ -1054,7 +1302,8 @@ class PaymentTransactionUi {
 
 	protected function getNotUpdatablePayment(\util\FormUi $form, \selling\Sale|\selling\Invoice|\invoicing\Invoicing $e, Payment $ePayment, int|string $position): string {
 
-		$isDeletable = $ePayment->acceptDelete();
+		// Un règlement importé garde son écriture : la garde du geste, que lisent aussi les annulations, le laisse passer
+		$isDeletable = ($ePayment->acceptDelete() and $ePayment['accountingHash'] === NULL);
 
 		$h = '<div class="payment-update util-block">';
 
@@ -1154,7 +1403,12 @@ class PaymentTransactionUi {
 
 	}
 
-	private static function getPrefix(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): string {
+	/** La confirmation de « Ne sera pas payé », au panneau de règlement d'un abonnement comme sur sa fiche. */
+	public static function getPassNeverPaidConfirm(): string {
+		return s("Vous allez indiquer que cet abonnement ne sera jamais payé. Voulez-vous continuer ?");
+	}
+
+	public static function getPrefix(\selling\Sale|\selling\Invoice|\invoicing\Invoicing $e): string {
 
 		if($e instanceof \selling\Sale) {
 			return '/selling/sale';

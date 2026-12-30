@@ -31,6 +31,7 @@ class SeriesPlan {
 	static WEEK = 7 * 86400;
 
 	static wrapper = null;
+	static reading = null;
 	static windowRules = null;
 	static windowWrapper = null;
 	static windowLast = null;
@@ -197,18 +198,91 @@ class SeriesPlan {
 	 */
 	static keepAnchor(change) {
 
-		const top = Math.max(0, this.wrapper.qs('.series-item-header')?.getBoundingClientRect().bottom ?? 0);
-		const anchor = Array.from(this.wrapper.qsa('.series-item-body > .series-item:not(.series-plan-other)')).find(row => {
-			const box = row.getBoundingClientRect();
-			return box.height > 0 && box.top >= top;
-		}) ?? null;
-		const before = anchor?.getBoundingClientRect().top;
+		const anchor = this.readAnchor('.series-item-body > .series-item:not(.series-plan-other)');
 
 		change();
 
-		if(anchor !== null && anchor.isConnected) {
-			window.scrollBy(0, anchor.getBoundingClientRect().top - before);
+		if(anchor !== null && anchor.row.isConnected) {
+			window.scrollBy(0, anchor.row.getBoundingClientRect().top - anchor.top);
 		}
+
+	}
+
+	static readAnchor(selector) {
+
+		const top = Math.max(0, this.wrapper.qs('.series-item-header')?.getBoundingClientRect().bottom ?? 0);
+		const row = Array.from(this.wrapper.qsa(selector)).find(row => {
+			const box = row.getBoundingClientRect();
+			return box.height > 0 && box.top >= top;
+		}) ?? null;
+
+		return (row === null) ? null : {row: row, top: row.getBoundingClientRect().top};
+
+	}
+
+	/**
+	 * Un geste qui écrit recharge la page sans en changer, et la page garde son défilement en pixels. Une ligne hors de
+	 * l'écran n'est pas mise en page (seriesPlan.css) : sa hauteur est celle réservée, ou celle qu'elle avait quand elle a
+	 * été vue, et le rendu neuf remet la hauteur réservée à toutes. Ce qui est au-dessus de la ligne lue change donc de
+	 * hauteur, et la page sauterait. Le premier rang visible se relève quand part la première requête du geste, avant que
+	 * la page bouge : la requête qui recharge ne le relève pas de nouveau tant que la page n'a pas défilé, les lignes hors
+	 * de l'écran ayant déjà pu changer de hauteur entre les deux. Il reprend sa place une fois le plan rendu, titres et
+	 * filtre compris. Une navigation vers une autre page l'oublie, et un plan ouvert dans un panneau ne fait pas défiler la
+	 * page.
+	 */
+	static markReading() {
+
+		if(this.active() === false || this.wrapper.closest('.panel') !== null) {
+			this.reading = null;
+			return;
+		}
+
+		if(this.reading !== null && this.reading.scroll === window.scrollY) {
+			return;
+		}
+
+		const anchor = this.readAnchor('.series-item-body > .series-item[id]');
+
+		this.reading = (anchor === null) ? null : {id: anchor.row.id, top: anchor.top, scroll: window.scrollY};
+
+	}
+
+	static keepReading(wrapper) {
+
+		const reading = this.reading;
+
+		this.reading = null;
+
+		if(reading === null || wrapper.closest('.panel') !== null) {
+			return;
+		}
+
+		const row = wrapper.qs('.series-item-body > .series-item[id="'+ reading.id +'"]');
+
+		if(row === null) {
+			return;
+		}
+
+		// Au rendu, toutes les lignes sont encore mises en page : celles hors de l'écran ne prennent leur hauteur réservée
+		// qu'à l'étape de rendu suivante, avant que les observateurs de taille soient appelés et avant la peinture. La
+		// translation posée par Series.settlePositions() pour animer une ligne déplacée ne compte pas dans sa place.
+		const observer = new ResizeObserver(() => {
+
+			observer.disconnect();
+
+			const box = row.getBoundingClientRect();
+
+			if(row.isConnected === false || box.height === 0) {
+				return;
+			}
+
+			const shift = new DOMMatrixReadOnly(getComputedStyle(row).transform).m42;
+
+			window.scrollBy(0, box.top - shift - reading.top);
+
+		});
+
+		observer.observe(wrapper);
 
 	}
 
@@ -585,6 +659,9 @@ class SeriesPlan {
 			case 'money' :
 				lines = this.moneyLines(sum);
 				break;
+			case 'quantity' :
+				lines = this.quantityLines(sum);
+				break;
 			default :
 				lines = this.unitLines(sum);
 		}
@@ -953,7 +1030,7 @@ class SeriesPlan {
 		return visibleThousands(new Intl.NumberFormat(this.locale(), {maximumFractionDigits: 4}).format(Math.round(value * 10000) / 10000));
 	}
 
-	// Comme CultivationUi::getAreaSummary() sur la ligne d'une espèce, la valeur placée sans l'objectif
+	// Comme CultivationUi::getAreaSummary() sur la ligne d'une espèce, la valeur placée, suivie de l'objectif quand il diffère
 	static areaLines(sum) {
 
 		const lines = [];
@@ -964,7 +1041,9 @@ class SeriesPlan {
 			const expected = sum[target] ?? 0;
 
 			if(expected > 0) {
-				lines.push(this.number(done) +'\u00a0'+ unit);
+				lines.push(done === expected ?
+					this.number(done) +'\u00a0'+ unit :
+					this.number(done) +' <span class="series-plan-target">/ '+ this.number(expected) +'\u00a0'+ unit +'</span>');
 			}
 
 		});
@@ -1000,6 +1079,14 @@ class SeriesPlan {
 		const value = sum.money ?? 0;
 
 		return (value > 0) ? [visibleThousands(new Intl.NumberFormat(this.locale(), {style: 'currency', currency: 'EUR', maximumFractionDigits: 0}).format(value))] : [];
+
+	}
+
+	static quantityLines(sum) {
+
+		const value = sum.quantity ?? 0;
+
+		return (value > 0) ? [this.number(value)] : [];
 
 	}
 
@@ -1050,6 +1137,9 @@ class SeriesPlan {
 }
 
 MainBrush.register('#series-plan-bar', SeriesPlan);
+
+document.addEventListener('ajaxBeforeFetch', () => SeriesPlan.markReading());
+document.addEventListener('navigation.sleep', () => SeriesPlan.reading = null);
 
 // Écoutés à la remontée, après brushEnd() que la piste joue au lâcher. Une flèche tenue finit quand on la relâche, ou quand
 // le bord perd le focus avant

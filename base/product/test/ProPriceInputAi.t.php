@@ -137,6 +137,26 @@ class ProPriceInputAiTest extends \Test {
 
 	}
 
+	/** Le prix remisé posté avec une virgule se convertit au nombre écrit, et un prix illisible se refuse avant toute conversion. */
+	public function testProductDiscountIsReadBeforeConversion(): void {
+
+		$eProduct = $this->getProduct($this->getStructure(Configuration::INCLUDING));
+		$input = ['proPriceInput' => Configuration::INCLUDING, 'proPrice' => '6,00'];
+
+		$fw = $this->build($eProduct, ['proPriceInput', 'proPrice', 'proPriceDiscount'], $input + ['proPriceDiscount' => '4,50']);
+
+		$this->assertTrue($fw->ok(), 'la remise se construit : '.json_encode($fw->get()));
+		$this->assertEquals([4.2654, 5.6872], [$eProduct['proPrice'], $eProduct['proPriceInitial']], '4,50 € et 6,00 € TTC enregistrés hors taxes');
+
+		$eProduct = $this->getProduct($this->getStructure(Configuration::INCLUDING));
+
+		$fw = $this->build($eProduct, ['proPriceInput', 'proPrice', 'proPriceDiscount'], $input + ['proPriceDiscount' => 'zz']);
+
+		$this->assertEquals(['Product::proPriceDiscount.number'], array_column($fw->get(), 1), 'la remise illisible est refusée');
+		$this->assertEquals([5.6872, NULL], [$eProduct['proPrice'], $eProduct['proPriceInitial']], 'le prix de base ne prend pas de remise');
+
+	}
+
 	/** Le réglage HT, ou un formulaire qui ne poste pas sa base (l'API), laissent le prix tel quel. */
 	public function testExcludingAndApiKeepThePrice(): void {
 
@@ -456,7 +476,7 @@ class ProPriceInputAiTest extends \Test {
 
 		return new \selling\Item([
 			'structure' => $eStructure,
-			'sale' => new \selling\Sale(['type' => \selling\Customer::PRO, 'taxes' => \selling\Sale::EXCLUDING, 'hasVat' => TRUE, 'preparationStatus' => \selling\Sale::DRAFT, 'profile' => \selling\Sale::SALE, 'structure' => $eStructure, 'discountPercentCalculated' => 0.0]),
+			'sale' => new \selling\Sale(['type' => \selling\Customer::PRO, 'taxes' => \selling\Sale::EXCLUDING, 'hasVat' => TRUE, 'vatApplication' => \selling\Sale::NORMAL, 'preparationStatus' => \selling\Sale::DRAFT, 'profile' => \selling\Sale::SALE, 'structure' => $eStructure, 'discountPercentCalculated' => 0.0]),
 			'product' => new Product(),
 			'nature' => \selling\Item::GOOD,
 			'discountable' => TRUE,

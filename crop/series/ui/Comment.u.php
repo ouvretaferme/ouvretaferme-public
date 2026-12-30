@@ -35,7 +35,7 @@ class CommentUi {
 
 		if($cComment->empty()) {
 
-			$h .= \main\DesignUi::getCallout('info', s("Il n'y a pas de commentaire sur cette intervention."));
+			$h .= \main\DesignUi::getCallout('info', s("Aucun commentaire sur cette intervention."));
 
 		} else {
 
@@ -57,7 +57,7 @@ class CommentUi {
 
 						$h .= '<div>';
 							if($eComment->assertUpdate()) {
-								$h .= '<a href="/series/comment:update?structure='.$eComment['structure']['id'].'&id='.$eComment['id'].'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil-fill').'</a>&nbsp;&nbsp;';
+								$h .= '<a href="/series/comment:update?structure='.$eComment['structure']['id'].'&id='.$eComment['id'].'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil-fill').'</a> ';
 							}
 							if($eComment->assertDelete()) {
 								$h .= '<a data-ajax="/series/comment:doDelete" post-structure="'.$eComment['structure']['id'].'" post-id="'.$eComment['id'].'" class="btn btn-only-icon btn-sm btn-outline-primary" data-confirm="'.s("Supprimer ce commentaire ?").'">'.\Asset::icon('trash').'</a>';

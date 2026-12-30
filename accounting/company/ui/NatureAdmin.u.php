@@ -17,7 +17,7 @@ class NatureAdminUi {
 
 				$h .= \main\DesignUi::getBlockEmpty(
 					s("Aucun article n'a encore été classé"),
-					s("Les articles des factures reçues se classent à mesure que les structures en importent.")
+					s("Les articles des factures reçues sont classés à mesure que les structures en importent.")
 				);
 
 			} else {
@@ -36,8 +36,8 @@ class NatureAdminUi {
 
 	}
 
-	// Le CSS et le JS des cases et de la recherche de nature : ni la page des statistiques ni le panneau ne
-	// les chargent
+	// Le CSS des listes, le JS des cases et de la recherche de nature : ni la page des statistiques ni le
+	// panneau ne les chargent
 	protected static function loadAssets(): void {
 
 		\Asset::css('util', 'form.css');
@@ -129,6 +129,8 @@ class NatureAdminUi {
 			return $this->getDisagreementsBlock($preview ? 'watch' : 'list', $values, $remaining);
 		}
 
+		self::loadAssets();
+
 		$title = match($list) {
 			'accountsChanged' => s("Comptes changés après une nature acceptée"),
 			'naturesChanged' => s("Natures changées par article"),
@@ -145,14 +147,12 @@ class NatureAdminUi {
 			$preview ? 'mt-2' : ''
 		);
 
-		$h .= '<div class="util-overflow">';
-			$h .= match($list) {
-				'accountsChanged' => $this->getAccountsChanged($values['cDictionaryItemHistory']),
-				'naturesChanged' => $this->getNaturesChanged($values['cDictionaryItemHistory']),
-				'generalists' => $this->getGeneralists($values['cDictionaryItem']),
-				'unclassified' => $this->getUnclassified($values['cDictionaryItem']),
-			};
-		$h .= '</div>';
+		$h .= match($list) {
+			'accountsChanged' => $this->getAccountsChanged($values['cDictionaryItemHistory']),
+			'naturesChanged' => $this->getNaturesChanged($values['cDictionaryItemHistory']),
+			'generalists' => $this->getGeneralists($values['cDictionaryItem']),
+			'unclassified' => $this->getUnclassified($values['cDictionaryItem']),
+		};
 
 		return $h;
 
@@ -162,14 +162,14 @@ class NatureAdminUi {
 
 		$plans = DictionaryItemHistoryUi::p('plan')->values;
 
-		$h = '<table class="tr-even tr-hover">';
+		$h = '<table class="tr-hover util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Nature").'</th>';
-					$h .= '<th>'.s("Plan").'</th>';
-					$h .= '<th>'.s("Compte proposé").'</th>';
-					$h .= '<th>'.s("Compte retenu").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Nature").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Plan").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Compte proposé").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Compte retenu").'</th>';
 					$h .= '<th class="text-end">'.s("Structures").'</th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -179,11 +179,11 @@ class NatureAdminUi {
 				foreach($cDictionaryItemHistory as $eDictionaryItemHistory) {
 
 					$h .= '<tr>';
-						$h .= '<td>'.NatureUi::getName($eDictionaryItemHistory['natureAfter']).'</td>';
-						$h .= '<td>'.$plans[$eDictionaryItemHistory['plan']].'</td>';
+						$h .= '<td class="util-list-subject">'.NatureUi::getName($eDictionaryItemHistory['natureAfter']).'</td>';
+						$h .= '<td class="util-table-stack-muted">'.$plans[$eDictionaryItemHistory['plan']].'</td>';
 						$h .= '<td><span class="mono">'.encode($eDictionaryItemHistory['accountNumberProposed']).'</span></td>';
-						$h .= '<td><span class="mono">'.encode($eDictionaryItemHistory['accountNumber']).'</span></td>';
-						$h .= '<td class="text-end">'.$eDictionaryItemHistory['structures'].'</td>';
+						$h .= '<td>'.$this->getBecomes().'<span class="mono">'.encode($eDictionaryItemHistory['accountNumber']).'</span></td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$eDictionaryItemHistory['structures'].'</td>';
 					$h .= '</tr>';
 
 				}
@@ -198,15 +198,16 @@ class NatureAdminUi {
 
 	protected function getNaturesChanged(\Collection $cDictionaryItemHistory): string {
 
-		$h = '<table class="tr-even tr-hover">';
+		$h = '<table class="tr-hover util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Article").'</th>';
-					$h .= '<th class="hide-xs-down">'.s("Vendeur").'</th>';
-					$h .= '<th>'.s("Proposé").'</th>';
-					$h .= '<th>'.s("Retenu").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Article").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Vendeur").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Proposé").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Retenu").'</th>';
 					$h .= '<th class="text-end">'.s("Structures").'</th>';
+					$h .= '<th class="util-table-stack-card-only"></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
 
@@ -214,15 +215,13 @@ class NatureAdminUi {
 
 				foreach($cDictionaryItemHistory as $eDictionaryItemHistory) {
 
-					$h .= '<tr>';
-						$h .= '<td>';
-							$h .= $this->getItemLink($eDictionaryItemHistory['item']);
-							$h .= '<div class="hide-sm-up util-annotation">'.encode($eDictionaryItemHistory['item']['sellerName']).'</div>';
-						$h .= '</td>';
-						$h .= '<td class="hide-xs-down">'.encode($eDictionaryItemHistory['item']['sellerName']).'</td>';
+					$h .= '<tr class="util-table-row-open">';
+						$h .= '<td class="util-list-subject">'.$this->getItemLink($eDictionaryItemHistory['item'], 'util-table-row-name').'</td>';
+						$h .= '<td class="util-table-stack-block util-table-stack-muted">'.encode($eDictionaryItemHistory['item']['sellerName']).'</td>';
 						$h .= '<td>'.NatureUi::getName($eDictionaryItemHistory['natureBefore']).'</td>';
-						$h .= '<td>'.NatureUi::getName($eDictionaryItemHistory['natureAfter']).'</td>';
-						$h .= '<td class="text-end">'.$eDictionaryItemHistory['structures'].'</td>';
+						$h .= '<td>'.$this->getBecomes().NatureUi::getName($eDictionaryItemHistory['natureAfter']).'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$eDictionaryItemHistory['structures'].'</td>';
+						$h .= $this->getItemOpen($eDictionaryItemHistory['item']);
 					$h .= '</tr>';
 
 				}
@@ -233,6 +232,11 @@ class NatureAdminUi {
 
 		return $h;
 
+	}
+
+	// En carte, sans le titre des colonnes, la flèche dit laquelle des deux valeurs a remplacé l'autre
+	protected function getBecomes(): string {
+		return '<span class="util-table-stack-card-only">'.\Asset::icon('arrow-right').' </span>';
 	}
 
 	/**
@@ -269,11 +273,10 @@ class NatureAdminUi {
 
 				$h .= '<div class="util-table util-table-even util-table-hover company-nature-disagreements" style="--company-nature-suppliers: '.count($values['suppliers']).'">';
 
-					$h .= '<div class="util-table-head hide-sm-down">';
-						$h .= '<div>'.s("Article").'</div>';
-						$h .= '<div class="hide-md-down">'.s("Vendeur").'</div>';
+					$h .= '<div class="util-table-head">';
+						$h .= '<div class="hide-sm-down">'.s("Article").'</div>';
 						foreach($values['suppliers'] as $supplier) {
-							$h .= '<div>'.self::getSupplierName($supplier).'</div>';
+							$h .= '<div class="company-nature-supplier">'.self::getSupplierName($supplier).'</div>';
 						}
 						$h .= '<div>'.s("Autre").'</div>';
 					$h .= '</div>';
@@ -324,10 +327,9 @@ class NatureAdminUi {
 
 			$h .= '<div class="company-nature-article">';
 				$h .= $this->getItemLink($eDictionaryItem);
-				$h .= '<div class="util-annotation hide-lg-up">'.encode($eDictionaryItem['sellerName']).'</div>';
+				$h .= '<div class="util-annotation">'.encode($eDictionaryItem['sellerName']).'</div>';
 				$h .= $this->getSharedDiverging($eDictionaryItem);
 			$h .= '</div>';
-			$h .= '<div class="hide-md-down">'.encode($eDictionaryItem['sellerName']).'</div>';
 
 			// Des réponses qui se seraient accordées après la décision n'allument qu'une case
 			$lit = FALSE;
@@ -335,7 +337,6 @@ class NatureAdminUi {
 			foreach($suppliers as $supplier) {
 
 				$h .= '<div class="company-nature-supplier">';
-					$h .= '<div class="util-annotation hide-md-up">'.self::getSupplierName($supplier).'</div>';
 
 					if(isset($natures[$supplier])) {
 						$h .= $this->getPick($origin, $eDictionaryItem, $natures[$supplier], $lit === FALSE);
@@ -347,7 +348,6 @@ class NatureAdminUi {
 			}
 
 			$h .= '<div class="company-nature-other">';
-				$h .= '<div class="util-annotation hide-md-up">'.s("Autre").'</div>';
 
 				if($searching) {
 					$h .= $this->getOtherLink($origin, $eDictionaryItem, TRUE);
@@ -468,12 +468,12 @@ class NatureAdminUi {
 
 	protected function getGeneralists(\Collection $cDictionaryItem): string {
 
-		$h = '<table class="tr-even tr-hover">';
+		$h = '<table class="tr-hover util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up" style="--table-stack-value-width: 3.5rem">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Vendeur").'</th>';
-					$h .= '<th class="hide-xs-down">'.s("SIREN").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Vendeur").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("SIREN").'</th>';
 					$h .= '<th class="text-end">'.s("Natures").'</th>';
 					$h .= '<th class="text-end">'.s("Articles").'</th>';
 				$h .= '</tr>';
@@ -484,13 +484,10 @@ class NatureAdminUi {
 				foreach($cDictionaryItem as $eDictionaryItem) {
 
 					$h .= '<tr>';
-						$h .= '<td>';
-							$h .= encode($eDictionaryItem['sellerName']);
-							$h .= '<div class="hide-sm-up util-annotation mono">'.encode($eDictionaryItem['siren']).'</div>';
-						$h .= '</td>';
-						$h .= '<td class="hide-xs-down"><span class="mono">'.encode($eDictionaryItem['siren']).'</span></td>';
-						$h .= '<td class="text-end">'.$eDictionaryItem['natures'].'</td>';
-						$h .= '<td class="text-end">'.$eDictionaryItem['items'].'</td>';
+						$h .= '<td class="util-list-subject">'.encode($eDictionaryItem['sellerName']).'</td>';
+						$h .= '<td class="util-table-stack-muted"><span class="mono">'.encode($eDictionaryItem['siren']).'</span></td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$eDictionaryItem['natures'].'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$eDictionaryItem['items'].'</td>';
 					$h .= '</tr>';
 
 				}
@@ -505,12 +502,13 @@ class NatureAdminUi {
 
 	protected function getUnclassified(\Collection $cDictionaryItem): string {
 
-		$h = '<table class="tr-even tr-hover">';
+		$h = '<table class="tr-hover util-table-stack util-list-cards util-list-cards-subject-md-up">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th>'.s("Article").'</th>';
-					$h .= '<th class="hide-xs-down">'.s("Vendeur").'</th>';
+					$h .= '<th>'.s("Vendeur").'</th>';
+					$h .= '<th class="util-table-stack-card-only"></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
 
@@ -518,12 +516,10 @@ class NatureAdminUi {
 
 				foreach($cDictionaryItem as $eDictionaryItem) {
 
-					$h .= '<tr>';
-						$h .= '<td>';
-							$h .= $this->getItemLink($eDictionaryItem);
-							$h .= '<div class="hide-sm-up util-annotation">'.encode($eDictionaryItem['sellerName']).'</div>';
-						$h .= '</td>';
-						$h .= '<td class="hide-xs-down">'.encode($eDictionaryItem['sellerName']).'</td>';
+					$h .= '<tr class="util-table-row-open">';
+						$h .= '<td class="util-list-subject">'.$this->getItemLink($eDictionaryItem, 'util-table-row-name').'</td>';
+						$h .= '<td class="util-table-stack-muted">'.encode($eDictionaryItem['sellerName']).'</td>';
+						$h .= $this->getItemOpen($eDictionaryItem);
 					$h .= '</tr>';
 
 				}
@@ -536,8 +532,17 @@ class NatureAdminUi {
 
 	}
 
-	protected function getItemLink(DictionaryItem $eDictionaryItem): string {
-		return '<a href="'.self::URL.'?id='.$eDictionaryItem['id'].'">'.encode($eDictionaryItem['itemName']).'</a>';
+	protected function getItemLink(DictionaryItem $eDictionaryItem, string $class = ''): string {
+		return '<a href="'.self::urlItem($eDictionaryItem).'"'.($class === '' ? '' : ' class="'.$class.'"').'>'.encode($eDictionaryItem['itemName']).'</a>';
+	}
+
+	// En carte, tout le rang ouvre la fiche de l'article, que le bureau ouvre par son nom
+	protected function getItemOpen(DictionaryItem $eDictionaryItem): string {
+		return '<td class="util-table-stack-action util-table-stack-card-only"><a href="'.self::urlItem($eDictionaryItem).'">'.\Asset::icon('chevron-right').'</a></td>';
+	}
+
+	protected static function urlItem(DictionaryItem $eDictionaryItem): string {
+		return self::URL.'?id='.$eDictionaryItem['id'];
 	}
 
 	public function getListPanel(string $list, array $values, bool $remaining): \Panel {
@@ -618,7 +623,7 @@ class NatureAdminUi {
 
 				$h .= \main\DesignUi::getTitle('h3', s("Ce que les structures ont retenu").' '.\main\DesignUi::getCounter($cDictionaryItemStructure->count()), class: 'mt-2');
 
-				$h .= '<table class="tr-even">';
+				$h .= '<table class="util-table-stack util-list-cards util-list-cards-subject-md-up">';
 
 					$h .= '<thead>';
 						$h .= '<tr>';
@@ -633,8 +638,8 @@ class NatureAdminUi {
 						foreach($cDictionaryItemStructure as $eDictionaryItemStructure) {
 
 							$h .= '<tr>';
-								$h .= '<td>'.$this->getStructureLink($eDictionaryItemStructure['structure']).'</td>';
-								$h .= '<td>'.\util\DateUi::numeric($eDictionaryItemStructure['updatedAt'], \util\DateUi::DATE).'</td>';
+								$h .= '<td class="util-list-subject">'.$this->getStructureLink($eDictionaryItemStructure['structure']).'</td>';
+								$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($eDictionaryItemStructure['updatedAt'], \util\DateUi::DATE).'</td>';
 								$h .= '<td>'.NatureUi::getName($eDictionaryItemStructure['nature']).'</td>';
 							$h .= '</tr>';
 
@@ -661,7 +666,7 @@ class NatureAdminUi {
 
 		$h = \main\DesignUi::getTitle('h3', s("Décisions de l'équipe"), class: 'mt-2');
 
-		$h .= '<table class="tr-even">';
+		$h .= '<table class="util-table-stack util-list-cards util-list-cards-subject-md-up">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
@@ -677,10 +682,10 @@ class NatureAdminUi {
 				foreach($cDictionaryItemHistory as $eDictionaryItemHistory) {
 
 					$h .= '<tr>';
-						$h .= '<td>'.\util\DateUi::numeric($eDictionaryItemHistory['createdAt'], \util\DateUi::DATE).'</td>';
-						$h .= '<td>'.\user\UserUi::name($eDictionaryItemHistory['createdBy']).'</td>';
+						$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($eDictionaryItemHistory['createdAt'], \util\DateUi::DATE).'</td>';
+						$h .= '<td class="util-list-subject">'.\user\UserUi::name($eDictionaryItemHistory['createdBy']).'</td>';
 						$h .= '<td>'.($eDictionaryItemHistory['natureBefore'] === NULL ? '<span class="color-muted">'.s("désaccord des modèles").'</span>' : NatureUi::getName($eDictionaryItemHistory['natureBefore'])).'</td>';
-						$h .= '<td>'.($eDictionaryItemHistory['natureAfter'] === NULL ? '<span class="color-muted">'.s("décision annulée").'</span>' : NatureUi::getName($eDictionaryItemHistory['natureAfter'])).'</td>';
+						$h .= '<td>'.$this->getBecomes().($eDictionaryItemHistory['natureAfter'] === NULL ? '<span class="color-muted">'.s("décision annulée").'</span>' : NatureUi::getName($eDictionaryItemHistory['natureAfter'])).'</td>';
 					$h .= '</tr>';
 
 				}

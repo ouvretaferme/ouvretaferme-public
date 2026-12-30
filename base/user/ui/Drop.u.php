@@ -12,7 +12,7 @@ class DropUi {
 	 */
 	public function close(User $eUser, MailCode $eMailCode): string {
 
-		$eUser->expects(['email', 'deletedAt', 'cStructureOpen']);
+		$eUser->expects(['email', 'deletedAt', 'cStructureOpen', 'hasApiAccess', 'cClientActive']);
 
 		$h = '';
 
@@ -22,7 +22,7 @@ class DropUi {
 
 			// Remis au planning pendant le délai, le compte en sortira à la clôture (`DropLib::closeExpired()`).
 			if($eUser['cStructureOpen']->notEmpty()) {
-				$h .= \main\DesignUi::getCallout('info', p("Ce jour-là, nous vous retirons aussi du planning de {list}.", "Ce jour-là, nous vous retirons aussi des plannings de {list}.", $eUser['cStructureOpen']->count(), ['list' => self::getStructures($eUser['cStructureOpen'])]));
+				$h .= \main\DesignUi::getCallout('info', p("Ce jour-là, votre compte sera aussi retiré du planning de {list}.", "Ce jour-là, votre compte sera aussi retiré des plannings de {list}.", $eUser['cStructureOpen']->count(), ['list' => self::getNames($eUser['cStructureOpen'])]));
 			}
 
 			$h .= '<a data-ajax="/user/close:doCancel" class="btn btn-primary">'.s("Annuler la suppression de mon compte").'</a>';
@@ -33,11 +33,19 @@ class DropUi {
 
 		$consequences = [
 			['icon' => 'box-arrow-right', 'text' => s("<b>Votre compte</b> sera désactivé au bout de {value} jours, et vous ne pourrez plus vous y connecter.", UserSetting::CLOSE_TIMEOUT)],
-			['icon' => 'trash', 'text' => s("<b>Vos données</b> seront supprimées au bout de {value} jours.", UserSetting::CLOSE_TIMEOUT)]
+			['icon' => 'trash', 'text' => s("<b>Votre nom, votre prénom, votre SIRET, vos coordonnées, votre mot de passe, votre photo et votre avatar</b> seront effacés au bout de {value} jours.", UserSetting::CLOSE_TIMEOUT)]
 		];
 
 		if($eUser['cStructureOpen']->notEmpty()) {
-			$consequences[] = ['icon' => 'calendar-x', 'text' => p("Dès la confirmation, nous vous retirons du planning de {list}, où votre temps de travail passé reste. Une annulation ne vous y remet pas.", "Dès la confirmation, nous vous retirons des plannings de {list}, où votre temps de travail passé reste. Une annulation ne vous y remet pas.", $eUser['cStructureOpen']->count(), ['list' => self::getStructures($eUser['cStructureOpen'])])];
+			$consequences[] = ['icon' => 'calendar-x', 'text' => p("Dès la confirmation, votre compte est retiré du planning de {list}, où votre temps de travail passé reste. Si vous annulez, il n'y revient pas.", "Dès la confirmation, votre compte est retiré des plannings de {list}, où votre temps de travail passé reste. Si vous annulez, il n'y revient pas.", $eUser['cStructureOpen']->count(), ['list' => self::getNames($eUser['cStructureOpen'])])];
+		}
+
+		if($eUser['hasApiAccess']) {
+			$consequences[] = ['icon' => 'key', 'text' => s("Dès la confirmation, vos clés d'API et les accès des applications que vous avez autorisées sont révoqués, et le restent si vous annulez.")];
+		}
+
+		if($eUser['cClientActive']->notEmpty()) {
+			$consequences[] = ['icon' => 'plug', 'text' => p("Votre application {list} sera désactivée au bout de {days} jours, pour toutes les structures qui l'utilisent.", "Vos applications {list} seront désactivées au bout de {days} jours, pour toutes les structures qui les utilisent.", $eUser['cClientActive']->count(), ['list' => self::getNames($eUser['cClientActive']), 'days' => UserSetting::CLOSE_TIMEOUT])];
 		}
 
 		$h .= \main\DesignUi::getWeigh(
@@ -62,7 +70,7 @@ class DropUi {
 
 	private function getSend(User $eUser): string {
 
-		$h = '<p>'.s("Pour vérifier que c'est bien vous, nous envoyons un code à six chiffres à <b>{email}</b>. Il est valable dix minutes.", ['email' => encode($eUser['email'])]).'</p>';
+		$h = '<p>'.s("Pour vérifier que c'est bien vous, un code à six chiffres sera envoyé à <b>{email}</b>. Il est valable dix minutes.", ['email' => encode($eUser['email'])]).'</p>';
 		$h .= '<a data-ajax="/user/close:doSendCode" class="btn btn-danger">'.s("Recevoir le code").'</a>';
 
 		return $h;
@@ -73,7 +81,7 @@ class DropUi {
 
 		$form = new \util\FormUi();
 
-		$h = '<p>'.s("Nous venons d'envoyer un code à <b>{email}</b>. Il est valable dix minutes et ne sert qu'une fois.", ['email' => encode($eUser['email'])]).'</p>';
+		$h = '<p>'.s("Un code vient d'être envoyé à <b>{email}</b>. Il est valable dix minutes et ne sert qu'une fois.", ['email' => encode($eUser['email'])]).'</p>';
 
 		$h .= $form->openAjax('/user/close:doClose');
 
@@ -103,16 +111,16 @@ class DropUi {
 	 */
 	public function getClosePlanning(\Collection $cStructure): string {
 
-		return p("Nous n'avons pas pu vous retirer du planning de {list}. Votre compte n'est pas supprimé. Demandez un nouveau code pour réessayer.", "Nous n'avons pas pu vous retirer des plannings de {list}. Votre compte n'est pas supprimé. Demandez un nouveau code pour réessayer.", $cStructure->count(), ['list' => self::getStructures($cStructure)]);
+		return p("Le retrait du planning de {list} a échoué. Votre compte n'est pas supprimé. Demandez un nouveau code pour réessayer.", "Le retrait des plannings de {list} a échoué. Votre compte n'est pas supprimé. Demandez un nouveau code pour réessayer.", $cStructure->count(), ['list' => self::getNames($cStructure)]);
 
 	}
 
 	/**
 	 * « a », « a et b », « a, b et c ».
 	 */
-	protected static function getStructures(\Collection $cStructure): string {
+	protected static function getNames(\Collection $c): string {
 
-		$names = $cStructure->makeArray(fn(\structure\Structure $eStructure) => '<b>'.encode($eStructure['name']).'</b>');
+		$names = $c->makeArray(fn(\Element $e) => '<b>'.encode($e['name']).'</b>');
 		$last = array_pop($names);
 
 		return ($names === []) ? $last : implode(', ', $names).' '.s("et").' '.$last;
@@ -120,11 +128,18 @@ class DropUi {
 	}
 
 	/**
+	 * Ce qui remplace le nom d'un compte fermé (`DropLib::closeNow()`).
+	 */
+	public static function getForgottenName(): string {
+		return s("Compte supprimé");
+	}
+
+	/**
 	 * Returns a message when a user has closed is account
 	 */
 	public function getCloseMessage($deletedAt): string {
 
-		return s("Vous avez choisi de fermer votre compte. Il sera définitivement clôturé le {date} et vous ne pourrez plus vous y connecter. Vous pouvez continuer à l'utiliser librement avant cette date.", ['date' => \util\DateUi::numeric($deletedAt, \util\DateUi::DATE)]);
+		return s("Vous avez choisi de fermer votre compte. Il sera définitivement clôturé le {date} et vous ne pourrez plus vous y connecter. Vous pouvez continuer à l'utiliser avant cette date.", ['date' => \util\DateUi::numeric($deletedAt, \util\DateUi::DATE)]);
 
 	}
 

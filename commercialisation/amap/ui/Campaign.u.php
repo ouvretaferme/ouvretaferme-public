@@ -9,6 +9,16 @@ namespace amap;
  */
 class CampaignUi {
 
+	/** La campagne à tous les adhérents de l'AMAP (`AMAP_MEMBER`). */
+	public static function urlMembers(\structure\Structure $eStructure): string {
+
+		return \selling\CampaignUi::urlCreate(new \selling\Campaign([
+			'structure' => $eStructure,
+			'source' => \selling\Campaign::AMAP_MEMBER
+		]));
+
+	}
+
 	public static function getFamilies(\Collection $cCampaignSource): string {
 
 		$blocks = [
@@ -168,7 +178,7 @@ class CampaignUi {
 				\selling\Campaign::AMAP_CONTRACT => s("Aucun adhérent du contrat <u>{name}</u> ne peut recevoir d'e-mail.", ['name' => encode($eCampaign['eContract']['name'])]),
 				\selling\Campaign::AMAP_DISTRIBUTION => s("Aucun adhérent de permanence à la distribution du {date} ne peut recevoir d'e-mail.", ['date' => SubscriptionRequestUi::getDistributionDate($eCampaign['eDistribution'])]),
 				\selling\Campaign::AMAP_LAPSED => s("Aucun adhérent dont l'adhésion n'est pas renouvelée ne peut recevoir d'e-mail."),
-				\selling\Campaign::AMAP_POINT => s("Aucun adhérent servi à <u>{name}</u> ne peut recevoir d'e-mail.", ['name' => encode($eCampaign['ePoint']['name'])]),
+				\selling\Campaign::AMAP_POINT => s("Aucun adhérent du point de retrait <u>{name}</u> ne peut recevoir d'e-mail.", ['name' => encode($eCampaign['ePoint']['name'])]),
 				\selling\Campaign::AMAP_SELECTION => s("Aucun adhérent sélectionné ne peut recevoir d'e-mail.")
 			};
 
@@ -176,10 +186,10 @@ class CampaignUi {
 
 		return match($eCampaign['source']) {
 			\selling\Campaign::AMAP_MEMBER => p("Vous allez envoyer un e-mail à l'adhérent de l'AMAP.", "Vous allez envoyer un e-mail aux {value} adhérents de l'AMAP.", $recipients),
-			\selling\Campaign::AMAP_CONTRACT => p("Vous allez envoyer un e-mail à l'adhérent du contrat <u>{name}</u>.", "Vous allez envoyer un e-mail aux {value} destinataires du contrat <u>{name}</u>.", $recipients, ['name' => encode($eCampaign['eContract']['name'])]),
+			\selling\Campaign::AMAP_CONTRACT => p("Vous allez envoyer un e-mail à l'adhérent du contrat <u>{name}</u>.", "Vous allez envoyer un e-mail aux {value} adhérents du contrat <u>{name}</u>.", $recipients, ['name' => encode($eCampaign['eContract']['name'])]),
 			\selling\Campaign::AMAP_DISTRIBUTION => p("Vous allez envoyer un e-mail à l'adhérent de permanence à la distribution du {date}.", "Vous allez envoyer un e-mail aux {value} adhérents de permanence à la distribution du {date}.", $recipients, ['date' => SubscriptionRequestUi::getDistributionDate($eCampaign['eDistribution'])]),
 			\selling\Campaign::AMAP_LAPSED => p("Vous allez envoyer un e-mail à l'adhérent dont l'adhésion n'est pas renouvelée.", "Vous allez envoyer un e-mail aux {value} adhérents dont l'adhésion n'est pas renouvelée.", $recipients),
-			\selling\Campaign::AMAP_POINT => p("Vous allez envoyer un e-mail à l'adhérent servi à <u>{name}</u>.", "Vous allez envoyer un e-mail aux {value} adhérents servis à <u>{name}</u>.", $recipients, ['name' => encode($eCampaign['ePoint']['name'])]),
+			\selling\Campaign::AMAP_POINT => p("Vous allez envoyer un e-mail à l'adhérent du point de retrait <u>{name}</u>.", "Vous allez envoyer un e-mail aux {value} adhérents du point de retrait <u>{name}</u>.", $recipients, ['name' => encode($eCampaign['ePoint']['name'])]),
 			\selling\Campaign::AMAP_SELECTION => p("Vous allez envoyer un e-mail à l'adhérent sélectionné.", "Vous allez envoyer un e-mail aux {value} adhérents sélectionnés.", $recipients)
 		};
 
@@ -198,7 +208,7 @@ class CampaignUi {
 			\selling\Campaign::AMAP_LAPSED => s("Pour les adhérents dont l'adhésion n'est pas renouvelée"),
 			\selling\Campaign::AMAP_POINT => $eCampaign['ePoint']->empty() ?
 				s("Pour les adhérents d'un point de retrait supprimé") :
-				s("Pour les adhérents servis à {name}", ['name' => encode($eCampaign['ePoint']['name'])]),
+				s("Pour les adhérents du point de retrait {name}", ['name' => encode($eCampaign['ePoint']['name'])]),
 			\selling\Campaign::AMAP_SELECTION => s("Pour une sélection d'adhérents")
 		};
 

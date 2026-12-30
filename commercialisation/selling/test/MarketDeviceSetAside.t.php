@@ -59,12 +59,34 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 
 	}
 
-	protected function getSignatures(): int {
+	/** Les maillons des mises de côté du marché. */
+	protected function getSignatures(Sale $eSaleMarket): int {
+
+		$ids = MarketDeviceSetAside::model()
+			->whereMarket($eSaleMarket)
+			->getColumn('id');
 
 		return \securing\Signature::model()
 			->whereSource(\securing\Signature::MARKET_DEVICE_SET_ASIDE)
+			->whereReference('IN', $ids)
 			->count();
 
+	}
+
+	/** Ce que le contrôle dit des mises de côté du marché : la structure du décor en porte d'autres, que la dev a laissées. */
+	protected function controlSetAsides(Sale $eSaleMarket): array {
+
+		$ids = MarketDeviceSetAside::model()
+			->whereMarket($eSaleMarket)
+			->getColumn('id');
+
+		return array_intersect_key(MarketDeviceSetAsideLib::controlSignatures($this->eStructure), array_flip($ids));
+
+	}
+
+	/** Ce que le contrôle dit du service, et de lui seul. */
+	protected function controlService(MarketDevice $eMarketDevice): array {
+		return array_intersect_key(MarketDeviceLib::controlSignatures($this->eStructure), [$eMarketDevice['id'] => TRUE]);
 	}
 
 	protected function getDevice(MarketDevice $eMarketDevice): array {
@@ -82,7 +104,6 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		[$eSaleMarket, $eMarketDevice] = $this->closedMarket();
 
 		$documentSales = $this->getDocumentSales();
-		$signatures = $this->getSignatures();
 
 		$chainHash = MarketDeviceLib::chain(NULL, 1);
 
@@ -96,7 +117,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		$this->assertEquals(0, Sale::model()->whereMarketParent($eSaleMarket)->count(), 'aucune vente');
 		$this->assertEquals($documentSales, $this->getDocumentSales(), 'aucun numéro de document tiré');
 		$this->assertEquals(1, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count());
-		$this->assertEquals($signatures + 1, $this->getSignatures(), 'un maillon');
+		$this->assertEquals(1, $this->getSignatures($eSaleMarket), 'un maillon');
 
 		$eMarketDeviceSetAside = MarketDeviceSetAside::model()
 			->select(MarketDeviceSetAside::getSelection())
@@ -121,7 +142,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		$this->assertEquals($eMarketDevice['id'], $eMarketDeviceSetAside['marketDevice']['id']);
 
 		$this->assertEquals(['status' => MarketDevice::OPEN, 'sequence' => 1, 'chainHash' => $chainHash, 'pending' => 0], $this->getDevice($eMarketDevice), 'le service ouvert avance, sans quoi il ne pourrait pas être rendu');
-		$this->assertEquals([], MarketDeviceSetAsideLib::controlSignatures($this->eStructure));
+		$this->assertEquals([], $this->controlSetAsides($eSaleMarket));
 
 	}
 
@@ -130,7 +151,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		[$eSaleMarket] = $this->closedMarket();
 
 		$first = $this->post($eSaleMarket, $this->getInput(1));
-		$signatures = $this->getSignatures();
+		$signatures = $this->getSignatures($eSaleMarket);
 
 		$cases = [
 			'renvoi' => $this->getInput(1),
@@ -148,7 +169,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		}
 
 		$this->assertEquals(1, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count());
-		$this->assertEquals($signatures, $this->getSignatures(), 'sans second maillon');
+		$this->assertEquals($signatures, $this->getSignatures($eSaleMarket), 'sans second maillon');
 		$this->assertTrue(array_key_exists('note', MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->getValue('content')) === FALSE, 'le champ en trop n\'est pas gardé');
 
 		$other = $this->post($eSaleMarket, $this->getInput(1, MarketDeviceLib::chain(NULL, 1)));
@@ -180,7 +201,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		$this->assertEquals(200, $open['status'], 'le marché est remis en vente : '.json_encode($open['body']));
 
 		$documentSales = $this->getDocumentSales();
-		$signatures = $this->getSignatures();
+		$signatures = $this->getSignatures($eSaleMarket);
 
 		$cases = [
 			'renvoi' => $this->getInput(1),
@@ -199,7 +220,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		$this->assertEquals(0, Sale::model()->whereMarketParent($eSaleMarket)->count(), 'aucune vente');
 		$this->assertEquals($documentSales, $this->getDocumentSales(), 'aucun numéro de document tiré');
 		$this->assertEquals(1, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count());
-		$this->assertEquals($signatures, $this->getSignatures(), 'sans second maillon');
+		$this->assertEquals($signatures, $this->getSignatures($eSaleMarket), 'sans second maillon');
 		$this->assertEquals(1, $this->getDevice($eMarketDevice)['sequence'], 'le service n\'avance pas une seconde fois');
 
 		$next = $this->post($eSaleMarket, $this->getInput(2));
@@ -212,38 +233,124 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 	/**
 	 * L'anonymisation garde `content` tel quel (KEEP de selling\\MarketDeviceSetAside dans commercialisation/selling/lib/Data.o.php),
 	 * ce qui ne vaut que pour des ids, des nombres, une heure et des empreintes, sans donnée personnelle ni libellé.
-	 * Une clé de plus, à quelque niveau que ce soit, se rejuge là-bas.
+	 * Une clé de plus, à quelque niveau que ce soit et sur quelque vente que ce soit, se rejuge là-bas. Chaque cas poste
+	 * en plus un libellé sur la vente, sur une ligne et sur un règlement, qui ne doit rester nulle part.
 	 */
 	public function testContentKeepsTheSameKeys(): void {
 
 		$eSaleMarket = $this->createMarket(['preparationStatus' => Sale::SELLING]);
 
+		$header = ['market', 'key', 'sequence', 'chainHash', 'soldAt', 'discountPercent', 'discountValue', 'round'];
+		$items = ['items', 'items.parent', 'items.locked', 'items.number', 'items.unitPrice', 'items.unitPriceInitial', 'items.price', 'items.packaging'];
+		$payments = ['payments', 'payments.method', 'payments.amount'];
+
+		$corrects = ['sequence' => 1, 'seal' => hash('sha256', 'vente corrigée')];
+		$method = $this->getMethod()['id'];
+
+		$cases = [
+			'une vente' => [
+				$this->buildContent($eSaleMarket, []),
+				[...$header, ...$items, ...$payments],
+			],
+			// Le client n'entre que par son id, comme `customer` des ventes
+			'une vente avec un client' => [
+				$this->buildContent($eSaleMarket, ['customer' => 12]),
+				[...$header, 'customer', ...$items, ...$payments],
+			],
+			'une vente annulée sur le poste' => [
+				$this->buildContent($eSaleMarket, ['canceled' => TRUE]),
+				[...$header, 'canceled', ...$items, ...$payments],
+			],
+			'un avoir' => [
+				$this->buildContent($eSaleMarket, ['corrects' => $corrects]),
+				[...$header, 'corrects', 'corrects.sequence', 'corrects.seal', ...$items, ...$payments],
+			],
+			'la vente qui remplace la vente corrigée' => [
+				$this->buildContent($eSaleMarket, ['creditNote' => $corrects]),
+				[...$header, 'creditNote', 'creditNote.sequence', 'creditNote.seal', ...$items, ...$payments],
+			],
+			'une vente payée au TPE' => [
+				$this->buildContent($eSaleMarket, ['payments' => [['method' => $method, 'amount' => 300, 'checkout' => 34, 'note' => 'glissé par un tiers']]]),
+				[...$header, ...$items, ...$payments, 'payments.checkout'],
+			],
+			'une vente déclarée sans sceau' => [
+				MarketDeviceLib::buildDeclaredContent(
+					new Sale(['marketParent' => $eSaleMarket, 'marketSoldAt' => \Clock::date().' 08:15:00']),
+					self::KEY,
+					['total' => 300, 'customer' => 12] + $this->getInputNoted($eSaleMarket, [])
+				),
+				[...$header, 'customer', ...$items, ...$payments, 'total'],
+			],
+		];
+
+		foreach($cases as $case => [$content, $keys]) {
+
+			$this->assertEquals($keys, $this->getContentKeys($content), $case.' : le contenu gardé a changé de clés. Rejuger le KEEP de content dans commercialisation/selling/lib/Data.o.php (selling\\MarketDeviceSetAside), puis ce test : une donnée personnelle y resterait en clair sur une copie anonymisée, et l\'effacer ferait échouer le contrôle d\'empreinte');
+			$this->assertTrue(MarketDeviceLib::isCanonical($content), $case.' : le contenu est canonique');
+			$this->assertEquals(
+				MarketDeviceSetAsideLib::getSha256($content),
+				MarketDeviceSetAsideLib::getSha256(array_reverse($content, TRUE)),
+				$case.' : son empreinte ne dépend pas de l\'ordre des clés relu en base'
+			);
+
+		}
+
+	}
+
+	/** La vente de l'appareil, un libellé glissé sur elle, sur sa ligne et sur son règlement. */
+	protected function getInputNoted(Sale $eSaleMarket, array $more): array {
+
+		$note = ['note' => 'glissé par un tiers'];
+
+		$input = $this->seal($eSaleMarket, $this->getInput(1, more: $more + $note));
+
+		$input['items'] = array_map(fn(array $item): array => $item + $note, $input['items']);
+		$input['payments'] = array_map(fn(array $payment): array => $payment + $note, $input['payments']);
+
+		return $input;
+
+	}
+
+	/** Le contenu que garderait la mise de côté d'une vente envoyée par la session de l'appareil, qui accepte toutes ses formes. */
+	protected function buildContent(Sale $eSaleMarket, array $more): array {
+
+		$fw = new \FailWatch();
+
 		$content = MarketDeviceLib::buildContent(
 			new MarketDevice(['key' => self::KEY]),
 			new Sale(['marketParent' => $eSaleMarket, 'marketSequence' => 1, 'marketChainHash' => NULL, 'marketSoldAt' => \Clock::date().' 08:15:00']),
-			$this->seal($eSaleMarket, $this->getInput(1))
+			$this->getInputNoted($eSaleMarket, $more),
+			acceptCheckout: TRUE,
+			acceptCanceled: TRUE
 		);
 
-		$message = 'buildContent() a changé de clés. Rejuger le KEEP de content dans commercialisation/selling/lib/Data.o.php (selling\\MarketDeviceSetAside), puis ce test : une donnée personnelle y resterait en clair sur une copie anonymisée, et l\'effacer ferait échouer le contrôle d\'empreinte';
+		$this->assertEquals([], $fw->get(), 'le contenu est accepté');
 
-		$this->assertEquals(['market', 'key', 'sequence', 'chainHash', 'soldAt', 'discountPercent', 'discountValue', 'round', 'items', 'payments'], array_keys($content), $message);
-		$this->assertEquals(['parent', 'locked', 'number', 'unitPrice', 'unitPriceInitial', 'price', 'packaging'], array_keys($content['items'][0]), $message);
-		$this->assertEquals(['method', 'amount'], array_keys($content['payments'][0]), $message);
+		return $content;
 
-		// Le client n'entre que par son id, comme `customer` des ventes : le KEEP vaut encore
-		$contentWithCustomer = MarketDeviceLib::buildContent(
-			new MarketDevice(['key' => self::KEY]),
-			new Sale(['marketParent' => $eSaleMarket, 'marketSequence' => 1, 'marketChainHash' => NULL, 'marketSoldAt' => \Clock::date().' 08:15:00']),
-			$this->seal($eSaleMarket, $this->getInput(1, more: ['customer' => 12]))
-		);
+	}
 
-		$this->assertEquals(['market', 'key', 'sequence', 'chainHash', 'soldAt', 'discountPercent', 'discountValue', 'round', 'customer', 'items', 'payments'], array_keys($contentWithCustomer), $message);
-		$this->assertTrue(MarketDeviceLib::isCanonical($contentWithCustomer), 'la mise de côté avec client est canonique');
-		$this->assertEquals(
-			MarketDeviceSetAsideLib::getSha256($contentWithCustomer),
-			MarketDeviceSetAsideLib::getSha256(array_reverse($contentWithCustomer, TRUE)),
-			'son empreinte ne dépend pas de l\'ordre des clés relu en base'
-		);
+	/** Les clés d'un contenu dans leur ordre, celles d'une ligne, d'un règlement ou d'une vente citée derrière leur parent. */
+	protected function getContentKeys(array $content, string $parent = ''): array {
+
+		$keys = [];
+
+		foreach($content as $key => $value) {
+
+			if(is_int($key)) {
+				$keys = array_merge($keys, $this->getContentKeys($value, $parent));
+				continue;
+			}
+
+			$keys[] = $parent.$key;
+
+			if(is_array($value)) {
+				$keys = array_merge($keys, $this->getContentKeys($value, $parent.$key.'.'));
+			}
+
+		}
+
+		return array_values(array_unique($keys));
 
 	}
 
@@ -258,6 +365,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_no_service', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_device_no_service'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(0, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count());
 		$this->assertEquals(0, MarketDevice::model()->whereMarket($eSaleMarket)->count());
 
@@ -269,6 +377,10 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 	 */
 	public function testSendAfterReturnIsSetAsideAndTheServiceStaysFrozen(): void {
 
+		$date = \Clock::date();
+
+		$this->setClock($date.' 12:00:00');
+
 		$eSaleMarket = $this->createMarket(['preparationStatus' => Sale::SELLING]);
 
 		$eMarketDevice = $this->takeService($eSaleMarket, self::KEY);
@@ -277,6 +389,15 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		$this->returnService($eMarketDevice, 1);
 
 		$before = $this->getDevice($eMarketDevice);
+		$getTimes = fn(): array => MarketDevice::model()
+			->select(['returnedAt', 'lastSeenAt'])
+			->whereId($eMarketDevice)
+			->get()
+			->extracts(['returnedAt', 'lastSeenAt']);
+
+		$this->assertEquals(['returnedAt' => $date.' 12:00:00', 'lastSeenAt' => $date.' 12:00:00'], $getTimes());
+
+		$this->setClock($date.' 12:05:00');
 
 		$response = $this->post($eSaleMarket, $this->getInput(2));
 
@@ -284,8 +405,9 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		$this->assertEquals(MarketDeviceSetAside::SERVICE_RETURNED, $response['body']['setAside']['reason'] ?? NULL, 'le marché vend encore, c\'est le service qui est rendu');
 
 		$this->assertEquals($before, $this->getDevice($eMarketDevice), 'la séquence signée au rendu ne bouge pas');
+		$this->assertEquals(['returnedAt' => $date.' 12:00:00', 'lastSeenAt' => $date.' 12:05:00'], $getTimes(), 'seule l\'heure du dernier passage bouge');
 		$this->assertEquals(1, Sale::model()->whereMarketParent($eSaleMarket)->count());
-		$this->assertEquals([], MarketDeviceLib::controlSignatures($this->eStructure), 'le contrôle du service reste juste');
+		$this->assertEquals([], $this->controlService($eMarketDevice), 'le contrôle du service reste juste');
 
 	}
 
@@ -329,7 +451,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(MarketDeviceSetAside::SERVICE_RETURNED, $eMarketDeviceSetAside['reason']);
 		$this->assertEquals($before, $this->getDevice($eMarketDevice), 'l\'élément périmé ne fait pas avancer le service rendu');
-		$this->assertEquals([], MarketDeviceLib::controlSignatures($this->eStructure));
+		$this->assertEquals([], $this->controlService($eMarketDevice));
 
 	}
 
@@ -354,7 +476,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		MarketDeviceLib::receive($eMarketDeviceRead, $eSale, NULL);
 
 		$this->assertEquals($before, $this->getDevice($eMarketDevice));
-		$this->assertEquals([], MarketDeviceLib::controlSignatures($this->eStructure));
+		$this->assertEquals([], $this->controlService($eMarketDevice));
 
 	}
 
@@ -394,34 +516,44 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_set_aside_limit', $response['body'][0]['code'] ?? NULL, 'la vente reste dans l\'appareil');
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_device_set_aside_limit'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_DEVICE, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count());
 		$this->assertEquals(0, $this->getDevice($eMarketDevice)['sequence'], 'l\'appareil n\'avance pas sur un refus');
 
 	}
 
-	/** Une mise de côté reprise ou écartée par le gérant rouvre la place : le renvoi que l'appareil gardait passe. */
+	/**
+	 * Une mise de côté reprise ou écartée par le gérant rouvre la place dans le plafond du poste : le renvoi que l'appareil
+	 * gardait passe.
+	 */
 	public function testHandledSetAsideFreesTheCap(): void {
 
 		[$eSaleMarket, $eMarketDevice] = $this->closedMarket();
 
 		$this->fill($eSaleMarket, $eMarketDevice, SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_DEVICE);
 
-		$input = $this->getInput(SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_DEVICE + 1);
+		foreach([1 => MarketDeviceSetAside::DISMISSED, 2 => MarketDeviceSetAside::RESUMED] as $number => $status) {
 
-		$this->assertEquals(412, $this->post($eSaleMarket, $input)['status'], 'le plafond est atteint');
+			$input = $this->getInput(SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_DEVICE + $number);
 
-		MarketDeviceSetAside::model()
-			->whereMarketDevice($eMarketDevice)
-			->whereSequence(1)
-			->update(['status' => MarketDeviceSetAside::DISMISSED]);
+			$this->assertEquals(412, $this->post($eSaleMarket, $input)['status'], $status.' : le plafond est atteint');
 
-		$response = $this->post($eSaleMarket, $input);
+			// Sans le Lib : seul le statut compte ici, et ces lignes posées d'un coup n'ont pas de vente à reprendre
+			MarketDeviceSetAside::model()
+				->whereMarketDevice($eMarketDevice)
+				->whereSequence($number)
+				->update(['status' => $status]);
 
-		$this->assertEquals(202, $response['status'], json_encode($response['body']));
-		$this->assertEquals(SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_DEVICE + 1, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count(), 'le renvoi est mis de côté à la place libérée');
+			$response = $this->post($eSaleMarket, $input);
+
+			$this->assertEquals(202, $response['status'], $status.' : '.json_encode($response['body']));
+			$this->assertEquals(SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_DEVICE + $number, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count(), $status.' : le renvoi est mis de côté à la place libérée');
+
+		}
 
 	}
 
+	/** Le plafond du marché vaut pour tous ses postes ensemble, et une mise de côté écartée y rouvre aussi la place. */
 	public function testSetAsideIsCappedByMarket(): void {
 
 		$eSaleMarket = $this->createMarket(['preparationStatus' => Sale::SELLING]);
@@ -445,11 +577,25 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 			$this->fill($eSaleMarket, $eMarketDevice, $perDevice);
 		}
 
-		$response = $this->post($eSaleMarket, $this->getInput($perDevice + 1, more: ['key' => sprintf('%08x-0000-4000-8000-000000000000', 1)]));
+		$input = $this->getInput($perDevice + 1, more: ['key' => sprintf('%08x-0000-4000-8000-000000000000', 1)]);
+
+		$response = $this->post($eSaleMarket, $input);
 
 		$this->assertEquals(412, $response['status'], json_encode($response['body']));
 		$this->assertEquals('market_device_set_aside_limit', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_device_set_aside_limit'], $response['body'][0]['message'] ?? NULL);
 		$this->assertEquals(SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_MARKET, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count());
+
+		// Sans le Lib : seul le statut compte ici. La ligne est celle d'un autre poste que celui qui renvoie
+		MarketDeviceSetAside::model()
+			->whereMarketDevice($cMarketDevice->last())
+			->whereSequence(1)
+			->update(['status' => MarketDeviceSetAside::DISMISSED]);
+
+		$response = $this->post($eSaleMarket, $input);
+
+		$this->assertEquals(202, $response['status'], 'une ligne écartée rouvre la place du marché : '.json_encode($response['body']));
+		$this->assertEquals(SellingSetting::MARKET_DEVICE_SET_ASIDE_BY_MARKET + 1, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count(), 'le renvoi est mis de côté');
 
 	}
 
@@ -461,7 +607,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 		$response = $this->post($eSaleMarket, $this->getInput(1));
 		$id = $response['body']['setAside']['id'];
 
-		$this->assertEquals([], MarketDeviceSetAsideLib::controlSignatures($this->eStructure));
+		$this->assertEquals([], $this->controlSetAsides($eSaleMarket));
 
 		$content = MarketDeviceSetAside::model()
 			->whereId($id)
@@ -481,7 +627,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 				->whereId($id)
 				->update(['content' => $contentTampered]);
 
-			$this->assertEquals([$id], array_keys(MarketDeviceSetAsideLib::controlSignatures($this->eStructure)), $case);
+			$this->assertEquals([$id], array_keys($this->controlSetAsides($eSaleMarket)), $case);
 
 		}
 
@@ -499,7 +645,7 @@ class MarketDeviceSetAsideTest extends MarketDeviceFixtureTest {
 	}
 
 	/**
-	 * Une mise de côté prévient les gérants une fois validée. Un renvoi rejoué et un envoi refusé au plafond n'ont
+	 * Une mise de côté écrite prévient les gérants. Un renvoi rejoué et un envoi refusé au plafond n'ont
 	 * rien écrit, et ne demandent rien.
 	 */
 	public function testSetAsideQueuesTheNotificationOnlyWhenWritten(): void {

@@ -35,7 +35,7 @@ class CashflowAllocateGroupTest extends BankFixtureTest {
 
 		parent::setUp();
 
-		// `CashflowLib::attach()` refuse tout rattachement à l'engagement
+		// Les cas rattachent des écritures créées avant l'appel, que `CashflowLib::attach()` refuse à l'engagement
 		$this->requalifyAsCash();
 
 		// Dates volontairement désordonnées à l'insertion : le groupe doit se ranger du plus ancien au
@@ -323,6 +323,93 @@ class CashflowAllocateGroupTest extends BankFixtureTest {
 		\journal\OperationLib::validateAttachBankAccount($cCashflow, \journal\OperationLib::getGroupsForAttach([$eOperation['id']]));
 
 		$this->assertTrue($fw->ok(), 'une écriture sur un autre compte bancaire est acceptée');
+
+	}
+
+	/**
+	 * Le rattachement d'écritures existantes à une seule opération, depuis l'écran de banque, refuse comme la saisie
+	 * groupée une ligne sur le compte de la banque : rattachée, elle doublait la contrepartie que le geste pose.
+	 * L'action se joue entière, la page ne passant par aucun Lib qui porte ce refus seul.
+	 */
+	public function testLineOnTheBankAccountIsRefusedOnSingleAttach(): void {
+
+		$eOperation = $this->createChargeOperation(self::AMOUNT_FIRST, accountNumber: \account\AccountSetting::BANK_ACCOUNT_CLASS);
+
+		$fail = $this->executeAttach($this->cashflowFirst, [$eOperation['id']]);
+
+		$this->assertTrue(in_array('Operation::attach.bankAccount', $fail, TRUE), 'une écriture sur le compte de la banque de l\'opération est refusée');
+		$this->assertEquals(0, \journal\OperationCashflow::model()->whereCashflow($this->cashflowFirst)->count(), 'et rien n\'est rattaché');
+
+	}
+
+	/**
+	 * L'équilibre annoncé par le panneau se juge au centime : -0,30 + 0,10 ne valant pas -0,20 en flottants, l'écran disait
+	 * déséquilibrées des écritures qui ne l'étaient pas.
+	 */
+	public function testBalanceOfTheAttachIsReadToTheCent(): void {
+
+		$cashflowId = $this->createGroupCashflow('Commission du décor', -0.30, '2026-08-15');
+
+		$eOperationBank = $this->createChargeOperation(0.10, accountNumber: \account\AccountSetting::BANK_ACCOUNT_CLASS, accountLabel: self::ACCOUNT_LABEL_OTHER_BANK);
+
+		foreach([[0.20, TRUE], [0.21, FALSE]] as [$amount, $expected]) {
+
+			$data = new \stdClass();
+
+			$this->executePage('calculateAttach', 'GET', [
+				'id' => (string)$cashflowId,
+				'operations' => [(string)$eOperationBank['id'], (string)$this->createChargeOperation($amount)['id']],
+			], $data);
+
+			$this->assertEquals([$expected, 0.10], [$data->isAttachBalanced, $data->totalBank], 'une charge de '.$amount.' et une ligne de banque de 0,10 pour une opération de 0,30');
+
+		}
+
+	}
+
+	/** Joue le rattachement et rend les clés des refus levés, vide si l'action passe. */
+	private function executeAttach(int $cashflowId, array $operationIds): array {
+
+		return $this->executePage('doAttach', 'POST', [
+			'id' => (string)$cashflowId,
+			'operations' => array_map(strval(...), $operationIds),
+			'thirdParty' => (string)$this->getThirdParty()['id'],
+		], new \stdClass());
+
+	}
+
+	/** Joue une page de `bank/cashflow` sous l'auteur du décor, remplit $data comme elle et rend les clés des refus levés. */
+	private function executePage(string $page, string $method, array $input, \stdClass $data): array {
+
+		if(defined('LIME_URL') === FALSE) {
+			define('LIME_URL', \Lime::getUrl());
+		}
+
+		$eUserInitial = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline(\user\User::model()->select(\user\User::getSelection())->whereEmail(\structure\FixtureLib::AUTHOR)->get());
+
+		$requestMethod = new \ReflectionProperty(\Route::class, 'requestMethod');
+		$requestMethodInitial = $requestMethod->getValue();
+		$requestMethod->setValue(NULL, $method);
+
+		[$getInitial, $postInitial, $requestInitial] = [$_GET, $_POST, $_REQUEST];
+
+		[$_GET, $_POST] = ($method === 'GET') ? [$input, []] : [[], $input];
+		$_REQUEST = $input + ['structure' => (string)static::STRUCTURE];
+
+		try {
+			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, 'bank/cashflow:'.$page), $data);
+			return [];
+		} catch(\FailAction $action) {
+			$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
+			return is_string($fail) ? [$fail] : array_column($fail->get(), 1);
+		} catch(\Action) {
+			return [];
+		} finally {
+			[$_GET, $_POST, $_REQUEST] = [$getInitial, $postInitial, $requestInitial];
+			$requestMethod->setValue(NULL, $requestMethodInitial);
+			\user\ConnectionLib::setOnline($eUserInitial);
+		}
 
 	}
 

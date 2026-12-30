@@ -15,47 +15,6 @@ class MapLib {
 		$data->origin = (GET('origin') === PlanUi::VIEW_MAP and \Route::getRequestedWith() === 'ajax') ? PlanUi::VIEW_MAP : NULL;
 	}
 
-	/**
-	 * Une étape de construction qui déduit une valeur d'une autre (la surface d'un contour, les dimensions du contour d'un abri)
-	 * remplace celle qui est postée. Sous une clé d'API, une valeur postée qui n'est ni la valeur déduite ni celle qui est
-	 * enregistrée se refuse, pour que le client apprenne qu'elle ne s'écrit pas au lieu de relire une autre valeur derrière un
-	 * 200. Celle qui est enregistrée passe, pour qu'un élément relu se réécrive tel quel. L'écran remplit ces champs depuis le
-	 * tracé, dans le navigateur, à l'arrondi près du serveur : il n'est pas jugé.
-	 */
-	public static function acceptDerived(\Element $e, string $property, mixed $value, \PropertyList $l): bool {
-
-		if($l->origin !== 'api') {
-			return TRUE;
-		}
-
-		$posted = $l->input[$property] ?? NULL;
-
-		// Le nombre que build() a lu : un « 9,6 » ou un « 7 000 » se réécrit avant le cast (Element::build())
-		\Filter::normalize($e->model()->getProperty($property), $posted);
-
-		// Une valeur que le schéma ne lit pas a reçu son refus à l'étape `cast`, avant celle-ci
-		if($posted === NULL or $e->model()->cast($property, $posted) === FALSE) {
-			return TRUE;
-		}
-
-		return (
-			self::isSameValue($posted, $value) or
-			($l->for === 'update' and self::isSameValue($posted, $e[$property]))
-		);
-
-	}
-
-	// Une colonne en float32 se relit à quelques décimales près de ce qui y a été écrit
-	private static function isSameValue(mixed $value, mixed $valueOther): bool {
-
-		if(is_numeric($value) and is_numeric($valueOther)) {
-			return (round((float)$value, 2) === round((float)$valueOther, 2));
-		}
-
-		return ($value === $valueOther);
-
-	}
-
 	public static function load(\stdClass $data, \structure\Structure $eStructure, bool $redirectOnEmpty = TRUE, bool $validate = TRUE): void {
 
 		if($validate) {

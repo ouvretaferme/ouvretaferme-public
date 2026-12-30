@@ -8,18 +8,6 @@ namespace util;
 class DomLib {
 
 	/**
-	 * Displays the
-	 * @param \DOMNode $node
-	 */
-	public static function debugAttributes(\DOMNode $node) {
-
-		for($i = 0; $i < $node->attributes->length; $i++) {
-			debug($node->attributes[$i]->name);
-		}
-
-	}
-
-	/**
 	 * Remove whitespaces (\r, \t, \n) in a node
 	 *
 	 * @param \DOMNode $node

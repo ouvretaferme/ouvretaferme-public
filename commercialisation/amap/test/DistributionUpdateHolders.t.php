@@ -381,7 +381,7 @@ class DistributionUpdateHoldersTest extends DistributionFixtureTest {
 
 	/**
 	 * Si la ligne de la date dans la liste de la saison et son jour du calendrier, tels que la page les
-	 * prépare, mènent à « Choisir des producteurs » (`DistributionUi::isHolderToChoose()`), ou NULL pour
+	 * prépare, mènent à « Choisir des producteurs » (`Distribution::isHolderToChoose()`), ou NULL pour
 	 * une voie où la date n'est pas.
 	 */
 	private function toChoose(Distribution $eDistribution): array {
@@ -390,7 +390,6 @@ class DistributionUpdateHoldersTest extends DistributionFixtureTest {
 
 		$action = $this->executePageAction('ferme/'.$this->amap.'/distributions', [], 'GET');
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
-		$guard = new \ReflectionMethod(DistributionUi::class, 'isHolderToChoose');
 
 		$eDistributionDay = new Distribution();
 
@@ -403,8 +402,8 @@ class DistributionUpdateHoldersTest extends DistributionFixtureTest {
 		}
 
 		return [
-			'line' => $data->cDistributionShown->offsetExists($eDistribution['id']) ? $guard->invoke(NULL, $data->cDistributionShown[$eDistribution['id']]) : NULL,
-			'day' => $eDistributionDay->is($eDistribution) ? $guard->invoke(NULL, $eDistributionDay) : NULL
+			'line' => $data->cDistributionShown->offsetExists($eDistribution['id']) ? $data->cDistributionShown[$eDistribution['id']]->isHolderToChoose() : NULL,
+			'day' => $eDistributionDay->is($eDistribution) ? $eDistributionDay->isHolderToChoose() : NULL
 		];
 
 	}

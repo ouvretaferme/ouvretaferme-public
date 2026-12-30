@@ -118,6 +118,26 @@ class BedApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Une première saison postée seule passerait après la dernière, que seule `seasonLast` compare. */
+	public function testStandaloneSeasonFirstIsRejected(): void {
+
+		$create = $this->callApi('POST', 'bed', body: [
+			'plot' => $this->createPlot(),
+			'name' => 'p1',
+			'length' => 25,
+			'width' => 200
+		]);
+
+		$response = $this->callApi('PUT', 'bed/{id}', body: [
+			'properties' => ['seasonFirst'],
+			'seasonFirst' => \Clock::year()
+		], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(400, $response['status']);
+		$this->assertEquals('property_together', $response['body'][0]['code'] ?? NULL);
+
+	}
+
 	/**
 	 * Créer un jardin crée aussi une planche de remplissage (PlotLib::create()), qui porte la culture
 	 * posée sur le jardin entier. Elle n'a ni nom ni dimensions et ne doit pas ressortir de l'API,

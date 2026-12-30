@@ -6,19 +6,13 @@ namespace external;
  * a ses informations légales (`SaleLib::updatePreparationStatusCollection()`) : sans elles, le refus ne
  * tombe qu'une fois la vente, ses articles et ses règlements écrits.
  *
- * ⚠️ L'import annule alors par `rollBack()`, qui remet la pile du serveur à 0 quel que soit l'étage
- * (`framework/core/Module.php`) : la transaction du test et son décor sont défaits avec lui, la ville
- * légale effacée comprise. Le cas vérifie le code du refus, que plus aucune transaction n'est ouverte,
- * et qu'aucune vente ne porte le client du décor, défait lui aussi : une vente écrite hors de la
- * transaction de l'import le porterait encore. Le ticket, rangé dans la base de la structure, doit être
- * défait par la même annulation. D'où `CLOSED_BY_TEST`, et la classe à part (précédent :
- * `planning/test/TaskWeekNegative.t.php`).
+ * L'import annule alors par `rollBack()`. Le cas vérifie le code du refus, que plus aucune transaction n'est ouverte,
+ * qu'aucune vente ne porte le client du décor, et que le ticket, rangé dans la base de la structure, est resté tel
+ * qu'avant l'import.
  *
  * Lancement : dev/test package=external file=ImportRollBack
  */
 class ImportRollBackTest extends ImportFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	public function testRefusedAfterWriting(): void {
 
@@ -39,6 +33,9 @@ class ImportRollBackTest extends ImportFixtureTest {
 			'legalCity' => NULL,
 		]), ['legalCity']);
 
+		$initial = $this->getImportState($eDocument);
+		$this->assertEquals([Document::READ, TRUE], $initial, 'le ticket attend son import');
+
 		$fw = new \FailWatch();
 
 		try {
@@ -57,8 +54,20 @@ class ImportRollBackTest extends ImportFixtureTest {
 		$this->assertEquals(0, \selling\Sale::model()->whereCustomer($eCustomer)->count(), 'la vente de l\'import refusé reste en base');
 
 		// Le ticket vit dans la base de la structure, la vente dans la base commune : une seule transaction
-		// les couvre, le serveur étant le même. Le ticket, écrit dans la transaction du test, est défait avec elle.
-		$this->assertEquals(0, Document::model()->whereId($eDocument['id'])->count(), 'le refus n\'a pas défait le ticket de la base de structure');
+		// les couvre, le serveur étant le même.
+		$this->assertEquals($initial, $this->getImportState($eDocument), 'le refus n\'a pas défait l\'écriture du ticket dans la base de structure');
+
+	}
+
+	/** Ce que l'import écrit sur le ticket : son statut, et sa vente, absente jusque-là. */
+	private function getImportState(Document $eDocument): array {
+
+		$eDocumentSaved = Document::model()
+			->select('status', 'sale')
+			->whereId($eDocument['id'])
+			->get();
+
+		return [$eDocumentSaved['status'], $eDocumentSaved['sale']->empty()];
 
 	}
 

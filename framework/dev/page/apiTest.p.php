@@ -2,11 +2,10 @@
 
 /**
  * Run every exposed API module's end-to-end test in one go (dev\ApiTest subclasses), discovered
- * the same way as dev/apiDoc : ApiRoute::expose(...) calls in main/Lime.s.php.
+ * the same way as dev/apiDoc : ApiRoute::expose(...) calls in main/package.c.php.
  *
  * Convention assumed: for a module 'package\Module', the test lives in
- * <package>/test/<Module>Api.t.php (class package\<Module>ApiTest extends \dev\ApiTest), ou dans
- * <Module>Api.t.php, le nom des tests écrits tant que CLAUDE.md suffixait les fichiers d'une IA.
+ * <package>/test/<Module>Api.t.php (class package\<Module>ApiTest extends \dev\ApiTest).
  *
  * Usage: php framework/lime.php -e dev dev/apiTest
  */
@@ -16,6 +15,7 @@ new Page()
 		$start = microtime(TRUE);
 
 		\dev\TestLib::addReset(fn() => \Clock::reset(), \dev\TestLib::FILE);
+		\dev\TestLib::addRequestReset();
 		\dev\TestLib::addReset(fn() => \session\SessionLib::reset(), \dev\TestLib::FILE);
 		\dev\TestLib::addReset(fn() => \Clock::reset(), \dev\TestLib::METHOD);
 		\dev\TestLib::watchFatalError();
@@ -25,7 +25,7 @@ new Page()
 		// Ce refus sort en code 2, comme ceux de lime.php : un code 0 le ferait passer pour réussi auprès
 		// de qui ne lit que le code de sortie.
 		if($modules === []) {
-			echo "Error: No exposed module found in main/Lime.s.php\n";
+			echo "Error: No exposed module found in main/package.c.php\n";
 			exit(2);
 		}
 
@@ -54,19 +54,14 @@ new Page()
 				continue;
 			}
 
-			$files = array_values(array_filter(
-				[$baseName.'Api', $baseName.'Api'],
-				fn($file) => is_file($package->getPath().'/test/'.$file.'.t.php')
-			));
+			$file = $baseName.'Api';
 
-			if($files === []) {
-				echo $class.': no test file ('.$packageName.'/test/'.$baseName.'Api.t.php not found)'."\n";
+			if(is_file($package->getPath().'/test/'.$file.'.t.php') === FALSE) {
+				echo $class.': no test file ('.$packageName.'/test/'.$file.'.t.php not found)'."\n";
 				continue;
 			}
 
-			foreach($files as $file) {
-				\dev\TestLib::run($package, $file);
-			}
+			\dev\TestLib::run($package, $file);
 
 			$found++;
 
@@ -89,7 +84,7 @@ new Page()
 		echo "\n";
 		echo "DESCRIPTION\n";
 		echo "	Run every exposed API module's end-to-end test (<package>/test/<Module>Api.t.php),\n";
-		echo "	discovered from ApiRoute::expose(...) in main/Lime.s.php.\n";
+		echo "	discovered from ApiRoute::expose(...) in main/package.c.php.\n";
 
 	});
 ?>

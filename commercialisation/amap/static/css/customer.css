@@ -59,7 +59,9 @@
 	--amap-customers-absences: minmax(min-content, 2fr);
 }
 
-/* Avec le règlement, les colonnes de données prennent leur contenu, qui tient sur une ligne. Le nom,
+/* Avec le règlement, les colonnes de données prennent leur contenu, qui tient sur une ligne. Quand la
+   place manque, au plus près du téléphone, l'adhésion se serre à sa période, toujours sur une ligne, et
+   son renouvellement replie ses mots dessous. Le nom,
    Permanence et Absences se partagent le reste à parts égales : le nom ne descend jamais sous la
    largeur de « Invitation envoyée », et son adresse se coupe alors par des points de suspension ;
    le libellé d'une activité replie ses mots au lieu de prendre la place du nom. */
@@ -69,7 +71,7 @@
 }
 
 .amap-customers-payment.amap-customers-membership {
-	--amap-customers-membership: max-content;
+	--amap-customers-membership: minmax(10.75rem, max-content);
 }
 
 .amap-customers-method {
@@ -90,6 +92,24 @@
 
 .amap-customers-payment.amap-customers-absences {
 	--amap-customers-absences: minmax(min-content, 1fr);
+}
+
+/* Une tablette n'a pas la place de huit colonnes : les absences à venir s'y lisent sur la fiche, à l'onglet
+   Absences. Au téléphone, le rang en carte les garde. */
+@media (min-width: 768px) {
+
+	@media not all and (min-width: 992px) {
+
+		.amap-customers.amap-customers-absences {
+			--amap-customers-absences: ;
+		}
+
+		.amap-customers-absent {
+			display: none;
+		}
+
+	}
+
 }
 
 .amap-customers-producers {
@@ -113,6 +133,29 @@
 	grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto minmax(0, 2fr) minmax(0, 2fr) auto;
 }
 
+/* « En retard » n'a sa colonne que quand l'adhérent doit quelque chose, la date sous le montant. En carte
+   (util-table-stack-md-down), il passe juste sous le nom du contrat. */
+@media (min-width: 992px) {
+
+	.amap-customer-subscriptions.is-late {
+		grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) max-content minmax(0, 2fr) minmax(0, 2fr) max-content auto;
+	}
+
+	.amap-customer-subscriptions-since {
+		display: block;
+	}
+
+}
+
+@media not all and (min-width: 992px) {
+
+	/* Entre le nom et le chevron (1 et 2), et les repères du contrat (4), que la carte range par `order`. */
+	.amap-customer-subscriptions > .util-table-row > .amap-customer-subscriptions-late {
+		order: 3;
+	}
+
+}
+
 .amap-customer-duties,
 .amap-customer-absences {
 	grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
@@ -123,4 +166,10 @@
 .amap-customer-leave {
 	grid-template-columns: minmax(0, 2fr) max-content max-content;
 	max-width: 36rem;
+}
+
+/* Les périodes que touche un groupe de moyens de la roue, sous son titre en capitales. */
+.amap-customers-period {
+	font-weight: normal;
+	text-transform: none;
 }

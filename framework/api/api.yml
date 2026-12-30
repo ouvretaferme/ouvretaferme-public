@@ -203,7 +203,7 @@ Webhook:
 
 WebhookDelivery:
   id: serial32
-  webhook: api\Webhook # peut désigner un abonnement supprimé pour un défi ou un test, gardés jusqu'à la purge
+  webhook: api\Webhook # peut désigner un abonnement supprimé pour un défi, un test ou un renvoi, gardés jusqu'à la purge
   event: ?api\WebhookEvent # vide pour un défi ou un test, qui ne portent aucune ressource
   reference: int32(0, null) # id de la structure, recopié de l'abonnement pour borner toute lecture
   kind: enum(EVENT, VERIFY, TEST) = EVENT # VERIFY, le défi de souscription ; TEST, le message d'essai à corps fictif

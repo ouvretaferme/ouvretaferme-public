@@ -15,18 +15,7 @@ class HttpUi {
 	 */
 	public static function removeArgument(string $request, string $argument): string {
 
-		$request = preg_replace('/([\&\?])'.$argument.'(=[a-z0-9\%\:\-]*)*/si', '\\1', $request);
-		$request = str_replace('?&', '?', $request);
-		$request = str_replace('&&', '&', $request);
-
-		if(
-			substr($request, -1) === '?' ||
-			substr($request, -1) === '&'
-		) {
-			$request = substr($request, 0, -1);
-		}
-
-		return $request;
+		return self::replaceArgument($request, $argument, NULL);
 
 	}
 
@@ -42,31 +31,41 @@ class HttpUi {
 	public static function setArgument(string $request, string $argument, $value = NULL, bool $encode = TRUE): string {
 
 		if($value === NULL) {
+			return self::replaceArgument($request, $argument, $argument);
+		}
 
-			$encodedValue = $argument;
+		return self::replaceArgument($request, $argument, $argument.'='.($encode ? rawurlencode($value) : $value));
 
-		} else {
+	}
 
-			if($encode) {
-				$encodedValue = $argument.'='.rawurlencode($value);
-			} else {
-				$encodedValue = $argument.'='.$value;
+	/**
+	 * Remplace un argument de l'adresse, ou le retire quand `$replacement` est NULL. L'ancre reste à la fin, comme dans
+	 * `String.prototype.replaceArgument()` de `lime.js`.
+	 */
+	private static function replaceArgument(string $request, string $argument, ?string $replacement): string {
+
+		preg_match('/^([^?#]*)\??([^#]*)(.*)$/s', $request, $match);
+		[, $path, $query, $anchor] = $match;
+
+		$names = [$argument, rawurlencode($argument)];
+		$list = [];
+
+		foreach(array_filter(explode('&', $query), fn(string $current) => $current !== '') as $current) {
+
+			if(in_array(explode('=', $current, 2)[0], $names, TRUE) === FALSE) {
+				$list[] = $current;
+			} else if($replacement !== NULL) {
+				$list[] = $replacement;
+				$replacement = NULL;
 			}
 
 		}
 
-		if(preg_match('/([\&\?])'.$argument.'(=[a-z0-9\%\:\-\_]*)*/si', $request) > 0) {
-
-			$request = preg_replace('/([\&\?])'.$argument.'(=[a-z0-9\%\:\-\_]*)*/si', '\\1'.$encodedValue, $request);
-
-		} else {
-
-			$request .= (strpos($request, '?') === FALSE ? '?' : '&');
-			$request .= $encodedValue;
-
+		if($replacement !== NULL) {
+			$list[] = $replacement;
 		}
 
-		return $request;
+		return $path.($list ? '?'.implode('&', $list) : '').$anchor;
 
 	}
 

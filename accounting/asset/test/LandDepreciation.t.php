@@ -72,7 +72,7 @@ class LandDepreciationTest extends AssetFixtureTest {
 			'reason' => 'Parcelle enclavée, perte de valeur constatée',
 		]);
 
-		DepreciationLib::create($eDepreciation);
+		self::depreciateBeforeClosing($eDepreciation);
 
 		return $eDepreciation;
 

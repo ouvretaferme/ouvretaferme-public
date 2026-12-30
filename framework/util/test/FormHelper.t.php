@@ -65,5 +65,27 @@ class FormHelperTest extends \Test {
 
 	}
 
+	/**
+	 * Deux réponses courtes se serrent par la colonne pair : yesNo la pose seul, radios la pose sur demande, et deux
+	 * colonnes numériques gardent leur grille alignée.
+	 */
+	public function testRadiosPairColumns() {
+
+		$values = [['value' => 1, 'label' => 'A'], ['value' => 0, 'label' => 'B']];
+
+		$h = new FormUi()->yesNo('field', 1);
+		$this->assertEquals(1, preg_match('/class="[^"]*\bfield-radio-group-pair\b[^"]*"/', $h), 'yesNo ne pose pas la colonne pair');
+		$this->assertEquals(0, preg_match('/field-radio-group-2\b/', $h), 'yesNo garde la grille à deux colonnes');
+		$this->assertTrue(str_contains($h, 'data-type="yesNo"'), 'yesNo perd son data-type');
+
+		$h = new FormUi()->radios('field', $values, 1, ['columns' => 'pair']);
+		$this->assertEquals(1, preg_match('/class="[^"]*\bfield-radio-group-pair\b[^"]*"/', $h), 'radios ne pose pas la colonne pair');
+
+		$h = new FormUi()->radios('field', $values, 1, ['columns' => 2]);
+		$this->assertEquals(1, preg_match('/class="[^"]*\bfield-radio-group-2\b[^"]*"/', $h), 'radios perd sa grille à deux colonnes');
+		$this->assertEquals(0, preg_match('/field-radio-group-pair/', $h), 'radios pose pair sans qu\'on le demande');
+
+	}
+
 }
 ?>

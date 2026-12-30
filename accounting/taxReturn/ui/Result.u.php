@@ -58,7 +58,7 @@ class ResultUi {
 
 	}
 
-	public function getSection(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $result, bool $isWritable): string {
+	public function getSection(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $result, bool $isWritable, bool $isPdf = FALSE): string {
 
 		$h = '<table class="vat-cerfa tax-return-amounts">';
 
@@ -77,7 +77,7 @@ class ResultUi {
 				$h .= match($kind) {
 					'chapter' => '<tbody><tr><th class="vat-cerfa-chapter-title" colspan="3">'.$label.'</th></tr></tbody>',
 					'section' => '<tbody><tr><th class="vat-cerfa-title" colspan="3">'.$label.'</th></tr></tbody>',
-					'line', 'part', 'total' => self::getBody($row[2], $this->getCaseRows($eStructure, $eFinancialYear, $row[2], $result, $isWritable)),
+					'line', 'part', 'total' => self::getBody($row[2], $this->getCaseRows($eStructure, $eFinancialYear, $row[2], $result, $isWritable, $isPdf)),
 				};
 
 			}
@@ -100,7 +100,7 @@ class ResultUi {
 	/**
 	 * Les rangs d'une case de la section B, avec les pistes 64116 et 6413 sous FM (R54, R55).
 	 */
-	public function getCaseRows(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $code, array $result, bool $isWritable): string {
+	public function getCaseRows(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $code, array $result, bool $isWritable, bool $isPdf = FALSE): string {
 
 		[$kind, $label] = $this->getRow($code);
 
@@ -120,7 +120,8 @@ class ResultUi {
 			$text .= '<br><span class="util-annotation">'.$note.'</span>';
 		}
 
-		$help = $this->getHelp($eFinancialYear, $code);
+		// Le papier garde l'aide entière : la consigne n'est retirée qu'à l'écran de l'observateur
+		$help = $this->getHelp($eFinancialYear, $code, ($isWritable or $isPdf));
 
 		if($help !== NULL) {
 			$text .= '<br><span class="util-annotation">'.$help.'</span>';
@@ -340,7 +341,7 @@ class ResultUi {
 	protected function getDetailAccounts(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $accounts, array $descriptions, int $computed): string {
 
 		if($accounts === []) {
-			return '<div class="util-empty">'.s("Aucun compte de rémunération de l'exploitant ou des associés n'est mouvementé sur l'exercice.").'</div>';
+			return '<div class="util-empty">'.s("Il n'y a aucune écriture sur les comptes de rémunération de l'exploitant ou des associés pour cet exercice.").'</div>';
 		}
 
 		$h = '<table class="tr-even">';
@@ -534,12 +535,13 @@ class ResultUi {
 	 * l'article 39-1-3° du CGI en FP pour une société, et pour un exploitant individuel les indemnités journalières portées
 	 * en produits en HN (notice 2139, rubrique HN).
 	 */
-	protected function getHelp(\financialYear\FinancialYear $eFinancialYear, string $code): ?string {
+	protected function getHelp(\financialYear\FinancialYear $eFinancialYear, string $code, bool $isWritable): ?string {
 
+		// Une aide qui n'est qu'une consigne de saisie ne parle pas à qui ne peut pas saisir
 		return match($code) {
-			'FN' => s("Le calcul reprend l'amortissement comptable des immobilisations du registre au-delà de leur amortissement fiscal. La part des amortissements d'un véhicule de tourisme au-delà de son plafond, de 9 900 € à 30 000 € selon ses émissions de CO2, est à ajouter au calcul."),
-			'FP' => $eFinancialYear->isIndividual() ? NULL : s("Les intérêts de comptes courants d'associés au-delà du taux de l'article 39-1-3° du CGI s'y réintègrent, sur une ligne libre."),
-			'HN' => $eFinancialYear->isIndividual() ? s("Les indemnités journalières et autres revenus de remplacement portés en produits s'y ajoutent.") : NULL,
+			'FN' => s("Le calcul reprend l'amortissement comptable des immobilisations du registre au-delà de leur amortissement fiscal.").TaxReturnUi::getGesture(s("Ajoutez-y la part des amortissements d'un véhicule de tourisme au-delà de son plafond, de 9 900 € à 30 000 € selon ses émissions de CO2."), $isWritable),
+			'FP' => ($eFinancialYear->isIndividual() or $isWritable === FALSE) ? NULL : s("Réintégrez-y les intérêts de comptes courants d'associés au-delà du taux de l'article 39-1-3° du CGI, sur une ligne libre."),
+			'HN' => ($eFinancialYear->isIndividual() and $isWritable) ? s("Ajoutez-y les indemnités journalières et autres revenus de remplacement comptés en produits.") : NULL,
 			default => NULL,
 		};
 
@@ -566,12 +568,12 @@ class ResultUi {
 					'from' => \util\DateUi::numeric($missing['from'], \util\DateUi::DATE),
 					'to' => \util\DateUi::numeric($missing['to'], \util\DateUi::DATE),
 				]),
-				VatLib::OVERFLOW => s("La déclaration {cerfa} du {from} au {to} déborde de l'exercice", $this->getDeclarationArguments($missing['declaration'])),
+				VatLib::OVERFLOW => s("La déclaration {cerfa} du {from} au {to} n'est pas entièrement dans l'exercice", $this->getDeclarationArguments($missing['declaration'])),
 				VatLib::OVERLAP => $this->getOverlap($missing),
 				VatLib::BASE => ($missing['line'] === VatLib::INTRACOM_GOODS) ?
 					s("La déclaration {cerfa} du {from} au {to} compte des acquisitions intracommunautaires de biens dans ses lignes par taux", $this->getDeclarationArguments($missing['declaration'])) :
 					s("La ligne {line} de la déclaration {cerfa} du {from} au {to} mêle de la TVA autoliquidée à la TVA collectée", $this->getDeclarationArguments($missing['declaration']) + ['line' => $missing['line']]),
-				VatLib::ADDED => s("La déclaration {cerfa} du {from} au {to} porte des sommes à ajouter en ligne {line}, dont {siteName} ne sait pas quelle part est de la TVA collectée", $this->getDeclarationArguments($missing['declaration']) + ['line' => $missing['line']]),
+				VatLib::ADDED => s("La déclaration {cerfa} du {from} au {to} contient des sommes à ajouter en ligne {line}, dont la part de TVA collectée n'est pas connue", $this->getDeclarationArguments($missing['declaration']) + ['line' => $missing['line']]),
 			};
 
 		}
@@ -631,8 +633,8 @@ class ResultUi {
 				$h .= '<td colspan="3">';
 					$h .= '<div class="util-block-optional mb-0">';
 						$h .= match($account) {
-							'64116' => s("Le compte {account} porte {amount} sur l'exercice. Il reçoit la rémunération des associés d'exploitation, qui est déductible. S'il porte des rémunérations d'associés de la société, elles ne le sont pas.", $arguments),
-							'6413' => s("Le compte {account} porte {amount} sur l'exercice. Si ce sont des rémunérations d'associés, elles ne sont pas déductibles.", $arguments),
+							'64116' => s("Il y a {amount} au compte {account} sur l'exercice. Ce compte reçoit la rémunération des associés d'exploitation, qui est déductible. S'il contient des rémunérations d'associés de la société, elles ne le sont pas.", $arguments),
+							'6413' => s("Il y a {amount} au compte {account} sur l'exercice. Si ce sont des rémunérations d'associés, elles ne sont pas déductibles.", $arguments),
 						};
 						// Une saisie est positive ou nulle (R69) : un solde créditeur ne se reprend pas
 						if(

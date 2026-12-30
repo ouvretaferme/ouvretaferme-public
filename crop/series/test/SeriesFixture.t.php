@@ -44,6 +44,8 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 
 		parent::setUp();
 
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		// Une page ouverte sur une autre structure connecte la base de celle-ci et ne rend pas la main :
 		// chaque cas repart de la base de sa structure.
 		\structure\StructureLib::connectDatabase($this->eStructure, migrate: FALSE);
@@ -60,7 +62,8 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 
 	/**
 	 * Le rollback ne défait pas la mémoïsation de `conf()` : un cas qui allume la RH (`enableHr()`) la
-	 * laisserait allumée pour les suivants, comme un cas qui règle la redevabilité de la TVA (`setHasVat()`).
+	 * laisserait allumée pour les suivants, comme un cas qui règle la redevabilité de la TVA (`setHasVat()`)
+	 * ou qui ouvre une saison (`openSeason()`).
 	 */
 	public function tearDown(): void {
 
@@ -68,6 +71,20 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 
 		\structure\FeatureLib::forget($this->eStructure);
 		\structure\ConfigurationLib::forget($this->eStructure);
+		\map\ConfigurationLib::forget($this->eStructure);
+
+	}
+
+	/**
+	 * La saison ouverte par la structure, dans la transaction du cas. En production, `structure/cron/newSeason`
+	 * ouvre chaque année la saison qui suit ; le décor garde celles du jour où il a été semé.
+	 */
+	protected function openSeason(int $season): void {
+
+		// Sans build() : le cas ne veut que la saison, que l'écran ouvre une par une
+		if($this->eStructure->conf(\map\Configuration::class)->checkSeason($season) === FALSE) {
+			\map\ConfigurationLib::updateProperties($this->eStructure, ['seasonLast' => $season]);
+		}
 
 	}
 
@@ -285,19 +302,14 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 	}
 
 	/**
-	 * Arrête le cas quand la transaction ouverte par `setUp()` n'est plus ouverte, avant que le décor
-	 * n'écrive hors d'elle. Un `rollBack()` remet la pile à zéro quel que soit l'étage
-	 * (`ModuleModel::rollBack()`) : celui d'un Lib qui refuse une écriture (`CultivationLib::create()` sur
-	 * `UNIQUE (series, plant)` ou sur une part variétale refusée) ou d'une action refusée appelée par le cas
-	 * annule la transaction du test avec la sienne, et tout ce qui s'écrit ensuite part en autocommit dans
-	 * la base partagée, sans qu'aucun `tearDown()` puisse le reprendre. Le refus est muet : la culture
-	 * rendue n'a pas d'identifiant, ou en porte un qui ne désigne plus rien. Une instruction DDL valide de
-	 * même la transaction sans toucher à la pile, d'où la lecture de la connexion en plus.
+	 * Arrête le cas quand un geste vient d'être annulé (`ModuleModel::rollBack()`), par un Lib qui refuse une
+	 * écriture (`CultivationLib::create()` sur `UNIQUE (series, plant)` ou sur une part variétale refusée) ou par une
+	 * action appelée par le cas. Le refus est muet : la culture rendue n'a pas d'identifiant, ou en porte un qui ne
+	 * désigne plus rien, et le reste du décor se poserait sur elle. Une instruction DDL valide la transaction de
+	 * `setUp()` sans toucher à la pile, et la suite resterait dans la base partagée, d'où la lecture de la connexion en
+	 * plus.
 	 * Appelée en tête de chaque écriture du décor, et juste après `CultivationLib::create()`, seul Lib du
 	 * décor qui fasse `rollBack()`, pour que la culture refusée n'aille pas plus loin.
-	 * Vu le 2026-10-01 : trois lancements de `Fingerprint::testCrate` (L4b), qui posait deux cultures sur
-	 * la série et l'espèce du décor, ont laissé trois interventions orphelines en 2026-W39 de la
-	 * structure 7, et 52 échecs dans le planning.
 	 * Elle lève au lieu de rendre un booléen comme les `require*()` : la méthode du cas, ou le helper qui
 	 * appelle le décor, continuerait d'écrire après un `return`.
 	 */
@@ -306,7 +318,7 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 		$mTransaction = $this->getTransactionModel();
 
 		if($mTransaction->inTransaction() === FALSE or $mTransaction->pdo()->inTransaction() === FALSE) {
-			throw new \Exception('La transaction ouverte par setUp() n\'est plus ouverte '.$where.' (un rollBack() ou une instruction DDL l\'a refermée) : le cas s\'arrête, rien ne s\'écrit plus hors transaction.');
+			throw new \Exception('Un geste a été annulé, ou une instruction DDL a validé la transaction de setUp(), '.$where.' : le cas s\'arrête.');
 		}
 
 	}
@@ -470,17 +482,88 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 
 	}
 
+	/** Les identifiants des tags `$fqns` du référentiel partagé, dans l'ordre où ils sont demandés. */
+	private function getTagIds(array $fqns): array {
+
+		$tagIds = \reference\PlantTag::model()
+			->select(['id', 'fqn'])
+			->whereFqn('IN', $fqns)
+			->getColumn('id', index: 'fqn');
+
+		$missing = array_values(array_diff($fqns, array_keys($tagIds)));
+
+		if($missing !== []) {
+			throw new \Exception('Le référentiel partagé ne porte pas les tags '.implode(', ', $missing));
+		}
+
+		return array_map(fn(string $fqn) => $tagIds[$fqn], $fqns);
+
+	}
+
+	/**
+	 * Une variété du référentiel partagé et ses tags, donnés par leur `fqn`, posée dans la transaction : ceux du référentiel réel
+	 * changent à chaque révision, un cas qui les lit veut les siens. Son nom ne dit rien, seuls ses tags parlent.
+	 */
+	protected function createVarietyShared(\reference\Plant $ePlantReference, array $tags): \reference\PlantVariety {
+
+		$this->stopOnClosedTransaction('avant createVarietyShared()');
+
+		$name = 'Variété commune du décor '.uniqid();
+
+		// Sans build() : le référentiel n'a aucune saisie, il s'écrit par des scripts de révision
+		$eVarietyReference = new \reference\PlantVariety([
+			'name' => $name,
+			'fqn' => toFqn($name),
+			'plant' => $ePlantReference,
+			'tags' => ($tags === []) ? [] : $this->getTagIds($tags),
+		]);
+
+		\reference\PlantVarietyLib::create($eVarietyReference);
+
+		return $eVarietyReference;
+
+	}
+
+	protected function createPlantSquash(): \plant\Plant {
+		return $this->createPlantCopied('courge', 'Courge');
+	}
+
+	protected function createPlantLettuce(): \plant\Plant {
+		return $this->createPlantCopied('laitue', 'Laitue');
+	}
+
+	/** Une espèce propre à la structure, comme la copie de celle du référentiel : la scène ne lit la sorte que sous son `fqn`. */
+	private function createPlantCopied(string $fqn, string $name): \plant\Plant {
+
+		$this->stopOnClosedTransaction('avant createPlantCopied()');
+
+		$ePlant = new \plant\Plant([
+			'name' => $name.' '.uniqid(),
+			'fqn' => $fqn,
+			'structure' => $this->eStructure,
+			'cycle' => \plant\Plant::ANNUAL,
+		]);
+
+		// Sans build(), qui ne laisse pas un formulaire poser le fqn d'une espèce
+		\plant\PlantLib::create($ePlant);
+
+		return $ePlant;
+
+	}
+
 	/**
 	 * L1 ter · Une variété propre à la structure sur une espèce du décor. Rattachée au référentiel
 	 * quand une variété partagée est donnée : `VarietyLib::create()` ne cherche la référence que par
-	 * le nom, et l'espèce du décor n'ayant pas de référence, elle ne trouverait rien.
+	 * le nom, et l'espèce du décor n'ayant pas de référence, elle ne trouverait rien. Un nom qui compte
+	 * pour le cas se donne ici : la référence d'une variété se juge sur son nom, et un renommage peut la changer. `$tags` porte le
+	 * `fqn` des tags que la structure lui a cochés.
 	 */
-	protected function createVariety(\plant\Plant $ePlant = new \plant\Plant(), \reference\PlantVariety $eVarietyReference = new \reference\PlantVariety()): \plant\Variety {
+	protected function createVariety(\plant\Plant $ePlant = new \plant\Plant(), \reference\PlantVariety $eVarietyReference = new \reference\PlantVariety(), ?string $name = NULL, array $tags = []): \plant\Variety {
 
 		$this->stopOnClosedTransaction('avant createVariety()');
 
 		$eVariety = new \plant\Variety([
-			'name' => 'Variété du décor '.uniqid(),
+			'name' => $name ?? 'Variété du décor '.uniqid(),
 			'structure' => $this->eStructure,
 			'plant' => $ePlant->notEmpty() ? $ePlant : $this->getPlant(),
 			'fqn' => $eVarietyReference->notEmpty() ? $eVarietyReference['fqn'] : NULL,
@@ -490,6 +573,12 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 		]);
 
 		\plant\VarietyLib::create($eVariety);
+
+		// Après la création, comme l'écran de notation : une variété neuve n'a que ce que le produit lui donne
+		if($tags !== []) {
+			$eVariety['tags'] = $this->getTagIds($tags);
+			\plant\VarietyLib::update($eVariety, ['tags']);
+		}
 
 		return $eVariety;
 
@@ -682,6 +771,28 @@ abstract class SeriesFixtureTest extends \dev\ApiTest {
 		TaskLib::fillDistribution($cTask);
 
 		TaskLib::buildHarvests($cTask, $quantity, $date, $eTask['harvestUnit'], 'fair');
+		TaskLib::update($eTask, ['harvest', 'harvestUnit']);
+
+		return $eTask['eHarvest'];
+
+	}
+
+	/**
+	 * Une récolte d'un jour que `TaskLib::buildHarvests()` refuse aujourd'hui, trop loin de la saison de la série par
+	 * exemple, comme une saisie d'avant ce refus. Elle est la seule de son intervention.
+	 */
+	protected function createHarvestRecorded(Task $eTask, float $quantity, string $date): Harvest {
+
+		$this->stopOnClosedTransaction('avant createHarvestRecorded()');
+
+		$eTask = Task::model()
+			->select(Task::getSelection())
+			->whereId($eTask)
+			->get();
+
+		$eTask['harvest'] = $quantity;
+		$eTask['eHarvest'] = HarvestLib::getElementFromTask($eTask, $date, $quantity);
+
 		TaskLib::update($eTask, ['harvest', 'harvestUnit']);
 
 		return $eTask['eHarvest'];

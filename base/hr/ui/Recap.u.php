@@ -13,6 +13,11 @@ class RecapUi {
 	 */
 	const string TAB = 'recap';
 
+	/**
+	 * Les colonnes du tableau que le téléphone garde en colonnes, sous leur titre.
+	 */
+	const array HEADED = ['days', 'time'];
+
 	public function __construct() {
 
 		\Asset::css('hr', 'recap.css');
@@ -246,9 +251,8 @@ class RecapUi {
 	}
 
 	/**
-	 * Une ligne par personne et la somme de l'équipe en pied. Sous 768 px, le même tableau se lit en rangs
-	 * (util-table-stack) : chaque cellule de valeur, sauf les heures, y porte le nom de sa colonne (`data-label`), que
-	 * l'en-tête ne dit plus.
+	 * Une ligne par personne et la somme de l'équipe en pied. Au téléphone, le même tableau se lit en rangs
+	 * (util-table-stack) sous sa tête, qui y nomme une fois les jours et les heures.
 	 */
 	protected function getTable(\structure\Structure $eStructure, string $month, \Collection $cUser, array $total, array $columns, bool $hasHolidays): string {
 
@@ -271,13 +275,13 @@ class RecapUi {
 
 		$labels['absences'] = s("Absences");
 
-		$h = '<table class="tr-bordered hr-recap-table util-table-stack util-list-cards util-link-cover-wide">';
+		$h = '<table class="tr-bordered hr-recap-table util-table-stack util-table-stack-headed util-list-cards util-link-cover-wide" style="--table-stack-value-width: 4.25rem">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Personne").'</th>';
-					foreach($labels as $label) {
-						$h .= '<th class="text-end">'.$label.'</th>';
+					$h .= '<th colspan="2" class="util-table-stack-headed-subject">'.s("Personne").'</th>';
+					foreach($labels as $column => $label) {
+						$h .= '<th class="text-end'.(in_array($column, self::HEADED, TRUE) ? '' : ' util-table-stack-table-only').'">'.$label.'</th>';
 					}
 					$h .= '<th></th>';
 				$h .= '</tr>';
@@ -288,16 +292,14 @@ class RecapUi {
 				foreach($cUser as $eUser) {
 
 					$h .= '<tr class="util-table-stack-lead">';
-						$h .= '<td class="td-vertical-align-middle">';
-							$h .= '<div class="hr-recap-person">';
-								$h .= \user\UserUi::getVignette($eUser, '2.5rem');
-								$h .= '<div>';
-									$h .= '<a href="'.self::urlUser($eStructure, $month, $eUser).'" class="util-button util-link-cover util-list-subject">'.$eUser->getName().'</a>';
-									$h .= $this->getMissing($eUser['missing']);
-								$h .= '</div>';
-							$h .= '</div>';
+						$h .= '<td class="td-min-content td-vertical-align-middle">';
+							$h .= \user\UserUi::getVignette($eUser, '2.5rem');
 						$h .= '</td>';
-						$h .= $this->getCells($eUser['recap'], $labels);
+						$h .= '<td class="td-vertical-align-middle util-table-stack-parts">';
+							$h .= '<a href="'.self::urlUser($eStructure, $month, $eUser).'" class="util-button util-link-cover util-list-subject">'.$eUser->getName().'</a>';
+							$h .= $this->getMissing($eUser['missing'], class: 'badge-long');
+						$h .= '</td>';
+						$h .= $this->getCells($eUser['recap'], $labels, isTotal: FALSE);
 						// Le chevron clôt le rang, que le lien du nom ouvre entier (`util-link-cover-wide`). Une cellule et non
 						// un pseudo-élément, parce que l'icône vient du sprite (`Asset::icon()`).
 						$h .= '<td class="td-min-content td-vertical-align-middle hr-recap-open util-table-stack-action">'.\Asset::icon('chevron-right').'</td>';
@@ -311,11 +313,11 @@ class RecapUi {
 
 				$h .= '<tfoot>';
 					$h .= '<tr class="tr-bold">';
-						$h .= '<td class="td-vertical-align-middle util-list-subject">';
+						$h .= '<td colspan="2" class="td-vertical-align-middle util-list-subject">';
 							$h .= s("Équipe");
-							$h .= $this->getMissing($total['missing']);
+							$h .= $this->getMissing($total['missing'], class: 'badge-long');
 						$h .= '</td>';
-						$h .= $this->getCells($total, $labels);
+						$h .= $this->getCells($total, $labels, isTotal: TRUE);
 						$h .= '<td class="hide-sm-down"></td>';
 					$h .= '</tr>';
 				$h .= '</tfoot>';
@@ -330,19 +332,25 @@ class RecapUi {
 
 	/**
 	 * Les jours qui manquent dans la période (`Presence::isDateMissing()`), ceux que le détail d'une personne montre en
-	 * orange, sur la ligne du nom qu'ils suivent.
+	 * orange, sur la ligne du nom qu'ils suivent. Dans le tableau, la pastille revient à la ligne (`badge-long`) quand
+	 * toutes les colonnes y sont, au lieu de le pousser hors d'un écran de 768 px.
 	 */
-	protected function getMissing(int $missing): string {
+	protected function getMissing(int $missing, string $class = ''): string {
 
 		if($missing === 0) {
 			return '';
 		}
 
-		return ' <span class="badge badge-warning">'.p("{value} jour non saisi", "{value} jours non saisis", $missing).'</span>';
+		return ' <span class="badge badge-warning'.($class === '' ? '' : ' '.$class).'">'.p("{value} jour non saisi", "{value} jours non saisis", $missing).'</span>';
 
 	}
 
-	protected function getCells(array $recap, array $labels): string {
+	/**
+	 * Au téléphone, les colonnes de `HEADED` se lisent au bout du rang, sous la tête du tableau. Des autres, le rang
+	 * d'une personne ne garde que les absences, le reste étant dans son panneau : la ligne de l'équipe les additionne,
+	 * et sans elles personne ne dirait qui. Celle-ci, `$isTotal`, n'a pas de panneau et garde toutes ses valeurs.
+	 */
+	protected function getCells(array $recap, array $labels, bool $isTotal): string {
 
 		$h = '';
 
@@ -357,16 +365,22 @@ class RecapUi {
 				'absences' => $this->getAbsences($recap['absences'])
 			};
 
-			// Au téléphone, le nom de la colonne s'imprime devant sa valeur (util-table-stack), et celui des absences y
-			// annonce la suite de leurs motifs par un deux-points (décidé le 2026-11-08). Les heures se lisent sans lui,
-			// sur la première rangée, à côté du nom.
-			$dataLabel = match($column) {
-				'absences' => s("Absences :"),
-				'time' => NULL,
-				default => $label
-			};
+			$dataLabel = '';
 
-			$h .= '<td class="text-end td-vertical-align-middle hr-recap-'.$column.'"'.($dataLabel === NULL ? '' : ' data-label="'.$dataLabel.'"').'>'.$content.'</td>';
+			if(in_array($column, self::HEADED, TRUE)) {
+				$class = ' util-table-stack-action util-table-stack-action-text';
+			} else if($isTotal) {
+				$class = '';
+				// Le nom de la colonne s'imprime devant sa valeur (util-table-stack), et celui des absences y annonce la suite
+				// de leurs motifs par un deux-points (décidé le 2026-11-08).
+				$dataLabel = ' data-label="'.(($column === 'absences') ? s("Absences :") : $label).'"';
+			} else if($column === 'absences' and $recap['absences'] !== []) {
+				$class = ' util-table-stack-parts';
+			} else {
+				$class = ' util-table-stack-table-only';
+			}
+
+			$h .= '<td class="text-end td-vertical-align-middle hr-recap-'.$column.$class.'"'.$dataLabel.'>'.$content.'</td>';
 
 		}
 
@@ -383,7 +397,7 @@ class RecapUi {
 		$h = $this->getExtraValue($recap);
 
 		foreach($this->getExtraDetails($recap) as $detail) {
-			$h .= '<div class="hr-recap-detail color-muted">'.$detail.'</div>';
+			$h .= '<div class="color-muted">'.$detail.'</div>';
 		}
 
 		return $h;

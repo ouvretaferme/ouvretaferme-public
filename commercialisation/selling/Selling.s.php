@@ -69,10 +69,40 @@ class SellingSetting extends \Settings {
 	// ses ventes se lisent « sans réseau » et qu'on ne lui transfère plus de vente (lots R17 et R18, F1 et E1)
 	const MARKET_DEVICE_SILENCE = 60;
 
-	// Les Réglages de la caisse montrent les postes fermés ou perdus de cette période, et les premiers seulement
-	// tant que la personne ne demande pas les autres (décidé le 2026-10-16, planche L2c-écran)
+	// Les relectures d'un écran de la caisse visible, qui demande au serveur si son marché a changé
+	// (`marketDevice:changes`, décidé le 2026-12-17). Chaque palier donne l'intervalle, en secondes, tant que le dernier
+	// geste ou le dernier changement reçu date de moins de sa borne : un poste oublié s'espace, puis ne relit plus rien
+	// au-delà de la dernière borne, jusqu'au geste ou au retour sur l'onglet suivant. Le dernier intervalle est le plafond.
+	const MARKET_CHANGES_STEPS = [
+		[60, 3],
+		[300, 10],
+		[1800, 30],
+		[7200, 60],
+	];
+
+	// L'intervalle sous lequel aucun écran ne relit, que l'écran prend à chaque réponse : le monter et pousser ralentit
+	// tous les écrans dès leur relecture suivante
+	const MARKET_CHANGES_DELAY = 3;
+
+	// Ce que l'écoute ouverte par une relecture dure de plus que l'intervalle le plus long (getMarketChangesListen()), en
+	// secondes : la requête suivante part en retard d'un réseau lent ou d'un onglet que le navigateur ralentit
+	const MARKET_CHANGES_LISTEN_MARGIN = 30;
+
+	/**
+	 * La durée pendant laquelle une relecture fait écrire les changements de la structure, en secondes. Elle se lit des
+	 * intervalles, sans quoi un palier ou un plancher monté au-delà laisserait un changement survenu entre deux relectures
+	 * espacées sans écriture, et l'écran ne le verrait jamais.
+	 */
+	public static function getMarketChangesListen(): int {
+
+		$ceiling = self::MARKET_CHANGES_STEPS[array_key_last(self::MARKET_CHANGES_STEPS)][1];
+
+		return max($ceiling, self::MARKET_CHANGES_DELAY) + self::MARKET_CHANGES_LISTEN_MARGIN;
+
+	}
+
+	// Les Réglages de la caisse montrent tous les postes fermés ou perdus de cette période (décidé le 2026-12-19)
 	const MARKET_DEVICE_ENDED_DAYS = 30;
-	const MARKET_DEVICE_ENDED_FIRST = 3;
 
 	// Sous ce nombre de ventes, la liste des caisses rappelle qu'une vente ne se supprime pas librement (`SaleUi::getWarning()`)
 	const WARNING_SALES = 5;

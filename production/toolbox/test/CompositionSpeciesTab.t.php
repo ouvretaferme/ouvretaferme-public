@@ -320,10 +320,9 @@ class CompositionSpeciesTabTest extends \dev\TransactionTest {
 
 	/**
 	 * La semaine du relevé des prix de la communauté (lot L-paniers-suites, P1) : quand tous les prix
-	 * la partagent, elle se lit une fois en tête de la colonne des prix, et chaque prix la porte encore
-	 * pour le téléphone, où la colonne n'a plus de tête. Un prix que la structure fixe n'a pas de
-	 * semaine : à côté de lui, comme à côté d'un prix lu à une autre semaine, chaque prix de la
-	 * communauté dit la sienne.
+	 * la partagent, elle se lit une fois en tête de la colonne des prix. Un prix que la structure fixe
+	 * n'a pas de semaine : à côté de lui, comme à côté d'un prix lu à une autre semaine, chaque prix de
+	 * la communauté dit la sienne. Au téléphone, le menu du rang la dit (`PhoneBasketsTest`).
 	 */
 	public function testWeekCommunity(): void {
 
@@ -362,12 +361,8 @@ class CompositionSpeciesTabTest extends \dev\TransactionTest {
 			$document = $render($week);
 
 			$this->assertEquals(s("Prix, semaine {value}", ['value' => $week]), $document->querySelector('#toolbox-composition-species-price')->textContent, 'la tête de la colonne la dit');
-			$this->assertTrue($document->querySelector('#toolbox-composition-species-table')->classList->contains('toolbox-composition-species-week-shared'), 'et le tableau masque celle de chaque prix au bureau');
-			$this->assertEquals(array_fill_keys($priced, 2), array_filter($this->countRowWeeks($document)), 'chaque prix la porte, au bureau et au téléphone');
-
-			$row = $document->querySelector('#toolbox-composition-species-row-'.$priced[0]);
-			$this->assertEquals(0, $row->querySelectorAll('.util-annotation .util-annotation')->length, 'au téléphone, la semaine suit le prix dans la même annotation');
-			$this->assertTrue(str_contains($row->querySelector('.hide-sm-up.toolbox-composition-calendar-price')->textContent, ', '.\util\TextUi::nonBreaking(s("semaine {value}", ['value' => $week]))), 'à sa suite, d\'un seul tenant');
+			$this->assertTrue($document->querySelector('#toolbox-composition-species-table')->classList->contains('toolbox-composition-species-week-shared'), 'et le tableau masque celle de chaque prix');
+			$this->assertEquals(array_fill_keys($priced, 1), array_filter($this->countRowWeeks($document)), 'que chaque prix porte');
 
 			// Un prix fixé par la structure à côté.
 			$setWeek($priced[1], NULL);
@@ -379,7 +374,7 @@ class CompositionSpeciesTabTest extends \dev\TransactionTest {
 			$this->assertEquals(s("Prix"), $document->querySelector('#toolbox-composition-species-price')->textContent, 'la tête ne dit plus de semaine');
 			$this->assertFalse($document->querySelector('#toolbox-composition-species-table')->classList->contains('toolbox-composition-species-week-shared'), 'chaque prix de la communauté dit la sienne');
 			$this->assertEquals(0, $this->countRowWeeks($document)[$priced[1]], 'le prix fixé n\'en dit pas');
-			$this->assertEquals(2, $this->countRowWeeks($document)[$priced[0]], 'les autres la disent');
+			$this->assertEquals(1, $this->countRowWeeks($document)[$priced[0]], 'les autres la disent');
 
 			// Deux relevés.
 			$setWeek($priced[1], $week);

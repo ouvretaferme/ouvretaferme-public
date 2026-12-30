@@ -47,6 +47,10 @@ class ProgressSentinelTest extends ComponentHandWrittenSentinelTest {
 		'crop/plant/ui/Forecast.u.php' => 5,
 		// Les justificatifs acceptés à la teinte du package (aid-justified), qui sert aussi la légende et un badge
 		'production/aid/ui/Expected.u.php' => 3,
+		// La pastille de légende d'une piste marquée (util-progress-strong), pour ce que la barre ne colore pas
+		'accounting/company/ui/ProofRegister.u.php' => 1,
+		'commercialisation/selling/ui/ExternalRegister.u.php' => 1,
+		'connector/ediRegister/ui/Transmission.u.php' => 1,
 		// La part d'une conduite à la couleur de son mode (--conduct-mode), que la feuille du package pose sur la carte
 		'crop/plant/ui/Community.u.php' => 2,
 	];
@@ -60,8 +64,6 @@ class ProgressSentinelTest extends ComponentHandWrittenSentinelTest {
 	const WIDTH_MESSAGE = 'barre écrite à la main par un style="width: …%" (le code fait foi : l\'écrire par \\main\\DesignUi::getProgress($parts, $total, $marker, $strong, $attributes), ou déclarer dans WIDTH_HAND_WRITTEN, avec sa raison, une forme qu\'elle ne rend pas)';
 
 	const WIDTH_HAND_WRITTEN = [
-		// Le filet de 3 px collé au bas de la tête d'un mois, une marque de carte et non une piste
-		'accounting/preaccounting/ui/Preaccounting.u.php' => 1,
 		// La part des particuliers et celle des professionnels, chacune avec son pour cent écrit dans la part, que
 		// getProgress() ne prend pas
 		'commercialisation/selling/ui/Analyze.u.php' => 4,

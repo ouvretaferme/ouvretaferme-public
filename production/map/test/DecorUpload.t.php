@@ -23,7 +23,9 @@ namespace map;
  * 10. ni la démonstration ni la ferme école ne copient un envoi, dont le hash ouvrirait le fichier de la source ;
  * 11. la scène du plan reçoit le modèle en place à la place de la composition, salarié compris, et seulement celui que sa
  *     route servirait, sous la même forme à la lecture du plan et dans la réponse d'un envoi, et sait qu'il est importé ;
- * 12. la page refuse le drapeau fermé et le droit absent avant de juger l'envoi, sans prendre de place au débit.
+ * 12. la page refuse le drapeau fermé et le droit absent avant de juger l'envoi, sans prendre de place au débit ;
+ * 13. un envoi qui échoue une fois son fichier écrit, pour un bâtiment comme pour un élément, ne laisse ni le fichier ni sa
+ *     ligne `media`, et l'erreur remonte ; un envoi réussi garde les deux.
  *
  * Décor : un bâtiment composé sur `FixtureLib::F1`, son administrateur connecté, dans une transaction annulée à la fin
  * de chaque méthode. Les modèles sont écrits par le test ; les fichiers que l'envoi pose dans le stockage sont effacés à
@@ -238,6 +240,130 @@ class DecorUploadTest extends \dev\ApiTest {
 		$this->assertTrue($fw->has('DecorBuilding::decorChanged'), 'bâtiment neuf créé sur un hangar retiré');
 		$this->assertFalse($eDecorBuildingRefused->exists(), 'bâtiment neuf écrit malgré son refus');
 		$this->assertEquals($count, DecorUpload::model()->count(), 'envoi écrit pour un bâtiment refusé');
+
+	}
+
+	public function testAFailedUploadLeavesNoFile(): void {
+
+		$create = DecorUploadLib::create(...);
+		$eDecorBuilding = $this->buildBuilding(DecorBuilding::BUILDING, new Decor());
+
+		$eDecorBuildingFailing = new class($eDecorBuilding->getArrayCopy()) extends DecorBuilding {
+
+			// L'insertion pose un envoi vide, le vrai vient après l'écriture du fichier
+			public function offsetSet(mixed $key, mixed $value): void {
+
+				if($key === 'upload' and $value->notEmpty()) {
+					throw new \Exception('bâtiment non écrit');
+				}
+
+				parent::offsetSet($key, $value);
+
+			}
+
+		};
+
+		$this->checkFile($create, $this->buildUpload(['building' => clone $eDecorBuilding]), 'stockage interrompu');
+		$this->checkFile($create, $this->buildUpload(['building' => $eDecorBuildingFailing]), 'bâtiment non écrit');
+		$this->checkFile($create, $this->buildUpload(['building' => $eDecorBuilding]), NULL);
+
+	}
+
+	public function testAFailedObjectUploadLeavesNoFile(): void {
+
+		$create = DecorUploadLib::createByObject(...);
+		$pieces = ['objet' => [[-1.5, 0, -1], [1.5, 1.2, 1], [.7, .2, .1]]];
+
+		$eDecorObject = new DecorObject(['structure' => $this->eStructure]);
+		$fw = new \FailWatch();
+		$eDecorObject->build(DecorObjectLib::getPropertiesCreate(), ['family' => DecorObject::OTHER, 'name' => 'Élément du cas'], new \PropertyList('create'));
+		$fw->validate();
+
+		$eDecorObjectFailing = new class($eDecorObject->getArrayCopy()) extends DecorObject {
+
+			// L'insertion pose un envoi vide, le vrai vient après l'écriture du fichier
+			public function offsetSet(mixed $key, mixed $value): void {
+
+				if($key === 'upload' and $value->notEmpty()) {
+					throw new \Exception('élément non écrit');
+				}
+
+				parent::offsetSet($key, $value);
+
+			}
+
+		};
+
+		$this->checkFile($create, $this->buildUpload(['building' => new DecorBuilding(), 'object' => clone $eDecorObject], $pieces), 'stockage interrompu');
+		$this->checkFile($create, $this->buildUpload(['building' => new DecorBuilding(), 'object' => $eDecorObjectFailing], $pieces), 'élément non écrit');
+		$this->checkFile($create, $this->buildUpload(['building' => new DecorBuilding(), 'object' => $eDecorObject], $pieces), NULL);
+
+	}
+
+	/**
+	 * Joue `$create` sur l'envoi, et relit son fichier et sa ligne `media` : les deux restent si l'envoi réussit, aucun s'il
+	 * échoue par `$failure`, qui remonte. Le stockage lève lui-même, une fois le fichier écrit, quand `$failure` est la sienne.
+	 */
+	private function checkFile(\Closure $create, DecorUpload $e, ?string $failure): void {
+
+		$driver = new class extends \storage\DriverLib {
+
+			public static ?string $path = NULL;
+			public static bool $isWritten = FALSE;
+			public static bool $isInterrupted = FALSE;
+
+			public static function sendBinary(string $data, string $path): void {
+
+				parent::sendBinary($data, $path);
+
+				self::$path = $path;
+				self::$isWritten = is_file(self::getFileName($path));
+
+				if(self::$isInterrupted) {
+					throw new \Exception('stockage interrompu');
+				}
+
+			}
+
+		};
+
+		// La classe anonyme est la même d'un appel à l'autre, ses propriétés statiques aussi
+		$driver::$path = NULL;
+		$driver::$isWritten = FALSE;
+		$driver::$isInterrupted = ($failure === 'stockage interrompu');
+
+		$driverInitial = \media\MediaSetting::$mediaDriver;
+		\media\MediaSetting::$mediaDriver = $driver;
+
+		$message = NULL;
+
+		try {
+			$create($e);
+		} catch(\Exception $exception) {
+			$message = $exception->getMessage();
+		} finally {
+			\media\MediaSetting::$mediaDriver = $driverInitial;
+		}
+
+		$case = $failure ?? 'envoi réussi';
+
+		$this->assertEquals($failure, $message, $case.' : erreur qui ne remonte pas, ou une autre');
+
+		if($this->assertTrue($driver::$isWritten, $case.' : fichier jamais écrit sur le disque') === FALSE) {
+			return;
+		}
+
+		$file = \storage\DriverLib::getFileName($driver::$path);
+		$this->files[] = $file;
+
+		$isMedia = \media\Media::model()
+			->whereType('map-decor-upload')
+			->whereHash(pathinfo($file, PATHINFO_FILENAME))
+			->exists();
+
+		$this->assertEquals($failure === NULL, is_file($file), $case.' : fichier sur le disque');
+		$this->assertEquals($failure === NULL, $isMedia, $case.' : ligne `media`');
+		$this->assertFalse(DecorUpload::model()->inCallerTransaction(), $case.' : transaction restée ouverte');
 
 	}
 
@@ -514,14 +640,23 @@ class DecorUploadTest extends \dev\ApiTest {
 	// Un envoi qui crée le bâtiment construit par l'appelant
 	private function create(DecorBuilding $eDecorBuilding, ?string $shared = NULL): DecorUpload {
 
-		$this->clearThrottle();
-
-		$eDecorUpload = new DecorUpload(['structure' => $eDecorBuilding['structure'], 'building' => $eDecorBuilding]);
-		$fw = new \FailWatch();
-		$eDecorUpload->build(DecorUploadLib::getPropertiesCreate(), ['file' => $this->write($this->getGlb()), 'commitment' => '1', 'shared' => $shared]);
-		$fw->validate();
+		$eDecorUpload = $this->buildUpload(['building' => $eDecorBuilding], shared: $shared);
 
 		DecorUploadLib::create($eDecorUpload);
+
+		return $eDecorUpload;
+
+	}
+
+	// Un envoi aux règles pour ce que l'appelant a construit (`building` ou `object`), sans être écrit
+	private function buildUpload(array $values, array $pieces = self::BUILDING, ?string $shared = NULL): DecorUpload {
+
+		$this->clearThrottle();
+
+		$eDecorUpload = new DecorUpload(['structure' => $this->eStructure] + $values);
+		$fw = new \FailWatch();
+		$eDecorUpload->build(DecorUploadLib::getPropertiesCreate(), ['file' => $this->write($this->getGlb($pieces)), 'commitment' => '1', 'shared' => $shared]);
+		$fw->validate();
 
 		return $eDecorUpload;
 

@@ -107,6 +107,7 @@ class StageTest extends \Test {
 				alias: {
 					"Roquette": ["roquette-cultivee", "même espèce"],
 					"Daucus carota": ["aneth", "proche", { color: "#eadfe2" }],
+					"Millefeuille": ["achillee", "même espèce", { color: "#d98aa8" }],
 					"Carotte": ["aneth", "proche"],
 					"Bâche d\'ensilage": [null, "rien"]
 				}
@@ -137,18 +138,20 @@ class StageTest extends \Test {
 				byAlias: slug(species.get(null, "roquette")),
 				nameBeforeAlias: slug(species.get(null, "Carotte")),
 				derived: [derived.slug, derived.module, derived.color, derived.leaf, derived.base.slug],
+				derivedBySlug: [slug(species.get("aneth~daucus-carota", "Carotte")), slug(species.get("aneth", "Carotte"))],
 				aliasToNothing: species.get(null, "Bâche d\'ensilage"),
 				unknown: species.get("inconnue", "Inconnue"),
 				woody: Object.fromEntries(shrubs.list.map(entry => [entry.slug, shrubs.woody(entry)]))
 			});
 		')[self::TIMEZONES[0]];
 
-		$this->assertEquals(['achillee', 'roquette-cultivee', 'aneth', 'carotte', 'aneth~daucus-carota'], $result['list']);
-		$this->assertEquals('achillee', $result['byFqn'], "le fqn passe avant le nom");
+		$this->assertEquals(['achillee', 'roquette-cultivee', 'aneth', 'carotte', 'aneth~daucus-carota', 'achillee~millefeuille'], $result['list']);
+		$this->assertEquals('achillee', $result['byFqn'], "le fqn passe avant le nom, et reste à l'espèce qui le déclare quand un alias en dérive une autre");
 		$this->assertEquals('roquette-cultivee', $result['byName'], "le nom se compare sans casse ni espaces de bord");
 		$this->assertEquals('roquette-cultivee', $result['byAlias']);
 		$this->assertEquals('carotte', $result['nameBeforeAlias'], "une entrée du catalogue passe avant un alias du même nom");
 		$this->assertEquals(['aneth~daucus-carota', 'aneth', '#eadfe2', '#222222', 'aneth'], $result['derived']);
+		$this->assertEquals(['aneth~daucus-carota', 'aneth'], $result['derivedBySlug'], "une espèce dérivée répond à son propre slug et laisse le sien à l'espèce qu'elle emprunte");
 		$this->assertEquals(NULL, $result['aliasToNothing'], "un alias vers rien rend null");
 		$this->assertEquals(NULL, $result['unknown'], "une espèce inconnue rend null, jamais une forme de remplacement");
 
@@ -167,13 +170,17 @@ class StageTest extends \Test {
 	public function testLayout(): void {
 
 		$result = $this->runEverywhere('
-			const model = (d, h, species) => ({ d, h, species: { slug: "x", ...species } });
+			// Les feuilles s\'arrêtent au bord de l\'emprise, et un pied couvre 40 cm de passe-pied, un arbre ce qu\'il veut (crop.models())
+			const model = (d, h, species) => ({ d, h, reach: { along: .5, across: .5 }, carried: 0, spill: species.family === "tree" ? Infinity : .4, species: { slug: "x", ...species } });
 			const round = layout => ({ ...layout, size: { d: +layout.size.d.toFixed(6), h: +layout.size.h.toFixed(6) }, pitch: +layout.pitch.toFixed(6) });
 			const bed = { width: .8, length: 10, scale: 3, density: .8 };
 
 			emit({
 				plant: round(scene.crop.layout(model(.4, .5, { family: "upright" }), bed)),
 				minPitch: round(scene.crop.layout(model(.4, .5, { family: "upright" }), { ...bed, minPitch: 1, inset: .5 })),
+				leafy: round(scene.crop.layout(model(2, 1, { family: "rosette" }), bed)),
+				leafyShort: round(scene.crop.layout(model(2, 1, { family: "rosette" }), { ...bed, length: .5 })),
+				leafyWhole: round(scene.crop.layout(model(2, 1, { family: "rosette" }), { ...bed, width: 20, whole: { bed: .8, plants: 10 } })),
 				cover: round(scene.crop.layout(model(.4, .5, { family: "upright", module: "couvert" }), { ...bed, width: 3 })),
 				tree: round(scene.crop.layout(model(3, 4, { family: "tree" }), { ...bed, width: 1.2, length: 30 })),
 				whole: round(scene.crop.layout(model(3, 4, { family: "tree" }), { ...bed, width: 20, length: 30, whole: { bed: 1.2, plants: 10 } })),
@@ -191,6 +198,12 @@ class StageTest extends \Test {
 		// Emprise 0,4 m sur une planche de 0,8 m : grossie 2,6 fois pour viser 1,3 fois la planche, la hauteur suit
 		$this->assertEquals(['size' => ['d' => 1.04, 'h' => 1.5], 'pitch' => .832, 'rows' => 1, 'count' => 12, 'band' => .86], $result['plant']);
 		$this->assertEquals(['size' => ['d' => 1.04, 'h' => 1.5], 'pitch' => 1, 'rows' => 1, 'count' => 9, 'band' => .86], $result['minPitch']);
+
+		// Un pied de 2 m d'emprise sur une planche de 0,8 m : ses feuilles, grandies de 12 % au plus, s'arrêtent à 40 cm du bord, soit
+		// 0,8 m du collet. Sur une série de 0,5 m, elles s'arrêtent à 40 cm du bout, soit 0,65 m. Une parcelle entière n'a pas de voisine
+		$this->assertEquals(round(.8 / .5 / 1.12, 6), $result['leafy']['size']['d']);
+		$this->assertEquals(round(.65 / .5 / 1.12, 6), $result['leafyShort']['size']['d']);
+		$this->assertEquals(2.4, $result['leafyWhole']['size']['d']);
 
 		// Un couvert se sème à la moitié de son emprise, sur quatre rangs au plus
 		$this->assertEquals(4, $result['cover']['rows']);
@@ -232,7 +245,8 @@ class StageTest extends \Test {
 	public function testLayoutSpacing(): void {
 
 		$result = $this->runEverywhere('
-			const model = (d, h, species) => ({ d, h, species: { slug: "x", ...species } });
+			// Les feuilles s\'arrêtent au bord de l\'emprise, et un pied couvre 40 cm de passe-pied, un arbre ce qu\'il veut (crop.models())
+			const model = (d, h, species) => ({ d, h, reach: { along: .5, across: .5 }, carried: 0, spill: species.family === "tree" ? Infinity : .4, species: { slug: "x", ...species } });
 			const bed = { width: .8, length: 10, scale: 3, density: .8 };
 			const cases = {
 				plant: [model(.4, .5, { family: "upright" }), bed],
@@ -421,7 +435,7 @@ class StageTest extends \Test {
 		$this->assertEquals('sceneCreateFigure : geste inconnu wave', $result['unknown']);
 
 		// La caisse est un maillage entier, son contenu à la couleur demandée
-		$this->assertEquals(55, $result['crateTriangles']);
+		$this->assertEquals(80, $result['crateTriangles']);
 		$this->assertEquals(['dessus'], $result['crateAnchors']);
 		$this->assertTrue($result['red']);
 

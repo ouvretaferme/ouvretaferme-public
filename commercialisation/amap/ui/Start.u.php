@@ -7,6 +7,50 @@ class StartUi {
 		\Asset::css('amap', 'start.css');
 	}
 
+	/** L'affiche d'une AMAP sans point de retrait, au-dessus de sa mise en route : ce que l'AMAP permet, puis par où commencer. */
+	public function getWelcome(): string {
+
+		return \main\DesignUi::getStartPoster(
+			title: s("Bienvenue dans votre AMAP"),
+			word: s("Bienvenue"),
+			content: '<p>'.s("Les producteurs publient leurs contrats, les adhérents souscrivent en ligne, et vous savez à chaque distribution ce que chacun vient chercher.").'</p><p><b>'.s("Commencez par ajouter un point de retrait !").'</b></p>',
+			friend: 'escargot'
+		);
+
+	}
+
+	/**
+	 * Le bandeau au-dessus de la mise en route, qui vit et part avec elle : l'aide, puis la version bêta et le salon où
+	 * en faire ses retours, que seul un compte qui peut y écrire lit (`$feedbackUrl`). Les deux liens
+	 * s'ouvrent dans un autre onglet, pour ne pas perdre une étape à moitié remplie.
+	 */
+	public function getHelp(?string $feedbackUrl): string {
+
+		$url = HelpUi::urlSection();
+
+		$text = s("Apprenez à poser les dates, à accueillir les producteurs et à ajouter les adhérents, avec des exemples.").'<br/>';
+		$text .= s("La gestion des AMAP est en version bêta.");
+
+		if($feedbackUrl !== NULL) {
+			// La communauté vit sur le site principal, comme l'aide. L'adresse d'un salon est entière, le passage prend un chemin
+			$feedbackUrl = \user\PassageUi::urlRelative(str_replace(\Lime::getUrl(), '', $feedbackUrl));
+			$text .= ' '.s("Faites vos retours dans le salon <link>Défrichage</link> de la communauté.", ['link' => '<a href="'.$feedbackUrl.'"'.\user\PassageUi::getNavigationOf($feedbackUrl).' target="_blank">']);
+		}
+
+		$h = '<div id="amap-start-help">';
+			$h .= \main\DesignUi::getWelcomeLine(
+				s("Besoin d'aide pour démarrer ?"),
+				$text,
+				'<div class="util-welcome-line-friend">'.\Asset::svg('main', 'friends/carnet.svg').'</div>',
+				'<a href="'.$url.'"'.\user\PassageUi::getNavigationOf($url).' target="_blank" class="btn btn-primary btn-lg">'.s("Lire l'aide").'</a>',
+				background: 'var(--color-bg-jaune-paille)'
+			);
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
 	/**
 	 * Le bloc de la mise en route sur le tableau de bord : une pastille par étape sur un trait, et à
 	 * côté le deck de l'étape. Seule l'étape qui s'ouvre (`StartLib::getOpen()`) se montre dépliée ;
@@ -16,7 +60,7 @@ class StartUi {
 	 * le deck d'une étape faite, la coche de sa pastille suffit.
 	 *
 	 * Chaque formulaire poste à la route de son module, qui recharge le tableau de bord : une date ou
-	 * une invitation fait paraître la bande et le bloc des invitations, que seul le chargement de la
+	 * une invitation fait paraître les chiffres de la tête et le bloc des invitations, que seul le chargement de la
 	 * page place. Seul « Plus tard » répond sur le bloc.
 	 *
 	 * @param array{counts: array, done: array, distributionsReady: bool, postponed: string[], open: ?string, roleAdmin: int, roleProducer: int, collection: ?array, websiteName: ?string} $start `StartLib::getByAmap()`
@@ -88,7 +132,7 @@ class StartUi {
 	protected function getDistributionsStep(\structure\Structure $eStructure, array $counts, bool $isDone, bool $isReady, ?array $collection): array {
 
 		if($isDone) {
-			return [$this->getDistributions($eStructure, $counts, $isReady), p("{value} distribution posée", "{value} distributions posées", $counts['distributions'])];
+			return [$this->getDistributions($eStructure, $counts, $isReady), self::getDistributionsText($counts)];
 		}
 
 		if($collection === NULL) {
@@ -98,9 +142,9 @@ class StartUi {
 		$form = new DistributionUi()->getCollectionForm(
 			$eStructure,
 			$collection['calendar'],
-			$collection['weekday'],
+			$collection['weekdays'],
 			$collection['point'],
-			$collection['orderEndWeekday'],
+			$collection['orderEndWeekdays'],
 			$collection['orderEndDays'],
 			$collection['orderEndTime'],
 			$collection['window'],
@@ -269,7 +313,7 @@ class StartUi {
 		$missing = $counts['seasonMissing'];
 
 		if($missing === Distribution::MISSING_POINT) {
-			$text = s("Attend le point de retrait");
+			$text = s("Ajoutez d'abord un point de retrait");
 			$url = NULL;
 			$buttons = [];
 		} else if($missing !== NULL) {
@@ -278,7 +322,7 @@ class StartUi {
 			$url = $wording['url'];
 			$buttons = [$wording['button'] => $wording['url']];
 		} else if($counts['distributions'] > 0) {
-			$text = p("{value} distribution posée", "{value} distributions posées", $counts['distributions']);
+			$text = self::getDistributionsText($counts);
 			$url = \structure\StructureUi::urlAmapDistributions($eStructure);
 			$buttons = [s("Voir les distributions") => $url];
 		} else {
@@ -294,6 +338,17 @@ class StartUi {
 			$buttons,
 			$isReady
 		);
+
+	}
+
+	/** Les distributions tenues à venir : une date passée ou annulée fait l'étape, mais ne s'annonce plus. */
+	protected static function getDistributionsText(array $counts): string {
+
+		if($counts['distributionsUpcoming'] === 0) {
+			return s("Aucune distribution à venir");
+		}
+
+		return p("{value} distribution à venir", "{value} distributions à venir", $counts['distributionsUpcoming']);
 
 	}
 
@@ -413,7 +468,7 @@ class StartUi {
 			'place' => ['geo-alt', s("Le lieu"), s("Où les adhérents retirent leurs produits.")],
 			'distributions' => ['calendar3', s("Les prochaines distributions"), s("Les dates de retrait des produits.")],
 			'producer' => ['basket', s("Les producteurs"), s("Chacun ouvre ses contrats depuis son espace.")],
-			'admin' => ['person-gear', s("Le bureau"), s("Ils ont les mêmes droits que vous.")],
+			'admin' => ['person-gear', s("Le bureau"), s("Ses membres ont les mêmes droits que vous.")],
 			'customer' => ['people', s("Les adhérents"), s("Un par un, ou par un fichier CSV.")],
 			'website' => ['globe', s("Le site de l'AMAP"), s("L'adhésion et les contrats ouverts, en ligne.")],
 		};

@@ -23,12 +23,16 @@
  * Un script borné par `SERVERS` à d'autres serveurs que celui-ci se passe (`<nom> : AILLEURS, se joue sur …`),
  * sans arrêter la suite, et `data/upgrade:status` ne le rend pas. La dev les joue tous.
  *
+ * Un argument inconnu se refuse avant toute lecture : `data/upgrade:status` donne la liste des scripts.
+ *
  * Code de sortie : 0 quand tout est joué, 2 quand la suite attend (un `NOT_BEFORE` à venir, un
  * irréversible non accepté), 1 sur un échec. La dernière ligne le dit, `REUSSI : …`, `EN ATTENTE : … Suite : …`
  * ou `ECHEC : … Suite : …`, avec la commande à taper ensuite, et rien ne s'imprime après elle.
  */
 new Page()
 	->cli('index', function($data) {
+
+		\data\CommandLib::check(['dry', 'only', 'accept'], 'php framework/lime.php -e '.LIME_ENV.' data/upgrade:status');
 
 		// La commande ne recopie qu'un nom de script de forme valide : la personne la retape
 		$only = (preg_match(\data\MigrationPlayLib::NAME, GET('only')) === 1) ? GET('only') : '<date>-<sujet>';
@@ -144,6 +148,8 @@ new Page()
 	 * reste quelque chose à jouer, pour un appelant qui ne lit que le code de sortie.
 	 */
 	->cli('status', function($data) {
+
+		\data\CommandLib::check(['format'], 'php framework/lime.php -e '.LIME_ENV.' data/upgrade:status');
 
 		// Sans le délai de la lecture à distance : la ligne de commande attend la fin de chaque `check()`.
 		$migrations = \data\UpgradeLib::getMigrations(\data\UpgradeLib::getDirectories(), seconds: 3600);

@@ -36,7 +36,7 @@ class DevObserverUi {
 				'plural' => s('ateliers'),
 				'singular' => s('atelier'),
 				'gender' => 'm',
-				'description' => s('Les ateliers de production de votre structure (maraîchage, arboriculture, apiculture…), avec leur surface, leur mécanisation et leur certification.')
+				'description' => s('Les ateliers de production de votre structure (maraichage, arboriculture, apiculture…), avec leur surface, leur mécanisation et leur certification.')
 			],
 			'structure\Role' => [
 				'title' => s('Rôles'),
@@ -77,21 +77,88 @@ class DevObserverUi {
 		];
 
 		return [
+			'GET configuration' => [
+				'precondition' => [],
+			],
 			'PATCH configuration/seasonFirst' => [
 				'label' => s("Ouvrir la saison qui précède la première"),
+				'precondition' => [],
 				'body' => FALSE,
 				'response' => $seasons(s("Les saisons du plan de culture après l'ouverture.")),
 			],
 			'PATCH configuration/seasonLast' => [
 				'label' => s("Ouvrir la saison qui suit la dernière"),
+				'precondition' => [],
 				'body' => FALSE,
 				'response' => $seasons(s("Les saisons du plan de culture après l'ouverture. Une saison plus de dix ans après l'année en cours est refusée en 400.")),
+			],
+			'GET me' => [
+				'precondition' => [],
+			],
+			'GET system' => [
+				'precondition' => [],
+				'response' => [
+					'description' => s("Le système de production de la structure."),
+					'schema' => ['$ref' => '#/components/schemas/System'],
+				],
+			],
+			// Fermer une structure ferme aussi l'accès de son équipe (MemberLib::synchronizeStructureStatus()), et
+			// l'API refuse alors la clé en 403 avant la route (MemberLib::isAdmin()), comme pour une AMAP, qui n'a pas
+			// l'API (Structure::acceptApi()) : la 412 n'est jamais levée, d'où []
+			'POST invite' => [
+				'precondition' => [],
+			],
+			'DELETE invite/{id}' => [
+				'precondition' => [
+					'accept_delete' => s("Vous ne pouvez plus supprimer une invitation dont la limite d'utilisations est atteinte."),
+				],
+			],
+			// Member_0_1betaApi::load() ne refuse que PUT et DELETE : les deux lectures ne lèvent jamais ses 412, d'où []
+			'GET memberList' => [
+				'precondition' => [],
+			],
+			'GET member/{id}' => [
+				'precondition' => [],
+			],
+			'PUT member/{id}' => [
+				'precondition' => [
+					'no_access_not_writable' => s("Cette personne n'a plus accès à votre structure. Pour lui redonner un accès, invitez-la de nouveau."),
+					'admin_not_writable' => s("Vous ne pouvez changer le rôle d'un administrateur que dans Ouvretaferme."),
+					'ghost_not_writable' => s("Vous ne pouvez donner un rôle à une personne sans compte qu'en l'invitant depuis Ouvretaferme."),
+				],
+			],
+			'DELETE member/{id}' => [
+				'precondition' => [
+					'accept_delete' => s("Cette personne n'a déjà plus accès à votre structure."),
+					'no_access_not_writable' => s("Cette personne n'a déjà plus accès à votre structure."),
+					'admin_not_writable' => s("Vous ne pouvez retirer l'accès d'un administrateur que dans Ouvretaferme."),
+					'ghost_not_writable' => s("Vous ne pouvez supprimer une personne sans compte que dans Ouvretaferme, une fois hors du planning."),
+				],
+			],
+			'POST role' => [
+				'precondition' => [
+					'accept_create' => s("Les rôles de votre structure sont fixés à sa création, vous ne pouvez pas en ajouter."),
+				],
+			],
+			'PUT role/{id}' => [
+				'precondition' => [
+					'accept_update' => s("Ce rôle est fixe, vous ne pouvez pas le modifier."),
+				],
+			],
+			'DELETE role/{id}' => [
+				'precondition' => [
+					'accept_delete' => s("Ce rôle est fixe, vous ne pouvez pas le supprimer."),
+				],
 			],
 		];
 
 	}
 
-	/** Le lien d'invitation, calculé et non stocké, les réglages de culture, lus dans map\Configuration, et les notes de stock, lues dans product\Configuration. */
+	/**
+	 * Le lien d'invitation, calculé et non stocké, les réglages de culture, lus dans map\Configuration, les notes de stock,
+	 * lues dans product\Configuration, et la position du lieu. L'adresse, la limite et l'expiration d'une invitation et
+	 * les surfaces d'un atelier disent quand une valeur est refusée, ce que la colonne ne dit pas.
+	 */
 	public static function apiFields(): array {
 
 		return [
@@ -106,7 +173,17 @@ class DevObserverUi {
 				'stockNotesUpdatedBy' => ['type' => 'integer', 'format' => 'int64', 'nullable' => TRUE, 'example' => 1, 'description' => s("Utilisateur qui a modifié les notes de stock en dernier. Identifiant d'un élément `User`.")],
 			],
 			'structure\Invite' => [
+				'email' => ['type' => 'string', 'format' => 'email', 'nullable' => TRUE, 'example' => NULL, 'description' => s("Adresse e-mail de la personne invitée, ou null pour un lien à transmettre. Obligatoire pour un conseiller de réseau.")],
+				'limit' => ['type' => 'integer', 'minimum' => 0, 'nullable' => TRUE, 'example' => NULL, 'description' => s("Nombre de fois où l'invitation peut servir, ou null pour une invitation sans limite. Avec une adresse e-mail, l'invitation sert une seule fois. Envoyez null ou 1.")],
+				'expiresAt' => ['type' => 'string', 'format' => 'date', 'nullable' => TRUE, 'example' => NULL, 'description' => s("Dernier jour où l'invitation peut servir, au format AAAA-MM-JJ, ou null pour une invitation sans date d'expiration. Le jour donné ne peut pas être passé.")],
 				'link' => ['type' => 'string', 'format' => 'uri', 'nullable' => TRUE, 'description' => s("Lien à transmettre pour utiliser l'invitation sans e-mail, null sans l'accès general.team:write ou general:write")],
+			],
+			'structure\Production' => [
+				'fqn' => ['type' => 'string', 'example' => 'maraichage', 'description' => s("Type de l'atelier, choisi à la création")],
+				'production' => ['type' => 'integer', 'nullable' => TRUE, 'description' => s("Identifiant du type de l'atelier, à reprendre dans le critère productions de aidList")],
+				'area' => ['type' => 'number', 'minimum' => 0, 'maximum' => 500, 'nullable' => TRUE, 'example' => 1.5, 'description' => s("Surface en plein champ, en hectares, pour un atelier de type {value}. Avec un autre type, envoyez null.", implode(', ', Production::getOptions('area')))],
+				'areaGreenhouse' => ['type' => 'integer', 'minimum' => 50, 'nullable' => TRUE, 'example' => 200, 'description' => s("Surface sous tunnel, en m², pour un atelier de type {value}. Avec un autre type, envoyez null.", implode(', ', Production::getOptions('areaGreenhouse')))],
+				'startedAt' => ['type' => 'integer', 'nullable' => TRUE, 'example' => 2020, 'description' => s("Année de démarrage de l'atelier")],
 			],
 			'structure\Structure' => [
 				'logo' => [
@@ -114,6 +191,17 @@ class DevObserverUi {
 					'format' => 'uri',
 					'nullable' => TRUE,
 					'description' => s("Adresse du logo, ou null si la structure n'en a pas"),
+				],
+			],
+			// Un `point`, que la base rend en liste : sans cette déclaration la référence annoncerait un texte
+			'structure\System' => [
+				'placeLngLat' => [
+					'type' => 'array',
+					'nullable' => TRUE,
+					'description' => s("Position du lieu de production, en [longitude, latitude]. Obligatoire quand place est renseigné. Avec place à null, envoyez null."),
+					'minItems' => 2,
+					'maxItems' => 2,
+					'items' => ['type' => 'number'],
 				],
 			],
 			'structure\Member' => [

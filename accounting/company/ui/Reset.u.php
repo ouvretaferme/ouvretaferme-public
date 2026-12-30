@@ -32,7 +32,7 @@ class ResetUi {
 		$conditions = [
 			s("Aucun exercice n'est clôturé"),
 			s("Aucune écriture comptable n'a été validée"),
-			s("Aucune déclaration de TVA n'est enregistrée déclarée"),
+			s("Aucune déclaration de TVA n'est enregistrée comme déposée"),
 			s("Aucune liasse fiscale n'a été déposée"),
 			s("Aucune déclaration des honoraires n'a été déposée"),
 			s("Aucune demande d'aide à la reprise de votre comptabilité n'est en cours"),
@@ -103,7 +103,7 @@ class ResetUi {
 					'closed' => s("l'exercice {year} est clôturé", ['year' => $year]),
 					'deposit' => $isClosed ? s("sa liasse fiscale a été déposée") : s("la liasse fiscale de votre exercice {year} a été déposée", ['year' => $year]),
 					'operations' => p("{value} écriture comptable est validée (<link>voir</link>)", "{value} écritures comptables sont validées (<link>voir</link>)", $value, ['value' => \util\TextUi::number($value), 'link' => '<a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/journal/livre-journal">']),
-					'declarations' => p("{value} déclaration de TVA est enregistrée déclarée (<link>voir</link>)", "{value} déclarations de TVA sont enregistrées déclarées (<link>voir</link>)", $value, ['value' => \util\TextUi::number($value), 'link' => '<a href="'.\structure\StructureUi::urlConnected('/declaration-de-tva', $eStructure).'&financialYear='.$eFinancialYear['id'].'&tab=history">']),
+					'declarations' => p("{value} déclaration de TVA est enregistrée comme déposée (<link>voir</link>)", "{value} déclarations de TVA sont enregistrées comme déposées (<link>voir</link>)", $value, ['value' => \util\TextUi::number($value), 'link' => '<a href="'.\structure\StructureUi::urlConnected('/declaration-de-tva', $eStructure).'&financialYear='.$eFinancialYear['id'].'&tab=history">']),
 					'transmissions' => p("{value} déclaration de TVA a été envoyée aux impôts (<link>voir</link>)", "{value} déclarations de TVA ont été envoyées aux impôts (<link>voir</link>)", $value, ['value' => \util\TextUi::number($value), 'link' => '<a href="'.\structure\StructureUi::urlConnected('/declaration-de-tva', $eStructure).'&financialYear='.$eFinancialYear['id'].'&tab=history">']),
 					'taxReturns' => s("sa liasse fiscale a été envoyée aux impôts"),
 				};
@@ -298,7 +298,7 @@ class ResetUi {
 				$arguments
 			);
 		} else {
-			return s("{registers} gardent leurs {value} opérations et ne peuvent pas être réinitialisés, {reason}.", $arguments);
+			return s("{registers} et leurs {value} opérations ne peuvent pas être réinitialisés, {reason}.", $arguments);
 		}
 
 	}
@@ -483,7 +483,7 @@ class ResetUi {
 			$h .= $form->group(
 				content: $form->submit(s("Réinitialiser la comptabilité"), [
 					'class' => 'btn btn-danger',
-					'data-confirm' => s("La comptabilité de {value} sera réinitialisée. Continuer ?", $eStructure['name']),
+					'data-confirm' => s("Réinitialiser la comptabilité de la structure {value} ?", $eStructure['name']),
 					'data-waiter' => s("Réinitialisation en cours..."),
 				])
 			);
@@ -550,7 +550,7 @@ class ResetUi {
 		}
 
 		if($kept !== []) {
-			$sentences[] = s("Si vous le gardez, il conserve {kept}.", ['kept' => $this->join($kept)]);
+			$sentences[] = s("Si vous le gardez, vous conservez {kept}.", ['kept' => $this->join($kept)]);
 		}
 
 		return ($sentences === []) ? '' : \util\FormUi::info(implode(' ', $sentences));

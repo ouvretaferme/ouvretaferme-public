@@ -223,7 +223,34 @@ class JournalPattern {
 
 	}
 
-	static carry() {
+	// Au journal, la trame s'ajoute à la première écriture, dont elle reprend la date et le montant (patternCarry). Au livre,
+	// elle la ventile, et la première ligne lui cède la place (patternReplace).
+	static keepsFirst(input) {
+		return (input.dataset.patternCarry !== undefined && input.dataset.patternReplace === undefined);
+	}
+
+	/**
+	 * Les rangs des écritures dont la prochaine trame reprend le montant : celles qu'elle remplace, la première n'étant pas
+	 * toujours en tête derrière une écriture ajoutée. Sans trame ni charge de justificatif, la première écriture.
+	 */
+	static getSources(input) {
+
+		const columns = JournalPattern.keepsFirst(input) ? [] : Array.from(qsa('#operation-create-list .operation-create[data-pattern]'));
+
+		return (columns.length > 0) ? columns.map(column => Number(column.dataset.index)) : [0];
+
+	}
+
+	static getTotal(property, sources) {
+
+		return round(sources.reduce((total, index) => {
+			const node = qs('#operation-create-list [name="'+ property +'['+ index +']"]');
+			return total + ((node === null) ? 0 : CalculationField.getValue(node) || 0);
+		}, 0));
+
+	}
+
+	static carry(input) {
 
 		const list = qs('#operation-create-list');
 
@@ -233,27 +260,13 @@ class JournalPattern {
 
 		const params = new URLSearchParams();
 
-		const amountNode = list.qs('[name="amount[0]"]');
-		let amount = (amountNode === null) ? NaN : CalculationField.getValue(amountNode);
+		const sources = JournalPattern.getSources(input);
+		const first = sources[0];
 
-		if(isNaN(amount)) {
-			amount = 0;
-		}
+		const amount = JournalPattern.getTotal('amount', sources);
+		const amountIncludingVAT = Operation.hasVat() ? JournalPattern.getTotal('amountIncludingVAT', sources) : 0;
 
-		let amountIncludingVAT = 0;
-
-		if(Operation.hasVat()) {
-
-			const node = list.qs('[name="amountIncludingVAT[0]"]');
-			const value = (node === null) ? NaN : CalculationField.getValue(node);
-
-			if(isNaN(value) === false) {
-				amountIncludingVAT = value;
-			}
-
-		}
-
-		const dateNode = list.qs('[name="date[0]"]');
+		const dateNode = list.qs('[name="date['+ first +']"]');
 		const date = (dateNode === null) ? '' : dateNode.value;
 
 		const hasDate = (date !== '');
@@ -270,15 +283,15 @@ class JournalPattern {
 			params.set('amountIncludingVAT', amountIncludingVAT);
 		}
 
-		JournalPattern.carryValue(params, list, 'accountNumber[0]', 'account', true);
-		JournalPattern.carryValue(params, list, 'accountLabel[0]', 'accountLabel', false);
-		JournalPattern.carryValue(params, list, 'thirdParty[0]', 'thirdParty', true);
-		JournalPattern.carryValue(params, list, 'description[0]', 'description', false);
-		JournalPattern.carryValue(params, list, 'document[0]', 'document', false);
+		JournalPattern.carryValue(params, list, 'accountNumber['+ first +']', 'account', true);
+		JournalPattern.carryValue(params, list, 'accountLabel['+ first +']', 'accountLabel', false);
+		JournalPattern.carryValue(params, list, 'thirdParty['+ first +']', 'thirdParty', true);
+		JournalPattern.carryValue(params, list, 'description['+ first +']', 'description', false);
+		JournalPattern.carryValue(params, list, 'document['+ first +']', 'document', false);
 
-		JournalPattern.carryValue(params, list, 'vatRate[0]', 'vatRate', false);
+		JournalPattern.carryValue(params, list, 'vatRate['+ first +']', 'vatRate', false);
 
-		const type = list.qs('[name="type[0]"]:checked');
+		const type = list.qs('[name="type['+ first +']"]:checked');
 
 		if(type !== null) {
 			params.set('type', type.value);
@@ -305,11 +318,12 @@ class JournalPattern {
 		const form = input.firstParent('form');
 		const context = qs('#pattern-choice-context') ?? form;
 
-		// Les pièces comptables déjà saisies sont relevées ici : côté banque, l'application reconstruit
-		// la colonne d'écriture, et la valeur aurait disparu du DOM avant qu'on puisse la rendre.
-		const documents = JournalPattern.currentDocuments();
-
 		const {removed, next} = JournalPattern.survivors(input);
+
+		// Les pièces comptables déjà saisies sont relevées ici : l'application reconstruit les écritures
+		// que la trame remplace, et leur champ aurait quitté la page avant qu'on puisse rendre sa valeur.
+		const documents = JournalPattern.currentDocuments(removed, next);
+
 		const body = {patternRemove: removed.join(','), patternNext: next};
 
 		// Une opération similaire n'est pas une trame : elle ne pose pas le champ `pattern`, qui
@@ -344,7 +358,7 @@ class JournalPattern {
 
 		if(input.dataset.patternCarry !== undefined) {
 
-			const carry = JournalPattern.carry();
+			const carry = JournalPattern.carry(input);
 
 			if(carry === null) {
 				return;
@@ -354,12 +368,22 @@ class JournalPattern {
 
 		}
 
-		new Ajax.Query(context)
+		const query = new Ajax.Query(context);
+
+		// Depuis un justificatif, la trame peut autoliquider la pièce : sa réponse ne s'écarte pas
+		if(input.dataset.patternProof === undefined) {
+			// Le compte de l'associé choisi juste avant s'écrirait sur la première ligne de la trame
+			Ajax.Query.cancel('proof-associate-0');
+			query.latest('journal-pattern');
+		}
+
+		const request = query
+			.showFailure()
 			.url(input.dataset.patternUrl)
 			.method('post')
 			.body(body)
 			.fetch()
-			.then(() => {
+			.then(json => {
 
 				JournalPattern.restoreDocuments(documents);
 
@@ -370,47 +394,48 @@ class JournalPattern {
 
 				delete input.dataset.patternTyped;
 
+				return json;
+
 			});
+
+		JournalOperationChoice.follow(form, 'journal-pattern', request, () => JournalPattern.apply(input, pattern));
 
 	}
 
 	/**
-	 * Les pièces comptables déjà saisies, par nom de champ.
+	 * Les pièces comptables saisies sur les écritures que la trame remplace, chacune avec le nom du champ qui la reprendra :
+	 * celle de la première écriture retirée va à la première que la trame pose, et ainsi de suite.
 	 */
-	static currentDocuments() {
+	static currentDocuments(removed, next) {
 
-		const documents = {};
-		const list = qs('#operation-create-list');
+		const documents = [];
 
-		if(list === null) {
-			return documents;
-		}
-
-		list.qsa('[name^="document["]', (node) => {
+		removed.forEach((index, position) => qs('#operation-create-list [name="document['+ index +']"]', (node) => {
 
 			// Seule la saisie humaine est relevée. Sans ce filtre, la pièce qu'une trame vient de
 			// poser serait reprise pour une saisie et survivrait au changement de trame, sur des
 			// écritures qui ne sont plus les siennes. isDescendTarget() rend FALSE exactement dans
 			// ce cas : ni vide, ni valeur d'origine, ni valeur descendue.
 			if(node.value !== '' && Operation.isDescendTarget(node) === false) {
-				documents[node.getAttribute('name')] = node.value;
+				documents.push({node, name: 'document['+ (next + position) +']'});
 			}
 
-		});
+		}));
 
 		return documents;
 
 	}
 
 	/**
-	 * Rend à chaque champ la pièce comptable qu'il portait avant l'application. La trame ne remplit
-	 * que ce qui est vide : une saisie reste sur sa propre écriture, elle ne se propage pas.
+	 * Rend à chaque écriture posée la pièce comptable relevée avant l'application. La trame ne remplit
+	 * que ce qui est vide : une saisie reste sur sa propre écriture, elle ne se propage pas. Une trame
+	 * refusée laisse la grille en place, où chaque champ a gardé sa valeur.
 	 */
 	static restoreDocuments(documents) {
 
-		Object.keys(documents).forEach((name) => {
-			qs('#operation-create-list [name="'+ name +'"]', (node) => node.value = documents[name]);
-		});
+		documents
+			.filter(({node}) => node.isConnected === false)
+			.forEach(({node, name}) => qs('#operation-create-list [name="'+ name +'"]', (target) => target.value = node.value));
 
 	}
 
@@ -473,9 +498,7 @@ class JournalPattern {
 
 		const list = qs('#operation-create-list');
 		const columns = Array.from(list.qsa('.operation-create[data-index]'));
-		// patternCarry transmet la date et le montant de la première écriture ; patternReplace dit que
-		// cette écriture doit céder la place à la ventilation au lieu de la précéder.
-		const keepsFirst = (input.dataset.patternCarry !== undefined && input.dataset.patternReplace === undefined);
+		const keepsFirst = JournalPattern.keepsFirst(input);
 		// Depuis un justificatif, seules les charges de la pièce cèdent la place : le payeur et ce qu'on a
 		// ajouté restent, même sans compte.
 		const keepsAll = (input.dataset.patternProof !== undefined);
@@ -510,42 +533,106 @@ class JournalPattern {
 
 		let last = -1;
 
-		columns.forEach((column, index) => {
-			if(isTouched(column, index)) {
-				last = index;
+		columns.forEach((column, position) => {
+			if(isTouched(column, Number(column.dataset.index))) {
+				last = position;
 			}
 		});
 
-		const removed = [];
+		const hasPattern = columns.some(column => column.hasAttribute('data-pattern'));
 
-		columns.forEach((column, index) => {
-			if(index > last || column.hasAttribute('data-pattern')) {
-				removed.push(index);
-			}
-		});
+		// Avant une première trame, l'écriture que le panneau a ouverte cède la place même devant une écriture ajoutée, tant
+		// qu'elle n'a pas de compte. Au livre, la trame reprend sa saisie ; à la banque, elle part du montant de l'opération.
+		const isOpenedReplaced = column => (
+			hasPattern === false && isTouched(column, 0) === false &&
+			(input.dataset.patternCarry !== undefined || JournalPattern.isAsOpened(column))
+		);
 
-		return {removed, next: last + 1};
+		const removed = columns
+			.filter((column, position) => position > last || column.hasAttribute('data-pattern') || (position === 0 && isOpenedReplaced(column)))
+			.map(column => Number(column.dataset.index));
+
+		return {removed, next: columns.length - removed.length};
 
 	}
 
-	static currentAmount() {
+	/**
+	 * L'écriture est encore celle que le panneau a ouverte : personne n'y a rien saisi. Le compte se juge à part, et le taux, le HT
+	 * et la TVA que laisse un compte vidé ne sont pas une saisie. En saisie commune, la date, la pièce et le tiers sont reportés
+	 * sur les écritures de la trame (Operation.spreadCommon()).
+	 */
+	static isAsOpened(column) {
 
-		const list = qs('#operation-create-list');
+		const ownFields = Operation.getDescendFields();
+		const ignoredFields = Operation.DESCEND_FIELDS.filter(field => ownFields.includes(field) === false).concat('accountNumber', 'accountLabel');
 
-		if(list === null) {
-			return null;
+		return Array.from(column.qsa('[name], [data-autocomplete-field]')).every(node => {
+
+			const field = (node.dataset.autocompleteField ?? node.getAttribute('name')).split('[')[0];
+
+			if(ignoredFields.includes(field)) {
+				return true;
+			}
+
+			// La baguette change le TTC, et une saisie commune décochée laisse ses valeurs, sans verrouiller le champ
+			const isChanged = (field === 'amountIncludingVAT' || node.value === node.dataset.descended) && node.value !== node.defaultValue;
+
+			return isChanged === false && node.dataset.descendLock !== '1';
+
+		});
+
+	}
+
+	/**
+	 * Une fois retirées les écritures que la trame remplace, celles qui restent prennent des rangs qui se suivent, et la
+	 * trame se pose à la suite. Une écriture ajoutée pendant la requête passe derrière elle.
+	 */
+	static renumber(next, added) {
+
+		qsa('#operation-create-list .operation-create[data-index]').forEach((column, position) => {
+			JournalPattern.renumberColumn(column, (position < next) ? position : position + added);
+		});
+
+	}
+
+	// Les attributs d'une écriture où figure son rang, seul, entre crochets, entre guillemets ou en dernier argument
+	// (OperationWriteUi::getFieldsCreateGrid()). `value` n'en est pas : un montant de 10,3 finit comme le rang 3.
+	static INDEXED = ['data-index', 'name', 'id', 'data-wrapper', 'data-autocomplete-field', 'data-autocomplete-dispatch', 'onclick', 'onrender'];
+
+	// Aucun champ n'est rendu de nouveau : la saisie, les choix et une liste ouverte restent en place
+	static renumberColumn(column, index) {
+
+		const former = new RegExp('\\b'+ column.dataset.index +'(?=[\\])"]|$)', 'g');
+		const nodes = Array.from(column.qsa(JournalPattern.INDEXED.map(name => '['+ name +']').join(', ')));
+
+		// Sur un écran tactile, le champ ouvert a quitté sa colonne et y reviendra (Operation.getPlace())
+		if(AutocompleteField.opened !== null && Operation.getPlace(AutocompleteField.opened, '.operation-create') === column) {
+			nodes.push(AutocompleteField.opened);
 		}
 
-		const name = Operation.hasVat() ? 'amountIncludingVAT[0]' : 'amount[0]';
-		const node = list.qs('[name="'+ name +'"]');
+		nodes.forEach(node => JournalPattern.INDEXED
+			.filter(name => node.hasAttribute(name))
+			.forEach(name => node.setAttribute(name, node.getAttribute(name).replace(former, index))));
 
-		if(node === null) {
-			return null;
-		}
+		column.dataset.index = index;
+		column.dataset.tab = index;
 
-		const value = CalculationField.getValue(node);
+		// « Écriture #3 » ou « Ligne 3 »
+		column.qs('.operation-create-title h3', title => title.textContent = title.textContent.replace(/\d+/, index + 1));
 
-		return (isNaN(value) || value <= 0) ? null : value;
+	}
+
+	/**
+	 * Le montant que la prochaine trame répartirait, et que la liste compare à ses montants fixes. À la banque, c'est celui de
+	 * l'opération, quelles que soient les écritures de la grille (page bank/cashflow:selectPattern).
+	 */
+	static currentAmount(input) {
+
+		const total = Operation.isCashflow() ?
+			Math.abs(parseFloat(qs('span[name="cashflow-amount"]').innerHTML)) :
+			JournalPattern.getTotal(Operation.hasVat() ? 'amountIncludingVAT' : 'amount', JournalPattern.getSources(input));
+
+		return (total > 0) ? total : null;
 
 	}
 
@@ -675,7 +762,7 @@ document.delegateEventListener('autocompleteBeforeQuery', '[data-autocomplete-fi
 		e.detail.body.set('thirdParty', thirdParty.value);
 	}
 
-	const amount = JournalPattern.currentAmount();
+	const amount = JournalPattern.currentAmount(e.detail.input);
 
 	if(amount !== null) {
 		e.detail.body.set('amount', amount);
@@ -701,6 +788,11 @@ document.delegateEventListener('input', '[data-autocomplete-field="patternChoice
 
 	this.dataset.patternTyped = '1';
 
+	// Au téléphone, le champ ouvert attend sous `body`, hors du formulaire
+	if(this.value === '') {
+		JournalOperationChoice.replace((qs('#pattern-choice-context') ?? this).firstParent('form'), null);
+	}
+
 });
 
 document.delegateEventListener('autocompleteSelect', '[data-autocomplete-field="patternChoice"]', function(e) {
@@ -708,6 +800,7 @@ document.delegateEventListener('autocompleteSelect', '[data-autocomplete-field="
 	const form = this.firstParent('form');
 
 	if(e.detail.value === '' && form.qs('[name="pattern"]') === null) {
+		JournalOperationChoice.replace(form, null);
 		return;
 	}
 

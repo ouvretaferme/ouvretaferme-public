@@ -45,7 +45,11 @@ class StructureObserverLib {
 			return;
 		}
 
-		PartnerLib::deleteByStructure($eStructure, Link::STRIPE);
+		// Un compte délié chez son prestataire ne se relie pas de lui-même : un observateur suivant qui lève défait la
+		// fermeture, et la structure restée ouverte doit garder ses connexions
+		foreach([Link::STRIPE, Link::SUMUP] as $partner) {
+			\structure\Structure::model()->afterCommit('payment-close-'.$partner.'-'.$eStructure['id'], fn() => PartnerLib::deleteAfterClose($eStructure, $partner));
+		}
 
 	}
 

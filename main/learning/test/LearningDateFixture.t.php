@@ -234,8 +234,70 @@ abstract class LearningDateFixtureTest extends LearningNetworkFixtureTest {
 		$eDate['canReadSurvey'] = $eDate->canReadSurvey();
 		$eDate['surveyQuestions'] = EnrollmentQuestionLib::getSurveyByCourse($eDate['course'])->count();
 		$eDate['cObjective'] = ObjectiveLib::getByCourse($eDate['course']);
+		$eDate['diagnosticReadable'] = new Diagnostic(['community' => $eDate['course']['community']])->canManage();
 
 		return $eDate;
+
+	}
+
+	/**
+	 * La page d'une date, rendue par sa route et par sa vue pour le compte connecté.
+	 */
+	protected function renderDate(Date $eDate): string {
+		return $this->renderRoute('formation/date/'.$eDate['id']);
+	}
+
+	/** Le nœud d'une page rendue, tel qu'il s'y lit. */
+	protected function getNode(string $html, string $id): string {
+
+		$node = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR)->getElementById($id);
+
+		$this->assertTrue($node !== NULL, 'le nœud `'.$id.'` est rendu');
+
+		return ($node === NULL) ? '' : $node->ownerDocument->saveHtml($node);
+
+	}
+
+	/**
+	 * Ce que la réponse d'un geste de la page d'une date redessine, le HTML de chaque nœud par son
+	 * identifiant : le pointage (`view/dateEnrollment.v.php`) sans autre argument.
+	 */
+	protected function getDrawn(\stdClass $data, string $file = 'learning/dateEnrollment', string $name = 'attendance'): array {
+
+		$view = $this->getView($file, $name);
+		$template = new \AjaxTemplate();
+		$template->setData($data);
+
+		new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $template->getData(), $template);
+
+		$drawn = [];
+
+		foreach($template->formatInstructions() as $export) {
+
+			if($export[0] !== 'qs') {
+				continue;
+			}
+
+			foreach($export[2] as [$method, $arguments]) {
+				if($method === 'outerHtml') {
+					$drawn[ltrim($export[1], '#')] = $arguments[0];
+				}
+			}
+
+		}
+
+		return $drawn;
+
+	}
+
+	/** Chaque nœud que la réponse redessine est celui de la page rechargée. */
+	protected function assertDrawn(Date $eDate, array $drawn, string $when): void {
+
+		$page = $this->renderDate($eDate);
+
+		foreach($drawn as $id => $html) {
+			$this->assertEquals($this->getNode($page, $id), $this->getNode('<!doctype html><html><body>'.$html.'</body></html>', $id), $when.' : `'.$id.'` comme la page rechargée');
+		}
 
 	}
 
@@ -340,6 +402,40 @@ abstract class LearningDateFixtureTest extends LearningNetworkFixtureTest {
 
 	protected function getLine(int $id): DateEnrollment {
 		return DateEnrollmentLib::getById($id, DateEnrollment::getSelection());
+	}
+
+	/**
+	 * La fiche d'une inscription telle que sa route la prépare, par le compte connecté : chaque rangée sous son libellé, avec
+	 * sa valeur et les adresses de ses gestes.
+	 *
+	 * @return array<string, array{0: string, 1: string[]}>
+	 */
+	protected function readRecord(DateEnrollment $eDateEnrollment): array {
+
+		$data = $this->executeView('learning/dateEnrollment:get', ['id' => (string)$eDateEnrollment['id']]);
+
+		if(is_string($data)) {
+			throw new \Exception('la fiche ne se lit pas : '.$data);
+		}
+
+		$getText = fn(\Dom\Element $node): string => trim(preg_replace('/\s+/u', ' ', $node->textContent));
+
+		$record = [];
+
+		foreach(\Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.new DateEnrollmentUi()->get($data->e)->body.'</body></html>', LIBXML_NOERROR)->querySelectorAll('.util-record-item') as $item) {
+
+			$actions = [];
+
+			foreach($item->querySelectorAll('.util-record-action a') as $link) {
+				$actions[] = $link->getAttribute('data-ajax') ?? $link->getAttribute('href');
+			}
+
+			$record[$getText($item->querySelector('.util-record-label'))] = [$getText($item->querySelector('.util-record-value')), $actions];
+
+		}
+
+		return $record;
+
 	}
 
 	/**
@@ -477,7 +573,7 @@ abstract class LearningDateFixtureTest extends LearningNetworkFixtureTest {
 	 */
 	protected function fundByVivea(Course $eCourse): void {
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'priceFunded' => '',
 			'price' => '',
@@ -514,6 +610,64 @@ abstract class LearningDateFixtureTest extends LearningNetworkFixtureTest {
 		DateEnrollmentLib::create($eDateEnrollment);
 
 		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('place finançable refusée : '.json_encode($fw->get())));
+
+	}
+
+	/**
+	 * Joue `$play` avec l'émargement électronique ouvert au réseau du décor, que `LearningSetting::$structuresSigning`
+	 * réserve à quelques réseaux.
+	 */
+	protected function withSigning(\Closure $play): void {
+
+		$structuresSigningInitial = LearningSetting::$structuresSigning;
+		LearningSetting::$structuresSigning = [$this->eStructureNetwork['id']];
+
+		try {
+			$play();
+		} finally {
+			LearningSetting::$structuresSigning = $structuresSigningInitial;
+		}
+
+	}
+
+	protected function switchElectronic(Date $eDate): void {
+
+		$this->actAs($this->eUserAdmin);
+
+		$fw = new \FailWatch();
+
+		DateLib::switchSigning(DateLib::getById($eDate['id']), Date::ELECTRONIC);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('passage en électronique refusé : '.json_encode($this->getFails($fw))));
+
+	}
+
+	/**
+	 * La demi-journée signée par le lien de la personne.
+	 */
+	protected function signHalf(DateEnrollment $eDateEnrollment, string $day, string $half): void {
+
+		$fw = new \FailWatch();
+
+		$e = new DateSignature();
+		$e->build(DateSignatureLib::getPropertiesCreate(), ['strokes' => '10,10 200,120;300,50']);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('signature refusée : '.json_encode($this->getFails($fw))));
+
+		DateSignatureLib::sign($this->getLine($eDateEnrollment['id']), $e, $day, $half, DateSignature::LINK);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('signature refusée : '.json_encode($this->getFails($fw))));
+
+	}
+
+	/**
+	 * L'encadrement contresigne et clôt l'émargement : plus aucune demi-journée ne se signe.
+	 */
+	protected function closeSigning(Date $eDate): void {
+
+		$this->actAs($this->eUserAdmin);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/dateSignature:doClose', ['id' => (string)$eDate['id'], 'strokes' => '5,5 50,50']), 'décor : l\'encadrement clôt l\'émargement');
 
 	}
 

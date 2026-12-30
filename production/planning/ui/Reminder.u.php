@@ -448,7 +448,7 @@ class ReminderUi {
 	/**
 	 * « Quand » d'un rappel, celui de « Nouvelle intervention » à faire (`TaskCreateUi::getWhen()`, décidé le
 	 * 25/10) : un onglet par semaine proposée (`$eReminder['weeks']`), puis « Autre… », qui ouvre le
-	 * calendrier sans les semaines passées, puis sous l'onglet choisi « Non défini » et les sept jours de la
+	 * calendrier sans les semaines passées, puis sous l'onglet choisi « Sans jour » et les sept jours de la
 	 * semaine du rappel (`$eReminder['days']`), le jour retenu mis en avant. Une semaine sans onglet prend
 	 * celui d'« Autre… », renommé d'après elle : la semaine d'un resté, ou une semaine plus lointaine. Un
 	 * rappel coché n'a que ses jours (`Reminder::week.done`).

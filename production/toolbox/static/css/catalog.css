@@ -3,24 +3,99 @@
  * `catalog-`, la feuille restant chargée après qu'on a quitté l'outil en navigation ajax.
  */
 
-.catalog-products {
-	grid-template-columns: minmax(min-content, 1fr) auto minmax(0, 1fr) auto auto;
-}
-
-/* Un compte d'objets ne quitte pas son unité sans se couper : « diffuseurs/ » tient 61 px, plus que
-   la colonne des doses n'en a à 360 px. La césure (la page est en lang="fr") le ramène sous 45 px. */
-.catalog-products > .util-table-row > .text-end {
-	hyphens: auto;
-}
-
-/* La colonne des usages sort de la grille : ils passent sous le nom du produit, dont la colonne
-   garde au moins la moitié de la largeur. Sans ce plancher, les colonnes auto prennent leur largeur
-   de contenu (« 2 à 2,7 L/ha » tenait 120 px à 360 px), le nom tombait à 74 px et ses usages
-   s'étiraient sur plus de vingt lignes. 55 % faisaient déborder la page de 6 px à 360 px. */
-@media (max-width: 575px) {
+/* util-table-stack pose ses propres pistes sous 768 px, où chaque ligne est une carte : la feuille ne règle que
+   celles du bureau. */
+@media (min-width: 768px) {
 
 	.catalog-products {
-		grid-template-columns: minmax(50%, 1fr) auto auto auto;
+		grid-template-columns: minmax(min-content, 1fr) auto minmax(0, 1fr) auto auto;
+	}
+
+}
+
+/* Au téléphone, le nom du produit tient la première rangée, avec le logo AB et la zone non traitée à son bout, et l'usage
+   la seconde, à gauche de sa dose et de son délai. Le délai garde la même largeur d'une ligne à l'autre, celle de « 28 à
+   180 jours », qui ne se coupe pas, pour que les deux valeurs s'alignent à droite sous leurs intitulés : la tête reprend
+   les pistes de la liste, que util-table-stack-headed remplace par une ligne. Chaque ligne pose les siennes, pour que la
+   dose n'y prenne que sa largeur : une unité longue (« 1 200 diffuseurs/ha ») ne serre que son usage, et non ceux de
+   toute la page. */
+@media not all and (min-width: 768px) {
+
+	.catalog-products {
+		--table-stack-columns: minmax(0, 1fr) fit-content(11rem) 9.5rem;
+	}
+
+	.catalog-products.util-table-stack > .catalog-products-row {
+		grid-template-columns: var(--table-stack-columns);
+	}
+
+	.catalog-products.util-table-stack-headed > .catalog-products-head {
+		display: grid;
+		align-items: end;
+		column-gap: 0;
+		padding: var(--space-xxs) 0;
+	}
+
+	.catalog-products.util-table-stack-headed > .catalog-products-head > .catalog-products-name {
+		padding: 0 0 0 var(--space-md);
+	}
+
+	.catalog-products.util-table-stack > .util-table-row > .catalog-products-name {
+		display: flex;
+		align-items: baseline;
+		column-gap: var(--space-xs);
+		grid-column: 1 / -1;
+		overflow-wrap: anywhere;
+		grid-row: 1;
+		padding-right: calc(var(--space-md) + var(--util-chevron-room));
+	}
+
+	/* Le nom prend la largeur que lui laisse le bout de sa rangée, et passe à la ligne plutôt que de le repousser. */
+	.catalog-products-name > .catalog-products-mark {
+		flex: none;
+		align-self: center;
+		margin-left: auto;
+	}
+
+	.catalog-products-name > .catalog-products-znt {
+		flex: none;
+	}
+
+	.catalog-products.util-table-stack > .util-table-row > .catalog-products-usage {
+		grid-column: 1;
+		grid-row: 2;
+		align-self: baseline;
+		padding-right: var(--space-xs);
+	}
+
+	/* L'espèce cherchée se lit dans la recherche, au-dessus de la liste : le rang ne garde que ce qu'il en dit. */
+	.catalog-products-searched > :is(.plant-vignette, .catalog-vignette-place) {
+		display: none;
+	}
+
+	.catalog-products-searched .catalog-products-targets {
+		display: block;
+	}
+
+	.catalog-products-searched .catalog-products-targets::first-letter {
+		text-transform: uppercase;
+	}
+
+	.catalog-products.util-table-stack > :is(.catalog-products-head, .util-table-row) > .catalog-products-dose {
+		grid-column: 2;
+		padding: 0 var(--space-xs) 0 0;
+		text-align: right;
+	}
+
+	.catalog-products.util-table-stack > :is(.catalog-products-head, .util-table-row) > .catalog-products-delay {
+		grid-column: 3;
+		padding: 0 var(--table-cell-end, var(--space-md)) 0 0;
+		text-align: right;
+	}
+
+	.catalog-products.util-table-stack > .util-table-row > :is(.catalog-products-dose, .catalog-products-delay) {
+		grid-row: 2;
+		align-self: baseline;
 	}
 
 }

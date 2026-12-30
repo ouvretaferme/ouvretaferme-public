@@ -20,6 +20,14 @@ namespace dev;
  * Un jeton se lève à la fin du processus. Celui d'un processus tué ne se lève pas : il est ignoré
  * dès que son pid n'existe plus, ce qui dispense de toute péremption.
  *
+ * Une passe tuée ne dit rien de ce qu'elle a joué. Elle écrit donc à côté de son jeton le test qu'elle commence
+ * (`startFollowing()`, `follow()`), et qui relève le jeton mort en garde l'arrêt : la même passe relancée le dit en
+ * premier et l'efface à sa fin, et `dev/test:lock` le liste. Un signal n'est pas guetté : PHP ne l'écoute qu'une
+ * fois rendue la requête en cours, et une passe bloquée sur une ligne garderait jusque-là toutes les siennes.
+ *
+ * Un test tué laisse aussi sa connexion ouverte, avec les lignes qu'elle tient : chaque tour d'attente la ferme
+ * (`TestConnectionLib`), et une passe ou un changement de schéma en fait au moins un avant de commencer.
+ *
  * Chaque attente effective s'inscrit au journal du jour : c'est la seule trace qui dise, après coup, si
  * TIMEOUT reste au-dessus de ce que dure une passe.
  */
@@ -36,6 +44,12 @@ class TestLockLib {
 	const CROSSING = 'schema-last';
 
 	const PASS = 'OTF_TEST_PASS';
+
+	// Les secondes pendant lesquelles un arrêt reste listé
+	const STOPPED = 86400;
+
+	/** @var resource|null Le fichier de suivi de la passe, ouvert jusqu'à sa fin */
+	private static $progress = NULL;
 
 	public static function getDirectory(): string {
 		return sys_get_temp_dir().'/otf-dev-test';
@@ -88,7 +102,7 @@ class TestLockLib {
 			}
 
 			if(posix_kill($token['pid'], 0) === FALSE) {
-				self::quiet(fn() => unlink($file));
+				self::bury($file, $token);
 				continue;
 			}
 
@@ -115,6 +129,111 @@ class TestLockLib {
 		$token = json_decode((string)self::quiet(fn() => file_get_contents($file)), TRUE);
 
 		return is_array($token) ? $token : NULL;
+
+	}
+
+	/** Où en est la passe, et ce qu'elle a joué jusque-là (`TestLib::getProgress()`). */
+	public static function follow(string $progress): void {
+
+		if(self::$progress === NULL) {
+			return;
+		}
+
+		// Récrit sur place : vidé et refermé à chaque test, le fichier s'écrirait chaque fois sur le disque
+		rewind(self::$progress);
+		fwrite(self::$progress, $progress);
+		ftruncate(self::$progress, strlen($progress));
+
+	}
+
+	private static function getProgressFile(int $pid): string {
+		return self::getDirectory().'/'.$pid.'.progress';
+	}
+
+	private static function getStoppedFile(string $label, string $cwd): string {
+		return self::getDirectory().'/'.md5($cwd.' '.$label).'.stopped';
+	}
+
+	/** Retire le jeton d'un processus tué, et garde l'endroit où il s'est arrêté. */
+	private static function bury(string $file, array $token): void {
+
+		$progressFile = self::getProgressFile($token['pid']);
+
+		$progress = self::quiet(fn() => file_get_contents($progressFile));
+		$last = self::quiet(fn() => filemtime($progressFile));
+
+		self::quiet(fn() => unlink($file));
+
+		// Plusieurs processus peuvent relever le même jeton : seul celui qui retire le fichier écrit l'arrêt
+		if($progress === FALSE or self::quiet(fn() => unlink($progressFile)) === FALSE) {
+			return;
+		}
+
+		$stoppedFile = self::getStoppedFile($token['label'], $token['cwd']);
+
+		self::quiet(fn() => file_put_contents(
+			$stoppedFile,
+			'STOPPED: the run of '.$token['label'].' in '.$token['cwd'].', started '.$token['start'].', ended without a verdict'.
+			($progress === '' ? ' before its first test.' : '. Last seen at '.date('H:i:s', $last).', '.$progress)."\n"
+		));
+
+		// L'arrêt date du dernier signe de la passe, et non du moment où une autre relève son jeton
+		self::quiet(fn() => touch($stoppedFile, $last));
+
+	}
+
+	/**
+	 * Les passes tuées depuis moins de `STOPPED` secondes, sauf celles qui ont été relancées et qui ont fini
+	 *
+	 * @return string[]
+	 */
+	public static function getStopped(): array {
+
+		$stopped = [];
+
+		foreach(glob(self::getDirectory().'/*.{stopped,progress}', GLOB_BRACE) ?: [] as $file) {
+
+			if((int)self::quiet(fn() => filemtime($file)) < \Clock::timestamp() - self::STOPPED) {
+				self::quiet(fn() => unlink($file));
+				continue;
+			}
+
+			if(str_ends_with($file, '.stopped')) {
+				$stopped[] = (string)self::quiet(fn() => file_get_contents($file));
+			}
+
+		}
+
+		return $stopped;
+
+	}
+
+	/**
+	 * Suit la passe dont `take()` a posé le jeton sous ce nom, et dit d'abord où elle s'était arrêtée. Un processus
+	 * lancé par une passe répartie ne se suit pas : la passe dit elle-même quels fichiers sont en cours.
+	 */
+	public static function startFollowing(string $label): void {
+
+		// Une passe de sentinelles n'attend personne : elle n'a pas encore relevé les jetons morts
+		self::getLive();
+
+		self::$progress = self::quiet(fn() => fopen(self::getProgressFile(getmypid()), 'w')) ?: NULL;
+
+		$stoppedFile = self::getStoppedFile($label, getcwd());
+
+		fwrite(STDERR, (string)self::quiet(fn() => file_get_contents($stoppedFile)));
+
+		$pid = getmypid();
+
+		register_shutdown_function(function() use($pid, $stoppedFile): void {
+
+			// Un processus bifurqué par un test hérite de cette fonction
+			if(getmypid() === $pid) {
+				self::quiet(fn() => unlink(self::getProgressFile($pid)));
+				self::quiet(fn() => unlink($stoppedFile));
+			}
+
+		});
 
 	}
 
@@ -294,7 +413,16 @@ class TestLockLib {
 		$said = NULL;
 		$waited = [];
 
-		while(($live = self::getLive($kind, $waiting)) !== []) {
+		while(TRUE) {
+
+			$live = self::getLive($kind, $waiting);
+
+			// Après la lecture des jetons : celui d'un test tué tombe tout de suite, sa connexion tient encore ses lignes
+			TestConnectionLib::closeOrphans();
+
+			if($live === []) {
+				break;
+			}
 
 			$waited = $live;
 

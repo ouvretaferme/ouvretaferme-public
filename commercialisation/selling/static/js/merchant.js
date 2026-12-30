@@ -846,8 +846,9 @@ class Merchant {
 				// Une quantité saisie au gramme garde sa troisième décimale
 				text = value.toFixed(3).replace('.', ',');
 			} else {
-				const textValue = Math.round(value * 100).toString().padStart(3, '0');
-				text = textValue.substring(0, textValue.length - 2) +','+ textValue.substring(textValue.length - 2, textValue.length);
+				const cents = Math.round(value * 100);
+				const textValue = Math.abs(cents).toString().padStart(3, '0');
+				text = (cents < 0 ? '-' : '') + textValue.substring(0, textValue.length - 2) +','+ textValue.substring(textValue.length - 2, textValue.length);
 			}
 
 		}

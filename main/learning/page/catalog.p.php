@@ -7,8 +7,8 @@
  * cadenas : leur carte le mène à la fiche, qui le dit à son tour avant le bouton de connexion. Le
  * compte connecté y lit en plus où il en est de chacune.
  *
- * Les filtres de thématique, de sous-thématique et de niveau passent par l'adresse : un catalogue filtré se partage et se
- * recharge tel quel.
+ * La recherche et les filtres de mode, de thématique, de sous-thématique et de niveau passent par l'adresse : un catalogue
+ * filtré se partage et se recharge tel quel.
  *
  * Deux onglets (planche catalogue-attractif v3) : Formations, ouvert par défaut, et Prochaines dates
  * (`tab=dates`), l'agenda des formations datées, qui ne paraît que si une formation du catalogue a
@@ -28,14 +28,14 @@ new Page(function($data) {
 		$data->cTheme = \learning\ThemeLib::getAll();
 		$data->cLevel = \learning\LevelLib::getAll();
 
-		$data->eThemeSelected = $data->cTheme->offsetExists(GET('theme', 'int')) ? $data->cTheme[GET('theme', 'int')] : new \learning\Theme();
-		$data->eLevelSelected = $data->cLevel->offsetExists(GET('level', 'int')) ? $data->cLevel[GET('level', 'int')] : new \learning\Level();
+		$eTheme = $data->cTheme->offsetExists(GET('theme', 'int')) ? $data->cTheme[GET('theme', 'int')] : new \learning\Theme();
+		$eLevel = $data->cLevel->offsetExists(GET('level', 'int')) ? $data->cLevel[GET('level', 'int')] : new \learning\Level();
 
 		// Une sous-thématique ne vaut que sous sa thématique : celle d'une autre, que l'adresse garde
 		// quand la liste des thématiques renvoie le formulaire, est ignorée. Changer de thématique
 		// vide donc le filtre de sous-thématique, sans script.
-		$data->cSubtheme = \learning\SubthemeLib::getByTheme($data->eThemeSelected);
-		$data->eSubthemeSelected = $data->cSubtheme->offsetExists(GET('subtheme', 'int')) ? $data->cSubtheme[GET('subtheme', 'int')] : new \learning\Subtheme();
+		$data->cSubtheme = \learning\SubthemeLib::getByTheme($eTheme);
+		$eSubtheme = $data->cSubtheme->offsetExists(GET('subtheme', 'int')) ? $data->cSubtheme[GET('subtheme', 'int')] : new \learning\Subtheme();
 
 		$cCourse = \learning\CourseLib::getCatalog();
 
@@ -46,26 +46,39 @@ new Page(function($data) {
 		// pour que la barre d'onglets ne disparaisse pas sous un filtre.
 		\learning\CourseLib::fillCounts($cCourse);
 
-		$data->hasAgenda = ($cCourse->find(fn(\learning\Course $eCourse) => ($eCourse->isDated() and $eCourse['dates'] > 0))->count() > 0);
+		// Les dates comptées comme l'agenda les montre, celles en pause écartées : l'onglet ne paraît jamais vide.
+		$data->hasAgenda = \learning\DateLib::getAgenda($cCourse)->notEmpty();
 		$data->tab = ($data->hasAgenda and GET('tab') === 'dates') ? 'dates' : 'formations';
-		// Sans barre d'onglets, la loupe se pose sous le titre.
-		$data->withSearch = ($data->catalog > 0 and $data->hasAgenda === FALSE);
-		$data->isFiltered = ($data->eThemeSelected->notEmpty() or $data->eLevelSelected->notEmpty() or $data->eSubthemeSelected->notEmpty());
 
-		// Les deux `notEmpty()` disent sur quoi les filtres portent, et non qu'on se méfie de la
-		// donnée : une formation sans thématique n'appartient à aucune thématique, et une formation
-		// sans niveau, ce qu'une formation publiée a le droit d'être, à aucun niveau. Ni l'une ni
-		// l'autre n'entre dans une sélection, elles ne paraissent que sous « Tous ».
+		$text = mb_substr(trim(GET('search')), 0, \learning\CourseLib::SEARCH_LENGTH);
+
+		$words = \learning\CourseLib::getSearchWords($text);
+
+		$data->search = new \Search([
+			'tab' => ($data->tab === 'dates') ? $data->tab : NULL,
+			'search' => $text,
+			'type' => GET('type', array_keys(\learning\CourseLib::SEARCH_TYPES)),
+			'theme' => $eTheme,
+			'subtheme' => $eSubtheme,
+			'level' => $eLevel
+		]);
+
+		$data->isFiltered = $data->search->notEmpty(['tab']);
+
+		// Une formation sans thématique, ou sans niveau, ce qu'une formation publiée a le droit d'être, n'entre dans
+		// aucune sélection : elle ne paraît que sous « Tous ».
 		$cCourse = $cCourse->find(fn(\learning\Course $eCourse) => (
-			($data->eThemeSelected->empty() or ($eCourse['theme']->notEmpty() and $eCourse['theme']['id'] === $data->eThemeSelected['id'])) and
-			($data->eLevelSelected->empty() or ($eCourse['level']->notEmpty() and $eCourse['level']['id'] === $data->eLevelSelected['id'])) and
-			($data->eSubthemeSelected->empty() or $eCourse['subtheme']->is($data->eSubthemeSelected))
+			($eTheme->empty() or $eCourse['theme']->is($eTheme)) and
+			($eLevel->empty() or $eCourse['level']->is($eLevel)) and
+			($eSubtheme->empty() or $eCourse['subtheme']->is($eSubtheme)) and
+			$eCourse->isFound($words, $data->search->get('type'))
 		));
 
 		$data->courses = $cCourse->count();
 		$data->isLogged = $eUser->notEmpty();
 
-		$cDateAgenda = \learning\DateLib::getAgenda($cCourse);
+		// Une formation trouvée par le lieu d'une date ne montre ici que cette date
+		$cDateAgenda = \learning\DateLib::getAgenda($cCourse)->find(fn(\learning\Date $eDate) => $eDate->isFound($words, $data->search->get('type')));
 
 		$data->dates = $cDateAgenda->count();
 
@@ -81,6 +94,10 @@ new Page(function($data) {
 
 			if($cDateShown->empty()) {
 				$cDateShown = $cDateAgenda;
+			}
+
+			foreach($cDateShown as $eDate) {
+				\learning\DateEnrollmentLib::fillPublicUrl($eDate['course'], new Collection([$eDate]));
 			}
 
 			$data->ccDateMonth = \learning\DateLib::groupByMonth($cDateShown);

@@ -23,11 +23,10 @@ class BookWidestTest extends \Test {
 			],
 		]), FALSE);
 
-		$this->assertEquals(999.99, $widest['operations'][0]['debit'], 'le seul débit');
-		$this->assertEquals(1000.00, $widest['operations'][0]['credit'], 'le seul crédit');
-		$this->assertEquals(-1000.01, $widest['operations'][0]['balance'], 'à chiffres égaux, le solde négatif est plus large');
-		$this->assertEquals([999.99, NULL], array_column($widest['operations'], 'debit'), 'la seconde écriture montre au téléphone le crédit en négatif');
-		$this->assertEquals('A22', $widest['operations'][0]['document'], 'la pièce la plus longue');
+		$this->assertEquals(999.99, $widest['operation']['debit'], 'le seul débit');
+		$this->assertEquals(1000.00, $widest['operation']['credit'], 'le seul crédit');
+		$this->assertEquals(-1000.01, $widest['operation']['balance'], 'à chiffres égaux, le solde négatif est plus large');
+		$this->assertEquals('A22', $widest['operation']['document'], 'la pièce la plus longue');
 
 	}
 

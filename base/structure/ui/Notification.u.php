@@ -20,9 +20,9 @@ class NotificationUi {
 		return match($type) {
 			NotificationLib::MEMBER_JOINED => s("Nouveau membre"),
 			NotificationLib::MEMBER_LEFT => s("Départ d'un membre"),
-			NotificationLib::PRODUCER_JOINED => s("Nouvelle ferme dans le groupe"),
-			NotificationLib::PRODUCER_LEFT => s("Départ d'une ferme du groupe"),
-			NotificationLib::PRODUCER_EXCLUDED => s("Retrait d'un groupe")
+			NotificationLib::PRODUCER_JOINED => s("Nouvelle ferme"),
+			NotificationLib::PRODUCER_LEFT => s("Départ d'une ferme"),
+			NotificationLib::PRODUCER_EXCLUDED => s("Retrait d'un réseau ou d'un groupe")
 		};
 
 	}
@@ -34,7 +34,7 @@ class NotificationUi {
 			NotificationLib::MEMBER_LEFT => s("Une personne quitte {the}.", ['the' => StructureUi::getText($eStructure, 'the')]),
 			NotificationLib::PRODUCER_JOINED => s("Une ferme rejoint {the}.", ['the' => StructureUi::getText($eStructure, 'the')]),
 			NotificationLib::PRODUCER_LEFT => s("Une ferme quitte {the}.", ['the' => StructureUi::getText($eStructure, 'the')]),
-			NotificationLib::PRODUCER_EXCLUDED => s("Un groupe vous retire de ses fermes.")
+			NotificationLib::PRODUCER_EXCLUDED => s("Un réseau ou un groupe vous retire de ses fermes.")
 		};
 
 	}
@@ -54,13 +54,13 @@ class NotificationUi {
 		$eStructure = $this->getStructure($eNotification);
 
 		return match($eNotification['type']) {
-			NotificationLib::MEMBER_JOINED => s("{user} a rejoint l'équipe {of}", [
+			NotificationLib::MEMBER_JOINED => s("{user} a rejoint {the}", [
 				'user' => $this->getActor($eNotification),
-				'of' => StructureUi::getText($eStructure, 'of')
+				'the' => StructureUi::getText($eStructure, 'the')
 			]),
-			NotificationLib::MEMBER_LEFT => s("{user} a quitté l'équipe {of}", [
+			NotificationLib::MEMBER_LEFT => s("{user} a quitté {the}", [
 				'user' => $this->getActor($eNotification),
-				'of' => StructureUi::getText($eStructure, 'of')
+				'the' => StructureUi::getText($eStructure, 'the')
 			]),
 			NotificationLib::PRODUCER_JOINED => s("{structure} a rejoint {the}", [
 				'structure' => $this->getActor($eNotification),
@@ -108,9 +108,9 @@ class NotificationUi {
 
 		return match($eNotification['type']) {
 			NotificationLib::MEMBER_JOINED => [encode($eNotification['content']['role'])],
-			NotificationLib::PRODUCER_JOINED => ($eNotification['content']['productions'] === [])
+			NotificationLib::PRODUCER_JOINED => ($eNotification['content']['productionIds'] === [])
 				? []
-				: [implode(', ', array_map(fn(string $fqn) => ProductionUi::get($fqn), $eNotification['content']['productions']))],
+				: [implode(', ', array_map(fn(int $id) => encode(ProductionUi::getById($id)), $eNotification['content']['productionIds']))],
 			NotificationLib::MEMBER_LEFT, NotificationLib::PRODUCER_LEFT, NotificationLib::PRODUCER_EXCLUDED => []
 		};
 

@@ -51,23 +51,7 @@ new Page(function($data) {
 		? \account\AncillaryMoveLib::getByFinancialYear($data->eFinancialYearSelected)
 		: new Collection();
 
-	$cProductPro = \account\AccountLib::countProducts('pro');
-	$cProductPrivate = \account\AccountLib::countProducts('private');
-
-	foreach($data->cAccount as &$eAccount) {
-
-		$eAccount['nProductPro'] = 0;
-		$eAccount['nProductPrivate'] = 0;
-
-		if($cProductPro->offsetExists($eAccount['class'])) {
-			$eAccount['nProductPro'] += $cProductPro->offsetGet($eAccount['class'])['count'];
-		}
-
-		if($cProductPrivate->offsetExists($eAccount['class'])) {
-			$eAccount['nProductPrivate'] += $cProductPrivate->offsetGet($eAccount['class'])['count'];
-		}
-
-	}
+	\account\AccountLib::fillProducts($data->cAccount);
 
 	// L'astuce invite à créer des comptes et à choisir leur journal, ce que le plan d'un exercice clos ne permet plus
 	$data->tip = $data->eFinancialYearSelected->acceptAccountingWrite() ?
@@ -88,7 +72,7 @@ new Page(function($data) {
 	$plan = POST('plan');
 	$thirdParty = POST('thirdParty', '?int');
 	$register = POST('register', '?int');
-	$accountsAlreadyUsed = POST('accountAlready', 'array', []);
+	$accountsAlreadyUsed = POST('accountAlready', 'string[]', []);
 	$date = POST('date');
 
 	\structure\StructureLib::connectDatabase($data->eStructure);
@@ -118,9 +102,9 @@ new Page(function($data) {
 		// On autorise une recherche strictement égale ou alors avec les préfixes
 		'strictOrPrefix' => POST('strictOrPrefix', 'bool', FALSE),
 		'classPrefixExclude' => POST('classPrefixExclude'),
-		'classExclude' => POST('classExclude', 'array', []),
+		'classExclude' => POST('classExclude', 'string[]', []),
 		'classPrefix' => POST('classPrefix'),
-		'classPrefixes' => POST('classPrefixes', 'array'),
+		'classPrefixes' => POST('classPrefixes', 'string[]'),
 		'withVat' => POST('withVat', 'bool', FALSE),
 		'withJournal' => POST('withJournal', 'bool', FALSE),
 		'withDetail' => POST('withDetail', 'bool', FALSE),
@@ -179,6 +163,9 @@ new Page(function($data) {
 
 	// Un compte que son nom trouve déjà se lit sans sa catégorie ; les autres viennent après, avec elle
 	[$data->cAccount, $data->cAccountNature, $data->natures] = \account\AccountLib::extractByNature($data->cAccount, $query, $natures);
+
+	// Le champ du compte d'un cahier de caisse propose aussi de créer le compte tapé, que son enregistrement écrit au plan
+	$data->accountCreatable = POST('registerAccountCreate', 'bool', FALSE) ? \cash\RegisterLib::getAccountCreatable((string)$query, \cash\RegisterLib::getById(POST('registerAccountFor', '?int'))) : NULL;
 
 	throw new \ViewAction($data);
 
@@ -261,6 +248,11 @@ new \account\AccountPage(function($data) {
 		// build() ne pose que l'id du journal posté, et la cellule affiche son nom et sa couleur
 		if($data->property === 'journalCode') {
 			$data->e['journalCode'] = \journal\JournalCodeLib::ask($data->e['journalCode'], $data->eStructure);
+		}
+
+		// Un taux posé ou retiré change au téléphone les cellules voisines, produits compris
+		if($data->property === 'vatRate') {
+			\account\AccountLib::fillProducts(new Collection([$data->e]));
 		}
 
 		throw new \ViewAction($data, ':doQuick');
@@ -371,6 +363,7 @@ new \account\AccountPage(function($data) {
 			if($data->e['movable'] !== NULL) {
 				$data->e['incomeCategoryChanged'] = TRUE;
 				$data->propertiesChanged = $properties;
+				\account\AccountLib::fillProducts(new Collection([$data->e]));
 				throw new ViewAction($data);
 			}
 

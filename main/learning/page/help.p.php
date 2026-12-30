@@ -9,6 +9,10 @@
  * Sans réseau des tutoriels, sur un réseau fermé aux formations, ou sans formation publiée qui tienne
  * l'aide dans ce réseau, `/aide` et sa recherche n'existent pas. La version publique est dans ce cas.
  *
+ * `/aide/{section}` montre une seule section de l'aide (`LearningSetting::$helpSections`), avec la même
+ * recherche bornée à elle. Une section que la table ne nomme pas, absente de l'aide ou sans leçon
+ * écrite n'existe pas.
+ *
  * `/aide/formations-comptabilite` montre de même la formation pour tenir sa comptabilité dans
  * Ouvretaferme (`LearningSetting::$courseAccounting`), avec sa propre recherche. Aucun lien fixe ne la
  * vise sans savoir qu'elle existe : sans elle, l'adresse et sa recherche n'existent pas.
@@ -38,14 +42,30 @@ $search = function($data, string $view) {
 
 };
 
+/**
+ * L'aide, ou la seule section que l'adresse ou la recherche nomme.
+ */
+$getHelp = function(\structure\Structure $eStructureTutorial, ?string $section): Collection {
+
+	if($eStructureTutorial->empty()) {
+		return new Collection();
+	}
+
+	return ($section === NULL)
+		? \learning\CourseLib::getHelp($eStructureTutorial)
+		: \learning\CourseLib::getHelpSection($eStructureTutorial, $section);
+
+};
+
 new Page(function($data) {
 
 		$data->eStructureTutorial = \learning\CourseLib::getTutorialCommunity();
 
 	})
-	->get('/aide', function($data) {
+	->get(['/aide', '/aide/{section}'], function($data) use($getHelp) {
 
-		$data->cCourse = $data->eStructureTutorial->empty() ? new Collection() : \learning\CourseLib::getHelp($data->eStructureTutorial);
+		$data->section = GET('section', '?string');
+		$data->cCourse = $getHelp($data->eStructureTutorial, $data->section);
 
 		if($data->cCourse->empty()) {
 			throw new NotExistsAction();
@@ -59,10 +79,10 @@ new Page(function($data) {
 
 		$data->faqsByChapter = \learning\FaqLib::countPublishedByChapter($data->eStructureTutorial, $cChapterAll->getIds());
 
-		throw new ViewAction($data);
+		throw ($data->section === NULL) ? new ViewAction($data) : new ViewAction($data, ':section');
 
 	})
-	->get('/aide/formations-comptabilite', function($data) {
+	->get([['/aide/formations-comptabilite', '@priority' => 1]], function($data) {
 
 		$data->cCourse = \learning\CourseLib::getTutorialById($data->eStructureTutorial, \learning\LearningSetting::$courseAccounting);
 
@@ -146,9 +166,10 @@ new Page(function($data) {
 		throw new ViewAction($data, ':article');
 
 	})
-	->post('query', function($data) use($search) {
+	->post('query', function($data) use($getHelp, $search) {
 
-		$data->cCourse = $data->eStructureTutorial->empty() ? new Collection() : \learning\CourseLib::getHelp($data->eStructureTutorial);
+		$data->section = POST('section', '?string');
+		$data->cCourse = $getHelp($data->eStructureTutorial, $data->section);
 
 		$search($data, 'query');
 

@@ -244,7 +244,7 @@ class SubscriptionGridReaderTest extends SubscriptionFixtureTest {
 		foreach($months as $month) {
 
 			SubscriptionDistributionLib::fillPeriodMonth($eContractSeason, $month);
-			SubscriptionDistributionLib::fillSubscriptionsMonth($eContractSeason);
+			SubscriptionDistributionLib::fillSubscriptionsMonth($eContractSeason, Contract::PRODUCER);
 
 			$amount += $eContractSeason['cSubscription'][$eSubscription['id']]['amountMonth'];
 

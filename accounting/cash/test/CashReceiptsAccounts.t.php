@@ -18,6 +18,15 @@ namespace cash;
  */
 class CashReceiptsAccountsTest extends RegisterFixtureTest {
 
+	/** Le régime de chaque cas est posé sur l'exercice 2026 (`setRegime()`), et les lignes sont datées du jour. */
+	public function setUp(): void {
+
+		parent::setUp();
+
+		$this->setClock('2026-12-20 10:00:00');
+
+	}
+
 	protected function getMethod(): \payment\Method {
 		return $this->once('method', fn() => $this->createMethod());
 	}
@@ -251,7 +260,7 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 
 			$this->setRegime($accountingMode, $hasVat);
 
-			[$accounts, $reasons] = $this->importSale($this->createRegisterOpen());
+			[$accounts, $reasons] = $this->importSale($this->createRegisterOpen(), $hasVat);
 
 			$hasProduct = (array_find($accounts, fn(string $account) => str_starts_with($account, (string)\account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS)) !== NULL);
 			$hasCash = (array_find($accounts, fn(string $account) => str_starts_with($account, \account\AccountSetting::CASH_SUB_ACCOUNT_CLASS)) !== NULL);
@@ -276,7 +285,7 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 
 			$this->setRegime(\financialYear\FinancialYear::CASH_RECEIPTS, $hasVat);
 
-			[$accounts, ] = $this->importSale($this->createRegisterOpen(hasAccounts: TRUE));
+			[$accounts, ] = $this->importSale($this->createRegisterOpen(hasAccounts: TRUE), $hasVat);
 
 			$this->assertTrue(array_find($accounts, fn(string $account) => str_starts_with($account, self::ACCOUNT_REGISTER)) !== NULL, $label.', la caisse sort sur le compte du cahier');
 			$this->assertTrue(array_find($accounts, fn(string $account) => str_starts_with($account, \account\AccountSetting::CASH_SUB_ACCOUNT_CLASS)) === NULL, $label.', et non sur celle du plan');
@@ -300,7 +309,7 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 
 		$cRegister = RegisterLib::getAll();
 
-		[$accounts, ] = $this->importSale($eRegister, $cRegister);
+		[$accounts, ] = $this->importSale($eRegister, FALSE, $cRegister);
 
 		$this->assertTrue(array_find($accounts, fn(string $account) => str_starts_with($account, \account\AccountSetting::CASH_SUB_ACCOUNT_CLASS)) !== NULL, 'la caisse sort sur celle du plan');
 		$this->assertTrue($cRegister[$eRegister['id']]['accountNumber'] === NULL, 'le cahier reçu reste sans compte');
@@ -310,7 +319,7 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 	/**
 	 * Une vente manuelle de 12 € passée par l'import : les comptes de ses lignes, et ce qui lui manque.
 	 */
-	private function importSale(Register $eRegister, \Collection $cRegister = new \Collection()): array {
+	private function importSale(Register $eRegister, bool $hasVat, \Collection $cRegister = new \Collection()): array {
 
 		$eCash = new Cash([
 			'register' => $eRegister,
@@ -325,6 +334,8 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 		]);
 
 		CashLib::create($eCash);
+
+		$this->assertEquals($hasVat, Cash::model()->whereId($eCash['id'])->getValue('hasVat'), ($hasVat ? 'assujettie' : 'non assujettie').', la vente s\'enregistre dans l\'assujettissement de la structure');
 
 		// Sans passer par la clôture du cahier : l'import ne lit que les lignes validées, et c'est l'import qu'on éprouve
 		Cash::model()->update($eCash, ['status' => Cash::VALID]);
@@ -375,6 +386,8 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 				$this->assertEquals($isCashReceipts, $eCash->acceptCashReceiptsNature(), $label.', la nature se demande au livre seulement');
 				$this->assertEquals($isCashReceipts or $hasAccounts, in_array('accountNumber', CashLib::getPropertiesCreate()($eCash)), $label.', accountNumber construit à la création');
 
+				$this->assertVatAsked($eCash, $hasVat, FALSE, $label);
+
 				if($isCashReceipts) {
 					$this->assertTrue($eCash->requireAccount(), $label.', la nature est exigée');
 				}
@@ -382,7 +395,12 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 				$this->assertEquals($isCashReceipts, $this->getNewCash($eRegister, Cash::OTHER, Cash::DEBIT)->acceptCashReceiptsNature(), $label.', la sortie « Autre » se range aussi par nature au livre');
 
 				foreach([[Cash::SELL_MANUAL, Cash::CREDIT], [Cash::BUY_MANUAL, Cash::DEBIT]] as [$source, $type]) {
-					$this->assertFalse($this->getNewCash($eRegister, $source, $type)->acceptCashReceiptsNature(), $label.', aucune nature sur '.$source.' '.$type);
+
+					$eCashManual = $this->getNewCash($eRegister, $source, $type);
+
+					$this->assertFalse($eCashManual->acceptCashReceiptsNature(), $label.', aucune nature sur '.$source.' '.$type);
+					$this->assertVatAsked($eCashManual, $hasVat, $hasVat and $source === Cash::BUY_MANUAL, $label);
+
 				}
 
 				foreach([[NULL, FALSE], ['7011', FALSE], ['70', TRUE], ['757', TRUE]] as [$accountNumber, $accepted]) {
@@ -500,6 +518,18 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 
 	}
 
+	/**
+	 * Ce que le panneau demande de TVA. Il n'en demande pas à une non assujettie, et ne lui propose pas l'autoliquidation
+	 * d'un achat : c'est un choix du produit (`Cash::acceptVatAutoLiquidation()`), pas une règle de droit, la structure
+	 * pouvant devoir cette taxe sans la déduire.
+	 */
+	private function assertVatAsked(Cash $eCash, bool $isVatRequired, bool $isVatAutoLiquidationAccepted, string $label): void {
+
+		$this->assertEquals($isVatRequired, $eCash['vatRequired'], $label.', TVA demandée sur '.$eCash['source'].' '.$eCash['type']);
+		$this->assertEquals($isVatAutoLiquidationAccepted, $eCash['vatAutoLiquidationAccepted'], $label.', autoliquidation proposée sur '.$eCash['source'].' '.$eCash['type']);
+
+	}
+
 	private function getNewCash(Register $eRegister, string $source, string $type): Cash {
 
 		$eCash = new Cash([
@@ -611,24 +641,7 @@ class CashReceiptsAccountsTest extends RegisterFixtureTest {
 	}
 
 	private function setRegime(string $accountingMode, bool $hasVat): void {
-
-		$eFinancialYear = $this->financialYearByYear('2026');
-
-		// Sans build() : l'écran de l'exercice refuserait de changer la tenue d'un exercice qui porte des écritures
-		\financialYear\FinancialYear::model()->update($eFinancialYear, [
-			'accountingMode' => $accountingMode,
-			'accountingType' => match($accountingMode) {
-				\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-				\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-			},
-		]);
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
-
+		$this->applyRegime($this->financialYearByYear('2026'), $accountingMode, $hasVat);
 	}
 
 }

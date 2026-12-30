@@ -93,5 +93,44 @@ class CashReceiptsMenuTest extends \account\AccountingTest {
 
 	}
 
+	/**
+	 * L'onglet Gestion d'une page qui ne charge pas l'exercice (tableau de bord, équipe, TVA) : la structure
+	 * arrive sans `eFinancialYear`, et le menu ne connaît le mode que par les exercices qu'il lit lui-même.
+	 */
+	private function getTabsWithoutFinancialYear(string $accountingMode): string {
+
+		$eStructure = \structure\StructureLib::getById(\structure\Structure::getConnected()['id']);
+
+		$this->assertFalse($eStructure->offsetExists('eFinancialYear'), 'la page n\'a pas chargé l\'exercice');
+
+		$cFinancialYear = \financialYear\FinancialYearLib::getAll();
+		$cFinancialYear->map(function(\financialYear\FinancialYear $eFinancialYear) use ($accountingMode) {
+			$eFinancialYear['accountingMode'] = $accountingMode;
+		});
+
+		$eStructure['cFinancialYear?'] = fn() => $cFinancialYear;
+
+		return new \structure\MenuUi()->getMainTabs($eStructure, NULL, NULL);
+
+	}
+
+	public function testCashReceiptsMenuOnAPageWithoutFinancialYear(): void {
+
+		$h = $this->getTabsWithoutFinancialYear(\financialYear\FinancialYear::CASH_RECEIPTS);
+
+		$this->assertTrue(str_contains($h, '<span class="structure-tab-label">'.s("Livre des recettes").'</span>'), 'la section garde le nom du livre des recettes');
+		$this->assertFalse(str_contains($h, 'structure-nav-preaccounting'), 'pas de précomptabilité au livre des recettes');
+
+	}
+
+	public function testAccountingMenuOnAPageWithoutFinancialYear(): void {
+
+		$h = $this->getTabsWithoutFinancialYear(\financialYear\FinancialYear::ACCOUNTING);
+
+		$this->assertFalse(str_contains($h, '<span class="structure-tab-label">'.s("Livre des recettes").'</span>'), 'la section ne prend pas le nom du livre des recettes en plan comptable');
+		$this->assertTrue(str_contains($h, 'structure-nav-preaccounting'), 'la précomptabilité reste en plan comptable');
+
+	}
+
 }
 ?>

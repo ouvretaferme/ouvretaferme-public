@@ -43,7 +43,8 @@ class Market_0_1betaApi extends \ModuleApi {
 		 * caisse (`commercialisation/selling/page/index.p.php`, `/ferme/{id}/caisse`), que `canSelling()` lui ouvre.
 		 * `subscription` dit si l'offre de la structure ouvre la caisse mobile, que la route d'une structure refuse
 		 * sans elle (`ApiData::authorizedOfficial()`). `rights` dit les gestes que la personne y peut faire
-		 * (`MarketLib::getRightsBy()`).
+		 * (`MarketLib::getRightsBy()`). `user` nomme la personne du jeton, et elle seule, sur un téléphone que plusieurs se
+		 * partagent : son prénom et son nom, sans son adresse e-mail.
 		 */
 		$this->requestGet('marketStructureList', [], function(\ApiData $data) {
 
@@ -67,6 +68,13 @@ class Market_0_1betaApi extends \ModuleApi {
 
 			}
 
+			// Le compte que la route a mis en ligne, lu en entier (`ApiData::authorizedOfficial()`) : celui du jeton n'a que son id
+			$eUser = \user\ConnectionLib::getOnline();
+
+			$data->push('user', [
+				'firstName' => $eUser['firstName'],
+				'lastName' => $eUser['lastName'],
+			]);
 			$data->push('list', $list);
 
 		}, reference: FALSE);
@@ -77,6 +85,10 @@ class Market_0_1betaApi extends \ModuleApi {
 		 * (`sellingMarketSettings()`, `commercialisation/selling/page/market.p.php`) et que celui de l'appareil propose
 		 * (`\payment\MethodLib::getForMarketScreen()`). L'adresse de facturation électronique, réglage de la gestion,
 		 * n'en est pas : le scope de la caisse ne la montre pas.
+		 *
+		 * S'y ajoute ce que la caisse mobile imprime sur un ticket : les mentions de la structure
+		 * (`Structure::getTicketMentions()`) et les deux faits que lit `PdfUi::getWatermark()`, chacun à part, le type de la
+		 * structure ne sortant pas. Ils tiennent à la structure et au site, un marché clôturé les laisse donc lisibles.
 		 */
 		$this->requestGet('marketConfiguration', [], function(\ApiData $data) {
 
@@ -90,6 +102,13 @@ class Market_0_1betaApi extends \ModuleApi {
 			$data->push('marketReceiptRollSize', $eConfiguration['marketReceiptRollSize']);
 			$data->push('marketRound', $eConfiguration['marketRound']);
 			$data->push('marketRoundAuto', $eConfiguration['marketRoundAuto']);
+
+			foreach($data->eStructure->getTicketMentions() as $mention => $value) {
+				$data->push($mention, $value);
+			}
+
+			$data->push('notReal', $data->eStructure->isInstalled() === FALSE);
+			$data->push('cutOff', \main\MainSetting::isCutOff());
 			$data->push('paymentMethods', $data->exportCollection(\payment\MethodLib::getForMarketScreen($data->eStructure)));
 			$data->push('markets', $data->exportCollection(MarketLib::getSellingByStructures(new \Collection([$data->eStructure]))[$data->eStructure['id']] ?? new \Collection()));
 
@@ -123,6 +142,7 @@ class Market_0_1betaApi extends \ModuleApi {
 		$this->listBy(
 			'market/{id}/salesList',
 			fn(\ApiData $data) => new SaleModel()
+				->select(['correctedBy' => MarketLib::delegateCorrectedBy()])
 				->whereStructure($data->eStructure)
 				->whereMarketParent($data->e)
 				->wherePreparationStatus(fn() => $data->get('preparationStatus'), if: $data->exists('preparationStatus'))
@@ -299,6 +319,35 @@ class Market_0_1betaApi extends \ModuleApi {
 		});
 
 		/**
+		 * Ajouter des articles à un marché préparé ou ouvert, comme l'écran du marché (`selling/item:doCreateCollection`), sous
+		 * sa garde et son droit. Un article vendu à la caisse cite celui du marché : la caisse lit donc dans la réponse l'id de
+		 * chaque article ajouté.
+		 *
+		 * L'écran refuse un produit que le marché propose déjà. Ici, l'article déjà posé reste tel quel et la réponse le rend,
+		 * avec son prix : un envoi rejoué après une coupure, ou fait par deux postes, ne crée pas un second article et ne se lit
+		 * pas comme un échec.
+		 */
+		$this->requestPatch('market/{id}/addProducts', [], function(\ApiData $data) {
+
+			if($data->e->acceptCreateItems() === FALSE) {
+				throw new \ApiException('Can not add products to this market', 'accept_create_items', 412);
+			}
+
+			$fw = new \FailWatch();
+
+			$cItem = ItemLib::buildFromInput($data->e, $data->body, TRUE, 'api');
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
+			ItemLib::createCollectionUnderLock($data->e, $cItem, 'saleLockedApi', keepExisting: TRUE);
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
+			$data->pushObject(NULL, $this->getById($data));
+
+		});
+
+		/**
 		 * Ajuster les prix affichés à l'étal, marché ouvert. Une route à part est nécessaire : les
 		 * articles d'un marché en cours de vente refusent l'écriture ordinaire (Item::acceptWrite()
 		 * n'accepte que draft, confirmed et prepared), et ItemLib::update() passerait par
@@ -316,19 +365,32 @@ class Market_0_1betaApi extends \ModuleApi {
 
 			$prices = $data->body['prices'] ?? throw new \ApiException('Missing prices', 'missing_prices', 400);
 
-			$cItem = ItemLib::getBySale($data->e, index: 'id');
-			$cItemUpdate = new \Collection();
+			// Un prix envoyé sous un autre nom passerait pour un prix absent, qui laisse l'article tel quel
+			$this->validateBodyList($data, 'prices', [], Item::class);
 
 			$fw = new \FailWatch();
 
+			// La liste se juge sur sa forme avant d'être parcourue : un article désigné par un tableau lèverait dans
+			// offsetExists(), et une liste qui n'en est pas une ferait parcourir autre chose que des prix
+			if(
+				is_array($prices) === FALSE or
+				array_is_list($prices) === FALSE or
+				array_filter($prices, fn(mixed $price) => (is_array($price) === FALSE or Item::model()->check('id', $price['item'] ?? NULL) === FALSE)) !== []
+			) {
+				\Fail::log('prices.check');
+				throw new \ResourceApiException($fw);
+			}
+
+			$cItem = ItemLib::getBySale($data->e, index: 'id');
+			$cItemUpdate = new \Collection();
+
 			foreach($prices as $position => $price) {
 
-				$price = (array)$price;
+				$id = $price['item'];
 
-				$id = $price['item'] ?? NULL;
-
-				if($id === NULL or $cItem->offsetExists($id) === FALSE) {
-					throw new \ApiException('Unknown item '.var_export($id, TRUE), 'unknown_item', 404);
+				if($cItem->offsetExists($id) === FALSE) {
+					$excerpt = \ApiException::getExcerpt(var_export($id, TRUE));
+					throw new \ApiException('Unknown item '.$excerpt, 'unknown_item', 404);
 				}
 
 				// Un prix absent laisse l'article tel quel, comme le champ vide du formulaire web

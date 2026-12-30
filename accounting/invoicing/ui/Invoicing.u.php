@@ -27,46 +27,118 @@ Class InvoicingUi {
 	}
 
 	/**
-	 * @param int $nCashedWaitingConnection Les encaissements reçus que la file n'a pas encore déclarés, faute de connexion
-	 * valide à la plateforme (`OutgoingEventLib::countCashedWaitingConnection()`)
-	 * @param int $nCashedRetrying Ceux que la file renverra après un envoi qui n'a pas abouti (`OutgoingEventLib::countCashedRetrying()`)
+	 * @param ?array $waitingConnection Ce que la file n'a pas encore déclaré, faute de connexion valide à la plateforme
+	 * (`OutgoingEventLib::getWaitingConnection()`)
+	 * @param ?array $retrying Ce que la file renverra après un envoi qui n'a pas abouti (`OutgoingEventLib::getRetrying()`)
 	 */
-	public function getListHeader(\structure\Structure $eStructure, ?array $address, ?array $synchronization, int $nCashedWaitingConnection = 0, int $nCashedRetrying = 0): string {
+	public function getListHeader(\structure\Structure $eStructure, string $direction, ?array $address, ?array $synchronization, ?array $waitingConnection = NULL, ?array $retrying = NULL): string {
 
-		return $this->getCashedWaitingConnection($eStructure, $nCashedWaitingConnection).$this->getCashedRetrying($nCashedRetrying).$this->getListRecord($eStructure, $address, $synchronization);
+		return $this->getWaitingConnection($eStructure, $direction, $waitingConnection).$this->getRetrying($retrying).$this->getListRecord($eStructure, $address, $synchronization, $this->isSynchronizable($eStructure, $synchronization, $waitingConnection));
 
 	}
 
 	/**
-	 * Un encaissement est une donnée que la structure doit déclarer : celui qui attend la reconnexion se dit sur la liste
-	 * des ventes, sans attendre qu'elle le cherche.
+	 * La personne peut relancer la mise à jour depuis la liste. Une connexion expirée retire le geste, qui ne pourrait
+	 * qu'échouer, et une liste vide ne le propose pas non plus.
 	 */
-	private function getCashedWaitingConnection(\structure\Structure $eStructure, int $number): string {
+	public function isSynchronizable(\structure\Structure $eStructure, ?array $synchronization, ?array $waitingConnection): bool {
+		return ($synchronization !== NULL and $waitingConnection === NULL and $eStructure->canManageAccounting());
+	}
 
-		if($number === 0) {
+	/**
+	 * Un encaissement est une donnée que la structure doit déclarer : celui qui attend la reconnexion se dit sur la liste
+	 * des ventes, sans attendre qu'elle le cherche. La liste des achats dit seulement la connexion expirée à qui y perd
+	 * le geste de mise à jour : la date limite y serait lue comme celle des paiements aux fournisseurs.
+	 */
+	private function getWaitingConnection(\structure\Structure $eStructure, string $direction, ?array $waiting): string {
+
+		if($waiting === NULL or ($direction === Invoicing::IN and $eStructure->canManageAccounting() === FALSE)) {
 			return '';
 		}
 
+		$arguments = ['link' => '<a href="'.\structure\StructureUi::urlSettingsInvoicing($eStructure).'">'];
+
+		// Seule une personne qui gère la structure peut se reconnecter, la liste se lit aussi sans ce droit
+		if($eStructure->canManage() === FALSE) {
+			$action = ($direction === Invoicing::IN) ? '' : $this->getDeadline($waiting);
+		} else if($direction === Invoicing::IN or $waiting['deadline'] === NULL) {
+			$action = s("Reconnectez-vous depuis <link>vos paramètres de facturation électronique</link>.", $arguments);
+		} else {
+
+			$arguments['date'] = \util\DateUi::textual($waiting['deadline'], \util\DateUi::DATE);
+
+			$action = $waiting['isLate'] ?
+				s("La date limite de déclaration des règlements était le <b>{date}</b>. Reconnectez-vous dès maintenant depuis <link>vos paramètres de facturation électronique</link>.", $arguments) :
+				s("Reconnectez-vous au plus tard le <b>{date}</b> depuis <link>vos paramètres de facturation électronique</link>.", $arguments);
+
+		}
+
 		$h = '<div class="util-block-warning">';
-			$h .= '<p>'.p("{value} règlement reçu attend que sa déclaration d'encaissement parte à {pdp}, car la connexion a expiré.", "{value} règlements reçus attendent que leur déclaration d'encaissement parte à {pdp}, car la connexion a expiré.", $number, ['pdp' => PlatformUi::name()]).'</p>';
-			$h .= '<p>'.p("Reconnectez-vous depuis <link>vos paramètres de facturation électronique</link> pour l'envoyer.", "Reconnectez-vous depuis <link>vos paramètres de facturation électronique</link> pour les envoyer.", $number, [
-				'link' => '<a href="'.\structure\StructureUi::urlSettingsInvoicing($eStructure).'">',
-			]).'</p>';
+			$h .= '<p><b>'.s("La connexion avec {pdp} a expiré.", ['pdp' => PlatformUi::name()]).'</b></p>';
+
+			if($direction === Invoicing::OUT) {
+				$h .= '<p>'.s("À envoyer sur {pdp} lorsque la connexion sera rétablie", ['pdp' => PlatformUi::name()]).'</p>';
+				$h .= $this->getWaitingList($waiting);
+			}
+
+			$h .= ($action === '') ? '' : '<p>'.$action.'</p>';
 		$h .= '</div>';
 
 		return $h;
 
 	}
 
-	private function getCashedRetrying(int $number): string {
+	private function getRetrying(?array $waiting): string {
 
-		if($number === 0) {
+		if($waiting === NULL) {
 			return '';
 		}
 
 		$h = '<div class="util-block-warning">';
-			$h .= '<p>'.p("{value} règlement reçu attend que sa déclaration d'encaissement reparte à {pdp}, après un envoi qui n'a pas abouti.", "{value} règlements reçus attendent que leur déclaration d'encaissement reparte à {pdp}, après un envoi qui n'a pas abouti.", $number, ['pdp' => PlatformUi::name()]).'</p>';
+			$h .= '<p><b>'.s("L'envoi sur {pdp} n'a pas abouti, il sera retenté automatiquement.", ['pdp' => PlatformUi::name()]).'</b></p>';
+			$h .= $this->getWaitingList($waiting);
+
+			if($waiting['deadline'] !== NULL) {
+				$h .= '<p>'.$this->getDeadline($waiting).'</p>';
+			}
+
 		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	private function getDeadline(array $waiting): string {
+
+		if($waiting['deadline'] === NULL) {
+			return '';
+		}
+
+		$date = \util\DateUi::textual($waiting['deadline'], \util\DateUi::DATE);
+
+		return $waiting['isLate'] ?
+			s("La date limite de déclaration des règlements était le <b>{value}</b>.", $date) :
+			s("La date limite de déclaration des règlements est le <b>{value}</b>.", $date);
+
+	}
+
+	private function getWaitingList(array $waiting): string {
+
+		$h = '<ul>';
+
+			if($waiting['cashed'] > 0) {
+				$h .= '<li>'.p("{value} règlement", "{value} règlements", $waiting['cashed']).'</li>';
+			}
+
+			if($waiting['canceled'] > 0) {
+				$h .= '<li>'.p("{value} règlement annulé ou remboursé", "{value} règlements annulés ou remboursés", $waiting['canceled']).'</li>';
+			}
+
+			if($waiting['paymentSent'] > 0) {
+				$h .= '<li>'.p("{value} paiement à un fournisseur", "{value} paiements à des fournisseurs", $waiting['paymentSent']).'</li>';
+			}
+
+		$h .= '</ul>';
 
 		return $h;
 
@@ -75,15 +147,13 @@ Class InvoicingUi {
 	/**
 	 * La fiche en tête des listes, sur la forme de celle d'un compte bancaire (`\account\HeaderUi::getRecord()`) :
 	 * l'adresse de facturation électronique à copier, le geste qui relance la mise à jour à côté, sa date en annotation
-	 * sous lui. Sans le geste, la date reste une rangée de la fiche. Une rangée ne paraît qu'avec sa donnée, et sans
-	 * aucune rien ne s'écrit.
+	 * sous lui. Sans le geste (`isSynchronizable()`), la date reste une rangée de la fiche. Une rangée ne paraît qu'avec sa
+	 * donnée, et sans aucune rien ne s'écrit.
 	 *
 	 * `$address` est l'adresse par défaut de la structure, aux clés de `PlatformLib::getDefaultAddress()`, et
 	 * `$synchronization` celle de `PlatformLib::getSynchronization()`.
 	 */
-	private function getListRecord(\structure\Structure $eStructure, ?array $address, ?array $synchronization): string {
-
-		$canSynchronize = ($synchronization !== NULL and $eStructure->canManageAccounting());
+	private function getListRecord(\structure\Structure $eStructure, ?array $address, ?array $synchronization, bool $isSynchronizable): string {
 
 		$items = '';
 
@@ -98,7 +168,7 @@ Class InvoicingUi {
 
 		}
 
-		if($synchronization !== NULL and $canSynchronize === FALSE) {
+		if($synchronization !== NULL and $isSynchronizable === FALSE) {
 
 			$update = ($synchronization['at'] === NULL) ?
 				s("Pas de mise à jour récente") :
@@ -110,7 +180,7 @@ Class InvoicingUi {
 
 		$side = '';
 
-		if($canSynchronize) {
+		if($isSynchronizable) {
 
 			$update = ($synchronization['at'] === NULL) ?
 				s("Pas de mise à jour récente") :
@@ -174,6 +244,7 @@ Class InvoicingUi {
 			$thirdPartyField => $search->get($thirdPartyField)->empty() ? NULL : $search->get($thirdPartyField)['id'],
 			'number' => $search->get('number'),
 			'date' => $search->get('date'),
+			'paidAt' => $search->get('paidAt'),
 			'state' => $search->get('state'),
 		]);
 
@@ -202,7 +273,21 @@ Class InvoicingUi {
 				'tints' => array_map(fn(string $state) => ($state === Invoicing::STATE_AWAITING) ? 'badge-warning' : 'badge-danger', array_combine(array_keys($states), array_keys($states))),
 				'chips' => TRUE,
 			],
-			['name' => 'date', 'group' => s("Année"), 'values' => $criteria['years'], 'chips' => TRUE],
+			[
+				'name' => 'date',
+				'group' => s("Année"),
+				'values' => $criteria['years'],
+				// La synthèse de l'import cherche un mois, que la liste des années ne nomme pas
+				'format' => fn(string $value) => \Filter::check('month', $value) ? s("Facturées en {value}", \util\DateUi::textual($value, \util\DateUi::MONTH_YEAR)) : NULL,
+				'chips' => TRUE,
+			],
+			// Sans valeur proposée : ce critère vient d'un lien, son jeton le nomme et le retire
+			[
+				'name' => 'paidAt',
+				'group' => s("Date de règlement"),
+				'values' => [],
+				'format' => fn(string $value) => s("Payées en {value}", \util\DateUi::textual($value, \util\DateUi::MONTH_YEAR)),
+			],
 			[
 				'name' => 'address',
 				'group' => s("Mon adresse"),
@@ -233,9 +318,9 @@ Class InvoicingUi {
 	/**
 	 * La page d'une facture électronique qu'aucune facture de vente ne porte (une facture reçue, ou émise
 	 * hors des ventes), sur la forme de celle d'une facture de vente (`\selling\InvoiceUi::view()`) : sa
-	 * fiche, ses articles et ses notes, puis à côté ses gestes, son commentaire et son historique. Le
-	 * suivi de la facture électronique se lit dans la rangée « Facture électronique » de la fiche. Sous
-	 * 992 px, les deux colonnes se fondent en une seule, où chaque bloc prend son rang par `order`.
+	 * fiche, ses articles et ses notes, puis à côté ce qui alerte, ses gestes, son commentaire et son
+	 * historique. Le suivi de la facture électronique se lit dans la rangée « Facture électronique » de la
+	 * fiche. Sous 992 px, les deux colonnes se fondent en une seule, où chaque bloc prend son rang par `order`.
 	 */
 	public function view(Invoicing $eInvoicing, bool $withAccount): string {
 
@@ -249,12 +334,14 @@ Class InvoicingUi {
 
 		$content .= $this->getReconciliation($eInvoicing);
 
-		$content .= '<div style="order: var(--util-layout-aside-rank-next)">';
-			$content .= $this->getNotes($eInvoicing);
-			$content .= new EventUi()->getAbandonedWarning($eInvoicing);
-		$content .= '</div>';
+		$notes = $this->getNotes($eInvoicing);
+
+		if($notes !== '') {
+			$content .= '<div style="order: var(--util-layout-aside-rank-next)">'.$notes.'</div>';
+		}
 
 		$alerts = $this->getAccountingWarning($eInvoicing);
+		$alerts .= new EventUi()->getAbandonedWarning($eInvoicing);
 
 		$side = ($alerts !== '') ? '<div style="order: var(--util-layout-aside-rank-alert)">'.$alerts.'</div>' : '';
 		$side .= $this->getActions($eInvoicing);
@@ -275,6 +362,39 @@ Class InvoicingUi {
 		}
 
 		return \main\DesignUi::getLayoutAside($content, $side, 'md');
+
+	}
+
+	/**
+	 * En tête de la fiche d'une facture émise, chaque autre facture émise de la structure qui porte son numéro
+	 * (`InvoicingLib::getSameNumber()`), désignée par sa date puisque le numéro ne la distingue pas. Le lien vers sa
+	 * fiche est sans condition : le droit de la lire est celui de la fiche ouverte (`Invoicing::canRead()`), qui
+	 * ne dépend que de la structure.
+	 */
+	public function getSameNumber(Invoicing $eInvoicing, \Collection $cInvoicingSameNumber): string {
+
+		if($cInvoicingSameNumber->empty()) {
+			return '';
+		}
+
+		$h = '<div class="util-block-warning">';
+
+			foreach($cInvoicingSameNumber as $eInvoicingSameNumber) {
+
+				$text = s("La {link}facture du {date}{linkEnd} a aussi le numéro {value}.", [
+					'link' => '<a href="'.self::url($eInvoicingSameNumber).'">',
+					'linkEnd' => '</a>',
+					'date' => \util\DateUi::numeric($eInvoicingSameNumber['date'], \util\DateUi::DATE),
+					'value' => encode($eInvoicing['number']),
+				]);
+
+				$h .= '<p>'.$text.'</p>';
+
+			}
+
+		$h .= '</div>';
+
+		return $h;
 
 	}
 
@@ -445,7 +565,7 @@ Class InvoicingUi {
 		if($eCashflow['reconciliationGesture'] === 'suggestion') {
 
 			$h = '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/suggestion:doReconciliate').'" post-id="'.$eCashflow['eSuggestion']['id'].'" class="btn btn-primary btn-sm" data-confirm="'.s("Confirmez-vous ce rapprochement ?").'" data-waiter="'.s("Rapprochement en cours...").'">'.\Asset::icon('hand-thumbs-up').$label.'</a> ';
-			$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/suggestion:doIgnore').'" post-id="'.$eCashflow['eSuggestion']['id'].'" class="btn btn-outline-primary btn-sm" data-confirm="'.s("Confirmez-vous ignorer ce rapprochement ? Il ne vous sera plus jamais proposé.").'">'.\Asset::icon('hand-thumbs-down').'<span class="hide-sm-down"> '.s("Ignorer").'</span></a>';
+			$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/suggestion:doIgnore').'" post-id="'.$eCashflow['eSuggestion']['id'].'" class="btn btn-outline-primary btn-sm" data-confirm="'.s("Ignorer ce rapprochement ? Il ne vous sera plus proposé.").'">'.\Asset::icon('hand-thumbs-down').'<span class="hide-sm-down"> '.s("Ignorer").'</span></a>';
 
 			return $h;
 
@@ -591,68 +711,136 @@ Class InvoicingUi {
 	 * Le dernier statut en badge court suivi de qui l'a donné, une plateforme, le client ou le fournisseur
 	 * (`EventUi::getStatusAuthor()`), sur une ligne que la rangée « Facture électronique » de la fiche d'une facture
 	 * de vente (`\selling\InvoiceUi::getInvoicing()`) et celle de la page d'une facture électronique posent l'une
-	 * comme l'autre. Sur une autofacture, aucun auteur n'est nommé, là où les étapes du suivi en nomment un.
-	 * `$after` prolonge la précision, avant la fermeture de son span, séparé de l'auteur par une virgule quand il y
-	 * en a un.
+	 * comme l'autre. `$after` prolonge la précision, avant la fermeture de son span, séparé de l'auteur par une
+	 * virgule quand il y en a un. Un encaissement que la plateforme ne dit pas payé prend la pastille d'alerte de son
+	 * étape (`getRowStep()`), que le suivi ne répète pas.
 	 */
 	public static function getPlatformStatus(Invoicing $eInvoicing, string $after = ''): string {
 
 		// Le squelette posé à l'envoi n'a aucun statut tant que la plateforme n'a pas renvoyé la facture
 		// (afterSend() du connecteur de la plateforme), qui l'a donc entre les mains
 		if($eInvoicing['pdpStatus'] === NULL) {
-			$h = '<span class="badge badge-info badge-dot">'.s("Envoyée sur la plateforme agréée").'</span>';
+			$badge = '<span class="badge badge-info badge-dot">'.s("Envoyée sur la plateforme agréée").'</span>';
 			$author = PlatformUi::name();
 		} else {
-			$class = new EventUi()->getStatusBadge($eInvoicing['pdpStatus']) ?: 'info';
-			$h = '<span class="badge badge-'.$class.' badge-dot">'.new EventUi()->getShortStatusText($eInvoicing['pdpStatus']).'</span>';
+			// Un doublon dont la première occurrence est connue n'attend aucune reprise : son rejet ne se signale pas comme une
+			// erreur. Sans elle, le rejet attend que la structure réémette la facture, et garde sa couleur.
+			if($eInvoicing->isDuplicateRejected()) {
+				$class = 'neutral';
+			} else if($eInvoicing['pdpStatus'] === InvoicingSetting::STATUS_CASHED and (self::getRowStep($eInvoicing)['class'] ?? NULL) === 'warning') {
+				$class = 'warning';
+			} else {
+				$class = new EventUi()->getStatusBadge($eInvoicing['pdpStatus']) ?: 'info';
+			}
+			$badge = '<span class="badge badge-'.$class.' badge-dot">'.new EventUi()->getShortStatusText($eInvoicing['pdpStatus']).'</span>';
 			$author = new EventUi()->getStatusAuthor($eInvoicing['pdpStatus'], $eInvoicing);
 		}
 
-		// Un span et non une div : la précision reste sur la ligne du badge
-		$h .= ' <span class="util-annotation">';
-			$h .= \Asset::image('main', 'facturation-electronique-logo.png', ['class' => 'util-logo']).' ';
-			if($author !== '') {
-				$h .= s("Par {value}", $author);
-				if($after !== '') {
-					$h .= ', ';
+		// L'auteur reste sur la ligne du badge, et ce qui se précise dessous prend l'écart que `badges` lui donne
+		$h = '<div class="badges">';
+			$h .= $badge;
+			$h .= '<span class="util-annotation">';
+				if($author !== '') {
+					$h .= s("Par {value}", $author);
+					if($after !== '') {
+						$h .= ', ';
+					}
 				}
-			}
-			$h .= $after;
-		$h .= '</span>';
+				$h .= $after;
+			$h .= '</span>';
+		$h .= '</div>';
+
+		$duplicate = self::getDuplicateText($eInvoicing);
+
+		if($duplicate !== '') {
+			$h .= '<div class="util-annotation">'.$duplicate.'</div>';
+		}
 
 		return $h;
 
 	}
 
 	/**
-	 * La rangée « Facture électronique » d'une fiche, que la fiche d'une facture de vente
-	 * (`\selling\InvoiceUi::getInvoicing()`) et celle de la page d'une facture électronique posent l'une
-	 * comme l'autre : `$value` dit où en est la facture, et la rangée entière déplie sous elle les étapes
-	 * de son suivi (`getStepsRows()`), fermées à l'ouverture.
+	 * Ce qu'on sait d'un rejet ou d'un refus pour doublon : la première occurrence, quand la structure l'a transmise ou
+	 * reçue (`InvoicingLib::delegateDuplicate()`). Sinon, sur une facture émise, la phrase dit qui a déjà reçu une facture
+	 * de ce numéro : le client sur un refus, avec « pas sur Ouvretaferme », la plateforme sur un rejet, sans dire où vit
+	 * la première occurrence, qui peut être la facture elle-même, ni si le rejet vise la facture ou la seule transmission.
+	 * Le numéro vient de la facture, et non de la note libre de la plateforme. Une facture reçue sans première occurrence
+	 * garde son motif, que la structure a choisi.
 	 */
-	public function getStatusItem(Invoicing $eInvoicing, string $value): string {
+	private static function getDuplicateText(Invoicing $eInvoicing): string {
 
-		// Une enveloppe : la fiche à branches met en ligne les div posées à même la valeur, et les étapes passent dessous
-		$h = '<div>';
-			$h .= $value;
-			$h .= '<div class="util-fold-content mt-1">'.$this->getStepsRows($eInvoicing).'</div>';
-		$h .= '</div>';
+		if($eInvoicing->isDuplicateRejected()) {
+			return s("Une {link}autre facture transmise{linkEnd} a déjà ce numéro et suit son cours.", [
+				'link' => '<a href="'.self::url($eInvoicing->getDuplicateFirst()).'">',
+				'linkEnd' => '</a>',
+			]);
+		}
 
-		return \main\DesignUi::getRecordItem(s("Facture électronique"), $h, fold: TRUE);
+		if($eInvoicing->isDuplicateReason() and $eInvoicing['direction'] === Invoicing::OUT) {
+			// Le refus au motif « DOUBLON » vient du client, qui a reçu l'autre facture par une autre plateforme (§ 3.2.1.4)
+			return match($eInvoicing['pdpStatus']) {
+				InvoicingSetting::STATUS_REFUSED => s("Le client a déjà reçu une facture portant le numéro {value}, mais elle n'est pas sur Ouvretaferme.", encode($eInvoicing['number'])),
+				default => s("La plateforme a déjà reçu une facture portant le numéro {value}.", encode($eInvoicing['number'])),
+			};
+		}
+
+		return '';
 
 	}
 
 	/**
-	 * Le dernier statut et qui l'a donné (`getPlatformStatus()`), puis le montant d'une approbation partielle,
-	 * la date et le motif, que la rangée « Facture électronique » (`getStatusItem()`) pose au-dessus des
-	 * étapes du suivi. La phrase entière de chaque statut se lit dans l'historique ; une facture qui n'a
-	 * aucun événement la garde ici, en précision. Les gestes du cycle de vie sont des disques.
+	 * La rangée « Facture électronique » d'une fiche, que la fiche d'une facture de vente
+	 * (`\selling\InvoiceUi::getInvoicing()`) et celle de la page d'une facture électronique posent l'une
+	 * comme l'autre : `$value` dit où en est la facture, précédé de la date du dernier statut, et la rangée
+	 * entière déplie sous elle les étapes de son suivi (`getStepsRows()`), de la plus récente à la plus ancienne,
+	 * fermées à l'ouverture. Les dates du dernier statut et des étapes partagent une colonne. L'étape qui est le
+	 * statut de la rangée ne se répète pas dans le suivi : sa précision passe sous la valeur
+	 * (`getRowStepPrecision()`). Un suivi qui n'a rien d'autre que la rangée, une facture rejetée dès le dépôt par
+	 * exemple, ne se déplie pas.
+	 */
+	public function getStatusItem(Invoicing $eInvoicing, string $value): string {
+
+		$steps = $this->getStepsRows($eInvoicing);
+
+		// Une enveloppe : la fiche à branches met en ligne les div posées à même la valeur, et les étapes passent dessous
+		$h = '<div>';
+			$h .= '<div class="util-comment">';
+				// Une cellule même sans date : vide, util-annotation la retirerait de la grille (:empty) et la valeur prendrait sa colonne
+				if($eInvoicing['pdpStatusAt']) {
+					$h .= '<div class="util-annotation invoicing-steps-date">'.\util\DateUi::numeric($eInvoicing['pdpStatusAt'], \util\DateUi::DAY_MONTH).'</div>';
+				} else {
+					$h .= '<div class="invoicing-steps-date"></div>';
+				}
+				$h .= '<div>';
+					$h .= $value;
+					$h .= $this->getRowStepPrecision($eInvoicing);
+				$h .= '</div>';
+				if($steps !== '') {
+					$h .= '<div class="util-fold-content invoicing-steps mt-1">'.$steps.'</div>';
+				}
+			$h .= '</div>';
+		$h .= '</div>';
+
+		return \main\DesignUi::getRecordItem(s("Facture électronique"), $h, fold: ($steps !== ''));
+
+	}
+
+	/**
+	 * Le dernier statut et qui l'a donné (`getPlatformStatus()`), puis, pour un statut hors du suivi, le montant
+	 * d'une approbation partielle et le motif, que la rangée « Facture électronique » (`getStatusItem()`) pose
+	 * au-dessus des étapes du suivi. Le statut qui est une étape du suivi les donne par `getRowStepPrecision()`.
+	 * La phrase entière de chaque statut se lit dans l'historique ; une facture qui n'a aucun événement la garde
+	 * ici, en précision. Les gestes du cycle de vie sont des disques.
 	 */
 	protected function getRecordStatus(Invoicing $eInvoicing): string {
 
 		$h = self::getPlatformStatus($eInvoicing);
 
-		$eLastEvent = $eInvoicing['cEvent']->find(fn($e) => $e['statusCode'] === $eInvoicing['pdpStatus'], limit: 1, default: new Event());
+		// Le montant et le motif d'un statut qui est une étape du suivi passent sous la rangée avec le reste de sa précision
+		$eLastEvent = (self::getRowStep($eInvoicing) === NULL) ?
+			Event::getByStatus($eInvoicing['cEvent'], $eInvoicing['pdpStatus']) :
+			new Event();
 
 		$annotations = [];
 
@@ -662,11 +850,8 @@ Class InvoicingUi {
 			$annotations[] = $amount;
 		}
 
-		if($eInvoicing['pdpStatusAt']) {
-			$annotations[] = s("le {value}", \util\DateUi::numeric($eInvoicing['pdpStatusAt'], \util\DateUi::DATE));
-		}
-
-		if($eLastEvent['reason'] ?? NULL) {
+		// Le motif de doublon se lit déjà dans la phrase de `getPlatformStatus()` quand elle s'écrit
+		if(($eLastEvent['reason'] ?? NULL) and self::getDuplicateText($eInvoicing) === '') {
 			$annotations[] = encode(new EventUi()->reasonText($eLastEvent['reason']));
 		}
 
@@ -920,7 +1105,7 @@ Class InvoicingUi {
 
 	}
 
-	public function getSummary(Invoicing $eInvoicing): string {
+	public function getSummary(Invoicing $eInvoicing, bool $hasAmounts = TRUE): string {
 
 		$eStructure = \structure\Structure::getConnected();
 		$eInvoicing->setQuickAttribute('structure', $eStructure['id']);
@@ -1026,7 +1211,7 @@ Class InvoicingUi {
 
 					$h .= '<dt>'.s("Dernier statut").'</dt>';
 					$h .= '<dd>';
-						$eLastEvent = $eInvoicing['cEvent']->find(fn($e) => $e['statusCode'] === $eInvoicing['pdpStatus'], limit: 1, default: new Event());
+						$eLastEvent = Event::getByStatus($eInvoicing['cEvent'], $eInvoicing['pdpStatus']);
 						$h .= new \invoicing\EventUi()->getStatusText($eInvoicing['pdpStatus'], $eInvoicing, $eLastEvent['details'] ?? [], summary: TRUE);
 						if($eLastEvent['reason'] ?? NULL) {
 							$h .= ' <span class="color-muted">('.encode(new \invoicing\EventUi()->reasonText($eLastEvent['reason'])).')</span>';
@@ -1046,11 +1231,13 @@ Class InvoicingUi {
 
 		$h .= $this->getAccountingWarning($eInvoicing);
 
-		$h .= '<table class="table-unstyled tr-bordered invoice-summary">';
-			$h .= '<tbody>';
-				$h .= $this->getAmountRows($eInvoicing);
-			$h .= '</tbody>';
-		$h .= '</table>';
+		if($hasAmounts) {
+			$h .= '<table class="table-unstyled tr-bordered invoice-summary">';
+				$h .= '<tbody>';
+					$h .= $this->getAmountRows($eInvoicing);
+				$h .= '</tbody>';
+			$h .= '</table>';
+		}
 
 		if($eInvoicing['comment']) {
 			$h .= '<div class="util-note">';
@@ -1065,57 +1252,161 @@ Class InvoicingUi {
 
 	/**
 	 * Le suivi de la facture électronique en fil, déplié sous la rangée « Facture électronique » de la
-	 * fiche (`getStatusItem()`) : la date de sa mise à jour, puis la date de chaque étape devant elle,
-	 * sans l'année, ou « à venir », sa pastille et, à sa suite, qui l'a faite et sa précision, avec le motif
-	 * d'un refus, d'un litige ou d'un rejet et l'action que son émetteur attend. L'étape
-	 * encaissée que la plateforme ne dit pas payée prend la pastille d'alerte.
+	 * fiche (`getStatusItem()`) : la date de chaque étape, sans l'année, ou « à venir », sa pastille et, à sa
+	 * suite, qui l'a faite et sa précision, avec le motif d'un refus, d'un litige ou d'un rejet et l'action que
+	 * son émetteur attend. L'étape encaissée que la plateforme ne dit pas payée prend la pastille d'alerte. L'étape
+	 * qui est le statut de la rangée (`getRowStep()`) ne s'écrit pas : la rangée la montre déjà. Les étapes se
+	 * suivent de la plus récente à la plus ancienne (`getStepsFromLatest()`).
 	 */
 	public function getStepsRows(Invoicing $eInvoicing): string {
 
-		$h = '<div class="util-annotation">'.s("Mis à jour le {value}", \util\DateUi::numeric($eInvoicing['synchronizedAt'], \util\DateUi::DATE_HOUR_MINUTE)).'</div>';
+		$h = '';
 
-		$h .= '<div class="util-comment mt-1">';
+		$rowStep = self::getRowStep($eInvoicing);
 
-			foreach($eInvoicing['statusSteps'] as $step) {
+		foreach(self::getStepsFromLatest($eInvoicing) as $step) {
 
-				[$event, $who, $more] = new EventUi()->getStatusDetails($step['status'], $eInvoicing, $step['details'], summary: TRUE);
-
-				// Chaque étape porte sa pastille, au contour neutre tant qu'elle n'est pas atteinte
-				$badge = match($step['class']) {
-					'' => 'badge-outline badge-neutral',
-					'warning' => 'badge-warning',
-					'done' => 'badge-'.(new EventUi()->getStatusBadge($step['status']) ?: 'info'),
-				};
-
-				$h .= '<div class="util-annotation">'.($step['date'] === NULL ? s("à venir") : \util\DateUi::numeric($step['date'], \util\DateUi::DAY_MONTH)).'</div>';
-				$h .= '<div class="invoicing-steps-step">';
-					$h .= '<div class="badges"><span class="badge '.$badge.' badge-dot">'.$event.'</span></div>';
-					$precision = [$who.$more];
-
-					if($step['reason'] !== NULL) {
-
-						$precision[] = encode(new EventUi()->reasonText($step['reason']));
-
-						$requestedActionCode = Event::getRequestedActionCode($step['details']);
-
-						if($requestedActionCode !== NULL) {
-							$precision[] = new EventUi()->requestedActionText($requestedActionCode);
-						}
-
-					}
-
-					$precision = array_filter($precision, fn($value) => $value !== '');
-
-					if($precision !== []) {
-						$h .= '<div class="util-annotation">'.implode(' · ', $precision).'</div>';
-					}
-				$h .= '</div>';
-
+			if($step === $rowStep) {
+				continue;
 			}
 
-		$h .= '</div>';
+			[$event] = new EventUi()->getStatusDetails($step['status'], $eInvoicing, $step['details'], summary: TRUE);
+
+			// Chaque étape porte sa pastille, au contour neutre tant qu'elle n'est pas atteinte, neutre sur le statut d'un
+			// doublon dont la première occurrence est connue, comme celle de la rangée (`getPlatformStatus()`)
+			$isDuplicate = (
+				$step['status'] === $eInvoicing['pdpStatus'] and
+				$eInvoicing->isDuplicateRejected()
+			);
+
+			$badge = match($step['class']) {
+				'' => 'badge-outline badge-neutral',
+				'warning' => 'badge-warning',
+				'done' => 'badge-'.($isDuplicate ? 'neutral' : (new EventUi()->getStatusBadge($step['status']) ?: 'info')),
+			};
+
+			$h .= '<div class="util-annotation invoicing-steps-date">'.($step['date'] === NULL ? s("à venir") : \util\DateUi::numeric($step['date'], \util\DateUi::DAY_MONTH)).'</div>';
+			$h .= '<div class="invoicing-steps-step">';
+				$h .= '<div class="badges"><span class="badge '.$badge.' badge-dot">'.$event.'</span></div>';
+
+				$precision = $this->getStepPrecision($eInvoicing, $step, withAuthor: TRUE, withMore: TRUE, withReason: TRUE);
+
+				if($precision !== []) {
+					$h .= '<div class="util-annotation">'.implode(' · ', $precision).'</div>';
+				}
+			$h .= '</div>';
+
+		}
 
 		return $h;
+
+	}
+
+	/**
+	 * Les étapes du suivi (`InvoicingLib::getStatusSteps()`) dans l'ordre de l'écran : celles à venir d'abord, puis les
+	 * étapes atteintes, du jour le plus récent au plus ancien. Le même jour, la dernière du suivi passe devant. Le
+	 * règlement antérieur à la facture, que le suivi place à la fin, revient ainsi à sa date.
+	 *
+	 * @return list<array{status: string, details: array, reason: ?string, date: ?string, sortAt: ?string, class: string}>
+	 */
+	private static function getStepsFromLatest(Invoicing $eInvoicing): array {
+
+		$steps = array_reverse($eInvoicing['statusSteps']);
+
+		$getRank = fn(array $step) => [$step['date'] === NULL, substr((string)$step['date'], 0, 10)];
+
+		usort($steps, fn(array $step1, array $step2) => $getRank($step2) <=> $getRank($step1));
+
+		return $steps;
+
+	}
+
+	/**
+	 * L'étape du suivi qui est le statut de la rangée : atteinte, au même statut et du même jour que lui. Le suivi ne la
+	 * répète pas (`getStepsRows()`), et ce qu'elle dit de plus que la rangée passe dessous (`getRowStepPrecision()`),
+	 * sa pastille d'alerte sur la rangée (`getPlatformStatus()`). Un statut hors du suivi, une approbation partielle par
+	 * exemple, n'en a aucune.
+	 */
+	private static function getRowStep(Invoicing $eInvoicing): ?array {
+
+		if($eInvoicing['pdpStatus'] === NULL or $eInvoicing['pdpStatusAt'] === NULL) {
+			return NULL;
+		}
+
+		foreach(self::getStepsFromLatest($eInvoicing) as $step) {
+
+			if(
+				$step['status'] === $eInvoicing['pdpStatus'] and
+				$step['date'] !== NULL and
+				substr($step['date'], 0, 10) === substr($eInvoicing['pdpStatusAt'], 0, 10)
+			) {
+				return $step;
+			}
+
+		}
+
+		return NULL;
+
+	}
+
+	/**
+	 * Ce que l'étape du statut de la rangée dit de plus que la rangée, sous sa valeur : son montant ou la note de la
+	 * plateforme, son motif et l'action que son émetteur attend. L'auteur est déjà dans la rangée
+	 * (`getPlatformStatus()`). Un rejet pour doublon a sa phrase (`getDuplicateText()`), qui remplace la note
+	 * et le motif.
+	 */
+	private function getRowStepPrecision(Invoicing $eInvoicing): string {
+
+		$step = self::getRowStep($eInvoicing);
+
+		if($step === NULL) {
+			return '';
+		}
+
+		$explained = (self::getDuplicateText($eInvoicing) === '');
+
+		$precision = $this->getStepPrecision($eInvoicing, $step, withAuthor: FALSE, withMore: $explained, withReason: $explained);
+
+		return ($precision === []) ? '' : '<div class="util-annotation">'.implode(' · ', $precision).'</div>';
+
+	}
+
+	/**
+	 * La précision d'une étape du suivi : qui l'a faite, son montant ou ses notes, le motif d'un refus, d'un litige ou
+	 * d'un rejet et l'action que son émetteur attend. Chaque appelant dit ce qu'il garde.
+	 *
+	 * @return list<string>
+	 */
+	private function getStepPrecision(Invoicing $eInvoicing, array $step, bool $withAuthor, bool $withMore, bool $withReason): array {
+
+		[, $who, $more] = new EventUi()->getStatusDetails($step['status'], $eInvoicing, $step['details'], summary: TRUE);
+
+		if($withMore === FALSE) {
+			$more = '';
+		}
+
+		if($withAuthor) {
+			$precision = [$who.$more];
+		} else {
+			// Sans l'auteur, les parenthèses de la précision ne se rattachent à rien
+			$precision = [preg_match('/^ \((.*)\)$/s', $more, $match) ? $match[1] : $more];
+		}
+
+		if($step['reason'] !== NULL) {
+
+			if($withReason) {
+				$precision[] = encode(new EventUi()->reasonText($step['reason']));
+			}
+
+			$requestedActionCode = Event::getRequestedActionCode($step['details']);
+
+			if($requestedActionCode !== NULL) {
+				$precision[] = new EventUi()->requestedActionText($requestedActionCode);
+			}
+
+		}
+
+		return array_values(array_filter($precision, fn($value) => $value !== ''));
 
 	}
 
@@ -1297,7 +1588,10 @@ Class InvoicingUi {
 
 		if(
 			$eInvoicing['direction'] === Invoicing::OUT and
-			($eInvoicing->isRefusedOrRejected() or $eInvoicing->isError())
+			(
+				($eInvoicing->isRefusedOrRejected() and $eInvoicing->isDuplicateRejected() === FALSE) or
+				$eInvoicing->isError()
+			)
 		) {
 			$classes[] = 'util-deck-accent-danger util-table-row-state';
 		}
@@ -1325,7 +1619,7 @@ Class InvoicingUi {
 				$annotation[] = self::getDepositTranslation();
 			}
 
-			$h .= '<td class="util-list-subject">';
+			$h .= '<td class="util-list-subject invoicing-list-subject">';
 				$h .= '<div class="util-text-ellipsis">'.encode($this->getListThirdPartyName($eInvoicing)).'</div>';
 				// Second rendu du numéro, dont la colonne part au téléphone : il passe sous le tiers.
 				$h .= '<div class="util-annotation hide-md-up">'.implode(' · ', $annotation).'</div>';
@@ -1373,7 +1667,7 @@ Class InvoicingUi {
 	 */
 	protected function getListSwipe(\structure\Structure $eStructure, Invoicing $eInvoicing): string {
 
-		if($eInvoicing->canUpdate() === FALSE) {
+		if($eInvoicing->assertUpdate() === FALSE) {
 			return '';
 		}
 
@@ -1571,32 +1865,16 @@ Class InvoicingUi {
 
 	}
 
-	public function getWho($eInvoicing, string $statusWho): string {
-
-		// C'est notre plateforme
-		if(
-			($eInvoicing['direction'] === Invoicing::OUT and $statusWho === EventUi::PLATEFORME_E) or
-			($eInvoicing['direction'] === Invoicing::IN and $statusWho === EventUi::PLATEFORME_R)
-		) {
-			return PlatformUi::name();
-
-		} else { // C'est la plateforme d'en face
-
-			return match($statusWho) {
-				EventUi::PLATEFORME_E => s("Plateforme émettrice"),
-				EventUi::PLATEFORME_R => s("Plateforme de réception"),
-				EventUi::SELLER => s("Vendeur"),
-				EventUi::BUYER => s("Acheteur"),
-			};
-		}
-	}
-
 	public function getStatusUpdate(Invoicing $eInvoicing, bool $readonly, bool $short = FALSE, bool $withDate = TRUE) {
 
 		$eStructure = \structure\Structure::getConnected();
 
-		$class = new EventUi()->getStatusBadge($eInvoicing['pdpStatus']);
-		$eEvent = $eInvoicing['cEvent']->find(fn($e) => $e['statusCode'] === $eInvoicing['pdpStatus'], limit: 1, default: new Event());
+		$eEvent = Event::getByStatus($eInvoicing['cEvent'], $eInvoicing['pdpStatus']);
+
+		// La liste des factures électroniques passe au neutre le doublon dont la première occurrence est connue, comme
+		// la rangée (`getPlatformStatus()`). Les lectures seules montrent une facture morte que l'on rapproche, chargée
+		// sans la lecture du doublon, et gardent la couleur du statut.
+		$class = ($readonly === FALSE and $eInvoicing->isDuplicateRejected()) ? 'neutral' : new EventUi()->getStatusBadge($eInvoicing['pdpStatus']);
 
 		$details = $eEvent['details'] ?? [];
 		$event = new EventUi()->getStatusText($eInvoicing['pdpStatus'], $eInvoicing, $details, summary: TRUE, short: $short);
@@ -1648,11 +1926,11 @@ Class InvoicingUi {
 		$number = ($eInvoicing['number'] === NULL) ? s("Cette facture") : $eInvoicing['number'];
 
 		return match($eInvoicing['pdpStatus']) {
-			InvoicingSetting::STATUS_REFUSED => s("{value} a été refusée sur la plateforme agréée et entre en comptabilité avec ce règlement.", $number),
-			InvoicingSetting::STATUS_CANCELED => s("{value} a été annulée sur la plateforme agréée et entre en comptabilité avec ce règlement.", $number),
-			InvoicingSetting::STATUS_REJECTED_BY_PLATFORM, InvoicingSetting::STATUS_API_REJECTED => s("{value} a été rejetée par la plateforme agréée et entre en comptabilité avec ce règlement.", $number),
-			InvoicingSetting::STATUS_INADMISSIBLE => s("{value} a été déclarée irrecevable sur la plateforme agréée et entre en comptabilité avec ce règlement.", $number),
-			InvoicingSetting::STATUS_API_INVALID => s("{value} a été jugée non conforme par la plateforme agréée et entre en comptabilité avec ce règlement.", $number),
+			InvoicingSetting::STATUS_REFUSED => s("{value} a été refusée sur la plateforme agréée. Elle sera enregistrée en comptabilité avec ce règlement.", $number),
+			InvoicingSetting::STATUS_CANCELED => s("{value} a été annulée sur la plateforme agréée. Elle sera enregistrée en comptabilité avec ce règlement.", $number),
+			InvoicingSetting::STATUS_REJECTED_BY_PLATFORM, InvoicingSetting::STATUS_API_REJECTED => s("{value} a été rejetée par la plateforme agréée. Elle sera enregistrée en comptabilité avec ce règlement.", $number),
+			InvoicingSetting::STATUS_INADMISSIBLE => s("{value} a été déclarée irrecevable sur la plateforme agréée. Elle sera enregistrée en comptabilité avec ce règlement.", $number),
+			InvoicingSetting::STATUS_API_INVALID => s("{value} a été jugée non conforme par la plateforme agréée. Elle sera enregistrée en comptabilité avec ce règlement.", $number),
 		};
 
 	}
@@ -1685,7 +1963,7 @@ Class InvoicingUi {
 	 * facture de vente qui la porte (`\selling\InvoiceUi::getActions()`) rendent, rangés par sorte : `document`
 	 * (PDF, UBL et commentaire, sous les clés `pdf`, `ubl` et `comment`) et `status` (le cycle de vie). Le
 	 * règlement se change depuis sa zone, en liste comme sur la fiche. Rien pour qui ne peut pas modifier la
-	 * facture.
+	 * facture, ni sur une facture masquée, dont les pages refusent chaque geste.
 	 *
 	 * @return array{document: array<string, array{label: string, icon: string, attributes: array<string, string>}>, status: list<array{label: string, icon: string, attributes: array<string, string>}>}
 	 */
@@ -1696,7 +1974,7 @@ Class InvoicingUi {
 			'status' => [],
 		];
 
-		if($eInvoicing->canUpdate() === FALSE) {
+		if($eInvoicing->assertUpdate() === FALSE) {
 			return $gestures;
 		}
 
@@ -1852,11 +2130,17 @@ Class InvoicingUi {
 
 		$h .= new \payment\PaymentTransactionUi()->getPaymentForm($eInvoicing, $cInvoiceDeposit);
 
+		// Ouvert depuis la fiche d'un abonnement, le panneau reprend le bouton qui l'ouvre
+		// (`\payment\PaymentTransactionUi::getPaymentBox()`)
+		if(GET('paymentOrigin') === 'pass') {
+			$title = s("Noter le règlement");
+		} else {
+			$title = $eInvoicing['cPayment']->empty() ? s("Choisir le règlement") : s("Changer le règlement");
+		}
+
 		return new \Panel(
 			id: 'panel-invoicing-update',
-			title: $eInvoicing['cPayment']->empty() ?
-				s("Choisir le règlement") :
-				s("Changer le règlement"),
+			title: $title,
 			body: $h
 		);
 
@@ -1909,7 +2193,12 @@ Class InvoicingUi {
 
 		$eStructure = \structure\Structure::getConnected();
 
-		if($eStructure->conf(\structure\Feature::class)['hasFinancialYears'] === FALSE or $eInvoicing['pdpStatus'] !== InvoicingSetting::STATUS_APPROVED_PARTIALLY) {
+		if($eStructure->conf(\structure\Feature::class)['hasFinancialYears'] === FALSE or $eInvoicing->isApprovedPartially() === FALSE) {
+			return '';
+		}
+
+		// Rien à saisir pour une facture que la structure vient de refuser : enregistré, le refus la sort de la comptabilité
+		if($eInvoicing->isStatusUnderway(InvoicingSetting::STATUS_REFUSED)) {
 			return '';
 		}
 
@@ -1968,11 +2257,23 @@ Class InvoicingUi {
 
 	}
 
+	/** Le nom de la facture à l'écran, son numéro échappé. */
 	public static function getName(Invoicing $e): string {
+		return self::getNameByNumber($e, self::getNumber($e));
+	}
 
-		$e->expects(['number', 'profile']);
+	/** Le même nom en texte brut, pour un libellé enregistré ou exporté : l'écran qui l'affiche l'échappe. */
+	public static function getText(Invoicing $e): string {
 
-		$number = self::getNumber($e);
+		$e->expects(['number']);
+
+		return self::getNameByNumber($e, $e['number'] ?? self::getNumber($e));
+
+	}
+
+	private static function getNameByNumber(Invoicing $e, string $number): string {
+
+		$e->expects(['profile']);
 
 		return match($e['profile']) {
 			Invoicing::FINAL => $e->isSeller() ? s("Facture de vente {value}", $number) : s("Facture d'achat {value}", $number),

@@ -8,7 +8,8 @@ require_once __DIR__.'/LearningDateFixture.t.php';
  * 2026-12-13) : les deux formations qui donnent le diagnostic à un réseau, l'écriture d'un diagnostic
  * et son double envoi, la demande d'échange, le diagnostic attaché à l'inscription faite connecté, le
  * statut prérempli, puis le réglage « Compte pour s'inscrire » et le refus d'une inscription sans
- * compte.
+ * compte. Et les pages publiques où il se propose : l'affiche sous les prochaines formations du
+ * réseau, la ligne sur la page d'une date de ses deux formations, et sur aucune autre.
  *
  * Le décor est celui de `LearningDateFixtureTest`, dans la transaction du test.
  *
@@ -206,6 +207,85 @@ class DiagnosticWriteTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Un compte qui refait le diagnostic pour redemander l'échange n'envoie au réseau que trois e-mails par jour :
+	 * la quatrième demande est refusée et n'écrit rien.
+	 */
+	public function testCallThrottled(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->seedDiagnostic();
+		$eUser = $this->createPerson();
+
+		$subject = $this->eStructureNetwork['id'].'-'.$eUser['id'];
+
+		try {
+
+			for($call = 1; $call <= DiagnosticLib::CALL_MAX + 1; $call++) {
+
+				// Les mêmes réponses dans la minute rendraient le diagnostic déjà écrit (`DiagnosticLib::create()`).
+				$this->setClock('2026-06-30 10:'.str_pad((string)($call * 2), 2, '0', STR_PAD_LEFT).':00');
+
+				$e = $this->createDiagnostic($eUser, ['Q1a' => 1, 'Q1b' => 2, 'Q1c' => 5, 'Q3' => 2, 'Q4' => [2, 3, 4], 'TB' => 1, 'Q7' => [2, 2, 2, 2, 2], 'VM' => 1, 'V2' => 2, 'TB2' => 1, 'QA' => [0, 0, 1, 0, 1, 0], 'V7' => 0, 'Q5' => [1, 2]]);
+				$e->build(['callPhone', 'callSlot', 'callNote'], ['callPhone' => '06 00 00 00 00', 'callSlot' => Diagnostic::MORNING, 'callNote' => '']);
+
+				$fw = new \FailWatch();
+				DiagnosticLib::call($e);
+
+				$expected = ($call <= DiagnosticLib::CALL_MAX);
+
+				$this->assertEquals($expected ? [] : ['Diagnostic::throttled'], array_column($this->getFails($fw), 0), 'demande '.$call);
+				$this->assertEquals($expected, DiagnosticLib::getById($e['id'])->hasCall(), 'demande '.$call.' écrite ou non');
+
+			}
+
+		} finally {
+			\user\ThrottleLib::clear('learning-diagnostic-call', $subject);
+		}
+
+	}
+
+	/**
+	 * Le résultat ne propose pas une date dont les inscriptions sont en pause, par elle-même ou par sa formation :
+	 * « Voir les dates du niveau » mènerait à une inscription refusée.
+	 */
+	public function testResultPaused(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse1] = $this->seedDiagnostic();
+		$eDateOpen = $this->createDate($eCourse1, 20);
+		$eDatePaused = $this->createDate($eCourse1, 25);
+
+		$eDatePaused['enrollmentPaused'] = TRUE;
+		DateLib::update($eDatePaused, ['enrollmentPaused']);
+
+		$eUser = $this->createPerson();
+		$this->createDiagnostic($eUser, self::ANSWERS_LEVEL_1);
+
+		$path = 'reseau/'.\structure\CommunityLib::getByStructure($this->eStructureNetwork)['fqn'].'/diagnostic/resultat';
+
+		$this->actAs($eUser);
+
+		$data = $this->executeView($path, []);
+
+		$this->assertTrue($data->eCourse->is($eCourse1), 'le niveau 1 recommandé');
+		$this->assertEquals([$eDateOpen['id']], $data->cDate->getIds(), 'la date ouverte seule, sans la date '.$eDatePaused['id'].' en pause');
+
+		$eCourse1['enrollmentPaused'] = TRUE;
+		CourseLib::update($eCourse1, ['enrollmentPaused']);
+
+		$data = $this->executeView($path, []);
+
+		$this->assertEquals([], $data->cDate->getIds(), 'aucune date quand la formation est en pause');
+
+	}
+
+	/**
 	 * Le diagnostic part avec l'inscription faite connecté sur une date d'une formation du diagnostic,
 	 * et préremplit son statut ; une formation hors du diagnostic n'en prend aucun.
 	 */
@@ -251,6 +331,106 @@ class DiagnosticWriteTest extends LearningDateFixtureTest {
 		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('inscription refusée : '.json_encode($this->getFails($fw))));
 
 		$this->assertTrue($this->getLine($eDateEnrollmentOther['id'])['diagnostic']->empty(), 'pas de diagnostic hors de ses formations');
+
+	}
+
+	/**
+	 * La page des formations du réseau, dans l'ordre où elle se lit : les prochaines, le diagnostic, puis
+	 * celles en ligne. Une formation datée quelconque suffit à la porter, et un compte qui a fait le
+	 * diagnostic lit son résultat à la même place.
+	 */
+	public function testListPlace(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eCourse2] = $this->seedDiagnostic();
+
+		$eCourseOther = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONSITE);
+		$eDateOther = $this->createDate($eCourseOther, 20);
+		$eCourseOnline = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE);
+
+		$eCommunity = $this->getNetwork()['community'];
+
+		$linkDate = 'href="'.DatePublicUi::urlDate($eCommunity, $eDateOther).'"';
+		$linkDiagnostic = 'href="'.DiagnosticUi::url($eCommunity).'"';
+		$linkResult = 'href="'.DiagnosticUi::urlResult($eCommunity).'"';
+		$titleOnline = s("Formations en ligne");
+
+		$h = $this->getListHtml([$eCourseOther['id']], [$eCourseOnline['id']]);
+
+		$this->assertTrue(str_contains($h, $linkDate) and str_contains($h, $titleOnline), 'une formation datée et une en ligne');
+		$this->assertTrue(strpos($h, $linkDiagnostic) > strrpos($h, $linkDate), 'le diagnostic sous la prochaine formation, qui n\'est aucune des deux qu\'il départage');
+		$this->assertTrue(strpos($h, $linkDiagnostic) < strpos($h, $titleOnline), 'et au-dessus de celles en ligne');
+
+		$eUser = $this->createPerson();
+		$this->createDiagnostic($eUser, self::ANSWERS_LEVEL_1);
+		$this->actAs($eUser);
+
+		$h = $this->getListHtml([$eCourseOther['id']], [$eCourseOnline['id']]);
+
+		$this->assertTrue(strpos($h, $linkResult) > strrpos($h, $linkDate), 'le résultat du compte à la même place');
+		$this->assertTrue(strpos($h, $linkResult) < strpos($h, $titleOnline), 'au-dessus de celles en ligne aussi');
+
+		// Le réseau ne propose plus le diagnostic dès qu'il lui manque une des deux formations.
+		$eCourse2['status'] = Course::DRAFT;
+		CourseLib::update($eCourse2, ['status']);
+
+		$h = $this->getListHtml([$eCourseOther['id']], [$eCourseOnline['id']]);
+
+		$this->assertTrue(str_contains($h, $linkDate), 'la formation datée reste');
+		$this->assertFalse(str_contains($h, '/diagnostic'), 'sans diagnostic');
+
+	}
+
+	/**
+	 * La page d'une date ne propose le diagnostic que pour les deux formations qu'il départage.
+	 */
+	public function testDateRow(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse1] = $this->seedDiagnostic();
+		$eCourseOther = $this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::PRIVATE, type: Course::ONSITE);
+
+		$link = 'href="'.DiagnosticUi::url($this->getNetwork()['community']).'"';
+
+		$this->assertTrue(str_contains($this->getSideHtml($this->createDate($eCourse1, 20)), $link), 'proposé sur une formation du diagnostic');
+		$this->assertFalse(str_contains($this->getSideHtml($this->createDate($eCourseOther, 20)), $link), 'mais pas sur une autre formation du même réseau');
+
+	}
+
+	private function getUi(): DatePublicUi {
+
+		$eStructureCommunity = $this->getNetwork();
+
+		return new DatePublicUi($eStructureCommunity, $eStructureCommunity['community'], FALSE);
+
+	}
+
+	/**
+	 * La liste jouée par son adresse, puis rendue comme la vue la rend.
+	 */
+	private function getListHtml(array $dated, array $online): string {
+
+		$data = $this->executeView('reseau/'.$this->getNetwork()['community']['fqn'].'/formations', []);
+
+		$this->assertEquals([$dated, $online], [$data->cCourseDated->getIds(), $data->cCourse->getIds()], 'les formations de la page');
+
+		return $this->getUi()->getList($data->cCourseDated, $data->cCourse, $data->diagnostic, $data->eDiagnostic);
+
+	}
+
+	private function getSideHtml(Date $eDate): string {
+
+		$data = $this->executeView('reseau/'.$this->getNetwork()['community']['fqn'].'/formations/'.$eDate['id'], []);
+
+		$this->assertTrue($data->e['date']->is($eDate), 'la page de la date');
+
+		return $this->getUi()->getSide($data->e['date'], $data->cDateOther, $data->online);
 
 	}
 

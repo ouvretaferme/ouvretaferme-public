@@ -36,6 +36,8 @@ new \cash\CashPage(function($data) {
 				'date' => substr($eTransaction['date'], 0, 10),
 				'amountIncludingVat' => $eTransaction['amount'],
 				'description' => ($eTransaction['source'] === \cash\Transaction::UNCLASSIFIED) ? $eTransaction['description'] : NULL,
+				// `acceptCreateCash()` se rejuge sous le verrou de la transaction, à l'écriture de la ligne (`CashLib::create()`)
+				'settlesTransaction' => TRUE,
 			]);
 
 		} else {
@@ -95,6 +97,19 @@ new \cash\CashPage(function($data) {
 
 		}
 
+		$eTransaction = $data->e['transaction'];
+
+		// Les virements dont la saisie solde le compte d'attente : les autres, qu'elle compterait deux fois, ont leur panneau
+		$data->cCashflowTransfer = $eTransaction->empty() ?
+			new Collection() :
+			\cash\TransactionLib::getCashflowsTaken($eTransaction)->find(fn($eCashflow) => $eCashflow['taken']['gesture'] === \cash\TransactionLib::TAKEN_TRANSFER);
+
+		\cash\TransactionLib::fillAccountTransfer($data->e, $data->cCashflowTransfer);
+
+		$data->eTransactionReconciliable = ($eTransaction->notEmpty() and $eTransaction->acceptReconciliateManually()) ?
+			\cash\TransactionLib::getWaiting($data->e['register'], [$eTransaction['id']])->find(fn($eTransaction) => $eTransaction['reconciliable'], limit: 1, default: new \cash\Transaction()) :
+			new \cash\Transaction();
+
 		throw new ViewAction($data);
 
 	}, method: ['get', 'post'])
@@ -121,7 +136,7 @@ new \cash\RegisterPage(function($data) {
 })
 	->read('updateBalance', function($data) {
 
-		\cash\RegisterLib::computeBalanceForDate($data->e, ($data->e['closedAt'] !== NULL) ? date('Y-m-d', strtotime($data->e['closedAt'].' + 1 DAY')) : '');
+		\cash\RegisterLib::computeBalanceForDate($data->e, $data->e->getFirstEntryDate() ?? '');
 
 		throw new ViewAction($data);
 
@@ -150,29 +165,14 @@ new \cash\RegisterPage(function($data) {
 			throw new FailAction('cash\Cash::balance.negative');
 		} else if($balance !== $data->e['balance']) {
 
-			if($balance < $data->e['balance']) {
-
-				$eCash->merge([
-					'type' => \cash\Cash::DEBIT,
-					'amountIncludingVat' => $data->e['balance'] - $balance
-				]);
-
-			} else {
-
-				$eCash->merge([
-					'type' => \cash\Cash::CREDIT,
-					'amountIncludingVat' => $balance - $data->e['balance']
-				]);
-
-			}
-
 			$fw = new FailWatch();
 
 			$eCash->build(['date', 'description'], $_POST);
 
 			$fw->validate();
 
-			\cash\CashLib::create($eCash);
+			// Le sens et le montant de l'écart se recalculent sous le verrou du cahier
+			\cash\CashLib::correctBalance($eCash, $balance);
 
 		}
 
@@ -281,7 +281,7 @@ new \cash\CashPage(function($data) {
 		}
 
 		\cash\CashLib::fill($data->e);
-		\cash\CashLib::fillWithoutProof($data->e, NULL);
+		\cash\CashLib::fillWithoutProof($data->e, INPUT('missingTreatment'));
 
 		$data->e['register']['isCashReceipts'] = \cash\RegisterLib::isCashReceiptsByCash($data->e);
 
@@ -308,7 +308,7 @@ new \cash\CashPage(function($data) {
 
 			$data->e['cCashflowMatch'] = $cCashflow->find(fn($eSuggestion) =>
 				$eSuggestion['type'] === $data->e['type'] and
-				abs($eSuggestion['amountIncludingVat'] - $data->e['amountIncludingVat']) < 0.01
+				\cash\TransactionLib::getAmountKey($eSuggestion['amountIncludingVat']) === \cash\TransactionLib::getAmountKey($data->e['amountIncludingVat'])
 			);
 
 		}
@@ -323,9 +323,9 @@ new \cash\CashPage(function($data) {
 	->read(['withoutProof', 'withoutProofTreatment'], function($data) {
 
 		// Le choix se décide sur ce que la personne a tapé et n'a pas encore enregistré : le compte, qui
-		// dit s'il reçoit le choix (R-100b), la date, qui dit l'exercice du cumul, et le montant, qui s'y
-		// ajoute (R-88). Le traitement déjà coché reste coché. Une valeur que le formulaire refuserait
-		// laisse celle de la ligne.
+		// dit s'il reçoit le choix (R-100b), la date, qui dit l'exercice du cumul, et le montant, que la
+		// ligne redessinée garde. Le traitement déjà coché reste coché. Une valeur que le formulaire
+		// refuserait laisse celle de la ligne.
 		$data->e['accountNumber'] = \cash\Cash::GET('accountNumber', 'accountNumber');
 		$data->e['date'] = \cash\Cash::GET('date', 'date', $data->e['date']);
 		$data->e['amountIncludingVat'] = \cash\Cash::GET('amountIncludingVat', 'amountIncludingVat', $data->e['amountIncludingVat']);
@@ -336,21 +336,31 @@ new \cash\CashPage(function($data) {
 		throw new ViewAction($data);
 
 	}, validate: ['canProofStatus', 'acceptWithoutProof'])
+	// L'état que jugent `acceptUpdate()` et `acceptDelete()`, et dont la liste des propriétés modifiables dépend, se relit
+	// sous le verrou de la ligne : une validation du brouillard entre la lecture de la page et l'écriture la figerait. Un
+	// refus de cet état vient alors d'un geste fait pendant celui-ci, et se dit par un message plutôt qu'une page d'erreur
 	->doUpdate(function($data) {
 
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_UPDATE, $data->e);
 
 		throw new ReloadAction('cash', 'Cash::updated');
 
-	})
+	}, validate: [
+		'canUpdate', 'acceptUpdate',
+		'onFail' => fn(?string $test) => throw match($test) {
+			'acceptUpdate' => new FailAction('cash\Cash::updateStale'),
+			default => new NotAllowedAction(error: 'can not validate '.$test)
+		}
+	], lock: ['status', 'source', 'date', 'accountNumber', 'accountingHash'])
 	->doDelete(function($data) {
 
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_DELETE, $data->e);
 
-		// Le message dit ce que le geste a fait : retirer une vente ou une facture du cahier, supprimer une autre opération
+		// Le message dit ce que le geste a fait : retirer une vente, une facture ou un règlement du cahier, supprimer une autre opération
 		$success = match($data->e['source']) {
 			\cash\Cash::SELL_INVOICE => 'Cash::deletedInvoice',
 			\cash\Cash::SELL_SALE => $data->e['sale']->isCreditNote() ? 'Cash::deletedCreditNote' : 'Cash::deletedSale',
+			\cash\Cash::INVOICING => $data->e['payment']->empty() ? 'Cash::deleted' : 'Cash::deletedPayment',
 			default => 'Cash::deleted'
 		};
 
@@ -360,18 +370,26 @@ new \cash\CashPage(function($data) {
 			throw new RedirectAction(\cash\CashUi::getMonthUrl($data->e['register'], $data->e['date']).'&success=cash\\'.$success, 'replace');
 		}
 
+		// La file « À traiter » d'un autre cahier, dont le versement attend le virement que cette opération lui prenait
+		$eRegisterTodo = (POST('origin') === 'panel') ? \cash\RegisterLib::getById(POST('register', 'int')) : new \cash\Register();
+
+		if($eRegisterTodo->notEmpty()) {
+			throw new RedirectAction(\structure\StructureUi::urlCash($eRegisterTodo).'&panel=todo&success=cash\\'.$success);
+		}
+
 		throw new ReloadAction('cash', $success);
 
-	})
+	}, validate: [
+		'canDelete', 'acceptDelete',
+		'onFail' => fn(?string $test) => throw match($test) {
+			'acceptDelete' => new FailAction('cash\Cash::deleteStale'),
+			default => new NotAllowedAction(error: 'can not validate '.$test)
+		}
+	], lock: ['status', 'date'])
 	->read('updateProofStatus', function($data) {
 
 		$data->e['register'] = \cash\RegisterLib::getById($data->e['register']);
-		$cOperation = \proof\WithoutProofLib::getOperationsByElement($data->e);
-		$data->e['vatDeductible'] = \proof\WithoutProofLib::getDeductibleVat($cOperation);
-		$eOperationVat = \proof\WithoutProofLib::getDeductibleVatOperation($cOperation);
-
-		// Le lien vers l'écriture se décide par assertUpdateFromRead(), qui lit la sélection complète
-		$data->e['eOperationVat'] = $eOperationVat->empty() ? $eOperationVat : \journal\OperationLib::getById($eOperationVat['id']);
+		$data->hasVat = \structure\ConfigurationLib::getHasVatByDate($data->eStructure, $data->e['date']);
 
 		throw new ViewAction($data);
 
@@ -409,7 +427,7 @@ new \cash\CashPage(function($data) {
 
 		}
 
-		$eRegister['isCashReceipts'] = \cash\RegisterLib::isCashReceipts();
+		$eRegister['isCashReceipts'] = \cash\RegisterLib::isCashReceiptsByCash($data->e);
 		$data->e['register'] = $eRegister;
 
 		\cash\CashLib::fillOperation($data->e);

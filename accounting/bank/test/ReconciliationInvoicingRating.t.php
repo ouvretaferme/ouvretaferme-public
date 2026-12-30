@@ -56,6 +56,14 @@ class ReconciliationInvoicingRatingTest extends ReconciliationFixtureTest {
 
 		$this->assertFalse($rated[$eCashflowNamed['id']]['amountGap'], 'un montant exact se dit à l\'écart');
 
+		// L'opération d'un relevé dont le compte n'est pas encore choisi ne se rapproche pas
+		Cashflow::model()->update($eCashflowThree, ['account' => new BankAccount()]);
+
+		$listedWithAccount = ReconciliationLib::getCashflowsForInvoicing($eInvoicingPending, \proof\ProofLib::getSearch('Prélèvement'), 0.0)->getIds();
+
+		$this->assertFalse(in_array($eCashflowThree['id'], $listedWithAccount), 'une opération sans compte se propose');
+		$this->assertTrue(in_array($eCashflowNamed['id'], $listedWithAccount), 'celle qui a le sien ne se propose plus');
+
 		// La même paire, notée par le calcul des propositions, qui l'écrit
 		\preaccounting\SuggestionLib::calculateForElement($this->eStructure, \invoicing\InvoicingLib::getById($eInvoicing['id']));
 

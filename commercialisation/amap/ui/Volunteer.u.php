@@ -60,7 +60,7 @@ class VolunteerUi {
 		$h = encode(self::getCustomerName($eCustomer));
 
 		if($eCustomer['status'] !== \selling\Customer::ACTIVE) {
-			$h .= ' <span class="badge badge-neutral">'.s("ancien adhérent").'</span>';
+			$h .= ' '.CustomerUi::getRetiredBadge();
 		}
 
 		return $h;
@@ -190,7 +190,14 @@ class VolunteerUi {
 			} else if($cDutyOpen->empty()) {
 				$texts[] = s("Toutes les permanences des distributions à venir sont assurées.");
 			} else {
-				$texts[] = p("Il reste {value} poste à pourvoir sur les distributions à venir.", "Il reste {value} postes à pourvoir sur les distributions à venir.", $cDutyOpen->count());
+
+				// La liste sous ce bloc montre aussi les places des dates closes, où l'adhérent ne s'inscrit plus.
+				$places = $cDutyOpen->find(fn(Duty $eDuty) => $eDuty['signupOpen'])->sum('free');
+
+				$texts[] = ($places === 0)
+					? s("Les inscriptions sont closes pour les distributions à venir.")
+					: p("Il reste {value} place à pourvoir sur les distributions à venir.", "Il reste {value} places à pourvoir sur les distributions à venir.", $places);
+
 			}
 
 		}
@@ -286,7 +293,7 @@ class VolunteerUi {
 	}
 
 	protected static function getRenewAction(\structure\Structure $eStructure, Configuration $eConfiguration, string $class): string {
-		return $eConfiguration['membershipRequestOpen'] ? MembershipRequestUi::getRequestLink($eStructure, $class) : '';
+		return $eConfiguration['membershipRequestOpen'] ? MembershipRequestUi::getRequestLink($eStructure, $eConfiguration, $class) : '';
 	}
 
 	/** Une borne de la période, avec son année quand ce n'est pas l'année en cours (`VolunteerLib::getPeriodByMembership()`). */
@@ -302,7 +309,7 @@ class VolunteerUi {
 	 * jamais le rouge que le design system réserve à ce qui retire ou déconnecte.
 	 */
 	protected static function getDelete(Volunteer $eVolunteer, string $class, string $deadline = ''): string {
-		return '<a data-ajax="/amap/volunteer:doDelete" post-id="'.$eVolunteer['id'].'" post-origin="volunteer" data-confirm="'.s("Vous ne tiendrez plus ce poste. Confirmez-vous ?").'" class="'.$class.'" data-waiter>'.\Asset::icon('calendar-x').' '.s("Me désinscrire").$deadline.'</a>';
+		return '<a data-ajax="/amap/volunteer:doDelete" post-id="'.$eVolunteer['id'].'" post-origin="volunteer" data-confirm="'.s("Vous désinscrire de ce poste ?").'" class="'.$class.'" data-waiter>'.\Asset::icon('calendar-x').' '.s("Me désinscrire").$deadline.'</a>';
 	}
 
 	/**
@@ -342,10 +349,10 @@ class VolunteerUi {
 	 */
 	public static function getWithoutDelete(string $dutyMode, Volunteer $eVolunteer, bool $withYear): string {
 
-		$geste = s("Prévenez le bureau, il informera les adhérents pour trouver quelqu'un.");
+		$geste = s("Prévenez le bureau pour trouver quelqu'un qui vous remplace.");
 
 		if($dutyMode !== Configuration::FREE) {
-			return s("Le bureau tient la liste des inscrits. Prévenez-le, il informera les adhérents pour trouver quelqu'un.");
+			return s("Le bureau tient la liste des inscrits. Prévenez-le pour trouver quelqu'un qui vous remplace.");
 		}
 
 		if($eVolunteer['signupOpen']) {
@@ -657,7 +664,7 @@ class VolunteerUi {
 			return '';
 		}
 
-		$h = \main\DesignUi::getTitle('h2', s("Où il manque du monde"), class: 'mt-2', attributes: ['id' => 'amap-volunteer-open-title']);
+		$h = \main\DesignUi::getTitle('h2', s("Postes à pourvoir"), class: 'mt-2', attributes: ['id' => 'amap-volunteer-open-title']);
 
 		$h .= '<div id="amap-volunteer-open-list" class="util-table util-table-even util-table-middle util-table-stack util-table-stack-compact util-list-cards amap-volunteer-open-list">'.$this->getOpenList($eCustomer, $cDistributionOpen, $cPointOpen).'</div>';
 		$h .= '<div id="amap-volunteer-open-more">'.$this->getOpenMore($distributionsLater).'</div>';
@@ -809,7 +816,7 @@ class VolunteerUi {
 
 			$h .= '<div>';
 				$h .= $title;
-				$h .= '<div class="font-sm">'.encode($eDuty['name']).' · '.p("{value} place", "{value} places", $eDuty['free']).'</div>';
+				$h .= '<div class="font-sm">'.encode($eDuty['name']).' · '.p("{value} place libre", "{value} places libres", $eDuty['free']).'</div>';
 			$h .= '</div>';
 
 			$h .= '<div class="text-end util-table-stack-action">';
@@ -850,7 +857,7 @@ class VolunteerUi {
 			$h .= $form->dynamicGroup($eVolunteer, 'customer*');
 
 			$h .= $form->group(
-				content: $form->submit(s("Inscrire"))
+				content: $form->submit(s("Inscrire")).'<div class="form-info">'.s("Cette personne ne recevra pas d'e-mail pour son inscription.").'</div>'
 			);
 
 		$h .= $form->close();
@@ -872,7 +879,7 @@ class VolunteerUi {
 			return '<p class="color-muted">'.s("Tous les adhérents tiennent déjà ce poste.").'</p>';
 		}
 
-		$h = \main\DesignUi::getTitle('h3', s("Le moins servi en tête"), class: 'mt-2');
+		$h = \main\DesignUi::getTitle('h3', s("Moins de permanences tenues en tête"), class: 'mt-2');
 
 		$h .= '<div class="util-deck mb-1">';
 
@@ -903,7 +910,7 @@ class VolunteerUi {
 		$h .= '</div>';
 
 		if($cCustomer->count() > self::PANEL_CUSTOMERS) {
-			$h .= '<p class="util-annotation">'.p("{value} autre adhérent suit dans le même ordre.", "{value} autres adhérents suivent dans le même ordre.", $cCustomer->count() - self::PANEL_CUSTOMERS).'</p>';
+			$h .= '<p class="util-annotation">'.p("{value} autre adhérent vient ensuite.", "{value} autres adhérents viennent ensuite.", $cCustomer->count() - self::PANEL_CUSTOMERS).'</p>';
 		}
 
 		return $h;

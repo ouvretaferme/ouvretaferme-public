@@ -132,6 +132,9 @@ class PaymentWalletPaidAtTest extends \pass\WalletFixtureTest {
 
 	public function testTakenRefused(): void {
 
+		// Le pointage SumUp n'identifie qu'une carte, jamais un chèque
+		$eMethodCard = MethodLib::getByFqn($this->eStructure, MethodLib::CARD);
+
 		foreach(self::getTaken() as $label => [$property, $value]) {
 
 			$ePayment = $this->creditByCheck();
@@ -140,7 +143,7 @@ class PaymentWalletPaidAtTest extends \pass\WalletFixtureTest {
 			// de caisse, plateforme), dont le décor coûterait plus que ce que le cas éprouve, la seule colonne posée
 			Payment::model()
 				->whereId($ePayment)
-				->update([$property => $value]);
+				->update([$property => $value] + (($property === 'externalId') ? ['method' => $eMethodCard] : []));
 
 			$ePayment = $this->read($ePayment);
 

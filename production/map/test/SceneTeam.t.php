@@ -424,8 +424,14 @@ class SceneTeamTest extends \dev\TransactionTest {
 		$this->assertEquals(TRUE, $dataSeries->scene['center'] !== NULL, 'une parcelle tracée donne un centre');
 		$this->assertEquals([$eZone['id'] => $eZone['name']], $dataSeries->zones, 'la parcelle tracée est dans les lieux');
 
-		foreach(['scene', 'zones', 'week', 'weeks', 'season'] as $property) {
-			$this->assertEquals($dataPlan->{$property}, $dataSeries->{$property}, '/series-3d et /plan-3d montent le même '.$property);
+		foreach([
+			'scene' => [$dataPlan->scene, $dataSeries->scene],
+			'zones' => [$dataPlan->zones, $dataSeries->zones],
+			'week' => [$dataPlan->week, $dataSeries->week],
+			'weeks' => [$dataPlan->weeks, $dataSeries->weeks],
+			'season' => [$dataPlan->season, $dataSeries->season],
+		] as $property => [$plan, $series]) {
+			$this->assertEquals($plan, $series, '/series-3d et /plan-3d montent le même '.$property);
 		}
 
 		$this->assertEquals(TRUE, $dataPlan->decor, "/plan-3d ouvre la pose du décor à l'administrateur");
@@ -578,6 +584,11 @@ class SceneTeamTest extends \dev\TransactionTest {
 	 * chevauchent pas, ce que l'étape `to.present` vérifierait.
 	 */
 	private function createPresence(\user\User $eUser, string $from = '2025-01-01'): void {
+
+		// La fiche d'équipe que toute période suppose, et que `PresenceLib::create()` relit sous verrou.
+		if(\hr\TeammateLib::isTeammate($this->eStructure, $eUser) === FALSE) {
+			\hr\TeammateLib::create(new \hr\Teammate(['structure' => $this->eStructure, 'user' => $eUser]));
+		}
 
 		\hr\PresenceLib::create(new \hr\Presence([
 			'structure' => $this->eStructure,

@@ -706,12 +706,6 @@ class CultivationUi {
 
 	}
 
-	public static function getAreaUnit(Series $eSeries, string $viewArea): string {
-
-		return ($viewArea === \structure\Member::LENGTH and $eSeries['use'] === Series::BED) ? s("mL") : s("m²");
-
-	}
-
 	/**
 	 * Ce que la série occupe, écrit comme dans la colonne Linéaire du plan de culture : son linéaire et son objectif
 	 * quand elle est en planches, sa surface sinon, et si l'objectif manque (`[$area, $areaMissing]`).
@@ -774,21 +768,21 @@ class CultivationUi {
 	}
 
 	/**
-	 * La longueur et la surface placées des séries d'une espèce, suivies de leur objectif quand il diffère. La ligne d'une
-	 * espèce du plan de culture n'en montre que la valeur placée, sans l'objectif (`$withTarget`, décidé le 2026-12-05).
+	 * La longueur et la surface placées des séries d'une espèce, suivies de leur objectif quand il diffère, comme sur
+	 * chaque série (décidé le 2026-12-20).
 	 */
-	protected function getAreaSummary(array $totalArea, bool $withTarget = TRUE): string {
+	protected function getAreaSummary(array $totalArea): string {
 
 		$h = '';
 
 		if($totalArea['lengthTarget'] > 0) {
 
 			$h .= '<div>';
-				$h .= $totalArea['length'];
-				if($withTarget and $totalArea['length'] !== $totalArea['lengthTarget']) {
-					$h .= ' / '.$totalArea['lengthTarget'];
+				if($totalArea['length'] !== $totalArea['lengthTarget']) {
+					$h .= $totalArea['length'].' <span class="series-plan-target">/ '.$totalArea['lengthTarget'].' '.s("mL").'</span>';
+				} else {
+					$h .= $totalArea['length'].' '.s("mL");
 				}
-				$h .= ' '.s("mL");
 			$h .= '</div>';
 
 		}
@@ -796,11 +790,11 @@ class CultivationUi {
 		if($totalArea['areaTarget'] > 0) {
 
 			$h .= '<div>';
-				$h .= $totalArea['area'];
-				if($withTarget and $totalArea['area'] !== $totalArea['areaTarget']) {
-					$h .= ' / '.$totalArea['areaTarget'];
+				if($totalArea['area'] !== $totalArea['areaTarget']) {
+					$h .= $totalArea['area'].' <span class="series-plan-target">/ '.$totalArea['areaTarget'].' '.s("m²").'</span>';
+				} else {
+					$h .= $totalArea['area'].' '.s("m²");
 				}
-				$h .= ' '.s("m²");
 			$h .= '</div>';
 
 		}
@@ -872,7 +866,7 @@ class CultivationUi {
 
 		$h = '<span class="series-plan-actions">';
 			$h .= '<a data-ajax="/series/series:perennialContinued" post-structure="'.$eStructure['id'].'" post-id="'.$eSeries['id'].'" class="btn btn-sm btn-outline-primary">'.s("Continuer cette saison").'</a>';
-			$h .= '<a data-ajax="/series/series:perennialFinished" post-structure="'.$eStructure['id'].'" post-id="'.$eSeries['id'].'" class="btn btn-sm btn-outline-primary" data-confirm="'.s("Confirmez-vous que cette série ne sera pas cultivée pour la saison {value} ?", $season).'">'.s("Arrêter").'</a>';
+			$h .= '<a data-ajax="/series/series:perennialFinished" post-structure="'.$eStructure['id'].'" post-id="'.$eSeries['id'].'" class="btn btn-sm btn-outline-primary" data-confirm="'.s("Arrêter cette série ? Elle ne sera pas cultivée en {value}.", $season).'">'.s("Arrêter").'</a>';
 		$h .= '</span>';
 
 		return $h;
@@ -1062,7 +1056,7 @@ class CultivationUi {
 		if($display === \structure\Member::WORKING_TIME) {
 
 			$sections = [
-				s("Colonnes du tableau") => [
+				s("Colonnes") => [
 					\structure\Member::AREA => s("Surface"),
 					\structure\Member::HARVESTED => s("Récolté"),
 					\structure\Member::WORKED => s("Travaillé"),
@@ -1077,9 +1071,11 @@ class CultivationUi {
 		} else {
 
 			$sections = [
-				s("Colonnes du tableau") => [
+				s("Colonnes") => [
 					\structure\Member::LENGTH => s("Linéaire"),
 					\structure\Member::AREA => s("Surface"),
+					\structure\Member::SEEDS => s("Semences"),
+					\structure\Member::YOUNG_PLANTS => s("Plants"),
 					\structure\Member::HARVESTED => s("Récolte obtenue"),
 					\structure\Member::TOTAL => s("Objectif de récolte"),
 					\structure\Member::YIELD => s("Rendement obtenu"),
@@ -1219,7 +1215,7 @@ class CultivationUi {
 			// Le retour à l'origine rend la vue que nous livrons, réglages et tri. Le tri de Séries se range côté serveur :
 			// hors du tri par espèce, le retour recharge l'écran.
 			// Un lien ne se désactive pas : il se cache quand la vue est déjà celle d'origine
-			$label = s("Revenir à la vue d'origine");
+			$label = s("Revenir à l'affichage par défaut");
 
 			$defaults = ($display === \structure\Member::AREA) ?
 				\structure\Member::getSeriesColumnsOrigin($eStructure->getView('viewSeriesColumns')) :
@@ -1308,9 +1304,10 @@ class CultivationUi {
 		// Une vue masquée, ouverte par son adresse, ne se masque pas une seconde fois : elle se réaffiche plus bas
 		if(
 			$display !== \structure\Member::AREA and
+			isset($categories[$display]) and
 			in_array($display, $hidden) === FALSE
 		) {
-			$items[] = $hide($display, TRUE, s("Masquer la vue"));
+			$items[] = $hide($display, TRUE, s("Masquer {value}", $categories[$display]));
 		}
 
 		$shows = [];
@@ -1386,6 +1383,17 @@ class CultivationUi {
 					$value = '<a href="'.\plant\ForecastUi::urlPlant($eSeries['structure'], $eCultivation['season'], $eForecast).'" class="util-quick">'.$value.'</a>';
 				}
 				$this->addPlanTotal($totals[$column], ['money' => $eCultivation['sales'] ?? 0.0]);
+				break;
+
+			case \structure\Member::SEEDS :
+			case \structure\Member::YOUNG_PLANTS :
+				$totals[$column] ??= [];
+				$quantity = match($column) {
+					\structure\Member::SEEDS => $eCultivation['seeds'],
+					\structure\Member::YOUNG_PLANTS => $eCultivation['youngPlants'],
+				};
+				$value = ($quantity > 0) ? \util\TextUi::number($quantity) : \util\TextUi::none();
+				$this->addPlanTotal($totals[$column], ['quantity' => $quantity ?? 0]);
 				break;
 
 			case \structure\Member::WORKED :
@@ -1543,7 +1551,7 @@ class CultivationUi {
 		$h = '<template id="series-plan-actions">';
 			$h .= '<a href="/series/series:update?structure='.$eStructure['id'].'&id={id}" class="btn btn-sm btn-only-icon btn-outline-primary" data-series-plan-action="update">'.\Asset::icon('pencil').'</a>';
 			$h .= '<a href="/series/series:duplicate?structure='.$eStructure['id'].'&ids[]={id}" class="btn btn-sm btn-only-icon btn-outline-primary" data-series-plan-action="duplicate">'.\Asset::icon('copy').'</a>';
-			$h .= '<a data-ajax="/series/series:doDelete" post-structure="'.$eStructure['id'].'" post-id="{id}" data-confirm="'.s("Souhaitez-vous réellement supprimer cette série de votre plan de culture ? Les interventions seront également supprimées dans le planning.").'" class="btn btn-sm btn-only-icon btn-outline-primary" data-series-plan-action="delete">'.\Asset::icon('trash').'</a>';
+			$h .= '<a data-ajax="/series/series:doDelete" post-structure="'.$eStructure['id'].'" post-id="{id}" data-confirm="'.s("Supprimer cette série, avec ses interventions ?").'" class="btn btn-sm btn-only-icon btn-outline-primary" data-series-plan-action="delete">'.\Asset::icon('trash').'</a>';
 		$h .= '</template>';
 
 		return $h;
@@ -1615,12 +1623,13 @@ class CultivationUi {
 	protected function getPlanColumnTotal(string $column, array $totals): string {
 
 		return match($column) {
-			\structure\Member::LENGTH, \structure\Member::AREA => '<div class="series-plan-col" data-series-plan-setting="'.$column.'" data-series-plan-column="'.$column.'" data-series-plan-total="area">'.$this->getAreaSummary($totals[$column] ?? ['length' => 0, 'lengthTarget' => 0, 'area' => 0, 'areaTarget' => 0], withTarget: FALSE).'</div>',
+			\structure\Member::LENGTH, \structure\Member::AREA => '<div class="series-plan-col" data-series-plan-setting="'.$column.'" data-series-plan-column="'.$column.'" data-series-plan-total="area">'.$this->getAreaSummary($totals[$column] ?? ['length' => 0, 'lengthTarget' => 0, 'area' => 0, 'areaTarget' => 0]).'</div>',
 			\structure\Member::HARVESTED, \structure\Member::TOTAL => '<div class="series-plan-col" data-series-plan-setting="'.$column.'" data-series-plan-column="'.$column.'" data-series-plan-total="unit">'.implode('', array_map(fn(string $unit, float $value) => '<div>'.\product\UnitUi::getValue($value, $unit, short: TRUE).'</div>', array_keys($totals[$column] ?? []), $totals[$column] ?? [])).'</div>',
 			// Le temps se lit comme sur chaque série (TaskUi::convertTime()), que seriesPlan.js refait de même
 			\structure\Member::WORKED => '<div class="series-plan-col" data-series-plan-setting="'.$column.'" data-series-plan-column="'.$column.'" data-series-plan-total="time">'.((($totals[$column]['time'] ?? 0) > 0) ? '<div>'.TaskUi::convertTime($totals[$column]['time']).'</div>' : '').'</div>',
 			// Le montant se lit comme sur chaque série, que seriesPlan.js refait de même
 			\structure\Member::SALES => '<div class="series-plan-col" data-series-plan-setting="'.$column.'" data-series-plan-column="'.$column.'" data-series-plan-total="money">'.((($totals[$column]['money'] ?? 0) > 0) ? '<div>'.\util\TextUi::money($totals[$column]['money'], precision: 0).'</div>' : '').'</div>',
+			\structure\Member::SEEDS, \structure\Member::YOUNG_PLANTS => '<div class="series-plan-col" data-series-plan-setting="'.$column.'" data-series-plan-column="'.$column.'" data-series-plan-total="quantity">'.((($totals[$column]['quantity'] ?? 0) > 0) ? '<div>'.\util\TextUi::number($totals[$column]['quantity']).'</div>' : '').'</div>',
 			\structure\Member::YIELD_EXPECTED, \structure\Member::YIELD => '<div class="series-plan-col" data-series-plan-setting="'.$column.'"></div>',
 		};
 
@@ -1830,7 +1839,7 @@ class CultivationUi {
 		// à chacune de ses cultures, et le même mot répété soixante fois cesse d'être lu.
 		if($hasExport and $canExport === FALSE) {
 			// Pas util-annotation : à 360 la phrase court sur deux lignes, que son interligne resserrerait.
-			$h .= '<p class="color-muted font-sm">'.s("Cette ferme n'a pas ouvert la copie de son plan de culture à {value}.", encode($eStructureCommunityExport['name'])).'</p>';
+			$h .= '<p class="color-muted font-sm">'.s("Cette ferme ne permet pas à {value} de copier son plan de culture.", encode($eStructureCommunityExport['name'])).'</p>';
 		}
 
 		if($import) {
@@ -1838,7 +1847,7 @@ class CultivationUi {
 			$render = 'SeriesPlan.start(this)';
 		} else {
 			$window = $this->getPlanWindow($eStructure, $eCalendar, $season);
-			$render = 'SeriesPlan.start(this); Series.plugRuler(); Series.settlePositions(this); Series.replayPlanFilter()';
+			$render = 'SeriesPlan.start(this); Series.plugRuler(); Series.settlePositions(this); Series.replayPlanFilter(); SeriesPlan.keepReading(this)';
 		}
 
 		$h .= '<div id="series-wrapper" class="series-item-wrapper series-item-planning-wrapper series-plan util-overflow-md stick-md" data-structure="'.$eStructure['id'].'"'.($import ? '' : ' data-batch="#batch-series"').' data-sort="'.$sort.'" data-start="'.$startWeekTs.'" data-duration="'.($stopTs - $startTs).'" data-offset="'.($startWeekTs - $startTs).'" data-days="'.$gridDays.'" '.$this->getPlanAttributes($eStructure, $eCalendar, $season, $window, $import ? 'import' : \structure\Member::AREA).' data-series-plan-settings="'.implode(' ', $columns).'" data-series-plan-absent="'.implode(' ', array_diff(self::getPlanNumbers(), $numbers)).'"'.($hasTasks ? ' data-series-plan-tasks' : '').(($sort !== \structure\Member::PLANT or $cccCultivationOther->notEmpty()) ? ' data-series-plan-others' : '').($hasBatch ? ' data-series-plan-edit="off"' : '').' onrender="'.$render.'">';
@@ -1853,7 +1862,7 @@ class CultivationUi {
 
 				$h .= '<div class="util-table-header series-item-planning-title">';
 					$h .= self::getPlanColumnTitle($import);
-					// Au téléphone, le linéaire et le chiffre d'affaires laissent leur place à la frise : ce bouton les montre
+					// Au téléphone, le linéaire, les semences, les plants et le chiffre d'affaires laissent leur place à la frise : ce bouton les montre
 					// et les remasque pour la page seulement (seriesPlan.css)
 					if($import === FALSE) {
 						$h .= '<button type="button" class="btn btn-only-icon btn-xs btn-outline-secondary series-plan-numbers-toggle" data-series-plan-numbers-toggle>'.\Asset::icon('layout-three-columns').'</button>';
@@ -2060,8 +2069,7 @@ class CultivationUi {
 								'div',
 								$hasPlantBatch ? '<label><input type="checkbox" class="series-item-planning-checkbox" oninput="'.($importAnnual ? 'Series.selectImport(this, ' : 'Series.changePlantSelection(this, ').$ePlantTitle['id'].')"/></label>' : ''
 							);
-							// Le raccourci de « Nouvelle série » pour l'espèce, au survol de sa ligne (seriesPlan.css)
-							$h .= $this->getPlanPlant($ePlantTitle, after: $canCreate ? '<a href="/series/series:createFromPlant?structure='.$eStructure['id'].'&season='.$season.'&plant='.$ePlantTitle['id'].'" class="btn btn-sm btn-only-icon btn-outline-primary series-plan-create" data-ajax-class="Ajax.Query">'.\Asset::icon('plus-lg').'</a>' : '');
+							$h .= $this->getPlanPlant($ePlantTitle);
 
 							$h .= '<div class="series-item-planning-summary series-plan-cols">';
 								foreach($numbers as $column) {
@@ -2095,7 +2103,7 @@ class CultivationUi {
 		$h .= '</div>';
 
 		if($hasPerennialRefused) {
-			$h .= '<p class="util-annotation mt-1">'.s("Une culture pérenne ne se copie pas d'une ferme à l'autre.").'</p>';
+			$h .= '<p class="util-annotation mt-1">'.s("Vous ne pouvez pas copier une culture pérenne d'une ferme à l'autre.").'</p>';
 		}
 
 		if($hasTargeted) {
@@ -2246,7 +2254,7 @@ class CultivationUi {
 
 		$menu = '<a data-ajax="/series/series:doUpdateStatusCollection" post-structure="'.$eStructure['id'].'" post-status="'.Series::OPEN.'" class="batch-open batch-item" data-batch-test="accept-open" data-batch-contains="post" data-batch-not-contains="hide">';
 			$menu .= \Asset::icon('unlock');
-			$menu .= '<span>'.s("Réouvrir").$count('accept-open').'</span>';
+			$menu .= '<span>'.s("Rouvrir").$count('accept-open').'</span>';
 		$menu .= '</a>';
 
 		$menu .= '<a data-ajax="/series/series:closeCollection?structure='.$eStructure['id'].'" data-ajax-method="get" class="batch-close batch-item" data-batch-test="accept-close" data-batch-contains="get" data-batch-not-contains="hide">';
@@ -2269,7 +2277,7 @@ class CultivationUi {
 			$menu .= '<span>'.s("Numéroter").$count('accept-update').'</span>';
 		$menu .= '</a>';
 
-		$danger = '<a data-ajax-submit="/series/series:doDeleteCollection" post-structure="'.$eStructure['id'].'" data-confirm="'.s("Vous vous apprêtez à supprimer définitivement des séries de la saison {value}. Voulez-vous continuer ?", $season).'" class="batch-item batch-item-delete">';
+		$danger = '<a data-ajax-submit="/series/series:doDeleteCollection" post-structure="'.$eStructure['id'].'" data-confirm="'.s("Supprimer définitivement les séries sélectionnées de la saison {value}, avec leurs interventions ?", $season).'" class="batch-item batch-item-delete">';
 			$danger .= \Asset::icon('trash');
 			$danger .= '<span>'.s("Supprimer").'</span>';
 		$danger .= '</a>';
@@ -2283,20 +2291,20 @@ class CultivationUi {
 		if($eStructure->notEmpty()) {
 
 			$one .= '<a class="batch-one-item batch-culture-update" data-batch-test="accept-plan" data-batch-not-contains="hide" data-url="/series/series:update?structure='.$eStructure['id'].'&id=">'.\Asset::icon('pencil-fill').'<span>'.s("Modifier").'</span></a>';
-			$one .= '<a class="batch-one-item batch-culture-task" data-batch-test="accept-task" data-batch-not-contains="hide" data-url="'.encode(\planning\TaskCreateUi::url($eStructure, 'taskWeek', \Clock::week(), status: Task::TODO, origin: 'cultures')).'">'.\Asset::icon('calendar-plus-badge').'<span>'.s("Intervention").'</span></a>';
+			$one .= '<a class="batch-one-item batch-culture-task" data-batch-test="accept-task" data-batch-not-contains="hide" data-url="'.encode(\planning\TaskCreateUi::url($eStructure, 'taskWeek', \Clock::week(), status: Task::TODO, origin: 'cultures')).'">'.\Asset::icon('calendar-plus-badge').'<span>'.s("Planifier une intervention").'</span></a>';
 
 			// `menu` est l'origine d'une saisie qui n'a aucun écran des récoltes à redessiner : elle confirme par un message.
 			if($eActionHarvest->notEmpty()) {
-				$one .= '<a class="batch-one-item batch-culture-harvest" data-batch-test="accept-harvest" data-batch-not-contains="hide" data-ajax-method="get" data-url="'.encode(\planning\HarvestKeypadUi::urlOpener($eStructure, 'cultures')).'">'.\Asset::icon('basket3-plus').'<span>'.s("Récolte").'</span></a>';
+				$one .= '<a class="batch-one-item batch-culture-harvest" data-batch-test="accept-harvest" data-batch-not-contains="hide" data-ajax-method="get" data-url="'.encode(\planning\HarvestKeypadUi::urlOpener($eStructure, 'cultures')).'">'.\Asset::icon('basket3-plus').'<span>'.s("Saisir une récolte").'</span></a>';
 			}
 
 		}
 
-		$one .= '<a data-ajax-submit="/series/series:doUpdateStatusCollection" post-structure="'.$eStructure['id'].'" post-status="'.Series::OPEN.'" class="batch-open batch-one-item" data-batch-test="accept-open" data-batch-not-contains="hide">'.\Asset::icon('unlock').'<span>'.s("Réouvrir").'</span></a>';
+		$one .= '<a data-ajax-submit="/series/series:doUpdateStatusCollection" post-structure="'.$eStructure['id'].'" post-status="'.Series::OPEN.'" class="batch-open batch-one-item" data-batch-test="accept-open" data-batch-not-contains="hide">'.\Asset::icon('unlock').'<span>'.s("Rouvrir").'</span></a>';
 		$one .= '<a data-ajax-submit="/series/series:closeCollection" post-structure="'.$eStructure['id'].'" data-ajax-method="get" class="batch-close batch-one-item" data-batch-test="accept-close" data-batch-not-contains="hide">'.\Asset::icon('lock').'<span>'.s("Clôturer").'</span></a>';
 		$one .= '<a data-ajax-submit="/series/series:duplicate?origin=plan" post-structure="'.$eStructure['id'].'" data-ajax-method="get" class="batch-duplicate batch-one-item" data-batch-test="accept-duplicate" data-batch-not-contains="hide">'.\Asset::icon('copy').'<span>'.s("Dupliquer").'</span></a>';
 		$one .= '<a data-ajax-submit="/series/series:updateSeasonCollection" post-structure="'.$eStructure['id'].'" data-ajax-method="get" class="batch-season batch-one-item" data-batch-test="accept-season" data-batch-not-contains="hide">'.\Asset::icon('reply-fill', ['class' => 'asset-icon-flip-h']).'<span>'.s("Changer de saison").'</span></a>';
-		$one .= '<a data-ajax-submit="/series/series:doDeleteCollection" post-structure="'.$eStructure['id'].'" data-confirm="'.s("Vous vous apprêtez à supprimer définitivement une série de la saison {value}. Voulez-vous continuer ?", $season).'" class="batch-one-item batch-item-delete">'.\Asset::icon('trash').'<span>'.s("Supprimer").'</span></a>';
+		$one .= '<a data-ajax-submit="/series/series:doDeleteCollection" post-structure="'.$eStructure['id'].'" data-confirm="'.s("Supprimer définitivement cette série de la saison {value}, avec ses interventions ?", $season).'" class="batch-one-item batch-item-delete">'.\Asset::icon('trash').'<span>'.s("Supprimer").'</span></a>';
 
 		return \util\BatchUi::one('batch-series-one', $one, dock: TRUE).\util\BatchUi::group('batch-series', $menu, $danger, title: s("Pour les séries sélectionnées"), hide: 'Series.hideSelection()');
 
@@ -2357,7 +2365,7 @@ class CultivationUi {
 	public function getSeedlingPrinting(array $sections, \Search $search): string {
 
 		if(array_filter($sections) === []) {
-			return \main\DesignUi::getEmpty(s("Il n'y a ni semence ni plant à commander pour cette recherche."));
+			return \main\DesignUi::getEmpty(s("Aucune semence ni aucun plant à commander pour cette recherche."));
 		}
 
 		$h = \main\PdfUi::getPage();
@@ -2499,6 +2507,7 @@ class CultivationUi {
 	// tableau explique (`getTargetedNote()`). Les lignes se rendent sous trois regroupements, quatre méthodes plus bas :
 	// l'état de l'instance, remis à zéro par `displaySeedling()`, leur évite de se passer un drapeau par référence
 	protected bool $seedlingTargeted = FALSE;
+	protected int $seedlingRow = 0;
 
 	/**
 	 * L'onglet Approvisionnement : la liste, une carte par variété au téléphone, rangée par espèce, par semaine
@@ -2531,6 +2540,8 @@ class CultivationUi {
 			$h .= '<thead class="thead-sticky">';
 				// Au téléphone, les noms des valeurs de chaque carte, une fois au-dessus de toutes (util-table-stack-equal-head)
 				$withPlant = ($search->get('group') !== NULL);
+				// La vue par semaine range déjà ses lignes sous la semaine de leur besoin
+				$withFirstWeek = ($search->get('group') !== 'week');
 				$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
 					// Le mot du groupe cède la place à son icône, celle de la tête du groupe au bureau
 					// L'icône au-dessus du mot dans chaque colonne, comme les intitulés sur deux lignes du panneau des séries ;
@@ -2547,7 +2558,7 @@ class CultivationUi {
 					$h .= '<th colspan="'.($withPlant ? 3 : 2).'"></th>';
 					$h .= \plant\ForecastUi::getGroupHead(3, '', \plant\ForecastUi::getSeedIcon('forecast-icon-head'), s("Semences"), '');
 					$h .= \plant\ForecastUi::getGroupHead(2, '', \plant\ForecastUi::getCultivatedIcon('forecast-icon-head'), s("Plants"), '');
-					$h .= '<th></th>';
+					$h .= '<th'.($withFirstWeek ? ' colspan="2"' : '').'></th>';
 				$h .= '</tr>';
 				// Un intitulé tient sur une ligne : ses mots se lient d'une espace insécable
 				$h .= '<tr>';
@@ -2561,6 +2572,9 @@ class CultivationUi {
 					$h .= '<th class="text-end">'.s("À&nbsp;acheter").'</th>';
 					$h .= '<th class="text-end util-table-group-rule">'.s("À&nbsp;produire").'</th>';
 					$h .= '<th class="text-end">'.s("À&nbsp;acheter").'</th>';
+					if($withFirstWeek) {
+						$h .= '<th class="util-table-stack-table-only util-table-group-rule">'.s("1<sup>er</sup>&nbsp;besoin").'</th>';
+					}
 					$h .= '<th></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -2748,9 +2762,14 @@ class CultivationUi {
 			$this->seedlingTargeted = TRUE;
 		}
 
-		$series = $this->getSeedlingSeries($eStructure, $season, $search, $ePlant, $eVariety, $line['cultivations'], $week);
+		// Les séries se déplient sous la ligne, sur toute sa largeur : la vignette, le nom, les séries, les cinq quantités,
+		// le premier besoin hors du tri par semaine et les deux cellules du crayon et de la roue
+		$row = ++$this->seedlingRow;
+		$columns = 9 + (int)$withPlant + (int)($week === NULL);
 
-		$h = '<tr class="tr-sub'.($withPlant ? ' util-table-stack-lead' : '').'">';
+		$series = $this->getSeedlingSeries($eStructure, $season, $search, $ePlant, $eVariety, $line['cultivations'], $week, $row, $columns, FALSE);
+
+		$h = '<tr id="seedling-row-'.$row.'" class="tr-sub'.($withPlant ? ' util-table-stack-lead' : '').'">';
 
 			// Hors du tri par espèce, la vignette de l'espèce devant son nom, dans sa cellule, comme au Prévisionnel
 			// (`plant\ForecastUi::getRowContent()`)
@@ -2822,6 +2841,20 @@ class CultivationUi {
 			// variété du référentiel partagé n'a ni crayon ni roue.
 			$canUpdate = ($isOwnVariety and $eStructure->canManage());
 			$url = $canUpdate ? '/plant/variety:update?structure='.$eStructure['id'].'&id='.$eVariety['id'] : NULL;
+
+			// Le lundi de la semaine de la première intervention d'implantation des séries de la ligne, en gras tant qu'il est à
+			// venir. Son année s'écrit quand elle n'est pas celle de la saison, comme un semis d'automne pour la saison suivante.
+			if($week === NULL) {
+				$h .= '<td class="util-table-stack-table-only util-table-group-rule">';
+					if($line['firstWeek'] !== NULL) {
+						$monday = week_date_starts($line['firstWeek']);
+						$date = \util\DateUi::numeric($monday, ((int)substr($monday, 0, 4) === $season) ? \util\DateUi::DAY_MONTH : \util\DateUi::DATE);
+						$h .= ($line['firstWeek'] >= \Clock::week()) ? '<b>'.$date.'</b>' : '<span class="color-muted">'.$date.'</span>';
+					} else {
+						$h .= '—';
+					}
+				$h .= '</td>';
+			}
 
 			$h .= '<td class="td-min-content td-vertical-align-middle hide-md-up util-table-stack-action">'; // Sans jumeau : le CSS ne tire pas de la roue du bureau le lien qui couvre le rang
 				if($canUpdate) {
@@ -2924,7 +2957,7 @@ class CultivationUi {
 				$h .= '<div class="dropdown-divider"></div>';
 			}
 			if($eSupplier->notEmpty()) {
-				$h .= '<a '.$post(NULL).' class="dropdown-item">'.s("Aucun fournisseur").'</a>';
+				$h .= '<a '.$post(NULL).' class="dropdown-item">'.s("Retirer le fournisseur").'</a>';
 			}
 			// Le champ rapide s'ouvre une fois le menu refermé : ouvert depuis le menu, il se refermerait avec lui. Le menu
 			// ouvert quitte sa cellule, d'où l'ancre retrouvée par sa variété et sa propriété
@@ -2975,11 +3008,12 @@ class CultivationUi {
 
 	/**
 	 * Sous la variété, le nombre de ses séries en lien de texte, comme sous l'espèce du Prévisionnel
-	 * (`plant\ForecastUi::getSubject()`) : il ouvre le panneau des séries (`getSeedlingSeriesPanel()`), qui reprend
-	 * les filtres de la page pour lister les mêmes séries que la ligne, et la semaine de son groupe sous « Tri par
-	 * semaine » (`$week`, vide pour les séries que nulle intervention ne date, `undated` dans l'adresse).
+	 * (`plant\ForecastUi::getSubject()`) : il déplie les séries sous la ligne (`getSeedlingSeriesRow()`), puis les
+	 * replie. La requête reprend les filtres de la page pour lister les mêmes séries que la ligne, et la semaine de son
+	 * groupe sous « Tri par semaine » (`$week`, vide pour les séries que nulle intervention ne date, `undated` dans
+	 * l'adresse). `$open` dit si les séries sont dépliées : le lien fait alors l'inverse.
 	 */
-	protected function getSeedlingSeries(\structure\Structure $eStructure, int $season, \Search $search, \plant\Plant $ePlant, \plant\Variety $eVariety, array $cultivations, ?string $week): string {
+	public function getSeedlingSeries(\structure\Structure $eStructure, int $season, \Search $search, \plant\Plant $ePlant, \plant\Variety $eVariety, array $cultivations, ?string $week, int $row, int $columns, bool $open): string {
 
 		$changes = ['group' => NULL, 'plant' => NULL, 'variety' => NULL];
 
@@ -2989,23 +3023,26 @@ class CultivationUi {
 
 		$arguments = HeaderUi::getSeedlingArguments($search, $changes);
 
-		$url = '/series/series:seedlingSeries?id='.$eStructure['id'].'&season='.$season.'&plant='.$ePlant['id'].($eVariety->empty() ? '' : '&variety='.$eVariety['id']).($arguments === '' ? '' : '&'.$arguments).(($week === '') ? '&undated=1' : '');
+		$url = '/series/series:seedlingSeries?id='.$eStructure['id'].'&season='.$season.'&plant='.$ePlant['id'].($eVariety->empty() ? '' : '&variety='.$eVariety['id']).($arguments === '' ? '' : '&'.$arguments).(($week === '') ? '&undated=1' : '').'&row='.$row.'&columns='.$columns.'&open='.($open ? 0 : 1);
+		$link = 'data-ajax="'.$url.'" data-ajax-method="get"';
 
-		// Le nombre de séries, puis ce qui manque à leur calcul en pastille qui ouvre le même panneau, comme le badge
+		// Le nombre de séries, puis ce qui manque à leur calcul en pastille qui déplie les mêmes séries, comme le badge
 		// « sans rendement » du Prévisionnel
 		$alerts = [];
 
 		foreach($cultivations as $cultivation) {
 
 			if($cultivation['error'] !== NULL) {
-				$alerts[$cultivation['error']] = '<a href="'.$url.'" class="btn btn-badge btn-sm badge badge-danger">'.self::getSeedlingError($cultivation['error']).'</a>';
+				$alerts[$cultivation['error']] = '<a '.$link.' class="btn btn-badge btn-sm badge badge-danger">'.self::getSeedlingError($cultivation['error']).'</a>';
 			} else if($cultivation['targeted']) {
-				$alerts['targeted'] = '<a href="'.$url.'" class="btn btn-badge btn-sm badge badge-danger">'.s("Assolement à définir").'</a>';
+				// Une série sans emplacement a un besoin chiffré par son objectif de surface : la pastille informe, elle ne
+				// signale pas d'erreur
+				$alerts['targeted'] = '<a '.$link.' class="btn btn-badge btn-sm badge badge-info">'.s("À assoler").'</a>';
 			}
 
 		}
 
-		$bits = ['<a href="'.$url.'" class="forecast-series-link">'.p("{value} série", "{value} séries", count($cultivations)).'</a>'];
+		$bits = ['<a '.$link.' class="forecast-series-link">'.p("{value} série", "{value} séries", count($cultivations)).' '.\Asset::icon($open ? 'chevron-up' : 'chevron-down').'</a>'];
 		array_push($bits, ...array_values($alerts));
 
 		// Les liens de la seconde ligne de la cellule d'une espèce au Prévisionnel (`plant\ForecastUi::getSubject()`)
@@ -3056,11 +3093,10 @@ class CultivationUi {
 	}
 
 	/**
-	 * Le panneau des séries d'une variété, comme celui des séries d'une espèce du Prévisionnel
-	 * (`plant\ForecastUi::getSeries()`) : une ligne par série, avec ce qu'elle demande par type, dans les colonnes de la
-	 * liste. `$line` est la ligne de la variété (`CultivationLib::getSeedlingSeriesByVariety()`).
+	 * Les séries d'une variété, dépliées sous sa ligne (`getSeedlingSeries()`) : une ligne par série, avec ce qu'elle
+	 * demande par type. `$line` est la ligne de la variété (`CultivationLib::getSeedlingSeriesByVariety()`).
 	 */
-	public function getSeedlingSeriesPanel(\plant\Plant $ePlant, \plant\Variety $eVariety, array $line, \Collection $cActionMain): \Panel {
+	public function getSeedlingSeriesRow(int $row, int $columns, array $line, \Collection $cActionMain): string {
 
 		$cultivations = $line['cultivations'];
 
@@ -3107,7 +3143,7 @@ class CultivationUi {
 						$h .= '<td data-label="'.s("Assolement").'">';
 							if($cultivation['targeted']) {
 								$fix = $this->getSeedlingFix($eSeries, $cultivation['cultivation'], 'targeted');
-								$h .= ($fix === '') ? '<span class="color-danger">'.s("Assolement à définir").'</span>' : $fix;
+								$h .= ($fix === '') ? '<span class="color-danger">'.s("À assoler").'</span>' : $fix;
 							} else if($eSeries['area'] !== NULL) {
 								$h .= s("{value} m²", \util\TextUi::number($eSeries['area'], 0));
 							} else {
@@ -3122,14 +3158,7 @@ class CultivationUi {
 
 		$h .= '</table>';
 
-		return new \Panel(
-			id: 'panel-seedling-series',
-			title: \plant\PlantUi::getVignette($ePlant, '2rem').' '.($eVariety->empty() ? encode($ePlant['name']) : encode($ePlant['name']).' '.encode($eVariety['name'])),
-			documentTitle: encode($ePlant['name']),
-			subTitle: p("{value} série", "{value} séries", count($cultivations)),
-			body: $h,
-			width: \Panel::SHORT
-		);
+		return '<tr id="seedling-row-'.$row.'-series" class="seedling-series-row"><td colspan="'.$columns.'">'.$h.'</td></tr>';
 
 	}
 
@@ -3162,7 +3191,7 @@ class CultivationUi {
 	public static function getSeedlingWaiting(\structure\Structure $eStructure, int $season): string {
 
 		$content = '<p>'.s("Cette page rassemble les semences et plants à acheter pour la saison, avec les quantités et les fournisseurs.").'</p>';
-		$content .= '<p>'.s("Si vous avez une pépinière, Ouvretaferme vous dit ce qui s'y trouve et vérifie si vous avez toujours suffisamment de plateaux et d'espace disponible pour semer.").'</p>';
+		$content .= '<p>'.s("Si vous avez une pépinière, vous voyez ce qui s'y trouve et s'il vous reste assez de plateaux et de place pour semer.").'</p>';
 
 		// Le bouton mène au geste qui remplit la page, créer des séries (Series::canWrite()). Qui ne peut pas en créer
 		// lit la même affiche sans lui.
@@ -3186,7 +3215,7 @@ class CultivationUi {
 	public function getTargetedNote(): string {
 
 		$h = '<p class="util-annotation">';
-			$h .= s("* Valeur basée sur l'objectif de surface car l'assolement n'a pas encore été défini.");
+			$h .= s("* Calculé sur l'objectif de surface, tant que la série n'est pas assolée.");
 		$h .= '</p>';
 
 		return $h;
@@ -3205,26 +3234,8 @@ class CultivationUi {
 	 */
 	protected function getPlanSeriesCell(Cultivation $eCultivation, Series $eSeries, string $sort, bool $sheet = FALSE, bool $other = FALSE, bool $lines = TRUE, bool $newTab = FALSE, string $actions = ''): string {
 
-		$infos = $lines ? $this->getPlanInfos($eCultivation, $eSeries) : [];
-
 		$h = '<div class="series-item-planning-details">';
-			$h .= '<a href="'.SeriesUi::url($eSeries).'" class="series-item-planning-details-link"'.($newTab ? ' target="_blank"' : '').'>';
-				$h .= '<span class="series-item-planning-details-title" data-series-plan-names>';
-					if($sort !== \structure\Member::PLANT) {
-						$h .= '<span class="series-item-planning-details-plant">'.\plant\PlantUi::getVignette($eCultivation['plant'], '1.5rem').'</span>';
-					}
-					$h .= $this->getPlanNames($eCultivation, $eSeries, $infos, $sort);
-					if($other) {
-						$h .= '<span class="series-item-planning-details-name">'.SeriesUi::name($eSeries).'</span>';
-						$h .= '<span>'.$eCultivation['season'].'</span>';
-					} else {
-						$h .= $this->getSeriesForDisplay($eSeries, $eCultivation, tag: 'span');
-					}
-				$h .= '</span>';
-				if($other === FALSE) {
-					$h .= $this->getPlanInfoLines($eCultivation, $eSeries, $infos, $sort);
-				}
-			$h .= '</a>';
+			$h .= $this->getPlanSeriesLink($eCultivation, $eSeries, $sort, lines: $lines ? [\structure\Member::VARIETY, \structure\Member::SOIL] : [], other: $other, newTab: $newTab);
 
 			if($other === FALSE) {
 				$h .= $this->getClosedCell($eSeries);
@@ -3243,15 +3254,53 @@ class CultivationUi {
 	}
 
 	/**
-	 * Le nom d'une espèce en tête de ses séries, le même sur les trois onglets du plan de culture, suivi de ce qu'un onglet
-	 * y ajoute. `$span` donne les colonnes de la grille qu'il couvre, sur Récoltes qui lui laisse celle de la surface.
+	 * Le lien d'une série dans sa cellule (`getPlanSeriesCell()`) : son titre, nom et semaine de départ, puis les lignes
+	 * `$lines` dessous (`Member::VARIETY`, `Member::SOIL`).
+	 *
+	 * La frise des séries de la bibliothèque d'un réseau (`plant\CommunityUi::getNetworkSeries()`) en fait la tête de ses
+	 * lignes (décidé le 2026-12-17), pour que la série s'y lise comme sur le plan de culture : variétés seules, sans lien
+	 * (`$link`) quand le lecteur ne peut pas ouvrir la série, et la semaine de départ dans les couleurs `$cActionMain`
+	 * qu'elle donne à toutes les fermes, au lieu de celles de la ferme de la série.
 	 */
-	protected function getPlanPlant(\plant\Plant $ePlant, string $after = '', int $span = 0): string {
+	public function getPlanSeriesLink(Cultivation $eCultivation, Series $eSeries, string $sort, array $lines, bool $other = FALSE, bool $newTab = FALSE, bool $link = TRUE, ?\Collection $cActionMain = NULL): string {
+
+		$infos = $this->getPlanInfos($eCultivation, $eSeries, $lines);
+
+		$h = $link ?
+			'<a href="'.SeriesUi::url($eSeries).'" class="series-item-planning-details-link"'.($newTab ? ' target="_blank"' : '').'>' :
+			'<span class="series-item-planning-details-link">';
+
+			$h .= '<span class="series-item-planning-details-title" data-series-plan-names>';
+				if($sort !== \structure\Member::PLANT) {
+					$h .= '<span class="series-item-planning-details-plant">'.\plant\PlantUi::getVignette($eCultivation['plant'], '1.5rem').'</span>';
+				}
+				$h .= $this->getPlanNames($eCultivation, $eSeries, $infos, $sort);
+				if($other) {
+					$h .= '<span class="series-item-planning-details-name">'.SeriesUi::name($eSeries).'</span>';
+					$h .= '<span>'.$eCultivation['season'].'</span>';
+				} else {
+					$h .= $this->getSeriesForDisplay($eSeries, $eCultivation, tag: 'span', cActionMain: $cActionMain);
+				}
+			$h .= '</span>';
+			if($other === FALSE) {
+				$h .= $this->getPlanInfoLines($eCultivation, $eSeries, $infos, $sort);
+			}
+
+		$h .= $link ? '</a>' : '</span>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le nom d'une espèce en tête de ses séries, le même sur les trois onglets du plan de culture. `$span` donne les
+	 * colonnes de la grille qu'il couvre, sur Récoltes qui lui laisse celle de la surface.
+	 */
+	protected function getPlanPlant(\plant\Plant $ePlant, int $span = 0): string {
 
 		$h = '<div class="series-item-title-plant"'.($span > 0 ? ' style="grid-column: span '.$span.'"' : '').'>';
 			$h .= \plant\PlantUi::getVignette($ePlant, '1.5rem');
 			$h .= '<span class="series-item-title-plant-name">'.encode($ePlant['name']).'</span>';
-			$h .= $after;
 		$h .= '</div>';
 
 		return $h;
@@ -3282,14 +3331,14 @@ class CultivationUi {
 	}
 
 	/**
-	 * Les lignes que la console d'affichage peut allumer sous le nom d'une série du plan de culture, la variété et
-	 * l'emplacement, vides quand la série n'en dit rien.
+	 * Les lignes que la console d'affichage peut allumer sous le nom d'une série du plan de culture, parmi la variété et
+	 * l'emplacement (`$lines`), vides quand la série n'en dit rien.
 	 */
-	protected function getPlanInfos(Cultivation $eCultivation, Series $eSeries): array {
+	protected function getPlanInfos(Cultivation $eCultivation, Series $eSeries, array $lines = [\structure\Member::VARIETY, \structure\Member::SOIL]): array {
 
 		$infos = [];
 
-		foreach([\structure\Member::VARIETY, \structure\Member::SOIL] as $line) {
+		foreach($lines as $line) {
 			$infos[$line] = $this->getFieldInfo($line, $eCultivation, $eSeries);
 		}
 
@@ -3427,7 +3476,7 @@ class CultivationUi {
 					$h .= '<div class="util-table-header '.$class.'">'.$label.'</div>';
 				}
 				$h .= '<div class="util-table-header series-item-working-time-tasks">';
-					$h .= s("Tâches chronophages, dans l'ordre du calendrier");
+					$h .= s("Interventions chronophages, dans l'ordre du calendrier");
 				$h .= '</div>';
 			$h .= '</div>';
 
@@ -3912,12 +3961,15 @@ class CultivationUi {
 
 	}
 
-	protected function getSeriesForDisplay(Series $eSeries, Cultivation $eCultivation = new Cultivation(), string $tag = 'a', ?string $replacement = NULL): string {
+	/**
+	 * `$cActionMain` colore la semaine de départ, et par défaut ce sont les actions de la ferme de la série.
+	 */
+	protected function getSeriesForDisplay(Series $eSeries, Cultivation $eCultivation = new Cultivation(), string $tag = 'a', ?string $replacement = NULL, ?\Collection $cActionMain = NULL): string {
 
 		$h = '<'.$tag.' href="'.SeriesUi::url($eSeries).'" class="series-item-planning-details-name">'.($replacement ?? SeriesUi::name($eSeries)).'</'.$tag.'> ';
 
 		if($eCultivation->notEmpty()) {
-			$h .= \sequence\CropUi::start($eCultivation, \work\WorkSetting::getMainActions($eSeries['structure']));
+			$h .= \sequence\CropUi::start($eCultivation, $cActionMain ?? \work\WorkSetting::getMainActions($eSeries['structure']));
 		}
 
 		$h .= self::getPerennialSeason($eSeries);
@@ -3974,10 +4026,10 @@ class CultivationUi {
 
 					$h .= '<tr>';
 						if($varieties) {
-							$h .= '<td>'.($eTask['variety']->empty() ? '<i>'.s("Non spécifiée").'</u>' : encode($eTask['variety']['name'])).'</td>';
+							$h .= '<td>'.($eTask['variety']->empty() ? '<i>'.s("Non spécifiée").'</i>' : encode($eTask['variety']['name'])).'</td>';
 						}
 						$h .= '<td>'.($eTask['harvestSize']->empty() ? '-' : encode($eTask['harvestSize']['name'])).'</td>';
-						$h .= '<td class="text-end">'.\product\UnitUi::getValue(sprintf('%.1f', $eTask['totalHarvest']), $eTask['harvestUnit'], TRUE).'</td>';
+						$h .= '<td class="text-end">'.\product\UnitUi::getValue(round($eTask['totalHarvest'], TaskLib::HARVEST_PRECISION), $eTask['harvestUnit'], TRUE).'</td>';
 						$h .= '<td class="text-end">';
 							if($area > 0) {
 								$h .= s("{value} / m²", \product\UnitUi::getValue(sprintf('%.2f', $eTask['totalHarvest'] / $area), $eTask['harvestUnit'], TRUE));
@@ -3989,7 +4041,7 @@ class CultivationUi {
 
 				}
 
-			$h .= '<tbody>';
+			$h .= '</tbody>';
 
 		$h .= '</table>';
 
@@ -4231,7 +4283,7 @@ class CultivationUi {
 				$class = 'series-item-timeline-event-expected';
 			}
 
-			$movable = ($editable and $eTask['status'] === Task::TODO and $eTask['plannedWeek'] !== NULL and ($flows === FALSE or $eTask['eFlow']->notEmpty()));
+			$movable = ($editable and $this->isPlanMovable($eTask) and ($flows === FALSE or $eTask['eFlow']->notEmpty()));
 
 			if($plan) {
 
@@ -4294,9 +4346,13 @@ class CultivationUi {
 
 			if($full) {
 
-				// Le ruban ne se saisit que si rien n'est encore fait : une intervention
-				// faite ne bouge pas, le geste étirerait la série au lieu de la déplacer.
-				$shiftable = ($editable and ($eSeries['tasksDone'] ?? 0) === 0);
+				// Le ruban se saisit tant qu'il reste quelque chose à déplacer : ce qui est fait ne bouge pas. Une série où
+				// tout est fait garde sa récolte attendue, qui n'est plus à déplacer dès que la récolte a commencé.
+				$shiftable = ($editable and (
+					$flows or
+					$eSeries['tasksTodo'] > 0 or
+					(($eCultivation['harvestWeeksExpected'] ?? []) !== [] and ($eCultivation['harvestWeeks'] ?? []) === [])
+				));
 
 				$done = ($doneUntilTs === NULL) ? 0 : min(100, max(0, ($doneUntilTs - $minTs) / ($maxTs - $minTs) * 100));
 
@@ -4344,7 +4400,7 @@ class CultivationUi {
 
 				}
 
-				$h .= $this->getPlanTasks($startTs, $stopTs, $eCultivation, $crowded);
+				$h .= $this->getPlanTasks($startTs, $stopTs, $eCultivation, $crowded, $editable);
 
 			}
 
@@ -4369,16 +4425,26 @@ class CultivationUi {
 
 	}
 
+	/** Une intervention à faire se tire sur la frise d'une série qui se retouche, étape comme petit point. */
+	protected function isPlanMovable(Task $eTask): bool {
+		return ($eTask['status'] === Task::TODO and $eTask['plannedWeek'] !== NULL);
+	}
+
 	/**
 	 * Les autres interventions d'une culture, en petits points sur sa frise, sur la ligne de ses étapes : les semaines que
 	 * `CultivationLib::getOtherTasksWeeks()` a posées (`otherTasks`). Chaque semaine a sa boîte, de la largeur d'une
 	 * semaine, où ses points se posent côte à côte à la couleur de leur action ; trop étroite pour tous, seriesPlan.css n'y
-	 * laisse qu'un point neutre. Une intervention sur plusieurs semaines fait une suite de points, posée sur la barre d'une
-	 * récolte. Les semaines de `$crowded` posent leurs points au bord bas du ruban, sous le rond d'une étape ou à côté de la
-	 * poignée d'une récolte, qu'ils ne cachent pas (décidé le 2026-12-05). Rien ne s'y saisit ni ne s'y ouvre : la bulle
-	 * les nomme.
+	 * laisse qu'un point neutre. Un point est cerclé quand il lui reste une intervention à faire, le neutre comme les
+	 * autres, que la série se retouche ou non ; plein, tout est fait. Une intervention sur plusieurs semaines fait une suite
+	 * de points, posée sur la barre d'une récolte. Les semaines de `$crowded` posent leurs points au bord bas du ruban, sous
+	 * le rond d'une étape ou à côté de la poignée d'une récolte, qu'ils ne cachent pas (décidé le 2026-12-05). La bulle les
+	 * nomme.
+	 *
+	 * Avec `$editable`, un point se tire comme une étape (demandé le 2026-12-24) et emmène ce qu'il montre d'interventions
+	 * à faire. Sa prise déborde de son dessin (seriesPlan.css), moins loin des côtés que nomme
+	 * `data-series-plan-dots-near` : la semaine voisine y porte une marque à la même hauteur.
 	 */
-	protected function getPlanTasks(int $startTs, int $stopTs, Cultivation $eCultivation, array $crowded): string {
+	protected function getPlanTasks(int $startTs, int $stopTs, Cultivation $eCultivation, array $crowded, bool $editable): string {
 
 		$h = '';
 
@@ -4386,14 +4452,27 @@ class CultivationUi {
 
 			$tooltip = encode($this->getPlanTasksTooltip(array_map(fn(array $item) => $this->getPlanTaskName($item['action'], $item['status']), $items), (int)date('W', $ts)));
 
-			$h .= '<div class="series-plan-dots'.(isset($crowded[$ts]) ? ' series-plan-dots-aside' : '').'" data-series-plan-dots="'.count($items).'" style="'.new PlaceUi()->getPositionStyle($startTs, $stopTs, $ts, $ts + 7 * 86400).'">';
+			$aside = isset($crowded[$ts]);
+			$near = array_filter(
+				['start' => strtotime('-1 week', $ts), 'end' => strtotime('+1 week', $ts)],
+				fn(int $nearTs) => (isset($eCultivation['otherTasks'][$nearTs]) or ($aside === FALSE and isset($crowded[$nearTs])))
+			);
 
-				foreach($items as ['action' => $eAction, 'status' => $status]) {
-					$h .= '<span class="series-plan-dot util-tooltip'.($status === Task::TODO ? ' series-plan-todo' : '').'" data-tooltip="'.$tooltip.'" style="'.\util\ColorUi::getBadgeStyle($eAction['color']).'"></span>';
+			$cTaskWeek = new \Collection();
+
+			$h .= '<div class="series-plan-dots'.($aside ? ' series-plan-dots-aside' : '').'" data-series-plan-dots="'.count($items).'" data-series-plan-dots-near="'.implode(' ', array_keys($near)).'" style="'.new PlaceUi()->getPositionStyle($startTs, $stopTs, $ts, $ts + 7 * 86400).'">';
+
+				foreach($items as ['action' => $eAction, 'status' => $status, 'cTask' => $cTask]) {
+
+					$cTaskMovable = $cTask->find(fn($eTask) => ($editable and $this->isPlanMovable($eTask)));
+					$cTaskWeek->appendCollection($cTaskMovable);
+
+					$h .= $this->getPlanDot($status === Task::TODO ? ' series-plan-todo' : '', $tooltip, $cTaskMovable, \util\ColorUi::getBadgeStyle($eAction['color']));
+
 				}
 
 				if(count($items) > 1) {
-					$h .= '<span class="series-plan-dot series-plan-dot-many util-tooltip" data-tooltip="'.$tooltip.'"></span>';
+					$h .= $this->getPlanDot(' series-plan-dot-many'.(in_array(Task::TODO, array_column($items, 'status')) ? ' series-plan-todo' : ''), $tooltip, $cTaskWeek);
 				}
 
 			$h .= '</div>';
@@ -4401,6 +4480,20 @@ class CultivationUi {
 		}
 
 		return $h;
+
+	}
+
+	/** Un petit point de la frise, qui se tire quand il porte des interventions à emmener (`Series.startTaskShift()`). */
+	protected function getPlanDot(string $class, string $tooltip, \Collection $cTaskMovable, string $style = ''): string {
+
+		if($cTaskMovable->notEmpty()) {
+			$class .= ' series-item-timeline-event-movable';
+			$target = 'data-task="'.implode(' ', $cTaskMovable->getIds()).'" data-week="'.$cTaskMovable->first()['plannedWeek'].'" ';
+		} else {
+			$target = '';
+		}
+
+		return '<span class="series-plan-dot util-tooltip'.$class.'" '.$target.'data-tooltip="'.$tooltip.'"'.($style === '' ? '' : ' style="'.$style.'"').'></span>';
 
 	}
 
@@ -4677,7 +4770,7 @@ class CultivationUi {
 			$h .= '<div class="crop-item-header">';
 
 				$h .= '<div class="crop-item-title">';
-					$h .= \plant\PlantUi::getVignette($ePlant, '3rem').' ';
+					$h .= \plant\PlantUi::getVignette($ePlant, '3rem');
 					$h .= '<h2>';
 						$h .= \plant\PlantUi::link($ePlant);
 						$h .= \sequence\CropUi::start($eCultivation, $cActionMain, fontSize: '0.7em');
@@ -4692,7 +4785,7 @@ class CultivationUi {
 							$h .= '<a data-dropdown="bottom-end" class="btn btn-color-primary dropdown-toggle">'.\Asset::icon('calendar-plus').'</a>';
 							$h .= '<div class="dropdown-list">';
 								$h .= '<div class="dropdown-title">'.encode($ePlant['name']).'</div>';
-								$h .= '<a href="'.encode(\planning\TaskCreateUi::url($eSeries['structure'], 'taskWeek', \Clock::week(), status: Task::TODO, eSeries: $eSeries, origin: 'serie', eCultivation: $eCultivation)).'" class="dropdown-item">'.s("Planifier une future intervention").'</a>';
+								$h .= '<a href="'.encode(\planning\TaskCreateUi::url($eSeries['structure'], 'taskWeek', \Clock::week(), status: Task::TODO, eSeries: $eSeries, origin: 'serie', eCultivation: $eCultivation)).'" class="dropdown-item">'.s("Planifier une intervention").'</a>';
 								$h .= '<a href="'.encode(\planning\TaskCreateUi::url($eSeries['structure'], 'taskWeek', \Clock::week(), status: Task::DONE, eSeries: $eSeries, origin: 'serie', eCultivation: $eCultivation)).'" class="dropdown-item">'.s("Ajouter une intervention déjà réalisée").'</a>';
 								$h .= '<a href="'.encode(\planning\TaskCreateUi::url($eSeries['structure'], 'taskWeek', \Clock::week(), $cActionMain[ACTION_RECOLTE], status: Task::DONE, eSeries: $eSeries, origin: 'serie', eCultivation: $eCultivation)).'" class="dropdown-item">'.s("Saisir une récolte").'</a>';
 							$h .= '</div>';
@@ -4746,12 +4839,13 @@ class CultivationUi {
 
 				if($eCultivation['cSlice']->notEmpty()) {
 
-					$sum = $eCultivation['cSlice']->sum('partPercent');
+					// Une somme de nombres à virgule laisse un résidu : 33,4 + 33,3 + 33,3 fait 99,99999999999999
+					$sum = round($eCultivation['cSlice']->sum('partPercent'), 2);
 
 					if($sum < 100) {
-						$infos[] = s("La production couvre {value} % de l'assolement.", $sum);
+						$infos[] = s("Les variétés couvrent {value} % de l'assolement.", \util\TextUi::number($sum, NULL));
 					} else if($sum > 100) {
-						$infos[] = \Asset::icon('exclamation-circle').'  '.s("La production couvre plus de 100 % de l'assolement.");
+						$infos[] = \Asset::icon('exclamation-circle').'  '.s("Les variétés couvrent plus de 100 % de l'assolement.");
 					}
 
 				}
@@ -4761,7 +4855,7 @@ class CultivationUi {
 			case Cultivation::LENGTH :
 
 				if($eCultivation['series']['use'] === Series::BLOCK) {
-					$infos[] = \Asset::icon('exclamation-circle').'  '.s("Les variétés ont été réparties au mL alors que la culture est sur surface au libre au m².");
+					$infos[] = \Asset::icon('exclamation-circle').'  '.s("La répartition des variétés est en mL, alors que la série est en surface libre, au m².");
 				} else {
 
 					$sum = $eCultivation['cSlice']->sum('partLength');
@@ -4772,7 +4866,7 @@ class CultivationUi {
 						$sum !== $limit
 					) {
 
-						$text = s("La production couvre {value} / {limit} mL.", ['limit' => $limit, 'value' => $sum]);
+						$text = s("Les variétés couvrent {value} / {limit} mL.", ['limit' => $limit, 'value' => $sum]);
 
 						if($sum < $limit) {
 							$infos[] = $text;
@@ -4788,7 +4882,7 @@ class CultivationUi {
 			case Cultivation::AREA :
 
 				if($eCultivation['series']['use'] === Series::BED) {
-					$infos[] = \Asset::icon('exclamation-circle').'  '.s("Les variétés ont été réparties au m³ alors que la culture est sur planches au mL.");
+					$infos[] = \Asset::icon('exclamation-circle').'  '.s("La répartition des variétés est en m², alors que la série est en planches, au mL.");
 				} else {
 
 					$sum = $eCultivation['cSlice']->sum('partArea');
@@ -4799,7 +4893,7 @@ class CultivationUi {
 						$sum !== $limit
 					) {
 
-						$text = s("La production couvre {value} / {limit} m².", ['limit' => $limit, 'value' => $sum]);
+						$text = s("Les variétés couvrent {value} / {limit} m².", ['limit' => $limit, 'value' => $sum]);
 
 						if($sum < $limit) {
 							$infos[] = $text;
@@ -4857,7 +4951,7 @@ class CultivationUi {
 						$limit !== NULL and
 						$sum !== $limit
 					) {
-						$infos[] = \Asset::icon('exclamation-circle').'  '.s("La production demande {limit} plateaux de semis mais vous avez réparti les variétés sur {value} plateaux.", ['limit' => $limit, 'value' => $sum]);
+						$infos[] = \Asset::icon('exclamation-circle').'  '.s("La production demande {limit} mais vous avez réparti les variétés sur {value}.", ['limit' => p("{value} plateau de semis", "{value} plateaux de semis", $limit), 'value' => p("{value} plateau", "{value} plateaux", $sum)]);
 					}
 
 					$tools = array_merge(...$cTask
@@ -5232,7 +5326,7 @@ class CultivationUi {
 	 */
 	public function getFrise(\util\FormUi $form, Cultivation $eCultivation, \Collection $cAction, string $suffix, bool $itinerary = FALSE): string {
 
-		$eCultivation->expects(['plant', 'seedling', 'durations', 'series' => ['season', 'structure'], 'actionsTools', 'cToolFrise']);
+		$eCultivation->expects(['plant', 'seedling', 'durations', 'series' => ['season', 'structure'], 'actionsTools', 'actionsToolsTaken', 'cToolFrise']);
 
 		// Les semaines de la frise se comptent au rang de UtilWeekSet, semaine 53 comprise
 		\Asset::js('util', 'week.js');
@@ -5258,7 +5352,6 @@ class CultivationUi {
 			// Sous le rail, comme au plan de culture : la semaine de chaque étape et l'écart entre deux (SeriesWrite.renderMarks())
 			'mark' => s("s{week}", ['week' => '{week}']),
 			'span' => s("{value}\u{00A0}sem.", ['value' => '{value}']),
-			'from' => s("à partir du {date}", ['date' => '{date}']),
 			'until' => s("jusqu'au {date}", ['date' => '{date}']),
 			'dayFirst' => s("1er"),
 			'farms' => s("{value} fermes en {month}", ['value' => '{value}', 'month' => '{month}']),
@@ -5392,7 +5485,7 @@ class CultivationUi {
 				// La tuile grisée reprend le corps des vraies tuiles de saisie (getFriseActionTile())
 				$tiles[] = \main\DesignUi::getFigureQuick(
 					'<div class="series-write-tile-value"><span class="series-write-week series-write-locked-line">&#8203;'.\main\DesignUi::getLockedTitle(8).'</span></div>',
-					\main\DesignUi::getLegendItem($label, \main\DesignUi::getLockedBar(1)),
+					\main\DesignUi::getLegendItem($label, \main\DesignUi::getLockedBar(1), 'series-write-tile-name'),
 					labelTop: TRUE,
 					more: ($position === 2) ? '<div class="font-sm series-write-locked-line">&#8203;'.\main\DesignUi::getLockedBar(14).'</div>' : '',
 					class: 'util-figure-top-plain series-write-tile'
@@ -5456,7 +5549,6 @@ class CultivationUi {
 			'ranges' => s("Semaines {ranges}{year}", ['ranges' => '{ranges}', 'year' => '{year}']),
 			'rangesShort' => s("s{ranges}{year}", ['ranges' => '{ranges}', 'year' => '{year}']),
 			// Une semaine d'itinéraire n'a pas de date
-			'from' => '',
 			'until' => '',
 			'years' => $years,
 			'yearsTile' => [
@@ -5538,7 +5630,7 @@ class CultivationUi {
 			array_unshift($groups, [s("Proposées"), $proposed]);
 		}
 
-		$groups[] = [s("Autres"), ($durations !== NULL and $durations['places'] !== [] and array_key_exists('all', $proposed) === FALSE) ? ['all' => s("Toutes les fermes"), 'none' => s("Aucune")] : ['none' => s("Aucune")]];
+		$groups[] = [s("Autres"), ($durations !== NULL and $durations['places'] !== [] and array_key_exists('all', $proposed) === FALSE) ? ['all' => s("Toutes les fermes"), 'none' => s("Ne pas proposer de semaines")] : ['none' => s("Ne pas proposer de semaines")]];
 
 		// Sans choix, la première source, comme le premier choix d'un menu
 		$selected = $fromSequence ? 'sequence' : array_key_first($groups[0][1]);
@@ -5560,7 +5652,7 @@ class CultivationUi {
 		// le nom d'une étape sur sa tuile, le nom de l'assistant et l'interrupteur qui l'allume ; dessous, éteint, ce qu'il
 		// apporte, et allumé, la source qu'il suit (SeriesWrite.renderSource()). La liste suit le lien qui l'ouvre, sans
 		// quoi Lime.Dropdown ne la trouve pas
-		$head = '<div class="flex-justify-space-between flex-align-center">';
+		$head = '<div class="series-write-source-head flex-justify-space-between flex-align-center">';
 			// Une icône devant un libellé, sans marque à légender : util-legend-item n'en prend que l'alignement, ce n'est pas une légende
 			$head .= '<span class="util-legend-item">'.\Asset::icon('magic').s("Assistant").'</span>';
 			$head .= \util\TextUi::switch(['class' => 'field-switch-sm', 'data-series-write-source-activate' => ''], $assistant, s("Oui"), s("Non"));
@@ -5646,19 +5738,22 @@ class CultivationUi {
 				}
 				$more .= self::getFriseErase();
 			$more .= '</div>';
+			if($itinerary === FALSE) {
+				$more .= $this->getFriseTaken($eCultivation, $eCultivation['actionsToolsTaken'][$fqn] ?? []);
+			}
 		}
 		// L'état d'une étape qui ne se déplace plus vient sous sa date, en bas de la tuile : dans l'intitulé, il
 		// le ferait passer à la ligne, et la valeur ne s'alignerait plus sur celle de la tuile voisine
 		if($implantation['done']) {
 			$more .= '<div class="util-annotation series-write-tile-state"><span class="badge badge-success badge-dot">'.s("Fait").'</span></div>';
 		} else if($implantation['writable'] === FALSE) {
-			$more .= '<div class="util-annotation series-write-tile-state">'.\Asset::icon('lock-fill').' '.($itinerary ? s("À déplacer depuis les interventions") : s("À déplacer depuis le planning")).'</div>';
+			$more .= '<div class="util-annotation series-write-tile-state">'.\Asset::icon('lock-fill').' '.($itinerary ? s("Déplaçable depuis les interventions") : s("Déplaçable depuis le planning")).'</div>';
 		}
 
 		// Une étape faite garde sa marque pleine sur le rail, les autres sont prévues (SeriesWrite.renderExpected())
 		$h = \main\DesignUi::getFigureQuick(
 			'<div class="series-write-tile-value">'.$value.'</div>',
-			\main\DesignUi::getLegendItem(self::getActionsTileLabels()[$fqn], \main\DesignUi::getLegendMark('series-write-mark', '--series-write-color: '.$eAction['color'])),
+			\main\DesignUi::getLegendItem(self::getActionsTileLabels()[$fqn], \main\DesignUi::getLegendMark('series-write-mark', '--series-write-color: '.$eAction['color']), 'series-write-tile-name'),
 			labelTop: TRUE,
 			more: $more,
 			attributes: [
@@ -5696,12 +5791,12 @@ class CultivationUi {
 			$more = '<div class="util-annotation" data-series-write-date></div><div class="series-write-tile-foot">'.self::getFriseErase().'</div>';
 		} else {
 			$value = '<span class="series-write-week" data-series-write-week></span><div class="hide">'.$field.'</div>';
-			$more = '<div class="util-annotation" data-series-write-date></div><div class="util-annotation series-write-tile-state">'.\Asset::icon('lock-fill').' '.s("À déplacer depuis les interventions").'</div>';
+			$more = '<div class="util-annotation" data-series-write-date></div><div class="util-annotation series-write-tile-state">'.\Asset::icon('lock-fill').' '.s("Déplaçable depuis les interventions").'</div>';
 		}
 
 		$h = \main\DesignUi::getFigureQuick(
 			'<div class="series-write-tile-value">'.$value.'</div>',
-			\main\DesignUi::getLegendItem(s("Récolte"), \main\DesignUi::getLegendMark('series-write-mark', '--series-write-color: var(--harvest)')),
+			\main\DesignUi::getLegendItem(s("Récolte"), \main\DesignUi::getLegendMark('series-write-mark', '--series-write-color: var(--harvest)'), 'series-write-tile-name'),
 			labelTop: TRUE,
 			more: $more,
 			attributes: [
@@ -5774,7 +5869,7 @@ class CultivationUi {
 			'query' => $query,
 			'results' => $results
 		] = $form->autocomplete($name.'[]', '/work/tool:query', ['action' => $eAction['id'], 'structure' => $eCultivation['series']['structure']['id'], 'create' => TRUE, 'autocomplete' => $id.'-tools'], '#'.$id.'-tools', $cTool->makeArray(fn(\work\Tool $eTool) => \work\ToolUi::getAutocomplete($eTool)), FALSE, FALSE, [
-			'placeholder' => s("Ajoutez du matériel"),
+			'placeholder' => s("Nom du matériel…"),
 			'data-autocomplete-id' => 'tool',
 			'data-autocomplete-width' => 'group'
 		]);
@@ -5799,6 +5894,24 @@ class CultivationUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Le matériel que l'étape retire, sous celui qu'elle pose. Il se choisit dans l'intervention : la tuile le montre, sans
+	 * lien ni vignette, dans la largeur qu'elle a.
+	 */
+	private function getFriseTaken(Cultivation $eCultivation, array $taken): string {
+
+		$cTool = \work\ToolUi::getTaken($eCultivation['cToolFrise'], $taken);
+
+		if($cTool->empty()) {
+			return '';
+		}
+
+		$names = $cTool->makeArray(fn(\work\Tool $eTool) => \work\ToolUi::getTakenName($eTool, $taken[$eTool['id']]));
+
+		return '<div class="util-annotation text-break series-write-tools-taken">'.s("À retirer").' '.implode(', ', $names).'</div>';
 
 	}
 
@@ -5876,7 +5989,7 @@ class CultivationUi {
 			'harvestMonthsExpected' => s("Mois de récolte attendus"),
 			'harvestWeeks' => s("Semaines de récolte"),
 			'harvestWeeksExpected' => s("Semaines de récolte attendues"),
-			'createdAt' => s("Créé le"),
+			'createdAt' => s("Créée le"),
 		]);
 
 		switch($property) {

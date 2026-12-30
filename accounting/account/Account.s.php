@@ -69,7 +69,8 @@ class AccountSetting extends \Settings {
 	const CAPITAL_UNCALLED_CLASS = '1011'; // Capital souscrit - non appelé
 	const CAPITAL_CALLED_PAID_CLASS = '1013'; // Capital souscrit - appelé, versé
 	const SHAREHOLDERS_UNCALLED_CAPITAL_CLASS = '109'; // Actionnaires : capital souscrit - non appelé
-	const OWNER_S_ACCOUNT_CLASS = 108; // Compte de l'exploitant
+	const OWNER_S_ACCOUNT_CLASS = 108; // Compte de l'exploitant ; dotations consomptibles au plan des associations
+	const ENDOWMENT_CLASSES = ['1081', '1089']; // Dotation consomptible et sa part inscrite au résultat, au plan des associations
 	const LEGAL_RESERVE_CLASS = '1061'; // Réserve légale
 	const RETAINED_EARNINGS_CLASS = 11; // Report à nouveau
 	const PROFIT_RETAINED_CLASS = '110';
@@ -77,6 +78,7 @@ class AccountSetting extends \Settings {
 	const RESULT_CLASS = 12; // Résultat
 	const PROFIT_RESULT_CLASS = '120';
 	const LOSS_RESULT_CLASS = '129';
+	const INTERIM_DIVIDEND_CLASS = '1209'; // Acomptes sur dividendes, soldés avec l'affectation du résultat
 	const GRANT_ASSET_CLASS = '13';
 	const REGULATED_PROVISIONS_CLASS = '14';
 	const EQUIPMENT_GRANT_CLASS = '131'; // Subventions d'équipement octroyée
@@ -90,7 +92,10 @@ class AccountSetting extends \Settings {
 
 	const WAITING_ACCOUNT_CLASS = 47; // Comptes d'attente
 	const WAITING_ACCOUNT_SUBCLASS = 471; // Compte d'attente
-	const OTHER_DEBTORS_CREDITORS_ACCOUNT_SUBCLASS = 467; // Autres comptes débiteurs ou créditeurs
+	const OTHER_DEBTORS_CREDITORS_ACCOUNT_SUBCLASS = 467; // Divers comptes débiteurs et produits à recevoir (PCG, art. 1121-1)
+	const OTHER_CREDITORS_ACCOUNT_SUBCLASS = 468; // Divers comptes créditeurs et charges à payer (PCG, art. 1121-1)
+	const MISCELLANEOUS_DEBTORS_CLASS = '4671'; // Débiteurs divers, au plan des associations
+	const VOLUNTEER_EXPENSES_CLASS = '4681'; // Frais des bénévoles, au plan des associations
 	const WAITING_ACCOUNT_CLASSES = [470, 471, 472, 473]; // Comptes d'attente
 	const OTHER_THIRD_PARTY_CLASS = '46'; // Débiteurs divers et créditeurs divers
 
@@ -206,6 +211,7 @@ class AccountSetting extends \Settings {
 	const VAT_SELL_CLASS_ACCOUNT = '44571'; // TVA collectée
 	const TAXES_TO_PAY_CLASS = '438'; // État - charges à payer
 	const TAXES_TO_GET_CLASS = '439'; // État - produits à recevoir
+	const DIVIDEND_CLASS = '457'; // Associés, dividendes à payer
 	const ASSOCIATE_ACCOUNT_CLASS = '455'; // Compte courant d'associé
 	const ASSOCIATE_ACCOUNT_PRINCIPAL_CLASS = '4551'; // Compte courant d'associé
 	const ASSOCIATE_ACCOUNT_BLOCKED_CLASS = '4552'; // Comptes bloqués d'associés au plan agricole (règlement ANC 2020-04, art. 131-1)
@@ -250,6 +256,7 @@ class AccountSetting extends \Settings {
 	const CHARGE_COMMISSION_ACCOUNT_CLASS = 6222; // Commissions et courtages sur ventes
 	const CHARGE_FEES_ACCOUNT_CLASS = '622'; // Rémunérations d'intermédiaires et honoraires
 	const CHARGE_BANK_ACCOUNT_CLASS = 627;
+	const CHARGE_BANK_SAFE_ACCOUNT_CLASS = '6276'; // Location de coffres
 	const CHARGE_BANK_INTERESTS_ACCOUNT_CLASS = 661;
 	// Les intérêts que porte le tableau d'amortissement d'un emprunt. Au plan agricole, 6614 (crédits de
 	// campagne), 6616 (participations), 6617 (crédits fournisseurs) et 6618 (agios) n'y figurent pas ; au
@@ -269,6 +276,7 @@ class AccountSetting extends \Settings {
 	const CHARGE_ASSET_NET_VALUE_CLASS = '657'; // VNC
 	const CHARGE_BAD_DEBT_CLASS = '654'; // Pertes sur créances irrécouvrables
 	const CHARGE_JOINT_RESULT_CLASS = '655'; // Quote-part de résultat sur opérations faites en commun
+	const CHARGE_PENALTY_CLASS = '6582'; // Pénalités, amendes fiscales et pénales
 	const CHARGE_EXCHANGE_LOSS_CLASS = '656'; // Pertes de change sur créances et dettes commerciales
 	const CHARGE_FINANCIAL_EXCHANGE_LOSS_CLASS = '666'; // Pertes de change financières
 	const CHARGE_FINANCIAL_ASSET_DISPOSAL_CLASS = '667'; // Charges sur cessions d'éléments financiers
@@ -306,7 +314,9 @@ class AccountSetting extends \Settings {
 	const PRODUCT_SELF_CONSUMPTION_ACCOUNT_CLASS = 73;
 	const OLD_PRODUCT_SELF_CONSUMPTION_ACCOUNT_CLASS = 726;
 	const PRODUCT_OTHER_ACCOUNT_CLASS = 75;
+	const PRODUCT_ROYALTY_CLASS = '751'; // Redevances pour concessions, brevets, licences, marques, droits et valeurs similaires
 	const PRODUCT_OTHER_CLASS = '758'; // Indemnités et autres produits
+	const PRODUCT_VOLUNTEER_WAIVER_CLASS = '75412'; // Abandons de frais par les bénévoles, au plan des associations
 	const PRODUCT_FINANCIAL_ACCOUNT_CLASS = 76;
 	const PRODUCT_EXCEPTIONAL_ACCOUNT_CLASS = 77;
 	const PRODUCT_AMORTIZATION_OPERATING_ACCOUNT_CLASS = 781;
@@ -320,6 +330,7 @@ class AccountSetting extends \Settings {
 	const PRODUCT_FINANCIAL_ASSETS_CLASS = 762; // Produits des immos financières
 	const PRODUCT_OTHER_RECEIVEABLE_CLASS = 763; // Revenus des autres créances
 	const PRODUCT_OTHER_FINANCIAL_ACCOUNT_CLASS = 768; // Autres produits financiers
+	const PRODUCT_FINANCIAL_EXCHANGE_GAIN_CLASS = '766'; // Gains de change financiers
 	const PRODUCT_SECURITIES_CLASS = '764'; // Revenus des valeurs mobilières de placement
 	const PRODUCT_REVERSAL_CLASS = '78'; // Reprises sur amortissements, dépréciations et provisions
 	const PRODUCT_CHARGE_TRANSFER_CLASS = '79'; // Transferts de charges
@@ -353,6 +364,7 @@ class AccountSetting extends \Settings {
 	const THIRD_ACCOUNT_RECEIVABLE_DEPRECIATION_CLASS = '491'; // Dépréciations des comptes de clients
 	const THIRD_ACCOUNT_RECEIVABLE_TO_GET_CLASS = '4181';
 	const THIRD_ACCOUNT_RECEIVABLE_DEPOSIT_CLASS = '419';
+	const CHARGE_ADVERTISING_ACCOUNT_CLASS = '623';
 	const THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS = '4191';
 	const THIRD_ACCOUNT_GRANT_TO_GET_CLASS = '441'; // État - subventions à recevoir
 	const STATE_PRODUCT_TO_RECEIVE_CLASS = '4482'; // État - Produits à recevoir
@@ -398,8 +410,9 @@ class AccountSetting extends \Settings {
 	 * Comptes de charge qui correspondent à des prestations de services, par plan comptable.
 	 *
 	 * Sert à ventiler une opération autoliquidée entre acquisition intracommunautaire de biens
-	 * (CGI, art. 256 bis) et achat de prestations auprès d'un assujetti non établi en France
-	 * (art. 283-2), qui ne se déclarent pas sur la même ligne du CERFA.
+	 * (CGI, art. 256 bis ; repris au 1er janvier 2027 par CIBS, art. L211-5, et CIBS, art. L211-52) et achat de
+	 * prestations auprès d'un assujetti non établi en France (art. 283-2 ; repris au 1er janvier 2027 par
+	 * CIBS, art. L215-5), qui ne se déclarent pas sur la même ligne du CERFA.
 	 *
 	 * ⚠️ Le même numéro n'a pas le même sens d'un plan à l'autre : le 604 est « Achats d'études et
 	 * prestations de services » au plan général, mais « Achat d'animaux » au plan agricole. D'où
@@ -467,6 +480,9 @@ class AccountSetting extends \Settings {
 
 	const VAT_RULES_ACCOUNTS = [
 		\journal\Operation::VAT_0 => [
+			// La location d'un coffre est imposable de plein droit, à la différence des autres services bancaires
+			// (BOI-TVA-SECT-50-10-20) : l'exclusion précède le 627, que la table lit dans l'ordre.
+			'!'.self::CHARGE_BANK_SAFE_ACCOUNT_CLASS,
 			self::CHARGE_INSURANCE_ACCOUNT_CLASS, self::CHARGE_BANK_ACCOUNT_CLASS, self::CHARGE_BANK_INTERESTS_ACCOUNT_CLASS, self::CHARGE_RECEIVABLE_LOSS_ACCOUNT_CLASS,
 			self::CHARGE_OTHER_FINANCIAL_ACCOUNT_CLASS,
 			// La cession de titres et d'immobilisations financières est exonérée (article 261 C du CGI, 1°, e, puis
@@ -474,19 +490,25 @@ class AccountSetting extends \Settings {
 			// 7674), dont l'exonération dépend de ce que le jeton donne : cette raison ne vaut pas pour elles.
 			self::CHARGE_FINANCIAL_ASSET_DISPOSAL_CLASS, self::PRODUCT_FINANCIAL_ASSET_DISPOSAL_CLASS,
 			self::PRODUCT_INVESTMENTS_CLASS, self::PRODUCT_FINANCIAL_ASSETS_CLASS, self::PRODUCT_OTHER_RECEIVEABLE_CLASS, self::PRODUCT_OTHER_FINANCIAL_ACCOUNT_CLASS,
-			// Les intérêts des valeurs mobilières de placement sont exonérés (article 261 C du CGI, 1°, a), et un
-			// dividende ne rémunère aucune opération : aucun des deux n'est collecté
+			// Les intérêts des valeurs mobilières de placement sont exonérés (article 261 C du CGI, 1°, a ; repris au
+			// 1er janvier 2027 par CIBS, art. L213-137), et un dividende ne rémunère aucune opération : aucun des deux n'est
+			// collecté
 			self::PRODUCT_SECURITIES_CLASS,
 			// Une cotisation de mutuelle paie une couverture : c'est une opération d'assurance, exonérée (article
-			// 261 C du CGI, 2°), et non hors champ comme le reste du 645. Lue avant VAT_HC, l'entrée l'emporte.
+			// 261 C du CGI, 2° ; repris au 1er janvier 2027 par CIBS, art. L213-129), et non hors champ comme le reste du 645.
+			// Lue avant VAT_HC, l'entrée l'emporte.
 			self::EMPLOYEE_MUTUAL_CHARGE_CLASS,
 		],
 		\journal\Operation::VAT_HC => [
 			self::CAPITAL_AND_RESERVES_CLASS, self::RETAINED_EARNINGS_CLASS, self::RESULT_CLASS, self::GRANT_ASSET_CLASS, self::REGULATED_PROVISIONS_CLASS,
+			// Une redevance perçue paie la concession d'un droit, une prestation de services taxable (article 256 du CGI, IV,
+			// 1°, puis article L211-4 du CIBS au 1er janvier 2027) : l'exclusion précède le 75, que la table lit dans l'ordre.
+			'!'.self::PRODUCT_ROYALTY_CLASS,
 			self::PRODUCT_SUBVENTION_ACCOUNT_CLASS, self::PRODUCT_OTHER_ACCOUNT_CLASS, self::PRODUCT_EXCEPTIONAL_ACCOUNT_CLASS,
 			self::CHARGE_EXCEPTIONAL_ACCOUNT_CLASS, self::FINANCIAL_INTERNAL_TRANSFER_CLASS,
 			// Une cotisation sociale obligatoire de l'exploitant ne paie aucune livraison ni aucune prestation : elle
-			// n'est pas une opération à titre onéreux au sens de l'article 256 du CGI, I, et aucune TVA ne s'y déduit
+			// n'est pas une opération à titre onéreux (article 256 du CGI, I ; repris au 1er janvier 2027 par
+			// CIBS, art. L211-10), et aucune TVA ne s'y déduit
 			self::PERSONAL_SOCIAL_CHARGE_CLASS,
 			// La classe 6 rangerait salaires et cotisations des salariés en TVA déductible. Le salarié n'agit pas de
 			// manière indépendante (article 256 A du CGI, puis article L211-22 du CIBS au 1er janvier 2027), et
@@ -508,6 +530,8 @@ class AccountSetting extends \Settings {
 			self::CHARGE_STAFF_REFUND_CLASS, self::CHARGE_WORKS_COUNCIL_CLASS,
 			self::CHARGE_BAD_DEBT_CLASS, self::CHARGE_JOINT_RESULT_CLASS, self::CHARGE_EXCHANGE_LOSS_CLASS, self::CHARGE_ASSET_NET_VALUE_CLASS,
 			self::CHARGE_FINANCIAL_EXCHANGE_LOSS_CLASS,
+			// Une amende ne paie aucun service, et un gain de change n'est le prix d'aucune opération (mêmes articles)
+			self::CHARGE_PENALTY_CLASS, self::PRODUCT_FINANCIAL_EXCHANGE_GAIN_CLASS,
 		],
 		\journal\Operation::VAT_HCA => [self::CAPITALIZED_PRODUCTION_ACCOUNT_CLASS, self::PRODUCT_SELF_CONSUMPTION_ACCOUNT_CLASS],
 		\journal\Operation::VAT_STD_COLLECTED => ['!'.self::PRODUCT_ESCOMPTES_ACCOUNT_CLASS, self::PRODUCT_ACCOUNT_CLASS, self::CHARGE_ESCOMPTES_ACCOUNT_CLASS, self::VAT_SELL_CLASS_PREFIX],

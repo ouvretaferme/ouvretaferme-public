@@ -18,7 +18,21 @@ class ApiSetting extends \Settings {
 	const RATE_LIMIT_USER_MINUTE = 300;
 	const RATE_LIMIT_USER_DAY = 2000;
 
+	/* Le nombre d'appels refusés pour quota que le journal garde, par jour et par compteur (`RateLimitLib::acceptLog()`),
+	   et celui des appels d'un jeton qui n'ouvre plus l'API (`RateLimitLib::acceptLogDead()`). Assez pour que la structure
+	   y voie son intégration bloquée, et l'appelant reçoit le même refus au-delà. */
+	const RATE_LIMIT_LOG_DAY = 500;
+
+	/* Le quota ne compte rien en dev, où tous les tests appellent sous la même structure. Une propriété et non une
+	   constante, pour qu'un test la mette à la valeur de la production. */
+	public static bool $rateLimitActive = (LIME_ENV !== ENV_DEV);
+
 	const IS_API_ACTIVE = TRUE;
+
+	/* La démonstration OAuth (`page/demo.p.php`) ne s'ouvre qu'en dev : elle mène au client `test-client`, qu'aucune
+	   autre installation ne déclare. Une propriété et non une constante, pour qu'un test la remette à la valeur de la
+	   production. */
+	public static bool $demoOpen = (LIME_ENV === ENV_DEV);
 
 	/* L'écriture s'ouvre après la lecture, et d'abord aux seules références que l'application désigne
 	   (ApiInternalData::acceptScope()). Fermée, elle refuse tout scope *:write à l'appel, ce qui vaut
@@ -42,7 +56,7 @@ class ApiSetting extends \Settings {
 	/* L'envoi. Un abonnement reçoit au plus `WEBHOOK_RATE_LIMIT_MINUTE` messages par minute, l'excédent
 	   attend la minute suivante. Une structure demande au plus `WEBHOOK_CHALLENGE_LIMIT_HOUR` défis et
 	   messages d'essai par heure, tous hôtes confondus. Après `WEBHOOK_TIMEOUTS` délais dépassés de suite,
-	   rien ne se connecte à l'adresse pendant `WEBHOOK_POSTPONE_MINUTES` minutes. Un abonnement en échec
+	   aucun message de l'abonnement ne part pendant `WEBHOOK_POSTPONE_MINUTES` minutes. Un abonnement en échec
 	   depuis `WEBHOOK_FAILURE_DAYS` jours est coupé, et ses administrateurs sont prévenus
 	   `WEBHOOK_TOKEN_NOTICE_DAYS` jours avant l'expiration de sa clé. Une série d'échecs ouverte depuis
 	   `WEBHOOK_FAILING_NOTICE_DAYS` jours fait partir l'e-mail aux administrateurs et dit l'abonnement en
@@ -54,6 +68,25 @@ class ApiSetting extends \Settings {
 	const WEBHOOK_FAILURE_DAYS = 5;
 	const WEBHOOK_FAILING_NOTICE_DAYS = 1;
 	const WEBHOOK_TOKEN_NOTICE_DAYS = 30;
+
+	/* Le canal des écrans qui relisent (`LiveLib`). `IS_LIVE_ACTIVE` à FALSE coupe tout le canal : plus
+	   aucune écoute ni aucun événement, et chaque écran retombe sur ses propres relectures. Le témoin du
+	   dernier événement d'un sujet vit `LIVE_WITNESS_SECONDS` secondes, après quoi il se relit en base. */
+	const IS_LIVE_ACTIVE = TRUE;
+	const LIVE_WITNESS_SECONDS = 86400;
+
+	private static bool $liveActive = self::IS_LIVE_ACTIVE;
+
+	public static function isLiveActive(): bool {
+		return self::$liveActive;
+	}
+
+	/**
+	 * Seuls les tests la posent, pour éprouver un canal coupé : le produit ne la change que par la constante.
+	 */
+	public static function setLiveActive(bool $active): void {
+		self::$liveActive = $active;
+	}
 
 	/* Utilisé pour identifier les accès API sans OAuth */
 	const PERSONAL_CLIENT_ID = 'personal-access';
@@ -141,8 +174,9 @@ class ApiSetting extends \Settings {
 
 	/**
 	 * Celui d'un poste est écrit dans son secret.c.php, que git ne suit pas et que le dépôt ne peut donc pas compléter :
-	 * ce qu'il ne dit pas vaut pour une clé personnelle de la structure, valable, que lisent `AccessToken::isOfficial()`
-	 * et `AccessToken::acceptWebhook()`. Une propriété qu'il pose, ou que pose le décor d'un test, est gardée.
+	 * ce qu'il ne dit pas vaut pour une clé personnelle de la structure, valable, que lisent `AccessToken::isOfficial()`,
+	 * `AccessToken::acceptApi()` et `AccessToken::acceptWebhook()`. Une propriété qu'il pose, ou que pose le décor d'un
+	 * test, est gardée.
 	 */
 	public static function getDevAccessToken(): AccessToken {
 
@@ -155,8 +189,10 @@ class ApiSetting extends \Settings {
 		]);
 
 		$eAccessToken['client']->add([
+			'status' => Client::ACTIVE,
 			'isOfficial' => FALSE,
-			'isPersonal' => TRUE
+			'isPersonal' => TRUE,
+			'isDynamic' => FALSE
 		]);
 
 		return $eAccessToken;
@@ -319,7 +355,7 @@ class ApiSetting extends \Settings {
 	private static ?\Closure $discordNotifier = NULL;
 
 	/**
-	 * `fn(string $to, array $format)`, un e-mail au demandeur.
+	 * `fn(string $to, array $format)`, un e-mail au demandeur. Un compte fermé n'a plus d'adresse, et n'en reçoit pas.
 	 */
 	public static function setMailer(?\Closure $mailer): ?\Closure {
 
@@ -330,9 +366,9 @@ class ApiSetting extends \Settings {
 
 	}
 
-	public static function mail(string $to, array $format): void {
+	public static function mail(?string $to, array $format): void {
 
-		if(self::$mailer !== NULL) {
+		if(self::$mailer !== NULL and $to !== NULL) {
 			(self::$mailer)($to, $format);
 		}
 

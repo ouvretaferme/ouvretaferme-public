@@ -70,12 +70,12 @@ new AdaptativeView('get', function($data, StructureTemplate $t) {
 	$t->nav = 'cash';
 
 	if($data->eRegisterCurrent['operations'] > 0) {
-		$search = new \cash\CashOmniboxUi(\cash\CashUi::isMemberDate(\Clock::date()))->get($data->eRegisterCurrent, $data->search, $data->ccCash->getFound());
+		$search = new \cash\CashOmniboxUi(\cash\CashUi::getPrivateHolder(\Clock::date()))->get($data->eRegisterCurrent, $data->search, $data->ccCash->getFound());
 	} else {
 		$search = '';
 	}
 
-	$t->mainTitle = new \cash\HeaderUi()->getHeader($data->eRegisterCurrent, $search, $data->eProofOrigin);
+	$t->mainTitle = new \cash\HeaderUi()->getHeader($data->eRegisterCurrent, $search, $data->eProofOrigin, $data->monthImport, $data->eFinancialYearImport);
 
 	if($data->openLink) {
 		echo new \cash\HeaderUi()->getLinkOpen($data->eRegisterCurrent);
@@ -112,9 +112,9 @@ new AdaptativeView('get', function($data, StructureTemplate $t) {
 		echo new \cash\HeaderUi()->getPartnerUnlinked($data->eRegisterCurrent);
 
 		if($data->flow) {
-			echo new \cash\CashUi()->getFlowList($data->eRegisterCurrent, $data->ccCash, $data->ccCashDay, $data->search, page: $data->page);
+			echo new \cash\CashUi()->getFlowList($data->eRegisterCurrent, $data->ccCash, $data->search, page: $data->page);
 		} else {
-			echo new \cash\CashUi()->getMonthlyList($data->eRegisterCurrent, $data->ccCash, $data->ccCashDay, $data->selectedMonth, $closing);
+			echo new \cash\CashUi()->getMonthlyList($data->eRegisterCurrent, $data->ccCash, $data->selectedMonth, $closing);
 		}
 
 	} else {
@@ -142,7 +142,7 @@ new AdaptativeView('panel', function($data, PanelTemplate $t) {
 
 	$body = match($data->panel) {
 		'import' => ($data->hasVatGate ? new \financialYear\HasVatUi()->getGate($data->eStructure, $data->eFinancialYearHasVat, $data->eConfiguration, $data->gesture, $data->isHasVatWritable) : '').new \cash\CashUi()->getImport($data->eRegisterCurrent, $data->cCashflow, $data->cInvoice, $data->cSale, $data->cWallet, $data->cInvoicing),
-		'todo' => new \cash\TodoUi()->get($data->eRegisterCurrent, $data->cTodo, $data->nTodo, $data->nTodoPage, $data->todoPage, $data->cSaleIgnored, $data->todoUntil),
+		'todo' => new \cash\TodoUi()->get($data->eRegisterCurrent, $data->todoGroups, $data->cSaleIgnored),
 		'validate' => new \cash\CashUi()->getClosing($data->eRegisterCurrent, $data->ccCash, $data->monthData, $data->search),
 	};
 
@@ -156,21 +156,16 @@ new JsonView('panelEmpty', function($data, AjaxTemplate $t) {
 
 });
 
-// Changer de page dans « À traiter » ne rend que la file, et pose la page dans l'adresse du panneau : un geste
-// sur une de ses lignes recharge le panneau sur cette page
+// « Afficher les autres » laisse sa place aux lignes qu'il annonce. Un groupe vidé entre-temps n'en a plus
 new JsonView('todoList', function($data, AjaxTemplate $t) {
 
-	$todo = new \cash\TodoUi()->get($data->eRegisterCurrent, $data->cTodo, $data->nTodo, $data->nTodoPage, $data->todoPage, $data->cSaleIgnored, $data->todoUntil);
+	$more = '#'.\cash\TodoUi::getMoreId($data->todoGroup);
 
-	// Une file vidée entre-temps par un import ne disparaît pas du panneau : elle dit qu'elle est vide, comme le
-	// panneau ouvert sur une file vide
-	if($todo === '') {
-		$todo = '<div id="cash-todo">'.\cash\HeaderUi::getPanelEmpty('todo').'</div>';
+	if(array_key_exists($data->todoGroup, $data->todoGroups)) {
+		$t->qs($more)->insertAdjacentHtml('beforebegin', new \cash\TodoUi()->getRows($data->eRegisterCurrent, $data->todoGroup, $data->todoGroups[$data->todoGroup]['cElementMore'], $data->eRegisterCurrent->assertTodo() === FALSE));
 	}
 
-	$t->qs('#cash-todo')->outerHtml($todo);
-
-	$t->js()->updateHistory('todo', (string)$data->todoPage);
+	$t->qs($more)->remove();
 
 });
 ?>

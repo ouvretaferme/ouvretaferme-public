@@ -9,10 +9,12 @@ namespace pass;
  * - la facture déjà envoyée à la plateforme porte le remboursement par sa facture électronique et le déclare, réparti
  *   par taux de TVA comme la facture ; le règlement garde l'identifiant de l'événement, qui l'écarte d'un second envoi ;
  * - le remboursement d'une part de l'avoir, noté par la fiche ou rapproché, déclare cette part et non l'avoir entier ;
+ * - cette part se dit « À rembourser », puis « Remboursé », avec son montant dans les deux listes, le reste de l'avoir étant
+ *   déduit ;
  * - deux avoirs envoyés déclarent chacun le sien, et rien ne part avant que les deux soient notés ;
  * - la facture qui n'y est pas encore ne déclare rien, et le règlement reste candidat à son envoi.
  *
- * Les refus qui défont le remboursement sont dans `RefundCashedRollBackTest`.
+ * Une connexion expirée n'empêche pas le remboursement : ses encaissements négatifs attendent la reconnexion.
  *
  * Lancement : dev/test package=pass file=RefundCashed
  */
@@ -141,6 +143,52 @@ class RefundCashedTest extends RefundCashedFixtureTest {
 	}
 
 	/**
+	 * 5 € à rendre sur un avoir transmis de 20 €, dont les 15 € restants sont déduits de ce que doit l'abonnement : la liste
+	 * des ventes et celle des factures disent « À rembourser » et ces 5 €, puis « Remboursé » une fois rendus. Attrape la
+	 * liste des ventes qui propose de choisir un règlement sans dire ce qui est à rendre, et « Remboursé en partie », qui
+	 * annoncerait un reste à rendre.
+	 */
+	public function testPartialRefundShownInLists(): void {
+
+		[$ePass, $eInvoice, $overpaid] = $this->cancelPartial(send: FALSE);
+
+		// Une facture part générée, et celle d'un avoir attend le numéro de celle qu'il corrige
+		self::setGenerated(\selling\InvoiceLib::getById(\selling\SaleLib::getById($ePass['sale']['id'])['invoice']['id']));
+		self::setGenerated($eInvoice);
+		$this->send(\selling\InvoiceLib::getById($eInvoice['id']));
+
+		$this->assertEquals([-20.0, 5.0], [$eInvoice['priceIncludingVat'], $overpaid], 'témoin : un avoir de 20 €, dont 5 € à rendre');
+
+		$input = ['id' => (string)$this->eStructure['id']];
+
+		$assertShown = function(string $expected) use($eInvoice, $input): void {
+
+			$dataSale = $this->getViewData($this->runOpen(fn() => $this->runPage('selling/index', '/ferme/{id}/ventes', 'GET', $input + ['ids' => (string)first($eInvoice['sales'])])));
+			$dataInvoice = $this->getViewData($this->runOpen(fn() => $this->runPage('selling/index', '/ferme/{id}/factures', 'GET', $input + ['ids' => (string)$eInvoice['id']])));
+
+			foreach([
+				'la liste des ventes' => ['td.sale-item-payment-type', fn() => new \selling\SaleUi()->getListSales($dataSale->eStructure, $dataSale->cSale, $dataSale->search, cPaymentMethod: $dataSale->cPaymentMethod)],
+				'la liste des factures' => ['td.invoice-list-payment', fn() => new \selling\InvoiceUi()->getList($dataInvoice->cInvoice, $dataInvoice->cPaymentMethod)],
+			] as $list => [$selector, $render]) {
+
+				$payment = self::readRendered($this->findRendered($this->runOpen($render), $selector)->innerHTML);
+
+				// La date du remboursement se lit entre la marque et son montant
+				$this->assertTrue(str_contains(preg_replace('/ le \d{2}\/\d{2}\/\d{4}/', '', $payment), $expected), $list.' : '.$expected.' ('.$payment.')');
+
+			}
+
+		};
+
+		$assertShown('À rembourser 5,00 €');
+
+		$this->assertTrue(PassLib::refundOverpaid($ePass, $this->getRefund()), 'remboursé');
+
+		$assertShown('Remboursé 5,00 €');
+
+	}
+
+	/**
 	 * Un remboursement de l'avoir que le rapprochement bancaire pose sur sa facture électronique, par le même appel que
 	 * lui (`\bank\ReconciliationLib::create()`, `addCollection()` sur la facture électronique) : le règlement porte la
 	 * vente de l'avoir, et l'abonnement le compte. Le décor de pass n'a ni compte bancaire ni opération, d'où l'appel
@@ -184,6 +232,50 @@ class RefundCashedTest extends RefundCashedFixtureTest {
 
 			$this->assertEquals($eInvoice['priceIncludingVat'], $ePayment['amountIncludingVat'], 'chaque avoir reçoit son montant');
 			$this->assertTrue($ePayment['partnerId'] !== NULL, 'et garde son événement');
+
+		}
+
+	}
+
+	public function testRefundPassesWithAnExpiredConnection(): void {
+
+		[$ePass, $cInvoice] = $this->cancelTwoDeliveries();
+
+		$this->isExpired = TRUE;
+
+		$this->assertTrue(PassLib::refundOverpaid($ePass, $this->getRefund()), 'remboursé');
+		$this->assertEquals([], $this->sent, 'rien ne part');
+
+		$this->assertEquals(2, $cInvoice->count(), 'témoin : deux avoirs');
+
+		foreach($cInvoice as $eInvoice) {
+
+			$ePayment = $this->getRefundPayment($eInvoice);
+
+			$this->assertEquals([$eInvoice['priceIncludingVat'], NULL], [$ePayment['amountIncludingVat'], $ePayment['partnerId']], 'chaque avoir reçoit son montant, pas encore déclaré');
+
+			$cOutgoingEvent = \invoicing\OutgoingEvent::model()
+				->select(\invoicing\OutgoingEvent::getSelection())
+				->wherePayment($ePayment)
+				->getCollection();
+
+			$this->assertEquals([[\invoicing\OutgoingEvent::WAITING, \invoicing\OutgoingEventLib::CONNECTION_MISSING]], $cOutgoingEvent->makeArray(fn($eOutgoingEvent) => [$eOutgoingEvent['status'], $eOutgoingEvent['lastError']]), 'et attend la reconnexion');
+
+		}
+
+		$waiting = \invoicing\OutgoingEventLib::getWaitingConnection($this->eStructure);
+
+		$this->assertEquals([0, 2], [$waiting['cashed'] ?? NULL, $waiting['canceled'] ?? NULL], 'la liste des ventes compte deux remboursements');
+
+		// Du 31 août tous les deux, puis le second du 1er septembre
+		foreach([[$cInvoice, '2027-08-31', FALSE], [new \Collection([$cInvoice->last()]), '2027-09-01', TRUE]] as [$cInvoiceDated, $date, $hasDeadline]) {
+
+			// Sans Lib : la date que la plateforme rend avec l'avoir, qu'aucun geste du produit ne change
+			\invoicing\Invoicing::model()
+				->whereId('IN', $cInvoiceDated->getColumnCollection('invoicing')->getIds())
+				->update(['date' => $date]);
+
+			$this->assertEquals($hasDeadline, \invoicing\OutgoingEventLib::getWaitingConnection($this->eStructure)['deadline'] !== NULL, 'une date limite pour un avoir du '.$date);
 
 		}
 

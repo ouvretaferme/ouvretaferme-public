@@ -239,9 +239,7 @@ class MarketFamilyTest extends \dev\ApiTest {
 	 * (pas de grouping avant le rendu) plutôt que de passer par la route, pour rester rapide et
 	 * ne dépendre d'aucune fixture de vente.
 	 *
-	 * `Test::assertError()` (framework/core/Test.php:318) est lui-même cassé (`new \Exception()`
-	 * appelé avec 5 arguments, qui n'en accepte que 3 — jamais utilisé ailleurs dans le dépôt) :
-	 * capture le warning à la main plutôt que de s'y fier.
+	 * Le warning est recueilli pour que le cas juge son texte.
 	 */
 	public function testFamilyTileRaisesWithoutGroupingBeforehand(): void {
 

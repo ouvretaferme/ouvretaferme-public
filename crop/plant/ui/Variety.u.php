@@ -28,20 +28,9 @@ class VarietyUi {
 		return [
 			'class' => 'autocomplete-link',
 			'value' => $name,
-			'itemHtml' => \Asset::icon('check-lg').'<div>'.s("Valider « {value} »", encode($name)).'</div>',
+			'itemHtml' => \Asset::icon('plus-circle').'<div>'.s("Créer « {value} »", encode($name)).'</div>',
 			'itemText' => $name,
 			'id' => 'new',
-		];
-
-	}
-
-	// Une ligne non cliquable : le widget rend un « title » sans identifiant, et un clic dessus ne fait rien.
-	public static function getAutocompleteHint(string $text): array {
-
-		return [
-			'type' => 'title',
-			'itemHtml' => '<div class="autocomplete-hint">'.encode($text).'</div>',
-			'itemText' => $text,
 		];
 
 	}
@@ -88,7 +77,10 @@ class VarietyUi {
 
 	}
 
-	public function displayByPlant(\structure\Structure $eStructure, Plant $ePlant, \Collection $cVariety): \Panel {
+	/**
+	 * `$oepp` vient de `VarietyLib::getOeppReference()` : la culture du référentiel de l'espèce et de chaque variété.
+	 */
+	public function displayByPlant(\structure\Structure $eStructure, Plant $ePlant, \Collection $cVariety, array $oepp): \Panel {
 
 		$h = '';
 
@@ -101,7 +93,8 @@ class VarietyUi {
 
 				$eVariety = new Variety([
 					'structure' => $eStructure,
-					'plant' => $ePlant
+					'plant' => $ePlant,
+					'oeppInherited' => $oepp['plant'][$ePlant['id']],
 				]);
 
 
@@ -111,66 +104,85 @@ class VarietyUi {
 		} else {
 
 			if($eStructure->canManage()) {
-				$h .= '<div class="text-end">';
+				$h .= '<div class="text-end mb-1">';
 					$h .= '<a href="/plant/variety:create?structure='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.s("Nouvelle variété").'</a>';
 				$h .= '</div>';
 			}
 
 			Variety::setQuickAttribute('structure', $eStructure['id']);
 
-			$h .= '<div class="util-overflow-sm stick-xs">';
+			// Au téléphone, la tête ne sert qu'à nommer le poids, qui finit la première rangée de chaque variété
+			$hasWeight = $cVariety->match(fn($eVariety) => (bool)$eVariety['weightSeed1000']);
 
-				$h .= '<table class="tr-even">';
-					$h .= '<thead>';
-						$h .= '<tr>';
-							$h .= '<th>'.s("Nom").'</th>';
-							$h .= '<th>'.s("Fournisseur<br/>de semences").'</th>';
-							$h .= '<th>'.s("Fournisseur<br/>de plants").'</th>';
-							$h .= '<th>'.s("Semences<br/>Poids pour 1000").'</th>';
-							$h .= '<th>'.s("Plants<br/>Nombre pour 1 kg").'</th>';
-							$h .= '<th></th>';
-						$h .= '</tr>';
-					$h .= '</thead>';
+			$h .= '<table class="util-table-stack '.($hasWeight ? 'util-table-stack-headed ' : '').'util-list-cards util-table-stack-bands">';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th class="util-table-stack-headed-subject util-table-stack-card-only">'.s("Variété").'</th>';
+						$h .= '<th class="text-end util-table-stack-card-only">'.self::p('weightSeed1000')->label.'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Nom").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Fournisseur<br/>de semences").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Fournisseur<br/>de plants").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Semences<br/>Poids pour 1000").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Plants<br/>Nombre pour 1 kg").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Culture au registre<br/>phytosanitaire").'</th>';
+						$h .= '<th'.($eStructure->canManage() ? '' : ' class="util-table-stack-table-only"').'></th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
 
-					$h .= '<tbody>';
+				$h .= '<tbody>';
 
-					foreach($cVariety as $eVariety) {
+				foreach($cVariety as $eVariety) {
 
-						$supplierSeed = $eVariety['supplierSeed']->empty() ? \util\TextUi::none() : encode($eVariety['supplierSeed']['name']);
-						$supplierPlant = $eVariety['supplierPlant']->empty() ? \util\TextUi::none() : encode($eVariety['supplierPlant']['name']);
+					$supplierSeed = $eVariety['supplierSeed']->empty() ? \util\TextUi::none() : encode($eVariety['supplierSeed']['name']);
+					$supplierPlant = $eVariety['supplierPlant']->empty() ? \util\TextUi::none() : encode($eVariety['supplierPlant']['name']);
+					$culture = $eVariety['oepp'] ?? $oepp['variety'][$eVariety['id']] ?? $oepp['plant'][$ePlant['id']];
+					$urlUpdate = '/plant/variety:update?structure='.$eStructure['id'].'&id='.$eVariety['id'];
+					$measures = self::getMeasures($eVariety, ($culture === $oepp['plant'][$ePlant['id']]) ? NULL : $culture);
 
-						$h .= '<tr>';
-							$h .= '<td>';
-								$h .= encode($eVariety['name']);
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= $eVariety->quick('supplierSeed', $supplierSeed);
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= $eVariety->quick('supplierPlant', $supplierPlant);
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= $eVariety->quick('weightSeed1000', $eVariety['weightSeed1000'] ? \product\UnitUi::getValue($eVariety['weightSeed1000'], 'gram') : \util\TextUi::none());
-							$h .= '</td>';
-							$h .= '<td>';
-								$h .= $eVariety->quick('numberPlantKilogram', $eVariety['numberPlantKilogram'] ? $eVariety['numberPlantKilogram'] : \util\TextUi::none());
-							$h .= '</td>';
-							$h .= '<td class="text-end">';
-								if($eStructure->canManage()) {
-									$h .= '<a href="/plant/variety:update?structure='.$eStructure['id'].'&id='.$eVariety['id'].'" class="btn btn-only-icon btn-color-primary">';
-										$h .= \Asset::icon('gear-fill');
-									$h .= '</a> ';
-									$h .= '<a data-ajax="/plant/variety:doDelete" data-confirm="'.s("Supprimer cette variété ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eVariety['id'].'" class="btn btn-only-icon btn-outline-primary">';
-										$h .= \Asset::icon('trash-fill');
-									$h .= '</a>';
-								}
-							$h .= '</td>';
-						$h .= '</tr>';
-					}
-					$h .= '</tbody>';
-				$h .= '</table>';
-
-			$h .= '</div>';
+					$h .= '<tr'.($eStructure->canManage() ? ' class="util-table-row-open"' : '').'>';
+						$h .= '<td class="util-list-subject">';
+							$h .= encode($eVariety['name']);
+						$h .= '</td>';
+						if($eVariety['weightSeed1000']) {
+							$h .= '<td class="util-table-stack-action util-table-stack-action-text util-table-stack-card-only">'.\product\UnitUi::getValue($eVariety['weightSeed1000'], 'gram', short: TRUE).'</td>';
+						}
+						// Au téléphone, une seule rangée sous le nom, coupée quand le rang ouvre la modification, où tout se lit
+						if($measures !== '') {
+							$h .= '<td class="util-table-stack-block util-table-stack-card-only util-annotation'.($eStructure->canManage() ? ' util-text-ellipsis' : '').'">'.$measures.'</td>';
+						}
+						$h .= '<td class="util-table-stack-table-only">';
+							$h .= $eVariety->quick('supplierSeed', $supplierSeed);
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-table-only">';
+							$h .= $eVariety->quick('supplierPlant', $supplierPlant);
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-table-only">';
+							$h .= $eVariety->quick('weightSeed1000', $eVariety['weightSeed1000'] ? \product\UnitUi::getValue($eVariety['weightSeed1000'], 'gram') : \util\TextUi::none());
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-table-only">';
+							$h .= $eVariety->quick('numberPlantKilogram', $eVariety['numberPlantKilogram'] ? $eVariety['numberPlantKilogram'] : \util\TextUi::none());
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-table-only">';
+							// Hors référentiel, le registre sort le nom de l'espèce (`TreatmentLib::getCrops()`).
+							$h .= ($culture === NULL) ? s("{value}, hors référentiel", ['value' => encode($ePlant['name'])]) : encode(\reference\OeppLib::CULTURES[$culture][0]);
+						$h .= '</td>';
+						if($eStructure->canManage()) {
+							$h .= '<td class="util-table-stack-action util-table-stack-card-only"><a href="'.$urlUpdate.'">'.\Asset::icon('pencil').'</a></td>';
+						}
+						$h .= '<td class="text-end util-table-stack-table-only">';
+							if($eStructure->canManage()) {
+								$h .= '<a href="'.$urlUpdate.'" class="btn btn-only-icon btn-color-primary">';
+									$h .= \Asset::icon('gear-fill');
+								$h .= '</a> ';
+								$h .= '<a data-ajax="/plant/variety:doDelete" data-confirm="'.s("Supprimer cette variété ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eVariety['id'].'" class="btn btn-only-icon btn-outline-primary">';
+									$h .= \Asset::icon('trash-fill');
+								$h .= '</a>';
+							}
+						$h .= '</td>';
+					$h .= '</tr>';
+				}
+				$h .= '</tbody>';
+			$h .= '</table>';
 
 		}
 
@@ -181,6 +193,47 @@ class VarietyUi {
 			body: $h,
 			close: 'reload'
 		);
+
+	}
+
+	/**
+	 * Ce qu'une variété montre sous son nom au téléphone, à la place des colonnes du bureau : ses seules valeurs
+	 * renseignées, hors son poids, qui finit la première rangée. Le nombre de plants passe devant les fournisseurs, dont
+	 * un nom long le couperait. `$culture` est le code de sa culture au registre, NULL quand elle a celle de l'espèce.
+	 */
+	protected static function getMeasures(Variety $eVariety, ?int $culture): string {
+
+		$measures = [];
+
+		if($eVariety['numberPlantKilogram']) {
+			$measures[] = \util\TextUi::nonBreaking(p("{value} plant au kg", "{value} plants au kg", $eVariety['numberPlantKilogram']));
+		}
+
+		$seed = $eVariety['supplierSeed'];
+		$plant = $eVariety['supplierPlant'];
+
+		if(
+			$seed->notEmpty() and
+			$seed->is($plant)
+		) {
+			$measures[] = s("{value} en semences et plants", encode($seed['name']));
+		} else {
+
+			if($seed->notEmpty()) {
+				$measures[] = encode($seed['name']);
+			}
+
+			if($plant->notEmpty()) {
+				$measures[] = s("{value} en plants", encode($plant['name']));
+			}
+
+		}
+
+		if($culture !== NULL) {
+			$measures[] = s("{value} au registre phytosanitaire", encode(\reference\OeppLib::CULTURES[$culture][0]));
+		}
+
+		return implode(' · ', $measures);
 
 	}
 
@@ -208,7 +261,7 @@ class VarietyUi {
 				s("Espèce"),
 				$form->fake($eVariety['plant']['name'])
 			);
-			$h .= $form->dynamicGroups($eVariety, ['name', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram']);
+			$h .= $form->dynamicGroups($eVariety, ['name', 'oepp', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram']);
 
 			$h .= $form->group(
 				content: $form->submit(s("Ajouter"))
@@ -234,10 +287,13 @@ class VarietyUi {
 				$form->fake($eVariety['plant']['name'])
 			);
 
-			$h .= $form->dynamicGroups($eVariety, ['name', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram', 'stock']);
+			$h .= $form->dynamicGroups($eVariety, ['name', 'oepp', 'supplierSeed', 'supplierPlant', 'weightSeed1000', 'numberPlantKilogram', 'stock']);
+
+			// La suppression de la liste du bureau, rendue ici pour le seul téléphone, où le rang n'ouvre que ce panneau.
+			$delete = '<a data-ajax="/plant/variety:doDelete" data-ajax-origin="panel" data-confirm="'.s("Supprimer cette variété ?").'" post-structure="'.$eVariety['structure']['id'].'" post-id="'.$eVariety['id'].'" class="btn btn-outline-primary hide-md-up">'.s("Supprimer").'</a>';
 
 			$h .= $form->group(
-				content: $form->submit(s("Enregistrer"))
+				content: \main\DesignUi::getActionBar($form->submit(s("Enregistrer")), $delete)
 			);
 
 		$h .= $form->close();
@@ -259,6 +315,7 @@ class VarietyUi {
 		$d = Variety::model()->describer($property, [
 			'fqn' => s("Nom qualifié"),
 			'name' => s("Nom"),
+			'oepp' => s("Culture au registre phytosanitaire"),
 			'plant' => s("Espèce"),
 			'structure' => s("Ferme"),
 			'supplierSeed' => s("Fournisseur de semences pour cette variété"),
@@ -289,6 +346,20 @@ class VarietyUi {
 					];
 				};
 				new \work\SupplierUi()->query($d);
+				break;
+
+			// Le registre phytosanitaire nomme la culture traitée par le référentiel du ministère. Sans choix, la variété garde
+			// celle de sa variété du référentiel ou de son espèce (`VarietyLib::getOeppInherited()`), que l'option vide nomme.
+			case 'oepp' :
+				$d->field = 'select';
+				$d->values = array_map(fn(array $culture) => $culture[0], \reference\OeppLib::CULTURES);
+				asort($d->values);
+				$d->placeholder = function(Variety $e) {
+					$e->expects(['plant', 'oeppInherited']);
+					return ($e['oeppInherited'] === NULL) ?
+						s("{value}, hors référentiel", ['value' => encode($e['plant']['name'])]) :
+						s("{value}, par défaut", ['value' => encode(\reference\OeppLib::CULTURES[$e['oeppInherited']][0])]);
+				};
 				break;
 
 			case 'weightSeed1000' :

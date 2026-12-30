@@ -9,7 +9,9 @@ namespace proof;
  * - une écriture au 421 sans tiers est refusée, et le refus n'écrit ni l'écriture ni le lien ;
  * - l'écriture enregistrée porte le justificatif, dans la même transaction ;
  * - la contrepartie ne se rebâtit que pour un payeur de la liste ;
- * - « Un associé » crée son compte courant avec l'écriture, et refuse sans tiers (G3-16).
+ * - « Un associé » crée son compte courant avec l'écriture, et refuse sans tiers (G3-16) ;
+ * - à la banque, sous « Un associé », sa ligne seule reçoit ce compte : une ligne qui affiche le sien le garde, une ligne
+ *   sans compte est refusée.
  *
  * Les pages sont exécutées pour de vrai (\Page::execute), comme dans `ReopenRoute`.
  *
@@ -197,12 +199,7 @@ class WritingJournalTest extends ProofFixtureTest {
 
 	}
 
-	/**
-	 * Enregistre un justificatif payé par `$paidBy` sans tiers, et constate que rien n'est écrit. Le
-	 * refus passe par le `rollBack()` de la page, qui annule la transaction entière, celle du test
-	 * comprise (`rollBack()`, `framework/core/Module.php`) : le justificatif du décor est défait avec
-	 * l'écriture, et la transaction se rouvre pour que `tearDown()` annule encore ce qui suivrait.
-	 */
+	/** Enregistre un justificatif payé par `$paidBy` sans tiers, et constate que rien n'est écrit. */
 	private function createRefused(string $paidBy): \Action {
 
 		$eProof = $this->createReadProof();
@@ -213,8 +210,6 @@ class WritingJournalTest extends ProofFixtureTest {
 		$this->assertFalse(\journal\Operation::model()->inTransaction(), 'le refus ne laisse pas de transaction ouverte');
 		$this->assertEquals($operations, \journal\Operation::model()->count(), 'le refus n\'écrit aucune écriture');
 		$this->assertEquals(0, Operation::model()->whereProof($eProof)->count(), 'le refus n\'écrit pas le lien');
-
-		\journal\Operation::model()->beginTransaction();
 
 		return $action;
 
@@ -351,27 +346,8 @@ class WritingJournalTest extends ProofFixtureTest {
 		$this->assertTrue($this->markCashflow($eCashflow, \bank\Cashflow::MISSING)->ok(), 'l\'opération attend son justificatif');
 
 		$eThirdParty = $this->createThirdPartyByName('Associé sans compte courant '.uniqid());
-		$eMethod = $this->getMethod();
 
-		$action = $this->runPage('doAllocate', 'POST', [
-			'id' => (string)$eCashflow['id'],
-			'financialYear' => (string)$this->getFinancialYear()['id'],
-			'journalCode' => (string)$this->getJournalCode(-54.0)['id'],
-			'paymentMethod' => (string)$eMethod['id'],
-			'paymentDate' => $eCashflow['date'],
-			'missingTreatment' => WithoutProofLib::NOT_CHARGE,
-			'missingAccount' => WritingLib::ASSOCIATE,
-			'associate' => [0 => (string)$eThirdParty['id']],
-			'thirdParty' => [0 => (string)$eThirdParty['id']],
-			'accountLabel' => [0 => ''],
-			'date' => [0 => $eCashflow['date']],
-			'description' => [0 => 'Payé pour un associé'],
-			'document' => [0 => ''],
-			'type' => [0 => \journal\Operation::DEBIT],
-			'amount' => [0 => '54'],
-			'vatRate' => [0 => '0'],
-			'vatValue' => [0 => '0'],
-		], 'bank/cashflow');
+		$action = $this->runPage('doAllocate', 'POST', $this->getAllocateAssociateInput($eCashflow, $eThirdParty, [[WritingLib::ASSOCIATE, 54.0]]), 'bank/cashflow');
 
 		$this->assertTrue($action instanceof \ReloadAction, 'l\'écriture s\'enregistre sans numéro de compte posté, lu : '.get_class($action));
 
@@ -384,6 +360,94 @@ class WritingJournalTest extends ProofFixtureTest {
 			->where('m1.accountNumber', $eAccount['class'])
 			->where('m1.thirdParty', $eThirdParty['id'])
 			->count(), 'la ligne de l\'associé porte son compte courant et son tiers');
+
+	}
+
+	/**
+	 * Une trame remplace la ligne de l'associé et laisse « Un associé » coché : la ligne est enregistrée au compte que l'écran
+	 * affiche, et seule la ligne de l'associé reçoit son compte courant.
+	 */
+	public function testEachRegimeKeepsTheDisplayedAccount(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$this->setLegalCategory(\structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL);
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
+
+			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
+			$eThirdParty = $this->createThirdPartyByName('Associé d\'une trame '.uniqid());
+
+			$this->assertEquals([self::ACCOUNT_CHARGE => 54.0], $this->allocateAssociate($eThirdParty, [[self::ACCOUNT_CHARGE, 54.0]]), $regime.' : le compte affiché est enregistré');
+			$this->assertEquals(0, \account\Account::model()->whereThirdParty($eThirdParty)->count(), $regime.' : aucun compte courant n\'est créé pour une ligne qui a son compte');
+
+			$amounts = $this->allocateAssociate($eThirdParty, [[WritingLib::ASSOCIATE, 30.0], [self::ACCOUNT_CHARGE, 24.0]]);
+			$eAccount = \account\AccountLib::getAssociate($eThirdParty, $this->getFinancialYear());
+
+			$this->assertTrue($eAccount->notEmpty(), $regime.' : la ligne de l\'associé crée son compte courant');
+			$this->assertEquals([self::ACCOUNT_CHARGE => 24.0, $eAccount['class'] => 30.0], $amounts, $regime.' : elle le reçoit, et l\'autre ligne garde le sien');
+
+		});
+
+	}
+
+	/**
+	 * Une trame retire la ligne de l'associé, et une ligne sans compte peut prendre son rang : une écriture ajoutée avant la
+	 * trame, ou celle que laisse le champ de la trame une fois vidé. Elle est refusée, comme sans associé.
+	 */
+	public function testEachRegimeRefusesALineWithoutAccount(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$this->setLegalCategory(\structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL);
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
+
+			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
+			$eThirdParty = $this->createThirdPartyByName('Associé remplacé '.uniqid());
+
+			foreach([
+				'écriture ajoutée, puis trame' => [['', 20.0], [self::ACCOUNT_CHARGE, 10.0], [self::ACCOUNT_CHARGE, 24.0]],
+				'champ de la trame vidé' => [['', 54.0]],
+			] as $gesture => $lines) {
+
+				$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -54.0, 'Ligne sans compte sous « Un associé »');
+				$this->assertTrue($this->markCashflow($eCashflow, \bank\Cashflow::MISSING)->ok(), 'l\'opération attend son justificatif');
+
+				$operations = \journal\Operation::model()->count();
+
+				$action = $this->runPageRolledBack('doAllocate', 'POST', $this->getAllocateAssociateInput($eCashflow, $eThirdParty, $lines), 'bank/cashflow');
+
+				$this->assertEquals(['Operation::accountNumber.notExists', 'Operation::accountLabel.check'], ($action instanceof \FailAction) ? $this->getFails($action) : get_class($action), $regime.', '.$gesture.' : le compte qui manque est refusé');
+				$this->assertEquals($operations, \journal\Operation::model()->count(), $regime.', '.$gesture.' : rien n\'est écrit');
+				$this->assertEquals(0, \account\Account::model()->whereThirdParty($eThirdParty)->count(), $regime.', '.$gesture.' : aucun compte courant n\'est créé');
+
+			}
+
+		});
+
+	}
+
+	/** La TVA de la trame est enregistrée comme l'écran l'affiche, sans justificatif : la déduire est le choix de la structure (décidé le 2026-12-26). */
+	public function testDisplayedVatIsSavedUnderAnAssociate(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$this->setLegalCategory(\structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL);
+
+		$eThirdParty = $this->createThirdPartyByName('Associé d\'une trame avec TVA '.uniqid());
+
+		$this->assertEquals([self::ACCOUNT_CHARGE => 45.0, '44566' => 9.0], $this->allocateAssociate($eThirdParty, [[self::ACCOUNT_CHARGE, 45.0, 9.0]]), 'la charge et sa TVA sont enregistrées');
 
 	}
 
@@ -851,6 +915,92 @@ class WritingJournalTest extends ProofFixtureTest {
 			'vatRate' => [0 => '0', 1 => '0'],
 			'vatValue' => [0 => '0', 1 => '0'],
 		];
+
+	}
+
+	/**
+	 * Le corps que l'attribution d'une opération bancaire poste sous « Un associé », choisi pour la première ligne. Une ligne se
+	 * lit [compte, montant, TVA] : `WritingLib::ASSOCIATE` est celle que ce choix pose, un compte vide celle à qui il en manque un.
+	 */
+	private function getAllocateAssociateInput(\bank\Cashflow $eCashflow, \thirdParty\ThirdParty $eThirdParty, array $lines): array {
+
+		$input = [
+			'id' => (string)$eCashflow['id'],
+			'financialYear' => (string)$this->getFinancialYear()['id'],
+			'journalCode' => (string)$this->getJournalCode(-54.0)['id'],
+			'paymentMethod' => (string)$this->getMethod()['id'],
+			'paymentDate' => $eCashflow['date'],
+			'missingTreatment' => WithoutProofLib::NOT_CHARGE,
+			'missingAccount' => WritingLib::ASSOCIATE,
+			'associate' => [0 => (string)$eThirdParty['id']],
+		];
+
+		foreach($lines as $index => $line) {
+
+			$vat = $line[2] ?? 0.0;
+
+			if($line[0] === WritingLib::ASSOCIATE) {
+				$input['associateLine'][$index] = '1';
+				$input['thirdParty'][$index] = (string)$eThirdParty['id'];
+			} else {
+
+				if($line[0] !== '') {
+					$input['accountNumber'][$index] = $line[0];
+				}
+
+				if($this->getFinancialYear()->isCashReceipts() === FALSE) {
+					$input['accountLabel'][$index] = ($line[0] === '') ? '' : \account\AccountLabelLib::pad($line[0]);
+				}
+
+			}
+
+			$input['date'][$index] = $eCashflow['date'];
+			$input['description'][$index] = 'Payé pour un associé';
+			$input['document'][$index] = '';
+			$input['type'][$index] = \journal\Operation::DEBIT;
+			$input['amount'][$index] = (string)$line[1];
+			$input['vatRule'][$index] = ($vat > 0.0) ? \journal\Operation::VAT_STD : \journal\Operation::VAT_HC;
+			$input['vatRate'][$index] = ($vat > 0.0) ? '20' : '0';
+			$input['vatValue'][$index] = (string)$vat;
+
+		}
+
+		return $input;
+
+	}
+
+	/**
+	 * Une dépense bancaire de 54 €, sans justificatif, enregistrée sous « Un associé ».
+	 *
+	 * @return array<string, float> les montants enregistrés, triés par compte, sans la ligne de banque
+	 */
+	private function allocateAssociate(\thirdParty\ThirdParty $eThirdParty, array $lines): array {
+
+		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -54.0, 'Trame après « Un associé »');
+		$this->assertTrue($this->markCashflow($eCashflow, \bank\Cashflow::MISSING)->ok(), 'l\'opération attend son justificatif');
+
+		$action = $this->runPage('doAllocate', 'POST', $this->getAllocateAssociateInput($eCashflow, $eThirdParty, $lines), 'bank/cashflow');
+		$this->assertTrue($action instanceof \ReloadAction, 'l\'écriture est enregistrée, lu : '.get_class($action));
+
+		$cOperation = \journal\OperationCashflow::model()
+			->select(['operation' => ['accountNumber', 'accountLabel', 'amount']])
+			->whereCashflow($eCashflow)
+			->getCollection()
+			->getColumnCollection('operation');
+
+		$amounts = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if(\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS) === FALSE) {
+				$amounts[$eOperation['accountNumber']] = (float)$eOperation['amount'];
+			}
+
+		}
+
+		ksort($amounts);
+
+		return $amounts;
 
 	}
 

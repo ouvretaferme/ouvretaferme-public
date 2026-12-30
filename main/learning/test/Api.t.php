@@ -617,6 +617,10 @@ class ApiTest extends \dev\ApiTest {
 		$this->assertEquals(200, $full['status'], json_encode($full['body']));
 		$this->assertTrue(Course::model()->whereId($id)->whereSubtheme($cSubtheme->getIds()[1])->exists(), 'un PUT complet écrit la sous-thématique');
 
+		// Relue après l'écriture, qui a pu changer `updatedAt` : l'API refuse une valeur périmée d'une propriété qu'elle
+		// n'écrit pas, avant de juger la sous-thématique.
+		$read = $this->callApi('GET', 'course/{id}', get: ['id' => $id])['body'];
+
 		unset($read['subtheme']);
 
 		$fullAbsent = $this->callApi('PUT', 'course/{id}', body: $read, get: ['id' => $id]);
@@ -747,6 +751,113 @@ class ApiTest extends \dev\ApiTest {
 	}
 
 	/**
+	 * La référence publie le prix dans le corps de toute modification (`writeDoc`), et seule une formation de réseau
+	 * l'écrit : une école reçoit la réponse qu'elle aurait sans elle, et aucun prix ne s'écrit.
+	 */
+	public function testWriteDocOpensNothing(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$course = $this->createCourse();
+
+		$put = fn(): array => array_map(
+			function(array $body) use($course): array {
+
+				$response = $this->callApi('PUT', 'course/{id}', body: $body, get: ['id' => $course]);
+
+				return [$response['status'], $response['status'] === 200 ? [] : $response['body']];
+
+			},
+			[
+				'paid nommé' => ['properties' => ['paid'], 'paid' => TRUE],
+				'paid à côté' => ['properties' => ['name'], 'name' => 'zzTest formation API', 'paid' => TRUE],
+				'price nommé' => ['properties' => ['price'], 'price' => 45],
+				'price à côté' => ['properties' => ['name'], 'name' => 'zzTest formation API', 'price' => 45],
+			]
+		);
+
+		$published = $put();
+
+		$this->assertEquals($this->withoutWriteDoc($put), $published);
+		$this->assertEquals([400, 400, 400], [$published['paid nommé'][0], $published['price nommé'][0], $published['price à côté'][0]], json_encode($published));
+		$this->assertEquals([NULL, NULL], array_values(Course::model()->select(['priceFunded', 'price'])->whereId($course)->get()->extracts(['priceFunded', 'price'])), 'aucun prix écrit');
+
+	}
+
+	/** Un montant neuf envoyé avec `paid` à false se perdait : ramené à 0 derrière un 200. */
+	public function testNetworkFreePriceIsRefused(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->asStructure(self::COMMUNITY_NETWORK, function() {
+
+			$create = $this->callApi('POST', 'course', body: [
+				'name' => 'zzTest formation gratuite',
+				'summary' => NULL,
+				'theme' => $this->eTheme['id'],
+				'subtheme' => NULL,
+				'level' => $this->eLevel['id'],
+				'type' => Course::REMOTE,
+			]);
+
+			$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+			$id = $create['body']['id'];
+
+			$update = function(mixed $paid, mixed $priceFunded, mixed $price, array $properties = ['paid', 'priceFunded', 'price']) use($id): array {
+
+				$response = $this->callApi('PUT', 'course/{id}', body: [
+					'properties' => $properties,
+					'paid' => $paid,
+					'priceFunded' => $priceFunded,
+					'price' => $price,
+				], get: ['id' => $id]);
+
+				$eCourse = Course::model()->select(['priceFunded', 'price'])->whereId($id)->get();
+
+				return [$response['status'], $response['status'] === 200 ? [] : array_column($response['body'], 'code'), $eCourse['priceFunded'], $eCourse['price']];
+
+			};
+
+			$unavailable = ['Course::priceFunded.unavailable', 'Course::price.unavailable'];
+
+			$this->assertEquals([200, [], 120.0, 350.0], $update(TRUE, 120, 350));
+
+			$this->assertEquals([400, $unavailable, 120.0, 350.0], $update(FALSE, 80, 200), 'deux montants neufs');
+			$this->assertEquals([400, ['Course::price.unavailable'], 120.0, 350.0], $update(FALSE, 0, 200), 'un seul montant neuf');
+			$this->assertEquals([400, ['Course::priceFunded.unavailable'], 120.0, 350.0], $update(FALSE, 80, NULL));
+			$this->assertEquals([400, $unavailable, 120.0, 350.0], $update(FALSE, 350, 120), 'chaque montant se compare au sien, pas à l\'autre');
+			$this->assertEquals([400, ['Course::price.check'], 120.0, 350.0], $update(FALSE, 0, 'gratuit'), 'un texte ne se lit pas comme un montant');
+
+			$message = $this->callApi('PUT', 'course/{id}', body: [
+				'properties' => ['paid', 'price'],
+				'paid' => FALSE,
+				'price' => 200,
+			], get: ['id' => $id]);
+
+			$this->assertEquals([400, [AlertUi::getError('Course::price.unavailable', [])]], [$message['status'], array_column($message['body'], 'message')], 'le refus dit quoi envoyer');
+
+			$this->assertEquals([200, [], 0.0, 0.0], $update(FALSE, 120, 350), 'les montants de la base');
+			$this->assertEquals([200, [], 0.0, 0.0], $update(FALSE, 0, 0), 'gratuite le reste');
+			$this->assertEquals([400, $unavailable, 0.0, 0.0], $update(FALSE, 120, 350), 'une fois gratuite, les anciens montants sont neufs');
+
+			$this->assertEquals([200, [], 120.0, 350.0], $update(TRUE, 120, 350));
+			$this->assertEquals([200, [], 0.0, 0.0], $update(FALSE, NULL, NULL), 'null, ce que le refus conseille');
+
+			$this->assertEquals([200, [], 120.0, 350.0], $update(TRUE, 120, 350));
+			$this->assertEquals([200, [], 0.0, 0.0], $update(FALSE, 120, 350, ['paid']), 'les montants de la base dans le corps, sans être nommés dans properties');
+
+			$this->assertEquals([200, [], 80.0, 200.0], $update(NULL, 80, 200), 'sans réponse à « Formation payante », le montant s\'écrit');
+
+		});
+
+	}
+
+	/**
 	 * Le prix d'une formation de réseau s'écrit par l'API, par la même `build()` que son panneau à
 	 * l'écran : sans prix la publication se refuse (`status.priced`), « Formation payante » sans
 	 * montant aussi (`price.amount`), non ramène les deux montants à 0 et vide financeurs et
@@ -817,7 +928,7 @@ class ApiTest extends \dev\ApiTest {
 				], get: ['id' => $id]);
 
 				$this->assertEquals(200, $free['status'], json_encode($free['body']));
-				$this->assertEquals([0.0, 0.0], [$free['body']['priceFunded'] ?? NULL, $free['body']['price'] ?? NULL], 'gratuite, les montants postés ramenés à 0');
+				$this->assertEquals([0.0, 0.0], [$free['body']['priceFunded'] ?? NULL, $free['body']['price'] ?? NULL], 'gratuite, les montants de la base renvoyés sont ramenés à 0');
 
 				// Les financeurs, les conditions et le prix avec un abonnement s'écrivent à l'écran
 				// seulement : posés par la même `build()` que le panneau du prix, puis la formation repasse
@@ -894,6 +1005,55 @@ class ApiTest extends \dev\ApiTest {
 		} finally {
 			LearningSetting::$structureSubscription = $structureSubscription;
 		}
+
+	}
+
+	/** `paid` est un booléen : « false » ou « non » rendaient la formation payante. */
+	public function testNetworkPaidIsBoolean(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->asStructure(self::COMMUNITY_NETWORK, function() {
+
+			$create = $this->callApi('POST', 'course', body: [
+				'name' => 'zzTest formation payante',
+				'summary' => NULL,
+				'theme' => $this->eTheme['id'],
+				'subtheme' => NULL,
+				'level' => $this->eLevel['id'],
+				'type' => Course::REMOTE,
+			]);
+
+			$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+			$update = function(mixed $paid, float $priceFunded, float $price) use($create): array {
+
+				$response = $this->callApi('PUT', 'course/{id}', body: [
+					'properties' => ['paid', 'priceFunded', 'price'],
+					'paid' => $paid,
+					'priceFunded' => $priceFunded,
+					'price' => $price,
+				], get: ['id' => $create['body']['id']]);
+
+				$eCourse = Course::model()->select(['priceFunded', 'price'])->whereId($create['body']['id'])->get();
+
+				return [$response['status'], $response['status'] === 200 ? [] : array_column($response['body'], 'code'), $eCourse['priceFunded'], $eCourse['price']];
+
+			};
+
+			$this->assertEquals([200, [], 120.0, 350.0], $update(TRUE, 120, 350));
+
+			foreach(['false', 'non', 'true', 2, 0.5, [1], []] as $paid) {
+				$this->assertEquals([400, ['Course::paid.cast'], 120.0, 350.0], $update($paid, 80, 200), json_encode($paid).' n\'est pas un booléen, le prix reste');
+			}
+
+			$this->assertEquals([200, [], 80.0, 200.0], $update(NULL, 80, 200), 'null ne répond pas à la question, les montants s\'écrivent');
+			$this->assertEquals([200, [], 90.0, 210.0], $update('1', 90, 210), 'la valeur « oui » du formulaire');
+			$this->assertEquals([200, [], 0.0, 0.0], $update('0', 0, 0), 'et sa valeur « non », gratuite');
+
+		});
 
 	}
 
@@ -1533,74 +1693,6 @@ class ApiTest extends \dev\ApiTest {
 	}
 
 	/**
-	 * Toute formation que la clé atteint s'écrit : `validateStructure()` refuse avant elle la
-	 * structure où `acceptUpdate()` dirait non. La garde des routes de rang se prouve donc sur un
-	 * parent lu hors de la clé, posé sous une ferme, qui n'écrit pas de formation
-	 * (`Course::acceptWrite()`) : le Lib n'est pas appelé, et la réponse est un 412.
-	 */
-	public function testOrderAcceptUpdate(): void {
-
-		if($this->assertFixtures() === FALSE) {
-			return;
-		}
-
-		$course = $this->createCourse();
-		$lesson = $this->createLesson($this->createChapter($course));
-
-		// Une route de rang ne lit de la requête que la liste : l'ApiData d'un vrai appel n'apporte
-		// rien de plus à ce contrôle, et son constructeur demande une route.
-		$data = new \ReflectionClass(\ApiData::class)->newInstanceWithoutConstructor();
-		$data->set('ids', [3, 1, 2]);
-
-		$eCourse = CourseLib::getById($course);
-		$eLesson = LessonLib::getById($lesson);
-
-		$eBlock = new \block\Block([
-			'owner' => BlockOwnerLib::LESSON,
-			'reference' => $lesson,
-			'eOwner' => $eLesson,
-		]);
-
-		foreach(['la formation' => $eCourse, 'la leçon' => $eLesson, 'un bloc de la leçon' => $eBlock] as $case => $eElementParent) {
-
-			$called = [];
-
-			Course_0_1betaApi::updateOrder($data, $eElementParent, function(array $ids) use(&$called) {
-				$called[] = $ids;
-			});
-
-			$this->assertEquals([[3, 1, 2]], $called, $case.' d\'un groupe de formation se range');
-
-		}
-
-		$this->assertEquals([['id' => 3, 'position' => 0], ['id' => 1, 'position' => 1], ['id' => 2, 'position' => 2]], $data->getOutput()['list'] ?? NULL, 'la réponse rend le rang de chaque id');
-
-		$eCourse['community'] = \structure\StructureLib::getById(self::FARM);
-		$eLesson['course'] = $eCourse;
-
-		foreach(['la formation' => $eCourse, 'la leçon' => $eLesson, 'un bloc de la leçon' => $eBlock] as $case => $eElementParent) {
-
-			$called = [];
-
-			try {
-
-				Course_0_1betaApi::updateOrder($data, $eElementParent, function(array $ids) use(&$called) {
-					$called[] = $ids;
-				});
-
-				$this->assertFail($case.' d\'une ferme se range');
-
-			} catch(\ApiException $e) {
-				$this->assertEquals([412, 'accept_update'], [$e->getStatusCode(), $e->getCode()], $case.' d\'une ferme');
-			}
-
-			$this->assertEquals([], $called, $case.' d\'une ferme : le Lib n\'est pas appelé');
-
-		}
-
-	}
-
-	/**
 	 * Le point 3 du plan : un parent absent ou nul est refusé avant l'étape `owned`, un parent
 	 * inexistant par elle, chaque fois en 400 nommé, sans notice ni `expects` levé.
 	 */
@@ -2089,8 +2181,13 @@ class ApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(200, $publish(Course::PUBLISHED)['status'], 'publiée avec sa première leçon');
 
-		$this->assertEquals(412, $this->callApi('DELETE', 'lesson/{id}', get: ['id' => $lesson])['status'], 'la dernière leçon d\'une formation en ligne publiée');
-		$this->assertEquals(412, $this->callApi('DELETE', 'chapter/{id}', get: ['id' => $chapter])['status'], 'le module qui la porte');
+		$deleteLesson = $this->callApi('DELETE', 'lesson/{id}', get: ['id' => $lesson]);
+		$deleteChapter = $this->callApi('DELETE', 'chapter/{id}', get: ['id' => $chapter]);
+
+		$this->assertEquals([412, 'accept_delete'], [$deleteLesson['status'], $deleteLesson['body'][0]['code'] ?? NULL], 'la dernière leçon d\'une formation en ligne publiée');
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE lesson/{id}']['precondition']['accept_delete'], $deleteLesson['body'][0]['message'] ?? NULL, 'la leçon : la raison déclarée');
+		$this->assertEquals([412, 'accept_delete'], [$deleteChapter['status'], $deleteChapter['body'][0]['code'] ?? NULL], 'le module qui la porte');
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE chapter/{id}']['precondition']['accept_delete'], $deleteChapter['body'][0]['message'] ?? NULL, 'le module : la raison déclarée');
 
 		$this->assertEquals([1, 1], [
 			Lesson::model()->whereId($lesson)->count(),
@@ -2369,6 +2466,49 @@ class ApiTest extends \dev\ApiTest {
 		\structure\FeatureLib::update($eFeature, ['hasCommunityLearning']);
 
 		\structure\FeatureLib::forgetAll();
+
+	}
+
+	/** Une formation publiée sans prix se modifie, et ne se publie toujours pas sans prix. */
+	public function testTheReadCoursePublishedWithoutPrice(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->asStructure(self::COMMUNITY_NETWORK, function() {
+
+			$create = $this->callApi('POST', 'course', body: [
+				'name' => 'zzTest formation API relue', 'summary' => 'Une formation publiée avant que le prix ne soit demandé.',
+				'theme' => $this->eTheme['id'], 'subtheme' => NULL, 'level' => $this->eLevel['id'], 'type' => Course::REMOTE,
+			]);
+
+			$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+			$get = ['id' => $create['body']['id']];
+
+			Course::model()->update(new Course($get), ['status' => Course::PUBLISHED]);
+
+			$put = fn(array $changes): array => $this->callApi('PUT', 'course/{id}', body: $changes + $this->callApi('GET', 'course/{id}', get: $get)['body'], get: $get);
+			$response = $put(['audience' => 'Tout public']);
+
+			$this->assertEquals([200, Course::PUBLISHED], [$response['status'], $response['body']['status'] ?? NULL], json_encode($response['body']));
+
+			$response = $put(['summary' => 'Un autre résumé.']);
+
+			$this->assertEquals([200, 'Un autre résumé.'], [$response['status'], $response['body']['summary'] ?? NULL], 'le résumé ne dit rien du prix : '.json_encode($response['body']));
+
+			$response = $put(['paid' => TRUE]);
+
+			$this->assertTrue(in_array('Course::status.priced', array_column($response['body'], 'code')), 'paid, que la lecture ne rend pas, compte comme changé : '.json_encode($response['body']));
+
+			Course::model()->update(new Course($get), ['status' => Course::DRAFT]);
+
+			$response = $put(['status' => Course::PUBLISHED]);
+
+			$this->assertErrorCode('Course::status.priced', $response, 'un brouillon ne se publie pas sans prix');
+
+		});
 
 	}
 

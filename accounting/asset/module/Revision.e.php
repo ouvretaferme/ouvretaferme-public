@@ -11,6 +11,19 @@ class Revision extends RevisionElement {
 		return \structure\Structure::getConnected()->canManageAccounting();
 	}
 
+	/**
+	 * Un changement de durée réécrit la durée de la fiche et ouvre un segment du plan au premier jour de
+	 * l'exercice : sur un exercice clos, le plan ne dirait plus les dotations que sa clôture a enregistrées. Le menu de
+	 * la fiche n'y offre plus le geste, et une requête directe sur la page est refusée ici sans message.
+	 */
+	public function acceptCreate(): bool {
+
+		$this->expects(['financialYear']);
+
+		return $this['financialYear']->acceptAdd();
+
+	}
+
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('date')
@@ -62,11 +75,7 @@ class Revision extends RevisionElement {
 		$l->property('durationNew')
 			->replaceCheck(function(?int $durationNew): bool {
 
-				if($durationNew === NULL) {
-					return TRUE;
-				}
-
-				return ($durationNew >= 1 and $durationNew <= AssetSetting::AMORTIZATION_DURATION_MAX);
+				return ($durationNew !== NULL and $durationNew >= 1 and $durationNew <= AssetSetting::AMORTIZATION_DURATION_MAX);
 
 			})
 			/**
@@ -84,6 +93,21 @@ class Revision extends RevisionElement {
 				return ($durationNew >= 36);
 
 			});
+
+	}
+
+	/**
+	 * Le changement de durée ne vaut-il que pour le plan comptable ? La durée fiscale d'un bien à deux durées suit les
+	 * seules règles fiscales (BOI-BIC-AMT-10-50-10 § 80), et la révision du plan comptable ne la change pas. Une révision
+	 * d'avant `fiscalDurationOld` réécrivait toujours les deux.
+	 */
+	public function isEconomicOnly(): bool {
+
+		$this->expects(['type', 'durationOld']);
+
+		$fiscalDurationOld = $this['fiscalDurationOld'] ?? NULL;
+
+		return ($this['type'] === Revision::DURATION and $fiscalDurationOld !== NULL and (int)$fiscalDurationOld !== (int)$this['durationOld']);
 
 	}
 

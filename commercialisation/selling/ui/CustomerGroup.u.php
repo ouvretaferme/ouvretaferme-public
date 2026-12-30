@@ -42,12 +42,16 @@ class CustomerGroupUi {
 
 		\Asset::css('media', 'media.css');
 
-		$item = '<div>'.encode($eCustomerGroup['name']).'</div>';
+		// Un groupe supprimé, qu'une réserve garde pour rester fermée (`CustomerGroupLib::getForRestrictions()`)
+		$isDeleted = ($eCustomerGroup->offsetExists('name') === FALSE);
+		$name = $isDeleted ? s("Groupe supprimé") : $eCustomerGroup['name'];
+
+		$item = '<div '.($isDeleted ? 'class="color-muted"' : '').'>'.encode($name).'</div>';
 
 		return [
 			'value' => $eCustomerGroup['id'],
 			'itemHtml' => $item,
-			'itemText' => $eCustomerGroup['name']
+			'itemText' => $name
 		];
 
 	}
@@ -67,7 +71,9 @@ class CustomerGroupUi {
 
 	public function getOne(CustomerGroup $eCustomerGroup, \Collection $cCustomer, \Collection $cGrid, \Collection $cCustomerGroup): string {
 
-		$h = '<div class="tabs tabs-h" id="group-tabs-wrapper" onrender="'.encode('Lime.Tab.restore(this, "sales")').'">';
+		$h = $this->getRecord($eCustomerGroup);
+
+		$h .= '<div class="tabs tabs-h" id="group-tabs-wrapper" onrender="'.encode('Lime.Tab.restore(this, "sales")').'">';
 
 			$h .= '<div class="tabs-item">';
 				$h .= \main\DesignUi::getTabItem('sales', s("Clients").' '.\main\DesignUi::getCounter($cCustomer->count(), 'solid'), TRUE);
@@ -99,11 +105,32 @@ class CustomerGroupUi {
 
 	}
 
+	/**
+	 * La fiche d'un groupe, sur le modèle de celle d'un client (`CustomerUi::getOne()`). Le nombre de clients et celui
+	 * de prix se lisent dans les onglets, juste dessous.
+	 */
+	protected function getRecord(CustomerGroup $eCustomerGroup): string {
+
+		$record = \main\DesignUi::getRecord('<ul class="util-record-list">'.\main\DesignUi::getRecordItem(self::p('type')->label, self::p('type')->values[$eCustomerGroup['type']]).'</ul>', fit: 'wide');
+
+		if($eCustomerGroup->assertWrite() === FALSE) {
+			return '<div class="mb-2">'.$record.'</div>';
+		}
+
+		$actions = '<div class="util-record-actions util-discs">';
+			$actions .= \main\DesignUi::getDiscLink(s("Modifier le groupe"), 'pencil', ['href' => '/selling/customerGroup:update?id='.$eCustomerGroup['id']]);
+			$actions .= \main\DesignUi::getDiscLink(s("Supprimer le groupe"), 'trash', ['data-ajax' => '/selling/customerGroup:doDelete', 'post-id' => $eCustomerGroup['id'], 'data-confirm' => s("Supprimer ce groupe de clients ?")]);
+		$actions .= '</div>';
+
+		return \main\DesignUi::getLayoutAside($record, $actions, 'md', attributes: ['class' => 'mb-2']);
+
+	}
+
 	public function getMenu(CustomerGroup $eCustomerGroup): string {
 
 		$items = '<a href="/selling/customerGroup:update?id='.$eCustomerGroup['id'].'" class="dropdown-item">'.s("Modifier le groupe").'</a> ';
 		$items .= '<div class="dropdown-divider"></div>';
-		$items .= '<a data-ajax="/selling/customerGroup:doDelete" post-id="'.$eCustomerGroup['id'].'" data-confirm="'.s("Voulez-vous réellement supprimer ce groupe de clients. Continuer ?").'" class="dropdown-item">'.s("Supprimer le groupe").'</a>';
+		$items .= '<a data-ajax="/selling/customerGroup:doDelete" post-id="'.$eCustomerGroup['id'].'" data-confirm="'.s("Supprimer ce groupe de clients ?").'" class="dropdown-item">'.s("Supprimer le groupe").'</a>';
 
 		return \main\DesignUi::getGear($items, encode($eCustomerGroup['name']));
 
@@ -118,18 +145,20 @@ class CustomerGroupUi {
 			$h .= '<div class="util-block-info">';
 				$h .= '<p>'.s("Vous pouvez créer des groupes pour réunir vos clients selon vos canaux de commercialisation. Un groupe vous permet de créer une vente pour chacun de ses clients en une seule fois, et de retrouver plus vite vos clients dans la liste.").'</p>';
 				$h .= '<p>'.s("Par exemple, si vous avez plusieurs AMAP, vous pouvez créer un groupe pour chaque AMAP.").'</p>';
-				$h .= '<a href="/selling/customerGroup:create?structure='.$eStructure['id'].'" class="btn btn-secondary">'.s("Créer un premier groupe de clients").'</a>';
+				$h .= '<a href="/selling/customerGroup:create?structure='.$eStructure['id'].'" class="btn btn-secondary">'.s("Nouveau groupe").'</a>';
 			$h .= '</div>';
 
 		} else {
 
-			$h .= '<table class="tr-even">';
+			// Au téléphone, chaque groupe est une carte qui s'ouvre au toucher : le nom et le nombre de clients, puis la
+			// clientèle et les prix personnalisés
+			$h .= '<table class="util-table-stack util-list-cards util-list-cards-surface">';
 				$h .= '<thead>';
 					$h .= '<tr>';
 						$h .= '<th>'.self::p('name')->label.'</th>';
 						$h .= '<th>'.self::p('type')->label.'</th>';
 						$h .= '<th class="text-end">'.s("Clients").'</th>';
-						$h .= '<th class="text-end hide-xs-down">'.s("Prix<br/>personnalisés").'</th>';
+						$h .= '<th class="text-end">'.s("Prix<br/>personnalisés").'</th>';
 						$h .= '<th></th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
@@ -138,24 +167,36 @@ class CustomerGroupUi {
 
 				foreach($cCustomerGroup as $eCustomerGroup) {
 
-					$h .= '<tr>';
-						$h .= '<td class="td-min-content">';
+					$hasPrices = ($eCustomerGroup['prices'] > 0);
+
+					$h .= '<tr class="util-table-row-open">';
+						$h .= '<td class="td-min-content util-list-subject">';
 							$h .= self::link($eCustomerGroup);
 						$h .= '</td>';
-						$h .= '<td>';
+						$h .= '<td class="util-table-stack-muted">';
 							$h .= self::p('type')->values[$eCustomerGroup['type']];
-						$h .= '</td>';
-						$h .= '<td class="text-end">';
-							$h .= $eCustomerGroup['customers'];
-						$h .= '</td>';
-						$h .= '<td class="text-end hide-xs-down">';
-							if($eCustomerGroup['prices'] > 0) {
-								$h .= p("{value} prix", "{value} prix", $eCustomerGroup['prices']);
-							} else {
-								$h .= '-';
+							if($hasPrices) {
+								$h .= '<span class="util-table-stack-card-only">  ·</span>';
 							}
 						$h .= '</td>';
-						$h .= '<td class="text-end" style="white-space: nowrap">';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text util-table-unit" data-unit="'.p("client", "clients", $eCustomerGroup['customers']).'">';
+							$h .= $eCustomerGroup['customers'];
+						$h .= '</td>';
+						if($hasPrices) {
+							$h .= '<td class="text-end util-table-stack-muted util-table-unit" data-unit="'.p("personnalisé", "personnalisés", $eCustomerGroup['prices']).'">';
+								$h .= p("{value} prix", "{value} prix", $eCustomerGroup['prices']);
+							$h .= '</td>';
+						} else {
+							$h .= '<td class="text-end util-table-stack-table-only">-</td>';
+						}
+						if($eCustomerGroup->assertWrite()) {
+							$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('pencil-fill', s("Modifier"), 'secondary', 'href="/selling/customerGroup:update?id='.$eCustomerGroup['id'].'"'));
+						}
+						$h .= '<td class="util-table-stack-action util-table-stack-card-only">';
+							$h .= '<a href="/selling/customerGroup:get?id='.$eCustomerGroup['id'].'" class="util-link-cover">'.\Asset::icon('chevron-right').'</a>';
+						$h .= '</td>';
+						// En dernier, la roue garde au bureau le retrait de fin de rang
+						$h .= '<td class="text-end util-table-stack-table-only" style="white-space: nowrap">';
 							$h .= $this->getMenu($eCustomerGroup);
 						$h .= '</td>';
 					$h .= '</tr>';
@@ -182,14 +223,14 @@ class CustomerGroupUi {
 			$h .= $form->hidden('structure', $eStructure['id']);
 			$h .= $form->dynamicGroups($eCustomerGroup, ['name*', 'type*', 'color']);
 			$h .= $form->group(
-				content: $form->submit(s("Ajouter"))
+				content: $form->submit(s("Créer le groupe"))
 			);
 
 		$h .= $form->close();
 
 		return new \Panel(
 			id: 'panel-group-create',
-			title: s("Ajouter un nouveau groupe de clients"),
+			title: s("Nouveau groupe"),
 			body: $h
 		);
 
@@ -211,7 +252,7 @@ class CustomerGroupUi {
 
 		return new \Panel(
 			id: 'panel-group-update',
-			title: s("Modifier un groupe de clients"),
+			title: s("Modifier le groupe"),
 			body: $h
 		);
 

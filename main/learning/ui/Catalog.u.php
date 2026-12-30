@@ -4,12 +4,13 @@ namespace learning;
 /**
  * Le catalogue des formations et « Mes formations ».
  *
- * Les filtres passent par l'adresse : un niveau se choisit par un lien, une thématique par une
- * liste qui renvoie le formulaire dès qu'elle change.
+ * La recherche et les filtres passent par l'adresse, dans le `\Search` que la page compose : un
+ * niveau se choisit par un lien, une thématique par une liste qui renvoie le formulaire dès qu'elle
+ * change.
  *
  * Le catalogue public suit la planche catalogue-attractif v3 : la tête (`getHead()`), la barre
- * d'onglets quand l'agenda a des dates (`getTabs()`), les filtres (`getSearch()`), puis l'onglet
- * ouvert (`getFormations()` ou `getAgenda()`), assemblés par la vue.
+ * d'onglets quand l'agenda a des dates (`getTabs()`), la recherche et les filtres (`getSearch()`),
+ * puis l'onglet ouvert (`getFormations()` ou `getAgenda()`), assemblés par la vue.
  */
 class CatalogUi {
 
@@ -20,16 +21,11 @@ class CatalogUi {
 
 	/**
 	 * La tête du catalogue, pour tous, visiteur ou compte : le titre dans `util-welcome` avec trois
-	 * amis. La loupe ne s'y pose que sans barre d'onglets (`$withSearch`), un onglet seul ne
-	 * choisissant rien ; sinon elle est à droite de la barre (`getTabs()`).
+	 * amis.
 	 */
-	public function getHead(bool $isLogged, bool $withSearch): string {
+	public function getHead(bool $isLogged): string {
 
 		$buttons = '';
-
-		if($withSearch) {
-			$buttons .= self::getSearchButton();
-		}
 
 		if($isLogged) {
 			$buttons .= '<a href="/mes-formations" class="btn btn-outline-primary">'.\Asset::icon('mortarboard').' '.s("Mes formations").'</a>';
@@ -47,8 +43,6 @@ class CatalogUi {
 
 	public function getEmpty(): string {
 
-		$text = s("Les formations de l'équipe Ouvretaferme paraitront ici dès leur publication.");
-
 		// La page de ces formations appartient au site de présentation, qu'une installation peut ne pas avoir.
 		$urlTrainings = \main\SiteUi::getSitePage('trainings');
 
@@ -56,38 +50,32 @@ class CatalogUi {
 
 			return \main\DesignUi::getBlockEmpty(
 				s("Aucune formation publiée pour le moment"),
-				$text.' '.s("La FRAB AuRA du réseau bio propose déjà des formations à {siteName}, en visio."),
+				s("La FRAB AuRA du réseau bio propose déjà des formations à {siteName}, en visio."),
 				'<a href="'.$urlTrainings.'" class="btn btn-terracota">'.s("Voir les formations de la FRAB AuRA").'</a>'
 			);
 
 		}
 
-		return \main\DesignUi::getBlockEmpty(s("Aucune formation publiée pour le moment"), $text);
+		return \main\DesignUi::getBlockEmpty(s("Aucune formation publiée pour le moment"));
 
-	}
-
-	protected static function getSearchButton(): string {
-		return '<a '.attr('onclick', 'Lime.Search.toggle("#learning-catalog-search")').' class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('search').'</a>';
 	}
 
 	/**
 	 * Les deux onglets et leurs compteurs, chacun comptant ce qu'il montre : des formations d'un côté,
-	 * des dates de l'autre. Les liens gardent les filtres posés, et la loupe se pose à droite de la
-	 * barre, sur la même ligne jusqu'à 360 px (`learning-tabs`).
+	 * des dates de l'autre. Les liens gardent la recherche et les filtres posés.
 	 */
-	public function getTabs(Theme $eThemeSelected, Subtheme $eSubthemeSelected, Level $eLevelSelected, string $tab, int $courses, int $dates): string {
+	public function getTabs(\Search $search, string $tab, int $courses, int $dates): string {
 
-		$h = '<div class="tabs learning-tabs">';
+		$h = '<div class="tabs">';
 			$h .= '<div class="tabs-item-wrapper">';
 				$h .= '<div class="tabs-item">';
 					foreach([
-						'formations' => [s("Formations"), $courses],
-						'dates' => [s("Prochaines dates"), $dates],
-					] as $key => [$label, $count]) {
-						$h .= '<a href="'.self::urlFilter($eThemeSelected, $eSubthemeSelected, $eLevelSelected, $key).'" class="tab-item'.($key === $tab ? ' selected' : '').'">'.$label.' '.\main\DesignUi::getCounter($count, 'solid').'</a>';
+						'formations' => [s("Formations"), NULL, $courses],
+						'dates' => [s("Prochaines dates"), 'dates', $dates],
+					] as $key => [$label, $value, $count]) {
+						$h .= '<a href="'.self::urlFilter($search, ['tab' => $value]).'" class="tab-item'.($key === $tab ? ' selected' : '').'">'.$label.' '.\main\DesignUi::getCounter($count, 'solid').'</a>';
 					}
 				$h .= '</div>';
-				$h .= '<div class="tabs-item-label">'.self::getSearchButton().'</div>';
 			$h .= '</div>';
 		$h .= '</div>';
 
@@ -96,13 +84,34 @@ class CatalogUi {
 	}
 
 	/**
-	 * Les filtres, repliés derrière la loupe et ouverts dès qu'un filtre est posé. Ils valent pour les
-	 * deux onglets : celui des dates se garde en champ caché.
+	 * La recherche, qui part à Entrée et se défait dès que le champ se vide, puis les filtres, repliés
+	 * derrière « Filtres » et ouverts dès que l'un d'eux est posé. Les deux formulaires valent pour les
+	 * deux onglets, et chacun garde en champs cachés ce que l'autre porte.
 	 */
-	public function getSearch(\Collection $cTheme, \Collection $cSubtheme, \Collection $cLevel, Theme $eThemeSelected, Subtheme $eSubthemeSelected, Level $eLevelSelected, string $tab, bool $isFiltered): string {
+	public function getSearch(\Search $search, \Collection $cTheme, \Collection $cSubtheme, \Collection $cLevel): string {
 
-		$h = '<div id="learning-catalog-search" class="util-block-search'.($isFiltered ? '' : ' hide').'">';
-			$h .= $this->getFilters($cTheme, $cSubtheme, $cLevel, $eThemeSelected, $eSubthemeSelected, $eLevelSelected, $tab);
+		$form = new \util\FormUi();
+
+		$h = '<div class="learning-search">';
+
+			$h .= '<form class="learning-search-field" method="get" data-ajax-form="/formations" action="javascript:;">';
+				$h .= $form->hiddens($search->toArray(['search']));
+				$h .= $form->text('search', $search->get('search'), [
+					'placeholder' => s("Titre, lieu, réseau"),
+					'prepend' => \Asset::icon('search'),
+					'clearable' => TRUE,
+					'autocomplete' => 'off',
+					'maxlength' => CourseLib::SEARCH_LENGTH,
+					'oninput' => 'if(this.value === "") { this.form.requestSubmit(); }'
+				]);
+			$h .= '</form>';
+
+			$h .= '<a '.attr('onclick', 'Lime.Search.toggle("#learning-catalog-search")').' class="btn btn-outline-primary learning-search-filters">'.\Asset::icon('funnel').' '.s("Filtres").'</a>';
+
+		$h .= '</div>';
+
+		$h .= '<div id="learning-catalog-search" class="util-block-search'.($search->notEmpty(['tab', 'search']) ? '' : ' hide').'">';
+			$h .= $this->getFilters($search, $cTheme, $cSubtheme, $cLevel);
 		$h .= '</div>';
 
 		return $h;
@@ -118,10 +127,7 @@ class CatalogUi {
 
 		if($courses === 0) {
 
-			return \main\DesignUi::getBlockEmpty(
-				s("Aucune formation ne répond à ces filtres"),
-				s("Élargissez la thématique, la sous-thématique ou le niveau pour retrouver le catalogue.")
-			);
+			return \main\DesignUi::getEmpty([s("Aucune formation ne correspond.")]);
 
 		}
 
@@ -154,7 +160,7 @@ class CatalogUi {
 			$h .= '</div>';
 
 			if($eTheme['more']) {
-				$h .= '<a href="'.self::urlFilter($eTheme, new Subtheme(), new Level()).'" class="btn btn-outline-primary mt-1">'.p("Voir la formation", "Voir les {value} formations", $eTheme['courses']).'</a>';
+				$h .= '<a href="'.self::urlFilter(new \Search(['theme' => $eTheme])).'" class="btn btn-outline-primary mt-1">'.p("Voir la formation", "Voir les {value} formations", $eTheme['courses']).'</a>';
 			}
 
 		}
@@ -168,35 +174,29 @@ class CatalogUi {
 	 * que la page pose, puis « Voir les N autres dates ». Une formation à plusieurs dates paraît une
 	 * fois par date.
 	 */
-	public function getAgenda(\Collection $ccDateMonth, int $dates, int $datesRemaining, Theme $eThemeSelected, Subtheme $eSubthemeSelected, Level $eLevelSelected): string {
+	public function getAgenda(\Search $search, \Collection $ccDateMonth, int $dates, int $datesRemaining): string {
 
 		if($dates === 0) {
 
-			return \main\DesignUi::getBlockEmpty(
-				s("Aucune date à venir ne répond à ces filtres"),
-				s("Élargissez la thématique, la sous-thématique ou le niveau pour retrouver les prochaines dates.")
-			);
+			return \main\DesignUi::getEmpty([s("Aucune date ne correspond.")]);
 
 		}
 
 		$h = '';
-		$first = TRUE;
 
 		foreach($ccDateMonth as $month => $cDate) {
 
-			$h .= '<h3'.($first ? '' : ' class="mt-2"').'>'.ucfirst(\util\DateUi::textual($month.'-01', \util\DateUi::MONTH_YEAR)).'</h3>';
+			$h .= '<h3 class="mt-2">'.ucfirst(\util\DateUi::textual($month.'-01', \util\DateUi::MONTH_YEAR)).'</h3>';
 			$h .= '<div class="util-cards util-cards-2 mb-1">';
 				foreach($cDate as $eDate) {
 					$h .= $this->getAgendaDate($eDate);
 				}
 			$h .= '</div>';
 
-			$first = FALSE;
-
 		}
 
 		if($datesRemaining > 0) {
-			$h .= '<a href="'.self::urlFilter($eThemeSelected, $eSubthemeSelected, $eLevelSelected, 'dates', TRUE).'" class="btn btn-outline-primary">'.p("Voir l'autre date", "Voir les {value} autres dates", $datesRemaining).'</a>';
+			$h .= '<a href="'.self::urlFilter($search, ['all' => 1]).'" class="btn btn-outline-primary">'.p("Voir l'autre date", "Voir les {value} autres dates", $datesRemaining).'</a>';
 		}
 
 		return $h;
@@ -206,8 +206,11 @@ class CatalogUi {
 	/**
 	 * Une date de l'agenda, dans la forme des dates de la fiche publique : la pastille pleine à la
 	 * teinte de la section, le titre et la marque du type, les jours et les heures, puis le lieu et
-	 * l'auteur, le visuel à droite. La ligne ne redit ni l'année, portée par le titre du mois, ni
-	 * « En visio », porté par la marque.
+	 * l'auteur, et son prix, le visuel à droite. La ligne ne redit ni l'année, portée par le titre du
+	 * mois, ni « En visio », porté par la marque.
+	 *
+	 * La ligne mène à la page de sa date (`publicUrl`), où l'on s'inscrit, et à la fiche de la formation
+	 * quand l'inscription se fait sur le site de l'organisme.
 	 */
 	protected function getAgendaDate(Date $eDate): string {
 
@@ -233,12 +236,18 @@ class CatalogUi {
 
 		$annotation = ($where === NULL) ? CourseUi::getAuthor($eCourse) : $where.' · '.CourseUi::getAuthor($eCourse);
 
-		$h = '<a href="'.CourseUi::url($eCourse).'" class="util-deck learning-date'.($section === NULL ? '' : ' learning-date-'.$section).'">';
+		$eDate->expects(['publicUrl']);
+
+		$url = ($eDate['publicUrl'] === '') ? CourseUi::url($eCourse) : $eDate['publicUrl'];
+		$figures = CourseUi::getPriceFigures($eDate);
+
+		$h = '<a href="'.$url.'" class="util-deck learning-date'.($section === NULL ? '' : ' learning-date-'.$section).'">';
 			$h .= \main\DesignUi::getDeckHeadVisual(
 				\util\DateUi::calendar($eDate['startAt'], selected: TRUE),
 				encode($eCourse['name']).' '.CourseUi::getTypeMark($eCourse['type']),
 				[$line, '<span class="util-annotation">'.$annotation.'</span>'],
-				aside: CourseUi::getCover($eCourse, 'learning-cover-md', friend: 0)
+				aside: CourseUi::getCover($eCourse, 'learning-cover-md', friend: 0),
+				more: ($figures === '') ? '' : '<div class="util-deck-figures">'.$figures.'</div>'
 			);
 		$h .= '</a>';
 
@@ -246,39 +255,42 @@ class CatalogUi {
 
 	}
 
-	protected function getFilters(\Collection $cTheme, \Collection $cSubtheme, \Collection $cLevel, Theme $eThemeSelected, Subtheme $eSubthemeSelected, Level $eLevelSelected, string $tab): string {
+	protected function getFilters(\Search $search, \Collection $cTheme, \Collection $cSubtheme, \Collection $cLevel): string {
 
 		$form = new \util\FormUi();
 
-		$h = '';
+		$h = $form->hiddens($search->toArray(['theme', 'subtheme']));
 
-		if($tab === 'dates') {
-			$h .= $form->hidden('tab', $tab);
+		$types = \main\DesignUi::getFilterOption(s("Partout"), ['href' => self::urlFilter($search, ['type' => NULL])], $search->get('type') === NULL);
+
+		foreach([
+			Course::ONSITE => s("En présentiel"),
+			Course::REMOTE => s("En visio"),
+			Course::ONLINE => s("En ligne"),
+		] as $type => $label) {
+			$types .= \main\DesignUi::getFilterOption($label, ['href' => self::urlFilter($search, ['type' => $type])], $search->get('type') === $type);
 		}
 
-		if($eLevelSelected->notEmpty()) {
-			$h .= $form->hidden('level', $eLevelSelected);
-		}
+		$h .= \main\DesignUi::getFilter(s("Où"), \main\DesignUi::getFilterOptions($types));
 
-		$h .= \main\DesignUi::getFilter(s("Thématique"), $form->select('theme', $cTheme, $eThemeSelected, [
+		$h .= \main\DesignUi::getFilter(s("Thématique"), $form->select('theme', $cTheme, $search->get('theme'), [
 			'placeholder' => s("Toutes les thématiques"),
 			'onchange' => 'this.form.requestSubmit()'
 		]));
 
 		if($cSubtheme->notEmpty()) {
 
-			$h .= \main\DesignUi::getFilter(s("Sous-thématique"), $form->select('subtheme', $cSubtheme, $eSubthemeSelected, [
+			$h .= \main\DesignUi::getFilter(s("Sous-thématique"), $form->select('subtheme', $cSubtheme, $search->get('subtheme'), [
 				'placeholder' => s("Toutes les sous-thématiques"),
 				'onchange' => 'this.form.requestSubmit()'
 			]));
 
 		}
 
-		$levels = \main\DesignUi::getFilterOption(s("Tous"), ['href' => self::urlFilter($eThemeSelected, $eSubthemeSelected, new Level(), $tab)], $eLevelSelected->empty());
+		$levels = \main\DesignUi::getFilterOption(s("Tous"), ['href' => self::urlFilter($search, ['level' => NULL])], $search->get('level')->empty());
 
 		foreach($cLevel as $eLevel) {
-			$selected = ($eLevelSelected->notEmpty() and $eLevelSelected['id'] === $eLevel['id']);
-			$levels .= \main\DesignUi::getFilterOption(encode($eLevel['name']), ['href' => self::urlFilter($eThemeSelected, $eSubthemeSelected, $eLevel, $tab)], $selected);
+			$levels .= \main\DesignUi::getFilterOption(encode($eLevel['name']), ['href' => self::urlFilter($search, ['level' => $eLevel])], $search->get('level')->is($eLevel));
 		}
 
 		$h .= \main\DesignUi::getFilter(s("Niveau"), \main\DesignUi::getFilterOptions($levels));
@@ -288,33 +300,12 @@ class CatalogUi {
 
 	}
 
-	/** L'adresse du catalogue filtré, sur l'onglet `$tab` ; `$all` ouvre l'agenda au-delà de sa borne. */
-	public static function urlFilter(Theme $eTheme, Subtheme $eSubtheme, Level $eLevel, string $tab = 'formations', bool $all = FALSE): string {
-
-		$arguments = [];
-
-		if($tab === 'dates') {
-			$arguments['tab'] = $tab;
-		}
-
-		if($eTheme->notEmpty()) {
-			$arguments['theme'] = $eTheme['id'];
-		}
-
-		if($eSubtheme->notEmpty()) {
-			$arguments['subtheme'] = $eSubtheme['id'];
-		}
-
-		if($eLevel->notEmpty()) {
-			$arguments['level'] = $eLevel['id'];
-		}
-
-		if($all) {
-			$arguments['all'] = 1;
-		}
-
-		return '/formations'.($arguments ? '?'.http_build_query($arguments) : '');
-
+	/**
+	 * L'adresse du catalogue sous `$search`, avec ce que `$changes` y change. Un critère vide n'y entre pas ; `tab` ouvre
+	 * l'agenda et `all` l'ouvre au-delà de sa borne.
+	 */
+	public static function urlFilter(\Search $search, array $changes = []): string {
+		return '/formations'.new \Search(array_replace($search->properties, $changes))->toQuery(prefix: '?');
 	}
 
 	/**
@@ -334,8 +325,9 @@ class CatalogUi {
 	 * L'onglet « Formations » d'un membre du réseau qui n'est pas de l'équipe : toutes les
 	 * formations que le réseau lui montre (`ShareLib::getNetworkCoursesByUser()`), sans le nom du
 	 * réseau, que le bandeau du groupe porte déjà. Celles où il est inscrit portent son avancement,
-	 * les autres « S'inscrire » (`proposed`, `ShareLib::fillProposed()`). Le filtre « Type » est
-	 * celui de la liste de l'équipe (`CourseUi::getCommunityTypeFilter()`).
+	 * celles qu'il encadre « Vous encadrez » (`supervised`), les autres « S'inscrire » (`proposed`,
+	 * `ShareLib::fillProposed()`). Le filtre « Type » est celui de la liste de l'équipe
+	 * (`CourseUi::getCommunityTypeFilter()`).
 	 */
 	public function getCommunityMember(\structure\Structure $eStructure, \Collection $cCourseShown, array $types, ?string $type): string {
 
@@ -343,7 +335,7 @@ class CatalogUi {
 
 		$h .= '<div class="util-cards util-cards-3">';
 			foreach($cCourseShown as $eCourse) {
-				$h .= new CourseUi()->getCard($eCourse, TRUE, FALSE, withAuthor: FALSE, proposed: $eCourse['proposed'], eDateEnrollment: $eCourse['eDateEnrollment']);
+				$h .= new CourseUi()->getCard($eCourse, TRUE, FALSE, withAuthor: FALSE, proposed: $eCourse['proposed'], eDateEnrollment: $eCourse['eDateEnrollment'], supervised: $eCourse['supervised']);
 			}
 		$h .= '</div>';
 
@@ -411,22 +403,26 @@ class CatalogUi {
 	 * Les formations que les promotions du compte lui ouvrent viennent d'abord, une section par
 	 * promotion : c'est le parcours qu'on attend de lui, et chaque carte porte la fenêtre de lecture
 	 * de la formation, la plus large de ses promotions. Puis celles qu'il suit et n'a pas finies, où
-	 * qu'il s'y soit inscrit, puis celles que ses réseaux lui montrent et où il ne s'est pas inscrit,
-	 * une section par réseau, et celles qu'il a suivies en entier pour finir.
+	 * qu'il s'y soit inscrit, ou dont il a suivi une date sans avoir commencé les leçons, puis celles que
+	 * ses réseaux lui montrent et où il ne s'est pas inscrit, une section par réseau, celles qu'il a
+	 * suivies en entier, et ses dates passées pour finir.
 	 *
-	 * En tête, un rappel par questionnaire de satisfaction reçu et encore ouvert : une personne
-	 * connectée qui a perdu l'e-mail y retrouve le lien.
+	 * En tête, ce qui attend un geste à échéance : la date passée où une demi-journée se signe encore, puis
+	 * chaque questionnaire de satisfaction reçu et encore ouvert. Une personne connectée qui a perdu l'e-mail
+	 * y retrouve le lien, sur la carte de la date passée quand la page la montre, par un rappel sinon.
 	 *
 	 * La page s'ouvre dès qu'une structure est ouverte, le catalogue public seulement avec
 	 * l'ouverture à tous : son bouton, dans la tête (`getMineHead()`), ne paraît qu'avec
 	 * `$hasCatalog`, que la page pose.
 	 */
-	public function getMine(\Collection $cDateSupervised, \Collection $cDateAnimable, \Collection $cDateEnrollment, \Collection $ccShareSection, \Collection $ccCourseProposed, \Collection $cCourseRunning, \Collection $cCourseDone, int $started, \Collection $cDateEnrollmentSurvey = new \Collection()): string {
+	public function getMine(\Collection $cDateSupervised, \Collection $cDateAnimable, \Collection $cDateEnrollment, \Collection $ccShareSection, \Collection $ccCourseProposed, \Collection $cCourseRunning, \Collection $cCourseDone, int $started, \Collection $cDateEnrollmentSurvey = new \Collection(), \Collection $cDateEnrollmentPast = new \Collection()): string {
 
 		$h = new DateEnrollmentUi()->getMineSurveys($cDateEnrollmentSurvey);
+		$h .= new DateEnrollmentUi()->getMinePastTodo($cDateEnrollmentPast);
 
 		if(
 			$cDateEnrollmentSurvey->empty() and
+			$cDateEnrollmentPast->empty() and
 			$cDateSupervised->empty() and
 			$cDateAnimable->empty() and
 			$cDateEnrollment->empty() and
@@ -436,7 +432,7 @@ class CatalogUi {
 			$cCourseDone->empty()
 		) {
 
-			$h .= \main\DesignUi::getBlockEmpty(s("Aucune formation"), s("Les formations où vous vous inscrivez et celles de vos réseaux paraitront ici."));
+			$h .= \main\DesignUi::getBlockEmpty(s("Aucune formation"));
 
 			return $h;
 
@@ -492,6 +488,8 @@ class CatalogUi {
 
 		}
 
+		$h .= new DateEnrollmentUi()->getMinePast($cDateEnrollmentPast);
+
 		return $h;
 
 	}
@@ -500,8 +498,8 @@ class CatalogUi {
 	 * La diffusion dans l'éditeur, qui a pris la place de la page Mode de diffusion et catalogue :
 	 * son onglet pour une formation en ligne, l'onglet Organisation pour une formation à dates.
 	 */
-	public static function urlCourse(Course $eCourse, string $origin = ''): string {
-		return CourseUi::urlEdition($eCourse).'?tab='.($eCourse->isDated() ? 'organisation' : 'diffusion').($origin === '' ? '' : '&origin='.$origin);
+	public static function urlCourse(Course $eCourse): string {
+		return CourseUi::urlEdition($eCourse).'?tab='.($eCourse->isDated() ? 'organisation' : 'diffusion');
 	}
 
 	public static function urlAdmin(): string {
@@ -609,7 +607,7 @@ class CatalogUi {
 		$eCourse->expects(['eCommunity', 'publishedAt']);
 
 		if($eCourse['status'] === Course::DRAFT) {
-			return $this->getDeck(s("Page publique du réseau"), NULL, '', [], '', state: self::getState(s("Pas publiée")));
+			return $this->getDeck(s("Page publique du réseau"), NULL, '', [], '', state: self::getState(s("Non publiée")));
 		}
 
 		$door = '<a href="'.DatePublicUi::urlList($eCourse['eCommunity']).'" target="_blank" class="btn btn-outline-primary">'.\Asset::icon('box-arrow-up-right').' '.s("Voir la page publique").'</a>';
@@ -833,98 +831,100 @@ class CatalogUi {
 	}
 
 	/**
-	 * L'onglet Catalogue public de l'administration : les demandes à juger d'abord, puis les
+	 * La page Catalogue public de l'administration : les demandes à juger d'abord, puis les
 	 * formations de réseau retenues, puis « Premiers pas » (lot catalogue-attractif), que l'équipe
 	 * choisit parmi tout le catalogue, puis les refus en cours, que le réseau n'a pas encore corrigés.
 	 */
 	public function getAdmin(\Collection $cCourseProposed, \Collection $cCourseAccepted, \Collection $cCourseFeatured, \Collection $cCourseRefused): string {
 
-		$h = \main\DesignUi::getActionBar('<h1>'.s("Formations").'</h1>');
-
-		$h .= CourseUi::getAdminTabs('catalog');
-
-		$h .= $this->getAdminList($cCourseProposed, s("Demandes"), s("Envoyée le"), s("Aucune demande en attente."), '');
-		$h .= $this->getAdminList($cCourseAccepted, s("Au catalogue"), s("Depuis le"), s("Aucune formation de réseau au catalogue."), 'mt-2');
-		$h .= $this->getAdminList($cCourseFeatured, s("Premiers pas"), s("Depuis le"), s("Aucune formation choisie pour ouvrir le catalogue."), 'mt-2', featured: TRUE);
-		$h .= $this->getAdminList($cCourseRefused, s("Refus"), s("Refusée le"), s("Aucun refus en cours."), 'mt-2');
+		$h = $this->getAdminList($cCourseProposed, s("Demandes"), s("Envoyée le"), s("Aucune demande en attente."));
+		$h .= $this->getAdminList($cCourseAccepted, s("Au catalogue"), s("Depuis le"), s("Aucune formation de réseau au catalogue."));
+		$h .= $this->getAdminList($cCourseFeatured, s("Premiers pas"), s("Depuis le"), s("Aucune formation choisie pour ouvrir le catalogue."), featured: TRUE);
+		$h .= $this->getAdminList($cCourseRefused, s("Refus"), s("Refusée le"), s("Aucun refus en cours."));
 
 		return $h;
 
 	}
 
 	/**
-	 * Un tableau par état, aux mêmes colonnes : l'auteur et la date passent sous le nom sous 575 px.
-	 * Les gestes suivent l'état de la ligne, que les trois listes ne mêlent pas. « Premiers pas »
-	 * (`$featured`) mêle l'équipe et les réseaux : la colonne dit l'auteur et non plus le réseau, la
-	 * date est celle du choix, et le titre porte « Ajouter ».
+	 * Un tableau par état, aux mêmes colonnes. Les gestes suivent l'état de la ligne, que les listes ne
+	 * mêlent pas. « Premiers pas » (`$featured`) mêle l'équipe et les réseaux : la colonne dit l'auteur
+	 * et non plus le réseau, la date est celle du choix, et le titre porte « Ajouter ».
+	 *
+	 * Au téléphone, une demande garde ses trois boutons en seconde rangée. Les autres rangs s'ouvrent en
+	 * entier, un refus sur la fiche, une formation retenue sur le menu de sa roue, qui y mène aussi.
 	 */
-	protected function getAdminList(\Collection $cCourse, string $title, string $dateLabel, string $empty, string $class, bool $featured = FALSE): string {
+	protected function getAdminList(\Collection $cCourse, string $title, string $dateLabel, string $empty, bool $featured = FALSE): string {
 
-		$h = \main\DesignUi::getTitle('h3', $title.' '.\main\DesignUi::getCounter($cCourse->count()), $featured ? '<div><a href="/learning/admin/catalog:feature" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter").'</a></div>' : '', $class);
+		$title .= ' '.\main\DesignUi::getCounter($cCourse->count());
+		$tools = $featured ? '<div><a href="/learning/admin/catalog:feature" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter").'</a></div>' : '';
 
 		if($cCourse->empty()) {
-			return $h.'<div class="util-empty">'.$empty.'</div>';
+			return \main\AdminUi::getBlock('<div class="util-empty">'.$empty.'</div>', $title, $tools);
 		}
 
-		$h .= '<div class="util-table util-table-hover learning-table-catalog">';
+		$isProposed = ($featured === FALSE and $cCourse->first()['catalog'] === Course::PROPOSED);
+
+		$h = '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up learning-table-catalog admin-list">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Formation").'</div>';
-				$h .= '<div class="hide-xs-down">'.($featured ? s("Auteur") : s("Réseau")).'</div>';
-				$h .= '<div class="hide-xs-down">'.$dateLabel.'</div>';
-				$h .= '<div></div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Formation").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.($featured ? s("Auteur") : s("Réseau")).'</div>';
+				$h .= '<div>'.$dateLabel.'</div>';
+				$h .= '<div'.($isProposed ? ' class="util-table-stack-table-only"' : '').'></div>';
 			$h .= '</div>';
 
 			foreach($cCourse as $eCourse) {
 
-				$context = array_filter([
+				$context = implode(' · ', array_filter([
 					$eCourse['theme']->empty() ? NULL : encode($eCourse['theme']['name']),
 					CourseUi::getLevel($eCourse)
-				]);
+				]));
 
-				$date = \util\DateUi::numeric($featured ? $eCourse['featuredAt'] : $eCourse['catalogAt'], \util\DateUi::DATE);
-				$author = CourseUi::getAuthor($eCourse);
-
-				$h .= '<div class="util-table-row">';
+				$h .= '<div class="util-table-row'.($isProposed ? '' : ' util-table-row-open').'">';
 					$h .= '<div>';
-						$h .= '<a href="'.CourseUi::url($eCourse).'"><b>'.encode($eCourse['name']).'</b></a>';
-						$h .= '<div>'.CourseUi::getTypeBadge($eCourse, picto: TRUE).'<span class="util-annotation">'.implode(' · ', $context).'</span></div>';
-						$h .= '<div class="util-annotation hide-sm-up">'.$author.' · '.$date.'</div>';
+						$h .= '<div class="util-list-subject"><a href="'.CourseUi::url($eCourse).'" class="util-table-row-name">'.encode($eCourse['name']).'</a></div>';
+						$h .= '<div class="util-table-stack-table-only">'.CourseUi::getTypeBadge($eCourse, picto: TRUE).'<span class="util-annotation">'.$context.'</span></div>';
 						if($eCourse['catalog'] === Course::REFUSED) {
-							$h .= '<div class="mt-1">'.\util\TextUi::multiline($eCourse['catalogReason']).'</div>';
+							$h .= '<div class="util-annotation util-annotation-long mt-1">'.\util\TextUi::multiline($eCourse['catalogReason']).'</div>';
 						}
 					$h .= '</div>';
-					$h .= '<div class="hide-xs-down">'.$author.'</div>';
-					$h .= '<div class="hide-xs-down">'.$date.'</div>';
-					$h .= '<div class="learning-row-actions">'.($featured ? $this->getFeaturedActions($eCourse) : $this->getAdminActions($eCourse)).'</div>';
+					$h .= '<div class="util-annotation text-break">';
+						// Au téléphone, une rangée entière sous le nom, que le CSS ne tire pas de la cellule du sujet : à côté de la
+						// date, le niveau passerait à la ligne. Le format y est sans sa pastille, qui pèserait plus que le nom.
+						$h .= '<div class="util-table-stack-card-only">'.($eCourse->isNetwork() ? CourseUi::getTypeIcons($eCourse['type']).' ' : '').$context.'</div>';
+						$h .= CourseUi::getAuthor($eCourse);
+					$h .= '</div>';
+					$h .= '<div class="util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($featured ? $eCourse['featuredAt'] : $eCourse['catalogAt'], \util\DateUi::DATE).'</div>';
+					$h .= $featured ? $this->getFeaturedActions($eCourse) : $this->getAdminActions($eCourse);
 				$h .= '</div>';
 
 			}
 
 		$h .= '</div>';
 
-		return $h;
+		return \main\AdminUi::getBlock($h, $title, $tools);
 
 	}
 
 	/** « Accepter » passe sans panneau ; refuser et retirer demandent un motif. */
 	protected function getAdminActions(Course $eCourse): string {
 
-		$h = '<a href="'.CourseUi::url($eCourse).'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('eye').'</a>';
+		return match($eCourse['catalog']) {
+			Course::PROPOSED => $this->getProposedActions($eCourse),
+			Course::ACCEPTED => $this->getRowGestures($eCourse, s("Retirer du catalogue"), ['href' => '/learning/admin/catalog:remove?id='.$eCourse['id']]),
+			Course::REFUSED => $this->getRowActions($eCourse, '<a href="'.CourseUi::url($eCourse).'" class="util-table-stack-card-only">'.\Asset::icon('chevron-right').'</a>')
+		};
 
-		switch($eCourse['catalog']) {
+	}
 
-			case Course::PROPOSED :
-				$h .= '<a data-ajax="/learning/admin/catalog:doAccept" post-id="'.$eCourse['id'].'" class="btn btn-outline-primary" data-waiter>'.s("Accepter").'</a>';
-				$h .= '<a href="/learning/admin/catalog:refuse?id='.$eCourse['id'].'" class="btn btn-outline-primary">'.s("Refuser").'</a>';
-				break;
+	protected function getProposedActions(Course $eCourse): string {
 
-			case Course::ACCEPTED :
-				$items = '<a href="/learning/admin/catalog:remove?id='.$eCourse['id'].'" class="dropdown-item">'.s("Retirer du catalogue").'</a>';
-				$h .= \main\DesignUi::getGear($items, encode($eCourse['name']));
-				break;
-
-		}
+		$h = '<div class="util-table-stack-block util-table-stack-answer util-table-stack-answer-end">';
+			$h .= '<a href="'.CourseUi::url($eCourse).'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('eye').'</a>';
+			$h .= '<a data-ajax="/learning/admin/catalog:doAccept" post-id="'.$eCourse['id'].'" class="btn btn-outline-primary" data-waiter>'.s("Accepter").'</a>';
+			$h .= '<a href="/learning/admin/catalog:refuse?id='.$eCourse['id'].'" class="btn btn-outline-primary">'.s("Refuser").'</a>';
+		$h .= '</div>';
 
 		return $h;
 
@@ -932,10 +932,37 @@ class CatalogUi {
 
 	/** Retirer des premiers pas se défait par « Ajouter » : sans motif ni confirmation. */
 	protected function getFeaturedActions(Course $eCourse): string {
+		return $this->getRowGestures($eCourse, s("Retirer des premiers pas"), ['data-ajax' => '/learning/admin/catalog:doUnfeature', 'post-id' => $eCourse['id'], 'data-waiter']);
+	}
 
-		$h = '<a href="'.CourseUi::url($eCourse).'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('eye').'</a>';
-		$items = '<a data-ajax="/learning/admin/catalog:doUnfeature" post-id="'.$eCourse['id'].'" class="dropdown-item" data-waiter>'.s("Retirer des premiers pas").'</a>';
-		$h .= \main\DesignUi::getGear($items, encode($eCourse['name']));
+	/**
+	 * La roue d'un rang et le plateau de son glissé, qui portent le même retrait. Au téléphone, la roue mène d'abord à la
+	 * fiche, que le bureau ouvre par le nom et par l'œil.
+	 */
+	protected function getRowGestures(Course $eCourse, string $remove, array $attributes): string {
+
+		$url = CourseUi::url($eCourse);
+
+		$swipe = \main\DesignUi::getListSwipeAction('eye', s("Formation"), 'secondary', 'href="'.$url.'"');
+		$swipe .= \main\DesignUi::getListSwipeAction('x-circle', s("Retirer"), 'primary', attrs($attributes));
+
+		$items = '<a href="'.$url.'" class="dropdown-item hide-md-up">'.s("Voir la formation").'</a>'; // le CSS ne fait pas d'un bouton du rang une entrée de sa roue
+		$items .= '<a '.attrs($attributes + ['class' => 'dropdown-item']).'>'.$remove.'</a>';
+
+		return \main\DesignUi::getListSwipe($swipe, 'div').$this->getRowActions($eCourse, \main\DesignUi::getGear($items, encode($eCourse['name']), rowMenu: TRUE));
+
+	}
+
+	/**
+	 * L'œil du bureau, puis le geste du rang. L'œil a son enveloppe : posé seul dans la cellule, son lien
+	 * couvrirait le rang (`util-table-row-open`).
+	 */
+	protected function getRowActions(Course $eCourse, string $action): string {
+
+		$h = '<div class="util-table-stack-action learning-row-actions">';
+			$h .= '<div class="util-table-stack-table-only"><a href="'.CourseUi::url($eCourse).'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('eye').'</a></div>';
+			$h .= $action;
+		$h .= '</div>';
 
 		return $h;
 

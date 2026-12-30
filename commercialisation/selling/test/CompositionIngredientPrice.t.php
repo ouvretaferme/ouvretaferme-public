@@ -30,6 +30,7 @@ class CompositionIngredientPriceTest extends \dev\ApiTest {
 		$eItem = $this->orderComposition($eProductComposition, $day);
 
 		$this->assertIngredientsMatch($eItem);
+		$this->assertIngredientsShares($eItem);
 
 	}
 
@@ -44,7 +45,15 @@ class CompositionIngredientPriceTest extends \dev\ApiTest {
 
 		$this->postComposition($eProductComposition, date('Y-m-d', strtotime($day.' + 7 days')), $cProduct);
 
+		$products = Item::model()
+			->whereIngredientOf($eItem)
+			->sort('product')
+			->getColumn('product')
+			->getIds();
+
+		$this->assertEquals($cProduct->getIds(), $products, 'le panier livré le jour de la nouvelle composition en prend les trois produits');
 		$this->assertIngredientsMatch($eItem);
+		$this->assertIngredientsShares($eItem);
 
 	}
 
@@ -62,6 +71,7 @@ class CompositionIngredientPriceTest extends \dev\ApiTest {
 
 		SaleLib::update($eSale, ['discountPercent']);
 
+		$this->assertEquals(162.0, Item::model()->whereId($eItem['id'])->getValue('netPriceIncludingVat'), 'neuf paniers à 20 € valent 162 € une fois la remise de 10 % posée');
 		$this->assertIngredientsMatch($eItem);
 
 	}
@@ -104,7 +114,23 @@ class CompositionIngredientPriceTest extends \dev\ApiTest {
 		foreach($cItemIngredient as $eItemIngredient) {
 			$share = $eItemIngredient['price'] / $eItemComposition['price'];
 			$this->assertEquals(round($eItemComposition['netPriceExcludingVat'] * $share, 2), round($eItemIngredient['netPriceExcludingVat'], 2), 'Part hors taxes d\'un ingrédient');
+			$this->assertEquals(round($eItemComposition['netPriceIncludingVat'] * $share, 2), round($eItemIngredient['netPriceIncludingVat'], 2), 'Part toutes taxes comprises d\'un ingrédient');
 		}
+
+	}
+
+	/**
+	 * Les neuf paniers à 20 € se partagent au prorata de 2,55 €, 1,30 € et 4,10 € (`postComposition()`). Écrit en clair :
+	 * `assertIngredientsMatch()` déduit la part du prix de l'ingrédient, qu'un partage à parts égales déplacerait aussi.
+	 */
+	private function assertIngredientsShares(Item $eItem): void {
+
+		$prices = Item::model()
+			->whereIngredientOf($eItem)
+			->sort('product')
+			->getColumn('netPriceIncludingVat');
+
+		$this->assertEquals([57.74, 29.43, 92.83], array_map(fn($price) => round($price, 2), $prices), 'le prix toutes taxes comprises de chaque ingrédient');
 
 	}
 
@@ -129,7 +155,7 @@ class CompositionIngredientPriceTest extends \dev\ApiTest {
 			'unit' => NULL, 'name' => $name, 'category' => NULL, 'profile' => $profile,
 			'reference' => NULL, 'compositionVisibility' => $compositionVisibility, 'plant' => NULL,
 			'variety' => NULL, 'packaging' => NULL, 'ingredients' => NULL,
-			'frozen' => NULL, 'allergens' => NULL, 'distribution' => 'production', 'origin' => NULL,
+			'frozen' => NULL, 'allergens' => NULL, 'distribution' => (in_array($profile, \product\Product::COMPOSED, TRUE) ? NULL : 'production'), 'origin' => NULL,
 			'additional' => NULL, 'description' => NULL, 'organic' => 'no', 'qualities' => [],
 			'duplicateOf' => NULL, 'pro' => FALSE, 'private' => TRUE, 'proOrPrivate' => NULL,
 			'proPrice' => NULL, 'proPriceDiscount' => NULL, 'proPackaging' => NULL, 'privatePrice' => 20.0,

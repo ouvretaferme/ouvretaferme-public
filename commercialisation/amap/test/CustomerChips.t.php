@@ -16,7 +16,9 @@ namespace amap;
  * 3. les jetons se cumulent : la liste garde les adhérents de tous les jetons choisis, chaque jeton
  *    garde le nombre de son seul filtre, et aucun jeton ne se choisit sur l'onglet des retirés, dont la
  *    page ne compte pas les jetons ;
- * 4. sous un jeton, nom cherché compris, la tête compte les lignes que la liste montre, comme sous un
+ * 4. un jeton choisi passe en tête de la rangée, plusieurs dans leur ordre, les autres derrière sans
+ *    changer d'ordre : au téléphone, la rangée glisse et le montrerait hors de l'écran ;
+ * 5. sous un jeton, nom cherché compris, la tête compte les lignes que la liste montre, comme sous un
  *    nom cherché seul. La phrase de la liste vide, libellé d'écran, se juge dans Chrome.
  *
  * Décor : `SubscriptionFixtureTest`, la saison de huit semaines et son contrat ouvert, dans la
@@ -174,6 +176,33 @@ class CustomerChipsTest extends SubscriptionFixtureTest {
 		$this->assertEquals([], $data->search->getFiltered(['status']), 'un jeton se choisit sur l\'onglet des retirés');
 		$this->assertEquals([], $data->without, 'l\'onglet des retirés compte les jetons');
 		$this->assertEquals([$eCustomerBare['id']], $this->getIdsAmong($data->cCustomer, [$eCustomerBare['id'], $eCustomerEmail['id']]), 'témoin : l\'onglet des retirés ne montre pas le retiré');
+
+	}
+
+	public function testTheChosenChipsComeFirst(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$this->customer($this->getStructure($this->amap), 'Nu');
+
+		foreach([
+			[[], ['Sans contrat en cours', 'Compte non rattaché', 'Sans adresse e-mail'], 0],
+			[['withoutAccount' => '1'], ['Compte non rattaché', 'Sans contrat en cours', 'Sans adresse e-mail'], 1],
+			[['withoutEmail' => '1', 'withoutAccount' => '1'], ['Compte non rattaché', 'Sans adresse e-mail', 'Sans contrat en cours'], 2]
+		] as [$input, $expected, $active]) {
+
+			$data = $this->viewData('ferme/'.$this->amap.'/adherents', $input);
+			$document = \Dom\HTMLDocument::createFromString(new CustomerUi()->getWithout($data->eStructure, $data->counts, $data->status, $data->search, $data->without), LIBXML_NOERROR);
+			$chips = iterator_to_array($document->querySelectorAll('.util-chip'));
+
+			$this->assertEquals($expected, array_map(fn(\Dom\Element $chip): string => trim($chip->firstChild->textContent), $chips), 'les jetons choisis ne passent pas en tête de la rangée');
+			$this->assertEquals($active, count(array_filter($chips, fn(\Dom\Element $chip): bool => $chip->classList->contains('is-active'))), 'un jeton en tête n\'est pas montré choisi');
+
+		}
 
 	}
 

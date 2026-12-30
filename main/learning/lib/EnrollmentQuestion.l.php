@@ -15,6 +15,8 @@ namespace learning;
  */
 class EnrollmentQuestionLib extends EnrollmentQuestionCrud {
 
+	use \util\PositionLib;
+
 	/**
 	 * Une remplaçante prend le type de la question qu'elle remplace (`getReplacementElement()`) et ne
 	 * le construit pas.
@@ -44,6 +46,21 @@ class EnrollmentQuestionLib extends EnrollmentQuestionCrud {
 
 		return fn(EnrollmentQuestion $e) => $getProperties($e, withType: ($e['answered'] === FALSE and $e->isReplacement() === FALSE));
 
+	}
+
+	/** Les questions actives d'un réseau dans un usage, sans celles de ses formations. */
+	protected static function getPositionModel(\Element $e): EnrollmentQuestionModel {
+
+		return EnrollmentQuestion::model()
+			->whereCommunity($e['community'])
+			->whereCourse(NULL)
+			->whereKind($e['kind'])
+			->whereStatus(EnrollmentQuestion::ACTIVE);
+
+	}
+
+	protected static function getPositionLock(\Element $e): \structure\Structure {
+		return $e['community'];
 	}
 
 	/**
@@ -293,6 +310,23 @@ class EnrollmentQuestionLib extends EnrollmentQuestionCrud {
 	}
 
 	/**
+	 * La remplaçante construite dit la même chose que la question du réseau, choix compris et dans le même
+	 * ordre.
+	 */
+	public static function isReplacementSame(EnrollmentQuestion $e, \Collection $cEnrollmentChoice, EnrollmentQuestion $eEnrollmentQuestionReplaced): bool {
+
+		self::prepare($e);
+
+		$properties = self::getPropertiesByKind($e, withType: FALSE);
+
+		return (
+			$e->extracts($properties) === $eEnrollmentQuestionReplaced->extracts($properties) and
+			array_values($cEnrollmentChoice->getColumn('label')) === array_values($eEnrollmentQuestionReplaced['cEnrollmentChoice']->getColumn('label'))
+		);
+
+	}
+
+	/**
 	 * Une formation ne remplace qu'une question active de son réseau, du même usage et du même type, et
 	 * une seule fois : la question remplacée se relit, l'id posté n'en dit rien.
 	 */
@@ -464,38 +498,10 @@ class EnrollmentQuestionLib extends EnrollmentQuestionCrud {
 	 */
 	public static function updatePositions(\structure\Structure $eStructureCommunity, string $kind, array $ids): void {
 
-		$cEnrollmentQuestion = EnrollmentQuestion::model()
-			->select('id')
-			->whereCommunity($eStructureCommunity)
-			->whereCourse(NULL)
-			->whereKind($kind)
-			->whereStatus(EnrollmentQuestion::ACTIVE)
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cEnrollmentQuestion->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cEnrollmentQuestion->getIds()) !== []
-		) {
-			EnrollmentQuestion::fail('positionsIncomplete');
-			return;
-		}
-
-		EnrollmentQuestion::model()->beginTransaction();
-
-			foreach($cEnrollmentQuestion as $eEnrollmentQuestion) {
-
-				$eEnrollmentQuestion['position'] = $positions[$eEnrollmentQuestion['id']];
-
-				EnrollmentQuestion::model()
-					->select('position')
-					->update($eEnrollmentQuestion);
-
-			}
-
-		EnrollmentQuestion::model()->commit();
+		self::writePositions(new EnrollmentQuestion([
+			'community' => $eStructureCommunity,
+			'kind' => $kind
+		]), $ids);
 
 	}
 

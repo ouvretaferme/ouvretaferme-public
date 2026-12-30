@@ -80,7 +80,7 @@ class Page {
 	/**
 	 * Error page
 	 */
-	private static $notFound = 'error:404';
+	private const NOT_FOUND = 'error:404';
 
 
 	public function __construct(
@@ -125,10 +125,6 @@ class Page {
 		self::$constructors = [];
 	}
 
-	public static function setNotFound(string $page): void {
-		self::$notFound = $page;
-	}
-
 	public static function getCurrent(): ?array {
 		return self::$currentPage;
 	}
@@ -158,7 +154,7 @@ class Page {
 	 */
 	public function match(array|string $methods, string|array $pageList, Closure $callback): Page {
 
-		$methods = array_map('strtoupper', (array)$methods);
+		$methods = array_map(strtoupper(...), (array)$methods);
 
 		return $this->save('http', $methods, (array)$pageList, $callback);
 
@@ -254,7 +250,7 @@ class Page {
 		return $this->save(__FUNCTION__, NULL, (array)$pageList, $callback, ['interval' => $interval]);
 	}
 
-	private function save(string $type, ?array $request, array $names, callable $create, array $more = []): Page {
+	private function save(string $type, ?array $request, array $names, Closure $create, array $more = []): Page {
 
 		foreach($names as $value) {
 
@@ -359,7 +355,7 @@ class Page {
 				}
 
 				self::execute([
-					self::getIndexPages(self::$notFound)
+					self::getIndexPages(self::NOT_FOUND)
 				], $data);
 
 			}
@@ -405,7 +401,7 @@ class Page {
 
 		$pages = Route::getCompatiblePages($request, $redirect);
 		$pages[201] = self::getIndexPages($request);
-		$pages[202] = self::getIndexPages(self::$notFound);
+		$pages[202] = self::getIndexPages(self::NOT_FOUND);
 
 		ksort($pages);
 
@@ -424,7 +420,7 @@ class Page {
 
 		$pages = Route::getCompatiblePages($request, method: $method);
 		$pages[201] = self::getIndexPages($request);
-		$pages[202] = self::getIndexPages(self::$notFound);
+		$pages[202] = self::getIndexPages(self::NOT_FOUND);
 
 		ksort($pages);
 
@@ -732,7 +728,20 @@ class Page {
 
 	}
 
+	/**
+	 * Includes a page file. A file is read once per process and its routes are stored under the path given first:
+	 * any other spelling of this path would find none of them.
+	 *
+	 * @param string $path Full path of the file, as built from Package::getPath()
+	 */
 	public static function includeFile(string $path) {
+
+		if(
+			str_starts_with($path, LIME_DIRECTORY.'/') === FALSE or
+			str_contains($path, '/../')
+		) {
+			throw new Exception('Page \''.$path.'\' must be included by its full path, built from Package::getPath()');
+		}
 
 		self::$includePath = $path;
 		self::$includePackage = Package::getPackageFromPath($path);

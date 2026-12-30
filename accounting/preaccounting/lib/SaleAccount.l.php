@@ -49,6 +49,89 @@ Class SaleAccountLib {
 
 	}
 
+	/** Les sources dont les articles vendus peuvent attendre un compte. */
+	const TYPES = ['invoice', 'sale', 'wallet', 'cash'];
+
+	/**
+	 * La source et le cahier qu'une adresse ou un formulaire désigne. Sans source, c'est l'écran des factures
+	 * émises, le seul à ouvrir ces gestes avant que la grille ne les ouvre pour les autres.
+	 *
+	 * @return array{0: string, 1: \cash\Register}
+	 */
+	public static function readSource(?string $type, ?string $register): array {
+
+		$type ??= 'invoice';
+
+		if(in_array($type, self::TYPES, TRUE) === FALSE) {
+			throw new \NotExpectedAction('Invalid type');
+		}
+
+		if($type !== 'cash') {
+			return [$type, new \cash\Register()];
+		}
+
+		$eRegister = \cash\RegisterLib::getById($register);
+
+		if($eRegister->empty()) {
+			throw new \NotExistsAction();
+		}
+
+		return [$type, $eRegister];
+
+	}
+
+	/**
+	 * Les articles vendus d'une source qui attendent un compte ce mois-là, un rang par libellé.
+	 *
+	 * ⚠️ Une seule lecture pour l'écran et pour les gestes : ce qui s'écrit se décide sur la liste que la
+	 * personne a sous les yeux, relue.
+	 */
+	public static function getMissingRows(\structure\Structure $eStructure, string $type, string $from, \cash\Register $eRegister): \Collection {
+
+		if($type === 'cash') {
+			return ResumeLib::getMissingCashItems(ResumeLib::getCash($eStructure, $eRegister, $from, FALSE));
+		}
+
+		return ResumeLib::getMissingAccounts($eStructure, $type, $from, date('Y-m-t', strtotime($from)), \invoicing\Invoicing::OUT);
+
+	}
+
+	/**
+	 * Ce qui attend un compte dans un cahier ce mois-là : ses articles vendus, un rang par libellé, puis les opérations
+	 * qu'aucun article n'explique, comme les compte `ResumeLib::countIncomplete()`. Une seule lecture du cahier pour les
+	 * deux : elle génère toutes les écritures du mois.
+	 *
+	 * `isAccountChoosable` dit qu'un compte suffit à l'opération. Celle qui demande un associé ou une nature se complète sur
+	 * sa fiche.
+	 *
+	 * @return array{0: \Collection, 1: \Collection, 2: int} les articles, les opérations sans article, et combien d'opérations les deux réunissent
+	 */
+	public static function getMissingCash(\structure\Structure $eStructure, string $from, \cash\Register $eRegister): array {
+
+		$cCash = ResumeLib::getCash($eStructure, $eRegister, $from, FALSE);
+		$cItem = ResumeLib::getMissingCashItems($cCash);
+
+		$cCashIncomplete = $cCash->find(fn($eCash) => $eCash->acceptAccountingImport() === FALSE);
+		$count = $cCashIncomplete->count();
+
+		// Du plus ancien au plus récent, comme les autres fenêtres : le cahier se lit à l'envers
+		$cCashMissing = $cCashIncomplete
+			->find(fn($eCash) => $eCash['missing']['cItem']->empty())
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC]);
+
+		foreach($cCashMissing as $eCash) {
+			$eCash['isAccountChoosable'] = (
+				$eCash->acceptUpdate() and
+				$eCash->acceptAccountCompletion() and
+				$eCash->requireAssociateAccount() === FALSE and
+				$eCash->acceptCashReceiptsNature() === FALSE
+			);
+		}
+
+		return [$cItem, $cCashMissing, $count];
+
+	}
+
 	/**
 	 * Les rangs que ces lignes désignent, relus sur la liste fraîche.
 	 *
@@ -97,6 +180,49 @@ Class SaleAccountLib {
 		}
 
 		return self::getTargetsByCouples($couples);
+
+	}
+
+	/** Un article de ces rangs vient-il d'un produit, seul à recevoir le compte de sa catégorie (`Item::getAccountNumber()`) ? */
+	public static function hasProducts(\Collection $cRow): bool {
+
+		foreach($cRow as $eRow) {
+
+			if(self::getProfiles($eRow) !== []) {
+				return TRUE;
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	/** Pose sur chaque rang `profiles`, les catégories dont le compte vaudrait pour ses articles. */
+	public static function fillProfiles(\Collection $cRow): void {
+
+		foreach($cRow as $eRow) {
+			$eRow['profiles'] = self::getProfiles($eRow);
+		}
+
+	}
+
+	/** @return list<string> plusieurs quand des produits de même nom n'ont pas la même catégorie */
+	private static function getProfiles(\Element $eRow): array {
+
+		$profiles = [];
+
+		foreach($eRow['cLineCouple'] as $eElement) {
+
+			$eItem = ($eElement instanceof \invoicing\Line) ? $eElement->getItem() : $eElement;
+
+			if($eItem->notEmpty() and $eItem['product']->notEmpty()) {
+				$profiles[] = \product\Product::getAccountingProfile($eItem['product']['profile']);
+			}
+
+		}
+
+		return array_values(array_unique($profiles));
 
 	}
 
@@ -301,6 +427,127 @@ Class SaleAccountLib {
 	}
 
 	/**
+	 * Les comptes choisis dans la fenêtre de l'import, enregistrés ensemble ou pas du tout. Un rang laissé sans compte reste
+	 * à traiter et ne retient pas les autres.
+	 *
+	 * @param array<string, string> $accountNumbers le compte de chaque rang, sous la clé d'un de ses couples (getRows())
+	 * @param array<string, string> $accountQueries le texte de chaque champ : sans compte choisi dans la liste, il est refusé
+	 * @param $cCashMissing les opérations de caisse sans article (getMissingCash())
+	 * @param array<int, string> $accountNumbersCash le compte de chacune, sous son identifiant
+	 * @param array<int, string> $accountQueriesCash le texte de chacun de leurs champs
+	 */
+	public static function updateRows(\structure\Structure $eStructure, \Collection $cItemMissing, array $accountNumbers, array $accountQueries, \Collection $cCashMissing, array $accountNumbersCash, array $accountQueriesCash): void {
+
+		$fw = new \FailWatch();
+
+		$isChosen = fn($accountNumber) => is_string($accountNumber) and $accountNumber !== '';
+
+		$accountNumbersChosen = array_filter($accountNumbers, $isChosen);
+		$accountNumbersCashChosen = array_filter($accountNumbersCash, $isChosen);
+
+		$isTyped = fn($accountQuery) => $accountQuery !== '';
+
+		$accountQueriesOnly = array_diff_key(array_filter($accountQueries, $isTyped), $accountNumbersChosen);
+		$accountQueriesCashOnly = array_diff_key(array_filter($accountQueriesCash, $isTyped), $accountNumbersCashChosen);
+
+		foreach(array_keys($accountQueriesOnly) as $coupleKey) {
+			\Fail::log('preaccounting\Sale::accountNumber.empty', wrapper: 'privateAccountNumber['.$coupleKey.']');
+		}
+
+		foreach(array_keys($accountQueriesCashOnly) as $cashId) {
+			\Fail::log('preaccounting\Sale::accountNumber.empty', wrapper: 'accountNumber['.$cashId.']');
+		}
+
+		if($accountNumbersChosen === [] and $accountNumbersCashChosen === [] and $accountQueriesOnly === [] and $accountQueriesCashOnly === []) {
+
+			// Un champ de compte laissé vide n'est pas posté : le premier de la fenêtre se lit dans les listes
+			$eCashFirst = $cCashMissing->find(fn($eCash) => $eCash['isAccountChoosable'], limit: 1, default: fn() => new \cash\Cash());
+
+			if($cItemMissing->notEmpty()) {
+				\Fail::log('preaccounting\Sale::accountNumber.empty', wrapper: 'privateAccountNumber['.array_key_first($cItemMissing->first()['cLineCouple']->getArrayCopy()).']');
+			} else if($eCashFirst->notEmpty()) {
+				\Fail::log('preaccounting\Sale::accountNumber.empty', wrapper: 'accountNumber['.$eCashFirst['id'].']');
+			} else {
+				\Fail::log('preaccounting\Sale::rowGone');
+			}
+
+		}
+
+		$rowsByAccount = [];
+
+		foreach($accountNumbersChosen as $coupleKey => $accountNumber) {
+
+			if(\account\AccountLabelLib::isFromClasses($accountNumber, self::getAccountClasses()) === FALSE) {
+				\Fail::log('preaccounting\Sale::accountNumber.class', wrapper: 'privateAccountNumber['.$coupleKey.']');
+			}
+
+			$cRow = self::getRows($cItemMissing, [$coupleKey]);
+
+			if($cRow->empty()) {
+				\Fail::log('preaccounting\Sale::rowGone');
+			}
+
+			$rowsByAccount[$accountNumber] ??= new \Collection();
+			$rowsByAccount[$accountNumber]->mergeCollection($cRow);
+
+		}
+
+		foreach(array_keys($accountNumbersCashChosen) as $cashId) {
+			if($cCashMissing->offsetExists($cashId) === FALSE or $cCashMissing[$cashId]['isAccountChoosable'] === FALSE) {
+				\Fail::log('preaccounting\Sale::cashGone');
+			}
+		}
+
+		$fw->validate();
+
+		// Les cibles se lisent toutes avant la première écriture : un produit qui vient de recevoir son compte enverrait les
+		// articles du rang suivant à un autre étage de la cascade
+		$targetsByAccount = array_map(fn(\Collection $cRow) => self::getTargets($cRow), $rowsByAccount);
+
+		\product\Product::model()->beginTransaction();
+
+		try {
+
+			foreach($targetsByAccount as $accountNumber => $targets) {
+				self::updateAccounts($eStructure, $targets, (string)$accountNumber);
+			}
+
+			foreach(array_keys($accountNumbersCashChosen) as $cashId) {
+
+				$eCash = $cCashMissing[$cashId];
+
+				// L'import de l'opération, depuis la lecture de la fenêtre, fige son compte
+				if(
+					\cash\Cash::model()->reloadForUpdate($eCash, ['status', 'source', 'date', 'accountNumber', 'accountingHash']) === FALSE or
+					$eCash->acceptAccountCompletion() === FALSE
+				) {
+					\Fail::log('preaccounting\Sale::cashGone');
+					$fw->validate();
+				}
+
+				$eCash->buildIndex(['accountNumber'], ['accountNumber' => $accountNumbersCashChosen], $cashId);
+
+				$fw->validate();
+
+				\cash\CashLib::update($eCash, ['accountNumber']);
+
+				\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_UPDATE, $eCash);
+
+			}
+
+		} catch(\Throwable $e) {
+
+			\product\Product::model()->rollBack();
+
+			throw $e;
+
+		}
+
+		\product\Product::model()->commit();
+
+	}
+
+	/**
 	 * Le geste, sur les trois cibles à la fois.
 	 *
 	 * ⚠️ Un seul `FailWatch` et une seule transaction pour les trois : sans cela un compte refusé par
@@ -433,6 +680,32 @@ Class SaleAccountLib {
 			->whereId('IN', array_unique($ids))
 			->whereStructure($eStructure)
 			->getCollection(index: 'id');
+
+	}
+
+	/**
+	 * Remplit les comptes des cagnottes que la structure n'a pas choisis avec les comptes habituels de son plan, sans rien
+	 * enregistrer. Un compte choisi et disparu du plan reste tel quel : le formulaire le signale.
+	 *
+	 * @return string[] les propriétés remplies
+	 */
+	public static function proposeWalletAccounts(\selling\Configuration $eConfiguration, \Collection $cAccount): array {
+
+		$propertiesProposed = [];
+
+		foreach([
+			'walletCustomerAccountNumber' => \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEPOSIT_CLASS,
+			'walletGiftVoucherAccountNumber' => \account\AccountSetting::CHARGE_ADVERTISING_ACCOUNT_CLASS,
+		] as $property => $accountNumber) {
+
+			if($eConfiguration[$property] === NULL and $cAccount->offsetExists($accountNumber)) {
+				$eConfiguration[$property] = $accountNumber;
+				$propertiesProposed[] = $property;
+			}
+
+		}
+
+		return $propertiesProposed;
 
 	}
 

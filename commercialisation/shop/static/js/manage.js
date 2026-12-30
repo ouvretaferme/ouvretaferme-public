@@ -59,6 +59,15 @@ class ShopManage {
 
 	}
 
+	// La recherche des groupes autorisés ne propose que ceux de la grille tarifaire choisie, les seuls que l'enregistrement garde
+	static changeType(target) {
+
+		target.firstParent('form').qsa('[data-wrapper="limitGroups"] [data-autocomplete-body]', field => {
+			field.dataset.autocompleteBody = JSON.stringify({...JSON.parse(field.dataset.autocompleteBody), type: target.value});
+		});
+
+	}
+
 	static changeEmailOpen(target) {
 
 		const hasEmailOpen = !!parseInt(target.value);
@@ -188,18 +197,12 @@ class DateManage {
 
 		});
 
-		// Deux changements rapprochés lancent deux requêtes, et la plus ancienne peut répondre la dernière
-		const sequence = (form.collectionCalendarSequence = (form.collectionCalendarSequence ?? 0) + 1);
-
 		new Ajax.Query()
+			.latest('shop-collection-calendar')
 			.url('/shop/date:getCollectionCalendar?'+ query.toString())
 			.method('get')
 			.fetch()
 			.then((json) => {
-
-				if(sequence !== form.collectionCalendarSequence) {
-					return;
-				}
 
 				// Une case changée pendant que la requête était en vol n'y figurait pas : l'état du formulaire l'emporte
 				const dates = this.getCollectionUnchecked(form);

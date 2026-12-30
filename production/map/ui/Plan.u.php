@@ -92,7 +92,7 @@ class PlanUi {
 		if($withZones) {
 			// Chaque parcelle tracée a sa carte rendue avant l'impression : la vue satellite de la plus grande structure du parc,
 			// 55 parcelles tracées, s'est mesurée entre 32 et 56 s, et le menu ne doit pas redevenir cliquable avant
-			$download = fn(string $basemap, string $label) => '<a href="/map/map:downloadPlan?id='.$eStructure['id'].'&season='.$season.'&basemap='.$basemap.'" data-ajax-download="'.s("Plan de la ferme {value}", $season).'.pdf" data-waiter="'.s("Création en cours").'" data-waiter-timeout="60" class="dropdown-item">'.$label.'</a>';
+			$download = fn(string $basemap, string $label) => '<a href="/map/map:downloadPlan?id='.$eStructure['id'].'&season='.$season.'&basemap='.$basemap.'" data-ajax-download="'.s("Plan des parcelles {value}", $season).'.pdf" data-waiter="'.s("Création en cours").'" data-waiter-timeout="60" class="dropdown-item">'.$label.'</a>';
 
 			$tools = '<a data-dropdown="bottom-end" class="btn btn-outline-secondary dropdown-toggle">'.\main\DesignUi::getGestureLabel('file-pdf', s("PDF")).'</a>';
 			$tools .= '<div class="dropdown-list">';
@@ -102,7 +102,7 @@ class PlanUi {
 		}
 
 		return \main\DesignUi::getPageHeader(
-			s("Plan de la ferme"),
+			s("Plan des parcelles"),
 			season: new \structure\StructureUi()->getSeason($eStructure, fn(int $selectedSeason) => self::url($eStructure, $selectedSeason, $view), $season),
 			tools: $tools,
 			create: $create
@@ -130,7 +130,7 @@ class PlanUi {
 			$h .= $this->getMapPrintingPage($eStructure, $season, $basemap);
 		}
 
-		$h .= \main\PdfUi::getHeader().\main\PdfUi::getStructure($eStructure, s("Plan de la ferme {value}", $season), s("Saison {value}", $season));
+		$h .= \main\PdfUi::getHeader().\main\PdfUi::getStructure($eStructure, s("Plan des parcelles {value}", $season), s("Saison {value}", $season));
 
 		$h .= '<div class="plan-schema plan-schema-print">';
 
@@ -171,7 +171,7 @@ class PlanUi {
 
 			$h .= '<div class="plan-print-head">';
 				$h .= '<div class="plan-print-title">';
-					$h .= '<div class="pdf-structure-heading">'.s("Plan de la ferme").'</div>';
+					$h .= '<div class="pdf-structure-heading">'.s("Plan des parcelles").'</div>';
 					$h .= '<div class="pdf-structure-meta">'.s("Saison {value}", $season).'</div>';
 				$h .= '</div>';
 				$h .= $this->getMapPrintingLegend();
@@ -427,21 +427,32 @@ class PlanUi {
 		$h .= $form->hidden('season', $season);
 		$h .= $form->hidden('origin', self::VIEW_PLAN);
 
+		// Au téléphone, la tête nomme une fois ce que les planches portent sous leur nom
+		$below = [s("Longueur × largeur")];
+
+		if($cBed->contains(fn(Bed $eBed) => $eBed['alleyWidth'] !== NULL)) {
+			$below[] = s("Passe-pied");
+		}
+
+		if($cBed->contains(fn(Bed $eBed) => $eBed['seasonFirst'] !== NULL or $eBed['seasonLast'] !== NULL)) {
+			$below[] = s("Saisons");
+		}
+
 		$h .= '<div class="util-overflow">';
-			$h .= '<table class="tr-even plan-table">';
+			$h .= '<table class="plan-table util-table-stack util-table-stack-bands util-table-stack-headed util-table-stack-inset" style="--util-table-stack-lead: 2rem">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
 						if($canManage) {
-							$h .= '<th class="plan-table-select"><input type="checkbox" onclick="MapPlan.toggleSelection(this)"/></th>';
+							$h .= '<th class="td-checkbox util-table-stack-lead-cell"><label><input type="checkbox" onclick="MapPlan.toggleSelection(this)"/></label></th>';
 						}
-						$h .= '<th>'.s("Planche").'</th>';
-						$h .= '<th class="text-end">'.s("Longueur").'</th>';
-						$h .= '<th class="text-end">'.s("Largeur").'</th>';
-						$h .= '<th class="text-end">'.s("Passe-pied").'</th>';
+						$h .= '<th class="util-table-stack-headed-subject">'.s("Planche").\main\DesignUi::getHeadBelow(implode(' · ', $below)).'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Longueur").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Largeur").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Passe-pied").'</th>';
 						$h .= '<th class="text-end">'.s("Surface").'</th>';
-						$h .= '<th>'.s("Saisons").'</th>';
-						$h .= '<th></th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Saisons").'</th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
 						if($canManage) {
 							$h .= '<th></th>';
 						}
@@ -452,27 +463,34 @@ class PlanUi {
 
 				foreach($cBed as $eBed) {
 
-					$h .= '<tr>';
+					$urlUpdate = '/map/bed:update?structure='.$eStructure['id'].'&id='.$eBed['id'].'&season='.$season;
+					$alleyWidth = ($eBed['alleyWidth'] !== NULL) ? s("{value} cm", $eBed['alleyWidth']) : '';
+					$interval = SeasonUi::getInterval($eBed);
+					$drawn = $eBed['drawn'] ? \Asset::icon('geo-fill') : '';
+
+					$h .= '<tr'.($canManage ? ' class="util-table-stack-lead util-table-row-open"' : '').'>';
 						if($canManage) {
-							$h .= '<td class="plan-table-select">'.$form->inputCheckbox('ids[]', $eBed['id'], [
+							$h .= '<td class="td-checkbox"><label>'.$form->inputCheckbox('ids[]', $eBed['id'], [
 								'onclick' => 'MapPlan.changeSelection(this)',
 								'data-drawn' => $eBed['drawn'] ? 1 : 0,
-							]).'</td>';
+							]).'</label></td>';
 						}
 						$eBed->setQuickAttribute('structure', $eStructure['id']);
 
-						$h .= '<td class="plan-table-name">';
-							$h .= $canManage ? $eBed->quick('name', encode($eBed['name'])) : encode($eBed['name']);
+						$h .= '<td class="util-list-subject"><b>'.($canManage ? $eBed->quick('name', encode($eBed['name'])) : encode($eBed['name'])).'</b></td>';
+						$h .= '<td class="util-table-stack-muted util-table-stack-block util-table-stack-card-only">';
+							$h .= implode(' · ', array_map(fn(string $value) => '<span class="util-unit">'.$value.'</span>', array_filter([$this->getGroupLabel($eBed), $alleyWidth, $interval, $drawn])));
 						$h .= '</td>';
-						$h .= '<td class="text-end">'.($eBed['length'] !== NULL ? s("{value} m", $eBed['length']) : '').'</td>';
-						$h .= '<td class="text-end">'.($eBed['width'] !== NULL ? s("{value} cm", $eBed['width']) : '').'</td>';
-						$h .= '<td class="text-end">'.($eBed['alleyWidth'] !== NULL ? s("{value} cm", $eBed['alleyWidth']) : \util\TextUi::none()).'</td>';
-						$h .= '<td class="text-end">'.s("{value} m²", $eBed['area']).'</td>';
-						$h .= '<td class="color-muted">'.SeasonUi::getInterval($eBed).'</td>';
-						$h .= '<td>'.($eBed['drawn'] ? \Asset::icon('geo-fill') : '').'</td>';
+						$h .= '<td class="text-end util-table-stack-table-only">'.($eBed['length'] !== NULL ? s("{value} m", $eBed['length']) : '').'</td>';
+						$h .= '<td class="text-end util-table-stack-table-only">'.($eBed['width'] !== NULL ? s("{value} cm", $eBed['width']) : '').'</td>';
+						$h .= '<td class="text-end util-table-stack-table-only">'.($alleyWidth !== '' ? $alleyWidth : \util\TextUi::none()).'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.s("{value} m²", $eBed['area']).'</td>';
+						$h .= '<td class="color-muted util-table-stack-table-only">'.$interval.'</td>';
+						$h .= '<td class="util-table-stack-table-only">'.$drawn.'</td>';
 						if($canManage) {
-							$h .= '<td class="text-end plan-table-actions">';
-								$h .= '<a href="/map/bed:update?structure='.$eStructure['id'].'&id='.$eBed['id'].'&season='.$season.'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil-fill').'</a> ';
+							$h .= '<td class="util-table-stack-action util-table-stack-card-only"><a href="'.$urlUpdate.'">'.\Asset::icon('pencil').'</a></td>';
+							$h .= '<td class="text-end plan-table-actions util-table-stack-table-only">';
+								$h .= '<a href="'.$urlUpdate.'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil-fill').'</a> ';
 								$h .= '<a data-ajax="/map/bed:doDelete" post-structure="'.$eStructure['id'].'" post-id="'.$eBed['id'].'" post-season="'.$season.'" data-confirm="'.s("Souhaitez-vous réellement supprimer cette planche ? Si vous souhaitez conserver un historique de votre plan de ferme, modifiez plutôt les saisons d'exploitation.").'" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('trash').'</a>';
 							$h .= '</td>';
 						}
@@ -514,8 +532,7 @@ class PlanUi {
 
 				$h = \main\DesignUi::getBlockEmpty(
 					s("Situez votre ferme pour afficher la carte"),
-					s("La carte s'ouvrira sur votre lieu de production, prête pour y dessiner vos parcelles."),
-					'<a href="/structure/system:updatePlace?id='.$eStructure->getSystem('id').'" class="btn btn-primary">'.s("Renseigner le lieu de production").'</a>',
+					buttons: '<a href="/structure/system:updatePlace?id='.$eStructure->getSystem('id').'" class="btn btn-primary">'.s("Renseigner le lieu de production").'</a>',
 					cta: TRUE
 				);
 
@@ -681,7 +698,7 @@ class PlanUi {
 
 		$h = '<div class="panel-header plan-editor-head">';
 			$h .= '<div class="panel-header-content">';
-				$h .= '<h2 class="panel-title">'.s("Plan de la ferme").'</h2>';
+				$h .= '<h2 class="panel-title">'.s("Plan des parcelles").'</h2>';
 				$h .= '<div class="panel-header-subtitle">'.s("Saison {value}", $season).'</div>';
 			$h .= '</div>';
 			$h .= '<div class="plan-editor-head-actions">';
@@ -1694,7 +1711,7 @@ class PlanUi {
 
 					$selected = ($ePlotSelected->notEmpty() and $ePlot->is($ePlotSelected));
 
-					$h .= $this->getPlanPlot($eStructure, $season, $eZone, $ePlot, $cBed, $selected, ($selected and $table));
+					$h .= $this->getPlanPlot($eStructure, $season, $eZone, $ePlot, $cBed, $selected, ($selected and $table and $cBed->notEmpty()));
 
 				}
 

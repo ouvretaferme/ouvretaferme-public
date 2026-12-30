@@ -135,6 +135,11 @@ class PreviewTest extends \catalog\CatalogFixtureTest {
 			return;
 		}
 
+		// Les réglages de F1, puis ceux de F2, avant le client et la vente qui les écrivent : dans un autre ordre, deux tests
+		// s'interbloquent (`\structure\FixtureLib::lockRegimeRows()`).
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+		\structure\FixtureLib::lockRegimeRows($eStructureOther);
+
 		$eCustomerOther = new \selling\Customer([
 			'structure' => $eStructureOther,
 			'type' => \selling\Customer::PRIVATE,

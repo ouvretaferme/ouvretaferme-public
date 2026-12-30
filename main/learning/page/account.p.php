@@ -15,6 +15,9 @@
  * d'inscription ouvert : c'est lui qui pose la question de la prise en charge, ou qui dit que le
  * réseau confirme chaque inscription.
  *
+ * Ouvert depuis une leçon de la fiche (`origin`), le compte arrive sur cette leçon dès qu'il peut la
+ * lire, inscrit ou non : elle porte alors le bouton qui commence la formation.
+ *
  * L'e-mail de bienvenue est celui des formations (`AccountLib::sendSignUp()`), qui parle de la
  * formation d'où vient le compte ou, depuis le catalogue, de ses « Premiers pas ». La page l'envoie
  * elle-même une fois le compte créé, et écarte celui des autres inscriptions (`sendMail` à faux).
@@ -30,6 +33,20 @@ new Page(function($data) {
 		$data->eUser = \user\UserLib::getNew();
 		$data->eCourse = \learning\CourseLib::getById(INPUT('course'));
 
+		// Un compte demandé depuis une formation dépubliée entre-temps ne se crée pas sans elle, et le dit, la
+		// saisie restant à l'écran. Une formation absente ou restée en brouillon reçoit la même phrase : un
+		// identifiant forgé n'apprend pas qu'un brouillon existe. Le catalogue ne poste aucune formation.
+		if(
+			Page::getName() === 'doCreate' and
+			POST('course') !== '' and
+			(
+				$data->eCourse->empty() or
+				$data->eCourse['status'] !== \learning\Course::PUBLISHED
+			)
+		) {
+			throw new FailAction('learning\Course::unpublished');
+		}
+
 		if($data->eCourse->notEmpty()) {
 
 			if($data->eCourse->acceptLearning() === FALSE) {
@@ -37,6 +54,9 @@ new Page(function($data) {
 			}
 
 			$data->eCourse->validate('assertPublicRead');
+
+			$data->cChapter = \learning\ChapterLib::getByCourse($data->eCourse);
+			$data->eLessonOrigin = \learning\ChapterLib::findLesson($data->cChapter, INPUT('origin', 'int'));
 
 		}
 
@@ -82,20 +102,34 @@ new Page(function($data) {
 			'course' => $data->eCourse
 		]);
 
-		if($eEnrollment->acceptCreate() === FALSE) {
-			throw new RedirectAction(\util\HttpUi::setArgument(\learning\CourseUi::url($data->eCourse), 'success', 'user\\User::welcomeCreate'));
+		$acceptCreate = $eEnrollment->acceptCreate();
+
+		if($acceptCreate) {
+			$data->eCourse['onlineConfirm'] = \learning\EnrollmentLib::getOnlineConfirm($data->eCourse);
+			\learning\EnrollmentLib::fillPanel($data->eCourse, $data->eUser);
 		}
 
 		// Le formulaire du compte ne pose pas la question de la prise en charge, ni les champs
 		// personnels et les questions du réseau, et ne dit pas que le réseau confirme chaque
 		// inscription : quand le panneau a quelque chose à demander (`Enrollment::hasPanel()`), le
 		// compte, désormais connecté, revient à la fiche, le panneau ouvert, comme s'il avait cliqué
-		// sur le bouton. Sinon il est inscrit, comme d'un clic.
-		$data->eCourse['onlineConfirm'] = \learning\EnrollmentLib::getOnlineConfirm($data->eCourse);
-		\learning\EnrollmentLib::fillPanel($data->eCourse, $data->eUser);
+		// sur le bouton, ou à la leçon qu'il voulait lire. Sinon il est inscrit, comme d'un clic.
+		if(
+			$acceptCreate === FALSE or
+			$data->eCourse->hasEnrollmentPanel()
+		) {
 
-		if($data->eCourse->hasEnrollmentPanel()) {
-			throw new RedirectAction(\util\HttpUi::setArgument(\learning\CourseUi::url($data->eCourse, ['enroll' => 1]), 'success', 'user\\User::welcomeCreate'));
+			if(
+				$data->eLessonOrigin->notEmpty() and
+				$data->eCourse->assertReadLessons()
+			) {
+				$url = \learning\LessonUi::url($data->eLessonOrigin);
+			} else {
+				$url = \learning\CourseUi::url($data->eCourse, $acceptCreate ? ['enroll' => 1] : []);
+			}
+
+			throw new RedirectAction(\util\HttpUi::setArgument($url, 'success', 'user\\User::welcomeCreate'));
+
 		}
 
 		$fw = new FailWatch();
@@ -124,7 +158,7 @@ new Page(function($data) {
 			throw new RedirectAction(\util\HttpUi::setArgument(\learning\CourseUi::url($data->eCourse), 'success', 'user\\User::welcomeCreate'));
 		}
 
-		$eLesson = \learning\ChapterLib::getLanding(\learning\ChapterLib::getByCourse($data->eCourse), new \learning\Lesson());
+		$eLesson = \learning\ChapterLib::getLanding($data->cChapter, $data->eLessonOrigin);
 
 		throw new RedirectAction(\util\HttpUi::setArgument(\learning\LessonUi::url($eLesson), 'success', 'user\\User::welcomeCreate'));
 

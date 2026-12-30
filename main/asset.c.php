@@ -1,3 +1,3 @@
 <?php
-Asset::setVersion('7495599a');
+Asset::setVersion('c289b707');
 ?>

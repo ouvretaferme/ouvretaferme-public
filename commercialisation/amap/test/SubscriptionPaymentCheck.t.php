@@ -1,6 +1,8 @@
 <?php
 namespace amap;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * Le chèque d'une échéance et son report, depuis l'onglet Règlements du producteur et la page d'une
  * échéance (`SubscriptionPaymentLib::receiveChecks()`, `postpone()`).
@@ -8,14 +10,19 @@ namespace amap;
  * Ce qui s'y prouve, sur 600 € en 12 échéances de 50 €, au chèque par défaut :
  * 1. « Chèque reçu » note le jour et le compte, une fois, jamais sur une échéance réglée, et
  *    « Chèque non reçu » l'efface ;
- * 2. « Chèques reçus » note d'un geste toutes les échéances à remettre de la souscription, et le groupe
- *    « Chèques à remettre » compte ce qui reste ;
+ * 2. « Noter les chèques reçus », au singulier pour le dernier, note d'un geste toutes les échéances à remettre
+ *    de la souscription, et le groupe « Chèques à remettre » compte ce qui reste ;
  * 3. « Reporter » pose la date de l'échéance suivante à régler et garde la sienne, refuse la dernière,
  *    une réglée et une dont le chèque est reçu, et « Annuler le report » la rend à sa date ;
  * 4. le montant d'une échéance dont le chèque est reçu, ou reportée depuis une date passée, ne bouge
  *    plus quand le producteur change le nombre d'échéances ;
  * 5. la page d'une date garde l'échéance reportée depuis elle à part, et son filtre compte par moyen ;
- * 6. « Relancer » écrit à chaque adhérent du groupe qui a une adresse, et à lui seul.
+ * 6. « Relancer » écrit à chaque adhérent du groupe qui a une adresse, et à lui seul ;
+ * 7. un contrat à plusieurs moyens n'attend aucun chèque tant que le producteur n'en a pas noté un reçu pour la
+ *    souscription, même quand le chèque est son moyen par défaut ou qu'une échéance s'est réglée par chèque. Ce
+ *    premier chèque annulé, il n'en attend plus. Un contrat au chèque seul en attend dès la signature ;
+ * 8. la roue d'une échéance note dès la signature tous les chèques de la souscription, et la fiche dit de chaque
+ *    échéance ce qu'en dit l'onglet Règlements de l'adhérent.
  *
  * Décor : `SubscriptionFixtureTest`, douze distributions à 50 €, une échéance le jour de chacune, aux
  * espèces et au chèque, le chèque par défaut, la date du jour posée à la première.
@@ -23,6 +30,8 @@ namespace amap;
  * Lancement : dev/test package=amap file=SubscriptionPaymentCheck
  */
 class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
+
+	use \mail\RefusedMailFixture;
 
 	/** Même raison que `SheetTest::tearDown()` : les moyens se mémoïsent par processus. */
 	public function tearDown(): void {
@@ -74,18 +83,25 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 		SubscriptionPaymentLib::receiveChecks(new \Collection([$this->payment($eSubscription, $dueDates[1])]));
 
 		$this->assertEquals([10, 1, 500.0], $this->checksRow($eProducer, $eSubscription), 'le groupe ne compte pas dix chèques à remettre pour 500 € et un reçu');
+		$this->assertEquals(['Noter les chèques reçus'], $this->receiveButtons($eSubscription), 'le bouton de dix chèques ne dit pas son geste');
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionPayment:doReceiveChecks', ['subscription' => $eSubscription['id']]), '« Chèques reçus » ne note rien');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionPayment:doReceiveChecks', ['subscription' => $eSubscription['id']]), '« Noter les chèques reçus » ne note rien');
 
 		$received = SubscriptionPayment::model()
 			->whereSubscription($eSubscription)
 			->whereCheckReceivedAt('!=', NULL)
 			->count();
 
-		$this->assertEquals(11, $received, '« Chèques reçus » ne note pas les dix chèques à remettre');
+		$this->assertEquals(11, $received, '« Noter les chèques reçus » ne note pas les dix chèques à remettre');
 		$this->assertEquals(NULL, $this->checksRow($eProducer, $eSubscription), 'la souscription reste au groupe');
+		$this->assertEquals([], $this->receiveButtons($eSubscription), 'le bouton reste sans chèque à remettre');
 
-		$this->assertEquals([\FailAction::class, 'amap\SubscriptionPayment::receiveCheck'], $this->executePage('amap/subscriptionPayment:doReceiveChecks', ['subscription' => $eSubscription['id']]), '« Chèques reçus » sans chèque à remettre ne refuse pas');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionPayment:doUnreceiveCheck', ['id' => $this->payment($eSubscription, $dueDates[11])['id']]), 'témoin : le dernier chèque ne se note plus non reçu');
+		$this->assertEquals(['Noter le chèque reçu'], $this->receiveButtons($eSubscription), 'le bouton d\'un seul chèque ne dit pas son geste');
+
+		SubscriptionPaymentLib::receiveChecks(new \Collection([$this->payment($eSubscription, $dueDates[11])]));
+
+		$this->assertEquals([\FailAction::class, 'amap\SubscriptionPayment::receiveCheck'], $this->executePage('amap/subscriptionPayment:doReceiveChecks', ['subscription' => $eSubscription['id']]), '« Noter les chèques reçus » sans chèque à remettre ne refuse pas');
 
 	}
 
@@ -182,6 +198,9 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 		SubscriptionPaymentLib::pay($this->payment($eSubscriptionOther, $dueDates[0]), $this->methodCash());
 		SubscriptionPaymentLib::postpone($this->payment($eSubscription, $dueDates[0]));
 
+		// Un chèque reçu pour une autre date : celles de cette souscription se lisent au chèque.
+		SubscriptionPaymentLib::receiveChecks(new \Collection([$this->payment($eSubscription, $dueDates[3])]));
+
 		$path = 'ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/reglements/echeances/'.$dueDates[0];
 
 		$data = $this->viewData($path, ['id' => $this->structureFirst, 'amap' => $eProducer['id'], 'date' => $dueDates[0]]);
@@ -210,11 +229,13 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 
 	public function testTheReminderWritesToEachCustomerWithAnAddress(): void {
 
-		[$eSubscription, $dueDates, $eProducer, , $eSubscriptionReceived] = $this->checkScene('Hector', 'hector@example.org', ['Inès' => '', 'Jules' => 'jules@example.org']);
+		[$eSubscription, $dueDates, $eProducer, , $eSubscriptionReceived] = $this->checkScene('Hector', 'hector@example.org', ['Inès' => '', 'Jules' => 'jules@example.org'], only: TRUE);
 
 		if($eSubscription === NULL) {
 			return;
 		}
+
+		$this->expectRefusedMail();
 
 		// Un second adhérent sans adresse, et un troisième dont tous les chèques sont reçus.
 		SubscriptionPaymentLib::receiveChecks(SubscriptionPaymentLib::getChecksToReceive($eSubscriptionReceived));
@@ -231,11 +252,13 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 	 */
 	public function testTheReminderLeavesOutWhoWasRemindedToday(): void {
 
-		[$eSubscription, $dueDates, $eProducer] = $this->checkScene('Kenza', 'kenza@example.org');
+		[$eSubscription, $dueDates, $eProducer] = $this->checkScene('Kenza', 'kenza@example.org', only: TRUE);
 
 		if($eSubscription === NULL) {
 			return;
 		}
+
+		$this->expectRefusedMail();
 
 		$this->assertEquals(['kenza@example.org'], $this->remind($eProducer, ['kenza@example.org']), 'la première relance ne part pas');
 		$this->assertEquals(\Clock::date(), substr(SubscriptionLib::getById($eSubscription['id'], ['checksRemindedAt'])['checksRemindedAt'], 0, 10), 'la relance n\'écrit pas sa date');
@@ -291,11 +314,11 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 	}
 
 	/**
-	 * La résiliation à vide retire toutes les échéances non réglées, même celle d'avant le début dont le
-	 * chèque est reçu : la souscription ne doit plus rien, et une échéance gardée à son montant ferait
-	 * encore devoir ce chèque à l'adhérent. Le producteur le lui rend.
+	 * La résiliation à vide retire toutes les échéances non réglées, sauf celle dont le chèque est reçu, même
+	 * d'avant le début : elle tombe à zéro, et son chèque se lit à rendre jusqu'à ce que le producteur le rende
+	 * (décision du 21/12).
 	 */
-	public function testAnEmptyCancelTakesTheReceivedCheckAway(): void {
+	public function testAnEmptyCancelLeavesTheReceivedCheckToGiveBack(): void {
 
 		[$eSubscription, $dueDates] = $this->checkScene('Nadia', dueBefore: TRUE);
 
@@ -315,7 +338,11 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 
 		SubscriptionLib::cancel($eSubscriptionRead, ['endAt' => $eSubscriptionRead->getEndAtEmpty(), 'canceledReason' => 'zzTest à vide', 'canceledBy' => Subscription::PRODUCER, 'notify' => '0']);
 
-		$this->assertEquals(0, SubscriptionPayment::model()->whereSubscription($eSubscription)->wherePaidAt(NULL)->count(), 'la résiliation à vide garde l\'échéance au chèque reçu');
+		$cSubscriptionPayment = SubscriptionPaymentLib::getBySubscription($eSubscription);
+
+		$this->assertEquals([$dueBefore], array_values($cSubscriptionPayment->getColumn('dueAt')), 'la résiliation à vide ne garde pas la seule échéance au chèque reçu');
+		$this->assertEquals(0.0, round($cSubscriptionPayment->first()['amount'], 2), 'l\'échéance d\'une souscription résiliée à vide demande encore un montant');
+		$this->assertTrue($cSubscriptionPayment->first()->isCheckToReturn(), 'le chèque reçu d\'une souscription résiliée à vide ne se lit pas à rendre');
 
 	}
 
@@ -335,6 +362,7 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 		$eSubscriptionPaymentOther = $this->payment($eSubscriptionOther, $dueDates[0]);
 
 		SubscriptionPaymentLib::pay($eSubscriptionPaymentOther, $this->methodCash());
+		SubscriptionPaymentLib::receiveChecks(new \Collection([$eSubscriptionPayment['id'] => $eSubscriptionPayment]));
 
 		$all = [$eSubscriptionPayment['id'], $eSubscriptionPaymentOther['id']];
 		sort($all);
@@ -351,10 +379,10 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 
 	}
 
-	/** Mon espace dit l'état du chèque de chaque échéance, et une échéance reportée à ses deux dates. */
-	public function testTheSpaceShowsTheCheckStateAndThePostponedTwice(): void {
+	/** Mon espace range chaque échéance sous son état, et une échéance reportée à sa seule nouvelle date, qui dit d'où elle vient. */
+	public function testTheSpaceShowsTheCheckStateAndThePostponedOnce(): void {
 
-		[$eSubscription, $dueDates] = $this->checkScene('Léna');
+		[$eSubscription, $dueDates] = $this->checkScene('Léna', eUser: $this->getUser($this->userEmployee));
 
 		if($eSubscription === NULL) {
 			return;
@@ -364,21 +392,172 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 		SubscriptionPaymentLib::postpone($this->payment($eSubscription, $dueDates[1]));
 		SubscriptionPaymentLib::receiveChecks(new \Collection([$this->payment($eSubscription, $dueDates[3])]));
 
-		$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
+		$this->connect($this->userEmployee);
+		$this->forgetSeed();
 
-		$cSubscriptionPayment = SubscriptionPaymentLib::getSpaceRows(SubscriptionPaymentLib::getDueBySubscriptions(new \Collection([$eSubscriptionRead['id'] => $eSubscriptionRead])));
+		$groups = $this->dueGroups($this->renderRoute(ltrim(HomeUi::urlSpace($this->getStructure($this->amap), 'payment'), '/')));
 
-		$rows = [];
+		$this->assertEquals(['À venir' => 10, 'Chèques remis' => 1, 'Réglé' => 1], array_map(count(...), $groups), 'une échéance ne se lit pas une fois, sous son état');
 
-		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-			$rows[] = [$eSubscriptionPayment['dueAt'], $eSubscriptionPayment['postponedTo'], $eSubscriptionPayment['checkExpected'], $eSubscriptionPayment['checkReceivedAt']];
+		$postponed = array_values(array_filter($groups['À venir'], fn(string $row) => str_contains($row, 'Reportée du')));
+
+		$this->assertEquals([1, TRUE], [count($postponed), str_starts_with($postponed[0] ?? '', \util\DateUi::numeric($dueDates[2], \util\DateUi::DATE))], 'l\'échéance reportée n\'est pas à sa nouvelle date');
+		$this->assertTrue(str_starts_with($groups['Chèques remis'][0], \util\DateUi::numeric($dueDates[3], \util\DateUi::DATE)), 'le chèque remis n\'est pas celui de son échéance');
+		$this->assertFalse(str_contains($groups['Réglé'][0], 'à remettre'), 'l\'échéance réglée aux espèces attend un chèque');
+
+	}
+
+	/**
+	 * Le chèque par défaut d'un contrat à plusieurs moyens dit comment un règlement se note. L'adhérent, lui, peut
+	 * régler en espèces, et un groupe qui compte ses chèques avant le premier le relance pour ce qu'il ne remettra pas.
+	 */
+	public function testSeveralMethodsWaitForAFirstCheck(): void {
+
+		[$eSubscription, $dueDates, $eProducer] = $this->checkScene('Nadia', eUser: $this->getUser($this->userEmployee));
+
+		if($eSubscription === NULL) {
+			return;
 		}
 
-		$this->assertEquals(13, count($rows), 'l\'échéance reportée n\'a pas ses deux rangs');
-		$this->assertEquals([$dueDates[0], NULL, FALSE, NULL], $rows[0], 'l\'échéance réglée aux espèces attend un chèque');
-		$this->assertEquals([$dueDates[2], $dueDates[2], TRUE, NULL], $rows[1], 'le rang de la date d\'origine ne dit pas la date du report');
-		$this->assertEquals([[$dueDates[2], NULL], [$dueDates[2], NULL]], [array_slice($rows[2], 0, 2), array_slice($rows[3], 0, 2)], 'la date du report ne porte pas l\'échéance reportée et la sienne');
-		$this->assertEquals([$dueDates[3], NULL, TRUE, $dueDates[0]], $rows[4], 'le chèque reçu ne se lit pas');
+		$this->assertStates($eProducer, $eSubscription, NULL, FALSE, 'avant tout chèque');
+
+		// Réglée par chèque le jour même, sans que le producteur l'ait noté reçu d'avance.
+		SubscriptionPaymentLib::pay($this->payment($eSubscription, $dueDates[0]), $this->methodCheck());
+		$this->assertStates($eProducer, $eSubscription, NULL, FALSE, 'après une échéance réglée par chèque');
+
+		$id = $this->payment($eSubscription, $dueDates[4])['id'];
+		$this->executePage('amap/subscriptionPayment:doReceiveCheck', ['id' => $id]);
+		$this->assertStates($eProducer, $eSubscription, [10, 1, 500.0], TRUE, 'après un premier chèque reçu');
+
+		$this->executePage('amap/subscriptionPayment:doUnreceiveCheck', ['id' => $id]);
+		$this->assertStates($eProducer, $eSubscription, NULL, FALSE, 'après l\'annulation du seul chèque reçu');
+
+	}
+
+	/** Un chèque reçu puis déposé reste un chèque reçu : les autres échéances attendent encore les leurs. */
+	public function testADepositedCheckKeepsTheOthersExpected(): void {
+
+		[$eSubscription, $dueDates, $eProducer] = $this->checkScene('Odile');
+
+		if($eSubscription === NULL) {
+			return;
+		}
+
+		SubscriptionPaymentLib::receiveChecks(new \Collection([$this->payment($eSubscription, $dueDates[0])]));
+		SubscriptionPaymentLib::pay($this->payment($eSubscription, $dueDates[0]), $this->methodCheck());
+
+		$this->assertEquals([11, 0, 550.0], $this->checksRow($eProducer, $eSubscription), 'les échéances suivantes sortent du groupe quand le premier chèque est déposé');
+
+	}
+
+	/** Au chèque seul, rien d'autre ne peut venir : le groupe compte tout dès la signature. */
+	public function testACheckOnlyContractExpectsThemAll(): void {
+
+		[$eSubscription, , $eProducer] = $this->checkScene('Régine', only: TRUE, eUser: $this->getUser($this->userEmployee));
+
+		if($eSubscription === NULL) {
+			return;
+		}
+
+		$this->assertStates($eProducer, $eSubscription, [12, 0, 600.0], TRUE, 'au chèque seul');
+		$this->assertFalse(str_contains($this->scheduled($eProducer), 'Chèques reçus pour toutes les échéances'), 'la roue redit le geste que le groupe porte');
+
+	}
+
+	/** Tous les chèques remis à la signature se notent d'un geste, depuis la roue d'une échéance, avant tout chèque reçu. */
+	public function testTheWheelReceivesEveryCheckFromTheStart(): void {
+
+		[$eSubscription, , $eProducer] = $this->checkScene('Thibault');
+
+		if($eSubscription === NULL) {
+			return;
+		}
+
+		$screen = $this->scheduled($eProducer);
+
+		$this->assertTrue(str_contains($screen, 'Chèques reçus pour toutes les échéances'), 'la roue ne note qu\'un chèque à la fois');
+		$this->assertTrue(str_contains($screen, 'Noter les 12 chèques reçus aujourd\'hui ?'), 'la question ne dit pas combien de chèques elle note');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionPayment:doReceiveChecks', ['subscription' => $eSubscription['id']]), 'le geste refuse les chèques d\'un contrat à plusieurs moyens');
+
+		$received = SubscriptionPayment::model()
+			->whereSubscription($eSubscription)
+			->whereCheckReceivedAt('!=', NULL)
+			->count();
+
+		$this->assertEquals(12, $received, 'le geste ne note pas les douze chèques');
+		$this->assertFalse(str_contains($this->scheduled($eProducer), 'Chèques reçus pour toutes les échéances'), 'la roue propose encore des chèques tous reçus');
+
+	}
+
+	/**
+	 * Le chèque d'une échéance à venir, réglée depuis en espèces, reste à rendre et montre sa date dès maintenant.
+	 * Les échéances que d'autres adhérents ont à la même date se taisaient, sous un total à 0 €.
+	 */
+	public function testAKeptCheckShowsWhatItsDateStillAsks(): void {
+
+		[$eSubscription, $dueDates, $eProducer] = $this->checkScene('Lucie', others: ['Marius' => '', 'Nadège' => '']);
+
+		if($eSubscription === NULL) {
+			return;
+		}
+
+		// La quatrième, pour que la prochaine date à venir en soit une autre
+		$eSubscriptionPayment = $this->payment($eSubscription, $dueDates[3]);
+
+		$this->assertEquals(NULL, $this->groupOf($eProducer, $dueDates[3]), 'témoin : la quatrième date se montre sans chèque à rendre');
+
+		$this->executePage('amap/subscriptionPayment:doReceiveCheck', ['id' => $eSubscriptionPayment['id']]);
+		$this->executePage('amap/subscriptionPayment:doPay', ['id' => $eSubscriptionPayment['id'], 'method' => $this->methodCash()]);
+
+		$group = $this->groupOf($eProducer, $dueDates[3]);
+
+		$this->assertEquals([100.0, [$eSubscriptionPayment['id']], 2], [$group['total'], array_map(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['id'], $group['rows']), count($group['fold'])], 'la date d\'un chèque à rendre tait les échéances qui restent à y régler');
+
+		// Le règlement noté depuis l'onglet redessine sa date, que l'écran ne montrait pas sans lui
+		$eSubscriptionPaymentNext = $this->payment($eSubscription, $dueDates[5]);
+
+		$data = new \stdClass();
+		$this->executePageAction('amap/subscriptionPayment:doPay', ['id' => $eSubscriptionPaymentNext['id'], 'method' => $this->methodCash(), 'origin' => 'scheduled'], data: $data);
+
+		$this->assertEquals([$dueDates[5], 100.0, 3], [$data->group['date'], $data->group['total'], count($data->group['fold'])], 'la date redessinée tait les échéances qui restent à y régler');
+
+	}
+
+	/** Une seule échéance reste à régler : son chèque se note d'un seul geste, sans son pluriel. */
+	public function testTheWheelOfTheLastPaymentKeepsOneGesture(): void {
+
+		[$eSubscription, $dueDates, $eProducer] = $this->checkScene('Ulysse');
+
+		if($eSubscription === NULL) {
+			return;
+		}
+
+		foreach(array_slice($dueDates, 0, 11) as $dueAt) {
+			SubscriptionPaymentLib::pay(SubscriptionPaymentLib::getForPay($this->payment($eSubscription, $dueAt)['id']), $this->methodCash());
+		}
+
+		$screen = $this->scheduled($eProducer);
+
+		$this->assertTrue(str_contains($screen, '>Chèque reçu</a>'), 'témoin : la roue ne note pas le chèque de la dernière échéance');
+		$this->assertFalse(str_contains($screen, 'Chèques reçus pour toutes les échéances'), 'la roue de la dernière échéance propose deux fois le même geste');
+
+	}
+
+	/** Un contrat qui n'accepte pas le chèque n'en note aucun. */
+	public function testNoCheckWithoutTheMethod(): void {
+
+		[$eSubscription, , $eProducer] = $this->checkScene('Ursule');
+
+		if($eSubscription === NULL) {
+			return;
+		}
+
+		$this->tune($eSubscription['contract'], ['paymentMethods' => [$this->methodCash()], 'paymentMethodDefault' => new \payment\Method(['id' => $this->methodCash()])]);
+
+		$this->assertEquals(NULL, $this->checksRow($eProducer, $eSubscription), 'le groupe attend un chèque que le contrat refuse');
+		$this->assertFalse(str_contains($this->scheduled($eProducer), 'Chèque reçu'), 'la roue note un chèque que le contrat refuse');
+		$this->assertEquals([\FailAction::class, 'amap\SubscriptionPayment::receiveCheck'], $this->executePage('amap/subscriptionPayment:doReceiveChecks', ['subscription' => $eSubscription['id']]), 'le geste note des chèques que le contrat refuse');
 
 	}
 
@@ -405,7 +584,7 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 	 *
 	 * @return array{?Subscription, string[], ?Producer, ...Subscription}
 	 */
-	private function checkScene(string $firstName, string $email = '', array $others = [], bool $dueBefore = FALSE): array {
+	private function checkScene(string $firstName, string $email = '', array $others = [], bool $dueBefore = FALSE, bool $only = FALSE, \user\User $eUser = new \user\User()): array {
 
 		if(
 			$this->assertFixtures() === FALSE or
@@ -432,13 +611,13 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 			'paymentMode' => Contract::SCHEDULE,
 			'paymentDates' => $dueBefore ? [self::dueBefore($dueDates), ...$dueDates] : $dueDates,
 			'paymentCounts' => [1, 6, 12],
-			'paymentMethods' => [$this->methodCash(), $this->methodCheck()],
+			'paymentMethods' => $only ? [$this->methodCheck()] : [$this->methodCash(), $this->methodCheck()],
 			'paymentMethodDefault' => new \payment\Method(['id' => $this->methodCheck()])
 		]);
 
 		$this->connect($this->userProducer);
 
-		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, $firstName, email: $email), $eProduct, $ePoint, $cDistribution);
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, $firstName, $eUser, $email), $eProduct, $ePoint, $cDistribution);
 
 		$cSubscriptionOther = [];
 
@@ -449,6 +628,70 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 		$this->setClock($dueDates[0].' 12:00:00');
 
 		return [$eSubscription, $dueDates, $this->producer($eContract), ...$cSubscriptionOther];
+
+	}
+
+	/** Ce que dit le bouton qui note ensemble les chèques d'une souscription, sur sa fiche chez le producteur. */
+	private function receiveButtons(Subscription $eSubscription): array {
+
+		$labels = [];
+		$document = \Dom\HTMLDocument::createFromString($this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), TRUE), LIBXML_NOERROR);
+
+		foreach($document->querySelectorAll('.btn[data-ajax$="subscriptionPayment:doReceiveChecks"]') as $button) {
+			$labels[] = trim($button->textContent);
+		}
+
+		return $labels;
+
+	}
+
+	/**
+	 * Le rang du groupe « Chèques à remettre », puis ce que disent des échéances à venir la fiche du producteur,
+	 * celle de l'adhérent et son onglet Règlements, selon que des chèques sont attendus (`$expected`).
+	 */
+	private function assertStates(Producer $eProducer, Subscription $eSubscription, ?array $row, bool $expected, string $when): void {
+
+		$this->assertEquals($row, $this->checksRow($eProducer, $eSubscription), $when.', le groupe ne compte pas les bons chèques');
+
+		// Le producteur a le geste qui note les chèques, l'adhérent lit qu'il en a à remettre.
+		$this->assertEquals($expected, str_contains($this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), TRUE), 'subscriptionPayment:doReceiveChecks'), $when.', la fiche du producteur offre « Noter les chèques reçus » à contretemps');
+
+		$screens = ['la fiche de l\'adhérent' => $this->subscriptionRecord(SubscriptionLib::getById($eSubscription['id']), FALSE)];
+
+		$this->connect($this->userEmployee);
+		$this->forgetSeed();
+
+		$screens['l\'onglet Règlements de l\'adhérent'] = $this->renderRoute(ltrim(HomeUi::urlSpace($this->getStructure($this->amap), 'payment'), '/'));
+
+		$this->connect($this->userProducer);
+		$this->forgetSeed();
+
+		foreach($screens as $name => $screen) {
+			$this->assertEquals($expected, preg_match('/chèques? à remettre/iu', $screen) === 1, $when.', '.$name.' se trompe sur les chèques à remettre');
+		}
+
+	}
+
+	/** Le groupe de cette date dans l'onglet Règlements du producteur, `NULL` quand il ne la montre pas. */
+	private function groupOf(Producer $eProducer, string $date): ?array {
+
+		$this->connect($this->userProducer);
+
+		$eProducerRead = ProducerLib::getById($eProducer['id']);
+
+		WalletLib::fillByProducer($eProducerRead);
+
+		return array_find(SubscriptionPaymentLib::getModesByProducer($eProducerRead, FALSE)['scheduled']['groups'], fn(array $group) => $group['date'] === $date);
+
+	}
+
+	/** L'onglet Règlements du producteur, sur ses échéances. */
+	private function scheduled(Producer $eProducer): string {
+
+		$this->connect($this->userProducer);
+		$this->forgetSeed();
+
+		return html_entity_decode($this->renderRoute('ferme/'.$this->structureFirst.'/amap/'.$eProducer['id'].'/reglements?mode=scheduled'), ENT_QUOTES);
 
 	}
 
@@ -560,12 +803,10 @@ class SubscriptionPaymentCheckTest extends SubscriptionFixtureTest {
 		$devSendOnly = \mail\MailSetting::$devSendOnly;
 		\mail\MailSetting::$devSendOnly = $addresses;
 		\util\CurlLib::setLocked(TRUE);
-		set_error_handler(fn(int $code, string $message): bool => str_contains($message, 'HTTP requests are locked'));
 
 		try {
 			$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/subscriptionPayment:doRemindChecks', ['producer' => $eProducer['id']]), 'la relance ne part pas');
 		} finally {
-			restore_error_handler();
 			\util\CurlLib::setLocked(FALSE);
 			\mail\MailSetting::$devSendOnly = $devSendOnly;
 		}

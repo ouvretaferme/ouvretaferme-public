@@ -47,16 +47,8 @@ new AdaptativeView('/commande/{id}', function($data, BaseTemplate $t) {
 
 	if($data->ePass->notEmpty()) {
 
-		echo new \pass\PassUi()->getCustomerContact($data->ePass, $own);
-
 		// Ce qu'il doit et quand, avant de confier sa carte
-		if($data->ePass['cPayment']->notEmpty()) {
-
-			echo \main\DesignUi::getTitle('h3', s("Échéances"));
-
-			echo new \pass\PassUi()->getCustomerPayments($data->ePass, $own);
-
-		}
+		echo new \pass\PassUi()->getCustomerPayments($data->ePass, $own);
 
 		echo new \pass\SubscribeUi()->getCardEntry($data->ePass, $own);
 

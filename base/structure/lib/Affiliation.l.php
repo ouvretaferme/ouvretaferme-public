@@ -13,7 +13,7 @@ namespace structure;
 class AffiliationLib extends AffiliationCrud {
 
 	/** Le périmètre gelé au rattachement, dans l'ordre où le produit le nomme. */
-	const SHARES = ['shareProduction', 'shareProductionExport', 'shareProductionDuplicate', 'shareSellingDuplicate'];
+	const SHARES = ['shareProduction', 'shareProductionExport'];
 
 	/**
 	 * Ce qu'un rattachement ouvre, périmètre et prix ensemble.
@@ -54,12 +54,12 @@ class AffiliationLib extends AffiliationCrud {
 		}
 
 		if($e['structureCommunity']->acceptGroupStructure() === FALSE) {
-			Affiliation::fail('structureCommunity.check');
+			Affiliation::fail('structureCommunity.check', [$e['structureCommunity']]);
 			return;
 		}
 
 		if(MemberLib::isMember($e['user'], $e['structureCommunity']) === FALSE) {
-			Affiliation::fail('structureCommunity.notMember');
+			Affiliation::fail('structureCommunity.notMember', [$e['structureCommunity']]);
 			return;
 		}
 
@@ -69,7 +69,7 @@ class AffiliationLib extends AffiliationCrud {
 		}
 
 		if(MemberLib::isAdmin($e['user'], $e['structureProducer']) === FALSE) {
-			Affiliation::fail('structureProducer.notAdmin');
+			Affiliation::fail('structureProducer.notAdmin', [$e['structureCommunity']]);
 			return;
 		}
 
@@ -79,6 +79,11 @@ class AffiliationLib extends AffiliationCrud {
 
 		foreach(self::getSharesForCouple($e['structureProducer'], $e['structureCommunity'], $rights) as $property => $share) {
 			$e[$property] = $share;
+		}
+
+		// La contribution aux relevés de prix est aussi celle du couple (`setContribution()`)
+		if($isNewCouple === FALSE) {
+			$e['contributesQuotation'] = self::hasContribution($e['structureProducer'], $e['structureCommunity']);
 		}
 
 		// La fiche de la ferme dans un réseau s'écrit avec le rattachement ou pas du tout, que l'appelant ait ouvert
@@ -91,7 +96,7 @@ class AffiliationLib extends AffiliationCrud {
 			catch(\DuplicateException) {
 				// L'écriture refusée n'a rien écrit, et rollBack() viderait toute la pile, transaction de l'appelant comprise
 				Affiliation::model()->commit();
-				Affiliation::fail('structureProducer.duplicate');
+				Affiliation::fail('structureProducer.duplicate', [$e['structureCommunity']]);
 				return;
 			}
 
@@ -110,6 +115,16 @@ class AffiliationLib extends AffiliationCrud {
 		return Affiliation::model()
 			->whereStructureProducer($eStructureProducer)
 			->whereStructureCommunity($eStructureCommunity)
+			->exists();
+
+	}
+
+	private static function hasContribution(Structure $eStructureProducer, Structure $eStructureCommunity): bool {
+
+		return Affiliation::model()
+			->whereStructureProducer($eStructureProducer)
+			->whereStructureCommunity($eStructureCommunity)
+			->whereContributesQuotation(TRUE)
 			->exists();
 
 	}
@@ -135,34 +150,21 @@ class AffiliationLib extends AffiliationCrud {
 
 		if($cAffiliation->empty()) {
 
-			// ⚠️ **Ce que la ferme a coché, borné à ce que le groupe demande.** L'écran d'entrée
-			// présente le tableau droit × public précoché sur la demande du groupe, et la ferme
-			// décoche ce qu'elle ne donne pas. Un public hors de la demande tombe ici et pas
-			// seulement à l'écran, le POST étant contournable.
+			// Ce que la ferme a choisi, borné à ce que le groupe demande : un public hors de la demande tombe
+			// ici et pas seulement à l'écran, le POST étant contournable.
 			//
-			// ⚠️ Sans choix — le semis de fixtures, une reprise — la ferme accorde ce que le groupe
-			// demande : c'est le comportement d'avant le 10/09/2026, gardé pour les appelants qui
-			// n'ont pas d'écran où choisir.
-			$audiences = [];
+			// Sans choix, la ferme accorde ce que le formulaire d'entrée allume d'avance : l'accès d'un réseau
+			// aux données de production n'en est pas.
+			$shares = [];
 
 			foreach(self::SHARES as $right) {
 
 				$asked = $eStructureCommunity->askedCommunityAudiences($right);
 
-				$audiences[$right] = ($chosen === NULL)
-					? $asked
-					: array_values(array_intersect($asked, array_map(intval(...), (array)($chosen[$right] ?? []))));
+				$shares[$right] = \Set::fromArray(($chosen === NULL)
+					? $eStructureCommunity->precheckedCommunityAudiences($right)
+					: array_values(array_intersect($asked, array_map(intval(...), (array)($chosen[$right] ?? [])))));
 
-			}
-
-			// ⚠️ Les cases de l'écran d'entrée sont indépendantes : une copie cochée pour un public
-			// dont la lecture est décochée tombe ici, et non seulement un POST forgé.
-			$granted = fn(string $property) => $eStructureCommunity->getGrantedCommunityAudiences($property, \Set::fromArray($audiences[$property]));
-
-			$shares = [];
-
-			foreach(self::SHARES as $right) {
-				$shares[$right] = \Set::fromArray(CommunityRightLib::getBoundToRequired($right, $audiences[$right], $granted));
 			}
 
 			return $shares;
@@ -182,7 +184,7 @@ class AffiliationLib extends AffiliationCrud {
 
 			foreach(self::SHARES as $right) {
 
-				foreach(CommunityRightLib::getAudiences($right) as $audience) {
+				foreach(CommunityRightLib::AUDIENCES as $audience) {
 
 					if($eAffiliation[$right]->value($audience)) {
 						$shares[$right]->value($audience, TRUE);
@@ -220,11 +222,19 @@ class AffiliationLib extends AffiliationCrud {
 	 */
 	public static function excludeStructure(Structure $eStructureProducer, Structure $eStructureCommunity): void {
 
-		if(self::deleteByStructures($eStructureProducer, $eStructureCommunity) === 0) {
-			return;
-		}
+		Affiliation::model()->beginTransaction();
 
-		NotificationLib::producerExcluded($eStructureProducer, $eStructureCommunity);
+			$excluded = (self::deleteByStructures($eStructureProducer, $eStructureCommunity) > 0);
+
+			if($excluded) {
+				\network\ProducerLib::synchronizeExclusion($eStructureCommunity, $eStructureProducer);
+			}
+
+		Affiliation::model()->commit();
+
+		if($excluded) {
+			NotificationLib::producerExcluded($eStructureProducer, $eStructureCommunity);
+		}
 
 	}
 
@@ -285,125 +295,145 @@ class AffiliationLib extends AffiliationCrud {
 	}
 
 	/**
-	 * Combien de fermes d'un groupe ont accordé chacun de ses périmètres, sur combien.
+	 * Les fermes d'un réseau à prévenir quand il se met à demander leurs données de production, chacune avec l'adresse
+	 * où lui écrire (`emailAsked`) : celle du premier auteur de son rattachement qui en a une.
 	 *
-	 * ⚠️ C'est **le** chiffre qui manque à un administrateur : il règle ce que le groupe demande
-	 * et croit régler ce que le groupe lit. Le gel au rattachement fait que les deux divergent dès
-	 * qu'il élargit son périmètre — les fermes déjà là gardent celui qu'elles ont accepté. Sans ce
-	 * compte, rien à l'écran ne le dit, et une phrase d'explication ne se vérifie pas.
-	 *
-	 * ⚠️ Par **ferme** et non par rattachement : deux associés qui ont rattaché la même ferme ne
-	 * la font pas compter deux fois, et il suffit que l'un ait accordé pour que le groupe lise.
-	 * C'est la même union que `getSharesForCouple()`, exprimée en SQL.
+	 * Une ferme n'y est qu'une fois, même rattachée par deux associés, et ce que l'un des deux accorde vaut pour elle.
+	 * N'y sont pas celle qui accorde déjà cet accès, celle que le réseau a invitée il y a moins de
+	 * `Affiliation::PRODUCTION_INVITATION_DAYS` jours, ni celle dont aucun associé n'a d'adresse : le nombre que
+	 * l'administrateur confirme est celui des fermes prévenues.
 	 */
-	public static function countSharesByCommunity(Structure $eStructureCommunity): array {
-
-		$rights = array_keys(CommunityRightLib::RIGHTS);
-
-		$counts = ['total' => 0] + array_fill_keys($rights, 0);
-
-		$cAffiliation = self::applyStillValid(Affiliation::model())
-			->select(['structureProducer', ...$rights])
-			->where('m1.structureCommunity', $eStructureCommunity)
-			->getCollection();
-
-		$granted = [];
-
-		foreach($cAffiliation as $eAffiliation) {
-
-			$id = $eAffiliation['structureProducer']['id'];
-
-			$granted[$id] ??= array_fill_keys($rights, FALSE);
-
-			// ⚠️ Accordé à au moins un public : le compteur de l'écran du groupe dit combien de
-			// fermes ont donné, pas à qui. Le détail public par public vit sur la carte de chaque
-			// ferme. Un droit sans public porte un booléen et se lit tel quel.
-			foreach($rights as $right) {
-
-				$value = $eAffiliation[$right];
-				$given = ($value instanceof \Set) ? ($value->get() > 0) : (bool)$value;
-
-				if($given) {
-					$granted[$id][$right] = TRUE;
-				}
-
-			}
-
-		}
-
-		$counts['total'] = count($granted);
-
-		foreach($granted as $shares) {
-			foreach($rights as $right) {
-				if($shares[$right]) {
-					$counts[$right]++;
-				}
-			}
-		}
-
-		return $counts;
-
-	}
-
-	/**
-	 * Les fermes d'un groupe qui n'ont pas accordé un périmètre, et à qui l'écrire.
-	 *
-	 * ⚠️ Regroupées par **destinataire** et non par ferme : quelqu'un qui a rattaché quatre fermes
-	 * au même groupe recevait quatre courriels dans la même seconde, ce qui se lit comme une
-	 * insistance et non comme une demande. Un seul message nomme ses fermes.
-	 *
-	 * ⚠️ Une ferme n'est comptée qu'une fois même si deux associés l'ont rattachée, et c'est
-	 * l'auteur du rattachement qu'on écrit — celui qui a accepté la charte, donc celui qui peut la
-	 * compléter.
-	 *
-	 * ⚠️ Seules celles qui n'ont pas tout accordé : le message demande, il n'informe pas. Une
-	 * ferme qui a déjà donné n'a rien à faire et ne doit rien recevoir.
-	 */
-	public static function getStructuresToAsk(Structure $eStructureCommunity, array $shares): array {
+	public static function getStructuresToAsk(Structure $eStructureCommunity): \Collection {
 
 		$cAffiliation = self::applyStillValid(Affiliation::model())
 			->select([
-				'structureProducer' => ['id', 'name'],
-				'user' => ['email', 'firstName', 'lastName'],
-				...self::SHARES
+				'structureProducer' => ['name', 'status'],
+				'user' => ['email'],
+				'shareProduction', 'productionInvitedAt'
 			])
 			->where('m1.structureCommunity', $eStructureCommunity)
-			->getCollection();
+			->sort('m1.id')
+			->getCollection()
+			->find(fn(Affiliation $eAffiliation) => $eAffiliation['structureProducer']['status'] === Structure::ACTIVE);
 
-		$seen = [];
-		$recipients = [];
+		$cStructure = new \Collection();
+		$excluded = [];
 
 		foreach($cAffiliation as $eAffiliation) {
 
 			$eStructureProducer = $eAffiliation['structureProducer'];
-			$id = $eStructureProducer['id'];
 
-			if(array_key_exists($id, $seen)) {
-				continue;
+			if(
+				CommunityRightLib::getGranted($eStructureCommunity, 'shareProduction', $eAffiliation['shareProduction']) !== [] or
+				Affiliation::acceptProductionInvitation($eAffiliation['productionInvitedAt']) === FALSE
+			) {
+				$excluded[] = $eStructureProducer['id'];
 			}
 
-			$granted = TRUE;
-
-			foreach($shares as $share) {
-				if($eAffiliation[$share] === FALSE) {
-					$granted = FALSE;
-				}
+			if(
+				$eAffiliation['user']['email'] !== NULL and
+				$cStructure->offsetExists($eStructureProducer['id']) === FALSE
+			) {
+				$eStructureProducer['emailAsked'] = $eAffiliation['user']['email'];
+				$cStructure[$eStructureProducer['id']] = $eStructureProducer;
 			}
-
-			if($granted or $eAffiliation['user']['email'] === NULL) {
-				continue;
-			}
-
-			$seen[$id] = TRUE;
-
-			$email = $eAffiliation['user']['email'];
-
-			$recipients[$email] ??= [];
-			$recipients[$email][] = $eStructureProducer['name'];
 
 		}
 
-		return $recipients;
+		return $cStructure->find(fn(Structure $eStructureProducer) => in_array($eStructureProducer['id'], $excluded, TRUE) === FALSE);
+
+	}
+
+	/**
+	 * Pose sur le groupe le nombre de fermes que préviendrait l'interrupteur de la demande (`structuresToAsk`), que
+	 * l'écran fait confirmer. Zéro là où il n'y a rien à allumer : la demande est déjà faite, ou le type du groupe ne
+	 * la laisse pas choisir.
+	 */
+	public static function fillStructuresToAsk(Structure $eStructureCommunity): void {
+
+		$eStructureCommunity['structuresToAsk'] = (
+			CommunityRightLib::isOptional($eStructureCommunity, 'shareProduction') and
+			CommunityRightLib::isAsked($eStructureCommunity, 'shareProduction') === FALSE
+		) ? self::getStructuresToAsk($eStructureCommunity)->count() : 0;
+
+	}
+
+	/**
+	 * Le réseau se met à demander les données de production de ses fermes : celles qui ne les partagent pas en sont
+	 * prévenues par e-mail, et la date est celle d'une invitation (`inviteProduction()`), qui partage son délai.
+	 *
+	 * `$confirmed` est le nombre de fermes que l'administrateur a lu et confirmé. Les fermes se relisent sous verrou, et
+	 * un nombre plus grand refuse tout : une confirmation donnée pour trois fermes n'en prévient pas quarante. Le refus
+	 * clôt la transaction par `commit()`, rien n'ayant été écrit, comme dans `inviteProduction()`.
+	 *
+	 * ⚠️ `getStructuresToAsk()` est une lecture nue : un appelant qui aurait déjà lu dans sa transaction lui rendrait
+	 * l'instantané d'avant le verrou, et le nombre comparé serait périmé. Rien ne se lit donc avant cet appel.
+	 *
+	 * Un seul e-mail par personne, qui nomme toutes ses fermes : quelqu'un qui en a rattaché quatre en recevrait sinon
+	 * quatre dans la même seconde. Il part quand la demande est validée en base, transaction de l'appelant comprise.
+	 */
+	public static function askProduction(Structure $eStructureCommunity, int $confirmed): void {
+
+		Affiliation::model()->beginTransaction();
+
+			$cAffiliation = Affiliation::model()
+				->select(['id', 'structureProducer'])
+				->whereStructureCommunity($eStructureCommunity)
+				->option('for-update')
+				->getCollection();
+
+			$cStructure = self::getStructuresToAsk($eStructureCommunity);
+
+			if($cStructure->count() > $confirmed) {
+				Affiliation::model()->commit();
+				Affiliation::fail('productionInvitedAt.count', [$cStructure->count()]);
+				return;
+			}
+
+			foreach($cAffiliation as $eAffiliation) {
+
+				if($cStructure->offsetExists($eAffiliation['structureProducer']['id'])) {
+					$eAffiliation['productionInvitedAt'] = \Clock::datetime();
+					self::update($eAffiliation, ['productionInvitedAt']);
+				}
+
+			}
+
+		Affiliation::model()->commit();
+
+		$recipients = [];
+
+		foreach($cStructure as $eStructureProducer) {
+			$recipients[$eStructureProducer['emailAsked']][] = $eStructureProducer['name'];
+		}
+
+		Affiliation::model()->afterCommit(NULL, function() use($eStructureCommunity, $recipients) {
+
+			foreach($recipients as $email => $names) {
+
+				\main\MailLib::getInstance()
+					->setTo($email)
+					->setContent(...StructureCommunityUi::getProductionAskedMail($eStructureCommunity, $names))
+					->send();
+
+			}
+
+		});
+
+	}
+
+	/**
+	 * Verrouille les rattachements d'une ferme à un groupe jusqu'à la fin de la transaction : leurs droits, relus
+	 * ensuite, ne peuvent plus changer avant l'écriture qui en part.
+	 */
+	public static function lockByCouple(Structure $eStructureProducer, Structure $eStructureCommunity): void {
+
+		Affiliation::model()
+			->select('id')
+			->whereStructureProducer($eStructureProducer)
+			->whereStructureCommunity($eStructureCommunity)
+			->option('for-update')
+			->getCollection();
 
 	}
 
@@ -432,8 +462,8 @@ class AffiliationLib extends AffiliationCrud {
 	public static function setRights(Structure $eStructureProducer, Structure $eStructureCommunity, array $rights): int {
 
 		// ⚠️ **Un droit absent du tableau ne se touche pas**, et c'est ce qui sépare « ne pas
-		// accorder » de « ne pas en parler » : l'écran des relevés de prix ne règle que le sien, et
-		// une liste vide y effacerait les deux autres. Décocher un public se dit donc par une liste
+		// accorder » de « ne pas en parler » : l'écran de la ferme bascule une case à la fois, et
+		// une liste vide y effacerait les autres droits. Décocher un public se dit donc par une liste
 		// vide, jamais par une clé manquante.
 		$properties = array_values(array_filter(
 			array_keys(CommunityRightLib::RIGHTS),
@@ -444,25 +474,8 @@ class AffiliationLib extends AffiliationCrud {
 			return 0;
 		}
 
-		// Les copies de ce qui s'écrit, et les copies qui s'écrivent elles-mêmes.
-		$propertiesBound = [];
-
-		foreach($properties as $property) {
-
-			if(CommunityRightLib::getRequired($property) !== NULL) {
-				$propertiesBound[] = $property;
-			}
-
-			array_push($propertiesBound, ...CommunityRightLib::getRequiring($property));
-
-		}
-
-		$propertiesBound = array_values(array_unique($propertiesBound));
-
-		$propertiesRequired = array_map(fn(string $property) => CommunityRightLib::getRequired($property), $propertiesBound);
-
 		$cAffiliation = Affiliation::model()
-			->select(['id', ...array_unique([...$properties, ...$propertiesBound, ...$propertiesRequired])])
+			->select(['id', ...$properties])
 			->whereStructureProducer($eStructureProducer)
 			->whereStructureCommunity($eStructureCommunity)
 			->getCollection();
@@ -478,14 +491,13 @@ class AffiliationLib extends AffiliationCrud {
 				// ⚠️ Un droit que le groupe ne demande pas ne se **touche** pas, il ne se met pas à
 				// zéro : l'écran ne le montre pas, donc personne n'a rien décidé à son sujet, et
 				// l'effacer reviendrait à retirer en silence un droit que le lecteur n'a pas vu.
-				// La copie qui perd sa lecture fait exception, plus bas.
 				if(CommunityRightLib::isAsked($eStructureCommunity, $right) === FALSE) {
 					continue;
 				}
 
 				$asked = $eStructureCommunity->askedCommunityAudiences($right);
 
-				$before = self::readRight($eAffiliation, $right);
+				$before = $eAffiliation[$right]->get();
 
 				// ⚠️ **L'écriture passe par `build()` et non par une affectation.** Les deux bornes
 				// sont indépendantes et aucune ne remplace l'autre : l'intersection dit ce que ce
@@ -494,43 +506,15 @@ class AffiliationLib extends AffiliationCrud {
 				// emprunte aussi. Le jour où la déclaration des publics et le `set` du `.yml`
 				// divergeraient, l'intersection laisserait passer une valeur que la colonne ne
 				// sait pas porter.
-				$posted = (CommunityRightLib::getAudiences($right) === [])
-					? (bool)$rights[$right]
-					: array_values(array_intersect($asked, array_map(intval(...), (array)$rights[$right])));
+				$posted = array_values(array_intersect($asked, array_map(intval(...), (array)$rights[$right])));
 
 				$eAffiliation->build([$right], [$right => $posted]);
 
-				if(self::readRight($eAffiliation, $right) === $before) {
+				if($eAffiliation[$right]->get() === $before) {
 					continue;
 				}
 
 				$propertiesChanged[] = $right;
-
-			}
-
-			// ⚠️ **Retirer la lecture retire ses copies, que le groupe les demande encore ou non.**
-			// Gardée parce qu'elle n'était plus demandée au moment du retrait, une copie redevient
-			// accordée sans la lecture le jour où le groupe la redemande, sans geste de la ferme.
-			// Réduire n'ouvre rien, ce n'est pas le cas que la borne ci-dessus protège.
-			$granted = fn(string $property) => $eStructureCommunity->getGrantedCommunityAudiences($property, $eAffiliation[$property]);
-
-			foreach($propertiesBound as $right) {
-
-				$before = self::readRight($eAffiliation, $right);
-
-				$audiences = array_values(array_filter(
-					CommunityRightLib::getAudiences($right),
-					fn(int $audience) => $eAffiliation[$right]->value($audience)
-				));
-
-				$eAffiliation->build([$right], [$right => CommunityRightLib::getBoundToRequired($right, $audiences, $granted)]);
-
-				if(
-					self::readRight($eAffiliation, $right) !== $before and
-					in_array($right, $propertiesChanged, TRUE) === FALSE
-				) {
-					$propertiesChanged[] = $right;
-				}
 
 			}
 
@@ -549,17 +533,91 @@ class AffiliationLib extends AffiliationCrud {
 	}
 
 	/**
-	 * La valeur d'un droit sous une forme comparable, que le droit porte des publics ou non.
+	 * Le réseau invite une ferme qui ne lui partage pas ses données de production à le faire : ses administrateurs
+	 * reçoivent le courriel de la demande de partage, et le rattachement garde la date de l'invitation.
 	 *
-	 * Elle existe parce que la comparaison se fait deux fois autour de `build()`, et que les deux
-	 * natures ne se comparent pas de la même façon : un `Set` par son masque, un booléen par
-	 * lui-même. Écrite deux fois, elle aurait divergé.
+	 * L'état se relit sous verrou dans la transaction, la page l'ayant jugé avant elle : deux clics rapprochés
+	 * enverraient sinon deux courriels. Un refus clôt la transaction par `commit()` et non `rollBack()`, qui viderait
+	 * toute la pile, transaction de l'appelant comprise, rien n'ayant été écrit. La date se pose sur chaque rattachement
+	 * du couple, deux associés pouvant avoir rattaché la même ferme, et c'est la ferme qu'on invite. Le courriel part
+	 * après l'écriture : une invitation refusée n'envoie rien.
+	 *
+	 * Le refus et le destinataire se lisent sur les seuls rattachements qui valent encore, comme la fiche du réseau
+	 * (`network\ProducerLib::fillLinked()`) : ce qu'accordait un associé parti ne compte plus, et rien ne lui est écrit.
 	 */
-	protected static function readRight(Affiliation $eAffiliation, string $right): int {
+	public static function inviteProduction(Structure $eStructureProducer, Structure $eStructureCommunity): void {
 
-		$value = $eAffiliation[$right];
+		$eStructureProducer->expects(['name']);
 
-		return ($value instanceof \Set) ? $value->get() : (int)(bool)$value;
+		Affiliation::model()->beginTransaction();
+
+			$cAffiliation = Affiliation::model()
+				->select(['id', 'structureProducer'])
+				->whereStructureProducer($eStructureProducer)
+				->whereStructureCommunity($eStructureCommunity)
+				->option('for-update')
+				->getCollection();
+
+			$cAffiliationValid = self::applyStillValid(Affiliation::model())
+				->select([
+					'structureProducer' => ['status'],
+					'user' => ['email'],
+					'shareProduction', 'productionInvitedAt'
+				])
+				->where('m1.structureProducer', $eStructureProducer)
+				->where('m1.structureCommunity', $eStructureCommunity)
+				->sort('m1.id')
+				->getCollection()
+				->find(fn(Affiliation $eAffiliation) => $eAffiliation['structureProducer']['status'] === Structure::ACTIVE);
+
+			if($cAffiliationValid->empty()) {
+				Affiliation::model()->commit();
+				Affiliation::fail('structureProducer.left', [$eStructureCommunity]);
+				return;
+			}
+
+			foreach($cAffiliationValid as $eAffiliation) {
+
+				if(CommunityRightLib::getGranted($eStructureCommunity, 'shareProduction', $eAffiliation['shareProduction']) !== []) {
+					Affiliation::model()->commit();
+					Affiliation::fail('shareProduction.granted');
+					return;
+				}
+
+				if(Affiliation::acceptProductionInvitation($eAffiliation['productionInvitedAt']) === FALSE) {
+					Affiliation::model()->commit();
+					Affiliation::fail('productionInvitedAt.tooEarly');
+					return;
+				}
+
+			}
+
+			foreach($cAffiliation as $eAffiliation) {
+				$eAffiliation['productionInvitedAt'] = \Clock::datetime();
+				self::update($eAffiliation, ['productionInvitedAt']);
+			}
+
+		Affiliation::model()->commit();
+
+		$content = StructureCommunityUi::getProductionInvitedMail($eStructureCommunity, $eStructureProducer);
+
+		// Le destinataire est celui de la demande de partage (`getStructuresToAsk()`) : l'auteur du
+		// rattachement, qui a accepté la charte et peut la compléter. Un seul courriel par ferme, même
+		// rattachée par deux associés.
+		foreach($cAffiliationValid as $eAffiliation) {
+
+			if($eAffiliation['user']['email'] === NULL) {
+				continue;
+			}
+
+			\main\MailLib::getInstance()
+				->setTo($eAffiliation['user']['email'])
+				->setContent(...$content)
+				->send();
+
+			break;
+
+		}
 
 	}
 
@@ -600,6 +658,16 @@ class AffiliationLib extends AffiliationCrud {
 	}
 
 	/**
+	 * L'un de ces rattachements d'une même ferme ouvre-t-il ses ateliers à ce public (`CommunityRightLib::readsSystem()`) ?
+	 * Deux associés peuvent l'avoir apportée, et un seul suffit.
+	 */
+	public static function readsSystem(Structure $eStructureCommunity, \Collection $cAffiliation, int $audience): bool {
+
+		return $cAffiliation->contains(fn(Affiliation $eAffiliation) => CommunityRightLib::readsSystem($eStructureCommunity, $eAffiliation['shareProduction'], $audience, [self::getAudienceBringing($eAffiliation)]));
+
+	}
+
+	/**
 	 * Les rattachements qui valent encore sur un groupe, l'auteur et la ferme chargés.
 	 *
 	 * Une ferme fermée ne reparaît pas dans un groupe. Ce dernier filtre se pose en PHP et
@@ -622,6 +690,7 @@ class AffiliationLib extends AffiliationCrud {
 				'user' => ['firstName', 'lastName'],
 				'structureProducer' => Structure::getSelection(),
 				'fqnBringing' => new \Sql('m4.fqn'),
+				'productionInvitedAt',
 				...self::FLAGS
 			])
 			->where('m1.structureCommunity', $eStructureCommunity)
@@ -699,7 +768,7 @@ class AffiliationLib extends AffiliationCrud {
 
 			foreach(self::SHARES as $right) {
 
-				foreach(CommunityRightLib::getAudiences($right) as $audience) {
+				foreach(CommunityRightLib::AUDIENCES as $audience) {
 
 					if($eAffiliation[$right]->value($audience)) {
 						$cStructure[$id][$right]->value($audience, TRUE);
@@ -712,43 +781,6 @@ class AffiliationLib extends AffiliationCrud {
 		}
 
 		return $cStructure;
-
-	}
-
-	/**
-	 * Une ferme du groupe dans le périmètre du lecteur, ou un élément vide.
-	 *
-	 * ⚠️ La ferme se lit parmi les rattachements et jamais par son seul id, qui désigne n'importe
-	 * quelle ferme du site. Et `getStructuresByCommunity()` ignore les sous-groupes : un conseiller
-	 * borné aux siens atteindrait par l'adresse une ferme que son écran ne lui montre pas. La ferme
-	 * est dans le périmètre quand l'un de ceux qui l'ont rattachée est rangé dans l'un des
-	 * sous-groupes du lecteur, la règle de `SectionLib::keepsStructure()`. Une ferme hors de
-	 * portée (`findVisible()`) n'y est jamais : l'adresse ne rend pas ce que l'écran tait.
-	 *
-	 * `$scope` est celui de `SectionLib::getScope()`, que la page lit : NULL ne borne rien.
-	 */
-	public static function getStructureInScope(Structure $eStructureCommunity, \user\User $eUser, ?array $scope, int $structure): Structure {
-
-		$cAffiliation = self::getByCommunity($eStructureCommunity);
-		$cStructure = self::findVisible($eStructureCommunity, self::groupByStructure($cAffiliation, $eUser));
-
-		if($cStructure->offsetExists($structure) === FALSE) {
-			return new Structure();
-		}
-
-		if($scope !== NULL) {
-
-			self::fillStructureMembers($cAffiliation, $cStructure);
-
-			$users = SectionLib::getUsers(SectionLib::getByStructure($eStructureCommunity), $scope);
-
-			if(SectionLib::keepsStructure($eStructureCommunity, $cStructure[$structure], $users, TRUE) === FALSE) {
-				return new Structure();
-			}
-
-		}
-
-		return $cStructure[$structure];
 
 	}
 
@@ -964,10 +996,23 @@ class AffiliationLib extends AffiliationCrud {
 		return self::applyStillValid(Affiliation::model())
 			->select([
 				'structureProducer',
-				'structureCommunity' => ['name']
+				'structureCommunity' => ['name', 'type', 'communityType']
 			])
 			->where('m1.structureProducer', 'IN', $cStructureProducer)
 			->getCollection(index: ['structureProducer', 'structureCommunity']);
+
+	}
+
+	/** Les réseaux qui lisent cette ferme, par un rattachement qui vaut encore. */
+	public static function countNetworks(Structure $eStructureProducer): int {
+
+		$ccAffiliation = self::getValidByStructureProducers(new \Collection([$eStructureProducer]));
+
+		if($ccAffiliation->empty()) {
+			return 0;
+		}
+
+		return $ccAffiliation[$eStructureProducer['id']]->find(fn(Affiliation $eAffiliation) => $eAffiliation['structureCommunity']->isNetwork())->count();
 
 	}
 
@@ -1070,7 +1115,7 @@ class AffiliationLib extends AffiliationCrud {
 	/**
 	 * Les groupes auxquels une structure est rattachée, quel que soit le membre qui l'y a rattachée,
 	 * pour l'écran où un de ses administrateurs la retire. Chaque groupe porte `cUserAffiliation`,
-	 * les auteurs du rattachement, `readsProduction`, `contributes` et sa communauté.
+	 * les auteurs du rattachement, `readsProduction` et `contributes`.
 	 *
 	 * La lecture n'emprunte pas `applyStillValid()` : un rattachement dont l'auteur n'administre
 	 * plus la structure reste en base et revit s'il la réadministre, c'est aussi celui que l'écran
@@ -1106,7 +1151,9 @@ class AffiliationLib extends AffiliationCrud {
 
 			$cStructureCommunity[$id]['cUserAffiliation'][] = $eAffiliation['user'];
 
-			if($eAffiliation['shareProduction']->get() > 0) {
+			// Sous le régime du groupe et non sur la colonne nue : un public que le type ne donne plus
+			// peut y rester posé sans rien ouvrir.
+			if(CommunityRightLib::getGranted($eAffiliation['structureCommunity'], 'shareProduction', $eAffiliation['shareProduction']) !== []) {
 				$cStructureCommunity[$id]['readsProduction'] = TRUE;
 			}
 
@@ -1114,19 +1161,6 @@ class AffiliationLib extends AffiliationCrud {
 				$cStructureCommunity[$id]['contributes'] = TRUE;
 			}
 
-		}
-
-		if($cStructureCommunity->empty()) {
-			return $cStructureCommunity;
-		}
-
-		$cCommunity = Community::model()
-			->select(Community::getSelection())
-			->whereStructure('IN', $cStructureCommunity)
-			->getCollection(index: 'structure');
-
-		foreach($cStructureCommunity as $eStructureCommunity) {
-			$eStructureCommunity['community'] = $cCommunity[$eStructureCommunity['id']] ?? new Community();
 		}
 
 		return $cStructureCommunity->sort(['name' => SORT_ASC]);
@@ -1179,10 +1213,28 @@ class AffiliationLib extends AffiliationCrud {
 	 * doit couper, sans quoi le prix continuerait de partir au nom d'un collègue.
 	 *
 	 * Sans effet rétroactif : les arrêtés déjà publiés ne se réécrivent pas.
+	 *
+	 * Écrit ici et non par `setRights()`, qui laisse intact un droit que le groupe ne demande pas : aucun
+	 * écran du groupe ne demande celui-ci, et la ferme est seule à le régler, sur sa page de prix.
 	 */
 	public static function setContribution(Structure $eStructureProducer, Structure $eStructureCommunity, bool $contributes): int {
 
-		return self::setRights($eStructureProducer, $eStructureCommunity, ['contributesQuotation' => $contributes]);
+		$cAffiliation = Affiliation::model()
+			->select(['id', 'contributesQuotation'])
+			->whereStructureProducer($eStructureProducer)
+			->whereStructureCommunity($eStructureCommunity)
+			->whereContributesQuotation($contributes === FALSE)
+			->getCollection();
+
+		foreach($cAffiliation as $eAffiliation) {
+
+			$eAffiliation->build(['contributesQuotation'], ['contributesQuotation' => $contributes]);
+
+			self::update($eAffiliation, ['contributesQuotation']);
+
+		}
+
+		return $cAffiliation->count();
 
 	}
 
@@ -1218,6 +1270,10 @@ class AffiliationLib extends AffiliationCrud {
 	 * le groupe demandera aux rattachements suivants, `granted` ce qui est déjà donné et gelé.
 	 */
 	public static function getCommunitiesByStructure(Structure $eStructureProducer, \user\User $eUser): \Collection {
+
+		if($eUser->empty()) {
+			return new \Collection();
+		}
 
 		$key = $eStructureProducer['id'].'-'.$eUser['id'];
 
@@ -1272,6 +1328,11 @@ class AffiliationLib extends AffiliationCrud {
 	 */
 	public static function fillCommunitiesByStructures(\Collection $cStructureProducer, \user\User $eUser): void {
 
+		// Sans compte, aucun groupe : ni clé de lecteur à poser, ni adhésion à joindre.
+		if($eUser->empty()) {
+			return;
+		}
+
 		$cStructureProducerMissing = $cStructureProducer->find(
 			fn(Structure $eStructureProducer) => array_key_exists($eStructureProducer['id'].'-'.$eUser['id'], self::$cCommunityByStructure) === FALSE
 		);
@@ -1284,12 +1345,6 @@ class AffiliationLib extends AffiliationCrud {
 		// exister quand même sous peine d'être relue à chaque appel.
 		foreach($cStructureProducerMissing as $eStructureProducerMissing) {
 			self::$cCommunityByStructure[$eStructureProducerMissing['id'].'-'.$eUser['id']] = new \Collection();
-		}
-
-		// Un lecteur anonyme n'a aucun groupe : la jointure sur son adhésion chercherait un
-		// utilisateur sans identifiant.
-		if($eUser->empty()) {
-			return;
 		}
 
 		$cAffiliation = self::applyReader(Affiliation::model(), $eUser)
@@ -1346,7 +1401,7 @@ class AffiliationLib extends AffiliationCrud {
 			// la même ferme en n'ouvrant pas aux mêmes, et ce que le groupe en lit est l'union.
 			foreach(self::SHARES as $right) {
 
-				foreach(CommunityRightLib::getAudiences($right) as $audience) {
+				foreach(CommunityRightLib::AUDIENCES as $audience) {
 
 					if($eAffiliation[$right]->value($audience)) {
 						$cStructureCommunity[$id]['granted'][$right]->value($audience, TRUE);

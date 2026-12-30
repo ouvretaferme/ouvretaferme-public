@@ -34,6 +34,11 @@ class CiiReadLib {
 	 */
 	public static function read(string $xml): ?array {
 
+		// `loadXML()` lève sur une chaîne vide, au lieu de rendre FALSE comme sur un XML mal formé
+		if($xml === '') {
+			return NULL;
+		}
+
 		$document = new \DOMDocument();
 
 		// Un XML mal formé est un Factur-X dont on ne tire rien : il retombe sur l'OCR, sans avertissement
@@ -132,9 +137,15 @@ class CiiReadLib {
 	 * - `vat` (BT-110), `total` (BT-112), `prepaidAmount` (BT-113), `payableAmount` (BT-115), tels qu'écrits,
 	 *   c'est-à-dire en valeur absolue sur un avoir (`UblBuilderLib::getSigned()`) ;
 	 * - `lines` : par identifiant de ligne (BT-126), `reference` (BT-155), `vatCode` (BT-151), `unitCode` (BT-130),
-	 *   que `CiiBuilderLib` écrit toujours, `note` (BT-127), `NULL` sans elle, et `period` (BG-26), `[NULL, NULL]` sans elle.
+	 *   que `CiiBuilderLib` écrit toujours, `priceBase` (BT-149), qui vaut 1 sans elle, `description` (BT-154) et `note`
+	 *   (BT-127), `NULL` sans elles, et `period` (BG-26), `[NULL, NULL]` sans elle.
 	 */
 	public static function readIssued(string $xml): array {
+
+		// Comme dans read(), `loadXML()` lève sur une chaîne vide
+		if($xml === '') {
+			return [];
+		}
 
 		$document = new \DOMDocument();
 
@@ -180,6 +191,8 @@ class CiiReadLib {
 				'reference' => self::getText($xpath, 'ram:SpecifiedTradeProduct/ram:SellerAssignedID', $node),
 				'vatCode' => self::getText($xpath, 'ram:SpecifiedLineTradeSettlement/ram:ApplicableTradeTax/ram:CategoryCode', $node),
 				'unitCode' => self::getText($xpath, 'ram:SpecifiedLineTradeDelivery/ram:BilledQuantity/@unitCode', $node),
+				'priceBase' => self::getNumber($xpath, 'ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:BasisQuantity', $node) ?? 1.0,
+				'description' => self::getText($xpath, 'ram:SpecifiedTradeProduct/ram:Description', $node),
 				'note' => self::getText($xpath, 'ram:AssociatedDocumentLineDocument/ram:IncludedNote/ram:Content', $node),
 				'period' => [
 					self::getDate($xpath, 'ram:SpecifiedLineTradeSettlement/ram:BillingSpecifiedPeriod/ram:StartDateTime/udt:DateTimeString', $node),

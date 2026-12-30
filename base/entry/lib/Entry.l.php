@@ -27,14 +27,12 @@ namespace entry;
  *   s'il n'a rien lu. L'écran les retire du champ quand une puce dit le complément à leur place (`EntryField.pick()`) ;
  * - `question` : l'unique question posée, `NULL` sinon ;
  * - `confirmation` : ce que l'écriture fera, en données, `NULL` tant qu'elle ne peut pas se faire ;
- * - `outcome` : `write`, `ask`, `refuse` ou `navigate` ;
- * - `lines` : les lignes que l'intention lit elle-même après son objet, une par article d'une vente,
- *   vide pour une intention qui n'en lit pas ;
+ * - `outcome` : `write`, `ask` ou `refuse` ;
  * - `couple` : la variété et le calibre qu'une récolte lit après son espèce (`HarvestIntentionLib::readQualifiers()`),
  *   `NULL` pour une autre intention ou tant que l'espèce n'est pas posée ;
  * - `pending` : les mots que rien n'a réclamés, `NULL` s'il n'en reste aucun. Avant l'objet, ils
- *   servent à le chercher ; après, ils sont refusés, sauf s'ils cherchent encore une ligne ou une
- *   espèce (`IntentionLib::isSearching()`) ;
+ *   servent à le chercher ; après, ils sont refusés, sauf s'ils cherchent encore ce que
+ *   l'intention lit après son objet (`IntentionLib::isSearching()`) ;
  * - `typing` : le mot en cours de frappe, découpé comme `split()`, `NULL` quand la phrase finit par une
  *   espace ;
  * - `blank` : la phrase n'a aucun mot, ni tapé ni posé par un jeton ;
@@ -47,7 +45,6 @@ class EntryLib {
 	const string WRITE = 'write';
 	const string ASK = 'ask';
 	const string REFUSE = 'refuse';
-	const string NAVIGATE = 'navigate';
 
 	const string ADD = 'add';
 
@@ -175,10 +172,8 @@ class EntryLib {
 	 * `$answers` porte ce que l'écran a déjà répondu à une question (`cultivation`, l'id de la culture
 	 * choisie ; `all`, l'élargissement à toutes les séries ; `task`, l'id de l'intervention choisie pour un
 	 * temps ou pour la coche ; `addCultivation`, l'id de la culture sur laquelle ajouter au planning l'intervention qu'un temps
-	 * ne trouve pas, et `addNoSeries`, l'id de l'espèce pour son ajout hors série ; `lines`, les ids que portent les
-	 * jetons des lignes, dans l'ordre des lignes, l'objet choisi dans la liste compris ; `done`, le nombre de ces
-	 * jetons qui figent une ligne entière, validée ; `status`, l'état choisi en puce, et `discount`, la remise de la
-	 * vente ; `methods`, `tools` et `description`, ce qu'une intervention reçoit en plus, `describing`, sa
+	 * ne trouve pas, et `addNoSeries`, l'id de l'espèce pour son ajout hors série ; `status`, l'état choisi en puce ;
+	 * `methods`, `tools` et `description`, ce qu'une intervention reçoit en plus, `describing`, sa
 	 * description en cours d'écriture, et `chosen`, celles de ces familles que la personne a touchées, « Par » compris
 	 * quand elle l'a dépliée ; `user`, l'id
 	 * de la personne choisie en puce « Par » ; `again`, l'intention et l'id de l'objet de l'écriture précédente (`getAgainAnswer()`), et
@@ -202,8 +197,7 @@ class EntryLib {
 		// n'est pas une intervention faite refusée, mais une récolte. La phrase refusée se relit alors sans lui, et
 		// cette lecture l'emporte si elle trouve une intention et ne refuse rien ou nomme son objet, dont le refus
 		// dit alors ce qui manque vraiment (« tomate fait 0 kg » demande une quantité). Un objet lu avec le verbe
-		// garde le verbe et son refus (« Sobio vente tomate 0 kg » reste une vente). En tête, le verbe tient
-		// toujours, refusé ou non.
+		// garde le verbe et son refus. En tête, le verbe tient toujours, refusé ou non.
 		if($reading['refusal'] !== NULL) {
 
 			$words = self::split($text);
@@ -291,7 +285,7 @@ class EntryLib {
 	 */
 	private static function readText(\structure\Structure $eStructure, string $text, array $answers, \Collection &$cElement, bool $typingNamed, bool $implicit = FALSE, array &$readings = []): array {
 
-		$answers += ['cultivation' => NULL, 'all' => FALSE, 'task' => NULL, 'addCultivation' => NULL, 'addNoSeries' => NULL, 'lines' => [], 'done' => 0, 'keypad' => [], 'status' => NULL, 'discount' => NULL, 'days' => [], 'category' => NULL, 'methods' => [], 'tools' => [], 'description' => '', 'describing' => FALSE, 'chosen' => [], 'user' => NULL];
+		$answers += ['cultivation' => NULL, 'all' => FALSE, 'task' => NULL, 'addCultivation' => NULL, 'addNoSeries' => NULL, 'status' => NULL, 'days' => [], 'category' => NULL, 'methods' => [], 'tools' => [], 'description' => '', 'describing' => FALSE, 'chosen' => [], 'user' => NULL];
 
 		$reading = self::getEmptyReading();
 
@@ -409,9 +403,8 @@ class EntryLib {
 			$intention::readQualifiers($eStructure, $reading, $words, $cElement);
 		}
 
-		// Derrière l'objet nommé, un mot d'intention qui reste ne dit rien, le verbe étant déjà lu, sauf pour une
-		// intention qui lit le reste en noms, que le mot peut commencer (« Vente directe », un produit).
-		if($reading['object']->notEmpty() and $intention::readsRest() === FALSE) {
+		// Derrière l'objet nommé, un mot d'intention qui reste ne dit rien, le verbe étant déjà lu.
+		if($reading['object']->notEmpty()) {
 			$words = self::withoutVerbs($intentions, $words);
 		}
 
@@ -635,15 +628,6 @@ class EntryLib {
 
 				}
 
-				// Une partie du nom de plusieurs objets, suivie du reste de la phrase, les fait proposer par la liste :
-				// le choix de l'un garde la suite (HN-B33). La lecture sans verbe passe avant, qui lit tous les mots.
-				$wordsAmbiguous = $intention::readAmbiguous($cElement, self::split($reading['pending']));
-
-				if($wordsAmbiguous !== NULL) {
-					$reading['pending'] = self::getPending($wordsAmbiguous);
-					return $reading;
-				}
-
 				// Le refus cite les mots qu'aucun objet ne porte, comme celui d'un mot inconnu sans verbe.
 				/** @var class-string<IntentionLib> $intention */
 				self::refuse($reading, $intention::getMissing($eStructure, $reading, $cElement, $ending, $implicit) ?? ['reason' => 'object', 'value' => $reading['pending']]);
@@ -719,7 +703,6 @@ class EntryLib {
 			'complementsNamed' => array_fill_keys(array_keys(EntrySetting::COMPLEMENTS), []),
 			// Le complément encore en frappe qui retient une phrase sinon complète : c'est lui qu'elle attend.
 			'incomplete' => NULL,
-			'lines' => [],
 			'couple' => NULL,
 			// Les puces qui précisent ce que la phrase attend, de la question qu'elle pose à la ligne qui écrit :
 			// les séries et les unités d'une récolte, les jours de la semaine, les pas de la durée d'un temps et les
@@ -1426,18 +1409,16 @@ class EntryLib {
 
 	/**
 	 * Ce que la phrase sans verbe trouve chez les intentions que le champ vide interroge (`IntentionLib::isSearched()`) :
-	 * les objets dont la frappe commence le nom (`findObjects()`), et ce qu'une intention cherche en plus d'eux (les
-	 * produits de la vente, `IntentionLib::getSearchedLines()`). Un client ou un produit se trouve ainsi sans verbe,
-	 * alors que la vente ne se devine pas (`IntentionLib::isExplicit()`). Chaque
+	 * les objets dont la frappe commence le nom (`findObjects()`). Un client se trouve ainsi sans verbe, alors que la
+	 * vente ne se devine pas (`IntentionLib::isExplicit()`). Chaque
 	 * intention cherche dans sa lecture de la phrase, que `readImplicit()` a déjà faite (`$readings`), avec ses
 	 * compléments lus : « carotte 2 kg » cherche « carotte ». L'intention que la phrase a prise n'y revient pas, son
-	 * écran proposant déjà ses objets. Qu'elle y ait nommé un objet n'arrête pas les autres : « courges et pot » lit la
-	 * récolte de la courge et trouve aussi les produits Courges et potimarrons de la vente.
+	 * écran proposant déjà ses objets. Qu'elle y ait nommé un objet n'arrête pas les autres.
 	 *
 	 * Quand rien ne répond à la frappe, ni verbe ni objet, les noms proches prennent la place (`findClose()`, `close`).
 	 *
-	 * Rend une famille par intention qui trouve quelque chose : sa lecture, que son écran rend, ses objets trouvés
-	 * (`cElement`) et ce qu'elle cherche en plus (`cElementSearched`).
+	 * Rend une famille par intention qui trouve quelque chose : sa lecture, que son écran rend, et ses objets trouvés
+	 * (`cElement`).
 	 */
 	public static function search(\structure\Structure $eStructure, string $text, array $answers, array $reading, array $readings): array {
 
@@ -1473,20 +1454,16 @@ class EntryLib {
 				continue;
 			}
 
-			$cElementSearched = $intention::getSearchedLines($eStructure);
-
 			$family = [
 				'intention' => $key,
 				'reading' => $readingIntention,
 				'cElement' => self::findObjects($cElementIntention, $readingIntention['pending']),
-				'cElementSearched' => self::findObjects($cElementSearched, $readingIntention['pending']),
 			];
 
-			if($family['cElement']->notEmpty() or $family['cElementSearched']->notEmpty()) {
+			if($family['cElement']->notEmpty()) {
 
 				if($key !== $reading['intention']) {
 					$family['cElement'] = $intention::getShown($eStructure, $readingIntention, $family['cElement']);
-					$family['cElementSearched'] = $family['cElementSearched']->slice(0, min(EntrySetting::SEARCHED, $family['cElementSearched']->count()), preserveKeys: TRUE);
 					$found[] = $family;
 				}
 
@@ -1501,10 +1478,8 @@ class EntryLib {
 			}
 
 			$family['cElement'] = self::getShownClose($intention, $eStructure, $readingIntention, self::findClose($cElementIntention, $readingIntention['pending']));
-			$family['cElementSearched'] = self::findClose($cElementSearched, $readingIntention['pending']);
 
-			if($family['cElement']->notEmpty() or $family['cElementSearched']->notEmpty()) {
-				$family['cElementSearched'] = $family['cElementSearched']->slice(0, min(EntrySetting::SEARCHED, $family['cElementSearched']->count()), preserveKeys: TRUE);
+			if($family['cElement']->notEmpty()) {
 				$close[] = $family;
 			}
 
@@ -1725,10 +1700,8 @@ class EntryLib {
 	}
 
 	/**
-	 * Les mots que les compléments laissent, et parmi les liaisons celles qui peuvent encore dire un nom. Une
-	 * intention qui lit elle-même le reste une fois son objet nommé (`IntentionLib::readsRest()`) y cherche les
-	 * siens, et les reçoit toutes : derrière un nom entier, une liaison peut en continuer un plus long (« pomme de
-	 * 3 », `IntentionLib::isContinued()`). Tant que l'objet manque, les mots cherchent son nom, et une liaison n'y
+	 * Les mots que les compléments laissent, et parmi les liaisons celles qui peuvent encore dire un nom. Une fois
+	 * l'objet nommé, aucune. Tant que l'objet manque, les mots cherchent son nom, et une liaison n'y
 	 * revient que derrière le nom entier d'un objet qu'elle continue : « pomme de 3 kg » ne propose que Pomme de
 	 * terre, quand « chou de b » cherche aussi Chou blanc, aucun objet ne s'appelant Chou. Une liaison devant une
 	 * date est celle de la date (« du 30/10 ») : elle ne continue aucun nom, et ne revient pas.
@@ -1737,16 +1710,15 @@ class EntryLib {
 	 */
 	private static function getPendingRead(string $intention, array $reading, \Collection $cElement, array $wordsRead, array $words, array $links, ?int $typing): ?string {
 
-		if($links === [] or ($reading['object']->notEmpty() and $intention::readsRest() === FALSE)) {
+		if($links === [] or $reading['object']->notEmpty()) {
 			return self::getPending($words);
 		}
 
-		$guess = ($intention::readsRest() === FALSE);
 		$wordsAfter = fn(int $position) => array_filter($wordsRead, fn(int $positionRead) => $positionRead > $position, ARRAY_FILTER_USE_KEY);
 
-		$linksKept = array_filter($links, fn(int $position) => DateComplementLib::startsAt($wordsAfter($position), $typing, $guess) === FALSE, ARRAY_FILTER_USE_KEY);
+		$linksKept = array_filter($links, fn(int $position) => DateComplementLib::startsAt($wordsAfter($position), $typing) === FALSE, ARRAY_FILTER_USE_KEY);
 
-		if($reading['object']->empty() and $linksKept !== []) {
+		if($linksKept !== []) {
 
 			$cElementNameable = $intention::getNameable($cElement);
 			$wordsLinked = $words + $links;

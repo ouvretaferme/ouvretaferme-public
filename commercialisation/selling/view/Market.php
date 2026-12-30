@@ -101,8 +101,9 @@ class MarketTemplate extends \RootTemplate {
 			$this->data->e->acceptMarketDeviceSession() ? 'market-content-device' : '',
 		];
 
-		// Ce que la caisse en ligne dit d'un geste resté sans réponse et d'une connexion coupée (SellingMarketNetwork)
-		$network = $this->data->e->acceptMarketDeviceSession() ? '' : ' data-market-unanswered="'.encode(AlertUi::getError('Market::unanswered', [])).'" data-market-offline="'.encode(AlertUi::getError('Market::offline', [])).'"';
+		// Le délai des envois de la caisse en ligne, ce qu'elle dit de celui qui reste sans réponse et d'une connexion coupée
+		// (SellingMarketNetwork)
+		$network = $this->data->e->acceptMarketDeviceSession() ? '' : ' data-market-timeout="'.(MarketDeviceLib::SEND_TIMEOUT * 1000).'" data-market-unanswered="'.encode(AlertUi::getError('Market::unanswered', [])).'" data-market-offline="'.encode(AlertUi::getError('Market::offline', [])).'"';
 
 		$h .= '<div id="market-content" class="'.implode(' ', array_filter($classes)).'"'.$network.($this->data->pointAfterPaid ? ' onrender="Market.pointAfterPaid('.$this->data->e['id'].')"' : '').'>';
 			$h .= '<div class="market-sales">';

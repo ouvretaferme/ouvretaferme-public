@@ -14,7 +14,9 @@ namespace amap;
  * 4. « Enregistrer une adhésion » propose les tarifs, fige celui que le bureau choisit, refuse un
  *    tarif qui n'est pas proposé, et l'adhérent ainsi enregistré lit son tarif et chaque moyen
  *    accepté ;
- * 5. l'adhérent sans adhésion lit les tarifs par leur nom, jamais une fourchette.
+ * 5. l'adhérent sans adhésion lit les tarifs par leur nom, jamais une fourchette ;
+ * 6. l'adhérent invité sans adhésion l'apprend dès l'accueil qui suit son invitation, et celui dont
+ *    l'adhésion est enregistrée, ou dont l'AMAP ne suit pas les adhésions, n'y lit rien de tel.
  *
  * Décor : `MembershipRequestFixtureTest`. Isolation : une transaction par méthode, annulée en
  * tearDown().
@@ -49,11 +51,11 @@ class MembershipSettleTest extends MembershipRequestFixtureTest {
 		$eMembership = $this->accept($eStructure, 'Ménage', $eMethodTransfer);
 		$data = $this->home($eStructure, $eMembership['customer']);
 
-		$this->assertEquals(25.0, $data->eMembershipDue['remaining'], 'l\'accueil ne dit pas le montant du tarif');
-		$this->assertEquals('Ménage', $data->eMembershipDue['priceName'], 'ni le tarif');
-		$this->assertEquals([$eMethodTransfer['id']], $data->eMembershipDue['cMethodSettle']->getIds(), 'l\'accueil explique un autre moyen que le virement annoncé');
+		$this->assertEquals(25.0, $data->cMembershipDue->first()['remaining'], 'l\'accueil ne dit pas le montant du tarif');
+		$this->assertEquals('Ménage', $data->cMembershipDue->first()['priceName'], 'ni le tarif');
+		$this->assertEquals([$eMethodTransfer['id']], $data->cMembershipDue->first()['cMethodSettle']->getIds(), 'l\'accueil explique un autre moyen que le virement annoncé');
 		$this->assertEquals('FR76 3000 6000 0112 3456 7890 189', MembershipUi::getIban(self::IBAN), 'l\'IBAN ne se lit pas par groupes de quatre');
-		$this->assertEquals(self::LABEL.' ZZTEST D3 Camille', MembershipUi::getTransferLabel(self::LABEL, $data->eMembershipDue['customer']), 'le libellé n\'est pas suivi du nom de l\'adhérent');
+		$this->assertEquals(self::LABEL.' ZZTEST D3 Camille', MembershipUi::getTransferLabel(self::LABEL, $data->cMembershipDue->first()['customer']), 'le libellé n\'est pas suivi du nom de l\'adhérent');
 
 		$cPayment = $eMembership['sale']['cPayment'];
 
@@ -76,9 +78,9 @@ class MembershipSettleTest extends MembershipRequestFixtureTest {
 		$eMembership = $this->accept($eStructure, 'Petit budget', $eMethodCheck);
 		$data = $this->home($eStructure, $eMembership['customer']);
 
-		$this->assertEquals(10.0, $data->eMembershipDue['remaining'], 'l\'accueil ne dit pas le montant du tarif');
-		$this->assertEquals('Petit budget', $data->eMembershipDue['priceName'], 'ni le tarif');
-		$this->assertEquals([$eMethodCheck['id']], $data->eMembershipDue['cMethodSettle']->getIds(), 'l\'accueil explique un autre moyen que le chèque annoncé');
+		$this->assertEquals(10.0, $data->cMembershipDue->first()['remaining'], 'l\'accueil ne dit pas le montant du tarif');
+		$this->assertEquals('Petit budget', $data->cMembershipDue->first()['priceName'], 'ni le tarif');
+		$this->assertEquals([$eMethodCheck['id']], $data->cMembershipDue->first()['cMethodSettle']->getIds(), 'l\'accueil explique un autre moyen que le chèque annoncé');
 
 		$this->assertEquals($eMethodCheck['id'], $eMembership['sale']['cPayment']->first()['method']['id'], 'le pointage ne part pas du chèque annoncé');
 
@@ -124,11 +126,11 @@ class MembershipSettleTest extends MembershipRequestFixtureTest {
 
 		$data = $this->home($eStructure, $eCustomer);
 
-		$this->assertEquals('Petit budget', $data->eMembershipDue['priceName'], 'l\'adhérente ne lit pas son tarif');
-		$this->assertEquals(10.0, $data->eMembershipDue['remaining'], 'ni son montant');
+		$this->assertEquals('Petit budget', $data->cMembershipDue->first()['priceName'], 'l\'adhérente ne lit pas son tarif');
+		$this->assertEquals(10.0, $data->cMembershipDue->first()['remaining'], 'ni son montant');
 		$this->assertEquals(
 			[\payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK)['id'], \payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::TRANSFER)['id']],
-			$data->eMembershipDue['cMethodSettle']->getIds(),
+			$data->cMembershipDue->first()['cMethodSettle']->getIds(),
 			'sans moyen annoncé, l\'accueil n\'explique pas le chèque et le virement'
 		);
 
@@ -152,8 +154,8 @@ class MembershipSettleTest extends MembershipRequestFixtureTest {
 		$eStructure = $this->settle([], NULL);
 		$data = $this->home($eStructure, $eMembership['customer']);
 
-		$this->assertTrue($data->eMembershipDue->notEmpty(), 'la cotisation due disparaît de l\'accueil');
-		$this->assertEquals([\payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK)['id']], $data->eMembershipDue['cMethodSettle']->getIds(), 'l\'accueil explique un virement sans IBAN, ou plus le chèque que l\'AMAP accepte encore');
+		$this->assertTrue($data->cMembershipDue->notEmpty(), 'la cotisation due disparaît de l\'accueil');
+		$this->assertEquals([\payment\MethodLib::getByFqn($eStructure, \payment\MethodLib::CHECK)['id']], $data->cMembershipDue->first()['cMethodSettle']->getIds(), 'l\'accueil explique un virement sans IBAN, ou plus le chèque que l\'AMAP accepte encore');
 		$this->assertFalse(RemindLib::isMembershipTransfer(ConfigurationLib::readByStructure($eStructure), $eMembership), 'le rappel et l\'accueil divergent');
 
 	}
@@ -195,16 +197,91 @@ class MembershipSettleTest extends MembershipRequestFixtureTest {
 	 * L'AMAP du décor réglée comme la 7314 du glaçon : deux tarifs, le chèque et le virement, par la
 	 * page Cotisation du bureau. Sans tarif, l'IBAN n'est plus exigé et peut se vider.
 	 */
+	public function testTheInvitedMemberLearnsThatTheMembershipIsMissing(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->settle();
+		$eUserEmployee = $this->getUser($this->userEmployee);
+		$eCustomer = $this->createCustomer($eStructure, 'Ines', $eUserEmployee['email']);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('selling/customerInvite:doCreate', ['customer' => $eCustomer['id'], 'email' => $eUserEmployee['email']]), 'le bureau n\'invite pas l\'adhérente');
+
+		$eInvite = \selling\CustomerInviteLib::getByCustomer($eCustomer);
+		$welcome = '/structure/invite:welcome?key='.$eInvite['key'];
+
+		\user\ConnectionLib::setOnline($eUserEmployee);
+
+		$this->assertEquals($welcome, $this->redirection('structure/invite:doJoin', ['key' => $eInvite['key']]), 'l\'adhérente n\'accepte pas son invitation');
+
+		$this->assertTrue(str_contains($this->welcome($welcome), 'Votre adhésion n\'est pas encore enregistrée.'), 'l\'accueil tait que l\'adhésion manque');
+
+		// Une AMAP qui ne suit pas les adhésions n'en demande aucune.
+		$this->setFeatures($eStructure, ['form']);
+
+		$this->assertFalse(str_contains($this->welcome($welcome), 'Votre adhésion'), 'l\'accueil réclame une adhésion à une AMAP qui ne les suit pas');
+
+		$this->setFeatures($eStructure, ['membership', 'form']);
+
+		\user\ConnectionLib::setOnline($this->getUser(self::USER));
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membership:doCreate', [
+			'amap' => $eStructure['id'],
+			'customer' => $eCustomer['id'],
+			'price' => (string)$this->cMembershipPrice->first()['id'],
+			'amount' => '10',
+			'startAt' => \Clock::date(),
+			'endAt' => date('Y-m-d', strtotime(\Clock::date().' + 1 year - 1 day')),
+			'method' => ''
+		]), 'le bureau n\'enregistre pas l\'adhésion');
+
+		\user\ConnectionLib::setOnline($eUserEmployee);
+
+		$this->assertFalse(str_contains($this->welcome($welcome), 'Votre adhésion'), 'l\'accueil réclame une adhésion déjà enregistrée');
+
+	}
+
+	/** Les fonctionnalités de l'AMAP, sans toucher aux tarifs que `settle()` a posés. */
+	private function setFeatures(\structure\Structure $eStructure, array $features): void {
+
+		$this->inStructure($eStructure, function() use($eStructure, $features) {
+
+			$eConfiguration = ConfigurationLib::readByStructure($eStructure);
+			$eConfiguration['features'] = $features;
+
+			ConfigurationLib::update($eConfiguration, ['features']);
+
+		});
+
+	}
+
+	/** L'accueil qui suit l'invitation, dont le bouton prouve qu'il est bien rendu. */
+	private function welcome(string $path): string {
+
+		$this->forgetSeed();
+
+		$html = html_entity_decode($this->renderRoute($path), ENT_QUOTES);
+
+		$this->assertTrue(str_contains($html, 'href="'.HomeUi::url($this->getStructure($this->amap)).'"'), 'l\'accueil ne mène pas à l\'AMAP');
+
+		return $html;
+
+	}
+
 	private function settle(array $prices = ['Ménage' => 25.0, 'Petit budget' => 10.0], ?string $iban = self::IBAN): \structure\Structure {
 
 		$eStructure = $this->getStructure($this->amap);
 
-		// La vente de la cotisation ne se crée que pour une structure légale, ce que le décor commun
-		// d'AMAP ne pose pas. Écrit en direct : `build()` vérifierait le formulaire de l'identité légale,
-		// que ce test n'éprouve pas, et la transaction de la méthode défait l'écriture.
-		\structure\Structure::model()->update($eStructure, ['isLegal' => TRUE]);
-
+		// La configuration de l'AMAP s'écrit la première, comme dans les autres décors : dans l'ordre inverse, deux tests
+		// s'interbloquent.
 		$this->configure($eStructure, features: ['membership', 'form'], fields: []);
+
+		// La vente de la cotisation ne se crée que pour une structure légale. Une AMAP l'est dès sa création, et
+		// l'écriture garantit que celle du décor l'est restée. Écrit en direct : `build()` vérifierait le formulaire de
+		// l'identité légale, que ce test n'éprouve pas, et la transaction de la méthode défait l'écriture.
+		\structure\Structure::model()->update($eStructure, ['isLegal' => TRUE]);
 
 		$eConfiguration = ConfigurationLib::readByStructure($eStructure);
 
@@ -255,7 +332,7 @@ class MembershipSettleTest extends MembershipRequestFixtureTest {
 
 		$eMembershipRequest = $this->receive($eStructure, ['price' => (string)$eMembershipPrice['id'], 'method' => $eMethod['id']]);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'le bureau accepte');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'le bureau accepte');
 
 		$eCustomer = MembershipRequestLib::getById($eMembershipRequest['id'])['customer'];
 

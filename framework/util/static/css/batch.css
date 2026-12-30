@@ -209,15 +209,46 @@
 }
 
 .batch-item span {
-	line-height: 1.2;
+	line-height: var(--batch-label-line, 1.2);
 	text-align: center;
-	margin-top: 0.125rem;
+	margin-top: var(--batch-label-margin, 0.125rem);
+}
+
+/* Un compteur est plus haut que son libellé : dès qu'un geste visible en affiche un, tous les libellés de la barre
+   prennent sa hauteur. Sans quoi l'icône et le libellé des gestes sans compteur descendent sous ceux des autres. */
+.batch-menu:has(.batch-item:not(.hide) .batch-item-count:not(.hide)) {
+	--batch-label-line: 1.5rem;
+	--batch-label-margin: 0;
+}
+
+.batch-item .batch-item-count {
+	top: 0;
+	margin-top: 0;
+	line-height: 1;
+}
+
+.batch-item sup {
+	line-height: 0;
 }
 
 @media not all and (min-width: 576px) {
 
 	.batch-item span:last-child {
 		font-size: 0.75rem;
+	}
+
+	/* Un libellé coupé en deux lignes garde son interligne, son compteur passe dessous. Les gestes de la barre se calent
+	   alors en haut, sans quoi celui qui n'a pas de compteur descend de la hauteur du compteur. */
+	.batch-menu:has(.batch-item br) .batch-item {
+		justify-content: start;
+	}
+
+	.batch-item > span:last-child:has(br) {
+		line-height: 1.2;
+	}
+
+	.batch-item > span:last-child:has(br) .batch-item-count {
+		margin-top: 0.25rem;
 	}
 
 }

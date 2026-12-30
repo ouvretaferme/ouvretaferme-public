@@ -93,6 +93,37 @@ class ClosingCashTest extends \cash\RegisterFixtureTest {
 
 	}
 
+	/** La caisse se compte avant le geste que la page propose : clôturer, ou refermer un exercice déjà clos une fois. */
+	public function testTheCashIsCountedBeforeTheGestureOfThePage(): void {
+
+		$eFinancialYear = $this->getFinancialYear();
+		$eFinancialYear['taxSystem'] = FinancialYear::BA_REEL_NORMAL;
+
+		$eRegister = $this->createRegister('2026-01-01', 100.0, \payment\MethodLib::getByFqn($this->eStructure, \payment\MethodLib::CASH));
+		$this->createOperation($eRegister, '2026-03-01', validate: TRUE);
+
+		foreach(['sans brouillard' => '112,50 € au 31/12/2026.', 'avec un brouillard' => '125,00 € au 31/12/2026, une fois que vous aurez validé les opérations en attente.'] as $label => $counted) {
+
+			if($label === 'avec un brouillard') {
+				$this->createOperation($eRegister, '2026-04-01');
+			}
+
+			foreach(['jamais clos' => [NULL, 'clôturer'], 'rouvert' => ['2027-01-20', 'refermer']] as $state => [$closeDate, $gesture]) {
+
+				$eFinancialYear['closeDate'] = $closeDate;
+
+				$checks = ClosingLib::getRecloseChecks($this->eStructure, $eFinancialYear, ClosingLib::checkReclose($eFinancialYear));
+				$html = new FinancialYearUi()->reclose($this->eStructure, $eFinancialYear, $checks, ClosingLib::summarizeChecks($checks));
+				$text = preg_replace('#\s+#u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES));
+
+				$this->assertTrue(str_contains($text, $counted.' Comptez-la avant de '.$gesture.' : après, l\'écart ne pourra plus être écrit dans cet exercice.'), $label.', '.$state.' : lu '.mb_substr($text, (int)mb_strpos($text, 'La caisse du'), 260));
+
+			}
+
+		}
+
+	}
+
 	public function testCloseRefusedOnRegisterNotClosed(): void {
 
 		$eFinancialYear = $this->getFinancialYear();

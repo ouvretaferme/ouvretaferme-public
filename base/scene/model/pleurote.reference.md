@@ -24,7 +24,7 @@ Pleurote en huître (*Pleurotus ostreatus*) en pleine pousse sur un petit ballot
 - Sombre : `#81766e`, le dessus des chapeaux (gris taupe chaud ; le gris bleuté `#6f7a88` se lisait comme une feuille de chou).
 - Clair : `#fff8e8`, les lames, sous les chapeaux et jusqu'au pied du bouquet.
 - Paille : `#dcb85c`, le ballot.
-- Lien : `#8a5a2b`, les deux ficelles du ballot.
+- Gris clair : `#a0958b`, un chapeau sur deux.
 
 ## Sources
 - Diamètre des chapeaux en culture sur paille : https://publicaciones.inecol.mx/Record/oai:oai.myb.ojs.inecol.mx:article-1715/Description?lng=es
@@ -38,3 +38,11 @@ Pleurote en huître (*Pleurotus ostreatus*) en pleine pousse sur un petit ballot
 ## Jugement à l aveugle (lot 57, reprise r5)
 
 3 juges sur 3 : « pleurote sur botte de paille » sûr, « champignon en caisse (pleurote) », « champignon de Paris ou pleurote ». Le ballot ficelé et le dessous crème ont tranché. Défaut nommé : les chapeaux à facettes peuvent passer pour des pierres, la silhouette seule reste un bloc.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les chapeaux sont écartés les uns des autres et laissent voir le dessus nu du ballot.
+- Trait retenu : un seul bouquet de treize éventails gris, en trois couronnes qui se recouvrent et se relèvent vers le coeur, lames crème dessous ; quatre jeunes chapeaux au flanc du ballot.
+- Couleurs : `#a0958b` en plus, un gris clair qui sépare un chapeau de son voisin.
+- Triangles 148 avant, 206 après, maximum 222.
+- À savoir : le support reste le bloc carré du modèle précédent, alors que la fiche décrit un ballot couché, bas, serré par deux liens. La cote de la partie raide (0,1165) interdisait de le refaire.
+- Source : cette fiche, aucune photo mesurée.

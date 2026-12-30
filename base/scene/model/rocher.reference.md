@@ -26,10 +26,18 @@ Source : aucune photo. Un bloc de pierre affleurant au bord d'un champ, que la c
 
 | Valeur | Couleur | Ce qu'elle colore |
 |---|---|---|
-| Clair | `#c2baa9` | le dessus du bloc |
+| Clair | `#bdb8ab` | le dessus du bloc |
 | Moyen | `#8d8a84` | les flancs |
 | Herbe | `#7fae5a` | les touffes au pied |
+| Mousse | `#8b9c52` | les plaques des arêtes hautes et du dos |
 
 ## Modèle
 
-`rocher.js`, 123 triangles, 3 couleurs, plafond d'un objet 900. Généré par Blender depuis `rocher.blend` (skill 3d). Sans ancre.
+`rocher.js`, 166 triangles, 4 couleurs, plafond d'un objet 900. Généré par Blender depuis `rocher.blend` (skill 3d). Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une boule lisse, sans plan ni matière.
+- Trait retenu : un bloc d'un seul tenant, ses flancs évasés vers le sol, ses arêtes hautes rabattues ; de la mousse découpée dans les faces mêmes, qui passe les arêtes et descend le dos.
+- Couleurs : clair `#bdb8ab` au lieu de `#c2baa9` ; `#8b9c52` en plus, la mousse. Quatre couleurs.
+- Triangles 123 avant, 166 après.
+- Source : cette fiche, aucune photo mesurée.

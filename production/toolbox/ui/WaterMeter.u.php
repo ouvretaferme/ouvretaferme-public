@@ -17,13 +17,13 @@ class WaterMeterUi {
 	/**
 	 * La roue crantée d'un compteur, qui ferme sa ligne de saisie comme celle d'un pluviomètre
 	 * (`GaugeUi::getActions()`). La suppression, qui emporte les relevés, passe sous la zone de danger.
-	 * « Nouveau compteur installé » remplace l'appareil et garde le compteur de l'écran, son onglet et
+	 * « Déclarer un nouveau compteur » remplace l'appareil et garde le compteur de l'écran, son onglet et
 	 * ses relevés (`WaterReadingUi::createChange()`). Libellés du 02/10.
 	 */
 	public function getActions(WaterMeter $eWaterMeter): string {
 
 		$items = '<a href="/toolbox/waterMeter:update?structure='.$eWaterMeter['structure']['id'].'&id='.$eWaterMeter['id'].'" class="dropdown-item">'.s("Paramétrer le compteur").'</a>';
-		$items .= '<a href="/toolbox/waterMeter:change?structure='.$eWaterMeter['structure']['id'].'&id='.$eWaterMeter['id'].'" class="dropdown-item">'.s("Nouveau compteur installé").'</a>';
+		$items .= '<a href="/toolbox/waterMeter:change?structure='.$eWaterMeter['structure']['id'].'&id='.$eWaterMeter['id'].'" class="dropdown-item">'.s("Déclarer un nouveau compteur").'</a>';
 		$items .= '<div class="dropdown-divider"></div>';
 		$items .= '<div class="dropdown-subtitle">'.\Asset::icon('exclamation-circle').'  '.s("Zone de danger").'  '.\Asset::icon('exclamation-circle').'</div>';
 		$items .= '<a data-ajax="/toolbox/waterMeter:doUpdateStatus" post-structure="'.$eWaterMeter['structure']['id'].'" post-id="'.$eWaterMeter['id'].'" post-status="'.WaterMeter::INACTIVE.'" class="dropdown-item" data-confirm="'.s("Supprimer ce compteur et ses relevés ?").'">'.s("Supprimer le compteur").'</a>';

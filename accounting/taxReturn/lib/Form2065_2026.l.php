@@ -69,11 +69,12 @@ class Form2065_2026Lib {
 	const PARTNER_CODES = [self::PARTNER_SALARY, self::PARTNER_FLAT, self::PARTNER_REFUND];
 
 	/**
-	 * Les cases et leur sorte. L'identité se pré-calcule depuis la structure et se corrige, sauf le SIRET, l'ancienne
-	 * adresse, que l'EDI découpe depuis l'adresse figée et non depuis la case, et les dates de l'exercice, qui se
-	 * recopient ; le régime simplifié et la comptabilité tenue par le produit valent oui pour toute liasse 2033 ; le
-	 * résultat se recopie du 2033 et de l'impôt calculé ; les salaires se pré-calculent depuis la comptabilité et se
-	 * corrigent, la DSN faisant foi (notice, cadre J) ; le reste se saisit.
+	 * Les cases et leur sorte. L'identité se pré-calcule depuis la structure et se corrige, sauf le SIRET et l'ancienne
+	 * adresse, que l'EDI découpe depuis l'adresse figée et non depuis la case, qui se recopient ; les dates de l'exercice
+	 * se corrigent aussi, sauf celle que fixe un exercice voisin (PeriodLib::getCases()) ; le régime simplifié et la
+	 * comptabilité tenue par le produit valent oui pour toute liasse 2033 ; le résultat se recopie du 2033 et de l'impôt
+	 * calculé ; les salaires se pré-calculent depuis la comptabilité et se corrigent, la DSN faisant foi (notice, cadre
+	 * J) ; le reste se saisit.
 	 */
 	const CASES = [
 		self::NAME => [ResultLib::PRECOMPUTED, DeclarationLib::TEXT],
@@ -81,8 +82,8 @@ class Form2065_2026Lib {
 		self::OLD_ADDRESS => [ResultLib::COPIED, DeclarationLib::TEXT],
 		self::EMAIL => [ResultLib::PRECOMPUTED, DeclarationLib::TEXT],
 		self::SIRET => [ResultLib::COPIED, DeclarationLib::TEXT],
-		self::START => [ResultLib::COPIED, DeclarationLib::DATE],
-		self::END => [ResultLib::COPIED, DeclarationLib::DATE],
+		self::START => [ResultLib::PRECOMPUTED, DeclarationLib::DATE],
+		self::END => [ResultLib::PRECOMPUTED, DeclarationLib::DATE],
 		self::SIMPLIFIED => [ResultLib::COPIED, DeclarationLib::YES_NO],
 		self::ACTIVITY => [ResultLib::ENTRY, DeclarationLib::TEXT],
 		self::ACTIVITY_CHANGE => [ResultLib::ENTRY, DeclarationLib::CHECK],
@@ -115,9 +116,12 @@ class Form2065_2026Lib {
 	const DISTRIBUTIONS = [self::DISTRIBUTED, self::DISTRIBUTED_BRANCH, self::DISTRIBUTED_ANONYMOUS, self::LOANS, self::DISTRIBUTED_OTHER];
 
 	/**
-	 * Les cases que fait varier la saisie d'une case de la 2065.
+	 * Les cases que fait varier la saisie d'une case de la 2065. Les dates font varier le plafond du taux réduit, donc le
+	 * partage du bénéfice entre les deux taux.
 	 */
 	const DEPENDENTS = [
+		self::START => [self::NORMAL_BASE, self::REDUCED_BASE],
+		self::END => [self::NORMAL_BASE, self::REDUCED_BASE],
 		self::DISTRIBUTED => [self::DISTRIBUTED_TOTAL],
 		self::DISTRIBUTED_BRANCH => [self::DISTRIBUTED_TOTAL],
 		self::DISTRIBUTED_ANONYMOUS => [self::DISTRIBUTED_TOTAL],
@@ -252,7 +256,7 @@ class Form2065_2026Lib {
 	/**
 	 * La 2065 et la 2065 bis d'un exercice.
 	 *
-	 * @param array $identity Ce que le cadre A lit de la structure et de l'exercice : `name`, `address`, `oldAddress`, `email`, `siret`, `startDate`, `endDate`
+	 * @param array $identity Ce que le cadre A lit de la structure et de l'exercice : `name`, `address`, `oldAddress`, `email`, `siret`, et les dates de PeriodLib::getIdentity()
 	 * @param array $balances Le solde de chaque numéro de compte de l'exercice, débit moins crédit
 	 * @param array $values La valeur de chaque case du 2033, saisies et cadre III du 2033-C compris
 	 * @param array $corporateTax L'impôt de l'exercice (CorporateTaxLib::compute())
@@ -278,8 +282,7 @@ class Form2065_2026Lib {
 		$cases[self::OLD_ADDRESS] = self::getOldAddressCase($identity['oldAddress']);
 		$cases[self::EMAIL] = DeclarationLib::getPrecomputedCase(DeclarationLib::TEXT, $identity['email'], $entries[self::EMAIL] ?? NULL);
 		$cases[self::SIRET] = self::copied($identity['siret']);
-		$cases[self::START] = self::copied($identity['startDate']);
-		$cases[self::END] = self::copied($identity['endDate']);
+		$cases += PeriodLib::getCases(TaxReturnLib::FORM_2065_2033, $identity, $entries);
 
 		// La 2033 est la liasse du régime simplifié, et elle se prépare dans le produit (notice, cadre A et second cadre F)
 		$cases[self::SIMPLIFIED] = self::copied(1);
@@ -330,7 +333,9 @@ class Form2065_2026Lib {
 	}
 
 	/**
-	 * Une case qui se saisit : ni ce que la liasse recopie de l'exercice, du 2033 et de l'impôt, ni le total du cadre G.
+	 * Une case qui se saisit : ni ce que la liasse recopie du 2033 et de l'impôt, ni le total du cadre G. Une date que
+	 * fixe un exercice voisin ne se saisit pas non plus : seule la case calculée le dit (PeriodLib::getCases()), et Entry
+	 * refuse sa saisie.
 	 */
 	public static function isEditable(string $code): bool {
 		return (self::isCase($code) and self::getNature($code) !== ResultLib::COPIED);

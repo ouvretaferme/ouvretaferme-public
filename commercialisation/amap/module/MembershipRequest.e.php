@@ -23,6 +23,13 @@ class MembershipRequest extends MembershipRequestElement {
 	];
 
 	/**
+	 * Un ménage, et une adresse écrite en texte libre, dans des bornes que la personne lit quand elle les
+	 * dépasse : le json n'en a aucune, et la liste des demandes affiche ce qu'il porte.
+	 */
+	const HOUSEHOLD_MAX = 99;
+	const ADDRESS_MAX = 300;
+
+	/**
 	 * Le nombre de secondes entre deux envois du lien de confirmation : le serveur refuse un renvoi plus
 	 * proche, et la page grise le bouton pendant ce temps.
 	 */
@@ -35,10 +42,64 @@ class MembershipRequest extends MembershipRequestElement {
 			// trois courriels passent par son en-tête. Une sous-sélection plus courte les ferait lever sur
 			// une propriété manquante, loin d'ici.
 			'amap' => \structure\StructureElement::getSelection(),
-			'customer' => ['firstName', 'lastName', 'name', 'type', 'status', 'email'],
+			'customer' => ['firstName', 'lastName', 'name', 'type', 'status', 'email', 'phone', 'structure'],
 			'membership' => ['status', 'startAt', 'endAt', 'amount', 'source'],
 			'method' => ['fqn', 'name']
 		];
+
+	}
+
+	/**
+	 * Le numéro tel qu'une fiche client le garde, ou NULL quand ce n'en est pas un : des chiffres séparés
+	 * par des espaces, derrière un « + » facultatif. Le point, le tiret et la barre séparent comme l'espace.
+	 *
+	 * La fiche (`Customer::phone.format`) n'admet aucun autre signe, et elle se juge à l'acceptation, devant le
+	 * bureau : le numéro se juge donc ici, devant la personne qui peut le corriger. De 6 à 15 chiffres, les
+	 * bornes d'un numéro international (`\user\SmsLib`).
+	 */
+	public static function parsePhone(string $phone): ?string {
+
+		$phone = preg_replace('/[\s.\/\p{Pd}]+/u', ' ', $phone);
+
+		// Des octets qui ne forment pas un texte
+		if($phone === NULL) {
+			return NULL;
+		}
+
+		$phone = trim($phone);
+
+		return (preg_match('/^\+?( ?[0-9]){6,15}$/D', $phone) === 1) ? $phone : NULL;
+
+	}
+
+	/**
+	 * Le numéro que l'acceptation écrit sur la fiche que la personne a déjà, ou NULL quand elle n'y change
+	 * rien : la fiche porte les mêmes chiffres, ou la demande n'a pas de numéro lisible.
+	 */
+	public function getCustomerPhoneNew(): ?string {
+
+		$this->expects(['phone', 'customer']);
+
+		if($this['customer']->empty()) {
+			return NULL;
+		}
+
+		$phone = self::parsePhone($this['phone']);
+
+		if($phone === NULL) {
+			return NULL;
+		}
+
+		$getDigits = fn(string $value): string => preg_replace('/[^0-9]/', '', $value);
+
+		if(
+			$this['customer']['phone'] !== NULL and
+			$getDigits($this['customer']['phone']) === $getDigits($phone)
+		) {
+			return NULL;
+		}
+
+		return $phone;
 
 	}
 
@@ -122,17 +183,32 @@ class MembershipRequest extends MembershipRequestElement {
 	 * l'acceptation la reprend au lieu d'en écrire une seconde au lendemain de son échéance. Une demande
 	 * du formulaire public sans invitation renouvelle, elle (CL-74).
 	 *
+	 * Un ancien adhérent dont l'adhésion court encore demande à revenir, pas à renouveler : elle est reprise
+	 * de même.
+	 *
 	 * `eMembershipCurrent` est l'adhésion valide et non échue de la fiche, vide sans fiche ou sans
-	 * adhésion ; `cSubscriptionInvitation` les invitations qui attendent la décision du bureau.
+	 * adhésion, et pour un ancien adhérent celle qu'il retrouve (`MembershipLib::getReturningByCustomers()`) ; `cSubscriptionInvitation` les invitations qui attendent la décision du bureau.
 	 */
 	public function isMembershipCovered(): bool {
 
 		$this->expects(['cSubscriptionInvitation', 'eMembershipCurrent']);
 
 		return (
-			$this['cSubscriptionInvitation']->notEmpty() and
-			$this['eMembershipCurrent']->notEmpty()
+			$this['eMembershipCurrent']->notEmpty() and
+			(
+				$this['cSubscriptionInvitation']->notEmpty() or
+				$this['customer']['status'] === \selling\Customer::INACTIVE
+			)
 		);
+
+	}
+
+	/** La période que le panneau d'acceptation annonce et renvoie avec elle (`MembershipRequestLib::fillPeriod()`). */
+	public function getPeriodRead(): string {
+
+		$this->expects(['membershipStartAt', 'membershipEndAt']);
+
+		return $this['membershipStartAt'].' '.$this['membershipEndAt'];
 
 	}
 
@@ -176,6 +252,15 @@ class MembershipRequest extends MembershipRequestElement {
 
 	}
 
+	/** Depuis combien de jours du calendrier la demande est reçue, 0 le jour même. */
+	public function getReceivedDays(): int {
+
+		$this->expects(['createdAt']);
+
+		return (int)round(\util\DateLib::interval(\Clock::date(), substr($this['createdAt'], 0, 10)) / 86400);
+
+	}
+
 	public function getConfirmExpiresAt(): string {
 
 		$this->expects(['createdAt', 'eConfiguration' => ['formConfirmDays']]);
@@ -184,7 +269,7 @@ class MembershipRequest extends MembershipRequestElement {
 
 	}
 
-	/** Le délai d'une minute entre deux envois n'est pas un état mais une borne de débit : `MembershipRequestLib::resend()` la tient, avec son message. */
+	/** Le délai d'une minute entre deux envois n'est pas un état mais une borne de débit : `MembershipRequestLib::resend()` la tient. */
 	public function acceptResend(): bool {
 
 		$this->expects(['confirmedAt']);
@@ -309,6 +394,20 @@ class MembershipRequest extends MembershipRequestElement {
 
 			});
 
+		$l->property('phone')
+			// Rien de saisi se refuse au contrôle du schéma, sous son propre message.
+			->addAfterCast('format', function(?string &$phone): bool {
+
+				if($phone === NULL or $phone === '') {
+					return TRUE;
+				}
+
+				$phone = MembershipRequest::parsePhone($phone);
+
+				return ($phone !== NULL);
+
+			});
+
 		$l->property('fields')
 			// Une normalisation va avant le contrôle du schéma, qui juge alors la valeur normalisée.
 			// L'étape ne refuse jamais : une clé que le collectif n'ouvre pas est écartée, pas
@@ -340,6 +439,29 @@ class MembershipRequest extends MembershipRequestElement {
 				}
 
 				$fields = $values;
+
+				return TRUE;
+
+			})
+			// Chacune de ces deux réponses a son champ, où son refus se lit : `fields` est celui de la charte.
+			->addAfterCheck('household', function(array $fields): bool {
+
+				$household = $fields[MembershipRequest::FIELD_HOUSEHOLD] ?? NULL;
+
+				if($household !== NULL and ($household < 1 or $household > MembershipRequest::HOUSEHOLD_MAX)) {
+					throw new \FailException('amap\MembershipRequest::fields.household', wrapper: 'fields[household]');
+				}
+
+				return TRUE;
+
+			})
+			->addAfterCheck('address', function(array $fields): bool {
+
+				$address = $fields[MembershipRequest::FIELD_ADDRESS] ?? NULL;
+
+				if($address !== NULL and mb_strlen($address) > MembershipRequest::ADDRESS_MAX) {
+					throw new \FailException('amap\MembershipRequest::fields.address', wrapper: 'fields[address]');
+				}
 
 				return TRUE;
 

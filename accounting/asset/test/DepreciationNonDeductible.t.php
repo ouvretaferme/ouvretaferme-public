@@ -187,7 +187,12 @@ class DepreciationNonDeductibleTest extends AssetFixtureTest {
 			[$fw, $eDepreciation] = $this->buildDotation($eAsset, ['nonDeductible' => '40'], 'micro');
 			$this->assertTrue($fw->ok(), $regime.' : la saisie est acceptée');
 
-			DepreciationLib::create($eDepreciation);
+			// Le livre des recettes n'en enregistre pas (`testDepreciationRefusedInCashReceiptsEachRegime()`)
+			if($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS) {
+				return;
+			}
+
+			self::depreciateBeforeClosing($eDepreciation);
 
 			$this->assertEquals(0.0, (float)DepreciationLib::getByFinancialYearForAsset($eAsset, $this->findFinancialYearByYear('2026'))['nonDeductible'], $regime.' : la part enregistrée est nulle');
 
@@ -244,7 +249,7 @@ class DepreciationNonDeductibleTest extends AssetFixtureTest {
 
 		if($nonDeductible !== NULL) {
 
-			DepreciationLib::create(new Depreciation([
+			self::depreciateBeforeClosing(new Depreciation([
 				'asset' => AssetLib::getById($eAsset['id']),
 				'financialYear' => $this->findFinancialYearByYear('2025'),
 				'amount' => self::DEPRECIATION,

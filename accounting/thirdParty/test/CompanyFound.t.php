@@ -324,7 +324,7 @@ class CompanyFoundTest extends \Test {
 					this.tagName = tree.tag;
 					this.attributes = tree.attributes;
 					this.parentNode = parentNode;
-					this.innerHTML = tree.text;
+					this.textContent = tree.text;
 					this.value = tree.value;
 					this.dataset = {};
 					Object.entries(tree.attributes)
@@ -340,12 +340,12 @@ class CompanyFoundTest extends \Test {
 				}
 
 				// Comme dans un navigateur, un contenu nul se lit vide
-				get innerHTML() {
-					return this.html;
+				get textContent() {
+					return this.text;
 				}
 
-				set innerHTML(html) {
-					this.html = html === null ? "" : String(html);
+				set textContent(text) {
+					this.text = String(text ?? "");
 				}
 
 				getAttribute(name) {
@@ -469,7 +469,7 @@ class CompanyFoundTest extends \Test {
 					errors: errors,
 					url: urls[0] ?? null,
 					found: shown,
-					name: found.querySelector(".'.$property.'-name").innerHTML,
+					name: found.querySelector(".'.$property.'-name").textContent,
 					button: clickable,
 					after: form.fields({}),
 					closed: found.classList.contains("hide")

@@ -135,6 +135,68 @@ class ReviewInboxTest extends LearningReviewFixtureTest {
 	}
 
 	/**
+	 * Répondre marque lu, sans prendre la place de qui a lu le premier. Le rang d'un avis porte le geste qu'il
+	 * attend et lui seul, l'autre passant dans la roue : y répondre, le marquer lu quand son auteur l'a retouché
+	 * après la réponse, rien une fois lu (décidé le 2026-12-24).
+	 */
+	public function testAnswerReads(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCatalog();
+
+		$eUser = $this->createPerson();
+
+		$this->followDate($eCourse, $eUser);
+		$this->writeReview($eCourse, $eUser, 4, 'zzTest avis à répondre');
+
+		$eReview = $this->getReview($eCourse, $eUser);
+
+		$this->assertEquals([['answer'], ['read']], $this->getGestures($eReview), 'nouveau et sans réponse, le rang propose d\'y répondre');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/review:doAnswer', ['id' => (string)$eReview['id'], 'answer' => 'zzTest réponse du réseau']), 'la réponse part');
+
+		$eReview = $this->getReviewById($eReview['id']);
+
+		$this->assertEquals([TRUE, $this->eUserAdmin['id']], [$eReview['readAt'] !== NULL, $eReview['readBy']['id'] ?? NULL], 'répondre marque lu, par qui a répondu');
+		$this->assertEquals(0, ReviewLib::countNewByStructure($this->eStructureNetwork), 'il ne reste rien à lire');
+		$this->assertEquals([[], ['answer']], $this->getGestures($eReview), 'lu, le rang n\'attend plus rien');
+
+		$this->actAs($eUser);
+		$this->executePage('learning/review:doUpdate', ['id' => (string)$eReview['id'], 'rating' => '2', 'text' => 'zzTest avis retouché après la réponse']);
+		$this->actAs($this->eUserAdmin);
+
+		$eReview = $this->getReviewById($eReview['id']);
+
+		$this->assertEquals([NULL, 'zzTest réponse du réseau'], [$eReview['readAt'], $eReview['answer']], 'retouché, il redevient nouveau et garde sa réponse');
+		$this->assertEquals([['read'], ['answer']], $this->getGestures($eReview), 'le rang propose de le marquer lu');
+
+		$eUserUnanswered = $this->createPerson();
+
+		$this->followDate($eCourse, $eUserUnanswered);
+		$this->writeReview($eCourse, $eUserUnanswered, 5, 'zzTest avis lu sans réponse');
+
+		$eReview = $this->getReview($eCourse, $eUserUnanswered);
+
+		$this->actAs($this->eUserReader);
+		ReviewLib::read($eReview);
+		$this->actAs($this->eUserAdmin);
+
+		$eReview = $this->getReviewById($eReview['id']);
+
+		$this->assertEquals([[], ['answer']], $this->getGestures($eReview), 'lu et sans réponse, aucun geste sur le rang, répondre reste dans la roue');
+
+		$this->executePage('learning/review:doAnswer', ['id' => (string)$eReview['id'], 'answer' => 'zzTest réponse d\'un autre']);
+
+		$eReview = $this->getReviewById($eReview['id']);
+
+		$this->assertEquals(['zzTest réponse d\'un autre', $this->eUserReader['id']], [$eReview['answer'], $eReview['readBy']['id'] ?? NULL], 'la réponse d\'un autre garde le premier lecteur');
+
+	}
+
+	/**
 	 * Le compte des avis non lus, lu à chaque affichage des formations du réseau, passe par l'index
 	 * `(course, readAt)` et non par toute la table.
 	 */
@@ -198,6 +260,78 @@ class ReviewInboxTest extends LearningReviewFixtureTest {
 		$this->assertEquals(1, $this->countTasks($eReviewOpen), 'catalogue ouvert, la notification part');
 		$this->assertEquals(2, ReviewLib::countNewByStructure($this->eStructureNetwork), 'le compteur de la boite compte les deux');
 		$this->assertEquals($mail, $this->getLastMail(), 'aucun e-mail écrit en base');
+
+	}
+
+	/**
+	 * Au téléphone, un avis touché ouvre son menu par la classe du rang et celle de sa roue : l'une sans l'autre
+	 * laisse un chevron qui n'ouvre rien, ou un texte couvert sans menu. Qui n'a aucun geste ne reçoit ni l'une ni l'autre.
+	 */
+	public function testTouchOpensMenu(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCatalog();
+
+		$eUser = $this->createPerson();
+		$eUserReader = $this->createPerson();
+
+		$this->followDate($eCourse, $eUser);
+		$this->writeReview($eCourse, $eUser, 4, 'zzTest avis touché');
+
+		$getMarks = function(string $row): array {
+			return [
+				preg_match('/^<div class="[^"]*\butil-table-row-open\b/', $row) === 1,
+				preg_match('/<button [^>]*class="[^"]*\butil-table-row-menu\b/', $row) === 1
+			];
+		};
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse = $this->getCourse($eCourse['id']);
+		$eReview = $this->getReview($eCourse, $eUser);
+
+		$this->assertEquals([TRUE, TRUE], $getMarks(new ReviewUi()->getInboxRow($eReview)), 'dans la boite, l\'équipe du réseau ouvre le menu');
+		$this->assertEquals([TRUE, TRUE], $getMarks(new ReviewUi()->getRow($eCourse, $eReview)), 'sur la fiche aussi');
+
+		$this->actAs($eUserReader);
+
+		$eCourse = $this->getCourse($eCourse['id']);
+		$row = new ReviewUi()->getRow($eCourse, $this->getReview($eCourse, $eUser));
+
+		$this->assertTrue(str_contains($row, 'zzTest avis touché'), 'qui n\'a aucun geste lit l\'avis');
+		$this->assertEquals([FALSE, FALSE], $getMarks($row), 'sans menu ni rang couvert');
+
+	}
+
+	/**
+	 * Répondre (`answer`) et marquer lu (`read`), sur le rang puis dans sa roue.
+	 *
+	 * @return array{0: list<string>, 1: list<string>}
+	 */
+	private function getGestures(Review $eReview): array {
+
+		preg_match_all('/<a [^>]*>/', new ReviewUi()->getInboxRow($eReview), $matches);
+
+		$gestures = [[], []];
+
+		foreach($matches[0] as $link) {
+
+			$place = str_contains($link, 'dropdown-item') ? 1 : 0;
+
+			if(str_contains($link, 'href="/learning/review:answer?id='.$eReview['id'].'"')) {
+				$gestures[$place][] = 'answer';
+			}
+
+			if(str_contains($link, 'data-ajax="/learning/review:doRead" post-id="'.$eReview['id'].'"')) {
+				$gestures[$place][] = 'read';
+			}
+
+		}
+
+		return $gestures;
 
 	}
 

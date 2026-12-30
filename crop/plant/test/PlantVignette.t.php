@@ -164,7 +164,22 @@ class PlantVignetteTest extends PlantFixtureTest {
 			\media\Media::model()->insert($eMedia);
 		}
 
-		$this->assertTrue(new \media\PlantVignetteLib()->clean(), 'le ménage va au bout');
+		// Le ménage passe sur toutes les structures. Ici seule celle du test cite des vignettes : une base absente du poste
+		// ferait garder l'orpheline, ce que `MediaClean` éprouve à part.
+		$lib = new class($this->eStructure) extends \media\PlantVignetteLib {
+
+			public function __construct(private \structure\Structure $eStructureRead) {
+				$this->type = 'plant-vignette';
+				parent::__construct();
+			}
+
+			protected function getHashesByStructure(\structure\Structure $eStructure): array {
+				return $eStructure->is($this->eStructureRead) ? parent::getHashesByStructure($eStructure) : [];
+			}
+
+		};
+
+		$this->assertTrue($lib->clean(), 'le ménage va au bout');
 
 		$statuses = \media\Media::model()
 			->select(['hash', 'status'])

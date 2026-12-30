@@ -119,6 +119,9 @@ document.delegateEventListener('change', '.shop-product-number input', function(
 
 document.addEventListener('navigation.wakeup', function() {
 
+	// Un retour du navigateur quitte la page sans fermer la feuille, et la suivante ne défilerait plus
+	document.body.classList.remove('shop-family-sheet-open');
+
 	if(qs('.shop-product-family') === null) {
 		return;
 	}

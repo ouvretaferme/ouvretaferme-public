@@ -56,7 +56,25 @@ namespace amap;
  * 27. une place libre sur un contrat qui a une liste fait écrire au producteur, jamais quand le
  *     contrat est complet, offres en cours comprises ;
  * 28. une place proposée ne revient qu'au client à qui elle est faite, et plus à personne après son
- *     échéance (`ContractWaitingLib::countOffersByCustomers()`).
+ *     échéance (`ContractWaitingLib::countOffersByCustomers()`) ;
+ * 29. le formulaire rouvert sur une demande en attente coche les listes déjà demandées ; une liste
+ *     décochée quitte la demande, et celle d'un contrat qui a rouvert une place y reste ;
+ * 30. l'acceptation inscrit le foyer sur les listes que la demande porte alors, et non sur celles que
+ *     le bureau a lues avant que le foyer la modifie ;
+ * 31. la liste finit avec le contrat, archivé ou terminé : ni carte ni place proposée chez l'adhérent,
+ *     ni onglet chez le producteur ou au bureau, quand la clôture des souscriptions la laisse ;
+ * 32. le panneau d'archivage dit combien de personnes attendent, et se tait quand personne n'attend ;
+ * 33. les souscriptions closes, la personne à qui la place est proposée souscrit jusqu'au soir de son
+ *    offre, qui ne dépasse pas le dernier jour où le producteur inscrit ; une autre reste refusée, et une
+ *    offre échue ne rouvre rien ;
+ * 34. ce dernier jour passé, la place ne se propose plus, aucun accueil ne la compte, et l'onglet dit
+ *    pourquoi avec le geste qui rouvre ; il est la clôture même quand elle fige la commande, et la veille du début d'un contrat
+ *    qui refuse l'entrée en cours ;
+ * 35. la liste finit avec l'AMAP fermée, que rien ne rouvre ;
+ * 36. une place libérée ne s'écrit pas à un référent dont le compte fermé n'a plus d'adresse ;
+ * 37. la liste finit aussi avec le départ du producteur, place libre et place proposée comprises ;
+ * 38. la dernière place proposée est retenue : la liste des contrats disait ouvert un contrat que sa page
+ *    disait complet. Elle garde le compte des places prises.
  *
  * Lancement : dev/test package=amap file=ContractWaiting
  */
@@ -217,11 +235,65 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 		$this->assertEquals([$eCustomerSecond['id'], $eCustomerFirst['id']], $cContractWaiting->getColumnCollection('customer')->getIds(), 'le producteur ne lit pas les inscrits dans l\'ordre d\'inscription');
 		$this->assertEquals('2026-06-04', substr($cContractWaiting->last()['listedAt'], 0, 10), 'la date d\'inscription n\'est pas lue');
 
+		// Chaque rang commence par le nom : c'est la première rangée de la carte au téléphone.
+		$document = $this->waitingList($eContract);
+		$row = $document->querySelector('.util-table-row');
+
+		$this->assertEquals([$eCustomerSecond->getName(), 'Rang', 'Inscrit le'], [$row->children[0]->textContent, $row->children[1]->getAttribute('data-label'), $row->children[2]->getAttribute('data-label')], 'le rang passe avant le nom');
+		$this->assertEquals(['1', '2'], array_map(fn(\Dom\Element $element): string => $element->textContent, iterator_to_array($document->querySelectorAll('.util-table-row > [data-label="Rang"]'))), 'la colonne Rang ne compte pas des rangs');
+
 		$this->connect(self::USER);
 
 		$cContractWaiting = $this->viewData('ferme/'.$this->amap.'/producteurs/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/attente')->eContract['cContractWaiting'];
 
 		$this->assertTrue(in_array($eCustomerFirst['id'], $cContractWaiting->getColumnCollection('customer')->getIds()), 'le collectif ne lit pas la liste d\'attente');
+
+	}
+
+	public function testAFullContractSaysThatTheNextPlaceIsToOffer(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, $eCustomerFirst] = $this->offerScene();
+
+		$said = fn(): bool => ($this->waitingList($eContract)->querySelector('p') !== NULL);
+
+		$this->assertFalse($said(), 'une place est libre, et la page dit qu\'aucune ne l\'est');
+
+		$this->offerTo($eContract, $eCustomerFirst);
+		$this->assertFalse($said(), 'la place est proposée, et la page dit seulement qu\'aucune n\'est libre');
+
+		$this->tune($eContract, ['places' => 1]);
+		ContractWaiting::model()->whereContract($eContract)->update(['status' => ContractWaiting::LISTED, 'offeredUntil' => NULL]);
+		$this->assertTrue($said(), 'le contrat est complet, et la page ne dit pas ce qui se passera quand une place se libère');
+
+		// La phrase vaut pour un seul inscrit comme pour plusieurs.
+		$this->assertEquals('Le contrat est complet. Vous pourrez proposer la prochaine place libre.', $this->waitingList($eContract)->querySelector('p')->textContent, 'la phrase compte les adhérents qui attendent');
+
+		$data = $this->viewData('ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/attente');
+
+		// Le salarié du décor ne prépare pas le contrat : la liste ne lui promet pas un geste qu'il n'a pas.
+		$this->connect($this->userEmployee);
+		$this->assertFalse(str_contains(new ContractUi()->getWaitings($data->eStructure, $data->eContract, $data->eContract['cContractWaiting']), '<p '), 'la page promet de proposer la place à qui ne prépare pas le contrat');
+
+		$this->connect($this->userProducer);
+		$this->tune($eContract, ['places' => NULL]);
+		$this->assertFalse($said(), 'un contrat sans limite dit qu\'aucune place n\'est libre');
+
+		// La clôture passée, plus aucune place ne se propose.
+		$this->tune($eContract, ['places' => 1, 'subscriptionEndAt' => '2026-05-01', 'subscriptionEndClosesOrder' => TRUE]);
+		$this->assertFalse($said(), 'les souscriptions sont closes, et la page promet encore de proposer une place');
+
+	}
+
+	/** L'onglet Liste d'attente du producteur, tel que la page le prépare. */
+	private function waitingList(Contract $eContract): \Dom\HTMLDocument {
+
+		$data = $this->viewData('ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/attente');
+
+		return \Dom\HTMLDocument::createFromString('<body>'.new ContractUi()->getWaitings($data->eStructure, $data->eContract, $data->eContract['cContractWaiting']).'</body>', LIBXML_NOERROR);
 
 	}
 
@@ -620,7 +692,7 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 		$this->assertTrue($eStructureProducer['legalEmail'] !== NULL, 'témoin : la ferme du décor n\'a pas d\'adresse');
 		$this->assertEquals(1, ContractWaitingLib::notifyPlace($eContract), 'la place libre d\'un contrat qui a une liste ne fait pas écrire au producteur');
 
-		$eContractMail = ContractLib::getById($eContract['id'], ['id', 'name', 'producer' => ['amap' => \structure\StructureElement::getSelection(), 'producer' => \structure\StructureElement::getSelection()]]);
+		$eContractMail = ContractLib::getById($eContract['id']);
 
 		[$title, $text] = ContractWaitingUi::getPlaceMail($eStructureProducer, $eContractMail, 2);
 
@@ -630,6 +702,28 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 		$this->offerTo($eContract, $eCustomerFirst);
 
 		$this->assertEquals(0, ContractWaitingLib::notifyPlace($eContract), 'une place retenue par une offre fait écrire au producteur');
+
+	}
+
+	public function testAFreePlaceIsNotSentToAnEmptyAddress(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract] = $this->offerScene();
+
+		$eUser = $this->getUser($this->userEmployee);
+
+		$this->connect(self::USER);
+		ReferentLib::create(new Referent(['producer' => $eContract['producer'], 'user' => $eUser]));
+
+		$this->assertEquals(2, ContractWaitingLib::notifyPlace($eContract), 'témoin : le producteur et le référent ne reçoivent pas chacun leur e-mail');
+
+		// Sans `UserLib` : `\user\DropLib` vide l'adresse d'un compte qu'il ferme, et le test ne veut que cette ligne.
+		\user\User::model()->update($eUser, ['email' => NULL]);
+
+		$this->assertEquals(1, ContractWaitingLib::notifyPlace($eContract), 'un e-mail part à une adresse vide');
 
 	}
 
@@ -1083,6 +1177,9 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 
 		[, , $cDistribution] = $this->sceneParts;
 
+		// Une place ne vaut quelque chose en cours de saison que sur un contrat qui prend encore du monde.
+		$this->tune($eContract, ['subscriptionLate' => Contract::PRORATA]);
+
 		$this->assertEquals($cDistribution->count(), DashboardLib::load('amap-places', $eStructureAmap)[0]['distributions'], 'avant la saison, la place ne vaut pas toute la saison');
 
 		// Le jour de la troisième distribution, elle compte encore : il en reste toutes moins deux.
@@ -1313,6 +1410,77 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 	}
 
 	/**
+	 * La liste des contrats compte les places et leur date en une lecture pour tous, et dit pour chacun ce
+	 * que le contrat dit seul : une place proposée manque, une place qu'un arrêt libère porte sa date, et
+	 * un contrat sans limite n'a ni l'une ni l'autre. Un contrat limité de plus ne coûte aucune requête.
+	 */
+	public function testAListOfContractsCountsThePlacesOfEach(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eCustomerFirst] = $this->offerScene();
+		[$eProduct, $ePoint, $cDistribution] = $this->sceneParts;
+
+		$this->offerTo($eContract, $eCustomerFirst);
+
+		$eContractStopped = $this->contractOther($eStructureAmap, $eContract, $cDistribution, $eProduct);
+		$this->tune($eContractStopped, ['places' => 1]);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContractStopped, $this->customer($eStructureAmap, 'Mathis'), $eProduct, $ePoint, $cDistribution);
+
+		SubscriptionLib::cancel(SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection()), [
+			'endAt' => $this->getDeliveryDate($this->nth($cDistribution, 2)),
+			'canceledReason' => 'zzTest arrêt'
+		]);
+
+		$eContractFree = $this->contractOther($eStructureAmap, $eContract, $cDistribution, $eProduct);
+
+		$list = function(Contract ...$contracts): \Collection {
+
+			$cContract = new \Collection();
+
+			foreach($contracts as $e) {
+				$cContract[$e['id']] = ContractLib::getById($e['id']);
+			}
+
+			return $cContract;
+
+		};
+
+		$fill = function(\Collection $cContract): void {
+			SubscriptionLib::fillPlacesLeft($cContract);
+			SubscriptionLib::fillPlaceFreeFrom($cContract);
+		};
+
+		$cContract = $list($eContract, $eContractStopped, $eContractFree);
+
+		$fill($cContract);
+
+		$freeFrom = $this->getDeliveryDate($this->nth($cDistribution, 3));
+
+		$this->assertEquals(
+			[$eContract['id'] => [0, NULL], $eContractStopped['id'] => [1, $freeFrom], $eContractFree['id'] => [NULL, NULL]],
+			$cContract->makeArray(fn(Contract $e) => [$e['placesLeft'], $e['placeFreeFrom']], TRUE),
+			'la liste ne dit pas les places de chaque contrat'
+		);
+
+		$this->assertEquals(
+			$cContract->makeArray(fn(Contract $e) => [$e['placesLeft'], $e['placeFreeFrom']], TRUE),
+			$list($eContract, $eContractStopped, $eContractFree)->makeArray(fn(Contract $e) => [SubscriptionLib::getPlacesLeft($e), SubscriptionLib::getPlaceFreeFrom($e)], TRUE),
+			'la liste et le contrat seul ne comptent pas les mêmes places'
+		);
+
+		$cContractOne = $list($eContractStopped);
+		$cContractTwo = $list($eContract, $eContractStopped);
+
+		// Les dates d'un contrat ne se lisent que pour celui dont un arrêt libère la place
+		$this->assertEquals($this->countQueries(fn() => $fill($cContractOne)), $this->countQueries(fn() => $fill($cContractTwo)), 'un contrat de plus coûte des requêtes');
+
+	}
+
+	/**
 	 * Un arrêt borné à la dernière distribution du contrat ne libère la place pour aucune : la date
 	 * rendue est le lendemain, après tout le calendrier, et rien ne reste à prendre.
 	 */
@@ -1484,6 +1652,353 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** La liste finit avec le contrat, archivé ou terminé, chez celui qui y attend comme chez qui propose. */
+	public function testTheListEndsWithTheContract(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eCustomerFirst] = $this->offerScene();
+
+		// Des souscriptions closes ne ferment pas la liste : le producteur peut encore les rouvrir.
+		$this->tune($eContract, ['subscriptionEndAt' => date('Y-m-d', \Clock::shift('-1 day'))]);
+
+		$this->assertEquals(1, $this->home($eStructureAmap)->cContractWaiting->count(), 'la clôture des souscriptions vide la liste d\'attente');
+		$this->assertEquals(2, $this->waitings($eContract), 'témoin : la fiche ne compte pas les deux inscrits');
+
+		$this->tune($eContract, ['subscriptionEndAt' => NULL]);
+
+		// La veille de sa fin le contrat court encore, le lendemain il est terminé.
+		$now = \Clock::datetime();
+		$end = new \DateTimeImmutable(ContractLib::getById($eContract['id'])['endAt']);
+
+		$this->setClock($end->format('Y-m-d').' 10:00:00');
+		$this->assertEquals(1, $this->home($eStructureAmap)->cContractWaiting->count(), 'la liste ferme avant la fin du contrat');
+
+		$this->setClock($end->modify('+1 day')->format('Y-m-d').' 10:00:00');
+		$this->assertEquals(0, $this->home($eStructureAmap)->cContractWaiting->count(), 'l\'adhérent attend encore une place sur un contrat terminé');
+		$this->assertEquals(0, $this->waitings($eContract), 'la fiche d\'un contrat terminé compte encore ses inscrits');
+		$this->assertTrue(ContractWaitingLib::getActiveByAmap($eStructureAmap)->empty(), 'le bureau lit encore la liste d\'un contrat terminé');
+
+		// Une place proposée, dont l'échéance court encore, part avec le contrat archivé.
+		$this->setClock($now);
+
+		$eContractWaiting = $this->offerTo($eContract, $eCustomerFirst);
+
+		$this->assertTrue($eContractWaiting->isOfferRunning(), 'témoin : aucune place n\'est proposée à Lison');
+		$this->assertEquals(1, $this->home($eStructureAmap)->cContractWaiting->count(), 'témoin : Lison ne lit pas la place proposée');
+
+		$this->archive($eContract);
+
+		$this->assertTrue(ContractWaitingLib::getById($eContractWaiting['id'])->isOfferRunning(), 'témoin : l\'échéance de la place proposée est passée');
+		$this->assertEquals(0, $this->home($eStructureAmap)->cContractWaiting->count(), 'l\'adhérent lit encore une place sur un contrat archivé');
+		$this->assertEquals(0, $this->waitings($eContract), 'la fiche d\'un contrat archivé compte encore ses inscrits');
+
+	}
+
+	public function testTheTabLeavesWithTheContract(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract] = $this->offerScene();
+
+		$producer = 'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'];
+		$board = 'ferme/'.$this->amap.'/producteurs/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'];
+
+		$this->assertTrue($this->showsTab($producer, $this->userProducer), 'témoin : le producteur n\'a pas l\'onglet de la liste');
+		$this->assertTrue($this->showsTab($board, self::USER), 'témoin : le bureau n\'a pas l\'onglet de la liste');
+
+		$this->archive($eContract);
+
+		$this->assertFalse($this->showsTab($producer, $this->userProducer), 'le producteur lit la liste d\'attente d\'un contrat archivé');
+		$this->assertFalse($this->showsTab($board, self::USER), 'le bureau lit la liste d\'attente d\'un contrat archivé');
+
+		// L'e-mail d'une place libre mène à l'onglet : ouvert après l'archivage, il mène à la fiche.
+		$this->connect($this->userProducer);
+		$this->assertEquals('RedirectAction', $this->renderRoute($producer.'/attente'), 'l\'adresse de l\'onglet ne mène plus nulle part');
+
+	}
+
+	public function testTheArchivePanelSaysWhoWaits(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, , , $eUserSecond] = $this->offerScene();
+
+		$this->assertTrue(str_contains($this->archivePanel($eContract), '2 personnes y attendent une place'), 'le panneau d\'archivage tait les deux personnes qui attendent');
+
+		$this->connect($eUserSecond['id']);
+		$this->executePage('amap/contractWaiting:doLeave', ['id' => ContractWaitingLib::getActiveByContract($eContract)->last()['id']]);
+
+		$this->assertTrue(str_contains($this->archivePanel($eContract), '1 personne y attend une place'), 'le panneau d\'archivage n\'accorde pas une seule personne');
+
+		$this->connect($this->userEmployee);
+		$this->executePage('amap/contractWaiting:doLeave', ['id' => ContractWaitingLib::getActiveByContract($eContract)->first()['id']]);
+
+		$h = $this->archivePanel($eContract);
+
+		$this->assertTrue(str_contains($h, s("Plus de souscription")), 'témoin : le panneau d\'archivage ne se lit pas');
+		$this->assertFalse(str_contains($h, s("Plus de liste d'attente")), 'le panneau d\'archivage parle d\'une liste où personne n\'attend');
+
+	}
+
+	/** Point 33. */
+	public function testAnOfferedPlaceIsTakenAfterTheClosing(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eCustomerFirst, $eCustomerSecond, $eUserSecond] = $this->offerScene();
+
+		// Closes depuis hier, le producteur inscrivant encore trois jours après la clôture.
+		$this->tune($eContract, ['subscriptionEndAt' => '2026-06-01', 'subscriptionDelay' => 3]);
+
+		$subscribe = function(int $user, \selling\Customer $eCustomer) use($eContract): array {
+
+			[$eProduct, $ePoint, $cDistribution] = $this->sceneParts;
+
+			$this->connect($user);
+			$this->forgetSeed();
+
+			return $this->executePage('amap/subscription:doSubscribe', $this->post($eContract, $eCustomer, $eProduct, $ePoint, $cDistribution->getIds()) + $this->consent());
+
+		};
+
+		$this->assertEquals([\FailAction::class, 'amap\Subscription::closedSince'], $subscribe($this->userEmployee, $eCustomerFirst), 'une personne à qui rien n\'est proposé souscrit après la clôture');
+
+		$eContractWaiting = $this->offerTo($eContract, $eCustomerFirst);
+
+		$this->assertEquals([ContractWaiting::OFFERED, '2026-06-04'], [$eContractWaiting['status'], $eContractWaiting['offeredUntil']], 'l\'offre dépasse le dernier jour où le producteur inscrit');
+
+		// Basile attend aussi, sans offre. Une troisième place est libre : seule la clôture le refuse.
+		$this->tune($eContract, ['places' => 3]);
+		$this->assertEquals([\FailAction::class, 'amap\Subscription::closedSince'], $subscribe($eUserSecond['id'], $eCustomerSecond), 'la place proposée à Lison rouvre les souscriptions à Basile');
+
+		// Le lendemain de l'échéance, l'offre ne rouvre plus rien.
+		$this->setClock('2026-06-05 08:00:00');
+		$this->assertDiffer([\RedirectAction::class, NULL], $subscribe($this->userEmployee, $eCustomerFirst), 'une offre échue rouvre les souscriptions');
+
+		$this->setClock('2026-06-04 20:00:00');
+		$this->connect($this->userEmployee);
+		$this->assertTrue(SubscriptionLib::getSubscribableByAmap($eStructureAmap)->offsetExists($eContract['id']), 'le contrat de la place proposée ne se souscrit pas depuis l\'accueil');
+
+		$this->forgetSeed();
+		$h = $this->renderRoute('amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire');
+
+		$this->assertTrue(str_contains($h, 'place réservée jusqu\'au 04/06/2026'), 'la page où souscrire ne dit pas jusqu\'à quand la place est réservée');
+		$this->assertFalse(str_contains($h, 'souscriptions ouvertes jusqu\'au'), 'la page où souscrire dit les souscriptions ouvertes jusqu\'à une date passée');
+
+		// Le producteur inscrit encore, dans son délai : il lit que la clôture est passée.
+		$this->connect($this->userProducer);
+		$this->assertTrue(str_contains($this->renderRoute('ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/inscrire'), 'souscriptions closes depuis le 01/06/2026'), 'la page où inscrire dit les souscriptions ouvertes jusqu\'à une date passée');
+
+		$this->assertEquals([\RedirectAction::class, NULL], $subscribe($this->userEmployee, $eCustomerFirst), 'la personne à qui la place est proposée ne souscrit pas après la clôture');
+		$this->assertEquals(ContractWaiting::TAKEN, ContractWaitingLib::getById($eContractWaiting['id'])['status'], 'la souscription ne prend pas la place proposée');
+
+	}
+
+	/** Point 34. */
+	public function testNoOfferOnceNobodyEnrolls(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eCustomerFirst] = $this->offerScene();
+
+		$this->assertHomes($eStructureAmap, $eContract, 1, 'témoin : un accueil ne compte pas la place à proposer');
+
+		$offer = function() use($eContract, $eCustomerFirst): array {
+
+			$this->connect($this->userProducer);
+
+			return $this->executePage('amap/contractWaiting:doOffer', ['id' => ContractWaitingLib::getActiveByContractAndCustomer($eContract, $eCustomerFirst)['id']]);
+
+		};
+
+		$refused = [\NotExpectedAction::class, 'acceptOffer'];
+
+		// Aucun délai après la clôture : le producteur n'inscrit plus, et prolonger rouvre le geste.
+		$this->tune($eContract, ['subscriptionEndAt' => '2026-06-01', 'subscriptionDelay' => NULL]);
+
+		$this->assertHomes($eStructureAmap, $eContract, 0, 'un accueil compte une place que personne ne peut plus proposer');
+
+		$h = $this->tab($eContract);
+
+		$this->assertEquals($refused, $offer(), 'une place se propose quand plus personne n\'inscrit');
+		$this->assertFalse(str_contains($h, 'contractWaiting:doOffer'), 'l\'onglet propose une place que personne ne prendra');
+		$this->assertTrue(str_contains($h, 'Une place est libre, mais les souscriptions sont closes depuis le 01/06/2026.'), 'l\'onglet ne dit pas pourquoi la place ne se propose pas');
+		$this->assertTrue(str_contains($h, '/contrats/'.$eContract['id'].'/reglages" class="btn btn-sm btn-outline-primary">Prolonger les souscriptions'), 'l\'onglet ne mène pas au réglage qui rouvre');
+		$this->assertTrue(str_contains($this->placeMail($eContract), 'Les souscriptions sont closes depuis le 01/06/2026. Prolongez-les pour proposer la place.'), 'l\'e-mail invite à proposer une place que le bouton refuse');
+		$this->connect($this->userProducer);
+		$this->assertEquals(1, ContractWaitingLib::notifyPlace($eContract), 'une place libérée après la clôture ne s\'annonce plus au producteur');
+
+		// La clôture fige la commande : le délai ne sert qu'au producteur, qui choisit les dates lui-même.
+		$this->tune($eContract, ['profile' => Contract::ORDER_BY_DATE, 'subscriptionDelay' => 3, 'subscriptionEndClosesOrder' => TRUE]);
+		$this->assertEquals($refused, $offer(), 'une place se propose sur une commande figée');
+
+		$this->tune($eContract, ['subscriptionEndAt' => '2026-06-03']);
+		$this->assertEquals('2026-06-03', ContractLib::getById($eContract['id'])->getOfferEndAt(), 'l\'offre dépasse la clôture qui fige la commande');
+
+		$this->tune($eContract, ['profile' => Contract::SEASON_BASKET, 'subscriptionEndClosesOrder' => FALSE]);
+		$this->assertEquals('2026-06-06', ContractLib::getById($eContract['id'])->getOfferEndAt(), 'témoin : le délai du producteur ne porte plus l\'offre');
+
+		// Un contrat qui refuse l'entrée en cours ne prend plus personne dès son premier jour.
+		$this->tune($eContract, ['subscriptionEndAt' => NULL, 'subscriptionLate' => Contract::DENIED]);
+		$startAt = ContractLib::getById($eContract['id'])['startAt'];
+
+		$this->assertEquals(new \DateTimeImmutable($startAt)->modify('-1 day')->format('Y-m-d'), ContractLib::getById($eContract['id'])->getOfferEndAt(), 'l\'offre court après le début d\'un contrat qui refuse l\'entrée en cours');
+
+		$this->setClock($startAt.' 08:00:00');
+		$this->assertEquals($refused, $offer(), 'une place se propose sur un contrat commencé qui refuse l\'entrée en cours');
+		$this->assertHomes($eStructureAmap, $eContract, 0, 'un accueil compte une place sur un contrat commencé qui refuse l\'entrée en cours');
+
+		$h = html_entity_decode($this->tab($eContract), ENT_QUOTES);
+
+		$this->assertTrue(str_contains($h, 'Une place est libre, mais ce contrat n\'accepte pas de souscription après son début.') and str_contains($h, 'Accepter les souscriptions en cours de contrat'), 'l\'onglet ne dit pas que le contrat refuse l\'entrée en cours');
+		$this->assertTrue(str_contains($this->placeMail($eContract), 'Ce contrat n\'accepte pas de souscription après son début. Acceptez les souscriptions en cours de contrat pour proposer la place.'), 'l\'e-mail ne dit pas que le contrat refuse l\'entrée en cours');
+
+		$this->tune($eContract, ['subscriptionLate' => Contract::PRORATA]);
+
+		$this->assertHomes($eStructureAmap, $eContract, 1, 'témoin : la place qui se propose de nouveau ne revient pas sur les accueils');
+		$this->assertTrue(str_contains($this->tab($eContract), 'contractWaiting:doOffer'), 'témoin : l\'onglet ne propose plus aucune place');
+		$this->assertFalse(str_contains($this->tab($eContract), 'Prolonger les souscriptions'), 'l\'onglet demande de prolonger des souscriptions ouvertes');
+		$this->assertTrue(str_contains($this->placeMail($eContract), 'Vous pouvez proposer la place à l\'une d\'elles.'), 'témoin : l\'e-mail n\'invite plus à proposer la place');
+		$this->assertEquals([\ReloadAction::class, NULL], $offer(), 'témoin : la place ne se propose plus du tout');
+
+	}
+
+	/** Les places à proposer que comptent l'accueil du producteur, la liste de ses AMAP et l'accueil du bureau. */
+	private function assertHomes(\structure\Structure $eStructureAmap, Contract $eContract, int $places, string $message): void {
+
+		$this->assertEquals([$places, $places, $places > 0], [
+			array_sum(array_column($this->producerHome($eContract)->placesToOffer, 'offerable')),
+			$this->listCount($eContract['producer']),
+			str_contains($this->board($eStructureAmap), 'Une place libérée sur')
+		], $message);
+
+		$this->connect($this->userProducer);
+
+	}
+
+	/** L'e-mail qui annonce au producteur la place libre de ce contrat, en texte. */
+	private function placeMail(Contract $eContract): string {
+		return html_entity_decode(ContractWaitingUi::getPlaceMail($this->getStructure($this->structureFirst), ContractLib::getById($eContract['id']), 2)[1], ENT_QUOTES);
+	}
+
+	/** Point 35. */
+	public function testTheListEndsWithTheAmap(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eCustomerFirst] = $this->offerScene();
+
+		$this->offerTo($eContract, $eCustomerFirst);
+
+		$this->assertEquals(1, $this->home($eStructureAmap)->cContractWaiting->count(), 'témoin : Lison ne lit pas la place proposée');
+
+		// Sans `build()` : la fermeture passe par le produit dans `AmapClose`, ici seul son état compte.
+		\structure\Structure::model()->update($eStructureAmap, ['status' => \structure\Structure::CLOSED]);
+		$this->forgetSeed();
+
+		$this->assertTrue(ContractWaitingLib::getActiveByCustomer($eCustomerFirst)->empty(), 'l\'adhérent attend une place dans une AMAP fermée');
+		$this->assertEquals(0, ContractWaitingLib::countActiveByContract($eContract), 'le contrat d\'une AMAP fermée compte encore ses inscrits');
+
+		$eContractClosed = ContractLib::getById($eContract['id']);
+
+		$this->assertFalse($eContractClosed->hasWaitingList(), 'l\'onglet reste sur le contrat d\'une AMAP fermée');
+		$this->assertTrue($eContractClosed->isOver() === FALSE, 'témoin : le contrat est terminé');
+
+	}
+
+	/**
+	 * Point 37. Une place libre et une place proposée sur le contrat d'un producteur qui quitte l'AMAP : le bureau
+	 * et le producteur la lisaient « à proposer » sans pouvoir le faire, et « M'inscrire » menait Lison à un refus.
+	 */
+	public function testTheListEndsWithTheProducer(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eCustomerFirst] = $this->offerScene();
+
+		$this->tune($eContract, ['places' => 3]);
+		$this->offerTo($eContract, $eCustomerFirst);
+
+		$eProducer = $this->producer($eContract);
+
+		$this->connect(self::USER);
+
+		$this->assertTrue($this->board($eStructureAmap) !== '', 'témoin : le bureau ne lit pas la place à proposer');
+		$this->assertEquals([1, 1, 2], [$this->home($eStructureAmap)->cContractWaiting->count(), $this->listCount($eProducer), $this->waitings($eContract)], 'témoin : la liste ne vit pas avant le départ');
+
+		$this->connect(self::USER);
+		ProducerLib::archive($eProducer);
+		$this->forgetSeed();
+
+		$this->assertEquals('', $this->board($eStructureAmap), 'le bureau lit encore une place à proposer chez un producteur parti');
+		$this->assertEquals([0, 0, 0], [$this->home($eStructureAmap)->cContractWaiting->count(), $this->listCount($eProducer), $this->waitings($eContract)], 'la liste d\'un producteur parti vit encore');
+
+		$eContractGone = ContractLib::getById($eContract['id']);
+
+		$this->assertFalse($eContractGone->hasWaitingList(), 'l\'onglet reste sur le contrat d\'un producteur parti');
+		$this->assertTrue($eContractGone->isOver() === FALSE, 'témoin : le contrat est terminé');
+
+	}
+
+	/** Les inscrits que la fiche du contrat compte, chez le producteur. */
+	private function waitings(Contract $eContract): int {
+
+		$this->connect($this->userProducer);
+
+		return $this->viewData('ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'])->eContract['waitings'];
+
+	}
+
+	private function showsTab(string $path, int $user): bool {
+
+		$this->connect($user);
+
+		$h = $this->renderRoute($path);
+
+		$this->assertTrue(str_contains($h, $path.'/distributions'), 'témoin : la fiche du contrat n\'a pas ses onglets');
+
+		return str_contains($h, $path.'/attente');
+
+	}
+
+	private function archive(Contract $eContract): void {
+
+		$this->connect($this->userProducer);
+		$this->executePage('amap/contract:doArchive', ['id' => $eContract['id'], 'notify' => '0']);
+
+		$this->assertEquals(Contract::ARCHIVED, ContractLib::getById($eContract['id'])['status'], 'témoin : le contrat n\'est pas archivé');
+
+	}
+
+	/** Le panneau d'archivage du producteur, tel que la vue le rend. */
+	private function archivePanel(Contract $eContract): string {
+
+		$this->connect($this->userProducer);
+
+		$data = new \stdClass();
+		$this->executePageAction('amap/contract:archive', ['id' => $eContract['id']], 'GET', $data);
+
+		$panel = $this->getView('amap/contract', 'archive');
+
+		return html_entity_decode(new \ReflectionProperty(\View::class, 'callback')->getValue($panel)->call($panel, $data, new \PanelTemplate())->body, ENT_QUOTES);
+
+	}
+
 	/** Le corps du panneau de signature d'un brouillon, préparé par la route `sign` et rendu comme la vue le rend. */
 	private function signPanel(Subscription $eSubscription): string {
 
@@ -1541,8 +2056,7 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 
 		$this->openForm($eStructureAmap);
 
-		$data = $this->viewData('amap/'.$eStructureAmap['id'].'/adherer');
-		$form = new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e);
+		$form = $this->publicForm($eStructureAmap);
 
 		$this->assertTrue(str_contains($form, 'name="contracts[]" type="checkbox" value="'.$eContract['id'].'"'), 'le formulaire ne propose pas la liste du contrat complet');
 
@@ -1661,6 +2175,85 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testAReopenedRequestKeepsTheListsTheFormNoLongerShows(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract] = $this->fullScene();
+
+		$this->openForm($eStructureAmap);
+
+		$eMembershipRequest = $this->requestAsEmployee($eStructureAmap, [(string)$eContract['id']]);
+
+		$this->assertEquals([$eContract['id']], $eMembershipRequest['contracts'], 'témoin : la demande ne porte pas la liste');
+
+		$this->assertTrue($this->isListChecked($this->publicForm($eStructureAmap), $eContract), 'la liste déjà demandée ne se rouvre pas cochée');
+
+		$this->assertEquals(NULL, $this->requestAsEmployee($eStructureAmap, [])['contracts'], 'la liste décochée reste demandée');
+
+		$this->assertFalse($this->isListChecked($this->publicForm($eStructureAmap), $eContract), 'la liste décochée se rouvre cochée');
+
+		$this->requestAsEmployee($eStructureAmap, [(string)$eContract['id']]);
+
+		$this->connect($this->userProducer);
+		$this->tune($eContract, ['places' => 2]);
+
+		$this->assertEquals([$eContract['id']], $this->requestAsEmployee($eStructureAmap, [])['contracts'], 'la liste que le formulaire ne montre plus quitte la demande');
+
+	}
+
+	public function testTheAcceptanceTakesTheListsAskedAfterThePanelOpened(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract] = $this->fullScene();
+
+		$this->openForm($eStructureAmap);
+
+		$eMembershipRequestRead = $this->readByBoard($eStructureAmap, $this->requestAsEmployee($eStructureAmap, []));
+
+		$this->assertEquals(NULL, $eMembershipRequestRead['contracts'], 'témoin : le bureau lit déjà la liste');
+
+		$this->requestAsEmployee($eStructureAmap, [(string)$eContract['id']]);
+
+		$this->connect(self::USER);
+		$this->inStructure($eStructureAmap, fn() => MembershipRequestLib::accept($eMembershipRequestRead, NULL, NULL));
+
+		$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequestRead['id']);
+
+		$this->assertEquals(MembershipRequest::ACCEPTED, $eMembershipRequest['status'], 'la demande n\'est pas acceptée');
+		$this->assertEquals([$eMembershipRequest['customer']['id']], ContractWaitingLib::getActiveByContract(ContractLib::getById($eContract['id']))->getColumnCollection('customer')->getIds(), 'la liste cochée depuis ne reçoit pas le foyer');
+
+	}
+
+	public function testTheAcceptanceLeavesTheListsUncheckedAfterThePanelOpened(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract] = $this->fullScene();
+
+		$this->openForm($eStructureAmap);
+
+		$eMembershipRequestRead = $this->readByBoard($eStructureAmap, $this->requestAsEmployee($eStructureAmap, [(string)$eContract['id']]));
+
+		$this->assertEquals([$eContract['id']], $eMembershipRequestRead['contracts'], 'témoin : le bureau ne lit pas la liste demandée');
+
+		$this->requestAsEmployee($eStructureAmap, []);
+
+		$this->connect(self::USER);
+		$this->inStructure($eStructureAmap, fn() => MembershipRequestLib::accept($eMembershipRequestRead, NULL, NULL));
+
+		$this->assertEquals(MembershipRequest::ACCEPTED, MembershipRequestLib::getById($eMembershipRequestRead['id'])['status'], 'la demande n\'est pas acceptée');
+		$this->assertEquals(0, ContractWaiting::model()->whereContract($eContract)->count(), 'la liste décochée depuis reçoit le foyer');
+
+	}
+
 	/** Ce que la page du panneau d'acceptation prépare pour le bureau connecté. */
 	private function acceptData(MembershipRequest $eMembershipRequest): \stdClass {
 
@@ -1707,8 +2300,73 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 
 	}
 
+	/**
+	 * La demande que Lison envoie, puis modifie, sous son compte à l'adresse vérifiée : elle nait
+	 * confirmée, et chaque envoi change la même. Une case décochée ne se poste pas.
+	 *
+	 * Sans `UserLib` ni `build()` : seul le lien signé de l'e-mail vérifie une adresse dans le produit.
+	 */
+	private function requestAsEmployee(\structure\Structure $eStructureAmap, array $contracts): MembershipRequest {
+
+		\user\User::model()->update(new \user\User(['id' => $this->userEmployee]), ['verified' => TRUE]);
+
+		$this->connect($this->userEmployee);
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('amap/'.$eStructureAmap['id'].'/adherer/:doCreate', [
+			'firstName' => 'Lison',
+			'lastName' => 'zzTest Attente',
+			'email' => $this->getUser($this->userEmployee)['email'],
+			'phone' => '0639980000'
+		] + ($contracts === [] ? [] : ['contracts' => $contracts])), 'la demande de Lison n\'est pas reçue');
+
+		$cMembershipRequest = MembershipRequest::model()
+			->select(MembershipRequest::getSelection())
+			->whereAmap($eStructureAmap)
+			->getCollection();
+
+		$this->assertEquals(1, $cMembershipRequest->count(), 'l\'envoi de Lison ne change pas sa demande');
+
+		return $cMembershipRequest->first();
+
+	}
+
+	/** La demande telle que le bureau l'a lue pour l'accepter, avant que le foyer la modifie. */
+	private function readByBoard(\structure\Structure $eStructureAmap, MembershipRequest $e): MembershipRequest {
+
+		$eMembershipRequest = MembershipRequestLib::getById($e['id']);
+		$eMembershipRequest['eConfiguration'] = ConfigurationLib::readByStructure($eStructureAmap);
+
+		MembershipRequestLib::fillMembershipCovered($eStructureAmap, new \Collection([$eMembershipRequest]));
+
+		return $eMembershipRequest;
+
+	}
+
+	/** Le formulaire public rendu pour le compte connecté. */
+	private function publicForm(\structure\Structure $eStructureAmap): string {
+
+		$data = $this->viewData('amap/'.$eStructureAmap['id'].'/adherer');
+
+		return new MembershipRequestUi()->getForm($data->eStructure, $data->eConfiguration, $data->e);
+
+	}
+
+	/** La case de la liste d'attente de ce contrat, dont l'absence n'est pas une case décochée. */
+	private function isListChecked(string $html, Contract $eContract): bool {
+
+		$this->assertEquals(1, preg_match('/<input (?=[^>]*name="contracts\[\]")(?=[^>]*value="'.$eContract['id'].'")[^>]*>/', $html, $input), 'le formulaire ne montre pas la liste du contrat');
+
+		return str_contains($input[0], ' checked');
+
+	}
+
+	/** La carte des places sur l'accueil du bureau, vide quand elle ne se montre pas. */
 	private function board(\structure\Structure $eStructureAmap): string {
-		return new DashboardUi()->render('amap-places', $eStructureAmap, DashboardLib::load('amap-places', $eStructureAmap));
+
+		$values = DashboardLib::load('amap-places', $eStructureAmap);
+
+		return ($values === NULL) ? '' : new DashboardUi()->render('amap-places', $eStructureAmap, $values);
+
 	}
 
 	/**
@@ -1733,6 +2391,41 @@ class ContractWaitingTest extends SubscriptionFixtureTest {
 		$scene[1] = ContractLib::getById($eContract['id']);
 
 		return $scene;
+
+	}
+
+	/** Point 38. */
+	public function testAnOfferedLastPlaceReadsFullOnBothScreens(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, $eCustomerFirst] = $this->offerScene();
+
+		$path = 'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats';
+
+		$read = function() use($path, $eContract): array {
+
+			$this->connect($this->userProducer);
+
+			$list = $this->renderRoute($path);
+
+			return [
+				...array_map(fn(string $html) => [
+					str_contains($html, '>Souscriptions ouvertes</span>'),
+					str_contains($html, '>Complet</span>')
+				], [$list, $this->renderRoute($path.'/'.$eContract['id'])]),
+				str_contains($this->flatten($list), '1 sur 2')
+			];
+
+		};
+
+		$this->assertEquals([[TRUE, FALSE], [TRUE, FALSE], TRUE], $read(), 'témoin : une place libre et non proposée ferme le contrat');
+
+		$this->offerTo($eContract, $eCustomerFirst);
+
+		$this->assertEquals([[FALSE, TRUE], [FALSE, TRUE], TRUE], $read(), 'la liste et la page ne disent pas le même état d\'un contrat dont la dernière place est proposée');
 
 	}
 

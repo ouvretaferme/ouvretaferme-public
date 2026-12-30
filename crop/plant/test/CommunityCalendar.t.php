@@ -102,8 +102,8 @@ class CommunityCalendarTest extends \Test {
 			$cropPlan['slots'][$key]['season'] = 2026;
 		}
 
-		$cropPlan['calendar']['slots'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['slots'], 2026);
-		$cropPlan['calendar']['weeks'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['weeks'], 2026);
+		$cropPlan['calendar']['slots'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['slots'], 2026);
+		$cropPlan['calendar']['weeks'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['weeks'], 2026);
 
 		$cropPlan['arrival'] = NULL;
 
@@ -112,7 +112,7 @@ class CommunityCalendarTest extends \Test {
 	}
 
 	private function getSlots(array $cropPlan, array $filters = []): string {
-		return new \ReflectionMethod(CommunityUi::class, 'getSlots')->invoke(new CommunityUi(), new \structure\Structure(['id' => \structure\FixtureLib::F1]), $cropPlan, $filters + self::FILTERS);
+		return new \ReflectionMethod(CommunityUi::class, 'getSlots')->invoke(new CommunityUi(), new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => \structure\FixtureLib::F1]), $cropPlan, $filters + self::FILTERS);
 	}
 
 	/**
@@ -144,7 +144,7 @@ class CommunityCalendarTest extends \Test {
 		];
 
 		$filters = self::FILTERS + ['tab' => NULL, 'seasonCreate' => NULL];
-		$eStructure = new \structure\Structure(['id' => \structure\FixtureLib::F1, 'consentData' => FALSE]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => \structure\FixtureLib::F1, 'consentData' => FALSE]);
 
 		$read = function(string $html): array {
 
@@ -229,7 +229,7 @@ class CommunityCalendarTest extends \Test {
 		}
 
 		$cropPlan['calendar']['weeks'][0]['modes'] = [\series\Series::GREENHOUSE => 37, \series\Series::OPEN_FIELD => 63];
-		$cropPlan['calendar']['weeks'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['weeks'], 2026);
+		$cropPlan['calendar']['weeks'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['weeks'], 2026);
 
 		$dom = new \DOMDocument();
 		$dom->loadHTML('<?xml encoding="utf-8"?><div>'.$this->getSlots($cropPlan).'</div>', LIBXML_NOERROR);
@@ -281,7 +281,8 @@ class CommunityCalendarTest extends \Test {
 	 * Un mois de récolte de l'accueil ouvre le calendrier sur le créneau qui récolte le plus dans ses semaines : avril,
 	 * semé en semaine 14, récolte en semaines 24 à 26, en juin ; mai, semé en semaine 20, en semaines 30 à 32, en
 	 * juillet et en août. Un mois où aucun créneau ne récolte laisse la page choisir le mois le plus suivi, comme un mois
-	 * d'implantation sans créneau.
+	 * d'implantation sans créneau. Le cas lit juin et août : la semaine 26, celle de la dernière récolte d'avril, est en
+	 * juillet les années où son jeudi est le 1er.
 	 */
 	public function testHarvestMonthChoosesTheSlotThatHarvests(): void {
 
@@ -294,15 +295,15 @@ class CommunityCalendarTest extends \Test {
 		$arrival = fn(?int $month, ?int $harvest) => new \ReflectionMethod(CommunityLib::class, 'getArrival')->invoke(NULL, $cropPlan, ['month' => $month, 'harvest' => $harvest] + self::FILTERS);
 
 		$this->assertEquals(4, $arrival(6, 1), 'juin récolte les semis d\'avril');
-		$this->assertEquals(5, $arrival(7, 1), 'juillet récolte les semis de mai');
+		$this->assertEquals(5, $arrival(8, 1), 'août récolte les semis de mai');
 		$this->assertEquals(NULL, $arrival(1, 1), 'janvier ne récolte rien');
 		$this->assertEquals(5, $arrival(5, NULL), 'un mois d\'implantation qui a son créneau se choisit');
 		$this->assertEquals(NULL, $arrival(6, NULL), 'un mois d\'implantation sans créneau ne choisit rien');
 		$this->assertEquals(NULL, $arrival(NULL, 1), 'sans mois, rien');
 
-		preg_match_all('/<a [^>]*id="community-slot-(\d+)"[^>]*>/', $this->getSlotsArrival($cropPlan, ['month' => 7, 'harvest' => 1]), $anchors);
+		preg_match_all('/<a [^>]*id="community-slot-(\d+)"[^>]*>/', $this->getSlotsArrival($cropPlan, ['month' => 8, 'harvest' => 1]), $anchors);
 
-		$this->assertEquals(['5'], array_values(array_map(fn(string $anchor) => $anchors[1][array_search($anchor, $anchors[0], TRUE)], array_filter($anchors[0], fn(string $anchor) => str_contains($anchor, ' selected"')))), 'juillet de récolte choisit mai sur la frise');
+		$this->assertEquals(['5'], array_values(array_map(fn(string $anchor) => $anchors[1][array_search($anchor, $anchors[0], TRUE)], array_filter($anchors[0], fn(string $anchor) => str_contains($anchor, ' selected"')))), 'août de récolte choisit mai sur la frise');
 
 	}
 
@@ -375,7 +376,7 @@ class CommunityCalendarTest extends \Test {
 		$cropPlan['action'] = \series\Cultivation::PLANTING;
 		$cropPlan['calendar']['slots'][0]['medianSeedling'] = 10;
 		$cropPlan['calendar']['slots'][0]['modes'] = [\series\Series::GREENHOUSE => 70, \series\Series::OPEN_FIELD => 30];
-		$cropPlan['calendar']['slots'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['slots'], 2026);
+		$cropPlan['calendar']['slots'] = new \ReflectionMethod(CommunityLib::class, 'prepareSheetSlotsCreate')->invoke(NULL, new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => \structure\FixtureLib::F1]), $cropPlan['calendar']['slots'], 2026);
 
 		foreach([\series\Cultivation::YOUNG_PLANT, \series\Cultivation::YOUNG_PLANT_BOUGHT] as $seedling) {
 			$this->assertBlockIsThePreparation($cropPlan, ['action' => \series\Cultivation::PLANTING, 'seedlingCreate' => $seedling] + self::FILTERS, $seedling);

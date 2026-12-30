@@ -90,7 +90,8 @@ class Crop extends CropElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('density')
 			->addAfterCast('distance', function(?float &$density, \PropertyList $l): bool {
@@ -107,7 +108,8 @@ class Crop extends CropElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced(fn(?float $density, \PropertyList $l): ?float => CropLib::deriveDensity($this, $this['sequence'], $density, $l));
 
 		$l->property('rowSpacing')
 			->addAfterCast('spacing', $spacing)
@@ -116,7 +118,6 @@ class Crop extends CropElement {
 				switch($this['sequence']['use']) {
 
 					case Sequence::BED :
-						$this['rowSpacing'] = NULL;
 						return TRUE;
 
 					case Sequence::BLOCK :
@@ -124,7 +125,8 @@ class Crop extends CropElement {
 
 				}
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('rows')
 			->addAfterCast('spacing', $spacing)
@@ -136,15 +138,16 @@ class Crop extends CropElement {
 						return Crop::model()->check('rows', $rows);
 
 					case Sequence::BLOCK :
-						$this['rows'] = NULL;
 						return TRUE;
 
 				}
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('plantSpacing')
-			->addAfterCast('spacing', $spacing);
+			->addAfterCast('spacing', $spacing)
+			->refuseReplaced();
 
 		$l->property('varieties')
 			// varieties et actions ne sont pas des colonnes : aucun cast ne précède ces étapes, qui
@@ -172,22 +175,27 @@ class Crop extends CropElement {
 				$this->expects(['seedling']);
 
 				if($actions !== NULL and is_array($actions) === FALSE) {
-					throw new \FailException('sequence\Crop::actions.check', wrapper: $wrapper);
+					throw new \FailException('sequence\Crop::actions.type', wrapper: $wrapper);
 				}
 
 				// Une intervention sans semaine, ou d'une autre implantation, ne crée rien. Une semaine
 				// ou une année qui n'en sont pas sont refusées, même là où elles ne seraient pas lues.
+				// L'année se juge d'abord : l'écran en envoie une fausse pour une semaine hors de
+				// l'itinéraire (SequenceLib::prepareActions()).
 				foreach($actions ?? [] as $action) {
 
 					$week = is_array($action) ? ($action['week'] ?? NULL) : NULL;
 					$year = is_array($action) ? ($action['year'] ?? 0) : 0;
 
+					if(in_array($year, [-1, 0, 1, '-1', '0', '1'], TRUE) === FALSE) {
+						throw new \FailException('sequence\Crop::actions.check', wrapper: $wrapper);
+					}
+
 					if(
 						($action !== NULL and is_array($action) === FALSE) or
-						($week !== NULL and $week !== '' and (is_string($week) === FALSE or \Filter::check('week', $week) === FALSE)) or
-						in_array($year, [-1, 0, 1, '-1', '0', '1'], TRUE) === FALSE
+						($week !== NULL and $week !== '' and (is_string($week) === FALSE or \Filter::check('week', $week) === FALSE))
 					) {
-						throw new \FailException('sequence\Crop::actions.check', wrapper: $wrapper);
+						throw new \FailException('sequence\Crop::actions.type', wrapper: $wrapper);
 					}
 
 				}
@@ -203,7 +211,7 @@ class Crop extends CropElement {
 						\Filter::check('week', $week) and
 						in_array($year, [-1, 0, 1])
 					) {
-						$this['actions'][$action] = [week_number($week), $year];
+						$this['actions'][$action] = [Flow::getWeekNumber($week), $year];
 					}
 
 				};

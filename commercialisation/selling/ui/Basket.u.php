@@ -142,7 +142,7 @@ class BasketUi {
 			if($acceptCreate) {
 				$h .= self::getEmptyComposition($eProduct, TRUE);
 			} else {
-				$h .= '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+				$h .= '<h3>'.s("Indiquez votre situation au regard de la TVA pour composer ce panier").'</h3>';
 				$h .= new \structure\ConfigurationUi()->updateVat($eProduct['structure'], new \Collection());
 			}
 

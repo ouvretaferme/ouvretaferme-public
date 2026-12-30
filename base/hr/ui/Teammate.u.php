@@ -40,13 +40,13 @@ class TeammateUi {
 		$poster = \main\DesignUi::getStartPoster(
 			title: s("Suivez le temps de travail et les absences de votre équipe"),
 			word: s("le temps de travail et les absences"),
-			content: '<p>'.s("Chaque personne a son contrat, saisit ses journées et demande ses absences. En fin de mois, sa synthèse s'exporte pour la paie.").'</p>',
+			content: '<p>'.s("Pour chaque personne, vous suivez son contrat, ses journées et ses absences. En fin de mois, vous exportez sa synthèse pour la paie.").'</p>',
 			buttons: $buttons,
-			friend: 'fourmi-ardoise',
+			friend: 'horloge-chapeau',
 			companion: 'papillon-jaune',
 			tools: [
 				['clock-history', s("Temps de travail"), s("Le temps de chaque journée, et les heures supplémentaires calculées sur le contrat, en heures par semaine ou annualisé."), 'production'],
-				['calendar-x', s("Absences"), s("Vos salariés demandent leurs congés payés et leurs autres absences, que vous validez et qui s'affichent au planning."), 'production'],
+				['calendar-x', s("Absences"), s("Vous ajoutez ou validez les congés payés et les autres absences de chaque personne, et les retrouvez au planning."), 'production'],
 			],
 			toolsLayout: 'cards',
 			offer: $offer,
@@ -140,7 +140,8 @@ class TeammateUi {
 
 	/**
 	 * Les personnes sans compte y entrent comme celles qui ont un accès : elles n'ont pas d'autre place sur l'écran.
-	 * RH allumée, la colonne Contrat y reste vide pour l'alignement sur le tableau de l'équipe.
+	 * RH allumée, la colonne Contrat y reste vide pour l'alignement sur le tableau de l'équipe. Au téléphone, la tête
+	 * nomme une fois la date au bout de leur rang : des invitations seules n'en ont pas, et le tableau s'en passe.
 	 */
 	protected function getOutside(\structure\Structure $eStructure, \Collection $cMemberOutside, \Collection $cInvite, \Collection $cInviteFinished, bool $hr, bool $invites): string {
 
@@ -156,7 +157,7 @@ class TeammateUi {
 
 			$h .= \main\DesignUi::getTitle('h2', s("Hors planning").($cMemberOutside->empty() ? '' : ' '.\main\DesignUi::getCounter($cMemberOutside->count())));
 
-			$h .= '<table class="tr-even hr-teammate-table util-table-stack util-list-cards util-link-cover-wide">';
+			$h .= '<table class="tr-even hr-teammate-table util-table-stack'.($cMemberOutside->empty() ? '' : ' util-table-stack-headed').' util-list-cards util-link-cover-wide">';
 
 				$h .= $this->getHead(s("Ajouté"), '', $hr, $invites);
 
@@ -181,8 +182,8 @@ class TeammateUi {
 								// Le bouton prend la colonne de la frise, celle où la personne apparaîtra : posé en bout de ligne,
 								// il élargirait la dernière colonne de ce tableau seul, et les deux tableaux ne s'aligneraient
 								// plus.
-								$h .= '<td class="td-vertical-align-middle hr-teammate-period">';
-									$h .= '<span class="util-annotation util-table-stack-mark" data-label="'.s("ajout le").'">'.\util\DateUi::numeric($eMember['createdAt'], \util\DateUi::DATE).'</span>';
+								$h .= '<td class="td-vertical-align-middle util-table-stack-action util-table-stack-action-text">';
+									$h .= '<span class="util-annotation">'.\util\DateUi::numeric($eMember['createdAt'], \util\DateUi::DATE).'</span>';
 									$h .= '<a href="'.$urlPlanning.'" class="btn btn-outline-primary ml-2">'.\Asset::icon('person-plus-fill').' '.s("Ajouter au planning").'</a>';
 								$h .= '</td>';
 
@@ -223,20 +224,35 @@ class TeammateUi {
 	 * le jeu de la cellule, la tient pareille dans les deux tableaux. Personne prend le reste, le même au-dessus et
 	 * en dessous, et les deux tableaux s'alignent. Les lignes repliées n'y comptent pas, ce qui fait que déplier un
 	 * groupe ne déplace rien.
+	 *
+	 * Au téléphone, seul le tableau hors planning la garde (`util-table-stack-headed`), avec Personne et la date : les
+	 * largeurs s'écrivent sur les colonnes, que le téléphone n'a plus, et non sur les titres.
 	 */
 	protected function getHead(string $first, string $contract, bool $hr, bool $invites): string {
 
-		// Sous 768 px, le tableau se lit en rangs (util-table-stack), et ses colonnes n'ont plus d'en-tête à porter.
-		$h = '<thead class="hide-sm-down">';
+		$h = '<colgroup>';
+			$h .= '<col span="2">';
+			$h .= '<col style="width: 32%">';
+			if($hr) {
+				$h .= '<col style="width: 20%">';
+			}
+			$h .= '<col style="width: 15%">';
+			if($invites) {
+				$h .= '<col style="width: 6.5rem">';
+			}
+			$h .= '<col>';
+		$h .= '</colgroup>';
+
+		$h .= '<thead>';
 			$h .= '<tr>';
-				$h .= '<th colspan="2">'.s("Personne").'</th>';
-				$h .= '<th style="width: 32%">'.$first.'</th>';
+				$h .= '<th colspan="2" class="util-table-stack-headed-subject">'.s("Personne").'</th>';
+				$h .= '<th>'.$first.'</th>';
 				if($hr) {
-					$h .= '<th style="width: 20%">'.$contract.'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.$contract.'</th>';
 				}
-				$h .= '<th style="width: 15%">'.s("Rôle").'</th>';
+				$h .= '<th class="util-table-stack-table-only">'.s("Rôle").'</th>';
 				if($invites) {
-					$h .= '<th style="width: 6.5rem"></th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
 				}
 				$h .= '<th></th>';
 			$h .= '</tr>';
@@ -423,9 +439,9 @@ class TeammateUi {
 				$h .= '</td>';
 
 				if($hr) {
-					$h .= '<td class="td-vertical-align-middle hr-teammate-contract">';
+					$h .= '<td class="td-vertical-align-middle hr-teammate-contract util-table-stack-block">';
 						if($ePresence->notEmpty()) {
-							$h .= $ePresence['eContract']->empty() ? \util\TextUi::none() : ContractUi::getText($ePresence['eContract']);
+							$h .= $ePresence['eContract']->empty() ? \util\TextUi::none() : ContractUi::getText($ePresence['eContract'], inline: TRUE);
 						}
 					$h .= '</td>';
 				}

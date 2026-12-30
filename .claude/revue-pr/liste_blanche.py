@@ -27,9 +27,10 @@ et `MEMBRES_A_LIRE`.
         le HEAD de `<dossier>`. Écrit aussi `fonctions-php.txt`, comme `internes`.
 
     python3 .claude/revue-pr/liste_blanche.py internes
-        Écrit `fonctions-php.txt` à côté de ce script depuis le PHP de l'hôte, ou sort en 1 sans rien écrire si
+        Écrit `fonctions-php.txt` à côté de ce script depuis le PHP que choisit `php()`, ou sort en 1 sans rien écrire si
         une extension de `PERIMETRE` n'y est pas chargée, puis `methodes-php.txt`, les méthodes et constructeurs à
-        rappel de toutes les classes que ce PHP charge. Leur en-tête nomme la version de PHP.
+        rappel de toutes les classes que ce PHP charge. Leur en-tête nomme la version de PHP. Le PHP de l'image
+        de `revue.py` n'a pas toutes les extensions de `RESERVEES` : la commande s'y arrête sans rien écrire.
 
     python3 .claude/revue-pr/liste_blanche.py juger <patch> <dossier>
         Juge les lignes que `<patch>` ajoute, lues dans `<dossier>`, l'arbre jetable où il est appliqué.
@@ -41,13 +42,27 @@ et `MEMBRES_A_LIRE`.
         dur, un argument de `new Reflection…` qui nomme `Closure` ou qui assemble un nom (`'Reflection'.'Function'`),
         un rappel passé autrement qu'en closure à une méthode, un constructeur ou une fonction déclarée qui le
         prennent (`METHODES`, `new Fiber('shell_exec')`, `$tableau->uasort('system')`), ces constructeurs nommés hors
-        de `new`, une classe de `RESERVEES`, un nom de membre entre accolades, un fichier de dépendances (composer, npm, `vendor/`, `node_modules/`, `static/lib/`, `*.min.js`),
-        un script Node du serveur, un fichier de `INTERDITS` (`.github/`, `docker/`, `main/main/conf/`, `.claude/`,
-        `CLAUDE.md`, `.gitattributes`, `.gitmodules`, la config de gitleaks), un fichier dont le diff ne montre pas le
+        de `new`, une classe ou une interface de `RESERVEES` et `RESERVEES_CLASSES` nommée par son nom résolu
+        (espace de noms et `use` du fichier) ou dans une chaîne à la casse de sa déclaration, une chaîne
+        `Classe::méthode` d'une classe réservée en toute casse (`'ffi::cdef'`), `->unserialize()`
+        et `->registerPhpFunctions()`, une méthode ou une classe du dépôt qui lance le programme qu'on lui donne
+        (`->runProgram()`, `->startProgram()`, `->startLime()`, `->evalNode()`, `\\util\\ProcessLib`), un retour chariot seul dans une ligne ajoutée, un `<?` autre que `<?php` et `<?=`, un nom de membre entre accolades, un fichier de dépendances (composer, npm, `vendor/`, `node_modules/`, `static/lib/`, `*.min.js`),
+        un script Node du serveur, un fichier de `INTERDITS` (`docker/`, `main/main/conf/`,
+        `CLAUDE.md`, `Makefile` et tout nom qui commence par un point, `.gitignore` et `.gitkeep` exceptés), un fichier dont le diff ne montre pas le
         contenu, un chemin que git cite entre guillemets, un lien symbolique ou un sous-module, et ce que le JavaScript ajouté appelle hors de sa liste. Donne à
         lire, sans refuser : une fonction de `fonctions-php.txt` hors de la liste, chaque appel de variable (`$x(`),
         `new $x`, `$x::m()`, les autres `new Reflection…`, une variable comprise, chaque inclusion, `SERVER()`, et chaque appel de `LITTERAUX` dont l'argument nommé n'est pas écrit en dur.
-        Sort en 1 s'il y a un refus.
+        Sort en 1 s'il y a un refus. Seule exception à `define()`, dans un `.t.php` : la ligne entière
+        `define('LIME_URL', \\Lime::getUrl());` des tests de page du dépôt (`DEFINE_TEST`).
+
+Trois jugements valent pour tout fichier, quelle que soit sa langue. Un signe que l'œil ne voit pas (`SIGNES_REFUSES`,
+contrôles de direction, signes sans largeur et caractères de commande) est refusé dans une ligne ajoutée comme dans un nom de fichier : le
+diff ne montrerait pas ce que la machine lit. Ses voisins (`SIGNES_A_LIRE`), un U+200D qui colle deux émojis et un
+nom de variable, de fonction ou de classe hors de l'ASCII se donnent à lire. Une migration est refusée : l'équipe l'écrit
+à la revue, `migration/`, à la racine ou plus bas (`MIGRATION`), comme ce qui joue les migrations
+(`MOTEUR_MIGRATION`). Le reste de ce qu'elle joue en production avec ses droits se donne à lire : `page/configure/`
+(`CONFIGURE`), tout `.yml`, avec ou sans migration, toute route de `page/cron/`, tout script du système, tout fichier de
+crontab et toute ligne qui a la forme d'une crontab (`CRONTAB`). Et tout fichier d'un type que la liste ne juge pas se donne à lire (`jugerTypes()`), ou se refuse quand son nom cache du code (`DEGUISES`).
 
 Le JavaScript qu'un fichier PHP écrit dans son HTML, un attribut `on…` (entre guillemets ou non), une clé
 `'on…' =>`, un `['on…'] =` ou un `<script>` d'un type qui s'exécute, se juge comme un `.js` (`fonctions.php`, `fragmentsRelever()`) : le navigateur l'exécute, et le cadriciel évalue
@@ -62,22 +77,39 @@ Ce que la liste ne voit pas : un nom de méthode, de propriété ou de variable 
 `static::$m()`, `$$x`), que `DynamicCallSentinel` refuse au diff, une méthode à rappel d'une classe que la
 production charge et que le PHP qui a écrit `methodes-php.txt` ne charge pas, une méthode de la copie qui appelle
 un paramètre non typé `callable` (`$callback(`), une méthode privée de la copie à paramètre `callable`
-(`Page::save()`), que la table laisse de côté parce qu'elle se juge par nom, ce qu'une fonction permise fait de ses arguments, et en JavaScript ce que porte une référence passée à
+(`Page::save()`), que la table laisse de côté parce qu'elle se juge par nom, une méthode du dépôt qui lance le
+programme qu'on lui donne et que ni `METHODES_REFUSEES` ni `RESERVEES_CLASSES` ne nomme encore, ce qu'une fonction permise fait de ses arguments,
+un objet d'une classe réservée que rend une méthode du produit (`$doc->loadXML()` sur un `DOMDocument` reçu,
+`$pdo->query()`), une chaîne qui n'est qu'un nom de classe réservée dans une autre casse (`'directory'`), entre guillemets doubles avec un
+échappement (`"Spl\\x46ileObject"`, `"\\u{46}FI"`) ou dans un heredoc ou un nowdoc, que PHP lirait comme
+la classe mais qui ne le devient que par `new $x`, `$x::m()` ou `new Reflection…`, donnés à lire, et en JavaScript ce que porte une référence passée à
 `setTimeout()`, une clé calculée ou un alias de `window`, qui sont donnés à lire ; un attribut ouvert dans une
 instruction PHP et fermé dans une autre (`$h .= '<a onclick="';`), ou dont PHP assemble le nom (`'on'.'click'`,
 `sprintf()`) ; un calque `position: fixed` qui imite un écran, que la passe `ui` lit ; et le HTML qui charge
 d'ailleurs sans CSS ni JavaScript (`<img>`, `<iframe>`, `<form action>`, un `.svg` qui porte un script) et les
 balises qui chargent ou exécutent autrement (`<base href>`, `<svg><script href>`, `<iframe srcdoc>`,
-`<object data>`), que la passe `security` lit.
+`<object data>`), que la passe `security` lit. Un schéma changé ou une migration jouée hors de `internal/data/` se
+donne à lire par le nom de la classe sur la ligne (`SCHEMA_CITE`) : échappent un alias (`use data\\SchemaLib as S`),
+un appel coupé sur deux lignes, un `ALTER` passé par l'ORM ou par une autre classe, et tout fichier de
+`internal/data/` hors du moteur des migrations et de `data/schema`, dont `lib/Data.o.php`.
+
+Un appel que la liste refuse, écrit sur une ligne que la contribution ne touche pas, se donne à lire quand elle en fait du code ou en
+change la sorte des arguments (`reveilles()`). Échappent : l'appel que la version d'avant rendait déjà sans le jouer
+(`if(FALSE)`, un `return` retiré), l'argument dont la valeur change sans changer de sorte (`exec('a')` coupé sur deux
+lignes), l'appel réveillé que la liste ne fait que donner à lire (`$x(`, une inclusion), et le JavaScript ou le CSS
+réveillés, dans un `.php` comme dans leurs fichiers.
 """
 
+import collections
 import html
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
@@ -87,7 +119,26 @@ import jetons_js
 LISTE = os.path.join(ICI, 'liste-blanche.txt')
 LISTE_JS = os.path.join(ICI, 'liste-blanche-js.txt')
 INTERNES = os.path.join(ICI, 'fonctions-php.txt')
+FONCTIONS = os.path.join(ICI, 'fonctions.php')
 PUBLIC = os.path.expanduser('~/.cache/otf-export/public')
+
+# La revue de l'équipe, que la copie publique n'a pas : elle seule a un lanceur et l'image où PHP tourne sans être sur le poste.
+REVUE = os.path.join(ICI, 'revue.py')
+
+# Ce qui change les jetons que PHP lit ou le code qu'il exécute, d'un `php.ini` à l'autre : l'image officielle n'en a pas, et
+# `<?` y ouvre du PHP que l'hôte lit comme du texte. Fixé pour le PHP qui lit une contribution comme pour celui qui la joue.
+REGLAGES = {
+	'short_open_tag': '0', 'zend.multibyte': '0', 'auto_prepend_file': '', 'auto_append_file': '', 'enable_dl': '0', 'opcache.enable_cli': '0',
+	'zend.assertions': '-1', 'zend.exception_ignore_args': '1', 'zend.exception_string_param_max_len': '0',
+	'variables_order': 'GPCS', 'request_order': 'GP', 'date.timezone': 'Europe/Paris',
+}
+OPTIONS = [mot for nom, valeur in REGLAGES.items() for mot in ('-d', nom+'='+valeur)]
+
+# La sortie standard d'une lecture est du JSON : une erreur de PHP s'écrit à côté.
+OPTIONS_LECTURE = [*OPTIONS, '-d', 'display_errors=stderr']
+
+# Au-delà, PHP ne lit plus, il boucle : le dépôt entier se relève en moins d'une minute.
+DUREE_LECTURE_S = 600
 
 # Retirées d'office, même si l'arbre public les appelle : elles lancent une commande du système, chargent du
 # code ou réveillent des objets (`unserialize` exécute les méthodes magiques de la classe qu'on lui nomme).
@@ -226,12 +277,73 @@ RAPPELS = {
 # Un constructeur se juge par sa classe, nommée sur la ligne. `Closure` sort de la table, refusée à part.
 METHODES = os.path.join(ICI, 'methodes-php.txt')
 
-# Les classes de ces extensions se refusent où qu'elles soient nommées : elles parlent au cache du serveur, et leurs
-# méthodes à rappel (`subscribe`) portent un nom que nos tests emploient.
-RESERVEES = ['redis']
+# Les classes et les interfaces de PHP qui font ce que font les fonctions retirées ou écartées (lot L2e, « Tout
+# refuser en contribution », 14/12) se refusent où qu'elles soient nommées, par leur nom résolu (`fonctionsResoudre()`
+# de `fonctions.php`), dans une chaîne écrite à la casse de leur déclaration, ou dans une chaîne `Classe::méthode`
+# en toute casse. Chaque famille avec la raison que le refus imprime.
+FAMILLES = {
+	'natif': 'exécute du code natif',
+	'base': 'ouvre une base hors de l\'ORM, que le cadriciel tient',
+	'reseau': 'ouvre le réseau, que le cadriciel tient',
+	'chiffre': 'chiffre, signe ou vérifie un mot de passe : la clé et la connexion restent à leurs modules',
+	'cache': 'parle au cache du serveur, que le cadriciel tient',
+	'fichiers': 'lit ou écrit le disque, ou une adresse : les fichiers passent par les modules media et CSV',
+	'xml': 'lit un XML qui peut charger une entité externe : le XML passe par les modules qui le lisent',
+	'processus': 'réservée au cadriciel : session, processus ou mémoire partagée',
+	'programme': 'lance le programme ou le script qu\'on lui donne, comme proc_open()',
+}
 
-# Le XPath appelle ensuite par son nom une fonction que cette méthode lui ouvre (`php:function('system', …)`).
-METHODES_REFUSEES = {'registerphpfunctions'}
+# Les extensions dont toutes les classes et interfaces sont réservées, avec leur famille. Les méthodes à rappel des
+# classes de redis (`subscribe`) portent un nom que nos tests emploient : elles sortent de la table des rappels.
+RESERVEES = {
+	'FFI': 'natif',
+	'PDO': 'base', 'pdo_mysql': 'base', 'mysqli': 'base',
+	'curl': 'reseau', 'ftp': 'reseau', 'sockets': 'reseau', 'openssl': 'chiffre', 'redis': 'cache',
+	'Phar': 'fichiers', 'fileinfo': 'fichiers', 'imagick': 'fichiers',
+	'dom': 'xml', 'SimpleXML': 'xml', 'xmlreader': 'xml', 'xmlwriter': 'xml', 'xsl': 'xml',
+	'pcntl': 'processus', 'shmop': 'processus', 'sysvmsg': 'processus', 'sysvsem': 'processus', 'sysvshm': 'processus',
+	'session': 'processus',
+}
+
+# Les classes réservées hors de ces extensions, à la casse de leur déclaration. Un nom qui finit par `\` réserve
+# toutes les classes de cet espace de noms que l'hôte déclare. `ZipArchive`, `SQLite3` et `PgSql\Connection` s'écrivent
+# à la main : leur extension n'est pas chargée sur le poste qui écrit `methodes-php.txt`, et le refus porte sur le nom.
+# Un nom global réservé peut être un mot courant : `Directory` (78 lignes du dépôt écrivent `'directory'`), `PDO`
+# (2, `'pdo'`), `Redis` (5, `'redis'`), `Imagick` (3, `'imagick'`), et `Socket`, `AddressInfo`, `Phar`, `FFI`, `finfo`.
+# Une chaîne qui n'est qu'un nom ne se refuse qu'à la casse de la déclaration (`fonctions.php`,
+# `indirectsChaineReservee()`) ; suivie de `::méthode`, elle n'est plus un mot courant et se refuse en toute casse. Et
+# `test_reservees()` vérifie que chaque nom global réservé reste permis en chaîne d'une autre casse.
+RESERVEES_CLASSES = {
+	'SplFileInfo': 'fichiers', 'SplFileObject': 'fichiers', 'SplTempFileObject': 'fichiers', 'DirectoryIterator': 'fichiers',
+	'FilesystemIterator': 'fichiers', 'RecursiveDirectoryIterator': 'fichiers', 'GlobIterator': 'fichiers',
+	'Directory': 'fichiers', 'php_user_filter': 'fichiers', 'StreamBucket': 'fichiers', 'ResourceBundle': 'fichiers',
+	'ZipArchive': 'fichiers', 'StreamPollHandle': 'reseau', 'Io\\Poll\\': 'reseau',
+	'SQLite3': 'base', 'PgSql\\Connection': 'base',
+	# Les classes du dépôt dont une méthode publique lance ce que son argument nomme : sans elles, `proc_open()` refusé
+	# s'écrit `\util\ProcessLib::run()`. Une classe qui ne lance que son propre script (`ChromeLib`) n'en est pas.
+	'util\\ProcessLib': 'programme', 'dev\\SystemLib': 'programme', 'dev\\TryLib': 'programme', 'dev\\TestLockLib': 'programme',
+	'dev\\TestUpstreamLib': 'programme', 'storage\\BufferLib': 'programme', 'data\\MigrationPlayLib': 'programme',
+}
+
+# Des méthodes refusées sur tout objet, le type du receveur ne se lisant pas sur la ligne, avec leur raison.
+METHODES_REFUSEES = {
+	# Le XPath appelle ensuite par son nom une fonction que cette méthode lui ouvre (`php:function('system', …)`).
+	'registerphpfunctions': 'ouvre au XPath des fonctions qu\'il appelle par leur nom',
+	# `ArrayObject`, `ArrayIterator`, `SplObjectStorage`, `SplDoublyLinkedList` : comme `unserialize()`.
+	'unserialize': 'réveille des objets par les méthodes magiques de la classe qu\'on lui nomme',
+	# Les lanceurs du socle de test (`framework/core/Test.php`), que tout test hérite, et celui de git, dont une option
+	# (`-c`, `--open-files-in-pager`) nomme un programme. `SentinelLib` reste permise pour ses autres méthodes.
+	'runprogram': 'lance le programme qu\'on lui donne, comme proc_open()',
+	'startprogram': 'lance le programme qu\'on lui donne, comme proc_open()',
+	'startlime': 'joue le code qu\'on lui donne dans un second processus, comme eval()',
+	'evalnode': 'lance le script qu\'on lui donne, comme proc_open()',
+	'getgitoutput': 'lance git avec les options qu\'on lui donne, dont certaines nomment un programme',
+}
+
+# Un test de page pose l'adresse du site comme le font les tests du dépôt (lot L2e, banc de L6) : seule cette ligne,
+# entière et dans un `.t.php`, ne refuse pas `define()`. `\Lime` est exigé : un test est en espace de noms, où
+# `Lime::getUrl()` nommerait une classe que la contribution peut déclarer.
+DEFINE_TEST = re.compile(r"""\s*\\?define\s*\(\s*(['"])LIME_URL\1\s*,\s*\\Lime::getUrl\s*\(\s*\)\s*\)\s*;\s*""")
 
 # Permises, mais données à lire quand l'argument nommé (rang à partir de 0) n'est pas écrit en dur : il nomme
 # une classe à charger, ou un type qui, s'il contient `\`, instancie la classe qu'il nomme (`cast()`).
@@ -262,7 +374,7 @@ def estProduit(chemin):
 
 # Une dépendance entre par son manifeste ou par le code qu'elle dépose, dans `vendor/`, `node_modules/`, une
 # bibliothèque recopiée sous `static/lib/` (three, turf, Chart) ou un fichier minifié, qu'aucun relecteur ne lit.
-DEPENDANCES = re.compile(r'(^|/)(composer\.(json|lock)|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml)$|(^|/)(vendor|node_modules|static/lib)/|\.min\.js$')
+DEPENDANCES = re.compile(r'(^|/)(composer\.(json|lock)|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml)$|(^|/)(vendor|node_modules|static/lib)/|\.min\.m?js$', re.I)
 
 # Les scripts Node que le serveur lance (PDF, images, Factur-X) tournent avec les droits du serveur, hors navigateur.
 SERVEUR_JS = re.compile(r'(^|/)main/nodejs/')
@@ -271,7 +383,71 @@ SERVEUR_JS = re.compile(r'(^|/)main/nodejs/')
 # l'export réécrit depuis le dépôt de l'équipe à chaque version, `.claude/` et les `CLAUDE.md`, que l'IA d'un
 # contributeur charge aussi depuis un sous-dossier. Les fichiers que gitleaks lit de lui-même tairaient ses
 # trouvailles dans le workflow `Contribution`, et un `.gitattributes` ferait passer un texte pour un binaire.
-INTERDITS = re.compile(r'^(\.github|docker|main/main/conf)/|(^|/)\.claude/|(^|/)(CLAUDE\.md|\.gitattributes|\.gitmodules|\.gitleaksignore|\.gitleaks\.toml)$')
+# Un nom qui commence par un point règle un outil (éditeur, IA, crochets de git, PHP par `.user.ini`) que la machine de qui
+# ouvre le dépôt lit seule ; `.gitignore` et `.gitkeep` n'en lancent aucun.
+INTERDITS = re.compile(r'^(docker|main/main/conf)/|(^|/)\.(?!(gitignore|gitkeep)$)[^/]|(^|/)((CLAUDE|AGENTS|GEMINI)[^/]*\.md|(GNU)?makefile)$', re.I)
+
+# Un fichier que PHP ou le navigateur pourrait exécuter sous un nom que le jugement ne reconnait pas.
+DEGUISES = re.compile(r'\.(?i:phtml|phar|php\d+|phps|inc|cjs)$|\.(?!(php|js|mjs|css)$)(?i:php|js|mjs|css)$')
+
+# Ce que la liste juge ligne à ligne ; tout autre type se donne à lire, fichier par fichier.
+JAVASCRIPT = ('.js', '.mjs')
+JUGES = ('.php', '.css') + JAVASCRIPT
+
+# Un script de `migration/`, à la racine ou dans un package, est joué par `data/upgrade` au déploiement, base entière
+# comprise (`UpgradeLib::getDirectories()`). À toute profondeur : `main/package.c.php` range un package où il veut. Le
+# package `internal/migration` n'en est pas un, hors un `migration/` qu'il porterait.
+MIGRATION = re.compile(r'^(?!(?-i:internal/migration/)(?!(.*/)?migration/))(.*/)?migration/', re.I)
+
+# La table qui dit où chaque package est rangé, donc quels dossiers `migration/` sont joués.
+PACKAGES = re.compile(r'^main/package\.c\.php$', re.I)
+
+# Un script de `page/configure/` ne tourne que lancé à la main par l'équipe, sur la production.
+CONFIGURE = re.compile(r'(^|/)page/configure/', re.I)
+
+# Ce qui joue ces migrations : les `doNN` de `Migrate.l.php` à la première ouverture de chaque base de structure, et le
+# moteur qui lit et lance les autres au déploiement. Une ligne y tourne sur toutes les bases sans que personne la lance.
+MOTEUR_MIGRATION = re.compile(r'^internal/data/(lib/((Migrat|Upgrade|Crontab)\w*|Schema)\.l|page/(migrate|migration|upgrade)\.p)\.php$', re.I)
+
+# La commande `data/schema`, qui change le schéma des bases de dev et refuse la production.
+OUTIL_SCHEMA = re.compile(r'^internal/data/(lib/SchemaInstall\.l|page/schema\.p)\.php$', re.I)
+
+# Les classes par lesquelles un code quelconque changerait un schéma ou jouerait une migration. PHP lit un nom de classe
+# sans sa casse. `internal/data/`, où elles vivent, n'y est pas soumis.
+SCHEMA_CITE = re.compile(r'\b(MigrateLib|UpgradeLib|ModuleAdministration|SchemaLib\s*::\s*exec)\b', re.I)
+CHEZ_ELLES = re.compile(r'^internal/data/')
+
+# Une route de cron tourne sans utilisateur, sur toutes les structures, dès que la crontab la nomme ; un script du
+# système se lance hors de l'application, avec le compte de qui le lance.
+CRON = re.compile(r'(^|/)page/cron/', re.I)
+SCRIPT_SYSTEME = re.compile(r'\.(sh|bash|py|pl|sql|service|timer|cfg|conf)$', re.I)
+
+# Un schéma change la base de production, une crontab y lance une route : chaque changement se lit pour lui-même.
+SCHEMA = re.compile(r'\.ya?ml$', re.I)
+FICHIER_CRONTAB = re.compile(r'(^|/)[^/]*(crontab|cron\.d)[^/]*(/|$)', re.I)
+CODE = re.compile(r'\.(php|m?js|css)$')
+# Une ligne de crontab : cinq champs de temps dont un `*`, ou un raccourci, puis la commande. Commentée, elle se lit aussi.
+CRONTAB = re.compile(r'[\s#`>-]*(@(reboot|hourly|daily|midnight|weekly|monthly|yearly|annually)|(?=[^a-zA-Z]*\*)([\d*][\d*/,-]*\s+){4}[\d*][\d*/,-]*)\s+[\w/.]')
+
+# Les signes que l'œil ne voit pas et qui font lire au relecteur autre chose que ce que la machine exécute, avec la
+# raison que le refus imprime : ils n'ont pas d'usage dans un code écrit de gauche à droite.
+SIGNES_REFUSES = {}
+SIGNES_REFUSES.update(dict.fromkeys([*range(0x202A, 0x202F), *range(0x2066, 0x206A)], 'change le sens de lecture, la ligne ne s\'exécute pas comme elle se lit'))
+SIGNES_REFUSES.update(dict.fromkeys([*range(0x200B, 0x2010), *range(0x2060, 0x2065), 0xFEFF], 'ne se voit pas'))
+
+# Les caractères de commande : un terminal les exécute au lieu de les montrer (`ESC[2K` efface la ligne, un retour arrière
+# réécrit la précédente). La tabulation se lit, et le retour chariot a son propre refus (`retoursChariot()`).
+SIGNES_REFUSES.update(dict.fromkeys([code for code in [*range(0x00, 0x20), *range(0x7F, 0xA0)] if code not in (0x09, 0x0A, 0x0D)], 'caractère de commande, que le terminal exécute au lieu de le montrer'))
+
+# Leurs voisins, invisibles aussi, donnés à lire en plus des catégories de `CATEGORIES_A_LIRE` : le joint de graphèmes, les
+# remplisseurs, le braille vide, les sélecteurs de variante (U+FE0F hors d'un émoji, `suitEmoji()`) et les étiquettes.
+SIGNES_A_LIRE = {
+	0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, *range(0xFE00, 0xFE10), 0xFFA0, *range(0xE0000, 0xE01F0),
+}
+
+# Les signes de format et les espaces d'Unicode, moins l'espace et celles de la typographie française.
+CATEGORIES_A_LIRE = {'Cf', 'Zs', 'Zl', 'Zp'}
+ESPACES_LUES = {0x0020, 0x00A0, 0x202F}
 
 # Le pendant JavaScript de RETIREES et EXCLUES. Refusés partout où le nom se lit comme une variable, appelé ou
 # non, déclaré ou non : `const f = fetch; f()` et `var fetch = …; fetch()` en cacheraient l'appel.
@@ -364,6 +540,93 @@ def chaineRefusee(nom, chaine):
 	return None
 
 
+def parImage():
+	"""Vrai quand docker est le lanceur de `revue.py` : PHP est alors celui de son image, que l'hôte en ait un ou non."""
+
+	if os.path.isfile(REVUE) is False or shutil.which('docker') is None:
+		return False
+
+	import revue
+
+	return revue.lanceur() == 'docker'
+
+
+def php(arguments, lectures):
+	"""(commande, arrêt) : ce qui lance PHP sur `arguments`, celui de l'image, qui ne lit que `lectures`, ou celui de l'hôte, et
+	ce qui arrête le conteneur, qui survit à son client."""
+
+	if parImage():
+
+		import revue
+
+		return revue.lecture([*OPTIONS_LECTURE, *arguments], lectures)
+
+	return ['php', *OPTIONS_LECTURE, *arguments], None
+
+
+def lancer(arguments, lectures):
+	"""Les octets que PHP imprime. Un PHP qui échoue ou dépasse `DUREE_LECTURE_S` arrête tout avec son erreur, l'autre ne le
+	remplace pas."""
+
+	commande, arreter = php(arguments, lectures)
+	resultat = None
+
+	try:
+		resultat = subprocess.run(commande, stdin=subprocess.DEVNULL, capture_output=True, timeout=DUREE_LECTURE_S)
+		erreur = None if resultat.returncode == 0 else 'code '+str(resultat.returncode)+', '+erreurDePhp(resultat.stderr)
+	except subprocess.TimeoutExpired as delai:
+		erreur = 'arrêté après '+str(DUREE_LECTURE_S)+' s, '+erreurDePhp(delai.stderr or b'')
+	finally:
+		# Une interruption au clavier passe aussi par ici.
+		if resultat is None and arreter is not None:
+			subprocess.run(arreter, stdin=subprocess.DEVNULL, capture_output=True)
+
+	if erreur is not None:
+		print('PHP ne rend rien, rien n\'est jugé : '+erreur, file=sys.stderr)
+		sys.exit(1)
+
+	return resultat.stdout
+
+
+def erreurDePhp(sortie):
+	"""Ce que PHP écrit sur son erreur, précédé du dernier fichier qu'il a ouvert, sans ceux d'avant."""
+
+	lignes = [montrer(ligne) for ligne in sortie.decode('utf-8', 'replace').strip().split('\n')]
+	ouverts = [ligne for ligne in lignes if ligne.startswith('lecture de ')]
+
+	return ' '.join(ouverts[-1:] + [' '.join(ligne for ligne in lignes if ligne not in ouverts)[-1500:]])
+
+
+def lire(arguments, lectures):
+	"""Ce que `fonctions.php` rend en JSON."""
+
+	return json.loads(lancer(arguments, lectures).decode('utf-8'))
+
+
+def parcourir(racine):
+	"""`os.walk(racine)`, qui s'arrête sur un dossier illisible au lieu de le taire : il peut porter une sentinelle ou du code
+	jugé. Un dossier caché, ou sous un dossier caché, n'en porte pas et se passe (`.error/`, que le serveur web écrit)."""
+
+	def signaler(erreur):
+		cache = any(segment.startswith('.') for segment in os.path.relpath(erreur.filename, racine).split(os.sep) if segment != '.')
+		if cache is False and isinstance(erreur, FileNotFoundError) is False:
+			refuserIllisible(erreur.filename)
+
+	for dossier, sous, noms in os.walk(racine, onerror=signaler):
+
+		# Sans le droit de le traverser, un dossier rend ses noms, et chaque fichier y passe pour absent.
+		if os.access(dossier, os.X_OK) is False:
+			signaler(PermissionError(None, None, dossier))
+
+		yield dossier, sous, noms
+
+
+def refuserIllisible(dossier):
+
+	print('Le dossier '+montrer(dossier)+' ne se lit pas : il peut porter une sentinelle ou du code à juger, rien n\'est jugé sans lui. En rendre la lecture, puis relancer.', file=sys.stderr)
+	sys.exit(1)
+
+
 def relever(racine, fichiers, table=None):
 	"""Ce que `fonctions.php` relève dans `fichiers` ({chemin: [lignes] | True}) sous `racine`. `table`, celle de
 	`chargerMethodes()`, fait relever les appels de ses méthodes, ses constructeurs et ses classes réservées."""
@@ -371,17 +634,15 @@ def relever(racine, fichiers, table=None):
 	surveillees = {}
 
 	if table is not None:
-		surveillees = {'methodes': sorted(set(table['methode']) | METHODES_REFUSEES), 'constructeurs': sorted(table['constructeur']), 'reservees': sorted(table['reservee'])}
+		surveillees = {'methodes': sorted(set(table['methode']) | METHODES_REFUSEES.keys()), 'constructeurs': sorted(table['constructeur']), 'reservees': sorted(declare for declare, _ in table['reservee'].values())}
 
 	with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False, encoding='utf-8') as entree:
-		json.dump({'racine': racine, 'fichiers': fichiers, **surveillees}, entree)
+		json.dump({'racine': os.path.abspath(racine), 'fichiers': fichiers, **surveillees}, entree)
 
 	try:
-		resultat = subprocess.run(['php', '-d', 'memory_limit=1G', os.path.join(ICI, 'fonctions.php'), entree.name], capture_output=True, check=True)
+		return lire(['-d', 'memory_limit=1G', FONCTIONS, entree.name], [os.path.abspath(racine), FONCTIONS, entree.name])
 	finally:
 		os.remove(entree.name)
-
-	return json.loads(resultat.stdout.decode('utf-8'))
 
 
 def lister(releve):
@@ -405,8 +666,7 @@ def internes(perimetre):
 	peuvent se donner à lire. Sort du programme si une extension n'y est pas chargée : la liste serait plus courte
 	sans que rien ne le dise."""
 
-	resultat = subprocess.run(['php', os.path.join(ICI, 'fonctions.php'), '--internes'] + perimetre, capture_output=True, check=True)
-	releve = json.loads(resultat.stdout.decode('utf-8'))
+	releve = lire([FONCTIONS, '--internes', *perimetre], [FONCTIONS])
 
 	if releve['absentes']:
 		sys.exit('fonctions-php.txt non écrit, extensions du périmètre que ce PHP ne charge pas : '+', '.join(releve['absentes']))
@@ -421,31 +681,43 @@ def internes(perimetre):
 
 def methodesInternes():
 	"""(version, lignes) : les lignes de `methodes-php.txt` que dessinent les classes de PHP de l'hôte, toutes
-	extensions comprises, `methode <nom> <rang>`, `constructeur <classe> <rang>` et `reservee <classe>`."""
+	extensions comprises, `methode <nom> <rang>`, `constructeur <classe> <rang>` et `reservee <classe> <famille>`, la
+	classe réservée à la casse de sa déclaration (`RESERVEES`, `RESERVEES_CLASSES`)."""
 
-	resultat = subprocess.run(['php', os.path.join(ICI, 'fonctions.php'), '--methodes'] + RESERVEES, capture_output=True, check=True)
-	releve = json.loads(resultat.stdout.decode('utf-8'))
-	reservees = set(releve['classes'])
+	releve = lire([FONCTIONS, '--methodes', *RESERVEES], [FONCTIONS])
+
+	# L'image n'a que les extensions des sentinelles : la table y perdrait des classes réservées, sans que rien ne le dise.
+	if parImage() and releve['absentes']:
+		sys.exit('Rien n\'est écrit, extensions réservées que le PHP de l\'image ne charge pas : '+', '.join(releve['absentes'])+'. Lancer cette commande sur un poste qui les a, sans docker.')
+
+	reservees = {classe: RESERVEES[extension] for classe, extension in releve['classes']}
+
+	for nom, famille in RESERVEES_CLASSES.items():
+		if nom.endswith('\\'):
+			reservees.update({classe: famille for classe in releve['internes'] if classe.lower().startswith(nom.lower())})
+		else:
+			reservees[nom] = famille
+
 	lignes = set()
 
-	for classe, _, methode, rang in releve['methodes']:
-		if classe in reservees or classe == 'closure':
+	for classe, extension, methode, rang in releve['methodes']:
+		if extension == 'redis' or classe == 'closure':
 			continue
 		lignes.add(('constructeur '+classe if methode == '__construct' else 'methode '+methode)+' '+str(rang))
 
-	return releve['version'], sorted(lignes) + ['reservee '+classe for classe in sorted(reservees)]
+	return releve['version'], sorted(lignes) + ['reservee '+classe+' '+reservees[classe] for classe in sorted(reservees, key=str.lower)]
 
 
 def chargerMethodes(lignes):
 	"""La table des rappels de méthode tirée des lignes de `methodes-php.txt` : {'methode': {nom: {rang}},
-	'constructeur': {classe: {rang}}, 'reservee': {classe}}."""
+	'constructeur': {classe: {rang}}, 'reservee': {classe en minuscules: (classe à la casse déclarée, famille)}}."""
 
-	table = {'methode': {}, 'constructeur': {}, 'reservee': set()}
+	table = {'methode': {}, 'constructeur': {}, 'reservee': {}}
 
 	for ligne in lignes:
 		sorte, nom, *rang = ligne.split(' ')
 		if sorte == 'reservee':
-			table['reservee'].add(nom)
+			table['reservee'][nom.lower()] = (nom, rang[0])
 		else:
 			table[sorte].setdefault(nom, set()).add(int(rang[0]))
 
@@ -461,7 +733,7 @@ def declarees(racine, chemins=None):
 	cadriciel = {}
 
 	if chemins is None:
-		chemins = [os.path.relpath(os.path.join(dossier, nom), racine) for dossier, _, noms in os.walk(racine) for nom in noms]
+		chemins = [os.path.relpath(os.path.join(dossier, nom), racine) for dossier, _, noms in parcourir(racine) for nom in noms]
 
 	for chemin in chemins:
 		if chemin.endswith('.php') and DEPENDANCES.search(chemin) is None:
@@ -510,7 +782,7 @@ def copieJs(racine):
 
 	declares = set()
 
-	for dossier, sous, noms in os.walk(racine):
+	for dossier, sous, noms in parcourir(racine):
 		# Les dossiers dont aucun fichier ne se lit ne se parcourent pas : sur un dépôt de l'équipe, `.claude/`
 		# et les modules de Node en portent des milliers.
 		sous[:] = [nom for nom in sous if elague(os.path.relpath(os.path.join(dossier, nom), racine)) is False]
@@ -613,6 +885,9 @@ def jugerAnalyse(analyse, lieu, permis, sources, fragment=False):
 			refus.append(lieu(ligne)+' : '+nom+'(), premier argument qui n\'est pas une fonction, une chaine y serait exécutée')
 		elif sorte == 'reference':
 			aLire.append(lieu(ligne)+' : '+nom+'(), dire que la référence passée est une fonction, une chaine y serait exécutée')
+
+	for nom, ligne in analyse['identifiants']:
+		aLire.append(lieu(ligne)+' : '+identifiantALire(nom))
 
 	for source, ligne in analyse['imports']:
 		if source is None:
@@ -842,15 +1117,25 @@ def jugerFragments(releve, ajoutees, permis, sources):
 	return refus, aLire
 
 
-def lignesAjoutees(patch):
-	"""{chemin: [lignes ajoutées]} d'un patch unifié, avec la liste des chemins qu'il touche."""
+# Ce que git écrit hors d'un morceau. Le reste, un message de commit avant le premier fichier, git ne l'applique pas ; une
+# ligne qui a l'air d'un ajout, d'un retrait ou d'un morceau sans en être un se refuse (`entetes()`).
+ENTETE = re.compile(r'diff --git |index |(old|new|new file|deleted file) mode |(dis)?similarity index |(rename|copy) (from|to) |(---|\+\+\+) |-- $|\\')
+MORCEAU = re.compile(r'@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 
+
+def lirePatch(patch):
+	"""(hors, ajoutees, retirees) : les lignes hors de tout morceau, dans leur ordre, {chemin: {ligne: texte}} des lignes
+	ajoutées, et {chemin: {ligne: [texte, …]}} des lignes retirées, rangées sous la ligne d'après qu'elles précédaient.
+
+	Un morceau finit quand les comptes de son `@@` sont épuisés, jamais à l'allure d'une ligne : une ligne ajoutée qui
+	commence par « ++ » s'écrit `+++ …` comme un en-tête de fichier. Toutes les lectures du patch passent par ici."""
+
+	hors = []
 	ajoutees = {}
-	touches = []
+	retirees = {}
 	chemin = None
 	numero = 0
-	# Ce qui reste du morceau en cours, compté sur ses deux côtés : une ligne ajoutée qui commence par
-	# « ++ » ne se lit pas comme un en-tête de fichier tant qu'il en reste.
+	# Ce qui reste du morceau en cours, compté sur ses deux côtés.
 	anciennes = 0
 	nouvelles = 0
 
@@ -858,16 +1143,65 @@ def lignesAjoutees(patch):
 
 		if anciennes > 0 or nouvelles > 0:
 			if ligne.startswith('+'):
-				ajoutees.setdefault(chemin, []).append(numero)
+				ajoutees.setdefault(chemin, {})[numero] = ligne[1:]
 				numero += 1
 				nouvelles -= 1
 			elif ligne.startswith('-'):
+				retirees.setdefault(chemin, {}).setdefault(numero, []).append(ligne[1:])
 				anciennes -= 1
 			elif ligne.startswith('\\') is False:
 				numero += 1
 				anciennes -= 1
 				nouvelles -= 1
-		elif ligne.startswith('diff --git '):
+			continue
+
+		morceau = MORCEAU.match(ligne)
+
+		if morceau and chemin is not None:
+			anciennes = int(morceau.group(1) or 1)
+			numero = int(morceau.group(2))
+			nouvelles = int(morceau.group(3) or 1)
+			# Un morceau qui ne laisse rien nomme la ligne d'avant lui.
+			numero += 1 if nouvelles == 0 else 0
+			continue
+
+		hors.append(ligne)
+
+		if ligne.startswith('diff --git '):
+			chemin = None
+		elif ligne.startswith('+++ '):
+			# Un fichier retiré n'a pas de lignes ajoutées, son morceau se compte sous le nom qu'écrit git.
+			chemin = cheminEntete(ligne) or '/dev/null'
+
+	return hors, ajoutees, retirees
+
+
+def cheminEntete(ligne):
+	"""Le chemin d'une ligne `--- ` ou `+++ `, sans son premier dossier, que `git apply` retire quel qu'il soit, ou None pour
+	`/dev/null`."""
+
+	chemin = ligne[4:].split('\t')[0]
+
+	return None if chemin == '/dev/null' else chemin.split('/', 1)[-1]
+
+
+def lignesAjoutees(patch):
+	"""{chemin: [lignes ajoutées]} d'un patch unifié, avec la liste des chemins qu'il touche."""
+
+	textes, touches = textesAjoutes(patch)
+
+	return {chemin: list(lignes) for chemin, lignes in textes.items()}, touches
+
+
+def textesAjoutes(patch):
+	"""{chemin: {ligne: texte}} des lignes qu'un patch unifié ajoute, avec la liste des chemins qu'il touche."""
+
+	hors, ajoutees, _ = lirePatch(patch)
+	touches = []
+
+	for ligne in hors:
+
+		if ligne.startswith('diff --git '):
 			# Un fichier binaire, un changement de mode seul ou un renommage entier n'a pas d'en-tête `---`/`+++` :
 			# l'en-tête de git est le seul qui le nomme.
 			entete = re.fullmatch(r'diff --git a/(.*) b/(.*)', ligne)
@@ -875,20 +1209,8 @@ def lignesAjoutees(patch):
 				touches += [entete.group(1), entete.group(2)]
 		elif re.match(r'(rename|copy) (from|to) ', ligne):
 			touches.append(ligne.split(' ', 2)[2])
-		elif ligne.startswith('+++ '):
-			cible = ligne[4:].split('\t')[0]
-			chemin = None if cible == '/dev/null' else re.sub(r'^b/', '', cible)
-			if chemin is not None:
-				touches.append(chemin)
-		elif ligne.startswith('--- '):
-			source = ligne[4:].split('\t')[0]
-			if source != '/dev/null':
-				touches.append(re.sub(r'^a/', '', source))
-		elif ligne.startswith('@@'):
-			morceau = re.match(r'@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', ligne)
-			anciennes = int(morceau.group(1) or 1)
-			numero = int(morceau.group(2))
-			nouvelles = int(morceau.group(3) or 1)
+		elif ligne.startswith(('--- ', '+++ ')) and cheminEntete(ligne) is not None:
+			touches.append(cheminEntete(ligne))
 
 	return ajoutees, sorted(set(touches))
 
@@ -900,7 +1222,7 @@ def binaires(patch):
 	chemins = []
 	chemin = None
 
-	for ligne in patch.split('\n'):
+	for ligne in lirePatch(patch)[0]:
 
 		entete = re.fullmatch(r'diff --git a/(.*) b/(.*)', ligne)
 
@@ -912,27 +1234,269 @@ def binaires(patch):
 	return sorted(set(chemins))
 
 
-def entetes(patch):
-	"""Les refus que les en-têtes de fichier du patch portent seuls : un chemin que git cite entre guillemets (octet non
-	ASCII, `"`, `\\`), que les autres lectures ne savent pas suivre, un en-tête qui ne se lit pas, un lien symbolique
-	ou un sous-module ajouté ou dont la cible change, qui font pointer un chemin permis vers ce que la liste refuse."""
+def retoursChariot(patch):
+	"""Les fichiers dont une ligne ajoutée porte un retour chariot ailleurs qu'au bout, un seul : PHP le lit comme une fin
+	de ligne, la lecture du patch non, et ce qui le suit, dans la ligne ou après, échapperait au jugement de sa ligne."""
 
-	refus = []
+	return sorted(chemin+' : retour chariot seul dans une ligne ajoutée, que PHP lit comme une fin de ligne' for chemin, lignes in lirePatch(patch)[1].items() if any('\r' in texte.removesuffix('\r') for texte in lignes.values()))
+
+
+# Une ouverture de PHP que `short_open_tag` allume ou éteint. Cherchée dans le texte et non dans les jetons, qui en dépendent.
+BALISE_COURTE = re.compile(r'<\?(?!=|(?i:php)(?:[ \t\r]|$))')
+
+
+def balisesCourtes(textes):
+	"""Un refus par ligne ajoutée d'un `.php` qui porte un `<?` autre que `<?php` et `<?=`, chaine et commentaire compris :
+	selon le réglage du serveur, le code qui l'entoure s'exécute ou s'affiche."""
+
+	return [chemin+':'+str(numero)+' : `<?` autre que `<?php ` et `<?=`, que PHP ouvre ou non selon le serveur, à écrire `\'<\'.\'?xml\'` ou `\'<\'.\'?php\'` dans une chaine, `?string[]` dans un commentaire'
+		for chemin, lignes in textes.items() if chemin.endswith('.php') for numero, texte in lignes.items() if BALISE_COURTE.search(texte)]
+
+
+def balisesExistantes(chemins, textes, racine):
+	"""Une ligne à lire par fichier de `chemins` qui portait déjà un tel `<?` : les lignes ajoutées ou retirées autour peuvent en changer le sens."""
+
+	aLire = []
+
+	for chemin in chemins:
+		with open(os.path.join(racine, chemin), encoding='utf-8', errors='replace', newline='') as fichier:
+			lignes = [numero for numero, texte in enumerate(fichier.read().split('\n'), 1) if numero not in textes.get(chemin, {}) and BALISE_COURTE.search(texte)]
+		if lignes:
+			aLire.append(chemin+':'+str(lignes[0])+' : `<?` déjà là, dire que les lignes ajoutées ou retirées le laissent dans sa chaine ou son commentaire')
+
+	return aLire
+
+
+def avant(chemin, textes, retirees, racine):
+	"""(texte, rangs) : le fichier `chemin` de la copie sans la contribution, et {ligne de la copie: sa ligne d'avant} de
+	celles qu'elle ne touche pas."""
+
+	with open(os.path.join(racine, chemin), encoding='utf-8', errors='surrogateescape', newline='') as fichier:
+		apres = fichier.read().split('\n')
+
+	lignes, rangs = [], {}
+
+	for numero, texte in enumerate([*apres, None], 1):
+		lignes += retirees.get(chemin, {}).get(numero, [])
+		if texte is not None and numero not in textes.get(chemin, {}):
+			lignes.append(texte)
+			rangs[numero] = len(lignes)
+
+	return '\n'.join(lignes), rangs
+
+
+def reveilles(chemins, textes, retirees, racine, table):
+	"""(appels, erreurs) : les appels de `chemins`, sur une ligne que la contribution ne touche pas, que la même ligne ne rendait pas avant
+	elle : un commentaire fermé plus haut, une chaine ouverte autour, un argument changé plus bas. Chaque ligne se compare à
+	elle-même par le diff, un déplacement ne signale donc rien, et un appel retiré n'en couvre pas un autre."""
+
+	rendus = {}
+	rangs = {}
+
+	with tempfile.TemporaryDirectory() as ancien:
+
+		for chemin in chemins:
+			texte, rangs[chemin] = avant(chemin, textes, retirees, racine)
+			os.makedirs(os.path.dirname(os.path.join(ancien, chemin)), exist_ok=True)
+			with open(os.path.join(ancien, chemin), 'w', encoding='utf-8', errors='surrogateescape', newline='') as fichier:
+				fichier.write(texte)
+
+		# Une version d'avant qui ne se lit pas n'a pas d'appel : tous ceux d'après se donnent à lire.
+		for appel in relever(ancien, {chemin: True for chemin in chemins}, table)['appels']:
+			rendus.setdefault((appel['fichier'], appel['ligne']), collections.Counter())[signature(appel)] += 1
+
+	releve = relever(racine, {chemin: True for chemin in chemins}, table)
+	neufs = []
+
+	for appel in releve['appels']:
+
+		if appel['ligne'] in textes.get(appel['fichier'], {}):
+			continue
+
+		deja = rendus.get((appel['fichier'], rangs[appel['fichier']].get(appel['ligne'])), {})
+
+		if deja.get(signature(appel), 0) > 0:
+			deja[signature(appel)] -= 1
+		else:
+			neufs.append(appel)
+
+	return neufs, releve['erreurs']
+
+
+def signature(appel):
+	"""L'appel sans sa place : son nom, sa forme et la sorte de ses arguments."""
+
+	return json.dumps({cle: valeur for cle, valeur in appel.items() if cle not in ('fichier', 'ligne')}, sort_keys=True)
+
+
+def liens(patch):
+	"""Les chemins dont le patch fait un lien symbolique ou un sous-module, ou en change la cible. Git lit un mode sans
+	regarder ce qui le suit."""
+
+	chemins = set()
 	chemin = None
 
-	for ligne in patch.split('\n'):
+	for ligne in lirePatch(patch)[0]:
+		if ligne.startswith('diff --git '):
+			chemin = ligne.rsplit(' b/', 1)[-1]
+		elif re.match(r'((new file|new|deleted file|old) mode\s+|index \w+\.\.\w+\s+)0*1[26]0000', ligne):
+			chemins.add(chemin)
+
+	return chemins
+
+
+def entetes(patch):
+	"""Les refus que les en-têtes de fichier du patch portent seuls : un chemin que git cite entre guillemets (octet non
+	ASCII, `"`, `\\`), que les autres lectures ne savent pas suivre, un en-tête ou un morceau qui ne se lit pas ou qui nomme
+	un autre fichier que le sien, un lien symbolique ou un sous-module, qui font pointer un chemin permis vers ce que la
+	liste refuse."""
+
+	hors, ajoutees, _ = lirePatch(patch)
+	refus = [str(chemin)+' : lien symbolique ou sous-module, une contribution n\'en ajoute ni n\'en change' for chemin in liens(patch)]
+	nommes = None
+	binaire = False
+
+	for ligne in hors:
 
 		if ligne.startswith('diff --git '):
 			entete = re.fullmatch(r'diff --git a/([^"]*) b/([^"]*)', ligne)
-			chemin = entete.group(2) if entete else None
-			if entete is None:
+			binaire = False
+			nommes = None if entete is None or ligne.count(' b/') != 1 else {'---': 'a/'+entete.group(1), '+++': 'b/'+entete.group(2)}
+			if nommes is None:
 				refus.append(ligne+' : en-tête de fichier que la liste ne lit pas, un nom de fichier en ASCII sans guillemet ni barre oblique inverse')
+		elif ligne == 'GIT binary patch':
+			# Déjà refusé par `binaires()` : son contenu encodé ne se lit pas ligne à ligne.
+			binaire = True
 		elif re.match(r'(---|\+\+\+|rename from|rename to|copy from|copy to) "', ligne):
 			refus.append(ligne+' : nom de fichier que git cite, un nom de fichier en ASCII sans guillemet ni barre oblique inverse')
-		elif chemin is not None and re.fullmatch(r'(new file|new|deleted file|old) mode 1[26]0000|index \w+\.\.\w+ 1[26]0000', ligne):
-			refus.append(chemin+' : lien symbolique ou sous-module, une contribution n\'en ajoute ni n\'en change')
+		elif ligne.startswith(('--- ', '+++ ')) and nommes is not None and ligne[4:].split('\t')[0] not in ('/dev/null', nommes[ligne[:3]]):
+			refus.append(ligne+' : nomme un autre fichier que son en-tête '+nommes[ligne[:3]])
+		elif binaire is False and ligne.startswith(('+', '-', '@@')) and ENTETE.match(ligne) is None:
+			refus.append(ligne[:80]+' : ligne hors de tout morceau, que la liste ne sait pas rattacher à un fichier')
+
+	if '/dev/null' in ajoutees:
+		refus.append('/dev/null : lignes ajoutées à un fichier que le patch retire')
 
 	return sorted(set(refus))
+
+
+def colleEmojis(texte, position):
+	"""Le U+200D de `position` colle deux émojis (une personne et son métier) : il se voit à ce qu'il assemble."""
+
+	avant = texte[:position].rstrip('\ufe0f\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff')[-1:]
+	apres = texte[position + 1:position + 2]
+
+	return avant != '' and apres != '' and unicodedata.category(avant) == 'So' and unicodedata.category(apres) == 'So'
+
+
+def suitEmoji(texte, position):
+	"""Le U+FE0F de `position` donne sa couleur à l'émoji ou au chiffre qui le précède."""
+
+	avant = texte[:position][-1:]
+
+	return avant != '' and (unicodedata.category(avant) in ('So', 'Sk', 'Sm', 'Po') or avant in '0123456789')
+
+
+def signeALire(code):
+	return code in SIGNES_A_LIRE or (code not in ESPACES_LUES and unicodedata.category(chr(code)) in CATEGORIES_A_LIRE)
+
+
+def montrer(texte):
+	"""`texte` avec chaque signe refusé ou à lire, saut de ligne et retour chariot compris, écrit par son code : le verdict
+	qui le cite tient sur sa ligne et ne se lit pas de travers à son tour."""
+
+	return ''.join('<U+%04X>' % ord(signe) if signe in '\n\r' or ord(signe) in SIGNES_REFUSES or signeALire(ord(signe)) else signe for signe in texte)
+
+
+def jugerSignes(textes, touches):
+	"""(refus, aLire) des signes invisibles des lignes ajoutées et des noms de fichiers, une ligne par signe et par
+	ligne du patch."""
+
+	refus = []
+	aLire = []
+	lieux = [(montrer(chemin)+' : nom de fichier, ', chemin) for chemin in touches]
+	lieux += [(montrer(chemin)+':'+str(numero)+' : ', texte) for chemin, lignes in sorted(textes.items()) for numero, texte in lignes.items()]
+
+	for lieu, texte in lieux:
+		if texte.isascii() and texte.isprintable():
+			continue
+		vus = set()
+		for position, signe in enumerate(texte):
+			code = ord(signe)
+			nom = 'signe U+%04X, ' % code
+			if code == 0x200D and colleEmojis(texte, position):
+				vus.add((False, nom+'qui colle deux émojis, dire ce qu\'il compose'))
+			elif code in SIGNES_REFUSES:
+				vus.add((True, nom+SIGNES_REFUSES[code]))
+			elif signeALire(code) and (code != 0xFE0F or suitEmoji(texte, position) is False):
+				vus.add((False, nom+'qui ne se voit pas, dire pourquoi il est là'))
+		for refuse, message in sorted(vus):
+			(refus if refuse else aLire).append(lieu+message)
+
+	return refus, aLire
+
+
+def jugerProduction(textes, touches):
+	"""(refus, lignes à lire, chemins) de ce que l'équipe joue en production avec ses droits. `chemins` porte ceux refusés ou
+	donnés à lire en entier : les retrouver dans le texte des lignes laisserait un nom de fichier en cacher un autre."""
+
+	refus = []
+	aLire = []
+	entiers = set()
+
+	for chemin in touches:
+		if DEPENDANCES.search(chemin) or INTERDITS.search(chemin):
+			continue
+		if chemin.endswith('.php') and CHEZ_ELLES.search(chemin) is None:
+			aLire += [chemin+':'+str(numero)+' : cite '+cite.group(1)+', qui change le schéma des bases ou joue leurs migrations, dire sur quelle base et qui le lance' for numero, texte in textes.get(chemin, {}).items() if (cite := SCHEMA_CITE.search(texte))]
+		if MIGRATION.search(chemin):
+			refus.append(chemin+' : migration, que l\'équipe écrit à la revue, à retirer ; dire dans la pull request ce qui change dans la base et ce que deviennent les données existantes')
+		elif MOTEUR_MIGRATION.search(chemin):
+			refus.append(chemin+' : moteur des migrations, réservé à l\'équipe, qui écrit la migration à la revue ; dire dans la pull request ce qui change dans la base')
+		elif PACKAGES.search(chemin):
+			aLire.append(chemin+' : dit où chaque package est rangé, et donc quelles migrations sont jouées, dire quel package chaque ligne ajoute ou déplace')
+		elif OUTIL_SCHEMA.search(chemin):
+			aLire.append(chemin+' : change le schéma des bases de dev, dire ce que chaque ligne lit et écrit, et ce qui la tient hors de la production')
+		elif CONFIGURE.search(chemin):
+			aLire.append(chemin+' : joué en production avec les droits de l\'équipe, sur toutes les bases, dire ce que chaque ligne lit et écrit')
+		elif SCHEMA.search(chemin):
+			aLire.append(chemin+' : schéma ou réglage joué en production avec les droits de l\'équipe, dire ce que chaque changement fait à la base')
+		elif CRON.search(chemin):
+			aLire.append(chemin+' : route de cron, jouée sans utilisateur sur toutes les structures, dire ce que chaque ligne ajoutée lit, écrit et envoie')
+		elif SCRIPT_SYSTEME.search(chemin):
+			aLire.append(chemin+' : script ou réglage du système, lancé hors de l\'application, dire qui le lance et ce qu\'il fait')
+		elif CODE.search(chemin) is None and FICHIER_CRONTAB.search(chemin):
+			aLire.append(chemin+' : crontab jouée en production avec les droits de l\'équipe, dire ce que chaque ligne lance')
+		elif CODE.search(chemin) is None:
+			aLire += [chemin+':'+str(numero)+' : ligne de crontab, jouée en production avec les droits de l\'équipe, dire ce qu\'elle lance' for numero, texte in textes.get(chemin, {}).items() if CRONTAB.match(texte)]
+			continue
+		else:
+			continue
+		entiers.add(chemin)
+
+	return refus, aLire, entiers
+
+
+def jugerTypes(touches, vus):
+	"""(refus, aLire) des fichiers que le reste du jugement ne lit pas, hors de `vus`, ceux qu'une autre ligne refuse ou
+	donne déjà à lire en entier : aucun fichier de la contribution n'entre sans une ligne au verdict."""
+
+	refus = []
+	aLire = []
+
+	for chemin in touches:
+		if DEPENDANCES.search(chemin) or SERVEUR_JS.search(chemin) or INTERDITS.search(chemin) or chemin in vus:
+			continue
+		if DEGUISES.search(chemin):
+			refus.append(chemin+' : code sous un nom que la liste ne juge pas, à nommer en .php, .js, .mjs ou .css')
+		elif chemin.endswith(JUGES) is False:
+			aLire.append(chemin+' : type que la liste ne juge pas, le lire en entier et dire ce qui le charge')
+
+	return refus, aLire
+
+
+def identifiantALire(nom):
+	return 'nom '+montrer(nom)+' hors de l\'ASCII, dire que '+', '.join('U+%04X' % ord(signe) for signe in dict.fromkeys(nom) if signe.isascii() is False)+' n\'imite aucune autre lettre, ou l\'écrire sans'
 
 
 def sorte(appel, rang):
@@ -965,10 +1529,10 @@ def jugerRappels(appel, table, rappels):
 	texte = appel.get('texte', appel['nom'])
 
 	if appel['forme'] == 'reservee':
-		return texte+', classe réservée au cadriciel'
+		return texte+', '+FAMILLES[table['reservee'][appel['nom']][1]]
 
 	if appel['forme'] == 'methode' and appel['nom'] in METHODES_REFUSEES:
-		return '->'+texte+'(), ouvre au XPath des fonctions qu\'il appelle par leur nom'
+		return '->'+texte+'(), '+METHODES_REFUSEES[appel['nom']]
 
 	if appel['forme'] == 'methode':
 		rangs = table['methode'].get(appel['nom'], set()) | rappels['methodes'].get(appel['nom'], set())
@@ -986,9 +1550,28 @@ def jugerRappels(appel, table, rappels):
 	return None
 
 
+def defineTest(racine, chemin, ligne):
+	"""La ligne `ligne` de `chemin`, lue sous `racine`, est la ligne de `DEFINE_TEST`, dans un test."""
+
+	if chemin.endswith('.t.php') is False:
+		return False
+
+	with open(os.path.join(racine, chemin), encoding='utf-8', errors='replace') as fichier:
+		lignes = fichier.read().split('\n')
+
+	return ligne <= len(lignes) and DEFINE_TEST.fullmatch(lignes[ligne - 1]) is not None
+
+
 def juger(patch, racine, liste, listeJs, internes=None, methodes=None):
-	"""(refus, aLire) : deux listes de lignes à imprimer. `internes` remplace `fonctions-php.txt`, et `methodes` les
-	lignes de `methodes-php.txt`."""
+	"""(refus, aLire) : deux listes de lignes à imprimer, sans un signe qu'un terminal exécuterait. `internes` remplace
+	`fonctions-php.txt`, et `methodes` les lignes de `methodes-php.txt`."""
+
+	refus, aLire = jugerPatch(patch, racine, liste, listeJs, internes, methodes)
+
+	return [montrer(ligne) for ligne in refus], [montrer(ligne) for ligne in aLire]
+
+
+def jugerPatch(patch, racine, liste, listeJs, internes, methodes):
 
 	if internes is None:
 		internes = charger(INTERNES)
@@ -997,16 +1580,30 @@ def juger(patch, racine, liste, listeJs, internes=None, methodes=None):
 		methodes = charger(METHODES)
 
 	internes = set(internes)
-	ajoutees, touches = lignesAjoutees(patch)
+	textes, touches = textesAjoutes(patch)
+	ajoutees = {chemin: list(lignes) for chemin, lignes in textes.items()}
+	retirees = lirePatch(patch)[2]
 	refus = [chemin+' : fichier de dépendances, une contribution publique n\'en ajoute ni n\'en change' for chemin in touches if DEPENDANCES.search(chemin)]
 	refus += [chemin+' : script lancé par le serveur, réservé à l\'équipe' for chemin in touches if SERVEUR_JS.search(chemin) and DEPENDANCES.search(chemin) is None]
 	refus += [chemin+' : outillage, configuration du serveur ou fichier que l\'export réécrit, réservé à l\'équipe' for chemin in touches if INTERDITS.search(chemin) and DEPENDANCES.search(chemin) is None]
 	refus += [chemin+' : fichier binaire, ou que le diff ne montre pas, une contribution n\'en ajoute ni n\'en change' for chemin in binaires(patch)]
 	refus += entetes(patch)
+	refus += retoursChariot(patch)
+	refus += balisesCourtes(textes)
 	php = {chemin: lignes for chemin, lignes in ajoutees.items() if chemin.endswith('.php') and DEPENDANCES.search(chemin) is None}
-	js = {chemin: lignes for chemin, lignes in ajoutees.items() if chemin.endswith('.js') and DEPENDANCES.search(chemin) is None and SERVEUR_JS.search(chemin) is None}
+	js = {chemin: lignes for chemin, lignes in ajoutees.items() if chemin.endswith(JAVASCRIPT) and DEPENDANCES.search(chemin) is None and SERVEUR_JS.search(chemin) is None}
 	css = {chemin: lignes for chemin, lignes in ajoutees.items() if chemin.endswith('.css') and DEPENDANCES.search(chemin) is None}
 	aLire = []
+
+	refusSignes, aLireSignes = jugerSignes(textes, touches)
+	refusProduction, aLireProduction, entiers = jugerProduction(textes, touches)
+	refusTypes, aLireTypes = jugerTypes(touches, entiers | set(binaires(patch)))
+	refus += refusSignes + refusProduction + refusTypes
+	aLire += aLireSignes + aLireProduction + aLireTypes
+
+	# Un lien de la copie ferait lire un fichier du poste : rien ne s'y ouvre, le refus est déjà rendu.
+	if liens(patch):
+		return refus, aLire
 
 	if js != {}:
 		refusJs, aLireJs = jugerJs(js, racine, listeJs)
@@ -1017,8 +1614,13 @@ def juger(patch, racine, liste, listeJs, internes=None, methodes=None):
 	refus += refusCss
 	aLire += aLireCss
 
-	if php == {}:
+	# Un fichier que la copie n'a pas est retiré, ou se refuse au relevé des lignes ajoutées.
+	changes = [chemin for chemin in sorted(textes.keys() | retirees.keys()) if chemin.endswith('.php') and DEPENDANCES.search(chemin) is None and os.path.isfile(os.path.join(racine, chemin))]
+
+	if php == {} and changes == []:
 		return refus, aLire
+
+	aLire += balisesExistantes(changes, textes, racine)
 
 	# La copie porte le patch : ses déclarations à rappel complètent la table avant le relevé.
 	declaresCopie, rappels = declarees(racine)
@@ -1031,6 +1633,7 @@ def juger(patch, racine, liste, listeJs, internes=None, methodes=None):
 	declares = set(releve['declarees']) | declaresCopie
 	permises = set(liste) | {nom for nom in declares - RETIREES - EXCLUES.keys() - internes if ecartee(nom) is None}
 	refus += releve['erreurs']
+	aLire += [nom['fichier']+':'+str(nom['ligne'])+' : '+identifiantALire(nom['nom']) for nom in releve['identifiants']]
 
 	if releve['fragments'] != [] or releve['litteraux'] != []:
 		permis, sources = permisJs(racine, listeJs)
@@ -1038,7 +1641,23 @@ def juger(patch, racine, liste, listeJs, internes=None, methodes=None):
 		refus += refusFragments
 		aLire += aLireFragments
 
-	for appel in releve['appels']:
+	refusAppels, aLireAppels = jugerAppels(releve['appels'], racine, permises, internes, table, rappels)
+	refus += refusAppels
+	aLire += aLireAppels
+
+	neufs, erreurs = reveilles(changes, textes, retirees, racine, table)
+	refus += [erreur for erreur in erreurs if erreur not in refus]
+	aLire += [ligne+', déjà là : la contribution en fait du code ou change ses arguments sans toucher sa ligne, dire ce qu\'il fait maintenant' for ligne in jugerAppels(neufs, racine, permises, internes, table, rappels)[0]]
+
+	return refus, aLire
+
+
+def jugerAppels(appels, racine, permises, internes, table, rappels):
+	"""(refus, aLire) des appels d'un relevé, chacun par sa ligne."""
+
+	refus, aLire = [], []
+
+	for appel in appels:
 
 		lieu = appel['fichier']+':'+str(appel['ligne'])
 
@@ -1056,6 +1675,8 @@ def juger(patch, racine, liste, listeJs, internes=None, methodes=None):
 
 		if appel['forme'] == 'fonction' and appel['nom'] in RETIREES:
 			refus.append(lieu+' : '+appel['nom']+'(), retirée d\'office')
+		elif appel['forme'] == 'fonction' and appel['nom'] == 'define' and defineTest(racine, appel['fichier'], appel['ligne']):
+			continue
 		elif appel['forme'] == 'fonction' and appel['nom'] in EXCLUES:
 			refus.append(lieu+' : '+appel['nom']+'(), '+EXCLUES[appel['nom']])
 		elif appel['forme'] == 'fonction' and appel['nom'] == 'server':
@@ -1149,6 +1770,7 @@ def listes(dossier):
 def commandeInternes():
 
 	version, fonctions = internes(PERIMETRE)
+	versionMethodes, lignes = methodesInternes()
 
 	with open(INTERNES, 'w', encoding='utf-8') as fichier:
 		fichier.write('# Écrit par liste_blanche.py internes, ne pas corriger à la main : '+str(len(fonctions))+' fonctions des extensions '+', '.join(PERIMETRE)+' de PHP '+version+', moins RETIREES, EXCLUES, ECARTEES et les fonctions à rappel hors de RAPPELS.\n')
@@ -1156,10 +1778,8 @@ def commandeInternes():
 
 	print(str(len(fonctions))+' fonctions écrites dans '+INTERNES+'.')
 
-	version, lignes = methodesInternes()
-
 	with open(METHODES, 'w', encoding='utf-8') as fichier:
-		fichier.write('# Écrit par liste_blanche.py internes, ne pas corriger à la main : méthodes et constructeurs à paramètre callable des classes que charge PHP '+version+', puis les classes réservées des extensions '+', '.join(RESERVEES)+'.\n')
+		fichier.write('# Écrit par liste_blanche.py internes, ne pas corriger à la main : méthodes et constructeurs à paramètre callable des classes que charge PHP '+versionMethodes+', puis les classes et interfaces réservées, de leur famille, des extensions '+', '.join(RESERVEES)+' et de RESERVEES_CLASSES.\n')
 		fichier.write('\n'.join(lignes)+'\n')
 
 	print(str(len(lignes))+' lignes écrites dans '+METHODES+'.')
@@ -1195,7 +1815,8 @@ def charger(chemin):
 
 def commandeJuger(patch, dossier):
 
-	with open(patch, encoding='utf-8') as fichier:
+	# `newline=''` garde un retour chariot seul, que `retoursChariot()` refuse : la lecture par défaut en ferait une ligne.
+	with open(patch, encoding='utf-8', newline='') as fichier:
 		refus, aLire = juger(fichier.read(), dossier, charger(LISTE), charger(LISTE_JS))
 
 	print(('Refusé, '+str(len(refus))+' ligne(s) :\n  '+'\n  '.join(refus)) if refus else 'Rien de refusé.')

@@ -43,3 +43,10 @@ Agaricus bisporus, souche blanche, cultivé en bac : une touffe de champignons d
 ## Jugement à l aveugle (lot 56, t5)
 
 2 juges sur 3 : un « champignon de Paris » sûr, un « pleurotes ou agarics » compté parce que l agaric est le champignon de Paris, un « pleurotes en bloc » non compté. Défauts nommés : chapeaux anguleux, pas de lames ni de pied net, silhouette en bloc.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les chapeaux sont des plaques à quatre ou cinq côtés posées sur la terre.
+- Trait retenu : trois boutons en boule fermée, à deux étages de facettes, et un chapeau ouvert sur son pied avec ses lames, sur une plaque de terre noire.
+- Triangles 59 avant, 87 après, maximum 88.
+- À savoir : quatre champignons, la fiche en demande cinq à sept : le plafond de 88 triangles ne permet pas un cinquième bouton rond.
+- Source : cette fiche, aucune photo mesurée.

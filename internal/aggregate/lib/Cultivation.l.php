@@ -70,6 +70,7 @@ class CultivationLib extends CultivationCrud {
 			->where('m2.online', TRUE)
 			->where('m2.variety', $ePlantVariety['id'])
 			->where('m1.online', TRUE)
+			->where('m1.structure', 'IN', CultivationFloorLib::get()->structures, if: CultivationFloorLib::get()->isLifted())
 			->where('m1.startAction', $action, if: $action !== NULL)
 			->where('m1.seedling', 'IN', self::SEEDLINGS_PLANTING, if: $action === Cultivation::PLANTING)
 			->getCollection(index: 'id');
@@ -82,7 +83,8 @@ class CultivationLib extends CultivationCrud {
 	 * Les seuls filtres posés ici sont ceux qui portent sur une colonne : ils
 	 * réduisent le volume rendu sans rien décider. Tout le reste — altitude,
 	 * mode, seuil de séries — se filtre à la lecture, dans
-	 * CultivationCropPlanLib, parce que ce sont des réglages.
+	 * CultivationCropPlanLib, parce que ce sont des réglages. La population d'un réseau, elle, se pose ici
+	 * (CultivationFloorLib::withNetwork()) : une culture hors d'elle ne doit sortir de la base pour aucun calcul.
 	 */
 	public static function getByPlant(\reference\Plant $ePlant, ?string $action, ?string $seedling = NULL): \Collection {
 
@@ -93,6 +95,7 @@ class CultivationLib extends CultivationCrud {
 			->select(self::getSelectionCropPlan())
 			->wherePlant($ePlant)
 			->whereOnline(TRUE)
+			->whereStructure('IN', CultivationFloorLib::get()->structures, if: CultivationFloorLib::get()->isLifted())
 			->whereStartAction($action, if: $action !== NULL)
 			->whereSeedling('IN', $seedlings, if: $action === Cultivation::PLANTING)
 			->getCollection(index: 'id');
@@ -123,6 +126,7 @@ class CultivationLib extends CultivationCrud {
 			])
 			->wherePlant($ePlant)
 			->whereOnline(TRUE)
+			->whereStructure('IN', CultivationFloorLib::get()->structures, if: CultivationFloorLib::get()->isLifted())
 			->group(['startAction', 'seedling'])
 			->getCollection();
 
@@ -164,6 +168,28 @@ class CultivationLib extends CultivationCrud {
 			Cultivation::model()->insert($cChunk);
 
 		}
+
+	}
+
+	/**
+	 * Celles de ces fermes qui ont au moins une culture dans le décompte servi.
+	 *
+	 * @param int[] $structures
+	 * @return int[]
+	 */
+	public static function getStructuresOnline(array $structures): array {
+
+		if($structures === []) {
+			return [];
+		}
+
+		return Cultivation::model()
+			->select('structure')
+			->whereStructure('IN', $structures)
+			->whereOnline(TRUE)
+			->group('structure')
+			->getColumn('structure')
+			->getIds();
 
 	}
 

@@ -251,5 +251,59 @@ class NumericInputTest extends \Test {
 
 	}
 
+	/** Hors d'une colonne, `convert()` lit une valeur reçue comme `build()` lit celle d'une colonne, ou la refuse. */
+	public function testConvert(): void {
+
+		$decimal = ['decimal', 'digits' => 10, 'decimal' => 2, 'min' => 0.0, 'max' => 100.0];
+
+		$cases = [
+			['float', '12,5', 12.5],
+			['float', '1 000,50', 1000.5],
+			['float', ' 12.5 ', 12.5],
+			['float', '-3', -3.0],
+			['float', 12, 12.0],
+			['float', 0.00003, 0.00003],
+			['int32', '1 000', 1000],
+			['?float', NULL, NULL],
+			[$decimal, '99,95', 99.95],
+		];
+
+		foreach($cases as [$mask, $written, $expected]) {
+
+			$value = $written;
+
+			$this->assertTrue(\Filter::convert($mask, $value), json_encode($mask).' lit '.json_encode($written));
+			$this->assertTrue($expected === $value, json_encode($mask).' lit '.json_encode($written).' comme '.json_encode($expected).', dans son type : '.json_encode($value));
+
+		}
+
+		$refused = [
+			['float', 'zz'],
+			['float', '12abc'],
+			['float', '12,5,1'],
+			['float', '1e3'],
+			['float', '1e400'],
+			['float', INF],
+			['float', ''],
+			['float', NULL],
+			['float', TRUE],
+			['float', FALSE],
+			['float', [12]],
+			['int32', '6,5'],
+			[$decimal, '100,01'],
+			[$decimal, '99,955'],
+		];
+
+		foreach($refused as [$mask, $written]) {
+
+			$value = $written;
+
+			$this->assertFalse(\Filter::convert($mask, $value), json_encode($mask).' refuse '.var_export($written, TRUE));
+			$this->assertFalse(is_float($value) and $value !== $written, 'une valeur refusée n\'est pas convertie : '.var_export($written, TRUE));
+
+		}
+
+	}
+
 }
 ?>

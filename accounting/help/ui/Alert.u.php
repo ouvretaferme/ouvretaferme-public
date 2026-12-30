@@ -9,7 +9,7 @@ class AlertUi {
 
 			'File::fileInvalid' => s("Le fichier n'a pas pu être lu."),
 			'File::fileTooBig' => s("Ce fichier dépasse {value} Mo.", \help\FileLib::MAX_SIZE / 1024 / 1024),
-			'File::notPdf' => s("Le bilan et le compte de résultat se déposent en PDF."),
+			'File::notPdf' => s("Déposez le bilan et le compte de résultat au format PDF."),
 			'File::name.check' => s("Le nom de ce fichier est trop long, raccourcissez-le avant de l'envoyer."),
 			'File::type.check', 'File::content.check' => s("Le fichier n'a pas pu être lu."),
 			'Message::content.check' => s("Écrivez votre message."),
@@ -21,7 +21,7 @@ class AlertUi {
 			'Year::accountingMode.check' => s("Choisissez la tenue des comptes de l'exercice."),
 			'Year::accountingType.check', 'Year::accountingType.chosen' => s("Choisissez le type de comptabilité de l'exercice."),
 			'Year::gaecFormat.check', 'Year::gaecFormat.required' => s("Indiquez s'il s'agit d'un GAEC total ou partiel."),
-			'Year::associates.check', 'Year::associates.required' => s("Indiquez le nombre d'associé·e·s du GAEC."),
+			'Year::associates.check', 'Year::associates.required' => s("Indiquez le nombre d'associés du GAEC."),
 			'Year::fec.missing' => s("Déposez le FEC de cet exercice."),
 			'Year::fec.invalid' => s("Veuillez choisir un fichier FEC valide."),
 			'Year::fecArchive.invalid' => s("Choisissez une archive .zip déposée sur un autre exercice."),

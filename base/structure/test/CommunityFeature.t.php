@@ -105,7 +105,7 @@ class CommunityFeatureTest extends \Test {
 	 * ⚠️ Le contrôle **écrit** au lieu de relire une ligne existante, et c'est ce qui le rend
 	 * capable d'échouer : les groupes du décor portent déjà leur ligne, et l'interroger ne dirait
 	 * rien de ce que `createForStructure()` décide aujourd'hui. La ligne est donc effacée puis
-	 * refaite dans la transaction, sur le modèle de `AccountingAiTest::testCreateForStructureSetsModelDefaults()`.
+	 * refaite dans la transaction.
 	 */
 	public function testStartFlagIsOnForCommunities(): void {
 

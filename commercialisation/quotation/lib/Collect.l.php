@@ -112,6 +112,7 @@ class CollectLib extends CollectCrud {
 			$cCollect = self::getByCommunity($eStructureCommunity);
 
 			self::fillAnswersUser($cCollect, self::getStructuresUser($eStructureCommunity, $eUser, $cCollect));
+			self::fillToFill($eStructureCommunity, $eUser, $cCollect);
 
 			return self::getVisibles($cCollect, FALSE);
 
@@ -445,6 +446,17 @@ class CollectLib extends CollectCrud {
 	 */
 	private static function getTargetStructures(\structure\Structure $eStructureCommunity): \Collection {
 
+		return self::getContributingStructures($eStructureCommunity)
+			->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['contributes']);
+
+	}
+
+	/**
+	 * Les fermes rattachées qui n'ont pas coupé leur contribution, celles sans atelier coté comprises : la collecte ne
+	 * les attend pas, et elles y comptent dès qu'elles ont donné des prix (`CommunityLib::isCounted()`).
+	 */
+	private static function getContributingStructures(\structure\Structure $eStructureCommunity): \Collection {
+
 		$cAffiliation = \structure\Affiliation::model()
 			->select([
 				'structureProducer' => ['type', 'isLegal', 'legalPostcode', 'legalCountry' => ['code']],
@@ -472,7 +484,7 @@ class CollectLib extends CollectCrud {
 
 		CommunityLib::fillContributes($cStructure);
 
-		return $cStructure->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['contributes']);
+		return $cStructure;
 
 	}
 
@@ -573,8 +585,15 @@ class CollectLib extends CollectCrud {
 
 		$eCollect->build(self::getPropertiesCreate(), $input);
 
+		$cSector = SectorLib::getByCommunity($eStructureCommunity);
+
+		// Relu à l'envoi : la dernière filière a pu être désactivée pendant que le formulaire était ouvert.
+		if($cSector->empty()) {
+			Collect::fail('sectorsDisabled');
+		}
+
 		$cCollectSection = self::buildSections($eCollect, $input);
-		$cCollectSector = self::buildSectors($eCollect, $input, SectorLib::getByCommunity($eStructureCommunity));
+		$cCollectSector = self::buildSectors($eCollect, $input, $cSector);
 
 		$fw->validate();
 
@@ -653,8 +672,8 @@ class CollectLib extends CollectCrud {
 	 *
 	 * Le même encodage rend « aucune filière » indistinguable de « toutes », d'où le refus :
 	 * l'absence de ligne étant le périmètre le plus large, laisser passer la liste vide
-	 * donnerait l'inverse exact du geste. Un réseau sans aucune filière n'est pas concerné,
-	 * l'égalité le prenant déjà pour « toutes ».
+	 * donnerait l'inverse exact du geste. Un réseau sans aucune filière active n'ouvre pas de
+	 * collecte (`open()`).
 	 */
 	private static function buildSectors(Collect $eCollect, array $input, \Collection $cSector): \Collection {
 
@@ -684,11 +703,50 @@ class CollectLib extends CollectCrud {
 
 	}
 
+	/**
+	 * La demande prend le verrou de la relance (`CommunityLib::remindQuotation()`) : `requestedAt` se
+	 * pose avant que les messages partent, et une relance qui passerait entre les deux écrirait aux
+	 * fermes dont la demande n'a pas encore laissé sa trace.
+	 */
 	public static function request(\structure\Structure $eStructureCommunity, Collect $eCollect): int {
 
 		if($eCollect->isOpen() === FALSE) {
 			throw new \NotExpectedAction('Collect is closed');
 		}
+
+		$fw = new \FailWatch();
+
+		$lock = 'quotation-request-'.$eCollect['id'];
+		$sent = 0;
+
+		\Cache::redis()->lock(
+			$lock,
+			function() use($eStructureCommunity, $eCollect, $lock, &$sent) {
+
+				// Cache::lock() ne rend pas la clé quand onSuccess lève : sans ce finally, un refus
+				// bloquerait la demande et la relance jusqu'à l'expiration du verrou.
+				try {
+
+					if(ResponseLib::checkAsk($eStructureCommunity, $eCollect)) {
+						$sent = self::requestLocked($eStructureCommunity, $eCollect);
+					}
+
+				} finally {
+					\Cache::redis()->delete($lock);
+				}
+
+			},
+			fn() => CommunityMail::fail('sendLocked'),
+			60
+		);
+
+		$fw->validate();
+
+		return $sent;
+
+	}
+
+	private static function requestLocked(\structure\Structure $eStructureCommunity, Collect $eCollect): int {
 
 		[$cStructure, $cResponse, $cInvitationPending] = self::applyScope($eCollect, ...self::getPopulations($eStructureCommunity));
 
@@ -768,6 +826,9 @@ class CollectLib extends CollectCrud {
 	 * `word` n'est pas dans `getPropertiesUpdate()`, que la reprise d'une collecte emploie
 	 * aussi : le mot s'écrit de la clôture à l'envoi du relevé, quand le nom et la description
 	 * ont déjà cessé de pouvoir l'être.
+	 *
+	 * Le verrou est celui de l'envoi (`CommunityLib::sendReport()`), comme pour `rebuild()` : le mot
+	 * écrit pendant que le relevé part ne serait pas celui que les fermes reçoivent.
 	 */
 	public static function updateWord(Collect $eCollect, array $input): void {
 
@@ -788,9 +849,65 @@ class CollectLib extends CollectCrud {
 		$eCollect['wordAt'] = $cleared ? NULL : \Clock::datetime();
 		$eCollect['wordBy'] = $cleared ? new \user\User() : \user\ConnectionLib::getOnline();
 
-		Collect::model()
-			->select(['word', 'wordAt', 'wordBy'])
-			->update($eCollect);
+		$lock = 'quotation-report-'.$eCollect['id'];
+
+		\Cache::redis()->lock(
+			$lock,
+			function() use($eCollect, $lock) {
+
+				// Comme dans `rebuild()` : sans ce finally, un échec bloquerait l'envoi et le mot
+				// jusqu'à l'expiration du verrou.
+				try {
+					self::updateWordLocked($eCollect);
+				} finally {
+					\Cache::redis()->delete($lock);
+				}
+
+			},
+			fn() => Collect::fail('wordLocked'),
+			60
+		);
+
+		$fw->validate();
+
+	}
+
+	private static function updateWordLocked(Collect $eCollect): void {
+
+		Collect::model()->beginTransaction();
+
+		try {
+
+			// La page a été lue avant le verrou : un envoi a pu partir depuis, et `reportedAt` ne se
+			// pose qu'à son dernier message. La ligne relue et les messages partis décident.
+			if(Collect::model()->reloadForUpdate($eCollect, ['reportedAt']) === FALSE) {
+				throw new \NotExistsAction('Collect');
+			}
+
+			$reportStarted = CommunityMail::model()
+				->whereCollect($eCollect)
+				->whereType(CommunityMail::REPORT)
+				->exists();
+
+			// Rien n'est écrit avant ce point : `commit()` ferme la transaction sans rien valider, là
+			// où `rollBack()` remettrait à zéro toute la pile de la connexion, appelant compris.
+			if($eCollect->isReported() or $reportStarted) {
+				Collect::model()->commit();
+				Collect::fail('wordSent');
+				return;
+			}
+
+			Collect::model()
+				->select(['word', 'wordAt', 'wordBy'])
+				->update($eCollect);
+
+		}
+		catch(\Exception $e) {
+			Collect::model()->rollBack();
+			throw $e;
+		}
+
+		Collect::model()->commit();
 
 	}
 
@@ -917,12 +1034,8 @@ class CollectLib extends CollectCrud {
 	}
 
 	/**
-	 * Les réglages du relevé d'une collecte face à ceux du réseau, pour le bloc qui les rappelle :
-	 * rend [réglage => [valeur, valeur du réseau, changé]].
-	 *
-	 * Une collecte qui n'a pas encore les siens lit ceux du réseau, hors `outside` qu'une collecte
-	 * gelée avant que ses réponses ne soient conservées porte déjà. Un réglage ne se dit changé que
-	 * tant que le relevé peut encore l'être : parti, il est ce que les fermes ont reçu.
+	 * Les réglages du relevé d'une collecte, par propriété. Une collecte qui n'a pas encore les siens lit ceux du
+	 * réseau, hors `outside` qu'une collecte gelée avant que ses réponses ne soient conservées porte déjà.
 	 */
 	public static function getSettings(Collect $eCollect, \structure\Community $eCommunity): array {
 
@@ -930,24 +1043,39 @@ class CollectLib extends CollectCrud {
 
 		foreach(self::SETTINGS as $property => $propertyCommunity) {
 
-			$network = $eCommunity[$propertyCommunity];
-
 			$own = (
 				$eCollect['minimum'] !== NULL or
 				($property === 'outside' and $eCollect['outside'] !== NULL)
 			);
 
-			$value = $own ? $eCollect[$property] : $network;
-
-			$settings[$property] = [
-				'value' => $value,
-				'network' => $network,
-				'changed' => ($eCollect->isReportStarted() === FALSE and $value !== $network),
-			];
+			$settings[$property] = $own ? $eCollect[$property] : $eCommunity[$propertyCommunity];
 
 		}
 
 		return $settings;
+
+	}
+
+	/**
+	 * Les fermes et les réponses sans compte du réseau dont les prix sont dans la copie de la collecte (`priced`), et
+	 * parmi elles celles qui n'y ont pas répondu (`reused`), leurs prix datant d'avant elle.
+	 *
+	 * Elles se lisent sur la copie et non sur les fermes que l'écran montre : une réponse que le réseau a retirée depuis
+	 * n'y est plus, et ses prix comptent toujours.
+	 */
+	public static function countContributors(Collect $eCollect): array {
+
+		[$cStructure, $cResponse] = CollectDailyLib::getContributors($eCollect);
+
+		$dates = array_merge(
+			array_column(self::getAnswersStructure($eCollect, $cStructure), 'answeredAt'),
+			array_values(CollectResponseLib::getAnswers($eCollect, $cResponse))
+		);
+
+		return [
+			'priced' => count($dates),
+			'reused' => count(array_filter($dates, fn(?string $date) => $date === NULL)),
+		];
 
 	}
 
@@ -1073,13 +1201,6 @@ class CollectLib extends CollectCrud {
 	}
 
 	/**
-	 * Le nombre de cotations qu'un relevé publie, sur l'un ou l'autre circuit.
-	 */
-	public static function countPublished(\Collection $cQuotation): int {
-		return $cQuotation->find(fn(Quotation $eQuotation) => $eQuotation['resultPrivate'] !== NULL or $eQuotation['resultPro'] !== NULL)->count();
-	}
-
-	/**
 	 * Terminer une collecte avant le jour de sa fin.
 	 *
 	 * `closedAt` n'est ni dans `getPropertiesCreate()` ni dans `getPropertiesUpdate()` : elle
@@ -1088,10 +1209,41 @@ class CollectLib extends CollectCrud {
 	 *
 	 * La clôture et l'arrêt des fermes sont atomiques : une collecte close sans ses fermes
 	 * arrêtées relirait celles du groupe jusqu'au gel de la nuit.
+	 *
+	 * La clôture prend le verrou de la demande et de la relance (`request()`,
+	 * `CommunityLib::remindQuotation()`) : une relance commencée avant elle irait jusqu'au bout et
+	 * écrirait aux fermes d'une collecte terminée.
 	 */
 	public static function close(Collect $eCollect): void {
 
 		$eCollect->expects(['id']);
+
+		$fw = new \FailWatch();
+
+		$lock = 'quotation-request-'.$eCollect['id'];
+
+		\Cache::redis()->lock(
+			$lock,
+			function() use($eCollect, $lock) {
+
+				// Cache::lock() ne rend pas la clé quand onSuccess lève : sans ce finally, un échec
+				// bloquerait la demande et la relance jusqu'à l'expiration du verrou.
+				try {
+					self::closeLocked($eCollect);
+				} finally {
+					\Cache::redis()->delete($lock);
+				}
+
+			},
+			fn() => Collect::fail('closeLocked'),
+			60
+		);
+
+		$fw->validate();
+
+	}
+
+	private static function closeLocked(Collect $eCollect): void {
 
 		$eCollect['closedAt'] = \Clock::datetime();
 
@@ -1115,10 +1267,11 @@ class CollectLib extends CollectCrud {
 	 * la collecte se lit ensuite sur elles (`applyScope()`), et un retrait du groupe ne lui retire
 	 * plus ni une ferme, ni sa réponse, ni ses prix.
 	 *
-	 * Seules les fermes qui transmettent leurs prix au groupe sont arrêtées : ce sont les seules
-	 * que la collecte attend, et les seules dont l'arrêté range les prix dans le groupe. La
-	 * collecte se relit sous verrou, périmètre compris, pour ne dépendre que de son identifiant :
-	 * une seconde exécution la trouve arrêtée et s'arrête là.
+	 * Seules les fermes qui comptent dans la collecte sont arrêtées (`CommunityLib::isCounted()`) : ce
+	 * sont les seules dont l'arrêté range les prix dans le groupe. Une ferme qui a confirmé sans avoir de
+	 * prix dans la collecte y est arrêtée sans réponse, comme elle se lisait la veille
+	 * (`getAnswersReader()`). La collecte se relit sous verrou, périmètre compris, pour ne dépendre que de
+	 * son identifiant : une seconde exécution la trouve arrêtée et s'arrête là.
 	 */
 	public static function arrest(Collect $eCollect): void {
 
@@ -1140,25 +1293,30 @@ class CollectLib extends CollectCrud {
 				return;
 			}
 
-			[$cStructure] = self::applyScope($eCollect, self::getTargetStructures($eCollect['community']), new \Collection(), new \Collection());
+			[$cStructure] = self::applyScope($eCollect, self::getContributingStructures($eCollect['community']), new \Collection(), new \Collection());
 
-			[$from, $until] = self::getWindow($eCollect);
+			self::fillCounted($eCollect, $cStructure, self::getAnswersReader($eCollect, $cStructure));
 
-			$confirmed = self::getConfirmations($cStructure, $from, $until);
+			$arrested = [];
 
-			foreach($cStructure as $eStructureProducer) {
+			foreach($cStructure->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['counted']) as $eStructureProducer) {
 
 				CollectStructureLib::create(new CollectStructure([
 					'collect' => $eCollect,
 					'structure' => $eStructureProducer,
-					'answeredAt' => $confirmed[$eStructureProducer['id']]['answeredAt'],
-					'automatic' => $confirmed[$eStructureProducer['id']]['automatic'],
+					'answeredAt' => $eStructureProducer['answeredAt'],
+					'automatic' => $eStructureProducer['answeredAutomatic'],
 				]));
+
+				$arrested[$eStructureProducer['id']] = [
+					'answeredAt' => $eStructureProducer['answeredAt'],
+					'automatic' => $eStructureProducer['answeredAutomatic'],
+				];
 
 			}
 
 			$eCollect['arrestedAt'] = \Clock::datetime();
-			$eCollect['arrested'] = $confirmed;
+			$eCollect['arrested'] = $arrested;
 
 			Collect::model()
 				->select(['arrestedAt'])
@@ -1690,13 +1848,10 @@ class CollectLib extends CollectCrud {
 	 *
 	 * Une réponse sans compte a répondu quand elle a envoyé ses prix par l'adresse de cette
 	 * collecte (`CollectResponse`), et pas par celle d'une autre ouverte le même jour. Une ferme
-	 * membre confirme depuis chez elle, pour tous ses réseaux à la fois : sa confirmation compte
-	 * pour chaque collecte dont la fenêtre en jours la couvre, deux collectes qui se suivent le
-	 * même jour comprises, `confirmedAt` n'ayant pas d'heure.
-	 *
-	 * Les filières bornent les prix comptés, jamais la confirmation : une validation du
-	 * formulaire écrit une ligne de `Submission` sans cotation (`SubmissionLib::confirm()`),
-	 * donc sans filière à laquelle la rattacher.
+	 * membre confirme depuis chez elle, pour tous ses réseaux à la fois : sa réponse est celle qu'elle
+	 * lit elle-même (`getAnswersReader()`), une confirmation dans la fenêtre avec au moins un prix dans
+	 * les filières de la collecte (décidé le 2026-12-24). Une collecte arrêtée garde les réponses
+	 * relevées à sa fin.
 	 *
 	 * `answeredAutomatic` dit qu'une ferme n'a répondu que par le suivi automatique
 	 * (`getConfirmations()`). Sans collecte, il n'y a pas de fenêtre où chercher une saisie, et
@@ -1729,7 +1884,7 @@ class CollectLib extends CollectCrud {
 
 		[, $until] = self::getWindow($eCollect);
 
-		$confirmed = self::getAnswersStructure($eCollect, $cStructure);
+		$confirmed = $eCollect->isArrested() ? self::getAnswersStructure($eCollect, $cStructure) : self::getAnswersReader($eCollect, $cStructure);
 		$created = CollectResponseLib::getAnswers($eCollect, $cResponse);
 
 		// `pricesNetwork` est déjà compté sur toutes les cotations du réseau au jour même :
@@ -1806,16 +1961,61 @@ class CollectLib extends CollectCrud {
 		}
 
 		return $cCollect->find(fn(Collect $eCollect) => (
-			$eCollect->isOpen() or
-			$eCollect['userAnswers']['answered'] > 0 or
-			$eCollect['requestedAt'] !== NULL or
-			$eCollect['reportedAt'] !== NULL
+			$eCollect->isListed() or
+			$eCollect['userAnswers']['answered'] > 0
 		));
 
 	}
 
 	/**
-	 * Les fermes que le lecteur a rattachées au réseau, par nom, dans la forme que lit le périmètre.
+	 * La page des relevés a-t-elle quelque chose à montrer à un membre : une collecte (`getVisibles()`), ou le réglage d'une
+	 * ferme qui transmet ses prix ? L'entrée du menu en dépend sur chaque écran du réseau : ce qui demande de lire les fermes
+	 * ne se lit que si aucune collecte ne se montre à tous.
+	 */
+	public static function hasVisible(\structure\Structure $eStructureCommunity, \user\User $eUser): bool {
+
+		$cCollect = Collect::model()
+			->select(['endsAt', 'closedAt', 'requestedAt', 'reportedAt'])
+			->whereCommunity($eStructureCommunity)
+			->getCollection();
+
+		if($cCollect->contains(fn(Collect $eCollect) => $eCollect->isListed())) {
+			return TRUE;
+		}
+
+		$structuresManaged = self::getStructuresManaged($eUser);
+
+		// Comme `getStructuresTransmitting()`, sans charger les fermes ni leur production
+		if(
+			$structuresManaged !== [] and
+			\structure\Affiliation::model()
+				->whereStructureCommunity($eStructureCommunity)
+				->whereStructureProducer('IN', $structuresManaged)
+				->whereContributesQuotation(TRUE)
+				->exists()
+		) {
+			return TRUE;
+		}
+
+		return (
+			$cCollect->notEmpty() and
+			self::getFilledByCommunity($eStructureCommunity, FALSE, $eUser)->notEmpty()
+		);
+
+	}
+
+	/** Les structures que le lecteur gère, qu'elles soient dans le réseau ou non. */
+	private static function getStructuresManaged(\user\User $eUser): array {
+
+		return \structure\MemberLib::getByUser($eUser)
+			->find(fn(\structure\Member $eMember) => $eMember->isAdmin())
+			->getKeys();
+
+	}
+
+	/**
+	 * Les fermes du lecteur dans le réseau, par nom, dans la forme que lit le périmètre : celles qu'il a rattachées et
+	 * celles qu'il gère, quel que soit le compte qui les a rattachées.
 	 *
 	 * `contributes` est celui de la ferme et non celui du rattachement du lecteur : un associé qui
 	 * transmet les prix pour elle suffit, comme dans `CommunityLib::getMembers()`, dont la lecture
@@ -1824,23 +2024,25 @@ class CollectLib extends CollectCrud {
 	 * S'y ajoutent les fermes arrêtées dans l'une de `$cCollect` et qui n'ont plus aucun
 	 * rattachement au groupe, marquées `affiliated` à FALSE : la collecte se lit sur ses fermes
 	 * arrêtées, et le membre la retrouve avec sa réponse. Un retrait efface le rattachement, et avec
-	 * lui le compte qui l'avait fait : la ferme se rend à qui la gère (`Member::isAdmin()`), le droit
-	 * que demande sa propre page des prix (`Structure::canManage()`), parce que la page d'une
-	 * collecte lui en montre les prix. Une ferme encore rattachée par un autre compte n'est pas
-	 * sortie : elle reste à ceux qui l'ont rattachée.
+	 * lui le compte qui l'avait fait : la ferme se rend à qui la gère.
 	 *
-	 * Chaque ferme rattachée porte `manageable`, le droit que demande la page où elle déclare sa
-	 * production (`Structure::canManage()`), vers laquelle la carte de la collecte mène une ferme
-	 * qui n'en a déclaré aucune. C'est le droit du compte connecté, qui suivra le lien et que la
-	 * page vérifiera, lu sur ses adhésions déjà chargées par la page (`MemberLib::getOnline()`).
+	 * Gérer une ferme (`manageable`) est le droit que demande sa propre page des prix (`Structure::canManage()`) : la page
+	 * d'une collecte lui en montre les prix.
 	 */
 	public static function getStructuresUser(\structure\Structure $eStructureCommunity, \user\User $eUser, \Collection $cCollect = new \Collection()): \Collection {
 
-		$cAffiliationUser = \structure\AffiliationLib::getByUser($eUser, $eStructureCommunity);
+		$structuresManaged = self::getStructuresManaged($eUser);
 
-		$cStructure = $cAffiliationUser->empty() ?
-			new \Collection() :
-			self::getStructuresAffiliated($eStructureCommunity, $cAffiliationUser->getKeys());
+		$structures = array_unique(array_merge(
+			\structure\AffiliationLib::getByUser($eUser, $eStructureCommunity)->getKeys(),
+			$structuresManaged
+		));
+
+		$cStructure = ($structures === []) ? new \Collection() : self::getStructuresAffiliated($eStructureCommunity, $structures);
+
+		foreach($cStructure as $eStructureProducer) {
+			$eStructureProducer['manageable'] = in_array($eStructureProducer['id'], $structuresManaged, TRUE);
+		}
 
 		$structuresArrested = [];
 
@@ -1848,35 +2050,10 @@ class CollectLib extends CollectCrud {
 			$structuresArrested += $eCollect['arrested'];
 		}
 
-		foreach($cStructure as $eStructureProducer) {
-			$eStructureProducer['manageable'] = $eStructureProducer->canManage();
-		}
-
-		if($structuresArrested === []) {
-			return $cStructure;
-		}
-
-		$structuresManaged = \structure\MemberLib::getByUser($eUser)
-			->find(fn(\structure\Member $eMember) => $eMember->isAdmin())
-			->getKeys();
-
-		$structuresArrestedManaged = array_values(array_diff(
+		$structuresDeparted = array_diff(
 			array_intersect(array_keys($structuresArrested), $structuresManaged),
 			$cStructure->getIds()
-		));
-
-		if($structuresArrestedManaged === []) {
-			return $cStructure;
-		}
-
-		$structuresAffiliated = \structure\Affiliation::model()
-			->select(['structureProducer'])
-			->whereStructureCommunity($eStructureCommunity)
-			->whereStructureProducer('IN', $structuresArrestedManaged)
-			->getColumn('structureProducer')
-			->getIds();
-
-		$structuresDeparted = array_diff($structuresArrestedManaged, $structuresAffiliated);
+		);
 
 		if($structuresDeparted === []) {
 			return $cStructure;
@@ -1891,6 +2068,7 @@ class CollectLib extends CollectCrud {
 
 			$eStructureProducer['department'] = self::getDepartment($eStructureProducer['legalCountry'], $eStructureProducer['legalPostcode']);
 			$eStructureProducer['contributes'] = FALSE;
+			$eStructureProducer['contributesQuotation'] = FALSE;
 			$eStructureProducer['affiliated'] = FALSE;
 			$eStructureProducer['manageable'] = TRUE;
 
@@ -1906,7 +2084,7 @@ class CollectLib extends CollectCrud {
 
 		$cAffiliation = \structure\Affiliation::model()
 			->select([
-				'structureProducer' => ['name', 'type', 'isLegal', 'legalPostcode', 'legalCountry' => ['code']],
+				'structureProducer' => ['name', 'type', 'producerType', 'isLegal', 'verifiedCountry', 'legalPostcode', 'legalCountry' => ['code']],
 				'contributes' => new \Sql('MAX(contributesQuotation)', 'bool'),
 			])
 			->whereStructureCommunity($eStructureCommunity)
@@ -1958,53 +2136,108 @@ class CollectLib extends CollectCrud {
 
 			[$cStructureScope] = self::applyScope($eCollect, $cStructure, new \Collection(), new \Collection());
 
-			$confirmed = self::getAnswersStructure($eCollect, $cStructure);
+			self::fillCounted($eCollect, $cStructure, self::getAnswersReader($eCollect, $cStructure));
 
 			foreach($cStructure as $eStructureProducer) {
 				$eStructureProducer['scoped'] = $cStructureScope->offsetExists($eStructureProducer['id']);
 				$eStructureProducer['excluded'] = in_array($eStructureProducer['id'], $eCollect['excluded']['structure'], TRUE);
-				$eStructureProducer['answeredAt'] = $confirmed[$eStructureProducer['id']]['answeredAt'];
-				$eStructureProducer['answeredAutomatic'] = $confirmed[$eStructureProducer['id']]['automatic'];
-				$eStructureProducer['answered'] = ($eStructureProducer['answeredAt'] !== NULL);
 			}
 
 			$eCollect['cStructureUser'] = $cStructure;
 
 			// Seule une ferme du périmètre qui transmet ses prix au réseau, et peut les saisir, est
 			// attendue (`CommunityLib::fillContributes()`) : les autres n'ont reçu aucune demande,
-			// et leur silence n'est pas une absence de réponse. Une ferme arrêtée les transmettait
-			// à la fin de la collecte, et c'est ce moment qui compte.
-			$eCollect['cStructureConcerned'] = $cStructure->find(fn(\structure\Structure $eStructureProducer) => ($eStructureProducer['scoped'] and ($eCollect->isArrested() or $eStructureProducer['contributes'])));
+			// et leur silence n'est pas une absence de réponse. Celle qui a répondu sans qu'on l'attende
+			// compte aussi (`CommunityLib::isCounted()`).
+			$eCollect['cStructureConcerned'] = $cStructure->find(fn(\structure\Structure $eStructureProducer) => ($eStructureProducer['scoped'] and $eStructureProducer['counted']));
 			$eCollect['cStructureAwaited'] = $eCollect->isOpen() ?
 				$eCollect['cStructureConcerned']->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['answered'] === FALSE) :
 				new \Collection();
 
-			// Une ferme sortie du groupe n'a pas de contribution à lire (`getStructuresUser()`).
-			$eCollect['cStructureUndeclared'] = $cStructure->find(fn(\structure\Structure $eStructureProducer) => ($eStructureProducer['scoped'] and $eStructureProducer['affiliated'] and $eStructureProducer['quotable'] === FALSE));
-
 			$eCollect['userAnswers'] = [
 				'scoped' => $cStructure->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['scoped'])->count(),
 				'concerned' => $eCollect['cStructureConcerned']->count(),
+				'stopped' => $cStructure->find(fn(\structure\Structure $eStructureProducer) => ($eStructureProducer['scoped'] and $eStructureProducer['contributesQuotation'] === FALSE))->count(),
 				'answered' => $eCollect['cStructureConcerned']->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['answered'])->count(),
 				'automatic' => $eCollect['cStructureConcerned']->find(fn(\structure\Structure $eStructureProducer) => ($eStructureProducer['answered'] and $eStructureProducer['answeredAutomatic']))->count(),
-				'unquotable' => $eCollect['cStructureUndeclared']->count(),
 			];
 
-			// La déclaration ne se propose que là où la collecte ouverte n'attend aucune ferme du
-			// lecteur, toutes faute de production : c'est la cause que sa carte lui dit
-			// (`CollectUi::getUserState()`).
-			$undeclaredOnly = (
-				$eCollect->isOpen() and
-				$eCollect['userAnswers']['concerned'] === 0 and
-				$eCollect['userAnswers']['scoped'] > 0 and
-				$eCollect['userAnswers']['unquotable'] === $eCollect['userAnswers']['scoped']
-			);
+		}
 
-			$eCollect['cStructureDeclarable'] = $undeclaredOnly ?
-				$eCollect['cStructureUndeclared']->find(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['manageable']) :
-				new \Collection();
+	}
+
+	/**
+	 * Pose sur chaque collecte `toFill`, si elle attend quelque chose du lecteur, et sur les collectes ouvertes ce qui les
+	 * empêche de demander un prix (`ResponseLib::fillMissing()`).
+	 *
+	 * Une collecte l'attend tant qu'une ferme du réseau qu'il gère n'a pas répondu. Sans ferme dans le réseau, elle
+	 * attend celle qu'il y ferait entrer en répondant, ou une réponse sans ferme, une seule
+	 * (`CollectResponseLib::fillAnsweredByEmail()`). Une ferme qui a arrêté de transmettre ses prix n'est pas attendue, ni
+	 * un membre de l'équipe du réseau qui n'a pas de ferme.
+	 */
+	private static function fillToFill(\structure\Structure $eStructureCommunity, \user\User $eUser, \Collection $cCollect): void {
+
+		$cStructure = self::getStructuresReader($eStructureCommunity, $eUser);
+
+		$isStaff = ($cStructure->empty() and \structure\MemberLib::getByUserAndStructure($eUser, $eStructureCommunity)->isStaff());
+		$hasAffiliated = $cStructure->contains(fn(\structure\Structure $eStructureProducer) => $eStructureProducer['sharing'] !== self::SHARING_NONE);
+
+		CollectResponseLib::fillAnsweredByEmail($eStructureCommunity, $eUser, $cCollect);
+
+		foreach($cCollect as $eCollect) {
+
+			$eCollect['toFill'] = FALSE;
+
+			if($eCollect->isOpen() === FALSE) {
+				continue;
+			}
+
+			ResponseLib::fillMissing($eStructureCommunity, $eCollect);
+
+			if($eCollect['missing'] !== NULL) {
+				continue;
+			}
+
+			if($cStructure->empty()) {
+				$eCollect['toFill'] = ($isStaff === FALSE and $eCollect['answeredByEmail'] === FALSE);
+				continue;
+			}
+
+			[$cStructureResponse] = self::splitStructures($eStructureCommunity, $eUser, $eCollect, $cStructure);
+
+			$eCollect['toFill'] = $cStructureResponse->contains(fn(\structure\Structure $eStructureProducer) => (
+				$eStructureProducer['answered'] === FALSE and
+				$eStructureProducer['sharing'] === ($hasAffiliated ? self::SHARING_ACTIVE : self::SHARING_NONE)
+			));
 
 		}
+
+	}
+
+	/**
+	 * La collecte qui attend encore quelque chose du lecteur une fois qu'il a répondu à `$eCollect`, celle qui finit la
+	 * première, vide quand aucune ne l'attend.
+	 */
+	public static function getNextToFill(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect): Collect {
+
+		$cCollect = self::getOpens(self::getByCommunity($eStructureCommunity));
+
+		self::fillToFill($eStructureCommunity, $eUser, $cCollect);
+
+		return $cCollect->find(fn(Collect $eCollectOpen) => ($eCollectOpen['toFill'] and $eCollectOpen->is($eCollect) === FALSE), limit: 1, default: new Collect());
+
+	}
+
+	/**
+	 * Les fermes que le lecteur gère et qui transmettent leurs prix au réseau, que leur production se relève ou non : une
+	 * ferme qui a retiré son dernier atelier coté garde de quoi arrêter.
+	 */
+	public static function getStructuresTransmitting(\structure\Structure $eStructureCommunity, \user\User $eUser): \Collection {
+
+		return self::getStructuresUser($eStructureCommunity, $eUser)->find(fn(\structure\Structure $eStructureProducer) => (
+			$eStructureProducer['manageable'] and
+			$eStructureProducer['contributesQuotation']
+		));
 
 	}
 
@@ -2012,10 +2245,13 @@ class CollectLib extends CollectCrud {
 	 * Pose sur chaque groupe de la ferme la collecte ouverte qui attend encore ses prix, celle qui
 	 * finit la première, vide quand aucune ne l'attend : l'écran de saisie le lui dit sur la carte
 	 * du groupe. Une ferme est attendue comme sur la carte de la collecte (`fillAnswersUser()`) :
-	 * dans le périmètre, contributrice, sans confirmation depuis l'ouverture. Un groupe dont les
-	 * relevés sont coupés n'attend rien, même s'il garde des collectes ouvertes.
+	 * dans le périmètre, contributrice, sans réponse à cette collecte (`getAnswersReader()`). Un groupe
+	 * dont les relevés sont coupés n'attend rien, même s'il garde des collectes ouvertes.
+	 *
+	 * `$cQuotation` porte les cotations de l'écran : une collecte qui n'en demande aucune ne s'y annonce pas, la ferme
+	 * confirmerait ses prix sans y répondre. Elle reste à remplir dans la liste du réseau, dont la grille porte les siennes.
 	 */
-	public static function fillAwaited(\structure\Structure $eStructure, \Collection $cStructureCommunity): void {
+	public static function fillAwaited(\structure\Structure $eStructure, \Collection $cStructureCommunity, \Collection $cQuotation): void {
 
 		foreach($cStructureCommunity as $eStructureCommunity) {
 
@@ -2036,7 +2272,10 @@ class CollectLib extends CollectCrud {
 
 			self::fillAnswersUser($cCollect, self::getStructuresAffiliated($eStructureCommunity, [$eStructure['id']]));
 
-			$eStructureCommunity['eCollectAwaited'] = $cCollect->find(fn(Collect $eCollect) => $eCollect['cStructureAwaited']->notEmpty(), limit: 1, default: new Collect());
+			$eStructureCommunity['eCollectAwaited'] = $cCollect->find(fn(Collect $eCollect) => (
+				$eCollect['cStructureAwaited']->notEmpty() and
+				ResponseLib::isAsking($eStructureCommunity, $eCollect, $cQuotation)
+			), limit: 1, default: new Collect());
 
 		}
 
@@ -2097,68 +2336,303 @@ class CollectLib extends CollectCrud {
 
 	}
 
-	/**
-	 * La ferme du lecteur au nom de laquelle la page commune d'une collecte ouverte saisit, vide quand
-	 * il n'en a aucune.
-	 *
-	 * Une ferme que la collecte attend (`fillAnswersUser()`) y compte déjà par ses propres prix : la
-	 * page commune les lui rend à modifier, et une réponse sans compte la compterait une seconde
-	 * fois. Le choix est celui de la carte de la collecte (`getStructureOwn()` puis
-	 * `getStructureInput()`, comme `community.p.php`), pour que « Saisir mes prix » et la page commune
-	 * visent la même ferme, mais parmi les seules fermes qui passent les portes de l'écriture de sa
-	 * page de prix (`doUpdatePrices`) : le compte la gère (`manageable`, `Structure::canManage()`),
-	 * elle cote (`quotable`, `Structure::acceptQuotation()`) et elle a consenti au partage
-	 * (`consentData`). Filtrer avant de choisir laisse passer une deuxième ferme éligible quand la
-	 * première ne l'est pas.
-	 */
-	public static function getStructureResponse(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect): \structure\Structure {
+	// Ce qu'une réponse change au partage de la ferme avec le réseau : rien, la reprise d'une contribution arrêtée, ou
+	// son entrée dans le réseau. La page le dit au-dessus de son bouton, et l'envoi le confirme (`ResponseLib::answerStructure()`).
+	const SHARING_ACTIVE = 'active';
+	const SHARING_STOPPED = 'stopped';
+	const SHARING_NONE = 'none';
 
-		if($eUser->empty() or $eCollect->empty() or $eCollect->isOpen() === FALSE) {
-			return new \structure\Structure();
+	/**
+	 * Les fermes du lecteur face à une collecte ouverte, en trois listes :
+	 * - celles au nom desquelles il répond, dans l'ordre où la page les propose : une ferme qui a déjà répondu, puis une
+	 *   ferme du réseau, puis une ferme qui y entrerait en répondant ;
+	 * - celles du réseau dont il est membre sans les administrer, et qu'une réponse sans compte compterait deux fois ;
+	 * - celles qu'il administre et que la collecte ne demande pas.
+	 *
+	 * Une ferme qui n'a pas encore dit où elle est, ou son mode de production, le dira en répondant (`missing`,
+	 * `ResponseLib::getMissing()`) : la collecte la demande tant qu'elle ne l'a pas dit, et `scoped` porte le jugement
+	 * sans cette tolérance, que l'envoi relit une fois ces réponses écrites.
+	 *
+	 * @return array{0: \Collection, 1: \Collection, 2: \Collection}
+	 */
+	public static function getStructuresResponse(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect): array {
+
+		if($eCollect->empty() or $eCollect->isOpen() === FALSE) {
+			return [new \Collection(), new \Collection(), new \Collection()];
 		}
 
-		$cCollect = new \Collection([$eCollect['id'] => $eCollect]);
+		return self::splitStructures($eStructureCommunity, $eUser, $eCollect, self::getStructuresReader($eStructureCommunity, $eUser));
 
-		self::fillAnswersUser($cCollect, self::getStructuresUser($eStructureCommunity, $eUser, $cCollect));
+	}
 
-		$cStructureConcerned = $eCollect['cStructureConcerned']->find(fn(\structure\Structure $eStructureProducer) => (
-			$eStructureProducer['manageable'] and
-			$eStructureProducer['quotable']
+	/**
+	 * Les fermes du lecteur qu'une collecte du réseau peut demander, celles du réseau dont il est membre et celles qu'il y
+	 * ferait entrer en répondant.
+	 *
+	 * Une ferme rattachée par un associé en est aussi : le rattachement est celui de la ferme, pas du compte qui l'a fait.
+	 * Une ferme de test, ou d'un pays que les relevés ne couvrent pas, n'en est pas.
+	 */
+	private static function getStructuresReader(\structure\Structure $eStructureCommunity, \user\User $eUser): \Collection {
+
+		if($eUser->empty()) {
+			return new \Collection();
+		}
+
+		$cMember = \structure\MemberLib::getByUser($eUser);
+
+		if($cMember->empty()) {
+			return new \Collection();
+		}
+
+		$cStructure = self::getStructuresAffiliated($eStructureCommunity, $cMember->getKeys());
+
+		foreach($cStructure as $eStructureProducer) {
+			$eStructureProducer['manageable'] = $cMember[$eStructureProducer['id']]->isAdmin();
+			$eStructureProducer['sharing'] = $eStructureProducer['contributesQuotation'] ? self::SHARING_ACTIVE : self::SHARING_STOPPED;
+		}
+
+		if($cMember->offsetExists($eStructureCommunity['id'])) {
+			$cStructure->mergeCollection(self::getStructuresShareable($eStructureCommunity, $eUser), reindex: FALSE);
+		}
+
+		foreach($cStructure as $eStructureProducer) {
+			$eStructureProducer['missing'] = ResponseLib::getMissing($eStructureProducer);
+		}
+
+		return $cStructure->find(fn(\structure\Structure $eStructureProducer) => (
+			$eStructureProducer['isLegal'] and
+			$eStructureProducer->isInstalled() and (
+				in_array('legalCountry', $eStructureProducer['missing'], TRUE) or
+				QuotationSetting::getCountry($eStructureProducer['legalCountry']->notEmpty() ? $eStructureProducer['legalCountry']['code'] : NULL) !== NULL
+			)
 		));
 
-		if($cStructureConcerned->empty()) {
-			return new \structure\Structure();
+	}
+
+	/**
+	 * Les fermes du lecteur (`getStructuresReader()`) dans les trois listes de `getStructuresResponse()`. Chacune porte sa
+	 * réponse, `answered` et `answeredAt`, que seule une ferme qui transmet ses prix au réseau peut avoir, et `confirmed`,
+	 * qui reste vrai de celle qui a vidé sa grille.
+	 */
+	private static function splitStructures(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect, \Collection $cStructure): array {
+
+		if($cStructure->empty()) {
+			return [new \Collection(), new \Collection(), new \Collection()];
 		}
 
-		// Le consentement est la seule porte que `getStructuresUser()` ne lit pas. Il se lit ferme par
-		// ferme, sur la ferme entière que son écriture recevra, comme sa page de prix le lit sur la
-		// sienne : c'est la garde d'une écriture, pas un agrégat entre structures.
-		$cStructureEligible = new \Collection();
-		$cStructureProducer = new \Collection();
+		self::fillScoped($eStructureCommunity, $eUser, $eCollect, $cStructure);
 
-		foreach($cStructureConcerned as $eStructureConcerned) {
+		$answers = self::getAnswersReader($eCollect, $cStructure);
 
-			$eStructureProducer = \structure\StructureLib::getById($eStructureConcerned['id']);
+		foreach($cStructure as $eStructureProducer) {
 
-			if($eStructureProducer['consentData'] === TRUE) {
-				$cStructureEligible[$eStructureConcerned['id']] = $eStructureConcerned;
-				$cStructureProducer[$eStructureProducer['id']] = $eStructureProducer;
+			$eStructureProducer['confirmed'] = $answers[$eStructureProducer['id']]['confirmed'];
+			$eStructureProducer['answeredAt'] = ($eStructureProducer['sharing'] === self::SHARING_ACTIVE) ? $answers[$eStructureProducer['id']]['answeredAt'] : NULL;
+			$eStructureProducer['answered'] = ($eStructureProducer['answeredAt'] !== NULL);
+
+			$eStructureProducer['rank'] = $eStructureProducer['answered'] ? 0 : match($eStructureProducer['sharing']) {
+				self::SHARING_ACTIVE => 1,
+				self::SHARING_STOPPED => 2,
+				self::SHARING_NONE => 3,
+			};
+
+		}
+
+		$cStructure->sort(['rank' => SORT_ASC, 'name' => SORT_ASC]);
+
+		return [
+			$cStructure->find(fn(\structure\Structure $eStructureProducer) => ($eStructureProducer['manageable'] and $eStructureProducer['asked'])),
+			$cStructure->find(fn(\structure\Structure $eStructureProducer) => (
+				$eStructureProducer['manageable'] === FALSE and
+				$eStructureProducer['asked'] and
+				$eStructureProducer['sharing'] === self::SHARING_ACTIVE
+			)),
+			$cStructure->find(fn(\structure\Structure $eStructureProducer) => ($eStructureProducer['manageable'] and $eStructureProducer['asked'] === FALSE)),
+		];
+
+	}
+
+	/**
+	 * Les fermes que le lecteur, membre du réseau, y ferait entrer en répondant.
+	 */
+	private static function getStructuresShareable(\structure\Structure $eStructureCommunity, \user\User $eUser): \Collection {
+
+		$cStructure = \structure\StructureLib::getShareableByUser($eUser, $eStructureCommunity);
+		$cCountry = \user\CountryLib::getAll();
+
+		foreach($cStructure as $eStructureProducer) {
+
+			if($eStructureProducer['legalCountry']->notEmpty()) {
+				$eStructureProducer['legalCountry'] = $cCountry[$eStructureProducer['legalCountry']['id']];
+			}
+
+			$eStructureProducer['department'] = self::getDepartment($eStructureProducer['legalCountry'], $eStructureProducer['legalPostcode']);
+			$eStructureProducer['contributes'] = TRUE;
+			$eStructureProducer['manageable'] = TRUE;
+			$eStructureProducer['sharing'] = self::SHARING_NONE;
+
+		}
+
+		CommunityLib::fillContributes($cStructure);
+
+		return $cStructure;
+
+	}
+
+	/**
+	 * Pose `scoped`, si la ferme est dans le périmètre de la collecte, et `asked`, qui lui laisse le bénéfice de ce
+	 * qu'elle n'a pas encore dit.
+	 */
+	private static function fillScoped(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect, \Collection $cStructure): void {
+
+		$cAffiliation = new \Collection();
+
+		// Un sous-groupe se lit sur les rattachements : une ferme qui entrerait dans le réseau y est jugée comme si le
+		// lecteur l'avait déjà rattachée
+		if($eCollect['cSection']->notEmpty()) {
+
+			$cAffiliation = \structure\AffiliationLib::getByCommunity($eStructureCommunity);
+
+			foreach($cStructure as $eStructureProducer) {
+
+				if($eStructureProducer['sharing'] === self::SHARING_NONE) {
+					$cAffiliation[] = new \structure\Affiliation([
+						'user' => $eUser,
+						'structureProducer' => $eStructureProducer,
+					]);
+				}
+
 			}
 
 		}
 
-		// La collecte vue par ses seules fermes éligibles, les deux listes que lisent les sélecteurs
-		// de la carte.
-		$eCollectEligible = new Collect([
-			'cStructureConcerned' => $cStructureEligible,
-			'cStructureUser' => $cStructureEligible,
-		]);
+		[$cStructureScope] = self::applyScope($eCollect, $cStructure, new \Collection(), new \Collection(), $cAffiliation);
 
-		$eCollectEligible['eStructureOwn'] = self::getStructureOwn($eCollectEligible);
+		foreach($cStructure as $eStructureProducer) {
 
-		$eStructureInput = self::getStructureInput($eCollectEligible);
+			$eStructureProducer['scoped'] = $cStructureScope->offsetExists($eStructureProducer['id']);
+			$eStructureProducer['asked'] = $eStructureProducer['scoped'];
 
-		return $eStructureInput->empty() ? $eStructureInput : $cStructureProducer[$eStructureInput['id']];
+			if($eStructureProducer['scoped'] or $eStructureProducer['missing'] === []) {
+				continue;
+			}
+
+			$eCollectKnown = clone $eCollect;
+
+			if($eStructureProducer['department'] === NULL and array_intersect(['legalCountry', 'legalPostcode'], $eStructureProducer['missing']) !== []) {
+				$eCollectKnown['departments'] = [];
+			}
+
+			if(in_array('organic', $eStructureProducer['missing'], TRUE)) {
+				$eCollectKnown['organic'] = Collect::ALL;
+			}
+
+			[$cStructureKnown] = self::applyScope($eCollectKnown, new \Collection([$eStructureProducer['id'] => $eStructureProducer]), new \Collection(), new \Collection(), $cAffiliation);
+
+			$eStructureProducer['asked'] = $cStructureKnown->notEmpty();
+
+		}
+
+	}
+
+	/**
+	 * La ferme au nom de laquelle la page saisit, parmi celles qui peuvent répondre (`getStructuresResponse()`) : celle
+	 * que la page nomme, sinon la première.
+	 */
+	public static function getStructureResponse(\Collection $cStructureResponse, ?int $structure = NULL): \structure\Structure {
+
+		if($cStructureResponse->empty()) {
+			return new \structure\Structure();
+		}
+
+		$eStructureResponse = ($structure !== NULL and $cStructureResponse->offsetExists($structure)) ?
+			$cStructureResponse[$structure] :
+			$cStructureResponse->first();
+
+		return \structure\StructureLib::getById($eStructureResponse['id'])
+			->merge($eStructureResponse->extracts(['sharing', 'missing', 'answered', 'answeredAt', 'confirmed']));
+
+	}
+
+	/**
+	 * Pose sur chaque ferme du lecteur sa réponse à la collecte (`getAnswersReader()`) et `counted`, si elle y compte
+	 * (`CommunityLib::isCounted()`). Une ferme arrêtée comptait à la fin de la collecte, et c'est ce moment qui vaut.
+	 *
+	 * Seuls les prix d'une ferme sans atelier coté qui a répondu décident de quelque chose : les autres ne se comptent
+	 * pas, et l'écran du membre n'en dit rien.
+	 */
+	private static function fillCounted(Collect $eCollect, \Collection $cStructure, array $answers): void {
+
+		foreach($cStructure as $eStructureProducer) {
+			$eStructureProducer['answeredAt'] = $answers[$eStructureProducer['id']]['answeredAt'];
+			$eStructureProducer['answeredAutomatic'] = $answers[$eStructureProducer['id']]['automatic'];
+			$eStructureProducer['answered'] = ($eStructureProducer['answeredAt'] !== NULL);
+		}
+
+		if($eCollect->isArrested()) {
+
+			foreach($cStructure as $eStructureProducer) {
+				$eStructureProducer['counted'] = array_key_exists($eStructureProducer['id'], $eCollect['arrested']);
+			}
+
+			return;
+
+		}
+
+		[, $until] = self::getWindow($eCollect);
+
+		$prices = CommunityLib::countPrices(
+			'structure',
+			$cStructure->find(fn(\structure\Structure $eStructureProducer) => (
+				$eStructureProducer['contributes'] === FALSE and
+				$eStructureProducer['contributesQuotation'] and
+				$eStructureProducer['answered']
+			)),
+			$until,
+			$eCollect['community'],
+			$eCollect
+		) + array_fill_keys($cStructure->getIds(), 0);
+
+		foreach($cStructure as $eStructureProducer) {
+			$eStructureProducer['pricesCollect'] = $prices[$eStructureProducer['id']];
+			$eStructureProducer['counted'] = CommunityLib::isCounted($eStructureProducer);
+		}
+
+	}
+
+	/**
+	 * La réponse de chaque ferme telle que qui la gère la lit : confirmée dans la fenêtre (`getAnswersStructure()`), avec au
+	 * moins un prix dans la collecte, donné ou confirmé depuis son ouverture tant qu'elle n'est pas arrêtée, à sa date
+	 * ensuite.
+	 *
+	 * Une ferme confirme pour toutes ses collectes à la fois, alors que la grille d'une collecte ne montre que les prix de
+	 * ses filières : sans ce prix, répondre à l'une fermerait les autres sans que la ferme les ait vues. `confirmed` rend
+	 * la confirmation, qu'il y ait un prix ou non.
+	 */
+	private static function getAnswersReader(Collect $eCollect, \Collection $cStructure): array {
+
+		$answers = self::getAnswersStructure($eCollect, $cStructure);
+
+		$cStructureConfirmed = $cStructure->find(fn(\structure\Structure $eStructureProducer) => $answers[$eStructureProducer['id']]['answeredAt'] !== NULL);
+
+		if($eCollect->isArrested()) {
+			$prices = ResultLib::countOwnByCollect($cStructureConfirmed, $eCollect);
+		} else {
+			[$from, $until] = self::getWindow($eCollect);
+			$prices = CommunityLib::countPrices('structure', $cStructureConfirmed, $until, $eCollect['community'], $eCollect, since: $from);
+		}
+
+		foreach($answers as $structure => $answer) {
+
+			$isConfirmed = ($answer['answeredAt'] !== NULL);
+
+			$answers[$structure] = ($isConfirmed and $prices[$structure] === 0) ?
+				['answeredAt' => NULL, 'automatic' => FALSE, 'confirmed' => TRUE] :
+				$answer + ['confirmed' => $isConfirmed];
+
+		}
+
+		return $answers;
 
 	}
 

@@ -8,7 +8,7 @@ namespace learning;
 class QuestionUi {
 
 	public function __construct() {
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 		\Asset::css('learning', 'learning.css');
 		\Asset::js('learning', 'learning.js');
 	}
@@ -50,7 +50,7 @@ class QuestionUi {
 					'data-ajax' => $posed ? '/learning/lesson:doUnposeQuiz' : '/learning/lesson:doPoseQuiz',
 					'post-id' => $eLesson['id'],
 					'disabled' => $locked,
-				], $posed, s("Le quiz valide la leçon"), s("La leçon se déclare suivie"));
+				], $posed, s("Le quiz valide la leçon"), s("Le stagiaire déclare la leçon suivie"));
 			$h .= '</div>';
 
 			if($locked) {
@@ -98,12 +98,13 @@ class QuestionUi {
 	}
 
 	/**
-	 * Les questions dans l'ordre du quiz, rangées à la poignée comme les fichiers, que la liste suit
-	 * au même gabarit. Le numéro se réécrit après un déplacement (`MainSort.renumber()`).
+	 * Les questions dans l'ordre du quiz, rangées à la poignée comme celles d'une inscription. Le rang
+	 * entier ouvre la question, que son panneau modifie et supprime. Le numéro se réécrit après un
+	 * déplacement (`MainSort.renumber()`).
 	 */
 	protected function getList(Lesson $eLesson, bool $posed): string {
 
-		$h = '<div class="util-table util-table-bordered learning-table-question mb-2'.($posed ? '' : ' color-muted').'" '.\main\SortUi::getAttributes('/learning/question:doUpdatePositions').' post-lesson="'.$eLesson['id'].'">';
+		$h = '<div class="util-table util-table-stack util-table-stack-line util-list-cards learning-table-question mb-2'.($posed ? '' : ' color-muted').'" '.\main\SortUi::getAttributes('/learning/question:doUpdatePositions').' post-lesson="'.$eLesson['id'].'">';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div></div>';
@@ -115,12 +116,12 @@ class QuestionUi {
 
 			foreach($eLesson['cQuestion'] as $eQuestion) {
 
-				$h .= '<div class="util-table-row" data-sort-id="'.$eQuestion['id'].'">';
-					$h .= '<div>'.\main\DesignUi::getDragHandle().'</div>';
-					$h .= '<div><a href="/learning/question:update?id='.$eQuestion['id'].'"><span data-sort-number="question">'.$eQuestion['number'].'</span>. '.encode($eQuestion['statement']).'</a></div>';
-					$h .= '<div class="color-muted">'.self::p('type')->values[$eQuestion['type']].'</div>';
-					$h .= '<div class="color-muted">'.($eQuestion['hasImage'] ? \Asset::icon('image') : '').'</div>';
-					$h .= '<div>'.$this->getActions($eQuestion).'</div>';
+				$h .= '<div class="util-table-row util-table-row-open util-table-stack-lead" data-sort-id="'.$eQuestion['id'].'">';
+					$h .= '<div class="learning-enrollment-question-handle">'.\main\DesignUi::getDragHandle().'</div>';
+					$h .= '<div><a href="'.self::urlUpdate($eQuestion).'"><span data-sort-number="question">'.$eQuestion['number'].'</span>. '.encode($eQuestion['statement']).'</a></div>';
+					$h .= '<div class="color-muted hide-sm-down">'.self::p('type')->values[$eQuestion['type']].'</div>';
+					$h .= '<div class="color-muted hide-sm-down">'.($eQuestion['hasImage'] ? \Asset::icon('image') : '').'</div>';
+					$h .= '<div class="text-end util-table-stack-action"><a href="'.self::urlUpdate($eQuestion).'">'.\Asset::icon('pencil').'</a></div>';
 				$h .= '</div>';
 
 			}
@@ -131,13 +132,27 @@ class QuestionUi {
 
 	}
 
-	protected function getActions(Question $eQuestion): string {
+	protected static function urlUpdate(Question $eQuestion): string {
+		return '/learning/question:update?id='.$eQuestion['id'];
+	}
 
-		$items = '<a href="/learning/question:update?id='.$eQuestion['id'].'" class="dropdown-item">'.s("Modifier la question").'</a>';
-		$items .= '<div class="dropdown-divider"></div>';
-		$items .= '<a data-ajax="/learning/question:doDelete" post-id="'.$eQuestion['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer cette question et les réponses des stagiaires ?").'" data-waiter>'.s("Supprimer la question").'</a>';
+	/**
+	 * Les boutons du panneau d'une question enregistrée : enregistrer, supprimer, et sous eux ce qui retient
+	 * la suppression, comme pour une leçon (`LessonUi::getActions()`). `origin`, posée par la page entière
+	 * seule, voyage par le geste.
+	 */
+	protected function getActions(string $submit, Question $eQuestion): string {
 
-		return \main\DesignUi::getGear($items, s("Question {value}", $eQuestion['number']));
+		if($eQuestion->holdsQuiz()) {
+
+			$h = \main\DesignUi::getActionBar($submit, '<span class="btn btn-outline-primary disabled">'.s("Supprimer la question").'</span>');
+			$h .= '<div class="util-annotation text-end mt-1">'.s("C'est la dernière question du quiz d'une formation publiée. Désactivez d'abord « Le quiz valide la leçon ».").'</div>';
+
+			return $h;
+
+		}
+
+		return \main\DesignUi::getActionBar($submit, '<a data-ajax="/learning/question:doDelete" post-id="'.$eQuestion['id'].'" post-origin="'.$eQuestion['origin'].'" class="btn btn-outline-primary" data-confirm="'.s("Supprimer cette question et les réponses des stagiaires ?").'" data-waiter>'.s("Supprimer la question").'</a>');
 
 	}
 
@@ -178,7 +193,7 @@ class QuestionUi {
 
 			$h .= $this->getFields($form, $eQuestion);
 
-			$h .= $form->group(content: $form->submit(s("Enregistrer")));
+			$h .= $form->group(content: $this->getActions($form->submit(s("Enregistrer")), $eQuestion));
 
 		$h .= $form->close();
 
@@ -328,14 +343,14 @@ class QuestionUi {
 					Question::SINGLE => s("Une seule"),
 					Question::MULTIPLE => s("Plusieurs"),
 				];
-				$d->attributes = ['columns' => 2, 'onchange' => 'LearningQuiz.changeType(this)'];
+				$d->attributes = ['columns' => 'pair', 'onchange' => 'LearningQuiz.changeType(this)'];
 				$d->required = TRUE;
 				break;
 
 			case 'explanation' :
 				$d->field = 'textarea';
 				$d->attributes = ['rows' => 3];
-				$d->after = \util\FormUi::info(s("Montrée au stagiaire une fois sa réponse validée."));
+				$d->after = \util\FormUi::info(s("Montrée au stagiaire avec la correction du quiz."));
 				break;
 
 		}

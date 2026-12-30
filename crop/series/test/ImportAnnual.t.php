@@ -116,6 +116,9 @@ class ImportAnnualTest extends \planning\HarvestFixtureTest {
 		$eTask = $this->createTask($eCultivation, ACTION_PLANTATION, Task::DONE, $origin.'-W45');
 		Task::model()->update($eTask, ['plannedWeek' => $origin.'-W44']);
 
+		// La série d'origine commence à sa plantation faite, en semaine 45
+		SeriesLib::recalculate($this->eStructure, $eSeries);
+
 		$action = $this->executePage('series/series:importAnnual', ['structure' => $this->eStructure['id'], 'season' => $season], 'GET');
 
 		if($this->assertTrue($action instanceof \ViewAction, 'la fenêtre s\'ouvre sur la saison '.$season.', '.get_class($action).' sur la structure '.$this->eStructure['id']) === FALSE) {
@@ -140,6 +143,27 @@ class ImportAnnualTest extends \planning\HarvestFixtureTest {
 		$this->assertEquals([$shift($origin.'-W44'), NULL, Task::TODO], [$eTaskCopy['plannedWeek'], $eTaskCopy['doneWeek'], $eTaskCopy['status']], 'la plantation de la copie, saison '.$season);
 		$this->assertEquals([$shift($season.'-W05'), $shift($season.'-W06')], $eCultivationCopy['harvestWeeksExpected'], 'la récolte attendue de la copie, saison '.$season);
 		$this->assertEquals($season, $eCultivationCopy['season'], 'la culture de la copie est sur la saison de destination');
+
+		// La pastille de la ligne dit la semaine de la copie, comme sa frise : celle que Dupliquer écrit
+		$cSeriesWritten = SeriesLib::duplicateCollection(
+			Series::model()->select(Series::getSelection())->whereId($eSeries)->getCollection(),
+			$season,
+			new \Collection([$this->requireAction(ACTION_PLANTATION)]),
+			1,
+			['name' => [$eSeries['id'] => ['Mâche écrite en '.$season]], 'taskInterval' => [$eSeries['id'] => [0]]],
+			FALSE
+		);
+
+		$eCultivationRead = Cultivation::model()->select('startWeek', 'startAction')->whereId($eCultivation['id'])->get();
+		$eCultivationWritten = Cultivation::model()->select('startWeek', 'startAction', 'season')->whereSeries('IN', $cSeriesWritten)->get();
+
+		$this->assertEquals([45, Cultivation::PLANTING], [$eCultivationRead['startWeek'], $eCultivationRead['startAction']], 'l\'originale commence à sa plantation faite, saison '.$origin);
+		$this->assertEquals([week_number($shift($origin.'-W44')), Cultivation::PLANTING], [$eCultivationWritten['startWeek'], $eCultivationWritten['startAction']], 'la copie écrite commence à sa plantation prévue, saison '.$season);
+		$this->assertEquals(
+			[$eCultivationWritten['startWeek'], $eCultivationWritten['startAction']],
+			[$eCultivationCopy['startWeek'], $eCultivationCopy['startAction']],
+			'la copie montrée commence comme la copie écrite, saison '.$season
+		);
 
 		$eTaskRead = Task::model()->select('plannedWeek', 'doneWeek', 'status')->whereId($eTask['id'])->get();
 		$this->assertEquals([$origin.'-W44', $origin.'-W45', Task::DONE], [$eTaskRead['plannedWeek'], $eTaskRead['doneWeek'], $eTaskRead['status']], 'l\'originale ne change pas en base, saison '.$season);

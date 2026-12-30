@@ -37,3 +37,8 @@ Plant adulte au potager, de la mi-saison au début de la tombaison : la touffe d
 - RHS, *Allium cepa (Aggregatum Group) 'Matador'* : https://www.rhs.org.uk/plants/173889/allium-cepa-aggregatum-group-matador/details (hauteur 0,1 à 0,5 m).
 - Temperate Plants Database, *Allium cepa aggregatum* : https://temperate.theferns.info/plant/Allium+cepa+aggregatum (feuilles d'environ 30 cm).
 - Le rapport hauteur sur largeur du bulbe (1,5 à 1,8) est mesuré sur photos de variétés demi-longues (Jermor, Longor), sans source chiffrée.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : quatre bulbes en goutte, écartés l'un de l'autre au col, deux cuivrés et deux rosés en alternance.
+- Trait 2 : dix tubes fins, deux ou trois par bulbe, ouverts en gerbe.
+- Sources : celles de cette fiche.

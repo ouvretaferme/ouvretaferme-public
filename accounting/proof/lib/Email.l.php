@@ -162,8 +162,12 @@ class EmailLib extends EmailCrud {
 			return new Email();
 		}
 
-		// Répondre au spam confirmerait l'adresse à qui l'a envoyé
-		if($item['SpamScore'] > ProofSetting::EMAIL_SPAM_SCORE) {
+		// Répondre au spam d'un inconnu lui confirmerait l'adresse. Un expéditeur connu de la structure l'a déjà, et une
+		// facture qu'il transfère peut dépasser la note
+		if(
+			$item['SpamScore'] > ProofSetting::EMAIL_SPAM_SCORE and
+			self::isSenderKnown($eEmail) === FALSE
+		) {
 			self::trace($item, \company\ProofEmailHistory::SPAM, $eProofAddress);
 			return new Email();
 		}
@@ -220,14 +224,14 @@ class EmailLib extends EmailCrud {
 			return new Email();
 		}
 
+		// Avant les justificatifs : la file peut traiter un relevé bancaire dès qu'il est écrit, et sa note ne se lit que
+		// dans la trace (`isSpam()`). Seul un e-mail importé laisse la sienne, sous le plafond du jour qui borne l'import ;
+		// une adresse expirée ou le plafond atteint, que rien ne borne, ont déjà leur ligne dans la structure
+		self::trace($item, NULL, $eProofAddress);
+
 		foreach($files as [$name, $content]) {
 			self::createProof($eEmail, $name, $content);
 		}
-
-		// Après les justificatifs, jamais avant : le rejeu de Brevo s'arrête à la ligne de l'e-mail. Seul un e-mail
-		// importé laisse sa trace, sous le plafond du jour qui borne l'import ; une adresse expirée ou le plafond
-		// atteint, que rien ne borne, ont déjà leur ligne dans la structure
-		self::trace($item, NULL, $eProofAddress);
 
 		return $eEmail;
 
@@ -257,6 +261,44 @@ class EmailLib extends EmailCrud {
 		} catch(\Throwable $e) {
 			\dev\ErrorPhpLib::handleException($e);
 		}
+
+	}
+
+	/**
+	 * L'expéditeur que la structure connaît : une personne de l'équipe, ou une adresse dont elle garde un justificatif reçu
+	 * par e-mail. Un membre qui ne peut pas déposer est connu aussi (décidé le 2026-12-26) : sous la note, l'e-mail de
+	 * n'importe qui est importé. La ligne de l'e-mail seule ne suffit pas, un inconnu en laisse une sans rien importer, à
+	 * une adresse expirée ou au-delà du plafond. Un justificatif mis à la corbeille ne compte plus.
+	 */
+	private static function isSenderKnown(Email $eEmail): bool {
+
+		if(\structure\MemberLib::isActiveByEmail($eEmail['fromEmail'], $eEmail['eStructure'])) {
+			return TRUE;
+		}
+
+		return Proof::model()
+			->join(Email::model(), 'm1.email = m2.id')
+			->where('m1.status', Proof::ACTIVE)
+			// Sans la casse mais à la lettre près, la colonne tenant `é` et `e` pour égaux. La table est parcourue en entier,
+			// aucun index ne servant sous LOWER() : seul un e-mail au-dessus de la note de spam le demande
+			->where(new \Sql('LOWER(m2.fromEmail) COLLATE utf8mb4_bin'), '=', mb_strtolower($eEmail['fromEmail']))
+			->exists();
+
+	}
+
+	/**
+	 * Vrai pour un e-mail importé au-dessus de la note de spam, parce que la structure connaît son expéditeur. Seul le
+	 * journal de la base commune garde la note : sans trace, l'e-mail vaut comme sous la note.
+	 */
+	public static function isSpam(Email $eEmail): bool {
+
+		$messageKey = Email::model()
+			->whereId($eEmail)
+			->getValue('messageKey');
+
+		$spamScore = \company\ProofEmailHistoryLib::getSpamScore($messageKey);
+
+		return ($spamScore !== NULL and $spamScore > ProofSetting::EMAIL_SPAM_SCORE);
 
 	}
 
@@ -481,7 +523,19 @@ class EmailLib extends EmailCrud {
 
 		}
 
-		ProofLib::create($eProof, $eFile, eEmail: $eEmail);
+		try {
+			ProofLib::create($eProof, $eFile, eEmail: $eEmail);
+		} catch(\FailAction $action) {
+
+			if($action->getFailWatch()->has('File::proof.deleted') === FALSE) {
+				throw $action;
+			}
+
+			// Le justificatif effacé à qui le fichier était rendu vient d'être supprimé : le fichier en fait un neuf.
+			// L'e-mail est déjà enregistré, un rejeu de Brevo ne le rapporterait pas
+			ProofLib::create($eProof, $eFile, eEmail: $eEmail);
+
+		}
 
 		$eEmail['cProof'][$eProof['id']] = $eProof;
 

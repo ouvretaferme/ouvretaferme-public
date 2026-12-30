@@ -19,7 +19,7 @@ de tracteur courante, réglées pour que le tracteur du bourg, posé à l'échel
 
 ## Traits qui le font reconnaitre, classés
 
-1. Une grande porte grise et pleine, plus large que haute, qui prend le pignon. Elle n'a ni vantaux ni rail.
+1. Une grande porte grise à lames horizontales, plus large que haute, qui prend le pignon. Elle n'a ni vantaux ni rail.
 2. Des murs enduits, lisses, sans planches.
 3. Un toit d'ardoise bas à deux pans, qui le sépare du hangar de tôle et de la tuile rouge d'une grange.
 
@@ -41,13 +41,18 @@ de tracteur courante, réglées pour que le tracteur du bourg, posé à l'échel
 
 ## Modèle
 
-`garage.js`, 208 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Engendré par le skill `3d-batiment` depuis la fiche qu'il
-embarque. Pignon de la porte vers +Z, emprise de 10,64 m avec les débords, 5,94 m de haut. Ancres :
+`garage.js`, 284 triangles, 6 couleurs, plafond d'un bâtiment 1 500. Généré par Blender depuis `garage.blend` (skill 3d). Pignon de la porte vers +Z, emprise de 10,64 m avec les débords, 5,94 m de haut. Ancres :
 - `porte` (milieu du seuil, au sol) : `[0, 0, 5]` ;
 - `porteCoin` (coin haut droit de l'ouverture) : `[2.7, 4.45, 5]`, d'où la scène lit 5,4 m de large et 4,45 m du sol au linteau ;
 - `enseigne` : `[0, 5.05, 5.24]` ;
 - `faitage` : `[0, 5.94, 0]`.
 
-La porte de garage n'a ni panneaux horizontaux ni encadrement. Le catalogue partagé de `base/scene/static/js/building.js` n'a pas
-de porte sectionnelle, et n'a pas non plus de dalle à poser devant la porte. Créer ces deux entrées touche le cadre commun à tous
-les bâtiments : cela reste à faire par une entrée du catalogue (skill `3d-batiment`, « Créer une entrée »).
+Le catalogue partagé de `base/scene/static/js/building.js` n'a pas de porte sectionnelle, ni de dalle à poser devant une porte :
+un bâtiment composé par le skill `3d-batiment` ne les a donc pas.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : la porte est un aplat gris sans lame ni encadrement, le toit est fait de deux plaques, le pignon arrière est nu.
+- Trait retenu : la porte sectionnelle à six lames dans son encadrement clair, une rampe du socle au sol, l'ardoise en six rangs par pan, la rive grise épaisse, la porte de service encadrée, une grille d'aération au pignon arrière.
+- Couleurs : les six d'avant. Les joints de la porte et la poignée sont en `ardoise`.
+- Triangles 208 avant, 284 après, maximum 312.
+- Source : cette fiche, aucune photo.

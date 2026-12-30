@@ -20,6 +20,23 @@ class MarketDeviceDraft extends MarketDeviceDraftElement {
 	}
 
 	/**
+	 * La ligne est la pierre tombale d'une vente enregistrée depuis le panneau de clôture
+	 * (MarketDeviceDraftLib::closeRecorded()). Une vente revenue au poste qui l'a donnée désigne aussi son propre poste,
+	 * mais elle attend d'y être prise (isTransferred()) ou y vit sous un `draft`.
+	 */
+	public function isRecorded(): bool {
+
+		$this->expects(['status', 'draft', 'marketDevice', 'transferredFrom']);
+
+		return (
+			$this['status'] === MarketDeviceDraft::OPEN and
+			$this['draft'] === NULL and
+			$this['transferredFrom']->is($this['marketDevice'])
+		);
+
+	}
+
+	/**
 	 * La vente retient la clôture de sa caisse et se transfère sur un autre appareil : son poste la tient ou va la
 	 * recevoir, et aucun de ses règlements n'est une carte passée au TPE, qui se rapproche de la vente sur le poste
 	 * qui l'a encaissée (MarketDeviceLib::buildContent()). Une ligne OPEN sans `draft` est une pierre tombale, qui

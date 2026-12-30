@@ -91,7 +91,11 @@ class SubscriptionRequestUi {
 
 			if($eSubscriptionRequest->assertAnswer()) {
 
-				$accept = $eSubscriptionRequest->assertAccept();
+				$accept = (
+					$eDistributionFirst->notEmpty() and
+					$eSubscriptionRequest->assertAccept() and
+					(($eSubscriptionRequest['type'] === SubscriptionRequest::CHANGE) ? $eSubscriptionRequest->isProductOffered() : $eSubscriptionRequest['cSaleBlocking']->empty())
+				);
 
 				$h .= '<div class="util-deck-band util-deck-band-doors util-deck-band-doors-'.($accept ? 2 : 1).'">';
 					if($accept) {
@@ -115,10 +119,10 @@ class SubscriptionRequestUi {
 	protected function getProducerChangeContent(SubscriptionRequest $eSubscriptionRequest): array {
 
 		$eSubscription = $eSubscriptionRequest['subscription'];
-		$offered = $eSubscriptionRequest['cContractProductOffered']->offsetExists($eSubscriptionRequest['product']['id']);
+		$offered = $eSubscriptionRequest->isProductOffered();
 
 		$values = [
-			'customer' => encode($eSubscription['customer']->getName()),
+			'customer' => encode($eSubscription['customerProducer']->getName()),
 			'product' => $offered ? ContractProductUi::getName($eSubscriptionRequest['cContractProductOffered'][$eSubscriptionRequest['product']['id']]) : encode($eSubscriptionRequest['product']['name'])
 		];
 
@@ -132,7 +136,8 @@ class SubscriptionRequestUi {
 	}
 
 	/**
-	 * L'annulation que le bureau demande en retirant l'adhérent de l'AMAP : les paniers qui ne seront
+	 * L'annulation que le bureau demande en retirant de l'AMAP l'adhérent ou le producteur, que le titre
+	 * dit (`SubscriptionRequest::retired`) à qui répond comme à qui lit seulement : les paniers qui ne seront
 	 * plus livrés, puis l'argent, comme sur la carte d'un changement de formule, sur ce que
 	 * `SubscriptionRequestLib::prepareCancel()` a posé. Accepter résilie, refuser rend la main au
 	 * bureau.
@@ -142,15 +147,23 @@ class SubscriptionRequestUi {
 		$eSubscription = $eSubscriptionRequest['subscription'];
 
 		$values = [
-			'amap' => encode($eSubscription['contract']['producer']['amap']['name']),
-			'customer' => encode($eSubscription['customer']->getName())
+			'customer' => encode($eSubscription['customerProducer']->getName()),
+			'producer' => encode($eSubscription['contract']['producer']['producer']['name'])
 		];
+
+		if($eSubscriptionRequest['retired'] !== SubscriptionRequest::PRODUCER) {
+			$title = s("{customer} ne fait plus partie de l'AMAP, qui demande d'annuler sa souscription", $values);
+		} else if($eSubscriptionRequest->canAnswer()) {
+			$title = s("Vous ne faites plus partie de l'AMAP, qui demande d'annuler la souscription de l'adhérent {customer}", $values);
+		} else {
+			$title = s("{producer} ne fait plus partie de l'AMAP, qui demande d'annuler la souscription de l'adhérent {customer}", $values);
+		}
 
 		return [
 			'person-dash',
-			s("{customer} ne fait plus partie de {amap}, qui demande d'annuler sa souscription", $values),
+			$title,
 			$this->getProducerCancelRows($eSubscriptionRequest),
-			s("Accepter l'annulation ? Vous résiliez la souscription et ne faites plus ses livraisons à venir.")
+			s("Accepter l'annulation ? Vous résiliez la souscription et ne livrez plus ses paniers à venir.")
 		];
 
 	}
@@ -166,9 +179,9 @@ class SubscriptionRequestUi {
 
 		return [
 			'person-dash',
-			s("{value} demande à arrêter sa souscription", encode($eSubscriptionRequest['subscription']['customer']->getName())),
+			s("{value} demande à arrêter sa souscription", encode($eSubscriptionRequest['subscription']['customerProducer']->getName())),
 			$this->getProducerCancelRows($eSubscriptionRequest),
-			s("Accepter l'arrêt ? Vous résiliez la souscription et ne faites plus ses livraisons à partir du {value}.", self::getDistributionDate($eSubscriptionRequest['eDistributionFirst']))
+			s("Accepter l'arrêt ? Vous résiliez la souscription et ne livrez plus ses paniers à partir du {value}.", self::getDistributionDate($eSubscriptionRequest['eDistributionFirst']))
 		];
 
 	}
@@ -176,7 +189,8 @@ class SubscriptionRequestUi {
 	/**
 	 * Ce que l'annulation ou l'arrêt retire à la saison, puis ce que la saison devient. Sans
 	 * distribution d'où partir, l'accord d'une annulation est refusé
-	 * (`SubscriptionRequestLib::cancelSubscription()`), et la carte le dit à la place des chiffres.
+	 * (`SubscriptionRequestLib::cancelSubscription()`), et la carte le dit à la place des chiffres. Une vente
+	 * qui ne change plus le refuse aussi, et la carte la nomme sous eux.
 	 */
 	protected function getProducerCancelRows(SubscriptionRequest $eSubscriptionRequest): string {
 
@@ -189,7 +203,7 @@ class SubscriptionRequestUi {
 		$eDistributionLast = $eSubscriptionRequest['eDistributionLast'];
 
 		$h = self::getProducerRow(
-			s("Livraisons déduites"),
+			s("Paniers déduits"),
 			($eDistributionFirst->is($eDistributionLast)) ?
 				s("le {date}", ['date' => \util\DateUi::numeric($eDistributionFirst['shopDate']['deliveryDate'], \util\DateUi::DATE)]) :
 				s("du {first} au {last}", ['first' => \util\DateUi::numeric($eDistributionFirst['shopDate']['deliveryDate'], \util\DateUi::DATE), 'last' => \util\DateUi::numeric($eDistributionLast['shopDate']['deliveryDate'], \util\DateUi::DATE)]),
@@ -197,9 +211,48 @@ class SubscriptionRequestUi {
 			\util\TextUi::money($eSubscriptionRequest['amountDeducted'])
 		);
 
+		foreach(self::getPostponedServed($eSubscriptionRequest['postponed']) as [$label, $served]) {
+			$h .= self::getProducerRow($label, '', NULL, $served);
+		}
+
 		$h .= self::getProducerRow(s("Montant du contrat"), '', \util\TextUi::money($eSubscriptionRequest['amountSeasonCurrent']), \util\TextUi::money($eSubscriptionRequest['amountSeasonCanceled']));
 
+		if($eSubscriptionRequest['cSaleBlocking']->notEmpty()) {
+			$h .= self::getProducerNoticeRow($eSubscriptionRequest->canAnswer()
+				? self::getSalesToRegularize($eSubscriptionRequest['cSaleBlocking'])
+				: AlertUi::getSalesByDate($eSubscriptionRequest['cSaleBlocking'], s("La demande ne peut pas être acceptée.")));
+		}
+
 		return $h;
+
+	}
+
+	/** Les ventes qui retiennent l'accord d'une annulation ou d'un arrêt, dites à qui les régularise. */
+	public static function getSalesToRegularize(\Collection $cSale): string {
+
+		return AlertUi::getSalesByDate($cSale, p(
+			"Régularisez-la d'abord pour accepter la demande.",
+			"Régularisez-les d'abord pour accepter la demande.",
+			$cSale->count()
+		));
+
+	}
+
+	/** Le produit demandé que le producteur a désactivé, dit à qui répond à la demande : seul qui gère le produit le réactive. */
+	public static function getProductDisabled(\structure\Structure $eStructureProducer): string {
+
+		return $eStructureProducer->canManage()
+			? s("Ce produit est désactivé. Réactivez-le pour accepter la demande.")
+			: s("Le producteur ne propose plus ce produit pour le moment.");
+
+	}
+
+	/** Le produit demandé que le contrat n'a plus : le geste qui l'y remet ne se dit qu'à qui il permet d'accepter. */
+	private static function getProductWithdrawn(SubscriptionRequest $eSubscriptionRequest): string {
+
+		return ($eSubscriptionRequest->assertAccept() and $eSubscriptionRequest->acceptProductBack())
+			? s("Le contrat ne propose plus ce produit. Remettez-le au contrat pour accepter la demande.")
+			: s("Le contrat ne propose plus ce produit.");
 
 	}
 
@@ -212,8 +265,15 @@ class SubscriptionRequestUi {
 		$eSubscription = $eSubscriptionRequest['subscription'];
 		$eDistributionFirst = $eSubscriptionRequest['eDistributionFirst'];
 
-		if($offered === FALSE or $eDistributionFirst->empty()) {
-			return $offered ? self::getDistributionOverRow() : self::getProducerNoticeRow(s("Le contrat ne propose plus ce produit."));
+		// Avant le produit : le remettre en vente ou au contrat ne permettrait plus l'accord
+		if($eDistributionFirst->empty()) {
+			return self::getDistributionOverRow();
+		}
+
+		if($offered === FALSE) {
+			return self::getProducerNoticeRow($eSubscriptionRequest->isProductDisabled()
+				? self::getProductDisabled($eSubscription['contract']['producer']['producer'])
+				: self::getProductWithdrawn($eSubscriptionRequest));
 		}
 
 		$eContractProduct = $eSubscriptionRequest['cContractProductOffered'][$eSubscriptionRequest['product']['id']];
@@ -221,7 +281,7 @@ class SubscriptionRequestUi {
 
 		$h = self::getProducerRow(
 			s("Produit"),
-			s("du {first} au {last}", ['first' => \util\DateUi::numeric($eDistributionFirst['shopDate']['deliveryDate'], \util\DateUi::DAY_MONTH), 'last' => \util\DateUi::numeric($eSubscriptionRequest['eDistributionLast']['shopDate']['deliveryDate'], \util\DateUi::DAY_MONTH)]),
+			s("du {first} au {last}", ['first' => \util\DateUi::numeric($eDistributionFirst['shopDate']['deliveryDate'], \util\DateUi::DAY_MONTH), 'last' => \util\DateUi::numeric($eSubscriptionRequest['eDistributionLast']['shopDate']['deliveryDate'], $eSubscriptionRequest['eDistributionLast']['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH)]),
 			self::getFormulaName($eSubscriptionRequest['eContractProductCurrent'], $eSubscription),
 			self::getFormulaName($eContractProduct, $eSubscription)
 		);
@@ -327,7 +387,7 @@ class SubscriptionRequestUi {
 				SubscriptionRequest::CANCEL => s("Refuser l'annulation"),
 				SubscriptionRequest::STOP => s("Refuser l'arrêt")
 			},
-			subTitle: encode($eSubscriptionRequest['subscription']['customer']->getName()),
+			subTitle: encode($eSubscriptionRequest['subscription']['customerProducer']->getName()),
 			body: $h
 		);
 
@@ -337,7 +397,7 @@ class SubscriptionRequestUi {
 	 * Sur la fiche de l'adhérent, la demande en attente quand il y en a une, puis ce qu'un changement
 	 * de formule accepté ou signé a fait de la souscription. Le titulaire et le second adhérent voient
 	 * la même demande, seul le titulaire la retire (arbitrage du 11/10, H8). Les gestes qui
-	 * ouvrent une demande sont dans la roue de la fiche (`SubscriptionUi::getMemberGear()`).
+	 * ouvrent une demande sont à côté de la fiche (`SubscriptionUi::getMemberActions()`).
 	 *
 	 * La demande en attente se lit sur l'arrêt préparé, qui existe pour tout contrat : le changement de
 	 * formule arrive vide pour une commande par date. L'arrêt sans effet s'y lit aussi, à la
@@ -403,7 +463,7 @@ class SubscriptionRequestUi {
 
 			if($eSubscriptionRequest['refusedReason'] !== NULL) {
 				$h .= '<div class="mt-1">';
-					$h .= '<div class="util-annotation">'.s("Le mot de {value}", $producer).'</div>';
+					$h .= '<div class="util-annotation">'.s("Motif du refus").'</div>';
 					$h .= \util\TextUi::multiline($eSubscriptionRequest['refusedReason']);
 				$h .= '</div>';
 			}
@@ -416,10 +476,10 @@ class SubscriptionRequestUi {
 
 	/**
 	 * L'annulation que le producteur a refusée, en tête de la fiche du bureau, qui l'a demandée en
-	 * retirant l'adhérent (`SubscriptionRequestLib::getRefusedCancelBySubscription()`), sur la forme du
+	 * retirant l'adhérent ou le producteur (`SubscriptionRequestLib::getRefusedCancelBySubscription()`), sur la forme du
 	 * refus que le producteur relit (`getRefusedProducer()`) : la date, jusqu'à quand la souscription
 	 * continue, puis le mot du producteur. Le refus clôt la demande : un constat, sans geste (décision du
-	 * 04/12, refus-sans-suite). Une résiliation reste dans la roue de la fiche.
+	 * 04/12, refus-sans-suite). La résiliation reste un geste de la fiche.
 	 */
 	protected function getRefusedCollective(Subscription $eSubscription, SubscriptionRequest $eSubscriptionRequest): string {
 
@@ -441,7 +501,7 @@ class SubscriptionRequestUi {
 
 			if($eSubscriptionRequest['refusedReason'] !== NULL) {
 				$h .= '<div class="mt-1">';
-					$h .= '<div class="util-annotation">'.s("Le mot de {value}", $producer).'</div>';
+					$h .= '<div class="util-annotation">'.s("Motif du refus").'</div>';
 					$h .= \util\TextUi::multiline($eSubscriptionRequest['refusedReason']);
 				$h .= '</div>';
 			}
@@ -500,8 +560,8 @@ class SubscriptionRequestUi {
 	 * glisse à la suivante (arbitrage du 11/10, H3), et l'accord la reprend telle
 	 * (`SubscriptionRequestLib::accept()`). Plus aucune date ouverte, c'est celle de la demande.
 	 *
-	 * L'annulation dit la date qu'elle a posée : le bureau l'a demandée en retirant l'adhérent de
-	 * l'AMAP, et l'adhérent la lit sans pouvoir la retirer (`SubscriptionRequest::acceptWithdraw()`).
+	 * L'annulation dit la date qu'elle a posée : le bureau l'a demandée en retirant de l'AMAP l'adhérent
+	 * ou le producteur, et l'adhérent la lit sans pouvoir la retirer (`SubscriptionRequest::acceptWithdraw()`).
 	 *
 	 * L'arrêt dit la date que son accord appliquerait, jamais une autre : celle que l'adhérent a
 	 * choisie, ou la première encore ouverte après elle quand la sienne ne l'est plus
@@ -535,8 +595,8 @@ class SubscriptionRequestUi {
 				SubscriptionRequest::CANCEL => s("{producer} n'a pas encore répondu à la demande d'annulation de cette souscription à partir du {date}.", $values),
 				SubscriptionRequest::STOP => s("{producer} n'a pas encore répondu à la demande d'arrêt de cette souscription à partir du {date}.", $values),
 				SubscriptionRequest::CHANGE => $withdraw
-					? s("Votre demande de changement pour le produit {product}, à partir du {date}, attend la réponse de {producer}.", $values + ['product' => encode($eSubscriptionRequest['product']['name'])])
-					: s("La demande de changement pour le produit {product}, à partir du {date}, attend la réponse de {producer}.", $values + ['product' => encode($eSubscriptionRequest['product']['name'])])
+					? s("{producer} n'a pas encore répondu à votre demande de changement pour le produit {product}, à partir du {date}.", $values + ['product' => encode($eSubscriptionRequest['product']['name'])])
+					: s("{producer} n'a pas encore répondu à la demande de changement pour le produit {product}, à partir du {date}.", $values + ['product' => encode($eSubscriptionRequest['product']['name'])])
 			};
 
 			if($withdraw) {
@@ -575,7 +635,7 @@ class SubscriptionRequestUi {
 	 */
 	public static function getStopIdle(SubscriptionRequest $eSubscriptionRequest): string {
 
-		return '<div class="util-block-info mb-2">'.s("L'arrêt demandé à partir du {date} ne déduit aujourd'hui aucune livraison. Cette demande n'attend aucune réponse et la souscription reste signée jusqu'à son terme, le {end}.", self::getStopIdleValues($eSubscriptionRequest)).'</div>';
+		return '<div class="util-block-info mb-2">'.s("Pour l'instant, aucun panier n'est à déduire pour l'arrêt demandé à partir du {date}. Il n'y a rien à répondre, et la souscription reste signée jusqu'à son terme, le {end}.", self::getStopIdleValues($eSubscriptionRequest)).'</div>';
 
 	}
 
@@ -587,7 +647,7 @@ class SubscriptionRequestUi {
 
 		$h = '<div class="util-block-info mb-2">';
 
-			$h .= s("L'arrêt demandé à partir du {date} ne déduit aujourd'hui aucune distribution. Votre souscription reste signée jusqu'à son terme, le {end}.", self::getStopIdleValues($eSubscriptionRequest));
+			$h .= s("Pour l'instant, aucun panier n'est à déduire pour l'arrêt demandé à partir du {date}. Votre souscription reste signée jusqu'à son terme, le {end}.", self::getStopIdleValues($eSubscriptionRequest));
 
 			if($eSubscriptionRequest->assertWithdraw()) {
 				$h .= self::getWithdraw($eSubscriptionRequest);
@@ -630,11 +690,13 @@ class SubscriptionRequestUi {
 		];
 
 		if($eDistributionFirst->empty()) {
-			$text = s("La dernière distribution de votre souscription est passée, le nouveau produit ne peut plus commencer.");
+			$text = s("La dernière distribution de votre souscription est passée, vous ne pouvez plus changer de produit.");
+		} else if($eSubscriptionRequest->isProductDisabled()) {
+			$text = s("Le producteur ne propose plus ce produit pour le moment, vous ne pouvez pas signer ce changement.");
 		} else if($change === []) {
-			$text = s("Le contrat ne propose plus ce produit, vous ne pouvez plus le signer.");
+			$text = s("Le contrat ne propose plus ce produit, vous ne pouvez plus signer ce changement.");
 		} else if($eSubscriptionRequest['placesFull']) {
-			$text = s("Le contrat n'a plus assez de places pour ce produit, vous ne pouvez pas le signer.");
+			$text = s("Le contrat n'a plus assez de places pour ce produit, vous ne pouvez pas signer ce changement.");
 		} else {
 			$text = s("À partir du {date}, {amount} pour le contrat", ['date' => self::getDistributionDate($eDistributionFirst), 'amount' => \util\TextUi::money($change['amountSeason'])]);
 		}
@@ -656,7 +718,7 @@ class SubscriptionRequestUi {
 	}
 
 	/**
-	 * Ce que l'annulation demandée au retrait de l'adhérent ferait, ou ce qui la retient quand la porte
+	 * Ce que l'annulation demandée au retrait de l'adhérent ou du producteur ferait, ou ce qui la retient quand la porte
 	 * la refuse (`SubscriptionRequest::acceptCancel()`).
 	 */
 	public static function getCancelOutcome(SubscriptionRequest $eSubscriptionRequest): string {
@@ -667,11 +729,11 @@ class SubscriptionRequestUi {
 		if($eSubscriptionRequest->acceptCancel() === FALSE) {
 
 			if($eSubscriptionRequest['eSubscriptionRequestWaiting']->notEmpty()) {
-				return s("Une demande attend déjà la réponse de {value}.", $producer);
+				return s("{value} n'a pas encore répondu à une autre demande.", $producer);
 			}
 
 			if($eSubscriptionRequest['eSubscriptionRequestAccepted']->notEmpty()) {
-				return s("Un changement de produit accepté attend la signature de l'adhérent.");
+				return s("L'adhérent n'a pas encore signé le changement de produit accepté.");
 			}
 
 			return s("Il ne reste aucune distribution de cette souscription à annuler.");
@@ -683,7 +745,7 @@ class SubscriptionRequestUi {
 			'date' => self::getDistributionDate($eSubscriptionRequest['eDistributionFirst'])
 		];
 
-		return s("Une demande à {producer}, à partir du {date}.", $values);
+		return s("Vous demanderez à {producer} l'annulation à partir du {date}.", $values);
 
 	}
 
@@ -699,7 +761,7 @@ class SubscriptionRequestUi {
 		];
 
 		$h = '<div class="util-block-info mb-2">';
-			$h .= s("Le produit {product} remplace cette souscription à partir du {date}.", $values);
+			$h .= s("Une nouvelle souscription au produit {product} remplace celle-ci à partir du {date}.", $values);
 			$h .= '<div class="mt-1">';
 				$h .= '<a href="'.$urlNew.'" class="btn btn-outline-primary btn-sm">'.s("Voir la nouvelle souscription").'</a>';
 			$h .= '</div>';
@@ -769,13 +831,17 @@ class SubscriptionRequestUi {
 			$h .= $form->dynamicGroup($eSubscriptionRequest, 'distribution');
 
 			$h .= '<dl class="util-presentation util-presentation-1 mb-2">';
-				$h .= '<dt>'.s("Distributions déduites").'</dt>';
+				$h .= '<dt>'.s("Paniers déduits").'</dt>';
 				$h .= '<dd>'.self::getStopBaskets($eSubscriptionRequest).'</dd>';
+				foreach(self::getPostponedServed($eSubscriptionRequest['postponed']) as [$label, $served]) {
+					$h .= '<dt>'.$label.'</dt>';
+					$h .= '<dd>'.$served.'</dd>';
+				}
 				$h .= '<dt>'.s("Montant du contrat").'</dt>';
 				$h .= '<dd><span class="util-strikethrough">'.\util\TextUi::money($eSubscriptionRequest['amountSeasonCurrent']).'</span> '.\util\TextUi::money($eSubscriptionRequest['amountSeasonCanceled']).'</dd>';
 				if($eSubscriptionRequest['wallet']) {
 					$h .= '<dt>'.s("Votre cagnotte").'</dt>';
-					$h .= '<dd>'.s("garde son solde chez {value}", $producer).'</dd>';
+					$h .= '<dd>'.s("son solde reste chez {value}", $producer).'</dd>';
 				}
 			$h .= '</dl>';
 
@@ -845,6 +911,28 @@ class SubscriptionRequestUi {
 		return p("Le nouveau prix vaut à partir du {date}, pour une distribution.", "Le nouveau prix vaut à partir du {date}, pour {value} distributions.", $eSubscriptionRequest['basketsAfter'], [
 			'date' => self::getDistributionDate($eSubscriptionRequest['eDistributionFirst'])
 		]);
+
+	}
+
+	/**
+	 * Les paniers reportés qu'une souscription sert encore après sa fin, une ligne par jour : « Panier reporté », « servi le
+	 * 25/02/2027 », ou « Paniers reportés », « 2 paniers, servis le 25/02/2027 ».
+	 *
+	 * @param string[] $deliveryDates un jour par panier (`SubscriptionDistributionLib::getPostponedAfter()`)
+	 * @return array<int, array{0: string, 1: string}> le libellé et sa valeur
+	 */
+	public static function getPostponedServed(array $deliveryDates): array {
+
+		$rows = [];
+
+		foreach(array_count_values($deliveryDates) as $deliveryDate => $baskets) {
+			$rows[] = [
+				p("Panier reporté", "Paniers reportés", $baskets),
+				p("servi le {date}", "{value} paniers, servis le {date}", $baskets, ['date' => \util\DateUi::numeric($deliveryDate, \util\DateUi::DATE)])
+			];
+		}
+
+		return $rows;
 
 	}
 

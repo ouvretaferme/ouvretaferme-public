@@ -608,5 +608,40 @@ class Ca12a_2025Test extends \Test {
 
 	}
 
+	/**
+	 * Les lignes 17 et 18 sont au montant des factures, avoirs non retranchés. Leur arrondi à l'euro se fait sur ce montant : arrondir
+	 * d'abord la taxe nette, puis ajouter l'avoir, remplissait 101 € pour 100,40 €.
+	 */
+	public function testInvoicesAreRoundedOnceWithTheirCreditNotes(): void {
+
+		foreach(['44566' => '0702', '44562' => '0703'] as $account => $field) {
+
+			foreach([
+				// taxe nette des avoirs, taxe des avoirs, ligne des factures, ligne 14
+				'100,40 € de factures et 5,70 € d\'avoir' => [94.7, 5.7, 100.0, 6.0],
+				'100,70 € de factures et 6,30 € d\'avoir' => [94.4, 6.3, 101.0, 6.0],
+				'100,50 € de factures et 5,00 € d\'avoir' => [95.5, 5.0, 101.0, 5.0],
+				'1,50 € de factures et 2,61 € d\'avoir' => [-1.11, 2.61, 2.0, 3.0],
+				'100,40 € de factures sans avoir' => [100.4, 0.0, 100.0, 0.0],
+				'100,60 € de factures sans avoir' => [100.6, 0.0, 101.0, 0.0],
+			] as $label => [$net, $creditNote, $invoices, $reversal]) {
+
+				$context = $this->context(taxes: [(string)$account => ['20' => $net]]) + ['deductibleTaxCredits' => ($creditNote > 0.0) ? [(string)$account => $creditNote] : []];
+				$data = $this->compute($context);
+
+				$this->assertEquals([$invoices, $reversal], [$data[$field], $data['0600']], $account.', '.$label);
+				$this->assertEquals(round($net + $creditNote, 2), $this->compute($context, [], 2)[$field], $account.', '.$label.', au centime');
+
+			}
+
+			// Une facture reçue et encore due s'ajoute aux factures enregistrées avant l'arrondi
+			$context = $this->context(taxes: [(string)$account => ['20' => 100.4]]) + ['purchaseRight' => ['period' => [(string)$account => ['20' => ['amount' => 5.3]]]]];
+
+			$this->assertEquals(106.0, $this->compute($context)[$field], $account.', 100,40 € de factures et 5,30 € de facture reçue');
+
+		}
+
+	}
+
 }
 ?>

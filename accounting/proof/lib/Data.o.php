@@ -42,6 +42,9 @@ class DataObserverLib {
 				'currency' => [\data\AnonymizeSetting::KEEP, 'code de devise'],
 				'text' => [\data\AnonymizeSetting::CLEAR, 'texte de la pièce, qui nomme tiers et personnes'],
 			],
+			'proof\\StatementIgnored' => [
+				'senderIban' => [\data\AnonymizeSetting::KEEP, 'début de l\'empreinte d\'une adresse et d\'un IBAN, trop court pour rendre l\'une ou l\'autre'],
+			],
 			'proof\\Suggestion' => [
 				'hash' => [\data\AnonymizeSetting::KEEP, 'empreinte hexadécimale, dont une suite de chiffres passe pour un téléphone ou un SIRET', [\data\AnonymizeSetting::RESIDUE_PHONE, \data\AnonymizeSetting::RESIDUE_SIRET]],
 			],

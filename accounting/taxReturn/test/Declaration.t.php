@@ -22,6 +22,8 @@ class DeclarationTest extends \account\AccountingTest {
 		'siret' => '12345678900012',
 		'startDate' => '2025-01-01',
 		'endDate' => '2025-12-31',
+		'isStartEditable' => TRUE,
+		'isEndEditable' => TRUE,
 	];
 
 	/**
@@ -642,7 +644,7 @@ class DeclarationTest extends \account\AccountingTest {
 	public function testCessationInPanel(): void {
 
 		$eStructure = new \structure\Structure(['id' => \structure\FixtureLib::F1]);
-		$eFinancialYear = new \financialYear\FinancialYear(['id' => 1, 'eDepositShown' => new Deposit()]);
+		$eFinancialYear = new \financialYear\FinancialYear(['id' => 1, 'legalCategory' => \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL, 'eDepositShown' => new Deposit()]);
 
 		$panel = function(array $entries, bool $isWritable, bool $isPdf) use($eStructure, $eFinancialYear): string {
 
@@ -661,6 +663,32 @@ class DeclarationTest extends \account\AccountingTest {
 		$this->assertDiffer($panel($creation, FALSE, FALSE), $panel($creation, TRUE, FALSE), 'une création, en saisie, ouvre le motif');
 		$this->assertEquals([FALSE, FALSE], $read($panel($creation, FALSE, TRUE)), 'au PDF, le motif d\'une création reste vide');
 		$this->assertEquals([FALSE, FALSE], $read($panel($creation, FALSE, FALSE)), 'en lecture seule aussi');
+
+	}
+
+	/**
+	 * L'aide de la clôture parle des associés et du liquidateur : une entreprise individuelle n'a que celle de l'ouverture.
+	 * Les deux autres formulaires ont leur cas dans Form2065 et dans Form2143Declaration.
+	 */
+	public function testHelpOfTheDates(): void {
+
+		$eStructure = new \structure\Structure(['id' => \structure\FixtureLib::F5]);
+
+		$read = function(int $legalCategory) use($eStructure): array {
+
+			$eFinancialYear = new \financialYear\FinancialYear(['id' => 1, 'plan' => \financialYear\FinancialYear::AGRICULTURAL, 'legalCategory' => $legalCategory, 'eDepositShown' => new Deposit()]);
+
+			$declaration = $this->compute($this->result(32787, NULL));
+			$declaration['isCompany'] = $eFinancialYear->isCompany();
+
+			$text = strip_tags(new DeclarationUi()->getPanel($eStructure, $eFinancialYear, $declaration, TRUE));
+
+			return [str_contains($text, 'votre activité a commencé'), str_contains($text, 'comptes du liquidateur')];
+
+		};
+
+		$this->assertEquals([TRUE, TRUE], $read(6598), 'une société a les deux aides');
+		$this->assertEquals([TRUE, FALSE], $read(\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL), 'une entreprise individuelle n\'a pas celle de la clôture');
 
 	}
 

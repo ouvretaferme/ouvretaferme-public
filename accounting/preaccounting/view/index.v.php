@@ -31,7 +31,7 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 	switch($data->tab) {
 
 		case 'product':
-			echo '<div data-step="'.$data->tab.'" class="stick-md util-overflow-md">';
+			echo '<div data-step="'.$data->tab.'">';
 				echo new \preaccounting\PreaccountingUi()->products(
 					$data->eStructure,
 					$data->cProduct,
@@ -51,7 +51,7 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 			break;
 
 		case 'export':
-			echo new \preaccounting\PreaccountingUi()->export($data->eStructure, $data->operations, $data->nSale, $data->nInvoice, $data->nCash, $data->cInvoice, $data->cWallet, $data->cCashMissingAccount, $data->search);
+			echo new \preaccounting\PreaccountingUi()->export($data->eStructure, $data->operations, $data->nSale, $data->nInvoice, $data->nCash, $data->cInvoice, $data->cWallet, $data->cCashExcluded, $data->cPaymentExcluded, $data->search);
 			break;
 	}
 

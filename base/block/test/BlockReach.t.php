@@ -38,8 +38,7 @@ class BlockReachTest extends \Test {
 	}
 
 	/**
-	 * Le script part par l'entrée standard de node, la commande ne se compose que de littéraux
-	 * (`ShellCommandSentinel`).
+	 * Sur un échec de node, que `evalNode()` compte, les clés que le cas lit valent NULL.
 	 */
 	private function reach(bool $composite): array {
 
@@ -95,23 +94,7 @@ class BlockReachTest extends \Test {
 			process.stdout.write(JSON.stringify({error, hidden: read.hidden, selected: classes.has("block-item-selected"), opened}));
 		';
 
-		$process = proc_open(['node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		$result = json_decode($output, TRUE);
-
-		$this->assertTrue(is_array($result), 'node rend son résultat : '.$output.$errors);
-
-		return $result ?? ['error' => $errors, 'hidden' => NULL, 'selected' => NULL, 'opened' => NULL];
+		return $this->evalNode($script) ?? ['error' => NULL, 'hidden' => NULL, 'selected' => NULL, 'opened' => NULL];
 
 	}
 

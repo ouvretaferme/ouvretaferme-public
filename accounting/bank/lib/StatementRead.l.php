@@ -712,6 +712,7 @@ class StatementReadLib {
 				'type' => $eCashflow['type'],
 				'amount' => (int)round($eCashflow['amount'] * 100),
 				'import' => $eCashflow['import']['id'],
+				'fingerprint' => $eCashflow['fingerprint'],
 			];
 		}
 
@@ -727,7 +728,8 @@ class StatementReadLib {
 	 * L'appariement se fait par passes d'écart de date croissant, chacune sur tous les mouvements encore libres :
 	 * au plus proche dans l'ordre du relevé, un mouvement du 1er prendrait l'opération du 2 que seul celui du 4
 	 * pouvait apparier, et laisserait ce dernier en attente à tort. À écart égal, l'ordre du relevé puis l'ordre
-	 * des candidats départagent.
+	 * des candidats départagent, après l'empreinte du libellé quand le mouvement en porte une : elle préfère sans
+	 * exiger, une banque changeant le libellé d'une même opération d'un export à l'autre.
 	 *
 	 * Un mouvement du jour de bord de deux relevés enchaînés ne s'apparie à rien du voisin (R-16g), quel que
 	 * soit l'écart : les deux portent chacun leur part de la journée. Un seul jeu de candidats sert à tous les
@@ -736,35 +738,43 @@ class StatementReadLib {
 	 * @param array<string, array> $movements par identifiant, avec `date`, `type` et `amount` en centimes, et `bookingDate` dès qu'un jour est enchaîné
 	 * @param array<int|string, array> $candidates de la même forme, avec `import` dès qu'un jour est enchaîné
 	 * @param array<string, int[]> $chained par jour de bord, les relevés enchaînés (getChained())
+	 * @param int $days l'écart de date admis
 	 * @return array<string, int|string|null> pour chaque mouvement, la clé de son équivalent ou NULL
 	 */
-	public static function getEquivalents(array $movements, array $candidates, array $chained = []): array {
+	public static function getEquivalents(array $movements, array $candidates, array $chained = [], int $days = self::EQUIVALENT_DAYS): array {
 
 		$equivalents = array_fill_keys(array_keys($movements), NULL);
 		$taken = [];
 
-		for($gap = 0; $gap <= self::EQUIVALENT_DAYS; $gap++) {
+		$hasFingerprint = array_filter(array_column($movements, 'fingerprint')) !== [];
 
-			foreach($movements as $key => $movement) {
+		for($gap = 0; $gap <= $days; $gap++) {
 
-				if($equivalents[$key] !== NULL) {
-					continue;
-				}
+			foreach($hasFingerprint ? [TRUE, FALSE] : [FALSE] as $sameFingerprint) {
 
-				$importsExcluded = ($chained === []) ? [] : ($chained[$movement['bookingDate']] ?? []);
+				foreach($movements as $key => $movement) {
 
-				foreach($candidates as $candidateKey => $candidate) {
+					if($equivalents[$key] !== NULL or ($sameFingerprint and $movement['fingerprint'] === NULL)) {
+						continue;
+					}
 
-					if(
-						isset($taken[$candidateKey]) === FALSE and
-						($importsExcluded === [] or in_array($candidate['import'], $importsExcluded, TRUE) === FALSE) and
-						$candidate['type'] === $movement['type'] and
-						$candidate['amount'] === $movement['amount'] and
-						self::getGap($candidate, $movement) === $gap
-					) {
-						$equivalents[$key] = $candidateKey;
-						$taken[$candidateKey] = TRUE;
-						break;
+					$importsExcluded = ($chained === []) ? [] : ($chained[$movement['bookingDate']] ?? []);
+
+					foreach($candidates as $candidateKey => $candidate) {
+
+						if(
+							isset($taken[$candidateKey]) === FALSE and
+							($importsExcluded === [] or in_array($candidate['import'], $importsExcluded, TRUE) === FALSE) and
+							$candidate['type'] === $movement['type'] and
+							$candidate['amount'] === $movement['amount'] and
+							($sameFingerprint === FALSE or $candidate['fingerprint'] === $movement['fingerprint']) and
+							self::getGap($candidate, $movement) === $gap
+						) {
+							$equivalents[$key] = $candidateKey;
+							$taken[$candidateKey] = TRUE;
+							break;
+						}
+
 					}
 
 				}
@@ -774,6 +784,169 @@ class StatementReadLib {
 		}
 
 		return $equivalents;
+
+	}
+
+	/**
+	 * Range les mouvements d'un OFX sur les jours déjà couverts. Ceux d'un jour de relevé PDF, réputé complet, sont
+	 * écartés (R-16c). Ceux d'un jour synchronisé le sont quand le compte porte déjà l'opération, sous son identifiant
+	 * ou par un équivalent (R-16), et attendent sinon qu'on les tranche (R-16d). Une opération supprimée ne vaut pas
+	 * équivalent : son mouvement se propose de nouveau, sauf sur un exercice clos, où elle ne se rétablit pas.
+	 *
+	 * Deux lignes d'un même fichier sont deux mouvements : celles des jours couverts s'apparient ensemble, pour que
+	 * chacune prenne sa propre opération, et l'opération d'une ligne des jours libres n'est l'équivalent d'aucune autre.
+	 *
+	 * @param array<string, array> $entriesStatement par identifiant, de la forme des mouvements en attente
+	 * @param array<string, array> $entriesSynchronized de même
+	 * @param list<string> $fitids les identifiants des autres lignes du fichier
+	 * @return array{list<string>, array<string, array>, list<int|string>} les identifiants écartés, les mouvements en
+	 * attente, puis les candidats déjà pris, qu'un mouvement en attente ne doit pas prendre à son tour au geste
+	 */
+	public static function matchCovered(BankAccount $eBankAccount, Import $eImport, array $entriesStatement, array $entriesSynchronized, array $fitids): array {
+
+		$entries = $entriesStatement + $entriesSynchronized;
+
+		if($entriesSynchronized === []) {
+			return [array_column($entries, 'fitid'), [], []];
+		}
+
+		$candidates = self::getCandidates($eBankAccount, $entries, $eImport);
+
+		$cCashflow = Cashflow::model()
+			->select(['id', 'fitid', 'date', 'status'])
+			->whereAccount($eBankAccount)
+			->whereFitid('IN', array_merge(array_column($entries, 'fitid'), $fitids))
+			->getCollection();
+
+		$unmatched = $entries;
+		$paired = [];
+
+		foreach($cCashflow as $eCashflow) {
+
+			if($eCashflow['status'] !== Cashflow::DELETED or $eCashflow->acceptUndoDelete() === FALSE) {
+				unset($unmatched[$eCashflow['fitid']]);
+			}
+
+			if(isset($candidates[$eCashflow['id']])) {
+				$paired[] = $eCashflow['id'];
+				unset($candidates[$eCashflow['id']]);
+			}
+
+		}
+
+		$equivalents = self::getEquivalents($unmatched, $candidates);
+		$paired = array_merge($paired, array_values(array_filter($equivalents, fn(int|string|null $equivalent) => $equivalent !== NULL)));
+
+		$pending = array_filter(array_intersect_key($entriesSynchronized, $unmatched), fn(array $entry) => $equivalents[$entry['fitid']] === NULL);
+
+		return [array_column(array_diff_key($entries, $pending), 'fitid'), $pending, $paired];
+
+	}
+
+	/**
+	 * Les opérations reçues que le compte porte déjà par un autre fichier OFX, sous un autre identifiant : la banque en
+	 * change d'un export à l'autre, et la synchronisation a les siens. Elles s'apparient une pour une aux opérations de
+	 * ces fichiers (`getEquivalents()`), sur les jours qu'ils couvrent : une seconde dépense du même montant, absente du
+	 * premier fichier, reste à importer. Une opération hors de la période reçue n'est l'équivalent que d'une
+	 * opération du même jour : absente de ce qui arrive parce qu'elle le précède, elle y cacherait une dépense du même
+	 * montant faite dans les jours voisins.
+	 *
+	 * Un identifiant reconnu le reste (`recognized` du résultat de l'import) : la période d'une synchronisation avance
+	 * chaque jour, et l'opération qu'elle a reconnue en sort avant celle que la banque date du lendemain.
+	 *
+	 * Une dépense de carte à débit différé n'est pas distinguée des opérations du compte : elle peut être prise pour une
+	 * opération synchronisée du même montant, à trois jours au plus.
+	 *
+	 * @param \Collection $cCashflow Les opérations qui vont entrer
+	 * @param list<string> $fitids Les identifiants de tout ce qui est reçu : une opération déjà importée sous l'un d'eux n'est l'équivalent d'aucune autre
+	 * @param list<int|string> $paired Les opérations déjà prises (`matchCovered()`)
+	 * @return array<string, int> l'opération déjà importée, par identifiant reçu
+	 */
+	public static function getRecognized(BankAccount $eBankAccount, Import $eImport, \Collection $cCashflow, array $fitids, array $paired = []): array {
+
+		$periods = ImportLib::getFileCovered($eBankAccount, $eImport);
+
+		if($periods === [] or $cCashflow->empty()) {
+			return [];
+		}
+
+		$movements = [];
+
+		foreach($cCashflow as $eCashflow) {
+			if($eCashflow['date'] !== NULL) {
+				$movements[$eCashflow['fitid']] = [
+					'amount' => (int)round($eCashflow['amount'] * 100),
+					'fingerprint' => CashflowLib::getFingerprint($eCashflow),
+					'day' => $eCashflow['bookingDate'] ?? $eCashflow['date'],
+				] + $eCashflow->extracts(['date', 'bookingDate', 'type']);
+			}
+		}
+
+		if($movements === []) {
+			return [];
+		}
+
+		$received = [substr($eImport['startDate'], 0, 10), substr($eImport['endDate'], 0, 10)];
+		$days = array_column($movements, 'day');
+
+		$recognized = array_intersect_key(
+			ImportLib::getRecognizedBetween($eBankAccount, $eImport, min($received[0], ...$days), max($received[1], ...$days)),
+			$movements
+		);
+
+		if($recognized !== []) {
+
+			$cCashflowRecognized = Cashflow::model()
+				->select(['id', 'type', 'amount'])
+				->whereId('IN', array_values($recognized))
+				->whereAccount($eBankAccount)
+				->getCollection(NULL, NULL, 'id');
+
+			// Une banque qui réordonne sa journée donne l'identifiant d'une opération à une autre
+			$recognized = array_filter($recognized, fn(int $cashflow, int|string $fitid) => (
+				$cCashflowRecognized->offsetExists($cashflow) and
+				$cCashflowRecognized[$cashflow]['type'] === $movements[$fitid]['type'] and
+				(int)round($cCashflowRecognized[$cashflow]['amount'] * 100) === $movements[$fitid]['amount']
+			), ARRAY_FILTER_USE_BOTH);
+
+		}
+
+		$movements = array_diff_key($movements, $recognized);
+
+		if($movements === []) {
+			return $recognized;
+		}
+
+		$imports = array_column($periods, 'import');
+		$candidates = array_diff_key(
+			array_filter(self::getCashflowCandidates($eBankAccount, ...self::getWindow($movements)), fn(array $candidate) => in_array($candidate['import'], $imports, TRUE)),
+			array_flip($paired),
+			array_flip($recognized)
+		);
+
+		foreach(CashflowLib::getByFitids($eBankAccount, $fitids) as $eCashflow) {
+			unset($movements[$eCashflow['fitid']], $candidates[$eCashflow['id']]);
+		}
+
+		$isEquivalent = fn(?int $equivalent) => $equivalent !== NULL;
+
+		// Hors de la période que déclare son fichier, une opération n'en dit pas les jours voisins : les dépenses d'une
+		// carte à débit différé datent du mois d'avant. Elle ne s'apparie qu'au même jour.
+		$recognized += array_filter(self::getEquivalents($movements, $candidates, days: 0), $isEquivalent);
+
+		$movements = array_filter(
+			array_diff_key($movements, $recognized),
+			fn(array $movement) => ImportLib::getCovering($movement['day'], $periods) !== NULL
+		);
+		$candidates = array_filter(
+			array_diff_key($candidates, array_flip($recognized)),
+			fn(array $candidate) => (
+				($candidate['bookingDate'] ?? $candidate['date']) >= $received[0] and
+				($candidate['bookingDate'] ?? $candidate['date']) <= $received[1]
+			)
+		);
+
+		return $recognized + array_filter(self::getEquivalents($movements, $candidates), $isEquivalent);
 
 	}
 
@@ -1442,25 +1615,65 @@ class StatementReadLib {
 			$entries = array_intersect_key($eImportLocked->getPending(), array_flip($fitids));
 
 			$periodsCovered = ImportLib::getCovered($eBankAccount, $eImportLocked);
-			$chained = self::getChained($periodsCovered, json_decode($eImportLocked['raw'], TRUE));
+			$chained = self::getChainedOf($eImportLocked, $periodsCovered);
 
 			$covered = array_filter($entries, fn(array $entry) => ImportLib::getCovering($entry['bookingDate'], $periodsCovered, $chained[$entry['bookingDate']] ?? []) !== NULL);
 
-			$equivalents = self::getEquivalents($covered, self::getCandidates($eBankAccount, $covered, $eImportLocked), $chained) + array_fill_keys(array_keys($entries), NULL);
+			// Deux lignes d'un même fichier sont deux mouvements : une opération qu'il a importée ne vaut pas équivalent, ni
+			// celle qu'une autre ligne a prise au geste ou, pour un OFX, à l'import
+			$candidates = array_filter(
+				array_diff_key(self::getCandidates($eBankAccount, $covered, $eImportLocked), array_flip($result['paired'] ?? [])),
+				fn(array $candidate) => $candidate['import'] !== $eImportLocked['id']
+			);
+			$equivalents = self::getEquivalents($covered, $candidates, $chained) + array_fill_keys(array_keys($entries), NULL);
 
 			$cThirdParty = \thirdParty\ThirdPartyLib::getAll(new \Search());
 			$cCashflow = new \Collection();
 			$matched = [];
 
+			// L'opération supprimée du même fichier garde l'identifiant de la banque, unique dans le compte : c'est elle qui revient
+			$cCashflowDeleted = ($entries === []) ? new \Collection() : Cashflow::model()
+				->select(['id', 'fitid', 'date', 'status', 'import'])
+				->whereAccount($eBankAccount)
+				->whereFitid('IN', array_column($entries, 'fitid'))
+				->whereStatus(Cashflow::DELETED)
+				->getCollection(NULL, NULL, 'fitid');
+
+			$importsRestored = [];
+
+			// L'exercice a pu être clos depuis l'import : rien n'est encore écrit, le geste entier est refusé
+			foreach($cCashflowDeleted as $eCashflowDeleted) {
+
+				if($equivalents[$eCashflowDeleted['fitid']] === NULL and $eCashflowDeleted->acceptUndoDelete() === FALSE) {
+					Import::model()->commit();
+					\Fail::log('Import::pendingClosed');
+					return [];
+				}
+
+			}
+
 			foreach($entries as $fitid => $entry) {
 
 				unset($result['pending'][$fitid]);
 
-				if($equivalents[$fitid] === NULL) {
+				if($equivalents[$fitid] === NULL and $cCashflowDeleted->offsetExists($fitid)) {
+
+					$eCashflow = $cCashflowDeleted[$fitid];
+					$eCashflow['status'] = Cashflow::WAITING;
+
+					CashflowLib::update($eCashflow, ['status']);
+					\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASHFLOW_UNDELETE, $eCashflow);
+
+					$result['alreadyImported'][] = $entry['fitid'];
+					$result['paired'][] = $eCashflow['id'];
+					$importsRestored[] = $eCashflow['import']['id'];
+
+				} else if($equivalents[$fitid] === NULL) {
 					$cCashflow->append(self::getCashflow($entry, $eImportLocked, $eBankAccount, $cThirdParty));
 				} else {
 					$matched[$fitid] = $entry;
-					$result['coveredBy'] = self::addCovered($result['coveredBy'], self::getEntryCovered($entry, $periodsCovered, $chained));
+					$result['paired'][] = $equivalents[$fitid];
+					$result = self::addCoveredEntry($eImportLocked, $result, self::getEntryCovered($entry, $periodsCovered, $chained));
 				}
 
 			}
@@ -1490,6 +1703,11 @@ class StatementReadLib {
 
 		}
 
+		// Une opération rétablie reste celle de l'import qui l'avait apportée
+		foreach(array_unique($importsRestored) as $import) {
+			\preaccounting\SuggestionLib::calculateSuggestionsByStructure($eStructure, $import);
+		}
+
 		return $matched;
 
 	}
@@ -1514,7 +1732,7 @@ class StatementReadLib {
 			$result = $eImportLocked['result'];
 
 			$periodsCovered = ImportLib::getCovered($eBankAccount, $eImportLocked);
-			$chained = self::getChained($periodsCovered, json_decode($eImportLocked['raw'], TRUE));
+			$chained = self::getChainedOf($eImportLocked, $periodsCovered);
 
 			foreach(array_intersect_key($eImportLocked->getPending(), array_flip($fitids)) as $fitid => $entry) {
 
@@ -1525,7 +1743,7 @@ class StatementReadLib {
 				if($entry['import'] === NULL) {
 					$result['ignored'][$fitid] = $entry;
 				} else {
-					$result['coveredBy'] = self::addCovered($result['coveredBy'], $entry);
+					$result = self::addCoveredEntry($eImportLocked, $result, $entry);
 				}
 
 			}
@@ -1557,6 +1775,23 @@ class StatementReadLib {
 
 	}
 
+	/** Seul un relevé PDF porte une lecture, donc des soldes qui s'enchaînent à ceux d'un autre (R-16g). */
+	private static function getChainedOf(Import $eImport, array $periodsCovered): array {
+		return ($eImport['source'] === Import::PDF) ? self::getChained($periodsCovered, json_decode($eImport['raw'], TRUE)) : [];
+	}
+
+	private static function addCoveredEntry(Import $eImport, array $result, array $entry): array {
+
+		if($eImport['source'] === Import::PDF) {
+			$result['coveredBy'] = self::addCovered($result['coveredBy'], $entry);
+		} else {
+			$result['covered'][] = $entry['fitid'];
+		}
+
+		return $result;
+
+	}
+
 	/**
 	 * Le compte d'abord, l'import ensuite, dans l'ordre de write() : un geste sur un mouvement en attente
 	 * s'écrit après un relevé ou une synchronisation en cours sur le même compte, et voit ce qu'ils ont
@@ -1574,7 +1809,7 @@ class StatementReadLib {
 		$eImportLocked = Import::model()
 			->select(['id', 'account', 'source', 'status', 'result', 'raw'])
 			->whereId($eImport['id'])
-			->whereSource(Import::PDF)
+			->whereSource('IN', [Import::PDF, Import::OFX])
 			->whereStatus('IN', [Import::FULL, Import::PARTIAL, Import::NONE])
 			->getForUpdate();
 
@@ -1588,10 +1823,13 @@ class StatementReadLib {
 
 	private static function updatePending(Import $eImport, array $result): void {
 
-		// Un relevé lu avant R-16i ne porte pas la clé
-		$result['ignored'] ??= [];
-		$result['coveredBy'] = self::sortCovered($result['coveredBy']);
-		$result['covered'] = array_sum(array_column($result['coveredBy'], 'count'));
+		// Un OFX garde les identifiants de ses mouvements écartés, un relevé PDF leur compte par import
+		if($eImport['source'] === Import::PDF) {
+			// Un relevé lu avant R-16i ne porte pas la clé
+			$result['ignored'] ??= [];
+			$result['coveredBy'] = self::sortCovered($result['coveredBy']);
+			$result['covered'] = array_sum(array_column($result['coveredBy'], 'count'));
+		}
 
 		$eImport['result'] = $result;
 		$eImport['status'] = self::getStatus($result);
@@ -1604,14 +1842,17 @@ class StatementReadLib {
 	 * Un relevé dont un mouvement attend est partiel, même s'il n'a encore rien importé : il couvre sa
 	 * période (R-16c) et la chronologie le montre à trancher.
 	 */
-	private static function getStatus(array $result): string {
+	public static function getStatus(array $result): string {
 
 		if($result['imported'] === [] and $result['pending'] === []) {
 			return Import::NONE;
 		}
 
-		if($result['coveredBy'] !== [] or $result['alreadyImported'] !== [] or $result['pending'] !== [] or $result['ignored'] !== []) {
-			return Import::PARTIAL;
+		// `covered` est un nombre dans un relevé PDF et une liste dans un OFX, qui seul a des lignes sans date ou sans montant
+		foreach(['covered', 'alreadyImported', 'pending', 'ignored', 'undated', 'unpriced'] as $key) {
+			if(empty($result[$key]) === FALSE) {
+				return Import::PARTIAL;
+			}
 		}
 
 		return Import::FULL;
@@ -1647,9 +1888,7 @@ class StatementReadLib {
 				continue;
 			}
 
-			\structure\StructureLib::connectDatabase($eStructure);
-
-			self::rescueStructure($eStructure);
+			\structure\StructureLib::runInPass($eStructure, 'StatementReadLib::rescue', fn(\structure\Structure $eStructure) => self::rescueStructure($eStructure));
 
 		}
 

@@ -19,3 +19,12 @@ Consoude en fleur, fin de printemps. Calée sur l'ancien module (emprise 0,8, ha
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#2f5426` les feuilles basses · `#4e7633` les feuilles hautes et les tiges · `#93608f` les clochettes.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les clochettes sont serrées en paquets et les tiges florales portent de larges feuilles qui les cachent.
+- Trait retenu : treize feuilles en fer de lance pliées sur leur nervure, trois crosses de quatre clochettes pendantes tournées au dehors.
+- Chaque crosse va jusqu'à sa dernière clochette, et les quatre y pendent par leur pointe.
+- Couleurs : `#b48abb` en plus, une face claire par clochette.
+- Triangles 140 avant, 121 après, maximum 210.
+- À savoir : les clochettes sont très grossies (12 cm au plus dans le modèle), pour se voir au rang.
+- Source : cette fiche, aucune photo mesurée.

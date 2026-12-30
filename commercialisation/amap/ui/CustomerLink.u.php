@@ -82,7 +82,7 @@ class CustomerLinkUi {
 			);
 
 			$h .= $form->group(
-				content: $form->submit(s("Continuer"))
+				content: $form->submit(s("Choisir les clients"))
 			);
 
 		$h .= $form->close();
@@ -267,7 +267,7 @@ class CustomerLinkUi {
 			if($withoutEmail > 0) {
 				$consequences[] = [
 					'icon' => 'envelope-x',
-					'text' => p("<b>{value} sans adresse e-mail</b> ne pourra être invité qu'une fois son adresse ajoutée.", "<b>{value} sans adresse e-mail</b> ne pourront être invités qu'une fois leur adresse ajoutée.", $withoutEmail)
+					'text' => p("Vous pourrez inviter <b>{value} adhérent sans adresse e-mail</b> une fois son adresse ajoutée.", "Vous pourrez inviter les <b>{value} adhérents sans adresse e-mail</b> une fois leur adresse ajoutée.", $withoutEmail)
 				];
 			}
 

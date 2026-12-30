@@ -39,7 +39,8 @@ class ScenePublicUi {
 
 	/**
 	 * La carte posée sur la scène, de la forme de celle des calques : l'interrupteur ouvre ou ferme la page, et la page ouverte
-	 * donne son lien. Elle est seule rendue par l'ouverture et la fermeture.
+	 * donne son lien. Elle est seule rendue par l'ouverture et la fermeture, `$open` : au téléphone, le lien l'allonge, et elle revient à
+	 * l'écran.
 	 *
 	 * Drapeau refermé, une page encore ouverte se ferme toujours, mais une page fermée ne se rouvre plus (`acceptShareScene()`) :
 	 * l'interrupteur se verrouille alors, ce qui lui retire son action, et la note dit pourquoi. La carte reste ainsi jusqu'au
@@ -52,7 +53,7 @@ class ScenePublicUi {
 		$on = ($e['sceneToken'] !== NULL);
 		$reopen = $e->assertShareScene();
 
-		$h = '<div id="map-scene-share" class="util-card plan-mapview-zones map-scene-layers map-scene-share'.($open ? '' : ' hide').'" data-scene-share-card="true">';
+		$h = '<div id="map-scene-share" class="util-card plan-mapview-zones map-scene-layers map-scene-share'.($open ? '' : ' hide').'" data-scene-share-card="true"'.($open ? ' onrender="'.encode('MapSceneLayer.reveal(this)').'"' : '').'>';
 
 			$h .= '<div class="plan-column-title">'.s("Page publique").'</div>';
 
@@ -85,7 +86,7 @@ class ScenePublicUi {
 				}
 
 				if($reopen) {
-					$h .= \util\FormUi::info(s("Fermée, la page ne s'ouvre plus. Rouverte, elle prend un nouveau lien."));
+					$h .= \util\FormUi::info(s("Une fois fermée, la page n'est plus accessible. Si vous la rouvrez, elle aura un nouveau lien."));
 				} else if($on) {
 					$h .= \util\FormUi::info(s("La page publique n'est plus proposée à cette structure. Fermée, elle ne pourra pas être rouverte."));
 				} else {
@@ -101,7 +102,24 @@ class ScenePublicUi {
 	}
 
 	/**
-	 * La scène prend toute la page. Le visiteur n'y a que le nom de la structure, le partage et la frise : ni décor, ni calques, ni
+	 * La carte des calques du visiteur, de la forme de celle du membre (`DecorLayerUi::getCard()`), réduite à la ligne « Paysage » : le
+	 * reste de la carte du membre touche au plan. Le choix se retient dans le navigateur, sans utilisateur.
+	 */
+	public function getLayers(Configuration $e): string {
+
+		$e->expects(['structure', 'sceneToken']);
+
+		$h = '<div class="util-card plan-mapview-zones map-scene-layers hide" data-scene-public-layers-card="true">';
+			$h .= '<div class="plan-column-title">'.s("Calques").'</div>';
+			$h .= DecorLayerUi::getLandscape($e['structure'], new \user\User(), \structure\StructureUi::urlStructure($e['structure']).'/3d/'.$e['sceneToken'].'/paysage');
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La scène prend toute la page. Le visiteur n'y a que le nom de la structure, le paysage, le partage et la frise : ni pose, ni
 	 * photo, ni fiche, rien de ce qui demande un compte.
 	 */
 	public function get(\structure\Structure $eStructure, Configuration $eConfiguration, array $scene, array $bake, int $week, int $day, int $weeks): string {
@@ -119,16 +137,23 @@ class ScenePublicUi {
 				// restant aux bandes du design system
 				$h .= '<div class="util-card map-scene-public-name"><h2>'.encode($eStructure['name']).'</h2></div>';
 				$h .= '<div class="map-scene-screen">';
+					if($scene['landscape']) {
+						$h .= '<button type="button" class="btn btn-form" data-scene-public-layers="true" onclick="MapScenePublic.layers(this)">'.\Asset::icon('layers').'<span class="hide-sm-down">'.s("Calques").'</span></button>';
+					}
 					$h .= '<button type="button" class="btn btn-primary" data-url="'.encode(self::url($eConfiguration)).'" data-title="'.encode($eStructure['name']).'" data-copied="'.encode(s("Lien copié")).'" onclick="MapScenePublic.share(this)">'.\main\DesignUi::getGestureLabel('share', s("Partager")).'</button>';
 					$h .= $uiScene->getFullscreen();
 				$h .= '</div>';
 			$h .= '</div>';
 
-			$h .= $uiScene->getTimeline($scene, $week, $day, $weeks);
+			$credit = '<div class="util-helper map-scene-attribution map-scene-public-credit">';
+				$credit .= s("par {logo}", ['logo' => '<a href="'.\Lime::getUrl().'">'.\Asset::svg('main', 'svg/logo-otf.svg').s("{siteName}").'</a>']);
+			$credit .= '</div>';
 
-			$h .= '<div class="util-helper map-scene-attribution map-scene-public-credit">';
-				$h .= s("par {logo}", ['logo' => '<a href="'.\Lime::getUrl().'">'.\Asset::svg('main', 'svg/logo-otf.svg').s("{siteName}").'</a>']);
-			$h .= '</div>';
+			$h .= $uiScene->getTimeline($scene, $week, $day, $weeks, credit: $credit);
+
+			if($scene['landscape']) {
+				$h .= $this->getLayers($eConfiguration);
+			}
 
 			$h .= $uiScene->getSheet(public: TRUE);
 			$h .= $uiScene->getRuins();

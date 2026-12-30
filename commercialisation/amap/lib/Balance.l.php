@@ -74,9 +74,12 @@ class BalanceLib {
 	 * période, et ne compte que s'il y tient. Un brouillon n'en fait pas partie. Un contrat dont la
 	 * période finit avant y entre encore quand un de ses paniers y est reporté.
 	 *
-	 * Un contrat qui déborde entre dans la période au prorata des dates qu'il y livre (arbitrage C1 de
-	 * G9-29, repris pour une période libre). Les cagnottes n'y sont pas : leur solde est celui d'un
-	 * producteur et jamais d'un contrat.
+	 * La part de la période est la somme des montants de ses distributions, chaque panier au jour qui le
+	 * sert (`SubscriptionDistributionLib::fillAmountsBySubscriptions()`), et jamais un prorata du nombre
+	 * de dates, qui n'ont pas toutes le même montant (décidé le 2026-12-21). Elle se lit comme la
+	 * différence de deux cumuls au centime : deux périodes qui se suivent s'additionnent ainsi en
+	 * l'engagé du contrat. Les cagnottes n'y sont pas : leur solde est celui d'un producteur et jamais
+	 * d'un contrat.
 	 */
 	public static function getByPeriod(\structure\Structure $eStructure, string $startAt, string $endAt): \Collection {
 
@@ -122,26 +125,38 @@ class BalanceLib {
 		foreach($cContract as $eContract) {
 			$eContract['subscriptions'] = 0;
 			$eContract['engaged'] = 0.0;
+			$eContract['engagedInPeriod'] = 0.0;
 		}
 
 		$cSubscription = self::getSubscriptions($cContract);
-		SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription);
 
-		foreach($cSubscription as $eSubscription) {
+		$engaged = self::getEngagedBySubscriptions($cSubscription);
+		$engagedUntil = self::getEngagedBySubscriptions($cSubscription, $endAt);
+		$engagedBefore = self::getEngagedBySubscriptions($cSubscription, date('Y-m-d', strtotime($startAt.' -1 day')));
+
+		foreach($cSubscription as $id => $eSubscription) {
 			$eContract = $cContract[$eSubscription['contract']['id']];
 			$eContract['subscriptions']++;
-			// Chaque souscription au centime de ses échéances, puis la somme exacte : l'engagé du contrat
-			// est ce que ses adhérents règlent, 10,005 € comptant pour les 10,01 € facturés.
-			$eContract['engaged'] = SubscriptionLib::getAmountSum($eContract['engaged'], SubscriptionPaymentLib::getAmountPlanned($eSubscription['amount']));
-		}
-
-		foreach($cContract as $eContract) {
-			$eContract['engagedInPeriod'] = $eContract['fits'] ?
-				$eContract['engaged'] :
-				round($eContract['engaged'] * $eContract['datesInPeriod'] / count($eContract['dates']), 2);
+			$eContract['engaged'] = SubscriptionLib::getAmountSum($eContract['engaged'], $engaged[$id]);
+			$eContract['engagedInPeriod'] = SubscriptionLib::getAmountSum($eContract['engagedInPeriod'], $engagedUntil[$id], -1 * $engagedBefore[$id]);
 		}
 
 		return $cContract;
+
+	}
+
+	/**
+	 * Ce que chaque souscription engage, au centime de ses échéances : l'engagé d'un contrat est ce que
+	 * ses adhérents règlent, 10,005 € comptant pour les 10,01 € facturés. Avec `$until`, sur les seuls
+	 * paniers comptés jusqu'à ce jour.
+	 *
+	 * @return array<int, float>
+	 */
+	private static function getEngagedBySubscriptions(\Collection $cSubscription, ?string $until = NULL): array {
+
+		SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription, $until);
+
+		return $cSubscription->makeArray(fn(Subscription $eSubscription) => SubscriptionPaymentLib::getAmountPlanned($eSubscription['amount']), preserveKeys: TRUE);
 
 	}
 
@@ -161,15 +176,16 @@ class BalanceLib {
 	 *
 	 * Rien de cela ne bloque : une cagnotte se recharge et une échéance se règle aussi après
 	 * l'archivage. Un contrat n'a qu'un producteur : les échéances et les paniers tiennent en une
-	 * rangée, les ventes en une par adhérent.
+	 * rangée, les ventes en une par adhérent, nommé comme le connait le côté `$side`
+	 * (`Subscription::getCustomerNamed()`).
 	 */
-	public static function getOpenByContract(Contract $eContract): array {
+	public static function getOpenByContract(Contract $eContract, string $side = Contract::PRODUCER): array {
 
 		$eContract->expects(['id', 'startAt', 'endAt', 'producer' => ['amap']]);
 
 		$cContract = new \Collection([$eContract['id'] => clone $eContract]);
 
-		$cSubscription = self::getSubscriptions($cContract);
+		$cSubscription = self::getSubscriptions($cContract, side: $side);
 		SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription);
 
 		[
@@ -177,6 +193,10 @@ class BalanceLib {
 			'cItemOwed' => $cItemOwed,
 			'cSubscriptionScheduledUnpaid' => $cSubscriptionScheduledUnpaid
 		] = self::getUnpaidBySubscriptions($cContract, $cSubscription, $eContract['producer']);
+
+		if($side === Contract::AMAP) {
+			$cCustomerUnpaid = WalletLib::sortForCollective($cCustomerUnpaid);
+		}
 
 		$salesUnpaid = self::getSalesOwed($cSubscription, $cItemOwed);
 
@@ -204,13 +224,14 @@ class BalanceLib {
 
 		$cDistributionHolderProposed->sort(fn(DistributionHolder $e1, DistributionHolder $e2) => $e1['distribution']['shopDate']['deliveryDate'] <=> $e2['distribution']['shopDate']['deliveryDate']);
 
-		$salesUnpaidByCustomer = self::groupSalesUnpaid($salesUnpaid);
-		$scheduledUnpaidByProducer = self::groupScheduledUnpaid($cSubscriptionScheduledUnpaid);
-		$notCollectedByProducer = self::groupNotCollected($cSubscriptionNotCollected);
+		$salesUnpaidByCustomer = self::groupSalesUnpaid($salesUnpaid, $side);
+		$scheduledUnpaidByProducer = self::groupScheduledUnpaid($cSubscriptionScheduledUnpaid, $side);
+		$notCollectedByProducer = self::groupNotCollected($cSubscriptionNotCollected, $side);
 
 		return [
 			'cCustomerUnpaid' => $cCustomerUnpaid,
 			'cDistributionHolderProposed' => $cDistributionHolderProposed,
+			'signed' => $cSubscription->notEmpty(),
 			'salesUnpaidByCustomer' => $salesUnpaidByCustomer,
 			'scheduledUnpaidByProducer' => $scheduledUnpaidByProducer,
 			'notCollectedByProducer' => $notCollectedByProducer
@@ -256,7 +277,7 @@ class BalanceLib {
 
 		self::fillOwedBySubscriptions($cSubscription, $cItemOwed, $cSubscriptionScheduledUnpaid);
 
-		$finished = in_array($eContract->getStage(), [Contract::STAGE_FINISHED, Contract::ARCHIVED], TRUE);
+		$finished = $eContract->isOver();
 
 		foreach($cSubscription as $eSubscription) {
 
@@ -407,13 +428,13 @@ class BalanceLib {
 	 * Le contrat est copié avant `WalletLib::getByContracts()`, qui le pose sur les souscriptions qu'il
 	 * lit : la fiche qui appelle garde le sien.
 	 */
-	public static function getByContract(Contract $eContract, bool $wallets): array {
+	public static function getByContract(Contract $eContract, bool $wallets, string $side = Contract::PRODUCER): array {
 
 		$eContract->expects(['id', 'profile', 'startAt', 'endAt', 'producer']);
 
 		$cContract = new \Collection([$eContract['id'] => clone $eContract]);
 
-		$cSubscription = self::getSubscriptions($cContract, canceledWithoutDates: TRUE);
+		$cSubscription = self::getSubscriptions($cContract, canceledWithoutDates: TRUE, side: $side);
 
 		SubscriptionLib::fillContractProducts($cSubscription);
 		SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription);
@@ -484,6 +505,7 @@ class BalanceLib {
 			'cSubscription' => $cSubscription,
 			'figures' => [
 				'delivered' => array_sum($cSubscription->getColumn('delivered')),
+				'upcoming' => array_sum($cSubscription->getColumn('upcoming')),
 				'formulas' => array_values($formulas),
 				'deliveredAmount' => round(array_sum($cSubscription->getColumn('deliveredAmount')), 2),
 				'signed' => round(array_sum($cSubscription->getColumn('signed')), 2),
@@ -668,7 +690,7 @@ class BalanceLib {
 	 *
 	 * @return list<array{eProducer: Producer, eCustomer: \selling\Customer, dateFirst: string, dateLast: string, sales: int, amount: float}>
 	 */
-	private static function groupSalesUnpaid(array $salesUnpaid): array {
+	private static function groupSalesUnpaid(array $salesUnpaid, string $side): array {
 
 		$groups = [];
 
@@ -676,7 +698,7 @@ class BalanceLib {
 
 			$eSubscription = $saleUnpaid['cSubscription']->first();
 			$eProducer = $eSubscription['contract']['producer'];
-			$eCustomer = $eSubscription['customer'];
+			$eCustomer = $eSubscription->getCustomerNamed($side);
 
 			// La pièce qui règle est une vente ou une facture, chacune datée à sa façon.
 			$date = ($saleUnpaid['payer'] instanceof \selling\Invoice) ? $saleUnpaid['payer']['date'] : $saleUnpaid['payer']['deliveredAt'];
@@ -703,32 +725,45 @@ class BalanceLib {
 
 	/**
 	 * Les échéances échues non notées réglées, une rangée par producteur avec leur somme : chaque
-	 * adhérent avec la somme de ses échéances, et les jours de la première et de la dernière.
+	 * adhérent avec la somme de ses échéances, et les jours de la première et de la dernière. Celles dont
+	 * le chèque est reçu (`received`) ont leur rangée, après : elles ne sont plus en retard
+	 * (`SubscriptionPayment::isLate()`), et restent à encaisser.
 	 *
-	 * @return list<array{eProducer: Producer, dateFirst: string, dateLast: string, payments: int, amount: float, items: list<array{eCustomer: \selling\Customer, amount: float}>}>
+	 * @return list<array{eProducer: Producer, received: bool, dateFirst: string, dateLast: string, payments: int, amount: float, items: list<array{eCustomer: \selling\Customer, amount: float}>}>
 	 */
-	private static function groupScheduledUnpaid(\Collection $cSubscription): array {
+	private static function groupScheduledUnpaid(\Collection $cSubscription, string $side): array {
 
 		$groups = [];
 
 		foreach($cSubscription as $eSubscription) {
 
 			$eProducer = $eSubscription['contract']['producer'];
-			$cSubscriptionPayment = $eSubscription['cSubscriptionPayment'];
 
-			$dates = $cSubscriptionPayment->getColumn('dueAt');
+			foreach([FALSE, TRUE] as $received) {
 
-			$groups[$eProducer['id']] ??= ['eProducer' => $eProducer, 'dateFirst' => min($dates), 'dateLast' => max($dates), 'payments' => 0, 'amount' => 0.0, 'items' => []];
+				$cSubscriptionPayment = $eSubscription['cSubscriptionPayment']->find(fn(SubscriptionPayment $eSubscriptionPayment) => ($eSubscriptionPayment['checkReceivedAt'] !== NULL) === $received);
 
-			$groups[$eProducer['id']]['dateFirst'] = min($groups[$eProducer['id']]['dateFirst'], ...$dates);
-			$groups[$eProducer['id']]['dateLast'] = max($groups[$eProducer['id']]['dateLast'], ...$dates);
-			$groups[$eProducer['id']]['payments'] += $cSubscriptionPayment->count();
-			$groups[$eProducer['id']]['amount'] += $eSubscription['scheduledUnpaid'];
-			$groups[$eProducer['id']]['items'][] = ['eCustomer' => $eSubscription['customer'], 'amount' => $eSubscription['scheduledUnpaid']];
+				if($cSubscriptionPayment->empty()) {
+					continue;
+				}
+
+				$dates = $cSubscriptionPayment->getColumn('dueAt');
+				$amount = SubscriptionLib::getAmountSum(...$cSubscriptionPayment->getColumn('amount'));
+				$key = $eProducer['id'].($received ? '-received' : '');
+
+				$groups[$key] ??= ['eProducer' => $eProducer, 'received' => $received, 'dateFirst' => min($dates), 'dateLast' => max($dates), 'payments' => 0, 'amount' => 0.0, 'items' => []];
+
+				$groups[$key]['dateFirst'] = min($groups[$key]['dateFirst'], ...$dates);
+				$groups[$key]['dateLast'] = max($groups[$key]['dateLast'], ...$dates);
+				$groups[$key]['payments'] += $cSubscriptionPayment->count();
+				$groups[$key]['amount'] += $amount;
+				$groups[$key]['items'][] = ['eCustomer' => $eSubscription->getCustomerNamed($side), 'amount' => $amount];
+
+			}
 
 		}
 
-		return self::sortByProducer($groups);
+		return self::sortByProducer($groups, fn(array $group1, array $group2) => $group1['received'] <=> $group2['received']);
 
 	}
 
@@ -737,7 +772,7 @@ class BalanceLib {
 	 *
 	 * @return list<array{eProducer: Producer, baskets: int, items: list<array{eCustomer: \selling\Customer, baskets: int}>}>
 	 */
-	private static function groupNotCollected(\Collection $cSubscription): array {
+	private static function groupNotCollected(\Collection $cSubscription, string $side): array {
 
 		$groups = [];
 
@@ -747,7 +782,7 @@ class BalanceLib {
 
 			$groups[$eProducer['id']] ??= ['eProducer' => $eProducer, 'baskets' => 0, 'items' => []];
 			$groups[$eProducer['id']]['baskets'] += $eSubscription['notCollected'];
-			$groups[$eProducer['id']]['items'][] = ['eCustomer' => $eSubscription['customer'], 'baskets' => $eSubscription['notCollected']];
+			$groups[$eProducer['id']]['items'][] = ['eCustomer' => $eSubscription->getCustomerNamed($side), 'baskets' => $eSubscription['notCollected']];
 
 		}
 
@@ -802,7 +837,7 @@ class BalanceLib {
 		}
 
 		$cSubscriptionPayment = SubscriptionPayment::model()
-			->select(['id', 'subscription', 'dueAt', 'amount'])
+			->select(['id', 'subscription', 'dueAt', 'amount', 'checkReceivedAt'])
 			->whereSubscription('IN', $cSubscriptionScheduled)
 			->whereDueAt('<=', \Clock::date())
 			->wherePaidAt(NULL)
@@ -829,30 +864,29 @@ class BalanceLib {
 	}
 
 	/**
-	 * Pose sur chaque souscription qui ne se règle pas par la cagnotte (`SubscriptionLib::getPaymentMode()`)
-	 * ce qu'elle doit encore au producteur (`owed`), comme son onglet Règlements le compte :
+	 * Pose sur chaque souscription ce qu'elle doit encore au producteur hors de la cagnotte (`owed`),
+	 * comme son onglet Règlements le compte :
 	 * - `sale` et `sales`, à chaque distribution, ce que doivent ses lignes livrées et le nombre de
 	 *   ventes qui les portent, hors des distributions annulées (`getOwedHeld()`) ;
 	 * - `invoice` et `invoices`, sur facture, de même pour les factures émises ;
-	 * - `uninvoiced`, sur facture, ses lignes livrées qu'aucune facture émise ne porte ;
+	 * - `uninvoiced`, ses lignes livrées que demandera une facture qui n'est pas encore émise ;
 	 * - `scheduled` et `payments`, sous l'échéancier, les échéances arrivées que le producteur
 	 *   n'a pas notées réglées (`getScheduledUnpaid()`).
-	 * Une souscription par la cagnotte garde `owed` à `NULL`. Les lignes et les échéances se lisent
-	 * chez l'appelant, qui en sert aussi ses autres rangées.
+	 * Une souscription par la cagnotte garde `owed` à `NULL`, sauf quand une facture demande ou demandera
+	 * une de ses livraisons, que la cagnotte ne débite pas. Les lignes et les échéances se lisent chez
+	 * l'appelant, qui en sert aussi ses autres rangées.
 	 */
 	private static function fillOwedBySubscriptions(\Collection $cSubscription, \Collection $cItemOwed, \Collection $cSubscriptionScheduledUnpaid): void {
 
-		$owed = [];
+		$owed = array_fill_keys($cSubscription->getIds(), self::OWED_NONE);
 		$payers = [];
 
 		foreach($cItemOwed as $eItem) {
 
 			$subscription = $eItem['subscription']['id'];
 
-			$owed[$subscription] ??= self::OWED_NONE;
-
 			if($eItem['ePayer']->empty()) {
-				$owed[$subscription]['uninvoiced'] = SubscriptionLib::getAmountSum($owed[$subscription]['uninvoiced'], $eItem['netPriceIncludingVat']);
+				$owed[$subscription]['uninvoiced'] = SubscriptionLib::getAmountSum($owed[$subscription]['uninvoiced'], $eItem['uninvoiced']);
 				continue;
 			}
 
@@ -875,8 +909,6 @@ class BalanceLib {
 
 		foreach($cSubscriptionScheduledUnpaid as $eSubscription) {
 
-			$owed[$eSubscription['id']] ??= self::OWED_NONE;
-
 			$owed[$eSubscription['id']]['scheduled'] = $eSubscription['scheduledUnpaid'];
 			$owed[$eSubscription['id']]['payments'] = $eSubscription['cSubscriptionPayment']->count();
 
@@ -884,8 +916,11 @@ class BalanceLib {
 
 		foreach($cSubscription as $eSubscription) {
 
-			if(SubscriptionLib::getPaymentMode($eSubscription)[0] !== Contract::WALLET) {
-				$eSubscription['owed'] = $owed[$eSubscription['id']] ?? self::OWED_NONE;
+			if(
+				SubscriptionLib::getPaymentMode($eSubscription)[0] !== Contract::WALLET or
+				$owed[$eSubscription['id']]['invoice'] + $owed[$eSubscription['id']]['uninvoiced'] > 0.0
+			) {
+				$eSubscription['owed'] = $owed[$eSubscription['id']];
 			}
 
 		}
@@ -1006,7 +1041,7 @@ class BalanceLib {
 	 * producteur les liste, puisque c'est lui qui a reçu leur règlement, et qu'une cagnotte créditée
 	 * par l'adhérent reste chez lui après la résiliation (arbitrage T3 de G9-29, remarque 2).
 	 */
-	private static function getSubscriptions(\Collection $cContract, bool $canceledWithoutDates = FALSE): \Collection {
+	private static function getSubscriptions(\Collection $cContract, bool $canceledWithoutDates = FALSE, string $side = Contract::AMAP): \Collection {
 
 		if($cContract->empty()) {
 			return new \Collection();
@@ -1026,7 +1061,7 @@ class BalanceLib {
 		$collator = \L::getCollator(TRUE);
 
 		return $cSubscription->sort(fn(Subscription $e1, Subscription $e2) => (
-			$collator->compare($e1['customer']->getName(), $e2['customer']->getName()) ?:
+			$collator->compare($e1->getCustomerNamed($side)->getName(), $e2->getCustomerNamed($side)->getName()) ?:
 			($e1['id'] <=> $e2['id'])
 		));
 

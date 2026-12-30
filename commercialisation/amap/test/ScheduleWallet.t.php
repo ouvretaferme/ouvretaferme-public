@@ -17,7 +17,9 @@ namespace amap;
  * 4. une vente de l'échéancier qui dépasse l'enveloppe attend, sans toucher au solde libre, et ne
  *    compte pas dans « À recharger » de l'onglet Règlements ;
  * 5. une échéance notée réglée interdit de sortir de l'échéancier, au contrat comme à la
- *    souscription, et l'ancien mode `outside` est refusé au contrat comme à la souscription.
+ *    souscription, et l'ancien mode `outside` est refusé au contrat comme à la souscription ;
+ * 6. un chèque reçu, ni réglé ni rendu, interdit un mode qui ne pose pas d'échéances, au contrat comme
+ *    à la souscription, et le refus du contrat nomme l'adhérent ; un mode qui en pose garde le chèque.
  *
  * Décor : `SubscriptionFixtureTest`, le contrat de huit jeudis à 3,50 €, soit 28,00 €,
  * passé à l'échéancier en deux échéances, le jour de la 1re et de la 5e distribution.
@@ -255,6 +257,87 @@ class ScheduleWalletTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testAReceivedCheckKeepsAModeWithPayments(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription] = $this->scheduleScene();
+
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([], $this->contractRefused($eContract, Contract::WALLET), 'témoin : sans chèque reçu, le contrat ne passe pas à la cagnotte');
+		$this->assertEquals([], $this->derogationRefused($eSubscription, Contract::INVOICE), 'témoin : sans chèque reçu, la souscription ne passe pas à la facture');
+
+		$payment = $this->payments($eSubscription)->first()['id'];
+		SubscriptionPaymentLib::receiveChecks(new \Collection([SubscriptionPaymentLib::getForPay($payment)]));
+
+		foreach([Contract::WALLET, Contract::INVOICE] as $paymentMode) {
+			$this->assertEquals(['Contract::paymentMode.checkReceived'], $this->contractRefused($eContract, $paymentMode), 'le contrat passe au mode '.$paymentMode.' avec un chèque reçu');
+			$this->assertEquals(['Subscription::paymentMode.checkReceived'], $this->derogationRefused($eSubscription, $paymentMode), 'la souscription passe au mode '.$paymentMode.' avec un chèque reçu');
+		}
+
+		// À la distribution, l'échéance marquée reste avec son chèque : rien à refuser.
+		$this->assertEquals([], $this->contractRefused($eContract, Contract::SALE), 'le chèque reçu refuse au contrat un mode qui le garde');
+		$this->assertEquals([], $this->derogationRefused($eSubscription, NULL), 'une souscription qui suit son contrat, resté à l\'échéancier, est refusée');
+
+		$this->assertTrue(str_contains($this->contractMessage($eContract, Contract::WALLET), 'Agathe'), 'le refus du contrat ne nomme pas l\'adhérent dont le chèque est reçu');
+
+		$messageProducer = $this->contractMessage($eContract, Contract::WALLET);
+
+		$this->connect(self::USER);
+		$messageBureau = $this->contractMessage($eContract, Contract::WALLET);
+		$this->connect($this->userProducer);
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($messageBureau, 'Agathe'), $messageBureau === $messageProducer], 'le bureau lit qu\'il doit rendre un chèque que le producteur garde');
+
+		// Le rejugement sous verrou de l'écriture : l'étape a jugé, un chèque est arrivé depuis.
+		$eContractRead = ContractLib::getById($eContract['id'], Contract::getSelection());
+		$eContractRead['paymentMode'] = Contract::WALLET;
+
+		$fw = new \FailWatch();
+		ContractLib::update($eContractRead, ['paymentMode']);
+
+		$this->assertTrue($fw->has('Contract::paymentMode.checkReceived'), 'l\'écriture du mode du contrat ne rejuge pas le chèque sous verrou');
+		$this->assertEquals(Contract::SCHEDULE, ContractLib::getById($eContract['id'], ['paymentMode'])['paymentMode'], 'le refus a écrit le mode du contrat');
+
+		$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
+		$eSubscriptionRead['paymentMode'] = Contract::WALLET;
+
+		$fw = new \FailWatch();
+		SubscriptionLib::update($eSubscriptionRead, ['paymentMode', 'invoicing']);
+
+		$this->assertTrue($fw->has('Subscription::paymentMode.checkReceived'), 'l\'écriture de la dérogation ne rejuge pas le chèque sous verrou');
+		$this->assertEquals(NULL, SubscriptionLib::getById($eSubscription['id'], ['paymentMode'])['paymentMode'], 'le refus a écrit la dérogation');
+		$this->assertTrue($this->isCheckReceived($payment), 'le refus a perdu le chèque reçu');
+
+		SubscriptionPaymentLib::unreceiveCheck(SubscriptionPaymentLib::getForPay($payment));
+
+		$this->assertEquals([], $this->contractRefused($eContract, Contract::WALLET), 'le chèque rendu refuse encore le changement du contrat');
+		$this->assertEquals([], $this->derogationRefused($eSubscription, Contract::WALLET), 'le chèque rendu refuse encore le changement de la souscription');
+
+	}
+
+	public function testAReceivedCheckOfADerogationDoesNotHoldTheContract(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription] = $this->scheduleScene();
+
+		$this->connect($this->userProducer);
+
+		// Sans `build()` : le décor pose la dérogation au mode que la souscription suit déjà.
+		Subscription::model()->update($eSubscription, ['paymentMode' => Contract::SCHEDULE]);
+		SubscriptionPaymentLib::receiveChecks(new \Collection([SubscriptionPaymentLib::getForPay($this->payments($eSubscription)->first()['id'])]));
+
+		$this->assertEquals([], $this->contractRefused($eContract, Contract::WALLET), 'le contrat est tenu par le chèque d\'une souscription qui ne suit pas son mode');
+		$this->assertEquals(['Subscription::paymentMode.checkReceived'], $this->derogationRefused($eSubscription, Contract::WALLET), 'témoin : le chèque de la souscription dérogée n\'est pas vu');
+
+	}
+
 	/**
 	 * Un contrat à l'échéancier, en deux échéances, et la souscription signée d'Agathe, sur toutes
 	 * les distributions. Rend le contrat relu, la souscription et les distributions.
@@ -381,6 +464,23 @@ class ScheduleWalletTest extends SubscriptionFixtureTest {
 
 		return array_values(array_filter(array_column($fw->get(), 1), fn(string $fail) => str_starts_with($fail, 'Subscription::paymentMode')));
 
+	}
+
+	/** Ce que lit le producteur quand le mode `$paymentMode` du contrat est refusé. */
+	private function contractMessage(Contract $eContract, string $paymentMode): string {
+
+		$eContractRead = ContractLib::getById($eContract['id'], Contract::getSelection());
+
+		$fw = new \FailWatch();
+
+		$eContractRead->build(['paymentMode'], ['paymentMode' => $paymentMode], new \PropertyList('update'));
+
+		return implode(' ', array_column($fw->format(), 1));
+
+	}
+
+	private function isCheckReceived(int $payment): bool {
+		return (SubscriptionPayment::model()->select(['checkReceivedAt'])->whereId($payment)->get()['checkReceivedAt'] !== NULL);
 	}
 
 	/** Les refus du mode `$paymentMode` posé sur le contrat, rien n'étant écrit. */

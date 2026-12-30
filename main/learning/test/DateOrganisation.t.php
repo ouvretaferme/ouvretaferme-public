@@ -7,6 +7,7 @@ require_once __DIR__.'/LearningDateFixture.t.php';
  * Ce que l'onglet Dates prépare pour la carte de chaque date, qui mène à la page de la date :
  * l'adresse d'inscription que sa roue copie, posée comme l'éditeur la pose quand la pause de la
  * formation redessine les dates, et l'ancienne adresse de la page, qui redirige vers la nouvelle.
+ * Et l'ordre des dates : à venir, la plus proche d'abord ; passées, la dernière tenue d'abord.
  * L'écran se juge dans Chrome, ce test juge la donnée que la page prépare.
  *
  * Lancement : dev/test package=learning file=DateOrganisation
@@ -51,6 +52,39 @@ class DateOrganisationTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * La date à pointer est la dernière tenue : elle ouvre les dates passées.
+	 */
+	public function testOrder(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+
+		// Les ids ne suivent pas les jours : un ordre par id se verrait.
+		$offsets = [10, 3, -20, -2, -9];
+		$ids = [];
+
+		foreach($offsets as $offset) {
+			$ids[$offset] = (string)$this->createDate($eCourse, $offset)['id'];
+		}
+
+		$data = $this->getEdition($eCourse);
+
+		$document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.new DateUi()->getEditionSection($data->eCourse, $data->cDate).'</body></html>', LIBXML_NOERROR);
+
+		$displayed = [];
+
+		foreach($document->querySelectorAll('[data-date]') as $node) {
+			$displayed[] = $node->getAttribute('data-date');
+		}
+
+		$this->assertEquals([$ids[3], $ids[10], $ids[-2], $ids[-9], $ids[-20]], $displayed, 'la plus proche de chaque côté en premier');
+
+	}
+
+	/**
 	 * Sans date, l'éditeur s'ouvre quand même : il sert aussi une formation en ligne, ou de l'équipe,
 	 * qui n'a pas de structure.
 	 */
@@ -74,9 +108,8 @@ class DateOrganisationTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * L'ancienne adresse de la page de la date redirige en 301 vers la nouvelle, avec l'origine de
-	 * l'éditeur quand elle en est une (`CourseUi::ORIGINS`). Qui n'ouvre pas la page n'est pas
-	 * redirigé : la garde de la page passe avant.
+	 * L'ancienne adresse de la page de la date redirige en 301 vers la nouvelle. Qui n'ouvre pas la page
+	 * n'est pas redirigé : la garde de la page passe avant.
 	 */
 	public function testOldAddress(): void {
 
@@ -91,8 +124,6 @@ class DateOrganisationTest extends LearningDateFixtureTest {
 
 		$this->assertTrue($this->executeView('formation/date/'.$eDate['id'], []) instanceof \stdClass, 'la page répond à sa nouvelle adresse');
 		$this->assertEquals(DateEnrollmentUi::urlList($eDate), $this->getRedirect($old, []), 'l\'ancienne adresse y redirige');
-		$this->assertEquals(DateEnrollmentUi::urlList($eDate, 'dates'), $this->getRedirect($old, ['origin' => 'dates']), 'avec son origine');
-		$this->assertEquals(DateEnrollmentUi::urlList($eDate), $this->getRedirect($old, ['origin' => 'inscrits']), 'sans une origine d\'un autre écran');
 
 		$this->actAs($this->eUserReader);
 

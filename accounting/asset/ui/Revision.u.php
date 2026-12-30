@@ -9,14 +9,11 @@ class RevisionUi {
 		$netValue = $eAsset['netValueAtStart'] ?? 0.0;
 		$amortizableBase = $eAsset['amortizableBaseAtStart'] ?? 0.0;
 
-		// La durée d'origine est celle d'avant toute révision de cet exercice : quand une révision
-		// existe déjà, la durée portée par la fiche est la sienne, pas celle du plan initial.
-		//
 		// Le test d'existence se fige avant de poser la fiche sur l'élément : un Element devient
 		// « non vide » dès qu'il porte une clé, et l'avertissement de remplacement s'afficherait
 		// pour une révision qui n'existe pas — en lisant des durées absentes.
 		$hasRevision = $eRevision->notEmpty();
-		$durationOrigin = $hasRevision ? $eRevision['durationOld'] : $eAsset['economicDuration'];
+		$hasOwnFiscalDuration = ($eAsset->hasFiscalDuration() and $eAsset['isFiscalKept']);
 		$eRevision['asset'] = $eAsset;
 
 		$form = new \util\FormUi();
@@ -35,7 +32,7 @@ class RevisionUi {
 
 				$h .= '<div class="util-block-info">';
 					$h .= '<p>';
-						$h .= s("Le changement prend effet au {date}, premier jour de l'exercice en cours. Nous ne modifions pas les exercices déjà clôturés. Le plan repart de ce qui reste à amortir à cette date, étalé sur la durée qu'il reste à courir.", ['date' => \util\DateUi::numeric($eFinancialYear['startDate'])]);
+						$h .= s("La nouvelle durée prendra effet le {date}, premier jour de l'exercice. Les exercices précédents ne changent pas.", ['date' => \util\DateUi::numeric($eFinancialYear['startDate'])]);
 					$h .= '</p>';
 				$h .= '</div>';
 
@@ -56,24 +53,44 @@ class RevisionUi {
 
 					$h .= '<div class="util-block-warning">';
 						$h .= '<p>';
-							$h .= s("La durée a déjà été modifiée sur cet exercice, de {old} à {new} mois. Ce changement remplacera le précédent : un exercice n'en garde qu'un.", ['old' => $eRevision['durationOld'], 'new' => $eRevision['durationNew']]);
-							$h .= ' '.s("Revenir à {value} mois, la durée d'origine, rend au plan sa forme initiale.", $durationOrigin);
+							$h .= $hasOwnFiscalDuration
+								? s("La durée économique a déjà été modifiée pour cet exercice, de {old} à {new} mois.", ['old' => $eRevision['durationOld'], 'new' => $eRevision['durationNew']])
+								: s("La durée a déjà été modifiée pour cet exercice, de {old} à {new} mois.", ['old' => $eRevision['durationOld'], 'new' => $eRevision['durationNew']]);
+							$h .= ' '.s("La durée que vous allez indiquer remplacera celle de {value} mois.", $eRevision['durationNew']);
+							$h .= ' '.s("Pour revenir à la durée précédente, indiquez {value} mois.", $eRevision['durationOld']);
 						$h .= '</p>';
 					$h .= '</div>';
 
 				}
 
 				$h .= $form->group(
-					$hasRevision ? s("Durée d'origine") : s("Durée actuelle"),
-					'<b>'.s("{value} mois", $durationOrigin).'</b>'
+					$hasOwnFiscalDuration ? s("Durée économique actuelle") : s("Durée actuelle"),
+					'<b>'.s("{value} mois", $eAsset['economicDuration']).'</b>'
+					.($hasOwnFiscalDuration ? \util\FormUi::info(s("Cette durée est celle de la comptabilité.")) : '')
+					.(($hasOwnFiscalDuration === FALSE and $eAsset->hasFiscalDuration()) ? \util\FormUi::info(s("La nouvelle durée remplacera aussi la durée fiscale, actuellement de {value} mois.", $eAsset['fiscalDuration'])) : '')
 				);
+
+				if($hasOwnFiscalDuration) {
+					$h .= $form->group(
+						s("Durée fiscale"),
+						'<b>'.s("{value} mois", $eAsset['fiscalDuration']).'</b>'.\util\FormUi::info(s("Cette durée ne sera pas modifiée."))
+					);
+				}
 
 				// Le champ part de la durée courante : on modifie une durée, on n'en saisit pas une
 				// depuis rien. L'annotation dépend de la fiche, donc elle se pose ici et non dans le
 				// describer, qui ne connaît que la révision.
 				$eRevision['durationNew'] = $eAsset['economicDuration'];
 
-				$h .= $form->dynamicGroups($eRevision, ['durationNew*', 'reason']);
+				$h .= $form->dynamicGroups($eRevision, ['durationNew*', 'reason'], [
+					'durationNew*' => function($d) use($hasOwnFiscalDuration) {
+
+						if($hasOwnFiscalDuration) {
+							$d->label = s("Nouvelle durée économique totale");
+						}
+
+					},
+				]);
 
 				$h .= $form->group(
 					'',
@@ -86,7 +103,7 @@ class RevisionUi {
 
 		return new \Panel(
 			id         : 'panel-asset-revise',
-			title      : s("Durée d'amortissement de <b>{value}</b>", encode($eAsset['description'])),
+			title      : s("Durée d'amortissement · <b>{value}</b>", encode($eAsset['description'])),
 			dialogOpen : $dialogOpen,
 			dialogClose: $form->close(),
 			body       : $h,
@@ -101,7 +118,8 @@ class RevisionUi {
 			'type' => s("Nature"),
 			'amortizableBase' => s("Nouvelle base amortissable"),
 			'durationOld' => s("Durée précédente"),
-			'durationNew' => s("Nouvelle durée totale, depuis la mise en service"),
+			'fiscalDurationOld' => s("Durée fiscale précédente"),
+			'durationNew' => s("Nouvelle durée totale"),
 			'reason' => s("Motif"),
 		]);
 
@@ -118,14 +136,14 @@ class RevisionUi {
 
 			case 'durationNew':
 				$d->attributes += ['min' => 1, 'max' => AssetSetting::AMORTIZATION_DURATION_MAX, 'step' => 1];
-				$d->after = fn(\util\FormUi $form, Revision $e) => \util\FormUi::info(s("Nombre de mois comptés depuis la date de mise en service du {date}.", ['date' => \util\DateUi::numeric($e['asset']['startDate'])]));
+				$d->after = fn(\util\FormUi $form, Revision $e) => \util\FormUi::info(s("Comptée depuis la mise en service, le {date}.", ['date' => \util\DateUi::numeric($e['asset']['startDate'])]));
 				$d->unit = s("mois");
 				break;
 
 			case 'reason':
 				$d->field = 'textarea';
 				$d->attributes = ['data-limit' => Revision::model()->getPropertyRange('reason')[1]];
-				$d->after = \util\FormUi::info(s("Ce qui justifie le changement : une durée de vie réévaluée, un usage plus intensif que prévu. Il figurera sur la fiche."));
+				$d->after = \util\FormUi::info(s("Par exemple, un usage plus ou moins intensif que prévu."));
 				break;
 
 		}

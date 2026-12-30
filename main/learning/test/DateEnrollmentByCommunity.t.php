@@ -50,9 +50,9 @@ class DateEnrollmentByCommunityTest extends LearningDateFixtureTest {
 		);
 
 		$this->assertEquals(
-			array_values(array_diff(DateEnrollmentLib::getPropertiesCreate('public')($e), ['committedAt', 'conditions', 'levels'])),
+			array_values(array_diff(DateEnrollmentLib::getPropertiesCreate('public')($e), ['committedAt', 'conditions'])),
 			DateEnrollmentLib::getPropertiesCreateByCommunity()($e),
-			'la liste publique, moins les engagements et le niveau de départ'
+			'la liste publique, moins les engagements'
 		);
 
 	}
@@ -434,7 +434,7 @@ class DateEnrollmentByCommunityTest extends LearningDateFixtureTest {
 	 */
 	private function setVivea(Course $eCourse): void {
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdatePrice', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'priceFunded' => '',
 			'price' => '',

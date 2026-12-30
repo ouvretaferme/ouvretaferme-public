@@ -19,7 +19,8 @@ new \structure\InvitePage(function($data) {
 	->create(fn($data) => throw new ViewAction($data))
 	->doCreate(function($data) {
 
-		throw new RedirectAction(\shop\ShopUi::producersUrl($data->eShop['structure'], $data->eShop).'&success=structure\\Invite::created');
+		// Sans adresse, aucun e-mail ne part.
+		throw new RedirectAction(\shop\ShopUi::producersUrl($data->eShop['structure'], $data->eShop).'&success='.(($data->e['email'] === NULL) ? 'structure\\Invite::createdLink' : 'structure\\Invite::created'));
 
 	});
 ?>

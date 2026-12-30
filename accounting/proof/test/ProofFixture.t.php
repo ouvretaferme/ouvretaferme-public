@@ -10,10 +10,16 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 
 	const USER = 910101;
 
+	/** Le plus grand côté qu'Imagick ouvre sous `playWithImageLimits()`, sauf mention contraire. */
+	const IMAGE_SIDE = 5000;
+
 	private static ?array $packagesInitial = NULL;
 	private static ?array $observersInitial = NULL;
 	private \user\User $eUserInitial;
 	private array $cMemberOnlineInitial;
+
+	/** Le SIRET que portait la structure connectée avant `setStructureNumbers()`, `[]` si elle n'en portait pas la clé. */
+	private ?array $siretInitial = NULL;
 
 	public function setUp(): void {
 
@@ -43,8 +49,11 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 		// Les membres lus par le cas, qui ne valent que pour lui
 		\structure\MemberLib::clearCache();
 
-		self::getMemberCache()->setValue(NULL, $this->cMemberOnlineInitial);
-		\user\ConnectionLib::setOnline($this->eUserInitial);
+		// Un `setUp()` interrompu avant de les lire n'a rien à rendre : les lire ici lèverait à la place de son erreur
+		if(isset($this->cMemberOnlineInitial)) {
+			self::getMemberCache()->setValue(NULL, $this->cMemberOnlineInitial);
+			\user\ConnectionLib::setOnline($this->eUserInitial);
+		}
 
 		// Les fichiers des pages sont sur le disque (R-04e), que l'annulation de la transaction ne défait pas
 		StoredFileTest::clear();
@@ -54,6 +63,12 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 		// L'assujettissement d'un cas (`setStructureHasVat()`) part avec la transaction, mais le mémo des
 		// réglages survit au cas : il se relit au suivant
 		\structure\ConfigurationLib::forget($this->eStructure);
+
+		if($this->siretInitial !== NULL) {
+			self::forgetSiret();
+			\structure\Structure::getConnected()->merge($this->siretInitial);
+			$this->siretInitial = NULL;
+		}
 
 	}
 
@@ -97,6 +112,28 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 	// sans le package garderait ses actions inconnues au cas qui le rend, et l'inverse.
 	private static function forgetConsumers(): void {
 		new \ReflectionProperty(\queue\QueueLib::class, 'actions')->setValue(NULL, NULL);
+	}
+
+	/**
+	 * La structure du décor sans adresse de dépôt : un écran de la dev en crée une à la première lecture
+	 * (`\company\ProofAddressLib::getCurrent()`), et elle vaut un an. Le produit n'en efface jamais, la table étant
+	 * l'historique (E-1d) : le retrait passe par le modèle, dans la transaction du test qui l'annule.
+	 *
+	 * La ligne de la structure se verrouille avant ses adresses, comme le produit le fait pour en créer une. Dans
+	 * l'autre ordre, le test et une page qui renouvelle l'adresse au même moment s'interbloquent.
+	 */
+	protected function clearAddresses(): void {
+
+		\structure\Structure::model()
+			->select('id')
+			->whereId($this->eStructure)
+			->option('for-update')
+			->get();
+
+		\company\ProofAddress::model()
+			->whereStructure($this->eStructure)
+			->delete();
+
 	}
 
 	/**
@@ -199,12 +236,114 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 		$image->newPseudoImage(120, 80, 'gradient:#4a7c2f-#f2e8cf');
 		$image->setImageFormat($format);
 		$image->setOption('png:compression-level', (string)$compression);
+		// Le PNG d'un autre logiciel : avec les dates d'Imagick, il ne serait pas recompressé (`FileLib::optimizePng()`)
+		$image->setOption('png:exclude-chunks', 'date,time');
 		$image->setImageProperty('comment', bin2hex(random_bytes(8)));
 
 		$content = $image->getImageBlob();
 		$image->clear();
 
 		return $content;
+
+	}
+
+	/**
+	 * Joue `$play` sous un plus grand côté connu pour Imagick : celui du poste change de l'un à l'autre
+	 * (`policy.xml`), et une image faite pour le dépasser se lirait ailleurs. Les limites sont rendues ensuite :
+	 * elles valent pour tout le processus.
+	 *
+	 * `$isExhausted` ne laisse à Imagick ni mémoire ni disque pour une image de cette taille, comme un processus
+	 * qui les retient d'une lecture précédente. La lecture qui les retiendrait vraiment gênerait tous les tests
+	 * suivants. `$disk` ne laisse, lui, que cette place, en octets, et toute sur le disque : une image s'y lit
+	 * ou non selon ce que les précédentes en ont gardé.
+	 */
+	public static function playWithImageLimits(\Closure $play, int $side = self::IMAGE_SIDE, bool $isExhausted = FALSE, ?int $disk = NULL): mixed {
+
+		$limits = [
+			\Imagick::RESOURCETYPE_WIDTH => $side,
+			\Imagick::RESOURCETYPE_HEIGHT => $side,
+		];
+
+		if($isExhausted or $disk !== NULL) {
+			$limits += [
+				\Imagick::RESOURCETYPE_MEMORY => 1024 * 1024,
+				\Imagick::RESOURCETYPE_MAP => 1024 * 1024,
+				\Imagick::RESOURCETYPE_DISK => $disk ?? 1024 * 1024,
+			];
+		}
+
+		$limitsBefore = [];
+
+		foreach($limits as $type => $limit) {
+			$limitsBefore[$type] = \Imagick::getResourceLimit($type);
+			\Imagick::setResourceLimit($type, $limit);
+		}
+
+		try {
+			return $play();
+		} finally {
+			foreach($limitsBefore as $type => $limit) {
+				// Une ressource sans limite se lit en flottant, au-delà du plus grand entier
+				\Imagick::setResourceLimit($type, ($limit < PHP_INT_MAX) ? (int)$limit : PHP_INT_MAX);
+			}
+		}
+
+	}
+
+	/**
+	 * Un PNG valable d'une seule couleur, écrit bloc par bloc : Imagick ne fabrique pas plus qu'il n'ouvre une
+	 * image qui dépasse ses limites. `$color` est le type de couleur du format : 3 pour une palette, à un bit par
+	 * pixel, 0 pour des gris et 2 pour des couleurs, à un octet par valeur. `$chunks` porte d'autres blocs, par type.
+	 */
+	public static function getPlainPng(int $width, int $height, int $color = 3, array $chunks = []): string {
+
+		// Une ligne : l'octet de son filtre, puis ses pixels, tous de la première couleur de la palette ou noirs
+		$line = str_repeat("\x00", 1 + match($color) {
+			3 => intdiv($width + 7, 8),
+			0 => $width,
+			2 => 3 * $width,
+		});
+
+		return self::writePng([
+			'IHDR' => pack('NNC5', $width, $height, ($color === 3) ? 1 : 8, $color, 0, 0, 0),
+			'PLTE' => ($color === 3) ? "\xF0\xF0\xE6" : NULL,
+			...$chunks,
+			'IDAT' => gzcompress(str_repeat($line, $height)),
+			'IEND' => '',
+		]);
+
+	}
+
+	/**
+	 * Un PNG de points de deux couleurs tirés au hasard, une encre bleue sur un papier crème, à un bit par pixel : la
+	 * trame d'un document numérisé.
+	 */
+	public static function getDitheredPng(int $width, int $height): string {
+
+		$lines = '';
+
+		for($row = 0; $row < $height; $row++) {
+			$lines .= "\x00".random_bytes(intdiv($width + 7, 8));
+		}
+
+		return self::writePng([
+			'IHDR' => pack('NNC5', $width, $height, 1, 3, 0, 0, 0),
+			'PLTE' => "\x1E\x2A\x5A\xF6\xF1\xE2",
+			'IDAT' => gzcompress($lines),
+			'IEND' => '',
+		]);
+
+	}
+
+	private static function writePng(array $chunks): string {
+
+		$png = "\x89PNG\r\n\x1A\n";
+
+		foreach(array_filter($chunks, fn(?string $data) => $data !== NULL) as $type => $data) {
+			$png .= pack('N', strlen($data)).$type.$data.pack('N', crc32($type.$data));
+		}
+
+		return $png;
 
 	}
 
@@ -534,6 +673,46 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 
 	}
 
+	/**
+	 * Le SIRET et le numéro de TVA de la structure du décor, écrits en base pour la durée de la transaction. La
+	 * structure connectée oublie le SIRET qu'elle porte, et le produit le relit. Sans `build()` : il refuse un SIRET
+	 * vide à une structure française, l'un des états éprouvés, et le formulaire du numéro de TVA n'est pas l'objet
+	 * de ces cas.
+	 */
+	protected function setStructureNumbers(?string $siret, ?string $vatNumber): void {
+
+		\structure\Structure::model()->whereId($this->eStructure)->update(['siret' => $siret]);
+		\structure\Configuration::model()->whereStructure($this->eStructure)->update(['vatNumber' => $vatNumber]);
+
+		\structure\ConfigurationLib::forget($this->eStructure);
+
+		$this->siretInitial ??= \structure\Structure::getConnected()->extracts(['siret']);
+		self::forgetSiret();
+
+	}
+
+	private static function forgetSiret(): void {
+
+		$eStructure = \structure\Structure::getConnected();
+
+		if($eStructure->offsetExists('siret')) {
+			$eStructure->offsetUnset('siret');
+		}
+
+	}
+
+	/**
+	 * Ce qui fait d'un SIREN celui de la structure, `[cas => [SIRET, numéro de TVA]]` : chacun des deux seul enregistré.
+	 */
+	protected static function getStructureNumbers(string $siren): array {
+
+		return [
+			'SIRET seul' => [$siren.'00017', NULL],
+			'numéro de TVA seul' => [NULL, ReadLib::getVatNumberBySiren($siren)],
+		];
+
+	}
+
 	/** Un achat sans TVA, débit en charge et crédit en banque, qui porte le tiers donné sur sa charge. */
 	protected function createPurchaseGroup(float $amount, \thirdParty\ThirdParty $eThirdParty = new \thirdParty\ThirdParty()): string {
 
@@ -717,13 +896,16 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 	}
 
 	/**
-	 * La page exécutée pour de vrai, dans la transaction du test. Une page qui annule sa transaction sur un
-	 * refus vide la pile entière (`rollBack()`, `framework/core/Module.php`), celle du test comprise : tout ce
-	 * que la méthode écrirait ensuite partirait hors transaction et resterait en base. La méthode s'arrête
-	 * donc là, en échec ; un refus qui ne referme pas la transaction passe. Un cas qui éprouve ce refus
-	 * passe par `runPageRolledBack()`.
+	 * La page exécutée pour de vrai, dans la transaction du test. Une page qui annule ce qu'elle a écrit arrête la
+	 * méthode, en échec : le décor d'un cas ne se pose pas par un geste refusé. Un cas qui éprouve ce refus passe par
+	 * `runPageRolledBack()`.
 	 */
 	protected function runPage(string $action, string $method, array $input, string $page = 'journal/operation'): \Action {
+
+		// Une page annulée laisse la pile à 0 : elle repart de celle de setUp(), sans quoi l'annulation de la suivante ne se verrait pas
+		if($this->getTransactionModel()->inTransaction() === FALSE) {
+			$this->getTransactionModel()->openTestTransaction();
+		}
 
 		$result = $this->executePage($action, $method, $input, $page);
 
@@ -738,7 +920,7 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 				$fails = is_string($fail) ? [$fail] : array_column($fail->get(), 1);
 			}
 
-			throw new \Exception($page.':'.$action.' a annulé la transaction du test ('.json_encode($fails).')');
+			throw new \Exception($page.':'.$action.' a annulé ce qu\'elle a écrit ('.json_encode($fails).')');
 
 		}
 
@@ -746,7 +928,7 @@ abstract class ProofFixtureTest extends \bank\BankFixtureTest {
 
 	}
 
-	/** La page dont le cas attend qu'elle annule la transaction du test : il la rouvre lui-même s'il écrit ensuite. */
+	/** La page dont le cas attend qu'elle annule ce qu'elle a écrit. */
 	protected function runPageRolledBack(string $action, string $method, array $input, string $page = 'journal/operation'): \Action {
 		return $this->executePage($action, $method, $input, $page);
 	}

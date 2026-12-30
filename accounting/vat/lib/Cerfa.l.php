@@ -658,7 +658,7 @@ abstract class CerfaLib {
 
 		return [
 			'line' => $line,
-			'label' => $isBase ? $label.' — '.s("base HT") : $label,
+			'label' => $isBase ? $label.' · '.s("base HT") : $label,
 		];
 
 	}
@@ -733,20 +733,20 @@ abstract class CerfaLib {
 	}
 
 	/**
+	 * Un montant arrondi dans sa case, au centime d'abord : l'addition des flottants laisse un total de 2,50 € juste sous la
+	 * moitié d'un euro. Un avoir de 0,30 € seul s'arrondit à -0, que l'écran afficherait avec son signe, et l'addition le
+	 * ramène à 0.
+	 */
+	protected static function roundCell(float $amount, int $precision): float {
+		return round(round($amount, 2), $precision) + 0.0;
+	}
+
+	/**
 	 * Base HT collectée pour un taux donné, tous comptes de produits confondus.
 	 */
 	protected static function base(array $context, string $vatRate, int $precision): float {
 
 		return round($context['sales'][$vatRate]['amount'] ?? 0, $precision);
-
-	}
-
-	/**
-	 * Total d'un compte de TVA, tous taux confondus.
-	 */
-	protected static function accountTax(array $context, string $account, int $precision): float {
-
-		return round(array_sum(array_column($context['taxes'][$account] ?? [], 'amount')), $precision);
 
 	}
 
@@ -788,7 +788,7 @@ abstract class CerfaLib {
 
 		}
 
-		return round($total, $precision);
+		return round(round($total, 2), $precision);
 
 	}
 
@@ -857,12 +857,12 @@ abstract class CerfaLib {
 	 * Seule la taxe des ventes et prestations du redevable, avoirs compris, se reporte : le 4457 du taux, ou base × taux
 	 * sur un formulaire à `RATE_TAX_FIELDS`. L'article 272, 1 du CGI ne rend récupérable que la taxe perçue sur des
 	 * ventes. La taxe autoliquidée que la ligne du taux contient aussi (`$selfAssessed`, base et taxe par case) est
-	 * due par le redevable et ne devient déductible que déclarée (CGI, art. 271, II, 2, b) : elle reste dans la ligne,
-	 * avec sa base, et la CA3 la rappelle en ligne 17, que le contrôle EDI 254 borne par la ligne 16. Ce qui décide du
-	 * report est donc le signe de la part des ventes, ligne moins taxe autoliquidée, et non celui de la ligne entière :
-	 * un 4457 de -5 à côté de 11 de taxe autoliquidée reporte 5 et laisse 11. La base se juge de même, et la base
-	 * reportée est celle des ventes seule. Ce qui sort de la ligne est exactement ce qui est reporté, arrondi compris.
-	 * Le 3517-AGR déclare l'autoliquidation sur ses propres lignes et ne passe rien sous `$selfAssessed`.
+	 * due par le redevable et ne devient déductible que déclarée (CGI, art. 271, II, 2, b ; CIBS, art. L224-2) : elle reste
+	 * dans la ligne, avec sa base, et la CA3 la rappelle en ligne 17, que le contrôle EDI 254 borne par la ligne 16. Ce qui
+	 * décide du report est donc le signe de la part des ventes, ligne moins taxe autoliquidée, et non celui de la ligne
+	 * entière : un 4457 de -5 à côté de 11 de taxe autoliquidée reporte 5 et laisse 11. La base se juge de même, et la base
+	 * reportée est celle des ventes seule. Ce qui sort de la ligne est exactement ce qui est reporté, arrondi compris. Le
+	 * 3517-AGR déclare l'autoliquidation sur ses propres lignes et ne passe rien sous `$selfAssessed`.
 	 *
 	 * La taxe reportée reste lisible sous `0059-credit-notes` : la liquidation la retranche du débit du 44571, qui
 	 * solde le 4457 réellement passé, et la base de dispense des acomptes de la TVA brute. Sous `<case>-credit-notes`
@@ -883,8 +883,8 @@ abstract class CerfaLib {
 
 		foreach(static::getTaxRates($vatZone) as $field) {
 
-			$selfAssessedBase = round($selfAssessed[$field]['base'] ?? 0.0, $precision);
-			$selfAssessedTax = round($selfAssessed[$field]['tax'] ?? 0.0, $precision);
+			$selfAssessedBase = self::roundCell($selfAssessed[$field]['base'] ?? 0.0, $precision);
+			$selfAssessedTax = self::roundCell($selfAssessed[$field]['tax'] ?? 0.0, $precision);
 
 			$base = round(self::get($values, $field.'-base') - $selfAssessedBase, $precision);
 			$tax = round(self::get($values, $field) - $selfAssessedTax, $precision);
@@ -1123,6 +1123,16 @@ abstract class CerfaLib {
 	protected static function intracomTax(array $context, string $nature): float {
 
 		return array_sum($context['intracom']['tax'][$nature] ?? []);
+
+	}
+
+	/**
+	 * TVA due sur les opérations autoliquidées d'une nature donnée, tous taux confondus, chaque taux arrondi comme sur sa
+	 * ligne.
+	 */
+	protected static function intracomTaxByLine(array $context, string $nature, int $precision): float {
+
+		return round(array_sum(array_map(fn(float $tax) => round($tax, $precision), $context['intracom']['tax'][$nature] ?? [])), $precision);
 
 	}
 

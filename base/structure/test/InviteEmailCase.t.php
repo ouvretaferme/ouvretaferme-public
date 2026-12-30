@@ -29,7 +29,7 @@ class InviteEmailCaseTest extends CommunityRouteTest {
 		$eStructure = $this->getStructure($this->communitySharing);
 		$eRole = $this->getRoleAudience($eStructure);
 
-		$action = $this->post('structure/invite:doCreateMember', $this->user, [
+		$action = $this->postAs('structure/invite:doCreateMember', $this->user, [
 			'structure' => (string)$eStructure['id'],
 			'memberRole' => (string)$eRole['id'],
 			'memberSection' => '',
@@ -59,7 +59,7 @@ class InviteEmailCaseTest extends CommunityRouteTest {
 		FeatureLib::updateFeature($eStructure, 'hasStart', TRUE);
 		$this->forgetStatics();
 
-		$action = $this->post('structure/community:doStartInvites', $this->user, [
+		$action = $this->postAs('structure/community:doStartInvites', $this->user, [
 			'id' => (string)$eStructure['id'],
 			'origin' => CommunityStartUi::ORIGIN_HOME,
 			'audience' => array_key_first($eStructure->getAudienceRoles()),
@@ -85,12 +85,12 @@ class InviteEmailCaseTest extends CommunityRouteTest {
 		$eUser = $this->createUser('zztest.g151.arrivee@example.org');
 		$eInvite = $this->createInviteWithCapitals($eStructure, 'ZZtest.G151.Arrivee@example.org');
 
-		$action = $this->post('structure/invite:doJoin', $eUser['id'], [
+		$action = $this->postAs('structure/invite:doJoin', $eUser['id'], [
 			'key' => $eInvite['key'],
 			'tos' => '1'
 		]);
 
-		$this->assertEquals([\RedirectAction::class, '/structure/invite:welcome?key='.$eInvite['key']], $action, 'l\'invitation est acceptée');
+		$this->assertEquals([\RedirectAction::class, StructureUi::url($eStructure).'?success=structure\\Invite::joinedNetwork'], $action, 'l\'invitation est acceptée');
 
 		$this->assertTrue(
 			Member::model()
@@ -113,7 +113,7 @@ class InviteEmailCaseTest extends CommunityRouteTest {
 		$eUser = $this->createUser('zztest.g151.autre@example.org');
 		$eInvite = $this->createInviteWithCapitals($eStructure, 'ZZtest.G151.Arrivee@example.org');
 
-		$action = $this->post('structure/invite:doJoin', $eUser['id'], [
+		$action = $this->postAs('structure/invite:doJoin', $eUser['id'], [
 			'key' => $eInvite['key'],
 			'tos' => '1'
 		]);
@@ -204,50 +204,6 @@ class InviteEmailCaseTest extends CommunityRouteTest {
 			->update(['email' => $email]);
 
 		return InviteLib::getById($eInvite['id'], Invite::getSelection());
-
-	}
-
-	/**
-	 * L'action jouée comme un formulaire, sous le compte `$user` : la classe de l'action levée, l'adresse
-	 * d'une redirection, et pour un refus chaque échec avec son message et le champ qui le porte.
-	 */
-	private function post(string $path, int $user, array $input): array {
-
-		$eUser = \user\UserLib::getById($user, \user\User::getSelection());
-		\user\ConnectionLib::setOnline($eUser);
-
-		$method = new \ReflectionProperty(\Route::class, 'requestMethod');
-		$methodBefore = $method->getValue();
-		$method->setValue(NULL, 'POST');
-
-		if(defined('LIME_URL') === FALSE) {
-			define('LIME_URL', \Lime::getUrl());
-		}
-
-		[$getBefore, $postBefore, $requestBefore] = [$_GET, $_POST, $_REQUEST];
-		[$_GET, $_POST, $_REQUEST] = [[], $input, $input];
-
-		// Ce que le démarrage de l'application pose avant toute page (`main/Lime.s.php`), et que
-		// `Page::execute()` ne rejoue pas : `doJoin` lit le compte en ligne sur `$data`.
-		$data = new \stdClass();
-		$data->eUserOnline = $eUser;
-
-		try {
-			\Page::execute(new \ReflectionMethod(\Page::class, 'getPages')->invoke(NULL, $path), $data);
-			return ['aucune action', NULL];
-		} catch(\RedirectAction $action) {
-			return [\RedirectAction::class, new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action)];
-		} catch(\FailAction $action) {
-			$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($action);
-			return [\FailAction::class, is_string($fail) ? [[$fail, NULL, NULL]] : $fail->format()];
-		} catch(\Action $action) {
-			return [get_class($action), NULL];
-		} finally {
-			[$_GET, $_POST, $_REQUEST] = [$getBefore, $postBefore, $requestBefore];
-			$method->setValue(NULL, $methodBefore);
-			\user\ConnectionLib::setOnline(new \user\User());
-			$this->forgetStatics();
-		}
 
 	}
 

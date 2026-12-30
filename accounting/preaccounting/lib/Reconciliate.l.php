@@ -214,10 +214,14 @@ class ReconciliateLib {
 
 	/**
 	 * Ce que l'affichage lit en plus de la répartition (`ReconciliateUi::getDocument()`) : le montant à
-	 * rapprocher de chaque cible, la date et le montant de chaque justificatif au sens de l'argent, et
+	 * rapprocher de chaque cible, la date et le montant de chaque justificatif au sens de l'argent, ce que sa
+	 * proposition écrit au livre (`\proof\WritingLib::fillAtOnce()`, lu pour toutes les propositions ensemble), et
 	 * pour chaque facture son montant, son écart, ses moyens de paiement et le règlement déjà saisi.
+	 *
+	 * Rend vrai quand une ligne au moins offre « Rapprocher et enregistrer » : la proposition de justificatif qu'elle
+	 * montre s'écrit d'un clic d'après l'exercice de son opération, et non d'après celui de la page.
 	 */
-	public static function prepare(\structure\Structure $eStructure, \Collection $cCashflow, \Collection $cCash): void {
+	public static function prepare(\structure\Structure $eStructure, \Collection $cCashflow, \Collection $cCash): bool {
 
 		foreach($cCashflow as $eCashflow) {
 
@@ -285,6 +289,39 @@ class ReconciliateLib {
 		}
 
 		SuggestionLib::preparePaymentRecorded($cSuggestion);
+
+		$cSuggestionProof = new \Collection();
+
+		foreach([$cCashflow, $cCash] as $cElement) {
+
+			foreach($cElement as $eElement) {
+				$cSuggestionProof->mergeCollection($eElement['cSuggestionProof']);
+			}
+
+		}
+
+		\proof\WritingLib::fillAtOnce($eStructure, $cSuggestionProof);
+
+		// La ligne montre sa première proposition de justificatif (`ReconciliateUi::getCheckbox()`)
+		foreach([$cCashflow, $cCash] as $cElement) {
+
+			foreach($cElement as $eElement) {
+
+				if($eElement['cSuggestionProof']->notEmpty()) {
+
+					$allocate = $eElement['cSuggestionProof']->first()['allocate'];
+
+					if($allocate !== NULL and $allocate['panel'] === FALSE) {
+						return TRUE;
+					}
+
+				}
+
+			}
+
+		}
+
+		return FALSE;
 
 	}
 
@@ -467,7 +504,8 @@ class ReconciliateLib {
 
 	/**
 	 * Le montant d'une facture proposée, au sens de l'argent : le règlement qu'elle attend s'il est connu,
-	 * le reste à régler sinon.
+	 * le reste à régler sinon, net des acomptes d'une facture finale comme la suggestion a été trouvée
+	 * (`SuggestionLib`, `amountLeft`).
 	 */
 	public static function getSuggestionAmount(Suggestion $eSuggestion): float {
 
@@ -477,22 +515,22 @@ class ReconciliateLib {
 				return $eSuggestion['payment']['amountIncludingVat'];
 			}
 
-			return round($eSuggestion['invoice']['priceIncludingVat'] - $eSuggestion['invoice']['paymentAmount'], 2);
+			return \bank\Reconciliation::getAmountLeft($eSuggestion['invoice']);
 
 		} else if($eSuggestion['source'] === Suggestion::INVOICE) { // Rapprochement avec un paiement de facture
 
 			if($eSuggestion['payment']->exists() and $eSuggestion['payment']['invoice']['priceIncludingVat'] !== NULL) {
-				return $eSuggestion['payment']['invoice']['priceIncludingVat'];
+				return \bank\Reconciliation::getAmountDue($eSuggestion['payment']['invoice']);
 			}
 
-			return round($eSuggestion['payment']['invoice']['priceIncludingVat'] - $eSuggestion['payment']['invoice']['paymentAmount'], 2);
+			return \bank\Reconciliation::getAmountLeft($eSuggestion['payment']['invoice']);
 
 		} else if($eSuggestion['source'] === \payment\Payment::INVOICING) { // Rapprochement avec une facture électronique
 
 			if($eSuggestion['payment']->exists() and $eSuggestion['payment']['amountIncludingVat'] !== NULL) {
 				$amountLeft = $eSuggestion['payment']['amountIncludingVat'];
 			} else {
-				$amountLeft = round($eSuggestion['invoicing']['priceIncludingVat'] - $eSuggestion['invoicing']['paymentAmount'], 2);
+				$amountLeft = \bank\Reconciliation::getAmountLeft($eSuggestion['invoicing']);
 			}
 
 			// Le stockage suit le signe du document : un avoir d'achat vaut une entrée, et se lirait sinon comme une sortie

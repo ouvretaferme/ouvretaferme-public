@@ -28,10 +28,11 @@ class FeatureUi {
 	 * La caisse mobile vient en dernier, hors de la production, sans interrupteur : `$cAccessTokenMarketMobile` porte
 	 * ses téléphones, NULL là où la carte ne s'affiche pas.
 	 */
-	public function getFeatures(Structure $eStructure, bool $hrSubscription, bool $acceptHrOffer, ?\Collection $cAccessTokenMarketMobile = NULL, bool $marketMobileOpening = FALSE, bool $marketMobileOffer = FALSE, bool $contractsOpen = FALSE, bool $contractsOffer = FALSE, bool $contractsActive = FALSE): string {
+	public function getFeatures(Structure $eStructure, bool $hrSubscription, bool $acceptHrOffer, ?\Collection $cAccessTokenMarketMobile = NULL, bool $marketMobileOpening = FALSE, bool $marketMobileOffer = FALSE, bool $contractsOpen = FALSE, bool $contractsOffer = FALSE, bool $contractsActive = FALSE, ?string $contractsSaleLock = NULL): string {
 
 		$production = $eStructure->conf(Feature::class)['production'];
 		$time = ($production and $eStructure->conf(Feature::class)['time']);
+		$sequence = ($production and $eStructure->acceptSequence());
 		// Le réglage, et non `acceptHr()` : une RH allumée hors de l'offre se montre allumée.
 		$hr = ($production and $eStructure->conf(Feature::class)['hasHr']);
 
@@ -44,11 +45,24 @@ class FeatureUi {
 					'data-ajax' => '/structure/feature:doUpdateProduction',
 					'post-id' => $eStructure->conf(Feature::class)['id'],
 					'post-production' => $production ? 0 : 1,
-					'data-confirm' => $production ? $this->getConfirmProduction($time, $hr) : NULL,
+					'data-confirm' => $production ? $this->getConfirmProduction($sequence, $time, $hr) : NULL,
 				]
 			);
 
 			$h .= '<div class="util-cards structure-features-dependent">';
+
+			$h .= $this->getDeck(
+				'signpost-split', 'production', s("Itinéraires techniques"), s("Des modèles de culture, avec leurs interventions semaine par semaine, pour créer vos séries."),
+				$sequence,
+				[
+					'data-ajax' => '/structure/feature:doUpdateSequence',
+					'post-id' => $eStructure->conf(Feature::class)['id'],
+					'post-sequence' => $sequence ? 0 : 1,
+					'data-confirm' => $sequence ? $this->getConfirmSequence() : NULL,
+					'disabled' => ($production === FALSE),
+				],
+				info: $production ? '' : s("Activez d'abord la production pour activer les itinéraires techniques.")
+			);
 
 			$h .= $this->getDeck(
 				'clock', 'production', s("Temps de travail"), s("Le temps passé sur chaque intervention du planning, les heures de travail par jour et l'analyse du temps de travail."),
@@ -60,11 +74,11 @@ class FeatureUi {
 					'data-confirm' => $time ? $this->getConfirmTime($hr) : NULL,
 					'disabled' => ($production === FALSE),
 				],
-				info: $production ? '' : s("Le temps de travail se saisit dans le planning et ne s'active qu'avec la production.")
+				info: $production ? '' : s("Activez d'abord la production pour activer le temps de travail.")
 			);
 
 			if($production === FALSE) {
-				$hrInfo = s("La RH ne s'active qu'avec la production.");
+				$hrInfo = s("Activez d'abord la production pour activer la RH.");
 			} else if($hrSubscription) {
 				$hrInfo = s("La RH sera réservée aux offres {gestion} et {pilotage} dès leur activation.", [
 					'gestion' => self::getOfferFriend('gestion'),
@@ -115,25 +129,30 @@ class FeatureUi {
 
 					$contracts = $eStructure->conf(Feature::class)['hasContracts'];
 
-					if($contractsOffer === FALSE) {
+					$contractsRunning = s("Des abonnements sont en cours. Vous pourrez éteindre les abonnements après leur dernière livraison.");
+
+					// La comptabilité d'abord : l'offre Gestion n'ouvrirait rien à cette structure
+					if($contractsSaleLock !== NULL) {
+						$contractsInfo = \pass\OfferUi::getSaleLock($contractsSaleLock).(($contracts and $contractsActive) ? ' '.$contractsRunning : '');
+					} else if($contractsOffer === FALSE) {
 						$contractsInfo = s("Les abonnements sont accessibles à partir de l'offre {gestion}.", [
 							'gestion' => self::getOfferFriend('gestion')
 						]);
 					} else if($contracts and $contractsActive) {
-						$contractsInfo = s("Des abonnements sont en cours, et ils sont servis jusqu'à leur dernière livraison.");
+						$contractsInfo = $contractsRunning;
 					} else {
 						$contractsInfo = '';
 					}
 
 					// La valeur part sous `value`, comme la RH. Éteindre est fermé tant qu'un abonnement est en cours.
 					$h .= $this->getDeck(
-						'basket', 'commercialisation', s("Abonnements"), s("Des abonnements à un panier, à dates fixes ou en nombre de livraisons."),
+						'basket', 'commercialisation', s("Abonnements"), s("Des abonnements à vos produits, à dates fixes ou en nombre de livraisons."),
 						$contracts,
 						[
 							'data-ajax' => '/structure/feature:doUpdateContracts',
 							'post-id' => $eStructure->conf(Feature::class)['id'],
 							'post-value' => $contracts ? 0 : 1,
-							'disabled' => (($contracts === FALSE and $contractsOffer === FALSE) or ($contracts and $contractsActive)),
+							'disabled' => (($contracts === FALSE and ($contractsOffer === FALSE or $contractsSaleLock !== NULL)) or ($contracts and $contractsActive)),
 						],
 						info: $contractsInfo
 					);
@@ -221,7 +240,7 @@ class FeatureUi {
 		$person = \user\UserUi::name($eUser);
 		$device = ($eAccessToken['name'] === NULL) ? NULL : encode($eAccessToken['name']);
 
-		$confirm = s("{person} devra se reconnecter sur ce téléphone pour encaisser, ici et dans ses autres structures. Pour lui retirer la caisse de cette structure, retirez-lui la gestion des ventes dans l'équipe. Continuer ?", [
+		$confirm = s("Déconnecter ce téléphone ? {person} devra se reconnecter sur ce téléphone pour encaisser, ici et dans ses autres structures. Pour lui retirer la caisse de cette structure, retirez-lui la gestion des ventes dans l'équipe.", [
 			'person' => $person
 		]);
 
@@ -291,7 +310,7 @@ class FeatureUi {
 				function(?string $offer, bool $trial = FALSE) {
 
 					if($trial) {
-						return s("Elles ne sont pas comprises dans votre essai et s'ouvrent avec la souscription à l'offre {offer}.", ['offer' => $offer]);
+						return s("Elles ne sont pas comprises dans votre essai. Souscrivez à l'offre {offer} pour y accéder.", ['offer' => $offer]);
 					}
 
 					return s("Les fonctionnalités en bêta sont réservées aux abonnés.");
@@ -305,22 +324,6 @@ class FeatureUi {
 		$h .= '<div class="util-cards">'.$decks.'</div>';
 
 		return $h;
-
-	}
-
-	// La bêta part sous `beta` et sa valeur sous `value`, l'analyseur HTML abaissant les noms d'attributs (`feature.p.php`).
-	protected function getBetaAttributes(Feature $eFeature, string $beta, bool $acceptBeta, string $confirm): array {
-
-		$active = $eFeature[$beta];
-
-		return [
-			'data-ajax' => '/structure/feature:doUpdateBeta',
-			'post-id' => $eFeature['id'],
-			'post-beta' => $beta,
-			'post-value' => $active ? 0 : 1,
-			'data-confirm' => $active ? $confirm : NULL,
-			'disabled' => ($active === FALSE and $acceptBeta === FALSE),
-		];
 
 	}
 
@@ -451,43 +454,57 @@ class FeatureUi {
 	}
 
 	// Une confirmation ne nomme que ce qui est allumé : elle dit ce que le geste retire.
-	protected function getConfirmProduction(bool $time, bool $hr): string {
+	protected function getConfirmProduction(bool $sequence, bool $time, bool $hr): string {
 
-		if($time and $hr) {
-			$dependent = s("Le temps de travail et la RH s'éteignent avec elle.").' ';
+		if($sequence and $time and $hr) {
+			$dependent = s("Les itinéraires techniques, le temps de travail et la RH non plus.").' ';
+		} else if($sequence and $time) {
+			$dependent = s("Les itinéraires techniques et le temps de travail non plus.").' ';
+		} else if($sequence and $hr) {
+			$dependent = s("Les itinéraires techniques et la RH non plus.").' ';
+		} else if($sequence) {
+			$dependent = s("Les itinéraires techniques non plus.").' ';
+		} else if($time and $hr) {
+			$dependent = s("Le temps de travail et la RH non plus.").' ';
 		} else if($time) {
-			$dependent = s("Le temps de travail s'éteint avec elle.").' ';
+			$dependent = s("Le temps de travail non plus.").' ';
 		} else if($hr) {
-			$dependent = s("La RH s'éteint avec elle.").' ';
+			$dependent = s("La RH non plus.").' ';
 		} else {
 			$dependent = '';
 		}
 
-		return s("La production ne s'affichera plus.").' '.$dependent.s("Les données déjà saisies sont conservées et reviendront si vous rallumez la production. Continuer ?");
+		return s("La production ne sera plus affichée.").' '.$dependent.s("Les données déjà saisies sont conservées et reviendront si vous rallumez la production. Éteindre la production ?");
 
 	}
 
 	protected function getConfirmHr(bool $time): string {
 
 		if($time) {
-			$removed = s("Les contrats, les absences, les heures supplémentaires et la synthèse mensuelle ne s'afficheront plus.");
+			$removed = s("Les contrats, les absences, les heures supplémentaires et la synthèse mensuelle ne seront plus affichés.");
 		} else {
-			$removed = s("Les contrats, les absences, la saisie de la journée, les heures supplémentaires et la synthèse mensuelle ne s'afficheront plus.");
+			$removed = s("Les contrats, les absences, la saisie de la journée, les heures supplémentaires et la synthèse mensuelle ne seront plus affichés.");
 		}
 
-		return $removed.' '.s("Les données déjà saisies sont conservées et reviendront si vous rallumez la RH. Continuer ?");
+		return $removed.' '.s("Les données déjà saisies sont conservées et reviendront si vous rallumez la RH. Éteindre la RH ?");
+
+	}
+
+	protected function getConfirmSequence(): string {
+
+		return s("Les itinéraires techniques ne seront plus affichés. Les interventions de vos séries ne changent pas. Les itinéraires déjà créés sont conservés et reviendront si vous rallumez les itinéraires techniques. Éteindre les itinéraires techniques ?");
 
 	}
 
 	protected function getConfirmTime(bool $hr): string {
 
 		if($hr) {
-			$removed = s("Le temps passé sur les interventions et l'analyse du temps de travail ne s'afficheront plus ; la saisie de la journée reste ouverte par la RH.");
+			$removed = s("Le temps passé sur les interventions et l'analyse du temps de travail ne seront plus affichés. La saisie de la journée reste disponible avec la RH.");
 		} else {
-			$removed = s("La saisie des heures et l'analyse du temps de travail ne s'afficheront plus.");
+			$removed = s("La saisie des heures et l'analyse du temps de travail ne seront plus affichées.");
 		}
 
-		return $removed.' '.s("Les données déjà saisies sont conservées et reviendront si vous rallumez le temps de travail. Continuer ?");
+		return $removed.' '.s("Les données déjà saisies sont conservées et reviendront si vous rallumez le temps de travail. Éteindre le temps de travail ?");
 
 	}
 

@@ -25,6 +25,9 @@ class NetworkHomeLib {
 	// au-delà, qui mène à leur liste (décidé le 2026-12-10).
 	const CERTIFICATE_LINES = 3;
 
+	// Passé ce nombre de jours, une arrivée ou un départ quitte l'accueil (décidé le 2026-12-25).
+	const MOVES_DAYS = 30;
+
 	/**
 	 * Les lignes de « À faire », chacune à `NULL` quand elle n'a rien à compter, une collection vide pour `cCourseDraft`,
 	 * `cDateSurvey`, `cDateAttendance` et `cDateCertificate` :
@@ -42,8 +45,9 @@ class NetworkHomeLib {
 	 * - `cDateAttendance`, `cDateCertificate` et `certificateGrouped` : les dates VIVEA passées à
 	 *   clôturer, les unes à pointer, les autres qui attendent leurs certificats (`getClosing()`) ;
 	 * - `invites` : pour l'administrateur seul (`$manage`), les invitations sans réponse, avec leur
-	 *   nombre, la plus ancienne (`eInvite`) et si elle peut être renvoyée (`resend`), lues des
-	 *   invitations que la tuile « Membres » montre déjà.
+	 *   nombre, la plus ancienne (`eInvite`) et si elle peut être renvoyée (`resend`).
+	 *
+	 * Un réseau qui n'a pas ouvert les formations passe une collection vide, et n'a que la ligne des invitations.
 	 */
 	public static function getTodo(\Collection $cCourse, \Collection $cInvite, int $invites, bool $manage): array {
 
@@ -103,6 +107,86 @@ class NetworkHomeLib {
 	}
 
 	/**
+	 * Qui a rejoint et qui a quitté le réseau depuis `MOVES_DAYS` jours (`days`), la personne qui lit exceptée : les deux
+	 * comptes, et dans `cElement` les derniers mouvements, le plus récent d'abord, chacun daté par `movedAt`.
+	 *
+	 * L'arrivée est l'adhésion, que la page a déjà lue (`$ccMember`) et qu'un retour recrée ; le départ est la fiche que le
+	 * réseau garde de la personne (`\network\PersonLib::getLeftSince()`). Les deux modules se mêlent dans `cElement`, que
+	 * `NetworkHomeUi` rend chacun dans son rang ; ses clés ne sont que des rangs, les identifiants des deux tables se
+	 * recoupant.
+	 */
+	public static function getMoves(\structure\Structure $eStructure, \user\User $eUser, \Collection $ccMember, \Collection $cSection, \Collection $cAffiliation): array {
+
+		$since = date('Y-m-d', strtotime(\Clock::date().' - '.self::MOVES_DAYS.' DAY'));
+
+		$cMember = new \Collection();
+
+		foreach($ccMember as $cMemberRole) {
+			foreach($cMemberRole as $eMember) {
+
+				if(
+					$eMember['createdAt'] >= $since and
+					$eMember['user']->is($eUser) === FALSE
+				) {
+					$cMember[] = clone $eMember;
+				}
+
+			}
+		}
+
+		\structure\SectionLib::fillSections(new \Collection([$cMember]), $cSection);
+
+		$ccStructure = \structure\AffiliationLib::groupStructuresByUser($cAffiliation);
+
+		$moves = [];
+
+		foreach($cMember as $eMember) {
+			$eMember['movedAt'] = $eMember['createdAt'];
+			$eMember['cStructure'] = $ccStructure[$eMember['user']['id']] ?? new \Collection();
+			$moves[] = $eMember;
+		}
+
+		$cPerson = \network\PersonLib::getLeftSince($eStructure, $since);
+
+		foreach($cPerson as $ePerson) {
+			$ePerson['movedAt'] = $ePerson['leftAt'];
+			$moves[] = $ePerson;
+		}
+
+		usort($moves, fn(\structure\Member|\network\Person $eElementA, \structure\Member|\network\Person $eElementB) => strcmp($eElementB['movedAt'], $eElementA['movedAt']));
+
+		return [
+			'days' => self::MOVES_DAYS,
+			'arrivals' => $cMember->count(),
+			'departures' => $cPerson->count(),
+			'cElement' => new \Collection(array_slice($moves, 0, DateLib::DASHBOARD_MAX))
+		];
+
+	}
+
+	/**
+	 * Ce que l'équipe peut créer depuis son accueil, une création par fonctionnalité du réseau, chacune jugée comme la
+	 * route qu'elle ouvre la juge.
+	 */
+	public static function getCreations(\structure\Structure $eStructure): array {
+
+		return [
+			'course' => (
+				$eStructure->acceptLearning() and
+				CourseLib::getCreateElement($eStructure, Course::ONLINE)->canCreate()
+			),
+			'collect' => (
+				$eStructure->canManage() and
+				$eStructure->acceptGroupQuotation() and
+				\quotation\SectorLib::getByCommunity($eStructure)->notEmpty()
+			),
+			'trial' => new \trial\Trial(['community' => $eStructure])->assertCreate(),
+			'member' => $eStructure->canManage()
+		];
+
+	}
+
+	/**
 	 * Les dates dont le questionnaire de satisfaction attend son envoi, une ligne chacune dans « À
 	 * faire », tant que le compte connecté peut l'envoyer (`Date::assertSendSurvey()`). Les questions
 	 * se comptent une fois par formation.
@@ -116,6 +200,7 @@ class NetworkHomeLib {
 		}
 
 		DateEnrollmentLib::fillCounts($cDate);
+		DateEnrollmentLib::fillAttendedByDate($cDate);
 
 		$questions = [];
 
@@ -131,25 +216,25 @@ class NetworkHomeLib {
 
 	/**
 	 * Les dates passées que VIVEA finance et que le compte connecté peut clôturer (`Date::acceptClosing()`
-	 * et `Course::canWrite()`), qui ont une place confirmée et dont le mail de clôture n'est pas parti.
+	 * et `Course::canWrite()`), qui ont une place confirmée.
 	 * Une date a une seule de ces deux lignes à la fois (décidé le 2026-12-10) :
-	 * - `cDateAttendance` : personne n'est pointé présent, jusqu'à `DateLib::ATTENDANCE_TODO_DAYS` jours
-	 *   après la fin. `attendedAt` vide veut dire aussi absent : la borne ferme la date où personne n'est
-	 *   venu. La première finie d'abord ;
-	 * - `cDateCertificate` : un présent au moins, avec une adresse, attend son certificat
-	 *   (`isCertificateAwaited()`), jusqu'à `DateLib::CLOSING_TODO_DAYS` jours après la fin. Celles dont
-	 *   le PDF de VIVEA est déposé d'abord, puis la première finie ;
+	 * - `cDateAttendance` : personne n'est pointé présent et le mail de clôture n'est pas parti, jusqu'à
+	 *   `DateLib::ATTENDANCE_TODO_DAYS` jours après la fin. `attendedAt` vide veut dire aussi absent : la
+	 *   borne ferme la date où personne n'est venu. La première finie d'abord ;
+	 * - `cDateCertificate` : un présent au moins attend son certificat (`isCertificateAwaited()`), jusqu'à
+	 *   `DateLib::CLOSING_TODO_DAYS` jours après la fin. Celles dont le PDF de VIVEA est déposé d'abord,
+	 *   puis la première finie ;
 	 * - `certificateGrouped` : au-delà de `CERTIFICATE_LINES` dates, elles tiennent en une seule ligne.
-	 * Le premier envoi efface la ligne, même si un second PDF est déposé ensuite : la page de la date dit
-	 * ce qui reste. Une requête pour les dates et une pour leurs comptes, quel que soit leur nombre.
+	 * Le premier envoi des certificats efface la ligne, même si un second PDF est déposé ensuite : la page
+	 * de la date dit ce qui reste. L'envoi aux seules places que VIVEA ne finance pas, parti avant le PDF,
+	 * la garde. Une requête pour les dates et une pour leurs comptes, quel que soit leur nombre.
 	 */
 	public static function getClosing(\Collection $cCourse): array {
 
 		$cDate = DateLib::getClosingByCourses($cCourse->find(fn(Course $eCourse) => $eCourse->canWrite()))
 			->find(fn(Date $eDate) => (
 				$eDate->acceptClosing() and
-				$eDate['confirmed'] > 0 and
-				$eDate['closingMailed'] === 0
+				$eDate['confirmed'] > 0
 			));
 
 		$cDateCertificate = $cDate->find(fn(Date $eDate) => self::isCertificateAwaited($eDate));
@@ -160,6 +245,7 @@ class NetworkHomeLib {
 		return [
 			'cDateAttendance' => $cDate->find(fn(Date $eDate) => (
 				$eDate['attended'] === 0 and
+				$eDate['closingMailed'] === 0 and
 				$eDate['endAt'] >= date('Y-m-d', strtotime(\Clock::date().' - '.DateLib::ATTENDANCE_TODO_DAYS.' DAY'))
 			)),
 			'cDateCertificate' => $cDateCertificate,
@@ -169,14 +255,16 @@ class NetworkHomeLib {
 	}
 
 	/**
-	 * Une date pointée attend ses certificats quand un présent au moins a une adresse, sans quoi l'envoi
-	 * n'atteint personne, et qu'elle a fini depuis la mise en production de l'envoi
+	 * Une date pointée attend ses certificats tant qu'aucun n'est parti à une place que VIVEA finance :
+	 * sans le PDF, quand un présent que VIVEA finance a une adresse ; le PDF déposé, quand l'envoi atteint
+	 * encore quelqu'un. Elle a fini depuis la mise en production de l'envoi
 	 * (`LearningSetting::CLOSING_TODO_FROM`), les dates d'avant ayant été clôturées sans lui.
 	 */
 	private static function isCertificateAwaited(Date $eDate): bool {
 
 		return (
-			$eDate['attendedWithEmail'] > 0 and
+			$eDate['closingMailedVivea'] === 0 and
+			(($eDate['certificateHash'] === NULL) ? $eDate['attendedVivea'] : $eDate['closingToMail']) > 0 and
 			$eDate['endAt'] >= LearningSetting::CLOSING_TODO_FROM
 		);
 
@@ -246,6 +334,33 @@ class NetworkHomeLib {
 		return [
 			'eDateNext' => $eDateNext,
 			'cDateSurvey' => self::getSurveyToSend($cCourse)
+		];
+
+	}
+
+	/**
+	 * L'accueil d'un producteur : parmi les collectes en cours que la page a lues, celles qui attendent ses prix (`toFill`,
+	 * `CollectLib::getFilledByCommunity()`), ses essais à saisir, et les fermes qu'il partage, prises dans
+	 * `$cStructureAffiliated`, celles que le réseau rassemble. Sans ferme partagée, `state` dit s'il en a une à partager ou
+	 * s'il doit d'abord en créer une, comme le bandeau des autres écrans (`StructureCommunityLib::getOnboarding()`).
+	 */
+	public static function getMember(\structure\Structure $eStructure, \user\User $eUser, \Collection $cCollectOpen, \Collection $cStructureAffiliated): array {
+
+		$cStructureShared = \structure\StructureLib::findSharedByUser($eUser, $cStructureAffiliated);
+
+		\structure\SystemLib::fillStructures($cStructureShared);
+
+		// Le nombre de membres ne compte que pour l'état de qui administre le réseau, que cet accueil ne reçoit pas.
+		$state = $cStructureShared->empty() ?
+			\structure\StructureCommunityLib::getOnboarding($eStructure, $eUser, 0)['state'] :
+			\structure\StructureCommunityLib::NOTHING;
+
+		return [
+			'cCollect' => $cCollectOpen->find(fn(\quotation\Collect $eCollect) => $eCollect['toFill']),
+			'cParticipant' => $eStructure->acceptCommunityFeature('hasCommunityTrial') ? \trial\ParticipantLib::getPendingByCommunity($eStructure, $eUser) : new \Collection(),
+			'cStructureShared' => $cStructureShared,
+			'state' => $state,
+			'hasProducer' => ($state === \structure\StructureCommunityLib::FARM and \structure\StructureLib::hasProducerByUser($eUser))
 		];
 
 	}

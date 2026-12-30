@@ -6,9 +6,6 @@ namespace quotation;
  */
 class PdfLib {
 
-	const COMMUNITY = 'community';
-	const REGION = 'region';
-
 	// Au-delà, le tableau du relevé d'une collecte ne tient plus dans la largeur d'une page.
 	const ZONES_MAX = 4;
 
@@ -94,17 +91,15 @@ class PdfLib {
 	}
 
 	/**
-	 * Le relevé d'un groupe : ses fermes seules, ou avec les autres fermes de sa région.
-	 *
-	 * Un circuit, ou les deux quand `$type` est NULL. Jumeau de `buildNational()` : rien de
-	 * publié, rien à rendre.
+	 * Le relevé d'un groupe, sur un circuit, ou les deux quand `$type` est NULL. Jumeau de
+	 * `buildNational()` : rien de publié, rien à rendre.
 	 *
 	 * `$areas` sort de `getRequestedAreas()` : les zones d'une collecte mises en vis-à-vis.
 	 */
-	public static function buildCommunity(\structure\Structure $eStructureCommunity, string $date, string $scope, ?string $type, Collect $eCollect = new Collect(), array $areas = [], bool $range = FALSE): ?string {
+	public static function buildCommunity(\structure\Structure $eStructureCommunity, string $date, ?string $type, Collect $eCollect = new Collect(), array $areas = [], bool $range = FALSE): ?string {
 
 		if($areas === []) {
-			$cQuotation = self::getPublished(self::getCommunityQuotations($eStructureCommunity, \structure\CommunityLib::getByStructure($eStructureCommunity), $date, $scope, $eCollect), $type);
+			$cQuotation = self::getPublished(self::getCommunityQuotations($eStructureCommunity, $date, $eCollect), $type);
 		} else {
 			$cQuotation = self::getZonesQuotations(self::getCollectZones($eCollect, $areas, $type));
 		}
@@ -116,7 +111,6 @@ class PdfLib {
 		$query = [
 			'id' => $eStructureCommunity['id'],
 			'date' => $date,
-			'scope' => $scope,
 		];
 
 		if($type === NULL) {
@@ -171,19 +165,14 @@ class PdfLib {
 	}
 
 	/**
-	 * Les circuits que publie le relevé d'une collecte, dans la seule portée qu'elle a.
-	 *
-	 * Une collecte ne vise jamais au-delà de son réseau : la portée régionale, que le relevé du
-	 * groupe propose, n'a pas d'équivalent ici.
+	 * Les circuits que publie le relevé d'une collecte.
 	 */
 	public static function getCollectCircuits(\Collection $cQuotation): array {
 
-		$types = array_values(array_filter(
+		return array_values(array_filter(
 			[Reference::PRIVATE, Reference::PRO],
 			fn(string $type) => self::getPublished($cQuotation, $type)->notEmpty()
 		));
-
-		return ($types === []) ? [] : [self::COMMUNITY => $types];
 
 	}
 
@@ -234,13 +223,13 @@ class PdfLib {
 	 * acceptée que parmi celles que porte le gel de cette collecte, ce qui la borne à son réseau et
 	 * à sa variante. Le panneau empêche déjà tous ces refus, l'adresse non.
 	 */
-	public static function getRequestedAreas(Collect $eCollect, array $areas, ?string $type, string $scope): array {
+	public static function getRequestedAreas(Collect $eCollect, array $areas, ?string $type): array {
 
 		if($areas === []) {
 			return [];
 		}
 
-		if($eCollect->empty() or $scope !== self::COMMUNITY) {
+		if($eCollect->empty()) {
 			throw new \NotExpectedAction('Areas need a collect');
 		}
 
@@ -392,7 +381,7 @@ class PdfLib {
 
 		$sheets = [];
 
-		foreach(self::getCollectCircuits($cQuotationNetwork)[self::COMMUNITY] ?? [] as $type) {
+		foreach(self::getCollectCircuits($cQuotationNetwork) as $type) {
 
 			$zones = [];
 
@@ -478,36 +467,18 @@ class PdfLib {
 	}
 
 	/**
-	 * Les cotations du relevé d'un groupe, dans l'une ou l'autre portée, moins celles qu'il masque.
-	 *
-	 * La portée régionale lit l'arrêté de la région tel quel : les fermes du groupe qui y sont
-	 * installées y comptent déjà, celles d'ailleurs n'y sont pas, et les cotations propres au
-	 * groupe n'y ont aucun prix.
+	 * Les cotations du relevé d'un groupe, moins celles qu'il masque.
 	 */
-	public static function getCommunityQuotations(\structure\Structure $eStructureCommunity, \structure\Community $eCommunity, string $date, string $scope, Collect $eCollect = new Collect()): \Collection {
+	public static function getCommunityQuotations(\structure\Structure $eStructureCommunity, string $date, Collect $eCollect = new Collect()): \Collection {
 
-		$exclusions = CommunityLib::getExclusions($eStructureCommunity);
-
-		if($scope === self::COMMUNITY) {
-
-			// Le relevé d'une collecte porte les prix de son périmètre, pas ceux du réseau entier :
-			// c'est ce que la confirmation d'envoi promet aux fermes, et ce que l'écran de la
-			// collecte leur a montré. La portée régionale n'a pas d'équivalent, une collecte ne
-			// visant jamais au-delà du réseau.
-			if($eCollect->notEmpty()) {
-				return CollectPriceLib::getByCollect($eCollect);
-			}
-
-			return ReferenceLib::getByCommunity($eStructureCommunity, $date, $exclusions);
-
+		// Le relevé d'une collecte porte les prix de son périmètre, pas ceux du réseau entier :
+		// c'est ce que la confirmation d'envoi promet aux fermes, et ce que l'écran de la
+		// collecte leur a montré.
+		if($eCollect->notEmpty()) {
+			return CollectPriceLib::getByCollect($eCollect);
 		}
 
-		if($scope !== self::REGION or $eCommunity['quotationRegion'] === NULL) {
-			throw new \NotExpectedAction('No region for this community');
-		}
-
-		return ResultLib::getByDate($date, ['area' => $eCommunity['quotationRegion'], 'organic' => Reference::ALL])
-			->find(fn(Quotation $eQuotation) => array_key_exists($eQuotation['id'], $exclusions) === FALSE);
+		return ReferenceLib::getByCommunity($eStructureCommunity, $date, CommunityLib::getExclusions($eStructureCommunity));
 
 	}
 
@@ -526,18 +497,14 @@ class PdfLib {
 	}
 
 	/**
-	 * Le relevé d'un groupe porte son adresse, et sa région quand il l'élargit : le document du
-	 * groupe et celui de la région ne s'écrasent pas plus que deux arrêtés. Les zones d'une collecte
-	 * s'y ajoutent pour la même raison.
+	 * Le relevé d'un groupe porte son adresse, et les zones choisies d'une collecte : deux relevés de
+	 * zones différentes ne s'écrasent pas plus que deux arrêtés.
 	 */
-	public static function getCommunityFilename(\structure\Community $eCommunity, string $date, string $scope, string $extension = 'pdf', array $areas = []): string {
+	public static function getCommunityFilename(\structure\Community $eCommunity, string $date, string $extension = 'pdf', array $areas = []): string {
 
 		$codes = array_filter(array_map(QuotationSetting::getCollectAreaCode(...), $areas), fn(?string $code) => $code !== NULL);
 
-		return self::getFilename($date, implode('-', array_merge([match($scope) {
-			self::COMMUNITY => $eCommunity['fqn'],
-			self::REGION => $eCommunity['fqn'].'-'.strtolower($eCommunity['quotationRegion']),
-		}], array_map(strtolower(...), $codes))), $extension);
+		return self::getFilename($date, implode('-', array_merge([$eCommunity['fqn']], array_map(strtolower(...), $codes))), $extension);
 
 	}
 

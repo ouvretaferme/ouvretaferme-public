@@ -553,7 +553,7 @@ Sector:
   # L'atelier de production que la filière suppose, posé sur les six partagées et
   # NULL sur celles d'un groupe : le tunnel public l'ouvre à la ferme qui coche la
   # filière, et un groupe n'ouvre aucun atelier.
-  production: ?text8
+  production: ?reference\Production
   position: int16(0, null) = 0
   createdAt: datetime = SPECIAL(now)
   INDEX: [

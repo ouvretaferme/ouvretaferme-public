@@ -359,7 +359,7 @@ class DateTest extends LearningFixtureTest {
 		$this->createLessonWritten($this->createChapter($eCourse, 'Module du test'), 'Leçon du test', 10);
 		CourseLib::fillCounts($cCourse);
 
-		$this->assertEquals('1 point au programme · 10&nbsp;min', CourseUi::getCounts($eCourse), 'les leçons seules, sans le compte des dates, comptées en points au programme à des dates');
+		$this->assertEquals('1 point au programme', CourseUi::getCounts($eCourse), 'les leçons seules, sans le compte des dates ni leur durée, qui n\'est pas celle d\'une formation à des dates');
 
 		$eCourseOnline = $this->createCourse($this->eStructureNetwork, Course::DRAFT, Course::PRIVATE);
 		CourseLib::fillCounts(new \Collection([$eCourseOnline]));

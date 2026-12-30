@@ -657,8 +657,8 @@ class ControlTest extends \account\AccountingTest {
 	}
 
 	/**
-	 * B10, Y18 : une date de cessation hors de l'exercice lève une alerte sans montant, et la saisie reste
-	 * libre. Les deux bornes appartiennent à l'exercice, une date masquée ne lève rien.
+	 * B10, Y18 : une date de cessation hors de la période déclarée lève une alerte sans montant, et la saisie reste
+	 * libre. Les deux bornes appartiennent à la période, une date masquée ne lève rien.
 	 */
 	public function testCessationDate(): void {
 
@@ -697,7 +697,7 @@ class ControlTest extends \account\AccountingTest {
 
 		$text = new ControlUi()->getPdf([$control], [], FALSE);
 
-		$this->assertTrue(str_contains($text, s("La cessation est datée du {date}, hors de l'exercice du {start} au {end}.", [
+		$this->assertTrue(str_contains($text, s("La cessation est datée du {date}, hors de la période déclarée du {start} au {end}.", [
 			'date' => \util\DateUi::numeric($after, \util\DateUi::DATE),
 			'start' => \util\DateUi::numeric($start, \util\DateUi::DATE),
 			'end' => \util\DateUi::numeric($end, \util\DateUi::DATE),
@@ -708,8 +708,7 @@ class ControlTest extends \account\AccountingTest {
 
 	/**
 	 * Audit du 14/10/2026, n° 10 : une cessation avant la date de fin laisse imprimer une période qui la dépasse.
-	 * Une alerte le dit, sans bloquer (TDFC 013B). Dans le dernier mois, l'exercice se clôt au dernier jour du
-	 * mois et la date se transmet ; plus tôt, c'est la date de fin de l'exercice qui est à corriger.
+	 * Une alerte le dit, sans bloquer (TDFC 013B).
 	 */
 	public function testCessationPeriod(): void {
 
@@ -739,25 +738,105 @@ class ControlTest extends \account\AccountingTest {
 
 		}
 
-		$data['declaration']['cases'][DeclarationLib::CESSATION_DATE]['value'] = $within;
+	}
 
-		$control = $this->expect(ControlLib::get($eFinancialYear, $data), 'cessationPeriod');
+	/**
+	 * La période finit le jour de la cessation (BOI-BIC-CESS-30-10 § 1). Le contrôle mène à la clôture quand elle peut y
+	 * aller, à la date de cessation sinon, et chaque cas a sa phrase. Celle de la liquidation la suit pour une société, avant
+	 * le geste, dont elle peut changer la réponse.
+	 * 2026 a un exercice suivant dans le décor : la nature de sa clôture se pose en mémoire, comme la forme de la structure.
+	 */
+	public function testCessationPeriodText(): void {
 
-		$this->assertEquals(ControlLib::ALERT, $control['level'], 'sans bloquer le dépôt');
-		$this->assertEquals(DeclarationLib::CESSATION_DATE, $control['case'], 'sur la case de la date');
+		$eFinancialYear = $this->financialYearByYear('2026');
+		$data = $this->getTaxReturnData();
 
-		$text = new ControlUi()->getPdf([$control], [], FALSE);
+		$getArguments = fn(string $date, string $end): array => array_map(fn(string $value) => \util\DateUi::numeric($value, \util\DateUi::DATE), ['date' => $date, 'end' => $end]);
 
-		$this->assertTrue(str_contains($text, \util\DateUi::numeric($within, \util\DateUi::DATE)), 'la phrase donne la date de cessation');
-		$this->assertTrue(str_contains($text, \util\DateUi::numeric($end, \util\DateUi::DATE)), 'et la date de fin imprimée');
-		$this->assertFalse(str_contains($text, 'à corriger'), 'dans le dernier mois, la date de fin est la bonne');
+		$isWrong = s("Si la date de cessation est fausse, corrigez-la.");
+		$liquidation = s("Après une liquidation, la cessation a lieu le jour où les associés approuvent les comptes du liquidateur, et non le jour où l'activité s'arrête.");
 
-		$data['declaration']['cases'][DeclarationLib::CESSATION_DATE]['value'] = $start;
+		$getEditable = fn(string $date, string $end): array => [s("La cessation est datée du {date}, mais la liasse couvre l'exercice jusqu'au {end}. La période déclarée doit prendre fin le jour de la cessation.", $getArguments($date, $end)), s("Corrigez la date de clôture, ou la date de cessation si elle est fausse.")];
+		$getEarlier = fn(string $date, string $end): array => [s("La cessation est datée du {date}, mais la liasse couvre l'exercice jusqu'au {end}. La période déclarée doit prendre fin le jour de la cessation. Dans {siteName}, la date de clôture ne peut pas sortir du dernier mois de l'exercice.", $getArguments($date, $end)), $isWrong];
+		$getCopied = fn(string $date, string $end): array => [s("La cessation est datée du {date}, mais un autre exercice suit celui-ci. La date de clôture peut être corrigée seulement sur le dernier exercice.", $getArguments($date, $end)), $isWrong];
 
-		$text = new ControlUi()->getPdf([$this->expect(ControlLib::get($eFinancialYear, $data), 'cessationPeriod')], [], FALSE);
+		$cases = [
+			['2026-12-10', '2026-12-31', ResultLib::PRECOMPUTED, DeclarationLib::END, $getEditable, 'dernier mois'],
+			['2026-12-05', '2026-12-10', ResultLib::PRECOMPUTED, DeclarationLib::END, $getEditable, 'dernier mois, avant la clôture corrigée'],
+			['2026-11-20', '2026-12-31', ResultLib::PRECOMPUTED, DeclarationLib::CESSATION_DATE, $getEarlier, 'un mois plus tôt'],
+			['2026-11-20', '2026-12-10', ResultLib::PRECOMPUTED, DeclarationLib::CESSATION_DATE, $getEarlier, 'un mois plus tôt, clôture corrigée'],
+			['2026-12-10', '2026-12-31', ResultLib::COPIED, DeclarationLib::CESSATION_DATE, $getCopied, 'un exercice suit, dernier mois'],
+			['2026-11-20', '2026-12-31', ResultLib::COPIED, DeclarationLib::CESSATION_DATE, $getCopied, 'un exercice suit, un mois plus tôt'],
+		];
 
-		$this->assertTrue(str_contains($text, \util\DateUi::numeric(date('Y-m-t', strtotime($start)), \util\DateUi::DATE)), 'plus tôt, la phrase donne le dernier jour du mois de la cessation');
-		$this->assertTrue(str_contains($text, 'à corriger'), 'et dit que la date de fin est à corriger');
+		foreach($cases as [$date, $end, $nature, $case, $getExpected, $label]) {
+
+			$data['declaration']['cases'][DeclarationLib::CESSATION_DATE]['value'] = $date;
+			$data['declaration']['cases'][DeclarationLib::END]['value'] = $end;
+			$data['declaration']['cases'][DeclarationLib::END]['nature'] = $nature;
+
+			$getControl = fn(bool $isCompany): array => $this->expect(ControlLib::get($eFinancialYear, array_replace_recursive($data, ['declaration' => ['isCompany' => $isCompany]])), 'cessationPeriod');
+
+			$individual = $getControl(FALSE);
+			$company = $getControl(TRUE);
+
+			$this->assertEquals([ControlLib::ALERT, $case], [$individual['level'], $individual['case']], $label.' : une alerte, sur la case à corriger');
+			$this->assertEquals([ControlLib::ALERT, $case], [$company['level'], $company['case']], $label.' : la même pour une société');
+
+			[$sentence, $gesture] = $getExpected($date, $end);
+
+			$text = new ControlUi()->getPdf([$individual], [], FALSE);
+			$this->assertEquals([TRUE, FALSE], [str_contains($text, $sentence.' '.$gesture), str_contains($text, $liquidation)], $label.' : la phrase et son geste, à une entreprise individuelle');
+
+			$text = new ControlUi()->getPdf([$company], [], FALSE);
+			$this->assertTrue(str_contains($text, $sentence.' '.$liquidation.' '.$gesture), $label.' : la phrase, celle de la liquidation, puis le geste, à une société');
+
+		}
+
+	}
+
+	/**
+	 * La cessation se compare à la période déclarée, dont la clôture se corrige : seule une clôture au jour de la cessation
+	 * fait taire l'alerte.
+	 */
+	public function testCessationWithCorrectedDates(): void {
+
+		$eFinancialYear = $this->financialYearByYear('2026');
+		$data = $this->getTaxReturnData();
+
+		$getCessation = fn(array $data) => array_values(array_intersect($this->getCodes(ControlLib::get($eFinancialYear, $data)), ['cessationDate', 'cessationPeriod']));
+
+		$data['declaration']['cases'][DeclarationLib::CESSATION_DATE]['value'] = '2026-12-10';
+		$this->assertEquals(['cessationPeriod'], $getCessation($data), 'sans correction, l\'exercice court après la cessation');
+
+		// 2026 a ses deux voisins dans le décor : ses deux dates se corrigent en mémoire
+		$data['declaration']['cases'][DeclarationLib::START] = ['value' => '2026-01-15', 'nature' => ResultLib::PRECOMPUTED] + $data['declaration']['cases'][DeclarationLib::START];
+		$data['declaration']['cases'][DeclarationLib::END] = ['value' => '2026-12-10', 'nature' => ResultLib::PRECOMPUTED] + $data['declaration']['cases'][DeclarationLib::END];
+
+		$cases = [
+			['2026-12-10', [], 'le jour de la clôture déclarée'],
+			['2026-12-05', ['cessationPeriod'], 'plus tôt dans le mois de la clôture déclarée'],
+			['2026-12-11', ['cessationDate'], 'le lendemain de la clôture déclarée'],
+			['2026-11-20', ['cessationPeriod'], 'un mois avant la clôture'],
+			['2026-01-14', ['cessationDate'], 'la veille de l\'ouverture déclarée'],
+		];
+
+		foreach($cases as [$date, $codes, $label]) {
+			$data['declaration']['cases'][DeclarationLib::CESSATION_DATE]['value'] = $date;
+			$this->assertEquals($codes, $getCessation($data), $label);
+		}
+
+		$data['declaration']['cases'][DeclarationLib::CESSATION_DATE]['value'] = '2026-12-11';
+
+		$control = $this->expect(ControlLib::get($eFinancialYear, $data), 'cessationDate');
+
+		$this->assertEquals(['date' => '2026-12-11', 'start' => '2026-01-15', 'end' => '2026-12-10'], $control['gap'], 'la phrase donne les dates déclarées');
+
+		$gesture = s("Vérifiez la date de cessation et les dates de la période déclarée.");
+
+		$read = fn(bool $isWritable): bool => str_contains(new ControlUi()->get($this->eStructure, $eFinancialYear, [$control], FALSE, [], $isWritable), $gesture);
+
+		$this->assertEquals([TRUE, FALSE], [$read(TRUE), $read(FALSE)], 'le geste, à qui modifie la liasse seulement');
 
 	}
 
@@ -932,7 +1011,7 @@ class ControlTest extends \account\AccountingTest {
 
 		$pdf = new ControlUi()->getPdf($controls, $descriptions, FALSE);
 
-		foreach(['dont elle n\'est qu\'une partie', 'FM est donc portée à 0', 'ne vaut pas la somme de HB, HD, HE et HF', 'aucune ligne libre n\'est saisie en FP', 'ils s\'ajoutent en HN', 'se réintègrent en FP', 'n\'a pas droit à l\'abattement'] as $text) {
+		foreach(['dont elle n\'est qu\'une partie', 'FM est donc portée à 0', 'est différente de la somme de HB, HD, HE et HF', 'aucune ligne libre n\'est saisie en FP', 'ajoutez-les en HN', 'réintégrez-les en FP', 'n\'a pas droit à l\'abattement'] as $text) {
 			$this->assertEquals(TRUE, str_contains($pdf, $text), 'le texte se rend : '.$text);
 		}
 
@@ -1017,7 +1096,7 @@ class ControlTest extends \account\AccountingTest {
 
 		[$amount, $pdf] = $total('FS', 500, NULL);
 		$this->assertEquals(500, $amount, 'CL-144 : un exercice sans écriture n\'a pas de calcul, l\'écart est la saisie');
-		$this->assertEquals(TRUE, str_contains($pdf, 'l\'exercice ne porte aucune écriture'), 'le texte ne parle pas d\'un calcul qui n\'existe pas');
+		$this->assertEquals(TRUE, str_contains($pdf, 'l\'exercice n\'a aucune écriture'), 'le texte ne parle pas d\'un calcul qui n\'existe pas');
 
 	}
 
@@ -1084,6 +1163,9 @@ class ControlTest extends \account\AccountingTest {
 
 		$this->assertEquals('2026', substr($eFinancialYear['endDate'], 0, 4), 'l\'exercice 2026 de F5 se clôt en 2026');
 
+		// F5 est une EARL, dont le plafond ne se calcule que pour un nombre d'associés exploitants connu
+		$eFinancialYear['associates'] = 1;
+
 		$this->createPiece('6872', '148', 13000.0);
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) use($eFinancialYear, $eStructure) {
@@ -1106,9 +1188,9 @@ class ControlTest extends \account\AccountingTest {
 				$this->assertEquals([], $this->find($controls, 'cows'), $label.' : le compte 148 porte la dotation');
 
 				$pdf = new ControlUi()->getPdf($controls, [], FALSE);
-				$this->assertEquals(TRUE, str_contains($pdf, 'minore de 20 %'), $label.' : le taux se dit');
+				$this->assertEquals(TRUE, str_contains($pdf, 'réduits de 20 %'), $label.' : le taux se dit');
 				$this->assertEquals(TRUE, str_contains($pdf, \util\TextUi::money((int)round($dotation * 0.8), precision: 0)), $label.' : le montant minoré se dit');
-				$this->assertEquals(TRUE, str_contains($pdf, 'dans la limite de '.\util\TextUi::money(12000, precision: 0)), $label.' : le plafond minoré se dit dans l\'alerte de minoration');
+				$this->assertEquals(TRUE, str_contains($pdf, 'La dotation est alors de '.\util\TextUi::money(12000, precision: 0).' au plus'), $label.' : le plafond minoré se dit dans l\'alerte de minoration');
 
 				if($ceiling === []) {
 					$this->assertEquals([], $this->find($controls, 'cowsCeiling'), $label.' : sous le plafond minoré');
@@ -1138,6 +1220,9 @@ class ControlTest extends \account\AccountingTest {
 		[$eFinancialYear] = $this->getTaxReturnData2143();
 		$eStructure = $this->getStructure();
 
+		// F5 est une EARL, dont le plafond ne se calcule que pour un nombre d'associés exploitants connu
+		$eFinancialYear['associates'] = 1;
+
 		$this->createPiece('6872', '148', 13000.0);
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) use($eFinancialYear, $eStructure) {
@@ -1160,7 +1245,7 @@ class ControlTest extends \account\AccountingTest {
 
 			$pdf = new Form2143ControlUi()->getPdf([$reduction, $ceiling], [], FALSE);
 			$this->assertEquals(TRUE, str_contains($pdf, \util\TextUi::money(10400, precision: 0)), $label.' : le montant minoré se dit');
-			$this->assertEquals(TRUE, str_contains($pdf, 'Avec un tel engagement, le plafond reste de'), $label.' : le plafond entier se dit');
+			$this->assertEquals(TRUE, str_contains($pdf, 'Avec un tel engagement, le plafond est de '.\util\TextUi::money(15000, precision: 0)), $label.' : le plafond entier se dit');
 
 		});
 
@@ -1268,8 +1353,8 @@ class ControlTest extends \account\AccountingTest {
 
 		$this->assertTrue(str_contains($text(-5000, 42632), s("Les parts des associés font un déficit de")), 'des parts en déficit face à un bénéfice');
 		$this->assertTrue(str_contains($text(500, -3937), s("Les parts des associés font un bénéfice de")), 'des parts en bénéfice face à un déficit');
-		$this->assertTrue(str_contains($text(30000, 42632), s("Les parts du bénéfice des associés font")), 'un bénéfice mal réparti');
-		$this->assertTrue(str_contains($text(-1075, -3937), s("Les parts du déficit des associés font")), 'un déficit mal réparti');
+		$this->assertTrue(str_contains($text(30000, 42632), s("Les parts du bénéfice des associés sont de")), 'un bénéfice mal réparti');
+		$this->assertTrue(str_contains($text(-1075, -3937), s("Les parts du déficit des associés sont de")), 'un déficit mal réparti');
 
 	}
 
@@ -1292,10 +1377,10 @@ class ControlTest extends \account\AccountingTest {
 		$this->assertTrue(str_contains($text(-5000, -800, -300), 'aujourd\'hui un déficit de '.$money(800).' (un déficit de '.$money(300).' lors de la saisie)'), 'deux déficits');
 
 		// Y8 : un calcul vide n'est pas un calcul nul, ni aujourd'hui ni lors de la saisie
-		$this->assertTrue(str_contains($text(-5000, NULL, 21316), 'à un déficit de '.$money(5000).', alors que la page 1 ne porte plus ni bénéfice ni déficit à répartir, et que son calcul donnait un bénéfice de '.$money(21316).' lors de la saisie.'), 'la page 1 vidée depuis la saisie');
-		$this->assertTrue(str_contains($text(7000, NULL, -300), 'à un bénéfice de '.$money(7000).', alors que la page 1 ne porte plus ni bénéfice ni déficit à répartir, et que son calcul donnait un déficit de '.$money(300).' lors de la saisie.'), 'la page 1 vidée, un déficit lors de la saisie');
-		$this->assertTrue(str_contains($text(-5000, 29216, NULL), 'aujourd\'hui un bénéfice de '.$money(29216).' (la page 1 ne portait ni bénéfice ni déficit lors de la saisie)'), 'la page 1 vide lors de la saisie');
-		$this->assertTrue(str_contains($text(7000, -800, NULL), 'à un bénéfice de '.$money(7000).', alors que son calcul donne aujourd\'hui un déficit de '.$money(800).' (la page 1 ne portait'), 'la page 1 vide lors de la saisie, un déficit aujourd\'hui');
+		$this->assertTrue(str_contains($text(-5000, NULL, 21316), 'à un déficit de '.$money(5000).', alors qu\'il n\'y a plus de bénéfice ni de déficit à répartir en page 1, et que son calcul donnait un bénéfice de '.$money(21316).' lors de la saisie.'), 'la page 1 vidée depuis la saisie');
+		$this->assertTrue(str_contains($text(7000, NULL, -300), 'à un bénéfice de '.$money(7000).', alors qu\'il n\'y a plus de bénéfice ni de déficit à répartir en page 1, et que son calcul donnait un déficit de '.$money(300).' lors de la saisie.'), 'la page 1 vidée, un déficit lors de la saisie');
+		$this->assertTrue(str_contains($text(-5000, 29216, NULL), 'aujourd\'hui un bénéfice de '.$money(29216).' (il n\'y avait ni bénéfice ni déficit en page 1 lors de la saisie)'), 'la page 1 vide lors de la saisie');
+		$this->assertTrue(str_contains($text(7000, -800, NULL), 'à un bénéfice de '.$money(7000).', alors que son calcul donne aujourd\'hui un déficit de '.$money(800).' (il n\'y avait ni bénéfice ni déficit en page 1'), 'la page 1 vide lors de la saisie, un déficit aujourd\'hui');
 		$this->assertTrue(str_contains($text(-5000, 0, 21316), 'aujourd\'hui un bénéfice de '.$money(0).' (un bénéfice de '.$money(21316).' lors de la saisie)'), 'un calcul à 0 garde la comparaison chiffrée');
 
 	}
@@ -1308,10 +1393,10 @@ class ControlTest extends \account\AccountingTest {
 		$text = fn(Associate $eAssociate, ?int $to, ?int $from) => new ControlUi()->getPdf([['code' => 'changed', 'level' => ControlLib::ALERT, 'case' => 'FM', 'key' => NULL, 'associate' => $eAssociate, 'amount' => $to, 'gap' => ['value' => 1234, 'to' => $to, 'from' => $from, 'isAmount' => TRUE]]], [], FALSE);
 		$money = fn(int $value) => \util\TextUi::money($value, precision: 0);
 
-		$this->assertTrue(str_contains($text(new Associate(), 1100, NULL), 'saisie manuellement à '.$money(1234).', et son calcul a changé depuis (il ne donnait rien lors de la saisie).'), 'un calcul vide lors de la saisie');
-		$this->assertTrue(str_contains($text(new Associate(), NULL, 1100), 'saisie manuellement à '.$money(1234).', et son calcul ne donne plus rien ('.$money(1100).' lors de la saisie).'), 'un calcul vide aujourd\'hui');
-		$this->assertTrue(str_contains($text($eAssociate, NULL, 1100), 'de '.encode($eAssociate->getName()).' est saisie manuellement à '.$money(1234).', et son calcul ne donne plus rien'), 'de même pour la part d\'un associé');
-		$this->assertTrue(str_contains($text($eAssociate, 1100, NULL), 'de '.encode($eAssociate->getName()).' est saisie manuellement à '.$money(1234).', et son calcul a changé depuis (il ne donnait rien'), 'une part vide lors de la saisie');
+		$this->assertTrue(str_contains($text(new Associate(), 1100, NULL), 'saisie manuellement à '.$money(1234).', et son calcul a changé depuis (il était vide lors de la saisie).'), 'un calcul vide lors de la saisie');
+		$this->assertTrue(str_contains($text(new Associate(), NULL, 1100), 'saisie manuellement à '.$money(1234).', et le calcul est maintenant vide ('.$money(1100).' lors de la saisie).'), 'un calcul vide aujourd\'hui');
+		$this->assertTrue(str_contains($text($eAssociate, NULL, 1100), 'de '.encode($eAssociate->getName()).' est saisie manuellement à '.$money(1234).', et le calcul est maintenant vide'), 'de même pour la part d\'un associé');
+		$this->assertTrue(str_contains($text($eAssociate, 1100, NULL), 'de '.encode($eAssociate->getName()).' est saisie manuellement à '.$money(1234).', et son calcul a changé depuis (il était vide'), 'une part vide lors de la saisie');
 		$this->assertTrue(str_contains($text(new Associate(), 1100, 0), 'et son calcul a changé depuis ('.$money(0).' lors de la saisie).'), 'un calcul à 0 lors de la saisie se chiffre');
 
 	}
@@ -1385,7 +1470,7 @@ class ControlTest extends \account\AccountingTest {
 		$selected = array_values(array_filter($controls, fn($control) => array_key_exists($control['code'], $expected)));
 		$pdf = new Form2143ControlUi()->getPdf($selected, TaxReturnLib::getForm2143Descriptions($eFinancialYear, $data), FALSE);
 
-		foreach(['7135', '2152', 'WB', 'SB', '2154', 'WK', 'du 2148 qui s\'y reportent'] as $text) {
+		foreach(['7135', '2152', 'WB', 'SB', '2154', 'WK', 'du 2148 qui y sont reportées'] as $text) {
 			$this->assertEquals(TRUE, str_contains($pdf, $text), 'le texte se rend : '.$text);
 		}
 

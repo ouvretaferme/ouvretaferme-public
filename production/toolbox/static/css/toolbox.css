@@ -89,29 +89,15 @@
 
 }
 
-/* Chaque rangée reprend les colonnes de la liste par subgrid : la date, les gouttes et les mm
-   prennent chacun la largeur de leur contenu le plus large, d'une rangée à l'autre. Le `gap` de
-   util-deck-row remplacerait celui de la liste, et `normal` le lui rend. */
-.rain-rows {
-	display: grid;
-	grid-template-columns: max-content max-content max-content 1fr auto;
-	column-gap: 1rem;
-}
-
-.rain-rows > .rain-row {
-	display: grid;
-	grid-template-columns: subgrid;
-	grid-column: 1 / -1;
-	column-gap: normal;
-}
-
-/* La liste enveloppe les rangées : le filet que util-deck-fold pose entre ses enfants ne les voit plus. */
-.rain-rows > .rain-row + .rain-row {
-	border-top: 1px solid var(--border);
-}
-
-.rain-row-day {
-	font-weight: 500;
+/* Les relevés de pluie et d'eau : au téléphone, la liste du socle (`util-table-stack-compact`), le jour en sujet et la
+   quantité au bout. À partir de 768 px, chaque rangée est celle d'une carte (`util-deck-row`), sur le fond de la
+   carte, et reprend les colonnes de la liste : la date, les gouttes et les mm prennent chacun la largeur de leur
+   contenu le plus large, d'une rangée à l'autre. Le `gap` de util-deck-row remplacerait celui de la liste, et
+   `normal` le lui rend. */
+.rain-row-quantity {
+	display: flex;
+	align-items: center;
+	column-gap: var(--space-xs);
 }
 
 .rain-row-drops {
@@ -128,14 +114,50 @@
 	opacity: 0.8;
 }
 
-.rain-row-action {
-	grid-column: -2;
-}
-
-@media (max-width: 449px) {
+@media (min-width: 768px) {
 
 	.rain-rows {
-		column-gap: 0.75rem;
+		--background-odd: transparent;
+		--background-even: transparent;
+		grid-template-columns: max-content max-content max-content 1fr auto;
+		column-gap: 1rem;
+	}
+
+	.rain-rows > .rain-row {
+		display: grid;
+		column-gap: normal;
+	}
+
+	.rain-rows > .rain-row > :not(.btn) {
+		padding: 0;
+	}
+
+	.rain-rows > .rain-row + .rain-row {
+		border-top: 1px solid var(--border);
+	}
+
+	.rain-row-day {
+		font-weight: 500;
+	}
+
+	.rain-row-quantity {
+		display: grid;
+		grid-template-columns: subgrid;
+		grid-column: span 2;
+		column-gap: normal;
+	}
+
+	.rain-row-action {
+		grid-column: -2;
+	}
+
+}
+
+/* Au téléphone, la carte des relevés porte déjà le trait du haut et celui du bas. */
+@media not all and (min-width: 768px) {
+
+	.util-deck-fold > .rain-rows {
+		border-block: 0;
 	}
 
 }
@@ -145,46 +167,160 @@
    de chiffres sont en `auto` : sous la pression d'une carte étroite, c'est leur intitulé qui passe à la
    ligne. Le nom garde sa largeur, `max-content` et non `0` en plancher, parce que la grille étire les
    pistes `auto` jusqu'à leur contenu avant de donner le reste à la fraction, qui tombait à rien. */
+@media (min-width: 768px) {
+
+	.toolbox-gauges {
+		--table-head-border: 0;
+		grid-template-columns: minmax(max-content, 1fr) auto auto auto auto;
+		column-gap: var(--space-md);
+	}
+
+	/* Un nom long passe à la ligne, au lieu d'élargir sa carte jusqu'à sortir la voisine de l'écran. `max-width` borne
+	   ce que le nom demande à sa piste, et `min-width`, qui l'emporte, lui rend ce que la carte lui laisse de plus. */
+	.toolbox-gauges > .toolbox-gauges-row > .toolbox-gauges-name {
+		max-width: calc(1.75 * var(--cell-fill-min-width));
+		min-width: 100%;
+		overflow-wrap: break-word;
+	}
+
+	.toolbox-gauges > .util-table-head > *,
+	.toolbox-gauges > .toolbox-gauges-row > :not(.btn) {
+		padding-inline: 0;
+	}
+
+	/* Le `gap` de util-deck-row remplacerait celui du tableau, et `normal` le lui rend. */
+	.toolbox-gauges > .toolbox-gauges-row {
+		display: grid;
+		column-gap: normal;
+	}
+
+	.toolbox-gauges > .toolbox-gauges-row > :not(.btn) {
+		padding-block: 0;
+	}
+
+	.toolbox-gauges > .toolbox-gauges-row + .toolbox-gauges-row {
+		border-top: 1px solid var(--border);
+	}
+
+	/* Un pluviomètre sans relevé le dit sur toutes les colonnes de chiffres. */
+	.toolbox-gauges-empty {
+		grid-column: 2 / -2;
+	}
+
+}
+
+/* Le tableau est posé dans la carte : il en garde le fond et le retrait, à toutes les largeurs. */
 .toolbox-gauges {
-	display: grid;
-	grid-template-columns: minmax(max-content, 1fr) auto auto auto auto;
-	column-gap: 1rem;
-}
-
-.toolbox-gauges > .toolbox-gauges-head,
-.toolbox-gauges > .util-deck-row {
-	display: grid;
-	grid-template-columns: subgrid;
-	grid-column: 1 / -1;
-	column-gap: normal;
-}
-
-.toolbox-gauges > .toolbox-gauges-head {
-	padding-inline: 1.25rem;
-}
-
-.toolbox-gauges > .util-deck-row {
+	--background-odd: transparent;
+	--background-even: transparent;
 	font-variant-numeric: tabular-nums;
 }
 
-/* La liste enveloppe les rangées : le filet que util-deck-fold pose entre ses enfants ne les voit plus. */
-.toolbox-gauges > .util-deck-row + .util-deck-row {
-	border-top: 1px solid var(--border);
+.toolbox-gauges.util-table-stack-headed > :is(.util-table-head, .util-table-row) {
+	padding-inline: 1.25rem;
 }
 
-/* Un pluviomètre sans relevé le dit sur toutes les colonnes de chiffres, quel qu'en soit le nombre. */
-.toolbox-gauges-empty {
-	grid-column: 2 / -2;
-}
-
-@media (max-width: 575px) {
+/* Au téléphone, le nom et la quantité de l'année sur la première rangée, le dernier relevé dessous, et le geste au bout
+   des deux, à la place que la tête lui garde. */
+@media not all and (min-width: 768px) {
 
 	.toolbox-gauges {
-		grid-template-columns: minmax(max-content, 1fr) auto auto auto;
+		--table-stack-head-end: 2.25rem;
 	}
 
-	.toolbox-gauges-recent {
+	.toolbox-gauges > .toolbox-gauges-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto var(--table-stack-head-end);
+	}
+
+	.toolbox-gauges > .toolbox-gauges-row::before {
+		content: none;
+	}
+
+	.toolbox-gauges > .toolbox-gauges-row > .toolbox-gauges-name {
+		grid-area: 1 / 1;
+	}
+
+	.toolbox-gauges > .toolbox-gauges-row > .toolbox-gauges-year {
+		grid-area: 1 / 2;
+		align-self: start;
+	}
+
+	.toolbox-gauges > .toolbox-gauges-row > .toolbox-gauges-last {
+		grid-area: 2 / 1 / auto / span 2;
+	}
+
+	.toolbox-gauges-empty::first-letter {
+		text-transform: uppercase;
+	}
+
+	/* Le geste du bout, qui déplie la ligne ou ouvre ses relevés, la couvre entière. En static, pour que son ::after
+	   couvre la ligne et non lui-même. */
+	.toolbox-gauges > .toolbox-gauges-row > .toolbox-gauges-end {
+		position: static;
+		z-index: auto;
+		grid-area: 1 / 3 / span 2;
+		justify-self: end;
+		align-self: center;
+		margin: 0;
+	}
+
+	.toolbox-gauges-end::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: var(--table-row-open-layer);
+	}
+
+	.toolbox-gauges-end:focus-visible {
+		outline: none;
+	}
+
+	.toolbox-gauges-end:focus-visible::after {
+		border-radius: var(--radius);
+		outline: 3px solid color-mix(in srgb, var(--domain, var(--secondary)) 75%, var(--background-surface));
+		outline-offset: -3px;
+	}
+
+	/* Le + se tourne en croix, à la place du chevron d'un pli. */
+	.toolbox-gauges-end > .util-fold-chevron {
 		display: none;
+	}
+
+	.toolbox-gauges-end .asset-icon-plus-lg {
+		transition: transform var(--duration-md);
+	}
+
+	.util-fold-open > .toolbox-gauges-end .asset-icon-plus-lg {
+		transform: rotate(45deg);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+
+		.toolbox-gauges-end .asset-icon-plus-lg {
+			transition-duration: 0.01ms;
+		}
+
+	}
+
+	/* La saisie passe au-dessus de cette couverture : la toucher ne referme pas la ligne. */
+	.toolbox-gauges > .toolbox-gauges-row > .toolbox-gauges-entry {
+		position: relative;
+		z-index: var(--table-row-answer-layer);
+		grid-area: 3 / 1 / auto / -1;
+		padding-top: var(--space-xs);
+	}
+
+	.toolbox-gauges-entry > .rain-quick {
+		padding: 0;
+		margin-bottom: var(--space-sm);
+		background: none;
+	}
+
+	.toolbox-gauges-foot {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-sm);
 	}
 
 }
@@ -193,58 +329,55 @@
    compteur affiche jusqu'à neuf chiffres et un dixième, là où la pluie tient en trois. */
 /* Un relevé d'eau : le jour, ce qui a été consommé, ce que le compteur affichait, la roue. Le compteur
    garde sa colonne même sur le premier relevé, qui n'a pas de consommation devant lui. */
-.water-rows .water-row-value {
-	grid-column: 3;
-}
-
-/* L'écart entre la consommation et « Tour du compteur » est celui de `ml-1`, que le dépôt met entre un
-   texte et son badge. Il est porté par la gouttière et non par une marge : sur un téléphone le badge
-   passe sous la consommation, et une marge l'y décalerait. Les deux compteurs d'un jour de changement
-   (`water-row-change`) se suivent et se replient de la même façon. */
-.water-rows .water-row-consumption,
-.water-rows .water-row-change {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	column-gap: 1rem;
-}
-
-/* Les corrections d'un écart signalé passent sous la ligne, alignées sur la consommation, la roue
-   gardant sa colonne : le placement automatique leur donne le premier rang libre sur ces colonnes. */
-.water-rows .water-row-alert {
-	grid-column: 2 / -1;
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.5rem;
-}
-
-/* Sur un téléphone la ligne ne tient pas, surtout avec « Tour du compteur » : le compteur passe sous
-   la consommation. Seule sa colonne est fixée, le placement automatique lui donne le rang libre, le
-   second quand la consommation occupe le premier. La grille perd les deux colonnes devenues vides,
-   dont les gouttières suffisaient à faire déborder la ligne à 360 px. */
-@media (max-width: 575px) {
-
-	.water-rows {
-		grid-template-columns: max-content 1fr auto;
-	}
+@media (min-width: 768px) {
 
 	.water-rows .water-row-value {
-		grid-column: 2;
+		grid-column: 3;
+		color: var(--muted);
 	}
 
-	.water-rows .rain-row-day,
-	.water-rows .rain-row-action {
-		grid-row: 1 / span 2;
+	/* L'écart entre la consommation et « Tour du compteur » est celui de `ml-1`, que le dépôt met entre un
+	   texte et son badge. Les deux compteurs d'un jour de changement (`water-row-change`) se suivent et se replient
+	   de la même façon. */
+	.water-rows .water-row-consumption,
+	.water-rows .water-row-change {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: 1rem;
 	}
 
-	/* Sans gouttière entre les deux rangs : le premier relevé n'en remplit qu'un, et la gouttière du
-	   rang vide le décalerait du jour et de la roue. */
-	.water-rows > .rain-row {
-		row-gap: 0;
-	}
-
+	/* Les corrections d'un écart signalé passent sous la ligne, alignées sur la consommation, la roue
+	   gardant sa colonne : le placement automatique leur donne le premier rang libre sur ces colonnes. */
 	.water-rows .water-row-alert {
-		margin-top: 0.5rem;
+		grid-column: 2 / -1;
+		gap: 0.5rem;
+	}
+
+}
+
+/* Au téléphone, la cellule de la consommation s'efface : la consommation monte au bout de la première rangée, et ce
+   qui la met en doute, un écart signalé, suit sur la seconde ce que le compteur affichait. */
+@media not all and (min-width: 768px) {
+
+	.water-row-consumption {
+		display: contents;
+	}
+
+	.water-row-consumed {
+		order: 2;
+	}
+
+	.water-row-warning {
+		order: 4;
+	}
+
+	.water-rows > .rain-row > .water-row-consumption ~ .water-row-value {
+		order: 3;
+	}
+
+	.water-row-change-old::after {
+		content: " ·";
 	}
 
 }
@@ -257,12 +390,22 @@
    reste, les autres colonnes la largeur de leur contenu. `water-meters-read` est le tableau de celui
    qui ne relève pas, sans la colonne de saisie. */
 .water-meters {
-	grid-template-columns: minmax(max-content, 1fr) auto auto auto auto;
 	font-variant-numeric: tabular-nums;
 }
 
-.water-meters.water-meters-read {
-	grid-template-columns: minmax(max-content, 1fr) auto auto auto;
+/* Au bureau, les rangs gardent un seul fond et le filet qui les sépare : util-table-stack y ajouterait ses bandes. */
+@media (min-width: 768px) {
+
+	.water-meters {
+		--background-even: var(--background-odd);
+		--table-row-rule-light: var(--table-row-rule);
+		grid-template-columns: minmax(max-content, 1fr) auto auto auto auto;
+	}
+
+	.water-meters.water-meters-read {
+		grid-template-columns: minmax(max-content, 1fr) auto auto auto;
+	}
+
 }
 
 /* Le rang s'aligne sur la ligne de base de son texte (`util-table-row`), que le champ partage. */
@@ -276,30 +419,14 @@
 	width: 10rem;
 }
 
-/* Sous 575 px, la colonne de saisie ne tient plus à côté des chiffres : elle se replie comme la colonne
-   « 30 jours » de la carte de la pluie, et le relevé se fait dans l'onglet du compteur. */
-@media (max-width: 575px) {
+/* Dans la carte, la raison écrite en rouge sous les quantités dit déjà quelle ligne est écartée : le cadre de csv.css,
+   dont le filet de la carte remplace le trait du haut, y resterait ouvert. */
+@media not all and (min-width: 768px) {
 
-	.water-meters,
-	.water-meters.water-meters-read {
-		grid-template-columns: minmax(max-content, 1fr) auto auto auto;
-	}
-
-	.water-meters-today {
-		display: none;
-	}
-
-}
-
-@media (max-width: 449px) {
-
-	.water-meters,
-	.water-meters.water-meters-read {
-		grid-template-columns: minmax(max-content, 1fr) auto auto;
-	}
-
-	.water-meters-share {
-		display: none;
+	.gauge-import-lines .gauge-import-refused {
+		border-right: 0;
+		border-bottom: 0;
+		border-left: 0;
 	}
 
 }
@@ -310,8 +437,3 @@
 	scroll-margin-top: calc(var(--mainSticky) + 1rem);
 }
 
-/* Un outil prévu (planche pf-l8-v7, Q20 A) : grisé parce qu'il n'est pas encore là, et rien ne s'y
-   clique. */
-.toolbox-planned {
-	opacity: 0.6;
-}

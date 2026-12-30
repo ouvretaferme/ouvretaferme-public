@@ -152,5 +152,29 @@ class TaskDoneDateTest extends \Test {
 
 	}
 
+	/**
+	 * Rien ne se fait dans le futur (`getDoneSql()`) : un mercredi, une intervention prévue la semaine prochaine, cochée
+	 * depuis la semaine en cours comme depuis la semaine prochaine du planning, ou prévue vendredi, est faite aujourd'hui.
+	 */
+	public function testNeverInTheFuture(): void {
+
+		$this->setClock('2026-12-16 10:00:00');
+
+		$nextWeek = toWeek(\Clock::shift('+7 days'));
+
+		$eTask = $this->done($this->getTodo($nextWeek), \Clock::week());
+		$this->assertEquals([\Clock::week(), \Clock::date()], [$eTask['doneWeek'], $eTask['doneDate']], 'prévue la semaine prochaine et cochée cette semaine, elle est faite dans le futur');
+
+		$eTask = $this->done($this->getTodo($nextWeek), $nextWeek);
+		$this->assertEquals([\Clock::week(), \Clock::date()], [$eTask['doneWeek'], $eTask['doneDate']], 'cochée depuis la semaine prochaine du planning, elle est faite dans le futur');
+
+		$eTask = $this->getTodo(\Clock::week());
+		Task::model()->update($eTask, ['plannedDate' => '2026-12-18']);
+
+		$eTask = $this->done($eTask, \Clock::week());
+		$this->assertEquals([\Clock::week(), \Clock::date()], [$eTask['doneWeek'], $eTask['doneDate']], 'prévue vendredi et cochée mercredi, elle est faite vendredi');
+
+	}
+
 }
 ?>

@@ -55,10 +55,8 @@ class Structure extends StructureElement {
 	const FEATURE_HR = 'hr';
 	// Les abonnements d'une structure hors AMAP, lus par `acceptContracts()` avec leur drapeau `Feature::hasContracts`
 	const FEATURE_CONTRACTS = 'contracts';
-	// L'enquête de l'équipe et la candidature à l'essai de l'outil AMAP, que seule une ligne d'abonnement ouvre
-	// (`acceptSurvey()`, `acceptAmapApplication()`)
+	// L'enquête de l'équipe, que seule une ligne d'abonnement ouvre (`acceptSurvey()`)
 	const FEATURE_SURVEY_ANSWER = 'surveyAnswer';
-	const FEATURE_AMAP_APPLICATION = 'amapApplication';
 	// Sans message : l'entrée « Copie d'hier » des paramètres montre l'offre, et la production ne signe le
 	// formulaire d'entrée sur hier que pour une structure qui la tient (décidé le 2026-11-27)
 	const FEATURE_YESTERDAY = 'yesterday';
@@ -66,9 +64,6 @@ class Structure extends StructureElement {
 	// L'offre qui ouvre les écrans entiers de la comptabilité, sous le nom qu'en donne subscription
 	// (`Subscription::MANAGEMENT`), pour qu'une porte du code ouvert la nomme sans nommer subscription.
 	const SOFTWARE_MANAGEMENT = 'management';
-
-	// Dernier jour où l'ancienne empreinte des liens publics est acceptée (`checkChecksum()`)
-	const CHECKSUM_LEGACY_UNTIL = '2026-12-02';
 
 	const DEMO_URL = OTF_DEMO_URL.'/ferme/'.self::DEMO;
 
@@ -235,22 +230,8 @@ class Structure extends StructureElement {
 		return \main\CryptLib::digest('structure:'.$this['id'], 'structure');
 	}
 
-	/**
-	 * L'ancienne empreinte, un CRC32, se calculait d'une structure à l'autre sans le secret. Elle reste
-	 * acceptée jusqu'à CHECKSUM_LEGACY_UNTIL, pour les liens que les structures ont copiés hors du
-	 * logiciel (2026-10-21)
-	 */
 	public function checkChecksum(string $checksum): bool {
-
-		if(hash_equals($this->getChecksum(), $checksum)) {
-			return TRUE;
-		}
-
-		return (
-			\Clock::date() <= self::CHECKSUM_LEGACY_UNTIL and
-			hash_equals((string)abs(crc32($this['id'].\main\MainSetting::$crypt['structure'])), $checksum)
-		);
-
+		return hash_equals($this->getChecksum(), $checksum);
 	}
 
 	public static function getSelection(): array {
@@ -267,6 +248,7 @@ class Structure extends StructureElement {
 			'moneyStepDone?' => fn(Structure $eStructure) => fn() => (StructureSetting::hasAccountingApp() and \company\OnboardingLib::isMoneyStepDone($eStructure)),
 			'hasEnableBankingAccessToRenew?' => fn(Structure $eStructure) => fn() => (StructureSetting::hasAccountingApp() and \bank\BankAccountLib::hasEnableBankingAccessToRenew($eStructure)),
 			'proofPresentation?' => fn(Structure $eStructure) => fn() => (StructureSetting::hasAccountingApp() and \proof\PreviewLib::assertPresentation($eStructure)),
+			'webinar?' => fn(Structure $eStructure) => fn() => StructureLib::isWebinar($eStructure),
 			'menus?' => fn(Structure $eStructure) => fn() => MenuLib::getMenus($eStructure),
 			'menuCategories?' => fn(Structure $eStructure) => fn(string $menu) => MenuLib::getCategories($eStructure, $menu),
 		];
@@ -422,10 +404,9 @@ class Structure extends StructureElement {
 	}
 
 	/**
-	 * Une AMAP ne ferme que si plus aucune souscription n'y attend de panier et qu'aucun règlement n'y
-	 * est attendu (`amapServing`, posé par `StructureLib::loadClose()`). À part d'`acceptClose()`, qui
-	 * ouvre le panneau : le refus se dit dans le panneau, à la place du bouton. Une autre structure
-	 * ferme sans condition.
+	 * Une AMAP ne ferme que si plus aucune souscription ni commande de la boutique n'y reste à livrer et qu'aucun
+	 * règlement n'y est attendu (`amapServing`, posé par `StructureLib::loadClose()`). À part d'`acceptClose()`, qui
+	 * ouvre le panneau : le refus s'y lit à la place du bouton. Une autre structure ferme sans condition.
 	 */
 	public function acceptCloseIdle(): bool {
 
@@ -439,6 +420,7 @@ class Structure extends StructureElement {
 
 		return (
 			$this['amapServing']['subscriptions'] === 0 and
+			$this['amapServing']['orders'] === 0 and
 			$this['amapServing']['unpaid'] === FALSE
 		);
 
@@ -489,19 +471,6 @@ class Structure extends StructureElement {
 				StructureSetting::hasSubscriptionPackage() === FALSE or
 				StructureLib::hasSubscribedFeature($this, self::FEATURE_SURVEY_ANSWER)
 			)
-		);
-
-	}
-
-	/**
-	 * Une ferme ouvre à ses membres la candidature à l'essai de l'outil AMAP sur la même règle que l'enquête
-	 * (décidé le 2026-11-15).
-	 */
-	public function acceptAmapApplication(): bool {
-
-		return (
-			StructureSetting::hasSubscriptionPackage() === FALSE or
-			StructureLib::hasSubscribedFeature($this, self::FEATURE_AMAP_APPLICATION)
 		);
 
 	}
@@ -908,12 +877,6 @@ class Structure extends StructureElement {
 		);
 	}
 
-	public function hasFeatureAccounting(): bool {
-		return (
-			$this->acceptAccounting()
-		);
-	}
-
 	public function hasPilotage(): bool {
 		return FEATURE_PILOTAGE;
 	}
@@ -1262,19 +1225,6 @@ class Structure extends StructureElement {
 		);
 	}
 
-	public function canDuplicate(): bool {
-		return $this->getMember()->isStaff();
-	}
-
-	public function assertDuplicate(): bool {
-
-		return (
-			$this->acceptDuplicate() and
-			$this->canDuplicate()
-		);
-
-	}
-
 	/**
 	 * La bibliothèque de cultures, sous Cultures, et ses variétés préférées ne parlent que de légumes.
 	 */
@@ -1313,15 +1263,6 @@ class Structure extends StructureElement {
 	public function acceptIntelligenceCropData(): bool {
 
 		return $this->acceptVegetable();
-
-	}
-
-	public function assertIntelligenceCropPlan(): bool {
-
-		return (
-			$this->acceptIntelligenceCropPlan() and
-			$this->canManage()
-		);
 
 	}
 
@@ -1529,10 +1470,10 @@ class Structure extends StructureElement {
 	}
 
 	/**
-	 * Le pays dont la TVA s'applique, lu sur l'adresse déclarée : un département d'outre-mer se
-	 * déclare comme pays, ou en France avec son code postal (CGI, art. 294), comme Saint-Pierre-et-
-	 * Miquelon (975). NULL pour Saint-Barthélemy (97133) et Saint-Martin (97150), qui n'ont pas de
-	 * pays, et pour une structure qui n'a pas dit son pays.
+	 * Le pays dont la TVA s'applique, lu sur l'adresse déclarée : un département d'outre-mer se déclare
+	 * comme pays, ou en France avec son code postal (CGI, art. 294 ; repris au 1er janvier 2027 par
+	 * CIBS, art. L211-7), comme Saint-Pierre-et-Miquelon (975). NULL pour Saint-Barthélemy (97133) et
+	 * Saint-Martin (97150), qui n'ont pas de pays, et pour une structure qui n'a pas dit son pays.
 	 */
 	public function getVatCountry(): ?int {
 
@@ -1742,13 +1683,15 @@ class Structure extends StructureElement {
 
 	public function getProduction(string $fqn): Production {
 
-		return $this->productions()->find(fn(Production $eProduction) => $eProduction['fqn'] === $fqn, limit: 1, default: new Production());
+		$eProductionReference = \reference\ProductionLib::getAll()[$fqn];
+
+		return $this->productions()->find(fn(Production $eProduction) => $eProduction['production']->is($eProductionReference), limit: 1, default: new Production());
 
 	}
 
 	public function hasCropProduction(): bool {
 
-		return $this->productions()->find(fn(Production $eProduction) => in_array($eProduction['fqn'], Production::CROP, TRUE), limit: 1, default: new Production())->notEmpty();
+		return $this->productions()->find(fn(Production $eProduction) => $eProduction->isDomain(\reference\Production::CROP), limit: 1, default: new Production())->notEmpty();
 
 	}
 
@@ -1843,15 +1786,18 @@ class Structure extends StructureElement {
 
 	/**
 	 * Les abonnements d'une structure, offres et abonnés du package pass : le drapeau de la page
-	 * Fonctionnalités, et l'offre Gestion ou une offre au-dessus, essai compris. Ils ne ferment que la naissance d'un
-	 * abonnement ou d'une souscription : ce qui est souscrit se sert jusqu'au bout, l'offre pouvant tomber sans que la
-	 * structure le décide.
+	 * Fonctionnalités, l'offre Gestion ou une offre au-dessus, essai compris, et une comptabilité qui prend en charge un
+	 * abonnement (`\pass\OfferLib::getSaleLock()`). Ils ne ferment que la naissance d'un abonnement ou d'une
+	 * souscription : ce qui est souscrit se sert jusqu'au bout, l'offre pouvant tomber sans que la structure le décide.
+	 *
+	 * La comptabilité en dernier : elle se lit dans la base de la structure, que rien n'ouvre pour une fonctionnalité éteinte.
 	 */
 	public function acceptContracts(): bool {
 
 		return (
 			$this->conf(Feature::class)['hasContracts'] and
-			$this->acceptFeature(self::FEATURE_CONTRACTS)
+			$this->acceptFeature(self::FEATURE_CONTRACTS) and
+			\pass\OfferLib::getSaleLock($this) === NULL
 		);
 
 	}
@@ -1932,14 +1878,6 @@ class Structure extends StructureElement {
 	}
 
 	/**
-	 * Dupliquer une structure dans un groupe en crée une : la porte est aussi celle de toute création sur place
-	 * (`StructureSetting::$createOpen`).
-	 */
-	public function acceptDuplicate(): bool {
-		return ($this->isCommunity() and StructureSetting::$createOpen);
-	}
-
-	/**
 	 * Un groupe qui héberge les fermes de ses membres.
 	 *
 	 * Jumelle de acceptGroupQuotation() : les deux disent ce qu'un groupe accepte, et vivent sur
@@ -2010,27 +1948,9 @@ class Structure extends StructureElement {
 	}
 
 	/**
-	 * Les partages qu'un groupe peut proposer, selon son type.
-	 *
-	 * **Le type dit ce qui est possible, l'affiliation dit ce qui est fait.** Un organisme de
-	 * formation ne propose rien : ses fermes école sont des copies et les fermes de ses étudiants
-	 * s'affichent sans s'ouvrir. Une case qu'on peut cocher sans effet est pire qu'une case
-	 * absente — elle laisse croire à un partage qui n'aura pas lieu.
-	 *
-	 * Rendue ici et non dans l'UI : l'écran s'en sert pour n'afficher que ce qui existe, et
-	 * l'action pour n'accepter que ça — un POST se contourne, la liste doit être la même des deux
-	 * côtés.
-	 */
-	public function getCommunityShares(): array {
-
-		return \structure\CommunityRightLib::getRights($this);
-
-	}
-
-	/**
 	 * Ce que ce groupe partage **effectivement**, déduit quand le type le rend inhérent.
 	 *
-	 * ⚠️ À ne pas confondre avec `getCommunityShares()`, qui dit ce qu'on peut **choisir**. Un
+	 * ⚠️ À ne pas confondre avec `getCommunityAudienceRights()`, qui dit les droits qu'il porte. Un
 	 * groupe de formation ne propose aucune bascule sur la lecture de la production et la
 	 * partage pourtant : ses fermes sont celles de ses étudiants, et un enseignant qui ne peut
 	 * pas ouvrir le plan de culture de son étudiant n'a aucun moyen de le corriger. Le partage n'y est pas une option,
@@ -2068,7 +1988,16 @@ class Structure extends StructureElement {
 	}
 
 	/**
-	 * Les droits à public que ce groupe porte, dans l'ordre de la déclaration.
+	 * Les publics allumés d'avance sur le formulaire d'une ferme qui entre dans ce groupe.
+	 */
+	public function precheckedCommunityAudiences(string $right): array {
+
+		return \structure\CommunityRightLib::getPrechecked($this, $right);
+
+	}
+
+	/**
+	 * Les droits que ce groupe porte, dans l'ordre de la déclaration.
 	 *
 	 * ⚠️ Ces trois-là existent sur l'élément pour la même raison que `grantsCommunityRight()` :
 	 * les écrans posent la question, et un `CommunityRightLib::` appelé depuis une UI est une
@@ -2078,7 +2007,7 @@ class Structure extends StructureElement {
 	 */
 	public function getCommunityAudienceRights(): array {
 
-		return \structure\CommunityRightLib::getAudienceRights($this);
+		return \structure\CommunityRightLib::getRights($this);
 
 	}
 
@@ -2131,9 +2060,23 @@ class Structure extends StructureElement {
 
 	}
 
-	public function requiresCommunityRight(string $right): ?string {
+	/**
+	 * Les publics que ce droit peut recevoir sur ce type de groupe, ceux qu'un écran montre et
+	 * qu'une bascule accepte.
+	 */
+	public function getCommunityRightAudiences(string $right): array {
 
-		return \structure\CommunityRightLib::getRequired($right);
+		return \structure\CommunityRightLib::getTypeAudiences($this, $right);
+
+	}
+
+	/**
+	 * Le lecteur compare-t-il les cultures des fermes de ce groupe ? Seulement si la production des fermes atteint son
+	 * public : dans un réseau, le producteur ne lit que sa propre ferme, et il n'aurait rien à mettre en regard.
+	 */
+	public function canCompare(): bool {
+
+		return in_array($this->getCommunityAudience(), $this->getCommunityRightAudiences('shareProduction'), TRUE);
 
 	}
 
@@ -2362,7 +2305,7 @@ class Structure extends StructureElement {
 		return [
 			'shop' => $this->acceptCommercialisation(),
 			'invoice' => $this->acceptCommercialisation(),
-			'pdp' => $this->acceptInvoicing(),
+			'pdp' => ($this->acceptInvoicing() and \invoicing\PlatformLib::exists()),
 			'market' => $this->acceptCommercialisation(),
 			'accounting' => $this->acceptAccounting(),
 			'planning' => ($this->acceptProduction() and $this->conf(Feature::class)['production']),
@@ -2594,11 +2537,15 @@ class Structure extends StructureElement {
 		return ($this->isEducation() === FALSE);
 	}
 
+	/**
+	 * Seule la structure comptable fait accepter des règles à l'entrée, le réseau n'en a plus depuis
+	 * le 2026-12-17. `Community.rules` garde le texte qu'un réseau avait écrit, sans reprise.
+	 */
 	public function acceptRules(): bool {
 
 		return (
 			$this->isCommunity() and
-			$this->isEducation() === FALSE
+			$this['communityType'] === Structure::ACCOUNTING
 		);
 
 	}
@@ -2682,6 +2629,16 @@ class Structure extends StructureElement {
 	}
 
 	/**
+	 * Les itinéraires techniques s'affichent. La production n'est pas lue : des producteurs l'ont éteinte et ouvrent
+	 * leurs fiches d'itinéraire, que ce réglage seul ferme.
+	 */
+	public function acceptSequence(): bool {
+
+		return $this->conf(Feature::class)['sequence'];
+
+	}
+
+	/**
 	 * Les heures de travail de la journée (`hr\WorkingTime`). Le temps de travail les ouvre avec celui des
 	 * interventions, le suivi RH sans lui : les heures supplémentaires et le récapitulatif du mois en ont besoin.
 	 */
@@ -2735,6 +2692,23 @@ class Structure extends StructureElement {
 		}
 
 		return ($type === 'text') ? $address : \util\TextUi::multiline($address);
+
+	}
+
+	/**
+	 * Ce que le ticket de caisse dit de la structure, NULL pour ce qui n'est pas renseigné : le ticket du site
+	 * (`MarketUi::getTicketHeader()`) et l'API, qui le donne à la caisse mobile, lisent les mêmes valeurs. Le numéro de TVA ne
+	 * s'imprime que sur une vente qui a la TVA. Les consentements de `framework/api/ui/Oauth.u.php` énumèrent ces mentions :
+	 * une mention ajoutée ici s'y ajoute aussi.
+	 */
+	public function getTicketMentions(): array {
+
+		return [
+			'name' => $this['legalName'] ?: $this['name'],
+			'address' => $this->getLegalAddress(),
+			'siret' => $this['siret'] ?: NULL,
+			'vatNumber' => $this->conf()['vatNumber'] ?: NULL,
+		];
 
 	}
 
@@ -2853,12 +2827,12 @@ class Structure extends StructureElement {
 
 	}
 
-	public function getProductionUrl(?int $season = NULL): ?string {
+	public function getProductionUrl(): ?string {
 
 		if($this->canPlanningLimited() or $this->canManage()) {
 			return \planning\TaskWeekUi::url($this);
 		} else {
-			return StructureUi::urlCultivationSeries($this, season: $season);
+			return StructureUi::urlCultivationSeries($this);
 		}
 
 	}
@@ -3044,9 +3018,11 @@ class Structure extends StructureElement {
 
 			});
 
+		// Un réseau se passe de raison sociale : sans elle, son nom désigne l'organisme de ses
+		// formations (`Community::getLearningOrganization()`).
 		$l->property('legalName')
 			->addAfterCheck('empty', function(?string $legalName) {
-				return ($legalName !== NULL);
+				return ($legalName !== NULL or $this->isNetwork());
 			});
 
 		$l->property('siret')
@@ -3148,6 +3124,8 @@ class Structure extends StructureElement {
 			// La forme que la plateforme agréée exige du vendeur d'une facture électronique : la clé ne prend ni I ni O
 			if(preg_match('/^FR[0-9A-HJ-NP-Z]{2}[0-9]{9}$/', $vat) === 0) {
 				\Fail::log($element.'::vatNumber.check', ['FR']);
+			} else if(self::hasWrongVatKey($vat)) {
+				\Fail::log($element.'::vatNumber.key');
 			}
 
 			return TRUE;
@@ -3187,6 +3165,21 @@ class Structure extends StructureElement {
 		}
 
 		return TRUE;
+
+	}
+
+	/**
+	 * Une clé de deux chiffres découle du SIREN : la plateforme agréée refuse la facture dont l'acheteur
+	 * (BT-48) porte une autre clé. Une clé à lettre ne suit pas ce calcul, et un numéro d'un autre pays
+	 * non plus : seule leur forme se contrôle, dans checkVatNumber().
+	 */
+	public static function hasWrongVatKey(?string $vat): bool {
+
+		if($vat === NULL or preg_match('/^FR[0-9]{11}$/', $vat) === 0) {
+			return FALSE;
+		}
+
+		return $vat !== \main\PlaceLib::getVatNumberBySiren(substr($vat, 4));
 
 	}
 

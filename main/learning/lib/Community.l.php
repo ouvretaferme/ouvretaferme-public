@@ -15,6 +15,7 @@ class CommunityLib {
 	 * demandes en cours restent à confirmer, et le réseau les confirme une à une depuis leur liste.
 	 * Une place libérée va-t-elle d'office aux personnes en attente (`DateEnrollmentLib::cancel()`) ?
 	 * Les e-mails aux inscrits disent-ils à qui écrire (`DateEnrollmentUi::getContact()`) ?
+	 * Le réseau reçoit-il un e-mail quand une place est réglée (`payment\LinkLib::postPaymentSucceed()`) ?
 	 */
 	public static function updateEnrollment(\structure\Structure $eStructureCommunity, array $input): void {
 
@@ -24,7 +25,7 @@ class CommunityLib {
 
 		// La liste est explicite : une colonne absente d'ici n'est jamais construite, et le
 		// panneau n'en poste pas d'autre.
-		$properties = ['learningConfirm', 'learningAccount', 'learningOnlineConfirm', 'learningConditions', 'learningAdvanceWaiting', 'learningMailContact'];
+		$properties = ['learningConfirm', 'learningAccount', 'learningOnlineConfirm', 'learningConditions', 'learningAdvanceWaiting', 'learningMailContact', 'learningMailPaid'];
 
 		// Hors TVA, la vente d'une place n'en porte aucune (`selling\SaleLib::fillVat()`) : le taux ne
 		// se règle pas. Il se lit sur la grille du pays de la structure, que la ligne ne désigne que
@@ -61,8 +62,8 @@ class CommunityLib {
 	}
 
 	/**
-	 * Le réseau encaisse en ligne ce que ses inscrits paient sur une date : sa propre connexion Stripe
-	 * le peut. Le paiement vit dans `payment`, que l'export public retire : sans lui, aucune place ne
+	 * Le réseau encaisse en ligne ce que ses inscrits paient sur une date : la connexion Stripe de la
+	 * structure qui vend ses places le peut, la sienne en général (`\payment\DateEnrollmentSaleLib::getSeller()`). Le paiement vit dans `payment`, que l'export public retire : sans lui, aucune place ne
 	 * se paie en ligne, et une place due se règle auprès de l'équipe.
 	 */
 	public static function acceptOnlinePayment(\structure\Structure $eStructureCommunity): bool {
@@ -98,6 +99,48 @@ class CommunityLib {
 
 		$eCourse['onlinePayment'] = self::acceptOnlinePayment($eCourse['community']);
 		$eCourse['onlinePaymentLinked'] = ($eCourse['onlinePayment'] or self::isOnlinePaymentLinked($eCourse['community']));
+
+	}
+
+	/**
+	 * Le taux de TVA qui s'ajoute au prix des dates de la formation quand un vendeur facture ses places hors taxes
+	 * (`payment\DateEnrollmentSaleLib::getVatRateExcluded()`), posé dans `vatExcluded` pour la fiche publique de la
+	 * date (`DatePublicUi::getSummary()`). NULL quand le prix est celui que paie le stagiaire.
+	 */
+	public static function fillVatExcluded(Course $eCourse): void {
+
+		$eCourse['vatExcluded'] = (\structure\StructureSetting::hasCommercialisationApp() === FALSE)
+			? NULL
+			: \payment\DateEnrollmentSaleLib::getVatRateExcluded($eCourse['community']);
+
+	}
+
+	/**
+	 * Le taux de TVA des places du réseau, celui de la structure qui les vend
+	 * (`payment\DateEnrollmentSaleLib::getVatRate()`). Sans le paiement, que l'export public retire,
+	 * celui que le réseau règle.
+	 */
+	public static function getVatRate(\structure\Structure $eStructureCommunity): float {
+
+		if(\structure\StructureSetting::hasCommercialisationApp() === FALSE) {
+			return \structure\CommunityLib::getLearningVatRate($eStructureCommunity);
+		}
+
+		return \payment\DateEnrollmentSaleLib::getVatRate($eStructureCommunity);
+
+	}
+
+	/**
+	 * Ce que la personne paie pour une place au prix `$price` (`payment\DateEnrollmentSaleLib::getAmountDue()`).
+	 * Sans le paiement, ce prix, comme le réseau le règle toutes taxes comprises.
+	 */
+	public static function getAmountDue(\structure\Structure $eStructureCommunity, float $price): float {
+
+		if(\structure\StructureSetting::hasCommercialisationApp() === FALSE) {
+			return $price;
+		}
+
+		return \payment\DateEnrollmentSaleLib::getAmountDue($eStructureCommunity, $price);
 
 	}
 
@@ -146,12 +189,14 @@ class CommunityLib {
 	 * Pose `paidSale` sur chaque ligne, `hasPaidSale()` lu pour toute une liste : la roue d'une ligne
 	 * qu'une vente payée retient ne propose pas un geste que la page refuserait. Pose aussi
 	 * `paymentReceived`, la somme reçue par ces ventes, que lit une place à vérifier
-	 * (`DateEnrollment::isPaymentUnmatched()`).
+	 * (`DateEnrollment::isPaymentUnmatched()`), et `paymentExpected`, ce que la place attend toutes
+	 * taxes comprises, son prix sauf chez un vendeur qui la vend hors taxes.
 	 */
 	public static function fillPaidSale(\Collection $cDateEnrollment): void {
 
 		$cDateEnrollment->setColumn('paidSale', FALSE);
 		$cDateEnrollment->setColumn('paymentReceived', 0.0);
+		$cDateEnrollment->setColumn('paymentExpected', fn(DateEnrollment $eDateEnrollment) => (float)$eDateEnrollment['price']);
 
 		if(\structure\StructureSetting::hasCommercialisationApp() === FALSE) {
 			return;

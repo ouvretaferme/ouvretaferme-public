@@ -58,7 +58,7 @@ new \product\ProductPage()
 			\structure\StructureLib::validateFeature($data->eStructure, \structure\Structure::FEATURE_VARIANTS);
 
 			if($eProductPrincipal['variantOf']->notEmpty()) {
-				throw new NotExpectedAction('Product #'.$eProductPrincipal['id'].' is a variant');
+				throw new FailAction('product\Product::enableVariants');
 			}
 
 			if(
@@ -320,6 +320,7 @@ new \product\ProductPage(fn($data) => \structure\StructureLib::connectByIds(\pro
 
 			if(
 				$eProductVariant->empty() or
+				$eProductVariant->is($data->e) or
 				$eProductVariant['variantOf']->notEmpty() or
 				in_array($eProductVariant['status'], \product\Product::getManipulable()) === FALSE or
 				$eProductVariant->acceptVariantOf($eProductPrincipal) === FALSE
@@ -366,7 +367,10 @@ new \product\ProductPage(fn($data) => \structure\StructureLib::connectByIds(\pro
 
 		throw new RedirectAction(\product\ProductUi::url($eProductPrincipal).'?tab='.\product\ProductUi::TAB_VARIANTS.'&success=product\\Product::variantsEnabled');
 
-	}, validate: ['canWrite', 'acceptEnableVariants'])
+	}, validate: ['canWrite', 'acceptEnableVariants', 'onFail' => fn(?string $test) => throw match($test) {
+		'acceptEnableVariants' => new FailAction('product\Product::enableVariants'),
+		default => new NotAllowedAction(error: 'can not validate '.$test)
+	}])
 	->write('doSeparatePrices', function($data) {
 
 		$fw = new FailWatch();
@@ -442,7 +446,10 @@ new \product\ProductPage(fn($data) => \structure\StructureLib::connectByIds(\pro
 			throw new RedirectAction(\product\ProductUi::url($data->e['variantOf']).'?tab='.\product\ProductUi::TAB_VARIANTS.'&success=product\\Product::variantDeleted');
 		}
 
-		throw new RedirectAction(\structure\StructureUi::urlSellingProducts($data->e['structure']).'?success=product\\Product::deleted');
+		// La liste suit la vue du membre, et l'adresse des catégories porte déjà la structure en argument
+		$url = \structure\StructureUi::urlSellingProducts($data->e['structure']);
+
+		throw new RedirectAction($url.(str_contains($url, '?') ? '&' : '?').'success=product\\Product::deleted');
 
 	});
 
@@ -501,7 +508,7 @@ new \product\ProductPage(fn($data) => \structure\StructureLib::connectByIds(\pro
 new Page()
 	->post('query', function($data) {
 
-		$data->eStructure = \structure\StructureLib::getById(POST('structure', '?int'))->validate('canWrite');;
+		$data->eStructure = \structure\StructureLib::getById(POST('structure', '?int'))->validate('canSelling');
 
 		\structure\StructureLib::connectDatabase($data->eStructure);
 

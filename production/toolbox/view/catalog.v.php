@@ -1,14 +1,14 @@
 <?php
 new AdaptativeView('/ferme/{id}/outils/produits', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
-	$t->subNav = \toolbox\ToolboxSetting::TOOL_CATALOG;
+	$t->nav = 'farm';
+	$t->subNav = 'treatment';
 
 	$t->title = s("Catalogue E-Phy");
 
 	$uiCatalog = new \toolbox\CatalogUi();
 
-	$t->mainTitle = $uiCatalog->getHeader($data->eStructure, $data->toolsFavorite);
+	$t->mainTitle = $uiCatalog->getHeader();
 
 	if($data->start) {
 		echo $uiCatalog->getStart($data->eStructure);

@@ -45,7 +45,7 @@ class RegisterUi {
 
 		}
 
-		return $h.' '.s("Continuer ?");
+		return $h.' '.s("Désactiver ce cahier de caisse ?");
 
 	}
 
@@ -173,7 +173,7 @@ class RegisterUi {
 		}
 
 		foreach($credited as $transfer) {
-			$h .= '<p>'.s("Une fois les à-nouveaux de l'exercice {year} calculés, le compte de caisse {account} y aura un solde créditeur, dont {amount} provenant des écritures de report des exercices précédents. {siteName} ne solde pas ce compte.", [
+			$h .= '<p>'.s("Dans l'exercice {year}, une fois les à-nouveaux calculés, le compte de caisse {account} aura un solde créditeur, dont {amount} provenant des écritures de report des exercices précédents. Vous devrez solder ce compte vous-même.", [
 				'year' => \financialYear\FinancialYearUi::getYear($transfer['financialYear']),
 				'account' => $account,
 				'amount' => \util\TextUi::money($transfer['credited']),
@@ -283,7 +283,7 @@ class RegisterUi {
 				$transfer['opening'] !== NULL and
 				$transfer['opening'] !== 0.0
 			) {
-				$opening .= '<p>'.s("Les à-nouveaux que vous avez saisis sur le compte {account} dans l'exercice {yearNext} ne changent pas. Ce compte n'y sera juste qu'une fois l'exercice {year} clos, tous les à-nouveaux de l'exercice {yearNext} supprimés et son bilan d'ouverture réalisé.", [
+				$opening .= '<p>'.s("Les à-nouveaux que vous avez saisis sur le compte {account} dans l'exercice {yearNext} ne changent pas. Pour que le solde de ce compte soit juste dans l'exercice {yearNext}, clôturez l'exercice {year}, supprimez tous les à-nouveaux de l'exercice {yearNext}, puis réalisez son bilan d'ouverture.", [
 					'yearNext' => \financialYear\FinancialYearUi::getYear($transfer['financialYear']),
 					'year' => \financialYear\FinancialYearUi::getYear($eFinancialYearPrevious),
 					'account' => $account,
@@ -301,7 +301,7 @@ class RegisterUi {
 		$h .= '</div>';
 
 		$h .= '<div class="form-info cash-register-initial-unchecked">';
-			$h .= '<p>'.s("{siteName} ne propose ce report qu'au moment où ce cahier quitte le compte {account}. Si vous ne cochez pas la case, {amount} restent sur ce compte et {siteName} ne vous proposera plus de les reporter.", [
+			$h .= '<p>'.s("Ce report n'est proposé qu'au changement de compte du cahier. Si vous ne cochez pas la case, {amount} restent sur le compte {account} et vous ne pourrez plus les reporter.", [
 				'account' => $account,
 				'amount' => $amount,
 			]).'</p>';
@@ -402,7 +402,7 @@ class RegisterUi {
 	 */
 	public function getStart(bool $isWithoutMethod, bool $canActivateMethod): string {
 
-		$content = '<p>'.s("Le cahier de caisse enregistre jour après jour vos recettes et vos dépenses dont la transaction n'est pas tracée. Vous tenez autant de cahiers que vous voulez, un par mode de règlement.").'</p>';
+		$content = '<p>'.s("Dans le cahier de caisse, vous enregistrez jour après jour vos recettes et vos dépenses. Vous tenez autant de cahiers que vous voulez, par exemple un par mode de règlement.").'</p>';
 
 		if($isWithoutMethod and $canActivateMethod === FALSE) {
 			$content .= '<p>'.s("Seuls les administrateurs de la structure peuvent activer un mode de règlement dans les réglages.").'</p>';
@@ -571,7 +571,7 @@ class RegisterUi {
 	public function getLinkLater(\cash\Register $eRegister, string $dateMinimum, ?string $dateLastValid): string {
 
 		if($dateLastValid !== NULL) {
-			return s("Ce cahier porte des opérations validées jusqu'au {last} et pourra être relié à partir du {value}.", [
+			return s("Ce cahier a des opérations validées jusqu'au {last}, vous pourrez le relier à partir du {value}.", [
 				'last' => \util\DateUi::numeric($dateLastValid),
 				'value' => \util\DateUi::numeric($dateMinimum),
 			]);
@@ -587,7 +587,7 @@ class RegisterUi {
 	public function getLinkStart(\cash\Register $eRegister, string $dateMinimum, ?string $dateLastValid, bool $isOpen, string $startNeverUsed): string {
 
 		if($dateLastValid !== NULL) {
-			return s("Ce cahier porte des opérations validées jusqu'au {last} et ne peut recevoir aucune transaction antérieure au {value}.", [
+			return s("Ce cahier a des opérations validées jusqu'au {last}, vous ne pourrez y relier aucune transaction antérieure au {value}.", [
 				'last' => \util\DateUi::numeric($dateLastValid),
 				'value' => \util\DateUi::numeric($dateMinimum),
 			]);
@@ -629,12 +629,12 @@ class RegisterUi {
 			Import::STRIPE => [
 				s("Le solde de votre compte {icon} Stripe ne correspond pas à celui de votre cahier de caisse", ['icon' => \Asset::icon('stripe')]),
 				s("Solde de votre compte {icon} Stripe au {date}", ['icon' => \Asset::icon('stripe'), 'date' => $date]),
-				s("Il est uniquement possible de désactiver ce cahier de caisse. Ensuite recréez-en un nouveau. Celui-ci s'ouvrira sur le solde de votre compte {icon} Stripe à la date de reprise que vous choisirez. Les opérations déjà validées ici restent consultables.", ['icon' => \Asset::icon('stripe')]),
+				s("Désactivez ce cahier de caisse, puis créez-en un autre. Son solde d'ouverture sera celui de votre compte {icon} Stripe à la date de reprise que vous choisirez. Les opérations déjà validées ici restent consultables.", ['icon' => \Asset::icon('stripe')]),
 			],
 			Import::SUMUP => [
 				s("Le solde à recevoir de votre compte {icon} SumUp ne correspond pas à celui de votre cahier de caisse", ['icon' => PartnerUi::getLogo(Import::SUMUP)]),
 				s("Solde à recevoir de votre compte {icon} SumUp au {date}", ['icon' => PartnerUi::getLogo(Import::SUMUP), 'date' => $date]),
-				s("Il est uniquement possible de désactiver ce cahier de caisse. Ensuite recréez-en un nouveau. Celui-ci s'ouvrira sur le solde à recevoir de votre compte {icon} SumUp à la date de reprise que vous choisirez. Les opérations déjà validées ici restent consultables.", ['icon' => PartnerUi::getLogo(Import::SUMUP)]),
+				s("Désactivez ce cahier de caisse, puis créez-en un autre. Son solde d'ouverture sera le solde à recevoir de votre compte {icon} SumUp à la date de reprise que vous choisirez. Les opérations déjà validées ici restent consultables.", ['icon' => PartnerUi::getLogo(Import::SUMUP)]),
 			],
 		};
 
@@ -840,7 +840,7 @@ class RegisterUi {
 		];
 
 		if($eRegister['accountChangeable']) {
-			return s("Ce cahier relié à {icon} Stripe enregistre ses écritures sur le compte de caisse {account}, dont le solde ne peut pas être négatif. Enregistrez-le sur un compte {class} pour valider avec le solde de votre compte Stripe.", $arguments + ['class' => \account\AccountSetting::PAYMENT_INSTITUTION_ACCOUNT_CLASS]).' '.self::getAccountChangeLink($eRegister);
+			return s("Ce cahier relié à {icon} Stripe enregistre ses écritures sur le compte de caisse {account}, dont le solde ne peut pas être négatif. Pour valider avec le solde de votre compte Stripe, changez le compte du cahier pour un compte {class}.", $arguments + ['class' => \account\AccountSetting::PAYMENT_INSTITUTION_ACCOUNT_CLASS]).' '.self::getAccountChangeLink($eRegister);
 		}
 
 		// Sans exercice ouvert en comptabilité complète, le compte ne peut pas changer (`Register::isCashAccountToChange()`)
@@ -930,18 +930,19 @@ class RegisterUi {
 						$h .= self::getCashAccountTransferInfo($e);
 					}
 
-					// Dans le même bloc d'aide que le report : le cadriciel ne rattache au champ que le premier bloc qui le suit
-					if($e->exists() === FALSE) {
+					// Dans le même bloc d'aide que le report : le cadriciel ne rattache au champ que le premier bloc qui le suit. Au
+					// réglage, la ligne attend qu'un compte à créer soit choisi dans la liste (`CashRegister.applyCreated()`)
+					$eAccount = $e->exists() ? new \account\Account() : $e['eAccountProposed'];
+					$isCreated = ($eAccount->notEmpty() and $eAccount->exists() === FALSE);
 
-						$eAccount = $e['eAccountProposed'];
+					// Le bloc d'aide se cache quand il ne porte que la ligne cachée : il laisserait sa bordure sous le champ
+					$class = ($h === '' and $isCreated === FALSE) ? 'hide' : '';
 
-						$h .= '<p class="cash-register-account-created'.(($eAccount->empty() or $eAccount->exists()) ? ' hide' : '').'">';
-							$h .= s("Le compte {value} sera créé dans votre plan comptable à l'enregistrement du cahier.", '<span class="cash-register-account-class">'.($eAccount->empty() ? '' : encode($eAccount['class'])).'</span>');
-						$h .= '</p>';
+					$h .= '<p class="cash-register-account-created'.($isCreated ? '' : ' hide').'">';
+						$h .= s("Le compte {value} sera créé dans votre plan comptable à l'enregistrement du cahier.", '<span class="cash-register-account-class">'.($eAccount->empty() ? '' : encode($eAccount['class'])).'</span>');
+					$h .= '</p>';
 
-					}
-
-					return ($h === '') ? '' : \util\FormUi::info($h);
+					return \util\FormUi::info($h, $class);
 
 				};
 
@@ -970,12 +971,21 @@ class RegisterUi {
 					return ($eAccount->empty() or $eAccount->exists()) ? $eAccount : $eAccount['class'];
 
 				};
-				$d->autocompleteBody = function() {
+				$d->autocompleteBody = function(\util\FormUi $form, Register $e) {
 
 					$body = [];
 
 					foreach(CashSetting::CLASSES as $position => $account) {
 						$body['classPrefixes['.$position.']'] = $account;
+					}
+
+					// Un numéro absent du plan se choisit aussi, et l'enregistrement du cahier le crée (`RegisterLib::getAccountCreatable()`)
+					$body['registerAccountCreate'] = TRUE;
+
+					// Le cahier réglé ne compte pas parmi ceux qui tiennent déjà le numéro. Pas sous `register`, qui classerait en tête
+					// les contreparties de ses opérations (`AccountLib::orderAccounts()`)
+					if($e->exists()) {
+						$body['registerAccountFor'] = $e['id'];
 					}
 
 					return $body;

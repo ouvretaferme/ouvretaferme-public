@@ -19,7 +19,7 @@ class StockUi {
 			return '';
 		}
 
-		return '<a href="'.SaleUi::url($eStock['eSale']).'" class="btn btn-outline-number btn-sm">'.SaleUi::getName($eStock['eSale']).'</a>';
+		return '<a href="'.SaleUi::url($eStock['eSale']).'" class="btn btn-outline-number btn-sm">'.SaleUi::getTitle($eStock['eSale']).'</a>';
 
 	}
 
@@ -27,29 +27,29 @@ class StockUi {
 
 		\Asset::css('product', 'product.css');
 
-		$h = '';
+		// La carte ne montre la date que dans la liste qu'elle trie, où elle dit l'ordre des lignes
+		$dated = $this->isDated($search);
+		$homonyms = $this->getHomonyms($cProduct);
 
-		$h .= '<div class="util-overflow-sm stick-xs">';
-
-		$h .= '<table class="stock-item-table tr-even">';
+		$h = '<table class="stock-item-table util-table-stack util-table-stack-headed util-list-cards" style="--table-stack-value-width: calc(2 * var(--touch-target) + 5.75rem)">';
 
 			$h .= '<thead>';
 
 				$h .= '<tr>';
 
-					$h .= '<th></th>';
-					$h .= '<th>'.$search->linkSort('name', s("Produit")).'</th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.$search->linkSort('name', s("Produit")).($dated ? \main\DesignUi::getHeadBelow($search->linkSort('stockUpdatedAt', s("Mis à jour"), SORT_DESC)) : '').'</th>';
 					$h .= '<th class="text-center">'.s("Stock").'</th>';
-					$h .= '<th></th>';
-					$h .= '<th colspan="2">'.$search->linkSort('stockUpdatedAt', s("Mis à jour"), SORT_DESC).'</th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
+					$h .= '<th class="util-table-stack-table-only" colspan="2">'.$search->linkSort('stockUpdatedAt', s("Mis à jour"), SORT_DESC).'</th>';
 					if($ccItemPast->notEmpty()) {
-						$h .= '<th class="text-end">'.s("Vendu<br/>aujourd'hui").'</th>';
-						$h .= '<th class="text-end hide-sm-down">'.s("Vendu<br/>hier").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Vendu<br/>aujourd'hui").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Vendu<br/>hier").'</th>';
 					}
 					if($cItemFuture->notEmpty()) {
-						$h .= '<th class="text-end hide-sm-down">'.s("Ventes<br/>à venir").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Ventes<br/>à venir").'</th>';
 					}
-					$h .= '<th></th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
 				$h .= '</tr>';
 
 			$h .= '</thead>';
@@ -60,6 +60,8 @@ class StockUi {
 
 			foreach($cProduct as $eProduct) {
 
+				$row = $this->getRow($eProduct, $cStockBookmark, $ccItemPast, $cItemFuture, $dated, isset($homonyms[$eProduct['id']]));
+
 				if($inFamily and $eProduct['familyRole'] !== 'member') {
 					$h .= '</tbody>';
 					$inFamily = FALSE;
@@ -67,15 +69,15 @@ class StockUi {
 
 				if($eProduct['familyRole'] === 'head') {
 					$h .= '<tbody class="product-family tbody-group tbody-group-head">';
-						$h .= $this->getRow($eProduct, $cStockBookmark, $ccItemPast, $cItemFuture);
+						$h .= $row;
 					$h .= '</tbody>';
 					$h .= '<tbody class="product-family-variants tbody-group-sub">';
 					$inFamily = TRUE;
 				} else if($inFamily) {
-					$h .= $this->getRow($eProduct, $cStockBookmark, $ccItemPast, $cItemFuture);
+					$h .= $row;
 				} else {
 					$h .= '<tbody>';
-						$h .= $this->getRow($eProduct, $cStockBookmark, $ccItemPast, $cItemFuture);
+						$h .= $row;
 					$h .= '</tbody>';
 				}
 
@@ -87,33 +89,80 @@ class StockUi {
 
 		$h .= '</table>';
 
-		$h .= '</div>';
-
 		return $h;
 
 	}
 
-	protected function getRow(\product\Product $eProduct, \Collection $cStockBookmark, \Collection $ccItemPast, \Collection $cItemFuture): string {
+	protected function isDated(\Search $search): bool {
+		return in_array($search->getSort(), ['stockUpdatedAt', 'stockUpdatedAt-'], TRUE);
+	}
+
+	/**
+	 * Le tri par date dans la roue de la page, au téléphone, tant que la tête de la liste ne porte pas cette colonne.
+	 */
+	public function getSortItem(\Search $search): string {
+
+		if($this->isDated($search)) {
+			return '';
+		}
+
+		// Le CSS ne fait pas d'une tête de colonne une entrée de la roue
+		return '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'sort', 'stockUpdatedAt-')).' class="dropdown-item hide-md-up">'.s("Trier par date de mise à jour").'</a>';
+
+	}
+
+	/**
+	 * Les produits que leur nom, leur variété et leur unité ne suffisent pas à séparer, indexés par leur identifiant : eux
+	 * seuls gardent au téléphone la référence, le complément et l'achat-revente. Une variante se lit sous le nom de sa
+	 * famille, et ne se confond donc qu'avec ses sœurs ; une tête, dont le rang n'a ni stock ni unité, qu'avec une autre tête.
+	 */
+	protected function getHomonyms(\Collection $cProduct): array {
+
+		$ids = [];
+
+		foreach($cProduct as $eProduct) {
+
+			$group = ($eProduct['familyRole'] === 'member') ? $eProduct['variantOf']['id'] : $eProduct['familyRole'];
+			$unit = ($eProduct['familyRole'] === 'head') ? '' : \product\UnitUi::getSingular($eProduct['unit'], short: TRUE);
+
+			$ids[$group.'|'.mb_strtolower($eProduct->getName()).'|'.$unit][] = $eProduct['id'];
+
+		}
+
+		return array_flip(array_merge(...array_values(array_filter($ids, fn($same) => count($same) > 1))));
+
+	}
+
+	protected function getRow(\product\Product $eProduct, \Collection $cStockBookmark, \Collection $ccItemPast, \Collection $cItemFuture, bool $dated, bool $homonym): string {
 
 		$today = \Clock::date();
 		$yesterday = date('Y-m-d', \Clock::shift('yesterday'));
 
 		$eUnit = $eProduct['unit'];
+		$unit = \product\UnitUi::getSingular($eUnit, short: TRUE);
+		$eStock = $eProduct['stockLast'];
 
 		$cItemPast = $ccItemPast[$eProduct['id']] ?? new \Collection();
-		$bookmarks = $cStockBookmark->offsetExists($eProduct['id']) ? $cStockBookmark[$eProduct['id']]['number'] : 0;
+
+		// Qui lit les ventes sans les écrire, comme le visiteur d'une structure école, lit la liste sans ses gestes
+		$canStock = $eProduct->canStock();
+		$bookmarks = ($canStock and $cStockBookmark->offsetExists($eProduct['id'])) ? $cStockBookmark[$eProduct['id']]['number'] : 0;
 
 		// Même convention que la liste des produits : la ligne de tête d'une famille et ses
 		// variantes en dessous, posées par product\StockLib::getProductsByStructure().
 		$class = match($eProduct['familyRole']) {
-			'head' => 'tr-title',
-			'member' => 'tr-sub',
-			'alone' => ''
+			'head' => 'tr-title util-table-stack-title-inline util-table-stack-title-check',
+			'member' => 'tr-sub util-table-stack-lead',
+			'alone' => 'util-table-stack-lead'
 		};
+
+		if($homonym) {
+			$class .= ' stock-item-homonym';
+		}
 
 		$h = '<tr class="'.$class.'">';
 
-			$h .= '<td class="td-min-content">';
+			$h .= '<td class="td-min-content util-table-stack-lead-cell">';
 				// Pas de vignette sur une variante : elle répète celle de sa famille, juste
 				// au-dessus, et la répétition n'apprend rien.
 				if($eProduct['familyRole'] !== 'member') {
@@ -126,7 +175,12 @@ class StockUi {
 				$h .= \product\ProductUi::getInfos($eProduct, includeQuality: FALSE);
 
 				if($bookmarks > 0) {
-					$h .= '  <a href="/product/stock:bookmarks?id='.$eProduct['id'].'" style="opacity: 0.33">'.\Asset::icon('star-fill').'</a>';
+					$h .= '  <a href="/product/stock:bookmarks?id='.$eProduct['id'].'" class="util-table-stack-table-only" style="opacity: 0.33">'.\Asset::icon('star-fill').'</a>';
+				}
+
+				// La date de la colonne « Mis à jour » : le CSS ne passe pas un contenu d'une cellule d'un tableau à une autre
+				if($dated and $eProduct['familyRole'] !== 'head' and $eStock->notEmpty()) {
+					$h .= '<div class="util-annotation util-table-stack-card-only">'.\util\DateUi::smart($eStock['createdAt']).'</div>';
 				}
 
 			$h .= '</td>';
@@ -138,67 +192,58 @@ class StockUi {
 
 				$columns = 5 + ($ccItemPast->notEmpty() ? 2 : 0) + ($cItemFuture->notEmpty() ? 1 : 0);
 
-				$h .= '<td colspan="'.$columns.'"></td>';
+				$h .= '<td colspan="'.$columns.'" class="util-table-stack-table-only"></td>';
 				$h .= '</tr>';
 
 				return $h;
 
 			}
 
-			if($eProduct['stock'] === NULL) {
+			$update = 'href="/product/stock:update?id='.$eProduct['id'].'"';
 
-				$h .= '<td class="td-min-content t-highlight text-center">';
-					$h .= '<a href="/product/stock:update?id='.$eProduct['id'].'" class="btn btn-outline-primary">'.\product\StockUi::value($eProduct, 0).'</a>';
-				$h .= '</td>';
+			$h .= '<td class="td-min-content t-highlight util-table-stack-action util-table-stack-action-text">';
 
-			} else {
+				if($canStock === FALSE) {
 
-				$h .= '<td class="td-min-content t-highlight">';
+					$value = \product\StockUi::value($eProduct, 0);
+					$h .= '<div class="text-center font-lg"><span class="util-table-unit" data-unit="'.$unit.'">'.($eProduct['stock'] === NULL ? $value : '<b>'.$value.'</b>').'</span></div>';
 
-					$h .= '<div class="stock-value">';
+				} else if($eProduct['stock'] === NULL) {
+					$h .= '<div class="text-center"><a '.$update.' class="btn btn-outline-primary util-link-cover"><span class="util-table-unit" data-unit="'.$unit.'">'.\product\StockUi::value($eProduct).'</span></a></div>';
+				} else {
 
-						if($eProduct['stock'] > 0.0) {
-							$h .= '<a href="/product/stock:decrement?id='.$eProduct['id'].'" class="stock-item-button">'.\Asset::icon('dash').'</a>';
-						} else {
-							$h .= '<div class="stock-item-button" style="visibility: hidden"></div>';
-						}
+					$h .= \main\DesignUi::getPlusMinus(
+						\product\StockUi::value($eProduct, 0),
+						$update,
+						minus: ($eProduct['stock'] > 0.0) ? 'href="/product/stock:decrement?id='.$eProduct['id'].'"' : '',
+						plus: 'href="/product/stock:increment?id='.$eProduct['id'].'"',
+						unit: $unit,
+						empty: ($eProduct['stock'] <= 0.0),
+						class: 'util-link-cover'
+					);
 
-						$h .= '<a href="/product/stock:update?id='.$eProduct['id'].'" class="btn btn-sm btn-outline-primary">';
-							$h .= '<span class="font-lg"><b>'.\product\StockUi::value($eProduct, 0).'</b></span>';
-						$h .= '</a>';
+				}
 
-						$h .= '<a href="/product/stock:increment?id='.$eProduct['id'].'" class="stock-item-button">'.\Asset::icon('plus-lg').'</a>';
-
-					$h .= '</div>';
-
-				$h .= '</td>';
-
-			}
-
-			$h .= '<td class="td-min-content t-highlight stock-unit">';
-				$h .= \product\UnitUi::getSingular($eUnit, short: TRUE);
 			$h .= '</td>';
 
-			$eStock = $eProduct['stockLast'];
+			$h .= '<td class="td-min-content t-highlight stock-unit util-table-stack-table-only">'.$unit.'</td>';
 
 			if($eStock->notEmpty()) {
 
-				$h .= '<td class="td-min-content">';
+				$h .= '<td class="td-min-content util-table-stack-table-only">';
 					if($eStock['createdBy']->notEmpty()) {
 						$h .= \user\UserUi::getVignette($eStock['createdBy'], '1.5rem');
 					}
 				$h .= '</td>';
-				$h .= '<td class="stock-item-stock-updated">';
+				$h .= '<td class="stock-item-stock-updated util-table-stack-table-only">';
 
-					$h .= '<a href="/product/stock:update?id='.$eProduct['id'].'" class="color-text">';
+					$updated = \util\DateUi::smart($eStock['createdAt']);
 
-						$h .= \util\DateUi::smart($eStock['createdAt']);
+					if($eStock['quantity'] !== 0.0 and $eStock['quantity'] !== NULL) {
+						$updated .= ', <b>'.($eStock['quantity'] > 0 ? '+' : '').\product\UnitUi::getValue($eStock['quantity'], NULL).'</b>';
+					}
 
-						if($eStock['quantity'] !== 0.0 and $eStock['quantity'] !== NULL) {
-							$h .= ', <b>'.($eStock['quantity'] > 0 ? '+' : '').$eStock['quantity'].'</b>';
-						}
-
-					$h .= '</a>';
+					$h .= $canStock ? '<a '.$update.' class="color-text">'.$updated.'</a>' : $updated;
 
 					if($eProduct['stockExpired']) {
 						$h .= '<div class="stock-item-stock-updated-comment">'.\Asset::icon('alarm').' '.s("Il y a plus d'une semaine").'</div>';
@@ -213,14 +258,14 @@ class StockUi {
 				$h .= '</td>';
 
 			} else {
-				$h .= '<td colspan="2">';
+				$h .= '<td colspan="2" class="util-table-stack-table-only">';
 					$h .= '/';
 				$h .= '</td>';
 			}
 
 			if($ccItemPast->notEmpty()) {
 
-				$h .= '<td class="text-end">';
+				$h .= '<td class="text-end util-table-stack-table-only">';
 
 					if($cItemPast->offsetExists($today)) {
 
@@ -242,7 +287,7 @@ class StockUi {
 
 				$h .= '</td>';
 
-				$h .= '<td class="text-end hide-sm-down">';
+				$h .= '<td class="text-end util-table-stack-table-only">';
 
 					if($cItemPast->offsetExists($yesterday)) {
 
@@ -267,7 +312,7 @@ class StockUi {
 
 			if($cItemFuture->notEmpty()) {
 
-				$h .= '<td class="t-highlight text-end hide-sm-down">';
+				$h .= '<td class="t-highlight text-end util-table-stack-table-only">';
 
 					$h .= $this->getProductQuantity($cItemFuture[$eProduct['id']] ?? new Item(), $eProduct, 'main');
 
@@ -279,25 +324,34 @@ class StockUi {
 
 			}
 
-			$h .= '<td class="stock-item-actions">';
+			$items = '';
+			$swipe = '';
 
-				if($eProduct->canStock() and $eProduct->acceptStock()) {
+			if($canStock and $eProduct->acceptStock()) {
 
-					$items = '<a href="/product/stock:update?id='.$eProduct['id'].'" class="dropdown-item">'.s("Modifier le stock").'</a>';
+				$items .= '<a '.$update.' class="dropdown-item">'.s("Modifier le stock").'</a>';
 
-					if($bookmarks) {
-						$items .= '<a href="/product/stock:bookmarks?id='.$eProduct['id'].'" class="dropdown-item">'.s("Voir les récoltes en mémoire").'</a>';
-					}
-
-					if($eProduct->acceptDisableStock()) {
-						$items .= '<div class="dropdown-divider"></div>';
-						$items .= '<a data-ajax="/product/stock:doDisableStock" post-id="'.$eProduct['id'].'" class="dropdown-item" data-confirm="'.encode(s("Confirmer la désactivation du suivi de stock pour ce produit ?")).'">'.\Asset::icon('box').'  '.s("Désactiver le suivi du stock").'</a>';
-					}
-
-					$h .= \main\DesignUi::getGear($items, encode($eProduct->getName()));
-
+				if($bookmarks > 0) {
+					$href = 'href="/product/stock:bookmarks?id='.$eProduct['id'].'"';
+					$items .= '<a '.$href.' class="dropdown-item">'.s("Voir les récoltes en mémoire").'</a>';
+					$swipe .= \main\DesignUi::getListSwipeAction('star-fill', s("Récoltes"), 'secondary', $href);
 				}
 
+				if($eProduct->acceptDisableStock()) {
+					$disable = 'data-ajax="/product/stock:doDisableStock" post-id="'.$eProduct['id'].'" data-confirm="'.encode(s("Confirmer la désactivation du suivi de stock pour ce produit ?")).'"';
+					$items .= '<div class="dropdown-divider"></div>';
+					$items .= '<a '.$disable.' class="dropdown-item">'.\Asset::icon('box').'  '.s("Désactiver le suivi du stock").'</a>';
+					$swipe .= \main\DesignUi::getListSwipeAction('box', s("Désactiver le suivi"), 'primary', $disable);
+				}
+
+			}
+
+			$h .= \main\DesignUi::getListSwipe($swipe);
+
+			$h .= '<td class="stock-item-actions util-table-stack-table-only">';
+				if($items !== '') {
+					$h .= \main\DesignUi::getGear($items, encode($eProduct->getName()));
+				}
 			$h .= '</td>';
 
 		$h .= '</tr>';

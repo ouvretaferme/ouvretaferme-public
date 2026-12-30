@@ -25,7 +25,7 @@ class FolderUi {
 
 		$confirm = ($eFolder['proofs'] === 0) ?
 			s("Supprimer le dossier {value} ?", $eFolder['name']) :
-			p("Le dossier {name} contient {value} justificatif. Ce justificatif ne sera plus rangé dans aucun dossier. On supprime ?", "Le dossier {name} contient {value} justificatifs. Ces justificatifs ne seront plus rangés dans aucun dossier. On supprime ?", $eFolder['proofs'], ['name' => $eFolder['name']]);
+			p("Supprimer le dossier {name} ? Son justificatif ne sera plus rangé dans aucun dossier.", "Supprimer le dossier {name} ? Ses {value} justificatifs ne seront plus rangés dans aucun dossier.", $eFolder['proofs'], ['name' => $eFolder['name']]);
 
 		$items = '';
 

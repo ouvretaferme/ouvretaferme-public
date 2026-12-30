@@ -15,10 +15,9 @@ namespace asset;
  */
 class ResumeCalculationTest extends AssetFixtureTest {
 
-	private function eAssetCreated(string $startDate, int $duration, float $value, ?string $resumeDate): Asset {
+	private function eAssetCreated(string $startDate, int $duration, float $value, ?string $resumeDate, array $values = []): Asset {
 
-
-		$e = new Asset([
+		$e = new Asset($values + [
 			'accountNumber' => '215', 'accountLabel' => '21540000',
 			'description' => 'TEST reprise',
 			'value' => $value, 'residualValue' => 0.0,
@@ -32,7 +31,7 @@ class ResumeCalculationTest extends AssetFixtureTest {
 			'createdBy' => $this->getUser(),
 		]);
 
-		AssetLib::create($e);
+		self::beforeClosing(\financialYear\FinancialYearLib::getByDate($startDate), fn() => AssetLib::create($e));
 
 		return AssetLib::getById($e['id']);
 
@@ -86,6 +85,45 @@ class ResumeCalculationTest extends AssetFixtureTest {
 		$eAsset = $this->eAssetCreated('2024-01-01', 60, 1200.0, NULL);
 
 		$this->assertEquals(0.0, (float)$eAsset['economicAmortization'], 'aucun cumul antérieur');
+
+	}
+
+	/**
+	 * Un cumul déclaré est celui du dernier bilan : le plan en donnait 960, et l'écrivait à sa place. Le reste du plan
+	 * part du montant déclaré : la dernière annuité s'arrête à la base, et ce qui manque se dote l'année d'après.
+	 */
+	public function testDeclaredAmountIsKept(): void {
+
+		foreach([[960.0, [240.0]], [1000.0, [200.0]], [900.0, [240.0, 60.0]]] as [$declared, $amortizations]) {
+
+			$eAsset = $this->eAssetCreated('2022-01-01', 60, 1200.0, '2026-01-01', ['economicAmortization' => $declared]);
+			$table = AmortizationLib::computeTable($eAsset);
+
+			$this->assertEquals($declared, (float)$eAsset['economicAmortization'], $declared.' déclarés, gardés');
+			$this->assertEquals($amortizations, array_column($table, 'amortizationValue'), $declared.' déclarés, ce qui reste à doter');
+			$this->assertEquals(0.0, round(end($table)['endValue'], 2), $declared.' déclarés, le plan se solde');
+
+		}
+
+	}
+
+	/**
+	 * Avec un cumul déclaré, aucun dérogatoire ne se calcule à côté de lui : la fiche garde celui qu'elle porte. Sans
+	 * cumul, le plan propose les deux.
+	 *
+	 * 1 200 € depuis le 01/01/2024, repris au 01/01/2026, amortis sur 60 mois au comptable et 36 au fiscal : 2 × 240 au
+	 * 28, et 2 × 160 d'écart au 145.
+	 */
+	public function testNoExcessIsComputedBesideADeclaredAmount(): void {
+
+		$getAmounts = function(array $values): array {
+			$eAsset = $this->eAssetCreated('2024-01-01', 60, 1200.0, '2026-01-01', $values + ['fiscalDuration' => 36]);
+			return [(float)$eAsset['economicAmortization'], (float)$eAsset['excessAmortization'], (float)$eAsset['excessRecovery']];
+		};
+
+		$this->assertEquals([480.0, 320.0, 0.0], $getAmounts([]), 'sans cumul, les deux montants du plan');
+		$this->assertEquals([500.0, 0.0, 0.0], $getAmounts(['economicAmortization' => 500.0]), 'un cumul seul, aucun dérogatoire calculé');
+		$this->assertEquals([500.0, 150.0, 0.0], $getAmounts(['economicAmortization' => 500.0, 'excessAmortization' => 150.0]), 'les deux montants du bilan, gardés');
 
 	}
 

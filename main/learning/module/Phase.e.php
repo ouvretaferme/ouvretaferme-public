@@ -51,6 +51,19 @@ class Phase extends PhaseElement {
 	}
 
 	/**
+	 * La section de l'aide que la phase montre à son adresse (`/aide/{section}`), ou NULL quand elle n'en a pas.
+	 */
+	public function getHelpSection(): ?string {
+
+		$this->expects(['id']);
+
+		$section = array_search($this['id'], LearningSetting::$helpSections, TRUE);
+
+		return ($section === FALSE) ? NULL : $section;
+
+	}
+
+	/**
 	 * Par l'API, une phase neuve ne reçoit sa formation qu'avec le corps de la requête, après ce
 	 * contrôle : l'étape `course.owned` en juge alors l'état, comme pour un module.
 	 */

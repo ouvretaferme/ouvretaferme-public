@@ -5,8 +5,8 @@ namespace toolbox;
  * Test bout-en-bout de la ressource toolbox\Gauge (production/toolbox/api/Gauge_0_1beta.a.php).
  *
  * Chaque cas pose ses zones et ses pluviomètres dans la transaction de la méthode, sur la structure du
- * décor. Les témoins d'une autre structure se lisent dans la base, le cas ne demandant qu'une ligne
- * que la borne de structure doit écarter.
+ * décor. Les témoins d'une autre structure se posent aussi, dans la base ouverte : une base de structure
+ * ne porte que les lignes de la sienne, et c'est la colonne `structure` que la borne doit lire.
  *
  * Lancement : dev/test package=toolbox file=GaugeApi
  */
@@ -51,27 +51,32 @@ class GaugeApiTest extends \dev\ApiTest {
 
 	}
 
-	/** Une zone d'une autre structure : l'étape `owned` doit la refuser. */
+	/**
+	 * Une zone qui porte une autre structure, écrite dans la base ouverte : l'étape `owned` la lit dans la
+	 * base de la structure du jeton, et doit la refuser pour la structure qu'elle porte. Écrite dans la base
+	 * de l'autre structure, elle serait introuvable ici, et le refus viendrait de son absence.
+	 *
+	 * Par le modèle, hors `build()` et hors Lib, comme le pluviomètre témoin (`createGaugeForeign()`).
+	 */
 	private function getZoneForeign(): \map\Zone {
 
-		// La zone d'une autre structure s'écrit dans la base de celle-ci, qui n'en porte aucune
-		return \structure\StructureLib::runByStructures(new \Collection([\structure\StructureLib::getById(\structure\FixtureLib::F2)]), function(\structure\Structure $eStructure): \map\Zone {
+		// `createdBy` prend l'utilisateur en ligne, que la colonne exige
+		\user\ConnectionLib::setOnline($this->getAdmin());
 
-			$eZone = new \map\Zone([
-				'name' => 'Parcelle de l\'autre structure',
-				'structure' => $eStructure,
-				'area' => 10000,
-				'coordinates' => NULL,
-				'seasonFirst' => NULL,
-				'seasonLast' => NULL
-			]);
+		$eZone = new \map\Zone([
+			'name' => 'Parcelle de l\'autre structure',
+			'structure' => \structure\StructureLib::getById(\structure\FixtureLib::F2),
+			'area' => 10000,
+			'coordinates' => NULL,
+			'seasonFirst' => NULL,
+			'seasonLast' => NULL
+		]);
 
-			// Sans build(), qui vérifierait le contour posté : la zone n'en porte pas, et le cas ne lit que son numéro
-			\map\ZoneLib::create($eZone);
+		// Écrite sans build() ni ZoneLib::create() : la ligne ne porte que ce que la garde `owned` lit
+		// (sa structure), et ZoneLib::create() créerait aussi le jardin de la parcelle, inutile ici
+		\map\Zone::model()->insert($eZone);
 
-			return $eZone;
-
-		})[\structure\FixtureLib::F2];
+		return $eZone;
 
 	}
 
@@ -107,6 +112,7 @@ class GaugeApiTest extends \dev\ApiTest {
 	public function testList(): void {
 
 		$gaugeIds = [$this->createGauge()['id'], $this->createGauge()['id']];
+		$eGaugeForeign = self::createGaugeForeign();
 
 		$expected = Gauge::model()
 			->whereStructure($this->eStructure)
@@ -124,6 +130,8 @@ class GaugeApiTest extends \dev\ApiTest {
 		$outside = array_diff(array_column($response['body']['list'], 'id'), $ids);
 
 		$this->assertEquals([], array_values($outside), 'la liste ne rend aucun pluviomètre hors de la structure');
+		$this->assertEquals(1, Gauge::model()->whereId($eGaugeForeign['id'])->count(), 'le pluviomètre d\'une autre structure est dans la base lue');
+		$this->assertFalse(in_array($eGaugeForeign['id'], array_column($response['body']['list'], 'id')), 'la liste ne le rend pas');
 		$this->assertEquals([], array_values(array_diff($gaugeIds, array_column($response['body']['list'], 'id'))), 'la liste rend les pluviomètres posés par le cas');
 		$this->assertEquals(['id', 'zone', 'status'], array_keys($response['body']['list'][0]), 'la ressource rend exactement ces champs');
 
@@ -222,16 +230,13 @@ class GaugeApiTest extends \dev\ApiTest {
 
 	public function testCreateOnFarm(): void {
 
-		$placed = Gauge::model()
+		// Le pluviomètre de ferme que la structure porterait déjà prendrait la place : il est retiré dans la
+		// transaction, et le cas se joue sur une ferme libre quelle que soit la base
+		Gauge::model()
 			->whereStructure($this->eStructure)
 			->whereStatus(Gauge::ACTIVE)
 			->whereZone(NULL)
-			->count();
-
-		if($placed > 0) {
-			$this->assertTrue(TRUE, 'la ferme porte déjà un pluviomètre, le cas de la ferme libre ne se joue pas');
-			return;
-		}
+			->update(['status' => Gauge::INACTIVE]);
 
 		$response = $this->callApi('POST', 'gauge', body: ['zone' => NULL]);
 
@@ -245,6 +250,12 @@ class GaugeApiTest extends \dev\ApiTest {
 
 		$this->assertTrue($eGauge['zone']->empty(), 'la ferme est bien une absence de zone en base');
 
+		// La ferme est un lieu comme une zone : l'étape `placed` refuse le second
+		$again = $this->callApi('POST', 'gauge', body: ['zone' => NULL]);
+
+		$this->assertEquals(400, $again['status'], 'la ferme ne porte qu\'un pluviomètre actif');
+		$this->assertEquals('Gauge::zone.placed', $again['body'][0]['code'] ?? NULL);
+
 	}
 
 	public function testCreateZoneForeign(): void {
@@ -255,10 +266,13 @@ class GaugeApiTest extends \dev\ApiTest {
 			return;
 		}
 
+		$this->assertEquals(1, \map\Zone::model()->whereId($eZoneForeign['id'])->count(), 'la zone de l\'autre structure est dans la base lue');
+
 		$response = $this->callApi('POST', 'gauge', body: ['zone' => $eZoneForeign['id']]);
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Gauge::zone.owned', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(0, Gauge::model()->whereZone($eZoneForeign)->count(), 'aucun pluviomètre n\'est posé sur elle');
 
 	}
 
@@ -303,21 +317,28 @@ class GaugeApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $again['status']);
 		$this->assertEquals('accept_update', $again['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT gauge/{id}']['precondition']['accept_update'], $again['body'][0]['message'] ?? NULL);
 
 	}
 
-	public function testUpdateActiveRefused(): void {
+	/** Un corps relu porte le statut actif et le lieu, même quand un autre pluviomètre occupe déjà ce lieu. */
+	public function testTheReadGaugeKeepsItsPlace(): void {
 
-		$eZone = $this->createZone();
+		$eGauge = $this->createGauge();
+		$eGaugeOther = $this->createGauge();
+		$get = ['id' => $eGauge['id']];
 
-		$created = $this->callApi('POST', 'gauge', body: ['zone' => $eZone['id']]);
+		// Deux pluviomètres au même endroit, que `placed` refuse : par le modèle, comme deux poses simultanées
+		Gauge::model()->update($eGauge, ['zone' => $eGaugeOther['zone']]);
 
-		// Le seul changement de statut est la suppression : repasser un pluviomètre actif poserait un
-		// second pluviomètre au même endroit sans passer par l'étape `placed`.
-		$response = $this->callApi('PUT', 'gauge/{id}', body: ['properties' => ['status'], 'status' => Gauge::ACTIVE], get: ['id' => $created['body']['id']]);
+		$read = $this->callApi('GET', 'gauge/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'gauge/{id}', body: $read, get: $get);
 
-		$this->assertEquals(400, $response['status']);
-		$this->assertEquals('Gauge::status.deleted', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals([200, $eGaugeOther['zone']['id'], Gauge::ACTIVE], [$response['status'], $response['body']['zone'] ?? NULL, $response['body']['status'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'gauge/{id}', body: ['zone' => $this->createGauge()['zone']['id']] + $read, get: $get);
+
+		$this->assertEquals([400, ['Gauge::zone.placed']], [$response['status'], array_column($response['body'], 'code')], 'un autre lieu occupé se refuse encore');
 
 	}
 

@@ -49,7 +49,7 @@ class UserAvatarUploadLib extends UserAvatarUploadCrud {
 
 	/**
 	 * Ceux de `$cUser` dont le modèle peut paraître dans les scènes de `$eStructure`, indexés par id : membres de l'équipe
-	 * active, hors rôle fantôme, au compte actif et sans bannissement en cours. Le bannissement ne coupe que les sessions
+	 * active, hors rôle fantôme, au compte actif et sans bannissement en cours. Le bannissement laisse l'adhésion
 	 * (`BanLib::createBan()`) : sans ce filtre, le modèle d'un banni resterait montré à ses co-membres.
 	 *
 	 * C'est la seule règle de l'auteur : la page qui pose l'adresse du modèle (`getByUsers()`) et la route qui le sert
@@ -161,7 +161,11 @@ class UserAvatarUploadLib extends UserAvatarUploadCrud {
 
 		$e->expects(['user', 'rules', 'bakedIndex', 'bakedBuffer']);
 
+		$hash = NULL;
+
 		UserAvatarUpload::model()->beginTransaction();
+
+		try {
 
 			UserAvatarLib::createForUpload($e['user']);
 
@@ -182,13 +186,25 @@ class UserAvatarUploadLib extends UserAvatarUploadCrud {
 
 			}
 
-			$hash = NULL;
 			new \media\UserAvatarUploadLib()->send($e, $hash, $e['bakedBuffer'], 'bin');
 
 			$eUserAvatarLocked['upload'] = $e;
 			UserAvatarLib::update($eUserAvatarLocked, ['upload']);
 
-		UserAvatarUpload::model()->commit();
+			UserAvatarUpload::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			UserAvatarUpload::model()->rollBack();
+
+			// L'annulation retire la ligne `media`, pas le fichier que send() a déjà écrit sur le disque
+			if($hash !== NULL) {
+				new \media\UserAvatarUploadLib()->deleteUnsaved($hash);
+			}
+
+			throw $exception;
+
+		}
 
 		\media\MediaLib::deleteFiles();
 

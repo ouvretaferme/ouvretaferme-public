@@ -7,7 +7,7 @@ new AdaptativeView('updateVatHistory', function($data, PanelTemplate $t) {
 
 new AdaptativeView('updateVat', function($data, StructureTemplate $t) {
 
-	$t->title = s("Le paramétrage de TVA de {value}", $data->e['name']);
+	$t->title = s("TVA · {value}", $data->e['name']);
 
 	$t->nav = 'structure';
 	$t->subNav = 'vat';
@@ -29,14 +29,16 @@ new AdaptativeView('updateVat', function($data, StructureTemplate $t) {
 					echo '</li>';
 				}
 			echo '</ul>';
-			echo '<p>'.s("La TVA est désactivée pour votre structure car vous avez indiqué être en {value}.", '<b>'.encode(\user\Country::ask($data->eStructure['legalCountry'])['name']).'</b>').'</p>';
+			echo '<p>'.s("La TVA est désactivée pour votre structure, dont le pays est {value}.", '<b>'.encode(\user\Country::ask($data->eStructure['legalCountry'])['name']).'</b>').'</p>';
 		echo '</div>';
 
 	} else {
 
+		echo new \selling\VatChangeUi()->getToCorrect($data->eStructure, $data->vatToCorrect);
+
 		echo '<div class="util-block-info">';
-			echo '<p>'.s("Tous les changements que vous effectuez dans cette page auront un impact sur les calculs de prix pour vos ventes, vos factures ainsi que dans les paramétrages de la comptabilité.").'</p>';
-			echo '<p>'.s("Manipulez ces paramètres avec précaution pour rester conforme vis à vis de vos obligations fiscales !").'</p>';
+			echo '<p>'.s("Ces réglages comptent pour le calcul des prix de vos ventes et de vos factures, et pour votre comptabilité.").'</p>';
+			echo '<p>'.s("Modifiez ces réglages avec précaution pour rester conforme à vos obligations fiscales.").'</p>';
 		echo '</div>';
 
 		echo new \structure\ConfigurationUi()->updateVat($data->e, $data->ccConfigurationHistory, $data->vatNext);
@@ -97,6 +99,10 @@ new AdaptativeView('updateEmail', function($data, DynamicTemplate $t) {
 
 
 new JsonView('vatWeigh', function($data, AjaxTemplate $t) {
-	$t->push('weigh', new \structure\ConfigurationUi()->getVatWeigh($data->field, $data->cConfigurationHistory, $data->cDeclaration));
+
+	$salesToCorrect = ($data->salesToCorrect > 0) ? new \selling\VatChangeUi()->getAfter($data->salesToCorrect, $data->value, $data->salesFrom, $data->effectiveAt) : '';
+
+	$t->push('weigh', new \structure\ConfigurationUi()->getVatWeigh($data->field, $data->cConfigurationHistory, $data->cDeclaration, $salesToCorrect));
+
 });
 ?>

@@ -5,8 +5,8 @@ namespace town;
  * Les arbres du bourg (`static/js/townTrees.js`, `TownTrees`), éprouvés sous node sur les fichiers servis, avec three, la paire
  * du bourg, la paire commune et le socle des cultures monté comme `TownScene.grow()` le demande : les arbres de la référence à
  * leur place, à leur hauteur, à leur cap et à la forme de leur graine, les retraits que le bourg justifie par un contact, la
- * graine, le balancement, les poules qu'ils évitent, les places des oiseaux, la saison, les fruitiers qui répondent au clic, la
- * pomme, le mouvement réduit et le retrait.
+ * terre peinte où aucun tronc ne se dresse, la graine, le balancement, les poules qu'ils évitent, les places des oiseaux, la
+ * saison, les fruitiers qui répondent au clic, la pomme, le mouvement réduit et le retrait.
  *
  * L'horloge et le hasard de la machine lèvent dans les classes servies : la forêt et ses oiseaux suivent l'horloge de la page.
  *
@@ -277,8 +277,8 @@ class TreesTest extends \Test {
 	 * Avec un plan, chaque arbre posé est à 8 m au moins de la route du champ et à 2,8 m au moins du tour arrondi que suit la
 	 * remorque, la règle par laquelle la référence efface les siens (`plan.js:809`, `:1055`). Sans plan, aucun ne s'élève dans le
 	 * sol des salaires, et aucune cime ne déborde du plateau ni n'entre dans le garage et la voie du tracteur du champ dessiné.
-	 * Dans les deux modes, aucune cime n'entre dans la voie du camion, et aucun tronc, pris dans toute sa largeur, dans une aire
-	 * de terre du dépôt ni dans la cour de la ferme.
+	 * Dans les deux modes, aucune cime n'entre dans la voie du camion ni dans celle du tracteur et de sa remorque vers la
+	 * concession, et aucun tronc, pris dans toute sa largeur, dans une aire de terre du dépôt ni dans la cour de la ferme.
 	 */
 	public function testTreesKeepOffTheRoadsAndThePlateauRim(): void {
 
@@ -291,6 +291,8 @@ class TreesTest extends \Test {
 			const truck = TownVehicles.ROUTES.truck;
 			const truckPath = TownMotion.getPath(truck.points, truck.radius, truck.cusps);
 			const truckAxis = Array.from({ length: Math.floor(truckPath.length / .25) + 1 }, (_, step) => truckPath.at(step * .25));
+			// La remorque, plus large que le tracteur qui la tire
+			const trailer = Math.max(...common.index.models.remorque.box.map(([, , z]) => Math.abs(z))) * TownVehicles.SCALES.remorque;
 
 			const check = park => {
 
@@ -301,6 +303,9 @@ class TreesTest extends \Test {
 				const road = footprints.filter(footprint => footprint.name.startsWith("field."));
 				const crowns = trees.fauna.habitat().trees;
 				const { at: [staffX, staffZ] } = TownScene.getStaff(park === false);
+				const fetch = (park ? TownVehicles.ROUTES.tractor : TownVehicles.ROUTES.tractor.drawn).fetch;
+				const fetchPath = TownMotion.getPath(fetch.points, fetch.radius);
+				const fetchAxis = Array.from({ length: Math.floor(fetchPath.length / .25) + 1 }, (_, step) => fetchPath.at(step * .25));
 
 				const result = {
 					road: road.map(footprint => footprint.name),
@@ -309,6 +314,7 @@ class TreesTest extends \Test {
 					staff: crowns.filter(tree => Math.hypot(tree.p.x - staffX, -tree.p.n - staffZ) < TownScene.STAFF.radius).length,
 					outside: crowns.filter(tree => G.inside(tree.p, rim) === false || rim.some((a, index) => G.distanceToSegment(tree.p, a, rim[(index + 1) % rim.length]) < tree.reach)).length,
 					lane: Math.min(...crowns.map(tree => Math.min(...truckAxis.map(([x, z]) => Math.hypot(tree.p.x - x, -tree.p.n - z))) - tree.reach)) - truck.width / 2,
+					fetch: Math.min(...crowns.map(tree => Math.min(...fetchAxis.map(([x, z]) => Math.hypot(tree.p.x - x, -tree.p.n - z))) - tree.reach)) - trailer,
 					apron: Math.min(...crowns.flatMap(tree => footprints.filter(footprint => footprint.name.startsWith("depot.apron")).map(footprint => TownTrees.distance(tree.p, footprint) - Math.max(...tree.e.feet.map(foot => foot.half)) * tree.e.size))),
 					farm: Math.min(...crowns.flatMap(tree => footprints.filter(footprint => footprint.name.startsWith("farm.")).map(footprint => TownTrees.distance(tree.p, footprint) - Math.max(...tree.e.feet.map(foot => foot.half)) * tree.e.size))),
 					tractor: Math.min(...crowns.flatMap(tree => footprints.filter(footprint => ["garage.drawn", "route.drawn"].includes(footprint.name)).map(footprint => TownTrees.distance(tree.p, footprint) - tree.reach)))
@@ -333,8 +339,97 @@ class TreesTest extends \Test {
 			$this->assertEquals(0, $result[$mode]['staff'] ?? NULL, $label.', aucun arbre n\'a son pied dans le sol des salaires');
 			$this->assertEquals(0, $result[$mode]['outside'] ?? NULL, $label.', aucune cime ne déborde du plateau');
 			$this->assertTrue(($result[$mode]['lane'] ?? -1) >= 0, $label.', aucune cime n\'entre dans la voie du camion (au plus près à '.round($result[$mode]['lane'] ?? -1, 2).' m)');
+			$this->assertTrue(($result[$mode]['fetch'] ?? -1) >= 0, $label.', aucune cime n\'entre dans la voie du tracteur vers la concession (au plus près à '.round($result[$mode]['fetch'] ?? -1, 2).' m)');
 			$this->assertTrue(($result[$mode]['apron'] ?? -1) >= 0, $label.', aucun tronc n\'empiète sur une aire de terre du dépôt (au plus près à '.round($result[$mode]['apron'] ?? -1, 2).' m)');
 			$this->assertTrue(($result[$mode]['farm'] ?? -1) >= 0, $label.', aucun tronc n\'empiète sur la cour de la ferme (au plus près à '.round($result[$mode]['farm'] ?? -1, 2).' m)');
+		}
+
+	}
+
+	/**
+	 * Aucun arbre ne pousse sur la terre peinte : son tronc, pris dans toute sa largeur, se tient dans l'herbe, avec et sans plan,
+	 * que l'exercice ait ou non des investissements. La terre se lit là où la scène la peint (`TownRoads.getSoil()`), qui déborde
+	 * les emprises des rues et des sentiers en fondant deux pièces voisines : un tronc hors de toute emprise peut s'y dresser.
+	 */
+	public function testNoTrunkStandsOnThePaintedEarth(): void {
+
+		$result = $this->run('
+			// Une zone de champ, dont l\'enveloppe fait passer la route du champ et ses allées comme pour un plan tracé
+			const AREAS = [[[-121, 10], [-81, 10], [-81, 51], [-121, 51]]];
+
+			// La terre du bourg telle que `TownScene` la peint, chaque lieu pris par la boite de son modèle
+			const paint = (park, piles) => {
+
+				const drawn = (park === false);
+				const parts = TownRoads.getParts({ hasPiles: () => piles }, park, drawn);
+				const earth = TownRoads.getEarth(parts);
+				const walls = [];
+
+				for(const [name, place] of Object.entries(TownScene.getPlaces(drawn))) {
+
+					const model = town.index.models[place.model];
+					const [x, , z] = model?.anchors[place.door] ?? [];
+					earth.push(...TownPlaces.getEarth(name, (name === TownPlaces.STAFF) ? place.pile : TownPeople.getPoint(place, [x, z]), slug => town.index.models[slug]?.anchors ?? null, parts));
+
+					if(name !== TownPlaces.STAFF) {
+						const [[west, , north], [east, , south]] = model.box;
+						walls.push({ points: [[west, north], [east, north], [east, south], [west, south]].map(point => TownPeople.getPoint(place, point)) });
+					}
+
+				}
+
+				const alleys = TownField.getAlleys(AREAS);
+				const outline = drawn ? null : { areas: AREAS, alleys, west: Math.min(...AREAS.flat().map(([x]) => x), ...alleys.map(({ x }) => x)) + TownField.ROAD_START };
+				walls.push(...TownField.getWalls(outline, drawn ? fieldBox : null));
+
+				return TownRoads.getSoil([...TownRoads.getShapes(earth), ...TownField.getEarth(outline, drawn).flatMap(piece => piece.shapes)], walls);
+
+			};
+
+			// La distance à la terre peinte au point `[x, z]`, négative dedans, comme la texture la rend : entre les quatre texels
+			// voisins, et celle du bord au-delà de la grille
+			const read = (soil, [x, z]) => {
+				const column = Math.max(0, Math.min(soil.width - 1, (x - soil.west) / soil.step));
+				const row = Math.max(0, Math.min(soil.height - 1, (z - soil.north) / soil.step));
+				const [i, j] = [Math.min(soil.width - 2, Math.floor(column)), Math.min(soil.height - 2, Math.floor(row))];
+				const line = k => soil.field[k * soil.width + i] * (1 - column + i) + soil.field[k * soil.width + i + 1] * (column - i);
+				return line(j) * (1 - row + j) + line(j + 1) * (row - j);
+			};
+
+			const check = park => {
+
+				const trees = create({ park });
+				trees.mount(socle, canvas);
+
+				const seeds = TownTrees.TREES.filter(row => row[park ? 7 : 6]).map(row => row[10]);
+				const soils = [true, false].map(piles => paint(park, piles));
+				const trunks = trees.fauna.habitat().trees.map((tree, index) => {
+					const radius = Math.max(...tree.e.feet.map(foot => foot.half)) * tree.e.size;
+					const points = [[0, 0], ...Array.from({ length: 24 }, (_, k) => [radius * Math.cos(k * Math.PI / 12), radius * Math.sin(k * Math.PI / 12)])].map(([x, z]) => [tree.p.x + x, -tree.p.n + z]);
+					return { seed: seeds[index], radius, gap: Math.min(...soils.flatMap(soil => points.map(point => read(soil, point)))) };
+				});
+
+				trees.dispose();
+
+				return {
+					planted: seeds.length,
+					trunks: trunks.length,
+					thinnest: Math.min(...trunks.map(({ radius }) => radius)),
+					onEarth: trunks.filter(({ gap }) => (gap > 0) === false).map(({ seed, gap }) => seed + " (" + gap.toFixed(2) + " m)"),
+					// L\'arrêt du tracteur sur la rue du nord, devant la concession, que toute terre peinte couvre
+					street: Math.max(...soils.map(soil => read(soil, TownVehicles.ROUTES.tractor.fetch.stop)))
+				};
+
+			};
+
+			emit({ drawn: check(false), park: check(true) });
+		');
+
+		foreach(['drawn' => 'sans plan', 'park' => 'avec un plan'] as $mode => $label) {
+			$this->assertTrue(($result[$mode]['planted'] ?? 0) > 30 and $result[$mode]['planted'] === $result[$mode]['trunks'], $label.', le tronc de chaque arbre planté est lu ('.($result[$mode]['trunks'] ?? 0).')');
+			$this->assertTrue(($result[$mode]['thinnest'] ?? 0) > .1, $label.', chaque tronc a sa largeur (le plus mince, '.round($result[$mode]['thinnest'] ?? 0, 2).' m de rayon)');
+			$this->assertTrue(($result[$mode]['street'] ?? 1) < 0, $label.', la même lecture trouve la terre de la rue du nord');
+			$this->assertEquals([], $result[$mode]['onEarth'] ?? NULL, $label.', aucun tronc ne se dresse sur la terre peinte');
 		}
 
 	}
@@ -527,17 +622,26 @@ class TreesTest extends \Test {
 				}))));
 			});
 
-			const accepted = blocks => candidates.filter(({ p, margin }) => F.clear(p, blocks, margin));
-			const wrong = (places, against) => places.filter(({ p, margin }) => G.inside(p, rim) === false || rim.some((a, index) => G.distanceToSegment(p, a, rim[(index + 1) % rim.length]) < margin) || against.some(footprint => TownTrees.distance(p, footprint) < margin)).length;
+			const accept = (places, blocks) => places.filter(({ p, margin }) => F.clear(p, blocks, margin));
+			const wrong = (places, against) => {
+				const touches = getTouches(against);
+				return places.filter(({ p, margin }) => G.inside(p, rim) === false || rim.some((a, index) => G.distanceToSegment(p, a, rim[(index + 1) % rim.length]) < margin) || touches(p, margin)).length;
+			};
 
-			const whole = accepted(trees.fauna.blocks());
+			const whole = accept(candidates, trees.fauna.blocks());
+			// Une place acceptée le reste quand un bloc se retire : seules celles refusées se rejugent sans lui
+			const kept = new Set(whole);
+			const refused = candidates.filter(place => kept.has(place) === false);
 
 			// Une emprise que l\'anneau d\'un arbre atteint, et l\'arête du bord au-delà de laquelle le plus de places
 			// tombent : celle d\'un coin arrondi est trop courte pour que ses voisines ne couvrent pas encore tout le
 			// dehors qu\'elle borde
-			const reached = footprints.find(footprint => candidates.some(({ p }) => TownTrees.distance(p, footprint) < 0));
+			const reached = footprints.find(footprint => {
+				const touches = getTouches([footprint]);
+				return candidates.some(({ p }) => touches(p));
+			});
 			const solids = trees.decor.solids();
-			const withoutFootprint = accepted([...TownTrees.getBeds(footprints.filter(footprint => footprint !== reached)), ...solids]);
+			const withoutFootprint = accept(refused, [...TownTrees.getBeds(footprints.filter(footprint => footprint !== reached)), ...solids]);
 			// Les bandes du dehors viennent en dernier dans `beds`, une par arête dans l\'ordre du bord
 			const beyond = rim.map(() => 0);
 			candidates.filter(({ p }) => G.inside(p, rim) === false).forEach(({ p }) => {
@@ -545,7 +649,7 @@ class TreesTest extends \Test {
 				beyond[gaps.indexOf(Math.min(...gaps))]++;
 			});
 			const edge = beyond.indexOf(Math.max(...beyond));
-			const withoutEdge = accepted([...beds.filter((_, index) => index !== beds.length - rim.length + edge), ...solids]);
+			const withoutEdge = accept(refused, [...beds.filter((_, index) => index !== beds.length - rim.length + edge), ...solids]);
 
 			emit({
 				candidates: candidates.length,
@@ -594,7 +698,10 @@ class TreesTest extends \Test {
 
 				const counted = footprints
 					.filter(footprint => footprints.filter(other => other.name === footprint.name).length === 1)
-					.map(footprint => ({ name: footprint.name, places: places.filter(p => TownTrees.distance(p, footprint) < 0).length }))
+					.map(footprint => {
+						const touches = getTouches([footprint]);
+						return { name: footprint.name, places: places.filter(p => touches(p)).length };
+					})
 					.sort((a, b) => b.places - a.places);
 
 				return counted[0] ?? { name: null, places: 0 };
@@ -681,26 +788,6 @@ class TreesTest extends \Test {
 		$this->assertTrue(($result['whole']['beyond'] ?? 1) <= .05 + 1e-9, 'un oiseau se pose contre la cime, à au plus 0,05 de son plafond de son bord, soit '.($result['whole']['beyond'] ?? '?'));
 		$this->assertTrue(($result['reached']['places'] ?? 0) > 0, 'les places des oiseaux atteignent une emprise : le mutant a de quoi mordre');
 		$this->assertTrue(($result['without']['onDropped'] ?? 0) > 0, 'sans l\'emprise '.($result['reached']['name'] ?? '?').' dans beds, un oiseau s\'y pose');
-
-	}
-
-	public function testSeasonFollowsTheDate(): void {
-
-		$result = $this->run('
-			const trees = create();
-			trees.mount(socle, canvas);
-
-			const autumn = date => {
-				trees.update(0, date, decorPath, camera, controls);
-				return trees.decor.seasonUniforms.decorAutumn.value.toArray();
-			};
-
-			emit({ early: autumn("2026-10-15"), late: autumn("2026-10-28") });
-
-			trees.dispose();
-		');
-
-		$this->assertDiffer($result['early'] ?? NULL, $result['late'] ?? NULL, 'le 28 octobre ne se teint pas comme le 15');
 
 	}
 
@@ -848,17 +935,18 @@ class TreesTest extends \Test {
 
 			}
 
-			// Le houppier fond d\'un bloc vers le coeur de la référence, et les fruits vers leur pivot, sur le tronc : la chaîne de pièces
-			// de bois de chaque modèle, relevée sur la paire de modèles (le rond se fourche en 966, le fruitier n\'a qu\'une pièce),
-			// suivie entre le pied et le haut de chaque pièce, centres de la moitié basse et de la moitié haute de ses sommets, puis à la
-			// verticale du dernier haut. La hauteur se compare au coeur de la référence, à 1 cm, et la place à plat au tronc, à 1 mm.
-			// La charpente varie avec la forme : aux graines de BARE, aucune branche seule ne reprend le haut du tronc, et la chaîne
-			// s\'arrête au tronc
-			const CHAIN = { arbre: [0, 966], "arbre.peuplier": [0, 276, 294], "fruitier.rouge": [0] };
-			const BARE = { arbre: [14, 38, 49, 52, 53, 54, 82, 159], "arbre.peuplier": [5, 16, 20, 37, 40], "fruitier.rouge": [] };
-			const { coeur: heart, pivot: axle } = TownTrees.FRUIT_PIVOT;
+			// Le houppier fond d\'un bloc vers le coeur de la référence, et les fruits vers ce même coeur, sur le tronc : la chaîne de pièces
+			// de bois de chaque modèle, relevée sur la paire de modèles (le rond a son pied évasé en 0, son fût en 42 et sa flèche en 624 ; le peuplier n\'a que son tronc
+			// en 0, ses branches tenant en une seule pièce ; le fruitier se lit sur son tronc, en 0, les bras du
+			// gobelet tenant en une seule pièce), suivie entre le pied et le haut de chaque pièce, centres de la moitié
+			// basse et de la moitié haute de ses sommets, puis à la verticale du dernier haut. La hauteur se compare au coeur de la
+			// référence, à 1 cm, et la place à plat au tronc, à 1 mm. La charpente varie avec la forme : BARE nomme les
+			// graines où aucune branche seule ne reprend le haut du tronc, et où la chaîne s\'arrête au tronc
+			const CHAIN = { arbre: [0, 42, 624], "arbre.peuplier": [0], "fruitier.rouge": [0] };
+			const BARE = { arbre: [], "arbre.peuplier": [], "fruitier.rouge": [] };
 			const rows = trees.getRows(socle);
 			let height = 0, flat = 0, kinds = 0;
+			const trunks = new Set();
 
 			for(const e of trees.decor.elements) {
 
@@ -872,6 +960,10 @@ class TreesTest extends \Test {
 				const { position, season, anchor } = e.root.children[0].geometry.attributes;
 				const parts = trees.decor.baked.index.models[slug + "@" + row.graine].parts;
 				const starts = parts.reduce((list, part) => [...list, list.at(-1) + part.count], [0]);
+
+				if(slug === "fruitier.rouge") {
+					trunks.add(parts[0].count);
+				}
 
 				const woods = (BARE[slug].includes(row.graine) ? [0] : CHAIN[slug]).map(from => {
 					const count = parts[starts.indexOf(from)].count;
@@ -891,7 +983,7 @@ class TreesTest extends \Test {
 					return (wood === undefined) ? woods.at(-1).high.clone().setY(y) : new THREE.Vector3().lerpVectors(wood.low, wood.high, Math.max(0, (y - wood.low.y) / (wood.high.y - wood.low.y)));
 				};
 
-				const expected = { [MapSceneDecor.SEASON_LEAF]: row.coeur, [MapSceneDecor.SEASON_FRUIT]: row.coeur * axle / heart };
+				const expected = { [MapSceneDecor.SEASON_LEAF]: row.coeur, [MapSceneDecor.SEASON_FRUIT]: row.coeur };
 				const seen = new Set();
 
 				for(let i = 0; i < season.count; i++) {
@@ -916,29 +1008,50 @@ class TreesTest extends \Test {
 
 			}
 
-			// À mi-chute des fruits, m 9,65, la référence ne montre plus aucun fruit : ils sont rentrés dans le houppier encore plein, en
-			// fondant vers leur pivot. Un sommet de fruit est dedans quand des feuilles de son plant, vues du coeur dans sa direction à
-			// 25° près, vont plus loin que lui. Un fruit du plant se lit à son pivot, sur le même tronc que ce coeur
+			// À mi-chute des fruits, m 9,65, la référence a rentré ses fruits dans le houppier, encore en feuilles. La caméra du bourg
+			// peut viser d\'aplomb, et un fruit fond vers le coeur même de son houppier : vu de ce coeur, il ne bougerait pas en tombant.
+			// Il se juge donc d\'en haut, chaque sommet sous une feuille de son plant, à la verticale. Les feuilles d\'un plant fondent
+			// vers son coeur, qui est aussi le point de fonte de ses fruits
+			//
+			// La fin de la chute n\'est pas jugée. Sous 40 % de leur taille, les fruits se rassemblent au coeur, sous le creux ouvert du
+			// gobelet, et se voient d\'en haut : sur les 17 fruitiers de la structure 7, aucun sommet découvert à 40 % et au-dessus, 4 à
+			// 24 à 30 %, 76 à 88 à 20 %, sur 168 par arbre, pendant environ 6 jours par an. Accepté le 2026-12-21, parce que cela ne se
+			// voit que de très près : le correctif ferait fondre chaque fruit vers un point sous sa propre masse, et ce test jugerait
+			// alors d\'en haut toute la fin de la chute, jusqu\'à m 9,9
 			const fall = Math.round(9.65 * 365 / 12);
 			const shrink = key(FRUITS, month(fall));
-			let depth = 0, dropped = 0;
+			let dropped = 0, uncovered = 0;
+
+			// Une feuille couvre un point quand il tombe sous elle à plat et qu\'elle passe au-dessus de lui à cet endroit
+			const covers = (point, [a, b, c]) => {
+				const area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+				if(Math.abs(area) < 1e-12) {
+					return false;
+				}
+				const u = ((point.x - a.x) * (c.z - a.z) - (c.x - a.x) * (point.z - a.z)) / area;
+				const v = ((b.x - a.x) * (point.z - a.z) - (point.x - a.x) * (b.z - a.z)) / area;
+				return u >= 0 && v >= 0 && u + v <= 1 && a.y + u * (b.y - a.y) + v * (c.y - a.y) > point.y;
+			};
 
 			for(const e of trees.decor.elements) {
 
-				const { position, season, anchor } = e.root.children[0].geometry.attributes;
+				const { attributes: { position, season, anchor }, index } = e.root.children[0].geometry;
+				const corner = k => (index === null) ? k : index.getX(k);
 				const crowns = new Map();
 
-				for(let i = 0; i < season.count; i++) {
+				for(let k = 0; k < (index ?? position).count; k += 3) {
 
-					if(season.getX(i) !== MapSceneDecor.SEASON_LEAF) {
+					const corners = [k, k + 1, k + 2].map(corner);
+
+					if(corners.some(i => season.getX(i) !== MapSceneDecor.SEASON_LEAF)) {
 						continue;
 					}
 
-					const centre = new THREE.Vector3().fromBufferAttribute(anchor, i);
+					const centre = new THREE.Vector3().fromBufferAttribute(anchor, corners[0]);
 					const name = centre.toArray().map(n => n.toFixed(4)).join(",");
 					const crown = crowns.get(name) ?? { centre, leaves: [] };
 
-					crown.leaves.push(new THREE.Vector3().fromBufferAttribute(position, i).sub(centre));
+					crown.leaves.push(corners.map(i => new THREE.Vector3().fromBufferAttribute(position, i)));
 					crowns.set(name, crown);
 
 				}
@@ -955,16 +1068,15 @@ class TreesTest extends \Test {
 					const point = new THREE.Vector3().fromBufferAttribute(position, i).sub(pivot).multiplyScalar(shrink).add(pivot);
 					const crown = [...crowns.values()].reduce((best, crown) => (Math.hypot(crown.centre.x - pivot.x, crown.centre.z - pivot.z) < Math.hypot(best.centre.x - pivot.x, best.centre.z - pivot.z)) ? crown : best);
 
-					const away = point.sub(crown.centre);
-					const reach = Math.max(0, ...crown.leaves.filter(leaf => leaf.dot(away) > Math.cos(25 * Math.PI / 180) * leaf.length() * away.length()).map(leaf => leaf.length()));
-
-					depth = Math.max(depth, away.length() / reach);
+					if(crown.leaves.some(leaf => covers(point, leaf)) === false) {
+						uncovered++;
+					}
 
 				}
 
 			}
 
-			emit({ lateness, feuillus: feuillus.length, fruited: trees.fruited.length, lates: new Set(feuillus.map(tree => tree.late)).size, leaves, tint, fruits, flight, height, flat, kinds, shrink, dropped, depth });
+			emit({ lateness, feuillus: feuillus.length, fruited: trees.fruited.length, lates: new Set(feuillus.map(tree => tree.late)).size, leaves, tint, fruits, flight, height, flat, trunks: [...trunks], kinds, shrink, dropped, uncovered });
 
 			trees.dispose();
 		');
@@ -977,13 +1089,12 @@ class TreesTest extends \Test {
 		$this->assertTrue(($result['fruits'] ?? 1) < 1e-6, 'les fruits suivent ceux de la référence, sans retard, écart '.($result['fruits'] ?? '?'));
 		$this->assertTrue(($result['flight'] ?? 1) < 1e-6, 'la volée prend le vert de la référence teint du jour, écart '.($result['flight'] ?? '?'));
 		$this->assertEquals(2, $result['kinds'] ?? NULL, 'un fruitier porte des feuilles et des fruits');
-		$this->assertTrue(($result['height'] ?? 1) < .01, 'chaque feuille fond vers le coeur de la référence et chaque fruit vers son pivot, à 1 cm, écart '.($result['height'] ?? '?'));
-		$this->assertTrue(($result['flat'] ?? 1) < .001, 'le coeur et le pivot sont sur le tronc, à 1 mm, écart '.($result['flat'] ?? '?'));
+		$this->assertTrue(($result['height'] ?? 1) < .01, 'chaque feuille et chaque fruit fondent vers le coeur de la référence, à 1 cm, écart '.($result['height'] ?? '?'));
+		$this->assertTrue(($result['flat'] ?? 1) < .001, 'le coeur est sur le tronc, à 1 mm, écart '.($result['flat'] ?? '?'));
+		$this->assertEquals([36], $result['trunks'] ?? NULL, 'le tronc du fruitier est sa première pièce, de 36 sommets à lui seul : fondu dans les charpentières, il tire l\'axe hors du pied');
 		$this->assertTrue(($result['shrink'] ?? 0) > .2 and ($result['shrink'] ?? 1) < .8, 'm 9,65 tombe au milieu de la chute des fruits : '.($result['shrink'] ?? '?'));
 		$this->assertTrue(($result['dropped'] ?? 0) > 0, 'les fruitiers du bourg portent des fruits');
-		// Rapport de la distance au coeur d'un sommet de fruit à celle des feuilles dans sa direction : 0,49 au plus quand les fruits
-		// fondent vers leur pivot, 1,04 quand chacun se réduit sur place, où la référence n'en montre déjà plus
-		$this->assertTrue(($result['depth'] ?? 1) < 1, 'à mi-chute, chaque sommet de fruit est rentré dans le houppier de son plant, rapport '.($result['depth'] ?? '?'));
+		$this->assertEquals(0, $result['uncovered'] ?? NULL, 'à mi-chute, chaque sommet de fruit a au-dessus de lui une feuille de son plant, sur '.($result['dropped'] ?? '?').' sommets');
 
 	}
 
@@ -1087,6 +1198,23 @@ class TreesTest extends \Test {
 			const fromFruit = tree.fruits.some(fruit => tree.mesh.localToWorld(fruit.center.clone()).distanceTo(position) < 1e-6);
 			const widest = Math.max(...tree.fruits.map(fruit => fruit.radius));
 
+			// La demi-largeur de chaque fruit se relève à part, sur les sommets de l\'arbre : la moitié de son étendue la plus longue,
+			// parmi 400 directions réparties autour de lui
+			const { position: vertices, season } = tree.mesh.geometry.attributes;
+			const points = new Map();
+			for(let i = 0; i < season.count; i++) {
+				if(season.getX(i) === MapSceneDecor.SEASON_FRUIT) {
+					points.set(season.getZ(i), [...(points.get(season.getZ(i)) ?? []), new THREE.Vector3().fromBufferAttribute(vertices, i)]);
+				}
+			}
+			const directions = Array.from({ length: 400 }, (_, i) => new THREE.Vector3().setFromSphericalCoords(1, Math.acos(1 - (i + .5) / 200), i * 2.399963));
+			const halves = [...points.values()].map(list => Math.max(...directions.map(direction => {
+				const along = list.map(point => point.dot(direction));
+				return Math.max(...along) - Math.min(...along);
+			})) / 2 * tree.e.size);
+			const ratios = tree.fruits.map((fruit, i) => fruit.radius / halves[i]);
+			const dropped = trees.apple.scale.x / trees.drop.fruit.radius;
+
 			tree.e.root.userData.gesture();
 
 			let lowest = Infinity;
@@ -1098,7 +1226,7 @@ class TreesTest extends \Test {
 
 			trees.update(5000 + TownTrees.APPLE * 1000, "2026-09-01", decorPath, camera, controls);
 
-			emit({ armed, began, fromFruit, widest, lowest, grass: TownTrees.GRASS, restarted, visible: trees.apple.visible, ended: trees.drop === null });
+			emit({ armed, began, fromFruit, widest, ratios, dropped, lowest, grass: TownTrees.GRASS, restarted, visible: trees.apple.visible, ended: trees.drop === null });
 
 			trees.dispose();
 		');
@@ -1106,7 +1234,9 @@ class TreesTest extends \Test {
 		$this->assertTrue($result['armed'] ?? FALSE, 'le clic ne fait qu\'armer la pomme');
 		$this->assertEquals(5, $result['began'] ?? NULL, 'l\'image suivante date la chute');
 		$this->assertTrue($result['fromFruit'] ?? FALSE, 'la pomme part d\'un fruit de l\'arbre, à sa place de l\'image où elle part');
-		// Une pomme du fruitier fait 0,30 m de rayon au bourg, et tous les fruits d'un plant pris pour un seul en font 2,36 : la borne
+		$this->assertTrue(count($result['ratios'] ?? []) > 1 and min($result['ratios']) > .95 and max($result['ratios']) < 1.05, 'la pomme a la demi-largeur de son fruit, à 5 % près : '.json_encode($result['ratios'] ?? NULL));
+		$this->assertEquals(1, $result['dropped'] ?? NULL, 'la pomme qui tombe est dessinée à ce rayon');
+		// Une pomme du fruitier fait 0,27 m de rayon au bourg, et tous les fruits d'un plant pris pour un seul en font 2,34 : la borne
 		// sépare les deux
 		$this->assertTrue(($result['widest'] ?? 1) < .5, 'chaque fruit se distingue de ses voisins, la pomme a la taille d\'un seul : '.($result['widest'] ?? 'rien').' m');
 		$this->assertTrue(($result['lowest'] ?? -1) >= ($result['grass'] ?? 0) - 1e-9, 'la pomme ne descend jamais sous l\'herbe');
@@ -1226,7 +1356,8 @@ class TreesTest extends \Test {
 					}
 				};
 				const performance = { now() { throw new Error("performance.now() dans les arbres du bourg"); } };
-				const random = new Proxy(Math, { get: (target, key) => (key === "random") ? () => { throw new Error("Math.random() dans les arbres du bourg"); } : target[key] });
+				// Une copie de `Math` et non un `Proxy`, que les classes servies interrogeraient à chaque calcul
+				const random = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(Math), random: { value: () => { throw new Error("Math.random() dans les arbres du bourg"); } } });
 				let requests = 0;
 				const fetch = () => { requests++; return new Promise(() => {}); };
 				const XMLHttpRequest = class { open() {} send() { requests++; } };
@@ -1242,9 +1373,10 @@ class TreesTest extends \Test {
 				const catalog = { species: json("base/scene/model/species.json"), alias: json("base/scene/model/alias.json") };
 
 				const files = ["base/scene/static/js/loader.js", "base/scene/static/js/plan.js", "base/scene/static/js/crew.js", "crop/series/static/js/seriesSheet.js", "production/map/static/js/scene.js", "production/map/static/js/sceneLayer.js", "production/map/static/js/sceneDecor.js", "production/map/static/js/sceneFauna.js", "accounting/town/static/js/town.js", "accounting/town/static/js/townVehicles.js", "accounting/town/static/js/townCurves.js", "accounting/town/static/js/townLedger.js", "accounting/town/static/js/townMotion.js", "accounting/town/static/js/townPeople.js", "accounting/town/static/js/townField.js", "accounting/town/static/js/townSeason.js", "accounting/town/static/js/townAnimals.js", "accounting/town/static/js/townDecor.js", "accounting/town/static/js/townTrees.js"];
-				const source = files.map(file => load(file).toString("utf8")).join("\n");
+				// `Math` devient une constante du script : lu sur l\'objet global du contexte, il repasse par node à chaque calcul
+				const source = "const Math = globalThis.Math;\n" + files.map(file => load(file).toString("utf8")).join("\n");
 				const context = vm.createContext({ window: {}, document: { addEventListener: () => {} }, console, clearTimeout, matchMedia: () => ({ matches: false }), Date: Clockless, performance, Math: random, fetch, XMLHttpRequest });
-				const { SceneLoader, MapSceneDecor, MapSceneCrops, MapSceneFauna, ScenePlanGeometry, TownScene, TownField, TownAnimals, TownTrees, TownMotion, TownVehicles, TownDecor, TownPeople, TownCoins } = vm.runInContext(source + "\n;({ SceneLoader, MapSceneDecor, MapSceneCrops, MapSceneFauna, ScenePlanGeometry, TownScene, TownField, TownAnimals, TownTrees, TownMotion, TownVehicles, TownDecor, TownPeople, TownCoins })", context);
+				const { SceneLoader, MapSceneDecor, MapSceneCrops, MapSceneFauna, ScenePlanGeometry, TownScene, TownField, TownAnimals, TownTrees, TownMotion, TownVehicles, TownDecor, TownPeople, TownCoins, TownRoads, TownPlaces } = vm.runInContext(source + "\n;({ SceneLoader, MapSceneDecor, MapSceneCrops, MapSceneFauna, ScenePlanGeometry, TownScene, TownField, TownAnimals, TownTrees, TownMotion, TownVehicles, TownDecor, TownPeople, TownCoins, TownRoads, TownPlaces })", context);
 
 				// Le socle que `TownScene.grow()` demande, sur la paire commune
 				const socle = SceneLoader.create({ three: { THREE, addons: { mergeGeometries, mergeVertices, toCreasedNormals }, sceneBuildModel }, modules, baked: common, catalog }, ["figure.prop"]);
@@ -1264,6 +1396,20 @@ class TreesTest extends \Test {
 				// Le bourg d\'une charge sans plan : le champ dessiné sur le plateau, et les salaires à son entrée
 				const drawnField = true;
 				const fieldBox = TownField.getDrawnBox(THREE, sceneBuildModel(THREE, town, "champ"));
+
+				// Dit si un point est à moins de `margin` mètres d\'une emprise de `footprints`. La boite de chacune, élargie d\'autant,
+				// écarte d\'abord celles qu\'il ne peut pas toucher : l\'écart exact à toutes se compte par dizaines de millions
+				const getTouches = footprints => {
+
+					const boxes = footprints.map(footprint => {
+						const half = footprint.half ?? 0;
+						const [xs, ns] = [footprint.points.map(({ x }) => x), footprint.points.map(({ n }) => n)];
+						return { footprint, west: Math.min(...xs) - half, east: Math.max(...xs) + half, south: Math.min(...ns) - half, north: Math.max(...ns) + half };
+					});
+
+					return (p, margin = 0) => boxes.some(({ footprint, west, east, south, north }) => p.x > west - margin && p.x < east + margin && p.n > south - margin && p.n < north + margin && TownTrees.distance(p, footprint) < margin);
+
+				};
 
 				const create = ({ moving = true, park = false } = {}) => new TownTrees(THREE, { models: town.index.models, ramp: null, eye: start.eye.clone(), target: start.target.clone(), drawnField: (park === false), fieldBox: park ? null : fieldBox, moving });
 

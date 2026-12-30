@@ -20,17 +20,6 @@ class MenuUi {
 	 */
 	public function getMainTabs(Structure $eStructure, ?string $nav, ?string $subNav, ?array $titles = NULL, array $creates = [], ?string $home = NULL): string {
 
-		if(\Clock::date() < '2025-11-15') {
-
-			$training = '<a href="https://blog.ouvretaferme.org/#news-190" class="structure-tab hide-lateral-down" target="_blank">';
-				$training .= '<span class="structure-tab-icon">'.\Asset::icon('pen-fill').'</span>';
-				$training .= '<span class="structure-tab-label">'.s("Formations").'</span>';
-			$training .= '</a>';
-
-		} else {
-			$training = '';
-		}
-
 		$h = '';
 
 		// ⚠️ Le voile sort du `<nav>` et non dedans : `util-sheet-scrim` est en `position: absolute`,
@@ -42,7 +31,7 @@ class MenuUi {
 
 			$h .= '<div id="structure-breadcrumbs">'.$this->getBreadcrumbs($eStructure, $nav, $subNav).'</div>';
 
-			$h .= $this->getTabSections($eStructure, $nav, $subNav, $training, $titles, $creates, $home);
+			$h .= $this->getTabSections($eStructure, $nav, $subNav, $titles, $creates, $home);
 
 		$h .= '</nav>';
 
@@ -58,7 +47,7 @@ class MenuUi {
 	 * `$titles` nomme les univers de la barre du téléphone : `NULL` n'en nomme aucun et rend les cinq
 	 * groupes, et une liste **vide** est un membre sans aucun univers, qui n'en rend aucun.
 	 */
-	protected function getTabSections(Structure $eStructure, ?string $nav, ?string $subNav, string $training, ?array $titles = NULL, array $creates = [], ?string $home = NULL): string {
+	protected function getTabSections(Structure $eStructure, ?string $nav, ?string $subNav, ?array $titles = NULL, array $creates = [], ?string $home = NULL): string {
 
 		$h = '';
 
@@ -99,7 +88,6 @@ class MenuUi {
 				$h .= $getTitle('production');
 				$h .= $this->getCloseSection();
 				$h .= $this->getProductionSection($eStructure, $menus['production'], $nav, $subNav);
-				$h .= $training;
 			$h .= '</div>';
 
 		}
@@ -113,7 +101,6 @@ class MenuUi {
 				$h .= $getTitle('commercialisation');
 				$h .= $this->getCloseSection();
 				$h .= $this->getCommercialisationSection($eStructure, $menus['commercialisation'], $nav, $subNav);
-				$h .= $training;
 			$h .= '</div>';
 
 		}
@@ -152,7 +139,7 @@ class MenuUi {
 		if(in_array('planning', $menus)) {
 
 			$h .= '<div class="structure-tab-wrapper structure-nav-planning">';
-				$h .= $this->getNav('planning', $nav, link: \planning\TabUi::url($eStructure));
+				$h .= $this->getNav('planning', $nav, link: $this->getTabUrl($eStructure, 'planning'));
 			$h .= '</div>';
 
 		}
@@ -169,8 +156,8 @@ class MenuUi {
 
 		}
 
-		if(in_array('toolbox', $menus)) {
-			$h .= $this->getToolboxTab($eStructure, $nav, $subNav);
+		if(in_array('farm', $menus)) {
+			$h .= $this->getFarmTab($eStructure, $nav, $subNav);
 		}
 
 		if(in_array('analyze-production', $menus)) {
@@ -192,13 +179,26 @@ class MenuUi {
 
 	}
 
-	// Publique : #structure-nav n'est pas remplacé en navigation ajax (main/static/js/instruction.js), la Boîte à outils renvoie donc elle-même son onglet quand un favori change.
-	public function getToolboxTab(Structure $eStructure, ?string $nav, ?string $subNav): string {
+	/**
+	 * L'onglet Ferme : le plan des parcelles, le registre phytosanitaire, la Boite à outils et les outils épinglés. Un outil
+	 * ouvert sans être épinglé allume la Boite, qui le range.
+	 *
+	 * Publique : #structure-nav n'est pas remplacé en navigation ajax (main/static/js/instruction.js), la Boîte à outils
+	 * renvoie donc elle-même cet onglet quand un favori change.
+	 */
+	public function getFarmTab(Structure $eStructure, ?string $nav, ?string $subNav): string {
 
-		$h = '<div class="structure-tab-wrapper structure-nav-toolbox">';
+		if(
+			in_array($subNav, \toolbox\ToolboxSetting::TOOLS, TRUE) and
+			in_array($subNav, $this->getCategories($eStructure, 'farm'), TRUE) === FALSE
+		) {
+			$subNav = 'toolbox';
+		}
 
-			$h .= $this->getNav('toolbox', $nav, link: \toolbox\ToolUi::url($eStructure));
-			$h .= $this->getSubNav($eStructure, 'toolbox', $nav, $subNav);
+		$h = '<div class="structure-tab-wrapper structure-nav-farm">';
+
+			$h .= $this->getNav('farm', $nav);
+			$h .= $this->getSubNav($eStructure, 'farm', $nav, $subNav);
 
 		$h .= '</div>';
 
@@ -276,8 +276,12 @@ class MenuUi {
 
 		$h = '';
 
-		// Sur le bac à sable, une structure de formation est une copie reçue : ni catalogue où revenir, ni semis à rejouer.
-		if($eStructure->producerType() === Structure::TRAINING and StructureSetting::$createOpen) {
+		// Avant toute entrée qui dépend du mode de tenue : une page hors de la gestion ne charge pas l'exercice
+		$eStructure['eFinancialYear'] = $this->getFinancialYearViewed($eStructure, $eStructure['cFinancialYear?']());
+
+		$tabs = $this->getAccountingTabs($eStructure);
+
+		if(in_array('training', $tabs)) {
 
 			$h .= '<div class="structure-tab-wrapper structure-nav-training">';
 				$h .= $this->getNav('training', $nav, link: '/training/farm:back?structure='.$eStructure['id']);
@@ -286,9 +290,7 @@ class MenuUi {
 
 		}
 
-		$canAccounting = $eStructure->canAccounting();
-
-		if($canAccounting and $eStructure->acceptInvoicing()) {
+		if(in_array('invoicing', $tabs)) {
 
 			$h .= '<div class="structure-tab-wrapper structure-nav-invoicing">';
 
@@ -302,18 +304,17 @@ class MenuUi {
 
 		}
 
-		// Sans module de gestion, l'entrée mène à la présentation des justificatifs (décidé le 2026-12-12).
-		if($eStructure->canProof() or $eStructure['proofPresentation?']()) {
+		if(in_array('proof', $tabs)) {
 
 			$h .= '<div class="structure-tab-wrapper structure-nav-proof">';
 
-				$h .= $this->getNav('proof', $nav, link: StructureUi::urlProofs($eStructure));
+				$h .= $this->getNav('proof', $nav, link: $this->getTabUrl($eStructure, 'proof'));
 
 			$h .= '</div>';
 
 		}
 
-		if($canAccounting) {
+		if(in_array('bank', $tabs)) {
 
 			$h .= '<div class="structure-tab-wrapper structure-nav-bank">';
 
@@ -323,24 +324,27 @@ class MenuUi {
 					$renew = NULL;
 				}
 
-				$h .= $this->getNav('bank', $nav, link: StructureUi::urlBankOperations($eStructure), complement: $renew);
-
-			$h .= '</div>';
-
-			$h .= '<div class="structure-tab-wrapper structure-nav-cash">';
-
-				$h .= $this->getNav('cash', $nav, link: StructureUi::urlCash(eStructure: $eStructure));
+				$h .= $this->getNav('bank', $nav, link: $this->getTabUrl($eStructure, 'bank'), complement: $renew);
 
 			$h .= '</div>';
 
 		}
 
-		// Au livre des recettes, les ventes s'importent depuis le livre, sans précomptabilité
-		if($eStructure->canObserveAccounting() and $this->isCashReceipts($eStructure) === FALSE) {
+		if(in_array('cash', $tabs)) {
+
+			$h .= '<div class="structure-tab-wrapper structure-nav-cash">';
+
+				$h .= $this->getNav('cash', $nav, link: $this->getTabUrl($eStructure, 'cash'));
+
+			$h .= '</div>';
+
+		}
+
+		if(in_array('preaccounting', $tabs)) {
 
 			$h .= '<div class="structure-tab-wrapper structure-nav-preaccounting">';
 
-				$h .= $this->getNav('preaccounting', $nav, link: StructureUi::urlConnected('/preaccounting/', $eStructure));
+				$h .= $this->getNav('preaccounting', $nav, link: $this->getTabUrl($eStructure, 'preaccounting'));
 
 			$h .= '</div>';
 
@@ -356,26 +360,91 @@ class MenuUi {
 				$cFinancialYear = $eStructure['cFinancialYear?']();
 
 				if($cFinancialYear->notEmpty()) {
-					$financialYearViewed = $eStructure->getViewCached('viewAccountingYear');
-					$cFinancialYearSelected = $cFinancialYear->find(fn($e) => $e['id'] === $financialYearViewed);
-					if($cFinancialYearSelected->empty()) {
-						$eFinancialYearSelected = $cFinancialYear->first();
-					} else {
-						$eFinancialYearSelected = $cFinancialYearSelected->first();
-					}
-					$h .= $this->getFinancialYearsTitle($eStructure, $cFinancialYear, $eFinancialYearSelected);
-				} else {
-					$eFinancialYearSelected = new \financialYear\FinancialYear();
+					$h .= $this->getFinancialYearsTitle($eStructure, $cFinancialYear, $eStructure['eFinancialYear']);
 				}
 
 			$h .= '</div>';
 
-			$eStructure['eFinancialYear'] = $eFinancialYearSelected;
 			$h .= $this->getAccountingMenu($eStructure, nav: $nav, subNav: $subNav);
 
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Les onglets de la Gestion ouverts au membre, dans l'ordre du menu : le rendu et l'énumération de
+	 * `getOpenEntries()` les lisent ici tous deux. La précomptabilité se décide sur l'exercice que le menu affiche,
+	 * que tous deux posent sur la structure avant de l'appeler (`getFinancialYearViewed()`).
+	 */
+	protected function getAccountingTabs(Structure $eStructure): array {
+
+		$tabs = [];
+
+		// Sur le bac à sable, une structure de formation est une copie reçue : ni catalogue où revenir, ni semis à rejouer.
+		// Une structure de webinaire n'a ni inscription où revenir ni semis à rejouer, et les deux liens y finissent sur un refus.
+		if($eStructure->producerType() === Structure::TRAINING and StructureSetting::$createOpen and $eStructure['webinar?']() === FALSE) {
+			$tabs[] = 'training';
+		}
+
+		$canAccounting = $eStructure->canAccounting();
+
+		// Sans plateforme agréée, l'entrée n'aurait pas d'adresse (`StructureUi::urlInvoicingOnboarding()`)
+		if($canAccounting and $eStructure->acceptInvoicing() and \invoicing\PlatformUi::url($eStructure) !== NULL) {
+			$tabs[] = 'invoicing';
+		}
+
+		// Sans module de gestion, l'entrée mène à la présentation des justificatifs (décidé le 2026-12-12).
+		if($eStructure->canProof() or $eStructure['proofPresentation?']()) {
+			$tabs[] = 'proof';
+		}
+
+		if($canAccounting) {
+			$tabs[] = 'bank';
+			$tabs[] = 'cash';
+		}
+
+		// Au livre des recettes, les ventes s'importent depuis le livre, sans précomptabilité
+		if($eStructure->canObserveAccounting() and $this->isCashReceipts($eStructure) === FALSE) {
+			$tabs[] = 'preaccounting';
+		}
+
+		$tabs[] = 'accounting';
+
+		return $tabs;
+
+	}
+
+	/** L'exercice que le menu affiche : celui que le membre regarde, sinon le premier. */
+	protected function getFinancialYearViewed(Structure $eStructure, \Collection $cFinancialYear): \financialYear\FinancialYear {
+
+		if($cFinancialYear->empty()) {
+			return new \financialYear\FinancialYear();
+		}
+
+		$financialYearViewed = $eStructure->getViewCached('viewAccountingYear');
+		$cFinancialYearSelected = $cFinancialYear->find(fn($e) => $e['id'] === $financialYearViewed);
+
+		return $cFinancialYearSelected->empty() ? $cFinancialYear->first() : $cFinancialYearSelected->first();
+
+	}
+
+	/**
+	 * L'adresse d'un onglet qui mène lui-même à un écran, sans sous-entrée : celle du lien du menu, que
+	 * l'énumération reprend telle quelle.
+	 */
+	protected function getTabUrl(Structure $eStructure, string $tab): string {
+
+		return match($tab) {
+			'planning' => \planning\TabUi::url($eStructure),
+			'proof' => StructureUi::urlProofs($eStructure),
+			'bank' => StructureUi::urlBankOperations($eStructure),
+			'cash' => StructureUi::urlCash(eStructure: $eStructure),
+			'preaccounting' => StructureUi::urlConnected('/preaccounting/', $eStructure),
+			'invoicing' => StructureUi::urlInvoicingOnboarding($eStructure),
+			'ai' => $this->getCategoryUrl($eStructure, 'ai', ''),
+		};
 
 	}
 
@@ -386,7 +455,7 @@ class MenuUi {
 
 		if($eStructure->acceptInvoicing() and $eStructure->conf(Feature::class)['hasPdp'] === FALSE) {
 
-			$content = '<a data-nav="invoicing" class="structure-tab-invoicing structure-tab '.($nav === 'invoicing' ? 'selected' : '').'" href="'.StructureUi::urlInvoicingOnboarding($eStructure).'">';
+			$content = '<a data-nav="invoicing" class="structure-tab-invoicing structure-tab '.($nav === 'invoicing' ? 'selected' : '').'" href="'.$this->getTabUrl($eStructure, 'invoicing').'">';
 				$content .= '<span class="structure-tab-icon">'.\Asset::image('main', 'facturation-electronique-logo.png', ['style' => 'height: 1.5rem']).'</span>';
 				$content .= ' <span class="structure-tab-label">'.$label.'</span>';
 			$content .= '</a>';
@@ -483,7 +552,7 @@ class MenuUi {
 
 					foreach($cFinancialYearOpen as $eFinancialYear) {
 						$url = self::replaceFinancialYear($eFinancialYear);
-						$h .= '<a class="dropdown-item" href="'.$url.'" data-ajax-navigation="never">'.self::getFinancialYearLabel($eFinancialYear->getLabel(), $eFinancialYear->isCashReceipts()).'</a>';
+						$h .= '<a class="dropdown-item" '.attr('href', $url).' data-ajax-navigation="never">'.self::getFinancialYearLabel($eFinancialYear->getLabel(), $eFinancialYear->isCashReceipts()).'</a>';
 					}
 
 					if($cFinancialYearClosed->notEmpty()) {
@@ -491,7 +560,7 @@ class MenuUi {
 					}
 					foreach($cFinancialYearClosed as $eFinancialYear) {
 						$url = self::replaceFinancialYear($eFinancialYear);
-						$h .= '<a class="dropdown-item" href="'.$url.'" data-ajax-navigation="never">'.self::getFinancialYearLabel($eFinancialYear->getLabel(), $eFinancialYear->isCashReceipts()).'</a>';
+						$h .= '<a class="dropdown-item" '.attr('href', $url).' data-ajax-navigation="never">'.self::getFinancialYearLabel($eFinancialYear->getLabel(), $eFinancialYear->isCashReceipts()).'</a>';
 					}
 
 					if($canAdd) {
@@ -581,7 +650,7 @@ class MenuUi {
 		$h .= '</div>';
 
 		if($subNav !== NULL) {
-			$h .= '<div class="structure-breadcrumbs-categories" '.Attr('onrender', 'Structure.scrollBreadCrumbs(this, "'.$subNav.'")').'>';
+			$h .= '<div class="structure-breadcrumbs-categories util-scroll-fade-md-down" '.Attr('onrender', 'Structure.scrollBreadCrumbs(this)').'>';
 				foreach($this->getCategories($eStructure, $nav) as $category) {
 					$h .= '<a '.$this->getCategoryLink($eStructure, $nav, $category).' class="structure-breadcrumbs-link '.($subNav === $category ? 'selected' : '').'" data-sub-nav-menu="'.$nav.'" data-sub-nav="'.$category.'">'.$this->getCategoryName($eStructure, $nav, $category).'</a>';
 				}
@@ -784,6 +853,17 @@ class MenuUi {
 
 	}
 
+	/**
+	 * L'icône de l'onglet Ferme, une maison et un arbre, que Bootstrap Icons n'a pas. Elle vit dans un sprite du
+	 * package plutôt que dans celui que sert `\Asset::icon()` : ce dernier est servi sans version d'adresse, et
+	 * un navigateur qui le garde en cache montrerait une icône vide dans le menu.
+	 */
+	protected function getFarmIcon(): string {
+
+		return '<svg class="asset-icon asset-icon-farm" fill="currentColor"><use xlink:href="'.\Asset::getPath('structure', 'farm.svg', 'image').'#farm"/></svg>';
+
+	}
+
 	protected function getMenu($name): array {
 
 		return match($name) {
@@ -803,9 +883,9 @@ class MenuUi {
 				'icon' => \Asset::icon('journals'),
 				'label' => s("Cultures")
 			],
-			'toolbox' => [
-				'icon' => \Asset::icon('tools'),
-				'label' => s("Boite à outils")
+			'farm' => [
+				'icon' => $this->getFarmIcon(),
+				'label' => s("Ferme")
 			],
 			'analyze-production' => [
 				'icon' => \Asset::icon('bar-chart'),
@@ -992,7 +1072,7 @@ class MenuUi {
 
 		if($eStructure->canAccounting()) {
 
-			if($eStructure->acceptInvoicing()) {
+			if($eStructure->acceptInvoicing() and \invoicing\PlatformUi::url($eStructure) !== NULL) {
 				$sections['invoicing'] = $eStructure->conf(Feature::class)['hasPdp'] ? $this->getCategories($eStructure, 'invoicing') : [NULL];
 			}
 
@@ -1081,7 +1161,11 @@ class MenuUi {
 
 			'cultivation' => StructureUi::urlCultivation($eStructure, $name),
 			'analyze-production' => StructureUi::urlAnalyzeProduction($eStructure, $name),
-			'toolbox' => ($name === '') ? \toolbox\ToolUi::url($eStructure) : \toolbox\ToolUi::urlTool($eStructure, $name),
+			'farm' => match($name) {
+				'map' => \map\PlanUi::urlView($eStructure),
+				'toolbox' => \toolbox\ToolUi::url($eStructure),
+				default => \toolbox\ToolUi::urlTool($eStructure, $name)
+			},
 
 			'selling' => StructureUi::urlSelling($eStructure, $name),
 			'communications' => match($name) {
@@ -1208,6 +1292,11 @@ class MenuUi {
 				default => NULL
 			},
 
+			'farm' => match($name) {
+				'treatment' => s("Registre"),
+				default => NULL
+			},
+
 			'accounting' => match($name) {
 				'start' => s("Démarrer"),
 				'import' => s("Import"),
@@ -1235,11 +1324,14 @@ class MenuUi {
 				'seedling' => s("Semences et plants"),
 				'forecast' => s("Prévisionnel financier"),
 				'sequence' => s("Itinéraires techniques"),
-				'map' => s("Plan de la ferme"),
 				'library' => s("Bibliothèque de cultures"),
 			},
 
-			'toolbox' => \toolbox\ToolUi::getName($name),
+			'farm' => match($name) {
+				'map' => s("Plan des parcelles"),
+				'toolbox' => s("Boite à outils"),
+				default => \toolbox\ToolUi::getName($name)
+			},
 
 			'analyze-production' => match($name) {
 				'working-time' => s("Temps de travail"),
@@ -1275,7 +1367,7 @@ class MenuUi {
 
 			'accounting' => match($name) {
 				'start' => s("Démarrer la comptabilité"),
-				'operations' => $this->isCashReceipts($eStructure) ? s("Recettes et dépenses") : s("Livre journal"),
+				'operations' => $this->isCashReceipts($eStructure) ? s("Recettes et dépenses") : s("Livre-journal"),
 				'import' => s("Import automatique"),
 				'book' => s("Grand livre"),
 				'balance' => $this->hasThirdPartyBalance($eStructure) ? s("Balances") : s("Balance"),
@@ -1319,6 +1411,209 @@ class MenuUi {
 			},
 
 		};
+
+	}
+
+	/**
+	 * Les univers ouverts à cette structure pour ce membre, avec leur icône et leur nom, dans l'ordre du rail. Le
+	 * gabarit en fait ses jetons et la barre du téléphone (`StructureTemplate::getSections()`), la recherche le
+	 * chemin de ses résultats : deux listes construites séparément divergeraient.
+	 *
+	 * @return array [univers => [icône, nom]]
+	 */
+	public function getUniverses(Structure $eStructure): array {
+
+		$universes = [];
+
+		if($eStructure->assertProduction()) {
+			$universes['production'] = [\Asset::icon('leaf'), s("Production")];
+		}
+
+		if($eStructure->assertCommercialisation()) {
+			$universes['commercialisation'] = [\Asset::icon('basket3'), s("Vente")];
+		}
+
+		if($eStructure->assertAccounting()) {
+			$universes['accounting'] = [\Asset::icon('piggy-bank'), s("Gestion")];
+		}
+
+		if($eStructure->canManage() or $eStructure->canManageAccounting()) {
+			$universes['settings'] = [\Asset::icon('sliders'), s("Paramètres")];
+		}
+
+		return $universes;
+
+	}
+
+	/**
+	 * Les univers que la structure tient et que le membre n'ouvre pas, pour lui dire à qui les demander. Seule la part
+	 * d'état de chaque garde de `getUniverses()` se lit ici, celle que le type de la structure, son identité légale et
+	 * ses applications décident, et qu'un membre de l'équipe connaît déjà. Rien de ce que le menu lit dans la base de la
+	 * structure (`menus?`, `getAccountingTabs()`, l'exercice) n'y entre : un univers fermé ne dit pas ce que la
+	 * structure a activé dedans.
+	 *
+	 * Ce qui le fait trouver, ce sont les noms des onglets qu'il peut porter, écrits ici une fois pour toutes, et les mots
+	 * de tous leurs écrans (`MenuSearchUi::getWords()`, `toolbox\ToolUi::getSearchTerms()`) : lus dans le menu ouvert de
+	 * la structure, ils feraient sortir ou non l'univers selon ce qu'elle a activé. Les mots servent à le trouver, jamais
+	 * à le rendre, et la phrase d'un écran n'y entre pas.
+	 *
+	 * @return array [univers => [icône, nom, [nom d'onglet ou mot, …], \Closure(Structure): bool l'état]]
+	 */
+	public function getClosedUniverses(Structure $eStructure): array {
+
+		$accepts = [
+			'production' => fn(Structure $e): bool => ($e->conf(Feature::class)['production'] and $e->acceptProduction()),
+			'commercialisation' => fn(Structure $e): bool => $e->acceptCommercialisation(),
+			'accounting' => fn(Structure $e): bool => $e->acceptAccounting(),
+			'settings' => fn(Structure $e): bool => TRUE,
+		];
+
+		$tabs = [
+			'production' => ['planning', 'cultivation', 'farm', 'analyze-production'],
+			'commercialisation' => ['selling', 'communications', 'analyze-commercialisation'],
+			'accounting' => ['invoicing', 'proof', 'bank', 'cash', 'preaccounting', 'accounting'],
+			'settings' => ['structure', 'feature', 'data'],
+		];
+
+		// Le nom et l'icône d'un univers absent de `getUniverses()` sont ceux de l'accueil, que `DashboardBlockSentinel`
+		// tient égaux à ceux du menu
+		$dashboardUi = new \dashboard\DashboardUi();
+
+		$open = $this->getUniverses($eStructure);
+		$closed = [];
+
+		foreach($accepts as $universe => $accept) {
+
+			if(array_key_exists($universe, $open) or $accept($eStructure) === FALSE) {
+				continue;
+			}
+
+			$terms = array_map(fn(string $tab) => $this->getMenu($tab)['label'], $tabs[$universe]);
+
+			foreach(MenuSearchUi::getWords() as $entry => ['terms' => $entryTerms]) {
+				if(in_array(explode('/', $entry)[0], $tabs[$universe], TRUE)) {
+					array_push($terms, ...$entryTerms);
+				}
+			}
+
+			if(in_array('farm', $tabs[$universe], TRUE)) {
+				foreach(\toolbox\ToolUi::getSearchTerms() as $toolTerms) {
+					array_push($terms, ...$toolTerms);
+				}
+			}
+
+			$closed[$universe] = [$dashboardUi->getSectionIcon($universe), $dashboardUi->getSectionName($universe), $terms, $accept];
+
+		}
+
+		return $closed;
+
+	}
+
+	/**
+	 * Chaque écran que le menu ouvre au membre : l'onglet qui mène lui-même quelque part, et chaque sous-entrée,
+	 * sous les mêmes gardes que le rendu (`getUniverses()`, `menus?`, `getAccountingTabs()`, `getCategories()`),
+	 * sauf la boîte à outils : le menu n'en porte que les favoris, la recherche tous les outils que la Boite propose
+	 * (`toolbox\ToolboxSetting::isOpen()`), que chacun ouvre de toute façon depuis elle. Le groupe Bureau n'y est
+	 * pas : `dashboard\PilotageUi::getOpenEntries()` le tient. Les liens de la formation sont des gestes (revenir au
+	 * catalogue, tout recommencer), pas des écrans.
+	 *
+	 * La structure est copiée : le menu y pose l'exercice qu'il affiche, et l'écran qui rend le menu après
+	 * cette lecture doit le trouver tel qu'il est arrivé.
+	 *
+	 * @return array [['universe' => …, 'tab' => …, 'tabLabel' => …, 'name' => ?string, 'label' => …, 'url' => …, 'icon' => …, 'terms' => [mot, …], 'text' => phrase ou ''], …]
+	 */
+	public function getOpenEntries(Structure $eStructure): array {
+
+		$eStructure = clone $eStructure;
+
+		$menus = $eStructure['menus?']();
+
+		$entries = [];
+
+		foreach(array_keys($this->getUniverses($eStructure)) as $universe) {
+
+			// Comme au rendu, l'exercice affiché décide de la précomptabilité
+			if($universe === 'accounting') {
+				$eStructure['eFinancialYear'] = $this->getFinancialYearViewed($eStructure, $eStructure['cFinancialYear?']());
+			}
+
+			// `MenuLib::getMenus()` ne pose pas la clé d'un univers que le lecteur n'ouvre pas : il n'a aucun onglet
+			$tabs = match($universe) {
+				'production', 'commercialisation', 'settings' => $menus[$universe] ?? [],
+				'accounting' => $this->getAccountingTabs($eStructure),
+			};
+
+			foreach($tabs as $tab) {
+				array_push($entries, ...$this->getTabEntries($eStructure, $universe, $tab));
+			}
+
+		}
+
+		return $entries;
+
+	}
+
+	private function getTabEntries(Structure $eStructure, string $universe, string $tab): array {
+
+		if($tab === 'training') {
+			return [];
+		}
+
+		$tabLabel = ($tab === 'accounting') ? $this->getAccountingLabel($eStructure) : $this->getMenu($tab)['label'];
+		$icon = $this->getMenu($tab)['icon'];
+
+		// Les mots qui font trouver l'entrée et la phrase sous son nom (`MenuSearchUi`), lus sans défaut : une entrée
+		// neuve du menu sans sa ligne échoue ici, au lieu de sortir sans mot sans que personne l'ait décidé
+		$words = MenuSearchUi::getWords();
+
+		$getEntry = fn(?string $name, string $label, string $url) => [
+			'universe' => $universe,
+			'tab' => $tab,
+			'tabLabel' => $tabLabel,
+			'name' => $name,
+			'label' => $label,
+			'url' => $url,
+			'icon' => $icon,
+		] + (($tab === 'farm' and in_array($name, \toolbox\ToolboxSetting::TOOLS, TRUE)) ? [
+			'terms' => \toolbox\ToolUi::getSearchTerms()[$name],
+			'text' => \toolbox\ToolUi::getDescription($name),
+		] : $words[($name === NULL) ? $tab : $tab.'/'.$name]);
+
+		// Ce que l'onglet porte dans le menu, un lien, des sous-entrées ou les deux : la facturation électronique
+		// n'a un lien qu'avant la plateforme agréée, ses sous-entrées le remplacent ensuite (`getInvoicingTitle()`).
+		[$hasLink, $hasCategories] = match($tab) {
+			'planning', 'proof', 'bank', 'cash', 'preaccounting', 'ai' => [TRUE, FALSE],
+			'invoicing' => $eStructure->conf(Feature::class)['hasPdp'] ? [FALSE, TRUE] : [TRUE, FALSE],
+			default => [FALSE, TRUE],
+		};
+
+		$entries = [];
+
+		if($hasLink) {
+			$entries[] = $getEntry(NULL, $tabLabel, $this->getTabUrl($eStructure, $tab));
+		}
+
+		if($hasCategories) {
+			$names = $this->getCategories($eStructure, $tab);
+
+			// Les outils suivent la Boite, quand le membre l'ouvre
+			if($tab === 'farm') {
+
+				$names = array_values(array_diff($names, \toolbox\ToolboxSetting::TOOLS));
+
+				if(in_array('toolbox', $names, TRUE)) {
+					array_push($names, ...array_filter(\toolbox\ToolboxSetting::TOOLS, fn(string $tool) => \toolbox\ToolboxSetting::isOpen($eStructure, $tool)));
+				}
+
+			}
+
+			foreach($names as $name) {
+				$entries[] = $getEntry($name, $this->getCategoryName($eStructure, $tab, $name), $this->getCategoryUrl($eStructure, $tab, $name));
+			}
+		}
+
+		return $entries;
 
 	}
 

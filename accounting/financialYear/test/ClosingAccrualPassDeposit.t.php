@@ -45,7 +45,7 @@ class ClosingAccrualPassDepositTest extends \preaccounting\FecFixtureTest {
 			$before = $this->getCandidateKeys();
 
 			$eSale = $this->createPassSale(6, 0, $hasVat, [[30.00, 5.5]]);
-			$this->createInvoiceDeposit($eSale, $this->createPaymentOnSubscription($eSale, 5.00));
+			$this->createInvoiceDeposit($eSale, $this->createPayment($eSale, 5.00));
 
 			$this->assertEquals([], array_values(array_diff($this->getCandidateKeys(), $before)), $label.' : aucune candidate');
 
@@ -77,7 +77,7 @@ class ClosingAccrualPassDepositTest extends \preaccounting\FecFixtureTest {
 			$eSale = $this->createPassSale(6, 3, $hasVat, [[30.00, 5.5]]);
 
 			foreach([5.00, 5.00] as $amount) {
-				$this->createInvoiceDeposit($eSale, $this->createPaymentOnSubscription($eSale, $amount));
+				$this->createInvoiceDeposit($eSale, $this->createPayment($eSale, $amount));
 			}
 
 			\preaccounting\ImportLib::do($this->getStructureAccounting(), 'invoice', substr(\Clock::date(), 0, 7).'-01', new \cash\Register(), \invoicing\Invoicing::OUT);
@@ -341,6 +341,11 @@ class ClosingAccrualPassDepositTest extends \preaccounting\FecFixtureTest {
 	 * finale et un règlement de 5,00 € sur elle rapproché et importé. L'import de ce règlement reprend l'acompte, importé
 	 * ou non (`preaccounting\FecLib::generateDepositTakeover()`) : le journal porte en produit le règlement et l'acompte.
 	 * La créance vaut la part livrée moins ces 10,00 €, 5,00 € (constat 9 de la relecture 4).
+	 *
+	 * TVA posée à la main, au centime : la souscription de 30,00 € à 5,5 % en porte 1,56, l'acompte de 5,00 € 0,26, que la
+	 * reprise passe au 44587. La finale garde 1,30 sur un net de 25,00 €, et son règlement de 5,00 € en doit 5 / 25,
+	 * 0,26 au 4457 (`preaccounting\RatioTransactionLib::getPayments()`). Le produit vaut les 10,00 € entrés moins ces deux
+	 * 0,26, 9,48.
 	 */
 	public function testCashDepositTakenOverNotImported(): void {
 
@@ -352,12 +357,12 @@ class ClosingAccrualPassDepositTest extends \preaccounting\FecFixtureTest {
 
 		$eSale = $this->createPassSale(6, 3, TRUE, [[30.00, 5.5]]);
 
-		$this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPaymentOnSubscription($eSale, 5.00, $this->getMethodTransfer())));
+		$this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPayment($eSale, 5.00, $this->getMethodTransfer())));
 		$this->payFinalImported($eSale, 5.00);
 
 		// 10,00 € TTC entrés : le règlement en produit et TVA collectée, l'acompte en produit et au 44587 par la reprise
 		$this->assertEquals(
-			[5.0, -8.44, -1.30, -0.26],
+			[5.0, -9.48, -0.26, -0.26],
 			[
 				$this->getImportedBalance($operationLast, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS),
 				$this->getImportedBalance($operationLast, (string)\account\AccountSetting::PRODUCT_ACCOUNT_CLASS),
@@ -485,7 +490,7 @@ class ClosingAccrualPassDepositTest extends \preaccounting\FecFixtureTest {
 		$eSale = $this->createPassSale(6, 3, TRUE, [[30.00, 5.5]]);
 
 		foreach([10.00, 10.00] as $amount) {
-			$this->createInvoiceDeposit($eSale, $this->createPaymentOnSubscription($eSale, $amount));
+			$this->createInvoiceDeposit($eSale, $this->createPayment($eSale, $amount));
 		}
 
 		$this->assertEquals(
@@ -1084,32 +1089,12 @@ class ClosingAccrualPassDepositTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
-	 * Le règlement d'un acompte, encaissé sur la vente de souscription, sans la facture d'acompte que le produit crée et
-	 * génère dès que la vente passe réglée en partie (`pass\PassLib::invoiceOnPayment()`) : sa génération rend un PDF,
-	 * qu'un test ne rend pas, et l'appelant pose lui-même la facture d'acompte par `createInvoiceDeposit()`. Il ne sert
-	 * qu'aux acomptes : un règlement de la vente sans facture d'acompte est un état que le produit n'atteint pas.
-	 */
-	private function createPaymentOnSubscription(\selling\Sale $eSale, float $amount, \payment\Method $eMethod = new \payment\Method()): \payment\Payment {
-
-		// Sans build() : la vente quitte son abonnement le temps du règlement, que `SaleLib::update()` lit pour facturer
-		\selling\Sale::model()->update($eSale, ['pass' => new \pass\Pass()]);
-
-		$ePayment = $this->createPayment(\selling\SaleLib::getById($eSale['id']), $amount, $eMethod);
-
-		// Sans build() : la vente retrouve son abonnement, que la clôture lit
-		\selling\Sale::model()->update($eSale, ['pass' => $eSale['pass']]);
-
-		return $ePayment;
-
-	}
-
-	/**
 	 * Un acompte réglé par virement sur la vente, sa facture d'acompte, le règlement rapproché d'un mouvement du jour
 	 * puis importé : c'est l'import qui le porte au 4191 en trésorerie (`preaccounting\FecLib`, branche `$isDeposit`).
 	 */
 	private function createDepositImported(\selling\Sale $eSale, float $amount): \selling\Invoice {
 
-		$eInvoice = $this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPaymentOnSubscription($eSale, $amount, $this->getMethodTransfer())));
+		$eInvoice = $this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPayment($eSale, $amount, $this->getMethodTransfer())));
 
 		$this->reconcileInvoicePayment($eInvoice, $amount);
 		$this->importMonth();

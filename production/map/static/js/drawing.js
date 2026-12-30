@@ -3215,6 +3215,7 @@ class MapDrawing {
 		this.refreshUnpoint();
 		this.refreshSides();
 		this.refreshEdges();
+		this.refreshMiddles();
 	}
 
 	/* Les cibles des trois poignées d'un rang petit à l'écran s'empilent, et la dernière posée, un bord, couvre le milieu et toute
@@ -3229,18 +3230,42 @@ class MapDrawing {
 			return;
 		}
 
-		const getDistance = (from, to) => Math.hypot(to.x - from.x, to.y - from.y);
-
 		const middle = this.map.project(pivot.marker.getLngLat());
 		const edges = this.handles.filter(handle => handle.type === 'edge');
 		const points = edges.map(handle => this.map.project(handle.marker.getLngLat()));
-		const close = (points.length === 2 && getDistance(...points) < MapDrawing.HANDLE);
+		const close = (points.length === 2 && MapDrawing.getDistance(...points) < MapDrawing.HANDLE);
 
 		edges.forEach((handle, position) => {
-			const hidden = (getDistance(points[position], middle) < MapDrawing.HANDLE || (close && position === 0));
+			const hidden = (MapDrawing.getDistance(points[position], middle) < MapDrawing.HANDLE || (close && position === 0));
 			handle.marker.getElement().classList.toggle('hide', this.drag?.type !== 'edge' && hidden);
 		});
 
+	}
+
+	/* Un milieu de côté se cache tant qu'un sommet est à moins d'une cible de lui : sur un côté court à l'écran, le clic qui vise
+	   le sommet en ajouterait un autre, sur un côté deux fois plus court encore. Le zoom le ramène */
+	refreshMiddles() {
+
+		const handles = this.getHandlesPlaced();
+		const points = handles.filter(handle => handle.type === 'point');
+
+		handles.forEach((handle, position) => {
+
+			if(handle.type === 'middle') {
+				this.handles[position].marker.getElement().classList.toggle('hide', points.some(point => MapDrawing.getDistance(point.place, handle.place) < MapDrawing.HANDLE));
+			}
+
+		});
+
+	}
+
+	/* Les poignées de la forme, dans l'ordre de leurs marqueurs, avec leur place à l'écran */
+	getHandlesPlaced() {
+		return this.shape.getHandles(this.mode).map(handle => ({...handle, place: this.map.project(handle.at)}));
+	}
+
+	static getDistance(from, to) {
+		return Math.hypot(to.x - from.x, to.y - from.y);
 	}
 
 	/* Une fiche posée se tient au-dessus de son contour, et reste dans la carte quand il en sort. Avant le premier point, elle garde
@@ -4096,16 +4121,32 @@ class MapDrawing {
 
 	startHandle(e, node) {
 
+		const index = (node.dataset.drag === 'point') ? this.getPointAt(e) : parseInt(node.dataset.index);
+
 		/* Tant qu'on pose des points, une poignée ne se tire pas : seule la première se clique, pour refermer */
 		this.startDrag(e, {
 			type: this.shape.closed ? node.dataset.drag : 'still',
-			index: parseInt(node.dataset.index)
+			index: index
 		});
 
 		/* Le pointeur devance la poignée qu'il tire : la carte garde son curseur jusqu'au lâcher, que moveMap() efface */
 		if(this.drag?.type === 'edge') {
 			this.map.getCanvas().style.cursor = this.getEdgeCursor(this.drag.index);
 		}
+
+	}
+
+	/* Les cibles de deux sommets proches se couvrent, et la dernière posée prend l'appui de l'autre : c'est le sommet le plus proche
+	   du pointeur qu'on tient */
+	getPointAt(e) {
+
+		const rect = this.map.getContainer().getBoundingClientRect();
+		const pointer = {x: e.clientX - rect.left, y: e.clientY - rect.top};
+
+		return this.getHandlesPlaced()
+			.filter(handle => handle.type === 'point')
+			.reduce((nearest, handle) => (MapDrawing.getDistance(handle.place, pointer) < MapDrawing.getDistance(nearest.place, pointer)) ? handle : nearest)
+			.index;
 
 	}
 
@@ -4766,15 +4807,9 @@ class MapDrawingEmbedded extends MapDrawing {
 
 		super.refresh(rebuild);
 
-		/* Un refus porté par le dessin date de la forme d'avant : celle qui part maintenant ne l'a pas encore reçu. hideErrors() ne
-		   nettoie que ce que le wrapper contient, sa propre marque d'erreur se retire à part */
+		/* Un refus porté par le dessin date de la forme d'avant : celle qui part maintenant ne l'a pas encore reçu */
 		if(this.field.disabled === false) {
-
-			this.field.form.qsa('[data-wrapper~="'+ this.field.name +'"]', wrapper => {
-				wrapper.classList.remove('form-error-wrapper');
-				Lime.Alert.hideErrors(wrapper);
-			});
-
+			this.field.form.qsa('[data-wrapper~="'+ this.field.name +'"]', wrapper => Lime.Alert.hideErrors(wrapper));
 		}
 
 		this.refreshArea();

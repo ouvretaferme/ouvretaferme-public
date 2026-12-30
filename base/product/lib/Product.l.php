@@ -23,9 +23,10 @@ class ProductLib extends ProductCrud {
 			];
 
 			// \ModuleApi::convertProperties() exige que le corps porte toute la liste :
-			// une propriété nouvelle refuserait tous les appelants existants.
+			// une propriété nouvelle refuserait tous les appelants existants. Les deux règles des canaux
+			// n'en sont pas, Product::build() les construit sous une clé.
 			if($origin === 'api') {
-				return $properties;
+				return array_values(array_diff($properties, ['proOrPrivate', 'proOrPrivatePrice']));
 			}
 
 			// Avant les prix qu'elle convertit, et après le taux auquel ils se convertissent
@@ -344,6 +345,8 @@ class ProductLib extends ProductCrud {
 			} else {
 				$properties[array_search('proPriceDiscount', $properties)] = 'proPriceInitial';
 				$properties[array_search('privatePriceDiscount', $properties)] = 'privatePriceInitial';
+				// Une règle et non un champ du corps : Product::build() la construit sous une clé
+				array_delete($properties, 'proOrPrivatePrice');
 			}
 
 			// Au livre des recettes, le formulaire ne porte pas les comptes et ne doit pas effacer ceux déjà posés.
@@ -1391,23 +1394,36 @@ class ProductLib extends ProductCrud {
 
 		$e->expects(['id', 'profile', 'variantOf', 'variants']);
 
-		if($e['variants'] > 0) {
-			Product::fail('deleteVariants');
-			return;
-		}
-
-		if(
-			$e['variantOf']->notEmpty() and
-			$e['variantOf']['variants'] === 1
-		) {
-			Product::fail('deleteLastVariant');
-			return;
-		}
-
 		// Lue avant l'écriture : la ligne peut quitter la base
 		$eStructure = ($e['profile'] === Product::BASKET) ? self::getById($e['id'], ['structure'])['structure'] : new \structure\Structure();
 
 		Product::model()->beginTransaction();
+
+		// Les gardes se jugent sous verrou : deux suppressions simultanées des deux dernières variantes
+		// liraient sinon chacune deux variantes, et le principal resterait sans aucune.
+		// Aucune écriture n'a eu lieu avant un refus : commit() ferme sans vider la transaction d'un appelant.
+		if(Product::model()->reloadForUpdate($e, ['variantOf', 'variants']) === FALSE) {
+			Product::model()->commit();
+			return;
+		}
+
+		if($e['variants'] > 0) {
+			Product::model()->commit();
+			Product::fail('deleteVariants');
+			return;
+		}
+
+		if($e['variantOf']->notEmpty()) {
+
+			Product::model()->reloadForUpdate($e['variantOf'], ['variants']);
+
+			if($e['variantOf']['variants'] === 1) {
+				Product::model()->commit();
+				Product::fail('deleteLastVariant');
+				return;
+			}
+
+		}
 
 			\product\StockLib::disable($e);
 

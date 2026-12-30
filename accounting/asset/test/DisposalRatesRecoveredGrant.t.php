@@ -142,7 +142,12 @@ class DisposalRatesRecoveredGrantTest extends AssetFixtureTest {
 
 			$eFinancialYearRead = $this->findFinancialYearByYear('2026');
 
-			return $this->countQueries(fn() => \financialYear\ClosingLib::getChecksData(\structure\Structure::getConnected(), $eFinancialYearRead));
+			$read = fn() => \financialYear\ClosingLib::getChecksData(\structure\Structure::getConnected(), $eFinancialYearRead);
+
+			// La création des fiches vide la mémoire des exercices, que ce passage remplit : seul le suivant se compte
+			$read();
+
+			return $this->countQueries($read);
 
 		};
 

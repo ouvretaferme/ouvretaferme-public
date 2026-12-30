@@ -1709,7 +1709,7 @@ class AmortizationLib extends \asset\AmortizationCrud {
 
 	private static function computeLinearTable(Asset $eAsset, string $type): array {
 
-		$cRevision = $eAsset['cRevision'];
+		$cRevision = ($type === 'fiscal') ? RevisionLib::getForFiscalPlan($eAsset) : $eAsset['cRevision'];
 
 		// La durée du premier segment est celle qui s'appliquait avant la première révision, pas la
 		// durée courante : un exercice clos garde le taux et la base qui ont réellement servi. Sans
@@ -1957,7 +1957,7 @@ class AmortizationLib extends \asset\AmortizationCrud {
 		// Le plan se découpe en segments, comme en linéaire : une révision ouvre un segment dont le
 		// taux se recalcule sur la durée révisée. Le dégressif n'a pas besoin d'une base de segment,
 		// son annuité se calcule déjà sur la valeur nette restante — seule la durée change.
-		$cRevision = $eAsset['cRevision'];
+		$cRevision = ($type === 'fiscal') ? RevisionLib::getForFiscalPlan($eAsset) : $eAsset['cRevision'];
 
 		// La durée du premier segment est celle d'avant la première révision : un exercice clos garde
 		// le taux qui a réellement servi.
@@ -2965,6 +2965,128 @@ class AmortizationLib extends \asset\AmortizationCrud {
 	}
 
 	/**
+	 * Une ligne au 28, au 29 ou au 139 est-elle une dotation ? Un amortissement et une dépréciation se créditent, une
+	 * quote-part de subvention se débite. Dans l'autre sens, la ligne corrige une dotation, sort un bien ou reprend une
+	 * dépréciation.
+	 */
+	public static function isDotation(\journal\Operation $eOperation): bool {
+
+		return $eOperation['type'] === (
+			str_starts_with($eOperation['accountLabel'], \account\AccountSetting::INVESTMENT_GRANT_AMORTIZATION_CLASS)
+				? \journal\Operation::DEBIT
+				: \journal\Operation::CREDIT
+		);
+
+	}
+
+	/**
+	 * Les dotations saisies à la main sur un exercice rouvert, face à celles que ses fiches y ont déjà enregistrées. La
+	 * table des dotations ne suffit pas : elle garde celle dont l'écriture a été annulée. Le journal fait foi, par compte
+	 * et par montant, et une écriture inverse, qui n'est rattachée à aucune fiche, retranche de ce que porte l'exercice.
+	 *
+	 * @return array{isAdded: bool, cOperationDuplicate: \Collection, cOperationManual: \Collection} Une saisie s'ajoute-t-elle
+	 *  à la dotation d'une fiche, celles qui en répètent une, au même compte et pour le même montant, et toutes les saisies
+	 */
+	public static function compareManual(\financialYear\FinancialYear $eFinancialYear, \Collection $cOperationManual): array {
+
+		$cOperationDuplicate = new \Collection();
+
+		if($cOperationManual->empty() or $eFinancialYear->acceptReClose() === FALSE) {
+			return ['isAdded' => FALSE, 'cOperationDuplicate' => $cOperationDuplicate, 'cOperationManual' => new \Collection()];
+		}
+
+		$cOperationAsset = \journal\Operation::model()
+			->select(['id', 'accountLabel', 'type', 'amount'])
+			->join(\journal\OperationAsset::model(), 'm1.id = m2.operation', 'INNER')
+			->where('m2.mode', \journal\OperationAsset::AMORTIZATION)
+			->or(
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::ASSET_AMORTIZATION_GENERAL_CLASS.'%'),
+				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::INVESTMENT_GRANT_AMORTIZATION_CLASS.'%'),
+			)
+			->whereFinancialYear($eFinancialYear)
+			->getCollection(NULL, NULL, 'id');
+
+		$getKey = fn(\journal\Operation $eOperation) => $eOperation['accountLabel'].' '.number_format($eOperation['amount'], 2, '.', '');
+
+		$fromAsset = [];
+		$manual = [];
+
+		foreach($cOperationAsset as $eOperation) {
+			$fromAsset[$getKey($eOperation)] ??= 0;
+			$fromAsset[$getKey($eOperation)] += self::isDotation($eOperation) ? 1 : -1;
+		}
+
+		foreach($cOperationManual as $eOperation) {
+			$manual[$getKey($eOperation)] ??= 0;
+			$manual[$getKey($eOperation)] += self::isDotation($eOperation) ? 1 : -1;
+		}
+
+		$hasFromAsset = FALSE;
+
+		foreach($fromAsset as $key => $count) {
+
+			$count += min(0, $manual[$key] ?? 0);
+
+			if($count <= 0) {
+				continue;
+			}
+
+			$hasFromAsset = TRUE;
+			$countDuplicate = min($count, $manual[$key] ?? 0);
+
+			if($countDuplicate > 0) {
+				$cOperationSame = $cOperationManual->find(fn($eOperation) => $getKey($eOperation) === $key and self::isDotation($eOperation));
+				$cOperationDuplicate->mergeCollection($cOperationSame->slice($cOperationSame->count() - $countDuplicate));
+			}
+
+		}
+
+		return [
+			'isAdded' => ($hasFromAsset and array_any($manual, fn(int $count) => $count > 0)),
+			'cOperationDuplicate' => $cOperationDuplicate,
+			'cOperationManual' => $cOperationManual,
+		];
+
+	}
+
+	/**
+	 * Marque les écarts d'amortissement que `compareManual()` explique en entier : le compte dépasse les fiches du montant
+	 * exact des dotations saisies en regard des leurs (`nDuplicate`), ou de tout ce qui est saisi à la main (`nManual`). Ces
+	 * saisies ne sont rattachées à aucune fiche, que celle du bien existe ou non. Un écart d'un autre montant reste sans marque.
+	 */
+	public static function explainDiscrepancies(array $discrepancies, array $manualAmortization): array {
+
+		foreach(['nManual' => $manualAmortization['cOperationManual'], 'nDuplicate' => $manualAmortization['cOperationDuplicate']] as $property => $cOperation) {
+
+			$totals = [];
+
+			foreach($cOperation as $eOperation) {
+
+				// Le 28154 amortit le 2154 : la clé des écarts est la classe du bien, comme dans getAmortizationDiscrepancies()
+				$class = mb_substr($eOperation['accountLabel'], 0, 1).mb_substr($eOperation['accountLabel'], 2, 2);
+				$isCredit = ($eOperation['type'] === \journal\Operation::CREDIT);
+
+				$totals[$class] ??= ['amount' => 0.0, 'count' => 0];
+				$totals[$class]['amount'] += $isCredit ? $eOperation['amount'] : -$eOperation['amount'];
+				$totals[$class]['count'] += $isCredit ? 1 : 0;
+
+			}
+
+			foreach($totals as $class => ['amount' => $amount, 'count' => $count]) {
+
+				if($amount > 0.0 and isset($discrepancies[$class]) and round($discrepancies[$class]['gap'] + $amount, 2) === 0.0) {
+					$discrepancies[$class][$property] = $count;
+				}
+
+			}
+
+		}
+
+		return $discrepancies;
+
+	}
+
+	/**
 	 * Amortit l'immobilisation sur l'exercice comptable dépendant de sa date d'acquisition / date de fin d'amortissement
 	 * Crée une entrée "Dotation aux amortissements" (classe 6) au débit et une entrée "Amortissement" (classe 2) au crédit
 	 *
@@ -3716,12 +3838,32 @@ class AmortizationLib extends \asset\AmortizationCrud {
 	}
 
 	/**
+	 * La ligne d'une seule fiche au registre de l'exercice, que sa page montre, ou un tableau vide quand le registre ne la
+	 * porte pas. Les immobilisations en cours y ont leur propre tableau, et le livre des recettes n'y suit aucun plan. La page
+	 * nomme elle-même le compte de la fiche.
+	 */
+	public static function getByAsset(Asset $eAsset, \financialYear\FinancialYear $eFinancialYear): array {
+
+		if(
+			$eAsset->isInProgress() or
+			$eFinancialYear->isCashReceipts() or
+			AssetLib::isInFinancialYear($eAsset, $eFinancialYear) === FALSE
+		) {
+			return [];
+		}
+
+		return self::getRegisterRow(AssetLib::getPartialDisposalProjection($eAsset, $eFinancialYear), $eFinancialYear, withAccount: FALSE);
+
+	}
+
+	/**
 	 * Le registre de fiches déjà lues, pour l'appelant qui s'en sert aussi ailleurs (la liasse les
 	 * rapproche du journal par AssetLib::getBrutDiscrepancies()).
 	 */
 	public static function getByAssets(\Collection $cAsset, \financialYear\FinancialYear $eFinancialYear): array {
 
 		self::fillExcessOperations($cAsset);
+		AllocationLib::fillReads($cAsset);
 
 		$amortizations = [];
 
@@ -3734,10 +3876,60 @@ class AmortizationLib extends \asset\AmortizationCrud {
 	}
 
 	/**
+	 * Le plan que le registre additionne. Celui d'une subvention affectée suit ses biens (`computeGrantTable()`), qui ne
+	 * retient que les reprises des clôtures : le registre arrête un solde, et compte aussi celles qu'une cession ou un
+	 * import a enregistrées dans l'exercice.
+	 */
+	private static function computeRegisterTable(Asset $eAsset): array {
+
+		if($eAsset['isGrant'] === FALSE or AllocationLib::getByGrant($eAsset)->empty()) {
+			return self::computeTable($eAsset);
+		}
+
+		// Une subvention n'a ni dépréciation ni excédent fiscal
+		$getPeriod = fn(\financialYear\FinancialYear $eFinancialYear, float $amount) => [
+			'financialYear' => $eFinancialYear,
+			'amortizationValue' => $amount,
+			'fiscalAmortizationValue' => $amount,
+			'depreciationTransfer' => 0.0,
+			'reintegratedDeducted' => 0.0,
+		];
+
+		$table = array_map(fn(array $period) => $getPeriod($period['financialYear'], $period['amortizationValue']), self::computeGrantTable($eAsset));
+
+		$closings = AllocationLib::getClosingRecoveries($eAsset);
+
+		foreach(\financialYear\FinancialYearLib::getAll() as $eFinancialYear) {
+
+			$recorded = (float)$eAsset['cAmortization']
+				->find(fn(Amortization $e) => (
+					$e['type'] === Amortization::ECONOMIC and
+					$e['date'] >= $eFinancialYear['startDate'] and
+					$e['date'] <= $eFinancialYear['endDate']
+				))
+				->sum('amount');
+
+			$others = round($recorded - ($closings[$eFinancialYear['endDate']] ?? 0.0), 2);
+
+			if($others !== 0.0) {
+				$table[] = $getPeriod($eFinancialYear, $others);
+			}
+
+		}
+
+		return $table;
+
+	}
+
+	/**
 	 * La ligne de la fiche au registre de l'exercice, telle que getByFinancialYear() l'affiche : la fiche
 	 * doit arriver ramenée à l'exercice par AssetLib::projectPartialDisposal().
+	 *
+	 * Chaque exercice a son plan, et le compte de la fiche se nomme dans celui de l'exercice : une immobilisation
+	 * posée sur un sous-compte du plan d'un autre exercice, ou reprise d'un FEC dont le plan ne porte que les comptes
+	 * écrits, prend le libellé de son parent dans celui-ci. Sans `$withAccount`, ce plan n'est pas lu et le libellé vaut NULL.
 	 */
-	public static function getRegisterRow(Asset $eAsset, \financialYear\FinancialYear $eFinancialYear): array {
+	public static function getRegisterRow(Asset $eAsset, \financialYear\FinancialYear $eFinancialYear, bool $withAccount = TRUE): array {
 
 		// La dépréciation vit au 29, hors du plan d'amortissement : elle se lit sur les mouvements
 		// enregistrés, pas sur le plan, et concerne aussi les fiches non amortissables.
@@ -3754,7 +3946,7 @@ class AmortizationLib extends \asset\AmortizationCrud {
 			$amortization = [
 				'id' => $eAsset['id'],
 				'accountLabel' => $eAsset['accountLabel'],
-				'accountDescription' => $eAsset['account?']()->fetch()['description'],
+				'accountDescription' => $withAccount ? \account\AccountLib::askByClassOrParent($eAsset['accountNumber'], $eFinancialYear)['description'] : NULL,
 				'description' => $eAsset['description'],
 
 				'status' => $eAsset['status'],
@@ -3808,7 +4000,7 @@ class AmortizationLib extends \asset\AmortizationCrud {
 			];
 		} else {
 
-			$table = self::computeTable($eAsset);
+			$table = self::computeRegisterTable($eAsset);
 			$accountLabel = $eAsset['accountLabel'];
 
 			// La part conservée d'une cession partielle naît en cours d'exercice : la fraction de son
@@ -3935,7 +4127,7 @@ class AmortizationLib extends \asset\AmortizationCrud {
 			$amortization = [
 				'id' => $eAsset['id'],
 				'accountLabel' => $accountLabel,
-				'accountDescription' => $eAsset['account?']()->fetch(\structure\Structure::getConnected(), $eFinancialYear)['description'],
+				'accountDescription' => $withAccount ? \account\AccountLib::askByClassOrParent($eAsset['accountNumber'], $eFinancialYear)['description'] : NULL,
 				'description' => $eAsset['description'],
 
 				'status' => $eAsset['status'],
@@ -4198,12 +4390,29 @@ class AmortizationLib extends \asset\AmortizationCrud {
 
 	}
 
-	// On ne crée pas d'entrée dans amortization. On initialise juste les champs dans asset
+	/**
+	 * Les cumuls d'une fiche reprise, posés sur la fiche sans créer d'entrée dans amortization.
+	 *
+	 * Un cumul déclaré est celui du dernier bilan, et le bilan d'ouverture lui correspond (C. com. art. L123-19 al. 3, PCG
+	 * art. 112-2) : la fiche garde les montants qu'elle porte, comme à l'import d'un fichier (`CsvLib::importAssets()`),
+	 * même quand le plan en donne d'autres. Sans cumul déclaré, ceux du plan sont proposés.
+	 */
 	public static function resume(Asset $eAsset): void {
 
-		if($eAsset['resumeDate'] === NULL) {
+		if($eAsset['resumeDate'] === NULL or round((float)$eAsset['economicAmortization'], 2) !== 0.0) {
 			return;
 		}
+
+		$values = self::computeResumed($eAsset);
+
+		$eAsset['economicAmortization'] = $values['economicAmortization'];
+
+		Asset::model()->update($eAsset, $values);
+
+	}
+
+	/** Les cumuls que le plan donne à la date de reprise, quels que soient ceux de la fiche. */
+	public static function computeResumed(Asset $eAsset): array {
 
 		// Le plan d'une fiche reprise n'émet AUCUNE période antérieure à sa date de reprise : les
 		// sommer sur ce plan-là revenait à sommer un ensemble vide, et le cumul repris valait donc
@@ -4249,14 +4458,12 @@ class AmortizationLib extends \asset\AmortizationCrud {
 			$excessRecovery = $excessAmortization;
 		}
 
-		$eAsset['economicAmortization'] = $economicAmortization;
+		return [
+			'economicAmortization' => $economicAmortization,
+			'excessAmortization' => $excessAmortization,
+			'excessRecovery' => $excessRecovery,
+		];
 
-		Asset::model()
-			->update($eAsset, [
-				'economicAmortization' => $economicAmortization,
-				'excessAmortization' => $excessAmortization,
-				'excessRecovery' => $excessRecovery,
-			]);
 	}
 
 }

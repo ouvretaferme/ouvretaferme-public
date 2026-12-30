@@ -35,7 +35,8 @@ class PaymentUi {
 			case 'paidAt' :
 				$d->field = function(\util\FormUi $form, Payment $e, string $property, \PropertyDescriber $d) {
 
-					$referenceDate = $e->getElement()->getReferenceDate();
+					$eElement = $e->getElement();
+					$referenceDate = $eElement->getReferenceDate();
 
 					if(
 						($e['status'] === Payment::NOT_PAID or $e->exists() === FALSE) and
@@ -57,7 +58,8 @@ class PaymentUi {
 							$buttons = $form->button(s("Aujourd'hui").' '.\util\DateUi::numeric(\Clock::date()), ['class' => 'btn btn-outline-primary', 'onclick' => 'Payment.setPaidAt(this, "'.\Clock::date().'")']);
 
 							if($referenceDate !== NULL) {
-								$buttons .= $form->button(s("Le jour de la vente").' '.\util\DateUi::numeric($referenceDate), ['class' => 'btn btn-outline-primary', 'onclick' => 'Payment.setPaidAt(this, "'.$referenceDate.'")']);
+								$reference = ($eElement instanceof \selling\Sale and $eElement->isPassSubscription()) ? s("Le jour de la souscription") : s("Le jour de la vente");
+								$buttons .= $form->button($reference.' '.\util\DateUi::numeric($referenceDate), ['class' => 'btn btn-outline-primary', 'onclick' => 'Payment.setPaidAt(this, "'.$referenceDate.'")']);
 							}
 
 							$buttons .= $form->button(s("Un autre jour"), ['class' => 'btn btn-outline-primary', 'onclick' => 'Payment.setPaidAt(this, "")']);

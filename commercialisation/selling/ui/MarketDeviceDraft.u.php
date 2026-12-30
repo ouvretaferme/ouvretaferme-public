@@ -97,7 +97,7 @@ class MarketDeviceDraftUi {
 						if($content['payments'] !== []) {
 							$h .= '<div class="market-checkout-payments">';
 								foreach($content['payments'] as $payment) {
-									$method = $cMethod->offsetExists($payment['method']) ? encode($cMethod[$payment['method']]['name']) : s("Moyen de règlement supprimé");
+									$method = $cMethod->offsetExists($payment['method']) ? encode($cMethod[$payment['method']]['name']) : s("Mode de règlement supprimé");
 									$h .= '<div class="market-checkout-payment"><span>'.$method.'</span><b>'.\util\TextUi::money($payment['amount'] / 100).'</b></div>';
 								}
 							$h .= '</div>';
@@ -174,7 +174,7 @@ class MarketDeviceDraftUi {
 
 		foreach($cMarketDeviceTarget as $eMarketDevice) {
 
-			$label = '<div class="util-item-label">'.\user\UserUi::getVignette($eMarketDevice['user'], '1.5rem').' '.encode($eMarketDevice['user']->getName()).'</div>';
+			$label = \main\DesignUi::getVignette('div', \user\UserUi::getVignette($eMarketDevice['user'], '1.5rem'), '<span>'.$eMarketDevice['user']->getName().'</span>', 'util-item-label');
 
 			if($eMarketDevice['stale']) {
 				$h .= '<a class="dropdown-item disabled">'.$label.'<div class="util-item-more">'.s("Sans réseau depuis {time}", ['time' => $this->getSignaledTime($eMarketDevice)]).'</div></a>';
@@ -192,7 +192,7 @@ class MarketDeviceDraftUi {
 
 	/** Ce que le poste de caisse qui donne une vente lit une fois le transfert pris (planche R18, R1). */
 	public function getTransferred(MarketDeviceDraft $e, MarketDevice $eMarketDeviceTarget): string {
-		return s("Vente de {time} transférée à {user}", ['time' => \util\DateUi::numeric($e['startedAt'], \util\DateUi::TIME), 'user' => encode($eMarketDeviceTarget['user']->getName())]);
+		return s("Vente de {time} transférée à {user}", ['time' => \util\DateUi::numeric($e['startedAt'], \util\DateUi::TIME), 'user' => $eMarketDeviceTarget['user']->getName()]);
 	}
 
 	/** Ce que le poste de caisse qui reçoit une vente lit à son arrivée (planche R18, R1). */
@@ -219,8 +219,8 @@ class MarketDeviceDraftUi {
 	public function getTransferWait(): string {
 
 		$h = '<div class="util-block-todo hide" data-market-device-show="transferring">';
-			$h .= '<h4>'.s("Le transfert attend le réseau").'</h4>';
-			$h .= '<p data-market-device-text="transferring" '.attr('data-market-device-label', s("La vente part au poste de caisse {ofSeller} dès que le réseau revient. Elle ne se modifie pas d'ici là.", ['ofSeller' => '{ofSeller}'])).'></p>';
+			$h .= '<h4>'.s("Transfert en attente du réseau").'</h4>';
+			$h .= '<p data-market-device-text="transferring" '.attr('data-market-device-label', s("La vente part au poste de caisse {ofSeller} dès que le réseau revient. Vous ne pouvez pas la modifier d'ici là.", ['ofSeller' => '{ofSeller}'])).'></p>';
 		$h .= '</div>';
 
 		return $h;

@@ -66,6 +66,10 @@ class CitationLib {
 
 		$keys = [];
 
+		// Un commentaire coupe parfois « CIBS, » et « art. L222-2 » sur deux lignes. Un « article » en toutes lettres à la
+		// ligne n'est pas recollé : son code le suit (« du CGI, » puis « article L123-28 du code de commerce »).
+		$content = preg_replace('/,[ \t]*\n[ \t]*(?:\*|\/\/|#)[ \t]*(?=art\.)/', ', ', $content);
+
 		preg_match_all(self::IDENTIFIERS, $content, $matches);
 
 		foreach($matches[0] as $identifier) {
@@ -116,7 +120,8 @@ class CitationLib {
 
 		if($patterns === NULL) {
 
-			$number = '(?<prefix>(?-i:[LRDA])[.-]? ?)?(?<number>\d+(?:-\d+)*)'
+			// L'étoile de « R*196-1 » ne change pas la clé, qu'un autre fichier peut citer sans elle
+			$number = '(?<prefix>(?-i:[LRDA])[.-]? ?\*? ?)?(?<number>\d+(?:-\d+)*)'
 				.'(?<suffix> (?:'.implode('|', self::SUFFIXES).')\b)?(?<zero>-0)?'
 				.'(?<letters>(?-i: [A-Z]{1,3}(?:-\d+)?(?![\p{L}])))?(?<letterSuffix> (?:'.implode('|', self::SUFFIXES).')\b)?'
 				// Une seconde lettre après le suffixe de la première : « 302 septies A ter A »
@@ -164,7 +169,7 @@ class CitationLib {
 		}
 
 		return $code.' '
-			.str_replace(['.', '-', ' '], '', $match['prefix'] ?? '')
+			.str_replace(['.', '-', ' ', '*'], '', $match['prefix'] ?? '')
 			.$match['number']
 			.strtolower($match['suffix'] ?? '')
 			.($match['zero'] ?? '')
@@ -257,8 +262,14 @@ class CitationLib {
 
 		$lines = [];
 
-		foreach(file($path) as $index => $line) {
-			if(in_array($key, self::extract($line), TRUE)) {
+		$content = file($path);
+
+		foreach($content as $index => $line) {
+
+			$next = $content[$index + 1] ?? '';
+
+			// La ligne, ou la citation qu'elle commence et que la suivante finit
+			if(in_array($key, [...self::extract($line), ...array_diff(self::extract($line.$next), self::extract($next))], TRUE)) {
 				$lines[$index + 1] = trim($line);
 			}
 		}

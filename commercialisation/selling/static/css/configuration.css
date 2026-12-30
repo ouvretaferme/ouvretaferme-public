@@ -15,7 +15,12 @@ div.selling-configuration-example {
 
 div.selling-configuration-due-date {
 	margin-top: 1rem;
-	display: none;
+}
+
+@supports selector(:has(a)) {
+	div.selling-configuration-due-date {
+		display: none;
+	}
 }
 
 div.selling-configuration-due:has(input[name="invoiceDue"][value="1"]:checked) div.selling-configuration-due-date {

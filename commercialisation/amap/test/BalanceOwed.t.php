@@ -134,6 +134,45 @@ class BalanceOwedTest extends BalanceFixtureTest {
 	}
 
 	/**
+	 * Par la cagnotte, deux paniers livrés à Camille et impayés, puis le premier facturé : la facture
+	 * émise le demande, la cagnotte ne garde que le second.
+	 */
+	public function testUnderTheWalletTheBalanceSaysTheInvoiceIssued(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscriptionCamille, $cDistribution] = $this->closeScene('Camille');
+
+		foreach([0, 1] as $position) {
+			$this->deliver($eContract, $this->nth($cDistribution, $position));
+		}
+
+		$this->setClock($this->after($cDistribution));
+		$this->connect(self::USER);
+
+		$this->archiveWith($eContract);
+
+		$eContractRead = ContractLib::getById($eContract['id'], Contract::getSelection());
+		$balance = BalanceLib::getByContract($eContractRead, wallets: TRUE);
+
+		$this->assertEquals(NULL, $balance['cSubscription'][$eSubscriptionCamille['id']]['owed'], 'une souscription par la cagnotte sans facture doit autre chose que sa cagnotte');
+		$this->assertEquals([25.0, NULL], [$balance['figures']['unpaid'], $balance['figures']['owed']], 'témoin : les deux paniers ne sont pas à régler sur la cagnotte');
+
+		$this->invoice(new \Collection([$this->saleOf($eSubscriptionCamille, $this->nth($cDistribution, 0))]), $this->customerProducerOf($eSubscriptionCamille)['id']);
+
+		$this->connect(self::USER);
+
+		$balance = BalanceLib::getByContract($eContractRead, wallets: TRUE);
+		$owed = $balance['cSubscription'][$eSubscriptionCamille['id']]['owed'];
+
+		$this->assertEquals([12.5, 1, 0.0], [$owed['invoice'], $owed['invoices'], $owed['uninvoiced']], 'la ligne ne dit pas la facture émise');
+		$this->assertEquals([12.5, 12.5], [$balance['figures']['unpaid'], $balance['figures']['owed']], 'le panier facturé se compte deux fois, ou nulle part');
+
+	}
+
+	/**
 	 * Sous l'échéancier, Lea souscrit après le passage du contrat, ses deux échéances posées
 	 * au début et pendant : toutes deux arrivées, puis une notée réglée.
 	 */

@@ -7,6 +7,8 @@ namespace learning;
  */
 class LevelLib extends LevelCrud {
 
+	use \util\PositionLib;
+
 	/**
 	 * Le référentiel des niveaux, dans leur ordre, chacun avec les noms sous lesquels il a pu être
 	 * semé avant le 2026-09-20. `ensureCatalog()` l'assure sur toute base.
@@ -24,6 +26,15 @@ class LevelLib extends LevelCrud {
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name'];
+	}
+
+	protected static function getPositionModel(\Element $e): LevelModel {
+		return Level::model();
+	}
+
+	/** Les niveaux sont communs à toutes les formations, donc aucun parent ne porte leur liste. */
+	protected static function getPositionLock(\Element $e): Level {
+		return new Level();
 	}
 
 	public static function getAll(): \Collection {
@@ -58,43 +69,18 @@ class LevelLib extends LevelCrud {
 
 	public static function create(Level $e): void {
 
-		$e['position'] = Level::model()->count();
+		Level::model()->beginTransaction();
 
-		parent::create($e);
+			$e['position'] = self::getPositionNext($e);
+
+			parent::create($e);
+
+		Level::model()->commit();
 
 	}
 
 	public static function updatePositions(array $ids): void {
-
-		$cLevel = Level::model()
-			->select('id')
-			->getCollection();
-
-		$positions = array_flip(array_values($ids));
-
-		if(
-			count($ids) !== $cLevel->count() or
-			count($positions) !== count($ids) or
-			array_diff($ids, $cLevel->getIds()) !== []
-		) {
-			Level::fail('positionsIncomplete');
-			return;
-		}
-
-		Level::model()->beginTransaction();
-
-			foreach($cLevel as $eLevel) {
-
-				$eLevel['position'] = $positions[$eLevel['id']];
-
-				Level::model()
-					->select('position')
-					->update($eLevel);
-
-			}
-
-		Level::model()->commit();
-
+		self::writePositions(new Level(), $ids);
 	}
 
 	/**
@@ -113,6 +99,8 @@ class LevelLib extends LevelCrud {
 		}
 
 		Level::model()->beginTransaction();
+
+			self::lockPositions($e);
 
 			$cCourse = Course::model()
 				->select(['id'])
@@ -146,6 +134,8 @@ class LevelLib extends LevelCrud {
 
 		Level::model()->beginTransaction();
 
+			self::lockPositions($e);
+
 			parent::delete($e);
 
 			self::reorder();
@@ -160,8 +150,8 @@ class LevelLib extends LevelCrud {
 	 * l'un de ses anciens noms et il est renommé, ou il manque et il est créé. Les quatre prennent les
 	 * places 0 à 3, et un niveau ajouté depuis l'administration garde sa ligne et passe après eux.
 	 *
-	 * Les places se réécrivent toutes, et pas seulement celle d'un niveau inséré : `create()` pose
-	 * `position = Level::model()->count()`, donc il suppose des places contiguës à partir de zéro.
+	 * Les places se réécrivent toutes, et pas seulement celle d'un niveau inséré : `create()` pose la
+	 * place suivante d'après le nombre de niveaux, donc il suppose des places contiguës à partir de zéro.
 	 * Seule une place qui change s'écrit.
 	 *
 	 * Chaque nom passe par `build()`, comme depuis l'administration. Aucun DDL : la méthode se joue
@@ -278,23 +268,8 @@ class LevelLib extends LevelCrud {
 
 	}
 
-	/**
-	 * Les positions renumérotées à partir de zéro, après un retrait. `create()` pose
-	 * `position = Level::model()->count()` : un trou laissé au milieu ferait naître le niveau
-	 * suivant à égalité de position avec un autre.
-	 */
 	public static function reorder(): void {
-
-		$position = 0;
-
-		foreach(self::getAll() as $eLevel) {
-
-			Level::model()->update($eLevel, [
-				'position' => $position++
-			]);
-
-		}
-
+		self::renumberPositions(new Level());
 	}
 
 }

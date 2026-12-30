@@ -206,7 +206,8 @@ class QuizTest extends LearningFixtureTest {
 
 	/**
 	 * Ce que le lecteur poste n'est cru que s'il désigne les questions de cette leçon et leurs
-	 * choix : le formulaire ne produit pas le reste.
+	 * choix. Un quiz changé pendant les réponses en envoie d'autres, et la tentative est refusée par une
+	 * phrase ; une réponse qui n'est pas une liste ne vient pas du formulaire, et reste une erreur.
 	 */
 	public function testAnswersLegitimacy(): void {
 
@@ -231,19 +232,127 @@ class QuizTest extends LearningFixtureTest {
 			'question d\'une autre leçon' => [$eQuestionOther['id'] => [(string)$eQuestionOther['cChoice']->first()['id']]],
 			'choix d\'une autre question' => [$eQuestion['id'] => [(string)$eQuestionOther['cChoice']->first()['id']]],
 			'deux choix à une question à une réponse' => [$eQuestion['id'] => array_map(strval(...), $eQuestion['cChoice']->getIds())],
-			'réponse qui n\'est pas une liste' => [$eQuestion['id'] => (string)$eQuestion['cChoice']->first()['id']],
 		];
 
 		foreach($cases as $case => $input) {
 
-			try {
-				ResponseLib::buildAnswers($cQuestion, $input);
-				$this->assertFail($case.' : accepté');
-			} catch(\NotExpectedAction) {
-				$this->assertTrue(TRUE, $case);
-			}
+			$fw = new \FailWatch();
+
+			$this->assertEquals([], ResponseLib::buildAnswers($cQuestion, $input), $case.' : aucune réponse retenue');
+			$this->assertEquals(['Response::lesson.enrollment'], array_column($fw->get(), 1), $case.' : refusé par une phrase');
 
 		}
+
+		try {
+			ResponseLib::buildAnswers($cQuestion, [$eQuestion['id'] => (string)$eQuestion['cChoice']->first()['id']]);
+			$this->assertFail('réponse qui n\'est pas une liste : acceptée');
+		} catch(\NotExpectedAction) {
+			$this->assertTrue(TRUE, 'réponse qui n\'est pas une liste');
+		}
+
+	}
+
+	/**
+	 * L'équipe change le quiz, ou le retire de la leçon, pendant que la personne y répond : l'envoi le dit,
+	 * aucune réponse ne s'écrit et aucune tentative ne se compte. Le quiz rechargé reçoit les réponses.
+	 */
+	public function testQuizChangedMeanwhile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse, , $eLesson] = $this->createQuiz(Course::PUBLISHED, 100);
+
+		$this->createQuestion($eLesson, Question::SINGLE, ['Oui' => TRUE, 'Non' => FALSE]);
+		$this->createQuestion($eLesson, Question::MULTIPLE, ['Un' => TRUE, 'Deux' => TRUE, 'Trois' => FALSE]);
+
+		[$eQuestionSingle, $eQuestionMultiple] = array_values(QuestionLib::getByLesson($eLesson)->getArrayCopy());
+		[$yes, $no] = $eQuestionSingle['cChoice']->getIds();
+		[$one, $two] = $eQuestionMultiple['cChoice']->getIds();
+
+		$this->enroll($this->eUserReader, $eCourse);
+
+		$getAnswers = function(\user\User $eUser, array $answer) use($eLesson): array {
+
+			$this->actAs($eUser);
+			$result = $this->executePage('learning/response:doAnswer', ['lesson' => (string)$eLesson['id'], 'answer' => $answer]);
+			$this->actAs($this->eUserAdmin);
+
+			return $result;
+
+		};
+
+		$getState = fn(): array => [
+			Response::model()->whereUser($this->eUserReader)->whereQuestion('IN', [$eQuestionSingle['id'], $eQuestionMultiple['id']])->count(),
+			ProgressLib::getByUserAndLesson($this->eUserReader, $eLesson)->extracts(['attempts', 'score']),
+		];
+
+		// Chaque cas joue le changement, puis l'envoi de la page ouverte avant lui, puis celui de la page rechargée.
+		// Une réponse fausse à la première question garde la leçon ouverte à la tentative suivante.
+		$cases = [
+			'une seule réponse désormais' => [
+				fn() => $this->postQuestion($eLesson, Question::SINGLE, [['Un', TRUE, '', $one], ['Deux', FALSE, '', $two]], eQuestion: QuestionLib::getById($eQuestionMultiple['id']))[0],
+				[(string)$eQuestionSingle['id'] => [(string)$no], (string)$eQuestionMultiple['id'] => [(string)$one, (string)$two]],
+				[(string)$eQuestionSingle['id'] => [(string)$no], (string)$eQuestionMultiple['id'] => [(string)$one]],
+			],
+			'choix coché retiré' => [
+				fn() => $this->postQuestion($eLesson, Question::SINGLE, [['Oui', TRUE, '', $yes], ['Peut-être', FALSE]], eQuestion: QuestionLib::getById($eQuestionSingle['id']))[0],
+				[(string)$eQuestionSingle['id'] => [(string)$no], (string)$eQuestionMultiple['id'] => [(string)$one]],
+				[(string)$eQuestionMultiple['id'] => [(string)$one]],
+			],
+			'question retirée' => [
+				fn() => $this->deleteQuestion($eQuestionMultiple['id']),
+				[(string)$eQuestionMultiple['id'] => [(string)$one]],
+				[],
+			],
+		];
+
+		$this->assertEquals([\ViewAction::class, NULL], $getAnswers($this->eUserReader, $cases['une seule réponse désormais'][1]), 'prémisse, la page ouverte envoie tant que rien ne change');
+
+		foreach($cases as $case => [$change, $opened, $reloaded]) {
+
+			$this->assertEquals([], $change(), $case.' : prémisse, l\'équipe l\'enregistre');
+
+			$state = $getState();
+
+			$this->assertEquals([\FailAction::class, 'Response::lesson.enrollment'], $getAnswers($this->eUserReader, $opened), $case.' : l\'envoi le dit');
+			$this->assertEquals([\NotAllowedAction::class, NULL], $getAnswers($this->eUserAdmin, $opened), $case.' : sans inscription, une erreur de droit');
+			$this->assertEquals($state, $getState(), $case.' : ni réponse ni tentative');
+
+			$this->assertEquals([\ViewAction::class, NULL], $getAnswers($this->eUserReader, $reloaded), $case.' : la page rechargée envoie');
+
+		}
+
+		$right = [(string)$eQuestionSingle['id'] => [(string)$yes]];
+
+		$eLesson = $this->getLesson($eLesson['id']);
+		$eLesson['validation'] = Lesson::DECLARED;
+		LessonLib::update($eLesson, ['validation']);
+
+		$state = $getState();
+
+		$this->assertEquals([\FailAction::class, 'learning\Response::lesson.enrollment'], $getAnswers($this->eUserReader, $right), 'quiz retiré : l\'envoi le dit');
+		$this->assertEquals($state, $getState(), 'quiz retiré : ni réponse ni tentative');
+		$this->assertTrue(AlertUi::getError('Response::lesson.enrollment', []) !== NULL, 'le refus a son message');
+
+		$this->setQuiz($eLesson, 100);
+
+		$this->assertEquals([\ViewAction::class, NULL], $getAnswers($this->eUserReader, $right), 'le quiz revenu, le même envoi passe');
+		$this->assertEquals([$state[0] + 1, ['attempts' => $state[1]['attempts'] + 1, 'score' => 100]], $getState(), 'et compte');
+
+		$this->assertEquals([\FailAction::class, 'Response::lesson.passed'], $getAnswers($this->eUserReader, $right), 'la leçon réussie garde sa phrase');
+
+		// Dépubliée, la leçon ne se lit plus : l'erreur passe avant l'état du quiz.
+		$eLesson = $this->getLesson($eLesson['id']);
+		$eLesson['validation'] = Lesson::DECLARED;
+		LessonLib::update($eLesson, ['validation']);
+
+		$eCourse = $this->getCourse($eCourse['id']);
+		$eCourse['status'] = Course::DRAFT;
+		CourseLib::update($eCourse, ['status']);
+
+		$this->assertEquals([\NotExpectedAction::class, NULL], $getAnswers($this->eUserReader, $right), 'une leçon que la personne ne lit plus reste une erreur');
 
 	}
 
@@ -596,6 +705,50 @@ class QuizTest extends LearningFixtureTest {
 		[, , $eLessonDraft] = $this->createQuiz(Course::DRAFT, 100);
 		$this->createQuestion($eLessonDraft, Question::SINGLE, ['Oui' => TRUE, 'Non' => FALSE]);
 		$this->assertEquals([], $this->deleteQuestion(QuestionLib::getByLesson($eLessonDraft)->first()['id']), 'la dernière d\'une formation en brouillon se supprime');
+
+	}
+
+	/**
+	 * Une question se supprime depuis son panneau, qui ne propose pas le geste que `QuestionLib::delete()`
+	 * refuserait : la dernière question d'un quiz qui valide sa leçon, sous une formation publiée.
+	 */
+	public function testDeletePanel(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$offers = function(int $id): bool {
+
+			$data = $this->executeView('learning/question:update', ['id' => (string)$id]);
+			$this->assertTrue($data instanceof \stdClass, 'le panneau se prépare ('.(is_string($data) ? $data : 'vue').')');
+
+			return str_contains(new QuestionUi()->update($data->e)->body, 'data-ajax="/learning/question:doDelete" post-id="'.$id.'"');
+
+		};
+
+		[, $eChapter, $eLesson] = $this->createQuiz(Course::PUBLISHED, 100);
+
+		$this->createQuestion($eLesson, Question::SINGLE, ['Oui' => TRUE, 'Non' => FALSE]);
+		$this->createQuestion($eLesson, Question::SINGLE, ['Vrai' => TRUE, 'Faux' => FALSE]);
+
+		[$first, $second] = QuestionLib::getByLesson($eLesson)->getIds();
+
+		$this->assertEquals([TRUE, TRUE], [$offers($first), $offers($second)], 'deux questions, chacune se supprime');
+
+		$this->deleteQuestion($first);
+
+		$this->assertFalse($offers($second), 'la dernière du quiz d\'une formation publiée ne le propose pas');
+
+		$eLessonDeclared = $this->getLesson($this->createLesson($eChapter, 'Leçon déclarée', 5)['id']);
+		$this->createQuestion($eLessonDeclared, Question::SINGLE, ['Oui' => TRUE, 'Non' => FALSE]);
+
+		$this->assertTrue($offers(QuestionLib::getByLesson($eLessonDeclared)->first()['id']), 'la dernière d\'une leçon déclarée se supprime');
+
+		[, , $eLessonDraft] = $this->createQuiz(Course::DRAFT, 100);
+		$this->createQuestion($eLessonDraft, Question::SINGLE, ['Oui' => TRUE, 'Non' => FALSE]);
+
+		$this->assertTrue($offers(QuestionLib::getByLesson($eLessonDraft)->first()['id']), 'la dernière d\'une formation en brouillon aussi');
 
 	}
 
@@ -976,7 +1129,8 @@ class QuizTest extends LearningFixtureTest {
 
 		EnrollmentLib::create($eEnrollment);
 
-		return $eEnrollment;
+		// Relue comme par `doAnswer` : une personne déjà inscrite garde sa ligne, que `create()` ne rend pas.
+		return EnrollmentLib::getByUserAndCourse($eUser, $eCourse);
 
 	}
 

@@ -277,10 +277,7 @@ class WebhookSendTest extends \dev\ApiTest {
 
 	}
 
-	/**
-	 * Un passage de la file sur l'envoi : les minutes de son report, ou NULL quand la tâche est finie.
-	 * `\queue\QueueLib::run()` annulerait la transaction du test sur un report.
-	 */
+	/** Un passage de la file sur l'envoi : les minutes de son report, ou NULL quand la tâche est finie. */
 	private function serve(\api\WebhookDelivery $e): ?int {
 
 		$eTask = new \queue\Task([

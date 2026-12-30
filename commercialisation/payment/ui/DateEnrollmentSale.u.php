@@ -4,6 +4,87 @@ namespace payment;
 class DateEnrollmentSaleUi {
 
 	/**
+	 * L'étape « Facturation » d'une place qu'une autre structure que le réseau vend
+	 * (`DateEnrollmentSaleLib::getPaymentUrl()`). L'adresse de retour après le paiement suit l'étape, que
+	 * l'arrivée contrôle par `Lime::isSameSite()`.
+	 */
+	public static function urlBilling(\learning\DateEnrollment $eDateEnrollment, ?string $redirectUrl): string {
+		return '/paiement/facturation?'.http_build_query(['token' => $eDateEnrollment['token']] + ($redirectUrl === NULL ? [] : ['redirect' => $redirectUrl]));
+	}
+
+	/**
+	 * L'étape « Facturation » : la facture de la place s'adresse à la personne ou à une entreprise, dont les
+	 * champs ne s'ouvrent que dans la tuile choisie. Une entreprise se propose d'abord par la structure au nom
+	 * de laquelle la personne s'inscrit, ou par la fiche que le vendeur tient déjà à son SIRET
+	 * (`DateEnrollmentSaleLib::getBillingCustomer()`), avec l'adresse électronique que l'annuaire donne pour ce SIRET.
+	 */
+	public function getBilling(\learning\DateEnrollment $eDateEnrollment, \selling\Customer $eCustomer, ?string $redirectUrl): string {
+
+		\Asset::css('main', 'onboarding.css');
+
+		$pro = (
+			$eDateEnrollment['structure']->notEmpty() or
+			$eDateEnrollment['structureName'] !== NULL
+		);
+
+		$form = new \util\FormUi();
+
+		$h = '<div class="util-block" style="max-width: 600px; margin: auto;">';
+
+			$h .= '<h2>'.s("Facturation").'</h2>';
+
+			$h .= $form->openAjax('/paiement/facturation:doBill');
+
+				$h .= $form->hidden('token', $eDateEnrollment['token']);
+
+				if($redirectUrl !== NULL) {
+					$h .= $form->hidden('redirect', $redirectUrl);
+				}
+
+				$fields = $form->dynamicGroup($eCustomer, 'commercialName*', function(\PropertyDescriber $d) {
+					$d->label = s("Raison sociale");
+				});
+				// Sans la recherche par SIRET de la fiche d'un client, dont le texte s'adresse au vendeur. Les champs marqués
+				// sont exigés par l'envoi (`DateEnrollmentSaleLib::bill()`) et non par le navigateur, qui bloquerait le choix à titre personnel
+				$fields .= $form->dynamicGroup($eCustomer, 'siret*', function(\PropertyDescriber $d) {
+					$d->label = s("SIRET");
+					$d->labelAfter = '';
+					$d->after = '';
+					unset($d->attributes['oninput'], $d->attributes['data-siret-scope']);
+				});
+				$fields .= $form->addressGroup(s("Adresse de facturation").\util\FormUi::asterisk(), 'invoice', $eCustomer);
+				$fields .= $form->dynamicGroup($eCustomer, 'electronicAddress', function(\PropertyDescriber $d) use($eCustomer) {
+					$d->labelAfter = '';
+					if($eCustomer['electronicAddressDirectory'] !== NULL) {
+						$d->default = fn() => $eCustomer['electronicAddressDirectory'];
+					}
+				});
+
+				$billed = ($eCustomer['siret'] === NULL)
+					? NULL
+					: s("La facture sera adressée à {name} · SIRET {siret}.", ['name' => encode($eCustomer['commercialName']), 'siret' => encode($eCustomer['siret'])]);
+
+				$h .= '<div class="onboarding-tiles">';
+					$h .= $form->radios('category', [\selling\Customer::PRIVATE => \selling\Customer::PRIVATE, \selling\Customer::PRO => \selling\Customer::PRO], $pro ? \selling\Customer::PRO : \selling\Customer::PRIVATE, [
+						'required' => TRUE,
+						'callbackRadioContent' => fn(string $category) => match($category) {
+							\selling\Customer::PRIVATE => \main\DesignUi::getOnboardingTile(s("À titre personnel"), s("La facture sera adressée à {name}.", ['name' => $eDateEnrollment->getName()])),
+							\selling\Customer::PRO => \main\DesignUi::getOnboardingTile(s("Au titre d'une entreprise"), $billed, $fields),
+						}
+					]);
+				$h .= '</div>';
+
+				$h .= '<div class="mt-2">'.$form->submit(s("Payer {value}", \util\TextUi::money($eDateEnrollment['paymentAmount'])), ['class' => 'btn btn-primary btn-lg']).'</div>';
+
+			$h .= $form->close();
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
 	 * Ce que la page de paiement de Stripe nomme pour une place : la formation et sa date, que le
 	 * stagiaire reconnait, plutôt que le numéro de la vente, qu'il n'a jamais vu.
 	 */
@@ -22,10 +103,10 @@ class DateEnrollmentSaleUi {
 	 * Au réseau, à la place de l'e-mail d'un paiement ordinaire (`LinkUi::getPaymentReceivedEmail()`),
 	 * quand une personne vient de régler sa place par un lien (`LinkLib::getStructureEmail()`),
 	 * en s'inscrivant ou par le lien que l'équipe lui a envoyé. L'inscription se dit dans son état
-	 * après le paiement, et la vente reste à un clic. Une place confirmée au-delà des places de la
+	 * après le paiement, et la vente reste à un clic quand elle est au réseau. Une place confirmée au-delà des places de la
 	 * date (`$over`), seule à appeler un geste du réseau, prend l'objet et le titre ; une ligne
 	 * annulée que le paiement confirme de nouveau (`$reactivated`) le dit dans le titre et le fait
-	 * « Inscription ». Les deux ne valent que pour une place confirmée, `getStructureEmail()` en juge.
+	 * « Inscription ». Les deux ne valent que pour une place confirmée, `LinkLib::getDateEnrollmentPaid()` en juge.
 	 */
 	public static function getPaidCommunityMail(\learning\DateEnrollment $eDateEnrollment, Link $eLink, bool $reactivated = FALSE, bool $over = FALSE): array {
 
@@ -53,19 +134,24 @@ class DateEnrollmentSaleUi {
 		}
 
 		$facts[s("Montant réglé")] = \util\TextUi::money($eLink['amountIncludingVat']);
-		$facts[s("Vente")] = s("<link>n°{value}</link>", [
-			'value' => encode($eSale['document']),
-			'link' => \main\MailSoftwareUi::linkTag(\Lime::getUrl().\selling\SaleUi::url($eSale)),
-		]);
+		// La vente d'une structure qui vend les places du réseau (`DateEnrollmentSaleLib::getSeller()`) ne s'ouvre pas depuis le réseau : son numéro reste, sans lien
+		if($eLink['structure']->is($eCourse['community'])) {
+			$facts[s("Vente")] = s("<link>n°{value}</link>", [
+				'value' => encode($eSale['document']),
+				'link' => \main\MailSoftwareUi::linkTag(\Lime::getUrl().\selling\SaleUi::url($eSale)),
+			]);
+		} else {
+			$facts[s("Vente")] = s("n°{value}", encode($eSale['document']));
+		}
 
 		if($over) {
 			$subject = s("{taken} places prises sur {seats} pour « {course} » {day}", $eDate->extracts(['taken', 'seats']) + [
-				'course' => $values['course'],
+				'course' => $eCourse['name'],
 				'day' => \learning\DateEnrollmentUi::getDayOn($eDateEnrollment),
 			]);
 			$heroTitle = s("Inscription confirmée au-delà des places");
 		} else {
-			$subject = s("{name} a réglé sa place pour « {course} »", $values);
+			$subject = s("{name} a réglé sa place pour « {course} »", ['name' => decode($values['name']), 'course' => $eCourse['name']]);
 			$heroTitle = $reactivated ? s("Inscription confirmée de nouveau") : s("Place réglée");
 		}
 
@@ -82,11 +168,14 @@ class DateEnrollmentSaleUi {
 
 	/**
 	 * Le retour de Stripe sur une place de formation : un titre qui dit l'état, ce qui est parti et ce
-	 * qui arrive ensuite, puis la carte de la date. Avant l'avis de paiement, la page dit seulement
-	 * qu'il n'est pas encore confirmé. Une place confirmée annonce l'e-mail s'il est parti, le rappel
-	 * d'avant la date s'il partira (`remindAhead`), et, sans e-mail, le compte où se connecter quand
-	 * l'adresse en a un (`accountExists`), ce que la page pose. Tout autre paiement reçu se dit
-	 * seulement transmis au réseau.
+	 * qui arrive ensuite, centrés comme la confirmation d'un achat en ligne, puis la carte de la date.
+	 * Avant l'avis de paiement, la page dit qu'il n'est pas encore confirmé et interroge son état
+	 * (`LinkUi::getPending()`) jusqu'à le recevoir ou jusqu'au délai de `PaymentLink`. Une
+	 * place confirmée annonce l'e-mail s'il est parti, le rappel d'avant la date s'il partira
+	 * (`remindAhead`), et, sans e-mail, le compte où se connecter quand l'adresse en a un
+	 * (`accountExists`), ce que la page pose. Tout autre paiement reçu se dit seulement transmis au
+	 * réseau. Une fois le paiement reçu, un bouton mène aux formations du réseau ; avant, seul son nom
+	 * y mène, pour ne pas détourner de l'attente.
 	 *
 	 * L'adresse de retour reste ouverte à qui la tient tant que le lien est payé, rien ne la fermant.
 	 * Elle montre le statut de la ligne, le lieu des séances, l'adresse où part l'e-mail, celle du
@@ -101,25 +190,39 @@ class DateEnrollmentSaleUi {
 		$eDate = $eDateEnrollment['date'];
 		$paid = ($eLink['status'] === Link::PAID);
 
-		$community = encode($eLink['sale']['structure']['name']);
+		// Le réseau de la formation, et non la structure de la vente, qui peut en vendre les places (`DateEnrollmentSaleLib::getSeller()`)
+		$community = encode($eDate['course']['community']['name']);
+		$urlList = \learning\DatePublicUi::urlList($eCommunity);
+		$back = '<a href="'.$urlList.'" class="btn btn-outline-primary">'.\Asset::icon('arrow-left').' '.s("Voir les formations du réseau").'</a>';
 		$band = '';
+		$next = '';
 		$after = '';
+
+		$icon = \Asset::icon('check-lg');
+		$success = FALSE;
+		$pending = '';
 
 		if($paid === FALSE) {
 
-			$title = s("Paiement pas encore confirmé");
-			$text = '<p>'.s("Ne payez pas une seconde fois. Actualisez la page dans un instant.").'</p>';
-			$text .= '<p><a href="'.encode($eLink['urlPublic']).'" class="btn btn-outline-primary">'.s("Actualiser la page").'</a></p>';
+			$pending = new LinkUi()->getPending(
+				$eLink,
+				s("Votre paiement n'a pas encore été confirmé par Stripe"),
+				s("Vous verrez ici votre place réservée dès que Stripe aura répondu. Ne retentez pas un paiement pour le moment."),
+				s("Actualisez la page dans quelques minutes et ne retentez pas un paiement pour le moment.")
+			);
 
 		} else if($eDate['status'] === \learning\Date::CANCELED) {
 
+			$icon = \Asset::icon('exclamation-circle');
 			$title = s("Paiement reçu, date annulée");
-			$text = '<p>'.s("Cette date n'a plus lieu, et {community} est prévenu de votre paiement.", ['community' => $community]).'</p>';
+			$text = '<p>'.s("Cette date n'a plus lieu, et le réseau {community} est prévenu de votre paiement.", ['community' => $community]).'</p>';
+			$next = $back;
 			$band = '<div class="util-deck-band util-deck-band-state">'.s("Annulée").'</div>';
 
 		} else if($eDateEnrollment['status'] === \learning\DateEnrollment::CONFIRMED) {
 
-			$title = s("Paiement reçu, place réservée");
+			$success = TRUE;
+			$title = s("Votre inscription est confirmée");
 
 			$lines = [];
 
@@ -128,47 +231,65 @@ class DateEnrollmentSaleUi {
 				$email = $eDateEnrollment->getEmail();
 
 				$lines[] = ($email === NULL)
-					? s("Vous avez reçu un e-mail de confirmation.")
-					: s("Vous avez reçu un e-mail de confirmation à {email}.", ['email' => '<b class="text-break">'.encode($email).'</b>']);
+					? s("Votre paiement est reçu et vous avez reçu un e-mail de confirmation.")
+					: s("Votre paiement est reçu et vous avez reçu un e-mail de confirmation à {email}.", ['email' => '<b class="text-break">'.encode($email).'</b>']);
 
-			} else if(
-				$eDateEnrollment['accountExists'] and
-				$eDateEnrollment->getEmail() !== NULL
-			) {
-				$after = $this->getAccountCard($eDateEnrollment, $eCommunity);
+			} else {
+
+				$lines[] = s("Votre paiement est reçu.");
+
+				if(
+					$eDateEnrollment['accountExists'] and
+					$eDateEnrollment->getEmail() !== NULL
+				) {
+					$after = $this->getAccountCard($eDateEnrollment, $eCommunity);
+				}
+
 			}
 
 			if($eDateEnrollment['remindAhead']) {
 				$lines[] = \learning\DateEnrollmentUi::getRemindAhead();
 			}
 
-			$text = ($lines === []) ? '' : '<p>'.implode('<br/>', $lines).'</p>';
+			if($eDateEnrollment['levelAsked']) {
+				$after .= \learning\DatePublicUi::getLevelAsked($eDateEnrollment, '/reseau/'.$eCommunity['fqn'].'/formations/'.$eDate['id']);
+			}
+
+			$text = '<p>'.implode('<br/>', $lines).'</p>';
+			$next = $back;
 
 		} else {
 
 			$title = s("Paiement reçu");
-			$text = '<p>'.s("{community} est prévenu de votre paiement.", ['community' => $community]).'</p>';
+			$text = '<p>'.s("Le réseau {community} est prévenu de votre paiement.", ['community' => $community]).'</p>';
+			$next = $back;
 
 		}
 
-		$h = '<div class="mt-4" style="max-width: 600px;">';
+		// La confirmation d'un achat en ligne : l'état centré en tête de la colonne, puis ce qui a été acheté
+		$h = '<div class="util-page-public util-stack mt-4">';
 
-			$h .= '<h2>'.$title.'</h2>';
-			$h .= $text;
-
-			$h .= '<div class="mt-2">';
-				$h .= '<div class="util-deck mb-1">';
-					$h .= \main\DesignUi::getDeckHeadVisual(
-						\util\DateUi::calendar($eDate['startAt']),
-						encode($eDate['course']['name']),
-						\learning\DateUi::getDays($eDate).'<br/>'.\learning\DateUi::getLine($eDate),
-						more: '<div class="util-deck-figures">'.\main\DesignUi::getDeckFigure(s("Réseau"), $community).\main\DesignUi::getDeckFigure($paid ? s("Montant réglé") : s("Montant"), \util\TextUi::money($eLink['amountIncludingVat'])).'</div>'
-					);
-					$h .= $band;
+			if($paid) {
+				$h .= '<div class="text-center">';
+					$h .= '<h2'.($success ? ' class="color-success"' : '').'>'.$icon.' '.$title.'</h2>';
+					$h .= $text;
 				$h .= '</div>';
+			} else {
+				$h .= $pending;
+			}
+
+			$h .= '<div class="util-deck">';
+				$h .= \main\DesignUi::getDeckHeadVisual(
+					\util\DateUi::calendar($eDate['startAt']),
+					encode($eDate['course']['name']),
+					\learning\DateUi::getDays($eDate).'<br/>'.\learning\DateUi::getLine($eDate),
+					more: '<div class="util-deck-figures">'.\main\DesignUi::getDeckFigure(s("Réseau"), '<a href="'.$urlList.'">'.$community.'</a>').\main\DesignUi::getDeckFigure($paid ? s("Montant réglé") : s("Montant"), \util\TextUi::money($eLink['amountIncludingVat'])).'</div>'
+				);
+				$h .= $band;
 			$h .= '</div>';
 
 			$h .= $after;
+			$h .= ($next === '') ? '' : '<div class="text-center">'.$next.'</div>';
 
 		$h .= '</div>';
 
@@ -187,7 +308,7 @@ class DateEnrollmentSaleUi {
 		$h = '<p>'.s("Connectez-vous avec l'adresse {email} pour voir votre inscription.", ['email' => '<b class="text-break">'.encode($eDateEnrollment->getEmail()).'</b>']).'</p>';
 		$h .= '<a href="'.\learning\DatePublicUi::urlLogin($eCommunity, $eDateEnrollment['date']).'" class="btn btn-outline-primary">'.s("Voir mon inscription").'</a>';
 
-		return \main\DesignUi::getAccentCard('info', NULL, s("Vous avez déjà un compte"), $h, margin: 'mt-2');
+		return \main\DesignUi::getAccentCard('info', NULL, s("Vous avez déjà un compte"), $h, margin: '');
 
 	}
 
@@ -249,9 +370,9 @@ class DateEnrollmentSaleUi {
 		$eCourse = $eDate['course'];
 
 		return \main\MailSoftwareUi::format(
-			s("Paiement à vérifier pour « {value} »", encode($eCourse['name'])),
+			s("Paiement à vérifier pour « {value} »", $eCourse['name']),
 			heroTitle: s("Paiement à vérifier"),
-			heroText: s("Un paiement est arrivé pour {name}, qui n'avait pas terminé son inscription à la formation « {course} ». Cette inscription ne figure pas dans la liste des inscrits, et elle n'a pas changé. Vérifiez la vente.", [
+			heroText: s("Un paiement est arrivé pour {name}, qui n'avait pas terminé son inscription à la formation « {course} ». Son inscription reste hors de la liste des inscrits. Vérifiez la vente.", [
 				'name' => $eDateEnrollment->getName(),
 				'course' => encode($eCourse['name']),
 			]),
@@ -261,6 +382,46 @@ class DateEnrollmentSaleUi {
 			buttonLabel: s("Voir la vente"),
 			buttonUrl: \Lime::getUrl().\selling\SaleUi::url($eSale)
 		);
+
+	}
+
+	/**
+	 * Au salon des formations de l'équipe, un paiement reçu pour une place (`DateEnrollmentSaleLib::announce()`).
+	 * Le salon est chez un tiers : ni la personne ni une structure n'y sont nommées, les liens mènent à elles.
+	 * Un paiement qui ne règle pas la place (`$paid` faux) ou dont l'inscription n'est pas confirmée (`$taken` faux)
+	 * mène aussi à la vente : une ligne restée partie payer ne paraît pas dans la liste des inscrits. Le numéro de la
+	 * vente, qui dit combien le vendeur en a faites, ne s'écrit pas.
+	 *
+	 * @return array{0: string, 1: array} contenu et blocs enrichis, au format de `\communication\TeamChannelLib::send()`
+	 */
+	public static function getPaymentAnnounce(\learning\Date $eDate, \selling\Sale $eSale, bool $paid, bool $taken): array {
+
+		$fields = [
+			['name' => s("Date"), 'value' => \learning\DateUi::getDays($eDate), 'inline' => TRUE],
+			['name' => s("Montant réglé"), 'value' => \util\TextUi::money($eSale['paymentAmount']), 'inline' => TRUE],
+		];
+
+		$unmatched = ($paid === FALSE or $taken === FALSE);
+
+		if($unmatched) {
+			$content = '🎓 '.s("Nouveau paiement pour une formation")."\n";
+			$content .= $paid ?
+				s("L'inscription n'est pas confirmée, vérifiez-la ainsi que la vente.") :
+				s("Le montant réglé n'est pas le prix de la place, vérifiez la vente et l'inscription.");
+			$fields[] = ['name' => s("Vente"), 'value' => '['.s("Voir la vente").']('.\Lime::getUrl().\selling\SaleUi::url($eSale).')', 'inline' => TRUE];
+		} else {
+			$content = '🎓 '.s("Nouvelle inscription réglée pour une formation");
+		}
+
+		return [
+			$content,
+			[[
+				'title' => $eDate['course']['name'],
+				'url' => \Lime::getUrl().\learning\DateEnrollmentUi::urlList($eDate),
+				'color' => $unmatched ? 15105570 : 5763719,
+				'fields' => $fields,
+			]],
+		];
 
 	}
 

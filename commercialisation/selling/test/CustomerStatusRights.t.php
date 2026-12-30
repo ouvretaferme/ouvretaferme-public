@@ -9,7 +9,8 @@ namespace selling;
  * et un vendeur sans la gestion désactivait en lot ce que l'interrupteur lui refusait à l'unité. Ce
  * test tient les deux routes face aux deux rôles, puis l'écran face aux routes : l'interrupteur, le
  * lot, le plateau de la liste au téléphone et les actions complémentaires de la liste n'offrent au vendeur que ce que
- * ses routes acceptent.
+ * ses routes acceptent. « Facturer les ventes » suit la même règle, pour le vendeur comme pour un point de vente, dont
+ * les ventes ne se facturent pas.
  *
  * Le vendeur est le rôle « Salarié » que `RoleLib::createForStructure()` pose sur une ferme : la
  * vente sans l'administration. Le membre connecté est posé dans le cache de `MemberLib` par
@@ -91,6 +92,10 @@ class CustomerStatusRightsTest extends \catalog\CatalogFixtureTest {
 	 * échouer l'assertion au lieu d'interrompre le fichier.
 	 */
 	private function post(string $path, array $input): string {
+		return $this->play('POST', $path, $input);
+	}
+
+	private function play(string $method, string $path, array $input): string {
 
 		// HttpRoute pose LIME_URL, pas le lanceur de tests
 		if(defined('LIME_URL') === FALSE) {
@@ -99,10 +104,10 @@ class CustomerStatusRightsTest extends \catalog\CatalogFixtureTest {
 
 		$requestMethod = new \ReflectionProperty(\Route::class, 'requestMethod');
 		$requestMethodInitial = $requestMethod->getValue();
-		$requestMethod->setValue(NULL, 'POST');
+		$requestMethod->setValue(NULL, $method);
 
 		[$getInitial, $postInitial, $requestInitial] = [$_GET, $_POST, $_REQUEST];
-		[$_GET, $_POST, $_REQUEST] = [[], $input, $input];
+		[$_GET, $_POST, $_REQUEST] = ($method === 'POST') ? [[], $input, $input] : [$input, [], $input];
 
 		$data = new \stdClass();
 		$data->eUserOnline = \user\ConnectionLib::getOnline();
@@ -232,6 +237,44 @@ class CustomerStatusRightsTest extends \catalog\CatalogFixtureTest {
 		$this->assertTrue(str_contains($this->getCustomersHeader(walletInMenu: FALSE), $urlWallet), 'les actions complémentaires de la liste offrent les cagnottes au gérant');
 		$this->assertFalse(str_contains($this->getCustomersHeader(walletInMenu: FALSE), 'dropdown-list-unstyled'), 'le titre de la liste porte un menu de pages');
 		$this->assertFalse(str_contains($this->getCustomersHeader(walletInMenu: TRUE), $urlWallet), 'les cagnottes au menu Commercialisation ne sont pas offertes une seconde fois');
+
+	}
+
+	/** « Facturer les ventes », sur la fiche et dans la liste, ne se montre que si sa page s'ouvre. */
+	public function testTheInvoiceLinkIsShownWhenItsPageOpens(): void {
+
+		$eCustomerIndividual = CustomerLib::getById($this->getCustomer()['id']);
+		$eCustomerCollective = CustomerLib::getById($this->getCustomerOther()['id']);
+
+		$this->assertFalse($eCustomerIndividual['destination'] === Customer::COLLECTIVE, 'témoin : le premier client n\'est pas un point de vente');
+		$this->assertEquals(Customer::COLLECTIVE, $eCustomerCollective['destination'], 'témoin : le second est un point de vente');
+
+		$this->connectAs(admin: TRUE);
+
+		$this->assertInvoiceLink($eCustomerIndividual, TRUE, 'ViewAction', 'le gérant, pour un client');
+		$this->assertInvoiceLink($eCustomerCollective, FALSE, 'NotExpectedAction', 'le gérant, pour un point de vente');
+
+		$this->connectAs(admin: FALSE);
+
+		$this->assertInvoiceLink($eCustomerIndividual, FALSE, 'NotAllowedAction', 'le vendeur, pour un client');
+
+	}
+
+	private function assertInvoiceLink(Customer $eCustomer, bool $shown, string $action, string $label): void {
+
+		$eCustomer['invite'] = CustomerInviteLib::getByCustomer($eCustomer);
+
+		$link = 'href="/selling/invoice:createCollection?customer='.$eCustomer['id'].'"';
+
+		$actions = new CustomerUi()->getActions($eCustomer);
+		$menu = new \ReflectionMethod(CustomerUi::class, 'getUpdate')->invoke(new CustomerUi(), $eCustomer);
+
+		foreach(['fiche' => $actions, 'liste' => $menu] as $screen => $html) {
+			$this->assertTrue(str_contains($html, '/selling/sale:create?'), 'témoin : '.$label.', la '.$screen.' offre « Saisir une vente »');
+			$this->assertEquals($shown, str_contains($html, $link), $label.', « Facturer les ventes » dans la '.$screen);
+		}
+
+		$this->assertEquals($action, $this->play('GET', 'selling/invoice:createCollection', ['customer' => (string)$eCustomer['id']]), $label.', la page de la facturation');
 
 	}
 

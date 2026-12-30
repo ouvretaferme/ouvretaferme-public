@@ -65,6 +65,8 @@ new \hr\PresencePage(function($data) {
 
 		\hr\PresenceLib::create($e);
 
+		$fw->validate();
+
 		throw new BackAction('hr', 'Presence::created');
 
 	});
@@ -99,12 +101,14 @@ new \hr\PresencePage(fn($data) => \structure\StructureLib::load($data))
 		$data->e['isKeptByHr'] = \hr\PresenceLib::isKeptByHr($data->e);
 
 		// Ce que le panneau annonce avant de raccourcir ou d'effacer la période : la dernière fin d'absence qu'elle couvre,
-		// qu'un jour de départ plus tôt couperait, et le nombre d'absences qu'elle porte. RH fermée, un tel départ est
-		// refusé (`PresenceLib::update()`) : le panneau n'en demande pas confirmation, le refus le dit.
+		// qu'un jour de départ plus tôt couperait, le premier début d'absence, qu'un jour d'arrivée plus tard couperait,
+		// et le nombre d'absences qu'elle porte. RH fermée, un tel changement est refusé (`PresenceLib::update()`) : le
+		// panneau n'en demande pas confirmation, le refus le dit.
 		$cAbsence = \hr\AbsenceLib::getByPresence($data->e);
 
 		$data->e['absences'] = $cAbsence->count();
 		$data->e['absenceUntil'] = NULL;
+		$data->e['absenceFrom'] = NULL;
 
 		if(
 			$cAbsence->notEmpty() and
@@ -112,6 +116,7 @@ new \hr\PresencePage(fn($data) => \structure\StructureLib::load($data))
 		) {
 
 			$data->e['absenceUntil'] = substr(max($cAbsence->getColumn('to')), 0, 10);
+			$data->e['absenceFrom'] = max(substr(min($cAbsence->getColumn('from')), 0, 10), $data->e['from']);
 
 			// Une absence qui déborde sur une période suivante y garde ses jours, et ne perd que ceux de celle-ci.
 			if($data->e['to'] !== NULL) {

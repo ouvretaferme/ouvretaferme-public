@@ -20,7 +20,7 @@ Plant adulte en pleine saison au potager, de la formation des pommes (fin d'ét�
 - **Chou kale, chou cavalier** : tige haute à bouquet de feuilles, mais la tige est nue (cicatrices de feuilles). Seule la colonne de billes l'en sépare.
 
 ## Couleurs (quatre au plus)
-- Clair : `#c3da8a`, les pommes (vert pâle, jaunâtre).
+- Clair : `#a9cf5c`, les pommes (vert tendre) ; `#c9d9a0`, leur base et la côte des feuilles (vert pâle, jaunâtre).
 - Moyen : `#6f9174`, la tige (vert grisé).
 - Sombre : `#476f68`, les feuilles (vert bleuté, glauque).
 
@@ -33,3 +33,10 @@ Plant adulte en pleine saison au potager, de la formation des pommes (fin d'ét�
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une quarantaine de pixels de haut.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des billes clairsemées et des feuilles éparses le long de la tige.
+- Trait retenu : vingt pommes serrées en spirale, plus grosses vers le bas, sous un parasol de sept feuilles à côte claire.
+- Couleurs : inchangées.
+- Triangles 251 avant, 265 après, maximum 300.
+- Source : cette fiche, aucune photo mesurée.

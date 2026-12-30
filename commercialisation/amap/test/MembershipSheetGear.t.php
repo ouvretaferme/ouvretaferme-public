@@ -2,7 +2,7 @@
 namespace amap;
 
 /**
- * La roue de chaque adhésion dans « Son adhésion », sur la fiche de l'adhérent (`MembershipUi::getHistory()`),
+ * La roue de chaque adhésion dans « Adhésions », sur la fiche de l'adhérent (`MembershipUi::getHistory()`),
  * qui porte les gestes de la vue « Toutes » de l'ancienne page Cotisations sur les adhésions autres que
  * l'adhésion retenue par la liste.
  *

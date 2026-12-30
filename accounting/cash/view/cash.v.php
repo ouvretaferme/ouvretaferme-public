@@ -1,6 +1,6 @@
 <?php
 new AdaptativeView('create', function($data, PanelTemplate $t) {
-	return new \cash\CashUi()->create($data->e);
+	return new \cash\CashUi()->create($data->e, $data->cCashflowTransfer, $data->eTransactionReconciliable);
 });
 
 new AdaptativeView('update', function($data, PanelTemplate $t) {
@@ -32,7 +32,7 @@ new AdaptativeView('updateBalance', function($data, PanelTemplate $t) {
 });
 
 new AdaptativeView('updateProofStatus', function($data, PanelTemplate $t) {
-	return new \proof\ProofUi()->updateProofStatus($data->e);
+	return new \proof\ProofUi()->updateProofStatus($data->e, $data->hasVat);
 });
 
 new JsonView('computeBalance', function($data, AjaxTemplate $t) {

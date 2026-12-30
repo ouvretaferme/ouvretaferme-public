@@ -49,7 +49,7 @@ class CourseStartUi {
 
 		if($eStructure->isNetwork()) {
 
-			$content = '<p>'.s("Créez ici les formations du réseau, en présentiel, en visio ou en ligne, et proposez-les à ses membres. Vos leçons et vos quiz en ligne se suivent au rythme de chacun.").'</p>';
+			$content = '<p>'.s("Créez ici les formations du réseau, en présentiel, en visio ou en ligne, et proposez-les à ses membres. Les stagiaires suivent vos leçons et vos quiz en ligne à leur rythme.").'</p>';
 			$tools = [
 				['calendar-check', s("Les dates et les inscriptions"), s("Vos dates publiées sur une page publique ou sur votre site, et les inscriptions reçues ici"), 'settings'],
 				['person-check', s("La présence"), s("La présence pointée après chaque date et les attestations envoyées par e-mail"), 'settings'],
@@ -70,7 +70,7 @@ class CourseStartUi {
 			word: s("formations"),
 			content: $content,
 			buttons: '<a href="/learning/course:create?community='.$eStructure['id'].'" class="btn btn-primary btn-xl">'.s("Créer une première formation").'</a>',
-			friend: 'poussin',
+			friend: 'tableau-formation',
 			tools: $tools,
 			toolsLayout: 'cards',
 			friendAbove: TRUE
@@ -208,7 +208,7 @@ class CourseStartUi {
 			$h .= $form->hidden('etape', 'formation');
 		}
 
-			$h .= '<h2>'.s("Comment se suit la formation ?").'</h2>';
+			$h .= '<h2>'.s("Comment les stagiaires suivent-ils la formation ?").'</h2>';
 
 			$types = [Course::ONSITE, Course::REMOTE, Course::ONLINE];
 
@@ -219,7 +219,7 @@ class CourseStartUi {
 				]);
 			$h .= '</div>';
 
-			$h .= $this->getFooter($form->submit(s("Continuer").' '.\Asset::icon('arrow-right'), ['class' => 'btn btn-primary']));
+			$h .= $this->getFooter($form->submit(s("Présenter la formation").' '.\Asset::icon('arrow-right'), ['class' => 'btn btn-primary']));
 
 		$h .= $form->close();
 
@@ -238,7 +238,7 @@ class CourseStartUi {
 		if($eCourse->exists()) {
 			$h = $form->openAjax('/learning/course:doUpdateStart', ['class' => 'onboarding-step is-current']);
 			$h .= $form->hidden('id', $eCourse);
-			$submit = s("Continuer").' '.\Asset::icon('arrow-right');
+			$submit = (($eCourse->isNetwork() and $eCourse['type'] !== Course::ONLINE) ? s("Passer à la première date") : s("Passer au premier module")).' '.\Asset::icon('arrow-right');
 		} else {
 			$h = $form->openAjax('/learning/course:doCreate', ['class' => 'onboarding-step is-current']);
 			if($eCourse->isTeam() === FALSE) {
@@ -498,8 +498,8 @@ class CourseStartUi {
 		}
 
 		[$question, $answer] = match($step) {
-			'date' => [s("Une date suffit pour commencer."), s("Vous ajoutez les suivantes depuis la formation.")],
-			'module' => [s("Des titres suffisent."), s("Chaque leçon s'écrit ensuite depuis la formation, dans l'ordre que vous voulez.")],
+			'date' => [s("Une date suffit pour commencer."), s("Vous ajouterez les suivantes ensuite.")],
+			'module' => [s("Des titres suffisent."), s("Vous écrirez chaque leçon ensuite, dans l'ordre que vous voulez.")],
 		};
 
 		return '<div class="util-card onboarding-tip">'.\Asset::icon('info-circle').'<div><b>'.$question.'</b> '.$answer.'</div></div>';

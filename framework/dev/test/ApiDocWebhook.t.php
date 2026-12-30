@@ -207,6 +207,64 @@ class ApiDocWebhookTest extends \Test {
 	}
 
 	/**
+	 * Le sommaire d'endpoints/README.md sur une spécification réduite : chaque ressource mène à sa page et chaque
+	 * route à son ancre, telles que GitBook les publie. Les deux ancres sont celles relevées le 2026-11-25 dans la
+	 * page des notes, et la même méthode les calcule pour la liste. Une ressource et un groupe s'affichent, comme leur
+	 * adresse se forme, par le libellé de leur page et non par le nom de leur tag, l'adresse sans l'apostrophe, et
+	 * une ressource sans groupe vient en tête de son domaine. Un résumé qui porte du HTML ou la fin du bloc dépliant
+	 * sort échappé, et la page se relit à l'identique.
+	 */
+	public function testReadmeLinksResourcesAndRoutes(): void {
+
+		$this->assertEquals('get-notelist', ApiDocLib::getRouteAnchor('GET', '/noteList'));
+		$this->assertEquals('put-note-id-pinned', ApiDocLib::getRouteAnchor('PUT', '/note/{id}/pinned'));
+
+		$spec = [
+			'tags' => [
+				['name' => 'Général', 'x-displayName' => 'Général'],
+				['name' => 'Notes et carnets', 'x-displayName' => 'Notes et carnets', 'x-parent' => 'Général'],
+				['name' => 'Notes', 'x-displayName' => 'Notes', 'x-parent' => 'Notes et carnets', 'x-page-description' => 'Les notes de la structure.'],
+				['name' => 'Production', 'x-displayName' => 'Production'],
+				['name' => 'Outils de caisse', 'x-displayName' => 'Outils', 'x-parent' => 'Production'],
+				['name' => 'Ventes en caisse', 'x-displayName' => 'Ventes', 'x-parent' => 'Outils de caisse', 'x-page-description' => 'Les ventes.'],
+				['name' => 'Compteurs d\'eau', 'x-displayName' => 'Compteurs d\'eau', 'x-parent' => 'Production', 'x-page-description' => 'Les compteurs.'],
+			],
+			'paths' => [
+				'/noteList' => ['get' => ['tags' => ['Notes'], 'summary' => 'Lister les notes']],
+				'/note/{id}/pinned' => ['put' => ['tags' => ['Notes'], 'summary' => 'Épingler une note']],
+				'/note/{id}' => ['delete' => ['tags' => ['Notes'], 'summary' => 'Supprimer une note'], 'get' => ['tags' => ['Notes'], 'summary' => 'Lire une note']],
+				'/sale/{id}' => ['get' => ['tags' => ['Ventes en caisse'], 'summary' => 'Lire l\'a | b <script></details> & c']],
+				'/waterMeterList' => ['get' => ['tags' => ['Compteurs d\'eau'], 'summary' => 'Lister les compteurs']],
+			],
+		];
+
+		$notes = ApiDocLib::DOC_URL.'/endpoints/general/notes-et-carnets/notes';
+		$sales = ApiDocLib::DOC_URL.'/endpoints/production/outils/ventes';
+		$meters = ApiDocLib::DOC_URL.'/endpoints/production/compteurs-deau';
+
+		$expected = "<details>\n\n<summary>Général</summary>\n\n### Notes et carnets\n\n".
+			"* [**Notes**](".$notes."). Les notes de la structure.\n".
+			"  * [`GET /note/{id}`](".$notes."#get-note-id) Lire une note\n".
+			"  * [`DELETE /note/{id}`](".$notes."#delete-note-id) Supprimer une note\n".
+			"  * [`PUT /note/{id}/pinned`](".$notes."#".ApiDocLib::getRouteAnchor('PUT', '/note/{id}/pinned').") Épingler une note\n".
+			"  * [`GET /noteList`](".$notes."#".ApiDocLib::getRouteAnchor('GET', '/noteList').") Lister les notes\n\n</details>\n\n".
+			"<details>\n\n<summary>Production</summary>\n\n".
+			"* [**Compteurs d'eau**](".$meters."). Les compteurs.\n".
+			"  * [`GET /waterMeterList`](".$meters."#get-watermeterlist) Lister les compteurs\n\n### Outils\n\n".
+			"* [**Ventes**](".$sales."). Les ventes.\n".
+			"  * [`GET /sale/{id}`](".$sales."#get-sale-id) Lire l'a | b &lt;script&gt;&lt;/details&gt; &amp; c\n\n</details>\n\n";
+
+		$content = $this->getPage('Ressources disponibles', "<details>\n\n<summary>Ancien</summary>\n\n* **Notes**. Ancien.\n\n</details>\n");
+
+		$update = fn(string $path) => ApiDocLib::updateReadme($path, $spec);
+		$first = $this->update($update, $content);
+
+		$this->assertEquals("# Page\n\nLa prose qui précède.\n\n## Ressources disponibles\n\n".$expected."## Suite\n\nLa fin de la page.\n", $first);
+		$this->assertEquals($first, $this->update($update, $first), 'Une seconde génération rend la même page');
+
+	}
+
+	/**
 	 * Une erreur de PCRE arrête la génération et laisse la page rédigée telle quelle : preg_replace_callback()
 	 * rend alors NULL, que file_put_contents() écrirait comme une page vide. Le sommaire d'endpoints/README.md,
 	 * réécrit de la même façon par updateReadme(), est éprouvé avec les trois tables.
@@ -219,7 +277,7 @@ class ApiDocWebhookTest extends \Test {
 	public function testPcreErrorLeavesThePageIntact(): void {
 
 		$updates = $this->getBlocks() + [
-			'Ressources disponibles' => fn(string $path) => ApiDocLib::updateReadme($path, ['components' => ['schemas' => []]]),
+			'Ressources disponibles' => fn(string $path) => ApiDocLib::updateReadme($path, ['tags' => [], 'paths' => []]),
 		];
 
 		$backtrackLimit = ini_get('pcre.backtrack_limit');

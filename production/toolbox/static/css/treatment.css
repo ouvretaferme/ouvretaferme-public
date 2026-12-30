@@ -1,55 +1,134 @@
-/* La ligne sous les onglets : « Nouveau traitement » à gauche, la loupe et « Télécharger » à droite.
-   `util-action` la replie sous 575px sans rien masquer ; l'écart entre les deux groupes, qu'il ne
-   règle qu'à 0.25rem, est porté à celui des boutons. */
-.treatment-tools {
-	gap: 0.5rem;
-	margin-bottom: 1rem;
-}
-
-.treatment-tools-aside {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-}
-
-.treatment-decks {
-	display: grid;
-	gap: 1rem;
+.treatment-months {
 	margin-top: 1.5rem;
 }
 
-.treatment-reprise-buttons {
+/* Les boutons sous une phrase du registre : la reprise d'un matériel, et sous la culture d'une ligne du carnet
+   filtré, ce qui lui manque pour le registre, nommé avant son bouton et centré sur lui. Les rangées qui passent à la
+   ligne s'écartent davantage que deux boutons voisins. */
+.treatment-buttons {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.5rem;
-	margin-top: 0.5rem;
+	align-items: center;
+	gap: var(--space-sm) var(--space-xs);
+	margin-top: var(--space-xs);
 }
 
 /*
- * Les colonnes d'un traitement s'alignent d'une ligne à l'autre et d'un produit à l'autre, comme un
- * tableau : le produit, puis la quantité et la surface alignées à droite. Les deux classes passent
- * devant le `display: flex` de `.util-deck-row`, dont la feuille peut se charger après celle-ci en
- * navigation ajax.
+ * Au bureau, chaque mois est un bloc, son nom et son compte en tête, et ses traitements s'y alignent en colonnes d'une
+ * ligne à l'autre et d'un bloc à l'autre, comme un tableau : le jour, la culture, le produit, puis la quantité et la
+ * surface alignées à droite. Ce qui manque se range sous la culture, sans décaler les autres colonnes. Au téléphone, le
+ * mois est un groupe de la liste et le traitement un rang de deux rangées, que disposent util-table-stack-compact et
+ * util-list-cards : ces règles s'arrêtent donc à 768 px.
  */
-.util-deck-row.treatment-row {
-	display: grid;
-	grid-template-columns: auto 8.5rem minmax(0, 1fr) 10rem 6rem 7.5rem auto;
-	align-items: center;
-	gap: 0.5rem;
-}
+@media (min-width: 768px) {
 
-/* Sans le droit d'écrire, la ligne n'a pas de case : sa colonne sort de la grille, sinon le jour y
-   serait placé par le placement automatique. */
-.util-deck-row.treatment-row.treatment-row-read {
-	grid-template-columns: 8.5rem minmax(0, 1fr) 10rem 6rem 7.5rem auto;
-}
+	.treatment-months {
+		display: grid;
+		gap: var(--space-md);
+	}
 
-/* Toute la hauteur de la ligne coche : la case seule ferait une cible de 1 rem au doigt. */
-.treatment-row-select {
-	align-self: stretch;
-	display: flex;
-	align-items: center;
-	cursor: pointer;
+	.treatment-month {
+		--background-odd: transparent;
+		--background-even: transparent;
+		background-color: var(--background-surface);
+	}
+
+	.treatment-month > .treatment-month-title {
+		padding-top: 1rem;
+		border-bottom: 1px solid var(--border-light);
+		font-family: inherit;
+		font-size: inherit;
+	}
+
+	.treatment-month > .treatment-row {
+		--treatment-select: 1.1rem;
+		display: grid;
+		/* La première colonne a la largeur d'une case : sa cible, plus large, déborde sur le retrait de la ligne. */
+		grid-template-columns: var(--treatment-select) 8.5rem minmax(0, 1fr) 10rem 6rem 7.5rem auto;
+		/* La culture et ce qui lui manque se centrent ensemble, entre deux rangées qui prennent la hauteur qui reste. */
+		grid-template-rows: 1fr auto auto 1fr;
+		grid-template-areas:
+			"select date . product quantity area actions"
+			"select date culture product quantity area actions"
+			"select date missing product quantity area actions"
+			"select date . product quantity area actions";
+		column-gap: 0.5rem;
+		row-gap: 0;
+	}
+
+	.treatment-month > .treatment-row + .treatment-row {
+		border-top: 1px solid var(--border);
+	}
+
+	/* Sans le droit d'écrire, la ligne n'a pas de case : sa colonne sort de la grille. */
+	.treatment-month > .treatment-row-read {
+		grid-template-columns: 8.5rem minmax(0, 1fr) 10rem 6rem 7.5rem auto;
+		grid-template-areas:
+			"date . product quantity area actions"
+			"date culture product quantity area actions"
+			"date missing product quantity area actions"
+			"date . product quantity area actions";
+	}
+
+	.treatment-month > .treatment-row > * {
+		padding: 0;
+	}
+
+	/* La cible a la hauteur de la ligne, retraits exclus, sans déborder sur ses voisines. À droite, elle s'arrête au jour,
+	   dont la semaine se touche aussi : ce qu'elle perd de ce côté passe en retrait de l'autre, et la case garde sa place. */
+	.treatment-month > .treatment-row > .treatment-row-select {
+		grid-area: select;
+		justify-self: start;
+		min-width: calc(var(--touch-target) / 2 + var(--treatment-select));
+		min-height: 0;
+		margin-block: 0;
+		padding-left: calc(var(--touch-target) / 2 - var(--treatment-select));
+	}
+
+	.treatment-row-date {
+		grid-area: date;
+	}
+
+	.treatment-row-vignette,
+	.treatment-row-culture {
+		grid-area: culture;
+	}
+
+	.treatment-month > .treatment-row > .treatment-row-vignette:not(:empty) + .treatment-row-culture {
+		padding-left: calc(2rem + 0.5rem);
+	}
+
+	.treatment-row-missing {
+		grid-area: missing;
+	}
+
+	/* Ses trois valeurs prennent chacune leur colonne. */
+	.treatment-row-application {
+		display: contents;
+	}
+
+	.treatment-row-product {
+		grid-area: product;
+	}
+
+	.treatment-row-quantity {
+		grid-area: quantity;
+		text-align: end;
+	}
+
+	.treatment-row-area {
+		grid-area: area;
+		text-align: end;
+	}
+
+	.treatment-row-note {
+		display: block;
+	}
+
+	.treatment-row-actions {
+		grid-area: actions;
+	}
+
 }
 
 .treatment-row-date,
@@ -58,46 +137,13 @@
 	white-space: nowrap;
 }
 
-.treatment-row-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.treatment-culture {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	min-width: 0;
-}
-
-.treatment-culture > div:last-child {
-	min-width: 0;
-}
-
 .treatment-row-tools {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.125rem 0.75rem;
 	margin-top: 0.25rem;
-	font-size: 90%;
-	color: var(--muted);
-}
-
-.treatment-row-tool {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.375rem;
-	min-width: 0;
 }
 
 /* Le menu s'ouvre depuis la cellule du jour, qui ne passe pas à la ligne : il n'en hérite pas. */
-.treatment-days,
-.treatment-days-reason {
-	white-space: normal;
-}
-
 .treatment-days {
+	white-space: normal;
 	display: grid;
 	grid-template-columns: repeat(7, minmax(var(--touch-target), 1fr));
 	gap: 0.25rem;
@@ -112,103 +158,36 @@
 	line-height: 1.2;
 }
 
-.treatment-days-reason {
-	font-size: 90%;
-	opacity: 0.8;
-}
-
-/* Sur un téléphone, la surface s'efface : la quantité, qui en découle, reste. */
+/* Le bloc du bureau perd au téléphone son arrondi, son ombre et le gras de son titre, que util-list-cards ne retire pas
+   d'un util-deck. */
 @media not all and (min-width: 768px) {
 
-	/* Le jour garde une largeur fixe pour que les cultures s'alignent d'un rang à l'autre : il passe à la ligne plutôt que de pousser la colonne. */
-	.util-deck-row.treatment-row {
-		grid-template-columns: auto 5.5rem minmax(0, 1fr) auto auto auto;
-		padding-inline: 1rem;
+	.treatment-month {
+		--deck-radius: 0px;
+		box-shadow: none;
 	}
 
-	.util-deck-row.treatment-row.treatment-row-read {
-		grid-template-columns: 5.5rem minmax(0, 1fr) auto auto auto;
+	.treatment-month-title .util-deck-title {
+		font-weight: inherit;
 	}
 
-	.treatment-row-date {
-		white-space: normal;
+	/* La case d'un mois suit celle du titre d'un groupe dans une table à appui long (component.css) : au bout de sa ligne,
+	   et montrée seulement quand un traitement est coché. Avant, le nom du mois ne la coche pas non plus. */
+	.treatment-month-title .field-checkbox {
+		width: 100%;
 	}
 
-	.treatment-row-area {
+	.treatment-month-title .batch-all-group {
+		order: 1;
+		margin-left: auto;
+	}
+
+	#treatment-book:not(:has([name="batch[]"]:checked)) .treatment-month-title .field-checkbox {
+		pointer-events: none;
+	}
+
+	#treatment-book:not(:has([name="batch[]"]:checked)) .treatment-month-title .batch-all-group {
 		display: none;
-	}
-
-	/* Au doigt, les deux gestes de la ligne prennent la cible tactile du dépôt. */
-	.treatment-row-select,
-	.treatment-row-add,
-	.treatment-row-actions > .btn,
-	.treatment-tools .btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-width: var(--touch-target);
-		min-height: var(--touch-target);
-	}
-
-	/* La semaine qui ouvre le choix du jour est un lien de texte : sa hauteur, pas sa largeur, lui
-	   manque pour faire une cible. */
-	.treatment-row-week {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--touch-target);
-	}
-
-}
-
-/* Sur un petit écran, le produit et sa quantité passent sous la culture : à côté d'elle, le bouton « + Produit » à la taille du doigt ne lui laissait que quelques lettres. */
-@media (max-width: 575px) {
-
-	.util-deck-row.treatment-row {
-		grid-template-columns: auto 5.5rem minmax(0, 1fr) auto auto;
-		grid-template-areas:
-			"select date culture culture actions"
-			"select date product quantity actions";
-		row-gap: 0.25rem;
-	}
-
-	.util-deck-row.treatment-row.treatment-row-read {
-		grid-template-columns: 5.5rem minmax(0, 1fr) auto auto;
-		grid-template-areas:
-			"date culture culture actions"
-			"date product quantity actions";
-	}
-
-	.treatment-row-select {
-		grid-area: select;
-	}
-
-	.treatment-row-date {
-		grid-area: date;
-	}
-
-	.treatment-row-culture {
-		grid-area: culture;
-	}
-
-	.treatment-row-product {
-		grid-area: product;
-	}
-
-	.treatment-row-quantity {
-		grid-area: quantity;
-	}
-
-	.treatment-row-actions {
-		grid-area: actions;
-	}
-
-}
-
-/* Sept jours à la taille du doigt ne tiennent pas sur une ligne d'un téléphone étroit. */
-@media (max-width: 449px) {
-
-	.treatment-days {
-		grid-template-columns: repeat(4, minmax(var(--touch-target), 1fr));
 	}
 
 }

@@ -90,6 +90,14 @@ class Import extends ImportElement {
 
 				return in_array($action, [Import::REPLACE, Import::SKIP], TRUE);
 
+			})
+			// Garder l'ouverture en place, ou la remplacer, peut fausser les comptes (ImportLib::getOpeningGaps())
+			->addAfterCheck('gap', function(string $action): bool {
+
+				$this->expects(['openingGaps']);
+
+				return in_array($action, $this['openingGaps']['actions'], TRUE);
+
 			});
 
 	}

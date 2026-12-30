@@ -45,5 +45,26 @@ class DeclaredRouteTest extends \Test {
 
 	}
 
+	/** Un argument obligatoire refuserait la lecture de la ressource à chaque webhook, qui n'envoie que son identifiant (`\ApiRoute::read()`). */
+	public function testReadArgumentsAreOptional(): void {
+
+		\ApiRoute::getDeclaredRoutes(ApiSetting::getVersionLatest());
+
+		$routesRead = array_filter(new \ReflectionProperty(\Api::class, 'routes')->getValue()['GET'], fn(array $routeInfo) => $routeInfo['read']);
+
+		$this->assertTrue(count($routesRead) > 0, 'des lectures par identifiant sont déclarées');
+
+		$arguments = array_filter(array_map(fn(array $routeInfo) => array_keys($routeInfo['arguments']), $routesRead));
+
+		if($this->assertDecorPresent($arguments !== [], 'une lecture par identifiant qui prend un argument') === FALSE) {
+			return;
+		}
+
+		$argumentsRequired = array_filter(array_map(fn(array $names) => array_values(preg_grep('/^\?/', $names, PREG_GREP_INVERT)), $arguments));
+
+		$this->assertEquals([], $argumentsRequired, 'aucun argument de lecture n\'est obligatoire');
+
+	}
+
 }
 ?>

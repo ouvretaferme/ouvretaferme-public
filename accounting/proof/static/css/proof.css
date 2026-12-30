@@ -61,6 +61,11 @@
 
 }
 
+/* L'œil d'un justificatif (`ProofUi::getViewButton()`) finit sa bande, à la même place d'une bande à l'autre. */
+.proof-folder-view {
+	margin-left: auto;
+}
+
 /* Un fichier glissé au-dessus d'une carte la marque comme la zone de dépôt qu'elle ouvre. */
 #proof-folders .proof-folder-over {
 	border-color: var(--accounting);
@@ -78,10 +83,6 @@
 
 	.proof-list-amount {
 		align-content: center;
-	}
-
-	.proof-list-state {
-		text-align: center;
 	}
 
 }
@@ -470,14 +471,36 @@
 }
 
 /* La fenêtre du document (`ProofUi::getPreviewPanel()`) : le PDF prend la largeur du panneau, et le document,
-   PDF ou page d'une photo, s'arrête à la hauteur de l'écran, moins l'en-tête du panneau et la ligne du
-   téléchargement, pour se lire sans faire défiler la fenêtre. */
+   PDF ou page d'une photo, s'arrête à la hauteur de l'écran, pour se lire sans faire défiler la fenêtre. Elle se
+   compte sous la marge du haut et l'en-tête du panneau (`--panel-dialog-top`, lime.css, `--panel-header-height`,
+   lime.js), que le titre tienne ou non sur une ligne. Les 5rem sont la ligne du téléchargement ou du bouton, les
+   marges qui l'entourent et l'air du bas. */
 #panel-proof-preview {
-	--preview-pdf-height: calc(100dvh - 12rem);
+	--proof-preview-height: calc(100dvh - var(--panel-dialog-top, var(--space-lg)) - var(--panel-header-height, 0px) - 5rem);
+	--preview-pdf-height: var(--proof-preview-height);
 }
 
 #panel-proof-preview .proof-pages-open {
-	max-height: calc(100dvh - 12rem);
+	max-height: var(--proof-preview-height);
+}
+
+/* Au-dessus d'un PDF, le téléchargement et le bouton gardent une seule ligne : un nom de fichier long se coupe, son
+   poids et le bouton restent entiers. */
+.proof-preview-head > .proof-download {
+	display: flex;
+	gap: var(--space-xxs);
+	min-width: 0;
+}
+
+.proof-preview-head .proof-name {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.proof-preview-head .proof-download-weight,
+.proof-preview-go {
+	flex: none;
 }
 
 .proof-complete-ht {
@@ -566,4 +589,13 @@
 /* L'affiche d'une structure sans l'offre se pose sur la forme de la liste, une seule colonne de rangées. */
 .proof-locked .util-locked-poster {
 	--util-locked-poster-columns: 1;
+}
+
+/* Au bureau, le nom d'un justificatif ou d'une facture reçue qui s'ouvre prend la couleur des liens, comme le libellé
+   d'une écriture : le pointeur et le fond au survol ne disent qu'au passage de la souris que le rang s'ouvre. Au
+   téléphone, la carte finit sur son chevron. */
+@media (min-width: 768px) {
+	#proof-list .util-table-row-open > .util-list-subject > :first-child {
+		color: var(--secondary-on-light, var(--secondary));
+	}
 }

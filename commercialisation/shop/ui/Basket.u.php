@@ -90,10 +90,10 @@ class BasketUi {
 
 	/**
 	 * Après un refus, le bloc qui nomme les produits changés dit déjà que la commande n'est pas validée : le titre
-	 * ne garde que la durée du panier. La carte, seul mode proposé, retirée sous son minimum (`isCardOnlyWithdrawn()`)
-	 * ne laisse aucun mode à choisir : le bloc de `getPayment()` dit seul quoi faire.
+	 * ne garde que la durée du panier. Sans aucun mode de règlement à choisir (`$withoutPayment`), la carte seule retirée sous
+	 * son minimum comprise, l'étape ne demande pas d'en choisir un : `getPayment()` dit seul ce qu'il en est.
 	 */
-	public function getSteps(Shop $eShop, Date $eDate, ?int $currentStep, bool $refused = FALSE, bool $sharedCard = FALSE, bool $cardOnlyWithdrawn = FALSE): string {
+	public function getSteps(Shop $eShop, Date $eDate, ?int $currentStep, bool $refused = FALSE, bool $sharedCard = FALSE, bool $withoutPayment = FALSE): string {
 
 		if($currentStep === NULL) {
 			return '';
@@ -126,7 +126,7 @@ class BasketUi {
 
 					case BasketUi::STEP_PAYMENT :
 
-						if($cardOnlyWithdrawn === FALSE) {
+						if($withoutPayment === FALSE) {
 							$h .= s("Veuillez choisir votre mode de règlement pour confirmer votre commande.");
 						}
 
@@ -211,9 +211,11 @@ class BasketUi {
 	 * Un refus à la validation dit que la commande n'est pas validée. Un panier chargé sans qu'on l'ait validé dit
 	 * seulement qu'il a changé : aucune validation n'a encore été refusée.
 	 */
-	public function getChanged(\selling\Sale $eSaleReference, array $products, bool $refused): string {
+	public function getChanged(\selling\Sale $eSaleReference, array $products, int $withdrawn, bool $refused): string {
 
-		if($products === []) {
+		$count = count($products) + $withdrawn;
+
+		if($count === 0) {
 			return '';
 		}
 
@@ -221,8 +223,6 @@ class BasketUi {
 			$eSaleReference->notEmpty() and
 			$eSaleReference['preparationStatus'] !== \selling\Sale::BASKET
 		);
-
-		$count = count($products);
 
 		$h = '<div class="util-block-danger mb-2">';
 			$h .= '<h4>';
@@ -237,6 +237,9 @@ class BasketUi {
 			$h .= '<ul class="mb-0">';
 				foreach($products as $product) {
 					$h .= '<li>'.$this->getChangedProduct($product).'</li>';
+				}
+				if($withdrawn > 0) {
+					$h .= '<li>'.p("Un produit n'est plus disponible sur cette livraison, il ne figure plus dans votre panier.", "{value} produits ne sont plus disponibles sur cette livraison, ils ne figurent plus dans votre panier.", $withdrawn, ['value' => $withdrawn]).'</li>';
 				}
 			$h .= '</ul>';
 		$h .= '</div>';
@@ -258,8 +261,8 @@ class BasketUi {
 
 		return match($product['warning']) {
 			'number' => $this->getChangedNumber($product, $name, $quantity),
-			'preparation' => s("{product} se commande au plus tard {value}, il est désormais trop tard pour le commander sur cette livraison.", ['product' => $name, 'value' => \catalog\OfferUi::getPreparationDelayLabel($eOffer->getPreparationDelay())]),
-			'min' => s("{product} se commande à partir de {value}, la quantité a été relevée à ce minimum.", ['product' => $name, 'value' => $quantity($eOffer['limitMin'])]),
+			'preparation' => s("Vous pouviez commander {product} au plus tard {value}, il est trop tard pour cette livraison.", ['product' => $name, 'value' => \catalog\OfferUi::getPreparationDelayLabel($eOffer->getPreparationDelay())]),
+			'min' => s("La quantité minimum pour {product} est {value}, votre quantité a été relevée à ce minimum.", ['product' => $name, 'value' => $quantity($eOffer['limitMin'])]),
 			'vat' => s("{product} ne peut pas être commandé pour le moment. Retirez-le de votre panier pour valider votre commande.", ['product' => $name])
 		};
 
@@ -789,7 +792,7 @@ class BasketUi {
 				Shop::PRIVATE => s("Valider ma commande de <span>{value}</span> {taxes}", ['span' => '<span id="shop-basket-price">', 'taxes' => \catalog\OfferUi::getTaxes($eDate)])
 			});
 
-			$h .= '<div class="shop-basket-submit-order-error color-danger-on-light hide">'.s("Vous n'avez pas atteint le minimum de commande pour ce mode de livraison, nous vous remercions de bien vouloir compléter vos achats !").'</div>';
+			$h .= '<div class="shop-basket-submit-order-error color-danger-on-light hide">'.s("Vous n'avez pas atteint le minimum de commande pour ce mode de livraison, complétez vos achats.").'</div>';
 
 			if(
 				($eShop['hasPoint'] === FALSE or $eDate['ccPoint']->empty()) and
@@ -873,7 +876,8 @@ class BasketUi {
 		return new \Panel(
 			id: 'panel-basket-conditions',
 			title: s("Conditions générales de vente"),
-			body: $h
+			body: $h,
+			width: \Panel::RECORD
 		);
 
 	}
@@ -1044,12 +1048,12 @@ class BasketUi {
 
 		$h = '<h2>'.s("Mon mode de règlement").'</h2>';
 
-		// La carte retirée pour le montant n'est pas un oubli du producteur : seul le minimum le dit
+		// La carte retirée sous son minimum a sa propre phrase, plus bas
 		if(
 			count($eShop['paymentsSelected']) === 0 and
 			$eShop['cardMinimum'] === NULL
 		) {
-			$h .= \main\DesignUi::getCallout('danger', s("Votre producteur n'a pas configuré de mode de règlement, veuillez vous rapprocher de lui pour finaliser la commande !"));
+			$h .= \main\DesignUi::getCallout('danger', s("Aucun mode de règlement n'est proposé pour cette commande."));
 		}
 
 		// La condition du geste de la carte Cagnotte, la même que dans getWalletBlock() ; la cagnotte se teste en premier, puisque acceptWalletPayment() exige le solde du client
@@ -1235,7 +1239,9 @@ class BasketUi {
 			'returnUrl' => ShopUi::sharedCardUrl($eShop, $eDate, $eSale),
 			'declinedUrl' => ShopUi::confirmationUrl($eShop, $eDate, $eSale).'&declined=1',
 			'declined' => s("Votre carte a été refusée. Aucun paiement n'a été débité et votre commande n'est pas encore confirmée."),
-			'failed' => s("Le paiement n'a pas pu être envoyé à votre banque. Aucun paiement n'a été débité, vous pouvez réessayer dans quelques minutes.")
+			'failed' => s("Le paiement n'a pas pu être envoyé à votre banque. Aucun paiement n'a été débité, vous pouvez réessayer dans quelques minutes."),
+			'setupFailed' => s("L'enregistrement de votre carte n'a pas abouti, réessayez dans quelques minutes."),
+			'chargeFailed' => '<p>'.s("Votre paiement a peut-être abouti. Vérifiez l'état de votre commande avant de payer de nouveau.").'</p><a href="'.ShopUi::confirmationUrl($eShop, $eDate, $eSale).'" class="btn btn-transparent">'.s("Vérifier mon paiement").'</a>'
 		], $content);
 
 		$h .= '<a href="'.ShopUi::paymentUrl($eShop, $eDate, $eSale).'" class="btn btn-outline-primary">'.\Asset::icon('chevron-left').' '.s("Choisir un autre mode de règlement").'</a>';
@@ -1451,10 +1457,24 @@ class BasketUi {
 		$class = '';
 		$content = '';
 
+		$isPaid = in_array($eSaleReference->getPaymentStatusShown(), [\selling\Sale::PAID, \selling\Sale::OVERPAID], TRUE);
+
+		// Payée ou ouverte au client, la facture dit ce qu'il doit encore, et le moyen choisi en commandant ne l'annonce plus. Le
+		// client n'ouvre pas une facture en brouillon : le moyen le lui dit toujours, sauf la carte, qui ne se paie plus sur
+		// cette page
+		$isInvoiceTold = (
+			$eSaleReference['invoice']->notEmpty() and
+			(
+				$isPaid or
+				$eSaleReference['invoice']->acceptCustomerRead() or
+				in_array($eSaleReference['cPayment']->first()['method']['fqn'] ?? NULL, \payment\MethodLib::PARTNER_CARDS, TRUE)
+			)
+		);
+
 		if($eSaleReference->isShared() and $eSaleReference['paymentStatus'] === \selling\Sale::PAID) {
 
-			$content .= '<h2>'.\Asset::icon('check').' '.s("Votre commande est confirmée et payée").'</h2>';
-			$content .= '<p>'.s("Vous avez reçu un e-mail de confirmation.").'</p>';
+			$content .= '<h2 class="basket-flow-title">'.\Asset::icon('check').' '.s("Votre commande est confirmée et payée").'</h2>';
+			$content .= $this->getEmailStatus($eSaleReference);
 
 		} else if($eSaleReference->isShared() and $eSaleReference['sharedAttempt'] === SharedPaymentLib::ATTEMPT_OPEN) {
 
@@ -1473,7 +1493,11 @@ class BasketUi {
 				$content .= '<a data-ajax="'.ShopUi::userUrl($eShop, $eDate, ':doCreatePayment').ShopUi::getSalesQuery($eSaleReference).'" post-payment="direct" class="btn btn-transparent">'.s("Régler chaque producteur en direct").'</a>';
 			$content .= '</div>';
 
-		} else if($eShop->isPersonal() and $eSaleReference['cPayment']->notEmpty()) {
+		} else if(
+			$isInvoiceTold === FALSE and
+			$eShop->isPersonal() and
+			$eSaleReference['cPayment']->notEmpty()
+		) {
 
 			$ePayment = $eSaleReference['cPayment']->first();
 			switch($ePayment['method']['fqn']) {
@@ -1483,14 +1507,10 @@ class BasketUi {
 
 					switch($eSaleReference['paymentStatus']) {
 
-						case \selling\Sale::PAID :
-							$content .= $this->getPaidStatus();
-							break;
-
 						case \selling\Sale::FAILED :
 						case \selling\Sale::NOT_PAID :
 							$content .= match($eSaleReference['checkoutWaiting']) {
-								\payment\PaymentOnlineLib::CHECKOUT_PAID => $this->getCheckoutPaidStatus(),
+								\payment\PaymentOnlineLib::CHECKOUT_PAID => $this->getCheckoutPaidStatus($eSaleReference),
 								\payment\PaymentOnlineLib::CHECKOUT_UNVERIFIED => $this->getCheckoutUnverifiedStatus($eShop, $eDate, $eSaleReference),
 								NULL => $this->getFailedStatus($eShop, $eDate, $eSaleReference)
 							};
@@ -1501,7 +1521,12 @@ class BasketUi {
 
 				case \payment\MethodLib::TRANSFER :
 
-					$content .= $this->getConfirmedStatus();
+					// Payée, la commande n'attend plus de règlement
+					if($isPaid) {
+						break;
+					}
+
+					$content .= $this->getConfirmedStatus($eSaleReference);
 					$content .= '<p>';
 						if($eShop['hasPayment']) {
 							$content .= s("Vous avez choisi de régler cette commande par virement bancaire.<br/>Vous recevrez ultérieurement une facture de votre producteur afin de procéder au règlement.");
@@ -1513,10 +1538,15 @@ class BasketUi {
 
 				case \payment\MethodLib::WALLET :
 
+					// La structure a pu fermer la cagnotte depuis la commande, et elle n'a plus de solde
+					if($eSaleReference['customer']->acceptWallet() === FALSE) {
+						break;
+					}
+
 					switch($eSaleReference['paymentStatus']) {
 
 						case \selling\Sale::PAID :
-							$content .= $this->getPaidStatus();
+							$content .= $this->getPaidStatus($eSaleReference);
 							$content .= '<p>';
 								if($eShop['hasPayment']) {
 									$content .= s("Vous avez choisi de régler cette commande avec votre cagnotte.<br/>Le solde de votre cagnotte est désormais de {value}.", \util\TextUi::money($eSaleReference['customer']['wallet']));
@@ -1527,7 +1557,7 @@ class BasketUi {
 							break;
 
 						case \selling\Sale::NOT_PAID :
-							$content .= $this->getConfirmedStatus();
+							$content .= $this->getConfirmedStatus($eSaleReference);
 							$content .= '<p>';
 								if($eShop['hasPayment']) {
 									$content .= s("Vous avez choisi de régler cette commande avec votre cagnotte.<br/>Le solde de votre cagnotte est actuellement de {value} et sera débité par votre producteur ultérieurement.", \util\TextUi::money($eSaleReference['customer']['wallet']));
@@ -1543,7 +1573,12 @@ class BasketUi {
 
 				case NULL :
 
-					$content .= $this->getConfirmedStatus();
+					// Payée, la commande n'est plus à régler en direct
+					if($isPaid) {
+						break;
+					}
+
+					$content .= $this->getConfirmedStatus($eSaleReference);
 					$content .= '<p>';
 						$content .= s("Vous avez choisi de régler cette commande en direct avec votre producteur.");
 					$content .= '</p>';
@@ -1551,11 +1586,12 @@ class BasketUi {
 
 			}
 
-		} else {
+		}
 
-			$content .= '<h2>'.\Asset::icon('check').' '.s("Votre commande est confirmée !").'</h2>';
-			$content .= '<p>'.s("Vous avez reçu un e-mail de confirmation.").'</p>';
-
+		// Le moyen n'a rien dit : la commande est facturée, payée ou sans règlement, ou il n'a pas de phrase à lui, comme les
+		// espèces et le chèque
+		if($content === '') {
+			$content .= $isPaid ? $this->getPaidStatus($eSaleReference) : $this->getConfirmedStatus($eSaleReference);
 		}
 
 		$h = $this->getDeliveryTitle($eDate);
@@ -1570,7 +1606,8 @@ class BasketUi {
 
 		$h .= '</div>';
 
-		// Une page Stripe peut-être payée ne laisse ni modifier ni annuler la commande, que l'avis du paiement va confirmer
+		// Une page de paiement peut-être payée ne laisse ni modifier ni annuler la commande, que l'avis du paiement peut
+		// encore confirmer
 		if(
 			$eSaleReference->acceptUpdateByCustomer() and
 			$eSaleReference['checkoutWaiting'] === NULL
@@ -1590,17 +1627,25 @@ class BasketUi {
 	protected function getFailedStatus(Shop $eShop, Date $eDate, \selling\Sale $eSaleReference): string {
 
 		$h = '<h2>'.\Asset::icon('exclamation-triangle-fill').' '.s("Le paiement de votre commande a échoué !").'</h2>';
-		$h .= '<p>'.s("Votre compte n'a pas été débité et votre commande n'est pas encore confirmée. Pour confirmer votre commande, veuillez retenter un paiement.").'</p>';
-		$h .= '<a href="'.\shop\ShopUi::paymentUrl($eShop, $eDate, $eSaleReference).'" class="btn btn-transparent">'.s("Retenter un paiement").'</a> ';
+
+		// Une boutique fermée n'ouvre plus la page du paiement
+		if($eShop->isOpen()) {
+			$h .= '<p>'.s("Votre compte n'a pas été débité et votre commande n'est pas encore confirmée. Pour confirmer votre commande, retentez un paiement.").'</p>';
+			$h .= '<a href="'.\shop\ShopUi::paymentUrl($eShop, $eDate, $eSaleReference).'" class="btn btn-transparent">'.s("Retenter un paiement").'</a> ';
+		} else {
+			$h .= '<p>'.s("Votre compte n'a pas été débité.").'</p>';
+		}
 
 		return $h;
 
 	}
 
-	protected function getCheckoutPaidStatus(): string {
+	protected function getCheckoutPaidStatus(\selling\Sale $eSaleReference): string {
 
 		$h = '<h2>'.\Asset::icon('hourglass-split').' '.s("Votre paiement est en cours de validation").'</h2>';
-		$h .= '<p>'.s("Votre commande sera confirmée dans quelques minutes et vous recevrez un e-mail de confirmation. Vous n'avez rien à faire de plus.").'</p>';
+		$h .= '<p>'.($this->isEmailed($eSaleReference) ?
+			s("Votre commande sera confirmée dans quelques minutes et vous recevrez un e-mail de confirmation. Vous n'avez rien à faire de plus.") :
+			s("Votre commande sera confirmée dans quelques minutes. Vous n'avez rien à faire de plus.")).'</p>';
 
 		return $h;
 
@@ -1608,29 +1653,46 @@ class BasketUi {
 
 	protected function getCheckoutUnverifiedStatus(Shop $eShop, Date $eDate, \selling\Sale $eSaleReference): string {
 
-		$h = '<h2>'.\Asset::icon('exclamation-circle').' '.s("Nous ne savons pas encore si votre paiement a abouti").'</h2>';
-		$h .= '<p>'.s("Pour ne pas payer deux fois, attendez l'e-mail de confirmation ou vérifiez de nouveau dans quelques minutes.").'</p>';
+		$h = '<h2>'.\Asset::icon('exclamation-circle').' '.s("Votre paiement n'est pas encore confirmé").'</h2>';
+		$h .= '<p>'.($this->isEmailed($eSaleReference) ?
+			s("Attendez l'e-mail de confirmation ou vérifiez de nouveau dans quelques minutes. Ne retentez pas un paiement pour le moment.") :
+			s("Vérifiez de nouveau dans quelques minutes. Ne retentez pas un paiement pour le moment.")).'</p>';
 		$h .= '<a href="'.\shop\ShopUi::confirmationUrl($eShop, $eDate, $eSaleReference).'" class="btn btn-transparent">'.s("Vérifier mon paiement").'</a> ';
 
 		return $h;
 
 	}
 
-	protected function getConfirmedStatus(): string {
+	protected function getConfirmedStatus(\selling\Sale $eSaleReference): string {
 
-		$h = '<h2>'.\Asset::icon('check').' '.s("Votre commande est confirmée !").'</h2>';
-		$h .= '<p>'.s("Vous avez reçu un e-mail de confirmation.").'</p>';
+		$h = '<h2 class="basket-flow-title">'.\Asset::icon('check').' '.s("Votre commande est confirmée !").'</h2>';
+		$h .= $this->getEmailStatus($eSaleReference);
 
 		return $h;
 
 	}
 
-	protected function getPaidStatus(): string {
+	protected function getPaidStatus(\selling\Sale $eSaleReference): string {
 
-		$h = '<h2>'.\Asset::icon('check').' '.s("Votre commande est confirmée et payée !").'</h2>';
-		$h .= '<p>'.s("Vous avez reçu un e-mail de confirmation.").'</p>';
+		$h = '<h2 class="basket-flow-title">'.\Asset::icon('check').' '.s("Votre commande est confirmée et payée !").'</h2>';
+		$h .= $this->getEmailStatus($eSaleReference);
 
 		return $h;
+
+	}
+
+	/** Une fiche client peut ne pas avoir d'adresse, et `ShopObserverLib` n'envoie alors rien au client. */
+	protected function isEmailed(\selling\Sale $eSaleReference): bool {
+		return ($eSaleReference['customer']['email'] !== NULL);
+	}
+
+	protected function getEmailStatus(\selling\Sale $eSaleReference): string {
+
+		if($this->isEmailed($eSaleReference) === FALSE) {
+			return '';
+		}
+
+		return '<p>'.s("Vous avez reçu un e-mail de confirmation.").'</p>';
 
 	}
 
@@ -1686,10 +1748,12 @@ class BasketUi {
 					$h .= '<dd>';
 						$h .= encode($eSaleReference['customer']->getName());
 					$h .= '</dd>';
-					$h .= '<dt>'.s("Votre adresse e-mail").'</dt>';
-					$h .= '<dd>';
-						$h .= encode($eSaleReference['customer']['email']);
-					$h .= '</dd>';
+					if($this->isEmailed($eSaleReference)) {
+						$h .= '<dt>'.s("Votre adresse e-mail").'</dt>';
+						$h .= '<dd>';
+							$h .= encode($eSaleReference['customer']['email']);
+						$h .= '</dd>';
+					}
 					$h .= '<dt>'.s("Votre numéro de téléphone").'</dt>';
 					$h .= '<dd>';
 						$h .= encode($eSaleReference['customer']['phone']);
@@ -1699,7 +1763,7 @@ class BasketUi {
 
 						$h .= '<dt>'.s("Paiement").'</dt>';
 						$h .= '<dd>';
-							$payment = \payment\PaymentTransactionUi::getPaymentMethodName($eSaleReference);
+							$payment = \payment\PaymentTransactionUi::getPaymentMethodName($eSaleReference, withDeposit: FALSE);
 							if(mb_strlen($payment) === 0) {
 								$h .= s("Direct avec le producteur");
 							} else {
@@ -1717,12 +1781,13 @@ class BasketUi {
 
 						// Un autre hôte qui sert la boutique ne montre pas au client l'état de son paiement, que la
 						// notification du prestataire peut ne pas avoir encore réglé (décidé le 2026-10-25)
-						if(
-							$eSaleReference->isPaymentOnline() and
-							ShopUi::isHosted() === FALSE
-						) {
+						$paymentStatus = ($eSaleReference->isPaymentOnline() and ShopUi::isHosted() === FALSE) ?
+							\selling\SaleUi::getPaymentStatusForCustomer($eSaleReference) :
+							'';
+
+						if($paymentStatus !== '') {
 							$h .= '<dt>'.s("État du paiement").'</dt>';
-							$h .= '<dd>'.\selling\SaleUi::getPaymentStatusForCustomer($eSaleReference).'</dd>';
+							$h .= '<dd>'.$paymentStatus.'</dd>';
 						}
 
 					}

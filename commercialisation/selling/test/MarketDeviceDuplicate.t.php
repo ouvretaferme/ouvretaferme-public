@@ -6,16 +6,13 @@ namespace selling;
  * l'insertion sur l'unicité (marketDevice, marketSequence). `SaleLib::create()` rattrape ce doublon sans
  * lever et rend une vente sans id, que `MarketLib::createFromMarket()` relit en dehors de toute transaction.
  *
- * Ce rattrapage passe par `rollBack()`, qui remet la pile du cadriciel à zéro quel que soit l'étage : la
- * transaction de `setUp()` est annulée avec le reste, c'est ce que la classe éprouve (`CLOSED_BY_TEST`).
- * Rien ne s'écrit après ce point. Le gagnant n'est pas validé par une autre connexion, il disparaît donc
- * avec le rollback : la relecture qui le retrouve se juge en production, pas ici.
+ * Ce rattrapage passe par `rollBack()`, qui rend le numéro de document tiré avant l'insertion, et auquel survit la
+ * vente gagnante, écrite avant le second envoi (`openTestTransaction()`, `framework/core/Module.php`). L'insertion
+ * perdue se joue sur `SaleLib` seul : par `MarketLib`, le second envoi lirait la vente gagnante et n'écrirait rien.
  *
  * Lancement : dev/test package=selling file=MarketDeviceDuplicate
  */
 class MarketDeviceDuplicateTest extends MarketDeviceFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	const KEY = '7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
 
@@ -49,10 +46,15 @@ class MarketDeviceDuplicateTest extends MarketDeviceFixtureTest {
 		]));
 
 		SaleLib::fillVat($eSaleConcurrent);
+
+		$documentSales = $this->getDocumentSales();
+
 		SaleLib::create($eSaleConcurrent);
 
 		$this->assertFalse($eSaleConcurrent->exists(), 'le doublon est rattrapé sans lever et ne rend pas d\'id');
 		$this->assertTrue($fw->ok(), 'et ne pose aucun fail : '.json_encode($fw->get()));
+		$this->assertEquals([$eSale['id']], Sale::model()->whereMarketParent($eSaleMarket)->getColumn('id'), 'la vente gagnante reste seule');
+		$this->assertEquals($documentSales, $this->getDocumentSales(), 'le numéro de document tiré pour le doublon est rendu');
 
 	}
 
@@ -85,10 +87,23 @@ class MarketDeviceDuplicateTest extends MarketDeviceFixtureTest {
 
 		ConfigurationLib::updateProperty($this->eStructure, 'documentSales', $document - 1);
 
+		$documentSales = $this->getDocumentSales();
+
 		$second = $this->callApi('POST', 'marketSale', body: $this->seal($eSaleMarket, $body + ['marketSequence' => 2]));
 
 		$this->assertEquals(409, $second['status'], json_encode($second['body']));
 		$this->assertEquals('market_sale_not_created', $second['body'][0]['code'] ?? NULL);
+		$this->assertEquals([$first['body']['id']], Sale::model()->whereMarketParent($eSaleMarket)->getColumn('id'), 'la première vente reste seule');
+		$this->assertEquals($documentSales, $this->getDocumentSales(), 'le numéro de document tiré pour la vente perdue est rendu');
+
+	}
+
+	/** Le dernier numéro de document tiré par la structure. */
+	private function getDocumentSales(): int {
+
+		return Configuration::model()
+			->whereStructure($this->eStructure)
+			->getValue('documentSales');
 
 	}
 

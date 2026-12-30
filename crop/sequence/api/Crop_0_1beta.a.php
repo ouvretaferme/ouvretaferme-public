@@ -12,8 +12,8 @@ namespace sequence;
  *
  * La répartition des variétés se poste sous `varieties` dans la forme où elle se lit, une part par
  * variété (`variety`, `partPercent`), et SliceLib::getInputFromList() la ramène aux listes
- * parallèles du formulaire, que SliceLib::prepare() lit. Une part sans variété vaut la variété
- * inconnue du référentiel partagé.
+ * parallèles du formulaire, que SliceLib::prepare() lit. Une part dont `variety` est null prend la
+ * variété inconnue du référentiel partagé (validateVarieties()).
  */
 class Crop_0_1betaApi extends \ModuleApi {
 
@@ -60,10 +60,121 @@ class Crop_0_1betaApi extends \ModuleApi {
 				// une erreur fatale dès qu'un POST porte la propriété, `varieties` étant écrivable.
 				'varieties' => fn(\ApiData $data, mixed $value, string $direction) => match($direction) {
 					'out' => $data->exportCollection($value['cSlice']),
-					'in' => (is_array($value) and array_is_list($value)) ? SliceLib::getInputFromList($value, \series\Cultivation::PERCENT) : $value
+					'in' => self::getVarietiesInput($value)
 				}
 			]
 		);
+
+	}
+
+	private static function getVarietiesInput(mixed $varieties): array {
+
+		self::validateVarieties($varieties, new Slice());
+
+		return SliceLib::getInputFromList($varieties, \series\Cultivation::PERCENT);
+
+	}
+
+	/**
+	 * Une répartition, celle d'une série comprise (series\Cultivation_0_1betaApi), est une liste, et chaque part un objet qui
+	 * dit sa variété, null pour une variété inconnue. Passées sous silence, une clé absente ou mal écrite (`variete`) et une
+	 * variété vide feraient enregistrer cette variété inconnue à la place de celle que le client a choisie. SliceLib::prepare()
+	 * lirait aussi la forme du formulaire, un objet de listes où une ligne vide vaut la variété inconnue.
+	 *
+	 * @param Slice|\series\Slice $eSlice Une part vide, du module dont la lecture donne les clés d'une part.
+	 * @param string $list La répartition dans le corps, comme `cultivations[1].varieties`.
+	 */
+	public static function validateVarieties(mixed $varieties, Slice|\series\Slice $eSlice, string $list = 'varieties'): void {
+
+		$properties = (self::getElement($eSlice->getModule(), $eSlice)['properties'])();
+
+		$fw = new \FailWatch();
+
+		if(is_array($varieties) === FALSE or array_is_list($varieties) === FALSE) {
+			Crop::fail('varieties.list', [$list]);
+			throw new \ResourceApiException($fw);
+		}
+
+		foreach($varieties as $position => $slice) {
+
+			$entry = $list.'['.$position.']';
+
+			if(is_array($slice) === FALSE) {
+				Crop::fail('varieties.object', [$entry]);
+				throw new \ResourceApiException($fw);
+			}
+
+			self::validateKeys(array_keys($slice), $properties, $entry);
+
+			if(array_key_exists('variety', $slice) === FALSE or $slice['variety'] === '') {
+				Crop::fail('varieties.variety', [$entry.'.variety']);
+				throw new \ResourceApiException($fw);
+			}
+
+		}
+
+	}
+
+	/**
+	 * Une étape d'implantation, celles d'une culture comprises (series\Series_0_1betaApi), porte un des noms que la référence
+	 * publie. Passée sous silence, une étape mal écrite (`semis_direct`) laissait l'espèce sans son intervention.
+	 *
+	 * Une étape d'une autre implantation est refusée elle aussi, sauf sans semaine, pour un client qui envoie toujours les
+	 * trois étapes. La construction l'écarte sans rien dire, la frise de l'écran postant aussi ses étapes cachées.
+	 *
+	 * @param array $implantation L'objet qui porte `seedling`, sans la clé quand le corps ne la donne pas.
+	 * @param string $entry Les étapes dans le corps, comme `cultivations[1].actions`.
+	 */
+	public static function validateActions(array $actions, array $implantation, string $entry = 'actions'): void {
+
+		self::validateKeys(array_keys($actions), array_keys(self::getActionsPublished()), $entry);
+
+		// Une implantation absente ou inconnue est refusée par la construction, sous `seedling`. Une chaine vide y vaut null
+		if(
+			array_key_exists('seedling', $implantation) === FALSE or
+			in_array($implantation['seedling'], [...Crop::model()->getPropertyEnum('seedling'), NULL, ''], TRUE) === FALSE
+		) {
+			return;
+		}
+
+		$fw = new \FailWatch();
+
+		foreach(array_diff_key($actions, array_flip(\series\Cultivation::getImplantationActions($implantation['seedling'] ?: NULL))) as $fqn => $action) {
+
+			$week = is_array($action) ? ($action['week'] ?? NULL) : $action;
+
+			if($week !== NULL and $week !== '') {
+				Crop::fail('actions.unavailable', [$entry.'.'.$fqn]);
+			}
+
+		}
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
+	}
+
+	private static function getActionsPublished(): array {
+		return self::getFieldsPublished()['sequence\Crop']['actions']['properties'];
+	}
+
+	/** `year` mal écrit posait l'intervention l'année de l'itinéraire, et `week` mal écrit n'en créait aucune. */
+	#[\Override]
+	public function convertProperties(\ApiData $data, array $properties, \PropertyList $l): array {
+
+		$actions = $data->body['actions'] ?? NULL;
+
+		// Une valeur ou une étape qui n'est pas un objet est refusée par la construction (`Crop::actions.type`)
+		if(in_array('actions', $properties) and is_array($actions)) {
+
+			self::validateActions($actions, in_array('seedling', $properties) ? $data->body : ['seedling' => $data->e['seedling']]);
+
+			foreach(array_filter($actions, is_array(...)) as $fqn => $action) {
+				self::validateKeys(array_keys($action), array_keys(self::getActionsPublished()[$fqn]['properties']), 'actions.'.$fqn);
+			}
+
+		}
+
+		return parent::convertProperties($data, $properties, $l);
 
 	}
 

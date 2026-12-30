@@ -6,7 +6,17 @@ Class JournalCodeLib extends JournalCodeCrud {
 	use \ModuleDeferred;
 
 	public static function getPropertiesCreate(?string $origin = NULL): array {
-		return ['name', 'code', 'color', 'isReversable', 'isDisplayed', 'documentNumberAuto'];
+
+		$properties = ['name', 'code', 'color', 'isReversable', 'isDisplayed', 'documentNumberAuto'];
+
+		// Sous une clé d'API, chaque propriété de la liste est exigée du corps (Api::convertProperties()) :
+		// y ajouter isBilan refuserait la création de tout client qui ne l'envoie pas
+		if($origin !== 'api') {
+			$properties[] = 'isBilan';
+		}
+
+		return $properties;
+
 	}
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
 		return ['name', 'color', 'isReversable', 'isDisplayed', 'documentNumberAuto'];
@@ -159,25 +169,54 @@ Class JournalCodeLib extends JournalCodeCrud {
 
 	}
 
+	/**
+	 * Les comptes dont on choisit le journal, au dernier exercice ouvert. Jamais ceux du plan générique, dont les
+	 * identifiants et les journaux sont ceux de la base commune. Un compte masqué ou à deux chiffres garde le sien, que
+	 * la page des comptes ne change pas non plus.
+	 */
+	public static function getAccounts(): \Collection {
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getLastOpen();
+
+		if($eFinancialYear->empty()) {
+			return new \Collection();
+		}
+
+		return \account\AccountLib::deferred(\structure\Structure::getConnected(), $eFinancialYear)
+			->find(fn($e) => $e->acceptUpdateJournalCode());
+
+	}
+
 	public static function countAccountsByJournalCode(\Collection $cJournalCode): void {
 
-		$cAccount = \account\Account::model()
-			->select(['journalCode', 'number' => new \Sql('COUNT(*)', 'int')])
-			->where('journalCode IS NOT NULL')
-			->group('journalCode')
-			->getCollection(NULL, NULL, 'journalCode');
+		$cAccount = self::getAccounts();
 
-		foreach($cJournalCode as &$eJournalCode) {
-			$eJournalCode['accounts'] = $cAccount[$eJournalCode['id']]['number'] ?? 0;
+		foreach($cJournalCode as $eJournalCode) {
+			$eJournalCode['accounts'] = $cAccount->find(fn($e) => $e['journalCode']->is($eJournalCode))->count();
 		}
 
 	}
 
-	public static function updateAccountsForJournalCode(JournalCode $eJournalCode, array $accounts): void {
+	/**
+	 * Rattache au journal les comptes de $accounts, et en détache ceux qu'il avait et qui n'y sont plus.
+	 *
+	 * @return int[] Le nombre de comptes rattachés, puis de comptes détachés
+	 */
+	public static function updateAccountsForJournalCode(JournalCode $eJournalCode, array $accounts): array {
 
-		\account\Account::model()
-			->whereId('IN', $accounts)
-			->update(['journalCode' => $eJournalCode]);
+		$cAccount = self::getAccounts();
+
+		$cAccountAdded = $cAccount->find(fn($e) => in_array($e['id'], $accounts) and $e['journalCode']->is($eJournalCode) === FALSE);
+		$cAccountRemoved = $cAccount->find(fn($e) => in_array($e['id'], $accounts) === FALSE and $e['journalCode']->is($eJournalCode));
+
+		\account\Account::model()->beginTransaction();
+
+		\account\AccountLib::updateJournalCode($cAccountAdded, $eJournalCode);
+		\account\AccountLib::updateJournalCode($cAccountRemoved, new JournalCode());
+
+		\account\Account::model()->commit();
+
+		return [$cAccountAdded->count(), $cAccountRemoved->count()];
 
 	}
 

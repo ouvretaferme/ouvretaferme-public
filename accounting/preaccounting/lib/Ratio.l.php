@@ -30,6 +30,11 @@ class RatioLib {
 		return $this->overpayment;
 	}
 
+	/** Ce qui ramène le montant d'un règlement au signe où il est ventilé (`\invoicing\Invoicing::getPaymentSign()`). */
+	public function getPaymentSign(\payment\Payment $ePayment = new \payment\Payment()): int {
+		return 1;
+	}
+
 	/**
 	 * Le compte du pourboire à un taux : le dernier compte de produit que le règlement `$paymentId` y écrit, sinon celui
 	 * qu'un autre règlement de la pièce y écrit, ce qu'un remboursement qui ne vend rien demande, et le compte des

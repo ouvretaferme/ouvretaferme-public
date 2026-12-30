@@ -45,37 +45,3 @@
 .util-deck-open[data-unfolded] {
 	z-index: 3;
 }
-
-.date-structure-lines {
-	display: flex;
-	flex-direction: column;
-	gap: 0.5rem;
-}
-
-/* La hauteur d'un commutateur, et sur une seule ligne : les catalogues, leurs rayons et leurs commutateurs sont trois cellules qui ne s'alignent que si chaque ligne a la même hauteur dans chacune */
-.date-structure-lines > div {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	min-height: calc(2rem + 2px);
-	white-space: nowrap;
-}
-
-@media (max-width: 575px) {
-
-	/* Une cellule sans largeur maximale ne descend jamais sous le nom de catalogue le plus long, qui ne passe pas à la ligne : à 360 px, les commutateurs sortaient de l'écran */
-	.date-structure-catalogs {
-		max-width: 0;
-		width: 100%;
-	}
-
-	.date-structure-catalogs .date-structure-lines > div > a {
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
-}
-
-.date-deck-mark {
-	margin-top: 0.5rem;
-}

@@ -22,8 +22,13 @@ abstract class EmailFixtureTest extends ProofFixtureTest {
 
 		parent::setUp();
 
+		// Le texte d'un e-mail passe par le cache commun : la page que le générateur de PDF imprime l'y relit
+		\RedisCache::setPrefix('');
+
 		$this->setClock(self::NOW);
 
+		// L'adresse du cas naît à l'heure du décor : des cas avancent l'horloge jusqu'à son échéance
+		$this->clearAddresses();
 		$this->eProofAddress = \company\ProofAddressLib::getCurrent($this->getStructureFull());
 
 	}

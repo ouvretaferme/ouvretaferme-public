@@ -512,7 +512,6 @@ class SeriesSelector {
 	static edit(cultivation) {
 
 		SeriesScroll.rememberAll();
-		SeriesHelper.learn();
 		SeriesPlace.setSwitching(true);
 
 		return new Ajax.Query()
@@ -625,7 +624,7 @@ class SeriesSelector {
 		document.body.classList.remove('bed-updating');
 
 		qs('#place-pose-bar', node => node.remove());
-		document.body.style.removeProperty('--place-pose-height');
+		SeriesPlace.setBarHeight('pose', null);
 
 		this.plant = null;
 		this.paintPlant();
@@ -809,7 +808,6 @@ class SeriesSelector {
 	static placeInline(series, held) {
 
 		SeriesScroll.rememberAll();
-		SeriesHelper.learn();
 		SeriesPlace.setSwitching(true);
 
 		SeriesResize.keep = SeriesResize.getKeep(held);

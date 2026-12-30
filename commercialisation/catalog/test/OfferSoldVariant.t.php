@@ -68,5 +68,33 @@ class OfferSoldVariantTest extends CatalogFixtureTest {
 
 	}
 
+	/**
+	 * Signalé en production le 18/12 (« Properties legalCountry, legalPostcode of Element
+	 * structure\Structure are not set », boutique 1924) : le prix d'une offre pro lit la zone de TVA
+	 * sur l'adresse de la structure du produit, que la reconstitution ne chargeait pas.
+	 */
+	public function testSoldProductReadsItsVatZone(): void {
+
+		$eSale = $this->getSale();
+
+		$eDate = new \shop\Date([
+			'type' => \shop\Date::PRO,
+			'cxSale' => new \Collection([$eSale['id'] => $eSale])
+		]);
+
+		$cOffer = OfferLib::aggregateBySales($eDate);
+
+		$this->assertTrue($cOffer->notEmpty(), 'la vente '.$eSale['id'].' ne rend aucune offre');
+
+		foreach($cOffer as $eOffer) {
+			$this->assertEquals(
+				$this->eStructure->getVatZone(),
+				$eOffer['product']['structure']->getVatZone(),
+				'zone de TVA du produit '.$eOffer['product']['id']
+			);
+		}
+
+	}
+
 }
 ?>

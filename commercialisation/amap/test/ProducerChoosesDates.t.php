@@ -16,7 +16,8 @@ namespace amap;
  *    porte aucune et l'enregistrement répond comme sur la fiche du bureau, sans recharger ;
  * 6. l'écran du producteur : sans distribution à venir, aucune à choisir ; les dates posées, leur
  *    compte, et le choix ouvert à qui gère la structure, pas à son vendeur ; ses dates choisies,
- *    l'écran les lit, et offre les suivantes comme ajoutées après sa dernière (décidé le 2026-11-21).
+ *    l'écran les lit, et ne redemande pas celles que le panneau montrait et qu'il a laissées
+ *    (`ProducerHeldDatesTest` tient la suite).
  *
  * Décor : `DistributionFixtureTest`, plus l'AMAP sans adhérent (`seedAmapBlank()`), où la structure
  * témoin du décor livre et dont le salarié du décor devient administrateur dans la transaction de
@@ -214,6 +215,9 @@ class ProducerChoosesDatesTest extends DistributionFixtureTest {
 
 		$this->connect(self::USER);
 
+		// Avant le rattachement, comme dans les autres décors : dans l'ordre inverse, deux tests s'interbloquent.
+		$this->configure($this->getStructure($this->amap));
+
 		$eProducer = $this->link($this->structureFirst, $this->amap, $this->userProducer);
 
 		$this->addSeller();
@@ -254,7 +258,7 @@ class ProducerChoosesDatesTest extends DistributionFixtureTest {
 
 		// L'attribut qui mène au panneau avec l'origine de l'écran : c'est elle qui le recharge.
 		$this->assertTrue(
-			str_contains(DistributionUi::getHeldNoDate($data->eProducer, $data->cDistributionDesignable), DistributionUi::urlUpdateHolder($eProducer).'&origin=producer'),
+			str_contains(DistributionUi::getHeldNoDate($data->eProducer, $data->cDistributionDesignable, $data->eDistributionLast), DistributionUi::urlUpdateHolder($eProducer).'&origin=producer'),
 			'le geste du producteur ne mène pas au panneau avec l\'origine de l\'écran'
 		);
 
@@ -263,9 +267,9 @@ class ProducerChoosesDatesTest extends DistributionFixtureTest {
 		$data = $this->producerScreen($eProducer);
 
 		$this->assertEquals(
-			[1, array_slice($cDistribution->getIds(), 1)],
+			[1, []],
 			[$data->cDistributionHeld->count(), $data->cDistributionAdded->getIds()],
-			'ses dates choisies, l\'écran ne les lit pas, ou n\'offre pas les suivantes comme ajoutées'
+			'ses dates choisies, l\'écran ne les lit pas, ou redemande celles qu\'il vient de laisser'
 		);
 
 	}

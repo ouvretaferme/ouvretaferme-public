@@ -99,7 +99,7 @@ class AssetDisposalTest extends \Test {
 	 */
 	private function insertDisposal(string $vatRule = \journal\Operation::VAT_STD_COLLECTED): void {
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		$eProduct = $this->insertOperation(
 			\account\AccountSetting::PRODUCT_ASSET_VALUE_CLASS,
@@ -155,7 +155,7 @@ class AssetDisposalTest extends \Test {
 
 		$this->assertEquals(self::HT, round($byRateBase['20'] ?? 0, 2), 'base HT lue sur le compte 757, ventilée au taux normal');
 
-		$byRate = RawLib::assetDisposalTaxByRate($search, $this->eStructure, 2);
+		$byRate = RawLib::assetDisposalTaxByRate($search, $this->eStructure);
 
 		$this->assertEquals(self::VAT, round($byRate['20'] ?? 0, 2), 'TVA de la cession, ventilée au taux normal');
 
@@ -240,7 +240,7 @@ class AssetDisposalTest extends \Test {
 		$search = $this->search();
 
 		$this->assertEquals(self::HT, round(RawLib::assetDisposal($search, $this->eStructure, 2)['20'] ?? 0, 2), 'base HT de la cession');
-		$this->assertEquals(self::VAT, round(RawLib::assetDisposalTaxByRate($search, $this->eStructure, 2)['20'] ?? 0, 2), 'TVA de la cession');
+		$this->assertEquals(self::VAT, round(RawLib::assetDisposalTaxByRate($search, $this->eStructure)['20'] ?? 0, 2), 'TVA de la cession');
 
 		$this->setVatSettings(\financialYear\FinancialYear::SIMPLIFIE_AGRICOLE, \financialYear\FinancialYear::ANNUALLY);
 

@@ -15,6 +15,9 @@ require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
  * proposée au débit, le rapprochement crée le règlement négatif, jamais au-delà de ce qui reste à rendre, et un
  * encaissement ne la reçoit jamais.
  *
+ * Le remboursement que la structure a déjà noté sur la fiche, issue choisie ou non, se rapproche du virement sortant
+ * sans en créer un second : le règlement d'une vente ou d'une facture dit seul le sens de l'argent.
+ *
  * Lancement : dev/test package=bank file=ReconciliationOverpaid
  */
 class ReconciliationOverpaidTest extends ReconciliationFixtureTest {
@@ -85,11 +88,15 @@ class ReconciliationOverpaidTest extends ReconciliationFixtureTest {
 	 * Le rapprochement tel que le panneau le poste sur une pièce sans règlement, rendu par son `FailWatch`, et écrit
 	 * quand il passe.
 	 */
-	private function reconcile(Cashflow $eCashflow, \selling\Sale|\selling\Invoice $eDocument, float $amount, array $others = []): \FailWatch {
+	private function reconcile(Cashflow $eCashflow, \selling\Sale|\selling\Invoice|\invoicing\Invoicing $eDocument, float $amount, array $others = []): \FailWatch {
 
 		$fw = new \FailWatch();
 
-		$source = ($eDocument instanceof \selling\Sale) ? Reconciliation::SALE : Reconciliation::INVOICE;
+		$source = match($eDocument::class) {
+			\selling\Sale::class => Reconciliation::SALE,
+			\selling\Invoice::class => Reconciliation::INVOICE,
+			\invoicing\Invoicing::class => Reconciliation::INVOICING,
+		};
 
 		$eReconciliation = new Reconciliation(['source' => $source]);
 
@@ -107,6 +114,96 @@ class ReconciliationOverpaidTest extends ReconciliationFixtureTest {
 		}
 
 		return $fw;
+
+	}
+
+	/** Le rapprochement d'un règlement déjà noté, tel que le panneau le poste, rendu par son `FailWatch`, et écrit quand il passe. */
+	private function reconcilePayment(Cashflow $eCashflow, \payment\Payment $ePayment, array $others = [], ?float $amount = NULL): \FailWatch {
+
+		$fw = new \FailWatch();
+
+		$eReconciliation = new Reconciliation(['source' => $ePayment['source'], 'payment' => new \payment\Payment()]);
+
+		$eReconciliation->build(ReconciliationLib::getPropertiesCreate(), [
+			'source' => $ePayment['source'],
+			'cashflow' => $eCashflow['id'],
+			'payment' => $ePayment['id'],
+			'paymentMethod' => $ePayment['method']['id'],
+			'amount' => $amount ?? abs($ePayment['amountIncludingVat']),
+			'others' => $others,
+		]);
+
+		if($fw->ok()) {
+			ReconciliationLib::create($eReconciliation);
+		}
+
+		return $fw;
+
+	}
+
+	/** Le règlement que la structure note sur la fiche, par virement, sans opération bancaire. */
+	private function note(\Element $eDocument, float $amount): \payment\Payment {
+
+		\payment\PaymentTransactionLib::createForTransaction($eDocument, new \payment\Payment([
+			'method' => $this->getMethod(),
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => $amount,
+			'paidAt' => \Clock::date(),
+		]));
+
+		return \payment\PaymentTransactionLib::getAll($eDocument)->find(fn($ePayment) => ($ePayment['amountIncludingVat'] === $amount and $ePayment['cashflow']->empty()), limit: 1, default: new \payment\Payment());
+
+	}
+
+	/** Les règlements que le panneau par montant propose face à l'opération. */
+	private function getPaymentsByAmount(Cashflow $eCashflow): array {
+		return ReconciliationLib::getElementsByAmount($this->buildPanel($eCashflow), self::GAP_MAX)
+			->find(fn($eElement) => $eElement instanceof \payment\Payment)
+			->getIds();
+	}
+
+	/**
+	 * La proposition que le produit calcule pour l'opération face à la facture, acceptée comme depuis la page, et ce qu'il en
+	 * rend.
+	 *
+	 * @param $meanwhile Ce qu'une autre personne fait entre l'affichage de la proposition et son acceptation
+	 */
+	private function acceptSuggestion(Cashflow $eCashflow, \selling\Invoice $eInvoice, ?\Closure $meanwhile = NULL): bool {
+
+		\preaccounting\SuggestionLib::calculateForCashflow($this->eStructure, $eCashflow, force: TRUE);
+
+		$eSuggestion = \preaccounting\Suggestion::model()
+			->select(\preaccounting\Suggestion::getSelection())
+			->whereCashflow($eCashflow)
+			->whereInvoice($eInvoice)
+			->get();
+
+		if($this->assertDecorPresent($eSuggestion->notEmpty(), 'la facture est proposée face à l\'opération') === FALSE) {
+			return FALSE;
+		}
+
+		if($meanwhile !== NULL) {
+			$meanwhile();
+		}
+
+		return \preaccounting\SuggestionLib::reconciliate($eSuggestion);
+
+	}
+
+	/** Une facture générée de ce montant, réglée `$paid` par virement rapproché. */
+	private function createPaidInvoice(float $amount, float $paid): \selling\Invoice {
+
+		$eInvoice = $this->createSellingInvoice($amount);
+
+		\selling\Invoice::model()
+			->whereId($eInvoice['id'])
+			->update(['status' => \selling\Invoice::GENERATED]);
+
+		$ePayment = $this->note(\selling\InvoiceLib::getById($eInvoice['id']), $paid);
+
+		$this->assertDecorPresent($this->reconcilePayment($this->createBankCashflow(Cashflow::CREDIT, $paid, 'Virement de la facture'), $ePayment)->ok(), 'la facture est réglée par virement');
+
+		return \selling\InvoiceLib::getById($eInvoice['id']);
 
 	}
 
@@ -349,7 +446,7 @@ class ReconciliationOverpaidTest extends ReconciliationFixtureTest {
 
 	/**
 	 * Le règlement positif d'origine, encore en attente de son mouvement, n'est jamais repris par le débit, même du
-	 * montant exact : `getPaymentNotReconciliated()` compare les montants en valeur absolue.
+	 * montant exact.
 	 */
 	public function testPendingPositivePaymentIsNotTaken(): void {
 
@@ -378,6 +475,372 @@ class ReconciliationOverpaidTest extends ReconciliationFixtureTest {
 		$this->assertTrue($this->reconcile($eCashflow, $eSale, self::REFUND)->ok(), 'le débit se rapproche');
 		$this->assertEquals([-self::REFUND], $this->getPaymentAmounts($eCashflow), 'il crée son règlement négatif');
 		$this->assertTrue(\payment\PaymentLib::getById($ePaymentPending['id'])['cashflow']->empty(), 'le règlement positif reste en attente de son mouvement');
+
+	}
+
+	/**
+	 * La fiche laisse noter le remboursement avant de le retrouver en banque : le virement sortant se rapproche alors du
+	 * règlement noté, que le panneau propose, et n'en crée pas un second.
+	 */
+	public function testNotedRefundIsReconciledOnTheDebit(): void {
+
+		$eSale = $this->createRefundSale();
+		$ePayment = $this->note($eSale, -self::REFUND);
+
+		if($this->assertDecorPresent($ePayment->notEmpty(), 'le remboursement de 2,70 est noté sur la vente') === FALSE) {
+			return;
+		}
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -self::REFUND, 'Remboursement noté avant la banque');
+
+		$this->assertTrue(in_array($ePayment['id'], $this->getPaymentsByAmount($eCashflow), TRUE), 'le panneau propose le règlement noté');
+
+		$fw = $this->reconcilePayment($eCashflow, $ePayment);
+
+		$this->assertTrue($fw->ok(), 'et l\'enregistrement l\'accepte : '.json_encode($fw->get()));
+		$this->assertEquals([-self::REFUND], $this->getPaymentAmounts($eCashflow), 'l\'opération porte le règlement de -2,70');
+		$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->is($eCashflow), 'c\'est celui qui était noté');
+		$this->assertEquals(2, \payment\PaymentTransactionLib::getAll($eSale)->count(), 'aucun autre règlement n\'est créé');
+		$this->assertEquals(0.0, $this->getMissing($eCashflow), 'l\'opération est soldée');
+
+		$eSale = $this->getSale($eSale);
+
+		$this->assertEquals(self::REFUND_PRICE, $eSale['paymentAmount'], 'la vente a reçu son prix');
+		$this->assertEquals(self::REFUND, \payment\OverpaidLib::getRefundedFromAllocation($eSale), 'le récapitulatif lit les 2,70 rendus une seule fois');
+		$this->assertFalse(\payment\OverpaidLib::isUndone($eSale), 'le choix tient');
+
+	}
+
+	/** Le même règlement noté sans rien choisir sur la fiche se rapproche aussi, comme celui d'une facture. */
+	public function testNotedRefundIsReconciledWithoutAChoice(): void {
+
+		$eSale = $this->createSaleForExport(self::REFUND_PAID, \Clock::date());
+		$ePayment = $this->note($this->getSale($eSale), -self::REFUND);
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -self::REFUND, 'Remboursement sans choix');
+
+		$fw = $this->reconcilePayment($eCashflow, $ePayment);
+
+		$this->assertTrue($fw->ok(), 'le remboursement d\'une vente se rapproche : '.json_encode($fw->get()));
+		$this->assertEquals([-self::REFUND], $this->getPaymentAmounts($eCashflow), 'avec le règlement noté');
+
+		$eInvoice = $this->createSellingInvoice(self::REFUND_PAID);
+		$ePayment = $this->note($eInvoice, self::REFUND_PAID);
+		$ePayment = $this->note(\selling\InvoiceLib::getById($eInvoice['id']), -self::REFUND);
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -self::REFUND, 'Remboursement d\'une facture');
+
+		$fw = $this->reconcilePayment($eCashflow, $ePayment);
+
+		$this->assertTrue($fw->ok(), 'celui d\'une facture aussi : '.json_encode($fw->get()));
+		$this->assertEquals([-self::REFUND], $this->getPaymentAmounts($eCashflow), 'avec le règlement noté sur la facture');
+
+	}
+
+	/** Le sens reste gardé : un remboursement noté ne prend pas un encaissement, un encaissement noté ne prend pas un débit. */
+	public function testNotedPaymentKeepsItsDirection(): void {
+
+		$eSale = $this->createSaleForExport(self::REFUND_PAID, \Clock::date());
+		$ePaymentIn = $this->getPaymentForReconciliation($eSale);
+		$ePaymentOut = $this->note($this->getSale($eSale), -self::REFUND);
+
+		$eCashflowIn = $this->createBankCashflow(Cashflow::CREDIT, self::REFUND, 'Virement reçu de 2,70');
+		$eCashflowOut = $this->createBankCashflow(Cashflow::DEBIT, -self::REFUND_PAID, 'Virement émis de 32,70');
+
+		$this->assertTrue($this->reconcilePayment($eCashflowIn, $ePaymentOut)->has('Reconciliation::payment.reconcilable'), 'le remboursement noté est refusé sur un encaissement');
+		$this->assertTrue($this->reconcilePayment($eCashflowOut, $ePaymentIn)->has('Reconciliation::payment.reconcilable'), 'l\'encaissement noté est refusé sur un débit');
+		$this->assertEquals([[], []], [$this->getPaymentAmounts($eCashflowIn), $this->getPaymentAmounts($eCashflowOut)], 'rien n\'est écrit');
+
+		$this->assertTrue($this->reconcilePayment($this->createBankCashflow(Cashflow::CREDIT, self::REFUND_PAID, 'Virement reçu de 32,70'), $ePaymentIn)->ok(), 'témoin : l\'encaissement noté se rapproche de son virement');
+
+	}
+
+	/**
+	 * Le client repaie ce qui lui a été rendu : le virement reçu, du montant exact du remboursement noté, crée son
+	 * règlement et ne prend pas le remboursement, que la pièce soit choisie au panneau ou proposée d'avance.
+	 */
+	public function testIncomingTransferDoesNotTakeTheNotedRefund(): void {
+
+		$eSale = $this->createSaleForExport(40.00, \Clock::date());
+
+		$this->assertDecorPresent($this->reconcilePayment($this->createBankCashflow(Cashflow::CREDIT, 40.00, 'Virement de la vente'), $this->getPaymentForReconciliation($eSale))->ok(), 'la vente est réglée par virement');
+
+		$ePayment = $this->note($this->getSale($eSale), -15.00);
+		$eCashflow = $this->createBankCashflow(Cashflow::CREDIT, 15.00, 'La vente est repayée');
+
+		$this->assertTrue($this->reconcile($eCashflow, $this->getSale($eSale), 15.00)->ok(), 'le virement reçu se rapproche de la vente');
+		$this->assertEquals([15.00], $this->getPaymentAmounts($eCashflow), 'avec un règlement reçu');
+		$this->assertEquals(40.00, $this->getSale($eSale)['paymentAmount'], 'la vente est de nouveau payée');
+		$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->empty(), 'le remboursement attend son virement');
+
+		foreach(['panneau', 'proposition'] as $way) {
+
+			$eInvoice = $this->createPaidInvoice(40.00, 40.00);
+			$ePayment = $this->note($eInvoice, -15.00);
+			$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
+			$eCashflow = $this->createBankCashflow(Cashflow::CREDIT, 15.00, 'VIR '.$eInvoice['number']);
+
+			$isReconciliated = match($way) {
+				'panneau' => $this->reconcile($eCashflow, $eInvoice, 15.00)->ok(),
+				'proposition' => $this->acceptSuggestion($eCashflow, $eInvoice),
+			};
+
+			$this->assertTrue($isReconciliated, $way.' : le virement reçu se rapproche de la facture');
+			$this->assertEquals([15.00], $this->getPaymentAmounts($eCashflow), $way.' : avec un règlement reçu');
+			$this->assertEquals(40.00, \selling\InvoiceLib::getById($eInvoice['id'])['paymentAmount'], $way.' : la facture est de nouveau payée');
+			$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->empty(), $way.' : le remboursement attend son virement');
+
+		}
+
+	}
+
+	/** Un encaissement et un remboursement notés, encore libres tous les deux : le virement reçu ne règle pas la vente au-delà de son prix. */
+	public function testFreeRefundDoesNotAddToAFreePayment(): void {
+
+		$eSale = $this->createSaleForExport(40.00, \Clock::date());
+
+		$this->note($this->getSale($eSale), -15.00);
+
+		$eCashflow = $this->createBankCashflow(Cashflow::CREDIT, 55.00, 'Virement de 55,00');
+
+		$this->assertTrue($this->reconcile($eCashflow, $this->getSale($eSale), 55.00)->has('Reconciliation::amount.tooHigh'), '55,00 dépassent la vente de 40,00');
+		$this->assertEquals([], $this->getPaymentAmounts($eCashflow), 'rien n\'est écrit');
+
+		$this->assertTrue($this->reconcile($eCashflow, $this->getSale($eSale), 40.00)->ok(), 'témoin : le même virement règle les 40,00');
+
+	}
+
+	/** Une pièce qui a déjà reçu ce qu'elle doit ne prend pas un virement de plus, qu'un remboursement y soit noté ou non. */
+	public function testSettledDocumentTakesNoMoreMoney(): void {
+
+		$isRefused = function(\selling\Sale|\selling\Invoice $eDocument, float $amount): bool {
+
+			$eCashflow = $this->createBankCashflow(Cashflow::CREDIT, $amount, 'Virement de plus');
+
+			return (
+				$this->reconcile($eCashflow, $eDocument, $amount)->has('Reconciliation::amount.tooHigh') and
+				$this->getPaymentAmounts($eCashflow) === []
+			);
+
+		};
+
+		// Réglée 50,00 pour 40,00, dont 10,00 rendus
+		$eInvoice = $this->createPaidInvoice(40.00, 50.00);
+		$this->note($eInvoice, -10.00);
+
+		$this->assertTrue($isRefused(\selling\InvoiceLib::getById($eInvoice['id']), 10.00), 'les 10,00 rendus ne se redemandent pas');
+
+		// Une facture payée dont le montant reçu n'a jamais été calculé, comme il en reste en production. Écrit par le modèle :
+		// aucun geste du produit ne vide cette colonne sur une pièce payée
+		$eInvoice = $this->createPaidInvoice(40.00, 40.00);
+		\selling\Invoice::model()->whereId($eInvoice['id'])->update(['paymentAmount' => NULL]);
+
+		$this->assertTrue($isRefused(\selling\InvoiceLib::getById($eInvoice['id']), 40.00), 'les 40,00 déjà reçus comptent sans ce montant');
+
+		// Rendue en entier : elle attend de nouveau son prix, et pas plus
+		$eInvoice = $this->createPaidInvoice(40.00, 40.00);
+		$this->note($eInvoice, -40.00);
+		$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
+
+		$this->assertTrue($isRefused($eInvoice, 44.00), '44,00 dépassent les 40,00 attendus');
+
+		$eCashflow = $this->createBankCashflow(Cashflow::CREDIT, 40.00, 'Repayée');
+
+		$this->assertTrue($this->reconcile($eCashflow, $eInvoice, 40.00)->ok(), 'les 40,00 se rapprochent');
+		$this->assertEquals([40.00], $this->getPaymentAmounts($eCashflow), 'avec un règlement reçu');
+
+	}
+
+	/** Au panneau, un remboursement noté sur une facture électronique réglée ne la rouvre pas à un virement de son sens. */
+	public function testNotedRefundDoesNotReopenAnInvoicing(): void {
+
+		foreach([\invoicing\Invoicing::OUT => Cashflow::CREDIT, \invoicing\Invoicing::IN => Cashflow::DEBIT] as $direction => $type) {
+
+			$sign = ($type === Cashflow::CREDIT) ? 1 : -1;
+			$eInvoicing = $this->createInvoicing($direction, 380, 40.00);
+
+			$this->assertDecorPresent($this->reconcilePayment($this->createBankCashflow($type, $sign * 40.00, 'Règlement de la facture'), $this->note($eInvoicing, 40.00))->ok(), $direction.' : la facture est réglée');
+
+			$this->note(\invoicing\InvoicingLib::getById($eInvoicing['id']), -15.00);
+			$eCashflow = $this->createBankCashflow($type, $sign * 15.00, 'Virement du sens de la facture');
+
+			$fw = $this->reconcile($eCashflow, $eInvoicing, 15.00);
+
+			$this->assertTrue($fw->has('Reconciliation::amount.tooHigh'), $direction.' : les 15,00 sont refusés, '.json_encode($fw->get()));
+
+		}
+
+	}
+
+	/**
+	 * Le règlement déjà noté sur une facture électronique est repris par le virement de son sens, qui sort de la banque pour
+	 * un achat alors que le règlement est positif.
+	 */
+	public function testNotedPaymentOfAnInvoicingIsTaken(): void {
+
+		foreach([\invoicing\Invoicing::OUT => Cashflow::CREDIT, \invoicing\Invoicing::IN => Cashflow::DEBIT] as $direction => $type) {
+
+			$eInvoicing = $this->createInvoicing($direction, 380, 40.00);
+			$ePayment = $this->note($eInvoicing, 40.00);
+			$eCashflow = $this->createBankCashflow($type, (($type === Cashflow::CREDIT) ? 1 : -1) * 40.00, 'Règlement de la facture');
+
+			$fw = $this->reconcile($eCashflow, \invoicing\InvoicingLib::getById($eInvoicing['id']), 40.00);
+
+			$this->assertTrue($fw->ok(), $direction.' : le virement se rapproche de la facture, '.json_encode($fw->get()));
+			$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->is($eCashflow), $direction.' : avec le règlement noté');
+			$this->assertEquals([40.00], $this->getPaymentAmounts($eCashflow), $direction.' : sans second règlement');
+
+		}
+
+	}
+
+	/** Une facture rendue en deux fois : la proposition de la première part s'accepte alors que la facture reste trop payée. */
+	public function testNotedPartOfAnInvoiceIsReconciledFromItsSuggestion(): void {
+
+		// Avec le choix de rendre le trop-perçu, puis sans aucun choix
+		foreach([\selling\Sale::REFUND, NULL] as $allocation) {
+
+			$label = $allocation ?? 'aucun choix';
+			$eInvoice = $this->createPaidInvoice(self::REFUND_PRICE, 50.00);
+
+			if($allocation !== NULL) {
+				\payment\OverpaidLib::update($eInvoice, $allocation);
+			}
+
+			$ePayment = $this->note(\selling\InvoiceLib::getById($eInvoice['id']), -12.00);
+			$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
+
+			if($this->assertDecorPresent($eInvoice['paymentStatus'] === \selling\Invoice::OVERPAID, $label.' : la facture reste trop payée de 8,00') === FALSE) {
+				return;
+			}
+
+			$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -12.00, 'VIR '.$eInvoice['number']);
+
+			$this->assertTrue($this->acceptSuggestion($eCashflow, $eInvoice), $label.' : la proposition est acceptée');
+			$this->assertEquals([-12.00], $this->getPaymentAmounts($eCashflow), $label.' : pour les 12,00 notés');
+			$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->is($eCashflow), $label.' : avec le règlement noté');
+			$this->assertEquals(8.00, \selling\InvoiceLib::getById($eInvoice['id'])->getOverpaid(), $label.' : il reste 8,00 de trop');
+
+		}
+
+		// Annulée, ou remplacée par une facture électronique, après l'affichage de sa proposition : elle n'en rapproche plus aucun
+		// règlement. Par le modèle, parce que les gestes du produit retirent aussi la proposition et le cas ne jugerait plus la facture
+		$eInvoicing = $this->createInvoicing(\invoicing\Invoicing::OUT, 380, self::REFUND_PRICE);
+
+		foreach([
+			'annulée' => ['status' => \selling\Invoice::CANCELED],
+			'devenue électronique' => ['invoicing' => $eInvoicing],
+		] as $label => $values) {
+
+			$eInvoice = $this->createPaidInvoice(self::REFUND_PRICE, 50.00);
+			$ePayment = $this->note($eInvoice, -12.00);
+			$eInvoice = \selling\InvoiceLib::getById($eInvoice['id']);
+			$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -12.00, 'VIR '.$eInvoice['number']);
+
+			$this->assertFalse($this->acceptSuggestion($eCashflow, $eInvoice, fn() => \selling\Invoice::model()->whereId($eInvoice['id'])->update($values)), 'la facture '.$label.' est refusée');
+			$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->empty(), $label.' : son règlement noté reste libre');
+
+		}
+
+	}
+
+	/**
+	 * Rendu en deux fois, dont la première notée : le reste à rendre ne compte plus le règlement noté, qui ne doit donc pas
+	 * se mesurer à lui.
+	 */
+	public function testNotedPartOfTheRefundIsReconciled(): void {
+
+		$eSale = $this->createRefundSale();
+		$ePayment = $this->note($eSale, -2.00);
+
+		$eSale = $this->getSale($eSale);
+
+		if($this->assertDecorPresent(\payment\OverpaidLib::getRefundLeft($eSale) === 0.7, 'il reste 0,70 à rendre après les 2,00 notés') === FALSE) {
+			return;
+		}
+
+		$eCashflowOver = $this->createBankCashflow(Cashflow::DEBIT, -2.50, 'Virement plus gros que la part notée');
+
+		$this->assertTrue($this->reconcilePayment($eCashflowOver, $ePayment, amount: 2.50)->has('Reconciliation::amount.tooHigh'), 'la part notée ne rend pas plus que ses 2,00');
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -2.00, 'Première part rendue');
+		$fw = $this->reconcilePayment($eCashflow, $ePayment);
+
+		$this->assertTrue($fw->ok(), 'la part notée se rapproche : '.json_encode($fw->get()));
+		$this->assertEquals([-2.00], $this->getPaymentAmounts($eCashflow), 'pour ses 2,00');
+
+		$eCashflowLeft = $this->createBankCashflow(Cashflow::DEBIT, -0.70, 'Seconde part rendue');
+
+		$this->assertTrue($this->reconcile($eCashflowLeft, $this->getSale($eSale), 0.70)->ok(), 'le reste se rapproche de la vente');
+		$this->assertEquals([-0.70], $this->getPaymentAmounts($eCashflowLeft), 'et crée son règlement');
+		$this->assertEquals(0.0, \payment\OverpaidLib::getRefundLeft($this->getSale($eSale)), 'tout est rendu');
+
+	}
+
+	/** Les deux virements arrivent dans l'autre ordre : celui du reste ne prend pas le règlement noté, qui a un autre montant. */
+	public function testTheLeftRefundDoesNotTakeTheNotedOne(): void {
+
+		$eSale = $this->createRefundSale();
+		$ePayment = $this->note($eSale, -2.00);
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -0.70, 'Reste rendu en premier');
+
+		$this->assertTrue($this->findByAmount($eCashflow, $eSale)->notEmpty(), 'le panneau propose la vente, dont 0,70 restent à rendre');
+
+		$cElement = ReconciliationLib::getElementsByAmount($this->buildPanel($eCashflow), self::GAP_MAX);
+		$this->assertTrue(ReconciliationLib::getElementChecked($cElement, new \payment\Payment(), FALSE)->empty(), 'et ne coche pas d\'office le règlement de 2,00');
+
+		$fw = $this->reconcile($eCashflow, $this->getSale($eSale), 0.70);
+
+		$this->assertTrue($fw->ok(), 'le reste se rapproche de la vente : '.json_encode($fw->get()));
+		$this->assertEquals([-0.70], $this->getPaymentAmounts($eCashflow), 'avec son propre règlement');
+		$this->assertEquals(0.0, $this->getMissing($eCashflow), 'l\'opération est soldée');
+		$this->assertTrue(\payment\PaymentLib::getById($ePayment['id'])['cashflow']->empty(), 'les 2,00 notés attendent leur virement');
+
+		$eCashflowNoted = $this->createBankCashflow(Cashflow::DEBIT, -2.00, 'Part notée rendue ensuite');
+
+		$this->assertTrue($this->findByAmount($eCashflowNoted, $eSale)->empty(), 'le règlement du montant exact remplace la vente');
+		$this->assertTrue($this->reconcilePayment($eCashflowNoted, $ePayment)->ok(), 'et s\'y rapprochent');
+		$this->assertEquals(0.0, \payment\OverpaidLib::getRefundLeft($this->getSale($eSale)), 'tout est rendu');
+
+	}
+
+	/** L'annulation rend l'opération à la banque et laisse sur la vente le remboursement que la structure a noté. */
+	public function testCancelKeepsTheNotedRefund(): void {
+
+		$eSale = $this->createRefundSale();
+		$ePayment = $this->note($eSale, -self::REFUND);
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -self::REFUND, 'Rapprochement annulé');
+
+		if($this->assertDecorPresent($this->reconcilePayment($eCashflow, $ePayment)->ok(), 'le remboursement noté est rapproché') === FALSE) {
+			return;
+		}
+
+		ReconciliationLib::deleteByCashflow(new \Collection([$eCashflow]));
+
+		$ePayment = \payment\PaymentLib::getById($ePayment['id']);
+
+		$this->assertEquals(-self::REFUND, $ePayment['amountIncludingVat'] ?? NULL, 'le règlement noté reste');
+		$this->assertTrue($ePayment['cashflow']->empty(), 'sans opération bancaire');
+		$this->assertEquals(-self::REFUND, $this->getMissing($eCashflow), 'l\'opération est de nouveau à rapprocher');
+		$this->assertEquals(self::REFUND_PRICE, $this->getSale($eSale)['paymentAmount'], 'la vente garde son compte');
+
+	}
+
+	/** Un seul virement qui rend deux ventes, leurs remboursements notés, dont une à qui il reste 0,70 à rendre. */
+	public function testNotedRefundsShareOneDebit(): void {
+
+		$ePayment1 = $this->note($this->createRefundSale(), -2.00);
+		$ePayment2 = $this->note($this->createRefundSale(), -self::REFUND);
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -4.70, 'Deux remboursements en un virement');
+
+		$fw = $this->reconcilePayment($eCashflow, $ePayment1, ['payment-'.$ePayment2['id']]);
+
+		$this->assertTrue($fw->ok(), 'les deux règlements notés se rapprochent ensemble : '.json_encode($fw->get()));
+		$this->assertEquals([-2.00, -self::REFUND], $this->getPaymentAmounts($eCashflow), 'chacun pour son montant');
+		$this->assertEquals(0.0, $this->getMissing($eCashflow), 'l\'opération est soldée');
 
 	}
 

@@ -10,7 +10,9 @@ namespace quotation;
  * 3. l'adresse du réseau seule conduit à la collecte ouverte, par une redirection temporaire, et
  *    ne rend aucun formulaire quand il n'y en a pas ;
  * 4. le lien d'une collecte terminée dit qu'elle l'est, sans grille ;
- * 5. aucune écriture ne passe hors d'une collecte ouverte, que le formulaire la nomme ou non.
+ * 5. aucune écriture ne passe hors d'une collecte ouverte, que le formulaire la nomme ou non ;
+ * 6. une erreur levée sur le lien d'une invitation ou sur le lien de retour d'une réponse ne laisse pas leur jeton
+ *    au journal, ni dans les paramètres ni dans l'adresse.
  *
  * Décor : `ResponseRouteTest`, le réseau G3 et sa collecte ouverte dans la transaction.
  *
@@ -39,6 +41,38 @@ class ResponseCollectTest extends ResponseRouteTest {
 		[$action] = $this->callRoute('GET', $this->getPathCommunity().'/zzzzz', new \user\User());
 
 		$this->assertEquals([\ViewAction::class, '/error:404'], [$action, $this->viewPath], 'un hash inconnu rend la 404, alors même qu\'une collecte est ouverte');
+
+	}
+
+	/**
+	 * 6. Les deux jetons rouvrent la réponse sans compte.
+	 */
+	public function testAnAccessTokenStaysOutOfTheErrorLog(): void {
+
+		foreach([
+			['invitation', 'invitation', new Invitation()->getNewToken()],
+			['response', 'reponse', new Response()->getNewToken()],
+		] as [$name, $door, $token]) {
+
+			$path = 'www.ouvretaferme.org/reseau/zz/releves-de-prix/'.$door.'/';
+
+			$this->assertEquals($path.\dev\ErrorPhpLib::HIDDEN_VALUE, \dev\ErrorPhpLib::hideSecretInUrls($path.$token), $door.' : l\'adresse se lit jusqu\'au jeton');
+			$this->assertEquals(\dev\ErrorPhpLib::HIDDEN_VALUE, \dev\ErrorPhpLib::hideSecret('get', $name, $token), $door.' : le jeton est caché dans les paramètres');
+
+		}
+
+	}
+
+	/**
+	 * 6. Un lien recopié sans son dernier caractère n'a plus la forme d'un jeton : l'adresse le garde, le paramètre non.
+	 */
+	public function testAShortenedReturnTokenStaysOutOfTheLoggedParameters(): void {
+
+		$token = substr(new Response()->getNewToken(), 0, -1);
+
+		$this->callRoute('GET', $this->getPath(), new \user\User(), ['response' => $token]);
+
+		$this->assertEquals(\dev\ErrorPhpLib::HIDDEN_VALUE, \dev\ErrorPhpLib::hideSecret('get', 'response', $token));
 
 	}
 

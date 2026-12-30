@@ -16,7 +16,7 @@ class PortabilityObserverLib {
 			'pass\\Pass' => 'abonnements de ses clients',
 			'pass\\PassProduct' => 'contenu figé de chaque abonnement',
 			'pass\\Delivery' => 'livraisons de chaque abonnement',
-			'pass\\Payment' => 'échéances de chaque abonnement réglé en plusieurs fois',
+			'pass\\Payment' => 'échéances de chaque abonnement',
 		];
 
 	}

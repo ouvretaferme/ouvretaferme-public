@@ -23,7 +23,10 @@ namespace amap;
  *    parts quand il y en a plusieurs ;
  * 7. le nombre se dit d'un seul mot pour tout le contrat : en parts quand chaque formule porte sa
  *    quantité, en quantité sinon ;
- * 8. chez un producteur assujetti, le changement de formule refuse une formule sans taux de TVA.
+ * 8. chez un producteur assujetti, le changement de formule refuse une formule sans taux de TVA, et
+ *    le refus demande le taux au producteur, qui le règle, et aux autres de le prévenir ;
+ * 9. une formule qui laisse sa quantité à l'adhérent annonce le prix de l'unité, dans la liste des
+ *    contrats ouverts et dans le formulaire, seule ou à côté d'une autre.
  *
  * Lancement : dev/test package=amap file=SubscriptionFormulaQuantity
  */
@@ -216,10 +219,6 @@ class SubscriptionFormulaQuantityTest extends SubscriptionFixtureTest {
 
 		$eStructureProducer = \structure\StructureLib::getById($eProductPear['structure']['id']);
 
-		// Sans `build()` : le produit passe au taux inconnu que la fiche produit permet de garder, et
-		// c'est la souscription qui doit le refuser
-		$this->inStructure($eProductPear['structure'], fn() => \product\Product::model()->update($eProductPear, ['vat' => \product\ProductSetting::VAT_UNKNOWN]));
-
 		// `conf()` rend l'instance partagée du processus : elle se remet en place pour les cas suivants
 		$hasVat = $this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat']);
 		$this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat'] = TRUE);
@@ -230,15 +229,98 @@ class SubscriptionFormulaQuantityTest extends SubscriptionFixtureTest {
 
 			$this->changeFormula($eSubscription, $eProductPear);
 
-			$this->assertTrue($fw->has('Subscription::product.vat'), 'le changement de formule accepte une formule sans taux de TVA');
+			$this->assertFalse($fw->has('Subscription::product.vat'), 'le changement de formule refuse une formule dont le taux est renseigné');
+
+			// Sans `build()` : le produit passe au taux inconnu que la fiche produit permet de garder, et
+			// c'est la souscription qui doit le refuser
+			$this->inStructure($eProductPear['structure'], fn() => \product\Product::model()->update($eProductPear, ['vat' => \product\ProductSetting::VAT_UNKNOWN]));
 
 			$fw = new \FailWatch();
 
-			$this->inStructure($eProductPear['structure'], fn() => \product\Product::model()->update($eProductPear, ['vat' => array_search(0.0, \product\ProductSetting::getVatRates($eStructureProducer), TRUE)]));
-
 			$this->changeFormula($eSubscription, $eProductPear);
 
-			$this->assertFalse($fw->has('Subscription::product.vat'), 'le changement de formule refuse une formule dont le taux est renseigné');
+			$this->assertTrue($fw->has('Subscription::product.vat'), 'le changement de formule accepte une formule sans taux de TVA');
+
+			// Seul qui administre la structure productrice règle le taux. Le message se compose pour la
+			// personne en ligne, donc le même refus se relit sous chaque compte.
+			$ask = 'Vous ne pouvez pas souscrire ce produit pour le moment, prévenez le producteur.';
+
+			$this->connect(self::USER);
+			$this->assertEquals([['Subscription::product.vat', $ask, 'product']], $fw->format(), 'le bureau ne lit pas qui prévenir');
+
+			$this->connect($this->userEmployee);
+			$this->assertEquals([['Subscription::product.vat', $ask, 'product']], $fw->format(), 'un adhérent ne lit pas qui prévenir');
+
+			// Un salarié de la structure productrice la lit sans l'administrer : il ne règle pas le taux.
+			\structure\MemberLib::create(new \structure\Member([
+				'user' => $this->getUser($this->userEmployee),
+				'structure' => $eStructureProducer,
+				'role' => \structure\RoleLib::getByStructure($eStructureProducer, withAdmin: FALSE)->find(fn(\structure\Role $eRole) => $eRole['name'] === 'Salarié')->first(),
+				'status' => \structure\Member::IN
+			]));
+
+			$this->connect($this->userEmployee);
+
+			$this->assertTrue($eStructureProducer->canRead(), 'témoin : le salarié ne lit pas la structure productrice');
+			$this->assertEquals([['Subscription::product.vat', $ask, 'product']], $fw->format(), 'un salarié sans gestion lit un geste qu\'il ne peut pas faire');
+
+			$this->connect($this->userProducer);
+			$this->assertEquals([['Subscription::product.vat', 'Indiquez le taux de TVA de ce produit pour pouvoir le souscrire.', 'product']], $fw->format(), 'le producteur ne lit pas le taux à indiquer');
+
+		} finally {
+			$this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat'] = $hasVat);
+		}
+
+	}
+
+	/**
+	 * Le producteur retire le taux de la formule pendant que le panneau est ouvert : la vente déjà faite
+	 * se relit au moment d'écrire, et ses lignes refaites n'auraient plus de taux.
+	 */
+	public function testARateRemovedBeforeTheWriteRefusesTheFormulaChange(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, , $ePoint, $cDistribution] = $this->scene();
+
+		$this->connect(self::USER);
+
+		$eProductApple = $this->formulaOf($eContract, 3.5, 2.0);
+		$eProductPear = $this->formulaOf($eContract, 2.0, 3.0);
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Noé'), $eProductApple, $ePoint, $cDistribution);
+
+		SaleLib::createByDistribution($this->producer($eContract), $this->nth($cDistribution, 0));
+
+		$this->connect(self::USER);
+
+		$eStructureProducer = \structure\StructureLib::getById($eProductPear['structure']['id']);
+
+		$hasVat = $this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat']);
+		$this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat'] = TRUE);
+
+		try {
+
+			$fw = new \FailWatch();
+
+			$eSubscriptionRead = $this->changeFormula($eSubscription, $eProductPear);
+
+			$this->assertTrue($fw->ok(), 'témoin : la formule est refusée avant le retrait de son taux : '.json_encode($fw->get()));
+
+			$this->inStructure($eProductPear['structure'], fn() => \product\Product::model()->update($eProductPear, ['vat' => \product\ProductSetting::VAT_UNKNOWN]));
+
+			$refusal = NULL;
+
+			try {
+				SubscriptionLib::update($eSubscriptionRead, ['product', 'number']);
+			} catch(\FailAction $e) {
+				$refusal = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($e)->format();
+			}
+
+			$this->assertEquals([['Subscription::product.vat', 'Vous ne pouvez pas souscrire ce produit pour le moment, prévenez le producteur.', 'product']], $refusal, 'le changement de formule refait les lignes d\'une vente sans taux de TVA');
+			$this->assertEquals($eProductApple['id'], SubscriptionLib::getById($eSubscription['id'], ['product'])['product']['id'], 'le refus a changé la formule');
 
 		} finally {
 			$this->inStructure($eStructureProducer, fn() => $eStructureProducer->conf()['hasVat'] = $hasVat);
@@ -247,13 +329,15 @@ class SubscriptionFormulaQuantityTest extends SubscriptionFixtureTest {
 	}
 
 	/** Ce que construit la route du panneau « Changer de formule », sur l'élément que `prepareUpdate()` prépare. */
-	private function changeFormula(Subscription $eSubscription, \product\Product $eProduct): void {
+	private function changeFormula(Subscription $eSubscription, \product\Product $eProduct): Subscription {
 
 		$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
 
 		SubscriptionLib::prepareUpdate($eSubscriptionRead);
 
 		$eSubscriptionRead->build(['product', 'number'], ['product' => $eProduct['id'], 'number' => '1'], new \PropertyList('update'));
+
+		return $eSubscriptionRead;
 
 	}
 
@@ -345,6 +429,61 @@ class SubscriptionFormulaQuantityTest extends SubscriptionFixtureTest {
 	}
 
 	/**
+	 * Le défaut corrigé : « 2,35 € par distribution » pour un produit au kilo dont l'adhérent choisit la
+	 * quantité, alors que sa distribution coûte 2,35 € fois cette quantité.
+	 */
+	public function testAFreeQuantityAnnouncesThePriceOfTheUnit(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProductFree] = $this->scene(8, 2.35);
+
+		$this->weigh($eProductFree);
+		$this->quantityOf($eContract, $eProductFree, NULL);
+
+		$this->customer($eStructureAmap, 'Lison', $this->getUser($this->userEmployee));
+
+		$paths = [
+			'la liste des contrats ouverts' => ltrim(SubscriptionUi::urlContracts($eStructureAmap), '/'),
+			'le formulaire' => ltrim(SubscriptionUi::urlSubscribe($eStructureAmap, $eContract), '/')
+		];
+
+		$assertUnit = function(string $case) use($eContract, $eProductFree, $paths): array {
+
+			$price = ContractProductUi::getPrice(SubscriptionLib::getProductsByContract($eContract)[$eProductFree['id']]);
+
+			$this->assertEquals(\util\TextUi::money(2.35).\product\UnitUi::getBy('kg'), $price, 'témoin : '.$case.', la ligne du contrat n\'a pas le prix du kilo');
+
+			$this->connect($this->userEmployee);
+			$this->forgetSeed();
+
+			$pages = array_map(fn(string $path) => $this->renderRoute($path), $paths);
+
+			foreach($pages as $screen => $html) {
+				$this->assertTrue(str_contains($html, $price), $case.', '.$screen.' tait le prix du kilo');
+			}
+
+			return $pages;
+
+		};
+
+		$assertUnit('seule');
+
+		$this->connect(self::USER);
+
+		$this->formulaOf($eContract, 3.5, 2.0);
+
+		foreach($assertUnit('à côté d\'une autre') as $screen => $html) {
+			$this->assertTrue(str_contains($html, \util\TextUi::money(7.0)), 'témoin : '.$screen.' tait le prix d\'une part de la formule à quantité fixée');
+		}
+
+	}
+
+	/**
 	 * Le nombre se dit d'un seul mot pour tout le contrat, quel que soit le produit coché (glaçon du
 	 * 21/11) : en parts quand chaque produit porte sa quantité, en quantité sinon. Sans quantité à
 	 * elle, la formule se nomme avec celle que l'adhérent a saisie (`SubscriptionUi::getFormula()`).
@@ -408,7 +547,7 @@ class SubscriptionFormulaQuantityTest extends SubscriptionFixtureTest {
 	}
 
 	/** Le producteur change la quantité d'une formule du contrat, après les souscriptions. */
-	private function quantityOf(Contract $eContract, \product\Product $eProduct, float $number): void {
+	private function quantityOf(Contract $eContract, \product\Product $eProduct, ?float $number): void {
 
 		$eContractProduct = ContractProduct::model()
 			->select(ContractProduct::getSelection())

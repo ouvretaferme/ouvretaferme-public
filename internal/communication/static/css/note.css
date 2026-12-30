@@ -3,21 +3,36 @@
 	margin-top: 0.75rem;
 }
 
-/* Les chiffres sont dans un champ du formulaire, qui porte déjà sa marge. */
-.util-figures.communication-note-recipients {
-	margin-bottom: 0;
+/* Le message d'un envoi, puis qui l'a vu et lu : côte à côte au bureau, l'un sous l'autre au téléphone. */
+.communication-note-body {
+	display: grid;
+	gap: var(--space-xs);
+	padding: var(--space-sm) 1.25rem;
+	background-color: var(--background-surface);
 }
 
-/* R3-B : la marque de l'équipe face au titre de l'envoi, pas au milieu d'une carte qui porte tout
-   le texte de la note. */
-.communication-note-card > .util-deck-head {
-	align-items: flex-start;
+@media (min-width: 768px) {
+
+	.communication-note-body {
+		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-lg);
+		padding-block: var(--space-md);
+	}
+
 }
 
 .communication-note-content {
-	margin-top: 0.125rem;
+	margin-top: var(--space-xs);
 }
 
 .communication-note-content p:last-child {
 	margin-bottom: 0;
+}
+
+/* Le pied dit d'abord l'état de l'envoi : ses destinataires y restent dans la couleur du texte. */
+.communication-note-target {
+	flex: 1 1 auto;
+	color: var(--text);
+	font-weight: normal;
 }

@@ -61,7 +61,6 @@ class ProfileUi {
 
 	public function __construct() {
 		\Asset::css('structure', 'profile.css');
-		\Asset::js('structure', 'profile.js');
 	}
 
 	/**
@@ -408,7 +407,7 @@ class ProfileUi {
 	}
 
 	/**
-	 * Des cartes, ou une ligne de jetons quand aucun atelier n'a plus que son intitulé.
+	 * Des cartes, ou une rangée de badges quand aucun atelier n'a plus que son intitulé.
 	 *
 	 * Une carte qui ne porte qu'un mot est une boîte vide, et 220 structures sur 2 504 n'ont que
 	 * des ateliers de cette sorte — l'une en aligne douze, soit douze boîtes vides à la file.
@@ -437,10 +436,10 @@ class ProfileUi {
 
 		}
 
-		$h = '<div class="util-chips">';
+		$h = '<div class="badges">';
 
 			foreach($cProduction as $eProduction) {
-				$h .= '<span class="badge badge-outline">'.encode(ProductionUi::get($eProduction['fqn'])).'</span>';
+				$h .= '<span class="badge badge-outline">'.encode(ProductionUi::get($eProduction->getReference()['fqn'])).'</span>';
 			}
 
 		$h .= '</div>';
@@ -487,7 +486,7 @@ class ProfileUi {
 				// Le métier se nomme même quand il n'y a qu'un atelier : sans lui, les surfaces
 				// et la mécanisation se lisent comme des propriétés de la ferme entière, et sur
 				// trois ateliers on ne saurait plus à qui appartient quoi.
-				$h .= '<h3>'.encode(ProductionUi::get($eProduction['fqn'])).'</h3>';
+				$h .= '<h3>'.encode(ProductionUi::get($eProduction->getReference()['fqn'])).'</h3>';
 
 				$h .= $this->getProductionLabel($eProduction);
 
@@ -621,75 +620,6 @@ class ProfileUi {
 	}
 
 	/**
-	 * Un nom de ferme qui répond à « qui est-ce » sans quitter la page.
-	 *
-	 * ⚠️ **Elle ne se pose que sur un nom seul**, jamais sur une carte : une carte dit déjà le
-	 * logo, la commune et les exploitants, et elle est le lien vers la fiche. Deux cibles dans une
-	 * carte contrediraient « la carte est le lien » sans rien ajouter.
-	 *
-	 * ⚠️ **Et rien de ce qu'elle porte n'existe qu'en elle.** C'est ce qui rend acceptable qu'elle
-	 * n'existe pas au doigt : le délégué de clic de `Lime.Dropdown` sur `[data-dropdown]` annule
-	 * le clic dès `isTouch()`, quoi que dise `data-dropdown-hover`, donc un appui ouvrirait
-	 * l'aperçu au lieu de la fiche, et le nom est le seul chemin vers elle. `profile.js` retire
-	 * donc l'attribut au chargement sur tactile.
-	 *
-	 * La portée est celle de la page qui la porte : sur l'écran d'un groupe, ce que ce groupe lit
-	 * de cette ferme. Passer d'un aperçu borné à une fiche qui montre l'union est le mouvement
-	 * normal.
-	 *
-	 * Les ateliers ne se gardent pas ici : `ProfileLib::prepareRailProductions()` ne les charge
-	 * que sur les fermes dont le rattachement ouvre la production, et laisse les autres avec une
-	 * collection vide. Une seconde condition à cet endroit ferait deux réponses à une question.
-	 */
-	public function getStructureName(Structure $eStructure): string {
-
-		$url = StructureUi::urlProfile($eStructure);
-
-		if($url === '') {
-			return '<div>'.encode($eStructure['name']).'</div>';
-		}
-
-		$h = '<div class="profile-name">';
-
-			$h .= '<a href="'.$url.'" data-dropdown="bottom-start" data-dropdown-hover="true">'.encode($eStructure['name']).'</a>';
-
-			// `dropdown-list-unstyled` et non `dropdown-list-minimalist`, qui portait les deux à la
-			// fois : le dépouillement, et le plein écran. `lime.js:1587-1593` traite la seconde
-			// comme `isTouch()` et bascule le panneau en plein écran quelle que soit la largeur,
-			// avec un voile sombre et une couche d'historique — un survol qui assombrit la page
-			// coûte plus cher que le clic qu'il devait épargner. Les deux classes retirent l'aplat
-			// sombre de `lime.css:365`, une seule vient avec l'effet.
-			$h .= '<div class="dropdown-list dropdown-list-unstyled profile-tooltip">';
-
-				$name = '<div class="profile-tooltip-name">'.encode($eStructure['name']).'</div>';
-
-				if($eStructure['legalCity'] !== NULL) {
-					$name .= '<div class="color-muted font-xs">'.\Asset::icon('geo-fill').' '.encode($eStructure['legalCity']).'</div>';
-				}
-
-				$h .= \main\DesignUi::getVignette('div', '<div>'.StructureUi::getRealLogo($eStructure, '2.5rem').'</div>', '<div>'.$name.'</div>');
-
-				if($eStructure['cProduction']->notEmpty()) {
-
-					$h .= '<div class="util-chips mt-2">';
-
-						foreach($eStructure['cProduction'] as $eProduction) {
-							$h .= '<span class="badge badge-outline color-muted font-xs">'.encode(ProductionUi::get($eProduction['fqn'])).'</span>';
-						}
-
-					$h .= '</div>';
-
-				}
-
-			$h .= '</div>';
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/**
 	 * Ce que lit quelqu'un à qui la ferme n'ouvre pas sa production.
 	 *
 	 * ⚠️ La mention de non-remplissage ne convient pas ici : elle décrit la ferme alors que c'est
@@ -714,10 +644,11 @@ class ProfileUi {
 
 		$h = '<div class="util-block-info">';
 
-			$h .= s("Cette structure n'a pas encore renseigné son système de production.");
-
-			if($isMember) {
-				$h .= ' <a href="'.StructureUi::urlSettingsProduction($eStructure).'">'.s("Compléter ma fiche").'</a>';
+			if($isMember and $eStructure->canManage()) {
+				$h .= s("Vous n'avez pas encore renseigné votre système de production.");
+				$h .= ' <a href="'.StructureUi::urlSettingsProduction($eStructure).'">'.s("Le renseigner").'</a>';
+			} else {
+				$h .= s("Cette structure n'a pas encore renseigné son système de production.");
 			}
 
 		$h .= '</div>';
@@ -737,21 +668,18 @@ class ProfileUi {
 
 
 	/**
-	 * La valeur telle que le describer la définit : son libellé d'enum, son unité.
+	 * La valeur telle que le describer la définit : le libellé d'un enum, ou une mesure avec son unité.
 	 *
-	 * C'est là que vivent les deux, et les relire ici évite d'écrire « walking-tractor » ou une
-	 * surface sans unité — deux façons de montrer la base plutôt que la donnée.
-	 *
-	 * ⚠️ La table des libellés ne s'interroge que pour une valeur d'enum, qui est une chaîne. Une
-	 * surface décimale employée comme clé de tableau est convertie en entier par PHP, ce qui lève
-	 * une notice et, en ajax, casse le JSON avant tout affichage. Le describer d'une mesure ne
-	 * porte de toute façon aucun libellé : `values` peut aussi être une closure.
+	 * ⚠️ Seul un enum, qui est une chaîne, se lit dans la table des libellés : PHP convertit en entier une surface
+	 * décimale employée comme clé de tableau, ce qui lève une notice et, en ajax, casse le JSON avant tout affichage.
 	 */
-	public function getValue(\PropertyDescriber $d, mixed $value): string {
+	public function getValue(\PropertyDescriber $d, string|int|float $value): string {
 
-		$text = (is_string($value) and is_array($d->values)) ? ($d->values[$value] ?? $value) : $value;
+		if(is_string($value)) {
+			return $d->values[$value];
+		}
 
-		return ($d->unit === NULL) ? (string)$text : $text.' '.$d->unit;
+		return \util\TextUi::number($value, NULL).' '.$d->unit;
 
 	}
 

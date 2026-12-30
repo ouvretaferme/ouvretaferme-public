@@ -6,7 +6,7 @@ namespace cash;
  * non : l'export de la précomptabilité l'écarte faute de compte (`\preaccounting\FecCashLib::generate()`), et la
  * ligne n'avait plus aucun moyen d'en recevoir un quand ni l'exercice, ni le cahier, ni le régime ne l'exigeaient
  * à la saisie. Seul le compte s'ouvre, une seule fois. L'onglet d'export nomme chaque ligne écartée, avec le lien
- * de l'onglet d'import (`\preaccounting\PreaccountingUi::getCashMissingAccount()`).
+ * de l'onglet d'import (`\preaccounting\PreaccountingUi::getExcluded()`).
  *
  * Trois décors : les quatre régimes sur un cahier qui ne tient pas ses numéros, daté dans l'exercice ouvert ; une
  * structure qui ne tient pas d'exercice, la ligne datée hors de tout exercice et lue sur le plan générique, comme
@@ -180,13 +180,13 @@ class CashAccountCompletionTest extends RegisterFixtureTest {
 
 		$fec = \preaccounting\FecLib::getExport($eStructure, $search, NULL, $eRegister['id']);
 
-		$this->assertEquals([$eCash['id']], $fec['cCashMissingAccount']->getIds(), 'l\'export rend la ligne écartée');
+		$this->assertEquals([$eCash['id']], $fec['cCashExcluded']->getIds(), 'l\'export rend la ligne écartée');
 
-		$html = new \preaccounting\PreaccountingUi()->getCashMissingAccount($eStructure, $fec['cCashMissingAccount']);
+		$html = new \preaccounting\PreaccountingUi()->getExcluded($eStructure, $fec['cCashExcluded'], $fec['cPaymentExcluded']);
 
-		$this->assertTrue(str_contains($html, CashUi::getUrl($fec['cCashMissingAccount']->first())), 'l\'écran mène à la ligne, lu : '.$html);
-		$this->assertTrue(str_contains($html, encode(CashUi::getName($fec['cCashMissingAccount']->first()))), 'et la nomme');
-		$this->assertEquals('', new \preaccounting\PreaccountingUi()->getCashMissingAccount($eStructure, new \Collection()), 'rien à dire sans ligne écartée');
+		$this->assertTrue(str_contains($html, CashUi::getUrl($fec['cCashExcluded']->first())), 'l\'écran mène à la ligne, lu : '.$html);
+		$this->assertTrue(str_contains($html, encode(CashUi::getName($fec['cCashExcluded']->first()))), 'et la nomme');
+		$this->assertEquals('', new \preaccounting\PreaccountingUi()->getExcluded($eStructure, new \Collection(), new \Collection()), 'rien à dire sans ligne écartée');
 
 	}
 

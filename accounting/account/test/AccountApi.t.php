@@ -169,6 +169,26 @@ class AccountApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Un numéro de compte du plan ne se supprime pas, et le refus dit la règle déclarée par la route. */
+	public function testDeleteRefusesPlanAccount(): void {
+
+		$eAccount = Account::model()
+			->select('id')
+			->whereFinancialYear(\financialYear\FinancialYearLib::getLastOpen())
+			->whereCustom(FALSE)
+			->get();
+
+		$this->assertTrue($eAccount->notEmpty(), 'le plan de l\'exercice ouvert porte des numéros non personnalisés');
+
+		$response = $this->callApi('DELETE', 'account/{id}', get: ['id' => $eAccount['id']]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE account/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
+		$this->assertTrue(Account::model()->whereId($eAccount['id'])->exists(), 'le numéro reste au plan');
+
+	}
+
 	public function testNotFound(): void {
 
 		$response = $this->callApi('GET', 'account/{id}', get: ['id' => 999999999]);

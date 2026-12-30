@@ -6,13 +6,16 @@ namespace amap;
  *
  * Ce qui s'y prouve, sur ce que la route du producteur prépare :
  * 1. le nom de l'adhérent, en titre, mène à sa fiche client ;
- * 2. la roue mène au document en PDF, au changement de formule, de règlement et de second adhérent,
- *    et à la résiliation, chacun gardé par son `assert*` : pas de PDF ni de résiliation sur un
+ * 2. les gestes sont en disques à côté de la fiche, et la tête n'a pas de roue : le changement de produit
+ *    et de règlement et le document en PDF directs, le second adhérent, la résiliation et la suppression
+ *    dans « Plus d'actions ». Chacun est gardé par son `assert*` : pas de PDF ni de résiliation sur un
  *    brouillon, pas de suppression sur une signée ;
  * 3. un brouillon se signe depuis l'en-tête ;
  * 4. un maximum d'absences borne celles qui restent possibles ;
  * 5. le second adhérent est porté par la souscription ;
- * 6. chaque date de l'adhérent ouvre le geste qu'elle permet, et la date d'accueil compte les paniers
+ * 6. le bureau trouve à côté de la fiche ses gestes seuls, sous son côté ;
+ * 7. les trois pages, producteur, bureau et adhérente, posent leurs gestes ;
+ * 8. chaque date de l'adhérent ouvre le geste qu'elle permet, et la date d'accueil compte les paniers
  *    reportés qu'elle reçoit.
  *
  * Décor : `SubscriptionFixtureTest`.
@@ -35,25 +38,29 @@ class SubscriptionRecordTest extends SubscriptionFixtureTest {
 
 		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Camille'), $eProduct, $ePoint, $cDistribution);
 
-		[$header, , $data] = $this->read($eContract, $eSubscription);
+		[$header, $body, $data] = $this->read($eContract, $eSubscription);
 
 		$eSubscription = $data->eSubscription;
 
 		// 1. Le titre mène à la fiche client de l'adhérent.
 		$this->assertTrue(str_contains($header, '<a href="'.\selling\CustomerUi::url($eSubscription['customerProducer']).'">'), 'le titre ne mène pas à la fiche client de l\'adhérent');
 
-		// 2. La roue.
-		$gear = $this->gear($header);
+		// 2. Les disques : ce qui se fait directement, puis « Plus d'actions ».
+		$this->assertTrue($eSubscription->assertUpdatePayment(), 'le règlement de la signée ne se change plus : le contrôle des disques ne peut pas se poser');
+
+		$this->assertEquals([
+			['Changer de produit', 'Changer de règlement', 'Engagement en PDF'],
+			['Ajouter un second adhérent', '|', 'Résilier cette souscription']
+		], $this->recordDiscs($body), 'les gestes de la fiche ne se rangent plus entre disques et « Plus d\'actions »');
 
 		// Le lien du document porte `data-ajax-download`, dont dépend le téléchargement, quel que soit l'ordre de ses attributs.
-		$this->assertEquals(1, preg_match('/<a [^>]*href="'.preg_quote(PdfUi::urlEngagement($eSubscription), '/').'"[^>]*>/', $gear, $match), 'le document n\'est pas dans la roue');
-		$this->assertTrue(str_contains($match[0], ' data-ajax-download'), 'le document ne se télécharge pas depuis la roue');
-		$this->assertTrue(str_contains($gear, 'href="'.SubscriptionUi::urlUpdateProduct($eSubscription).'"'), 'le changement de formule n\'est pas dans la roue');
-		$this->assertTrue(str_contains($gear, 'href="'.SubscriptionUi::urlUpdateSecond($eSubscription).'"'), 'le second adhérent n\'est pas dans la roue');
-		$this->assertTrue($eSubscription->assertUpdatePayment(), 'le règlement de la signée ne se change plus : le contrôle de la roue ne peut pas se poser');
-		$this->assertTrue(str_contains($gear, 'href="'.SubscriptionUi::urlUpdatePayment($eSubscription).'"'), 'le changement de règlement n\'est pas dans la roue');
-		$this->assertTrue(str_contains($gear, SubscriptionUi::urlCancel($eSubscription)), 'la résiliation n\'est plus dans la roue');
-		$this->assertFalse(str_contains($gear, 'subscription:doDelete'), 'une signée offre la suppression');
+		$this->assertEquals(1, preg_match('/<a [^>]*href="'.preg_quote(PdfUi::urlEngagement($eSubscription), '/').'"[^>]*>/', $body, $match), 'le disque du document ne mène pas au document');
+		$this->assertTrue(str_contains($match[0], ' data-ajax-download'), 'le document ne se télécharge pas depuis son disque');
+		$this->assertTrue(str_contains($body, 'href="'.SubscriptionUi::urlUpdateProduct($eSubscription).'"'), 'le disque du produit n\'ouvre pas son panneau');
+		$this->assertTrue(str_contains($body, 'href="'.SubscriptionUi::urlUpdateSecond($eSubscription).'"'), 'le second adhérent n\'ouvre pas son panneau');
+		$this->assertTrue(str_contains($body, 'href="'.SubscriptionUi::urlUpdatePayment($eSubscription).'"'), 'le disque du règlement n\'ouvre pas son panneau');
+		$this->assertTrue(str_contains($body, SubscriptionUi::urlCancel($eSubscription)), 'la résiliation n\'ouvre pas son panneau');
+		$this->assertFalse(str_contains($header, 'dropdown-list'), 'la tête garde une roue à côté des disques');
 		$this->assertFalse(str_contains($header, SubscriptionUi::urlSign($eSubscription)), 'une signée offre la signature');
 
 		// 4. Ce qu'il a signé.
@@ -156,7 +163,7 @@ class SubscriptionRecordTest extends SubscriptionFixtureTest {
 
 		$eSubscription = $this->subscribe($eStructureAmap, $eContract, $this->post($eContract, $this->customer($eStructureAmap, 'Dorian'), $eProduct, $ePoint, $cDistribution->getIds()));
 
-		[$header, , $data] = $this->read($eContract, $eSubscription);
+		[$header, $body, $data] = $this->read($eContract, $eSubscription);
 
 		// L'adresse s'écrit à la main : par urlSign(), l'assertion suivrait la fonction qu'elle juge.
 		$this->assertTrue(
@@ -164,11 +171,11 @@ class SubscriptionRecordTest extends SubscriptionFixtureTest {
 			'le brouillon ne se signe pas depuis l\'en-tête'
 		);
 
-		$gear = $this->gear($header);
-
-		$this->assertFalse(str_contains($gear, PdfUi::urlEngagement($eSubscription)), 'un brouillon offre son document');
-		$this->assertFalse(str_contains($gear, SubscriptionUi::urlCancel($eSubscription)), 'un brouillon se résilie');
-		$this->assertTrue(str_contains($gear, 'subscription:doDelete'), 'un brouillon ne se supprime plus');
+		// Ni document ni résiliation sur un brouillon, qui se supprime.
+		$this->assertEquals([
+			['Changer de produit', 'Changer de règlement'],
+			['Ajouter un second adhérent', '|', 'Supprimer cette souscription']
+		], $this->recordDiscs($body), 'un brouillon n\'offre plus ses seuls gestes');
 
 		// Le compteur des distributions retenues reste à l'adhérent, sur son brouillon.
 		$this->assertEquals(8, $data->counts[SubscriptionDistribution::KEPT], 'le brouillon ne compte plus ses huit distributions retenues');
@@ -201,6 +208,65 @@ class SubscriptionRecordTest extends SubscriptionFixtureTest {
 	}
 
 	/**
+	 * Le bureau n'a de la fiche que ses trois gestes et le document : ni second adhérent ni suppression,
+	 * qui sont au producteur. Résilier est son seul geste rare, donc un disque et non un menu d'une entrée.
+	 * Ses liens portent son côté, qui dit au panneau qui prévenir.
+	 */
+	public function testTheBureauFindsItsGesturesBesideTheRecord(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Garance'), $eProduct, $ePoint, $cDistribution);
+
+		$this->connect(self::USER);
+
+		$data = $this->viewData('ferme/'.$eStructureAmap['id'].'/producteurs/'.$eContract['producer']['id'].'/souscriptions/'.$eSubscription['id']);
+		$actions = SubscriptionUi::getActions($data->eSubscription, $data->countsByDeliveryDate['delivered'], $data->side);
+
+		$this->assertEquals([
+			['Changer de produit', 'Changer de règlement', 'Engagement en PDF', 'Résilier cette souscription'],
+			[]
+		], $this->recordDiscs($actions), 'le bureau ne trouve plus ses gestes à côté de la fiche');
+
+		$this->assertTrue(str_contains($actions, 'href="'.SubscriptionUi::urlCancel($data->eSubscription, Subscription::AMAP).'"'), 'la résiliation du bureau part du côté du producteur');
+		$this->assertFalse(str_contains(new SubscriptionUi()->getHeader($data->eStructure, $data->eSubscription, $data->side), 'dropdown-list'), 'la tête du bureau garde une roue');
+
+	}
+
+	/** Les trois pages posent leurs gestes : une vue qui ne les passe pas rend une fiche sans aucun geste. */
+	public function testEachPageCarriesTheGesturesOfItsSide(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Honorine', $this->getUser($this->userEmployee)), $eProduct, $ePoint, $cDistribution);
+
+		foreach([
+			'le producteur' => [$this->userProducer, 'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'], [['Changer de produit', 'Changer de règlement', 'Engagement en PDF'], ['Ajouter un second adhérent', '|', 'Résilier cette souscription']]],
+			'le bureau' => [self::USER, 'ferme/'.$eStructureAmap['id'].'/producteurs/'.$eContract['producer']['id'], [['Changer de produit', 'Changer de règlement', 'Engagement en PDF', 'Résilier cette souscription'], []]],
+			'l\'adhérente' => [$this->userEmployee, 'amap/'.$eStructureAmap['id'], [['Inviter un second adhérent', 'Mon engagement en PDF', 'Demander à arrêter ma souscription'], []]]
+		] as $reader => [$user, $path, $expected]) {
+
+			$this->connect($user);
+
+			$this->assertEquals($expected, $this->recordDiscs($this->renderRoute($path.'/souscriptions/'.$eSubscription['id'])), 'la page que lit '.$reader.' ne porte pas ses gestes');
+
+		}
+
+	}
+
+	/**
 	 * L'en-tête et le corps de la fiche, sur ce que la route du producteur prépare : ce sont les deux
 	 * appels que fait la vue.
 	 */
@@ -212,20 +278,10 @@ class SubscriptionRecordTest extends SubscriptionFixtureTest {
 		$uiSubscription = new SubscriptionUi();
 
 		return [
-			$uiSubscription->getHeader($data->eStructure, $data->eSubscription, $data->countsByDeliveryDate),
-			$uiSubscription->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer),
+			$uiSubscription->getHeader($data->eStructure, $data->eSubscription),
+			$uiSubscription->get($data->eSubscription, $data->cSubscriptionDistribution, $data->counts, $data->countsInContractByDeliveryDate, $data->absencesAllowed, $data->cSubscriptionPayment, $data->forProducer, $data->side, SubscriptionUi::getActions($data->eSubscription, $data->countsByDeliveryDate['delivered'], $data->side)),
 			$data
 		];
-
-	}
-
-	private function gear(string $header): string {
-
-		$start = strpos($header, '<div class="dropdown-list">');
-
-		$this->assertTrue($start !== FALSE, 'la fiche n\'a pas de roue');
-
-		return substr($header, $start);
 
 	}
 

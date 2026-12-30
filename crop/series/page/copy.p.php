@@ -168,18 +168,18 @@ new Page(function($data) {
 			throw new NotExpectedAction('Unknown destination season');
 		}
 
-		$import = \series\CsvLib::getImportFromStructure($data->eStructureSource, $data->season, $data->cSeriesSelection);
+		$import = \series\CsvLib::getImportFromStructure($data->eStructureSource, $data->season, $data->target, $data->cSeriesSelection);
 
 		if($import === NULL or $import === []) {
 			throw new NotAllowedAction();
 		}
 
-		$data->data = \series\CsvLib::getCultivationsFromImport($data->eStructureDestination, $import, $data->target, fromStructure: TRUE);
+		$data->data = \series\CsvLib::getCultivationsFromImport($data->eStructureDestination, $import, fromStructure: TRUE);
 
 		// ⚠️ La seconde analyse se fait ici et non dans la vue : elle relit les plantes, les
 		// variétés, les outils et les saisons de la ferme d'arrivée, et une vue ne va pas chercher
 		// sa donnée. Elle dit si ce qui reste après retrait des lignes fautives tient debout.
-		$data->partial = \series\CsvLib::getPartialImport($data->eStructureDestination, $data->data['import'], $data->target, fromStructure: TRUE);
+		$data->partial = \series\CsvLib::getPartialImport($data->eStructureDestination, $data->data['import'], fromStructure: TRUE);
 
 		$data->cAction = \work\ActionLib::getByStructure(
 			$data->eStructureDestination,
@@ -216,8 +216,8 @@ new Page(function($data) {
 			throw new NotExpectedAction('Unknown destination season');
 		}
 
-		$import = \series\CsvLib::getImportFromStructure($data->eStructureSource, $season, $data->cSeriesSelection);
-		$analysis = \series\CsvLib::getCultivationsFromImport($eStructureDestination, $import, $target, fromStructure: TRUE);
+		$import = \series\CsvLib::getImportFromStructure($data->eStructureSource, $season, $target, $data->cSeriesSelection);
+		$analysis = \series\CsvLib::getCultivationsFromImport($eStructureDestination, $import, fromStructure: TRUE);
 
 		// ⚠️ L'analyse se rejoue ici et ne se reprend pas de l'écran : ce que le navigateur a
 		// affiché n'engage rien, et la ferme source a pu changer entre les deux requêtes. C'est
@@ -226,7 +226,7 @@ new Page(function($data) {
 
 		if($partial) {
 
-			$list = \series\CsvLib::getPartialImport($eStructureDestination, $analysis['import'], $target, fromStructure: TRUE)['list'];
+			$list = \series\CsvLib::getPartialImport($eStructureDestination, $analysis['import'], fromStructure: TRUE)['list'];
 
 		} else {
 

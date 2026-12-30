@@ -61,13 +61,14 @@ class RevisionModel extends \ModuleModel {
 			'amortizableBase' => ['decimal', 'digits' => 10, 'decimal' => 2, 'min' => -99999999.99, 'max' => 99999999.99, 'cast' => 'float'],
 			'durationOld' => ['int16', 'null' => TRUE, 'cast' => 'int'],
 			'durationNew' => ['int16', 'null' => TRUE, 'cast' => 'int'],
+			'fiscalDurationOld' => ['int16', 'null' => TRUE, 'cast' => 'int'],
 			'reason' => ['text8', 'min' => 1, 'max' => 255, 'null' => TRUE, 'cast' => 'string'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 			'createdBy' => ['element32', 'user\User', 'cast' => 'element'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'asset', 'type', 'date', 'financialYear', 'depreciation', 'amortizableBase', 'durationOld', 'durationNew', 'reason', 'createdAt', 'createdBy'
+			'id', 'asset', 'type', 'date', 'financialYear', 'depreciation', 'amortizableBase', 'durationOld', 'durationNew', 'fiscalDurationOld', 'reason', 'createdAt', 'createdBy'
 		]);
 
 		$this->propertiesToModule += [
@@ -159,6 +160,10 @@ class RevisionModel extends \ModuleModel {
 
 	public function whereDurationNew(...$data): RevisionModel {
 		return $this->where('durationNew', ...$data);
+	}
+
+	public function whereFiscalDurationOld(...$data): RevisionModel {
+		return $this->where('fiscalDurationOld', ...$data);
 	}
 
 	public function whereReason(...$data): RevisionModel {

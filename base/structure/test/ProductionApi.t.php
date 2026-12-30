@@ -72,6 +72,11 @@ class ProductionApiTest extends \dev\ApiTest {
 		$this->assertTrue(array_key_exists('count', $response['body']));
 		$this->assertTrue(array_key_exists('list', $response['body']));
 		$this->assertTrue(in_array($create['body']['id'], array_column($response['body']['list'], 'id')), 'la liste rend l\'atelier créé');
+		$this->assertEquals(
+			\reference\ProductionLib::getByFqn($create['body']['fqn'])['id'],
+			array_column($response['body']['list'], 'production', 'id')[$create['body']['id']] ?? NULL,
+			'la liste rend l\'id au référentiel'
+		);
 
 	}
 
@@ -95,10 +100,19 @@ class ProductionApiTest extends \dev\ApiTest {
 
 		$id = $create['body']['id'];
 
+		// L'API écrit aussi l'atelier du référentiel que `fqn` nomme, par son id.
+		$eProduction = Production::model()
+			->select(['production'])
+			->whereId($id)
+			->get();
+
+		$this->assertEquals(\reference\ProductionLib::getByFqn($fqn)['id'], $eProduction['production']['id'], 'l\'atelier créé par l\'API cite '.$fqn.' par son id');
+
 		$read = $this->callApi('GET', 'production/{id}', get: ['id' => $id]);
 
 		$this->assertEquals(200, $read['status']);
 		$this->assertEquals('Atelier de test API', $read['body']['description'] ?? NULL);
+		$this->assertEquals($eProduction['production']['id'], $read['body']['production'] ?? NULL, 'la lecture rend l\'id au référentiel');
 
 		$update = $this->callApi('PUT', 'production/{id}', body: [
 			'properties' => ['organic', 'description'],
@@ -117,6 +131,43 @@ class ProductionApiTest extends \dev\ApiTest {
 		$readAfterDelete = $this->callApi('GET', 'production/{id}', get: ['id' => $id]);
 
 		$this->assertEquals(404, $readAfterDelete['status']);
+
+	}
+
+	/**
+	 * `production` se lit et ne s'écrit pas : il suit `fqn`, et ni la création ni la modification ne le prennent.
+	 */
+	public function testTheReferenceProductionIsReadOnly(): void {
+
+		$fqn = $this->getFreeFqn();
+		$other = array_values(array_diff(\structure\Production::getIds(), [\reference\ProductionLib::getByFqn($fqn)['id']]))[0];
+
+		$create = $this->callApi('POST', 'production', body: [
+			'fqn' => $fqn,
+			'production' => $other,
+			'area' => NULL,
+			'areaGreenhouse' => NULL,
+			'organic' => 'no',
+			'startedAt' => NULL,
+			'description' => NULL,
+			'mechanisation' => NULL
+		]);
+
+		$this->assertEquals([400, 'property_not_written'], [$create['status'], $create['body'][0]['code'] ?? NULL], 'la création le refuse');
+
+		$getReference = fn(int $production): ?int => Production::model()->select(['production'])->whereId($production)->get()['production']['id'] ?? NULL;
+
+		$created = $this->createProduction()['body']['id'];
+		$id = $getReference($created);
+		$other = array_values(array_diff(\structure\Production::getIds(), [$id]))[0];
+
+		$refused = $this->callApi('PUT', 'production/{id}', body: ['properties' => ['production'], 'production' => $other], get: ['id' => $created]);
+		$this->assertEquals([400, 'property_not_allowed'], [$refused['status'], $refused['body'][0]['code'] ?? NULL], 'il ne se modifie pas');
+
+		$refused = $this->callApi('PUT', 'production/{id}', body: ['properties' => ['description'], 'description' => 'relu', 'production' => $other], get: ['id' => $created]);
+		$this->assertEquals([400, 'property_not_written'], [$refused['status'], $refused['body'][0]['code'] ?? NULL], 'ni à côté d\'une autre propriété');
+
+		$this->assertEquals($id, $getReference($created), 'la modification ne l\'écrit pas');
 
 	}
 
@@ -226,7 +277,7 @@ class ProductionApiTest extends \dev\ApiTest {
 			->getCollection()
 			->getColumn('fqn');
 
-		$craft = array_values(array_diff(Production::CRAFT, $used));
+		$craft = array_values(array_diff(Production::getByDomain(\reference\Production::CRAFT), $used));
 
 		$this->assertTrue($craft !== []);
 
@@ -257,7 +308,7 @@ class ProductionApiTest extends \dev\ApiTest {
 			$selectable = array_merge($selectable, $productions);
 		}
 
-		$selectable = array_merge($selectable, Production::OTHER);
+		$selectable = array_merge($selectable, Production::getByDomain(\reference\Production::OTHER));
 
 		sort($selectable);
 

@@ -205,8 +205,8 @@ class BlockInsertTest extends \learning\LearningFixtureTest {
 	 * Un parent qui naît a déjà le « + » de ses enfants au bout du premier : on ajoute une deuxième
 	 * étape, une deuxième réponse ou un deuxième chiffre sans enregistrer d'abord. Un Accordéon et des
 	 * Onglets n'en ont pas : leur volet suivant s'ajoute depuis le plan, une fois enregistrés. Le script
-	 * enregistre le parent avec son premier enfant, puis rejoue le geste sur le « + » du parent rendu
-	 * (`BlockEditor.insertInNew()`).
+	 * enregistre le parent avec son premier enfant, puis ouvre l'enfant demandé dans le parent rendu
+	 * (`BlockEditor.insertInNew()`, joué par `BlockInsertScriptTest`).
 	 */
 	public function testNewParentHasInsert(): void {
 

@@ -50,9 +50,8 @@ class AdarLib {
 	const FULL_YEAR_IN_DAYS = 365;
 
 	/**
-	 * Règles de TVA retenues dans l'assiette, partagées par getTaxableBase() et
-	 * getSubsidyAccounts() : le détail affiché doit porter sur les mêmes écritures que le calcul,
-	 * sans quoi la structure rapproche deux périmètres différents.
+	 * Règles de TVA retenues dans l'assiette par getTaxableBase(), à côté des écritures sans règle. Le détail des aides
+	 * (getSubsidyAccounts()) n'en dépend pas : il montre ce que la structure a perçu, sans rien calculer.
 	 */
 	const TAXABLE_VAT_RULES = [
 		\journal\Operation::VAT_STD, \journal\Operation::VAT_STD_COLLECTED,
@@ -302,26 +301,34 @@ class AdarLib {
 	}
 
 	/**
-	 * Chiffre d'affaires taxable de l'exercice, hors TVA.
+	 * Chiffre d'affaires taxable de l'exercice, hors TVA et hors aides.
 	 *
 	 * Périmètre transcrit du BOI-TCA-CAEA :
 	 *  - § 80, ce qui entre : livraisons et prestations soumises à la TVA, mais aussi celles qui n'y
 	 *    sont pas soumises (ventes à distance, territorialité), celles qui en sont exonérées et
-	 *    celles réalisées en franchise ou en suspension de taxe — d'où toutes les règles de vente
-	 *    ci-dessous, et non les seules règles taxées. S'y ajoutent les paiements accordés au titre
-	 *    des soutiens directs de la PAC, que le II de l'article nomme expressément ;
+	 *    celles réalisées en franchise ou en suspension de taxe : d'où toutes les règles de vente
+	 *    ci-dessous, et non les seules règles taxées ;
 	 *  - § 100, ce qui en sort : cessions d'éléments de l'actif immobilisé (757), livraisons à
 	 *    soi-même et autres recettes à caractère exceptionnel (classe 77). Aucune n'est en classe
 	 *    70, elles sont donc déjà hors du périmètre.
 	 *
-	 * Les soutiens directs sont cherchés sur DEUX comptes, et non sur le seul 744 que son nom
-	 * désignerait. La pratique comptable agricole les passe couramment en 745 : « les aides DPB,
-	 * paiement vert, paiement redistributif sur les 52 premiers hectares et complément jeune
-	 * agriculteur […] le compte de produit à utiliser est le 745400 » (Afocg, bulletin n° 130,
-	 * comptabilisation des DPB et des aides PAC). Ne balayer que le 744 laisserait donc dehors les
-	 * aides de la majorité des exploitations.
+	 * L'assiette compte aussi les paiements accordés au titre des soutiens directs de la PAC, que le II de l'article nomme.
+	 * Aucun numéro de compte ne les sépare des autres aides (getSubsidyAccounts()) : l'écran montre les comptes 74 et demande
+	 * à la structure d'ajouter ces paiements. Ils ne sont donc pas ici, sans quoi ils seraient comptés deux fois.
 	 *
-	 * VAT_HCA est la seule règle écartée : son libellé le dit, « hors chiffre d'affaires ».
+	 * Les règles écartées sont VAT_HCA, dont le libellé dit « hors chiffre d'affaires », et les trois règles d'achat
+	 * (déductible, autoliquidée, non déductible), qu'une vente ne porte que par erreur de saisie.
+	 *
+	 * Une vente sans règle entre aussi : des FEC repris avant l'été 2026 et d'anciennes saisies n'en ont pas. Les produits que
+	 * la clôture constate et leur extourne à l'ouverture, écrits sans règle, n'entrent pas : « Seules les recettes encaissées
+	 * doivent être prises en compte » (§ 110). Ceux de la clôture se reconnaissent à la lettre de leur empreinte, ceux d'une
+	 * saisie à leur journal extournable. Enregistrés avec une règle, ils restent comptés : l'écriture et son extourne se
+	 * compensent d'une année sur l'autre.
+	 *
+	 * Un livre des recettes n'a rien constaté, et l'ouverture qui le suit contre-passe ses pièces encore dues
+	 * (`\financialYear\EntryBalanceLib::getBookReversals()`). Aucune ligne n'est à compenser : celles-ci n'entrent pas, avec
+	 * ou sans règle, et la vente compte l'année de son encaissement. Le mode de l'exercice précédent suffit à les
+	 * reconnaître : `isEntryBalance()` lit aussi l'impôt et la forme juridique, qui changent encore après l'ouverture.
 	 *
 	 * ⚠️ Seules les recettes encaissées devraient compter (§ 80, § 110) : les écritures sont lues à leur date,
 	 * et une comptabilité d'engagement y fait entrer le facturé non encaissé. Sujet ouvert à part le 13/09/2026.
@@ -337,18 +344,41 @@ class AdarLib {
 	 */
 	public static function getTaxableBase(\financialYear\FinancialYear $eFinancialYear): float {
 
-		 return \journal\Operation::model()
+		$isAfterBook = \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear)->isCashReceipts();
+
+		$journalCodesNotReversable = \journal\JournalCode::model()
+			->whereIsReversable(FALSE)
+			->getColumn('id');
+
+		return \journal\Operation::model()
 			->select([
 				'amount' => new \Sql('SUM(IF(type = "credit", amount, -1 * amount))', 'float'),
 			])
+			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS.'%')
 			->or(
-				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS.'%'),
-				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_PAC_DIRECT_ACCOUNT_CLASS.'%'),
-				fn() => $this->whereAccountLabel('LIKE', \account\AccountSetting::INCOME_GRANT_CLASS.'%'),
+				fn() => $this->whereVatRule('IN', AdarLib::TAXABLE_VAT_RULES),
+				fn() => $this
+					->whereVatRule(NULL)
+					->or(
+						fn() => $this->whereHash(NULL),
+						fn() => $this
+							->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ACCRUAL)
+							->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_DEFERRAL)
+							->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_RETAINED),
+					)
+					->or(
+						fn() => $this->whereJournalCode(NULL),
+						fn() => $this->whereJournalCode('IN', $journalCodesNotReversable),
+					),
 			)
-			->whereVatRule('IN', self::TAXABLE_VAT_RULES)
+			->or(
+				fn() => $this->whereHash(NULL),
+				fn() => $this->whereHash('NOT LIKE', '%'.\journal\JournalSetting::HASH_LETTER_RETAINED),
+				if: $isAfterBook
+			)
 			->whereFinancialYear($eFinancialYear)
 			->get()['amount'] ?? 0.0;
+
 	}
 
 	/**
@@ -359,12 +389,13 @@ class AdarLib {
 	 * du règlement (CE) n° 73/2009, que le II de l'article 302 bis MB désigne, ne couvre que le
 	 * premier, aides découplées et aides couplées. L'ICHN, les MAEC et l'aide bio en sont dehors.
 	 * Mesuré sur les 53 structures du parc qui portent des écritures en 74x le 02/10/2026 : le 745
-	 * porte 7 ICHN, le 744 des MAEC et de l'aide bio, le 743 une aide couplée, et un compte 740 que
-	 * le calcul ne regarde pas porte 81 058,96 €. Aucune règle de compte ne peut donc être exacte,
+	 * porte 7 ICHN, le 744 des MAEC et de l'aide bio, le 743 une aide couplée, et le 740 porte
+	 * 81 058,96 €. Aucune règle de compte ne peut donc être exacte,
 	 * d'où le choix de montrer plutôt que de trier.
 	 *
 	 * Le 747 est seul écarté : il porte la quote-part d'une subvention d'investissement virée au
-	 * résultat, donc un étalement comptable et non une aide encaissée sur la période.
+	 * résultat, donc un étalement comptable et non une aide encaissée sur la période. La règle de TVA n'écarte rien : des
+	 * aides n'en ont pas, et tues, elles laisseraient l'écran annoncer la taxe sans demander de les ajouter.
 	 *
 	 * @return list<array{accountLabel: string, description: ?string, amount: float}>
 	 */
@@ -377,7 +408,6 @@ class AdarLib {
 			])
 			->whereAccountLabel('LIKE', \account\AccountSetting::PRODUCT_SUBVENTION_ACCOUNT_CLASS.'%')
 			->whereAccountLabel('NOT LIKE', \account\AccountSetting::INVESTMENT_GRANT_TO_RESULT_CLASS.'%')
-			->whereVatRule('IN', self::TAXABLE_VAT_RULES)
 			->whereFinancialYear($eFinancialYear)
 			->group('accountLabel')
 			->getCollection();

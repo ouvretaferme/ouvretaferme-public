@@ -73,6 +73,8 @@ class MembershipRequestFixtureTest extends AmapFixtureTest {
 	/**
 	 * Les réglages du formulaire, posés en entier à chaque fois : aucune méthode n'hérite de l'autre.
 	 *
+	 * Un tarif allume la cotisation, sauf quand `$features` l'éteint.
+	 *
 	 * Sans `$fields`, le formulaire ouvre tous ses champs facultatifs, la charte comprise : un appel qui
 	 * dépose une demande sans cocher la charte passe donc `fields: []`. La charte est toujours rédigée,
 	 * sans quoi la case ne serait pas demandée ; `CharterTest` éprouve le collectif qui n'en a pas.
@@ -84,7 +86,7 @@ class MembershipRequestFixtureTest extends AmapFixtureTest {
 			$eConfiguration = ConfigurationLib::readByStructure($eStructure);
 
 			// Le décor écrit une charte : elle reste allumée, quelles que soient les fonctionnalités demandées.
-			$eConfiguration['features'] = [...($features ?? ['form']), 'charter'];
+			$eConfiguration['features'] = [...($features ?? ($amount === NULL ? ['form'] : ['form', 'membership'])), 'charter'];
 			$eConfiguration['formFields'] = $fields ?? MembershipRequest::FIELDS;
 			$eConfiguration['formCapacity'] = $capacity;
 			$eConfiguration['emailForm'] = $emailForm;

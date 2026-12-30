@@ -24,12 +24,12 @@ class SizeUi {
 		} else {
 
 			if($eStructure->canManage()) {
-				$h .= '<div class="text-end">';
+				$h .= '<div class="text-end mb-1">';
 					$h .= '<a href="/plant/size:create?structure='.$eStructure['id'].'&plant='.$ePlant['id'].'" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.s("Nouveau calibre").'</a>';
 				$h .= '</div>';
 			}
 
-			$h .= '<table>';
+			$h .= '<table class="util-table-stack util-list-cards util-table-stack-bands plant-list">';
 				$h .= '<thead>';
 					$h .= '<tr>';
 						$h .= '<th>'.s("Nom").'</th>';
@@ -43,23 +43,33 @@ class SizeUi {
 
 				foreach($cSize as $eSize) {
 
-					$h .= '<tr>';
-						$h .= '<td>';
+					$urlUpdate = '/plant/size:update?structure='.$eStructure['id'].'&id='.$eSize['id'];
+					$summary = self::getSummary($eSize);
+
+					$h .= '<tr'.($eStructure->canManage() ? ' class="util-table-row-open"' : '').'>';
+						$h .= '<td class="util-list-subject">';
 							$h .= encode($eSize['name']);
 						$h .= '</td>';
-						$h .= '<td>';
+						// Au téléphone, une seule rangée sous le nom, coupée quand le rang ouvre la modification, où tout se lit
+						if($summary !== '') {
+							$h .= '<td class="util-table-stack-block util-table-stack-card-only util-annotation'.($eStructure->canManage() ? ' util-text-ellipsis' : '').'">'.$summary.'</td>';
+						}
+						$h .= '<td class="util-table-stack-table-only">';
 							if($eSize['comment'] === NULL) {
 								$h .= '-';
 							} else {
 								$h .= new \editor\EditorUi()->value($eSize['comment']);
 							}
 						$h .= '</td>';
-						$h .= '<td>';
+						$h .= '<td class="util-table-stack-table-only">';
 							$h .= self::p('yield')->values[$eSize['yield']];
 						$h .= '</td>';
-						$h .= '<td class="text-end">';
+						if($eStructure->canManage()) {
+							$h .= '<td class="util-table-stack-action util-table-stack-card-only"><a href="'.$urlUpdate.'">'.\Asset::icon('pencil').'</a></td>';
+						}
+						$h .= '<td class="text-end util-table-stack-table-only">';
 							if($eStructure->canManage()) {
-								$h .= '<a href="/plant/size:update?structure='.$eStructure['id'].'&id='.$eSize['id'].'" class="btn btn-only-icon btn-color-primary">';
+								$h .= '<a href="'.$urlUpdate.'" class="btn btn-only-icon btn-color-primary">';
 									$h .= \Asset::icon('gear-fill');
 								$h .= '</a> ';
 								$h .= '<a data-ajax="/plant/size:doDelete" data-confirm="'.s("Supprimer ce calibre ?").'" post-structure="'.$eStructure['id'].'" post-id="'.$eSize['id'].'" class="btn btn-only-icon btn-outline-primary">';
@@ -82,6 +92,33 @@ class SizeUi {
 			close: 'reload',
 			width: \Panel::SHORT
 		);
+
+	}
+
+	/**
+	 * Ce qu'un calibre montre sous son nom au téléphone, à la place des colonnes du bureau : l'exclusion du rendement,
+	 * quand elle est posée, et son commentaire. Un calibre compté dans le rendement est le cas courant et ne le dit pas.
+	 */
+	protected static function getSummary(Size $eSize): string {
+
+		$summary = [];
+
+		if($eSize['yield'] === FALSE) {
+			$summary[] = s("exclu du rendement");
+		}
+
+		if($eSize['comment'] !== NULL) {
+
+			// Un paragraphe ou un saut de ligne se lit comme une espace, pas une mise en forme, qui peut toucher une ponctuation
+			$comment = trim(preg_replace('/\s+/u', ' ', strip_tags(preg_replace('/<(?!\/?(?:a|b|i|u|s|span)\b)/', ' <', $eSize['comment']))));
+
+			if($comment !== '') {
+				$summary[] = $comment;
+			}
+
+		}
+
+		return implode(' · ', $summary);
 
 	}
 
@@ -142,8 +179,11 @@ class SizeUi {
 			);
 
 			$h .= $form->dynamicGroups($eSize, ['name', 'yield', 'comment']);
+			// La suppression de la liste du bureau, rendue ici pour le seul téléphone, où le rang n'ouvre que ce panneau.
+			$delete = '<a data-ajax="/plant/size:doDelete" data-ajax-origin="panel" data-confirm="'.s("Supprimer ce calibre ?").'" post-structure="'.$eSize['structure']['id'].'" post-id="'.$eSize['id'].'" class="btn btn-outline-primary hide-md-up">'.s("Supprimer").'</a>';
+
 			$h .= $form->group(
-				content: $form->submit(s("Enregistrer"))
+				content: \main\DesignUi::getActionBar($form->submit(s("Enregistrer")), $delete)
 			);
 
 		$h .= $form->close();

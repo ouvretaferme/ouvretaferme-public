@@ -62,10 +62,6 @@ class Course_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPut('course/{id}/objectiveList', [], function(\ApiData $data) {
 
-			if($data->e->acceptUpdate() === FALSE) {
-				throw new \ApiException('Can not update', 'accept_update', 412, []);
-			}
-
 			$fw = new \FailWatch();
 
 			$input = self::getObjectivesInput($data->body['objectives'] ?? NULL);
@@ -94,7 +90,7 @@ class Course_0_1betaApi extends \ModuleApi {
 		$this->requestPut('course/{id}/chaptersOrder', [
 			'ids' => new \ArrayValidator(new \FilterValidator('serial'))
 		], function(\ApiData $data) {
-			self::updateOrder($data, $data->e, fn(array $ids) => ChapterLib::updatePositions($data->e, $ids));
+			self::updateOrder($data, fn(array $ids) => ChapterLib::updatePositions($data->e, $ids));
 		});
 
 		// Les thématiques et les niveaux sont ceux de l'équipe, communs à toutes les formations : une
@@ -359,19 +355,13 @@ class Course_0_1betaApi extends \ModuleApi {
 	 * `lesson/{id}/blocksOrder`, `lesson/{id}/questionsOrder`) font le geste du plan de l'écran : la
 	 * liste entière des enfants, dans l'ordre voulu (`doUpdatePositions` de `course.p.php`,
 	 * `lesson.p.php`, `question.p.php` et `base/block/page/block.p.php`). Le parent est chargé dans le
-	 * bornage de la clé, et l'état qu'il doit accepter est celui que la page valide : `acceptUpdate()`
-	 * du parent, ou pour les blocs `acceptWrite()` d'un bloc qui porte la leçon, auquel
-	 * `acceptUpdate()` revient. C'est le Lib de l'écran qui juge la liste, et rien ne s'écrit quand
-	 * elle oublie un enfant, en répète un ou en cite un autre (`positionsIncomplete`).
+	 * bornage de la clé. C'est le Lib de l'écran qui juge la liste, et rien ne s'écrit quand elle oublie
+	 * un enfant, en répète un ou en cite un autre (`positionsIncomplete`).
 	 *
 	 * La réponse rend le rang que le Lib vient d'écrire, celui de chaque id dans la liste : un client
 	 * qui veut l'élément entier le relit par sa route.
 	 */
-	public static function updateOrder(\ApiData $data, \Element $eElementParent, \Closure $update): void {
-
-		if($eElementParent->acceptUpdate() === FALSE) {
-			throw new \ApiException('Can not update', 'accept_update', 412, []);
-		}
+	public static function updateOrder(\ApiData $data, \Closure $update): void {
 
 		$ids = $data->get('ids');
 

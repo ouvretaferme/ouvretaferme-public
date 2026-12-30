@@ -83,6 +83,26 @@ class Register_0_1betaApi extends \ModuleApi {
 	}
 
 	/**
+	 * Les numéros du cahier se jugent d'après `hasAccounts`, que l'écran poste toujours avec eux, et `hasAccounts` nommé
+	 * seul laisserait en base un numéro que le cahier ne tient plus. Au livre des recettes, il ne se modifie pas
+	 * (`RegisterLib::getPropertiesUpdate()`) et chaque numéro se change seul.
+	 */
+	public function getStandalonePropertiesUpdate(\ApiData $data): array {
+
+		// La référence de l'API lit la règle sans cahier, et publie le groupe
+		if(isset($data->e) and RegisterLib::isCashReceipts()) {
+			return parent::getStandalonePropertiesUpdate($data);
+		}
+
+		return [
+			'group' => [
+				['hasAccounts', 'accountNumber', 'bankAccountNumber']
+			]
+		] + parent::getStandalonePropertiesUpdate($data);
+
+	}
+
+	/**
 	 * Tous les cahiers valident par mois depuis le 2026-12-08, et `closing` n'est plus une propriété du cahier. Un
 	 * client qui l'envoie encore attend une validation libre que le cahier n'a plus : il l'apprend par un refus,
 	 * plutôt que par un 200 sur une valeur ignorée.

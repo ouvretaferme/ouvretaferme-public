@@ -14,18 +14,25 @@ namespace dev;
  * ici pour arrêter le push qui pose le titre. Le workflow api-doc-ai refait la même vérification sur
  * l'openapi.json généré, avant de publier.
  *
+ * Deux ressources de même titre partagent un seul tag, donc une seule page, qui ne garde que la
+ * description de la seconde (« Temps de travail », corrigé le 2026-12-26).
+ *
  * Lancement : dev/test package=dev file=ApiDocTagTreeSentinel
  */
 class ApiDocTagTreeSentinelTest extends \Test {
 
 	private array $tags;
+	private array $schemas;
 
 	public function init(): void {
 
 		$libModule = new ModuleLib();
 		$libModule->load();
 
-		$this->tags = ApiDocLib::buildOpenApiSpec(ApiDocLib::getExposedModules(), $libModule)['tags'];
+		$spec = ApiDocLib::buildOpenApiSpec(ApiDocLib::getExposedModules(), $libModule);
+
+		$this->tags = $spec['tags'];
+		$this->schemas = $spec['components']['schemas'];
 
 	}
 
@@ -36,6 +43,33 @@ class ApiDocTagTreeSentinelTest extends \Test {
 		$doubles = array_keys(array_filter(array_count_values($names), fn($count) => $count > 1));
 
 		$this->assertEquals([], $doubles, 'tags déclarés plusieurs fois, souvent un groupe titré comme l\'une de ses ressources dans l\'apiLabels() de son Dev.o.php, dont le titre de groupe se distingue (« Catalogues de vente ») : '.implode(', ', $doubles));
+
+	}
+
+	public function testEveryResourceHasItsOwnTitle(): void {
+
+		$names = [];
+
+		foreach($this->schemas as $name => $schema) {
+
+			// Seul le schéma de lecture d'une ressource porte un scope
+			if(isset($schema['x-scope'])) {
+				$names[$schema['title']][] = $name;
+			}
+
+		}
+
+		$this->assertTrue($names !== [], 'aucune ressource lue dans la référence');
+
+		$doubles = [];
+
+		foreach($names as $title => $same) {
+			if(count($same) > 1) {
+				$doubles[] = '« '.$title.' » ('.implode(', ', $same).')';
+			}
+		}
+
+		$this->assertEquals([], $doubles, 'ressources de même titre, fondues sur une seule page de la référence, chacune a le sien dans l\'apiLabels() de son Dev.o.php : '.implode(', ', $doubles));
 
 	}
 

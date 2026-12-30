@@ -376,6 +376,11 @@ class ItemStatsApiTest extends \catalog\CatalogFixtureTest {
 			return;
 		}
 
+		// Les réglages des deux structures avant la boutique, qui allume une fonctionnalité, et F1 en tête : dans un autre
+		// ordre, deux tests s'interbloquent (`\structure\FixtureLib::lockRegimeRows()`).
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+		\structure\FixtureLib::lockRegimeRows($eStructureOther);
+
 		$eShopOther = $this->inStructure($eStructureOther, fn() => $this->createShop('Boutique F2', ['structure' => $eStructureOther]));
 		$eSaleMarketOther = $this->inStructure($eStructureOther, fn() => $this->createMarket(['structure' => $eStructureOther]));
 
@@ -431,6 +436,11 @@ class ItemStatsApiTest extends \catalog\CatalogFixtureTest {
 		if($this->assertDecorPresent($eStructureOther->notEmpty(), 'la structure F2') === FALSE) {
 			return;
 		}
+
+		// Les réglages des deux structures avant la boutique, qui allume une fonctionnalité, et F1 en tête : dans un autre
+		// ordre, deux tests s'interbloquent (`\structure\FixtureLib::lockRegimeRows()`).
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+		\structure\FixtureLib::lockRegimeRows($eStructureOther);
 
 		// La boutique collective est tenue par F2 et rejointe par la structure du test
 		$eShop = $this->inStructure($eStructureOther, fn() => $this->createShop('Boutique collective F2', ['structure' => $eStructureOther, 'shared' => TRUE, 'hasPoint' => FALSE]));

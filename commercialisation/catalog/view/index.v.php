@@ -13,7 +13,7 @@ new AdaptativeView('/ferme/{id}/catalogues', function($data, StructureTemplate $
 
 		if($data->tip === NULL) {
 
-			$start = '<p>'.s("Les catalogues de produits permettent de gérer facilement et de façon centralisée vos disponibilités du moment. Ils sont particulièrement indiqués si vous voulez partager facilement la même gamme de produits ou vos stocks entre plusieurs boutiques en ligne.").'</p>';
+			$start = '<p>'.s("Un catalogue regroupe vos produits, leurs prix et leurs disponibilités, et peut servir à plusieurs boutiques en ligne.").'</p>';
 
 			echo \main\DesignUi::getStartPoster(
 				title: s("Gérez vos catalogues de produits sur {siteName}"),

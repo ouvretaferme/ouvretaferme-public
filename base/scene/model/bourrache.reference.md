@@ -23,7 +23,7 @@
 - **Laitue, blette** : rosette pleine sans fleurs ; la bourrache porte toujours ses étoiles bleues au-dessus.
 
 ## Couleurs (quatre au plus)
-- Clair : `#8fbcf0`, les pétales (bleu ciel, un peu saturé pour tenir en jeu).
+- Clair : `#6ea4f2`, les pétales (bleu ciel, un peu saturé pour tenir en jeu).
 - Accent : `#1d1b24`, le cône d'anthères, noir : le contraste le plus fort, au cœur de l'étoile.
 - Moyen : `#86a07a`, le dessus des grandes feuilles (gris vert velu).
 - Sombre : `#56704b`, les tiges et les feuilles de tige.
@@ -44,3 +44,11 @@ Recoupement : six feuilles de 20 cm partant d'un cœur de 3 cm et ouvertes à 60
 
 ## Jugement à l'aveugle (version t5)
 Lot 40, trois juges. Le juge exigeant la nomme bourrache, sûr, sur les étoiles bleu clair à cône noir et les larges feuilles gris-vert ; les deux autres écrivent « myosotis ou bourrache », la bourrache donnée comme meilleure piste. Comptée comme l'aneth et la marguerite. Défaut nommé : les fleurs sont dressées au bout de tiges nues au lieu de pencher en grappes, et les feuilles sont lisses.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les étoiles bleu très pâle se perdent sur le fond, le coeur noir a disparu, les feuilles sont en lance comme celles de la consoude.
+- Trait retenu : onze feuilles larges et ovales, gris vert, une moitié claire et une sombre ; huit étoiles bleues à cinq pétales pointus, un cône noir au coeur.
+- Couleurs : `#9fcaf6` devient `#6ea4f2`, `#1d1b24` en plus : l'accent que `species.json` portait déjà.
+- Triangles 154 avant, 164 après, maximum 231.
+- À savoir : la fiche demande des fleurs penchées ; celles du haut regardent le ciel, sinon leur dos seul se verrait depuis la caméra de la scène.
+- Source : cette fiche, aucune photo mesurée.

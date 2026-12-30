@@ -52,14 +52,14 @@ class IncomeBookTest extends MicroBookFixtureTest {
 
 	/**
 	 * Ce que lit chaque section, dans les deux régimes de tenue : les comptes agricoles, les ventes rangées en
-	 * catégorie annexe, l'avoir en moins, et rien d'un 74 rangé en annexe. L'assujettissement ne change rien à l'édition, qui lit des
-	 * montants d'écriture déjà hors taxe : il est parcouru pour le prouver.
+	 * catégorie annexe, l'avoir en moins, et rien d'un 74 rangé en annexe. L'édition lit des montants d'écriture déjà
+	 * hors taxe, jamais l'assujettissement : `eachAccountingMode()` échouerait sur une lecture.
 	 */
 	public function testEachSectionReadsItsAccounts(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$regime = $accountingMode.' / '.($hasVat ? 'assujettie' : 'non assujettie');
+			$regime = $accountingMode;
 
 			$this->setMicroBa(self::YEAR);
 			$this->setAncillaryActivity(TRUE);
@@ -118,9 +118,9 @@ class IncomeBookTest extends MicroBookFixtureTest {
 	 */
 	public function testTheMicroEntrepriseBookReadsItsIncome(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$regime = $accountingMode.' / '.($hasVat ? 'assujettie' : 'non assujettie');
+			$regime = $accountingMode;
 
 			$this->setAncillaryActivity(FALSE);
 
@@ -532,9 +532,9 @@ class IncomeBookTest extends MicroBookFixtureTest {
 	 */
 	public function testTheCashReceiptsSummaryReadsTheWholeClassSeven(): void {
 
-		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+		$this->eachAccountingMode(function(string $accountingMode) {
 
-			$regime = $accountingMode.' / '.($hasVat ? 'assujettie' : 'non assujettie');
+			$regime = $accountingMode;
 
 			$this->setMicroBa(self::YEAR);
 

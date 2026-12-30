@@ -44,8 +44,8 @@ class ClosingDeferralUi extends ClosingSelectionUi {
 		return '';
 	}
 
-	protected function getNewCandidatesNotice(int $newCandidates): string {
-		return p("Une pièce est apparue depuis l'enregistrement, cochez-la si elle doit être reportée puis cliquez sur « Reprendre les écritures » pour mettre à jour vos écritures.", "{value} pièces sont apparues depuis l'enregistrement, cochez celles qui doivent être reportées puis cliquez sur « Reprendre les écritures » pour mettre à jour vos écritures.", $newCandidates);
+	protected function getNewCandidatesRequest(int $newCandidates): string {
+		return p("Cochez-la si elle doit être reportée, puis reprenez les écritures.", "Cochez celles qui doivent être reportées, puis reprenez les écritures.", $newCandidates);
 	}
 
 	/**
@@ -61,7 +61,7 @@ class ClosingDeferralUi extends ClosingSelectionUi {
 		return $this->getBlockId().'-add-'.$family;
 	}
 
-	/** Le contenu du point, sous son titre et sa marge : la phrase, le tableau, l'écriture, ou à défaut la marche à suivre au livre journal. */
+	/** Le contenu du point, sous son titre et sa marge : la phrase, le tableau, l'écriture. */
 	public function closeCheckDetail(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
 
 		$isEditable = $eFinancialYear->acceptCheck();
@@ -94,18 +94,6 @@ class ClosingDeferralUi extends ClosingSelectionUi {
 			if($check['isWritten'] or $check['entry'] !== [] or $isEditable) {
 
 				$h .= $this->entryForClosing($eStructure, $eFinancialYear, $check);
-
-			// Une simulation n'a rien à saisir : l'exercice en cours, ces écritures se passeront à sa clôture
-			} else if($eFinancialYear->isClosingSimulation() === FALSE) {
-
-				$h .= '<p>'.s("Saisissez-les sur l'exercice à clôturer, en utilisant les comptes suivants :").'</p>';
-
-				$h .= '<ul class="financial-year-check-list">';
-					$h .= '<li>'.s("Le compte <b>{account}</b> (au débit) contre le compte de la charge (au crédit) pour une charge constatée d'avance", ['account' => \account\AccountSetting::PREPAID_EXPENSE_CLASS]).'</li>';
-					$h .= '<li>'.s("Le compte <b>{account}</b> (au crédit) contre le compte du produit (au débit) pour un produit constaté d'avance", ['account' => \account\AccountSetting::ACCRUED_EXPENSE_CLASS]).'</li>';
-				$h .= '</ul>';
-
-				$h .= '<p>'.s("En les ajoutant dans un journal dit « extournable », leur contrepassation vous sera proposée à l'ouverture de l'exercice suivant.").'</p>';
 
 			}
 
@@ -254,20 +242,20 @@ class ClosingDeferralUi extends ClosingSelectionUi {
 			$h .= '<td class="util-list-subject">';
 				$h .= encode($candidate['name']);
 				if($isExcluded === FALSE and $candidate['isNew']) {
-					$h .= '<div><span class="badge badge-info">'.s("Nouvelle depuis les écritures").'</span></div>';
+					$h .= '<div><span class="badge badge-info">'.s("Nouvelle depuis le passage des écritures").'</span></div>';
 				}
 				if($candidate['eDeferral']->notEmpty()) {
 					if($candidate['eDeferral']['financialYear']['id'] === $eFinancialYear['id']) {
-						$h .= '<div class="util-annotation">'.s("Lue dans les écritures passées").'</div>';
+						$h .= '<div class="util-annotation">'.s("Déjà dans les écritures passées").'</div>';
 					} else {
 						$h .= '<div class="util-annotation">'.s("Reportée de la clôture {year}", ['year' => FinancialYearUi::getYear($candidate['eDeferral']['financialYear'])]).'</div>';
 					}
 				}
 				if($candidate['source'] === ClosingDeferralLib::SOURCE_PASS and $candidate['amountNotDeferred'] > 0.0) {
 					if($candidate['isPreviousOpen']) {
-						$h .= '<div class="util-annotation">'.s("{value} de livraisons à venir sont entrés dans les produits avant cet exercice. L'exercice précédent n'est pas clôturé, et sa clôture peut encore reporter ce qu'il a reçu.", ['value' => \util\TextUi::money($candidate['amountNotDeferred'])]).'</div>';
+						$h .= '<div class="util-annotation">'.s("{value} de livraisons à venir sont entrés dans les produits avant cet exercice. En clôturant l'exercice précédent, vous pourrez encore reporter la part entrée pendant cet exercice-là.", ['value' => \util\TextUi::money($candidate['amountNotDeferred'])]).'</div>';
 					} else {
-						$h .= '<div class="util-annotation">'.s("Une clôture précédente n'a pas reporté {value} de livraisons à venir, qui restent dans le résultat de son exercice.", ['value' => \util\TextUi::money($candidate['amountNotDeferred'])]).'</div>';
+						$h .= '<div class="util-annotation">'.s("{value} de livraisons à venir sont restés dans le résultat d'un exercice précédent, sans report à sa clôture.", ['value' => \util\TextUi::money($candidate['amountNotDeferred'])]).'</div>';
 					}
 				}
 				if($isEditable === FALSE) {
@@ -528,7 +516,7 @@ class ClosingDeferralUi extends ClosingSelectionUi {
 			return p("{value} jour sur {total} après le {date}", "{value} jours sur {total} après le {date}", $candidate['daysDeferred'], ['total' => $candidate['daysTotal'], 'date' => $date]);
 		}
 
-		return s("entière après le {date}", ['date' => $date]);
+		return s("Période entière après le {date}", ['date' => $date]);
 
 	}
 

@@ -293,7 +293,7 @@ class CiiBuilderTest extends \Test {
 	/** Une structure non assujettie : catégorie E, franchise en base, identifiée par son SIREN. */
 	public function testAStructureWithoutVat(): void {
 
-		$eInvoice = $this->getInvoice(vatRate: 0.0);
+		$eInvoice = $this->getInvoice(vatRate: 0.0, hasVat: FALSE);
 
 		$xml = $this->parse(new CiiBuilderLib($this->getStructure(['hasVat' => FALSE, 'vatNumber' => NULL]), $eInvoice)->build());
 
@@ -607,6 +607,151 @@ class CiiBuilderTest extends \Test {
 
 	}
 
+	/**
+	 * Un article vendu en colis, dans les deux documents et sous les deux assujettissements : la quantité (BT-129) est en
+	 * unités, le prix (BT-146) et le prix barré (BT-148) s'appliquent à une unité (BT-149), et la description (BT-154)
+	 * dit les colis. Quantité × prix / BT-149 redonne le montant de la ligne (BT-131).
+	 */
+	public function testAPackagedItemIsWrittenInUnits(): void {
+
+		$unitCustom = new \product\Unit(['id' => 9, 'fqn' => NULL, 'singular' => 'Sac & lien', 'plural' => 'Sacs & liens', 'short' => 'S&L']);
+
+		$cases = [
+			'5 colis de 12 kg' => [['number' => 5.0, 'packaging' => 12.0, 'unitPrice' => 2.0, 'netPriceExcludingVat' => 120.0], '60', 2.0, NULL, '5 colis de 12 kg'],
+			'un prix barré' => [['number' => 5.0, 'packaging' => 12.0, 'unitPrice' => 2.0, 'unitPriceInitial' => 2.5, 'netPriceExcludingVat' => 120.0], '60', 2.0, 2.5, '5 colis de 12 kg'],
+			'un colis de 1' => [['number' => 60.0, 'packaging' => 1.0, 'unitPrice' => 2.0, 'netPriceExcludingVat' => 120.0], '60', 2.0, NULL, '60 colis de 1 kg'],
+			'un contenu décimal' => [['number' => 3.0, 'packaging' => 0.1, 'unitPrice' => 400.0, 'netPriceExcludingVat' => 120.0], '0.3', 400.0, NULL, '3 colis de 0,1 kg'],
+			'quatre décimales' => [['number' => 3.0, 'packaging' => 0.4115, 'unitPrice' => 4.0, 'netPriceExcludingVat' => 4.94], '1.2345', 4.0, NULL, '3 colis de 0,4115 kg'],
+			'plus de quatre décimales' => [['number' => 1.5, 'packaging' => 0.3333, 'unitPrice' => 240.0, 'netPriceExcludingVat' => 120.0], '0.5', 240.02, NULL, '1,5 colis de 0,3333 kg'],
+			'une vente saisie toutes taxes comprises' => [['number' => 5.0, 'packaging' => 12.0, 'unitPrice' => 2.11, 'netPriceExcludingVat' => 120.0], '60', 2.0, NULL, '5 colis de 12 kg', \selling\Sale::INCLUDING],
+			'un retour' => [['number' => -1.0, 'packaging' => 2.0, 'unitPrice' => 2.0, 'netPriceExcludingVat' => -4.0], '-2', 2.0, NULL, '1 colis de 2 kg'],
+			'une consigne reprise' => [['number' => 1.0, 'packaging' => 2.0, 'unitPrice' => -2.0, 'netPriceExcludingVat' => -4.0], '-2', 2.0, NULL, '1 colis de 2 kg'],
+			'sans unité' => [['number' => 5.0, 'packaging' => 12.0, 'unitPrice' => 2.0, 'netPriceExcludingVat' => 120.0, 'unit' => new \product\Unit()], '60', 2.0, NULL, '5 colis de 12'],
+			'une unité de la structure' => [['number' => 5.0, 'packaging' => 12.0, 'unitPrice' => 2.0, 'netPriceExcludingVat' => 120.0, 'unit' => $unitCustom], '60', 2.0, NULL, '5 colis de 12 Sacs & liens'],
+			'aucun colis livré' => [['number' => 0.0, 'packaging' => 12.0, 'unitPrice' => 2.0, 'netPriceExcludingVat' => 0.0], '0', 2.0, NULL, NULL],
+			'sans colis' => [['number' => 60.0, 'packaging' => NULL, 'unitPrice' => 2.0, 'netPriceExcludingVat' => 120.0], '60', 2.0, NULL, NULL],
+		];
+
+		foreach($cases as $label => $case) {
+
+			[$item, $quantity, $unitPrice, $initialPrice, $description] = $case;
+
+			foreach(['assujettie' => TRUE, 'non assujettie' => FALSE] as $regime => $hasVat) {
+
+				$getInvoice = fn(): \selling\Invoice => $this->getPackagedInvoice($item, $case[5] ?? \selling\Sale::EXCLUDING, $hasVat ? 5.5 : 0.0, $hasVat);
+				$eStructure = $this->getStructure(['hasVat' => $hasVat]);
+
+				$cii = $this->parse(new CiiBuilderLib($eStructure, $getInvoice())->build());
+				$ubl = $this->buildUbl($getInvoice(), $eStructure);
+
+				$line = '//ram:IncludedSupplyChainTradeLineItem[ram:AssociatedDocumentLineDocument/ram:LineID = "11"]//';
+				$expected = [(float)$quantity, 1.0, $unitPrice, $initialPrice, $description, $item['netPriceExcludingVat']];
+
+				$this->assertEquals($expected, [
+					$this->amount($cii, $line.'ram:BilledQuantity'),
+					$this->amount($cii, $line.'ram:NetPriceProductTradePrice/ram:BasisQuantity'),
+					$this->amount($cii, $line.'ram:NetPriceProductTradePrice/ram:ChargeAmount'),
+					$this->amount($cii, $line.'ram:GrossPriceProductTradePrice/ram:ChargeAmount'),
+					$this->value($cii, $line.'ram:SpecifiedTradeProduct/ram:Description'),
+					$this->amount($cii, $line.'ram:LineTotalAmount'),
+				], $label.', '.$regime.' : la ligne du CII');
+
+				$line = '//cac:InvoiceLine[cbc:ID = "11"]/';
+
+				$this->assertEquals($expected, [
+					$this->amount($ubl, $line.'cbc:InvoicedQuantity'),
+					$this->amount($ubl, $line.'cac:Price/cbc:BaseQuantity'),
+					$this->amount($ubl, $line.'cac:Price/cbc:PriceAmount'),
+					$this->amount($ubl, $line.'cac:Price/cac:AllowanceCharge/cbc:BaseAmount'),
+					$this->value($ubl, $line.'cac:Item/cbc:Description'),
+					$this->amount($ubl, $line.'cbc:LineExtensionAmount'),
+				], $label.', '.$regime.' : la ligne de l\'UBL');
+
+				$this->assertEquals($quantity, $this->value($ubl, $line.'cbc:InvoicedQuantity'), $label.', '.$regime.' : l\'UBL écrit la quantité sans décimale parasite');
+				$this->assertEquals(0, $cii->query('//ram:BasisQuantity[number(.) != 1]')->length, $label.', '.$regime.' : BT-149 vaut 1, prix barré compris');
+
+			}
+
+		}
+
+	}
+
+	/** L'avoir de 5 colis de 12 kg : 60 kg en positif, comme son montant, avec les colis en description. */
+	public function testACreditNoteOfPackagesIsPositive(): void {
+
+		$getCreditNote = function(): \selling\Invoice {
+
+			$eInvoice = $this->getCreditNote();
+			$eItem = $eInvoice['cSale']->first()['cItem']->first();
+			$eItem->merge([
+				'number' => -5.0,
+				'packaging' => 12.0,
+				'unitPrice' => 2.0,
+				'netPriceExcludingVat' => -120.0,
+				'unit' => new \product\Unit(['id' => 1, 'fqn' => 'kg', 'singular' => 'kg', 'plural' => 'kg', 'short' => 'kg']),
+			]);
+
+			return $this->setTotals($eInvoice, -126.0, 5.5);
+
+		};
+
+		$cii = $this->parse(new CiiBuilderLib($this->getStructure(), $getCreditNote())->build());
+		$ubl = $this->buildUbl($getCreditNote());
+
+		$this->assertEquals('381', $this->value($cii, '//rsm:ExchangedDocument/ram:TypeCode'), 'témoin : un avoir');
+
+		$line = '//ram:IncludedSupplyChainTradeLineItem[ram:AssociatedDocumentLineDocument/ram:LineID = "11"]//';
+
+		$this->assertEquals([60.0, 120.0, '5 colis de 12 kg'], [$this->amount($cii, $line.'ram:BilledQuantity'), $this->amount($cii, $line.'ram:LineTotalAmount'), $this->value($cii, $line.'ram:SpecifiedTradeProduct/ram:Description')], 'CII');
+
+		$line = '//cac:CreditNoteLine[cbc:ID = "11"]/';
+
+		$this->assertEquals([60.0, 120.0, '5 colis de 12 kg'], [$this->amount($ubl, $line.'cbc:CreditedQuantity'), $this->amount($ubl, $line.'cbc:LineExtensionAmount'), $this->value($ubl, $line.'cac:Item/cbc:Description')], 'UBL');
+
+	}
+
+	/** L'ordre des éléments de la norme : la description suit le nom en CII, et le précède en UBL. */
+	public function testTheDescriptionIsAtItsPlace(): void {
+
+		$getInvoice = fn(): \selling\Invoice => $this->getPackagedInvoice(['number' => 5.0, 'packaging' => 12.0, 'unitPrice' => 2.0, 'netPriceExcludingVat' => 120.0, 'organic' => \selling\Item::YES]);
+
+		$cii = $this->parse(new CiiBuilderLib($this->getStructure(), $getInvoice())->build());
+
+		$this->assertEquals(1, $cii->query('//ram:SpecifiedTradeProduct/ram:Name/following-sibling::*[1][self::ram:Description]/following-sibling::*[1][self::ram:ApplicableProductCharacteristic]')->length, 'CII : après le nom, avant les caractéristiques');
+		$this->assertEquals(1, $this->buildUbl($getInvoice())->query('//cac:Item/*[1][self::cbc:Description]/following-sibling::*[1][self::cbc:Name]')->length, 'UBL : en tête, avant le nom');
+
+	}
+
+	/** La facture de getInvoice(), ses 4 kg de carottes remplacés par l'article donné, à côté des 6,00 € de poireaux. */
+	private function getPackagedInvoice(array $item, string $taxes = \selling\Sale::EXCLUDING, float $vatRate = 5.5, bool $hasVat = TRUE): \selling\Invoice {
+
+		$eInvoice = $this->getInvoice(vatRate: $vatRate, hasVat: $hasVat);
+
+		$eSale = $eInvoice['cSale']->first();
+		$eSale['taxes'] = $taxes;
+		$eSale['cItem']->first()->merge($item + ['unit' => new \product\Unit(['id' => 1, 'fqn' => 'kg', 'singular' => 'kg', 'plural' => 'kg', 'short' => 'kg'])]);
+
+		return $this->setTotals($eInvoice, $item['netPriceExcludingVat'] + 6.0, $vatRate);
+
+	}
+
+	private function setTotals(\selling\Invoice $eInvoice, float $priceExcludingVat, float $vatRate): \selling\Invoice {
+
+		$vat = round($priceExcludingVat * $vatRate / 100, 2);
+		$priceIncludingVat = round($priceExcludingVat + $vat, 2);
+
+		$eInvoice->merge([
+			'priceExcludingVat' => $priceExcludingVat,
+			'vat' => $vat,
+			'priceIncludingVat' => $priceIncludingVat,
+			'netPriceIncludingVat' => $priceIncludingVat,
+			'vatByRate' => [['vatRate' => $vatRate, 'amount' => $priceExcludingVat, 'vat' => $vat]],
+		]);
+
+		return $eInvoice;
+
+	}
+
 	private function getDiscountedInvoice(): \selling\Invoice {
 
 		$eInvoice = $this->getInvoice();
@@ -672,6 +817,45 @@ class CiiBuilderTest extends \Test {
 		$xml = new CiiBuilderLib($this->getStructure(), $eInvoice)->build();
 
 		$this->assertEquals(0, preg_match('/>-0(\.0+)?</', $xml), 'aucun « -0 » dans le document');
+
+	}
+
+	/**
+	 * Une remise à quantité nulle et une remise de moins d'un demi-centime, dans les deux documents : leur quantité et
+	 * leur montant valent zéro, sans signe.
+	 */
+	public function testAZeroLineHasNoSign(): void {
+
+		$getInvoice = function(): \selling\Invoice {
+
+			$eInvoice = $this->getInvoice();
+			$cItem = $eInvoice['cSale']->first()['cItem'];
+
+			foreach([[13, 0.0, -2.5, 0.0], [14, 1.0, -0.004, -0.004]] as [$id, $number, $unitPrice, $amount]) {
+
+				$eItem = clone $cItem->first();
+				$eItem->merge(['id' => $id, 'number' => $number, 'unitPrice' => $unitPrice, 'netPriceExcludingVat' => $amount]);
+				$cItem[$id] = $eItem;
+
+			}
+
+			return $eInvoice;
+
+		};
+
+		$cii = $this->parse(new CiiBuilderLib($this->getStructure(), $getInvoice())->build());
+		$ubl = $this->buildUbl($getInvoice());
+
+		foreach([
+			'CII' => [$cii, '//ram:IncludedSupplyChainTradeLineItem[ram:AssociatedDocumentLineDocument/ram:LineID = "%s"]//', 'ram:BilledQuantity', 'ram:LineTotalAmount'],
+			'UBL' => [$ubl, '//cac:InvoiceLine[cbc:ID = "%s"]/', 'cbc:InvoicedQuantity', 'cbc:LineExtensionAmount'],
+		] as $document => [$xpath, $line, $quantity, $amount]) {
+
+			$this->assertEquals(0.0, $this->amount($xpath, sprintf($line, 13).$quantity), $document.' : témoin, la ligne à quantité nulle est écrite');
+			$this->assertEquals(0.0, $this->amount($xpath, sprintf($line, 14).$amount), $document.' : témoin, la ligne de moins d\'un demi-centime est écrite');
+			$this->assertEquals(0, $xpath->query('//text()[starts-with(., "-0")][number(.) = 0]')->length, $document.' : aucun zéro n\'a de signe');
+
+		}
 
 	}
 
@@ -912,9 +1096,10 @@ class CiiBuilderTest extends \Test {
 	}
 
 	/**
-	 * 4 × 2,50 € et 3 × 2,00 € HT au même taux, livrés le même jour : 16,00 € HT, 16,88 € TTC à 5,5 %.
+	 * 4 × 2,50 € et 3 × 2,00 € HT au même taux, livrés le même jour : 16,00 € HT, 16,88 € TTC à 5,5 %. Avec `$hasVat` à FALSE,
+	 * la vente est celle d'une structure non assujettie.
 	 */
-	private function getInvoice(string $vatCode = 's', float $vatRate = 5.5): \selling\Invoice {
+	private function getInvoice(string $vatCode = 's', float $vatRate = 5.5, bool $hasVat = TRUE): \selling\Invoice {
 
 		$eSale = new \selling\Sale([
 			'id' => 1,
@@ -922,6 +1107,11 @@ class CiiBuilderTest extends \Test {
 			'deliveredAt' => '2026-10-01',
 			'pass' => new \pass\Pass(),
 			'duplicateOf' => new \selling\Sale(),
+			'structure' => new \structure\Structure(['id' => self::STRUCTURE]),
+			'hasVat' => $hasVat,
+			'vatApplication' => \selling\Sale::NORMAL,
+			'priceExcludingVat' => 16.0,
+			'vat' => round(16.0 * $vatRate / 100, 2),
 		]);
 
 		$items = [];
@@ -984,8 +1174,10 @@ class CiiBuilderTest extends \Test {
 			'paymentDepositAmount' => NULL,
 			'paymentAmount' => NULL,
 			'deposits' => [],
+			'creditNoteOf' => new \selling\Invoice(),
 			'organic' => FALSE,
 			'conversion' => FALSE,
+			'mentionArticle293' => FALSE,
 			'mentionCashChargeability' => FALSE,
 			'mentionDebitsOption' => FALSE,
 			'priceExcludingVat' => 16.0,
@@ -1014,11 +1206,11 @@ class CiiBuilderTest extends \Test {
 	}
 
 	/** Un UBL ne part que vers la plateforme du client, dont il faut l'adresse électronique. */
-	private function buildUbl(\selling\Invoice $eInvoice): \DOMXPath {
+	private function buildUbl(\selling\Invoice $eInvoice, \structure\Structure $eStructure = new \structure\Structure()): \DOMXPath {
 
 		$eInvoice['customerElectronicAddress'] = '000000026_ACHATS';
 
-		$xml = new UblBuilderLib($this->getStructure(), $eInvoice)->build();
+		$xml = new UblBuilderLib($eStructure->empty() ? $this->getStructure() : $eStructure, $eInvoice)->build();
 
 		$document = new \DOMDocument();
 		$this->assertTrue($document->loadXML($xml), 'le document UBL est un XML bien formé');

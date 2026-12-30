@@ -3,6 +3,9 @@ namespace overview;
 
 class BalanceSheetUi {
 
+	/** Achats ou fiches nommés sous un compte, avant le nombre de ceux qui restent. */
+	const DISCREPANCIES_SHOWN = 5;
+
 	public function __construct() {
 		\Asset::css('overview', 'balance.css');
 	}
@@ -10,9 +13,616 @@ class BalanceSheetUi {
 	public function getEmpty(): string {
 
 		return \main\DesignUi::getBlockEmpty(
-			s("Il n'y a aucune écriture comptable sur cet exercice"),
-			s("Le bilan s'affichera dès que vous aurez enregistré vos premières écritures comptables.")
+			s("Il n'y a aucune écriture comptable sur cet exercice")
 		);
+
+	}
+
+	/**
+	 * Les comptes d'immobilisation dont les fiches et les écritures diffèrent, un encart par geste
+	 * (`AssetLib::groupBrutDiscrepancies()`). Le bilan est calculé sur les écritures : sans fiche, le montant y est ; sans
+	 * écriture, il y manque. La fiche d'un bien d'un exercice clos est créée avec sa reprise, mais une écriture n'y entre plus :
+	 * elle va dans `$eFinancialYearOpen`, vide quand la structure n'a plus d'exercice ouvert. Une avance n'est pas montrée :
+	 * son bien n'a pas de fiche avant d'être livré, il n'y a rien à faire d'ici là.
+	 *
+	 * @param \Collection $cFinancialYearToClose Les exercices d'avant restés ouverts, du plus récent au plus ancien. Leur clôture
+	 * donne ses à-nouveaux à celui du bilan : enregistrer à la main ceux d'un bien les mettrait deux fois
+	 */
+	public function getAssetDiscrepancies(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearOpen, array $groups, \Collection $cAccount, \Collection $cFinancialYearToClose = new \Collection()): string {
+
+		// Des écarts des deux sens peuvent être un même bien sur deux comptes, sans que leurs montants tombent juste
+		$isEitherWay = ($groups['withoutOperation'] !== [] and ($groups['withoutAsset'] !== [] or $groups['withoutAssetInProgress'] !== []));
+
+		$h = '';
+
+		if($groups['withoutOperation'] !== []) {
+
+			$h .= '<div class="util-block-danger">';
+				$h .= '<h4>'.s("Immobilisations absentes du bilan").'</h4>';
+
+				if($eStructure->canManageAccounting()) {
+					$h .= $cFinancialYearToClose->empty() ?
+						$this->getAssetCases($eFinancialYear, $eFinancialYearOpen, $groups['withoutOperation'], $isEitherWay) :
+						'<p>'.p(
+							"Clôturez d'abord l'exercice {year}. Les biens de son bilan seront repris à l'ouverture de l'exercice {next}.",
+							"Clôturez d'abord l'exercice {year}, puis les suivants. Les biens de leurs bilans seront repris à l'ouverture de l'exercice {next}.",
+							$cFinancialYearToClose->count(),
+							[
+								'year' => \financialYear\FinancialYearUi::getYear($cFinancialYearToClose->last()),
+								'next' => \financialYear\FinancialYearUi::getYear($eFinancialYear),
+							]
+						).'</p>';
+				}
+
+				$h .= $this->getAssetsMissing($eStructure, $eFinancialYear, $groups['withoutOperation'], $cAccount);
+				$h .= $this->getButtons(
+					($cFinancialYearToClose->empty() ? $this->getOperationLink($eStructure, $eFinancialYearOpen) : $this->getCloseLink($eStructure, $cFinancialYearToClose->last())).
+					$this->getAssetsLink($eStructure, $eFinancialYear, array_keys($groups['withoutOperation']))
+				);
+			$h .= '</div>';
+
+		}
+
+		if($groups['withoutAsset'] !== []) {
+
+			$h .= '<div class="util-block-todo">';
+				$h .= '<h4>'.s("Immobilisations sans fiche").'</h4>';
+
+				if($eStructure->canManageAccounting()) {
+					$h .= '<p>'.$this->getCreationCases($groups['withoutAsset'], $isEitherWay);
+						if($eFinancialYear->acceptAdd()) {
+							$h .= ' '.s("Si un achat n'est pas une immobilisation, corrigez le compte de son écriture, ou enregistrez-en une autre pour passer son montant sur le bon compte si elle ne peut plus être modifiée.");
+						}
+					$h .= '</p>';
+				}
+
+				$h .= $this->getAssetPurchases($eStructure, $eFinancialYear, $groups['withoutAsset'], $cAccount);
+			$h .= '</div>';
+
+		}
+
+		// La mise en service passe le 23 au compte définitif (`AssetLib::createFrom()`), ce que le PCG demande à
+		// l'achèvement (art. 1212-23)
+		if($groups['withoutAssetInProgress'] !== []) {
+
+			$h .= '<div class="util-block-todo">';
+				$h .= '<h4>'.s("Immobilisations en cours sans fiche").'</h4>';
+
+				if($eStructure->canManageAccounting()) {
+					$h .= '<p>'.$this->getCreationCases($groups['withoutAssetInProgress'], $isEitherWay).' '.s("Une fois le bien terminé, mettez-le en service depuis sa fiche.").'</p>';
+				}
+
+				$h .= $this->getAssetPurchases($eStructure, $eFinancialYear, $groups['withoutAssetInProgress'], $cAccount);
+			$h .= '</div>';
+
+		}
+
+		if($groups['otherAccount'] !== []) {
+
+			$h .= '<div class="util-block-todo">';
+				$h .= '<h4>'.s("Fiches et bilan sur des comptes différents").'</h4>';
+
+				if($eStructure->canManageAccounting()) {
+					$h .= $this->getOtherAccountCases($eFinancialYear, $eFinancialYearOpen, $groups['otherAccount']);
+				}
+
+				$h .= '<table class="tr-even">';
+					$h .= '<thead>';
+						$h .= '<tr>';
+							$h .= '<th>'.s("Compte").'</th>';
+							$h .= '<th class="text-end">'.s("Fiches").'</th>';
+							$h .= '<th class="text-end">'.s("Bilan").'</th>';
+						$h .= '</tr>';
+					$h .= '</thead>';
+					$h .= '<tbody>';
+						foreach($groups['otherAccount'] as $class => $discrepancy) {
+							$h .= '<tr>';
+								$h .= '<td>'.$this->getAssetAccount($eStructure, $eFinancialYear, (string)$class, $discrepancy, $cAccount).$this->getOtherAccountLinks($eStructure, $discrepancy).'</td>';
+								$h .= '<td class="text-end">'.\util\TextUi::money($discrepancy['register']).'</td>';
+								$h .= '<td class="text-end">'.\util\TextUi::money($discrepancy['journal']).'</td>';
+							$h .= '</tr>';
+						}
+					$h .= '</tbody>';
+				$h .= '</table>';
+
+				$h .= $this->getButtons($this->getAssetsLink($eStructure, $eFinancialYear, array_keys($groups['otherAccount'])).$this->getOperationLink($eStructure, $eFinancialYearOpen));
+			$h .= '</div>';
+
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Les cas d'un bien au registre et absent du bilan, sans ceux qui corrigent ou suppriment une fiche quand plus aucune ne
+	 * l'accepte, ni ceux qui enregistrent une écriture quand aucun exercice n'est ouvert. Une fiche figée peut être en
+	 * double : la clôture l'a dotée sans regarder si le bien est au bilan, et une écriture passée pour elle y ferait entrer
+	 * un bien qui n'existe pas.
+	 */
+	private function getAssetCases(\financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearOpen, array $discrepancies, bool $isEitherWay): string {
+
+		$isUpdatable = array_any($discrepancies, fn(array $discrepancy) => $discrepancy['isUpdatable']);
+		$isFrozen = array_any($discrepancies, fn(array $discrepancy) => $discrepancy['isFrozen']);
+
+		$frozen = $isFrozen ? $this->getFrozenAssets().' '.s("Si une fiche est en double, n'enregistrez pas d'écriture pour elle.") : '';
+		$closed = '';
+		$cases = [];
+
+		if($isEitherWay and $isUpdatable) {
+			$cases[] = s("Si le compte de la fiche est faux, corrigez-le.");
+		}
+
+		if($isEitherWay and $eFinancialYearOpen->notEmpty()) {
+			$cases[] = $this->getOtherAccountOperation($eFinancialYear, $eFinancialYearOpen);
+		}
+
+		if($eFinancialYear->acceptAdd()) {
+
+			// Un à-nouveau n'est saisi qu'au premier exercice, les suivants reprennent la clôture d'avant
+			if($eFinancialYear->hasOpeningBalance() === FALSE) {
+				$cases[] = s("Si vous l'aviez déjà à l'ouverture de l'exercice, enregistrez son à-nouveau.");
+			}
+			$cases[] = s("Si son achat n'est pas enregistré, enregistrez-en l'écriture.");
+			if($isUpdatable) {
+				$cases[] = s("Si vous ne l'aviez plus à l'ouverture de l'exercice, ou si sa fiche est en double, supprimez-la.");
+			}
+			// Le compte a déjà été soldé par l'écriture de sortie, une de plus le ferait passer au crédit
+			$cases[] = s("Si l'écriture de sa vente ou de sa mise au rebut est déjà enregistrée, n'en ajoutez pas d'autre.");
+
+		} else {
+
+			$closed = s("L'exercice {year} est clos.", ['year' => \financialYear\FinancialYearUi::getYear($eFinancialYear)]).' ';
+
+			if($eFinancialYearOpen->notEmpty()) {
+
+				$year = ['year' => \financialYear\FinancialYearUi::getYear($eFinancialYearOpen)];
+
+				// Seul cas, il n'est pas annoncé par « Pour chaque bien » : il nomme le bien lui-même
+				if($isUpdatable === FALSE and $cases === []) {
+					$cases[] = s("Si l'écriture d'un bien manque encore, enregistrez-la dans l'exercice {year}.", $year);
+				} else {
+					$cases[] = s("Si son écriture manque encore, enregistrez-la dans l'exercice {year}.", $year);
+				}
+
+			}
+
+			if($isUpdatable) {
+				$cases[] = s("Si vous ne l'aviez plus à la fin de l'exercice, ou si sa fiche est en double, supprimez-la.");
+			}
+
+		}
+
+		if($isUpdatable) {
+			$cases[] = s("Si sa fiche contient une erreur, corrigez-la.");
+		}
+
+		return $this->getCases($closed, $cases, $frozen);
+
+	}
+
+	/** Les cas d'un même montant dont la fiche et l'écriture sont sur deux comptes. */
+	private function getOtherAccountCases(\financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearOpen, array $discrepancies): string {
+
+		$closed = '';
+		$frozen = '';
+		$cases = [];
+
+		if($eFinancialYear->acceptAdd() === FALSE) {
+			$closed = s("L'exercice {year} est clos.", ['year' => \financialYear\FinancialYearUi::getYear($eFinancialYear)]).' ';
+		}
+
+		if(array_any($discrepancies, fn(array $discrepancy) => $discrepancy['gap'] > 0 and $discrepancy['isUpdatable'])) {
+			$cases[] = s("Si le compte de la fiche est faux, corrigez-le.");
+		}
+
+		if($eFinancialYearOpen->notEmpty()) {
+			$cases[] = $this->getOtherAccountOperation($eFinancialYear, $eFinancialYearOpen);
+		}
+
+		if(array_any($discrepancies, fn(array $discrepancy) => $discrepancy['isFrozen'])) {
+			$frozen = $this->getFrozenAssets();
+		}
+
+		return $this->getCases($closed, $cases, $frozen);
+
+	}
+
+	private function getCases(string $closed, array $cases, string $frozen): string {
+
+		if(count($cases) < 2) {
+			return '<p>'.$closed.implode(' ', array_filter([...$cases, $frozen], fn(string $sentence) => $sentence !== '')).'</p>';
+		}
+
+		$h = '<p>'.$closed.s("Pour chaque bien, choisissez le cas qui correspond.").'</p>';
+		$h .= '<ul>';
+			foreach($cases as $case) {
+				$h .= '<li>'.$case.'</li>';
+			}
+		$h .= '</ul>';
+
+		if($frozen !== '') {
+			$h .= '<p>'.$frozen.'</p>';
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * L'écriture qui passe un bien sur le compte de sa fiche. Une dotation est écrite au 28 du compte de la fiche, donc déjà
+	 * au bon : seuls des amortissements repris d'un autre logiciel ou saisis à la main peuvent être au mauvais.
+	 */
+	private function getOtherAccountOperation(\financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearOpen): string {
+
+		if($eFinancialYear->acceptAdd()) {
+			return s("Si le compte de l'écriture est faux, enregistrez une écriture pour passer le montant du bien sur le bon compte. Faites de même pour ses amortissements s'ils sont aussi sur le mauvais compte.");
+		}
+
+		return s("Si le compte de l'écriture est faux, enregistrez dans l'exercice {year} une écriture pour passer le montant du bien sur le bon compte, sauf si vous l'avez déjà fait. Faites de même pour ses amortissements s'ils sont aussi sur le mauvais compte.", ['year' => \financialYear\FinancialYearUi::getYear($eFinancialYearOpen)]);
+
+	}
+
+	private function getFrozenAssets(): string {
+		return s("Certaines fiches ne peuvent plus être corrigées ni supprimées, par exemple quand le bien a déjà été amorti à une clôture, vendu ou mis au rebut.");
+	}
+
+	/** Ce qu'il faut faire d'un achat ou d'un bien dont la fiche manque. */
+	private function getCreationCases(array $discrepancies, bool $isEitherWay): string {
+
+		$cOperationShown = new \Collection();
+
+		foreach($discrepancies as $discrepancy) {
+			$cOperationShown->mergeCollection($this->getShown($discrepancy['cOperation']));
+		}
+
+		if($isEitherWay) {
+			$h = s("Vérifiez d'abord si la fiche existe déjà sur un autre compte. Dans ce cas, corrigez le compte de la fiche ou celui de l'écriture. Sinon, créez la fiche.");
+		} else if(array_all($discrepancies, fn(array $discrepancy) => $discrepancy['cOperation']->notEmpty())) {
+			$h = s("Créez la fiche de chaque achat.");
+		} else {
+			$h = s("Créez la fiche de chaque bien.");
+		}
+
+		if(array_any($discrepancies, fn(array $discrepancy) => $discrepancy['cOperation']->empty() and $discrepancy['hashes'] !== [])) {
+			$h .= ' '.s("Partez de l'écriture de son achat. Si vous ne la retrouvez pas, créez la fiche sans écriture.");
+		}
+
+		if($cOperationShown->contains(fn($eOperation) => $eOperation['type'] === \journal\Operation::DEBIT and $eOperation['isAttachable'])) {
+			$h .= ' '.s("Si un achat complète un bien qui a déjà sa fiche, rattachez-le à cette fiche.");
+		}
+
+		if($cOperationShown->contains(fn($eOperation) => $eOperation['type'] === \journal\Operation::CREDIT)) {
+			$h .= ' '.s("Rattachez ensuite chaque avoir à la fiche du bien qu'il concerne.");
+		}
+
+		return $h;
+
+	}
+
+	/** Chaque compte a ses propres gestes : la fiche de chaque achat trouvé, sinon ses écritures et une fiche sans écriture. */
+	private function getAssetPurchases(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $discrepancies, \Collection $cAccount): string {
+
+		$rows = '';
+
+		foreach($discrepancies as $class => $discrepancy) {
+
+			$cOperation = $eStructure->canManageAccounting() ? $discrepancy['cOperation'] : new \Collection();
+
+			$rows .= $this->getAccountRow(
+				$this->getAssetAccount($eStructure, $eFinancialYear, (string)$class, $discrepancy, $cAccount),
+				abs($discrepancy['gap']),
+				($eStructure->canManageAccounting() and $cOperation->empty()) ? $this->getEntriesLink($eStructure, $eFinancialYear, (string)$class, $discrepancy['hashes']).$this->getCreateLink($eStructure, (string)$class) : ''
+			);
+
+			$cOperationShown = $this->getShown($cOperation);
+			$others = $cOperation->count() - $cOperationShown->count();
+
+			foreach($cOperationShown as $eOperation) {
+				$rows .= $this->getDiscrepancyRow(
+					$this->getEntryLink($eStructure, $eOperation),
+					$eOperation['date'],
+					$eOperation['type'] === \journal\Operation::CREDIT ? -$eOperation->amountLeftToAttachToAsset() : $eOperation->amountLeftToAttachToAsset(),
+					\asset\AssetUi::getOperationActions($eStructure, $eOperation, isAttachable: $eOperation['isAttachable'])
+				);
+			}
+
+			if($others > 0) {
+				$rows .= \main\DesignUi::getRow('div', '<div>'.s("{value} autres écritures", $others).'</div><div>'.$this->getEntriesLink($eStructure, $eFinancialYear, (string)$class, $discrepancy['hashes']).'</div>', 'pl-1');
+			}
+
+		}
+
+		return \main\DesignUi::getRows($rows);
+
+	}
+
+	/** Le reste est compté, sauf quand il ne tient qu'à un élément, qui prend la ligne du compte. */
+	private function getShown(\Collection $c): \Collection {
+		return ($c->count() <= self::DISCREPANCIES_SHOWN + 1) ? $c : $c->slice(0, self::DISCREPANCIES_SHOWN);
+	}
+
+	/** Un compte par ligne, puis chaque fiche absente du bilan, quand le montant du compte dit lesquelles. */
+	private function getAssetsMissing(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $discrepancies, \Collection $cAccount): string {
+
+		$rows = '';
+
+		foreach($discrepancies as $class => $discrepancy) {
+
+			$cAsset = $eStructure->canAccounting() ? $discrepancy['cAsset'] : new \Collection();
+
+			$rows .= $this->getAccountRow($this->getAssetAccount($eStructure, $eFinancialYear, (string)$class, $discrepancy, $cAccount), $discrepancy['gap'], '');
+
+			$cAssetShown = $this->getShown($cAsset);
+			$others = $cAsset->count() - $cAssetShown->count();
+
+			foreach($cAssetShown as $eAsset) {
+				$rows .= $this->getDiscrepancyRow(
+					encode($eAsset['description']),
+					$eAsset['acquisitionDate'],
+					$eAsset['value'],
+					'<a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'" class="btn btn-xs btn-outline-primary">'.s("Voir la fiche").'</a>'
+				);
+			}
+
+			if($others > 0) {
+				$rows .= \main\DesignUi::getRow('div', '<div>'.s("{value} autres fiches", $others).'</div>', 'pl-1');
+			}
+
+		}
+
+		return \main\DesignUi::getRows($rows);
+
+	}
+
+	/** Sous le nom d'un compte, ses fiches et ses écritures reconnues comme les mêmes biens sur deux comptes. */
+	private function getOtherAccountLinks(\structure\Structure $eStructure, array $discrepancy): string {
+
+		if($eStructure->canAccounting() === FALSE) {
+			return '';
+		}
+
+		$h = '';
+
+		foreach($this->getShown($discrepancy['cAsset']) as $eAsset) {
+			$h .= '<div class="util-annotation mt-1">'.s("Fiche {name}", ['name' => '<a href="'.\structure\StructureUi::urlConnected('/immobilisation/'.$eAsset['id'], $eStructure).'">'.encode($eAsset['description']).'</a>']).' · '.\util\TextUi::money($eAsset['value']).'</div>';
+		}
+
+		foreach($this->getShown($discrepancy['cOperation']) as $eOperation) {
+			$h .= '<div class="util-annotation mt-1">'.s("Écriture {name}", ['name' => $this->getEntryLink($eStructure, $eOperation)]).' · '.\util\TextUi::money($eOperation['amount']).'</div>';
+		}
+
+		return $h;
+
+	}
+
+	private function getEntryLink(\structure\Structure $eStructure, \journal\Operation $eOperation): string {
+		return '<a href="'.\structure\StructureUi::urlConnected('/journal/operation/', $eStructure).'&id='.$eOperation['id'].'">'.encode($eOperation['description']).'</a>';
+	}
+
+	/** L'achat ou la fiche en cause, avec ses gestes. Une immobilisation en cours n'a pas de date d'achat. */
+	private function getDiscrepancyRow(string $name, ?string $date, float $amount, string $links): string {
+
+		$details = ($date === NULL ? '' : \util\DateUi::numeric($date).' · ').\util\TextUi::money($amount);
+
+		$cells = '<div class="balance-discrepancy">';
+			$cells .= '<div class="balance-discrepancy-name">'.$name.'<div class="util-annotation">'.$details.'</div></div>';
+			$cells .= '<div class="flex-buttons">'.$links.'</div>';
+		$cells .= '</div>';
+
+		return \main\DesignUi::getRow('div', $cells, 'pl-1');
+
+	}
+
+	private function getAccountRow(string $account, float $amount, string $links): string {
+		return \main\DesignUi::getRow('div', '<div>'.$account.$this->getButtons($links).'</div><div><b>'.\util\TextUi::money($amount).'</b></div>');
+	}
+
+	/** Les écritures à ouvrir, dans tous les exercices : le bien a pu être acheté avant celui du bilan. */
+	private function getEntriesLink(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $class, array $hashes): string {
+
+		if($hashes === []) {
+			return '';
+		}
+
+		return '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?'.http_build_query(['accountLabel' => $class, 'hash' => implode(',', $hashes)]).'&financialYearReset" class="btn btn-xs btn-outline-primary">'.s("Voir les écritures").'</a>';
+
+	}
+
+	private function getCreateLink(\structure\Structure $eStructure, string $class): string {
+		return '<a href="'.\structure\StructureUi::urlConnected('/asset/:create', $eStructure).'&classPrefix='.urlencode($class).'" class="btn btn-xs btn-outline-primary">'.s("Créer une fiche").'</a>';
+	}
+
+	private function getAssetAccount(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $class, array $discrepancy, \Collection $cAccount): string {
+
+		// Le grand livre d'un compte que seules les fiches portent est vide
+		$h = ($discrepancy['journal'] === 0.0) ? encode($class) : $this->getBookLink($eStructure, $eFinancialYear, $class);
+
+		if($cAccount->offsetExists($class)) {
+			$h .= ' '.encode($cAccount[$class]['description']);
+		}
+
+		return $h;
+
+	}
+
+	/** Qui n'a que l'analyse ne reçoit aucun lien : une rangée vide laisserait un blanc au bas de l'encart. */
+	private function getButtons(string $links): string {
+		return ($links === '') ? '' : '<div class="flex-buttons mt-1">'.$links.'</div>';
+	}
+
+	private function getAssetsLink(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $classes): string {
+
+		if($eStructure->canAccounting() === FALSE) {
+			return '';
+		}
+
+		// Les immobilisations en cours ont leur propre onglet
+		$isInProgress = array_all($classes, fn(int|string $class) => str_starts_with((string)$class, \account\AccountSetting::IN_PROGRESS_ASSETS_CLASS));
+
+		return '<a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/immobilisations?tab='.($isInProgress ? 'inProgress' : 'asset').'" class="btn btn-outline-primary">'.s("Voir les immobilisations").'</a>';
+
+	}
+
+	/** La clôture, ou l'exercice quand elle attend encore l'ouverture ou la clôture d'un autre. */
+	private function getCloseLink(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): string {
+
+		if($eStructure->canManageAccounting() === FALSE) {
+			return '';
+		}
+
+		if($eFinancialYear->acceptCloseView()) {
+			return '<a href="'.\structure\StructureUi::urlConnected('/financialYear/:close', $eStructure).'&id='.$eFinancialYear['id'].'" class="btn btn-outline-primary">'.s("Clôturer l'exercice {year}", ['year' => \financialYear\FinancialYearUi::getYear($eFinancialYear)]).'</a>';
+		}
+
+		return '<a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/etats-financiers/" class="btn btn-outline-primary">'.s("Voir l'exercice {year}", ['year' => \financialYear\FinancialYearUi::getYear($eFinancialYear)]).'</a>';
+
+	}
+
+	private function getOperationLink(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYearOpen): string {
+
+		if($eStructure->canManageAccounting() === FALSE or $eFinancialYearOpen->empty()) {
+			return '';
+		}
+
+		return '<a href="'.\structure\StructureUi::urlConnected('/journal/operation:create', $eStructure).'&financialYear='.$eFinancialYearOpen['id'].'" class="btn btn-outline-primary">'.s("Enregistrer une écriture").'</a>';
+
+	}
+
+	/**
+	 * Les comptes de tiers dont des écritures sans tiers laissent le même montant à l'actif et au passif
+	 * (BalanceSheetLib::getThirdPartyOffsets()). Un montant déjà compensé ne demande rien : il n'est pas montré.
+	 * `$hashes` : les écritures qui acceptent encore un tiers, par compte
+	 * (BalanceSheetLib::getHashesWithoutThirdParty()), NULL quand la personne n'a pas le droit de les modifier.
+	 * `$hashesLocked` : les écritures sans tiers des comptes où aucune ne l'accepte plus (BalanceSheetLib::getHashesLocked()).
+	 * `$isOpening` : le bilan d'ouverture, qui ne lit que les à-nouveaux et qu'une nouvelle écriture ne change pas.
+	 */
+	public function getWithoutThirdParty(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearOpen, bool $isOpening, array $offsets, ?array $hashes, array $hashesLocked, \Collection $cAccount): string {
+
+		$amounts = array_filter(array_map(fn(array $offset) => $offset['opposed'], $offsets));
+
+		if($amounts === []) {
+			return '';
+		}
+
+		$h = '<div class="util-block-warning">';
+			$h .= '<h4>'.s("Écritures sans tiers").'</h4>';
+			$h .= '<p>'.p(
+				"Sur le compte suivant, des écritures n'ont pas de tiers, et le même montant figure à la fois à l'actif et au passif.",
+				"Sur chacun des comptes suivants, des écritures n'ont pas de tiers, et le même montant figure à la fois à l'actif et au passif.",
+				count($amounts)
+			).'</p>';
+
+			if($hashes === NULL) {
+				$h .= $this->getAccountAmounts($eStructure, $eFinancialYear, $amounts, $cAccount);
+			} else {
+				$h .= $this->getThirdPartyMissing($eStructure, $eFinancialYear, $eFinancialYearOpen, $isOpening, $amounts, $hashes, $hashesLocked, $cAccount);
+			}
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Ce qu'il y a à faire, compte par compte : indiquer le tiers tant qu'une écriture l'accepte, sinon passer une
+	 * nouvelle écriture. Un exercice clos n'en reçoit plus, et un bilan d'ouverture ne la lirait pas.
+	 */
+	private function getThirdPartyMissing(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearOpen, bool $isOpening, array $amounts, array $hashes, array $hashesLocked, \Collection $cAccount): string {
+
+		$amountsUpdatable = array_intersect_key($amounts, $hashes);
+		$amountsLocked = array_diff_key($amounts, $hashes);
+
+		$h = '';
+
+		if($amountsUpdatable !== []) {
+			$h .= '<p>'.p(
+				"Indiquez leur tiers. Tant qu'il manque, ce montant peut être en trop des deux côtés du bilan.",
+				"Indiquez leur tiers. Tant qu'il manque, ces montants peuvent être en trop des deux côtés du bilan.",
+				count($amountsUpdatable)
+			).'</p>';
+			$h .= $this->getAccountAmounts($eStructure, $eFinancialYear, $amountsUpdatable, $cAccount, $hashes, s("Indiquer le tiers"));
+		}
+
+		if($amountsLocked !== []) {
+
+			if($eFinancialYear->acceptAdd() === FALSE) {
+
+				$h .= '<p>'.s("L'exercice {year} est clos, ces écritures ne peuvent plus être modifiées.", ['year' => \financialYear\FinancialYearUi::getYear($eFinancialYear)]).'</p>';
+
+				if($eFinancialYearOpen->notEmpty()) {
+					$h .= '<p>'.p(
+						"Vérifiez si ce montant est aussi des deux côtés du <link>bilan de l'exercice {year}</link>.",
+						"Vérifiez si ces montants sont aussi des deux côtés du <link>bilan de l'exercice {year}</link>.",
+						count($amountsLocked),
+						[
+							'year' => \financialYear\FinancialYearUi::getYear($eFinancialYearOpen),
+							'link' => '<a href="'.\structure\StructureUi::urlOverview($eStructure, 'bilan', $eFinancialYearOpen).'">',
+						]
+					).'</p>';
+				}
+
+			} else if($isOpening) {
+
+				$h .= '<p>'.p(
+					"Les à-nouveaux sans tiers du compte suivant ne peuvent plus être modifiés. Enregistrez une nouvelle écriture sur ce compte, avec une ligne sans tiers qui annule leur montant, puis une ligne au nom de chaque tiers. Le bilan de clôture sera corrigé, pas le bilan d'ouverture.",
+					"Les à-nouveaux sans tiers des comptes suivants ne peuvent plus être modifiés. Pour chaque compte, enregistrez une nouvelle écriture, avec une ligne sans tiers qui annule leur montant, puis une ligne au nom de chaque tiers. Le bilan de clôture sera corrigé, pas le bilan d'ouverture.",
+					count($amountsLocked)
+				).'</p>';
+
+			} else {
+
+				$h .= '<p>'.p(
+					"Les écritures sans tiers du compte suivant ne peuvent plus être modifiées. Enregistrez une nouvelle écriture sur ce compte, avec une ligne sans tiers qui annule leur montant, puis une ligne au nom de chaque tiers.",
+					"Les écritures sans tiers des comptes suivants ne peuvent plus être modifiées. Pour chaque compte, enregistrez une nouvelle écriture, avec une ligne sans tiers qui annule leur montant, puis une ligne au nom de chaque tiers.",
+					count($amountsLocked)
+				).'</p>';
+
+			}
+
+			$h .= $this->getAccountAmounts($eStructure, $eFinancialYear, $amountsLocked, $cAccount, $hashesLocked, s("Voir les écritures"));
+
+			if($eFinancialYear->acceptAdd()) {
+				$h .= '<div class="flex-buttons mt-1">'.$this->getOperationLink($eStructure, $eFinancialYear).'</div>';
+			}
+
+		}
+
+		return $h;
+
+	}
+
+	/** Le bilan est aussi lu par qui n'a que l'analyse de la comptabilité, à qui le grand livre et le registre sont refusés. */
+	private function getBookLink(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $accountLabel): string {
+
+		if($eStructure->canAccounting() === FALSE) {
+			return encode($accountLabel);
+		}
+
+		return '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.urlencode($accountLabel).'">'.encode($accountLabel).'</a>';
+
+	}
+
+	/** `$hashes` : les écritures que le bouton `$button` ouvre, pour chaque compte qui en a. */
+	private function getAccountAmounts(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $amounts, \Collection $cAccount, array $hashes = [], string $button = ''): string {
+
+		$rows = '';
+
+		foreach($amounts as $accountLabel => $amount) {
+
+			// Le compte et les écritures ensemble : un à-nouveau repris réunit tous les comptes dans un seul groupe
+			$link = isset($hashes[$accountLabel]) ?
+				'<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?'.http_build_query(['accountLabel' => $accountLabel, 'hash' => implode(',', $hashes[$accountLabel])]).'" class="btn btn-xs btn-outline-primary">'.$button.'</a>' :
+				'';
+
+			$class = mb_substr((string)$accountLabel, 0, 3);
+			$name = $cAccount->offsetExists($class) ? ' '.encode($cAccount[$class]['description']) : '';
+
+			$rows .= $this->getAccountRow($this->getBookLink($eStructure, $eFinancialYear, (string)$accountLabel).$name, $amount, $link);
+
+		}
+
+		return \main\DesignUi::getRows($rows);
 
 	}
 
@@ -22,8 +632,10 @@ class BalanceSheetUi {
 	 * Mode navigation, parce que la page recalcule le bilan pour chaque critère. Les adresses partent de
 	 * la requête et non de l'adresse du bilan, pour garder le bilan d'ouverture ou de clôture choisi par
 	 * son onglet (`balanceType`).
+	 *
+	 * `$hasModel` dit que le bilan suit un modèle (`BalanceSheetModelUi::getTable()`), le seul qui se lise en rangs au téléphone.
 	 */
-	public function getOmnibox(\Search $search, \Collection $cFinancialYear, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, bool $hasDetailedSibling): string {
+	public function getOmnibox(\Search $search, \Collection $cFinancialYear, \financialYear\FinancialYear $eFinancialYear, \financialYear\FinancialYear $eFinancialYearComparison, bool $hasDetailedSibling, bool $hasModel = FALSE): string {
 
 		$groups = self::getOmniboxGroups();
 
@@ -80,13 +692,33 @@ class BalanceSheetUi {
 			'label' => s("Net uniquement"),
 		];
 
+		// Le brut et les amortissements se retirent à l'ordinateur et s'ajoutent au téléphone, qui montre le net seul :
+		// chaque largeur propose le choix qui change ce qu'elle montre, et le brut demandé se retire partout
+		$gross = [
+			'group' => $groups['netOnly'],
+			'value' => 'gross:1',
+			'label' => s("Brut et amortissements"),
+		];
+
+		$urlWithoutGross = \util\HttpUi::removeArgument(LIME_REQUEST, 'gross');
+
 		if($search->get('netOnly')) {
 			$tokens[] = $netOnly + ['url' => \util\HttpUi::removeArgument(LIME_REQUEST, 'netOnly')];
 		} else {
-			$suggestions[] = $netOnly + ['url' => \util\HttpUi::setArgument(LIME_REQUEST, 'netOnly', 1)];
+
+			$isNetEverywhere = ($hasModel === FALSE or $search->get('gross'));
+
+			$suggestions[] = $netOnly + ($isNetEverywhere ? [] : ['screen' => 'desktop']) + ['url' => \util\HttpUi::setArgument($urlWithoutGross, 'netOnly', 1)];
+
+			if($hasModel and $search->get('gross')) {
+				$tokens[] = $gross + ['url' => $urlWithoutGross];
+			} else if($hasModel) {
+				$suggestions[] = $gross + ['screen' => 'phone', 'url' => \util\HttpUi::setArgument(LIME_REQUEST, 'gross', 1)];
+			}
+
 		}
 
-		$clear = \util\HttpUi::setArgument(LIME_REQUEST, 'financialYearComparison', 0);
+		$clear = \util\HttpUi::setArgument($urlWithoutGross, 'financialYearComparison', 0);
 		$clear = \util\HttpUi::removeArgument($clear, 'netOnly');
 
 		if($hasDetailedSibling === FALSE) {

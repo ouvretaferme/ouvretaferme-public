@@ -283,7 +283,10 @@ class MarketSaleUnsealedTest extends MarketMobileFixtureTest {
 
 		}
 
-		$this->assertRefused('unsealed_limit', 412, $this->declare($this->getDeclaration($eSaleMarket, $this->newKey())), 'au-delà de 20 ventes déclarées en attente');
+		$response = $this->declare($this->getDeclaration($eSaleMarket, $this->newKey()));
+
+		$this->assertRefused('unsealed_limit', 412, $response, 'au-delà de 20 ventes déclarées en attente');
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSaleUnsealed']['precondition']['unsealed_limit'], $response['body'][0]['message'] ?? NULL);
 
 		// Le rejeu d'une vente déjà déclarée n'est pas une déclaration de plus
 		$this->assertEquals(200, $this->declare($this->getDeclaration($eSaleMarket, $keys[0]))['status'], 'le rejeu passe au plafond');

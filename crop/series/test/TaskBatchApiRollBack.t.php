@@ -23,7 +23,7 @@ class TaskBatchApiRollBackTest extends \dev\ApiTest {
 
 	public function testErrorInTheMiddleUndoesTheBatch(): void {
 
-		$this->getTransactionModel()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
 
 		$eAction = \work\ActionLib::getByStructure($this->eStructure, fqn: ACTION_PLANTATION);
 		$eCategory = \work\CategoryLib::getByStructure($this->eStructure, fqn: CATEGORIE_CULTURE);
@@ -73,13 +73,7 @@ class TaskBatchApiRollBackTest extends \dev\ApiTest {
 
 		} finally {
 
-			// ModuleModel::rollBackEverything(), que `run()` appelle sur l'erreur, défait la transaction MySQL sans remettre
-			// la pile du serveur à zéro : la pile se recale sur la connexion avant le ménage, qui sinon croirait écrire dans
-			// une transaction (comme framework/api/test/ApiWriteRouteUndo.t.php)
-			$stackProperty = new \ReflectionProperty(\ModuleModel::class, 'dbTransactionStack');
-			$stackProperty->setValue(NULL, array_map(fn(array $state) => (int)$state['connection'], \ModuleModel::getTransactionStates()));
 			\ModuleModel::rollBackEverything();
-			$stackProperty->setValue(NULL, array_map(fn(int $stack) => 0, $stackProperty->getValue()));
 
 			// Par le modèle, comme l'insertion : ni série ni espèce à recalculer pour des interventions hors série
 			if($cTask->notEmpty()) {

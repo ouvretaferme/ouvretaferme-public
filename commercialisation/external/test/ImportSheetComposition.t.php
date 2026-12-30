@@ -51,7 +51,7 @@ class ImportSheetCompositionTest extends ImportFixtureTest {
 
 		// Le panier se cherche par son numéro : l'index plein texte de MySQL ne voit pas les lignes que la
 		// transaction de la méthode n'a pas encore validées
-		$this->assertTrue(in_array($eProductBasket['id'], MappingLib::getFromQuery($this->eStructure, $eLine, '#'.$eProductBasket['id'])->getIds(), TRUE), 'la recherche d\'une ligne de feuille rend le panier');
+		$this->assertTrue(in_array($eProductBasket['id'], MappingLib::getFromQuery($this->eStructure, $eLine, '#'.$eProductBasket['id'])[0]->getIds(), TRUE), 'la recherche d\'une ligne de feuille rend le panier');
 
 		$fw = new \FailWatch();
 

@@ -19,7 +19,9 @@ require_once __DIR__.'/../../structure/test/StructureConnectionFixture.php';
  * 4. le ménage des vignettes d'espèces (`StructureVignetteLib::clean()`) lit toutes les bases même
  *    quand l'une d'elles lève, en le journalisant, et remet alors en ACTIVE les vignettes du type
  *    passées en SEARCHING : une vignette orpheline n'y part pas, faute de savoir ce que citait la base
- *    illisible ; avant le correctif, l'exception arrêtait la boucle et le cron.
+ *    illisible ; avant le correctif, l'exception arrêtait la boucle et le cron ;
+ * 5. une erreur levée pendant la recherche remet les médias en ACTIVE et rend le verrou, que la passe du
+ *    lendemain reprend ; avant le correctif, il restait posé trois jours et les médias en SEARCHING.
  *
  * Décor : un média fictif en SEARCHING et le site de F1, monté sous F1 avec son pied de page, ou une note du
  * décor F1, ou 102 comptes fictifs à vignette, ou une vignette d'espèce sur F1, F2 et F3 dont une base que la
@@ -350,6 +352,35 @@ class MediaCleanTest extends \Test {
 
 	}
 
+	public function testAnErrorReleasesTheLock(): void {
+
+		$this->setClock('2026-12-24 02:00:00');
+
+		foreach([
+			[TRUE, ['updateSearching', 'searchValid', 'updateDeleted']],
+			[FALSE, ['updateSearching', 'searchValid', 'restoreSearching']],
+			[new \Exception('Base illisible'), ['updateSearching', 'searchValid', 'restoreSearching']]
+		] as [$result, $stepsExpected]) {
+
+			MediaCleanStepsProbeLib::$steps = [];
+			MediaCleanStepsProbeLib::$result = $result;
+
+			$message = NULL;
+
+			try {
+				MediaCleanStepsProbeLib::check();
+			} catch(\Exception $e) {
+				$message = $e->getMessage();
+			}
+
+			$this->assertEquals($result instanceof \Exception ? 'Base illisible' : NULL, $message, 'l\'erreur de la recherche ne remonte pas');
+			$this->assertEquals($stepsExpected, MediaCleanStepsProbeLib::$steps, 'les étapes de la passe');
+			$this->assertTrue(\Cache::db()->get('media-clean'.\Clock::machine()) === FALSE, 'le verrou reste posé');
+
+		}
+
+	}
+
 	private function getStatus(Media $eMedia): string {
 
 		return Media::model()
@@ -357,6 +388,36 @@ class MediaCleanTest extends \Test {
 			->whereId($eMedia['id'])
 			->getValue('status');
 
+	}
+
+}
+
+/**
+ * Les étapes de la passe, notées au lieu d'écrire, et une recherche qui rend ou lève `$result`.
+ */
+class MediaCleanStepsProbeLib extends CleanLib {
+
+	public static array $steps = [];
+	public static bool|\Exception $result = TRUE;
+
+	protected static function updateSearching() {
+		self::$steps[] = 'updateSearching';
+	}
+
+	protected static function restoreSearching() {
+		self::$steps[] = 'restoreSearching';
+	}
+
+	protected static function searchValid(): bool {
+
+		self::$steps[] = 'searchValid';
+
+		return (self::$result instanceof \Exception) ? throw self::$result : self::$result;
+
+	}
+
+	protected static function updateDeleted() {
+		self::$steps[] = 'updateDeleted';
 	}
 
 }

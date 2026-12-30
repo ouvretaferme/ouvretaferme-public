@@ -12,8 +12,9 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
  * `Product.o.php`, éprouvés par `ConfigurationEvent`. La création d'une structure pose la ligne par
  * l'événement `createStructure`.
  *
- * `StructureLib::create()` crée une base et valide la transaction en cours : la création se prouve par
- * l'observateur qu'il notifie, sur une structure du décor dont la ligne est retirée dans la transaction.
+ * `StructureLib::create()` crée une base et valide la transaction en cours : la création se joue par
+ * `createRows()`, qui écrit ses lignes, sur une structure posée dans la transaction. L'appel de
+ * `createRows()` par `create()` se lit dans son code, faute de pouvoir le jouer.
  *
  * Toutes les écritures vivent dans une transaction annulée par tearDown().
  *
@@ -124,29 +125,70 @@ class ConfigurationTest extends \dev\TransactionTest {
 		}
 
 		$this->assertEquals(1, Configuration::model()->whereStructure($eStructureSchool)->count(), 'une seule ligne');
-		$this->assertEquals(\product\ProductSetting::getStartVat($this->eStructure), $eConfiguration['defaultVat'], 'la TVA du pays de la source');
-		$this->assertEquals(new ConfigurationUi()->getInvoiceMention('collection'), $eConfiguration['invoiceCollection']);
-		$this->assertEquals(new ConfigurationUi()->getInvoiceMention('lateFees'), $eConfiguration['invoiceLateFees']);
-		$this->assertEquals(new ConfigurationUi()->getInvoiceMention('discount'), $eConfiguration['invoiceDiscount']);
+		$this->assertEquals(2, $eConfiguration['defaultVat'], 'la TVA de la France, pays de la source');
+		$this->assertInvoiceMentions($eConfiguration);
+
+	}
+
+	/** Les trois mentions qu'une facture doit porter, chacune à sa place. */
+	private function assertInvoiceMentions(Configuration $eConfiguration): void {
+
+		$this->assertTrue(str_contains($eConfiguration['invoiceCollection'] ?? '', '40 €'), 'l\'indemnité forfaitaire de recouvrement');
+		$this->assertTrue(str_contains($eConfiguration['invoiceLateFees'] ?? '', 'trois fois le taux'), 'la pénalité de retard');
+		$this->assertTrue(str_contains($eConfiguration['invoiceDiscount'] ?? '', 'escompte'), 'l\'escompte');
 
 	}
 
 	/**
-	 * `StructureLib::create()` émet `createStructure` dans sa transaction, par `createRows()`. Lu dans leur code, faute
-	 * de pouvoir l'exécuter ici (voir le test précédent) : le retrait de l'émission y passerait sinon inaperçu.
+	 * Les lignes que `StructureLib::create()` écrit dans sa transaction, sur une structure posée ici, en Belgique : la
+	 * configuration des ventes y arrive par `createStructure`, que `createRows()` émet.
 	 */
-	public function testStructureCreateNotifies(): void {
+	public function testCreateRowsPutsTheLine(): void {
 
-		$this->assertTrue(str_contains($this->readMethod('create'), 'self::createRows($e, $withDefaults);'), 'StructureLib::create() écrit ses lignes par createRows()');
-		$this->assertTrue(str_contains($this->readMethod('createRows'), 'self::notify(\'createStructure\', $e);'), 'StructureLib::createRows() émet createStructure');
+		$eStructureNew = new \structure\Structure([
+			// Le suivant du plus grand, comme la ferme école : l'auto-incrément ne saute pas
+			'id' => (int)\structure\Structure::model()->getValue(new \Sql('MAX(id)')) + 1,
+			'type' => \structure\Structure::PRODUCER,
+			'communityType' => NULL,
+			'name' => 'zzTest lignes d\'une structure',
+			'legalEmail' => $this->eStructure['legalEmail'],
+			'legalCountry' => \user\CountryLib::getByCode('BE'),
+			'legalPostcode' => '1000',
+		]);
+
+		// Sans build(), qui jugerait la saisie du formulaire de création, ni StructureLib::create(), dont le CREATE DATABASE
+		// validerait la transaction : seules comptent les lignes que la création écrit
+		\structure\Structure::model()->insert($eStructureNew);
+
+		$this->assertTrue($this->reload($eStructureNew)->empty(), 'témoin : la structure posée n\'a pas encore de ligne');
+
+		new \ReflectionMethod(\structure\StructureLib::class, 'createRows')->invoke(NULL, $eStructureNew, FALSE);
+
+		$eConfiguration = $this->reload($eStructureNew);
+
+		if($this->assertTrue($eConfiguration->notEmpty(), 'la ligne est posée') === FALSE) {
+			return;
+		}
+
+		$this->assertEquals(1, Configuration::model()->whereStructure($eStructureNew)->count(), 'une seule ligne');
+		$this->assertEquals(101, $eConfiguration['defaultVat'], 'la TVA de la Belgique, pays de la structure');
+		$this->assertInvoiceMentions($eConfiguration);
 
 	}
 
-	private function readMethod(string $name): string {
+	/**
+	 * `StructureLib::create()` écrit ces lignes par `createRows()`, dans sa transaction. L'appel se lit dans son code au
+	 * lieu de se jouer : son CREATE DATABASE validerait la transaction du test, et chaque passage laisserait une structure
+	 * et sa base. L'instruction se cherche seule sur sa ligne : mise en commentaire, elle ne compte pas.
+	 */
+	public function testCreateCallsCreateRows(): void {
 
-		$method = new \ReflectionMethod(\structure\StructureLib::class, $name);
+		$method = new \ReflectionMethod(\structure\StructureLib::class, 'create');
+		$code = implode('', array_slice(file($method->getFileName()), $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1));
 
-		return implode('', array_slice(file($method->getFileName()), $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1));
+		preg_match('/beginTransaction\(\);(.*)commit\(\);/s', $code, $transaction);
+
+		$this->assertEquals(1, preg_match('/^\t+self::createRows\(\$e\);$/m', $transaction[1] ?? ''), 'StructureLib::create() écrit ses lignes par createRows(), dans sa transaction');
 
 	}
 
@@ -172,20 +214,7 @@ class ConfigurationTest extends \dev\TransactionTest {
 
 			$eConfiguration = $this->reload($this->eStructure);
 
-			$input = [
-				'id' => $eConfiguration['id'],
-				'invoicePrefix' => 'ZZN',
-				'documentInvoices' => $eConfiguration['documentInvoices'] + 1,
-				'invoiceDue' => '0',
-				'invoiceSecondReminderDays' => '',
-				'invoicePaymentCondition' => '',
-				'invoiceHeader' => '',
-				'invoiceFooter' => '',
-				'invoiceCollection' => $eConfiguration['invoiceCollection'],
-				'invoiceVatArticle293' => '0',
-				'invoiceLateFees' => $eConfiguration['invoiceLateFees'],
-				'invoiceDiscount' => $eConfiguration['invoiceDiscount'],
-			];
+			$input = $this->getInvoiceInput($eConfiguration);
 
 			$this->assertEquals([\ViewAction::class, NULL], $this->callRoute('GET', 'selling/configuration:updateDocuments', ['id' => $this->eStructure['id']]), 'l\'écran des documents répond');
 
@@ -205,9 +234,134 @@ class ConfigurationTest extends \dev\TransactionTest {
 
 	}
 
+	/** Un membre qui ne gère pas la structure n'ouvre pas l'écran des documents et n'en écrit aucun réglage. */
+	public function testMemberWithoutManagementIsRefused(): void {
+
+		$eUser = \user\User::model()
+			->select(['id'])
+			->whereEmail('decor.f1.planning@example.org')
+			->get();
+
+		if($this->assertDecorPresent($eUser->notEmpty(), 'le salarié du décor F1, qui ne gère pas la structure') === FALSE) {
+			return;
+		}
+
+		$eUserInitial = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline($eUser);
+
+		try {
+
+			$eConfiguration = $this->reload($this->eStructure);
+
+			$this->assertEquals([\NotAllowedAction::class, NULL], $this->callRoute('GET', 'selling/configuration:updateDocuments', ['id' => $this->eStructure['id']]), 'l\'écran se refuse');
+
+			foreach([
+				'doUpdateInvoice' => $this->getInvoiceInput($eConfiguration),
+				'doUpdateDocuments' => ['id' => $eConfiguration['id'], 'documentTarget' => Configuration::ALL, 'documentCopy' => '1', 'paymentMode' => '<p>Virement bancaire</p>'],
+				'doUpdateVat' => ['id' => $eConfiguration['id'], 'defaultVat' => '1', 'defaultVatShipping' => ''],
+			] as $page => $input) {
+				$this->assertEquals([\NotAllowedAction::class, NULL], $this->callRoute('POST', 'selling/configuration:'.$page, $input), $page.' se refuse');
+			}
+
+			$written = ['invoicePrefix', 'documentTarget', 'documentCopy', 'paymentMode', 'defaultVat'];
+
+			$this->assertEquals($eConfiguration->extracts($written), $this->reload($this->eStructure)->extracts($written), 'rien n\'est écrit');
+
+		} finally {
+			\user\ConnectionLib::setOnline($eUserInitial);
+		}
+
+	}
+
+	/** Un préfixe complété de « # » écrit des chiffres dans les numéros : le prochain numéro se juge sur les factures ainsi numérotées. */
+	public function testNextInvoiceNumberReadsAPaddedPrefix(): void {
+
+		$eInvoice = $this->insertInvoice(500, Configuration::getNumber('ZZP####', 500));
+
+		$this->assertEquals('ZZP0500', $eInvoice['number'], 'le numéro écrit porte des chiffres');
+
+		$this->assertEquals([FALSE, TRUE], [$this->acceptNextInvoice(12), $this->acceptNextInvoice(501)], 'un numéro déjà dépassé est accepté, ou le suivant refusé');
+
+	}
+
+	private function createCustomer(): Customer {
+
+		$eCustomer = new Customer([
+			'structure' => $this->eStructure,
+			'type' => Customer::PRIVATE,
+			'name' => 'Client '.uniqid(),
+			'firstName' => 'Client',
+			'lastName' => 'Numérotation',
+			'invoiceCountry' => \user\CountryLib::getByCode('FR'),
+			'deliveryCountry' => \user\CountryLib::getByCode('FR')
+		]);
+
+		Customer::model()->insert($eCustomer);
+
+		return $eCustomer;
+
+	}
+
+	private function insertInvoice(int $document, string $number): Invoice {
+
+		$eInvoice = new Invoice([
+			'structure' => $this->eStructure,
+			'customer' => $this->createCustomer(),
+			'document' => $document,
+			'number' => $number,
+			'taxes' => Invoice::INCLUDING,
+			'profile' => Invoice::FINAL,
+			'hasVat' => FALSE,
+			'vatByRate' => [],
+			'vat' => 0.0,
+			'priceExcludingVat' => 10.0,
+			'priceIncludingVat' => 10.0,
+			'netPriceIncludingVat' => 10.0,
+			'status' => Invoice::GENERATED,
+			'date' => \Clock::date(),
+		]);
+
+		Invoice::model()->insert($eInvoice);
+
+		return $eInvoice;
+
+	}
+
+	private function acceptNextInvoice(int $number): bool {
+
+		$eConfiguration = new Configuration(['structure' => $this->eStructure, 'invoicePrefix' => 'ZZP####']);
+
+		$fw = new \FailWatch();
+		$eConfiguration->build(['documentInvoices'], ['documentInvoices' => $number], new \PropertyList('update'));
+
+		return ($fw->has('Configuration::documentInvoices.consistency') === FALSE);
+
+	}
+
+	/** Le corps que poste l'écran des factures, son préfixe changé. */
+	private function getInvoiceInput(Configuration $eConfiguration): array {
+
+		return [
+			'id' => $eConfiguration['id'],
+			'invoicePrefix' => 'ZZN',
+			'documentInvoices' => $eConfiguration['documentInvoices'] + 1,
+			'invoiceDue' => '0',
+			'invoiceSecondReminderDays' => '',
+			'invoicePaymentCondition' => '',
+			'invoiceHeader' => '',
+			'invoiceFooter' => '',
+			'invoiceCollection' => $eConfiguration['invoiceCollection'],
+			'invoiceVatArticle293' => '0',
+			'invoiceLateFees' => $eConfiguration['invoiceLateFees'],
+			'invoiceDiscount' => $eConfiguration['invoiceDiscount'],
+		];
+
+	}
+
 	/**
-	 * Le formulaire commun aux trois documents écrit ses quatre réglages, et ceux des devis et des bons
-	 * de livraison n'écrivent plus le destinataire, qui l'a rejoint.
+	 * Le formulaire commun aux trois documents écrit le destinataire, la copie et les modes de règlement, et ceux des
+	 * devis et des bons de livraison n'écrivent plus le destinataire, qui l'a rejoint. Les coordonnées et le détail des
+	 * articles, qu'il porte aussi, ont leur cas plus bas.
 	 */
 	public function testDocumentsPageWrites(): void {
 
@@ -255,6 +409,18 @@ class ConfigurationTest extends \dev\TransactionTest {
 			]), 'les devis s\'enregistrent');
 
 			$this->assertEquals($documentTarget, $this->reload($this->eStructure)['documentTarget'], 'le formulaire des devis n\'écrit plus le destinataire');
+
+			$this->assertEquals([\ReloadAction::class, 'Configuration::updated'], $this->callRoute('POST', 'selling/configuration:doUpdateDeliveryNote', [
+				'id' => $eConfiguration['id'],
+				'documentTarget' => $eConfiguration['documentTarget'],
+				'deliveryNoteHeader' => '<p>Bon de livraison du décor</p>',
+				'deliveryNoteFooter' => '',
+			]), 'les bons de livraison s\'enregistrent');
+
+			$eConfigurationAfter = $this->reload($this->eStructure);
+
+			$this->assertTrue(str_contains($eConfigurationAfter['deliveryNoteHeader'] ?? '', 'Bon de livraison du décor'), 'leur en-tête écrit');
+			$this->assertEquals($documentTarget, $eConfigurationAfter['documentTarget'], 'le formulaire des bons de livraison n\'écrit plus le destinataire');
 
 		} finally {
 			\user\ConnectionLib::setOnline($eUserInitial);
@@ -335,6 +501,28 @@ class ConfigurationTest extends \dev\TransactionTest {
 		$this->assertFalse(new Configuration(['structure' => $eStructureNonLegal])->acceptUpdateDocuments(), 'une structure non légale ne règle pas ses documents');
 		$this->assertTrue(new Configuration(['structure' => $this->eStructure])->acceptUpdateDocuments(), 'une structure productrice légale les règle');
 
+		// La même garde sur l'envoi : la structure du test, que son gérant règle dans les autres cas, perd sa légalité
+		\structure\Structure::model()
+			->whereId($this->eStructure['id'])
+			->update(['isLegal' => FALSE]);
+
+		$eUserInitial = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline(\user\User::model()
+			->select(['id'])
+			->whereEmail('decor.f1.admin@example.org')
+			->get());
+
+		try {
+
+			$prefix = $this->reload($this->eStructure)['invoicePrefix'];
+
+			$this->assertEquals([\NotExpectedAction::class, NULL], $this->callRoute('POST', 'selling/configuration:doUpdateInvoice', $this->getInvoiceInput($this->reload($this->eStructure))), 'l\'envoi se refuse');
+			$this->assertEquals($prefix, $this->reload($this->eStructure)['invoicePrefix'], 'rien n\'est écrit');
+
+		} finally {
+			\user\ConnectionLib::setOnline($eUserInitial);
+		}
+
 	}
 
 	/** Les trois anciennes pages des documents mènent à la page qui les réunit, sur l'onglet de leur document. */
@@ -382,9 +570,13 @@ class ConfigurationTest extends \dev\TransactionTest {
 
 			$pdfGrid = ($eConfiguration['pdfGrid'] === Configuration::GRID_2X2) ? Configuration::GRID_3X2 : Configuration::GRID_2X2;
 
-			$this->assertEquals([\ReloadAction::class, 'Configuration::updated'], $this->callRoute('POST', 'selling/configuration:doUpdateCommercialisation', ['pdfGrid' => $pdfGrid] + $input));
+			$pdfNaturalOrder = ($eConfiguration['pdfNaturalOrder'] === FALSE);
 
-			$this->assertEquals($pdfGrid, $this->reload($this->eStructure)['pdfGrid'], 'écrit dans selling');
+			$this->assertEquals([\ReloadAction::class, 'Configuration::updated'], $this->callRoute('POST', 'selling/configuration:doUpdateCommercialisation', ['pdfGrid' => $pdfGrid, 'pdfNaturalOrder' => $pdfNaturalOrder ? '1' : '0'] + $input));
+
+			$eConfigurationAfter = $this->reload($this->eStructure);
+
+			$this->assertEquals([$pdfGrid, $pdfNaturalOrder], [$eConfigurationAfter['pdfGrid'], $eConfigurationAfter['pdfNaturalOrder']], 'la grille et l\'ordre écrits dans selling');
 
 		} finally {
 			\user\ConnectionLib::setOnline($eUserInitial);
@@ -413,18 +605,53 @@ class ConfigurationTest extends \dev\TransactionTest {
 		$eConfiguration = $this->reload($this->eStructure);
 		$eConfiguration['structure'] = \structure\StructureLib::getById($this->eStructure['id']);
 
-		$vat = array_search(20.0, \product\ProductSetting::getVatRates($eConfiguration['structure']), TRUE);
+		$vat = array_search(20, \product\ProductSetting::getVatRates($eConfiguration['structure'])); // Une recherche stricte manquerait un taux écrit en entier
+
+		if($this->assertTrue(is_int($vat), 'la grille de la structure porte le taux de 20 %') === FALSE) {
+			return;
+		}
 
 		foreach([
-			[\product\ProductSetting::VAT_UNKNOWN, FALSE, 'le taux inconnu'],
 			[$vat, TRUE, 'le taux de 20 %'],
+			[\product\ProductSetting::VAT_UNKNOWN, FALSE, 'le taux inconnu'],
 			[NULL, TRUE, 'le choix vide, qui calcule la TVA sur les articles vendus'],
 		] as [$value, $accepted, $label]) {
 
 			$fw = new \FailWatch();
 			$eConfiguration->build(['defaultVatShipping'], ['defaultVatShipping' => ($value === NULL) ? '' : (string)$value]);
 
-			$this->assertEquals($accepted, $fw->ok(), $label);
+			$this->assertEquals($accepted ? [] : ['Configuration::defaultVatShipping.check'], array_column($fw->get(), 1), $label);
+
+			if($accepted) {
+				$this->assertEquals($value, $eConfiguration['defaultVatShipping'], $label.' est retenu');
+			}
+
+		}
+
+	}
+
+	/** Le taux par défaut des produits se choisit dans la grille du pays, et un choix vide se refuse au lieu de lever. */
+	public function testDefaultRateRefusesEmpty(): void {
+
+		$eConfiguration = $this->reload($this->eStructure);
+		$eConfiguration['structure'] = \structure\StructureLib::getById($this->eStructure['id']);
+
+		$vat = array_search(20, \product\ProductSetting::getVatRates($eConfiguration['structure'])); // Une recherche stricte manquerait un taux écrit en entier
+
+		if($this->assertTrue(is_int($vat), 'la grille de la structure porte le taux de 20 %') === FALSE) {
+			return;
+		}
+
+		foreach([
+			[(string)$vat, TRUE, 'le taux de 20 %'],
+			['', FALSE, 'le choix vide'],
+			[NULL, FALSE, 'une valeur nulle, comme une clé d\'API peut l\'envoyer'],
+		] as [$value, $accepted, $label]) {
+
+			$fw = new \FailWatch();
+			$eConfiguration->build(['defaultVat'], ['defaultVat' => $value]);
+
+			$this->assertEquals($accepted ? [] : ['Configuration::defaultVat.check'], array_column($fw->get(), 1), $label);
 
 		}
 
@@ -455,6 +682,8 @@ class ConfigurationTest extends \dev\TransactionTest {
 		try {
 
 			$eConfiguration = $this->reload($this->eStructure);
+
+			$this->assertTrue($eConfiguration['marketSalePaymentMethod']->empty(), 'prémisse : la caisse n\'a pas encore de moyen par défaut');
 
 			$input = [
 				'id' => $eConfiguration['id'],
@@ -536,42 +765,114 @@ class ConfigurationTest extends \dev\TransactionTest {
 	}
 
 	/**
-	 * Un numéro de document se prend par un incrément en base : deux appels rendent n puis n + 1, écrits
-	 * dans la ligne de selling.
+	 * Un numéro de document se prend par un incrément en base : deux appels rendent n + 1 puis n + 2, écrits
+	 * dans la ligne de selling. Les deux autres compteurs, et ceux d'une autre structure, ne bougent pas.
+	 *
+	 * La ligne se lit avant le compteur des ventes et celui des clients, comme sur une page qui a déjà consulté ses
+	 * réglages : un numéro pris sur la ligne mémoïsée serait celui d'avant l'incrément. Celui des factures la lit de lui-même.
 	 */
 	public function testDocumentCountersIncrementSellingRow(): void {
 
-		$sales = ConfigurationLib::getNextDocumentSales($this->eStructure);
+		// Un préfixe que n'a aucune facture : le numéro d'une facture enregistrée remonterait le compteur
+		$this->setCounters($this->eStructure, ['invoicePrefix' => 'ZZC', 'documentSales' => 40, 'documentCustomers' => 50, 'documentInvoices' => 60]);
+		$this->setCounters($this->eStructureOther, ['invoicePrefix' => 'ZZC', 'documentSales' => 7, 'documentCustomers' => 8, 'documentInvoices' => 9]);
 
-		$this->assertEquals($sales, $this->reload($this->eStructure)['documentSales']);
-		$this->assertEquals($sales + 1, ConfigurationLib::getNextDocumentSales($this->eStructure));
+		ConfigurationLib::getByStructure($this->eStructure);
+		$this->assertEquals([41, 42], [ConfigurationLib::getNextDocumentSales($this->eStructure), ConfigurationLib::getNextDocumentSales($this->eStructure)], 'les ventes');
+		$this->assertEquals([42, 50, 60], $this->readCounters($this->eStructure), 'le compteur des ventes écrit, lui seul');
 
-		$customers = ConfigurationLib::getNextDocumentCustomers($this->eStructure);
+		ConfigurationLib::getByStructure($this->eStructure);
+		$this->assertEquals([51, 52], [ConfigurationLib::getNextDocumentCustomers($this->eStructure), ConfigurationLib::getNextDocumentCustomers($this->eStructure)], 'les clients');
+		$this->assertEquals([42, 52, 60], $this->readCounters($this->eStructure), 'le compteur des clients écrit, lui seul');
 
-		$this->assertEquals($customers, $this->reload($this->eStructure)['documentCustomers']);
+		$this->assertEquals([61, 62], [ConfigurationLib::getNextDocumentInvoices($this->eStructure), ConfigurationLib::getNextDocumentInvoices($this->eStructure)], 'les factures');
+		$this->assertEquals([42, 52, 62], $this->readCounters($this->eStructure), 'le compteur des factures écrit, lui seul');
 
-		$invoices = ConfigurationLib::getNextDocumentInvoices($this->eStructure);
-
-		$this->assertEquals($invoices, $this->reload($this->eStructure)['documentInvoices']);
-		$this->assertEquals($invoices + 1, ConfigurationLib::getNextDocumentInvoices($this->eStructure));
+		$this->assertEquals([7, 8, 9], $this->readCounters($this->eStructureOther), 'les compteurs de l\'autre structure n\'ont pas bougé');
 
 	}
 
-	/** Le changement d'année que lance le cron repart à zéro et change l'année du préfixe. */
+	private function setCounters(\structure\Structure $eStructure, array $values): void {
+
+		$this->inStructure($eStructure, fn() => Configuration::model()
+			->whereStructure($eStructure)
+			->update($values));
+
+		self::forget();
+
+	}
+
+	/** Les compteurs des ventes, des clients et des factures, lus en base. */
+	private function readCounters(\structure\Structure $eStructure): array {
+
+		$eConfiguration = $this->inStructure($eStructure, fn() => $this->reload($eStructure));
+
+		return [$eConfiguration['documentSales'], $eConfiguration['documentCustomers'], $eConfiguration['documentInvoices']];
+
+	}
+
+	/**
+	 * Le changement d'année que lance le cron repart à zéro et change l'année du préfixe, de la seule structure dont le
+	 * préfixe porte l'année qui s'achève.
+	 *
+	 * Le passage écrit toutes les structures d'une requête. Il se joue en 2031 : aucun préfixe de la base de
+	 * développement ne porte 30, et seule la ligne posée ici est écrite.
+	 */
 	public function testNewYear(): void {
+
+		$this->assertEquals(0, Configuration::model()->whereInvoicePrefix('LIKE', '%30%')->count(), 'prémisse : aucun préfixe de la base ne porte 30');
 
 		$this->setClock('2031-01-01 00:05:00');
 
-		ConfigurationLib::updateProperty($this->eStructure, 'invoicePrefix', 'ZZ30-');
-		ConfigurationLib::updateProperty($this->eStructure, 'documentInvoices', 12);
+		$this->setCounters($this->eStructure, ['invoicePrefix' => 'ZZ30-', 'documentSales' => 40, 'documentCustomers' => 50, 'documentInvoices' => 12]);
+		$this->setCounters($this->eStructureOther, ['invoicePrefix' => 'ZZ29-', 'documentSales' => 7, 'documentCustomers' => 8, 'documentInvoices' => 9]);
 
 		ConfigurationLib::newYear();
 
-		$eConfiguration = $this->reload($this->eStructure);
+		$this->assertEquals('ZZ31-', $this->reload($this->eStructure)['invoicePrefix'], 'l\'année du préfixe');
+		$this->assertEquals([40, 50, 0], $this->readCounters($this->eStructure), 'le compteur des factures repart à zéro, lui seul');
 
-		$this->assertEquals('ZZ31-', $eConfiguration['invoicePrefix']);
-		$this->assertEquals(0, $eConfiguration['documentInvoices']);
+		$this->assertEquals('ZZ29-', $this->inStructure($this->eStructureOther, fn() => $this->reload($this->eStructureOther))['invoicePrefix'], 'le préfixe d\'une autre année reste');
+		$this->assertEquals([7, 8, 9], $this->readCounters($this->eStructureOther), 'ses compteurs aussi');
 
+	}
+
+	/**
+	 * La tâche qui numérote les factures tourne une heure dans le même processus. Le préfixe que le producteur change
+	 * entre deux passages, dans un autre processus, ouvre une suite neuve : la facture suivante prend le numéro 1, et non
+	 * celui qui suit l'ancienne suite. L'autre processus se joue par une écriture directe, qui n'oublie rien ici.
+	 */
+	public function testPrefixChangedBetweenTwoCronPasses(): void {
+
+		$this->setCounters($this->eStructure, ['invoicePrefix' => 'ZZA-', 'documentInvoices' => 0]);
+
+		$numbers = [];
+
+		$pass = function() use(&$numbers): void {
+
+			$document = ConfigurationLib::getNextDocumentInvoices($this->eStructure);
+			$number = new Invoice(['document' => $document])->calculateNumber($this->eStructure);
+
+			$numbers[] = $this->insertInvoice($document, $number)['number'];
+
+		};
+
+		$this->playCronPass($pass);
+		$this->playCronPass($pass);
+
+		Configuration::model()
+			->whereStructure($this->eStructure)
+			->update(['invoicePrefix' => 'ZZB-', 'documentInvoices' => 0]);
+
+		$this->playCronPass($pass);
+
+		$this->assertEquals(['ZZA-1', 'ZZA-2', 'ZZB-1'], $numbers);
+
+	}
+
+	/** Un passage d'une tâche permanente, comme `\Page::executeCron()` le joue : ce que l'application pose avant, puis le geste. */
+	private function playCronPass(\Closure $create): void {
+		new \ReflectionMethod(\Page::class, 'doRun')->invoke(NULL, ['type' => 'cron', 'create' => $create], new \stdClass());
 	}
 
 	/**

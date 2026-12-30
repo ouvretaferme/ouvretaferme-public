@@ -15,22 +15,28 @@ new Page(function($data) {
 	})
 	->get('index', function($data) {
 
-		$structureId = GET('structure', 'int');
+		// Absente depuis une structure que le compte lit sans en être membre (`SelectorUi::url()`) : la liste s'ouvre alors
+		// sans ligne choisie.
+		$structureId = GET('structure', '?int');
 
 		$data->eStructure = new \structure\Structure();
 
-		// La structure ouverte se cherche parmi celles du compte, sur les deux niveaux de la collection
-		// (type, puis id) : un identifiant posté hors du compte ne désigne rien ici.
-		foreach($data->ccStructureUser as $cStructure) {
+		if($structureId !== NULL) {
 
-			if($cStructure->offsetExists($structureId)) {
-				$data->eStructure = $cStructure[$structureId];
+			// La structure ouverte se cherche parmi celles du compte, sur les deux niveaux de la collection
+			// (type, puis id) : un identifiant posté hors du compte ne désigne rien ici.
+			foreach($data->ccStructureUser as $cStructure) {
+
+				if($cStructure->offsetExists($structureId)) {
+					$data->eStructure = $cStructure[$structureId];
+				}
+
 			}
 
-		}
+			if($data->eStructure->empty()) {
+				throw new NotExpectedAction('Structure '.$structureId.' outside the account');
+			}
 
-		if($data->eStructure->empty()) {
-			throw new NotExpectedAction('Structure '.$structureId.' outside the account');
 		}
 
 		// Les univers que le gabarit peut tenir pour courants, et eux seuls : la section choisit l'adresse

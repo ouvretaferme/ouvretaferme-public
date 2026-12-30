@@ -328,6 +328,7 @@ class ExternalLine {
 
 	}
 
+	// Au téléphone, où chaque état a son titre, la ligne touchée rejoint le sien au lieu de garder sa place
 	static restore(list) {
 
 		if(this.order === null) {
@@ -336,9 +337,11 @@ class ExternalLine {
 
 		const rows = new Map(Array.from(list.querySelectorAll('[data-external-row]'), row => [row.dataset.externalRow, row]));
 
-		this.order
-			.filter(id => rows.has(id))
-			.forEach(id => list.append(rows.get(id)));
+		if(this.isCards(list) === false) {
+			this.order
+				.filter(id => rows.has(id))
+				.forEach(id => list.append(rows.get(id)));
+		}
 
 		if(rows.has(this.touched)) {
 			MainJuiciness.flash(rows.get(this.touched), 'success');
@@ -349,7 +352,66 @@ class ExternalLine {
 
 	}
 
+	/**
+	 * Range chaque ligne sous le titre de son état, compte compris, après un geste qui a changé son état sans recharger la
+	 * page, ou quand le tableau du bureau, que `restore()` n'a pas gardé rangé, devient des cartes.
+	 */
+	static arrange(list) {
+
+		if(this.isCards(list) === false) {
+			return;
+		}
+
+		list.querySelectorAll('[data-external-title]').forEach(title => {
+
+			const rows = list.querySelectorAll('[data-external-group="'+ title.dataset.externalTitle +'"]');
+
+			title.after(...rows);
+			title.classList.toggle('hide', rows.length === 0);
+			title.querySelector('.util-counter').textContent = rows.length;
+
+		});
+
+	}
+
+	static isCards(list) {
+		return (window.getComputedStyle(list).getPropertyValue('--util-table-stack-cards').trim() === '1');
+	}
+
+	// Depuis la correction de la ligne, ce qui vient d'y être saisi s'enregistre avec le geste
+	static free(button) {
+
+		const form = button.closest('form');
+
+		if(form === null) {
+			// Le menu ouvert est déplacé hors de sa ligne, qui se retrouve par son identifiant
+			this.associate(qs('[data-external-row="'+ button.dataset.externalFree +'"] [data-external-line]'), {free: 1});
+			return;
+		}
+
+		const body = form.form();
+		body.set('free', '1');
+
+		new Ajax.Query(form)
+			.url(form.dataset.ajaxForm)
+			.body(body)
+			.showFailure()
+			.fetch()
+			.catch(() => {});
+
+	}
+
 }
+
+window.matchMedia('not all and (min-width: 768px)').addEventListener('change', () => {
+
+	const list = qs('#external-lines');
+
+	if(list !== null) {
+		ExternalLine.arrange(list);
+	}
+
+});
 
 document.delegateEventListener('autocompleteSelect', '[data-external-line]', function(e) {
 	ExternalLine.select(this, e.detail.value);
@@ -363,9 +425,8 @@ document.delegateEventListener('input', '[data-external-line]', function() {
 	ExternalLine.cancel(this);
 });
 
-// Le menu ouvert est déplacé hors de sa ligne, qui se retrouve par son identifiant
 document.delegateEventListener('click', '[data-external-free]', function() {
-	ExternalLine.associate(qs('[data-external-row="'+ this.dataset.externalFree +'"] [data-external-line]'), {free: 1});
+	ExternalLine.free(this);
 });
 
 // Les règlements d'une facture ne se partagent que si elle est payée (R-54)

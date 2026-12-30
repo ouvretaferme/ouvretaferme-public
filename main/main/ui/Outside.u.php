@@ -10,7 +10,7 @@ class OutsideUi {
 
 		$h = '<div class="text-center text-break mt-2 mb-2">';
 			$h .= DesignUi::getErrorTitle(encode(self::getTitle($url)));
-			$h .= '<h2>'.s("La page demandée est sur un autre site, où votre compte ne vous suit pas.").'</h2>';
+			$h .= '<h2>'.s("La page demandée est sur un autre site, sans lien avec votre compte.").'</h2>';
 			$h .= '<div class="flex-buttons flex-justify-center mt-2 mb-1">';
 				$h .= '<a href="'.encode($url).'" class="btn btn-primary" data-ajax-navigation="never">'.s("Continuer").'</a>';
 				$h .= '<a href="'.\Lime::getHostUrl().'/" class="btn btn-outline-primary">'.s("Aller à l'accueil").'</a>';

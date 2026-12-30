@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/referents', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les référents de {value}", $data->eStructure['name']);
+	$t->title = s("Référents · {value}", $data->eStructure['name']);
 
 	$t->nav = 'amap-producer';
 	$t->subNav = 'referent';

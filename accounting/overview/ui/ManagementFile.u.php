@@ -12,6 +12,11 @@ class ManagementFileUi {
 	const SHARE_ANNUITIES = ['color' => 'var(--accounting-dark)'];
 	const SHARE_OWNER = ['color' => 'var(--accounting-neutral)'];
 
+	/**
+	 * L'exercice que le téléphone compare au premier, par son rang dans le tableau. L'ordinateur et le PDF les montrent tous.
+	 */
+	private int $comparison = 1;
+
 	public function __construct() {
 		\Asset::css('overview', 'sig.css');
 		\Asset::css('overview', 'managementFile.css');
@@ -32,7 +37,9 @@ class ManagementFileUi {
 	 * `$managementFile` est l'entrée de la page affichée dans ce que rend `ManagementFileLib::computePages()`.
 	 * `$loanCreate` dit si la personne connectée peut saisir un emprunt, ce qui ouvre le bouton de la phrase de R99.
 	 */
-	public function display(\structure\Structure $eStructure, array $managementFile, array $pages, string $page, bool $loansLink, bool $loanCreate = FALSE): string {
+	public function display(\structure\Structure $eStructure, array $managementFile, array $pages, string $page, bool $loansLink, bool $loanCreate = FALSE, int $comparison = 1): string {
+
+		$this->comparison = $comparison;
 
 		$h = $this->getTabs($eStructure, $pages, $page);
 		$h .= $this->getPage($eStructure, $eStructure['eFinancialYear'], $page, $managementFile, FALSE, $loansLink, $loanCreate);
@@ -347,10 +354,15 @@ class ManagementFileUi {
 
 		$h = '<div class="util-card-title">'.s("En {value}", $eFinancialYear->getLabel()).'</div>';
 
+		// Une société a des associés, dont le tableau des ressources et des emplois compte les apports et les prélèvements
+		$isIndividual = $eFinancialYear->isIndividual();
+
 		// Une perte de l'activité sort avant les annuités, dans la couleur de l'activité (planche du tour 5)
 		$partLoss = ['color' => 'accounting', 'value' => $share['loss'], 'width' => $share['lossWidth'], 'label' => s("Perte de l'activité {value}", \util\TextUi::money($share['loss'], precision: 0))];
 		$partAnnuities = ['color' => self::SHARE_ANNUITIES, 'value' => $share['annuities'], 'width' => $share['annuitiesWidth'], 'label' => s("Annuités d'emprunt {value}", \util\TextUi::money($share['annuities'], precision: 0))];
-		$partOwner = ['color' => self::SHARE_OWNER, 'value' => $share['owner'], 'width' => $share['ownerWidth'], 'label' => s("Prélèvements nets de l'exploitant {value}", \util\TextUi::money($share['owner'], precision: 0))];
+		$partOwner = ['color' => self::SHARE_OWNER, 'value' => $share['owner'], 'width' => $share['ownerWidth'], 'label' => $isIndividual ?
+			s("Prélèvements nets de l'exploitant {value}", \util\TextUi::money($share['owner'], precision: 0)) :
+			s("Prélèvements nets des associés {value}", \util\TextUi::money($share['owner'], precision: 0))];
 
 		if($share['contributions'] > 0.0) {
 
@@ -358,7 +370,7 @@ class ManagementFileUi {
 
 				$h .= $this->getShareRow(
 					s("Ce qui est entré"),
-					s("ce que l'exploitant a apporté de plus qu'il n'a reçu"),
+					$isIndividual ? s("les apports nets de l'exploitant") : s("les apports nets des associés"),
 					$share['in'],
 					[
 						['color' => self::SHARE_OWNER, 'value' => $share['contributions'], 'width' => $share['contributionsWidth']],
@@ -376,11 +388,11 @@ class ManagementFileUi {
 
 				$h .= $this->getShareRow(
 					s("Ce qui est entré"),
-					s("l'EBE avant rémunération de l'exploitant, puis ce qu'il a apporté de plus qu'il n'a reçu"),
+					$isIndividual ? s("l'EBE avant rémunération de l'exploitant, puis ses apports nets") : s("l'EBE avant rémunération des associés, puis leurs apports nets"),
 					$share['in'],
 					[
 						['color' => 'accounting', 'value' => $share['available'], 'width' => $share['availableWidth'], 'label' => s("Activité {value}", \util\TextUi::money($share['available'], precision: 0))],
-						['color' => self::SHARE_OWNER, 'value' => $share['contributions'], 'width' => $share['contributionsWidth'], 'label' => s("Apports de l'exploitant {value}", \util\TextUi::money($share['contributions'], precision: 0))],
+						['color' => self::SHARE_OWNER, 'value' => $share['contributions'], 'width' => $share['contributionsWidth'], 'label' => $isIndividual ? s("Apports de l'exploitant {value}", \util\TextUi::money($share['contributions'], precision: 0)) : s("Apports des associés {value}", \util\TextUi::money($share['contributions'], precision: 0))],
 					]
 				);
 
@@ -399,7 +411,7 @@ class ManagementFileUi {
 
 				$h .= $this->getShareRow(
 					s("Ce qui en est sorti"),
-					s("la perte de l'activité, les annuités d'emprunt, puis ce que l'exploitant a reçu de la structure, moins ce qu'il y a apporté"),
+					$isIndividual ? s("la perte de l'activité, les annuités d'emprunt, puis les prélèvements nets de l'exploitant") : s("la perte de l'activité, les annuités d'emprunt, puis les prélèvements nets des associés"),
 					$share['out'],
 					[$partLoss, $partAnnuities, $partOwner]
 				);
@@ -408,7 +420,7 @@ class ManagementFileUi {
 
 				$h .= $this->getShareRow(
 					s("Ce que l'activité a dégagé"),
-					s("l'EBE avant rémunération de l'exploitant"),
+					$isIndividual ? s("l'EBE avant rémunération de l'exploitant") : s("l'EBE avant rémunération des associés"),
 					$share['in'],
 					[
 						['color' => 'accounting', 'value' => $share['available'], 'width' => $share['availableWidth']],
@@ -417,7 +429,7 @@ class ManagementFileUi {
 
 				$h .= $this->getShareRow(
 					s("Ce qui en est sorti"),
-					s("les annuités d'emprunt, puis ce que l'exploitant a reçu de la structure, moins ce qu'il y a apporté"),
+					$isIndividual ? s("les annuités d'emprunt, puis les prélèvements nets de l'exploitant") : s("les annuités d'emprunt, puis les prélèvements nets des associés"),
 					$share['out'],
 					[$partAnnuities, $partOwner]
 				);
@@ -933,11 +945,14 @@ class ManagementFileUi {
 		}
 
 		$headerCells = '<th></th>';
+		$financialYears = [];
 
 		foreach($cFinancialYearHistory as $eFinancialYear) {
+			$months = p("{value} mois", "{value} mois", $values[$eFinancialYear['id']]['months']);
+			$financialYears[] = $eFinancialYear->getLabel().', '.$months;
 			$headerCells .= '<th class="text-end">';
 				$headerCells .= s("Exercice {value}", $eFinancialYear->getLabel());
-				$headerCells .= '<br/><span class="color-muted">'.p("{value} mois", "{value} mois", $values[$eFinancialYear['id']]['months']).'</span>';
+				$headerCells .= '<br/><span class="color-muted">'.$months.'</span>';
 				$headerLine = ($header === NULL) ? '' : $header($values[$eFinancialYear['id']]);
 				if($headerLine !== '') {
 					$headerCells .= '<br/><span class="color-muted">'.$headerLine.'</span>';
@@ -946,6 +961,7 @@ class ManagementFileUi {
 		}
 
 		$bodyRows = '';
+		$compared = $isPdf ? NULL : $this->getCompared(count($financialYears));
 
 		foreach($rows as $row) {
 
@@ -953,7 +969,7 @@ class ManagementFileUi {
 
 			if(count($row) === 1) {
 				$title = $isPdf ? $label : '<div class="management-file-table-title">'.$label.'</div>';
-				$bodyRows .= '<tr class="sig-title"><td class="sig-category-name" colspan="'.($cFinancialYearHistory->count() + 1).'">'.$title.'</td></tr>';
+				$bodyRows .= '<tr class="sig-title"><td class="sig-category-name'.($compared === NULL ? '' : ' util-list-subject').'" colspan="'.($cFinancialYearHistory->count() + 1).'">'.$title.'</td></tr>';
 				continue;
 			}
 
@@ -969,11 +985,11 @@ class ManagementFileUi {
 				continue;
 			}
 
-			$bodyRows .= $this->getRow($label, $cells, $isTotal, $format);
+			$bodyRows .= $this->getRow($label, $cells, $isTotal, $format, $compared);
 
 		}
 
-		$h .= $this->getTableFrame($headerCells, $bodyRows, $isPdf);
+		$h .= $this->getTableFrame($headerCells, $bodyRows, $isPdf, $this->getCompareHead($financialYears, $compared));
 
 		return $h;
 
@@ -992,9 +1008,10 @@ class ManagementFileUi {
 
 	/**
 	 * Le cadre d'un tableau du dossier : défilant, avec sa première colonne et son en-tête fixés à l'écran, bordé
-	 * et sans défilement au PDF, où l'en-tête se répète en haut de chaque feuille qu'un long tableau occupe.
+	 * et sans défilement au PDF, où l'en-tête se répète en haut de chaque feuille qu'un long tableau occupe. Avec
+	 * `$compareHead`, ses exercices se comparent deux à deux au téléphone (util-table-compare), sans cadre.
 	 */
-	private function getTableFrame(string $headerCells, string $bodyRows, bool $isPdf): string {
+	private function getTableFrame(string $headerCells, string $bodyRows, bool $isPdf, string $compareHead = ''): string {
 
 		if($isPdf) {
 
@@ -1012,9 +1029,10 @@ class ManagementFileUi {
 		$h = '<div class="management-file-table">';
 		$h .= '<div class="util-overflow-frame stick-xs">';
 
-			$h .= '<table class="overview tr-hover td-sticky-first">';
+			$h .= '<table class="overview tr-hover td-sticky-first'.($compareHead === '' ? '' : ' util-table-stack util-list-cards util-table-compare util-table-compare-years util-table-stack-bare').'">';
 
 				$h .= '<thead class="thead-sticky">';
+					$h .= $compareHead;
 					$h .= '<tr class="tr-title">'.$headerCells.'</tr>';
 				$h .= '</thead>';
 
@@ -1029,12 +1047,62 @@ class ManagementFileUi {
 
 	}
 
-	protected function getRow(string $label, array $cells, bool $isTotal, string $format): string {
+	/**
+	 * Le rang de l'exercice comparé au téléphone, le deuxième quand celui de l'adresse n'existe pas, NULL quand le tableau
+	 * n'a qu'un exercice.
+	 */
+	private function getCompared(int $count): ?int {
 
-		$h = '<tr class="'.($isTotal ? 'sig-title' : 'sig-content').'">';
-			$h .= '<td class="sig-category-name">'.$label.'</td>';
-			foreach($cells as $cell) {
-				$h .= '<td class="text-end">'.$this->format($cell, $format).'</td>';
+		if($count < 2) {
+			return NULL;
+		}
+
+		return ($this->comparison >= 1 and $this->comparison < $count) ? $this->comparison : 1;
+
+	}
+
+	/**
+	 * La tête du téléphone : le premier exercice, et dessous celui qu'on lui compare, choisi dans un menu quand le tableau
+	 * en a plus de deux. `$financialYears` donne l'année de chaque exercice, avec sa durée quand la page la dit.
+	 */
+	private function getCompareHead(array $financialYears, ?int $compared): string {
+
+		if($compared === NULL) {
+			return '';
+		}
+
+		$before = $financialYears[$compared];
+
+		if(count($financialYears) > 2) {
+
+			$before = '<a data-dropdown="bottom-end" class="dropdown-toggle">'.$before.'</a>';
+			$before .= '<div class="dropdown-list">';
+				$before .= '<div class="dropdown-title">'.s("Comparer avec un autre exercice").'</div>';
+				foreach(array_slice($financialYears, 1, preserve_keys: TRUE) as $rank => $financialYear) {
+					$before .= '<a '.attr('href', \util\HttpUi::setArgument(LIME_REQUEST, 'comparison', $rank)).' class="dropdown-item '.($rank === $compared ? 'selected' : '').'">'.s("Exercice {value}", $financialYear).'</a>';
+				}
+			$before .= '</div>';
+
+		}
+
+		return \main\DesignUi::getCompareHead('', s("Exercice {value}", $financialYears[0]), before: $before);
+
+	}
+
+	/**
+	 * `$compared`, le rang de l'exercice comparé au téléphone, y laisse à la ligne sa valeur et celle du premier exercice.
+	 */
+	protected function getRow(string $label, array $cells, bool $isTotal, string $format, ?int $compared = NULL): string {
+
+		$h = '<tr class="'.($isTotal ? 'sig-title' : 'sig-content').(($isTotal and $compared !== NULL) ? ' tr-bold' : '').'">';
+			$h .= '<td class="sig-category-name'.($compared === NULL ? '' : ' util-list-subject').'">'.$label.'</td>';
+			foreach($cells as $rank => $cell) {
+				$class = ($compared === NULL) ? '' : match($rank) {
+					0 => ' util-table-stack-action util-table-stack-action-text',
+					$compared => ' util-table-compare-before',
+					default => ' util-table-stack-table-only',
+				};
+				$h .= '<td class="text-end'.$class.'">'.$this->format($cell, $format).'</td>';
 			}
 		$h .= '</tr>';
 
@@ -1051,8 +1119,8 @@ class ManagementFileUi {
 		if($projection['empty'] !== NULL) {
 
 			return match($projection['empty']) {
-				ManagementFileLib::PROJECTION_EMPTY_NO_FIXED_ASSET => '<div class="util-empty">'.s("Le bilan ne porte aucune immobilisation, il n'y a rien à amortir.").'</div>',
-				ManagementFileLib::PROJECTION_EMPTY_NO_ASSET => '<div class="util-empty">'.s("Aucune immobilisation du bilan n'a de fiche, et la projection se calcule depuis les fiches.").($isPdf ? '' : ' <a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/immobilisations?tab=asset">'.s("Voir les immobilisations").'</a>').'</div>',
+				ManagementFileLib::PROJECTION_EMPTY_NO_FIXED_ASSET => '<div class="util-empty">'.s("Il n'y a aucune immobilisation au bilan, donc rien à amortir.").'</div>',
+				ManagementFileLib::PROJECTION_EMPTY_NO_ASSET => '<div class="util-empty">'.s("Créez la fiche de chaque immobilisation du bilan pour obtenir ses dotations à venir.").($isPdf ? '' : ' <a href="'.\structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/immobilisations?tab=asset">'.s("Voir les immobilisations").'</a>').'</div>',
 				ManagementFileLib::PROJECTION_EMPTY_AMORTIZED => '<div class="util-empty">'.s("Aucune immobilisation au {value} n'a de dotation à venir.", \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)).'</div>',
 				ManagementFileLib::PROJECTION_EMPTY_BEFORE_RESUME => new \asset\AmortizationUi()->getProjectionBeforeResume($eStructure, $projection['resumeDate'], $projection['eFinancialYearResume'], isPdf: $isPdf),
 			};
@@ -1062,20 +1130,23 @@ class ManagementFileUi {
 		$h = '<p class="util-annotation mt-2">'.s("Immobilisations au {date}.", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]).'</p>';
 
 		$headerCells = '<th></th>';
+		$financialYears = [];
 
 		foreach($projection['periods'] as $eFinancialYearPeriod) {
+			$financialYears[] = $eFinancialYearPeriod->getLabel();
 			$headerCells .= '<th class="text-end">'.s("Exercice {value}", $eFinancialYearPeriod->getLabel()).'</th>';
 		}
 
 		$bodyRows = '';
+		$compared = $isPdf ? NULL : $this->getCompared(count($financialYears));
 
 		foreach($projection['accounts'] as $account) {
-			$bodyRows .= $this->getRow(encode($account['accountLabel'].' '.$account['accountDescription']), $account['amounts'], FALSE, 'money');
+			$bodyRows .= $this->getRow(encode($account['accountLabel'].' '.$account['accountDescription']), array_values($account['amounts']), FALSE, 'money', $compared);
 		}
 
-		$bodyRows .= $this->getRow('= '.s("Total des dotations"), $projection['totals'], TRUE, 'money');
+		$bodyRows .= $this->getRow('= '.s("Total des dotations"), array_values($projection['totals']), TRUE, 'money', $compared);
 
-		$h .= $this->getTableFrame($headerCells, $bodyRows, $isPdf);
+		$h .= $this->getTableFrame($headerCells, $bodyRows, $isPdf, $this->getCompareHead($financialYears, $compared));
 
 		return $h;
 

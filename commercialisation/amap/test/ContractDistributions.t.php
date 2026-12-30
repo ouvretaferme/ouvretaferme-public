@@ -7,28 +7,25 @@ namespace amap;
  * avec sa fiche bornée au contrat.
  *
  * 1. l'onglet prépare la saison entière au calendrier, la fiche de la prochaine date et celles des
- *    deux qui la suivent, les dates suivantes, et chaque jour d'une date à venir que le producteur
- *    tient rouvre l'onglet sur elle ;
+ *    deux qui la suivent, et chaque jour d'une date à venir que le producteur tient rouvre l'onglet
+ *    sur elle ;
  * 2. la fiche ne garde que les produits du contrat, quand le producteur en livre un autre le même
  *    jour ;
  * 3. la fiche ne s'ouvre pas bornée au contrat d'un autre producteur ;
  * 4. les deux dates qui suivent la fiche portent leurs absents, et une date que le contrat a perdue,
  *    que le calendrier sans légende ne nomme pas, y garde sa place ; au-delà, le calendrier seul ;
  * 4 bis. la date que l'adresse porte (`?date=`) s'ouvre dans la fiche et seul son jour est marqué,
- *    les onglets partant d'elle sans changer la liste du téléphone ; une date que le contrat ne porte
- *    pas rend la prochaine ;
+ *    les onglets partant d'elle ; une date que le contrat ne porte pas rend la prochaine ;
  * 4 ter. les fiches des onglets se lisent ensemble : trois fiches coûtent les requêtes d'une, et deux
  *    dates qui partagent un adhérent et un produit gardent chacune leurs quantités, et chacune le
  *    report de ses absents quand le produit n'a que des absents ;
- * 5. un brouillon n'a pas de fiche, et une date sans vente n'y ouvre rien ;
+ * 5. un brouillon n'a pas de fiche, et une date sans vente n'y ouvre rien ; ses onglets, qui ne rediraient que
+ *    les jours du calendrier, ne paraissent que pour une date qui a quelque chose à dire ;
  * 6. le collectif lit la saison sans fiche et sans que les ventes soient lues, chaque jour menant à la
  *    feuille de sa distribution, et ses deux dates à venir sont les deux prochaines ;
- * 7. l'état des ventes suit la vie d'une date : à créer à partir du jour où la tâche de nuit les
- *    créera, ce jour étant l'ouverture des commandes moins le délai du contrat, puis à créer, puis
- *    créées, puis livrées une fois la date passée ; une date passée sans vente ne dit rien ;
- * 8. une date sans ouverture des commandes attend comme les autres le jour compté depuis sa livraison ;
- * 9. une commande par date garde la même forme, sa fiche portant les produits commandés ;
- * 10. l'état des ventes se décide sur le contrat seul, comme la fiche qu'ouvre un clic sur la date.
+ * 7. une commande par date garde la même forme, sa fiche portant les produits commandés ;
+ * 8. le téléphone a le calendrier du bureau, dates passées comprises, et aucune seconde liste : les
+ *    dates à venir passent devant lui par la feuille seule.
  *
  * Décor : `SubscriptionFixtureTest`. L'horloge est figée au 1er juin 2026 : la saison part trente
  * jours après (`DistributionFixtureTest::period()`), donc une saison de dix jeudis en compte cinq
@@ -69,7 +66,6 @@ class ContractDistributionsTest extends SubscriptionFixtureTest {
 		$this->assertEquals('2026-08-13', $eContractRead['eDistributionHeld']['shopDate']['deliveryDate'], 'la fiche n\'est pas celle du 13 août');
 		$this->assertEquals([$eProduct['id']], $eContractRead['eDistributionHeld']['cProduct']->getIds(), 'la fiche ne porte pas le produit du contrat');
 
-		$this->assertEquals(['2026-08-20', '2026-08-27', '2026-09-03'], $this->days($eContractRead['cDistributionFollowing']), 'les dates suivantes ne sont pas celles d\'après la fiche');
 		$this->assertEquals(['2026-08-20', '2026-08-27'], $this->days($eContractRead['cDistributionComing']), 'les deux dates à venir ne sont pas les deux qui suivent la fiche');
 		$this->assertEquals(['2026-08-13', '2026-08-20', '2026-08-27'], $this->days($eContractRead['cDistributionDeck']), 'les onglets n\'ont pas chacun leur fiche');
 		$this->assertEquals([[$eProduct['id']], [$eProduct['id']]], [$eContractRead['cDistributionDeck']->find(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] === '2026-08-20', limit: 1)['cProduct']->getIds(), $eContractRead['cDistributionDeck']->find(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] === '2026-08-27', limit: 1)['cProduct']->getIds()], 'la fiche d\'un onglet ne porte pas le produit du contrat');
@@ -239,6 +235,45 @@ class ContractDistributionsTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testThePhoneHasTheCalendar(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		$this->setClock(self::CLOCK_SEASON);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
+
+		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Adèle'), $eProduct, $ePoint, $cDistribution);
+
+		// La première des quatre dates est passée.
+		$this->setClock('2026-07-03 10:00:00');
+
+		$html = $this->renderProducerSide($eContract);
+
+		$this->connect(self::USER);
+
+		$sides = [
+			'producteur' => $html,
+			'bureau' => $this->renderView('ferme/'.$this->amap.'/producteurs/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'].'/distributions', 'amap/contract', '/ferme/{id}/producteurs/{producer}/contrats/{contract@int}/distributions'),
+		];
+
+		foreach($sides as $side => $html) {
+
+			$dates = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('.amap-contract-dates');
+
+			$this->assertEquals(1, $dates->querySelectorAll('.util-calendar-sheets')->length, 'chez le '.$side.', l\'onglet n\'a pas un calendrier et un seul');
+			$this->assertEquals(4, $dates->querySelectorAll('.util-calendar-sheet-day:not([class="util-calendar-sheet-day"])')->length, 'chez le '.$side.', le calendrier n\'a pas les quatre dates, la passée comprise');
+			$this->assertEquals(1, $dates->querySelectorAll('.amap-contract-dates-coming')->length, 'chez le '.$side.', les dates à venir ne sont pas dans leur bloc, que la feuille remonte au téléphone');
+			$this->assertEquals(0, $dates->querySelectorAll('[class*="hide-xs-down"], [class*="hide-sm-up"], .util-deck-row')->length, 'chez le '.$side.', une partie de l\'onglet ne vaut que pour une largeur');
+
+		}
+
+	}
+
 	public function testAChosenDateOpensInTheRecord(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -261,10 +296,8 @@ class ContractDistributionsTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals([$eDistributionChosen['id'], [$eProduct['id']]], [$eContractChosen['eDistributionHeld']['id'], $eContractChosen['eDistributionHeld']['cProduct']->getIds()], 'la date de l\'adresse ne s\'ouvre pas dans la fiche bornée au contrat');
 		$this->assertEquals([$eDistributionChosen['id']], $eContractChosen['cDistributionSeason']->find(fn(Distribution $eDistribution) => $eDistribution['selected'])->getIds(), 'le calendrier ne marque pas le seul jour de la date ouverte');
-		$this->assertEquals($eContractNext['cDistributionFollowing']->getIds(), $eContractChosen['cDistributionFollowing']->getIds(), 'la date de l\'adresse change la liste du téléphone');
 		$this->assertEquals([$this->nth($cDistribution, 3)['id']], $eContractChosen['cDistributionComing']->getIds(), 'les onglets ne partent pas de la date de l\'adresse');
 		$this->assertEquals([$eDistributionChosen['id'], $this->nth($cDistribution, 3)['id']], $eContractChosen['cDistributionDeck']->getIds(), 'les onglets partis de la date de l\'adresse n\'ont pas leur fiche');
-		$this->assertTrue($eContractChosen['nextHeld'], 'la prochaine date ne se dit plus retirée des suivantes');
 		$this->assertEquals(1.0, (float)$eContractChosen['eDistributionHeld']['cProduct']->first()['numberDistribution'], 'la fiche ne compte pas le panier d\'Adèle à préparer');
 
 		// Une date que le contrat ne porte pas, ou une adresse sans date, rend la prochaine.
@@ -378,18 +411,27 @@ class ContractDistributionsTest extends SubscriptionFixtureTest {
 
 		$this->setClock(self::CLOCK_SEASON);
 
-		[, $eContract] = $this->scene(4);
+		[, $eContract, , , $cDistribution] = $this->scene(4);
 
 		$this->tune($eContract, ['status' => Contract::DRAFT]);
 
 		$eContractRead = $this->readProducerSide($eContract);
 
 		$this->assertTrue($eContractRead['eDistributionHeld']->empty(), 'un brouillon a une fiche');
-		$this->assertEquals(4, $eContractRead['cDistributionFollowing']->count(), 'un brouillon ne liste pas ses quatre dates');
+		$this->assertEquals(4, $eContractRead['cDistributionSeason']->count(), 'le calendrier d\'un brouillon n\'a pas ses quatre dates');
 
 		foreach($eContractRead['cDistributionSeason'] as $eDistribution) {
 			$this->assertFalse($eDistribution['heldDeck'], 'une date sans vente d\'un brouillon s\'ouvre dans la fiche');
 		}
+
+		$coming = fn(): int => \Dom\HTMLDocument::createFromString($this->renderProducerSide($eContract), LIBXML_NOERROR)->querySelectorAll('.amap-contract-dates-coming')->length;
+
+		$this->assertEquals(0, $coming(), 'les onglets d\'un brouillon redisent les jours du calendrier');
+
+		$eDistributionSecond = $this->nth($cDistribution, 1);
+		DistributionLib::updateStatusCollection(new \Collection([$eDistributionSecond]), Distribution::CANCELED);
+
+		$this->assertEquals(1, $coming(), 'une date annulée ne ramène pas les onglets qui la disent');
 
 	}
 
@@ -414,7 +456,7 @@ class ContractDistributionsTest extends SubscriptionFixtureTest {
 		$eContractRead = $this->read($path, '/ferme/{id}/producteurs/{producer}/contrats/{contract@int}/distributions');
 
 		$this->assertTrue($eContractRead['eDistributionHeld']->empty(), 'le collectif lit la fiche du producteur');
-		$this->assertEquals(4, $eContractRead['cDistributionFollowing']->count(), 'le collectif ne liste pas les quatre dates');
+		$this->assertEquals(4, $eContractRead['cDistributionSeason']->count(), 'le calendrier du collectif n\'a pas les quatre dates');
 		$this->assertEquals([$this->nth($cDistribution, 0)['id'], $this->nth($cDistribution, 1)['id']], $eContractRead['cDistributionComing']->getIds(), 'les deux dates à venir du collectif ne sont pas les deux prochaines');
 
 		foreach($eContractRead['cDistributionSeason'] as $eDistribution) {
@@ -428,127 +470,11 @@ class ContractDistributionsTest extends SubscriptionFixtureTest {
 
 		$this->assertFalse(str_contains($html, 'amap/index:heldDeck'), 'le collectif a un lien vers la fiche du producteur');
 
-		// Le bureau ouvre la feuille de chaque date au calendrier et au téléphone, et des deux à venir
-		// dans la liste sous le calendrier.
+		// Le bureau ouvre la feuille de chaque date au calendrier, et des deux à venir dans leur fiche.
 		foreach($cDistribution as $eDistribution) {
-			$expected = $eContractRead['cDistributionComing']->offsetExists($eDistribution['id']) ? 3 : 2;
+			$expected = $eContractRead['cDistributionComing']->offsetExists($eDistribution['id']) ? 2 : 1;
 			$this->assertEquals($expected, substr_count($html, 'href="'.SheetUi::url($eDistribution).'"'), 'un jour du collectif ne mène pas à sa feuille');
 		}
-
-	}
-
-	public function testTheSalesFollowTheDate(): void {
-
-		if($this->assertFixtures() === FALSE) {
-			return;
-		}
-
-		$this->connect(self::USER);
-
-		$this->setClock(self::CLOCK_SEASON);
-
-		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
-
-		$this->tune($eContract, ['saleDelay' => 5]);
-
-		$eDistributionFirst = $this->nth($cDistribution, 0);
-		$eDistributionSecond = $this->nth($cDistribution, 1);
-
-		// Le contrat crée ses ventes cinq jours avant la date, rapprochée par `redate()`.
-		$deliveryDate = $this->getDeliveryDate($eDistributionFirst);
-		$this->redate($eDistributionFirst, $deliveryDate);
-
-		$dueAt = new \DateTimeImmutable($deliveryDate)->modify('-5 days')->format('Y-m-d');
-
-		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Adèle'), $eProduct, $ePoint, $cDistribution);
-
-		$this->assertEquals([SaleLib::SALES_SCHEDULED, $dueAt], $this->getSalesState($eContract, $eDistributionFirst), 'avant le jour de création, la date n\'annonce pas ce jour-là');
-
-		$this->setClock($dueAt.' 10:00:00');
-
-		$this->assertEquals([SaleLib::SALES_DUE, NULL], $this->getSalesState($eContract, $eDistributionFirst), 'le jour de création arrivé, la date n\'est pas à créer');
-
-		$cSale = SaleLib::createByDistribution($this->producer($eContract), $eDistributionFirst);
-
-		$this->assertEquals([SaleLib::SALES_CREATED, NULL], $this->getSalesState($eContract, $eDistributionFirst), 'les ventes créées ne se lisent pas');
-
-		// Le lendemain de la deuxième date : la première, servie, est livrée ; la deuxième, passée
-		// sans vente, ne se rattrape plus et ne dit rien.
-		$this->setClock(new \DateTimeImmutable($this->getDeliveryDate($eDistributionSecond))->modify('+1 day')->format('Y-m-d').' 10:00:00');
-
-		// Une vente passe livrée le lendemain de sa date, par la tâche horaire (`SaleLib::deliverDue()`),
-		// qui refuse une structure sans informations légales : le décor la livre comme le bouton.
-		foreach($cSale as $eSale) {
-			$this->updatePreparationStatus($eSale, \selling\Sale::DELIVERED);
-		}
-
-		$this->assertEquals([SaleLib::SALES_DELIVERED, NULL], $this->getSalesState($eContract, $eDistributionFirst), 'une date passée servie n\'est pas livrée');
-		$this->assertEquals([NULL, NULL], $this->getSalesState($eContract, $eDistributionSecond), 'une date passée sans vente dit quelque chose');
-
-	}
-
-	/**
-	 * Deux contrats du même producteur sur le même panier : Bruno, servi sur le second, puis Adèle,
-	 * engagée sur le premier après la création des ventes. Avant elle, le premier contrat n'a
-	 * personne et sa colonne ne dit rien, quoique la date porte la vente de Bruno. Ensuite, la date
-	 * laisse Adèle à servir, mais le second contrat n'a plus personne à servir, et sa colonne le dit
-	 * comme sa fiche.
-	 */
-	public function testTheSalesStateFollowsTheContract(): void {
-
-		if($this->assertFixtures() === FALSE) {
-			return;
-		}
-
-		$this->connect(self::USER);
-
-		$this->setClock(self::CLOCK_SEASON);
-
-		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
-
-		$eContractOther = $this->contractOther($eStructureAmap, $eContract, $cDistribution, $eProduct);
-
-		$eDistributionFirst = $this->nth($cDistribution, 0);
-
-		$this->engage($eStructureAmap, $eContractOther, $this->customer($eStructureAmap, 'Bruno'), $eProduct, $ePoint, $cDistribution);
-
-		SaleLib::createByDistribution($this->producer($eContract), $eDistributionFirst);
-
-		$this->assertEquals(NULL, $this->getSalesState($eContract, $eDistributionFirst)[0], 'un contrat sans adhérent lit comme siennes les ventes d\'un autre contrat');
-
-		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Adèle'), $eProduct, $ePoint, $cDistribution);
-
-		$this->assertEquals(SaleLib::SALES_SCHEDULED, $this->getSalesState($eContract, $eDistributionFirst)[0], 'témoin : le contrat d\'Adèle ne la laisse pas à servir');
-		$this->assertEquals(SaleLib::SALES_CREATED, $this->getSalesState($eContractOther, $eDistributionFirst)[0], 'le contrat servi lit l\'adhérente d\'un autre contrat comme une vente à créer');
-
-	}
-
-	public function testADateWithoutOrderWindowKeepsItsDelay(): void {
-
-		if($this->assertFixtures() === FALSE) {
-			return;
-		}
-
-		$this->connect(self::USER);
-
-		$this->setClock(self::CLOCK_SEASON);
-
-		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
-
-		$eDistributionFirst = $this->nth($cDistribution, 0);
-
-		// Sans `build()`, comme `redate()` : une date d'AMAP prend sa fenêtre de la configuration du
-		// collectif, et aucun écran ne l'efface sur une seule date. `build()` n'aurait rien refusé ici,
-		// la colonne étant nullable.
-		$eDate = $eDistributionFirst['shopDate'];
-		$eDate['orderStartAt'] = NULL;
-		\shop\DateLib::update($eDate, ['orderStartAt']);
-
-		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Adèle'), $eProduct, $ePoint, $cDistribution);
-
-		$dueAt = new \DateTimeImmutable($this->getDeliveryDate($eDistributionFirst))->modify('-6 days')->format('Y-m-d');
-
-		$this->assertEquals([SaleLib::SALES_SCHEDULED, $dueAt], $this->getSalesState($eContract, $eDistributionFirst), 'une date sans ouverture des commandes n\'attend pas le jour compté depuis sa livraison');
 
 	}
 
@@ -630,15 +556,6 @@ class ContractDistributionsTest extends SubscriptionFixtureTest {
 			'/ferme/{id}/amap/{amap}/contrats/{contract@int}/distributions',
 			$input
 		);
-
-	}
-
-	/** L'état des ventes d'une date, tel que la route du producteur le prépare : l'état et le jour de création. */
-	private function getSalesState(Contract $eContract, Distribution $eDistribution): array {
-
-		$eDistributionRead = $this->readProducerSide($eContract)['cDistributionSeason'][$eDistribution['id']];
-
-		return [$eDistributionRead['salesState'], $eDistributionRead['salesDueAt']];
 
 	}
 

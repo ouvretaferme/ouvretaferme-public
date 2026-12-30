@@ -17,15 +17,17 @@ namespace quotation;
 class ResponseUi extends ContributeUi {
 
 	public function __construct(
-		private \structure\Structure $eStructureCommunity = new \structure\Structure(),
-		private string $invitationToken = '',
-		private Response $eResponse = new Response(),
-		private \structure\Community $eCommunity = new \structure\Community(),
-		private Response $eResponseForm = new Response(),
-		private bool $isLogged = FALSE,
-		private Collect $eCollect = new Collect(),
-		private Collect $eCollectLink = new Collect(),
-		private \structure\Structure $eStructureProducer = new \structure\Structure()
+		protected \structure\Structure $eStructureCommunity = new \structure\Structure(),
+		protected string $invitationToken = '',
+		protected Response $eResponse = new Response(),
+		protected \structure\Community $eCommunity = new \structure\Community(),
+		protected Response $eResponseForm = new Response(),
+		protected bool $isLogged = FALSE,
+		protected Collect $eCollect = new Collect(),
+		protected Collect $eCollectLink = new Collect(),
+		protected \structure\Structure $eStructureProducer = new \structure\Structure(),
+		protected \Collection $cStructureResponse = new \Collection(),
+		protected int $pricesRequired = 1
 	) {
 
 		parent::__construct();
@@ -61,6 +63,13 @@ class ResponseUi extends ContributeUi {
 	}
 
 	/**
+	 * Le titre d'une étape, sous celui de la page qui nomme déjà le réseau.
+	 */
+	public function getHeader(string $title, string $subtitle = ''): string {
+		return '<h2>'.$title.'</h2>'.(($subtitle === '') ? '' : '<p class="color-muted mb-2">'.$subtitle.'</p>');
+	}
+
+	/**
 	 * L'URL d'une étape, sur le lien par lequel on est entré.
 	 *
 	 * Le jeton reste dans le chemin d'une étape à l'autre : sans lui, revenir en arrière
@@ -69,7 +78,7 @@ class ResponseUi extends ContributeUi {
 	 * c'est elle qui dit quelle grille la page rend. Sans collecte, l'étape retombe sur l'adresse
 	 * du réseau, qui dit qu'aucun relevé n'est en cours : un retour arrière après la clôture y mène.
 	 */
-	public static function urlStep(\structure\Community $eCommunity, string $invitationToken, string $responseToken, string $step, Collect $eCollect): string {
+	public static function urlStep(\structure\Community $eCommunity, string $invitationToken, string $responseToken, string $step, Collect $eCollect, \structure\Structure $eStructureProducer = new \structure\Structure()): string {
 
 		if($invitationToken !== '') {
 			return self::withCollect(self::urlInvitation($eCommunity, $invitationToken).'?step='.$step, $eCollect);
@@ -83,7 +92,7 @@ class ResponseUi extends ContributeUi {
 			return self::urlCommunity($eCommunity).'?step='.$step;
 		}
 
-		return self::urlCollect($eCommunity, $eCollect).'?step='.$step;
+		return self::urlCollect($eCommunity, $eCollect).'?step='.$step.($eStructureProducer->notEmpty() ? '&structure='.$eStructureProducer['id'] : '');
 
 	}
 
@@ -123,10 +132,10 @@ class ResponseUi extends ContributeUi {
 	 * page : `$eCollect`, celle dont l'écran rend la grille, est vide après la clôture.
 	 */
 	protected function getStepUrl(string $step): string {
-		return self::urlStep($this->eCommunity, $this->invitationToken, $this->getResponseToken(), $step, $this->eCollectLink);
+		return self::urlStep($this->eCommunity, $this->invitationToken, $this->getResponseToken(), $step, $this->eCollectLink, $this->eStructureProducer);
 	}
 
-	private function getResponseToken(): string {
+	protected function getResponseToken(): string {
 		return $this->eResponse->notEmpty() ? $this->eResponse['token'] : '';
 	}
 
@@ -143,19 +152,9 @@ class ResponseUi extends ContributeUi {
 	 * `ResponseLib::updatePrices()` ferme tout prix que la grille qu'elle reçoit ne porte pas.
 	 * Une grille bornée à l'affichage et entière à l'écriture effacerait donc les prix des
 	 * filières que la ferme n'a pas vues.
-	 *
-	 * La grille d'une ferme rattachée nomme la ferme, que l'écriture confronte à celle qu'elle résout.
 	 */
 	protected function getPricesHidden(\util\FormUi $form, array $sectors): string {
-
-		$h = $this->getTokenHidden($form).$this->getCollectHidden($form);
-
-		if($this->eStructureProducer->notEmpty()) {
-			$h .= $form->hidden('structure', $this->eStructureProducer);
-		}
-
-		return $h;
-
+		return $this->getTokenHidden($form).$this->getCollectHidden($form).$this->getStructureProducerHidden($form);
 	}
 
 	/**
@@ -165,18 +164,31 @@ class ResponseUi extends ContributeUi {
 	 * n'écrirait rien de ce qui a été saisi.
 	 */
 	protected function getStructureHidden(\util\FormUi $form): string {
-		return $this->getTokenHidden($form).$this->getCollectHidden($form);
+		return $this->getTokenHidden($form).$this->getCollectHidden($form).$this->getStructureProducerHidden($form);
+	}
+
+	/**
+	 * La ferme et ce que l'écran a dit de son partage (`getNotice()`), que l'écriture confronte à ce qu'elle relit.
+	 */
+	protected function getStructureProducerHidden(\util\FormUi $form): string {
+
+		if($this->eStructureProducer->empty()) {
+			return '';
+		}
+
+		return $form->hidden('structure', $this->eStructureProducer).$form->hidden('sharing', $this->eStructureProducer['sharing']);
+
 	}
 
 	/**
 	 * La collecte dont le formulaire a rendu la grille : l'écriture ne connait qu'elle
 	 * (`CollectLib::getForWrite()`), et un envoi qui ne la nomme pas est refusé.
 	 */
-	private function getCollectHidden(\util\FormUi $form): string {
+	protected function getCollectHidden(\util\FormUi $form): string {
 		return $form->hidden('collect', $this->eCollect['hash']);
 	}
 
-	private function getTokenHidden(\util\FormUi $form): string {
+	protected function getTokenHidden(\util\FormUi $form): string {
 
 		$h = '';
 
@@ -201,71 +213,233 @@ class ResponseUi extends ContributeUi {
 	 * que `ConnectionLib::getDefaultRedirect()` lit après `log:in`. Les prix déjà tapés
 	 * attendent en session : `ConnectionLib::doLogIn()` ne la vide que si une session
 	 * utilisateur existait, ce que `Response` surveille.
-	 *
-	 * `btn-outline-muted` : son encre et sa bordure ne lisent pas `--primary`, ce qui le
-	 * distingue du bouton principal de l'étape.
 	 */
 	protected function getAccountNotice(): string {
 
-		$h = '<p>'.s("Connectez-vous et vous reviendrez sur cette page avec les prix déjà saisis. L'adresse e-mail de votre compte sera reprise à l'étape suivante.").'</p>';
-		$h .= '<a href="/user/log:form?redirect='.urlencode($this->getStepUrl('prices')).'" class="btn btn-outline-muted">'.s("Se connecter").'</a>';
-
-		return \main\DesignUi::getAccentCard('info', NULL, s("Vous avez déjà un compte ?"), $h, 'quotation-contribute-notice');
+		return '<p class="mb-2">'.s("Vous avez déjà un compte ? <link>Se connecter</link>", ['link' => '<a href="/user/log:form?redirect='.urlencode($this->getStepUrl('prices')).'">']).'</p>';
 
 	}
 
 	/**
-	 * Une réponse connue arrive par un lien qui la nomme, et n'a plus qu'une étape à
-	 * franchir : ni fil d'étapes, ni raccourci du compte. Une réponse neuve lit le mode
-	 * d'emploi du réseau sous le fil et au-dessus du titre, et le raccourci du compte
-	 * seulement si personne n'est connecté.
+	 * La même tête pour une ferme, un membre sans ferme et un visiteur : la consigne du réseau tant que rien n'est
+	 * envoyé, les étapes quand il en reste une après les prix, puis le titre et la règle de saisie.
 	 *
-	 * L'encadré ne porte que des faits, jamais le geste à faire : une grille pré-remplie
-	 * avec un bouton au bout se comprend sans qu'on dise de corriger puis de confirmer.
-	 * La date est celle de la dernière saisie, chaque confirmation rouvrant tous les prix
-	 * de la grille ce jour-là.
+	 * Une réponse connue arrive par un lien qui la nomme et n'a plus qu'une étape à franchir : ni consigne, ni étapes,
+	 * ni raccourci du compte.
 	 */
 	protected function getPricesIntro(array $prices, array $reachable): string {
 
-		// Une ferme rattachée n'a qu'une étape, comme une réponse connue : la grille est la sienne,
-		// et le mode d'emploi du réseau reste au-dessus, qu'elle n'a peut-être jamais lu.
-		if($this->eResponse->notEmpty() or $this->eStructureProducer->notEmpty()) {
-
-			$h = $this->eStructureProducer->notEmpty() ? $this->getHelp() : '';
-
-			$h .= '<div class="util-title mb-2">';
-				$h .= '<h1 class="mb-0">'.s("Vos prix, {value}", encode($this->eStructureProducer->notEmpty() ? $this->eStructureProducer['name'] : $this->eResponse['name'])).'</h1>';
-				if($this->eResponse->notEmpty()) {
-					$h .= \main\DesignUi::getActionBar($this->getRestart('btn btn-outline-primary'));
-				}
-			$h .= '</div>';
-
-			$facts = [];
-
-			if($prices !== [] and $this->eStructureProducer->notEmpty()) {
-				$facts[] = s("Les prix en cours de votre ferme sont repris ci-dessous.");
-			} else if($prices !== []) {
-				$facts[] = s("Vos prix du {date} sont repris ci-dessous.", ['date' => \util\DateUi::numeric($this->eResponse['updatedAt'], \util\DateUi::DATE)]);
-			}
-
-			$facts[] = s("Ce que vous confirmez entre dans la collecte de {community}, qui se clôt le {date}.", ['community' => encode($this->eStructureCommunity['name']), 'date' => \util\DateUi::numeric($this->eCollect['endsAt'], \util\DateUi::DATE)]);
-
-			$h .= '<div class="util-block-info mb-3">'.implode('<br/>', $facts).'</div>';
-
-			return $h;
-
-		}
+		$isNew = ($this->eResponse->empty() and $this->eStructureProducer->empty());
 
 		$h = '';
-		$h .= $this->getHelp();
-		$h .= $this->getSteps('prices', $reachable);
-		$h .= $this->getHeader(s("Vos prix de vente"), s("Laissez vide ce que vous ne vendez pas."));
 
-		if($this->isLogged === FALSE) {
+		if($this->eResponse->empty() and $this->isAnswered() === FALSE) {
+			$h .= $this->getHelp();
+		}
+
+		if($isNew or $this->hasMissing()) {
+			$h .= $this->getSteps('prices', $reachable);
+		}
+
+		if($isNew and $this->isLogged === FALSE) {
 			$h .= $this->getAccountNotice();
 		}
 
+		if($this->eStructureProducer->notEmpty()) {
+			$title = s("Vos prix · {value}", encode($this->eStructureProducer['name']));
+		} else if($this->eResponse->notEmpty()) {
+			$title = s("Vos prix · {value}", encode($this->eResponse['name']));
+		} else {
+			$title = s("Vos prix");
+		}
+
+		if($this->eResponse->notEmpty()) {
+			$end = $this->getRestart('btn btn-outline-primary');
+		} else if($this->cStructureResponse->count() > 1) {
+			$end = $this->getStructureChoice();
+		} else {
+			$end = '';
+		}
+
+		$h .= \main\DesignUi::getTitle('h2', $title, $end);
+
+		$rules = [];
+
+		if($this->eResponse->notEmpty() and $prices !== []) {
+			$rules[] = s("Vos prix du {date} sont préremplis.", ['date' => \util\DateUi::numeric($this->eResponse['updatedAt'], \util\DateUi::DATE)]);
+		}
+
+		if($this->isAnswered() === FALSE) {
+			$rules[] = ($this->pricesRequired > 1) ?
+				s("Renseignez au moins {value} prix, et laissez vide ce que vous ne vendez pas.", $this->pricesRequired) :
+				s("Laissez vide ce que vous ne vendez pas.");
+		} else if($this->pricesRequired > 1) {
+			$rules[] = s("Gardez au moins {value} prix.", $this->pricesRequired);
+		}
+
+		if($rules !== []) {
+			$h .= '<p class="color-muted mb-1">'.implode(' ', $rules).'</p>';
+		}
+
 		return $h;
+
+	}
+
+	/**
+	 * La ferme a déjà envoyé ses prix à cette collecte : la grille sert à les corriger.
+	 */
+	protected function isAnswered(): bool {
+		return ($this->eStructureProducer->notEmpty() and $this->eStructureProducer['answered']);
+	}
+
+	/**
+	 * Les prix enregistrés, et jamais ceux qui attendent en session : un prix tapé reste à sa place dans la grille.
+	 */
+	protected function getPricesKnown(\Collection $cQuotation): \Collection {
+
+		return $cQuotation->find(fn(Quotation $eQuotation) => (
+			$eQuotation['eQuotationSuggestionPrivate']->notEmpty() or
+			$eQuotation['eQuotationSuggestionPro']->notEmpty()
+		));
+
+	}
+
+	protected function getPricesSubmit(\util\FormUi $form): string {
+		return $form->submit($this->getPricesLabel(), ['class' => 'btn '.($this->isAnswered() ? 'btn-outline-primary' : 'btn-primary')]);
+	}
+
+	protected function getStructureChoice(): string {
+
+		$h = '<a data-dropdown="bottom-end" class="btn btn-outline-primary dropdown-toggle">'.s("Changer de ferme").'</a>';
+		$h .= '<div class="dropdown-list">';
+			foreach($this->cStructureResponse as $eStructureResponse) {
+				$h .= '<a href="'.$this->urlStructure($eStructureResponse).'" class="dropdown-item">'.encode($eStructureResponse['name']).'</a>';
+			}
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected function urlStructure(\structure\Structure $eStructureProducer): string {
+		return self::urlCollect($this->eCommunity, $this->eCollect).'?structure='.$eStructureProducer['id'];
+	}
+
+	protected function hasMissing(): bool {
+		return ($this->eStructureProducer->notEmpty() and $this->eStructureProducer['missing'] !== []);
+	}
+
+	/**
+	 * L'étape « Votre ferme » d'une ferme qui a un compte : elle ne demande que ce qui lui manque
+	 * (`ResponseLib::getMissingByPrices()`), et son bouton envoie les prix de la grille.
+	 */
+	public function getStructureMissing(array $missing, \Collection $cProductionOpening, int $prices, array $reachable = []): string {
+
+		$form = new \util\FormUi(['firstColumnSize' => 40]);
+
+		$h = $this->getSteps('structure', $reachable);
+
+		$h .= '<div class="quotation-contribute-narrow">';
+
+			$h .= $this->getHeader(encode($this->eStructureProducer['name']), $this->getStructureSubtitle($prices));
+
+			$h .= $form->openAjax($this->getAction('doStructure'), ['class' => 'quotation-contribute-form']);
+
+				if($missing !== []) {
+					$h .= $form->asteriskInfo();
+				}
+
+				$h .= $this->getStructureHidden($form);
+
+				if(in_array('legalCountry', $missing, TRUE)) {
+
+					$h .= $form->dynamicGroup($this->eStructureProducer, 'legalCountry*', function(\PropertyDescriber $d) use ($missing) {
+
+						$d->attributes = [
+							'group' => is_array(\user\Country::form()),
+						];
+
+						if(in_array('legalPostcode', $missing, TRUE)) {
+							$d->attributes['onchange'] = 'document.getElementById("quotation-contribute-postcode").style.display = '.json_encode(\user\UserSetting::COUNTRY_FRANCE).'.includes(parseInt(this.value, 10)) ? "" : "none";';
+						}
+
+						$d->after = \util\FormUi::info(s("Le pays de votre ferme ne pourra plus être modifié."));
+
+					});
+
+				}
+
+				if(in_array('legalPostcode', $missing, TRUE)) {
+
+					$h .= '<div id="quotation-contribute-postcode"'.($this->eStructureProducer->isFrance() ? '' : ' style="display: none"').'>';
+						$h .= $form->dynamicGroup($this->eStructureProducer, 'legalPostcode*');
+					$h .= '</div>';
+
+				}
+
+				if(in_array('organic', $missing, TRUE)) {
+
+					$productions = $cProductionOpening->makeArray(fn(\reference\Production $eProduction) => \structure\ProductionUi::getById($eProduction['id']));
+
+					$h .= $this->getStructureOrganic(
+						$form,
+						$this->eStructureProducer,
+						p("L'atelier {productions} sera ajouté à votre ferme.", "Les ateliers {productions} seront ajoutés à votre ferme.", count($productions), ['productions' => '<b>'.implode(', ', $productions).'</b>'])
+					);
+
+				}
+
+				$h .= $this->getNotice();
+
+				$h .= '<div class="quotation-contribute-buttons">';
+					$h .= $form->submit(s("Envoyer mes prix"), ['class' => 'btn btn-primary']);
+				$h .= '</div>';
+
+			$h .= $form->close();
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	protected function getPricesNotice(): string {
+		return ($this->eStructureProducer->empty() or $this->hasMissing()) ? '' : $this->getNotice();
+	}
+
+	/**
+	 * Ce que l'envoi change pour la ferme au-delà de ses prix, au-dessus du bouton qui le fait. L'écriture relit l'état
+	 * dont il parle et refuse un envoi qui n'est pas passé par sa phrase (`ResponseLib::answerStructure()`).
+	 *
+	 * Les ateliers et leurs surfaces sont sur la fiche de la ferme, que l'équipe d'un réseau lit toujours et ses autres
+	 * membres seulement si la ferme l'a ouverte.
+	 */
+	protected function getNotice(): string {
+
+		$arguments = [
+			'farm' => encode($this->eStructureProducer['name']),
+			'network' => encode($this->eStructureCommunity['name']),
+		];
+
+		$notices = [];
+
+		if($this->eStructureProducer['sharing'] === CollectLib::SHARING_NONE) {
+
+			$notices[] = s("En envoyant vos prix, vous partagez {farm} avec {network}.", $arguments).' '.
+				(($this->eStructureProducer['profileVisibility'] === \structure\Structure::NONE) ?
+					s("Ses membres verront le nom et le lieu de votre ferme. Son équipe verra aussi ses ateliers, ses surfaces et son système de culture.") :
+					s("Ses membres verront le nom et le lieu de votre ferme, ainsi que ses ateliers et leurs surfaces.")).' '.
+				s("Votre plan de culture reste fermé.");
+
+		} else if($this->eStructureProducer['sharing'] === CollectLib::SHARING_STOPPED) {
+			$notices[] = s("Votre ferme a arrêté de transmettre ses prix au réseau {network}. En les envoyant, vous recommencez à les transmettre.", $arguments);
+		}
+
+		if($this->eStructureProducer['consentData'] !== TRUE) {
+			$notices[] = s("Vos prix entrent, agrégés, dans les relevés de prix du réseau {network}.", $arguments);
+		}
+
+		return $notices === [] ? '' : '<p class="mt-2 mb-0">'.implode('<br/>', $notices).'</p>';
 
 	}
 
@@ -311,14 +485,14 @@ class ResponseUi extends ContributeUi {
 	 */
 	protected function getStructureSubmit(\util\FormUi $form): string {
 
-		$label = s("J'accepte que mes prix entrent, agrégés, dans les relevés de prix de {value}", encode($this->eStructureCommunity['name']));
+		$label = s("J'accepte que mes prix entrent, agrégés, dans les relevés de prix du réseau {value}", encode($this->eStructureCommunity['name']));
 
 		$h = $form->group(
-			content: $form->checkbox('consent', 1, ['callbackLabel' => fn($input) => $input.' '.$label])
+			content: $form->checkbox('consent', 1, ['callbackLabel' => fn($input) => $input.'<span>'.$label.' '.\util\FormUi::asterisk().'</span>'])
 		);
 
 		$h .= '<div class="quotation-contribute-buttons">';
-			$h .= $form->submit(s("Envoyer mes prix"), ['class' => 'btn btn-primary btn-xl']);
+			$h .= $form->submit(s("Envoyer mes prix"), ['class' => 'btn btn-primary']);
 		$h .= '</div>';
 
 		return $h;
@@ -326,23 +500,28 @@ class ResponseUi extends ContributeUi {
 	}
 
 	/**
-	 * Le second paragraphe du tunnel public parle du compte, et il serait faux ici : ce
-	 * qui est saisi appartient au réseau et non à une ferme qui n'existe pas encore.
+	 * Le code postal et l'e-mail disent chacun sous leur champ qui les lit.
 	 */
 	protected function getStructureInfo(): string {
-
-		$content = '<p>'.s("Ces informations restent dans les relevés de prix de {value} et ne sont jamais publiées. Le code postal situe votre ferme par son département, l'adresse e-mail reçoit le lien pour modifier vos prix.", encode($this->eStructureCommunity['name'])).'</p>';
-
-		return \main\DesignUi::getAccentCard('info', NULL, s("Pourquoi ces informations ?"), $content);
-
+		return '<p>'.s("Ces informations ne sont jamais publiées.").'</p>';
 	}
 
 	/**
-	 * Une réponse connue ne franchit plus qu'une étape : elle confirme, et c'est fini, comme une
-	 * ferme rattachée. Une réponse neuve continue vers son identité.
+	 * Une ferme à qui rien ne manque envoie ses prix, puis ses corrections. Une réponse sans compte déjà connue confirme
+	 * les siens, une neuve continue vers son identité.
 	 */
 	protected function getPricesLabel(): string {
-		return ($this->eResponse->notEmpty() or $this->eStructureProducer->notEmpty()) ? s("Confirmer mes prix") : s("Continuer");
+
+		if($this->hasMissing()) {
+			return s("Renseigner ma ferme");
+		}
+
+		if($this->eStructureProducer->notEmpty()) {
+			return $this->isAnswered() ? s("Envoyer mes corrections") : s("Envoyer mes prix");
+		}
+
+		return $this->eResponse->notEmpty() ? s("Confirmer mes prix") : s("Renseigner ma ferme");
+
 	}
 
 	/**
@@ -388,6 +567,24 @@ class ResponseUi extends ContributeUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * La collecte du lien, sous le bandeau du réseau, et la réponse que la personne y a donnée. Terminée et sans réponse,
+	 * elle n'a que son nom : le bloc qui suit dit qu'elle est terminée (`getNoCollect()`).
+	 */
+	public function getCollectHeader(?string $answeredAt): string {
+
+		if($this->eCollectLink->empty()) {
+			return '';
+		}
+
+		return \main\DesignUi::getPageHeader(
+			encode($this->eCollectLink['name']),
+			state: ($answeredAt === NULL and $this->eCollectLink->isOpen() === FALSE) ? '' : new CollectUi()->getAnswerState($this->eCollectLink, $answeredAt),
+			level: 2
+		);
 
 	}
 
@@ -451,14 +648,42 @@ class ResponseUi extends ContributeUi {
 	 *
 	 * Le premier texte est écrit depuis ce que le producteur sait, et non depuis le vocabulaire
 	 * du réseau : il a reçu un lien et on lui demandait ses prix, « collecte » est le mot que le
-	 * réseau emploie pour organiser sa demande, pas celui qu'il a lu. Le nom de la collecte n'y
-	 * parait pas, arbitré le 01/10/2026.
+	 * réseau emploie pour organiser sa demande, pas celui qu'il a lu.
 	 */
 	public function getNoCollect(bool $closed): string {
 
 		return \main\DesignUi::getBlockEmpty($closed ?
-			s("Le relevé auquel ce lien vous invitait est terminé") :
+			s("Ce relevé de prix est terminé") :
 			s("{value} ne relève pas de prix en ce moment", encode($this->eStructureCommunity['name']))
+		);
+
+	}
+
+	/**
+	 * Une collecte ouverte sans prix à demander : la raison prend la place de la grille, sous la consigne du réseau.
+	 */
+	public function getMissing(): string {
+		return $this->getHelp().new CollectUi()->getMissingMember($this->eStructureCommunity, $this->eCollect);
+	}
+
+	/**
+	 * Le compte d'une ferme pour laquelle il ne peut pas répondre : un administrateur de cette ferme le fait, ou la
+	 * collecte ne la demande pas. Une réponse sans compte compterait la première une seconde fois.
+	 */
+	public function getStructureClosed(\Collection $cStructureMember, \Collection $cStructureOutside): string {
+
+		if($cStructureMember->notEmpty()) {
+			return \main\DesignUi::getBlockEmpty(
+				p("Votre ferme fait partie du réseau {network}", "Vos fermes font partie du réseau {network}", $cStructureMember->count(), ['network' => encode($this->eStructureCommunity['name'])]),
+				($cStructureMember->count() === 1) ?
+					s("Seul un administrateur de la ferme {value} peut envoyer ses prix.", encode($cStructureMember->first()['name'])) :
+					s("Seuls les administrateurs de ces fermes peuvent envoyer leurs prix.")
+			);
+		}
+
+		return \main\DesignUi::getBlockEmpty(
+			s("Hors collecte"),
+			p("Cette collecte ne concerne pas votre ferme.", "Cette collecte ne concerne pas vos fermes.", $cStructureOutside->count())
 		);
 
 	}
@@ -475,11 +700,11 @@ class ResponseUi extends ContributeUi {
 	 * La description d'une collecte est un texte simple, saisi dans le panneau d'ouverture, là
 	 * où le mot du réseau porte le XML de l'éditeur.
 	 */
-	private function getHelp(): string {
+	protected function getHelp(): string {
 
 		// Le corps est un texte libre du réseau, sans titre ni mascotte.
 		if($this->eCollect['description'] !== NULL) {
-			return \main\DesignUi::getWelcome('', \util\TextUi::multiline($this->eCollect['description']), '', class: 'mb-3');
+			return \main\DesignUi::getWelcome('', \util\TextUi::multiline($this->eCollect['description']), '', class: 'mb-2');
 		}
 
 		// `->empty()` d'abord : sur un groupe sans ligne `Community`, lire la propriété rend NULL
@@ -488,7 +713,7 @@ class ResponseUi extends ContributeUi {
 			return '';
 		}
 
-		return \main\DesignUi::getWelcome('', new \editor\EditorUi()->value($this->eCommunity['quotationHelp']), '', class: 'mb-3');
+		return \main\DesignUi::getWelcome('', new \editor\EditorUi()->value($this->eCommunity['quotationHelp']), '', class: 'mb-2');
 
 	}
 
@@ -509,7 +734,7 @@ class ResponseUi extends ContributeUi {
 
 		$h = $this->getHeader(
 			s("Vous avez déjà répondu"),
-			s("Cet appareil a répondu pour <b>{value}</b> le {date}.", ['value' => encode($this->eResponse['name']), 'date' => $date])
+			s("Vous avez répondu depuis cet appareil pour <b>{value}</b> le {date}.", ['value' => encode($this->eResponse['name']), 'date' => $date])
 		);
 
 		$h .= \main\DesignUi::getFiguresLine([
@@ -522,7 +747,7 @@ class ResponseUi extends ContributeUi {
 		// s'être retirée elle-même, le réseau peut l'avoir retirée (`ResponseLib::delete()`).
 		if($prices === 0) {
 			$title = s("Renseigner vos prix");
-			$text = s("Vous n'avez aucun prix en cours dans les relevés de {value}.", encode($this->eStructureCommunity['name']));
+			$text = s("Vous n'avez aucun prix en cours dans les relevés du réseau {value}.", encode($this->eStructureCommunity['name']));
 		} else {
 			$title = s("Reprendre vos prix du {date}", ['date' => $date]);
 			$text = s("Vos prix sont repris tels que vous les aviez laissés.");
@@ -552,7 +777,7 @@ class ResponseUi extends ContributeUi {
 		$gesture .= '<a href="'.$this->getStepUrl('prices').'&rejoindre=non" class="btn btn-outline-primary btn-lg">'.s("Répondre sans rejoindre").'</a>';
 
 		$h = '<div class="quotation-contribute-narrow">';
-			$h .= \structure\InviteUi::getCard($this->eStructureCommunity, $network, s("Rejoignez {value} avant de répondre", $network), [], $gesture);
+			$h .= \structure\InviteUi::getCard($this->eStructureCommunity, $network, s("Rejoignez {value} et répondez depuis votre ferme", $network), [], $gesture);
 		$h .= '</div>';
 
 		return $h;
@@ -560,70 +785,130 @@ class ResponseUi extends ContributeUi {
 	}
 
 	/**
-	 * Étape 3 : c'est enregistré, et le compte se propose sans s'imposer.
-	 *
-	 * L'inscription est celle de `/inscription/producteur`, comme à la dernière étape du
-	 * tunnel public, et elle ne promet rien des prix : un compte ne reprend pas une
-	 * réponse, qui appartient au réseau. `$eUser` est vide pour qui est déjà connecté.
-	 *
-	 * Le fil d'étapes ne se rend qu'au bout du tunnel de l'étape 2 (`$fromStructure`) : une
-	 * réponse confirmée par son lien n'a franchi qu'une étape, et n'a pas de fil. Seule
-	 * « Vos prix » y est un lien, l'identité ne se redemandant pas à une réponse existante.
+	 * Une réponse sans compte est envoyée (`$sent`). Le compte se propose à qui n'en a pas, après son premier envoi, et ne
+	 * promet rien des prix : une réponse appartient au réseau, et un compte ne la reprend pas.
 	 */
-	public function getSent(int $prices, bool $fromStructure, \user\User $eUser, \structure\Invite $eInvite): string {
+	public function getSent(int $prices, string $sent): string {
 
-		$h = $fromStructure ? $this->getSteps('done', ['prices']) : '';
+		$arguments = [
+			'network' => encode($this->eStructureCommunity['name']),
+			'email' => encode($this->eResponse['email']),
+		];
 
-		$h .= '<div class="quotation-contribute-narrow">';
+		// La personne relit cet écran par son lien après la fin de la collecte, où plus rien ne se corrige
+		$isOpen = $this->eCollect->notEmpty();
+
+		if($isOpen) {
+			$arguments['date'] = \util\DateUi::numeric($this->eCollect['endsAt'], \util\DateUi::DAY_MONTH);
+		}
+
+		if($prices === 0) {
+			$text = s("Vos prix sont retirés, ils ne compteront pas dans le prochain relevé du réseau {network}.", $arguments);
+		} else if($isOpen === FALSE) {
+			$text = p("Votre prix est envoyé à {network}.", "Vos {value} prix sont envoyés à {network}.", $prices, $arguments);
+		} else if($sent === ResponseLib::SENT_CORRECTED) {
+			$text = s("Vos corrections sont envoyées à {network}. Vous pouvez en envoyer d'autres jusqu'au {date}, ici ou par le lien envoyé à {email}.", $arguments);
+		} else {
+			$text = p("Votre prix est envoyé à {network}. Vous pouvez le corriger jusqu'au {date}, ici ou par le lien envoyé à {email}.", "Vos {value} prix sont envoyés à {network}. Vous pouvez les corriger jusqu'au {date}, ici ou par le lien envoyé à {email}.", $prices, $arguments);
+		}
+
+		$h = '<div class="util-block-success mb-2">';
+
+			$h .= '<p>'.$text.'</p>';
+
+			if($isOpen) {
+				$h .= '<a href="'.self::withCollect(self::urlResponse($this->eCommunity, $this->eResponse['token']), $this->eCollect).'" class="btn btn-outline-primary">'.(($prices === 0) ? s("Renseigner mes prix") : s("Revoir mes prix")).'</a>';
+			}
+
+		$h .= '</div>';
+
+		if($this->isLogged === FALSE and $sent === ResponseLib::SENT_NEW) {
+			$h .= \main\DesignUi::getActionCard(
+				NULL,
+				s("Votre ferme sur {siteName}"),
+				s("Avec un compte, créez votre ferme ou rejoignez celle de votre équipe."),
+				'<a href="'.\Lime::getUrl().'/inscription/producteur" class="btn btn-outline-primary">'.s("Créer un compte").'</a>'
+			);
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Ce qui remplace la grille d'une ferme sur la page publique, une fois ses prix envoyés. Les revoir se fait ici : sa
+	 * page de prix est fermée à une ferme qui ne partage pas ses données avec Ouvretaferme.
+	 */
+	public function getStructureSent(int $prices, string $sent, bool $contributor): string {
+
+		$button = '<a href="'.$this->urlStructure($this->eStructureProducer).'" class="btn btn-outline-primary">'.(($prices === 0) ? s("Renseigner mes prix") : s("Revoir mes prix")).'</a>';
+
+		return $this->getSentBlock($prices, $sent, $contributor, $button).$this->getSharingData();
+
+	}
+
+	/**
+	 * Ce que l'envoi d'une ferme a fait (`ResponseLib::SENT_*`), et ce qui lui manque pour lire les prix des autres
+	 * producteurs (`SubmissionLib::isContributor()`, `$contributor`) quand elle partage ses données.
+	 */
+	public function getSentBlock(int $prices, string $sent, bool $contributor, string $button = ''): string {
+
+		$arguments = [
+			'farm' => encode($this->eStructureProducer['name']),
+			'network' => encode($this->eStructureCommunity['name']),
+			'date' => \util\DateUi::numeric($this->eCollect['endsAt'], \util\DateUi::DAY_MONTH),
+		];
+
+		$h = '<div class="util-block-success mb-2">';
 
 			if($prices === 0) {
-				$h .= '<div class="util-block-success mb-2">';
-					$h .= s("Vos prix ont été retirés, ils ne compteront pas dans le prochain relevé de {community}.", ['community' => encode($this->eStructureCommunity['name'])]);
-				$h .= '</div>';
+				$h .= '<p>'.s("Les prix de votre ferme {farm} sont retirés, ils ne compteront pas dans le prochain relevé du réseau {network}.", $arguments).'</p>';
+			} else if($sent === ResponseLib::SENT_CORRECTED) {
+				$h .= '<p>'.s("Vos corrections sont envoyées à {network}. Vous pouvez en envoyer d'autres jusqu'au {date}.", $arguments).'</p>';
 			} else {
-				$h .= '<div class="util-block-success mb-2">';
-					$h .= p("Votre prix est envoyé à {community}.", "Vos {value} prix sont envoyés à {community}.", $prices, ['community' => encode($this->eStructureCommunity['name'])]);
-					$h .= ' '.p("Il comptera dans le prochain relevé.", "Ils compteront dans le prochain relevé.", $prices);
-				$h .= '</div>';
+				$h .= '<p>'.p("Votre prix est envoyé à {network}. Vous pouvez le corriger jusqu'au {date}.", "Vos {value} prix sont envoyés à {network}. Vous pouvez les corriger jusqu'au {date}.", $prices, $arguments).'</p>';
 			}
 
-			if($eUser->notEmpty()) {
-
-				$h .= '<div class="quotation-contribute-signup">';
-					$h .= new \user\UserUi()->getSignUpStart($eUser);
-					$h .= '<h2 class="text-center mb-2">'.s("Mes informations").'</h2>';
-					$h .= new \user\UserUi()->signUp('/inscription/producteur', $eUser, $eInvite);
-				$h .= '</div>';
-
+			if($sent === ResponseLib::SENT_SHARED) {
+				$h .= '<p>'.s("Votre ferme {farm} est maintenant partagée avec le réseau.", $arguments).'</p>';
 			}
+
+			$h .= $button;
 
 		$h .= '</div>';
+
+		if($prices > 0 and $contributor === FALSE and $this->eStructureProducer['consentData'] === TRUE) {
+			$h .= '<div class="util-block-info mb-2">'.s("Renseignez au moins {value} prix pour accéder aux prix des autres producteurs.", QuotationSetting::MINIMUM_PRICES).'</div>';
+		}
 
 		return $h;
 
 	}
 
 	/**
-	 * Ce qui remplace la grille d'une ferme rattachée une fois ses prix confirmés, avec ce que dit sa
-	 * page de prix au même geste (`SuggestionUi::getConfirmed()`) : jusqu'à quand ils comptent, et
-	 * où les revoir. Le lien est absolu, la page vivant sur le domaine des réseaux.
+	 * Les prix d'une ferme qui ne partage pas ses données avec Ouvretaferme ne comptent que pour son réseau, et ceux des
+	 * autres producteurs lui sont fermés (`SubmissionLib::enter()`).
 	 */
-	public function getStructureSent(string $validUntil): string {
+	public function getSharingData(): string {
 
-		$h = '<div class="quotation-contribute-narrow">';
+		if($this->eStructureProducer->empty() or $this->eStructureProducer['consentData'] === TRUE) {
+			return '';
+		}
 
-			$h .= '<div class="util-block-success mb-2">';
-				$h .= '<p>'.s("Les prix de {farm} sont envoyés à {community}. Ils restent valables jusqu'au {date}.", [
-					'farm' => encode($this->eStructureProducer['name']),
-					'community' => encode($this->eStructureCommunity['name']),
-					'date' => \util\DateUi::numeric($validUntil),
-				]).'</p>';
-				$h .= '<a href="'.\Lime::getUrl().QuotationUi::url($this->eStructureProducer).'" class="btn btn-white">'.s("Revoir mes prix").'</a>';
-			$h .= '</div>';
+		$buttons = '<a href="'.\Lime::getUrl().\structure\StructureUi::urlSharing($this->eStructureProducer).'" class="btn btn-outline-primary">'.s("Partager mes données anonymisées").'</a> ';
 
-		$h .= '</div>';
+		$urlData = \main\SiteUi::getSitePage('data');
 
-		return $h;
+		if($urlData !== NULL) {
+			$buttons .= '<a href="'.\Lime::getUrl().$urlData.'" target="_blank">'.s("Comment elles sont anonymisées").'</a>';
+		}
+
+		return '<div class="mt-2">'.\main\DesignUi::getActionCard(
+			NULL,
+			s("Voir les prix des autres producteurs"),
+			s("Les relevés de prix de {siteName} sont réservés aux fermes qui partagent leurs données anonymisées."),
+			$buttons
+		).'</div>';
 
 	}
 

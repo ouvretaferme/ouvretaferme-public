@@ -105,8 +105,7 @@ class InviteProducerTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * Le refus se mesure sur ce que rend `accept()` et sur le fail levé, pas sur la base : son
-	 * `rollBack()` défait la transaction ouverte, donc le décor de cette méthode avec elle. Ce que
+	 * Le refus se mesure sur ce que rend `accept()` et sur le fail levé, pas sur la base. Ce que
 	 * l'annulation protège est éprouvé par `testAcceptCreatesShareWithoutMember()`, qui montre que
 	 * seule une structure choisie écrit une participation.
 	 */
@@ -192,6 +191,71 @@ class InviteProducerTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(Shop::DELETED, ShopLib::getById($eShop['id'])['status'], 'témoin : la boutique qui a un créneau ne passe pas en DELETED');
 		$this->assertEquals(\structure\Invite::INVALID, \structure\InviteLib::getById($eInvite['id'])['status'], 'l\'invitation reste en attente sur une boutique passée en DELETED');
+
+	}
+
+	/**
+	 * La boutique redevenue personnelle n'accueille plus personne : l'invité qui tient encore son lien
+	 * n'y entre pas, et les invitations d'une autre boutique restent ouvertes.
+	 */
+	public function testAShopBackToPersonalClosesItsPendingInvites(): void {
+
+		$this->requireGuest();
+
+		$eShop = $this->createSharedShop();
+		$eShopOther = $this->createSharedShop();
+
+		[$eStructureGuest, $eUserGuest] = $this->getGuest();
+
+		$eInvite = $this->createInvite($eShop);
+		$eInviteOther = $this->createInvite($eShopOther);
+
+		// Lues avant le retour en personnelle, comme par un invité qui a déjà ouvert son lien
+		$eInviteRead = \structure\InviteLib::getByKey($eInvite['key']);
+		\structure\InviteLib::prepareShare($eInviteRead);
+
+		$eInviteOtherRead = \structure\InviteLib::getByKey($eInviteOther['key']);
+		\structure\InviteLib::prepareShare($eInviteOtherRead);
+
+		ShopLib::unshare(ShopLib::getById($eShop['id']));
+
+		$this->assertFalse(ShopLib::getById($eShop['id'])['shared'], 'témoin : la boutique est redevenue personnelle');
+		$this->assertEquals(\structure\Invite::INVALID, \structure\InviteLib::getById($eInvite['id'])['status'], 'son invitation est close');
+		$this->assertEquals(\structure\Invite::PENDING, \structure\InviteLib::getById($eInviteOther['id'])['status'], 'celle d\'une autre boutique reste ouverte');
+
+		$this->assertFalse(\structure\InviteLib::accept($eInviteRead, $eUserGuest, $eStructureGuest), 'l\'invité est refusé');
+		$this->assertEquals(0, Share::model()->whereShop($eShop)->count(), 'et aucun producteur n\'entre dans la boutique personnelle');
+
+		$this->assertTrue(\structure\InviteLib::accept($eInviteOtherRead, $eUserGuest, $eStructureGuest), 'le même invité entre dans l\'autre boutique');
+		$this->assertEquals(1, Share::model()->whereShop($eShopOther)->whereStructure($eStructureGuest)->count(), 'où sa participation est écrite');
+
+	}
+
+	/**
+	 * Le panneau du retour en boutique personnelle annonce les invitations que ce retour annule : celles qui
+	 * servent encore, et de cette boutique seulement.
+	 */
+	public function testGoingBackToPersonalCountsTheInvitesItCloses(): void {
+
+		$eShop = $this->createSharedShop();
+		$eShopOther = $this->createSharedShop();
+
+		$this->createInvite($eShopOther);
+
+		$this->assertEquals(0, ShopLib::getUnshareSummary(ShopLib::getById($eShop['id']))['invites'], 'sans invitation, rien n\'est annoncé');
+
+		$eInviteServed = $this->createInvite($eShop);
+		\structure\InviteLib::update($eInviteServed->merge(['limit' => 1, 'used' => 1]), ['limit', 'used']);
+
+		$this->createInvite($eShop);
+		$this->createInvite($eShop);
+
+		$this->assertEquals(2, ShopLib::getUnshareSummary(ShopLib::getById($eShop['id']))['invites'], 'les deux invitations encore ouvertes, ni la servie ni celle d\'une autre boutique');
+		$this->assertEquals(1, ShopLib::getUnshareSummary(ShopLib::getById($eShopOther['id']))['invites'], 'l\'autre boutique compte la sienne');
+
+		ShopLib::unshare(ShopLib::getById($eShop['id']));
+
+		$this->assertEquals(0, ShopInviteLib::getProducersByShop($eShop)->count(), 'le retour annule bien les invitations annoncées');
 
 	}
 
@@ -339,6 +403,35 @@ class InviteProducerTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
+	 * Sans adresse, aucun e-mail ne part : le message de succès dit de transmettre le lien.
+	 */
+	public function testAnInviteWithoutAddressSaysToPassItsLinkOn(): void {
+
+		$eShop = $this->createSharedShop();
+
+		$this->setAdminOnline();
+
+		$success = [];
+
+		foreach(['zztest.g151.lien@example.org', ''] as $email) {
+
+			$action = $this->runPost('shop/shopInvite:doCreate', ['shop' => $eShop['id'], 'email' => $email, 'limit' => '', 'expiresAt' => '']);
+
+			if($this->assertEquals(\RedirectAction::class, get_class($action), 'l\'invitation à « '.$email.' » n\'est pas créée') === FALSE) {
+				return;
+			}
+
+			parse_str((string)parse_url(new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($action), PHP_URL_QUERY), $query);
+
+			$success[] = $query['success'] ?? NULL;
+
+		}
+
+		$this->assertEquals(['structure\\Invite::created', 'structure\\Invite::createdLink'], $success, 'l\'invitation sans adresse a le message de celle qui part par e-mail');
+
+	}
+
+	/**
 	 * Une invitation enregistrée avant la correction, avec une majuscule, s'ouvre par le code dans la
 	 * mise en route de la structure dont l'administrateur a la même adresse en minuscules.
 	 */
@@ -453,7 +546,7 @@ class InviteProducerTest extends \catalog\CatalogFixtureTest {
 	 * Une invitation créée avant que la boutique soit pleine, ou un lien qui sert à plusieurs, arrive à son
 	 * acceptation sur une boutique pleine : c'est l'entrée elle-même qui refuse (`ShareLib::create()`), et
 	 * `InviteLib::accept()` défait l'acceptation sur le fail qu'elle lève. L'entrée est appelée ici sans
-	 * l'acceptation, dont le `rollBack()` défait la transaction du test.
+	 * l'acceptation, dont le `rollBack()` cacherait une participation écrite malgré le refus.
 	 */
 	public function testTheProducerOverTheMaximumIsRefused(): void {
 

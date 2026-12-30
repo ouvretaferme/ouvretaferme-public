@@ -50,7 +50,7 @@ class CompareUi {
 		$filters .= $this->getFarmFilter($url, $cStructureFarm, $eStructureFarm);
 
 		if($eStructureFarm->notEmpty()) {
-			$filters .= $this->getAgainstFilter($url, $cStructureFarm, $eStructureFarm, $eStructureAgainst);
+			$filters .= $this->getAgainstFilter($eStructure, $url, $cStructureFarm, $eStructureFarm, $eStructureAgainst);
 		}
 
 		if($eStructureFarm->empty() or $ePlant->notEmpty()) {
@@ -93,6 +93,9 @@ class CompareUi {
 	/**
 	 * Le périmètre comparé, quand il est plus étroit que le groupe.
 	 *
+	 * La phrase ne nomme pas le groupe : le compte est pris dans le sous-groupe choisi, ou dans ceux
+	 * auxquels le rôle du lecteur le borne.
+	 *
 	 * ⚠️ **Un compte et jamais une phrase qui nomme.** L'écran diffère d'un lecteur à l'autre
 	 * depuis que le partage porte des publics : une ferme qui n'ouvre qu'à l'équipe manque au
 	 * producteur, qui prendrait sinon une comparaison partielle pour celle du groupe entier. Un
@@ -108,8 +111,8 @@ class CompareUi {
 		}
 
 		return '<p class="util-annotation mb-1">'.p(
-			"{value} ferme comparée sur les {structures} du groupe",
-			"{value} fermes comparées sur les {structures} du groupe",
+			"{value} ferme comparée sur {structures}",
+			"{value} fermes comparées sur {structures}",
 			$compared,
 			['structures' => $structures]
 		).'</p>';
@@ -159,10 +162,12 @@ class CompareUi {
 	/**
 	 * Ce qu'on met en face de la ferme de départ : le réseau, ou une autre ferme.
 	 */
-	protected function getAgainstFilter(\Closure $url, \Collection $cStructureFarm, \structure\Structure $eStructureFarm, \structure\Structure $eStructureAgainst): string {
+	protected function getAgainstFilter(\structure\Structure $eStructure, \Closure $url, \Collection $cStructureFarm, \structure\Structure $eStructureFarm, \structure\Structure $eStructureAgainst): string {
+
+		$all = s("Tout {the}", ['the' => \structure\StructureUi::getText($eStructure, 'the')]);
 
 		$options = [
-			[$url(['against' => NULL]), s("Tout le réseau"), $eStructureAgainst->empty()]
+			[$url(['against' => NULL]), $all, $eStructureAgainst->empty()]
 		];
 
 		foreach($cStructureFarm as $eStructureOption) {
@@ -175,7 +180,7 @@ class CompareUi {
 
 		}
 
-		$label = $eStructureAgainst->notEmpty() ? encode($eStructureAgainst['name']) : s("Tout le réseau");
+		$label = $eStructureAgainst->notEmpty() ? encode($eStructureAgainst['name']) : $all;
 
 		return $this->getDropdownFilter(s("Comparer à"), $label, TRUE, $options);
 
@@ -240,7 +245,7 @@ class CompareUi {
 		return \main\DesignUi::getFilter(s("Espèce comparée"), \main\OmniboxUi::get(
 			suggestions: $suggestions,
 			tokens: $tokens,
-			placeholder: s("Chercher une espèce...")
+			placeholder: s("Nom de l'espèce…")
 		), grow: TRUE);
 
 	}
@@ -274,7 +279,8 @@ class CompareUi {
 	 *
 	 * Dans un sous-groupe, le bloc offre la même sortie que ses voisins, les fermes et les
 	 * statistiques : la comparaison de tout le groupe, quand elle a une espèce à proposer et que le
-	 * lecteur peut y aller (`$hasCompareCommunity`, `CommunityAction::hasCompareCommunity()`).
+	 * lecteur peut y aller (`$hasCompareCommunity`, `CommunityAction::hasCompareCommunity()`). Quand
+	 * c'est le partage qui manque, l'administrateur d'un réseau a celle d'inviter ses fermes.
 	 */
 	public function getNoCultivation(\structure\Structure $eStructure, bool $hasSharing, int $structures = 0, \structure\Section $eSection = new \structure\Section(), bool $hasCompareCommunity = FALSE): string {
 
@@ -293,12 +299,18 @@ class CompareUi {
 			$h .= '<h3>'.$title.'</h3>';
 			$h .= '<p>'.$reason.'</p>';
 
+			$buttons = '';
+
 			if($hasCompareCommunity) {
+				$buttons .= '<a href="'.\structure\StructureUi::urlCommunityCompare($eStructure).'" class="btn btn-primary">'.s("Comparer les cultures de tout {the}", ['the' => \structure\StructureUi::getText($eStructure, 'the')]).'</a>';
+			}
 
-				$h .= '<div class="util-buttons">';
-					$h .= '<a href="'.\structure\StructureUi::urlCommunityCompare($eStructure).'" class="btn btn-primary">'.s("Comparer les cultures de tout {the}", ['the' => \structure\StructureUi::getText($eStructure, 'the')]).'</a>';
-				$h .= '</div>';
+			if($hasSharing === FALSE) {
+				$buttons .= \network\ProducerUi::getProductionInviteButton($eStructure, $structures, $hasCompareCommunity ? 'btn btn-outline-primary' : 'btn btn-primary');
+			}
 
+			if($buttons !== '') {
+				$h .= '<div class="util-buttons">'.$buttons.'</div>';
 			}
 
 		$h .= '</div>';
@@ -322,8 +334,8 @@ class CompareUi {
 			$section = '<b>'.encode($eSection['name']).'</b>';
 
 			return $hasSharing
-				? s("Aucune ferme partagée par les membres de {value} n'a de plan de culture sur les saisons disponibles.", $section)
-				: s("Aucune ferme partagée par les membres de {value} n'a accordé la lecture de sa production.", $section);
+				? s("Dans {value}, aucune des fermes partagées par les membres n'a de plan de culture sur les saisons disponibles.", $section)
+				: s("Dans {value}, aucune des fermes partagées par les membres n'a accordé la lecture de sa production.", $section);
 
 		}
 
@@ -346,7 +358,7 @@ class CompareUi {
 
 		return '<div class="util-block util-block-empty">'
 			.'<h3>'.s("Choisissez une ferme ou une espèce à comparer").'</h3>'
-			.'<p>'.s("La comparaison met en regard, pour les fermes du groupe, les semaines de semis et de plantation, les périodes de récolte prévues et obtenues, et les chiffres du plan de culture.").'</p>'
+			.'<p>'.s("Comparez le calendrier et les chiffres du plan de culture de chaque ferme.").'</p>'
 			.'</div>';
 
 	}
@@ -355,7 +367,7 @@ class CompareUi {
 
 		return '<div class="util-block util-block-empty">'
 			.'<h3>'.s("Rien à comparer sur {value}", encode($ePlant['name'])).'</h3>'
-			.'<p>'.s("Aucune des fermes de ce groupe n'a daté ses interventions pour cette espèce et cette saison.").'</p>'
+			.'<p>'.s("Aucune des fermes comparées ne cultive cette espèce cette saison.").'</p>'
 			.'</div>';
 
 	}
@@ -381,84 +393,97 @@ class CompareUi {
 	 */
 	protected static function getTimeline(\map\Configuration $eConfiguration, \Collection $cStructure, \Collection $cByStructure, int $season): string {
 
-		$uiCultivation = new CultivationUi();
-
 		[$startTs, $stopTs] = new PlaceUi()->getBounds($eConfiguration, $season);
 
-		// Aucun conteneur défilant, à aucune largeur : au bureau la frise tient dans sa colonne, et
-		// sous 768 px `compare.css` la ramène à la largeur de l'écran.
-		$h = '<div class="compare-plan series-item-planning-wrapper">';
+		$h = '';
 
-			// L'en-tête ne se colle pas : ce qui défile ici est le conteneur horizontal, pas la
-			// page, et un `position: sticky` y resterait sans effet visible.
-			$h .= '<div class="series-item-header series-item-header-not-sticky series-item-planning">';
+		foreach($cStructure as $eStructureFarm) {
 
-				$h .= '<div class="util-table-header"></div>';
+			$cCultivation = $cByStructure[$eStructureFarm['id']] ?? new \Collection();
 
-				$h .= '<div class="util-table-header series-item-planning-timeline">';
-					// `sparse` : nos vingt mois tombent dans la largeur qui reste à côté du rail des
-					// membres, soit 7,8 px la semaine quand le plan de culture en a 12 pour les
-					// mêmes semaines. Un numéro sur cinq suffit à se repérer, quatre-vingt-sept
-					// numéros collés ne se lisent pas du tout.
-					$h .= $uiCultivation->getListSeason($eConfiguration, $season, hasWeeks: TRUE, sparse: TRUE);
-				$h .= '</div>';
+			if($cCultivation->empty()) {
+				continue;
+			}
 
-			$h .= '</div>';
+			// La même ferme paraît deux fois sur l'écran, ici et dans le tableau : elle
+			// s'y présente de la même façon, logo compris et à la même taille.
+			$h .= '<div class="compare-timeline-group">';
+				$h .= self::getFarmLogo($eStructureFarm);
+				$h .= self::getFarmName($eStructureFarm, $season, cover: TRUE);
 
-			$h .= '<div class="series-item-body">';
-
-				// La grille est posée une fois pour tout le corps et non ligne par ligne : elle
-				// est en absolu sur lui, comme sur le plan de culture.
-				$h .= $uiCultivation->getListGrid($eConfiguration, $season, hasWeeks: TRUE);
-
-				foreach($cStructure as $eStructureFarm) {
-
-					$cCultivation = $cByStructure[$eStructureFarm['id']] ?? new \Collection();
-
-					if($cCultivation->empty()) {
-						continue;
-					}
-
-					// La même ferme paraît deux fois sur l'écran, ici et dans le tableau : elle
-					// s'y présente de la même façon, logo compris et à la même taille.
-					$h .= '<div class="compare-timeline-group">';
-						$h .= self::getFarmLogo($eStructureFarm);
-						$h .= self::getFarmName($eStructureFarm, $season, cover: TRUE);
-
-						if($eStructureFarm['canReadSeries']) {
-							$h .= self::getGroupChevron();
-						}
-
-					$h .= '</div>';
-
-					// ⚠️ Plus de rangs alternés : la grille passe derrière le tableau, donc tout
-					// fond opaque la masque. Les rayures cachaient la grille exactement sur les
-					// lignes qu'on lit contre elle, et la laissaient traverser les noms de ferme.
-					// Le plan de culture ne peint que ses lignes de titre, pour cette raison.
-					$h .= '<div>';
-
-					foreach($cCultivation as $eCultivation) {
-
-						$h .= '<div class="series-item series-item-planning">';
-
-							$name = encode($eCultivation['series']['name'] ?? '');
-
-							$h .= '<div class="series-item-planning-details compare-timeline-name">'.$name.'</div>';
-
-							$h .= '<div class="series-item-planning-timeline">';
-								$h .= self::getCultivationMarks($eCultivation, $startTs, $stopTs);
-							$h .= '</div>';
-
-						$h .= '</div>';
-
-					}
-
-					$h .= '</div>';
-
+				if($eStructureFarm['canReadSeries']) {
+					$h .= self::getGroupChevron();
 				}
 
 			$h .= '</div>';
 
+			// ⚠️ Plus de rangs alternés : la grille passe derrière le tableau, donc tout
+			// fond opaque la masque. Les rayures cachaient la grille exactement sur les
+			// lignes qu'on lit contre elle, et la laissaient traverser les noms de ferme.
+			// Le plan de culture ne peint que ses lignes de titre, pour cette raison.
+			$h .= '<div>';
+
+			foreach($cCultivation as $eCultivation) {
+				$h .= self::getFrameRow(encode($eCultivation['series']['name'] ?? ''), self::getCultivationMarks($eCultivation, $startTs, $stopTs));
+			}
+
+			$h .= '</div>';
+
+		}
+
+		return self::getFrame($eConfiguration, $season, $h);
+
+	}
+
+	/**
+	 * Le cadre d'une frise qui met des fermes en regard : la barre de saison, la grille et le corps que l'appelant
+	 * remplit de ses intertitres et de ses lignes (`getFrameRow()`). Trois écrans le partagent (décidé le 2026-12-16) :
+	 * la comparaison d'une espèce, celle d'une ferme et les séries de la bibliothèque d'un réseau
+	 * (`plant\CommunityUi::getNetworkSeries()`), et un cadre recopié dans chacun finirait par s'en écarter.
+	 *
+	 * Aucun conteneur défilant, à aucune largeur : au bureau la frise tient dans sa colonne, et sous 768 px
+	 * `compare.css` la ramène à la largeur de l'écran. L'en-tête ne se colle donc pas : ce qui défile est le conteneur
+	 * horizontal, pas la page, et un `position: sticky` y resterait sans effet visible.
+	 *
+	 * `sparse` : les vingt mois tombent dans la largeur qui reste à côté du rail des noms, soit 7,8 px la semaine quand
+	 * le plan de culture en a 12 pour les mêmes semaines. Un numéro sur cinq suffit à se repérer, quatre-vingt-sept
+	 * numéros collés ne se lisent pas du tout.
+	 *
+	 * La grille est posée une fois pour tout le corps et non ligne par ligne : elle est en absolu sur lui, comme sur le
+	 * plan de culture.
+	 */
+	public static function getFrame(\map\Configuration $eConfiguration, int $season, string $body, string $class = ''): string {
+
+		$uiCultivation = new CultivationUi();
+
+		$h = '<div class="compare-plan series-item-planning-wrapper'.($class === '' ? '' : ' '.$class).'">';
+
+			$h .= '<div class="series-item-header series-item-header-not-sticky series-item-planning">';
+				$h .= '<div class="util-table-header"></div>';
+				$h .= '<div class="util-table-header series-item-planning-timeline">';
+					$h .= $uiCultivation->getListSeason($eConfiguration, $season, hasWeeks: TRUE, sparse: TRUE);
+				$h .= '</div>';
+			$h .= '</div>';
+
+			$h .= '<div class="series-item-body">';
+				$h .= $uiCultivation->getListGrid($eConfiguration, $season, hasWeeks: TRUE);
+				$h .= $body;
+			$h .= '</div>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Une ligne du cadre : le nom, déjà encodé, puis la frise de la ligne.
+	 */
+	public static function getFrameRow(string $name, string $timeline, string $class = ''): string {
+
+		$h = '<div class="series-item series-item-planning'.($class === '' ? '' : ' '.$class).'">';
+			$h .= '<div class="series-item-planning-details compare-timeline-name">'.$name.'</div>';
+			$h .= '<div class="series-item-planning-timeline">'.$timeline.'</div>';
 		$h .= '</div>';
 
 		return $h;
@@ -488,6 +513,22 @@ class CompareUi {
 		// palette des quatre interventions, et qu'un trou dedans se lirait comme un oubli.
 		ACTION_RECOLTE => '#3076BD'
 	];
+
+	/**
+	 * La palette en actions, rangées par `fqn` comme `WorkSetting::getMainActions()` : ce que lit une frise ou une pastille
+	 * du plan de culture posée dans un écran qui met des fermes en regard (décidé le 2026-12-17).
+	 */
+	public static function getActions(): \Collection {
+
+		$cAction = new \Collection();
+
+		foreach(self::COLORS as $fqn => $color) {
+			$cAction[$fqn] = new \work\Action(['fqn' => $fqn, 'color' => $color]);
+		}
+
+		return $cAction;
+
+	}
 
 	/**
 	 * Les gestes d'une culture : le ruban de la culture, celui de la récolte, puis les pastilles.
@@ -670,8 +711,6 @@ class CompareUi {
 				.'</div>';
 		}
 
-		$uiCultivation = new CultivationUi();
-
 		[$startTs, $stopTs] = new PlaceUi()->getBounds($eConfiguration, $season);
 
 		// Face au réseau, les autres fermes sont servies mais repliées sous chaque espèce,
@@ -682,95 +721,75 @@ class CompareUi {
 		// la seconde ferme est l'objet même de la comparaison.
 		$fold = $eStructureAgainst->empty();
 
-		// `compare-plan-network` : au téléphone, la ferme de la ligne repliée est celle du filtre,
-		// et son nom n'a pas à se répéter sous chaque espèce.
-		$h = '<div class="compare-plan series-item-planning-wrapper'.($fold ? ' compare-plan-network' : '').'">';
+		$h = '';
 
-			$h .= '<div class="series-item-header series-item-header-not-sticky series-item-planning">';
-				$h .= '<div class="util-table-header"></div>';
-				$h .= '<div class="util-table-header series-item-planning-timeline">';
-					$h .= $uiCultivation->getListSeason($eConfiguration, $season, hasWeeks: TRUE, sparse: TRUE);
-				$h .= '</div>';
+		foreach($cPlant as $ePlant) {
+
+			$url = \structure\StructureUi::urlCommunityCompare($eStructure, $eSection).'?'.http_build_query(array_filter([
+				'season' => $season,
+				'farm' => $eStructureFarm['id'],
+				'against' => $eStructureAgainst->notEmpty() ? $eStructureAgainst['id'] : NULL,
+				'plant' => $ePlant['id']
+			], fn(?int $value) => $value !== NULL));
+
+			$h .= '<div class="compare-timeline-group">';
+				$h .= \plant\PlantUi::getVignette($ePlant, '2rem');
+				$h .= '<a href="'.$url.'" class="util-link-cover">'.encode($ePlant['name']).'</a>';
+				$h .= self::getGroupChevron();
 			$h .= '</div>';
 
-			$h .= '<div class="series-item-body">';
+			$h .= '<div class="compare-timeline-species">';
 
-				$h .= $uiCultivation->getListGrid($eConfiguration, $season, hasWeeks: TRUE);
+				$rest = 0;
 
-				foreach($cPlant as $ePlant) {
+				foreach($cStructure as $eStructureCompared) {
 
-					$url = \structure\StructureUi::urlCommunityCompare($eStructure, $eSection).'?'.http_build_query(array_filter([
-						'season' => $season,
-						'farm' => $eStructureFarm['id'],
-						'against' => $eStructureAgainst->notEmpty() ? $eStructureAgainst['id'] : NULL,
-						'plant' => $ePlant['id']
-					], fn(?int $value) => $value !== NULL));
+					$farm = $ePlant['farms'][$eStructureCompared['id']] ?? NULL;
 
-					$h .= '<div class="compare-timeline-group">';
-						$h .= \plant\PlantUi::getVignette($ePlant, '2rem');
-						$h .= '<a href="'.$url.'" class="util-link-cover">'.encode($ePlant['name']).'</a>';
-						$h .= self::getGroupChevron();
+					if($farm === NULL) {
+						continue;
+					}
+
+					$gestures = [];
+
+					if($farm['gesture'] !== NULL) {
+
+						$gesture = $farm['gesture'];
+
+						$letter = match($gesture['action']) {
+							ACTION_SEMIS_DIRECT, ACTION_SEMIS_PEPINIERE => s("S"),
+							ACTION_PLANTATION => s("P"),
+						};
+
+						$gestures[] = [$gesture['action'], $letter, $gesture['week'], $gesture['done']];
+
+					}
+
+					$name = encode($eStructureCompared['name']);
+
+					$folded = ($fold and $eStructureCompared->is($eStructureFarm) === FALSE);
+
+					if($folded) {
+						$rest++;
+					}
+
+					$h .= self::getFrameRow($name, self::getMarks($gestures, $farm['harvestExpected'], $farm['harvestDone'], $startTs, $stopTs), $folded ? 'compare-timeline-rest' : '');
+
+				}
+
+				if($rest > 0) {
+					$h .= '<div class="util-table-full compare-timeline-more">';
+						$h .= '<a data-action="series-compare-more">'.p("Voir l'autre ferme", "Voir les {value} autres fermes", $rest).'</a>';
 					$h .= '</div>';
-
-					$h .= '<div class="compare-timeline-species">';
-
-						$rest = 0;
-
-						foreach($cStructure as $eStructureCompared) {
-
-							$farm = $ePlant['farms'][$eStructureCompared['id']] ?? NULL;
-
-							if($farm === NULL) {
-								continue;
-							}
-
-							$gestures = [];
-
-							if($farm['gesture'] !== NULL) {
-
-								$gesture = $farm['gesture'];
-
-								$letter = match($gesture['action']) {
-									ACTION_SEMIS_DIRECT, ACTION_SEMIS_PEPINIERE => s("S"),
-									ACTION_PLANTATION => s("P"),
-								};
-
-								$gestures[] = [$gesture['action'], $letter, $gesture['week'], $gesture['done']];
-
-							}
-
-							$name = encode($eStructureCompared['name']);
-
-							$folded = ($fold and $eStructureCompared->is($eStructureFarm) === FALSE);
-
-							if($folded) {
-								$rest++;
-							}
-
-							$h .= '<div class="series-item series-item-planning'.($folded ? ' compare-timeline-rest' : '').'">';
-								$h .= '<div class="series-item-planning-details compare-timeline-name">'.$name.'</div>';
-								$h .= '<div class="series-item-planning-timeline">';
-									$h .= self::getMarks($gestures, $farm['harvestExpected'], $farm['harvestDone'], $startTs, $stopTs);
-								$h .= '</div>';
-							$h .= '</div>';
-
-						}
-
-						if($rest > 0) {
-							$h .= '<div class="util-table-full compare-timeline-more">';
-								$h .= '<a data-action="series-compare-more">'.p("Voir l'autre ferme", "Voir les {value} autres fermes", $rest).'</a>';
-							$h .= '</div>';
-						}
-
-					$h .= '</div>';
-
 				}
 
 			$h .= '</div>';
 
-		$h .= '</div>';
+		}
 
-		return $h;
+		// `compare-plan-network` : au téléphone, la ferme de la ligne repliée est celle du filtre,
+		// et son nom n'a pas à se répéter sous chaque espèce.
+		return self::getFrame($eConfiguration, $season, $h, $fold ? 'compare-plan-network' : '');
 
 	}
 
@@ -799,81 +818,82 @@ class CompareUi {
 		// portent une classe.
 		$h = '<h3 class="mt-2">'.s("Liste des cultures").'</h3>';
 
-		$h .= '<div class="util-overflow">';
+		$h .= '<table class="util-table-stack util-table-stack-equal util-table-stack-equal-head util-list-cards">';
 
-			// Sous 768 px, une culture devient un rang de util-list-cards : son nom et sa surface sur la
-			// première ligne, les cinq autres valeurs sous leur libellé, que `data-label` reprend de
-			// l'en-tête de colonne.
-			$h .= '<table class="tr-even util-list-cards util-list-cards-rows util-list-cards-end-top compare-figures">';
-
-				$h .= '<thead><tr>';
+			$h .= '<thead class="thead-sticky">';
+				// Au téléphone, les noms des valeurs de chaque carte, une fois au-dessus de toutes (util-table-stack-equal-head)
+				$h .= '<tr class="util-table-stack-head util-table-stack-card-only">';
+					$h .= '<th>'.s("Semis").'</th>';
+					$h .= '<th>'.s("Plantation").'</th>';
+					$h .= '<th>'.s("Densité").'</th>';
+					$h .= '<th>'.s("Objectif de rendement").'</th>';
+				$h .= '</tr>';
+				$h .= '<tr>';
 					$h .= '<th>'.s("Culture").'</th>';
 					$h .= '<th>'.s("Semis").'</th>';
 					$h .= '<th>'.s("Plantation").'</th>';
 					$h .= '<th class="text-end">'.s("Densité").'</th>';
 					$h .= '<th class="text-end">'.s("Écartement").'</th>';
-					$h .= '<th class="text-end">'.s("Rendement attendu").'</th>';
+					$h .= '<th class="text-end">'.s("Objectif de rendement").'</th>';
 					$h .= '<th class="text-end">'.s("Surface").'</th>';
-				$h .= '</tr></thead>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-				$h .= '<tbody>';
+			$h .= '<tbody>';
 
-					foreach($cStructure as $eStructureFarm) {
+				foreach($cStructure as $eStructureFarm) {
 
-						$cCultivation = $cByStructure[$eStructureFarm['id']] ?? new \Collection();
+					$cCultivation = $cByStructure[$eStructureFarm['id']] ?? new \Collection();
 
-						if($cCultivation->empty()) {
-							continue;
-						}
+					if($cCultivation->empty()) {
+						continue;
+					}
 
-						[$area, $yield] = self::getFarmTotals($cCultivation);
+					[$area, $yield, $unit] = self::getFarmTotals($cCultivation);
 
-						// ⚠️ `td-vertical-align-middle` : `table td` est en `vertical-align: baseline`
-						// (reboot.css:526), et le logo de 2,5 rem pousse la ligne de base de la
-						// première cellule sous les chiffres des deux dernières.
-						$h .= '<tr class="tr-title td-vertical-align-middle compare-figures-farm">';
+					// ⚠️ `td-vertical-align-middle` : `table td` est en `vertical-align: baseline`
+					// (reboot.css:526), et le logo de 2,5 rem pousse la ligne de base de la
+					// première cellule sous les chiffres des deux dernières.
+					$h .= '<tr class="tr-title util-table-stack-title-inline td-vertical-align-middle compare-figures-farm">';
 
-							$h .= '<td colspan="5">';
-								$h .= '<div class="compare-farm">';
-									$h .= self::getFarmLogo($eStructureFarm);
-									$h .= self::getFarmName($eStructureFarm, $season);
-								$h .= '</div>';
-							$h .= '</td>';
+						$h .= '<td colspan="5">';
+							$h .= '<div class="compare-farm">';
+								$h .= self::getFarmLogo($eStructureFarm);
+								$h .= self::getFarmName($eStructureFarm, $season);
+							$h .= '</div>';
+						$h .= '</td>';
 
-							$h .= '<td class="text-end" data-label="'.s("Rendement moyen").'">'.self::getFarmYield($yield).'</td>';
-							$h .= '<td class="text-end" data-label="'.s("Surface").'">'.self::getNumber($area, s("m²")).'</td>';
+						$h .= '<td class="text-end compare-figures-yield">'.self::getFarmYield($yield, $unit).'</td>';
+						$h .= '<td class="text-end">'.self::getNumber($area, s("m²")).'</td>';
 
+					$h .= '</tr>';
+
+					foreach($cCultivation as $eCultivation) {
+
+						$spacing = self::getSpacing($eCultivation);
+
+						$h .= '<tr>';
+
+							$h .= '<td><span class="util-list-subject">'.self::getCultivationName($eStructureFarm, $eCultivation).'</span></td>';
+
+							$h .= '<td data-label="'.s("Semis").'">'.self::getWeek($eCultivation['sowingWeek']).'</td>';
+							$h .= '<td data-label="'.s("Plantation").'">'.self::getWeek($eCultivation['plantingWeek']).'</td>';
+							// L'unité sans le mot : la colonne s'appelle DENSITÉ, et « plants »
+							// répété soixante fois allonge chaque cellule d'un tiers sans rien
+							// ajouter après la première ligne.
+							$h .= '<td class="text-end" data-label="'.s("Densité").'">'.self::getNumber($eCultivation['density'], s("/m²")).'</td>';
+							$h .= '<td class="text-end '.($spacing === NULL ? 'util-table-stack-table-only' : 'util-table-stack-below').'">'.($spacing ?? \util\TextUi::none()).'</td>';
+							$h .= '<td class="text-end" data-label="'.s("Objectif de rendement").'">'.self::getNumber($eCultivation['yieldExpected'], s("{unit} / m²", ['unit' => \product\UnitUi::getBasicList()[$eCultivation['mainUnit']]])).'</td>';
+							$h .= '<td class="text-end util-table-stack-action">'.self::getNumber($eCultivation['area'], s("m²")).'</td>';
 						$h .= '</tr>';
-
-						foreach($cCultivation as $eCultivation) {
-
-							$h .= '<tr class="util-list-row">';
-
-								$h .= '<td><span class="util-list-subject">'.self::getCultivationName($eStructureFarm, $eCultivation).'</span></td>';
-
-								$h .= '<td data-label="'.s("Semis").'">'.self::getWeek($eCultivation['sowingWeek']).'</td>';
-								$h .= '<td data-label="'.s("Plantation").'">'.self::getWeek($eCultivation['plantingWeek']).'</td>';
-								// L'unité sans le mot : la colonne s'appelle DENSITÉ, et « plants »
-								// répété soixante fois allonge chaque cellule d'un tiers sans rien
-								// ajouter après la première ligne.
-								$h .= '<td class="text-end" data-label="'.s("Densité").'">'.self::getNumber($eCultivation['density'], s("/m²")).'</td>';
-								$h .= '<td class="text-end" data-label="'.s("Écartement").'">'.self::getSpacing($eCultivation).'</td>';
-								$h .= '<td class="text-end" data-label="'.s("Rendement attendu").'">'.self::getNumber($eCultivation['yieldExpected'], s("kg/m²")).'</td>';
-								// Sans `data-label` : la surface reste la dernière cellule du rang, que
-								// util-list-cards-end-top remonte à côté du nom, et `compare.css` écrit son
-								// libellé devant elle. Six parts sous libellé ne tiendraient pas à 360 px.
-								$h .= '<td class="text-end" data-inline-label="'.s("Surface").'">'.self::getNumber($eCultivation['area'], s("m²")).'</td>';
-							$h .= '</tr>';
-
-						}
 
 					}
 
-				$h .= '</tbody>';
+				}
 
-			$h .= '</table>';
+			$h .= '</tbody>';
 
-		$h .= '</div>';
+		$h .= '</table>';
 
 		return $h;
 
@@ -884,7 +904,7 @@ class CompareUi {
 	 * que sous 768 px, où le lien du nom, en util-link-cover, couvre la tête entière : au bureau,
 	 * seul le nom est un lien.
 	 */
-	protected static function getGroupChevron(): string {
+	public static function getGroupChevron(): string {
 		return \Asset::icon('chevron-right', ['class' => 'compare-chevron']);
 	}
 
@@ -898,7 +918,7 @@ class CompareUi {
 	 * `$cover` sur la tête de la frise, que le lien couvre au téléphone ; jamais sur l'intertitre de
 	 * la liste, qui n'est pas un rang qui s'ouvre.
 	 */
-	protected static function getFarmName(\structure\Structure $eStructureFarm, int $season, bool $cover = FALSE): string {
+	public static function getFarmName(\structure\Structure $eStructureFarm, int $season, bool $cover = FALSE): string {
 
 		$name = encode($eStructureFarm['name']);
 
@@ -931,7 +951,7 @@ class CompareUi {
 	 * ⚠️ Le nom reste, il cesse seulement d'être un lien : un nom qui n'est pas un lien ne promet
 	 * rien ; un lien qui refuse ment.
 	 */
-	protected static function getCultivationName(\structure\Structure $eStructureFarm, Cultivation $eCultivation): string {
+	public static function getCultivationName(\structure\Structure $eStructureFarm, Cultivation $eCultivation): string {
 
 		$name = encode($eCultivation['series']['name'] ?? '');
 
@@ -955,12 +975,16 @@ class CompareUi {
 	 * ⚠️ La surface que la moyenne couvre reste le diviseur et ne sort plus d'ici : la cellule la
 	 * disait en atténué — « 1,56 kg/m² sur 231 m² » —, deux chiffres pour une valeur là où la
 	 * colonne d'à côté porte déjà le total.
+	 *
+	 * ⚠️ La moyenne n'existe que sur une seule unité de récolte : des kilos et des bottes au mètre
+	 * carré ne s'additionnent pas, et la moyenne des deux ne vaudrait aucune des deux.
 	 */
 	protected static function getFarmTotals(\Collection $cCultivation): array {
 
 		$area = 0.0;
 		$covered = 0.0;
 		$weighted = 0.0;
+		$units = [];
 
 		foreach($cCultivation as $eCultivation) {
 
@@ -971,18 +995,22 @@ class CompareUi {
 			if($eCultivation['area'] !== NULL and $eCultivation['yieldExpected'] !== NULL) {
 				$covered += $eCultivation['area'];
 				$weighted += $eCultivation['yieldExpected'] * $eCultivation['area'];
+				$units[$eCultivation['mainUnit']] = TRUE;
 			}
 
 		}
 
+		$single = (count($units) === 1);
+
 		return [
 			($area > 0) ? $area : NULL,
-			($covered > 0) ? $weighted / $covered : NULL
+			($covered > 0 and $single) ? $weighted / $covered : NULL,
+			$single ? array_key_first($units) : NULL
 		];
 
 	}
 
-	protected static function getFarmYield(?float $yield): string {
+	protected static function getFarmYield(?float $yield, ?string $unit): string {
 
 		if($yield === NULL) {
 			return \util\TextUi::none();
@@ -991,7 +1019,7 @@ class CompareUi {
 		// ⚠️ Deux décimales et non le format libre des autres cellules : celles-ci rendent une
 		// valeur saisie, celle-ci une division. Sans borne, une moyenne pondérée sort « 6,668 »,
 		// trois décimales que rien ne justifie sur un rendement.
-		return \util\TextUi::number($yield, 2).' <span class="util-annotation">'.s("kg/m²").'</span>';
+		return \util\TextUi::number($yield, 2).' <span class="util-annotation">'.s("{unit} / m²", ['unit' => \product\UnitUi::getBasicList()[$unit]]).'</span>';
 
 	}
 
@@ -1024,12 +1052,12 @@ class CompareUi {
 	}
 
 	/**
-	 * L'écartement, qui ne se lit pas de la même façon selon ce que la culture a choisi.
+	 * L'écartement, qui ne se lit pas de la même façon selon ce que la culture a choisi, ou NULL quand elle n'en a pas.
 	 */
-	protected static function getSpacing(Cultivation $eCultivation): string {
+	protected static function getSpacing(Cultivation $eCultivation): ?string {
 
 		if($eCultivation['distance'] === Cultivation::DENSITY) {
-			return \util\TextUi::none();
+			return NULL;
 		}
 
 		$parts = [];
@@ -1039,10 +1067,10 @@ class CompareUi {
 		}
 
 		if($eCultivation['plantSpacing'] !== NULL) {
-			$parts[] = s("{value} cm", \util\TextUi::number($eCultivation['plantSpacing'], NULL));
+			$parts[] = s("{value} cm sur le rang", \util\TextUi::number($eCultivation['plantSpacing'], NULL));
 		}
 
-		return ($parts === []) ? \util\TextUi::none() : implode(' · ', $parts);
+		return ($parts === []) ? NULL : implode(' · ', $parts);
 
 	}
 

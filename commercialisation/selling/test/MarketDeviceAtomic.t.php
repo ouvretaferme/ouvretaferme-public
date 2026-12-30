@@ -1,17 +1,19 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../base/structure/test/TriggerFixture.php';
+
 /**
  * Ce qu'un envoi d'appareil écrit tient ensemble ou pas du tout (chantier caisse, lots L1, L2a et L2b) : la vente,
  * ses lignes, ses règlements et l'avancée de l'appareil s'écrivent dans une seule transaction
  * (`MarketLib::createFromMarket()`), et un interblocage ne laisse ni ligne ni maillon, puis rend 409.
  *
- * Ce contrat ne se voit pas dans la transaction de décor des autres classes : elle tient lieu de celle qu'on
- * éprouve, et l'annulation emporte tout, `rollBack()` remettant la pile à zéro quel que soit l'étage. Chaque cas
- * rend donc d'abord la transaction de `setUp()`, encore vide, et écrit son décor pour de bon, comme
- * `securing\SignatureLock` : un marché, son produit et l'espèce de celui-ci, un appareil. Il les retire dans un
- * `finally`, avec ce que le cas a pu écrire, puis recompte que rien n'est resté. Les maillons que le cas signe restent :
- * une chaîne signée ne fait que s'allonger, et en retirer un pendant qu'une autre session la prolonge la romprait.
+ * Ce contrat ne se voit pas dans la transaction de décor des autres classes : un interblocage défait toute la
+ * transaction de la connexion, décor compris. Chaque cas rend donc d'abord la transaction de `setUp()`, encore vide,
+ * et écrit son décor pour de bon, comme `securing\SignatureLock` : un marché, son produit et l'espèce de celui-ci, un
+ * appareil. Il les retire dans un `finally`, avec ce que le cas a pu écrire, puis recompte que rien n'est resté. Les
+ * maillons que le cas signe restent : une chaine signée ne fait que s'allonger, et en retirer un pendant qu'une autre
+ * session la prolonge la romprait. Les numéros de document qu'il tire restent tirés, pour la même raison.
  *
  * L'échec vient de la base et non d'une couture du code : un déclencheur refuse l'écriture de cet appareil-là, et
  * de lui seul, pour ne pas gêner les sessions qui partagent la base de dev. Il lève soit une erreur ordinaire, soit
@@ -22,11 +24,20 @@ namespace selling;
  */
 class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 
+	use \structure\TriggerFixture;
+
 	const CLOSED_BY_TEST = TRUE;
+
+	// F1, la structure par défaut des tests, voit son compteur de documents tenu par leurs transactions : chaque vente
+	// validée ici les attendrait l'une après l'autre
+	const STRUCTURE = \structure\FixtureLib::F2;
 
 	const KEY = '5d8e2a41-9c3b-4f7e-a612-0b4c7d9e1f35';
 
 	const TRIGGER = 'zzMarketDeviceAtomicAi';
+
+	// Le temps, en secondes, laissé au second processus pour rendre le service une fois l'insertion arrêtée
+	const RETURN_WAIT = 30;
 
 	/**
 	 * Les chaînes que le décor peut allonger : celle des mises de côté, et celle des ventes, qu'une vente reçue pour de
@@ -41,6 +52,12 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 		return new SaleModel();
 	}
 
+	/**
+	 * Le compteur que tous les tests de la structure partagent. Une vente défaite ne laisse aucune ligne où lire qu'elle a
+	 * rendu son numéro, et celui de la vente suivante viendrait du même compteur : les cas le lisent donc ici. Le verrou
+	 * de `lockDecor()` en écarte les autres tests qui le prennent. Une vente numérotée qu'une personne, ou un test qui ne
+	 * le prend pas, valide sur la structure pendant le cas les fait rougir à tort.
+	 */
 	protected function getDocumentSales(): int {
 
 		return Configuration::model()
@@ -49,34 +66,12 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 
 	}
 
-	protected function getDocumentCustomers(): int {
-
-		return Configuration::model()
-			->whereStructure($this->eStructure)
-			->getValue('documentCustomers');
-
-	}
-
-	protected function getBase(): string {
-		return MarketDevice::model()->field(MarketDevice::model()->getDatabase());
-	}
-
 	/**
 	 * Un déclencheur qui joue `$signal` avant `$event` (INSERT ou UPDATE) sur la table de `$model`, celle des
 	 * appareils par défaut, pour la seule ligne qui vérifie `$condition`.
 	 */
 	protected function setTrigger(string $event, string $condition, string $signal, \ModuleModel $model = new MarketDeviceModel()): void {
-
-		$table = $model->field($model->getDatabase()).'.'.$model->field($model->getTable());
-
-		$this->dropTrigger();
-
-		MarketDevice::model()->pdo()->exec('CREATE TRIGGER '.$this->getBase().'.'.self::TRIGGER.' BEFORE '.$event.' ON '.$table.' FOR EACH ROW BEGIN IF '.$condition.' THEN '.$signal.'; END IF; END');
-
-	}
-
-	protected function dropTrigger(): void {
-		MarketDevice::model()->pdo()->exec('DROP TRIGGER IF EXISTS '.$this->getBase().'.'.self::TRIGGER);
+		$this->createTrigger($model, self::TRIGGER, $event, 'BEGIN IF '.$condition.' THEN '.$signal.'; END IF; END');
 	}
 
 	/**
@@ -86,12 +81,17 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 	protected function runOnDecor(bool $hasService, \Closure $case): void {
 
 		// Rien n'est encore écrit dans la transaction de setUp() : la rendre laisse la suite se valider pour de bon
-		$this->getTransactionModel()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
+
+		$this->lockDecor(fn() => $this->runOnLockedDecor($hasService, $case));
+
+	}
+
+	protected function runOnLockedDecor(bool $hasService, \Closure $case): void {
 
 		$this->cleanKilledDecors();
 
 		$documentSales = $this->getDocumentSales();
-		$documentCustomers = $this->getDocumentCustomers();
 		$market = NULL;
 		$sales = [];
 		$setAsides = [];
@@ -129,28 +129,36 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 
 			$case($eSaleMarket, $eMarketDevice, $documentSales);
 
+			$this->assertFalse(Sale::model()->inTransaction(), 'le cas rend la main sans transaction ouverte');
+
 		} finally {
 
-			$this->dropTrigger();
+			// Un produit fautif laisserait sa transaction ouverte : le déclencheur ne se retire pas sous elle, et le retrait
+			// du décor partirait avec elle
+			$this->getTransactionModel()->closeTestTransaction();
 
-			if($market !== NULL) {
-				[$sales, $setAsides] = $this->cleanDecor($market);
+			try {
+				$this->dropTrigger(MarketDevice::model(), self::TRIGGER);
+			} finally {
+
+				// Le déclencheur qu'une table tenue garde ne vise que ce décor, qui part donc sans l'attendre
+				if($market !== NULL) {
+					[$sales, $setAsides] = $this->cleanDecor($market);
+				}
+
+				$this->cleanTraces($apiLogLast);
+
+				// En dernier : le produit n'a besoin que du retrait des lignes qui le citent, et son échec ne doit pas priver
+				// le reste de son retrait
+				$this->cleanProducts();
+
 			}
-
-			$this->cleanTraces($apiLogLast);
-
-			ConfigurationLib::updateProperty($this->eStructure, 'documentSales', $documentSales);
-			ConfigurationLib::updateProperty($this->eStructure, 'documentCustomers', $documentCustomers);
-
-			// En dernier : le produit n'a besoin que du retrait des lignes qui le citent, et son échec ne doit pas priver
-			// le reste de son retrait
-			$this->cleanProducts();
 
 		}
 
 		$this->assertEquals(
-			['marché' => 0, 'ventes' => 0, 'articles' => 0, 'historique' => 0, 'appareils' => 0, 'déclencheur' => 0, 'alertes' => 0, 'mises de côté' => 0, 'numéros de document tirés' => 0, 'numéros de client tirés' => 0, 'notifications en file' => 0, 'journal de l\'API' => 0, 'maillons du marché' => 0, 'maillons signés hors du décor' => 0],
-			$this->countLeft($market, $sales, $setAsides, $documentSales, $documentCustomers, $apiLogLast, $signatureLast),
+			['marché' => 0, 'ventes' => 0, 'articles' => 0, 'historique' => 0, 'appareils' => 0, 'déclencheur' => 0, 'alertes' => 0, 'mises de côté' => 0, 'notifications en file' => 0, 'journal de l\'API' => 0, 'maillons du marché' => 0, 'maillons signés hors du décor' => 0],
+			$this->countLeft($market, $sales, $setAsides, $apiLogLast, $signatureLast),
 			'le décor validé par le cas est retiré en entier'
 		);
 
@@ -163,9 +171,9 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 	/**
 	 * Le décor d'un lancement tué avant la fin de son `finally` reste validé en base, et son service, écrit sans le
 	 * Lib, n'a pas de maillon : le contrôle de la chaîne des services de la structure le relève dans toutes les classes
-	 * qui le lancent. Un lancement concurrent tient son décor depuis moins d'une heure, que la borne épargne, comptée en
-	 * SQL sur l'horloge qui a daté l'appareil. Le décor se retrouve par son appareil, que `cleanDecor()` retire en
-	 * dernier : celui des cas `runOnDecor(FALSE, …)`, qui n'en écrivent pas, ne se retrouve pas.
+	 * qui le lancent. Sous le verrou de `lockDecor()`, aucun lancement en cours ne tient cet appareil : ce qui en reste se
+	 * retire sans attendre. Le décor se retrouve par son appareil, que `cleanDecor()` retire en dernier : celui des cas
+	 * `runOnDecor(FALSE, …)`, qui n'en écrivent pas, ne se retrouve pas.
 	 */
 	protected function cleanKilledDecors(): void {
 
@@ -173,7 +181,6 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 			->select(['market'])
 			->whereStructure($this->eStructure)
 			->whereKey(self::KEY)
-			->whereCreatedAt('<', new \Sql('NOW() - INTERVAL 1 HOUR'))
 			->getCollection();
 
 		foreach($cMarketDevice as $eMarketDevice) {
@@ -195,6 +202,7 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 
 	}
 
+	/** Le journal des routes que les cas appellent, depuis `$apiLogLast` : la base est partagée avec les autres sessions. */
 	protected function getApiLogs(int $apiLogLast): \api\LogModel {
 
 		return \api\Log::model()
@@ -258,9 +266,11 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 	/**
 	 * Ce que le cas a laissé en base : tout doit être à zéro en fin de méthode. Ses maillons restent, et seul se compte
 	 * celui qu'il a signé à tort : sur le marché, ou sur autre chose qu'une vente ou une mise de côté du décor. Ce
-	 * dernier compte prend aussi les maillons qu'une autre session signerait sur la même structure pendant le cas.
+	 * dernier compte prend toute la structure : le maillon d'une vente défaite cite un id que le décor n'a plus. Une
+	 * personne, ou un test qui ne prend pas le verrou, qui y signe une vente validée pendant le cas le fait donc rougir à
+	 * tort.
 	 */
-	protected function countLeft(int $market, array $sales, array $setAsides, int $documentSales, int $documentCustomers, int $apiLogLast, int $signatureLast): array {
+	protected function countLeft(int $market, array $sales, array $setAsides, int $apiLogLast, int $signatureLast): array {
 
 		return [
 			'marché' => Sale::model()->whereId($market)->count(),
@@ -271,8 +281,6 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 			'déclencheur' => (int)MarketDevice::model()->pdo()->query('SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_NAME = \''.self::TRIGGER.'\'')->fetchColumn(),
 			'alertes' => MarketDeviceAlert::model()->whereMarket($market)->count(),
 			'mises de côté' => MarketDeviceSetAside::model()->whereMarket($market)->count(),
-			'numéros de document tirés' => $this->getDocumentSales() - $documentSales,
-			'numéros de client tirés' => $this->getDocumentCustomers() - $documentCustomers,
 			'notifications en file' => \queue\Task::model()
 				->whereReference($this->eStructure['id'])
 				->whereAction(\notification\NotificationLib::getAction(NotificationLib::MARKET_DEVICE_SET_ASIDE))
@@ -316,7 +324,7 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 
 	/**
 	 * Un poste ouvert engage le marché : la vente créée sans clé y est refusée sous le verrou du marché, et défaite avec
-	 * son numéro de document. Ce refus rend la transaction entière, comme celui d'un marché clos, d'où le décor validé.
+	 * son numéro de document.
 	 */
 	public function testOnlineSaleIsRefusedOnceDeviceEngaged(): void {
 
@@ -622,44 +630,64 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 	}
 
 	/**
-	 * Envoie la vente 1 pendant qu'un second processus rend le service. Un déclencheur fait attendre l'insertion de
-	 * la vente, entre la lecture du service d'avant la transaction et sa lecture verrouillante : le second processus
-	 * guette cette attente sur la connexion de ce test, rend le service et valide, ce qu'un déclencheur seul ne
-	 * saurait faire, le rollBack() de la vente défaisant tout ce qu'il écrit dans la même transaction.
+	 * Envoie la vente 1 pendant qu'un second processus rend le service. Un déclencheur arrête l'insertion de la vente, entre
+	 * la lecture du service d'avant la transaction et sa lecture verrouillante, sur un verrou nommé que tient le second
+	 * processus. Celui-ci guette cette attente sur la connexion de ce test, rend le service, valide, puis rend le verrou,
+	 * ce qu'un déclencheur seul ne saurait faire, le rollBack() de la vente défaisant tout ce qu'il écrit dans la même
+	 * transaction.
+	 *
+	 * Le temps que prend l'envoi, qu'un poste chargé allonge, n'est borné nulle part : le second processus guette tant que
+	 * la connexion de ce test est ouverte, et le cas l'arrête une fois l'envoi fini. L'insertion, elle, n'attend que
+	 * `self::RETURN_WAIT` secondes : un service que personne ne rend la laisse repartir, et le cas rougit.
 	 */
 	protected function sendWhileTheServiceIsReturned(Sale $eSaleMarket, MarketDevice $eMarketDevice, string $case): Sale {
 
 		$connection = (int)MarketDevice::model()->pdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
+		$lock = self::TRIGGER.'-'.$connection;
 
-		$this->setTrigger('INSERT', 'NEW.marketDevice = '.(int)$eMarketDevice['id'], 'SET @'.self::TRIGGER.' = SLEEP(3)', new SaleModel());
+		$this->setTrigger('INSERT', 'NEW.marketDevice = '.(int)$eMarketDevice['id'], 'SET @'.self::TRIGGER.' = IF(GET_LOCK(\''.$lock.'\', '.self::RETURN_WAIT.') = 1, RELEASE_LOCK(\''.$lock.'\'), NULL)', new SaleModel());
 
 		// Écrit sans le Lib : le rendu signe, et un maillon ne se retire pas d'une chaîne sans la rompre pour la
 		// suite. Seul compte ici que le rendu soit validé pendant l'attente, et build() n'aurait rien à refuser
-		$code = 'fwrite(STDOUT, "ready\n");
-			$deadline = microtime(TRUE) + 20;
-			while(microtime(TRUE) < $deadline and \selling\MarketDevice::model()->pdo()->query("SELECT STATE FROM information_schema.PROCESSLIST WHERE ID = '.$connection.'")->fetchColumn() !== "User sleep") {
+		$code = '$pdo = \selling\MarketDevice::model()->pdo();
+			fwrite(STDOUT, (int)$pdo->query("SELECT GET_LOCK(\''.$lock.'\', 0)")->fetchColumn() === 1 ? "ready\n" : "locked\n");
+			do {
 				usleep(10000);
-			}
-			if(microtime(TRUE) < $deadline) {
+				$state = $pdo->query("SELECT STATE FROM information_schema.PROCESSLIST WHERE ID = '.$connection.'")->fetchColumn();
+			} while($state !== FALSE and $state !== "User lock");
+			if($state === "User lock") {
 				\selling\MarketDevice::model()->update(new \selling\MarketDevice(["id" => '.(int)$eMarketDevice['id'].']), ["status" => \selling\MarketDevice::RETURNED, "returnedAt" => new \Sql("NOW()")]);
 				fwrite(STDOUT, "returned\n");
+				$pdo->query("SELECT RELEASE_LOCK(\''.$lock.'\')");
 			}';
 
-		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, '-r', $code], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+		// Un fichier pour les erreurs : un tube plein arrêterait le programme pendant que le test lit sa sortie
+		$file = tmpfile();
+		$process = proc_open([PHP_BINARY, LIME_DIRECTORY.'/framework/lime.php', '-e', LIME_ENV, '-r', $code], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => $file], $pipes);
 
-		$ready = fgets($pipes[1]);
+		try {
 
-		$this->assertEquals("ready\n", $ready, $case.' : le second processus démarre');
+			$ready = fgets($pipes[1]);
 
-		$eSale = $this->sendFromDevice($eSaleMarket, $this->getInput(1));
+			$this->assertEquals("ready\n", $ready, $case.' : le second processus démarre');
 
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
+			$eSale = $this->sendFromDevice($eSaleMarket, $this->getInput(1));
 
-		fclose($pipes[1]);
-		fclose($pipes[2]);
+		} finally {
 
-		proc_close($process);
+			// Quand l'insertion est repartie sur le verrou qu'il a rendu, il a déjà tout écrit : rien de ce qui se lit n'est
+			// coupé. Sinon il guette encore, et rien d'autre ne l'arrêterait avant la fin de ce test
+			proc_terminate($process);
+
+			$output = stream_get_contents($pipes[1]);
+
+			fclose($pipes[1]);
+			proc_close($process);
+
+			rewind($file);
+			$errors = stream_get_contents($file);
+
+		}
 
 		$this->assertEquals("returned\n", $output, $case.' : le service est rendu pendant l\'attente de l\'insertion, et pas avant '.$errors);
 
@@ -1017,7 +1045,6 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 				$this->assertEquals(1, $this->getDocumentSales() - $documentSales, 'seul le marché a tiré un numéro de document');
 
 			} finally {
-				$this->dropTrigger();
 				$this->deleteNotPaidKey($notPaidKey);
 				CustomerLib::delete($eCustomer);
 			}
@@ -1155,38 +1182,25 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 	}
 
 	/**
-	 * C3 : seul un interblocage rend 409, en \DeadLockException d'une écriture ou en \PDOException de code 1213 d'une
-	 * lecture verrouillante. La transaction ouverte est rendue, ici celle de `setUp()`. Une autre \PDOException n'est
-	 * pas un interblocage et passe telle quelle, sans rien rendre.
+	 * C3 : seul un interblocage rend 409. La transaction de l'écriture, que le cas ouvre, est rendue. L'attente dépassée
+	 * d'une lecture verrouillante, une \PDOException, n'est pas un interblocage et passe telle quelle, sans rien rendre.
 	 */
 	public function testDeadlockExceptionAnswers409(): void {
 		$this->assertRetry(new \DeadLockException('Deadlock found when trying to get lock'), TRUE);
 	}
 
-	public function testPdoExceptionOfADeadlockAnswers409(): void {
-
-		$exception = new \PDOException('Deadlock found when trying to get lock');
-		$exception->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
-
-		$this->assertRetry($exception, TRUE);
-
-	}
-
-	public function testOtherPdoExceptionIsNotCaught(): void {
+	public function testPdoExceptionIsNotCaught(): void {
 
 		$exception = new \PDOException('Lock wait timeout exceeded');
 		$exception->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded'];
 
 		$this->assertRetry($exception, FALSE);
 
-		// La transaction de setUp() est restée ouverte : le test la rend lui-même, n'ayant rien écrit
-		$this->getTransactionModel()->rollBack();
-
 	}
 
 	protected function assertRetry(\Throwable $exception, bool $isDeadlock): void {
 
-		$this->assertTrue(MarketDevice::model()->inTransaction(), 'la transaction de setUp() tient lieu de celle de l\'écriture');
+		MarketDevice::model()->beginTransaction();
 
 		$fw = new \FailWatch();
 
@@ -1201,12 +1215,13 @@ class MarketDeviceAtomicTest extends MarketDeviceFixtureTest {
 		if($isDeadlock) {
 			$this->assertTrue($caught instanceof \ApiException and $caught->getStatusCode() === 409, $caught === NULL ? 'rien n\'est levé' : get_class($caught));
 			$this->assertEquals('market_device_retry', $caught?->getCode());
-			$this->assertFalse(MarketDevice::model()->inTransaction(), 'la pile est rendue');
+			$this->assertFalse(MarketDevice::model()->inCallerTransaction(), 'la pile est rendue');
 			$this->assertTrue($fw->has('MarketDevice::retry'), 'le Lib pose le refus que la session reçoit et que l\'API traduit');
 		} else {
 			$this->assertTrue($caught === $exception, 'l\'exception passe telle quelle');
 			$this->assertTrue($fw->ok(), 'sans refus');
-			$this->assertTrue(MarketDevice::model()->inTransaction(), 'rien n\'est rendu');
+			$this->assertTrue(MarketDevice::model()->inCallerTransaction(), 'rien n\'est rendu');
+			MarketDevice::model()->rollBack();
 		}
 
 	}

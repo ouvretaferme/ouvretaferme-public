@@ -3,6 +3,9 @@ namespace invoicing;
 
 class Line extends LineElement {
 
+	/** Sépare le numéro du document de son rang (`getIdentifierByRank()`) : XML 1.0 interdit ce caractère, aucun document ne l'écrit. */
+	const RANK_SEPARATOR = "\x1F";
+
 	public static function properties(\PropertyList $l): void {
 
 		// Un compte que le plan de la structure n'a pas encore se choisit aussi, depuis la proposition d'une nature :
@@ -137,6 +140,75 @@ class Line extends LineElement {
 
 	}
 
+	/**
+	 * La quantité facturée, dans l'unité de la ligne : celle que l'émetteur a écrite (BT-129), ou le nombre de colis
+	 * multiplié par leur contenu quand la ligne compte des colis (`isPackaged()`).
+	 */
+	public function getQuantity(): ?float {
+
+		return $this->isPackaged() ? round($this['number'] * $this['packaging'], 4) : $this['number'];
+
+	}
+
+	/**
+	 * Le nombre d'unités auquel le prix unitaire s'applique (BT-149) : 27,48 € pour 100 donne 100.
+	 *
+	 * Il vaut 1 quand la ligne compte des colis (`isPackaged()`), et quand quantité × prix fait déjà le montant :
+	 * certains logiciels remplissent BT-149 sans en tenir compte dans leur prix.
+	 */
+	public function getPriceBase(): float {
+
+		if(
+			$this->hasPriceBase() === FALSE or
+			$this->isPackaged() or
+			($this->isAmountOf($this['number'] / $this['packaging']) === FALSE and $this->isAmountOf($this['number']))
+		) {
+			return 1.0;
+		}
+
+		return $this['packaging'];
+
+	}
+
+	/**
+	 * La ligne compte-t-elle des colis ? Des factures de Ouvretaferme écrivent le nombre de colis en quantité (BT-129)
+	 * et le contenu d'un colis en BT-149, alors que la norme divise le prix par BT-149. Une facture émise garde son
+	 * écriture, et seul le montant distingue ces lignes de celles qui suivent la norme.
+	 *
+	 * Une ligne gratuite vérifie les deux lectures : elle est lue selon la norme.
+	 */
+	public function isPackaged(): bool {
+
+		return (
+			$this->hasPriceBase() and
+			$this->isAmountOf($this['number'] * $this['packaging']) and
+			$this->isAmountOf($this['number'] / $this['packaging']) === FALSE
+		);
+
+	}
+
+	private function hasPriceBase(): bool {
+
+		$this->expects(['number', 'packaging', 'unitPriceExcludingVat', 'netPriceExcludingVat']);
+
+		return (
+			$this['packaging'] !== NULL and
+			$this['packaging'] > 0 and
+			$this['packaging'] !== 1.0 and
+			$this['number'] !== NULL and
+			$this['unitPriceExcludingVat'] !== NULL and
+			$this['netPriceExcludingVat'] !== NULL
+		);
+
+	}
+
+	/** Le montant de la ligne est-il cette quantité au prix unitaire, que l'émetteur a pu arrondir au centime ? */
+	private function isAmountOf(float $quantity): bool {
+
+		return (abs($quantity * $this['unitPriceExcludingVat'] - $this['netPriceExcludingVat']) <= abs($quantity) * 0.005 + 0.01);
+
+	}
+
 	public function getAccountNumber(): ?string {
 
 		if($this['accountNumber']) {
@@ -224,6 +296,23 @@ class Line extends LineElement {
 	}
 
 	/**
+	 * L'identifiant sous lequel la ligne s'enregistre. Un document peut donner le même numéro (BT-126) à plusieurs lignes,
+	 * que l'index unique refuserait : la première posée garde le numéro, les suivantes y ajoutent leur rang.
+	 */
+	public static function getIdentifierByRank(string $identifier, int $rank): string {
+		return ($rank === 1) ? $identifier : $identifier.self::RANK_SEPARATOR.$rank;
+	}
+
+	/** Le numéro de la ligne tel que le document l'écrit (BT-126), sans le rang de `getIdentifierByRank()`. */
+	public function getDocumentIdentifier(): string {
+
+		$this->expects(['identifier']);
+
+		return explode(self::RANK_SEPARATOR, $this['identifier'], 2)[0];
+
+	}
+
+	/**
 	 * L'identifiant de l'article que dit BT-126. La finale d'un abonnement porte une ligne par produit et par livraison,
 	 * numérotée `<article>-<produit>-<position>` (`\pass\PassLib::getInvoiceLines()`) ; toute autre ligne de Ouvretaferme
 	 * porte l'article seul. Une facture d'un autre logiciel peut suivre la même forme : c'est à l'appelant de vérifier que
@@ -231,13 +320,13 @@ class Line extends LineElement {
 	 */
 	public function getItemIdentifier(): string {
 
-		$this->expects(['identifier']);
+		$identifier = $this->getDocumentIdentifier();
 
-		if(preg_match('/^([0-9]+)-[0-9]+-[0-9]+$/', (string)$this['identifier'], $matches) === 1) {
+		if(preg_match('/^([0-9]+)-[0-9]+-[0-9]+$/', $identifier, $matches) === 1) {
 			return $matches[1];
 		}
 
-		return (string)$this['identifier'];
+		return $identifier;
 
 	}
 
@@ -247,9 +336,7 @@ class Line extends LineElement {
 	 */
 	public function getItemRank(): ?int {
 
-		$this->expects(['identifier']);
-
-		if(preg_match('/^[0-9]+-([0-9]+)-[0-9]+$/', (string)$this['identifier'], $matches) === 1) {
+		if(preg_match('/^[0-9]+-([0-9]+)-[0-9]+$/', $this->getDocumentIdentifier(), $matches) === 1) {
 			return (int)$matches[1];
 		}
 

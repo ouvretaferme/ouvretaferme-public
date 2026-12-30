@@ -16,6 +16,8 @@ namespace journal;
  * porte un `id` connu est modifiée, une ligne sans `id` est créée. C'est ce que fait déjà le
  * formulaire de l'écran (`PatternLib::syncLines()`), et c'est le seul ordre qui garde la ventilation
  * cohérente, puisqu'elle ne se juge qu'au complet. `thirdPartiesList` se remplace de la même façon.
+ * Une ligne mal écrite ou un `id` que la trame ne porte pas refuse donc l'envoi (`validateLines()`) :
+ * passée sous silence, elle ferait supprimer celle que le client voulait garder.
  *
  * Les deux s'écrivent sous ces noms-là et se lisent sous `lines` et `thirdParties`, comme une vente
  * s'écrit avec `productsList` et se lit par ses articles : ce sont des propriétés virtuelles, que le
@@ -116,15 +118,16 @@ class Pattern_0_1betaApi extends \ModuleApi {
 			$body = $this->convertProperties($data, $properties, $l);
 
 			// Le refus d'une clé absente est déjà levé ci-dessus, mais `convertProperties()` ne lève pas :
-			// la conversion s'exécute donc sur un corps qui peut ne pas porter la clé, et sur n'importe
-			// quelle valeur, le corps étant du JSON arbitraire. Les deux conversions rendent alors des
-			// tableaux vides, que les deux Libs lisent comme « aucune ligne » et « aucun tiers ».
+			// la conversion s'exécute donc sur un corps qui peut ne pas porter la clé, lue alors comme une
+			// liste vide, et sur n'importe quelle valeur, le corps étant du JSON arbitraire. Les
+			// identifiants passent tels que reçus, `Pattern::properties()` les juge (étapes `ids`).
 			if(in_array('linesList', $properties)) {
+				$this->validateLines($data);
 				$body += self::getLinesInput($body['linesList'] ?? []);
 			}
 
 			if(in_array('thirdPartiesList', $properties)) {
-				$body += self::getThirdPartiesInput($body['thirdPartiesList'] ?? []);
+				$body['thirdParty'] = $body['thirdPartiesList'] ?? [];
 			}
 
 			$data->e->build($properties, $body, $l);
@@ -133,13 +136,32 @@ class Pattern_0_1betaApi extends \ModuleApi {
 
 	}
 
-	private static function getThirdPartiesInput(mixed $thirdParties): array {
+	/**
+	 * Chaque entrée de `linesList` est une ligne lisible, et son `id` celui d'une ligne de la trame. Une valeur qui
+	 * n'est pas une liste n'a aucune ligne, et `PatternLib::checkLines()` la refuse.
+	 */
+	private function validateLines(\ApiData $data): void {
 
-		if(is_array($thirdParties) === FALSE) {
-			return ['thirdParty' => []];
+		$lines = $data->body['linesList'] ?? NULL;
+
+		if(is_array($lines) === FALSE) {
+			return;
 		}
 
-		return ['thirdParty' => array_values(array_filter($thirdParties, is_scalar(...)))];
+		$position = array_find_key($lines, fn(mixed $line): bool => is_array($line) === FALSE);
+
+		if($position !== NULL) {
+
+			$fw = new \FailWatch();
+
+			// La position est écrite par le client quand il envoie un objet au lieu d'une liste
+			Pattern::fail('linesList.object', [\ApiException::getExcerpt('linesList['.$position.']')]);
+
+			throw new \ResourceApiException($fw);
+
+		}
+
+		$this->validateBodyList($data, 'linesList', PatternLib::getLines($data->e)->getIds(), Pattern::class);
 
 	}
 
@@ -159,12 +181,8 @@ class Pattern_0_1betaApi extends \ModuleApi {
 
 		foreach($lines as $line) {
 
-			if(is_array($line) === FALSE) {
-				continue;
-			}
-
-			// Une ligne neuve se désigne par 0, comme le fait le formulaire : `buildFromInput()` cherche
-			// l'identifiant parmi les lignes existantes et fabrique une ligne quand il n'y est pas.
+			// Une ligne neuve se désigne par 0 : `buildFromInput()` cherche l'identifiant parmi les lignes existantes
+			// et fabrique une ligne quand il n'y est pas.
 			$input['lineId'][$index] = $line['id'] ?? 0;
 
 			foreach(self::LINE_PROPERTIES as $property) {

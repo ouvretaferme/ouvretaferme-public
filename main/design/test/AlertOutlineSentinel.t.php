@@ -64,6 +64,7 @@ class AlertOutlineSentinelTest extends \dev\SentinelTest {
 		'main/design/ui/Design.u.php:actionCards' => "contour du ton sous le tampon d'une carte à geste, qui reprend le rouge de la carte",
 		'main/design/ui/Design.u.php:buttonsUsage' => "énoncé de la convention, qui nomme la classe du geste qui dit Supprimer en toutes lettres et la passe en argument à sa démonstration",
 		'main/design/ui/Design.u.php:dragFormRows' => self::REMOVE_ROW,
+		'main/design/ui/Design.u.php:gesturesBar' => "démonstration du contour rouge dans la barre de boutons, qui le nomme et le pose sur un « Supprimer » confirmé, dont le libellé suit une icône",
 		'main/design/ui/Design.u.php:onboarding' => self::REMOVE_ROW,
 		'main/learning/ui/CourseStart.u.php:getLessonRow' => self::REMOVE_ROW,
 		'main/learning/ui/DateSequence.u.php:getRow' => self::REMOVE_ROW,
@@ -72,6 +73,8 @@ class AlertOutlineSentinelTest extends \dev\SentinelTest {
 		'main/learning/ui/Question.u.php:getChoice' => self::REMOVE_ROW,
 		'crop/series/ui/Series.u.php:getDuplicateRemove' => self::REMOVE_ROW,
 		'production/toolbox/ui/CompositionStart.u.php:getFormula' => self::REMOVE_ROW,
+		'production/trial/ui/Criterion.u.php:getChoice' => self::REMOVE_ROW,
+		'production/trial/ui/Funder.u.php:getRow' => self::REMOVE_ROW,
 	];
 
 	public function init() {

@@ -66,6 +66,32 @@ class AdminLogTest extends \Test {
 
 	}
 
+	/**
+	 * Le lien privé d'une inscription ou d'une réponse porte sa clé dans son chemin, et ce journal se garde un an.
+	 */
+	public function testAKeyStaysOutOfTheLine(): void {
+
+		$eUser = new User(['id' => self::ADMIN_ID]);
+		$key = bin2hex(random_bytes(15));
+
+		$eAdminLog = AdminLogLib::preparePathEntry($eUser, '/zz/inscription/'.$key, 'GET', [$key => '', 'next' => '/zz/'.$key, 'ids' => ['12', $key]], []);
+
+		$this->assertEquals('/zz/inscription/'.\dev\ErrorPhpLib::HIDDEN_VALUE, $eAdminLog['request'], 'l\'adresse se lit jusqu\'à la clé');
+		$this->assertEquals([
+			\dev\ErrorPhpLib::HIDDEN_VALUE => '',
+			'next' => '/zz/'.\dev\ErrorPhpLib::HIDDEN_VALUE,
+			'ids' => ['12', \dev\ErrorPhpLib::HIDDEN_VALUE],
+		], $eAdminLog['parameters'], 'un nom, une valeur et une liste perdent la clé, le reste se lit');
+
+		$range = AdminLog::model()->getPropertyRange('request')[1];
+		$path = '/'.str_repeat('z', $range - 21).'/';
+
+		$eAdminLog = AdminLogLib::preparePathEntry($eUser, $path.$key, 'GET', [], []);
+
+		$this->assertEquals($path.\dev\ErrorPhpLib::HIDDEN_VALUE, $eAdminLog['request'], 'la clé est masquée avant la coupe, qui en laisserait dix-neuf caractères');
+
+	}
+
 	public function testSearch(): void {
 
 		$this->createEntries();
@@ -114,6 +140,12 @@ class AdminLogTest extends \Test {
 
 		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'structure/admin/index', 'index', 'GET', ['id' => '6436'], []);
 		$this->assertEquals([AdminLogLib::TARGET_STRUCTURE, 6436], AdminLogLib::getTarget($eAdminLog));
+
+		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'structure/admin/index', 'index', 'GET', ['id' => '#161138'], []);
+		$this->assertEquals([AdminLogLib::TARGET_STRUCTURE, 161138], AdminLogLib::getTarget($eAdminLog), 'un numéro recopié avec son dièse');
+
+		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'structure/admin/index', 'index', 'GET', ['userId' => '#12'], []);
+		$this->assertEquals([AdminLogLib::TARGET_USER, 12], AdminLogLib::getTarget($eAdminLog), 'le même pour un utilisateur');
 
 		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'dev/admin/index', 'doStatus', 'POST', [], ['id' => '146819']);
 		$this->assertEquals([AdminLogLib::TARGET_ERROR, 146819], AdminLogLib::getTarget($eAdminLog));
@@ -222,8 +254,16 @@ class AdminLogTest extends \Test {
 		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'user/log', 'doLoginExternal', 'POST', [], ['user' => (string)self::TARGET_ID]);
 		$this->assertEquals(self::TARGET_ID, $eAdminLog['userExternal']['id']);
 
-		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'user/log', 'doLoginExternal', 'POST', [], ['user' => 'abc']);
-		$this->assertTrue($eAdminLog['userExternal']->empty());
+		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'user/log', 'doLoginExternal', 'POST', [], ['user' => '#'.self::TARGET_ID]);
+		$this->assertEquals(self::TARGET_ID, $eAdminLog['userExternal']['id'] ?? NULL, 'un numéro recopié avec son dièse');
+
+		foreach(['abc', '12.5', '1e3', ''] as $user) {
+			$eAdminLog = AdminLogLib::prepareEntry($eUser, 'user/log', 'doLoginExternal', 'POST', [], ['user' => $user]);
+			$this->assertTrue($eAdminLog['userExternal']->empty(), '« '.$user.' » ne désigne aucun compte');
+		}
+
+		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'user/log', 'doLoginExternal', 'POST', [], []);
+		$this->assertTrue($eAdminLog['userExternal']->empty(), 'aucun compte posté');
 
 		$eAdminLog = AdminLogLib::prepareEntry($eUser, 'user/admin/ban', 'do', 'POST', [], ['user' => (string)self::TARGET_ID]);
 		$this->assertTrue($eAdminLog['userExternal']->empty());

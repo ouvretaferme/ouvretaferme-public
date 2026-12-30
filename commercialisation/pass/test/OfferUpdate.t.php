@@ -2,13 +2,15 @@
 namespace pass;
 
 /**
- * « Modifier l'abonnement » et « Archiver » depuis la console (lot S2-9e), par les routes que le navigateur appelle :
+ * « Modifier l'offre » et « Archiver » (lot S2-9e), par les routes que le navigateur appelle :
  *
  * - les livraisons (forme, nombre, rythme, dates) changent tant qu'aucun abonnement de l'offre n'a été souscrit,
  *   résilié compris, et un envoi forgé ne les change plus ensuite ;
  * - renommer l'offre renomme son produit d'abonnement, et les ventes et avoirs déjà émis gardent leur nom ;
- * - une offre archivée ne se renouvelle pas, se réactive tant qu'un abonné peut y démarrer, et reste dans la console
- *   avec ses abonnés en cours ; une date fermée qui ne porte plus que des livraisons à annuler n'a pas de tuile.
+ * - les bornes de la première livraison se lisent avec les mêmes mots avant et après le premier abonné, et la fiche de
+ *   l'offre dit le choix qu'elles laissent ;
+ * - une offre archivée ne se renouvelle pas, se réactive tant qu'un abonné peut y démarrer, et reste parmi les
+ *   offres en cours tant qu'elle a des abonnés ; une date fermée garde sa ligne pour une livraison à annuler.
  *
  * L'horloge est le dimanche 29 novembre 2026.
  *
@@ -18,13 +20,21 @@ class OfferUpdateTest extends PassFixtureTest {
 
 	const TODAY = '2026-11-29';
 
+	// Ordre des verrous : la création du client avant celle de l'offre, sans quoi deux tests s'interbloquent
+	public function setUp(): void {
+
+		parent::setUp();
+		$this->getCustomer();
+
+	}
+
 	public function testDeliveriesWithoutPass(): void {
 
 		$this->setClock(self::TODAY);
 
 		$eOffer = $this->createOffer();
 
-		$this->assertEquals(['name', 'type', 'deliveries', 'frequency', 'weekday', 'dates', 'startsStartAt', 'startsEndAt', 'startsDelay', 'price', 'paymentMode', 'shops'], $this->getPanelProperties($eOffer), 'le panneau ouvre les livraisons et le mode de règlement');
+		$this->assertEquals(['name', 'description', 'type', 'deliveries', 'frequency', 'weekday', 'dates', 'startsStartAt', 'startsEndAt', 'startsDelay', 'price', 'paymentMode', 'payments', 'shops'], $this->getPanelProperties($eOffer), 'le panneau ouvre les livraisons et le mode de règlement');
 
 		$action = $this->postUpdate($eOffer, [
 			'name' => 'Panier renommé',
@@ -155,7 +165,7 @@ class OfferUpdateTest extends PassFixtureTest {
 		$action = $this->runOpen(fn() => $this->runPage('pass/offer', 'addProduct', 'POST', ['structure' => (string)$this->eStructure['id'], 'product' => (string)$eProduct['id']]));
 		$this->assertFalse($action instanceof \ViewAction, 'le tunnel reste fermé : '.get_class($action));
 
-		$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \ReloadAction);
+		$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \RedirectAction);
 		$action = $this->runOpen(fn() => $this->runPage('pass/offer', 'addProduct', 'POST', $input + ['product' => (string)$eProduct['id']]));
 		$this->assertFalse($action instanceof \ViewAction, 'une offre archivée reste fermée : '.get_class($action));
 
@@ -169,6 +179,74 @@ class OfferUpdateTest extends PassFixtureTest {
 		$this->subscribe($eOffer);
 
 		$this->assertDeliveriesFrozen($eOffer, 'un abonné en cours');
+
+	}
+
+	// Une fois souscrite, l'offre garde ses livraisons, et la première livraison qu'on y règle est celle des abonnés à venir
+	public function testStartsNamedWithPass(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer();
+
+		$isNamed = fn() => str_contains($this->renderPanel('pass/offer', 'update', ['id' => (string)$eOffer['id']]), s("Première livraison des prochains abonnés"));
+
+		$this->assertFalse($isNamed(), 'témoin : sans abonné, « Première livraison »');
+
+		$this->subscribe($eOffer);
+
+		$this->assertTrue($isNamed(), 'le premier abonné souscrit, le champ nomme les prochains');
+
+	}
+
+	public function testStartsFieldsNamed(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer(['startsStartAt' => '2026-12-28', 'startsDelay' => 3]);
+
+		$expected = [
+			'Au choix à partir du' => ['startsStartAt', '2026-12-28', ''],
+			'Jusqu\'au' => ['startsEndAt', '', ''],
+			'Délai minimum après la souscription' => ['startsDelay', '3', 'jours'],
+		];
+
+		$read = fn() => $this->getStartsFields($this->renderPanel('pass/offer', 'update', ['id' => (string)$eOffer['id']]));
+
+		$this->assertEquals($expected, $read(), 'sans abonné, la fin restée vide');
+
+		$this->subscribe($eOffer);
+
+		$this->assertEquals($expected, $read(), 'le premier abonné souscrit, les mêmes champs');
+
+	}
+
+	// La fiche de l'offre répond au formulaire : une date à choisir entre deux, et non une période où livrer
+	public function testStartsShownInRecord(): void {
+
+		$this->setClock(self::TODAY);
+
+		$cases = [
+			['Entre le 28 décembre et le 31 janvier 2027', ['startsStartAt' => '2026-12-28', 'startsEndAt' => '2027-01-31']],
+			['À partir du 28 décembre', ['startsStartAt' => '2026-12-28']],
+			['Jusqu\'au 31 janvier 2027', ['startsEndAt' => '2027-01-31']],
+			[NULL, ['startsDelay' => 3]],
+		];
+
+		$offers = array_map(fn(array $case) => $this->createOffer($case[1]), $cases);
+
+		foreach($cases as $position => [$expected, $input]) {
+
+			$items = $this->getRecordItems($this->renderOfferPage($offers[$position])[1]);
+
+			$this->assertTrue(isset($items['Livraisons']), 'témoin : la fiche de l\'offre se lit');
+			$this->assertEquals(
+				($expected === NULL) ? NULL : 'Première livraison '.$expected,
+				isset($items['Première livraison']) ? $this->getText($items['Première livraison']) : NULL,
+				json_encode($input)
+			);
+
+		}
 
 	}
 
@@ -246,15 +324,75 @@ class OfferUpdateTest extends PassFixtureTest {
 		$eOffer = $this->createOffer();
 		$this->subscribe($eOffer);
 
-		$action = $this->postStatus($eOffer, Offer::ARCHIVED);
-		$this->assertTrue($action instanceof \ReloadAction, get_class($action));
+		// « Archiver » part du panneau de modification, que l'offre archivée ferme : le recharger redemanderait une page refusée
+		$this->assertEquals(
+			[\RedirectAction::class, OfferUi::url($eOffer).'?success=pass\Offer::archived'],
+			array_slice($this->describeAction($this->postStatus($eOffer, Offer::ARCHIVED)), 0, 2),
+			'archivée, l\'offre mène à sa page'
+		);
 		$this->assertEquals(Offer::ARCHIVED, $this->loadOffer($eOffer)['status']);
 
 		$this->assertTrue($this->postUpdate($eOffer, ['name' => 'Archivée modifiée', 'price' => '30']) instanceof \ReloadAction === FALSE, '« Modifier » est fermé sur une offre archivée');
 		$this->assertEquals('Panier du décor', $this->loadOffer($eOffer)['name']);
 
-		$this->assertTrue($this->postStatus($eOffer, Offer::ACTIVE) instanceof \ReloadAction, 'réactivée');
+		$this->assertEquals(
+			[\RedirectAction::class, OfferUi::url($eOffer).'?success=pass\Offer::reactivated'],
+			array_slice($this->describeAction($this->postStatus($eOffer, Offer::ACTIVE)), 0, 2),
+			'réactivée, l\'offre mène à sa page'
+		);
 		$this->assertEquals(Offer::ACTIVE, $this->loadOffer($eOffer)['status']);
+
+	}
+
+	/** Une offre archivée le dit sur sa page, et sa place dans l'onglet « Offres » dépend de ses abonnés en cours. */
+	public function testStatusShown(): void {
+
+		$this->setClock(self::TODAY);
+		$this->setContracts();
+
+		$eOfferPass = $this->createOffer(['name' => 'Panier avec abonné']);
+		$this->subscribe($eOfferPass);
+		$eOfferEmpty = $this->createOffer(['name' => 'Panier sans abonné']);
+
+		// Le contexte et les gestes de la page de l'offre, puis son nom, ses ventes et son glissé dans la liste des offres en
+		// cours, et si elle est dans le pli
+		$read = function(Offer $eOffer): array {
+
+			[, $html, $template] = $this->renderOfferPage($eOffer);
+
+			$context = self::parseRendered($template->mainTitle)->querySelector('.util-page-header-context');
+			$htmlOffers = $this->renderView('pass/index', '/ferme/{id}/abonnements', ['id' => (string)$this->eStructure['id'], 'tab' => 'offers'])[1];
+			$deck = self::parseRendered($htmlOffers)->querySelector('.util-deck');
+			$rows = array_filter($this->getPhoneRows($htmlOffers, 'pass-offers-list'), fn(array $row) => str_starts_with($row[0][0], $eOffer['name']));
+
+			return [
+				($context === NULL) ? '' : self::readElement($context),
+				array_map(self::readElement(...), iterator_to_array($this->findRendered($html, '.util-discs')->querySelectorAll('.util-disc-link'), FALSE)),
+				array_values(array_map(fn(array $row) => [$row[0][0], array_last($row[0]), $row[2]], $rows)),
+				($deck !== NULL and str_contains($deck->innerHTML, 'href="'.OfferUi::url($eOffer).'"')),
+			];
+
+		};
+
+		$subscribe = [s("Ajouter un abonné")];
+		$gestures = [...$subscribe, s("Partager le lien d'abonnement"), s("Fermer une date"), 'Plus d\'actions'];
+		$archived = [s("Réactiver")];
+		$open = 'Ventes '.s("Ouvertes");
+
+		$this->assertEquals(['', $gestures, [['Panier avec abonné', $open, $subscribe]], FALSE], $read($eOfferPass), 'témoin : active, elle est en vente, et un abonné s\'ajoute au glissé');
+
+		foreach([$eOfferPass, $eOfferEmpty] as $eOffer) {
+			$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \RedirectAction, 'décor : archivée');
+		}
+
+		$state = s("Archivée");
+
+		$this->assertEquals([$state, $archived, [['Panier avec abonné', $state, $archived]], FALSE], $read($eOfferPass), 'l\'archivée qui a un abonné reste parmi les offres en cours, et se réactive au glissé');
+		$this->assertEquals([$state, $archived, [], TRUE], $read($eOfferEmpty), 'l\'archivée sans abonné est dans le pli, où son nom mène à sa page');
+
+		$this->assertTrue($this->postStatus($eOfferEmpty, Offer::ACTIVE) instanceof \RedirectAction, 'décor : réactivée');
+
+		$this->assertEquals(['', $gestures, [['Panier sans abonné', $open, $subscribe]], FALSE], $read($eOfferEmpty), 'réactivée, elle revient parmi les offres en cours');
 
 	}
 
@@ -267,7 +405,7 @@ class OfferUpdateTest extends PassFixtureTest {
 		$eOfferCount = $this->createOffer(['type' => Offer::COUNT, 'deliveries' => 3]);
 
 		foreach([$eOfferList, $eOfferRhythm, $eOfferCount] as $eOffer) {
-			$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \ReloadAction);
+			$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \RedirectAction);
 		}
 
 		$this->setClock('2026-12-09');
@@ -284,7 +422,7 @@ class OfferUpdateTest extends PassFixtureTest {
 
 		}
 
-		$this->assertTrue($this->postStatus($eOfferCount, Offer::ACTIVE) instanceof \ReloadAction, 'témoin : un nombre de livraisons se réactive toujours');
+		$this->assertTrue($this->postStatus($eOfferCount, Offer::ACTIVE) instanceof \RedirectAction, 'témoin : un nombre de livraisons se réactive toujours');
 
 	}
 
@@ -293,11 +431,8 @@ class OfferUpdateTest extends PassFixtureTest {
 
 		$this->setClock(self::TODAY);
 
-		// La fonctionnalité Abonnements, que `acceptSubscribe()` exige, écrite sans build() comme dans RenewTest::setUp() :
-		// l'interrupteur refuse une structure hors de `PassSetting::STRUCTURES`, refus qui n'est pas le sujet
-		$eFeature = \structure\FeatureLib::readByStructure($this->eStructure);
-		$eFeature['hasContracts'] = TRUE;
-		\structure\FeatureLib::update($eFeature, ['hasContracts']);
+		// La fonctionnalité Abonnements, que `acceptSubscribe()` exige
+		$this->setContracts();
 
 		$eOffer = $this->createOffer(['type' => Offer::COUNT, 'deliveries' => 1]);
 		$ePass = $this->subscribe($eOffer, ['startAt' => NULL]);
@@ -305,16 +440,15 @@ class OfferUpdateTest extends PassFixtureTest {
 		$this->assertTrue(DeliveryLib::done($this->getDelivery($ePass, 1)), 'le carnet est livré');
 		$this->assertTrue($this->getRenewable($ePass)->acceptRenew(), 'témoin : le carnet terminé se renouvelle');
 
-		$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \ReloadAction);
+		$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \RedirectAction);
 		$this->assertFalse($this->getRenewable($ePass)->acceptRenew(), 'archivée, l\'offre ne se renouvelle pas');
 
 	}
 
 	/**
-	 * La console garde sous les actives une offre archivée qui a des abonnés en cours, range les autres dans le pli, et
-	 * une date fermée de l'archivée qui ne porte plus que la livraison restée dessus, rien à faire, n'a pas de tuile
-	 * (C1 de S2-9a). Une autre livraison à faire ce jour-là lui rendrait sa tuile, qui compterait les deux lignes
-	 * (`DeliveryDate::testNextDateWithClosedOffer()`).
+	 * L'onglet « Offres » garde sous les actives une offre archivée qui a des abonnés en cours, et range les autres dans le
+	 * pli. Une date que l'archivée a fermée garde sa ligne, pour la seule livraison restée dessus, à annuler ; une autre à
+	 * faire ce jour-là s'y compterait à part (`DeliveryDate::testNextDateWithClosedOffer()`).
 	 */
 	public function testConsoleArchived(): void {
 
@@ -330,12 +464,12 @@ class OfferUpdateTest extends PassFixtureTest {
 		// celle d'un abonnement résilié qui y reste
 		Offer::model()->update($eOffer, ['closedDates' => [$date]]);
 
-		$this->assertEquals(['open' => 1, 'done' => 0, 'closed' => 0], DeliveryLib::getNextDates($this->eStructure, new \Collection(), 100)[$date] ?? [], 'témoin : la livraison reste sur la date fermée, à faire sans l\'offre');
+		$this->assertEquals(['open' => 1, 'done' => 0, 'closed' => 0], DeliveryLib::getNextDates($this->eStructure, new \Collection())[$date] ?? [], 'témoin : la livraison reste sur la date fermée, à faire sans l\'offre');
 
-		$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \ReloadAction);
-		$this->assertTrue($this->postStatus($eOfferEmpty, Offer::ARCHIVED) instanceof \ReloadAction);
+		$this->assertTrue($this->postStatus($eOffer, Offer::ARCHIVED) instanceof \RedirectAction);
+		$this->assertTrue($this->postStatus($eOfferEmpty, Offer::ARCHIVED) instanceof \RedirectAction);
 
-		$data = $this->getConsoleData();
+		$data = $this->getConsoleData(['tab' => 'offers']);
 
 		$this->assertTrue($data->cOffer->offsetExists($eOffer['id']), 'l\'archivée qui a un abonné en cours reste dans la console');
 		$this->assertTrue($data->ccPass[$eOffer['id']]->offsetExists($ePass['id']), 'avec son abonné');
@@ -343,15 +477,17 @@ class OfferUpdateTest extends PassFixtureTest {
 		$this->assertTrue($data->cOfferArchived->offsetExists($eOfferEmpty['id']), 'l\'archivée sans abonné va dans le pli');
 		$this->assertFalse($data->cOfferArchived->offsetExists($eOffer['id']));
 
-		$this->assertEquals(['open' => 0, 'done' => 0, 'closed' => 1], $data->nextDates[$date] ?? [], 'la date fermée d\'une offre archivée garde sa tuile, pour la livraison à annuler');
-		$this->assertEquals(['open' => 1, 'done' => 0, 'closed' => 0], $data->nextDates[$this->getDelivery($ePass, 3)['date']] ?? [], 'témoin : elle compte les autres livraisons de l\'archivée');
+		$data = $this->getConsoleData(['tab' => 'deliveries']);
+
+		$this->assertEquals(['open' => 0, 'done' => 0, 'closed' => 1], $data->dates[$date] ?? [], 'la date fermée d\'une offre archivée garde sa ligne, pour la livraison à annuler');
+		$this->assertEquals(['open' => 1, 'done' => 0, 'closed' => 0], $data->dates[$this->getDelivery($ePass, 3)['date']] ?? [], 'témoin : elle compte les autres livraisons de l\'archivée');
 
 	}
 
 	// Un abonnement souscrit fige les livraisons : un envoi forgé change le nom, le prix et le contenu, rien d'autre
 	private function assertDeliveriesFrozen(Offer $eOffer, string $label): void {
 
-		$this->assertEquals(['name', 'startsStartAt', 'startsEndAt', 'startsDelay', 'price', 'shops'], $this->getPanelProperties($eOffer), $label.' : le panneau ferme les livraisons');
+		$this->assertEquals(['name', 'description', 'startsStartAt', 'startsEndAt', 'startsDelay', 'price', 'payments', 'shops'], $this->getPanelProperties($eOffer), $label.' : le panneau ferme les livraisons');
 
 		$action = $this->postUpdate($eOffer, [
 			'name' => 'Panier renommé',
@@ -369,6 +505,36 @@ class OfferUpdateTest extends PassFixtureTest {
 		$this->assertEquals([Offer::DATES, 6, Offer::W1, 2], [$eOffer['type'], $eOffer['deliveries'], $eOffer['frequency'], $eOffer['weekday']], $label.' : les livraisons ne changent pas');
 		$this->assertEquals(['Panier renommé', 45.0], [$eOffer['name'], $eOffer['price']], $label.' : le nom et le prix changent');
 		$this->assertEquals([$this->getProduct()['id'] => 2.0], $this->getContent($eOffer), $label.' : le contenu change');
+
+	}
+
+	/**
+	 * Un client souscrit pendant que le panneau est ouvert : la page a lu l'offre sans abonné, et l'écriture, qui relit
+	 * l'existence d'un abonnement sous le verrou de la souscription, refuse de changer les livraisons.
+	 */
+	public function testSubscribedMeanwhileKeepsDeliveries(): void {
+
+		$this->setClock(self::TODAY);
+
+		$eOffer = $this->createOffer();
+
+		$eOfferRead = $this->loadOffer($eOffer);
+		OfferLib::fillPasses($eOfferRead);
+
+		$this->assertFalse($eOfferRead['subscribed'], 'la page lit l\'offre sans abonné');
+
+		$deliveries = $eOfferRead['deliveries'];
+
+		$this->subscribe($eOffer);
+
+		$eOfferRead['deliveries'] = $deliveries + 1;
+
+		$fw = new \FailWatch();
+
+		OfferLib::update($eOfferRead, ['deliveries']);
+
+		$this->assertTrue($fw->has('Offer::subscribed'), 'la modification des livraisons est refusée');
+		$this->assertEquals($deliveries, $this->loadOffer($eOffer)['deliveries'], 'les livraisons restent celles de la souscription');
 
 	}
 
@@ -397,7 +563,7 @@ class OfferUpdateTest extends PassFixtureTest {
 
 	}
 
-	// Les propriétés que le panneau « Modifier l'abonnement » rend, telles que le cadriciel les a construites
+	// Les propriétés que le panneau « Modifier l'offre » rend, telles que le cadriciel les a construites
 	private function getPanelProperties(Offer $eOffer): array {
 		return $this->getViewData($this->runOpen(fn() => $this->runPage('pass/offer', 'update', 'GET', ['id' => (string)$eOffer['id']])))->properties;
 	}
@@ -435,10 +601,6 @@ class OfferUpdateTest extends PassFixtureTest {
 
 		return $ePass;
 
-	}
-
-	private function getConsoleData(): \stdClass {
-		return $this->getViewData($this->runOpen(fn() => $this->runPage('pass/index', '/ferme/{id}/abonnements', 'GET', ['id' => (string)$this->eStructure['id']])));
 	}
 
 }

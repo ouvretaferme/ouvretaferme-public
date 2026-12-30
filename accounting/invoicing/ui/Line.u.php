@@ -36,15 +36,71 @@ Class LineUi {
 
 	public static function getNumber(Line $eLine, ?string $unit): string {
 
-		if($eLine['isNotInRaw']) {
-			return '';
+		$quantity = $eLine->getQuantity();
+
+		return ($quantity === NULL) ? '' : \product\UnitUi::getValue($quantity, $unit, TRUE);
+
+	}
+
+	/** Ce à quoi le prix unitaire s'applique, écrit à sa suite : « / kg », ou « pour 100 kg ». */
+	public static function getPriceBase(Line $eLine, ?string $unit): string {
+
+		$priceBase = $eLine->getPriceBase();
+
+		if($priceBase !== 1.0) {
+			return ' '.s("pour&nbsp;{value}", \product\UnitUi::getValue($priceBase, $unit, TRUE));
 		}
 
-		if($eLine['packaging'] !== 1.0) {
-			return \product\UnitUi::getValue($eLine['number'] * $eLine['packaging'], $unit, TRUE);
+		return ($unit === NULL) ? '' : \product\UnitUi::getBy($unit, short: TRUE);
+
+	}
+
+	/**
+	 * Ce qui décrit l'article sous son nom : ses colis, sur une ligne qui les compte, puis la description de
+	 * l'émetteur (BT-154), sauf quand elle répète le nom.
+	 */
+	public static function getDescriptions(Line $eLine, ?string $unit): array {
+
+		$descriptions = [];
+
+		if($eLine->isPackaged()) {
+			$descriptions[] = self::getPackages($eLine['number'], $eLine['packaging'], $unit);
 		}
 
-		return \product\UnitUi::getValue($eLine['number'], $unit, TRUE);
+		if(
+			$eLine['description'] !== '' and
+			mb_strtolower($eLine['description']) !== mb_strtolower($eLine['name'])
+		) {
+			$descriptions[] = \util\TextUi::multiline($eLine['description']);
+		}
+
+		return $descriptions;
+
+	}
+
+	/**
+	 * Les colis d'un article vendu, écrits en description de sa ligne (BT-154) sur la facture électronique, dont la
+	 * quantité est en unités (`UblBuilderLib::getQuantity()`). Le texte est déjà échappé.
+	 */
+	public static function getPackagingDescription(\selling\Item $eItem): ?string {
+
+		if($eItem['packaging'] === NULL or $eItem['number'] === 0.0) {
+			return NULL;
+		}
+
+		return self::getPackages($eItem['number'], $eItem['packaging'], $eItem['unit']);
+
+	}
+
+	// Le signe d'un retour ou d'un avoir est celui de la quantité, les colis se comptent en positif
+	private static function getPackages(float $number, float $packaging, string|\product\Unit|null $unit): string {
+
+		$number = abs($number);
+
+		return p("{value} colis de {quantity}", "{value} colis de {quantity}", $number, [
+			'value' => \product\UnitUi::getValue($number, NULL),
+			'quantity' => \product\UnitUi::getValue($packaging, $unit, noWrap: FALSE),
+		]);
 
 	}
 
@@ -56,8 +112,6 @@ Class LineUi {
 
 		\Asset::css('selling', 'item.css');
 		\Asset::css('invoicing', 'invoicing.css');
-
-		$withPackaging = $cLine->find(fn($e) => $e['packaging'] !== 1.0)->count() > 0;
 
 		$h = '<h3>';
 			$h .= s("Articles").'  <span class="badge badge-primary">'.$cLine->count().'</span>';
@@ -89,9 +143,6 @@ Class LineUi {
 					$h .= '<tr>';
 						$h .= '<th class="td-min-content util-table-stack-table-only">'.s("N°").'</th>';
 						$h .= '<th>'.s("Désignation").'</th>';
-						if($withPackaging) {
-							$h .= '<th>'.s("Colis").'</th>';
-						}
 						$h .= '<th class="text-end">'.s("Quantité").'</th>';
 						$h .= '<th class="text-end">'.s("Prix unitaire").'</th>';
 						if($eInvoicing['hasVat']) {
@@ -116,9 +167,12 @@ Class LineUi {
 
 						$h .= '<tr>';
 
-							$h .= '<td class="td-min-content util-annotation util-table-stack-table-only">'.encode($eLine['identifier']).'</td>';
+							$h .= '<td class="td-min-content util-annotation util-table-stack-table-only">'.encode($eLine->getDocumentIdentifier()).'</td>';
 							$h .= '<td class="util-list-subject">';
 								$h .= self::getName($eInvoicing, $eLine);
+								foreach(self::getDescriptions($eLine, $unit) as $description) {
+									$h .= '<div class="item-item-product-description">'.$description.'</div>';
+								}
 								// Référence article du vendeur (BT-155), ou celle que nous lui avons donnée
 								// (BT-156). La colonne de gauche numérote les lignes, elle ne les référence pas.
 								$reference = $eLine['sellerIdentifier'] ?? $eLine['buyerIdentifier'];
@@ -138,28 +192,13 @@ Class LineUi {
 								}
 							$h .= '</td>';
 
-							$packaging = ($eLine['packaging'] === 1.0) ?
-								'' :
-								'<b>'.\product\UnitUi::getValue($eLine['number'], NULL).'</b><span class="item-item-packaging-size"> x '.\product\UnitUi::getValue($eLine['packaging'], $unit, TRUE).'</span>';
-
-							if($withPackaging) {
-								$h .= '<td class="item-item-packaging util-table-stack-table-only">'.$packaging.'</td>';
-							}
-
 							$h .= '<td class="text-end" data-label="'.s("Quantité").'">';
 								$h .= '<b>'.self::getNumber($eLine, $unit).'</b>';
-								// Au téléphone, les colis passent sous la quantité, sur les seules lignes qui en ont : une part à eux
-								// seuls serait vide sur la plupart des cartes
-								if($packaging !== '') {
-									$h .= '<div class="util-table-stack-card-only">'.$packaging.'</div>';
-								}
 							$h .= '</td>';
 							$h .= '<td class="text-end" data-label="'.s("Prix unitaire").'">';
 								$unitPrice = self::getUnitPrice($eLine);
 								$h .= ($unitPrice === '') ? \util\TextUi::none() : $unitPrice;
-								if($unit !== NULL) {
-									$h .= '<span class="util-annotation">'.\product\UnitUi::getBy($unit, short: TRUE).'</span>';
-								}
+								$h .= '<span class="util-annotation">'.self::getPriceBase($eLine, $unit).'</span>';
 							$h .= '</td>';
 							if($eInvoicing['hasVat']) {
 								$h .= '<td class="text-center td-min-content" data-label="'.s("TVA").'">'.($eLine['vatRate'] === NULL ? \util\TextUi::none() : \util\TextUi::pc($eLine['vatRate'], 2)).'</td>';
@@ -199,9 +238,9 @@ Class LineUi {
 
 		$eStructure = \structure\Structure::getConnected();
 
-		$html = ($eLine['accountNumber'] === NULL)
+		$html = '<div class="util-quick-value">'.(($eLine['accountNumber'] === NULL)
 			? '<span class="util-annotation">'.s("à définir").'</span>'
-			: encode($eLine['accountNumber']);
+			: encode($eLine['accountNumber'])).'</div>';
 
 		$eLine->setQuickAttribute('structure', $eStructure['id']);
 		$eLine->setQuickAttribute('property', 'accountNumber');

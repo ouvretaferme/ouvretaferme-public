@@ -1,6 +1,8 @@
 <?php
 namespace asset;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * La bascule de la TVA d'une cession au règlement de la créance (chantier cession-immo, lot L1b, plan
  * du 08/10/2026). Vendue à l'engagement par une structure dont la TVA est exigible sur les
@@ -11,8 +13,8 @@ namespace asset;
  * Montants posés à la main : 500 € HT à 20 % font 100 € de TVA et 600 € TTC. Trois règlements de
  * 200 € basculent 200 / 600 × 100 = 33,33, puis 33,33, et le dernier prend ce qui reste, 33,34.
  *
- * Les cas rejouent l'action `bank/cashflow:doAllocate` dans son ordre (`prepareOperations()` puis
- * `AssetLib::writeVatFlip()`, quand rien n'a échoué) : la page n'est pas appelable d'ici.
+ * Les cas passent par `\bank\CashflowLib::allocate()`, que la page `bank/cashflow:doAllocate` appelle. La saisie
+ * groupée rejoue sa page.
  *
  * Décor : F1, à l'engagement, assujettie, exercice 2026 ouvert, son plan portant le 462 ; la TVA
  * exigible sur les encaissements, posée par chaque cas (`SaleFixtureTest::setVatChargeability()`).
@@ -20,6 +22,8 @@ namespace asset;
  * Lancement : dev/test package=asset file=Settlement
  */
 class SettlementTest extends SaleFixtureTest {
+
+	use \structure\PageReplayFixture;
 
 	private const AMOUNT_SOLD = '500';
 	private const SETTLEMENT_DATE = '2026-07-15';
@@ -216,6 +220,8 @@ class SettlementTest extends SaleFixtureTest {
 
 		$cOperation = $this->getFlipOperations($hash);
 
+		$this->assertEquals(2, $cOperation->count(), 'les deux lignes de la bascule sont écrites');
+
 		foreach($cOperation as $eOperation) {
 			$this->assertEquals([self::SETTLEMENT_DATE, $eThirdParty['id'], 'VIR ACQUEREUR', self::VAT_RATE, \journal\Operation::VAT_STD_COLLECTED, TRUE], [$eOperation['date'], $eOperation['thirdParty']['id'], $eOperation['description'], (float)$eOperation['vatRate'], $eOperation['vatRule'], $eOperation['operation']->empty()], 'chaque ligne de bascule a la date, le tiers et le libellé du règlement, le taux de la vente, et aucune écriture liée');
 		}
@@ -280,7 +286,7 @@ class SettlementTest extends SaleFixtureTest {
 
 	/**
 	 * Deux lignes 462 désignent la même fiche, la première au tiers acquéreur, la seconde à un autre : seule
-	 * la seconde est refusée, chaque ligne se contrôlant sur son propre tiers.
+	 * la seconde est refusée, chaque ligne se contrôlant sur son propre tiers, et le refus annule la saisie entière.
 	 */
 	public function testSameAssetUnderAnotherThirdPartyIsRefused(): void {
 
@@ -300,7 +306,9 @@ class SettlementTest extends SaleFixtureTest {
 		$input['amount'][1] = 200.0;
 		$input['thirdParty'][1] = $this->eThirdParty()['id'];
 
-		[$fw, $hash] = $this->allocate($input);
+		$operations = \journal\Operation::model()->count();
+
+		[$fw] = $this->allocate($input);
 
 		$this->assertTrue($fw->has('Operation::asset.settlement'), 'la ligne d\'un autre tiers est refusée');
 
@@ -308,18 +316,15 @@ class SettlementTest extends SaleFixtureTest {
 		$wrappers = array_column(array_filter($fw->get(), fn($fail) => $fail[1] === 'Operation::asset.settlement'), 3);
 		$this->assertEquals(['asset[1]'], array_values($wrappers), 'le refus porte sur la ligne de l\'autre tiers, pas sur celle de l\'acquéreur');
 
-		$this->assertEquals([
-			['44588', \journal\Operation::DEBIT, 33.33],
-			['44571', \journal\Operation::CREDIT, 33.33],
-		], $this->flatten($this->getFlipOperations($hash)), 'seule la ligne de l\'acquéreur bascule');
+		$this->assertNothingWritten($operations, $input);
 
 	}
 
 	/**
-	 * Une saisie groupée ne règle pas une cession : à l'engagement, `CashflowLib::attach()` refuse tout
-	 * rattachement de la pièce à une opération bancaire, et doAllocateGroup n'atteint pas la bascule.
+	 * Deux virements à deux dates : une écriture par virement, à sa date, et chacune bascule la part de son règlement,
+	 * 200 / 600 × 100 = 33,33 puis le reste, 66,67, comme deux affectations faites l'une après l'autre (`getVatFlip()`).
 	 */
-	public function testGroupAllocationIsRefusedOnAccrual(): void {
+	public function testGroupAllocationFlipsTheVat(): void {
 
 		if($this->requireSettlementDecor() === FALSE) {
 			return;
@@ -328,28 +333,103 @@ class SettlementTest extends SaleFixtureTest {
 		$eThirdParty = $this->eThirdParty();
 		$eAsset = $this->sell($eThirdParty);
 
-		$eCashflowFirst = $this->createSettlementCashflow(300.0, '2026-07-10');
-		$eCashflowSecond = $this->createSettlementCashflow(300.0);
+		$this->assertEquals(33.33, AssetLib::getVatFlip(AssetLib::getSettleable($eThirdParty)[$eAsset['id']], 200.0), 'affecté seul, le premier virement basculerait 33,33');
 
-		$cCashflow = \bank\CashflowLib::getForAllocateGroup([$eCashflowFirst['id'], $eCashflowSecond['id']], $eCashflowFirst);
+		$eCashflowFirst = $this->createSettlementCashflow(200.0, '2026-07-10');
+		$eCashflowSecond = $this->createSettlementCashflow(400.0);
 
-		$this->assertEquals(2, $cCashflow->count(), 'les deux encaissements forment un groupe');
+		$thrown = $this->replayGroup($eCashflowFirst, $eCashflowSecond, $this->getAllocationInput($eCashflowSecond, $eThirdParty, $eAsset, 600.0));
+
+		if($this->assertTrue($thrown instanceof \ReloadAction, 'la saisie groupée s\'enregistre, '.$this->describeThrown($thrown)) === FALSE) {
+			return;
+		}
+
+		$expected = [
+			[$eCashflowFirst, 200.0, 33.33],
+			[$eCashflowSecond, 400.0, 66.67],
+		];
+
+		$hashes = [];
+
+		foreach($expected as [$eCashflow, $amount, $flip]) {
+
+			$hash = \journal\OperationCashflow::model()->select('hash')->whereCashflow($eCashflow)->get()['hash'];
+			$hashes[] = $hash;
+
+			$cOperation = \journal\OperationLib::getByHash($hash);
+			$label = 'le virement du '.$eCashflow['date'];
+
+			$this->assertEquals([$eCashflow['date']], array_values(array_unique($cOperation->getColumn('date'))), $label.' : son écriture n\'a qu\'une date, la sienne');
+			$this->assertEquals(4, $cOperation->count(), $label.' : son 462, sa ligne de banque et les deux lignes de bascule');
+			$this->assertEquals(0.0, round($cOperation->sum(fn(\journal\Operation $e) => $e->getSignedAmount()), 2), $label.' : son écriture est équilibrée');
+			$this->assertEquals([
+				['44588', \journal\Operation::DEBIT, $flip],
+				['44571', \journal\Operation::CREDIT, $flip],
+			], $this->flatten($this->getFlipOperations($hash)), $label.' : il bascule la part de son règlement');
+			$this->assertEquals($amount, (float)\journal\OperationAsset::model()->select('amount')->whereAsset($eAsset)->whereMode(\journal\OperationAsset::SETTLEMENT)->whereOperation('IN', new \journal\OperationModel()->select('id')->whereHash($hash)->whereAccountLabel('LIKE', \account\AccountSetting::RECEIVABLES_ON_ASSET_DISPOSAL_CLASS.'%')->getSql())->get()['amount'], $label.' : son 462 règle sa part de la créance');
+			$this->assertEquals(3, $this->getSettlementLinks($hash, $eAsset)->count(), $label.' : son 462 et ses deux lignes de bascule sont rattachés à la fiche');
+
+		}
+
+		$this->assertEquals(2, count(array_unique($hashes)), 'deux écritures, une par virement');
+		$flipped = fn(string $hash) => $this->getFlipOperations($hash)->find(fn(\journal\Operation $e) => $e['type'] === \journal\Operation::DEBIT)->sum(fn(\journal\Operation $e) => (float)$e['amount']);
+
+		$this->assertEquals(100.0, round($flipped($hashes[0]) + $flipped($hashes[1]), 2), 'les deux bascules font toute la TVA de la cession');
+		$this->assertEquals(0, AssetLib::getSettleable($eThirdParty)->count(), 'la créance soldée, la cession n\'est plus proposée');
+
+	}
+
+	/** Partagée entre deux dates, une ligne liée à la fiche hors du 462 la lierait deux fois : refusée sur son champ, rien n'est écrit. */
+	public function testGroupAllocationRefusesASplitAssetLine(): void {
+
+		if($this->requireSettlementDecor() === FALSE) {
+			return;
+		}
+
+		$eThirdParty = $this->eThirdParty();
+		$eAsset = $this->sell($eThirdParty);
+
+		$eCashflowFirst = $this->createSettlementCashflow(200.0, '2026-07-10');
+		$eCashflowSecond = $this->createSettlementCashflow(400.0);
 
 		$input = $this->getAllocationInput($eCashflowSecond, $eThirdParty, $eAsset, 600.0);
+		$input['accountNumber'] = [0 => $eAsset['accountLabel']];
+		$input['accountLabel'] = [0 => $eAsset['accountLabel']];
+
+		$thrown = $this->replayGroup($eCashflowFirst, $eCashflowSecond, $input);
+
+		$this->assertTrue($thrown instanceof \FailAction and $thrown->getFailWatch()->has('Cashflow::allocateGroup.assetSplit'), 'la ligne liée à la fiche est refusée, '.$this->describeThrown($thrown));
+		$this->assertEquals(0, \journal\OperationCashflow::model()->whereCashflow('IN', [$eCashflowFirst['id'], $eCashflowSecond['id']])->count(), 'aucune écriture n\'est liée aux virements');
+		$this->assertEquals([\bank\Cashflow::WAITING, \bank\Cashflow::WAITING], [\bank\CashflowLib::getById($eCashflowFirst['id'])['status'], \bank\CashflowLib::getById($eCashflowSecond['id'])['status']], 'les virements restent en attente');
+
+	}
+
+	/** La page de saisie groupée rejouée sur deux virements. */
+	private function replayGroup(\bank\Cashflow $eCashflowFirst, \bank\Cashflow $eCashflowSecond, array $allocation): \Throwable {
+
+		$input = [
+			'structure' => $this->eStructure['id'],
+			'id' => $eCashflowFirst['id'],
+			'group' => [$eCashflowFirst['id'], $eCashflowSecond['id']],
+			'journalCode' => \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_SELL)['id'],
+		] + $allocation;
+
 		unset($input['cashflow']);
 
-		$_POST = ['journalCode' => \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_SELL)['id']];
+		array_walk_recursive($input, function(mixed &$value): void {
+			$value = (string)$value;
+		});
 
-		$cOperation = \journal\OperationLib::prepareOperations(\structure\Structure::getConnected(), $input);
+		$states = \ModuleModel::getTransactionStates();
 
-		$_POST = [];
+		$thrown = $this->replayPage('bank/cashflow', 'doAllocateGroup', 'POST', $this->getUser(), $input);
 
-		// La garde de attach() lue sur la sélection que attachOperations() lui passe, plutôt que l'appel : son
-		// exception sort de la transaction qu'il ouvre sans la refermer, et le test perdrait la sienne.
-		$cOperationAttach = \journal\OperationLib::getOperationsForAttach($cOperation->getIds());
+		// La pile seule ne suffit pas : une transaction que la page ouvre après son annulation la ramène à la même hauteur
+		if(\ModuleModel::getTransactionStates() !== $states or \journal\Operation::model()->inCallerTransaction()) {
+			throw new \Exception('bank/cashflow:doAllocateGroup a annulé ce qu\'elle a écrit ou laisse une transaction ouverte, '.$this->describeThrown($thrown));
+		}
 
-		$this->assertEquals(1, $cOperationAttach->count(), 'la pièce porte son 462, la banque venant de chaque opération rattachée');
-		$this->assertTrue($cOperationAttach->contains(fn(\journal\Operation $e) => $e->acceptCashflowLinkEdit() === FALSE), 'et attach() en refuse le rattachement à l\'engagement');
+		return $thrown;
 
 	}
 
@@ -361,10 +441,13 @@ class SettlementTest extends SaleFixtureTest {
 
 		$eAsset = $this->sell($this->eThirdParty());
 
-		[$fw, $hash] = $this->allocate($this->getAllocationInput($this->createSettlementCashflow(200.0), $this->eThirdParty(), $eAsset, 200.0));
+		$input = $this->getAllocationInput($this->createSettlementCashflow(200.0), $this->eThirdParty(), $eAsset, 200.0);
+		$operations = \journal\Operation::model()->count();
+
+		[$fw] = $this->allocate($input);
 
 		$this->assertTrue($fw->has('Operation::asset.settlement'), 'la cession d\'un autre acquéreur est refusée sur son champ');
-		$this->assertEquals(0, $this->getFlipOperations($hash)->count(), 'et rien n\'est basculé');
+		$this->assertNothingWritten($operations, $input);
 
 	}
 
@@ -609,10 +692,10 @@ class SettlementTest extends SaleFixtureTest {
 	}
 
 	/**
-	 * L'action `bank/cashflow:doAllocate`, sans sa page : `prepareOperations()` lit le journal et le mode
-	 * de règlement dans la superglobale.
+	 * `\bank\CashflowLib::allocate()` comme la page `bank/cashflow:doAllocate` l'appelle. `prepareOperations()` lit le
+	 * journal dans la superglobale, que `$input` ne porte pas.
 	 *
-	 * @return array{0: \FailWatch, 1: string}
+	 * @return array{0: \FailWatch, 1: string} Le hash de l'écriture, vide quand la saisie est refusée
 	 */
 	private function allocate(array $input, bool $hasJournal = TRUE): array {
 
@@ -622,18 +705,32 @@ class SettlementTest extends SaleFixtureTest {
 		];
 
 		$fw = new \FailWatch();
+		$hash = '';
 
-		$eCashflow = \bank\CashflowLib::getById($input['cashflow']);
-
-		$cOperation = \journal\OperationLib::prepareOperations(\structure\Structure::getConnected(), $input, 'create', $eCashflow);
-
-		if($fw->ok()) {
-			AssetLib::writeVatFlip($cOperation, $eCashflow, $input);
+		// Un refus de la saisie sort par une FailAction, que la page rend sous le champ
+		try {
+			$hash = \bank\CashflowLib::allocate(
+				\structure\Structure::getConnected(),
+				\bank\CashflowLib::getById($input['cashflow']),
+				\financialYear\FinancialYearLib::getById($input['financialYear']),
+				$input,
+				FALSE,
+				$input
+			)->first()['hash'];
+		} catch(\FailAction) {
 		}
 
 		$_POST = [];
 
-		return [$fw, $cOperation->first()['hash']];
+		return [$fw, $hash];
+
+	}
+
+	/** Un refus annule la saisie entière : aucune écriture de plus, et l'opération bancaire attend toujours la sienne. */
+	private function assertNothingWritten(int $operations, array $input): void {
+
+		$this->assertEquals($operations, \journal\Operation::model()->count(), 'rien n\'est écrit');
+		$this->assertEquals(\bank\Cashflow::WAITING, \bank\CashflowLib::getById($input['cashflow'])['status'], 'l\'opération bancaire attend toujours');
 
 	}
 

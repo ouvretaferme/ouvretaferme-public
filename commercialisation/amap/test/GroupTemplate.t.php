@@ -49,11 +49,6 @@ class GroupTemplateTest extends SubscriptionFixtureTest {
 
 		$urls = $this->getUrls($eStructure) + $this->getUrlsScene($eStructure, $eContract, $eDistribution, $eSubscription, $eCustomer);
 
-		// Le tableau de bord d'une saison porte sa propre bande, celle de la saison, dans le corps.
-		$this->assertTitled('amap-dashboard', $urls['amap-dashboard'], FALSE);
-
-		unset($urls['amap-dashboard']);
-
 		foreach($urls as $name => $url) {
 			$this->assertTitled($name, $url);
 		}
@@ -286,14 +281,11 @@ class GroupTemplateTest extends SubscriptionFixtureTest {
 
 	}
 
-	private function assertTitled(string $name, string $url, bool $titled = TRUE): void {
+	private function assertTitled(string $name, string $url): void {
 
 		$rendered = $this->renderRoute($url, $data, $template);
 
-		if(
-			$this->assertFalse(class_exists($rendered, FALSE), $name.' ('.$url.') ne se rend pas sous le bandeau de l\'AMAP : '.(class_exists($rendered, FALSE) ? $rendered : '')) and
-			$titled
-		) {
+		if($this->assertFalse(class_exists($rendered, FALSE), $name.' ('.$url.') ne se rend pas sous le bandeau de l\'AMAP : '.(class_exists($rendered, FALSE) ? $rendered : ''))) {
 			$this->assertTrue($template->getTitle() !== '', $name.' ('.$url.') n\'a pas de titre, et le gabarit ne lui rend pas de bande');
 		}
 

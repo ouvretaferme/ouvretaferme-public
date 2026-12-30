@@ -36,7 +36,7 @@ class PassContentAccountTest extends AssetPurchaseFixtureTest {
 
 	/** L'assujettissement de la structure et les structures ouvertes aux abonnements avant le cas, que la transaction ne rend pas à leur mémoire. */
 	private bool $hasVat;
-	private array $structures;
+	private ?array $structures;
 
 	public function setUp(): void {
 
@@ -275,13 +275,7 @@ class PassContentAccountTest extends AssetPurchaseFixtureTest {
 		$eSale = $this->createSubscription(TRUE, \selling\Item::PRIVATE, withPayment: FALSE);
 		[$itemReduced, $itemNormal] = $this->getItemIds($eSale);
 
-		// Sans build() : la vente quitte son abonnement le temps du règlement, que `\pass\PassLib::invoiceOnPayment()`
-		// facturerait lui-même
-		\selling\Sale::model()->update($eSale, ['pass' => new \pass\Pass()]);
-		$ePaymentDeposit = $this->createPayment(\selling\SaleLib::getById($eSale['id']), 30.00);
-		\selling\Sale::model()->update($eSale, ['pass' => $eSale['pass']]);
-
-		$eInvoiceDeposit = $this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $ePaymentDeposit));
+		$eInvoiceDeposit = $this->setInvoiceGenerated($this->createInvoiceDeposit($eSale, $this->createPayment($eSale, 30.00)));
 		$eInvoiceFinal = $this->createInvoice($eSale);
 		$this->createPayment($eInvoiceFinal, 57.30);
 
@@ -574,7 +568,7 @@ class PassContentAccountTest extends AssetPurchaseFixtureTest {
 
 	}
 
-	/** La souscription du décor, réglée du jour sauf à le refuser, donc facturée (`\pass\PassLib::invoiceOnPayment()`). */
+	/** La souscription du décor, réglée et facturée du jour sauf à le refuser. */
 	private function createSubscription(bool $hasVat, string $type, bool $withPayment = TRUE): \selling\Sale {
 
 		$eProductHoney = $this->createProductWithAccounts('Miel du décor', '7061', NULL);
@@ -598,6 +592,7 @@ class PassContentAccountTest extends AssetPurchaseFixtureTest {
 
 		if($withPayment) {
 			$this->createPayment($eSale, $eSale['priceIncludingVat']);
+			$this->createInvoice($eSale);
 		}
 
 		return \selling\SaleLib::getById($eSale['id']);
@@ -605,7 +600,7 @@ class PassContentAccountTest extends AssetPurchaseFixtureTest {
 	}
 
 	/**
-	 * La souscription d'un client professionnel, hors taxes, réglée du jour : 3,00 € de poireaux à 5,5 %, six livraisons de
+	 * La souscription d'un client professionnel, hors taxes, réglée et facturée du jour : 3,00 € de poireaux à 5,5 %, six livraisons de
 	 * 0,50 €. La finale porte 0,17 € de taxe, 16,5 c arrondis, quand chaque livraison prise seule en porterait 0,03 €.
 	 */
 	private function createSubscriptionPro(bool $hasVat): \selling\Sale {
@@ -619,6 +614,7 @@ class PassContentAccountTest extends AssetPurchaseFixtureTest {
 		);
 
 		$this->createPayment($eSale, $eSale['priceIncludingVat']);
+		$this->createInvoice($eSale);
 
 		return \selling\SaleLib::getById($eSale['id']);
 

@@ -30,16 +30,28 @@ new AdaptativeView('/design/', function($data, BaseTemplate $t) {
 		$t->title = $designUi->getSectionTitle($data->section);
 		$t->header = \design\NavigationUi::getHeader($t->title, '/', $data->forAgents, $data->section);
 
-		echo $designUi->one($data->section, $data->forAgents);
+		echo $data->forAgents ? $designUi->one($data->section, TRUE) : $designUi->one($data->section, view: $data->view, search: $data->search);
 
 	} else {
 
 		$t->title = s("Design system de {siteName}");
-		$t->header = \design\NavigationUi::getHeader($t->title, '/', $data->forAgents);
 
-		echo new \design\DesignUi()->all($data->forAgents);
+		// Un agent lit la page sans script : il la reçoit entière, sans bascule ni chargement à l'approche.
+		if($data->forAgents) {
+			$t->header = \design\NavigationUi::getHeader($t->title, '/', TRUE);
+			echo new \design\DesignUi()->all(TRUE);
+		} else {
+			$t->header = \design\NavigationUi::getHeader($t->title, '/', FALSE);
+			echo new \design\DesignUi()->all(FALSE, view: $data->view, deferred: $data->deferred, search: $data->search);
+		}
 
 	}
+
+});
+
+new JsonView('/design/famille', function($data, AjaxTemplate $t) {
+
+	$t->qs('[data-design-family="'.$data->family.'"]')->innerHtml(new \design\DesignUi()->family($data->family, $data->view));
 
 });
 
@@ -48,7 +60,7 @@ new AdaptativeView('/design/abonnements', function($data, BaseTemplate $t) {
 	$t->title = s("Abonnements");
 	$t->header = \design\NavigationUi::getHeader($t->title, \design\NavigationUi::SUBSCRIPTIONS, $data->forAgents);
 
-	echo new \design\DesignUi()->all($data->forAgents, \design\NavigationUi::SUBSCRIPTIONS);
+	echo $data->forAgents ? new \design\DesignUi()->all(TRUE, \design\NavigationUi::SUBSCRIPTIONS) : new \design\DesignUi()->all(FALSE, \design\NavigationUi::SUBSCRIPTIONS, view: $data->view, search: $data->search);
 
 });
 
@@ -57,6 +69,6 @@ new AdaptativeView('/design/web-mobile', function($data, BaseTemplate $t) {
 	$t->title = s("Web mobile");
 	$t->header = \design\NavigationUi::getHeader($t->title, \design\NavigationUi::WEB_MOBILE, $data->forAgents);
 
-	echo new \design\DesignUi()->all($data->forAgents, \design\NavigationUi::WEB_MOBILE);
+	echo $data->forAgents ? new \design\DesignUi()->all(TRUE, \design\NavigationUi::WEB_MOBILE) : new \design\DesignUi()->all(FALSE, \design\NavigationUi::WEB_MOBILE, view: $data->view, search: $data->search);
 
 });

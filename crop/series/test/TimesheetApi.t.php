@@ -489,6 +489,84 @@ class TimesheetApiTest extends SeriesFixtureTest {
 
 	}
 
+	/** Un temps se répartit au plus sur autant d'interventions que les autres écritures en lot. */
+	public function testDistributionIsBounded(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$response = $this->callApi('POST', 'timesheet/distribution', body: [
+			'tasks' => range(1, SeriesSetting::TASK_BATCH_LIMIT + 1),
+			'user' => $this->getMember()['id'],
+			'date' => \Clock::date(),
+			'time' => 1.0
+		]);
+
+		$this->assertEquals([400, ['Task::tasks.tooMany']], [$response['status'], array_column($response['body'], 'code')], 'une intervention de plus que la borne est refusée');
+
+	}
+
+	/** Une liste vide passait la garde, zéro intervention trouvée pour zéro demandée, et la part se divisait par zéro. */
+	public function testDistributionRejectsEmptyTasks(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$count = Timesheet::model()->whereStructure($this->eStructure)->count();
+
+		foreach(Timesheet_0_1betaApi::DISTRIBUTIONS as $distribution) {
+
+			$response = $this->callApi('POST', 'timesheet/distribution', body: [
+				'tasks' => [],
+				'user' => $this->getMember()['id'],
+				'date' => \Clock::date(),
+				'time' => 1.0,
+				'distribution' => $distribution
+			]);
+
+			$this->assertEquals([400, ['Task::tasks.check']], [$response['status'], array_column($response['body'], 'code')], $distribution.' : '.json_encode($response['body']));
+
+		}
+
+		$this->assertEquals($count, Timesheet::model()->whereStructure($this->eStructure)->count(), 'aucune ligne de temps n\'est écrite');
+
+	}
+
+	/**
+	 * Une intervention envoyée deux fois compte une fois, comme dans les autres écritures en lot. Elle recevait un 404
+	 * `unknown_task`, alors qu'elle existe.
+	 */
+	public function testDistributionCountsATaskOnce(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$cTask = new \Collection([$this->createTask($this->getCultivation()), $this->createTask($this->getCultivation())]);
+		[$first, $second] = $cTask->getIds();
+
+		$distribute = fn(array $tasks): array => $this->callApi('POST', 'timesheet/distribution', body: [
+			'tasks' => $tasks,
+			'user' => $this->getMember()['id'],
+			'date' => \Clock::date(),
+			'time' => 1.0
+		]);
+
+		$unknown = $distribute([$first, $first, 999999999]);
+
+		$this->assertEquals([404, ['unknown_task']], [$unknown['status'], array_column($unknown['body'], 'code')], 'une intervention répétée n\'en cache pas une inconnue');
+		$this->assertEquals(0, Timesheet::model()->whereTask('IN', $cTask)->count(), 'aucune ligne de temps n\'est écrite');
+
+		$response = $distribute([$first, $second, $first, (string)$second]);
+
+		$this->assertEquals(201, $response['status'], json_encode($response['body']));
+		$this->assertEquals([[$first, 0.5], [$second, 0.5]], array_map(fn(array $timesheet): array => [$timesheet['task'], round($timesheet['time'], 4)], $response['body']['list'] ?? []), 'une ligne par intervention, chacune la moitié du temps');
+		$this->assertEquals([0.5, 0.5], [$this->getTaskTime($cTask[0]), $this->getTaskTime($cTask[1])], 'et le cumul de chacune suit');
+
+	}
+
 	/** Une durée nulle n'a rien à répartir : elle vaut absence, et rien ne s'écrit. */
 	public function testDistributionRejectsNullTime(): void {
 

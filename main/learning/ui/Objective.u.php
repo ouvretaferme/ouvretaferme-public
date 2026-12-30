@@ -90,14 +90,9 @@ class ObjectiveUi {
 
 			$h .= '<div data-wrapper="label['.$index.']">';
 				$h .= $form->hidden('objectiveList[id]['.$index.']', $eObjective->exists() ? $eObjective['id'] : NULL, ['id' => 'learning-objective-'.$index.'-id']);
-				$h .= $form->textarea('objectiveList[label]['.$index.']', $eObjective['label'], [
-					'id' => 'learning-objective-'.$index.'-label',
-					'class' => 'learning-objective-label',
-					'rows' => 1,
-					'onkeydown' => 'LearningObjective.keydown(event)',
-					'oninput' => 'LearningObjective.size(this)',
-					'onrender' => 'LearningObjective.size(this)'
-				]);
+				$h .= $form->textarea('objectiveList[label]['.$index.']', $eObjective['label'], \main\DesignUi::getFieldWrap([
+					'id' => 'learning-objective-'.$index.'-label'
+				]));
 
 				// Un objectif répondu se retouche mais ne se retire pas (`Course::objectiveList.answered`) :
 				// la raison se lit sous le libellé, au doigt comme à la souris, et la croix reste neutre.

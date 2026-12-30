@@ -90,6 +90,19 @@ class WebsiteUi {
 
 	}
 
+	/**
+	 * L'adresse à partager de la page affichée : Messenger ouvre l'adresse que la page déclare, pas celle qu'on a collée.
+	 *
+	 * `$path` est le chemin de la requête. Sous `domain()`, il commence par le nom du site, que `url()` ajoute déjà.
+	 */
+	public static function getSharedUrl(\reference\WebsiteDomain $eWebsiteDomain, string $path = LIME_REQUEST_PATH): string {
+
+		$prefix = '/'.$eWebsiteDomain['internalDomain'].'/';
+
+		return self::url($eWebsiteDomain, str_starts_with($path, $prefix) ? substr($path, strlen($prefix) - 1) : $path);
+
+	}
+
 	public static function path(\reference\WebsiteDomain $eWebsiteDomain, string $url = '/'): string {
 
 		$eWebsiteDomain->expects(['id', 'domain', 'domainStatus', 'internalDomain']);

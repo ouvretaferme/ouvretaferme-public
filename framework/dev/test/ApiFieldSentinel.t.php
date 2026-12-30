@@ -19,6 +19,8 @@ class ApiFieldSentinelTest extends SentinelTest {
 		'commercialisation/selling/api/MarketDevice_0_1beta.a.php' => 1,
 		// La même heure, dans la liste des services ouverts d'un marché
 		'commercialisation/selling/api/Market_0_1beta.a.php' => 1,
+		// L'heure d'une vente de caisse, que la page du marché montre à chaque vente (« Vente de 10:42 ») et que la caisse mobile affiche
+		'commercialisation/selling/api/MarketSale_0_1beta.a.php' => 1,
 		// Qui a écrit une annotation d'un mouvement bancaire, et quand : le nom de l'auteur, sa date, sa modification
 		'accounting/bank/api/Cashflow_0_1beta.a.php' => 4,
 		// L'auteur et la date d'un commentaire

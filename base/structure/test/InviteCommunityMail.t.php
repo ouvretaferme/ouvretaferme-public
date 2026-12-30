@@ -20,7 +20,7 @@ class InviteCommunityMailTest extends \Test {
 
 	const DESCRIPTION = '<main><p>zzTest presentation du groupe qui invite.</p></main>';
 
-	const FARM_TEXT = 'gérer toute leur ferme au même endroit';
+	const FARM_TEXT = 'de gérer leurs cultures, leurs ventes, leur facturation et leur comptabilité';
 
 	public function testNetworkMail(): void {
 

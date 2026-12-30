@@ -57,11 +57,16 @@ class Reconciliation extends ReconciliationElement {
 			})
 			// Zéro passe, et c'est voulu : un emprunt soldé au 31/12 vaut bien 0,00 € au tableau de la
 			// banque, et c'est une information, pas une ligne vide. Ce qui n'en est pas une, c'est le
-			// champ laissé vide, que la page retire avant d'arriver ici. Les autres pièces disent un
-			// montant que le sens du compte oriente ; seul le relevé porte son signe.
-			->addAfterCheck('positive', function(float $amount): bool {
+			// champ laissé vide, que la page retire avant d'arriver ici : un montant que le cast rend
+			// NULL (des espaces seuls) se refuse donc, sans quoi il effacerait le montant enregistré.
+			// Les autres pièces disent un montant que le sens du compte oriente ; seul le relevé porte
+			// son signe.
+			->addAfterCheck('positive', function(?float $amount): bool {
 
-				return ($this['checkKey'] === ReconciliationLib::CHECK_BANK or round($amount, 2) >= 0);
+				return (
+					$amount !== NULL and
+					($this['checkKey'] === ReconciliationLib::CHECK_BANK or round($amount, 2) >= 0)
+				);
 
 			});
 

@@ -2,9 +2,8 @@
 namespace learning;
 
 /**
- * Le niveau de départ d'une personne sur les objectifs de la formation : la grille du formulaire
- * d'inscription et de la page de l'inscription, et sa lecture dans la liste des inscrits et dans
- * l'export.
+ * Le niveau de départ d'une personne sur les objectifs de la formation : la grille qui le demande, la
+ * même après l'inscription, sur la fiche et sur la page de l'inscription, et sa lecture dans l'export.
  */
 class ObjectiveAnswerUi {
 
@@ -17,62 +16,74 @@ class ObjectiveAnswerUi {
 		return [
 			1 => s("Je ne connais pas"),
 			2 => s("Je connais sans savoir faire"),
-			3 => s("Je sais faire seul·e"),
+			3 => s("Je sais faire sans aide"),
 			4 => s("Je pourrais l'expliquer à quelqu'un"),
 		];
 
 	}
 
 	/**
-	 * Un groupe « Votre niveau de départ » dans le formulaire d'inscription, dont le champ est un bloc
-	 * d'objectifs comme l'adresse postale (`getBlock()`). Sans objectifs listés, pas de grille.
+	 * La grille, sous le titre que l'écran lui donne : les quatre crans nommés en tête de leur colonne,
+	 * une ligne par objectif. Aucun cran n'est exigé, et aucun « Aucun » ne se propose : un objectif
+	 * laissé sans cran ne s'écrit pas. Le champ se nomme `rating[<objectif>]` pour
+	 * `ObjectiveAnswerLib::buildBefore()`, sous un `data-wrapper` du même nom.
 	 */
-	public function getBeforeGroup(\util\FormUi $form, \Collection $cObjective, \Collection $cObjectiveAnswer): string {
+	public function getBeforeFields(\util\FormUi $form, DateEnrollment $eDateEnrollment): string {
 
-		if($cObjective->empty()) {
-			return '';
-		}
+		$eDateEnrollment->expects(['cObjective', 'cObjectiveAnswer', 'date' => ['course' => ['community' => ['name']]]]);
 
-		return $form->group(s("Votre niveau de départ"), $this->getBlock($form, $cObjective, $cObjectiveAnswer), ['data-wrapper' => 'levels']);
+		$cObjectiveAnswer = $eDateEnrollment['cObjectiveAnswer'];
+		$levels = self::getLevels();
 
-	}
+		$h = '<p class="util-annotation">'.s("Facultatif. Vos réponses sont transmises à {value}.", encode($eDateEnrollment['date']['course']['community']['name'])).'</p>';
 
-	/**
-	 * La même grille sans libellé, sous le titre que la page de l'inscription lui donne.
-	 */
-	public function getBeforeFields(\util\FormUi $form, \Collection $cObjective, \Collection $cObjectiveAnswer): string {
-		return $form->group(content: $this->getBlock($form, $cObjective, $cObjectiveAnswer), attributes: ['data-wrapper' => 'levels']);
-	}
+		$h .= '<div class="learning-levels">';
 
-	/**
-	 * Chaque objectif en gras, puis ses quatre crans l'un sous l'autre, comme les autres questions du
-	 * formulaire, au bureau comme au téléphone. Aucun cran n'est exigé, et aucun « Aucun » ne se
-	 * propose : un objectif laissé sans cran ne s'écrit pas. Le champ se nomme `rating[<objectif>]`
-	 * pour `ObjectiveAnswerLib::buildBefore()`, sous un `data-wrapper` du même nom.
-	 */
-	protected function getBlock(\util\FormUi $form, \Collection $cObjective, \Collection $cObjectiveAnswer): string {
+			$h .= '<div class="learning-levels-head">';
+				foreach($levels as $label) {
+					$h .= '<span class="learning-levels-rating">'.$label.'</span>';
+				}
+			$h .= '</div>';
 
-		$h = '<div class="form-control-block">';
-
-			foreach($cObjective as $eObjective) {
+			foreach($eDateEnrollment['cObjective'] as $eObjective) {
 
 				$name = 'rating['.$eObjective['id'].']';
 				$selected = $cObjectiveAnswer->offsetExists($eObjective['id']) ? $cObjectiveAnswer[$eObjective['id']]['rating'] : NULL;
 
-				$h .= $form->group(
-					'<b>'.encode($eObjective['label']).'</b>',
-					$form->radios($name, self::getLevels(), $selected, [
-						'required' => TRUE,
-					]),
-					['data-wrapper' => $name],
-					nested: TRUE
-				);
+				$h .= '<div class="learning-levels-row" data-wrapper="'.$name.'">';
+					$h .= '<div class="learning-levels-objective">'.encode($eObjective['label']).'</div>';
+					foreach($levels as $level => $label) {
+						$h .= '<label class="learning-levels-choice" '.attr('title', $label).'>'.$form->inputRadio($name, $level, NULL, $selected).'</label>';
+					}
+				$h .= '</div>';
 
 			}
 
 		$h .= '</div>';
 
-		return $h;
+		return $form->group(content: $h, attributes: ['data-wrapper' => 'levels']);
+
+	}
+
+	/**
+	 * Le niveau de départ dans la fiche d'une inscription, une rangée par objectif dans l'ordre de la formation : le cran choisi
+	 * sous le libellé auquel la personne a répondu, qu'un objectif retouché depuis ne change pas.
+	 */
+	public static function getBeforeItems(\Collection $cObjective, \Collection $cObjectiveAnswer, string $empty): string {
+
+		$levels = self::getLevels();
+
+		return implode('', $cObjective->makeArray(function(Objective $eObjective) use($cObjectiveAnswer, $levels, $empty) {
+
+			if($cObjectiveAnswer->offsetExists($eObjective['id']) === FALSE) {
+				return \main\DesignUi::getRecordItem(encode($eObjective['label']), $empty);
+			}
+
+			$eObjectiveAnswer = $cObjectiveAnswer[$eObjective['id']];
+
+			return \main\DesignUi::getRecordItem(encode($eObjectiveAnswer['label']), $levels[$eObjectiveAnswer['rating']]);
+
+		}));
 
 	}
 

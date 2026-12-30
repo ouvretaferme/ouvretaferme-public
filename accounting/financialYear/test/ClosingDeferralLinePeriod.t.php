@@ -116,6 +116,12 @@ class ClosingDeferralLinePeriodTest extends \preaccounting\FecFixtureTest {
 
 		$this->assertEquals([300.00, 50.00, [$this->purchase() => 50.00]], [$candidate['amountTotal'], $candidate['amountExcludingVat'], $candidate['accounts']], 'sans période de facture, la ligne qui en porte une se reporte seule');
 
+		// Une période finie avant son début, la veille puis plus tôt, après la clôture : elle ne dit pas ce qu'elle reporte
+		foreach([19, 5] as $end) {
+			$eInvoicing = $this->createInvoicingWithLines([[100.00, NULL]], $this->period(20, $end));
+			$this->assertEquals(NULL, $this->findCandidate($this->getCandidates(), $eInvoicing), 'une période du 20e au '.$end.'e jour après la clôture ne reporte rien');
+		}
+
 		// Aucune période nulle part
 		$eInvoicing = $this->createInvoicingWithLines([[100.00, NULL], [200.00, NULL]], $this->period(NULL, NULL));
 

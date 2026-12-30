@@ -8,6 +8,9 @@ namespace financialYear;
  * § 220) : l'archive d'un exercice de dix-huit mois n'est pas refusée sur sa durée. Une période sans ligne validée n'a
  * pas d'archive.
  *
+ * L'exercice entier est archivé de même, bilan de clôture compris, à chaque refermeture (`ArchiveLib::create()`) : ses
+ * comptes et ses fiches ont pu changer pendant la réouverture.
+ *
  * La clôture elle-même n'est pas jouée : elle régénère des documents hors de la base, que le rollback ne défait pas.
  * La refermeture, qui n'en régénère aucun, passe par la même méthode.
  *
@@ -88,15 +91,23 @@ class ArchiveClosingTest extends \cash\RegisterFixtureTest {
 		$eRegister = $this->createRegister('2026-01-01', 100.0);
 		\cash\RegisterLib::close($eRegister, '2026-12-31');
 
+		// Clos une première fois puis rouvert, l'état qu'acceptReClose() demande et que la refermeture relit sous verrou.
+		// Par le modèle : la clôture produirait sa propre archive, que le cas ne compte pas
+		FinancialYear::model()->update($eFinancialYear, ['closeDate' => '2027-01-15 10:00:00']);
+
 		ClosingLib::reclose($eFinancialYear);
 
 		$this->assertEquals(1, $this->getArchives()->count(), 'la refermeture produit une archive');
+		$this->assertEquals([1, TRUE], $this->readClosingArchives($eFinancialYear), 'et une de l\'exercice, avec son bilan de clôture');
+
+		FinancialYearLib::reopen($eFinancialYear);
 
 		ClosingLib::reclose($eFinancialYear);
 
 		$cArchive = $this->getArchives();
 
 		$this->assertEquals(2, $cArchive->count(), 'une seconde refermeture en produit une seconde, la première reste');
+		$this->assertEquals([2, TRUE], $this->readClosingArchives($eFinancialYear), 'de même pour celle de l\'exercice');
 
 		foreach($cArchive as $eArchive) {
 			$this->assertEquals([$eFinancialYear['startDate'], $eFinancialYear['endDate']], [$eArchive['from'], $eArchive['to']], 'chacune sur l\'exercice entier');
@@ -137,6 +148,16 @@ class ArchiveClosingTest extends \cash\RegisterFixtureTest {
 		$this->assertEquals(TRUE, $refused, 'la refermeture est refusée');
 		$this->assertEquals(FinancialYear::OPEN, FinancialYearLib::getById($eFinancialYear['id'])['status'], 'avant d\'écrire le statut');
 		$this->assertEquals(0, $this->getArchives()->count(), 'et sans archive');
+		$this->assertEquals([0, TRUE], $this->readClosingArchives($eFinancialYear), 'ni de la caisse ni de l\'exercice');
+
+	}
+
+	/** Le nombre d'archives de clôture de l'exercice, et si chacune porte le bilan de clôture. */
+	private function readClosingArchives(FinancialYear $eFinancialYear): array {
+
+		$cArchive = ArchiveLib::getByFinancialYear($eFinancialYear)->find(fn(Archive $e) => $e['reason'] === Archive::CLOSING);
+
+		return [$cArchive->count(), $cArchive->contains(fn(Archive $e) => in_array(ArchiveSetting::CLOSING, $e['cDocument']->getColumn('type')) === FALSE) === FALSE];
 
 	}
 

@@ -11,7 +11,7 @@ class AlertUi {
 			// refuse aussi une image lisible, animation hors des bornes du type ou écriture qui échoue : le texte
 			// ne dit donc pas pourquoi.
 			'imageInvalid' => isset($options['name']) ?
-				s("Ouvretaferme ne peut pas enregistrer le fichier {name} comme image.", ['name' => encode($options['name'])]) :
+				s("Le fichier {name} ne peut pas être enregistré comme image.", ['name' => encode($options['name'])]) :
 				s("L'image fournie est invalide ou le téléchargement a échoué."),
 			'attachmentSize' => s("Le fichier doit peser moins de {maxSize} Mo.", ['maxSize' => MediaSetting::MAX_ATTACHMENT_SIZE]),
 			default => NULL

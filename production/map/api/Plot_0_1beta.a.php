@@ -19,8 +19,9 @@ class Plot_0_1betaApi extends \ModuleApi {
 		$this->create('plot');
 		$this->read('plot/{id}');
 
-		// `zone` se pose à la création, ignorée en modification, comme `mode` : aucun écran ne déplace un jardin. Le jardin
-		// des planches posées à même la parcelle (`zoneFill`) ne se modifie ni ne se supprime (Plot::acceptUpdate(), acceptDelete())
+		// `zone` se pose à la création, comme `mode`, et une autre valeur est refusée en modification : aucun écran ne
+		// déplace un jardin. Le jardin des planches posées à même la parcelle (`zoneFill`) ne se modifie ni ne se supprime
+		// (Plot::acceptUpdate(), acceptDelete())
 		$this->update('plot/{id}');
 		$this->delete('plot/{id}');
 
@@ -30,12 +31,6 @@ class Plot_0_1betaApi extends \ModuleApi {
 				'id', 'zone', 'zoneFill', 'name', 'mode',
 				'length', 'width', 'area', 'coordinates',
 				'seasonFirst', 'seasonLast'
-			],
-			[
-				'coordinates' => fn(\ApiData $data, mixed $value, string $direction) => match($direction) {
-					'out' => $value['coordinates'],
-					'in' => is_array($value) ? json_encode($value) : $value
-				}
 			]
 		);
 
@@ -71,9 +66,8 @@ class Plot_0_1betaApi extends \ModuleApi {
 	 * La surface se modifie avec ce qui la donne : les dimensions d'un abri, le contour d'un jardin en plein champ. Le contour d'un
 	 * abri se poste seul, et ses dimensions se lisent dessus (Plot::properties(), étape `drawn`) : il les construit donc avec lui,
 	 * et PlotLib::update() les écrit. Des dimensions postées sur un abri tracé, qui ne sont ni celles du contour ni celles
-	 * qui sont enregistrées, sont refusées (MapLib::acceptDerived()). Le mode ne
-	 * se modifie pas par l'API, il départage donc sans risque. La documentation lit ces règles sans jardin chargé
-	 * (`ApiDocLib::getStandaloneRules()`) : elle reçoit les deux groupes.
+	 * qui sont enregistrées, sont refusées (Property::refuseReplaced()). Le mode ne se modifie pas par l'API, il départage donc sans
+	 * risque. La documentation lit ces règles sans jardin chargé (`ApiDocLib::getStandaloneRules()`) : elle reçoit les deux groupes.
 	 * Les saisons vont ensemble : leur cohérence n'est jugée que sur `seasonLast` (Plot::properties(), étape `consistency`).
 	 */
 	public function getStandalonePropertiesUpdate(\ApiData $data): array {

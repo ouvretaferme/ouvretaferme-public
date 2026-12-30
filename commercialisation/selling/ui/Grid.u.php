@@ -20,7 +20,7 @@ class GridUi {
 
 			if($e['product']->notEmpty()) {
 				$h .= $form->hidden('product', $e['product']['id']);
-				$product = \product\ProductUi::getVignette($e['product'], '2rem').'  '.encode($e['product']['name']);
+				$product = \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($e['product'], '2rem'), '<span>'.encode($e['product']['name']).'</span>');
 			} else {
 				$product = $form->dynamicField($e, 'product');
 			}
@@ -36,7 +36,7 @@ class GridUi {
 
 				$h .= $form->group(
 					self::p('customer')->label,
-					'<b>'.encode($e['customer']->getName()).'</b>  (<a href="'.\util\HttpUi::removeArgument(LIME_REQUEST, 'customer').'">'.s("changer").'</a>)'
+					'<b>'.encode($e['customer']->getName()).'</b>  (<a '.attr('href', \util\HttpUi::removeArgument(LIME_REQUEST, 'customer')).'>'.s("changer").'</a>)'
 				);
 			} else if($e['group']->notEmpty()) {
 
@@ -44,7 +44,7 @@ class GridUi {
 
 				$h .= $form->group(
 					self::p('group')->label,
-					'<span class="badge" style="'.\util\ColorUi::getBadgeStyle($e['group']['color']).'">'.encode($e['group']['name']).'</span>  (<a href="'.\util\HttpUi::removeArgument(LIME_REQUEST, 'group').'">'.s("changer").'</a>)'
+					'<span class="badge" style="'.\util\ColorUi::getBadgeStyle($e['group']['color']).'">'.encode($e['group']['name']).'</span>  (<a '.attr('href', \util\HttpUi::removeArgument(LIME_REQUEST, 'group')).'>'.s("changer").'</a>)'
 				);
 			} else {
 
@@ -287,7 +287,7 @@ class GridUi {
 
 		$h = '<h3>'.s("Autres prix personnalisés applicables à ce client").'</h3>';
 
-		$h .= \main\DesignUi::getCallout('info', p("Ce client appartient à un groupe qui lui permet de bénéficier d'autres prix personnalisés par rapport aux prix de base.", "Ce client appartient à des groupes qui lui permettent de bénéficier d'autres prix personnalisés par rapport aux prix de base.", count($eCustomer['groups'])));
+		$h .= \main\DesignUi::getCallout('info', p("Ce client fait partie d'un groupe qui a ses propres prix personnalisés.", "Ce client fait partie de groupes qui ont leurs propres prix personnalisés.", count($eCustomer['groups'])));
 
 		$h .= $this->getGridWithProduct($eCustomer, $cGridGroup, exclude: $cCustomerGroup->getColumnCollection('product')->getIds(), hide: ['actions'], show: ['group']);
 
@@ -451,7 +451,10 @@ class GridUi {
 		if($create !== NULL) {
 			$buttons .= '<a href="'.$create.'" class="btn btn-primary">'.s("Ajouter un prix").'</a>';
 		}
-		$buttons .= \learning\HelpUi::getButton(\learning\HelpUi::url('gestion-prix'));
+		// Sans le geste de création, l'aide est seule dans le bloc : elle prend son texte. À côté de lui, elle ferme la rangée en pastille.
+		$buttons .= ($create === NULL) ?
+			\learning\HelpUi::getButtonLabel(\learning\HelpUi::url('gestion-prix'), s("Lire l'aide sur les prix")) :
+			\learning\HelpUi::getButton(\learning\HelpUi::url('gestion-prix'));
 
 		return \main\DesignUi::getBlockEmpty($titre, $phrase, $buttons);
 

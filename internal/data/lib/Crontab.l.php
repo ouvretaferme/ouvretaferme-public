@@ -164,7 +164,7 @@ class CrontabLib {
 	/**
 	 * @return array{uid: int, owner: ?int, name: ?string}
 	 */
-	private static function getIdentity(): array {
+	public static function getIdentity(): array {
 
 		$uid = posix_geteuid();
 		$owner = @fileowner(LIME_DIRECTORY.'/.git');
@@ -218,20 +218,39 @@ class CrontabLib {
 	}
 
 	/**
-	 * Lance le binaire avec ces arguments, l'entrée passée par un tube, l'erreur standard lue en même temps
-	 * que la sortie pour qu'un tube plein ne bloque pas le processus, puis jetée. NULL quand le processus ne
-	 * part pas, ou dépasse le délai ou la taille : il est alors tué.
+	 * Lance le binaire avec ces arguments, l'entrée passée par un tube, et attend sa fin (`communicate()`).
+	 * NULL quand le processus ne part pas.
 	 *
 	 * @param string[] $arguments
 	 * @return ?array{status: int, output: string}
 	 */
 	private static function execute(array $arguments, ?string $input): ?array {
 
-		$process = proc_open(['/usr/bin/crontab', ...$arguments], [0 => ($input === NULL) ? ['file', '/dev/null', 'r'] : ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, LIME_DIRECTORY, []);
+		$process = proc_open(['/usr/bin/crontab', ...$arguments], self::getDescriptors($input), $pipes, LIME_DIRECTORY, []);
 
 		if($process === FALSE) {
 			return NULL;
 		}
+
+		return self::communicate($process, $pipes, $input);
+
+	}
+
+	private static function getDescriptors(?string $input): array {
+		return [0 => ($input === NULL) ? ['file', '/dev/null', 'r'] : ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+	}
+
+	/**
+	 * L'échange avec un processus lancé : l'entrée écrite, l'erreur standard lue en même temps que la sortie pour
+	 * qu'un tube plein ne bloque pas le processus, puis jetée. NULL quand le processus dépasse le délai ou la
+	 * taille, ou quand l'attente est interrompue : il est alors tué. NULL aussi quand il sort sans avoir lu toute
+	 * son entrée. Séparé du lancement, l'échange s'éprouve sur un autre processus que `crontab`.
+	 *
+	 * @param resource $process
+	 * @param resource[] $pipes
+	 * @return ?array{status: int, output: string}
+	 */
+	private static function communicate(mixed $process, array $pipes, ?string $input): ?array {
 
 		$pending = $input ?? '';
 		$writing = ($input !== NULL);
@@ -264,8 +283,12 @@ class CrontabLib {
 			$write = $writing ? [$pipes[0]] : NULL;
 			$except = NULL;
 
+			// Un signal reçu interrompt l'attente : ce qui reste dans les tubes ne se lit plus, et `crontab -` qui verrait
+			// son entrée fermée installerait la part déjà écrite
 			if(stream_select($read, $write, $except, 0, 200000) === FALSE) {
-				break;
+				proc_terminate($process, 9);
+				proc_close($process);
+				return NULL;
 			}
 
 			if($write !== NULL and $write !== []) {
@@ -317,8 +340,9 @@ class CrontabLib {
 
 		$status = proc_close($process);
 
-		// Les deux flux peuvent finir dans le tour même où l'un passe le plafond
-		if(strlen($output) > self::OUTPUT_MAX or strlen($errors) > self::OUTPUT_MAX) {
+		// Les deux flux peuvent finir dans le tour même où l'un passe le plafond. Un processus qui ferme sa sortie
+		// sans lire toute son entrée n'a pas reçu la crontab entière, quel que soit son code.
+		if(strlen($output) > self::OUTPUT_MAX or strlen($errors) > self::OUTPUT_MAX or $pending !== '') {
 			return NULL;
 		}
 

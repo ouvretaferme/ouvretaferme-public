@@ -24,7 +24,7 @@ class CommunityDurationTest extends \dev\TransactionTest {
 		\structure\StructureLib::connectDatabase($this->getStructure(), migrate: FALSE);
 
 		// La bibliothèque ne s'ouvre qu'en maraîchage, que F1 ne déclare pas en dev
-		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage'])])]);
+		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage', 'production' => \reference\ProductionLib::getByFqn('maraichage')])])]);
 
 	}
 
@@ -162,7 +162,7 @@ class CommunityDurationTest extends \dev\TransactionTest {
 	 */
 	public function testDurationsBySourcesClosed(): void {
 
-		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'elevage'])])]);
+		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'elevage', 'production' => \reference\ProductionLib::getByFqn('elevage')])])]);
 
 		$ePlantReference = CommunityLib::getPlantByFqn('laitue');
 		$ePlant = $ePlantReference->empty() ? new Plant() : CommunityLib::getPlantByStructure($this->getStructure(), $ePlantReference);

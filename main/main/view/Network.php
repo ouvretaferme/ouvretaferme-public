@@ -58,7 +58,7 @@ class NetworkTemplate extends GroupTemplate implements DynamicTemplate, Communit
 
 		$tabs = [];
 
-		foreach(new $class()->getNavItems($this->data->eStructure, $this->data->hasLearningShared, $this->data->eSection) as $key => ['href' => $href, 'label' => $label]) {
+		foreach(new $class()->getNavItems($this->data->eStructure, $this->data->hasLearningShared, $this->data->eSection, $this->data->tabsEmpty) as $key => ['href' => $href, 'label' => $label]) {
 			$tabs[$key] = ['href' => $href, 'label' => $label, 'end' => FALSE];
 		}
 
@@ -73,7 +73,7 @@ class NetworkTemplate extends GroupTemplate implements DynamicTemplate, Communit
 
 		$class = \structure\StructureUi::getClass($this->data->eStructure);
 
-		$tabs = new $class()->getNavItems($this->data->eStructure, $this->data->hasLearningShared, $this->data->eSection);
+		$tabs = new $class()->getNavItems($this->data->eStructure, $this->data->hasLearningShared, $this->data->eSection, $this->data->tabsEmpty);
 		$tabs['home']['label'] = s("Accueil");
 
 		return \structure\StructureCommunityUi::getBarTabs($tabs, $this->tab);

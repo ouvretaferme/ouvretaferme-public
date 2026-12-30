@@ -50,6 +50,22 @@ class BanIpTest extends \Test {
 
 	}
 
+	/** Une adresse bannie sans fin refuse l'inscription par la raison du bannissement, et non par une erreur. */
+	public function testSignUpBannedWithoutEnd(): void {
+
+		$fw = new \FailWatch();
+
+		BanLib::createBan($this->eUser, $this->eUserAdmin, ['ip'], 'recette sans fin', -1, $fw, self::IP_SERIES);
+
+		$this->assertTrue($fw->ok(), 'contrôle : l\'adresse est bannie');
+
+		$eBan = BanLib::getByIp(self::IP_SERIES);
+
+		$this->assertTrue($eBan->notEmpty() and $eBan['until'] === NULL, 'contrôle : le bannissement est sans fin');
+		$this->assertTrue(str_contains(new BanUi()->getSignUpBanned($eBan), 'recette sans fin'), 'le refus dit la raison du bannissement');
+
+	}
+
 	public function testBanGivenIpWithUser(): void {
 
 		$fw = new \FailWatch();

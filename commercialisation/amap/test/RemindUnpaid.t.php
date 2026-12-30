@@ -15,7 +15,11 @@ namespace amap;
  *    suit sa date, même quand la souscription n'y est plus servie, et une seule fois ;
  * 6. le texte que le bureau personnalise est celui qui part, le pied de désinscription restant hors
  *    du modèle, et « Réinitialiser » retire le modèle ;
- * 7. un avoir n'est jamais relancé, ni avec sa distribution ni au rattrapage.
+ * 7. un avoir n'est jamais relancé, ni avec sa distribution ni au rattrapage ;
+ * 8. une échéance dont le producteur a reçu le chèque n'est pas relancée, et le redevient s'il le rend ;
+ * 9. une vente ou une facture qui réunit aussi un contrat en cagnotte se relance à la seule part du contrat
+ *    qu'elle règle, et l'e-mail nomme ce contrat seul ; une vente dont il ne reste que la part de la cagnotte
+ *    ne se relance pas, ni avec sa distribution ni au rattrapage.
  *
  * L'envoi se lit sur le compte que rend `RemindLib::remindUnpaidByAmap()` et sur les destinataires
  * que prépare `RemindLib::getUnpaidRecipients()`, comme `RemindPaymentTest`, jamais sur `mailEmail`.
@@ -194,10 +198,68 @@ class RemindUnpaidTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals([], $this->recipients($eStructureAmap, $eDistributionSecond), 'l\'échéance revient avec la distribution suivante');
 
+		// Sorti de l'AMAP, il doit encore cette échéance, et ne garde de son espace que l'accueil. Sans build() : le geste
+		// du bureau est éprouvé dans CustomerRetire.
+		\selling\Customer::model()->update($eCustomer, ['status' => \selling\Customer::INACTIVE]);
+
+		$recipients = $this->recipients($eStructureAmap, $eDistributionFirst);
+
+		$this->assertEquals([$eCustomer['id']], array_keys($recipients), 'l\'adhérent sorti n\'est plus relancé de ce qu\'il doit');
+
+		[, $text, $html] = $this->mail($eStructureAmap, $eDistributionFirst, $recipients[$eCustomer['id']]);
+
+		$url = \Lime::getUrl().HomeUi::url($eStructureAmap);
+
+		$this->assertEquals([1, 1], [substr_count($html, 'href="'.encode($url).'"'), preg_match_all('/'.preg_quote($url, '/').'$/m', $text)], 'le bouton mène à un onglet que sa sortie lui a fermé');
+
+		\selling\Customer::model()->update($eCustomer, ['status' => \selling\Customer::ACTIVE]);
+
 		$this->connect($this->userProducer);
 		SubscriptionPaymentLib::pay(SubscriptionPaymentLib::getForPay($eSubscriptionPaymentFirst['id']), $this->methodCash());
 
 		$this->assertEquals([], $this->recipients($eStructureAmap, $eDistributionFirst), 'l\'échéance notée réglée reste à relancer');
+
+	}
+
+	/**
+	 * Une échéance dont le producteur a reçu le chèque ne se relance plus, l'adhérent n'ayant plus rien à
+	 * faire ; le chèque rendu, elle se relance de nouveau.
+	 */
+	public function testAPaymentWhoseCheckIsReceivedIsNotReminded(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->modeScene(Contract::SCHEDULE);
+
+		$this->tune($eContract, ['paymentDates' => [$this->day(10), $this->day(60)]]);
+
+		$eCustomer = $this->member($eStructureAmap, 'Agathe');
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
+
+		$eSubscriptionPayment = SubscriptionPayment::model()
+			->select(['id'])
+			->whereSubscription($eSubscription)
+			->sort(['dueAt' => SORT_ASC])
+			->get();
+
+		$this->turnOn($eStructureAmap);
+
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		$this->setClock($this->after($eDistribution, 10).' 09:00:00');
+
+		$this->assertEquals([$eCustomer['id']], array_keys($this->recipients($eStructureAmap, $eDistribution)), 'témoin : sans chèque reçu, l\'échéance échue se relance');
+
+		$this->connect($this->userProducer);
+		SubscriptionPaymentLib::receiveChecks(new \Collection([SubscriptionPaymentLib::getForPay($eSubscriptionPayment['id'])]));
+
+		$this->assertEquals([], $this->recipients($eStructureAmap, $eDistribution), 'l\'adhérent dont le chèque est reçu est relancé');
+
+		SubscriptionPaymentLib::unreceiveCheck(SubscriptionPaymentLib::getForPay($eSubscriptionPayment['id']));
+
+		$this->assertEquals([$eCustomer['id']], array_keys($this->recipients($eStructureAmap, $eDistribution)), 'le chèque rendu, l\'échéance ne se relance plus');
 
 	}
 
@@ -237,6 +299,154 @@ class RemindUnpaidTest extends SubscriptionFixtureTest {
 		$this->assertEquals([\selling\Invoice::class], array_map(fn(array $line) => $line['payer']::class, $recipients[$eCustomer['id']]['payers']), 'la ligne rappelée n\'est pas la facture');
 
 		$this->assertEquals([], $this->recipients($eStructureAmap, $this->nth($cDistribution, 2)), 'la facture revient avec la distribution d\'après');
+
+	}
+
+	public function testASaleSharedWithAWalletIsRemindedForItsShare(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $cDistribution, $eCustomer] = $this->besideScene(Contract::SALE, Contract::WALLET, 'zz Cagnotte');
+
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		SaleLib::createByDistribution($this->producer($eContract), DistributionLib::getById($eDistribution['id']));
+
+		$eSale = $this->saleOn($eDistribution);
+		$this->updatePreparationStatus($eSale, \selling\Sale::DELIVERED);
+
+		$this->turnOn($eStructureAmap);
+
+		$this->setClock($this->after($eDistribution, 10).' 09:00:00');
+
+		$this->assertEquals(7.0, \selling\Sale::model()->whereId($eSale)->getValue('priceIncludingVat'), 'témoin : la vente ne réunit pas les deux contrats');
+		$this->assertReminded($eStructureAmap, $eDistribution, $eCustomer, 3.5, 'le contrat « zz Facturé »');
+
+		// Les deux colonnes que laisse un règlement partiel : 2 € encaissés hors de la cagnotte paient d'abord les
+		// 3,50 € de la distribution.
+		\selling\Sale::model()->update($eSale, ['paymentStatus' => \selling\Sale::PARTIAL_PAID, 'paymentAmount' => 2.0]);
+
+		$this->assertReminded($eStructureAmap, $eDistribution, $eCustomer, 1.5, 'le contrat « zz Facturé »');
+		$this->assertEquals([$eDistribution['shopDate']['id']], $this->lateShopDates($eStructureAmap), 'témoin : la date de la vente due n\'est pas à rattraper');
+
+		\selling\Sale::model()->update($eSale, ['paymentAmount' => 3.5]);
+
+		$this->assertEquals([], $this->recipients($eStructureAmap, $eDistribution), 'la vente dont il ne reste que la part de la cagnotte est relancée');
+		$this->assertEquals([], $this->lateShopDates($eStructureAmap), 'la date de la vente dont il ne reste que la part de la cagnotte est à rattraper');
+
+	}
+
+	public function testAnInvoiceSharedWithAWalletIsRemindedForBoth(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $cDistribution, $eCustomer] = $this->besideScene(Contract::INVOICE, Contract::WALLET, 'zz Cagnotte');
+
+		$eDistributionFirst = $this->nth($cDistribution, 0);
+		$eDistributionSecond = $this->nth($cDistribution, 1);
+
+		SaleLib::createByDistribution($this->producer($eContract), DistributionLib::getById($eDistributionFirst['id']));
+		$this->updatePreparationStatus($this->saleOn($eDistributionFirst), \selling\Sale::DELIVERED);
+
+		$this->turnOn($eStructureAmap);
+
+		$this->setClock($this->after($eDistributionFirst, 2).' 09:00:00');
+
+		$eSale = $this->saleOn($eDistributionFirst);
+
+		$this->invoice($eSale);
+
+		$eInvoice = \selling\Sale::model()
+			->select(['invoice' => ['number', 'priceIncludingVat']])
+			->whereId($eSale)
+			->get()['invoice'];
+
+		$this->assertEquals(7.0, $eInvoice['priceIncludingVat'], 'témoin : la facture ne réunit pas les deux contrats');
+		$this->assertReminded($eStructureAmap, $eDistributionSecond, $eCustomer, 7.0, 'les contrats « zz Facturé » et « zz Cagnotte », facture '.$eInvoice['number']);
+
+		\selling\Invoice::model()->update($eInvoice, ['paymentStatus' => \selling\Invoice::PARTIAL_PAID, 'paymentAmount' => 2.0]);
+
+		$this->assertReminded($eStructureAmap, $eDistributionSecond, $eCustomer, 5.0, 'les contrats « zz Facturé » et « zz Cagnotte », facture '.$eInvoice['number']);
+
+	}
+	/** La même facture à côté d'un contrat à échéances : la relance ne demande que la part du contrat sur facture. */
+	public function testAnInvoiceSharedWithAScheduleIsRemindedForItsShare(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, $cDistribution, $eCustomer] = $this->besideScene(Contract::INVOICE, Contract::SCHEDULE, 'zz Échéances');
+
+		$eDistributionFirst = $this->nth($cDistribution, 0);
+		$eDistributionSecond = $this->nth($cDistribution, 1);
+
+		SaleLib::createByDistribution($this->producer($eContract), DistributionLib::getById($eDistributionFirst['id']));
+		$this->updatePreparationStatus($this->saleOn($eDistributionFirst), \selling\Sale::DELIVERED);
+
+		$this->turnOn($eStructureAmap);
+
+		$this->setClock($this->after($eDistributionFirst, 2).' 09:00:00');
+
+		$eSale = $this->saleOn($eDistributionFirst);
+
+		$this->invoice($eSale);
+
+		$eInvoice = \selling\Sale::model()
+			->select(['invoice' => ['number', 'priceIncludingVat']])
+			->whereId($eSale)
+			->get()['invoice'];
+
+		$this->assertEquals(7.0, $eInvoice['priceIncludingVat'], 'témoin : la facture ne réunit pas les deux contrats');
+		$this->assertReminded($eStructureAmap, $eDistributionSecond, $eCustomer, 3.5, 'le contrat « zz Facturé », facture '.$eInvoice['number']);
+
+		\selling\Invoice::model()->update($eInvoice, ['paymentStatus' => \selling\Invoice::PARTIAL_PAID, 'paymentAmount' => 2.0]);
+
+		$this->assertReminded($eStructureAmap, $eDistributionSecond, $eCustomer, 1.5, 'le contrat « zz Facturé », facture '.$eInvoice['number']);
+
+	}
+
+
+	/** L'e-mail de cet adhérent n'a qu'une ligne, à cette somme, qui nomme ce contrat. */
+	private function assertReminded(\structure\Structure $eStructureAmap, Distribution $eDistribution, \selling\Customer $eCustomer, float $amount, string $contracts): void {
+
+		$recipients = $this->recipients($eStructureAmap, $eDistribution);
+
+		$this->assertEquals([$amount], array_map(fn(array $line) => $line['payer']['owed'], $recipients[$eCustomer['id']]['payers']), 'la relance ne demande pas la part du contrat');
+
+		[, $text] = $this->mail($eStructureAmap, $eDistribution, $recipients[$eCustomer['id']]);
+
+		$this->assertTrue(str_contains($text, '- '.\main\MailStructureUi::toText(\util\TextUi::money($amount)).' pour '.$contracts.', à régler à '), 'l\'e-mail ne dit pas la somme à côté du contrat : '.$text);
+
+	}
+
+	/**
+	 * Un adhérent engagé chez un même producteur sur deux contrats au même prix, chacun au mode voulu, le second
+	 * sous ce nom : leurs ventes et leurs factures les réunissent.
+	 */
+	private function besideScene(string $paymentMode, string $paymentModeBeside, string $name): array {
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->modeScene($paymentMode);
+
+		$this->connect(self::USER);
+
+		$this->tune($eContract, ['name' => 'zz Facturé']);
+
+		$eContractBeside = $this->contractOther($eStructureAmap, $eContract, $cDistribution, $eProduct);
+		$this->tune($eContractBeside, ['paymentMode' => $paymentModeBeside, 'name' => $name]);
+
+		$eCustomer = $this->member($eStructureAmap, 'Agathe');
+
+		$this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
+		$this->engage($eStructureAmap, $eContractBeside, $eCustomer, $eProduct, $ePoint, $cDistribution);
+
+		$this->connect($this->userProducer);
+
+		return [$eStructureAmap, $eContract, $cDistribution, $eCustomer];
 
 	}
 
@@ -331,6 +541,23 @@ class RemindUnpaidTest extends SubscriptionFixtureTest {
 		RemindLib::remindUnpaid();
 
 		$this->assertTrue($this->unpaidEmailedAt($eDistribution) !== NULL, 'rappels rallumés, la relance ne part pas');
+
+	}
+
+	/** Les dates dont le rattrapage de la relance relit les ventes, sur toute la saison. */
+	private function lateShopDates(\structure\Structure $eStructureAmap): array {
+
+		return array_values(RemindUnpaidLib::getUnpaidLateShopDates(
+			Subscription::model()
+				->select('id')
+				->whereContract('IN', new ContractModel()
+					->select('id')
+					->whereProducer('IN', new ProducerModel()->select('id')->whereAmap($eStructureAmap)->getSql('t'))
+					->getSql())
+				->getCollection(),
+			'2000-01-01',
+			\Clock::date()
+		)->getIds());
 
 	}
 

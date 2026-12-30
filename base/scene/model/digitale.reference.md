@@ -37,3 +37,10 @@ Digitale pourpre (Digitalis purpurea), Plantaginacées. Bisannuelle : la premiè
 
 ## Jugement à l'aveugle (lot 44, t4)
 Nommée sûre par les deux premiers juges, campanule pyramidale en deuxième hypothèse : hampe de cloches roses tombantes et rosette de grandes feuilles ovales ont tranché, jugée à côté du lupin et du delphinium.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les cloches se fondent en une masse rose, la rosette est une nappe d'un seul vert.
+- Trait retenu : des cloches moins nombreuses et plus grosses, ouvertes en bas, à gorge pourpre sombre, toutes du même côté ; boutons détachés en pointe ; feuilles de la rosette pliées, un vert par moitié, relevées au départ.
+- Triangles 117 avant, 139 après, maximum 175.
+- À savoir : les taches de la gorge ne sont pas dessinées. La rosette est un peu plus relevée que « presque couchée ».
+- Source : cette fiche, aucune photo mesurée.

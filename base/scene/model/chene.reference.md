@@ -37,4 +37,10 @@ Gardé en dôme qui cache les charpentières vu de trois quarts : c'est sa large
 
 ## Modèle
 
-`chene.js`, 288 triangles, 3 couleurs, plafond d'un objet 900. Généré par Blender depuis `chene.blend` (skill 3d). La couronne fait la pièce `feuillage`. Sans ancre.
+`chene.js`, 287 triangles, 3 couleurs, plafond d'un objet 900. Généré par Blender depuis `chene.blend` (skill 3d). La couronne fait la pièce `feuillage`. Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une calotte qui cache le bois, un moignon l'hiver.
+- Trait retenu : une couronne large en plusieurs masses, des charpentières fortes et coudées, visibles par-dessous et jusqu'au bord.
+- Triangles 288 avant, 287 après.
+- Source : cette fiche, aucune photo mesurée.

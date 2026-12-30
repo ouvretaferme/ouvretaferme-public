@@ -20,8 +20,7 @@ namespace shop;
  * - une AMAP ne se voit proposer que le point de retrait, avec son créneau ;
  * - chaque refus de l'étape du nom a son message, y compris l'e-mail qu'exige une boutique collective.
  *
- * Les refus sur une adresse ou un nom déjà pris annulent toute la transaction, celle du test comprise :
- * ils sont dans `ShopStartDuplicate`.
+ * Les refus sur une adresse ou un nom déjà pris sont dans `ShopStartDuplicate`.
  *
  * Lancement : dev/test package=shop file=ShopStart
  */

@@ -414,7 +414,7 @@ class ContractPaymentCountTest extends SubscriptionFixtureTest {
 
 	}
 
-	/** La copie de ce contrat sur sa propre période, ouverte, par le geste du producteur. */
+	/** La suite ouverte de ce contrat, aux dates qu'il avait, par le geste du producteur. */
 	private function copy(Contract $eContract): Contract {
 
 		$eContractRead = ContractLib::getByProducerAndId($this->producer($eContract), $eContract['id']);
@@ -423,6 +423,10 @@ class ContractPaymentCountTest extends SubscriptionFixtureTest {
 		$eContractRead['producer']['holds'] = DistributionHolderLib::countUpcomingByProducer($eContractRead['producer']);
 
 		$eContractCopy = ContractLib::duplicate($eContractRead, NULL, ['startAt' => $eContractRead['startAt'], 'endAt' => $eContractRead['endAt']]);
+
+		// L'original est d'une saison passée, sans quoi la copie serait un contrat de plus
+		// (`Contract::isContinuation()`). En direct : `build()` veut une période qui couvre une date tenue.
+		$this->tune($eContract, ['startAt' => $this->day(-70), 'endAt' => $this->day(-7)]);
 
 		$this->open($eContractCopy);
 

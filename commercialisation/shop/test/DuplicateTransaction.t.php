@@ -12,20 +12,20 @@ namespace shop;
  * reste un cran trop haut et le `COMMIT` de l'appelant ne part jamais.
  *
  * ⚠️ L'invariant n'est pas « la pile à zéro » : ce serait vrai sans appelant, et le cas nominal en a
- * un — `ProducerLib::restore()` et `ContractLib::publish()` ouvrent la leur avant d'appeler. Ce qui
- * se prouve ici est que la pile **revient à sa valeur d'entrée**, et que l'écriture faite par
- * l'appelant **avant** le doublon est toujours en base après, relue par une seconde requête.
+ * un, `ProducerLib::restore()` et `ContractLib::publish()` ouvrant la leur avant d'appeler. Un `rollBack()`
+ * rend aussi une pile « propre », en emportant la transaction de l'appelant avec elle. Ce qui se prouve
+ * ici est donc que la pile **revient à sa valeur d'entrée**.
  *
- * Écrit autrement, le contrôle serait vert sur une correction fausse : un `rollBack()` rend aussi
- * une pile « propre », en emportant la transaction de l'appelant avec elle.
+ * L'écriture faite **avant** le doublon se relit aussi, mais elle ne suffirait pas : dans un test, elle
+ * survit au `rollBack()` du code éprouvé (`openTestTransaction()`, `framework/core/Module.php`).
  *
  * Lancement : dev/test package=shop file=DuplicateTransaction
  */
 class DuplicateTransactionTest extends ShopSharedFixtureTest {
 
 	/**
-	 * La transaction que le harnais ouvre autour de chaque méthode (`\dev\ApiTest`) **est** l'appelant
-	 * englobant : c'est exactement la position de `ProducerLib::restore()`.
+	 * La transaction que le harnais ouvre autour de chaque méthode (`\dev\ApiTest`) tient dans la pile la place
+	 * de l'appelant englobant, celle de `ProducerLib::restore()`.
 	 */
 	private function getTransactionStack(): int {
 
@@ -54,8 +54,7 @@ class DuplicateTransactionTest extends ShopSharedFixtureTest {
 			return;
 		}
 
-		// L'écriture de l'appelant, faite avant le doublon : c'est elle qu'un `rollBack()` emporterait. La
-		// participation est une ligne du producteur A, qui l'écrit
+		// L'écriture de l'appelant, faite avant le doublon. La participation est une ligne du producteur A, qui l'écrit
 		$eShareKept = new Share(['shop' => $eShop, 'structure' => $this->eStructureA]);
 		$this->inStructure($this->eStructureA, fn() => ShareLib::create($eShareKept));
 
@@ -72,7 +71,7 @@ class DuplicateTransactionTest extends ShopSharedFixtureTest {
 
 		$this->assertTrue(
 			Share::model()->whereId($eShareKept['id'])->exists(),
-			'la participation écrite avant le doublon n\'est plus en base : la transaction de l\'appelant a été emportée'
+			'la participation écrite avant le doublon n\'est plus en base'
 		);
 
 	}
@@ -107,7 +106,7 @@ class DuplicateTransactionTest extends ShopSharedFixtureTest {
 
 		$this->assertTrue(
 			Share::model()->whereId($eShareKept['id'])->exists(),
-			'la participation écrite avant le doublon n\'est plus en base : la transaction de l\'appelant a été emportée'
+			'la participation écrite avant le doublon n\'est plus en base'
 		);
 
 	}

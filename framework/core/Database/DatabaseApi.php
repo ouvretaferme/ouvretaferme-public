@@ -93,27 +93,6 @@ abstract class DatabaseApi extends DatabaseObject {
 	abstract public function now(string $mode = 'datetime', ?string $difference = NULL);
 
 	/**
-	 * Checks if a connection has a replication
-	 * A replication has the same name as the original connection with '@replication' suffix
-	 *
-	 * @return bool
-	 */
-	public function hasReplication(string $replicationName = 'replication'): bool {
-		$connection = $this->db->getParam('connection').'@'.$replicationName;
-		return $this->db->hasConnection($connection);
-	}
-
-	/**
-	 * Get a database instance for a replication
-	 *
-	 * @return Database
-	 */
-	public function getReplication(string $replicationName = 'replication'): Database {
-		$connection = $this->db->getParam('connection').'@'.$replicationName;
-		return new Database($connection);
-	}
-
-	/**
 	 * Get replication delay
 	 * This method must be called by a instance of the original connection
 	 * If no replication has been found, an exception is thrown

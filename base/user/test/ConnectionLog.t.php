@@ -7,7 +7,8 @@ namespace user;
  *
  * Tout se joue en transaction annulée par `tearDown()`, la dev étant partagée par plusieurs
  * sessions. Deux comptes de test remplacent `UserSetting::$admin` le temps du cas, et les traces
- * sont posées directement dans `userLog` avec leur date, ce que `LogLib::add()` ne permet pas.
+ * sont posées directement dans `userLog` avec leur date, ce que `LogLib::add()` ne permet pas. Les liens que les
+ * rangs de l'administration ouvrent se jugent dans `AdminAccount.t.php`.
  *
  * Lancement : dev/test package=user file=ConnectionLog
  */
@@ -133,6 +134,38 @@ class ConnectionLogTest extends \Test {
 
 		[$cLog, $nLog] = $this->search(['user' => $this->eUserAdmin['id']]);
 		$this->assertEquals(2, $nLog);
+
+	}
+
+	/**
+	 * Des connexions de la même seconde se lisent une fois chacune, ni perdues ni répétées d'une page à l'autre. Il en faut
+	 * bien plus qu'une page : sur peu de lignes, MySQL les trie toutes et garde leur ordre, même quand rien ne le fixe.
+	 */
+	public function testEachLogOfTheSameSecondIsOnOnePage(): void {
+
+		$number = UserSetting::MAX_BY_PAGE * 8;
+
+		for($position = 0; $position < $number; $position++) {
+			$this->log($this->eUserAdmin, Log::LOGIN, '203.0.'.intdiv($position, 200).'.'.($position % 200), Log::WEB, '2026-09-01 08:00:00');
+		}
+
+		$pages = [
+			'liste' => fn(int $page) => ConnectionLogLib::getAll(new \Search(['user' => $this->eUserAdmin['id']]), $page),
+			'compte' => fn(int $page) => ConnectionLogLib::getByUser($this->eUserAdmin, $page),
+		];
+
+		foreach($pages as $name => $getPage) {
+
+			$ips = [];
+
+			for($page = 0; $page < 8; $page++) {
+				$ips = [...$ips, ...$getPage($page)[0]->getColumn('ip')];
+			}
+
+			$this->assertEquals($number, count($ips), $name.' : les huit pages');
+			$this->assertEquals($number, count(array_unique($ips)), $name.' : chaque connexion une seule fois');
+
+		}
 
 	}
 

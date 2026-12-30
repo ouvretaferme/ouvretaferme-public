@@ -183,6 +183,7 @@ class AnalyzeLib {
 		}
 
 		self::filterItemStats($eStructure, TRUE);
+		self::filterItemComposition($eStructure);
 
 		$ccItem = Item::model()
 			->select([
@@ -233,8 +234,8 @@ class AnalyzeLib {
 				'products' => new \Sql('COUNT(DISTINCT product)'),
 				'customers' => new \Sql('COUNT(DISTINCT customer)'),
 				'turnover' => self::getNetTurnoverField(),
-				'turnoverPrivate' => new \Sql('ROUND(SUM(IF(type="'.Customer::PRIVATE.'", netPriceExcludingVat, 0)), 2)', 'float'),
-				'turnoverPro' => new \Sql('ROUND(SUM(IF(type="'.Customer::PRO.'", netPriceExcludingVat, 0)), 2)', 'float')
+				'turnoverPrivate' => new \Sql('ROUND(SUM(IF(type="'.Customer::PRIVATE.'", '.self::getNetTurnoverString().', 0)), 2)', 'float'),
+				'turnoverPro' => new \Sql('ROUND(SUM(IF(type="'.Customer::PRO.'", '.self::getNetTurnoverString().', 0)), 2)', 'float')
 			])
 			->whereDeliveredAt('BETWEEN', self::getYearsBetween($year, $year))
 			->group(new \Sql('month'))
@@ -314,10 +315,10 @@ class AnalyzeLib {
 
 		return Item::model()
 			->select([
-				'week' => new \Sql('WEEK(deliveredAt, 1)', 'int'),
+				'week' => new \Sql('WEEK(deliveredAt, 3)', 'int'),
 				'turnover' => self::getNetTurnoverField()
 			])
-			->whereDeliveredAt('BETWEEN', self::getYearsBetween($year, $year))
+			->whereDeliveredAt('BETWEEN', self::getYearsBetween($year, $year, byWeek: TRUE))
 			->group(new \Sql('week'))
 			->sort(new \Sql('week DESC'))
 			->getCollection(NULL, NULL, ['week']);
@@ -340,16 +341,16 @@ class AnalyzeLib {
 
 	}
 
-	public static function getProductCustomers(\product\Product $eProduct, int $year, \Search $search = new \Search(), bool $family = FALSE): \Collection {
+	public static function getProductCustomers(\product\Product $eProduct, int $year, \Search $search = new \Search(), bool $family = FALSE, ?int $yearCompare = NULL): \Collection {
 
 		if($eProduct->isComposed()) {
 			$search->set('doNotFilterComposition', TRUE);
 		}
 
-		return self::getProductsCustomers($eProduct['structure'], new \Collection([$eProduct]), $year, $search, $family);
+		return self::getProductsCustomers($eProduct['structure'], new \Collection([$eProduct]), $year, $search, $family, $yearCompare);
 	}
 
-	public static function getProductsCustomers(\structure\Structure $eStructure, \Collection $cProduct, int $year, \Search $search = new \Search(), bool $family = FALSE): \Collection {
+	public static function getProductsCustomers(\structure\Structure $eStructure, \Collection $cProduct, int $year, \Search $search = new \Search(), bool $family = FALSE, ?int $yearCompare = NULL): \Collection {
 
 		Item::model()
 			->select([
@@ -359,11 +360,33 @@ class AnalyzeLib {
 			->whereProductVariantOf('IN', $cProduct, if: $family)
 			->where('m1.number != 0');
 
-		return self::getCustomers($eStructure, $year, NULL, NULL, $search);
+		return self::getCustomers($eStructure, $year, NULL, NULL, $search, $yearCompare);
 
 	}
 
-	private static function getCustomers(\structure\Structure $eStructure, int $year, ?int $month, ?string $week, \Search $search = new \Search()): \Collection {
+	private static function getCustomers(\structure\Structure $eStructure, int $year, ?int $month, ?string $week, \Search $search = new \Search(), ?int $yearCompare = NULL): \Collection {
+
+		return self::filterItemCustomers($eStructure, $year, $month, $week, $search, $yearCompare)
+			->select([
+				'year' => new \Sql(self::getYearSql($week), 'int'),
+				'customer' => ['type', 'name'],
+				'turnover' => self::getNetTurnoverField()
+			])
+			->group(['m1_year', 'customer'])
+			->sort(new \Sql('m1_turnover DESC'))
+			->getCollection(NULL, NULL, ['year', 'customer']);
+
+	}
+
+	/**
+	 * Un seul filtre pour les clients (`getCustomers()`) et leurs types (`getTypes()`) : la fiche écrit les seconds sous les
+	 * premiers, et les particuliers et les professionnels doivent s'y additionner en ses clients.
+	 *
+	 * `$yearCompare`, l'année précédente par défaut, est celle à laquelle l'année se compare. Les deux peuvent ne pas se suivre.
+	 */
+	private static function filterItemCustomers(\structure\Structure $eStructure, int $year, ?int $month, ?string $week, \Search $search, ?int $yearCompare): ItemModel {
+
+		$yearCompare ??= $year - 1;
 
 		$search->filter('type', fn($type) => Item::model()->where('m2.type', $type));
 
@@ -378,18 +401,11 @@ class AnalyzeLib {
 		}
 
 		return Item::model()
-			->select([
-				'year' => new \Sql('EXTRACT(YEAR FROM deliveredAt)', 'int'),
-				'customer' => ['type', 'name'],
-				'turnover' => self::getNetTurnoverField()
-			])
 			->join(Customer::model(), 'm1.customer = m2.id')
-			->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year - 1, $year))
+			->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween(min($yearCompare, $year), max($yearCompare, $year), is_week($week)))
+			->where(self::getYearSql($week).' IN ('.$yearCompare.', '.$year.')', if: abs($year - $yearCompare) > 1)
 			->where($month ? 'EXTRACT(MONTH FROM deliveredAt) = '.$month : NULL)
-			->where(is_week($week) ? 'WEEK(deliveredAt, 1) = '.week_number($week) : NULL)
-			->group(['m1_year', 'customer'])
-			->sort(new \Sql('m1_turnover DESC'))
-			->getCollection(NULL, NULL, ['year', 'customer']);
+			->where(is_week($week) ? 'WEEK(deliveredAt, 3) = '.week_number($week) : NULL);
 
 	}
 
@@ -409,14 +425,20 @@ class AnalyzeLib {
 			->whereDeliveredAt('BETWEEN', self::getYearsBetween($year, $year))
 			->group(['unit'])
 			->sort(['turnover' => SORT_DESC])
-			->getCollection(NULL, NULL, ['unit']);
+			->getCollection(NULL, NULL, [self::getUnitIndex()]);
 	}
 
-	public static function getProductTypes(\product\Product $eProduct, int $year, \Search $search = new \Search(), bool $family = FALSE): \Collection {
-		return self::getProductsTypes($eProduct['structure'], new \Collection([$eProduct]), $year, $search, $family);
+	public static function getProductTypes(\product\Product $eProduct, int $year, \Search $search = new \Search(), bool $family = FALSE, ?int $yearCompare = NULL): \Collection {
+
+		if($eProduct->isComposed()) {
+			$search->set('doNotFilterComposition', TRUE);
+		}
+
+		return self::getProductsTypes($eProduct['structure'], new \Collection([$eProduct]), $year, $search, $family, $yearCompare);
+
 	}
 
-	public static function getProductsTypes(\structure\Structure $eStructure, \Collection $cProduct, int $year, \Search $search = new \Search(), bool $family = FALSE): \Collection {
+	public static function getProductsTypes(\structure\Structure $eStructure, \Collection $cProduct, int $year, \Search $search = new \Search(), bool $family = FALSE, ?int $yearCompare = NULL): \Collection {
 
 		Item::model()
 			->whereProduct('IN', $cProduct, if: $family === FALSE)
@@ -428,26 +450,18 @@ class AnalyzeLib {
 			])
 			->where('m1.number != 0');
 
-		return self::getTypes($eStructure, $year, NULL, NULL, $search);
+		return self::getTypes($eStructure, $year, NULL, NULL, $search, $yearCompare);
 
 	}
 
-	private static function getTypes(\structure\Structure $eStructure, int $year, ?int $month, ?string $week, \Search $search = new \Search()): \Collection {
+	private static function getTypes(\structure\Structure $eStructure, int $year, ?int $month, ?string $week, \Search $search = new \Search(), ?int $yearCompare = NULL): \Collection {
 
-		$search->filter('type', fn($type) => Item::model()->where('m2.type', $type));
-
-		self::filterItemStats($eStructure, TRUE);
-
-		return Item::model()
+		return self::filterItemCustomers($eStructure, $year, $month, $week, $search, $yearCompare)
 			->select([
-				'year' => new \Sql('EXTRACT(YEAR FROM deliveredAt)', 'int'),
+				'year' => new \Sql(self::getYearSql($week), 'int'),
 				'type',
 				'turnover' => self::getNetTurnoverField()
 			])
-			->join(Customer::model(), 'm1.customer = m2.id')
-			->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year - 1, $year))
-			->where($month ? 'EXTRACT(MONTH FROM deliveredAt) = '.$month : NULL)
-			->where(is_week($week) ? 'WEEK(deliveredAt, 1) = '.week_number($week) : NULL)
 			->group(['m1_year', 'm1_type'])
 			->sort(new \Sql('m1_type'))
 			->getCollection(NULL, NULL, ['year', 'type']);
@@ -467,6 +481,7 @@ class AnalyzeLib {
 		$search->filter('type', fn($type) => Item::model()->where('m2.type', $type));
 
 		self::filterItemStats($eStructure, TRUE);
+		self::filterItemComposition($eStructure);
 
 		return Item::model()
 			->select([
@@ -491,12 +506,12 @@ class AnalyzeLib {
 		return Sale::model()
 			->select([
 				'turnover' => self::getTurnoverField(),
-				'year' => new \Sql('EXTRACT(YEAR FROM deliveredAt)', 'int'),
+				'year' => new \Sql(self::getYearSql($week), 'int'),
 			])
 			->whereStructure($eStructure)
-			->where(new \Sql('EXTRACT(YEAR FROM deliveredAt)'), 'IN', $years)
+			->where(new \Sql(self::getYearSql($week)), 'IN', $years)
 			->where($month ? 'EXTRACT(MONTH FROM deliveredAt) = '.$month : NULL)
-			->where(is_week($week) ? 'WEEK(deliveredAt, 1) = '.week_number($week) : NULL)
+			->where(is_week($week) ? 'WEEK(deliveredAt, 3) = '.week_number($week) : NULL)
 			->group(new \Sql('year'))
 			->sort(new \Sql('year DESC'))
 			->getCollection(index: 'year');
@@ -510,13 +525,13 @@ class AnalyzeLib {
 		return Sale::model()
 			->select([
 				'turnover' => self::getTurnoverField(),
-				'year' => new \Sql('EXTRACT(YEAR FROM deliveredAt)', 'int'),
+				'year' => new \Sql(self::getYearSql($week), 'int'),
 			])
 			->whereShop($eShop)
 			->whereStructure($eStructure)
-			->where(new \Sql('EXTRACT(YEAR FROM deliveredAt)'), 'IN', $years)
+			->where(new \Sql(self::getYearSql($week)), 'IN', $years)
 			->where($month ? 'EXTRACT(MONTH FROM deliveredAt) = '.$month : NULL)
-			->where(is_week($week) ? 'WEEK(deliveredAt, 1) = '.week_number($week) : NULL)
+			->where(is_week($week) ? 'WEEK(deliveredAt, 3) = '.week_number($week) : NULL)
 			->group(new \Sql('year'))
 			->sort(new \Sql('year DESC'))
 			->getCollection(index: 'year');
@@ -557,7 +572,8 @@ class AnalyzeLib {
 			return;
 		}
 
-		self::filterItemStats($eStructure);
+		// Un rapport de culture dit ce que la récolte a rapporté : les achats n'y entrent pas, même pour qui les regarde sur la page des ventes
+		self::filterItemStats($eStructure, profiles: [Sale::SALE, Sale::MARKET, Sale::PASS]);
 		self::filterItemComposition($eStructure);
 
 		\product\Product::model()
@@ -640,24 +656,32 @@ class AnalyzeLib {
 
 	}
 
-	// Le chiffre d'affaires de l'année et de la précédente, posé en `eItemTotal` sur chaque ligne de
-	// la liste des produits (\product\ProductLib::getByStructure()).
+	/**
+	 * Le chiffre d'affaires de l'année et de la précédente, posé en `eItemTotal` sur chaque ligne de la liste des produits
+	 * (`\product\ProductLib::getByStructure()`) et de leurs variantes (`getVariantsByPrincipal()`).
+	 */
 	public static function getProductListSelection(\structure\Structure $eStructure, string $turnoverProperty): array {
 
 		self::filterItemStats($eStructure);
 		self::filterItemComposition($eStructure);
 
+		$year = \Clock::year();
+
+		// Une page de cent produits passe par l'index des analyses, qui porte à lui seul tout ce que lit ce total. Sur la
+		// colonne nue, MySQL prend l'index du produit et va chercher chaque vente dans la table. Les quelques variantes d'une
+		// famille gardent l'index du produit, plus rapide pour elles.
+		$column = ($turnoverProperty === 'productVariantOf') ? 'productVariantOf + 0' : $turnoverProperty;
+
 		return [
 			'eItemTotal' => Item::model()
 				->select([
-					$turnoverProperty,
-					'all' => new \Sql('ROUND(SUM(netPriceExcludingVat), 2)', 'float'),
-					'year' => new \Sql('SUM(IF(EXTRACT(YEAR FROM deliveredAt) = '.\Clock::year().', '.self::getNetTurnoverString().', 0))', 'float'),
-					'yearBefore' => new \Sql('SUM(IF(EXTRACT(YEAR FROM deliveredAt) = '.(\Clock::year() - 1).', '.self::getNetTurnoverString().', 0))', 'float'),
+					'productId' => new \Sql($column, 'int'),
+					'year' => new \Sql('SUM(IF(EXTRACT(YEAR FROM deliveredAt) = '.$year.', '.self::getNetTurnoverString().', 0))', 'float'),
+					'yearBefore' => new \Sql('SUM(IF(EXTRACT(YEAR FROM deliveredAt) = '.($year - 1).', '.self::getNetTurnoverString().', 0))', 'float'),
 				])
-				->where(new \Sql('EXTRACT(YEAR FROM deliveredAt)'), 'IN', [\Clock::year(), \Clock::year() - 1])
-				->group([$turnoverProperty])
-				->delegateElement($turnoverProperty)
+				->whereDeliveredAt('BETWEEN', self::getYearsBetween($year - 1, $year))
+				->group(new \Sql('productId'))
+				->delegateElement('productId')
 		];
 
 	}
@@ -676,6 +700,7 @@ class AnalyzeLib {
 				'turnover' => self::getNetTurnoverField(),
 				'unit' => \product\UnitElement::getSelection(),
 				'quantity' => new \Sql('SUM(IF(packaging IS NULL, 1, packaging) * number)', 'float'),
+				'average' => new \Sql(self::getNetTurnoverSum().' / SUM(IF(packaging IS NULL, 1, packaging) * number)', 'float'),
 				'product'
 			])
 			->whereProduct('IN', $cProduct)
@@ -684,6 +709,43 @@ class AnalyzeLib {
 			->sort(['turnover' => SORT_DESC])
 			->getCollection(index: 'index');
 
+	}
+
+	/**
+	 * Le volume, les ventes et le prix moyen d'une suite de ventes, additionnés par unité.
+	 */
+	public static function getVolumes(\Collection $cItem): \Collection {
+
+		$cItemVolume = new \Collection();
+
+		foreach($cItem as $eItem) {
+
+			$key = $eItem['unit']->empty() ? 0 : $eItem['unit']['id'];
+
+			$cItemVolume[$key] ??= new Item(['unit' => $eItem['unit'], 'quantity' => 0.0, 'turnover' => 0.0]);
+			$cItemVolume[$key]['quantity'] += $eItem['quantity'];
+			$cItemVolume[$key]['turnover'] += $eItem['turnover'];
+
+		}
+
+		foreach($cItemVolume as $eItemVolume) {
+			// Additionnées ici et non par la base, 12 696,5 finit en 12 696,499… que l'écran arrondirait à 12 696
+			$eItemVolume['quantity'] = round($eItemVolume['quantity'], 4);
+			$eItemVolume['average'] = ($eItemVolume['quantity'] > 0) ? $eItemVolume['turnover'] / $eItemVolume['quantity'] : NULL;
+		}
+
+		$cItemVolume->sort(['turnover' => SORT_DESC]);
+
+		return $cItemVolume;
+
+	}
+
+	/**
+	 * L'année à laquelle une fiche se compare : celle que l'adresse demande, si `$years`, les années que le menu « Comparer »
+	 * propose, la portent, sinon la précédente, vendue ou non. Une année ne se compare pas à elle-même.
+	 */
+	public static function getYearCompare(array $years, int $year, ?int $yearCompare): int {
+		return ($yearCompare !== $year and in_array($yearCompare, $years, TRUE)) ? $yearCompare : $year - 1;
 	}
 
 	public static function getStructureProductVariants(\structure\Structure $eStructure, \Collection $cProductPrincipal, ?int $year = NULL, ?int $month = NULL, ?string $week = NULL, \Search $search = new \Search()): \Collection {
@@ -839,7 +901,7 @@ class AnalyzeLib {
 		}
 
 		if($year !== NULL) {
-			Item::model()->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year, $year));
+			Item::model()->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year, $year, is_week($week)));
 		}
 
 		self::filterItemComposition($eStructure, display: $composition);
@@ -865,7 +927,7 @@ class AnalyzeLib {
 			->where('m1.structure', $eStructure)
 			->where('m1.number != 0')
 			->where($month ? 'EXTRACT(MONTH FROM deliveredAt) = '.$month : NULL)
-			->where(is_week($week) ? 'WEEK(deliveredAt, 1) = '.week_number($week) : NULL)
+			->where(is_week($week) ? 'WEEK(deliveredAt, 3) = '.week_number($week) : NULL)
 			->where($column, '!=', NULL)
 			// Avec un pas, une ligne par produit, unité et pas, du plus ancien pas au plus récent
 			->group($step !== NULL ? new \Sql('m1_'.$column.', m1.unit, m1_date') : [$column, 'unit'])
@@ -890,8 +952,10 @@ class AnalyzeLib {
 
 		$display ??= $eStructure->getView('viewAnalyzeComposition');
 
+		// `+ 0` écarte l'index d'`ingredientOf`, NULL pour presque toutes les lignes : dès qu'un produit ou un client a quelques
+		// milliers de ventes, MySQL le croise avec le sien et le parcourt en entier
 		($mItem ?? Item::model())
-			->whereIngredientOf(NULL, if: $display === \structure\Member::COMPOSITION)
+			->where('ingredientOf + 0 IS NULL', if: $display === \structure\Member::COMPOSITION)
 			->whereComposition(new Sale(), if: $display === \structure\Member::INGREDIENT);
 
 	}
@@ -1015,7 +1079,7 @@ class AnalyzeLib {
 	}
 
 	/**
-	 * La clé d'unité des agrégats mensuels, 0 pour une vente sans unité, comme getProductKey().
+	 * La clé d'unité des agrégats, 0 pour une vente sans unité, comme getProductKey().
 	 * Indexée par l'unité elle-même, une unité vide prend la clé '' à un niveau intermédiaire, et
 	 * au dernier niveau la clé suivante de la liste, qui peut être celle d'une autre unité de la
 	 * structure : les deux lignes s'écrasent alors.
@@ -1069,9 +1133,9 @@ class AnalyzeLib {
 				]), 'm1.product = m2.id')
 			->join(Customer::model(), 'm1.customer = m3.id')
 			->where('m1.number != 0')
-			->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year, $year))
+			->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year, $year, is_week($week)))
 			->where($month ? 'EXTRACT(MONTH FROM deliveredAt) = '.$month : NULL)
-			->where(is_week($week) ? 'WEEK(deliveredAt, 1) = '.week_number($week) : NULL)
+			->where(is_week($week) ? 'WEEK(deliveredAt, 3) = '.week_number($week) : NULL)
 			->where('m1.product', '!=', NULL)
 			->where('m2.plant', '!=', NULL)
 			->group(new \Sql('m2_plant, m1_unit'))
@@ -1126,9 +1190,9 @@ class AnalyzeLib {
 				]), 'm1.product = m2.id')
 			->join(Customer::model(), 'm1.customer = m3.id')
 			->where('m1.number != 0')
-			->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year, $year))
+			->where('m1.deliveredAt', 'BETWEEN', self::getYearsBetween($year, $year, is_week($week)))
 			->where($month ? 'EXTRACT(MONTH FROM deliveredAt) = '.$month : NULL)
-			->where(is_week($week) ? 'WEEK(deliveredAt, 1) = '.week_number($week) : NULL)
+			->where(is_week($week) ? 'WEEK(deliveredAt, 3) = '.week_number($week) : NULL)
 			->where('m1.product', '!=', NULL)
 			->group(new \Sql('m2_category, m1_unit'))
 			->sort(new \Sql('m1_turnover DESC'))
@@ -1244,6 +1308,7 @@ class AnalyzeLib {
 		}
 
 		self::filterItemStats($eStructure, TRUE);
+		self::filterItemComposition($eStructure);
 
 		$cccItemPlant = Item::model()
 			->select([
@@ -1319,12 +1384,28 @@ class AnalyzeLib {
 	 * Les années d'une lecture des articles, en plage sur `deliveredAt` : un index lit une plage de dates,
 	 * pas `EXTRACT(YEAR FROM deliveredAt)`.
 	 */
-	private static function getYearsBetween(int $yearFrom, int $yearTo): \Sql {
+	/**
+	 * `$byWeek` prend les années par semaines entières. Une semaine appartient à l'année de son jeudi : la 53e de 2026
+	 * va jusqu'au 3 janvier 2027, et ne se coupe pas au 31 décembre.
+	 */
+	private static function getYearsBetween(int $yearFrom, int $yearTo, bool $byWeek = FALSE): \Sql {
 
 		$mItem = Item::model();
 
-		return new \Sql($mItem->format($yearFrom.'-01-01').' AND '.$mItem->format($yearTo.'-12-31'));
+		if($byWeek) {
+			$from = week_date_starts($yearFrom.'-W01');
+			$to = week_date_ends($yearTo.'-W'.getWeeksInYear($yearTo));
+		} else {
+			$from = $yearFrom.'-01-01';
+			$to = $yearTo.'-12-31';
+		}
 
+		return new \Sql($mItem->format($from).' AND '.$mItem->format($to));
+
+	}
+
+	private static function getYearSql(?string $week): string {
+		return is_week($week) ? 'YEARWEEK(deliveredAt, 3) DIV 100' : 'EXTRACT(YEAR FROM deliveredAt)';
 	}
 
 	public static function getNetTurnoverField(): \Sql {
@@ -1360,7 +1441,7 @@ class AnalyzeLib {
 				'number',
 				'customer' => ['name', 'siret', 'vatNumber'],
 				'priceIncludingVat', 'priceExcludingVat',
-				'vat', 'vatByRate',
+				'hasVat', 'vat', 'vatByRate',
 				'date', 'dueDate',
 				'cPayment' => \payment\Payment::model()
 					->select(\payment\Payment::getSelection())
@@ -1375,6 +1456,12 @@ class AnalyzeLib {
 			->sort(['document' => SORT_ASC])
 			->getCollection();
 
+		// Une structure passée en franchise garde les colonnes de TVA des années où ses factures en portent
+		$hasVat = (
+			$eStructure->conf()['hasVat'] or
+			$cInvoice->contains(fn($eInvoice) => $eInvoice['hasVat'])
+		);
+
 		$vatRates = $cInvoice->reduce(function($eInvoice, $vatRates) {
 
 			if($eInvoice['vatByRate']) {
@@ -1388,7 +1475,7 @@ class AnalyzeLib {
 		$vatRates = array_unique($vatRates);
 		sort($vatRates);
 
-		$data = $cInvoice->makeArray(function(Invoice $eInvoice) use($eStructure, $vatRates) {
+		$data = $cInvoice->makeArray(function(Invoice $eInvoice) use($hasVat, $vatRates) {
 
 				$data = [
 					$eInvoice['number'],
@@ -1410,7 +1497,7 @@ class AnalyzeLib {
 					\util\TextUi::csvNumber($eInvoice['priceExcludingVat']),
 				];
 
-				if($vatRates) {
+				if($hasVat) {
 
 					$vatList = [];
 					foreach($eInvoice['vatByRate'] as ['vat' => $vat, 'vatRate' => $vatRate]) {
@@ -1434,13 +1521,13 @@ class AnalyzeLib {
 				return $data;
 			});
 
-		return [$data, $vatRates];
+		return [$data, $hasVat, $vatRates];
 
 	}
 
 	public static function getExportSales(\structure\Structure $eStructure, int $year): array {
 
-		return Sale::model()
+		$cSale = Sale::model()
 			->select([
 				'id',
 				'document',
@@ -1448,7 +1535,7 @@ class AnalyzeLib {
 				'type',
 				'invoice' => ['number'],
 				'customer' => ['name'],
-				'priceIncludingVat', 'priceExcludingVat', 'vat',
+				'priceIncludingVat', 'priceExcludingVat', 'hasVat', 'vat',
 				'shop' => ['name'],
 				'deliveredAt',
 				'cPayment' => \payment\Payment::model()
@@ -1464,8 +1551,11 @@ class AnalyzeLib {
 			->wherePriceExcludingVat('!=', NULL)
 			->where('EXTRACT(YEAR FROM deliveredAt) = '.$year)
 			->sort('id')
-			->getCollection()
-			->makeArray(function($eSale) use($eStructure) {
+			->getCollection();
+
+		$hasVat = CsvLib::hasVat($eStructure, $cSale);
+
+		$data = $cSale->makeArray(function($eSale) use($hasVat) {
 
 				$data = [
 					$eSale['document'],
@@ -1479,7 +1569,7 @@ class AnalyzeLib {
 					\util\TextUi::csvNumber($eSale['priceExcludingVat']),
 				];
 
-				if($eStructure->conf()['hasVat']) {
+				if($hasVat) {
 					$data[] = \util\TextUi::csvNumber($eSale['vat']);
 					$data[] = \util\TextUi::csvNumber($eSale['priceIncludingVat']);
 				}
@@ -1487,19 +1577,21 @@ class AnalyzeLib {
 				return $data;
 			});
 
+		return [$data, $hasVat];
+
 	}
 
 	public static function getExportItems(\structure\Structure $eStructure, int $year): array {
 
 		// Ajout des articles
-		$data = Item::model()
+		$cItem = Item::model()
 			->select([
 				'id',
 				'name',
 				'product' => \product\ProductElement::getSelection() + ['variantOf' => ['proAccountNumber', 'privateAccountNumber']],
 				'composition',
 				'ingredientOf',
-				'sale' => ['document',  'type', 'invoice' => ['number']],
+				'sale' => ['document', 'type', 'hasVat', 'invoice' => ['number']],
 				'customer' => ['type', 'name'],
 				'quantity' => new \Sql('IF(packaging IS NULL, 1, packaging) * number', 'float'),
 				'type', 'price', 'netPriceExcludingVat', 'netPriceIncludingVat', 'vatRate',
@@ -1515,8 +1607,11 @@ class AnalyzeLib {
 			->whereDeliveredAt('BETWEEN', self::getYearsBetween($year, $year))
 			->where(ItemLib::getNotPassSubscriptionSql())
 			->sort('id')
-			->getCollection()
-			->makeArray(function($eItem) use($eStructure) {
+			->getCollection();
+
+		$hasVat = CsvLib::hasVat($eStructure, $cItem->getColumnCollection('sale'));
+
+		$data = $cItem->makeArray(function($eItem) use($eStructure, $hasVat) {
 
 				$data = [
 					$eItem['sale']['document'],
@@ -1577,7 +1672,7 @@ class AnalyzeLib {
 					\util\TextUi::csvNumber($eItem['price']),
 				]);
 
-				if($eStructure->conf()['hasVat']) {
+				if($hasVat) {
 					$data[] = \util\TextUi::csvNumber($eItem['vatRate']);
 					$data[] = \util\TextUi::csvNumber($eItem['netPriceExcludingVat']);
 				}
@@ -1586,7 +1681,7 @@ class AnalyzeLib {
 				return $data;
 			});
 
-		return $data;
+		return [$data, $hasVat];
 
 	}
 

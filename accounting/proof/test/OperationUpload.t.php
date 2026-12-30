@@ -4,7 +4,7 @@ namespace proof;
 /**
  * La pièce ajoutée depuis la saisie d'une écriture (lot justif-saisie du chantier pieces-justificatives) :
  * - le fichier se construit sous le champ `proofFile`, un doublon y est refusé sans rien écrire ;
- * - le justificatif créé est rattaché au groupe et jamais lu ;
+ * - le justificatif créé est rattaché au groupe et part à la lecture, comme tout dépôt (décidé le 2026-12-19) ;
  * - un groupe passé au cahier de caisse se refuse avant qu'aucun justificatif ne soit créé, un groupe
  *   déjà justifié n'en reçoit pas un second ;
  * - la pièce retirée part à la corbeille, sauf si elle tient ailleurs ;
@@ -28,7 +28,7 @@ class OperationUploadTest extends ProofFixtureTest {
 		$this->connectAs(\structure\Role::FULL);
 	}
 
-	public function testCreatedLinkedAndNeverRead(): void {
+	public function testCreatedLinkedAndRead(): void {
 
 		$hash = $this->createOperationGroup(42.0, 'Achat de graines');
 
@@ -45,7 +45,8 @@ class OperationUploadTest extends ProofFixtureTest {
 
 		$this->assertEquals(Proof::ACTIVE, $eProofCreated['status'], 'le justificatif est actif');
 		$this->assertEquals('graines.pdf', $eProofCreated['fileName'], 'sous le nom du fichier envoyé');
-		$this->assertEquals(NULL, $eProofCreated['reading'], 'et n\'est jamais lu');
+		$this->assertEquals(Proof::READING, $eProofCreated['reading'], 'et part à la lecture');
+		$this->assertEquals($eProof['id'], $cProofOperation->first()['proof']['id'], 'qui laisse le rattachement à l\'écriture');
 
 	}
 
@@ -96,7 +97,7 @@ class OperationUploadTest extends ProofFixtureTest {
 
 		try {
 			ProofLib::createByHash($eProof, $eFile, $hash);
-			$this->fail('un groupe déjà justifié reçoit un second justificatif');
+			$this->assertFail('un groupe déjà justifié reçoit un second justificatif');
 		} catch(\NotExpectedAction) {
 		}
 

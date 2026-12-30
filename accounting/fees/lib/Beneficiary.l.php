@@ -13,7 +13,7 @@ namespace fees;
 class BeneficiaryLib extends BeneficiaryCrud {
 
 	/** Ce que le relevé lit d'un bénéficiaire, celui de l'écriture comme celui d'une affectation. */
-	private const THIRD_PARTY_SELECTION = ['name', 'legalName', 'type', 'lastName', 'firstNames', 'siret', 'siren', 'profession', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity', 'legalCityCode', 'country'];
+	private const THIRD_PARTY_SELECTION = ['name', 'legalName', 'type', 'lastName', 'firstNames', 'siret', 'siren', 'vatNumber', 'profession', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity', 'legalCityCode', 'country'];
 
 	/**
 	 * @return array [
@@ -676,9 +676,10 @@ class BeneficiaryLib extends BeneficiaryCrud {
 	 *
 	 * Les avoirs restés ouverts se déduisent des dettes avant l'imputation, le plus ancien d'abord, et ne reçoivent
 	 * rien du règlement : aucune nature ne reçoit donc un montant négatif. Un avoir se déduit de la facture qu'il
-	 * désigne (CGI, art. 289, I, 5, version du 31/12/2023), puis des autres dettes du tiers dans l'ordre d'imputation
-	 * des paiements, que le Code civil transpose à la compensation de plusieurs dettes (art. 1347 et 1347-4, en vigueur
-	 * depuis le 01/10/2016 ; art. 1342-10). Qu'un avoir de fournisseur soit une compensation au sens de l'art. 1347 est
+	 * désigne (CGI, art. 289, I, 5, version du 31/12/2023 ; repris au 1er janvier 2027 par CIBS, art. L216-25), puis
+	 * des autres dettes du tiers dans l'ordre d'imputation des paiements, que le Code civil transpose à la
+	 * compensation de plusieurs dettes (art. 1347 et 1347-4, en vigueur depuis le 01/10/2016 ; art. 1342-10).
+	 * Qu'un avoir de fournisseur soit une compensation au sens de l'art. 1347 est
 	 * une qualification, pas une phrase écrite. Ouvretaferme n'a aucun champ par lequel l'écriture d'un avoir désigne
 	 * une facture : la désignation se lit au lettrage, l'avoir lettré avec la facture qu'il corrige dans le même groupe
 	 * que `PaymentLib` (même code, même compte fournisseur, même tiers). Que le lettrage vaille désignation est une

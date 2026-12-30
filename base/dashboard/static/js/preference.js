@@ -128,8 +128,8 @@ class DashboardPreference {
 	/**
 	 * L'ordre tel que l'écran le porte après le dépôt, envoyé par `Ajax.Query` avec l'étage en
 	 * contexte : c'est lui qui apporte le verrou anti-double-envoi et l'effacement des erreurs
-	 * précédentes. Un appel nu au `fetch` du navigateur perdrait l'en-tête `x-requested-with`, et la
-	 * `FailAction` cracherait le `FailWatch` en texte brut.
+	 * précédentes. Un appel nu au `fetch` du navigateur perdrait l'en-tête `x-requested-with`, et une
+	 * `FailAction` y répondrait par sa page au lieu de ses instructions.
 	 *
 	 * Rien à faire ici de la réponse : Sortable a déjà déplacé le rang. Un rang de bloc dans sa colonne
 	 * répond par un `VoidAction`, réordonner ce qui est déjà en place le ferait sauter sous le doigt ;

@@ -82,6 +82,7 @@ class CsvLib {
 		}
 
 		if($upload->ok() === FALSE) {
+			\Fail::log('main\csvUpload');
 			return FALSE;
 		}
 
@@ -92,21 +93,19 @@ class CsvLib {
 		}
 
 		$file = $upload->getPath();
-		$content = $upload->getContent();
+		// Une tabulation en tête est une première colonne sans titre : l'ôter décalerait tous les titres
+		$content = trim(self::convertEncoding($upload->getContent()), " \n\r\0\x0B");
 
-		$encoding = mb_detect_encoding($content, ['UTF-8', 'UTF-16', 'ISO-8859-1']);
-		$content = ltrim($content, "\xEF\xBB\xBF");
-
-		if(in_array($encoding, ['UTF-16', 'ISO-8859-1'])) {
-			$content = iconv($encoding, 'UTF-8', $content);
-		}
-
-		$content = trim($content);
-
-		file_put_contents($file, $content);
+		// detectDelimiter() lit la première ligne par fgets(), qui ne coupe pas sur un retour chariot seul
+		file_put_contents($file, \util\CsvLib::normalizeLineEndings($content));
 
 		$delimiter = self::detectDelimiter($file);
-		$csv = \util\CsvLib::parseCsv($file, $delimiter);
+
+		// Un tableur exporte aussi les lignes vides qu'il garde sous les données
+		$csv = array_values(array_filter(
+			\util\CsvLib::parseCsv($file, $delimiter),
+			fn(array $line): bool => trim(implode('', $line)) !== ''
+		));
 
 		if($csv === []) {
 			\Fail::log('main\csvSource');
@@ -122,6 +121,41 @@ class CsvLib {
 		\Cache::redis()->set($key, $output);
 
 		return TRUE;
+
+	}
+
+	private static function convertEncoding(string $content): string {
+
+		$encoding = mb_detect_encoding($content, ['UTF-8', 'UTF-16', 'ISO-8859-1']);
+		$content = ltrim($content, "\xEF\xBB\xBF");
+
+		if($encoding === 'UTF-16') {
+			return iconv('UTF-16', 'UTF-8', $content);
+		}
+
+		if(mb_check_encoding($content, 'UTF-8')) {
+			return $content;
+		}
+
+		// mb_detect_encoding() rend UTF-8 un fichier d'Excel en Windows-1252 dont le texte est presque
+		// tout en ASCII : les octets de « l’AMAP » ou de « 5 € » y restent invalides. Et quand il le
+		// rend ISO-8859-1, ces mêmes octets de 0x80 à 0x9F y sont des caractères de contrôle : seul
+		// Windows-1252 les lit comme Excel les a écrits.
+		// Un fichier en UTF-8 dont un logiciel a coupé quelques caractères au milieu, lui, perdrait
+		// tous ses accents à cette conversion : il se reconnaît à ce qu'il garde plus d'octets non ASCII
+		// valides qu'il n'en a d'orphelins, et seuls ses orphelins s'écartent.
+		$substitute = mb_substitute_character();
+		mb_substitute_character('none');
+		$scrubbed = mb_scrub($content, 'UTF-8');
+		mb_substitute_character($substitute);
+
+		$orphans = strlen($content) - strlen($scrubbed);
+
+		if(preg_match_all('/[\x80-\xFF]/', $scrubbed) > $orphans) {
+			return $scrubbed;
+		}
+
+		return mb_convert_encoding($content, 'UTF-8', 'Windows-1252');
 
 	}
 
@@ -154,7 +188,32 @@ class CsvLib {
 
 	public static function formatFloat(mixed $value, int $precision = 2): ?float {
 
-		return round((float)str_replace(',', '.', $value), $precision);
+		if($value === NULL) {
+			return NULL;
+		}
+
+		\Filter::normalize('float', $value);
+
+		return round((float)$value, $precision);
+
+	}
+
+	/**
+	 * Le nombre d'une cellule, ou son texte tel quel quand ce n'en est pas un, pour que l'aperçu le montre et le
+	 * refuse. Une cellule au format monétaire ou en pourcentage arrive du tableur avec son symbole et ses
+	 * séparateurs de milliers.
+	 */
+	public static function readNumber(string $value, string $symbol, int $precision = 2): float|string|null {
+
+		$number = mb_trim(str_replace($symbol, '', $value));
+
+		if($number === '') {
+			return NULL;
+		}
+
+		\Filter::normalize('decimal', $number);
+
+		return is_numeric($number) ? self::formatFloat($number, $precision) : $value;
 
 	}
 

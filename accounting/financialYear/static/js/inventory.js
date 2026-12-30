@@ -220,8 +220,8 @@ class FinancialYearInventory {
 	}
 
 	/**
-	 * Envoi dès le choix du fichier, comme l'import OFX : submit() et non requestSubmit(), le
-	 * formulaire n'étant pas ajax — c'est un POST classique qui recharge la page.
+	 * Envoi dès le choix du fichier, comme le procès-verbal d'affectation : le libellé porte l'attente,
+	 * et la rend si le dépôt est refusé.
 	 */
 	static uploadFile(input) {
 
@@ -229,9 +229,11 @@ class FinancialYearInventory {
 			return;
 		}
 
-		startWaiter(qs('#label-inventory-file'));
+		submitAjaxForm(input.firstParent('form'), qs('#label-inventory-file'));
 
-		input.firstParent('form').submit();
+		// Le corps est déjà lu : vidé, le champ redéclenche change si l'on reprend le même fichier
+		// après un refus
+		input.value = '';
 
 	}
 

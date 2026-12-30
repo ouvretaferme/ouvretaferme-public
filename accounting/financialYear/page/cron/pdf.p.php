@@ -10,9 +10,7 @@ new Page()
 
 		foreach($cStructure as $eStructure) {
 
-			\structure\StructureLib::connectDatabase($eStructure);
-
-			\financialYear\DocumentLib::clean();
+			\structure\StructureLib::runInPass($eStructure, 'financialYear/cron/pdf', fn(\structure\Structure $eStructure) => \financialYear\DocumentLib::clean());
 
 		}
 

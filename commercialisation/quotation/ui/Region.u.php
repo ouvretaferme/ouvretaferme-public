@@ -105,7 +105,7 @@ class RegionUi {
 
 		$h .= \main\DesignUi::getBlockEmpty(
 			s("Le réseau ne publie aucun prix avec ces filtres pour cette collecte"),
-			s("Il faut {minimum} fermes {of} sur un même produit pour publier un prix.", [
+			s("Il faut {minimum} fermes {of} sur une même cotation pour publier un prix.", [
 				'minimum' => $this->minimum,
 				'of' => \structure\StructureUi::getText($eStructure, 'of'),
 			])
@@ -258,16 +258,16 @@ class RegionUi {
 		if($zones === []) {
 
 			$title = ($sector === NULL) ?
-				s("Aucune cotation n'est publiée par toutes les régions comparées") :
-				s("Aucune cotation de {sector} n'est publiée par toutes les régions comparées", ['sector' => $sector]);
+				s("Aucune cotation n'est publiée dans toutes les régions comparées") :
+				s("Aucune cotation de la filière {sector} n'est publiée dans toutes les régions comparées", ['sector' => $sector]);
 
 		} else {
 
 			$arguments = ['first' => encode($zones[0]), 'second' => encode($zones[1])];
 
 			$title = ($sector === NULL) ?
-				s("{first} et {second} ne publient aucune cotation en commun", $arguments) :
-				s("{first} et {second} ne publient aucune cotation de {sector} en commun", $arguments + ['sector' => $sector]);
+				s("{first} et {second} n'ont aucune cotation publiée en commun", $arguments) :
+				s("{first} et {second} n'ont aucune cotation de la filière {sector} publiée en commun", $arguments + ['sector' => $sector]);
 
 		}
 
@@ -327,7 +327,7 @@ class RegionUi {
 		$body .= '</div>';
 
 		// Le réseau n'entre pas dans le compte : ce ne sont pas des régions comparées.
-		$aside = '<b>'.s("{count} régions comparées sur {total}", [
+		$aside = '<b>'.p("{count} région comparée sur {total}", "{count} régions comparées sur {total}", count($comparison['areas']), [
 			'count' => count($comparison['areas']),
 			'total' => count($comparison['areas']) + count($comparison['others']),
 		]).'</b>';
@@ -482,7 +482,7 @@ class RegionUi {
 
 			$h .= '<h3>'.p("{value} cotation comparée", "{value} cotations comparées", $comparison['cQuotation']->count()).'</h3>';
 
-			$h .= '<p class="util-annotation">'.s("Les régions sont comparées sur les seules cotations qu'elles publient toutes.").'</p>';
+			$h .= '<p class="util-annotation">'.s("La comparaison porte sur les seules cotations publiées dans toutes les régions.").'</p>';
 
 			foreach($cSectorAll as $eSector) {
 
@@ -830,7 +830,7 @@ class RegionUi {
 				$h .= '<div class="quotation-duel-meta">'.p("{value} producteur", "{value} producteurs", $this->getZoneRespondents($comparison, $area)).'</div>';
 			$h .= '</div>';
 
-			$h .= '<div class="quotation-duel-versus">'.s("CONTRE").'</div>';
+			$h .= '<div class="quotation-duel-versus">'.s("contre").'</div>';
 
 			$h .= '<div class="quotation-duel-zone is-right">';
 				$h .= $this->getAreaDropdown($eStructure, $filters, $comparison, $area, $second);
@@ -940,9 +940,9 @@ class RegionUi {
 	 * Sans les zones elles-mêmes : c'est la page de zone qui les pose, elle seule
 	 * sait laquelle se change et laquelle est le sujet.
 	 *
-	 * ⚠️ Les phrases s'accordent au sujet : une région est « plus chère », un réseau
-	 * ou un groupe « plus cher ». Deux jeux de chaînes entières et non un accord
-	 * assemblé, que la traduction ne saurait pas suivre.
+	 * ⚠️ Aucune phrase ne s'accorde au nom d'une zone : un nom de région n'a ni article
+	 * ni genre sûrs. Le chiffre porte son libellé, les zones se nomment à côté, et la
+	 * légende dit le sens des écarts sans nommer personne.
 	 */
 	private function getComparison(\structure\Structure $eStructure, array $filters, array $comparison, array $duel, string $first, string $second, \Collection $cSectorAll): string {
 
@@ -959,48 +959,27 @@ class RegionUi {
 				'var(--color-neutral)' :
 				'var(--quotation-'.(($duel['gap'] > 0) ? 'above' : 'below').')';
 
-			$body .= '<div class="quotation-duel-figure" style="color: '.$figureColor.'">'.ChartUi::getGap($duel['gap']).'</div>';
+			$body .= '<div>';
+				$body .= '<div class="util-annotation">'.s("Écart médian").'</div>';
+				$body .= '<div class="quotation-duel-figure" style="color: '.$figureColor.'">'.ChartUi::getGap($duel['gap']).'</div>';
+			$body .= '</div>';
 
 			$body .= '<div>';
 
-				$body .= '<p class="mb-0">';
+				// Le réseau se nomme par son type : son nom est déjà en titre et dans le
+				// jeton juste au-dessus.
+				$subject = $community ?
+					mb_ucfirst(\structure\StructureUi::getText($eStructure, 'the')) :
+					'<b>'.encode($this->getZoneName($comparison, $first)).'</b>';
 
-					// ⚠️ Trois directions et non deux : un écart médian qui s'arrondit à « = »
-					// n'est ni plus cher ni moins cher, et la phrase affirmait « plus chère »
-					// à côté d'un chiffre qui disait le contraire. Le seuil est celui de
-					// `ChartUi::getGap()`, sans quoi le texte et le chiffre pourraient
-					// diverger d'un arrondi.
-					$flat = (abs(round($duel['gap'] * 100)) < 1);
+				$body .= '<p class="mb-0">'.s("{first} par rapport à {second}", [
+					'first' => $subject,
+					'second' => '<b>'.encode($this->getZoneName($comparison, $second)).'</b>',
+				]).'</p>';
 
-					if($flat) {
-						$direction = s("au même niveau que");
-					} else if($community) {
-						$direction = ($duel['gap'] > 0) ? s("plus cher que") : s("moins cher que");
-					} else {
-						$direction = ($duel['gap'] > 0) ? s("plus chère que") : s("moins chère que");
-					}
+				$body .= '<p class="mb-0 util-annotation">'.p("{value} cotation comparée", "{value} cotations comparées", $duel['quotations']).'</p>';
 
-					// Le réseau se nomme par son type dans la phrase : son nom est déjà en
-					// titre et dans le jeton juste au-dessus.
-					$subject = $community ?
-						mb_ucfirst(\structure\StructureUi::getText($eStructure, 'the')) :
-						'<b>'.encode($this->getZoneName($comparison, $first)).'</b>';
-
-					$body .= s("{first} est {direction} {second}, en écart médian sur les {count} cotations comparées des deux côtés.", [
-						'first' => $subject,
-						'second' => '<b>'.encode($this->getZoneName($comparison, $second)).'</b>',
-						'direction' => $direction,
-						'count' => '<b>'.$duel['quotations'].'</b>',
-					]);
-
-				$body .= '</p>';
-
-				$values = ['below' => $duel['below'], 'above' => $duel['above']];
-
-				$body .= '<p class="mb-0 color-muted">'.($community ?
-					s("Moins cher sur {below}, plus cher sur {above}.", $values) :
-					s("Moins chère sur {below}, plus chère sur {above}.", $values)
-				).'</p>';
+				$body .= '<p class="mb-0 color-muted">'.p("{value} cotation moins chère.", "{value} cotations moins chères.", $duel['below']).' '.p("{value} cotation plus chère.", "{value} cotations plus chères.", $duel['above']).'</p>';
 
 			$body .= '</div>';
 
@@ -1033,20 +1012,11 @@ class RegionUi {
 
 		}
 
-		$legend = [
-			'first' => $community ? mb_ucfirst(\structure\StructureUi::getText($eStructure, 'the')) : encode($this->getZoneName($comparison, $first)),
-			'second' => encode($this->getZoneName($comparison, $second)),
-		];
-
-		if($community) {
-			$body .= $this->getLegend(s("{first} est plus cher que {second}", $legend), s("{first} est moins cher", $legend));
-		} else {
-			$body .= $this->getLegend(s("{first} est plus chère que {second}", $legend), s("{first} est moins chère", $legend));
-		}
+		$body .= $this->getLegend(s("Prix plus élevés"), s("Prix plus bas"));
 
 		// La note dit l'ordre du tableau : sans elle, un lecteur qui cherche une cotation
 		// précise ne sait pas si la liste est rangée par écart ou par nom.
-		$body .= '<p class="util-annotation">'.s("Les {count} cotations comparées, par filière et par espèce.", ['count' => $duel['quotations']]).'</p>';
+		$body .= '<p class="util-annotation">'.s("Cotations rangées par filière et par espèce.").'</p>';
 
 		// À même la page, sans util-card : le duel n'est pas un bloc parmi d'autres, il
 		// est toute la vue.

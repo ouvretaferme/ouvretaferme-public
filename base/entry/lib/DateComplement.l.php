@@ -14,9 +14,7 @@ namespace entry;
  * Sa valeur est la date (`Y-m-d`), `INCOMPLETE` quand la date se tape encore et ne dit pas encore un
  * jour (« le », « 12 ma »), `INVALID` quand le jour n'existe pas (« 31/02 »). Quand la phrase en dit
  * plusieurs, la dernière l'emporte : un jeton de date posé par l'écran vient en tête, et ce qu'on tape
- * ensuite le remplace. Pour une intention qui garde le jour dit (`IntentionLib::retainsDate()`),
- * une date qui se tape encore après un jour dit vaut `[INCOMPLETE, <ce jour>]` : la lecture reste sur ce
- * jour tant que l'autre ne l'a pas remplacé, et ne s'écrit pas pour autant.
+ * ensuite le remplace.
  */
 class DateComplementLib extends ComplementLib {
 
@@ -69,21 +67,16 @@ class DateComplementLib extends ComplementLib {
 	public static function read(array &$words, mixed &$value, ?int $typing, string $intention, array $links = []): void {
 
 		$positions = array_keys($words);
-		$guess = (EntryLib::getIntentions()[$intention]::readsRest() === FALSE);
-		$retains = EntryLib::getIntentions()[$intention]::retainsDate();
 
 		for($index = 0; $index < count($positions); $index++) {
 
-			$found = self::readAt($words, array_slice($positions, $index), $typing, $guess);
+			$found = self::readAt($words, array_slice($positions, $index), $typing);
 
 			if($found === NULL) {
 				continue;
 			}
 
-			[$claimed, $date] = $found;
-
-			$said = self::getSaid($value);
-			$value = ($retains and $date === self::INCOMPLETE and $said !== NULL) ? [self::INCOMPLETE, $said] : $date;
+			[$claimed, $value] = $found;
 
 			foreach($claimed as $position) {
 				unset($words[$position]);
@@ -97,20 +90,18 @@ class DateComplementLib extends ComplementLib {
 
 	/**
 	 * Une date commence-t-elle au premier des mots ? Une liaison qui la précède est alors la sienne, elle ne
-	 * continue aucun nom (`IntentionLib::isContinued()`). `$typing` et `$guess` comme pour `readAt()`.
+	 * continue aucun nom (`IntentionLib::isContinued()`). `$typing` comme pour `readAt()`.
 	 */
-	public static function startsAt(array $words, ?int $typing, bool $guess): bool {
-		return ($words !== [] and self::readAt($words, array_keys($words), $typing, $guess) !== NULL);
+	public static function startsAt(array $words, ?int $typing): bool {
+		return ($words !== [] and self::readAt($words, array_keys($words), $typing) !== NULL);
 	}
 
 	/**
 	 * La date qui commence au premier mot de `$positions`, avec les positions qu'elle occupe, ou `NULL`
-	 * si aucune n'y commence. `$guess` laisse un début de mot valoir le jour qu'il commence, pour une
-	 * intention dont aucun mot ne peut commencer comme lui (`IntentionLib::readsRest()`), et un nombre
-	 * suivi d'un début de mot valoir une date. Après « le », le mois se devine toujours : le jour est
-	 * déjà dit.
+	 * si aucune n'y commence. Un début de mot en cours de frappe vaut le jour qu'il commence, et un nombre
+	 * suivi d'un début de mot une date.
 	 */
-	private static function readAt(array $words, array $positions, ?int $typing, bool $guess): ?array {
+	private static function readAt(array $words, array $positions, ?int $typing): ?array {
 
 		$word = fn(int $offset) => isset($positions[$offset]) ? $words[$positions[$offset]] : NULL;
 		$isTyping = fn(int $offset) => (isset($positions[$offset]) and $positions[$offset] === $typing);
@@ -139,7 +130,12 @@ class DateComplementLib extends ComplementLib {
 			// « le 11/11 », et ce qui se tape après le « le » que pose la puce « Autre jour » : « le hier », « le lundi ».
 			if(preg_match('/^[0-9]{1,2}$/', $word(1)) === 0) {
 
-				$after = self::readAt($words, array_slice($positions, 1), $typing, $guess);
+				// Un « le » répété n'ouvre aucune date : `read()` lit celle du suivant, sans parcourir toute la suite à chaque mot
+				if($word(1) === 'le') {
+					return NULL;
+				}
+
+				$after = self::readAt($words, array_slice($positions, 1), $typing);
 
 				return ($after === NULL) ? NULL : [array_merge([$positions[0]], $after[0]), $after[1]];
 
@@ -158,15 +154,13 @@ class DateComplementLib extends ComplementLib {
 
 		}
 
-		// « 12 octobre » : un nombre n'est une date que suivi d'un mois, sinon il reste à la quantité. Sans
-		// `$guess`, le mois ne se devine pas sur son début : « radis 5 m » est la quantité du radis suivie
-		// du melon qui s'écrit, pas le 5 mai.
+		// « 12 octobre » : un nombre n'est une date que suivi d'un mois, sinon il reste à la quantité.
 		if(preg_match('/^[0-9]{1,2}$/', $first) === 1) {
 
 			$day = (int)$first;
 			$length = 1 + self::countFirst($day, $word(1), $isTyping(1));
 
-			$month = self::readMonth($word($length), ($guess and $isTyping($length)));
+			$month = self::readMonth($word($length), $isTyping($length));
 
 			return match($month) {
 				NULL => NULL,
@@ -200,7 +194,7 @@ class DateComplementLib extends ComplementLib {
 		}
 
 		// Un début de mot en cours de frappe : il vaut le jour qu'il commence quand il n'en commence qu'un.
-		if($guess and $isTyping(0)) {
+		if($isTyping(0)) {
 
 			$dates = [];
 
@@ -366,21 +360,6 @@ class DateComplementLib extends ComplementLib {
 	}
 
 	/**
-	 * Le jour que la valeur dit déjà, y compris celui qu'une date en cours de frappe n'a pas encore remplacé.
-	 */
-	private static function getSaid(mixed $value): ?string {
-
-		if(is_array($value)) {
-			return $value[1];
-		} else if(self::isDate($value)) {
-			return $value;
-		} else {
-			return NULL;
-		}
-
-	}
-
-	/**
 	 * Le jour dit devient celui de la lecture. Un jour qui n'existe pas est refusé ici : rien de ce qui
 	 * suit ne saurait sur quelle date travailler.
 	 */
@@ -388,8 +367,8 @@ class DateComplementLib extends ComplementLib {
 
 		if($value === self::INVALID) {
 			EntryLib::refuse($reading, ['reason' => 'date']);
-		} else if(self::getSaid($value) !== NULL) {
-			$reading['date'] = self::getSaid($value);
+		} else if(self::isDate($value)) {
+			$reading['date'] = $value;
 		}
 
 	}
@@ -398,7 +377,7 @@ class DateComplementLib extends ComplementLib {
 	 * Une date qui se tape encore n'est pas un jour : la phrase ne s'écrit pas sur aujourd'hui à sa place.
 	 */
 	public static function isComplete(mixed $value): bool {
-		return ($value !== self::INCOMPLETE and is_array($value) === FALSE);
+		return ($value !== self::INCOMPLETE);
 	}
 
 }

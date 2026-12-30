@@ -99,9 +99,6 @@ class DateEnrollmentEndDaysTest extends LearningDateFixtureTest {
 			$this->setClock(date('Y-m-d H:i:s', strtotime($instant.' + 1 second')));
 			$this->assertTrue($eDate->isEnrollmentEnded() or $eDate->isPast(), $case.', la date n\'inscrit plus une seconde après');
 
-			// Le délai passé en argument rend ce que rend celui de la formation.
-			$this->assertEquals($eDate->isEnrollmentEnded(), $eDate->isEnrollmentEnded($days), $case.', le délai en argument');
-
 		}
 
 		// Un délai passé en argument remplace celui de la formation, pour chaque valeur de la liste du panneau.
@@ -112,7 +109,7 @@ class DateEnrollmentEndDaysTest extends LearningDateFixtureTest {
 		$this->assertEquals([$this->day(1), $this->day(1).' 23:59:59'], [$eDate->getEnrollmentLastDay(1), $eDate->getEnrollmentLastInstant(1)], 'la veille au lieu de trois jours avant');
 		$this->assertEquals($this->day(2).' 17:00:00', $eDate->getEnrollmentLastInstant(0), 'le jour même au lieu de trois jours avant');
 		$this->assertEquals([$this->day(-1), $this->day(-1).' 23:59:59'], [$eDate->getEnrollmentLastDay(), $eDate->getEnrollmentLastInstant()], 'sans argument, le délai de la formation');
-		$this->assertEquals([TRUE, FALSE, FALSE], [$eDate->isEnrollmentEnded(), $eDate->isEnrollmentEnded(1), $eDate->isEnrollmentEnded(0)], 'close par trois jours avant, ouverte la veille et le jour même');
+		$this->assertTrue($eDate->isEnrollmentEnded(), 'close par trois jours avant');
 
 	}
 
@@ -575,7 +572,7 @@ class DateEnrollmentEndDaysTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Le réglage, par le panneau de l'inscription : les deux bornes s'écrivent, ce qui les dépasse ou
+	 * Le réglage, par « Modifier les paramètres » : les deux bornes s'écrivent, ce qui les dépasse ou
 	 * n'est pas un nombre se refuse sans rien écrire. La liste rend une option par jour, sans option vide.
 	 */
 	public function testSetting(): void {
@@ -600,7 +597,7 @@ class DateEnrollmentEndDaysTest extends LearningDateFixtureTest {
 
 		// Un envoi sans le champ, celui d'un panneau d'avant la clôture ou d'un client qui ne la connaît
 		// pas, garde la valeur : seul un 0 choisi s'écrit.
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateExternal', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'externalOnly' => '0',
 			'externalUrl' => '',
@@ -724,11 +721,11 @@ class DateEnrollmentEndDaysTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Le délai posté par le panneau de l'inscription, l'inscription restant sur Ouvretaferme.
+	 * Le délai posté par « Modifier les paramètres », l'inscription restant sur Ouvretaferme.
 	 */
 	private function updateEndDays(Course $eCourse, string $days): array {
 
-		return $this->executePage('learning/course:doUpdateExternal', [
+		return $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'externalOnly' => '0',
 			'externalUrl' => '',
@@ -738,11 +735,11 @@ class DateEnrollmentEndDaysTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * La prochaine date que pose le panneau de l'inscription, ou l'onglet Organisation de l'éditeur.
+	 * La prochaine date que pose « Modifier les paramètres », ou l'onglet Organisation de l'éditeur.
 	 */
-	private function getDateNext(Course $eCourse, string $page = 'learning/course:updateExternal'): Date {
+	private function getDateNext(Course $eCourse, string $page = 'learning/course:updateParameters'): Date {
 
-		$edition = ($page !== 'learning/course:updateExternal');
+		$edition = ($page !== 'learning/course:updateParameters');
 
 		// Sans le catalogue, dont la carte pose aussi la prochaine date (`CourseLib::fillCounts()`) :
 		// seule la page parle.

@@ -53,9 +53,8 @@ class CollectiveHeaderTest extends \Test {
 	public function testDistributionsSelectionLeavesTheHead(): void {
 
 		$eStructure = $this->structure();
-		$summary = DistributionLib::getSummary(new \Collection());
 
-		$head = new DistributionUi()->getTitle($eStructure, $summary, NULL, TRUE, TRUE, TRUE, FALSE);
+		$head = new DistributionUi()->getTitle($eStructure, NULL, TRUE, TRUE, TRUE, FALSE);
 
 		$this->assertFalse(str_contains($head, 'select=1'), 'la tête porte encore « Sélectionner »');
 		$this->assertFalse(str_contains($head, 'season='), 'la tête choisit encore une saison');

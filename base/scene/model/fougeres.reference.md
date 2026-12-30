@@ -32,3 +32,11 @@ Source : aucune photo. Une touffe de fougère aigle ou de fougère mâle, au pie
 ## Modèle
 
 `fougeres.js`, 287 triangles, 2 couleurs, plafond d'un objet 900. Généré par Blender depuis `fougeres.blend` (skill 3d). Sans ancre. La tige de la crosse est coiffée d'un triangle : ouverte en haut, elle montrait son intérieur depuis le plan.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des triangles disjoints enfilés comme des guirlandes, une étoile maigre vue de dessus.
+- Trait retenu : huit longues frondes arquées, à dents jointives d'un côté et de l'autre de la nervure, une moitié claire et une moitié sombre, quatre frondes courtes au centre et deux crosses.
+- Le plan ne peint que la face avant d'un triangle : les folioles qui se voient par-dessous ont leurs deux faces, chaque longue fronde en compte huit paires.
+- Triangles 287 avant, 287 après, maximum 430 : le compte exact est gardé, `DecorWeightSentinel` le lit.
+- L'emprise en travers passe de 1,60 à 1,73 m, la plus grande largeur reste 1,78 m.
+- Source : cette fiche, aucune photo mesurée.

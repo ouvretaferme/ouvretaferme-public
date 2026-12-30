@@ -57,7 +57,7 @@ class StructureShopUi implements StructureCommonUi {
 			'propertyLegalEmail' => s("Adresse e-mail du groupement"),
 			'propertyPresentation' => s("Présentation du groupement"),
 
-			'updateLegal' => s("Votre groupement de producteur est désormais porté par une structure juridique ?"),
+			'updateLegal' => s("Votre groupement de producteurs est désormais porté par une structure juridique ?"),
 
 			'settingsGeneral' => s("Administratif"),
 

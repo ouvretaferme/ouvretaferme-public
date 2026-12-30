@@ -81,11 +81,11 @@ class ProjectionUi {
 		$h = '<div class="util-block util-reading">';
 
 			$h .= '<h3>'.s("Avant votre prévisionnel").'</h3>';
-			$h .= '<p>'.s("Le prévisionnel se calcule hors taxes ou TVA comprise selon que votre structure est redevable de la TVA ou non.").'</p>';
+			$h .= '<p>'.s("Le prévisionnel est calculé hors taxes ou TVA comprise selon que votre structure est redevable de la TVA ou non.").'</p>';
 
 			if($hasVatConfigured) {
 
-				$h .= '<p>'.s("Le paramétrage de la TVA de votre structure ne dit pas si elle était redevable au {date}.", ['date' => \util\DateUi::numeric($eProjection['startDate'], \util\DateUi::DATE)]).'</p>';
+				$h .= '<p>'.s("Indiquez dans le paramétrage de la TVA si votre structure était redevable au {date}.", ['date' => \util\DateUi::numeric($eProjection['startDate'], \util\DateUi::DATE)]).'</p>';
 				$h .= '<a href="'.\structure\StructureUi::urlStructureVat($eStructure).'" class="btn btn-primary">'.s("Compléter le paramétrage de la TVA").'</a>';
 
 			} else {
@@ -196,7 +196,7 @@ class ProjectionUi {
 			$h .= \main\DesignUi::getStartPoster(
 				title: s("Le prévisionnel financier"),
 				word: s("prévisionnel financier"),
-				content: '<p>'.s("Prévoyez vos ventes de l'année pour remplir la première ligne. Un signal vous prévient quand le calcul change sur une ligne que vous avez saisie.").'</p>',
+				content: '<p>'.s("Commencez par prévoir vos ventes de l'année. Si vous remplacez un montant calculé par le vôtre, la ligne sera signalée quand ce calcul changera.").'</p>',
 				buttons: '<a onclick="ProjectionGroup.open(\''.ProjectionSetting::SELL.'\')" class="btn btn-primary btn-xl">'.s("Prévoir mes ventes").'</a>',
 				tools: [
 					$eProjection['hasAccounting'] ?
@@ -985,7 +985,7 @@ class ProjectionUi {
 					}
 					// Un investissement prévu n'a pas de fiche d'immobilisation, donc pas de dotation calculée (Q4)
 					if($line === ProjectionLine::DEPRECIATION and $eProjection['cProjectionInvestment']->notEmpty()) {
-						$h .= '<div class="util-annotation">'.s("Vos investissements prévus n'ajoutent aucune dotation. Saisissez-la ici si vous la connaissez.").'</div>';
+						$h .= '<div class="util-annotation">'.s("Aucune dotation n'est calculée pour vos investissements prévus. Saisissez la dotation ici si vous la connaissez.").'</div>';
 					}
 					$h .= $this->getSourceLine($eStructure, $eProjection, $eProjectionLine);
 					$h .= $this->getLoansMissing($eStructure, $eProjectionLine);
@@ -1059,7 +1059,7 @@ class ProjectionUi {
 		$year = substr($from, 0, 4);
 
 		return match($vatFrequency) {
-			Projection::MONTHLY => s("de {month}", ['month' => \util\DateUi::textual($from, \util\DateUi::MONTH_YEAR)]),
+			Projection::MONTHLY => \entry\IntentionUi::of(\util\DateUi::textual($from, \util\DateUi::MONTH_YEAR)),
 			Projection::QUARTERLY => match(intdiv((int)substr($from, 5, 2) - 1, 3) + 1) {
 				1 => s("du 1er trimestre {year}", ['year' => $year]),
 				2 => s("du 2e trimestre {year}", ['year' => $year]),
@@ -1086,11 +1086,11 @@ class ProjectionUi {
 		if($vat['isSystemEntered'] === FALSE) {
 			$parts[] = match($vat['systemSource']) {
 				'financialYear' => s("D'après votre exercice {year}", ['year' => $vat['eFinancialYear']->getLabel()]),
-				'projection' => s("D'après votre prévisionnel de {period}", ['period' => lcfirst(self::getPeriod($eProjection['eProjectionPrevious']['startDate'], $eProjection['eProjectionPrevious']['endDate']))]),
-				'normal' => s("Le réel simplifié de votre exercice {year} disparaît, le prévisionnel suppose donc le réel normal chaque trimestre", ['year' => $vat['eFinancialYear']->getLabel()]),
+				'projection' => s("D'après votre prévisionnel {period}", ['period' => \entry\IntentionUi::of(self::getPeriod($eProjection['eProjectionPrevious']['startDate'], $eProjection['eProjectionPrevious']['endDate']))]),
+				'normal' => s("Votre exercice {year} est au réel simplifié, un régime qui disparait. Le prévisionnel suppose donc le réel normal chaque trimestre", ['year' => $vat['eFinancialYear']->getLabel()]),
 				'default' => $vat['eFinancialYear']->empty() ?
 					s("Sans comptabilité dans Ouvretaferme, le prévisionnel suppose le simplifié agricole") :
-					s("Votre exercice ne dit pas comment vous déclarez la TVA, le prévisionnel suppose donc le simplifié agricole"),
+					s("Le régime de déclaration de TVA de votre exercice n'est pas renseigné, le prévisionnel est donc calculé au simplifié agricole"),
 			};
 		} else {
 			$parts = array_merge($parts, $this->getVatEntered($eStructure, $eProjection, 'system'));
@@ -1137,8 +1137,8 @@ class ProjectionUi {
 			$parts[] = match($vat['creditSource']) {
 				'declaration' => s("Comme votre dernière déclaration, qui reporte son crédit"),
 				'default' => ($vat['cerfa'] === \vat\Declaration::CA12A) ?
-					s("Un crédit se rembourse à partir de {minimum}", ['minimum' => $this->getMoney(\vat\VatSetting::REFUND_MINIMUM_ANNUAL)]) :
-					s("Un crédit se rembourse à partir de {minimum}, ou de {december} en fin d'année", ['minimum' => $this->getMoney(\vat\VatSetting::REFUND_MINIMUM_PERIODIC), 'december' => $this->getMoney(\vat\VatSetting::REFUND_MINIMUM_ANNUAL)]),
+					s("Un crédit est remboursable à partir de {minimum}", ['minimum' => $this->getMoney(\vat\VatSetting::REFUND_MINIMUM_ANNUAL)]) :
+					s("Un crédit est remboursable à partir de {minimum}, ou de {december} en fin d'année", ['minimum' => $this->getMoney(\vat\VatSetting::REFUND_MINIMUM_PERIODIC), 'december' => $this->getMoney(\vat\VatSetting::REFUND_MINIMUM_ANNUAL)]),
 			};
 		} else {
 			$parts = array_merge($parts, $this->getVatEntered($eStructure, $eProjection, 'credit'));
@@ -1478,7 +1478,7 @@ class ProjectionUi {
 			return '';
 		}
 
-		return '<div class="font-sm color-todo">'.\Asset::icon('exclamation-circle').' '.s("Votre comptabilité porte des emprunts que vous n'avez pas saisis").' · <a href="'.\loan\LoanUi::urlList($eStructure).'">'.s("Saisir vos emprunts").'</a></div>';
+		return '<div class="font-sm color-todo">'.\Asset::icon('exclamation-circle').' '.s("Votre comptabilité contient des emprunts que vous n'avez pas saisis").' · <a href="'.\loan\LoanUi::urlList($eStructure).'">'.s("Saisir vos emprunts").'</a></div>';
 
 	}
 
@@ -1790,12 +1790,12 @@ class ProjectionUi {
 			SourceLib::SALES => s("Ventes des 12 derniers mois"),
 			SourceLib::ACCOUNTING, SourceLib::OWNER_BANK => $this->getAccountingName($eProjection['reference']),
 			SourceLib::OPENING_BALANCE => s("Solde de vos comptes de banque et de caisse au {date}", ['date' => \util\DateUi::numeric($source['date'], \util\DateUi::DATE)]),
-			SourceLib::OPENING_PROJECTION => s("Fin de votre prévisionnel de {period}", ['period' => lcfirst(self::getPeriod($source['startDate'], $source['endDate']))]),
+			SourceLib::OPENING_PROJECTION => s("Fin de votre prévisionnel {period}", ['period' => \entry\IntentionUi::of(self::getPeriod($source['startDate'], $source['endDate']))]),
 			SourceLib::AMORTIZATION => s("Simulation des amortissements {year}", ['year' => $source['eFinancialYear']->getLabel()]),
 			SourceLib::DEDICATED_FUNDS => s("Solde de vos fonds dédiés à l'ouverture"),
 			SourceLib::VAT_PREVIOUS => s("Votre déclaration de TVA enregistrée"),
 			SourceLib::VAT_PREVIOUS_COMPUTED => s("Comptabilité {year}, moins les acomptes versés", ['year' => $source['eFinancialYear']->getLabel()]),
-			SourceLib::VAT_PREVIOUS_PROJECTION => s("Votre prévisionnel de {period}", ['period' => lcfirst(self::getPeriod($source['startDate'], $source['endDate']))]),
+			SourceLib::VAT_PREVIOUS_PROJECTION => s("Votre prévisionnel {period}", ['period' => \entry\IntentionUi::of(self::getPeriod($source['startDate'], $source['endDate']))]),
 			SourceLib::LOANS => ($source['accounting'] === NULL) ?
 				s("L'échéancier de vos emprunts") :
 				s("L'échéancier de vos emprunts, et pour le reste {accounting}", ['accounting' => $this->getSourcePhrase($eStructure, $eProjection, $source['accounting'], link: FALSE)]),
@@ -1815,6 +1815,11 @@ class ProjectionUi {
 
 		return s("Comptabilité depuis le {date}, {months} mois seulement", ['date' => \util\DateUi::numeric($reference['firstDate'], \util\DateUi::DATE), 'months' => $reference['months']]);
 
+	}
+
+	/** Où se lit la comptabilité d'un exercice : sa balance, ou son livre journal au livre des recettes, qui n'a pas de balance. */
+	protected function getAccountingUrl(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear): string {
+		return \structure\StructureUi::urlJournal($eStructure, $eFinancialYear).($eFinancialYear->isCashReceipts() ? '/livre-journal' : '/balance');
 	}
 
 	/** La source dite dans une phrase, « d'après votre comptabilité 2025 », avec le lien vers ce qu'elle lit. */
@@ -1844,15 +1849,15 @@ class ProjectionUi {
 			case SourceLib::OWNER_BANK :
 				if($reference['eFinancialYear']->notEmpty()) {
 					$text = s("votre comptabilité {year}", ['year' => $reference['eFinancialYear']->getLabel()]);
-					$url = \structure\StructureUi::urlJournal($eStructure, $reference['eFinancialYear']).'/balance';
+					$url = $this->getAccountingUrl($eStructure, $reference['eFinancialYear']);
 				} else {
 
 					$text = ($reference['months'] >= ProjectionSetting::MONTHS) ?
 						s("votre comptabilité des 12 derniers mois") :
 						s("votre comptabilité depuis le {date}, sur {months} mois seulement", ['date' => \util\DateUi::numeric($reference['firstDate'], \util\DateUi::DATE), 'months' => $reference['months']]);
 
-					// Les douze mois glissants n'ont pas de balance à eux : celle de l'exercice en cours en porte la fin
-					$url = \structure\StructureUi::urlJournal($eStructure, $eProjection['eFinancialYearCurrent']).'/balance';
+					// Les douze mois glissants n'ont pas de page à eux : celle de l'exercice en cours en porte la fin
+					$url = $this->getAccountingUrl($eStructure, $eProjection['eFinancialYearCurrent']);
 
 				}
 				break;
@@ -1885,14 +1890,14 @@ class ProjectionUi {
 				];
 				if($source['deposit'] === 0.0) {
 					$text = $source['isEstimated'] ?
-						s("votre comptabilité {year}, sans acompte versé comme cette année, à vérifier", $values) :
+						s("votre comptabilité {year}, en supposant qu'aucun acompte n'a été versé, comme cette année, à vérifier", $values) :
 						s("votre comptabilité {year}, sans acompte versé", $values);
 				} else {
 					$text = $source['isEstimated'] ?
 						s("votre comptabilité {year}, moins quatre acomptes de {deposit} supposés égaux à ceux de cette année, à vérifier", $values) :
 						s("votre comptabilité {year}, moins quatre acomptes de {deposit}", $values);
 				}
-				$url = \structure\StructureUi::urlJournal($eStructure, $source['eFinancialYear']).'/balance';
+				$url = $this->getAccountingUrl($eStructure, $source['eFinancialYear']);
 				break;
 
 			// Une veille à venir se lit à aujourd'hui : la date dit de quand est le solde (CL-28)
@@ -1903,15 +1908,15 @@ class ProjectionUi {
 
 			// Le prévisionnel précédent finit recalé sur la comptabilité quand il a du réalisé, sur sa prévision sinon
 			case SourceLib::OPENING_PROJECTION :
-				$values = ['period' => lcfirst(self::getPeriod($source['startDate'], $source['endDate']))];
+				$values = ['period' => \entry\IntentionUi::of(self::getPeriod($source['startDate'], $source['endDate']))];
 				$text = $source['isActual'] ?
-					s("la fin de votre prévisionnel de {period}, recalée sur votre comptabilité", $values) :
-					s("la fin prévue de votre prévisionnel de {period}", $values);
+					s("la fin de votre prévisionnel {period}, recalée sur votre comptabilité", $values) :
+					s("la fin prévue de votre prévisionnel {period}", $values);
 				$url = self::url($eStructure, substr($source['startDate'], 0, 7));
 				break;
 
 			case SourceLib::VAT_PREVIOUS_PROJECTION :
-				$text = s("ce que votre prévisionnel de {period} laisse à régler", ['period' => lcfirst(self::getPeriod($source['startDate'], $source['endDate']))]);
+				$text = s("ce que votre prévisionnel {period} laisse à régler", ['period' => \entry\IntentionUi::of(self::getPeriod($source['startDate'], $source['endDate']))]);
 				$url = self::url($eStructure, substr($source['startDate'], 0, 7));
 				break;
 
@@ -2067,7 +2072,7 @@ class ProjectionUi {
 			ProjectionSetting::VALUE_ADDED => s("Ce que votre production vaut de plus que ce qu'elle a consommé"),
 			ProjectionSetting::GROSS_OPERATING_SURPLUS => s("Ce que l'activité dégage pour vivre, rembourser et investir"),
 			ProjectionSetting::OPERATING_RESULT => s("Ce qui reste une fois l'usure du matériel comptée"),
-			ProjectionSetting::RESULT => s("Ce qui reste à la fin de l'année, après les emprunts et l'exceptionnel"),
+			ProjectionSetting::RESULT => s("Ce qui reste à la fin de l'année, après les intérêts d'emprunt et l'exceptionnel"),
 		};
 
 	}

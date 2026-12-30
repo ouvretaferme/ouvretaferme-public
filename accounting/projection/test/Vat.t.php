@@ -175,6 +175,109 @@ class VatTest extends ProjectionFixtureTest {
 	}
 
 	/**
+	 * Un exercice ouvert le 01/07/2026 garde le réel simplifié jusqu'à sa clôture, le 30/06/2027, la première CA3 portant
+	 * sur le mois ou le trimestre qui la suit (impots.gouv.fr, « Le régime simplifié d'imposition à la TVA est supprimé à
+	 * compter du 1er janvier 2027 », relu le 2026-12-22) : la période qui s'ouvre le lendemain est au réel normal.
+	 */
+	public function testAShiftedFinancialYearKeepsTheSimplifiedSystemUntilItsEnd(): void {
+
+		$this->today();
+		$this->setHasVat(TRUE);
+		$this->setVat(\financialYear\FinancialYear::REEL_SIMPLIFIE, \financialYear\FinancialYear::ANNUALLY);
+		$this->moveFinancialYears([
+			['2023-07-01', '2024-06-30'],
+			['2024-07-01', '2025-06-30'],
+			['2025-07-01', '2026-06-30'],
+			['2026-07-01', '2027-06-30'],
+		]);
+
+		$this->assertSimplified('2026-07-01', '2027-06-30');
+		$this->assertNoLongerSimplified('2027-07-01', '2027-06-30');
+
+	}
+
+	/**
+	 * Un exercice de quinze mois, du 01/10/2026 au 31/12/2027, comprend le 31/12/2026 et garde le réel simplifié jusqu'à sa
+	 * clôture (vat\VatSetting::SIMPLIFIED_END) : la période du 01/01/2027, ouverte après le 31/12/2026, y reste. Celle de
+	 * 2028 est au réel normal.
+	 */
+	public function testAPeriodOpenedIn2027BeforeTheEndStaysSimplified(): void {
+
+		$this->setClock('2027-03-15 12:00:00');
+		$this->setHasVat(TRUE);
+		$this->setVat(\financialYear\FinancialYear::REEL_SIMPLIFIE, \financialYear\FinancialYear::ANNUALLY);
+		$this->moveFinancialYears([
+			['2023-10-01', '2024-09-30'],
+			['2024-10-01', '2025-09-30'],
+			['2025-10-01', '2026-09-30'],
+			['2026-10-01', '2027-12-31'],
+		]);
+
+		$this->assertSimplified('2027-01-01', '2027-12-31');
+		$this->assertNoLongerSimplified('2028-01-01', '2027-12-31');
+
+	}
+
+	/** La période lit le réel simplifié de son exercice, le menu le propose et le panneau l'accepte. */
+	private function assertSimplified(string $startDate, string $simplifiedEnd): void {
+
+		$vat = $this->prepare($startDate)['vat'];
+
+		$this->assertEquals([Projection::REEL_SIMPLIFIE, Projection::ANNUALLY, 'financialYear'], [$vat['system'], $vat['frequency'], $vat['systemSource']], $startDate.' : le réel simplifié de l\'exercice');
+		$this->assertEquals($simplifiedEnd, $vat['simplifiedEnd'], $startDate.' : jusqu\'à la clôture');
+		$this->assertTrue(in_array([Projection::REEL_SIMPLIFIE, Projection::ANNUALLY], $vat['choices'], TRUE), $startDate.' : le menu le propose');
+		$this->assertEquals([\ViewAction::class, []], $this->chooseSimplified($startDate), $startDate.' : et le panneau l\'accepte');
+
+	}
+
+	/** La période lit le réel normal trimestriel, le menu ne propose plus le réel simplifié et le panneau le refuse. */
+	private function assertNoLongerSimplified(string $startDate, string $simplifiedEnd): void {
+
+		$vat = $this->prepare($startDate)['vat'];
+
+		$this->assertEquals([Projection::REEL_NORMAL, Projection::QUARTERLY, 'normal'], [$vat['system'], $vat['frequency'], $vat['systemSource']], $startDate.' : le réel normal trimestriel');
+		$this->assertEquals($simplifiedEnd, $vat['simplifiedEnd'], $startDate.' : le réel simplifié a fini à la clôture');
+		$this->assertFalse(in_array([Projection::REEL_SIMPLIFIE, Projection::ANNUALLY], $vat['choices'], TRUE), $startDate.' : le menu ne le propose plus');
+		$this->assertEquals([\FailAction::class, ['Projection::vatFrequency.frequency']], $this->chooseSimplified($startDate), $startDate.' : et le panneau le refuse');
+
+	}
+
+	/** Le réel simplifié choisi dans le panneau de la période : ce que sa page lève, et les refus qu'elle a relevés. */
+	private function chooseSimplified(string $startDate): array {
+
+		$fw = new \FailWatch();
+
+		$action = $this->executePage('POST', 'projection/projection:doUpdateVat', ['start' => substr($startDate, 0, 7), 'panel' => 'system', 'vatSystem' => Projection::REEL_SIMPLIFIE, 'vatFrequency' => Projection::ANNUALLY]);
+
+		return [$action, array_column($fw->get(), 1)];
+
+	}
+
+	/**
+	 * Les exercices du décor, du plus ancien au plus récent, aux périodes données.
+	 *
+	 * Sans build() : l'écran fige les dates d'un exercice clos ou qui porte des écritures, ce que le décor a, et le cas ne lit
+	 * que leurs bornes et leur régime de TVA.
+	 */
+	private function moveFinancialYears(array $periods): void {
+
+		$cFinancialYear = \financialYear\FinancialYearLib::getAll()->sort(['startDate' => SORT_ASC]);
+
+		$this->assertEquals(count($periods), $cFinancialYear->count(), 'précondition : une période par exercice du décor');
+
+		foreach($cFinancialYear as $eFinancialYear) {
+
+			[$startDate, $endDate] = array_shift($periods);
+
+			\financialYear\FinancialYear::model()->update($eFinancialYear, ['startDate' => $startDate, 'endDate' => $endDate]);
+
+		}
+
+		\financialYear\FinancialYearLib::deleteCache(\structure\Structure::getConnected());
+
+	}
+
+	/**
 	 * Chaque panneau enregistre ses hypothèses sans toucher à celles de l'autre, une hypothèse égale au calcul
 	 * revient à NULL, et le retour au calcul ne vide que son panneau (CL-16).
 	 */

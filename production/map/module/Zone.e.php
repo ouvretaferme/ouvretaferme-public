@@ -60,14 +60,14 @@ class Zone extends ZoneElement {
 				return TRUE;
 
 			})
-			->addAfterCheck('contour', function(?int $area, \PropertyList $l): bool {
-				return MapLib::acceptDerived($this, 'area', $area, $l);
-			});
+			// Mesuré autrement depuis l'enregistrement, le même contour donnerait une autre surface
+			->keepStored(['drawn'], ['coordinates'])
+			->refuseReplaced();
 
 		$l->property('coordinates')
-			// Le schéma ne juge que des points : deux sommets ou une latitude hors du globe passeraient
-			// jusqu'à la base, qui répondrait par une erreur SQL. L'absence de contour reste une valeur,
-			// celle d'une parcelle pas encore tracée, sauf sur la route du tracé, qui n'existe que pour en poser un.
+			// Le schéma ne juge que des points : un contour de deux sommets passerait jusqu'à la base, qui
+			// répondrait par une erreur SQL. L'absence de contour reste une valeur, celle d'une parcelle pas
+			// encore tracée, sauf sur la route du tracé, qui n'existe que pour en poser un.
 			->addAfterCheck('ring', function(?array &$coordinates, \PropertyList $l): bool {
 
 				if($coordinates === NULL) {
@@ -80,22 +80,61 @@ class Zone extends ZoneElement {
 
 			});
 
-		$l->property('seasonFirst')
-			->addAfterCheck('structure', function(?int $season): bool {
-				return ($season === NULL or $season >= $this['structure']->conf(Configuration::class)['seasonFirst']);
-			});
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+			$l->property($property)
+				->addAfterCheck('structure', fn(?int $season, \PropertyList $l): bool => SeasonLib::acceptSeason($this, $property, $season, $l));
+		}
 
 		$l->property('seasonLast')
-			->addAfterCheck('structure', function(?int $season): bool {
-				return ($season === NULL or $season <= $this['structure']->conf(Configuration::class)['seasonLast']);
-			})
-			->addAfterCheck('consistency', function(?int $season): bool {
+			->addAfterCheck('consistency', function(?int $season, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('seasonFirst');
+
 				return (
 					$this['seasonFirst'] === NULL or
 					$season === NULL or
 					$this['seasonFirst'] <= $season
 				);
 			});
+
+		// Les saisons de la parcelle bornent ses jardins et ses planches (ZoneLib::update()) : celui qui finit avant son début, ou
+		// commence après sa fin, ne serait plus exploité aucune saison et quitterait tous les plans. Le refus le nomme : il passe par
+		// une exception, une étape qui rend FALSE ne portant au message que la parcelle et la saison postée. Une parcelle créée n'a
+		// encore ni l'un ni l'autre
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+			$l->property($property)
+				->addAfterCheck('plot', function(?int $season, \PropertyList $l) use($property): bool {
+
+					if($season === NULL or $l->for === 'create' or SeasonLib::isStored($this, $property, $season, $l)) {
+						return TRUE;
+					}
+
+					$ePlot = PlotLib::getOutside($this, $property, $season);
+
+					if($ePlot->notEmpty()) {
+						throw new \FailException('map\Zone::'.$property.'.plot', ['ePlot' => $ePlot]);
+					}
+
+					return TRUE;
+
+				})
+				// Une planche posée à même la parcelle, ou dont les saisons sont plus courtes que celles de son jardin
+				->addAfterCheck('bed', function(?int $season, \PropertyList $l) use($property): bool {
+
+					if($season === NULL or $l->for === 'create' or SeasonLib::isStored($this, $property, $season, $l)) {
+						return TRUE;
+					}
+
+					$eBed = BedLib::getOutside($this, $property, $season);
+
+					if($eBed->notEmpty()) {
+						throw new \FailException('map\Zone::'.$property.'.bed', ['eBed' => $eBed]);
+					}
+
+					return TRUE;
+
+				});
+		}
 
 	}
 

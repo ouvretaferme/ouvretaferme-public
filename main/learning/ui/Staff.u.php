@@ -343,7 +343,7 @@ class StaffUi {
 		}
 
 		if($eSupervisor['former']) {
-			$h .= \util\FormUi::info(s("Cette personne a quitté le réseau. L'inviter de nouveau lui rend toutes les formations qu'elle encadrait, et leurs inscrits."));
+			$h .= \util\FormUi::info(s("Cette personne a quitté le réseau. Si elle le rejoint de nouveau, elle retrouve toutes les formations qu'elle encadrait, et leurs inscrits."));
 		}
 
 		return $h;

@@ -52,10 +52,10 @@ class TaskBatchLib {
 	}
 
 	/**
-	 * La semaine ou le jour d'un geste « Planifier », construit comme l'ancien planning le construit
+	 * La semaine ou le jour d'un geste « Planifier » sur `$cTask`, construit et jugé comme l'ancien planning le fait
 	 * (`doUpdatePlannedCollection`).
 	 */
-	public static function getPlanned(string $property, array $input): ?string {
+	public static function getPlanned(\Collection $cTask, string $property, array $input): ?string {
 
 		$fw = new \FailWatch();
 
@@ -63,6 +63,10 @@ class TaskBatchLib {
 		$eTask->build([$property], $input);
 
 		$fw->validate();
+
+		if($eTask[$property] !== NULL) {
+			\series\TaskLib::validatePlannedSeason($cTask, toWeek($eTask[$property]));
+		}
 
 		return $eTask[$property];
 
@@ -554,13 +558,12 @@ class TaskBatchLib {
 
 		$fw->validate();
 
-		// `writeTimes()` coche les interventions à faire qui reçoivent plus de zéro : un traitement qui resterait
-		// sans jour, le jour des parts compris, se refuse avant que rien ne soit écrit.
-		\series\TaskLib::validateDoneDay(
-			$cTask->find(fn(\series\Task $eTask) => self::hasTimeAdded($eTask) and $eTask->isTodo()),
-			$week,
-			$eTimesheet['date']
-		);
+		// `writeTimes()` coche les interventions à faire qui reçoivent plus de zéro : un traitement incomplet, ou qui
+		// resterait sans jour, le jour des parts compris, se refuse avant que rien ne soit écrit.
+		$cTaskDone = $cTask->find(fn(\series\Task $eTask) => self::hasTimeAdded($eTask) and $eTask->isTodo());
+
+		\series\TaskLib::validateDoneComplete($cTaskDone);
+		\series\TaskLib::validateDoneDay($cTaskDone, $week, $eTimesheet['date']);
 
 	}
 
@@ -967,24 +970,28 @@ class TaskBatchLib {
 	}
 
 	/**
-	 * La quantité partagée entre les récoltes à 0,1 près, par la clé (`\series\TaskLib::distribute()`), comme
-	 * l'ancien planning (`doUpdateHarvestCollection`) : chaque récolte reçoit sa part dans `harvestMore`.
+	 * La quantité partagée entre les récoltes au centième (`\series\TaskLib::HARVEST_PRECISION`, décidé le 2026-12-27),
+	 * par la clé (`\series\TaskLib::distribute()`) : chaque récolte reçoit sa part dans `harvestMore`, et les parts
+	 * font la quantité que reçoit le stock. `$quantity` est déjà au centième (`prepareHarvests()`).
 	 */
 	public static function shareHarvest(\Collection $cTask, string $distribution, float $quantity): void {
 
-		\series\TaskLib::distribute($cTask, $distribution, $quantity, 1, fn(\series\Task $eTask) => $eTask['harvestMore'] = $eTask['distributed']);
+		\series\TaskLib::distribute($cTask, $distribution, $quantity, \series\TaskLib::HARVEST_PRECISION, fn(\series\Task $eTask) => $eTask['harvestMore'] = $eTask['distributed']);
 
 	}
 
 	/**
 	 * La récolte d'un lot et son temps, tout vérifié avant la première écriture : `writeHarvestForWeek()`
 	 * valide avant sa transaction, et un refus après la première série laisserait les autres écrites. Le jour
-	 * est un jour de la semaine affichée et pas à venir, la quantité est positive, en caisses seulement en
-	 * kilos, et le stock choisi accepte cette récolte (`\product\StockLib::getCompatibleProducts()`).
+	 * est un jour de la semaine affichée, pas à venir et que chaque série admet (`\series\TaskLib::checkHarvestDay()`),
+	 * la quantité est positive, en caisses seulement en kilos, et le stock choisi accepte cette récolte
+	 * (`\product\StockLib::getCompatibleProducts()`).
 	 *
-	 * La quantité se partage à 0,1 près et le temps à la minute, par la même clé et par `\series\TaskLib::distribute()`,
-	 * comme l'ancien planning (`doUpdateHarvestCollection`). Des caisses se convertissent en kilos avant le
-	 * partage : partagées en caisses, chaque part s'arrondirait avant la conversion. Le temps est celui de chaque
+	 * La quantité se partage au centième et le temps à la minute, par la même clé et par `\series\TaskLib::distribute()`.
+	 * Le stock reçoit la somme des parts : la saisie s'arrondit au centième avant le partage, et une saisie que
+	 * l'arrondi annule se refuse (`harvestMore.min`). Des caisses se convertissent en kilos avant le partage :
+	 * partagées en caisses, chaque part s'arrondirait avant la conversion. Le stock choisi doit pouvoir porter
+	 * la récolte (`\product\StockLib::checkBalance()`). Le temps est celui de chaque
 	 * personne de l'équipe de la semaine (`time[<user>]`, `TimeTeamLib::prepare()`), partagé personne par
 	 * personne : chacune a sa journée de 24 heures, et une part de série porte une ligne de temps par personne. Il
 	 * est facultatif, et l'équipe est vide sur une structure qui ne suit pas le temps.
@@ -1043,9 +1050,21 @@ class TaskBatchLib {
 
 		$fw->validate();
 
-		$quantity = HarvestWeekLib::getCrateQuantity($ePlantCrate, $eTaskEntry['harvestMore']);
+		$quantity = round(HarvestWeekLib::getCrateQuantity($ePlantCrate, $eTaskEntry['harvestMore']), \series\TaskLib::HARVEST_PRECISION);
+
+		if($quantity === 0.0) {
+			\series\Task::fail('harvestMore.min');
+		}
+
+		if($eProductStock->notEmpty()) {
+			\product\StockLib::checkBalance($eProductStock['stock'] + $quantity, 'stock');
+		}
+
+		$fw->validate();
 
 		self::shareHarvest($cTask, $distribution, $quantity);
+
+		\series\TaskLib::checkHarvestDay($cTask, $quantity, $eTimesheet['date']);
 
 		$fw->validate();
 
@@ -1091,6 +1110,8 @@ class TaskBatchLib {
 	public static function writeHarvests(array $harvest): void {
 
 		\series\Task::model()->beginTransaction();
+
+		\series\TaskLib::lockHarvests($harvest['cTask']->first()['structure']);
 
 		foreach($harvest['cTask'] as $eTask) {
 

@@ -53,7 +53,7 @@ class AttestationTest extends LearningDateFixtureTest {
 		$eEnrollment = $this->enroll($eCourse);
 		ProgressLib::done($eEnrollment, $eLesson);
 
-		$this->assertEquals(\NotAllowedAction::class, $this->executeView('formation/'.$eCourse['id'].'/attestation', []), 'une leçon sur deux, la formation n\'est pas finie');
+		$this->assertEquals(\FailAction::class, $this->executeView('formation/'.$eCourse['id'].'/attestation', []), 'une leçon sur deux, la formation n\'est pas finie');
 
 		// La condition que partagent la route et le bouton de la fiche : toutes les leçons, et une inscription.
 		$eCourse['lessons'] = 2;
@@ -61,6 +61,69 @@ class AttestationTest extends LearningDateFixtureTest {
 
 		$this->assertTrue($eCourse->acceptAttestation($eEnrollment), 'inscrit, deux leçons sur deux');
 		$this->assertFalse($eCourse->acceptAttestation(new Enrollment()), 'deux leçons sur deux, sans inscription');
+
+	}
+
+	/**
+	 * L'équipe ajoute une leçon pendant que la fiche d'une formation finie est ouverte : l'attestation le dit, au
+	 * bouton comme par son adresse, et se délivre de nouveau une fois la leçon suivie. Une formation qui n'a plus de
+	 * leçon et une personne qui n'est pas inscrite gardent leur erreur.
+	 */
+	public function testLessonAddedMeanwhile(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eCourse = $this->seed();
+		$this->assertEquals([], $this->shareNetwork($eCourse), 'formation ouverte aux membres du réseau');
+
+		$eChapter = $this->createChapter($eCourse, 'zzTest module');
+		$eLesson = $this->createLessonWritten($eChapter, 'zzTest leçon 1', 10);
+
+		$path = 'formation/'.$eCourse['id'].'/attestation';
+
+		$this->actAs($this->eUserReader);
+
+		foreach(['ajax', 'http'] as $requestedWith) {
+			$this->assertEquals([\NotExpectedAction::class, NULL], $this->readOutcome($path, [], $requestedWith), 'sans inscription, une erreur, '.$requestedWith);
+		}
+
+		$eEnrollment = $this->enroll($eCourse);
+		ProgressLib::done($eEnrollment, $eLesson);
+
+		\main\PdfLib::setBlank(TRUE);
+
+		try {
+
+			$this->assertEquals([\PdfAction::class, NULL], $this->readOutcome($path, [], 'ajax'), 'prémisse, la formation finie délivre son attestation');
+
+			$this->actAs($this->eUserAdmin);
+			$eLessonAdded = $this->createLessonWritten($eChapter, 'zzTest leçon 2', 10);
+			$this->actAs($this->eUserReader);
+
+			$this->assertEquals([\FailAction::class, 'learning\Course::attestationLessons'], $this->readOutcome($path, [], 'ajax'), 'le bouton dit qu\'une leçon reste à suivre');
+			$this->assertEquals([\FailAction::class, 'learning\Course::attestationLessons'], $this->readOutcome($path, [], 'http'), 'l\'adresse en page entière aussi');
+			$this->assertTrue(AlertUi::getError('Course::attestationLessons', []) !== NULL, 'le refus a son message');
+
+			ProgressLib::done($eEnrollment, $eLessonAdded);
+
+			$this->assertEquals([\PdfAction::class, NULL], $this->readOutcome($path, [], 'ajax'), 'la leçon suivie, le bouton délivre');
+
+			// Une formation publiée garde une leçon au moins : la dernière retirée sans la garde du produit
+			$this->actAs($this->eUserAdmin);
+			Lesson::model()->whereCourse($eCourse)->delete();
+			$this->actAs($this->eUserReader);
+
+			foreach(['ajax', 'http'] as $requestedWith) {
+				$this->assertEquals([\NotAllowedAction::class, NULL], $this->readOutcome($path, [], $requestedWith), 'sans aucune leçon, la phrase serait fausse et l\'erreur reste, '.$requestedWith);
+			}
+
+		} finally {
+			\main\PdfLib::setBlank(FALSE);
+		}
+
+		$this->actAs($this->eUserAdmin);
 
 	}
 

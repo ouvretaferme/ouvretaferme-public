@@ -20,7 +20,7 @@ class ShopManageUi {
 
 		if($eStructure->isVatAccountingConfigured() === FALSE) {
 
-			$h = '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+			$h = '<h3>'.s("Renseignez la TVA de votre structure pour créer une boutique").'</h3>';
 			$h .= new \structure\ConfigurationUi()->updateVat($eStructure, new \Collection());
 
 			return $h;
@@ -150,7 +150,8 @@ class ShopManageUi {
 
 		if(
 			$eStructure->canManage() and
-			$eShop->canShareRead($eStructure)
+			$eShop->canShareRead($eStructure) and
+			new Range(['shop' => $eShop, 'structure' => $eStructure])->acceptCreate()
 		) {
 
 			$cRangeStructure = $eShop['ccRange'][$eStructure['id']] ?? new \Collection();
@@ -291,7 +292,7 @@ class ShopManageUi {
 			if($eShop['cShare']->empty()) {
 
 				$h .= \main\DesignUi::getBlockEmpty(
-					s("Il est trop tôt pour commencer à vendre !"),
+					s("Invitez des producteurs pour commencer à vendre"),
 					s("Les producteurs invités associent leurs catalogues à la boutique."),
 					'<a href="/shop/shopInvite:create?shop='.$eShop['id'].'" class="btn btn-secondary">'.s("Inviter un producteur").'</a>',
 					cta: TRUE
@@ -306,7 +307,7 @@ class ShopManageUi {
 
 				$h .= '<h2>'.s("Ajouter une première livraison").'</h2>';
 				$h .= $checklist;
-				$h .= '<p>'.s("Alors c'est le moment de configurer une première livraison à destination de vos clients !").'</p>';
+				$h .= '<p>'.s("Configurez une première livraison pour vos clients.").'</p>';
 				$h .= '<a href="/shop/date:program?shop='.$eShop['id'].'" class="btn btn-primary">'.s("Configurer une première livraison").'</a>';
 
 			}

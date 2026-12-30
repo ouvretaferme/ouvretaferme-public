@@ -14,6 +14,9 @@ namespace map;
  */
 class BubblesTest extends \Test {
 
+	// Une boucle de placement qui ne finit pas bloquerait toute la passe
+	const NODE_TIMEOUT = 10;
+
 	public function testNeighboursNoLongerOverlap(): void {
 
 		$result = $this->run('
@@ -417,7 +420,7 @@ class BubblesTest extends \Test {
 	 */
 	private function run(string $scenario): array {
 
-		$script = '
+		return $this->evalNode('
 			const directory = '.json_encode(LIME_DIRECTORY).';
 			const emit = value => process.stdout.write(JSON.stringify(value));
 
@@ -467,30 +470,7 @@ class BubblesTest extends \Test {
 			const close = (boxes, gap) => boxes.reduce((count, one, index) => count + boxes.slice(index + 1).filter(other => one.left < other.right + gap && one.right > other.left - gap && one.top < other.bottom + gap && one.bottom > other.top - gap).length, 0);
 
 			'.$scenario.'
-		';
-
-		// Une boucle de placement qui ne finit pas bloquerait toute la passe : node est arrêté au bout de dix secondes, et le cas rougit
-		$process = proc_open(['timeout', '10', 'node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, ['PATH' => getenv('PATH')]);
-
-		if($this->assertTrue(is_resource($process), "node ne se lance pas ici : ce test éprouve la scène sous node, l'installer sur la machine qui lance les tests") === FALSE) {
-			return [];
-		}
-
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		$result = json_decode($output, TRUE);
-
-		$this->assertTrue(is_array($result), 'node rend son résultat : '.$output.$errors);
-
-		return $result ?? [];
+		') ?? [];
 
 	}
 

@@ -93,7 +93,12 @@ class MapboxContainer {
    Chaque point porte `lngLat`, `at` (« à <commune> », null sans commune) et `row`, sa ligne dans la liste d'un groupe.
    `at` et `row` arrivent rendus par la page, chaque valeur passée par `encode()` : la liste les pose tels quels.
    La page rend aussi la feuille du bas, d'id celui de la carte suivi de `-sheet`, sauf quand elle pose la liste
-   elle-même (`openGroup` de `start()`), et les libellés de la tête de liste (`data-label-place`, `data-label-here`). */
+   elle-même (`openGroup` de `start()`), et les libellés de la tête de liste (`data-label-place`, `data-label-here`).
+
+   Une page dont les repères sont des lieux peut nommer sous le titre celui que tout un groupe partage : elle rend
+   `data-label-shared-place` et `data-label-shared-here`, et chaque point porte `place`, le nom de son lieu passé par
+   `encode()`, null sans lieu. Le corps de la liste reçoit alors la classe `mapbox-cluster-shared`, qui laisse à la
+   feuille de style de la page le soin de taire ce nom sur chaque rang. */
 class MapboxCluster {
 
 	// Au-delà, les points d'un groupe sont au même point ou presque, et la carte les liste au lieu de zoomer :
@@ -241,22 +246,21 @@ class MapboxCluster {
 
 					const members = leaves.map(leaf => points[leaf.properties.index]);
 
-					if(window.matchMedia('not all and (min-width: 768px)').matches) {
+					const headShared = this.getHeadShared(node, members);
+					const head = headShared ?? this.getHead(node, members);
 
-						const body = document.createElement('div');
-						body.className = 'util-rows';
-						body.innerHTML = this.getRows(members);
+					const body = document.createElement('div');
+					body.className = (headShared === null) ? 'util-rows' : 'util-rows mapbox-cluster-shared';
+					body.innerHTML = this.getRows(members);
 
-						this.bindRows(body, members, openRow);
+					this.bindRows(body, members, openRow);
 
-						if(openGroup === null) {
-							this.openSheet(node, this.getHead(node, members), body, element, keyboard);
-						} else {
-							openGroup(this.getHead(node, members), body, element, keyboard);
-						}
-
+					if(window.matchMedia('not all and (min-width: 768px)').matches === false) {
+						this.openList(node, mapbox, list, head, body, lngLat, scale, keyboard);
+					} else if(openGroup === null) {
+						this.openSheet(node, head, body, element, keyboard);
 					} else {
-						this.openList(node, mapbox, list, members, lngLat, scale, keyboard, openRow);
+						openGroup(head, body, element, keyboard);
 					}
 
 				});
@@ -289,15 +293,42 @@ class MapboxCluster {
 
 	}
 
-	// La tête nomme la commune quand tous les points du groupe en sont, et dit « ici » sinon.
+	// La valeur que tous les points du groupe partagent, null quand elle manque ou diffère.
+	static getShared(members, property) {
+
+		const value = members[0][property];
+
+		return members.every(member => member[property] === value) ? value : null;
+
+	}
+
 	static getHead(node, members) {
+		return this.getTitle(members, node.dataset.labelPlace, node.dataset.labelHere);
+	}
 
-		const at = members[0].at;
-		const same = (at !== null && members.every(member => member.at === at));
+	// La tête d'une liste dont tous les points sont au même lieu le nomme sous son titre, null quand les lieux diffèrent
+	// ou que la page ne rend pas cette tête.
+	static getHeadShared(node, members) {
 
-		return same ?
-			node.dataset.labelPlace.replace('{value}', members.length).replace('{at}', at) :
-			node.dataset.labelHere.replace('{value}', members.length);
+		const place = this.getShared(members, 'place');
+
+		if(node.dataset.labelSharedPlace === undefined || place === null) {
+			return null;
+		}
+
+		return this.getTitle(members, node.dataset.labelSharedPlace, node.dataset.labelSharedHere) +
+			'<div class="util-annotation">'+ place +'</div>';
+
+	}
+
+	// Le titre nomme la commune quand tous les points du groupe en sont, et dit « ici » sinon.
+	static getTitle(members, labelPlace, labelHere) {
+
+		const at = this.getShared(members, 'at');
+
+		return (at === null) ?
+			labelHere.replace('{value}', members.length) :
+			labelPlace.replace('{value}', members.length).replace('{at}', at);
 
 	}
 
@@ -337,18 +368,18 @@ class MapboxCluster {
 	// La bulle se pose au-dessus de la tête du repère compté. Quand la carte n'a pas la place au-dessus du groupe pour
 	// toute la liste, elle glisse vers le bas jusqu'à l'avoir, sans changer de zoom ; au-delà de sa hauteur, la liste
 	// défile sous la tête. Toutes les mesures d'abord, puis le déplacement et la hauteur.
-	static openList(node, mapbox, list, members, lngLat, scale, keyboard, openRow) {
+	static openList(node, mapbox, list, head, body, lngLat, scale, keyboard) {
 
 		// La pointe est à 34,5 px sous le haut de la tête, à l'échelle 1 : la bulle se pose 2 px au-dessus d'elle.
 		const offset = Math.round(34.5 * scale) + 2;
 
 		const content = document.createElement('div');
 		content.className = 'mapbox-cluster-list';
-		content.innerHTML = '<h4></h4><div class="util-rows util-rows-flush mapbox-cluster-list-rows"></div>';
-		content.firstChild.innerHTML = this.getHead(node, members);
-		content.lastChild.innerHTML = this.getRows(members);
+		content.innerHTML = '<h4></h4>';
+		content.firstChild.innerHTML = head;
 
-		this.bindRows(content.lastChild, members, openRow);
+		body.classList.add('util-rows-flush', 'mapbox-cluster-list-rows');
+		content.append(body);
 
 		list.popup?.remove();
 		list.popup = new mapboxgl.Popup({
@@ -365,7 +396,7 @@ class MapboxCluster {
 		const y = mapbox.project(lngLat).y;
 		const height = node.offsetHeight;
 		const bubble = list.popup.getElement().offsetHeight;
-		const rows = content.lastChild.offsetHeight;
+		const rows = body.offsetHeight;
 
 		const needed = offset + bubble + margin;
 		const target = Math.min(Math.max(y, needed), height - margin);
@@ -378,7 +409,7 @@ class MapboxCluster {
 		const room = Math.max(y, target);
 
 		if(needed > room) {
-			content.lastChild.style.maxHeight = (rows - (needed - room)) +'px';
+			body.style.maxHeight = (rows - (needed - room)) +'px';
 		}
 
 		if(keyboard) {

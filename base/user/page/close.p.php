@@ -5,6 +5,9 @@
  * Aucun de ces gestes ne se joue sur un compte emprunté.
  */
 
+// Le code reçu par e-mail confirme la suppression : le journal des erreurs ne le garde pas
+\dev\ErrorPhpLib::hideParameter('code');
+
 /**
  * Les refus communs aux trois gestes : la démo, le compte emprunté, et une demande déjà en cours, ou absente pour
  * l'annulation.
@@ -42,6 +45,8 @@ $assertWrite = function(\user\User $eUser, bool $deletedAt): void {
 	->get('index', function($data) {
 
 		$data->eUserOnline['cStructureOpen'] = \hr\PresenceLib::getStructuresOpenByUser($data->eUserOnline);
+		$data->eUserOnline['hasApiAccess'] = \api\AccessTokenLib::existsByUser($data->eUserOnline);
+		$data->eUserOnline['cClientActive'] = \api\ClientRequestLib::getClientsByUser($data->eUserOnline);
 		$data->eMailCode = \user\DropLib::getCloseCode($data->eUserOnline);
 
 		throw new ViewAction($data);

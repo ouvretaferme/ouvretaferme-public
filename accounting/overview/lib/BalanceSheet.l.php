@@ -348,15 +348,15 @@ Class BalanceSheetLib {
 				}
 			}
 
-			// On rajoute le résultat de l'exercice courant et celui de l'exercice de comparaison
-			// (injecté en capitaux propres : 120/129) tant qu'il n'est pas encore enregistré effectivement dans les écritures
-			// ou que l'exercice est encore ouvert.
-			if(self::hasResult($balanceSheetData['equity'], 'current') === FALSE or $eFinancialYear->acceptResultUpdate()) {
-				$results['current'] = \overview\IncomeStatementLib::computeResult($eFinancialYear);
-				self::addResultToEquity($balanceSheetData['equity'], $results['current'], 'current');
-			}
+			// Le résultat de l'exercice entre toujours aux capitaux propres (120/129), exercice clos compris.
+			// Aucune écriture ne le porte dans son propre exercice : la clôture n'écrit pas de 12, l'ouverture
+			// le reporte dans l'exercice suivant (OpeningLib) et l'affectation l'y solde (ResultAllocationLib).
+			// Un 12 non soldé dans l'exercice est donc le résultat précédent non affecté, qui s'ajoute à celui-ci.
+			// Un FEC dont le cabinet solde les 6 et 7 dans le 120 rend un résultat nul, qui ne double rien.
+			$results['current'] = \overview\IncomeStatementLib::computeResult($eFinancialYear);
+			self::addResultToEquity($balanceSheetData['equity'], $results['current'], 'current');
 
-			if($eFinancialYearComparison->notEmpty() and (self::hasResult($balanceSheetData['equity'], 'comparison') === FALSE or $eFinancialYearComparison->acceptResultUpdate())) {
+			if($eFinancialYearComparison->notEmpty()) {
 				$results['comparison'] = \overview\IncomeStatementLib::computeResult($eFinancialYearComparison);
 				self::addResultToEquity($balanceSheetData['equity'], $results['comparison'], 'comparison');
 			}
@@ -407,7 +407,8 @@ Class BalanceSheetLib {
 			->having('amount != 0.0')
 			->getCollection()
 			->mergeCollection(self::getSplitBalances($cOperationSplit, 3))
-			->sort(['class' => SORT_ASC])
+			// L'ordre du bilan archivé, dont `RejeuLib::checkArchives()` compare l'empreinte
+			->sort(['class' => SORT_ASC], binary: TRUE)
 			// On récupère également toutes les dépréciations, amortissements et provisions
 			->mergeCollection(self::applyOpeningCondition(self::applyFinancialYearsCondition($eFinancialYear, $eFinancialYearComparison), $eFinancialYear, $eFinancialYearComparison, $isOpening)
 				->select([
@@ -460,29 +461,15 @@ Class BalanceSheetLib {
 				if($class1 > $class2) {
 					return 1;
 				}
-				if(mb_strlen($line1['class']) > mb_strlen($line2['class'])) {
-					return -1;
+				if(mb_strlen($line1['class']) !== mb_strlen($line2['class'])) {
+					return mb_strlen($line2['class']) <=> mb_strlen($line1['class']);
 				}
-				return 1;
+				return strcmp($line1['class'], $line2['class']);
 			});
 		}
 
 		$equity[$class][$prefix.'Brut'] += $result;
 		$equity[$class][$prefix.'Net'] = $equity[$class][$prefix.'Brut'] - $equity[$class][$prefix.'Depreciation'];
-	}
-
-	private static function hasResult(array $equity, string $prefix): bool {
-
-		foreach([\account\AccountSetting::PROFIT_RESULT_CLASS, \account\AccountSetting::LOSS_RESULT_CLASS] as $class) {
-
-			if(isset($equity[$class]) and (int)round($equity[$class][$prefix.'Brut'] * 100) !== 0) {
-				return TRUE;
-			}
-
-		}
-
-		return FALSE;
-
 	}
 
 	private static function affectOperation(array $operationsSubClasses, array &$balanceSheetDataCategory, \financialYear\FinancialYear $eFinancialYear, \journal\Operation $eOperation): void {
@@ -642,7 +629,8 @@ Class BalanceSheetLib {
 			->getCollection()
 			->map(fn(\journal\Operation $eOperation) => $eOperation['description'] = self::extractDescription($eOperation['descriptionFirst']))
 			->mergeCollection(self::getSplitBalances($cOperationSplit, NULL))
-			->sort(['class' => SORT_ASC]);
+			// L'ordre du bilan archivé, comme dans getOperations()
+			->sort(['class' => SORT_ASC], binary: TRUE);
 
 	}
 
@@ -743,8 +731,12 @@ Class BalanceSheetLib {
 	 * bilan les juge : par tiers sur les comptes collectifs (getThirdPartyBalances()), par compte
 	 * ailleurs (getSplitBalances()). Chaque solde porte son tiers, vide quand il n'en a pas, et se lit
 	 * débit moins crédit.
+	 *
+	 * Le bilan rend sans tiers ce qui reste de plusieurs tiers compensés par offsetImported(). Avec
+	 * $isNamed, ces tiers gardent leur nom et leur solde d'avant compensation, et `amountOffset` dit la
+	 * part sans tiers compensée sur leur compte, débit moins crédit elle aussi.
 	 */
-	public static function getSupplierCustomerBalances(\financialYear\FinancialYear $eFinancialYear): \Collection {
+	public static function getSupplierCustomerBalances(\financialYear\FinancialYear $eFinancialYear, bool $isNamed = FALSE): \Collection {
 
 		$cOperation = self::applyFinancialYearsCondition($eFinancialYear, new \financialYear\FinancialYear())
 			->select([
@@ -762,10 +754,19 @@ Class BalanceSheetLib {
 		foreach($cOperation as $eOperation) {
 			$eOperation['thirdParty'] = new \thirdParty\ThirdParty();
 			$eOperation['eFinancialYearLast'] = new \financialYear\FinancialYear();
+			$eOperation['amountNamed'] = $eOperation['amount'];
+			$eOperation['amountOffset'] = 0.0;
+		}
+
+		$cOperation->mergeCollection(self::getThirdPartyBalances($eFinancialYear, new \financialYear\FinancialYear(), FALSE));
+
+		if($isNamed) {
+			foreach($cOperation as $eOperation) {
+				$eOperation['amount'] = $eOperation['amountNamed'];
+			}
 		}
 
 		return $cOperation
-			->mergeCollection(self::getThirdPartyBalances($eFinancialYear, new \financialYear\FinancialYear(), FALSE))
 			->find(fn(\journal\Operation $eOperation) => round($eOperation['amount'], 2) !== 0.0);
 
 	}
@@ -786,6 +787,13 @@ Class BalanceSheetLib {
 	 * le bilan d'ouverture. Quand ils s'en écartent, dans la reprise d'un cabinet par exemple, aucun
 	 * texte ne dit à quel tiers l'écart revient : il reste un solde sans tiers. Une écriture sans tiers
 	 * hors à-nouveau fait de même.
+	 *
+	 * Une part sans tiers reprise d'un FEC sans compte auxiliaire n'est pas un tiers de plus : le cabinet
+	 * tenait un seul compte pour tous, et les noms du compte ont été ajoutés après lui. Elle se compense
+	 * donc avec les tiers de sens contraire (offsetImported()), ce qu'aucun texte ne dit expressément : le
+	 * choix est du 2026-12-23. Une ligne passée sans tiers dans l'outil, ou reprise d'un FEC qui
+	 * nomme ses comptes auxiliaires (LPF art. A47 A-1), ne se compense pas. Le report d'un exercice à l'autre
+	 * garde les soldes d'avant compensation, et l'origine de ce que l'à-nouveau reconduit.
 	 *
 	 * Chaque solde porte aussi l'exercice où il a bougé pour la dernière fois (eFinancialYearLast) : sa
 	 * dernière écriture hors à-nouveau, à défaut l'exercice où un à-nouveau par tiers l'a fait entrer.
@@ -819,12 +827,15 @@ Class BalanceSheetLib {
 
 		$cOperationBalance = new \Collection();
 		$carried = [];
+		$importedCarried = [];
 		$moved = [];
 
 		foreach($cFinancialYear as $eFinancialYearRead) {
 
 			$balances = [];
+			$imported = [];
 			$openingWithoutThirdParty = [];
+			$openingImported = [];
 
 			foreach($operations[$eFinancialYearRead['id']] ?? [] as $eOperation) {
 
@@ -834,6 +845,7 @@ Class BalanceSheetLib {
 
 				if($eOperation['thirdParty']->empty()) {
 					$openingWithoutThirdParty[$eOperation['accountLabel']] = ($openingWithoutThirdParty[$eOperation['accountLabel']] ?? 0.0) + $eOperation['amount'];
+					$openingImported[$eOperation['accountLabel']] = ($openingImported[$eOperation['accountLabel']] ?? 0.0) + $eOperation['amountImported'];
 				} else {
 					$balances[$eOperation['accountLabel']][$eOperation['thirdParty']['id']] = ($balances[$eOperation['accountLabel']][$eOperation['thirdParty']['id']] ?? 0.0) + $eOperation['amount'];
 					// Un à-nouveau par tiers date l'entrée du solde, pas un mouvement : l'engagement reporte
@@ -862,10 +874,15 @@ Class BalanceSheetLib {
 
 				$balances[$accountLabel][''] = $amount - $amountTaken;
 
+				// Un à-nouveau écrit par l'outil garde l'origine de ce qu'il reconduit
+				$imported[$accountLabel] = (round($openingImported[$accountLabel], 2) !== 0.0) ?
+					$balances[$accountLabel][''] :
+					self::boundImported($importedCarried[$accountLabel] ?? 0.0, $balances[$accountLabel]['']);
+
 			}
 
 			if($isOpening and in_array($eFinancialYearRead['id'], $targets)) {
-				self::appendThirdPartyBalances($cOperationBalance, $eFinancialYearRead, $balances, $moved, $descriptions[$eFinancialYearRead['id']] ?? []);
+				self::appendThirdPartyBalances($cOperationBalance, $eFinancialYearRead, $balances, $imported, $moved, $descriptions[$eFinancialYearRead['id']] ?? []);
 			}
 
 			foreach($operations[$eFinancialYearRead['id']] ?? [] as $eOperation) {
@@ -878,13 +895,24 @@ Class BalanceSheetLib {
 				$balances[$eOperation['accountLabel']][$thirdParty] = ($balances[$eOperation['accountLabel']][$thirdParty] ?? 0.0) + $eOperation['amount'];
 				$moved[$eOperation['accountLabel']][$thirdParty] = $eFinancialYearRead;
 
+				if($thirdParty === '') {
+					$imported[$eOperation['accountLabel']] = ($imported[$eOperation['accountLabel']] ?? 0.0) + $eOperation['amountImported'];
+				}
+
 			}
 
 			if($isOpening === FALSE and in_array($eFinancialYearRead['id'], $targets)) {
-				self::appendThirdPartyBalances($cOperationBalance, $eFinancialYearRead, $balances, $moved, $descriptions[$eFinancialYearRead['id']] ?? []);
+				self::appendThirdPartyBalances($cOperationBalance, $eFinancialYearRead, $balances, $imported, $moved, $descriptions[$eFinancialYearRead['id']] ?? []);
 			}
 
 			$carried = $balances;
+
+			// Ce qu'une écriture sans tiers a soldé ne revient pas l'année suivante
+			$importedCarried = [];
+
+			foreach($imported as $accountLabel => $amountImported) {
+				$importedCarried[$accountLabel] = self::boundImported($amountImported, $balances[$accountLabel][''] ?? 0.0);
+			}
 
 		}
 
@@ -896,22 +924,69 @@ Class BalanceSheetLib {
 	 * Les écritures des comptes collectifs de tiers, par exercice, compte, tiers et à-nouveau, de tous les
 	 * exercices jusqu'à celui-ci : getThirdPartyBalances() les lit dans l'ordre pour reporter les soldes.
 	 * Qui juge plusieurs bilans de clôture les lit une fois, pour le plus récent, et les leur passe.
+	 *
+	 * `amountImported` est la part des écritures sans tiers reprise d'un FEC sans compte auxiliaire.
 	 */
 	public static function getThirdPartyOperations(\financialYear\FinancialYear $eFinancialYear): \Collection {
 
-		return \journal\Operation::model()
+		$amount = 'IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount)';
+
+		$cOperation = \journal\Operation::model()
 			->select([
 				'financialYear',
 				'accountLabel',
 				'thirdParty',
 				'isOpening',
-				'amount' => new \Sql('SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount))', 'float'),
+				'amount' => new \Sql('SUM('.$amount.')', 'float'),
+				'amountImported' => new \Sql('SUM(IF(thirdParty IS NULL AND hash LIKE "%'.\journal\JournalSetting::HASH_LETTER_FEC_IMPORT.'", '.$amount.', 0))', 'float'),
 				'descriptionFirst' => self::getDescriptionFirstSql(),
 			])
 			->where(new \Sql(\journal\ThirdPartyBalanceLib::getClassesCondition(\account\AccountSetting::THIRD_ACCOUNT_DEBT_CLASSES)))
 			->whereFinancialYear('IN', \financialYear\FinancialYearLib::getAllUntil($eFinancialYear))
 			->group(['financialYear', 'accountLabel', 'thirdParty', 'isOpening'])
 			->getCollection();
+
+		self::dropImportedWithThirdPartyCodes($cOperation);
+
+		return $cOperation;
+
+	}
+
+	/**
+	 * Remet à zéro `amountImported` pour les exercices dont un FEC nomme ses comptes auxiliaires. Les fichiers
+	 * ne se lisent que si un compte porte à la fois une part reprise sans tiers et un tiers nommé, le seul cas
+	 * où offsetImported() a quelque chose à compenser.
+	 */
+	private static function dropImportedWithThirdPartyCodes(\Collection $cOperation): void {
+
+		$accountLabelsNamed = [];
+		$financialYears = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if($eOperation['thirdParty']->notEmpty()) {
+				$accountLabelsNamed[$eOperation['accountLabel']] = TRUE;
+			}
+
+		}
+
+		foreach($cOperation as $eOperation) {
+
+			if($eOperation['amountImported'] !== 0.0 and isset($accountLabelsNamed[$eOperation['accountLabel']])) {
+				$financialYears[$eOperation['financialYear']['id']] = $eOperation['financialYear'];
+			}
+
+		}
+
+		$financialYearIds = ($financialYears === []) ? [] : \financialYear\ImportLib::getFinancialYearsWithoutThirdPartyCode(new \Collection($financialYears));
+
+		foreach($cOperation as $eOperation) {
+
+			if(in_array($eOperation['financialYear']['id'], $financialYearIds) === FALSE) {
+				$eOperation['amountImported'] = 0.0;
+			}
+
+		}
 
 	}
 
@@ -934,9 +1009,12 @@ Class BalanceSheetLib {
 
 	}
 
-	private static function appendThirdPartyBalances(\Collection $cOperationBalance, \financialYear\FinancialYear $eFinancialYear, array $balances, array $moved, array $descriptions): void {
+	private static function appendThirdPartyBalances(\Collection $cOperationBalance, \financialYear\FinancialYear $eFinancialYear, array $balances, array $imported, array $moved, array $descriptions): void {
 
 		foreach($balances as $accountLabel => $amounts) {
+
+			$amountsInitial = $amounts;
+			[$amounts, $amountRemaining, $amountOffset, $amountOpposed, $amountsNamed] = self::offsetImported($amounts, $imported[$accountLabel] ?? 0.0);
 
 			foreach($amounts as $thirdParty => $amount) {
 
@@ -945,6 +1023,10 @@ Class BalanceSheetLib {
 					'accountLabel' => (string)$accountLabel,
 					'thirdParty' => ($thirdParty === '') ? new \thirdParty\ThirdParty() : new \thirdParty\ThirdParty(['id' => $thirdParty]),
 					'amount' => $amount,
+					'amountNamed' => $amountsNamed[$thirdParty],
+					'amountInitial' => $amountsInitial[$thirdParty],
+					'amountOffset' => $amountOffset,
+					'amountOpposed' => $amountOpposed,
 					'descriptionFirst' => $descriptions[$accountLabel] ?? NULL,
 					// Un solde sans mouvement ni à-nouveau à son nom : la part sans tiers d'un à-nouveau par compte
 					'eFinancialYearLast' => $moved[$accountLabel][$thirdParty] ?? new \financialYear\FinancialYear(),
@@ -952,7 +1034,283 @@ Class BalanceSheetLib {
 
 			}
 
+			if($amountRemaining !== 0.0) {
+
+				$cOperationBalance->append(new \journal\Operation([
+					'financialYear' => $eFinancialYear,
+					'accountLabel' => (string)$accountLabel,
+					'thirdParty' => new \thirdParty\ThirdParty(),
+					'amount' => $amountRemaining,
+					'amountNamed' => 0.0,
+					'amountInitial' => 0.0,
+					'amountOffset' => $amountOffset,
+					'amountOpposed' => $amountOpposed,
+					'descriptionFirst' => $descriptions[$accountLabel] ?? NULL,
+					'eFinancialYearLast' => new \financialYear\FinancialYear(),
+				]));
+
+			}
+
 		}
+
+	}
+
+	/**
+	 * Ce qui reste, dans un solde sans tiers, de la part reprise d'un FEC sans compte auxiliaire : rien quand le
+	 * solde a changé de sens, et jamais plus que lui.
+	 */
+	private static function boundImported(float $amountImported, float $amountWithout): float {
+
+		if(round($amountImported * $amountWithout, 4) <= 0.0) {
+			return 0.0;
+		}
+
+		return ($amountWithout > 0.0) ? round(min($amountImported, $amountWithout), 2) : round(max($amountImported, $amountWithout), 2);
+
+	}
+
+	/**
+	 * Compense la part sans tiers d'un compte reprise d'un FEC sans compte auxiliaire ($amountImported) avec
+	 * les tiers de sens contraire, dans la limite de cette part et de ce qu'il en reste au solde sans tiers.
+	 * Deux tiers nommés ne se compensent jamais entre eux (PCG art. 112-2).
+	 *
+	 * Quand plusieurs tiers dépassent ensemble la part compensée, rien ne dit lesquels elle a réglés : ce qui
+	 * reste d'eux est rendu à part, sans tiers. Les derniers soldes rendus gardent alors ces tiers et leur montant
+	 * d'avant compensation, pour l'écran qui les nomme.
+	 *
+	 * @param array<string|int, float> $amounts Les soldes du compte par tiers, '' sans tiers
+	 * @return array{array<string|int, float>, float, float, float, array<string|int, float>} Les soldes, ce qui
+	 * reste des tiers compensés sans qu'on sache duquel, le montant sans tiers compensé (débit moins crédit), celui
+	 * qu'une part sans tiers non compensée laisse à l'actif et au passif, et les soldes où les tiers en partie
+	 * compensés gardent le leur
+	 */
+	private static function offsetImported(array $amounts, float $amountImported): array {
+
+		$amountWithout = round($amounts[''] ?? 0.0, 2);
+
+		if($amountWithout === 0.0) {
+			return [$amounts, 0.0, 0.0, 0.0, $amounts];
+		}
+
+		$sign = ($amountWithout > 0.0) ? 1 : -1;
+		$amountImported = self::boundImported($amountImported, $amountWithout);
+
+		$opposed = array_filter($amounts, fn(float $amount, string|int $thirdParty) => $thirdParty !== '' and round($amount * $sign, 2) < 0.0, ARRAY_FILTER_USE_BOTH);
+		$amountOpposed = round(-$sign * array_sum($opposed), 2);
+
+		$amountOffset = min(abs($amountImported), $amountOpposed);
+
+		if($amountOffset === 0.0) {
+			return [$amounts, 0.0, 0.0, min(abs($amountWithout), $amountOpposed), $amounts];
+		}
+
+		$amounts[''] = round($amountWithout - $sign * $amountOffset, 2);
+		$amountRemaining = round($amountOpposed - $amountOffset, 2);
+
+		foreach($opposed as $thirdParty => $amount) {
+			$amounts[$thirdParty] = 0.0;
+		}
+
+		if(count($opposed) === 1) {
+			$amounts[array_key_first($opposed)] = -$sign * $amountRemaining;
+			$amountRemainingWithout = 0.0;
+		} else {
+			$amountRemainingWithout = -$sign * $amountRemaining;
+		}
+
+		$amountsNamed = ($amountRemaining === 0.0) ? $amounts : array_replace($amounts, $opposed);
+
+		return [$amounts, $amountRemainingWithout, $sign * $amountOffset, min(abs($amounts['']), $amountRemaining), $amountsNamed];
+
+	}
+
+	/**
+	 * Les comptes de tiers dont une part sans tiers fait face à des tiers de sens contraire, au bilan de
+	 * l'exercice : `offset`, le montant compensé, retiré de l'actif et du passif (offsetImported()), et
+	 * `opposed`, celui qui reste des deux côtés. Un compte sans l'un ni l'autre n'y figure pas.
+	 *
+	 * @param \Collection $cOperationThirdParty les écritures de getThirdPartyOperations(), lues par l'appelant qui rend aussi le bilan
+	 * @return array<string, array{offset: float, opposed: float}>
+	 */
+	public static function getThirdPartyOffsets(\financialYear\FinancialYear $eFinancialYear, bool $isOpening, \Collection $cOperationThirdParty = new \Collection()): array {
+
+		$offsets = [];
+
+		foreach(self::getThirdPartyBalances($eFinancialYear, new \financialYear\FinancialYear(), $isOpening, $cOperationThirdParty) as $eOperation) {
+
+			if($eOperation['amountOffset'] !== 0.0 or $eOperation['amountOpposed'] > 0.0) {
+				$offsets[$eOperation['accountLabel']] = ['offset' => abs($eOperation['amountOffset']), 'opposed' => $eOperation['amountOpposed']];
+			}
+
+		}
+
+		ksort($offsets, SORT_STRING);
+
+		return $offsets;
+
+	}
+
+	/**
+	 * Ce que chaque compte collectif de tiers porte à l'actif et au passif du bilan à la clôture de l'exercice, ou à son
+	 * ouverture si $isOpening, avec le solde de chacun de ses tiers d'avant la compensation (offsetImported()) : une
+	 * compensation différente à la clôture et à l'ouverture ne fait pas différer le tiers.
+	 *
+	 * @param \Collection $cOperationThirdParty les écritures de getThirdPartyOperations(), lues par l'appelant qui juge plusieurs bilans
+	 * @return array<string, array{debit: float, credit: float, thirdParties: array<int, float>}>
+	 */
+	public static function getThirdPartySides(\financialYear\FinancialYear $eFinancialYear, bool $isOpening, \Collection $cOperationThirdParty = new \Collection()): array {
+
+		$sides = [];
+
+		foreach(self::getThirdPartyBalances($eFinancialYear, new \financialYear\FinancialYear(), $isOpening, $cOperationThirdParty) as $eOperation) {
+
+			$accountLabel = $eOperation['accountLabel'];
+
+			$sides[$accountLabel] ??= ['debit' => 0.0, 'credit' => 0.0, 'thirdParties' => []];
+			$sides[$accountLabel]['debit'] = round($sides[$accountLabel]['debit'] + max(0.0, $eOperation['amount']), 2);
+			$sides[$accountLabel]['credit'] = round($sides[$accountLabel]['credit'] + max(0.0, -$eOperation['amount']), 2);
+
+			if($eOperation['thirdParty']->notEmpty() and round($eOperation['amountInitial'], 2) !== 0.0) {
+				$sides[$accountLabel]['thirdParties'][$eOperation['thirdParty']['id']] = round($eOperation['amountInitial'], 2);
+			}
+
+		}
+
+		return $sides;
+
+	}
+
+	/**
+	 * Les écritures sans tiers de ces comptes qui acceptent encore un tiers, par compte, dans la limite de ce que le
+	 * livre-journal sait filtrer. Une écriture validée ou rattachée à une déclaration de TVA le refuse. À l'ouverture,
+	 * les montants ne viennent que des à-nouveaux : un mouvement de l'année n'y changerait rien. Un à-nouveau dont
+	 * l'exercice précédent nomme déjà les tiers n'est pas proposé : getThirdPartyBalances() reprend ces tiers. Une
+	 * écriture qui laisse chaque compte inchangé non plus : elle déplace un montant vers un tiers, et la ligne sans
+	 * tiers qui l'annule doit le rester.
+	 *
+	 * @param array<int, string> $accountLabels
+	 * @param \Collection $cOperationThirdParty les écritures de getThirdPartyOperations(), lues par l'appelant qui rend aussi le bilan
+	 * @return array<string, array<int, string>> les groupes d'écritures de chaque compte qui en a
+	 */
+	public static function getHashesWithoutThirdParty(\financialYear\FinancialYear $eFinancialYear, bool $isOpening, array $accountLabels, \Collection $cOperationThirdParty = new \Collection()): array {
+
+		if($accountLabels === [] or $eFinancialYear->acceptAdd() === FALSE) {
+			return [];
+		}
+
+		$cOperation = \journal\Operation::model()
+			->select(\journal\Operation::getSelection())
+			->whereFinancialYear($eFinancialYear)
+			->whereThirdParty(NULL)
+			->whereNumber(NULL)
+			->whereAccountLabel('IN', $accountLabels)
+			->whereIsOpening(TRUE, if: $isOpening)
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		$openingsWithoutThirdParty = [];
+
+		foreach(self::getThirdPartyBalances($eFinancialYear, new \financialYear\FinancialYear(), TRUE, $cOperationThirdParty) as $eOperation) {
+
+			if($eOperation['thirdParty']->empty() and (round($eOperation['amount'], 2) !== 0.0 or $eOperation['amountOffset'] !== 0.0)) {
+				$openingsWithoutThirdParty[$eOperation['accountLabel']] = TRUE;
+			}
+
+		}
+
+		$cOperationMovement = \journal\Operation::model()
+			->select([
+				'hash',
+				'accountLabel',
+				'balance' => new \Sql('ROUND(SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount)), 2)', 'float'),
+			])
+			->whereFinancialYear($eFinancialYear)
+			->whereHash('IN', array_unique($cOperation->getColumn('hash')))
+			->group(['hash', 'accountLabel'])
+			->having('balance != 0')
+			->getCollection();
+
+		$hashesMoving = array_flip($cOperationMovement->getColumn('hash'));
+
+		$hashes = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if($eOperation['isOpening'] and isset($openingsWithoutThirdParty[$eOperation['accountLabel']]) === FALSE) {
+				continue;
+			}
+
+			if(isset($hashesMoving[$eOperation['hash']]) and $eOperation->acceptUpdateQuick()) {
+				$hashes[$eOperation['accountLabel']][$eOperation['hash']] = $eOperation['hash'];
+			}
+
+		}
+
+		return array_map(fn(array $hashesAccount) => array_slice(array_values($hashesAccount), 0, \journal\OperationLib::HASH_LIMIT), $hashes);
+
+	}
+
+	/**
+	 * Les écritures sans tiers des comptes où plus aucune n'accepte de tiers, par compte : la nouvelle écriture annule leur
+	 * montant, et il faut les retrouver parmi toutes celles du compte. Sur un compte compensé, celles d'un FEC n'y sont
+	 * pas : leur part est déjà retirée du bilan (offsetImported()), et l'annuler une seconde fois la ferait revenir.
+	 *
+	 * @param array<string, array> $offsets les comptes en cause, tels que getThirdPartyOffsets() les rend
+	 * @return array<string, array<int, string>> les groupes d'écritures de chaque compte qui en a
+	 */
+	public static function getHashesLocked(\financialYear\FinancialYear $eFinancialYear, bool $isOpening, array $offsets): array {
+
+		if($offsets === [] or $eFinancialYear->acceptAdd() === FALSE) {
+			return [];
+		}
+
+		return self::getHashesUnnamed(
+			$eFinancialYear,
+			$isOpening,
+			array_map(strval(...), array_keys($offsets)),
+			fn(string $accountLabel, bool $isImported) => ($offsets[$accountLabel]['offset'] > 0.0 and $isImported) === FALSE
+		);
+
+	}
+
+	/**
+	 * Les écritures sans tiers qui changent le solde de ces comptes, par compte, dans la limite de ce que le livre-journal
+	 * sait filtrer.
+	 *
+	 * @param array<int, string> $accountLabels
+	 * @param \Closure(string, bool): bool $accept Le compte, et si l'écriture vient d'un FEC
+	 * @return array<string, array<int, string>> les groupes d'écritures de chaque compte qui en a
+	 */
+	public static function getHashesUnnamed(\financialYear\FinancialYear $eFinancialYear, bool $isOpening, array $accountLabels, \Closure $accept): array {
+
+		if($accountLabels === []) {
+			return [];
+		}
+
+		$cOperation = \journal\Operation::model()
+			->select([
+				'hash',
+				'accountLabel',
+				'balance' => new \Sql('ROUND(SUM(IF(type = "'.\journal\Operation::DEBIT.'", amount, -amount)), 2)', 'float'),
+			])
+			->whereFinancialYear($eFinancialYear)
+			->whereThirdParty(NULL)
+			->whereAccountLabel('IN', $accountLabels)
+			->whereIsOpening(TRUE, if: $isOpening)
+			->group(['hash', 'accountLabel'])
+			->having('balance != 0')
+			->sort(['hash' => SORT_ASC])
+			->getCollection();
+
+		$hashes = [];
+
+		foreach($cOperation as $eOperation) {
+			if($accept($eOperation['accountLabel'], str_ends_with($eOperation['hash'], \journal\JournalSetting::HASH_LETTER_FEC_IMPORT))) {
+				$hashes[$eOperation['accountLabel']][] = $eOperation['hash'];
+			}
+		}
+
+		return array_map(fn(array $hashesAccount) => array_slice($hashesAccount, 0, \journal\OperationLib::HASH_LIMIT), $hashes);
 
 	}
 

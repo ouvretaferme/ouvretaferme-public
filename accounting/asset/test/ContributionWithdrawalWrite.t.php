@@ -89,6 +89,7 @@ class ContributionWithdrawalWriteTest extends SaleFixtureTest {
 
 		$eAssetReloaded['eAssetCounterpart'] = AssetLib::getContributionCounterpart($eAssetReloaded);
 		AssetLib::prepareSummary($eAssetReloaded, AssetLib::getDisposalFinancialYear($eAssetReloaded));
+		AssetLib::prepareValueVat($this->getStructure(), $eAssetReloaded);
 		$h = AssetUi::getSummary($this->getStructure(), $eAssetReloaded);
 
 		$this->assertTrue(str_contains($h, '/immobilisation/'.$eAssetTitles['id'].'?'), 'la fiche apportée mène à ses titres');
@@ -97,6 +98,7 @@ class ContributionWithdrawalWriteTest extends SaleFixtureTest {
 
 		$eAssetTitles['eAssetCounterpart'] = AssetLib::getContributionCounterpart($eAssetTitles);
 		AssetLib::prepareSummary($eAssetTitles, AssetLib::getDisposalFinancialYear($eAssetTitles));
+		AssetLib::prepareValueVat($this->getStructure(), $eAssetTitles);
 		$h = AssetUi::getSummary($this->getStructure(), $eAssetTitles);
 
 		$this->assertTrue(str_contains($h, '/immobilisation/'.$eAsset['id'].'?'), 'et les titres, au bien apporté');
@@ -116,8 +118,7 @@ class ContributionWithdrawalWriteTest extends SaleFixtureTest {
 
 		$cAssetTitlesBefore = $this->getTitlesAt(self::ENDED_DATE);
 
-		// `dispose()` seul : le refus tombe avant sa transaction, alors que le rollBack() de `disposeFromInput()`
-		// fermerait celle du test.
+		// `dispose()` seul : c'est elle qui refuse, avant toute transaction et toute écriture.
 		$this->assertEquals('asset\\Asset::disposalReason.financial', $this->getRefusal(fn() => AssetLib::dispose($eAsset, $this->contributionInput(), simulate: FALSE)), 'l\'apport de titres est refusé');
 
 		$this->assertEquals(Asset::ONGOING, AssetLib::getById($eAsset['id'])['status'], 'les titres restent en cours');
@@ -245,7 +246,7 @@ class ContributionWithdrawalWriteTest extends SaleFixtureTest {
 
 		$eAsset = new Asset(['endedDate' => self::ENDED_DATE, 'amountSold' => self::AMOUNT, 'description' => 'Tracteur apporté']);
 
-		// `buildTitles()` seul : le rollBack() de `disposeFromInput()` fermerait la transaction du test.
+		// `buildTitles()` seul, sans les écritures de `disposeFromInput()`, que son refus annulerait.
 		$this->assertEquals('asset\\Asset::accountNumber.titles', $this->getRefusal(fn() => AssetLib::buildTitles($eAsset, ['titlesAccount' => '215'])), 'des titres reçus se rangent en 26 ou en 27');
 		$this->assertTrue($this->getRefusal(fn() => AssetLib::buildTitles($eAsset, ['titlesAccount' => '462'])) !== NULL, 'et dans un compte d\'immobilisation, ce que la saisie d\'une fiche refuse déjà');
 		$this->assertEquals(NULL, $this->getRefusal(fn() => AssetLib::buildTitles($eAsset, ['titlesAccount' => '271'])), '271 passe, sans lien durable');
@@ -283,6 +284,7 @@ class ContributionWithdrawalWriteTest extends SaleFixtureTest {
 		$this->assertEquals([Asset::SOLD, Asset::WITHDRAWAL, self::VAT_RATE], [$eAssetReloaded['status'], $eAssetReloaded['disposalReason'], (float)$eAssetReloaded['vatRate']], 'le bien retiré est sorti, avec son taux');
 
 		AssetLib::prepareSummary($eAssetReloaded, AssetLib::getDisposalFinancialYear($eAssetReloaded));
+		AssetLib::prepareValueVat($this->getStructure(), $eAssetReloaded);
 		$this->assertDiffer(new RegisterUi()->getDisposalAmountLabel($eAssetReloaded, Asset::SALE), new RegisterUi()->getDisposalAmountLabel($eAssetReloaded, Asset::WITHDRAWAL), 'le montant d\'un retrait ne se nomme pas comme celui d\'une vente (décision 17)');
 		$this->assertTrue(str_contains(AssetUi::getSummary($this->getStructure(), $eAssetReloaded), new RegisterUi()->getDisposalAmountLabel($eAssetReloaded, Asset::WITHDRAWAL)), 'et la fiche retirée le nomme ainsi');
 
@@ -536,6 +538,7 @@ class ContributionWithdrawalWriteTest extends SaleFixtureTest {
 		$_GET['structure'] = (string)$eStructure['id'];
 
 		AssetLib::prepareSummary($eAsset, AssetLib::getDisposalFinancialYear($eAsset));
+		AssetLib::prepareValueVat($eStructure, $eAsset);
 
 		$body = new RegisterUi()->dispose($eStructure, $eAsset, TRUE, self::ENDED_DATE)->body;
 

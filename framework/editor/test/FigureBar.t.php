@@ -319,6 +319,7 @@ class FigureBarTest extends \Test {
 					const classes = () => (this.attributes.class ?? "").split(" ").filter(name => name !== "");
 
 					return {
+						contains: name => classes().includes(name),
 						add: name => this.attributes.class = [...classes().filter(other => other !== name), name].join(" "),
 						remove: (...names) => {
 							if(this.attributes.class !== undefined) {
@@ -337,7 +338,7 @@ class FigureBarTest extends \Test {
 
 					return selectors.split(",").some(selector => {
 
-						const parts = selector.trim().match(/^([a-z]*)(?:\.([a-z-]+))?(?:\[([a-z-]+)="([^"]*)"\])?$/);
+						const parts = selector.trim().match(/^([a-z]*)(?:\.([a-z-]+))?(?:\[([a-z-]+)(?:="([^"]*)")?\])?$/);
 
 						if(parts === null) {
 							throw new Error("sélecteur inconnu du DOM du test : "+ selector);
@@ -348,7 +349,7 @@ class FigureBarTest extends \Test {
 						return (
 							(tag === "" || tag === this.tag) &&
 							(name === undefined || (this.attributes.class ?? "").split(" ").includes(name)) &&
-							(attribute === undefined || this.attributes[attribute] === value)
+							(attribute === undefined || ((value === undefined) ? attribute in this.attributes : this.attributes[attribute] === value))
 						);
 
 					});

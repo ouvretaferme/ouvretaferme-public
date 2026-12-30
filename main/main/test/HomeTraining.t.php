@@ -190,7 +190,7 @@ class HomeTrainingTest extends \learning\LearningDateFixtureTest {
 
 		$this->assertEquals($eDate['id'], $this->getDate($this->createPerson())['id'], 'la veille, la date qui inscrit jusqu\'à la veille s\'annonce encore');
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateExternal', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'externalOnly' => '0',
 			'externalUrl' => '',
@@ -245,12 +245,21 @@ class HomeTrainingTest extends \learning\LearningDateFixtureTest {
 		[$eCourse] = $this->seedCourse(quiz: FALSE);
 
 		$eDatePast = $this->createDate($eCourse, -20);
-		$this->createDate($eCourse, 10);
+		$eDate = $this->createDate($eCourse, 10);
 
 		$eUser = $this->createPerson();
 		$this->enrollConfirmed($eDatePast, $eUser);
 
 		$this->assertTrue($this->getDate($eUser)->empty(), 'la formation déjà suivie ne se propose plus');
+
+		$eUserPresent = $this->createPerson();
+		$eDateEnrollmentPresent = $this->enrollConfirmed($eDatePast, $eUserPresent);
+
+		$this->actAs($this->eUserAdmin);
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollmentPresent['id']]), 'décor : une autre personne est notée présente');
+
+		$this->assertEquals($eDate['id'], $this->getDate($eUser)['id'] ?? NULL, 'absente, la personne se la voit proposer');
+		$this->assertTrue($this->getDate($eUserPresent)->empty(), 'et pas la personne présente');
 
 	}
 
@@ -313,8 +322,7 @@ class HomeTrainingTest extends \learning\LearningDateFixtureTest {
 			'les quatre plus proches, dans l\'ordre de leur date'
 		);
 
-		// La prochaine date que l'accueil public annonce est la plus proche de ces cartes : celle de la
-		// première, quel que soit leur nombre.
+		// La date la plus proche de ces cartes est celle de la première, quel que soit leur nombre.
 		$this->assertEquals($eDateFirst['id'], $cCourse->first()['cDate']->first()['id'], 'la première carte porte la date la plus proche');
 
 	}

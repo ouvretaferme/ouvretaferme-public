@@ -46,6 +46,39 @@ class Transaction extends TransactionElement {
 	}
 
 	/**
+	 * Un versement récent dont aucun mouvement du même montant n'est arrivé en banque : il n'y a qu'à attendre. Dès qu'un
+	 * mouvement lui répond sans que le rapprochement automatique l'ait pris, il est à rattacher ; déjà traité en banque, il
+	 * est à libérer d'abord.
+	 */
+	public function isPayoutAwaited(): bool {
+
+		return (
+			$this->isPayoutRecent() and
+			$this->hasPayoutCashflows() === FALSE and
+			$this->hasPayoutTaken() === FALSE
+		);
+
+	}
+
+	/** `cCashflowPayout` vient de la file (`TodoLib::getByRegister()`). */
+	public function hasPayoutCashflows(): bool {
+
+		$this->expects(['cCashflowPayout']);
+
+		return $this['cCashflowPayout']->notEmpty();
+
+	}
+
+	/** `cCashflowTaken` vient de la file, comme `cCashflowPayout`. */
+	public function hasPayoutTaken(): bool {
+
+		$this->expects(['cCashflowTaken']);
+
+		return $this['cCashflowTaken']->notEmpty();
+
+	}
+
+	/**
 	 * Le premier jour où le mouvement bancaire d'un versement se cherche, `CashSetting::PAYOUT_BANK_DAYS` jours avant
 	 * sa date : la banque peut le dater du jour où il part.
 	 */
@@ -54,6 +87,15 @@ class Transaction extends TransactionElement {
 		$this->expects(['date']);
 
 		return date('Y-m-d', strtotime(substr($this['date'], 0, 10).' -'.CashSetting::PAYOUT_BANK_DAYS.' days'));
+
+	}
+
+	/** Le dernier jour où le rapprochement automatique cherche ce mouvement, autant de jours après. */
+	public function getPayoutBankTo(): string {
+
+		$this->expects(['date']);
+
+		return date('Y-m-d', strtotime(substr($this['date'], 0, 10).' +'.CashSetting::PAYOUT_BANK_DAYS.' days'));
 
 	}
 
@@ -118,7 +160,7 @@ class Transaction extends TransactionElement {
 	 * Une transaction sans document à rapprocher se solde par une écriture saisie à la main : c'est
 	 * de l'argent qui a réellement bougé sur le compte, l'écarter ferait dériver le cahier.
 	 *
-	 * Sauf celle qu'un pointage a promise à un règlement, qui a son document : la page pose `ePaymentMemorized`
+	 * Sauf celle qu'un règlement s'est promise, qui a son document : la page pose `ePaymentMemorized`
 	 * depuis `TransactionLib::getPaymentMemorized()`, un `accept*` ne faisant pas de requête.
 	 */
 	public function acceptCreateCash(): bool {

@@ -79,7 +79,7 @@ class ContractUi {
 
 	/* ------------------------------------------------------------------ la liste */
 
-	public function getListTitle(\structure\Structure $eStructureProducer, Producer $eProducer, int $contracts, bool $create): string {
+	public function getListTitle(\structure\Structure $eStructureProducer, Producer $eProducer, bool $create): string {
 
 		// `util-title` aligne ses enfants sur leur milieu commun : la phrase de contexte rangée à
 		// côté du bouton faisait donc flotter celui-ci entre la ligne du titre et elle, et la
@@ -91,22 +91,9 @@ class ContractUi {
 		// contrat, ce qu'il attend (skill ui, « Une page à onglets garde en titre le nom de sa
 		// rubrique »).
 		//
-		// Le nom du collectif n'est pas repris dans la phrase : l'en-tête de l'écran le porte déjà en
-		// titre, juste au-dessus. Elle ne dit que ce qu'elle ajoute.
-		//
-		// ⚠️ **La phrase est une hypothèse, une seule ligne à changer.** Elle vient de l'arbitrage du
-		// chantier, en relecture de ce lot, et tombe à la recette. Elle ne sort que sur une
-		// liste qui porte des contrats, la vide portant déjà la sienne dessous, et seulement pour qui
-		// ne gère pas la structure : au gestionnaire, elle ne dirait que l'écran.
-		$sentence = ($eProducer['producer']->canManage() === FALSE and $contracts > 0);
-
-		$h = \main\DesignUi::getTitle('h2', s("Contrats"), $create ? '<a href="'.self::urlCreate($eStructureProducer, $eProducer).'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ouvrir un contrat").'</a>' : '', $sentence ? 'mb-0' : '');
-
-		if($sentence) {
-			$h .= '<div class="color-muted mb-1">'.s("Ici, vous suivez les contrats que les personnes qui gèrent votre structure ouvrent sur cette AMAP.").'</div>';
-		}
-
-		return $h;
+		// Qui ne gère pas la structure lit la liste seule : le bouton ne va qu'à qui peut ouvrir un
+		// contrat, et aucune phrase ne nomme pour l'autre qui le pourrait.
+		return \main\DesignUi::getTitle('h2', s("Contrats"), $create ? '<a href="'.self::urlCreate($eStructureProducer, $eProducer).'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ouvrir un contrat").'</a>' : '');
 
 	}
 
@@ -231,6 +218,10 @@ class ContractUi {
 
 		$details[] = self::getPeriod($eContract);
 		$details[] = p("{value} adhérent", "{value} adhérents", $subscribers);
+
+		if($eContract['canceledRunning'] > 0) {
+			$details[] = self::getCanceledRunning($eContract);
+		}
 
 		$h = '<a href="'.self::urlContract($eStructure, $eContract).'" class="util-deck-row">';
 			$h .= '<div class="util-deck-row-name">';
@@ -366,6 +357,10 @@ class ContractUi {
 			$details[] = '<a href="'.self::urlContract($eStructure, $eContractNext).'" class="util-unit">'.s("suite en {value}", Contract::getYears($eContractNext['startAt'], $eContractNext['endAt'])).'</a>';
 		}
 
+		if($eContract['canceledRunning'] > 0) {
+			$details[] = self::getCanceledRunning($eContract);
+		}
+
 		$name = encode($eContract['name']);
 
 		[$class, $name, $action] = match($eContract['finishedAs']) {
@@ -413,6 +408,9 @@ class ContractUi {
 	 *
 	 * Côté collectif, aucune attente : elles sont celles du producteur, et leurs gestes aussi, et la reconduction,
 	 * que le collectif a aussi, se fait au tableau des terminés. `$tag` suit le titre sous lequel la liste se pose.
+	 *
+	 * Au téléphone, la fiche se lit en un rang qui ouvre le contrat : son nom, ce qu'il compte et sa prochaine
+	 * distribution. Ses autres rangées sont sur la page qu'il ouvre ; celles qui attendent un geste restent.
 	 */
 	protected function getListRecord(\structure\Structure $eStructure, Contract $eContract, \Collection $cDistributionHeld, string $side, string $tag): string {
 
@@ -420,38 +418,55 @@ class ContractUi {
 
 		$items = $this->getListAwaited($eStructure, $eContract, $side);
 
-		$period = ($eContract->hasPeriod() ? self::getPeriod($eContract) : s("dates à choisir")).'<div class="util-annotation">'.lcfirst(self::p('profile')->values[$eContract['profile']]).'</div>';
+		$period = ($eContract->hasPeriod() ? self::getPeriod($eContract) : s("à choisir")).'<div class="util-annotation">'.lcfirst(self::p('profile')->values[$eContract['profile']]).'</div>';
 
 		if($side === Contract::PRODUCER and $eContract['periodReady']) {
 			$items[] = self::getListAwaitedItem(s("Période"), $period, self::urlPeriod($eStructure, $eContract), s("Choisir la période"));
 		} else {
-			$items[] = \main\DesignUi::getRecordItem(s("Période"), $period);
+			$items[] = \main\DesignUi::getRecordItem(s("Période"), $period, class: 'hide-sm-down');
 		}
 
 		if($eContract['subscriptionsUntil'] !== NULL) {
-			$items[] = \main\DesignUi::getRecordItem(s("Souscriptions"), s("jusqu'au {value}", \util\DateUi::numeric($eContract['subscriptionsUntil'], \util\DateUi::DATE)));
+			$items[] = \main\DesignUi::getRecordItem(s("Souscriptions"), s("jusqu'au {value}", \util\DateUi::numeric($eContract['subscriptionsUntil'], \util\DateUi::DATE)), class: 'hide-sm-down');
 		}
 
 		if($eContract['nextDistribution']->notEmpty()) {
-			$items[] = \main\DesignUi::getRecordItem(s("Prochaine distribution"), \util\DateUi::numeric($eContract['nextDistribution']['shopDate']['deliveryDate'], \util\DateUi::DATE));
+			$items[] = \main\DesignUi::getRecordItem(s("Prochaine distribution"), \util\DateUi::numeric($eContract['nextDistribution']['shopDate']['deliveryDate'], \util\DateUi::DATE), class: 'amap-contract-record-next');
 		}
 
 		// Une souscription prend une place par part quand sa formule porte sa quantité : sur un contrat
 		// limité, les adhérents et les places ne se comptent plus pareil. Un contrat rempli, ou déjà
-		// au-delà de ses places, ne dit pas « 13 sur 12 ».
-		if($eContract['subscribersCount'] !== NULL and $eContract['places'] !== NULL) {
-			$items[] = \main\DesignUi::getRecordItem(s("Places"), $eContract['placesFull']
+		// au-delà de ses places, ne dit pas « 13 sur 12 ». Celles d'un contrat que plus aucun adhérent ne peut
+		// prendre ne se disent pas, comme sur sa page.
+		if($eContract['subscribersCount'] !== NULL and $eContract['places'] !== NULL and $eContract->isOpenToCustomers()) {
+			$items[] = \main\DesignUi::getRecordItem(s("Places"), ($eContract['placesTaken'] >= $eContract['places'])
 				? s("complètes")
-				: s("{taken} sur {places}", ['taken' => $eContract['placesTaken'], 'places' => $eContract['places']]));
+				: s("{taken} sur {places}", ['taken' => $eContract['placesTaken'], 'places' => $eContract['places']]), class: 'hide-sm-down');
 		}
 
-		$h = \main\DesignUi::getTitle(NULL, '<'.$tag.' class="util-record-title"><a href="'.$url.'">'.encode($eContract['name']).'</a> '.self::getBadge($eContract->getStageShown()).'</'.$tag.'>');
+		$stage = $eContract->getStageShown($eContract['placesFull']);
 
-		$h .= '<div class="util-record-side mb-2">';
-			$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.implode('', $items).'</ul>'.$this->getListFoot($eContract, $cDistributionHeld), fit: 'wide-narrow');
-			$h .= '<div class="util-record-actions util-discs">';
-				$h .= \main\DesignUi::getDiscLink(s("Voir le contrat"), 'file-earmark-text', ['href' => $url]);
+		// « En cours » est l'état attendu d'un contrat de cette liste : au téléphone, seuls les autres se lisent.
+		$badge = self::getBadge($stage, ($stage === Contract::STAGE_RUNNING) ? 'hide-sm-down' : '');
+
+		$h = '<div class="amap-contract-record">';
+
+			$h .= \main\DesignUi::getTitle(
+				NULL,
+				'<'.$tag.' class="util-record-title amap-contract-record-title"><a href="'.$url.'" class="amap-contract-record-link">'.encode($eContract['name']).'</a> '.$badge.'</'.$tag.'>',
+				// Le chevron n'a pas de jumeau : au bureau, le nom et « Voir le contrat » ouvrent la même page.
+				'<span class="hide-md-up color-muted">'.\Asset::icon('chevron-right').'</span>',
+				'amap-contract-record-head',
+				nowrap: TRUE
+			);
+
+			$h .= '<div class="util-record-side amap-contract-record-side">';
+				$h .= \main\DesignUi::getRecord('<ul class="util-record-list amap-contract-record-list">'.implode('', $items).'</ul>'.$this->getListFoot($eContract, $cDistributionHeld), fit: 'wide-narrow', class: 'amap-contract-record-card');
+				$h .= '<div class="util-record-actions util-discs hide-sm-down">';
+					$h .= \main\DesignUi::getDiscLink(s("Voir le contrat"), 'file-earmark-text', ['href' => $url]);
+				$h .= '</div>';
 			$h .= '</div>';
+
 		$h .= '</div>';
 
 		return $h;
@@ -466,9 +481,13 @@ class ContractUi {
 	 */
 	protected function getListFoot(Contract $eContract, \Collection $cDistributionHeld): string {
 
-		$h = '<div class="util-record-foot">';
+		$h = '<div class="util-record-foot amap-contract-record-foot">';
 
 			$h .= '<span class="util-record-label">'.$this->getListFigure($eContract, $cDistributionHeld).'</span>';
+
+			if($eContract['canceledRunning'] > 0) {
+				$h .= '<span class="util-annotation">'.self::getCanceledRunning($eContract).'</span>';
+			}
 
 			if($eContract['status'] === Contract::DRAFT) {
 
@@ -483,9 +502,9 @@ class ContractUi {
 
 			} else if($eContract['signed'] > 0.0) {
 
-				$h .= '<span class="util-annotation">'.s("{delivered} livrés, sur {signed} signés", ['delivered' => \util\TextUi::money($eContract['deliveredAmount']), 'signed' => \util\TextUi::money($eContract['signed'])]).'</span>';
+				$h .= '<span class="util-annotation hide-sm-down">'.s("{delivered} livrés, sur {signed} signés", ['delivered' => \util\TextUi::money($eContract['deliveredAmount']), 'signed' => \util\TextUi::money($eContract['signed'])]).'</span>';
 				// Un report peut livrer au-delà du montant du jour : la barre s'arrête au bout.
-				$h .= \main\DesignUi::getProgress([[$eContract['deliveredAmount'], 'secondary']], $eContract['signed']);
+				$h .= '<div class="hide-sm-down">'.\main\DesignUi::getProgress([[$eContract['deliveredAmount'], 'secondary']], $eContract['signed']).'</div>';
 
 			}
 
@@ -525,8 +544,13 @@ class ContractUi {
 
 	}
 
+	/** Les résiliés que le producteur livre encore, comptés à part : ils ont rendu leur place. */
+	protected static function getCanceledRunning(Contract $eContract): string {
+		return p("{value} résilié encore servi", "{value} résiliés encore servis", $eContract['canceledRunning']);
+	}
+
 	protected static function getListDistributions(Contract $eContract, \Collection $cDistributionHeld): \Collection {
-		return $eContract->hasPeriod() ? $eContract['cDistribution'] : $cDistributionHeld;
+		return $eContract->hasPeriod() ? $eContract['cDistribution']->find(fn(Distribution $eDistribution) => $eDistribution->isServedByHolder()) : $cDistributionHeld;
 	}
 
 	/**
@@ -572,10 +596,10 @@ class ContractUi {
 	protected static function getListAwaitedItem(string $label, string $value, string $url = '', string $action = ''): string {
 
 		if($url === '') {
-			return \main\DesignUi::getRecordItem($label, $value, class: 'util-record-item-todo');
+			return \main\DesignUi::getRecordItem($label, $value, class: 'util-record-item-todo amap-contract-record-todo');
 		}
 
-		return \main\DesignUi::getRecordItem($label, $value, '<a href="'.$url.'" class="btn btn-primary btn-sm">'.$action.'</a>', 'util-record-item-todo util-record-item-action-below');
+		return \main\DesignUi::getRecordItem($label, $value, '<a href="'.$url.'" class="btn btn-primary btn-sm">'.$action.'</a>', 'util-record-item-todo util-record-item-action-below amap-contract-record-todo');
 
 	}
 
@@ -600,11 +624,8 @@ class ContractUi {
 
 		}
 
-		$text = ($side === Contract::PRODUCER and $create === FALSE)
-			? s("Vos contrats apparaitront ici dès qu'une personne qui gère votre structure en ouvrira un.")
-			: '';
-
-		$h = \main\DesignUi::getBlockEmpty($title, $text);
+		// Qui ne peut pas ouvrir de contrat lit l'état seul, le titre, sans phrase qui nomme qui le pourrait.
+		$h = \main\DesignUi::getBlockEmpty($title);
 
 		// Les cases restent hors du bloc, qui n'accueille qu'une rangée de `btn` (`DesignUi::getBlockEmpty()`).
 		//
@@ -640,7 +661,8 @@ class ContractUi {
 	/**
 	 * Le titre de la liste côté collectif, sur le modèle de la liste des producteurs : le geste à
 	 * droite du titre de l'écran. Le retour mène à la fiche du producteur dont les contrats sont les
-	 * enfants, et la nomme en surtitre.
+	 * enfants, et la nomme en surtitre. Sans fiche, quand il ne fait plus partie de l'AMAP, le retour
+	 * mène à la liste des producteurs, et le contexte le nomme.
 	 */
 	public function getAmapListTitle(\structure\Structure $eStructure, Producer $eProducer, \Collection $cDistributionHeld, bool $create, int $level = 1): string {
 
@@ -650,11 +672,14 @@ class ContractUi {
 			$button = \main\DesignUi::getCreateButton(self::urlCreate($eStructure, $eProducer), s("Ouvrir un contrat"));
 		}
 
+		$gone = ($eProducer['status'] !== Producer::ACTIVE);
+
 		return \main\DesignUi::getPageHeader(
 			s("Contrats"),
-			back: ProducerUi::urlSheet($eProducer),
+			context: $gone ? encode($eProducer['producer']['name']) : '',
+			back: $gone ? \structure\StructureUi::urlAmapProducers($eProducer['amap']) : ProducerUi::urlSheet($eProducer),
 			create: $button,
-			backLabel: encode($eProducer['producer']['name']),
+			backLabel: $gone ? s("Producteurs") : encode($eProducer['producer']['name']),
 			level: $level
 		);
 
@@ -662,7 +687,7 @@ class ContractUi {
 
 	/**
 	 * La page Contrats du bureau : les contrats en cours et à venir de chaque producteur, sous son
-	 * nom, dans l'ordre des producteurs (`ProducerLib::getByAmap()`), et les terminés de tous, chacun
+	 * nom, dans l'ordre des producteurs (`ProducerLib::getDeliveringByAmap()`), et les terminés de tous, chacun
 	 * avec son producteur, en tête dans leur tableau tant que l'un d'eux attend un geste, sinon dans
 	 * la pile du bas (`getList()`). Un producteur sans contrat en cours ni à venir n'a pas de titre, et
 	 * le nom de chacun passe un niveau sous « En cours et à venir » quand le tableau le pose.
@@ -683,7 +708,7 @@ class ContractUi {
 				continue;
 			}
 
-			$h .= \main\DesignUi::getTitle(NULL, ProducerUi::getVignette($eProducer['producer'], $awaiting ? 'h3' : 'h2'), '<a href="'.ProducerUi::urlSheet($eProducer).'" class="btn btn-sm btn-outline-primary">'.s("Voir le producteur").'</a>', $h === '' ? '' : 'mt-3');
+			$h .= \main\DesignUi::getTitle(NULL, ProducerUi::getVignette($eProducer['producer'], $awaiting ? 'h3' : 'h2'), ProducerUi::getSheetLink($eProducer), $h === '' ? '' : 'mt-3');
 
 			foreach($eProducer['cContract'] as $eContract) {
 				$h .= $this->getListRecord($eStructure, $eContract, $eProducer['cDistributionHeld'], Contract::AMAP, $awaiting ? 'h4' : 'h3');
@@ -1020,7 +1045,8 @@ class ContractUi {
 	}
 
 
-	public function getCreateProfile(\structure\Structure $eStructureProducer, Producer $eProducer, ?string $profile, string $side): string {
+	/** La première marche : le type du contrat, ou la copie d'un contrat déjà publié, qui se passe de l'assistant. */
+	public function getCreateProfile(\structure\Structure $eStructureProducer, Producer $eProducer, \Collection $cContractToDuplicate, ?string $profile, string $side): string {
 
 		$form = new \util\FormUi();
 
@@ -1035,6 +1061,29 @@ class ContractUi {
 			$h .= self::getTunnelFooter($form->submit(s("Continuer").' '.\Asset::icon('arrow-right'), ['class' => 'btn btn-primary']));
 
 		$h .= $form->close();
+
+		if($cContractToDuplicate->notEmpty()) {
+
+			$rows = '';
+
+			foreach($cContractToDuplicate as $eContract) {
+
+				$cells = '<div>';
+					$cells .= '<b>'.encode($eContract['name']).'</b>';
+					$cells .= '<div class="util-annotation">'.self::getPeriod($eContract).'</div>';
+				$cells .= '</div>';
+				$cells .= '<div>'.\Asset::icon('chevron-right').'</div>';
+
+				$rows .= \main\DesignUi::getRow('a', $cells, attributes: ['href' => self::urlDuplicate($eContract, $side)]);
+
+			}
+
+			$h .= '<div>';
+				$h .= '<h4>'.s("Ou dupliquer un contrat").'</h4>';
+				$h .= \main\DesignUi::getRows($rows);
+			$h .= '</div>';
+
+		}
 
 		return self::getTunnel(
 			1,
@@ -1082,17 +1131,18 @@ class ContractUi {
 	 * l'est de la marche 2. Changer de type remet aux valeurs de départ les réglages du type quitté et
 	 * coupe une copie de son original (`ContractLib::updateProfile()`) : la confirmation le dit avant
 	 * le geste quand un réglage saisi se perd (`profileSettings`, que la page pose par
-	 * `ContractLib::hasProfileSettings()`), et toujours sur une copie (décidé le 2026-11-23).
+	 * `ContractLib::hasProfileSettings()`), et toujours sur la suite d'un contrat, qui prévient ses
+	 * adhérents (décidé le 2026-11-23).
 	 */
 	public function getUpdateProfile(\structure\Structure $eStructureProducer, Contract $eContract): string {
 
 		$eContract->expects(['profile', 'profileSettings', 'duplicatedFrom']);
 
-		$copy = $eContract['duplicatedFrom']->notEmpty();
+		$isContinuation = $eContract->isContinuation();
 
-		if($eContract['profileSettings'] or $copy) {
+		if($eContract['profileSettings'] or $isContinuation) {
 			$confirm = s("Changer le type de ce contrat ? Les paramètres propres à son type actuel reprendront leurs valeurs de départ. Ses produits restent.");
-			$confirm .= $copy ? ' '.s("Les adhérents du contrat précédent ne recevront pas d'invitation à le reprendre.") : '';
+			$confirm .= $isContinuation ? ' '.s("Les adhérents du contrat précédent ne recevront pas l'e-mail qui annonce ce contrat.") : '';
 		} else {
 			$confirm = NULL;
 		}
@@ -1162,6 +1212,11 @@ class ContractUi {
 
 			$h .= $this->getTunnelHeld($calendar, $side);
 
+			// Le collectif s'arrête à cette marche : il lit qui fait la suite avant de créer le contrat.
+			if($side === Contract::AMAP) {
+				$h .= self::getProductsAwaited($eProducer);
+			}
+
 			$h .= self::getTunnelFooter(match($side) {
 				Contract::PRODUCER => $form->submit(s("Continuer").' '.\Asset::icon('arrow-right'), ['class' => 'btn btn-primary']),
 				Contract::AMAP => $form->submit(s("Créer le contrat"), ['class' => 'btn btn-primary'])
@@ -1174,11 +1229,21 @@ class ContractUi {
 			Contract::hasProfileChoice() ? [1 => self::urlCreateProfile($eStructureProducer, $eProducer, $eContract['profile'])] : [],
 			self::getTunnelSkip(self::url($eStructureProducer, $eProducer), s("Annuler")),
 			$h,
-			($eContract['profile'] === Contract::SEASON_BASKET and Contract::hasProfileChoice())
-				? s("Pour un produit livré moins souvent, un contrat en commande par date laisse l'adhérent choisir les distributions où il le reçoit.")
-				: '',
+			($eContract['profile'] === Contract::SEASON_BASKET and Contract::hasProfileChoice()) ? self::getProfileTip($side) : '',
 			$side
 		);
+
+	}
+
+	/** Le conseil de la seconde marche, qui nomme l'autre type par les mots du choix à la première (`getProfileTitle()`). */
+	protected static function getProfileTip(string $side): string {
+
+		$type = self::getProfileTitle(Contract::ORDER_BY_DATE, $side);
+
+		return match($side) {
+			Contract::PRODUCER => s("Vous ne livrez pas à chaque distribution ? Choisissez plutôt « {value} », où l'adhérent choisit aussi ses distributions.", $type),
+			Contract::AMAP => s("Le producteur ne livre pas à chaque distribution ? Choisissez plutôt « {value} », où l'adhérent choisit aussi ses distributions.", $type)
+		};
 
 	}
 
@@ -1323,7 +1388,7 @@ class ContractUi {
 
 		$h = '<div class="onboarding-step is-current">';
 
-			$h .= '<h2>'.encode($eContract['name']).' '.self::getBadge(Contract::DRAFT).'</h2>';
+			$h .= '<h2>'.encode($eContract['name']).'</h2>';
 
 			// La marche dit ce qui manque à la place d'un geste que `ContractLib::publish()` refuserait,
 			// dans l'ordre de `Contract::getPublishRefusals()` : elle ramène là où cela s'ajoute quand
@@ -1340,8 +1405,8 @@ class ContractUi {
 			} else if(in_array(Contract::PUBLISH_REFUSED_PRODUCTS, $refusals, TRUE)) {
 
 				[$title, $text] = match($eContract['profile']) {
-					Contract::SEASON_BASKET => [s("Ce contrat ne propose aucun produit"), s("Un adhérent souscrit à un produit du contrat, il en faut donc au moins un pour le publier.")],
-					Contract::ORDER_BY_DATE => [s("Ce contrat ne propose aucun produit"), s("Un adhérent souscrit à un produit du contrat, il en faut donc au moins un pour le publier.")]
+					Contract::SEASON_BASKET => [s("Ce contrat ne propose aucun produit"), s("Ajoutez au moins un produit pour pouvoir publier le contrat.")],
+					Contract::ORDER_BY_DATE => [s("Ce contrat ne propose aucun produit"), s("Ajoutez au moins un produit pour pouvoir publier le contrat.")]
 				};
 
 				// Le geste d'ajout est au pied du tunnel, juste dessous : le bloc dit le vide sans le répéter
@@ -1405,25 +1470,47 @@ class ContractUi {
 	 */
 	public static function getPeriodAwaitingDates(Producer $eProducer): string {
 
+		// Trois causes ferment le panneau, et aucune ne se lève depuis la marche : le bloc dit celle qui
+		// joue, et rien pour qui n'a pas le droit de choisir les dates, qui lit le titre seul.
 		if($eProducer->assertUpdateDates() === FALSE) {
-			return \main\DesignUi::getBlockEmpty(s("La période attend vos dates"), s("Votre contrat porte sur les distributions que vous livrez, et vous n'en livrez aucune."));
+
+			if($eProducer->acceptUpdate() === FALSE) {
+				$text = s("Vous ne faites plus partie de l'AMAP.");
+			} else if($eProducer->acceptUpdateDates() === FALSE) {
+				$text = s("L'AMAP n'a aucune distribution à venir.");
+			} else {
+				$text = '';
+			}
+
+			return \main\DesignUi::getBlockEmpty(s("Vous ne livrez aucune distribution"), $text);
+
 		}
 
 		$text = s("Votre contrat porte sur les distributions que vous livrez. Choisissez-les parmi celles de l'AMAP, puis la période du contrat.");
 
 		$button = '<a href="'.DistributionUi::urlUpdateHolder($eProducer).'&origin=tunnel" class="btn btn-primary">'.\Asset::icon('calendar-check').' '.s("Choisir mes dates").'</a>';
 
-		return \main\DesignUi::getBlockEmpty(s("La période attend vos dates"), $text, $button, cta: TRUE);
+		return \main\DesignUi::getBlockEmpty(s("Vous ne livrez aucune distribution"), $text, $button, cta: TRUE);
 
 	}
 
 	/**
-	 * Ce que la confirmation dit avant de publier : que le geste ne se défait pas, et qui pourra
-	 * souscrire. La même phrase sur la marche et sur la tête de la fiche, qui publient l'une et
-	 * l'autre.
+	 * Ce que la confirmation dit avant de publier : que le geste ne se défait pas, qui pourra souscrire
+	 * et, pour la suite d'un contrat, combien de ses adhérents reçoivent un e-mail. La même phrase sur
+	 * la marche et sur la tête de la fiche, qui publient l'une et l'autre.
 	 */
 	protected static function getPublishConfirm(Contract $eContract): string {
-		return s("Les adhérents de {value} pourront souscrire à ce contrat dès maintenant, et vous ne pourrez plus le supprimer.", encode($eContract['producer']['amap']['name']));
+
+		$eContract->expects(['continuationCustomers']);
+
+		$confirm = s("Les adhérents de {value} pourront souscrire à ce contrat dès maintenant, et vous ne pourrez plus le supprimer.", encode($eContract['producer']['amap']['name']));
+
+		if($eContract['continuationCustomers'] > 0) {
+			$confirm .= ' '.p("{value} adhérent du contrat précédent recevra un e-mail qui annonce ce contrat.", "{value} adhérents du contrat précédent recevront un e-mail qui annonce ce contrat.", $eContract['continuationCustomers']);
+		}
+
+		return $confirm;
+
 	}
 
 	/**
@@ -1432,30 +1519,79 @@ class ContractUi {
 	 * place du bouton, et `AlertUi` les reprend pour le refus de `ContractLib::publish()`.
 	 *
 	 * Le producteur est nommé et non désigné par « votre structure » : le bureau publie aussi, et ne
-	 * livre rien.
+	 * livre rien. Trois refus font exception : le producteur sorti de l'AMAP et celui qui ne livre
+	 * rien se lisent à la deuxième personne quand le lecteur est membre de sa structure, et l'impératif
+	 * de la TVA ne va qu'à qui gère la structure productrice, le seul qui la paramètre
+	 * (`hasPublishRefusalHeld()`).
 	 *
 	 * Sous la fiche des conditions (`getTerms()`), qui vient de dire la période, `$period` à FALSE
 	 * évite de la redire.
 	 */
 	public static function getPublishRefusal(Contract $eContract, string $refusal, bool $period = TRUE): string {
 
-		$producer = encode($eContract['producer']['producer']['name']);
-
 		return match($refusal) {
-			Contract::PUBLISH_REFUSED_PRODUCER => s("Ce producteur ne fait plus partie de l'AMAP, ce brouillon ne peut plus être publié."),
+			Contract::PUBLISH_REFUSED_PRODUCER => $eContract['producer']['producer']->isMember()
+				? s("Vous ne faites plus partie de l'AMAP, ce brouillon ne peut plus être publié.")
+				: s("Ce producteur ne fait plus partie de l'AMAP, ce brouillon ne peut plus être publié."),
 			Contract::PUBLISH_REFUSED_PRODUCTS => match($eContract['profile']) {
 				Contract::SEASON_BASKET => s("Ce contrat ne propose aucun produit. Ajoutez au moins un produit avant de le publier."),
-				Contract::ORDER_BY_DATE => s("Ce contrat ne propose aucun produit. Ajoutez au moins une ligne avant de le publier.")
+				Contract::ORDER_BY_DATE => s("Ce contrat ne propose aucun produit. Ajoutez au moins un produit avant de publier le contrat.")
 			},
-			Contract::PUBLISH_REFUSED_VAT => p("La TVA d'un produit de ce contrat n'est pas paramétrée. Paramétrez-la avant de le publier.", "La TVA de {value} produits de ce contrat n'est pas paramétrée. Paramétrez-la avant de le publier.", $eContract->getProductsVatRateMissing()->count()),
+			Contract::PUBLISH_REFUSED_DISABLED => self::getProductsDisabledText($eContract, s("Réactivez-en un avant de publier le contrat.")),
+			Contract::PUBLISH_REFUSED_VAT => p("La TVA d'un produit de ce contrat n'est pas paramétrée.", "La TVA de {value} produits de ce contrat n'est pas paramétrée.", $eContract->getProductsVatRateMissing()->count()).
+				($eContract['producer']['producer']->canManage() ? ' '.s("Paramétrez-la avant de publier le contrat.") : ''),
 			Contract::PUBLISH_REFUSED_NEGATIVE => self::getTotalNegativeRefusal($eContract),
-			Contract::PUBLISH_REFUSED_PERIOD => s("Ce contrat n'a pas encore de période. Il faut la choisir parmi les distributions que {producer} livre avant de le publier.", ['producer' => $producer]),
-			Contract::PUBLISH_REFUSED_DISTRIBUTIONS => ($period
-				? s("{producer} ne livre aucune distribution {period}.", ['producer' => $producer, 'period' => self::getPeriod($eContract)])
-				: s("{producer} ne livre aucune distribution sur cette période.", ['producer' => $producer])
-			).' '.s("Vous pourrez le publier dès qu'il aura des dates sur cette période."),
-			Contract::PUBLISH_REFUSED_PAYMENT_METHODS => s("Ce contrat ne propose aucun moyen de règlement. Choisissez-en au moins un dans ses paramètres avant de le publier.")
+			Contract::PUBLISH_REFUSED_PERIOD => $eContract['producer']['producer']->isMember()
+				? s("Ce contrat n'a pas encore de période. Avant de le publier, choisissez-la parmi les distributions que vous livrez.")
+				: s("Ce contrat n'a pas encore de période. Avant de le publier, choisissez-la parmi les distributions que {value} livre.", encode($eContract['producer']['producer']['name'])),
+			Contract::PUBLISH_REFUSED_DISTRIBUTIONS => self::getDistributionsRefusal($eContract, $period),
+			Contract::PUBLISH_REFUSED_PAYMENT_METHODS => s("Ce contrat ne propose aucun moyen de règlement. Choisissez-en au moins un avant de publier le contrat."),
+			Contract::PUBLISH_REFUSED_PAYMENT_DATES => s("Ce contrat n'a aucune échéance. Ajoutez au moins une date avant de le publier.")
 		};
+
+	}
+
+	/**
+	 * Tous les produits du contrat sont désactivés, lu par qui le tient. Le geste ne se dit qu'à qui peut
+	 * réactiver un produit (`Product::canWrite()`) : le bureau de l'AMAP lit l'état seul.
+	 */
+	public static function getProductsDisabledText(Contract $eContract, string $gesture): string {
+
+		return s("Tous les produits de ce contrat sont désactivés.").($eContract['producer']['producer']->canManage() ? ' '.$gesture : '');
+
+	}
+
+	/** Aucune distribution au contrat : l'AMAP n'en a pas prévu dans la période, ou le producteur n'en livre aucune. */
+	private static function getDistributionsRefusal(Contract $eContract, bool $period): string {
+
+		$eContract->expects(['distributionsPlanned']);
+
+		if($eContract['distributionsPlanned'] === FALSE) {
+
+			return ($period
+				? s("L'AMAP n'a pas encore prévu de distribution {period}.", ['period' => self::getPeriod($eContract)])
+				: s("L'AMAP n'a pas encore prévu de distribution sur cette période.")
+			).' '.s("Vous pourrez publier le contrat quand les distributions seront prévues.");
+
+		}
+
+		$eStructureProducer = $eContract['producer']['producer'];
+
+		if($eStructureProducer->isMember()) {
+
+			return ($period
+				? s("Vous ne livrez aucune distribution {period}.", ['period' => self::getPeriod($eContract)])
+				: s("Vous ne livrez aucune distribution sur cette période.")
+			).' '.s("Vous pourrez publier le contrat dès que vous en livrerez une.");
+
+		}
+
+		$producer = encode($eStructureProducer['name']);
+
+		return ($period
+			? s("{producer} ne livre aucune distribution {period}.", ['producer' => $producer, 'period' => self::getPeriod($eContract)])
+			: s("{producer} ne livre aucune distribution sur cette période.", ['producer' => $producer])
+		).' '.s("Vous pourrez publier le contrat dès que ce producteur livrera une distribution sur cette période.");
 
 	}
 
@@ -1469,21 +1605,21 @@ class ContractUi {
 		$cContractProduct = $eContract->getProductsTotalNegative();
 
 		if($eContract['profile'] === Contract::ORDER_BY_DATE) {
-			return s("Aucun produit de ce contrat n'a un prix positif, et le total d'une date passerait toujours sous zéro. Ajoutez un produit à prix positif avant de publier le contrat.");
+			return s("Aucun produit de ce contrat n'a un prix positif. Ajoutez-en un avant de publier le contrat.");
 		}
 
 		if($cContractProduct->count() === 1) {
 
 			$eContractProduct = $cContractProduct->first();
 
-			return s("Un adhérent souscrit à un seul produit, et avec {product} le total d'une distribution serait de {amount}. Retirez ce produit ou donnez-lui un prix positif avant de publier le contrat.", [
+			return s("Avec {product}, le total d'une distribution serait de {amount}. Retirez ce produit ou donnez-lui un prix positif avant de publier le contrat.", [
 				'product' => encode($eContractProduct['product']['name']),
 				'amount' => \util\TextUi::money($eContractProduct['pricePartShown'])
 			]);
 
 		} else {
 
-			return s("Un adhérent souscrit à un seul produit, et avec {products} le total d'une distribution passerait sous zéro. Retirez ces produits ou donnez-leur un prix positif avant de publier le contrat.", [
+			return s("{products} donneraient chacun un total négatif par distribution. Retirez ces produits ou donnez-leur un prix positif avant de publier le contrat.", [
 				'products' => implode(', ', $cContractProduct->makeArray(fn(ContractProduct $eContractProduct) => encode($eContractProduct['product']['name'])))
 			]);
 
@@ -1492,30 +1628,47 @@ class ContractUi {
 	}
 
 	/**
-	 * Le refus à la place du bouton. util-block-empty quand il constate ce qui manque, util-block-cta
-	 * quand il porte le geste qui le lève, comme le bloc des distributions tenues (`getHeldEmpty()`).
+	 * Le refus à la place du bouton : util-block-cta quand il porte le geste qui le lève, comme le bloc
+	 * des distributions tenues (`getHeldEmpty()`), sinon la teinte de la rangée à compléter qu'il nomme.
 	 */
 	protected static function getPublishRefusalBlock(Contract $eContract, string $refusal, string $side): string {
 
-		$held = self::hasPublishRefusalHeld($eContract, $refusal);
+		$title = s("Vous ne pouvez pas encore publier ce contrat");
+		$text = self::getPublishRefusal($eContract, $refusal);
 
-		$buttons = $held ? self::getPublishRefusalButton($eContract, $refusal, $side) : '';
+		return self::hasPublishRefusalHeld($eContract, $refusal)
+			? \main\DesignUi::getBlockEmpty($title, $text, self::getPublishRefusalButton($eContract, $refusal, $side), cta: TRUE)
+			: self::getBlockTodo($title, $text);
 
-		return \main\DesignUi::getBlockEmpty(s("Vous ne pouvez pas encore publier ce contrat"), self::getPublishRefusal($eContract, $refusal), $buttons, cta: $held);
+	}
+
+	/** Ce qu'il manque au contrat, sans geste à proposer sur place. */
+	public static function getBlockTodo(string $title, string $text, string $class = ''): string {
+
+		$h = '<div class="'.trim('util-block-todo '.$class).'">';
+			$h .= '<div class="util-block-info-text">';
+				$h .= '<div class="util-block-info-title">'.$title.'</div>';
+				$h .= '<div class="util-block-info-help">'.$text.'</div>';
+			$h .= '</div>';
+		$h .= '</div>';
+
+		return $h;
 
 	}
 
 	/**
 	 * Le refus « aucune distribution » se lève dans le panneau des dates du producteur, et le lecteur
-	 * n'y est mené que s'il peut les choisir (`Producer::canUpdateDates()`). Le refus de TVA se lève
-	 * sur la fiche du produit, gardée par la gestion de la structure productrice. Les autres refus se
-	 * lèvent dans le contrat lui-même, ou pas du tout.
+	 * n'y est mené que s'il peut les choisir (`Producer::canUpdateDates()`) et que l'AMAP en a prévu
+	 * dans la période. Le refus de TVA et celui des produits désactivés se lèvent sur la fiche du produit,
+	 * gardée par la gestion de la structure productrice, et ceux du règlement dans son panneau. Les autres refus se lèvent dans le
+	 * contrat lui-même, ou pas du tout.
 	 */
 	protected static function hasPublishRefusalHeld(Contract $eContract, string $refusal): bool {
 
 		return match($refusal) {
-			Contract::PUBLISH_REFUSED_DISTRIBUTIONS => $eContract['producer']->assertUpdateDates(),
-			Contract::PUBLISH_REFUSED_VAT => $eContract['producer']['producer']->canManage(),
+			Contract::PUBLISH_REFUSED_DISTRIBUTIONS => ($eContract['distributionsPlanned'] and $eContract['producer']->assertUpdateDates()),
+			Contract::PUBLISH_REFUSED_DISABLED, Contract::PUBLISH_REFUSED_VAT => $eContract['producer']['producer']->canManage(),
+			Contract::PUBLISH_REFUSED_PAYMENT_METHODS, Contract::PUBLISH_REFUSED_PAYMENT_DATES => $eContract->assertUpdatePayment(),
 			default => FALSE
 		};
 
@@ -1528,9 +1681,16 @@ class ContractUi {
 
 		return match($refusal) {
 			Contract::PUBLISH_REFUSED_DISTRIBUTIONS => self::getHeldButton($eContract['producer'], $side),
-			Contract::PUBLISH_REFUSED_VAT => self::getVatRateMissingButton($eContract)
+			Contract::PUBLISH_REFUSED_DISABLED => self::getProductsDisabledButton($eContract),
+			Contract::PUBLISH_REFUSED_VAT => self::getVatRateMissingButton($eContract),
+			Contract::PUBLISH_REFUSED_PAYMENT_METHODS => self::getPaymentMissingButton($eContract, s("Choisir les moyens de règlement")),
+			Contract::PUBLISH_REFUSED_PAYMENT_DATES => self::getPaymentMissingButton($eContract, s("Ajouter une échéance"))
 		};
 
+	}
+
+	private static function getPaymentMissingButton(Contract $eContract, string $label): string {
+		return '<a href="'.self::urlUpdateRule($eContract, ContractLib::RULE_PAYMENT).'" class="btn btn-primary">'.$label.'</a>';
 	}
 
 	/**
@@ -1542,6 +1702,15 @@ class ContractUi {
 		$cContractProduct = $eContract->getProductsVatRateMissing();
 
 		return '<a href="'.\product\ProductUi::url($cContractProduct->first()['product']).'" class="btn btn-primary">'.p("Paramétrer sa TVA", "Paramétrer leur TVA", $cContractProduct->count()).'</a>';
+
+	}
+
+	/** Un produit se réactive sur sa fiche, comme son taux s'y règle. */
+	protected static function getProductsDisabledButton(Contract $eContract): string {
+
+		$cContractProduct = $eContract['cContractProduct'];
+
+		return '<a href="'.\product\ProductUi::url($cContractProduct->first()['product']).'" class="btn btn-primary">'.p("Réactiver le produit", "Réactiver un produit", $cContractProduct->count()).'</a>';
 
 	}
 
@@ -1643,7 +1812,9 @@ class ContractUi {
 		// suite de ses termes, eux aussi séparés par des virgules. Elles détaillent le règlement, et
 		// passent entières dessous, sans valeur. Leur crayon ouvre le panneau du règlement, qui porte
 		// leur champ.
-		if($eContract->asksPaymentDates() and $eContract['paymentDates'] !== NULL) {
+		if(in_array(Contract::PUBLISH_REFUSED_PAYMENT_DATES, $refusals, TRUE)) {
+			$items[] = $rule(self::getPaymentDatesLabel($eContract), [s("aucune date")], $changePayment, 'util-record-item-todo');
+		} else if($eContract->asksPaymentDates() and $eContract['paymentDates'] !== NULL) {
 			$items[] = $rule(self::getPaymentDatesLabel($eContract), ['', self::getRulePaymentDates($eContract)], $changePayment);
 		}
 
@@ -1673,14 +1844,14 @@ class ContractUi {
 	 *
 	 * `$counts` porte les nombres de règlements que la phrase dit : `NULL` pour ceux du contrat, aucun
 	 * quand les cartes du choix les portent juste au-dessus (`SubscriptionUi::getPaymentCountChoices()`),
-	 * ou le nombre réel d'échéances de la seule carte que le minimum par échéance laisse. Sans
-	 * `$missing`, elle tait aussi qu'aucun moyen n'est accepté : c'est au producteur de le régler, et
-	 * l'adhérent n'y peut rien. Sans `$minimum`, elle tait le minimum par échéance, que les cartes du
-	 * choix ont déjà appliqué à ses nombres (planche amap-b25-minimum, Q3).
+	 * ou le nombre réel d'échéances de la seule carte que le minimum par échéance laisse. À
+	 * l'adhérent (`$forCustomer`), elle dit « vous », et tait qu'aucun moyen n'est accepté : c'est au
+	 * producteur de le régler, et l'adhérent n'y peut rien. Sans `$minimum`, elle tait le minimum par
+	 * échéance, que les cartes du choix ont déjà appliqué à ses nombres (planche amap-b25-minimum, Q3).
 	 */
-	public static function getRulePayment(Contract $eContract, ?array $counts = NULL, bool $missing = TRUE, bool $minimum = TRUE): string {
+	public static function getRulePayment(Contract $eContract, ?array $counts = NULL, bool $forCustomer = FALSE, bool $minimum = TRUE): string {
 
-		$terms = self::getRulePaymentTerms($eContract, $counts, $missing, $minimum);
+		$terms = self::getRulePaymentTerms($eContract, $counts, $forCustomer, $minimum);
 
 		if(isset($terms['missing'])) {
 			$terms['missing'] = '<span class="util-empty">'.$terms['missing'].'</span>';
@@ -1695,9 +1866,11 @@ class ContractUi {
 	 * Celui qui dit qu'aucun moyen n'est accepté a sa clé, `missing` : la relecture d'un brouillon
 	 * le met en valeur sur la rangée que la publication attend (`getRules()`).
 	 */
-	protected static function getRulePaymentTerms(Contract $eContract, ?array $counts = NULL, bool $missing = TRUE, bool $minimum = TRUE): array {
+	protected static function getRulePaymentTerms(Contract $eContract, ?array $counts = NULL, bool $forCustomer = FALSE, bool $minimum = TRUE): array {
 
-		$terms = ['mode' => self::p('paymentMode')->values[$eContract['paymentMode']]];
+		$terms = ['mode' => ($forCustomer and $eContract['paymentMode'] === Contract::WALLET)
+			? s("par une cagnotte que vous rechargez, débitée à chaque distribution")
+			: self::p('paymentMode')->values[$eContract['paymentMode']]];
 
 		if($eContract['paymentMode'] === Contract::INVOICE) {
 			$terms['invoicing'] = s("facturé {value}", self::p('invoicing')->values[$eContract['invoicing']]);
@@ -1717,8 +1890,10 @@ class ContractUi {
 
 		if($eContract['cMethodAccepted']->notEmpty()) {
 			$terms['methods'] = self::getRulePaymentMethods($eContract['cMethodAccepted'], $eContract['paymentCheckOrder']);
-		} else if($missing and $eContract->asksPaymentMethods()) {
+		} else if($forCustomer === FALSE and $eContract->asksPaymentMethods()) {
 			$terms['missing'] = s("aucun moyen accepté");
+		} else if($forCustomer === FALSE) {
+			$terms['missing'] = s("aucun moyen de recharge");
 		}
 
 		// Le chèque accepté porte son ordre, sans lui l'ordre réglé est dit à part.
@@ -1879,13 +2054,13 @@ class ContractUi {
 			return [s("modifiables jusqu'au début de chaque distribution"), s("au plus tard à {time}", ['time' => $eContract['eConfiguration']->getOrderEndTime()])];
 		}
 
-		$weekday = $eContract['orderWeekday'];
+		$weekdays = $eContract['orderWeekdays'];
 
 		return [
 			p("modifiables jusqu'à {value} jour avant chaque distribution", "modifiables jusqu'à {value} jours avant chaque distribution", $days),
-			($weekday === NULL)
-				? s("à {time}", ['time' => $eContract['orderTime']])
-				: s("le {day} à {time}", ['day' => lcfirst(\util\DateUi::getDayName($weekday)), 'time' => $eContract['orderTime']])
+			(count($weekdays) === 1)
+				? s("{days} à {time}", ['days' => ConfigurationUi::getDays($weekdays), 'time' => $eContract['orderTime']])
+				: s("à {time}", ['time' => $eContract['orderTime']])
 		];
 
 	}
@@ -1961,7 +2136,7 @@ class ContractUi {
 	public static function getDistributionsTooHighRefusal(Contract $eContract): string {
 
 		return $eContract['cDistribution']->empty()
-			? s("La période du contrat ne couvre aucune distribution que vous teniez. Reprenez ses dates.")
+			? s("La période du contrat ne couvre aucune date de livraison. Reprenez ses dates.")
 			: p("La période du contrat ne couvre qu'une distribution.", "La période du contrat ne couvre que {value} distributions.", $eContract['cDistribution']->count());
 
 	}
@@ -2012,7 +2187,7 @@ class ContractUi {
 		$maximum = $eContract['absencesMax'];
 
 		if($eContract->hasPeriod() === FALSE) {
-			$text = s("Le nombre d'absences dépend de la période du contrat, à choisir d'abord.");
+			$text = s("Choisissez d'abord la période du contrat, dont dépend le nombre d'absences.");
 		} else {
 
 			$labels = self::getAbsencesLabels($eContract);
@@ -2099,7 +2274,7 @@ class ContractUi {
 			'empty' => s("Laissé vide, les absences ne sont pas limitées."),
 			'too-high' => self::getAbsencesTooHighRefusal($eContract),
 			'above-maximum' => self::getAbsencesAboveMaximumRefusal(),
-			'none' => p("Sur {value} distribution, l'adhérent la retient, sans absence.", "Sur {value} distributions, l'adhérent les retient toutes, sans absence.", $total),
+			'none' => p("L'adhérent retient {value} distribution, sans absence possible.", "L'adhérent retient les {value} distributions, sans absence possible.", $total),
 			'kept-at-least' => s("au moins {value}", $values),
 			'kept-at-most' => s("au plus {value}", $values),
 			'kept-exactly' => s("exactement {value}", $values),
@@ -2129,10 +2304,10 @@ class ContractUi {
 	protected function getRuleChange(Contract $eContract): array {
 
 		if($eContract['changeDelay'] === NULL) {
-			return [s("l'adhérent ne le demande pas")];
+			return [s("non proposé")];
 		}
 
-		return [s("sur demande au producteur"), s("jusqu'à {value}", self::getChangeDistribution($eContract['changeRank']))];
+		return [s("sur demande de l'adhérent"), s("jusqu'à {value}", self::getChangeDistribution($eContract['changeRank']))];
 
 	}
 
@@ -2219,10 +2394,10 @@ class ContractUi {
 
 			$h .= match($conflict) {
 				ContractLib::CONFLICT_ABSENCES => $this->getConflictAbsences($eContract, $change),
-				ContractLib::CONFLICT_LATE => '<p>'.s("Les souscriptions restent ouvertes jusqu'au {end}, mais le contrat refuse l'entrée en cours de contrat, donc plus personne ne pourra souscrire à partir du {start}. Fermez les souscriptions avant la première distribution, ou acceptez l'entrée en cours de contrat.", [
+				ContractLib::CONFLICT_LATE => '<p>'.s("Les souscriptions restent ouvertes jusqu'au {end}, mais personne ne pourra souscrire à partir du {start}, l'entrée en cours de contrat étant refusée. Fermez les souscriptions avant la première distribution, ou acceptez l'entrée en cours de contrat.", [
 					'end' => \util\DateUi::numeric($eContract['subscriptionEndAt'], \util\DateUi::DATE),
 					'start' => \util\DateUi::numeric($eContract['startAt'], \util\DateUi::DATE)
-				]).' '.$change(ContractLib::RULE_SUBSCRIPTIONS, s("Changer les souscriptions")).'</p>'
+				]).' '.$change(ContractLib::RULE_SUBSCRIPTIONS, s("Changer la clôture des souscriptions")).'</p>'
 			};
 
 		}
@@ -2429,7 +2604,7 @@ class ContractUi {
 			Contract::PRODUCER => ($eProducer['amapsServed'] > 1)
 				? [$item(s("AMAP"), '<a href="'.ListUi::urlAmap($eStructure, $eProducer).'">'.\Asset::icon('people').' '.encode($eProducer['amap']['name']).'</a>')]
 				: [],
-			Contract::AMAP => [$item(s("Producteur"), '<a href="'.ProducerUi::urlSheet($eProducer).'">'.encode($eProducer['producer']['name']).'</a>')]
+			Contract::AMAP => [$item(s("Producteur"), ProducerUi::getSheetName($eProducer))]
 		};
 
 		$items[] = $item(s("Type"), self::getProfileTitle($eContract['profile'], $side));
@@ -2440,7 +2615,10 @@ class ContractUi {
 			$items[] = $item(s("Engagement"), mb_ucfirst(self::getAbsencesEngagement($eContract['absencesMin'], $eContract['absencesMax'])));
 		}
 
-		if($eContract['profile'] === Contract::ORDER_BY_DATE) {
+		if(
+			$eContract['profile'] === Contract::ORDER_BY_DATE and
+			$eContract['status'] !== Contract::ARCHIVED
+		) {
 			$items[] = $item(s("Commandes"), mb_ucfirst(self::getOrderDeadlineText($eContract)));
 		}
 
@@ -2471,18 +2649,25 @@ class ContractUi {
 	 * l'ouverture d'un contrat.
 	 *
 	 * Avec plusieurs places libres, la date est celle de la première qui se libère
-	 * (`SubscriptionLib::getPlaceFreeFrom()`). Une AMAP fermée ne prend plus de souscription : les
-	 * places restantes n'y ont plus de sens, et le badge dit pourquoi.
+	 * (`SubscriptionLib::getPlaceFreeFrom()`). Un contrat publié que plus aucun adhérent ne peut prendre
+	 * (`Contract::isOpenToCustomers()`) ne dit ni ses places ni une clôture encore à venir, et le badge
+	 * dit pourquoi. Un contrat archivé n'a plus ni l'une ni les autres.
 	 */
 	protected function getTermsSubscriptions(Contract $eContract): string {
 
+		if($eContract['status'] === Contract::ARCHIVED) {
+			return '';
+		}
+
 		$terms = [];
 
-		if($eContract['subscriptionEndAt'] !== NULL) {
+		$closed = ($eContract['status'] === Contract::OPEN and $eContract->isOpenToCustomers() === FALSE);
+
+		if($eContract['subscriptionEndAt'] !== NULL and ($closed === FALSE or $eContract->hasSubscriptionEndAhead() === FALSE)) {
 			$terms[] = s("jusqu'au {value}", \util\DateUi::textual($eContract['subscriptionEndAt'], \util\DateUi::DATE));
 		}
 
-		if($eContract['places'] !== NULL and $eContract->acceptNewSubscription()) {
+		if($eContract['places'] !== NULL and $closed === FALSE) {
 
 			// Un contrat au-delà de ses places en a un nombre négatif de restantes. L'espace insécable
 			// garde le dernier nombre avec « sur » au téléphone.
@@ -2542,6 +2727,9 @@ class ContractUi {
 	 * Un produit commandé date par date n'a pas de montant de saison, et la fiche publiée tait son
 	 * prix. `$price` le dit avant ses bornes, sur la relecture d'un brouillon (`getRules()`) : c'est
 	 * son prix unitaire, la quantité n'étant pas au contrat.
+	 *
+	 * Une formule dont l'adhérent choisit la quantité n'a pas de montant non plus : son prix unitaire
+	 * et ce choix en tiennent lieu.
 	 */
 	protected function getTermsFormula(Contract $eContract, ContractProduct $eContractProduct, bool $price = FALSE): string {
 
@@ -2549,6 +2737,10 @@ class ContractUi {
 
 		$h = ($eProduct['vignette'] === NULL) ? '' : '<span>'.\product\ProductUi::getVignette($eProduct, '1.5rem', public: TRUE).'</span> ';
 		$h .= ContractProductUi::getName($eContractProduct);
+
+		if($eContractProduct->isProductDisabled()) {
+			$h .= ' '.ContractProductUi::getDisabledBadge();
+		}
 
 		if($eContract['profile'] === Contract::ORDER_BY_DATE) {
 
@@ -2562,6 +2754,13 @@ class ContractUi {
 			if($terms !== []) {
 				$h .= ' <span class="color-muted">'.implode(' ', $terms).'</span>';
 			}
+
+		} else if($eContractProduct['number'] === NULL) {
+
+			$terms = ($eContractProduct['price'] === NULL) ? [] : [ContractProductUi::getPrice($eContractProduct)];
+			$terms[] = s("quantité au choix de l'adhérent");
+
+			$h .= ' <span class="color-muted">'.implode(', ', $terms).'</span>';
 
 		}
 
@@ -2603,17 +2802,20 @@ class ContractUi {
 
 	/**
 	 * Les termes de la période (`getTermsDistributions()`) : le nombre de dates, puis leurs bornes, que
-	 * la relecture d'un brouillon met sous lui (`getRules()`).
+	 * la relecture d'un brouillon met sous lui (`getRules()`). Une date reportée ne compte qu'à celle qui
+	 * sert son panier (`Distribution::isServedByHolder()`).
 	 */
 	protected static function getTermsDistributionsTerms(\Collection $cDistribution, Contract $eContract = new Contract()): array {
+
+		$cDistribution = $cDistribution->find(fn(Distribution $eDistribution) => $eDistribution->isServedByHolder());
 
 		$count = $cDistribution->count();
 
 		if($count === 0) {
 
 			$none = ($eContract->notEmpty() and $eContract->hasPeriod())
-				? s("Aucune {period}", ['period' => self::getPeriod($eContract)])
-				: s("Aucune sur la période");
+				? s("Aucune distribution {period}", ['period' => self::getPeriod($eContract)])
+				: s("Aucune distribution sur la période");
 
 			return ['<span class="color-muted">'.$none.'</span>'];
 
@@ -2639,7 +2841,7 @@ class ContractUi {
 
 	}
 
-	protected static function getWeekdayPlural(int $weekday): string {
+	public static function getWeekdayPlural(int $weekday): string {
 
 		return match($weekday) {
 			1 => s("lundis"),
@@ -2712,7 +2914,10 @@ class ContractUi {
 		}
 
 		if($delete) {
-			$items .= '<a data-ajax="/amap/contract:doDelete" post-id="'.$eContract['id'].'"'.$origin.' data-confirm="'.s("Supprimer ce contrat ? Vos produits restent dans votre catalogue.").'" class="dropdown-item">'.s("Supprimer ce contrat").'</a>';
+			$items .= '<a data-ajax="/amap/contract:doDelete" post-id="'.$eContract['id'].'"'.$origin.' data-confirm="'.match($side) {
+				Contract::PRODUCER => s("Supprimer ce contrat ? Vos produits restent dans votre catalogue."),
+				Contract::AMAP => s("Supprimer ce contrat ? Les produits restent dans le catalogue du producteur.")
+			}.'" class="dropdown-item">'.s("Supprimer ce contrat").'</a>';
 		}
 
 		return \main\DesignUi::getGear($items);
@@ -2726,7 +2931,8 @@ class ContractUi {
 	 *
 	 * Pas `getDeletePanel()` pour autant : rien n'est supprimé, le contrat reste lisible et ses
 	 * souscriptions avec lui. Ce qui s'arrête, c'est ce qu'il ouvrait, et la carte dit en trois lignes
-	 * ce qui s'arrête et ce qui reste. Le bilan ne reste que d'un contrat qui a livré
+	 * ce qui s'arrête et ce qui reste, dont les paniers encore dus (`$serving`). Le bilan ne reste que
+	 * d'un contrat qui a livré
 	 * (`$hasDates`, que `BalanceLib::hasByContract()` relit une fois le contrat archivé).
 	 *
 	 * L'archivage solde le contrat : le panneau montre d'abord ce qui reste ouvert
@@ -2734,9 +2940,9 @@ class ContractUi {
 	 * aussi après. Le bureau qui archive à la place du producteur peut le prévenir avec son bilan
 	 * (`$notify`, posé par la page sur le côté `$side`).
 	 */
-	public function archive(Contract $eContract, array $open, string $side, bool $hasDates, bool $notify): \Panel {
+	public function archive(Contract $eContract, array $open, string $side, bool $serving, bool $hasDates, bool $notify): \Panel {
 
-		$eContract->expects(['name', 'producer' => ['producer' => ['name']]]);
+		$eContract->expects(['name', 'waitings', 'producer' => ['producer' => ['name']]]);
 
 		// Le seul champ à libellé est l'envoi du bilan : sans lui, sur deux colonnes, le bouton tomberait
 		// derrière une cellule de libellé vide.
@@ -2746,9 +2952,17 @@ class ContractUi {
 			['icon' => 'lock', 'text' => s("Plus de souscription")]
 		];
 
-		$rest = [
-			s("Engagements signés gardés")
-		];
+		if($eContract['waitings'] > 0) {
+			$consequences[] = ['icon' => 'hourglass-split', 'text' => p("Plus de liste d'attente, {value} personne y attend une place", "Plus de liste d'attente, {value} personnes y attendent une place", $eContract['waitings'])];
+		}
+
+		$rest = [];
+
+		if($serving) {
+			$rest[] = s("Livraisons et règlements à venir maintenus");
+		} else if($open['signed']) {
+			$rest[] = s("Engagements signés gardés");
+		}
 
 		if($hasDates) {
 			$rest[] = s("Bilan gardé");
@@ -2842,8 +3056,8 @@ class ContractUi {
 				}
 
 				$h .= '<div class="dropdown-text dropdown-info">'.p(
-					"Une vente porte aussi des lignes qui ne sont pas de ce contrat. Vous pouvez la facturer depuis <link>vos factures</link>, avec les ventes de son mois.",
-					"{value} ventes portent aussi des lignes qui ne sont pas de ce contrat. Vous pouvez les facturer depuis <link>vos factures</link>, avec les ventes de leur mois.",
+					"Une vente comprend aussi des produits hors de ce contrat. Vous pouvez la facturer depuis <link>vos factures</link>, avec les ventes de son mois.",
+					"{value} ventes comprennent aussi des produits hors de ce contrat. Vous pouvez les facturer depuis <link>vos factures</link>, avec les ventes de leur mois.",
 					$eContract['invoiceMixed'],
 					['link' => $link]
 				).'</div>';
@@ -2962,10 +3176,13 @@ class ContractUi {
 		} else {
 
 			$title = s("{producer} ne livre aucune des distributions à venir", ['producer' => encode($eContract['producer']['producer']['name'])]);
-			$text = s("La copie du contrat porte sur les distributions que le producteur livre.");
 			// Le panneau recharge l'écran, et parle à qui le lit : le producteur choisit les siennes, le
-			// bureau celles du producteur.
+			// bureau celles du producteur. L'impératif ne va qu'au producteur qui a le bouton, les autres
+			// lisent l'état.
 			$own = $eContract['producer']['producer']->canManage();
+			$text = ($own and $eProducer->assertUpdateDates())
+				? s("Choisissez d'abord les distributions que vous livrez.")
+				: s("La copie du contrat couvre les distributions que ce producteur livre.");
 			$button = $eProducer->assertUpdateDates()
 				? '<a href="'.DistributionUi::urlUpdateHolder($eProducer).'&origin='.($own ? 'tunnel' : 'distributions').'" class="btn btn-primary">'.\Asset::icon('calendar-check').' '.($own ? s("Choisir mes dates") : s("Choisir ses dates")).'</a>'
 				: NULL;
@@ -3003,7 +3220,7 @@ class ContractUi {
 		} else if($eContractSource->empty()) {
 			$h = \main\DesignUi::getBlockEmpty(
 				s("Aucune souscription à reprendre"),
-				s("Aucun contrat précédent de ce producteur dans cette AMAP n'a de souscription signée à reprendre.")
+				s("Aucun de vos contrats précédents dans cette AMAP n'a de souscription signée à reprendre.")
 			);
 		} else {
 			$h = $this->getRenewSource($eContract, $cContractSource, $eContractSource);
@@ -3024,7 +3241,9 @@ class ContractUi {
 		$title = match($refusal) {
 			SubscriptionLib::RENEW_DRAFT => s("Ce contrat est encore en brouillon"),
 			SubscriptionLib::RENEW_COLLECTIVE_CLOSED => s("Cette AMAP ne prend plus de souscription"),
+			SubscriptionLib::RENEW_PRODUCER_GONE => s("Ce contrat ne reçoit plus de souscription"),
 			SubscriptionLib::RENEW_CLOSED => s("Ce contrat ne reçoit plus de souscription"),
+			SubscriptionLib::RENEW_DISABLED => s("Ce contrat ne reçoit pas de souscription pour le moment"),
 			SubscriptionLib::RENEW_FULL => s("Toutes les places de ce contrat sont prises"),
 			SubscriptionLib::RENEW_UNDATED => s("Aucune distribution ne reste à ce contrat")
 		};
@@ -3032,7 +3251,9 @@ class ContractUi {
 		$text = match($refusal) {
 			SubscriptionLib::RENEW_DRAFT => s("Les adhérents ne peuvent souscrire qu'à un contrat publié."),
 			SubscriptionLib::RENEW_COLLECTIVE_CLOSED => s("L'AMAP est fermée. Les souscriptions signées courent jusqu'au terme de leur contrat, et aucune invitation ne part plus."),
+			SubscriptionLib::RENEW_PRODUCER_GONE => s("Les souscriptions signées courent jusqu'au terme de leur contrat, et aucune invitation ne part plus."),
 			SubscriptionLib::RENEW_CLOSED => s("Le contrat est terminé ou les souscriptions sont closes."),
+			SubscriptionLib::RENEW_DISABLED => self::getProductsDisabledText($eContract, s("Réactivez-en un pour inviter les adhérents à re-souscrire.")),
 			SubscriptionLib::RENEW_FULL => s("Un adhérent invité ne pourrait pas signer sa souscription."),
 			SubscriptionLib::RENEW_UNDATED => s("Un adhérent invité n'aurait plus aucune distribution à recevoir.")
 		};
@@ -3114,18 +3335,19 @@ class ContractUi {
 				foreach($cSubscriptionExcluded as $eSubscription) {
 
 					$excluded .= '<div class="util-table-row">';
-						$excluded .= '<div><b>'.encode($eSubscription['customer']->getName()).'</b></div>';
+						$excluded .= '<div><b>'.encode($eSubscription['customerProducer']->getName()).'</b></div>';
 						$excluded .= '<div data-label="'.s("Raison").'">'.match($eSubscription['renewal']) {
 							SubscriptionLib::RENEWAL_PRESENT => s("A déjà une souscription sur ce contrat"),
 							SubscriptionLib::RENEWAL_PRODUCT => match($eContract['profile']) {
 								Contract::SEASON_BASKET => s("Aucun produit de ce contrat ne remplace {name}", ['name' => encode($eSubscription['eProductMissing']['name'])]),
 								Contract::ORDER_BY_DATE => s("Aucun produit de ce contrat ne remplace {name}", ['name' => encode($eSubscription['eProductMissing']['name'])])
 							},
+							SubscriptionLib::RENEWAL_DISABLED => s("Le produit {name} est désactivé", ['name' => encode($eSubscription['eProductMissing']['name'])]),
 							SubscriptionLib::RENEWAL_CUSTOMER => s("Ne fait plus partie de l'AMAP"),
 							SubscriptionLib::RENEWAL_POINT => s("Le point {name} n'est plus servi", ['name' => encode($eSubscription['shopPoint']['name'])]),
 							SubscriptionLib::RENEWAL_PREPARING => p(
-								"Sa vente du {dates} n'accepte plus de ligne",
-								"Ses ventes des {dates} n'acceptent plus de ligne",
+								"Distribution du {dates} déjà en préparation",
+								"Distributions des {dates} déjà en préparation",
 								$eSubscription['cDistributionPreparing']->count(),
 								['dates' => implode(', ', $eSubscription['cDistributionPreparing']->makeArray(fn(Distribution $eDistribution) => \util\DateUi::numeric($eDistribution['shopDate']['deliveryDate'], \util\DateUi::DATE)))]
 							),
@@ -3199,7 +3421,7 @@ class ContractUi {
 							$h .= \main\DesignUi::getCheckbox('div', '<label>'.$form->inputCheckbox('subscriptions[]', $eSubscription['id'], ['checked' => TRUE]).'</label>');
 
 							$h .= '<div>';
-								$h .= '<b>'.encode($eSubscription['customer']->getName()).'</b>';
+								$h .= '<b>'.encode($eSubscription['customerProducer']->getName()).'</b>';
 								if($eSubscription['eCustomerSecondRenewed']->notEmpty()) {
 									$h .= '<div class="color-muted">'.s("avec {name}", ['name' => encode($eSubscription['eCustomerSecondRenewed']->getName())]).'</div>';
 								}
@@ -3207,7 +3429,7 @@ class ContractUi {
 
 							$h .= '<div data-label="'.$productLabel.'">';
 								$h .= match($eContract['profile']) {
-									Contract::SEASON_BASKET => $this->getRenewProduct($eSubscription['eProductRenewed'], $eSubscription['product']),
+									Contract::SEASON_BASKET => $this->getRenewProduct($eSubscription['eContractProductRenewed'], $eSubscription['product']),
 									Contract::ORDER_BY_DATE => $this->getRenewOrder($eSubscription['cSubscriptionDistributionProductRenewed'])
 								};
 							$h .= '</div>';
@@ -3236,11 +3458,11 @@ class ContractUi {
 
 	}
 
-	protected function getRenewProduct(\product\Product $eProductRenewed, \product\Product $eProductFrom): string {
+	protected function getRenewProduct(ContractProduct $eContractProductRenewed, \product\Product $eProductFrom): string {
 
-		$h = encode($eProductRenewed['name']);
+		$h = ContractProductUi::getName($eContractProductRenewed);
 
-		if($eProductRenewed['id'] !== $eProductFrom['id']) {
+		if($eContractProductRenewed['product']['id'] !== $eProductFrom['id']) {
 			// `<s>` et non util-strikethrough : un nom de produit peut passer à la ligne, et le trait unique du
 			// composant passerait entre les deux lignes.
 			$h .= '<div class="color-muted"><s>'.encode($eProductFrom['name']).'</s></div>';
@@ -3255,7 +3477,7 @@ class ContractUi {
 		$h = '';
 
 		foreach($cSubscriptionDistributionProduct as $eSubscriptionDistributionProduct) {
-			$h .= '<div>'.encode($eSubscriptionDistributionProduct['product']['name']).'&nbsp;<span class="color-muted">×&nbsp;'.\util\TextUi::number($eSubscriptionDistributionProduct['number'], NULL).'</span></div>';
+			$h .= '<div>'.encode($eSubscriptionDistributionProduct['product']['name']).'&nbsp;<span class="color-muted">'.ContractProductUi::getQuantity($eSubscriptionDistributionProduct['product'], $eSubscriptionDistributionProduct['number'], times: TRUE).'</span></div>';
 		}
 
 		return $h;
@@ -3316,7 +3538,7 @@ class ContractUi {
 					// détache en gras des noms en texte, qu'aucun soulignement ne distingue : la couleur des liens
 					// d'un thème d'AMAP peut être celle du texte. Une invitation déclinée n'a plus rien à signer :
 					// son nom reste en texte.
-					$name = encode($eSubscription['customer']->getName());
+					$name = encode($eSubscription->getCustomerNamed($side)->getName());
 
 					if($eSubscription->getRenewedState() === Subscription::RENEWED_DECLINED) {
 						$h .= '<div>'.$name.'</div>';
@@ -3346,8 +3568,12 @@ class ContractUi {
 
 					// Seul un geste prend la tête de la carte sous 768 px (`util-table-stack-action`) : un état
 					// écrit à sa place se lit sous le rang, comme ses autres valeurs.
-					if($remind and $eContract['renewalFull'] and ($eSubscription->assertRemindRenewal() or $eSubscription->assertReinviteRenewal())) {
+					if($remind and $eSubscription['status'] === Subscription::DRAFT and $eSubscription->isCustomerGone()) {
+						$h .= '<div><span class="color-muted">'.s("Ancien adhérent").'</span></div>';
+					} else if($remind and $eContract['renewalFull'] and ($eSubscription->assertRemindRenewal() or $eSubscription->assertReinviteRenewal())) {
 						$h .= '<div><span class="color-muted">'.s("Contrat complet").'</span></div>';
+					} else if($remind and $eSubscription->isRenewalOpen() and $eSubscription->acceptRenewalProduct() === FALSE) {
+						$h .= '<div><span class="color-muted">'.($eSubscription['product']->empty() ? s("Produits désactivés") : s("Produit désactivé")).'</span></div>';
 					} else if($remind and $eSubscription->assertRemindRenewal() and $eSubscription->isInvitedToday() === FALSE) {
 						$h .= '<div class="util-table-stack-action"><a data-ajax="/amap/subscription:doRemindRenewal" post-id="'.$eSubscription['id'].'" class="btn btn-sm btn-outline-primary">'.s("Relancer").'</a></div>';
 					} else if($remind and $eSubscription->assertReinviteRenewal()) {
@@ -3369,7 +3595,7 @@ class ContractUi {
 
 				$h .= '<div class="util-table-row">';
 
-					$h .= '<div>'.encode($eSubscriptionFrom['customer']->getName()).'</div>';
+					$h .= '<div>'.encode($eSubscriptionFrom->getCustomerNamed($side)->getName()).'</div>';
 					$h .= '<div>'.$this->getRenewedFormula($eSubscriptionFrom).'</div>';
 
 					if($membership) {
@@ -3378,11 +3604,15 @@ class ContractUi {
 
 					$h .= '<div><span class="badge badge-info">'.s("Sans réponse").'</span></div>';
 
-					$h .= '<div class="util-table-stack-action">';
-						if($remind and $eContract['renewalFull'] === FALSE) {
-							$h .= '<a href="'.self::urlRenew($eContract, $eContract['duplicatedFrom']).'" class="btn btn-sm btn-outline-primary">'.s("Relancer").'</a>';
-						}
-					$h .= '</div>';
+					if($remind and $eContract['productsDisabled']) {
+						$h .= '<div><span class="color-muted">'.s("Produits désactivés").'</span></div>';
+					} else {
+						$h .= '<div class="util-table-stack-action">';
+							if($remind and $eContract['renewalFull'] === FALSE) {
+								$h .= '<a href="'.self::urlRenew($eContract, $eContract['duplicatedFrom']).'" class="btn btn-sm btn-outline-primary">'.s("Relancer").'</a>';
+							}
+						$h .= '</div>';
+					}
 
 				$h .= '</div>';
 
@@ -3458,12 +3688,12 @@ class ContractUi {
 		];
 
 		// La liste n'a de sens que sur un contrat qui limite ses places. Elle reste lisible tant que
-		// quelqu'un y attend, si le plafond est levé entre-temps.
-		if($eContract['places'] !== NULL or $eContract['waitings'] > 0) {
+		// quelqu'un y attend, si le plafond est levé entre-temps, et finit avec le contrat.
+		if($eContract->hasWaitingList() and ($eContract['places'] !== NULL or $eContract['waitings'] > 0)) {
 			$tabs[] = ['attente', s("Liste d'attente"), $eContract['waitings']];
 		}
 
-		$tabs[] = ['distributions', s("Distributions"), $eContract['cDistribution']->count()];
+		$tabs[] = ['distributions', s("Distributions"), $eContract['cDistribution']->find(fn(Distribution $eDistribution) => $eDistribution->isServedByHolder())->count()];
 		$tabs[] = ['produits', self::getProductsTitle($eContract), $eContract['cContractProduct']->count()];
 		$tabs[] = ['reglages', s("Paramètres"), NULL];
 
@@ -3514,8 +3744,14 @@ class ContractUi {
 		if($eContract['cSubscription']->notEmpty()) {
 
 			// Le titre ne compte pas les adhérents : l'onglet le fait (skill ui, « Une page à onglets
-			// garde en titre le nom de sa rubrique »).
-			$h = \main\DesignUi::getTitle('h2', s("Adhérents"), $enroll ? '<div>'.$this->getEnroll($eContract, $side, 'btn-outline-primary').'</div>' : '');
+			// garde en titre le nom de sa rubrique »). Au téléphone, l'onglet choisi est juste au-dessus et le
+			// titre le redirait : seul le bouton reste.
+			$h = \main\DesignUi::getTitle(
+				'h2',
+				'<span class="hide-sm-down">'.s("Adhérents").'</span>',
+				$enroll ? '<div>'.$this->getEnroll($eContract, $side, 'btn-outline-primary').'</div>' : '',
+				$enroll ? '' : 'hide-sm-down'
+			);
 
 			$h .= $this->getPeriodMonths($eStructure, $eContract);
 
@@ -3525,13 +3761,22 @@ class ContractUi {
 
 		$opened = (in_array($eContract['status'], [Contract::DRAFT, Contract::ARCHIVED], TRUE) === FALSE);
 
+		// Réactiver un produit ne rouvre les souscriptions que si rien d'autre ne les ferme.
+		$disabled = (
+			$opened and
+			$eContract->acceptNewSubscription() and
+			$eContract->getOfferClosed() === SubscriptionLib::REFUSED_PRODUCTS_DISABLED
+		);
+
 		// Les brouillons de reconduction attendent sous le bloc, dans le suivi, qui dit seul ce qui reste
 		// à faire : le bloc constate que personne n'a signé, en util-block-empty, et ne garde que son bouton.
 		if($opened and $eContract['renewalsUnsigned'] > 0) {
 
-			$button = $enroll ? $this->getEnroll($eContract, $side, 'btn-primary') : '';
+			[$text, $button] = $disabled
+				? self::getSubscriptionsDisabled($eContract)
+				: ['', $enroll ? $this->getEnroll($eContract, $side, 'btn-primary') : ''];
 
-			return \main\DesignUi::getBlockEmpty(s("Aucun adhérent n'a encore signé ce contrat"), buttons: $button).$this->getSubscriptionsDates($eContract, $side).$this->getRenewed($eContract, $side);
+			return \main\DesignUi::getBlockEmpty(s("Aucun adhérent n'a encore signé ce contrat"), $text, $button).$this->getSubscriptionsDates($eContract, $side).$this->getRenewed($eContract, $side);
 
 		}
 
@@ -3555,7 +3800,7 @@ class ContractUi {
 		if($eContract['status'] === Contract::DRAFT) {
 
 			// Le producteur qui ne fait plus partie de l'AMAP vient seul dans la liste : rien ne reste à
-			// ajouter au brouillon, et « Le producteur peut le publier » serait faux d'un côté comme de
+			// ajouter au brouillon, et une phrase qui invite à le publier serait fausse d'un côté comme de
 			// l'autre.
 			//
 			// Pour les produits, mêmes mots qu'à la marche 5 du tunnel et qu'à l'onglet Produits, qui
@@ -3572,16 +3817,13 @@ class ContractUi {
 
 				$title = s("Ce contrat ne propose aucun produit");
 
-				$text .= s("Un adhérent souscrit à un produit du contrat, il en faut donc au moins un pour le publier.");
-
-				if($compose === FALSE and $side === Contract::PRODUCER) {
-					$text .= ' '.s("Le producteur peut en ajouter un.");
-				}
+				// Qui ne compose pas lit l'état seul : le bouton ne va qu'à qui peut ajouter.
+				$text .= s("Il faut au moins un produit pour publier le contrat.");
 
 				if($compose) {
 					$buttons = '<a href="'.ContractProductUi::urlCreate($eContract, $side).'" class="btn btn-primary">'.s("Ajouter un produit au contrat").'</a>';
 				} else if($side === Contract::AMAP) {
-					$buttons = self::getProductsAwaited($eContract);
+					$buttons = self::getProductsAwaited($eContract['producer']);
 				}
 
 			} else if($refusals !== []) {
@@ -3589,9 +3831,11 @@ class ContractUi {
 				$title = s("Vous ne pouvez pas encore publier ce contrat");
 				$text = self::getPublishRefusal($eContract, $refusals[0], period: FALSE);
 
-				if($held) {
-					$buttons = self::getPublishRefusalButton($eContract, $refusals[0], $side);
+				if($held === FALSE) {
+					return self::getBlockTodo($title, $text);
 				}
+
+				$buttons = self::getPublishRefusalButton($eContract, $refusals[0], $side);
 
 			} else {
 
@@ -3607,9 +3851,10 @@ class ContractUi {
 						$text .= s("Le producteur peut le publier pour ouvrir les souscriptions.");
 					}
 				} else {
+					// Qui ne publie pas lit le titre seul, sans phrase qui nomme qui le pourrait.
 					$text .= ($publish
 						? s("Publiez-le pour ouvrir les souscriptions.").' '.s("Tant qu'il est en brouillon, vous pouvez le modifier ou le supprimer.")
-						: s("Le producteur peut le publier pour ouvrir les souscriptions, et le modifier ou le supprimer tant qu'il est en brouillon."));
+						: '');
 				}
 
 			}
@@ -3617,25 +3862,47 @@ class ContractUi {
 		} else if($eContract['status'] === Contract::ARCHIVED) {
 			$title = s("Ce contrat est archivé");
 			$text = s("Personne ne peut rouvrir un contrat archivé.");
+		} else if($disabled) {
+			$title = s("Aucune souscription pour l'instant");
+			[$text, $buttons] = self::getSubscriptionsDisabled($eContract);
 		} else {
 
-			$title = s("Aucune souscription pour l'instant");
+			// Un contrat que plus aucun adhérent ne peut prendre ne s'annonce pas, même quand le producteur
+			// inscrit encore dans son délai de gestion : le badge de la fiche dit pourquoi.
+			$announce = $eContract->isOpenToCustomers();
 
-			$text .= ($enroll
-				? s("Vous pouvez inscrire un adhérent qui n'a pas de compte.")
-				: s("Le producteur peut inscrire un adhérent qui n'a pas de compte."));
-			// Seule la copie d'un contrat s'annonce, à ceux qui avaient signé l'original, et la date ne
+			$title = ($announce or $enroll) ? s("Aucune souscription pour l'instant") : s("Aucune souscription");
+
+			// Écrire à tous les adhérents revient à l'AMAP, à qui en a le droit.
+			$write = ($announce and $side === Contract::AMAP and $eStructure->canCommunication());
+
+			// L'inscription ne se dit qu'à qui peut la faire, avec son bouton : l'autre lecteur lit l'état.
+			$sentences = $enroll ? [s("Vous pouvez inscrire un adhérent qui n'a pas de compte.")] : [];
+
+			// Seule la suite d'un contrat s'annonce, à ceux qui avaient signé l'original, et la date ne
 			// s'écrit qu'avec au moins un destinataire (`ContractLib::notifyContinuation()`).
-			if($eContract['continuationEmailedAt'] !== NULL) {
-				$text .= ' '.s("Les adhérents du contrat précédent qui ont un compte ont reçu un e-mail qui annonce ce contrat.");
-			} else if($eContract['duplicatedFrom']->notEmpty()) {
-				$text .= ' '.s("Aucun adhérent du contrat précédent n'a reçu d'e-mail qui annonce ce contrat.");
-			} else {
-				$text .= ' '.s("Aucun e-mail n'annonce son ouverture aux adhérents, pensez à les prévenir.");
+			if($announce) {
+
+				if($eContract['continuationEmailedAt'] !== NULL) {
+					$sentences[] = s("Les adhérents du contrat précédent qui ont un compte ont reçu un e-mail qui annonce ce contrat.");
+				} else if($eContract->isContinuation()) {
+					$sentences[] = s("Aucun adhérent du contrat précédent n'a reçu d'e-mail qui annonce ce contrat.");
+				} else {
+					$sentences[] = $write
+						? s("Aucun e-mail n'annonce ce contrat aux adhérents.")
+						: s("Aucun e-mail n'annonce ce contrat aux adhérents, le bureau de l'AMAP peut leur écrire.");
+				}
+
 			}
+
+			$text = implode(' ', $sentences);
 
 			if($enroll) {
 				$buttons = $this->getEnroll($eContract, $side, 'btn-primary');
+			}
+
+			if($write and $eContract->isContinuation() === FALSE) {
+				$buttons .= ' <a href="'.CampaignUi::urlMembers($eStructure).'" class="btn btn-outline-primary">'.\Asset::icon('envelope').' '.s("Écrire aux adhérents").'</a>';
 			}
 
 		}
@@ -3653,10 +3920,21 @@ class ContractUi {
 	}
 
 	/**
+	 * La phrase et le bouton du bloc vide de l'onglet Adhérents quand tous les produits sont désactivés :
+	 * personne ne peut souscrire, donc ni inscription ni annonce du contrat.
+	 */
+	private static function getSubscriptionsDisabled(Contract $eContract): array {
+
+		return [
+			self::getProductsDisabledText($eContract, s("Réactivez-en un pour rouvrir les souscriptions.")),
+			$eContract['producer']['producer']->canManage() ? self::getProductsDisabledButton($eContract) : ''
+		];
+
+	}
+
+	/**
 	 * Les dates de la saison sous le bloc vide de l'onglet Adhérents, que la grille aurait portées en
-	 * colonnes : le calendrier et la liste du téléphone de l'onglet Distributions
-	 * (`SubscriptionDistributionLib::fillPeriodDates()`). La liste part de la prochaine date, aucun
-	 * onglet de date ne la précédant ici.
+	 * colonnes : le calendrier de l'onglet Distributions (`SubscriptionDistributionLib::fillPeriodDates()`).
 	 */
 	protected function getSubscriptionsDates(Contract $eContract, string $side): string {
 
@@ -3666,18 +3944,18 @@ class ContractUi {
 
 		\Asset::css('amap', 'distribution.css');
 
-		return self::getDistributionsCalendar($eContract['producer'], $eContract, $side).self::getDistributionsList($eContract['producer'], $eContract, $side, s("Distributions à venir"), '');
+		return self::getDistributionsCalendar($eContract['producer'], $eContract, $side);
 
 	}
 
 	/**
 	 * Ce que le collectif lit à la place du bouton « Ajouter un produit au contrat », que seul le
-	 * producteur passe : la ferme qui pose les produits, nommée par sa pastille comme dans la liste
-	 * des producteurs.
+	 * producteur passe, et avant de créer le contrat : la ferme qui pose les produits, nommée par sa
+	 * pastille comme dans la liste des producteurs.
 	 */
-	public static function getProductsAwaited(Contract $eContract): string {
+	public static function getProductsAwaited(Producer $eProducer): string {
 
-		$eStructureProducer = $eContract['producer']['producer'];
+		$eStructureProducer = $eProducer['producer'];
 
 		$h = '<div class="amap-products-awaited">';
 			$h .= ProducerUi::getLogo($eStructureProducer);
@@ -3715,14 +3993,21 @@ class ContractUi {
 	/**
 	 * La frise des mois de la saison, celle du cahier de caisse (`accounting/cash/ui/Cash.u.php`,
 	 * `getMonth()`) : l'état en couleur, et en valeur les paniers du mois, ou son montant à l'euro pour
-	 * une commande par date, dont les produits ne s'additionnent pas. Un mois sans date est un
-	 * `span` à tiret en `util-timeline-none`, il n'y a rien à y ouvrir ; un mois à venir garde ses
-	 * paniers à la couleur du texte (`util-timeline-upcoming`), c'est une donnée et non une case vide.
+	 * une commande par date ou des paniers d'unités différentes, qui ne s'additionnent pas. Un mois
+	 * sans date est un `span` à tiret en `util-timeline-none`, il n'y a rien à y ouvrir ; un mois à venir
+	 * garde ses paniers à la couleur du texte (`util-timeline-upcoming`), c'est une donnée et non une
+	 * case vide. Ce que comptent les cases se dit une fois, au-dessus.
 	 * Les liens gardent la structure de l'écran, pour que le collectif reste chez lui.
 	 */
 	protected function getPeriodMonths(\structure\Structure $eStructure, Contract $eContract): string {
 
-		$h = '<div class="util-timeline mb-2">';
+		$cProduct = $eContract['cSubscription']->getColumnCollection('product');
+
+		// Des paniers s'additionnent sur tous les mois ou sur aucun : leurs unités sont celles du contrat.
+		$counted = ($eContract['profile'] === Contract::SEASON_BASKET and ContractProductUi::getTotalQuantity($cProduct, 1.0) !== '');
+
+		$h = '<div class="util-annotation mb-1">'.($counted ? s("Paniers par mois") : s("Montant par mois")).'</div>';
+		$h .= '<div class="util-timeline mb-2">';
 
 			foreach($eContract['periodMonths'] as $month => $monthData) {
 
@@ -3742,10 +4027,7 @@ class ContractUi {
 
 				$h .= '<a href="'.self::urlContract($eStructure, $eContract).'?month='.$month.'" class="util-timeline-month '.$state.$selected.'">';
 					$h .= '<small>'.$name.'</small>';
-					$h .= '<b>'.match($eContract['profile']) {
-						Contract::SEASON_BASKET => \util\TextUi::number($monthData['baskets'], NULL),
-						Contract::ORDER_BY_DATE => \util\TextUi::money($monthData['amount'], precision: 0)
-					}.'</b>';
+					$h .= '<b>'.($counted ? ContractProductUi::getTotalQuantity($cProduct, $monthData['baskets']) : \util\TextUi::money($monthData['amount'], precision: 0)).'</b>';
 				$h .= '</a>';
 
 			}
@@ -3759,9 +4041,11 @@ class ContractUi {
 	/**
 	 * Le mois choisi en grille : une rangée par souscription, une colonne par date du mois.
 	 *
-	 * Une date prise porte une coche, ou la quantité quand elle n'est pas 1, report reçu compris ; une
-	 * absence porte l'icône des absences de la fiche adhérent, atténuée. Un brouillon n'engage rien et
-	 * ne coche donc rien, son badge dit pourquoi. La date qui vient remplit sa pastille.
+	 * Une date passée où l'adhérent a reçu son panier porte une coche, suivie de la quantité quand elle
+	 * n'est pas 1, report reçu compris ; une date à venir porte la quantité attendue ; une date de sa
+	 * souscription qui ne lui en sert aucun, une absence ou un panier reporté ailleurs, porte l'icône des
+	 * absences de la fiche adhérent, atténuée. Un brouillon n'engage rien et ne coche donc rien, son badge
+	 * dit pourquoi. La date qui vient remplit sa pastille.
 	 *
 	 * Le montant d'une rangée est ce que le mois facture à l'adhérent
 	 * (`SubscriptionDistributionLib::fillSubscriptionsMonth()`). La grille n'a pas de pied : les
@@ -3835,7 +4119,7 @@ class ContractUi {
 					$h .= '<div class="util-table-row">';
 
 						$h .= '<div>';
-							$name = '<b>'.encode($eSubscription['customer']->getName()).'</b>';
+							$name = '<b>'.encode($eSubscription->getCustomerNamed($side)->getName()).'</b>';
 							$url = match($side) {
 								Contract::PRODUCER => SubscriptionUi::url($eStructureProducer, $eSubscription),
 								Contract::AMAP => SubscriptionUi::urlCollective($eSubscription)
@@ -3860,6 +4144,10 @@ class ContractUi {
 							if($eSubscription['status'] === Subscription::DRAFT and $eSubscription->acceptSignPlaces() === FALSE) {
 								$h .= '<div class="util-annotation color-danger">'.SubscriptionUi::getSignPlacesShort($eSubscription).'</div>';
 							}
+							// De même celui d'un produit désactivé (`Subscription::acceptSignProducts()`).
+							if($eSubscription['status'] === Subscription::DRAFT and $eSubscription->acceptSignProducts() === FALSE) {
+								$h .= '<div class="util-annotation color-danger">'.p("Produit désactivé", "Produits désactivés", $eSubscription['cProductDisabledForSign']->count()).'</div>';
+							}
 						$h .= '</div>';
 
 						if($points) {
@@ -3867,7 +4155,7 @@ class ContractUi {
 						}
 
 						foreach($cDistribution as $eDistribution) {
-							$h .= self::getPeriodCell($eSubscription, $eDistribution, $eDistribution->is($eContract['eDistributionNext']));
+							$h .= self::getPeriodCell($eSubscription, $eDistribution, $eContract['eDistributionNext']);
 						}
 
 						$h .= '<div class="text-end util-table-dates-amount" data-unit="€">'.(($eSubscription['amountMonthShown'] === NULL) ? '' : \util\TextUi::number($eSubscription['amountMonthShown'], 2)).'</div>';
@@ -3888,25 +4176,39 @@ class ContractUi {
 
 	}
 
-	protected static function getPeriodCell(Subscription $eSubscription, Distribution $eDistribution, bool $next): string {
+	protected static function getPeriodCell(Subscription $eSubscription, Distribution $eDistribution, Distribution $eDistributionNext): string {
 
 		if($eSubscription->isEngaged() === FALSE) {
 			return '<div></div>';
 		}
 
+		$quantity = $eSubscription['quantitiesServed'][$eDistribution['id']];
+
+		// Une date que l'adhérent garde sur une commande par date peut n'avoir rien de commandé : elle le
+		// sert, et sa case reste vide.
 		$eSubscriptionDistribution = $eSubscription['cSubscriptionDistribution']->get($eDistribution['id'], new SubscriptionDistribution());
-		$received = $eSubscription['received'][$eDistribution['id']];
-
-		// Un panier déduit n'est servi ni à sa date ni à celle qui devait l'accueillir : sa case est
-		// celle d'une absence.
-		$absent = ($eSubscriptionDistribution->notEmpty() and in_array($eSubscriptionDistribution['status'], [SubscriptionDistribution::ABSENT, SubscriptionDistribution::DEDUCTED], TRUE));
-		$kept = ($eSubscriptionDistribution->notEmpty() and $eSubscriptionDistribution['status'] === SubscriptionDistribution::KEPT);
-
-		$quantity = ($kept ? $eSubscriptionDistribution['quantity'] : 0.0) + $received;
+		$missed = ($eSubscriptionDistribution->notEmpty() and $eSubscriptionDistribution->getDistributionServed()->is($eDistribution) === FALSE);
 
 		if($quantity > 0) {
-			$content = ($received > 0 or (float)$quantity !== 1.0) ? '<b>'.\util\TextUi::number($quantity, NULL).'</b>' : \Asset::icon('check2');
-		} else if($absent) {
+
+			// Une commande par date ne se reporte pas (`DistributionHolderLib::postponeDelivery()`) : ses
+			// produits sont ceux de sa date.
+			$cProduct = $eSubscription['product']->notEmpty()
+				? new \Collection([$eSubscription['product']])
+				: $eSubscriptionDistribution['cSubscriptionDistributionProduct']->getColumnCollection('product');
+
+			// Des produits d'unités différentes n'ont pas de somme : la case dit seulement qu'elle sert.
+			$total = ContractProductUi::getTotalQuantity($cProduct, $quantity);
+
+			$delivered = ($eDistributionNext->empty() or $eDistribution['shopDate']['deliveryDate'] < $eDistributionNext['shopDate']['deliveryDate']);
+
+			if($delivered) {
+				$content = \Asset::icon('check2').(($total !== '' and ($eSubscription['received'][$eDistribution['id']] > 0 or $quantity !== 1.0)) ? ' <b>'.$total.'</b>' : '');
+			} else {
+				$content = ($total === '') ? \Asset::icon('basket') : '<b>'.$total.'</b>';
+			}
+
+		} else if($missed) {
 			$content = '<span class="color-muted">'.\Asset::icon('calendar-x').'</span>';
 		} else {
 			$content = '';
@@ -3914,7 +4216,7 @@ class ContractUi {
 
 		$day = (int)substr($eDistribution['shopDate']['deliveryDate'], 8, 2);
 
-		return '<div class="text-center'.($next ? ' util-table-dates-next' : '').'" data-label="'.$day.'">'.$content.'</div>';
+		return '<div class="text-center'.($eDistribution->is($eDistributionNext) ? ' util-table-dates-next' : '').'" data-label="'.$day.'">'.$content.'</div>';
 
 	}
 
@@ -3924,7 +4226,8 @@ class ContractUi {
 	 * L'onglet Distributions : le calendrier de la saison, puis les dates à venir. L'onglet compte les
 	 * distributions et les montre d'abord, quand l'écran des distributions du producteur
 	 * (`DistributionUi::getHeld()`) met en tête la date de la semaine (arbitrage de
-	 * calendrier-contrat, 18/10). Au téléphone, une liste remplace le calendrier.
+	 * calendrier-contrat, 18/10). Au téléphone, les dates à venir passent devant le calendrier, dont la
+	 * saison entière fait plusieurs écrans (`amap-contract-dates`).
 	 * Ce que chaque bloc range se prépare dans `SubscriptionDistributionLib::fillPeriodCalendar()`.
 	 *
 	 * Chez le producteur, les dates à venir sont des onglets, comme sur l'écran des distributions du
@@ -3936,11 +4239,10 @@ class ContractUi {
 	 * (`DistributionUi::getSheetOpen()`) : la fiche lit les ventes de la structure productrice, que le
 	 * collectif n'ouvre pas.
 	 *
-	 * Une date que le contrat a perdue garde son jour en contour, comme une date annulée au calendrier
-	 * du bureau, et sa ligne barrée dit qui l'a retirée (`getSalesWithdrawn()`), son onglet barré chez
-	 * le producteur : le calendrier n'a pas de légende. Une date sans fiche, sous le calendrier
-	 * (`getDistributionItem()`), dit aussi ses absents et ses reports reçus ; au téléphone, la liste
-	 * les porte déjà.
+	 * Une date que le contrat a perdue garde son jour, barré comme une date annulée au calendrier du
+	 * bureau, et celle dont la livraison est reportée, en contour. Leur ligne barrée dit pourquoi
+	 * (`getSalesWithdrawn()`), leur onglet barré chez le producteur : le calendrier n'a pas de légende. Une date sans fiche (`getDistributionRow()`) dit
+	 * aussi ses absents et ses reports reçus.
 	 *
 	 * Aucun geste de date ici : déplacer ou annuler une distribution revient au bureau de l'AMAP
 	 * (`Distribution::canWrite()`), et créer les ventes se fait sur la fiche.
@@ -3952,35 +4254,39 @@ class ContractUi {
 		}
 
 		if($eContract['cDistribution']->empty()) {
-			return self::getHeldEmpty($eContract['producer'], $side);
+			return self::getHeldEmpty($eContract, $side);
 		}
 
 		\Asset::css('amap', 'distribution.css');
 
-		$h = self::getDistributionsCalendar($eProducer, $eContract, $side);
+		$h = '<div class="amap-contract-dates">';
 
-		if($side === Contract::PRODUCER) {
+			$h .= self::getDistributionsCalendar($eProducer, $eContract, $side);
+			$h .= ($side === Contract::PRODUCER) ? self::getDistributionsComing($eProducer, $eContract) : self::getDistributionsNext($eProducer, $eContract, $side);
 
-			$h .= self::getDistributionsComing($eProducer, $eContract);
+		$h .= '</div>';
 
-		} else if($eContract['cDistributionComing']->notEmpty()) {
+		return $h;
 
-			$items = '';
+	}
 
-			foreach($eContract['cDistributionComing'] as $eDistribution) {
-				$items .= self::getDistributionItem($eProducer, $eContract, $side, $eDistribution);
-			}
+	/** Les prochaines dates côté collectif, un rang chacune : aucune n'a de fiche ici, sa ligne mène à sa feuille. */
+	protected static function getDistributionsNext(Producer $eProducer, Contract $eContract, string $side): string {
 
-			$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', 'plain', class: 'hide-xs-down mb-4');
-
+		if($eContract['cDistributionComing']->empty()) {
+			return '';
 		}
 
-		// L'état des ventes ne se dit qu'une fois, en tête de la liste du téléphone : d'une date à la
-		// suivante, il ne change que de jour.
-		$title = $eContract['nextHeld'] ? s("Distributions suivantes") : s("Distributions à venir");
-		$sales = $eContract['eDistributionSales']->empty() ? '' : self::getSalesState($eContract['eDistributionSales']);
+		$rows = '';
 
-		$h .= self::getDistributionsList($eProducer, $eContract, $side, $title, $sales);
+		foreach($eContract['cDistributionComing'] as $eDistribution) {
+			$rows .= self::getDistributionRow($eProducer, $eContract, $side, $eDistribution);
+		}
+
+		$h = '<div class="amap-contract-dates-coming mb-2">';
+			$h .= \main\DesignUi::getTitle('h3', s("À venir"));
+			$h .= \main\DesignUi::getRows($rows);
+		$h .= '</div>';
 
 		return $h;
 
@@ -3988,30 +4294,9 @@ class ContractUi {
 
 	protected static function getDistributionsCalendar(Producer $eProducer, Contract $eContract, string $side): string {
 
-		$h = '<div class="hide-xs-down">';
+		$h = '<div>';
 			$h .= '<h3>'.s("Calendrier du contrat").'</h3>';
 			$h .= \main\DesignUi::getCalendarSheets($eContract['calendar'], fn(int $day, Distribution $eDistribution) => self::getDistributionDay($eProducer, $eContract, $side, $eDistribution), spaced: TRUE);
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/** Au téléphone, un jour du calendrier ne fait pas la largeur d'un doigt : les dates à venir s'y lisent en liste. */
-	protected static function getDistributionsList(Producer $eProducer, Contract $eContract, string $side, string $title, string $sales): string {
-
-		if($eContract['cDistributionFollowing']->empty()) {
-			return '';
-		}
-
-		$rows = '';
-
-		foreach($eContract['cDistributionFollowing'] as $eDistribution) {
-			$rows .= self::getDistributionRow($eProducer, $eContract, $side, $eDistribution);
-		}
-
-		$h = '<div class="hide-sm-up">';
-			$h .= DistributionUi::getDeckGroup($title, $sales, $eContract['cDistributionFollowing']->count(), $rows, TRUE);
 		$h .= '</div>';
 
 		return $h;
@@ -4021,8 +4306,7 @@ class ContractUi {
 	/**
 	 * Les dates à venir chez le producteur, en onglets : la date ouverte, puis les
 	 * `DistributionLib::COMING` qui la suivent. Le panneau d'une date qui s'ouvre porte sa fiche, celui
-	 * d'une autre sa ligne, jour et ce qui le distingue. Au téléphone, seul paraît le panneau ouvert,
-	 * et seulement s'il porte une fiche : sa ligne redirait la première de la liste qui suit.
+	 * d'une autre sa ligne, jour et ce qui le distingue.
 	 */
 	protected static function getDistributionsComing(Producer $eProducer, Contract $eContract): string {
 
@@ -4034,7 +4318,11 @@ class ContractUi {
 
 		$cDistribution->appendCollection($eContract['cDistributionComing']);
 
-		if($cDistribution->empty()) {
+		// Sans fiche à ouvrir ni rien à signaler, les onglets ne rediraient que des jours du calendrier.
+		if(
+			$eContract['cDistributionDeck']->empty() and
+			$cDistribution->contains(fn(Distribution $eDistribution) => self::getDistributionParts($eContract, $eDistribution) !== [DistributionUi::getDistributionTitle($eDistribution), '']) === FALSE
+		) {
 			return '';
 		}
 
@@ -4047,17 +4335,17 @@ class ContractUi {
 			if($eContract['cDistributionDeck']->offsetExists($eDistribution['id'])) {
 				$content = new DistributionUi()->getHeldDeck($eProducer, $eContract['cDistributionDeck'][$eDistribution['id']], $eContract);
 			} else {
-				$content = \main\DesignUi::getRecord('<ul class="util-record-list">'.self::getDistributionItem($eProducer, $eContract, Contract::PRODUCER, $eDistribution).'</ul>', 'plain', class: 'hide-xs-down');
+				$content = \main\DesignUi::getRows(self::getDistributionRow($eProducer, $eContract, Contract::PRODUCER, $eDistribution));
 			}
 
-			$tabs .= DistributionUi::getComingTab($eDistribution, $selected, $eDistribution['withdrawn']);
+			$tabs .= DistributionUi::getComingTab($eDistribution, $selected, self::isDistributionOut($eDistribution));
 			$panels .= DistributionUi::getComingPanel($eDistribution, $selected, $content);
 
 			$selected = FALSE;
 
 		}
 
-		return '<div id="'.self::getDistributionsComingId().'">'.DistributionUi::getComing($tabs, $panels, FALSE).'</div>';
+		return '<div id="'.self::getDistributionsComingId().'" class="amap-contract-dates-coming">'.DistributionUi::getComing($tabs, $panels).'</div>';
 
 	}
 
@@ -4070,19 +4358,23 @@ class ContractUi {
 	 * L'onglet Distributions rouvert sur une date, que les onglets prennent pour première
 	 * (`SubscriptionDistributionLib::fillPeriodCalendar()`), et mené à eux.
 	 */
-	public static function urlDistributionDate(Producer $eProducer, Contract $eContract, Distribution $eDistribution): string {
-		return self::urlContract($eProducer['producer'], $eContract, 'distributions').'?date='.$eDistribution['id'].'#'.self::getDistributionsComingId();
+	public static function urlDistributionDate(Producer $eProducer, Contract $eContract, Distribution $eDistribution, string $success = ''): string {
+		return self::urlContract($eProducer['producer'], $eContract, 'distributions').'?date='.$eDistribution['id'].($success === '' ? '' : '&success='.$success).'#'.self::getDistributionsComingId();
 	}
 
 	/**
 	 * Ce qu'ouvre un jour de l'onglet, au calendrier, en liste ou au téléphone : chez le producteur,
-	 * l'onglet rouvert sur sa date quand elle a une fiche ; côté collectif, la feuille de la
-	 * distribution, sous le droit de sa page. `NULL` quand le jour ne s'ouvre pas.
+	 * l'onglet rouvert sur sa date quand elle a une fiche, ou la feuille d'une date passée qu'il a livrée ;
+	 * côté collectif, la feuille de la distribution, sous le droit de sa page. `NULL` quand le jour ne s'ouvre pas.
 	 */
 	protected static function getDistributionOpen(Producer $eProducer, Contract $eContract, string $side, Distribution $eDistribution): ?array {
 
+		$passed = ($eDistribution['shopDate']['deliveryDate'] < \Clock::date() and self::isDistributionOut($eDistribution) === FALSE);
+
 		return match($side) {
-			Contract::PRODUCER => $eDistribution['heldDeck'] ? ['href' => self::urlDistributionDate($eProducer, $eContract, $eDistribution)] : NULL,
+			Contract::PRODUCER => $eDistribution['heldDeck'] ?
+				['href' => self::urlDistributionDate($eProducer, $eContract, $eDistribution)] :
+				($passed ? ['href' => SheetUi::url($eDistribution, $eProducer)] : NULL),
 			Contract::AMAP => DistributionUi::getSheetOpen($eProducer, $eDistribution)
 		};
 
@@ -4094,25 +4386,44 @@ class ContractUi {
 			return NULL;
 		}
 
+		// Annulée puis passée, une date reste annulée.
+		if($eDistribution['withdrawn']) {
+			$state = 'skipped';
+		} else if($eDistribution['isPostponed']) {
+			$state = 'out';
+		} else if($eDistribution['shopDate']['deliveryDate'] < \Clock::date()) {
+			$state = 'muted';
+		} else {
+			$state = 'held';
+		}
+
 		return [
-			'state' => $eDistribution['withdrawn'] ? 'out' : 'held',
+			'state' => $state,
 			'selected' => $eDistribution['selected'],
 			'attributes' => self::getDistributionOpen($eProducer, $eContract, $side, $eDistribution) ?? []
 		];
 
 	}
 
+	/** Une date où le contrat ne sert personne : il l'a perdue, ou le producteur en a reporté la livraison. */
+	private static function isDistributionOut(Distribution $eDistribution): bool {
+		return ($eDistribution['withdrawn'] or $eDistribution['isPostponed']);
+	}
+
 	/**
-	 * Le jour d'une date et ce qui le distingue, que la ligne du téléphone (`getDistributionRow()`) et
-	 * l'item sous le calendrier (`getDistributionItem()`) disent de même : ses absents et ses reports
-	 * reçus, ou pour une date perdue, barrée, ce qui l'a retirée.
+	 * Le jour d'une date et ce qui le distingue : ses absents et ses reports reçus, ou pour une date
+	 * barrée, ce qui l'a retirée ou le jour où sa livraison est reportée.
 	 */
 	protected static function getDistributionParts(Contract $eContract, Distribution $eDistribution): array {
 
 		$title = DistributionUi::getDistributionTitle($eDistribution);
 
 		if($eDistribution['withdrawn']) {
-			return ['<span class="util-strikethrough">'.$title.'</span>', self::getSalesWithdrawn($eContract, $eDistribution)];
+			return ['<span class="util-strikethrough amap-contract-date-struck">'.$title.'</span>', self::getSalesWithdrawn($eContract, $eDistribution)];
+		}
+
+		if($eDistribution['isPostponed']) {
+			return ['<span class="util-strikethrough amap-contract-date-struck">'.$title.'</span>', '<span class="badge badge-canceled badge-dot">'.DistributionUi::getDeliveryPostponed($eDistribution).'</span>'];
 		}
 
 		$moved = DistributionUi::getMovedBadge($eDistribution);
@@ -4121,45 +4432,16 @@ class ContractUi {
 
 	}
 
-	/**
-	 * Une date sous le calendrier, en item : le jour en libellé, qui s'ouvre comme son jour au
-	 * calendrier, et ce qui le distingue en valeur.
-	 */
-	protected static function getDistributionItem(Producer $eProducer, Contract $eContract, string $side, Distribution $eDistribution): string {
-
-		[$day, $more] = self::getDistributionParts($eContract, $eDistribution);
-
-		$open = self::getDistributionOpen($eProducer, $eContract, $side, $eDistribution);
-
-		if($open !== NULL) {
-			$day = '<a '.attrs($open).'>'.$day.'</a>';
-		}
-
-		return \main\DesignUi::getRecordItem($day, $more);
-
-	}
-
-	/**
-	 * La ligne d'une date au téléphone, sur le modèle de celle du bureau (`DistributionUi::getRowName()`).
-	 */
+	/** Une date sous le calendrier : le jour, ce qui le distingue, et le rang s'ouvre comme son jour au calendrier. */
 	protected static function getDistributionRow(Producer $eProducer, Contract $eContract, string $side, Distribution $eDistribution): string {
 
 		[$day, $more] = self::getDistributionParts($eContract, $eDistribution);
 
-		$name = '<span class="util-deck-row-name"><span class="amap-row-split"><span>'.$day.'</span><span>'.$more.'</span></span></span>';
-
 		$open = self::getDistributionOpen($eProducer, $eContract, $side, $eDistribution);
 
-		if($open === NULL) {
-			return '<div class="util-deck-row">'.$name.'</div>';
-		}
-
-		$h = '<a '.attrs($open).' class="util-deck-row">';
-			$h .= $name;
-			$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-		$h .= '</a>';
-
-		return $h;
+		return ($open === NULL)
+			? \main\DesignUi::getRow('div', '<div>'.$day.'</div><div>'.$more.'</div>', 'amap-contract-date')
+			: \main\DesignUi::getRow('a', '<div>'.$day.'</div><div>'.$more.' '.\Asset::icon('chevron-right').'</div>', 'amap-contract-date', $open);
 
 	}
 
@@ -4196,10 +4478,12 @@ class ContractUi {
 
 		if($eDistribution['basketsWithdrawn'] > 0) {
 
-			$h .= ' <span class="color-muted">'.match($eContract['profile']) {
-				Contract::SEASON_BASKET => p("{value} livraison déduite", "{value} livraisons déduites", $eDistribution['basketsWithdrawn'], ['value' => \util\TextUi::number($eDistribution['basketsWithdrawn'], NULL)]),
+			$withdrawn = match($eContract['profile']) {
+				Contract::SEASON_BASKET => self::getBasketsWithdrawn($eContract, $eDistribution['basketsWithdrawn']),
 				Contract::ORDER_BY_DATE => p("{value} commande déduite", "{value} commandes déduites", $eDistribution['basketsWithdrawn'])
-			}.'</span>';
+			};
+
+			$h .= ($withdrawn === '') ? '' : ' <span class="color-muted">'.$withdrawn.'</span>';
 
 		}
 
@@ -4208,23 +4492,21 @@ class ContractUi {
 	}
 
 	/**
-	 * L'état des ventes d'une date (`SaleLib::fillSalesStates()`), aux teintes des états d'une vente :
-	 * livrée, confirmée, brouillon.
+	 * Les paniers déduits d'une date perdue, dans leur unité quand tous les produits du contrat la
+	 * partagent, et rien quand ils ne s'additionnent pas.
 	 */
-	protected static function getSalesState(Distribution $eDistribution): string {
+	protected static function getBasketsWithdrawn(Contract $eContract, float $number): string {
 
-		if($eDistribution['salesState'] === NULL) {
+		$cProduct = $eContract['cSubscription']->getColumnCollection('product');
+		$total = ContractProductUi::getTotalQuantity($cProduct, $number);
+
+		if($total === '') {
 			return '';
 		}
 
-		[$label, $class] = match($eDistribution['salesState']) {
-			SaleLib::SALES_DELIVERED => [s("Livrées"), 'badge-delivered'],
-			SaleLib::SALES_CREATED => [s("Créées"), 'badge-confirmed'],
-			SaleLib::SALES_DUE => [s("À créer"), 'badge-draft'],
-			SaleLib::SALES_SCHEDULED => [s("À créer à partir du {value}", \util\DateUi::textual($eDistribution['salesDueAt'], $eDistribution['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH)), 'badge-draft']
-		};
-
-		return '<span class="badge '.$class.' badge-dot">'.$label.'</span>';
+		return $cProduct->first()['unit']->empty()
+			? p("{value} panier déduit", "{value} paniers déduits", $number, ['value' => $total])
+			: p("{value} déduit", "{value} déduits", $number, ['value' => $total]);
 
 	}
 
@@ -4268,10 +4550,16 @@ class ContractUi {
 
 			if($calendar['months'] === []) {
 
-				$h .= \main\DesignUi::getBlockEmpty(s("Aucune distribution dans cette période"), match($side) {
-					Contract::PRODUCER => s("La dernière distribution que vous livrez a lieu le {date}.", ['date' => \util\DateUi::textual($calendar['last'], \util\DateUi::DATE)]),
-					Contract::AMAP => s("La dernière distribution que le producteur livre a lieu le {date}.", ['date' => \util\DateUi::textual($calendar['last'], \util\DateUi::DATE)])
-				});
+				if($calendar['isUnheld']) {
+					$text = match($side) {
+						Contract::PRODUCER => s("Vous ne livrez aucune des distributions de l'AMAP dans cette période. Choisissez vos dates avant de publier ce contrat."),
+						Contract::AMAP => s("Le producteur ne livre aucune des distributions de l'AMAP dans cette période. Vous pourrez publier le contrat dès qu'il en livrera une.")
+					};
+				} else {
+					$text = s("L'AMAP n'en a pas encore prévu. Vous pouvez déjà préparer le contrat, et le publier quand les distributions seront prévues.");
+				}
+
+				$h .= self::getBlockTodo(s("Aucune distribution dans cette période"), $text, 'mt-1');
 
 			} else {
 
@@ -4301,7 +4589,7 @@ class ContractUi {
 
 		return \main\DesignUi::getBlockEmpty(s("La période de ce contrat n'est pas encore choisie"), match($side) {
 			Contract::PRODUCER => s("Vous la choisirez parmi les distributions que vous livrez, une fois vos dates posées."),
-			Contract::AMAP => s("Elle se choisira sur les distributions que le producteur livre, une fois ses dates posées.")
+			Contract::AMAP => s("Le producteur la choisira parmi les distributions qu'il livre, une fois ses dates posées.")
 		});
 
 	}
@@ -4314,8 +4602,13 @@ class ContractUi {
 	 * (`Producer::canUpdateDates()`) : le producteur qui gère sa structure et le bureau de l'AMAP.
 	 * Sans geste, le bloc n'annonce plus rien à faire.
 	 */
-	protected static function getHeldEmpty(Producer $eProducer, string $side): string {
+	protected static function getHeldEmpty(Contract $eContract, string $side): string {
 
+		if($eContract['distributionsPlanned'] === FALSE) {
+			return self::getBlockTodo(s("Aucune distribution dans cette période"), s("L'AMAP n'en a pas encore prévu."));
+		}
+
+		$eProducer = $eContract['producer'];
 		$designate = $eProducer->assertUpdateDates();
 
 		if($side === Contract::PRODUCER) {
@@ -4352,9 +4645,10 @@ class ContractUi {
 	 * Le producteur et le collectif lisent la même liste, et « Proposer la place » ne paraît qu'à qui
 	 * peut la proposer, tant qu'une place est libre : le bureau choisit à qui, dans l'ordre ou non, et
 	 * le rang laisse voir qu'il a choisi un autre que le premier. Une place proposée dit son échéance à
-	 * la place de la porte.
+	 * la place de la porte. Quand plus personne n'inscrit sur le contrat, un encart en donne la raison et mène au
+	 * réglage qui rouvre la porte.
 	 */
-	public function getWaitings(Contract $eContract, \Collection $cContractWaiting): string {
+	public function getWaitings(\structure\Structure $eStructure, Contract $eContract, \Collection $cContractWaiting): string {
 
 		if($cContractWaiting->empty()) {
 
@@ -4365,13 +4659,30 @@ class ContractUi {
 
 		}
 
+		$h = '';
+
+		if($cContractWaiting->contains(fn(ContractWaiting $eContractWaiting) => $eContractWaiting->canOffer() and $eContractWaiting->isOfferAwaited())) {
+			$h .= $this->getOfferClosed($eStructure, $eContract);
+		}
+
+		// Une place déjà proposée se lit sur son rang : la phrase ne vaut que si toutes sont prises.
+		if(
+			$cContractWaiting->first()->canOffer() and
+			$eContract->getOfferClosed() === NULL and
+			$eContract['placesLeft'] !== NULL and
+			$eContract['placesLeft'] <= 0 and
+			$cContractWaiting->contains(fn(ContractWaiting $eContractWaiting) => $eContractWaiting->isOfferRunning()) === FALSE
+		) {
+			$h .= '<p class="color-muted">'.s("Le contrat est complet. Vous pourrez proposer la prochaine place libre.").'</p>';
+		}
+
 		// Sous 768 px, le tableau se lit en cartes (`util-table-stack`) : à 360 px, l'échéance d'une place
 		// proposée couvrait la date d'inscription sur trois colonnes.
-		$h = '<div class="util-table util-table-even util-table-middle amap-contract-waitings util-table-stack util-list-cards">';
+		$h .= '<div class="util-table util-table-even util-table-middle amap-contract-waitings util-table-stack util-table-stack-compact util-list-cards">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Rang").'</div>';
 				$h .= '<div>'.s("Adhérent").'</div>';
+				$h .= '<div>'.s("Rang").'</div>';
 				$h .= '<div>'.s("Inscrit le").'</div>';
 				$h .= '<div></div>';
 			$h .= '</div>';
@@ -4379,8 +4690,8 @@ class ContractUi {
 			foreach($cContractWaiting as $eContractWaiting) {
 
 				$h .= '<div class="util-table-row">';
-					$h .= '<div data-label="'.s("Rang").'">'.ContractWaitingUi::getRank($eContractWaiting).'</div>';
 					$h .= '<div>'.encode($eContractWaiting['customer']->getName()).'</div>';
+					$h .= '<div data-label="'.s("Rang").'">'.$eContractWaiting['rank'].'</div>';
 					$h .= '<div data-label="'.s("Inscrit le").'">'.\util\DateUi::numeric($eContractWaiting['listedAt'], \util\DateUi::DATE).'</div>';
 					// Seul un geste prend la tête de la carte sous 768 px (`util-table-stack-action`) : l'échéance
 					// d'une place proposée se lit sous le rang, comme ses autres valeurs.
@@ -4394,9 +4705,10 @@ class ContractUi {
 							$h .= '</span>';
 						$h .= '</div>';
 					} else if($eContractWaiting->assertOffer()) {
+						$until = ContractWaitingUi::getDay($eContractWaiting->getUntilOffer());
 						$confirm = ($eContract['placeFreeFrom'] === NULL)
-							? s("Proposer la place à {value} ? Un e-mail l'en prévient, et la place lui reste réservée {days} jours, le temps de souscrire.", ['value' => encode($eContractWaiting['customer']->getName()), 'days' => ContractWaiting::OFFER_DAYS])
-							: s("Proposer à {value} la place libre à partir du {date} ? Un e-mail l'en prévient, et la place lui reste réservée {days} jours, le temps de souscrire.", ['value' => encode($eContractWaiting['customer']->getName()), 'date' => ContractWaitingUi::getDay($eContract['placeFreeFrom']), 'days' => ContractWaiting::OFFER_DAYS]);
+							? s("Proposer la place à {value} ? {value} reçoit un e-mail, et la place lui reste réservée jusqu'au {until}, le temps de souscrire.", ['value' => encode($eContractWaiting['customer']->getName()), 'until' => $until])
+							: s("Proposer à {value} la place libre à partir du {date} ? {value} reçoit un e-mail, et la place lui reste réservée jusqu'au {until}, le temps de souscrire.", ['value' => encode($eContractWaiting['customer']->getName()), 'date' => ContractWaitingUi::getDay($eContract['placeFreeFrom']), 'until' => $until]);
 						$h .= '<div class="text-end util-table-stack-action"><a data-ajax="/amap/contractWaiting:doOffer" post-id="'.$eContractWaiting['id'].'" data-confirm="'.$confirm.'" class="btn btn-sm btn-outline-primary">'.s("Proposer la place").'</a></div>';
 					} else {
 						$h .= '<div></div>';
@@ -4408,6 +4720,47 @@ class ContractUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * La place libre que personne ne peut plus proposer, sa raison et l'onglet du contrat où elle se rouvre.
+	 * Des produits désactivés ne se réactivent que par qui les gère (`Product::canWrite()`) : les autres
+	 * n'ont que la raison.
+	 */
+	protected function getOfferClosed(\structure\Structure $eStructure, Contract $eContract): string {
+
+		$closed = $eContract->getOfferClosed();
+
+		if($closed === NULL) {
+			return '';
+		}
+
+		$manageProducts = $eContract['producer']['producer']->canManage();
+
+		[$text, $gesture, $tab] = match($closed) {
+			SubscriptionLib::REFUSED_SUBSCRIPTION_CLOSED => [
+				p("Une place est libre, mais les souscriptions sont closes depuis le {date}.", "{value} places sont libres, mais les souscriptions sont closes depuis le {date}.", $eContract['placesLeft'], ['date' => \util\DateUi::numeric($eContract['subscriptionEndAt'], \util\DateUi::DATE)]),
+				s("Prolonger les souscriptions"),
+				'reglages'
+			],
+			SubscriptionLib::REFUSED_LATE_DENIED => [
+				p("Une place est libre, mais ce contrat n'accepte pas de souscription après son début.", "{value} places sont libres, mais ce contrat n'accepte pas de souscription après son début.", $eContract['placesLeft']),
+				s("Accepter les souscriptions en cours de contrat"),
+				'reglages'
+			],
+			SubscriptionLib::REFUSED_PRODUCTS_DISABLED => [
+				p("Une place est libre, mais tous les produits de ce contrat sont désactivés.", "{value} places sont libres, mais tous les produits de ce contrat sont désactivés.", $eContract['placesLeft']),
+				$manageProducts ? s("Réactiver un produit") : NULL,
+				'produits'
+			]
+		};
+
+		return \main\DesignUi::getCallout(
+			'todo',
+			'<p>'.$text.'</p>'.
+			(($gesture === NULL) ? '' : '<a href="'.self::urlContract($eStructure, $eContract, $tab).'" class="btn btn-sm btn-outline-primary">'.$gesture.'</a>')
+		);
 
 	}
 
@@ -4469,7 +4822,7 @@ class ContractUi {
 					]
 				},
 				['title' => s("Le règlement"), 'content' => $eContract->assertUpdatePayment()
-					? self::getPaymentModes($form, $eContract, $propertiesPayment, ($eContract['status'] === Contract::DRAFT) ? [] : self::getPaymentSigned())
+					? self::getPaymentModes($form, $eContract, $propertiesPayment, ($eContract['status'] === Contract::DRAFT) ? [] : self::getPaymentSigned()).$this->getWalletLeft($form, $eContract, $side)
 					: $this->getPaymentLocked($eContract)
 				],
 				['title' => s("Le document d'engagement"), 'content' => $form->dynamicGroups($eContract, ['conditions'])],
@@ -4490,16 +4843,19 @@ class ContractUi {
 	 * filigrane. Le script recalcule le jour pendant la saisie (`AmapContract.refreshOrderDelay()`).
 	 * À 0 jour, la ligne dit « le jour même » sans heure : la fermeture tombe au plus tôt de l'heure de
 	 * l'AMAP et du début du créneau (`Contract::getOrderDeadline()`), que le champ ne connait pas.
+	 * À plusieurs jours de distribution, ceux de la fermeture se disent dessous.
 	 */
 	public static function getOrderDelayField(\util\FormUi $form, Contract $eContract): string {
 
 		$eConfiguration = $eContract['eConfiguration'];
-		$weekday = $eContract['orderWeekday'];
+		\Asset::js('amap', 'configuration.js');
+
+		$weekdays = $eContract['orderWeekdays'];
 
 		if($eContract['orderDaysBefore'] === 0) {
 			$label = s("le jour même");
 		} else {
-			$label = self::getOrderDelayLabel($eContract, ($weekday === NULL) ? NULL : lcfirst(\util\DateUi::getDayName($weekday)));
+			$label = self::getOrderDelayLabel($eContract, (count($weekdays) === 1) ? ConfigurationUi::getDays($weekdays, bold: TRUE) : NULL);
 		}
 
 		return $form->inputGroup(
@@ -4507,19 +4863,20 @@ class ContractUi {
 				'min' => 0,
 				'max' => self::getOrderDelayMax($eConfiguration),
 				'placeholder' => $eConfiguration['orderEndDays'],
-				'data-label-weekday' => self::getOrderDelayLabel($eContract, '{day}'),
+				'data-label-info' => ConfigurationUi::getDelayDaysText($eContract['weekdays'], '{days}'),
+				'data-label-weekday' => self::getOrderDelayLabel($eContract, '{days}'),
 				'data-label-empty' => self::getOrderDelayLabel($eContract, NULL),
 				'data-label-same-day' => s("le jour même")
-			] + self::getWeekdayAttributes($eConfiguration)).
+			] + self::getDaysAttributes($eContract)).
 			$form->addon($label)
-		);
+		).ConfigurationUi::getDelayDaysInfo($eContract['weekdays'], $eContract['orderDaysBefore'], 'amap-contract-order-days');
 
 	}
 
 	/** L'addon de la fermeture, sur celui de l'AMAP (`ConfigurationUi::getWindowLabel()`), à l'heure que les dates portent. */
-	protected static function getOrderDelayLabel(Contract $eContract, ?string $day): string {
+	protected static function getOrderDelayLabel(Contract $eContract, ?string $weekdays): string {
 
-		return ConfigurationUi::getWindowLabel($day).' '.$eContract['orderTime'];
+		return ConfigurationUi::getWindowLabel($weekdays).' '.$eContract['orderTime'];
 
 	}
 
@@ -4540,10 +4897,10 @@ class ContractUi {
 		// Une AMAP qui ouvre le jour même ne laisse au contrat que le champ vide, une AMAP qui ouvre la
 		// veille ne lui laisse que 0 (`Contract::orderDelay.beforeStart`).
 		$bounds = match($eConfiguration->getOrderStartDaysBound()) {
-			NULL => s("Le contrat peut fermer plus tôt ou plus tard que l'AMAP, au plus tard au début de la distribution."),
-			0 => s("Les commandes de l'AMAP n'ouvrent que le jour de la distribution, et ce contrat ne peut pas les fermer plus tôt. Laissez le champ vide."),
+			NULL => s("Les commandes du contrat peuvent fermer plus tôt ou plus tard que celles de l'AMAP, au plus tard au début de la distribution."),
+			0 => s("Les commandes de l'AMAP n'ouvrent que le jour de la distribution, celles du contrat ne peuvent pas fermer plus tôt. Laissez le champ vide."),
 			1 => s("Vous pouvez aussi saisir 0, les commandes du contrat ferment alors au début de la distribution."),
-			default => s("Le contrat peut fermer plus tôt ou plus tard que l'AMAP, de {value} à 0 jour avant la distribution. À 0, ses commandes ferment au début de la distribution.", ['value' => self::getOrderDelayMax($eConfiguration)])
+			default => p("Les commandes du contrat peuvent fermer plus tôt ou plus tard que celles de l'AMAP, jusqu'à {value} jour avant la distribution. À 0, elles ferment au début de la distribution.", "Les commandes du contrat peuvent fermer plus tôt ou plus tard que celles de l'AMAP, jusqu'à {value} jours avant la distribution. À 0, elles ferment au début de la distribution.", self::getOrderDelayMax($eConfiguration))
 		};
 
 		return \util\FormUi::info($empty.' '.$bounds);
@@ -4593,15 +4950,13 @@ class ContractUi {
 	 */
 	public static function getSaleDaysField(\util\FormUi $form, Contract $eContract): string {
 
-		$eConfiguration = $eContract['eConfiguration'];
-
 		$attributes = ['min' => 0];
 
-		if($eConfiguration['day'] !== NULL) {
+		if($eContract['weekdays'] !== []) {
 			$attributes += [
-				'data-label-delay' => self::getSaleDaysText($eConfiguration, '{day}', FALSE),
-				'data-label-absences' => self::getSaleDaysText($eConfiguration, '{day}', TRUE)
-			] + self::getWeekdayAttributes($eConfiguration);
+				'data-label-delay' => self::getSaleDaysText($eContract, '{days}', FALSE),
+				'data-label-absences' => self::getSaleDaysText($eContract, '{days}', TRUE)
+			] + self::getDaysAttributes($eContract);
 		}
 
 		return $form->inputGroup(
@@ -4617,43 +4972,29 @@ class ContractUi {
 	 */
 	public static function getSaleDaysInfo(Contract $eContract): string {
 
-		$eConfiguration = $eContract['eConfiguration'];
-
-		if($eConfiguration['day'] === NULL) {
+		if($eContract['weekdays'] === []) {
 			return '';
 		}
 
-		$text = self::getSaleDaysText($eConfiguration, lcfirst(\util\DateUi::getDayName($eContract['saleWeekday'])), $eContract['saleAfterAbsences']);
+		$text = self::getSaleDaysText($eContract, ConfigurationUi::getDays($eContract['saleWeekdays'], bold: TRUE), $eContract['saleAfterAbsences']);
 
 		return \util\FormUi::info($text, id: 'amap-contract-sale-days');
 
 	}
 
-	protected static function getSaleDaysText(Configuration $eConfiguration, string $day, bool $absences): string {
-
-		$values = [
-			'day' => '<b>'.$day.'</b>',
-			'delivery' => lcfirst(\util\DateUi::getDayName(Configuration::WEEKDAYS[$eConfiguration['day']]))
-		];
+	protected static function getSaleDaysText(Contract $eContract, string $days, bool $absences): string {
 
 		return $absences
-			? s("Soit le {day}, au lendemain du dernier jour d'absence, pour une distribution le {delivery}.", $values)
-			: s("Soit le {day}, pour une distribution le {delivery}.", $values);
+			? s("Soit {days}, au lendemain de la date limite des absences, pour une distribution {deliveries}.", ['days' => $days, 'deliveries' => ConfigurationUi::getDays($eContract['weekdays'])])
+			: ConfigurationUi::getDelayDaysText($eContract['weekdays'], $days);
 
 	}
 
-	/** Ce que le script lit pour nommer un jour pendant la saisie d'un délai, comme `configuration.js`. */
-	protected static function getWeekdayAttributes(Configuration $eConfiguration): array {
-
-		$weekdays = [];
-
-		foreach(Configuration::WEEKDAYS as $weekday) {
-			$weekdays[$weekday] = lcfirst(\util\DateUi::getDayName($weekday));
-		}
+	/** Ce que le script lit pour nommer les jours pendant la saisie d'un délai, comme `configuration.js`. */
+	protected static function getDaysAttributes(Contract $eContract): array {
 
 		return [
-			'data-weekday' => ($eConfiguration['day'] === NULL) ? '' : Configuration::WEEKDAYS[$eConfiguration['day']],
-			'data-weekdays' => json_encode($weekdays)
+			'data-days' => json_encode(ConfigurationUi::getDaysByDelay($eContract['weekdays']))
 		];
 
 	}
@@ -4678,7 +5019,7 @@ class ContractUi {
 		$h .= '</dl>';
 
 		if($eContract->acceptUpdatePayment() === FALSE) {
-			$h .= \util\FormUi::info(s("Ce producteur ne fait plus partie de l'AMAP, son règlement ne change plus jusqu'à la fin du contrat."));
+			$h .= \util\FormUi::info(s("Le producteur ne fait plus partie de l'AMAP, le règlement de ce contrat ne change plus jusqu'à sa fin."));
 		}
 
 		return $h;
@@ -4702,6 +5043,29 @@ class ContractUi {
 	}
 
 	/**
+	 * L'argent qui resterait en cagnotte si le contrat se réglait autrement (`WalletLib::getLeftByContract()`),
+	 * montré par `contractPayment.js` quand le mode coché n'est plus la cagnotte.
+	 */
+	protected function getWalletLeft(\util\FormUi $form, Contract $eContract, string $side): string {
+
+		if($eContract['walletLeft'] === []) {
+			return '';
+		}
+
+		['customers' => $customers, 'amount' => $amount] = $eContract['walletLeft'];
+
+		$arguments = ['amount' => \util\TextUi::money($amount)];
+
+		$left = match($side) {
+			Contract::PRODUCER => p("Un adhérent a encore {amount} en cagnotte. Avec un autre mode de règlement, vous pourrez lui rendre cet argent.", "{value} adhérents ont encore {amount} en cagnotte. Avec un autre mode de règlement, vous pourrez leur rendre cet argent.", $customers, $arguments),
+			Contract::AMAP => p("Un adhérent a encore {amount} en cagnotte. Avec un autre mode de règlement, le producteur pourra lui rendre cet argent.", "{value} adhérents ont encore {amount} en cagnotte. Avec un autre mode de règlement, le producteur pourra leur rendre cet argent.", $customers, $arguments)
+		};
+
+		return $form->group(content: '<div class="util-block-info"><p>'.$left.'</p></div>', attributes: ['data-wrapper' => 'walletLeft', 'class' => 'hide'], nested: TRUE);
+
+	}
+
+	/**
 	 * Ce que les dates et les nombres de règlements changent aux souscriptions déjà signées, sous leurs
 	 * libellés sur l'onglet Paramètres d'un contrat publié (planche 3, Q9). Une date changée repose les
 	 * échéances à venir (`SubscriptionPaymentLib::synchronizeByContract()`), un nombre décoché ne
@@ -4712,7 +5076,7 @@ class ContractUi {
 
 		return [
 			'paymentDates' => function(\PropertyDescriber $d) {
-				$d->labelAfter = \util\FormUi::info(s("Changer ou retirer une date recalcule les échéances à venir des souscriptions signées. Une souscription en 3 fois passe en 2 fois si le contrat n'a plus que 2 dates. Une échéance réglée ou passée garde sa date."));
+				$d->labelAfter = \util\FormUi::info(s("Changer ou retirer une date recalcule les échéances à venir des souscriptions signées, sans toucher à celles déjà réglées ou passées."));
 			},
 			'paymentCounts' => function(\PropertyDescriber $d) {
 				$d->labelAfter = \util\FormUi::info(s("L'adhérent choisit en souscrivant. Décocher un nombre ne change aucune souscription signée."));
@@ -4773,14 +5137,18 @@ class ContractUi {
 	/* ------------------------------------------------------------------ les états */
 
 	public static function getStageBadge(Contract $eContract): string {
-		return self::getBadge($eContract->getStageShown());
+
+		$eContract->expects(['placesLeft']);
+
+		return self::getBadge($eContract->getStageShown($eContract['placesLeft'] !== NULL and $eContract['placesLeft'] <= 0));
+
 	}
 
-	protected static function getBadge(string $stage): string {
+	protected static function getBadge(string $stage, string $class = ''): string {
 
 		[$label, $color] = self::getStageTone($stage);
 
-		return '<span class="badge badge-'.$color.'">'.$label.'</span>';
+		return '<span class="badge badge-'.$color.($class === '' ? '' : ' '.$class).'">'.$label.'</span>';
 
 	}
 
@@ -4792,6 +5160,7 @@ class ContractUi {
 			Contract::STAGE_RUNNING => [s("En cours"), 'delivered'],
 			Contract::STAGE_FINISHED => [s("Terminé"), 'expired'],
 			Contract::STAGE_CLOSED => [s("Souscriptions closes"), 'expired'],
+			Contract::STAGE_FULL => [s("Complet"), 'confirmed'],
 			Contract::ARCHIVED => [s("Archivé"), 'canceled']
 		};
 
@@ -4905,7 +5274,7 @@ class ContractUi {
 
 		return match($profile) {
 			Contract::SEASON_BASKET => match($side) {
-				Contract::PRODUCER => s("Vous fixez la quantité qu'il reçoit à chaque distribution."),
+				Contract::PRODUCER => s("Il reçoit la même quantité à chaque distribution, que vous fixez ou qu'il choisit en souscrivant."),
 				Contract::AMAP => s("Il souscrit pour la durée du contrat à l'un des produits du producteur et le reçoit à chaque distribution.")
 			},
 			Contract::ORDER_BY_DATE => match($side) {
@@ -5004,7 +5373,7 @@ class ContractUi {
 	protected static function getPaymentModeLead(string $mode): string {
 
 		return match($mode) {
-			Contract::WALLET => s("L'adhérent la recharge quand il veut, et chaque distribution livrée en retire son montant."),
+			Contract::WALLET => s("L'adhérent la recharge quand il veut, et le montant de chaque distribution livrée y est débité."),
 			Contract::SCHEDULE => s("L'adhérent règle le contrat en échéances, aux dates que vous fixez."),
 			Contract::SALE => s("L'adhérent vous règle chaque distribution, le jour même."),
 			Contract::INVOICE => s("Vous facturez les distributions livrées, chaque mois ou à chaque distribution.")
@@ -5030,8 +5399,8 @@ class ContractUi {
 		$h = '<p class="mb-0">';
 
 			$h .= $eContract['walletOnline']
-				? self::getPaymentWords($eContract, s("Les adhérents règlent leurs échéances par carte ou par chèque."), s("Les adhérents rechargent leur cagnotte par carte ou par chèque."))
-				: self::getPaymentWords($eContract, s("Les adhérents règlent leurs échéances par chèque, le paiement par carte n'est pas ouvert."), s("Les adhérents rechargent leur cagnotte par chèque, la recharge par carte n'est pas ouverte."));
+				? self::getPaymentWords($eContract, s("Les adhérents peuvent régler leurs échéances par carte."), s("Les adhérents peuvent recharger leur cagnotte par carte."))
+				: self::getPaymentWords($eContract, s("Le paiement des échéances par carte n'est pas ouvert."), s("La recharge de la cagnotte par carte n'est pas ouverte."));
 
 			if($eStructureProducer->canManage()) {
 				$h .= ' '.self::getPaymentWords($eContract, self::getPaymentScheduleCardLink($eContract), '<a href="/selling/configuration:updateWallet?id='.$eStructureProducer['id'].'">'.($eContract['walletOnline']
@@ -5079,13 +5448,15 @@ class ContractUi {
 	 * à `build()`, où l'étape `sort` retire la chaîne vide et rend `NULL`. Sans lui, retirer la
 	 * dernière ligne ne posterait rien, et `NULL` voudrait dire « non posté ».
 	 *
-	 * Une liste vide s'ouvre sans ligne, à la différence des postes : le vide est une réponse
-	 * (une seule échéance). Le gabarit vit dans le formulaire, son contenu n'étant pas posté.
+	 * Une liste vide s'ouvre sans ligne, à la différence des postes : un brouillon peut attendre ses
+	 * dates, que la publication exige. Le gabarit vit dans le formulaire, son contenu n'étant pas posté.
 	 *
 	 * Le plafond est celui de l'étape `tooMany`, le nombre de distributions du contrat, que
-	 * `ContractLib::prepareSettings()` pose.
+	 * `ContractLib::prepareSettings()` pose. Sur la marche « La période », il suit les distributions
+	 * cochées, et les dates de « Une échéance par mois » avec lui (`AmapContractPayment.refreshDates()`) :
+	 * les deux boutons restent dans la page quand ils ne servent pas encore.
 	 *
-	 * « Une échéance par mois » remplace les lignes par la première distribution de chaque mois
+	 * « Une échéance par mois » remplace les lignes par la première distribution à venir de chaque mois
 	 * (`ContractLib::getPaymentDatesMonthly()`, posées avec les réglages), que le producteur change
 	 * ensuite à la main (planche 3, Q2). Les dates partent dans `data-dates`, `contractPayment.js` en fait des lignes.
 	 */
@@ -5109,9 +5480,7 @@ class ContractUi {
 
 		// `onrender` et non un appel en fin de fichier : l'onglet arrive par ajax, comme la liste des
 		// postes, et une liste déjà au plafond montrerait sinon un bouton que le serveur refusera.
-		if($eContract['paymentDatesMonthly'] !== []) {
-			$h .= '<a id="amap-contract-payment-monthly" class="btn btn-outline-primary" data-dates="'.encode(implode(',', $eContract['paymentDatesMonthly'])).'">'.\Asset::icon('calendar3').' '.s("Une échéance par mois").'</a> ';
-		}
+		$h .= '<a id="amap-contract-payment-monthly" class="btn btn-outline-primary'.(($eContract['paymentDatesMonthly'] === []) ? ' hide' : '').'" data-today="'.\Clock::date().'" data-dates="'.encode(implode(',', $eContract['paymentDatesMonthly'])).'">'.\Asset::icon('calendar3').' '.s("Une échéance par mois").'</a> ';
 
 		$h .= '<a id="amap-contract-payment-add" onrender="AmapContractPayment.refresh()" class="btn btn-outline-primary" data-limit="'.$eContract['cDistribution']->count().'">'.\Asset::icon('plus-circle').' '.s("Ajouter une échéance").'</a>';
 
@@ -5206,7 +5575,7 @@ class ContractUi {
 			'endAt' => s("Dernière distribution"),
 			'places' => s("Nombre de places"),
 			'subscriptionEndAt' => s("Clôture des souscriptions"),
-			'subscriptionEndClosesOrder' => s("Figer la commande de l'adhérent à la clôture des souscriptions"),
+			'subscriptionEndClosesOrder' => s("Commande figée à la clôture des souscriptions"),
 			'subscriptionDelay' => s("Inscriptions par vous, le bureau ou le référent"),
 			'subscriptionLate' => s("Entrée en cours de contrat"),
 			'distributionsMin' => s("Minimum de distributions"),
@@ -5215,7 +5584,7 @@ class ContractUi {
 			'absence' => s("La livraison d'une absence est"),
 			'absenceDelay' => s("Délai de prévenance"),
 			'changeDelay' => s("Changement de produit sur demande"),
-			'saleDelay' => s("Livraisons à préparer connues"),
+			'saleDelay' => s("Paniers à préparer connus"),
 			'orderDelay' => s("Fermeture des commandes"),
 			'paymentDates' => s("Échéances"),
 			'paymentCounts' => s("Nombres de règlements proposés"),
@@ -5233,6 +5602,10 @@ class ContractUi {
 
 		switch($property) {
 
+			case 'conditions' :
+				$d->after = fn(\util\FormUi $form, Contract $e) => $e['isSigned'] ? \util\FormUi::info(s("Les adhérents qui ont déjà signé restent engagés sur l'ancien texte.")) : '';
+				break;
+
 			case 'description' :
 				$d->attributes = ['data-limit' => Contract::model()->getPropertyRange('description')[1]];
 				break;
@@ -5243,7 +5616,7 @@ class ContractUi {
 
 			case 'subscriptionEndClosesOrder' :
 				$d->field = 'switch';
-				$d->after = \util\FormUi::info(s("Après la clôture, l'adhérent qui a signé ne peut plus modifier sa commande, vous seul la modifiez."));
+				$d->after = \util\FormUi::info(s("Après la clôture, seul le producteur peut modifier la commande d'un adhérent qui a signé."));
 				break;
 
 			case 'subscriptionDelay' :
@@ -5269,7 +5642,7 @@ class ContractUi {
 			// et `AmapContract.refreshAbsences()` le montre de nouveau quand le régime passe en déduction.
 			case 'absencesMin' :
 				$d->group = fn(Contract $e): array => ($e['absence'] === Contract::POSTPONE) ? ['class' => 'hide'] : [];
-				$d->after = \util\FormUi::info(s("Laissé vide, l'adhérent peut retenir toutes les distributions. Égal au maximum, le nombre d'absences est exact."));
+				$d->after = \util\FormUi::info(s("Laissé vide, l'adhérent peut retenir toutes les distributions. Égal au maximum, le nombre d'absences est fixé."));
 				break;
 
 			// ⚠️ Le nombre de distributions n'est pas dans l'intitulé : il se dérive de la période, il
@@ -5320,10 +5693,14 @@ class ContractUi {
 				// `ContractUi::` et non `self::` : `dynamicField()` appelle la fermeture par
 				// `Closure::call()`, qui rebase la portée sur `PropertyDescriber`.
 				$d->field = fn(\util\FormUi $form, Contract $e) => ContractUi::getPaymentDatesField($form, $e);
-				$d->labelAfter = \util\FormUi::info(s("L'adhérent les voit. Une date passée ne bloque aucune distribution."));
+				$d->labelAfter = fn(Contract $e) => (
+					(($e->exists() and $e['status'] !== Contract::DRAFT) ? '' : \util\FormUi::info(s("Il en faut au moins une pour publier le contrat."))).
+					\util\FormUi::info(s("L'adhérent voit ces dates. Une échéance non réglée à sa date ne suspend pas ses distributions."))
+				);
 				// Masquées et non retirées sous un mode sans échéance : le formulaire les reposte telles
 				// quelles, et un retour à un autre mode les retrouve.
-				$d->group = fn(Contract $e) => $e->asksPaymentDates() ? [] : ['class' => 'hide'];
+				// Masquées aussi tant qu'aucune distribution ne peut porter d'échéance : le champ n'offrirait aucun bouton.
+				$d->group = fn(Contract $e) => ($e->asksPaymentDates() and ($e['cDistribution']->notEmpty() or $e['paymentDates'] !== NULL)) ? [] : ['class' => 'hide'];
 				break;
 
 			case 'paymentCounts' :
@@ -5379,7 +5756,15 @@ class ContractUi {
 						$values[$eMethod['id']] = \payment\MethodUi::getName($eMethod);
 					}
 
-					return '<div class="util-filter-options-field" onrender="AmapContractPayment.refreshMode(this.firstParent(\'form\'))">'.$form->checkboxes('paymentMethods[]', $values, $e['paymentMethods'], ['all' => FALSE]).'</div>';
+					$h = '<div class="util-filter-options-field" onrender="AmapContractPayment.refreshMode(this.firstParent(\'form\'))">'.$form->checkboxes('paymentMethods[]', $values, $e['paymentMethods'], ['all' => FALSE]).'</div>';
+
+					// La cagnotte se publie sans moyen de recharge (`Contract::asksPaymentMethods()`), et l'adhérent
+					// ne lit alors nulle part comment la recharger. `contractPayment.js` suit les cases.
+					$none = ($e['paymentMode'] === Contract::WALLET and $e['paymentMethods'] === []);
+
+					$h .= '<div class="util-annotation color-warning amap-contract-payment-methods-none'.($none ? '' : ' hide').'">'.s("Vos adhérents ne sauront pas comment recharger leur cagnotte.").'</div>';
+
+					return $h;
 
 				};
 				$d->label = fn(Contract $e) => ContractUi::getPaymentWords($e, s("Moyens acceptés"), s("Moyens de recharge acceptés"));

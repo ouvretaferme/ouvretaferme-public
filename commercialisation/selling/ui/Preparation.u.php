@@ -36,7 +36,7 @@ class PreparationUi {
 
 			$h .= '<div class="sale-preparing-title">';
 				$h .= '<h4>'.s("Préparation de la commande {position} / {count}", $preparing).'</h4>';
-				$h .= '<a data-ajax="/structure/member:doUpdateSellingPreparing" post-id="'.$eMember['id'].'" class="btn btn-transparent" data-confirm="'.s("Quitte le mode de préparation des commandes ?").'">'.s("Quitter").'  '.\Asset::icon('escape').'</a>';
+				$h .= '<a data-ajax="/structure/member:doUpdateSellingPreparing" post-id="'.$eMember['id'].'" class="btn btn-transparent" data-confirm="'.s("Quitter le mode de préparation des commandes ?").'">'.s("Quitter").'  '.\Asset::icon('escape').'</a>';
 			$h .= '</div>';
 
 			if($eSaleAfter->notEmpty()) {
@@ -71,10 +71,10 @@ class PreparationUi {
 
 			$h .= '<div>';
 				if($eSale['preparationStatus'] === Sale::CONFIRMED) {
-					$h .= '<a data-ajax="/selling/sale:doUpdatePreparedCollection" post-ids="'.$eSale['id'].'" class="btn btn-lg sale-preparation-status-confirmed-button">'.s("Commande préparée").'<div class="sale-preparing-arrow mt-1">'.\Asset::icon('hand-index').'</div></a>';
+					$h .= $this->getPreparedAction($eSale);
 				} else if($preparing['after']->empty() and $preparing['before']->empty()) {
 					$eMember = $eSale['structure']->getMember();
-					$h .= '<a data-ajax="/structure/member:doUpdateSellingPreparing" post-id="'.$eMember['id'].'" class="btn btn-lg btn-success">'.s("Ok, plus de commande à préparer.<br/>Terminer la préparation").'<div class="sale-preparing-arrow mt-1">'.\Asset::icon('stop-fill').'</div></a>';
+					$h .= '<a data-ajax="/structure/member:doUpdateSellingPreparing" post-id="'.$eMember['id'].'" class="btn btn-lg btn-success">'.s("Plus de commande à préparer<br/>Terminer la préparation").'<div class="sale-preparing-arrow mt-1">'.\Asset::icon('stop-fill').'</div></a>';
 				}
 			$h .= '</div>';
 
@@ -114,6 +114,33 @@ class PreparationUi {
 				}
 			$h .= '</div>';
 
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Le geste « Commande préparée », ou la fin des commandes tant que le client peut encore modifier la sienne. */
+	private function getPreparedAction(Sale $eSale): string {
+
+		if($eSale->acceptStatusPrepared()) {
+			return '<a data-ajax="/selling/sale:doUpdatePreparedCollection" post-ids="'.$eSale['id'].'" class="btn btn-lg sale-preparation-status-confirmed-button">'.s("Commande préparée").'<div class="sale-preparing-arrow mt-1">'.\Asset::icon('hand-index').'</div></a>';
+		}
+
+		if(
+			$eSale['shopDate']->empty() or
+			$eSale['shopDate']->acceptSaleUpdatePreparationStatus()
+		) {
+			return '';
+		}
+
+		$h = '<div class="sale-preparing-summary-info">';
+			if($eSale['shopDate']['orderEndAt'] === NULL) {
+				$h .= '<h4>'.s("Commandes ouvertes").'</h4>';
+			} else {
+				$h .= '<h4>'.s("Commandes ouvertes jusqu'au").'</h4>';
+				$h .= '<span>'.\util\DateUi::textual($eSale['shopDate']['orderEndAt'], \util\DateUi::DAY_MONTH).'</span>';
+			}
 		$h .= '</div>';
 
 		return $h;

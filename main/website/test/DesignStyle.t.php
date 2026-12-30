@@ -88,7 +88,8 @@ class DesignStyleTest extends \Test {
 		$this->assertEquals(1, substr_count($h, '</style>'), 'les cinq réglages piégés ensemble ne ferment pas le <style>');
 		$this->assertTrue(str_contains($h, '--primary: #112233;'), 'une couleur refusée retombe sur la valeur en base');
 		$this->assertTrue(str_contains($h, '--linkColor: #445566;'), 'une couleur de lien refusée retombe sur la valeur en base');
-		$this->assertTrue(str_contains($h, 'family=Lato'), 'une police inconnue retombe sur la police en base');
+		$this->assertTrue(str_contains($h, '--customFont: \'Lato\', sans-serif;'), 'une police inconnue retombe sur la police en base');
+		$this->assertTrue(str_contains($h, '/css/font/lato.css'), 'et la page charge la feuille de la police en base');
 
 		$h = $this->render(['customColor' => ['red;}</style>']]);
 		$this->assertTrue(str_contains($h, '--primary: #112233;'), 'une couleur passée en tableau retombe sur la valeur en base');

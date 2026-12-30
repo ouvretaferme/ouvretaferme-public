@@ -5,7 +5,7 @@
 new \pass\PaymentPage()
 	->applyElement(function($data, \pass\Payment $e) {
 
-		if(\pass\PassSetting::isActive($e['structure']) === FALSE) {
+		if(\pass\PassSetting::isProducerActive($e['structure']) === FALSE) {
 			throw new NotExistsAction();
 		}
 

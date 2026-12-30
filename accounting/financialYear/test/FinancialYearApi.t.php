@@ -40,6 +40,10 @@ class FinancialYearApiTest extends \dev\ApiTest {
 
 	private function closeLatestOpenFinancialYear(): void {
 
+		// create() verrouille la structure puis tous ses exercices : le décor suit le même ordre, sans quoi il croise un autre test
+		\structure\Structure::model()->select('id')->whereId($this->eStructure)->option('for-update')->get();
+		FinancialYear::model()->select('id')->option('for-update')->getCollection();
+
 		// Sans build(), qui ne construit pas status, ni ClosingLib::closeFinancialYear(), qui joue écritures, reports et documents quand le cas ne veut que libérer une place d'exercice ouvert.
 		FinancialYear::model()->update(FinancialYearLib::getLastOpen(), ['status' => FinancialYear::CLOSE]);
 
@@ -56,6 +60,40 @@ class FinancialYearApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('max_financial_year_open', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST financialYear']['precondition']['max_financial_year_open'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
+	/** Un second appel, qui a compté les exercices ouverts avant que le premier crée le sien, reçoit le même refus. */
+	public function testCreateRefusedByOpenLimitUnderLock(): void {
+
+		$eFinancialYear = FinancialYearLib::getLastOpen();
+
+		$this->closeLatestOpenFinancialYear();
+		$this->assertEquals(1, FinancialYearLib::getOpenFinancialYears()->count(), 'une place est libre, et le compte est mémoïsé');
+
+		// Sans Lib, qui oublierait le compte mémoïsé : c'est l'exercice que l'autre appel vient de créer
+		FinancialYear::model()->update($eFinancialYear, ['status' => FinancialYear::OPEN]);
+
+		$before = FinancialYear::model()->count();
+
+		$response = $this->callApi('POST', 'financialYear', body: [
+			'taxSystem' => FinancialYear::MICRO_BA,
+			'incomeTax' => NULL,
+			'startDate' => '1910-01-01',
+			'endDate' => '1910-12-31',
+			'legalCategory' => \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL,
+			'gaecFormat' => NULL,
+			'associates' => NULL,
+			'accountingMode' => FinancialYear::CASH_RECEIPTS,
+			'accountingType' => FinancialYear::CASH,
+			'plan' => FinancialYear::AGRICULTURAL,
+		]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('max_financial_year_open', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST financialYear']['precondition']['max_financial_year_open'], $response['body'][0]['message'] ?? NULL);
+		$this->assertEquals($before, FinancialYear::model()->count(), 'aucun exercice créé');
 
 	}
 
@@ -71,9 +109,7 @@ class FinancialYearApiTest extends \dev\ApiTest {
 
 	public function testCreateReadUpdate(): void {
 
-		// taxSystem 'ba-reel-normal' : accountingMode/accountingType sont de toute façon forcés à
-		// 'accounting'/'accrual' par FinancialYear::build() (étapes accountingMode.micro /
-		// accountingType.reelNormal), donc peu importe la valeur envoyée ici.
+		// Le réel normal impose accounting et accrual, les seules valeurs qu'il accepte (`FinancialYearReplacedApi`)
 		$body = [
 			'taxSystem' => 'ba-reel-normal',
 			'incomeTax' => 'is',
@@ -130,14 +166,17 @@ class FinancialYearApiTest extends \dev\ApiTest {
 		];
 
 		$refused = $this->callApi('PUT', 'financialYear/{id}', body: $body + ['taxSystem' => 'ba-reel-simplifie'], get: ['id' => $id]);
-		$this->assertEquals(400, $refused['status'], 'au réel, l\'impôt est demandé');
-		$this->assertEquals('FinancialYear::incomeTax.required', $refused['body'][0]['code'] ?? NULL);
+		$this->assertEquals([400, ['FinancialYear::incomeTax.missing']], [$refused['status'], array_column($refused['body'], 'code')], 'un corps complet nomme l\'impôt, qui se viderait sans être envoyé');
+		$this->assertEquals('ir', $this->callApi('GET', 'financialYear/{id}', get: ['id' => $id])['body']['incomeTax'] ?? NULL, 'et l\'exercice le garde');
+
+		$refused = $this->callApi('PUT', 'financialYear/{id}', body: $body + ['taxSystem' => 'ba-reel-simplifie', 'incomeTax' => NULL], get: ['id' => $id]);
+		$this->assertEquals([400, ['FinancialYear::incomeTax.required']], [$refused['status'], array_column($refused['body'], 'code')], 'au réel, l\'impôt est demandé');
 
 		$refused = $this->callApi('PUT', 'financialYear/{id}', body: $body + ['taxSystem' => 'micro-ba', 'incomeTax' => 'is'], get: ['id' => $id]);
 		$this->assertEquals(400, $refused['status'], 'au micro, l\'impôt est refusé');
 		$this->assertEquals('FinancialYear::incomeTax.micro', $refused['body'][0]['code'] ?? NULL);
 
-		$micro = $this->callApi('PUT', 'financialYear/{id}', body: $body + ['taxSystem' => 'micro-ba'], get: ['id' => $id]);
+		$micro = $this->callApi('PUT', 'financialYear/{id}', body: $body + ['taxSystem' => 'micro-ba', 'incomeTax' => NULL], get: ['id' => $id]);
 		$this->assertEquals(200, $micro['status']);
 		$this->assertTrue(array_key_exists('incomeTax', $micro['body']) and $micro['body']['incomeTax'] === NULL, 'passé au micro, l\'exercice perd son impôt');
 
@@ -204,6 +243,7 @@ class FinancialYearApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $openDownload['status'], 'le fichier d\'un exercice ouvert ne se télécharge pas');
 		$this->assertEquals('no_document', $openDownload['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['GET financialYear/{id}/document']['precondition']['no_document'], $openDownload['body'][0]['message'] ?? NULL);
 
 		// Sans build(), qui ne construit ni status ni closeDate, ni ClosingLib::closeFinancialYear(), qui régénérerait les documents que le cas pose à la main.
 		FinancialYear::model()->update($eFinancialYear, ['status' => FinancialYear::CLOSE, 'closeDate' => \Clock::date()]);
@@ -226,6 +266,7 @@ class FinancialYearApiTest extends \dev\ApiTest {
 		$failed = $this->callApi('GET', 'financialYear/{id}/document', get: ['id' => $eFinancialYear['id'], 'type' => DocumentLib::BOOK]);
 
 		$this->assertEquals(412, $failed['status'], 'un document en échec ne se télécharge pas');
+		$this->assertEquals('no_document', $failed['body'][0]['code'] ?? NULL);
 
 	}
 
@@ -300,6 +341,7 @@ class FinancialYearApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('no_fec', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['GET financialYear/{id}/fec']['precondition']['no_fec'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -608,11 +650,13 @@ class FinancialYearApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $book['status']);
 		$this->assertEquals('no_book', $book['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['GET financialYear/{id}/book']['precondition']['no_book'], $book['body'][0]['message'] ?? NULL);
 
 		$balance = $this->callApi('GET', 'financialYear/{id}/balance', get: ['id' => $eFinancialYear['id']]);
 
 		$this->assertEquals(412, $balance['status']);
 		$this->assertEquals('no_balance', $balance['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['GET financialYear/{id}/balance']['precondition']['no_balance'], $balance['body'][0]['message'] ?? NULL);
 
 	}
 

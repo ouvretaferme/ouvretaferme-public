@@ -22,8 +22,14 @@ div.routine-fertilizer-wrapper-field div.routine-fertilizer-element div.routine-
 	width: 5rem;
 }
 
-.routine-phyto-list {
-	grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
+/* util-table-stack pose ses propres pistes sous 768 px, où chaque produit est une carte : la feuille ne règle que celles
+   du bureau. */
+@media (min-width: 768px) {
+
+	.routine-phyto-list {
+		grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
+	}
+
 }
 
 div.input-group.routine-phyto-dose > select {
@@ -31,21 +37,67 @@ div.input-group.routine-phyto-dose > select {
 	width: auto;
 }
 
-.routine-phyto-usages {
-	grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1fr) auto auto;
+@media (min-width: 768px) {
+
+	.routine-phyto-usages {
+		grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1fr) auto auto;
+	}
+
 }
 
-/* L'unité d'une dose passe à la ligne d'un seul tenant, sans sa valeur : en bloc dans la ligne, elle
-   ne se coupe qu'en dépassant à elle seule la largeur de sa colonne, d'abord après sa barre, chaque
-   morceau étant lui-même un bloc, puis à ses espaces (« L/ », « 100 m² »). Un mot plus large que la
-   colonne (« diffuseurs », 61 px pour 49 à 360 px) se coupe par césure ; la largeur minimale d'un
-   bloc l'ignorant, `overflow-wrap` le retient de sortir de la colonne. */
-.routine-dose-unit,
-.routine-dose-unit > span {
-	display: inline-block;
-	max-width: 100%;
-	hyphens: auto;
-	overflow-wrap: anywhere;
+/* Au téléphone, la culture tient la première rangée, et la cible la seconde, à gauche de sa dose et de son délai, comme
+   dans la liste des produits (catalog.css). Le délai garde la même largeur d'une ligne à l'autre, pour que les deux valeurs
+   s'alignent à droite sous leurs intitulés, et la dose ne prend que la sienne. */
+@media not all and (min-width: 768px) {
+
+	.routine-phyto-usages {
+		--table-stack-columns: minmax(0, 1fr) fit-content(11rem) 5.75rem;
+	}
+
+	.routine-phyto-usages.util-table-stack > .routine-phyto-usages-row {
+		grid-template-columns: var(--table-stack-columns);
+	}
+
+	.routine-phyto-usages.util-table-stack-headed > .routine-phyto-usages-head {
+		display: grid;
+		align-items: end;
+		column-gap: 0;
+		padding: var(--space-xxs) 0;
+	}
+
+	.routine-phyto-usages.util-table-stack-headed > .routine-phyto-usages-head > .routine-phyto-usages-crop {
+		padding: 0 0 0 var(--space-md);
+	}
+
+	.routine-phyto-usages.util-table-stack > .routine-phyto-usages-row > .routine-phyto-usages-crop {
+		grid-column: 1 / -1;
+		grid-row: 1;
+	}
+
+	.routine-phyto-usages.util-table-stack > .routine-phyto-usages-row > .routine-phyto-usages-target {
+		grid-column: 1;
+		grid-row: 2;
+		align-self: start;
+		padding-right: var(--space-xs);
+	}
+
+	.routine-phyto-usages.util-table-stack > :is(.routine-phyto-usages-head, .routine-phyto-usages-row) > .routine-phyto-usages-dose {
+		grid-column: 2;
+		padding: 0 var(--space-xs) 0 0;
+		text-align: right;
+	}
+
+	.routine-phyto-usages.util-table-stack > :is(.routine-phyto-usages-head, .routine-phyto-usages-row) > .routine-phyto-usages-delay {
+		grid-column: 3;
+		padding: 0 var(--space-md) 0 0;
+		text-align: right;
+	}
+
+	.routine-phyto-usages.util-table-stack > .routine-phyto-usages-row > :is(.routine-phyto-usages-dose, .routine-phyto-usages-delay) {
+		grid-row: 2;
+		align-self: start;
+	}
+
 }
 
 @media not all and (min-width: 768px) {
@@ -59,11 +111,8 @@ div.input-group.routine-phyto-dose > select {
 
 @media (max-width: 575px) {
 
-	.routine-phyto-list {
-		grid-template-columns: minmax(0, 1fr) auto auto;
-	}
-
-	#panel-tool-display .util-vignette {
+	/* La seule vignette du matériel, en tête de la fiche : celles des cultures, dans ses doses, restent à gauche du nom. */
+	#panel-tool-display .panel-body > .util-vignette {
 		grid-template-columns: 1fr;
 	}
 

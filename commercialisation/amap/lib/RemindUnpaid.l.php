@@ -18,8 +18,9 @@ class RemindUnpaidLib extends RemindUnpaidCrud {
 	 * Les dates de boutique dont une vente reste à rappeler hors de la fenêtre de sa distribution :
 	 * livrée au rattrapage, après la relance de la distribution ou après ses trente jours. Une ligne
 	 * livrée de ces souscriptions, d'un contrat réglé à la distribution (`getPaymentMode()`), dont la
-	 * vente n'a rien d'encaissé, a changé d'état depuis `$deliveredSince` (`statusAt`, que la livraison
-	 * remet), porte une date tombée au plus tard le `$deliveryUntil` et n'a pas encore sa ligne ici.
+	 * vente doit encore quelque chose hors de la cagnotte (`SaleLib::isOwedOutsideWallet()`), a changé
+	 * d'état depuis `$deliveredSince` (`statusAt`, que la livraison remet), porte une date tombée au
+	 * plus tard le `$deliveryUntil` et n'a pas encore sa ligne ici.
 	 *
 	 * Les souscriptions sont lues par paquets de `SUBSCRIPTIONS_PER_READ` : `subscription` est vide sur
 	 * presque toutes les lignes de `sellingItem`, ce qui fausse les statistiques de MySQL, et sur une
@@ -42,7 +43,7 @@ class RemindUnpaidLib extends RemindUnpaidCrud {
 		$cItem = \selling\Item::model()
 			->select([
 				'shopDate',
-				'sale' => ['paymentStatus', 'priceExcludingVat'],
+				'sale' => ['paymentStatus', 'paymentAmount', 'priceExcludingVat', 'priceIncludingVat'],
 				'subscription' => ['paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']]
 			])
 			->whereSubscription('IN', $subscriptions)
@@ -57,14 +58,20 @@ class RemindUnpaidLib extends RemindUnpaidCrud {
 			->whereIngredientOf(NULL)
 			->whereStatus(\selling\Sale::DELIVERED)
 			->where('NOT '.new RemindUnpaidModel()->whereSale(new \Sql('m1.sale'))->existsSql())
-			->getCollection();
+			->getCollection()
+			->find(fn(\selling\Item $eItem) => SubscriptionLib::getPaymentMode($eItem['subscription'])[0] === Contract::SALE);
+
+		$cSale = new \Collection();
+
+		foreach($cItem as $eItem) {
+			$cSale[$eItem['sale']['id']] = $eItem['sale'];
+		}
+
+		SaleLib::fillSettledBySales($cSale);
 
 		foreach($cItem as $eItem) {
 
-			if(
-				SubscriptionLib::getPaymentMode($eItem['subscription'])[0] === Contract::SALE and
-				SaleLib::isDue($eItem['sale'])
-			) {
+			if(SaleLib::isOwedOutsideWallet($cSale[$eItem['sale']['id']])) {
 				$cShopDate[$eItem['shopDate']['id']] = $eItem['shopDate'];
 			}
 

@@ -3,7 +3,8 @@ namespace payment;
 
 class LinkUi {
 
-	public static function getList(\selling\Sale|\selling\Invoice $eElement): string {
+	// `$isNarrow` tient les liens sur une colonne, là où deux n'ont pas la place
+	public static function getList(\selling\Sale|\selling\Invoice $eElement, bool $isNarrow = FALSE): string {
 
 		if($eElement['cLink']->empty()) {
 			return '';
@@ -12,7 +13,7 @@ class LinkUi {
 		$h = '<h3>';
 			$h .= s("Liens de paiement").'  '.\main\DesignUi::getCounter($eElement['cLink']->count());
 		$h .= '</h3>';
-		$h .= new LinkUi()->showExistingLinks($eElement['cLink']);
+		$h .= new LinkUi()->showExistingLinks($eElement['cLink'], $isNarrow);
 
 		return $h;
 
@@ -37,7 +38,7 @@ class LinkUi {
 		$arguments = [
 			'structureName' => encode($eStructure['name']),
 			'amount' => \util\TextUi::money($eLink['amountIncludingVat']),
-			'name' => encode($name),
+			'name' => $name,
 			'url' => $eLink['url'],
 		];
 
@@ -52,8 +53,7 @@ class LinkUi {
 		];
 
 		$text = \main\MailStructureUi::toText($before)."\n\n";
-		$text .= s("Référence : {name}", $arguments)."\n";
-		$text .= s("Montant : {amount}", $arguments)."\n\n";
+		$text .= \main\MailStructureUi::getItemsText($items)."\n";
 		$text .= s("Lien de paiement :")."\n".$arguments['url']."\n\n";
 		$text .= \main\MailStructureUi::toText($after);
 
@@ -163,6 +163,33 @@ class LinkUi {
 
 	}
 
+	public static function getWalletSecondRefillEmail(Link $eLink, bool $isDebitAutomatic): array {
+
+		$partner = self::p('partner')->values[$eLink['partner']];
+
+		$content = '<p>'.s("Bonjour,").'</p>';
+		$content .= '<p>'.s("Votre client a payé deux fois la même recharge de cagnotte par carte bancaire avec {partner}. Les deux paiements ont été crédités sur sa cagnotte.", ['partner' => $partner]).'</p>';
+
+		if($isDebitAutomatic) {
+			$content .= '<p>'.s("Si votre client ne voulait payer qu'une fois, remboursez un des deux paiements depuis votre compte {partner}. La cagnotte de votre client sera débitée du même montant dans l'heure qui suit le remboursement.", ['partner' => $partner]).'</p>';
+		} else {
+			$content .= '<p>'.s("Si votre client ne voulait payer qu'une fois, remboursez un des deux paiements depuis votre compte {partner}. Débitez ensuite la cagnotte de votre client du même montant, en choisissant « {operation} ». Le remboursement seul ne la débite pas.", ['partner' => $partner, 'operation' => WalletUi::getText(Wallet::OUT_PAYMENT)]).'</p>';
+		}
+
+		return \main\MailSoftwareUi::format(
+			s("Recharge de cagnotte payée deux fois par {value}", $eLink['customer']->getName()),
+			$content,
+			facts: [
+				s("Client") => encode($eLink['customer']->getName()),
+				s("Montant de chaque paiement") => \util\TextUi::money($eLink['amountIncludingVat']),
+			],
+			buttonLabel: s("Voir la cagnotte"),
+			buttonUrl: \Lime::getUrl().\selling\CustomerUi::url($eLink['customer']).'?tab=wallet',
+			footer: FALSE
+		);
+
+	}
+
 	public static function getWalletRefillConfirmationEmail(Link $eLink): array {
 
 		$title = s("Confirmation de paiement par carte bancaire");
@@ -184,7 +211,52 @@ class LinkUi {
 
 	}
 
-	public function create(\selling\Invoice|\selling\Sale $eElement, \Collection $cLink, array $partners, bool $sumupReconnect, bool $sumupLinkPayable): \Panel {
+	/**
+	 * Le retour sur un lien qui n'est pas payé (`/paiement`) : l'attente de l'avis du prestataire. L'adresse s'ouvre à
+	 * qui la tient, payé ou non : ni l'objet du lien, ni son montant, ni la structure ne s'y lisent.
+	 */
+	public function getUnpaid(Link $eLink): string {
+
+		$h = '<div class="util-page-public util-stack mt-4">';
+
+			$h .= $this->getPending(
+				$eLink,
+				s("Votre paiement n'est pas encore confirmé"),
+				s("La confirmation peut prendre quelques minutes. Ne retentez pas un paiement pour le moment."),
+				s("Actualisez la page dans quelques minutes et ne retentez pas un paiement pour le moment. Si votre paiement n'est toujours pas confirmé, contactez votre vendeur.")
+			);
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * L'attente de l'avis du prestataire : l'état se relit (`urlStatus`, `PaymentLink.watch()`) jusqu'à ce que l'attente
+	 * finisse, puis la page se recharge. Passé le délai, elle montre `$late` à la place de `$waiting` et relit l'état une dernière fois.
+	 */
+	public function getPending(Link $eLink, string $title, string $waiting, string $late): string {
+
+		$eLink->expects(['urlPublic', 'urlStatus']);
+
+		\Asset::js('payment', 'link.js');
+
+		$h = '<div class="text-center" onrender="PaymentLink.watch(this)" data-url="'.encode($eLink['urlStatus']).'">';
+			$h .= '<h2>'.\Asset::icon('hourglass-split').' '.$title.'</h2>';
+			$h .= '<p data-watch="waiting">'.$waiting.'</p>';
+			$h .= '<div data-watch="late" hidden>';
+				$h .= '<p>'.$late.'</p>';
+				$h .= '<a href="'.encode($eLink['urlPublic']).'" class="btn btn-outline-primary">'.s("Actualiser la page").'</a>';
+			$h .= '</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	// `$origin`, `pass` depuis la fiche d'un abonnement, où le lien créé ramène
+	public function create(\selling\Invoice|\selling\Sale $eElement, \Collection $cLink, array $partners, bool $sumupReconnect, bool $sumupLinkPayable, ?string $origin = NULL): \Panel {
 
 		if($eElement instanceof \selling\Invoice) {
 			$source = Link::INVOICE;
@@ -194,7 +266,11 @@ class LinkUi {
 			throw new \UnsupportedException();
 		}
 
-		if($eElement instanceof \selling\Sale and $eElement['shop']->notEmpty()) {
+		if(
+			$eElement instanceof \selling\Sale and
+			$eElement['shop']->notEmpty() and
+			$eElement->isPassSubscription() === FALSE
+		) {
 
 			$h = '<div class="util-block-info">';
 				$h .= '<h3>'.s("Il n'est pas possible de créer de lien de paiement pour les ventes des boutiques en ligne").'</h3>';
@@ -204,7 +280,7 @@ class LinkUi {
 		} else if($partners === []) {
 
 			$h = '<div class="util-block-info">';
-				$h .= '<p>'.self::getSumupReconnectText().'</p>';
+				$h .= '<p>'.self::getSumupReconnectText($eElement['structure']).'</p>';
 				if($eElement['structure']->canManage()) {
 					$h .= PartnerUi::getConnectButton($eElement['structure'], Link::SUMUP, s("Reconnecter mon compte SumUp"));
 				}
@@ -216,20 +292,25 @@ class LinkUi {
 
 			$h = $form->openAjax('/payment/link:doCreate');
 
+			if($origin !== NULL) {
+				$h .= $form->hidden('origin', $origin);
+			}
+
 			$h .= new LinkUi()->showExistingLinks($cLink);
 
 			if($cLink->notEmpty()) {
 				$h .= '<h3 class="mt-2">'.s("Créer un autre lien de paiement").'</h3>';
 			}
 
-			if($eElement['remaining'] > 0 and $eElement['remaining'] < $eElement['priceIncludingVat']) {
-				$remaining = \main\DesignUi::getCallout(
-					'info',
-					$eElement instanceof \selling\Sale ?
-						s("Il reste {value} à régler sur cette vente.", \util\TextUi::money($eElement['remaining'])) :
-						s("Il reste {value} à régler sur cette facture.", \util\TextUi::money($eElement['remaining'])),
-					'mt-1'
-				);
+			// Le reste se lit dans le montant de la pièce quand rien n'est réglé, sauf si le champ ne propose qu'une échéance
+			if(
+				$eElement['remaining'] > 0 and
+				(
+					$eElement['remaining'] < $eElement['priceIncludingVat'] or
+					$eElement['linkAmount'] < $eElement['remaining']
+				)
+			) {
+				$remaining = PaymentTransactionUi::getRemaining($eElement, $eElement['remaining']);
 			} else {
 				$remaining = '';
 			}
@@ -250,14 +331,16 @@ class LinkUi {
 
 			} else if($eElement instanceof \selling\Sale) {
 
+				$isSubscription = $eElement->isPassSubscription();
+
 				$h .= $form->group(
-					s("Vente"),
+					$isSubscription ? s("Abonnement") : s("Vente"),
 					\selling\SaleUi::link($eElement)
 				);
 
 				if($eElement['priceIncludingVat'] !== NULL) {
 					$h .= $form->group(
-						s("Montant de la vente"),
+						$isSubscription ? s("Montant de l'abonnement") : s("Montant de la vente"),
 						\util\TextUi::money($eElement['priceIncludingVat']).$remaining
 					);
 				}
@@ -303,7 +386,7 @@ class LinkUi {
 				$d->default = date('Y-m-d', \Clock::shift('now + 5 days'));
 				$d->attributes = ['min' => date('Y-m-d', \Clock::shift('now + 1 day'))];
 			},'amountIncludingVat*' => function($d) use($form, $eElement) {
-				$d->default = $eElement['remaining'];
+				$d->default = $eElement['linkAmount'];
 			}]);
 
 			$h .= $form->group(
@@ -334,13 +417,18 @@ class LinkUi {
 
 	}
 
-	private static function getSumupReconnectText(): string {
-		return s("Pour créer des liens de paiement avec SumUp, votre compte SumUp doit être reconnecté avec les autorisations nécessaires.");
+	// Seul qui gère la structure reconnecte le compte (`PartnerUi::getConnectButton()`), l'autre lecteur lit l'état
+	private static function getSumupReconnectText(\structure\Structure $eStructure): string {
+
+		return $eStructure->canManage()
+			? s("Reconnectez votre compte SumUp pour créer des liens de paiement.")
+			: s("Le compte SumUp de la structure est à reconnecter pour créer des liens de paiement.");
+
 	}
 
 	private static function getSumupReconnect(\structure\Structure $eStructure): string {
 
-		$reconnect = self::getSumupReconnectText();
+		$reconnect = self::getSumupReconnectText($eStructure);
 
 		if($eStructure->canManage()) {
 			$reconnect .= ' '.PartnerUi::getConnectButton($eStructure, Link::SUMUP, s("Reconnecter mon compte SumUp"), '');
@@ -370,7 +458,7 @@ class LinkUi {
 		return $h;
 	}
 
-	public function showExistingLinks(\Collection $cLink): string {
+	public function showExistingLinks(\Collection $cLink, bool $isNarrow = FALSE): string {
 
 		if($cLink->empty()) {
 			return '';
@@ -381,7 +469,7 @@ class LinkUi {
 
 		\Asset::css('payment', 'payment.css');
 
-		$h = '<div class="util-cards util-cards-2 mb-2">';
+		$h = '<div class="util-cards '.($isNarrow ? 'util-cards-1' : 'util-cards-2').' mb-2">';
 
 			foreach($cLink as $eLink) {
 
@@ -442,7 +530,7 @@ class LinkUi {
 		$secondaryList = '';
 
 		if($eLink->acceptDelete()) {
-			$secondaryList .= '<a data-ajax="/payment/link:doDelete" post-id="'.$eLink['id'].'" class="dropdown-item">'.s("Supprimer").'</a>';
+			$secondaryList .= '<a data-ajax="/payment/link:doDelete" post-id="'.$eLink['id'].'" data-confirm="'.s("Supprimer ce lien de paiement ? Votre client ne pourra plus l'utiliser pour payer.").'" class="dropdown-item">'.s("Supprimer").'</a>';
 		}
 
 		if($primaryList === '' and $secondaryList === '') {

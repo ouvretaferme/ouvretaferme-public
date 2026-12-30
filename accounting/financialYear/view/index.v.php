@@ -70,6 +70,7 @@ new AdaptativeView('open', function($data, StructureTemplate $t) {
 			$data->entryMissingRules,
 			$data->isFirstReal,
 			$data->entryOverdrafts,
+			entriesToAnswer: $data->entriesToAnswer,
 		);
 
 	}
@@ -80,7 +81,16 @@ new AdaptativeView('close', function($data, StructureTemplate $t) {
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("Clôturer l'exercice comptable {year} de {structure}", ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']]);
+	$values = ['year' => \financialYear\FinancialYearUi::getYear($data->e), 'structure' => $data->eStructure['name']];
+
+	if($data->e->isClosed()) {
+		$t->title = s("Clôture de l'exercice comptable {year} · {structure}", $values);
+	} else if($data->e->acceptReClose()) {
+		$t->title = s("Refermer l'exercice comptable {year} de {structure}", $values);
+	} else {
+		$t->title = s("Clôturer l'exercice comptable {year} de {structure}", $values);
+	}
+
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/financialYear/:close?id='.$data->e['id'];
 
 	$t->mainTitle = new \financialYear\FinancialYearUi()->getCloseTitle($data->eStructure, $data->e, $data->isReviewOpen, $data->question);
@@ -200,6 +210,12 @@ new JsonView('deferralEntry', function($data, AjaxTemplate $t) {
 new AdaptativeView('update', function($data, PanelTemplate $t) {
 
 	return new \financialYear\FinancialYearUi()->update($data->eStructure, $data->e);
+
+});
+
+new AdaptativeView('delete', function($data, PanelTemplate $t) {
+
+	return new \financialYear\FinancialYearUi()->delete($data->e, $data->deletion);
 
 });
 

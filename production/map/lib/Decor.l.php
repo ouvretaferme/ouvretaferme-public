@@ -42,71 +42,71 @@ class DecorLib extends DecorCrud {
 	// Ce qu'un objet posé pèse dans la scène, en triangles : le plus lourd tirage que son kit puisse sortir, compté par construction
 	// d'après `MapSceneDecor.KITS` et le champ `triangles` de `base/scene/static/model/models.json`, jamais d'après un tirage
 	// observé, qui ne dit pas le pire. Un arbre tire parmi `arbre` (364), `arbre.sapin` et `arbre.peuplier`, un fruitier parmi
-	// `fruitier` et ses deux variantes à 298. Un bosquet fait trois massifs de huit arbres au plus, 3 × 8 × 364 ; un massif seul,
-	// 8 × 364 ; un verger, deux rangs de trois fruitiers, 6 × 298 ; des buissons, neuf `buisson` de 40 ; un alignement, quatre
-	// arbres de 364. La mare porte ses quatre rides, 48 triangles chacune, en plus de son modèle de 221. La pompe et la vanne sont
+	// `fruitier` et ses deux variantes, dont la plus lourde fait 441. Un bosquet fait trois massifs de huit arbres au plus, 3 × 8 × 364 ; un massif seul,
+	// 8 × 364 ; un verger, deux rangs de trois `fruitier.verger`, 6 × 298 ; des buissons, neuf `buisson` de 60 ; un alignement, quatre
+	// arbres de 364. La mare porte ses quatre rides, 48 triangles chacune, en plus de son modèle de 326. La pompe et la vanne sont
 	// des formes bâties par la scène (`makeShape()`), 164 triangles chacune. Un bâtiment de la structure, composé ou importé,
 	// pèse le plafond d'un import (`maxTriangles` de `base/scene/upload/decor.json`), et un élément importé celui de sa famille. Un tracé, un enclos et le réseau
 	// d'irrigation tracé pèsent 0 ici : ils se comptent au mètre sous `DECOR_TRACE_LENGTH`, ou par leur propre mesure (`getTraceCost()`).
 	// Un kit absent du tableau pèse le plus lourd : un kit neuf oublié ici serait compté trop cher, jamais trop peu.
 	// `DecorWeightSentinel` recalcule chaque poids depuis `KITS` et `models.json`, et rougit sur un écart dans un sens ou dans l'autre
 	const KIT_TRIANGLES = [
-		'hangar' => 620,
+		'hangar' => 592,
 		'bureau' => 568,
-		'abri' => 184,
-		'stabulation' => 1024,
-		'bergerie' => 808,
-		'fenil' => 1124,
-		'hangar-solaire' => 1012,
-		'laverie' => 1324,
-		'chambre-froide' => 292,
-		'magasin' => 952,
-		'poulailler-mobile' => 584,
-		'sechoir' => 820,
+		'abri' => 240,
+		'stabulation' => 836,
+		'bergerie' => 668,
+		'fenil' => 1120,
+		'hangar-solaire' => 686,
+		'laverie' => 1090,
+		'chambre-froide' => 386,
+		'magasin' => 1122,
+		'poulailler-mobile' => 692,
+		'sechoir' => 414,
 		'batiment' => 2500,
-		'mare' => 413,
-		'bassin-bache' => 468,
-		'cuve' => 154,
-		'poche-eau' => 500,
-		'puits' => 336,
+		'mare' => 518,
+		'bassin-bache' => 444,
+		'cuve' => 230,
+		'poche-eau' => 578,
+		'puits' => 377,
 		'cours-eau' => 0,
 		'arbre' => 364,
-		'fruitier' => 298,
+		'fruitier' => 441,
 		'bosquet' => 8736,
 		'massif' => 2912,
 		'verger' => 1788,
-		'buissons' => 360,
+		'buissons' => 540,
 		'alignement' => 1456,
-		'chene' => 288,
-		'saule' => 280,
-		'bouleau' => 242,
-		'arbre-mort' => 86,
-		'souche' => 86,
-		'roncier' => 226,
+		'chene' => 287,
+		'saule' => 284,
+		'bouleau' => 299,
+		'arbre-mort' => 75,
+		'souche' => 113,
+		'roncier' => 234,
 		'fougeres' => 287,
 		'roseaux' => 260,
-		'rocher' => 123,
-		'pierrier' => 280,
+		'rocher' => 166,
+		'pierrier' => 259,
 		'bande-fleurie' => 0,
 		'haie' => 0,
 		'chemin' => 0,
 		'route' => 0,
 		'cloture' => 0,
-		'portail' => 142,
+		'portail' => 138,
 		'enclos' => 0,
-		'panneau' => 96,
-		'compost' => 173,
-		'tas-de-compost' => 599,
+		'panneau' => 94,
+		'compost' => 241,
+		'tas-de-compost' => 292,
 		'pompe' => 164,
 		'vanne' => 164,
-		'electrovanne' => 227,
+		'electrovanne' => 275,
 		'tuyau' => 0,
 		'rampe' => 0,
-		'caisses' => 156,
-		'tracteur' => 367,
-		'utilitaire' => 308,
-		'pick-up' => 300,
-		'remorque' => 260,
+		'caisses' => 234,
+		'tracteur' => 549,
+		'utilitaire' => 460,
+		'pick-up' => 438,
+		'remorque' => 296,
 		'objet-eau' => 1500,
 		'objet-nature' => 1500,
 		'objet-materiel' => 1500,
@@ -195,27 +195,17 @@ class DecorLib extends DecorCrud {
 
 		$e->expects(['structure', 'building', 'object']);
 
-		$cDecor = self::getForLimit($e['structure']);
-
-		if($cDecor->count() >= MapSetting::DECOR_MAX) {
-			Decor::fail('structure.limit');
-			return;
-		}
-
-		if(self::getTraceLength($cDecor) + self::getTraceCost($e) > MapSetting::DECOR_TRACE_LENGTH) {
-			Decor::fail('trace.limit');
-			return;
-		}
-
-		if(self::sumTriangles($cDecor) + self::getKitTriangles($e['kit']) > MapSetting::DECOR_TRIANGLES) {
-			Decor::fail('structure.triangles');
-			return;
-		}
-
 		Decor::model()->beginTransaction();
 
+		// Deux poses simultanées se comptent l'une après l'autre sous les plafonds, rangées par le verrou de la
+		// structure comme `adopt()`, et en lecture verrouillante qui voit la dernière validée (décidé le 2026-12-18)
+		\structure\Structure::model()
+			->whereId($e['structure'])
+			->getForUpdate();
+
 		// Le bâtiment posé se relit sous verrou : `DecorBuildingLib::delete()` attend alors la fin de cette pose, et trouve la
-		// ligne qui le cite. Lu hors transaction par `building.owned`, il a pu disparaitre depuis
+		// ligne qui le cite. Il se tient avant les poses comptées, dans l'ordre de la suppression (le bâtiment puis ses
+		// poses), sans quoi les deux s'interbloquent. Lu hors transaction par `building.owned`, il a pu disparaitre depuis
 		if(
 			$e['building']->notEmpty() and
 			DecorBuilding::model()
@@ -240,6 +230,26 @@ class DecorLib extends DecorCrud {
 		) {
 			Decor::model()->commit();
 			Decor::fail('object.owned');
+			return;
+		}
+
+		$cDecor = self::getForLimit($e['structure'], lock: TRUE);
+
+		if($cDecor->count() >= MapSetting::DECOR_MAX) {
+			Decor::model()->commit();
+			Decor::fail('structure.limit');
+			return;
+		}
+
+		if(self::getTraceLength($cDecor) + self::getTraceCost($e) > MapSetting::DECOR_TRACE_LENGTH) {
+			Decor::model()->commit();
+			Decor::fail('trace.limit');
+			return;
+		}
+
+		if(self::sumTriangles($cDecor) + self::getKitTriangles($e['kit']) > MapSetting::DECOR_TRIANGLES) {
+			Decor::model()->commit();
+			Decor::fail('structure.triangles');
 			return;
 		}
 
@@ -371,9 +381,7 @@ class DecorLib extends DecorCrud {
 
 		Decor::model()->beginTransaction();
 
-		\structure\Structure::model()
-			->whereId($eStructure)
-			->getForUpdate();
+		\structure\Structure::model()->lockForUpdate($eStructure);
 
 		$cDecor = Decor::model()
 			->select('id')
@@ -528,17 +536,22 @@ class DecorLib extends DecorCrud {
 
 	}
 
-	private static function getForLimit(\structure\Structure $eStructure): \Collection {
+	private static function getForLimit(\structure\Structure $eStructure, bool $lock = FALSE): \Collection {
 
-		return Decor::model()
+		Decor::model()
 			->select([
 				'id', 'kit', 'trace', 'width', 'model', 'hedge',
 				'layer' => ['type'],
 				'zone' => ['coordinates'],
 				'plot' => ['zoneFill', 'coordinates', 'zone' => ['coordinates']]
 			])
-			->whereStructure($eStructure)
-			->getCollection(index: 'id');
+			->whereStructure($eStructure);
+
+		if($lock) {
+			Decor::model()->option('for-update');
+		}
+
+		return Decor::model()->getCollection(index: 'id');
 
 	}
 

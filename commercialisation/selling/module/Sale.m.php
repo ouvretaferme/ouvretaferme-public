@@ -210,7 +210,8 @@ class SaleModel extends \ModuleModel {
 			['duplicateOf'],
 			['accountingHash'],
 			['marketParent'],
-			['structure', 'createdAt']
+			['structure', 'createdAt'],
+			['structure', 'preparationStatus', 'deliveredAt', 'profile', 'pass', 'priceExcludingVat', 'marketSales']
 		]);
 
 		$this->uniqueConstraints = array_merge($this->uniqueConstraints, [

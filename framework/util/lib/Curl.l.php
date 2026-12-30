@@ -18,6 +18,25 @@ class CurlLib {
 	const UNSENT_ERRORS = [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_SSL_CONNECT_ERROR];
 
 	/**
+	 * The methods that send $params as the content of the request
+	 */
+	const CONTENT_MODES = ['POST', 'PUT', 'PATCH'];
+
+	/**
+	 * While this environment variable is set, every request is refused: dev/test sets it before each test
+	 * method, and a test that needs the network lifts it by setClosed(FALSE).
+	 *
+	 * Three locks, told apart by who lifts them and by how far they reach:
+	 * - $locked is set and lifted by a test or a script, in its own process;
+	 * - $sealed is never lifted, in its own process too;
+	 * - CLOSED follows the processes launched, which inherit the environment, and setLocked(FALSE) leaves it.
+	 *
+	 * A process launched with an environment built from scratch loses it: ExecutorLib::getEnvironment()
+	 * (mycelium) does so, and what it launches is not closed.
+	 */
+	const CLOSED = 'OTF_HTTP_CLOSED';
+
+	/**
 	 * Info for last CURL request
 	 *
 	 * @var array
@@ -47,6 +66,14 @@ class CurlLib {
 	}
 
 	/**
+	 * Whether $locked or CLOSED refuses a request. For a connection opened without CURL as well, which both
+	 * must close too.
+	 */
+	public static function isLocked(): bool {
+		return self::$locked or self::isClosed();
+	}
+
+	/**
 	 * Nothing lifts a seal: no code loaded afterwards can reopen an installation that was cut off
 	 */
 	public static function seal(): void {
@@ -55,6 +82,14 @@ class CurlLib {
 
 	public static function isSealed(): bool {
 		return self::$sealed;
+	}
+
+	public static function setClosed(bool $closed): void {
+		putenv(self::CLOSED.($closed ? '=1' : ''));
+	}
+
+	public static function isClosed(): bool {
+		return getenv(self::CLOSED) !== FALSE;
 	}
 
 	public function setUrlAsIs(bool $urlAsIs): void {
@@ -69,7 +104,7 @@ class CurlLib {
 
 		self::refuseSealed($url);
 
-		if(self::$locked) {
+		if(self::isLocked()) {
 			throw new \Exception('HTTP requests are locked, '.parse_url($url, PHP_URL_HOST).' cannot be reached');
 		}
 
@@ -142,6 +177,9 @@ class CurlLib {
 	/**
 	 * Prepare a CURL query
 	 *
+	 * Unless the caller sets CURLOPT_FOLLOWLOCATION, only a GET follows a redirection. libcurl drops Authorization
+	 * when the host changes, but sends a key that has a header of its own (x-api-key, api-key), and a 307 or a 308
+	 * sends the content too.
 	 */
 	protected function prepare(string $url, $params, $mode, array $options) {
 
@@ -150,7 +188,7 @@ class CurlLib {
 
 		$curl = curl_init();
 
-		if($mode === 'POST') {
+		if(in_array($mode, self::CONTENT_MODES, TRUE)) {
 
 			if(is_array($params)) {
 				foreach($params as $value) {
@@ -168,14 +206,24 @@ class CurlLib {
 				CURLOPT_POSTFIELDS => $params
 			]);
 
+			if($mode !== 'POST') {
+				curl_setopt($curl, CURLOPT_CUSTOMREQUEST, $mode);
+			}
+
 		} else if($mode === 'DELETE') {
+
+			if(in_array($params, [[], '', NULL], TRUE) === FALSE) {
+				throw new \Exception('A DELETE request carries no content');
+			}
 
 			curl_setopt_array($curl, [
 				CURLOPT_CUSTOMREQUEST => 'DELETE',
 			]);
 
-		} else {
+		} else if($mode === 'GET') {
 			$url = $this->buildUrl($url, $params);
+		} else {
+			throw new \Exception('Unknown HTTP method: '.$mode);
 		}
 
 		curl_setopt_array($curl, $options + [
@@ -185,7 +233,7 @@ class CurlLib {
 			CURLOPT_REFERER => \Lime::getUrl().'/',
 			CURLOPT_TIMEOUT => 30,
 			CURLOPT_CONNECTTIMEOUT => 30,
-			CURLOPT_FOLLOWLOCATION => TRUE,
+			CURLOPT_FOLLOWLOCATION => ($mode === 'GET'),
 			CURLOPT_FAILONERROR => FALSE
 		]);
 

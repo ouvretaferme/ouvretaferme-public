@@ -30,8 +30,7 @@ new AdaptativeView('sellingSales', function($data, StructureTemplate $t) {
 		$start = '<p>'.s("Vous créez ici les ventes de vos clients particuliers et professionnels, et vous éditez leurs devis, bons de livraison et factures au format PDF.").'</p>';
 		$start .= '<ul>';
 			$start .= '<li>'.s("Référencez <link>votre gamme de produits</link>", ['link' => '<a href="'.\structure\StructureUi::urlSellingProducts($data->eStructure).'">']).'</li>';
-			$start .= '<li>'.s("Créez les ventes de vos <link>clients particuliers et professionnels</link>", ['link' => '<a href="'.\structure\StructureUi::urlSellingCustomers($data->eStructure).'">']).'</li>';
-			$start .= '<li>'.s("Éditez vos devis, bons de livraisons et factures au format PDF").'</li>';
+			$start .= '<li>'.s("Référencez vos <link>clients particuliers et professionnels</link>", ['link' => '<a href="'.\structure\StructureUi::urlSellingCustomers($data->eStructure).'">']).'</li>';
 			$start .= '<li>'.s("Ouvrez <link>des boutiques en ligne</link> avec en option le paiement par carte bancaire", ['link' => '<a href="'.\structure\StructureUi::urlSellingShop($data->eStructure).'">']).'</li>';
 			$start .= '<li>'.s("Analysez vos ventes avec graphiques et statistiques").'</li>';
 		$start .= '</ul>';
@@ -57,16 +56,18 @@ new AdaptativeView('sellingSales', function($data, StructureTemplate $t) {
 		} else if($data->eStructure->isVatAccountingConfigured() === FALSE) {
 
 			echo '<br/>';
-			echo '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+			echo '<h3>'.s("Renseignez la TVA de votre structure").'</h3>';
 			echo new \structure\ConfigurationUi()->updateVat($data->eStructure, new Collection());
 
 		}
 
 	} else {
 
-		$search = new \selling\SaleUi()->getSalesOmnibox($data->eStructure, $data->search, $data->cPaymentMethodSearch, $data->hasContracts, LIME_REQUEST_PATH, $data->cSale->getFound());
+		$search = new \selling\SaleUi()->getSalesOmnibox($data->eStructure, $data->search, $data->cPaymentMethodSearch, $data->hasContracts, LIME_REQUEST_PATH, $data->cSale->getFound(), $data->cCustomerGroup);
 
 		$t->mainTitle = \selling\HeaderUi::getSales($data->eStructure, $data->eStructure->getView('viewSellingSales'), $search);
+
+		echo new \selling\VatChangeUi()->getToCorrect($data->eStructure, $data->vatToCorrect, $data->search->get('vat'));
 
 		if($data->searched === FALSE) {
 
@@ -80,82 +81,7 @@ new AdaptativeView('sellingSales', function($data, StructureTemplate $t) {
 
 		}
 
-		echo new \selling\SaleUi()->getSalesPageList($data->eStructure, $data->cSale, $data->search, $data->page, $data->type, $data->cPaymentMethod);
-
-	}
-
-});
-/**
- * La réponse ciblée d'une vente écrite ou annulée par le champ de saisie (`SellingSaleEntry`, sale.js) : la ligne
- * qui entre ou qui part, à sa place, et les chiffres des prochains jours. Une liste qui change de disposition
- * (colonnes, pages, regroupement), ou une ligne qui ouvrirait un intertitre ou en laisserait un seul, se recharge
- * entière.
- */
-new JsonView('entry', function($data, AjaxTemplate $t) {
-
-	$ui = new \selling\SaleUi();
-	$layout = $ui->getSalesPageLayout($data->eStructure, $data->cSale, $data->search, $data->page);
-
-	if(\selling\SaleUi::getListSalesSignature($layout) !== GET('layout')) {
-		$t->ajaxReload();
-		return;
-	}
-
-	$list = '#sale-list[data-structure="'.$data->eStructure['id'].'"]';
-	$row = fn(int $id) => $list.' tr[data-sale="'.$id.'"]';
-
-	$change = $data->change;
-
-	if($change !== NULL) {
-
-		$eSaleInserted = $change['eSale'];
-
-		// Regroupée, la liste ne se touche par lignes que si chaque intertitre garde les siennes : celui de la ligne
-		// qui part doit en porter encore une, et la ligne qui entre doit en rejoindre un, celui d'une voisine.
-		$getGroup = fn(\selling\Sale $eSale) => \selling\SaleUi::getListSalesGroup($eSale, $layout['group']);
-
-		if($layout['hasGroup'] and $change['removed'] !== NULL) {
-
-			$groupRemoved = $change['eSaleRemoved']->notEmpty() ? $getGroup($change['eSaleRemoved']) : $data->groupRemoved;
-
-			if($data->cSale->contains(fn(\selling\Sale $eSale) => $getGroup($eSale) === $groupRemoved) === FALSE) {
-				$t->ajaxReload();
-				return;
-			}
-
-		}
-
-		if($eSaleInserted->notEmpty()) {
-
-			$sameGroup = fn(?int $id) => (
-				$id !== NULL and
-				($layout['hasGroup'] === FALSE or $getGroup($data->cSale->findById($id)) === $getGroup($eSaleInserted))
-			);
-
-			if($sameGroup($change['previous'])) {
-				$t->qs($row($change['previous']))->insertAdjacentHtml('afterend', $ui->getListSalesRow($eSaleInserted, $layout));
-			} else if($sameGroup($change['next'])) {
-				$t->qs($row($change['next']))->insertAdjacentHtml('beforebegin', $ui->getListSalesRow($eSaleInserted, $layout));
-			} else {
-				$t->ajaxReload();
-				return;
-			}
-
-		}
-
-		if($change['removed'] !== NULL) {
-			$t->qs($row($change['removed']))->remove();
-		}
-
-	}
-
-	if($data->searched === FALSE) {
-
-		if(GET('next', 'bool')) {
-			$t->qs('#sale-next')->outerHtml($ui->getNextSales($data->eStructure, $data->type, $data->nextSales));
-		} else if($data->nextSales !== []) {
-			$t->ajaxReload();
-		}
+		echo new \selling\SaleUi()->getListSales($data->eStructure, $data->cSale, $data->search, hide: ['items'], show: ['readerCheckout'], page: $data->page, cPaymentMethod: $data->cPaymentMethod);
 
 	}
 
@@ -197,8 +123,8 @@ new AdaptativeView('/ferme/{id}/caisse', function($data, StructureTemplate $t) {
 		$data->cSale->empty()
 	) {
 
-		$start = '<p>'.s("La caisse enregistreuse virtuelle proposée par {siteName} vous permet d'enregistrer les ventes que vous réalisez pendant vos marchés avec une tablette ou un téléphone. C'est une solution simple et efficace qui permet de gérer un grand nombre de clients par heure.").'</p>';
-		$start .= '<p>'.s("À la fin de chaque marché, vous pouvez importer facilement les règlements que vous avez reçus dans votre <link>cahier de caisse</link> pour vous conformer à vos obligations légales de traçabilité.", ['link' => '<a href="'.\structure\StructureUi::urlCash(eStructure: $data->eStructure).'">']).'</p>';
+		$start = '<p>'.s("Avec la caisse enregistreuse de {siteName}, vous enregistrez les ventes de vos marchés sur une tablette ou un téléphone.").'</p>';
+		$start .= '<p>'.s("À la fin de chaque marché, vous pouvez importer les règlements reçus dans votre <link>cahier de caisse</link> pour vous conformer à vos obligations légales de traçabilité.", ['link' => '<a href="'.\structure\StructureUi::urlCash(eStructure: $data->eStructure).'">']).'</p>';
 
 		echo \main\DesignUi::getStartPoster(
 			title: s("Faites vos marchés avec {siteName}"),
@@ -244,7 +170,7 @@ new AdaptativeView('/ferme/{id}/caisse', function($data, StructureTemplate $t) {
 
 	} else if($data->eStructure->isVatAccountingConfigured() === FALSE) {
 
-		echo '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+		echo '<h3>'.s("Renseignez la TVA de votre structure").'</h3>';
 		echo new \structure\ConfigurationUi()->updateVat($data->eStructure, new Collection());
 
 	}
@@ -282,7 +208,7 @@ new AdaptativeView('sellingCustomers', function($data, StructureTemplate $t) {
 			word: s("clients"),
 			content: '<p>'.s("Vous enregistrez ici les clients à qui vous vendez. Les clients professionnels sont facturés HT et les particuliers TTC si vous êtes redevable de la TVA.").'</p>',
 			buttons: $canStart ? '<a href="/selling/customer:create?structure='.$data->eStructure['id'].'" class="btn btn-xl btn-primary">'.s("Nouveau client").'</a>' : '',
-			friend: 'personnes',
+			friend: 'clients',
 			tools: [
 				['currency-euro', s("Prix personnalisables"), s("Vous fixez des prix propres à un client ou à un groupe de clients."), 'commercialisation'],
 				['shop', s("Inscrits par la boutique"), s("Avec une boutique en ligne, vos clients s'inscrivent eux-mêmes lors de leur première commande."), 'commercialisation'],
@@ -313,7 +239,7 @@ new AdaptativeView('sellingCustomers', function($data, StructureTemplate $t) {
 
 		} else if($data->eStructure->isVatAccountingConfigured() === FALSE) {
 
-			echo '<h3>'.s("Informations requises par rapport à la TVA pour votre structure").'</h3>';
+			echo '<h3>'.s("Renseignez la TVA de votre structure").'</h3>';
 			echo new \structure\ConfigurationUi()->updateVat($data->eStructure, new Collection());
 
 		}
@@ -358,6 +284,9 @@ new AdaptativeView('/ferme/{id}/stocks', function($data, StructureTemplate $t) {
 		$items .= '<a data-ajax="/product/stock:doNoteStatus" post-id="'.$eConfiguration['id'].'" post-enable="1" class="dropdown-item">'.s("Ajouter des notes à cette page").'</a>';
 	} else {
 		$items .= '<a data-ajax="/product/stock:doNoteStatus" post-id="'.$eConfiguration['id'].'" post-enable="0" class="dropdown-item">'.s("Désactiver les notes de stock").'</a>';
+	}
+	if($data->cProduct->notEmpty()) {
+		$items .= new \selling\StockUi()->getSortItem($data->search);
 	}
 
 	$t->mainTitle = \main\DesignUi::getPageHeader(s("Stocks"), settings: \main\DesignUi::getGear($items, s("Stocks")));
@@ -430,7 +359,7 @@ new AdaptativeView('/ferme/{id}/factures', function($data, StructureTemplate $t)
 		if($data->hasSales and $data->eStructure->isLegalInfo() === FALSE) {
 			$start .= '<p>'.s("Il manque encore quelques informations sur votre structure pour facturer vos premières ventes.").'</p>';
 		} else if($data->hasSales === FALSE and $data->eStructure->isLegalInfo()) {
-			$start .= '<p>'.s("Vous ne pouvez pas encore générer de facture car vous n'avez encore livré aucune vente !").'</p>';
+			$start .= '<p>'.s("Livrez une première vente pour pouvoir la facturer.").'</p>';
 		}
 
 		$buttons = '';
@@ -464,8 +393,8 @@ new AdaptativeView('/ferme/{id}/factures', function($data, StructureTemplate $t)
 				],
 			],
 			tools: [
-				['calendar-month', s("Un mois de ventes, une facture par client"), s("Toutes vos factures du mois éditées en un clic"), 'commercialisation'],
-				['bell', s("Relances par e-mail"), s("Vos relances automatiquement envoyées pour être payé plus rapidement"), 'commercialisation'],
+				['calendar-month', s("Un mois de ventes, une facture par client"), s("Toutes les factures du mois en une fois"), 'commercialisation'],
+				['bell', s("Relances par e-mail"), s("Relances envoyées par e-mail aux clients qui n'ont pas payé"), 'commercialisation'],
 			],
 			toolsLayout: 'cards'
 		);

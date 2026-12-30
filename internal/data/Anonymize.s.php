@@ -179,9 +179,12 @@ class AnonymizeSetting extends \Settings {
 		'dev\\ErrorTrace' => [self::TRUNCATE_ALL, 'arguments des appels en erreur'],
 		'dev\\Query' => [self::TRUNCATE_ALL, 'journal des réponses de la dev, adresses et utilisateurs compris'],
 		'dev\\QueryStatement' => [self::TRUNCATE_ALL, 'requêtes en double ou lentes de chaque réponse du journal'],
+		'learning\\DateSignature' => [self::TRUNCATE_ALL, 'signatures électroniques des stagiaires, avec leur nom, leur tracé, leur adresse IP et leur appareil'],
+		'learning\\DateSigningLog' => [self::TRUNCATE_ALL, 'journal d\'audit de l\'émargement électronique, adresses IP et appareils compris'],
 		'learning\\Diagnostic' => [self::TRUNCATE_ALL, 'diagnostics de positionnement, qui disent la situation et les acquis d\'une personne, avec ses réponses libres et son téléphone'],
 		'notification\\Notification' => [self::TRUNCATE_EXCEPT_7, 'notifications, qui citent les clients par leur nom'],
 		'map\\DecorUpload' => [self::TRUNCATE_ALL, 'modèles 3D téléversés à la place d\'un bâtiment composé, et leur modération'],
+		'map\\Landscape' => [self::TRUNCATE_ALL, 'champs, bois, bâtiments et routes autour des zones, dont les tuiles situent la structure'],
 		'map\\Relief' => [self::TRUNCATE_ALL, 'altitudes autour des zones, dont les tuiles situent la structure'],
 		'migration\\History' => [self::TRUNCATE_ALL, 'migrations constatées ou déclarées sur la production, avec le compte qui a tapé chaque déclaration, que seul le serveur qui les a écrites relit'],
 		'portability\\Request' => [self::TRUNCATE_ALL, 'demandes d\'archive des propriétaires, dont les fichiers ne suivent pas la copie'],
@@ -245,6 +248,14 @@ class AnonymizeSetting extends \Settings {
 		'aggregate\\VegetableSpecies' => [
 			'months' => [self::KEEP, 'mois de culture agrégés'],
 		],
+		'animal\\Breed' => [
+			'name' => [self::KEEP, 'nom de race'],
+			'fqn' => [self::KEEP, 'code du référentiel'],
+		],
+		'animal\\Species' => [
+			'name' => [self::KEEP, 'nom d\'espèce'],
+			'fqn' => [self::KEEP, 'code du référentiel'],
+		],
 		'api\\Client' => [
 			'clientId' => [self::KEEP, 'identifiant public du client OAuth'],
 			'name' => [self::KEEP, 'nom de l\'application cliente'],
@@ -260,17 +271,10 @@ class AnonymizeSetting extends \Settings {
 			'variant' => [self::KEEP, 'variante de bloc'],
 			'title' => [self::KEEP, 'contenu éditorial de la formation, écrit par OTF'],
 			'content' => [self::KEEP, 'contenu éditorial de la formation, écrit par OTF'],
-			'media' => [self::FAKE_HASH, 'hash d\'un fichier que le stockage sert en public à qui connaît son adresse : l\'empreinte salée en coupe l\'accès, et reste celle de sa ligne de media\\Media', 'block-item'],
+			'media' => [self::FAKE_HASH, 'hash d\'un fichier privé du stockage, remplacé par la même empreinte salée que sa ligne de media\\Media, pour que les deux se rejoignent encore', 'block-item'],
 			'url' => [self::KEEP, 'adresse publique d\'une vidéo ou d\'un bouton, contenu éditorial de la formation'],
 			'settings' => [self::KEEP, 'grille d\'un tableau, surtitre d\'une section ou étiquettes, contenu éditorial de la formation'],
 			'anchor' => [self::KEEP, 'ancre d\'une section, visée par un lien public vers la leçon, contenu éditorial de la formation'],
-		],
-		'communication\\DiscordAccess' => [
-			'discordId' => [self::CLEAR, 'identifiant d\'une personne sur Discord'],
-			'refreshToken' => [self::SECRET, 'jeton Discord'],
-		],
-		'communication\\DiscordInvitation' => [
-			'key' => [self::SECRET, 'clé d\'invitation'],
 		],
 		'communication\\Note' => [
 			'title' => [self::KEEP, 'note éditoriale écrite par OTF'],
@@ -337,6 +341,7 @@ class AnonymizeSetting extends \Settings {
 			'replayUrl' => [self::CLEAR, 'adresse porteuse du replay : elle ouvre l\'enregistrement de la séance à qui la détient, et le réseau ne la publie pas'],
 			'certificateHash' => [self::FAKE_HASH, 'hash du PDF privé des certificats VIVEA, remplacé par la même empreinte salée que sa ligne de media\\Media', 'learning-date-certificate'],
 			'certificateName' => [self::CLEAR, 'nom du fichier des certificats, qui peut nommer une personne'],
+			'signingHash' => [self::KEEP, 'empreinte SHA-256 de la feuille signée, qui ne dit rien sans les signatures parties avec la copie'],
 		],
 		'learning\\DateSequence' => [
 			'place' => [self::KEEP, 'lieu d\'une séance de formation, publié par le réseau comme celui de sa date'],
@@ -373,6 +378,8 @@ class AnonymizeSetting extends \Settings {
 			'deliveryPostcode' => [self::CLEAR, 'adresse'],
 			'deliveryCity' => [self::CLEAR, 'adresse'],
 			'token' => [self::SECRET, 'jeton qui ouvre l\'inscription depuis l\'e-mail, pour la relire et l\'annuler'],
+			'signingToken' => [self::SECRET, 'jeton qui ouvre la page de signature depuis l\'e-mail'],
+			'signingCode' => [self::CLEAR, 'code qui désigne une personne après le QR code de la salle'],
 			'diagnostic' => [self::CLEAR, 'diagnostic de positionnement d\'une personne, dont la table part avec la copie'],
 		],
 		'learning\\Enrollment' => [
@@ -536,6 +543,7 @@ class AnonymizeSetting extends \Settings {
 			'fqn' => [self::KEEP, 'code du référentiel'],
 			'aliases' => [self::KEEP, 'noms d\'espèce'],
 			'tagsAccepted' => [self::KEEP, 'étiquettes'],
+			'productions' => [self::KEEP, 'ateliers du référentiel, sans personne'],
 			'vignette' => [self::FAKE_HASH, 'hash d\'un fichier que le stockage sert en public à qui connaît son adresse : l\'empreinte salée en coupe l\'accès, et reste celle de sa ligne de media\\Media', 'plant-vignette'],
 			'criteria' => [self::KEEP, 'critères de variété'],
 		],
@@ -594,13 +602,23 @@ class AnonymizeSetting extends \Settings {
 		],
 		'reference\\PlantTag' => [
 			'fqn' => [self::KEEP, 'code de référentiel écrit par OTF'],
+			'productions' => [self::KEEP, 'ateliers du référentiel'],
 			'name' => [self::KEEP, 'référentiel'],
+		],
+		'reference\\AnimalBreed' => [
+			'name' => [self::KEEP, 'référentiel'],
+			'fqn' => [self::KEEP, 'code de référentiel écrit par OTF'],
+		],
+		'reference\\AnimalSpecies' => [
+			'name' => [self::KEEP, 'référentiel'],
+			'fqn' => [self::KEEP, 'code de référentiel écrit par OTF'],
 		],
 		'reference\\Plant' => [
 			'name' => [self::KEEP, 'référentiel'],
 			'fqn' => [self::KEEP, 'code de référentiel écrit par OTF'],
 			'aliases' => [self::KEEP, 'référentiel'],
 			'tagsAccepted' => [self::KEEP, 'référentiel'],
+			'productions' => [self::KEEP, 'ateliers du référentiel'],
 			'criteria' => [self::KEEP, 'classement communautaire, sans personne'],
 		],
 		'reference\\PlantVariety' => [
@@ -612,6 +630,10 @@ class AnonymizeSetting extends \Settings {
 			'name' => [self::KEEP, 'référentiel'],
 			'searchKey' => [self::KEEP, 'référentiel'],
 			'sortKey' => [self::KEEP, 'référentiel'],
+		],
+		'reference\\Production' => [
+			'fqn' => [self::KEEP, 'code d\'atelier écrit par OTF'],
+			'name' => [self::KEEP, 'nom d\'atelier écrit par OTF'],
 		],
 		'reference\\WebsiteDesign' => [
 			'fqn' => [self::KEEP, 'code de thème écrit par OTF'],
@@ -670,6 +692,8 @@ class AnonymizeSetting extends \Settings {
 		'sequence\\Flow' => [
 			'methods' => [self::KEEP, 'identifiants de méthodes'],
 			'tools' => [self::KEEP, 'identifiants d\'outils'],
+			'toolsQuantity' => [self::KEEP, 'nombres par identifiant d\'outil'],
+			'toolsRemoved' => [self::KEEP, 'identifiants d\'outils'],
 			'description' => [self::CLEAR, 'texte libre, recopié dans les interventions de la série'],
 			'fertilizer' => [self::KEEP, 'fertilisation'],
 			'products' => [self::KEEP, 'identifiants de produits de traitement et d\'intrants, avec leur dose'],
@@ -692,6 +716,8 @@ class AnonymizeSetting extends \Settings {
 		'series\\Repeat' => [
 			'methods' => [self::KEEP, 'identifiants de méthodes'],
 			'tools' => [self::KEEP, 'identifiants d\'outils'],
+			'toolsQuantity' => [self::KEEP, 'nombres par identifiant d\'outil'],
+			'toolsRemoved' => [self::KEEP, 'identifiants d\'outils'],
 			'description' => [self::CLEAR, 'texte libre, recopié dans les interventions qu\'il répète'],
 			'fertilizer' => [self::KEEP, 'fertilisation'],
 			'products' => [self::KEEP, 'identifiants de produits de traitement et d\'intrants, avec leur dose'],
@@ -704,6 +730,8 @@ class AnonymizeSetting extends \Settings {
 		'series\\Task' => [
 			'methods' => [self::KEEP, 'identifiants de méthodes'],
 			'tools' => [self::KEEP, 'identifiants d\'outils'],
+			'toolsQuantity' => [self::KEEP, 'nombres par identifiant d\'outil'],
+			'toolsRemoved' => [self::KEEP, 'identifiants d\'outils'],
 			'description' => [self::CLEAR, 'texte libre, qui porte des téléphones, des adresses et des prénoms de salariés'],
 			'fertilizer' => [self::KEEP, 'fertilisation'],
 			'products' => [self::KEEP, 'identifiants de produits de traitement et d\'intrants, avec leur dose'],
@@ -763,6 +791,7 @@ class AnonymizeSetting extends \Settings {
 		],
 		'structure\\Production' => [
 			'fqn' => [self::KEEP, 'code de production'],
+			'production' => [self::KEEP, 'atelier du référentiel'],
 			'description' => [self::CLEAR, 'texte libre'],
 		],
 		'structure\\Role' => [
@@ -836,6 +865,33 @@ class AnonymizeSetting extends \Settings {
 		'toolbox\\WaterMeter' => [
 			'name' => [self::KEEP, 'nom de compteur d\'eau'],
 		],
+		'trial\\Criterion' => [
+			'name' => [self::KEEP, 'nom d\'un critère d\'essai variétal, écrit par le groupe ou recopié du référentiel'],
+			'unit' => [self::KEEP, 'unité d\'un critère d\'essai variétal'],
+		],
+		'trial\\CriterionChoice' => [
+			'name' => [self::KEEP, 'choix d\'un critère d\'essai variétal, écrit par le groupe'],
+		],
+		'trial\\Funder' => [
+			'name' => [self::KEEP, 'nom de l\'organisme qui finance un essai variétal, montré sur sa page publique'],
+			'logo' => [self::FAKE_HASH, 'hash d\'un fichier que le stockage sert en public à qui connaît son adresse : l\'empreinte salée en coupe l\'accès, et reste celle de sa ligne de media\\Media', 'trial-funder-logo'],
+		],
+		'trial\\Photo' => [
+			'hash' => [self::FAKE_HASH, 'hash d\'un fichier privé du stockage, remplacé par la même empreinte salée que sa ligne de media\\Media, pour que les deux se rejoignent encore', 'trial-photo'],
+			'caption' => [self::CLEAR, 'légende libre d\'une photo prise par un participant'],
+		],
+		'trial\\Trial' => [
+			'name' => [self::KEEP, 'nom d\'un essai variétal, écrit par le groupe'],
+			'description' => [self::CLEAR, 'texte libre, que le groupe adresse aux participants'],
+			'presentation' => [self::CLEAR, 'texte libre du groupe, que la page publique de l\'essai montre'],
+		],
+		'trial\\Value' => [
+			'text' => [self::CLEAR, 'réponse libre d\'un participant à un critère texte'],
+			'note' => [self::CLEAR, 'remarque libre d\'un participant sur une variété'],
+		],
+		'trial\\Variety' => [
+			'name' => [self::KEEP, 'nom d\'une variété d\'essai variétal, recopié du référentiel ou écrit par le groupe'],
+		],
 		'user\\Country' => [
 			'code' => [self::KEEP, 'référentiel des pays'],
 			'name' => [self::KEEP, 'référentiel des pays'],
@@ -862,6 +918,7 @@ class AnonymizeSetting extends \Settings {
 			'deliveryPostcode' => [self::CLEAR, 'adresse'],
 			'deliveryCity' => [self::CLEAR, 'adresse'],
 			'vignette' => [self::FAKE_HASH, 'hash d\'un fichier que le stockage sert en public à qui connaît son adresse : l\'empreinte salée en coupe l\'accès, et reste celle de sa ligne de media\\Media', 'user-vignette'],
+			'source' => [self::KEEP, 'code de campagne d\'un lien de création de compte, fait de lettres, de chiffres et de tirets, qui ne désigne personne'],
 		],
 		'user\\UserAuth' => [
 			'login' => [self::FAKE_EMAIL, 'identifiant de connexion, une adresse e-mail'],
@@ -922,6 +979,10 @@ class AnonymizeSetting extends \Settings {
 			'routineName' => [self::KEEP, 'code de routine'],
 			'routineValue' => [self::KEEP, 'réglage de routine'],
 			'comment' => [self::CLEAR, 'texte libre'],
+		],
+		'work\\ToolCategory' => [
+			'name' => [self::KEEP, 'intitulé de catégorie de matériel'],
+			'fqn' => [self::KEEP, 'code de catégorie de matériel'],
 		],
 		'securing\\Log' => [
 			'event' => [self::KEEP, 'type d\'événement'],

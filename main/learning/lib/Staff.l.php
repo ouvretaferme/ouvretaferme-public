@@ -58,14 +58,50 @@ class StaffLib extends StaffCrud {
 
 	}
 
+	/**
+	 * Pose sur chaque formation d'une liste, d'un réseau ou de plusieurs, si le compte l'encadre par une
+	 * fiche active de ce réseau (`supervised`), en une requête : `hasUser()` pour une liste. L'appelant
+	 * ne passe que des formations de réseaux dont le compte est membre, une fiche restant au réseau
+	 * quand la personne en sort.
+	 */
+	public static function fillSupervised(\user\User $eUser, \Collection $cCourse): void {
+
+		if($cCourse->empty()) {
+			return;
+		}
+
+		$supervised = Staff::model()
+			->select('course')
+			->whereCourse('IN', $cCourse)
+			->whereSupervisor('IN', self::getSupervisorModel($eUser)
+				->whereCommunity('IN', $cCourse->getColumnCollection('community'))
+				->getSql())
+			->getColumn('course')
+			->getIds();
+
+		foreach($cCourse as $eCourse) {
+			$eCourse['supervised'] = in_array($eCourse['id'], $supervised, TRUE);
+		}
+
+	}
+
 	private static function applyUser(StaffModel $mStaff, \structure\Structure $eStructure, \user\User $eUser): StaffModel {
 
-		return $mStaff->whereSupervisor('IN', new SupervisorModel()
-			->select('id')
-			->whereUser($eUser)
-			->whereStatus(Supervisor::ACTIVE)
+		return $mStaff->whereSupervisor('IN', self::getSupervisorModel($eUser)
 			->whereCommunity($eStructure)
 			->getSql());
+
+	}
+
+	/**
+	 * Les fiches actives du compte, que l'appelant borne à ses réseaux.
+	 */
+	private static function getSupervisorModel(\user\User $eUser): SupervisorModel {
+
+		return new SupervisorModel()
+			->select('id')
+			->whereUser($eUser)
+			->whereStatus(Supervisor::ACTIVE);
 
 	}
 
@@ -141,9 +177,10 @@ class StaffLib extends StaffCrud {
 
 			} else {
 
+				// Le rang qui suit le dernier, et non le nombre de lignes : un retrait laisse un trou.
 				$e['position'] = Staff::model()
 					->whereCourse($e['course'])
-					->count();
+					->getValue(new \Sql('IFNULL(MAX(position) + 1, 0)', 'int'));
 
 				parent::create($e);
 

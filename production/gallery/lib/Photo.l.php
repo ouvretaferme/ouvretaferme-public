@@ -89,5 +89,18 @@ class PhotoLib extends PhotoCrud {
 
 	}
 
+	/**
+	 * Les photos d'une intervention sont aussi celles de sa série (`create()`) : elles la suivent quand elle en change.
+	 */
+	public static function synchronizeTask(\series\Task $eTask): void {
+
+		$eTask->expects(['series']);
+
+		Photo::model()
+			->whereTask($eTask)
+			->update(['series' => $eTask['series']]);
+
+	}
+
 }
 ?>

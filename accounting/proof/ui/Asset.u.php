@@ -87,7 +87,7 @@ class AssetUi {
 		$h = '<tr>';
 			$h .= '<td class="td-min-content hide-sm-down">'.$date.'</td>';
 			$h .= '<td>';
-				$h .= '<a href="'.ProofUi::url($eProof).'" class="proof-name">'.\Asset::icon(ProofUi::getIconName($eProof['type'], $eProof['files'])).' '.ProofUi::getOriginMark($eProof).encode(ProofUi::getName($eProof)).'</a>';
+				$h .= '<a href="'.ProofUi::urlView($eProof).'" class="proof-name">'.\Asset::icon(ProofUi::getIconName($eProof['type'], $eProof['files'])).' '.ProofUi::getOriginMark($eProof).encode(ProofUi::getName($eProof)).'</a>';
 				$h .= '<div class="util-annotation hide-md-up">'.$date.'</div>';
 			$h .= '</td>';
 			$h .= '<td class="td-min-content text-end">'.$gear.'</td>';

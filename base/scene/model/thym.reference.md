@@ -20,3 +20,9 @@ Touffe installée, en fleur, à la fin du printemps. Calé sur l'ancien module. 
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#7c8e6c` et `#a9b79a` les feuilles · `#7a6246` la souche · `#d9a8d6` les fleurs.
+
+## Reprise du 2026-12-21
+- Lu avant par les juges : sauge officinale. Cause : des feuilles grises lisibles une à une sur tiges ouvertes faisaient une sauge.
+- Trait qui lève la confusion : un coussin ras, serré, de rameaux minuscules, semé de petites têtes roses ; aucune feuille ne se lit seule.
+- Hauteur et emprise du module inchangées ; triangles 76 avant, maximum 114.
+- Source : port de l'espèce tel que les fiches botaniques le décrivent, sans photo mesurée.

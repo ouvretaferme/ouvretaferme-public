@@ -40,6 +40,12 @@ class ThirdPartyAccountNameTest extends \account\AccountingTest {
 
 			$decor = $this->prepareDecor($eFinancialYear);
 
+			$this->assertEquals(
+				$hasVat ? \journal\Operation::VAT_STD_DEDUCTIBLE : \journal\Operation::VAT_0,
+				\journal\Operation::model()->whereFinancialYear($eFinancialYear)->whereAccountNumber('601')->getValue('vatRule'),
+				$label.' : l\'achat du décor prend la règle de TVA de la structure'
+			);
+
 			$receivable = $this->getAccountDescription($eFinancialYear, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS);
 			$supplier = $this->getAccountDescription($eFinancialYear, \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASS);
 
@@ -102,19 +108,7 @@ class ThirdPartyAccountNameTest extends \account\AccountingTest {
 
 		$eFinancialYear = $this->financialYearByYear('2026');
 
-		// Sans build() : l'écran de l'exercice refuserait de changer la tenue d'un exercice qui porte des écritures
-		FinancialYear::model()->update($eFinancialYear, [
-			'accountingMode' => $accountingMode,
-			'accountingType' => FinancialYear::ACCRUAL,
-		]);
-
-		// Sans build() : `eachRegime()` fait passer le même exercice par chaque assujettissement, et ce que le cas
-		// lit, le nom des numéros de tiers, ne dépend pas de la valeur que le réglage de TVA vérifierait
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		FinancialYearLib::deleteCache($this->eStructure);
+		$this->applyRegime($eFinancialYear, $accountingMode, $hasVat);
 
 		// Sans OperationLib : aucune Lib ne supprime une écriture numérotée, et le décor veut lire ce qu'il pose seul
 		\journal\Operation::model()

@@ -34,14 +34,18 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 
 	const INPUTS = [
 		'preaccounting/bank:doDecline' => ['from' => 'month', 'declined' => 1],
+		'preaccounting/bank:doTryAccount' => ['from' => 'month', 'accountNumber' => '616'],
+		'preaccounting/bank:doChooseAccounts' => ['from' => 'month', 'cashflows' => 'elementList', 'importAccountNumber' => 'accountByLine', 'importVatRate' => 'vatRateByLine'],
 		'preaccounting/purchase:doAcceptAccount' => ['from' => 'month'],
 		'preaccounting/purchase:doChooseAccount' => ['from' => 'month', 'accountNumber' => '601'],
+		'preaccounting/purchase:doChooseAccounts' => ['from' => 'month', 'accountNumber' => 'accountByLine'],
 		'preaccounting/purchase:doAcceptAllAccounts' => ['from' => 'month'],
 		'preaccounting/purchase:doChooseSet' => ['from' => 'month', 'lines' => 'elementList', 'accountNumber' => '601'],
 		'preaccounting/purchase:doLeaveSet' => ['from' => 'month', 'lines' => 'elementList'],
 		'preaccounting/purchase:doShareLine' => ['from' => 'month'],
 		'preaccounting/sale:doUpdateAccount' => ['from' => 'month', 'lines' => 'coupleKeys', 'privateAccountNumber' => '706'],
 		'preaccounting/sale:doChooseAccount' => ['from' => 'month', 'row' => 'coupleKey', 'lines' => 'coupleKeys', 'privateAccountNumber' => '706'],
+		'preaccounting/sale:doChooseAccounts' => ['from' => 'month', 'privateAccountNumber' => 'accountByCoupleKey'],
 		'preaccounting/sale:doUpdateCashAccount' => ['from' => 'month', 'ids' => ['Article du banc'], 'privateAccountNumber' => '706'],
 		'preaccounting/sale:doUpdateWalletAccount' => ['accountNumber' => '758'],
 		'preaccounting/sale:doImport' => ['from' => 'day', 'type' => 'cash'],
@@ -54,6 +58,16 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 		'preaccounting/bank:doImport' => ['from' => 'month'],
 		'preaccounting/purchase:doImport' => ['from' => 'month'],
 		'preaccounting/sale:doImportMonth' => ['month' => 'monthKey'],
+		'preaccounting/import:doSaveAccounts' => ['month' => 'monthKey', 'importAccountNumber' => 'accountByLine'],
+		'preaccounting/task:doReconciliate' => ['from' => 'monthPreviousStart', 'type' => 'sale', 'ignore' => 'ignoreByPayment'],
+		'preaccounting/task:doPay' => ['from' => 'monthPreviousStart', 'ignore' => 'ignoreBySale'],
+		'preaccounting/task:accounts' => ['from' => 'month', 'type' => 'cash'],
+		'preaccounting/task:walletAccounts' => ['from' => 'month'],
+		'preaccounting/task:purchases' => ['from' => 'month'],
+		'preaccounting/task:payments' => ['from' => 'month', 'type' => 'invoice'],
+		'preaccounting/task:sales' => ['from' => 'month'],
+		'preaccounting/task:blocked' => ['from' => 'month'],
+		'preaccounting/task:bank' => ['from' => 'month'],
 	];
 
 	/**
@@ -64,40 +78,58 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 	 */
 	const POSTS = [
 		'preaccounting/bank:doDecline' => ['cashflowListed', 'id'],
+		'preaccounting/bank:doTryAccount' => ['cashflowReady', 'id'],
+		'preaccounting/bank:doChooseAccounts' => ['cashflowUnproposed', 'importAccountNumber'],
+		'preaccounting/import:doSaveAccounts' => ['cashflowReady', 'importAccountNumber'],
 		'preaccounting/purchase:doAcceptAccount' => ['purchaseLine', 'line'],
 		'preaccounting/purchase:doChooseAccount' => ['purchaseLine', 'line'],
+		'preaccounting/purchase:doChooseAccounts' => ['purchaseLine', 'accountNumber'],
 		'preaccounting/purchase:doAcceptAllAccounts' => ['purchaseLine', 'line'],
 		'preaccounting/purchase:doChooseSet' => ['purchaseLine', 'lines'],
 		'preaccounting/purchase:doLeaveSet' => ['purchaseLine', 'lines'],
 		'preaccounting/purchase:doShareLine' => ['purchaseLine', 'line'],
 		'preaccounting/sale:doUpdateAccount' => ['saleItemMissing', 'lines'],
 		'preaccounting/sale:doChooseAccount' => ['saleItemMissing', 'lines'],
+		'preaccounting/sale:doChooseAccounts' => ['saleItemMissing', 'privateAccountNumber'],
 		'preaccounting/sale:doUpdateCashAccount' => [\cash\Register::class, 'register'],
 		'preaccounting/sale:doUpdateWalletAccount' => [\payment\Wallet::class, 'id'],
 		'preaccounting/sale:doImport' => [\cash\Register::class, 'register'],
 		'preaccounting/sale:doIgnoreAccountingAll' => ['paymentPrevious', 'payment'],
+		'preaccounting/task:doReconciliate' => ['paymentPrevious', 'ignore'],
+		'preaccounting/task:doPay' => ['salePrevious', 'ignore'],
 		'preaccounting/suggestion:doReconciliateCollection' => [Suggestion::class, 'ids'],
+		'preaccounting/suggestion:doAllocateCollection' => ['proofSuggestion', 'proofs[]'],
 		'preaccounting/suggestion:doIgnoreCollection' => [Suggestion::class, 'ids'],
 		'preaccounting/bank:doImport' => [\structure\Structure::class, 'structure'],
 		'preaccounting/purchase:doImport' => [\structure\Structure::class, 'structure'],
 		'preaccounting/sale:doImportMonth' => [\structure\Structure::class, 'structure'],
+		'preaccounting/sale:doImportAll' => [\structure\Structure::class, 'structure'],
 	];
 
 	const ATTACK_A_ONLY = [
 		'preaccounting/purchase:doAcceptAccount' => 'F2 tient un livre des recettes, que la route ferme avant de lire la ligne (`isCashReceipts()`) : sous B, l\'attaque (b) ne lit jamais l\'élément',
 		'preaccounting/purchase:doChooseAccount' => 'F2 tient un livre des recettes, que la route ferme avant de lire la ligne (`isCashReceipts()`) : sous B, l\'attaque (b) ne lit jamais l\'élément',
+		'preaccounting/purchase:doChooseAccounts' => 'F2 tient un livre des recettes, que la route ferme avant de lire la ligne (`isCashReceipts()`) : sous B, l\'attaque (b) ne lit jamais l\'élément',
 		'preaccounting/purchase:doAcceptAllAccounts' => 'Accepte les propositions du mois entier de la structure postée, sans élément désigné : sous B, ce sont celles de B',
 		'preaccounting/bank:doImport' => 'Importe le mois de la banque de la structure postée, sans élément désigné, que l\'action borne (canManageAccounting) : sous B, c\'est celui de B',
 		'preaccounting/purchase:doImport' => 'Importe le mois des achats de la structure postée, sans élément désigné, que l\'action borne (canManageAccounting) : sous B, c\'est celui de B',
 		'preaccounting/sale:doImportMonth' => 'Importe le mois des ventes de la structure postée, sans élément désigné, que la garde du constructeur borne (canManageAccounting) : sous B, c\'est celui de B',
+		'preaccounting/sale:doImportAll' => 'Importe tous les mois prêts de la structure postée, sans élément désigné, que la garde du constructeur borne (canManageAccounting) : sous B, ce sont ceux de B',
 		'preaccounting/sale:doIgnoreAccountingAll' => 'Écarte les règlements et les ventes en attente du mois de la structure postée, sans élément désigné : sous B, ce sont ceux de B',
 		'preaccounting/index:index' => 'F2 tient un livre des recettes, que la route renvoie à la synthèse des ventes avant de lire le client (`isCashReceipts()`) : sous B, l\'attaque (b) ne lit jamais l\'élément. Les deux gardes du client de cette route (validateProperty(\'structure\'), sous l\'onglet des règlements et sous celui de l\'export) ne sont donc jugées par aucune attaque, (a) et (c) s\'arrêtant à la garde du constructeur, et le banc ne posant que l\'onglet de l\'export ; celle de l\'export de la route index:fec l\'est',
 		'preaccounting/bank:/@/import/banque' => 'la page ne désigne que la structure postée, les opérations bancaires d\'un mois de l\'exercice ouvert de la structure, bornées par la garde du constructeur (canObserveAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 		'preaccounting/import:/@/import/importer' => 'la page ne désigne que la structure postée, le mois à importer de l\'exercice ouvert de la structure, borné par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'preaccounting/import:all' => 'la page ne désigne que la structure postée, ce qui est prêt à importer sur tous les mois de l\'exercice ouvert de la structure, borné par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 		'preaccounting/purchase:/@/import/achats:synthese' => 'la page ne désigne que la structure postée, redirection vers la synthèse ou le mois des achats de la structure, bornée par la garde du constructeur (canObserveAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 		'preaccounting/purchase:/@/import/achats' => 'la page ne désigne que la structure postée, les factures reçues d\'un mois de l\'exercice ouvert de la structure, bornées par la garde du constructeur (canObserveAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 		'preaccounting/sale:/@/import/ventes:synthese' => 'la page ne désigne que la structure postée, la synthèse des ventes de l\'exercice ouvert de la structure, bornée par la garde du constructeur (canObserveAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 		'preaccounting/sale:/@/import/ventes:regulariser' => 'la page ne désigne que la structure postée, les règlements et les ventes en attente d\'un mois de l\'exercice ouvert de la structure, bornés par la garde du constructeur (canObserveAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'preaccounting/task:walletAccounts' => 'la page ne désigne que la structure postée, les comptes et les opérations de cagnotte d\'un mois de l\'exercice ouvert de la structure, bornés par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'preaccounting/task:purchases' => 'la page ne désigne que la structure postée, les articles achetés sans compte d\'un mois de l\'exercice ouvert de la structure, bornés par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'preaccounting/task:payments' => 'la page ne désigne que la structure postée, les règlements en attente d\'un mois de l\'exercice ouvert de la structure, bornés par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'preaccounting/task:sales' => 'la page ne désigne que la structure postée, les règlements des ventes en attente d\'un mois de l\'exercice ouvert de la structure, bornés par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'preaccounting/task:blocked' => 'la page ne désigne que la structure postée, les opérations retenues d\'un mois de l\'exercice ouvert de la structure, bornées par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'preaccounting/task:bank' => 'la page ne désigne que la structure postée, les opérations bancaires sans compte d\'un mois de l\'exercice ouvert de la structure, bornés par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 	];
 
 	const EXCEPTIONS = [];
@@ -135,6 +167,7 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 			'preaccounting/index:fec' => [\selling\Customer::class, 'customer'],
 			'preaccounting/reconciliate:index' => [\cash\Register::class, 'register'],
 			'preaccounting/suggestion:/@/preaccounting/suggestion:reconciliate' => [Suggestion::class, 'ids'],
+			'preaccounting/suggestion:/@/preaccounting/suggestion:allocate' => ['proofSuggestion', 'proofs[]'],
 			'preaccounting/sale:/@/import/ventes' => [\cash\Register::class, 'register'],
 			'preaccounting/sale:updateAccounts' => ['saleItemMissing', 'ids'],
 			'preaccounting/sale:updateCashAccounts' => [\cash\Register::class, 'register'],
@@ -142,10 +175,18 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 			// Les pages de la structure postée, rejouées sur F1 elle-même (ATTACK_A_ONLY)
 			'preaccounting/bank:/@/import/banque' => [\structure\Structure::class, 'structure'],
 			'preaccounting/import:/@/import/importer' => [\structure\Structure::class, 'structure'],
+			'preaccounting/import:all' => [\structure\Structure::class, 'structure'],
 			'preaccounting/purchase:/@/import/achats:synthese' => [\structure\Structure::class, 'structure'],
 			'preaccounting/purchase:/@/import/achats' => [\structure\Structure::class, 'structure'],
 			'preaccounting/sale:/@/import/ventes:synthese' => [\structure\Structure::class, 'structure'],
 			'preaccounting/sale:/@/import/ventes:regulariser' => [\structure\Structure::class, 'structure'],
+			'preaccounting/task:accounts' => [\cash\Register::class, 'register'],
+			'preaccounting/task:walletAccounts' => [\structure\Structure::class, 'structure'],
+			'preaccounting/task:purchases' => [\structure\Structure::class, 'structure'],
+			'preaccounting/task:payments' => [\structure\Structure::class, 'structure'],
+			'preaccounting/task:sales' => [\structure\Structure::class, 'structure'],
+			'preaccounting/task:blocked' => [\structure\Structure::class, 'structure'],
+			'preaccounting/task:bank' => [\structure\Structure::class, 'structure'],
 		];
 	}
 
@@ -239,12 +280,18 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 			\payment\Payment::class => $this->getPaymentForReconciliation($this->createSale(10.0, \Clock::date())),
 			\selling\Customer::class => $this->createCustomer(),
 			\selling\Sale::class => $this->createSale(10.0, \Clock::date()),
-			\cash\Register::class => $this->createRegisterOpen(),
+			// Un seul pour toutes les routes : `createProofSuggestion()` met ensuite l'exercice au livre des recettes, où un
+			// cahier ne s'ouvre qu'avec un compte au nom de la personne connectée
+			\cash\Register::class => $this->once('registerOpen', fn() => $this->createRegisterOpen()),
 			\payment\Wallet::class => $this->createWallet(),
 			'cashflowListed' => $this->createCashflowDeclined(),
+			'cashflowUnproposed' => $this->createCashflowUnproposed(),
+			'cashflowReady' => $this->createCashflowReady(),
 			'purchaseLine' => $this->createPurchaseLine(),
+			'proofSuggestion' => $this->createProofSuggestion(),
 			'saleItemMissing' => $this->createSaleItemMissing(),
 			'paymentPrevious' => $this->getPaymentForReconciliation($this->createSale(10.0, $this->getMonthPrevious().'-15')),
+			'salePrevious' => $this->createSale(10.0, $this->getMonthPrevious().'-15'),
 			\structure\Structure::class => \structure\StructureLib::getById(\structure\FixtureLib::F1),
 		};
 
@@ -266,6 +313,12 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 			'elementList' => [$this->eElementLast['id']],
 			'coupleKey' => \preaccounting\ResumeLib::getCoupleKey($this->eElementLast),
 			'coupleKeys' => [\preaccounting\ResumeLib::getCoupleKey($this->eElementLast)],
+			'accountByLine' => [$this->eElementLast['id'] => '601'],
+			'vatRateByLine' => [$this->eElementLast['id'] => '10'],
+			'ignoreByPayment' => [$this->eElementLast['id'] => 'payment'],
+			'ignoreBySale' => [$this->eElementLast['id'] => 'sale'],
+			'monthPreviousStart' => $this->getMonthPrevious().'-01',
+			'accountByCoupleKey' => [\preaccounting\ResumeLib::getCoupleKey($this->eElementLast) => '706'],
 			default => $value,
 		};
 
@@ -281,6 +334,8 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 
 		if($thrown instanceof \FailAction) {
 			return in_array($thrown->getFailWatch()->getLast(), [
+				'bank\\Cashflow::allocate.allocated',
+				'preaccounting\\Import::accountGone',
 				'preaccounting\\Purchase::rowGone',
 				'preaccounting\\Purchase::proposalGone',
 				'preaccounting\\Sale::rowGone',
@@ -306,6 +361,32 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 		$eCashflow['declined'] = TRUE;
 
 		\bank\Cashflow::model()->select('declined')->update($eCashflow);
+
+		return $eCashflow;
+
+	}
+
+	/** Une opération bancaire de F1 dont aucun historique ne donne le compte : la fenêtre de l'import en demande un. */
+	private function createCashflowUnproposed(): \bank\Cashflow {
+
+		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -12.0, 'Prélèvement du banc');
+		$eCashflow['suggestedMethod'] = \bank\BankFixtureTest::createTransferMethod(\structure\StructureLib::getById(\structure\FixtureLib::F1));
+
+		// Par le modèle : le moyen se déduit à l'import du relevé, qu'aucun geste ne rejoue sur une opération posée
+		\bank\Cashflow::model()->select('suggestedMethod')->update($eCashflow);
+
+		return $eCashflow;
+
+	}
+
+	/** Une opération bancaire de F1 dont le compte est choisi : l'aperçu du mois la montre et permet de le changer. */
+	private function createCashflowReady(): \bank\Cashflow {
+
+		$eCashflow = $this->createCashflowUnproposed();
+		$eCashflow['importAccountNumber'] = '626';
+
+		// Par le modèle : la fenêtre des comptes, qui l'écrit, a son propre cas
+		\bank\Cashflow::model()->select('importAccountNumber')->update($eCashflow);
 
 		return $eCashflow;
 
@@ -452,6 +533,75 @@ class AttackBenchTest extends \bank\BankFixtureTest {
 
 		// Pas de build() : une suggestion n'a pas de formulaire, le produit la compose lui aussi (`SuggestionLib::createSuggestion()`)
 		SuggestionLib::create($eSuggestion);
+
+		return $eSuggestion;
+
+	}
+
+	/**
+	 * Un justificatif d'achat lu de F1, proposé au rapprochement d'une opération bancaire de son montant, sur un exercice
+	 * mis au livre des recettes pour que le témoin écrive l'opération d'un clic.
+	 */
+	private function createProofSuggestion(): \proof\Suggestion {
+
+		$eFinancialYear = $this->getFinancialYear();
+
+		// Sans build() : le décor bascule la tenue de l'exercice, que le formulaire refuse sur un exercice qui a des écritures
+		\financialYear\FinancialYear::model()->update($eFinancialYear, [
+			'accountingMode' => \financialYear\FinancialYear::CASH_RECEIPTS,
+			'accountingType' => \financialYear\FinancialYear::CASH,
+		]);
+
+		\financialYear\FinancialYearLib::deleteCache(\structure\StructureLib::getById(\structure\FixtureLib::F1));
+
+		$eThirdParty = new \thirdParty\ThirdParty(['name' => 'Fournisseur du banc '.uniqid()]);
+
+		// Sans build() : un tiers qui n'a que son nom, ce que la lecture laisse d'un fournisseur sans SIREN
+		\thirdParty\ThirdPartyLib::create($eThirdParty);
+
+		$eProof = new \proof\Proof([
+			'fileName' => 'facture-banc-'.uniqid().'.pdf',
+			'type' => \proof\Proof::PDF,
+			'size' => 1000,
+			'files' => 1,
+			'status' => \proof\Proof::ACTIVE,
+			'retentionDate' => \Clock::date(),
+			'expiresAt' => \proof\ProofLib::getExpiresAt(\structure\Structure::getConnected(), \Clock::date()),
+			'reading' => \proof\Proof::READ,
+			'readAt' => \Clock::datetime(),
+			'direction' => \proof\Proof::IN,
+			'thirdPartyName' => NULL,
+			'number' => NULL,
+			'date' => \Clock::date(),
+			'amount' => 12.00,
+			'vatByRate' => [['rate' => 20, 'base' => 10.00, 'amount' => 2.00]],
+			'currency' => 'EUR',
+			'thirdParty' => $eThirdParty,
+			'invoicing' => new \invoicing\Invoicing(),
+			'createdAt' => \Clock::datetime(),
+		]);
+
+		// Sans `ProofLib::create()` ni `build()` : le dépôt exige ses fichiers et pousse la lecture dans la file, le banc
+		// veut un justificatif déjà lu
+		\proof\Proof::model()->insert($eProof);
+
+		$eCashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -12.0, 'Prélèvement du banc');
+		$eCashflow['suggestedMethod'] = $this->getMethod();
+
+		// Sans CashflowLib : le moyen que l'import reconnaît, que le panneau proposerait d'office
+		\bank\Cashflow::model()->select('suggestedMethod')->update($eCashflow);
+
+		$eSuggestion = new \proof\Suggestion([
+			'proof' => $eProof,
+			'source' => \proof\Suggestion::CASHFLOW,
+			'cashflow' => $eCashflow,
+			'cash' => new \cash\Cash(),
+			'hash' => NULL,
+			'status' => \proof\Suggestion::PROPOSED,
+		]);
+
+		// Pas de build() : une proposition n'a pas de formulaire, la tâche du rapprochement l'écrit (`\proof\SuggestionLib`)
+		\proof\SuggestionLib::create($eSuggestion);
 
 		return $eSuggestion;
 

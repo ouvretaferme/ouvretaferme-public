@@ -34,6 +34,10 @@ class FinancialYearLib extends FinancialYearCrud {
 	 * Rien n'est proposé :
 	 * - après un livre des recettes, dont la sortie vers le réel suppose un bilan d'entrée que le produit ne dresse pas ;
 	 * - à l'impôt sur les sociétés, qui n'a pas de micro-BA ;
+	 * - au plan des associations, qui n'en a pas non plus (`FinancialYear::acceptTaxSystemForPlan()`), et où le micro-BA
+	 *   recopié du voisin est retiré ;
+	 * - à une forme que la micro-entreprise exclut, où la micro-entreprise recopiée du voisin est retirée
+	 *   (`FinancialYear::acceptTaxSystemForLegalCategory()`) ;
 	 * - sur un exercice décalé : le micro s'applique par année civile, l'entrée au réel se fait au 1er janvier et la
 	 *   sortie au 31 décembre (BOI-BA-REG-30 § 140) ;
 	 * - sur un exercice recréé avant le dernier, dont le régime a déjà été déclaré.
@@ -53,10 +57,30 @@ class FinancialYearLib extends FinancialYearCrud {
 	 *
 	 * Une proposition se dit, elle ne se coche pas : le régime recopié est retiré et le choix reste à faire par un
 	 * geste (décidé le 2026-11-08, taxSystem.required). Sans proposition, le régime du voisin reste prérempli.
+	 *
+	 * Une année sans aucune vente payée laisse la moyenne à calculer (`ThresholdLib::getMicroBaYears()`) : aucun régime
+	 * n'est proposé, et `yearsUnpaid` porte ces années, que le formulaire nomme. Les autres années qui manquent ne se
+	 * disent pas.
 	 */
 	public static function proposeTaxSystem(\structure\Structure $eStructure, FinancialYear $e, FinancialYear $eFinancialYearNeighbour): void {
 
 		$e['taxSystemProposal'] = NULL;
+
+		// La micro-entreprise d'une forme qui l'exclut ne se recopie pas, même gardée par le voisin
+		if($eFinancialYearNeighbour->notEmpty() and $e->acceptTaxSystemForLegalCategory($e['legalCategory'], $e['taxSystem']) === FALSE) {
+			$e['taxSystem'] = NULL;
+			return;
+		}
+
+		if($eFinancialYearNeighbour->notEmpty() and $e['plan'] === FinancialYear::ASSOCIATION) {
+
+			if($e->acceptTaxSystemForPlan($e['plan'], $e['taxSystem']) === FALSE) {
+				$e['taxSystem'] = NULL;
+			}
+
+			return;
+
+		}
 
 		if(
 			$eFinancialYearNeighbour->empty() or
@@ -74,45 +98,6 @@ class FinancialYearLib extends FinancialYearCrud {
 
 		$threshold = \overview\ThresholdLib::measureMicroBa($eStructure, $e);
 
-		// Une année lue sur ses exercices sans aucune recette écrite est manquante plutôt que de compter pour zéro
-		// (décidé le 2026-11-07) : c'est en général une année qu'on n'a pas encore saisie, et sa moyenne proposerait le
-		// micro-BA sur un chiffre faux. Rien n'est alors proposé. Une année d'avant le début de l'activité compte
-		// toujours pour zéro (B6-A40).
-		$yearsEmpty = array_filter($threshold['years'], fn(int $year) => (
-			in_array($year, $threshold['missing'], TRUE) === FALSE and
-			in_array($year, $threshold['before'], TRUE) === FALSE and
-			in_array($year, $threshold['entered'], TRUE) === FALSE and
-			$threshold['receipts'][$year] === 0.0
-		));
-
-		if($yearsEmpty !== []) {
-
-			// Une année saisie à la main compte par sa saisie, même couverte par un exercice vide, et n'est jamais dite
-			// manquante (décidé le 2026-11-08) : la carte, elle, lit l'exercice qui couvre l'année (`getMicroBaYears()`)
-			$cIncome = \financialYear\IncomeLib::getByYears($yearsEmpty);
-			$receiptsByYear = $threshold['receipts'];
-
-			foreach($yearsEmpty as $year) {
-
-				if($cIncome->offsetExists($year) and $cIncome[$year]->offsetExists(\financialYear\Income::AGRICULTURAL)) {
-					$receiptsByYear[$year] = $cIncome[$year][\financialYear\Income::AGRICULTURAL]['amountExcludingVat'];
-					$threshold['entered'][] = $year;
-				} else {
-					$threshold['missing'][] = $year;
-				}
-
-			}
-
-			// La mesure se refait sur ces années, depuis l'état de départ de toute carte (`getAncillaryThreshold()`)
-			$threshold = \overview\ThresholdLib::buildMicroBaLines([
-				'lines' => [],
-				'state' => \overview\ThresholdLib::UNDER,
-				'consequence' => NULL,
-				'associatesMissing' => FALSE,
-			] + $threshold, $receiptsByYear, $e);
-
-		}
-
 		if($threshold['state'] === \overview\ThresholdLib::OVER and $e['taxSystem'] === FinancialYear::MICRO_BA) {
 			$taxSystem = FinancialYear::BA_REEL_SIMPLIFIE;
 		} else if(
@@ -120,33 +105,56 @@ class FinancialYearLib extends FinancialYearCrud {
 			$e['taxSystem'] !== FinancialYear::MICRO_BA
 		) {
 			$taxSystem = FinancialYear::MICRO_BA;
+		} else if($threshold['unpaid'] !== []) {
+			$taxSystem = NULL;
 		} else {
 			return;
 		}
 
-		$e['taxSystem'] = NULL;
-		// Le choix de l'impôt suit celui du régime, qui reste à faire : `proposeIncomeTax()` ne propose rien sans régime
-		$e['incomeTax'] = NULL;
+		$withdrawalDate = \vat\VatLib::getSecondWorkingDayOfMay($threshold['year']);
 
 		$e['taxSystemProposal'] = [
 			'taxSystem' => $taxSystem,
+			'taxSystemPrevious' => $e['taxSystem'],
 			'threshold' => $threshold,
+			'yearsUnpaid' => $threshold['unpaid'],
 			// La dernière année lue n'est pas finie : sa moyenne n'est connue qu'à ce jour
 			'isProvisional' => (\Clock::date() <= \journal\IncomeBookLib::getEndDate(max($threshold['years']))),
+			// Renoncer à une option pour le réel se fait avant cette date (BOI-BA-REG-30 § 310), qui ne se dit plus le jour venu
+			'withdrawalDate' => (\Clock::date() < $withdrawalDate) ? $withdrawalDate : NULL,
 		];
+
+		if($taxSystem !== NULL) {
+			$e['taxSystem'] = NULL;
+			// Le choix de l'impôt suit celui du régime, qui reste à faire : `proposeIncomeTax()` ne propose rien sans régime
+			$e['incomeTax'] = NULL;
+		}
 
 	}
 
-	// La valeur proposée n'est écrite qu'à l'enregistrement du formulaire, jamais à l'affichage
+	/**
+	 * La valeur proposée n'est écrite qu'à l'enregistrement du formulaire, jamais à l'affichage. Au plan des
+	 * associations, un nouvel exercice ne reprend pas l'impôt sur le revenu du voisin, et l'écran ne propose que
+	 * l'impôt sur les sociétés (`FinancialYear::acceptIncomeTaxForPlan()`), coché d'office quelle que soit la forme.
+	 * Un exercice enregistré avec l'IR garde le sien.
+	 */
 	public static function proposeIncomeTax(FinancialYear $e): void {
 
+		// Le formulaire de création arrive sans régime, sans impôt ni plan quand l'exercice n'a pas de voisin
 		$e->add([
 			'taxSystem' => NULL,
 			'incomeTax' => NULL,
+			'plan' => NULL,
 		]);
 
 		$e['isTaxReturnOpen'] = FinancialYear::isTaxReturnOpen();
 		$e['isIncomeTaxProposed'] = FALSE;
+
+		$isNew = ($e->exists() === FALSE);
+
+		if($isNew and $e->acceptIncomeTaxForPlan($e['plan'], $e['incomeTax']) === FALSE) {
+			$e['incomeTax'] = NULL;
+		}
 
 		if(
 			$e['taxSystem'] === NULL or
@@ -158,6 +166,11 @@ class FinancialYearLib extends FinancialYearCrud {
 
 		$e['incomeTax'] = $e->getIncomeTaxProposed();
 		$e['isIncomeTaxProposed'] = TRUE;
+
+		// Une proposition n'est pas un choix enregistré : au plan des associations, l'IR ne se propose jamais
+		if($e['plan'] !== NULL) {
+			$e['incomeTax'] = FinancialYear::INCOME_TAX_BY_PLAN[$e['plan']] ?? $e['incomeTax'];
+		}
 
 	}
 
@@ -520,6 +533,13 @@ class FinancialYearLib extends FinancialYearCrud {
 
 	}
 
+	/** Les exercices postérieurs, ouverts ou non, lus sur getAll() comme les antérieurs. */
+	public static function getNextFinancialYears(FinancialYear $eFinancialYear): \Collection {
+
+		return self::getAll()->find(fn($e) => $e['startDate'] > $eFinancialYear['endDate']);
+
+	}
+
 	public static function getNextFinancialYear(FinancialYear $eFinancialYear): FinancialYear {
 
 		return FinancialYear::model()
@@ -716,14 +736,40 @@ class FinancialYearLib extends FinancialYearCrud {
 
 	/**
 	 * @param FinancialYear $eFinancialYear Exercice sur lequel écrire le bilan d'ouverture
+	 * @param ?array $kept Les réponses de l'écran (`OpeningReversalLib::getHashesKept()`), NULL quand il n'y en a pas
 	 */
-	public static function openFinancialYear(FinancialYear $eFinancialYear, array $journalCodes, array $entryCorrections = []): void {
+	public static function openFinancialYear(FinancialYear $eFinancialYear, array $journalCodes, array $entryCorrections = [], ?array $kept = NULL): void {
 
 		$eFinancialYearPrevious = self::getPreviousFinancialYear($eFinancialYear);
 
 		FinancialYear::model()->beginTransaction();
 
-		OpeningLib::open($eFinancialYearPrevious, $eFinancialYear, $journalCodes, $entryCorrections);
+		// acceptOpen() a lu l'exercice hors de cette transaction, et une seconde ouverture lancée en même temps
+		// l'a passé elle aussi. Sous verrou, elle attend que la première valide, puis lit les à-nouveaux posés.
+		// Une clôture validée entre-temps se lit de même : l'ouverture rouvrirait l'exercice que cette clôture vient de fermer.
+		$eFinancialYearLocked = FinancialYear::model()
+			->select(['hasOpeningBalance', 'status'])
+			->whereId($eFinancialYear)
+			->getForUpdate();
+
+		if($eFinancialYearLocked->hasOpeningBalance()) {
+			$fail = 'financialYear\FinancialYear::opened';
+		} else if($eFinancialYearLocked['status'] !== FinancialYear::OPEN) {
+			$fail = 'financialYear\FinancialYear::closedConcurrent';
+		} else {
+			$fail = NULL;
+		}
+
+		if($fail !== NULL) {
+
+			// Rien n'est écrit : la transaction se referme sur sa lecture, un rollBack() vidant aussi celle de l'appelant
+			FinancialYear::model()->commit();
+
+			throw new \FailAction($fail);
+
+		}
+
+		OpeningLib::open($eFinancialYearPrevious, $eFinancialYear, $journalCodes, $entryCorrections, $kept);
 
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_FINANCIAL_YEAR_OPEN, $eFinancialYear);
 
@@ -780,10 +826,10 @@ class FinancialYearLib extends FinancialYearCrud {
 
 		$eStructure = \structure\Structure::getConnected();
 
-		self::$cAllByStructure[$eStructure['id']] ??= FinancialYear::model()
+		self::$cAllByStructure[$eStructure['id']] ??= self::memorize(FinancialYear::model()
 			->select(FinancialYear::getSelection())
 			->sort(['startDate' => SORT_DESC])
-			->getCollection(NULL, NULL, 'id');
+			->getCollection(NULL, NULL, 'id'));
 
 		return self::$cAllByStructure[$eStructure['id']];
 
@@ -809,6 +855,27 @@ class FinancialYearLib extends FinancialYearCrud {
 	}
 
 	/**
+	 * Oublier les exercices de toutes les structures : un processus qui tourne une heure, comme la file, sert plusieurs
+	 * passages et plusieurs tâches, entre lesquels une page a pu créer, clore ou rouvrir un exercice.
+	 */
+	public static function forgetAll(): void {
+
+		self::$cAllByStructure = [];
+		self::$eLastByStructure = [];
+		self::$cOpenFinancialYearByStructure = [];
+
+	}
+
+	// Confie l'oubli des trois listes à `ConfigurationLib::forgetEverywhere()` dès que l'une d'elles se remplit
+	private static function memorize(\Collection|FinancialYear $value): \Collection|FinancialYear {
+
+		\structure\ConfigurationLib::addForget(self::class, self::forgetAll(...));
+
+		return $value;
+
+	}
+
+	/**
 	 * Le dernier exercice de la structure, celui qui finit le plus tard.
 	 *
 	 * Mémoïsé comme getAll() juste au-dessus, et pour la même raison en plus criante : AccountLib
@@ -824,10 +891,10 @@ class FinancialYearLib extends FinancialYearCrud {
 
 		$eStructure = \structure\Structure::getConnected();
 
-		self::$eLastByStructure[$eStructure['id']] ??= FinancialYear::model()
+		self::$eLastByStructure[$eStructure['id']] ??= self::memorize(FinancialYear::model()
 			->select(FinancialYear::getSelection())
 			->sort(['endDate' => SORT_DESC])
-			->get();
+			->get());
 
 		return self::$eLastByStructure[$eStructure['id']];
 
@@ -885,11 +952,11 @@ class FinancialYearLib extends FinancialYearCrud {
 		// comptes d'un tenant dans l'exercice d'un autre — et les rendait introuvables.
 		$eStructure = \structure\Structure::getConnected();
 
-		self::$cOpenFinancialYearByStructure[$eStructure['id']] ??= FinancialYear::model()
+		self::$cOpenFinancialYearByStructure[$eStructure['id']] ??= self::memorize(FinancialYear::model()
 			->select(FinancialYear::getSelection())
 			->whereStatus('=', FinancialYear::OPEN)
 			->sort(['endDate' => SORT_DESC])
-			->getCollection();
+			->getCollection());
 
 		return self::$cOpenFinancialYearByStructure[$eStructure['id']];
 
@@ -925,6 +992,30 @@ class FinancialYearLib extends FinancialYearCrud {
 			->getIds();
 
 		self::$cOpenFinancialYearByStructure[$eStructure['id']] = $cFinancialYearOpen->find(fn(FinancialYear $eFinancialYear) => in_array($eFinancialYear['id'], $financialYearIdsOpen));
+
+	}
+
+	/**
+	 * Verrouille tous les exercices par identifiant croissant et les rend tels qu'ils viennent d'être validés. Une clôture
+	 * tient le sien jusqu'à sa validation : un geste qui change ce qu'elle dote appelle cette méthode en première requête de
+	 * sa transaction, avant de prendre une fiche, et se juge sur les lignes rendues. Une lecture simple faite avant elle
+	 * figerait la transaction sur l'état d'avant la clôture, d'où tous les exercices et non les seuls que
+	 * getOpenFinancialYears() dit ouverts. Un exercice clos dont la liasse est en cours d'envoi fait donc attendre aussi.
+	 *
+	 * @return \Collection Les exercices, par id
+	 */
+	public static function lockAll(): \Collection {
+
+		$cFinancialYear = FinancialYear::model()
+			->select(['id', 'status', 'startDate', 'endDate', 'accountingMode'])
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection(index: 'id');
+
+		// La page a lu la liste des exercices avant l'attente : un exercice clos depuis y serait encore ouvert
+		self::deleteCache(\structure\Structure::getConnected());
+
+		return $cFinancialYear;
 
 	}
 
@@ -1010,19 +1101,22 @@ class FinancialYearLib extends FinancialYearCrud {
 	/**
 	 * L'année que construisent le formulaire, l'API et la première création. Les messages de refus lisent
 	 * son mode (`AlertUi::getError()`), et un refus des dates précède la construction de `accountingMode`.
+	 * `$eFinancialYearNeighbour` est le voisin dont elle reprend les choix (`buildFromNeighbour()`), vide pour une
+	 * création à la main : posé sur l'élément et non dans l'envoi, il ne peut venir du client.
 	 */
-	public static function getNewElementForCreate(): FinancialYear {
+	public static function getNewElementForCreate(FinancialYear $eFinancialYearNeighbour = new FinancialYear()): FinancialYear {
 
 		return new FinancialYear([
 			'id' => NULL,
 			'accountingMode' => NULL,
+			'eFinancialYearNeighbour' => $eFinancialYearNeighbour,
 		]);
 
 	}
 
-	public static function buildFirst(\structure\Structure $eStructure, array $input, array $properties, \PropertyList $l = new \PropertyList()): FinancialYear {
+	public static function buildFirst(\structure\Structure $eStructure, array $input, array $properties, \PropertyList $l = new \PropertyList(), FinancialYear $eFinancialYearNeighbour = new FinancialYear()): FinancialYear {
 
-		$eFinancialYear = self::getNewElementForCreate();
+		$eFinancialYear = self::getNewElementForCreate($eFinancialYearNeighbour);
 
 		$input['eStructure'] = $eStructure;
 		$eFinancialYear->build($properties, $input, $l);
@@ -1032,16 +1126,24 @@ class FinancialYearLib extends FinancialYearCrud {
 	}
 
 	/**
-	 * Un voisin sans l'information GAEC (les deux propriétés NULL) se construit par la liste de l'onboarding :
-	 * ses NULL recopiés échoueraient aux checks. `incomeTax` n'est construit que si le voisin le porte,
-	 * `incomeTax.required` refusant au réel le NULL que portent 72 exercices sur 76 (copie de prod, 30/09/2026).
+	 * Un GAEC voisin sans type ni nombre d'associés se construit sans ces deux propriétés : ses NULL recopiés
+	 * échoueraient aux checks. `incomeTax` n'est construit que si le voisin le porte, `incomeTax.required` refusant au
+	 * réel le NULL que portent 72 exercices sur 76 (copie de prod, 30/09/2026).
+	 *
+	 * Le voisin est posé sur l'élément : un régime ou un impôt qu'il garde alors que sa forme ou son plan l'exclut
+	 * (`FinancialYear::acceptTaxSystemForLegalCategory()`, `acceptTaxSystemForPlan()`, `acceptIncomeTaxForPlan()`) ne
+	 * se recopie pas, et le refus dit de créer l'exercice et d'en choisir le régime.
 	 */
 	public static function buildFromNeighbour(\structure\Structure $eStructure, FinancialYear $eFinancialYearNeighbour, array $dates, array $values = [], \PropertyList $l = new \PropertyList()): FinancialYear {
 
-		$properties = self::getPropertiesCreate(self::getNeighbourOrigin($eFinancialYearNeighbour));
+		$properties = self::getPropertiesCreate();
 
 		if($eFinancialYearNeighbour['incomeTax'] === NULL) {
 			$properties = array_values(array_diff($properties, ['incomeTax']));
+		}
+
+		if(self::isGaecUnanswered($eFinancialYearNeighbour)) {
+			$properties = array_values(array_diff($properties, ['gaecFormat', 'associates']));
 		}
 
 		return self::buildFirst($eStructure, $values + $dates + [
@@ -1053,21 +1155,26 @@ class FinancialYearLib extends FinancialYearCrud {
 			'legalCategory' => $eFinancialYearNeighbour['legalCategory'],
 			'gaecFormat' => $eFinancialYearNeighbour['gaecFormat'],
 			'associates' => $eFinancialYearNeighbour['associates'],
-		], $properties, $l);
+		], $properties, $l, $eFinancialYearNeighbour);
 
 	}
 
-	private static function getNeighbourOrigin(FinancialYear $eFinancialYearNeighbour): ?string {
+	/** Un GAEC créé par le démarrage, qui ne demande ni son type ni son nombre d'associés. */
+	private static function isGaecUnanswered(FinancialYear $eFinancialYear): bool {
 
-		return ($eFinancialYearNeighbour['gaecFormat'] === NULL and $eFinancialYearNeighbour['associates'] === NULL) ? 'onboarding' : NULL;
+		return (
+			$eFinancialYear->isGaec() and
+			$eFinancialYear['gaecFormat'] === NULL and
+			$eFinancialYear['associates'] === NULL
+		);
 
 	}
 
 	public static function getGaecMissing(FinancialYear $eFinancialYearNeighbour): array {
 
 		if(
-			self::getNeighbourOrigin($eFinancialYearNeighbour) === 'onboarding' or
-			$eFinancialYearNeighbour->isGaec() === FALSE
+			$eFinancialYearNeighbour->isGaec() === FALSE or
+			self::isGaecUnanswered($eFinancialYearNeighbour)
 		) {
 			return [];
 		}
@@ -1143,7 +1250,7 @@ class FinancialYearLib extends FinancialYearCrud {
 
 		$year = substr($date, 0, 4);
 
-		return self::initializeFirst($eStructure, [
+		return self::createLocked($date, fn() => self::initializeFirst($eStructure, [
 			'startDate' => $year.'-01-01',
 			'endDate' => $year.'-12-31',
 			'taxSystem' => $taxSystem,
@@ -1151,7 +1258,59 @@ class FinancialYearLib extends FinancialYearCrud {
 			'accountingType' => FinancialYear::CASH,
 			'plan' => FinancialYear::AGRICULTURAL,
 			'legalCategory' => $legalCategory,
-		], origin: 'onboarding');
+		], origin: 'onboarding'));
+
+	}
+
+	/**
+	 * Verrouille la création d'exercice dans la structure, puis rend ses exercices, le dernier d'abord. Le verrou se prend
+	 * sur la structure et non sur un exercice : elle peut n'en avoir aucun. La lecture est verrouillante parce que, sous la
+	 * transaction d'un appelant, une lecture simple rendrait l'instantané d'avant l'attente.
+	 */
+	private static function lockForCreate(): \Collection {
+
+		$eStructure = \structure\Structure::getConnected();
+
+		\structure\Structure::model()->lockForUpdate($eStructure);
+
+		self::deleteCache($eStructure);
+
+		return FinancialYear::model()
+			->select(FinancialYear::getSelection())
+			->sort(['endDate' => SORT_DESC])
+			->option('for-update')
+			->getCollection();
+
+	}
+
+	/**
+	 * Joue $create sous le verrou de lockForCreate(), avec les exercices relus, ou rend l'exercice de $date qu'un autre
+	 * geste a créé pendant l'attente.
+	 */
+	private static function createLocked(string $date, \Closure $create): FinancialYear {
+
+		FinancialYear::model()->beginTransaction();
+
+			$cFinancialYear = self::lockForCreate();
+
+			$eFinancialYear = $cFinancialYear->find(fn(FinancialYear $e) => self::isDateInFinancialYear($date, $e), limit: 1, default: new FinancialYear());
+
+			if($eFinancialYear->empty()) {
+
+				try {
+					$eFinancialYear = $create($cFinancialYear);
+				} catch(\FailAction $action) {
+					// L'exercice refusé n'est pas écrit, ceux que createUntilDate() a créés avant lui restent : l'appelant qui
+					// attrape le refus ne garde pas la transaction ouverte
+					FinancialYear::model()->commit();
+					throw $action;
+				}
+
+			}
+
+		FinancialYear::model()->commit();
+
+		return $eFinancialYear;
 
 	}
 
@@ -1170,8 +1329,9 @@ class FinancialYearLib extends FinancialYearCrud {
 	 * en cours, on écrit comme avant ; au-delà, on n'anticipe que de trois mois, ce qui suffit à
 	 * ouvrir l'exercice suivant quand on en approche, et arrête une date saisie de travers.
 	 *
-	 * Rend le dernier exercice créé, ou un exercice vide quand il n'y a rien à créer : la date est
-	 * déjà couverte, le mode ne s'y prête pas, ou elle dépasse la borne.
+	 * Rend le dernier exercice créé, ou celui qu'un geste simultané vient de créer pour cette date, et un
+	 * exercice vide quand il n'y a rien à créer : la date est déjà couverte, le mode ne s'y prête pas, ou
+	 * elle dépasse la borne.
 	 */
 	public static function createUntilDate(string $date): FinancialYear {
 
@@ -1189,22 +1349,27 @@ class FinancialYearLib extends FinancialYearCrud {
 			return new FinancialYear();
 		}
 
-		$eFinancialYear = new FinancialYear();
+		return self::createLocked($date, function(\Collection $cFinancialYear) use($date): FinancialYear {
 
-		// Chaque tour repart du dernier créé : une date deux ans plus loin ouvre les deux exercices
-		// intermédiaires plutôt que de laisser un trou dans la chronologie.
-		while($eFinancialYearLast['endDate'] < $date) {
+			$eFinancialYearLast = $cFinancialYear->first();
 
-			$eFinancialYear = self::createFromNeighbour($eFinancialYearLast, self::getNextFinancialYearDates($eFinancialYearLast));
+			// Chaque tour repart du dernier créé : une date deux ans plus loin ouvre les deux exercices
+			// intermédiaires plutôt que de laisser un trou dans la chronologie.
+			while($eFinancialYearLast['endDate'] < $date) {
+				$eFinancialYearLast = self::createFromNeighbour($eFinancialYearLast, self::getNextFinancialYearDates($eFinancialYearLast));
+			}
 
-			$eFinancialYearLast = $eFinancialYear;
+			return $eFinancialYearLast;
 
-		}
-
-		return $eFinancialYear;
+		});
 
 	}
 
+	/**
+	 * `openLimitRefusal` sur l'élément demande le refus d'un exercice de plus que MAX_FINANCIAL_YEAR_OPEN, et rend ce qui
+	 * se lève : l'écran et l'API ne le disent pas de la même façon. La reprise d'un fichier, qui crée plusieurs exercices
+	 * d'un coup, ne le pose pas.
+	 */
 	public static function create(FinancialYear $e): void {
 
 		$eStructure = \structure\Structure::getConnected();
@@ -1220,6 +1385,23 @@ class FinancialYearLib extends FinancialYearCrud {
 		}
 
 		FinancialYear::model()->beginTransaction();
+
+			// build() et la page ont jugé les dates et le nombre d'exercices ouverts hors verrou : un autre geste a pu créer
+			// son exercice entre-temps. Rien n'est encore écrit, commit() ne fait que rendre le verrou.
+			$cFinancialYear = self::lockForCreate();
+
+			if($cFinancialYear->contains(fn(FinancialYear $eFinancialYear) => $eFinancialYear['startDate'] <= $e['endDate'] and $eFinancialYear['endDate'] >= $e['startDate'])) {
+				FinancialYear::model()->commit();
+				throw new \FailAction('financialYear\FinancialYear::startDate.overlap', [$e]);
+			}
+
+			if(
+				($e['openLimitRefusal'] ?? NULL) !== NULL and
+				$cFinancialYear->find(fn(FinancialYear $eFinancialYear) => $eFinancialYear['status'] === FinancialYear::OPEN)->count() >= FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN
+			) {
+				FinancialYear::model()->commit();
+				throw $e['openLimitRefusal']();
+			}
 
 			FinancialYear::model()->insert($e);
 
@@ -1245,6 +1427,58 @@ class FinancialYearLib extends FinancialYearCrud {
 
 	}
 
+	/**
+	 * Ce que `delete()` efface avec l'exercice, compté par nature, sans les natures qui n'ont rien, et ce que le
+	 * panneau de suppression dit garder. Une ligne ajoutée à `delete()` s'ajoute ici.
+	 *
+	 * Les factures déduites avant leur règlement (`vat\DeclarationPurchase`) ne se comptent pas : une seule ferme
+	 * `acceptDelete()` par `hasVatDeclarationFiled()`.
+	 *
+	 * @return array{deleted: array<string, int>, isLast: bool, hasAsset: bool}
+	 */
+	public static function getDeletion(FinancialYear $e): array {
+
+		$cDepreciation = \asset\Depreciation::model()
+			->select(['id', 'way'])
+			->whereFinancialYear($e)
+			->getCollection();
+
+		$files = File::model()->whereFinancialYear($e)->count();
+
+		$recoveries = $cDepreciation->find(fn(\asset\Depreciation $eDepreciation) => $eDepreciation['way'] === \asset\Depreciation::RECOVERY)->count();
+
+		return [
+			'deleted' => array_filter([
+				'account' => \account\Account::model()->whereFinancialYear($e)->count(),
+				'accountCustom' => \account\Account::model()->whereFinancialYear($e)->whereCustom(TRUE)->count(),
+				'document' => count(DocumentLib::getContentIds($e)),
+				'file' => $files,
+				'check' => Check::model()->whereFinancialYear($e)->count(),
+				'inventory' => Inventory::model()->whereFinancialYear($e)->count(),
+				// Une écriture de clôture retirée laisse sa ligne, qui n'a pas de montant (ReconciliationLib::getEntryHolder())
+				'reconciliation' => Reconciliation::model()->whereFinancialYear($e)->whereAmount('!=', NULL)->count(),
+				'import' => Import::model()->whereFinancialYear($e)->count(),
+				// Ceux que deleteWithoutFinancialYear() emporte : aucun exercice ne les porte encore
+				'importWaiting' => Import::model()->whereFinancialYear(NULL)->whereStatus(Import::FEEDBACK_REQUESTED)->count(),
+				'amortization' => \asset\Amortization::model()->whereFinancialYear($e)->count(),
+				'depreciation' => $cDepreciation->count() - $recoveries,
+				'depreciationRecovery' => $recoveries,
+				'revision' => $cDepreciation->empty() ? 0 : \asset\Revision::model()->whereDepreciation('IN', $cDepreciation)->count(),
+				'ancillary' => \asset\Ancillary::model()->whereFinancialYear($e)->count(),
+				'deferral' => \journal\Deferral::model()->whereFinancialYear($e)->count(),
+				'accrual' => Accrual::model()->whereFinancialYear($e)->count(),
+				'vatDeclaration' => \vat\Declaration::model()->whereFinancialYear($e)->count(),
+				'vatDeclarationProof' => \vat\DeclarationProof::model()
+					->whereDeclaration('IN', new \vat\DeclarationModel()->select('id')->whereFinancialYear($e)->getSql())
+					->count(),
+			]),
+			'fileNames' => ($files > 0 and $files <= FileLib::MAX_NAMES) ? FileLib::getNames($e) : [],
+			'isLast' => (FinancialYear::model()->count() === 1),
+			'hasAsset' => \asset\Asset::model()->exists(),
+		];
+
+	}
+
 	// Pas d'écriture ni de Cash
 	public static function delete(FinancialYear $e): void {
 
@@ -1256,6 +1490,14 @@ class FinancialYearLib extends FinancialYearCrud {
 		$contentIds = DocumentLib::getContentIds($e);
 
 		FinancialYear::model()->beginTransaction();
+
+			// acceptDelete() a lu les déclarations de TVA hors verrou : un dépôt validé entre-temps serait effacé avec
+			// l'exercice. Elles se verrouillent avant l'exercice, dans l'ordre du dépôt (DeclarationLib::declare()), et
+			// une déclaration déposée arrête tout avant la première écriture.
+			if($e->hasVatDeclarationFiled(TRUE)) {
+				FinancialYear::model()->commit();
+				throw new \Exception('Financial year #'.$e['id'].' has a filed VAT declaration');
+			}
 
 			// acceptDelete() a lu les envois aux impôts hors verrou : une liasse partie entre-temps désignerait un
 			// exercice effacé (R-15, R-107). L'exercice se verrouille avant ses envois, dans l'ordre de l'envoi
@@ -1275,6 +1517,10 @@ class FinancialYearLib extends FinancialYearCrud {
 
 			Import::model()->whereFinancialYear($e)->delete();
 			ImportLib::deleteWithoutFinancialYear();
+			FileLib::deleteByFinancialYear($e);
+			CheckLib::deleteByFinancialYear($e);
+			InventoryLib::deleteByFinancialYear($e);
+			ReconciliationLib::deleteByFinancialYear($e);
 			Pdf::model()->whereFinancialYear($e)->delete();
 			Document::model()->whereFinancialYear($e)->delete();
 
@@ -1373,6 +1619,7 @@ class FinancialYearLib extends FinancialYearCrud {
 		// déclarations déjà enregistrées gardent leur formulaire (DeclarationLib::getCerfaBySystem()).
 		if(
 			in_array('taxSystem', $properties) and
+			$e['taxSystem'] !== $e['eOld']['taxSystem'] and
 			$e['eOld']['vatSystem'] !== NULL and
 			in_array($e['eOld']['vatSystem'], FinancialYear::getVatSystems($e['taxSystem']), TRUE) === FALSE
 		) {
@@ -1388,6 +1635,11 @@ class FinancialYearLib extends FinancialYearCrud {
 			in_array('startDate', $properties) and
 			($e['startDate'] !== $e['eOld']['startDate'] or $e['endDate'] !== $e['eOld']['endDate'])
 		);
+
+		// Un exercice renvoyé tel quel, clos compris, n'écrit rien : ni la ligne, ni une modification vide au journal
+		if(array_all($properties, fn(string $property): bool => $e['eOld']->offsetExists($property) and $e[$property] === $e['eOld'][$property])) {
+			return;
+		}
 
 		FinancialYear::model()->beginTransaction();
 

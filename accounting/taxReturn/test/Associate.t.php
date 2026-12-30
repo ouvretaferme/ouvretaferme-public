@@ -612,7 +612,7 @@ class AssociateTest extends \account\AccountingTest {
 	private function getTaxColumns(\financialYear\FinancialYear $eFinancialYear): \financialYear\FinancialYear {
 
 		return \financialYear\FinancialYear::model()
-			->select(['taxSystem', 'accountingMode', 'incomeTax'])
+			->select(['taxSystem', 'accountingMode', 'incomeTax', 'plan', 'legalCategory'])
 			->whereId($eFinancialYear)
 			->get();
 

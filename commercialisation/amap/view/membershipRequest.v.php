@@ -22,6 +22,7 @@ new AdaptativeView('/amap/{id@int}/adherer', function($data, BaseTemplate $t) {
 new AdaptativeView('doCreate', function($data, AjaxTemplate $t) {
 
 	$t->qs('#amap-membership-request-form')->outerHtml(new \amap\MembershipRequestUi()->getSent($data->eStructure, $data->e));
+	$t->qs('#amap-membership-request-form')->scrollTo('start', 'smooth');
 
 });
 
@@ -54,7 +55,7 @@ new AdaptativeView('/amap/{id@int}/entrer', function($data, BaseTemplate $t) {
 
 	echo '<div class="amap-request-public">';
 		echo $uiMembershipRequest->getPublicHeader($data->eStructure, $data->eConfiguration, $data->cPoint, $data->producers);
-		echo $uiMembershipRequest->getEnter($data->eStructure, $data->eMembershipRequestWaiting, $data->formOpen);
+		echo $uiMembershipRequest->getEnter($data->eStructure, $data->eMembershipRequestWaiting, $data->eMembershipRequestRefused, $data->formOpen);
 	echo '</div>';
 
 });
@@ -69,7 +70,7 @@ new AdaptativeView('/amap/{id@int}/adherer/:doResend', function($data, AjaxTempl
 
 new AdaptativeView('/ferme/{id}/demandes', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les demandes de {value}", $data->eStructure['name']);
+	$t->title = s("Demandes d'adhésion · {value}", $data->eStructure['name']);
 
 	$t->nav = 'amap-customer';
 	$t->subNav = 'membershipRequest';

@@ -2,13 +2,13 @@
 namespace pass;
 
 /**
- * « Reçu <moyen> de <montant> le <date> » sur la facture finale d'une souscription, pour chaque règlement qu'elle
+ * « Reçu <montant> le <date> (<moyen>) » sur la facture finale d'une souscription, pour chaque règlement qu'elle
  * constate elle-même quand il n'est pas du jour de la facture (`InvoiceUi::getPaymentsReceived()`), lu dans le HTML
  * que le PDF imprime (`\selling\PdfUi::getInvoice()`, après `\selling\SaleLib::fillForInvoice()`), sans construire le
  * PDF. Ni la facture d'acompte, ni l'avoir d'un abonnement, ni une facture hors abonnement ne le portent.
  *
  * Le jour du test est le dernier jour facturé de la structure, ou aujourd'hui, et jamais un mardi, jour des livraisons
- * de l'offre du décor : un règlement du jour donne alors une facture du jour (`PassLib::invoiceOnPayment()`).
+ * de l'offre du décor : un règlement du jour donne alors une facture du jour (`PassFixtureTest::invoicePaid()`).
  *
  * Lancement : dev/test package=pass file=InvoicePdf
  */
@@ -112,6 +112,39 @@ class InvoicePdfTest extends PassFixtureTest {
 
 	}
 
+	/** Réglé en deux fois sans facture d'acompte, puis facturé : la finale cite les deux règlements, chacun à sa date. */
+	public function testReceivedTwice(): void {
+
+		$this->setToday();
+
+		$paid = [$this->getDay(-2) => 10.0, $this->getDay(-1) => 20.0];
+
+		$ePass = $this->subscribe($this->createOffer(), ['payments' => 3]);
+
+		foreach($paid as $paidAt => $amount) {
+			\payment\PaymentTransactionLib::addCollection(\selling\SaleLib::getById($ePass['sale']['id']), new \Collection([$this->getPaymentOf($paidAt, $amount)]));
+		}
+
+		self::createInvoices($ePass['sale']);
+
+		$eInvoice = \selling\InvoiceLib::getById(\selling\SaleLib::getById($ePass['sale']['id'])['invoice']['id']);
+		$html = $this->render($eInvoice);
+
+		$this->assertEquals([\Clock::date(), []], [$eInvoice['date'], $eInvoice['deposits']], 'du jour, sans acompte');
+		$this->assertEquals(2, substr_count($html, 'Reçu '), 'deux règlements');
+
+		foreach($paid as $paidAt => $amount) {
+			$this->assertTrue(str_contains($html, \util\TextUi::money($amount).' le '.\util\DateUi::numeric($paidAt)), 'celui du '.$paidAt);
+		}
+
+		$dates = array_values($this->getDeliveries($ePass)->getColumn('date'));
+
+		foreach($dates as $date) {
+			$this->assertTrue(str_contains($html, \util\DateUi::numeric($date)), 'la livraison du '.$date);
+		}
+
+	}
+
 	// Une facture hors abonnement et l'avoir d'un abonnement ne portent pas « Reçu », même avec un règlement d'un autre jour
 	public function testOtherInvoices(): void {
 
@@ -179,12 +212,12 @@ class InvoicePdfTest extends PassFixtureTest {
 		return date('Y-m-d', strtotime(\Clock::date().' '.$days.' days'));
 	}
 
-	// Un règlement noté par le rapprochement ou le cahier de caisse (`addCollection()`), qui fait la facture de la souscription
+	// Un règlement noté par le rapprochement ou le cahier de caisse (`addCollection()`), puis la facture de la souscription
 	private function pay(Pass $ePass, float $amount, string $paidAt): \selling\Sale {
 
 		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 
-		\payment\PaymentTransactionLib::addCollection($eSale, new \Collection([$this->getPaymentOf($paidAt, $amount)]));
+		self::runDepositsWithoutPdf($this->eStructure, fn() => \payment\PaymentTransactionLib::addCollection($eSale, new \Collection([$this->getPaymentOf($paidAt, $amount)])));
 
 		return \selling\SaleLib::getById($eSale['id']);
 

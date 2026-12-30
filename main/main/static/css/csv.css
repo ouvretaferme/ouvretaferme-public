@@ -22,6 +22,24 @@ tr.csv-warning + tr {
 	border-right: 2px solid var(--warning);
 }
 
+/* Dans une liste en cartes, le trait qui sépare deux rangs (util-list-cards, component.css) l'emporte sur le haut du
+   cadre et passe entre la ligne et son motif : la ligne reprend le trait de son cadre et le motif n'en porte pas en
+   haut. Les gardes sur le titre passent devant la règle de ce trait, quel que soit l'ordre des feuilles. La liste
+   util-table-stack-equal garde ses traits. */
+table.util-table-stack.util-list-cards:not(.util-table-stack-equal) > tbody > tr.csv-error:not(.tr-title, .tr-title + tr) {
+	border-top-color: var(--danger);
+	border-top-width: 2px;
+}
+
+table.util-table-stack.util-list-cards:not(.util-table-stack-equal) > tbody > tr.csv-warning:not(.tr-title, .tr-title + tr) {
+	border-top-color: var(--warning);
+	border-top-width: 2px;
+}
+
+table.util-table-stack.util-list-cards:not(.util-table-stack-equal) > tbody > tr:is(.csv-error, .csv-warning) + tr:not(.tr-title) {
+	border-top-width: 0;
+}
+
 /* La description d'une colonne du fichier passe à la ligne au bureau plutôt que d'élargir le tableau. Sous
    768 px, le rang devient une carte (util-table-stack) et la description en prend toute la largeur. */
 .csv-description {

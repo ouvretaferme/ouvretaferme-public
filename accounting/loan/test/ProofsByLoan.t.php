@@ -270,7 +270,7 @@ class ProofsByLoanTest extends ReadingFixtureTest {
 	}
 
 	private function getProofById(int $id): \proof\Proof {
-		return \proof\ProofLib::getById($id, ['id', 'fileName', 'folder', 'customFolder', 'reading', 'status', 'erasedAt']);
+		return \proof\ProofLib::getById($id, ['id', 'fileName', 'nature', 'folder', 'customFolder', 'reading', 'status', 'erasedAt']);
 	}
 
 	private function hasFile(\proof\Proof $eProof): bool {

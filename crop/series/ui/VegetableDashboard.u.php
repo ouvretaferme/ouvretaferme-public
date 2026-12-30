@@ -143,7 +143,7 @@ class VegetableDashboardUi {
 
 		$farms = $dashboard['plan']['farms'];
 
-		$text = p("Les statistiques de culture s'affichent dès que {floor} fermes ont un plan de culture d'au moins {value} série.", "Les statistiques de culture s'affichent dès que {floor} fermes ont un plan de culture d'au moins {value} séries.", VegetableDashboardLib::SERIES_MINIMUM, [
+		$text = p("Il faut {floor} fermes avec un plan de culture d'au moins {value} série pour voir les statistiques de culture.", "Il faut {floor} fermes avec un plan de culture d'au moins {value} séries pour voir les statistiques de culture.", VegetableDashboardLib::SERIES_MINIMUM, [
 			'floor' => VegetableDashboardLib::FLOOR
 		]);
 
@@ -265,7 +265,7 @@ class VegetableDashboardUi {
 		$h = '<div class="util-card">';
 
 			$h .= '<div class="util-card-title">'.s("SAU déclarée").'</div>';
-			$h .= '<div class="util-card-info mb-1">'.s("fiche système, champ « Surface agricole utile (SAU) »").'</div>';
+			$h .= '<div class="util-card-info mb-1">'.s("fiche système").'</div>';
 
 			$tiles = [];
 
@@ -314,7 +314,7 @@ class VegetableDashboardUi {
 		$h = '<div class="util-card">';
 
 			$h .= '<div class="util-card-title">'.s("Diversité cultivée, mois par mois").'</div>';
-			$h .= '<div class="util-card-info mb-1">'.s("espèces récoltées par {floor} fermes ou plus", ['floor' => VegetableDashboardLib::FLOOR]).'</div>';
+			$h .= '<div class="util-card-info mb-1">'.s("espèces dont {floor} fermes ou plus prévoient la récolte", ['floor' => VegetableDashboardLib::FLOOR]).'</div>';
 
 			$h .= '<table class="table-unstyled mb-0">';
 
@@ -406,7 +406,7 @@ class VegetableDashboardUi {
 
 			return [
 				s("Aucune ferme"),
-				s("Aucun membre de {value} n'a partagé de ferme avec {this}.", ['value' => '<b>'.encode($eSection['name']).'</b>', 'this' => $community])
+				s("Dans {value}, aucun membre n'a partagé de ferme avec {this}.", ['value' => '<b>'.encode($eSection['name']).'</b>', 'this' => $community])
 			];
 
 		}
@@ -445,8 +445,8 @@ class VegetableDashboardUi {
 			];
 
 			$text = $hasExcluded
-				? p("Les membres de {section} ont partagé {value} ferme avec {this}, {kept}.", "Les membres de {section} ont partagé {value} fermes avec {this}, {kept}.", $structures, $arguments)
-				: p("Les membres de {section} ont partagé {value} ferme avec {this}.", "Les membres de {section} ont partagé {value} fermes avec {this}.", $structures, $arguments);
+				? p("Dans {section}, les membres ont partagé {value} ferme avec {this}, {kept}.", "Dans {section}, les membres ont partagé {value} fermes avec {this}, {kept}.", $structures, $arguments)
+				: p("Dans {section}, les membres ont partagé {value} ferme avec {this}.", "Dans {section}, les membres ont partagé {value} fermes avec {this}.", $structures, $arguments);
 
 		} else {
 
@@ -465,7 +465,7 @@ class VegetableDashboardUi {
 
 		if($hasFloor) {
 
-			$text .= p("Les statistiques s'affichent dès que {floor} d'entre elles ont un plan de culture d'au moins {value} série.", "Les statistiques s'affichent dès que {floor} d'entre elles ont un plan de culture d'au moins {value} séries.", VegetableDashboardLib::SERIES_MINIMUM, [
+			$text .= p("Il faut que {floor} d'entre elles aient un plan de culture d'au moins {value} série pour voir les statistiques.", "Il faut que {floor} d'entre elles aient un plan de culture d'au moins {value} séries pour voir les statistiques.", VegetableDashboardLib::SERIES_MINIMUM, [
 				'floor' => VegetableDashboardLib::FLOOR
 			]);
 
@@ -484,15 +484,15 @@ class VegetableDashboardUi {
 	protected static function getKeptText(int $farms): string {
 
 		if($farms === 0) {
-			return s("dont aucune hors fermes de test et projets d'installation");
+			return s("dont aucune en production");
 		}
 
-		return s("dont {value} hors fermes de test et projets d'installation", $farms);
+		return s("dont {value} en production", $farms);
 
 	}
 
 	protected static function getFloorText(): string {
-		return p("Les statistiques s'affichent à partir de {value} ferme.", "Les statistiques s'affichent à partir de {value} fermes.", VegetableDashboardLib::FLOOR);
+		return p("Il faut au moins {value} ferme pour voir les statistiques.", "Il faut au moins {value} fermes pour voir les statistiques.", VegetableDashboardLib::FLOOR);
 	}
 
 	/**
@@ -516,8 +516,8 @@ class VegetableDashboardUi {
 	 *
 	 * ⚠️ Chaque tuile porte **sa** population et disparaît sous le plancher : elles ne se lisent
 	 * pas toutes sur le même nombre de fermes — en 2026 sur 6388, 43 ont au moins dix séries et 33
-	 * saisissent du temps —, et
-	 * la tuile qui reste dit sur combien elle porte.
+	 * saisissent du temps —, et la tuile qui reste dit sur combien elle porte. La valeur se calcule
+	 * une fois le plancher passé : la part sous abri n'existe pas tant qu'aucune surface n'est placée.
 	 */
 	protected function getFigures(array $dashboard): string {
 
@@ -525,10 +525,10 @@ class VegetableDashboardUi {
 		$farms = $dashboard['farms'];
 
 		$figures = [
-			[$plan['farms'], \util\TextUi::number($plan['farms'], 0), s("fermes sur {total} ont au moins {minimum} séries en {season}", ['total' => $farms, 'minimum' => VegetableDashboardLib::SERIES_MINIMUM, 'season' => $dashboard['season']])],
-			[$plan['placedFarms'], $this->getUnit(...$this->getAreaParts($plan['area'])), s("placés en planches ou en parcelles, sur {farms} fermes", ['farms' => $plan['placedFarms']])],
-			[$plan['greenhouseFarms'], \util\TextUi::pc($plan['greenhouseShare']), s("de cette surface sous abri, sur {farms} fermes", ['farms' => $plan['greenhouseFarms']])],
-			[$plan['farms'], \util\TextUi::number($dashboard['species']['count'], 0), s("espèces, dont {above} cultivées par {floor} fermes ou plus", ['above' => $dashboard['species']['aboveFloor'], 'floor' => VegetableDashboardLib::FLOOR])]
+			[$plan['farms'], fn() => \util\TextUi::number($plan['farms'], 0), s("fermes sur {total} ont au moins {minimum} séries en {season}", ['total' => $farms, 'minimum' => VegetableDashboardLib::SERIES_MINIMUM, 'season' => $dashboard['season']])],
+			[$plan['placedFarms'], fn() => $this->getUnit(...$this->getAreaParts($plan['area'])), s("placés en planches ou en parcelles, sur {farms} fermes", ['farms' => $plan['placedFarms']])],
+			[$plan['greenhouseFarms'], fn() => \util\TextUi::pc($plan['greenhouseShare']), s("de cette surface sous abri, sur {farms} fermes", ['farms' => $plan['greenhouseFarms']])],
+			[$plan['farms'], fn() => \util\TextUi::number($dashboard['species']['count'], 0), s("espèces, dont {above} cultivées par {floor} fermes ou plus", ['above' => $dashboard['species']['aboveFloor'], 'floor' => VegetableDashboardLib::FLOOR])]
 		];
 
 		$tiles = [];
@@ -539,7 +539,7 @@ class VegetableDashboardUi {
 				continue;
 			}
 
-			$tiles[] = \main\DesignUi::getFigure($value, $label);
+			$tiles[] = \main\DesignUi::getFigure($value(), $label);
 
 		}
 
@@ -585,7 +585,7 @@ class VegetableDashboardUi {
 				FALSE
 			],
 			VegetableDashboardLib::HARVESTED => [
-				s("Part des cultures récoltées sur le logiciel"),
+				s("Part des cultures dont la récolte est saisie"),
 				$percent,
 				s("aucune"),
 				NULL,
@@ -1062,7 +1062,7 @@ class VegetableDashboardUi {
 		$h = s("« Autres » réunit {value}.", $list);
 
 		if($others['merged'] !== []) {
-			$h .= ' '.s("Une nature y est comptée quand moins de {floor} fermes l'ont saisie, ou pour que « Autres » en réunisse au moins {floor}.", ['floor' => VegetableDashboardLib::FLOOR]);
+			$h .= ' '.s("Ces natures y sont regroupées pour qu'aucun chiffre ne porte sur moins de {floor} fermes.", ['floor' => VegetableDashboardLib::FLOOR]);
 		}
 
 		return $h;
@@ -1076,7 +1076,7 @@ class VegetableDashboardUi {
 	 * la donnée, pas une explication de l'écran.
 	 */
 	protected function getSeasonLimit(): string {
-		return s("Le temps est compté sur l'année civile : la préparation d'une saison faite en fin d'année précédente compte dans celle-là.");
+		return s("Le temps est compté par année civile : la préparation d'une saison faite en fin d'année précédente compte dans l'année où elle est faite.");
 	}
 
 	/**
@@ -1155,11 +1155,11 @@ class VegetableDashboardUi {
 
 		$h = '<div class="util-card">';
 
-			$h .= '<div class="util-card-title">'.s("Les ateliers maraîchage").'</div>';
+			$h .= '<div class="util-card-title">'.s("Les ateliers maraichage").'</div>';
 
 			$h .= '<div class="util-card-info mb-1">';
 				$h .= p("{value} atelier sur {farms} fermes", "{value} ateliers sur {farms} fermes", $workshop, ['farms' => $dashboard['farms']]);
-				$h .= ' &middot; '.s("fiche système et ateliers, toujours partagés");
+				$h .= ' &middot; '.s("d'après la fiche système et les ateliers, que toutes les fermes partagent");
 			$h .= '</div>';
 
 			if($tiles !== []) {
@@ -1203,7 +1203,7 @@ class VegetableDashboardUi {
 		$parts = [];
 
 		if($workshop < VegetableDashboardLib::FLOOR) {
-			$parts[] = p("un atelier maraîchage pour afficher la part en bio", "{value} ateliers maraîchage pour afficher la part en bio", VegetableDashboardLib::FLOOR - $workshop);
+			$parts[] = p("un atelier maraichage pour afficher la part en bio", "{value} ateliers maraichage pour afficher la part en bio", VegetableDashboardLib::FLOOR - $workshop);
 		}
 
 		$isFirst = TRUE;
@@ -1268,10 +1268,10 @@ class VegetableDashboardUi {
 			$names = [];
 
 			foreach($workshops as $fqn => $farms) {
-				$names[] = s("{name} ({farms})", ['name' => \structure\ProductionUi::get($fqn), 'farms' => $farms]);
+				$names[] = s("{name} ({farms})", ['name' => encode(\structure\ProductionUi::get($fqn)), 'farms' => $farms]);
 			}
 
-			$h .= s("Autres ateliers du groupe : {list}.", ['list' => implode(', ', $names)]);
+			$h .= s("Les fermes déclarent aussi ces ateliers : {list}.", ['list' => implode(', ', $names)]);
 
 		}
 

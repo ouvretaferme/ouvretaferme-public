@@ -84,7 +84,9 @@ class RainUi {
 	/**
 	 * La saisie du jour, sur la page (arbitrage Q13 B) : le pluviomètre est connu, il ne reste que la
 	 * date et les mm. Le panneau « Nouveau relevé » garde le choix du pluviomètre et la relecture du
-	 * jour.
+	 * jour. Une quantité négative se saisit aussi ici : la liste s'arrête à l'année précédente, et un jour plus
+	 * ancien, qui n'a plus de rang à toucher, se diminue ainsi. Un minimum de 0 l'interdirait, d'où `inputmode`,
+	 * qui donne au téléphone le même pavé numérique.
 	 *
 	 * `$class` est celle de « Ajouter » : le plein de la page, un contour sur l'accueil de la Boîte, où
 	 * chaque carte pose sa saisie et où une pile de cartes garde une seule forme.
@@ -98,7 +100,7 @@ class RainUi {
 			$h .= $form->hidden('gauge', $eGauge);
 			$h .= '<div class="rain-quick-label">'.\Asset::icon('cloud-rain').' '.s("Il a plu ?").'</div>';
 			$h .= $form->date('date', \Clock::date(), ['max' => \Clock::date()]);
-			$h .= $form->inputGroup($form->number('rain', NULL, ['step' => 0.1, 'placeholder' => '0']).$form->unit(s("mm")));
+			$h .= $form->inputGroup($form->number('rain', NULL, ['step' => 0.1, 'inputmode' => 'decimal', 'placeholder' => '0']).$form->unit(s("mm")));
 			// Le bouton et la roue crantée passent à la ligne ensemble : sur un écran étroit, la roue ne
 			// reste jamais seule sur la sienne.
 			if($actions !== '') {
@@ -209,8 +211,7 @@ class RainUi {
 		if($eGauge['lastDate'] === NULL) {
 
 			$h .= \main\DesignUi::getBlockEmpty(
-				s("Aucun relevé pour l'instant"),
-				s("Le cumul de l'année et celui des 30 derniers jours s'afficheront dès le premier relevé.")
+				s("Aucun relevé pour l'instant")
 			);
 
 		} else {
@@ -218,7 +219,7 @@ class RainUi {
 			$h .= $this->getCumulative($eGauge);
 
 			$h .= '<h3>'.s("Relevés").'</h3>';
-			$h .= \main\DesignUi::getDeckFold($this->getRows($eGauge));
+			$h .= self::getReadings($this->getRows($eGauge));
 
 		}
 
@@ -376,22 +377,24 @@ class RainUi {
 
 	/**
 	 * Les rangées partagent les colonnes de la liste (retours du 23/09, « des colonnes bien
-	 * séparées ») : chacune prend la largeur de son contenu le plus large, d'une rangée à l'autre.
+	 * séparées ») : chacune prend la largeur de son contenu le plus large, d'une rangée à l'autre. Au téléphone, le
+	 * jour est le sujet du rang, et la quantité se lit au bout.
 	 */
 	protected function getRows(Gauge $eGauge): string {
 
-		$h = '<div class="rain-rows">';
+		$write = $eGauge->assertUpdate();
+
+		$h = '<div class="util-table util-table-stack util-table-stack-compact util-list-cards mb-0 rain-rows">';
 
 			foreach($eGauge['cRain'] as $eRain) {
 
 				$format = (substr($eRain['date'], 0, 4) === (string)\Clock::year()) ? \util\DateUi::DAY_MONTH : \util\DateUi::DATE;
 
-				$h .= '<div class="util-deck-row rain-row">';
-					$h .= '<span class="rain-row-day">'.\util\DateUi::textual($eRain['date'], $format).'</span>';
-					$h .= self::getDrops($eRain['rain']);
-					$h .= self::getMm($eRain['rain']);
-					if($eGauge->assertUpdate()) {
-						$h .= '<a href="/toolbox/rain:update?structure='.$eGauge['structure']['id'].'&id='.$eRain['id'].'" class="btn btn-only-icon btn-sm btn-color-primary rain-row-action">'.\Asset::icon('gear-fill').'</a>';
+				$h .= '<div class="util-deck-row util-table-row rain-row'.($write ? ' util-table-row-open' : '').'">';
+					$h .= '<div class="util-list-subject rain-row-day">'.\util\DateUi::textual($eRain['date'], $format).'</div>';
+					$h .= '<div class="util-table-stack-action util-table-stack-action-text rain-row-quantity">'.self::getDrops($eRain['rain']).self::getMm($eRain['rain']).'</div>';
+					if($write) {
+						$h .= self::getRowUpdate('/toolbox/rain:update?structure='.$eGauge['structure']['id'].'&id='.$eRain['id']);
 					}
 				$h .= '</div>';
 
@@ -401,6 +404,28 @@ class RainUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Le seul geste d'un relevé de pluie ou d'eau, l'ouvrir pour le corriger : la roue au bureau, et au téléphone
+	 * le rang entier, qui finit par un crayon. Deux liens et non un, parce que celui de `util-table-stack-action`
+	 * couvrirait aussi le rang au bureau.
+	 */
+	public static function getRowUpdate(string $url): string {
+
+		$h = '<a href="'.$url.'" class="btn btn-only-icon btn-sm btn-color-primary rain-row-action util-table-stack-table-only">'.\Asset::icon('gear-fill').'</a>';
+		$h .= '<div class="rain-row-action util-table-stack-action util-table-stack-card-only"><a href="'.$url.'">'.\Asset::icon('pencil').'</a></div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La carte des relevés de pluie ou d'eau, `$rows` étant ses rangées : au téléphone elle va d'un bord à l'autre de
+	 * l'écran, comme une liste (`util-cards-rows-sm-down`).
+	 */
+	public static function getReadings(string $rows): string {
+		return '<div class="util-cards util-cards-1 util-cards-rows-sm-down">'.\main\DesignUi::getDeckFold($rows).'</div>';
 	}
 
 	/**

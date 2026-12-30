@@ -16,7 +16,8 @@ new AdaptativeView('/ferme/{id}/campagnes', function($data, DynamicTemplate $t) 
 		$t->subNavTarget = $t->canonical;
 	}
 
-	$t->mainTitle = \selling\CampaignUi::getMailingHeader($data->eStructure, level: $t->getTitleLevel());
+	// Sans campagne, l'affiche porte « Nouvelle campagne » (CampaignUi::getEmpty()) : la tête ne le double pas
+	$t->mainTitle = \selling\CampaignUi::getMailingHeader($data->eStructure, level: $t->getTitleLevel(), create: $data->nCampaign > 0);
 
 	$tabs = \mail\HeaderUi::getMailingTabs($data->eStructure, $data->counts, \structure\Member::CAMPAIGN);
 
@@ -24,7 +25,7 @@ new AdaptativeView('/ferme/{id}/campagnes', function($data, DynamicTemplate $t) 
 	if($t instanceof GroupTemplate) {
 		$t->mainTabs = $tabs;
 	} else {
-		echo \main\DesignUi::getPageTabs($tabs);
+		echo \main\DesignUi::getPageTabs($tabs, panels: $t->pullGesturesBar());
 	}
 
 	echo new \selling\CampaignUi()->getList($data->eStructure, $data->cCampaign, $data->nCampaign, $data->page, $data->scheduledByWeek, $data->campaignLimit, $data->contactLimit, $data->limitOffers);
@@ -81,9 +82,9 @@ new AdaptativeView(['get', '/mail/campaign:get'], function($data, DynamicTemplat
 	$t->title = s("Campagne du {date}", ['date' => \util\DateUi::numeric($data->e['scheduledAt'], \util\DateUi::DATE_HOUR_MINUTE)]);
 
 	$t->mainTitle = \main\DesignUi::getPageHeader(
-		$t->title,
+		s("Campagne"),
+		state: \selling\CampaignUi::getStatusBadge($data->e),
 		back: \structure\StructureUi::urlCommunicationsCampaign($data->eStructure),
-		settings: new \selling\CampaignUi()->getMenu($data->e),
 		backLabel: $data->eStructure->isAmap() ? s("E-mailing") : '',
 		level: $t->getTitleLevel()
 	);

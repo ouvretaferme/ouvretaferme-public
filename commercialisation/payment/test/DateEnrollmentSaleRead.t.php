@@ -238,11 +238,22 @@ class DateEnrollmentSaleReadTest extends \learning\LearningDateFixtureTest {
 
 		}
 
+		// Fusionnée, la fiche absorbée garde l'adresse : la vente va à celle que la fusion conserve, pas à une troisième
+		$eCustomerMerged = \selling\CustomerLib::createFromUser(new \user\User([
+			'type' => \user\User::PRIVATE, 'email' => 'zztest.g203-absorbee@example.org', 'phone' => NULL, 'firstName' => 'Zztest', 'lastName' => 'Absorbée',
+			'deliveryStreet1' => NULL, 'deliveryStreet2' => NULL, 'deliveryPostcode' => NULL, 'deliveryCity' => NULL, 'deliveryCountry' => new \user\Country(),
+		]), $eStructure);
+		\selling\Customer::model()->update($eCustomerMerged, ['mergedTo' => $eCustomerEmail]);
+
+		$this->assertEquals($eCustomerEmail['id'], $this->getSaleCustomer($this->enrollPublic($eDate, 'zztest.g203-absorbee@example.org'))['id'], 'l\'adresse d\'une fiche absorbée désigne la fiche conservée');
+
 	}
 
 	/**
 	 * Une date que la page publique et le panneau du membre ouvrent : hors du catalogue, la personne ne
-	 * lit pas la formation.
+	 * lit pas la formation. Elle a un prix, sans quoi l'inscription d'un chef d'exploitation ne demande
+	 * pas son adresse et l'écrit NULL (`DateEnrollment::getPersonalAsked()`). Son offre reste celle par
+	 * défaut, que la personne ne paie pas en ligne : l'inscription ne mène pas à Stripe.
 	 */
 	private function createCatalogDate(): \learning\Date {
 
@@ -251,7 +262,19 @@ class DateEnrollmentSaleReadTest extends \learning\LearningDateFixtureTest {
 		$eCourse['catalog'] = \learning\Course::ACCEPTED;
 		\learning\CourseLib::updateCatalog($eCourse);
 
-		return $this->createDate($eCourse, 10);
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
+			'id' => (string)$eCourse['id'],
+			'priceFunded' => '',
+			'price' => '45',
+			'fundingNote' => '',
+		]), 'décor : le prix de la formation');
+
+		$eDate = $this->createDate($eCourse, 10);
+
+		$this->assertEquals(45.0, $eDate->getPrice(), 'décor : la date a un prix');
+		$this->assertEquals(NULL, \learning\DateEnrollmentLib::getPriceForNew($eDate, NULL, NULL), 'décor : la personne ne la paie pas en ligne');
+
+		return $eDate;
 
 	}
 
@@ -366,9 +389,10 @@ class DateEnrollmentSaleReadTest extends \learning\LearningDateFixtureTest {
 
 	/**
 	 * La vente que le paiement en ligne fabrique pour la place (`getPaymentUrl()`), sans le lien
-	 * Stripe qui la suit : la méthode est privée, appelée telle quelle pour ne pas en écrire une copie.
+	 * Stripe qui la suit : la méthode est privée, appelée telle quelle pour ne pas en écrire une copie,
+	 * et dans une transaction comme `getPaymentUrl()` l'appelle, parce qu'elle lit la fiche sous verrou.
 	 * La ligne se relit avec la sélection que `getPaymentUrl()` lui donne, et son prix se pose en
-	 * mémoire, la date du décor étant gratuite.
+	 * mémoire, les dates du décor ne se payant pas en ligne.
 	 */
 	private function createSale(\learning\DateEnrollment $eDateEnrollment): \selling\Sale {
 
@@ -383,7 +407,11 @@ class DateEnrollmentSaleReadTest extends \learning\LearningDateFixtureTest {
 
 		$eStructure = \structure\StructureLib::getById($this->eStructureNetwork['id']);
 
-		$eSale = new \ReflectionMethod(DateEnrollmentSaleLib::class, 'createSale')->invoke(NULL, $eDateEnrollment, $eStructure);
+		\learning\DateEnrollment::model()->beginTransaction();
+
+			$eSale = new \ReflectionMethod(DateEnrollmentSaleLib::class, 'createSale')->invoke(NULL, $eDateEnrollment, $eStructure);
+
+		\learning\DateEnrollment::model()->commit();
 
 		return \selling\SaleLib::getById($eSale['id']);
 

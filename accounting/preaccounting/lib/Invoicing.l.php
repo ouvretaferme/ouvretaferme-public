@@ -6,7 +6,11 @@ Class InvoicingLib {
 	/**
 	 * Parmi des factures électroniques données, celles qu'un écran de règlements écarte : les masquées
 	 * (\invoicing\InvoicingLib::whereAccountable()), celles de l'autre sens que celui demandé, et, si
-	 * $approvedPartially, celles approuvées partiellement ou sans statut.
+	 * $approvedPartially, les achats approuvés partiellement (whereApprovedPartially()) et les factures sans statut.
+	 *
+	 * Avec elles, celles dont la plateforme a donné le statut et pas encore le contenu : sans date ni ligne, leur règlement
+	 * attend leur retour. Celui d'un acompte rejeté sans son contenu n'attend pas : ses taux suffisent à la pièce du règlement,
+	 * qui prend la date de sa facture de vente (FecLib::getDocumentDate()).
 	 *
 	 * En liste et non en jointure : le règlement vit dans la base commune, la facture dans celle de
 	 * la structure, et les deux ne se joignent jamais. La liste reçue est celle des factures que
@@ -29,8 +33,17 @@ Class InvoicingLib {
 		}
 
 		if($approvedPartially) {
+
 			$conditions[] = fn() => $this->wherePdpStatus(NULL);
-			$conditions[] = fn() => $this->wherePdpStatus(\invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY);
+
+			// Seul un achat est approuvé en partie, et la direction demandée les écarte déjà des ventes
+			if($direction !== \invoicing\Invoicing::OUT) {
+				$conditions[] = fn() => \invoicing\InvoicingLib::whereApprovedPartially($this);
+			}
+
+			$conditions[] = fn() => \invoicing\InvoicingLib::whereAlive($this->whereDate(NULL));
+			$conditions[] = fn() => $this->whereDate(NULL)->whereProfile('!=', \invoicing\Invoicing::DEPOSIT);
+
 		}
 
 		return \invoicing\Invoicing::model()
@@ -90,6 +103,7 @@ Class InvoicingLib {
 	public static function getForExport(\Search $search = new \Search()): \Collection {
 
 		$invoicingIdsReconciled = self::getReconciledDeadIds(\structure\Structure::getConnected(), $search->get('from'), $search->get('to'));
+		$invoicingIdsReplaced = \invoicing\InvoicingLib::getReplacedIds();
 
 		// Un client se retrouve dans les factures électroniques par son tiers, et seulement comme acheteur :
 		// un client sans tiers n'en a aucune
@@ -110,6 +124,7 @@ Class InvoicingLib {
 		return \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model(), $invoicingIdsReconciled)
 			->select(self::getExportSelection())
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
+			->whereId('NOT IN', $invoicingIdsReplaced, if: $invoicingIdsReplaced !== [])
 			->where(new \Sql('direction IS NOT NULL'))
 			->where(
 				'date BETWEEN '.\invoicing\Invoicing::model()->format($search->get('from')).' AND '.\invoicing\Invoicing::model()->format($search->get('to')),
@@ -195,6 +210,39 @@ Class InvoicingLib {
 	}
 
 	/**
+	 * Parmi des factures électroniques données, rangées par mois, celles qu'un règlement d'un mois précédent du même
+	 * exercice règle en acompte sous l'option pour les débits (FecPaymentLib::isDebitAdvancePayment()) : émises par la
+	 * structure, sans empreinte, finales et vivantes, datées de l'exercice qui va de `$start` à `$end`.
+	 */
+	public static function getDebitAdvanceIdsByMonth(array $invoicingIds, string $start, string $end): array {
+
+		if($invoicingIds === []) {
+			return [];
+		}
+
+		$cInvoicing = \invoicing\Invoicing::model()
+			->select(['id', 'date', 'type', 'direction', 'pdpStatus'])
+			->whereId('IN', $invoicingIds)
+			->whereProfile('!=', \invoicing\Invoicing::DEPOSIT)
+			->whereAccountingHash(NULL)
+			->whereDate('BETWEEN', [$start, $end])
+			->getCollection();
+
+		$idsByMonth = [];
+
+		foreach($cInvoicing as $eInvoicing) {
+
+			if($eInvoicing->isSeller() and $eInvoicing->isDead() === FALSE) {
+				$idsByMonth[substr($eInvoicing['date'], 0, 7)][] = $eInvoicing['id'];
+			}
+
+		}
+
+		return $idsByMonth;
+
+	}
+
+	/**
 	 * Parmi des factures électroniques données, celles dont un règlement de l'exercice qui finit à `$end` est un acompte
 	 * (FecPaymentLib::isAdvancePayment()) : sans empreinte, finales et vivantes, datées après `$end` d'un exercice à
 	 * l'engagement ou d'aucun, et sans période de service qui finisse avant.
@@ -251,11 +299,21 @@ Class InvoicingLib {
 
 		$invoicingIdsReconciled = self::getReconciledDeadIds($eStructure, $from, $to);
 
-		return \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model(), $invoicingIdsReconciled)
+		// Une vente n'entre qu'une fois, par la facture électronique qui a sa pièce ou ses règlements. Un achat n'a pas de vente
+		$invoicingIdsReplaced = ($imported or $direction === \invoicing\Invoicing::IN) ? [] : \invoicing\InvoicingLib::getReplacedIds();
+
+		$mInvoicing = \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model(), $invoicingIdsReconciled);
+
+		// Une vente ou une facture importée n'est jamais retenue par une approbation partielle : rien à lire pour elles
+		if($imported === FALSE and $direction === \invoicing\Invoicing::IN) {
+			\invoicing\InvoicingLib::whereNotApprovedPartially($mInvoicing);
+		}
+
+		return $mInvoicing
+			->whereId('NOT IN', $invoicingIdsReplaced, if: $invoicingIdsReplaced !== [])
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->where(\invoicing\InvoicingLib::getDirectionCondition($direction))
 			->wherePdpStatus('!=', NULL)
-			->wherePdpStatus('!=', \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY)
 			->where('date BETWEEN '.\invoicing\Invoicing::model()->format($from).' AND '.\invoicing\Invoicing::model()->format($to))
 			->whereAccountingHash('!=', NULL, if: $imported)
 			->whereAccountingHash(NULL, if: $imported === FALSE);
@@ -327,6 +385,175 @@ Class InvoicingLib {
 			->select(self::getExportSelection())
 			->whereId('IN', $ids)
 			->getCollection(index: 'id');
+
+	}
+
+	/**
+	 * Les factures d'acompte que reprend une finale électronique, avec leur sélection d'export : les électroniques, que sa
+	 * liste `deposits` cite, et les factures de vente de celles qui ne se lisent pas ainsi (getPaperDepositIds()).
+	 *
+	 * @return \Collection<\invoicing\Invoicing|\selling\Invoice>
+	 */
+	public static function getDeposits(\invoicing\Invoicing $eInvoicingFinal): \Collection {
+
+		if($eInvoicingFinal['profile'] !== \invoicing\Invoicing::FINAL) {
+			return new \Collection();
+		}
+
+		$cDeposit = self::getByIds($eInvoicingFinal['deposits']);
+		$paperIds = self::getPaperDepositIds(new \Collection([$eInvoicingFinal]));
+
+		if($paperIds !== []) {
+			$cDeposit->mergeCollection(InvoiceLib::getDepositsByIds($paperIds[$eInvoicingFinal['id']]));
+		}
+
+		return self::removeReplacedDeposits($cDeposit);
+
+	}
+
+	/**
+	 * Les factures d'acompte d'une finale, sans celle que sa facture de vente ne désigne plus. Quand la plateforme rend deux
+	 * factures du numéro d'un acompte, ou de son avoir, les deux ont la même facture de vente
+	 * (`\pdp\SuperpdpBuilderLib::findInvoice()`). La vente en désigne une, qui a les règlements
+	 * (`\payment\PaymentTransactionLib::associateInvoicing()`), et la liste `deposits` de la finale peut citer l'autre, ou les
+	 * deux. L'autre s'efface quand l'acompte est déjà lu par sa facture de vente (getPaperDepositIds()) ou par celle que la vente
+	 * désigne. Sinon elle est gardée : une finale sans facture de vente n'a que sa liste. Celle qui n'a pas de date s'efface
+	 * toujours : sans contenu, elle ne se lit que par sa facture de vente.
+	 *
+	 * @param \Collection<\invoicing\Invoicing|\selling\Invoice> $cDeposit Les électroniques avec leur facture de vente, `id` et `invoicing`
+	 */
+	public static function removeReplacedDeposits(\Collection $cDeposit): \Collection {
+
+		$invoiceIds = $cDeposit->find(fn(\Element $eDeposit) => $eDeposit instanceof \selling\Invoice)->getIds();
+		$invoicingIds = $cDeposit->find(fn(\Element $eDeposit) => $eDeposit instanceof \invoicing\Invoicing)->getIds();
+
+		return $cDeposit->find(function(\Element $eDeposit) use($invoiceIds, $invoicingIds): bool {
+
+			if($eDeposit instanceof \selling\Invoice or $eDeposit['invoice']->empty()) {
+				return TRUE;
+			}
+
+			if($eDeposit['date'] === NULL) {
+				return FALSE;
+			}
+
+			$eInvoicing = $eDeposit['invoice']['invoicing'];
+
+			if($eInvoicing->is($eDeposit)) {
+				return TRUE;
+			}
+
+			return (
+				in_array($eDeposit['invoice']['id'], $invoiceIds) === FALSE and
+				($eInvoicing->empty() or in_array($eInvoicing['id'], $invoicingIds) === FALSE)
+			);
+
+		});
+
+	}
+
+	/**
+	 * Les factures d'acompte que des finales électroniques reprennent par leur facture de vente. La liste `deposits` d'une
+	 * finale électronique ne cite que les acomptes envoyés sur la plateforme avant elle
+	 * (`\pdp\SuperpdpBuilderLib::buildInvoiceSkeleton()`) : un acompte réglé avant que la structure n'émette en électronique
+	 * n'y est pas, ni celui, ou l'avoir d'un acompte, qui part après elle, jusqu'à ce que la plateforme le rende
+	 * (`\pdp\SuperpdpSynchronizerLib::resolveInvoicingDeposits()`). La facture de vente dont la finale est partie les cite
+	 * tous (`\selling\InvoiceLib::handleDepositsBeforeCreate()`). Une facture reçue, ou émise par un autre logiciel, n'a pas
+	 * de facture de vente : rien ne la relie à un acompte papier.
+	 *
+	 * Un acompte cité n'a ni date ni ligne tant que la plateforme ne l'a pas rendu, et n'en a jamais quand elle le rejette sans
+	 * son contenu : il se lit aussi par sa facture de vente, avec son règlement. Rejeté et jamais importé, la finale l'attend
+	 * tant qu'il n'est pas payé en entier, et le garde sous `eDepositAwaited`. L'import la laisse avec ses règlements
+	 * (ImportLib::getIgnoredReason()) et sa reprise (FecTakeoverLib::areDepositsImported()), le cahier de caisse les refuse, et
+	 * ils ne sont pas dans le fichier de précomptabilité. À l'engagement rien n'écrirait la créance de l'acompte, et ailleurs le
+	 * règlement du reste porterait aussi la taxe de l'acompte.
+	 *
+	 * @return array<int, int[]> Par finale qui en a, les identifiants de ses acomptes
+	 */
+	public static function getPaperDepositIds(\Collection $cInvoicingFinal): array {
+
+		$finalByDeposit = [];
+
+		foreach($cInvoicingFinal as $eInvoicingFinal) {
+
+			if($eInvoicingFinal['invoice']->empty()) {
+				continue;
+			}
+
+			foreach($eInvoicingFinal['invoice']['deposits'] as $depositId) {
+				$finalByDeposit[(int)$depositId] = $eInvoicingFinal;
+			}
+
+		}
+
+		if($finalByDeposit === []) {
+			return [];
+		}
+
+		$cInvoiceDeposit = \selling\Invoice::model()
+			->select(['id', 'date', 'paymentAmount', 'priceIncludingVat', 'accountingHash', 'invoicing' => ['id', 'date', 'pdpStatus']])
+			->whereId('IN', array_keys($finalByDeposit))
+			->getCollection();
+
+		$idsByFinal = [];
+
+		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
+
+			$eInvoicingFinal = $finalByDeposit[$eInvoiceDeposit['id']];
+			$eInvoicing = $eInvoiceDeposit['invoicing'];
+			$isWithoutContent = ($eInvoicing->notEmpty() and $eInvoicing['date'] === NULL);
+
+			if(
+				$isWithoutContent and $eInvoicing->isDead() and $eInvoiceDeposit['accountingHash'] === NULL and
+				abs((float)$eInvoiceDeposit['paymentAmount']) < abs($eInvoiceDeposit['priceIncludingVat'])
+			) {
+
+				$eInvoicingFinal['eDepositAwaited'] = $eInvoiceDeposit;
+				continue;
+
+			}
+
+			if($isWithoutContent or $eInvoicing->empty() or in_array($eInvoicing['id'], $eInvoicingFinal['deposits']) === FALSE) {
+				$idsByFinal[$eInvoicingFinal['id']][] = $eInvoiceDeposit['id'];
+			}
+
+		}
+
+		return $idsByFinal;
+
+	}
+
+	/**
+	 * L'acompte que chacune de ces factures électroniques attend (getPaperDepositIds()). Une finale qui n'entre plus en
+	 * comptabilité, rejetée à son tour par exemple, n'attend rien : son règlement ne sera jamais importé.
+	 *
+	 * @return array<int, \selling\Invoice> Par identifiant de facture électronique, celles qui n'attendent rien absentes
+	 */
+	public static function getDepositsAwaited(array $invoicingIds): array {
+
+		if($invoicingIds === []) {
+			return [];
+		}
+
+		$cInvoicingFinal = \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model())
+			->select(['id', 'deposits', 'invoice' => ['id', 'deposits']])
+			->whereId('IN', $invoicingIds)
+			->whereProfile(\invoicing\Invoicing::FINAL)
+			->getCollection();
+
+		self::getPaperDepositIds($cInvoicingFinal);
+
+		$awaited = [];
+
+		foreach($cInvoicingFinal as $eInvoicingFinal) {
+
+			if(isset($eInvoicingFinal['eDepositAwaited'])) {
+				$awaited[$eInvoicingFinal['id']] = $eInvoicingFinal['eDepositAwaited'];
+			}
+
+		}
+
+		return $awaited;
 
 	}
 

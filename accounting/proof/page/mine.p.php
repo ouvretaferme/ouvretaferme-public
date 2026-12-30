@@ -56,6 +56,50 @@ $getFileProof = function(mixed $id): \proof\Proof {
 
 };
 
+/**
+ * Ce qui ferme les pages d'un dépôt à son déposant, dit par son alerte : la comptabilité a pu le traiter
+ * depuis que le panneau de dépôt est ouvert. `FileLib` relit `acceptDeposit()` sous verrou, mais son `create()`
+ * ne connaît pas l'effacement et dit rapproché ou rangé un dépôt mis à la corbeille.
+ */
+$validateDeposit = function(\proof\File $e): void {
+
+	$e->validate('acceptReadDeposit', onFail: fn() => throw new FailAction('proof\File::proof.deleted'));
+	$e->validate('acceptDeposit', onFail: fn() => throw new FailAction('proof\File::proof.deposit'));
+	$e['proof']->validate(fn(\proof\Proof $eProof) => $eProof->isErased() === FALSE, onFail: fn() => throw new FailAction('proof\File::proof.erased'));
+
+};
+
+/** Ce que le panneau montre après un retrait : les pages qui restent, ou aucune quand le dépôt est parti (`$deleted`). */
+$showFiles = function(\stdClass $data, bool $deleted) use($getFileProof): void {
+
+	if($deleted) {
+		$data->eProof = new \proof\Proof();
+	} else {
+		$data->eProof = $getFileProof($data->e['proof']['id']);
+		\proof\ProofLib::fillFiles(new Collection([$data->eProof]));
+	}
+
+	throw new ViewAction($data);
+
+};
+
+/** La page ou le dépôt étaient déjà partis : le refus arrive avec ce qui reste, comme dans la page de la comptabilité (`proof.p.php`). */
+$showRemoved = function(\stdClass $data, \proof\File $e, FailAction $action) use($showFiles): void {
+
+	$data->fw = $action->getFailWatch();
+
+	$deleted = $data->fw->has('File::proof.deleted');
+
+	if($deleted === FALSE and $data->fw->has('File::page.removed') === FALSE) {
+		throw $action;
+	}
+
+	$data->e = $e;
+
+	$showFiles($data, $deleted);
+
+};
+
 new Page($load)
 	->get('/@/mes-justificatifs', function($data) {
 
@@ -264,10 +308,24 @@ new \proof\ProofPage($load)
  * tant que la comptabilité n'a ni rapproché ni rangé son dépôt (`Proof::acceptDeposit()`).
  */
 new \proof\FilePage($load)
+	->getElement(function($data) use($showRemoved) {
+
+		$eFile = \proof\FileLib::getById(POST('id', '?int'));
+
+		if($eFile->notEmpty()) {
+			return $eFile;
+		}
+
+		$eFileRemoved = \proof\FileLib::getRemoved(POST('id', '?int'), POST('proof', '?int'), fn(\proof\Proof $eProof) => $eProof->canWriteDeposit());
+		$eFileRemoved->validate();
+
+		$showRemoved($data, $eFileRemoved, new FailAction($eFileRemoved['proof']['status'] === \proof\Proof::DELETED ? 'proof\File::proof.deleted' : 'proof\File::page.removed'));
+
+	})
 	->applyElement(function($data, \proof\File $e) use($getFileProof) {
 		$e['proof'] = $getFileProof($e['proof']['id']);
 	})
-	->post('doCreateFile', function($data) use($getFileProof) {
+	->post('doCreateFile', function($data) use($getFileProof, $validateDeposit) {
 
 		$data->row = POST('row', 'int');
 		$data->page = POST('page', 'int');
@@ -275,7 +333,13 @@ new \proof\FilePage($load)
 		$data->e = new \proof\File([
 			'proof' => $getFileProof(INPUT('proof')),
 		]);
-		$data->e->validate('canWriteDeposit', 'acceptCreate', 'acceptDeposit');
+		$data->e->validate('canWriteDeposit');
+
+		$validateDeposit($data->e);
+
+		$data->e->validate(fn(\proof\File $e) => $e['proof']['type'] !== \proof\Proof::PDF, onFail: fn() => throw new FailAction('proof\File::proof.pdf'));
+		// Il ne reste à `acceptCreate()` que le nombre de pages
+		$data->e->validate('acceptCreate', onFail: fn() => throw new FailAction('proof\File::proof.full'));
 
 		$content = \proof\FileLib::getUploaded('content');
 
@@ -299,24 +363,32 @@ new \proof\FilePage($load)
 		throw new ViewAction($data);
 
 	})
-	->write('doDeleteFile', function($data) use($getFileProof) {
+	/**
+	 * `acceptDelete()` ne se juge pas ici : ce qu'il refuse de plus, la dernière page d'un justificatif sur lequel
+	 * repose une écriture ou qu'une demande de remboursement cite, `FileLib::delete()` le refuse sous verrou par
+	 * son alerte.
+	 */
+	->write('doDeleteFile', function($data) use($showFiles, $showRemoved, $validateDeposit) {
 
 		$fw = new FailWatch();
 
-		\proof\FileLib::delete($data->e, cancel: TRUE, deposit: TRUE);
+		try {
 
-		$fw->validate();
+			$validateDeposit($data->e);
 
-		if($data->e['proof']['files'] === 1) {
-			$data->eProof = new \proof\Proof();
-		} else {
-			$data->eProof = $getFileProof($data->e['proof']['id']);
-			\proof\ProofLib::fillFiles(new Collection([$data->eProof]));
+			\proof\FileLib::delete($data->e, cancel: TRUE, deposit: TRUE);
+
+			$fw->validate();
+
+		} catch(FailAction $action) {
+			$showRemoved($data, $data->e, $action);
 		}
 
-		throw new ViewAction($data);
+		$data->fw = $fw;
 
-	}, validate: ['canWriteDeposit', 'acceptDelete', 'acceptDeposit']);
+		$showFiles($data, $data->e['proof']['files'] === 1);
+
+	}, validate: ['canWriteDeposit']);
 
 new \proof\FilePage($load)
 	/** Une page seule, montrée ou téléchargée telle qu'elle a été déposée (T2), à son seul déposant. */

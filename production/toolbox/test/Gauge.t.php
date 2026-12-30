@@ -6,8 +6,8 @@ namespace toolbox;
  * base mais disparaît de toute lecture, et en reposer un au même endroit repart de zéro (plan Gauge
  * validé le 23/09).
  *
- * Isolation : une transaction par méthode, annulée en tearDown(), sur une structure sans pluviomètre
- * (`RainTest::getZone()`).
+ * Isolation : une transaction par méthode, annulée en tearDown(), sur une structure dont les
+ * pluviomètres sont effacés dans la transaction (`RainTest::clearGauges()`).
  *
  * Lancement : dev/test package=toolbox file=Gauge
  */
@@ -18,9 +18,11 @@ class GaugeTest extends \Test {
 	 */
 	public function setUp(): void {
 
-		RainTest::getStructure();
+		$eStructure = RainTest::getStructure();
 
 		Gauge::model()->beginTransaction();
+
+		RainTest::clearGauges($eStructure);
 
 	}
 
@@ -219,12 +221,10 @@ class GaugeTest extends \Test {
 			->whereStructure($eZone['structure'])
 			->getValue('hasToolbox');
 
-		// La structure empruntée à la dev a pu ouvrir d'autres outils : ils restent, et seule la pluviométrie s'ajoute
+		// La structure empruntée a pu ouvrir d'autres outils : ils restent, et seule la pluviométrie s'ajoute
 		$tools = $hasToolbox();
 
-		if($this->assertDecorPresent(in_array(ToolboxSetting::TOOL_RAIN, $tools) === FALSE, 'une structure sans pluviomètre qui n\'a pas encore la pluviométrie parmi ses outils') === FALSE) {
-			return;
-		}
+		$this->assertFalse(in_array(ToolboxSetting::TOOL_RAIN, $tools), 'avant le premier pluviomètre, la pluviométrie n\'est pas un outil de la structure');
 
 		$eGauge = RainTest::place($eZone['structure'], $eZone);
 		$this->assertEquals([...$tools, ToolboxSetting::TOOL_RAIN], $hasToolbox(), 'le premier pluviomètre inscrit la pluviométrie, avant tout relevé');

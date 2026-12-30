@@ -22,7 +22,7 @@ class Declaration2143Lib {
 	/**
 	 * La page d'un exercice.
 	 *
-	 * @param array $identity Ce que le cadre A lit de la structure et de l'exercice : `name`, `address`, `oldAddress`, `siret`, `startDate`, `endDate`
+	 * @param array $identity Ce que le cadre A lit de la structure et de l'exercice : `name`, `address`, `oldAddress`, `siret`, et les dates de PeriodLib::getIdentity()
 	 * @param array $result La 2151 (Result2143Lib::compute())
 	 * @param array $section La section B de la 2139 sur laquelle la 2151 est calculée (ResultLib::compute())
 	 * @param array $balances Le solde de chaque numéro de compte de l'activité agricole, débit moins crédit
@@ -38,8 +38,7 @@ class Declaration2143Lib {
 		// L'ancienne adresse se recopie de l'adresse figée de l'exercice précédent (TaxReturnLib::getOldAddress())
 		$cases[Form2143_2026Lib::DECLARATION_OLD_ADDRESS] = self::getOldAddressCase($identity['oldAddress']);
 		$cases[Form2143_2026Lib::DECLARATION_SIRET] = self::precomputed(Form2143_2026Lib::DECLARATION_SIRET, $identity['siret'], $entries);
-		$cases[Form2143_2026Lib::DECLARATION_START] = self::precomputed(Form2143_2026Lib::DECLARATION_START, $identity['startDate'], $entries);
-		$cases[Form2143_2026Lib::DECLARATION_END] = self::precomputed(Form2143_2026Lib::DECLARATION_END, $identity['endDate'], $entries);
+		$cases += PeriodLib::getCases(TaxReturnLib::FORM_2143, $identity, $entries);
 
 		foreach(Form2143_2026Lib::DECLARATION as $code => [$nature, $kind]) {
 

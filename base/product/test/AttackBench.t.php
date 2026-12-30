@@ -76,7 +76,7 @@ class AttackBenchTest extends \catalog\CatalogFixtureTest {
 	 * la structure postée : avec `structure` à B, B crée chez lui.
 	 */
 	const ATTACK_A_ONLY = [
-		'product/product:query' => 'les produits se lisent sur la structure postée, que canWrite borne',
+		'product/product:query' => 'les produits se lisent sur la structure postée, que canSelling borne',
 		'product/category:manage' => 'les catégories se lisent sur la structure postée, que canSelling borne',
 		'product/unit:manage' => 'les unités se lisent sur la structure postée, que canManage et acceptUnits bornent',
 		'product/stock:add' => 'le formulaire se lit sur la structure postée, que canWrite borne',

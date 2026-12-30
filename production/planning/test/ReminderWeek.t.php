@@ -441,7 +441,7 @@ class ReminderWeekTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * « Nouveau rappel » propose « Non défini » puis les sept jours de la semaine de l'écran. « Non défini »
+	 * « Nouveau rappel » propose « Sans jour » puis les sept jours de la semaine de l'écran. « Sans jour »
 	 * est choisi : le champ caché part vide, rappel sans jour.
 	 */
 	public function testPanel(): void {
@@ -462,17 +462,17 @@ class ReminderWeekTest extends HarvestFixtureTest {
 
 		$days = array_map(fn($day) => $day->getAttribute('data-planning-reminder-day'), iterator_to_array($document->querySelectorAll('[data-planning-reminder-day]')));
 
-		$this->assertEquals(array_merge([''], week_dates($week)), $days, 'le panneau ne propose pas « Non défini » puis les sept jours de la semaine de l\'écran');
+		$this->assertEquals(array_merge([''], week_dates($week)), $days, 'le panneau ne propose pas « Sans jour » puis les sept jours de la semaine de l\'écran');
 		$input = $document->querySelector('input[type="hidden"][name="date"]');
 
 		$this->assertTrue($input !== NULL and ($input->getAttribute('value') ?? '') === '', 'le champ caché du jour manque ou ne part pas vide');
 		$this->assertTrue($document->querySelector('input[type="hidden"][name="view"][value="'.$data->view.'"]') !== NULL, 'le panneau ne réémet pas l\'affichage qui l\'a ouvert');
-		$this->assertEquals([''], array_map(fn($day) => $day->getAttribute('data-planning-reminder-day'), iterator_to_array($document->querySelectorAll('.is-selected'))), '« Non défini » n\'est pas seul choisi d\'office');
+		$this->assertEquals([''], array_map(fn($day) => $day->getAttribute('data-planning-reminder-day'), iterator_to_array($document->querySelectorAll('.is-selected'))), '« Sans jour » n\'est pas seul choisi d\'office');
 
 	}
 
 	/**
-	 * « Non défini » ouvre la rangée des jours (R-Retours-1210, BM), dans le panneau comme sur place : choisi
+	 * « Sans jour » ouvre la rangée des jours (R-Retours-1210, BM), dans le panneau comme sur place : choisi
 	 * quand le rappel n'a pas de jour, et lui seul ; laissé quand un jour est retenu. Il porte un jour vide,
 	 * que `PlanningReminderDay` écrit dans le champ caché, et un rappel daté repasse ainsi sans jour.
 	 */
@@ -504,7 +504,7 @@ class ReminderWeekTest extends HarvestFixtureTest {
 
 		[, , $action] = $this->callWeek('doReminderUpdate', ['reminder' => $eReminderDated['id'], 'text' => 'Mardi', 'when' => $week, 'date' => '']);
 
-		$this->assertTrue($action instanceof \ViewAction and ReminderLib::getById($eReminderDated['id'])['date'] === NULL, '« Non défini » ne rend pas le rappel daté sans jour');
+		$this->assertTrue($action instanceof \ViewAction and ReminderLib::getById($eReminderDated['id'])['date'] === NULL, '« Sans jour » ne rend pas le rappel daté sans jour');
 
 		[$document] = $this->renderTasks();
 
@@ -520,8 +520,8 @@ class ReminderWeekTest extends HarvestFixtureTest {
 
 		$none = $days->firstElementChild;
 
-		$this->assertTrue($none->getAttribute('data-planning-reminder-day') === '', $case.' : la première pastille n\'est pas « Non défini »');
-		$this->assertEquals($selected, $none->classList->contains('is-selected'), $case.' : « Non défini » '.($selected ? 'n\'est pas choisi' : 'est choisi'));
+		$this->assertTrue($none->getAttribute('data-planning-reminder-day') === '', $case.' : la première pastille n\'est pas « Sans jour »');
+		$this->assertEquals($selected, $none->classList->contains('is-selected'), $case.' : « Sans jour » '.($selected ? 'n\'est pas choisi' : 'est choisi'));
 		$this->assertEquals(1, $days->querySelectorAll('.is-selected')->length, $case.' : la rangée n\'a pas un seul choix');
 
 	}

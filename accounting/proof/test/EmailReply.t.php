@@ -2,11 +2,11 @@
 namespace proof;
 
 /**
- * À qui part la réponse (E-7b, E-7c) : à l'adresse qui a écrit, membre ou non, jamais au spam ni à un
+ * À qui part la réponse (E-7b, E-7c) : à l'adresse qui a écrit, membre ou non, jamais au spam d'un inconnu ni à un
  * e-mail automatique, et ce qu'elle dit : les liens vers les fiches, l'adresse de dépôt en vigueur, l'objet
  * et les noms de fichiers pour un membre qui peut déposer seulement (R-2, R-3, R-4, DM-5), les liens menant
- * à la fiche comptable pour qui voit la comptabilité et à « Mes justificatifs » sinon. Le spam n'est pas
- * non plus importé.
+ * à la fiche comptable pour qui voit la comptabilité et à « Mes justificatifs » sinon. Le spam d'un
+ * inconnu n'est pas non plus importé, celui d'un expéditeur connu se juge dans `EmailDiscarded`.
  *
  * Lancement : dev/test package=proof file=EmailReply
  */
@@ -238,15 +238,13 @@ class EmailReplyTest extends EmailFixtureTest {
 
 	}
 
-	public function testSpamIsNeitherImportedNorAnswered(): void {
-
-		$eUser = $this->createMember(\structure\Role::FULL);
+	public function testTheSpamOfAnUnknownSenderIsNeitherImportedNorAnswered(): void {
 
 		$emails = $this->countEmails();
 		$proofs = $this->countProofs();
 
 		$payload = $this->getPayload('email-attachment', [
-			'From' => ['Name' => 'Membre', 'Address' => $eUser['email']],
+			'From' => ['Name' => NULL, 'Address' => 'inconnu@example.org'],
 			'SpamScore' => ProofSetting::EMAIL_SPAM_SCORE + 0.1,
 		]);
 

@@ -40,3 +40,9 @@ selon sa longueur, retourne un tronçon sur deux et change son vert.
 ## Modèle
 
 `haie.js`, 68 triangles, 2 couleurs, d 3, h 1,9. Tronçon de 3 m selon +Z, pied à y = 0, axe à x = 0. Les deux bouts portent la même section : 1,43 m de large au pied, 1,52 m aux épaules, dessus plat de 0,76 m à 1,9 m. Généré par Blender depuis `haie.blend` (skill 3d), sans ancre ni pièce nommée, immobile au vent.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un bloc à toit plat.
+- Trait retenu : des touffes inégales de haut en bas, le pied plus sombre.
+- Triangles 68 avant, 68 après.
+- Source : cette fiche, aucune photo mesurée.

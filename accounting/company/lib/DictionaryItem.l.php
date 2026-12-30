@@ -253,7 +253,7 @@ class DictionaryItemLib extends DictionaryItemCrud {
 				continue;
 			}
 
-			$sellerName = $eInvoicing['seller']->getInvoiceName();
+			$sellerName = $eInvoicing['seller']->getExactInvoiceName();
 
 			foreach($eInvoicing['cLine'] as $eLine) {
 

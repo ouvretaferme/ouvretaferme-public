@@ -261,8 +261,8 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 			$text = $this->getText($check, date('Y-m-01', strtotime(\Clock::date())), date('Y-m-t', strtotime(\Clock::date())));
 
 			foreach([
-				'La TVA de travaux sur un bâtiment est déduite au règlement de la facture, et celle d\'un immeuble à construire à chaque règlement. Pour une facture de cette liste qui porte sur l\'un ou l\'autre, choisissez « Déduire au règlement » dans le menu de la roue, au bout de sa ligne. Ne changez rien pour une facture de travaux qui indique que le fournisseur a opté pour les débits.',
-				'La TVA d\'un achat de biens à un fournisseur soumis à la TVA sur les encaissements, comme un exploitant agricole ou un négociant en bestiaux, est déduite au règlement de la facture. Pour un tel fournisseur, choisissez « Toujours déduire au règlement pour ce fournisseur » dans le menu de la roue, au bout de la ligne d\'une de ses factures. Ne changez rien si la facture indique que ce fournisseur a opté pour les débits.',
+				'La TVA de travaux sur un bâtiment est déduite au règlement de la facture, et celle d\'un immeuble à construire à chaque règlement. Pour une facture de cette liste qui porte sur l\'un ou l\'autre, choisissez « Déduire au règlement ». Ne changez rien pour une facture de travaux qui indique que le fournisseur a opté pour les débits.',
+				'La TVA d\'un achat de biens à un fournisseur soumis à la TVA sur les encaissements, comme un exploitant agricole ou un négociant en bestiaux, est déduite au règlement de la facture. Pour un tel fournisseur, choisissez « Toujours déduire au règlement pour ce fournisseur » sur l\'une de ses factures. Ne changez rien si la facture indique que ce fournisseur a opté pour les débits.',
 				'Reportées au règlement',
 			] as $expected) {
 				$this->assertTrue(str_contains($text, $expected), $label.' : l\'onglet porte « '.mb_substr($expected, 0, 40).' »');
@@ -456,21 +456,22 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 	 */
 	public function testCheckSummary(): void {
 
-		$check = fn(array $rows, int $similar = 0, int $twice = 0, int $charged = 0) => [
+		$check = fn(array $rows, int $similar = 0, int $twice = 0, int $charged = 0, int $doubtful = 0) => [
 			'rows' => $rows,
 			'similar' => array_fill(0, $similar, []),
 			'twice' => array_fill(0, $twice, []),
 			'charged' => array_fill(0, $charged, []),
+			'doubtful' => array_fill(0, $doubtful, []),
 		];
 
 		$this->assertEquals(
-			['deducted' => ['count' => 1, 'vat' => 50.0], 'lost' => NULL, 'signals' => 0],
+			['deducted' => ['count' => 1, 'vat' => 50.0], 'lost' => NULL, 'signals' => 0, 'doubtful' => 0],
 			DeclarationPurchaseLib::getCheckSummary($check([$this->getSummaryRow('0702', 1, 50.0), $this->getSummaryRow('payment', 2, 20.0)])),
 			'une facture, la reportée au règlement n\'y entre pas'
 		);
 
 		$this->assertEquals(
-			['deducted' => ['count' => 2, 'vat' => 65.0], 'lost' => NULL, 'signals' => 0],
+			['deducted' => ['count' => 2, 'vat' => 65.0], 'lost' => NULL, 'signals' => 0, 'doubtful' => 0],
 			DeclarationPurchaseLib::getCheckSummary($check([
 				$this->getSummaryRow('0703', 1, 40.0),
 				$this->getSummaryRow('0702', 1, 10.0),
@@ -483,15 +484,21 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 		);
 
 		$this->assertEquals(
-			['deducted' => NULL, 'lost' => NULL, 'signals' => 3],
+			['deducted' => NULL, 'lost' => NULL, 'signals' => 3, 'doubtful' => 0],
 			DeclarationPurchaseLib::getCheckSummary($check([$this->getSummaryRow('0702', 1, 10.0), $this->getSummaryRow('0702', 2, -10.0, 381)], similar: 1, twice: 1, charged: 1)),
 			'une somme nulle ne se dit pas, les trois signaux se comptent'
 		);
 
 		$this->assertEquals(
-			['deducted' => NULL, 'lost' => ['count' => 2, 'vat' => 35.0], 'signals' => 0],
+			['deducted' => NULL, 'lost' => ['count' => 2, 'vat' => 35.0], 'signals' => 0, 'doubtful' => 0],
 			DeclarationPurchaseLib::getCheckSummary($check([$this->getSummaryRow('lost', 1, 15.0), $this->getSummaryRow('lost', 2, 20.0), $this->getSummaryRow('0702', 3, -8.0, 381)])),
 			'la TVA perdue, et une somme négative de 0702 ne se dit pas'
+		);
+
+		$this->assertEquals(
+			['deducted' => NULL, 'lost' => NULL, 'signals' => 0, 'doubtful' => 2],
+			DeclarationPurchaseLib::getCheckSummary($check([], doubtful: 2)),
+			'un paiement à préciser ne se compte pas avec la taxe comptée deux fois'
 		);
 
 		$this->assertEquals([], DeclarationPurchaseLib::getCheckSummary($check([])), 'rien');
@@ -534,7 +541,7 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 				$check['rows'] = $this->getRows($check, $eInvoicing);
 
 				$this->assertEquals(
-					$concerned ? ['deducted' => ['count' => 1, 'vat' => 20.0], 'lost' => NULL, 'signals' => count($check['similar']) + count($check['twice']) + count($check['charged'])] : [],
+					$concerned ? ['deducted' => ['count' => 1, 'vat' => 20.0], 'lost' => NULL, 'signals' => count($check['similar']) + count($check['twice']) + count($check['charged']), 'doubtful' => count($check['doubtful'])] : [],
 					DeclarationPurchaseLib::getCheckSummary($check),
 					$label.' : la ligne de renvoi'
 				);
@@ -606,13 +613,13 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 		$eInvoicing = $this->createPurchase();
 		$check = $this->getCheck();
 		$rows = $this->getRows($check, $eInvoicing);
-		$empty = ['rows' => [], 'similar' => [], 'twice' => [], 'charged' => []] + $check;
+		$empty = ['rows' => [], 'similar' => [], 'twice' => [], 'charged' => [], 'doubtful' => []] + $check;
 
 		$this->assertEquals(1, count($rows), 'la facture du cas est listée');
 		$this->assertFalse(DeclarationPurchaseUi::hasTab($empty, new \Collection()), 'ni facture, ni signal, ni fournisseur : pas d\'onglet');
 		$this->assertTrue(DeclarationPurchaseUi::hasTab(['rows' => $rows] + $empty, new \Collection()), 'une facture de la période');
 
-		foreach(['similar', 'twice', 'charged'] as $signal) {
+		foreach(['similar', 'twice', 'charged', 'doubtful'] as $signal) {
 			$this->assertTrue(DeclarationPurchaseUi::hasTab([$signal => [[]]] + $empty, new \Collection()), 'un signal seul ('.$signal.')');
 		}
 
@@ -774,8 +781,8 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 		}
 
 		$directions = [
-			'février compte, mars lit' => [['2026-02-01', '2026-02-28', '2026-02-20'], ['2026-03-01', '2026-03-31'], FALSE, '0059', 'La TVA de cette facture est comptée par la déclaration du 01/02/2026 au 28/02/2026, qui n\'est pas marquée comme déposée. Si vous l\'avez déposée, indiquez-le sur cette déclaration par « J\'ai déclaré sur le site des impôts ». Pour déduire cette TVA ici, réinitialisez cette autre déclaration, puis enregistrez celle que vous consultez.'],
-			'mars compte, février lit' => [['2026-03-01', '2026-03-31', '2026-03-05'], ['2026-02-01', '2026-02-28'], TRUE, '0702', 'La TVA de cette facture est déjà comptée par la déclaration du 01/03/2026 au 31/03/2026. Pour la déduire ici, réinitialisez cette autre déclaration, puis enregistrez celle que vous consultez.'],
+			'février compte, mars lit' => [['2026-02-01', '2026-02-28', '2026-02-20'], ['2026-03-01', '2026-03-31'], FALSE, '0059', 'La TVA de cette facture est comptée dans la déclaration du 01/02/2026 au 28/02/2026, qui n\'est pas marquée comme déposée. Si vous l\'avez déposée, indiquez-le par « J\'ai déclaré sur le site des impôts » sur la déclaration du 01/02/2026 au 28/02/2026. Sinon, réinitialisez-la pour déduire cette TVA ici, puis enregistrez celle que vous consultez.'],
+			'mars compte, février lit' => [['2026-03-01', '2026-03-31', '2026-03-05'], ['2026-02-01', '2026-02-28'], TRUE, '0702', 'La TVA de cette facture est déjà comptée dans la déclaration du 01/03/2026 au 31/03/2026. Pour la déduire ici, réinitialisez cette autre déclaration, puis enregistrez celle que vous consultez.'],
 		];
 
 		foreach($directions as $direction => [$counting, [$from, $to], $caughtUp, $groupAfter, $sentence]) {
@@ -803,7 +810,7 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 				$this->assertEquals([['drafted', DeclarationPurchaseLib::COUNTED_BY_DRAFT, $eDeclarationCounting['id'], $caughtUp, 20.0, FALSE]], $rows(), $direction.' : la ligne dit le brouillon qui la compte');
 
 				$text = $this->getText(DeclarationPurchaseLib::getForCheck($this->eStructure, $eFinancialYear, new Declaration(), $from, $to), $from, $to);
-				$this->assertTrue(str_contains($text, 'Comptées par une autre déclaration') and str_contains($text, $sentence), $direction.' : la phrase sous le fournisseur');
+				$this->assertTrue(str_contains($text, 'Comptées dans une autre déclaration') and str_contains($text, $sentence), $direction.' : la phrase sous le fournisseur');
 
 				DeclarationLib::delete($eDeclarationCounting);
 
@@ -839,7 +846,7 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 
 			$this->assertEquals([['drafted', DeclarationPurchaseLib::COUNTED_BY_DEPOSIT, $eDeclarationMarch['id'], 20.0, FALSE]], array_map(fn(array $row) => [$row['group'], $row['reason'], $row['eDeclarationDrafted']['id'], $row['vat'], $row['editable']], $this->getRows($check, $eInvoicing)), 'mars déposé : la ligne dit la déclaration qui l\'a déduite');
 
-			$this->assertTrue(str_contains($this->getText($check, '2026-02-01', '2026-02-28'), 'La TVA de cette facture a déjà été déduite par la déclaration du 01/03/2026 au 31/03/2026.'), 'mars déposé : la phrase sous le fournisseur');
+			$this->assertTrue(str_contains($this->getText($check, '2026-02-01', '2026-02-28'), 'La TVA de cette facture a déjà été déduite sur la déclaration du 01/03/2026 au 31/03/2026.'), 'mars déposé : la phrase sous le fournisseur');
 
 			// Mars, déposé, ne la montre pas sous une autre déclaration
 			$this->assertEquals([], array_filter($this->getRows(DeclarationPurchaseLib::getForCheck($this->eStructure, $eFinancialYear, DeclarationLib::getById($eDeclarationMarch['id']), '2026-03-01', '2026-03-31'), $eInvoicing), fn(array $row) => $row['group'] === 'drafted'), 'mars ne la montre pas comme comptée ailleurs');
@@ -963,7 +970,7 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 		$text = $this->getText($check, '2026-02-01', '2026-02-28');
 
 		foreach([
-			'Cet avoir porte 30,00 € de TVA. La déclaration en retire 10,00 € de votre TVA déductible. La facture '.$eInvoicing['number'].' qu\'il rectifie vous a fait déduire 40,00 € avant son règlement, et ses autres avoirs en ont déjà retiré 30,00 €. Les 20,00 € restants seront retirés quand le fournisseur vous remboursera cet avoir.',
+			'La TVA de cet avoir est de 30,00 €. Vous en retirez 10,00 € de votre TVA déductible sur cette déclaration. Avant son règlement, vous aviez déduit 40,00 € de TVA sur la facture '.$eInvoicing['number'].' qu\'il rectifie, et vous en avez déjà retiré 30,00 € pour ses autres avoirs. Les 20,00 € restants seront retirés quand le fournisseur vous remboursera cet avoir.',
 			'Le total de la TVA des avoirs reçus pour cette facture est supérieur au montant de TVA de la facture. Vérifiez que le même avoir n\'est pas enregistré deux fois et que la facture indiquée sur cet avoir est la bonne.',
 		] as $expected) {
 			$this->assertTrue(str_contains($text, $expected), 'l\'onglet porte : '.$expected);
@@ -1022,13 +1029,16 @@ class DeclarationPurchaseCheckTest extends \preaccounting\FecFixtureTest {
 
 		$text = $this->getText($check, '2026-02-01', '2026-02-28');
 
-		$this->assertTrue(str_contains($text, 'Cet avoir porte 30,00 € de TVA. La déclaration en retire 20,00 € de votre TVA déductible. La facture '.$eInvoicing['number'].' qu\'il rectifie ne vous a fait déduire que 20,00 € avant son règlement. Les 10,00 € restants seront retirés quand le fournisseur vous remboursera cet avoir.'), 'la phrase sans autre avoir');
+		$this->assertTrue(str_contains($text, 'La TVA de cet avoir est de 30,00 €. Vous en retirez 20,00 € de votre TVA déductible sur cette déclaration. Avant son règlement, vous n\'aviez déduit que 20,00 € de TVA sur la facture '.$eInvoicing['number'].' qu\'il rectifie. Les 10,00 € restants seront retirés quand le fournisseur vous remboursera cet avoir.'), 'la phrase sans autre avoir');
 		$this->assertFalse(str_contains($text, 'Le total de la TVA des avoirs reçus'), 'les avoirs ne dépassent pas la facture');
 
 	}
 
 	/** Le texte de la section, sans balise, les espaces insécables rendus en espaces. */
 	private function getText(array $check, string $from, string $to): string {
+
+		// L'onglet ne montre ses gestes et ses phrases à l'impératif qu'à qui gère la comptabilité
+		$this->setAdminOnline();
 
 		$html = new DeclarationPurchaseUi()->getCheck($this->eStructure, $check, ['from' => $from, 'to' => $to], Declaration::CA3, FALSE);
 

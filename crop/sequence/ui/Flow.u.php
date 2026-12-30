@@ -94,12 +94,10 @@ class FlowUi {
 
 						}
 
-						$firstYear = array_key_first($years);
-
 						foreach($years as $year => $weeks) {
 
 							if($referenceYear !== NULL) {
-								$currentYear = $referenceYear + $year - $firstYear;
+								$currentYear = $referenceYear + $year;
 							} else {
 								$currentYear = \Clock::year() + $year;
 							}
@@ -178,7 +176,17 @@ class FlowUi {
 									$h .= '<a class="flow-timeline-axis" onclick="Flow.changeWeekSelection(this)">';
 										$h .= '<span class="flow-timeline-axis-week">'.s("s{value}", $week).'</span>';
 										if($occupied) {
-											$h .= '<span class="flow-timeline-axis-days">'.\util\DateUi::weekToDays($currentYear.'-W'.sprintf('%02d', $week), TRUE, FALSE).'</span>';
+
+											$weekDate = $currentYear.'-W'.sprintf('%02d', $week);
+											$days = \util\DateUi::weekToDays($weekDate, TRUE, FALSE);
+
+											// Sous 992 px, deux mois ne tiennent pas sur une ligne de l'axe ; au-dessus, series.css masque la coupure
+											if(substr(week_date_starts($weekDate), 0, 7) !== substr(week_date_ends($weekDate), 0, 7)) {
+												$days = str_replace(' - ', ' - <br/>', $days);
+											}
+
+											$h .= '<span class="flow-timeline-axis-days">'.$days.'</span>';
+
 										}
 										foreach($delays[$week] ?? [] as $delay) {
 
@@ -510,10 +518,18 @@ class FlowUi {
 						$h .= '</label>';
 					}
 
-					$h .= '<a href="/sequence/flow:update?structure='.$eFlow['structure']['id'].'&id='.$eFlow['id'].'" class="flow-timeline-text">';
+					// La ferme école se consulte sans s'écrire : l'intervention n'y mène à aucun formulaire
+					if($eFlow['structure']->acceptWrite()) {
+						$h .= '<a href="/sequence/flow:update?structure='.$eFlow['structure']['id'].'&id='.$eFlow['id'].'" class="flow-timeline-text">';
+					} else {
+						$h .= '<span class="flow-timeline-text">';
+					}
+
 						$h .= \work\ActionUi::text($eFlow).' ';
 						$h .= self::getFlowComplement($eFlow);
-					$h .= '</a>';
+						$h .= \work\ToolUi::getDepartureNote($eFlow);
+
+					$h .= $eFlow['structure']->acceptWrite() ? '</a>' : '</span>';
 
 					if($eFlow['frequency'] !== NULL) {
 						$h .= '<span class="flow-timeline-frequency color-action" style="--action-color: '.$eAction['color'].'">'.$this->p('frequency')->values[$eFlow['frequency']].'</span>';
@@ -730,20 +746,37 @@ class FlowUi {
 
 	}
 
+	/**
+	 * Les produits et le matériel posé, puis sur sa ligne ce que l'intervention retire. Un départ commun à tout le matériel
+	 * posé se lit déjà à côté du nom de l'intervention (`\work\ToolUi::getDepartureNote()`).
+	 */
 	public function getTools(\series\Task|Flow $eFlow): string {
 
-		$eFlow->expects(['cTool?', 'cProduct?']);
+		$eFlow->expects(['cTool?', 'toolsUses', 'toolsTaken', 'toolsDepartures', 'cProduct?']);
 
-		$cTool = new \Collection()
+		$cTool = $eFlow['cTool?']();
+		$cToolTaken = \work\ToolUi::getTaken($cTool, $eFlow['toolsTaken']);
+
+		$cToolLaid = new \Collection()
 			->mergeCollection($eFlow['cProduct?']())
-			->mergeCollection($eFlow['cTool?']());
+			->mergeCollection(\work\ToolUi::getLaid($cTool, $eFlow['toolsTaken']));
 
 		$h = '';
 
-		if($cTool->notEmpty()) {
+		if($cToolLaid->notEmpty()) {
 
-			$h = '<div class="flow-timeline-tools">';
-				$h .= new \work\ToolUi()->getList($cTool);
+			$departures = (\work\ToolUi::getDepartureNote($eFlow) === '') ? $eFlow['toolsDepartures'] : [];
+
+			$h .= '<div class="flow-timeline-tools">';
+				$h .= new \work\ToolUi()->getList($cToolLaid, $eFlow['toolsUses'], $departures);
+			$h .= '</div>';
+
+		}
+
+		if($cToolTaken->notEmpty()) {
+
+			$h .= '<div class="flow-timeline-tools">';
+				$h .= new \work\ToolUi()->getTakenList($cToolTaken, $eFlow['toolsTaken'], \work\ToolUi::getTakenTitle($eFlow));
 			$h .= '</div>';
 
 		}
@@ -752,7 +785,7 @@ class FlowUi {
 
 	}
 
-	public function create(Flow $eFlow, \Collection $cAction): \Panel {
+	public function create(Flow $eFlow, \Collection $cAction, \Collection $cFlowImplantation): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -763,6 +796,9 @@ class FlowUi {
 			'yearStop' => 0,
 			'frequency' => Flow::W1,
 			'action' => new \work\Action(),
+			'toolsUses' => [],
+			'toolsDepartures' => [],
+			'cToolRemovable' => new \Collection(),
 			'cTool?' => fn() => new \Collection(),
 			'hasTools' => new \Collection(),
 			'cProduct?' => fn() => new \Collection(),
@@ -798,10 +834,11 @@ class FlowUi {
 			$h .= $this->getSeasonField($form, $eFlow);
 		}
 
-		$h .= $this->getPeriodField($form, $eFlow);
+		$h .= $this->getPeriodField($form, $eFlow, $cFlowImplantation);
 
 		$h .= $this->getMethodsGroup($form, $eFlow);
 		$h .= $this->getToolsGroup($form, $eFlow);
+		$h .= \work\ToolUi::getRemovableWrapper($form, $eFlow);
 
 		$h .= $form->dynamicGroup($eFlow, 'description');
 
@@ -817,7 +854,7 @@ class FlowUi {
 
 	}
 
-	public function update(Sequence $eSequence, Flow $eFlow, \Collection $cAction): \Panel {
+	public function update(Sequence $eSequence, Flow $eFlow, \Collection $cAction, \Collection $cFlowImplantation): \Panel {
 
 		$form = new \util\FormUi();
 
@@ -842,10 +879,11 @@ class FlowUi {
 			$h .= $this->getSeasonField($form, $eFlow);
 		}
 
-		$h .= $this->getPeriodField($form, $eFlow);
+		$h .= $this->getPeriodField($form, $eFlow, $cFlowImplantation);
 
 		$h .= $this->getMethodsGroup($form, $eFlow);
 		$h .= $this->getToolsGroup($form, $eFlow);
+		$h .= \work\ToolUi::getRemovableWrapper($form, $eFlow);
 
 		$h .= $form->dynamicGroup($eFlow, 'description');
 
@@ -953,7 +991,7 @@ class FlowUi {
 			);
 
 			$h .= $form->group(
-				content: $form->submit(s("Valider"))
+				content: $form->submit(s("Décaler"))
 			);
 
 		$h .= $form->close();
@@ -1029,11 +1067,11 @@ class FlowUi {
 		if($eSequence['cCrop']->count() > 1) {
 
 			$values = [
-				'' => s("Partagé")
+				'' => s("Toutes les productions")
 			];
 
 			foreach($eSequence['cCrop'] as $eCrop) {
-				$values[$eCrop['id']] = \plant\PlantUi::getVignette($eCrop['plant'], '2rem').' '.encode($eCrop['plant']['name']);
+				$values[$eCrop['id']] = \main\DesignUi::getVignette('span', \plant\PlantUi::getVignette($eCrop['plant'], '2rem'), '<span>'.encode($eCrop['plant']['name']).'</span>');
 			}
 
 			return $form->group(
@@ -1054,7 +1092,7 @@ class FlowUi {
 
 	}
 
-	protected function getPeriodField(\util\FormUi $form, Flow $eFlow): string {
+	protected function getPeriodField(\util\FormUi $form, Flow $eFlow, \Collection $cFlowImplantation): string {
 
 		if(($eFlow['weekStart'] ?? NULL) === NULL) {
 			$styleOnly = '';
@@ -1066,13 +1104,17 @@ class FlowUi {
 			$period = 'interval';
 		}
 
+		$implantations = $this->getImplantations($eFlow, $cFlowImplantation);
+		$relative = $this->getRelativeLink($implantations, $eFlow['action']);
+
 		$h = $form->hidden('period', $period, ['id' => 'flow-period']);
 
 		$h .= '<div id="flow-period-only" style="'.$styleOnly.'">';
 			$h .= $form->group(
 				self::p('weekOnly')->label,
 				$this->getWeekField($form, $eFlow, fn($name) => $name.'Only').
-				\util\FormUi::getFieldAction('<a data-action="flow-period-interval">'.s("Répéter l'intervention plusieurs fois dans la saison").'</a>'),
+				\util\FormUi::getFieldAction(($relative === '' ? '' : $relative.' · ').'<a class="util-unit-breakable" data-action="flow-period-interval">'.s("Répéter l'intervention plusieurs fois dans la saison").'</a>').
+				$this->getRelativeField($form, $eFlow, $implantations),
 				['data-wrapper' => 'weekOnly yearOnly']
 			);
 		$h .= '</div>';
@@ -1081,7 +1123,9 @@ class FlowUi {
 
 			$h .= $form->group(
 				self::p('weekStart')->label,
-				$this->getWeekField($form, $eFlow, fn($name) => $name.'Start'),
+				$this->getWeekField($form, $eFlow, fn($name) => $name.'Start').
+				($relative === '' ? '' : \util\FormUi::getFieldAction($relative)).
+				$this->getRelativeField($form, $eFlow, $implantations),
 				['data-wrapper' => 'weekStart yearStart']
 			);
 
@@ -1093,6 +1137,165 @@ class FlowUi {
 			);
 
 			$h .= $form->dynamicGroup($eFlow, 'frequency');
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les implantations dont l'intervention peut se compter, par `getImplantation()`. Les semaines se comptent sur une saison
+	 * sans semaine 53 (`Flow::getReferenceSeason()`).
+	 */
+	protected function getImplantations(Flow $eFlow, \Collection $cFlowImplantation): array {
+
+		$season = Flow::getReferenceSeason();
+		$implantations = [];
+
+		foreach($cFlowImplantation as $eFlowImplantation) {
+
+			$week = ($eFlowImplantation['weekOnly'] !== NULL) ?
+				Flow::toSeasonWeek($season, $eFlowImplantation['weekOnly'], $eFlowImplantation['yearOnly']) :
+				Flow::toSeasonWeek($season, $eFlowImplantation['weekStart'], $eFlowImplantation['yearStart']);
+
+			$implantations[] = self::getImplantation($eFlowImplantation, $eFlow['sequence']['plants'], $week);
+
+		}
+
+		return $implantations;
+
+	}
+
+	/** Le lien sous la semaine de l'intervention, qui ouvre et referme `getRelativeField()`. */
+	protected function getRelativeLink(array $implantations, \work\Action $eAction): string {
+
+		if($implantations === []) {
+			return '';
+		}
+
+		return '<a class="util-unit-breakable" data-action="flow-relative">'.match(self::getRelativeFqn($implantations, $eAction)) {
+			ACTION_PLANTATION => s("Choisir la semaine par rapport à la plantation"),
+			ACTION_SEMIS_DIRECT => s("Choisir la semaine par rapport au semis direct"),
+			NULL => s("Choisir la semaine par rapport à une implantation")
+		}.'</a>';
+
+	}
+
+	/** « Par rapport à… » sous la semaine de l'intervention, que l'écart remplit (`Flow.writeRelative()`). */
+	protected function getRelativeField(\util\FormUi $form, Flow $eFlow, array $implantations): string {
+
+		if($implantations === []) {
+			return '';
+		}
+
+		$season = Flow::getReferenceSeason();
+
+		$h = '<div class="util-week-picker" data-flow-relative="'.$season.'">';
+			$h .= match($eFlow['sequence']['cycle']) {
+				Sequence::ANNUAL => self::getRelativeDrawer($form, $implantations, $eFlow['crop'], $eFlow['action'], [$season - 1, $season + 1], s("L'intervention doit avoir lieu en année N-1, N ou N+1")),
+				Sequence::PERENNIAL => self::getRelativeDrawer($form, $implantations, $eFlow['crop'], $eFlow['action'], [$season, $season], s("L'intervention doit avoir lieu entre la semaine 1 et la semaine 52"))
+			};
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Une plantation ou un semis direct dont « Par rapport à… » compte l'écart, d'une série ou d'un itinéraire de `$plants`
+	 * espèces, à sa semaine `$week`, « 2026-W12 ». Son nom est encodé : la plante ne s'y lit que dans une association, et la
+	 * description sépare deux plantations de la même semaine. L'année n'y est pas : la liste suit l'ordre des semaines, et
+	 * l'écran dit celle de la semaine où l'écart mène.
+	 */
+	public static function getImplantation(\series\Task|Flow $e, int $plants, string $week): array {
+
+		$name = [encode($e['action']['name'])];
+
+		if($plants > 1 and $e['plant']->notEmpty()) {
+			$name[] = encode($e['plant']['name']);
+		}
+
+		$name[] = s("s{value}", week_number($week));
+
+		if($e instanceof Flow and $e['seasonOnly'] !== NULL) {
+			$name[] = s("saison {value}", $e['seasonOnly']);
+		}
+
+		if($e['description'] !== NULL) {
+			$name[] = encode(mb_strimwidth($e['description'], 0, 30, '…'));
+		}
+
+		return [
+			'eProduction' => ($e instanceof Flow) ? $e['crop'] : $e['cultivation'],
+			'eAction' => $e['action'],
+			'name' => implode(' · ', $name),
+			'week' => $week
+		];
+
+	}
+
+	/**
+	 * Le fqn de la seule implantation, que l'écran nomme sans la lister, ou NULL quand une liste les nomme : il y en a
+	 * plusieurs, ou l'intervention modifiée est de la même action `$eAction`, et « la plantation » se lirait comme elle.
+	 */
+	protected static function getRelativeFqn(array $implantations, \work\Action $eAction): ?string {
+		return (count($implantations) === 1 and $implantations[0]['eAction']->is($eAction) === FALSE) ? $implantations[0]['eAction']['fqn'] : NULL;
+	}
+
+	/** L'onglet « Par rapport à… », à côté des semaines de « Quand », qui ouvre `getRelativeDrawer()`. */
+	public static function getRelativeTab(array $implantations, \work\Action $eAction): string {
+
+		$h = '<a class="util-week-picker-week" data-sequence-relative-tab>';
+			$h .= '<span class="util-week-picker-week-name">'.s("Par rapport\u{00A0}à…").'</span>';
+			$h .= '<span class="util-week-picker-week-dates">'.match(self::getRelativeFqn($implantations, $eAction)) {
+				ACTION_PLANTATION => s("la plantation"),
+				ACTION_SEMIS_DIRECT => s("le semis direct"),
+				NULL => s("une implantation")
+			}.'</span>';
+		$h .= '</a>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le tiroir de « Par rapport à… » : un nombre de semaines avant ou après une implantation (`SequenceRelative`). Rien n'en
+	 * part au serveur, ses champs n'ont pas de nom : l'écran écrit dans les siens la semaine où l'écart mène.
+	 *
+	 * @param array $implantations Celles de `getImplantation()`, listées quand l'onglet ou le lien n'en nomme pas une seule.
+	 * @param \Element $eProduction La production de l'intervention, dont l'implantation est choisie à l'ouverture.
+	 * @param \work\Action $eAction Son action, vide pour une intervention neuve.
+	 * @param array $years La première et la dernière année où l'intervention peut avoir lieu, `$outside` refusant les autres.
+	 * @param string $week La semaine où l'écart mène, quand l'écran ne la montre pas ailleurs. Un écart refusé se dit à sa place,
+	 *     hors du champ : la chaine d'erreur efface un refus dès la saisie suivante dans le champ qui le porte.
+	 */
+	public static function getRelativeDrawer(\util\FormUi $form, array $implantations, \Element $eProduction, \work\Action $eAction, array $years, string $outside, string $week = ''): string {
+
+		\Asset::css('sequence', 'flow.css');
+		\Asset::js('series', 'task.js');
+		\Asset::js('sequence', 'relative.js');
+
+		$h = '<div class="util-week-picker-days flow-relative hide" data-sequence-relative '.attr('data-weeks', json_encode(array_column($implantations, 'week'))).' '.attr('data-years', json_encode($years)).' '.attr('data-outside', $outside).'>';
+
+			$h .= $form->inputGroup(
+				$form->number(NULL, NULL, ['min' => 0, 'inputmode' => 'numeric', 'required', 'disabled', 'class' => 'form-number-short', 'data-sequence-relative-gap' => 'true']).
+				$form->select(NULL, [
+					['value' => 'after', 'label' => s("semaines après"), 'attributes' => ['data-singular' => s("semaine après"), 'data-plural' => s("semaines après")]],
+					['value' => 'before', 'label' => s("semaines avant"), 'attributes' => ['data-singular' => s("semaine avant"), 'data-plural' => s("semaines avant")]]
+				], 'after', ['required' => TRUE, 'disabled', 'data-sequence-relative-side' => 'true']),
+				['class' => 'flow-relative-gap']
+			);
+
+			if(self::getRelativeFqn($implantations, $eAction) === NULL) {
+
+				$selected = array_find_key($implantations, fn(array $implantation) => $implantation['eProduction']->is($eProduction)) ?? 0;
+
+				$h .= $form->select(NULL, array_column($implantations, 'name'), $selected, ['class' => 'flow-relative-from', 'required' => TRUE, 'disabled', 'callback' => fn(string $name) => $name, 'data-sequence-relative-from' => 'true']);
+
+			}
+
+			$h .= '<div class="flow-relative-week" data-wrapper="relative">'.$week.'</div>';
 
 		$h .= '</div>';
 
@@ -1158,7 +1361,11 @@ class FlowUi {
 		$h = '<div class="flow-write-week">';
 			$h .= $form->dynamicField($eFlow, $name('week'));
 			if($eFlow['sequence']['cycle'] === Sequence::ANNUAL) {
-				$h .= $form->dynamicField($eFlow, $name('year'));
+				$year = $form->dynamicField($eFlow, $name('year'));
+				// Au bureau, l'année suit la semaine sur sa ligne et le libellé du groupe vaut pour les deux : sous 768 px, où elle a la
+				// sienne, le CSS n'a pas de libellé à lui rendre. Déclaré dans DuplicateMarkupSentinel
+				$h .= '<div class="form-group form-group-nested hide-md-up"><label for="'.$form->getLastFieldId().'" class="form-control-label">'.self::p($name('year'))->label.'</label></div>';
+				$h .= $year;
 			}
 		$h .= '</div>';
 
@@ -1180,6 +1387,9 @@ class FlowUi {
 			'weekOnly' => s("Semaine de l'intervention"),
 			'weekStart' => s("Début de l'intervention"),
 			'weekStop' => s("Fin de l'intervention"),
+			'yearOnly' => s("Année"),
+			'yearStart' => s("Année"),
+			'yearStop' => s("Année"),
 			'frequency' => s("Fréquence de l'intervention"),
 			'methods' => s("Méthodes de travail"),
 			'products' => s("Produits"),
@@ -1188,14 +1398,11 @@ class FlowUi {
 
 		switch($property) {
 
-			case 'description' :
-				$d->after = \util\FormUi::info(s("Le commentaire est facultatif et permet d'apporter des précisions sur l'intervention à réaliser."));
-				break;
-
 			case 'action' :
 				$d->field = 'radio';
 				$d->attributes = [
 					'columns' => 3,
+					'callbackRadioContent' => fn(\work\Action $eAction) => encode($eAction['name']),
 					'callbackRadioAttributes' => function(\work\Action $eAction) {
 						return [
 							'disabled' => ($eAction['disabled'] ?? FALSE) ? 'disabled' : NULL,
@@ -1256,7 +1463,6 @@ class FlowUi {
 				break;
 
 			case 'tools' :
-				$d->autocompleteDefault = fn(Flow $e) => ($e['cTool?'] ?? $e->expects(['cTool?']))();
 				$d->autocompleteBody = function(\util\FormUi $form, Flow $e) {
 					$e->expects([
 						'action',
@@ -1264,11 +1470,15 @@ class FlowUi {
 					]);
 					return [
 						'action' => $e['action']['id'],
-						'structure' => $e['sequence']['structure']['id']
+						'structure' => $e['sequence']['structure']['id'],
+						'uses' => TRUE
 					];
 				};
-				new \work\ToolUi()->query($d, TRUE);
-				$d->wrapper = 'tools';
+				new \work\ToolUi()->queryUses($d);
+				break;
+
+			case 'toolsRemoved' :
+				new \work\ToolUi()->queryRemovable($d);
 				break;
 
 			case 'products' :

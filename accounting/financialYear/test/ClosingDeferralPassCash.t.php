@@ -331,6 +331,45 @@ class ClosingDeferralPassCashTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
+	 * Le même décor, 2027 clos sans aucun report : l'étape dit encore qu'aucune part ne revient à 2028 et montre la
+	 * souscription écartée, sans demander de saisir une écriture, qu'un exercice clos refuserait.
+	 */
+	public function testCashClosedYearAsksForNoEntry(): void {
+
+		if($this->requireTwoYears(FinancialYear::CASH) === FALSE) {
+			return;
+		}
+
+		$eSale = $this->createPassSale(6, 1, TRUE, [[63.30, 5.5]]);
+		$eInvoice = $this->createInvoice($eSale);
+
+		$this->addPaymentReconciled($eInvoice, 31.65);
+		$this->import();
+		$this->closeAndOpen();
+
+		$this->setClock('2027-02-01 10:00:00');
+
+		// Écriture directe : seul l'état de l'exercice compte ici, et la vraie clôture exigerait un exercice prêt à clore
+		FinancialYear::model()->update($this->getFinancialYear(), ['status' => FinancialYear::CLOSE, 'closeDate' => '2028-01-02']);
+
+		$check = $this->getDeferralCheck();
+		$eFinancialYear = $this->getFinancialYear();
+
+		$this->setClock('2028-01-02 10:00:00');
+
+		if($this->assertEquals([TRUE, FALSE, [], [], FALSE], [$eFinancialYear->isClosed(), $eFinancialYear->isClosingSimulation(), $check['candidates'] ?? NULL, $check['entry'] ?? NULL, $check['isWritten'] ?? NULL], 'décor : 2027 clos et terminé, aucune écriture passée ni proposée') === FALSE) {
+			return;
+		}
+
+		$html = new ClosingDeferralUi()->closeCheckDetail($this->eStructure, $eFinancialYear, $check);
+
+		$this->assertTrue(str_contains($html, s("Aucune part de pièce ne revient à l'exercice qui suit le {date}.", ['date' => \util\DateUi::numeric('2027-12-31', \util\DateUi::DATE)])), 'la phrase d\'état reste');
+		$this->assertTrue($this->findRow($html, $eSale) !== '', 'et la souscription écartée aussi');
+		$this->assertFalse(str_contains($html, '<li>'), 'aucune liste de comptes où saisir une écriture');
+
+	}
+
+	/**
 	 * Le même décor, le report de 20,00 € écrit en 2026 : 2027 ne reçoit rien, et reporte de nouveau les 20,00 € que
 	 * l'ouverture lui a rendus. La souscription est candidate, jamais écartée.
 	 */
@@ -758,7 +797,7 @@ class ClosingDeferralPassCashTest extends \preaccounting\FecFixtureTest {
 			$eSale = $this->createPassSale(6, 3, $hasVat, [[30.00, 5.5]]);
 
 			foreach([5.00, 5.00] as $amount) {
-				$this->createInvoiceDeposit($eSale, $this->createPaymentOnSubscription($eSale, $amount));
+				$this->createInvoiceDeposit($eSale, $this->createPayment($eSale, $amount));
 			}
 
 			$this->assertEquals(NULL, $this->findDeferral($eSale), $label.' : réglée par acomptes, rien au 487');
@@ -1096,17 +1135,17 @@ class ClosingDeferralPassCashTest extends \preaccounting\FecFixtureTest {
 	}
 
 	private function getNotDeferredSentence(float $amount): string {
-		return s("Une clôture précédente n'a pas reporté {value} de livraisons à venir, qui restent dans le résultat de son exercice.", ['value' => \util\TextUi::money($amount)]);
+		return s("{value} de livraisons à venir sont restés dans le résultat d'un exercice précédent, sans report à sa clôture.", ['value' => \util\TextUi::money($amount)]);
 	}
 
 	private function getPreviousOpenSentence(float $amount): string {
-		return s("{value} de livraisons à venir sont entrés dans les produits avant cet exercice. L'exercice précédent n'est pas clôturé, et sa clôture peut encore reporter ce qu'il a reçu.",['value' => \util\TextUi::money($amount)]);
+		return s("{value} de livraisons à venir sont entrés dans les produits avant cet exercice. En clôturant l'exercice précédent, vous pourrez encore reporter la part entrée pendant cet exercice-là.",['value' => \util\TextUi::money($amount)]);
 	}
 
 	/** La phrase de l'exercice précédent ouvert sans son montant, pour dire qu'elle n'est pas là, quel que soit le montant. */
 	private function getPreviousOpenSentenceEnd(): string {
 
-		$sentence = s("{value} de livraisons à venir sont entrés dans les produits avant cet exercice. L'exercice précédent n'est pas clôturé, et sa clôture peut encore reporter ce qu'il a reçu.", ['value' => '{value}']);
+		$sentence = s("{value} de livraisons à venir sont entrés dans les produits avant cet exercice. En clôturant l'exercice précédent, vous pourrez encore reporter la part entrée pendant cet exercice-là.", ['value' => '{value}']);
 
 		return substr($sentence, strpos($sentence, '{value}') + strlen('{value}'));
 
@@ -1115,7 +1154,7 @@ class ClosingDeferralPassCashTest extends \preaccounting\FecFixtureTest {
 	/** La phrase sans son montant, pour dire qu'elle n'est pas là, quel que soit le montant. */
 	private function getNotDeferredSentenceEnd(): string {
 
-		$sentence = s("Une clôture précédente n'a pas reporté {value} de livraisons à venir, qui restent dans le résultat de son exercice.", ['value' => '{value}']);
+		$sentence = s("{value} de livraisons à venir sont restés dans le résultat d'un exercice précédent, sans report à sa clôture.", ['value' => '{value}']);
 
 		return substr($sentence, strpos($sentence, '{value}') + strlen('{value}'));
 
@@ -1175,25 +1214,6 @@ class ClosingDeferralPassCashTest extends \preaccounting\FecFixtureTest {
 			->update(['accountingType' => $accountingType, 'accountingMode' => FinancialYear::ACCOUNTING]);
 
 		FinancialYearLib::deleteCache($this->eStructure);
-
-	}
-
-	/**
-	 * Un règlement encaissé sur la vente de souscription, sans la facture d'acompte que le produit crée et génère dès que
-	 * la vente passe réglée en partie (`pass\PassLib::invoiceOnPayment()`) : sa génération rend un PDF, qu'un test ne
-	 * rend pas, et le cas pose lui-même la facture d'acompte qu'il éprouve.
-	 */
-	private function createPaymentOnSubscription(\selling\Sale $eSale, float $amount, \payment\Method $eMethod = new \payment\Method()): \payment\Payment {
-
-		// Sans build() : la vente quitte son abonnement le temps du règlement, que `SaleLib::update()` lit pour facturer
-		\selling\Sale::model()->update($eSale, ['pass' => new \pass\Pass()]);
-
-		$ePayment = $this->createPayment(\selling\SaleLib::getById($eSale['id']), $amount, $eMethod);
-
-		// Sans build() : la vente retrouve son abonnement, que la clôture lit
-		\selling\Sale::model()->update($eSale, ['pass' => $eSale['pass']]);
-
-		return $ePayment;
 
 	}
 

@@ -19,6 +19,10 @@ namespace preaccounting;
  *
  * En trésorerie, une pièce n'a pas de ligne de tiers : rien ne change.
  *
+ * Le décor date la facture du premier jour de l'exercice et son règlement du jour. Le jour est posé par
+ * `FecFixtureTest`, le 20/12/2026 : en janvier les deux mois se confondraient, et les cas d'import n'auraient plus de
+ * mois du règlement à distinguer de celui de la facture.
+ *
  * Lancement : dev/test package=preaccounting file=AssetSupplierAccount
  */
 class AssetSupplierAccountTest extends AssetPurchaseFixtureTest {
@@ -298,7 +302,7 @@ class AssetSupplierAccountTest extends AssetPurchaseFixtureTest {
 	/** Le règlement d'une facture au 404 attend la pièce de sa facture, comme celui d'une facture au 401. */
 	public function testPaymentWaitsForItsAssetInvoice(): void {
 
-		if($this->requireFinancialYear() === FALSE or $this->getDocumentMonth() === $this->getPaymentMonth()) {
+		if($this->requireTwoMonths() === FALSE) {
 			return;
 		}
 
@@ -316,7 +320,7 @@ class AssetSupplierAccountTest extends AssetPurchaseFixtureTest {
 	/** À l'import, les deux 404 se lettrent ensemble, et le tiers se lit dans l'onglet des fournisseurs sur ses deux comptes. */
 	public function testImportLettersAndShowsAssetSupplier(): void {
 
-		if($this->requireFinancialYear() === FALSE or $this->getDocumentMonth() === $this->getPaymentMonth()) {
+		if($this->requireTwoMonths() === FALSE) {
 			return;
 		}
 
@@ -364,7 +368,8 @@ class AssetSupplierAccountTest extends AssetPurchaseFixtureTest {
 			->whereAccountLabel('LIKE', self::ASSET_SUPPLIER.'%')
 			->getCollection();
 
-		$letterings = array_values(array_unique($cOperation->getColumn('lettering')));
+		// Ligne à ligne : getColumn() écarte les NULL, et une ligne de 404 sans lettre ne s'y lirait pas
+		$letterings = array_values(array_unique($cOperation->makeArray(fn(\journal\Operation $eOperation) => $eOperation['lettering'])));
 
 		$this->assertEquals(2, $cOperation->count(), 'deux lignes de 404, celle de la facture et celle du règlement');
 		$this->assertEquals(1, count($letterings), 'portent la même lettre');
@@ -387,7 +392,7 @@ class AssetSupplierAccountTest extends AssetPurchaseFixtureTest {
 	 */
 	public function testImportLettersBothAccountsOfMixedInvoice(): void {
 
-		if($this->requireFinancialYear() === FALSE or $this->getDocumentMonth() === $this->getPaymentMonth()) {
+		if($this->requireTwoMonths() === FALSE) {
 			return;
 		}
 
@@ -425,7 +430,8 @@ class AssetSupplierAccountTest extends AssetPurchaseFixtureTest {
 			$this->assertEquals(3, $cOperation->count(), $class.' : trois lignes, celle de la facture et celle de chaque règlement');
 			$this->assertEquals([$due, $due], [$debit, $credit], $class.' : les règlements soldent ce que la facture a porté, au centime');
 
-			$letteringsClass = array_values(array_unique($cOperation->getColumn('lettering')));
+			// Ligne à ligne : getColumn() écarte les NULL, et un règlement sans lettre ne s'y lirait pas
+			$letteringsClass = array_values(array_unique($cOperation->makeArray(fn(\journal\Operation $eOperation) => $eOperation['lettering'])));
 
 			$this->assertEquals(1, count($letteringsClass), $class.' : les trois lignes portent la même lettre');
 			$this->assertDiffer(NULL, $letteringsClass[0], $class.' : qui est bien posée');
@@ -435,6 +441,17 @@ class AssetSupplierAccountTest extends AssetPurchaseFixtureTest {
 		}
 
 		$this->assertDiffer($letterings[0], $letterings[1], 'chaque compte a sa propre lettre');
+
+	}
+
+	/** Le mois de la facture précède celui de son règlement : sans cela, l'import d'un mois prendrait les deux. */
+	private function requireTwoMonths(): bool {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return FALSE;
+		}
+
+		return $this->assertDecorPresent($this->getDocumentMonth() < $this->getPaymentMonth(), 'un exercice commencé avant le mois du jour, où la facture précède son règlement');
 
 	}
 

@@ -54,18 +54,18 @@ class EnrollmentAnswerUi {
 		$labels = $eEnrollmentQuestion['cEnrollmentChoice']->getColumn('label');
 		$values = array_combine($labels, array_map(encode(...), $labels));
 
+		// Une question facultative à un seul choix s'ouvre sur « Sans réponse », et non sur le « Aucun » du
+		// cadriciel, qui se lirait comme une réponse à la question.
+		$attributes = $eEnrollmentQuestion['required'] ? ['required' => TRUE] : ['required' => FALSE, 'placeholder' => s("Sans réponse")];
+
 		return match($eEnrollmentQuestion['type']) {
 			EnrollmentQuestion::TEXT => $form->text($name),
 			EnrollmentQuestion::DATE => $form->date($name),
-			EnrollmentQuestion::SINGLE => $form->radios($name, $values, attributes: [
-				'required' => $eEnrollmentQuestion['required'],
-			]),
+			EnrollmentQuestion::SINGLE => $form->radios($name, $values, attributes: $attributes),
 			EnrollmentQuestion::MULTIPLE => $form->checkboxes($name.'[]', $values, attributes: [
 				'all' => FALSE,
 			]),
-			EnrollmentQuestion::YES_NO => $form->yesNo($name, attributes: [
-				'required' => $eEnrollmentQuestion['required'],
-			]),
+			EnrollmentQuestion::YES_NO => $form->yesNo($name, attributes: $attributes),
 		};
 
 	}

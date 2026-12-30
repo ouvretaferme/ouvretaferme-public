@@ -350,7 +350,7 @@ class LineUi {
 		}
 
 		if($line['key'] === ResultLib::SHORT_EXEMPT) {
-			return s("Ligne 7 de la page 1");
+			return s("Ligne 7 de la déclaration 2139");
 		}
 
 		if($line['key'] === ResultLib::REINTEGRATED_DEDUCTED) {
@@ -421,7 +421,7 @@ class LineUi {
 			}
 
 			if($result['grantsLeft']['isUnknown']) {
-				$h .= ', '.s("sans la reprise d'entrée datée après l'exercice");
+				$h .= ', '.s("sans le montant déjà rapporté des subventions reprises après l'exercice");
 			}
 
 		}
@@ -632,7 +632,7 @@ class LineUi {
 				);
 				// Le tableau qui suit écarte les cessions non classées : ce lien est le seul chemin vers elles
 				$disposalToClassify = array_find($disposals, fn($disposal) => $disposal['isClassified'] === FALSE);
-				$h .= '<div class="mt-1"><a href="'.FixedAssetUi::urlDisposal($eStructure, $eFinancialYear, $disposalToClassify).'" class="btn">'.p("Classer la cession", "Classer la première cession", $totals['toClassify']).'</a></div>';
+				$h .= '<div class="mt-1"><a href="'.FixedAssetUi::urlDisposal($eStructure, $eFinancialYear, $disposalToClassify).'" class="btn">'.p("Voir la cession à classer", "Voir la première cession à classer", $totals['toClassify']).'</a></div>';
 			$h .= '</div>';
 		}
 
@@ -657,7 +657,7 @@ class LineUi {
 						continue;
 					}
 
-					$label = $disposal['accountLabel'].' '.encode($disposal['description']);
+					$label = encode($disposal['accountLabel'].' '.$disposal['description']);
 
 					if($disposal['type'] === 'provision') {
 						$label .= '<br><span class="util-annotation">'.new FixedAssetUi()->getProvisionLabel($disposal).'</span>';
@@ -743,7 +743,7 @@ class LineUi {
 				foreach($rows as ['disposal' => $disposal, 'amount' => $amount]) {
 
 					$h .= '<tr>';
-						$h .= '<td><a href="'.FixedAssetUi::urlDetailDisposal($eStructure, $eFinancialYear, $disposal).'">'.$disposal['accountLabel'].' '.encode($disposal['description']).'</a></td>';
+						$h .= '<td><a href="'.FixedAssetUi::urlDetailDisposal($eStructure, $eFinancialYear, $disposal).'">'.encode($disposal['accountLabel'].' '.$disposal['description']).'</a></td>';
 						$h .= '<td class="text-end">'.new TaxReturnUi()->getCase($amount).'</td>';
 					$h .= '</tr>';
 
@@ -770,7 +770,7 @@ class LineUi {
 	 * @param array $descriptions Le libellé de chaque compte des charges retenues
 	 * @param bool $isForm2143 La ligne se reporte en WO de la 2151, et non en FP de la 2139-B
 	 */
-	public function getOperatorDebitDetail(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $operatorDebit, array $descriptions, bool $isForm2143): \Panel {
+	public function getOperatorDebitDetail(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $operatorDebit, array $descriptions, bool $isForm2143, bool $isWritable): \Panel {
 
 		$isDebit = ($operatorDebit['balance'] < 0);
 
@@ -781,9 +781,9 @@ class LineUi {
 
 		if($operatorDebit['isOpeningUnknown']) {
 			if($operatorDebit['eFinancialYearFirst']->empty()) {
-				$h .= '<div class="util-block-todo">'.s("Cet exercice est le premier tenu dans Ouvretaferme. La part du solde débiteur d'ouverture due à vos prélèvements n'est pas connue, elle est donc comptée à 0 dans les prélèvements nets. Si vous la connaissez, corrigez le montant de la ligne.").'</div>';
+				$h .= '<div class="util-block-todo">'.s("Cet exercice est le premier tenu dans Ouvretaferme. La part du solde débiteur d'ouverture due à vos prélèvements n'est pas connue, elle est donc comptée à 0 dans les prélèvements nets.").TaxReturnUi::getGesture(s("Si vous la connaissez, corrigez le montant de la ligne."), $isWritable).'</div>';
 			} else {
-				$h .= '<div class="util-block-todo">'.s("Votre premier exercice tenu dans Ouvretaferme, celui de {year}, s'est ouvert sur un solde débiteur dont la part due à vos prélèvements n'est pas connue. Cette part a été comptée à 0 dans les prélèvements nets, et l'est encore dans le calcul de cet exercice. Si vous la connaissez, corrigez le montant de la ligne.", ['year' => $operatorDebit['eFinancialYearFirst']->getLabel()]).'</div>';
+				$h .= '<div class="util-block-todo">'.s("Votre premier exercice tenu dans Ouvretaferme, celui de {year}, s'est ouvert sur un solde débiteur dont la part due à vos prélèvements n'est pas connue. Cette part a été comptée à 0 dans les prélèvements nets, et l'est encore dans le calcul de cet exercice.", ['year' => $operatorDebit['eFinancialYearFirst']->getLabel()]).TaxReturnUi::getGesture(s("Si vous la connaissez, corrigez le montant de la ligne."), $isWritable).'</div>';
 			}
 		}
 
@@ -813,7 +813,7 @@ class LineUi {
 						$h .= '<td>';
 							$h .= new \overview\CommonUi()->getDropdownClass($eStructure, $eFinancialYear, $accountLabel, $descriptions[$accountLabel]).' '.encode($descriptions[$accountLabel]);
 							if($account['hasDiscount']) {
-								$h .= '<br><span class="font-sm">'.s("Les frais d'escompte ne sont pas séparés des agios dans ce compte, et sont comptés avec eux alors qu'ils n'ont pas à l'être. S'il y en a, corrigez le montant de la ligne.").'</span>';
+								$h .= '<br><span class="font-sm">'.s("Les frais d'escompte ne sont pas séparés des agios dans ce compte, et sont comptés avec eux alors qu'ils n'ont pas à l'être.").TaxReturnUi::getGesture(s("S'il y en a, corrigez le montant de la ligne."), $isWritable).'</span>';
 							}
 						$h .= '</td>';
 						$h .= '<td class="text-end">'.self::formatAmount($account['amount']).'</td>';
@@ -936,7 +936,7 @@ class LineUi {
 	 * @param array $descriptions Le libellé de chaque compte, qui nomme une créance sans tiers
 	 * @param bool $isForm2143 La ligne se reporte en WO de la 2151, et non en FP de la 2139-B
 	 */
-	public function getEntryReceivablesDetail(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $receivables, array $descriptions, bool $isForm2143): \Panel {
+	public function getEntryReceivablesDetail(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $receivables, array $descriptions, bool $isForm2143, bool $isWritable): \Panel {
 
 		$h = '<p>'.($isForm2143 ?
 			s("2151, case WO, exercice {year}", ['year' => $eFinancialYear->getLabel()]) :
@@ -944,7 +944,7 @@ class LineUi {
 		).'</p>';
 
 		if($receivables['isUnknown']) {
-			$h .= '<div class="util-block-todo">'.s("La TVA de certaines créances n'est pas retrouvée, et elles sont comptées pour leur montant TTC. Si vous connaissez leur montant hors taxes, corrigez le montant de la ligne.").'</div>';
+			$h .= '<div class="util-block-todo">'.s("La TVA de certaines créances n'est pas retrouvée, et elles sont comptées pour leur montant TTC.").TaxReturnUi::getGesture(s("Si vous connaissez leur montant hors taxes, corrigez le montant de la ligne."), $isWritable).'</div>';
 		}
 
 		$h .= '<table class="tr-even">';
@@ -1095,7 +1095,7 @@ class LineUi {
 	 * @param array $gap L'écart des fiches et des comptes 13 (TaxReturnLib, `grantsAccounts`), vide sans écart
 	 * @param bool $isForm2143 La ligne se reporte en WO de la 2151, et non en FP de la 2139-B
 	 */
-	public function getGrantsLeftDetail(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $grantsLeft, array $gap, bool $isForm2143): \Panel {
+	public function getGrantsLeftDetail(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $grantsLeft, array $gap, bool $isForm2143, bool $isWritable): \Panel {
 
 		$h = '<p>'.($isForm2143 ?
 			s("2151, case WO, exercice {year}", ['year' => $eFinancialYear->getLabel()]) :
@@ -1108,25 +1108,23 @@ class LineUi {
 
 			$h .= '<div class="util-block-todo">';
 				if($gap['isEmpty']) {
-					$h .= s("Vos comptes 13 montrent {value} de subventions d'équipement au {date}, mais aucune fiche de subvention ne les décrit. Créez une fiche par subvention reçue au {register}, ou saisissez vous-même le montant de la ligne.", [
+					$h .= s("Vous avez {value} de subventions d'équipement aux comptes 13 au {date}, mais aucune fiche de subvention.", [
 						'value' => \util\TextUi::money($gap['accounts']),
 						'date' => \util\DateUi::numeric($gap['date']),
-						'register' => $register,
-					]);
+					]).TaxReturnUi::getGesture(s("Créez une fiche par subvention reçue au {register}, ou saisissez vous-même le montant de la ligne.", ['register' => $register]), $isWritable);
 				} else {
-					$h .= s("D'après vos fiches de subvention, {grants} ne sont pas encore imposés, alors que vos comptes 13 montrent {accounts} de subventions au {date}. Vérifiez au {register} qu'il y a une fiche par subvention reçue, avec son bon montant, ou corrigez vous-même le montant de la ligne.", [
+					$h .= s("D'après vos fiches de subvention, {grants} ne sont pas encore imposés, alors que vous avez {accounts} de subventions aux comptes 13 au {date}.", [
 						'grants' => \util\TextUi::money($gap['grants']),
 						'accounts' => \util\TextUi::money($gap['accounts']),
 						'date' => \util\DateUi::numeric($gap['date']),
-						'register' => $register,
-					]);
+					]).TaxReturnUi::getGesture(s("Vérifiez au {register} qu'il y a une fiche par subvention reçue, avec son bon montant, ou corrigez vous-même le montant de la ligne.", ['register' => $register]), $isWritable);
 				}
 			$h .= '</div>';
 
 		}
 
 		if($grantsLeft['hasToAllocate']) {
-			$h .= '<div class="util-block-todo">'.s("Seule une subvention qui finance une immobilisation reste à imposer ici. Ouvrez la fiche de chaque subvention qui n'est rattachée à aucune immobilisation pour l'y rattacher, ou corrigez vous-même le montant de la ligne si la subvention n'en finance aucune.").'</div>';
+			$h .= '<div class="util-block-todo">'.s("Seule une subvention qui finance une immobilisation reste à imposer ici.").TaxReturnUi::getGesture(s("Ouvrez la fiche de chaque subvention qui n'est rattachée à aucune immobilisation pour l'y rattacher, ou corrigez vous-même le montant de la ligne si la subvention n'en finance aucune."), $isWritable).'</div>';
 		}
 
 		if($grantsLeft['grants'] !== []) {

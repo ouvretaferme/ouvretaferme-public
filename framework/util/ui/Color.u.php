@@ -170,6 +170,33 @@ class ColorUi {
 	}
 
 	/**
+	 * Les variables d'une marque en pleine couleur (le code d'un journal), pour son attribut style : `--badge-solid` pour le
+	 * fond, `--badge-solid-ink` pour l'encre, que lit le CSS de la marque.
+	 *
+	 * Une couleur claire, sur laquelle getTextOnColor() pose une encre foncée, reste telle quelle. Toute autre s'assombrit
+	 * jusqu'à porter le blanc à 4,5:1, en gardant sa teinte : une couleur déjà assez foncée ne change pas. Les valeurs
+	 * acceptées sont celles de getBadgeStyle(), pour la même raison. Pour un jeton `var(--…)`, l'encre est toujours blanche,
+	 * le PHP ne connaissant pas sa couleur : l'appelant ne passe donc qu'un jeton qui porte le blanc.
+	 */
+	public static function getSolidStyle(string $color): string {
+
+		$ink = self::getTextOnColor($color);
+
+		if(preg_match('/^#[0-9a-f]{6}\z/i', $color) === 0) {
+			return preg_match('/^var\(--[a-z0-9-]+\)\z/', $color) === 1 ? '--badge-solid: '.$color.'; --badge-solid-ink: '.$ink : '';
+		}
+
+		$rgb = self::parse($color);
+
+		if($ink === 'white') {
+			$rgb = self::darkenUntil($rgb, 1.0, 4.5);
+		}
+
+		return '--badge-solid: '.self::format($rgb).'; --badge-solid-ink: '.$ink;
+
+	}
+
+	/**
 	 * La couleur, assombrie d'un même facteur sur ses trois canaux en lumière linéaire, jusqu'à tenir le
 	 * contraste demandé sur un fond plus clair qu'elle.
 	 */

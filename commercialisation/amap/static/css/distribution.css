@@ -77,3 +77,29 @@
 	}
 
 }
+
+/* L'onglet Distributions d'un contrat (`ContractUi::getDistributions()`) : le calendrier d'une saison fait deux
+   écrans de téléphone, et ce que l'on vient y faire, la prochaine livraison, passe devant lui. */
+@media not all and (min-width: 768px) {
+
+	.amap-contract-dates {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.amap-contract-dates > .amap-contract-dates-coming {
+		order: -1;
+	}
+
+}
+
+/* Une date de cet onglet que le contrat a perdue ou dont la livraison est reportée. Le trait de
+   util-strikethrough est unique et passerait entre deux lignes : le jour n'en fait qu'une, et ce qui
+   l'a retiré va dessous quand la place manque. */
+.amap-contract-date {
+	flex-wrap: wrap;
+}
+
+.amap-contract-date-struck {
+	white-space: nowrap;
+}

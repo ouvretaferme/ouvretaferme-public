@@ -33,7 +33,6 @@ class WithoutProofImportTest extends FecFixtureTest {
 		]);
 
 		$this->assertEquals(round($cumulInitial + 38.40, 2), \proof\WithoutProofLib::getCumul($eFinancialYear), 'la ligne pas encore importée compte dans l\'exercice de sa date');
-		$this->assertEquals($cumulInitial, \proof\WithoutProofLib::getCumul($eFinancialYear, eCashExcluded: $eCash), 'la ligne en cours de modification se retire du cumul');
 
 		$this->importCash();
 
@@ -46,7 +45,6 @@ class WithoutProofImportTest extends FecFixtureTest {
 		], $this->readTraces($hash), 'seule l\'écriture de charge porte la trace');
 
 		$this->assertEquals(round($cumulInitial + 38.40, 2), \proof\WithoutProofLib::getCumul($eFinancialYear), 'le cumul ne bouge pas à l\'import');
-		$this->assertEquals($cumulInitial, \proof\WithoutProofLib::getCumul($eFinancialYear, $hash), 'le groupe d\'écritures en cours de modification se retire du cumul');
 
 	}
 

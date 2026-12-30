@@ -63,15 +63,10 @@ class DateLib {
 	}
 
 	/**
-	 * Checks if a string match YYYY-MM-DD date
-	 *
-	 * @param string $date The date
-	 * @param string $format Date format
+	 * Une date du calendrier, écrite AAAA-MM-JJ et sans rien autour : c'est la date qu'accepte une colonne `date`
 	 */
 	public static function isValid(string $date): bool {
-
-		return checkdate((int)substr($date, 5, 2), (int)substr($date, 8, 2), (int)substr($date, 0, 4));
-
+		return \Filter::check('date', $date);
 	}
 
 	/**
@@ -181,58 +176,6 @@ class DateLib {
 			$y = (int)substr($dateRef, 0, 4) - $year;
 		}
 		return $y + max(-1, min(0, $m * 40 + $d));
-	}
-
-	/**
-	 * Convert date to new timezone
-	 *
-	 * @param String $date Date string
-	 * @param String $timezoneFrom Current timezone of the date
-	 * @param String $timezoneTo Timezone wish
-	 * @throws Exception : when timezone given is incorrect
-	 * @see DateTime
-	 * @see DateTimeZone
-	 * @return String Date in the new timezone
-	 */
-	public static function convertTimezone(string $date, string $timezoneFrom, string $timezoneTo): string {
-
-		if(
-			isTimeZone($timezoneTo) and
-			(isTimeZone($timezoneFrom) or $timezoneFrom === NULL)
-		) {
-
-			$datetime = new \DateTime($date, $timezoneFrom ? new \DateTimeZone($timezoneFrom) : NULL);
-			$datetime->setTimezone(new \DateTimeZone($timezoneTo));
-
-			return $datetime->format('Y-m-d H:i:s');
-		} else {
-			throw new \Exception('Timezone incorrect');
-		}
-	}
-
-	/**
-	 * Return offset between two time-zone in seconds
-	 *
-	 * @param string $fromTZ TimeZone from wich to convert
-	 * @param string $toTZ TimeZone to convert
-	 * @return int Offset in seconds between the two time-zone
-	 * @example getTimeZoneOffset('Europe/Paris', 'America/Guatemala') ===> return 28800
-	 */
-	public static function getTimeZoneOffset(string $fromTZ, ?string $toTZ = NULL): int {
-
-		if($toTZ === NULL) {
-			if(!is_string($toTZ = date_default_timezone_get())) {
-				return FALSE;
-			}
-		}
-
-		$toDTZ = new DateTimeZone($toTZ);
-		$fromDTZ = new DateTimeZone($fromTZ);
-
-		$datetime = \Clock::now();
-
-		return $fromDTZ->getOffset($datetime) - $toDTZ->getOffset($datetime);
-
 	}
 
 }

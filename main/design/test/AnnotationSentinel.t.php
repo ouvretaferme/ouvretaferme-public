@@ -36,14 +36,12 @@ class AnnotationSentinelTest extends \dev\SentinelTest {
 	const DECLARED = [
 		// La comptabilité garde ces précisions telles quelles : util-annotation y changerait le contraste, la
 		// couleur d'un lien ou la graisse, et la conversion s'est arrêtée là où le rendu ne restait pas le même.
-		'accounting/journal/ui/Book.u.php' => 2,
-		'accounting/journal/ui/ThirdPartyBalance.u.php' => 2,
 		'accounting/taxReturn/ui/Control.u.php' => 1,
 		'base/hr/ui/Absence.u.php' => 1,
 		'base/notification/ui/Notification.u.php' => 1,
 		'commercialisation/shop/ui/Date.u.php' => 1,
 		'crop/series/ui/Cultivation.u.php' => 1,
-		'production/toolbox/ui/Maintenance.u.php' => 2,
+		'production/toolbox/ui/Maintenance.u.php' => 1,
 	];
 
 	public function init() {

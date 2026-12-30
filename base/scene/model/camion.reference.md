@@ -7,9 +7,9 @@ Un camion de livraison, pour une scène qui montre un fournisseur (commandé le 
 | Mesure | Valeur | Source |
 |---|---|---|
 | Hors tout | 7,0 × 2,3 × 3,08 m | porteur de livraison de 12 tonnes courant, dimensions courantes citées de mémoire, non relues sur une photo |
-| Cabine | 1,55 m de long, 2,2 m de large, toit à 2,43 m, déflecteur jusqu'à 2,95 m, face plate | cabine avancée, posée sur l'essieu avant |
+| Cabine | 1,48 m de long, 2,2 m de large, toit à 2,43 m, déflecteur jusqu'à 2,95 m, face plate | cabine avancée, posée sur l'essieu avant |
 | Caisse | 5,1 × 2,3 × 2,05 m, plancher à 1,03 m | fermée, plus haute et plus large que la cabine |
-| Roues | 0,96 m de diamètre, empattement 4,5 m | deux essieux, porte-à-faux arrière de 1,5 m |
+| Roues | 0,96 m de diamètre, empattement 4,5 m | deux essieux, l'arrière à roues jumelées, porte-à-faux arrière de 1,5 m |
 
 ## Ce qui le fait reconnaitre
 
@@ -34,4 +34,13 @@ Un camion de livraison, pour une scène qui montre un fournisseur (commandé le 
 
 ## Modèle
 
-`camion.js`, 332 triangles, 4 couleurs. Emprise de 7,0 m, 3,08 m de haut. Généré par Blender depuis `camion.blend` (skill 3d), l'avant vers +X. Six pièces : `corps`, rigide, les quatre roues `roueAVG`, `roueAVD`, `roueARG` et `roueARD`, chacune sur son pivot au centre de la roue, et `hayon`, qui se rabat de 90° vers l'arrière autour de son pivot, au seuil de la caisse, sur l'axe de la largeur, et devient un quai à hauteur de plancher. L'aplat sombre de l'ouverture déborde le hayon de 10 cm sur les côtés et de 12 cm en haut : fermé, ce liseré dessine la porte sur l'arrière blanc. Une ancre `chargement` au seuil de la caisse, en [-3,4, 1,027, 0]. Les roues et les dessous sont fermés, pour la caméra basse du bourg, dont l'œil descend à 0,69 m du sol, soit 0,507 unité du module à l'échelle où le bourg le pose, 1,9 cm sous le bas des longerons : les flancs intérieurs des quatre roues, 32 triangles, puis le dessous des longerons, de la traverse arrière et de l'arrière de la cabine, 2 triangles chacun, à y 0,5265, portent le compte de 262 à 300, au-dessus des 264 de l'ancien module (décidé le 2026-11-13). Les quatre jantes ont leur revers, 8 triangles chacune, qui portent le compte à 332 : sans lui, l'œil le plus bas voyait la jante d'en face par son dos, à travers la roue. Le dessous du pare-chocs, des deux coffres et de l'avant de la cabine reste ouvert : il est sous l'œil le plus bas, ou caché par le pare-chocs.
+`camion.js`, 490 triangles, 4 couleurs. Emprise de 7,0 m, 3,08 m de haut. Généré par Blender depuis `camion.blend` (skill 3d), l'avant vers +X. Six pièces : `corps`, rigide, les quatre roues `roueAVG`, `roueAVD`, `roueARG` et `roueARD`, chacune sur son pivot au centre de la roue, et `hayon`, qui se rabat de 90° vers l'arrière autour de son pivot, au seuil de la caisse, sur l'axe de la largeur, et devient un quai à hauteur de plancher. L'aplat sombre de l'ouverture déborde le hayon de 10 cm sur les côtés et de 12 cm en haut : fermé, ce liseré dessine la porte sur l'arrière blanc. Une ancre `chargement` au seuil de la caisse, en [-3,4, 1,027, 0]. Les roues et les dessous sont fermés, pour la caméra basse du bourg, dont l'œil descend à 0,69 m du sol, soit 0,507 unité du module à l'échelle où le bourg le pose, 1,9 cm sous le bas des longerons : les flancs intérieurs des quatre roues, puis le dessous des longerons, de la traverse arrière et de l'arrière de la cabine (décidé le 2026-11-13). Les jantes ont leur revers : sans lui, l'œil le plus bas voyait la jante d'en face par son dos, à travers la roue. Le dessous du pare-chocs, des deux coffres et de l'avant de la cabine reste ouvert : il est sous l'œil le plus bas, ou caché par le pare-chocs.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une cabine sans dessin, une caisse nue, des roues arrière simples.
+- Trait retenu : une cabine avancée à grand parebrise sous une casquette noire, détachée de la caisse par un jour de 22 cm où se voit le châssis ; une caisse à cadre clair et panneau ; des roues arrière jumelées, deux pneus séparés par une gorge et un voile creux.
+- Cabine : 1,48 m de long au lieu de 1,55 m, pour ouvrir le jour ; parebrise plus droit.
+- Roues : deux essieux, l'arrière à roues jumelées, toujours dans les pièces `roueARG` et `roueARD`.
+- Couleurs inchangées. `#ecebe4` colore aussi les feux arrière, sur la traverse ; `#2a2c2e` la casquette, les rétroviseurs et le bas de caisse.
+- Triangles 332 avant, 490 après.
+- Source : cette fiche, aucune photo mesurée.

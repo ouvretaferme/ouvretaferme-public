@@ -17,6 +17,11 @@ class DashboardHarvestTest extends \series\SeriesFixtureTest {
 	const string THURSDAY = '2010-06-17 10:00:00';
 	const string MONDAY = '2010-06-21 10:00:00';
 
+	/** La saison de l'heure figée : une récolte de 2009 ou de 2010 est refusée dans une série de cette année. */
+	protected function getSeason(): int {
+		return 2010;
+	}
+
 	/**
 	 * Une intervention de récolte saisie dans l'unité donnée, et sa quantité, au jour donné, sur la
 	 * culture du décor sauf mention.

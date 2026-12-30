@@ -338,6 +338,7 @@ class SubscriptionPaymentEuroTest extends SubscriptionFixtureTest {
 				'id' => $position,
 				'dueAt' => new \DateTimeImmutable(\Clock::date())->modify('+'.$position.' month')->format('Y-m-d'),
 				'postponedFrom' => NULL,
+				'wallet' => new \payment\Wallet(),
 				'checkReceivedAt' => NULL,
 				'amount' => NULL,
 				'amountCalled' => NULL,

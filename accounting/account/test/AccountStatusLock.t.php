@@ -1,6 +1,8 @@
 <?php
 namespace account;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Un numéro de compte employé ne se désactive plus.
  *
@@ -19,9 +21,14 @@ namespace account;
  * Une garde qui y lit `$this['status']` retirerait `status` de la liste des propriétés à écrire, et
  * la réactivation d'un compte employé serait ignorée sans le moindre message.
  *
+ * Le geste est aussi joué par sa page (`account/index:doUpdateStatus`), et relu chez celui qui s'en sert : la recherche
+ * de comptes de la saisie (`account/index:query`), que le compte désactivé quitte et que le compte réactivé retrouve.
+ *
  * Lancement : dev/test package=account file=AccountStatusLock
  */
 class AccountStatusLockTest extends AccountingTest {
+
+	use \structure\PageReplayFixture;
 
 	public function tearDown(): void {
 
@@ -193,6 +200,119 @@ class AccountStatusLockTest extends AccountingTest {
 		$this->assertEquals(FALSE, $eAccount->acceptDisable(), 'la fiche emploie le compte : plus désactivable');
 		$this->assertEquals(FALSE, $eAccount->acceptDelete(), 'ni supprimable');
 		$this->assertEquals(TRUE, $this->failIs($eAccount, Account::INACTIVE, 'Account::status.used'), 'et le POST est refusé pour cette raison');
+
+	}
+
+	public function testADisabledAccountLeavesTheSearchOfTheEntry(): void {
+
+		$eAccount = $this->createCustomAccount('60687');
+		$eAccountOther = $this->createCustomAccount('60688');
+
+		$this->assertEquals(['60687', '60688'], $this->search(), 'les deux comptes se proposent à la saisie');
+
+		$logs = $this->getStatusLogs();
+
+		$this->assertStatusPosted($eAccount, Account::INACTIVE);
+
+		$this->assertEquals([Account::INACTIVE, Account::ACTIVE], [$this->getStatus($eAccount), $this->getStatus($eAccountOther)], 'désactivé en base, et lui seul');
+		$this->assertEquals(['60688'], $this->search(), 'la saisie ne le propose plus');
+		$this->assertEquals(['60687', '60688'], $this->search(['withInactive' => '1']), 'un champ qui demande aussi les comptes désactivés le retrouve');
+
+		$this->assertStatusPosted($eAccount, Account::ACTIVE);
+
+		$this->assertEquals([Account::ACTIVE, Account::ACTIVE], [$this->getStatus($eAccount), $this->getStatus($eAccountOther)], 'réactivé en base');
+		$this->assertEquals(['60687', '60688'], $this->search(), 'la saisie le propose de nouveau');
+		$this->assertEquals([...$logs, $eAccount['id'].' inactive', $eAccount['id'].' active'], $this->getStatusLogs(), 'le journal garde les deux gestes');
+
+	}
+
+	/** L'envoi d'un compte employé, par sa page : le refus n'écrit rien, et le compte reste proposé. */
+	public function testAUsedAccountStaysInTheSearchOfTheEntry(): void {
+
+		$eAccount = $this->createCustomAccount('60687');
+		$this->createCustomAccount('60688');
+
+		$this->createOperationOn('60687');
+
+		$logs = $this->getStatusLogs();
+
+		$thrown = $this->postStatus($eAccount, Account::INACTIVE);
+
+		$this->assertTrue(($thrown instanceof \FailAction and $thrown->getFailWatch()->has('Account::status.used')), 'le compte employé ne se désactive pas ('.$this->describeThrown($thrown).')');
+		$this->assertEquals(Account::ACTIVE, $this->getStatus($eAccount), 'il reste actif en base');
+		$this->assertEquals(['60687', '60688'], $this->search(), 'et proposé à la saisie');
+		$this->assertEquals($logs, $this->getStatusLogs(), 'le journal ne dit rien');
+
+	}
+
+	private function assertStatusPosted(Account $eAccount, string $status): void {
+
+		$thrown = $this->postStatus($eAccount, $status);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'le statut « '.$status.' » passe ('.$this->describeThrown($thrown).')');
+
+	}
+
+	private function postStatus(Account $eAccount, string $status): \Throwable {
+
+		return $this->replay('doUpdateStatus', [
+			'id' => (string)$eAccount['id'],
+			'status' => $status,
+		]);
+
+	}
+
+	/** Les comptes du test que la recherche de la saisie propose, à une date de 2026. */
+	private function search(array $input = []): array {
+
+		$thrown = $this->replay('query', [
+			'query' => '6068',
+			'date' => '2026-08-07',
+		] + $input);
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'la recherche répond ('.$this->describeThrown($thrown).')');
+
+		if($thrown instanceof \ViewAction === FALSE) {
+			return [];
+		}
+
+		$cAccount = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($thrown)->cAccount;
+
+		$numbers = array_values(array_intersect($cAccount->makeArray(fn(Account $eAccount) => $eAccount['class']), ['60687', '60688']));
+		sort($numbers);
+
+		return $numbers;
+
+	}
+
+	private function replay(string $name, array $input): \Throwable {
+
+		$eUser = \user\User::model()
+			->select(\user\User::getSelection())
+			->whereEmail(\structure\FixtureLib::AUTHOR)
+			->get();
+
+		return $this->replayPage('account/index', $name, 'POST', $eUser, ['structure' => (string)static::STRUCTURE] + $input);
+
+	}
+
+	private function getStatus(Account $eAccount): string {
+
+		return Account::model()
+			->whereId($eAccount['id'])
+			->getValue('status');
+
+	}
+
+	/** Les changements de statut au journal, du plus ancien au plus récent : le compte et son nouveau statut. */
+	private function getStatusLogs(): array {
+
+		return \securing\Log::model()
+			->select(['data'])
+			->whereEvent(\securing\LogSetting::EVENT_ACCOUNT_STATUS)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(\securing\Log $eLog) => $eLog['data']['account']['id'].' '.$eLog['data']['status']);
 
 	}
 

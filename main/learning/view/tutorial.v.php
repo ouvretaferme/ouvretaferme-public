@@ -4,7 +4,7 @@ new AdaptativeView('/tutoriels', function($data, BaseTemplate $t) {
 	$ui = new \learning\TutorialUi();
 
 	$t->template .= ' presentation';
-	$t->title = s("Prendre en main Ouvretaferme, pas à pas");
+	$t->title = \learning\TutorialUi::getTitle();
 	$t->header = '';
 	$t->mainContainer = FALSE;
 

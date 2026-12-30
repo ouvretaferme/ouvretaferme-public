@@ -395,12 +395,27 @@ class CashLib extends CashCrud {
 
 		Cash::model()->beginTransaction();
 
+			// Les autres justificatifs de la ligne se lisent sous verrou, avant le détachement : deux détachements
+			// simultanés sur la même ligne se verraient sinon l'un l'autre encore rattachés, et chacun recopierait
+			// sur les écritures le numéro de l'autre (`WritingLib::deleteCopiedDocument()`). Le second attend le
+			// premier et ne compte que les justificatifs que celui-ci a laissés. Les écritures qu'il relit ensuite
+			// ne sont à jour que si aucune lecture simple n'a précédé ce verrou dans la transaction, comme sous
+			// `ProofLib::attach()`.
+			$cProofRemaining = $deleteCopiedDocument ?
+				Cash::model()
+					->select('proof')
+					->whereCash($e['cash'])
+					->whereId('!=', $e['id'])
+					->option('for-update')
+					->getColumn('proof') :
+				new \Collection();
+
 			parent::delete($e);
 
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_PROOF_DETACH, $e);
 
 			if($deleteCopiedDocument) {
-				WritingLib::deleteCopiedDocument($e['proof'], OperationLib::getGroupsByCash($e['cash'])->getKeys(), Cash::model()->select('proof')->whereCash($e['cash'])->getColumn('proof'));
+				WritingLib::deleteCopiedDocument($e['proof'], OperationLib::getGroupsByCash($e['cash'])->getKeys(), $cProofRemaining);
 			}
 
 			SuggestionLib::rejectLink(new Suggestion([

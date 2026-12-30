@@ -11,14 +11,18 @@ namespace amap;
  * 2. un mois passé vaut `done`, le mois courant `todo` tant qu'une date reste devant, `done` ensuite,
  *    un mois à venir `future`, rendu en `util-timeline-upcoming` ; un mois sans date reste seul en
  *    `util-timeline-none` ;
- * 3. le mois choisi est le mois demandé s'il a des dates, sinon le mois courant ; avant la saison
- *    son premier mois, après elle son dernier ;
+ * 3. le mois choisi est le mois demandé s'il a des dates, sinon celui de la prochaine distribution, qui n'est
+ *    plus le mois courant quand toutes ses dates sont passées ; après la saison, son dernier mois ;
  * 4. le montant d'un mois est celui que la saison facture sur ses seules dates : les mois d'une
  *    souscription s'additionnent en son montant, et un brouillon n'en a pas ;
  * 5. une souscription prise en cours de saison porte depuis quand, les autres non ;
  * 6. l'écran rend la frise avec le lien de chaque mois daté, et la prochaine date est parmi celles
  *    du mois choisi ;
- * 7. la grille range les adhérents par nom au collateur, un nom accentué à sa place alphabétique.
+ * 7. la grille range les adhérents par nom au collateur, un nom accentué à sa place alphabétique ;
+ * 8. une coche ne dit que « livré » : une date à venir porte la quantité attendue, et une date passée la
+ *    coche, suivie de la quantité quand elle n'est pas 1 ;
+ * 9. la frise dit une fois ce qu'elle compte, et le titre « Adhérents », que l'onglet porte, se tait au
+ *    téléphone.
  *
  * Décor : `SubscriptionFixtureTest`, une saison de dix jeudis. L'horloge est figée au 1er juin 2026 :
  * la saison part trente jours après (`DistributionFixtureTest::period()`), soit cinq jeudis en
@@ -107,8 +111,80 @@ class ContractMembersTest extends SubscriptionFixtureTest {
 		$this->assertEquals('2026-08', $this->readMembers($eContract, [])['seasonMonth'], 'le mois choisi n\'est pas le mois courant');
 		$this->assertEquals('2026-08-13', $this->readMembers($eContract, ['month' => '2026-09'])['eDistributionNext']['shopDate']['deliveryDate'], 'un mois à venir prend sa première date pour la prochaine du contrat');
 
+		// Le dernier jeudi d'août est le 27 : la prochaine distribution est en septembre.
+		$this->setClock('2026-08-27 10:00:00');
+		$this->assertEquals('2026-08', $this->readMembers($eContract, [])['seasonMonth'], 'le jour de sa dernière distribution, août n\'est plus le mois choisi');
+
+		$this->setClock('2026-08-28 10:00:00');
+		$this->assertEquals('2026-09', $this->readMembers($eContract, [])['seasonMonth'], 'le mois choisi n\'est pas celui de la prochaine distribution');
+		$this->assertEquals('2026-08', $this->readMembers($eContract, ['month' => '2026-08'])['seasonMonth'], 'un mois passé qu\'on demande ne s\'ouvre plus');
+
 		$this->setClock('2026-12-01 10:00:00');
 		$this->assertEquals('2026-09', $this->readMembers($eContract, [])['seasonMonth'], 'après la saison, le mois choisi n\'est pas le dernier');
+
+	}
+
+	public function testACheckOnlySaysDelivered(): void {
+
+		[$eContract, $eSubscriptionAdele] = $this->membersScene();
+
+		if($eContract->empty()) {
+			return;
+		}
+
+		// Le 13 août est la prochaine distribution, le 6 est passé.
+		$this->setClock('2026-08-10 10:00:00');
+
+		$cells = function(array $quantities) use($eContract, $eSubscriptionAdele): array {
+
+			$eContractRead = $this->readMembers($eContract, ['month' => '2026-08']);
+			$eSubscriptionRead = $eContractRead['cSubscription'][$eSubscriptionAdele['id']];
+
+			return array_values($eContractRead['cDistributionMonth']->makeArray(function(Distribution $eDistribution) use($eContractRead, $eSubscriptionRead, $quantities): array {
+
+				$day = substr($eDistribution['shopDate']['deliveryDate'], 8, 2);
+
+				if(array_key_exists($day, $quantities)) {
+					$eSubscriptionRead['quantitiesServed'][$eDistribution['id']] = $quantities[$day];
+				}
+
+				$cell = new \ReflectionMethod(ContractUi::class, 'getPeriodCell')->invoke(NULL, $eSubscriptionRead, $eDistribution, $eContractRead['eDistributionNext']);
+
+				return [str_contains($cell, \Asset::icon('check2')), trim(strip_tags($cell))];
+
+			}));
+
+		};
+
+		$this->assertEquals([[TRUE, ''], [FALSE, '1'], [FALSE, '1'], [FALSE, '1']], $cells([]), 'une date à venir est cochée comme une date livrée, ou ne dit pas son panier');
+		$this->assertEquals([[TRUE, '2'], [FALSE, '3'], [FALSE, '1'], [FALSE, '1']], $cells(['06' => 2.0, '13' => 3.0]), 'une date livrée perd sa quantité, ou une date à venir la sienne');
+
+		$this->setClock('2026-12-01 10:00:00');
+		$this->assertEquals([[TRUE, ''], [TRUE, ''], [TRUE, ''], [TRUE, '']], $cells([]), 'après la saison, une date n\'est pas cochée');
+
+	}
+
+	public function testTheFriezeNamesWhatItCountsOnce(): void {
+
+		[$eContract, , , , $eStructureAmap] = $this->membersScene();
+
+		if($eContract->empty()) {
+			return;
+		}
+
+		$document = function(array $input) use($eContract): \Dom\HTMLDocument {
+			$eContractRead = $this->readMembers($eContract, $input);
+			return \Dom\HTMLDocument::createFromString('<body>'.new ContractUi()->getSubscriptions($eContractRead['producer']['producer'], $eContractRead).'</body>', LIBXML_NOERROR);
+		};
+
+		$html = $document([]);
+
+		$this->assertEquals('Paniers par mois', $html->querySelector('.util-annotation:has(+ .util-timeline)')?->textContent, 'la frise ne dit pas ce qu\'elle compte');
+		$this->assertEquals(['Adhérents'], array_map(fn(\Dom\Element $title) => $title->textContent, iterator_to_array($html->querySelectorAll('h2 > .hide-sm-down'))), 'le titre qui redit l\'onglet s\'affiche au téléphone');
+
+		$this->tune($eContract, ['profile' => Contract::ORDER_BY_DATE]);
+
+		$this->assertEquals('Montant par mois', $document([])->querySelector('.util-annotation:has(+ .util-timeline)')?->textContent, 'la frise d\'une commande par date dit compter des paniers');
 
 	}
 

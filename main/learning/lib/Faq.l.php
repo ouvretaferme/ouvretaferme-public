@@ -43,6 +43,26 @@ class FaqLib extends FaqCrud {
 	}
 
 	/**
+	 * Les questions publiées d'un réseau, sur le filtre de `getPublishedByCommunity()`, réduites à ce qu'un
+	 * lien vers `/faq` montre : la question et ses mots-clés, sans réponse ni module. « Chercher une page »
+	 * les lit à chaque lettre.
+	 */
+	public static function getPublishedQuestionsByCommunity(\structure\Structure $eStructure): \Collection {
+
+		if($eStructure->empty()) {
+			return new \Collection();
+		}
+
+		return Faq::model()
+			->select(['id', 'question', 'keywords'])
+			->whereCommunity($eStructure)
+			->whereStatus(Faq::PUBLISHED)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+	}
+
+	/**
 	 * Le nombre de questions que `getPublishedByCommunity()` rend, sur le même filtre : le lien qui
 	 * mène à la page n'annonce jamais une FAQ que la page rendrait vide.
 	 */

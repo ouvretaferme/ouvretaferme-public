@@ -7,7 +7,8 @@ class CommunityUi {
 	 * Les filtres que la fiche d'une variété reçoit dans son adresse (`urlVariety()`), et que sa page rechargée rend à
 	 * l'espèce pour la rouvrir sous les mêmes (`\exploration\LibraryUi::urlVarietyOpen()`). Le climat la suit à part.
 	 */
-	const VARIETY_ARGUMENTS = ['altitude', 'mode', 'action', 'actionShown', 'bedWidth', 'seasonCreate'];
+	// `reseau`, `section` et `departement` portent la portée d'un réseau, que ses liens gardent (décidé le 2026-12-16) ; une ferme n'en a pas.
+	const VARIETY_ARGUMENTS = ['altitude', 'mode', 'action', 'actionShown', 'bedWidth', 'seasonCreate', 'reseau', 'section', 'departement'];
 
 	public function __construct() {
 
@@ -31,6 +32,92 @@ class CommunityUi {
 		}
 
 		return \main\DesignUi::getPageTabs($tabs);
+
+	}
+
+	/**
+	 * Le champ Périmètre de la bibliothèque d'un réseau, en tête de ses filtres (décidé le 2026-12-17, à la place de la barre
+	 * de portée du 2026-12-16) : toute la bibliothèque, celle de tout le parc, choisie à l'arrivée, puis tout le réseau, ses
+	 * sous-groupes et les départements où sont ses fermes, chacun compté en fermes lues. Il reste au repos sur toute la
+	 * bibliothèque, comme Altitude sur « Toutes ». Une entrée garde l'espèce et les filtres qu'on regarde, et ne porte
+	 * qu'une cible : choisir un département quitte le sous-groupe, et l'inverse.
+	 */
+	public static function getNetworkScope(\structure\Structure $eStructure, \Collection $cSection, \Collection $cSectionClosed, \structure\Section $eSection, array $population, array $filters): string {
+
+		$class = \structure\StructureUi::getClass($eStructure);
+		$department = $population['department'];
+		$network = ($filters['reseau'] !== NULL);
+
+		$option = fn(array $changes, string $label, ?int $count, bool $selected, bool $closed = FALSE) => [
+			self::urlCropPlan($eStructure, $filters, $changes),
+			'<span>'.$label.'</span>'.($count === NULL ? '' : \main\DesignUi::getCounter($count)),
+			$selected,
+			NULL,
+			['class' => 'util-scope-line-item'.($closed ? ' util-scope-line-item-closed' : ''), 'data-ajax-keep-scroll' => '']
+		];
+
+		$all = s("Toute la bibliothèque");
+		$networkAll = $class::getText($eStructure, 'sectionAll');
+
+		$options = [
+			$option(['reseau' => NULL, 'section' => NULL, 'departement' => NULL], $all, $population['structuresLibrary'], $network === FALSE),
+			NULL,
+			$option(['reseau' => 1, 'section' => NULL, 'departement' => NULL], $networkAll, $population['structuresAll'], ($network and $eSection->empty() and $department === NULL)),
+		];
+
+		$value = $networkAll;
+
+		if($cSection->notEmpty() or $cSectionClosed->notEmpty()) {
+
+			$options[] = NULL;
+			$options[] = s("Sous-groupes");
+
+			// Les sous-groupes clos suivent les ouverts sous un filet, comme dans la barre de portée des autres onglets.
+			foreach([[$cSection, FALSE], [$cSectionClosed, TRUE]] as [$cSectionList, $closed]) {
+
+				if($closed and $cSectionList->notEmpty() and $cSection->notEmpty()) {
+					$options[] = NULL;
+				}
+
+				foreach($cSectionList as $eSectionItem) {
+
+					$selected = ($eSection->notEmpty() and $eSection->is($eSectionItem) and $department === NULL);
+
+					if($selected) {
+						$value = encode($eSectionItem['name']);
+					}
+
+					$options[] = $option(['reseau' => 1, 'section' => $eSectionItem['id'], 'departement' => NULL], encode($eSectionItem['name']), $population['sections'][$eSectionItem['id']] ?? NULL, $selected, $closed);
+
+				}
+
+			}
+
+		}
+
+		if($population['departments'] !== []) {
+
+			$options[] = NULL;
+			$options[] = s("Départements");
+
+			foreach($population['departments'] as $code => $structures) {
+
+				// Un code de département numérique devient une clé entière du tableau, et la demande reste une chaîne.
+				$selected = ($eSection->empty() and $department === (string)$code);
+
+				if($selected) {
+					$value = encode(\structure\SchoolLib::DEPARTMENTS[$code][0]);
+				}
+
+				$options[] = $option(['reseau' => 1, 'section' => NULL, 'departement' => $code], encode(\structure\SchoolLib::DEPARTMENTS[$code][0]), $structures, $selected);
+
+			}
+
+		}
+
+		$label = $network ? s("{title} · {value}", ['title' => s("Périmètre"), 'value' => $value]) : s("Périmètre");
+
+		return \main\DesignUi::getChipDropdown($label, $options, $network);
 
 	}
 
@@ -178,18 +265,18 @@ class CommunityUi {
 
 	}
 
-	public function getCropPlan(\structure\Structure $eStructure, \reference\Plant $ePlant, array $cropPlan, array $filters): string {
+	public function getCropPlan(\structure\Structure $eStructure, \reference\Plant $ePlant, array $cropPlan, array $filters, array $series = [], string $scope = ''): string {
 
 		\Asset::js('plant', 'community.js');
 
 		if($cropPlan['cultivations'] > 0) {
-			return $this->getTabs($eStructure, $ePlant, $cropPlan, $filters);
+			return $this->getTabs($eStructure, $ePlant, $cropPlan, $filters, $series, $scope);
 		}
 
 		// La conduite retenue teinte toute la page : implantation, créneaux et frises
 		// suivent la couleur que le produit donne déjà à cette intervention.
 		$h = '<div class="community-crop is-'.$cropPlan['action'].'">';
-			$h .= \main\DesignUi::getGesturesBar($this->getFilters($eStructure, $filters));
+			$h .= \main\DesignUi::getGesturesBar($this->getFilters($eStructure, $filters, scope: $scope));
 			$h .= $this->getEmpty($filters);
 		$h .= '</div>';
 
@@ -198,8 +285,9 @@ class CommunityUi {
 	}
 
 	/**
-	 * Les filtres d'une espèce et de l'arrivée, un jeton par critère, altitude, climat, mode de culture et
-	 * implantation, que l'appelant pose dans sa ligne de gestes, comme ceux du Plan de culture. Un jeton porte le nom
+	 * Les filtres d'une espèce et de l'arrivée, un jeton par critère, le périmètre d'un réseau (`$scope`), altitude,
+	 * climat, mode de culture, puis l'affichage, qui porte l'implantation, que l'appelant pose dans sa ligne de gestes,
+	 * comme ceux du Plan de culture. Un jeton porte le nom
 	 * de son critère, suivi de la valeur retenue quand il y en a une, et passe alors actif.
 	 *
 	 * Chaque valeur est un lien et non un formulaire : l'état est dans l'URL, donc partageable et navigable en
@@ -207,9 +295,12 @@ class CommunityUi {
 	 * valeur, « Toutes », garde l'adresse de la page sans le filtre plutôt qu'un « Retirer le filtre » : celle du
 	 * climat n'est pas l'adresse sans argument (voir plus bas).
 	 */
-	public function getFilters(\structure\Structure $eStructure, array $filters, bool $withActionAll = FALSE): string {
+	public function getFilters(\structure\Structure $eStructure, array $filters, bool $withActionAll = FALSE, string $scope = ''): string {
 
 		$url = fn(array $changes) => self::urlCropPlan($eStructure, $filters, $changes);
+
+		// Le périmètre d'un réseau (`getNetworkScope()`) vient avant tout : il choisit les fermes que les autres filtres découpent.
+		$h = $scope;
 
 		// L'altitude et le climat viennent en tête : ils ne restreignent pas la culture regardée mais les
 		// structures dont on regarde les cultures, et changent l'échantillon avant que le mode et la conduite
@@ -220,7 +311,7 @@ class CommunityUi {
 			$options[] = [$url(['altitude' => $value]), $name, $filters['altitude'] === $value];
 		}
 
-		$h = $this->getFilterChip(s("Altitude"), $options, TRUE, $filters['altitude'] !== NULL);
+		$h .= $this->getFilterChip(s("Altitude"), $options, TRUE, $filters['altitude'] !== NULL);
 
 		// « Tous » a une valeur dans l'adresse, sans quoi il n'y aurait pas de retour face au climat que la
 		// personne a réglé pour la bibliothèque, que la page retient quand l'adresse n'en dit rien.
@@ -245,12 +336,14 @@ class CommunityUi {
 		// ses deux saisies ensemble (`action` à NULL hors de l'arrivée) n'a rien à choisir.
 		// Sur une espèce, l'implantation que la page ouvre d'elle-même n'est pas un filtre qu'on aurait posé : le jeton
 		// ne passe actif que sur celle que l'adresse demande (`actionRequested`, CommunityLib::getFilters()).
+		// L'implantation choisit ce que la page montre, et non les fermes lues : elle prend le jeton Affichage du Plan de
+		// culture et de l'Approvisionnement, qui dit toujours sa valeur (décidé le 2026-12-17).
 		if($withActionAll or $filters['action'] !== NULL) {
-			$h .= $this->getFilterChip(s("Implantation"), [
-				...($withActionAll ? [[$url(['action' => NULL]), s("Toutes"), $filters['action'] === NULL]] : []),
+			$h .= $this->getFilterChip(\Asset::icon('layout-three-columns').' '.s("Affichage"), [
+				...($withActionAll ? [[$url(['action' => NULL]), s("Tout"), $filters['action'] === NULL]] : []),
 				[$url(['action' => \series\Cultivation::PLANTING]), s("Plantation"), $filters['action'] === \series\Cultivation::PLANTING],
 				[$url(['action' => \series\Cultivation::SOWING]), s("Semis direct"), $filters['action'] === \series\Cultivation::SOWING],
-			], $withActionAll, $withActionAll ? ($filters['action'] !== NULL) : ($filters['actionRequested'] !== NULL));
+			], FALSE, $withActionAll ? ($filters['action'] !== NULL) : ($filters['actionRequested'] !== NULL));
 		}
 
 		return $h;
@@ -259,9 +352,9 @@ class CommunityUi {
 
 	/**
 	 * Le jeton d'un critère, actif quand un filtre est posé (`$active`) : une valeur autre que « toutes », ou pour
-	 * l'implantation d'une espèce, l'itinéraire que la page n'ouvre pas d'elle-même. Un critère qui a une valeur
-	 * « toutes » en tête de ses options (`$withAll`) se nomme seul tant qu'il est au repos. Sans elle, comme l'implantation d'une espèce dont l'une des deux valeurs est toujours retenue, il dit toujours sa
-	 * valeur, comme « Affichage » de l'Approvisionnement.
+	 * l'implantation, une valeur que la page n'ouvre pas d'elle-même. Un critère qui a une valeur « toutes » en tête de
+	 * ses options (`$withAll`) se nomme seul tant qu'il est au repos. Sinon il dit toujours sa valeur, comme Affichage,
+	 * qui porte l'implantation, et celui de l'Approvisionnement.
 	 *
 	 * @param array $options [adresse, libellé, choisie] par valeur
 	 */
@@ -313,7 +406,7 @@ class CommunityUi {
 	 */
 	public static function urlHome(\structure\Structure $eStructure, array $filters): string {
 
-		$changes = array_intersect_key($filters, array_flip(['month', 'harvest', 'seasonCreate', 'altitude', 'mode'])) + [
+		$changes = array_intersect_key($filters, array_flip(['month', 'harvest', 'seasonCreate', 'altitude', 'mode', 'reseau', 'section', 'departement'])) + [
 			'action' => $filters['actionHome'] ?? NULL,
 			'climate' => $filters['climateRequested'] ?? NULL,
 			'sort' => $filters['sortHome'] ?? NULL,
@@ -360,6 +453,11 @@ class CommunityUi {
 			return \main\ForumUi::url('library');
 		}
 
+		// Un réseau lit la sienne sous son adresse de groupe, réservée à son équipe (décidé le 2026-12-16).
+		if($eStructure->isCommunity()) {
+			return \structure\StructureUi::urlCommunity($eStructure).'/bibliotheque';
+		}
+
 		return \structure\StructureUi::urlIntelligenceCropPlan($eStructure);
 
 	}
@@ -394,7 +492,7 @@ class CommunityUi {
 		// ouvre la sienne. Une implantation choisie la remplace.
 		$isSampleChanged = (array_intersect_key($changes, array_flip(['altitude', 'climate', 'mode', 'action'])) !== []);
 
-		foreach(['altitude', 'mode', 'action', 'actionShown', 'bedWidth', 'month', 'harvest', 'seasonCreate', 'actionHome', 'sortHome', 'sort'] as $name) {
+		foreach(['altitude', 'mode', 'action', 'actionShown', 'bedWidth', 'month', 'harvest', 'seasonCreate', 'actionHome', 'sortHome', 'sort', 'reseau', 'section', 'departement'] as $name) {
 
 			if($name === 'actionShown' and $isSampleChanged and array_key_exists('actionShown', $changes) === FALSE) {
 				continue;
@@ -514,7 +612,7 @@ class CommunityUi {
 	 * Dans leur tête, la ligne des filtres, qui choisissent l'échantillon des trois, comme celle du Plan de culture.
 	 * Sous la tête, au-dessus de chacun des trois, les chiffres de l'échantillon.
 	 */
-	protected function getTabs(\structure\Structure $eStructure, \reference\Plant $ePlant, array $cropPlan, array $filters): string {
+	protected function getTabs(\structure\Structure $eStructure, \reference\Plant $ePlant, array $cropPlan, array $filters, array $series, string $scope): string {
 
 		$selected = $cropPlan['tabDefault'];
 
@@ -549,7 +647,7 @@ class CommunityUi {
 		}
 
 		$panels .= '<div data-tab="slots" class="tab-panel'.(($selected === 'slots') ? ' selected' : '').'">';
-			$panels .= $this->getSlots($eStructure, $cropPlan, $filters);
+			$panels .= $this->getSlots($eStructure, $cropPlan, $filters, $series);
 		$panels .= '</div>';
 
 		$panels .= '<div data-tab="conducts" class="tab-panel'.(($selected === 'conducts') ? ' selected' : '').'">';
@@ -560,7 +658,7 @@ class CommunityUi {
 			$panels .= $this->getVarieties($eStructure, $cropPlan['varietyList'], $cropPlan['varietyRatings'], $cropPlan['varietySearch'], $filters);
 		$panels .= '</div>';
 
-		return \main\DesignUi::getPageTabs($tabs, tools: \main\DesignUi::getGesturesBar($this->getFilters($eStructure, $filters)), panels: $panels, attributes: [
+		return \main\DesignUi::getPageTabs($tabs, tools: \main\DesignUi::getGesturesBar($this->getFilters($eStructure, $filters, scope: $scope)), panels: $panels, attributes: [
 			'id' => $tabsId,
 			'class' => self::getCropClass($cropPlan['action']),
 			'onrender' => $restore.'PlantCommunity.followTab(this)',
@@ -579,7 +677,7 @@ class CommunityUi {
 		if($varietyList['rows'] === []) {
 
 			$h .= \main\DesignUi::getBlockEmpty(s("Aucune variété à montrer"), ($varietyList['under'] > 0) ?
-				p("La seule variété saisie est cultivée par moins de {min} fermes.", "Aucune des {value} variétés saisies n'est cultivée par {min} fermes ou plus.", $varietyList['under'], ['min' => \aggregate\CultivationSetting::VARIETY_STRUCTURES_MIN]) :
+				p("La seule variété saisie est cultivée par moins de {min} fermes.", "Aucune des {value} variétés saisies n'est cultivée par {min} fermes ou plus.", $varietyList['under'], ['min' => $varietyList['floor']]) :
 				s("Aucune variété n'est saisie par les fermes de cet échantillon.")
 			);
 
@@ -589,20 +687,20 @@ class CommunityUi {
 			$hasGreenhouse = ($filters['mode'] === NULL and $varietyList['hasGreenhouse']);
 			$hasRatings = ($varietyRatings !== []);
 
-			$h .= '<div class="util-table util-table-hover util-table-stack util-list-cards community-varieties has-months'.($hasGreenhouse ? ' has-greenhouse' : '').($hasRatings ? ' has-ratings' : '').'">';
+			$h .= '<div class="util-table util-table-hover util-table-stack util-table-stack-headed util-list-cards community-varieties has-months'.($hasGreenhouse ? ' has-greenhouse' : '').($hasRatings ? ' has-ratings' : '').'">';
 
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.$search->linkSort('name', s("Variété")).'</div>';
-					$h .= '<div>'.$search->linkSort('structures', s("Fermes"), SORT_DESC).'</div>';
-					$h .= '<div>'.s("Mois d'implantation").'</div>';
+				$h .= '<div class="util-table-head community-list-head">';
+					$h .= '<div class="util-table-stack-headed-subject community-list-name">'.$search->linkSort('name', s("Variété")).'</div>';
+					$h .= '<div class="community-list-structures">'.$search->linkSort('structures', s("Fermes"), SORT_DESC).'</div>';
+					$h .= '<div class="community-list-months">'.s("Mois d'implantation").'</div>';
 					// Une colonne vide prendrait sa part de la place partagée entre les colonnes : sans part sous abri ni note à écrire, elle n'existe pas.
 					if($hasGreenhouse) {
-						$h .= '<div class="text-end">'.s("Abri").'</div>';
+						$h .= '<div class="text-end community-list-greenhouse">'.s("Abri").'</div>';
 					}
 					if($hasRatings) {
-						$h .= '<div>'.s("Avis").'</div>';
+						$h .= '<div class="util-table-stack-table-only">'.s("Avis").'</div>';
 					}
-					$h .= '<div></div>';
+					$h .= '<div class="util-table-stack-table-only"></div>';
 				$h .= '</div>';
 
 				foreach($varietyList['rows'] as $row) {
@@ -612,7 +710,7 @@ class CommunityUi {
 			$h .= '</div>';
 
 			if($varietyList['under'] > 0) {
-				$h .= '<p class="util-annotation mt-1">'.p("{value} variété cultivée par moins de {min} fermes.", "{value} variétés cultivées par moins de {min} fermes.", $varietyList['under'], ['min' => \aggregate\CultivationSetting::VARIETY_STRUCTURES_MIN]).'</p>';
+				$h .= '<p class="util-annotation mt-1">'.p("{value} variété cultivée par moins de {min} fermes.", "{value} variétés cultivées par moins de {min} fermes.", $varietyList['under'], ['min' => $varietyList['floor']]).'</p>';
 			}
 
 		}
@@ -633,7 +731,7 @@ class CommunityUi {
 			$body .= $this->getSheetSlots($eStructure, $sheet, $filters, $ePlantVariety, $sheet['ePlantCreate'], NULL);
 			$body .= $this->getVarietyLower($this->getVarietyConduct($sheet, $filters), $rating, $filters);
 		} else {
-			$body .= $this->getVarietyUnder($eStructure, $ePlantVariety, $filters);
+			$body .= $this->getVarietyUnder($eStructure, $ePlantVariety, $sheet['floor'], $sheet['isFloorLifted'], $filters);
 			$body .= $this->getVarietyLower('', $rating, $filters);
 		}
 
@@ -652,29 +750,31 @@ class CommunityUi {
 	 * Sous le seuil, ce qui retient la fiche : les filtres de la page se retirent, la conduite demeure
 	 * parce qu'un semis direct et une plantation ne se lisent jamais ensemble.
 	 */
-	protected function getVarietyUnder(\structure\Structure $eStructure, \reference\PlantVariety $ePlantVariety, array $filters): string {
+	protected function getVarietyUnder(\structure\Structure $eStructure, \reference\PlantVariety $ePlantVariety, int $floor, bool $isFloorLifted, array $filters): string {
+
+		// Sous le plancher levé d'un réseau (décidé le 2026-12-16), aucune ferme ne la cultive ici.
+		$text = $isFloorLifted ?
+			s("Aucune ferme de cette sélection ne cultive cette variété ainsi.") :
+			s("Les données de cette variété sont affichées à partir de {value} fermes.", $floor);
 
 		if($filters['altitude'] !== NULL or $filters['climate'] !== NULL or $filters['mode'] !== NULL) {
 
 			$url = self::urlVariety($eStructure, $ePlantVariety['id'], ['altitude' => NULL, 'mode' => NULL, 'climateRequested' => PlantSetting::COMMUNITY_CLIMATE_ALL] + $filters);
 
 			return \main\DesignUi::getBlockEmpty(
-				s("Trop peu de fermes avec ces filtres"),
-				s("Les données de cette variété ne s'affichent qu'à partir de {value} fermes.", \aggregate\CultivationSetting::VARIETY_STRUCTURES_MIN),
+				$isFloorLifted ? s("Aucune ferme avec ces filtres") : s("Trop peu de fermes avec ces filtres"),
+				$text,
 				'<a href="'.$url.'" class="btn btn-primary">'.s("Retirer les filtres").'</a>'
 			);
 
 		}
 
 		$title = match(self::getActionShown($filters)) {
-			\series\Cultivation::PLANTING => s("Trop peu de fermes en plantation"),
-			\series\Cultivation::SOWING => s("Trop peu de fermes en semis direct"),
+			\series\Cultivation::PLANTING => $isFloorLifted ? s("Aucune ferme en plantation") : s("Trop peu de fermes en plantation"),
+			\series\Cultivation::SOWING => $isFloorLifted ? s("Aucune ferme en semis direct") : s("Trop peu de fermes en semis direct"),
 		};
 
-		return \main\DesignUi::getBlockEmpty(
-			$title,
-			s("Les données de cette variété ne s'affichent qu'à partir de {value} fermes.", \aggregate\CultivationSetting::VARIETY_STRUCTURES_MIN)
-		);
+		return \main\DesignUi::getBlockEmpty($title, $text);
 
 	}
 
@@ -769,7 +869,7 @@ class CommunityUi {
 	 * sinon, comme le bloc de création : aucun titre ne les nomme (décidé le 2026-12-06), et une semaine qui se rabat sur
 	 * son mois ne se distingue que par la colonne, teintée en entier.
 	 */
-	protected function getSheetSlots(\structure\Structure $eStructure, array $sheet, array $filters, \reference\PlantVariety $ePlantVariety, Plant $ePlantCreate, ?int $arrival): string {
+	protected function getSheetSlots(\structure\Structure $eStructure, array $sheet, array $filters, \reference\PlantVariety $ePlantVariety, Plant $ePlantCreate, ?int $arrival, array $series = []): string {
 
 		// La fiche s'ouvre aussi seule, par son adresse ou depuis une série, sans la page de l'espèce qui charge ce script.
 		\Asset::js('plant', 'community.js');
@@ -860,13 +960,124 @@ class CommunityUi {
 					$side = '<div class="community-variety-legends">'.$modes.$legend.'</div>';
 					$side .= $creates;
 
-					$h .= \main\DesignUi::getLayoutAside($content, $side, 'sm', attributes: ['class' => 'community-variety-layout']);
+					if($series === []) {
+						$h .= \main\DesignUi::getLayoutAside($content, $side, 'sm', attributes: ['class' => 'community-variety-layout']);
+					} else {
+						$h .= '<div class="util-stack">';
+							$h .= \main\DesignUi::getLayoutAside($content, $side, 'sm', attributes: ['class' => 'community-variety-layout community-variety-layout-series']);
+							$h .= $this->getNetworkSeries($series, $sheet['slots'], $chosen, $filters['action']);
+						$h .= '</div>';
+					}
 
 				} else {
 					$h .= $grid.$legend.$weeks.$creates;
 				}
 
 			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les séries du mois choisi sur la page de l'espèce d'un réseau, sous la liste de ses variétés (décidé le 2026-12-16) :
+	 * une frise par mois qui a un créneau, que la colonne choisie montre comme la liste (`data-variety-slot`), par ferme
+	 * puis par série. C'est la frise du plan de culture en lecture (`CultivationUi::getTimeline()`), sur l'axe et dans
+	 * le cadre de la comparaison d'un groupe (`CompareUi::getFrame()`), pour qu'aucune des deux ne s'écarte de lui.
+	 *
+	 * La tête de chaque ligne est la cellule d'une série du plan de culture (`CultivationUi::getPlanSeriesLink()`), son nom
+	 * et ses variétés (décidé le 2026-12-17), sans lien vers une série que le lecteur ne peut pas ouvrir.
+	 *
+	 * ⚠️ Une couleur par geste, la même dans toutes les fermes (`CompareUi::getActions()`), et non celle que chaque ferme
+	 * donne à son intervention : la frise met des fermes en regard. La semaine de départ prend la même.
+	 */
+	protected function getNetworkSeries(array $series, array $slots, int $chosen, ?string $action): string {
+
+		// Les feuilles du plan de culture en lecture, comme le parcours d'un itinéraire (`exploration\ItineraryUi`), et celle
+		// de la comparaison pour ses cadres.
+		\Asset::css('series', 'series.css');
+		\Asset::css('series', 'seriesWrite.css');
+		\Asset::css('series', 'seriesPlan.css');
+		\Asset::css('series', 'compare.css');
+
+		$uiCultivation = new \series\CultivationUi();
+		$cAction = \series\CompareUi::getActions();
+
+		$eConfiguration = $series['eConfiguration'];
+		$season = $series['season'];
+
+		[$startTs, $stopTs] = new \series\PlaceUi()->getBounds($eConfiguration, $season);
+
+		$h = '<div class="community-network-series">';
+
+		foreach($slots as $index => $slot) {
+
+			$month = \util\DateUi::months()[$slot['month']];
+
+			$title = match($action) {
+				\series\Cultivation::SOWING => s("Séries semées en {month} {season}", ['month' => $month, 'season' => $season]),
+				\series\Cultivation::PLANTING => s("Séries plantées en {month} {season}", ['month' => $month, 'season' => $season]),
+				NULL => s("Séries implantées en {month} {season}", ['month' => $month, 'season' => $season]),
+			};
+
+			$h .= '<div class="util-stack util-stack-xs'.($index === $chosen ? ' is-shown' : '').'" data-variety-slot="'.$index.'">';
+
+				$h .= '<h3 class="mb-0">'.$title.'</h3>';
+
+				$cultivationsByStructure = $series['months'][$slot['month']] ?? [];
+
+				if($cultivationsByStructure === []) {
+					$h .= \main\DesignUi::getBlockEmpty(s("Aucune série à montrer"), s("Aucune ferme de cette sélection n'implante cette espèce en {month} {season}.", ['month' => $month, 'season' => $season]));
+				} else {
+
+					$body = '';
+
+					foreach($series['cStructure'] as $eStructureFarm) {
+
+						if(array_key_exists($eStructureFarm['id'], $cultivationsByStructure) === FALSE) {
+							continue;
+						}
+
+						$body .= '<div class="compare-timeline-group">';
+							$body .= \series\CompareUi::getFarmName($eStructureFarm, $season, cover: TRUE);
+							if($eStructureFarm['canReadSeries']) {
+								$body .= \series\CompareUi::getGroupChevron();
+							}
+						$body .= '</div>';
+
+						$body .= '<div>';
+
+						foreach($cultivationsByStructure[$eStructureFarm['id']] as $eCultivation) {
+
+							$cTask = new \Collection();
+
+							foreach($eCultivation['cTask'] as $key => $eTask) {
+								$eTaskShown = clone $eTask;
+								$eTaskShown['action'] = clone $eTask['action'];
+								$eTaskShown['action']['color'] = $cAction[$eTask['action']['fqn']]['color'];
+								$cTask[$key] = $eTaskShown;
+							}
+
+							$body .= \series\CompareUi::getFrameRow(
+								$uiCultivation->getPlanSeriesLink($eCultivation, $eCultivation['series'], \structure\Member::PLANT, lines: [\structure\Member::VARIETY], link: $eStructureFarm['canReadSeries'], cActionMain: $cAction),
+								$uiCultivation->getTimeline($eStructureFarm, $season, $eCultivation['series'], $eCultivation, $cTask, plan: TRUE, writable: FALSE, axis: [$startTs, $stopTs])
+							);
+
+						}
+
+						$body .= '</div>';
+
+					}
+
+					$h .= \series\CompareUi::getFrame($eConfiguration, $season, $body, 'series-plan-read');
+
+				}
+
+			$h .= '</div>';
+
+		}
 
 		$h .= '</div>';
 
@@ -960,7 +1171,7 @@ class CommunityUi {
 			$h .= \Asset::icon('calendar-plus', ['class' => 'util-block-icon']);
 			$h .= '<div class="util-block-info-text">';
 				$h .= '<div class="util-block-info-title">'.s("Créer la série").'</div>';
-				$h .= '<dl class="util-presentation mt-1 '.($isAside ? 'util-presentation-auto util-presentation-1' : 'util-presentation-3').'">';
+				$h .= '<dl class="util-presentation mt-1 '.($isAside ? 'util-presentation-auto util-presentation-1' : 'util-presentation-2').'">';
 					foreach($items as $label => $value) {
 						$h .= '<dt>'.$label.'</dt><dd>'.$value.'</dd>';
 					}
@@ -997,12 +1208,12 @@ class CommunityUi {
 
 		$h = '<div'.($isShown ? ' class="is-shown"' : '').' data-variety-slot="'.$index.'">';
 
-			$h .= '<div class="util-table util-table-hover util-table-stack util-list-cards community-varieties">';
+			$h .= '<div class="util-table util-table-hover util-table-stack util-table-stack-headed util-list-cards community-varieties">';
 
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Variété").'</div>';
-					$h .= '<div>'.s("Fermes").'</div>';
-					$h .= '<div></div>';
+				$h .= '<div class="util-table-head community-list-head">';
+					$h .= '<div class="util-table-stack-headed-subject community-list-name">'.s("Variété").'</div>';
+					$h .= '<div class="community-list-structures">'.s("Fermes").'</div>';
+					$h .= '<div class="util-table-stack-table-only"></div>';
 				$h .= '</div>';
 
 				foreach($slot['varieties'] as $variety) {
@@ -1417,8 +1628,7 @@ class CommunityUi {
 			if($withUnit) {
 				$h .= '<span class="community-line-count">'.p("{value} ferme", "{value} fermes", $structures, ['value' => \util\TextUi::number($structures)]).'</span>';
 			} else {
-				// Au téléphone, l'en-tête qui nomme la colonne part : le nombre prend son unité, que la feuille imprime après lui.
-				$h .= '<span class="community-structures-count util-table-unit" data-unit="'.encode(p("ferme", "fermes", $structures)).'">'.\util\TextUi::number($structures).'</span>';
+				$h .= '<span class="community-structures-count">'.\util\TextUi::number($structures).'</span>';
 			}
 			$h .= \main\DesignUi::getProgress([[$structures, 'muted']], $peak);
 		$h .= '</span>';
@@ -1437,24 +1647,36 @@ class CommunityUi {
 
 			if($conduct === NULL) {
 
-				$h .= \main\DesignUi::getBlockEmpty(s("Aucune conduite à comparer"), ($sheet['bedWidths'] === NULL) ?
-					s("Trop peu de fermes pour donner une conduite.") :
-					s("Trop peu de fermes sur une planche de {width} pour donner une conduite.", ['width' => self::getBedWidthLabel($sheet['bedWidths'])])
-				);
+				$bedWidths = ($sheet['bedWidths'] === NULL) ? NULL : ['width' => self::getBedWidthLabel($sheet['bedWidths'])];
+
+				// Plancher levé sur un réseau (décidé le 2026-12-16) : une seule ferme suffit, aucune n'en donne.
+				if($sheet['isFloorLifted']) {
+					$text = ($bedWidths === NULL) ?
+						s("Aucune ferme de cette sélection ne donne de conduite.") :
+						s("Aucune ferme de cette sélection ne donne de conduite sur une planche de {width}.", $bedWidths);
+				} else {
+					$text = ($bedWidths === NULL) ?
+						s("Trop peu de fermes pour donner une conduite.") :
+						s("Trop peu de fermes sur une planche de {width} pour donner une conduite.", $bedWidths);
+				}
+
+				$h .= \main\DesignUi::getBlockEmpty(s("Aucune conduite à comparer"), $text);
 
 			} else {
 
-				$width = ['width' => self::getBedWidthLabel($conduct['bedWidths']), 'structures' => \util\TextUi::number($conduct['structures'])];
+				// Une seule ferme suffit sous le plancher levé d'un réseau (décidé le 2026-12-16) : le nombre s'accorde.
+				$structures = $conduct['structures'];
+				$width = ['width' => self::getBedWidthLabel($conduct['bedWidths']), 'value' => \util\TextUi::number($structures)];
 
 				$h .= '<p class="util-annotation">';
 					if($conduct['isStructureBedWidth']) {
-						$h .= s("Sur une planche de {width} comme la vôtre, d'après {structures} fermes.", $width);
+						$h .= p("Sur une planche de {width} comme la vôtre, d'après {value} ferme.", "Sur une planche de {width} comme la vôtre, d'après {value} fermes.", $structures, $width);
 					} else if($conduct['isNearestBedWidth']) {
-						$h .= s("Sur une planche de {width}, la plus proche de la vôtre, d'après {structures} fermes.", $width);
+						$h .= p("Sur une planche de {width}, la plus proche de la vôtre, d'après {value} ferme.", "Sur une planche de {width}, la plus proche de la vôtre, d'après {value} fermes.", $structures, $width);
 					} else if($conduct['isMostPracticed']) {
-						$h .= s("Sur une planche de {width}, la plus pratiquée, d'après {structures} fermes.", $width);
+						$h .= p("Sur une planche de {width}, la plus pratiquée, d'après {value} ferme.", "Sur une planche de {width}, la plus pratiquée, d'après {value} fermes.", $structures, $width);
 					} else {
-						$h .= s("Sur une planche de {width}, d'après {structures} fermes.", $width);
+						$h .= p("Sur une planche de {width}, d'après {value} ferme.", "Sur une planche de {width}, d'après {value} fermes.", $structures, $width);
 					}
 				$h .= '</p>';
 
@@ -1524,9 +1746,9 @@ class CommunityUi {
 
 		$h = '<a class="util-table-row" href="'.self::urlVariety($eStructure, $row['id'], $filters).'">';
 
-			$h .= '<div><b>'.encode($row['name']).'</b></div>';
+			$h .= '<div class="text-break"><b class="util-list-subject">'.encode($row['name']).'</b></div>';
 
-			$h .= '<div class="text-end util-table-stack-action">'.self::getStructuresShare($row['structures'], $structuresPeak).'</div>';
+			$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text community-list-structures">'.self::getStructuresShare($row['structures'], $structuresPeak).'</div>';
 
 			// Les variétés d'un créneau ne parlent que de son mois : elles n'ont pas de colonne des mois.
 			if($withMonths) {
@@ -1536,8 +1758,7 @@ class CommunityUi {
 				// Aucun mois ne réunit assez de fermes : la fiche le dit, un graphique vide ne dirait rien.
 				if($peak > 0) {
 
-					// Au téléphone, l'histogramme reprend le nom de sa colonne, que la feuille imprime au-dessus de lui.
-					$h .= '<div class="community-variety-months" data-label="'.encode(s("Mois d'implantation")).'">';
+					$h .= '<div class="community-variety-months community-list-months">';
 						$h .= '<div class="util-bars community-variety-bars">';
 							foreach($row['months'] as $structures) {
 								$h .= '<span style="--bar: '.round($structures / $peak, 2).'"></span>';
@@ -1547,20 +1768,20 @@ class CommunityUi {
 					$h .= '</div>';
 
 				} else {
-					$h .= '<div class="community-variety-months util-annotation">'.s("Mois trop dispersés").'</div>';
+					$h .= '<div class="community-variety-months community-list-months util-annotation">'.s("Mois trop dispersés").'</div>';
 				}
 
 			}
 
 			if($hasGreenhouse) {
-				$h .= self::getGreenhouseCell('community-varieties-greenhouse', $row['greenhouse']);
+				$h .= self::getGreenhouseCell($row['greenhouse']);
 			}
 
 			if($hasRatings) {
-				$h .= ($rating === NULL) ? '<div></div>' : '<div data-label="'.encode(s("Avis")).'">'.\main\DesignUi::getRating($rating['value'], $rating['structures']).'</div>';
+				$h .= ($rating === NULL) ? '<div></div>' : '<div>'.\main\DesignUi::getRating($rating['value'], $rating['structures']).'</div>';
 			}
 
-			$h .= '<div class="text-end hide-sm-down">'.\Asset::icon('chevron-right').'</div>';
+			$h .= '<div class="text-end community-list-chevron">'.\Asset::icon('chevron-right').'</div>';
 
 		$h .= '</a>';
 
@@ -1636,9 +1857,10 @@ class CommunityUi {
 
 		if($conducts['bedWidth'] === NULL) {
 
-			$h .= \main\DesignUi::getBlockEmpty(s("Aucune conduite à comparer"), s("Aucune conduite n'atteint {floor} fermes, quelle que soit la largeur de planche.", [
-				'floor' => \aggregate\CultivationSetting::CONDUCT_STRUCTURES_MIN,
-			]));
+			$h .= \main\DesignUi::getBlockEmpty(s("Aucune conduite à comparer"), $conducts['isFloorLifted'] ?
+				s("Aucune ferme de cette sélection ne donne de conduite, quelle que soit la largeur de planche.") :
+				s("Aucune conduite n'atteint {floor} fermes, quelle que soit la largeur de planche.", ['floor' => $conducts['floor']])
+			);
 
 		} else if($conducts['bedWidth'] === \aggregate\CultivationSetting::BED_WIDTH_ALL) {
 
@@ -1646,10 +1868,12 @@ class CommunityUi {
 
 		} else if($conducts['modes'] === []) {
 
-			$h .= \main\DesignUi::getBlockEmpty(s("Aucune conduite à comparer"), s("Aucune conduite sur une planche de {width} n'atteint {floor} fermes.", [
-				'width' => self::getBedWidthLabel($conducts['widths'][$conducts['bedWidth']]['bedWidths']),
-				'floor' => \aggregate\CultivationSetting::CONDUCT_STRUCTURES_MIN,
-			]));
+			$width = self::getBedWidthLabel($conducts['widths'][$conducts['bedWidth']]['bedWidths']);
+
+			$h .= \main\DesignUi::getBlockEmpty(s("Aucune conduite à comparer"), $conducts['isFloorLifted'] ?
+				s("Aucune ferme de cette sélection ne donne de conduite sur une planche de {width}.", ['width' => $width]) :
+				s("Aucune conduite sur une planche de {width} n'atteint {floor} fermes.", ['width' => $width, 'floor' => $conducts['floor']])
+			);
 
 		} else {
 
@@ -1667,11 +1891,16 @@ class CommunityUi {
 
 		}
 
+		// Sur un réseau, le seuil de fermes est levé (CultivationFloorLib) : seul reste celui des objectifs de rendement.
 		$h .= '<div class="util-annotation mt-1">';
-			$h .= s("Une conduite s'affiche à partir de {floor} fermes qui la pratiquent, et son objectif de rendement quand {yieldFloor} de ses cultures, venues de {floor} fermes, l'annoncent.", [
-				'floor' => \aggregate\CultivationSetting::CONDUCT_STRUCTURES_MIN,
-				'yieldFloor' => \aggregate\CultivationSetting::CONDUCT_YIELD_CULTIVATIONS_MIN,
-			]);
+			$h .= $conducts['isFloorLifted'] ?
+				s("L'objectif de rendement d'une conduite est affiché quand il est renseigné pour au moins {yieldFloor} de ses cultures.", [
+					'yieldFloor' => \aggregate\CultivationSetting::CONDUCT_YIELD_CULTIVATIONS_MIN,
+				]) :
+				s("Une conduite est affichée quand au moins {floor} fermes la pratiquent, et son objectif de rendement quand au moins {floor} fermes l'ont renseigné, pour {yieldFloor} cultures ou plus au total.", [
+					'floor' => $conducts['floor'],
+					'yieldFloor' => \aggregate\CultivationSetting::CONDUCT_YIELD_CULTIVATIONS_MIN,
+				]);
 		$h .= '</div>';
 
 		return $h;
@@ -2308,7 +2537,7 @@ class CommunityUi {
 	 * s'accordent sur un même mois pour qu'un créneau veuille dire quelque chose. La note
 	 * de bas de bloc renverrait alors à des créneaux qui ne sont nulle part.
 	 */
-	protected function getSlots(\structure\Structure $eStructure, array $cropPlan, array $filters): string {
+	protected function getSlots(\structure\Structure $eStructure, array $cropPlan, array $filters, array $series = []): string {
 
 		$h = '';
 
@@ -2324,7 +2553,7 @@ class CommunityUi {
 
 			if($hasSlots) {
 				// La copie de l'espèce vient de la page, posée par chacun de ses appelants, et non du calendrier calculé.
-				$h .= $this->getSheetSlots($eStructure, $cropPlan['calendar'], $filters, new \reference\PlantVariety(), $cropPlan['ePlantCreate'], $cropPlan['arrival']);
+				$h .= $this->getSheetSlots($eStructure, $cropPlan['calendar'], $filters, new \reference\PlantVariety(), $cropPlan['ePlantCreate'], $cropPlan['arrival'], $series);
 			}
 
 		} else if($hasSlots or $hasCurves) {
@@ -2747,16 +2976,16 @@ class CommunityUi {
 	}
 
 	/**
-	 * La cellule de la part sous abri d'une liste, sous l'en-tête « Abri » ; au téléphone, où l'en-tête
-	 * part, elle prend son nom (`[data-label]` de util-table-stack). Vide quand la part se tait.
+	 * La cellule de la part sous abri d'une liste, sous l'en-tête « Abri » à toutes les largeurs. Vide quand la part se
+	 * tait.
 	 */
-	public static function getGreenhouseCell(string $class, ?int $greenhouse): string {
+	public static function getGreenhouseCell(?int $greenhouse): string {
 
 		if($greenhouse === NULL) {
-			return '<div class="'.$class.'"></div>';
+			return '<div class="community-list-greenhouse"></div>';
 		}
 
-		return '<div class="'.$class.' text-end" data-label="'.encode(s("Abri")).'">'.\util\TextUi::pc($greenhouse).'</div>';
+		return '<div class="community-list-greenhouse text-end">'.\util\TextUi::pc($greenhouse).'</div>';
 
 	}
 

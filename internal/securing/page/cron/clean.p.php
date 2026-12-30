@@ -20,8 +20,7 @@ new Page()
 		// la purge ne lisant que doneAt et event.
 		foreach(\structure\StructureLib::getDatabasesWithTable(\securing\Log::model()->getTable()) as $structureId => $base) {
 
-			\structure\StructureLib::connectDatabase(new \structure\Structure(['id' => $structureId]), migrate: FALSE);
-			\securing\LogLib::clean();
+			\structure\StructureLib::runInPass(new \structure\Structure(['id' => $structureId]), 'securing/cron/clean', fn() => \securing\LogLib::clean(), migrate: FALSE);
 
 		}
 

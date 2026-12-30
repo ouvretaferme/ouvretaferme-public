@@ -59,7 +59,15 @@
 	width: 8rem;
 }
 
-@media (max-width: 767px) {
+.asset-record {
+	--record-label-wide-width: 15rem;
+}
+
+@media not all and (min-width: 768px) {
+
+	.asset-record {
+		--record-label-wide-width: 12.75rem;
+	}
 
 	.asset-operations .asset-operations-account {
 		width: 8rem;
@@ -126,14 +134,6 @@ div.operation-asset-dropdown {
 }
 
 @media (max-width: 575px) {
-
-	.asset-expense-table .asset-expense-date {
-		width: 7rem;
-	}
-
-	.asset-expense-table .asset-expense-amount {
-		width: 6.5rem;
-	}
 
 	.asset-expense-create .asset-expense-imputed {
 		width: 8.5rem;

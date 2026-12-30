@@ -9,7 +9,7 @@ namespace taxReturn;
 class FixedAssetUi {
 
 	public static function urlDetailFixedAsset(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $accountLabel): string {
-		return TaxReturnUi::url($eStructure, $eFinancialYear).':detailFixedAsset?account='.$accountLabel;
+		return TaxReturnUi::url($eStructure, $eFinancialYear).':detailFixedAsset?account='.urlencode($accountLabel);
 	}
 
 	public static function urlDetailDisposal(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $disposal): string {
@@ -83,7 +83,7 @@ class FixedAssetUi {
 				$accountLabel = (string)$accountLabel;
 
 				$h .= '<tr>';
-					$label = $accountLabel.' '.encode($descriptions[$accountLabel]);
+					$label = encode($accountLabel.' '.$descriptions[$accountLabel]);
 					$h .= '<td class="tax-return-nature">'.(TaxReturnUi::isPhoto($eFinancialYear) ? $label : '<a href="'.self::urlDetailFixedAsset($eStructure, $eFinancialYear, $accountLabel).'">'.$label.'</a>').'</td>';
 					$h .= $this->getFixedAssetCells($eFinancialYear, $accountLabel, $fixedAssets['column'], $row['cases']);
 				$h .= '</tr>';
@@ -189,7 +189,7 @@ class FixedAssetUi {
 			foreach($disposals as $disposal) {
 
 				$nature = match($disposal['type']) {
-					'asset', 'provision' => $disposal['accountLabel'].' '.encode($disposal['description']),
+					'asset', 'provision' => encode($disposal['accountLabel'].' '.$disposal['description']),
 					'operation', 'title' => encode($disposal['description']),
 				};
 
@@ -265,7 +265,7 @@ class FixedAssetUi {
 			$totals['classified'] > 0 and
 			$totals['toClassify'] > 0
 		) {
-			$footer .= \main\DesignUi::getCallout('info', p("Sans la cession à classer.", "Sans les {value} cessions à classer.", $totals['toClassify']), 'mt-1');
+			$footer .= \main\DesignUi::getCallout('info', p("Cession à classer non comptée.", "{value} cessions à classer non comptées.", $totals['toClassify']), 'mt-1');
 		}
 
 		return '<div id="tax-return-disposals">'.$uiTaxReturn->getForm($header, $h, $footer).'</div>';
@@ -342,7 +342,7 @@ class FixedAssetUi {
 			$column = ($net > 0) ? $gain : $loss;
 
 			[$label, $destination] = match($column) {
-				FixedAssetLib::SHORT_GAIN => [s("Plus-value nette à court terme, pour information"), s("Au bénéfice, ou en FR si elle est étalée sur trois ans")],
+				FixedAssetLib::SHORT_GAIN => [s("Plus-value nette à court terme, pour information"), s("Au bénéfice, ou en FR si vous l'étalez sur trois ans")],
 				FixedAssetLib::SHORT_LOSS => [s("Moins-value nette à court terme, pour information"), s("À la ligne FH de la 2139-B")],
 				FixedAssetLib::LONG_GAIN => [s("Plus-value nette à long terme, pour information"), s("Au cadre B § 7 de la 2139")],
 				FixedAssetLib::LONG_LOSS => [s("Moins-value nette à long terme, pour information"), s("Déductible des plus-values nettes à long terme des dix exercices suivants")],
@@ -378,7 +378,7 @@ class FixedAssetUi {
 		$uiTaxReturn = new TaxReturnUi();
 
 		$h = '<p>';
-			$h .= '<span class="badge badge-reference">'.$accountLabel.'</span> ';
+			$h .= '<span class="badge badge-reference">'.encode($accountLabel).'</span> ';
 			$h .= s("2139-Bis, cadre D, exercice {value}", $eFinancialYear->getLabel()).' · '.p("{value} compte", "{value} comptes", count($balances));
 		$h .= '</p>';
 
@@ -427,7 +427,7 @@ class FixedAssetUi {
 					$dotations = [];
 
 					foreach($row['amortizations'] as $amortizationLabel => $amortization) {
-						$dotations[] = s("{account} ({amount})", ['account' => $amortizationLabel, 'amount' => \util\TextUi::money($amortization['dotation'])]);
+						$dotations[] = s("{account} ({amount})", ['account' => encode($amortizationLabel), 'amount' => \util\TextUi::money($amortization['dotation'])]);
 					}
 
 					$h .= '<tr class="tr-bold">';
@@ -462,7 +462,7 @@ class FixedAssetUi {
 		$h .= '<h4 class="mt-2">'.p("Fiches du registre sur ce compte", "Fiches du registre sur ces comptes", max(1, count($row['assets']))).'</h4>';
 
 		if($cAsset->empty()) {
-			$h .= '<p class="util-empty">'.s("Aucune fiche au registre sur la ligne {value}.", $accountLabel).'</p>';
+			$h .= '<p class="util-empty">'.s("Aucune fiche au registre sur la ligne {value}.", encode($accountLabel)).'</p>';
 		} else {
 
 			$h .= '<table class="tr-even">';
@@ -506,7 +506,7 @@ class FixedAssetUi {
 
 		$h = match($disposal['type']) {
 			'asset' => $this->getDetailClassification($eStructure, $eFinancialYear, $disposal, $isWritable, $isForm2143),
-			'operation' => $this->getDetailOperation($eStructure, $eFinancialYear, $disposal, $isForm2143),
+			'operation' => $this->getDetailOperation($eStructure, $eFinancialYear, $disposal, $isWritable, $isForm2143),
 			'title' => $this->getDetailTitle($eStructure, $eFinancialYear, $disposal, $isWritable, $isForm2143),
 		};
 
@@ -529,7 +529,7 @@ class FixedAssetUi {
 	protected function getDetailClassification(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $disposal, bool $isWritable, bool $isForm2143): string {
 
 		$h = '<p>';
-			$h .= '<span class="badge badge-reference">'.$disposal['accountLabel'].'</span> ';
+			$h .= '<span class="badge badge-reference">'.encode($disposal['accountLabel']).'</span> ';
 			$h .= $this->getDetailForm($eFinancialYear, $isForm2143);
 		$h .= '</p>';
 
@@ -539,13 +539,19 @@ class FixedAssetUi {
 
 			$h .= '<div class="util-block-info">';
 				if($disposal['isLossChargeMissing']) {
-					$h .= s("Aucune écriture de sortie n'est rattachée à la fiche de ce bien sinistré. Sa valeur nette comptable, passée en charge à la sortie, se réintègre dans l'exercice du sinistre et se déduit dans l'exercice de l'accord de l'assureur. Sans cette écriture, la cession ne se calcule pas.");
+					$h .= s("La valeur nette comptable de ce bien sinistré, passée en charge à la sortie, est réintégrée dans l'exercice du sinistre et déduite dans l'exercice de l'accord de l'assureur.").' '.($isWritable ?
+						s("Rattachez son écriture de sortie à sa fiche pour que sa cession soit calculée.") :
+						s("Son écriture de sortie n'est pas rattachée à sa fiche."));
 				} else if($disposal['isReputedDurationMissing']) {
-					$h .= s("Ce bien a été détenu pendant un exercice au micro ou au livre des recettes. Ses amortissements y sont des amortissements linéaires sur sa durée fiscale. Aucune durée fiscale n'est saisie sur sa fiche, et sa plus-value ou sa moins-value ne se calcule pas sans elle. Choisissez le mode fiscal « Linéaire » et une durée fiscale sur la fiche.");
+					$h .= s("Ce bien a été détenu pendant un exercice au micro ou au livre des recettes, où ses amortissements sont réputés linéaires sur sa durée fiscale.").TaxReturnUi::getGesture(s("Choisissez le mode fiscal « Linéaire » et une durée fiscale sur sa fiche pour que sa plus-value ou sa moins-value soit calculée."), $isWritable);
 				} else if($disposal['price'] === NULL) {
-					$h .= s("Aucun prix de cession n'a été enregistré à la sortie de ce bien, et sa plus-value ou sa moins-value ne se calcule pas sans lui.");
+					$h .= $isWritable ?
+						s("Saisissez le prix de cession sur la fiche de ce bien pour que sa plus-value ou sa moins-value soit calculée.") :
+						s("Le prix de cession de ce bien n'est pas saisi.");
 				} else {
-					$h .= s("Ni la date d'acquisition ni la date de mise en service de ce bien ne sont saisies sur sa fiche. Sa durée de détention, qui décide du court ou du long terme, ne se calcule pas sans elles.");
+					$h .= s("Le court ou le long terme dépend de la durée de détention de ce bien.").' '.($isWritable ?
+						s("Saisissez sa date d'acquisition ou sa date de mise en service sur sa fiche.") :
+						s("Sa date d'acquisition et sa date de mise en service ne sont pas saisies."));
 				}
 				$h .= ' <a href="'.$urlAsset.'">'.s("Voir la fiche").'</a>';
 			$h .= '</div>';
@@ -562,8 +568,8 @@ class FixedAssetUi {
 			];
 
 			$h .= '<p>'.($isForm2143 ?
-				s("Ce bien est sorti le {date} à la suite d'un sinistre, et l'assureur a accordé son indemnité après la fin de l'exercice. Cet exercice ne porte ni prix, ni plus-value, ni moins-value, car la cession se constate en entier dans l'exercice de l'accord (BOI-BIC-PVMV-20-30-10, § 380). Sa valeur nette comptable de {charge}, passée en charge à la sortie, se réintègre en WO de la 2151.", $arguments) :
-				s("Ce bien est sorti le {date} à la suite d'un sinistre, et l'assureur a accordé son indemnité après la fin de l'exercice. Cet exercice ne porte ni prix, ni plus-value, ni moins-value, car la cession se constate en entier dans l'exercice de l'accord (BOI-BIC-PVMV-20-30-10, § 380). Sa valeur nette comptable de {charge}, passée en charge à la sortie, se réintègre en FP.", $arguments)
+				s("Ce bien est sorti le {date} à la suite d'un sinistre, et l'assureur a accordé son indemnité après la fin de l'exercice. La cession est constatée en entier dans l'exercice de l'accord (BOI-BIC-PVMV-20-30-10, § 380), et l'exercice de la sortie n'a donc ni prix, ni plus-value, ni moins-value. Sa valeur nette comptable de {charge}, passée en charge à la sortie, est réintégrée en WO de la 2151.", $arguments) :
+				s("Ce bien est sorti le {date} à la suite d'un sinistre, et l'assureur a accordé son indemnité après la fin de l'exercice. La cession est constatée en entier dans l'exercice de l'accord (BOI-BIC-PVMV-20-30-10, § 380), et l'exercice de la sortie n'a donc ni prix, ni plus-value, ni moins-value. Sa valeur nette comptable de {charge}, passée en charge à la sortie, est réintégrée en FP.", $arguments)
 			).'</p>';
 
 			return $h;
@@ -580,8 +586,8 @@ class FixedAssetUi {
 			];
 
 			$h .= '<p>'.($isForm2143 ?
-				s("L'assureur a accordé le {date} une indemnité de {price} pour le sinistre du {lossDate}. La cession se constate en entier dans cet exercice (BOI-BIC-PVMV-20-30-10, § 380), et la valeur nette comptable de {charge}, réintégrée dans l'exercice du sinistre, se déduit en WZ de la 2151.", $arguments) :
-				s("L'assureur a accordé le {date} une indemnité de {price} pour le sinistre du {lossDate}. La cession se constate en entier dans cet exercice (BOI-BIC-PVMV-20-30-10, § 380), et la valeur nette comptable de {charge}, réintégrée dans l'exercice du sinistre, se déduit en FR.", $arguments)
+				s("L'assureur a accordé le {date} une indemnité de {price} pour le sinistre du {lossDate}. La cession est constatée en entier dans cet exercice (BOI-BIC-PVMV-20-30-10, § 380), et la valeur nette comptable de {charge}, réintégrée dans l'exercice du sinistre, est déduite en WZ de la 2151.", $arguments) :
+				s("L'assureur a accordé le {date} une indemnité de {price} pour le sinistre du {lossDate}. La cession est constatée en entier dans cet exercice (BOI-BIC-PVMV-20-30-10, § 380), et la valeur nette comptable de {charge}, réintégrée dans l'exercice du sinistre, est déduite en FR.", $arguments)
 			).'</p>';
 
 		}
@@ -816,9 +822,9 @@ class FixedAssetUi {
 			$disposal['isEntryFromMicro'] and
 			$disposal['isHeldTwoYears']
 		) {
-			$h .= ' '.s("Acquis pendant un exercice au micro, il compte son délai de deux ans depuis son acquisition s'il figure au bilan d'ouverture du premier exercice au réel. Si vous ne l'avez inscrit à l'actif qu'au cours d'un exercice suivant, son délai court depuis cette inscription, dont la date manque à sa fiche, et sa cession peut alors relever du court terme.");
+			$h .= ' '.s("Ce bien a été acquis pendant un exercice au micro. Son délai de deux ans court depuis son acquisition s'il figure au bilan d'ouverture du premier exercice au réel. Si vous ne l'avez inscrit à l'actif qu'au cours d'un exercice suivant, son délai court depuis cette inscription, dont la date manque à sa fiche, et sa cession peut alors relever du court terme.");
 		} else if($disposal['isEntryFromMicro']) {
-			$h .= ' '.s("Acquis pendant un exercice au micro et porté au bilan d'ouverture du premier exercice au réel, son délai de deux ans se compte depuis son acquisition.");
+			$h .= ' '.s("Ce bien a été acquis pendant un exercice au micro et figure au bilan d'ouverture du premier exercice au réel. Son délai de deux ans court depuis son acquisition.");
 		}
 
 		return $h;
@@ -844,16 +850,16 @@ class FixedAssetUi {
 			$disposal['fiscalMode'] === \asset\Asset::WITHOUT and
 			$disposal['deducted'] === 0.0
 		) {
-			return s("Sa fiche ne porte pas d'amortissement fiscal, mais un bien du compte {value} est <b>amortissable</b> par nature.", encode($disposal['accountLabel']));
+			return s("Sa fiche n'a pas d'amortissement fiscal, mais un bien du compte {value} est <b>amortissable</b> par nature.", encode($disposal['accountLabel']));
 		}
 
 		if($disposal['fiscalMode'] === \asset\Asset::WITHOUT) {
 
 			if($disposal['deferred'] > 0) {
-				return s("Sa fiche ne porte pas d'amortissement fiscal, mais {value} d'amortissements ont été déduits ou différés, c'est donc un bien <b>amortissable</b>.", \util\TextUi::money($disposal['deducted']));
+				return s("Sa fiche n'a pas d'amortissement fiscal, mais {value} d'amortissements ont été déduits ou différés, c'est donc un bien <b>amortissable</b>.", \util\TextUi::money($disposal['deducted']));
 			}
 
-			return s("Sa fiche ne porte pas d'amortissement fiscal, mais {value} d'amortissements ont été déduits, c'est donc un bien <b>amortissable</b>.", \util\TextUi::money($disposal['deducted']));
+			return s("Sa fiche n'a pas d'amortissement fiscal, mais {value} d'amortissements ont été déduits, c'est donc un bien <b>amortissable</b>.", \util\TextUi::money($disposal['deducted']));
 
 		}
 
@@ -882,15 +888,15 @@ class FixedAssetUi {
 		$h .= '</p>';
 
 		if($disposal['reason'] === FixedAssetLib::TITLE_AMBIGUOUS) {
-			return $h.'<div class="util-block-info">'.s("Plusieurs cessions de titres sont écrites au compte 7671 le même jour, et la valeur comptable du compte 6671 ne se répartit pas entre elles. Sans la valeur comptable de chacune, leur plus-value ou leur moins-value ne se calcule pas.").'</div>';
+			return $h.'<div class="util-block-info">'.s("Plusieurs cessions de titres sont écrites au compte 7671 le même jour, et la valeur comptable du compte 6671 ne peut pas être répartie entre elles. Leur plus-value ou leur moins-value reste à classer.").'</div>';
 		}
 
 		if($disposal['reason'] === FixedAssetLib::TITLE_PRODUCT_UNREAD) {
-			return $h.'<div class="util-block-info">'.s("Une valeur comptable est écrite au compte 6671 le même jour qu'un produit au compte 767. Si ce produit est le prix de cession des titres, il doit être écrit au compte 7671 pour que la plus-value ou la moins-value se calcule.").'</div>';
+			return $h.'<div class="util-block-info">'.s("Une valeur comptable est écrite au compte 6671 le même jour qu'un produit au compte 767.").TaxReturnUi::getGesture(s("Si ce produit est le prix de cession des titres, écrivez-le au compte 7671 pour que leur plus-value ou leur moins-value soit calculée."), $isWritable).'</div>';
 		}
 
 		if($disposal['reason'] === FixedAssetLib::TITLE_NET_VALUE_MISSING) {
-			return $h.'<div class="util-block-info">'.s("Aucune valeur comptable n'est écrite au compte 6671 le jour de cette cession. Sans elle, la plus-value ou la moins-value des titres ne se calcule pas.").'</div>';
+			return $h.'<div class="util-block-info">'.s("Écrivez la valeur comptable des titres cédés au compte 6671, à la date de cette cession, pour que leur plus-value ou leur moins-value soit calculée.").'</div>';
 		}
 
 		if($disposal['isClassified']) {
@@ -921,7 +927,7 @@ class FixedAssetUi {
 		$h .= '</table>';
 
 		if($disposal['isClassified'] === FALSE) {
-			return $h.'<div class="util-block-info">'.s("Sans la date d'acquisition des titres, la durée de détention ne se calcule pas, et leur plus-value ou leur moins-value reste à classer.").'</div>';
+			return $h.'<div class="util-block-info">'.s("Sans la date d'acquisition des titres, leur plus-value ou leur moins-value reste à classer.").'</div>';
 		}
 
 		return $h.$this->getClassification($disposal, $isForm2143);
@@ -970,7 +976,7 @@ class FixedAssetUi {
 
 	}
 
-	protected function getDetailOperation(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $disposal, bool $isForm2143): string {
+	protected function getDetailOperation(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $disposal, bool $isWritable, bool $isForm2143): string {
 
 		$h = '<p>'.$this->getDetailForm($eFinancialYear, $isForm2143).' · '.p("{value} écriture", "{value} écritures", 1).'</p>';
 
@@ -998,9 +1004,9 @@ class FixedAssetUi {
 
 		$h .= '<div class="util-block-info">';
 			if($disposal['netValue'] === NULL) {
-				$h .= s("Cette écriture de cession ne porte aucun bien du registre. Sans la date d'entrée à l'actif et les amortissements du bien, sa plus-value ou sa moins-value ne se classe pas : créez sa fiche au registre, avec sa sortie, et rattachez-lui l'écriture.");
+				$h .= s("Cette écriture de cession n'est rattachée à aucun bien du registre. Sa plus-value ou sa moins-value ne peut être classée qu'avec la date d'entrée à l'actif et les amortissements du bien.").TaxReturnUi::getGesture(s("Créez sa fiche au registre, avec sa sortie, et rattachez-lui l'écriture."), $isWritable);
 			} else {
-				$h .= s("Cette écriture sort un bien de l'actif sans produit de cession et sans fiche au registre. Une mise au rebut est une cession à prix nul, et sa moins-value ne se classe pas sans la date d'entrée à l'actif et les amortissements du bien. Créez sa fiche au registre, avec sa sortie, et rattachez-lui l'écriture.");
+				$h .= s("Cette écriture sort un bien de l'actif sans produit de cession et sans fiche au registre. Une mise au rebut est une cession à prix nul, dont la moins-value ne peut être classée qu'avec la date d'entrée à l'actif et les amortissements du bien.").TaxReturnUi::getGesture(s("Créez sa fiche au registre, avec sa sortie, et rattachez-lui l'écriture."), $isWritable);
 			}
 			$h .= ' <a href="'.self::urlRegister($eStructure, $eFinancialYear).'">'.s("Voir le registre").'</a>';
 		$h .= '</div>';

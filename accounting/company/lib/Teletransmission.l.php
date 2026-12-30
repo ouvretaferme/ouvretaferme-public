@@ -62,49 +62,7 @@ class TeletransmissionLib {
 	 */
 	public static function getTeletransmission(): array {
 
-		return self::$teletransmission ??= self::check(self::notify('getTeletransmission'));
-
-	}
-
-	/**
-	 * Refuse deux répondants, une opération que OPERATIONS ne connaît pas et une opération manquante. Pure, pour
-	 * être éprouvée sur des déclarations construites par un test sans toucher au registre chargé.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one teletransmission can be declared, '.count($declarations).' are');
-		}
-
-		$teletransmission = first($declarations);
-
-		foreach($teletransmission as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Teletransmission operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Teletransmission operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $teletransmission) === FALSE) {
-				throw new \Exception('Teletransmission operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $teletransmission;
+		return self::$teletransmission ??= self::notifyService('getTeletransmission', self::OPERATIONS);
 
 	}
 
@@ -301,8 +259,8 @@ class TeletransmissionLib {
 	/**
 	 * Pose sur la déclaration ce que la frise dit de son envoi : la réponse des impôts (une de ANSWER_*, NULL tant
 	 * qu'elle ne dit plus où en est la déclaration), quand et par qui le dernier envoi est parti, le jour de la
-	 * réponse, l'échéance qu'elle donne, ce qu'un envoi en échec n'a pas déposé (une de TYPE_*) et le reste à payer
-	 * inconnu.
+	 * réponse, l'échéance qu'elle donne, ce qu'un envoi en échec n'a pas déposé (une de TYPE_*), le reste à payer
+	 * inconnu, et si son formulaire est de ceux que l'installation envoie.
 	 */
 	public static function fillDeclarationTimeline(\vat\Declaration $eDeclaration): void {
 
@@ -316,9 +274,10 @@ class TeletransmissionLib {
 			'transmissionLimit' => NULL,
 			'transmissionFailedType' => NULL,
 			'isTransmissionPaidUnknown' => FALSE,
+			'isTransmissionSupported' => FALSE,
 		] : $teletransmission['getDeclarationTimeline']($eDeclaration);
 
-		foreach(['transmissionAnswer', 'transmissionSentAt', 'eUserTransmissionSent', 'transmissionAnsweredAt', 'transmissionLimit', 'transmissionFailedType', 'isTransmissionPaidUnknown'] as $property) {
+		foreach(['transmissionAnswer', 'transmissionSentAt', 'eUserTransmissionSent', 'transmissionAnsweredAt', 'transmissionLimit', 'transmissionFailedType', 'isTransmissionPaidUnknown', 'isTransmissionSupported'] as $property) {
 			$eDeclaration[$property] = $timeline[$property];
 		}
 

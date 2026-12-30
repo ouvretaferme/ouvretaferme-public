@@ -300,11 +300,13 @@ class MarketDeviceTest extends MarketDeviceFixtureTest {
 
 		$this->assertEquals(412, $service['status'], json_encode($service['body']));
 		$this->assertEquals('market_not_selling', $service['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketDevice']['precondition']['market_not_selling'], $service['body'][0]['message'] ?? NULL);
 
 		$response = $this->callApi('POST', 'marketSale', body: ['market' => $eSaleMarket['id']] + $this->seal($eSaleMarket, $this->getInput(1)));
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('market_device_no_service', $response['body'][0]['code'] ?? NULL, 'sans service, l\'envoi est refusé');
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST marketSale']['precondition']['market_device_no_service'], $response['body'][0]['message'] ?? NULL);
 
 	}
 

@@ -45,7 +45,10 @@ class MeadowTest extends \Test {
 			const random = MapSceneCrops.random(9);
 			const sources = new Uint8Array(columns * rows).map(() => random() < .03 ? 1 : 0);
 			sources[0] = 1;
-			const distance = MapSceneMeadow.distance(sources, columns, rows, step);
+			const steps = MapSceneMeadow.distance(sources, columns, rows, step);
+			let last = steps.next();
+			while(last.done === false) last = steps.next();
+			const distance = last.value;
 			let worst = 0;
 			for(let j = 0; j < rows; j++) {
 				for(let i = 0; i < columns; i++) {
@@ -113,8 +116,8 @@ class MeadowTest extends \Test {
 		$result = $this->run('
 			const meadow = build("tufted", null, [row(1, "hangar", { coordinates: [-9, 10] })]);
 			let settles = 0;
-			const settle = meadow.settle;
-			meadow.settle = function(...args) { settles++; return settle.apply(this, args); };
+			const steps = meadow.settle;
+			meadow.settle = function(...args) { settles++; return steps.apply(this, args); };
 			meadow.frame(30);
 			const first = settles;
 			for(let day = 0; day < 20; day++) {
@@ -125,7 +128,7 @@ class MeadowTest extends \Test {
 			const hangar = meadow.decor.elements[0];
 			hangar.p = { x: hangar.p.x - 20, n: hangar.p.n };
 			meadow.changed();
-			meadow.frame(30);
+			settle(meadow, 30);
 			const footprints = meadow.occupied();
 			emit({ first, still, moved: settles - first - still, under: instances(meadow).filter(p => MapSceneMeadow.covers(footprints, p)).length });
 		');
@@ -159,6 +162,137 @@ class MeadowTest extends \Test {
 	}
 
 	/**
+	 * Le paysage couvre un hangar du décor par défaut : le pré repousse dessous, comme s'il n'avait jamais été posé, et l'éteindre rend le pré d'avant.
+	 */
+	public function testTheMeadowGrowsBackUnderAHiddenBuilding(): void {
+
+		$result = $this->run('
+			const meadow = build("mixed", null, [row(1, "hangar", { coordinates: [-9, 10] })]);
+			const bare = build("mixed", null);
+			const print = ({ kinds }) => Object.values(kinds).map(({ mesh }) => [mesh.count, ...mesh.instanceMatrix.array.slice(0, mesh.count * 16), ...mesh.instanceColor.array.slice(0, mesh.count * 3)].join()).join("|");
+			meadow.decor.fallback = meadow.decor.elements;
+			const turn = shown => { meadow.decor.cover(shown ? null : () => true); meadow.changed(); settle(meadow, 30); return print(meadow); };
+			settle(bare, 30);
+			settle(meadow, 30);
+			// La carte graphique ne reçoit un volume que si sa version monte
+			const versions = () => Object.values(meadow.kinds).flatMap(({ mesh }) => [mesh.instanceMatrix.version, mesh.instanceColor.version]);
+			const before = print(meadow), held = versions(), off = turn(false), sent = versions().every((version, i) => version > held[i]), on = turn(true);
+			emit({ covered: before !== print(bare), grown: off === print(bare), sent, back: on === before });
+		');
+
+		$this->assertEquals(TRUE, $result['covered'] ?? NULL, 'le hangar retire des volumes au pré');
+		$this->assertEquals(TRUE, $result['grown'] ?? NULL, 'caché, il les lui rend tous');
+		$this->assertEquals(TRUE, $result['sent'] ?? NULL, 'places et couleurs partent à la carte graphique, touffes et fleurs');
+		$this->assertEquals(TRUE, $result['back'] ?? NULL, 'remontré, chaque volume reprend sa place et sa couleur d\'avant');
+
+	}
+
+	/**
+	 * L'emprise d'un élément se calcule une fois : masqué puis remontré, il ne la recalcule pas. Déplacé, tourné, agrandi ou refait, il
+	 * prend la sienne, et le pré se repose.
+	 */
+	public function testTheGroundUnderTheDecorIsReadOnce(): void {
+
+		$result = $this->run('
+			const meadow = build("mixed", null, [row(1, "hangar", { coordinates: [-9, 10] }), row(2, "chene", { coordinates: [48, 20] })]);
+			const { footprint } = MapSceneDecor, [hangar, oak] = meadow.decor.elements;
+			const show = shown => { for(const e of [hangar, oak]) meadow.decor.covered[shown ? "delete" : "add"](e); };
+			let read = 0;
+			MapSceneDecor.footprint = (...args) => { read++; return footprint(...args); };
+			const look = change => { read = 0; const { print } = meadow; change(); meadow.changed(); settle(meadow, 30); return [read, meadow.print !== print]; };
+			emit({
+				first: look(() => {}),
+				off: look(() => show(false)),
+				on: look(() => show(true)),
+				moved: look(() => { hangar.p = { x: hangar.p.x + 1, n: hangar.p.n }; }),
+				turned: look(() => { hangar.angle += .3; }),
+				grown: look(() => { oak.size *= 1.5; }),
+				wider: look(() => { hangar.width += 2; }),
+				deeper: look(() => { hangar.depth += 2; }),
+				traced: look(() => { Object.assign(hangar, { path: [{ x: 0, n: 0 }, { x: 5, n: 0 }], thick: 2 }); }),
+				thicker: look(() => { hangar.thick = 3; })
+			});
+		');
+
+		$this->assertEquals([2, TRUE], $result['first'] ?? NULL, 'une lecture par élément à la première image');
+		$this->assertEquals([[0, TRUE], [0, TRUE]], [$result['off'] ?? NULL, $result['on'] ?? NULL], 'aucune quand ils se masquent ni quand ils se remontrent');
+
+		$this->assertEquals([1, TRUE], $result['grown'] ?? NULL, 'le chêne agrandi relit la sienne');
+
+		foreach(['moved' => 'déplacé', 'turned' => 'tourné', 'wider' => 'élargi', 'deeper' => 'approfondi', 'traced' => 'refait', 'thicker' => 'épaissi'] as $case => $how) {
+			$this->assertEquals([1, TRUE], $result[$case] ?? NULL, 'le hangar '.$how.' relit son emprise, et la sienne seule');
+		}
+
+	}
+
+	/**
+	 * Le pré entier se pose à la première image. Ensuite il se repose par tranches de `SLICE` places, et celui d'avant reste montré jusqu'à la
+	 * dernière. Ce qui change pendant ce temps le repose une fois de plus.
+	 */
+	public function testNoFrameSettlesTheWholeMeadow(): void {
+
+		$result = $this->run('
+			const meadow = build("mixed", null, [row(1, "hangar", { coordinates: [-9, 10] })]);
+			let read = 0;
+			const { covers } = MapSceneMeadow;
+			MapSceneMeadow.covers = (...args) => { read++; return covers(...args); };
+			const frame = () => { read = 0; meadow.frame(30); return read; };
+			const count = () => meadow.kinds.tuft.mesh.count + meadow.kinds.flower.mesh.count;
+			const first = frame(), before = count();
+			meadow.bar(() => true);
+			const slices = [], shown = [];
+			let offered = true;
+			const image = () => { slices.push(frame()); shown.push(count()); offered &&= (meadow.flowers.length === meadow.kinds.flower.mesh.count); };
+			image();
+			image();
+			meadow.bar(null);
+			while(meadow.work !== null || meadow.dirty) image();
+			emit({ seeds: meadow.seeds.length, slice: MapSceneMeadow.SLICE, first, before, slices, shown, offered });
+		');
+
+		$passes = (int)ceil(($result['seeds'] ?? 0) / ($result['slice'] ?? 1));
+
+		if($this->assertDecorPresent($passes >= 2 and ($result['before'] ?? 0) > 0, 'un pré de plus d\'une tranche : '.($result['seeds'] ?? 'rien').' places') === FALSE) {
+			return;
+		}
+
+		$this->assertTrue($result['first'] > $result['slice'], 'la première image pose tout le pré : '.$result['first'].' places lues');
+		$this->assertTrue(max($result['slices']) <= $result['slice'], 'aucune des suivantes n\'en lit plus d\'une tranche : '.max($result['slices']));
+		$this->assertEquals([
+			...array_fill(0, $passes, $result['before']),
+			...array_fill(0, $passes + 1, 0),
+			$result['before']
+		], $result['shown'], 'le pré d\'avant reste montré jusqu\'à la dernière tranche, puis le changement arrivé entre-temps se pose à son tour');
+		$this->assertEquals(TRUE, $result['offered'], 'les insectes n\'ont à chaque image que les fleurs que l\'on voit');
+
+	}
+
+	/**
+	 * Une touffe ni une fleur ne pousse sur une route ou dans une rivière que le paysage pose autour du plan, et le pré se resème quand il
+	 * s'éteint.
+	 */
+	public function testNothingGrowsWhereTheLandscapeBars(): void {
+
+		$result = $this->run('
+			const meadow = build("flowery", null);
+			// Une rivière de six mètres passe au nord du jardin, à travers la lisière
+			const river = ({ n }) => n > 26 && n < 32;
+			const grown = () => { settle(meadow, 24); return [instances(meadow).filter(river).length, instances(meadow).length]; };
+			const free = grown();
+			meadow.bar(river);
+			const barred = grown();
+			meadow.bar(null);
+			emit({ free, barred, again: grown() });
+		');
+
+		$this->assertTrue(($result['free'][0] ?? 0) > 5, 'sans paysage, la lisière pousse là : '.json_encode($result['free'] ?? NULL));
+		$this->assertEquals(0, $result['barred'][0] ?? NULL, 'rien ne pousse dans la rivière');
+		$this->assertTrue(($result['barred'][1] ?? 0) > 20, 'le reste de la lisière pousse encore');
+		$this->assertEquals($result['free'], $result['again'] ?? NULL, 'le paysage éteint, le pré revient');
+
+	}
+
+	/**
 	 * Le fond d'une zone l'emporte sur celui de la structure dans la zone, et seulement dans la zone : touffes seules autour de la
 	 * parcelle (touffes), fleurs seules dans la zone (prairie fleurie). Le masque porte les forces de chaque fond. Une zone remise au
 	 * fond de la structure reprend ses touffes.
@@ -180,7 +314,7 @@ class MeadowTest extends \Test {
 			const before = split();
 			const forces = { zone: force(60, 20), around: force(30, -10) };
 			meadow.choose(null, 7);
-			meadow.frame(30);
+			settle(meadow, 30);
 			emit({ before, forces, after: split() });
 		');
 
@@ -250,9 +384,9 @@ class MeadowTest extends \Test {
 			const out = {};
 			for(const name of Object.keys(MapScene.MEADOWS)) {
 				const meadow = build(name, null);
-				meadow.frame(2);
+				settle(meadow, 2);
 				const winter = { flowers: meadow.kinds.flower.mesh.count, tufts: meadow.kinds.tuft.mesh.count, bloom: meadow.uniforms.meadowBloom.value, painted: meadow.flowers.length };
-				meadow.frame(30);
+				settle(meadow, 30);
 				const summer = { flowers: meadow.kinds.flower.mesh.count, tufts: meadow.kinds.tuft.mesh.count, bloom: meadow.uniforms.meadowBloom.value, painted: meadow.flowers.length };
 				const counted = meadow.kinds.flower.mesh.count * meadow.kinds.flower.triangles + meadow.kinds.tuft.mesh.count * meadow.kinds.tuft.triangles;
 				out[name] = { winter, summer, counted, triangles: meadow.triangles, budget: MapSceneMeadow.TRIANGLES };
@@ -348,6 +482,47 @@ class MeadowTest extends \Test {
 		$this->assertTrue($result['near']['visible'] > 0, 'fleurs visibles, des abeilles butinent');
 		$this->assertEquals(['visible' => 0, 'held' => 0], $result['faded'], 'fleurs effacées, aucune abeille ne reste, ni sur une fleur ni en route vers elle');
 		$this->assertTrue($result['back']['visible'] > 0, 'les fleurs revenues, les abeilles reviennent');
+
+	}
+
+	/**
+	 * Le paysage s'allume et prend toutes les fleurs du cadre : une abeille ne reste pas en vol au-dessus d'une fleur absente, et revient
+	 * quand il s'éteint.
+	 */
+	public function testBeesLeaveTheFlowersTheLandscapeTakes(): void {
+
+		$result = $this->run('
+			const meadow = build("flowery", null);
+			meadow.frame(30);
+			meadow.fade(16, 1);
+			const flower = meadow.flowers[0] ?? { x: 0, n: 0 };
+			const camera = new THREE.OrthographicCamera(-MapScene.FRUSTUM * 1.5, MapScene.FRUSTUM * 1.5, MapScene.FRUSTUM, -MapScene.FRUSTUM, .1, 4000);
+			camera.position.set(flower.x + 300, 300, -flower.n + 300);
+			camera.lookAt(flower.x, 0, -flower.n);
+			camera.zoom = 4;
+			camera.updateProjectionMatrix();
+			const controls = { target: new THREE.Vector3(flower.x, 0, -flower.n) };
+			const insects = new MapSceneInsects({ THREE, addons, crops: { blooms: new Map() }, meadow, geometry: { height: () => 0 }, scale: 1.3, canvas: { clientHeight: 800 }, covers: () => [], parent: new THREE.Group(), gradientMap: null });
+			let time = 2600000;
+			const fly = barred => {
+				meadow.bar(barred);
+				settle(meadow, 30);
+				for(let i = 0; i < 60; i++) {
+					time += 100;
+					insects.frame(time, "2026-06-01", 26, camera, controls);
+				}
+				return insects.bees.filter(b => b.visible || b.goal !== null).length;
+			};
+			emit({ sown: meadow.flowers.length, free: fly(null), field: fly(() => true), again: fly(null) });
+		');
+
+		if($this->assertDecorPresent(($result['sown'] ?? 0) > 0, 'des fleurs en volume semées sur la lisière de la prairie fleurie') === FALSE) {
+			return;
+		}
+
+		$this->assertTrue($result['free'] > 0, 'sans paysage, des abeilles butinent');
+		$this->assertEquals(0, $result['field'], 'le champ a pris leurs fleurs, aucune ne reste');
+		$this->assertTrue($result['again'] > 0, 'le paysage éteint, elles reviennent');
 
 	}
 
@@ -448,6 +623,13 @@ class MeadowTest extends \Test {
 					});
 					const zones = [{ id: 7, decorMeadow: zone }, { id: 9, decorMeadow: null }, { id: 11, decorMeadow: null }].map(row => ({ ...row, decorGrass: grasses[row.id] ?? null }));
 					return new MapSceneMeadow({ THREE, plan: { terrain: { meadow }, zones, plots: [], beds: [], series: [], places: [] }, geometry, decor, material: new THREE.MeshToonMaterial(), grassZones: MapScene.grassZones(THREE), parent, gradientMap: null });
+				};
+
+				// Les images qu\'il faut au pré pour se reposer
+				const settle = (meadow, week) => {
+					let frames = 0;
+					do { meadow.frame(week); frames++; } while(meadow.work !== null || meadow.dirty);
+					return frames;
 				};
 
 				// Le pied de chaque instance posée, d\'un volume ou des deux

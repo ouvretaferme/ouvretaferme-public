@@ -16,7 +16,7 @@ namespace amap;
  * 2. sans la cotisation, le bilan n'a pas les colonnes de l'adhésion ;
  * 3. les livraisons d'un mois : une ligne par date, adhérent, contrat et produit, l'absence écartée
  *    de sa date et son report ajouté à la date qui l'accueille, deux souscriptions au même contrat
- *    additionnées en une ligne ;
+ *    additionnées en une ligne, chaque quantité avec l'unité de son produit, vide quand il n'en a pas ;
  * 4. un mois sans distribution rend l'en-tête seul ;
  * 5. les mois proposés sont ceux des distributions actives du mois en cours, des onze précédents et
  *    de toutes celles à venir, dans l'ordre du calendrier ; un mois dont la seule date est annulée
@@ -38,7 +38,7 @@ class SynthesisExportTest extends SubscriptionFixtureTest {
 	const MEMBERSHIP = ['Adhésion', 'Début de l\'adhésion', 'Fin de l\'adhésion', 'Règlement de l\'adhésion', 'Montant de l\'adhésion'];
 	const CONTRACTS_MEMBERSHIP = ['Contrats pendant l\'adhésion', 'Montant des contrats pendant l\'adhésion'];
 	const CONTRACTS_CURRENT = ['Contrats en cours', 'Montant des contrats en cours'];
-	const DELIVERIES = ['Date', 'Nom', 'Prénom', 'Contrat', 'Producteur', 'Produit', 'Quantité'];
+	const DELIVERIES = ['Date', 'Nom', 'Prénom', 'Contrat', 'Producteur', 'Produit', 'Quantité', 'Unité'];
 
 	public function testTheBalanceCarriesMembershipAndContracts(): void {
 
@@ -104,20 +104,20 @@ class SynthesisExportTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals([
 			'zzTest G2', 'J3 Ambre', NULL,
-			s("Valide"), $startAt, $endAt, s("Payé"), 25.0,
-			2, 56.0
+			s("Valide"), $startAt, $endAt, s("Payé"), '25',
+			2, '56'
 		], $lines['J3 Ambre'] ?? NULL, 'deux contrats de 8 paniers à 3,50 €, et l\'adhésion réglée');
 
 		$this->assertEquals([
 			'zzTest G2', 'J3 Basile', NULL,
-			s("Cotisation à régler"), $startAt, $endAt, s("Non payé"), 25.0,
-			0, 0.0
+			s("Cotisation à régler"), $startAt, $endAt, s("Non payé"), '25',
+			0, '0'
 		], $lines['J3 Basile'] ?? NULL, 'aucun contrat, et l\'adhésion à régler');
 
 		$this->assertEquals([
 			'zzTest G2', 'J3 Céleste', NULL,
-			s("Cotisation à régler"), $startAt, $endAt, s("Non payé"), 25.0,
-			1, 56.0
+			s("Cotisation à régler"), $startAt, $endAt, s("Non payé"), '25',
+			1, '56'
 		], $lines['J3 Céleste'] ?? NULL, 'deux souscriptions au même contrat font un contrat et deux montants');
 
 		$this->configureMembership($eStructureAmap, [], NULL);
@@ -141,6 +141,8 @@ class SynthesisExportTest extends SubscriptionFixtureTest {
 		$eCustomerAbsent = $this->customer($eStructureAmap, 'J3 Ambre');
 		$eCustomerPresent = $this->customer($eStructureAmap, 'J3 Basile');
 		$eCustomerTwice = $this->customer($eStructureAmap, 'J3 Céleste');
+
+		\product\Product::model()->update($eProduct, ['unit' => \product\UnitLib::getByFqn('kg')]);
 
 		$eSubscriptionAbsent = $this->engage($eStructureAmap, $eContract, $eCustomerAbsent, $eProduct, $ePoint, $cDistribution);
 		$this->engage($eStructureAmap, $eContract, $eCustomerPresent, $eProduct, $ePoint, $cDistribution);
@@ -187,17 +189,17 @@ class SynthesisExportTest extends SubscriptionFixtureTest {
 			$quantities = [
 				'J3 Ambre' => match($distribution) {
 					$distributionAbsent => NULL,
-					$distributionHost => 2.0,
-					default => 1.0
+					$distributionHost => '2',
+					default => '1'
 				},
-				'J3 Basile' => 1.0,
-				'J3 Céleste' => 2.0
+				'J3 Basile' => '1',
+				'J3 Céleste' => '2'
 			];
 
 			foreach($quantities as $firstName => $quantity) {
 
 				if($quantity !== NULL) {
-					$expected[] = [$date, 'zzTest G2', $firstName, $eContract['name'], self::NAME_STRUCTURE_FIRST, $eProduct['name'], $quantity];
+					$expected[] = [$date, 'zzTest G2', $firstName, $eContract['name'], self::NAME_STRUCTURE_FIRST, $eProduct['name'], $quantity, 'kg'];
 				}
 
 			}
@@ -357,6 +359,7 @@ class SynthesisExportTest extends SubscriptionFixtureTest {
 
 				$this->assertEquals($eContract['name'], $line[3], 'la ligne de la commande par date porte son contrat');
 				$this->assertTrue(in_array($line[5], ['', $eProduct['name'], $eProductSecond['name']], TRUE), 'le produit est celui d\'une case, ou vide quand les cases ne sont pas lues');
+				$this->assertEquals('', $line[7], 'un produit sans unité en porte une');
 
 				$datesExported[$line[0]] = $line[0];
 
@@ -399,11 +402,11 @@ class SynthesisExportTest extends SubscriptionFixtureTest {
 	 * contre la liste des fonctionnalités et le signe du montant : le décor veut un état des réglages,
 	 * pas le formulaire du bureau. La structure est déclarée comme celle de `MembershipTest`, sans quoi
 	 * la vente de la cotisation ne se crée pas.
+	 *
+	 * À appeler après `scene()`, qui écrit la configuration de l'AMAP la première, comme les autres décors : dans
+	 * l'ordre inverse, deux tests s'interbloquent.
 	 */
 	private function configureMembership(\structure\Structure $eStructureAmap, array $features, ?float $amount): void {
-
-		// build() tire isLegal du type et le pose à TRUE pour une AMAP : la valeur est la même, sans rejouer le formulaire administratif.
-		\structure\Structure::model()->update($eStructureAmap, ['isLegal' => TRUE]);
 
 		// build() exige hasVat non nul et retient l'ancienne valeur pour une bascule de TVA : le décor pose un état de départ, sans bascule à suivre.
 		\structure\Configuration::model()
@@ -423,6 +426,9 @@ class SynthesisExportTest extends SubscriptionFixtureTest {
 		Configuration::model()
 			->select(['features', 'membershipRenewAt', 'membershipRenewDate', 'membershipProduct'])
 			->update($eConfiguration);
+
+		// build() tire isLegal du type et le pose à TRUE pour une AMAP : la valeur est la même, sans rejouer le formulaire administratif.
+		\structure\Structure::model()->update($eStructureAmap, ['isLegal' => TRUE]);
 
 		$this->setMembershipPrice($eStructureAmap, $amount);
 

@@ -44,6 +44,12 @@ class PdfLib extends PdfCrud {
 
 	public static function getContentByInvoice(Invoice $eInvoice): ?string {
 
+		// Un élément vide passé à get() ne borne pas la lecture : elle rendrait la première ligne de la table, le
+		// document d'une autre structure
+		if($eInvoice['content']->empty()) {
+			return NULL;
+		}
+
 		PdfContent::model()
 			->select('hash')
 			->get($eInvoice['content']);
@@ -54,8 +60,45 @@ class PdfLib extends PdfCrud {
 
 	public static function getContentByPdf(PdfContent $ePdfContent): ?string {
 
-		$path = \storage\DriverLib::directory().'/'.new \media\PdfContentUi()->getBasenameByHash($ePdfContent['hash']);
-		return file_get_contents($path);
+		return file_get_contents(self::getPathByPdf($ePdfContent));
+
+	}
+
+	/**
+	 * Le PDF à joindre à un e-mail, ou NULL quand son fichier manque au stockage ou ne porte rien. L'envoi le lit avant
+	 * de marquer le document envoyé : un fichier absent ferait partir une pièce jointe de 0 octet, et le document
+	 * envoyé ne se renverrait plus. `is_file()` d'abord, comme `InvoiceLib::buildZip()` : un avertissement de
+	 * `file_get_contents()` s'écrirait dans la réponse ajax en dev, à la place du refus.
+	 */
+	public static function getAttachmentByPdf(PdfContent $ePdfContent): ?string {
+
+		$path = self::getPathByPdf($ePdfContent);
+
+		if(is_file($path) === FALSE) {
+			return NULL;
+		}
+
+		$content = file_get_contents($path);
+
+		return ($content === FALSE or $content === '') ? NULL : $content;
+
+	}
+
+	private static function getPathByPdf(PdfContent $ePdfContent): string {
+		return \storage\DriverLib::directory().'/'.new \media\PdfContentUi()->getBasenameByHash($ePdfContent['hash']);
+	}
+
+	/**
+	 * La porte de l'envoi d'un document : `emailedAt` se pose sur un document que personne n'a encore envoyé. Deux envois
+	 * partis ensemble l'ont tous deux lu vide, et seul le premier change la ligne. Rend FALSE pour le second.
+	 */
+	public static function updateEmailed(Pdf $e): bool {
+
+		return Pdf::model()
+			->whereEmailedAt(NULL)
+			->update($e, [
+				'emailedAt' => new \Sql('NOW()')
+			]) > 0;
 
 	}
 
@@ -115,9 +158,16 @@ class PdfLib extends PdfCrud {
 			return;
 		}
 
+		$pdf = self::getAttachmentByPdf($ePdf['content']);
+
+		if($pdf === NULL) {
+			Pdf::fail('fileMissing', [$type]);
+			return;
+		}
+
 		if(
 			$ePdf->acceptSend() === FALSE or
-			Pdf::model()->update($ePdf, ['emailedAt' => new \Sql('NOW()')]) === 0
+			self::updateEmailed($ePdf) === FALSE
 		) {
 			Pdf::fail('fileAlreadySent');
 			return;
@@ -163,8 +213,6 @@ class PdfLib extends PdfCrud {
 
 		$bcc = $eStructure->conf(Configuration::class)['documentCopy'] ? $eStructure['legalEmail'] : NULL;
 
-		$pdf = self::getContentByPdf($ePdf['content']);
-
 		// Un message par adresse, pour qu'aucun destinataire ne voie les autres ; la copie cachée part avec le premier
 		foreach($customerEmails as $position => $customerEmail) {
 
@@ -181,7 +229,7 @@ class PdfLib extends PdfCrud {
 				->setTo($customerEmail)
 				->setReplyTo($eStructure['legalEmail'])
 				->setContent(...$content)
-				->addAttachment($pdf, $eSale->getDeliveryNote($eStructure).'.pdf', 'application/pdf')
+				->addAttachment($pdf, $ePdf['name'].'.pdf', 'application/pdf')
 				->send();
 
 		}
@@ -229,6 +277,15 @@ class PdfLib extends PdfCrud {
 
 		\main\MailLib::checkOpen();
 
+		$pdf = self::getAttachmentByPdf($ePdfContent);
+
+		// Le geste qui lève le refus est de régénérer la facture, que seule une facture modifiable permet. Le refus ne
+		// porte que le numéro : le passage des commissions SumUp journalise les arguments de ses refus
+		if($pdf === NULL) {
+			Invoice::fail($eInvoice->acceptRegenerate() ? 'fileMissing' : 'fileMissingLocked', [$eInvoice['number']]);
+			return;
+		}
+
 		$cSale = SaleLib::getByInvoice($eInvoice);
 
 		if(InvoiceLib::updateEmailed($eInvoice) === FALSE) {
@@ -249,13 +306,19 @@ class PdfLib extends PdfCrud {
 			$template = \mail\CustomizeLib::getTemplateByStructure($eStructure, $customize);
 		}
 
+		// Seule la facture d'un abonnement a des avoirs à part, que son montant ne compte pas : aucune requête pour les autres
+		if(
+			$cSale->count() === 1 and
+			$cSale->first()->isPassSubscription()
+		) {
+			InvoiceLib::fillPaymentStatusShown(new \Collection([$eInvoice['id'] => $eInvoice]));
+		}
+
 		$content = new PdfUi()->getInvoiceMail($eStructure, $eInvoice, $cSale, $customize, $template);
 
 		if($bcc === NULL and $eStructure->conf(Configuration::class)['documentCopy']) {
 			$bcc = $eStructure['legalEmail'];
 		}
-
-		$pdf = self::getContentByPdf($ePdfContent);
 
 		HistoryLib::createByElement($eInvoice, 'invoice-delivered');
 
@@ -289,8 +352,10 @@ class PdfLib extends PdfCrud {
 	 *
 	 * Les refus passent par Fail::log() et non par une exception : l'appelant les récupère dans son
 	 * FailWatch, et chaque couche en fait ce qu'elle sait faire — un bandeau côté web, un 400 côté API.
+	 *
+	 * $l porte l'origine de la saisie : sous une clé d'API, un texte sans balise est refusé au lieu d'être vidé.
 	 */
-	public static function generateBusinessFromInput(string $type, Sale $eSale, array $input): Pdf {
+	public static function generateBusinessFromInput(string $type, Sale $eSale, array $input, \PropertyList $l = new \PropertyList()): Pdf {
 
 		$eSale->expects(['items', 'type', 'structure', 'deliveredAt', 'preparationStatus']);
 
@@ -340,9 +405,15 @@ class PdfLib extends PdfCrud {
 			]
 		};
 
+		// Un bon de livraison porte toujours une date (`deliveryNoteDate.check`) : nulle, elle vaut absente et prend celle
+		// de la livraison, là où une valeur nulle de l'en-tête ou du pied veut dire « sans »
+		if(($input['deliveryNoteDate'] ?? NULL) === NULL) {
+			unset($input['deliveryNoteDate']);
+		}
+
 		$fw = new \FailWatch();
 
-		$eSale->build($properties, $input + $defaults);
+		$eSale->build($properties, $input + $defaults, $l);
 
 		if($fw->ko()) {
 			return new Pdf();
@@ -353,6 +424,18 @@ class PdfLib extends PdfCrud {
 			->update($eSale);
 
 		return self::generateBusiness($type, $eSale);
+
+	}
+
+	/**
+	 * Le numéro de TVA que le document imprime, celui d'une structure redevable. Il s'imprime aussi sur un document sans TVA :
+	 * une facture en autoliquidation le doit (CGI, ann. II, art. 242 nonies A, I-4°).
+	 */
+	public static function fillVatNumber(Invoice|Sale $e): void {
+
+		$vatNumber = $e['structure']->conf()['vatNumber'];
+
+		$e['structureVatNumber'] = ($vatNumber !== NULL and $e->isVatLiable()) ? $vatNumber : NULL;
 
 	}
 
@@ -375,6 +458,13 @@ class PdfLib extends PdfCrud {
 					break;
 
 				case Pdf::ORDER_FORM :
+
+					// La vente se verrouille avant de compter ses bons de commande, que rien ne rend uniques par version :
+					// deux générations simultanées liraient le même maximum et porteraient la même version et le même nom
+					Sale::model()
+						->select('id')
+						->whereId($eSale)
+						->getForUpdate();
 
 					$ePdf['name'] = $eSale->getOrderForm($eSale['structure']);
 					$ePdf['version'] = Pdf::model()
@@ -410,19 +500,26 @@ class PdfLib extends PdfCrud {
 
 		Pdf::model()->beginTransaction();
 
+			// Un bon de livraison ne remplace que les précédents, d'un identifiant plus petit. Deux générations croisées
+			// s'effaceraient sinon l'une l'autre et laisseraient la vente sans bon ; la plus ancienne, effacée par la
+			// plus récente pendant son rendu, ne trouve plus sa ligne et retire son contenu
 			if($type === Pdf::DELIVERY_NOTE) {
 
 				Pdf::model()
 					->whereSale($eSale)
 					->whereType(Pdf::DELIVERY_NOTE)
-					->whereId('!=', $ePdf['id'])
+					->whereId('<', $ePdf['id'])
 					->delete();
 
 			}
 
-			Pdf::model()->update($ePdf, [
+			$affected = Pdf::model()->update($ePdf, [
 				'content' => $ePdfContent
 			]);
+
+			if($affected === 0) {
+				self::deleteContent($ePdfContent);
+			}
 
 		Pdf::model()->commit();
 
@@ -469,13 +566,34 @@ class PdfLib extends PdfCrud {
 		Pdf::model()->beginTransaction();
 
 			if($e['content']->notEmpty()) {
-				PdfContent::model()->delete($e['content']);
+				self::deleteContent($e['content']);
 			}
 
 			Pdf::model()->delete($e);
 
 		Pdf::model()->commit();
 
+	}
+
+	/**
+	 * Les documents d'une vente, un par un : le contenu supprimé avec chacun libère son fichier, que le ménage des
+	 * médias garde tant qu'un contenu le nomme.
+	 */
+	public static function deleteBySale(Sale $eSale): void {
+
+		$cPdf = Pdf::model()
+			->select(['id', 'structure', 'type', 'content'])
+			->whereSale($eSale)
+			->getCollection();
+
+		foreach($cPdf as $ePdf) {
+			self::delete($ePdf);
+		}
+
+	}
+
+	private static function deleteContent(PdfContent $ePdfContent): void {
+		PdfContent::model()->delete($ePdfContent);
 	}
 
 }

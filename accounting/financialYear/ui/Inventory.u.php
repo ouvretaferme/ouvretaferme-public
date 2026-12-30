@@ -34,7 +34,7 @@ class InventoryUi {
 
 		$form = new \util\FormUi();
 
-		$content = '<p>'.s("Indiquez pour chaque compte ce que vous avez compté au {date}, au prix payé pour ce que vous avez acheté et au coût de production pour ce que vous avez produit. L'enregistrement passe les écritures pour vous : l'annulation de ce que porte le compte aujourd'hui, puis la constatation de ce que vous venez de compter.", [
+		$content = '<p>'.s("Indiquez pour chaque compte ce que vous avez compté au {date}, au prix payé pour ce que vous avez acheté et au coût de production pour ce que vous avez produit. En enregistrant, vous passez les écritures : l'annulation du solde actuel du compte, puis la constatation de ce que vous venez de compter.", [
 			'date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE),
 		]).'</p>';
 		$content .= '<p>'.s("Un compte laissé vide n'est pas inventorié et reste tel quel. Pour ramener un stock épuisé à zéro, saisissez 0.").'</p>';
@@ -49,37 +49,35 @@ class InventoryUi {
 			$h .= $form->hidden('structure', $eStructure['id']);
 			$h .= $form->hidden('id', $eFinancialYear['id']);
 
-			$h .= '<div class="stick-sm util-overflow-sm">';
+			$countedLabel = s("Compté au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]);
 
-				$h .= '<table class="tr-even tr-hover">';
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-bands util-table-stack-headed util-list-cards">';
 
-					$h .= '<thead>';
-						$h .= '<tr>';
-							$h .= '<th>'.s("Compte").'</th>';
-							$h .= '<th class="text-end">'.s("Solde actuel du compte").'</th>';
-							$h .= '<th class="text-end">'.s("Compté au {date}", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)]).'</th>';
-							$h .= '<th>'.s("Contrepartie").'</th>';
-							$h .= '<th></th>';
-						$h .= '</tr>';
-					$h .= '</thead>';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th class="util-table-stack-headed-subject">'.s("Compte").'</th>';
+						$h .= '<th class="text-end">'.s("Solde actuel").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.$countedLabel.'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Contrepartie").'</th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
 
-					foreach($lines as $accountLabel => $line) {
-						$h .= $this->getLine($eStructure, $eFinancialYear, $form, (string)$accountLabel, $line);
-					}
+				foreach($lines as $accountLabel => $line) {
+					$h .= $this->getLine($eStructure, $eFinancialYear, $form, (string)$accountLabel, $line, $countedLabel);
+				}
 
-					$h .= $this->getAddLine($form);
+				$h .= $this->getAddLine($form, $eFinancialYear, $countedLabel);
 
-				$h .= '</table>';
+			$h .= '</table>';
 
-			$h .= '</div>';
-
-			$h .= $this->getRowTemplate($form);
+			$h .= $this->getRowTemplate($form, $countedLabel);
 
 			// Masqué tant qu'aucun compte n'est choisi, et pour la même raison que la contrepartie :
 			// sans compte, il n'y a rien à ajouter. Enregistrer sans passer par lui reste possible,
 			// le serveur lit aussi la ligne restée en cours de saisie.
 			$h .= '<div class="mt-1 financial-year-actions">';
-				$h .= $form->submit(s("Enregistrer l'inventaire et créer les écritures"), ['class' => 'btn btn-primary btn-lg']);
+				$h .= $form->submit(s("Enregistrer l'inventaire et passer les écritures"), ['class' => 'btn btn-primary btn-lg']);
 				$h .= '<a class="btn btn-outline-primary hide" data-inventory-add onclick="FinancialYearInventory.addRow()">'.s("Ajouter un compte de stock").'</a>';
 			$h .= '</div>';
 
@@ -111,7 +109,7 @@ class InventoryUi {
 		// feraient lire deux écrans là où il n'y en a qu'un.
 		$h = '<h3 class="mt-2">'.s("Votre feuille de comptage").'</h3>';
 
-			$h .= '<p>'.s("Le détail de votre comptage (quantités, prix unitaires) reste dans votre tableur. Joignez-le ici : {siteName} le conserve avec l'exercice comme justificatif et pour que vous puissiez repartir des mêmes bases l'an prochain.").'</p>';
+			$h .= '<p>'.s("Le détail de votre comptage (quantités, prix unitaires) reste dans votre tableur. Joignez ce fichier ici : il est conservé avec l'exercice comme justificatif, et vous pourrez repartir des mêmes bases l'an prochain.").'</p>';
 
 			// La feuille de l'an dernier, tant que celle de cette année n'est pas déposée : c'est
 			// d'elle qu'on repart pour recompter les mêmes choses, et sans ce rappel il faudrait
@@ -120,7 +118,7 @@ class InventoryUi {
 
 				$urlPrevious = \structure\StructureUi::urlConnected('/financialYear/inventory:downloadFile', $eStructure).'&id='.$eFinancialYearPrevious['id'];
 
-				$h .= '<p class="mt-1">'.s("Votre feuille de {year} : {link}", [
+				$h .= '<p class="mt-1">'.s("{link}, votre feuille de {year}", [
 					'year' => FinancialYearUi::getYear($eFinancialYearPrevious),
 					'link' => '<a href="'.$urlPrevious.'" data-ajax-download data-waiter>'.encode($eFilePrevious['name']).'</a>',
 				]).'</p>';
@@ -147,11 +145,9 @@ class InventoryUi {
 
 			}
 
-			// Envoi classique et non ajax, comme l'import OFX : binary => TRUE pose l'enctype
-			// multipart, et le fichier part dès qu'il est choisi. Un second bouton « Envoyer »
-			// ferait croire qu'on peut choisir sans envoyer, alors qu'il n'y a rien d'autre à
-			// saisir dans ce formulaire.
-			$h .= $form->openUrl(\structure\StructureUi::urlConnected('/financialYear/inventory:doFile', $eStructure), ['id' => 'account-inventory-file', 'binary' => TRUE, 'method' => 'post']);
+			// Le fichier part dès qu'il est choisi. Un second bouton « Envoyer » ferait croire qu'on
+			// peut choisir sans envoyer, alors qu'il n'y a rien d'autre à saisir dans ce formulaire.
+			$h .= $form->openAjax(\structure\StructureUi::urlConnected('/financialYear/inventory:doFile', $eStructure), ['id' => 'account-inventory-file', 'binary' => TRUE]);
 
 				$h .= $form->hidden('structure', $eStructure['id']);
 				$h .= $form->hidden('id', $eFinancialYear['id']);
@@ -169,7 +165,7 @@ class InventoryUi {
 
 	}
 
-	private function getLine(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \util\FormUi $form, string $accountLabel, array $line): string {
+	private function getLine(\structure\Structure $eStructure, FinancialYear $eFinancialYear, \util\FormUi $form, string $accountLabel, array $line, string $countedLabel): string {
 
 		$urlJournal = \structure\StructureUi::urlJournal($eStructure, $eFinancialYear);
 
@@ -177,8 +173,8 @@ class InventoryUi {
 		// de comptes, donc c'est elle qu'il faut lui donner à écarter.
 		$h = '<tr '.attr('data-inventory-class', $line['eAccount']->notEmpty() ? $line['eAccount']['class'] : $accountLabel).'>';
 
-			$h .= '<td>';
-				$h .= '<a href="'.$urlJournal.'/grand-livre?accountLabel='.$accountLabel.'">'.encode($accountLabel).'</a>';
+			$h .= '<td class="util-list-subject">';
+				$h .= '<a href="'.$urlJournal.'/grand-livre?accountLabel='.urlencode((string)$accountLabel).'">'.encode($accountLabel).'</a>';
 				if($line['description'] !== NULL) {
 					$h .= '<br /><span class="color-muted">'.encode($line['description']).'</span>';
 				}
@@ -187,39 +183,41 @@ class InventoryUi {
 			// Le solde d'aujourd'hui n'est pas une donnée neutre : c'est exactement le montant que
 			// l'enregistrement va annuler, et le voir à côté de ce qu'on saisit est ce qui permet de
 			// se rendre compte qu'on s'est trompé d'un facteur dix.
-			$h .= '<td class="text-end t-highlight">';
+			$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">';
 				$h .= \util\TextUi::money($line['current']);
 			$h .= '</td>';
 
-			$h .= '<td class="text-end">';
-				$h .= '<div class="financial-year-amount" data-wrapper="value['.$accountLabel.']">';
-					$h .= $form->inputGroup(
-						$form->number('value['.$accountLabel.']', $line['value'], [
-							'step' => '0.01',
-							'min' => 0,
-							'class' => 'text-end',
-						]).
-						$form->unit(s("€"))
-					);
+			$field = $form->number('value['.$accountLabel.']', $line['value'], [
+				'step' => '0.01',
+				'min' => 0,
+				'class' => 'text-end',
+			]);
+
+			$h .= '<td class="text-end util-table-stack-field financial-year-retained">';
+				$h .= $this->getCardLabel($form, $countedLabel);
+				$h .= '<div class="financial-year-amount" data-wrapper="value['.encode((string)$accountLabel).']">';
+					$h .= $form->inputGroup($field.$form->unit(s("€")));
 				$h .= '</div>';
 			$h .= '</td>';
 
-			$h .= '<td>';
-				$h .= '<div class="financial-year-inventory-variation" data-wrapper="variationAccountLabel['.$accountLabel.']">';
-					$h .= $form->dynamicField($line['eInventory'], 'variationAccountLabel['.$accountLabel.']', function($d) use ($line) {
-						$d->label = NULL;
-						$d->autocompleteBody = ['classPrefix' => $line['variationClass']];
-						// L'autocomplétion se pré-remplit avec un élément, pas avec un numéro : c'est
-						// lui qui porte le libellé affiché dans le champ.
-						$d->autocompleteDefault = fn() => $line['eAccountVariation'];
-					});
+			$h .= '<td class="util-table-stack-block">';
+				$field = $form->dynamicField($line['eInventory'], 'variationAccountLabel['.$accountLabel.']', function($d) use ($eFinancialYear, $line) {
+					$d->label = NULL;
+					$d->autocompleteBody = $this->getSearchBody($eFinancialYear) + ['classPrefix' => $line['variationClass']];
+					// L'autocomplétion se pré-remplit avec un élément, pas avec un numéro : c'est
+					// lui qui porte le libellé affiché dans le champ.
+					$d->autocompleteDefault = fn() => $line['eAccountVariation'];
+				});
+				$h .= '<div class="financial-year-inventory-variation">';
+					$h .= $this->getCardLabel($form, self::p('variationAccountLabel')->label);
+					$h .= '<div data-wrapper="variationAccountLabel['.encode((string)$accountLabel).']">'.$field.'</div>';
 				$h .= '</div>';
 			$h .= '</td>';
 
 			// Retirer une ligne enregistrée supprime ses écritures avec elle : le compte revient à ce
 			// qu'il portait avant le comptage. Mettre 0 n'aurait pas le même sens — c'est un stock
 			// épuisé, pas un inventaire qu'on n'a jamais fait.
-			$h .= '<td class="text-end">';
+			$h .= '<td class="text-end util-table-stack-action">';
 
 				if($line['eInventory']->notEmpty()) {
 
@@ -261,33 +259,34 @@ class InventoryUi {
 	 * d'un coup demanderait du JavaScript pour une situation qui ne se présente qu'à la première
 	 * année de tenue d'un stock.
 	 */
-	private function getAddLine(\util\FormUi $form): string {
+	private function getAddLine(\util\FormUi $form, FinancialYear $eFinancialYear, string $countedLabel): string {
 
 		$h = '<tr>';
 
-			$h .= '<td>';
-				$h .= '<div data-wrapper="accountLabel">';
-					$h .= $form->dynamicField(new Inventory(), 'accountLabel', function($d) {
-						$d->label = NULL;
-					});
-				$h .= '</div>';
+			$h .= '<td class="util-list-subject">';
+				$field = $form->dynamicField(new Inventory(), 'accountLabel', function($d) use ($eFinancialYear) {
+					$d->label = NULL;
+					$d->autocompleteBody = $this->getSearchBody($eFinancialYear) + $d->autocompleteBody;
+				});
+				$h .= $this->getCardLabel($form, self::p('accountLabel')->label);
+				$h .= '<div data-wrapper="accountLabel">'.$field.'</div>';
 			$h .= '</td>';
 
 			// Un compte qu'on ajoute n'a rien porté : son solde est zéro. Écrit par le JS en même
 			// temps que la contrepartie, et pas avant : tant qu'aucun compte n'est choisi, un
 			// « 0,00 € » posé d'avance se lirait comme le solde d'un compte qui n'existe pas.
-			$h .= '<td class="text-end t-highlight" data-inventory-balance '.attr('data-balance', \util\TextUi::money(0)).'></td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" data-inventory-balance '.attr('data-balance', \util\TextUi::money(0)).'></td>';
 
-			$h .= '<td class="text-end">';
+			$field = $form->number('newValue', NULL, [
+				'step' => '0.01',
+				'min' => 0,
+				'class' => 'text-end',
+			]);
+
+			$h .= '<td class="text-end util-table-stack-field financial-year-retained">';
+				$h .= $this->getCardLabel($form, $countedLabel);
 				$h .= '<div class="financial-year-amount" data-wrapper="newValue">';
-					$h .= $form->inputGroup(
-						$form->number('newValue', NULL, [
-							'step' => '0.01',
-							'min' => 0,
-							'class' => 'text-end',
-						]).
-						$form->unit(s("€"))
-					);
+					$h .= $form->inputGroup($field.$form->unit(s("€")));
 				$h .= '</div>';
 			$h .= '</td>';
 
@@ -295,7 +294,7 @@ class InventoryUi {
 			// famille de contrepartie se déduit de son numéro, et elle ne peut donc pas être connue
 			// au rendu. La notation [new] évite de heurter le tableau variationAccountLabel[<compte>]
 			// des lignes du dessus, qui est une autre clé de $_POST.
-			$h .= '<td data-inventory-variation '.attrs([
+			$h .= '<td class="util-table-stack-block" data-inventory-variation '.attrs([
 				'data-purchased-classes' => join(',', InventoryLib::PURCHASED_STOCK_CLASSES),
 				'data-produced-classes' => join(',', InventoryLib::PRODUCED_STOCK_CLASSES),
 				'data-variation-supplies' => \account\AccountSetting::STOCK_VARIATION_SUPPLIES_CLASS,
@@ -305,9 +304,10 @@ class InventoryUi {
 				// Masqué tant qu'aucun compte de stock n'est choisi : sans compte, la famille de
 				// contrepartie est inconnue, le champ n'est donc filtré par rien et accepterait
 				// n'importe quel compte du plan. Le JS le révèle au moment du choix.
-				$h .= '<div class="financial-year-inventory-variation hide" data-wrapper="variationAccountLabel[new]">';
-					$h .= $form->dynamicField(new Inventory(), 'variationAccountLabel[new]', function($d) {
+				$h .= '<div class="financial-year-inventory-variation hide">';
+					$field = $form->dynamicField(new Inventory(), 'variationAccountLabel[new]', function($d) use ($eFinancialYear) {
 						$d->label = NULL;
+						$d->autocompleteBody = $this->getSearchBody($eFinancialYear);
 						$d->placeholder = s("Choisissez d'abord un compte");
 						// Les trois phrases voyagent en attribut plutôt que dans le JS : un texte
 						// affiché appartient au PHP, qui seul sait le traduire. Trois phrases
@@ -317,6 +317,8 @@ class InventoryUi {
 						$d->attributes['data-inventory-placeholder-supplies'] = s("{value} par défaut", \account\AccountSetting::STOCK_VARIATION_SUPPLIES_CLASS);
 						$d->attributes['data-inventory-placeholder-products'] = s("{value} par défaut", \account\AccountSetting::STOCK_VARIATION_PRODUCTS_CLASS);
 					});
+					$h .= $this->getCardLabel($form, self::p('variationAccountLabel')->label);
+					$h .= '<div data-wrapper="variationAccountLabel[new]">'.$field.'</div>';
 				$h .= '</div>';
 			$h .= '</td>';
 
@@ -326,6 +328,11 @@ class InventoryUi {
 
 		return $h;
 
+	}
+
+	/** Les comptes cherchés sont ceux de l'exercice inventorié : l'exercice affiché peut être un livre, qui n'a aucun compte de stock. */
+	private function getSearchBody(FinancialYear $eFinancialYear): array {
+		return ['date' => $eFinancialYear['startDate']];
 	}
 
 	/**
@@ -339,39 +346,42 @@ class InventoryUi {
 	 * Tout le markup vient du PHP et non du JavaScript, qui ne fait que substituer le numéro de
 	 * compte et poser deux libellés en texte.
 	 */
-	private function getRowTemplate(\util\FormUi $form): string {
+	private function getRowTemplate(\util\FormUi $form, string $countedLabel): string {
 
 		$h = '<template id="account-inventory-template">';
 
 			$h .= '<tr data-inventory-row="__account__" data-inventory-class="__class__">';
 
-				$h .= '<td>';
+				$h .= '<td class="util-list-subject">';
 					$h .= '<span>__account__</span>';
 					$h .= '<br /><span class="color-muted" data-inventory-description></span>';
 				$h .= '</td>';
 
 				// Un compte qu'on ajoute n'a rien porté : il n'y a rien à annuler.
-				$h .= '<td class="text-end t-highlight">'.\util\TextUi::money(0).'</td>';
+				$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money(0).'</td>';
 
-				$h .= '<td class="text-end">';
+				$field = $form->number('value[__account__]', NULL, [
+					// Un identifiant par compte : le gabarit sert à chaque ligne ajoutée, et le libellé ouvre le champ de la sienne
+					'id' => 'inventory-value-__account__',
+					'step' => '0.01',
+					'min' => 0,
+					'class' => 'text-end',
+				]);
+
+				$h .= '<td class="text-end util-table-stack-field financial-year-retained">';
+					$h .= $this->getCardLabel($form, $countedLabel);
 					$h .= '<div class="financial-year-amount" data-wrapper="value[__account__]">';
-						$h .= $form->inputGroup(
-							$form->number('value[__account__]', NULL, [
-								'step' => '0.01',
-								'min' => 0,
-								'class' => 'text-end',
-							]).
-							$form->unit(s("€"))
-						);
+						$h .= $form->inputGroup($field.$form->unit(s("€")));
 					$h .= '</div>';
 				$h .= '</td>';
 
-				$h .= '<td data-wrapper="variationAccountLabel[__account__]">';
+				$h .= '<td class="util-table-stack-block" data-wrapper="variationAccountLabel[__account__]">';
+					$h .= '<span class="util-table-stack-card-only color-muted">'.self::p('variationAccountLabel')->label.' </span>';
 					$h .= '<span data-inventory-variation-label></span>';
 					$h .= $form->hidden('variationAccountLabel[__account__]', '');
 				$h .= '</td>';
 
-				$h .= '<td class="text-end">';
+				$h .= '<td class="text-end util-table-stack-action">';
 					$h .= '<a class="btn btn-only-icon btn-outline-primary" onclick="FinancialYearInventory.removeRow(this)">'.\Asset::icon('x-lg').'</a>';
 				$h .= '</td>';
 
@@ -380,6 +390,16 @@ class InventoryUi {
 		$h .= '</template>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Le libellé d'un champ dans la carte du téléphone, où la tête du tableau ne le nomme plus. Il se pose hors du
+	 * `data-wrapper` : un refus s'écrit dans le libellé qui ouvre le sien, et celui-ci ne se voit pas au bureau.
+	 */
+	private function getCardLabel(\util\FormUi $form, string $label): string {
+
+		return '<label for="'.$form->getLastFieldId().'" class="form-control-label util-table-stack-card-only font-sm">'.$label.'</label>';
 
 	}
 

@@ -572,13 +572,23 @@ class LedgerGapLib {
 			'eFinancialYearPrevious' => $eFinancialYearPrevious,
 			'origins' => $origins,
 			'contributionClass' => $contributionClass,
-			// La TVA d'une vente est due à la date de la vente (CGI art. 269), la redevabilité se lit donc avant l'ouverture
-			'hasVatSale' => \structure\ConfigurationLib::getHasVatByDate($eStructure, date('Y-m-d', strtotime($eFinancialYear['startDate'].' - 1 day'))),
+			'hasVatSale' => self::hasVatSale($eFinancialYear),
 			'hasVat' => \structure\ConfigurationLib::getHasVatByDate($eStructure, $date),
 			// Le formulaire de la déclaration qui préremplit la TVA d'une vente omise sur sa ligne des insuffisances
 			// (`vat\VatLib::getCashLedgerSaleTax()`)
 			'vatCerfa' => \vat\DeclarationLib::getCerfa($eFinancialYear),
 		];
+
+	}
+
+	/**
+	 * La structure était-elle redevable quand les ventes omises avant `$eFinancialYear` ont eu lieu ? La TVA d'une vente
+	 * est due à la date de la vente (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2), la
+	 * redevabilité se lit donc avant l'ouverture.
+	 */
+	public static function hasVatSale(\financialYear\FinancialYear $eFinancialYear): bool {
+
+		return \structure\ConfigurationLib::getHasVatByDate(\structure\Structure::getConnected(), date('Y-m-d', strtotime($eFinancialYear['startDate'].' - 1 day')));
 
 	}
 
@@ -646,9 +656,9 @@ class LedgerGapLib {
 	/**
 	 * Les lignes préremplies de l'écriture de correction : le compte du cahier, puis sa contrepartie selon l'origine. Pour
 	 * une structure redevable à la date de la vente, la ligne d'une vente omise porte la règle de la TVA collectée et
-	 * aucun taux, que la structure saisit et que le formulaire montre à 0 en attendant : rien dans le cahier ne le donne,
-	 * et la TVA est celle de la vente (CGI art. 269). Un apport à une société prend le compte de l'associé quand
-	 * elle n'en a qu'un, la structure le choisit sinon.
+	 * aucun taux, que la structure saisit dans un champ vide (`Operation::vatRate.empty`) : rien dans le cahier ne le
+	 * donne, et la TVA est celle de la vente (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2).
+	 * Un apport à une société prend le compte de l'associé quand elle n'en a qu'un, la structure le choisit sinon.
 	 */
 	public static function getCorrectionOperations(array $correction, ?string $origin): \Collection {
 
@@ -672,6 +682,7 @@ class LedgerGapLib {
 				'thirdParty' => new \thirdParty\ThirdParty(),
 				'document' => NULL,
 				'vatRate' => $vatRate,
+				'vatRateToEnter' => ($vatRate === NULL),
 				'vatAmount' => ($vatRate === NULL) ? NULL : 0.0,
 				// Le taux à saisir est celui d'une vente, dont la TVA est collectée
 				'vatRule' => ($vatRate === NULL) ? \journal\Operation::VAT_STD_COLLECTED : NULL,

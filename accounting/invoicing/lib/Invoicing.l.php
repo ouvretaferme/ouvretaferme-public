@@ -27,7 +27,8 @@ Class InvoicingLib extends InvoicingCrud {
 
 		return (
 			\company\CompanySetting::isInvoicingActive($eStructure) and
-			$eStructure->canManageAccounting() and
+			PlatformLib::exists() and
+			$eStructure->canManage() and
 			$eStructure->conf(\structure\Feature::class)['hasPdp'] === FALSE
 		);
 
@@ -50,11 +51,147 @@ Class InvoicingLib extends InvoicingCrud {
 
 	}
 
+	/**
+	 * Le motif de doublon du statut courant et la première occurrence de la facture, lus à la demande
+	 * (`Invoicing::isDuplicateRejected()`) : une liste ne fait ces lectures que pour les factures qu'un rejet ou un refus
+	 * a arrêtées. La première occurrence est une autre facture de la structure, dans le même sens, du même vendeur
+	 * (BT-30), du même numéro (BT-1) et de la même année (BT-2), transmise et ni refusée, ni rejetée, ni annulée. Sans
+	 * elle, rien ne prouve que le doublon laisse une facture suivre son cycle (XP Z12-014 annexe A V1.5, § 3.2.1.4).
+	 *
+	 * @return \Closure(): array{reason: bool, eInvoicingFirst: Invoicing}
+	 */
+	public static function delegateDuplicate(Invoicing $eInvoicing): \Closure {
+
+		$duplicate = NULL;
+
+		return function() use($eInvoicing, &$duplicate): array {
+
+			if($duplicate !== NULL) {
+				return $duplicate;
+			}
+
+			$eInvoicing->expects(['direction', 'number', 'date', 'seller', 'pdpStatus']);
+
+			// Le motif de l'événement qui porte le dernier statut : un statut de même code créé après un statut terminal ne compte pas
+			$cEvent = new EventModel()
+				->select(['statusCode', 'reason', 'createdAt', 'partnerId'])
+				->whereInvoicing($eInvoicing)
+				->whereStatusCode('IN', InvoicingSetting::ALL_STATUSES)
+				->sort(['createdAt' => SORT_DESC, 'partnerId' => SORT_DESC])
+				->getCollection();
+
+			$eEvent = Event::getByStatus($cEvent, $eInvoicing['pdpStatus']);
+			$reason = $eEvent->empty() ? NULL : $eEvent['reason'];
+
+			$isDuplicate = Event::isDuplicate($eInvoicing['pdpStatus'], $reason);
+
+			if($isDuplicate and $eInvoicing['number'] !== NULL and $eInvoicing['date'] !== NULL) {
+
+				$year = substr($eInvoicing['date'], 0, 4);
+
+				$eInvoicingFirst = new InvoicingModel()
+					->select(['id', 'number'])
+					->whereId('!=', $eInvoicing['id'])
+					->whereDirection($eInvoicing['direction'])
+					->whereSeller($eInvoicing['seller']->empty() ? NULL : $eInvoicing['seller'])
+					->whereNumber($eInvoicing['number'])
+					->whereDate('BETWEEN', [$year.'-01-01', $year.'-12-31'])
+					// Une facture sans statut n'a rien rendu de la plateforme, et NOT IN l'écarte aussi
+					->wherePdpStatus('NOT IN', InvoicingSetting::DEAD_STATUSES)
+					->sort(['id' => SORT_ASC])
+					->get();
+
+			} else {
+				$eInvoicingFirst = new Invoicing();
+			}
+
+			$duplicate = [
+				'reason' => $isDuplicate,
+				'eInvoicingFirst' => $eInvoicingFirst,
+			];
+
+			return $duplicate;
+
+		};
+
+	}
+
+	/**
+	 * Les autres factures émises de la structure qui portent le numéro de `$eInvoicing`. Un numéro unique est une mention
+	 * obligatoire de la facture (CGI, ann. II, art. 242 nonies A, I, 7°), qui interdit deux factures émises la même année
+	 * sous le même numéro (BOI-TVA-DECLA-30-20-20-10 § 90) : le doublon se lit sur les fiches de l'année civile de la date
+	 * de facture, avec ou sans rejet de la plateforme. Une fiche rejetée ou annulée reste comparée : aucun texte ne dit
+	 * qu'un rejet libère le numéro, et la seconde occurrence rejetée par le contrôle d'unicité de la plateforme est le
+	 * doublon même. Une facture reçue n'est jamais comparée, deux fournisseurs ayant chacun leur séquence, ni une facture
+	 * sans date, dont le contenu n'est pas encore arrivé (`Invoicing::acceptSynchronize()`).
+	 */
+	public static function getSameNumber(Invoicing $eInvoicing): \Collection {
+
+		$eInvoicing->expects(['direction', 'number', 'date']);
+
+		if(
+			$eInvoicing['direction'] !== Invoicing::OUT or
+			$eInvoicing['number'] === NULL or
+			$eInvoicing['date'] === NULL
+		) {
+			return new \Collection();
+		}
+
+		$year = substr($eInvoicing['date'], 0, 4);
+
+		return Invoicing::model()
+			->select(['id', 'number', 'date'])
+			->whereId('!=', $eInvoicing['id'])
+			->whereDirection(Invoicing::OUT)
+			->whereNumber($eInvoicing['number'])
+			->whereDate('BETWEEN', [$year.'-01-01', $year.'-12-31'])
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+	}
+
+	/**
+	 * La facture est-elle la première à porter son numéro dans l'année : aucune autre facture émise du même numéro
+	 * (`getSameNumber()`) n'est datée avant elle, ni du même jour avec un identifiant plus petit. Une facture pas encore
+	 * créée, sans identifiant, vient après celles du même jour. Une facture reçue est toujours la première.
+	 */
+	public static function isNumberFirst(Invoicing $eInvoicing): bool {
+
+		$eInvoicing->expects(['id', 'date']);
+
+		return self::getSameNumber($eInvoicing)->contains(fn($eInvoicingSameNumber) => (
+			$eInvoicingSameNumber['date'] < $eInvoicing['date'] or
+			(
+				$eInvoicingSameNumber['date'] === $eInvoicing['date'] and
+				($eInvoicing['id'] === NULL or $eInvoicingSameNumber['id'] < $eInvoicing['id'])
+			)
+		)) === FALSE;
+
+	}
+
 	public static function create(Invoicing $e): void {
+
+		$e->add(['invoice' => new \selling\Invoice()]);
+
+		$ids = self::getIdsByInvoice($e['invoice']);
 
 		Invoicing::model()->beginTransaction();
 
-			parent::create($e);
+			self::lockInvoice($e, $ids);
+
+			try {
+
+				parent::create($e);
+
+			} catch(\DuplicateException $exception) {
+
+				// Rien n'est écrit : l'appelant qui reprend la facture déjà enregistrée le fait hors de cette transaction,
+				// que personne ne validerait
+				Invoicing::model()->commit();
+
+				throw $exception;
+
+			}
 
 			self::afterCreate($e);
 
@@ -62,43 +199,315 @@ Class InvoicingLib extends InvoicingCrud {
 
 	}
 
+	/**
+	 * Une vente désigne une seule facture électronique (`selling\Invoice.invoicing`), qui a ensemble sa pièce à l'engagement,
+	 * ses règlements et ses rapprochements : l'import cherche la pièce sur la facture électronique du règlement, et écrirait
+	 * sans elle le produit une seconde fois. Une seconde arrive quand la plateforme rend deux factures du même numéro
+	 * (`\pdp\SuperpdpBuilderLib::findInvoice()`), ou quand un envoi part alors que la synchronisation vient d'en lier une.
+	 *
+	 * Celle qui ne prend pas la vente (`takeAccountingHash()`) est seulement enregistrée. Elle la prend plus tard si celle
+	 * qui l'a gardée est rejetée (`replaceDead()`). Le contenu d'une facture électronique, lui, ne change pas la désignation
+	 * quand il arrive.
+	 *
+	 * Une ligne validée du cahier garde sa facture électronique d'origine, et l'import la lit sur la facture de vente
+	 * (`\preaccounting\FecCashLib`). L'appelant tient les verrous (`lockInvoice()`).
+	 */
 	public static function afterCreate(Invoicing $e): void {
 
 		if($e['invoice']->empty()) {
 			return;
 		}
 
-		$eInvoice = \selling\InvoiceLib::getById($e['invoice']['id']);
+		Invoicing::model()->beginTransaction();
 
-		// La facture déjà écrite à l'engagement donne sa pièce à la facture électronique qui la transmet : l'import lit
-		// la facture électronique à la place de la facture (`preaccounting\InvoiceLib::filterForExport()`), et ne doit pas
-		// l'écrire une seconde fois. La condition se pose dans l'écriture, qui ne remplace jamais une pièce déjà posée,
-		// sur une facture électronique que la plateforme renvoie en double (`updateAfterDuplicate()`) comme sur une neuve
-		if($eInvoice['accountingHash'] !== NULL) {
+			$eInvoiceLocked = self::getInvoiceForUpdate($e);
+
+			if(self::takeAccountingHash($e, $eInvoiceLocked)) {
+
+				$eInvoice = \selling\InvoiceLib::getById($e['invoice']['id']);
+
+				\selling\InvoiceLib::associateInvoicing($e);
+				\payment\PaymentTransactionLib::associateInvoicing($e);
+
+				// Les règlements de la facture viennent de basculer sur la facture électronique : sans ce recalcul
+				// elle resterait à payer, et se verrait proposer un second règlement au rapprochement bancaire
+				\payment\PaymentTransactionLib::recalculate($e);
+
+				if(\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting']) {
+					\bank\ReconciliationLib::associateInvoicing($e);
+					\financialYear\AccrualLib::associateInvoicing($eInvoiceLocked['invoicing'], $e);
+					\preaccounting\SuggestionLib::resetByInvoice($eInvoice);
+				}
+
+				// On bloque les modifications de paiement sur les acomptes
+				if($eInvoice['profile'] === \selling\Invoice::DEPOSIT) {
+					\payment\PaymentTransactionLib::closeAll($e);
+				}
+
+			}
+
+		Invoicing::model()->commit();
+
+	}
+
+	/**
+	 * Les factures électroniques d'une vente, que `lockInvoice()` verrouille. À lire avant d'ouvrir la transaction : une
+	 * lecture simple y ouvrirait l'instantané, et ce qu'un autre geste valide pendant l'attente du verrou ne s'y verrait pas.
+	 */
+	public static function getIdsByInvoice(\selling\Invoice $eInvoice): array {
+
+		if($eInvoice->empty()) {
+			return [];
+		}
+
+		return Invoicing::model()
+			->whereInvoice($eInvoice)
+			->getColumn('id');
+
+	}
+
+	/**
+	 * Verrouille les factures électroniques d'une vente, dans l'ordre de leurs id, puis la facture de vente : une seconde qui
+	 * arrive et une première rejetée au même moment passent l'une après l'autre. C'est l'ordre d'un règlement
+	 * (`\payment\PaymentLib::create()`), qui tient la facture électronique avant de recalculer la vente : dans l'ordre
+	 * inverse, un statut reçu pendant qu'un règlement est enregistré les bloquerait l'un l'autre.
+	 *
+	 * @param array $ids `getIdsByInvoice()`
+	 */
+	public static function lockInvoice(Invoicing $e, array $ids): void {
+
+		$e->expects(['invoice']);
+
+		if($ids !== []) {
 
 			Invoicing::model()
-				->whereId($e['id'])
-				->whereAccountingHash(NULL)
-				->update(['accountingHash' => $eInvoice['accountingHash']]);
+				->select('id')
+				->whereId('IN', $ids)
+				->sort(['id' => SORT_ASC])
+				->option('for-update')
+				->getCollection();
 
 		}
 
-		\selling\InvoiceLib::associateInvoicing($e);
-		\payment\PaymentTransactionLib::associateInvoicing($e);
-
-		// Les règlements de la facture viennent de basculer sur la facture électronique : sans ce recalcul
-		// elle resterait à payer, et se verrait proposer un second règlement au rapprochement bancaire
-		\payment\PaymentTransactionLib::recalculate($e);
-
-		if(\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting']) {
-			\bank\ReconciliationLib::associateInvoicing($e);
-			\preaccounting\SuggestionLib::resetByInvoice($eInvoice);
+		if($e['invoice']->notEmpty()) {
+			self::getInvoiceForUpdate($e);
 		}
 
-		// On bloque les modifications de paiement sur les acomptes
-		if($eInvoice['profile'] === \selling\Invoice::DEPOSIT) {
-			\payment\PaymentTransactionLib::closeAll($e);
+	}
+
+	/** La facture de vente sous son verrou, avec ce qui dit laquelle de ses factures électroniques a sa pièce. */
+	private static function getInvoiceForUpdate(Invoicing $e): \selling\Invoice {
+
+		return \selling\Invoice::model()
+			->select(['id', 'structure', 'invoicing', 'accountingHash'])
+			->whereId($e['invoice'])
+			->getForUpdate();
+
+	}
+
+	/**
+	 * Donne à cette facture électronique la pièce de sa vente déjà écrite à l'engagement : l'import lit la facture
+	 * électronique à la place de la facture (`preaccounting\InvoiceLib::filterForExport()`), et ne doit pas l'écrire une
+	 * seconde fois.
+	 *
+	 * Quand la vente désigne déjà une autre facture électronique, l'état de celle-ci décide :
+	 * - Vivante, avec la pièce ou avec son contenu (sa date) : elle garde la vente, qu'elle peut faire entrer en comptabilité.
+	 * - Vivante, sans pièce ni contenu : elle laisse la vente, sauf à une facture arrivée déjà rejetée.
+	 * - Morte, avec ou sans contenu : elle rend sa pièce, une empreinte n'étant portée que par une facture électronique. La
+	 *   facture de vente la reçoit aussi, si l'import n'avait écrit que sur la facture électronique : la nouvelle n'a pas
+	 *   encore de contenu, et la vente doit se lire comme importée en l'attendant.
+	 *
+	 * Celle que la vente désigne est tenue par `lockInvoice()`, sauf si une autre a pris la vente entre la lecture des
+	 * identifiants et le verrou. Elle est alors verrouillée ici, après la vente : au pire MySQL défait toute la transaction,
+	 * et le passage suivant de la synchronisation la reprend.
+	 *
+	 * @param \selling\Invoice $eInvoice La facture de vente relue par `getInvoiceForUpdate()`
+	 * @return bool FALSE quand l'autre facture électronique garde la vente
+	 */
+	private static function takeAccountingHash(Invoicing $e, \selling\Invoice $eInvoice): bool {
+
+		$hash = $eInvoice['accountingHash'];
+
+		$eInvoicingBefore = ($eInvoice['invoicing']->empty() or $eInvoice['invoicing']->is($e)) ?
+			new Invoicing() :
+			Invoicing::model()
+				->select(['id', 'date', 'pdpStatus', 'accountingHash'])
+				->whereId($eInvoice['invoicing'])
+				->getForUpdate();
+
+		if($eInvoicingBefore->notEmpty()) {
+
+			$hash = $eInvoicingBefore['accountingHash'] ?? $hash;
+
+			if($eInvoicingBefore->isDead() === FALSE and ($hash !== NULL or $eInvoicingBefore['date'] !== NULL)) {
+
+				if($hash !== NULL) {
+					self::createAccountingHash($eInvoicingBefore, $hash);
+				}
+
+				return FALSE;
+
+			}
+
+			// Une facture qui a déjà sa propre pièce ne prend pas celle d'une autre, qui ne serait alors plus portée par aucune
+			$isAccepted = self::whereAlive(Invoicing::model())
+				->select('id')
+				->whereId($e)
+				->whereAccountingHash(NULL, if: $eInvoicingBefore['accountingHash'] !== NULL)
+				->getForUpdate()
+				->notEmpty();
+
+			if($isAccepted === FALSE) {
+				return FALSE;
+			}
+
+			if($eInvoicingBefore['accountingHash'] !== NULL) {
+
+				Invoicing::model()->update($eInvoicingBefore, ['accountingHash' => NULL]);
+
+				if($eInvoice['accountingHash'] === NULL) {
+					\selling\InvoiceLib::updateAccountingHash($eInvoice, $hash);
+				}
+
+			}
+
 		}
+
+		if($hash !== NULL) {
+			self::createAccountingHash($e, $hash);
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * La condition se pose dans l'écriture, qui ne remplace jamais une pièce déjà posée, sur une facture électronique que la
+	 * plateforme renvoie en double (`updateAfterDuplicate()`) comme sur une neuve.
+	 */
+	private static function createAccountingHash(Invoicing $e, string $hash): void {
+
+		Invoicing::model()
+			->whereId($e['id'])
+			->whereAccountingHash(NULL)
+			->update(['accountingHash' => $hash]);
+
+	}
+
+	/**
+	 * Une facture électronique vient de recevoir un statut. Si sa vente en désigne une rejetée ou refusée, et qu'une autre
+	 * est vivante, la plus récente vivante prend la pièce, les règlements et les rapprochements, ensemble (`afterCreate()`).
+	 * Sans autre vivante, la rejetée les garde.
+	 *
+	 * L'état jugé est celui de la facture que la vente désigne, pas de celle qui reçoit le statut : irrecevable (fr:501), une
+	 * facture peut être transmise à nouveau et revivre, après que la désignée a été rejetée sans remplaçante.
+	 *
+	 * L'appelant écrit le statut dans la même transaction, ouverte par `lockInvoice()` : une facture électronique créée
+	 * pendant l'attente du verrou est lue.
+	 *
+	 * @return Invoicing Celle qui prend la vente, vide si aucune
+	 */
+	public static function replaceDead(Invoicing $e): Invoicing {
+
+		$e->expects(['invoice']);
+
+		if($e['invoice']->empty()) {
+			return new Invoicing();
+		}
+
+		$cInvoicing = Invoicing::model()
+			->select(['id', 'pdpStatus'])
+			->whereInvoice($e['invoice'])
+			->sort(['id' => SORT_DESC])
+			->getCollection();
+
+		$eInvoicingAlive = $cInvoicing->find(fn(Invoicing $eInvoicing) => $eInvoicing->isDead() === FALSE, limit: 1, default: new Invoicing());
+
+		if(
+			$cInvoicing->count() < 2 or
+			$eInvoicingAlive->empty()
+		) {
+			return new Invoicing();
+		}
+
+		Invoicing::model()->beginTransaction();
+
+			$eInvoice = self::getInvoiceForUpdate($e);
+			$isDesignatedDead = $cInvoicing->contains(fn(Invoicing $eInvoicing) => $eInvoicing->is($eInvoice['invoicing']) and $eInvoicing->isDead());
+
+			if($isDesignatedDead) {
+
+				$eInvoicingAlive = self::getById($eInvoicingAlive['id']);
+
+				self::afterCreate($eInvoicingAlive);
+
+				if(\structure\Structure::getConnected()->conf(\structure\Feature::class)['hasAccounting']) {
+					\preaccounting\SuggestionLib::calculateForElement(\structure\Structure::getConnected(), self::getById($eInvoicingAlive['id']));
+				}
+
+			}
+
+		Invoicing::model()->commit();
+
+		return $isDesignatedDead ? $eInvoicingAlive : new Invoicing();
+
+	}
+
+	/**
+	 * Les factures électroniques sans pièce dont la vente entre en comptabilité par une autre : une autre de la même vente a
+	 * la pièce, ou la vente en désigne une autre encore vivante (`afterCreate()`). Deux factures électroniques qui ont
+	 * chacune leur pièce ne se remplacent pas.
+	 *
+	 * Une vente désigne parfois une rejetée alors qu'une autre vit : `afterCreate()` donnait la vente à la dernière arrivée,
+	 * même rejetée. L'autre reste à importer, et prend la vente au prochain statut reçu (`replaceDead()`).
+	 */
+	public static function getReplacedIds(): array {
+
+		// Lues à part : citée dans la suivante, MySQL rejouerait cette lecture de toute la table pour chaque facture
+		$cInvoiceSeveral = Invoicing::model()
+			->select('invoice')
+			->whereInvoice('!=', NULL)
+			->group('invoice')
+			->having('COUNT(*) > 1')
+			->getColumn('invoice');
+
+		if($cInvoiceSeveral->empty()) {
+			return [];
+		}
+
+		$ccInvoicing = Invoicing::model()
+			->select(['id', 'invoice', 'pdpStatus', 'accountingHash'])
+			->whereInvoice('IN', $cInvoiceSeveral)
+			->getCollection(index: ['invoice', 'id']);
+
+		$cInvoice = \selling\Invoice::model()
+			->select(['id', 'invoicing'])
+			->whereStructure(\structure\Structure::getConnected())
+			->whereId('IN', $cInvoiceSeveral)
+			->getCollection(index: 'id');
+
+		$ids = [];
+
+		foreach($cInvoice as $invoiceId => $eInvoice) {
+
+			$cInvoicing = $ccInvoicing[$invoiceId];
+			$isWritten = $cInvoicing->contains(fn($eInvoicing) => $eInvoicing['accountingHash'] !== NULL);
+			$isDesignatedAlive = $cInvoicing->contains(fn($eInvoicing) => $eInvoicing->is($eInvoice['invoicing']) and $eInvoicing->isDead() === FALSE);
+
+			foreach($cInvoicing as $eInvoicing) {
+
+				if(
+					$eInvoicing['accountingHash'] === NULL and
+					($isWritten or ($isDesignatedAlive and $eInvoicing->is($eInvoice['invoicing']) === FALSE))
+				) {
+					$ids[] = $eInvoicing['id'];
+				}
+
+			}
+
+		}
+
+		return $ids;
 
 	}
 
@@ -339,9 +748,19 @@ Class InvoicingLib extends InvoicingCrud {
 			self::applyState(Invoicing::model(), $search->get('state'));
 		}
 
+		// Le règlement vit dans la base commune et la facture dans celle de la structure : deux requêtes
+		$paidIds = ($search->get('paidAt') === NULL) ? [] : \payment\Payment::model()
+			->whereStructure(\structure\Structure::getConnected())
+			->whereSource(\payment\Payment::INVOICING)
+			->whereStatus(\payment\Payment::PAID)
+			->wherePaidAt('LIKE', $search->get('paidAt').'%')
+			->getColumn('invoicing')
+			->getIds();
+
 		$cInvoicing = Invoicing::model()
 			->select(Invoicing::getSelection())
 			->whereVisible(TRUE)
+			->whereId('IN', $paidIds, if: $search->get('paidAt') !== NULL)
 			// L'adresse est choisie dans une liste, jamais saisie : la comparaison est ancrée à droite
 			// du scheme, sans quoi un SIREN nu ramènerait les établissements qui le portent en tête
 			// de leur SIRET.
@@ -435,7 +854,8 @@ Class InvoicingLib extends InvoicingCrud {
 	 * (BT-113) et le compte comme réglé ; une facture arrivée réglée (`isPrepaid()`), dont ce qu'elle déclare
 	 * réglé fait foi et se retire de son net, ou, au net nul, à qui il ne reste que son reste dû, nul ou
 	 * négatif ; toute autre, qui attend son net. Hors du deuxième cas, le plus grand des deux règlements
-	 * connus se retire.
+	 * connus se retire. Un document qui se règle en négatif, aux totaux négatifs ou avoir d'une vente, se lit
+	 * dans ce sens (`Invoicing::getSettlementAmount()`).
 	 *
 	 * Il rend une chaîne et non un `\Sql` parce qu'il n'est qu'un morceau d'expression : l'appelant le
 	 * compose dans la sienne (`SUM(GREATEST(0, …))` de `getFigures()`), qui seule devient un `\Sql`.
@@ -448,15 +868,46 @@ Class InvoicingLib extends InvoicingCrud {
 		$paymentAmount = 'COALESCE('.$prefix.'paymentAmount, 0)';
 		$pdpPaymentAmount = 'COALESCE('.$prefix.'pdpPaymentAmount, 0)';
 		$deposit = 'COALESCE('.$prefix.'paymentDepositAmount, 0)';
+		$creditNoteSold = $prefix.'type IN ('.implode(', ', InvoicingSetting::CREDIT_NOTE_TYPE_CODES).') AND '.self::getDirectionCondition(Invoicing::OUT, $alias);
 
 		return 'CASE'.
 			' WHEN '.$prefix.'direction = '.$in.' AND '.$prefix.'amountDueForPayment > 0'.
 				' THEN '.$prefix.'amountDueForPayment + '.$deposit.' - GREATEST('.$paymentAmount.' + '.$deposit.', '.$pdpPaymentAmount.')'.
+			' WHEN '.$prefix.'netPriceIncludingVat < 0 AND '.$prefix.'priceIncludingVat < 0'.
+				' THEN LEAST('.$paymentAmount.', '.$pdpPaymentAmount.') - '.$prefix.'netPriceIncludingVat'.
+			' WHEN '.$prefix.'netPriceIncludingVat < 0 AND '.$creditNoteSold.' AND '.$prefix.'amountDueForPayment <= 0'.
+				' THEN ABS('.$prefix.'netPriceIncludingVat) - ABS(COALESCE('.$prefix.'paymentDepositAmount, '.$prefix.'netPriceIncludingVat))'.
+			' WHEN '.$prefix.'netPriceIncludingVat < 0 AND '.$creditNoteSold.
+				' THEN ABS('.$prefix.'netPriceIncludingVat) - GREATEST(ABS('.$paymentAmount.'), ABS('.$pdpPaymentAmount.'))'.
 			' WHEN '.$prefix.'amountDueForPayment <= 0 AND '.$prefix.'priceIncludingVat > 0 AND ROUND('.$prefix.'netPriceIncludingVat, 2) = 0'.
 				' THEN '.$prefix.'amountDueForPayment'.
 			' WHEN '.$prefix.'amountDueForPayment <= 0 AND '.$prefix.'priceIncludingVat > 0'.
 				' THEN '.$prefix.'netPriceIncludingVat - COALESCE('.$prefix.'paymentDepositAmount, '.$prefix.'netPriceIncludingVat)'.
 			' ELSE '.$prefix.'netPriceIncludingVat - GREATEST('.$paymentAmount.', '.$pdpPaymentAmount.')'.
+		' END';
+
+	}
+
+	/**
+	 * Le pendant SQL de `Invoicing::getRequiredAmount()`, ce que les règlements saisis dans Ouvretaferme doivent
+	 * atteindre, sur ses trois cas : une facture reçue avec un reste dû (BT-115), soldée par ce reste ; une facture
+	 * arrivée réglée au net nul, à qui il reste son reste dû augmenté de ce qu'elle déclare réglé (BT-113), ou de
+	 * son net sans BT-113 ; toute autre, son net. `testRequiredSqlMatchesElement()` (`InvoicingDepositPayment`)
+	 * les tient d'accord.
+	 *
+	 * Une chaîne et non un `\Sql`, pour la même raison que `getRemainingAmountSql()`.
+	 */
+	public static function getRequiredAmountSql(string $alias = ''): string {
+
+		$prefix = ($alias === '') ? '' : $alias.'.';
+		$in = Invoicing::model()->format(Invoicing::IN);
+
+		return 'CASE'.
+			' WHEN '.$prefix.'direction = '.$in.' AND ROUND('.$prefix.'amountDueForPayment, 2) > 0'.
+				' THEN '.$prefix.'amountDueForPayment'.
+			' WHEN ROUND('.$prefix.'amountDueForPayment, 2) <= 0 AND ROUND('.$prefix.'priceIncludingVat, 2) > 0 AND ROUND('.$prefix.'netPriceIncludingVat, 2) = 0'.
+				' THEN '.$prefix.'amountDueForPayment + COALESCE('.$prefix.'paymentDepositAmount, '.$prefix.'netPriceIncludingVat)'.
+			' ELSE '.$prefix.'netPriceIncludingVat'.
 		' END';
 
 	}
@@ -820,7 +1271,7 @@ Class InvoicingLib extends InvoicingCrud {
 		return Invoicing::model()
 			->select([
 				'id', 'direction', 'type',
-				'seller' => ['siren', 'name', 'legalName'],
+				'seller' => ['siren', 'siret', 'vatNumber', 'name', 'legalName'],
 				'cLine' => Line::model()
 					->select(['id', 'subtype', 'name'])
 					->sort(['id' => SORT_ASC])
@@ -882,49 +1333,75 @@ Class InvoicingLib extends InvoicingCrud {
 	}
 
 	/**
-	 * Les étapes du cycle de vie d'une facture électronique, dans l'ordre où elles se lisent : chacune
-	 * dit son statut, les détails de l'événement qui l'a atteinte, sa date et son état (`done`, `warning`
-	 * pour un encaissement que la plateforme ne dit pas payé, vide pour une étape à venir). Les étapes
-	 * facultatives ne figurent que si un événement les a atteintes, et rien ne suit un statut de clôture.
+	 * Les étapes du cycle de vie d'une facture électronique, de la première à la dernière, que l'écran remet de la
+	 * plus récente à la plus ancienne (`InvoicingUi::getStepsFromLatest()`) : chacune dit son statut, les détails
+	 * de l'événement qui l'a atteinte, son motif, sa date et son état (`done`, `warning` pour un encaissement que
+	 * la plateforme ne dit pas payé, vide pour une étape à venir). Les étapes facultatives ne figurent que si un
+	 * événement les a atteintes. Une étape n'est plus à venir quand un statut qui la suit dans le cycle est
+	 * atteint, ni quand la facture est close ou morte : elle ne figure pas. Un statut créé après un statut terminal
+	 * n'y figure pas non plus, ni le rejet d'un second envoi (`Event::getWithoutDuplicate()`) : l'historique les
+	 * garde.
 	 *
-	 * @return list<array{status: string, details: array, date: ?string, sortAt: ?string, class: string}>
+	 * @return list<array{status: string, details: array, reason: ?string, date: ?string, sortAt: ?string, class: string}>
 	 */
 	public static function getStatusSteps(Invoicing $eInvoicing): array {
 
-		$eInvoicing->expects(['direction', 'cEvent', 'pdpPaymentStatus', 'pdpPaidAt', 'date']);
+		$eInvoicing->expects(['direction', 'number', 'processingRule', 'cEvent', 'pdpPaymentStatus', 'pdpPaidAt', 'date']);
 
-		$order = array_unique(match($eInvoicing['direction']) {
-			Invoicing::IN => array_merge([InvoicingSetting::STATUS_RECEIVED, InvoicingSetting::STATUS_APPROVED, InvoicingSetting::STATUS_SUPPORTED, InvoicingSetting::STATUS_PAYMENT_SENT], InvoicingSetting::CLOSED_STATUSES),
-			Invoicing::OUT => array_merge([InvoicingSetting::STATUS_SENT, InvoicingSetting::STATUS_RECEIVED, InvoicingSetting::STATUS_AVAILABLE, InvoicingSetting::STATUS_APPROVED, InvoicingSetting::STATUS_SUPPORTED, InvoicingSetting::STATUS_PAYMENT_SENT], InvoicingSetting::CLOSED_STATUSES),
-		});
+		// Le litige, la suspension et la reprise se placent après l'approbation : ils la discutent, avant la prise en charge
+		$decisions = [InvoicingSetting::STATUS_APPROVED, InvoicingSetting::STATUS_DISPUTE, InvoicingSetting::STATUS_SUSPENDED, InvoicingSetting::STATUS_COMPLETED, InvoicingSetting::STATUS_SUPPORTED, InvoicingSetting::STATUS_PAYMENT_SENT];
 
-		$foundClosedStatus = FALSE;
+		$order = array_values(array_unique(match($eInvoicing['direction']) {
+			Invoicing::IN => array_merge([InvoicingSetting::STATUS_RECEIVED], $decisions, InvoicingSetting::CLOSED_STATUSES),
+			Invoicing::OUT => array_merge([InvoicingSetting::STATUS_SENT, InvoicingSetting::STATUS_RECEIVED, InvoicingSetting::STATUS_AVAILABLE], $decisions, InvoicingSetting::CLOSED_STATUSES),
+		}));
+
+		$cEvent = Event::getWithoutDuplicate($eInvoicing['cEvent'], $eInvoicing->hasRecipient(), self::isNumberFirst($eInvoicing));
+
+		// Rien ne suit un statut terminal : ce qui est créé après lui reste dans l'historique, hors du suivi (`Event::getLast()`)
+		$eEventTerminal = Event::getTerminal($cEvent);
+		$cEvent = $cEvent->find(fn($e) => $eEventTerminal->empty() or $e->isAfter($eEventTerminal) === FALSE);
+
+		// Le dernier événement de chaque statut, `cEvent` venant du plus récent au plus ancien (`EventLib::delegateByInvoicing()`)
+		$eventByStatus = [];
+		$lastReachedPosition = -1;
+
+		foreach($order as $position => $status) {
+
+			$eventByStatus[$status] = $cEvent->find(fn($e) => $e['statusCode'] === $status, limit: 1, default: new Event());
+
+			if($eventByStatus[$status]->notEmpty()) {
+				$lastReachedPosition = $position;
+			}
+
+		}
+
+		$isDead = $cEvent->find(fn($e) => in_array($e['statusCode'], InvoicingSetting::DEAD_STATUSES), limit: 1, default: new Event())->notEmpty();
+		$isClosed = ($isDead or $cEvent->find(fn($e) => in_array($e['statusCode'], InvoicingSetting::CLOSED_STATUSES), limit: 1, default: new Event())->notEmpty());
+
 		$steps = [];
 
-		foreach($order as $status) {
+		foreach($order as $position => $status) {
 
-			$cEvent = $eInvoicing['cEvent']->find(fn($e) => $e['statusCode'] === $status);
+			$eEvent = $eventByStatus[$status];
 
-			if((in_array($status, InvoicingSetting::FACULTATIVE_STATUSES) and $cEvent->empty()) or $foundClosedStatus) {
+			if(in_array($status, InvoicingSetting::FACULTATIVE_STATUSES) and $eEvent->empty()) {
 				continue;
 			}
-
-			if(in_array($status, InvoicingSetting::CLOSED_STATUSES) and $cEvent->notEmpty()) {
-				$foundClosedStatus = TRUE;
-			}
-
-			$eEvent = $cEvent->first() ?? new Event();
 
 			if($eEvent->notEmpty()) {
 				$class = ($status !== InvoicingSetting::STATUS_CASHED or $eInvoicing['pdpPaymentStatus'] === Invoicing::PAID) ? 'done' : 'warning';
 				$date = $eEvent['createdAt'];
 				$sortAt = $eEvent['createdAt'];
-			} else if($status === InvoicingSetting::STATUS_CASHED and $eInvoicing->isPrepaid()) {
+			} else if($status === InvoicingSetting::STATUS_CASHED and $eInvoicing->isPrepaid() and $isDead === FALSE) {
 				// Aucun événement ne viendra dire un règlement antérieur à la facture. Il se date donc
 				// de celle-ci, mais ne se range pas avec elle : cette date le ferait passer devant le dépôt.
+				// Sous un statut mort, aucun événement ne viendra plus : l'étape ne se déduit que d'une facture encore en cours.
 				$class = 'done';
 				$date = $eInvoicing['pdpPaidAt'] ?? $eInvoicing['date'];
 				$sortAt = NULL;
+			} else if($isClosed or $position < $lastReachedPosition) {
+				continue;
 			} else {
 				$class = '';
 				$date = NULL;
@@ -1019,35 +1496,18 @@ Class InvoicingLib extends InvoicingCrud {
 	 * @param ?string $accept Le portail du geste, plus étroit que celui du statut (`getAcceptByStatus()`) quand
 	 * le même statut part aussi d'un règlement : `acceptSendPayment`.
 	 * @param bool $afterCommit L'événement est enregistré dans la transaction de l'appelant et ne part qu'à son commit :
-	 * un geste qui en déclare plusieurs et lève après le premier n'en laisse aucun chez la plateforme sans trace ici.
-	 * @param bool $waitConnection Sans connexion valide, expirée ou injoignable, l'événement se met en file au lieu de
-	 * refuser le geste, et part quand la connexion revient (`OutgoingEventLib::scheduleRetry()`). Réservé à ce que
-	 * personne ne peut refaire après s'être reconnecté : un règlement qu'un tiers dit payé.
+	 * un geste qui en déclare plusieurs et lève après le premier n'en laisse aucun chez la plateforme sans trace ici. La
+	 * connexion ne se juge alors qu'à l'envoi : la juger ici renouvellerait son jeton dans la transaction de l'appelant,
+	 * qui le perdrait en se défaisant, et refuserait un règlement que l'argent reçu rend vrai. Expirée ou injoignable,
+	 * l'événement attend en file (`OutgoingEventLib::dispatch()`). Sans cet argument, le geste est refusé.
 	 */
-	public static function addEvent(Invoicing $eInvoicing, string $status, array $options = [], ?array $attachment = NULL, \payment\Payment $ePayment = new \payment\Payment(), bool $afterCommit = FALSE, ?string $accept = NULL, bool $waitConnection = FALSE): OutgoingEvent {
+	public static function addEvent(Invoicing $eInvoicing, string $status, array $options = [], ?array $attachment = NULL, \payment\Payment $ePayment = new \payment\Payment(), bool $afterCommit = FALSE, ?string $accept = NULL): OutgoingEvent {
 
 		$accept ??= self::getAcceptByStatus($status);
 
-		$unreachable = FALSE;
-
-		try {
-			$connected = PlatformLib::isConnected();
-		} catch(PlatformUnreachableException $exception) {
-
-			if($waitConnection === FALSE) {
-				throw $exception;
-			}
-
-			$connected = FALSE;
-			$unreachable = TRUE;
-
-		}
-
 		$eInvoicing->validate($accept);
 
-		// Lever et non rendre : un règlement appelle ici dans sa transaction, et seule une exception
-		// empêche son commit, comme le validate() du dessus.
-		if($connected === FALSE and $waitConnection === FALSE) {
+		if($afterCommit === FALSE and PlatformLib::isConnected() === FALSE) {
 			throw new \FailAction('invoicing\Event::expired');
 		}
 
@@ -1072,8 +1532,9 @@ Class InvoicingLib extends InvoicingCrud {
 			$eInvoicing['cOutgoingEventPending'] = OutgoingEventLib::getPendingByInvoicingForUpdate($eInvoicing);
 
 			// Un règlement ne se déclare qu'une fois : un second chemin qui le dit payé pendant que son encaissement attend
-			// en file, ou après son envoi, ne le remet pas en file
+			// en file, ou après son envoi, ne le remet pas en file. Corrigé avant d'être parti, il part corrigé
 			if($ePayment->notEmpty() and OutgoingEventLib::existsByPaymentForUpdate($eInvoicing, $ePayment)) {
+				OutgoingEventLib::updateReportedData($eInvoicing, $ePayment, $options['reported_data']);
 				Invoicing::model()->commit();
 				return new OutgoingEvent();
 			}
@@ -1087,37 +1548,44 @@ Class InvoicingLib extends InvoicingCrud {
 			$attachmentHash = NULL;
 			$attachmentFilename = NULL;
 
-			if($attachment !== NULL) {
+			try {
 
-				try {
+				if($attachment !== NULL) {
 					['hash' => $attachmentHash, 'filename' => $attachmentFilename] = EventLib::storeAttachment($attachment);
-				} catch(\FailAction $action) {
-					Invoicing::model()->commit();
-					throw $action;
 				}
 
+				// Le partenaire de la facture, que `$accept` a vérifié être celui de la connexion
+				$eOutgoingEvent = OutgoingEventLib::save($eInvoicing, $status, $options, $attachmentHash, $attachmentFilename, $ePayment);
+
+				Invoicing::model()->commit();
+
+			} catch(\Throwable $exception) {
+
+				// L'annulation prendrait à un appelant ce qu'il a écrit. Une pièce jointe ne vient que de la page `doAddEvent`, qui
+				// n'ouvre aucune transaction
+				if($attachment === NULL) {
+					throw $exception;
+				}
+
+				Invoicing::model()->rollBack();
+
+				// L'annulation retire la ligne `media`, pas le fichier que storeAttachment() a déjà écrit sur le disque
+				if($attachmentHash !== NULL) {
+					new \media\InvoicingEventLib()->deleteUnsaved($attachmentHash);
+				}
+
+				throw $exception;
+
 			}
-
-			// Sans connexion valide, le partenaire de l'événement est celui de la facture, que `$accept` a vérifié
-			$eOutgoingEvent = OutgoingEventLib::save($eInvoicing, $status, $options, $attachmentHash, $attachmentFilename, $ePayment, $connected ? NULL : $eInvoicing['partner']);
-
-			// Une connexion expirée attend la structure ; une plateforme qui ne répond pas, la tâche de la file, qui la
-			// redemande (`OutgoingEventLib::dispatch()`)
-			if($connected === FALSE and $unreachable === FALSE) {
-				OutgoingEventLib::waitConnection($eOutgoingEvent);
-			}
-
-		Invoicing::model()->commit();
 
 		$eStructure = \structure\Structure::getConnected();
 
-		$dispatch = function() use($eOutgoingEvent, $eStructure, $eInvoicing, $status, $connected) {
+		$dispatch = function() use($eOutgoingEvent, $eStructure, $eInvoicing, $status, $afterCommit) {
 
-			// Sans connexion, rien ne part : la tâche de la file repasse, et la reconnexion la repose
-			if($connected) {
-				$sent = OutgoingEventLib::dispatch($eOutgoingEvent, $eStructure);
-			} else {
-				$sent = FALSE;
+			$sent = OutgoingEventLib::dispatch($eOutgoingEvent, $eStructure);
+
+			// La connexion a pu revenir pendant l'envoi, avant que l'événement soit écrit en attente
+			if($sent === FALSE) {
 				OutgoingEventLib::scheduleRetry($eStructure);
 			}
 
@@ -1126,7 +1594,9 @@ Class InvoicingLib extends InvoicingCrud {
 				['invoicing' => $eInvoicing, 'status' => $status]
 			);
 
-			if($connected) {
+			// Un règlement dont l'envoi attend n'a rien de neuf à lire chez la plateforme, et la lui demander attendrait
+			// une seconde fois une plateforme qui ne répond pas
+			if($sent or $afterCommit === FALSE) {
 				PlatformLib::synchronizeWithoutFail($eStructure);
 			}
 
@@ -1178,6 +1648,10 @@ Class InvoicingLib extends InvoicingCrud {
 
 	}
 
+	/**
+	 * NULL pour une facture sans date, rejetée avant que la plateforme ait rendu son contenu, dont l'émetteur n'a pas
+	 * fait de PDF : il n'y a rien à mettre en page.
+	 */
 	public static function getPdfContent(Invoicing $eInvoicing): ?string {
 
 		if($eInvoicing['generation'] === Invoicing::SUCCESS) {
@@ -1191,13 +1665,15 @@ Class InvoicingLib extends InvoicingCrud {
 
 		}
 
-		self::generatePdf($eInvoicing);
+		if(self::generatePdf($eInvoicing) === FALSE) {
+			return NULL;
+		}
 
 		return PdfLib::getContentByPdf($eInvoicing['content']);
 
 	}
 
-	public static function generatePdf(Invoicing $eInvoicing): void {
+	public static function generatePdf(Invoicing $eInvoicing): bool {
 
 		// Une facture reçue, ou émise sans facture de vente en face car déposée sur le portail de la
 		// PA, garde le PDF que son émetteur en a fait, s'il en a fait un. Sinon, la PA n'a que son
@@ -1205,6 +1681,10 @@ Class InvoicingLib extends InvoicingCrud {
 		$fromPartner = ($eInvoicing['direction'] === Invoicing::IN or $eInvoicing['invoice']->empty());
 
 		$content = $fromPartner ? PlatformLib::getIssuerPdf($eInvoicing) : NULL;
+
+		if($content === NULL and $eInvoicing['date'] === NULL) {
+			return FALSE;
+		}
 
 		$content ??= PdfLib::build(\structure\StructureUi::urlConnected('/invoicing/pdf:get').'&id='.$eInvoicing['id']);
 
@@ -1220,6 +1700,8 @@ Class InvoicingLib extends InvoicingCrud {
 			self::update($eInvoicing, ['content', 'generation', 'generationAt']);
 
 		Invoicing::model()->commit();
+
+		return TRUE;
 
 	}
 
@@ -1403,6 +1885,131 @@ Class InvoicingLib extends InvoicingCrud {
 		return $mInvoicing
 			->whereVisible(TRUE)
 			->where('priceIncludingVat != 0 OR JSON_LENGTH(deposits) > 0');
+
+	}
+
+	/**
+	 * Écarte les achats que la structure a approuvés en partie et dont rien n'est en comptabilité, ni la pièce, ni un
+	 * règlement, ni la taxe d'une déclaration déposée : la dette n'est pas le total de la facture. C'est
+	 * `Invoicing::isApprovedPartially()` écrite pour les requêtes.
+	 *
+	 * L'approbation se lit dans les événements et non dans le statut, qu'un règlement déclaré ensuite remplace. Une facture
+	 * morte n'est jamais retenue ici, son statut suffit à whereAccountable() pour l'écarter ou la prendre. Une facture
+	 * déjà importée reste en comptabilité pour son montant, son règlement solde la dette. Celle dont un règlement est importé
+	 * laisse entrer les suivants, chacun pour la somme payée, et celle dont la taxe est déclarée laisse entrer les siens, qui
+	 * soldent cette taxe au lieu de la déduire une seconde fois. L'approbation partielle d'un client ne réduit pas une vente,
+	 * seul un avoir la baisse (PCG, art. 1214-41).
+	 *
+	 * Ne se pose pas sur le modèle passé à `join()`, dont le cadriciel ne reprend pas les conditions : le résultat serait
+	 * faux sans erreur. Posée sur une requête d'Invoicing qui joint une autre table, elle lève, sa colonne `id` étant
+	 * ambiguë.
+	 */
+	public static function whereNotApprovedPartially(InvoicingModel $mInvoicing): InvoicingModel {
+
+		$ids = self::getApprovedPartiallyIds();
+
+		return $mInvoicing->whereId('NOT IN', $ids, if: $ids !== []);
+
+	}
+
+	/** Les factures que `whereNotApprovedPartially()` écarte. */
+	public static function whereApprovedPartially(InvoicingModel $mInvoicing): InvoicingModel {
+
+		$ids = self::getApprovedPartiallyIds();
+
+		return ($ids === []) ? $mInvoicing->where('FALSE') : $mInvoicing->whereId('IN', $ids);
+
+	}
+
+	/** Lus d'abord : un règlement vit dans la base commune, une facture dans celle de la structure, et les deux ne se joignent jamais. */
+	private static function getApprovedPartiallyIds(): array {
+
+		$ids = self::getLastApprovalPartialIds(new InvoicingModel()->whereAccountingHash(NULL));
+
+		if($ids === []) {
+			return [];
+		}
+
+		return array_values(array_diff($ids, self::getPaymentImportedIds($ids), self::getVatDeclaredIds($ids)));
+
+	}
+
+	/**
+	 * Parmi les factures de `$mInvoicing`, les achats vivants dont la dernière approbation est partielle, qu'ils soient
+	 * déjà en comptabilité ou non. La TVA déduite avant le paiement lit cette approbation seule
+	 * (`vat\DeclarationPurchaseLib::getCandidates()`) ; les autres lecteurs passent par `whereNotApprovedPartially()`.
+	 *
+	 * Les factures qui ont une approbation partielle, enregistrée ou en file, sont cherchées d'abord, et rien d'autre n'est lu
+	 * quand il n'y en a aucune. Leurs approbations sont ensuite lues en une fois : cherchée dans la requête, la dernière
+	 * de chaque facture peut faire parcourir toute la file à MySQL.
+	 *
+	 * @return list<int>
+	 */
+	public static function getLastApprovalPartialIds(InvoicingModel $mInvoicing): array {
+
+		$recorded = new EventModel()
+			->select('invoicing')
+			->whereStatusCode(InvoicingSetting::STATUS_APPROVED_PARTIALLY)
+			->getSql();
+
+		$outgoing = new OutgoingEventModel()
+			->select('invoicing')
+			->whereStatusCode(InvoicingSetting::STATUS_APPROVED_PARTIALLY)
+			->getSql();
+
+		$ids = self::whereAlive($mInvoicing)
+			->where('m1.id IN (SELECT invoicing FROM ('.$recorded.' UNION '.$outgoing.') AS partially)')
+			->where(self::getDirectionCondition(Invoicing::IN))
+			->getColumn('id');
+
+		if($ids === []) {
+			return [];
+		}
+
+		$ccEvent = new EventModel()
+			->select(['id', 'invoicing', 'statusCode', 'partnerId', 'createdAt'])
+			->whereInvoicing('IN', $ids)
+			->whereStatusCode('IN', InvoicingSetting::APPROVAL_STATUSES)
+			->sort(['createdAt' => SORT_DESC, 'partnerId' => SORT_DESC])
+			->getCollection(index: ['invoicing', NULL]);
+
+		$ccOutgoingEvent = OutgoingEventLib::getApprovalsByInvoicings($ids);
+
+		return array_values(array_filter(
+			$ids,
+			fn(int $id) => Invoicing::isLastApprovalPartial($ccEvent[$id] ?? new \Collection(), $ccOutgoingEvent[$id] ?? new \Collection())
+		));
+
+	}
+
+	/** Parmi des factures, celles dont un règlement est encore importé : son écriture supprimée, il n'a plus d'empreinte. */
+	private static function getPaymentImportedIds(array $ids): array {
+
+		return new \payment\PaymentModel()
+			->whereStructure(\structure\Structure::getConnected())
+			->whereInvoicing('IN', $ids)
+			->whereAccountingHash('!=', NULL)
+			->getColumn(new \Sql('DISTINCT invoicing', 'int'));
+
+	}
+
+	/** Parmi des factures, celles dont une déclaration déposée a déduit la taxe. La base d'une structure sans comptabilité n'a pas ces tables. */
+	private static function getVatDeclaredIds(array $ids): array {
+
+		if(\data\SchemaLib::hasTable(Invoicing::model()->getDatabase(), \vat\DeclarationPurchase::model()->getTable()) === FALSE) {
+			return [];
+		}
+
+		return \vat\DeclarationPurchaseLib::getDeclaredInvoicingIds($ids);
+
+	}
+
+	/** Ce que lit `Invoicing::isApprovedPartially()`, pour la page qui montre l'avertissement de comptabilité. */
+	public static function fillApproval(Invoicing $eInvoicing): void {
+
+		$eInvoicing['cOutgoingEventApproval'] = OutgoingEventLib::getApprovalByInvoicing($eInvoicing);
+		$eInvoicing['hasPaymentImported'] = (self::getPaymentImportedIds([$eInvoicing['id']]) !== []);
+		$eInvoicing['hasVatDeclared'] = (self::getVatDeclaredIds([$eInvoicing['id']]) !== []);
 
 	}
 

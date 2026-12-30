@@ -11,8 +11,10 @@ namespace journal;
  * lettre d'un groupe partiel, ou une lettre posée après. Un groupe lettré se solde à zéro par
  * construction (`LetteringLib`), donc la somme des tranches est le solde.
  *
- * Derrière `FinancialYear::isAccrualEnabled()`, comme tout l'engagement : en trésorerie les comptes
- * 411 et 401 ne portent que ce qu'une reprise de cabinet y a laissé, et aucune lettre.
+ * Derrière `FinancialYear::isAccrualEnabled()`, comme tout l'engagement : en trésorerie aucune ligne
+ * n'a de lettre, et les comptes 411 et 401 n'ont que ce qu'une reprise de cabinet, une saisie ou un
+ * inventaire y a laissé. La clôture y lit seulement ce qui reste dû d'un exercice précédent
+ * (`getDuePrevious()`).
  *
  * Les écritures d'un tiers se lisent sur le modèle du grand livre, avec leur échéance et leur lettre :
  * c'est la seule lecture possible côté fournisseurs, qui n'ont pas de fiche ailleurs. La pièce d'une
@@ -321,6 +323,27 @@ class ThirdPartyBalanceLib {
 			->getCollection();
 
 		return round($collective - $cOperationDebtor->sum('debtor'), 2);
+
+	}
+
+	/**
+	 * Les subventions constatées et pas encore versées à la date : le débit du 441 moins son crédit, sur tous les
+	 * exercices ouverts, à-nouveaux compris.
+	 */
+	public static function getGrantReceivable(string $date): float {
+
+		$cFinancialYear = \financialYear\FinancialYearLib::getOpenFinancialYears();
+
+		if($cFinancialYear->empty()) {
+			return 0.0;
+		}
+
+		$mOperation = self::applyOpenings(Operation::model(), $cFinancialYear)
+			->whereFinancialYear('IN', $cFinancialYear)
+			->whereAccountLabel('LIKE', \account\AccountSetting::THIRD_ACCOUNT_GRANT_TO_GET_CLASS.'%')
+			->whereDate('<=', $date);
+
+		return -1 * self::getNetCredit($mOperation);
 
 	}
 
@@ -873,7 +896,7 @@ class ThirdPartyBalanceLib {
 		}
 
 		return Operation::model()
-			->select(['id', 'accountLabel', 'date', 'amount', 'type', 'lettering'])
+			->select(['id', 'accountLabel', 'thirdParty', 'date', 'amount', 'type', 'lettering'])
 			->whereFinancialYear($eFinancialYear)
 			->whereId('IN', $ids)
 			->whereLetteredAt(NULL)
@@ -1196,6 +1219,13 @@ class ThirdPartyBalanceLib {
 			->where('('.implode(' OR ', array_map(fn(string $class) => 'class LIKE '.\account\Account::model()->format($class.'%'), $classes)).')')
 			->getCollection();
 
+		return self::findAccountNames($cAccount, $classes, $accountLabels, $withCollective);
+
+	}
+
+	/** Les mêmes intitulés, dans un plan déjà lu. */
+	private static function findAccountNames(\Collection $cAccount, array $classes, array $accountLabels, bool $withCollective = FALSE): array {
+
 		$names = [];
 
 		foreach($accountLabels as $accountLabel) {
@@ -1358,6 +1388,291 @@ class ThirdPartyBalanceLib {
 		}
 
 		return $rows;
+
+	}
+
+	/**
+	 * Les sommes d'un exercice précédent encore dues au dernier jour de l'exercice, pour la clôture hors engagement :
+	 * ce que chaque client doit, puis ce qui est dû à chaque fournisseur, une ligne par somme due, dans l'ordre des noms.
+	 * En trésorerie, un règlement importé est enregistré au produit ou à la charge. La créance ou la dette que la
+	 * structure avait écrite elle-même reste donc due, et l'opération est comptée deux fois.
+	 *
+	 * Elles se lisent dans les écritures de leur exercice, livre des recettes exclu, et non dans les à-nouveaux, que la
+	 * trésorerie reporte par compte, sans tiers ni pièce. Seuls comptent, de chaque côté, les à-nouveaux du plus ancien
+	 * exercice qui en porte les comptes : rien d'autre n'y dit ce qui était dû avant lui.
+	 *
+	 * @param \Collection $cAccount Le plan de l'exercice, pour nommer un compte sans tiers
+	 */
+	public static function getDuePrevious(\financialYear\FinancialYear $eFinancialYear, \Collection $cAccount): array {
+
+		if($eFinancialYear->isAccrualEnabled() or $eFinancialYear->isCashReceipts()) {
+			return [];
+		}
+
+		$cFinancialYear = new \Collection([$eFinancialYear['id'] => $eFinancialYear]);
+
+		foreach(\financialYear\FinancialYearLib::getPreviousContiguous($eFinancialYear, fn(\financialYear\FinancialYear $e) => $e->isCashReceipts() === FALSE) as $eFinancialYearPrevious) {
+			$cFinancialYear[$eFinancialYearPrevious['id']] = $eFinancialYearPrevious;
+		}
+
+		$cOperation = Operation::model()
+			->select(['id', 'hash', 'financialYear', 'journalCode', 'accountLabel', 'thirdParty', 'date', 'document', 'description', 'amount', 'type', 'isOpening', 'lettering', 'letteredAt'])
+			->whereFinancialYear('IN', $cFinancialYear)
+			->where(self::getClassesCondition(array_merge(...array_values(self::ACCOUNT_CLASSES))))
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		if($cOperation->empty()) {
+			return [];
+		}
+
+		$cThirdPartyByAccount = self::attachThirdParties($cOperation);
+
+		$startDates = [];
+		$totals = [];
+		$manualOpenings = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$eOperation['financialYear'] = $cFinancialYear[$eOperation['financialYear']['id']];
+
+			$side = self::getSide($eOperation['accountLabel']);
+			$startDates[$side][] = $eOperation['financialYear']['startDate'];
+
+			$totals[$eOperation['id']] = self::sign($side, match($eOperation['type']) {
+				Operation::DEBIT => $eOperation['amount'],
+				Operation::CREDIT => -1 * $eOperation['amount'],
+			});
+
+			if(self::isCarried($eOperation) and $eOperation['isOpening'] === FALSE) {
+				$account = $eOperation['financialYear']['id'].' '.$eOperation['accountLabel'];
+				$manualOpenings[$account] = round(($manualOpenings[$account] ?? 0.0) + $totals[$eOperation['id']], 2);
+			}
+
+		}
+
+		$startDates = array_map(min(...), $startDates);
+
+		$lines = [self::CUSTOMER => [], self::SUPPLIER => []];
+		$balances = [];
+		$previousBalances = [];
+
+		foreach($cOperation as $eOperation) {
+
+			$side = self::getSide($eOperation['accountLabel']);
+			$total = $totals[$eOperation['id']];
+
+			$account = $eOperation['financialYear']['id'].' '.$eOperation['accountLabel'];
+			$balance = $balances[$eOperation['accountLabel']] ?? 0.0;
+			$previousBalances[$account] ??= $balance;
+
+			$isCarried = self::isCarried($eOperation);
+
+			// Des à-nouveaux saisis à la main vont dans le sens du solde qu'ils reportent ; dans l'autre, c'est une extourne.
+			// Les lignes d'un compte sont jugées ensemble : une ouverture détaillée a des créances et des avances.
+			$isReversal = ($isCarried and $eOperation['isOpening'] === FALSE and $manualOpenings[$account] * $previousBalances[$account] < 0.0);
+
+			if($isCarried and $isReversal === FALSE and $eOperation['financialYear']['startDate'] !== $startDates[$side]) {
+				continue;
+			}
+
+			$balances[$eOperation['accountLabel']] = round($balance + $total, 2);
+			$eThirdParty = self::recognize($eOperation, $cThirdPartyByAccount[$side]);
+
+			$lines[$side][] = [
+				'key' => self::getKey($eOperation, $eThirdParty),
+				'eOperation' => $eOperation,
+				'eThirdParty' => $eThirdParty,
+				'isPrevious' => ($isCarried or $eOperation['financialYear']->is($eFinancialYear) === FALSE),
+				'total' => $total,
+			];
+
+		}
+
+		$rows = [];
+
+		foreach($lines as $side => $linesSide) {
+
+			$dues = array_filter(self::settle($linesSide), fn(array $line) => $line['isPrevious']);
+			$names = self::findAccountNames($cAccount, self::ACCOUNT_CLASSES[$side], array_unique(array_map(fn(array $line) => $line['eOperation']['accountLabel'], $dues)));
+
+			$rowsSide = [];
+
+			foreach($dues as ['key' => $key, 'eOperation' => $eOperation, 'eThirdParty' => $eThirdParty, 'total' => $total]) {
+
+				$rowsSide[] = [
+					'key' => $key,
+					'side' => $side,
+					'eThirdParty' => $eThirdParty,
+					'name' => $eThirdParty->notEmpty() ? $eThirdParty['name'] : ($names[$eOperation['accountLabel']] ?? NULL),
+					'accounts' => [$eOperation['accountLabel']],
+					'eOperation' => $eOperation,
+					'total' => $total,
+				];
+
+			}
+
+			usort($rowsSide, fn(array $a, array $b) => \L::getCollator()->compare($a['name'] ?? $a['accounts'][0], $b['name'] ?? $b['accounts'][0]));
+
+			$rows = array_merge($rows, $rowsSide);
+
+		}
+
+		return $rows;
+
+	}
+
+	/**
+	 * Un à-nouveau, reporté par la clôture, apporté par un FEC ou saisi à la main. Une extourne est écrite au même
+	 * moment et sur la même lettre, sans en être un : elle solde la somme qu'elle reprend.
+	 */
+	private static function isCarried(Operation $eOperation): bool {
+
+		return (
+			$eOperation['isOpening'] or
+			($eOperation->isCarriedFromClosing() === FALSE and $eOperation->isOpeningLine())
+		);
+
+	}
+
+	/**
+	 * Ce qui reste de chaque somme due d'un côté, une fois déduit ce qui la solde. La lettre, puis l'écriture, disent
+	 * elles-mêmes ce qui solde quoi : une créance enregistrée puis perdue d'un même geste n'en solde pas une autre. Ensuite,
+	 * le montant exact passe avant le reste, et la somme la plus ancienne avant les autres.
+	 *
+	 * Entre deux comptes du même tiers, seul le montant exact compte : d'anciens règlements d'un compte réduiraient sinon un
+	 * achat récent de l'autre, qui est encore dû.
+	 *
+	 * Une ligne sans tiers et une ligne qui en porte un se soldent sur leur compte : une créance reprise d'un cabinet n'a
+	 * pas de tiers, son règlement importé de la banque en a un. Deux tiers ne se soldent jamais entre eux.
+	 *
+	 * @param array $lines Les lignes du côté, de la plus ancienne à la plus récente, au total positif quand la somme est due
+	 */
+	private static function settle(array $lines): array {
+
+		$isSettledByKnown = fn(array $line) => $line['eThirdParty']->empty() === ($line['total'] > 0.0);
+		$isSettledByUnknown = fn(array $line) => $line['eThirdParty']->empty() === ($line['total'] < 0.0);
+
+		// Chaque règle rend le groupe où la ligne se solde, NULL quand elle ne la concerne pas
+		$rules = [
+			fn(array $line) => $line['eOperation']['letteredAt'] !== NULL ? self::getLetteringGroupKey($line['eOperation']) : NULL,
+			fn(array $line) => $line['key'].' '.$line['eOperation']['hash'],
+			fn(array $line) => $line['eThirdParty']->notEmpty() ? $line['key'].' '.$line['eOperation']['accountLabel'].' '.abs($line['total']) : NULL,
+			fn(array $line) => $line['eThirdParty']->notEmpty() ? $line['key'].' '.abs($line['total']) : NULL,
+			fn(array $line) => $isSettledByKnown($line) ? $line['eOperation']['accountLabel'].' '.abs($line['total']) : NULL,
+			fn(array $line) => $isSettledByUnknown($line) ? $line['eOperation']['accountLabel'].' '.abs($line['total']) : NULL,
+			fn(array $line) => $line['eThirdParty']->empty() ? $line['eOperation']['accountLabel'].' '.abs($line['total']) : NULL,
+			fn(array $line) => $line['key'].' '.$line['eOperation']['accountLabel'],
+			fn(array $line) => $isSettledByKnown($line) ? $line['eOperation']['accountLabel'] : NULL,
+			fn(array $line) => $isSettledByUnknown($line) ? $line['eOperation']['accountLabel'] : NULL,
+		];
+
+		foreach($rules as $rule) {
+
+			$groups = [];
+
+			foreach($lines as $position => $line) {
+
+				$group = ($line['total'] === 0.0) ? NULL : $rule($line);
+
+				if($group !== NULL) {
+					$groups[$group][($line['total'] > 0.0) ? 'dues' : 'settlements'][] = $position;
+				}
+
+			}
+
+			foreach($groups as $positions) {
+				$lines = self::settleGroup($lines, $positions['dues'] ?? [], $positions['settlements'] ?? []);
+			}
+
+		}
+
+		return array_filter($lines, fn(array $line) => $line['total'] > 0.0);
+
+	}
+
+	/**
+	 * Déduit chaque règlement des sommes dues du groupe, dans l'ordre où elles arrivent.
+	 *
+	 * @param int[] $dues La position des sommes dues dans les lignes
+	 * @param int[] $settlements La position de ce qui les solde
+	 */
+	private static function settleGroup(array $lines, array $dues, array $settlements): array {
+
+		foreach($settlements as $settlement) {
+
+			foreach($dues as $due) {
+
+				$amount = min($lines[$due]['total'], -1 * $lines[$settlement]['total']);
+
+				$lines[$due]['total'] = round($lines[$due]['total'] - $amount, 2);
+				$lines[$settlement]['total'] = round($lines[$settlement]['total'] + $amount, 2) + 0.0;
+
+			}
+
+			// Une somme soldée ne revient pas devant chaque règlement suivant
+			$dues = array_filter($dues, fn(int $due) => $lines[$due]['total'] > 0.0);
+
+		}
+
+		return $lines;
+
+	}
+
+	/**
+	 * Pose sur chaque ligne le tiers qu'elle porte, avec son nom, et rend, par côté puis par compte, ceux dont la fiche
+	 * porte le compte d'une ligne sans tiers, que `recognize()` attend. Une seule requête pour les deux.
+	 *
+	 * @return array<string, \Collection>
+	 */
+	private static function attachThirdParties(\Collection $cOperation): array {
+
+		$thirdPartyIds = [];
+		$accountLabels = [self::CUSTOMER => [], self::SUPPLIER => []];
+
+		foreach($cOperation as $eOperation) {
+
+			if($eOperation['thirdParty']->notEmpty()) {
+				$thirdPartyIds[$eOperation['thirdParty']['id']] = $eOperation['thirdParty']['id'];
+			} else {
+				$accountLabels[self::getSide($eOperation['accountLabel'])][$eOperation['accountLabel']] = $eOperation['accountLabel'];
+			}
+
+		}
+
+		// Les closures de or() s'exécutent sur le modèle, où self ne désigne plus cette classe
+		[self::CUSTOMER => $accountLabelsCustomer, self::SUPPLIER => $accountLabelsSupplier] = $accountLabels;
+
+		$cThirdParty = \thirdParty\ThirdParty::model()
+			->select(['id', 'name', 'customerAccountNumber', 'supplierAccountNumber'])
+			->or(
+				fn() => $this->whereId('IN', $thirdPartyIds),
+				fn() => $this->whereCustomerAccountNumber('IN', $accountLabelsCustomer),
+				fn() => $this->whereSupplierAccountNumber('IN', $accountLabelsSupplier),
+			)
+			->getCollection(NULL, NULL, 'id');
+
+		foreach($cOperation as $eOperation) {
+			if($eOperation['thirdParty']->notEmpty()) {
+				$eOperation['thirdParty'] = $cThirdParty[$eOperation['thirdParty']['id']];
+			}
+		}
+
+		$cThirdPartyByAccount = [self::CUSTOMER => new \Collection(), self::SUPPLIER => new \Collection()];
+
+		foreach($cThirdParty as $eThirdParty) {
+
+			if(in_array($eThirdParty['customerAccountNumber'], $accountLabelsCustomer, TRUE)) {
+				$cThirdPartyByAccount[self::CUSTOMER][$eThirdParty['customerAccountNumber']] = $eThirdParty;
+			}
+
+			if(in_array($eThirdParty['supplierAccountNumber'], $accountLabelsSupplier, TRUE)) {
+				$cThirdPartyByAccount[self::SUPPLIER][$eThirdParty['supplierAccountNumber']] = $eThirdParty;
+			}
+
+		}
+
+		return $cThirdPartyByAccount;
 
 	}
 

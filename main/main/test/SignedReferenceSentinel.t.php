@@ -31,8 +31,9 @@ class SignedReferenceSentinelTest extends \dev\SentinelTest {
 	const RULE_UNVERIFIED = 'unverified';
 
 	const UNVERIFIED = [
-		'base/mail/page/contact.p.php:get /optIn/{structure}/{checksum}' => 'L\'adresse du destinataire chiffrée dans le lien de désabonnement d\'un e-mail. Dette sans accès de plus : réécrite, elle désigne une adresse que celui qui la réécrit a dû choisir, et le formulaire générique de la même page accepte déjà une adresse tapée. À signer par CryptLib::sign(), avec un repli de transition déclaré à LegacyTokenSentinelTest, quand le lien générique cessera d\'accepter une adresse en clair.',
-		'base/mail/page/contact.p.php:post doUpdateOptInByEmail' => 'La même adresse, renvoyée par le formulaire de la page ci-dessus. Dette, retirée avec elle.',
+		'base/mail/lib/Contact.l.php:getByUnsubscribeLink' => 'L\'adresse du destinataire chiffrée dans le lien d\'un e-mail déjà parti. Aucun accès de plus : elle ne vaut que si un e-mail envoyé à cette adresse porte exactement ce lien, ce qu\'une adresse réécrite ne peut pas remplir.',
+		'base/mail/page/contact.p.php:get /optIn/{structure}/{checksum}' => 'L\'adresse du destinataire chiffrée dans le lien de désabonnement d\'un e-mail, affichée dans le formulaire. Le chiffré la cache dans l\'adresse de la page, il ne prouve rien : réécrit, il vaut une adresse tapée.',
+		'base/mail/page/contact.p.php:post doUpdateOptInByEmail' => 'La même adresse, renvoyée par le formulaire de la page ci-dessus. Seul le condensé `key` (`ContactLib::getOptInKey()`) prouve que le lien lui a été envoyé, et sans lui un accord ne relève aucun refus (`mail\\OptInByEmailTest`).',
 		'connector/stripe/module/Stripe.m.php:decode' => 'Les clés Stripe d\'une structure, chiffrées au repos dans payment.yml : seul le serveur les écrit en base.',
 		'connector/sumup/module/Sumup.m.php:decode' => 'Les clés SumUp d\'une structure, chiffrées au repos dans payment.yml : seul le serveur les écrit en base.',
 		'main/Lime.s.php:fn' => 'Le secret d\'un webhook de l\'API, chiffré au repos par ApiSetting::setWebhookEncrypter() : seul le serveur l\'écrit en base.',

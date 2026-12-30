@@ -17,3 +17,10 @@ Touffe en été. La racine est en terre et ne se voit pas. Calé sur l'ancien mo
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#4b6a35`, `#34502a`, `#7e9c45` les feuilles · `#c9d89a` les pétioles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des lames lisses d'un seul ton chacune, sans côte ni pétiole : une touffe de dracaena.
+- Trait retenu : sept longues feuilles pliées, une moitié plus claire que l'autre, la côte pâle dans le limbe, sur des pétioles pâles serrés au pied.
+- Triangles 63 avant, 91 après, maximum 94.
+- Le bord ondulé, premier trait de la fiche, est modelé mais ne se voit que de dessus et de près.
+- Source : cette fiche, aucune photo mesurée.

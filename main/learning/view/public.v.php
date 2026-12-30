@@ -14,7 +14,7 @@ function learningPublicTemplate(BaseTemplate $t, \structure\Structure $eStructur
 		$t->template .= ' learning-embed';
 	}
 
-	$t->title = s("Formations de {value}", $eStructureCommunity['name']);
+	$t->title = s("Formations · {value}", $eStructureCommunity['name']);
 
 	return new \learning\DatePublicUi($eStructureCommunity, $eCommunity, $embed);
 
@@ -32,7 +32,7 @@ new AdaptativeView('/reseau/{fqn}/faq', function($data, BaseTemplate $t) {
 
 	$ui = learningPublicTemplate($t, $data->eStructureCommunity, $data->eCommunity, $data->embed);
 
-	$t->title = s("Questions fréquentes de {value}", $data->eStructureCommunity['name']);
+	$t->title = s("Questions fréquentes · {value}", $data->eStructureCommunity['name']);
 
 	$faqUi = new \learning\FaqUi();
 
@@ -60,7 +60,7 @@ new AdaptativeView('/reseau/{fqn}/formations/{date}', function($data, BaseTempla
  * formation lue restant à sa place, puis l'adresse de la date entre dans l'historique, avec le
  * contexte qu'un rechargement relit (précédent : `production/aid/view/aid.v.php`). La liste des
  * dates finit la page au téléphone : la vue remonte à l'encart, qui s'éclaire. La réponse est celle
- * de l'adresse nue du lien (`DatePublicUi::getOther()`), que rendrait aussi un rechargement.
+ * de l'adresse nue du lien (`DatePublicUi::getOtherLink()`), que rendrait aussi un rechargement.
  */
 new JsonView('/reseau/{fqn}/formations/{date}/:side', function($data, AjaxTemplate $t) {
 
@@ -85,6 +85,35 @@ new AdaptativeView('/reseau/{fqn}/inscription/{token}', function($data, BaseTemp
 	$t->title = $data->eDateEnrollment['date']['course']['name'];
 
 	echo $ui->getPage($ui->getEnrollment($data->eDateEnrollment), withBanner: FALSE);
+
+});
+
+new AdaptativeView('/reseau/{fqn}/emargement/{token}', function($data, BaseTemplate $t) {
+
+	$ui = learningPublicTemplate($t, $data->eStructureCommunity, $data->eCommunity, $data->embed);
+
+	$t->title = s("Émargement · {value}", $data->eDateEnrollment['date']['course']['name']);
+
+	echo $ui->getPage(new \learning\DateSignatureUi()->getSign($data->eDateEnrollment, $data->eCommunity, $data->eStructureCommunity['name'], $data->todo, $data->slotKey), withBanner: FALSE);
+
+});
+
+/**
+ * La signature écrite remplace la zone, sans changer d'adresse : le lien reste celui de l'e-mail.
+ */
+new JsonView('/reseau/{fqn}/emargement/{token}/:doSign', function($data, AjaxTemplate $t) {
+
+	$t->qs('#learning-public-signing')->outerHtml(new \learning\DateSignatureUi()->getSigned($data->eDateSignature, $data->eCommunity, $data->eDateEnrollment, $data->todo));
+
+});
+
+new AdaptativeView('/reseau/{fqn}/formations/{date}/emargement', function($data, BaseTemplate $t) {
+
+	$ui = learningPublicTemplate($t, $data->eStructureCommunity, $data->eCommunity, $data->embed);
+
+	$t->title = s("Émargement · {value}", $data->eDate['course']['name']);
+
+	echo $ui->getPage(new \learning\DateSignatureUi()->getIdentify($data->eDate, $data->eCommunity, $data->eStructureCommunity['name']), withBanner: FALSE);
 
 });
 
@@ -153,7 +182,13 @@ new JsonView('/reseau/{fqn}/formations/{date}/:doCreate', function($data, AjaxTe
 
 	$ui = new \learning\DatePublicUi($data->eStructureCommunity, $data->eCommunity, $data->embed);
 
-	$t->qs('#learning-public-steps')->outerHtml($ui->getSent($data->e));
+	$t->qs('#learning-public-form')->outerHtml($ui->getSent($data->e));
+
+});
+
+new JsonView('/reseau/{fqn}/formations/{date}/:doLevel', function($data, AjaxTemplate $t) {
+
+	$t->qs('#learning-public-level')->outerHtml(\learning\DatePublicUi::getLevelSent());
 
 });
 

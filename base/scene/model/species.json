@@ -9,6 +9,15 @@
 		"accent": "#5a2f24"
 	},
 	{
+		"plant": "Absinthe",
+		"slug": "absinthe",
+		"family": "upright",
+		"color": "#a9bba6",
+		"leaf": "#7f9a86",
+		"accent": "#e3bd22",
+		"standing": true
+	},
+	{
 		"plant": "Achillée",
 		"slug": "achillee",
 		"fqn": "achillee-millefeuille",
@@ -28,6 +37,15 @@
 		"parterre": true
 	},
 	{
+		"plant": "Ageratum",
+		"slug": "ageratum",
+		"family": "bush",
+		"color": "#9b93ea",
+		"leaf": "#4f8a3c",
+		"accent": "#7d74d2",
+		"parterre": true
+	},
+	{
 		"plant": "Ail",
 		"slug": "ail",
 		"family": "stalks",
@@ -36,6 +54,52 @@
 		"accent": "#f1ede0",
 		"size": 1.7,
 		"sink": 0.25
+	},
+	{
+		"plant": "Ail des ours",
+		"slug": "ail-des-ours",
+		"family": "rosette",
+		"color": "#4f9444",
+		"leaf": "#2f7034",
+		"accent": "#fbfaf0",
+		"standing": true
+	},
+	{
+		"plant": "Alchémille",
+		"slug": "alchemille",
+		"family": "bush",
+		"color": "#cdd83a",
+		"leaf": "#7fa866",
+		"accent": "#5f8c50",
+		"parterre": true
+	},
+	{
+		"plant": "Allium",
+		"slug": "allium",
+		"family": "stalks",
+		"color": "#b98ae6",
+		"leaf": "#5f8f5a",
+		"accent": "#6b3aa6",
+		"parterre": true
+	},
+	{
+		"plant": "Alstroemère",
+		"slug": "alstroemere",
+		"family": "upright",
+		"color": "#e8628f",
+		"leaf": "#5f9a45",
+		"accent": "#ffcf3f",
+		"parterre": true
+	},
+	{
+		"plant": "Amande",
+		"slug": "amande",
+		"family": "tree",
+		"d": 3.5,
+		"h": 3.3,
+		"color": "#d3b184",
+		"leaf": "#7da24f",
+		"accent": "#54473e"
 	},
 	{
 		"plant": "Amarante",
@@ -47,12 +111,39 @@
 		"parterre": true
 	},
 	{
+		"plant": "Amélanche",
+		"slug": "amelanchier",
+		"family": "tree",
+		"color": "#4a2f6e",
+		"leaf": "#6b9a45",
+		"accent": "#8a7b6e",
+		"d": 2.2
+	},
+	{
 		"plant": "Ammi",
 		"slug": "ammi",
 		"family": "tall",
 		"color": "#f4f3e6",
 		"leaf": "#7fb24c",
 		"accent": "#dfe8c8",
+		"parterre": true
+	},
+	{
+		"plant": "Ammobium",
+		"slug": "ammobium",
+		"family": "upright",
+		"color": "#fbf8ec",
+		"leaf": "#8fae86",
+		"accent": "#f0b41c",
+		"parterre": true
+	},
+	{
+		"plant": "Amourette",
+		"slug": "briza",
+		"family": "upright",
+		"color": "#dfc67e",
+		"leaf": "#8db257",
+		"accent": "#b99b52",
 		"parterre": true
 	},
 	{
@@ -77,9 +168,35 @@
 		"plant": "Aneth",
 		"slug": "aneth",
 		"family": "tall",
-		"color": "#e2cf3a",
+		"color": "#e3cf3a",
 		"leaf": "#7aa08a",
 		"accent": "#4f7a52",
+		"standing": true
+	},
+	{
+		"plant": "Angélique",
+		"slug": "angelique",
+		"family": "tall",
+		"color": "#d3e07f",
+		"leaf": "#7fa646",
+		"accent": "#a9c452",
+		"standing": true
+	},
+	{
+		"plant": "Arachide",
+		"slug": "arachide",
+		"family": "bush",
+		"color": "#d3a864",
+		"leaf": "#5f9a3c",
+		"accent": "#f4c21f"
+	},
+	{
+		"plant": "Armoise",
+		"slug": "armoise",
+		"family": "upright",
+		"color": "#a8704e",
+		"leaf": "#3f6b38",
+		"accent": "#7c3f4e",
 		"standing": true
 	},
 	{
@@ -108,6 +225,24 @@
 		"accent": "#c3d48f"
 	},
 	{
+		"plant": "Aster",
+		"slug": "aster",
+		"family": "bush",
+		"color": "#a48ff0",
+		"leaf": "#4f8538",
+		"accent": "#f6c22b",
+		"parterre": true
+	},
+	{
+		"plant": "Aubépine",
+		"slug": "aubepine",
+		"family": "tree",
+		"color": "#c4262a",
+		"leaf": "#3f7030",
+		"accent": "#7a6a5a",
+		"d": 2.6
+	},
+	{
 		"plant": "Aubergine",
 		"slug": "aubergine",
 		"family": "staked",
@@ -123,6 +258,15 @@
 		"leaf": "#4c7a36",
 		"accent": "#efe1ac",
 		"parterre": true
+	},
+	{
+		"plant": "Baselle",
+		"slug": "baselle",
+		"family": "climbing",
+		"color": "#2f7d45",
+		"leaf": "#56a052",
+		"accent": "#a83a6e",
+		"standing": true
 	},
 	{
 		"plant": "Basilic",
@@ -150,7 +294,7 @@
 		"family": "upright",
 		"color": "#dba63a",
 		"leaf": "#e3cc85",
-		"accent": "#b57f24",
+		"accent": "#c48d2c",
 		"parterre": true
 	},
 	{
@@ -175,10 +319,123 @@
 		"plant": "Bourrache",
 		"slug": "bourrache",
 		"family": "bush",
-		"color": "#9fcaf6",
+		"color": "#6ea4f2",
 		"leaf": "#86a07a",
 		"accent": "#1d1b24",
 		"parterre": true
+	},
+	{
+		"plant": "Buplèvre",
+		"slug": "bupleurum",
+		"family": "upright",
+		"color": "#b2cf45",
+		"leaf": "#6f9f6a",
+		"accent": "#f0d22e",
+		"parterre": true
+	},
+	{
+		"plant": "Citron",
+		"slug": "citron",
+		"module": "agrume",
+		"family": "tree",
+		"d": 2.6,
+		"h": 2.6,
+		"color": "#f7dc2e",
+		"leaf": "#2f6b30",
+		"accent": "#7d7468"
+	},
+	{
+		"plant": "Clémentine",
+		"slug": "clementine",
+		"module": "agrume",
+		"family": "tree",
+		"d": 2.6,
+		"h": 2.4,
+		"color": "#f2701c",
+		"leaf": "#2f6b30",
+		"accent": "#7d7468"
+	},
+	{
+		"plant": "Grenade",
+		"slug": "grenade",
+		"family": "tree",
+		"d": 2.5,
+		"color": "#c92f2f",
+		"leaf": "#559038",
+		"accent": "#8d7a66"
+	},
+	{
+		"plant": "Jujube",
+		"slug": "jujube",
+		"family": "tree",
+		"d": 2.8,
+		"h": 3.6,
+		"color": "#8f3f20",
+		"leaf": "#5f9e38",
+		"accent": "#75695b"
+	},
+	{
+		"plant": "Kaki",
+		"slug": "kaki",
+		"family": "tree",
+		"d": 3.6,
+		"color": "#f0701c",
+		"leaf": "#4f8a36",
+		"accent": "#5f5248"
+	},
+	{
+		"plant": "Kumquat",
+		"slug": "kumquat",
+		"module": "agrume",
+		"family": "tree",
+		"d": 1.8,
+		"h": 2,
+		"color": "#f59a24",
+		"leaf": "#2f6b30",
+		"accent": "#7d7468"
+	},
+	{
+		"plant": "Mandarine",
+		"slug": "mandarine",
+		"module": "agrume",
+		"family": "tree",
+		"d": 2.8,
+		"h": 2.6,
+		"color": "#f5892a",
+		"leaf": "#2f6b30",
+		"accent": "#7d7468"
+	},
+	{
+		"plant": "Orange",
+		"slug": "orange",
+		"module": "agrume",
+		"family": "tree",
+		"d": 3.4,
+		"h": 3.4,
+		"color": "#f28318",
+		"leaf": "#2f6b30",
+		"accent": "#7d7468"
+	},
+	{
+		"plant": "Pistache",
+		"slug": "pistache",
+		"family": "tree",
+		"d": 3.6,
+		"h": 3,
+		"color": "#d9828a",
+		"leaf": "#6f9558",
+		"accent": "#7a6e63"
+	},
+	{
+		"plant": "Pomelo",
+		"slug": "pomelo",
+		"module": "agrume",
+		"family": "tree",
+		"d": 3.8,
+		"h": 3.8,
+		"color": "#f3e48c",
+		"leaf": "#2f6b30",
+		"accent": "#7d7468"
 	},
 	{
 		"plant": "Souci",
@@ -188,6 +445,17 @@
 		"leaf": "#93bb58",
 		"accent": "#9a4416",
 		"parterre": true
+	},
+	{
+		"plant": "Butternut",
+		"slug": "butternut",
+		"module": "courge",
+		"family": "vine",
+		"color": "#e8c896",
+		"leaf": "#748739",
+		"accent": "#f2c230",
+		"pitch": 1,
+		"fill": 2.8
 	},
 	{
 		"plant": "Camomille",
@@ -236,6 +504,24 @@
 		"size": 1.5
 	},
 	{
+		"plant": "Carthame",
+		"slug": "carthame",
+		"family": "upright",
+		"color": "#f8921f",
+		"leaf": "#4d7d34",
+		"accent": "#d9480f",
+		"parterre": true
+	},
+	{
+		"plant": "Caseille",
+		"slug": "caseille",
+		"family": "berry",
+		"d": 1.3,
+		"color": "#2b1430",
+		"leaf": "#4f8a34",
+		"accent": "#8b6f58"
+	},
+	{
 		"plant": "Cassis",
 		"slug": "cassis",
 		"family": "berry",
@@ -243,6 +529,15 @@
 		"color": "#141a3a",
 		"leaf": "#5f9140",
 		"accent": "#9a7d62"
+	},
+	{
+		"plant": "Cataire",
+		"slug": "cataire",
+		"family": "upright",
+		"color": "#9d8fd6",
+		"leaf": "#9db597",
+		"accent": "#cfc6ee",
+		"parterre": true
 	},
 	{
 		"plant": "Céleri branche",
@@ -291,11 +586,20 @@
 		"standing": true
 	},
 	{
+		"plant": "Cerinthe",
+		"slug": "cerinthe",
+		"family": "bush",
+		"color": "#5b2f8e",
+		"leaf": "#7fa89a",
+		"accent": "#3a55b0",
+		"parterre": true
+	},
+	{
 		"plant": "Cerise",
 		"slug": "cerise",
 		"family": "tree",
 		"d": 4,
-		"color": "#4f9a35",
+		"color": "#539b36",
 		"leaf": "#2f6e2c",
 		"accent": "#8a3f2e"
 	},
@@ -314,6 +618,14 @@
 		"color": "#7f8f4c",
 		"leaf": "#2f5a26",
 		"accent": "#c2d67a"
+	},
+	{
+		"plant": "Chayotte",
+		"slug": "chayotte",
+		"family": "staked",
+		"color": "#c5dd8c",
+		"leaf": "#3f8a32",
+		"accent": "#efe8d4"
 	},
 	{
 		"plant": "Chicorée frisée",
@@ -337,7 +649,7 @@
 		"family": "rosette",
 		"color": "#5cae3c",
 		"leaf": "#2f7a2a",
-		"accent": "#f4ec9f"
+		"accent": "#ece48c"
 	},
 	{
 		"plant": "Chou blanc",
@@ -455,8 +767,8 @@
 		"slug": "ciboule-de-chine",
 		"family": "stalks",
 		"color": "#5c9a42",
-		"leaf": "#386d31",
-		"accent": "#ecead8",
+		"leaf": "#3f7a34",
+		"accent": "#f1efe0",
 		"size": 1.3,
 		"standing": true
 	},
@@ -469,6 +781,24 @@
 		"accent": "#2f6232",
 		"size": 1.5,
 		"standing": true
+	},
+	{
+		"plant": "Citronnelle",
+		"slug": "citronnelle",
+		"family": "tall",
+		"color": "#a6c65c",
+		"leaf": "#7da63c",
+		"accent": "#efe8c4",
+		"standing": true
+	},
+	{
+		"plant": "Clarkia",
+		"slug": "clarkia",
+		"family": "upright",
+		"color": "#f58fb0",
+		"leaf": "#5f9145",
+		"accent": "#c42560",
+		"parterre": true
 	},
 	{
 		"plant": "Claytone de Cuba",
@@ -485,7 +815,7 @@
 		"family": "tree",
 		"d": 3.5,
 		"color": "#e8b81a",
-		"leaf": "#7a9c52",
+		"leaf": "#7ea151",
 		"accent": "#5e4b3d"
 	},
 	{
@@ -512,6 +842,15 @@
 		"color": "#d8281e",
 		"leaf": "#6f8a4c",
 		"accent": "#231c22",
+		"parterre": true
+	},
+	{
+		"plant": "Coreopsis",
+		"slug": "coreopsis",
+		"family": "upright",
+		"color": "#fbdc3e",
+		"leaf": "#6a9a3c",
+		"accent": "#8e2a16",
 		"parterre": true
 	},
 	{
@@ -548,7 +887,31 @@
 		"family": "vine",
 		"color": "#bf3f0e",
 		"leaf": "#748739",
-		"accent": "#f2c230"
+		"accent": "#f2c230",
+		"pitch": 1,
+		"fill": 2.8
+	},
+	{
+		"plant": "Courge spaghetti",
+		"slug": "courge-spaghetti",
+		"module": "courge",
+		"family": "vine",
+		"color": "#f0dc7c",
+		"leaf": "#748739",
+		"accent": "#f2c230",
+		"pitch": 1,
+		"fill": 2.8
+	},
+	{
+		"plant": "Courge spaghetti orange",
+		"slug": "courge-spaghetti-orange",
+		"module": "courge",
+		"family": "vine",
+		"color": "#ee9a32",
+		"leaf": "#748739",
+		"accent": "#f2c230",
+		"pitch": 1,
+		"fill": 2.8
 	},
 	{
 		"plant": "Courgette",
@@ -557,7 +920,17 @@
 		"family": "vine",
 		"color": "#165226",
 		"leaf": "#46893b",
-		"accent": "#f2c230"
+		"accent": "#f2c230",
+		"fill": 1.15
+	},
+	{
+		"plant": "Craspedia",
+		"slug": "craspedia",
+		"family": "upright",
+		"color": "#f7cf1b",
+		"leaf": "#a3b39a",
+		"accent": "#dc9f12",
+		"parterre": true
 	},
 	{
 		"plant": "Cresson",
@@ -569,12 +942,31 @@
 		"standing": true
 	},
 	{
+		"plant": "Crosne",
+		"slug": "crosne",
+		"family": "fanes",
+		"color": "#f6eed6",
+		"leaf": "#4a8a3c",
+		"accent": "#cdb682",
+		"sink": 0.33,
+		"pitch": 1.1
+	},
+	{
 		"plant": "Curcuma",
 		"slug": "curcuma",
 		"family": "upright",
 		"color": "#33782c",
 		"leaf": "#5aa83a",
 		"accent": "#a9c873"
+	},
+	{
+		"plant": "Cynoglosse",
+		"slug": "cynoglosse",
+		"family": "upright",
+		"color": "#2f5fd0",
+		"leaf": "#83a388",
+		"accent": "#eef3fb",
+		"parterre": true
 	},
 	{
 		"plant": "Dahlia",
@@ -633,13 +1025,31 @@
 		"size": 1.5
 	},
 	{
+		"plant": "Échinacée",
+		"slug": "echinacee",
+		"family": "upright",
+		"color": "#d65fa6",
+		"leaf": "#4a7a35",
+		"accent": "#e07a22",
+		"parterre": true
+	},
+	{
+		"plant": "Echinops",
+		"slug": "echinops",
+		"family": "tall",
+		"color": "#4a63c9",
+		"leaf": "#4f7a4e",
+		"accent": "#8fa6ec",
+		"parterre": true
+	},
+	{
 		"plant": "Endive",
 		"slug": "endive",
 		"family": "rosette",
-		"color": "#bfb20d",
-		"leaf": "#8ebf50",
-		"accent": "#8a6a45",
-		"size": 1.6
+		"color": "#fbf6dc",
+		"leaf": "#4f8d37",
+		"accent": "#ecd968",
+		"pitch": 1.05
 	},
 	{
 		"plant": "Engrais vert",
@@ -720,7 +1130,9 @@
 		"family": "berry",
 		"color": "#e63233",
 		"leaf": "#858b3a",
-		"accent": "#fbf6ee"
+		"accent": "#fbf6ee",
+		"pitch": 1.265,
+		"fill": 0.76
 	},
 	{
 		"plant": "Framboise",
@@ -732,6 +1144,42 @@
 		"accent": "#8a4636"
 	},
 	{
+		"plant": "Freesia",
+		"slug": "freesia",
+		"family": "upright",
+		"color": "#fbd84a",
+		"leaf": "#6a9f45",
+		"accent": "#eda81c",
+		"parterre": true
+	},
+	{
+		"plant": "Gaillarde",
+		"slug": "gaillarde",
+		"family": "upright",
+		"color": "#d6301f",
+		"leaf": "#62904a",
+		"accent": "#fbc02a",
+		"parterre": true
+	},
+	{
+		"plant": "Géranium",
+		"slug": "geranium",
+		"family": "bush",
+		"color": "#e8508c",
+		"leaf": "#4f8f35",
+		"accent": "#fdeef4",
+		"parterre": true
+	},
+	{
+		"plant": "Géranium rosat",
+		"slug": "geranium-rosat",
+		"family": "bush",
+		"color": "#86ac78",
+		"leaf": "#5a8658",
+		"accent": "#e98fc0",
+		"standing": true
+	},
+	{
 		"plant": "Gingembre",
 		"slug": "gingembre",
 		"family": "upright",
@@ -740,12 +1188,39 @@
 		"accent": "#68b43c"
 	},
 	{
+		"plant": "Giroflée",
+		"slug": "giroflee",
+		"family": "upright",
+		"color": "#c26fc4",
+		"leaf": "#93ab8c",
+		"accent": "#eccdec",
+		"parterre": true
+	},
+	{
+		"plant": "Glaïeul",
+		"slug": "glaieul",
+		"family": "tall",
+		"color": "#f2654a",
+		"leaf": "#5c9a48",
+		"accent": "#fbe2a4",
+		"parterre": true
+	},
+	{
 		"plant": "Gombo",
 		"slug": "gombo",
 		"family": "tall",
 		"color": "#7aa83e",
 		"leaf": "#3d7a2e",
 		"accent": "#f2e69a"
+	},
+	{
+		"plant": "Gomphrena",
+		"slug": "gomphrena",
+		"family": "upright",
+		"color": "#c01c86",
+		"leaf": "#5f9440",
+		"accent": "#e873bd",
+		"parterre": true
 	},
 	{
 		"plant": "Groseille",
@@ -757,10 +1232,46 @@
 		"accent": "#6b5a48"
 	},
 	{
+		"plant": "Guimauve",
+		"slug": "guimauve",
+		"family": "tall",
+		"color": "#f3bcd2",
+		"leaf": "#8dab88",
+		"accent": "#a23468",
+		"standing": true
+	},
+	{
+		"plant": "Gypsophile",
+		"slug": "gypsophile",
+		"family": "bush",
+		"color": "#fbfafc",
+		"leaf": "#6f9a66",
+		"accent": "#e6dbe8",
+		"parterre": true
+	},
+	{
 		"plant": "Haricot",
 		"slug": "haricot",
 		"family": "climbing",
 		"color": "#577a3c",
+		"leaf": "#589f42",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Haricot beurre",
+		"slug": "haricot-beurre",
+		"module": "haricot",
+		"family": "climbing",
+		"color": "#f0d75e",
+		"leaf": "#589f42",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Haricot violet",
+		"slug": "haricot-violet",
+		"module": "haricot",
+		"family": "climbing",
+		"color": "#5d2c70",
 		"leaf": "#589f42",
 		"accent": "#8a6a45"
 	},
@@ -771,14 +1282,23 @@
 		"d": 0.8,
 		"color": "#c4122f",
 		"leaf": "#3f7d34",
-		"accent": "#8a1f2b"
+		"accent": "#f6ecc0"
+	},
+	{
+		"plant": "Houblon",
+		"slug": "houblon",
+		"family": "tree",
+		"color": "#c3da6a",
+		"leaf": "#3f7a34",
+		"accent": "#a5875f",
+		"d": 1.6
 	},
 	{
 		"plant": "Hysope",
 		"slug": "hysope",
 		"family": "bush",
 		"color": "#5142d6",
-		"leaf": "#3b7a35",
+		"leaf": "#3f7f37",
 		"accent": "#8d84f7",
 		"standing": true
 	},
@@ -789,6 +1309,24 @@
 		"color": "#e23e7d",
 		"leaf": "#6f9a48",
 		"accent": "#ffe14a",
+		"parterre": true
+	},
+	{
+		"plant": "Iris",
+		"slug": "iris",
+		"family": "upright",
+		"color": "#5236b4",
+		"leaf": "#6f9f7c",
+		"accent": "#a795ee",
+		"parterre": true
+	},
+	{
+		"plant": "Julienne des dames",
+		"slug": "julienne-des-dames",
+		"family": "upright",
+		"color": "#b07fdc",
+		"leaf": "#4f8038",
+		"accent": "#d9bff2",
 		"parterre": true
 	},
 	{
@@ -810,12 +1348,66 @@
 		"accent": "#bdb6a4"
 	},
 	{
+		"plant": "Lagurus",
+		"slug": "lagurus",
+		"family": "upright",
+		"color": "#efe4c2",
+		"leaf": "#93ad5c",
+		"accent": "#fdf9ea",
+		"parterre": true
+	},
+	{
 		"plant": "Laitue",
 		"slug": "laitue",
 		"family": "rosette",
 		"color": "#52ac35",
 		"leaf": "#74be54",
 		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Laitue romaine",
+		"slug": "laitue-romaine",
+		"family": "rosette",
+		"color": "#4a9630",
+		"leaf": "#78c043",
+		"accent": "#dfeab4"
+	},
+	{
+		"plant": "Sucrine",
+		"slug": "sucrine",
+		"family": "rosette",
+		"color": "#56a035",
+		"leaf": "#8cc84a",
+		"accent": "#d3e986",
+		"fill": 0.55,
+		"pitch": 1.15
+	},
+	{
+		"plant": "Laitue pommée",
+		"slug": "laitue-pommee",
+		"family": "rosette",
+		"color": "#7fc24b",
+		"leaf": "#5ea43a",
+		"accent": "#c9e886",
+		"fill": 0.88
+	},
+	{
+		"plant": "Laitue batavia",
+		"slug": "laitue-batavia",
+		"family": "rosette",
+		"color": "#8fca4a",
+		"leaf": "#6dae3b",
+		"accent": "#b9dc62",
+		"fill": 0.88
+	},
+	{
+		"plant": "Laurier",
+		"slug": "laurier",
+		"family": "tree",
+		"color": "#2d5a30",
+		"leaf": "#417c3c",
+		"accent": "#7c6846",
+		"d": 1.5
 	},
 	{
 		"plant": "Lavande",
@@ -827,14 +1419,23 @@
 		"standing": true
 	},
 	{
+		"plant": "Lavatère",
+		"slug": "lavatere",
+		"family": "tall",
+		"color": "#f083b2",
+		"leaf": "#4f8f3c",
+		"accent": "#a82a62",
+		"parterre": true
+	},
+	{
 		"plant": "lentille rouge cora",
 		"slug": "lentille",
 		"family": "rosette",
-		"module": "couvert",
-		"d": 0.34,
-		"color": "#6fa043",
-		"leaf": "#6fa043",
-		"accent": "#f4e4e6"
+		"color": "#588d3b",
+		"leaf": "#588d3b",
+		"accent": "#fbf4f2",
+		"rows": 4,
+		"pitch": 0.5
 	},
 	{
 		"plant": "Lin",
@@ -882,6 +1483,15 @@
 		"parterre": true
 	},
 	{
+		"plant": "Lys",
+		"slug": "lys",
+		"family": "upright",
+		"color": "#f79a3c",
+		"leaf": "#4f8f3a",
+		"accent": "#d9621a",
+		"parterre": true
+	},
+	{
 		"plant": "Mâche",
 		"slug": "mache",
 		"family": "rosette",
@@ -919,12 +1529,30 @@
 		"standing": true
 	},
 	{
+		"plant": "Mauve",
+		"slug": "mauve",
+		"family": "tall",
+		"color": "#c565bd",
+		"leaf": "#4d8a3c",
+		"accent": "#6a1f72",
+		"parterre": true
+	},
+	{
+		"plant": "Mélilot",
+		"slug": "melilot",
+		"family": "tall",
+		"color": "#f5d22c",
+		"leaf": "#6d9c46",
+		"accent": "#dcab18",
+		"parterre": true
+	},
+	{
 		"plant": "Mélisse",
 		"slug": "melisse",
 		"family": "upright",
-		"color": "#9cc24c",
+		"color": "#a5c860",
 		"leaf": "#5e8a33",
-		"accent": "#d2e47c",
+		"accent": "#c4dc86",
 		"standing": true
 	},
 	{
@@ -932,6 +1560,42 @@
 		"slug": "melon",
 		"family": "vine",
 		"color": "#d47f3b",
+		"leaf": "#7d903f",
+		"accent": "#f2c230"
+	},
+	{
+		"plant": "Melon charentais",
+		"slug": "melon-charentais",
+		"module": "melon",
+		"family": "vine",
+		"color": "#a9b68c",
+		"leaf": "#7d903f",
+		"accent": "#f2c230"
+	},
+	{
+		"plant": "Melon galia",
+		"slug": "melon-galia",
+		"module": "melon",
+		"family": "vine",
+		"color": "#e0b84f",
+		"leaf": "#7d903f",
+		"accent": "#f2c230"
+	},
+	{
+		"plant": "Melon jaune",
+		"slug": "melon-jaune",
+		"module": "melon",
+		"family": "vine",
+		"color": "#f5cf1e",
+		"leaf": "#7d903f",
+		"accent": "#f2c230"
+	},
+	{
+		"plant": "Melon vert",
+		"slug": "melon-vert",
+		"module": "melon",
+		"family": "vine",
+		"color": "#2c6040",
 		"leaf": "#7d903f",
 		"accent": "#f2c230"
 	},
@@ -948,11 +1612,19 @@
 		"plant": "Mesclun",
 		"slug": "mesclun",
 		"family": "rosette",
-		"module": "laitue",
-		"color": "#52ac35",
-		"leaf": "#74be54",
-		"accent": "#8a6a45",
+		"color": "#86c84c",
+		"leaf": "#3f9430",
+		"accent": "#8c3b45",
 		"standing": true
+	},
+	{
+		"plant": "Millepertuis",
+		"slug": "millepertuis",
+		"family": "upright",
+		"color": "#f8d61c",
+		"leaf": "#5c8c3a",
+		"accent": "#e8961a",
+		"parterre": true
 	},
 	{
 		"plant": "Millet",
@@ -968,8 +1640,8 @@
 		"family": "tree",
 		"d": 3.5,
 		"color": "#f5c518",
-		"leaf": "#86b44c",
-		"accent": "#4a3d36"
+		"leaf": "#78ad4b",
+		"accent": "#7d6452"
 	},
 	{
 		"plant": "Mizuna",
@@ -981,12 +1653,30 @@
 		"standing": true
 	},
 	{
+		"plant": "Molucelle",
+		"slug": "molucelle",
+		"family": "upright",
+		"color": "#9fd35a",
+		"leaf": "#4f8a3c",
+		"accent": "#fbf6ee",
+		"parterre": true
+	},
+	{
 		"plant": "Monarde",
 		"slug": "monarde",
 		"family": "upright",
-		"color": "#e066d6",
-		"leaf": "#58a23e",
-		"accent": "#5e2450",
+		"color": "#d2203c",
+		"leaf": "#4c8f38",
+		"accent": "#5e1a2c",
+		"parterre": true
+	},
+	{
+		"plant": "Monnaie du pape",
+		"slug": "monnaie-du-pape",
+		"family": "upright",
+		"color": "#f4efde",
+		"leaf": "#a5935f",
+		"accent": "#6e5a3a",
 		"parterre": true
 	},
 	{
@@ -1015,6 +1705,15 @@
 		"color": "#264a1f",
 		"leaf": "#4a8636",
 		"accent": "#1d1422"
+	},
+	{
+		"plant": "Myosotis",
+		"slug": "myosotis",
+		"family": "bush",
+		"color": "#a9d2fa",
+		"leaf": "#4f8c40",
+		"accent": "#f8c62e",
+		"parterre": true
 	},
 	{
 		"plant": "Myrtille",
@@ -1046,6 +1745,15 @@
 		"size": 1.28
 	},
 	{
+		"plant": "Nielle des blés",
+		"slug": "nielle-des-bles",
+		"family": "tall",
+		"color": "#c04fa4",
+		"leaf": "#86a36c",
+		"accent": "#fbeef8",
+		"parterre": true
+	},
+	{
 		"plant": "Nigelle",
 		"slug": "nigelle",
 		"family": "upright",
@@ -1053,6 +1761,15 @@
 		"leaf": "#8cc65a",
 		"accent": "#4f8f86",
 		"parterre": true
+	},
+	{
+		"plant": "Noisette",
+		"slug": "noisette",
+		"family": "tree",
+		"d": 2.8,
+		"color": "#b9803f",
+		"leaf": "#7aaa42",
+		"accent": "#a08f78"
 	},
 	{
 		"plant": "Noix",
@@ -1069,6 +1786,24 @@
 		"color": "#56a03c",
 		"leaf": "#78bd4c",
 		"accent": "#a8343e"
+	},
+	{
+		"plant": "Œillet",
+		"slug": "oeillet",
+		"family": "upright",
+		"color": "#e0406c",
+		"leaf": "#86a99a",
+		"accent": "#f6b3c6",
+		"parterre": true
+	},
+	{
+		"plant": "Œillet de poète",
+		"slug": "oeillet-de-poete",
+		"family": "upright",
+		"color": "#a3163f",
+		"leaf": "#4f8a3c",
+		"accent": "#fbeaf0",
+		"parterre": true
 	},
 	{
 		"plant": "Oignon",
@@ -1098,6 +1833,24 @@
 		"standing": true
 	},
 	{
+		"plant": "Orlaya",
+		"slug": "orlaya",
+		"family": "upright",
+		"color": "#fdfcf8",
+		"leaf": "#5f9a4a",
+		"accent": "#cfdcae",
+		"parterre": true
+	},
+	{
+		"plant": "Ortie",
+		"slug": "ortie",
+		"family": "upright",
+		"color": "#3f7a34",
+		"leaf": "#6aa24a",
+		"accent": "#d4e08e",
+		"standing": true
+	},
+	{
 		"plant": "Oseille",
 		"slug": "oseille",
 		"family": "rosette",
@@ -1115,6 +1868,15 @@
 		"accent": "#ece0bf",
 		"sink": 0.33,
 		"pitch": 1.39
+	},
+	{
+		"plant": "Panicaut",
+		"slug": "eryngium",
+		"family": "upright",
+		"color": "#2f5fa8",
+		"leaf": "#8db4cc",
+		"accent": "#6fa0e0",
+		"parterre": true
 	},
 	{
 		"plant": "Pastèque",
@@ -1171,6 +1933,15 @@
 		"accent": "#a24a3c"
 	},
 	{
+		"plant": "Pensée",
+		"slug": "pensee",
+		"family": "bush",
+		"color": "#6a3fb5",
+		"leaf": "#4f8f3a",
+		"accent": "#f6c92a",
+		"parterre": true
+	},
+	{
 		"plant": "Périlla",
 		"slug": "perilla",
 		"family": "upright",
@@ -1189,6 +1960,16 @@
 		"pitch": 0.65,
 		"size": 0.65,
 		"standing": true
+	},
+	{
+		"plant": "Persil tubéreux",
+		"slug": "persil-tubereux",
+		"family": "fanes",
+		"color": "#f6efda",
+		"leaf": "#14642c",
+		"accent": "#4f9a42",
+		"sink": 0.45,
+		"pitch": 1.39
 	},
 	{
 		"plant": "Phacélie",
@@ -1230,7 +2011,7 @@
 		"family": "bush",
 		"color": "#f19ab8",
 		"leaf": "#2c5527",
-		"accent": "#a8385f",
+		"accent": "#fbd6e1",
 		"standing": true
 	},
 	{
@@ -1276,6 +2057,14 @@
 		"accent": "#8a6a45"
 	},
 	{
+		"plant": "Pois chiche",
+		"slug": "pois-chiche",
+		"family": "bush",
+		"color": "#e3cb8e",
+		"leaf": "#7fa56c",
+		"accent": "#b7bd6c"
+	},
+	{
 		"plant": "Pois de senteur",
 		"slug": "pois-de-senteur",
 		"family": "climbing",
@@ -1289,6 +2078,60 @@
 		"slug": "poivron",
 		"family": "staked",
 		"color": "#ab2426",
+		"leaf": "#6c8a38",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Poivron rouge",
+		"slug": "poivron-rouge",
+		"module": "poivron",
+		"family": "staked",
+		"color": "#ab2426",
+		"leaf": "#6c8a38",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Poivron jaune",
+		"slug": "poivron-jaune",
+		"module": "poivron",
+		"family": "staked",
+		"color": "#f2b705",
+		"leaf": "#6c8a38",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Poivron orange",
+		"slug": "poivron-orange",
+		"module": "poivron",
+		"family": "staked",
+		"color": "#ee7a1a",
+		"leaf": "#6c8a38",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Poivron chocolat",
+		"slug": "poivron-chocolat",
+		"module": "poivron",
+		"family": "staked",
+		"color": "#6a3620",
+		"leaf": "#6c8a38",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Poivron cornu",
+		"slug": "poivron-cornu",
+		"module": "poivron",
+		"family": "staked",
+		"color": "#ab2426",
+		"leaf": "#6c8a38",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Poivron cornu jaune",
+		"slug": "poivron-cornu-jaune",
+		"module": "poivron",
+		"family": "staked",
+		"color": "#f2b705",
 		"leaf": "#6c8a38",
 		"accent": "#8a6a45"
 	},
@@ -1310,6 +2153,17 @@
 		"accent": "#fbf6ee"
 	},
 	{
+		"plant": "Potimarron",
+		"slug": "potimarron",
+		"module": "courge",
+		"family": "vine",
+		"color": "#d8371b",
+		"leaf": "#748739",
+		"accent": "#f2c230",
+		"pitch": 1,
+		"fill": 2.8
+	},
+	{
 		"plant": "Pourpier",
 		"slug": "pourpier",
 		"family": "rosette",
@@ -1324,18 +2178,16 @@
 		"family": "tree",
 		"d": 3.5,
 		"color": "#5a5fae",
-		"leaf": "#2f5a2e",
+		"leaf": "#2a5530",
 		"accent": "#2b2422"
 	},
 	{
 		"plant": "Quinoa",
 		"slug": "quinoa",
 		"family": "rosette",
-		"module": "couvert",
-		"d": 0.34,
-		"color": "#6fa043",
+		"color": "#d9694f",
 		"leaf": "#6fa043",
-		"accent": "#f4e4e6"
+		"accent": "#e8b84a"
 	},
 	{
 		"plant": "Radis botte",
@@ -1347,6 +2199,22 @@
 		"sink": 0.33,
 		"rows": 3,
 		"pitch": 1.39
+	},
+	{
+		"plant": "Radis rond",
+		"slug": "radis-botte-rond",
+		"module": "radis-rave",
+		"family": "fanes",
+		"color": "#e0314f",
+		"leaf": "#8b9e4d",
+		"accent": "#e0457b",
+		"sink": 0.33,
+		"rows": 3,
+		"pitch": 1.39,
+		"repaint": {
+			"#2a2724": "#e0314f",
+			"#4b463f": "#e8506a"
+		}
 	},
 	{
 		"plant": "Radis rave",
@@ -1367,6 +2235,15 @@
 		"leaf": "#34502a",
 		"accent": "#7e9c45",
 		"pitch": 1.39
+	},
+	{
+		"plant": "Reine des prés",
+		"slug": "reine-des-pres",
+		"family": "tall",
+		"color": "#f7f0d8",
+		"leaf": "#417c3c",
+		"accent": "#a4553f",
+		"parterre": true
 	},
 	{
 		"plant": "Reine-marguerite",
@@ -1424,6 +2301,24 @@
 		"standing": true
 	},
 	{
+		"plant": "Rose",
+		"slug": "rose",
+		"family": "bush",
+		"color": "#d0213c",
+		"leaf": "#35662f",
+		"accent": "#94142c",
+		"standing": true
+	},
+	{
+		"plant": "Rose trémière",
+		"slug": "rose-tremiere",
+		"family": "tall",
+		"color": "#e0548a",
+		"leaf": "#5f9040",
+		"accent": "#9c2356",
+		"standing": true
+	},
+	{
 		"plant": "Rudbeckia",
 		"slug": "rudbeckia",
 		"family": "upright",
@@ -1451,6 +2346,16 @@
 		"leaf": "#3d6b35",
 		"accent": "#d6301c",
 		"size": 1.5
+	},
+	{
+		"plant": "Salsifis",
+		"slug": "salsifis",
+		"family": "fanes",
+		"color": "#efe4c4",
+		"leaf": "#5f9a68",
+		"accent": "#cdb283",
+		"sink": 0.33,
+		"pitch": 0.8
 	},
 	{
 		"plant": "Sarrasin",
@@ -1490,6 +2395,25 @@
 		"parterre": true
 	},
 	{
+		"plant": "Scorsonère",
+		"slug": "scorsonere",
+		"family": "fanes",
+		"color": "#2e2622",
+		"leaf": "#4f8a48",
+		"accent": "#f3ecd9",
+		"sink": 0.5,
+		"pitch": 1
+	},
+	{
+		"plant": "Sedum",
+		"slug": "sedum",
+		"family": "bush",
+		"color": "#c96c88",
+		"leaf": "#a3cb92",
+		"accent": "#e2a0b2",
+		"parterre": true
+	},
+	{
 		"plant": "Seigle",
 		"slug": "seigle",
 		"family": "upright",
@@ -1513,7 +2437,7 @@
 		"d": 0.34,
 		"color": "#2f7d32",
 		"leaf": "#5fa83a",
-		"accent": "#dfdb50"
+		"accent": "#b0925a"
 	},
 	{
 		"plant": "Sorgho",
@@ -1542,6 +2466,15 @@
 		"accent": "#a8916d"
 	},
 	{
+		"plant": "Tabac",
+		"slug": "tabac",
+		"family": "tall",
+		"color": "#7fa246",
+		"leaf": "#54792f",
+		"accent": "#d95f86",
+		"standing": true
+	},
+	{
 		"plant": "Tagète",
 		"slug": "tagete",
 		"family": "bush",
@@ -1549,6 +2482,24 @@
 		"leaf": "#2f6a2c",
 		"accent": "#f6c626",
 		"parterre": true
+	},
+	{
+		"plant": "Tanaisie",
+		"slug": "tanaisie",
+		"family": "upright",
+		"color": "#f2c21c",
+		"leaf": "#4a7f36",
+		"accent": "#c98f12",
+		"parterre": true
+	},
+	{
+		"plant": "Tétragone",
+		"slug": "tetragone",
+		"family": "rosette",
+		"color": "#74b45c",
+		"leaf": "#a2d183",
+		"accent": "#f6d43c",
+		"standing": true
 	},
 	{
 		"plant": "Thym",
@@ -1564,6 +2515,78 @@
 		"slug": "tomate",
 		"family": "staked",
 		"color": "#e42e13",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate noire",
+		"slug": "tomate-noire",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#6e2f2c",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate jaune",
+		"slug": "tomate-jaune",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#f6c21c",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate cerise",
+		"slug": "tomate-cerise",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#e42e13",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate cerise noire",
+		"slug": "tomate-cerise-noire",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#6e2f2c",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate cerise jaune",
+		"slug": "tomate-cerise-jaune",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#f6c21c",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate allongée",
+		"slug": "tomate-allongee",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#e42e13",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate allongée noire",
+		"slug": "tomate-allongee-noire",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#6e2f2c",
+		"leaf": "#848b36",
+		"accent": "#8a6a45"
+	},
+	{
+		"plant": "Tomate coeur de boeuf",
+		"slug": "tomate-coeur",
+		"module": "tomate",
+		"family": "staked",
+		"color": "#e4474a",
 		"leaf": "#848b36",
 		"accent": "#8a6a45"
 	},
@@ -1585,6 +2608,15 @@
 		"standing": true
 	},
 	{
+		"plant": "Trèfle",
+		"slug": "trefle",
+		"family": "bush",
+		"color": "#c4559c",
+		"leaf": "#5c9a42",
+		"accent": "#dc8cbf",
+		"parterre": true
+	},
+	{
 		"plant": "Tulipe",
 		"slug": "tulipe",
 		"family": "stalks",
@@ -1592,6 +2624,24 @@
 		"leaf": "#6f9483",
 		"accent": "#b3285f",
 		"parterre": true
+	},
+	{
+		"plant": "Valériane",
+		"slug": "valeriane",
+		"family": "tall",
+		"color": "#f7dbe8",
+		"leaf": "#4f8a48",
+		"accent": "#d896b9",
+		"parterre": true
+	},
+	{
+		"plant": "Verveine citronnée",
+		"slug": "verveine-citronnee",
+		"family": "berry",
+		"d": 0.8,
+		"color": "#9bbf4c",
+		"leaf": "#bcd873",
+		"accent": "#c3a3da"
 	},
 	{
 		"plant": "Verveine officinale",
@@ -1606,8 +2656,8 @@
 		"plant": "Vesce",
 		"slug": "vesce",
 		"family": "bush",
-		"color": "#a4dc62",
-		"leaf": "#a4dc62",
+		"color": "#8fce55",
+		"leaf": "#8fce55",
 		"accent": "#a43cb4",
 		"parterre": true
 	},

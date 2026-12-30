@@ -81,7 +81,7 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 
 				} else {
 
-					echo s("Votre dernier import bancaire a permis de faire des rapprochements jusqu'au {date}.", ['date' => \util\DateUi::numeric($data->eImportLast['endDate'], \util\DateUi::DATE)]);
+					echo s("Vos opérations bancaires sont importées jusqu'au {date}.", ['date' => \util\DateUi::numeric($data->eImportLast['endDate'], \util\DateUi::DATE)]);
 
 				}
 
@@ -105,7 +105,7 @@ new AdaptativeView('index', function($data, StructureTemplate $t) {
 
 	} else {
 
-		echo new \preaccounting\ReconciliateUi()->list($data->eStructure, $data->cCashflow, $data->cCash, $data->nInvoicing);
+		echo new \preaccounting\ReconciliateUi()->list($data->eStructure, $data->cCashflow, $data->cCash, $data->nInvoicing, $data->isConnectionExpired, $data->allocatable);
 
 	}
 

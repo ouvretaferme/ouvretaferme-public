@@ -409,6 +409,9 @@ class DepreciationLib extends \asset\DepreciationCrud {
 	 * nette au bilan par le 29, sans rien laisser à amortir, et une reprise qui ne la rend pas toute
 	 * laisse la base à zéro. Décision du 2026-12-04,
 	 * pas un texte : PCG art. 214-4, 214-14 et 214-17 ne tranchent pas.
+	 *
+	 * Une clôture n'écrit au journal que les mouvements qu'elle a lus : la saisie l'attend, et se refuse comme à la page
+	 * (`Depreciation::acceptWrite()`) si l'exercice de la décision est clos depuis.
 	 */
 	public static function create(Depreciation $e): void {
 
@@ -418,6 +421,13 @@ class DepreciationLib extends \asset\DepreciationCrud {
 		$eFinancialYear = $e['financialYear'];
 
 		Depreciation::model()->beginTransaction();
+
+			$eFinancialYearLocked = \financialYear\FinancialYearLib::lockAll()[$eFinancialYear['id']] ?? new \financialYear\FinancialYear();
+
+			if($eFinancialYearLocked->empty() or new Depreciation(['financialYear' => $eFinancialYearLocked])->acceptWrite() === FALSE) {
+				Depreciation::model()->commit();
+				throw new \NotExpectedAction($e, error: 'can not validate acceptWrite');
+			}
 
 			$eDepreciationExisting = self::getByFinancialYearForAsset($eAsset, $eFinancialYear);
 
@@ -738,7 +748,7 @@ class DepreciationLib extends \asset\DepreciationCrud {
 	/**
 	 * La clôture a-t-elle une dotation ou une reprise de dépréciation à écrire sur cet exercice ?
 	 *
-	 * Sert à ne signaler un 29x manuel que lorsqu'il ferait doublon : sans mouvement à écrire, une
+	 * Sert à ne demander la suppression d'un 29x manuel que lorsqu'il ferait doublon : sans mouvement à écrire, une
 	 * écriture manuelle n'est pas un doublon, seulement une dépréciation tenue hors des fiches.
 	 */
 	public static function hasSomethingToWrite(\financialYear\FinancialYear $eFinancialYear): bool {
@@ -746,6 +756,16 @@ class DepreciationLib extends \asset\DepreciationCrud {
 		return Depreciation::model()
 			->whereFinancialYear($eFinancialYear)
 			->exists();
+
+	}
+
+	/** Le nombre de fiches dont la clôture de l'exercice enregistre une dépréciation, reprises exceptées. */
+	public static function countDotations(\financialYear\FinancialYear $eFinancialYear): int {
+
+		return Depreciation::model()
+			->whereFinancialYear($eFinancialYear)
+			->whereWay(Depreciation::DOTATION)
+			->count();
 
 	}
 

@@ -170,6 +170,14 @@ class CompositionUi {
 			$url .= '&catalog='.$eSale['eCatalog']['id'];
 		}
 
+		// Ouverte depuis une distribution d'AMAP, elle y ramène quel que soit le départ choisi
+		if(
+			$eSale->exists() === FALSE and
+			get_exists('origin')
+		) {
+			$url .= '&origin='.GET('origin', 'int').(get_exists('originContract') ? '&originContract='.GET('originContract', 'int') : '');
+		}
+
 		$list = '';
 
 		foreach($groups as $title => $cSaleRestart) {

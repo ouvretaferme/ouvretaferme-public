@@ -217,30 +217,43 @@ class DateEnrollmentLastTest extends LearningDateFixtureTest {
 	}
 
 	/**
-	 * Le décompte de la tuile du tableau de bord : les seules demandes, sur les dates à venir du
-	 * réseau. Mesuré par différence, le réseau du décor pouvant porter d'autres demandes.
+	 * Une demande se confirme depuis la liste, par la route de la liste des inscrits. Le geste n'est que sur
+	 * les demandes : ni sur la confirmée, ni sur l'annulée, ni sur la demande une fois confirmée.
 	 */
-	public function testCountRequested(): void {
+	public function testConfirm(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
 
 		[$eCourse] = $this->seedCourse(quiz: FALSE);
-
-		$before = DateEnrollmentLib::countRequestedByCommunity($this->eStructureNetwork);
-
 		$eDate = $this->createDate($eCourse, 5);
-		$this->enrollRequested($eDate, $this->createPerson());
-		$this->enrollRequested($eDate, $this->createPerson());
-		$this->enrollConfirmed($eDate, $this->createPerson());
 
-		$this->assertEquals($before + 2, DateEnrollmentLib::countRequestedByCommunity($this->eStructureNetwork), 'deux demandes, la place confirmée ne compte pas');
-		$this->assertEquals(0, DateEnrollmentLib::countRequestedByCommunity($this->eStructureFarm), 'une structure qui ne porte pas la formation ne compte rien');
+		$eDateEnrollmentRequested = $this->enrollRequested($eDate, $this->createPerson());
+		$eDateEnrollmentConfirmed = $this->enrollConfirmed($eDate, $this->createPerson());
+		$eDateEnrollmentCanceled = $this->enrollRequested($eDate, $this->createPerson());
+		DateEnrollmentLib::cancel($eDateEnrollmentCanceled, DateEnrollment::USER);
 
-		$this->moveDate($eDate, -1);
+		$ids = [$eDateEnrollmentRequested['id'], $eDateEnrollmentConfirmed['id'], $eDateEnrollmentCanceled['id']];
 
-		$this->assertEquals($before, DateEnrollmentLib::countRequestedByCommunity($this->eStructureNetwork), 'une date passée sort ses demandes');
+		$read = function() use($eDate): array {
+
+			$cDateEnrollment = DateEnrollmentLib::getLastByCommunity($this->eStructureNetwork, DateEnrollmentLib::LAST_TAB)->find(fn(DateEnrollment $e) => $e['date']->is($eDate));
+			$html = new DateEnrollmentLastUi()->getTab($cDateEnrollment);
+
+			preg_match_all('~data-ajax="/learning/dateEnrollment:doConfirm" post-id="([0-9]+)"~', $html, $matches);
+
+			$posted = array_values(array_unique(array_map(intval(...), $matches[1])));
+
+			return [$cDateEnrollment->count(), $posted];
+
+		};
+
+		$this->assertEquals([count($ids), [$eDateEnrollmentRequested['id']]], $read(), 'trois lignes, le geste sur la seule demande');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/dateEnrollment:doConfirm', ['id' => (string)$eDateEnrollmentRequested['id']]), 'la demande se confirme');
+		$this->assertEquals(DateEnrollment::CONFIRMED, $this->getLine($eDateEnrollmentRequested['id'])['status'], 'elle est confirmée en base');
+		$this->assertEquals([count($ids), []], $read(), 'trois lignes encore, plus aucun geste');
 
 	}
 

@@ -998,6 +998,7 @@ class SuggestionLib extends SuggestionCrud {
 				$eProofLocked['dueDate'] === $eProof['dueDate'] and
 				$eProofLocked['currency'] === $eProof['currency'] and
 				$eProofLocked['number'] === $eProof['number'] and
+				$eProofLocked['paymentMethod'] === $eProof['paymentMethod'] and
 				$eProofLocked['thirdPartyName'] === $eProof['thirdPartyName'] and
 				$eProofLocked['thirdParty']->is($eProof['thirdParty'])
 			) {

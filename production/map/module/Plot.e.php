@@ -128,8 +128,8 @@ class Plot extends PlotElement {
 	 * La longueur et la largeur d'un abri tracé, lues sur son contour (MapLib::getDimensions()) : celui qui vient d'être construit,
 	 * sinon celui qui est enregistré. Elles remplacent celles qui sont postées, comme le contour d'un jardin tracé donne sa surface
 	 * (étape `drawn` de `area`), pour que le contour ne contredise jamais les dimensions. Sous une clé d'API, des dimensions postées
-	 * qui ne sont ni celles du contour ni celles qui sont enregistrées se refusent (étapes `contour`, MapLib::acceptDerived()) : un
-	 * client qui relit un abri puis le réécrit entier passe, celui qui croit en changer les dimensions l'apprend. Un abri sans
+	 * qui ne sont ni celles du contour ni celles qui sont enregistrées sont refusées (Property::refuseReplaced()) : un client qui
+	 * relit un abri puis le réécrit entier passe, celui qui croit en changer les dimensions l'apprend. Un abri sans
 	 * contour garde les dimensions saisies.
 	 * Un contour trop étroit pour un abri (PlotLib::isNarrow()) qui n'a pas bougé garde les dimensions enregistrées : le refus qui
 	 * oblige à le redessiner ne tombe que sur un contour qu'on vient de tracer, jamais sur un abri qu'on renomme.
@@ -310,13 +310,10 @@ class Plot extends PlotElement {
 				return ($this['mode'] === Plot::OPEN_FIELD or $length !== NULL);
 
 			})
-			// Une dimension écartée en plein champ ou lue sur le contour d'un abri ne s'écrit pas : postée par l'API, elle se refuse
-			->addAfterCheck('openField', function(?float $length, \PropertyList $l): bool {
-				return ($this['mode'] === Plot::GREENHOUSE or MapLib::acceptDerived($this, 'length', $length, $l));
-			})
-			->addAfterCheck('contour', function(?float $length, \PropertyList $l): bool {
-				return ($this['mode'] === Plot::OPEN_FIELD or MapLib::acceptDerived($this, 'length', $length, $l));
-			});
+			->acceptStored(['required'], ['coordinates', 'width'])
+			// Mesuré autrement depuis l'enregistrement, le même contour donnerait d'autres dimensions
+			->keepStored(['drawn'], ['coordinates'])
+			->refuseReplaced();
 
 		$l->property('width')
 			->addAfterCast('mode', function(&$width, \PropertyList $l): bool {
@@ -351,12 +348,9 @@ class Plot extends PlotElement {
 				return ($this['mode'] === Plot::OPEN_FIELD or $width !== NULL);
 
 			})
-			->addAfterCheck('openField', function(?float $width, \PropertyList $l): bool {
-				return ($this['mode'] === Plot::GREENHOUSE or MapLib::acceptDerived($this, 'width', $width, $l));
-			})
-			->addAfterCheck('contour', function(?float $width, \PropertyList $l): bool {
-				return ($this['mode'] === Plot::OPEN_FIELD or MapLib::acceptDerived($this, 'width', $width, $l));
-			});
+			->acceptStored(['required'], ['coordinates', 'length'])
+			->keepStored(['drawn'], ['coordinates'])
+			->refuseReplaced();
 
 		$l->property('area')
 			// Sous abri la surface n'est pas saisie : elle vaut les dimensions de l'abri, construites juste avant
@@ -372,6 +366,13 @@ class Plot extends PlotElement {
 					// refusée, ou celui du contour ou de la parcelle dont l'abri devait tirer les siennes (getDimensionsDrawn())
 					if($l->isBuilt(['length', 'width']) === FALSE) {
 						throw new \PropertySkip();
+					}
+
+					// Un abri enregistré sans ses dimensions se renvoie tel quel (`acceptStored()`) : sa surface reste la sienne
+					if($this['length'] === NULL or $this['width'] === NULL) {
+						$this->expects(['area']);
+						$area = $this['area'];
+						return TRUE;
 					}
 
 					$area = (int)round($this['length'] * $this['width']);
@@ -421,14 +422,9 @@ class Plot extends PlotElement {
 				return TRUE;
 
 			})
-			// Une surface calculée sur les dimensions d'un abri ou lue sur le contour d'un jardin ne s'écrit pas : postée par l'API,
-			// elle se refuse
-			->addAfterCheck('dimensions', function(?int $area, \PropertyList $l): bool {
-				return ($this['mode'] === Plot::OPEN_FIELD or MapLib::acceptDerived($this, 'area', $area, $l));
-			})
-			->addAfterCheck('contour', function(?int $area, \PropertyList $l): bool {
-				return ($this['mode'] === Plot::GREENHOUSE or MapLib::acceptDerived($this, 'area', $area, $l));
-			});
+			// Tant que ni le contour ni les dimensions ne changent. La surface de la parcelle (`filled`) l'emporte toujours
+			->keepStored(['computed', 'drawn'], ['coordinates', 'length', 'width'])
+			->refuseReplaced();
 
 		$l->property('coordinates')
 			// Même règle que Zone::properties() : le schéma ne juge que des points, et l'absence de contour
@@ -537,41 +533,64 @@ class Plot extends PlotElement {
 
 			});
 
-		$l->property('seasonFirst')
-			// Une parcelle refusée n'est pas posée sur l'élément : sans ce garde, expects() lèverait
-			// au lieu de laisser parler l'échec de la parcelle. Sans effet côté web, où la parcelle
-			// n'est pas construite et n'est donc jamais invalide.
-			->addAfterCheck('zone', function(?int $season, \PropertyList $l): bool {
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+			$l->property($property)
+				// Une parcelle refusée n'est pas posée sur l'élément : sans ce garde, expects() lèverait
+				// au lieu de laisser parler l'échec de la parcelle. Sans effet côté web, où la parcelle
+				// n'est pas construite et n'est donc jamais invalide.
+				->addAfterCheck('zone', function(?int $season, \PropertyList $l) use($property): bool {
 
-				$l->skipIfInvalid('zone');
+					$l->skipIfInvalid('zone');
 
-				$this->expects([
-					'zone' => ['seasonFirst']
-				]);
+					$this->expects([
+						'zone' => ['seasonFirst', 'seasonLast']
+					]);
 
-				return ($season === NULL or $this['zone']['seasonFirst'] === NULL or $season >= $this['zone']['seasonFirst']);
+					return (
+						SeasonLib::acceptInParent($season, $this['zone']) or
+						SeasonLib::isStored($this, $property, $season, $l)
+					);
 
-			});
+				});
+		}
 
 		$l->property('seasonLast')
-			->addAfterCheck('zone', function(?int $season, \PropertyList $l): bool {
+			->addAfterCheck('consistency', function(?int $season, \PropertyList $l): bool {
 
-				$l->skipIfInvalid('zone');
+				$l->skipIfInvalid('seasonFirst');
 
-				$this->expects([
-					'zone' => ['seasonLast']
-				]);
-
-				return ($season === NULL or $this['zone']['seasonLast'] === NULL or $season <= $this['zone']['seasonLast']);
-
-			})
-			->addAfterCheck('consistency', function(?int $season): bool {
 				return (
 					$this['seasonFirst'] === NULL or
 					$season === NULL or
-					$this['seasonFirst'] <= $season
+					$this['seasonFirst'] <= $season or
+					SeasonLib::isIntervalStored($this, $season, $l)
 				);
 			});
+
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+			$l->property($property)
+				->addAfterCheck('structure', fn(?int $season, \PropertyList $l): bool => SeasonLib::acceptSeason($this, $property, $season, $l, $this['zone']));
+		}
+
+		foreach(['seasonFirst', 'seasonLast'] as $property) {
+			$l->property($property)
+				// Même règle que Zone::properties() : les saisons du jardin bornent ses planches (PlotLib::update())
+				->addAfterCheck('bed', function(?int $season, \PropertyList $l) use($property): bool {
+
+					if($season === NULL or $l->for === 'create' or SeasonLib::isStored($this, $property, $season, $l)) {
+						return TRUE;
+					}
+
+					$eBed = BedLib::getOutside($this, $property, $season);
+
+					if($eBed->notEmpty()) {
+						throw new \FailException('map\Plot::'.$property.'.bed', ['eBed' => $eBed]);
+					}
+
+					return TRUE;
+
+				});
+		}
 
 	}
 

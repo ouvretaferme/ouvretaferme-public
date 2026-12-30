@@ -124,11 +124,12 @@ class CategoryDeleteTest extends \Test {
 
 		$html = new CategoryUi()->getManage($this->eStructure, $cCategory);
 
-		preg_match_all('/data-ajax="\/work\/category:doDelete"[^>]* post-id="(\d+)"/', $html, $matches);
+		// Chaque geste est servi deux fois, dans le menu du téléphone puis en bouton au bureau
+		preg_match_all('/data-ajax="\/work\/category:doDelete"[^>]* post-id="(\d+)"[^>]* class="btn /', $html, $matches);
 
 		$this->assertEquals(['2', '3'], $matches[1], 'corbeilles actives pour Administration et la catégorie sans clé, aucune pour Culture');
 
-		preg_match_all('/data-ajax="\/work\/category:doIncrementPosition" post-id="(\d+)"/', $html, $matches);
+		preg_match_all('/data-ajax="\/work\/category:doIncrementPosition" post-id="(\d+)"[^>]* class="btn /', $html, $matches);
 
 		$this->assertEquals(['1', '2', '2', '3'], $matches[1], 'les flèches de position postent un id entre guillemets');
 

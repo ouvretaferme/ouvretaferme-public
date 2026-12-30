@@ -214,6 +214,29 @@ class AccountLib extends AccountCrud {
 
 	}
 
+	/**
+	 * Le compte d'un numéro dans le plan d'un exercice, sinon son parent le plus proche dans ce plan, comme
+	 * `getLongestPrefix()` mais lu dans le plan mémoïsé, sans requête : un document l'appelle pour chaque ligne.
+	 * Chaque exercice a son plan, et un numéro venu du plan d'un autre exercice peut y manquer.
+	 */
+	public static function askByClassOrParent(string $class, \financialYear\FinancialYear $eFinancialYear): Account {
+
+		$cAccount = self::deferred(\structure\Structure::getConnected(), $eFinancialYear);
+
+		for($length = mb_strlen($class); $length > 0; $length--) {
+
+			$prefix = mb_substr($class, 0, $length);
+
+			if($cAccount->offsetExists($prefix)) {
+				return $cAccount[$prefix];
+			}
+
+		}
+
+		return new Account();
+
+	}
+
 	public static function countAncillary(): int {
 
 		$cFinancialYearOpen = \financialYear\FinancialYearLib::getOpenFinancialYears();
@@ -657,9 +680,28 @@ class AccountLib extends AccountCrud {
 
 	}
 
-	public static function askByClasses(array $classes): \Collection {
+	/**
+	 * Les comptes de ces numéros dans le plan de l'exercice, sinon dans celui du dernier exercice. Chaque exercice a
+	 * son plan : le document d'un exercice clos garde les libellés du sien quand un plan postérieur renomme un
+	 * compte, et un numéro que son plan n'a pas (exercice repris ou ancien) prend le libellé du dernier plan.
+	 */
+	public static function askByClasses(array $classes, \financialYear\FinancialYear $eFinancialYear = new \financialYear\FinancialYear()): \Collection {
 
 		$eStructure = \structure\Structure::getConnected();
+
+		if($eFinancialYear->notEmpty()) {
+
+			$cAccount = self::deferred($eStructure, $eFinancialYear)->find(fn($e) => in_array($e['class'], $classes));
+			$classesMissing = array_filter($classes, fn($class) => $cAccount->offsetExists($class) === FALSE);
+
+			if($classesMissing !== []) {
+				$cAccount->appendCollection(self::askByClasses($classesMissing));
+			}
+
+			return $cAccount;
+
+		}
+
 		$eFinancialYear = \financialYear\FinancialYearLib::getLastFinancialYear();
 
 		if($eFinancialYear->empty()) {
@@ -1031,14 +1073,14 @@ class AccountLib extends AccountCrud {
 			Account::model()->whereClass('LIKE', $search->get('classPrefix').'%', if: $search->get('classPrefix'));
 
 			// Les comptes que le livre reçoit (`CashReceiptsBookLib::getClasses()`), lus hors de la closure, que
-			// or() lie au model. Sans exercice ouvert, la forme n'est pas connue et la liste garde les comptes
-			// de société.
+			// or() lie au model. Sans exercice ouvert, la forme n'est pas connue et la liste ne garde aucun compte
+			// d'apport de l'exploitant ou des associés.
 			$eFinancialYearSearch = $search->get('financialYear');
 
 			$classes = \journal\CashReceiptsBookLib::getClasses(
 				$search->get('vatOnDebits') === TRUE,
 				$search->get('fromBank') === TRUE,
-				($eFinancialYearSearch->notEmpty() and $eFinancialYearSearch->isIndividual())
+				$eFinancialYearSearch->empty() ? NULL : $eFinancialYearSearch['legalCategory']
 			);
 
 			Account::model()->or(
@@ -1184,6 +1226,79 @@ class AccountLib extends AccountCrud {
 		}
 
 		return NULL;
+
+	}
+
+	/**
+	 * Compte de TVA qu'une ligne HT de cette classe peut recevoir en face d'elle : celui de getVatClassForClass(), sans que
+	 * la remontée passe un compte exonéré ou hors champ.
+	 *
+	 * Le plan livré donne la racine 60 ou 61 à des comptes qui n'ont jamais de TVA, les variations de stock (603) et les
+	 * assurances (616). Reliée à leur racine, la taxe d'un autre achat de l'écriture leur serait donnée. Un de ces comptes
+	 * garde celui que le plan lui donne à lui-même, comme les services bancaires (627).
+	 *
+	 * L'arrêt se lit dans la table des règles et non sur la règle du compte : un sous-compte d'achat sans compte de TVA est
+	 * dit hors champ lui aussi, et doit trouver celui de sa racine.
+	 *
+	 * @param array<string, string> $vatClasses cf. getVatClasses()
+	 */
+	public static function getCounterpartVatClass(string $class, array $vatClasses): ?string {
+
+		for($length = mb_strlen($class); $length > 0; $length--) {
+
+			$prefix = mb_substr($class, 0, $length);
+
+			if(($vatClasses[$prefix] ?? NULL) !== NULL) {
+				return $vatClasses[$prefix];
+			}
+
+			if(self::isOutOfVat($prefix) and self::isOutOfVat(mb_substr($prefix, 0, -1)) === FALSE) {
+				return NULL;
+			}
+
+		}
+
+		return NULL;
+
+	}
+
+	private const CLASSES_WITHOUT_PURCHASE = ['63', '64'];
+
+	/**
+	 * Une TVA en face de ce compte est-elle celle d'un achat, sans relire la facture ? Un impôt et un salaire ne paient ni bien
+	 * ni service. La table des règles laisse à la structure ceux qui en ont parfois une, comme une cotisation d'interprofession
+	 * (634) ou la médecine du travail (647) : la facture le dit, pas le compte.
+	 */
+	public static function acceptPurchaseVat(string $class): bool {
+
+		return (
+			AccountLabelLib::isFromClasses($class, self::CLASSES_WITHOUT_PURCHASE) === FALSE and
+			self::isOutOfVat($class) === FALSE
+		);
+
+	}
+
+	/** Un compte de charge ou d'immobilisation qui paie un bien ou un service, qu'il ait ou non une TVA. */
+	public static function isPurchaseClass(string $class): bool {
+
+		return (
+			AccountLabelLib::isFromClasses($class, [AccountSetting::CHARGE_ACCOUNT_CLASS, AccountSetting::ASSET_GENERAL_CLASS]) and
+			AccountLabelLib::isFromClasses($class, self::CLASSES_WITHOUT_PURCHASE) === FALSE
+		);
+
+	}
+
+	/** La table des règles de TVA dit-elle cette classe exonérée ou hors champ ? */
+	public static function isOutOfVat(string $class): bool {
+
+		if($class === '') {
+			return FALSE;
+		}
+
+		// Avec un compte de TVA, seule la table répond : sans lui, tout compte qu'elle ne nomme pas est dit hors champ
+		$eAccount = new Account(['class' => $class, 'vatClass' => AccountSetting::VAT_BUY_CLASS_ACCOUNT]);
+
+		return in_array(AccountUi::getVatRuleByAccount($eAccount, new \financialYear\FinancialYear()), [\journal\Operation::VAT_0, \journal\Operation::VAT_HC, \journal\Operation::VAT_HCA], TRUE);
 
 	}
 
@@ -1496,6 +1611,29 @@ class AccountLib extends AccountCrud {
 			foreach($cFinancialYear as $eFinancialYear) {
 				self::emptyCache($eStructure, $eFinancialYear);
 			}
+		}
+
+	}
+
+	/**
+	 * Rattache des comptes à un journal, ou les en détache quand le journal est vide.
+	 */
+	public static function updateJournalCode(\Collection $cAccount, \journal\JournalCode $eJournalCode): void {
+
+		if($cAccount->empty()) {
+			return;
+		}
+
+		// Une seule valeur à poser : update() réécrirait toutes les propriétés du formulaire d'un compte, un compte à la
+		// fois.
+		Account::model()
+			->whereId('IN', $cAccount)
+			->update(['journalCode' => $eJournalCode]);
+
+		$eStructure = \structure\Structure::getConnected();
+
+		foreach($cAccount as $eAccount) {
+			self::emptyCache($eStructure, $eAccount['financialYear']);
 		}
 
 	}
@@ -1827,6 +1965,21 @@ class AccountLib extends AccountCrud {
 
 	}
 
+	/** Le nombre de produits de chaque compte, chez les particuliers et chez les pros. */
+	public static function fillProducts(\Collection $cAccount): void {
+
+		foreach(['nProductPro' => 'pro', 'nProductPrivate' => 'private'] as $property => $type) {
+
+			$cProduct = self::countProducts($type);
+
+			foreach($cAccount as $eAccount) {
+				$eAccount[$property] = $cProduct->offsetExists($eAccount['class']) ? $cProduct->offsetGet($eAccount['class'])['count'] : 0;
+			}
+
+		}
+
+	}
+
 	public static function countProducts(string $type): \Collection {
 
 		$eStructure = \structure\Structure::getConnected();
@@ -1841,12 +1994,32 @@ class AccountLib extends AccountCrud {
 
 	}
 
-	public static function getByThirdParty(\thirdParty\ThirdParty $eThirdParty): \Collection {
+	/**
+	 * Les comptes qu'un tiers porte au plan comptable, un par numéro : chaque exercice a son plan, où le même numéro a sa
+	 * propre ligne et son propre libellé. L'exercice affiché l'emporte, et à défaut le plus récent qui porte le numéro.
+	 */
+	public static function getByThirdParty(\thirdParty\ThirdParty $eThirdParty, \financialYear\FinancialYear $eFinancialYear): \Collection {
 
-		return Account::model()
+		$cAccount = Account::model()
 			->select(Account::getSelection())
 			->whereThirdParty($eThirdParty)
-			->getCollection();
+			->getCollection()
+			->sort(['financialYear' => ['endDate' => SORT_DESC]]);
+
+		$cAccountByClass = new \Collection();
+
+		foreach($cAccount as $eAccount) {
+
+			if(
+				$cAccountByClass->offsetExists($eAccount['class']) === FALSE or
+				$eAccount['financialYear']->is($eFinancialYear)
+			) {
+				$cAccountByClass[$eAccount['class']] = $eAccount;
+			}
+
+		}
+
+		return $cAccountByClass->sort(['class' => SORT_ASC]);
 
 	}
 
@@ -1859,10 +2032,15 @@ class AccountLib extends AccountCrud {
 	 *
 	 * Partagée par les trois portes d'entrée d'une écriture — import FEC de cabinet, import du module
 	 * de vente et saisie manuelle : la règle doit être la même quel que soit le chemin emprunté.
+	 *
+	 * Un appelant qui écrit plusieurs lignes passe l'historique de la redevabilité qu'il a lu une fois
+	 * (ConfigurationHistoryLib::getByField()), sinon il est lu ici.
 	 */
-	public static function getVatRule(\structure\Structure $eStructure, Account|\company\GenericAccount $eAccount, \financialYear\FinancialYear $eFinancialYear, string $date): ?string {
+	public static function getVatRule(\structure\Structure $eStructure, Account|\company\GenericAccount $eAccount, \financialYear\FinancialYear $eFinancialYear, string $date, ?\Collection $cConfigurationHistory = NULL): ?string {
 
-		if(\structure\ConfigurationLib::getConfigurationForDate($eStructure, 'hasVat', $date) === FALSE) {
+		$cConfigurationHistory ??= \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
+
+		if(\structure\ConfigurationLib::getHasVatByHistory($eStructure, $cConfigurationHistory, [$date])[$date] === FALSE) {
 			return \journal\Operation::VAT_0;
 		}
 

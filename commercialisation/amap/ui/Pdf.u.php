@@ -58,10 +58,9 @@ class PdfUi {
 			);
 
 			$h .= '<p class="pdf-lede">';
-				$h .= s("Entre {producer}, producteur, et {customer}, adhérent de {amap}.", [
+				$h .= s("Entre le producteur {producer} et l'adhérent {customer}.", [
 					'producer' => '<b>'.encode($eStructureProducer['name']).'</b>',
-					'customer' => '<b>'.encode($eSubscription['customer']->getName()).'</b>',
-					'amap' => '<b>'.encode($eStructureAmap['name']).'</b>'
+					'customer' => '<b>'.encode($eSubscription['customer']->getName()).'</b>'
 				]);
 				$h .= ' '.s("Souscription signée le {value}.", \util\DateUi::textual($eSubscription['signedAt'], \util\DateUi::DATE));
 			$h .= '</p>';
@@ -74,7 +73,7 @@ class PdfUi {
 				Contract::SEASON_BASKET => [
 					$figureAmount,
 					[(string)$eSubscription['billedDistributions'], p("distribution", "distributions", $eSubscription['billedDistributions'])],
-					[\util\TextUi::money($eSubscription['amountDistributionShown']), s("la distribution, prix figé")]
+					[\util\TextUi::money($eSubscription['amountDistributionShown']), s("par distribution, prix figé")]
 				],
 				Contract::ORDER_BY_DATE => [
 					$figureAmount,
@@ -86,7 +85,7 @@ class PdfUi {
 			// sans en avoir pris aucune : ses lignes le disent, et non sa date de fin.
 			if($eSubscription['status'] === Subscription::CANCELED) {
 				$h .= '<p>'.($cSubscriptionDistribution->empty()
-					? s("Souscription résiliée le {date}, avant sa première distribution. Aucune distribution n'a été prise.", [
+					? s("Souscription résiliée le {date}, avant sa première distribution.", [
 						'date' => \util\DateUi::textual($eSubscription['canceledAt'], \util\DateUi::DATE)
 					])
 					: s("Souscription résiliée le {date}. Les distributions sont prises jusqu'au {endAt}.", [
@@ -100,9 +99,9 @@ class PdfUi {
 			$h .= $this->getEngagementDistributions($eSubscription, $cSubscriptionDistribution);
 			$h .= $this->getEngagementPayment($eSubscription, $cSubscriptionPayment);
 
-			if($eContract['conditions'] !== NULL) {
+			if($eSubscription['conditions'] !== NULL) {
 				$h .= '<h2>'.s("Conditions particulières du contrat").'</h2>';
-				$h .= new \editor\EditorUi()->value($eContract['conditions']);
+				$h .= new \editor\EditorUi()->value($eSubscription['conditions']);
 			}
 
 			$h .= $this->getEngagementSignature($eSubscription);
@@ -191,7 +190,7 @@ class PdfUi {
 
 	/**
 	 * Toutes les dates de la souscription, mois par mois et dans l'ordre de la fiche
-	 * (`SubscriptionUi::getCommittedGrid()`), et ce qu'il advient de
+	 * (`SubscriptionUi::getRecordCalendar()`), et ce qu'il advient de
 	 * celles qui ne sont pas servies telles quelles. Une date d'absence est barrée, et son mot dit le
 	 * report quand il y en a un. Une date d'une commande par date liste ses produits en tête de ses
 	 * mots.
@@ -279,10 +278,10 @@ class PdfUi {
 			if($eSubscriptionDistribution['postponedTo']->empty()) {
 				$notes[] = s("absence");
 			} else if($eSubscriptionDistribution['shownWithdrawn']) {
-				// Sortie du contrat avec sa date, l'absence ne sert plus son report
-				// (`SubscriptionDistribution::getDistributionServed()`), et la déduction ne se dit que si la
-				// fiche la chiffre (`amountWithdrawn`). Toujours d'un panier : une absence ne se pose pas
-				// sur une commande par date (`Subscription::acceptAbsent()`).
+				// L'annulation de la date quittée ne touche pas ce panier (`SubscriptionDistribution::isMoved()`) : il
+				// n'est sorti du contrat que faute de vente à sa date d'accueil, et la déduction ne se dit que si
+				// la fiche la chiffre (`amountWithdrawn`). Toujours d'un panier : une absence ne se pose pas sur
+				// une commande par date (`Subscription::acceptAbsent()`).
 				if($eSubscriptionDistribution['amountWithdrawn'] > 0) {
 					$notes[] = s("distribution déduite");
 				}
@@ -308,8 +307,8 @@ class PdfUi {
 			}
 		}
 
-		if($eSubscriptionDistribution['eSubscriptionDistributionHosted']->notEmpty()) {
-			$notes[] = s("et le panier du {value}", lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistribution['eSubscriptionDistributionHosted']['distribution'])));
+		foreach($eSubscriptionDistribution['cSubscriptionDistributionHosted'] as $eSubscriptionDistributionHosted) {
+			$notes[] = s("et le panier du {value}", lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionHosted['distribution'])));
 		}
 
 		$h = '<div class="amap-engagement-day">';
@@ -362,20 +361,21 @@ class PdfUi {
 	 * La phrase du mode, celle de la fiche de l'adhérent, puisque c'est sur ce document qu'il
 	 * s'engage sur la façon dont il règle (D3). Puis les échéances telles que la fiche les affiche,
 	 * quand il y a un échéancier (`SubscriptionPaymentLib::isScheduled()`), en un tableau à deux
-	 * colonnes, les moyens acceptés, l'ordre du chèque tel que le producteur l'a écrit sur le
+	 * colonnes, sans celles qui ne demandent plus rien et dont le producteur a encore le chèque, les moyens acceptés, l'ordre du chèque tel que le producteur l'a écrit sur le
 	 * contrat, et l'IBAN et le libellé du virement quand l'adhérent règle par virement
 	 * (`Contract::hasPaymentTransfer()`). Le libellé des moyens tient au-dessus de leur liste, sans tournure « libellé : valeur ».
 	 */
 	protected function getEngagementPayment(Subscription $eSubscription, \Collection $cSubscriptionPayment): string {
 
 		$eContract = $eSubscription['contract'];
+		$cSubscriptionPaymentDue = $cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['amount'] > 0.0);
 
 		$h = '<h2>'.s("Le règlement").'</h2>';
 
 		$h .= '<p>'.SubscriptionUi::getPaymentModeForCustomer($eSubscription['paymentModeEffective'], $eSubscription['invoicingEffective'], $eContract['walletOnline']).'</p>';
 
-		if($eSubscription['scheduled'] and $cSubscriptionPayment->notEmpty()) {
-			$h .= $this->getEngagementDues($cSubscriptionPayment->makeArray(fn(SubscriptionPayment $eSubscriptionPayment) => [$eSubscriptionPayment['dueAt'], $eSubscriptionPayment['amount']]));
+		if($eSubscription['scheduled'] and $cSubscriptionPaymentDue->notEmpty()) {
+			$h .= $this->getEngagementDues($cSubscriptionPaymentDue->makeArray(fn(SubscriptionPayment $eSubscriptionPayment) => [$eSubscriptionPayment['dueAt'], $eSubscriptionPayment['amount']]));
 		}
 
 		$isWallet = ($eSubscription['paymentModeEffective'] === Contract::WALLET);
@@ -413,7 +413,7 @@ class PdfUi {
 			'time' => \util\DateUi::numeric($eSubscription['signedAt'], \util\DateUi::TIME_HOUR_MINUTE)
 		]).'</p>';
 
-		if($eSubscription['acceptConditions'] and $eSubscription['contract']['conditions'] !== NULL) {
+		if($eSubscription['acceptConditions'] and $eSubscription['conditions'] !== NULL) {
 			$h .= '<p>'.\Asset::icon('check-square').' '.s("L'adhérent accepte les conditions particulières du contrat.").'</p>';
 		}
 
@@ -431,8 +431,8 @@ class PdfUi {
 
 	/**
 	 * Le pointage d'une échéance, ce que le producteur a sous les yeux quand il range les chèques de la
-	 * date : les échéances réglées, puis celles à régler, chacune avec son adhérent et son contrat,
-	 * comme la page de l'échéance les lit (`SubscriptionPaymentLib::getByDate()`), les compte
+	 * date : les échéances réglées, puis celles à régler, puis les chèques à rendre, chacune avec son adhérent et son
+	 * contrat, comme la page de l'échéance les lit (`SubscriptionPaymentLib::getByDate()`), les compte
 	 * (`getDateFigures()`) et les sépare (`splitByPaid()`). Le contrat reste sur chaque rang même
 	 * quand la date n'en porte qu'un : le papier circule sans l'écran qui le situe. Le retard est le
 	 * même pour toutes les échéances de la date, il se dit une fois, sur la ligne du total. Une partie
@@ -458,7 +458,7 @@ class PdfUi {
 				])
 			);
 
-			$h .= '<p class="pdf-lede">'.s("Règlements reçus et règlements à régler. Le dépôt en banque n'y figure pas.").'</p>';
+			$h .= '<p class="pdf-lede">'.s("Le dépôt en banque ne figure pas sur ce pointage.").'</p>';
 
 			if($cSubscriptionPaymentPaid->notEmpty()) {
 
@@ -472,7 +472,7 @@ class PdfUi {
 
 			}
 
-			if($cSubscriptionPaymentDue->notEmpty()) {
+			if($figures['dueCount'] > 0) {
 
 				$count = p("{value} échéance", "{value} échéances", $figures['dueCount']);
 
@@ -481,7 +481,26 @@ class PdfUi {
 				}
 
 				$h .= '<h3>'.s("À régler").'</h3>';
-				$h .= $this->getPointageTable($cSubscriptionPaymentDue, FALSE, $count, $figures['due']);
+				$h .= $this->getPointageTable(
+					$cSubscriptionPaymentDue->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckToReturn() === FALSE),
+					FALSE,
+					$count,
+					$figures['due']
+				);
+
+			}
+
+			if($figures['toReturnCount'] > 0) {
+
+				$h .= '<h3>'.s("Chèques à rendre").'</h3>';
+				$h .= $this->getPointageTable(
+					$cSubscriptionPaymentDue
+						->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckToReturn())
+						->appendCollection($cSubscriptionPaymentPaid->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckKept())),
+					FALSE,
+					p("{value} chèque", "{value} chèques", $figures['toReturnCount']),
+					$figures['toReturn']
+				);
 
 			}
 
@@ -494,10 +513,11 @@ class PdfUi {
 	}
 
 	/**
-	 * Une partie du pointage. Les deux parties partagent la même grille (`colgroup`, `sheet.css`), pour
-	 * pointer en descendant la page : « À régler » garde la place de la colonne Règlement, vide et sans
-	 * entête. Les échéances réglées disent leur moyen et leur réception comme la page
-	 * (`SubscriptionPaymentUi::getPaid()`). `$count` est du HTML.
+	 * Une partie du pointage. Les parties partagent la même grille (`colgroup`, `sheet.css`), pour
+	 * pointer en descendant la page : « À régler » garde la place de la colonne Règlement, sans entête, qui ne dit
+	 * qu'un chèque à remplacer. Un chèque à rendre porte son montant, l'échéance ne demandant plus rien, ou réglée à un
+	 * autre moyen et comptée aussi parmi les réglées. Les échéances réglées disent leur moyen et leur réception comme la
+	 * page (`SubscriptionPaymentUi::getPaid()`). `$count` est du HTML.
 	 */
 	protected function getPointageTable(\Collection $cSubscriptionPayment, bool $paid, string $count, float $total): string {
 
@@ -522,10 +542,16 @@ class PdfUi {
 				foreach($cSubscriptionPayment as $eSubscriptionPayment) {
 
 					$h .= '<tr>';
-						$h .= '<td>'.encode($eSubscriptionPayment['subscription']['customer']->getName()).'</td>';
+						$h .= '<td>'.encode($eSubscriptionPayment['subscription']['customerProducer']->getName()).'</td>';
 						$h .= '<td>'.encode($eSubscriptionPayment['subscription']['contract']['name']).'</td>';
-						$h .= '<td>'.($paid ? SubscriptionPaymentUi::getPaid($eSubscriptionPayment) : '').'</td>';
-						$h .= '<td class="text-end">'.\util\TextUi::money($eSubscriptionPayment['amount']).'</td>';
+						$h .= '<td>';
+							if($paid) {
+								$h .= SubscriptionPaymentUi::getPaid($eSubscriptionPayment);
+							} else if($eSubscriptionPayment->isCheckExceeding() or $eSubscriptionPayment->isCheckKept()) {
+								$h .= SubscriptionPaymentUi::getCheckExceeding($eSubscriptionPayment);
+							}
+						$h .= '</td>';
+						$h .= '<td class="text-end">'.\util\TextUi::money(($paid === FALSE and ($eSubscriptionPayment->isCheckToReturn() or $eSubscriptionPayment->isCheckKept())) ? $eSubscriptionPayment['amountCalled'] : $eSubscriptionPayment['amount']).'</td>';
 					$h .= '</tr>';
 
 				}

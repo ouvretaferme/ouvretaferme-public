@@ -80,7 +80,9 @@ new \plant\PlantPage(fn($data) => \structure\StructureLib::load($data))
 			'status' => \sequence\Sequence::ACTIVE
 		]);
 
-		$data->ccCrop = \sequence\CropLib::getByStructure($data->eStructure, $data->cActionMain, TRUE, search: $data->search);
+		$data->ccCrop = $data->eStructure->acceptSequence() ?
+			\sequence\CropLib::getByStructure($data->eStructure, $data->cActionMain, TRUE, search: $data->search) :
+			new Collection();
 
 		\plant\PlantLib::loadDisplay($data->eStructure, $data->e);
 

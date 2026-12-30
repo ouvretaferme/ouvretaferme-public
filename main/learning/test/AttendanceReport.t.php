@@ -98,7 +98,7 @@ class AttendanceReportTest extends LearningDateFixtureTest {
 
 		$html = $this->renderReport($decor['eCourse']);
 		$this->assertEquals(2, substr_count($html, '<tr class="pdf-tr-ml-1">'), 'rien de pointé : les deux leçons seules');
-		$this->assertFalse(str_contains($html, 'Présente, pointée'), 'aucune ligne de présence');
+		$this->assertFalse(str_contains($html, 'Présence pointée'), 'aucune ligne de présence');
 		$this->assertFalse(str_contains($html, '<b>Durée retenue</b>'), 'pas de ligne de durée retenue');
 		$this->assertFalse(str_contains($html, 'présences pointées'), 'le pied de L8d');
 
@@ -110,7 +110,7 @@ class AttendanceReportTest extends LearningDateFixtureTest {
 		$html = $this->renderReport($decor['eCourse']);
 
 		$this->assertTrue(str_contains($html, '<tr class="tr-title"><td colspan="5"><b>'.s("Présentiel").'</b></td></tr>'), 'le groupe « Présentiel »');
-		$this->assertTrue(str_contains($html, '<tr class="pdf-tr-ml-1"><td>'.DateUi::getDays($eDateOnsite).'<div class="util-annotation">Salle des fêtes, Crest</div></td><td>Présente, pointée</td><td class="text-end">'.$attendedAt.'</td><td class="text-end">'.CourseUi::getDuration(840).'</td><td class="text-end"></td></tr>'), 'la ligne de la date, jours, lieu, pointage et heures corrigées');
+		$this->assertTrue(str_contains($html, '<tr class="pdf-tr-ml-1"><td>'.DateUi::getDays($eDateOnsite).'<div class="util-annotation">Salle des fêtes, Crest</div></td><td>Présence pointée</td><td class="text-end">'.$attendedAt.'</td><td class="text-end">'.CourseUi::getDuration(840).'</td><td class="text-end"></td></tr>'), 'la ligne de la date, jours, lieu, pointage et heures corrigées');
 		$this->assertTrue(str_contains($html, '<td colspan="3"><b>'.s("Présentiel").'</b></td><td class="text-end"><b>'.CourseUi::getDuration(840).'</b></td>'), 'le total du présentiel');
 		$this->assertTrue(str_contains($html, '<td colspan="3"><b>'.s("Durée retenue").'</b></td><td class="text-end"><b>'.CourseUi::getDuration(870).'</b></td><td class="text-end"><b></b></td>'), 'la durée retenue, leçons et présentiel, sans temps mesuré');
 		$this->assertTrue(str_contains($html, '<div class="pdf-figure-value">'.CourseUi::getDuration(870).'</div>'), 'la figure suit la durée retenue');
@@ -256,14 +256,14 @@ class AttendanceReportTest extends LearningDateFixtureTest {
 
 		$byId = $this->exportById($decor['onsite']['date'], $lines);
 
-		$this->assertEquals(['Présente', '10,5'], array_slice($byId[$decor['onsite']['id']], 15), 'pointée, aux heures corrigées');
-		$this->assertEquals(['Absente', ''], array_slice($byId[$decor['other']['id']], 15), 'confirmée, pas pointée');
-		$this->assertEquals(['Absente', ''], array_slice($byId[$decor['public']['id']], 15), 'la place sans compte, pas pointée');
+		$this->assertEquals(['Oui', '10,5'], array_slice($byId[$decor['onsite']['id']], 15), 'pointée, aux heures corrigées');
+		$this->assertEquals(['Non', ''], array_slice($byId[$decor['other']['id']], 15), 'confirmée, pas pointée');
+		$this->assertEquals(['Non', ''], array_slice($byId[$decor['public']['id']], 15), 'la place sans compte, pas pointée');
 		$this->assertEquals(['', ''], array_slice($byId[$decor['requested']['id']], 15), 'une demande restée à confirmer, vide');
 
 		$this->attend($decor['public']);
 		$byId = $this->exportById($decor['onsite']['date'], $this->export($decor['onsite']['date']));
-		$this->assertEquals(['Présente', '14'], array_slice($byId[$decor['public']['id']], 15), 'la place sans compte suit la durée de la date');
+		$this->assertEquals(['Oui', '14'], array_slice($byId[$decor['public']['id']], 15), 'la place sans compte suit la durée de la date');
 
 	}
 

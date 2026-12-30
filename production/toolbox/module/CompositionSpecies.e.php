@@ -89,9 +89,27 @@ class CompositionSpecies extends CompositionSpeciesElement {
 	}
 
 	/**
+	 * L'espèce porte-t-elle elle-même l'unité où la communauté la compte ? Le panneau et `build()`
+	 * n'écrivent jamais cet état, NULL suivant la communauté : c'est celui d'une espèce qui avait
+	 * choisi son unité avant que la communauté ne la compte dans celle-là.
+	 */
+	public function isUnitCommunityWritten(): bool {
+
+		$this->expects(['unit']);
+
+		return (
+			$this->exists() and
+			$this['unit']->notEmpty() and
+			$this->isCommunity() and
+			$this['unit']['id'] === CompositionLib::getSource()['units'][$this->getPlant()['id']]['unit']
+		);
+
+	}
+
+	/**
 	 * Le plan ne porte-t-il pas déjà cette espèce sous ce nom ?
 	 */
-	private function isPlantFree(\plant\Plant|\reference\Plant $ePlant, ?string $name): bool {
+	public function isPlantFree(\plant\Plant|\reference\Plant $ePlant, ?string $name): bool {
 
 		$this->expects(['plan']);
 
@@ -266,7 +284,9 @@ class CompositionSpecies extends CompositionSpeciesElement {
 		// `CompositionLib::readSource()`, `offered`). L'unité de la communauté ne s'écrit pas : c'est
 		// l'absence de choix, NULL, qui la suit, y compris le jour où le relevé de la nuit en change.
 		// Une espèce que la communauté ne compte pas (r48c) n'a pas d'unité à suivre : la sienne se
-		// choisit toujours.
+		// choisit toujours. Quand la communauté se met à la compter dans cette même unité, l'espèce la
+		// garde : la rendre à NULL serait un changement d'unité, qui efface la quantité au panier et
+		// recompose.
 		//
 		// Une variante choisit son unité à l'ajout (r76 lot 2, le 04/10/2026, « l'unité reste
 		// à choisir ») : aucune n'est cochée au départ, et l'unité de la communauté poste une chaîne
@@ -288,7 +308,8 @@ class CompositionSpecies extends CompositionSpeciesElement {
 
 				return (
 					$this->isCommunity() === FALSE or
-					$eUnit['id'] !== $source['units'][$this->getPlant()['id']]['unit']
+					$eUnit['id'] !== $source['units'][$this->getPlant()['id']]['unit'] or
+					$this->isUnitCommunityWritten()
 				);
 
 			});

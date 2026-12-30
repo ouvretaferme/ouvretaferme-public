@@ -31,6 +31,15 @@ class Category_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/**
+	 * La structure se verrouille avant sa catégorie, dans l'ordre que suit une page qui déplace ou supprime une catégorie
+	 * (`CategoryLib::getPositionLock()`). Dans l'ordre contraire, une suppression par la route et cette page
+	 * s'attendraient l'une l'autre.
+	 */
+	protected function getLockBefore(\Element $e): array {
+		return [$e['structure']];
+	}
+
 	public function getNewElement(\ApiData $data): Category {
 
 		return new Category([

@@ -17,7 +17,13 @@ namespace quotation;
  * 7. l'invitation porte le hash de la collecte dans son lien, et une collecte close ou étrangère
  *    au réseau n'invite personne (retour du 03/10) ;
  * 8. plusieurs adresses partent ensemble ou pas du tout, chaque refus nomme la sienne, et un envoi
- *    est plafonné.
+ *    est plafonné ;
+ * 9. deux envois au même moment ne lisent pas ensemble les adresses déjà invitées : le second
+ *    attend que le premier ait écrit les siennes, et le verrou se rend après un refus ;
+ * 10. un réseau qui a envoyé 100 invitations en 24 heures n'en envoie plus, et le refus dit combien
+ *    sont parties (décidé le 2026-12-24) ;
+ * 11. chaque invitation partie compte pour une, dans le seul compte de son réseau, et un envoi refusé
+ *    ne compte pas.
  *
  * Décor : `CommunityDecorTest`. Les invitations s'écrivent dans la transaction de chaque méthode.
  * Aucun message ne part : les adresses sont en example.org, que `MailSetting::$devSendOnly` ne
@@ -103,7 +109,7 @@ class CommunityInviteTest extends CommunityDecorTest {
 		}
 
 		$this->assertEquals(
-			['Invitation::email.attached', self::NAME_PRODUCER_SECOND.' est déjà rattachée à votre réseau avec l\'adresse '.self::EMAIL_ATTACHED.'.'],
+			['Invitation::email.attached', 'La ferme '.self::NAME_PRODUCER_SECOND.' est déjà rattachée à votre réseau avec l\'adresse '.self::EMAIL_ATTACHED.'.'],
 			$this->invite(strtoupper(self::EMAIL_ATTACHED)),
 			'refusée en nommant la première des fermes rattachées qui portent l\'adresse'
 		);
@@ -212,22 +218,115 @@ class CommunityInviteTest extends CommunityDecorTest {
 			'trois invitations, une par adresse'
 		);
 
+		$this->assertEquals([], $this->inviteMany('zztest.ligne1@example.org, zztest.ligne2@example.org;zztest.ligne3@example.org zztest.ligne4@example.org,'), 'une liste sur une ligne passe, comme dans la mise en route du réseau');
+		$this->assertEquals(
+			['zztest.ligne1@example.org', 'zztest.ligne2@example.org', 'zztest.ligne3@example.org', 'zztest.ligne4@example.org'],
+			array_values(array_filter($this->getInvited(), fn(string $email) => str_starts_with($email, 'zztest.ligne'))),
+			'quatre invitations, une par adresse'
+		);
+
 		$fails = $this->inviteMany("zztest.lot4@example.org\npas-une-adresse\nzztest.lot2@example.org\nzztest.lot5@example.org");
 
 		$this->assertEquals(['Invitation::email.check', 'Invitation::email.duplicate'], array_column($fails, 0), 'une adresse invalide et une déjà invitée : deux refus, dans l\'ordre des lignes');
 		$this->assertTrue(str_contains($fails[0][1], 'pas-une-adresse'), 'le premier nomme son adresse');
 		$this->assertTrue(str_contains($fails[1][1], 'zztest.lot2@example.org'), 'le second la sienne');
-		$this->assertEquals(3, count($this->getInvited()), 'et rien ne part, pas même les deux adresses valides du lot');
+		$this->assertEquals(7, count($this->getInvited()), 'et rien ne part, pas même les deux adresses valides du lot');
 
 		$limit = QuotationSetting::INVITATION_COMMUNITY;
 
 		$many = fn(int $count) => implode("\n", array_map(fn(int $position) => 'zztest.plafond'.$position.'@example.org', range(1, $count)));
 
 		$this->assertEquals(['Invitation::emails.limit'], array_column($this->inviteMany($many($limit + 1)), 0), 'une adresse au-dessus du plafond est refusée');
-		$this->assertEquals(3, count($this->getInvited()), 'sans rien écrire');
+		$this->assertEquals(7, count($this->getInvited()), 'sans rien écrire');
 
 		$this->assertEquals([], $this->inviteMany($many($limit)), 'le plafond lui-même passe');
-		$this->assertEquals(3 + $limit, count($this->getInvited()), 'et écrit toutes ses invitations');
+		$this->assertEquals(7 + $limit, count($this->getInvited()), 'et écrit toutes ses invitations');
+
+	}
+
+	/**
+	 * 9. Un envoi en cours tient le verrou du réseau : le second envoi de la même liste est refusé
+	 * sans rien écrire, plutôt que de lire comme libres les adresses que le premier va inviter.
+	 * La clé est celle d'un réseau du décor, que le test retire lui-même.
+	 */
+	public function testInviteLocked(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$lock = 'quotation-invite-'.$this->eStructureNetwork['id'];
+
+		\Cache::redis()->add($lock, 1, 60);
+
+		try {
+			$this->assertEquals(['Invitation::emails.locked'], array_column($this->inviteMany(self::EMAIL_INVITED), 0), 'un envoi en cours refuse le second');
+			$this->assertEquals([], $this->getInvited(), 'sans rien écrire');
+		} finally {
+			\Cache::redis()->delete($lock);
+		}
+
+		$this->assertEquals([], $this->inviteMany(self::EMAIL_INVITED), 'le verrou rendu, l\'envoi passe');
+		$this->assertEquals(['Invitation::email.duplicate'], array_column($this->inviteMany(self::EMAIL_INVITED), 0), 'et le suivant lit l\'adresse qu\'il vient d\'écrire');
+		$this->assertFalse(\Cache::redis()->get($lock), 'le verrou est rendu après un refus');
+
+	}
+
+	/**
+	 * 10. Le plafond d'une journée : la centième invitation part, la suivante est refusée.
+	 */
+	public function testInviteDayLimit(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$this->assertFalse(\Cache::isDisabled(), 'décor : Redis compte les envois');
+
+		\user\ThrottleLib::increment('quotation-invite', $this->eStructureNetwork['id'], QuotationSetting::INVITATION_DAY_WINDOW, 99);
+
+		$this->assertEquals([], $this->inviteMany('zztest.centieme@example.org'), 'la centième invitation part');
+		$this->assertEquals(
+			[['Invitation::emails.throttled', 'Votre réseau a déjà envoyé 100 invitations en 24 heures. Réessayez plus tard.']],
+			$this->inviteMany(self::EMAIL_INVITED),
+			'la suivante est refusée, et le refus dit combien sont parties'
+		);
+		$this->assertEquals(['Invitation::emails.throttled'], array_column($this->inviteMany("pas-une-adresse\nzztest.centieme@example.org"), 0), 'une liste fautive ne reçoit que ce refus, sans corriger des adresses qui ne partiraient pas');
+		$this->assertEquals(['zztest.centieme@example.org'], $this->getInvited(), 'sans rien écrire');
+
+		\user\ThrottleLib::clear('quotation-invite', $this->eStructureNetwork['id']);
+
+		$this->assertEquals([], $this->inviteMany(self::EMAIL_INVITED), 'le même envoi passe une fois le compte retombé');
+		$this->assertEquals(['zztest.centieme@example.org', self::EMAIL_INVITED], $this->getInvited(), 'et s\'écrit');
+
+	}
+
+	/**
+	 * 11. Le compte d'une journée : une adresse, une invitation, pour ce réseau seulement.
+	 */
+	public function testInviteDayCount(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$this->assertFalse(\Cache::isDisabled(), 'décor : Redis compte les envois');
+
+		$getCount = fn(): int => \user\ThrottleLib::count('quotation-invite', $this->eStructureNetwork['id']);
+
+		$eStructureOther = $this->producers[self::NAME_PRODUCER_FIRST];
+
+		\user\ThrottleLib::increment('quotation-invite', $eStructureOther['id'], QuotationSetting::INVITATION_DAY_WINDOW, 100);
+
+		$this->assertEquals([], $this->inviteMany("zztest.compte1@example.org\nzztest.compte2@example.org\nZZTest.Compte1@example.org\nzztest.compte3@example.org"), 'le compte plein d\'une autre structure n\'arrête pas ce réseau');
+		$this->assertEquals(3, $getCount(), 'trois adresses comptent pour trois, le doublon de casse écarté');
+
+		$this->assertEquals(['Invitation::email.check'], array_column($this->inviteMany("zztest.compte4@example.org\npas-une-adresse"), 0), 'une adresse invalide refuse l\'envoi');
+		$this->assertEquals(3, $getCount(), 'et un envoi refusé ne compte pas');
+
+		$ttl = \Cache::redis()->getClient()->ttl(\user\ThrottleLib::PREFIX.'quotation-invite-'.$this->eStructureNetwork['id']);
+
+		$this->assertTrue($ttl > 23 * 3600 and $ttl <= 24 * 3600, 'le compte retombe 24 heures après le premier envoi');
 
 	}
 

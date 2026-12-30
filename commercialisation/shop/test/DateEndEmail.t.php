@@ -1,6 +1,8 @@
 <?php
 namespace shop;
 
+require_once __DIR__.'/../../../base/mail/test/RefusedMailFixture.php';
+
 /**
  * Le mail de fin des commandes, DateLib::end(), part du cron `cron/delivery:email`. L'adresse d'une
  * boutique est facultative (`email: ?email`), et une boutique qui n'en a pas écrit à l'adresse légale
@@ -20,6 +22,8 @@ namespace shop;
  * Lancement : dev/test package=shop file=DateEndEmail
  */
 class DateEndEmailTest extends \dev\ApiTest {
+
+	use \mail\RefusedMailFixture;
 
 	private array $devSendOnly = [];
 
@@ -146,10 +150,10 @@ class DateEndEmailTest extends \dev\ApiTest {
 		// En dev, un e-mail ne s'enregistre que si son adresse est dans `MailSetting::$devSendOnly`, puis il
 		// part chez le fournisseur : l'adresse de la boutique y est mise, et les requêtes HTTP sont fermées
 		// (`CurlLib::setLocked()`), comme dans `selling/CustomerDocumentEmail`. Le refus que l'envoi
-		// signale alors est tu.
+		// signale alors est attendu.
 		\mail\MailSetting::$devSendOnly = [mb_strtolower($this->eStructure['legalEmail'])];
 		\util\CurlLib::setLocked(TRUE);
-		set_error_handler(fn(int $code, string $message): bool => TRUE);
+		$this->expectRefusedMail();
 
 		try {
 
@@ -164,7 +168,6 @@ class DateEndEmailTest extends \dev\ApiTest {
 			DateLib::end();
 
 		} finally {
-			restore_error_handler();
 			\util\CurlLib::setLocked(FALSE);
 		}
 

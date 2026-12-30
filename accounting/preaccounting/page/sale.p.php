@@ -1,14 +1,25 @@
 <?php
 
-new Page(function($data) {
+// La synthèse ouverte sur un mois, avec le compte rendu de ce qui vient d'y entrer
+$report = function(\stdClass $data, string $month, int $imported): void {
 
-	\structure\StructureLib::load($data, accounting: TRUE);
+	$url = \preaccounting\PreaccountingUi::urlMonth($data->eStructure, $month, $data->eStructure['eFinancialYear']);
 
-	$data->eStructure->validate('canObserveAccounting');
-
-	if($data->eStructure->usesAccounting() === FALSE) {
-		throw new RedirectAction('/comptabilite/parametrer?structure='.$data->eStructure['id']);
+	// Rien n'entre quand la génération écarte tout, ou quand le mois vient d'être importé depuis un autre onglet
+	if($imported === 0) {
+		throw new RedirectAction($url.'&imported=0');
 	}
+
+	// Une adresse ne porte pas le nombre d'opérations : le message suit la navigation ajax
+	$t = new AjaxTemplate();
+	$t->ajaxRedirect($url, purgeLayers: TRUE);
+	$t->js()->success('preaccounting', 'Preaccounting::importedCount', ['count' => $imported]);
+
+	throw new JsonAction($t->pushInstructions()->getOutput());
+
+};
+
+$loadSaleAccount = function(\stdClass $data): void {
 
 	// Ce qui donne son compte à un article vendu, quel que soit l'étage : la catégorie de produit, ou le
 	// produit lui-même. Les deux se pèsent ensemble parce qu'un seul suffit à faire marcher l'import, et
@@ -28,6 +39,20 @@ new Page(function($data) {
 	// Posé pour toutes les sources, l'écran de synthèse comme celui d'un mois : ils ouvrent la même
 	// impasse et portent la même bande.
 	$data->productsActive = \product\ProductLib::countActiveByStructure($data->eStructure);
+
+};
+
+new Page(function($data) use($loadSaleAccount) {
+
+	\structure\StructureLib::load($data, accounting: TRUE);
+
+	$data->eStructure->validate('canObserveAccounting');
+
+	if($data->eStructure->usesAccounting() === FALSE) {
+		throw new RedirectAction('/comptabilite/parametrer?structure='.$data->eStructure['id']);
+	}
+
+	$loadSaleAccount($data);
 
 })
 	->get('/@/import/ventes:synthese', function($data) {
@@ -77,29 +102,28 @@ new Page(function($data) {
 
 		} else {
 
-			// Les comptes ne servent qu'à importer : une structure qui n'a plus rien à importer ni aucun
-			// règlement en attente n'a rien à paramétrer, et la bande lui demanderait un geste sans usage
-			$data->hasSaleToImport = \preaccounting\ResumeLib::hasSaleToImport($data->summary);
-
-			// L'astuce explique ce que fait l'import une fois des règlements arrivés : sur l'écran vide, elle
-			// passerait au-dessus du seul geste qui en fait arriver.
-			$data->tip = \structure\TipLib::pickOne($data->eUserOnline, 'accounting-pre-accounting-summary');
+			// Sans article qui attend un compte, la bande demanderait un geste sans usage. Un exercice clos ne reçoit
+			// plus aucun import
+			$data->hasItemMissingAccount = (
+				$data->eStructure['eFinancialYear']->acceptAccountingWrite() and
+				\preaccounting\ResumeLib::hasItemMissingAccount($data->summary)
+			);
 
 		}
 
 		// Une seule porte de TVA, en tête : tant qu'elle n'est pas répondue, aucun mois ne propose d'importer
 		$data->hasVatGate = \financialYear\HasVatLib::prepare($data, $data->eStructure['eFinancialYear'], 'import');
-		$data->canImportMonth = (
-			$data->eStructure->canManageAccounting() and
-			$data->eStructure['eFinancialYear']->acceptAccountingWrite() and
-			$data->hasVatGate === FALSE
-		);
+		$data->importRefusal = \preaccounting\ResumeLib::getImportRefusal($data->eStructure, $data->hasVatGate);
 
-		// Le mois que sa page vient d'importer, et combien d'opérations y sont entrées. L'adresse survit
-		// à l'import : rechargée quand le mois a de nouveau des opérations prêtes, elle cacherait sa porte
-		// derrière un compte rendu périmé.
-		$imported = GET('imported', '?string');
-		$data->imported = ($imported !== NULL and array_key_exists($imported, $data->summary['months']) and $data->summary['months'][$imported]['ready'] === 0) ? [$imported => GET('operations', 'int')] : [];
+		$month = GET('month', '?string');
+
+		$data->grid = \preaccounting\ResumeLib::getImportGrid($data->summary, $data->importRefusal === \preaccounting\ResumeLib::REFUSAL_CLOSED);
+
+		// Un mois d'un autre exercice est ignoré et non refusé : des liens d'autres écrans mènent ici avec un mois que
+		// l'exercice affiché n'a pas toujours
+		$data->month = ($month !== NULL and array_key_exists($month, $data->grid['months'])) ? $month : NULL;
+
+		$data->imported = ($data->month !== NULL) ? GET('imported', '?int') : NULL;
 
 		throw new ViewAction($data);
 
@@ -148,6 +172,7 @@ new Page(function($data) {
 			case 'sale':
 				$data->cDocument = \preaccounting\ResumeLib::getMonthDocuments($data->eStructure, $data->type, $from, $to, \invoicing\Invoicing::OUT);
 				$data->cOperation = \preaccounting\ResumeLib::getMonthPayments($data->eStructure, $data->type, $data->cDocument, $from, $to, \invoicing\Invoicing::OUT);
+				\preaccounting\ResumeLib::addTakeovers($data->eStructure, $data->eStructure['eFinancialYear'], $data->type, $data->cDocument, $data->cOperation, $from, $to, \invoicing\Invoicing::OUT);
 				break;
 
 			case 'cash':
@@ -203,16 +228,7 @@ new Page(function($data) {
 			$data->cItemMissingAccount = new Collection();
 		}
 
-		// Le renvoi vers les comptes par défaut ne vaut que pour ce qui vient de OTF : une facture reçue
-		// de l'extérieur, un acompte ou une ligne dont le BT-126 ne se résout pas n'ont aucun article
-		// vendu derrière eux, donc aucune catégorie de produit à configurer.
-		//
-		// Lu sur la liste et non sur le type : celui-ci ne dit plus la nature des rangs depuis que les
-		// deux stades de la facture partagent une source. Un rang de facture classique est un article
-		// vendu, un rang électronique ne l'est que s'il s'y relie.
-		$data->hasInternalItems = $data->cItemMissingAccount->find(
-			fn($eRow) => ($eRow instanceof \invoicing\Line) === FALSE or $eRow['eItem']->notEmpty()
-		)->notEmpty();
+		$data->hasProducts = \preaccounting\SaleAccountLib::hasProducts($data->cItemMissingAccount);
 
 		// Au livre des recettes, l'import écrit la caisse sur le compte du plan (FecCashLib)
 		$data->needsCashData = (
@@ -386,6 +402,7 @@ new Page(function($data) {
 
 		$data->cDocument = \preaccounting\ResumeLib::getMonthDocuments($data->eStructure, 'invoice', $from, $to, \invoicing\Invoicing::OUT);
 		$data->cOperation = \preaccounting\ResumeLib::getMonthPayments($data->eStructure, 'invoice', $data->cDocument, $from, $to, \invoicing\Invoicing::OUT);
+		\preaccounting\ResumeLib::addTakeovers($data->eStructure, $data->eStructure['eFinancialYear'], 'invoice', $data->cDocument, $data->cOperation, $from, $to, \invoicing\Invoicing::OUT);
 
 		\preaccounting\ImportLib::applyIgnoredReasons($data->cDocument);
 		\preaccounting\ImportLib::applyIgnoredReasons($data->cOperation, $data->cDocument);
@@ -395,6 +412,28 @@ new Page(function($data) {
 		$data->from = $from;
 
 		throw new ViewAction($data);
+
+	})
+	->post('doChooseAccounts', function($data) {
+
+		$month = \preaccounting\PurchaseLib::getMonthInFinancialYear($data->eStructure['eFinancialYear'], POST('from', '?string'));
+
+		if($month === NULL) {
+			throw new NotExistsAction();
+		}
+
+		[$type, $eRegister] = \preaccounting\SaleAccountLib::readSource(POST('type', '?string'), POST('register', '?string'));
+
+		if($type === 'cash') {
+			[$cItem, $cCash] = \preaccounting\SaleAccountLib::getMissingCash($data->eStructure, $month[0], $eRegister);
+		} else {
+			$cItem = \preaccounting\SaleAccountLib::getMissingRows($data->eStructure, $type, $month[0], $eRegister);
+			$cCash = new Collection();
+		}
+
+		\preaccounting\SaleAccountLib::updateRows($data->eStructure, $cItem, POST('privateAccountNumber', 'array'), POST('privateAccountQuery', 'array'), $cCash, POST('accountNumber', 'array'), POST('accountQuery', 'array'));
+
+		throw new ReloadLayerAction('preaccounting', 'Preaccounting::accountsChosen');
 
 	})
 	/**
@@ -554,18 +593,18 @@ new Page(function($data) {
 		// qui vient d'être importé.
 		$eFinancialYearImported = \financialYear\FinancialYearLib::getByDate($from);
 
-		throw new RedirectAction(\structure\StructureUi::urlFinancialYear($eFinancialYearImported, $data->eStructure).'/import/ventes:synthese?success=preaccounting\\Preaccounting::imported');
+		throw new RedirectAction(\preaccounting\PreaccountingUi::urlMonth($data->eStructure, mb_substr($from, 0, 7), $eFinancialYearImported).'&success=preaccounting\\Preaccounting::imported');
 
 	})
 	/**
-	 * Le bouton de la page d'un mois : toutes ses sources d'un geste, puis la carte du mois avec ce qui
-	 * est entré. Ce qui est entré se lit sur l'exercice entier et non sur le mois, car à l'engagement le
-	 * mois importe aussi les règlements d'autres mois que ses documents soldent.
+	 * Le bouton d'un mois, dans la synthèse ou sur sa page : toutes ses sources d'un geste, puis la synthèse
+	 * ouverte sur ce mois avec ce qui est entré. Ce compte se lit sur l'exercice entier et non sur le mois, car à
+	 * l'engagement le mois importe aussi les règlements d'autres mois que ses documents soldent.
 	 *
-	 * Un échec en cours de route laisse la page en place, sur ce qui reste à importer : les sources qui
-	 * précèdent celle qui a échoué sont entrées.
+	 * Un échec en cours de route laisse en place l'écran d'où part le geste, sur ce qui reste à importer : les
+	 * sources qui précèdent celle qui a échoué sont entrées.
 	 */
-	->post('doImportMonth', function($data) {
+	->post('doImportMonth', function($data) use($report, $loadSaleAccount) {
 
 		if($data->eStructure['eFinancialYear']->acceptAccountingWrite() === FALSE) {
 			throw new NotExpectedAction('Financial year is closed');
@@ -585,31 +624,106 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		\preaccounting\ImportLib::doMonth($data->eStructure, $summaryBefore['months'][$data->month]);
+		// Les comptes changés dans l'aperçu : enregistrés avant l'import, qui les lit
+		$accountNumbers = [POST('privateAccountNumber', 'array'), POST('accountNumber', 'array'), POST('importAccountNumber', 'array')];
+
+		if($accountNumbers !== [[], [], []]) {
+
+			\preaccounting\ImportAccountLib::save($data->eStructure, \preaccounting\ImportLib::getMonth($data->eStructure, $summaryBefore['months'][$data->month]), ...$accountNumbers);
+
+			$summaryBefore = \preaccounting\ResumeLib::getImportSummary($data->eStructure);
+
+		}
+
+		// Il ne reste rien quand les opérations du mois viennent d'être écartées
+		if(array_key_exists($data->month, $summaryBefore['months'])) {
+			\preaccounting\ImportLib::doMonth($data->eStructure, $summaryBefore['months'][$data->month]);
+		}
 
 		$summary = \preaccounting\ResumeLib::getImportSummary($data->eStructure);
 
-		// Le mois cliqué porte son compte rendu même quand rien n'y est entré
-		$imported = $summary['imported'] - $summaryBefore['imported'];
+		// Le mois cliqué a son compte rendu même quand rien n'y est entré
+		$data->imported = $summary['imported'] - $summaryBefore['imported'];
 
-		$fw->validate(onKo: function(FailWatch $fw) use($data, $summary, $imported) {
+		$fw->validate(onKo: function(FailWatch $fw) use($data, $summary, $report, $loadSaleAccount) {
+
+			$data->fw = $fw;
+			$data->isGrid = (POST('origin') === 'grid');
+
+			// La synthèse se repeint même quand plus rien n'est importable : l'erreur s'affiche à côté de ce qui est entré
+			if($data->isGrid) {
+
+				$data->summary = $summary;
+				$data->hasItemMissingAccount = \preaccounting\ResumeLib::hasItemMissingAccount($summary);
+				$loadSaleAccount($data);
+				$data->importRefusal = \preaccounting\ResumeLib::getImportRefusal($data->eStructure, FALSE);
+				$data->grid = \preaccounting\ResumeLib::getImportGrid($summary, FALSE);
+
+				throw new ViewAction($data);
+
+			}
 
 			$data->sources = \preaccounting\ImportLib::getMonth($data->eStructure, $summary['months'][$data->month]);
 
 			// La source en échec peut ne plus rien avoir d'importable : la page n'aurait alors qu'un bouton
-			// vide à montrer, et la carte du mois dit déjà ce qui est entré
+			// vide à montrer, et la synthèse dit déjà ce qui est entré
 			if($data->sources === []) {
-				throw new RedirectAction(\structure\StructureUi::urlBase($data->eStructure).'/import/ventes:synthese?imported='.$data->month.'&operations='.$imported.'#'.new \preaccounting\PreaccountingUi()->getMonthAnchor($data->month));
+				$report($data, $data->month, $data->imported);
 			}
 
+			\preaccounting\ImportAccountLib::prepare($data->eStructure, $data->sources);
+
 			$data->count = array_sum(array_column($data->sources, 'count'));
-			$data->fw = $fw;
 
 			throw new ViewAction($data);
 
 		});
 
-		throw new RedirectAction(\structure\StructureUi::urlBase($data->eStructure).'/import/ventes:synthese?imported='.$data->month.'&operations='.$imported.'#'.new \preaccounting\PreaccountingUi()->getMonthAnchor($data->month));
+		$report($data, $data->month, $data->imported);
+
+	})
+	/**
+	 * Tous les mois prêts d'un geste, puis la synthèse ouverte sur le dernier. Un échec ouvre le mois où l'import
+	 * s'est arrêté, ceux qui le précèdent étant entrés.
+	 */
+	->post('doImportAll', function($data) use($report, $loadSaleAccount) {
+
+		$fw = new FailWatch();
+
+		\financialYear\HasVatLib::check($data->eStructure, $data->eStructure['eFinancialYear']);
+
+		$fw->validate();
+
+		$summaryBefore = \preaccounting\ResumeLib::getImportSummary($data->eStructure);
+		$monthsReady = \preaccounting\ResumeLib::getImportGrid($summaryBefore, FALSE)['monthsReady'];
+
+		// Tout a pu être importé depuis un autre onglet
+		if($monthsReady === []) {
+			throw new RedirectAction(\preaccounting\PreaccountingUi::urlSummary($data->eStructure));
+		}
+
+		$monthStopped = \preaccounting\ImportLib::doMonths($data->eStructure, $summaryBefore['months']);
+
+		$summary = \preaccounting\ResumeLib::getImportSummary($data->eStructure);
+
+		$imported = $summary['imported'] - $summaryBefore['imported'];
+
+		$fw->validate(onKo: function(FailWatch $fw) use($data, $summary, $imported, $monthStopped, $loadSaleAccount) {
+
+			$data->fw = $fw;
+			$data->imported = $imported;
+			$data->summary = $summary;
+			$data->hasItemMissingAccount = \preaccounting\ResumeLib::hasItemMissingAccount($summary);
+			$loadSaleAccount($data);
+			$data->importRefusal = \preaccounting\ResumeLib::getImportRefusal($data->eStructure, FALSE);
+			$data->grid = \preaccounting\ResumeLib::getImportGrid($summary, FALSE);
+			$data->month = $monthStopped;
+
+			throw new ViewAction($data);
+
+		});
+
+		$report($data, last($monthsReady), $imported);
 
 	})
 ;
@@ -649,7 +763,7 @@ new \payment\PaymentPage(function($data) {
 			'date' => $data->e['paidAt'],
 		]);
 
-		throw new ReloadAction('preaccounting', 'Payment::accountingIgnored');
+		throw preaccountingSaleGetReload('Payment::accountingIgnored');
 
 	}, addValidate: ['acceptAccountingIgnore'])
 	->post('doIgnoreAccountingAll', function($data) {
@@ -657,13 +771,29 @@ new \payment\PaymentPage(function($data) {
 		$summary = \preaccounting\ResumeLib::getImportSummary($data->eStructure);
 		[$from, $to] = \preaccounting\ResumeLib::getPendingPeriod(POST('month', '?string'), $summary);
 
-		$cPayment = \preaccounting\ResumeLib::getPendingPayments($data->eStructure, $from, $to);
+		// Une fenêtre de l'import ne montre que les pièces d'une sorte, et n'écarte qu'elles. Sans sorte, le geste vient
+		// de l'écran qui les montre toutes.
+		$type = POST('type', '?string');
+
+		if($type !== NULL and in_array($type, ['invoice', 'sale', 'wallet', 'unpaid'], TRUE) === FALSE) {
+			throw new NotExpectedAction('Invalid type');
+		}
+
+		if($type === 'unpaid') {
+			$cPayment = new Collection();
+		} else {
+			$cPayment = \preaccounting\ResumeLib::getPendingPayments($data->eStructure, $from, $to, $type);
+		}
 
 		foreach($cPayment as $ePayment) {
 			\payment\PaymentLib::ignoreAccounting($ePayment);
 		}
 
-		$cSale = \preaccounting\ResumeLib::getUnpaidSales($data->eStructure, $from, $to);
+		if($type === NULL or $type === 'unpaid') {
+			$cSale = \preaccounting\ResumeLib::getUnpaidSales($data->eStructure, $from, $to);
+		} else {
+			$cSale = new Collection();
+		}
 
 		foreach($cSale as $eSale) {
 			\selling\SaleLib::ignoreAccounting($eSale);
@@ -678,7 +808,15 @@ new \payment\PaymentPage(function($data) {
 			'nSale' => $cSale->count(),
 		]);
 
-		throw new ReloadAction('preaccounting', 'Payment::accountingIgnoredAll');
+		if($cSale->empty()) {
+			$fqn = ($cPayment->count() === 1) ? 'Payment::accountingIgnored' : 'Payment::accountingIgnoredAll';
+		} else if($cPayment->empty()) {
+			$fqn = ($cSale->count() === 1) ? 'Sale::accountingIgnored' : 'Sale::accountingIgnoredAll';
+		} else {
+			$fqn = 'Preaccounting::accountingIgnoredAll';
+		}
+
+		throw preaccountingSaleGetReload($fqn);
 
 	})
 ;
@@ -711,7 +849,7 @@ new \selling\SalePage(function($data) {
 			'date' => $data->e['deliveredAt'],
 		]);
 
-		throw new ReloadAction('preaccounting', 'Sale::accountingIgnored');
+		throw preaccountingSaleGetReload('Sale::accountingIgnored');
 
 	}, addValidate: ['acceptAccountingIgnore']);
 
@@ -743,7 +881,18 @@ new \selling\CustomerPage(function($data) {
 			'date' => NULL,
 		]);
 
-		throw new ReloadAction('preaccounting', 'Customer::accountingIgnored');
+		throw preaccountingSaleGetReload('Customer::accountingIgnored');
 
 	}, addValidate: ['acceptAccountingIgnore']);
+
+// Une pièce écartée depuis une fenêtre de l'import n'en relit que la liste, sans fermer la fenêtre
+function preaccountingSaleGetReload(string $fqn): ReloadAction {
+
+	if(\Route::getRequestedOrigin() === 'panel') {
+		return new ReloadLayerAction('preaccounting', $fqn);
+	}
+
+	return new ReloadAction('preaccounting', $fqn);
+
+}
 ?>

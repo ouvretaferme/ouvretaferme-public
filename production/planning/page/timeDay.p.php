@@ -837,6 +837,8 @@ new Page(function($data) {
 			->validate('canWrite', 'isTodo')
 			->validateProperty('structure', $data->eStructure);
 
+		\series\TaskLib::validateDoneSeason(new Collection([$eTask]), $data->week);
+		\series\TaskLib::validateDoneComplete(new Collection([$eTask]));
 		\series\TaskLib::validateDoneDay(new Collection([$eTask]), $data->week);
 
 		$dayWeekBefore = planningTimeDayPosition($data, $eTask);

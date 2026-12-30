@@ -48,7 +48,7 @@
    fenêtre (@media screen, plus bas). */
 .panel {
 	display: none;
-	background-color: var(--panel-background, white);
+	background-color: var(--panel-background, var(--background-surface, white));
 }
 
 /* Le panneau porte son voile : il sort en fondu, au doigt aussi, un glissé à gauche emporterait le voile avec lui. */
@@ -139,6 +139,9 @@ a.panel-back:hover {
 .panel-title {
 	margin: 0;
 	font-size: 1.5rem;
+	/* Un mot plus long que la place, comme une adresse e-mail, se coupe au lieu de pousser la croix hors du panneau, ici et
+	   dans .panel-header-subtitle. anywhere et non break-word, qui garderait à la colonne la largeur de ce mot pour minimum. */
+	overflow-wrap: anywhere;
 }
 
 @media (min-width: 576px) {
@@ -157,9 +160,16 @@ a.panel-back:hover {
 	padding: var(--container-xs-padding) 0;
 }
 
-/* Le z-index du corps enferme la liste d'autocomplétion, que le pied collant recouvrirait */
+/* Le z-index du corps enfermerait la liste d'autocomplétion sous le pied collant : sans lui, la liste passe seule
+   devant le pied, et les autres champs restent derrière */
 .panel-body:has(.autocomplete-open) {
-	z-index: 2;
+	z-index: auto;
+}
+
+/* La tête collante reste devant le champ et sa liste, qui prennent leur z-index à Lime.getZIndex() : il part de 1100
+   et monte de 10 à chaque appel */
+.panel-header:has(+ .panel-body .autocomplete-open) {
+	z-index: 100000;
 }
 
 @media (min-width: 576px) {
@@ -177,7 +187,7 @@ a.panel-back:hover {
 	margin-left: calc(-1 * var(--container-xs-padding));
 	margin-right: calc(-1 * var(--container-xs-padding));
 	padding: var(--container-xs-padding);
-	background-color: var(--panel-background, white);
+	background-color: var(--panel-background, var(--background-surface, white));
 	border-top: 1px solid var(--border);
 }
 
@@ -208,11 +218,11 @@ a.panel-back:hover {
 	display: grid;
 	/* La croix ferme à droite au bureau, au doigt comme à la souris : un écran de bureau tactile est un écran de
 	   bureau (décidé le 2026-12-01). Le téléphone a la croix de la feuille, plus bas. */
-	grid-template: "content desktop" auto / 1fr auto;
+	grid-template: "content expand desktop" auto / 1fr auto auto;
 	align-items: center;
 	justify-content: space-between;
 	z-index: 3;
-	background-color: var(--panel-background, white);
+	background-color: var(--panel-background, var(--background-surface, white));
 	border-bottom: 1px solid var(--border);
 	border-top-left-radius: 0.25rem;
 	border-top-right-radius: 0.25rem;
@@ -239,6 +249,7 @@ a.panel-back:hover {
 .panel-header-subtitle {
 	font-size: 1.2rem;
 	margin-top: 0.25rem;
+	overflow-wrap: anywhere;
 }
 
 .panel-header-content {
@@ -273,18 +284,54 @@ a.panel-back:hover {
 	margin: -1rem -1rem -1rem 0;
 }
 
-/* Sous un sous-titre, la croix se centre sur la ligne du titre, où elle se tient sans sous-titre : centrée sur le bloc,
-   elle tomberait sous le titre et sous les gestes posés sur sa ligne. Le centre visé est la moitié de la ligne de
-   .panel-title au bureau, 1.75rem en hauteur de ligne des titres (1.2, reboot.css), sous le haut du contenu. Le 1rem
-   rattrape la marge haute de la croix, et -50 % retire la moitié de sa boîte sans en connaître la hauteur. La
-   translation ne change pas la hauteur de la tête. */
-.panel-header:has(.panel-header-subtitle) > .panel-close-desktop {
+/* Le bouton plein écran d'un panneau qui l'admet (new \Panel(expandable: TRUE)), avant la croix, au bureau seulement :
+   la feuille du téléphone prend déjà toute la largeur. Son glyphe remplit sa boîte, quand celui de la croix n'en occupe
+   qu'une part : à 1.4rem, il en prend la hauteur visible. Le flux de la croix pose son glyphe un peu sous le milieu de
+   sa boîte, et le padding du bouton, plus haut que bas, l'abaisse d'autant. Ses marges négatives laissent la tête à sa
+   hauteur, et sa marge de gauche l'écarte d'un geste posé à droite du titre, comme « Suivre » sur un sujet du forum.
+   Il prend l'encre d'un lien, celle de la croix, et porte son nom masqué à l'œil (util-icon-name). Il montre l'icône
+   de l'état de la fenêtre : agrandir, ou revenir à sa taille. */
+.panel-expand {
+	display: none;
+	grid-area: expand;
+	position: relative;
+	padding: calc(var(--space-md) + var(--space-xxs)) var(--space-xs) calc(var(--space-md) - var(--space-xxs));
+	margin: calc(-1 * var(--space-md)) 0 calc(-1 * var(--space-md)) var(--space-xs);
+	border: 0;
+	background: none;
+	color: var(--secondary-on-light, var(--secondary));
+	line-height: 1;
+	font-size: 1.4rem;
+}
+
+@media (min-width: 768px) {
+
+	.panel-expand {
+		display: flex;
+	}
+
+}
+
+/* L'état se lit sur la fenêtre, qui porte data-panel-expanded agrandie. */
+:not([data-panel-expanded]) > .panel-dialog > .panel-header > .panel-expand > .asset-icon-fullscreen-exit,
+[data-panel-expanded] > .panel-dialog > .panel-header > .panel-expand > .asset-icon-fullscreen {
+	display: none;
+}
+
+/* Sous un sous-titre, la croix se centre sur la ligne du titre, où elle se tient sans sous-titre, et le bouton plein
+   écran avec elle : centrée sur le bloc, elle tomberait sous le titre et sous les gestes posés sur sa ligne. Le centre
+   visé est la moitié de la ligne de .panel-title au bureau, 1.75rem en hauteur de ligne des titres (1.2, reboot.css),
+   sous le haut du contenu. Le 1rem rattrape la marge haute de la croix, et -50 % retire la moitié de sa boîte sans en
+   connaître la hauteur. La translation ne change pas la hauteur de la tête. */
+.panel-header:has(.panel-header-subtitle) > .panel-close-desktop,
+.panel-header:has(.panel-header-subtitle) > .panel-expand {
 	align-self: start;
 	translate: 0 calc(1rem + 1.75rem * 1.2 / 2 - 50%);
 }
 
 /* Avec le bouton de retour, la ligne du titre prend la hauteur du bouton, 3rem (a.panel-back), plus haute que le titre */
-.panel-header:has(.panel-back-wrapper):has(.panel-header-subtitle) > .panel-close-desktop {
+.panel-header:has(.panel-back-wrapper):has(.panel-header-subtitle) > .panel-close-desktop,
+.panel-header:has(.panel-back-wrapper):has(.panel-header-subtitle) > .panel-expand {
 	translate: 0 calc(1rem + 3rem / 2 - 50%);
 }
 
@@ -366,7 +413,7 @@ a.panel-back:hover {
 			scroll-margin-top: max(var(--space-xl), var(--panel-top, var(--panel-dialog-top)));
 			padding-inline: var(--panel-dialog-inline);
 			pointer-events: auto;
-			background-color: var(--panel-background, white);
+			background-color: var(--panel-background, var(--background-surface, white));
 			border-radius: var(--radius);
 			box-shadow: var(--shadow-v2);
 		}
@@ -375,6 +422,29 @@ a.panel-back:hover {
 		   --panel-left. Sans lien, la variable manque et la fenêtre reste centrée. */
 		[data-panel-placement="bottom-end"] > .panel-dialog {
 			margin-left: var(--panel-left, auto);
+		}
+
+		/* Une fenêtre agrandie par son bouton plein écran (Lime.Panel.expand()) prend tout l'écran, sans marge, arrondi
+		   ni ombre, ancrée ou non : la règle vient après celle de bottom-end, à spécificité égale. La place de la barre de
+		   défilement ne se réserve plus qu'à droite, où elle passe : réservée à gauche aussi, elle laisserait voir le
+		   voile sur une bande. */
+		.panel[data-panel-expanded] {
+			scrollbar-gutter: stable;
+		}
+
+		.panel[data-panel-expanded] > .panel-dialog {
+			width: 100%;
+			max-width: none;
+			min-height: 100vh;
+			margin: 0;
+			scroll-margin-top: 0;
+			border-radius: 0;
+			box-shadow: none;
+		}
+
+		.panel[data-panel-expanded] > .panel-dialog > .panel-header {
+			border-top-left-radius: 0;
+			border-top-right-radius: 0;
 		}
 
 		/* La tête touche les deux bords de la fenêtre, comme celle de la feuille du téléphone : ses marges reprennent le
@@ -412,7 +482,7 @@ a.panel-back:hover {
 			min-height: 0;
 			margin-top: auto;
 			pointer-events: auto;
-			background-color: var(--panel-background, white);
+			background-color: var(--panel-background, var(--background-surface, white));
 			border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
 			clip-path: inset(0 0 -100vh 0 round var(--radius-sheet) var(--radius-sheet) 0 0);
 		}
@@ -505,7 +575,7 @@ body.dropdown-fullscreen-open[data-touch="no"] {
 }
 
 .dropdown-list:not(.dropdown-list-unstyled):not(.dropdown-list-minimalist) {
-	background-color: var(--background-surface);
+	background-color: var(--background-surface, white);
 	color: var(--text);
 	box-shadow: var(--shadow-v2-raised);
 	padding: 0.5rem 0;

@@ -28,6 +28,7 @@ class DemoArchiveLib {
 	 */
 	const BINARY_KEPT = [
 		'mapRelief.altitudes' => 'les altitudes du relief, tirées d\'un service public de cartographie',
+		'mapLandscape.features' => 'les champs, bois, bâtiments et routes du paysage, tirés d\'un service public de cartographie, sans nom ni propriétaire',
 	];
 
 	const BINARY_TYPES = ['tinyblob', 'blob', 'mediumblob', 'longblob', 'binary', 'varbinary'];

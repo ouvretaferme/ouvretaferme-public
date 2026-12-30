@@ -8,14 +8,14 @@ class DevObserverUi {
 		return [
 			'sequence' => [
 				'title' => s('Itinéraires techniques'),
-				'description' => s('Vos modèles de culture : les espèces menées ensemble, leur conduite, et les interventions à mener sur chacune. Une série du plan de culture se déroule à partir d\'un itinéraire.')
+				'description' => s('Vos modèles de culture : les espèces menées ensemble, leur conduite, et les interventions à mener sur chacune. Vous pouvez créer des séries du plan de culture à partir d\'un itinéraire.')
 			],
 			'sequence\Sequence' => [
 				'title' => s('Itinéraires'),
 				'plural' => s('itinéraires techniques'),
 				'singular' => s('itinéraire technique'),
 				'gender' => 'm',
-				'description' => s('Un modèle de culture, annuel ou pérenne, dont on déroule des séries. Les espèces qu\'il réunit s\'envoient à sa création et ne se changent plus ensuite.')
+				'description' => s('Un modèle de culture, annuel ou pérenne, à partir duquel vous créez des séries. Envoyez ses espèces à la création de l\'itinéraire, puis modifiez chacune par la ressource sequenceCrop.')
 			],
 			'sequence\Crop' => [
 				'title' => s('Espèces d\'un itinéraire'),
@@ -36,7 +36,7 @@ class DevObserverUi {
 				'plural' => s('parts de variété'),
 				'singular' => s('part de variété'),
 				'gender' => 'f',
-				'description' => s('La part d\'une variété dans une espèce d\'itinéraire, en pourcentage. Se pose et se retire avec l\'espèce qui la porte.')
+				'description' => s('La part d\'une variété dans une espèce d\'itinéraire, en pourcentage. Envoyez-la avec son espèce d\'itinéraire, sous varieties.')
 			]
 		];
 
@@ -54,7 +54,6 @@ class DevObserverUi {
 			'gestures' => ['create'],
 			'required' => TRUE,
 			'example' => 1,
-			'description' => s("Référence de l'itinéraire technique, qui ne change plus ensuite. Identifiant d'un élément `Sequence`."),
 		];
 
 		$action = fn(string $description) => [
@@ -74,27 +73,80 @@ class DevObserverUi {
 					'example' => '<p>Semis sous abri en mars, plantation en avril</p>',
 					'description' => s("Description de l'itinéraire, en HTML, ou null."),
 				],
+				'bedWidth' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'minimum' => 1,
+					'example' => 80,
+					'description' => s("Largeur travaillée des planches en centimètres, refusée pour un itinéraire en surface libre (Sequence::bedWidth.unavailable), sauf null ou, en modification, la largeur déjà enregistrée."),
+				],
+				'alleyWidth' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'minimum' => 1,
+					'example' => 40,
+					'description' => s("Largeur des passe-pieds en centimètres, null sans passe-pieds, refusée pour un itinéraire en surface libre (Sequence::alleyWidth.unavailable), sauf null ou, en modification, la largeur déjà enregistrée."),
+				],
+				'perennialLifetime' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'minimum' => 2,
+					'example' => NULL,
+					'description' => s("Nombre de saisons pendant lesquelles une culture pérenne reste en place, ou null quand cette durée n'est pas connue. Pour un itinéraire annuel, envoyez null."),
+				],
 				'plantsList' => [
 					'type' => 'array',
 					'writeOnly' => TRUE,
 					'gestures' => ['create'],
 					'items' => ['type' => 'integer', 'format' => 'int64'],
 					'example' => [1],
-					'description' => s("Espèces que l'itinéraire réunit, au moins une, qui ne changent plus ensuite. Chaque référence est l'identifiant d'un élément `Plant` de la structure."),
+					'description' => s("Espèces que l'itinéraire réunit, au moins une. Une fois l'itinéraire créé, vous les modifiez par la ressource sequenceCrop. Chaque référence est l'identifiant d'un élément `Plant` de la structure."),
 				],
 			],
 			'sequence\Crop' => [
-				'sequence' => $sequence,
+				'sequence' => $sequence + [
+					'description' => s("Référence de l'itinéraire technique. Vous ne pouvez plus la changer une fois l'espèce ajoutée. Identifiant d'un élément `Sequence`."),
+				],
+				'density' => [
+					'type' => 'number',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Densité d'implantation, en plantes par m². Avec distance à spacing, elle est calculée d'après les rangs et les écartements. Envoyez alors null, ou la densité que vous avez lue."),
+				],
+				'rows' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => 3,
+					'description' => s("Nombre de rangs par planche. Avec distance à density, envoyez null."),
+				],
+				'plantSpacing' => [
+					'type' => 'number',
+					'nullable' => TRUE,
+					'example' => 30,
+					'description' => s("Espace sur le rang en centimètres. Avec distance à density, envoyez null."),
+				],
+				'rowSpacing' => [
+					'type' => 'number',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Espace entre les rangs en centimètres. Avec distance à density, envoyez null."),
+				],
+				'seedlingSeeds' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => 1,
+					'description' => s("Nombre de graines, par trou pour un semis direct ou par plant pour un plant autoproduit. Avec une autre valeur de seedling, envoyez null."),
+				],
 				'varieties' => [
 					'type' => 'array',
-					'description' => s("Répartition des variétés de l'espèce, une part par variété. En écriture, chaque part donne variety, null pour une variété inconnue, et partPercent, et la liste remplace la répartition entière."),
+					'description' => s("Répartition des variétés de l'espèce, une part par variété. En écriture, chaque part donne variety, null pour une variété inconnue, et partPercent, qui accepte des décimales, et la liste remplace la répartition entière. L'appel est refusé, sans rien écrire, si varieties n'est pas une liste (Crop::varieties.list), si une part n'est pas un objet (Crop::varieties.object), si une de ses clés est inconnue (property_unknown) ou si variety manque ou est une chaine vide (Crop::varieties.variety)."),
 					'items' => ['$ref' => '#/components/schemas/SequenceSlice'],
 					'example' => [],
 				],
 				'actions' => [
 					'type' => 'object',
 					'writeOnly' => TRUE,
-					'description' => s("Interventions d'implantation à créer avec l'espèce, une par clé, selon l'implantation choisie dans seedling, semis-direct pour un semis direct, semis-pepiniere et plantation pour un plant autoproduit, plantation pour un plant acheté. Une clé absente ou sans semaine ne crée rien."),
+					'description' => s("Semaines d'implantation de l'espèce, une étape par clé, selon l'implantation choisie dans seedling, semis-direct pour un semis direct, semis-pepiniere et plantation pour un plant autoproduit, plantation pour un plant acheté. Une étape qui n'a pas encore d'intervention est créée, une étape qui en a déjà une est déplacée à la semaine envoyée. Quand le semis direct ou la plantation change de semaine, les interventions de l'espèce placées sur une seule semaine sont décalées d'autant, sauf le semis en pépinière et la récolte. Les interventions communes à l'itinéraire suivent la première espèce par ordre alphabétique. Une clé absente ou sans semaine ne change rien. Quand vous changez seedling, les interventions de l'implantation précédente restent dans l'itinéraire. Supprimez-les par la ressource sequenceFlow si vous n'en voulez plus. L'appel est refusé, sans rien écrire, si actions a une autre clé que semis-direct, semis-pepiniere et plantation, si une étape a une autre clé que week et year (property_unknown), si une étape avec une semaine ne correspond pas à seedling (Crop::actions.unavailable), si une étape à déplacer a plusieurs interventions, ou une intervention sur une période (Crop::actions.several), si le décalage dépasse 26 semaines (Flow::increment.check) ou s'il fait sortir une intervention de l'itinéraire (Flow::weekTooSoonAnnual ou Flow::weekTooLateAnnual, Flow::weekTooSoonPerennial ou Flow::weekTooLatePerennial pour un itinéraire pérenne). Dans un itinéraire pérenne, seules les interventions de la première saison sont déplacées."),
 					'properties' => [
 						ACTION_SEMIS_DIRECT => $action(s("Semis direct")),
 						ACTION_SEMIS_PEPINIERE => $action(s("Semis en pépinière")),
@@ -104,24 +156,39 @@ class DevObserverUi {
 				],
 			],
 			'sequence\Flow' => [
-				'sequence' => $sequence,
+				'sequence' => $sequence + [
+					'description' => s("Référence de l'itinéraire technique. Vous ne pouvez plus la changer une fois l'intervention créée. Identifiant d'un élément `Sequence`."),
+				],
 				'methods' => [
 					'type' => 'array',
 					'items' => ['type' => 'integer', 'format' => 'int64'],
 					'example' => [],
-					'description' => s("Références des méthodes de travail de l'action. Une référence d'une autre action ou d'une autre structure est ignorée."),
+					'description' => s("Références des méthodes de travail de l'action. Une référence d'une autre action ou d'une autre structure est refusée."),
 				],
 				'tools' => [
 					'type' => 'array',
 					'items' => ['type' => 'integer', 'format' => 'int64'],
 					'example' => [],
-					'description' => s("Références du matériel de la structure utilisé pour l'action. Un matériel qui ne sert pas à l'action est ignoré."),
+					'description' => s("Références du matériel de la structure utilisé pour l'action. Un matériel d'une autre action ou d'une autre structure est refusé."),
+				],
+				'toolsQuantity' => [
+					'type' => 'object',
+					'nullable' => TRUE,
+					'additionalProperties' => ['type' => 'integer', 'minimum' => 0],
+					'example' => NULL,
+					'description' => s("Nombre de chaque matériel de tools, avec la référence du matériel pour clé. Un matériel dont le nombre n'est pas saisi n'y figure pas, et 0 est un nombre saisi. En lecture seule."),
+				],
+				'toolsRemoved' => [
+					'type' => 'array',
+					'items' => ['type' => 'integer', 'format' => 'int64'],
+					'example' => [],
+					'description' => s("Références du matériel de tools retiré pendant l'intervention, et non posé. Sans nombre dans toolsQuantity, tout est retiré. En lecture seule."),
 				],
 				'products' => [
 					'type' => 'array',
 					'items' => ['type' => 'integer', 'format' => 'int64'],
 					'example' => [],
-					'description' => s("Références des produits de la structure, engrais ou produits phytosanitaires selon l'action, un seul pour un traitement phytosanitaire. Vide pour une autre action."),
+					'description' => s("Références des produits de la structure, engrais pour une fertilisation, un seul produit phytosanitaire pour un traitement. Pour une autre action, envoyez une liste vide."),
 				],
 				'fertilizer' => [
 					'type' => 'object',
@@ -133,7 +200,62 @@ class DevObserverUi {
 						'mgo' => ['type' => 'number', 'nullable' => TRUE, 'example' => NULL],
 					],
 					'example' => NULL,
-					'description' => s("Apports en N, P, K et MgO d'une fertilisation, null pour une autre action. Une valeur inférieure à 0,1 vaut null."),
+					'description' => s("Apports en N, P, K et MgO d'une fertilisation, en nombres positifs, avec un point pour les décimales. Un apport inférieur à 0,1 vaut null. Pour une autre action, envoyez null."),
+				],
+				'weekStart' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Première semaine d'une période, de 1 à 52. Avec weekOnly, envoyez null."),
+				],
+				'weekStop' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Dernière semaine d'une période, de 1 à 52. Avec weekOnly, envoyez null."),
+				],
+				'yearOnly' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => 0,
+					'description' => s("Année de weekOnly dans un itinéraire annuel, -1 pour l'année précédente, 0 pour celle de la saison, 1 pour la suivante. Sans weekOnly ou dans un itinéraire pérenne, envoyez null."),
+				],
+				'yearStart' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Année de weekStart dans un itinéraire annuel, avec les valeurs de yearOnly. Avec weekOnly ou dans un itinéraire pérenne, envoyez null."),
+				],
+				'yearStop' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Année de weekStop dans un itinéraire annuel, avec les valeurs de yearOnly. Avec weekOnly ou dans un itinéraire pérenne, envoyez null."),
+				],
+				'seasonOnly' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Saison unique de l'intervention dans un itinéraire pérenne. Dans un itinéraire annuel, envoyez null."),
+				],
+				'seasonStart' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Première saison de l'intervention dans un itinéraire pérenne. Avec seasonOnly ou dans un itinéraire annuel, envoyez null."),
+				],
+				'seasonStop' => [
+					'type' => 'integer',
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Dernière saison de l'intervention dans un itinéraire pérenne. Avec seasonOnly ou dans un itinéraire annuel, envoyez null."),
+				],
+				'frequency' => [
+					'type' => 'string',
+					'enum' => Flow::model()->getPropertyEnum('frequency'),
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Fréquence de l'intervention, obligatoire pour une période, w1 à w4 pour une fois toutes les une à quatre semaines, m1 pour une fois par mois. Avec weekOnly, envoyez null."),
 				],
 			],
 		];

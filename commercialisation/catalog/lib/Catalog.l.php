@@ -162,9 +162,14 @@ class CatalogLib extends CatalogCrud {
 
 		$eCatalog->expects(['duplicateOf']);
 
+		$fw = new \FailWatch();
+
 		Catalog::model()->beginTransaction();
 
 			self::create($eCatalog);
+
+			// Un nom déjà pris laisse le catalogue sans id : ses offres s'écriraient hors de tout catalogue.
+			$fw->validate(onKo: fn() => Catalog::model()->rollBack());
 
 			$cOffer = OfferLib::getForDuplicateByCatalog($eCatalog['duplicateOf']);
 			$cOfferNew = new \Collection();

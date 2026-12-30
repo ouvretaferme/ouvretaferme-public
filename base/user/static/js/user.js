@@ -19,11 +19,14 @@ class User {
 
 		const deliveryCountry = form.qs('[name="deliveryCountry"]').value;
 
-		const hasInvoiceAddress = (form.qs('[name="invoiceCity"]').value !== '');
+		// L'inscription d'un particulier et le panier d'une boutique ne demandent aucune adresse de facturation
+		form.qs('[name="invoiceCity"]', (invoiceCity) => {
 
-		if(hasInvoiceAddress === false) {
-			form.qs('[name="invoiceCountry"]').value = deliveryCountry;
-		}
+			if(invoiceCity.value === '') {
+				form.qs('[name="invoiceCountry"]').value = deliveryCountry;
+			}
+
+		});
 
 	}
 

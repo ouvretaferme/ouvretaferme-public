@@ -10,12 +10,14 @@ namespace preaccounting;
  * régime simplifié la voit comme celle d'une opération bancaire (`VatLib::hasIntracomGoodsIncompatibility()`).
  *
  * Les montants attendus sont ceux de l'exemple de l'avis de droit du lot (100 € payés hors taxes, taux de
- * 20 %, article 283 du CGI, 2 bis, pour la TVA due) : 100,00 au débit de la charge, 20,00 au débit du 445662,
- * 20,00 au crédit du 4452, 100,00 au crédit de la caisse. Au livre des recettes, la forme est la même.
+ * 20 %, et, pour la TVA due, article 283 du CGI, 2 bis ; repris au 1er janvier 2027 par CIBS, art. L215-2) : 100,00 au
+ * débit de la charge, 20,00 au débit du 445662, 20,00 au crédit du 4452, 100,00 au crédit de la caisse. Au livre des
+ * recettes, la forme est la même.
  *
- * Une structure en franchise ne déduit pas cette TVA (article 293 E du CGI, I) : la ligne ne peut pas être
- * autoliquidée, ce que `cash/test/CashAutoLiquidation` éprouve au build. Ici, la boucle des quatre régimes
- * vérifie aussi qu'un achat non coché s'écrit comme avant, avec sa TVA déductible au 44566 ou sans TVA.
+ * Une structure en franchise ne déduit pas cette TVA (CGI, art. 293 E, I ; repris au 1er janvier 2027 par
+ * CIBS, art. L221-4, et CIBS, art. L233-21) : la ligne ne peut pas être autoliquidée, ce que
+ * `cash/test/CashAutoLiquidation` éprouve au build. Ici, la boucle des quatre régimes vérifie aussi qu'un achat non
+ * coché s'écrit comme avant, avec sa TVA déductible au 44566 ou sans TVA.
  *
  * Lancement : dev/test package=preaccounting file=FecCashAutoLiquidation
  */

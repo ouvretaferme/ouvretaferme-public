@@ -3,6 +3,32 @@ namespace user;
 
 class User extends UserElement {
 
+	/**
+	 * Le code de campagne lu sur le lien de création du compte (`/inscription?source=`), ou NULL : des
+	 * lettres, des chiffres et des tirets, dans la longueur du schéma, rangé en minuscules pour qu'un
+	 * même lien écrit de deux façons ne compte pas pour deux. Un code mal formé s'ignore sans erreur :
+	 * il vient d'un lien copié ou tronqué, et la personne qui le suit crée son compte pareil.
+	 */
+	public static function filterSource(mixed $value): ?string {
+
+		if(is_string($value) === FALSE) {
+			return NULL;
+		}
+
+		[$min, $max] = User::model()->getPropertyRange('source');
+
+		if(
+			preg_match('/^[a-z0-9-]+$/i', $value) !== 1 or
+			strlen($value) < $min or
+			strlen($value) > $max
+		) {
+			return NULL;
+		}
+
+		return strtolower($value);
+
+	}
+
 	public function getName(): string {
 
 		$this->expects(['firstName', 'lastName']);
@@ -220,6 +246,13 @@ class User extends UserElement {
 		}
 		$address .= $this['deliveryPostcode'].' '.$this['deliveryCity'];
 
+		if(
+			$this['deliveryCountry']->notEmpty() and
+			$this['deliveryCountry']->isFrance() === FALSE
+		) {
+			$address .= "\n".Country::ask($this['deliveryCountry'])['name'];
+		}
+
 		return $address;
 
 	}
@@ -241,6 +274,23 @@ class User extends UserElement {
 		$address .= $this['invoicePostcode'].' '.$this['invoiceCity'];
 
 		return $address;
+
+	}
+
+	/**
+	 * Un nom qui porte un caractère que l'écran ne montre pas, ou qui retourne le sens d'écriture : contrôle, format
+	 * (U+200B, U+202E, U+00AD, U+FEFF), remplissage d'une autre écriture (U+3164), sélecteur de variante. U+200D et
+	 * U+FE0F, qui composent les émojis, ne se comptent pas.
+	 */
+	public static function hasNameInvisible(string $name): bool {
+
+		if(mb_check_encoding($name, 'UTF-8') === FALSE) {
+			return TRUE;
+		}
+
+		$text = preg_replace('/[\x{200D}\x{FE0F}]/u', '', $name);
+
+		return preg_match('/[\p{Cc}\p{Cf}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]/u', $text) === 1;
 
 	}
 
@@ -285,6 +335,13 @@ class User extends UserElement {
 	}
 
 	public static function properties(\PropertyList $l): void {
+
+		// Un code mal formé devient NULL au lieu d'un refus (`filterSource()`).
+		$l->property('source')
+			->replaceCast(function(mixed &$value): bool {
+				$value = User::filterSource($value);
+				return TRUE;
+			});
 
 		$l->property('email')
 			->addAfterCast('lowercase', function(?string &$email) {
@@ -367,7 +424,13 @@ class User extends UserElement {
 
 			});
 
+		// Le nom du compte s'affiche dans la communauté quand le membre n'a pas choisi de nom : il suit la règle des
+		// caractères invisibles du nom de la communauté (\forum\Profile::hasNameInvisible()), jugée sur la valeur postée.
 		$l->property('firstName')
+			->addBeforeCast('invisible', fn(mixed $firstName): bool => (
+				is_string($firstName) === FALSE or
+				self::hasNameInvisible($firstName) === FALSE
+			))
 			->addAfterCast('required', function(?string $firstName): bool {
 
 				$this->expects(['visibility']);
@@ -378,6 +441,12 @@ class User extends UserElement {
 				);
 
 			});
+
+		$l->property('lastName')
+			->addBeforeCast('invisible', fn(mixed $lastName): bool => (
+				is_string($lastName) === FALSE or
+				self::hasNameInvisible($lastName) === FALSE
+			));
 
 		$l->property('legalName')
 			->addAfterCast('type', function(?string &$legalName): void {
@@ -491,8 +560,8 @@ class User extends UserElement {
 			unset($properties[$emailKey]);
 		}
 
-		self::propertyAddress('delivery', $properties);
-		self::propertyAddress('invoice', $properties);
+		self::propertyAddress('delivery', $properties, $l);
+		self::propertyAddress('invoice', $properties, $l);
 
 		parent::build($properties, $input, $l);
 
@@ -523,15 +592,25 @@ class User extends UserElement {
 
 	}
 
-	public static function propertyAddress(string $type, array &$properties): void {
+	/**
+	 * Une modification peut n'écrire qu'une partie de l'adresse : `buildAddress()` juge alors l'adresse entière avec les
+	 * autres parties, que l'élément porte telles qu'elles sont enregistrées. Un élément neuf n'en porte aucune.
+	 * Pas de groupe de `getStandalonePropertiesUpdate()` : chaque partie est une colonne relue avec l'élément, l'adresse se
+	 * juge donc entière sans que le client renvoie les parties qu'il ne change pas.
+	 */
+	public static function propertyAddress(string $type, array &$properties, \PropertyList $l): void {
 
 		$address = count(array_intersect($properties, [$type.'Street1', $type.'Street2', $type.'Postcode', $type.'City']));
 
-		if($address === 4) {
-			$properties[] = $type.'Address';
-		} else if($address > 0) {
+		if($address === 0) {
+			return;
+		}
+
+		if($address < 4 and $l->for !== 'update') {
 			throw new \Exception('Invalid address build');
 		}
+
+		$properties[] = $type.'Address';
 
 	}
 

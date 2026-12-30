@@ -339,6 +339,53 @@ class EquipmentReadingApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Une confirmation qui n'est ni true ni false passait sans rien confirmer, derrière un 200. */
+	public function testConfirmedNotABoolean(): void {
+
+		$this->setClock(self::CLOCK);
+
+		$equipment = $this->follow();
+
+		if($equipment === NULL) {
+			return;
+		}
+
+		// Le relevé est dans l'ordre du compteur : seule la confirmation peut être refusée.
+		foreach(['oui', ['oui'], 'true', '1', 1, 0, ''] as $confirmed) {
+
+			$response = $this->read($equipment, '2026-06-01', 1200, ['confirmed' => $confirmed]);
+
+			$this->assertEquals(400, $response['status'], json_encode($confirmed));
+			$this->assertEquals(['EquipmentReading::confirmed.check'], array_column($response['body'], 'code'), json_encode($confirmed));
+			$this->assertEquals('Envoyez confirmed à true ou à false.', $response['body'][0]['message'] ?? NULL, json_encode($confirmed));
+
+		}
+
+		$this->assertEquals(0, EquipmentReading::model()->whereEquipment($equipment)->count(), 'aucun relevé refusé n\'est écrit');
+
+		foreach([[], ['confirmed' => NULL], ['confirmed' => FALSE], ['confirmed' => TRUE]] as $more) {
+			$this->assertEquals(200, $this->read($equipment, '2026-06-01', 1200, $more)['status'], json_encode($more).' passe');
+		}
+
+		foreach([NULL, FALSE] as $confirmed) {
+
+			$response = $this->read($equipment, '2026-06-10', 1000, ['confirmed' => $confirmed]);
+
+			$this->assertEquals(400, $response['status'], json_encode($confirmed).' ne confirme pas');
+			$this->assertEquals(['EquipmentReading::value.backwards'], array_column($response['body'], 'code'), json_encode($confirmed));
+
+		}
+
+		$id = $this->read($equipment, '2026-06-01', 1200)['body']['id'];
+
+		$response = $this->callApi('PUT', 'equipmentReading/{id}', body: ['value' => 1300, 'confirmed' => 'oui'], get: ['id' => $id]);
+
+		$this->assertEquals(400, $response['status'], 'une correction la juge aussi');
+		$this->assertEquals(['EquipmentReading::confirmed.check'], array_column($response['body'], 'code'));
+		$this->assertEquals(1200, EquipmentReading::model()->whereId($id)->getValue('value'), 'le relevé garde sa valeur');
+
+	}
+
 	/**
 	 * Ce qui n'est pas un nombre entier n'est pas un compteur : le cast du cadriciel en ferait 0, que
 	 * `"confirmed": true` laisserait poser sous un relevé à 1 200 h.
@@ -490,11 +537,13 @@ class EquipmentReadingApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT equipmentReading/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
 
 		$response = $this->callApi('DELETE', 'equipmentReading/{id}', get: $get);
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE equipmentReading/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
 
 		$this->assertEquals(1230, EquipmentReading::model()->whereId($created['body']['id'])->getValue('value'), 'le relevé est resté tel quel');
 
@@ -524,6 +573,7 @@ class EquipmentReadingApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT equipmentReading/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
 
 		$response = $this->callApi('DELETE', 'equipmentReading/{id}', get: $get);
 

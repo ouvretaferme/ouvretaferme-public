@@ -81,6 +81,135 @@ class ClosingAccrualCashTest extends \preaccounting\FecFixtureTest {
 	}
 
 	/**
+	 * Une vente réglée à moitié, dont la banque rend de l'argent au client après le dernier jour : ce n'est pas un
+	 * encaissement, et la vente n'arrive pas cochée. Quand la banque a aussi reçu une somme, c'est le net des deux qui
+	 * décide, quel que soit leur ordre.
+	 */
+	public function testRefundedAfterEnd(): void {
+
+		if($this->requireCashAccounting() === FALSE) {
+			return;
+		}
+
+		foreach([
+			'60,00 rendus en banque' => [[-60.00], FALSE],
+			'48,00 rendus en banque' => [[-48.00], FALSE],
+			'60,00 reçus en banque' => [[60.00], TRUE],
+			'60,00 rendus puis 120,00 reçus en banque' => [[-60.00, 120.00], TRUE],
+			'60,00 reçus puis 120,00 rendus en banque' => [[60.00, -120.00], FALSE],
+		] as $label => [$amounts, $isChecked]) {
+
+			$eSale = $this->createSaleWithItems([[120.00, 20.0]], withPayment: FALSE);
+			$eInvoice = $this->createInvoiceFromSale($this->createSaleWithItems([[120.00, 20.0]], withPayment: FALSE));
+
+			foreach([[ClosingAccrualLib::SOURCE_SALE, $eSale], [ClosingAccrualLib::SOURCE_INVOICE, $eInvoice]] as [$source, $eDocument]) {
+
+				$this->createPayment($eDocument, 60.00);
+
+				foreach($amounts as $amount) {
+					$this->setBankAfterEnd($this->createPayment($eDocument, $amount));
+				}
+
+				$candidate = $this->getCandidate($source, $eDocument['id']);
+
+				$this->assertEquals([60.00, $isChecked], [$candidate['amountIncludingVat'], $candidate['isChecked']], $source.', '.$label.' après la clôture');
+
+			}
+
+		}
+
+	}
+
+	/** La même règle pour une facture électronique émise, dont les règlements sont lus par une autre voie que ceux de la vente. */
+	public function testInvoicingRefundedAfterEnd(): void {
+
+		if($this->requireCashAccounting() === FALSE) {
+			return;
+		}
+
+		foreach([
+			'60,00 rendus en banque' => [-60.00, FALSE],
+			'60,00 reçus en banque' => [60.00, TRUE],
+		] as $label => [$amount, $isChecked]) {
+
+			$eInvoicing = $this->createInvoicing($this->createInvoiceFromSale($this->createSaleWithItems([[120.00, 20.0]], withPayment: FALSE)));
+
+			// Sans `build()` : la synchronisation écrit l'acheteur que rend la plateforme, dont la candidate lit le nom
+			\invoicing\Invoicing::model()->update($eInvoicing, ['buyer' => $this->getThirdParty()]);
+
+			$this->createInvoicingBankPayment($eInvoicing, 60.00, $this->dayAfterEnd(-1));
+			$this->createInvoicingBankPayment($eInvoicing, $amount, $this->dayAfterEnd(5));
+
+			$candidate = $this->getCandidate(ClosingAccrualLib::SOURCE_INVOICING, $eInvoicing['id']);
+
+			$this->assertEquals([60.00, $isChecked], [$candidate['amountIncludingVat'], $candidate['isChecked']], $label.' après la clôture');
+
+		}
+
+	}
+
+	/** La même règle pour un abonnement dont une livraison sur deux est faite : 60,00 livrés, que rien n'a fait entrer en produit. */
+	public function testPassRefundedAfterEnd(): void {
+
+		if($this->requireCashAccounting() === FALSE) {
+			return;
+		}
+
+		foreach([
+			'60,00 rendus en banque' => [-60.00, FALSE],
+			'60,00 reçus en banque' => [60.00, TRUE],
+		] as $label => [$amount, $isChecked]) {
+
+			$eSale = $this->createPassSale(2, 1, items: [[120.00, 20.0]]);
+
+			$this->setBankAfterEnd($this->createPayment($eSale, $amount));
+
+			$candidate = $this->getCandidate(ClosingAccrualLib::SOURCE_PASS, $eSale['id']);
+
+			$this->assertEquals([60.00, $isChecked], [$candidate['amountIncludingVat'], $candidate['isChecked']], $label.' après la clôture');
+
+		}
+
+	}
+
+	/** Un avoir remboursé en banque après la clôture était dû au client au dernier jour : il arrive coché, comme une vente encaissée. */
+	public function testCreditNoteRefundedAfterEnd(): void {
+
+		if($this->requireCashAccounting() === FALSE) {
+			return;
+		}
+
+		$createCredit = function(): \selling\Sale {
+
+			$eSale = $this->createSaleWithItems([[120.00, 20.0]]);
+
+			return $this->createSaleWithItems([[-120.00, 20.0]], ['duplicateOf' => $eSale], withPayment: FALSE);
+
+		};
+
+		$eSale = $createCredit();
+		$eInvoice = $this->createInvoiceFromSale($createCredit());
+		$eInvoicing = $this->createInvoicingCreditNote($this->createInvoiceFromSale($createCredit()));
+
+		foreach([
+			[ClosingAccrualLib::SOURCE_SALE, $eSale, fn() => $this->setBankAfterEnd($this->createPayment($eSale, -120.00))],
+			[ClosingAccrualLib::SOURCE_INVOICE, $eInvoice, fn() => $this->setBankAfterEnd($this->createPayment($eInvoice, -120.00))],
+			[ClosingAccrualLib::SOURCE_INVOICING, $eInvoicing, fn() => $this->refundInvoicing($eInvoicing, 120.00, $this->dayAfterEnd(5))],
+		] as [$source, $eDocument, $refund]) {
+
+			$candidate = $this->getCandidate($source, $eDocument['id']);
+			$this->assertEquals([-120.00, FALSE], [$candidate['amountIncludingVat'], $candidate['isChecked']], $source.' : pas encore remboursé, l\'avoir arrive décoché');
+
+			$refund();
+
+			$candidate = $this->getCandidate($source, $eDocument['id']);
+			$this->assertEquals([-120.00, TRUE], [$candidate['amountIncludingVat'], $candidate['isChecked']], $source.' : remboursé en banque après la clôture, l\'avoir arrive coché');
+
+		}
+
+	}
+
+	/**
 	 * Une vente réglée en partie avant la clôture et pour le reste après : seule la part encore due au
 	 * dernier jour est proposée, HT et TVA au prorata. Elle n'arrive cochée que si ce règlement est
 	 * rapproché d'une opération bancaire datée après la clôture, seule preuve que la vente était due.
@@ -807,6 +936,55 @@ class ClosingAccrualCashTest extends \preaccounting\FecFixtureTest {
 		}
 
 		return NULL;
+
+	}
+
+	/** Date un règlement d'après la clôture et le lie à une opération bancaire du même jour. */
+	private function setBankAfterEnd(\payment\Payment $ePayment): void {
+
+		$date = $this->dayAfterEnd(5);
+		$amount = $ePayment['amountIncludingVat'];
+
+		// Sans `build()`, comme dans testPartialPayment() : seuls comptent la date d'après la clôture et le lien au mouvement
+		\payment\Payment::model()->update($ePayment, [
+			'paidAt' => $date,
+			'cashflow' => $this->createCashflowOnBankAccount(($amount < 0.0) ? \bank\Cashflow::DEBIT : \bank\Cashflow::CREDIT, $amount, 'Règlement du décor', $date),
+		]);
+
+	}
+
+	private function createInvoicingBankPayment(\invoicing\Invoicing $eInvoicing, float $amount, string $date): void {
+
+		// Sans `build()`, comme dans setBankAfterEnd() : seuls comptent le montant, la date et le lien au mouvement
+		$ePayment = new \payment\Payment([
+			'source' => \payment\Payment::INVOICING,
+			'invoicing' => $eInvoicing,
+			'structure' => $this->eStructure,
+			'amountIncludingVat' => $amount,
+			'method' => $this->getMethodTransfer(),
+			'methodName' => $this->getMethodTransfer()['name'],
+			'status' => \payment\Payment::PAID,
+			'paidAt' => $date,
+			'cashflow' => $this->createCashflowOnBankAccount(($amount < 0.0) ? \bank\Cashflow::DEBIT : \bank\Cashflow::CREDIT, $amount, 'Règlement du décor', $date),
+		]);
+
+		\payment\Payment::model()->insert($ePayment);
+
+	}
+
+	/** La facture d'une vente, ou l'avoir d'une facture, par le geste de l'écran. */
+	private function createInvoiceFromSale(\selling\Sale $eSale): \selling\Invoice {
+
+		$eStructure = $this->getStructureFull();
+
+		$eInvoiceBase = \selling\InvoiceLib::getNew($eStructure, \selling\Invoice::FINAL);
+		$eInvoiceBase['status'] = \selling\Invoice::CONFIRMED;
+
+		$cInvoice = \selling\InvoiceLib::buildCollectionForInvoice($eStructure, $eInvoiceBase, [(string)$eSale['id']]);
+
+		\selling\InvoiceLib::createCollection($cInvoice);
+
+		return \selling\InvoiceLib::getById($cInvoice->first()['id']);
 
 	}
 

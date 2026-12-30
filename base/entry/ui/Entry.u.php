@@ -258,13 +258,13 @@ class EntryUi {
 	 * l'écran en restant sous le pouce ; ailleurs, et pour tout autre champ, il reste en place. `$restart` est la croix
 	 * qui recommence la phrase, jetons compris (`util-omnibox-restart`) : celle d'une case, qui ne porte qu'une
 	 * récolte. Sans elle, la croix n'efface que la frappe et les jetons gardent la leur (`util-omnibox-typing`,
-	 * `EntryField.clearTyping()`) : une vente commencée ne se perd pas d'un clic. `$aside` range l'aperçu de la phrase
+	 * `EntryField.clearTyping()`) : une phrase commencée ne se perd pas d'un clic. `$aside` range l'aperçu de la phrase
 	 * et le bouton qui l'écrit à côté de la liste, et met le titre des familles à gauche de leurs choix : la liste du
 	 * panneau a la place d'une colonne de titres, celle d'une case n'a que la largeur d'un champ.
 	 */
 	private function getField(array $attributes, array $body, string $placeholder, ?string $id, array $chips, bool $searchIcon = TRUE, bool $scroll = FALSE, bool $fullscreenBottom = FALSE, bool $restart = TRUE, bool $aside = FALSE): string {
 
-		$attributes['data-lost-write'] = s("La saisie a pu être enregistrée malgré l'erreur. Vérifiez la page, rechargée, avant de la refaire.");
+		$attributes['data-lost-write'] = s("La saisie est peut-être enregistrée malgré l'erreur. Vérifiez sur la page rechargée avant de la refaire.");
 
 		// Le libellé du jeton de chaque verbe, qu'un geste ou la liste des verbes pose (`EntryField.getIntentionToken()`).
 		$attributes['data-intention-tokens'] = json_encode(array_map(fn(string $ui) => $ui::getToken(), self::getIntentions()));
@@ -373,7 +373,7 @@ class EntryUi {
 		$attributes = [
 			'href' => '#',
 			'data-entry-cancel' => self::getIntentions()[$undo['intention']]::getCancelUrl(),
-			'data-lost' => s("L'annulation a pu être enregistrée malgré l'erreur. Vérifiez la page, rechargée, avant de recommencer."),
+			'data-lost' => s("L'annulation est peut-être enregistrée malgré l'erreur. Vérifiez sur la page rechargée avant de recommencer."),
 			'post-structure' => $eStructure['id'],
 		];
 
@@ -409,12 +409,8 @@ class EntryUi {
 	 * `$search` est ce que la phrase sans verbe trouve chez les autres intentions (`EntryLib::search()`), qui suit ce
 	 * que propose celle qu'elle a prise, ou prend sa place, et `$cElementClose` les objets aux noms proches de la
 	 * frappe quand aucun ne la continue (`EntryLib::findClose()`).
-	 *
-	 * `$retyped` est la valeur du jeton d'un article rouvert qui ne se retire plus par sa croix, que le champ du
-	 * téléphone ne montre pas : seule alors la liste propose son retrait, et seulement sous la ligne qui porte la même
-	 * valeur, pas sous un autre produit tapé à sa place.
 	 */
-	public static function getResults(\structure\Structure $eStructure, array $reading, \Collection $cElement, array $intentions, \Collection $cAction = new \Collection(), ?array $completion = NULL, bool $receipt = FALSE, ?string $attach = NULL, bool $typed = TRUE, array $search = ['families' => [], 'close' => FALSE], \Collection $cElementClose = new \Collection(), ?int $retyped = NULL): array {
+	public static function getResults(\structure\Structure $eStructure, array $reading, \Collection $cElement, array $intentions, \Collection $cAction = new \Collection(), ?array $completion = NULL, bool $receipt = FALSE, ?string $attach = NULL, bool $typed = TRUE, array $search = ['families' => [], 'close' => FALSE], \Collection $cElementClose = new \Collection()): array {
 
 		if($reading['intention'] === NULL) {
 
@@ -441,42 +437,27 @@ class EntryUi {
 
 		// Un refus prend la place de la ligne qui écrirait, dès la frappe : Entrée n'a rien à prendre. Ce
 		// que le champ ne sait pas corriger se corrige ailleurs, par les liens que l'intention ajoute, ou par ce que
-		// les autres intentions trouvent : « courges et pot », refusé en récolte, est le début d'un produit.
+		// les autres intentions trouvent.
 		if($reading['refusal'] !== NULL) {
 			return self::withSearch($eStructure, array_merge([self::getRefusalResult($reading)], self::getCloseResults($eStructure, $reading, $cElementClose), $ui::getRefusalResults($eStructure, $reading)), $search, TRUE);
 		}
 
 		$results = array_merge($ui::getResults($eStructure, $reading, $cElement, $cAction), self::getCloseResults($eStructure, $reading, $cElementClose));
 
-		// `retyped` est une clé facultative d'un résultat, comme `receipt`, que seul le retrait de l'article rouvert porte,
-		// avec la valeur du jeton de la ligne qu'il retire.
-		$results = array_values(array_filter($results, fn(array $result) => (
-			($result['retyped'] ?? NULL) === NULL or
-			$result['retyped'] === $retyped
-		)));
+		// Le détail du bouton résume ce que le ticket détaille : à côté de lui, il ne garde que le jour repris, qu'un
+		// ticket ne dit pas. Sans jour repris, la clé part : l'omnibox dessine une ligne pour un détail vide.
+		if($receipt and $ui::getReceipt($reading) !== NULL) {
 
-		// Le ticket montre ce qui est validé : la liste ne le redit pas à côté de lui. `receipt` est une clé facultative
-		// d'un résultat, comme `cursor` ou `done`, que seules les lignes reprises par le ticket portent.
-		if($receipt) {
+			foreach($results as $key => $result) {
 
-			$results = array_values(array_filter($results, fn(array $result) => ($result['receipt'] ?? FALSE) === FALSE));
+				if(($result['value'] ?? NULL) === 'write') {
 
-			// Le détail du bouton résume ce que le ticket détaille : à côté de lui, il ne garde que le jour repris, qu'un
-			// ticket ne dit pas. Sans jour repris, la clé part : l'omnibox dessine une ligne pour un détail vide.
-			if($ui::getReceipt($reading) !== NULL) {
+					$detail = $ui::getKeptDetail($reading, '');
 
-				foreach($results as $key => $result) {
-
-					if(($result['value'] ?? NULL) === 'write') {
-
-						$detail = $ui::getKeptDetail($reading, '');
-
-						if($detail === '') {
-							unset($results[$key]['detail']);
-						} else {
-							$results[$key]['detail'] = $detail;
-						}
-
+					if($detail === '') {
+						unset($results[$key]['detail']);
+					} else {
+						$results[$key]['detail'] = $detail;
 					}
 
 				}
@@ -554,10 +535,7 @@ class EntryUi {
 			/** @var class-string<IntentionUi> $ui */
 			$ui = self::getIntentions()[$family['intention']];
 
-			// Les objets avant les lignes : un client se compte par unités quand des produits se comptent par dizaines,
-			// et la liste coupée au bout de la famille ne doit pas le cacher derrière eux.
-			$found = $family['cElement']->notEmpty() ? $ui::getResults($eStructure, $family['reading'], $family['cElement'], new \Collection()) : [];
-			$found = array_merge($found, $ui::getSearchedLineResults($family['cElementSearched']));
+			$found = $ui::getResults($eStructure, $family['reading'], $family['cElement'], new \Collection());
 
 			foreach($found as $result) {
 
@@ -663,15 +641,7 @@ class EntryUi {
 	 * `complementsNamed` disent de même, par famille de puces et par complément, les mots que la puce choisie
 	 * retire du champ.
 	 *
-	 * `tokens` redit la phrase en jetons quand l'intention lit des lignes (`IntentionUi::getLines()`) : le
-	 * jour dit s'il n'est pas aujourd'hui, le verbe, l'objet, puis une ligne complète par jeton. L'écran les
-	 * pose à la place des siens quand on choisit l'objet d'une ligne, et la frappe garde `rest` : le jeton
-	 * choisi vient après les lignes qu'il suit. Le jour tapé devient le jeton du jour, sans quoi il partirait
-	 * avec la frappe que les jetons remplacent.
-	 *
-	 * `receipt` est le ticket de la phrase, quand le champ le montre (`$receipt`, `IntentionUi::getReceipt()`), que
-	 * le champ garde tel qu'il est quand `receiptKept` le dit (`IntentionUi::keepsReceipt()`), et
-	 * `pad` le pavé de l'article en cours, quand le champ en tient un (`$pad`, `IntentionUi::getPad()`).
+	 * `receipt` est le ticket de la phrase, quand le champ le montre (`$receipt`, `IntentionUi::getReceipt()`).
 	 *
 	 * `hint` est ce que la phrase attend à la suite de la frappe (`EntryLib::getHint()`), que le champ montre en
 	 * grisé comme la fin d'un mot, et ne prend que lorsqu'il le dit (`takable`).
@@ -682,7 +652,7 @@ class EntryUi {
 	 * `user` est l'id de la personne dont l'écriture poserait le temps, `NULL` tant que la lecture ne le sait pas :
 	 * le champ retire le jeton « Par » d'une autre (`EntryField.load()`).
 	 */
-	public static function getEntry(array $reading, ?array $completion = NULL, bool $receipt = FALSE, bool $pad = FALSE, ?array $hint = NULL, array $search = ['families' => [], 'close' => FALSE]): array {
+	public static function getEntry(array $reading, ?array $completion = NULL, bool $receipt = FALSE, ?array $hint = NULL, array $search = ['families' => [], 'close' => FALSE]): array {
 
 		$step = self::getStep($reading);
 
@@ -713,13 +683,9 @@ class EntryUi {
 			'outcome' => $reading['outcome'],
 			'placeholder' => self::getPlaceholder($reading, $step),
 			'refusal' => ($reading['refusal'] === NULL) ? NULL : self::getRefusal($reading),
-			'tokens' => NULL,
-			'rest' => NULL,
 			'days' => NULL,
 			'user' => $reading['eUser']->empty() ? NULL : $reading['eUser']['id'],
 			'receipt' => NULL,
-			'receiptKept' => FALSE,
-			'pad' => NULL,
 		];
 
 		foreach($search['families'] as $family) {
@@ -735,8 +701,6 @@ class EntryUi {
 
 		$entry['days'] = $ui::getDays($reading);
 		$entry['receipt'] = $receipt ? $ui::getReceipt($reading) : NULL;
-		$entry['receiptKept'] = ($receipt and $ui::keepsReceipt($reading));
-		$entry['pad'] = $pad ? $ui::getPad($reading) : NULL;
 
 		if($reading['verb'] !== []) {
 
@@ -769,27 +733,6 @@ class EntryUi {
 				'icon' => $ui::getObjectIcon($eElement),
 				'named' => implode(' ', $reading['named']),
 			];
-
-			$lines = $ui::getLines($reading);
-
-			if($lines !== NULL) {
-
-				$entry['tokens'] = [];
-
-				if($reading['date'] !== \Clock::date()) {
-					$entry['tokens'][] = ['group' => 'date', 'value' => $reading['date'], 'label' => DateComplementUi::getToken($reading['date']), 'icon' => NULL];
-				}
-
-				$entry['tokens'][] = ['group' => 'intention', 'value' => $reading['intention'], 'label' => $ui::getLabel(), 'icon' => NULL];
-				$entry['tokens'][] = ['group' => 'object', 'value' => $entry['object']['value'], 'label' => $entry['object']['label'], 'icon' => $entry['object']['icon']];
-
-				foreach($lines['tokens'] as $token) {
-					$entry['tokens'][] = ['group' => 'line'] + $token;
-				}
-
-				$entry['rest'] = $lines['rest'];
-
-			}
 
 		}
 
@@ -854,8 +797,8 @@ class EntryUi {
 			'whole' => UnitComplementUi::getWhole($refusal['unit']),
 			'date' => DateComplementUi::getInvalid(),
 			'week' => WeekComplementUi::getInvalid(),
-			'cell' => s("Cette case ne saisit que la récolte de sa série."),
-			'cellSeries' => s("Cette série ne se récolte pas ce jour-là."),
+			'cell' => s("Dans cette case, saisissez seulement la récolte de la série de cette ligne."),
+			'cellSeries' => s("Cette série n'est pas en récolte ce jour-là."),
 			'cellDate' => s("Pour un autre jour, saisissez dans sa colonne."),
 		};
 

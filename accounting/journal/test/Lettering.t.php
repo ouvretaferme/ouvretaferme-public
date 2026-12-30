@@ -290,8 +290,9 @@ class LetteringTest extends \bank\BankFixtureTest {
 
 	/**
 	 * Une pièce importée reste modifiable tant qu'elle n'est pas numérotée (`Operation::acceptWrite()`),
-	 * et la modification sur place garde la ligne : sans délettrage, une créance passée de 100 à 250
-	 * resterait lettrée avec un règlement de 100.
+	 * et la modification sur place garde la ligne : sans délettrage, une créance passée de 1 200 à 250
+	 * resterait lettrée avec un règlement de 1 200. Le libellé et la date ne changent pas le solde : la lettre
+	 * reste, à la date de son constat, qui ne suit que la date des lignes.
 	 */
 	public function testUpdatingAGroupInPlaceUnlettersIt(): void {
 
@@ -299,16 +300,37 @@ class LetteringTest extends \bank\BankFixtureTest {
 			return;
 		}
 
-		foreach([
-			'montant changé' => ['amount' => 250.00, 'description' => 'TEST créance'],
-			'libellé seul corrigé' => ['amount' => 100.00, 'description' => 'TEST créance corrigée'],
-		] as $label => $values) {
+		[, $eThirdPartyOther] = $this->getThirdParties();
+		$dateLettered = $this->getDate(20);
+		$dateMoved = $this->getDate(25);
 
-			[$eOperationInvoice, $eOperationPayment] = $this->createLetteredPair();
+		foreach([
+			'montant changé' => [['amount' => 250.00], NULL],
+			'tiers changé' => [['thirdParty' => $eThirdPartyOther['id']], NULL],
+			'numéro de compte changé' => [['accountLabel' => '41190000'], NULL],
+			'sens changé' => [['type' => Operation::CREDIT], NULL],
+			'exercice changé' => [['date' => $this->getDate(375)], NULL],
+			'libellé seul corrigé' => [['description' => 'TEST créance corrigée'], $dateLettered],
+			'date changée' => [['date' => $dateMoved], $dateMoved],
+			'date changée, avant celle du règlement' => [['date' => $this->getDate(2)], $this->getDate(3)],
+			'montant saisi avec une espace et une virgule' => [['amount' => '1 200,00'], $dateLettered],
+			'montant saisi avec une espace insécable' => [['amount' => "1\u{A0}200,00"], $dateLettered],
+		] as $label => [$values, $date]) {
+
+			[$eOperationInvoice, $eOperationPayment] = $this->createLetteredPair(amount: 1200.00);
+			$cOperationPair = new \Collection([$eOperationInvoice, $eOperationPayment]);
+
+			// Une date de lettrage reprise du cabinet, plus tardive que les écritures
+			Operation::model()->whereId('IN', $cOperationPair)->update(['letteredAt' => $dateLettered]);
+			$lettering = strstr($this->getLetterings($cOperationPair)[0], '@', TRUE);
 
 			$input = $this->buildInput($eOperationInvoice);
-			$input['amount'][0] = $values['amount'];
-			$input['description'][0] = $values['description'];
+
+			foreach($values as $property => $value) {
+				$input[$property][0] = $value;
+			}
+
+			$input['financialYear'] = \financialYear\FinancialYearLib::getFinancialYearForDate($input['date'][0], \financialYear\FinancialYearLib::getAll())['id'];
 
 			$cOperation = OperationLib::prepareOperations(\structure\Structure::getConnected(), $input, 'update');
 
@@ -317,8 +339,10 @@ class LetteringTest extends \bank\BankFixtureTest {
 			$eOperationUpdated = OperationLib::getById($eOperationInvoice['id']);
 
 			$this->assertTrue($eOperationUpdated->exists(), $label.' : la ligne a été réécrite sur place, pas recréée');
-			$this->assertEquals($values['amount'], (float)$eOperationUpdated['amount'], $label.' : au montant saisi');
-			$this->assertEquals(['@', '@'], $this->getLetterings(new \Collection([$eOperationInvoice, $eOperationPayment])), $label.' : la lettre tombe sur la ligne réécrite et sur le règlement qui la partageait');
+			$this->assertEquals(($label === 'montant changé') ? 250.00 : 1200.00, (float)$eOperationUpdated['amount'], $label.' : au montant saisi');
+
+			$expected = ($date === NULL) ? '@' : $lettering.'@'.$date;
+			$this->assertEquals([$expected, $expected], $this->getLetterings($cOperationPair), $label.' : la ligne réécrite et le règlement perdent ou gardent leur lettre ensemble');
 
 			$this->assertLetteringsAreSound();
 
@@ -527,7 +551,7 @@ class LetteringTest extends \bank\BankFixtureTest {
 	 *
 	 * @return Operation[]
 	 */
-	private function createLetteredPair(bool $withSecondLine = FALSE): array {
+	private function createLetteredPair(bool $withSecondLine = FALSE, float $amount = 100.00): array {
 
 		[$eThirdParty] = $this->getThirdParties();
 
@@ -544,7 +568,7 @@ class LetteringTest extends \bank\BankFixtureTest {
 			'document' => [0 => $document],
 			'thirdParty' => [0 => $eThirdParty['id']],
 			'type' => [0 => Operation::DEBIT],
-			'amount' => [0 => 100.00],
+			'amount' => [0 => $amount],
 			'vatRate' => [0 => 0.0],
 			'vatValue' => [0 => 0.0],
 		];
@@ -554,7 +578,7 @@ class LetteringTest extends \bank\BankFixtureTest {
 			foreach([
 				'date' => $this->getDate(1), 'accountNumber' => self::ACCOUNT_PRODUCT, 'accountLabel' => self::LABEL_PRODUCT,
 				'description' => 'TEST produit', 'document' => $document, 'thirdParty' => $eThirdParty['id'],
-				'type' => Operation::CREDIT, 'amount' => 100.00, 'vatRate' => 0.0, 'vatValue' => 0.0,
+				'type' => Operation::CREDIT, 'amount' => $amount, 'vatRate' => 0.0, 'vatValue' => 0.0,
 			] as $property => $value) {
 				$input[$property][1] = $value;
 			}
@@ -568,7 +592,7 @@ class LetteringTest extends \bank\BankFixtureTest {
 		}
 
 		$eOperationInvoice = OperationLib::getById($cOperation->first()['id']);
-		$eOperationPayment = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::CREDIT, 100.00, $eThirdParty, day: 3);
+		$eOperationPayment = $this->createLine(self::ACCOUNT_CUSTOMER, self::LABEL_CUSTOMER, Operation::CREDIT, $amount, $eThirdParty, day: 3);
 
 		$letterings = LetteringLib::letterSettled($this->getFinancialYear(), [$eOperationInvoice['hash'], $eOperationPayment['hash']]);
 

@@ -5,10 +5,29 @@ new \cash\RegisterPage(function($data) {
 })
 	->write('doRefresh', function($data) {
 
-		\cash\TransactionLib::importFrom($data->e, $data->e->getPartner());
+		$eImport = \cash\TransactionLib::importFrom($data->e, $data->e->getPartner());
+
+		// Un import raté a pu écrire une partie des transactions : l'écran se recharge aussi, sous l'erreur
+		if($eImport['status'] === \cash\Import::ERROR) {
+
+			$fw = new FailWatch();
+
+			\Fail::log('cash\Transaction::refresh');
+
+			$data->fw = $fw;
+			$data->origin = \Route::getRequestedOrigin();
+
+			throw new ViewAction($data);
+
+		}
 
 		if(\Route::getRequestedOrigin() === 'panel') {
 			throw new ReloadLayerAction('cash', 'Transaction::refreshed');
+		}
+
+		// Parti d'une fenêtre de la file, le panneau se rouvre sur ce que l'import y laisse
+		if(POST('origin') === 'panel') {
+			throw new RedirectAction(\structure\StructureUi::urlCash($data->e).'&panel=todo&success=cash\\Transaction::refreshed');
 		}
 
 		throw new ReloadAction('cash', 'Transaction::refreshed');
@@ -16,33 +35,18 @@ new \cash\RegisterPage(function($data) {
 	}, validate: ['canUpdate', 'acceptPartnerImport'])
 	->write('doReconciliateProposed', function($data) {
 
-		$reconciled = \cash\TransactionLib::reconciliateProposed($data->e, $waiting);
+		$until = \cash\Register::POST('until', 'closedAt');
 
-		$success = 'Transaction::reconciliatedProposed';
-
-		// Une proposition retenue faute de connexion à la plateforme agréée attend que la personne se reconnecte : le lien
-		// qui l'y mène reste à l'écran jusqu'à ce qu'elle le ferme, un succès se fermant seul. Rien de rapproché, le geste
-		// est refusé comme le bouton d'une seule ; sinon le bandeau qui reste dit aussi ce qui a été rapproché
-		if($waiting > 0) {
-
-			if($reconciled === 0) {
-				throw new FailAction('invoicing\Event::expired');
-			}
-
-			$fw = new FailWatch();
-
-			\Fail::log('cash\Transaction::reconciliatedProposedWaiting', [$success, $reconciled, $waiting]);
-
-			$fw->validate(onKo: function(FailWatch $fw) use($data) {
-
-				$data->fw = $fw;
-				$data->origin = \Route::getRequestedOrigin();
-
-				throw new ViewAction($data);
-
-			});
-
+		// Une borne illisible confirmerait toute la file à la place de ce que le panneau montre
+		if(post_exists('until') and $until === NULL) {
+			throw new NotExpectedAction();
 		}
+
+		$reconciled = \cash\TransactionLib::reconciliateProposed($data->e, $cPaymentReconciled, $until);
+
+		$success = \invoicing\OutgoingEventLib::isCashedWaitingConnection($cPaymentReconciled) ?
+			'Transaction::reconciliatedProposedWaiting' :
+			'Transaction::reconciliatedProposed';
 
 		if(\Route::getRequestedOrigin() === 'panel') {
 			throw new ReloadLayerAction('cash', $success, [$reconciled]);
@@ -59,7 +63,10 @@ new \cash\RegisterPage(function($data) {
 			throw new NotExpectedAction();
 		}
 
-		$ePayment->validate('canRead', 'acceptReconciliate');
+		// Sans demander le droit sur les ventes : la file montre déjà cette vente à qui tient la comptabilité, et l'écarter ne le demande pas
+		$ePayment->validate('acceptReconciliate');
+
+		$data->canReconciliate = $ePayment->canWrite();
 
 		[$data->eSuggestion, $data->cTransaction] = \cash\TodoLib::getFacingByPayment($data->e, $ePayment);
 		$data->origin = GET('origin', ['panel']);
@@ -82,8 +89,9 @@ new \cash\TransactionPage(function($data) {
 
 		$data->partial = ((bool)GET('partial') and $data->e->acceptPartial());
 
-		$data->cPayment = \cash\TransactionLib::getReconciliablePayments($data->e, $data->partial);
-		$data->cElement = \cash\TransactionLib::getReconciliableElements($data->e, $data->cPayment, $data->partial);
+		$data->cPayment = \cash\TransactionLib::getReconciliablePayments($data->e);
+		$data->cElement = \cash\TransactionLib::getReconciliableElements($data->e, $data->cPayment);
+		$data->cElementPartial = $data->partial ? \cash\TransactionLib::getReconciliableElements($data->e, new Collection(), TRUE) : new Collection();
 		$data->gapMax = (float)$data->eStructure->conf(\account\Configuration::class)['reconciliationDifferenceAmountMax'];
 		$data->isCashReceipts = \cash\RegisterLib::isCashReceiptsByDate($data->e['register'], substr($data->e['date'], 0, 10));
 
@@ -91,10 +99,14 @@ new \cash\TransactionPage(function($data) {
 			$ePayment['gapBeyond'] = (abs($ePayment['gap']) > $data->gapMax);
 		}
 
-		$data->ePaymentSelected = $data->cPayment->find(fn($ePayment) => $ePayment['id'] === GET('payment', 'int'), limit: 1, default: new \payment\Payment());
+		$data->payment = GET('payment', '?int');
+		$data->ePaymentSelected = $data->cPayment->find(fn($ePayment) => $ePayment['id'] === $data->payment, limit: 1, default: new \payment\Payment());
 		$data->origin = GET('origin', ['panel']);
+		$data->e['ePaymentMemorized'] = \cash\TransactionLib::getPaymentMemorized($data->e);
+
+		$data->shared = $data->ePaymentSelected->empty() ? 0 : \cash\TodoLib::countProposedElsewhere($data->e, $data->ePaymentSelected);
+
 		$data->groupable = (
-			$data->partial === FALSE and
 			$data->e->acceptReconciliateGroup() and
 			\cash\TransactionLib::getGroupCandidates($data->e)[0]->notEmpty()
 		);
@@ -111,10 +123,11 @@ new \cash\TransactionPage(function($data) {
 
 		$data->ePaymentSelected = $data->cPayment->find(fn($ePayment) => $ePayment['id'] === $payment, limit: 1, default: new \payment\Payment());
 
-		$transactions = GET('transactions', 'int[]', []);
+		// La transaction qui ouvre le panneau est cochée d'office, et peut ensuite ne plus l'être
+		$transactions = GET('transactions', 'int[]', get_exists('chosen') ? [] : [$data->e['id']]);
 
 		foreach($data->cTransaction as $eTransaction) {
-			$eTransaction['checked'] = ($eTransaction->is($data->e) or in_array($eTransaction['id'], $transactions, TRUE));
+			$eTransaction['checked'] = in_array($eTransaction['id'], $transactions, TRUE);
 		}
 
 		$cTransactionChecked = $data->cTransaction->find(fn($eTransaction) => $eTransaction['checked']);
@@ -137,7 +150,19 @@ new \cash\TransactionPage(function($data) {
 			$data->group['gapRefused'] = (\cash\TransactionLib::acceptGroupGap($data->ePaymentSelected, $cTransactionChecked, $data->isCashReceipts) === FALSE);
 			$data->group['accepted'] = (\cash\TransactionLib::acceptGroup($data->ePaymentSelected, $cTransactionChecked) and $data->group['gapRefused'] === FALSE);
 		}
+
 		$data->origin = GET('origin', ['panel']);
+
+		// Une seule transaction cochée peut encore aller à une autre vente ou au cahier
+		$data->eTransactionAlone = ($cTransactionChecked->count() === 1) ?
+			\cash\TransactionLib::getWaiting($data->e['register'], [$cTransactionChecked->first()['id']])->first() :
+			new \cash\Transaction();
+
+		$data->eSuggestion = $data->ePaymentSelected->empty() ? new \payment\Payment() : \cash\TodoLib::getSale($data->e['register'], $data->ePaymentSelected);
+
+		if($data->eSuggestion->notEmpty() and $data->eSuggestion['isIgnored']) {
+			$data->eSuggestion = new \payment\Payment();
+		}
 
 		throw new ViewAction($data);
 
@@ -155,13 +180,16 @@ new \cash\TransactionPage(function($data) {
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_TRANSACTION_RECONCILIATE, $eTransaction);
 		}
 
-		$success = 'Transaction::reconciliatedGroup';
+		// L'encaissement d'une facture électronique qui attend la connexion à la plateforme se dit à la place du succès
+		[$package, $success] = \invoicing\OutgoingEventLib::isCashedWaitingConnection(new \Collection([$eTransactionHead['payment']])) ?
+			['invoicing', 'Event::cashedWaiting'] :
+			['cash', 'Transaction::reconciliatedGroup'];
 
 		if(POST('origin') === 'panel') {
-			throw new RedirectAction(\structure\StructureUi::urlCash($data->e['register']).'&panel=todo&success=cash\\'.$success);
+			throw new RedirectAction(\structure\StructureUi::urlCash($data->e['register']).'&panel=todo&success='.$package.'\\'.$success);
 		}
 
-		throw new ReloadAction('cash', $success);
+		throw new ReloadAction($package, $success);
 
 	}, addValidate: ['acceptReconciliateGroup'])
 	->write('doReconciliateManually', function($data) {
@@ -173,7 +201,7 @@ new \cash\TransactionPage(function($data) {
 			$ePayment = \cash\TransactionLib::getReconciliablePayment($data->e, POST('payment', 'int'), $partial)
 				->validate('canWrite', 'acceptReconciliate');
 
-			\cash\TransactionLib::reconciliate($data->e, $ePayment, ePass: \cash\TransactionLib::getPassByPayment($ePayment), manual: TRUE, alone: TRUE);
+			\cash\TransactionLib::reconciliate($data->e, $ePayment, ePass: \cash\TransactionLib::getPassByPayment($ePayment), alone: TRUE);
 
 		} else {
 
@@ -196,14 +224,17 @@ new \cash\TransactionPage(function($data) {
 
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_CASH_TRANSACTION_RECONCILIATE, $data->e);
 
-		$success = 'Transaction::reconciliated';
+		// L'encaissement d'une facture électronique qui attend la connexion à la plateforme se dit à la place du succès
+		[$package, $success] = \invoicing\OutgoingEventLib::isCashedWaitingConnection(new \Collection([$data->e['payment']])) ?
+			['invoicing', 'Event::cashedWaiting'] :
+			['cash', 'Transaction::reconciliated'];
 
 		// Parti de la file, le rapprochement y ramène : le panneau se rouvre sur ce qui reste à traiter
 		if(POST('origin') === 'panel') {
-			throw new RedirectAction(\structure\StructureUi::urlCash($data->e['register']).'&panel=todo&success=cash\\'.$success);
+			throw new RedirectAction(\structure\StructureUi::urlCash($data->e['register']).'&panel=todo&success='.$package.'\\'.$success);
 		}
 
-		throw new ReloadAction('cash', $success);
+		throw new ReloadAction($package, $success);
 
 	}, addValidate: ['acceptReconciliateManually'])
 	// Pas d'`acceptCancelReconciliation` en validate : elle attend `cCash`, qu'aucune sélection de page ne
@@ -226,6 +257,12 @@ new \cash\TransactionPage(function($data) {
 	->read('reconciliateCashflow', function($data) {
 
 		$data->cCashflow = \cash\TransactionLib::getCashflowsToReconciliateLate($data->e);
+		$data->cCashflowTaken = \cash\TransactionLib::getCashflowsTaken($data->e);
+
+		foreach($data->cCashflowTaken as $eCashflow) {
+			$eCashflow['cCashflowUnlinked'] = \journal\OperationLib::getCashflowsForUnlink($eCashflow);
+		}
+
 		$data->origin = GET('origin', ['panel']);
 
 		throw new ViewAction($data);
@@ -236,7 +273,7 @@ new \cash\TransactionPage(function($data) {
 		$eCashflow = \bank\CashflowLib::getById(POST('cashflow', 'int', fn() => throw new NotExpectedAction()))
 			->validate('canWrite');
 
-		\cash\TransactionLib::reconciliateWithCashflow($data->e, $eCashflow);
+		\cash\TransactionLib::reconciliateWithCashflowOffered($data->e, $eCashflow);
 
 		\cash\TransactionLib::importInCash($data->e);
 

@@ -57,12 +57,13 @@ class PersonModel extends \ModuleModel {
 			'email' => ['email', 'null' => TRUE, 'cast' => 'string'],
 			'user' => ['element32', 'user\User', 'null' => TRUE, 'cast' => 'element'],
 			'status' => ['enum', [\network\Person::ACTIVE, \network\Person::INACTIVE], 'cast' => 'enum'],
+			'leftAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 			'createdBy' => ['element32', 'user\User', 'null' => TRUE, 'cast' => 'element'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'community', 'firstName', 'lastName', 'email', 'user', 'status', 'createdAt', 'createdBy'
+			'id', 'community', 'firstName', 'lastName', 'email', 'user', 'status', 'leftAt', 'createdAt', 'createdBy'
 		]);
 
 		$this->propertiesToModule += [
@@ -151,6 +152,10 @@ class PersonModel extends \ModuleModel {
 
 	public function whereStatus(...$data): PersonModel {
 		return $this->where('status', ...$data);
+	}
+
+	public function whereLeftAt(...$data): PersonModel {
+		return $this->where('leftAt', ...$data);
 	}
 
 	public function whereCreatedAt(...$data): PersonModel {

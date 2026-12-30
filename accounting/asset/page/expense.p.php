@@ -31,7 +31,7 @@ new \asset\ExpensePage(function($data) {
 
 		$fw = new FailWatch();
 
-		$cExpense = \asset\ExpenseLib::buildCollection($data->e['asset'], POST('operation', 'array'), POST('amount', 'array'));
+		$cExpense = \asset\ExpenseLib::buildCollection($data->e['asset'], POST('operation', 'int[]'), POST('amount', 'string[]'));
 
 		$fw->validate();
 

@@ -48,21 +48,12 @@ class MarketDeviceLateSaleTest extends RegisterFixtureTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
-			\financialYear\FinancialYear::model()
-				->where('startDate', '<=', self::MARKET_DAY)
-				->where('endDate', '>=', self::MARKET_DAY)
-				->update(['accountingMode' => $accountingMode]);
-
-			\structure\Configuration::model()
-				->whereStructure($this->eStructure)
-				->update(['hasVat' => $hasVat]);
-
-			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+			$this->applyRegime(\financialYear\FinancialYearLib::getFinancialYearForDate(self::MARKET_DAY, \financialYear\FinancialYearLib::getAll()), $accountingMode, $hasVat);
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->playScenario($label.', groupé', $this->createMethod(), FALSE, self::LATE);
-			$this->playScenario($label.', éclaté', $this->createMethod(), TRUE, self::LATE);
+			$this->playScenario($label.', groupé', $this->createMethod(), FALSE, self::LATE, $hasVat);
+			$this->playScenario($label.', éclaté', $this->createMethod(), TRUE, self::LATE, $hasVat);
 
 		});
 
@@ -72,21 +63,12 @@ class MarketDeviceLateSaleTest extends RegisterFixtureTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
-			\financialYear\FinancialYear::model()
-				->where('startDate', '<=', self::MARKET_DAY)
-				->where('endDate', '>=', self::MARKET_DAY)
-				->update(['accountingMode' => $accountingMode]);
-
-			\structure\Configuration::model()
-				->whereStructure($this->eStructure)
-				->update(['hasVat' => $hasVat]);
-
-			\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+			$this->applyRegime(\financialYear\FinancialYearLib::getFinancialYearForDate(self::MARKET_DAY, \financialYear\FinancialYearLib::getAll()), $accountingMode, $hasVat);
 
 			$label = 'nuit, '.$accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->playScenario($label.', groupé', $this->createMethod(), FALSE, self::NIGHT);
-			$this->playScenario($label.', éclaté', $this->createMethod(), TRUE, self::NIGHT);
+			$this->playScenario($label.', groupé', $this->createMethod(), FALSE, self::NIGHT, $hasVat);
+			$this->playScenario($label.', éclaté', $this->createMethod(), TRUE, self::NIGHT, $hasVat);
 
 		});
 
@@ -147,12 +129,13 @@ class MarketDeviceLateSaleTest extends RegisterFixtureTest {
 	 * `$isSplit` dit si le cahier prend les ventes une à une plutôt que le groupé, `$late` quand la vente tardive a
 	 * eu lieu, quand le cahier est arrêté et quand elle arrive (`LATE`, `NIGHT`).
 	 */
-	protected function playScenario(string $label, \payment\Method $eMethod, bool $isSplit, array $late): void {
+	protected function playScenario(string $label, \payment\Method $eMethod, bool $isSplit, array $late, bool $hasVat): void {
 
 		$eRegister = $this->createRegister(self::REGISTER_START, 0.0, $eMethod);
 
 		[$eSaleMarket, $eSaleFirst, $eSaleLate] = $this->createMarketWithLateSale($eRegister, $eMethod, $label, $late);
 
+		$this->assertEquals($hasVat, $eSaleMarket['hasVat'], $label.' : le marché s\'enregistre avec l\'assujettissement de la structure');
 		$this->assertEquals([$late['paidAt']], $this->getPaidAt($eSaleLate), $label.' : la vente arrivée le '.$late['arrival'].' se règle le jour de son heure de vente');
 
 		$this->setClock($late['arrival'].' 11:00:00');

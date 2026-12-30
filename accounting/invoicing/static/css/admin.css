@@ -1,0 +1,22 @@
+/* L'historique de la facturation électronique. */
+.invoicing-log {
+	--table-row-detail-label: 7rem;
+}
+
+.invoicing-log-raw {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: var(--space-md);
+}
+
+.invoicing-log-raw > * {
+	overflow: auto;
+}
+
+@media not all and (min-width: 992px) {
+
+	.invoicing-log-raw {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+}

@@ -46,6 +46,7 @@ class Date extends DateElement {
 			// Avec ce que demande `canSupervise()` : toute page qui charge une date juge si le compte
 			// l'anime, sans recharger la fiche de formateur.
 			'supervisor' => ['name', 'user', 'status', 'community'],
+			'signingClosedBy' => ['firstName', 'lastName'],
 			// `new DateSequenceModel()` : une date se lit aussi sous une sélection imbriquée
 			// (`DateEnrollment::getSelection()`), qu'une requête sur le singleton interromprait.
 			'cDateSequence' => new DateSequenceModel()
@@ -190,14 +191,13 @@ class Date extends DateElement {
 	 * Les nouvelles inscriptions de la date sont closes par le délai de sa formation, pour de bon,
 	 * quand la pause dit « pour le moment » : les deux se lisent côte à côte, la clôture d'abord.
 	 * Sans effet sur une formation inscrite sur le site de l'organisme, qui tient ses inscriptions
-	 * et leurs délais chez lui. Un délai passé en argument remplace celui de la formation, comme pour
-	 * `getEnrollmentLastDay()`.
+	 * et leurs délais chez lui.
 	 */
-	public function isEnrollmentEnded(?int $days = NULL): bool {
+	public function isEnrollmentEnded(): bool {
 
 		return (
 			$this['course']->isExternal() === FALSE and
-			\Clock::date() > $this->getEnrollmentLastDay($days)
+			\Clock::date() > $this->getEnrollmentLastDay()
 		);
 
 	}
@@ -331,8 +331,8 @@ class Date extends DateElement {
 	}
 
 	/**
-	 * Le questionnaire de satisfaction part aux personnes confirmées, une fois, sans relance, à
-	 * partir du premier jour de la date et ensuite, comme le quiz (`acceptOpenQuiz()`). Seule une
+	 * Le questionnaire de satisfaction part une fois, sans relance, à partir du premier jour de la date
+	 * et ensuite, comme le quiz (`acceptOpenQuiz()`), à qui `isSurveyToAttended()` le destine. Seule une
 	 * formation de réseau en a un, et il doit avoir au moins une question : `confirmed`
 	 * (`DateEnrollmentLib::fillCounts()`) et `surveyQuestions` (le nombre de questions à poser,
 	 * `EnrollmentQuestionLib::getSurveyByCourse()`) sont posés par la page, pour juger sans requête.
@@ -352,6 +352,37 @@ class Date extends DateElement {
 			$this['course']['community']->notEmpty() and
 			$this['course']['community']->isNetwork()
 		);
+
+	}
+
+	/**
+	 * Le questionnaire part aux personnes pointées présentes dès qu'il y en a une, sinon à toutes les
+	 * personnes confirmées (décidé le 2026-12-25). En émargement électronique, chaque présence vient d'une
+	 * signature : avant la fin de la date, il oublierait qui n'a pas encore signé. `attended` est posé par
+	 * `DateEnrollmentLib::fillAttendedByDate()`.
+	 */
+	public function isSurveyToAttended(): bool {
+
+		$this->expects(['attended']);
+
+		return (
+			$this['attended'] > 0 and
+			(
+				$this->isSigningElectronic() === FALSE or
+				$this->isPast()
+			)
+		);
+
+	}
+
+	/**
+	 * Le nombre de personnes à qui le questionnaire partirait (`DateEnrollmentLib::getSurveyRecipients()`).
+	 */
+	public function countSurveyRecipients(): int {
+
+		$this->expects(['attended', 'confirmed']);
+
+		return $this->isSurveyToAttended() ? $this['attended'] : $this['confirmed'];
 
 	}
 
@@ -398,8 +429,9 @@ class Date extends DateElement {
 	}
 
 	/**
-	 * Le jour où le questionnaire ferme, `SURVEY_DAYS` jours après l'envoi, ou après aujourd'hui
-	 * quand il n'est pas encore parti, pour l'e-mail que montre le panneau d'envoi.
+	 * Le questionnaire ferme à la fin du `SURVEY_DAYS`e jour après l'envoi, ou après aujourd'hui quand
+	 * il n'est pas encore parti, pour l'e-mail que montre le panneau d'envoi. À la fin du jour et non à
+	 * l'heure de l'envoi : l'e-mail et l'écran n'en disent que le jour.
 	 */
 	public function getSurveyClosedAt(): string {
 
@@ -407,7 +439,7 @@ class Date extends DateElement {
 
 		$mailedAt = $this['surveyMailedAt'] ?? \Clock::datetime();
 
-		return date('Y-m-d H:i:s', strtotime($mailedAt.' + '.self::SURVEY_DAYS.' DAY'));
+		return date('Y-m-d 23:59:59', strtotime($mailedAt.' + '.self::SURVEY_DAYS.' DAY'));
 
 	}
 
@@ -456,20 +488,203 @@ class Date extends DateElement {
 	 */
 	public function acceptSheet(): bool {
 
-		$this->expects(['status', 'confirmed']);
+		$this->expects(['status', 'confirmed', 'signing', 'signingClosedAt']);
 
 		return (
 			$this->hasMode(DateSequence::ONSITE) and
 			$this['status'] === Date::PLANNED and
-			$this['confirmed'] > 0
+			$this['confirmed'] > 0 and
+			($this['signing'] === Date::PAPER or $this['signingClosedAt'] !== NULL)
 		);
 
 	}
 
 	/**
-	 * L'équipe pointe les présences et corrige la durée d'une date planifiée une fois qu'elle est
-	 * finie (lot L8e) : avant, personne n'est encore venu. Une formation de plusieurs jours ne se
-	 * pointe donc qu'à la fin. Hors de `acceptUpdate()`, qui refuse une date passée.
+	 * L'émargement électronique existe pour cette date, quel que soit son état : elle a une séance en
+	 * présentiel, d'un réseau de `LearningSetting::$structuresSigning`.
+	 */
+	public function hasSigning(): bool {
+
+		$this->expects(['course' => ['community']]);
+
+		return (
+			in_array($this['course']['community']['id'], LearningSetting::$structuresSigning, TRUE) and
+			$this->hasMode(DateSequence::ONSITE)
+		);
+
+	}
+
+	/**
+	 * La date choisit entre la feuille papier et l'émargement électronique tant qu'elle est planifiée.
+	 */
+	public function acceptSigning(): bool {
+
+		$this->expects(['status']);
+
+		return (
+			$this->hasSigning() and
+			$this['status'] === Date::PLANNED
+		);
+
+	}
+
+	/**
+	 * Le mode change tant que la date n'est pas finie et que personne n'a signé (décidé le 2026-12-18) :
+	 * `signingFirstAt` est posé par `DateSignatureLib::fillByDate()`, et `DateLib::switchSigning()` relit
+	 * les signatures sous le verrou de la date.
+	 */
+	public function acceptSwitchSigning(): bool {
+
+		$this->expects(['signingFirstAt']);
+
+		return (
+			$this->acceptSigning() and
+			$this->isPast() === FALSE and
+			$this['signingFirstAt'] === NULL
+		);
+
+	}
+
+	public function assertSwitchSigning(): bool {
+
+		return (
+			$this->acceptSwitchSigning() and
+			$this->canRun()
+		);
+
+	}
+
+	/**
+	 * Une signature s'écrit sur une date en émargement électronique, tant que l'encadrement ne l'a pas
+	 * close ; la case qu'elle signe se juge à part (`DateSignatureLib::sign()`).
+	 */
+	public function acceptSign(): bool {
+
+		$this->expects(['signing', 'signingClosedAt']);
+
+		return (
+			$this->acceptSigning() and
+			$this['signing'] === Date::ELECTRONIC and
+			$this['signingClosedAt'] === NULL
+		);
+
+	}
+
+	/**
+	 * Pourquoi rien ne se signe en ligne sur cette date, pour qui suit un lien déjà reçu ou le QR code de la
+	 * salle : `canceled`, elle est annulée, `paper`, elle se tient sur une feuille papier, `closed`,
+	 * l'encadrement a clos l'émargement. NULL quand elle se signe. L'annulation passe devant : une date qui
+	 * n'a plus lieu n'a pas non plus de feuille.
+	 */
+	public function getSigningRefusal(): ?string {
+
+		$this->expects(['status', 'signing', 'signingClosedAt']);
+
+		if($this['status'] === Date::CANCELED) {
+			return 'canceled';
+		}
+
+		if($this['signing'] === Date::PAPER) {
+			return 'paper';
+		}
+
+		if($this['signingClosedAt'] !== NULL) {
+			return 'closed';
+		}
+
+		return NULL;
+
+	}
+
+	/**
+	 * L'encadrement contresigne et clôt l'émargement une fois la date commencée.
+	 */
+	public function acceptCloseSigning(): bool {
+
+		$this->expects(['startAt']);
+
+		return (
+			$this->acceptSign() and
+			$this['startAt'] <= \Clock::datetime()
+		);
+
+	}
+
+	public function isSigningElectronic(): bool {
+
+		$this->expects(['signing']);
+
+		return ($this['signing'] === Date::ELECTRONIC);
+
+	}
+
+	/**
+	 * L'appel est ouvert : l'encadrement pointe les personnes venues. Au début de la séance, et au début du
+	 * dernier jour d'une date qui en dure plusieurs (décidé le 2026-12-25), parce qu'une personne n'a qu'une
+	 * présence pour toute la date. Une date en émargement électronique tient ses présences des signatures : un
+	 * pointage à la main y arrêterait les heures qu'elles comptent (`DateEnrollmentLib::attendBySignature()`),
+	 * il n'y ouvre qu'une fois la date finie.
+	 */
+	public function acceptAttend(): bool {
+
+		$this->expects(['status', 'signing']);
+
+		return (
+			$this->acceptAttendance() or
+			(
+				$this->acceptWrite() and
+				$this['status'] === Date::PLANNED and
+				$this['signing'] === Date::PAPER and
+				$this->getAttendAt() <= \Clock::datetime()
+			)
+		);
+
+	}
+
+	/**
+	 * Toutes les personnes confirmées pointées d'un geste, sur feuille papier seulement : signée en ligne, la
+	 * date dirait venues des personnes qui n'ont pas signé (décidé le 2026-12-25).
+	 */
+	public function acceptAttendAll(): bool {
+
+		return (
+			$this->acceptAttend() and
+			$this['signing'] === Date::PAPER
+		);
+
+	}
+
+	/**
+	 * Le début de la première séance du dernier jour, où l'appel s'ouvre.
+	 */
+	public function getAttendAt(): string {
+
+		$this->expects(['cDateSequence']);
+
+		$day = $this['cDateSequence']->last()->getDay();
+
+		return $this['cDateSequence']->find(fn(DateSequence $eDateSequence) => $eDateSequence->getDay() === $day)->first()['startAt'];
+
+	}
+
+	/**
+	 * Les présences de la date entrent dans le relevé et l'attestation de suivi : dès les signatures en
+	 * émargement électronique, une fois la date finie sur feuille papier, où l'appel ouvert le dernier jour
+	 * compterait des heures pas encore suivies.
+	 */
+	public function isAttendanceCounted(): bool {
+
+		return (
+			$this->isSigningElectronic() or
+			$this->isPast()
+		);
+
+	}
+
+	/**
+	 * La date planifiée est finie : sa durée et les heures de chacun se corrigent, sa feuille signée se
+	 * dépose, ses attestations et ses documents partent (lot L8e). L'appel s'ouvre avant (`acceptAttend()`).
+	 * Hors de `acceptUpdate()`, qui refuse une date passée.
 	 */
 	public function acceptAttendance(): bool {
 
@@ -490,11 +705,13 @@ class Date extends DateElement {
 	 */
 	public function acceptSheetUpload(): bool {
 
-		$this->expects(['sheets']);
+		$this->expects(['sheets', 'signing']);
 
+		// Une date en émargement électronique a sa feuille signée dans Ouvretaferme (décidé le 2026-12-18)
 		return (
 			$this->acceptAttendance() and
 			$this->hasMode(DateSequence::ONSITE) and
+			$this['signing'] === Date::PAPER and
 			$this['sheets'] < DateSheet::MAX_BY_DATE
 		);
 
@@ -858,6 +1075,20 @@ class Date extends DateElement {
 	}
 
 	/**
+	 * Une séance en visio n'a pas encore commencé.
+	 */
+	public function isRemoteAhead(): bool {
+
+		$this->expects(['cDateSequence']);
+
+		return $this['cDateSequence']->contains(fn(DateSequence $eDateSequence) => (
+			$eDateSequence['mode'] === DateSequence::REMOTE and
+			$eDateSequence['startAt'] > \Clock::datetime()
+		));
+
+	}
+
+	/**
 	 * VIVEA est parmi les financeurs de la date, ceux de sa formation tant qu'elle la suit
 	 * (`getFunding()`) : c'est ce qui retient le lien jusqu'à ce que l'équipe coche chaque personne à
 	 * l'envoi.
@@ -1094,6 +1325,34 @@ class Date extends DateElement {
 	}
 
 	/**
+	 * Une nouvelle personne a un geste sur la date : s'inscrire, rejoindre la liste d'attente ou aller
+	 * sur le site de l'organisme. Lit les comptes de `DateEnrollmentLib::fillCounts()`.
+	 */
+	public function acceptNewEnrollment(): bool {
+
+		return (
+			$this->isUpcoming() and
+			in_array($this->getNewEnrollmentState(), ['external', 'open', 'waiting', 'completeWaiting'], TRUE)
+		);
+
+	}
+
+	/**
+	 * La date n'a plus de geste pour la personne : elle n'y a pas de ligne ouverte et ne peut plus s'y
+	 * inscrire. Lit sa ligne, posée par `DateEnrollmentLib::fillForCourse()`.
+	 */
+	public function isClosedToUser(): bool {
+
+		$this->expects(['eDateEnrollment']);
+
+		return (
+			$this['eDateEnrollment']->isOpen() === FALSE and
+			$this->acceptNewEnrollment() === FALSE
+		);
+
+	}
+
+	/**
 	 * Le lien de la visio et le dossier partagé se changent seuls tant que la date se modifie, et
 	 * seulement si une séance est en visio : sans elle, `DateLib::update()` les efface.
 	 */
@@ -1185,6 +1444,23 @@ class Date extends DateElement {
 	}
 
 	/**
+	 * Le lien de la visio est parti et plus personne ne l'attend, ni inscrit ni invité : l'envoi n'a plus rien
+	 * à faire, sans que la date l'ait fermé (`acceptSendLink()`).
+	 */
+	public function isLinkServed(): bool {
+
+		$this->expects(['linkRecipients', 'linkGuests']);
+
+		return (
+			$this->isLinkOpen() and
+			$this->isLinkMailed() and
+			$this['linkRecipients'] === 0 and
+			$this['linkGuests'] === 0
+		);
+
+	}
+
+	/**
 	 * La date relève des attestations de présence (lot L8f) : elle se pointe, et sa formation n'a pas
 	 * de leçon (`course.lessons`, posé par `DateEnrollmentLib::fillAttestationRecipients()`). La
 	 * liste de ses inscrits en dit l'état, que les objectifs soient écrits ou non.
@@ -1234,17 +1510,35 @@ class Date extends DateElement {
 	}
 
 	/**
-	 * L'envoi groupé des documents de fin de formation attend le PDF de VIVEA au premier envoi. Après
-	 * lui, le dépôt effacé, un replay saisi plus tard part encore seul aux places sans page (décidé le
-	 * 10/12).
+	 * Les certificats de VIVEA sont venus : son PDF est déposé, ou il a déjà servi une place que VIVEA
+	 * finance (`closingMailedVivea`), l'envoi effaçant le dépôt. Une place non finançable servie avant le
+	 * PDF n'en dit rien.
+	 */
+	public function hasCertificates(): bool {
+
+		$this->expects(['certificateHash', 'closingMailedVivea']);
+
+		return (
+			$this['certificateHash'] !== NULL or
+			$this['closingMailedVivea'] > 0
+		);
+
+	}
+
+	/**
+	 * L'envoi groupé des documents de fin de formation se refuse quand une place attend le PDF de VIVEA et
+	 * que rien d'autre ne partirait : les places que VIVEA ne finance pas reçoivent le replay sans
+	 * l'attendre (décidé le 2026-12-23), les autres jamais avant lui (`DateEnrollment::isViveaAwaited()`).
+	 * Les certificats venus, un replay saisi plus tard part encore seul aux places sans page (décidé le
+	 * 2026-12-10).
 	 */
 	public function acceptClosingSend(): bool {
 
-		$this->expects(['cDateCertificate', 'closingMailed']);
+		$this->expects(['cDateEnrollmentClosing', 'closingPending']);
 
 		return (
-			$this['cDateCertificate']->notEmpty() or
-			$this['closingMailed'] > 0
+			$this['closingPending'] === 0 or
+			$this['cDateEnrollmentClosing']->contains(fn(DateEnrollment $e) => $e->isReplayAwaited($this))
 		);
 
 	}
@@ -1308,6 +1602,35 @@ class Date extends DateElement {
 	}
 
 	/**
+	 * La date répond-elle à la recherche du catalogue : une de ses séances se tient ainsi, et chaque mot se lit dans le
+	 * nom de la formation, celui de son réseau ou le lieu d'une séance.
+	 *
+	 * @param string[] $words Les mots cherchés (`CourseLib::getSearchWords()`)
+	 * @param ?string $type Le mode retenu, une clé de `CourseLib::SEARCH_TYPES`
+	 */
+	public function isFound(array $words, ?string $type): bool {
+
+		$this->expects(['cDateSequence', 'course']);
+
+		$mode = match($type) {
+			Course::ONSITE => DateSequence::ONSITE,
+			Course::REMOTE => DateSequence::REMOTE,
+			// Une formation en ligne n'a pas de date
+			Course::ONLINE, NULL => NULL
+		};
+
+		if(
+			$type !== NULL and
+			$this['cDateSequence']->contains(fn(DateSequence $eDateSequence) => $eDateSequence['mode'] === $mode) === FALSE
+		) {
+			return FALSE;
+		}
+
+		return CourseLib::hasSearchWords($words, array_merge($this['course']->getSearchTexts(), $this['cDateSequence']->getColumn('place')));
+
+	}
+
+	/**
 	 * La date s'inscrit sur la page publique de son réseau, et non sur le site de l'organisme : elle a
 	 * une adresse d'inscription à donner.
 	 */
@@ -1346,6 +1669,109 @@ class Date extends DateElement {
 		}
 
 		return array_keys($days);
+
+	}
+
+	/**
+	 * La première séance qui n'est pas finie, vide une fois la date finie.
+	 */
+	public function getSequenceAhead(): DateSequence {
+
+		$this->expects(['cDateSequence']);
+
+		foreach($this['cDateSequence'] as $eDateSequence) {
+
+			if($eDateSequence['endAt'] >= \Clock::datetime()) {
+				return $eDateSequence;
+			}
+
+		}
+
+		return new DateSequence();
+
+	}
+
+	/**
+	 * Le jour de la prochaine séance quand il est aujourd'hui ou demain, NULL sinon : entre deux séances
+	 * éloignées comme une fois la date finie, rien n'est proche.
+	 */
+	public function getDayNear(): ?string {
+
+		$eDateSequence = $this->getSequenceAhead();
+
+		if($eDateSequence->empty()) {
+			return NULL;
+		}
+
+		$day = $eDateSequence->getDay();
+
+		return ($day <= date('Y-m-d', strtotime(\Clock::date().' + 1 DAY'))) ? $day : NULL;
+
+	}
+
+	/**
+	 * Une séance en visio de ce jour n'est pas finie : elle se rejoint encore.
+	 */
+	public function hasRemoteAhead(string $day): bool {
+
+		$this->expects(['cDateSequence']);
+
+		foreach($this['cDateSequence'] as $eDateSequence) {
+
+			if(
+				$eDateSequence['mode'] === DateSequence::REMOTE and
+				$eDateSequence->getDay() === $day and
+				$eDateSequence['endAt'] >= \Clock::datetime()
+			) {
+				return TRUE;
+			}
+
+		}
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Les jours de la date se suivent, sans jour sauté entre deux séances.
+	 */
+	public function isConsecutive(): bool {
+
+		$days = $this->getDays();
+
+		return (date('Y-m-d', strtotime($days[0].' + '.(count($days) - 1).' DAY')) === $days[count($days) - 1]);
+
+	}
+
+	/**
+	 * Les heures de la date, de sa première séance du jour à la dernière, quand elles sont les mêmes
+	 * chaque jour. NULL sinon : le début du premier jour et la fin du dernier ne diraient les heures
+	 * d'aucun.
+	 *
+	 * @return array{start: string, end: string}|null
+	 */
+	public function getDayHours(): ?array {
+
+		$this->expects(['cDateSequence']);
+
+		$hours = [];
+
+		foreach($this['cDateSequence'] as $eDateSequence) {
+
+			$day = $eDateSequence->getDay();
+			$start = substr($eDateSequence['startAt'], 11, 5);
+			$end = substr($eDateSequence['endAt'], 11, 5);
+
+			$hours[$day] = [
+				'start' => min($start, $hours[$day]['start'] ?? $start),
+				'end' => max($end, $hours[$day]['end'] ?? $end),
+			];
+
+		}
+
+		$hours = array_values(array_unique($hours, SORT_REGULAR));
+
+		return (count($hours) === 1) ? $hours[0] : NULL;
 
 	}
 
@@ -1510,6 +1936,17 @@ class Date extends DateElement {
 		$this->expects(['startAt']);
 
 		return date('Y-m-d H:i:s', strtotime($this['startAt'].' - '.self::CONNECTION_MINUTES.' MINUTE'));
+
+	}
+
+	/**
+	 * Les demi-journées pas encore commencées, celles qu'une personne peut encore signer plus tard.
+	 */
+	public function getSlotsUpcoming(): array {
+
+		$this->expects(['slots']);
+
+		return array_filter($this['slots'], fn(array $slot) => DateSignature::isStarted($slot) === FALSE);
 
 	}
 

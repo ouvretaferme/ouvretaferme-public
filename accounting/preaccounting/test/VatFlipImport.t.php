@@ -37,7 +37,7 @@ class VatFlipImportTest extends FecFixtureTest {
 
 			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
 
-			$this->setRegime($accountingMode);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			[$eInvoice, $ePayment] = $this->createInvoiceReconciled($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, 120.00);
 
@@ -46,6 +46,9 @@ class VatFlipImportTest extends FecFixtureTest {
 
 			$paymentHash = \payment\PaymentLib::getById($ePayment['id'])['accountingHash'];
 			$this->assertDiffer(NULL, $paymentHash, $label.' : le règlement est importé');
+
+			// Sans ligne de TVA, l'assujettissement ne se lit que sur la vente : la pièce de la facture à l'engagement, celle du règlement ailleurs
+			$this->assertSaleVatRule((string)(\selling\InvoiceLib::getById($eInvoice['id'])['accountingHash'] ?? $paymentHash), $hasVat, $label);
 
 			$vatLines = $this->getVatLines($paymentHash);
 

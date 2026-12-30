@@ -22,7 +22,7 @@
 	padding-right: 1.75rem;
 	min-width: var(--touch-target);
 	min-height: var(--touch-target);
-	font-size: 1.25rem;
+	font-size: var(--nav-icon-size, 1.25rem);
 	color: inherit;
 }
 
@@ -375,7 +375,7 @@ div.util-deck-row.notification-row-common > .notification-time {
 
 /* L'en-tête de la colonne nomme un canal de réception, pas une étiquette de colonne : les petites
    capitales que reboot.css pose sur toute cellule d'en-tête se défont ici par une classe (0,2,0
-   contre 0,1,0), comme le fait déjà `.community-rights` (share.css). */
+   contre 0,1,0). */
 .notification-settings > .util-table-head > :not(:first-child) {
 	text-transform: none;
 	font-weight: normal;

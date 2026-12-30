@@ -6,12 +6,12 @@ Décidé le 2026-09-28 : « Le haut d'un outil ne porte que ses options (la roue
 
 Précisé le 2026-10-02 et le 2026-10-03 : la roue fait deux choses de plus que régler l'outil, **ajouter une catégorie** et **tout télécharger**.
 
-- **Une catégorie** est ce par quoi l'outil se range, et qui porte ses propres saisies : un compteur d'eau, un pluviomètre, un produit de traitement. « Nouveau compteur » et « Nouveau pluviomètre » sont dans la roue, gardés par `canPlanning()`.
+- **Une catégorie** est ce par quoi l'outil se range, et qui porte ses propres saisies : un compteur d'eau, un pluviomètre. « Nouveau compteur » et « Nouveau pluviomètre » sont dans la roue, gardés par `canPlanning()`.
 - **Le téléchargement global** sort toutes les données de l'outil, toutes catégories et toutes périodes réunies : « Télécharger les relevés » de l'eau et de la pluie, gardé par `canManage()`.
 
 L'en-tête construit ce menu lui-même (`WaterReadingUi::getHeader()`, `RainUi::getHeader()`) avant de le passer à `ToolUi::getHeader()`.
 
-Ce qu'on saisit **dans** une catégorie, la recherche et l'export d'une partie restent hors de la roue, dans le rang de la catégorie ou dans une ligne `util-action` sous les onglets. Modèle : `TreatmentUi::getYears()`, qui pose sous les onglets des années « Nouveau traitement » à gauche, la loupe et « Télécharger » l'année affichée à droite.
+Ce qu'on saisit **dans** une catégorie, la recherche et l'export d'une partie restent hors de la roue, dans le rang de la catégorie ou dans une ligne `util-action` sous les onglets. Modèle : `TreatmentUi::getNav()`, sous l'affiche du registre : « Saisir un traitement », la recherche et « Télécharger » l'année affichée. Le registre n'a pas de roue.
 
 ## Qui écrit dans la Boîte
 

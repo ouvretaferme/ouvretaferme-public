@@ -35,26 +35,24 @@ document.addEventListener('click', function(e) {
 		node.classList.toggle('hide', node.dataset.tab !== tab);
 	});
 
-	// L'onglet choisi s'inscrit dans l'URL : c'est lui que le serveur relira après un rechargement
-	// ou une action qui rend la main ici. replaceState et non pushState, la bascule d'onglet n'étant
-	// pas une navigation dont on veut pouvoir revenir.
-	const url = new URL(window.location.href);
-	url.searchParams.set('tab', tab);
-	window.history.replaceState(window.history.state, '', url);
-
-	// Et dans data-context, que l'URL ne suffit pas à tenir à jour : c'est lui, et non location.href,
-	// que `ajaxReload` recharge quand une action rend la main depuis un panneau (ajax.js). Sans ça,
-	// enregistrer une affectation ouverte depuis les écritures d'inventaire ramenait sur le premier
-	// onglet, l'URL disant « inventory » et le rechargement partant de l'adresse du chargement.
-	if(document.body.dataset.context) {
-		const context = new URL(document.body.dataset.context, window.location.origin);
-		context.searchParams.set('tab', tab);
-		document.body.dataset.context = context.pathname + context.search;
-	}
+	FinancialYear.writeTab(tab, true);
 
 	// La frise reste en tête de l'écran : sans ça, un onglet choisi après avoir déroulé la page
 	// afficherait son panneau hors de la vue.
 	campaign.scrollIntoView({block: 'start'});
+
+});
+
+// L'étape ouverte à l'arrivée s'inscrit dans l'adresse comme une étape choisie. Sans elle, le rechargement qui suit
+// une action ouvrirait la première étape encore à traiter : le dernier point d'une étape coché, un autre « J'ai
+// vérifié » arriverait sous le curseur.
+document.addEventListener('navigation.wakeup', () => {
+
+	const step = document.querySelector('.financial-year-campaign a.util-campaign-step.is-active[data-tab]');
+
+	if(step !== null) {
+		FinancialYear.writeTab(step.dataset.tab);
+	}
 
 });
 
@@ -79,7 +77,68 @@ document.addEventListener('autocompleteSelect', function(e) {
 
 }, {capture: true});
 
+document.addEventListener('change', function(e) {
+
+	if(e.target.matches('#financial-year-open :is([name^="kept["], [name="journalCode[]"])')) {
+		FinancialYear.showReversal(e.target.form);
+	}
+
+	// Le refus se lit sous le libellé, hors de la cellule de la réponse, que form.js regarde seule
+	if(e.target.matches('#financial-year-open [name^="kept["]')) {
+		Lime.Alert.hideErrors(e.target.closest('tr'));
+	}
+
+});
+
 class FinancialYear {
+
+	// Entrée dans un champ enverrait la clôture, la refermeture ou l'ouverture. Elle garde son effet sur un bouton, un lien,
+	// le choix d'un fichier et dans une zone de texte.
+	static keydown(event) {
+
+		if(event.key === 'Enter' && event.target.matches('select, input:not([type="submit"], [type="button"], [type="reset"], [type="image"], [type="file"])')) {
+			event.preventDefault();
+		}
+
+	}
+
+	/**
+	 * Les extournes que l'ouverture écrira : ni celles d'un journal décoché, ni les écritures gardées. Les réponses d'un
+	 * journal décoché ne partent pas, le serveur ne les attend pas.
+	 */
+	static showReversal(form) {
+
+		const answers = new Map(Array.from(form.querySelectorAll('[name^="kept["]:checked')).map(input => [input.name.slice(5, -1), input.value]));
+
+		form.querySelectorAll('[data-reversal-journal]').forEach(journal => {
+
+			const input = form.querySelector('[name="journalCode[]"][value="' + journal.dataset.reversalJournal + '"]');
+			const isReversed = (input === null || input.checked);
+
+			journal.classList.toggle('hide', isReversed === false);
+			journal.querySelectorAll('[name^="kept["]').forEach(answer => answer.disabled = (isReversed === false));
+
+			// En centimes : une somme de nombres à virgule laisserait un résidu
+			const totals = {debit: 0, credit: 0};
+
+			journal.querySelectorAll('[data-reversal-entry]').forEach(line => {
+
+				const isKept = (answers.get(line.dataset.reversalEntry) === '1');
+
+				line.classList.toggle('hide', isKept);
+
+				if(isKept === false) {
+					totals.debit += Math.round((line.dataset.reversalDebit ?? 0) * 100);
+					totals.credit += Math.round((line.dataset.reversalCredit ?? 0) * 100);
+				}
+
+			});
+
+			journal.querySelectorAll('[data-reversal-total]').forEach(cell => cell.innerHTML = money(totals[cell.dataset.reversalTotal] / 100));
+
+		});
+
+	}
 
 	/**
 	 * Les valeurs du bilan d'entrée que l'écran porte déjà, champs vides exceptés : durées, montants, sens et compte
@@ -106,47 +165,12 @@ class FinancialYear {
 
 		Lime.Alert.hideErrors(target.closest('td'));
 
-		FinancialYear.newRecount()
+		new Ajax.Query()
+			.trigger(target)
+			.latest('financial-year-recount')
 			.url(target.closest('[data-entry-balance-recount]').dataset.entryBalanceRecount)
 			.body(body)
 			.fetch();
-
-	}
-
-	static Recount = null;
-	static recountLast = 0;
-
-	/**
-	 * Deux recomptes rapprochés, le sens coché puis le montant tapé aussitôt, peuvent recevoir leurs réponses dans le
-	 * désordre : seule la réponse de la dernière demande s'affiche, sinon l'écran compterait des valeurs déjà
-	 * remplacées. La classe se déclare au premier recompte et non au chargement : ce fichier est évalué avant ajax.js,
-	 * et `extends Ajax.Query` y lèverait une exception qui avorterait tout le fichier.
-	 */
-	static newRecount() {
-
-		FinancialYear.Recount ??= class extends Ajax.Query {
-
-			constructor() {
-
-				super();
-
-				this.sequence = ++FinancialYear.recountLast;
-
-			}
-
-			renderOk(json) {
-
-				if(this.sequence !== FinancialYear.recountLast) {
-					return Promise.resolve([]);
-				}
-
-				return super.renderOk(json);
-
-			}
-
-		};
-
-		return new FinancialYear.Recount();
 
 	}
 
@@ -154,14 +178,7 @@ class FinancialYear {
 	 * Les refus d'une saisie jugée par le recompte, sous leur champ, à la place de ceux qu'affichait le formulaire.
 	 */
 	static showEntryBalanceErrors(errors) {
-
-		const form = qs('#financial-year-open');
-
-		// showErrors() ne retire pas la marque du formulaire, qui garde le bouton d'envoi en rouge : elle tombe ici,
-		// et revient avec le premier refus.
-		form.classList.remove('form-error');
-		Lime.Alert.showErrors(form, errors);
-
+		qs('#financial-year-open', form => Lime.Alert.showErrors(form, errors));
 	}
 
 	/**
@@ -251,6 +268,41 @@ class FinancialYear {
 
 		FinancialYear.proposeIncomeTax(form, false);
 
+		FinancialYear.changeMicroEntreprise(form);
+
+	}
+
+	// La micro-entreprise ne vaut que pour les formes de data-legal-categories : pour une autre forme, son bouton se
+	// masque et se décoche. Sa condition pour la SARL se montre sous les régimes. Appelée au rendu avec le formulaire
+	// lui-même, et au changement de forme.
+	static changeMicroEntreprise(form) {
+
+		const select = form.qs('[name="legalCategory"]');
+
+		if(select === null) {
+			return;
+		}
+
+		const category = parseInt(select.value);
+
+		form.qsa('[data-legal-categories]', input => {
+
+			const item = input.firstParent('.field-radio-group-item');
+
+			if(JSON.parse(input.dataset.legalCategories).includes(category)) {
+				item.removeHide();
+			} else {
+				input.checked = false;
+				item.hide();
+			}
+
+		});
+
+		form.qsa('.financial-year-micro-entreprise-condition', node => (category === 5410) ?
+			node.removeHide() :
+			node.hide()
+		);
+
 	}
 
 	static proposeIncomeTax(form, onlyIfEmpty) {
@@ -267,10 +319,60 @@ class FinancialYear {
 			return;
 		}
 
+		// Le plan qui ne laisse qu'un choix le propose, quelle que soit la forme
+		const plan = form.qs('[name="plan"]:checked');
 		const category = form.qs('[name="legalCategory"]').value;
-		const proposed = JSON.parse(wrapper.dataset.proposed)[category] ?? null;
+		const proposed = JSON.parse(wrapper.dataset.proposedByPlan)[plan?.value] ?? JSON.parse(wrapper.dataset.proposed)[category] ?? null;
 
-		inputs.forEach(input => input.checked = (input.value === proposed));
+		inputs.forEach(input => input.checked = (input.value === proposed && FinancialYear.isRefusedByPlan(form, input) === false));
+
+	}
+
+	static isRefusedByPlan(form, input) {
+
+		const plan = form.qs('[name="plan"]:checked');
+
+		return (plan !== null && input.dataset.planRefused === plan.value);
+
+	}
+
+	// Les choix qu'un plan refuse (data-plan-refused) se masquent et se décochent quand ce plan est coché, la règle se
+	// montre sous le plan. Appelée au rendu avec le formulaire lui-même, et au changement avec le bouton coché.
+	static changePlan(target) {
+
+		const form = target.matches('form') ? target : target.firstParent('form');
+		const plan = form.qs('[name="plan"]:checked');
+
+		form.qsa('[data-plan-refused]', input => {
+
+			const item = input.firstParent('.field-radio-group-item');
+
+			if(FinancialYear.isRefusedByPlan(form, input)) {
+
+				// Le choix retiré par le plan n'en est plus un : l'impôt se propose de nouveau
+				if(input.checked && input.name === 'incomeTax') {
+					input.firstParent('[data-wrapper="incomeTax"]').dataset.chosen = '0';
+				}
+
+				input.checked = false;
+				item.hide();
+
+			} else {
+				item.removeHide();
+			}
+
+		});
+
+		// Le plan change ce qui se propose : l'impôt se repropose comme au changement de forme, sans écraser un choix de
+		// la structure (`data-chosen`). Au micro, l'impôt est désactivé et ne se propose pas (`changeTaxSystem()`)
+		if(form.qs('[name="incomeTax"]:not([disabled])') !== null) {
+			FinancialYear.proposeIncomeTax(form, false);
+		}
+
+		form.qsa('.financial-year-plan-association', info => (plan !== null && plan.value === 'association') ?
+			info.removeHide() :
+			info.hide()
+		);
 
 	}
 
@@ -405,6 +507,48 @@ class FinancialYear {
 	}
 
 
+	/**
+	 * Inscrit l'étape ouverte dans l'adresse de l'écran, sans entrée d'historique de plus. Une étape choisie dans la
+	 * frise abandonne aussi le point demandé par `check` ou `hash` : le serveur le fait passer avant `tab`.
+	 */
+	static writeTab(tab, isChosen = false) {
+
+		const write = url => {
+
+			url.searchParams.set('tab', tab);
+
+			if(isChosen) {
+				url.searchParams.delete('check');
+				url.searchParams.delete('hash');
+			}
+
+		};
+
+		// L'onglet ouvert s'inscrit dans l'URL : c'est lui que le serveur relira après un rechargement
+		// ou une action qui rend la main ici. replaceState et non pushState, la bascule d'onglet n'étant
+		// pas une navigation dont on veut pouvoir revenir.
+		const url = new URL(window.location.href);
+		write(url);
+
+		// L'ancre du point demandé (FinancialYearUi::CHECK_REQUESTED_ANCHOR) part avec lui
+		if(isChosen && url.hash === '#financial-year-check-requested') {
+			url.hash = '';
+		}
+
+		window.history.replaceState(window.history.state, '', url);
+
+		// Et dans data-context, que l'URL ne suffit pas à tenir à jour : c'est lui, et non location.href,
+		// que `ajaxReload` recharge quand une action rend la main depuis un panneau (ajax.js). Sans ça,
+		// enregistrer une affectation ouverte depuis les écritures d'inventaire ramenait sur le premier
+		// onglet, l'URL disant « inventory » et le rechargement partant de l'adresse du chargement.
+		if(document.body.dataset.context) {
+			const context = new URL(document.body.dataset.context, window.location.origin);
+			write(context);
+			document.body.dataset.context = context.pathname + context.search;
+		}
+
+	}
+
 }
 
 /**
@@ -455,15 +599,6 @@ class FinancialYearCashCount {
 
 	static format(text, gap) {
 		return text.replace('{value}', '<b>'+ money(Math.abs(gap) / 100) +'</b>');
-	}
-
-	// Les champs vivent dans le formulaire de clôture : Entrée l'enverrait.
-	static keydown(event) {
-
-		if(event.key === 'Enter') {
-			event.preventDefault();
-		}
-
 	}
 
 }

@@ -13,9 +13,30 @@ class DistributionContentUi {
 	}
 
 	/**
+	 * La composition neuve d'un produit composé, ouverte à la date de la distribution, et non à celle que
+	 * `selling` proposerait d'après les compositions déjà posées (2026-12-21).
+	 *
+	 * Une composition est une vente (`\selling\Sale::acceptCreate()`) : à la structure qui n'a pas répondu
+	 * à la question de la TVA, le lien garde l'écran du produit, qui pose cette question.
+	 *
+	 * L'origine est la distribution, où mène l'enregistrement (`DistributionContentLib::getOrigin()`), sur la page du
+	 * contrat d'où part le geste quand il part d'un contrat.
+	 */
+	public static function urlComposition(Producer $eProducer, Distribution $eDistribution, \product\Product $eProduct, Contract $eContract): string {
+
+		if(new \selling\Sale(['structure' => $eProducer['producer']])->acceptCreate() === FALSE) {
+			return \product\ProductUi::url($eProduct);
+		}
+
+		return '/selling/sale:create?structure='.$eProducer['producer']['id'].'&compositionOf='.$eProduct['id'].'&deliveredAt='.$eDistribution['shopDate']['deliveryDate'].'&origin='.$eDistribution['id'].($eContract->empty() ? '' : '&originContract='.$eContract['id']);
+
+	}
+
+	/**
 	 * Le panneau du contenu d'une date, une ligne par formule de ses paniers de saison. Une formule
 	 * simple a son champ, rempli de ce que `DistributionContentLib::fillDraft()` a retenu ; une formule
-	 * composée lit sa composition de la date, et mène à l'écran où elle se change, celui du produit.
+	 * composée lit sa composition de la date, et mène à l'écran où elle se change, celui du produit, ou à
+	 * celui où elle s'ajoute à cette date (`urlComposition()`).
 	 * Sans composition, elle montre le texte écrit plus tôt pour cette date, que lisent les adhérents
 	 * tant que la composition manque, sans pouvoir le changer : son contenu est désormais sa
 	 * composition.
@@ -36,24 +57,25 @@ class DistributionContentUi {
 		$h = '';
 
 		if($eDistribution['eDistributionPrevious']->notEmpty()) {
-			$h .= '<a href="'.self::url($eProducer, $eDistribution, $eContract, fromPrevious: TRUE).'" class="btn btn-outline-primary btn-sm mb-2">'.\Asset::icon('arrow-repeat').' '.s("Repartir du {value}", lcfirst(DistributionUi::getDistributionTitle($eDistribution['eDistributionPrevious']))).'</a>';
+			$h .= '<a href="'.self::url($eProducer, $eDistribution, $eContract, fromPrevious: TRUE).'" class="btn btn-outline-primary btn-sm mb-2">'.\Asset::icon('arrow-repeat').' '.s("Reprendre le contenu du {value}", lcfirst(DistributionUi::getDistributionTitle($eDistribution['eDistributionPrevious']))).'</a>';
 		}
 
 		$fields = '';
 		$composed = FALSE;
 
-		foreach($eDistribution['cContractProductContent'] as $contractProductId => $eContractProduct) {
+		foreach($eDistribution['cContractProductPanel'] as $contractProductId => $eContractProduct) {
 
-			// Deux contrats peuvent reprendre le même produit : le contrat se nomme alors sous la formule.
+			// Deux contrats peuvent reprendre le même produit : le contrat se nomme alors sous la formule, sauf
+			// quand leur contenu est le même et ne se lit qu'une fois.
 			$label = encode($eContractProduct['product']['name']);
 
-			if($eDistribution['contentContracts'] > 1) {
+			if($eContractProduct['contentWritable'] ? $eDistribution['contentContracts'] > 1 : $eContractProduct['sharedProduct']) {
 				$label .= '<br/><span class="util-annotation">'.encode($eContractProduct['contract']['name']).'</span>';
 			}
 
-			if($eContractProduct['product']->isComposed()) {
+			if($eContractProduct['contentWritable'] === FALSE) {
 				$composed = TRUE;
-				$fields .= $form->group($label, $this->getComposition($eDistribution, $eContractProduct), ['data-wrapper' => 'composition['.$contractProductId.']', 'for' => FALSE]);
+				$fields .= $form->group($label, $this->getComposition($eProducer, $eDistribution, $eContractProduct, $eContract), ['data-wrapper' => 'composition['.$contractProductId.']', 'for' => FALSE]);
 				continue;
 			}
 
@@ -143,7 +165,7 @@ class DistributionContentUi {
 	 * Ce que le panneau montre d'une formule composée à la place d'un champ : sa composition de la
 	 * date, que le producteur lit même s'il la cache à ses adhérents, ou ce qui en tient lieu.
 	 */
-	protected function getComposition(Distribution $eDistribution, ContractProduct $eContractProduct): string {
+	protected function getComposition(Producer $eProducer, Distribution $eDistribution, ContractProduct $eContractProduct, Contract $eContract): string {
 
 		$eProduct = $eContractProduct['product'];
 
@@ -161,14 +183,14 @@ class DistributionContentUi {
 
 		}
 
-		$h = '<div class="color-muted">'.s("Pas de composition connue au {value}", \util\DateUi::textual($eDistribution['shopDate']['deliveryDate'], \util\DateUi::DAY_MONTH)).'</div>';
+		$h = '<div class="color-muted">'.s("Aucune composition pour le {value}", \util\DateUi::textual($eDistribution['shopDate']['deliveryDate'], \util\DateUi::DAY_MONTH)).'</div>';
 
 		if($eDistribution['cDistributionContent']->offsetExists($eContractProduct['id'])) {
 			$h .= '<div class="mt-1">'.\util\TextUi::multiline($eDistribution['cDistributionContent'][$eContractProduct['id']]['content']).'</div>';
 			$h .= '<div class="util-annotation mb-1">'.s("Les adhérents lisent ce texte, écrit pour cette date avant la composition.").'</div>';
 		}
 
-		$h .= '<a href="'.\product\ProductUi::url($eProduct).'" class="btn btn-sm btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter la composition").'</a>';
+		$h .= '<a href="'.self::urlComposition($eProducer, $eDistribution, $eProduct, $eContract).'" class="btn btn-sm btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter la composition").'</a>';
 
 		return $h;
 

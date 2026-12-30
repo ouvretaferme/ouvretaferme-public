@@ -101,6 +101,16 @@ class ImageConf {
 			width: 200,
 			height: 200,
 			error: "La résolution de votre image n'est pas suffisante (le minimum est 200x200 pixels)"
+		},
+		'trial-photo': {
+			width: 200,
+			height: 200,
+			error: "La résolution de votre image n'est pas suffisante (le minimum est 200x200 pixels)"
+		},
+		'trial-funder-logo': {
+			width: 512,
+			height: 512,
+			error: "La résolution de votre image n'est pas suffisante (le minimum est 512x512 pixels)"
 		}
 	}
 	static imageSizes = {
@@ -123,7 +133,9 @@ class ImageConf {
 		'learning-quiz': [750],
 		'maintenance-done': [400,1600],
 		'amap-producer-photo': ["600x300","1600x800"],
-		'block-item': [750,1500]
+		'block-item': [750,1500],
+		'trial-photo': [400,1600],
+		'trial-funder-logo': [64,256,512]
 	}
 };
 

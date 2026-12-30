@@ -235,8 +235,8 @@ class Ca12_2024Lib extends CerfaLib {
 				+ $selfAssessed[$field]['base'],
 				$precision
 			);
-			$values[$field] = round(
-				self::accountTaxUnder($context, \account\AccountSetting::VAT_SELL_CLASS_PREFIX, [], $precision, $vatRate)
+			$values[$field] = self::roundCell(
+				self::accountTaxUnder($context, \account\AccountSetting::VAT_SELL_CLASS_PREFIX, [], 2, $vatRate)
 				+ $selfAssessed[$field]['tax']
 				- self::assetDisposalTaxAtRate($context, $vatRate) // isolée ligne 11
 				- self::assetWithdrawalJournalTaxAtRate($context, $vatRate) // isolée ligne 12
@@ -252,18 +252,18 @@ class Ca12_2024Lib extends CerfaLib {
 
 		// Ligne AC - achats de prestations de services auprès d'un assujetti non établi en France
 		$values['0044-base'] = round(self::intracomBase($context, 'services'), $precision);
-		$values['0044'] = round(self::intracomTax($context, 'services'), $precision);
+		$values['0044'] = self::roundCell(self::intracomTax($context, 'services'), $precision);
 
 		// Ligne 11 - cessions d'immobilisations : celles du journal, et l'apport en société de la fiche seule
 		// d'un exercice au livre des recettes (décision 14), qu'aucune ligne de taux ne compte
 		$values['0970-base'] = round(self::assetDisposalBase($context) + self::assetInKindSheetBase($context, \asset\Asset::CONTRIBUTION), $precision);
-		$values['0970'] = round(self::assetDisposalTax($context) + self::assetInKindSheetTax($context, \asset\Asset::CONTRIBUTION), $precision);
+		$values['0970'] = self::roundCell(self::assetDisposalTax($context) + self::assetInKindSheetTax($context, \asset\Asset::CONTRIBUTION), $precision);
 
 		// Ligne 12 - livraisons à soi-même : le retrait d'un bien dans le patrimoine privé, au journal ou
 		// sur la fiche seule d'un exercice au livre des recettes, et l'autoconsommation taxée. Un
 		// préremplissage, la saisie le remplace.
 		$values['0980-base'] = round(self::assetWithdrawalBase($context) + self::selfConsumptionBase($context), $precision);
-		$values['0980'] = round(self::assetWithdrawalTax($context) + self::selfConsumptionTax($context), $precision);
+		$values['0980'] = self::roundCell(self::assetWithdrawalTax($context) + self::selfConsumptionTax($context), $precision);
 
 		// Ligne 18 - TVA antérieurement déduite à reverser
 		$values['0600'] = self::vatReversal($context, $precision);

@@ -62,6 +62,11 @@ class ApiDocFieldTypeSentinelTest extends \Test {
 		$fields = $this->getFields();
 
 		$this->assertEquals('integer', $fields['Sale.itemsCount']['type'] ?? NULL, 'un compteur est un entier');
+		$this->assertEquals(
+			['type' => 'array', 'items' => ['type' => 'integer', 'enum' => \product\Product::model()->getPropertySet('qualities')]],
+			array_intersect_key($fields['Product.qualities'] ?? [], ['type' => TRUE, 'items' => TRUE]),
+			'une colonne set est la liste de ses valeurs, celles du module'
+		);
 		$this->assertEquals('number', $fields['BankAccount.balance']['type'] ?? NULL, 'un solde est un nombre');
 		$this->assertEquals('array', $fields['Sale.payments']['type'] ?? NULL, 'les règlements sortent en tableau');
 		$this->assertEquals(
@@ -111,6 +116,9 @@ class ApiDocFieldTypeSentinelTest extends \Test {
 	 * strtolower(). Les constantes du dépôt écrivent leurs valeurs composées avec un tiret ; le
 	 * jour où l'une prendrait un underscore, c'est ici qu'il faudra la nommer.
 	 *
+	 * Les taux de TVA d'un produit sont écartés : `ProductSetting::getVatApi()` écrit leur nom avec un
+	 * underscore, sans passer par une constante.
+	 *
 	 * Error est écarté : son schéma est écrit à la main dans le générateur, ses codes ne viennent
 	 * d'aucune constante de module.
 	 */
@@ -124,7 +132,7 @@ class ApiDocFieldTypeSentinelTest extends \Test {
 				continue;
 			}
 
-			foreach($property['enum'] ?? [] as $value) {
+			foreach(array_diff($property['enum'] ?? [], \product\ProductSetting::getVatApi()) as $value) {
 
 				if(str_contains($value, '_')) {
 					$approximees[] = $path.' = '.$value;

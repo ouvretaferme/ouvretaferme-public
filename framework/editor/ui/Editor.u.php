@@ -102,12 +102,15 @@ class EditorUi {
 	 * 	draft = Stable key of the draft kept in the browser, NULL for no draft.
 	 * 	draftFields = Names of the fields of the form kept with the text of the draft. They are given back to the screen
 	 * 		when the draft is restored (event `editorDraftRestore`), which decides whether they still stand.
+	 * 	draftPrefix = Start of the names of the fields of the form which are typed along with the text, such as `fields[` :
+	 * 		inputs of type text, textareas and selects with a single choice, no other field. They keep the draft on their own, even without text, and get their values
+	 * 		back when it is restored.
 	 * @param string $defaultValue Default value
 	 *
 	 */
 	public function field(string $name, array $options, string $defaultValue = '', array $attributes = []): string {
 
-		\Asset::lib('util', 'Sortable-1.11.0.js');
+		\Asset::lib('util', 'Sortable-1.15.7.js');
 
 		$options += [
 			'intro' => TRUE,
@@ -121,6 +124,7 @@ class EditorUi {
 			'speed' => 'fast',
 			'draft' => NULL,
 			'draftFields' => [],
+			'draftPrefix' => NULL,
 		];
 
 		// La documentation n'est servie que par le site principal, or l'éditeur se rend aussi sous d'autres hôtes. Elle est
@@ -179,6 +183,10 @@ class EditorUi {
 
 			if($options['draftFields'] !== []) {
 				$data .= ' data-draft-fields="'.encode(implode(' ', $options['draftFields'])).'"';
+			}
+
+			if($options['draftPrefix'] !== NULL) {
+				$data .= ' data-draft-prefix="'.encode($options['draftPrefix']).'"';
 			}
 
 		}

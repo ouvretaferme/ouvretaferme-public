@@ -16,19 +16,19 @@ namespace design;
  * La forme d'une entrée : une ligne de tête, le composant et ses fonctions séparés d'une virgule, une
  * fonction qui suit une fonction de la même classe sans sa classe, puis la clé de la section entre
  * crochets, et sous elle, en retrait d'une espace, « pour » et le besoin, « variantes » et leurs noms
- * séparés d'une virgule, « pas pour » où « > » mène de chaque besoin au voisin qui le sert, « vu dans »
- * et le fichier du produit en package/Fichier, suivi de « +N » quand N autres le posent. Aucune ligne
- * vide ne sépare deux entrées. La sentinelle ne lit de cette forme que la clé entre crochets au bout de
+ * séparés d'une virgule, « pas pour » où « > » mène de chaque besoin au voisin qui le sert. Aucune ligne
+ * vide ne sépare deux entrées. Le fichier du produit qui pose le composant d'une section n'y figure pas :
+ * `design/finder:screens` le rend à part, une rangée `[clé] package/Fichier +N` par section qu'un écran pose, et
+ * l'en-tête de l'index le nomme. La sentinelle ne lit de cette forme que la clé entre crochets au bout de
  * la ligne de tête.
  *
  * Le poids se lit sur le texte rendu, comme `wc -c` le compte. Quand il dépasse, la fiche ou la ligne
  * qui vient de grossir se resserre, ou `FinderLib::NEEDS`, `VARIANTS` et `FUNCTIONS` baissent : la
  * limite ne monte pas, c'est elle qui fait l'index.
  *
- * La copie publiée avec le dépôt, `FinderLib::COPY`, reste égale au rendu sans fichiers « vu dans » : une fiche
- * retouchée la fait régénérer par `php framework/lime.php -e dev design/finder:copy`. Elle ne cite ni `.claude/`, que
- * l'export ne publie pas, ni « vu dans », dont les fichiers nomment des packages non publiés ; l'égalité ne le prouve
- * pas seule, le rendu pouvant les porter lui aussi.
+ * Le poids se mesure sur l'index sans « vu dans » : `design/finder:screens` rend ces fichiers à part, une rangée par
+ * section qu'un écran pose. La sentinelle prouve que FinderUi::getScreens() rend une rangée par section que
+ * FinderLib::getScreens() trouve ; elle ne voit pas que la commande l'appelle, comme render() pour l'index.
  *
  * Ce qu'elle ne voit pas : qu'une entrée mène au bon composant pour un besoin donné, ce qui se mesure
  * en rejouant des recherches, et le fichier « vu dans », qui suit le produit à chaque lecture.
@@ -73,18 +73,32 @@ class FinderSentinelTest extends \dev\SentinelTest {
 
 	}
 
-	public function testCopy(): void {
+	public function testScreens(): void {
 
-		$path = \dev\SentinelLib::getRoot().'/'.FinderLib::COPY;
-		$copy = is_file($path) ? file_get_contents($path) : NULL;
-		$expected = self::renderCopy();
+		[$text, $entries] = self::render();
 
-		$this->assertEquals($expected, $copy, FinderLib::COPY.' retarde sur les fiches du design system, à régénérer par php framework/lime.php -e dev design/finder:copy.');
-		$this->assertEquals([], self::getPrivate($expected), 'La copie publiée de l\'index cite ce que l\'export ne publie pas, à retirer du rendu de FinderUi::getText() en copie.');
+		$screens = FinderLib::getScreens($entries);
+		$rendered = new FinderUi()->getScreens($screens);
+
+		$this->assertEquals([], self::getPrivate($text), 'L\'index lu en entier ne porte pas les fichiers du produit : design/finder:screens les rend.');
+		$this->assertEquals(TRUE, count($screens) > 0, 'Aucune section n\'a de fichier du produit qui pose son composant : le calcul de FinderLib::getScreens() ne trouve plus rien.');
+		$this->assertEquals(TRUE, str_contains($text, 'design/finder:screens'), 'L\'en-tête de l\'index ne nomme pas design/finder:screens, où le lecteur cherche l\'écran analogue.');
+
+		$lines = array_slice(explode("\n", rtrim($rendered, "\n")), 1);
+		$expected = [];
+
+		foreach($screens as $section => $screen) {
+			$expected[] = '['.$section.'] '.$screen['file'].(($screen['files'] > 1) ? ' +'.($screen['files'] - 1) : '');
+		}
+
+		$this->assertEquals($expected, $lines, 'design/finder:screens ne rend pas une rangée pour chaque section dont un écran du produit pose le composant.');
+		$this->assertEquals([], self::getMissing($text, array_keys($screens)), 'design/finder:screens cite une clé que l\'index n\'ouvre pas.');
 
 	}
 
 	public function testRefusalsCanFail(): void {
+
+		$this->assertEquals("Fichiers du produit, par section du design system\n[decks] selling/Sale.u.php +2\n[records] selling/Stall.u.php\n", new FinderUi()->getScreens(['decks' => ['file' => 'selling/Sale.u.php', 'files' => 3], 'records' => ['file' => 'selling/Stall.u.php', 'files' => 1]]), 'un fichier se rend après la clé, « +N » compte les autres');
 
 		$this->assertEquals(FinderLib::LIMIT + 1, self::getOverweight(str_repeat('a', FinderLib::LIMIT + 1)), 'un octet de trop est refusé');
 		$this->assertEquals(NULL, self::getOverweight(str_repeat('a', FinderLib::LIMIT)), 'la limite elle-même passe');
@@ -123,26 +137,13 @@ class FinderSentinelTest extends \dev\SentinelTest {
 		$families = $designUi->families();
 		$entries = FinderLib::getEntries($families, $designUi->getFinderRows(), $designUi->fiches());
 
-		return [new FinderUi()->getText($families, $entries, FinderLib::getScreens($entries)), $entries];
+		return [new FinderUi()->getText($families, $entries), $entries];
 
 	}
 
 	/**
-	 * La copie publiée, montée comme `design/finder:copy` la monte : sans fichiers « vu dans ».
-	 */
-	private static function renderCopy(): string {
-
-		$designUi = new DesignUi();
-
-		$families = $designUi->families();
-		$entries = FinderLib::getEntries($families, $designUi->getFinderRows(), $designUi->fiches());
-
-		return new FinderUi()->getText($families, $entries, [], TRUE);
-
-	}
-
-	/**
-	 * Ce que la copie publiée ne peut pas citer.
+	 * Ce que l'index lu en entier ne cite pas : `.claude/`, que l'export ne publie pas, et « vu dans », dont les
+	 * fichiers nomment des packages non publiés.
 	 */
 	private static function getPrivate(string $text): array {
 		// « vu dans » se cherche en ouverture de rangée, où l'index le pose, pas dans le texte d'un besoin.

@@ -119,7 +119,7 @@ class ExemptionUi {
 	 * propose rien.
 	 */
 	public function getConditions(): string {
-		return s("Après cinq ans d'activité, l'article 151 septies exonère en totalité jusqu'à 350&nbsp;000&nbsp;€ de recettes et en partie jusqu'à 450&nbsp;000&nbsp;€. Pour la cession d'une entreprise ou d'une branche complète d'activité à un jeune agriculteur aidé, ces seuils passent à 450&nbsp;000&nbsp;€ et 550&nbsp;000&nbsp;€. Les cinq ans ne sont pas exigés pour une indemnité d'assurance ou une expropriation. Un matériel roulant acquis pendant un exercice où la DEP a été rapportée et cédé dans les deux ans n'est pas exonéré, sauf cessation de l'activité (article 73, 4).");
+		return s("Après cinq ans d'activité, l'article 151 septies exonère en totalité jusqu'à 350&nbsp;000&nbsp;€ de recettes et en partie jusqu'à 450&nbsp;000&nbsp;€. Pour la cession d'une entreprise ou d'une branche complète d'activité à un jeune agriculteur aidé, ces seuils passent à 450&nbsp;000&nbsp;€ et 550&nbsp;000&nbsp;€. Les cinq ans ne sont pas exigés pour une indemnité d'assurance ou une expropriation. Un matériel roulant acquis pendant un exercice où la déduction pour épargne de précaution a été rapportée et cédé dans les deux ans n'est pas exonéré, sauf cessation de l'entreprise par départ à la retraite, transmission à titre gratuit, apport à une société, dissolution de la société ou décès de l'exploitant (article 73 du CGI, II, 4).");
 	}
 
 	/**
@@ -144,9 +144,9 @@ class ExemptionUi {
 			ExemptionLib::ACTIVITY => s("Les plus-values de l'exercice ne sont pas exonérées. L'<link>article 151 septies du CGI</link> demande cinq ans d'activité, et la vôtre a commencé en {year}.", ['link' => $link, 'year' => $exemption['startedAt']]),
 			ExemptionLib::RECEIPTS => s("Les plus-values de l'exercice ne sont pas exonérées. L'<link>article 151 septies du CGI</link> demande des recettes inférieures à {limit} en moyenne, et les vôtres sont de {amount} en moyenne en {years}.", ['link' => $link, 'limit' => \util\TextUi::money(ExemptionLib::PARTIAL_LIMIT, precision: 0), 'amount' => $this->getReceipts($exemption), 'years' => $years]),
 			ExemptionLib::RECEIPTS_MISSING => $this->getReceiptsMissing($exemption, $link, $isWritable),
-			ExemptionLib::STARTED_AT_MISSING => s("L'exonération (<link>article 151 septies du CGI</link>) demande cinq ans d'activité, et l'année de création de votre structure n'est pas renseignée.", ['link' => $link]),
+			ExemptionLib::STARTED_AT_MISSING => s("L'exonération prévue à l'<link>article 151 septies du CGI</link> suppose au moins cinq ans d'activité. Il manque l'année de création de votre structure pour en tenir compte.", ['link' => $link]),
 			ExemptionLib::ACTIVITY_UNDECIDED => s("L'exonération (<link>article 151 septies du CGI</link>) demande cinq ans d'activité à la clôture de l'exercice, le {endDate}. Votre structure, créée en {year}, les atteint si son activité a commencé au plus tard le {limitDate}. Sinon, les plus-values de l'exercice ne sont pas exonérées.", ['link' => $link, 'endDate' => \util\DateUi::numeric($exemption['endDate'], \util\DateUi::DATE), 'year' => $exemption['startedAt'], 'limitDate' => \util\DateUi::numeric($exemption['limitDate'], \util\DateUi::DATE)]),
-			ExemptionLib::ANCILLARY => s("L'exonération (<link>article 151 septies du CGI</link>) dépend de vos recettes de {years}. {siteName} ne sait pas les compter quand votre activité annexe ne se rattache pas au bénéfice agricole (article 75 du CGI), ou quand ce rattachement n'est pas mesuré pour ces années.", ['link' => $link, 'years' => $years]),
+			ExemptionLib::ANCILLARY => s("L'exonération (<link>article 151 septies du CGI</link>) dépend de vos recettes de {years}, qui ne sont pas calculées à cause de votre activité annexe (article 75 du CGI).", ['link' => $link, 'years' => $years]),
 			ExemptionLib::DEP => s("Les plus-values de l'exercice ne sont peut-être pas exonérées (<link>article 151 septies du CGI</link>). Une déduction pour épargne de précaution, pour investissement ou pour aléas a été réintégrée sur l'exercice d'acquisition d'un bien cédé. Si c'est une déduction pour épargne de précaution, un matériel roulant cédé dans les deux ans est exclu de l'exonération (article 73 du CGI, II, 4), sauf départ à la retraite, transmission à titre gratuit, apport de l'exploitation ou d'une branche complète d'activité à une société, dissolution ou décès.", ['link' => $link]),
 			ExemptionLib::DEP_UNREAD => s("Les plus-values de l'exercice ne sont peut-être pas exonérées (<link>article 151 septies du CGI</link>). Un bien cédé a été acquis sur un exercice qui n'est pas dans {siteName}, et un matériel roulant cédé dans les deux ans de son acquisition est exclu de l'exonération si une déduction pour épargne de précaution a été réintégrée sur cet exercice (article 73 du CGI, II, 4), sauf départ à la retraite, transmission à titre gratuit, apport de l'exploitation ou d'une branche complète d'activité à une société, dissolution ou décès.", ['link' => $link]),
 		};
@@ -164,14 +164,14 @@ class ExemptionUi {
 
 			if($exemption['canWriteStartedAt']) {
 				$buttons .= '<a href="'.\structure\StructureUi::urlStructureGeneral($eStructure).'" class="btn btn-outline-primary btn-sm">'.s("Renseigner l'année de création").'</a>';
-			} else {
-				$text .= ' '.s("Elle se renseigne dans les paramètres de la structure.");
+			} else if($exemption['isStructureManager'] === FALSE) {
+				$text .= ' '.s("Seule une personne qui gère la structure peut la renseigner.");
 			}
 
 		} else if($exemption['reason'] === ExemptionLib::RECEIPTS_MISSING) {
 
 			foreach($exemption['yearsWritable'] as $year) {
-				$buttons .= '<a href="'.\financialYear\IncomeUi::url($year).'" class="btn btn-outline-primary btn-sm">'.s("Saisir {year}", ['year' => $year]).'</a> ';
+				$buttons .= '<a href="'.\financialYear\IncomeUi::url($year).'" class="btn btn-outline-primary btn-sm">'.s("Saisir les recettes de {year}", ['year' => $year]).'</a> ';
 			}
 
 		}
@@ -207,11 +207,11 @@ class ExemptionUi {
 		if($exemption['rate'] === 1.0) {
 
 			if($isLoss) {
-				return s("Les plus-values nettes des sinistres de l'exercice sont exonérées d'impôt sur le revenu en totalité (<link>article 151 septies du CGI</link>), un sinistre n'exigeant pas cinq ans d'activité.", $arguments);
+				return s("Les plus-values nettes des sinistres de l'exercice sont exonérées d'impôt sur le revenu en totalité (<link>article 151 septies du CGI</link>), car vos recettes ne dépassent pas {total} en moyenne et un sinistre n'exige pas cinq ans d'activité.", $arguments);
 			} else if($exemption['reason'] === ExemptionLib::RECEIPTS) {
-				return s("Les plus-values nettes de l'exercice sont exonérées d'impôt sur le revenu en totalité (<link>article 151 septies du CGI</link>), votre activité ayant au moins cinq ans et vos recettes de {years} étant de {amount} en moyenne.", $arguments);
+				return s("Les plus-values nettes de l'exercice sont exonérées d'impôt sur le revenu en totalité (<link>article 151 septies du CGI</link>), car votre activité a au moins cinq ans et vos recettes de {years} sont de {amount} en moyenne.", $arguments);
 			} else {
-				return s("Les plus-values nettes de l'exercice sont exonérées d'impôt sur le revenu en totalité (<link>article 151 septies du CGI</link>), votre activité ayant au moins cinq ans.", $arguments);
+				return s("Les plus-values nettes de l'exercice sont exonérées d'impôt sur le revenu en totalité (<link>article 151 septies du CGI</link>), car votre activité a au moins cinq ans et vos recettes ne dépassent pas {total} en moyenne.", $arguments);
 			}
 
 		}
@@ -219,17 +219,17 @@ class ExemptionUi {
 		if($exemption['rate'] === 0.5) {
 
 			if($isLoss) {
-				return s("La moitié des plus-values nettes des sinistres de l'exercice est exonérée d'impôt sur le revenu (<link>article 151 septies du CGI</link>), un sinistre n'exigeant pas cinq ans d'activité, et vos recettes de {years} étant de {amount} en moyenne, entre {total} et {partial}.", $arguments);
+				return s("La moitié des plus-values nettes des sinistres de l'exercice est exonérée d'impôt sur le revenu (<link>article 151 septies du CGI</link>), car un sinistre n'exige pas cinq ans d'activité, et vos recettes de {years} sont de {amount} en moyenne, entre {total} et {partial}.", $arguments);
 			} else {
-				return s("La moitié des plus-values nettes de l'exercice est exonérée d'impôt sur le revenu (<link>article 151 septies du CGI</link>), vos recettes de {years} étant de {amount} en moyenne, entre {total} et {partial}.", $arguments);
+				return s("La moitié des plus-values nettes de l'exercice est exonérée d'impôt sur le revenu (<link>article 151 septies du CGI</link>), car vos recettes de {years} sont de {amount} en moyenne, entre {total} et {partial}.", $arguments);
 			}
 
 		}
 
 		if($isLoss) {
-			return s("{rate} des plus-values nettes des sinistres de l'exercice sont exonérées d'impôt sur le revenu (<link>article 151 septies du CGI</link>), un sinistre n'exigeant pas cinq ans d'activité, et vos recettes de {years} étant de {amount} en moyenne, entre {total} et {partial}.", $arguments);
+			return s("{rate} des plus-values nettes des sinistres de l'exercice sont exonérées d'impôt sur le revenu (<link>article 151 septies du CGI</link>), car un sinistre n'exige pas cinq ans d'activité, et vos recettes de {years} sont de {amount} en moyenne, entre {total} et {partial}.", $arguments);
 		} else {
-			return s("{rate} des plus-values nettes de l'exercice sont exonérées d'impôt sur le revenu (<link>article 151 septies du CGI</link>), vos recettes de {years} étant de {amount} en moyenne, entre {total} et {partial}.", $arguments);
+			return s("{rate} des plus-values nettes de l'exercice sont exonérées d'impôt sur le revenu (<link>article 151 septies du CGI</link>), car vos recettes de {years} sont de {amount} en moyenne, entre {total} et {partial}.", $arguments);
 		}
 
 	}

@@ -35,6 +35,7 @@ class LearningAttachment {
 		new Ajax.Query(input.closest('#lesson-attachments'))
 			.url(input.dataset.url)
 			.body(body)
+			.showFailure()
 			.fetch()
 			.finally(() => input.disabled = false);
 
@@ -69,39 +70,14 @@ class LearningShare {
 
 	}
 
-	/**
-	 * Une demande à la fois, la dernière saisie l'emportant : une date tapée au clavier change à
-	 * chaque chiffre, et deux réponses croisées laisseraient à l'écran celle d'une date dépassée. Une
-	 * demande arrivée pendant une autre est rejouée à son retour, sur le formulaire tel qu'il est
-	 * alors. Le verrou a sa portée, pour qu'« Enregistrer » ne se heurte pas à un aperçu en cours.
-	 */
 	static preview(form) {
 
-		if(form.dataset.previewPending !== undefined) {
-			form.dataset.previewAgain = '';
-			return;
-		}
-
-		form.dataset.previewPending = '';
-
 		new Ajax.Query(form)
-			.lockAs('preview')
+			.latest('learning-share')
 			.method('post')
 			.url('/learning/course:doSharePreview')
 			.body(new FormData(form))
-			.fetch()
-			.then(() => this.previewDone(form), () => this.previewDone(form));
-
-	}
-
-	static previewDone(form) {
-
-		delete form.dataset.previewPending;
-
-		if(form.dataset.previewAgain !== undefined) {
-			delete form.dataset.previewAgain;
-			this.preview(form);
-		}
+			.fetch();
 
 	}
 
@@ -112,6 +88,7 @@ class LearningShare {
 			.method('post')
 			.url('/learning/course:doShareTestMail')
 			.body(new FormData(button.closest('form')))
+			.showFailure()
 			.fetch();
 
 	}
@@ -245,6 +222,7 @@ class LearningTrack {
 				lesson: checkbox.dataset.lesson,
 				user: checkbox.dataset.user
 			})
+			.showFailure()
 			.fetch();
 
 	}
@@ -261,16 +239,20 @@ class LearningDate {
 	/**
 	 * Le panneau du déplacement redessine ce qui suit la date (`doMovePreview`). Le choix d'une date ne
 	 * poste qu'elle : le statut VIVEA et le prix posés pour une date ne valent pas pour une autre, qui
-	 * repart de ceux de la personne. Un changement dans ce qui suit poste le formulaire entier.
+	 * repart de ceux de la personne. Un changement dans ce qui suit poste le formulaire entier, sauf
+	 * tant que la réponse d'une date est attendue : elle remplace ce qu'on y change.
 	 */
 	static changeMoveDate(input) {
 
 		const form = input.form;
+		const done = () => delete form.dataset.moveDate;
 
-		LearningDate.previewMove(form, () => ({
+		form.dataset.moveDate = '';
+
+		LearningDate.previewMove(form, {
 			id: form.qs('[name="id"]').value,
 			date: input.value
-		}));
+		}).then(done, done);
 
 	}
 
@@ -278,44 +260,20 @@ class LearningDate {
 
 		const form = detail.closest('form');
 
-		LearningDate.previewMove(form, () => new FormData(form));
+		if(form.dataset.moveDate === undefined) {
+			LearningDate.previewMove(form, new FormData(form));
+		}
 
 	}
 
-	/**
-	 * Une demande à la fois, la dernière l'emportant, comme `LearningShare.preview()` : la dernière
-	 * demande arrivée pendant une autre est rejouée à son retour, sur le formulaire tel qu'il est
-	 * alors. Le verrou a sa portée, pour que « Déplacer » ne se heurte pas à un aperçu en cours.
-	 */
-	static previewMove(form, getBody) {
+	static previewMove(form, body) {
 
-		if(form.movePreviewPending) {
-			form.movePreviewAgain = getBody;
-			return;
-		}
-
-		form.movePreviewPending = true;
-
-		const done = () => {
-
-			form.movePreviewPending = false;
-
-			const again = form.movePreviewAgain;
-
-			if(again !== undefined) {
-				delete form.movePreviewAgain;
-				LearningDate.previewMove(form, again);
-			}
-
-		};
-
-		new Ajax.Query(form)
-			.lockAs('preview')
+		return new Ajax.Query(form)
+			.latest('learning-move')
 			.method('post')
 			.url('/learning/dateEnrollment:doMovePreview')
-			.body(getBody())
-			.fetch()
-			.then(done, done);
+			.body(body)
+			.fetch();
 
 	}
 
@@ -357,7 +315,9 @@ class LearningDate {
 	 * d'exploitation ou d'un cotisant solidaire. L'équipe qui ajoute une personne voit l'adresse sans
 	 * qu'elle s'exige. Une formation en ligne n'a pas de statut professionnel : le téléphone et
 	 * l'adresse s'y demandent sur une formation qui se paie. Le champ du téléphone porte ce que les
-	 * réponses ne disent pas (`DateEnrollmentUi::getPersonalFields()`).
+	 * réponses ne disent pas (`DateEnrollmentUi::getPersonalFields()`), et son `required` suit son
+	 * astérisque : resté posé, le navigateur refuserait l'envoi d'un téléphone facultatif. La naissance
+	 * et le sexe que le compte remplit suivent aussi dans son résumé (`DateEnrollmentUi::getKnown()`).
 	 */
 	static changePersonal(field) {
 
@@ -379,6 +339,8 @@ class LearningDate {
 		LearningDate.toggleField(form, 'birthDate', farmer);
 		LearningDate.toggleField(form, 'sex', farmer);
 
+		form.qsa('[data-known-personal]', known => known.classList.toggle('hide', farmer === false));
+
 		if(online) {
 
 			LearningDate.toggleField(form, 'phone', farmer || paid);
@@ -389,6 +351,7 @@ class LearningDate {
 		}
 
 		star('phone', farmer);
+		phone.required = farmer;
 
 		const none = form.querySelector('[data-trainee="none"]');
 		const other = form.querySelector('[data-trainee="other"]');
@@ -685,12 +648,18 @@ class LearningDate {
 	}
 
 	/**
-	 * Le financement que la date lit change de source : ses propres cases sur oui, celles de la
-	 * formation sur non.
+	 * Les valeurs de la formation laissent place aux champs de la date sur oui et reviennent sur non
+	 * (`DateUi::getPriceRubrics()`), comme la raison d'un paiement en ligne fermé
+	 * (`CourseUi::getOfferField()`). Le financement que la date lit change aussi de source : ses
+	 * propres cases sur oui, celles de la formation sur non.
 	 */
 	static changePriceCustom(input) {
 
-		LearningDate.changeFunding(input.closest('form').qs('[data-vivea-course]'));
+		const form = input.closest('form');
+
+		form.qsa('[data-price-custom]', inherited => inherited.classList.toggle('hide', inherited.dataset.priceCustom !== input.value));
+
+		LearningDate.changeFunding(form.qs('[data-vivea-course]'));
 
 	}
 
@@ -996,9 +965,10 @@ class LearningDateSheet {
 				await new Ajax.Query(section)
 					.url(url)
 					.body(body)
+					.showFailure()
 					.fetch();
 			} catch(e) {
-				// L'échec a déjà été affiché par la chaîne d'erreur ; le fichier suivant part quand même.
+				// `showFailure()` a dit l'échec ; le fichier suivant part quand même.
 			}
 
 		}
@@ -1046,9 +1016,10 @@ class LearningDateCertificate {
 			await new Ajax.Query(document.getElementById('learning-date-closing-file'))
 				.url(input.dataset.url)
 				.body(body)
+				.showFailure()
 				.fetch();
 		} catch(e) {
-			// L'échec a déjà été affiché par la chaîne d'erreur.
+			// `showFailure()` a dit l'échec.
 		}
 
 		// Le serveur redessine les lignes et le bouton sur le replay enregistré, pas sur celui en cours de saisie.
@@ -1070,13 +1041,13 @@ class LearningDateCertificate {
 
 		try {
 			await new Ajax.Query(form)
-				.lockAs('preview')
+				.latest('learning-closing')
 				.method('post')
 				.url('/learning/date:doClosingPreview')
 				.body(body)
 				.fetch();
 		} catch(e) {
-			// L'échec a déjà été affiché par la chaîne d'erreur.
+			// Un aperçu en panne se tait : il se redemande à la saisie suivante et n'enregistre rien.
 		}
 
 	}
@@ -1097,6 +1068,11 @@ class LearningDateCertificate {
 		const replay = (qs('#learning-date-closing [name="replayUrl"]').value.trim() !== '');
 
 		document.querySelectorAll('#learning-date-closing-pages tr[data-closing-state]').forEach(row => {
+
+			// Une place que le PDF de VIVEA retient ne part pas, et le serveur la compte à part (`data-rest`).
+			if(row.dataset.closingState === 'pending') {
+				return;
+			}
 
 			const select = row.querySelector('select');
 			const mailed = (row.dataset.closingMailed === '1');
@@ -1126,12 +1102,7 @@ class LearningDateCertificate {
 
 		const label = (count, key) => submit.dataset[key + (count > 1 ? 'Many' : 'One')].replace('{count}', count);
 
-		// Sans le PDF du premier envoi, rien ne part, et l'annotation posée par le serveur le dit déjà.
-		if(submit.dataset.file === '0') {
-			return;
-		}
-
-		submit.querySelector('[data-closing="label"]').textContent = label(recipients, 'label');
+		submit.querySelector('[data-closing="label"]').textContent = (recipients === 0) ? submit.dataset.labelNobody : label(recipients, 'label');
 		submit.querySelector('button').disabled = (choices > 0 || recipients === 0);
 
 		if(choices > 0) {
@@ -1141,8 +1112,8 @@ class LearningDateCertificate {
 		} else if(certificates > 0) {
 			submit.querySelector('[data-closing="annotation"]').textContent = label(certificates, 'certificates');
 		} else {
-			// Un envoi de replay seul ne compte aucun certificat : « dont 0 » ne dirait rien.
-			submit.querySelector('[data-closing="annotation"]').textContent = '';
+			// Un envoi de replay seul ne compte aucun certificat, il dit qui attend encore le sien.
+			submit.querySelector('[data-closing="annotation"]').textContent = submit.dataset.rest;
 		}
 
 	}
@@ -1465,38 +1436,13 @@ class LearningObjective {
 
 		const textarea = left.parentElement.qs('[data-form-rows]').lastElementChild.qs('textarea');
 		textarea.value = link.dataset.label;
-		LearningObjective.size(textarea);
+		MainFieldWrap.size(textarea);
 
 		link.parentElement.remove();
 
 		if(left.qs('[data-label]') === null) {
 			left.remove();
 		}
-
-	}
-
-	/**
-	 * Un objectif tient sur une ligne : Entrée ne la coupe pas.
-	 */
-	static keydown(event) {
-
-		if(event.key === 'Enter') {
-			event.preventDefault();
-		}
-
-	}
-
-	/**
-	 * La hauteur suit le texte par `field-sizing`, que Firefox ignore : il la reçoit ici, à la frappe.
-	 */
-	static size(textarea) {
-
-		if(CSS.supports('field-sizing', 'content')) {
-			return;
-		}
-
-		textarea.style.height = 'auto';
-		textarea.style.height = textarea.scrollHeight +'px';
 
 	}
 

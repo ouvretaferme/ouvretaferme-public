@@ -431,7 +431,7 @@ class TitleProvisionTest extends \asset\SaleFixtureTest {
 
 		// Sans build() : le formulaire de dépréciation borne le montant par la valeur à la clôture, que le décor
 		// pose lui-même, et refuse un exercice clos, que la plupart des décors visent.
-		\asset\DepreciationLib::create(new \asset\Depreciation([
+		self::depreciateBeforeClosing(new \asset\Depreciation([
 			'asset' => \asset\AssetLib::getById($eAsset['id']),
 			'financialYear' => $eFinancialYear,
 			'amount' => $amount,

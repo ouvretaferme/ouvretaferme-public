@@ -32,8 +32,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eFinancialYear = $this->getFinancialYear();
 
@@ -69,8 +68,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$isAccounting = ($accountingMode === \financialYear\FinancialYear::ACCOUNTING);
 
@@ -112,8 +110,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			// Un emprunt encaissé est une ressource stable, son remboursement un emploi et une part des annuités (R16, R17, R33)
 			$this->assertMoves('emprunt encaissé', [['5120', 'debit'], ['1640', 'credit']], [
@@ -208,8 +205,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			// Les intérêts courus d'un emprunt bancaire, au 16480, sont une dette d'exploitation et non un emprunt, à leur
 			// constatation comme à leur paiement (R27, reprise 5 du plan : 48 lignes au débit et 48 au crédit sur une structure)
@@ -354,8 +350,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$this->assertMoves('emprunt repris à l\'ouverture', [['5120', 'debit'], ['1640', 'credit']], [
 				'opening.treasury' => 1000.0, 'opening.funds' => 1000.0, 'closing.treasury' => 1000.0,
@@ -381,8 +376,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eFinancialYear = $this->getFinancialYear();
 
@@ -423,8 +417,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eFinancialYear = $this->getFinancialYear();
 			$eFinancialYearPrevious = \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
@@ -511,8 +504,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 	 */
 	public function testCashReceiptsMoney(): void {
 
-		$this->setRegime(\financialYear\FinancialYear::CASH_RECEIPTS);
-		$this->setHasVat(TRUE);
+		$this->applyRegime($this->getFinancialYear(), \financialYear\FinancialYear::CASH_RECEIPTS, TRUE);
 
 		$before = $this->computeMoney();
 
@@ -616,8 +608,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 			$this->setVatHistory(['2024-01-01' => $hasVat]);
 
 			$isCashReceipts = ($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS);
@@ -691,8 +682,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 	 */
 	public function testShareLoss(): void {
 
-		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
-		$this->setHasVat(FALSE);
+		$this->applyRegime($this->getFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, FALSE);
 
 		$this->write('charge', [['6011', 'debit', 1000000.0], ['5120', 'credit', 1000000.0]]);
 
@@ -734,8 +724,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 	 */
 	public function testAnnuitiesRatioTellsNothingFromLittle(): void {
 
-		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
-		$this->setHasVat(FALSE);
+		$this->applyRegime($this->getFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, FALSE);
 
 		$this->write('vente', [['5120', 'debit', 10000.0], ['7010', 'credit', 10000.0]]);
 
@@ -759,8 +748,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 	 */
 	public function testReturnOnEquity(): void {
 
-		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
-		$this->setHasVat(FALSE);
+		$this->applyRegime($this->getFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, FALSE);
 
 		$this->write('capital', [['5120', 'debit', 10000.0], ['1013', 'credit', 10000.0]]);
 		$this->write('vente', [['5120', 'debit', 1000.0], ['7060', 'credit', 1000.0]]);
@@ -780,8 +768,7 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 	 */
 	public function testReturnOnEquityLegalCategory(): void {
 
-		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
-		$this->setHasVat(FALSE);
+		$this->applyRegime($this->getFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, FALSE);
 
 		$this->write('capital', [['5120', 'debit', 10000.0], ['1013', 'credit', 10000.0]]);
 		$this->write('vente', [['5120', 'debit', 1000.0], ['7060', 'credit', 1000.0]]);
@@ -945,18 +932,6 @@ class ManagementFileTest extends \preaccounting\FecFixtureTest {
 		}
 
 		return (float)$values;
-
-	}
-
-	/**
-	 * L'assujettissement écrit sans `build()` : le test pose l'état dont il a besoin, que le formulaire de la
-	 * configuration n'a pas à valider ici, et `AccountingTest::setUp()` a retiré l'historique qui primerait sur lui.
-	 */
-	private function setHasVat(bool $hasVat): void {
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
 
 	}
 

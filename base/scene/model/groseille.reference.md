@@ -35,3 +35,10 @@ Groseillier à grappes (Ribes rubrum, grossulariacées), arbuste fruitier caduc,
 
 ## Jugement à l'aveugle (au banc, avec FRUITS)
 Lot 35, trois juges. Les trois le nomment groseillier à grappes, sûrs, sur les chapelets rouges pendants ; seconde hypothèse cassis. Défaut nommé : les feuilles en étoile font un peu érable.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des étages de feuilles à plat, un centre vide vu de dessus.
+- Trait retenu : sept charpentières en gobelet, une touffe de feuilles à trois lobes au bout de chacune et une au milieu, à des hauteurs inégales. L'étage des grappes reste dégagé sous les feuilles.
+- Écart à la fiche : elle demande un centre aéré, le modèle le ferme par une touffe basse sur pied, parce que la scène se regarde surtout d'en haut.
+- Triangles 297 avant, 287 après, maximum 445.
+- Source : cette fiche, aucune photo mesurée.

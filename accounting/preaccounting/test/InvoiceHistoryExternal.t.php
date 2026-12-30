@@ -162,7 +162,7 @@ class InvoiceHistoryExternalTest extends FecFixtureTest {
 
 		\payment\WalletLib::create($eWallet);
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_IMPORT_SELLING);
 
 		foreach([\payment\Wallet::IN_MANUAL => [$ePayment['id']], \payment\Wallet::OUT_SALE => []] as $source => $expected) {
 
@@ -285,7 +285,7 @@ class InvoiceHistoryExternalTest extends FecFixtureTest {
 
 		if($withOwnPiece) {
 			// L'acompte entré par sa propre pièce, comme `ImportLib` le fait de chaque règlement qu'il importe
-			\payment\PaymentAccountingLib::setImported(\payment\PaymentLib::getById($eDeposit['id']), \journal\OperationLib::generateHash());
+			\payment\PaymentAccountingLib::setImported(\payment\PaymentLib::getById($eDeposit['id']), \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_IMPORT_SELLING));
 		}
 
 		$ePaymentCash = $this->createPayment(\selling\SaleLib::getById($eSale['id']), 40.00, $this->getMethod());

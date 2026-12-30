@@ -19,7 +19,9 @@ namespace data;
  *
  * Une colonne que la base porte et que le schéma ne déclare pas encore est tolérée pendant
  * `FIRST_STEP_DAYS` jours quand un script de `migration/` l'a posée en premier temps (`getFirstSteps()`).
- * Passé ce délai, elle est réclamée comme un second temps qui n'est jamais parti.
+ * Passé ce délai, elle est réclamée comme un second temps qui n'est jamais parti. Une colonne sortie du
+ * schéma avant le script qui la supprime a le même délai, quand sa fiche le dit (`getPendingRemovals()`).
+ * Dans les deux cas, une colonne que MySQL exige à chaque insertion n'est pas tolérée (`isRequired()`).
  *
  * Lancement : dev/test package=data file=MigrationSchemaSentinel
  */
@@ -47,8 +49,26 @@ class MigrationSchemaSentinelTest extends \Test {
 	 * depuis la date du script. Mesuré le 2026-12-11 sur les 171 colonnes qu'un script suivi ajoute à
 	 * une table nommée en clair et qu'un module a déclarées ensuite : le second temps est parti au plus
 	 * tard 8 jours après la date du script. Au-delà, la colonne n'est plus un intervalle mais un oubli.
+	 * Le même délai vaut pour une colonne sortie du schéma, depuis la date de sa fiche.
 	 */
 	const FIRST_STEP_DAYS = 14;
+
+	/**
+	 * La famille de colonne que le cadriciel installe pour chaque type déclaré
+	 * (`ModuleAdministration`, `MySQLManager::$type`). Un type absent d'ici est réclamé comme un écart : il
+	 * manque à cette liste, et le taire rendrait la comparaison aveugle à ses colonnes.
+	 */
+	const COLUMN_TYPES = [
+		'bool' => 'tinyint', 'int8' => 'tinyint', 'int16' => 'smallint', 'int24' => 'mediumint', 'int32' => 'int', 'int64' => 'bigint',
+		'serial8' => 'tinyint', 'serial16' => 'smallint', 'serial24' => 'mediumint', 'serial32' => 'int', 'serial64' => 'bigint',
+		'element8' => 'tinyint', 'element16' => 'smallint', 'element24' => 'mediumint', 'element32' => 'int', 'element64' => 'bigint',
+		'set' => 'int', 'ipv4' => 'int', 'decimal' => 'decimal', 'float32' => 'float', 'float64' => 'double',
+		'text8' => 'varchar', 'editor8' => 'varchar', 'email' => 'varchar', 'fqn' => 'varchar',
+		'text16' => 'text', 'editor16' => 'text', 'url' => 'text', 'text24' => 'mediumtext', 'editor24' => 'mediumtext', 'text32' => 'longtext', 'editor32' => 'longtext',
+		'textFixed' => 'char', 'sid' => 'char', 'ip' => 'char', 'ipv6' => 'char', 'color' => 'char', 'month' => 'char', 'week' => 'char',
+		'binaryFixed' => 'binary', 'md5' => 'binary', 'binary8' => 'varbinary', 'binary16' => 'blob', 'binary24' => 'mediumblob', 'binary32' => 'longblob',
+		'enum' => 'enum', 'json' => 'json', 'date' => 'date', 'time' => 'time', 'datetime' => 'datetime', 'point' => 'point', 'polygon' => 'polygon',
+	];
 
 	/**
 	 * Le fichier de module de chaque table, retenu par `getModules()`.
@@ -58,12 +78,16 @@ class MigrationSchemaSentinelTest extends \Test {
 	 */
 	private array $moduleFiles = [];
 
+	/** Les colonnes de la base, en `table.colonne`, que MySQL exige à chaque insertion (`isRequired()`). */
+	private static array $required = [];
+
 	public function testSchemaEstJoue(): void {
 
 		$missingTables = [];
 		$missingColumns = [];
 		$extraColumns = [];
 		$narrowEnums = [];
+		$wrongTypes = [];
 		$missingIndexes = [];
 
 		foreach($this->getModules() as $table => $model) {
@@ -95,6 +119,8 @@ class MigrationSchemaSentinelTest extends \Test {
 				$narrowEnums[] = $narrow;
 			}
 
+			$wrongTypes += $this->getWrongTypes($model, $table, $real);
+
 			foreach($this->getMissingIndexes($model, $table) as $index) {
 				$missingIndexes[] = $index;
 			}
@@ -105,13 +131,22 @@ class MigrationSchemaSentinelTest extends \Test {
 		$limit = date('Y-m-d', \Clock::shift('-'.self::FIRST_STEP_DAYS.' days'));
 		$firstStepsOver = array_filter($firstSteps, fn(string $script) => self::isFirstStepOver($script, $limit));
 		$firstStepsOpen = array_diff_key($firstSteps, $firstStepsOver);
-		$extraColumns = array_values(array_diff($extraColumns, array_keys($firstSteps)));
+		$removals = $this->getPendingRemovals(array_diff($extraColumns, array_keys($firstSteps)));
+		$removalsOver = array_filter($removals, fn(string $note) => self::isFirstStepOver($note, $limit));
+		$required = array_intersect_key($firstSteps + $removals, self::$required);
+		$extraColumns = array_values(array_diff($extraColumns, array_keys($firstSteps), array_keys($removals)));
+		$tolerated = $this->explainFirstStepsOpen(array_diff_key($firstStepsOpen, $required)).$this->explainRemovalsOpen(array_diff_key($removals, $removalsOver, $required));
+		$typeSteps = array_filter($this->getTypeFirstSteps($wrongTypes), fn(string $script) => self::isFirstStepOver($script, $limit) === FALSE);
+		$wrongTypes = array_values(array_map(fn(string $column, array $types) => $column.' ('.$types['real'].' en base, '.$types['declared'].' déclaré)', array_keys(array_diff_key($wrongTypes, $typeSteps)), array_diff_key($wrongTypes, $typeSteps)));
 
 		$this->assertEquals([], $missingTables, $this->explain("Tables déclarées et absentes de la base", $missingTables));
 		$this->assertEquals([], $missingColumns, $this->explain("Colonnes déclarées et absentes de la base", $missingColumns));
-		$this->assertEquals([], $extraColumns, $this->explainExtra($extraColumns, $this->getUncommittedRemovals($extraColumns)).$this->explainFirstStepsOpen($firstStepsOpen));
-		$this->assertEquals([], array_keys($firstStepsOver), $this->explainFirstStepsOver($firstStepsOver).$this->explainFirstStepsOpen($firstStepsOpen));
+		$this->assertEquals([], $extraColumns, $this->explainExtra($extraColumns, $this->getUncommittedRemovals($extraColumns)).$tolerated);
+		$this->assertEquals([], array_keys($firstStepsOver), $this->explainFirstStepsOver($firstStepsOver).$tolerated);
+		$this->assertEquals([], array_keys($removalsOver), $this->explainRemovalsOver($removalsOver).$tolerated);
+		$this->assertEquals([], array_keys($required), $this->explainRequired($required).$tolerated);
 		$this->assertEquals([], $narrowEnums, $this->explain("Valeurs d'enum déclarées et absentes de la base", $narrowEnums));
+		$this->assertEquals([], $wrongTypes, $this->explain("Colonnes installées sous un autre type que le type déclaré", $wrongTypes).$this->explainFirstStepsOpen($typeSteps));
 		$this->assertEquals([], $missingIndexes, $this->explain("Index déclarés et absents de la base", $missingIndexes));
 
 	}
@@ -153,11 +188,17 @@ class MigrationSchemaSentinelTest extends \Test {
 			$columns[$base] = [];
 
 			$query = $model->pdo()->query(
-				"SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.columns WHERE TABLE_SCHEMA = ".$model->pdo()->quote($base)
+				"SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA FROM information_schema.columns WHERE TABLE_SCHEMA = ".$model->pdo()->quote($base)
 			);
 
 			foreach($query as $row) {
+
 				$columns[$base][$row['TABLE_NAME']][$row['COLUMN_NAME']] = $row['COLUMN_TYPE'];
+
+				if(self::isRequired($row)) {
+					self::$required[$row['TABLE_NAME'].'.'.$row['COLUMN_NAME']] = TRUE;
+				}
+
 			}
 
 		}
@@ -221,6 +262,39 @@ class MigrationSchemaSentinelTest extends \Test {
 
 			if($missing !== []) {
 				$found[] = $table.'.'.$property.' ('.implode(', ', $missing).')';
+			}
+
+		}
+
+		return $found;
+
+	}
+
+	/**
+	 * Les colonnes que la base porte sous une autre famille de type que celle du module, avec les deux.
+	 *
+	 * Une colonne qui change de type garde son nom : la comparaison des noms la voit en règle, et le code qui
+	 * lit la forme neuve lève ailleurs, sur une donnée de l'ancienne. Seule la famille se compare. La longueur
+	 * d'un `varchar`, la précision d'un `decimal` et le signe d'un entier ne sont pas lus.
+	 *
+	 * @param array<string, string> $real Le type par nom de colonne
+	 * @return array<string, array{real: string, declared: string}> Par `table.colonne`
+	 */
+	private function getWrongTypes(\ModuleModel $model, string $table, array $real): array {
+
+		$found = [];
+
+		foreach($model->getProperties() as $property) {
+
+			if(isset($real[$property]) === FALSE) {
+				continue;
+			}
+
+			$declared = $model->getPropertyType($property);
+			[$installed] = preg_split('/[( ]/', $real[$property], 2);
+
+			if($installed !== (self::COLUMN_TYPES[$declared] ?? NULL)) {
+				$found[$table.'.'.$property] = ['real' => $installed, 'declared' => $declared];
 			}
 
 		}
@@ -381,28 +455,7 @@ class MigrationSchemaSentinelTest extends \Test {
 			return [];
 		}
 
-		$output = [];
-		$code = 0;
-
-		exec('git ls-files -- '.escapeshellarg('migration/*.php').' '.escapeshellarg('*/migration/*.php').' 2>/dev/null', $output, $code);
-
-		if($code !== 0) {
-			return [];
-		}
-
-		$root = \dev\SentinelLib::getRoot();
-		$alterations = [];
-
-		// `*/migration/*.php` prend aussi le package `internal/migration`, dont les fichiers ne sont pas des
-		// scripts : seul un nom daté en est un. L'ordre des dates fait du premier script trouvé le plus ancien.
-		usort($output, fn(string $a, string $b) => strcmp(basename($a), basename($b)));
-
-		foreach($output as $file) {
-			if(preg_match('/^\d{4}-\d{2}-\d{2}-/', basename($file)) === 1 and is_file($root.'/'.$file)) {
-				$alterations[$file] = self::getAlterations(file_get_contents($root.'/'.$file));
-			}
-		}
-
+		$alterations = $this->getScriptAlterations();
 		$firstSteps = [];
 
 		foreach($extraColumns as $column) {
@@ -422,6 +475,163 @@ class MigrationSchemaSentinelTest extends \Test {
 		}
 
 		return $firstSteps;
+
+	}
+
+	/**
+	 * Parmi les colonnes que le schéma ne déclare plus, celles dont le retrait attend son dernier temps, avec
+	 * la fiche la plus récente qui le dit.
+	 *
+	 * Une colonne se retire en deux temps (`migration/README.md`, « Un changement se pousse en deux temps ») :
+	 * le `.yml` et le module cessent de la déclarer, puis un script la supprime une fois ce code en production.
+	 * Entre les deux, rien n'est à jouer. Deux conditions ensemble le disent : une fiche datée et suivie la
+	 * déclare « retirée du schéma » dans sa ligne `Entités`, et aucun script ne la supprime. Dès que le script
+	 * est là, cette base est en retard et la colonne se réclame.
+	 *
+	 * @param string[] $extraColumns
+	 * @return array<string, string> La fiche, par colonne
+	 */
+	private function getPendingRemovals(array $extraColumns): array {
+
+		if($extraColumns === []) {
+			return [];
+		}
+
+		$modules = $this->getModules();
+		$alterations = $this->getScriptAlterations();
+		$notes = array_reverse($this->getNotes(), TRUE);
+		$removals = [];
+
+		foreach($extraColumns as $column) {
+
+			[$table, $property] = explode('.', $column, 2);
+
+			$entity = $modules[$table]->getModule();
+			$note = array_find_key($notes, fn(string $content) => self::declaresRemoval($content, $entity, $property));
+
+			if(
+				$note !== NULL and
+				array_any($alterations, fn(array $statements) => self::altersColumn($statements, $table, 'DROP', $property)) === FALSE
+			) {
+				$removals[$column] = $note;
+			}
+
+		}
+
+		return $removals;
+
+	}
+
+	/**
+	 * Le contenu de chaque fiche datée et suivie de `migration/`, de la plus ancienne à la plus récente.
+	 *
+	 * @return array<string, string>
+	 */
+	private function getNotes(): array {
+
+		$files = array_filter(\dev\SentinelLib::getGitList('tracked') ?? [], fn(string $file) => preg_match('#(^|/)migration/\d{4}-\d{2}-\d{2}-[^/]*\.md$#', $file) === 1);
+
+		usort($files, fn(string $a, string $b) => strcmp(basename($a), basename($b)));
+
+		$root = \dev\SentinelLib::getRoot();
+		$notes = [];
+
+		foreach($files as $file) {
+			if(is_file($root.'/'.$file)) {
+				$notes[$file] = file_get_contents($root.'/'.$file);
+			}
+		}
+
+		return $notes;
+
+	}
+
+	/**
+	 * La ligne `Entités` de la fiche dit la colonne de cette entité « retirée du schéma », dans la parenthèse
+	 * qui suit l'entité. Publique pour la même raison qu'`addsColumn()`.
+	 */
+	public static function declaresRemoval(string $note, string $entity, string $property): bool {
+
+		if(preg_match('/^- Entités : .*$/mu', $note, $match) !== 1) {
+			return FALSE;
+		}
+
+		return preg_match('/`'.preg_quote($entity, '/').'` \([^)]*`'.preg_quote($property, '/').'`[^)]*\bretirées? du schéma/u', $match[0]) === 1;
+
+	}
+
+	/**
+	 * MySQL refuse une insertion qui ne nomme pas cette colonne : elle n'accepte pas `NULL`, n'a pas de
+	 * défaut, et la base ne la remplit pas elle-même. Tant qu'aucun module ne la déclare, le code ne l'écrit pas
+	 * et aucune ligne n'entre plus dans la table. Publique pour la même raison qu'`addsColumn()`.
+	 *
+	 * @param array{IS_NULLABLE: string, COLUMN_DEFAULT: ?string, EXTRA: string} $column
+	 */
+	public static function isRequired(array $column): bool {
+		return ($column['IS_NULLABLE'] === 'NO' and $column['COLUMN_DEFAULT'] === NULL and preg_match('/auto_increment|GENERATED/', $column['EXTRA']) === 0);
+	}
+
+	/**
+	 * Parmi les colonnes d'un autre type que le type déclaré, celles que le dernier script qui les modifie a mises
+	 * dans le type que la base porte : la base est en avance, le `.yml` suit au second temps. Celle que le script
+	 * mène à un autre type que le sien est en retard, et reste réclamée.
+	 *
+	 * @param array<string, array{real: string, declared: string}> $wrongTypes
+	 * @return array<string, string> Le script, par colonne
+	 */
+	private function getTypeFirstSteps(array $wrongTypes): array {
+
+		if($wrongTypes === []) {
+			return [];
+		}
+
+		$firstSteps = [];
+
+		foreach($wrongTypes as $column => ['real' => $real]) {
+
+			[$table, $property] = explode('.', $column, 2);
+
+			$types = array_filter(array_map(fn(array $statements) => self::getModifiedType($statements, $table, $property), $this->getScriptAlterations()));
+
+			if($types !== [] and end($types) === $real) {
+				$firstSteps[$column] = array_key_last($types);
+			}
+
+		}
+
+		return $firstSteps;
+
+	}
+
+	/**
+	 * Les `ALTER TABLE` de chaque script daté et suivi, du plus ancien au plus récent.
+	 *
+	 * @return array<string, array<array{table: ?string, body: string}>>
+	 */
+	private function getScriptAlterations(): array {
+
+		static $alterations = NULL;
+
+		if($alterations !== NULL) {
+			return $alterations;
+		}
+
+		$output = array_filter(\dev\SentinelLib::getGitList('tracked') ?? [], fn(string $file) => preg_match('#(^|/)migration/.*\.php$#', $file) === 1);
+
+		$root = \dev\SentinelLib::getRoot();
+		$alterations = [];
+
+		// `*/migration/*.php` prend aussi le package `internal/migration`, dont les fichiers ne sont pas des
+		// scripts : seul un nom daté en est un. L'ordre des dates fait du premier script trouvé le plus ancien.
+		usort($output, fn(string $a, string $b) => strcmp(basename($a), basename($b)));
+
+		foreach($output as $file) {
+			if(preg_match('/^\d{4}-\d{2}-\d{2}-/', basename($file)) === 1 and is_file($root.'/'.$file)) {
+				$alterations[$file] = self::getAlterations(file_get_contents($root.'/'.$file));
+			}
+		}
+
+		return $alterations;
 
 	}
 
@@ -449,6 +659,31 @@ class MigrationSchemaSentinelTest extends \Test {
 	 */
 	public static function dropsColumn(string $source, string $table, string $property): bool {
 		return self::altersColumn(self::getAlterations($source), $table, 'DROP', $property);
+	}
+
+	/**
+	 * La famille de type où un `ALTER TABLE … MODIFY` du script mène la colonne de cette table, NULL quand aucun ne
+	 * la modifie. Publique pour la même raison qu'`addsColumn()`.
+	 */
+	public static function modifiesColumnTo(string $source, string $table, string $property): ?string {
+		return self::getModifiedType(self::getAlterations($source), $table, $property);
+	}
+
+	/**
+	 * @param array<array{table: ?string, body: string}> $statements
+	 */
+	private static function getModifiedType(array $statements, string $table, string $property): ?string {
+
+		$type = NULL;
+
+		foreach($statements as $statement) {
+			if($statement['table'] === $table and preg_match('/\bMODIFY\s+(?:COLUMN\s+)?`?'.preg_quote($property, '/').'`?\s+([a-z]+)/i', $statement['body'], $match) === 1) {
+				$type = strtolower($match[1]);
+			}
+		}
+
+		return $type;
+
 	}
 
 	/**
@@ -670,13 +905,7 @@ class MigrationSchemaSentinelTest extends \Test {
 			return $title;
 		}
 
-		$columns = [];
-
-		foreach($firstStepsOver as $column => $script) {
-			$columns[] = $column.' ('.$script.')';
-		}
-
-		return $title." : ".implode(', ', $columns)."\n"
+		return $title." : ".$this->listColumns($firstStepsOver)."\n"
 			."NE RIEN JOUER : la base a déjà ces colonnes, le script qui les pose est joué. Leur second temps, la déclaration au `.yml` et au module, n'est jamais parti. "
 			."Le geste revient à la session qui a écrit le script : déclarer la colonne si le script est joué en production (python3 .claude/serveur/lire.py migrations), ou la retirer par un script neuf si elle est abandonnée.";
 
@@ -694,14 +923,57 @@ class MigrationSchemaSentinelTest extends \Test {
 			return '';
 		}
 
-		$columns = [];
+		return "\nTolérées comme premier temps, ".self::FIRST_STEP_DAYS." jours à compter de la date du script, puis réclamées : ".$this->listColumns($firstStepsOpen);
 
-		foreach($firstStepsOpen as $column => $script) {
-			$columns[] = $column.' ('.$script.')';
+	}
+
+	/**
+	 * Les colonnes dont le retrait attend son script, dites comme les premiers temps dans chaque message d'échec.
+	 *
+	 * @param array<string, string> $removalsOpen La fiche, par colonne
+	 */
+	private function explainRemovalsOpen(array $removalsOpen): string {
+
+		if($removalsOpen === []) {
+			return '';
 		}
 
-		return "\nTolérées comme premier temps, ".self::FIRST_STEP_DAYS." jours à compter de la date du script, puis réclamées : ".implode(', ', $columns);
+		return "\nTolérées en attente du script qui les supprime, ".self::FIRST_STEP_DAYS." jours à compter de la date de la fiche, puis réclamées : ".$this->listColumns($removalsOpen);
 
+	}
+
+	/** @param array<string, string> $removalsOver La fiche, par colonne */
+	private function explainRemovalsOver(array $removalsOver): string {
+
+		$title = "Colonnes sorties du schéma depuis plus de ".self::FIRST_STEP_DAYS." jours, qu'aucun script ne supprime";
+
+		if($removalsOver === []) {
+			return $title;
+		}
+
+		return $title." : ".$this->listColumns($removalsOver)."\n"
+			."Le geste revient à la session qui a écrit la fiche : pousser le script qui supprime la colonne, une fois en production le code qui ne la déclare plus.";
+
+	}
+
+	/** @param array<string, string> $required Le script ou la fiche, par colonne */
+	private function explainRequired(array $required): string {
+
+		$title = "Colonnes qu'aucun module ne déclare et que MySQL exige à chaque insertion";
+
+		if($required === []) {
+			return $title;
+		}
+
+		return $title." : ".$this->listColumns($required)."\n"
+			."Aucune ligne n'entre plus dans ces tables tant que la colonne est en base. "
+			."Le geste revient à la session qui a écrit le fichier : poser un DEFAULT par un script, joué en production avant le code qui ne déclare pas la colonne (migration/README.md, « Un changement se pousse en deux temps »).";
+
+	}
+
+	/** @param array<string, string> $files Le fichier, par colonne */
+	private function listColumns(array $files): string {
+		return implode(', ', array_map(fn(string $column, string $file) => $column.' ('.$file.')', array_keys($files), $files));
 	}
 
 	/**
@@ -763,14 +1035,11 @@ class MigrationSchemaSentinelTest extends \Test {
 
 		if($tracked === NULL) {
 
-			$output = [];
-			$code = 0;
-
-			exec('git ls-files migration/ 2>/dev/null', $output, $code);
+			$paths = \dev\SentinelLib::getGitList('tracked');
 
 			// Sans réponse de git, aucun fichier ne se dit non suivi : la marque disparaît, elle ne
 			// se pose pas à tort sur des fichiers qui sont peut-être commités.
-			$tracked = ($code === 0) ? array_flip($output) : FALSE;
+			$tracked = ($paths === NULL) ? FALSE : array_flip(array_filter($paths, fn(string $file) => str_starts_with($file, 'migration/')));
 
 		}
 

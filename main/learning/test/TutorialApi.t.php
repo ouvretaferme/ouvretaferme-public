@@ -200,6 +200,17 @@ class TutorialApiTest extends \dev\ApiTest {
 
 			$this->assertEquals(['training-entries', 'double', 'Écritures du mois', 10.0], [$eBlock['type'], $eBlock['variant'], $eBlock['title'], $eBlock['settings']['entries'][0]['debit']], 'relu en base, avec sa forme, son titre et son écriture');
 
+			// Le corps le plus profond que l'API reçoit, et que la référence ne décrit pas : le réglage relu, sous `expected`
+			$read = $this->callApi('GET', 'block/{id}', get: ['id' => $response['body']['id']])['body'];
+
+			$update = $this->callApi('PUT', 'block/{id}', body: [
+				'properties' => ['title'],
+				'title' => 'Écritures de mars',
+				'expected' => ['settings' => $read['settings']],
+			], get: ['id' => $read['id']]);
+
+			$this->assertEquals([200, 'Écritures de mars'], [$update['status'], $update['body']['title'] ?? NULL], 'le réglage relu passe la profondeur que le socle accepte (\ApiRoute::BODY_DEPTH) : '.json_encode($update['body']));
+
 		} finally {
 			$property->setValue(NULL, $routes);
 		}

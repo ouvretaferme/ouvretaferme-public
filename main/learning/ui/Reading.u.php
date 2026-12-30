@@ -113,8 +113,7 @@ class ReadingUi {
 		if($journal === []) {
 
 			return \main\DesignUi::getBlockEmpty(
-				s("Aucune leçon ouverte"),
-				($team ? s("Chaque leçon que ce stagiaire ouvre s'inscrira ici, avec son heure et sa durée.") : s("Chaque leçon que vous ouvrez s'inscrira ici, avec son heure et sa durée."))
+				s("Aucune leçon ouverte")
 			);
 
 		}

@@ -567,7 +567,7 @@ class TaskDetailLib {
 
 			$fw->validate();
 
-			$harvestMore = round($eTask['harvestDay'] - $eTask['harvestDates'][$harvestDate], 3);
+			$harvestMore = round($eTask['harvestDay'] - $eTask['harvestDates'][$harvestDate], \series\TaskLib::HARVEST_PRECISION);
 
 		} else {
 
@@ -575,9 +575,11 @@ class TaskDetailLib {
 
 			$fw->validate();
 
-			$harvestMore = $eTask['harvestMore'];
+			$harvestMore = round($eTask['harvestMore'], \series\TaskLib::HARVEST_PRECISION);
 
 		}
+
+		$harvestRead = $eTask['harvest'];
 
 		if($harvestMore !== 0.0) {
 			\series\TaskLib::buildHarvests($cTask, $harvestMore, $harvestDate, var_filter($input['harvestUnit'] ?? NULL, 'string'), 'fair');
@@ -593,8 +595,9 @@ class TaskDetailLib {
 
 		\series\Task::model()->beginTransaction();
 
+			// Un refus annule la transaction et lève avant le stock.
 			if($harvestMore !== 0.0) {
-				\series\TaskLib::update($eTask, ['harvest', 'harvestUnit']);
+				\series\TaskLib::updateHarvest($eTask, $harvestRead, replace: ($input['mode'] ?? NULL) === 'replace');
 			}
 
 			HarvestStockLib::write($eTaskStock, $eProductStock, $stockRemember, $harvestMore);

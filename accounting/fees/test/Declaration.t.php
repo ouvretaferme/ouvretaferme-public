@@ -1,6 +1,8 @@
 <?php
 namespace fees;
 
+require_once __DIR__.'/../../../main/main/test/PhoneFixture.php';
+
 /**
  * Le brouillon, le dépôt et la réouverture de la déclaration des honoraires (`DeclarationLib`). En brouillon, les tables
  * ne gardent que les choix de la structure ; le dépôt écrit la seule photo de ce qui est déposé, que la réouverture
@@ -11,6 +13,8 @@ namespace fees;
  * Lancement : dev/test package=fees file=Declaration
  */
 class DeclarationTest extends \account\AccountingTest {
+
+	use \main\PhoneFixture;
 
 	const int YEAR = 2031;
 
@@ -78,6 +82,128 @@ class DeclarationTest extends \account\AccountingTest {
 
 		$this->assertEquals('DE LA FONTAINE-SAINT-MARTIN DU', DeclarationLib::getSnapshot(DeclarationLib::getByYear(self::YEAR))['beneficiaries'][0]['lastName'], 'le relevé déposé se lit dans la photo');
 
+	}
+
+	/**
+	 * La raison sociale déclarée est l'exacte, avant la coupe à 50 : l'identifiant que la réception d'une facture ajoute au
+	 * tiers d'un homonyme n'en fait pas partie, et une parenthèse qui est à elle reste.
+	 */
+	public function testHomonymsAreDeclaredUnderTheirExactLegalName(): void {
+
+		$legalNameLong = str_pad('Cabinet long '.uniqid(), 45, 'a');
+		$legalName = 'Cabinet '.uniqid();
+		$name = 'Cabinet nom '.uniqid();
+
+		$expected = [];
+
+		foreach([
+			[$legalName, '100000001', $legalName],
+			[$legalName.' (100000002)', '100000002', $legalName],
+			[$legalNameLong.' (100000003)', '100000003', $legalNameLong],
+			[$legalName.' (Ain)', '100000004', $legalName.' (Ain)'],
+			[$legalName.' (100000008)', '100000005', $legalName.' (100000008)'],
+			[NULL, '100000006', NULL],
+		] as [$legalNameStored, $siren, $legalNameDeclared]) {
+
+			$eThirdParty = $this->createBeneficiary('Avocat', 3000.00, ['legalName' => $legalNameStored, 'siren' => $siren, 'siret' => $siren.'00011']);
+
+			if($legalNameStored === NULL) {
+
+				// Sans build() : la réception écrit ce nom depuis la facture
+				$eThirdParty['name'] = $name.\thirdParty\ThirdParty::getNameSuffix($siren);
+				\thirdParty\ThirdPartyLib::update($eThirdParty, ['name']);
+
+			}
+
+			$expected[$siren.'00011'] = $legalNameDeclared ?? $name;
+
+		}
+
+		$retained = array_filter(BeneficiaryLib::getByYear(self::YEAR)['beneficiaries'], fn(array $beneficiary) => $beneficiary['isRetained']);
+		$rows = array_map(new FeesUi()->getBeneficiaryHead(...), array_values($retained));
+
+		$this->assertEquals(6, count($rows), 'les six bénéficiaires sont au relevé');
+		$this->assertTrue(str_contains(end($rows), $name.' ') === FALSE and str_contains(end($rows), $name), 'le relevé donne le nom sans l\'identifiant');
+		$this->assertTrue(str_contains(end($rows), 'SIREN 100000006'), 'l\'identifiant y est à part');
+		$this->assertFalse(str_contains($rows[0], 'SIREN'), 'et seulement pour le tiers d\'un homonyme');
+
+		DeclarationLib::declare(self::YEAR);
+
+		$eDeclaration = DeclarationLib::getByYear(self::YEAR);
+		$snapshot = DeclarationLib::getSnapshot($eDeclaration);
+
+		$declared = array_column($snapshot['beneficiaries'], 'legalName', 'siret');
+		ksort($declared);
+
+		$this->assertEquals($expected, $declared, 'chacun est déclaré sous sa raison sociale exacte, avec son SIRET');
+
+		$html = new FeesUi()->getDeclared($this->eStructure, self::YEAR, $eDeclaration, $snapshot, new History());
+
+		foreach(['100000001' => TRUE, '100000002' => TRUE, '100000003' => FALSE] as $siren => $hasSiret) {
+			$this->assertEquals($hasSiret, str_contains($html, 'SIRET '.$siren.'00011'), 'au relevé déposé, le SIRET de '.$siren.' distingue deux raisons sociales égales, et elles seules');
+		}
+
+		// Le relevé déposé se lit dans sa photo : une raison sociale changée ensuite, identifiant compris, n'y entre pas
+		$eThirdParty['legalName'] = $name.' SARL'.\thirdParty\ThirdParty::getNameSuffix('100000006');
+		\thirdParty\ThirdPartyLib::update($eThirdParty, ['legalName']);
+
+		$this->assertEquals($snapshot, DeclarationLib::getSnapshot(DeclarationLib::getByYear(self::YEAR)), 'le relevé déposé ne change pas');
+
+	}
+
+	/**
+	 * Sous le nom exact, l'identifiant qui le distingue : le numéro de TVA d'un étranger, et le SIREN du SIRET quand celui de
+	 * la fiche est mal formé. Au relevé déposé, un étranger sans SIRET se distingue par sa commune.
+	 */
+	public function testHomonymIdentifierIsShownUnderTheExactName(): void {
+
+		$legalName = 'Atelier '.uniqid();
+		$expected = [];
+
+		foreach([
+			'BE0100000001' => [['vatNumber' => 'BE 0100.000.001', 'legalCity' => 'Gand'], 'Numéro de TVA BE0100000001', 'GAND'],
+			'BE0100000002' => [['vatNumber' => 'BE0100000002', 'legalCity' => 'Anvers'], 'Numéro de TVA BE0100000002', 'ANVERS'],
+			'100000003' => [['siren' => '100 000', 'siret' => '10000000300011', 'legalCity' => 'Lens'], 'SIREN 100000003', 'SIRET 10000000300011'],
+		] as $identifier => [$properties, $annotation, $annotationDeclared]) {
+
+			$identifier = (string)$identifier;
+			$suffix = \thirdParty\ThirdParty::getNameSuffix($identifier);
+
+			$eThirdParty = $this->createBeneficiary('Avocat', 3000.00, $properties + ['legalName' => $legalName.$suffix]);
+			$name = 'Atelier nom '.uniqid();
+
+			// Sans build() : la réception écrit ce nom depuis la facture
+			$eThirdParty['name'] = $name.$suffix;
+			\thirdParty\ThirdPartyLib::update($eThirdParty, ['name']);
+
+			$expected[$eThirdParty['id']] = [$name, $annotation, $annotationDeclared];
+
+		}
+
+		$beneficiaries = BeneficiaryLib::getByYear(self::YEAR)['beneficiaries'];
+
+		foreach($expected as $thirdParty => [$name, $annotation]) {
+
+			$text = $this->getText(new FeesUi()->getBeneficiaryHead($beneficiaries[$thirdParty]));
+
+			$this->assertTrue(str_contains($text, $name.' '.$annotation.' '), $annotation.', sous le nom : '.$text);
+
+		}
+
+		DeclarationLib::declare(self::YEAR);
+
+		$eDeclaration = DeclarationLib::getByYear(self::YEAR);
+		$text = $this->getText(new FeesUi()->getDeclared($this->eStructure, self::YEAR, $eDeclaration, DeclarationLib::getSnapshot($eDeclaration), new History()));
+
+		foreach($expected as [, , $annotationDeclared]) {
+			$this->assertTrue(str_contains(mb_strtoupper($text), mb_strtoupper($legalName).' '.$annotationDeclared.' '), 'au relevé déposé, '.$annotationDeclared.' : '.$text);
+		}
+
+	}
+
+	/** Le texte lu à l'écran, les blocs séparés par une espace. */
+	private function getText(string $html): string {
+		return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags(str_replace('<', ' <', $html)))));
 	}
 
 	public function testDeclareRefusedWithoutNature(): void {
@@ -324,6 +450,69 @@ class DeclarationTest extends \account\AccountingTest {
 			\Cache::redis()->delete($key);
 		}
 
+	}
+
+	/**
+	 * Au téléphone, « Montant TTC (€) » se lit une fois en tête du relevé, du Contrôle et du relevé déposé, et chaque rang
+	 * garde son montant. Bug nommé : un intitulé perdu avec les libellés des rangs, ou un geste du Contrôle resté caché.
+	 */
+	public function testTheAmountIsNamedOnceOnThePhone(): void {
+
+		$this->createBeneficiary('Avocat', 3000.00);
+		$this->createBeneficiary('Notaire', 1200.00);
+		$this->createBeneficiary('Géomètre', 300.00);
+		$this->createBeneficiary('Administrateur', 2500.00, account: '65300000');
+
+		$report = BeneficiaryLib::getByYear(self::YEAR);
+		$ui = new FeesUi();
+
+		$eStructure = new class($this->eStructure->getArrayCopy()) extends \structure\Structure {
+
+			// Les gestes du Contrôle suivent ce droit, qui lit le compte en ligne : il n'est pas ce que le cas éprouve
+			public function canManageAccounting(): bool {
+				return TRUE;
+			}
+
+		};
+
+		$beneficiaries = $this->getPhoneDocument($ui->getBeneficiaries($this->eStructure, self::YEAR, $report));
+		$check = $this->getPhoneDocument($ui->getCheck($eStructure, self::YEAR, DeclarationLib::getByYear(self::YEAR), $report, [], [], new \Collection()));
+
+		$this->assertEquals(['Bénéficiaire', 'Montant TTC (€)'], $this->getPhoneHead($beneficiaries), 'le relevé');
+		$this->assertEquals(['Écriture ou bénéficiaire', 'Montant TTC (€)'], $this->getPhoneHead($check), 'le Contrôle');
+
+		foreach(['Avocat' => '3 000,00', 'Notaire' => '1 200,00', 'Administrateur' => '2 500,00', 'Géomètre' => '300,00'] as $name => $amount) {
+			$this->assertEquals($amount, $this->getRowAmount($beneficiaries, $name), $name.', au relevé');
+		}
+
+		$this->assertTrue(in_array('1 écriture', array_map($this->getPhoneText(...), iterator_to_array($this->getRow($beneficiaries, 'Géomètre')?->children ?? [])), TRUE), 'sous le seuil, le rang dit son nombre d\'écritures, qu\'aucun détail ne donne');
+
+		$this->assertEquals('2 500,00', $this->getRowAmount($check, 'Administrateur'), 'au Contrôle');
+		$this->assertEquals('Compléter la fiche', $this->getPhoneText($this->getRow($check, 'Administrateur')?->querySelector('td:last-child a[href]')), 'le Contrôle garde le geste qu\'il attend');
+
+		// La photo d'un dépôt n'a que ce que la déclaration porte
+		$declared = $this->getPhoneDocument($ui->getDeclared($this->eStructure, self::YEAR, new Declaration(['status' => Declaration::DECLARED]), ['beneficiaries' => [[
+			'legalName' => 'Avocat', 'type' => NULL, 'lastName' => NULL, 'firstNames' => NULL, 'siret' => NULL, 'city' => NULL, 'dsn' => FALSE,
+			'amounts' => [Amount::H => ['computed' => 3000.00, 'declared' => 2800.00]],
+		]]], new History()));
+
+		$this->assertEquals(['Bénéficiaire', 'Montant TTC (€)'], $this->getPhoneHead($declared), 'le relevé déposé');
+		$this->assertEquals('2 800,00Montant calculé 3 000,00', $this->getRowAmount($declared, 'Avocat'), 'le montant déposé et le calculé');
+
+		foreach([$beneficiaries, $check, $declared] as $document) {
+			$this->assertEquals(0, $document->querySelectorAll('[data-label]')->length, 'aucun rang ne réécrit l\'intitulé');
+		}
+
+	}
+
+	/** Le rang dont le sujet commence par ce nom. */
+	private function getRow(\Dom\HTMLDocument $document, string $name): ?\Dom\Element {
+		return array_find(iterator_to_array($document->querySelectorAll('tbody > tr')), fn(\Dom\Element $row) => str_starts_with($this->getPhoneText($row), $name));
+	}
+
+	/** Sa dernière valeur alignée à droite, vide quand le rang ou la valeur manque. */
+	private function getRowAmount(\Dom\HTMLDocument $document, string $name): string {
+		return strtr($this->getPhoneText($this->getRow($document, $name)?->querySelector('td:nth-last-child(1 of .text-end)')), ["\u{A0}" => ' ', "\u{202F}" => ' ']);
 	}
 
 	/**

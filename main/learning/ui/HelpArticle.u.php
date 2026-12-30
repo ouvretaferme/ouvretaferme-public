@@ -96,7 +96,8 @@ class HelpArticleUi extends HelpUi {
 	}
 
 	/**
-	 * Au sommaire, le nom du module mène à son article entier, quand la table le nomme.
+	 * Au sommaire, le nom du module mène à son article entier, quand la table le nomme. Au téléphone, il
+	 * déplie le module, et c'est la ligne de `getChapterWhole()` qui y mène.
 	 */
 	protected function getChapterHeading(Chapter $eChapter): string {
 
@@ -108,6 +109,24 @@ class HelpArticleUi extends HelpUi {
 
 	}
 
+	protected function getChapterWhole(Chapter $eChapter): string {
+
+		if($eChapter->getArticlePath() === NULL) {
+			return '';
+		}
+
+		// Le CSS ne tire pas cette ligne du nom du module, qui est ce lien au bureau et déplie le module au téléphone
+		$h = '<a href="'.self::urlChapter($eChapter).'" class="util-deck-row util-deck-detail hide-md-up">';
+			$h .= '<span class="util-deck-row-name"><b>'.s("Lire tout l'article").'</b></span>';
+			if($eChapter['minutes'] !== NULL) {
+				$h .= '<span class="color-muted">'.CourseUi::getDuration($eChapter['minutes']).'</span>';
+			}
+		$h .= '</a>';
+
+		return $h;
+
+	}
+
 	protected function urlSummaryLesson(Lesson $eLesson): string {
 		return self::urlLesson($eLesson);
 	}
@@ -116,7 +135,7 @@ class HelpArticleUi extends HelpUi {
 	 * Le module en entier, sous le nom de sa phase quand il en a une : sa bande, la colonne de ses
 	 * leçons, qui mène à chacune dans la page, puis ses leçons à la suite, chacune à son ancre (`anchor`,
 	 * `LessonLib::fillArticle()`) et sous son nom, sauf un résumé que sa bande nomme déjà, et la paire
-	 * qui mène aux articles voisins de la phase.
+	 * qui mène aux articles voisins de la phase. La flèche ramène au module dans le sommaire.
 	 */
 	public function getArticle(Phase $ePhase, Chapter $eChapter, Chapter $eChapterPrevious, Chapter $eChapterNext): string {
 
@@ -126,21 +145,16 @@ class HelpArticleUi extends HelpUi {
 		$h = \main\DesignUi::getPageHero(
 			encode($eChapter['name']),
 			label: $ePhase->empty() ? '' : encode($ePhase['name']),
-			back: self::URL_ARTICLES.($ePhase->empty() ? '' : '#phase-'.$ePhase['id']),
+			back: self::URL_ARTICLES.'#module-'.$eChapter['id'],
 			lead: ($eChapter['summary'] === NULL) ? '' : encode($eChapter['summary'])
 		);
 
-		$url = self::urlChapter($eChapter);
-
-		$side = '';
-
-		foreach($eChapter['cLesson'] as $eLesson) {
-			$side .= \main\DesignUi::getFilterOption(encode($eLesson['name']), ['href' => $url.'#'.$eLesson['anchor'], 'data-target' => $eLesson['anchor'], 'data-ajax-navigation' => 'never', 'onclick' => 'MainSummary.go(event, this)']);
-		}
-
-		$content = \main\DesignUi::getLayoutAsideSide(\main\DesignUi::getFilterNav($side, 'veil'), 'nav', ['id' => 'learning-lesson-side', 'onrender' => 'MainSummary.start(this)']);
+		$content = \main\DesignUi::getLayoutAsideSide($this->getArticleSummary($eChapter, 'veil'), 'nav', ['id' => 'learning-lesson-side', 'class' => 'hide-md-down', 'onrender' => 'MainSummary.start(this)']);
 
 		$content .= '<div>';
+
+			// Le CSS ne met pas la colonne de côté dans le texte et ne la replie pas : le sommaire du téléphone est un second rendu
+			$content .= \main\DesignUi::getFold(\main\DesignUi::getFoldHead(s("Sommaire")), $this->getArticleSummary($eChapter, 'menu'), class: 'hide-lg-up mb-1');
 
 			foreach($eChapter['cLesson'] as $eLesson) {
 				$content .= '<section id="'.encode($eLesson['anchor']).'" class="learning-article-lesson">';
@@ -158,6 +172,25 @@ class HelpArticleUi extends HelpUi {
 		$h .= \main\DesignUi::getBand($content, 'learning-lesson learning-article', container: \main\DesignUi::getLayoutAsideContainer('17rem'));
 
 		return $h;
+
+	}
+
+	/**
+	 * Le sommaire des leçons, où `MainSummary` marque dans la colonne celle qu'on lit. `$layout` est celui de
+	 * `\main\DesignUi::getFilterNav()` : 'veil' pour la colonne du bureau, 'menu' pour la liste que le pli ouvre sous
+	 * 992 px.
+	 */
+	private function getArticleSummary(Chapter $eChapter, string $layout): string {
+
+		$url = self::urlChapter($eChapter);
+
+		$h = '';
+
+		foreach($eChapter['cLesson'] as $eLesson) {
+			$h .= \main\DesignUi::getFilterOption(encode($eLesson['name']), ['href' => $url.'#'.$eLesson['anchor'], 'data-target' => $eLesson['anchor'], 'data-ajax-navigation' => 'never', 'onclick' => 'MainSummary.go(event, this)']);
+		}
+
+		return \main\DesignUi::getFilterNav($h, $layout);
 
 	}
 

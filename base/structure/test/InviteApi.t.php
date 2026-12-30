@@ -85,7 +85,7 @@ class InviteApiTest extends \dev\ApiTest {
 
 		$fw = new \FailWatch();
 
-		// Le formulaire « Ajouter un client », construit comme son doCreate (forme de amap/test/Customer).
+		// Le formulaire « Nouveau client », construit comme son doCreate (forme de amap/test/Customer).
 		$eCustomer->build(['category', 'firstName', 'lastName', 'email', 'deliveryCountry', 'invoiceCountry'], [
 			'category' => \selling\Customer::PRIVATE,
 			'firstName' => 'Invitation',
@@ -242,10 +242,15 @@ class InviteApiTest extends \dev\ApiTest {
 
 	}
 
-	/** Une invitation nominative ne doit pas pouvoir circuler : limit.email la ramène à 1. */
+	/** Une invitation nominative ne doit pas pouvoir circuler : elle sert une fois, et une autre limite est refusée. */
 	public function testEmailInviteIsSingleUse(): void {
 
-		$create = $this->createInvite(['limit' => 5]);
+		$response = $this->createInvite(['limit' => 5]);
+
+		$this->assertEquals(400, $response['status']);
+		$this->assertEquals('Invite::limit.unavailable', $response['body'][0]['code'] ?? NULL);
+
+		$create = $this->createInvite(['limit' => NULL]);
 
 		$this->assertEquals(201, $create['status']);
 		$this->assertEquals(1, $create['body']['limit']);
@@ -370,6 +375,29 @@ class InviteApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(405, $response['status']);
 		$this->assertEquals('method_not_allowed', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/** Une invitation épuisée ne se supprime plus (`Invite::acceptDelete()`), elle reste lisible comme telle. */
+	public function testUsedUpInviteIsNotDeleted(): void {
+
+		$create = $this->createInvite();
+
+		$this->assertEquals(201, $create['status']);
+
+		$eInvite = InviteLib::getById($create['body']['id']);
+		$eInvite['used'] = $eInvite['limit'];
+
+		// Hors build() : `used` n'est construit par aucun formulaire ni par l'API, InviteLib::accept() le compte
+		// lui-même à chaque acceptation, et build() n'aurait rien à en juger.
+		InviteLib::update($eInvite, ['used']);
+
+		$delete = $this->callApi('DELETE', 'invite/{id}', get: ['id' => $eInvite['id']]);
+
+		$this->assertEquals(412, $delete['status']);
+		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE invite/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
+		$this->assertEquals(200, $this->callApi('GET', 'invite/{id}', get: ['id' => $eInvite['id']])['status'], 'l\'invitation reste');
 
 	}
 

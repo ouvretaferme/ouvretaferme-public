@@ -88,6 +88,8 @@ class RoleApiNetworkTest extends \dev\ApiTest {
 		$create = $this->callApi('POST', 'role', ['name' => 'zzTest Autre', 'learning' => Role::LIMITED]);
 
 		$this->assertEquals(412, $create['status'], 'un autre réseau ne crée pas de rôle');
+		$this->assertEquals('accept_create', $create['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST role']['precondition']['accept_create'], $create['body'][0]['message'] ?? NULL);
 
 		$eRole = RoleLib::getCreateElement($this->eStructure);
 		$eRole['name'] = 'zzTest Autre';

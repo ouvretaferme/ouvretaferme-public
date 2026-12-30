@@ -9,6 +9,9 @@ namespace data;
  */
 class MigrationPlayTest extends \dev\TransactionTest {
 
+	// Les fichiers de verrou d'étape présents avant le cas
+	private array $locks = [];
+
 	const CORPUS = __DIR__.'/migration-format';
 
 	// Une crontab où chaque serveur trouve une ligne de Lime, un commentaire et une variable compris.
@@ -36,6 +39,8 @@ class MigrationPlayTest extends \dev\TransactionTest {
 	 */
 	public function setUp(): void {
 
+		$this->locks = $this->getLockFiles();
+
 		parent::setUp();
 
 		$this->crontab = self::CRONTAB;
@@ -62,6 +67,10 @@ class MigrationPlayTest extends \dev\TransactionTest {
 		CrontabLib::$repository = fn(string $environment) => $this->repository[$environment] ?? NULL;
 		CrontabLib::$lime = fn() => '/var/www/otf/framework/lime.php';
 
+		// Les bases du poste sont en retard ou non selon le jour : un cas qui en veut en retard le pose lui-même
+		MigrationPlayLib::$basesLate = fn(): int => 0;
+		MigrationPlayLib::$scriptsLeft = fn(): array => [];
+
 	}
 
 	public function tearDown(): void {
@@ -73,6 +82,18 @@ class MigrationPlayTest extends \dev\TransactionTest {
 		CrontabLib::$repository = NULL;
 		CrontabLib::$lime = NULL;
 
+		MigrationPlayLib::$basesLate = NULL;
+		MigrationPlayLib::$scriptsLeft = NULL;
+
+		// Chaque étape jouée laisse son fichier de verrou dans le dossier git du clone : le test retire ceux qu'il a posés
+		foreach(array_diff($this->getLockFiles(), $this->locks) as $file) {
+			unlink($file);
+		}
+
+	}
+
+	private function getLockFiles(): array {
+		return glob(dirname(MigrationPlayLib::getLockFile('x', 1)).'/lime-migration-*.lock');
 	}
 
 	/**
@@ -93,6 +114,36 @@ class MigrationPlayTest extends \dev\TransactionTest {
 			file_put_contents($directory.'/sous-dossier/'.$name.'.md', "# Titre\n");
 
 			$this->assertEquals($directory.'/'.$name.'.md', MigrationPlayLib::getPath($name, $directory));
+
+			// Un dossier du dossier temporaire remplace `migration/` par DIRECTORY_TEST, aucun autre
+			foreach([$directory => $directory, '/etc' => MigrationPlayLib::DIRECTORY, $directory.'/../..' => MigrationPlayLib::DIRECTORY] as $set => $expected) {
+
+				putenv(MigrationPlayLib::DIRECTORY_TEST.'='.$set);
+
+				try {
+					$this->assertEquals($expected, MigrationPlayLib::getDirectory(), $set);
+				} finally {
+					putenv(MigrationPlayLib::DIRECTORY_TEST);
+				}
+
+			}
+
+			$this->assertEquals(MigrationPlayLib::DIRECTORY, MigrationPlayLib::getDirectory(), 'sans la variable, migration/');
+
+			// Un dossier temporaire qui n'existe pas n'admet aucun dossier : le processus lancé hérite des deux variables
+			$tmp = getenv('TMPDIR');
+			putenv('TMPDIR=/zz-dossier-temporaire-absent');
+			putenv(MigrationPlayLib::DIRECTORY_TEST.'=/etc');
+
+			try {
+				$read = MigrationPlayLib::run(['-e', LIME_ENV, '-r', 'echo "\\n".\\data\\MigrationPlayLib::getDirectory()."\\n";']);
+			} finally {
+				putenv(MigrationPlayLib::DIRECTORY_TEST);
+				putenv(($tmp === FALSE) ? 'TMPDIR' : 'TMPDIR='.$tmp);
+			}
+
+			// Lime avertit qu'il ne pose pas ses fichiers de construction : la réponse est la dernière ligne
+			$this->assertEquals(MigrationPlayLib::DIRECTORY, array_slice(explode("\n", rtrim($read['output'], "\n")), -1)[0], 'sans dossier temporaire, migration/');
 
 			foreach(['README', $name.'.md', '../migration-'.getmypid().'/'.$name, 'sous-dossier/'.$name, $name.'/../../main/secret.c', '/etc/passwd', '', $name."\n", strtoupper($name), '2026-01-01-fichier-qui-n-existe-pas'] as $refused) {
 				$this->assertEquals(NULL, MigrationPlayLib::getPath($refused, $directory), json_encode($refused).' ne nomme aucun fichier du dossier');
@@ -739,10 +790,15 @@ class MigrationPlayTest extends \dev\TransactionTest {
 		$line = MigrationPlayLib::getPlan($review, 'production', $now)[2];
 
 		$this->assertEquals(
-			['number', 'title', 'nature', 'moment', 'servers', 'after', 'class', 'code', 'message', 'waited'],
+			['number', 'title', 'nature', 'moment', 'servers', 'after', 'writes', 'class', 'code', 'message', 'waited'],
 			array_keys($line),
 			'la forme d\'une ligne, que PLAN_FORMAT numérote'
 		);
+
+		// `writes` redit la clé « Écrit » de chaque étape : l'exécutant de mise en production y reconnait une lecture
+		$reading = $this->getSteps('compte-lecture');
+		$this->assertEquals(array_column($reading, 'writes'), array_column(MigrationPlayLib::getPlan($reading, 'production', $now), 'writes'));
+		$this->assertEquals([TRUE, TRUE], [in_array(FALSE, array_column($reading, 'writes'), TRUE), in_array(TRUE, array_column($reading, 'writes'), TRUE)], 'le cas porte une lecture et une écriture');
 		$this->assertEquals([3, 'configure', 'après le code', ['production'], [2], 'L\'étape ne se joue que si appels > 0.'], [$line['number'], $line['nature'], $line['moment'], $line['servers'], $line['after'], $line['message']]);
 		$this->assertEquals('L\'étape attend qu\'une personne fournisse value[appels].', MigrationPlayLib::getPlan([['condition' => NULL] + $review[2]], 'production', $now)[0]['message']);
 		$this->assertEquals('IRREVERSIBLE, les relectures d\'avant sont remplacées.', MigrationPlayLib::getPlan([$witness[2]], 'production', $now)[0]['message']);
@@ -1981,7 +2037,7 @@ class MigrationPlayTest extends \dev\TransactionTest {
 
 		$refused = [
 			'alone=1 ne se demande qu\'avec play=1.' => [...$crontab, 'back=1', 'alone=1'],
-			'show, check, plan, play, back, declare et block ne se demandent pas ensemble.' => [...$crontab, 'back=1', 'play=1'],
+			'show, check, plan, play, back, declare, block et late ne se demandent pas ensemble.' => [...$crontab, 'back=1', 'play=1'],
 			'back ne s\'écrit que back=1.' => [...$crontab, 'back=0'],
 			'back joue une étape, que step= nomme.' => ['file=compte-lecture', 'corpus=1', 'back=1'],
 			'L\'étape se joue sur production, pas sur ce serveur.' => [...$crontab, 'back=1'],
@@ -2159,6 +2215,447 @@ class MigrationPlayTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * Le parc que simulent les cas des bases en retard : `$late` bases, que `data/migrate` ramène à `$left` en sortant
+	 * en `$code`. Le contrôle répond ce qu'il répondrait sur elles, DEJA JOUEE tant qu'une base en retard lui cache ce qui
+	 * reste à faire, puis A JOUER jusqu'au jeu. Rend ce qu'`attempt()` rend et les commandes lancées, dans l'ordre.
+	 */
+	private function attemptOnBases(array $step, string $name, int $late, int $left = 0, int $code = 0, array $scripts = [], string $server = 'production', array $upstream = [], array $values = []): array {
+
+		$launched = [];
+		$isPlayed = FALSE;
+
+		MigrationPlayLib::$basesLate = function() use(&$late): int {
+			return $late;
+		};
+		MigrationPlayLib::$scriptsLeft = fn(): array => $scripts;
+
+		$run = function(array $command) use(&$launched, &$late, &$isPlayed, $left, $code): array {
+
+			if($command[2] === 'data/migrate') {
+				$launched[] = implode(' ', $command);
+				$late = $left;
+				return ['code' => $code, 'output' => "Structure #1\n"];
+			}
+
+			if(str_contains($command[3], 'DEJA JOUEE')) {
+				$launched[] = 'controle';
+				return ['code' => 0, 'output' => (($late > 0 or $isPlayed) ? 'DEJA JOUEE' : 'A JOUER')."\n"];
+			}
+
+			$launched[] = 'jeu';
+			$isPlayed = TRUE;
+
+			return ['code' => 0, 'output' => "pose\n"];
+
+		};
+
+		ob_start();
+
+		try {
+			$attempt = MigrationPlayLib::attempt([...$upstream, $step], $step, $name, $server, '2026-12-29 21:00', $values, run: $run, blob: str_repeat('d', 40));
+		} finally {
+			$printed = ob_get_clean();
+		}
+
+		$this->assertEquals('', $printed, 'rien ne s\'imprime, la réponse en json reste lisible');
+
+		return $attempt + ['launched' => $launched];
+
+	}
+
+	private function getStepOnBases(array $keys = []): array {
+		return $keys + ['servers' => ['production', 'bac à sable', 'dev'], 'moment' => 'après le code'] + $this->getSteps('jouable-en-dev')[0];
+	}
+
+	/**
+	 * Le 29/12, l'étape 2 de `2026-12-29-especes-autres-noms` rattachait les variétés d'espèces que `do406` venait de
+	 * relier, et son contrôle la disait déjà jouée sur les bases où `do406` n'était pas passé.
+	 */
+	public function testLateBasesAreMigratedBeforeTheStepIsJudged(): void {
+
+		$name = '2099-01-01-zz-bases-migrees';
+
+		foreach(['php' => 'prod', 'configure' => 'sandbox'] as $nature => $environment) {
+
+			$step = $this->getStepOnBases(($nature === 'php') ? [] : ['nature' => 'configure', 'route' => 'exemple/configure/bases', 'arguments' => ['write=1']]);
+			$server = array_search($environment, MigrationFormatLib::ENVIRONMENTS, TRUE);
+
+			// La route d'une étape configure tient à la place du code d'un bloc
+			$played = $this->attemptOnBases($step, $name.'-'.$nature, 3, server: $server);
+
+			$this->assertEquals([NULL, MigrationPlayLib::STATE_PLAYED, NULL], [$played['refusal'], $played['played']['state'], $played['played']['message']], $nature);
+			$this->assertEquals(['-e '.$environment.' data/migrate', 'controle', 'jeu', 'controle'], $played['launched'], $nature.', les bases d\'abord, puis le contrôle et le jeu');
+			$this->assertEquals([\migration\History::PLAYED], array_column($this->getRows($name.'-'.$nature), 2), $nature.', inscrite jouée');
+
+		}
+
+		// À jour, rien à migrer
+		$this->assertEquals(['controle', 'jeu', 'controle'], $this->attemptOnBases($this->getStepOnBases(), $name.'-a-jour', 0)['launched']);
+
+	}
+
+	/**
+	 * Le contrôle de l'amont est lu avant la migration, sur les mêmes bases en retard : il se relit après elle.
+	 */
+	public function testAnUpstreamStepIsReadAgainOnceTheBasesAreMigrated(): void {
+
+		$name = '2099-01-01-zz-bases-amont';
+		$first = $this->getStepOnBases(['number' => 1, 'after' => []]);
+		$second = $this->getStepOnBases(['number' => 2, 'after' => [1]]);
+
+		$refused = $this->attemptOnBases($second, $name, 3, upstream: [$first]);
+
+		$this->assertEquals(['apres', NULL], [$refused['refusal']['code'], $refused['played']]);
+		$this->assertTrue(str_contains($refused['refusal']['message'], 'l\'étape 1.'), $refused['refusal']['message']);
+		$this->assertEquals(['controle', '-e prod data/migrate', 'controle'], $refused['launched']);
+		$this->assertEquals([], $this->getRows($name));
+
+	}
+
+	public function testAFailedMigrationOfTheBasesRefusesTheStep(): void {
+
+		$name = '2099-01-01-zz-bases-echec';
+		$refused = $this->attemptOnBases($this->getStepOnBases(), $name, 3, left: 2, code: 255);
+
+		$this->assertEquals([NULL, ['-e prod data/migrate']], [$refused['played'], $refused['launched']], 'ni contrôle, ni jeu, ni seconde passe');
+		$this->assertTrue(in_array($refused['refusal']['code'], MigrationPlayLib::PLAN_STOPS, TRUE), 'un code que l\'exécutant sait tenir');
+		$this->assertEquals('apres', $refused['refusal']['code']);
+		$this->assertEquals(MigrationPlayLib::VERDICT_UNREADABLE, MigrationPlayLib::check($this->getStepOnBases(), $name, 'production', fn(array $command): array => ['code' => 0, 'output' => "DEJA JOUEE\n"])['verdict'], 'tenue sur ce refus puis relue par check=1, l\'étape n\'est pas dite faite');
+		$this->assertTrue(str_contains($refused['refusal']['message'], 'data/migrate est sortie en 255.') and str_contains($refused['refusal']['message'], 'php framework/lime.php -e prod data/migrate.'), $refused['refusal']['message']);
+		$this->assertEquals([], $this->getRows($name));
+
+	}
+
+	/**
+	 * Deux raisons laissent des bases en retard sans arrêter l'étape : un script de `data/upgrade` à jouer, et une base
+	 * dont une autre connexion tient la migration. L'étape se joue, et son constat ne s'inscrit pas.
+	 */
+	public function testAStepPlayedOnLateBasesIsNotWritten(): void {
+
+		$name = '2099-01-01-zz-bases-en-retard';
+
+		$waiting = $this->attemptOnBases($this->getStepOnBases(), $name, 3, scripts: ['2099-01-01-attend']);
+
+		$this->assertEquals([NULL, MigrationPlayLib::STATE_DONE, ['controle']], [$waiting['refusal'], $waiting['played']['state'], $waiting['launched']], 'aucune migration devant un script à jouer');
+		$this->assertTrue(str_contains($waiting['played']['message'], '3 bases de structure sont en retard') and str_contains($waiting['played']['message'], '2099-01-01-attend'), $waiting['played']['message']);
+
+		$held = $this->attemptOnBases($this->getStepOnBases(), $name, 3, left: 1);
+
+		$this->assertEquals([NULL, MigrationPlayLib::STATE_DONE, ['-e prod data/migrate', '-e prod data/migrate', 'controle']], [$held['refusal'], $held['played']['state'], $held['launched']], 'une base tenue ailleurs se reprend une fois, puis n\'arrête rien');
+		$this->assertTrue(str_contains($held['played']['message'], 'Une base de structure est en retard'), $held['played']['message']);
+
+		$this->assertEquals([], $this->getRows($name));
+
+		// Sans objet, l'étape n'a lu aucune base
+		$step = $this->getStepOnBases(['condition' => ['value' => 'lignes', 'operator' => '>', 'number' => 0], 'values' => ['lignes' => ['origin' => 'sortie', 'step' => 1, 'json' => 'lignes', 'pattern' => NULL, 'detail' => NULL]], 'otherwise' => 'Rien à faire.']);
+		$skipped = $this->attemptOnBases($step, $name, 3, scripts: ['2099-01-01-attend'], values: ['lignes' => '0']);
+
+		$this->assertEquals([MigrationPlayLib::STATE_SKIPPED, 'Rien à faire.', []], [$skipped['played']['state'], $skipped['played']['message'], $skipped['launched']]);
+		$this->assertEquals([\migration\History::SKIPPED], array_column($this->getRows($name), 2));
+
+	}
+
+	/**
+	 * Une étape d'avant les scripts, une crontab, une étape hors mise en production ou un poste de dev ne migrent rien.
+	 */
+	public function testOnlyAStepAfterTheCodeMigratesTheBases(): void {
+
+		$name = '2099-01-01-zz-bases-autres';
+
+		foreach([
+			'avant les scripts' => [$this->getStepOnBases(['moment' => 'avant les scripts']), 'production'],
+			'hors mise en production' => [$this->getStepOnBases(['moment' => 'hors mise en production']), 'production'],
+			'dev' => [$this->getStepOnBases(), 'dev'],
+			'migrate' => [['servers' => ['production'], 'moment' => 'après le code'] + $this->getSteps('migrate-et-remplace')[0], 'production'],
+		] as $case => [$step, $server]) {
+
+			$played = $this->attemptOnBases($step, $name, 3, server: $server);
+
+			$this->assertEquals([NULL, ['controle']], [$played['refusal'], $played['launched']], $case);
+
+		}
+
+		$servers = array_unique(array_column($this->getRows($name), 0));
+		sort($servers);
+
+		$this->assertEquals([\migration\History::DEV, \migration\History::PROD], $servers, 'et leur constat s\'inscrit');
+
+	}
+
+	/**
+	 * `declare=1`, avec ou sans `constat=1`, et `late=1 constat=1` s'en tiennent au même contrôle : sur des bases en
+	 * retard, aucun n'inscrit l'étape déjà jouée, et le refus est celui qui laisse le déroulé continuer.
+	 */
+	public function testNoConstatIsWrittenOnLateBases(): void {
+
+		$name = '2099-01-01-zz-bases-constat';
+		$blob = str_repeat('d', 40);
+		$done = fn(array $command): array => ['code' => 0, 'output' => "DEJA JOUEE\n"];
+		$declare = fn(array $step, bool $constat) => MigrationPlayLib::attemptDeclaration($step, $name, 'production', $blob, 'ordre', NULL, $done, constat: $constat);
+
+		MigrationPlayLib::$basesLate = fn(): int => 8136;
+
+		foreach([TRUE, FALSE] as $constat) {
+			$refused = $declare($this->getStepOnBases(), $constat);
+			$this->assertEquals(['serveur', NULL], [$refused['refusal']['code'], $refused['declared']]);
+			$this->assertTrue(str_contains($refused['refusal']['message'], '8136 bases') and strlen($refused['refusal']['message']) <= 500, $refused['refusal']['message']);
+		}
+
+		// Un contrôle qui la dit à jouer reste le refus qui arrête
+		$this->assertEquals('a-jouer', MigrationPlayLib::attemptDeclaration($this->getStepOnBases(), $name, 'production', $blob, 'ordre', NULL, fn(array $command): array => ['code' => 0, 'output' => "A JOUER\n"])['refusal']['code']);
+		$this->assertEquals([], $this->getRows($name));
+
+		// Un secret ne lit aucune base de structure
+		$secret = ['servers' => ['production']] + $this->getSteps('compte-lecture')[4];
+		$this->assertEquals(\migration\History::ALREADY_PLAYED, $declare($secret, TRUE)['declared']['state'] ?? NULL);
+
+		$this->withMigrations(['2026-11-25-zz-bases' => $this->getStepText(1)], function() use($done): void {
+
+			$late = MigrationPlayLib::getLate('production', '2026-12-20 10:00', constat: TRUE, run: $done);
+			$this->assertEquals([[], []], [$late['steps'], $this->getRows('2026-11-25-zz-bases')], 'ni due, ni inscrite');
+
+			MigrationPlayLib::$basesLate = fn(): int => 0;
+			MigrationPlayLib::getLate('production', '2026-12-20 10:00', constat: TRUE, run: $done);
+			$this->assertEquals([\migration\History::ALREADY_PLAYED], array_column($this->getRows('2026-11-25-zz-bases'), 2), 'les bases migrées, elle s\'inscrit');
+
+		});
+
+		$this->assertEquals(\migration\History::ALREADY_PLAYED, $declare($this->getStepOnBases(), TRUE)['declared']['state'] ?? NULL);
+
+	}
+
+	/**
+	 * `check=1`, par lequel l'exécutant relit une étape qu'il va tenir et la range faite sur DEJA JOUEE en sortie 0.
+	 */
+	public function testACheckOnLateBasesProvesNothing(): void {
+
+		$check = function(array $step, string $verdict, int $late, string $server = 'production'): array {
+			MigrationPlayLib::$basesLate = fn(): int => $late;
+			return MigrationPlayLib::check($step, 'x', $server, fn(array $command): array => ['code' => 0, 'output' => $verdict."\n"]);
+		};
+
+		$unproven = $check($this->getStepOnBases(), 'DEJA JOUEE', 3);
+
+		$this->assertEquals(MigrationPlayLib::VERDICT_UNREADABLE, $unproven['verdict']);
+		$this->assertTrue(str_contains($unproven['message'], '3 bases de structure sont en retard'), $unproven['message']);
+		$this->assertEquals(MigrationPlayLib::VERDICT_UNREADABLE, MigrationPlayLib::getState([$this->getStepOnBases()], [1 => $unproven['verdict']]), 'l\'état dont la route tire la sortie en échec');
+
+		$secret = ['servers' => ['production']] + $this->getSteps('compte-lecture')[4];
+
+		foreach([
+			'à jouer, elle le reste' => ['A JOUER', $check($this->getStepOnBases(), 'A JOUER, 2 lignes', 3)],
+			'bases à jour' => ['DEJA JOUEE', $check($this->getStepOnBases(), 'DEJA JOUEE', 0)],
+			'secret' => ['DEJA JOUEE', $check($secret, 'DEJA JOUEE', 3)],
+			'dev' => ['DEJA JOUEE', $check($this->getStepOnBases(), 'DEJA JOUEE', 3, 'dev')],
+		] as $case => [$verdict, $control]) {
+			$this->assertEquals([$verdict, NULL], [$control['verdict'], $control['message']], $case);
+		}
+
+		// Le bloc d'une telle étape passe par play=1, sans relire ce contrôle : en attente (2), il ne reprend rien
+		$block = MigrationPlayLib::getBlock($this->getStepOnBases(), 'x', 'production', NULL, LIME_DIRECTORY, 'php /x/executor.php reprendre fait=x etape=1');
+
+		$this->assertTrue(str_contains($block, ' play=1') and str_contains($block, 'check=1') === FALSE and str_contains($block, 'DEJA JOUEE') === FALSE, $block);
+
+	}
+
+	public function testLateBasesAreCountedOutsideDev(): void {
+
+		MigrationPlayLib::$basesLate = NULL;
+
+		$before = MigrationPlayLib::getBasesLate('production');
+
+		// Par le modèle, dans la transaction du test : `StructureLib::create()` créerait une base, et `build()` ne vérifie pas
+		// une version, qu'aucun formulaire ne porte
+		$eStructure = new \structure\Structure([
+			'name' => 'Structure en retard '.uniqid(),
+			'legalEmail' => 'migration-play-ai@example.org',
+			'version' => (MigrateLib::VERSION - 1) * 10,
+		]);
+
+		\structure\Structure::model()->insert($eStructure);
+
+		$this->assertEquals([$before + 1, 0], [MigrationPlayLib::getBasesLate('production'), MigrationPlayLib::getBasesLate('dev')]);
+
+	}
+
+	/**
+	 * Les scripts restants, lus par la vraie réponse de l'installation : celui qu'on pose dans `internal/data/migration/`,
+	 * daté de 2099 et jamais jouable, y est, et le témoin du plancher, joué, n'y est pas (`UpgradeTest::testExitCodes()`).
+	 */
+	public function testAScriptLeftToPlayHoldsTheMigrationOfTheBases(): void {
+
+		$directory = LIME_DIRECTORY.'/internal/data/migration';
+		$script = '2099-12-31-zz-bases-attend';
+		$isNew = (is_dir($directory) === FALSE);
+
+		if($isNew) {
+			mkdir($directory);
+		}
+
+		file_put_contents($directory.'/'.$script.'.php', '<?php
+return new class extends \data\UpgradeLib {
+	const NOT_BEFORE = \'2099-12-31 00:00\';
+	public function check(): bool { return FALSE; }
+	public function run(): void {}
+};
+');
+
+		MigrationPlayLib::$basesLate = fn(): int => 3;
+		MigrationPlayLib::$scriptsLeft = NULL;
+
+		$launched = [];
+		$run = function(array $command) use(&$launched): array {
+			$launched[] = $command[2];
+			return ['code' => 0, 'output' => "DEJA JOUEE\n"];
+		};
+
+		try {
+			$step = $this->getStepOnBases();
+			$message = MigrationPlayLib::attempt([$step], $step, 'x', 'production', '2026-12-29 21:00', run: $run)['played']['message'];
+		} finally {
+
+			unlink($directory.'/'.$script.'.php');
+
+			if($isNew) {
+				rmdir($directory);
+			}
+
+		}
+
+		$this->assertEquals(['-r'], $launched, 'le contrôle seul, sans data/migrate');
+		$this->assertTrue(str_contains($message, $script), $message);
+		$this->assertFalse(str_contains($message, '2026-10-27-plancher'), $message);
+
+	}
+
+	/**
+	 * Du contrôle de l'amont au constat, `attempt()` et `back()` tiennent le verrou de l'étape : un second
+	 * lancement de la même étape ne le prend pas pendant le jeu, et le retrouve libre après.
+	 */
+	public function testAttemptAndBackHoldTheStepLock(): void {
+
+		$name = '2099-01-01-zz-verrou';
+		$witness = $this->getSteps('jouable-en-dev')[0];
+		$pose = $this->getSteps('compte-lecture')[7];
+		$outputs = [['code' => 0, 'output' => "A JOUER\n"], ['code' => 0, 'output' => "pose\n"], ['code' => 0, 'output' => "DEJA JOUEE\n"]];
+		$held = [];
+
+		$run = function(array $command) use (&$outputs): array {
+			return array_shift($outputs);
+		};
+
+		$played = MigrationPlayLib::attempt([$witness], $witness, $name, 'dev', '2026-11-20 09:00', before: function() use (&$held, $name, $witness): void {
+			$held[] = $this->isLocked($name, $witness['number']);
+		}, run: $run);
+
+		$this->assertEquals('jouee', $played['played']['state']);
+
+		MigrationPlayLib::back($pose, $name, 'production', function() use (&$held, $name, $pose): void {
+			$held[] = $this->isLocked($name, $pose['number']);
+		});
+
+		$this->assertEquals([TRUE, TRUE], $held, 'le jeu et le geste inverse se font sous le verrou de l\'étape');
+		$this->assertEquals([FALSE, FALSE], [$this->isLocked($name, $witness['number']), $this->isLocked($name, $pose['number'])], 'rendu après');
+
+
+	}
+
+	/**
+	 * Deux lanceurs de la même étape dont le dossier temporaire diffère, l'exécutant qui transmet son `TMPDIR` et une
+	 * personne au terminal, prennent le même fichier de verrou.
+	 */
+	public function testStepLockIgnoresTheTemporaryFolder(): void {
+
+		$temporary = getenv('TMPDIR');
+		$files = [];
+
+		try {
+
+			foreach(['/tmp', '/var/tmp'] as $folder) {
+				putenv('TMPDIR='.$folder);
+				$files[] = MigrationPlayLib::run(['-e', LIME_ENV, '-r', 'echo \\data\\MigrationPlayLib::getLockFile(\'2099-01-01-zz-verrou\', 1);'])['output'];
+			}
+
+		} finally {
+			putenv(($temporary === FALSE) ? 'TMPDIR' : 'TMPDIR='.$temporary);
+		}
+
+		$this->assertEquals(MigrationPlayLib::getLockFile('2099-01-01-zz-verrou', 1), $files[0], 'le fichier ne dépend pas du dossier temporaire');
+		$this->assertEquals($files[0], $files[1], 'd\'un lanceur à l\'autre');
+
+	}
+
+	/**
+	 * Hors dev, `play=1` et `back=1` ne jouent que sous le compte qui possède le `.git` du clone, jamais root : un
+	 * verrou laissé au nom d'un autre compte fermerait l'étape au compte du clone. Rien n'est joué ni lancé.
+	 */
+	public function testPlayAndBackRefuseAnotherAccount(): void {
+
+		$name = '2099-01-01-zz-proprietaire';
+		$witness = $this->getSteps('jouable-en-dev')[0];
+		$pose = $this->getSteps('compte-lecture')[7];
+		$launched = 0;
+
+		$run = function(array $command) use (&$launched): array {
+			$launched++;
+			return ['code' => 0, 'output' => "A JOUER\n"];
+		};
+
+		foreach([['uid' => 0, 'owner' => 33, 'name' => 'root'], ['uid' => 1001, 'owner' => 33, 'name' => 'autre']] as $identity) {
+
+			CrontabLib::$identity = fn() => $identity;
+
+			$played = MigrationPlayLib::attempt([$witness], $witness, $name, 'production', '2026-11-20 09:00', run: $run);
+			$back = MigrationPlayLib::back($pose, $name, 'production');
+
+			$this->assertEquals([MigrationPlayLib::REFUSAL_OWNER, MigrationPlayLib::REFUSAL_OWNER], [$played['refusal']['code'], $back['refusal']['code']], $identity['name']);
+			$this->assertTrue(str_contains($played['refusal']['message'], LIME_DIRECTORY.'/.git'), 'le refus nomme le .git du clone');
+
+		}
+
+		$this->assertEquals([0, self::CRONTAB], [$launched, $this->crontab], 'rien n\'est lancé ni écrit');
+		$this->assertEquals([FALSE, FALSE], [file_exists(MigrationPlayLib::getLockFile($name, $witness['number'])), file_exists(MigrationPlayLib::getLockFile($name, $pose['number']))], 'ni verrou posé');
+
+	}
+
+	/**
+	 * Un verrou qui ne se prend pas se refuse en nommant son fichier et le compte qui le possède : une personne y
+	 * lit ce qu'elle doit retirer.
+	 */
+	public function testLockRefusalNamesItsFile(): void {
+
+		$name = '2099-01-01-zz-verrou-bouche';
+		$witness = $this->getSteps('jouable-en-dev')[0];
+		$file = MigrationPlayLib::getLockFile($name, $witness['number']);
+
+		// Un dossier à la place du fichier : il appartient à ce compte, et fopen() ne l'ouvre pas
+		mkdir($file);
+
+		try {
+			$played = MigrationPlayLib::attempt([$witness], $witness, $name, 'dev', '2026-11-20 09:00', run: fn(array $command): array => ['code' => 0, 'output' => "A JOUER\n"]);
+		} finally {
+			rmdir($file);
+		}
+
+		$this->assertEquals('verrou', $played['refusal']['code']);
+		$this->assertTrue(str_contains($played['refusal']['message'], $file), 'le fichier du verrou');
+		$this->assertTrue(str_contains($played['refusal']['message'], 'appartient à '.posix_getpwuid(posix_geteuid())['name']), 'et son compte');
+
+	}
+
+	// Une seconde ouverture du fichier ne prend pas un verrou tenu, même dans ce processus
+	private function isLocked(string $name, int $number): bool {
+
+		$handle = fopen(MigrationPlayLib::getLockFile($name, $number), 'c');
+		$locked = (flock($handle, LOCK_EX | LOCK_NB) === FALSE);
+
+		fclose($handle);
+
+		return $locked;
+
+	}
+
+	/**
 	 * `back=1` retire la ligne de l'étape qu'il défait, et seulement quand le geste inverse est joué ou déjà joué.
 	 */
 	public function testBackRemovesTheRowOfTheStepItUndoes(): void {
@@ -2184,7 +2681,7 @@ class MigrationPlayTest extends \dev\TransactionTest {
 	/**
 	 * `attemptDeclaration()` refuse ce qui ne se déclare pas, puis rejoue le contrôle de l'étape, qui décide : DEJA
 	 * JOUEE inscrit ALREADY_PLAYED, sans voie ni compte, A JOUER ou aucun verdict refuse sans rien écrire, et
-	 * seule une étape sans contrôle que le jeu lance s'inscrit DECLARED. Une déclaration ne remplace rien, un
+	 * seule une étape sans contrôle que le jeu lance s'inscrit DECLARED. Une déclaration ne remplace que celle d'un autre texte, un
 	 * constat remplace une déclaration ou le constat d'un autre texte, jamais celui du même texte.
 	 */
 	public function testTheControlDecidesWhatADeclarationWrites(): void {
@@ -2218,6 +2715,25 @@ class MigrationPlayTest extends \dev\TransactionTest {
 
 		$this->assertEquals([], $this->getRows($name), 'refusée, rien ne s\'inscrit');
 
+		// Le refus cite ce que le contrôle a affiché en dernier, sauf le verdict seul, qu'il dit déjà
+		$getMessage = fn(string $output) => MigrationPlayLib::attemptDeclaration($witness, $name, 'dev', $blob, 'terminal', 'operateur', $answer($output))['refusal']['message'];
+
+		foreach([
+			"4 lignes lues\nA JOUER, 3 lignes sans clé\n" => ' Sa dernière ligne est « A JOUER, 3 lignes sans clé ».',
+			"rien à dire\n" => ' Sa dernière ligne est « rien à dire ».',
+		] as $output => $said) {
+			$this->assertTrue(str_ends_with($getMessage($output), $said), $getMessage($output));
+		}
+
+		foreach(["A JOUER\n", ''] as $output) {
+			$this->assertFalse(str_contains($getMessage($output), 'dernière ligne'), $getMessage($output));
+		}
+
+		// Au plus long, déclaration démentie comprise, l'exécutant lit encore le message : 500 octets, sa borne
+		$longest = $getMessage('A JOUER, '.str_repeat('é', 500));
+		$this->assertTrue(strlen($longest.' '.MigrationPlayLib::DENIAL_SAID) <= 500, $longest);
+		$this->assertTrue(mb_check_encoding($longest, 'UTF-8'));
+
 		// Le contrôle la dit jouée : un constat, qui ne nomme personne
 		foreach([$witness, $secret] as $step) {
 
@@ -2233,7 +2749,7 @@ class MigrationPlayTest extends \dev\TransactionTest {
 		$declared = MigrationPlayLib::attemptDeclaration($mysql, $name, 'dev', $blob, 'terminal', 'operateur', $noControl);
 
 		$this->assertEquals([NULL, ['state' => \migration\History::DECLARED, 'way' => 'terminal', 'account' => 'operateur', 'blob' => $blob, 'written' => TRUE, 'replaced' => NULL]], [$declared['refusal'], $declared['declared']]);
-		$this->assertFalse(MigrationPlayLib::attemptDeclaration($mysql, $name, 'dev', str_repeat('d', 40), 'ordre', NULL, $noControl)['declared']['written'], 'une déclaration ne remplace pas une déclaration');
+		$this->assertFalse(MigrationPlayLib::attemptDeclaration($mysql, $name, 'dev', $blob, 'ordre', NULL, $noControl)['declared']['written'], 'une déclaration ne remplace pas celle du même texte');
 
 		$this->assertEquals([
 			[\migration\History::DEV, 1, \migration\History::ALREADY_PLAYED, $blob, NULL, NULL],
@@ -2480,21 +2996,24 @@ class MigrationPlayTest extends \dev\TransactionTest {
 
 	/**
 	 * La route jusqu'à la ligne : `declare=1` refuse `compte` l'étape root dont seul le bloc relit le contrôle bash,
-	 * et `declare=1 relu=1`, la commande qui finit ce bloc, l'inscrit DECLARED. La route ne lit que `migration/` : le
-	 * fichier y est posé le temps du cas, et la ligne, que son processus écrit hors de la transaction du test, se
-	 * retire par un autre processus.
+	 * et `declare=1 relu=1`, la commande qui finit ce bloc, l'inscrit DECLARED. Le fichier est posé dans un dossier
+	 * temporaire que DIRECTORY_TEST donne à la route à la place de `migration/`, et la ligne, que son processus écrit
+	 * hors de la transaction du test, se retire par un autre processus.
 	 */
 	public function testTheRouteDeclaresWhatTheBlockReread(): void {
 
 		$name = '2099-01-01-zz-route-relu';
-		$path = MigrationPlayLib::DIRECTORY.'/'.$name.'.md';
+		$directory = sys_get_temp_dir().'/migration-relu-'.getmypid();
+		$path = $directory.'/'.$name.'.md';
 		$content = str_replace("- Serveurs : production\n- Compte : root", "- Serveurs : dev\n- Compte : root", file_get_contents(self::CORPUS.'/migrate-et-remplace.md'));
 		$state = fn(): string => MigrationPlayLib::run(['-e', LIME_ENV, '-r', '$e = \\migration\\History::model()->select([\'state\'])->whereServer(\\migration\\History::DEV)->whereName(\''.$name.'\')->whereStep(3)->get(); echo $e->empty() ? \'aucune\' : $e[\'state\'];'])['output'];
 		$clean = fn() => MigrationPlayLib::run(['-e', LIME_ENV, '-r', '\\migration\\HistoryLib::deleteStep(\'dev\', \''.$name.'\', 3);']);
 
 		$this->assertTrue(str_contains($content, "- Serveurs : dev\n- Compte : root"), 'l\'étape 3 se joue en dev sous root');
 
+		mkdir($directory, 0700);
 		file_put_contents($path, $content);
+		putenv(MigrationPlayLib::DIRECTORY_TEST.'='.$directory);
 
 		try {
 
@@ -2518,12 +3037,272 @@ class MigrationPlayTest extends \dev\TransactionTest {
 			$this->assertEquals(\migration\History::DENIED, $state(), 'la ligne démentie');
 
 		} finally {
+			putenv(MigrationPlayLib::DIRECTORY_TEST);
 			$clean();
 			unlink($path);
+			rmdir($directory);
 		}
 
 		$this->assertEquals('aucune', $state(), 'la ligne retirée');
 
+	}
+
+	/**
+	 * Les étapes jamais jouées sont celles que la page de Mycelium nomme (`ManualLib::getUntraced()`) : sans ligne au
+	 * registre ou démenties, hors d'un fichier marqué, d'un retard voulu et d'un fichier rangé dont il ne reste que
+	 * des lectures.
+	 */
+	public function testUntracedStepsAreThoseTheServerNeverPlayed(): void {
+
+		$php = fn(int $number, array $keys = []) => $this->getStepText($number, $keys);
+		$mark = "En production le 2026-11-30\n\n";
+
+		$files = [
+			'2026-11-24-avant-le-registre' => $php(1),
+			'2026-11-25-neuf' => $php(1).$php(2),
+			'2026-11-26-joue' => $php(1).$php(2),
+			'2026-11-26-marque' => $mark.$php(1),
+			'2026-11-26-texte-marque' => '# 2026-11-26 · Une marque au corps du fichier'."\n\nUn texte.\n\n".$mark.$php(1),
+			'2026-11-27-a-ce-moment' => "À ne jouer qu'à ce moment.\n\n".$php(1),
+			'2026-11-27-decor' => MigrationPlayLib::DECOR."\n\n".$php(1),
+			'2026-11-27-refuse' => $php(1, ['Nature' => 'inconnue']),
+			'2026-11-27-ailleurs' => $php(1, ['Serveurs' => 'démo']),
+			'2026-11-28-voulu' => $php(1).$php(2, ['Pas avant' => '2026-12-31 08:00']).$php(3).$php(4, ['Moment' => 'hors mise en production']),
+			'2026-11-28-perime' => $php(1).$php(2, ['Pas après' => '2026-12-01 08:00']).$php(3),
+			'2026-11-28-reste-une-lecture' => $php(1).$this->getReadingText(2),
+			'2026-11-28-lecture-seule' => $this->getReadingText(1),
+		];
+
+		$this->withMigrations($files, function() use($files): void {
+
+			$blob = fn(string $name) => \migration\HistoryLib::getBlob($this->getMigrationText($files[$name]));
+
+			\migration\HistoryLib::writeConstat('production', '2026-11-26-joue', 1, \migration\History::PLAYED, $blob('2026-11-26-joue'));
+			\migration\HistoryLib::writeDeclaration('production', '2026-11-26-joue', 2, $blob('2026-11-26-joue'), 'ordre', NULL);
+			\migration\HistoryLib::writeConstat('production', '2026-11-28-reste-une-lecture', 1, \migration\History::PLAYED, $blob('2026-11-28-reste-une-lecture'));
+
+			$get = fn(string $server, ?array $marked = NULL, string $now = '2026-12-20 10:00') => array_map(fn(array $file) => [$file['name'], array_column($file['steps'], 'number')], MigrationPlayLib::getUntraced($server, $now, $marked));
+
+			$left = [
+				['2026-11-25-neuf', [1, 2]],
+				['2026-11-26-texte-marque', [1]],
+				['2026-11-28-lecture-seule', [1]],
+				['2026-11-28-perime', [1]],
+				['2026-11-28-voulu', [1]],
+			];
+
+			$this->assertEquals($left, $get('production'));
+
+			// Les marques reçues remplacent celles des fichiers, que l'arbre d'un serveur ne porte pas encore
+			$this->assertEquals([['2026-11-26-marque', [1]], ...array_slice($left, 1)], $get('production', ['2026-11-25-neuf']));
+
+			// La marque ne vaut pas en dev, qui joue son propre jeu ; l'autre serveur a ses propres lignes
+			$this->assertEquals(['2026-11-25-neuf', '2026-11-26-joue', '2026-11-26-marque', '2026-11-26-texte-marque', '2026-11-28-lecture-seule', '2026-11-28-perime', '2026-11-28-reste-une-lecture', '2026-11-28-voulu'], array_column($get('dev', ['2026-11-25-neuf']), 0));
+			$this->assertFalse(in_array('2026-11-26-marque', array_column($get('bac à sable'), 0), TRUE));
+
+			// La démo n'a pas de registre
+			$this->assertEquals([], $get('démo'));
+
+			// La date passée, l'étape et celle qui l'attendait sont dues
+			$this->assertEquals(['2026-11-28-voulu', [1, 2, 3]], array_last($get('production', now: '2026-12-31 10:00')));
+
+			// Démentie, l'étape redevient due
+			\migration\HistoryLib::denyDeclaration('production', '2026-11-26-joue', 2);
+			$this->assertEquals(['2026-11-26-joue', [2]], $get('production')[1]);
+
+		});
+
+	}
+
+	/**
+	 * Le registre rend ROWS_MAX lignes, les fichiers les plus récents d'abord : jusqu'au fichier où il se coupe,
+	 * l'absence d'une ligne ne dit pas qu'une étape n'a jamais été jouée.
+	 */
+	public function testAStepTheRegisterDidNotRenderIsNotUntraced(): void {
+
+		$cut = '2099-12-30-coupe';
+		$rows = [...array_map(fn(int $step) => ['2099-12-31-plein', $step], range(1, \migration\HistoryLib::ROWS_MAX - 1)), [$cut, 1], [$cut, 2]];
+
+		$this->withMigrations([
+			'2099-12-29-ancien' => $this->getStepText(1),
+			$cut => $this->getStepText(1).$this->getStepText(2),
+			'2099-12-31-recent' => $this->getStepText(1),
+		], function() use($cut, $rows): void {
+
+			$get = fn() => array_column(MigrationPlayLib::getUntraced('production', '2099-12-31 10:00'), 'name');
+
+			$cHistory = new \Collection(array_map(fn(array $row) => new \migration\History(['server' => \migration\History::PROD, 'name' => $row[0], 'step' => $row[1], 'state' => \migration\History::PLAYED, 'blob' => NULL, 'way' => NULL, 'account' => NULL]), $rows));
+
+			$this->assertEquals(['2099-12-29-ancien', $cut, '2099-12-31-recent'], $get());
+
+			\migration\History::model()->insert($cHistory);
+
+			$this->assertEquals(\migration\HistoryLib::ROWS_MAX, count(\migration\HistoryLib::getConstat('production')['rows']));
+			$this->assertEquals(['2099-12-31-recent'], $get());
+
+		});
+
+	}
+
+	/**
+	 * Vingt fichiers au plus, les plus anciens d'abord. Les étapes que leur contrôle dit faites ne sortent pas, et le
+	 * constat les inscrit, sans quoi elles garderaient leur place dans les vingt.
+	 */
+	public function testLateStepsAreBoundedAndTheOnesDoneAreConstated(): void {
+
+		$files = [];
+
+		foreach(range(1, MigrationPlayLib::LATE_FILES_MAX + 1) as $number) {
+			$files['2026-11-25-f'.sprintf('%02d', $number)] = $this->getStepText(1);
+		}
+
+		// Un contrôle en sql, que Lime ne lance pas
+		$files['2026-11-25-f02'] = "## Étape 1 · Un compte\n\n- Nature : mysql\n- Serveurs : production\n- Compte : root\n- Moment : après le code\n- Écrit : oui\n- Irréversible : non\n- Retour : aucun.\n- Attendu : 1\n\n```sql jouer\nCREATE USER IF NOT EXISTS 'exemple'@'localhost';\n```\n\n```sql controle\nSELECT COUNT(*) FROM mysql.user WHERE user = 'exemple';\n```\n";
+
+		$this->withMigrations($files, function() use($files): void {
+
+			$timeouts = [];
+			$run = function(array $arguments, ?string $input, ?int $timeout) use(&$timeouts): array {
+				$timeouts[] = $timeout;
+				// `readOnly()` dans le code : le contrôle tourne sous le compte en lecture seule
+				$this->assertTrue(str_contains(end($arguments), 'MigrationPlayLib::readOnly()'));
+				return match(count($timeouts)) {
+					1 => ['code' => 0, 'output' => "DEJA JOUEE\n"],
+					2 => ['code' => MigrationPlayLib::CODE_TIMEOUT, 'output' => ''],
+					default => ['code' => 0, 'output' => "A JOUER\n"],
+				};
+			};
+
+			$late = MigrationPlayLib::getLate('production', '2026-12-20 10:00', run: $run);
+
+			$this->assertEquals(['2026-11-25-f21'], $late['left']);
+			$this->assertEquals(MigrationPlayLib::LATE_FILES_MAX - 1, count($late['steps']), 'celle que son contrôle dit faite ne sort pas');
+			$this->assertEquals(['2026-11-25-f02', '2026-11-25-f20'], [$late['steps'][0]['file'], array_last($late['steps'])['file']]);
+			$this->assertEquals([TRUE], array_values(array_unique(array_column($late['steps'], 'writes'))));
+			$this->assertEquals([MigrationPlayLib::VERDICT_NONE, MigrationPlayLib::VERDICT_UNREADABLE, \data\MigrationFormatLib::VERDICT_TO_PLAY], array_slice(array_column($late['steps'], 'verdict'), 0, 3));
+			$this->assertEquals(MigrationPlayLib::CONTROL_TIMEOUT, max($timeouts));
+			$this->assertEquals([], $this->getRows('2026-11-25-f01'), 'sans constat, rien ne s\'inscrit');
+
+			$timeouts = [];
+			$late = MigrationPlayLib::getLate('production', '2026-12-20 10:00', constat: TRUE, run: $run);
+
+			$this->assertEquals([[\migration\History::PROD, 1, \migration\History::ALREADY_PLAYED, \migration\HistoryLib::getBlob($this->getMigrationText($files['2026-11-25-f01'])), NULL, NULL]], $this->getRows('2026-11-25-f01'));
+
+			// La place rendue va au fichier suivant
+			$timeouts = [0, 0];
+			$late = MigrationPlayLib::getLate('production', '2026-12-20 10:00', run: $run);
+			$this->assertEquals([[], '2026-11-25-f21'], [$late['left'], array_last($late['steps'])['file']]);
+
+			// Le temps épuisé, plus aucun contrôle ne part
+			$timeouts = [];
+			$late = MigrationPlayLib::getLate('production', '2026-12-20 10:00', run: $run, timeout: 0);
+			$this->assertEquals([[], [MigrationPlayLib::VERDICT_UNREADABLE]], [$timeouts, array_values(array_unique(array_column($late['steps'], 'verdict')))]);
+
+		});
+
+	}
+
+	/**
+	 * La route `late=1` sur un dossier temporaire : son json, son code et sa dernière ligne, et ce qu'elle refuse.
+	 */
+	public function testTheRouteRendersTheLateSteps(): void {
+
+		$name = '2099-01-01-zz-route-retard';
+		$control = fn(string $verdict) => $this->getStepText(1, [], $verdict);
+
+		$this->withMigrations([$name => $control('A JOUER')], function() use($name): void {
+
+			$late = $this->route(['late=1', 'format=json']);
+			$answer = json_decode($late['output'], TRUE);
+
+			$this->assertEquals(MigrationPlayLib::EXIT_REFUSED, $late['code'], $late['output']);
+			$this->assertEquals(['dev', [['file' => $name, 'step' => 1, 'verdict' => 'A JOUER', 'message' => NULL, 'writes' => TRUE]], []], [$answer['server'] ?? NULL, $answer['steps'] ?? NULL, $answer['left'] ?? NULL], $late['output']);
+
+			$text = $this->route(['late=1']);
+			$this->assertTrue(str_contains($text['output'], 'EN ATTENTE : 1 étape en retard sur ce serveur. Suite : php framework/lime.php -e '.LIME_ENV.' data/migration file='.$name.' step=1 show=1'), $text['output']);
+
+			// Les marques reçues se lisent sans effet en dev
+			$this->assertEquals(MigrationPlayLib::EXIT_REFUSED, $this->route(['late=1', 'stdin=1', 'format=json'], $name."\n")['code']);
+
+		});
+
+		// Une lecture dont le résultat n'est pas celui attendu
+		$this->withMigrations([$name => str_replace('echo "fin\n"', 'echo "3 restes\n"', $this->getReadingText(1))], function() use($name): void {
+
+			$late = json_decode($this->route(['late=1', 'format=json'])['output'], TRUE);
+			$this->assertEquals([['A JOUER', FALSE]], array_map(fn(array $step) => [$step['verdict'], $step['writes']], $late['steps']));
+
+		});
+
+		$this->withMigrations([$name => $control('DEJA JOUEE')], function() use($name): void {
+
+			$late = $this->route(['late=1']);
+			$this->assertEquals([0, TRUE], [$late['code'], str_contains($late['output'], 'REUSSI : aucune étape en retard sur ce serveur')], $late['output']);
+
+		});
+
+		foreach([['file='.$name, 'late=1'], ['step=1', 'late=1'], ['corpus=1', 'late=1'], ['late=0'], ['late=1', 'check=1']] as $arguments) {
+			$refused = $this->route([...$arguments, 'format=json']);
+			$this->assertEquals([MigrationPlayLib::EXIT_REFUSED, 'commande'], [$refused['code'], json_decode($refused['output'], TRUE)['refusal']['code'] ?? NULL], implode(' ', $arguments).' : '.$refused['output']);
+		}
+
+	}
+
+	/**
+	 * Pose ces fichiers dans un dossier temporaire que DIRECTORY_TEST donne à la place de `migration/`, le temps de `$do`.
+	 *
+	 * @param array<string, string> $files par nom, ce qui suit l'entête
+	 */
+	private function withMigrations(array $files, \Closure $do): void {
+
+		$directory = sys_get_temp_dir().'/migration-retard-'.getmypid();
+		mkdir($directory, 0700);
+
+		foreach($files as $name => $text) {
+			file_put_contents($directory.'/'.$name.'.md', $this->getMigrationText($text));
+		}
+
+		putenv(MigrationPlayLib::DIRECTORY_TEST.'='.$directory);
+
+		try {
+			$do();
+		} finally {
+			putenv(MigrationPlayLib::DIRECTORY_TEST);
+			array_map(unlink(...), glob($directory.'/*.md'));
+			rmdir($directory);
+		}
+
+	}
+
+	private function getMigrationText(string $text): string {
+
+		// Un fichier entier porte déjà son titre
+		if(str_starts_with($text, '# ')) {
+			return $text;
+		}
+
+		$header = "- Chantier : exemple, lot E3\n- Base : aucune\n- Entités : aucune\n- Avant : aucun\n- Écrit par : codeur exemple\n\nUn exemple.\n\n";
+		// Une phrase du fichier se pose sous le titre, où Mycelium lit la marque
+		$top = str_starts_with($text, '## ') ? '' : substr($text, 0, strpos($text, '## '));
+
+		return "# 2026-11-26 · Un exemple\n\n".$top.$header.substr($text, strlen($top));
+
+	}
+
+	/**
+	 * Le texte d'une étape php, ses clés remplacées par `$keys`, dont le contrôle répond toujours `$verdict`.
+	 */
+	private function getStepText(int $number, array $keys = [], string $verdict = 'A JOUER'): string {
+
+		$keys += ['Nature' => 'php', 'Serveurs' => 'production, bac à sable, dev', 'Moment' => 'après le code', 'Écrit' => 'oui', 'Irréversible' => 'non', 'Retour' => 'aucun.'];
+		$lines = array_map(fn(string $key) => '- '.$key.' : '.$keys[$key], array_keys($keys));
+
+		return '## Étape '.$number." · Un essai\n\n".implode("\n", $lines)."\n\n"."```php jouer\necho 'fait';\n```\n\n```php controle\necho ('".$verdict."' === 'DEJA JOUEE') ? 'DEJA JOUEE' : 'A JOUER';\necho \"\\n\";\n```\n\n";
+
+	}
+
+	private function getReadingText(int $number): string {
+		return '## Étape '.$number." · Une lecture\n\n- Nature : php\n- Serveurs : production, bac à sable, dev\n- Moment : après le code\n- Écrit : non\n- Attendu : fin\n\n```php jouer\necho \"fin\\n\";\n```\n\n";
 	}
 
 	/**
@@ -2539,8 +3318,8 @@ class MigrationPlayTest extends \dev\TransactionTest {
 			'declare=1 ne se demande ni avec stdin ni avec corpus. ' => [['file='.$file, 'stdin=1', 'step=1', 'declare=1', 'way=terminal'], "# Titre\n"],
 			'way et account ne se demandent qu\'avec declare=1.' => [['file='.$file, 'step=1', 'play=1', 'way=terminal'], NULL],
 			'declare ne s\'écrit que declare=1.' => [['file='.$file, 'step=1', 'declare=0'], NULL],
-			'show, check, plan, play, back, declare et block ne se demandent pas ensemble.' => [['file='.$file, 'step=1', 'declare=1', 'play=1'], NULL],
-			'constat=1 ne se demande qu\'avec declare=1.' => [['file='.$file, 'step=1', 'check=1', 'constat=1'], NULL],
+			'show, check, plan, play, back, declare, block et late ne se demandent pas ensemble.' => [['file='.$file, 'step=1', 'declare=1', 'play=1'], NULL],
+			'constat=1 ne se demande qu\'avec declare=1 ou late=1.' => [['file='.$file, 'step=1', 'check=1', 'constat=1'], NULL],
 			'constat ne s\'écrit que constat=1.' => [['file='.$file, 'step=1', 'declare=1', 'way=ordre', 'constat=0'], NULL],
 			'attended=1 ne se demande qu\'avec declare=1, sans constat=1.' => [['file='.$file, 'step=1', 'check=1', 'attended=1'], NULL],
 			'attended=1 ne se demande qu\'avec declare=1, sans constat=1. ' => [['file='.$file, 'step=1', 'declare=1', 'way=ordre', 'constat=1', 'attended=1'], NULL],
@@ -3105,9 +3884,40 @@ eval(json_decode(file_get_contents(__DIR__.\'/../controles.json\'), TRUE)[$n]);
 		$this->assertFalse(str_contains($output, 'Le contrôle répond'));
 		$this->assertTrue(str_contains($after, '\\user\\FirstSetting::$apiKey'), 'le secret réécrit');
 
+		// Treize jeux, treize copies : les plus anciennes sont retirées, la dernière reste
+		preg_match('/copie dans (\S+)$/', end($lines), $match);
+
+		$this->assertEquals(MigrationPlayLib::BLOCK_COPIES_KEPT, count(glob($directory.'/copies/'.basename($directory).'/secrets/secret-dev-*.c.php')), 'les copies gardées');
+		$this->assertTrue(is_file($match[1]), 'la copie de ce jeu reste');
+
 		MigrationPlayLib::runBlock('rm -rf '.escapeshellarg($directory));
 
 		$this->assertFalse(is_dir($directory));
+
+	}
+
+	/**
+	 * Le bloc d'une étape configure d'avant le code passe à la route l'heure de début qu'il vient de demander, et non une
+	 * variable que rien ne pose.
+	 */
+	public function testABlockGivesTheRunStartItAskedToItsRoute(): void {
+
+		$directory = sys_get_temp_dir().'/zz-otf-debut-'.bin2hex(random_bytes(6));
+
+		mkdir($directory.'/framework', 0700, TRUE);
+		file_put_contents($directory.'/framework/lime.php', '<?php echo json_encode(array_slice($argv, 1)), "\n";');
+
+		$reading = MigrationFormatLib::read("# x\n\n## Étape 1 · La relance\n\n- Nature : configure\n- Route : proof/configure/readAgain\n- Serveurs : dev\n- Moment : avant le code\n- Outil permanent : oui\n- Arguments : before=\"{debut}\" lot={lot}\n- Valeur debut : début du déroulé\n- Valeur lot : saisie, le lot\n- Écrit : non\n");
+
+		$this->assertEquals([], $reading['refusals']);
+
+		$block = MigrationPlayLib::getBlock(['account' => posix_getpwuid(posix_geteuid())['name']] + $reading['steps'][0], 'x', 'dev', NULL, $directory);
+		$played = MigrationPlayLib::runBlock('printf \'%s\n\' A7 \'2026-12-10 08:00\' | '.$block, 30);
+
+		$this->assertEquals(0, $played['code'], $played['output']);
+		$this->assertEquals([['-e', 'dev', 'proof/configure/readAgain', 'before=2026-12-10 08:00', 'lot=A7']], array_values(array_filter(array_map(fn(string $line) => json_decode($line, TRUE), explode("\n", $played['output'])), is_array(...))), $played['output']);
+
+		MigrationPlayLib::runBlock('rm -rf '.escapeshellarg($directory));
 
 	}
 
@@ -3179,7 +3989,9 @@ exit(($argv[1] === \'echec\') ? 1 : 0);
 		// Une valeur mal formée, deux fois : rien n'est lancé, et l'exécutant n'en sait rien. L'entrée du bloc est vide,
 		// la valeur aussi
 		$typed = ['account' => posix_getpwuid(posix_geteuid())['name']] + array_find($this->getSteps('compte-lecture'), fn(array $step) => $step['number'] === 7);
-		$typedBlock = MigrationPlayLib::getBlock($typed, 'x', 'dev', NULL, $directory, 'php '.$directory.'/executor.php reprendre fait=x etape=7');
+		$typedBlock = str_replace(MigrationPlayLib::BLOCK_COPIES, $directory.'/copies', MigrationPlayLib::getBlock($typed, 'x', 'dev', NULL, $directory, 'php '.$directory.'/executor.php reprendre fait=x etape=7'));
+
+		$this->assertFalse(str_contains($typedBlock, MigrationPlayLib::BLOCK_COPIES), 'le bloc ne copie que dans le dossier du test');
 
 		foreach([1, 2] as $time) {
 			$played = MigrationPlayLib::runBlock($typedBlock, 30);
@@ -3704,6 +4516,46 @@ echo $n === 0 ? "A JOUER\n" : "DEJA JOUEE\n";
 		$this->assertEquals(['code' => 3, 'output' => "sortie\n"], MigrationPlayLib::runBlock('echo sortie; exit 3', 5), 'borné, le bloc rend son code');
 		$this->assertEquals(['code' => 137, 'output' => ''], MigrationPlayLib::runBlock('kill -9 $$', 5), 'borné, un bloc tué par un signal rend 128 plus le signal');
 		$this->assertEquals(['code' => 0, 'output' => "sortie\n"], MigrationPlayLib::run(['-e', LIME_ENV, '-r', 'echo "sortie\\n";'], NULL, 5), 'borné, Lime rend son code');
+
+	}
+
+	/**
+	 * Un octet hors UTF-8 dans le texte lu ne vide pas la réponse json : il y est remplacé, et la réponse se lit, celle
+	 * de la lecture comme celle d'un bloc. La sortie d'une étape passe par la même réponse.
+	 */
+	public function testAJsonAnswerSurvivesAByteOutsideUtf8(): void {
+
+		$read = $this->route(['file=2026-12-19-zz-octet', 'stdin=1', 'format=json'], str_replace('echo "fin\\n";', "echo \"fin\\n\"; // \xff", file_get_contents(self::CORPUS.'/jouable-en-dev.md')));
+
+		$this->assertEquals('2026-12-19-zz-octet', json_decode($read['output'], TRUE)['file'] ?? NULL, 'la lecture, '.strlen($read['output']).' octets');
+
+		$block = $this->route(['file=2026-12-19-zz-octet', 'stdin=1', 'step=4', 'block=1', 'format=json'], preg_replace('/^(```(?:php|sql|bash) jouer\n)/m', "$1-- \xff\n", file_get_contents(self::CORPUS.'/compte-lecture.md')));
+
+		$this->assertEquals(4, json_decode($block['output'], TRUE)['step'] ?? NULL, 'le bloc, '.strlen($block['output']).' octets');
+
+	}
+
+	/**
+	 * Un bloc qui rend son code avant sa borne garde ce code quand un descendant laisse la sortie ouverte : le
+	 * descendant est tué TIMEOUT_WAIT secondes plus tard, et le bloc n'est pas dit arrêté par sa borne.
+	 */
+	public function testACodeReturnedInTimeStaysItsOwn(): void {
+
+		$file = tempnam(sys_get_temp_dir(), 'migration-descendant-');
+
+		try {
+
+			$start = hrtime(TRUE);
+			$played = MigrationPlayLib::runBlock('/usr/bin/sleep 30 & echo $! > '.escapeshellarg($file).'; echo fait', 2);
+			$elapsed = (hrtime(TRUE) - $start) / 1000000000;
+
+			$this->assertEquals(['code' => 0, 'output' => "fait\n"], $played, 'le code du bloc, et sa sortie');
+			$this->assertTrue($elapsed < MigrationPlayLib::TIMEOUT_WAIT + 2, 'rendu après le délai de la sortie, en '.round($elapsed, 2).' s');
+			$this->assertFalse($this->isAlive((int)file_get_contents($file)), 'le descendant qui gardait la sortie est tué');
+
+		} finally {
+			unlink($file);
+		}
 
 	}
 

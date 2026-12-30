@@ -187,6 +187,11 @@ class EnrollmentLib extends EnrollmentCrud {
 	 * Le même réglage, lu sur le réseau que la page a déjà lu, la fiche s'en servant aussi pour
 	 * l'adresse publique d'une date : `$eCommunity` est celui de la formation, vide pour une
 	 * formation qui n'est pas de réseau.
+	 *
+	 * « Confirmer les demandes de prise en charge » ne vaut pas pour une formation gratuite pour tous et
+	 * sans financeur : il n'y a rien à prendre en charge, et la personne s'inscrit d'un clic. Une
+	 * formation gratuite qui déclare un financeur garde la question, que le réseau compte (décidé le
+	 * 2026-12-23).
 	 */
 	public static function getOnlineConfirmByCommunity(Course $eCourse, \structure\Community $eCommunity): ?string {
 
@@ -196,6 +201,14 @@ class EnrollmentLib extends EnrollmentCrud {
 			$eCourse->canWrite()
 		) {
 			return NULL;
+		}
+
+		if(
+			$eCommunity['learningOnlineConfirm'] === \structure\Community::FUNDING and
+			$eCourse->isFree() and
+			$eCourse->getFunding() === NULL
+		) {
+			return \structure\Community::IMMEDIATE;
 		}
 
 		return $eCommunity['learningOnlineConfirm'];
@@ -243,7 +256,7 @@ class EnrollmentLib extends EnrollmentCrud {
 		// ouvre la base de chaque structure et la migre à la version qu'elle lit (`company\LearningLib::getChecksMet()`).
 		$mStructure = \structure\Structure::model()
 			->join(\structure\Member::model(), 'm1.id = m2.structure')
-			->select(['id', 'name', 'version', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity'])
+			->select(['id', 'name', 'logo', 'defaultLogo', 'version', 'legalStreet1', 'legalStreet2', 'legalPostcode', 'legalCity'])
 			->where('m1.type', \structure\Structure::PRODUCER)
 			->where('m1.producerType', 'NOT IN', \structure\StructureSetting::PRODUCER_TYPES_COLLECTIVE)
 			->where('m1.status', \structure\Structure::ACTIVE)
@@ -725,7 +738,7 @@ class EnrollmentLib extends EnrollmentCrud {
 				'id', 'status', 'fundingRequested', 'createdAt',
 				'user' => ['firstName', 'lastName'],
 				'structure' => ['name'],
-				'course' => ['name']
+				'course' => ['name', 'community']
 			])
 			->whereCourse('IN', $mCourse->getSql())
 			->whereStatus('IN', [Enrollment::REQUESTED, Enrollment::CONFIRMED])
@@ -791,7 +804,7 @@ class EnrollmentLib extends EnrollmentCrud {
 	private static function getCourseForRules(Course $eCourse): Course {
 
 		return Course::model()
-			->select(['id', 'community' => ['type', 'communityType'], 'type', 'enrollmentPaused'])
+			->select(['id', 'community' => ['type', 'communityType'], 'type', 'offer', 'enrollmentPaused', 'priceFunded', 'price', 'funding'])
 			->whereId($eCourse)
 			->getForUpdate();
 
@@ -837,6 +850,18 @@ class EnrollmentLib extends EnrollmentCrud {
 			if(new Enrollment(['course' => $eCourseLocked])->acceptPause() === FALSE) {
 				Enrollment::model()->commit();
 				Enrollment::fail('paused');
+				return;
+			}
+
+			// Une formation en ligne n'a aucun circuit de paiement, seule une date en a un
+			// (`DateEnrollment::PAYING`) : confirmée sans lui, la place payante se prendrait gratuitement.
+			// L'inscription qui suit une date payée passe aussi ici, d'où la borne aux formations sans date.
+			if(
+				$eCourseLocked->isDated() === FALSE and
+				$eCourseLocked['offer'] === Course::TRAINEE
+			) {
+				Enrollment::model()->commit();
+				Enrollment::fail('unpaid');
 				return;
 			}
 
@@ -887,6 +912,62 @@ class EnrollmentLib extends EnrollmentCrud {
 	}
 
 	/**
+	 * L'inscription que l'envoi du quiz fait naître (`Lesson::isEnrolledByQuiz()`), encore à écrire :
+	 * `ResponseLib::answer()` l'écrit avec la tentative. Elle prend la structure de la place à la date,
+	 * que la personne a déjà choisie. Vide quand le quiz n'inscrit pas.
+	 */
+	public static function prepareByQuiz(\user\User $eUser, Lesson $eLesson): Enrollment {
+
+		$eCourse = $eLesson['course'];
+
+		$eEnrollment = new Enrollment([
+			'user' => $eUser,
+			'course' => $eCourse,
+		]);
+
+		$eCourse['acceptEnrollment'] = $eEnrollment->acceptCreate();
+		$eCourse['eEnrollmentRequest'] = self::getRequestByUserAndCourse($eUser, $eCourse);
+
+		if($eLesson->isEnrolledByQuiz() === FALSE) {
+			return new Enrollment();
+		}
+
+		$eEnrollment['structure'] = DateEnrollmentLib::getConfirmedByUserAndCourse($eUser, $eCourse)['structure'];
+
+		return $eEnrollment;
+
+	}
+
+	/**
+	 * L'inscription que l'envoi du quiz prépare (`prepareByQuiz()`) s'écrit-elle encore confirmée ? La
+	 * formation a pu passer en ligne, ou le réseau recevoir une demande, depuis que la page l'a lue. La
+	 * question se pose avant toute écriture de la tentative, sous le verrou de la formation, que `create()`
+	 * prend aussi : la réponse vaut jusqu'à la fin de la transaction.
+	 */
+	public static function acceptByQuiz(Enrollment $e): bool {
+
+		$eCourseLocked = self::getCourseForRules($e['course']);
+
+		return (
+			$eCourseLocked->isDated() and
+			self::getRequestByUserAndCourse($e['user'], $e['course'])->empty()
+		);
+
+	}
+
+	/**
+	 * Écrit l'inscription née d'une tentative du quiz, dans la transaction de la tentative et après
+	 * `acceptByQuiz()`. Deux envois simultanés n'en font qu'une, et le second reprend celle du premier.
+	 */
+	public static function createByQuiz(Enrollment $e): void {
+
+		self::create($e);
+
+		$e['id'] = self::getByUserAndCourse($e['user'], $e['course'])['id'];
+
+	}
+
+	/**
 	 * Le réseau confirme une demande. L'état se lit dans la condition de l'écriture, qui ne touche
 	 * rien si la ligne a changé entre-temps : deux onglets qui confirment ensemble n'écrivent qu'une
 	 * fois.
@@ -923,7 +1004,7 @@ class EnrollmentLib extends EnrollmentCrud {
 
 	/**
 	 * La personne retire sa demande. Rien ne part : le réseau n'a rien à faire d'une demande qui
-	 * n'attend plus.
+	 * n'attend plus. Une demande confirmée entre-temps lève `Enrollment::changed`.
 	 */
 	public static function cancel(Enrollment $e): void {
 		self::cancelRequest($e);
@@ -931,7 +1012,8 @@ class EnrollmentLib extends EnrollmentCrud {
 
 	/**
 	 * Le réseau annule une demande, et la personne le lit dans un e-mail. Elle peut s'inscrire de
-	 * nouveau depuis la fiche, qui revient à « S'inscrire ».
+	 * nouveau depuis la fiche, qui revient à « S'inscrire ». Une demande qui a changé entre-temps lève
+	 * `Enrollment::changed`, sans e-mail.
 	 */
 	public static function cancelByCommunity(Enrollment $e): void {
 
@@ -962,7 +1044,8 @@ class EnrollmentLib extends EnrollmentCrud {
 
 	/**
 	 * Une demande passe à l'état annulé, sous la condition de son état : rend vrai si la ligne a été
-	 * écrite, faux si elle avait changé entre-temps, confirmée ou déjà annulée par l'autre côté.
+	 * écrite, faux avec un refus si elle avait changé entre-temps, confirmée ou déjà annulée par l'autre
+	 * côté.
 	 */
 	private static function cancelRequest(Enrollment $e): bool {
 
@@ -973,7 +1056,12 @@ class EnrollmentLib extends EnrollmentCrud {
 			->whereStatus(Enrollment::REQUESTED)
 			->update($e);
 
-		return ($affected === 1);
+		if($affected === 0) {
+			Enrollment::fail('changed');
+			return FALSE;
+		}
+
+		return TRUE;
 
 	}
 

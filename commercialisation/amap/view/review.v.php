@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/bilan', function($data, AmapTemplate $t) {
 
-	$t->title = s("Le bilan de l'année de {value}", $data->eStructure['name']);
+	$t->title = \amap\ReviewUi::getTitle($data->review).' · '.$data->eStructure['name'];
 
 	$t->nav = 'amap-distribution';
 	$t->subNav = 'distribution';

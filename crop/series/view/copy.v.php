@@ -49,7 +49,7 @@ new AdaptativeView('analyze', function($data, StructureTemplate $t) {
 		$data->eStructureDestination,
 		$data->data,
 		$data->cAction,
-		action: '<a data-ajax="/series/copy:doCopy" '.$arguments.' class="btn btn-secondary" data-waiter="'.s("Copie en cours, merci de patienter...").'">'.p(
+		action: '<a data-ajax="/series/copy:doCopy" '.$arguments.' class="btn btn-secondary" data-waiter="'.s("Copie en cours…").'">'.p(
 			"Copier la série",
 			"Copier les {value} séries",
 			count($data->data['import'])

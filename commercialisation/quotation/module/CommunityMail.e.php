@@ -19,10 +19,6 @@ class CommunityMail extends CommunityMailElement {
 		self::CUSTOMIZE_RESPONSE
 	];
 
-	// Les deux raccourcis qui cochent les fermes à qui écrire (`CommunityLib::fillMessageTargets()`).
-	const MESSAGE_UNANSWERED = 'unanswered';
-	const MESSAGE_ANSWERED = 'answered';
-
 	public function canRead(): bool {
 		return TRUE;
 	}

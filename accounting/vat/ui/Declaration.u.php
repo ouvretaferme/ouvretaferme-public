@@ -18,8 +18,8 @@ class DeclarationUi {
 						$h .= '<th class="text-center">'.s("Statut").'</th>';
 						$h .= '<th class="text-center">'.s("Création").'</th>';
 						$h .= '<th class="text-center">'.s("Crédit ou TVA à payer").'</th>';
-						$h .= '<th class="text-end">'.s("Résultat net").'</th>';
-						$h .= '<th class="text-center">'.s("Déclaration").'</th>';
+						$h .= '<th class="text-end">'.s("Montant").'</th>';
+						$h .= '<th class="text-center">'.s("Déclarée le").'</th>';
 						if($withAccounted) {
 							$h .= '<th class="text-center">'.s("Comptabilisée").'</th>';
 						}
@@ -63,7 +63,7 @@ class DeclarationUi {
 									$h .= encode(self::p('status')->values[$eDeclaration['status']]);
 								} else {
 									if($period['from'] <= \Clock::date() and $period['to'] >= \Clock::date()) {
-										$h .= s("En cours...");
+										$h .= s("Période en cours");
 									}
 								}
 							$h .= '</td>';
@@ -93,7 +93,8 @@ class DeclarationUi {
 									if((int)$eDeclaration['data']['0705'] > 0) {
 										$h .= \util\TextUi::money($eDeclaration['data']['0705']);
 									} else {
-										$h .= \util\TextUi::money($eDeclaration['data']['8900']);
+										// Vidée à la main en mode expert, la case est une chaîne vide
+										$h .= \util\TextUi::money((float)$eDeclaration['data']['8900']);
 									}
 								}
 							$h .= '</td>';
@@ -213,9 +214,9 @@ class DeclarationUi {
 
 		$text .= match(count($periodsBlocked)) {
 			0 => '.',
-			$number => p(", et ne pourra plus être passée en comptabilité.", ", et aucune ne pourra plus être passée en comptabilité.", $number),
-			1 => s(", et celle {period}, pas encore passée en comptabilité, ne pourra plus l'être.", ['period' => $periodsBlocked[0]]),
-			default => s(", et celles {periods}, pas encore passées en comptabilité, ne pourront plus l'être.", ['periods' => \structure\ConfigurationUi::getEnumeration($periodsBlocked)]),
+			$number => p(", et vous ne pourrez plus la comptabiliser.", ", et vous ne pourrez plus en comptabiliser aucune.", $number),
+			1 => s(", et vous ne pourrez plus comptabiliser celle {period}, qui ne l'est pas encore.", ['period' => $periodsBlocked[0]]),
+			default => s(", et vous ne pourrez plus comptabiliser celles {periods}, qui ne le sont pas encore.", ['periods' => \structure\ConfigurationUi::getEnumeration($periodsBlocked)]),
 		};
 
 		return [
@@ -232,8 +233,8 @@ class DeclarationUi {
 			'createdAt' => s("Créée le"),
 			'createdBy' => s("Créée par"),
 			'updatedAt' => s("Modifiée le"),
-			'declaredAt' => s("Marquée \"déclarée\" le"),
-			'declaredBy' => s("Marquée \"déclarée\" par"),
+			'declaredAt' => s("Déclarée le"),
+			'declaredBy' => s("Déclarée par"),
 			'refundEvent' => s("Cession, cessation, décès ou entrée dans un groupe TVA"),
 			'refundApplicant' => s("Demandeur"),
 			'refundQuality' => s("Qualité"),

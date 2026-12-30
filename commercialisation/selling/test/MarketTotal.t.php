@@ -392,42 +392,132 @@ class MarketTotalTest extends MarketDeviceFixtureTest {
 	 * vente refusée.
 	 */
 	public function testSynchronizeGivesUpOnALockedMarket(): void {
+		$this->runOnDecor(Sale::SELLING, fn(Sale $eSaleMarket) => $this->assertGivesUp($eSaleMarket, Sale::model(), $eSaleMarket, 'PDOException'));
+	}
+
+	/** De même quand l'attente dépassée est celle d'une écriture, sur l'article du marché. */
+	public function testSynchronizeGivesUpOnALockedItem(): void {
+		$this->runOnDecor(Sale::SELLING, fn(Sale $eSaleMarket) => $this->assertGivesUp($eSaleMarket, Item::model(), $this->getItemMarket($eSaleMarket), 'ModuleException'));
+	}
+
+	/**
+	 * Un interblocage réel : une seconde connexion tient l'article, puis demande le marché que le recalcul vient de
+	 * verrouiller. Sa demande part avant lui et attend une demi-seconde dans sa table dérivée, le temps qu'il prenne le
+	 * marché et attende l'article. MySQL défait la transaction qui a le moins écrit, donc le recalcul.
+	 */
+	public function testSynchronizeGivesUpOnADeadlock(): void {
 
 		$this->runOnDecor(Sale::SELLING, function(Sale $eSaleMarket) {
 
 			$this->falsifyMarket($eSaleMarket, 9.0, 3);
 
-			$database = new \Database(Sale::model()->getPackage());
-			$database->beginTransaction();
-			$database->query('SELECT id FROM '.Sale::model()->getDatabase().'.'.Sale::model()->getTable().' WHERE id = '.$eSaleMarket['id'].' FOR UPDATE');
+			$mysqli = $this->holdItem($eSaleMarket);
+			$mysqli->query('UPDATE '.Sale::model()->getTable().' SET marketSales = marketSales WHERE id = (SELECT id FROM (SELECT '.$eSaleMarket['id'].' AS id, SLEEP(0.5) AS slept) AS later)', MYSQLI_ASYNC);
 
-			$timeout = Sale::model()->pdo()->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
-			Sale::model()->pdo()->exec('SET SESSION innodb_lock_wait_timeout = 1');
+			$this->assertAbandoned($eSaleMarket, 'DeadLockException', function() use($mysqli) {
+				$mysqli->reap_async_query();
+				$mysqli->query('ROLLBACK');
+				$mysqli->close();
+			}, wait: 5);
+
+		});
+
+	}
+
+	/**
+	 * Toute autre erreur sort du recalcul, sa transaction rendue : ici la connexion, perdue pendant que le recalcul
+	 * attend l'article.
+	 */
+	public function testSynchronizeRaisesALostConnectionWithoutItsTransaction(): void {
+
+		$this->runOnDecor(Sale::SELLING, function(Sale $eSaleMarket) {
+
+			$this->falsifyMarket($eSaleMarket, 9.0, 3);
+
+			$connection = (int)Sale::model()->pdo()->selectUnique('SELECT CONNECTION_ID()');
+
+			$mysqli = $this->holdItem($eSaleMarket);
+			$mysqli->query('KILL IF(SLEEP(0.5) = 0, '.$connection.', 0)', MYSQLI_ASYNC);
 
 			$caught = NULL;
-			$traced = [];
-
-			set_error_handler(function(int $code, string $message) use(&$traced) {
-				$traced[] = $message;
-				return TRUE;
-			});
 
 			try {
 				MarketLib::synchronizeSaleMarket($eSaleMarket);
 			} catch(\Throwable $exception) {
 				$caught = $exception;
 			} finally {
-				restore_error_handler();
-				Sale::model()->pdo()->exec('SET SESSION innodb_lock_wait_timeout = '.(int)$timeout);
-				$database->rollBack();
+				$mysqli->reap_async_query();
+				$mysqli->query('ROLLBACK');
+				$mysqli->close();
 			}
 
-			$this->assertEquals(NULL, $caught, 'le dépassement d\'attente ne sort pas du recalcul');
-			$this->assertEquals(1, count($traced), 'l\'abandon se trace, une fois');
+			$this->assertTrue($caught instanceof \LostServerException, 'la perte sort du recalcul, au lieu de '.($caught === NULL ? 'rien' : get_class($caught)));
 			$this->assertFalse(Sale::model()->inTransaction(), 'le recalcul a rendu sa transaction');
-			$this->assertEquals(['total' => 9.0, 'ventes' => 3, 'quantité' => 3.0, 'montant' => 9.0], $this->getMarket($eSaleMarket), 'le marché attend le geste suivant');
+			$this->assertEquals(['total' => 9.0, 'ventes' => 3, 'quantité' => 3.0, 'montant' => 9.0], $this->getMarket($eSaleMarket), 'le marché garde ses valeurs');
 
 		});
+
+	}
+
+	/**
+	 * Une seconde connexion qui a écrit l'article du marché, sans valider. Vingt écritures : d'un interblocage, MySQL
+	 * défait la transaction la plus légère, au compte de ses écritures et de ses verrous. Le recalcul doit le rester,
+	 * alors que ses verrous varient avec les lignes que les cas précédents ont retirées.
+	 */
+	private function holdItem(Sale $eSaleMarket): \mysqli {
+
+		$database = Sale::model()->pdo();
+		$mysqli = new \mysqli($database->getParam('host'), $database->getParam('login'), $database->getParam('password'), Sale::model()->getDatabase(), (int)$database->getParam('port'));
+
+		$write = 'UPDATE '.Item::model()->getTable().' SET number = number + 1 WHERE id = '.$this->getItemMarket($eSaleMarket)['id'];
+
+		$mysqli->query('START TRANSACTION');
+		array_map(fn() => $mysqli->query($write), range(1, 20));
+
+		return $mysqli;
+
+	}
+
+	private function assertGivesUp(Sale $eSaleMarket, \ModuleModel $mElement, \Element $e, string $class): void {
+
+		$this->falsifyMarket($eSaleMarket, 9.0, 3);
+
+		$database = new \Database($mElement->getPackage());
+		$database->beginTransaction();
+		$database->query('SELECT id FROM '.$mElement->getDatabase().'.'.$mElement->getTable().' WHERE id = '.$e['id'].' FOR UPDATE');
+
+		$this->assertAbandoned($eSaleMarket, $class, fn() => $database->rollBack());
+
+	}
+
+	private function assertAbandoned(Sale $eSaleMarket, string $class, \Closure $release, int $wait = 1): void {
+
+		$timeout = Sale::model()->pdo()->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
+		Sale::model()->pdo()->exec('SET SESSION innodb_lock_wait_timeout = '.$wait);
+
+		$caught = NULL;
+		$traced = [];
+
+		set_error_handler(function(int $code, string $message) use(&$traced) {
+			$traced[] = $message;
+			return TRUE;
+		});
+
+		try {
+			MarketLib::synchronizeSaleMarket($eSaleMarket);
+		} catch(\Throwable $exception) {
+			$caught = $exception;
+		} finally {
+			restore_error_handler();
+			Sale::model()->pdo()->exec('SET SESSION innodb_lock_wait_timeout = '.(int)$timeout);
+			$release();
+		}
+
+		$this->assertEquals(NULL, $caught, 'l\'erreur ne sort pas du recalcul');
+		$this->assertEquals(1, count($traced), 'l\'abandon se trace, une fois');
+		$this->assertTrue(str_contains($traced[0] ?? '', $class), 'l\'erreur est celle du cas : '.($traced[0] ?? 'rien'));
+		$this->assertFalse(Sale::model()->inTransaction(), 'le recalcul a rendu sa transaction');
+		$this->assertEquals(['total' => 9.0, 'ventes' => 3, 'quantité' => 3.0, 'montant' => 9.0], $this->getMarket($eSaleMarket), 'le marché attend le geste suivant');
 
 	}
 
@@ -438,11 +528,13 @@ class MarketTotalTest extends MarketDeviceFixtureTest {
 	private function runOnDecor(string $preparationStatus, \Closure $case): void {
 
 		// Rien n'est encore écrit dans la transaction de setUp() : la rendre laisse la suite se valider pour de bon
-		$this->getTransactionModel()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
 
-		$documentSales = Configuration::model()
-			->whereStructure($this->eStructure)
-			->getValue('documentSales');
+		$this->lockDecor(fn() => $this->runOnLockedDecor($preparationStatus, $case));
+
+	}
+
+	private function runOnLockedDecor(string $preparationStatus, \Closure $case): void {
 
 		$market = NULL;
 
@@ -461,17 +553,13 @@ class MarketTotalTest extends MarketDeviceFixtureTest {
 		} finally {
 
 			// Un cas sorti en pleine transaction d'un Lib : le retrait s'y écrirait, et le rollback du tearDown() l'annulerait
-			if(Sale::model()->inTransaction()) {
-				Sale::model()->rollBack();
-			}
+			$this->getTransactionModel()->closeTestTransaction();
 
 			if($market !== NULL) {
 				History::model()->whereSale($market)->delete();
 				Item::model()->whereSale($market)->delete();
 				Sale::model()->whereId($market)->delete();
 			}
-
-			ConfigurationLib::updateProperty($this->eStructure, 'documentSales', $documentSales);
 
 			// En dernier : le produit n'a besoin que du retrait des lignes qui le citent, et son échec ne doit pas priver
 			// le reste de son retrait

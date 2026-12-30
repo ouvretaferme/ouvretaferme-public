@@ -23,44 +23,46 @@ class CommunityLib extends CommunityCrud {
 
 		Community::model()->beginTransaction();
 
+		// L'adresse, seule à pouvoir lever sur l'index unique, s'écrit avant les redirections : refusée, la
+		// transaction n'a rien écrit, et `commit()` la referme sans `rollBack()`, qui remet toute la pile à zéro
+		// et emporterait celle d'un appelant qui nous englobe (`StructureLib::updateAdministrative()`).
 		try {
-
-			if(in_array('fqn', $properties)) {
-
-				$e->expects(['structure', 'oldFqn']);
-
-				if($e['fqn'] !== $e['oldFqn']) {
-
-					$cCommunityRedirect = CommunityRedirect::model()
-						->select(['id'])
-						->whereFqn($e['fqn'])
-						->whereStructure($e['structure'])
-						->getCollection();
-
-					foreach($cCommunityRedirect as $eCommunityRedirect) {
-						CommunityRedirectLib::delete($eCommunityRedirect);
-					}
-
-					CommunityRedirectLib::create(new CommunityRedirect([
-						'fqn' => $e['oldFqn'],
-						'structure' => $e['structure'],
-					]));
-
-				}
-
-			}
-
 			parent::update($e, $properties);
+		} catch(\DuplicateException) {
 
 			Community::model()->commit();
 
-		} catch(\DuplicateException) {
-
-			Community::model()->rollBack();
-
 			Community::fail('fqn.duplicate');
+			return;
 
 		}
+
+		if(in_array('fqn', $properties)) {
+
+			$e->expects(['structure', 'oldFqn']);
+
+			if($e['fqn'] !== $e['oldFqn']) {
+
+				$cCommunityRedirect = CommunityRedirect::model()
+					->select(['id'])
+					->whereFqn($e['fqn'])
+					->whereStructure($e['structure'])
+					->getCollection();
+
+				foreach($cCommunityRedirect as $eCommunityRedirect) {
+					CommunityRedirectLib::delete($eCommunityRedirect);
+				}
+
+				CommunityRedirectLib::create(new CommunityRedirect([
+					'fqn' => $e['oldFqn'],
+					'structure' => $e['structure'],
+				]));
+
+			}
+
+		}
+
+		Community::model()->commit();
 
 	}
 
@@ -239,7 +241,8 @@ class CommunityLib extends CommunityCrud {
 
 	/**
 	 * Le taux de TVA des places d'un réseau (`Community.learningVat`), exonérées sinon, comme toute
-	 * formation professionnelle continue (CGI, art. 261, 4, 4°, a). La vente d'une place le porte
+	 * formation professionnelle continue (CGI, art. 261, 4, 4°, a, jusqu'au 31/12/2026 ;
+	 * CIBS, art. L213-93 à partir du 01/01/2027). La vente d'une place le porte
 	 * (`payment\DateEnrollmentSaleLib`), et la page publique l'affiche avant le paiement.
 	 *
 	 * Lu sur la ligne du réseau et non sur son mémo : dans la transaction qui écrit la vente, un
@@ -277,6 +280,30 @@ class CommunityLib extends CommunityCrud {
 			->select(Community::getSelection())
 			->whereStructure($eStructure)
 			->get();
+
+	}
+
+	/**
+	 * L'adresse du groupe ouvre-t-elle une page à un visiteur : la règle de la racine du domaine des réseaux
+	 * (`communityAddress.p.php`), qui rend une 404 à un groupe sans relevés de prix, sans formation proposée ni essai
+	 * publié. La page charge les listes qu'elle rend, cette question ne compte que leur présence.
+	 */
+	public static function hasPublicPage(\structure\Structure $eStructure): bool {
+
+		return (
+			(
+				$eStructure->acceptGroupQuotationSetting() and
+				$eStructure->acceptGroupQuotation()
+			) or (
+				$eStructure->isNetwork() and
+				$eStructure->acceptLearning() and
+				(
+					\learning\DateLib::existsPublicByCommunity($eStructure) or
+					\learning\CourseLib::existsPublicOnlineByCommunity($eStructure)
+				)
+			) or
+			\trial\TrialLib::getPublicByCommunity($eStructure)->notEmpty()
+		);
 
 	}
 

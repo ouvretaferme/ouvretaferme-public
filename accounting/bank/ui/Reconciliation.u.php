@@ -81,7 +81,8 @@ class ReconciliationUi {
 		bool $isByAmount, float $amountMissing, float $gapMax, float $paymentMax,
 		array $checked, \payment\Method $eMethodFilter, \payment\Payment $ePaymentPending, bool $isReopened,
 		\selling\Sale|\selling\Invoice|\invoicing\Invoicing|\payment\Payment $eElementChecked = new \payment\Payment(),
-		?string $origin = NULL, ?string $month = NULL
+		?string $origin = NULL, ?string $month = NULL,
+		\Collection $cSaleFolded = new \Collection(), bool $isSaleFoldOpen = FALSE
 	): \Panel {
 
 		$form = new \util\FormUi();
@@ -255,9 +256,18 @@ class ReconciliationUi {
 			} else {
 
 				$rows = '';
+				$rowsFolded = '';
 
 				foreach($cElement as $eElement) {
-					$rows .= $this->getDocumentRow($form, $eCashflow, $eElement, $cElement, $checked, $eElementChecked, FALSE, $isByAmount ? $amountMissing : NULL);
+
+					$row = $this->getDocumentRow($form, $eCashflow, $eElement, $cElement, $checked, $eElementChecked, FALSE, $isByAmount ? $amountMissing : NULL);
+
+					if($eElement instanceof \selling\Sale and $cSaleFolded->contains(fn(\selling\Sale $eSale) => $eSale->is($eElement))) {
+						$rowsFolded .= $row;
+					} else {
+						$rows .= $row;
+					}
+
 				}
 
 				$table = $this->getDocumentTable($rows);
@@ -269,6 +279,15 @@ class ReconciliationUi {
 				// Les tables sortent de la colonne des champs, qui laisserait sous les libellés une bande vide de toute leur hauteur
 				$h .= '<h4 class="mt-2">'.s("Rapprocher avec").'</h4>';
 				$h .= $table;
+
+				if($cSaleFolded->notEmpty()) {
+					$h .= \main\DesignUi::getFold(
+						'<h4>'.\main\DesignUi::getFoldHead('<span>'.s("Ventes non facturées").' '.\main\DesignUi::getCounter($cSaleFolded->count()).'</span>').'</h4>',
+						$this->getDocumentTable($rowsFolded),
+						$isSaleFoldOpen,
+						class: 'mt-2'
+					);
+				}
 
 				if($cElementCreditNote->notEmpty()) {
 
@@ -316,8 +335,8 @@ class ReconciliationUi {
 					' data-commission="'.encode(s("{number} est soldée par {amount} de cette opération et {commission} de commission retenue sur le virement.", ['number' => '{number}', 'amount' => '{amount}', 'commission' => '{commission}'])).'"'.
 					' data-commission-left="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée. Il restera {left} à rapprocher sur la vente. Le justificatif de sa commission le soldera, une fois rattaché à cette opération.", ['number' => '{number}', 'amount' => '{amount}', 'left' => '<b>{left}</b>'])).'"'.
 					' data-overpaid="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée et il reste un trop-perçu de {left} que vous pourrez traiter depuis la fiche de la {link}.", ['number' => '{number}', 'amount' => '{amount}', 'left' => '<b>{left}</b>', 'link' => '{link}'])).'"'.
-					' data-refund-sale="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée et le récapitulatif de la vente affichera « Rendu au client ».", ['number' => '{number}', 'amount' => '{amount}'])).'"'.
-					' data-refund-invoice="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée et le récapitulatif de la facture affichera « Rendu au client ».", ['number' => '{number}', 'amount' => '{amount}'])).'"'.
+					' data-refund-sale="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée et le client est entièrement remboursé.", ['number' => '{number}', 'amount' => '{amount}'])).'"'.
+					' data-refund-invoice="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée et le client est entièrement remboursé.", ['number' => '{number}', 'amount' => '{amount}'])).'"'.
 					' data-refund-partial="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée et il restera {left} à rembourser au client.", ['number' => '{number}', 'amount' => '{amount}', 'left' => '<b>{left}</b>'])).'"'.
 					' data-gap-over="'.encode(s("{number} rapprochée pour {amount}. L'opération bancaire est soldée, et les {left} d'écart avec le règlement seront gérés automatiquement, avec une écriture en {account}.", ['number' => '{number}', 'amount' => '{amount}', 'left' => '<b>{left}</b>', 'account' => $eCashflow['gapAccounts']['over']])).'"'.
 				'></div>';
@@ -341,6 +360,9 @@ class ReconciliationUi {
 				]);
 
 			}
+
+			// Le doute que l'envoi trouve, posé par la réponse (`CashflowUi::getAllocateAlert()`)
+			$h .= '<div id="reconciliation-create-alert" data-wrapper="writingAlert"></div>';
 
 		$h .= $form->close();
 
@@ -493,19 +515,30 @@ class ReconciliationUi {
 
 			}
 
+			// Le doute que l'envoi trouve, posé par la réponse (`CashflowUi::getAllocateAlert()`)
+			$h .= '<div id="reconciliation-create-payment-alert" data-wrapper="writingAlert"></div>';
+
 		$h .= $form->close();
 
-		$eSale = $ePayment['sale'];
+		$eCustomer = match($ePayment['source']) {
+			\payment\Payment::SALE => $ePayment['sale']['customer'],
+			\payment\Payment::INVOICE => $ePayment['invoice']['customer'],
+		};
 
 		$header = '<div class="util-block stick-xs">';
 			$header .= '<dl class="util-presentation util-presentation-2">';
-				$header .= '<dt>'.s("Vente").'</dt>';
-				$header .= '<dd>'.\selling\SaleUi::link($eSale, newTab: TRUE, content: 'name', size: 'btn-xs').'</dd>';
+				if($ePayment['source'] === \payment\Payment::INVOICE) {
+					$header .= '<dt>'.s("Facture").'</dt>';
+					$header .= '<dd>'.\selling\InvoiceUi::link($ePayment['invoice'], newTab: TRUE).'</dd>';
+				} else {
+					$header .= '<dt>'.s("Vente").'</dt>';
+					$header .= '<dd>'.\selling\SaleUi::link($ePayment['sale'], newTab: TRUE, content: 'name', size: 'btn-xs').'</dd>';
+				}
 				$header .= '<dt>'.s("Date").'</dt>';
 				$header .= '<dd>'.\util\DateUi::numeric($ePayment['paidAt'], \util\DateUi::DATE).'</dd>';
-				if($eSale['customer']->notEmpty()) {
+				if($eCustomer->notEmpty()) {
 					$header .= '<dt>'.s("Client").'</dt>';
-					$header .= '<dd>'.encode($eSale['customer']->getName()).'</dd>';
+					$header .= '<dd>'.encode($eCustomer->getName()).'</dd>';
 				}
 				$header .= '<dt>'.s("Moyen de paiement").'</dt>';
 				$header .= '<dd>'.encode($ePayment['methodName']).'</dd>';
@@ -519,6 +552,7 @@ class ReconciliationUi {
 			title: s("Rapprocher un règlement"),
 			body: $header.$h,
 			footer: $footer,
+			close: ($origin === 'import') ? 'reloadOnHistory' : 'passthrough',
 		);
 
 	}

@@ -8,7 +8,8 @@ namespace selling;
  * (`structure\MenuUi`), et les exports du package demandent ce droit (`page/csv.p.php`). L'adresse
  * d'un écran d'analyse s'ouvre par le même droit que le lien qui y mène, pas par la seule lecture
  * de la structure ou du client, qui admettent aussi un vendeur. Ce test tient les deux moitiés sur
- * chaque route : refusée à qui n'a pas le droit, calculée pour qui l'a.
+ * chaque route : refusée à qui n'a pas le droit, calculée pour qui l'a. Il tient aussi la semaine lue dans l'adresse, que
+ * l'écran et le détail d'une famille écartent quand elle n'en est pas une.
  *
  * Le test pose ses ventes, livrées dans l'année YEAR, dans la transaction de la méthode. Le membre
  * connecté est posé dans le cache de `MemberLib` par réflexion, comme dans
@@ -274,6 +275,36 @@ class AnalyzeRightsTest extends \catalog\CatalogFixtureTest {
 		[$yearsSaleFresh] = AnalyzeLib::getYears($this->eStructure);
 
 		$this->assertEquals($yearsPurchase, $yearsSaleFresh, 'et les mêmes s\'il ouvre l\'écran le premier');
+
+	}
+
+	/** Une semaine de l'adresse se garde ; un texte qui n'en est pas une est écarté, et la page lit l'année. */
+	public function testWeekOfTheAddress(): void {
+
+		$eProductPrincipal = $this->createFamilySold();
+
+		$this->connectAs(selling: FALSE, commercialisationAnalyze: TRUE);
+
+		$url = 'ferme/'.$this->eStructure['id'].'/analyses/ventes';
+		$input = ['id' => (string)$this->eStructure['id'], 'year' => (string)self::YEAR];
+
+		$routes = [
+			$url.'/'.self::YEAR.'/'.\structure\Member::ITEM => $input + ['category' => \structure\Member::ITEM],
+			$url.'/variantesAi' => $input + ['product' => (string)$eProductPrincipal['id'], 'unit' => (string)$this->getUnitKg()['id']],
+		];
+
+		foreach($routes as $route => $inputRoute) {
+
+			foreach([self::YEAR.'-W24' => self::YEAR.'-W24', 'juin' => NULL] as $week => $expected) {
+
+				[$action, $data] = $this->play($route, $inputRoute + ['week' => $week]);
+
+				$this->assertEquals('ViewAction', $action, $route.' s\'ouvre sur « '.$week.' »');
+				$this->assertEquals($expected, $data->week ?? NULL, 'la semaine lue sur « '.$week.' »');
+
+			}
+
+		}
 
 	}
 

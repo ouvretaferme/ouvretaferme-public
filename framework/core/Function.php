@@ -17,8 +17,6 @@ spl_autoload_register(function (string $class) {
 		case 'Fail' :
 		case 'FailWatch' :
 			return require_once LIME_DIRECTORY.'/framework/core/Fail.php';
-		case 'Parallel' :
-			return require_once LIME_DIRECTORY.'/framework/core/Parallel.php';
 		case 'Database' :
 			return require_once LIME_DIRECTORY.'/framework/core/Database/Database.php';
 		case 'DatabaseManager' :
@@ -35,6 +33,8 @@ spl_autoload_register(function (string $class) {
 			return require_once LIME_DIRECTORY.'/framework/core/ModuleAdministration.php';
 		case 'Test' :
 			return require_once LIME_DIRECTORY.'/framework/core/Test.php';
+		case 'TestProgram' :
+			return require_once LIME_DIRECTORY.'/framework/core/TestProgram.php';
 		case 'L' :
 			return require_once LIME_DIRECTORY.'/framework/core/Language.php';
 		case 'Clock' :
@@ -166,7 +166,7 @@ function mb_ucwords(string $value) {
 /**
  * Checks if some properties have been set for an array and throws an exception if not
  */
-function array_expects(array $input, $keys, ?callable $callback = NULL): mixed {
+function array_expects(array $input, $keys, ?\Closure $callback = NULL): mixed {
 
 	$check = function(array $input, array $keys) use($callback): array {
 
@@ -243,7 +243,7 @@ function array_delete(array &$array, mixed $value): bool {
 /**
  * Checks if a string is one of the keys
  */
-function str_is(string $input, $keys, ?callable $callback = NULL) {
+function str_is(string $input, $keys, ?\Closure $callback = NULL) {
 
 	if(in_array($input, (array)$keys, TRUE) === FALSE) {
 
@@ -274,6 +274,43 @@ function str_camel_case(string $input): string {
  */
 function str_trim(string $input): string {
 	return preg_replace('/^[\s\x{0}\x{200B}\x{2060}\x{FEFF}]+|[\s\x{0}\x{200B}\x{2060}\x{FEFF}]+\z/u', '', $input) ?? trim($input);
+}
+
+/**
+ * Un chemin vide ou la racine, que rien ne doit effacer : un chemin calculé qui perd sa valeur ne
+ * doit pas viser tout le disque.
+ */
+function is_root_path(string $path): bool {
+	return (trim($path, '/') === '');
+}
+
+/**
+ * Ce que fait `rm -rf` : le fichier ou l'arborescence s'efface sans suivre ses liens, et ce qui ne
+ * s'efface pas reste, sans lever d'exception. Un chemin vide ou la racine se refusent (is_root_path()).
+ */
+function remove_tree(string $path): void {
+
+	if(is_root_path($path)) {
+		throw new Exception('Path \''.$path.'\' can not be removed');
+	}
+
+	if(is_dir($path) and is_link($path) === FALSE) {
+
+		foreach(@scandir($path) ?: [] as $name) {
+
+			if($name !== '.' and $name !== '..') {
+				remove_tree($path.'/'.$name);
+			}
+
+		}
+
+		@rmdir($path);
+
+	// Le gestionnaire d'erreurs du cadriciel enregistre même ce que `@` fait taire : un chemin absent ne s'efface pas
+	} else if(is_link($path) or file_exists($path)) {
+		@unlink($path);
+	}
+
 }
 
 function analyze_url(string $url): array {
@@ -448,11 +485,6 @@ function PUT(string $name, $cast = 'string', mixed $default = NULL) {
 	return var_filter($value, $cast, $default);
 }
 
-function put_exists(string $name): bool {
-	$_PUT = allPut();
-	return isset($_PUT[$name]);
-}
-
 /*
  * Retrieve a variable by GET method
  */
@@ -527,7 +559,13 @@ function var_filter(mixed $value, mixed $cast = 'string', mixed $default = NULL)
 	if(is_closure($cast)) {
 		return $cast($value) ? $value : $runDefault();
 	} else if(is_array($cast)) {
-		return in_array($value, $cast) ? $value : $runDefault();
+		// Comparé en texte et à l'identique : la comparaison lâche de PHP tiendrait '1e1' pour 10, '1.0' pour 1 et
+		// tout texte non vide pour TRUE, et rendrait la valeur reçue, pas celle de la liste
+		$accepted = (
+			is_scalar($value) and
+			in_array((string)$value, array_map(fn($allowed) => is_scalar($allowed) ? (string)$allowed : NULL, $cast), TRUE)
+		);
+		return $accepted ? $value : $runDefault();
 	} else {
 
 		if($cast[0] === '?') {
@@ -720,11 +758,24 @@ function decode(?string $content = NULL): string {
 	}
 }
 
-/*
- * Ensure that a string contains only valid UTF-8
+/**
+ * Ensure that a string contains only valid UTF-8: invalid bytes are dropped and the rest is kept.
+ *
+ * iconv() with //IGNORE returns FALSE when the string stops in the middle of its last character, and the whole string is
+ * lost with it.
  */
-function str_utf8(string &$string) {
-	$string = @iconv('UTF-8', 'UTF-8//IGNORE', $string);
+function str_utf8(string &$string): void {
+
+	if(mb_check_encoding($string, 'UTF-8')) {
+		return;
+	}
+
+	$substitute = mb_substitute_character();
+
+	mb_substitute_character('none');
+	$string = mb_scrub($string, 'UTF-8');
+	mb_substitute_character($substitute);
+
 }
 
 /**
@@ -777,20 +828,6 @@ function isFqn(string $string) {
 	return preg_match('/^[a-z0-9][a-z0-9\-]*$/', $string) === 1;
 }
 
-/**
- * Turns a string into a string formatted as a constant
- *
- * @param string $string
- * @return string
- */
-function toConstant(string $string): string {
-	$string = mb_strtoupper($string);
-	$string = preg_replace('/[^a-z0-9]+/si', '_', $string);
-	$string = trim($string, '_');
-
-	return $string;
-}
-
 /*
  * Get real user IP address
  *
@@ -801,26 +838,6 @@ function toConstant(string $string): string {
 function getIp(): string {
 
 	return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-
-}
-
-/*
- * Get user referer
- */
-function getReferer(string $suffix = ''): string {
-
-	$referer = SERVER('HTTP_REFERER');
-
-	if($suffix !== '') {
-		if(strpos($referer, '?') !== FALSE) {
-			$referer .= '&';
-		} else {
-			$referer .= '?';
-		}
-		$referer .= $suffix;
-	}
-
-	return $referer;
 
 }
 
@@ -842,23 +859,8 @@ function luck(float $chance): bool {
 	return (mt_rand(1, 10000) <= (int)($chance * 100));
 }
 
-/*
- * Get textual date and time
- */
-function toDatetime(int|string  $timestamp): string {
-	return toPeriod('Y-m-d H:i:s', $timestamp);
-}
-
 function toDate(int|string  $timestamp): string {
 	return toPeriod('Y-m-d', $timestamp);
-}
-
-function toMonth(int|string  $timestamp): string {
-	return toPeriod('Y-m', $timestamp);
-}
-
-function toTime(int|string  $timestamp): string {
-	return date('H:i:s', $timestamp);
 }
 
 function getWeeksInYear($year) {
@@ -931,19 +933,6 @@ function date_month(string $date): ?int {
 	return (strlen($date) >= 4) ? (int)substr($date, 5, 2) : NULL;
 }
 
-function time_float(string $time): ?float {
-	return substr($time, 0, 2) + substr($time, 3, 2) / 60 + substr($time, 6, 2) / 3600;
-}
-
-function time_from_float(float $time): string {
-
-	$minutes = ($time - (int)$time) * 60;
-	$seconds = ($minutes - (int)$minutes) * 60;
-
-	return sprintf('%02d', (int)$time).':'.sprintf('%02d', (int)$minutes).':'.sprintf('%02d', (int)$seconds);
-
-}
-
 /**
  * Check if a timezone exists
  *
@@ -1012,22 +1001,6 @@ function isIp(string $ip): bool {
 }
 
 /*
- * Check for local IPs
- */
-function isLocalIp(string $ip): bool {
-
-	$int = ip2long($ip);
-
-	return (
-		(sprintf("%u", ip2long('10.0.0.0')) <= sprintf("%u", $int) and sprintf("%u", $int) <= sprintf("%u", ip2long('10.255.255.255'))) or
-		(sprintf("%u", ip2long('172.16.0.0')) <= sprintf("%u", $int) and sprintf("%u", $int) <= sprintf("%u", ip2long('172.31.255.255'))) or
-		(sprintf("%u", ip2long('192.168.0.0')) <= sprintf("%u", $int) and sprintf("%u", $int) <= sprintf("%u", ip2long('192.168.255.255'))) or
-		(sprintf("%u", ip2long('169.254.0.0')) <= sprintf("%u", $int) and sprintf("%u", $int) <= sprintf("%u", ip2long('169.254.255.255')))
-	);
-
-}
-
-/*
  * Get the first entry of an array
  */
 function first($array) {
@@ -1054,25 +1027,6 @@ function getDateTime(string $timestamp, string $newTimezone): string {
 	$date->setTimezone(new DateTimeZone($newTimezone));
 
 	return $date;
-}
-
-/*
- * Get the value of the specified keys
- */
-function array_extract(array $array, array $keys) {
-
-	$output = [];
-
-	foreach($array as $key => $value) {
-
-		if(in_array($key, $keys)) {
-			$output[$key] = $value;
-		}
-
-	}
-
-	return $output;
-
 }
 
 /*
@@ -1181,59 +1135,6 @@ function backtrace($export = FALSE) {
 
 }
 
-/*
- * Check execution time
- */
-global $timer;
-
-$timer = [];
-
-function startTimer() {
-	global $timer;
-	array_push($timer, microtime(TRUE));
-}
-
-function stopTimer(int $precision = 5) {
-	global $timer;
-	return round((microtime(TRUE) - array_pop($timer)), $precision);
-}
-
-function get_request_headers() {
-	$out = [];
-	foreach($_SERVER as $key => $value) {
-		if(strpos($key, 'HTTP_') === 0) {
-			$key = str_replace(' ', '-', ucwords(strtolower(str_replace('_', ' ', substr($key, 5)))));
-			$out[$key] = $value;
-		}
-	}
-	return $out;
-}
-
-/*
- * Check that IP match the given mask
- */
-function isIPIn(string $givenIp, $expectedNets, string $mask = '255.255.255.255'): bool {
-
-	if(!isIp($givenIp)) {
-		return FALSE;
-	}
-
-	$expectedNets = (array) $expectedNets;
-	$valid = FALSE;
-	$givenIpLong = ip2long($givenIp);
-	$mask = ip2long($mask);
-
-	foreach($expectedNets as $expectedNet) {
-		if(!isIp($expectedNet)) {
-			continue;
-		}
-
-		$expectedNet = ip2long($expectedNet);
-		$valid |= (($givenIpLong & $mask) === ($expectedNet & $mask));
-	}
-	return $valid;
-}
-
 class UnsupportedException extends Exception {
 
 }
@@ -1267,6 +1168,11 @@ abstract class Validator {
 	 */
 	public function getEmpty(): mixed {
 		return NULL;
+	}
+
+	/** L'argument est un booléen, qui s'écrit `true` ou `false` dans une adresse (ApiRoute::load()). */
+	public function isBool(): bool {
+		return FALSE;
 	}
 
 }

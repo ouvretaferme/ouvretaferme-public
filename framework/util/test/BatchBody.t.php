@@ -1,13 +1,18 @@
 <?php
 namespace util;
 
+require_once __DIR__.'/ScreenNodeFixture.php';
+
 /**
  * `batch-open` sur le body dit qu'une barre de sélection est affichée (`Batch.updateBody()`), et cache au
  * téléphone la barre de structure et l'en-tête. Une action de masse qui recharge la page ou son panneau
  * dans le même contexte (`ReloadAction`, `ReloadLayerAction`) retire la barre sans `navigation.wakeup`,
- * qu'`ajax.js` n'émet que pour un contexte neuf : la classe doit tomber quand même, à la fin de la réponse.
+ * qu'`ajax.js` n'émet que pour un contexte neuf : la classe doit tomber quand même, à la fin de la réponse. Un panneau
+ * qui se ferme emporte la sienne dès le début de sa sortie, sans attendre d'être retiré de la page.
  */
 class BatchBodyTest extends \Test {
+
+	use ScreenNodeFixture;
 
 	public function testAjaxResponseClosesTheBody() {
 
@@ -18,6 +23,40 @@ class BatchBodyTest extends \Test {
 	public function testWakeupStillClosesTheBody() {
 
 		$this->assertEquals(['before' => TRUE, 'after' => FALSE], $this->runEvent('navigation.wakeup'), 'une navigation retire toujours batch-open');
+
+	}
+
+	public function testAClosingPanelReleasesTheBody() {
+
+		$this->assertEquals([TRUE, FALSE], $this->playPanels('close("first");'), 'le panneau qui se ferme retire batch-open');
+		$this->assertEquals([TRUE, TRUE], $this->playPanels('get("#second").qs(".batch-group-wrapper").classList.remove("hide"); close("first");'), 'la barre d\'un autre panneau, resté ouvert, garde batch-open');
+		$this->assertEquals([TRUE, TRUE], $this->playPanels('close("second");'), 'fermer un panneau sans barre laisse celle de l\'autre');
+
+	}
+
+	/** Deux panneaux, la barre du premier affichée et celle du second cachée. Rend `batch-open` avant et après le geste. */
+	private function playPanels(string $gesture): ?array {
+
+		$panel = fn(string $id, string $hide) => '<div id="'.$id.'" class="panel open"><div class="batch-group-wrapper'.$hide.'"></div></div>';
+
+		return $this->playScreen(
+			['framework/util/static/js/batch.js'],
+			['panels' => $panel('first', '').$panel('second', ' hide')],
+			[],
+			'
+				const isOpen = () => document.body.classList.contains("batch-open");
+				const close = id => {
+					get(`#${id}`).classList.add("closing");
+					get(`#${id}`).dispatchEvent(new CustomEvent("panelClose"));
+				};
+
+				open(screens.panels);
+				run(document.body, "Batch.updateBody()");
+				const before = isOpen();
+				'.$gesture.'
+				return [before, isOpen()];
+			'
+		);
 
 	}
 

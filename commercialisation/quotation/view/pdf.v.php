@@ -7,7 +7,7 @@ new HtmlView('index', function($data, PdfTemplate $t) {
 
 new HtmlView('community', function($data, PdfTemplate $t) {
 
-	echo new \quotation\PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $data->cSector, $data->scope, $data->type, $data->date, $data->zones, $data->range);
+	echo new \quotation\PdfUi()->getCommunity($data->eStructure, $data->eCommunity, $data->eCollect, $data->cQuotationPublished, $data->cSector, $data->type, $data->date, $data->zones, $data->range);
 
 });
 ?>

@@ -52,12 +52,8 @@ class CustomerMergeLib {
 	public const PROPERTIES_CATEGORY = ['category', 'groups', 'firstName', 'lastName', 'commercialName', 'name', 'legalName'];
 
 	/**
-	 * Une adresse se choisit d'un bloc, jamais ligne à ligne.
-	 *
-	 * `\user\User::propertyAddress()` (`base/user/module/User.e.php:415`) lève « Invalid address
-	 * build » dès qu'on lui passe entre une et trois des quatre propriétés d'une adresse. Composer
-	 * une liste à la carte est donc impossible, et ce serait de toute façon douteux : une rue d'une
-	 * fiche avec la ville de l'autre ne désigne aucun lieu.
+	 * Une adresse se choisit d'un bloc, jamais ligne à ligne : une rue d'une fiche avec la ville de l'autre ne désigne
+	 * aucun lieu.
 	 */
 	public const ADDRESSES = [
 		'invoiceAddress' => ['invoiceStreet1', 'invoiceStreet2', 'invoicePostcode', 'invoiceCity'],
@@ -342,8 +338,7 @@ class CustomerMergeLib {
 				continue;
 			}
 
-			// Une adresse choisie amène ses quatre lignes, y compris celles qui ne différaient pas :
-			// `propertyAddress()` les exige toutes les quatre ou aucune.
+			// Une adresse choisie amène ses quatre lignes, y compris celles qui ne différaient pas (ADDRESSES)
 			foreach(self::ADDRESSES[$property] ?? [$property] as $line) {
 				$input[$line] = self::getInputValue($eCustomerMerged, $line);
 				$properties[] = $line;
@@ -381,6 +376,47 @@ class CustomerMergeLib {
 	}
 
 	/**
+	 * Ce que la fusion demande aux deux fiches, jugé avant la transaction puis sur les fiches relues sous verrou.
+	 *
+	 * Les deux sens se contrôlent : une fiche déjà absorbée n'a plus d'historique à donner, et en recevoir sur elle le
+	 * rendrait invisible, son écran renvoyant vers une troisième fiche qui ne le porte pas.
+	 */
+	private static function checkMergeable(Customer $eCustomerKept, Customer $eCustomerMerged): bool {
+
+		if($eCustomerKept['mergedTo']->notEmpty()) {
+			Customer::fail('merge.keptMerged');
+			return FALSE;
+		}
+
+		if($eCustomerMerged['mergedTo']->notEmpty()) {
+			Customer::fail('merge.merged');
+			return FALSE;
+		}
+
+		// `usedWallet` et non `wallet` : désactiver une cagnotte remet le solde à NULL sans effacer
+		// ses mouvements, qui nomment cette fiche. Le solde du moment ne dit donc pas s'il y en a eu.
+		if($eCustomerMerged['usedWallet']) {
+			Customer::fail('merge.wallet');
+			return FALSE;
+		}
+
+		if($eCustomerKept->acceptMergeUser($eCustomerMerged) === FALSE) {
+			Customer::fail('merge.users');
+			return FALSE;
+		}
+
+		$eCustomerMerged['passActive'] = \pass\PassLib::hasActiveByCustomer($eCustomerMerged);
+
+		if($eCustomerKept->acceptMergePass($eCustomerMerged) === FALSE) {
+			Customer::fail('merge.pass');
+			return FALSE;
+		}
+
+		return TRUE;
+
+	}
+
+	/**
 	 * Réunit les deux fiches.
 	 *
 	 * ⚠️ Tout ce qui peut faire échouer la fusion se contrôle **avant** la transaction.
@@ -405,35 +441,7 @@ class CustomerMergeLib {
 			return;
 		}
 
-		// Les deux sens se contrôlent : une fiche déjà absorbée n'a plus d'historique à donner, et
-		// en recevoir sur elle le rendrait invisible, son écran renvoyant vers une troisième fiche
-		// qui ne le porte pas.
-		if($eCustomerKept['mergedTo']->notEmpty()) {
-			Customer::fail('merge.keptMerged');
-			return;
-		}
-
-		if($eCustomerMerged['mergedTo']->notEmpty()) {
-			Customer::fail('merge.merged');
-			return;
-		}
-
-		// `usedWallet` et non `wallet` : désactiver une cagnotte remet le solde à NULL sans effacer
-		// ses mouvements, qui nomment cette fiche. Le solde du moment ne dit donc pas s'il y en a eu.
-		if($eCustomerMerged['usedWallet']) {
-			Customer::fail('merge.wallet');
-			return;
-		}
-
-		if($eCustomerKept->acceptMergeUser($eCustomerMerged) === FALSE) {
-			Customer::fail('merge.users');
-			return;
-		}
-
-		$eCustomerMerged['passActive'] = \pass\PassLib::hasActiveByCustomer($eCustomerMerged);
-
-		if($eCustomerKept->acceptMergePass($eCustomerMerged) === FALSE) {
-			Customer::fail('merge.pass');
+		if(self::checkMergeable($eCustomerKept, $eCustomerMerged) === FALSE) {
 			return;
 		}
 
@@ -474,21 +482,35 @@ class CustomerMergeLib {
 		// qui supprime avant de déplacer : aucun UNIQUE(customer, product) ne peut plus se heurter.
 		Customer::model()->beginTransaction();
 
+			// Les deux fiches se relisent sous verrou, dans l'ordre de leur identifiant pour que deux fusions croisées ne
+			// s'attendent pas l'une l'autre : jugées sur la même lecture, une fusion de A dans B et une de B dans A, ou de B
+			// dans C, passeraient toutes deux et verseraient l'historique sur une fiche absorbée. Elles se relisent dans des
+			// éléments à part : `buildFromChoices()` a déjà posé sur la fiche conservée les valeurs reprises de l'autre
+			$eCustomerKeptLocked = new Customer(['id' => $eCustomerKept['id']]);
+			$eCustomerMergedLocked = new Customer(['id' => $eCustomerMerged['id']]);
+
+			$customersLocked = ($eCustomerKept['id'] < $eCustomerMerged['id']) ? [$eCustomerKeptLocked, $eCustomerMergedLocked] : [$eCustomerMergedLocked, $eCustomerKeptLocked];
+
+			foreach($customersLocked as $eCustomerLocked) {
+
+				if(Customer::model()->reloadForUpdate($eCustomerLocked, ['mergedTo', 'usedWallet', 'user', 'type']) === FALSE) {
+					Customer::model()->commit();
+					Customer::fail('merge.deleted');
+					return;
+				}
+
+			}
+
+			if(self::checkMergeable($eCustomerKeptLocked, $eCustomerMergedLocked) === FALSE) {
+				Customer::model()->commit();
+				return;
+			}
+
 			if($properties !== []) {
 				CustomerLib::update($eCustomerKept, $properties);
 			}
 
-			self::moveSales($eCustomerKept, $eCustomerMerged);
-
-			InvoiceLib::updateCustomer($eCustomerMerged, $eCustomerKept);
-			GridLib::updateCustomer($eCustomerMerged, $eCustomerKept);
-			\payment\LinkLib::updateCustomer($eCustomerMerged, $eCustomerKept);
-			\mail\EmailLib::updateCustomer($eCustomerMerged, $eCustomerKept);
-
-			if($external) {
-				\external\DocumentLib::updateCustomer($eCustomerMerged, $eCustomerKept);
-				\external\SheetMappingLib::updateCustomer($eCustomerMerged, $eCustomerKept);
-			}
+			self::moveHistory($eCustomerKept, $eCustomerMerged, $external);
 
 			self::notify('customerMerged', $eCustomerMerged, $eCustomerKept);
 			CustomerInviteLib::updateCustomer($eCustomerMerged, $eCustomerKept);
@@ -505,6 +527,7 @@ class CustomerMergeLib {
 			\pass\PassLib::updateCustomer($eCustomerMerged, $eCustomerKept);
 
 			self::moveUser($eCustomerKept, $eCustomerMerged);
+			CustomerInviteLib::deletePendingByCustomerLinked($eCustomerKept);
 			self::moveRestrictions($eCustomerKept, $eCustomerMerged);
 
 			$eCustomerMerged['status'] = Customer::INACTIVE;
@@ -514,6 +537,65 @@ class CustomerMergeLib {
 			CustomerLib::update($eCustomerMerged, ['status', 'mergedTo', 'mergedAt']);
 
 		Customer::model()->commit();
+
+	}
+
+	/**
+	 * Ce qui suit les ventes de la fiche absorbée : leurs lignes et leurs règlements, ses factures, ses prix, ses
+	 * liens de paiement, ses e-mails et ses documents importés.
+	 */
+	protected static function moveHistory(Customer $eCustomerKept, Customer $eCustomerMerged, bool $external): void {
+
+		self::moveSales($eCustomerKept, $eCustomerMerged);
+
+		InvoiceLib::updateCustomer($eCustomerMerged, $eCustomerKept);
+		GridLib::updateCustomer($eCustomerMerged, $eCustomerKept);
+		\payment\LinkLib::updateCustomer($eCustomerMerged, $eCustomerKept);
+		\mail\EmailLib::updateCustomer($eCustomerMerged, $eCustomerKept);
+
+		if($external) {
+			\external\DocumentLib::updateCustomer($eCustomerMerged, $eCustomerKept);
+			\external\SheetMappingLib::updateCustomer($eCustomerMerged, $eCustomerKept);
+		}
+
+	}
+
+	/**
+	 * Verse sur la fiche conservée ce qu'une fiche déjà absorbée porte encore : jusqu'au 21/12/2026, une commande
+	 * passée sans compte pouvait s'y poser après la fusion (`CustomerLib::getOrAutocreateAnonymousByStructure()`),
+	 * et la fusion laissait dessus les e-mails d'une boutique collective (`EmailLib::updateCustomer()`). Rend la fiche
+	 * conservée, vide quand la chaîne s'arrête sur une fiche supprimée, et rien n'est alors déplacé.
+	 */
+	public static function moveLeftovers(Customer $eCustomerMerged): Customer {
+
+		$eCustomerMerged->expects(['id', 'structure', 'mergedTo']);
+
+		$eCustomerKept = CustomerLib::getKept($eCustomerMerged);
+
+		if($eCustomerKept->empty()) {
+			return $eCustomerKept;
+		}
+
+		// Le déplacement lit d'autres propriétés de la fiche, dont son type pour les documents importés
+		$eCustomerMerged = CustomerLib::getById($eCustomerMerged['id'], Customer::getSelection());
+
+		// La base de la structure s'ouvre avant la transaction, pour la raison que donne merge()
+		$external = \external\ExternalSetting::isEnabled($eCustomerKept['structure']);
+
+		if(
+			$eCustomerKept['structure']->hasAccounting() or
+			$external
+		) {
+			\structure\StructureLib::connectDatabase($eCustomerKept['structure']);
+		}
+
+		Customer::model()->beginTransaction();
+
+			self::moveHistory($eCustomerKept, $eCustomerMerged, $external);
+
+		Customer::model()->commit();
+
+		return $eCustomerKept;
 
 	}
 

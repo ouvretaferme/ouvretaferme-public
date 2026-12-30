@@ -31,9 +31,9 @@ class RawWithdrawalTest extends \account\AccountingTest {
 	/**
 	 * Une pièce, ligne par ligne : [compte, type, montant].
 	 */
-	private function insertPiece(array $lines): string {
+	private function insertPiece(array $lines, string $letter = \journal\JournalSetting::HASH_LETTER_WRITE): string {
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash($letter);
 
 		foreach($lines as [$account, $type, $amount]) {
 
@@ -81,7 +81,10 @@ class RawWithdrawalTest extends \account\AccountingTest {
 		$this->insertPiece([['108', $debit, 1400.00], ['512', $credit, 1284.10], ['7011', $credit, 109.86], ['44571', $credit, 6.04]]);
 
 		// L'outil d'autoconsommation, reconnu à son hash : la ligne la compte déjà
-		$hashSelfConsumption = $this->insertPiece([['108', $debit, 300.00], ['73', $credit, 300.00]]);
+		$hashSelfConsumption = $this->insertPiece([['108', $debit, 300.00], ['73', $credit, 300.00]], \journal\JournalSetting::HASH_LETTER_SELF_CONSUMPTION);
+
+		// L'ancien import des ventes posait la même lettre, sans valeur enregistrée : la ligne ne compte pas sa pièce, qui se liste
+		$this->insertPiece([['108', $debit, 150.00], ['73', $credit, 150.00]], \journal\JournalSetting::HASH_LETTER_SELF_CONSUMPTION);
 
 		// Hors build() : la valeur d'autoconsommation est posée telle que `SelfConsumptionLib::write()` la laisse après
 		// passage, avec son hash, sans le formulaire de clôture ni le client de la base commune qu'il exigerait.
@@ -98,7 +101,7 @@ class RawWithdrawalTest extends \account\AccountingTest {
 
 		$withdrawals = RawLib::getWithdrawals($this->search());
 
-		$this->assertEquals(2, count($withdrawals), 'les deux prélèvements possibles, ni les règlements ni l\'outil');
+		$this->assertEquals(3, count($withdrawals), 'les trois prélèvements possibles, ni les règlements ni l\'outil');
 
 		$byAmount = array_column($withdrawals, NULL, 'amount');
 
@@ -113,6 +116,8 @@ class RawWithdrawalTest extends \account\AccountingTest {
 			$byAmount['500'] ?? [],
 			'l\'autoconsommation passée à la main, sans TVA'
 		);
+
+		$this->assertEquals(150.00, $byAmount['150']['amount'] ?? NULL, 'la pièce de l\'ancien import, que sa lettre seule confondrait avec celle de l\'outil');
 
 	}
 

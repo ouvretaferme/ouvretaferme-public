@@ -7,8 +7,8 @@ namespace proof;
  * rattache le seul justificatif déposé par `proof:doAttachCashflow`.
  *
  * `$_FILES` ne se simule pas (`is_uploaded_file()`) : le dépôt appelle le Lib comme `doCreate` le fait depuis le
- * panneau, sans lecture (`ProofLib::isReadAtDeposit()`), et le rattachement exécute la page pour de vrai. Tout vit
- * dans la transaction du test.
+ * panneau, qui envoie le justificatif à la lecture comme tout dépôt (décidé le 2026-12-19), et le rattachement
+ * exécute la page pour de vrai. Tout vit dans la transaction du test.
  *
  * Lancement : dev/test package=proof file=AttachDepositGesture
  */
@@ -29,15 +29,17 @@ class AttachDepositGestureTest extends ProofFixtureTest {
 		// Le dépôt du panneau, tel que `doCreate` le fait avec `attach` : `createDeposit()` passe par `build()`
 		$eProof = new Proof();
 
-		ProofLib::createDeposit($eProof, self::getPdf(), ['fileName' => 'roue-operation.pdf'], read: ProofLib::isReadAtDeposit(TRUE));
+		ProofLib::createDeposit($eProof, self::getPdf(), ['fileName' => 'roue-operation.pdf']);
 
 		$this->assertTrue($eProof->exists(), 'le fichier est déposé');
+		$this->assertEquals(Proof::READING, ProofLib::getById($eProof['id'], ['reading'])['reading'], 'il part à la lecture');
 		$this->assertFalse(CashflowLib::exists($eProof, $eCashflow), 'déposé, il n\'est pas encore rattaché');
 
 		$action = $this->runPage('doAttachCashflow', 'POST', ['cashflow' => (string)$eCashflow['id'], 'proof' => [(string)$eProof['id']]], 'proof/proof');
 
 		$this->assertTrue($action instanceof \ReloadAction, 'le rattachement aboutit');
 		$this->assertTrue(CashflowLib::exists($eProof, $eCashflow), 'le justificatif déposé est rattaché à l\'opération');
+		$this->assertEquals(Proof::READING, ProofLib::getById($eProof['id'], ['reading'])['reading'], 'et sa lecture attend toujours en file');
 
 	}
 

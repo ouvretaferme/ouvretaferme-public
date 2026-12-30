@@ -58,11 +58,12 @@ class PlantTagModel extends \ModuleModel {
 			'id' => ['serial32', 'cast' => 'int'],
 			'fqn' => ['fqn', 'unique' => TRUE, 'cast' => 'string'],
 			'usage' => ['enum', [\reference\PlantTag::VEGETABLE, \reference\PlantTag::FRUIT, \reference\PlantTag::SMALL_FRUIT, \reference\PlantTag::FLOWER, \reference\PlantTag::AROMATIC, \reference\PlantTag::MUSHROOM, \reference\PlantTag::FIELD], 'cast' => 'enum'],
+			'productions' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'name' => ['text8', 'min' => 1, 'max' => NULL, 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'fqn', 'usage', 'name'
+			'id', 'fqn', 'usage', 'productions', 'name'
 		]);
 
 		$this->uniqueConstraints = array_merge($this->uniqueConstraints, [
@@ -78,8 +79,25 @@ class PlantTagModel extends \ModuleModel {
 			case 'usage' :
 				return ($value === NULL) ? NULL : (string)$value;
 
+			case 'productions' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
 			default :
 				return parent::encode($property, $value);
+
+		}
+
+	}
+
+	public function decode(string $property, $value) {
+
+		switch($property) {
+
+			case 'productions' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			default :
+				return parent::decode($property, $value);
 
 		}
 
@@ -103,6 +121,10 @@ class PlantTagModel extends \ModuleModel {
 
 	public function whereUsage(...$data): PlantTagModel {
 		return $this->where('usage', ...$data);
+	}
+
+	public function whereProductions(...$data): PlantTagModel {
+		return $this->where('productions', ...$data);
 	}
 
 	public function whereName(...$data): PlantTagModel {

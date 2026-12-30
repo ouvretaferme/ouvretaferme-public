@@ -94,6 +94,16 @@ Class SuggestionLib extends SuggestionCrud {
 
 	}
 
+	public static function ignoreByCashflow(\bank\Cashflow $eCashflow): void {
+
+		// Écriture de masse, d'où le tableau de valeurs : une opération peut avoir plusieurs factures proposées
+		Suggestion::model()
+			->whereCashflow($eCashflow)
+			->whereStatus(Suggestion::WAITING)
+			->update(['status' => Suggestion::REJECTED]);
+
+	}
+
 	/**
 	 * Une suggestion n'existe que par son mouvement bancaire : elle disparaît avec lui.
 	 * Lui survivre la rend illisible, la propriété déléguée ne portant plus que son id.
@@ -351,6 +361,12 @@ Class SuggestionLib extends SuggestionCrud {
 			)
 			->getCollection();
 
+		// Un avoir déduit de ce que doit son abonnement ne rend pas d'argent. Le remboursement saisi quand même est proposé
+		// plus bas, par son règlement
+		if($eCashflow['type'] === \bank\Cashflow::DEBIT) {
+			$cInvoice = \payment\OnlineRefundLib::excludeDeducted($cInvoice);
+		}
+
 		foreach($cInvoice as $eInvoice) {
 
 			[$weight, $reason, $confidence] = self::weightCashflow($eCashflow, $eInvoice);
@@ -384,10 +400,11 @@ Class SuggestionLib extends SuggestionCrud {
 				\invoicing\InvoicingElement::getSelection() +
 				[
 					'paymentAmount' => new \Sql('IF(paymentAmount IS NULL, 0, paymentAmount)'),
-					'amountLeft' => new \Sql('netPriceIncludingVat - IF(paymentAmount IS NULL, 0, paymentAmount)', 'float'),
+					// Le reste dû et non le net : une facture reçue avec acompte est soldée par son reste dû
+					'amountLeft' => new \Sql('('.\invoicing\InvoicingLib::getRequiredAmountSql().') - IF(paymentAmount IS NULL, 0, paymentAmount)', 'float'),
 					'buyer' => $thirdPartySelection,
 					'seller' => $thirdPartySelection,
-					'invoice' => ['customer' => ['name', 'legalName']],
+					'invoice' => ['customer' => ['name', 'legalName'], 'sales'],
 					'cPayment' => \payment\PaymentTransactionLib::delegateByInvoicing(),
 				]
 			)
@@ -398,6 +415,18 @@ Class SuggestionLib extends SuggestionCrud {
 				fn() => $this->wherePaymentStatus('!=', \selling\Invoice::PAID),
 			)
 			->getCollection();
+
+		// La vente d'une facture électronique entre parfois en comptabilité par une autre
+		if($cInvoicing->contains(fn(\invoicing\Invoicing $eInvoicing) => $eInvoicing['invoice']->notEmpty())) {
+
+			$invoicingIdsReplaced = \invoicing\InvoicingLib::getReplacedIds();
+			$cInvoicing = $cInvoicing->find(fn(\invoicing\Invoicing $eInvoicing) => in_array($eInvoicing['id'], $invoicingIdsReplaced, TRUE) === FALSE);
+
+		}
+
+		if($eCashflow['type'] === \bank\Cashflow::DEBIT) {
+			$cInvoicing = \payment\OnlineRefundLib::excludeDeducted($cInvoicing);
+		}
 
 		foreach($cInvoicing as $eInvoicing) {
 
@@ -497,7 +526,28 @@ Class SuggestionLib extends SuggestionCrud {
 
 	}
 
-	public static function calculateForElement(\structure\Structure $eStructure, \selling\Invoice|\invoicing\Invoicing $e): void {
+	/** La facture se comptabilise, et sa vente n'entre pas en comptabilité par une autre facture électronique. */
+	private static function isAccountable(\invoicing\Invoicing $e): bool {
+
+		$eInvoicing = \invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model())
+			->select(['id', 'invoice'])
+			->whereId($e)
+			->get();
+
+		return (
+			$eInvoicing->notEmpty() and
+			(
+				$eInvoicing['invoice']->empty() or
+				in_array($eInvoicing['id'], \invoicing\InvoicingLib::getReplacedIds(), TRUE) === FALSE
+			)
+		);
+
+	}
+
+	/**
+	 * @param $cashflowIds Les seules opérations à regarder, quand l'appelant les connaît ; NULL pour toutes celles en attente
+	 */
+	public static function calculateForElement(\structure\Structure $eStructure, \selling\Invoice|\invoicing\Invoicing $e, ?array $cashflowIds = NULL): void {
 
 		$e->expects(['netPriceIncludingVat', 'paymentAmount']);
 
@@ -514,7 +564,7 @@ Class SuggestionLib extends SuggestionCrud {
 		if($e['cPayment']->empty()) {
 
 			$ePayment = new \payment\Payment();
-			$e['amountLeft'] = $e['netPriceIncludingVat'] - ($e['paymentAmount'] ?? 0);
+			$e['amountLeft'] = \bank\Reconciliation::getAmountLeft($e);
 
 		} else {
 
@@ -532,16 +582,17 @@ Class SuggestionLib extends SuggestionCrud {
 		}
 
 		// On ne recalcule pas les suggestions lorsqu'il ne reste plus rien à rapprocher
-		$isNotAccountable = (
-			$e instanceof \invoicing\Invoicing and
-			\invoicing\InvoicingLib::whereAccountable(\invoicing\Invoicing::model())->whereId($e)->exists() === FALSE
-		);
+		$isNotAccountable = ($e instanceof \invoicing\Invoicing and self::isAccountable($e) === FALSE);
 
-		if($e['amountLeft'] === 0.0 or $isNotAccountable) {
+		// Un avoir déduit de ce que doit son abonnement n'attend de mouvement que par le remboursement saisi quand même
+		$isDeducted = ($ePayment->empty() and self::isDeducted($e));
+
+		if($e['amountLeft'] === 0.0 or $isNotAccountable or $isDeducted) {
 
 			Suggestion::model()
 				->whereInvoice($e, if: $e instanceof \selling\Invoice)
 				->whereInvoicing($e, if: $e instanceof \invoicing\Invoicing)
+				->whereStatus('!=', Suggestion::REJECTED)
 				->delete();
 
 			return;
@@ -550,6 +601,7 @@ Class SuggestionLib extends SuggestionCrud {
 
 		$cCashflow = \bank\Cashflow::model()
 			->select(\bank\Cashflow::getSelection())
+			->whereId('IN', $cashflowIds, if: $cashflowIds !== NULL)
 			// Une opération d'un relevé encore sans compte bancaire n'a pas de compte de banque où écrire son règlement.
 			->whereAccount('!=', NULL)
 			->whereStatus(\bank\Cashflow::WAITING)
@@ -596,6 +648,17 @@ Class SuggestionLib extends SuggestionCrud {
 			}
 
 		}
+
+	}
+
+	// Les ventes du document se relisent : `calculateForElement()` reçoit la pièce de tout geste qui change un règlement
+	private static function isDeducted(\selling\Invoice|\invoicing\Invoicing $e): bool {
+
+		$mElement = ($e instanceof \invoicing\Invoicing) ?
+			\invoicing\Invoicing::model()->select(['invoice' => ['sales']]) :
+			\selling\Invoice::model()->select(['sales']);
+
+		return \payment\OnlineRefundLib::excludeDeducted(new \Collection([$mElement->whereId($e)->get()]))->empty();
 
 	}
 
@@ -697,7 +760,7 @@ Class SuggestionLib extends SuggestionCrud {
 		}
 
 		if($e instanceof \invoicing\Invoicing) {
-			$amount = ($e->isIncomingFlow() ? 1 : -1) * abs($e['netPriceIncludingVat']);
+			$amount = ($e->isIncomingFlow() ? 1 : -1) * abs(\bank\Reconciliation::getAmountDue($e));
 		} else {
 			$amount = $e['netPriceIncludingVat'];
 		}
@@ -770,17 +833,28 @@ Class SuggestionLib extends SuggestionCrud {
 
 	}
 
-	public static function reconciliateCollection(\Collection $cSuggestion): void {
+	/**
+	 * Rend le nombre de propositions rapprochées : celles qu'une autre personne a traitées depuis l'affichage n'en sont pas.
+	 */
+	public static function reconciliateCollection(\Collection $cSuggestion): int {
+
+		$reconciliated = 0;
 
 		foreach($cSuggestion as $eSuggestion) {
 
 			$eSuggestion = self::getById($eSuggestion['id']);
 
 			// On vérifie qu'elle n'a pas été invalidée depuis
-			if($eSuggestion->notEmpty() and $eSuggestion['status'] === \preaccounting\Suggestion::WAITING) {
-				self::reconciliate($eSuggestion);
+			if(
+				$eSuggestion->notEmpty() and
+				$eSuggestion['status'] === \preaccounting\Suggestion::WAITING and
+				self::reconciliate($eSuggestion)
+			) {
+				$reconciliated++;
 			}
 		}
+
+		return $reconciliated;
 
 	}
 
@@ -827,6 +901,9 @@ Class SuggestionLib extends SuggestionCrud {
 	 * Rend FALSE, sans rien écrire, quand la proposition relue n'accepte plus d'être rapprochée : un mode
 	 * qui ne paie pas un fournisseur a pu lui être appris depuis l'affichage
 	 * (`updatePaymentMethodByCashflow()`). Elle reste alors en attente, et son mode se corrige à l'écran.
+	 *
+	 * Rend FALSE aussi quand l'opération ou le document n'accepte plus d'être rapproché : la proposition est alors
+	 * supprimée, et les autres propositions de l'opération et du document restent en attente.
 	 */
 	public static function reconciliate(\preaccounting\Suggestion $eSuggestion): bool {
 
@@ -846,18 +923,18 @@ Class SuggestionLib extends SuggestionCrud {
 
 			$eReconciliation = \bank\ReconciliationLib::createForSuggestion($eSuggestion);
 
+			if($eReconciliation->empty()) {
+				Suggestion::model()->delete($eSuggestion);
+				Suggestion::model()->commit();
+				return FALSE;
+			}
+
 			self::invalidate($eSuggestion);
 
-			// createForSuggestion() rend un élément vide quand l'opération ou le document n'accepte plus
-			// d'être rapproché : la suggestion est alors invalidée sans qu'aucun rapprochement soit écrit.
-			if($eReconciliation->notEmpty()) {
-
-				\securing\LogLib::createByValues(\securing\LogSetting::EVENT_RECONCILIATE_DO, [
-					'cashflow' => $eSuggestion['cashflow'],
-					'reconciliation' => $eReconciliation,
-				]);
-
-			}
+			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_RECONCILIATE_DO, [
+				'cashflow' => $eSuggestion['cashflow'],
+				'reconciliation' => $eReconciliation,
+			]);
 
 		Suggestion::model()->commit();
 
@@ -930,6 +1007,40 @@ Class SuggestionLib extends SuggestionCrud {
 			->where(new \Sql(join(' OR ', $orCondition)))
 			->whereStatus(\preaccounting\Suggestion::WAITING)
 			->delete();
+
+	}
+
+	/**
+	 * Le rapprochement annulé d'un document avait écarté ses propositions pour les autres opérations (`invalidate()`) :
+	 * celles dont l'opération attend encore sont recalculées, la bonne pouvant être l'une d'elles, et le document ayant pu
+	 * changer de montant ou de règlement depuis. Celles que la structure a ignorées le restent. Le calcul se borne à ces
+	 * opérations : la suppression d'un relevé entier passe ici pour chacun de ses rapprochements.
+	 */
+	public static function reopenByElement(\structure\Structure $eStructure, \selling\Invoice|\invoicing\Invoicing $e): void {
+
+		if($e->empty() or $e->acceptReconciliate() === FALSE) {
+			return;
+		}
+
+		// Les ids se lisent d'abord, sans verrou, pour la même raison que dans `invalidate()`
+		$cSuggestion = Suggestion::model()
+			->select(['id', 'cashflow' => \bank\Cashflow::getSelection()])
+			->whereInvoice($e, if: $e instanceof \selling\Invoice)
+			->whereInvoicing($e, if: $e instanceof \invoicing\Invoicing)
+			->whereStatus(Suggestion::OUT)
+			->getCollection()
+			->find(fn(Suggestion $eSuggestion) => $eSuggestion['cashflow']->acceptReconciliate());
+
+		if($cSuggestion->empty()) {
+			return;
+		}
+
+		Suggestion::model()
+			->whereId('IN', $cSuggestion->getIds())
+			->whereStatus(Suggestion::OUT)
+			->delete();
+
+		self::calculateForElement($eStructure, $e, $cSuggestion->getColumnCollection('cashflow')->getIds());
 
 	}
 

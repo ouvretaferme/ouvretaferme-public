@@ -141,10 +141,12 @@ class HarvestWeekRangeTest extends SeriesFixtureTest {
 	public function testHarvestOverTwoYearsIsRefused(): void {
 
 		$eCultivation = $this->createCultivationByMonth();
+		$warnings = \dev\ErrorPhpLib::countErrors();
 
-		[, $fw] = $this->prepareUpdate($eCultivation, [$this->getSeason().'-W20', ($this->getSeason() + 2).'-W30']);
+		[, $fw] = $this->prepareUpdate($eCultivation, [($this->getSeason() - 1).'-W20', ($this->getSeason() + 1).'-W30']);
 
 		$this->assertTrue($fw->has('Cultivation::harvestWeeksExpected.span'), 'une récolte sur plus de deux ans passe');
+		$this->assertEquals(0, \dev\ErrorPhpLib::countErrors() - $warnings, 'aucun avertissement PHP');
 
 	}
 
@@ -201,7 +203,7 @@ class HarvestWeekRangeTest extends SeriesFixtureTest {
 
 	public function testCreateOverTwoYearsIsRefused(): void {
 
-		[, $fw] = $this->prepareCreate([$this->getSeason().'-W20', ($this->getSeason() + 2).'-W30']);
+		[, $fw] = $this->prepareCreate([($this->getSeason() - 1).'-W20', ($this->getSeason() + 1).'-W30']);
 
 		$this->assertTrue($fw->has('Cultivation::harvestWeeksExpected.span'), 'une récolte sur plus de deux ans passe à la création');
 

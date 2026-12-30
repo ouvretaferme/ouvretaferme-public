@@ -1,7 +1,7 @@
 Configuration:
   id: serial32
   amap: structure\Structure
-  day: ?enum(MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY)
+  days: ?set(MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY) # Les jours de distribution. Vide sur une AMAP qui ne les a pas encore choisis.
   pointDefault: ?shop\Point # Le point de retrait qu'une distribution neuve reçoit, seul. Vide, ou sur un point supprimé : le premier point actif créé.
   orderStartDays: ?int8(0, null)
   orderStartTime: ?time
@@ -174,6 +174,9 @@ Distribution:
   shopDate: shop\Date
   status: enum(ACTIVE, CANCELED) = ACTIVE
   canceledAt: ?datetime # Quand le bureau l'a annulée, vidé s'il la rétablit : une souscription signée ensuite n'a rien perdu (G10-12).
+  cancelNotified: bool = FALSE # L'annulation a prévenu par e-mail : le rétablissement le propose alors d'avance, puis le remet à faux.
+  cancelMoved: ?json # Les paniers reportés sur elle que l'annulation a envoyés à une autre date (`SubscriptionDistribution`), vidé au rétablissement, qui ne les ramène pas.
+  salesResumed: bool = FALSE # Rétablie le jour même ou après, elle a des ventes à recréer : la tâche des ventes la relit une fois passée, jusqu'à la dernière.
   movedFrom: ?date # Le jour annoncé aux adhérents qu'elle servait quand le bureau l'a déplacée, vidé si elle y revient (G10-12).
   movedAt: ?datetime # Quand le bureau l'a déplacée pour la dernière fois, vidé avec `movedFrom` (G10-12).
   slotStart: ?time
@@ -348,9 +351,10 @@ Producer:
   manageAnsweredBy: ?user\User
   contentAnnouncedDays: ?int8(0, null)
   emailSubscription: bool = FALSE
-  datesFrequency: ?enum(W1, W2, W3, W4, M1) # Le rythme retenu par le bureau, compté en semaines depuis `datesStartAt` sur le calendrier et non sur les distributions (M1 : la première du mois). Vide : aucun rythme, les dates se cochent une à une.
+  datesFrequency: ?enum(W1, W2, W3, W4, M1) # Le rythme retenu par le bureau, compté en semaines depuis `datesStartAt` sur le calendrier et non sur les distributions (M1 : la première distribution de chaque mois compté depuis `datesStartAt`). Vide : aucun rythme, les dates se cochent une à une.
   datesStartAt: ?date # La période du rythme, posée avec lui ou vide avec lui. Les exceptions ne s'écrivent pas ici : ce sont les `DistributionHolder`, une date du rythme sans porteur ou une date en plus avec un.
   datesEndAt: ?date
+  datesAnsweredAt: ?date # Le jour de la dernière distribution pour laquelle le producteur a dit s'il livrait, en enregistrant ses dates ou en répondant non : les distributions ajoutées avant ce jour ne se redemandent pas (`DistributionLib::getAdded()`).
   createdAt: datetime = SPECIAL(now)
   INDEX: [
     ["producer", "status"]
@@ -402,6 +406,7 @@ Subscription:
   secondPickup: ?enum(ALTERNATE, EITHER) # Qui récupère le panier, posé avec le second adhérent et vide sans lui.
   secondPayment: ?enum(HOLDER, HALF) # Qui règle, posé avec le second adhérent et vide sans lui. HALF attend le règlement à deux.
   secondFrom: ?date # Le premier jeudi partagé, d'où se compte l'alternance du retrait. Vide sans second adhérent.
+  secondDistributions: ?json # Les distributions entre lesquelles l'alternance se compte, dans leur ordre à la signature, puis les dates ajoutées que la souscription commande. Vide sans second adhérent, et jusqu'à la signature d'un brouillon qui ne continue aucun partage : il suit le calendrier du contrat.
   secondLeftName: ?text8 # Le nom du second adhérent qui a quitté le partage, tel qu'il se lisait ce jour-là. Vidé quand le titulaire ferme l'annonce ou qu'un autre second arrive.
   secondLeftAt: ?date
   product: ?product\Product
@@ -414,14 +419,15 @@ Subscription:
   paymentMode: ?enum(SALE, WALLET, INVOICE, SCHEDULE)
   invoicing: ?enum(MONTHLY, BY_DELIVERY)
   paymentCount: ?int8(1, null) # Le nombre de règlements choisi parmi ceux du contrat (`Contract.paymentCounts`), lu sous l'échéancier, mode effectif (`SubscriptionPaymentLib::getDueDatesCounted()`). Vide : toutes les dates.
-  absencesSigned: ?int16(0, null) # Saison de paniers : les dates offertes que la souscription n'a pas retenues en signant, que les absences posées ensuite complètent. Vide : brouillon ou commande par date.
-  absencesBefore: ?int16(0, null) # Saison de paniers : les distributions du contrat avant l'entrée, comptées comme absences pour le minimum seul, figées à la signature et gardées au changement de formule.
+  absencesSigned: ?int16(0, null) # Saison de paniers : les dates que la souscription pouvait prendre et n'a pas retenues en signant, que les absences posées ensuite complètent. Vide : brouillon ou commande par date.
+  absencesBefore: ?int16(0, null) # Saison de paniers : les distributions du contrat avant l'entrée ou fermées par une commande déjà préparée, comptées comme absences pour le minimum seul, figées à la signature et gardées au changement de formule.
   status: enum(DRAFT, SIGNED, CANCELED) = DRAFT
   signedAt: ?datetime
   canceledAt: ?datetime
   canceledReason: ?text16
   canceledBy: ?enum(PRODUCER, AMAP) # Le côté qui a résilié, lu sur la fiche (« Résiliée le … par <AMAP> »). Vide avant ce lot et sur une souscription qui n'est pas résiliée.
   acceptConditions: bool = FALSE
+  conditions: ?editor16(1, 2048) # Les conditions particulières du contrat telles que la signature les a acceptées, que le document d'engagement imprime. Vide : brouillon, ou contrat sans conditions à la signature.
   acceptCharter: bool = FALSE
   remindPayment: bool = TRUE # Éteint par l'adhérent depuis le pied de l'e-mail des règlements, pour ce contrat seul.
   renewedFrom: ?amap\Subscription # La souscription du contrat précédent que celle-ci reprend, posée par l'invitation à re-souscrire.
@@ -525,7 +531,8 @@ SubscriptionPayment:
 SubscriptionRequest:
   id: serial32
   subscription: amap\Subscription
-  type: enum(CHANGE, CANCEL, STOP) # CANCEL : le bureau, en retirant l'adhérent. STOP : l'adhérent, qui arrête sa souscription.
+  type: enum(CHANGE, CANCEL, STOP) # CANCEL : le bureau, en retirant l'adhérent ou le producteur. STOP : l'adhérent, qui arrête sa souscription.
+  retired: ?enum(CUSTOMER, PRODUCER) # CANCEL : qui le bureau a retiré de l'AMAP en demandant l'annulation, que les e-mails et la carte disent.
   status: enum(WAITING, ACCEPTED, REFUSED, WITHDRAWN) = WAITING
   product: ?product\Product # CHANGE : la formule demandée.
   parts: ?decimal(8, 2, 0.01, null) # CHANGE : les parts, reprises de la souscription comme Subscription.parts.
@@ -552,4 +559,15 @@ Volunteer:
   ]
   UNIQUE: [
     ["duty", "customer"]
+  ]
+
+# Ce que le producteur a rendu à un adhérent par « Rendre » dans l'onglet Règlements. Le mouvement de
+# cagnotte porte le montant ; cette ligne garde la part prise sur ce que les échéances avaient versé en
+# trop, pour qu'elle ne se lise pas à rendre une seconde fois.
+WalletRefund:
+  id: serial32
+  wallet: payment\Wallet # Le débit de cagnotte que le geste a écrit.
+  overpaid: decimal(8, 2, 0.0, null) # Zéro quand le geste n'a rendu que des recharges, d'un contrat résilié par exemple.
+  UNIQUE: [
+    ["wallet"]
   ]

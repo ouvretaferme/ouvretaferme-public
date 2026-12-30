@@ -553,11 +553,11 @@ class MotionLib {
 
 		if($gestures === [] and $row['kind'] === self::TRANSITION) {
 
-			foreach(array_map('trim', explode(',', $row['selector'])) as $part) {
+			foreach(array_map(trim(...), explode(',', $row['selector'])) as $part) {
 
 				foreach($selectors as $other) {
 
-					foreach(array_map('trim', explode(',', $other)) as $otherPart) {
+					foreach(array_map(trim(...), explode(',', $other)) as $otherPart) {
 
 						if(
 							$otherPart !== $part and

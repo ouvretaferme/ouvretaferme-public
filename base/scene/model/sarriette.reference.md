@@ -18,3 +18,10 @@ Touffe en été, en début de floraison. Calé sur l'ancien module. Proportions 
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#5c7a4c` les tiges et les feuilles sombres · `#8faa74` les feuilles claires · `#eedcec` les fleurs.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : quelques grands losanges au bout de tiges ouvertes.
+- Trait retenu : huit tiges fines garnies du pied à la tête de feuilles étroites par paires, trois points blanc rosé en haut de chacune.
+- Triangles 69 avant, 96 après, maximum 103.
+- Ce qui reste faible : une touffe légère au rang ; ses fleurs sont plus grosses que nature.
+- Source : cette fiche, aucune photo mesurée.

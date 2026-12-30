@@ -19,7 +19,7 @@ class VarietyRatingLib extends VarietyRatingCrud {
 	 * Les espèces légumières que la structure cultive, chacune portant ses variétés
 	 * dans `cVariety`, de la plus employée à la moins employée.
 	 *
-	 * L'usage se lit sur l'espèce, pas sur la variété : la campagne ne couvre que le
+	 * Le légume se lit sur l'espèce, pas sur la variété : la campagne ne couvre que le
 	 * légume, et ce qui n'en est pas (l'arbre fruitier, l'aromatique, l'engrais vert
 	 * qui n'est même pas une espèce) n'a rien à faire dans la liste de notation.
 	 *
@@ -31,7 +31,7 @@ class VarietyRatingLib extends VarietyRatingCrud {
 	public static function getByStructure(\structure\Structure $eStructure): \Collection {
 
 		$select = Variety::getSelection();
-		$select['plant'] = ['id', 'fqn', 'name', 'vignette', 'usageVegetable', 'criteria', 'reference'];
+		$select['plant'] = ['structure', 'fqn', 'name', 'vignette', 'productions', 'criteria', 'reference'];
 
 		$cSlice = \series\Slice::model()
 			->select([
@@ -51,6 +51,8 @@ class VarietyRatingLib extends VarietyRatingCrud {
 		// l'annonce, et l'index (structure, variety) le rend au même prix que la
 		// liste elle-même.
 		$usages = VarietyLib::getUsageByStructure($eStructure);
+
+		PlantLib::reportWithoutProductions($cSlice->getColumnCollection('variety')->getColumnCollection('plant'));
 
 		$cPlant = new \Collection();
 
@@ -97,7 +99,7 @@ class VarietyRatingLib extends VarietyRatingCrud {
 	public static function getToRateBySeries(\structure\Structure $eStructure, \Collection $cSeries): \Collection {
 
 		$select = Variety::getSelection();
-		$select['plant'] = ['id', 'fqn', 'name', 'vignette', 'usageVegetable', 'criteria', 'reference'];
+		$select['plant'] = ['structure', 'fqn', 'name', 'vignette', 'productions', 'criteria', 'reference'];
 
 		$cSlice = \series\Slice::model()
 			->select([
@@ -113,6 +115,8 @@ class VarietyRatingLib extends VarietyRatingCrud {
 
 		$usages = NULL;
 		$cPlant = new \Collection();
+
+		PlantLib::reportWithoutProductions($cSlice->getColumnCollection('variety')->getColumnCollection('plant'));
 
 		foreach($cSlice as $eSlice) {
 
@@ -252,69 +256,6 @@ class VarietyRatingLib extends VarietyRatingCrud {
 	}
 
 	/**
-	 * Les variétés que cette structure préfère, pour sa fiche publique.
-	 *
-	 * « Préférée » veut dire au moins une note de 4 ou 5, et chaque variété s'affiche avec son
-	 * critère le mieux noté. **Aucune moyenne** : `referencePlantCriterion` porte des critères de quatre
-	 * familles, et moyenner un rendement avec une facilité de taille ne mesure rien. L'ordre
-	 * suit le nombre de critères notés, décroissant — une variété jugée sur six critères en dit
-	 * plus qu'une notée 5/5 sur un seul.
-	 *
-	 * Ne passe pas par getByStructure(), qui rend la file de notation de l'écran de la ferme :
-	 * des variétés à noter, pas des notes, et une agrégation sur `series\Slice`.
-	 */
-	public static function getPreferredByStructure(\structure\Structure $eStructure): \Collection {
-
-		$cVarietyRating = VarietyRating::model()
-			->select([
-				'variety' => ['id', 'name'],
-				'criterion' => ['id', 'name'],
-				'value'
-			])
-			->whereStructure($eStructure)
-			->sort(['value' => SORT_DESC])
-			->getCollection();
-
-		$cVariety = new \Collection();
-
-		foreach($cVarietyRating as $eVarietyRating) {
-
-			$eVariety = $eVarietyRating['variety'];
-			$id = $eVariety['id'];
-
-			if($cVariety->offsetExists($id) === FALSE) {
-				$eVariety['ratings'] = 0;
-				$eVariety['preferred'] = FALSE;
-				$eVariety['ePlantCriterion'] = new \reference\PlantCriterion();
-				$eVariety['value'] = NULL;
-				$cVariety[$id] = $eVariety;
-			}
-
-			$cVariety[$id]['ratings']++;
-
-			// La collection est triée par note décroissante : la première rencontrée est la
-			// meilleure, et les suivantes ne la remplacent pas.
-			if($cVariety[$id]['value'] === NULL) {
-				$cVariety[$id]['ePlantCriterion'] = $eVarietyRating['criterion'];
-				$cVariety[$id]['value'] = $eVarietyRating['value'];
-			}
-
-			if($eVarietyRating['value'] >= 4) {
-				$cVariety[$id]['preferred'] = TRUE;
-			}
-
-		}
-
-		return $cVariety
-			->find(fn($eVariety) => $eVariety['preferred'])
-			->sort([
-				'ratings' => SORT_DESC,
-				'name' => SORT_ASC
-			]);
-
-	}
-
-	/**
 	 * Remplace les notes par critère d'une variété par celles qu'on lui donne : table
 	 * rase puis recréation, ce qui traite d'un coup les ajouts, les modifications et
 	 * les critères repassés à zéro étoile.
@@ -381,36 +322,65 @@ class VarietyRatingLib extends VarietyRatingCrud {
 	 *
 	 * La règle vit ici seule : elle sert à précocher le mot sur une variété, et à
 	 * décider quelles espèces le proposent. Deux écritures de la même règle
-	 * divergeraient au premier ajustement.
+	 * divergeraient au premier ajustement. « Non F1 » et « sans F1 » disent le contraire.
 	 */
 	public static function isHybridName(string $name): bool {
-		return (preg_match('/f1(?![0-9])/i', $name) === 1);
+		return (
+			preg_match('/f1(?![0-9])/i', $name) === 1 and
+			preg_match('/\b(non|sans)[\s-]+(hybride[\s-]+)?f1/iu', $name) === 0
+		);
 	}
 
 	/**
-	 * Précoche « F1 » sur une variété dont le nom l'annonce, tant qu'elle n'a pas été
-	 * notée.
+	 * La structure n'a rien dit de cette variété : ni note, ni commentaire, ni avis enregistré. L'avis se lit sur le
+	 * statut : une variété notée sur ses seuls critères n'a ni note globale ni commentaire.
 	 *
-	 * La règle refuse « F1 » suivi d'un chiffre : sans elle « BF15 » et « Antillais
+	 * Les mots en place ne comptent pas ici : ils viennent aussi du nom.
+	 */
+	public static function isUndecided(Variety $eVariety): bool {
+
+		$eVariety->expects(['ratingStatus', 'ratingOverall', 'ratingComment']);
+
+		return (
+			$eVariety['ratingStatus'] !== Variety::RATED and
+			$eVariety['ratingOverall'] === NULL and
+			$eVariety['ratingComment'] === NULL
+		);
+
+	}
+
+	/**
+	 * Précoche les mots que dit le nom d'une variété sans mot (`VarietyTagLib`), sinon « F1 » quand le nom l'annonce,
+	 * tant qu'elle n'a pas été notée.
+	 *
+	 * La règle de « F1 » le refuse suivi d'un chiffre : sans elle « BF15 » et « Antillais
 	 * F10 » passeraient pour des hybrides. Elle accepte en revanche le nom collé, très
 	 * répandu — « ShakiraF1 », « Cauralina HF1 » — qu'une limite de mot manquerait.
 	 * Mesuré le 2026-09-01 : 6 490 variétés retenues sur 82 230, contre 6 496 pour un
 	 * simple « contient F1 » et 6 464 pour la limite de mot.
 	 *
 	 * Rien dès que la structure s'est prononcée : son choix fait foi, et reposer un
-	 * mot qu'elle a retiré serait le lui imposer. S'être prononcé, c'est avoir laissé
-	 * un mot, une note ou un commentaire ; une variété qui n'en porte aucun n'a pas
-	 * encore d'avis, et le mot par défaut peut lui être proposé.
+	 * mot qu'elle a retiré serait le lui imposer.
 	 */
 	public static function applyDefaultTags(Variety $eVariety, \Collection $cPlantTag): void {
 
-		$eVariety->expects(['name', 'tags', 'ratingOverall', 'ratingComment']);
+		$eVariety->expects(['name', 'plant', 'tags']);
 
 		if(
 			$eVariety['tags'] !== [] or
-			$eVariety['ratingOverall'] !== NULL or
-			$eVariety['ratingComment'] !== NULL
+			self::isUndecided($eVariety) === FALSE or
+			$cPlantTag->empty()
 		) {
+			return;
+		}
+
+		$ePlantReference = VarietyTagLib::getPlantReference($eVariety['plant']);
+
+		if($ePlantReference->notEmpty()) {
+			$eVariety['tags'] = VarietyTagLib::getByName($eVariety['name'], $ePlantReference, $cPlantTag);
+		}
+
+		if($eVariety['tags'] !== []) {
 			return;
 		}
 

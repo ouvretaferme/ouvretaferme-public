@@ -15,7 +15,7 @@ class DevObserverUi {
 				'plural' => s('factures électroniques'),
 				'singular' => s('facture électronique'),
 				'gender' => 'f',
-				'description' => s('Les factures électroniques que votre structure a émises ou reçues via sa plateforme agréée, avec leur état de paiement et leur dernier statut de plateforme. Elles se consultent uniquement : leur cycle de vie appartient à la plateforme. Lire une facture donne aussi son détail ligne à ligne et l\'historique de ses statuts.')
+				'description' => s('Les factures électroniques que votre structure a émises ou reçues via sa plateforme agréée, avec leur état de paiement et leur dernier statut de plateforme. Elles sont en lecture seule, leur cycle de vie est géré par la plateforme. Lire une facture donne aussi son détail ligne à ligne et l\'historique de ses statuts.')
 			],
 			'invoicing\Line' => [
 				'title' => s('Lignes de facture'),
@@ -49,6 +49,12 @@ class DevObserverUi {
 					'type' => 'array',
 					'description' => s("Événements échangés avec la plateforme"),
 					'items' => ['$ref' => '#/components/schemas/Event'],
+				],
+			],
+			'invoicing\Line' => [
+				'identifier' => [
+					'type' => 'string',
+					'description' => s("Numéro de la ligne dans le document, identique pour plusieurs lignes sur certaines factures"),
 				],
 			],
 			'invoicing\Event' => [

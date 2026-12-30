@@ -49,6 +49,21 @@ class InstalledSentinelTest extends \Test {
 		// (`POST('consentData', 'bool')`) pour l'écrire sur la structure connectée : aucune requête n'y
 		// est bornée sur le consentement, et elle n'agrège rien entre structures.
 		'plant/page/varietyRating.p.php',
+		// La population de la bibliothèque d'un réseau, lue par son équipe seule : elle n'agrège rien, elle borne la
+		// lecture de l'agrégat aux fermes du réseau qui y ont des cultures, et cet agrégat ne se nourrit que des fermes
+		// installées (`StructureLib::getConsenting()`) : une autre ferme n'y entre donc pas (décidé le 2026-12-16).
+		'plant/lib/CommunityNetwork.l.php::findReading',
+		// La qualité de contributrice des relevés de prix, qui exige le consentement d'une seule ferme, celle que
+		// l'appelant lui passe : elle n'agrège rien entre structures, comme `Structure.l.php::update`.
+		'quotation/lib/Submission.l.php::isContributor',
+		// L'entrée d'une ferme dans les relevés de prix, qui exige le consentement de la seule ferme que l'appelant lui passe.
+		'quotation/lib/Submission.l.php::enter',
+		// Les fermes d'un arrêté de la mercuriale, chargées avec leur consentement pour que `ReferenceLib::getAreas()` juge
+		// où compte leur prix. Aucune requête n'y est bornée sur lui : leurs sources le sont déjà par `getDeclarantsSql()`
+		// et `getContributorsSql()` (voir CONSUMERS), et `getStructure()` ne lit que des fermes que ces sources ont rendues.
+		'quotation/lib/Reference.l.php::getDeclared',
+		'quotation/lib/Reference.l.php::getAttachments',
+		'quotation/lib/Reference.l.php::getStructure',
 	];
 
 	/**
@@ -58,11 +73,13 @@ class InstalledSentinelTest extends \Test {
 		// Le compte de nuit des structures qui tiennent chaque variété de référence, par lequel le
 		// classement des variétés les plus cultivées est proposé à toutes les fermes.
 		'reference/lib/PlantVariety.l.php::synchronizeStructures',
-		// Les sources d'un arrêté de la mercuriale : les prix saisis, les prix catalogue et les
-		// produits rattachés, dont les ventes lues par ReferenceLib::getSales() découlent.
-		'quotation/lib/Reference.l.php::getDaily',
-		'quotation/lib/Reference.l.php::getCatalogues',
-		'quotation/lib/Reference.l.php::getAttachments',
+		// Les structures dont un arrêté de la mercuriale lit les données, installées et consentantes. Ses
+		// sources la citent : les prix catalogue (getCatalogues), les produits rattachés dont les ventes lues
+		// par ReferenceLib::getSales() découlent (getAttachments) et le prévisionnel (buildForecasts). Les prix
+		// saisis (getDeclared) y ajoutent les fermes installées qui alimentent un réseau. Que chacune s'y borne,
+		// c'est quotation/test/ConsentArrest.t.php qui l'éprouve, sur des fermes qui consentent ou non.
+		'quotation/lib/Reference.l.php::getContributorsSql',
+		'quotation/lib/Reference.l.php::getDeclarantsSql',
 		// Le chiffre d'affaires qui fait entrer une structure dans la mercuriale sans qu'elle ait
 		// rien saisi, pour le lot de nuit et pour le script de rattachement.
 		'quotation/lib/Quotation.l.php::getTurnovers',

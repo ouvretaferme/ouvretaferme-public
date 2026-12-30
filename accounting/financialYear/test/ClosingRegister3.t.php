@@ -494,9 +494,12 @@ class ClosingRegister3Test extends \preaccounting\FecFixtureTest {
 
 		$fees = $this->getFees($eFinancialYear);
 
+		$operationsUpdatable = $fees[2041]['withoutThirdParty']['financialYears'][0]['operationsUpdatable'] ?? [];
+		ksort($operationsUpdatable);
+
 		$this->assertEquals(
 			[$eOperationFirst['id'] => FALSE, $eOperationSecond['id'] => TRUE, $eOperationThird['id'] => TRUE],
-			$fees[2041]['withoutThirdParty']['financialYears'][0]['operationsUpdatable'] ?? NULL,
+			$operationsUpdatable,
 			'la validée ne peut plus être rattachée, les deux autres le peuvent'
 		);
 

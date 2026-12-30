@@ -67,8 +67,11 @@ class RemoteLoginLib {
 	 * Un compte absent rend FALSE sans rien lever : l'instance d'arrivée ne connait pas toujours un compte que
 	 * l'instance d'origine connait, une copie de la veille celui qui a été créé depuis, et c'est à l'appelant de
 	 * le dire à la personne.
+	 *
+	 * Le formulaire vient d'un autre site, dont `ConnectionLib::doLogIn()` refuse tout envoi : `$expectedOrigin`, celle
+	 * que l'appelant a déjà exigée par `acceptOrigin()` ou `verify()`, est la seule qu'elle laisse passer.
 	 */
-	public static function logIn(User $eUser): bool {
+	public static function logIn(User $eUser, string $expectedOrigin): bool {
 
 		if($eUser->empty()) {
 			return FALSE;
@@ -76,7 +79,7 @@ class RemoteLoginLib {
 
 		return (
 			LoginLinkLib::acceptUser($eUser) and
-			ConnectionLib::logInUser($eUser)
+			ConnectionLib::logInUser($eUser, expectedOrigin: $expectedOrigin)
 		);
 
 	}

@@ -148,7 +148,7 @@ class SeriesPlanSheetTest extends SeriesFixtureTest {
 		$this->assertTrue(str_contains($h, 'data-series-plan-setting="'.\structure\Member::TOTAL.'"'), 'l\'objectif de récolte allumé est rendu');
 		$this->assertFalse(str_contains($h, 'data-series-plan-setting="'.\structure\Member::AREA.'"'), 'la surface éteinte n\'est pas rendue');
 		$this->assertFalse(str_contains($h, 'data-series-plan-setting="'.\structure\Member::HARVESTED.'"'), 'la récolte obtenue éteinte n\'est pas rendue');
-		$this->assertTrue(str_contains($h, 'data-series-plan-absent="'.implode(' ', [\structure\Member::AREA, \structure\Member::HARVESTED, \structure\Member::YIELD, \structure\Member::YIELD_EXPECTED, \structure\Member::SALES, \structure\Member::WORKED]).'"'), 'les colonnes éteintes sont nommées pour le rechargement');
+		$this->assertTrue(str_contains($h, 'data-series-plan-absent="'.implode(' ', [\structure\Member::AREA, \structure\Member::SEEDS, \structure\Member::YOUNG_PLANTS, \structure\Member::HARVESTED, \structure\Member::YIELD, \structure\Member::YIELD_EXPECTED, \structure\Member::SALES, \structure\Member::WORKED]).'"'), 'les colonnes éteintes sont nommées pour le rechargement');
 
 	}
 

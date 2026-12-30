@@ -89,6 +89,34 @@ class CheckSignatureTest extends \Test {
 	}
 
 	/**
+	 * Les sommes d'un exercice précédent encore dues : une somme réglée en partie, soldée ou en plus fait tomber la coche.
+	 * Sans leur montant, une somme qui baisse laisserait la coche en place.
+	 */
+	public function testPreviousThirdPartiesCount(): void {
+
+		$due = fn(string $key, float $total) => ['key' => $key, 'side' => \journal\ThirdPartyBalanceLib::CUSTOMER, 'total' => $total];
+
+		$before = ClosingLib::getCheckSignature(['previousThirdParties' => [$due('thirdParty-1', 217.17), $due('thirdParty-1', 80.00)]]);
+
+		$this->assertEquals(['total' => 297, 'lines' => 2], $before, 'deux sommes, 297 € dus');
+
+		foreach([
+			'une somme réglée en partie' => [$due('thirdParty-1', 117.17), $due('thirdParty-1', 80.00)],
+			'une somme soldée' => [$due('thirdParty-1', 217.17)],
+			'une somme de plus' => [$due('thirdParty-1', 217.17), $due('thirdParty-1', 80.00), $due('thirdParty-2', 45.00)],
+			'une somme à la place d\'une autre' => [$due('thirdParty-1', 217.17), $due('thirdParty-2', 45.00)],
+		] as $name => $dues) {
+			$this->assertTrue(ClosingLib::hasSignatureChanged($before, ClosingLib::getCheckSignature(['previousThirdParties' => $dues])), $name.' fait tomber la coche');
+		}
+
+		$this->assertFalse(
+			ClosingLib::hasSignatureChanged($before, ClosingLib::getCheckSignature(['previousThirdParties' => [$due('thirdParty-1', 217.17), $due('thirdParty-1', 80.00)]])),
+			'rien n\'a changé, la coche tient'
+		);
+
+	}
+
+	/**
 	 * La part privée : passer ses écritures ne fait pas tomber la coche, le solde lu étant celui d'avant
 	 * la part ; une charge qui bouge ou qui apparaît la fait tomber.
 	 */

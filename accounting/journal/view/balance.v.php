@@ -5,7 +5,7 @@ new AdaptativeView('/@/journal/balance', function ($data, StructureTemplate $t) 
 	$t->nav = 'accounting';
 	$t->subNav = 'balance';
 
-	$t->title = s("La balance de {value}", $data->eStructure['name']);
+	$t->title = s("Balance · {value}", $data->eStructure['name']);
 	$t->canonical = \structure\StructureUi::urlJournal($data->eStructure).'/balance';
 
 	$omnibox = $data->isBalanceEmpty ? '' : new \journal\BalanceUi()->getOmnibox($data->eStructure, $data->eStructure['eFinancialYear'], $data->filters, $data->hasProof);

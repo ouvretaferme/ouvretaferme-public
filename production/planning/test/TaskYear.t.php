@@ -214,7 +214,7 @@ class TaskYearTest extends HarvestFixtureTest {
 	 */
 	public function testDone(): void {
 
-		$week = $this->getWeek(2);
+		$week = $this->getWeek(-2);
 
 		$eTask = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, $week);
 
@@ -243,12 +243,36 @@ class TaskYearTest extends HarvestFixtureTest {
 	}
 
 	/**
+	 * La coche d'une carte d'une semaine à venir : rien ne se fait dans le futur, l'intervention est faite dans la semaine
+	 * en cours, et la réponse redessine la semaine qu'elle quitte et celle où elle arrive.
+	 */
+	public function testDoneFuture(): void {
+
+		$week = $this->getWeek(2);
+
+		$eTask = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, $week);
+
+		[$data, , $action] = $this->callYear('doDone', ['task' => $eTask['id'], 'week' => $week]);
+
+		if($this->assertTrue($action instanceof \ViewAction, 'la coche est refusée : '.implode(', ', $this->getFails($action))) === FALSE) {
+			return;
+		}
+
+		$this->assertEquals(\Clock::week(), \series\TaskLib::getById($eTask['id'])['doneWeek'], 'la coche fait l\'intervention dans le futur');
+		$this->assertEquals([\Clock::week(), $week], $data->change, 'la coche ne redessine pas la semaine quittée et la semaine en cours');
+		$this->assertEquals(\planning\TaskYearLib::COLUMN, $data->granularity, 'la carte qui change de semaine ne redessine pas ses colonnes');
+		$this->assertFalse($data->columns[$week]['cTask']->offsetExists($eTask['id']), 'la carte reste dans la semaine à venir');
+		$this->assertTrue($data->columns[\Clock::week()]['cTask']->offsetExists($eTask['id']), 'la carte n\'arrive pas dans la semaine en cours');
+
+	}
+
+	/**
 	 * Sous le masque, la carte qu'on vient de cocher reste à l'écran, et celle cochée avant elle aussi
 	 * quand l'écran la réémet (`shown`) : la colonne redessinée ne les fait pas disparaître sous la main.
 	 */
 	public function testDoneShownUnderMask(): void {
 
-		$week = $this->getWeek(1);
+		$week = $this->getWeek(-1);
 
 		$eTaskFirst = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, $week);
 		$eTaskSecond = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, $week);

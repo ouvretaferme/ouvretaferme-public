@@ -7,11 +7,6 @@ class AlertUi {
 
 		return match($fqn) {
 
-			'DiscordAccess::failed' => s("La connexion à Discord n'a pas abouti. Relancez-la depuis la page d'abonnement de votre structure."),
-			'DiscordAccess::demo.write' => s("Vous ne pouvez pas rejoindre le Discord depuis le site de démo."),
-			'DiscordAccess::yesterday.write' => s("Vous ne pouvez pas rejoindre le Discord depuis ce site, qui montre vos données telles qu'elles étaient hier. Rejoignez-le depuis Ouvretaferme."),
-			'DiscordAccess::invalidLink' => s("Ce lien d'invitation au Discord est réservé à l'équipe d'une structure dont l'offre en cours ouvre ce salon."),
-
 			'Note::title.check' => s("Donnez un titre à la notification."),
 			'Note::content.check' => s("Écrivez le texte de la notification."),
 			'Note::buttonLabel.check' => s("Le libellé du bouton tient en 30 caractères."),
@@ -33,7 +28,6 @@ class AlertUi {
 
 		return match($fqn) {
 
-			'DiscordAccess::connectedAccounting' => s("Vous avez accès au salon comptabilité sur le Discord de Ouvretaferme."),
 			'Note::created' => s("La notification est partie."),
 
 			default => null

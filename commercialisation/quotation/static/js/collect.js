@@ -1,7 +1,5 @@
 class QuotationCollect {
 
-	static previewing = false;
-	static previewAgain = false;
 	static zonesPreviewRequest = 0;
 
 	/**
@@ -188,33 +186,15 @@ class QuotationCollect {
 			parameters.set('outside', outside.value);
 		}
 
-		// Un aperçu demandé pendant qu'un autre calcule attend sa réponse puis part avec les réglages
-		// du moment : seul le dernier compte, et le verrou refuserait le second.
-		if(QuotationCollect.previewing) {
-			QuotationCollect.previewAgain = true;
-			return;
-		}
-
-		QuotationCollect.previewing = true;
-
 		// Une requête GET ne porte pas de corps : les réglages passent par l'URL. Le contexte est le
 		// corps du panneau, qui porte les champs, où un réglage refusé place son message, mais pas le
 		// pied : le verrou du formulaire entier désactiverait le bouton « Reconstruire » au moment
 		// même où son clic fait partir le `change` du champ quitté.
 		new Ajax.Query(form.qs('.panel-body'))
+			.latest('quotation-preview')
 			.method('GET')
 			.url('/quotation/community:previewRebuildCollect?' + parameters.toString())
-			.fetch()
-			.finally(() => {
-
-				QuotationCollect.previewing = false;
-
-				if(QuotationCollect.previewAgain) {
-					QuotationCollect.previewAgain = false;
-					QuotationCollect.refreshPreview(form);
-				}
-
-			});
+			.fetch();
 
 	}
 

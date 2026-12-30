@@ -23,6 +23,12 @@ abstract class OnlineRefundProviderUi {
 	 */
 	abstract public static function getBadge(\selling\Sale|\selling\Invoice $e, bool $alert): string;
 
+	/**
+	 * La phrase de ce que le prestataire a déjà rendu au client et que la structure doit encore noter remboursé.
+	 * `$disputeLost`, quand une contestation perdue y entre.
+	 */
+	abstract public static function getLostToNoteText(float $amount, bool $disputeLost): string;
+
 	// Les cartes de la fiche d'une vente : ce qui reste à faire après un remboursement ou une contestation
 	abstract public static function getCardsBySale(\selling\Sale $eSale): string;
 

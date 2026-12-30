@@ -22,9 +22,10 @@ namespace amap;
  *    le retient jusqu'à elle ; déduit, il ne retient plus rien ;
  * 8 bis. un dernier panier sur une date annulée, par le producteur ou par le bureau, ne retient plus
  *    le producteur : la ligne reste `KEPT`, c'est la date qui sort du contrat ;
- * 8 ter. un dernier panier reporté dont la ligne d'origine sort du contrat, date annulée, livraison
- *    annulée ou date hors de la période, ne retient plus le producteur, comme la feuille ne le sert
- *    plus ; retiré alors, il quitte la boutique et la ferme perd son espace AMAP ;
+ * 8 ter. un dernier panier déplacé par son adhérente retient le producteur que la date quittée soit
+ *    annulée ou non ; hors de la période du contrat, ou déduit avec sa date d'accueil, il ne le
+ *    retient plus, comme la feuille ne le sert plus ; retiré alors, il quitte la boutique et la ferme
+ *    perd son espace AMAP ;
  * 9. chez le producteur retiré, la souscription gardée ne change plus de formule (arbitrage),
  *    ni par une demande, ni sur sa fiche avant le premier panier ;
  * 10. un changement de formule qui attendait au moment du retrait ne s'accepte plus, il se refuse ;
@@ -33,7 +34,9 @@ namespace amap;
  *    changement de formule attend déjà le producteur ;
  * 13. la liste « En activité » du bureau garde le producteur retiré tant qu'il livre, et le filtre
  *    le compte ; les panneaux de retrait et de départ le savent avant le geste, sur les souscriptions
- *    en cours qu'ils comptent.
+ *    en cours qu'ils comptent ;
+ * 14. un adhérent change encore sa commande par date chez le producteur retiré : la liste des dates, le
+ *    panneau de la date et la boutique disent toujours cette fermeture, et plus après sa dernière livraison.
  *
  * Décor : `SubscriptionFixtureTest`, une saison de huit dates, la souscription signée de Gisèle sur
  * toutes (ou sur les premières, `retireScene()`), et l'horloge posée sur la troisième. Le retrait se
@@ -241,6 +244,55 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Le bureau demandait l'annulation d'une souscription et lisait un succès, le producteur étant sorti entre-temps : rien n'était écrit. */
+	public function testRetiringAProducerWhoJustLeftIsRefused(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, , $eSubscription] = $this->retireScene();
+
+		$eProducer = $this->producer($eContract);
+		ProducerLib::prepareArchive($eProducer);
+
+		ProducerLib::archive($this->producer($eContract));
+
+		$fw = new \FailWatch();
+
+		ProducerLib::retire($eProducer, ['leave' => [$eSubscription['id'] => CustomerLib::LEAVE_CANCEL]]);
+
+		$this->assertTrue($fw->has('Producer::retire.archived'), 'le bureau lit un succès alors que son choix n\'est pas écrit');
+		$this->assertTrue(SubscriptionRequestLib::getWaitingBySubscription($eSubscription)->empty(), 'une annulation est demandée au producteur déjà sorti');
+
+	}
+
+	/** L'AMAP annule deux dates : le producteur sorti ne lit barrée que celle où il devait encore un panier. */
+	public function testARetiredProducerOnlyReadsTheCanceledDatesStillOwed(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract, , $eSubscription, $cDistribution, , $eSubscriptionDraft] = $this->retireScene(dates: 6);
+
+		SubscriptionLib::delete($eSubscriptionDraft);
+
+		$eDistributionOwed = $this->nth($cDistribution, 4);
+		$eDistributionFree = $this->nth($cDistribution, 6);
+
+		DistributionLib::cancelCollection(DistributionLib::getByIds([$eDistributionOwed['id'], $eDistributionFree['id']]));
+
+		$canceled = fn(): array => DistributionHolderLib::getCanceledUpcomingByProducer($this->producer($eContract))->getIds();
+
+		$this->assertEquals([$eDistributionOwed['id'], $eDistributionFree['id']], $canceled(), 'témoin : le producteur en activité ne lit pas les deux dates annulées');
+
+		$this->archive($eContract, [$eSubscription['id'] => CustomerLib::LEAVE_KEEP]);
+
+		$this->assertEquals([$eDistributionOwed['id']], $canceled(), 'le producteur sorti lit barrée une date où il ne livrait plus personne, ou perd celle d\'un panier dû');
+
+	}
+
 	public function testTheDebtEndsWithTheLastBasket(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -295,7 +347,7 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 		$data = $this->viewData($path);
 
 		$this->assertEquals(
-			[[$eProducer['id']], $dateLast, [Producer::ACTIVE => 1, Producer::ARCHIVED => 1], TRUE],
+			[[$eProducer['id']], $dateLast, [Producer::ACTIVE => 1, Producer::ARCHIVED => 0], FALSE],
 			[$data->cProducer->getIds(), $data->cProducer[$eProducer['id']]['deliveringUntil'], $data->counts, $data->eStructure['producersFormer']],
 			'le producteur retiré qui livre encore quitte la liste du bureau, ou sa ligne ne dit pas son dernier panier'
 		);
@@ -507,7 +559,12 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 	}
 
-	public function testAPostponedBasketOutOfContractOwesNothing(): void {
+	/**
+	 * Un panier que son adhérente a déplacé retient le producteur jusqu'à sa date d'accueil, que la date quittée soit
+	 * annulée ou non (règle du 26/12, qui remplace celle du 12/11 : l'adhérente payait un panier de moins et le
+	 * recevait quand même). Déduit avec sa date d'accueil, il ne le retient plus.
+	 */
+	public function testAMovedBasketIsOwedWhateverHappensToTheDateItLeft(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -528,10 +585,9 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 			->whereId($eDistributionOrigin['id'])
 			->update(['status' => Distribution::CANCELED]);
 
-		$this->assertNotOwing($eStructureAmap, $eProducer, 'date d\'origine annulée par le bureau');
+		$this->assertOwing($eStructureAmap, $eProducer, $eDistributionHost, 'date d\'origine annulée par le bureau');
 
-		// La date rétablie rend le panier à la date d'accueil, et la dette avec lui. Même écriture directe,
-		// pour la même raison : le rétablissement ne poste rien que `build()` jugerait.
+		// Même écriture directe, pour la même raison : le rétablissement ne poste rien que `build()` jugerait.
 		Distribution::model()
 			->whereId($eDistributionOrigin['id'])
 			->update(['status' => Distribution::ACTIVE]);
@@ -545,7 +601,7 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 			->whereProducer($eProducer)
 			->update(['status' => DistributionHolder::CANCELED]);
 
-		$this->assertNotOwing($eStructureAmap, $eProducer, 'livraison d\'origine annulée par le producteur');
+		$this->assertOwing($eStructureAmap, $eProducer, $eDistributionHost, 'livraison d\'origine annulée par le producteur');
 
 		// Une livraison reportée par le producteur reste au contrat (`DistributionHolder::getInContractSql()`) :
 		// ses paniers sont servis ailleurs sans rien changer à ce qui est dû. Écriture directe de l'état,
@@ -616,7 +672,7 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 	}
 
-	public function testAPostponedBasketOutOfContractLetsTheFarmLeave(): void {
+	public function testAPostponedBasketDeductedLetsTheFarmLeave(): void {
 		$this->assertLeavesWithPostponedBasket(TRUE);
 	}
 
@@ -626,15 +682,15 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 	/**
 	 * Le retrait d'un producteur dont il ne reste qu'un panier reporté : la ferme garde son espace AMAP
-	 * et son partage de boutique si la ligne d'origine est au contrat, les perd sinon (`archive()`).
+	 * et son partage de boutique tant que le panier est dû, les perd s'il est déduit (`archive()`).
 	 */
-	private function assertLeavesWithPostponedBasket(bool $withdrawn): void {
+	private function assertLeavesWithPostponedBasket(bool $deducted): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
 		}
 
-		[$eStructureAmap, $eContract, $eSubscription, $eDistributionOrigin] = $this->postponedScene();
+		[$eStructureAmap, $eContract, $eSubscription, $eDistributionOrigin, $eDistributionHost] = $this->postponedScene();
 
 		$eShop = $this->shop($eStructureAmap);
 
@@ -642,21 +698,16 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 			return;
 		}
 
-		if($withdrawn) {
-
-			// Même écriture directe que `testAPostponedBasketOutOfContractOwesNothing()`.
-			Distribution::model()
-				->whereId($eDistributionOrigin['id'])
-				->update(['status' => Distribution::CANCELED]);
-
+		if($deducted) {
+			$this->deductPostponed($eSubscription, $eDistributionOrigin, $eDistributionHost);
 		}
 
 		$this->archive($eContract, [$eSubscription['id'] => CustomerLib::LEAVE_KEEP]);
 
-		$case = $withdrawn ? 'date d\'origine annulée' : 'témoin, date d\'origine au contrat';
+		$case = $deducted ? 'panier déduit' : 'témoin, panier dû';
 
-		$this->assertEquals($withdrawn === FALSE, $this->hasAmap(), $case.' : l\'espace AMAP de la ferme ne suit pas ce qu\'elle doit');
-		$this->assertEquals($withdrawn ? 0 : 1, $this->countShares($eShop), $case.' : le partage de la boutique ne suit pas ce que la ferme doit');
+		$this->assertEquals($deducted === FALSE, $this->hasAmap(), $case.' : l\'espace AMAP de la ferme ne suit pas ce qu\'elle doit');
+		$this->assertEquals($deducted ? 0 : 1, $this->countShares($eShop), $case.' : le partage de la boutique ne suit pas ce que la ferme doit');
 
 	}
 
@@ -666,7 +717,7 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 			return;
 		}
 
-		$this->assertHostDateAfterCancel(TRUE);
+		$this->assertHostDateOfPostponed('panier déduit');
 
 	}
 
@@ -676,26 +727,37 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 			return;
 		}
 
-		$this->assertHostDateAfterCancel(FALSE);
+		$this->assertHostDateOfPostponed('panier dû');
+
+	}
+
+	public function testAHostDateOutlivesTheDateItsBasketLeft(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->assertHostDateOfPostponed('date quittée annulée');
 
 	}
 
 	/**
-	 * Le bureau annule le 4e sans report, ou le laisse (témoin), puis retire Anatole : la date d'accueil
-	 * n'a plus que le report pour la retenir, et ne retient Anatole que si la ligne d'origine est au
-	 * contrat, comme la feuille ne sert le panier qu'alors.
+	 * Le bureau retire Anatole, et la date d'accueil n'a que le panier déplacé pour la retenir : elle reste à Anatole
+	 * tant que la feuille y sert ce panier, donc aussi quand la date quittée est annulée.
 	 */
-	private function assertHostDateAfterCancel(bool $withdrawn): void {
+	private function assertHostDateOfPostponed(string $case): void {
 
 		[$eStructureAmap, $eContract, $eSubscription, , $eDistributionOrigin, $eDistributionHost] = $this->hostDateScene(cancel: TRUE);
 
-		if($withdrawn) {
-			$this->cancelOrigin($eSubscription, $eDistributionOrigin, $eDistributionHost);
-		}
+		match($case) {
+			'panier déduit' => $this->deductPostponed($eSubscription, $eDistributionOrigin, $eDistributionHost),
+			'date quittée annulée' => $this->cancelOrigin($eSubscription, $eDistributionOrigin, $eDistributionHost),
+			'panier dû' => NULL
+		};
 
 		$this->archive($eContract, []);
 
-		$this->assertHostDate($withdrawn === FALSE, $eStructureAmap, $this->producer($eContract), $eDistributionHost, $withdrawn ? 'date d\'origine annulée' : 'témoin, date d\'origine au contrat');
+		$this->assertHostDate($case !== 'panier déduit', $eStructureAmap, $this->producer($eContract), $eDistributionHost, $case);
 
 	}
 
@@ -709,9 +771,9 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(0, $this->archivePanel($eContract)->holds, 'témoin : le panneau de retrait compte une date que le panier reporté au contrat retient');
 
-		$this->cancelOrigin($eSubscription, $eDistributionOrigin, $eDistributionHost);
+		$this->deductPostponed($eSubscription, $eDistributionOrigin, $eDistributionHost);
 
-		$this->assertEquals(1, $this->archivePanel($eContract)->holds, 'le panneau de retrait ne compte pas la date d\'accueil d\'un panier hors contrat parmi celles que Anatole ne tiendra plus');
+		$this->assertEquals(1, $this->archivePanel($eContract)->holds, 'le panneau de retrait ne compte pas la date d\'accueil d\'un panier déduit parmi celles que Anatole ne tiendra plus');
 
 	}
 
@@ -723,7 +785,7 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 		[, $eContract, $eSubscription, , $eDistributionOrigin, $eDistributionHost] = $this->hostDateScene(cancel: TRUE);
 
-		$this->cancelOrigin($eSubscription, $eDistributionOrigin, $eDistributionHost);
+		$this->deductPostponed($eSubscription, $eDistributionOrigin, $eDistributionHost);
 
 		$data = $this->archivePanel($eContract);
 
@@ -791,7 +853,11 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 		[$eStructureAmap, $eContract, $eSubscription, , $eDistributionOrigin, $eDistributionHost] = $this->hostDateScene(cancel: FALSE);
 
-		$this->cancelOrigin($eSubscription, $eDistributionOrigin, $eDistributionHost);
+		// Même écriture directe que `testAPostponedBasketOutOfPeriodOwesNothing()` : le panier déplacé sort du contrat,
+		// et celui du jour reste seul.
+		Contract::model()
+			->whereId($eContract['id'])
+			->update(['startAt' => date('Y-m-d', strtotime($this->getDeliveryDate($eDistributionOrigin).' +1 day'))]);
 
 		$this->archive($eContract, [$eSubscription['id'] => CustomerLib::LEAVE_KEEP]);
 
@@ -890,6 +956,21 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/distribution:doCancelCollection', ['ids' => [$eDistributionOrigin['id']]]), 'l\'annulation de la date d\'origine est refusée');
 
 		$this->assertOriginPostponed($eSubscription, $eDistributionOrigin, $eDistributionHost);
+
+	}
+
+	/**
+	 * Le bureau annule la date d'accueil sans report puis la rétablit, par ses pages : le panier déplacé reste déduit,
+	 * et la date d'accueil, de nouveau au calendrier, n'a plus rien à servir pour lui.
+	 */
+	private function deductPostponed(Subscription $eSubscription, Distribution $eDistributionOrigin, Distribution $eDistributionHost): void {
+
+		$this->connect(self::USER);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/distribution:doCancelCollection', ['ids' => [$eDistributionHost['id']]]), 'l\'annulation de la date d\'accueil est refusée');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/distribution:doRestoreCollection', ['ids' => [$eDistributionHost['id']]]), 'le rétablissement de la date d\'accueil est refusé');
+
+		$this->assertEquals(SubscriptionDistribution::DEDUCTED, $this->lineAt($eSubscription, $eDistributionOrigin)['status'], 'le panier déplacé n\'est pas déduit : la scène ne fabrique pas le cas');
 
 	}
 
@@ -1129,6 +1210,31 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** Deux départs lus avant que le premier soit écrit, par deux onglets : le second n'écrit rien et ne prévient personne. */
+	public function testASecondLeaveNotifiesNobody(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eContract] = $this->retireScene();
+
+		$this->connect($this->userProducer);
+
+		$eProducer = $this->producer($eContract);
+		$eProducerSecond = $this->producer($eContract);
+
+		ProducerLib::leave($eProducer);
+
+		$this->assertEquals(1, count($eProducer['mailsNotified']), 'témoin : le premier départ ne prévient pas le bureau');
+
+		ProducerLib::leave($eProducerSecond);
+
+		$this->assertFalse($eProducerSecond->offsetExists('mailsNotified'), 'le second départ prévient le bureau une seconde fois');
+		$this->assertEquals(Producer::ARCHIVED, Producer::model()->select('status')->whereId($eProducer)->get()['status'], 'le producteur parti n\'est pas archivé');
+
+	}
+
 	/**
 	 * Les noms de la ferme, de l'AMAP et d'un référent passent dans le HTML de l'e-mail échappés, une
 	 * seule fois, et la version texte les rend tels qu'ils ont été saisis.
@@ -1148,7 +1254,7 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 		$cUserReferent = new \Collection();
 		$cUserReferent[] = new \user\User(['firstName' => '<b>x</b>', 'lastName' => 'zzRéférent']);
 
-		[, $text, $html] = MailUi::getProducerLeftMail($eStructureAmap, $eStructureProducer, 0, 0, NULL, $cUserReferent);
+		[, $text, $html] = MailUi::getProducerLeftMail($eStructureAmap, $eStructureProducer, 0, 0, 0, NULL, $cUserReferent);
 
 		$this->assertEquals(
 			[FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE],
@@ -1258,6 +1364,51 @@ class ProducerRetireTest extends SubscriptionFixtureTest {
 	}
 
 	/** Le retrait par la page, au nom du bureau. */
+	public function testTheOrdersOfARetiredProducerStillSayWhenTheyClose(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(4);
+		[, $eCustomer] = $this->orderByDate($eStructureAmap, $eContract);
+
+		[$eDistribution, $eDistributionNext] = [$this->nth($cDistribution, 1), $this->nth($cDistribution, 2)];
+
+		$fnRead = function(Distribution $eDistribution) use($eStructureAmap): array {
+
+			$this->connect(self::USER);
+			$this->forgetSeed();
+
+			$list = $this->viewData('ferme/'.$eStructureAmap['id'].'/distributions')->cDistributionShown->find(fn(Distribution $eDistributionShown) => $eDistributionShown->is($eDistribution))->first()['ordersDeadline'];
+			$panel = $this->viewData('amap/distribution:update', ['id' => $eDistribution['id']])->e['ordersDeadline'];
+
+			$eDate = \shop\DateLib::getById($eDistribution['shopDate']['id']);
+			ContractLib::fillOrdersDeadlineByShopDates(new \Collection([$eDate]), $eStructureAmap);
+
+			return [$list, $panel, $eDate['ordersDeadline']];
+
+		};
+
+		$eSubscription = $this->engageGrid($eStructureAmap, $eContract, $eCustomer, $ePoint, [$eDistribution['id'].'_'.$eProduct['id'] => '1']);
+
+		$before = $fnRead($eDistribution);
+		$this->assertTrue($before[0] !== NULL and count(array_unique($before)) === 1, 'témoin : les trois écrans ne disent pas la même fermeture');
+
+		$this->archive($eContract, [$eSubscription['id'] => CustomerLib::LEAVE_KEEP]);
+
+		$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
+		$this->assertTrue($eSubscriptionRead->acceptUpdateOrder(), 'témoin : l\'adhérente ne change plus sa commande');
+
+		$this->assertEquals($before, $fnRead($eDistribution), 'la fermeture des commandes du producteur retiré a disparu');
+
+		$this->setClock(new \DateTimeImmutable($this->getDeliveryDate($eDistribution))->modify('+1 day')->format('Y-m-d').' 08:00:00');
+		$this->assertEquals([NULL, NULL, NULL], $fnRead($eDistributionNext), 'un ancien producteur donne encore sa fermeture à une date');
+
+	}
+
 	private function archive(Contract $eContract, array $leave): void {
 
 		$this->connect(self::USER);

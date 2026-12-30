@@ -225,67 +225,117 @@ class UnitUi {
 
 		}
 
-		$h .= '<div class="util-overflow-sm">';
+		$groups = [
+			[s("Fournies par défaut"), $cUnit->find(fn(Unit $eUnit) => $eUnit['fqn'] !== NULL)],
+			[s("Personnalisées"), $cUnit->find(fn(Unit $eUnit) => $eUnit['fqn'] === NULL)],
+		];
 
-			$h .= '<table class="tr-even">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Singulier").'</th>';
-						$h .= '<th>'.s("Pluriel").'</th>';
-						$h .= '<th>'.self::p('short')->label.'</th>';
-						$h .= '<th></th>';
-						$h .= '<th></th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
+		$h .= '<table class="util-table-stack util-table-stack-headed util-list-cards" style="--table-stack-value-width: 8rem">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Singulier").'</th>';
+					$h .= '<th>'.s("Pluriel").'</th>';
+					$h .= '<th>'.self::p('short')->label.'</th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
+					$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-				$h .= '<tbody>';
+			$h .= '<tbody>';
 
-				foreach($cUnit as $eUnit) {
+			foreach($groups as [$title, $cUnitGroup]) {
 
-					$h .= '<tr class="'.($eUnit['structure']->empty() ? 'color-muted' : '').'">';
-						$h .= '<td>';
-							$h .= $eUnit->acceptUpdate() ? $eUnit->quick('singular', encode($eUnit['singular'])) : encode($eUnit['singular']);
-						$h .= '</td>';
-						$h .= '<td>';
-							$h .= $eUnit->acceptUpdate() ? $eUnit->quick('plural', encode($eUnit['plural'])) : encode($eUnit['plural']);
-						$h .= '</td>';
-						$h .= '<td>';
-							$h .= $eUnit->acceptUpdate() ? $eUnit->quick('short', encode($eUnit['short'])) : encode($eUnit['short']);
-						$h .= '</td>';
-						$h .= '<td class="color-muted">';
+				if($cUnitGroup->notEmpty()) {
 
-						if($eUnit['fqn'] !== NULL) {
-							$h .= s("Fournie par défaut");
-						} else {
-							$h .= s("Personnalisée");
-						}
+					// Au téléphone, l'intertitre dit une fois ce que le bureau écrit sur chaque ligne
+					$h .= '<tr class="tr-title util-table-stack-card-only"><td colspan="5">'.$title.' '.\main\DesignUi::getCounter($cUnitGroup->count()).'</td></tr>';
 
-						$h .= '</td>';
-						$h .= '<td class="text-end">';
+					foreach($cUnitGroup as $eUnit) {
+						$h .= $this->getManageRow($eUnit);
+					}
 
-							if($eUnit->acceptUpdate()) {
-
-								$h .= '<a href="/product/unit:update?id='.$eUnit['id'].'" class="btn btn-only-icon btn-color-primary">';
-									$h .= \Asset::icon('gear-fill');
-								$h .= '</a> ';
-
-							}
-
-							if($eUnit->acceptDelete()) {
-
-								$h .= '<a data-ajax="/product/unit:doDelete" data-confirm="'.s("Supprimer cette unité de vente ?").'" post-id="'.$eUnit['id'].'" class="btn btn-only-icon btn-outline-primary">';
-									$h .= \Asset::icon('trash-fill');
-								$h .= '</a>';
-
-							}
-
-						$h .= '</td>';
-					$h .= '</tr>';
 				}
-				$h .= '</tbody>';
-			$h .= '</table>';
 
-		$h .= '</div>';
+			}
+
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	protected function getManageRow(Unit $eUnit): string {
+
+		$urlUpdate = '/product/unit:update?id='.$eUnit['id'];
+		$delete = 'data-ajax="/product/unit:doDelete" data-confirm="'.s("Supprimer cette unité de vente ?").'" post-id="'.$eUnit['id'].'"';
+
+		$h = '<tr class="'.($eUnit['structure']->empty() ? 'color-muted' : '').($eUnit->acceptUpdate() ? ' util-table-row-open' : '').'">';
+			$h .= '<td class="util-list-subject">';
+				$h .= $eUnit->acceptUpdate() ? $eUnit->quick('singular', encode($eUnit['singular'])) : encode($eUnit['singular']);
+			$h .= '</td>';
+
+			// Au téléphone, la valeur se cale au bout du rang : `text-start` la garde sous le début de son intitulé
+			foreach(['plural', 'short'] as $property) {
+				$h .= '<td class="util-table-stack-action util-table-stack-action-text">';
+					$h .= '<div class="text-start">'.($eUnit->acceptUpdate() ? $eUnit->quick($property, encode($eUnit[$property])) : encode($eUnit[$property])).'</div>';
+				$h .= '</td>';
+			}
+
+			$h .= '<td class="color-muted util-table-stack-table-only">';
+
+				if($eUnit['fqn'] !== NULL) {
+					$h .= s("Fournie par défaut");
+				} else {
+					$h .= s("Personnalisée");
+				}
+
+			$h .= '</td>';
+
+			if($eUnit->acceptUpdate()) {
+				$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('pencil', s("Modifier"), 'secondary', 'href="'.$urlUpdate.'"'));
+			}
+
+			// Les gestes de la ligne, dans le menu que le rang ouvre au téléphone. La cellule précède la dernière du bureau,
+			// qui garde le retrait du bord (`tr > *:last-child`, reboot.css).
+			$h .= '<td class="util-table-stack-action util-table-stack-card-only">';
+
+				if($eUnit->acceptUpdate()) {
+
+					$items = '<a href="'.$urlUpdate.'" class="dropdown-item">'.s("Modifier l'unité").'</a>';
+
+					if($eUnit->acceptDelete()) {
+						$items .= '<div class="dropdown-divider"></div>';
+						$items .= '<a '.$delete.' class="dropdown-item">'.s("Supprimer l'unité").'</a>';
+					}
+
+					$h .= \main\DesignUi::getGear($items, encode($eUnit['singular']), rowMenu: TRUE);
+
+				} else {
+					$h .= '<span class="not-visible">'.\Asset::icon('chevron-right').'</span>';
+				}
+
+			$h .= '</td>';
+			$h .= '<td class="text-end util-table-stack-table-only">';
+
+				if($eUnit->acceptUpdate()) {
+
+					$h .= '<a href="'.$urlUpdate.'" class="btn btn-only-icon btn-color-primary">';
+						$h .= \Asset::icon('gear-fill');
+					$h .= '</a> ';
+
+				}
+
+				if($eUnit->acceptDelete()) {
+
+					$h .= '<a '.$delete.' class="btn btn-only-icon btn-outline-primary">';
+						$h .= \Asset::icon('trash-fill');
+					$h .= '</a>';
+
+				}
+
+			$h .= '</td>';
+		$h .= '</tr>';
 
 		return $h;
 
@@ -428,7 +478,7 @@ class UnitUi {
 
 			case 'type' :
 				$d->values = [
-					Unit::DECIMAL => s("Quantités décimales (0.00)").'  <span class="color-muted"><small>'.s("Exemple : 2.25 litres, 1.41 mètre...").'</small></span>',
+					Unit::DECIMAL => s("Quantités décimales (0,00)").'  <span class="color-muted"><small>'.s("Exemple : 2,25 litres, 1,41 mètre...").'</small></span>',
 					Unit::INTEGER => s("Quantités entières (0)").'  <span class="color-muted"><small>'.s("Exemple : 5 pots, 2 bouquets...").'</small></span>'
 				];
 				$d->default = Unit::INTEGER;

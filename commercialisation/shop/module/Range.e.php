@@ -27,6 +27,18 @@ class Range extends RangeElement {
 
 	}
 
+	/**
+	 * Un producteur sorti d'une AMAP livre encore les commandes de sa boutique, sans rien y remettre en vente (décidé le
+	 * 2026-12-24).
+	 */
+	public function acceptCreate(): bool {
+
+		$this->expects(['shop', 'structure']);
+
+		return (\amap\ProducerLib::isRetired($this['shop']['structure'], $this['structure']) === FALSE);
+
+	}
+
 	public function canRead(): bool {
 
 		$this->expects(['shop', 'structure']);
@@ -78,6 +90,8 @@ class Range extends RangeElement {
 			});
 
 		$l->property('datesList')
+			// Une clé de collection convertit `true` en 1 et lève sur un tableau
+			->addAfterCast('ids', fn(mixed $list): bool => array_all((array)$list, fn(mixed $date): bool => \Filter::check('serial32', $date)))
 			->replaceCheck(function(mixed $list) {
 
 				$this->expects(['cDateAvailable']);

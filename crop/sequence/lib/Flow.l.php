@@ -11,11 +11,21 @@ class FlowLib extends FlowCrud {
 	];
 
 	public static function getPropertiesCreate(?string $origin = NULL): array {
-		return ['action', 'methods', 'crop', 'description', 'fertilizer', 'seasonOnly', 'seasonStart', 'seasonStop', 'weekOnly', 'yearOnly', 'weekStart', 'yearStart', 'weekStop', 'yearStop', 'frequency', 'products', 'tools'];
+
+		$properties = ['action', 'methods', 'crop', 'description', 'fertilizer', 'seasonOnly', 'seasonStart', 'seasonStop', 'weekOnly', 'yearOnly', 'weekStart', 'yearStart', 'weekStop', 'yearStop', 'frequency', 'products', 'tools'];
+
+		// En dernier : le retrait entre dans `tools`, et le nombre se juge sur le retrait
+		if($origin !== 'api') {
+			$properties[] = 'toolsRemoved';
+			$properties[] = 'toolsQuantity';
+		}
+
+		return $properties;
+
 	}
 
 	public static function getPropertiesUpdate(?string $origin = NULL): array {
-		return self::getPropertiesCreate();
+		return self::getPropertiesCreate($origin);
 	}
 
 	/**
@@ -94,7 +104,7 @@ class FlowLib extends FlowCrud {
 	private static function moveTool(\work\Tool $eToolFrom, \work\Tool $eToolTo): void {
 
 		$cFlow = Flow::model()
-			->select(['id', 'tools', 'products', 'action' => ['fqn']])
+			->select(['id', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'action' => ['fqn']])
 			->whereStructure($eToolFrom['structure'])
 			->where('JSON_CONTAINS(tools, \''.$eToolFrom['id'].'\') OR JSON_CONTAINS(products, \''.$eToolFrom['id'].'\')')
 			->getCollection();
@@ -104,10 +114,50 @@ class FlowLib extends FlowCrud {
 			$eToolTo->applyMove($eFlow, $eToolFrom);
 
 			Flow::model()
-				->select(['tools', 'products'])
+				->select(['tools', 'toolsQuantity', 'toolsRemoved', 'products'])
 				->update($eFlow);
 
 		}
+
+	}
+
+	/**
+	 * Le matériel que citent les interventions de l'itinéraire, qu'elles le posent ou le retirent.
+	 */
+	public static function getToolsBySequence(\structure\Structure $eStructure, Sequence $eSequence): array {
+
+		$eSequence->expects(['id']);
+
+		return array_values(array_unique(array_merge(...array_values(Flow::model()
+			->select('id', 'tools')
+			->whereStructure($eStructure)
+			->whereSequence($eSequence)
+			->getCollection()
+			->getColumn('tools')))));
+
+	}
+
+	/**
+	 * Le matériel que le formulaire de `$e` propose de retirer (`cToolRemovable`, `\work\ToolLib::getRemovable()`) et ce qui
+	 * retire plus tard celui qu'elle pose (`toolsDepartures`), à la place `$rank` de `getRank()`. Sans place, faute de semaine,
+	 * il reste ce que l'intervention retire déjà. `$eFlowSaved` est l'intervention en base, vide à la création.
+	 */
+	public static function fillRemovable(Flow $e, Sequence $eSequence, ?array $rank, Flow $eFlowSaved = new Flow()): void {
+
+		$e->expects(['structure']);
+
+		$cFlow = ($rank === NULL) ? new \Collection() : self::sortByCalendar(Flow::model()
+			->select([
+				'id', 'structure', 'sequence',
+				'seasonOnly', 'seasonStart', 'yearOnly', 'yearStart', 'weekOnly', 'weekStart', 'positionOnly', 'positionStart',
+				'tools', 'toolsQuantity', 'toolsRemoved'
+			])
+			->whereStructure($e['structure'])
+			->whereSequence($eSequence)
+			->sort('id')
+			->getCollection());
+
+		\work\ToolLib::fillRemovable($e, $cFlow, $eFlowSaved, $rank);
 
 	}
 
@@ -135,6 +185,16 @@ class FlowLib extends FlowCrud {
 
 	}
 
+	/** Les plantations et semis directs de l'itinéraire, dont « Par rapport à… » compte l'écart (`FlowUi::getRelativeDrawer()`). */
+	public static function getImplantations(Sequence $eSequence, Flow $eFlowExclude = new Flow()): \Collection {
+
+		return self::getBySequence($eSequence, properties: ['plant' => ['name']])->find(fn(Flow $eFlow) => (
+			in_array($eFlow['action']['fqn'], [ACTION_PLANTATION, ACTION_SEMIS_DIRECT], TRUE) and
+			$eFlow->is($eFlowExclude) === FALSE
+		));
+
+	}
+
 	public static function getByCrops(\Collection $cCrop, ?int $season, array $properties = []): \Collection {
 
 		if($season !== NULL) {
@@ -156,15 +216,6 @@ class FlowLib extends FlowCrud {
 				'id' => SORT_ASC
 			])
 			->getCollection();
-
-	}
-
-	public static function hasCropActions(Crop $eCrop, \Collection $cAction): bool {
-
-		return Flow::model()
-			->whereCrop($eCrop)
-			->whereAction('IN', $cAction)
-			->exists();
 
 	}
 
@@ -216,6 +267,9 @@ class FlowLib extends FlowCrud {
 		if($cFlow->empty()) {
 			return [];
 		}
+
+		// Sans autre lecture : quand `$cFlow` n'est que la première saison, le retrait d'une saison suivante ne s'y dit pas
+		\work\ToolLib::fillRemovals($eSequence['structure'], $cFlow);
 
 		$events = [];
 
@@ -285,17 +339,8 @@ class FlowLib extends FlowCrud {
 
 				foreach($weeks as $week => $flows) {
 
-					uasort($events[$season][$year][$week], function($a, $b) {
-
-						if($b['position'] === NULL) {
-							return -1;
-						} else if($a['position'] === NULL) {
-							return 1;
-						} else {
-							return ($a['position'] < $b['position']) ? -1 : 1;
-						}
-
-					});
+					// 0 à égalité : au-delà de seize interventions sans position, le tri de PHP ne garde l'ordre qu'à ce prix
+					uasort($events[$season][$year][$week], fn($a, $b) => ($a['position'] ?? PHP_INT_MAX) <=> ($b['position'] ?? PHP_INT_MAX));
 
 				}
 
@@ -349,6 +394,8 @@ class FlowLib extends FlowCrud {
 	// `$notify` à FALSE pour qui modifie plusieurs interventions d'un coup et ne signale l'itinéraire qu'une fois,
 	// `$recalculate` à FALSE pour qui recalcule ensuite l'itinéraire une seule fois (SequenceLib::updateWithCrops()).
 	public static function update(Flow $e, array $properties, bool $notify = TRUE, bool $recalculate = TRUE): void {
+
+		\work\ToolLib::prepareUses($e, $properties);
 
 		Flow::model()->beginTransaction();
 
@@ -437,26 +484,56 @@ class FlowLib extends FlowCrud {
 
 	}
 
-	public static function incrementWeekCollection(\Collection $c, int $increment): void {
+	/**
+	 * Décale des interventions, toutes ou aucune : un refus posé par shift() les laisse à leur semaine, sans quoi une
+	 * récolte refusée resterait en place derrière un semis décalé, qu'un second essai décalerait encore.
+	 */
+	public static function incrementWeekCollection(\Collection $c, int $increment): bool {
 
-		$cSequence = new \Collection();
-
-		// Traitement en PHP, impossible à faire en une seule requête
 		foreach($c as $e) {
-
-			self::incrementWeek($e, $increment, notify: FALSE);
-
-			$cSequence[$e['sequence']['id']] = $e['sequence'];
-
+			if(self::shift($e, $increment) === FALSE) {
+				return FALSE;
+			}
 		}
 
-		// Une recopie par itinéraire, la collection pouvant en couvrir plusieurs.
-		foreach($cSequence as $eSequence) {
-			SequenceLib::changed($eSequence);
+		Flow::model()->beginTransaction();
+
+		foreach($c as $e) {
+			self::updateWeeks($e);
 		}
+
+		// Un recalcul et une recopie par itinéraire, la collection pouvant en couvrir plusieurs
+		$cFlowSequence = new \Collection();
+
+		foreach($c as $e) {
+			$cFlowSequence[$e['sequence']['id']] = $e;
+		}
+
+		foreach($cFlowSequence as $eFlow) {
+			SequenceLib::recalculate($eFlow['structure'], $eFlow['sequence']);
+		}
+
+		Flow::model()->commit();
+
+		foreach($cFlowSequence as $eFlow) {
+			SequenceLib::changed($eFlow['sequence']);
+		}
+
+		return TRUE;
 
 	}
 
+	/** Écrit les semaines que shift() a décalées en mémoire. */
+	private static function updateWeeks(Flow $e): void {
+
+		Flow::model()
+			->select([
+				'weekOnly', 'weekStart', 'weekStop',
+				'yearOnly', 'yearStart', 'yearStop'
+			])
+			->update($e);
+
+	}
 
 	/**
 	 * Décale en mémoire les semaines d'une intervention, sans rien écrire. Rend FALSE sur un décalage de plus de
@@ -508,12 +585,7 @@ class FlowLib extends FlowCrud {
 			return FALSE;
 		}
 
-		Flow::model()
-			->select([
-				'weekOnly', 'weekStart', 'weekStop',
-				'yearOnly', 'yearStart', 'yearStop'
-			])
-			->update($e);
+		self::updateWeeks($e);
 
 		if($recalculate) {
 			SequenceLib::recalculate($e['structure'], $e['sequence']);
@@ -674,6 +746,36 @@ class FlowLib extends FlowCrud {
 	}
 
 	/**
+	 * La place d'une intervention dans l'itinéraire, qui se compare par `<=>` : la saison, puis l'année, puis la semaine.
+	 */
+	public static function getRank(Flow $e): array {
+
+		return [
+			$e['seasonOnly'] ?? $e['seasonStart'] ?? 0,
+			$e['yearOnly'] ?? $e['yearStart'] ?? 0,
+			$e['weekOnly'] ?? $e['weekStart'] ?? 0
+		];
+
+	}
+
+	/**
+	 * Les interventions de `$cFlow` par saison, année et semaine, puis dans l'ordre choisi à l'écran. À égalité, l'ordre
+	 * reçu reste. `$cFlow` ne change pas.
+	 */
+	public static function sortByCalendar(\Collection $cFlow): \Collection {
+
+		$rank = function(Flow $e): array {
+			$position = $e['positionOnly'] ?? $e['positionStart'];
+			return [...self::getRank($e), $position === NULL, $position];
+		};
+
+		return new \Collection()
+			->mergeCollection($cFlow)
+			->sort(fn(Flow $e1, Flow $e2) => $rank($e1) <=> $rank($e2));
+
+	}
+
+	/**
 	 * Décale une intervention et tout ce qui la suit dans l'itinéraire.
 	 *
 	 * « Ce qui suit », c'est l'ordre du diagramme : la saison, puis l'année, puis
@@ -685,13 +787,7 @@ class FlowLib extends FlowCrud {
 
 		$e->expects(['sequence', 'structure']);
 
-		$rank = fn(Flow $eFlow) => [
-			$eFlow['seasonOnly'] ?? $eFlow['seasonStart'] ?? 0,
-			$eFlow['yearOnly'] ?? $eFlow['yearStart'] ?? 0,
-			$eFlow['weekOnly'] ?? $eFlow['weekStart'] ?? 0
-		];
-
-		$from = $rank($e);
+		$from = self::getRank($e);
 
 		// incrementWeek() a besoin du cycle de l'itinéraire pour savoir si une
 		// semaine peut déborder sur l'année suivante : la sélection par défaut ne
@@ -701,15 +797,7 @@ class FlowLib extends FlowCrud {
 			->whereSequence($e['sequence'])
 			->getCollection();
 
-		foreach($cFlow as $eFlowFollowing) {
-
-			if($rank($eFlowFollowing) >= $from) {
-				self::incrementWeek($eFlowFollowing, $increment, notify: FALSE);
-			}
-
-		}
-
-		SequenceLib::changed($e['sequence']);
+		self::incrementWeekCollection($cFlow->find(fn(Flow $eFlow) => self::getRank($eFlow) >= $from), $increment);
 
 	}
 
@@ -754,7 +842,8 @@ class FlowLib extends FlowCrud {
 
 	/**
 	 * La récolte d'un itinéraire tirée d'une liste de semaines « 2026-W18 » lues sur la saison `$season` : de la première
-	 * à la dernière, une semaine seule ou une période. Une pérenne n'a pas d'année. N'écrit rien.
+	 * à la dernière, une semaine seule ou une période, qui a toujours une fréquence (Flow::buildPeriodInterval()) : celle
+	 * que l'intervention porte déjà, sinon chaque semaine. Une pérenne n'a pas d'année. N'écrit rien.
 	 */
 	public static function buildHarvest(Flow $eFlow, array $weeks, int $season, bool $perennial = FALSE): void {
 
@@ -763,23 +852,26 @@ class FlowLib extends FlowCrud {
 
 		$year = fn(string $week) => $perennial ? NULL : week_year($week) - $season;
 
-		if($first === $last) {
+		// Les semaines 52 et 53 d'une année n'en font qu'une dans un itinéraire
+		if(week_year($first) === week_year($last) and Flow::getWeekNumber($first) === Flow::getWeekNumber($last)) {
 
-			$eFlow['weekOnly'] = week_number($first);
+			$eFlow['weekOnly'] = Flow::getWeekNumber($first);
 			$eFlow['yearOnly'] = $year($first);
 			$eFlow['weekStart'] = NULL;
 			$eFlow['yearStart'] = NULL;
 			$eFlow['weekStop'] = NULL;
 			$eFlow['yearStop'] = NULL;
+			$eFlow['frequency'] = NULL;
 
 		} else {
 
 			$eFlow['weekOnly'] = NULL;
 			$eFlow['yearOnly'] = NULL;
-			$eFlow['weekStart'] = week_number($first);
+			$eFlow['weekStart'] = Flow::getWeekNumber($first);
 			$eFlow['yearStart'] = $year($first);
-			$eFlow['weekStop'] = week_number($last);
+			$eFlow['weekStop'] = Flow::getWeekNumber($last);
 			$eFlow['yearStop'] = $year($last);
+			$eFlow['frequency'] ??= Flow::W1;
 
 		}
 

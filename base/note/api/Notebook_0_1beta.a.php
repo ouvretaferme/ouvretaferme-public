@@ -48,6 +48,14 @@ class Notebook_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/**
+	 * La structure se verrouille avant son carnet, dans l'ordre que suit une page qui déplace ou supprime un carnet
+	 * (`NotebookLib::getPositionLock()`). Dans l'ordre contraire, la route et cette page s'attendraient l'une l'autre.
+	 */
+	protected function getLockBefore(\Element $e): array {
+		return [$e['structure']];
+	}
+
 	public function getNewElement(\ApiData $data): Notebook {
 
 		return new Notebook([

@@ -108,6 +108,8 @@ class DuplicateUnplannedTest extends \planning\HarvestFixtureTest {
 		}
 
 		$season = $this->getSeason();
+		$this->openSeason($season + 1);
+
 		$eSeries = $this->createSeriesUnplanned();
 
 		// Une copie sur une autre saison avance la semaine d'un an de calendrier, qui ne tombe pas toujours sur le même

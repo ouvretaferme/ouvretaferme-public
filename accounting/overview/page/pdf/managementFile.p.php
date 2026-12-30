@@ -30,7 +30,7 @@ new Page(function($data) {
 			] = \overview\BalanceSheetModelLib::getSheet($data->eFinancialYear, $eFinancialYearPrevious, \financialYear\DocumentLib::CLOSING, FALSE);
 
 			$data->balanceSheetGroups = \overview\BalanceSheetLib::getGroups($data->balanceSheetData);
-			$data->cAccountBalanceSheet = \account\AccountLib::askByClasses(\overview\BalanceSheetLib::getAccountClasses($data->balanceSheetData));
+			$data->cAccountBalanceSheet = \account\AccountLib::askByClasses(\overview\BalanceSheetLib::getAccountClasses($data->balanceSheetData), $data->eFinancialYear);
 
 			$data->resultData = \overview\IncomeStatementLib::getResultOperationsByFinancialYear(
 				eFinancialYear: $data->eFinancialYear,
@@ -39,7 +39,7 @@ new Page(function($data) {
 			);
 
 			$data->eFinancialYearComparisonIncomeStatement = \overview\IncomeStatementLib::getComparison($data->resultData, $eFinancialYearPrevious);
-			$data->cAccountIncomeStatement = \account\AccountLib::askByClasses(\overview\IncomeStatementLib::getAccountClasses($data->resultData));
+			$data->cAccountIncomeStatement = \account\AccountLib::askByClasses(\overview\IncomeStatementLib::getAccountClasses($data->resultData), $data->eFinancialYear);
 
 			[
 				'values' => $data->sigValues,

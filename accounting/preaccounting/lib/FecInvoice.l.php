@@ -14,6 +14,7 @@ class FecInvoiceLib extends FecLib {
 		protected bool $forImport = FALSE,
 		protected int &$nextNumber = 1,
 		\Collection $cInvoice = new \Collection(),
+		protected bool $withCashPayments = FALSE,
 	) {
 
 		if($cInvoice->notEmpty()) {
@@ -37,8 +38,10 @@ class FecInvoiceLib extends FecLib {
 	/**
 	 * Avec $paymentsOnly, seules les pièces de règlement des documents à l'engagement sortent : ces
 	 * documents sont datés d'une autre période que celle de leurs règlements (FecLib::generateAll()).
+	 * Avec $withoutSettlements, chaque pièce sort sans ses contreparties ni ses pièces de règlement : la reprise d'un
+	 * acompte par sa finale n'en inverse que l'avance (FecLib::generateDepositTakeover()).
 	 */
-	public function generate(?string $counterpart = NULL, \payment\Method $eMethod = new \payment\Method(), bool $settleOverpayment = FALSE, bool $paymentsOnly = FALSE): array {
+	public function generate(?string $counterpart = NULL, \payment\Method $eMethod = new \payment\Method(), bool $settleOverpayment = FALSE, bool $paymentsOnly = FALSE, bool $withoutSettlements = FALSE): array {
 
 		$fecData = [];
 		$nInvoices = 0;
@@ -83,11 +86,13 @@ class FecInvoiceLib extends FecLib {
 
 				$cInvoiceDeposit = InvoiceLib::getDepositsByIds($eInvoice['deposits']);
 
-				$itemsDeposit = self::generateDepositTakeover($cInvoiceDeposit, $date, $document, $eInvoice, isCashReceipts: \financialYear\FinancialYearLib::getFinancialYearForDate($date, $this->getFinancialYears())->isCashReceipts());
+				$itemsDeposit = self::generateDepositTakeover($cInvoiceDeposit, $eInvoice, $date, $document, $eInvoice, isCashReceipts: \financialYear\FinancialYearLib::getFinancialYearForDate($date, $this->getFinancialYears())->isCashReceipts());
+				$itemsDepositRatio = self::getDepositItemsForRatio($itemsDeposit, $cInvoiceDeposit);
 
 			} else {
 
 				$itemsDeposit = [];
+				$itemsDepositRatio = [];
 
 			}
 
@@ -111,7 +116,7 @@ class FecInvoiceLib extends FecLib {
 					$this->cAccount,
 					($eFinancialYear->notEmpty() and $eFinancialYear->isCashReceipts()),
 					cPayment: $isAccrual ? new \Collection() : $eInvoice['cPayment'],
-					itemsDeposit: $itemsDeposit,
+					itemsDeposit: $itemsDepositRatio,
 					isAccrual: $isAccrual,
 				)->filter(new \payment\Payment(), $eMethod);
 
@@ -134,6 +139,7 @@ class FecInvoiceLib extends FecLib {
 					isAccrual        : $isAccrual,
 					vatPendingAccount: $vatPendingAccount,
 					counterpartAccountLabel: $customerAccountLabel,
+					withoutSettlements: $withoutSettlements,
 				);
 
 				if($settleOverpayment and $isAccrual === FALSE) {
@@ -180,7 +186,19 @@ class FecInvoiceLib extends FecLib {
 
 			$fecData = array_merge($fecData, $items);
 
-			if(count($items) > 0) { // On a comptabilisé la facture => on comptabilise la reprise sur les acomptes
+			// On a comptabilisé la facture => on comptabilise la reprise sur les acomptes. Une finale soldée par ses seuls acomptes
+			// n'a pas d'autre ligne : sa pièce est la reprise, avec la taxe que rien d'autre ne portera. Hors engagement, l'import
+			// l'écrit sous la pièce propre de la finale (FecTakeoverLib)
+			if(
+				count($items) > 0 or
+				($isAccrual and $paymentsOnly === FALSE) or
+				($itemsDeposit !== [] and $this->forImport === FALSE and FecTakeoverLib::isSettledByDeposits($eInvoice))
+			) {
+
+				if($items === [] and $itemsDeposit !== [] and FecTakeoverLib::isSettledByDeposits($eInvoice)) {
+					$itemsDeposit = FecTakeoverLib::addVatLeft($this->cAccount, $eInvoice, $cInvoiceDeposit, $itemsDeposit, $date, $document);
+				}
+
 				$fecData = array_merge($fecData, $itemsDeposit);
 			}
 
@@ -189,12 +207,12 @@ class FecInvoiceLib extends FecLib {
 			$itemsPayment = [];
 
 			// À l'import les règlements entrent un à un, chacun le mois de son mouvement
-			if($isAccrual and $this->forImport === FALSE) {
+			if($isAccrual and $this->forImport === FALSE and $withoutSettlements === FALSE) {
 
 				$itemsPayment = $this->generateAccrualPaymentsData(
 					eDocument        : $eInvoice,
 					cPayment         : $eInvoice['cPayment'],
-					itemsDeposit     : $itemsDeposit,
+					itemsDeposit     : $itemsDepositRatio,
 					eMethod          : $eMethod,
 					eJournalCode     : $this->eJournalCode,
 					document         : $document,
@@ -223,6 +241,26 @@ class FecInvoiceLib extends FecLib {
 		}
 
 		return [$fecData, $nInvoices];
+
+	}
+
+	/**
+	 * La reprise des acomptes d'une finale, telle que sa ventilation la lit pour n'en garder que le net
+	 * (getDepositItemsForRatio()) : sans elle, un règlement de la finale porterait toute la TVA de la facture, celle des
+	 * acomptes comprise. Vide pour une facture qui ne reprend aucun acompte.
+	 */
+	public function getDepositTakeoverForRatio(\selling\Invoice $eInvoiceFinal): array {
+
+		$eInvoiceFinal->expects(['profile', 'deposits', 'date', 'number']);
+
+		if($eInvoiceFinal['profile'] !== \selling\Invoice::FINAL or empty($eInvoiceFinal['deposits'])) {
+			return [];
+		}
+
+		$cInvoiceDeposit = InvoiceLib::getDepositsByIds($eInvoiceFinal['deposits']);
+		$itemsDeposit = $this->generateDepositTakeover($cInvoiceDeposit, $eInvoiceFinal, $eInvoiceFinal['date'], $eInvoiceFinal['number'] ?? '', $eInvoiceFinal);
+
+		return self::getDepositItemsForRatio($itemsDeposit, $cInvoiceDeposit);
 
 	}
 
@@ -273,6 +311,8 @@ class FecInvoiceLib extends FecLib {
 		$eInvoiceRemaining['priceIncludingVat'] = round($priceIncludingVat, 2);
 		$eInvoiceRemaining['netPriceIncludingVat'] = round($priceIncludingVat - ($eInvoice['priceIncludingVat'] - $eInvoice['netPriceIncludingVat']), 2);
 		$eInvoiceRemaining['vat'] = round($vat, 2);
+		// La taxe des acomptes se compare à celle de toute la facture (FecLib::isDepositVatKept())
+		$eInvoiceRemaining['vatAccrued'] = round($eInvoice['vat'] - $vat, 2);
 		$eInvoiceRemaining['paymentAmount'] = ($eInvoice['paymentAmount'] === NULL) ? NULL : round($eInvoice['paymentAmount'] - ($eInvoice['priceIncludingVat'] - $priceIncludingVat), 2);
 
 		return $eInvoiceRemaining;

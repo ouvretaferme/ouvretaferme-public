@@ -331,7 +331,7 @@ class EnrollmentLeaveTest extends LearningNetworkFixtureTest {
 
 		$this->actAs($this->eUserReader);
 
-		$this->assertEquals(\NotAllowedAction::class, $this->executeView('formation/'.$eCourse['id'].'/attestation', []), 'partie, la personne passe la garde de l\'inscription ; une leçon sur deux, la formation n\'est pas finie');
+		$this->assertEquals(\FailAction::class, $this->executeView('formation/'.$eCourse['id'].'/attestation', []), 'partie, la personne passe la garde de l\'inscription ; une leçon sur deux, la formation n\'est pas finie');
 
 		$data = $this->executeView('formation/'.$eCourse['id'], ['id' => (string)$eCourse['id']]);
 

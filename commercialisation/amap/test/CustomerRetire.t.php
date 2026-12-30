@@ -73,7 +73,7 @@ class CustomerRetireTest extends SubscriptionFixtureTest {
 		$this->assertEquals($this->getDeliveryDate($cDistribution->last()), $eSubscriptionRequest['eDistributionLast']['shopDate']['deliveryDate'], 'garder ne court pas jusqu\'à la dernière distribution');
 		$this->assertEquals([$eVolunteerNext['id'], $eVolunteerLater['id']], $data->e['cVolunteerUpcoming']->getIds(), 'le panneau ne porte pas les deux permanences à venir, la plus proche en tête, sans la passée');
 
-		$panel = new CustomerUi()->retire($eStructureAmap, $data->e)->body;
+		$panel = new CustomerUi()->retire($data->e)->body;
 
 		$this->assertTrue($this->hasRadio($panel, 'leave['.$eSubscription['id'].']', CustomerLib::LEAVE_KEEP, 'checked'), '« Garder » n\'est pas coché');
 		$this->assertTrue(str_contains($panel, 'name="notify"'), 'le bureau ne choisit pas de prévenir l\'adhérent');
@@ -190,7 +190,7 @@ class CustomerRetireTest extends SubscriptionFixtureTest {
 		$data = $this->retirePanel($eCustomer);
 
 		$this->assertFalse($data->e['cSubscriptionRunning']->first()['eSubscriptionRequestCancel']->acceptCancel(), 'l\'annulation est offerte sur une souscription où une demande attend');
-		$this->assertTrue($this->hasRadio(new CustomerUi()->retire($this->getStructure($this->amap), $data->e)->body, 'leave['.$eSubscription['id'].']', CustomerLib::LEAVE_CANCEL, 'disabled'), 'l\'annulation refusée n\'est pas grisée');
+		$this->assertTrue($this->hasRadio(new CustomerUi()->retire($data->e)->body, 'leave['.$eSubscription['id'].']', CustomerLib::LEAVE_CANCEL, 'disabled'), 'l\'annulation refusée n\'est pas grisée');
 
 		$this->connect(self::USER);
 
@@ -252,6 +252,37 @@ class CustomerRetireTest extends SubscriptionFixtureTest {
 
 		$this->assertNothingWritten($eCustomer, $eSubscription, $eVolunteerNext, $eVolunteerLater, $eMembership);
 		$this->assertEquals(SubscriptionRequest::CHANGE, SubscriptionRequestLib::getWaitingBySubscription($eSubscription)['type'], 'la demande de l\'adhérent n\'est plus celle qui attend');
+
+	}
+
+	/** Deux membres du bureau sortent le même adhérent : le second lisait un succès, son choix n'étant pas écrit. */
+	public function testRetiringACustomerJustRetiredIsRefused(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eCustomer, $eSubscription] = $this->retireScene();
+
+		$this->connect(self::USER);
+
+		$eCustomerPrepared = \selling\CustomerLib::getById($eCustomer['id']);
+		CustomerLib::prepareRetire($eStructureAmap, $eCustomerPrepared);
+
+		$this->retire($eCustomer, [$eSubscription['id'] => CustomerLib::LEAVE_KEEP]);
+
+		$fw = new \FailWatch();
+
+		$this->assertFalse(CustomerLib::retire($eStructureAmap, $eCustomerPrepared, ['leave' => [$eSubscription['id'] => CustomerLib::LEAVE_CANCEL]], FALSE), 'le second retrait s\'écrit');
+		$this->assertTrue($fw->has('Customer::retire.retired'), 'le second retrait se lit comme un succès');
+		$this->assertTrue(SubscriptionRequestLib::getWaitingBySubscription($eSubscription)->empty(), 'une annulation est écrite malgré le refus');
+
+		// La sélection ne prend que des adhérents sans souscription à trancher
+		$eCustomerPrepared['cSubscriptionRunning'] = new \Collection();
+
+		$fw = new \FailWatch();
+
+		$this->assertEquals([0, TRUE], [CustomerLib::retireCollection($eStructureAmap, new \Collection([$eCustomerPrepared]), FALSE), $fw->ok()], 'une sélection s\'arrête sur l\'adhérent qu\'un autre geste a sorti');
 
 	}
 

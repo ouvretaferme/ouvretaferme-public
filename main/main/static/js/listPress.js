@@ -8,7 +8,11 @@
  * La liste porte `data-list-press`, ses enfants sont les rangs, et la case d'un rang est son `batch[]` actif :
  * un rang sans case, ou à la case désactivée, garde son toucher hors du mode, mais son appui long, et dans le mode
  * son toucher, sont refusés : le rang tremble un instant (`MainJuiciness.refuse()`). L'en-tête et les intertitres
- * n'ont pas d'appui. Le navigateur émet `pointercancel` dès qu'il prend le doigt pour un défilement, si bien que le
+ * n'ont pas d'appui. Plusieurs rangs qui n'ont qu'une case pour eux tous, la tête et les lignes d'une écriture,
+ * portent `data-list-press-group` à la même valeur (`\main\DesignUi::getListPressGroup()`) : l'appui et le toucher de
+ * l'un vont à cette case, et le groupe est refusé en entier quand aucun rang n'a de case active.
+ *
+ * Le navigateur émet `pointercancel` dès qu'il prend le doigt pour un défilement, si bien que le
  * défilement l'emporte toujours, et le clic qui termine l'appui est avalé. Un pointeur qu'un autre geste a déjà pris, comme
  * le glisser d'une pastille de frise, par `preventDefault()` sur son `pointerdown`, n'appuie pas.
  *
@@ -30,7 +34,8 @@ class MainListPress {
 
 	static press = null;
 
-	// Le rang dont l'appui long vient d'aboutir : le clic qui le termine, s'il en vient un, est le sien.
+	// Les rangs dont l'appui long vient d'aboutir, le rang touché ou tout son groupe : le clic qui le termine, s'il en
+	// vient un, est le leur.
 	static swallow = null;
 
 	// `contextmenu` ne dit pas quel pointeur l'a ouvert.
@@ -41,6 +46,7 @@ class MainListPress {
 	// réponse sans basculer la case deux fois.
 	static clicks = new WeakMap();
 
+	// Le rang qui a la case : le rang touché, ou celui de son groupe.
 	static getRow(target) {
 
 		if((target instanceof Element) === false) {
@@ -49,15 +55,29 @@ class MainListPress {
 
 		const row = target.closest('[data-list-press] > *');
 
-		if(row === null || this.getCheck(row) === null) {
+		if(row === null) {
 			return null;
 		}
 
-		return row;
+		return this.getGroup(row).find(item => this.getCheck(item) !== null) ?? null;
 
 	}
 
-	// Un rang de la liste qui n'a pas de case active, hors de l'en-tête et des intertitres : son appui long est refusé.
+	// Les rangs de la même liste et du même groupe, ou le rang seul. Une liste qui a son mode n'a pas de groupe.
+	static getGroup(row) {
+
+		const group = row.dataset.listPressGroup;
+
+		if(group === undefined || this.hasMode(row)) {
+			return [row];
+		}
+
+		return Array.from(row.parentElement.children).filter(item => item.dataset.listPressGroup === group);
+
+	}
+
+	// Un rang de la liste qui n'a pas de case active, ni lui ni son groupe, hors de l'en-tête et des
+	// intertitres : son appui long est refusé.
 	static getRefused(target) {
 
 		if((target instanceof Element) === false) {
@@ -66,7 +86,7 @@ class MainListPress {
 
 		const row = target.closest('[data-list-press] > *');
 
-		if(row === null || this.hasMode(row) || row.matches('.util-table-head, .util-table-title, .tr-title, .tr-sub') || this.getCheck(row) !== null) {
+		if(row === null || this.hasMode(row) || row.matches('.util-table-head, .util-table-title, .tr-title, .tr-sub') || this.getRow(row) !== null) {
 			return null;
 		}
 
@@ -113,6 +133,10 @@ class MainListPress {
 	// Ce clic-là a la case pour cible, et `click()` le laisse passer.
 	static toggle(row) {
 		this.getCheck(row).click();
+	}
+
+	static refuse(row) {
+		this.getGroup(row).forEach(item => MainJuiciness.refuse(item));
 	}
 
 	static down(e) {
@@ -175,11 +199,11 @@ class MainListPress {
 			return;
 		}
 
-		this.swallow = row;
+		this.swallow = this.getGroup(row);
 
 		// Le clic qui termine l'appui refusé n'ouvre pas le rang non plus.
 		if(refused) {
-			MainJuiciness.refuse(row);
+			this.refuse(row);
 			return;
 		}
 
@@ -219,7 +243,7 @@ class MainListPress {
 
 			this.swallow = null;
 
-			if(swallow !== null && (e.target instanceof Node) && swallow.contains(e.target)) {
+			if(swallow !== null && (e.target instanceof Node) && swallow.some(row => row.contains(e.target))) {
 				e.preventDefault();
 				e.stopPropagation();
 				return true;
@@ -246,7 +270,7 @@ class MainListPress {
 			e.preventDefault();
 			e.stopPropagation();
 
-			MainJuiciness.refuse(refused);
+			this.refuse(refused);
 
 			return true;
 

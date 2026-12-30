@@ -117,6 +117,36 @@ class EmailHashTest extends \Test {
 
 	}
 
+	/**
+	 * L'adresse change entre la lecture du lien et l'écriture : l'élément lu porte encore l'ancienne, que le lien prouve,
+	 * et la nouvelle, qui peut être celle d'un tiers, ne se vérifie pas.
+	 */
+	public function testAddressChangedAfterTheReadIsNotVerified(): void {
+
+		$eUser = $this->createUser();
+		$eUserRead = UserLib::getById($eUser['id'], ['id', 'email']);
+
+		User::model()->whereId($eUser)->update(['email' => 'verification-'.uniqid().'@example.org']);
+
+		$this->assertFalse(EmailLib::verify($eUserRead), 'l\'adresse a changé depuis la lecture');
+		$this->assertFalse($this->isVerified($eUser), 'la nouvelle adresse n\'est pas vérifiée');
+
+		$this->assertTrue(EmailLib::verify(UserLib::getById($eUser['id'], ['id', 'email'])), 'l\'adresse du moment se vérifie');
+		$this->assertTrue($this->isVerified($eUser), 'elle l\'est en base');
+
+	}
+
+	public function testSecondClickSucceeds(): void {
+
+		$eUser = $this->createUser();
+		$hash = EmailLib::computeHash($eUser);
+
+		$this->assertTrue($this->validate($hash), 'le premier clic');
+		$this->assertTrue($this->validate($hash), 'le second clic, sur une adresse déjà vérifiée');
+		$this->assertTrue($this->isVerified($eUser), 'elle le reste');
+
+	}
+
 	/** Le secret `user` sert aussi à la référence d'une commande de boutique : seul le préfixe les sépare. */
 	public function testShopReferenceIsNotAHash(): void {
 

@@ -283,6 +283,46 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 
 	}
 
+	/**
+	 * Un article repris se vend en quantité négative depuis le 2026-12-18 : son miroir est en quantité positive. Deux
+	 * lignes reprises à côté d'une bouteille, une consigne à prix négatif saisie par montant et un article rendu.
+	 */
+	public function testNegativeNumberLineIsMirrored(): void {
+
+		[$eSaleMarket] = $this->openMarket();
+
+		$eItemBottle = $this->createItemParent($eSaleMarket, 'Bouteille', 5.5, TRUE, 2.45);
+		$eItemDeposit = $this->createItemParent($eSaleMarket, 'Consigne au poids', 20.0, FALSE, -5.0);
+		$eItemReturned = $this->createItemParent($eSaleMarket, 'Article rendu', 5.5, TRUE, 3.0);
+
+		$eSale = $this->receive($eSaleMarket, 1, [
+			'items' => [
+				['parent' => $eItemBottle['id'], 'locked' => Item::PRICE, 'number' => 20000, 'unitPrice' => 24500, 'unitPriceInitial' => NULL, 'price' => 490, 'packaging' => NULL],
+				['parent' => $eItemDeposit['id'], 'locked' => Item::NUMBER, 'number' => -2000, 'unitPrice' => -50000, 'unitPriceInitial' => NULL, 'price' => 100, 'packaging' => NULL],
+				['parent' => $eItemReturned['id'], 'locked' => Item::PRICE, 'number' => -10000, 'unitPrice' => 30000, 'unitPriceInitial' => NULL, 'price' => -300, 'packaging' => NULL],
+			],
+			'payments' => [['method' => $this->getMethod()['id'], 'amount' => 290]],
+		]);
+
+		$this->assertEquals(290, (int)round($eSale['priceIncludingVat'] * 100), 'la vente compte les deux articles repris');
+
+		$correction = $this->getCorrection($eSale, 2);
+
+		$this->assertEquals([-20000, 2000, 10000], array_column($correction['items'], 'number'), 'les articles repris se mirent en quantité positive');
+
+		$eSaleCredit = $this->assertReceived($eSaleMarket, $this->send($eSaleMarket, $correction), -290, 'article repris');
+
+		$this->assertEquals($eSale['id'], $eSaleCredit['duplicateOf']['id'], 'l\'avoir se rattache à la vente');
+		$this->assertEquals([-490, -100, 300], Item::model()
+			->select(['price'])
+			->whereSale($eSaleCredit)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(Item $eItem) => (int)round($eItem['price'] * 100)), 'les montants écrits');
+		$this->assertEquals(0, $this->getMarketTotal($eSaleMarket), 'le marché revient à zéro');
+
+	}
+
 	public function testTwoPaymentsAreMirrored(): void {
 
 		[$eSaleMarket] = $this->openMarket();
@@ -324,28 +364,6 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 		unset($correction['customer']);
 
 		$this->assertSetAside($eSaleMarket, $this->send($eSaleMarket, $correction), MarketDeviceSetAside::CORRECTION_REFUSED, 'sans client');
-
-	}
-
-	/** Hors de la session de l'appareil, l'API comprise, `corrects` lève comme `canceled`. */
-	public function testCorrectsIsRefusedOutsideTheDeviceSession(): void {
-
-		[$eSaleMarket] = $this->openMarket();
-
-		$eSale = $this->receive($eSaleMarket, 1);
-
-		$fw = new \FailWatch();
-
-		$eSaleCredit = $this->sendFromDevice($eSaleMarket, $this->getCorrection($eSale, 2));
-
-		$this->assertTrue($eSaleCredit->empty(), 'rien n\'est créé');
-		$this->assertEquals(['Sale::market.corrects'], $this->getFailNames($fw), 'le refus est posé');
-		$this->assertEquals(0, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count(), 'rien n\'est mis de côté');
-
-		$response = $this->callApi('POST', 'marketSale', body: ['market' => $eSaleMarket['id']] + $this->seal($eSaleMarket, $this->getCorrection($eSale, 2)));
-
-		$this->assertTrue($response['status'] >= 400 and $response['status'] < 500, 'l\'API refuse : '.json_encode($response['body']));
-		$this->assertEquals(300, $this->getMarketTotal($eSaleMarket));
 
 	}
 
@@ -447,9 +465,9 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 	}
 
 	/**
-	 * Le classement : les quantités et les règlements d'une correction sont négatifs, ceux d'une vente ordinaire jamais.
-	 * Le motif est `MISMATCH`. Un prix unitaire négatif n'est d'aucun côté, l'avoir qui en porte un se juge au miroir
-	 * (`testFalseMirrorIsRefused()`).
+	 * Le classement : les règlements d'une correction sont négatifs, ceux d'une vente ordinaire du signe de leur total.
+	 * Le motif est `MISMATCH`. Une quantité et un prix unitaire ne sont d'aucun côté, l'avoir qui les porte se juge au
+	 * miroir (`testFalseMirrorIsRefused()`).
 	 */
 	public function testSignsAreClassified(): void {
 
@@ -489,6 +507,7 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 
 		}
 
+		// Une quantité négative entre dans une vente sans `corrects` depuis le 2026-12-18, un article repris comme en ligne
 		$cases = [
 			'moins par moins sans corrects' => [
 				'items' => [['number' => -10000, 'unitPrice' => -30000, 'price' => 300] + $item],
@@ -498,6 +517,19 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 				'items' => [['number' => -10000, 'unitPrice' => 30000, 'price' => -300] + $item],
 				'payments' => [['method' => $correction['payments'][0]['method'], 'amount' => -300]],
 			],
+		];
+
+		foreach($cases as $case => $more) {
+
+			$eSaleReceived = $this->send($eSaleMarket, $this->getInput($sequence, $more));
+
+			$this->assertTrue($eSaleReceived->notEmpty() and $eSaleReceived->exists(), $case.' : la vente entre dans le marché');
+
+			$sequence++;
+
+		}
+
+		$cases = [
 			'-12 espèces et +27 chèque sans corrects' => [
 				'items' => [['number' => 50000, 'unitPrice' => 30000, 'price' => 1500] + $item],
 				'payments' => [
@@ -515,7 +547,7 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 
 		}
 
-		$this->assertEquals(300, $this->getMarketTotal($eSaleMarket), 'seule l\'origine compte');
+		$this->assertEquals(300, $this->getMarketTotal($eSaleMarket), 'l\'origine, plus 3 € puis moins 3 €');
 		$this->assertEquals(Sale::DELIVERED, $this->getSale($eSale)['preparationStatus']);
 
 	}
@@ -539,6 +571,7 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 			'autre mode' => ['payments' => [['method' => $this->getMethodByFqn(\payment\MethodLib::CHECK)['id'] === $payment['method'] ? $this->getMethodByFqn(\payment\MethodLib::CASH)['id'] : $this->getMethodByFqn(\payment\MethodLib::CHECK)['id']] + $payment]],
 			'autre pourcentage' => ['discountPercent' => 0],
 			'autre ligne au même total' => ['items' => [['number' => -20000, 'unitPrice' => 15000] + $item]],
+			'quantité de signe inversé' => ['items' => [['number' => 10000, 'unitPrice' => -30000] + $item]],
 			'prix unitaire de signe inversé' => ['items' => [['unitPrice' => -30000, 'price' => 300] + $item]],
 			'autre sceau' => ['corrects' => ['sequence' => 1, 'seal' => str_repeat('a', 64)]],
 			'autre numéro' => ['corrects' => ['sequence' => 99, 'seal' => $eSale['marketSeal']]],
@@ -1008,7 +1041,7 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 	}
 
 	/**
-	 * Lot G2l. `creditNote` a la forme de `corrects`, ne part que de la session de l'appareil, et ne se pose ni sur une
+	 * Lot G2l. `creditNote` a la forme de `corrects`, et ne se pose ni sur une
 	 * vente annulée ni sur un avoir. Une carte y est permise : la vente recréée se paie comme une autre.
 	 */
 	public function testCreditNoteForm(): void {
@@ -1043,10 +1076,6 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 		$this->assertTrue($this->send($eSaleMarket, $this->getCorrection($eSale, 2, ['creditNote' => $creditNote]))->empty(), 'sur un avoir : rien n\'est créé');
 		$this->assertEquals(['Sale::market.corrects'], $this->getFailNames($fw), 'sur un avoir : le refus est posé');
 
-		$fw = new \FailWatch();
-
-		$this->assertTrue($this->sendFromDevice($eSaleMarket, $this->getInput(2, ['creditNote' => $creditNote]))->empty(), 'hors de la session de l\'appareil : rien n\'est créé');
-		$this->assertEquals(['Sale::market.corrects'], $this->getFailNames($fw), 'hors de la session de l\'appareil : le refus est posé');
 		$this->assertEquals(0, MarketDeviceSetAside::model()->whereMarket($eSaleMarket)->count(), 'rien n\'est mis de côté');
 
 		$content = [
@@ -1141,7 +1170,7 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 
 		$this->assertEquals(0, $this->getMarketTotal($eSaleMarket), 'le marché revient à zéro');
 		$this->assertTrue(Sale::model()->whereId($eSale)->getValue('closed'), 'la vente reste fermée');
-		$this->assertFalse(MarketLib::closeTicket(SaleLib::getById($eSale['id'])), 'son ticket ne ressort plus');
+		$this->assertEquals(NULL, MarketLib::closeTicket(SaleLib::getById($eSale['id'])), 'son ticket ne ressort plus');
 
 	}
 
@@ -1337,10 +1366,44 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 
 		$eSaleSetAsideNegative = MarketLib::setAsideRefusedFromMarketDevice(SaleLib::getById($eSaleMarket['id']), $inputPositive, $this->getAdmin(), new MarketDevice());
 
-		$fw = new \FailWatch();
+		$this->assertTrue(MarketLib::resumeFromMarket($eSaleSetAsideNegative['eMarketDeviceSetAside'], $this->getAdmin())->exists(), 'une vente négative sans `corrects` se reprend, comme un article repris');
 
-		$this->assertTrue(MarketLib::resumeFromMarket($eSaleSetAsideNegative['eMarketDeviceSetAside'], $this->getAdmin())->empty(), 'une vente négative sans `corrects` ne se reprend pas');
-		$this->assertEquals(['MarketDeviceSetAside::resume'], $this->getFailNames($fw));
+	}
+
+	/**
+	 * Une vente mise de côté pour écart de calcul avant le 2026-12-18 parce qu'elle portait une quantité négative, un
+	 * article repris, se propose à la reprise ; un autre écart de calcul non, il rejouerait le même refus.
+	 */
+	public function testNegativeNumberMismatchIsResumable(): void {
+
+		[$eSaleMarket] = $this->openMarket();
+
+		$eSale = $this->receive($eSaleMarket, 1);
+
+		$correction = $this->getCorrection($eSale, 2);
+		$item = $correction['items'][0];
+		$payment = ['method' => $this->getMethod()['id']];
+
+		$getSetAside = fn(array $content): MarketDeviceSetAside => new MarketDeviceSetAside([
+			'status' => MarketDeviceSetAside::WAITING,
+			'reason' => MarketDeviceSetAside::MISMATCH,
+			'content' => $content,
+			'market' => SaleLib::getById($eSaleMarket['id']),
+		]);
+
+		$negative = $this->getInput(2, [
+			'items' => [['number' => -10000, 'unitPrice' => 30000, 'price' => -300] + $item],
+			'payments' => [['amount' => -300] + $payment],
+		]);
+
+		$positive = $this->getInput(2, [
+			'items' => [['number' => 10000, 'unitPrice' => 30000, 'price' => 300] + $item],
+			'payments' => [['amount' => 300] + $payment],
+		]);
+
+		$this->assertTrue($getSetAside($negative)->acceptResume(), 'un article repris se reprend');
+		$this->assertFalse($getSetAside($positive)->acceptResume(), 'un autre écart de calcul ne se reprend pas');
+		$this->assertFalse($getSetAside($correction)->acceptResume(), 'un avoir ne se reprend pas par ce chemin');
 
 	}
 
@@ -1411,7 +1474,7 @@ class MarketDeviceCorrectTest extends MarketDeviceCorrectFixtureTest {
 
 	}
 
-	/** Point de lecture de « Vente annulée » : un avoir qui compte, jamais l'état de l'origine. */
+	/** Point de lecture du badge « Annulée par un avoir » : un avoir qui compte, jamais l'état de l'origine. */
 	public function testOriginKeepsItsStateUnderItsCorrection(): void {
 
 		[$eSaleMarket] = $this->openMarket();

@@ -56,8 +56,11 @@ abstract class StoredFileTest {
 
 		self::$paths = [];
 
-		\media\MediaSetting::$mediaDriver = self::$driverInitial;
-		self::$driverInitial = NULL;
+		// Un `setUp()` interrompu avant `record()` n'a rien remplacé : reposer NULL lèverait ici, à la place de son erreur
+		if(self::$driverInitial !== NULL) {
+			\media\MediaSetting::$mediaDriver = self::$driverInitial;
+			self::$driverInitial = NULL;
+		}
 
 	}
 

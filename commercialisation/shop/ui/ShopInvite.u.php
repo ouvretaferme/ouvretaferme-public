@@ -35,7 +35,7 @@ class ShopInviteUi {
 				$eShop['paymentCard'] and
 				$eShop->acceptSharedCard()
 			) {
-				$h .= $form->group(content: '<div class="util-block-todo"><p>'.s("La carte bancaire est activée sur cette boutique. Si le producteur que vous invitez n'a pas relié son compte Stripe en 1 clic, son arrivée la désactive, et vous la réactivez une fois son compte relié.").'</p></div>');
+				$h .= $form->group(content: '<div class="util-block-todo"><p>'.s("La carte bancaire est activée sur cette boutique. Si le producteur que vous invitez n'a pas relié son compte Stripe en 1 clic, elle sera désactivée à son arrivée, et vous pourrez la réactiver une fois son compte relié.").'</p></div>');
 			}
 
 			$h .= $form->dynamicGroup($eInvite, 'expiresAt');

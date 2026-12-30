@@ -2,6 +2,10 @@
 
 Annexe du skill `relecteur`, à lire quand le diff touche un `*.t.php` ou qu'un test du lot rougit (table en tête de `SKILL.md`). Ses commandes s'ajoutent à la passe automatique du tronc, sur les mêmes fichiers.
 
+## Le verdict d'un test du diff
+
+**Chaque test que le diff crée ou modifie, hors sentinelle, se juge par le skill `test`, section 4** : SAIN, FAIBLE ou FAUX VERT, avec la faute nommée en `fichier:ligne`. Un test FAIBLE ou FAUX VERT sur ce que le lot promet est une remarque ouverte, qui laisse le lot « à corriger ».
+
 ## Une sentinelle du diff
 
 **Une sentinelle créée ou retouchée par le diff se relit contre `framework/dev/test/CLAUDE.md`** : nom, inventaire comparé dans les deux sens, message qui nomme un geste que le fichier accepte et, quand l'autre côté de la comparaison n'est pas le code, le côté qui fait foi, preuve qu'elle sait échouer. Une mutation qui fait avorter un cas rend moins d'assertions et zéro échec : la preuve d'échec se lit sur le rouge nommé, jamais sur un compte qui baisse, et sur une sentinelle le compte suit la taille de l'inventaire, il ne s'instruit pas. Claude Code ne charge ce fichier qu'à la lecture d'un fichier de son répertoire, donc il s'ouvre quand la sentinelle vit dans un package.

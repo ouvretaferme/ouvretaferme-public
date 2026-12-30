@@ -17,3 +17,8 @@ Pied adulte en été, coureur court, fruits au pied. Calé sur l'ancien module. 
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#efe6c4` les fruits · `#2f6626`, `#3f7f2f` les feuilles · `#9cbf55` les pétioles.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : quatre fruits au lieu de deux, à sept festons, posés au bord et sortis du feuillage.
+- Trait 2 : les feuilles ont cinq lobes et des nervures `#9cbf55`, et laissent voir les pétioles.
+- Sources : aucune consultée, traits tirés de cette fiche et de mémoire.

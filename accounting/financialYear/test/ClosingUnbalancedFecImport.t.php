@@ -27,6 +27,9 @@ class ClosingUnbalancedFecImportTest extends \bank\BankFixtureTest {
 
 		parent::setUp();
 
+		// La clôture refuse un exercice dont le précédent est ouvert : 2026 est le premier de F7
+		$this->setClock('2026-12-20 10:00:00');
+
 		// createdBy est un SPECIAL(user) : l'import du décor et l'archive de la clôture datent leur geste de
 		// l'utilisateur connecté
 		$this->eUserInitial = \user\ConnectionLib::getOnline();
@@ -347,7 +350,7 @@ class ClosingUnbalancedFecImportTest extends \bank\BankFixtureTest {
 
 	}
 
-	/** [statut, poids, compte bloquant en lignes, compte des groupes importés, présence du lien] */
+	/** [statut, poids, compte des groupes bloquants, compte des groupes importés, présence du lien] */
 	private function getState(array $check): array {
 
 		return [$check['status'], $check['weight'], $check['count'], $check['countFecImport'], $check['url'] !== NULL];

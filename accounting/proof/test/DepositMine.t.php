@@ -280,6 +280,48 @@ class DepositMineTest extends ProofFixtureTest {
 
 	}
 
+	/** Une écriture repose sur le justificatif, rapproché de rien : le retrait passe la route, et sa page reste s'il n'en a qu'une. */
+	public function testTheLastPageOfACitedDepositSaysWhyItStays(): void {
+
+		$eProof = $this->depositTwoPages();
+
+		$number = 'FA-'.uniqid();
+
+		// Sans build() : la lecture remplit le numéro, et la pièce se saisit sur l'écriture
+		Proof::model()->update($eProof, ['number' => $number]);
+
+		$hash = $this->createOperationGroup(42.0, 'Écriture de DepositMine');
+		\journal\Operation::model()->whereHash($hash)->update(['document' => $number]);
+
+		$this->assertTrue($this->reload($eProof)['documented'], 'contrôle du décor : une écriture repose sur le justificatif');
+
+		$this->assertOnlyTheLastPageStays($eProof, 'File::proof.documented');
+
+	}
+
+	public function testTheLastPageOfADeclaredDepositSaysWhyItStays(): void {
+
+		$eProof = $this->depositTwoPages();
+
+		// Sans DeclarationProofLib : le cas ne lit que la citation, pas la demande de remboursement qui la porte
+		$eDeclarationProof = new \vat\DeclarationProof([
+			'declaration' => new \vat\Declaration(['id' => 990001]),
+			'proof' => $eProof,
+			'thirdPartyName' => 'Fournisseur',
+			'number' => 'F1',
+			'date' => \Clock::date(),
+			'amount' => 120.0,
+			'vat' => 20.0,
+		]);
+
+		\vat\DeclarationProof::model()->insert($eDeclarationProof);
+
+		$this->assertTrue($this->reload($eProof)['declared'], 'contrôle du décor : une demande de remboursement cite le justificatif');
+
+		$this->assertOnlyTheLastPageStays($eProof, 'File::proof.declared');
+
+	}
+
 	public function testRemovedFirstPageKeepsTheDepositName(): void {
 
 		$this->connectAs(\structure\Role::DENIED);
@@ -329,6 +371,64 @@ class DepositMineTest extends ProofFixtureTest {
 
 	}
 
+	/** Une facture en partie réglée : sa fiche dit au déposant ce qui reste à régler, comme à la comptabilité. */
+	public function testDepositorReadsTheAmountDue(): void {
+
+		$this->connectAs(\structure\Role::DENIED);
+
+		$eProof = $this->depositOk();
+
+		// Sans build() : les valeurs que pose la lecture, que le déposant ne saisit pas
+		Proof::model()->update($eProof, ['nature' => Proof::INVOICE, 'direction' => Proof::IN, 'amount' => 120.0, 'amountDueForPayment' => 80.25]);
+
+		$action = $this->runPage('index', 'GET', ['id' => (string)$eProof['id']], 'proof/mine');
+
+		$this->assertEquals(\ViewAction::class, get_class($action), 'contrôle du décor : sa fiche s\'ouvre');
+
+		$eProofRead = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->e;
+
+		$this->assertTrue($eProofRead->offsetExists('amountDueForPayment'), 'la fiche charge le reste à régler');
+		$this->assertTrue(str_contains(new ProofUi()->getMineRead($eProofRead), '<dd>'.\util\TextUi::money(80.25, 'EUR').'</dd>'), 'et le montre');
+
+	}
+
+	private function depositTwoPages(): Proof {
+
+		$this->connectAs(\structure\Role::DENIED);
+
+		$eProof = $this->depositOk(self::getImage('jpeg'), 'ticket.jpg');
+
+		$eFile = $this->getPage($eProof);
+		$this->buildPage($eFile);
+		FileLib::create($eFile, deposit: TRUE);
+
+		return $eProof;
+
+	}
+
+	/**
+	 * Par la route `doDeleteFile` : de deux pages la seconde part, la dernière reste. Le refus annule ses écritures,
+	 * et ce qu'il aurait laissé se lit sur le disque, que l'annulation ne défait pas.
+	 */
+	private function assertOnlyTheLastPageStays(Proof $eProof, string $fail): void {
+
+		$getInput = fn() => ['id' => (string)FileLib::getByProof($eProof)->last()['id']];
+
+		$this->assertEquals(\ViewAction::class, get_class($this->runPage('doDeleteFile', 'POST', $getInput(), 'proof/mine')), 'la seconde page est retirée');
+
+		$cFile = FileLib::getByProof($eProof);
+		$onDisk = $this->getOnDisk($cFile);
+
+		$this->assertEquals([TRUE], array_values($onDisk), 'contrôle du décor : il reste une page, et son fichier est stocké');
+
+		$input = $getInput();
+
+		$this->assertRefusedUnderLock(fn() => throw $this->runPageRolledBack('doDeleteFile', 'POST', $input, 'proof/mine'), 'le refus dit pourquoi la dernière page reste', $fail);
+
+		$this->assertEquals($onDisk, $this->getOnDisk($cFile), 'son fichier est encore là');
+
+	}
+
 	/** Le contenu d'une page tel que la route `doCreateFile` le construit. */
 	private function buildPage(File $eFile): void {
 
@@ -340,25 +440,19 @@ class DepositMineTest extends ProofFixtureTest {
 
 	}
 
-	/**
-	 * Un refus levé sous le verrou annule la transaction entière, celle du test comprise (`rollBack()`,
-	 * `framework/core/Module.php`) : rien ne se relit après lui, et la transaction se rouvre pour que
-	 * `tearDown()` annule encore ce qui s'écrirait d'ici la fin de la méthode.
-	 */
-	private function assertRefusedUnderLock(\Closure $write, string $message): void {
+	/** Un refus levé sous le verrou, après le contrôle de la route que deux requêtes simultanées passeraient toutes les deux. */
+	private function assertRefusedUnderLock(\Closure $write, string $message, string $fail = 'File::proof.deposit'): void {
 
-		$refused = FALSE;
+		$fails = [];
 
 		try {
 			$write();
-		} catch(\FailAction) {
-			$refused = TRUE;
+		} catch(\FailAction $action) {
+			$fails = array_column($action->getFailWatch()->format(), 0);
 		}
 
-		$this->assertTrue($refused, $message);
+		$this->assertEquals([$fail], $fails, $message);
 		$this->assertFalse(File::model()->inTransaction(), 'le refus ne laisse pas de transaction ouverte');
-
-		File::model()->beginTransaction();
 
 	}
 

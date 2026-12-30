@@ -38,74 +38,62 @@ class UserAvatarUploadUi {
 	 */
 	public function getAdmin(\Collection $cUserAvatarUploadWaiting, int $nUserAvatarUploadWaiting, \Collection $cUserAvatarUploadExamined): string {
 
-		$h = \main\DesignUi::getTitle('h3', s("À examiner").self::getCounter($nUserAvatarUploadWaiting));
-
 		if($cUserAvatarUploadWaiting->empty()) {
-			$h .= '<div class="util-empty mb-2">'.s("Aucun modèle à examiner.").'</div>';
+			$waiting = \main\DesignUi::getEmpty(s("Aucun modèle à examiner."));
 		} else {
 
 			$form = new \util\FormUi();
 
-			$h .= $form->openAjax('/user/admin/avatarUpload:doKeepAll', ['class' => 'mb-2']);
+			$waiting = $form->openAjax('/user/admin/avatarUpload:doKeepAll');
 
-				$h .= '<div class="util-cards util-cards-fill">';
+				$waiting .= '<div class="util-cards util-cards-fill">';
 
 					foreach($cUserAvatarUploadWaiting as $eUserAvatarUpload) {
 
-						$h .= '<div class="util-card">';
-							$h .= $form->hidden('ids[]', $eUserAvatarUpload);
-							$h .= $this->getPreview($eUserAvatarUpload, 'list');
-							$h .= '<div class="mt-1">'.$this->getAuthor($eUserAvatarUpload).'</div>';
-							$h .= '<div class="util-card-buttons util-card-foot">';
-								$h .= '<a href="/user/admin/avatarUpload:withdraw?id='.$eUserAvatarUpload['id'].'" class="btn btn-outline-primary btn-sm">'.s("Retirer").'</a>';
-							$h .= '</div>';
-						$h .= '</div>';
+						$waiting .= '<div class="util-card">';
+							$waiting .= $form->hidden('ids[]', $eUserAvatarUpload);
+							$waiting .= $this->getPreview($eUserAvatarUpload, 'list');
+							$waiting .= '<div class="mt-1">';
+								$waiting .= '<a href="'.self::urlAuthor($eUserAvatarUpload).'"><b>'.$eUserAvatarUpload['user']->getName().'</b></a>';
+								$waiting .= $this->getImported($eUserAvatarUpload);
+							$waiting .= '</div>';
+							$waiting .= '<div class="util-card-buttons util-card-foot">';
+								$waiting .= '<a href="/user/admin/avatarUpload:withdraw?id='.$eUserAvatarUpload['id'].'" class="btn btn-outline-primary btn-sm">'.s("Retirer").'</a>';
+							$waiting .= '</div>';
+						$waiting .= '</div>';
 
 					}
 
-				$h .= '</div>';
+				$waiting .= '</div>';
 
-				$h .= '<div class="mt-2">'.$form->submit(s("Tout valider")).'</div>';
+				$waiting .= '<div class="mt-2">'.$form->submit(s("Tout valider")).'</div>';
 
-			$h .= $form->close();
+			$waiting .= $form->close();
 
 		}
 
-		$h .= \main\DesignUi::getTitle('h3', s("Examinés"), class: 'mt-2');
+		$h = \main\AdminUi::getBlock($waiting, s("À examiner").self::getCounter($nUserAvatarUploadWaiting));
 
 		if($cUserAvatarUploadExamined->empty()) {
-			$h .= '<div class="util-empty">'.s("Aucun modèle examiné.").'</div>';
-			return $h;
+			return $h.\main\AdminUi::getBlock(\main\DesignUi::getEmpty(s("Aucun modèle examiné.")), s("Examinés"));
 		}
 
-		$h .= '<div class="util-table util-table-hover user-admin-uploads">';
+		$list = '<div class="util-table util-table-middle util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list user-admin-uploads">';
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Modèle").'</div>';
-				$h .= '<div>'.s("Auteur").'</div>';
-				$h .= '<div class="hide-xs-down">'.s("État").'</div>';
-			$h .= '</div>';
+			$list .= '<div class="util-table-head">';
+				$list .= '<div class="util-table-stack-table-only">'.s("Modèle").'</div>';
+				$list .= '<div class="util-table-stack-headed-subject">'.s("Auteur").'</div>';
+				$list .= '<div>'.s("État").'</div>';
+				$list .= '<div></div>';
+			$list .= '</div>';
 
 			foreach($cUserAvatarUploadExamined as $eUserAvatarUpload) {
-
-				$state = '<div>'.$this->getState($eUserAvatarUpload).'</div>'.$this->getExaminedActions($eUserAvatarUpload);
-
-				$h .= '<div class="util-table-row">';
-					$h .= '<div>'.$this->getPreview($eUserAvatarUpload, 'list').'</div>';
-					// Pas util-action pour l'état et ses gestes : son retour à la ligne passerait l'engrenage sous l'état
-					// dès que l'état est plus large que la cellule, quand ici c'est l'état qui se replie à côté de lui.
-					$h .= '<div>';
-						$h .= $this->getAuthor($eUserAvatarUpload);
-						$h .= '<div class="hide-sm-up mt-1 flex-justify-space-between">'.$state.'</div>';
-					$h .= '</div>';
-					$h .= '<div class="hide-xs-down flex-justify-space-between">'.$state.'</div>';
-				$h .= '</div>';
-
+				$list .= $this->getExaminedRow($eUserAvatarUpload);
 			}
 
-		$h .= '</div>';
+		$list .= '</div>';
 
-		return $h;
+		return $h.\main\AdminUi::getBlock($list, s("Examinés"));
 
 	}
 
@@ -115,16 +103,79 @@ class UserAvatarUploadUi {
 	}
 
 	/**
-	 * Le nom mène à la fiche du compte et non à la recherche des utilisateurs (`/user/admin/?id=`), qui ne trouve que les
-	 * comptes publics. La date d'import se lit dessous, au même format dans les deux tables.
+	 * Au téléphone, le rang ouvre un menu dont la page de modification du compte est la première entrée. Un modèle déjà
+	 * retiré n'a que cette entrée, et pas de roue au bureau.
 	 */
-	private function getAuthor(UserAvatarUpload $eUserAvatarUpload): string {
+	private function getExaminedRow(UserAvatarUpload $eUserAvatarUpload): string {
 
-		$h = '<a href="/user/admin/:update?id='.$eUserAvatarUpload['user']['id'].'"><b>'.$eUserAvatarUpload['user']->getName().'</b></a>';
-		$h .= '<div class="util-annotation">'.s("Importé le {value}", \util\DateUi::numeric($eUserAvatarUpload['createdAt'], \util\DateUi::DATE_HOUR_MINUTE)).'</div>';
+		$name = $eUserAvatarUpload['user']->getName();
+		$hasGear = ($eUserAvatarUpload['status'] === UserAvatarUpload::KEPT);
+
+		$moderator = $eUserAvatarUpload['moderatedBy']->getName();
+		$moderatedAt = \util\DateUi::numeric($eUserAvatarUpload['moderatedAt'], \util\DateUi::DATE);
+		$reason = ($eUserAvatarUpload['status'] === UserAvatarUpload::WITHDRAWN) ? self::p('reason')->values[$eUserAvatarUpload['reason']] : '';
+
+		$h = '<div class="util-table-row util-table-row-open util-table-stack-lead">';
+
+			$h .= '<div class="util-table-stack-lead-cell">'.$this->getPreview($eUserAvatarUpload, 'list').'</div>';
+
+			$h .= '<div class="util-list-subject">';
+				$h .= '<a href="'.self::urlAuthor($eUserAvatarUpload).'" class="util-table-row-name">'.$name.'</a>';
+				// Au téléphone, le panneau de retrait donne la date d'import d'un modèle gardé. Un modèle retiré n'a plus ce panneau
+				$h .= $this->getImported($eUserAvatarUpload, $hasGear ? 'util-table-stack-table-only' : '');
+				if($hasGear === FALSE) {
+					$h .= '<div class="util-annotation util-table-stack-card-only">'.s("Examiné par {value}", $moderator).' · '.$reason.'</div>';
+				}
+			$h .= '</div>';
+
+			$h .= '<div class="util-table-stack-action">';
+				$h .= match($eUserAvatarUpload['status']) {
+					UserAvatarUpload::KEPT => '<span class="badge badge-success badge-text-sm-down">'.s("Gardé").'</span>',
+					UserAvatarUpload::WITHDRAWN => '<span class="badge badge-danger badge-text-sm-down">'.s("Retiré").'</span>'
+				};
+				$h .= '<div class="util-annotation util-table-stack-card-only">'.$moderatedAt.'</div>';
+				$h .= '<div class="util-table-stack-table-only">';
+					$h .= '<div class="util-annotation">'.s("Par {user} le {date}", ['user' => $moderator, 'date' => $moderatedAt]).'</div>';
+					$h .= $reason;
+				$h .= '</div>';
+			$h .= '</div>';
+
+			$urlWithdraw = '/user/admin/avatarUpload:withdraw?id='.$eUserAvatarUpload['id'];
+
+			if($hasGear) {
+				$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('trash', s("Retirer"), 'danger', 'href="'.$urlWithdraw.'"'), 'div');
+			}
+
+			$h .= '<div class="util-table-stack-action">';
+
+				$items = '<a href="'.self::urlAuthor($eUserAvatarUpload).'" class="dropdown-item hide-md-up">'.s("Modifier l'utilisateur").'</a>'; // le CSS ne fait pas du nom du rang une entrée de sa roue
+
+				if($hasGear) {
+					$items .= '<a href="'.$urlWithdraw.'" class="dropdown-item">'.s("Retirer le modèle").'</a>';
+				}
+
+				$gear = \main\DesignUi::getGear($items, $name, rowMenu: TRUE);
+
+				$h .= $hasGear ? $gear : '<div class="util-table-stack-card-only">'.$gear.'</div>';
+
+			$h .= '</div>';
+
+		$h .= '</div>';
 
 		return $h;
 
+	}
+
+	/**
+	 * La page de modification du compte et non la recherche des utilisateurs (`/user/admin/?id=`), qui ne trouve que les
+	 * comptes publics.
+	 */
+	private static function urlAuthor(UserAvatarUpload $eUserAvatarUpload): string {
+		return '/user/admin/:update?id='.$eUserAvatarUpload['user']['id'];
+	}
+
+	private function getImported(UserAvatarUpload $eUserAvatarUpload, string $class = ''): string {
+		return '<div class="util-annotation'.($class === '' ? '' : ' '.$class).'">'.s("Importé le {value}", \util\DateUi::numeric($eUserAvatarUpload['createdAt'], \util\DateUi::DATE_HOUR_MINUTE)).'</div>';
 	}
 
 	/**
@@ -142,36 +193,6 @@ class UserAvatarUploadUi {
 			$h .= new \scene\SceneUi()->getContainer('user-avatar-upload-'.$place.'-'.$eUserAvatarUpload['id'], []);
 			$h .= '<canvas></canvas>';
 		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	private function getExaminedActions(UserAvatarUpload $eUserAvatarUpload): string {
-
-		if($eUserAvatarUpload['status'] !== UserAvatarUpload::KEPT) {
-			return '';
-		}
-
-		return \main\DesignUi::getGear('<a href="/user/admin/avatarUpload:withdraw?id='.$eUserAvatarUpload['id'].'" class="dropdown-item">'.s("Retirer le modèle").'</a>');
-
-	}
-
-	private function getState(UserAvatarUpload $eUserAvatarUpload): string {
-
-		$h = match($eUserAvatarUpload['status']) {
-			UserAvatarUpload::KEPT => '<span class="badge badge-success">'.s("Gardé").'</span>',
-			UserAvatarUpload::WITHDRAWN => '<span class="badge badge-danger">'.s("Retiré").'</span>'
-		};
-
-		$h .= '<div class="util-annotation">'.s("Par {user} le {date}", [
-			'user' => $eUserAvatarUpload['moderatedBy']->getName(),
-			'date' => \util\DateUi::numeric($eUserAvatarUpload['moderatedAt'], \util\DateUi::DATE)
-		]).'</div>';
-
-		if($eUserAvatarUpload['status'] === UserAvatarUpload::WITHDRAWN) {
-			$h .= '<div>'.self::p('reason')->values[$eUserAvatarUpload['reason']].'</div>';
-		}
 
 		return $h;
 
@@ -220,7 +241,8 @@ class UserAvatarUploadUi {
 				'user' => $name,
 				'date' => \util\DateUi::numeric($eUserAvatarUpload['createdAt'], \util\DateUi::DATE)
 			]),
-			body: $h
+			body: $h,
+			width: \Panel::SHORT
 		);
 
 	}
@@ -232,7 +254,7 @@ class UserAvatarUploadUi {
 	 */
 	public function getWithdrawnMail(UserAvatarUpload $eUserAvatarUpload, ?string $contest): array {
 
-		$heroText = s("L'équipe de Ouvretaferme a retiré le modèle 3D que vous avez importé le {value} pour votre avatar. Le fichier est effacé et votre avatar composé s'affiche à sa place. Vous pouvez importer un autre modèle.", \util\DateUi::textual($eUserAvatarUpload['createdAt'], \util\DateUi::DATE));
+		$heroText = s("L'équipe de Ouvretaferme a retiré le modèle 3D que vous avez importé le {value} pour votre avatar, et le fichier est effacé. Vous pouvez importer un autre modèle.", \util\DateUi::textual($eUserAvatarUpload['createdAt'], \util\DateUi::DATE));
 
 		if($contest !== NULL) {
 			$heroText .= ' '.s("Si vous pensez qu'il s'agit d'une erreur, répondez à cet e-mail.");

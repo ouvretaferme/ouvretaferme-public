@@ -172,7 +172,7 @@ class DashboardLib {
 		$errors = libxml_use_internal_errors(TRUE);
 
 		$dom = new \DOMDocument();
-		$loaded = $dom->loadXML($content, LIBXML_NOERROR | LIBXML_NOBLANKS);
+		$loaded = $dom->loadXML($content, LIBXML_NOERROR);
 
 		libxml_clear_errors();
 		libxml_use_internal_errors($errors);

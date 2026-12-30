@@ -62,9 +62,25 @@ class ContactLib extends ContactCrud {
 
 	}
 
+	/**
+	 * L'inscription à l'infolettre est ouverte à tout l'internet et inscrit une adresse que rien n'a vérifiée : le nombre
+	 * d'inscriptions depuis un même poste se borne, comme sur le site d'une structure (`\website\ContactLib::checkThrottle()`).
+	 */
+	public static function checkThrottle(): bool {
+
+		if(\user\ThrottleLib::acceptContact() === FALSE) {
+			return Contact::fail('throttled');
+		}
+
+		return TRUE;
+
+	}
+
 	public static function registerNewsletter(Contact $e): void {
 
-		self::updateOptInByEmail($e['structure'], $e['email'], TRUE);
+		if(self::registerOptIn($e['structure'], $e['email'], TRUE) === FALSE) {
+			return;
+		}
 
 		if($e['structure']['id'] === MailSetting::NEWSLETTER_STRUCTURE) {
 			return;
@@ -91,7 +107,7 @@ class ContactLib extends ContactCrud {
 
 	public static function countByStructure(\structure\Structure $eStructure, \Search $search = new \Search()): int {
 
-		self::applySearch($search);
+		self::applySearch($eStructure, $search);
 
 		return Contact::model()
 			->where('m1.structure', $eStructure)
@@ -103,15 +119,12 @@ class ContactLib extends ContactCrud {
 
 		$search->validateSort(['email', 'createdAt', 'lastSent', 'sent', 'delivered', 'opened', 'blocked'], 'email');
 
-		self::applySearch($search);
+		self::applySearch($eStructure, $search);
 
 		$selection = Contact::getSelection();
 
 		if($withCustomer) {
-			$selection['cCustomer'] = \selling\Customer::model()
-				->select(\selling\CustomerElement::getSelection())
-				->whereStructure($eStructure)
-				->delegateCollection('email', propertyParent: 'email');
+			$selection['cCustomer'] = \selling\CustomerLib::delegateByContact($eStructure);
 		}
 
 		$number = ($page === NULL) ? NULL : 100;
@@ -135,6 +148,20 @@ class ContactLib extends ContactCrud {
 				},
 			]))
 			->getCollection($position, $number);
+
+	}
+
+	/** Les clients d'un contact, que la liste lit avec lui (`getByStructure()`). */
+	public static function fillCustomers(Contact $eContact): void {
+
+		$eContact->expects(['id', 'structure']);
+
+		Contact::model()
+			->select([
+				'email',
+				'cCustomer' => \selling\CustomerLib::delegateByContact($eContact['structure'])
+			])
+			->get($eContact);
 
 	}
 
@@ -238,7 +265,7 @@ class ContactLib extends ContactCrud {
 
 	}
 
-	public static function applySearch(\Search $search): void {
+	public static function applySearch(\structure\Structure $eStructure, \Search $search): void {
 
 		if($search->empty()) {
 			return;
@@ -296,7 +323,7 @@ class ContactLib extends ContactCrud {
             ->getColumn('customer')
 				->getColumn('email');
 
-			Contact::model()->whereEmail('IN', $emails);
+			Contact::model()->where('m1.email', 'IN', $emails);
 
 		} else if($search->get('group')->notEmpty()) {
 
@@ -310,6 +337,7 @@ class ContactLib extends ContactCrud {
             ->select([
 					'customer' => ['type', 'email']
 				])
+				->whereStructure($eStructure)
 				->whereProfile('IN', [\selling\Sale::SALE_MARKET, \selling\Sale::SALE])
 				->whereCustomer('!=', NULL)
 			  	->whereDeliveredAt('>', new \Sql('NOW() - INTERVAL '.(int)$search->get('period').' MONTH'))
@@ -353,6 +381,47 @@ class ContactLib extends ContactCrud {
 		}
 
 		return $eContact;
+
+	}
+
+	/**
+	 * Le contact à qui un e-mail portant exactement ce lien de désinscription a été envoyé, vide sinon. L'empreinte des
+	 * liens a changé le 2026-10-21, et l'ancienne se calculait sans le secret : le lien d'un e-mail parti avant ne vaut
+	 * que par cet envoi, jamais par son empreinte.
+	 */
+	public static function getByUnsubscribeLink(\structure\Structure $eStructure, string $checksum, ?string $input): Contact {
+
+		if($input === NULL) {
+			return new Contact();
+		}
+
+		// Jusqu'au 2026-10-14, l'adresse chiffrée partait telle quelle dans le lien : ses « + » reviennent en espaces
+		$input = str_replace(' ', '+', $input);
+
+		$email = \main\CryptLib::decrypt($input, 'mail');
+
+		// Le chiffrement n'est pas signé : modifiée, l'adresse peut se déchiffrer en n'importe quelle suite d'octets
+		if($email === NULL or \Filter::check('email', $email) === FALSE) {
+			return new Contact();
+		}
+
+		$eContact = self::get($eStructure, $email);
+
+		if($eContact->empty()) {
+			return new Contact();
+		}
+
+		$link = '/optIn/'.$eStructure['id'].'/'.$checksum.'?input=';
+
+		$isSent = Email::model()
+			->whereContact($eContact)
+			->where(
+				'LOCATE('.Email::model()->format($link.urlencode($input)).', html) > 0 OR '.
+				'LOCATE('.Email::model()->format($link.$input).', html) > 0'
+			)
+			->exists();
+
+		return $isSent ? $eContact : new Contact();
 
 	}
 
@@ -452,24 +521,62 @@ class ContactLib extends ContactCrud {
 
 	}
 
-	public static function create(Contact $e): void {
+	/**
+	 * Ajoute les contacts que la structure n'a pas encore, et rend leur nombre. Une adresse déjà présente est ignorée, comme
+	 * le formulaire l'annonce, et garde ses réglages.
+	 */
+	public static function createCollection(\Collection $c): int {
 
-		try {
-			parent::create($e);
-		} catch(\DuplicateException) {
-			Contact::fail('email.duplicate');
-		}
+		// Sans create() : il n'ignore pas une adresse déjà présente, et lèverait sur la première
+		return Contact::model()
+			->option('add-ignore')
+			->insert($c);
 
 	}
 
-	public static function createFromNewsletter(Contact $e): void {
+	/**
+	 * La réponse d'une personne dont rien ne prouve qu'elle détient l'adresse, tapée sur une page ouverte à tous.
+	 *
+	 * Un refus s'enregistre toujours. Un accord ne relève pas un refus déjà donné, sans quoi n'importe qui
+	 * réabonnerait quelqu'un. L'appelant affiche la même confirmation dans les deux cas, pour ne pas apprendre
+	 * qui s'est désabonné.
+	 *
+	 * @return bool FALSE si l'adresse avait refusé et que rien n'est écrit
+	 */
+	public static function registerOptIn(\structure\Structure $eStructure, string $email, bool $optIn): bool {
 
-		try {
-			parent::create($e);
-		} catch(\DuplicateException) {
-			Contact::fail('email.duplicate');
+		if($optIn) {
+
+			$eContact = self::get($eStructure, $email);
+
+			if($eContact->notEmpty() and $eContact['optIn'] === FALSE) {
+				return FALSE;
+			}
+
 		}
 
+		self::updateOptInByEmail($eStructure, $email, $optIn);
+
+		return TRUE;
+
+	}
+
+	/** Ce que porte le lien d'un e-mail envoyé à cette adresse. */
+	public static function getOptInArguments(\structure\Structure $eStructure, string $email): array {
+		return [
+			'input' => \main\CryptLib::encrypt($email, 'mail'),
+			'key' => self::getOptInKey($eStructure, $email),
+		];
+	}
+
+	/**
+	 * La preuve, dans le lien d'un e-mail, que ce lien a été envoyé à cette adresse.
+	 *
+	 * L'adresse chiffrée qui l'accompagne n'en est pas une : `CryptLib::encrypt()` ne s'authentifie pas, et le lien
+	 * reçu par l'un se réécrit pour l'adresse d'un autre (`main\CryptSignatureTest`).
+	 */
+	public static function getOptInKey(\structure\Structure $eStructure, string $email): string {
+		return \main\CryptLib::digest('mailOptIn:'.$eStructure['id'].':'.$email, 'mail');
 	}
 
 	public static function updateOptInByEmail(\structure\Structure $eStructure, string $email, bool $optIn): void {

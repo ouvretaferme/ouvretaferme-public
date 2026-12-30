@@ -19,3 +19,9 @@ Arroche rouge des jardins, montée. Calée sur l'ancien module (emprise 0,50, ha
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#3a0f24` la tige · `#43112b`, `#66213f` les feuilles · `#8a2f55` les jeunes feuilles et la tête.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des plaques étagées en pagode, coiffées d'une aiguille.
+- Trait retenu : la feuille triangulaire à deux oreilles, à deux pourpres de part et d'autre de la nervure, et une panicule de six épis serrés en tête.
+- Triangles 79 avant, 105 après, maximum 118.
+- Source : cette fiche, aucune photo mesurée.

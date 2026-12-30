@@ -288,7 +288,7 @@ class DateCollectionTest extends \dev\ApiTest {
 	 */
 	public function testRollbackOnMidFailure(): void {
 
-		$this->getTransactionModel()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
 
 		$eShop = new Shop();
 		$eCatalog = new \catalog\Catalog();
@@ -329,7 +329,7 @@ class DateCollectionTest extends \dev\ApiTest {
 				\catalog\CatalogLib::delete($eCatalog);
 			}
 
-			$this->getTransactionModel()->beginTransaction();
+			$this->getTransactionModel()->openTestTransaction();
 
 		}
 

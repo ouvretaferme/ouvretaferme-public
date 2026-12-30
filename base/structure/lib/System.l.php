@@ -61,7 +61,7 @@ class SystemLib extends SystemCrud {
 			if($properties) {
 
 				parent::update($eSystem, $properties);
-				\Cache::redis()->delete(self::getCacheKey($eSystem['structure']));
+				self::deleteCache($eSystem['structure']);
 
 			}
 
@@ -232,6 +232,17 @@ class SystemLib extends SystemCrud {
 
 	}
 
+	/** Le système de production de chaque structure sur elle (`eSystem`), que le partage avec un réseau lit pour dire si elle est située. */
+	public static function fillStructures(\Collection $cStructure): void {
+
+		$cSystem = self::getByStructures($cStructure);
+
+		foreach($cStructure as $eStructure) {
+			$eStructure['eSystem'] = $cSystem[$eStructure['id']];
+		}
+
+	}
+
 	/**
 	 * ⚠️ Lit la table et non le cache de `deferred()`, tenu 24 h par structure : une lecture de
 	 * cache par ferme d'un groupe ne vaut pas cette requête.
@@ -264,9 +275,19 @@ class SystemLib extends SystemCrud {
 	 * en direct par le modèle — c'est la règle du dépôt — et contourne donc aussi les caches que
 	 * les Libs entretiennent. Ceux-là ne se réparent pas seuls : la copie d'une ferme école a
 	 * laissé pendant 24 h un cache vide sur des lignes bien écrites.
+	 *
+	 * Dans une transaction, le cache s'efface deux fois : tout de suite, pour que l'écrivain relise ce qu'il vient
+	 * d'écrire, et après la validation, une autre requête ayant pu le remplir entre-temps des lignes d'avant, gardées
+	 * alors 24 h (`RoleLib::deleteCache()`).
 	 */
 	public static function deleteCache(Structure $eStructure): void {
-		\Cache::redis()->delete(self::getCacheKey($eStructure));
+
+		if(System::model()->inTransaction()) {
+			\Cache::redis()->delete(self::getCacheKey($eStructure));
+		}
+
+		System::model()->afterCommit('structure-system-'.$eStructure['id'], fn() => \Cache::redis()->delete(self::getCacheKey($eStructure)));
+
 	}
 
 	private static function getCacheKey(Structure $eStructure): string {

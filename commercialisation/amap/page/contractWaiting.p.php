@@ -24,7 +24,11 @@ new \amap\ContractWaitingPage()
 	->doCreate(fn($data) => throw new ReloadAction('amap', 'ContractWaiting::created'))
 	->write('doLeave', function($data) {
 
-		\amap\ContractWaitingLib::leave($data->e);
+		// Une ligne sortie entre-temps par une offre, son échéance ou une signature : la carte rechargée
+		// dit son état, sans annoncer une sortie que ce geste n'a pas écrite.
+		if(\amap\ContractWaitingLib::leave($data->e) === FALSE) {
+			throw new ReloadAction();
+		}
 
 		throw new ReloadAction('amap', 'ContractWaiting::left');
 
@@ -48,7 +52,10 @@ new \amap\ContractWaitingPage()
 	}, validate: ['canOffer'])
 	->write('doDecline', function($data) {
 
-		\amap\ContractWaitingLib::decline($data->e);
+		// Comme `doLeave`.
+		if(\amap\ContractWaitingLib::decline($data->e) === FALSE) {
+			throw new ReloadAction();
+		}
 
 		throw new ReloadAction('amap', 'ContractWaiting::declined');
 

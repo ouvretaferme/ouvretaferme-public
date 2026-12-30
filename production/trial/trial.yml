@@ -1,0 +1,227 @@
+# Un critère d'un essai : ce sur quoi chaque participant note chaque variété.
+#
+# La note globale est créée avec l'essai et ne se retire pas (`overall`). Elle n'a pas de nom en
+# base : son libellé est celui du produit, dans la langue de qui la lit.
+#
+# Une note de symptômes (`SYMPTOM`) se lit à l'envers d'une note : de 1, aucun symptôme, à 5,
+# attaque très forte. Elle se range dans `Value.rating` et la synthèse la trie de la variété la
+# moins touchée à la plus touchée. En fin de liste, pour que
+# la migration l'ajoute sans recopier la table.
+Criterion:
+  id: serial32
+  trial: trial\Trial
+  type: enum(RATING, NUMBER, YIELD, DATE, CHOICE_SINGLE, CHOICE_MULTIPLE, BOOLEAN, TEXT, PHOTO, SYMPTOM)
+  overall: bool = FALSE
+  # Le critère commun du référentiel que ce critère reprend, NULL pour un critère du conseiller. C'est
+  # lui, avec `overall`, qui dira ce qui peut entrer dans la notation communautaire.
+  reference: ?reference\PlantCriterion
+  # Recopié du référentiel à l'ajout : un renommage du référentiel ne change pas un essai déjà mené.
+  # NULL pour la note globale, requis pour tout autre critère (`Criterion::properties()`). La
+  # collation confond casse et accents : le UNIQUE refuse deux critères que seuls ils distinguent.
+  name: ?text8(1, 50) @collate(general)
+  # Posée pour un nombre seulement, libre (« fruits par pied »).
+  unit: ?text8(1, 20) @collate(general)
+  # Ce par quoi le poids récolté se divise, pour un rendement seulement : effacée sur les autres types.
+  yieldBasis: ?enum(SQUARE_METER, PLANT)
+  # Une remarque et des photos à côté de la valeur, que le conseiller ouvre critère par critère.
+  # Sans objet sur un texte (hasNote) et sur une photo (hasPhotos) : effacés sur ces types.
+  hasNote: bool = FALSE
+  hasPhotos: bool = FALSE
+  position: int8(0, null)
+  createdAt: datetime = SPECIAL(now)
+  INDEX: [
+    ["reference"]
+  ]
+  UNIQUE: [
+    ["trial", "name"]
+  ]
+
+# Un choix d'un critère à choix, tapé par le conseiller, dans son ordre.
+#
+# Pas de UNIQUE ["criterion", "name"] : l'échange de deux libellés, écrit en place ligne à ligne, le
+# heurterait. Le doublon se refuse dans `CriterionChoiceLib::buildForCriterion()`.
+CriterionChoice:
+  id: serial32
+  criterion: trial\Criterion
+  name: text8(1, 50) @collate(general)
+  position: int8(0, null)
+  INDEX: [
+    ["criterion"]
+  ]
+
+# Un financeur d'un essai, montré en carte sur la Présentation de l'essai et sur sa page publique,
+# dans l'ordre que l'équipe lui donne. Un nom, sans lien (décidé le 2026-12-16) ; au plus 12 par
+# essai, refusé dans `FunderLib::create()`, sous verrou de l'essai.
+Funder:
+  id: serial32
+  trial: trial\Trial
+  name: text8(1, 100) @collate(general)
+  # Média trial-funder-logo, facultatif ; écrit par le dépôt d'image, jamais posté avec le formulaire.
+  logo: ?textFixed(30, 30) @charset(ascii)
+  position: int8(0, null)
+  createdAt: datetime = SPECIAL(now)
+  createdBy: ?user\User = SPECIAL(user)
+  INDEX: [
+    ["trial"]
+  ]
+
+# Un membre du réseau invité à un essai, par son compte.
+Participant:
+  id: serial32
+  trial: trial\Trial
+  user: user\User
+  # « Participant 3 » : attribué dans l'ordre d'invitation par `Trial.participantNumber`, jamais
+  # réattribué après un retrait : un numéro ne désigne qu'une personne dans les résultats.
+  number: int16(1, null)
+  # Le choix du participant ; un essai que le conseiller veut anonyme l'emporte.
+  anonymous: bool = FALSE
+  # NULL tant que l'invitation n'est pas partie : la tâche d'envoi lit cette colonne.
+  invitedAt: ?datetime
+  # La dernière relance partie, de l'équipe ou de la tâche : une par jour au plus.
+  remindedAt: ?datetime
+  # « Ne pas participer », avant d'avoir commencé : commencer sa saisie l'efface.
+  declinedAt: ?datetime
+  # « Commencer ma saisie », puis « J'ai terminé mon essai » : les deux états que le conseiller suit.
+  startedAt: ?datetime
+  finishedAt: ?datetime
+  createdAt: datetime = SPECIAL(now)
+  createdBy: ?user\User = SPECIAL(user)
+  INDEX: [
+    ["user"]
+  ]
+  UNIQUE: [
+    ["trial", "user"],
+    ["trial", "number"]
+  ]
+
+# Ce qu'un participant dit d'une variété en entier. Une ligne n'existe que pour une variété déclarée
+# non cultivée.
+ParticipantVariety:
+  id: serial32
+  participant: trial\Participant
+  variety: trial\Variety
+  notGrown: bool = FALSE
+  correctedBy: ?user\User
+  correctedAt: ?datetime
+  UNIQUE: [
+    ["participant", "variety"]
+  ]
+
+# Une photo d'une case, sur un critère photo ou sur un critère que le conseiller a ouvert aux
+# photos, au plus 5 par case (`PhotoLib::create()`, sous verrou).
+Photo:
+  id: serial32
+  participant: trial\Participant
+  variety: trial\Variety
+  criterion: trial\Criterion
+  hash: textFixed(20, 20) @charset(ascii)
+  caption: ?text8(1, 200) @collate(general)
+  # Celle du jour à l'ajout, que le participant change.
+  takenAt: date
+  createdAt: datetime = SPECIAL(now)
+  createdBy: ?user\User = SPECIAL(user)
+  INDEX: [
+    ["participant", "variety", "criterion"],
+    ["criterion"]
+  ]
+  UNIQUE: [
+    ["hash"]
+  ]
+
+# Un essai variétal d'un groupe : plusieurs variétés d'une même espèce, notées sur une saison par
+# des participants que le groupe invite. Le groupe se nomme `community` : la colonne `structure`
+# est réservée à la ferme qu'un participant relie (`CrossDatabaseReferenceSentinel`).
+Trial:
+  id: serial32
+  community: structure\Structure
+  # Ne change plus dès qu'une variété est ajoutée (décidé le 2026-11-11) : ses références
+  # désigneraient une autre espèce.
+  plant: reference\Plant
+  name: text8(1, 100) @collate(general)
+  season: int16(0, null)
+  # Le message aux participants, que la synthèse de l'équipe reprend en tête ; il ne sort pas du groupe.
+  description: ?editor16(1, 2048)
+  # La description lue par tous sur la page publique et en tête des résultats. Seul le créateur de
+  # l'essai la modifie (décidé le 2026-12-16).
+  presentation: ?editor16(1, 2048)
+  # La case « Rendre l'essai public », cochée à la création (décidé le 2026-12-16).
+  public: bool = TRUE
+  deadline: ?date
+  reminder: bool = FALSE
+  # Les jours avant `deadline` où part la relance automatique, la seule.
+  reminderDays: int16(1, 365) = 30
+  # Les noms des participants paraissent par défaut (décidé le 2026-11-11).
+  anonymous: bool = FALSE
+  status: enum(DRAFT, OPEN, CLOSED) = DRAFT
+  # NULL hors de l'état clôturé : la réouverture l'efface.
+  closedAt: ?datetime
+  # Posée à la première clôture d'un essai à la case cochée, ou quand on la coche sur un essai clôturé ;
+  # jamais effacée, pour qu'un essai rouvert reste public (décidé le 2026-12-16). La page publique
+  # s'ouvre sur `public` et `publishedAt` non NULL, jamais sur `status`.
+  publishedAt: ?datetime
+  # Le dernier numéro attribué à un participant, incrémenté sous verrou : deux invitations simultanées ne
+  # prennent pas le même.
+  participantNumber: int16(0, null) = 0
+  createdAt: datetime = SPECIAL(now)
+  createdBy: ?user\User = SPECIAL(user)
+  INDEX: [
+    ["community"]
+  ]
+
+# La valeur d'un participant pour une variété et un critère : la case. Une seule colonne de valeur
+# est posée, celle du type du critère (`Criterion::getValueProperties()`) ; une case vide veut dire
+# « pas de valeur », jamais zéro. Le rendement garde ses deux saisies et se calcule à
+# l'affichage. Un choix se range dans `ValueChoice`, une photo dans `Photo`.
+Value:
+  id: serial32
+  participant: trial\Participant
+  variety: trial\Variety
+  criterion: trial\Criterion
+  # Une note ou une note de symptômes, selon le type du critère.
+  rating: ?int8(1, 5)
+  number: ?decimal(12, 3)
+  weight: ?decimal(10, 2, 0.0, null)
+  quantity: ?decimal(10, 2, 0.01, null)
+  date: ?date
+  boolean: ?bool
+  text: ?text16(1, 1000) @collate(general)
+  note: ?text16(1, 1000) @collate(general)
+  # La dernière écriture du conseiller sur la case ; le participant qui la réécrit l'efface.
+  correctedBy: ?user\User
+  correctedAt: ?datetime
+  updatedAt: datetime = SPECIAL(now)
+  INDEX: [
+    ["criterion"]
+  ]
+  UNIQUE: [
+    ["participant", "variety", "criterion"]
+  ]
+
+# Un choix coché dans une case d'un critère à choix : un au plus pour CHOICE_SINGLE.
+ValueChoice:
+  id: serial32
+  value: trial\Value
+  choice: trial\CriterionChoice
+  UNIQUE: [
+    ["value", "choice"]
+  ]
+
+# Une variété d'un essai, du référentiel de l'espèce ou sous un nom libre.
+Variety:
+  id: serial32
+  trial: trial\Trial
+  # NULL pour un nom libre, qui n'entre pas dans la notation communautaire.
+  reference: ?reference\PlantVariety
+  # Recopié du référentiel à l'ajout : un renommage ou une fusion du référentiel ne change pas un
+  # essai déjà mené. La collation confond casse et accents : le UNIQUE refuse deux noms que seuls
+  # ils distinguent.
+  name: text8(1, 50) @collate(general)
+  position: int8(0, null)
+  createdAt: datetime = SPECIAL(now)
+  INDEX: [
+    ["reference"]
+  ]
+  UNIQUE: [
+    ["trial", "reference"],
+    ["trial", "name"]
+  ]
